@@ -2,11 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {MarginsSetting, PrintPreviewMarginControlContainerElement, PrintPreviewMarginControlElement, PrintPreviewModelElement, Settings} from 'chrome://print/print_preview.js';
-import {CustomMarginsOrientation, Margins, MarginsType, MeasurementSystem, MeasurementSystemUnitType, Size, State} from 'chrome://print/print_preview.js';
-import {assertNotReachedCase} from 'chrome://resources/js/assert.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import type {MarginsSetting, PrintPreviewMarginControlContainerElement, PrintPreviewMarginControlElement, PrintPreviewModelElement, Settings} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {CustomMarginsOrientation, Margins, MarginsType, MeasurementSystem, MeasurementSystemUnitType, Size, State} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {eventToPromise, microtasksFinished} from 'chrome/test/data/webui/test_util.js';
+import {assertNotReachedCase} from 'ui/webui/resources/js/assert.js';
 
 suite('CustomMarginsTest', function() {
   let container: PrintPreviewMarginControlContainerElement;
@@ -18,7 +18,7 @@ suite('CustomMarginsTest', function() {
   const defaultMarginPts: number = 36;  // 0.5 inch
 
   // Keys for the custom margins setting, in order.
-  const keys: string[] =
+  const keys: Array<keyof MarginsSetting> =
       ['marginTop', 'marginRight', 'marginBottom', 'marginLeft'];
 
   setup(function() {
@@ -77,7 +77,7 @@ suite('CustomMarginsTest', function() {
    *     for all of the controls.
    */
   function getAllTransitions(controls: PrintPreviewMarginControlElement[]):
-      Promise<any[]> {
+      Promise<Event[]> {
     return Promise.all(
         controls.map(control => eventToPromise('transitionend', control)));
   }
@@ -158,7 +158,7 @@ suite('CustomMarginsTest', function() {
    * @return Promise that resolves when the test is complete.
    */
   async function testControlTextbox(
-      control: PrintPreviewMarginControlElement, key: string,
+      control: PrintPreviewMarginControlElement, key: keyof MarginsSetting,
       currentValuePts: number, input: string, invalid: boolean,
       newValuePts?: number): Promise<void> {
     if (newValuePts === undefined) {
@@ -211,8 +211,8 @@ suite('CustomMarginsTest', function() {
    * @param newValue The value to set the setting to.
    * @return Promise that resolves when the check is complete.
    */
-  async function validateMarginsClearedForSetting(
-      settingName: keyof Settings, newValue: any) {
+  async function validateMarginsClearedForSetting<K extends keyof Settings>(
+      settingName: K, newValue: Settings[K]['value']) {
     const marginValues = setupCustomMargins();
     await finishSetup();
 
@@ -333,8 +333,7 @@ suite('CustomMarginsTest', function() {
         newPositionInPts: number): Promise<void> {
       assertFalse(control.disabled);
       assertFalse(control.invisible);
-      const oldValue =
-          container.getSettingValue('customMargins') as {[k: string]: number};
+      const oldValue = container.getSettingValue('customMargins');
       assertEquals(defaultMarginPts, oldValue[keys[index]!]);
 
       // Compute positions in pixels.

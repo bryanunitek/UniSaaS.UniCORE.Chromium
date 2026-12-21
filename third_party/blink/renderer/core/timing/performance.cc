@@ -56,7 +56,6 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_object_builder.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_performance_mark_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_performance_measure_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_profiler_init_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_double_string.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_performancemeasureoptions_string.h"
 #include "third_party/blink/renderer/core/dom/document.h"
@@ -94,8 +93,6 @@
 #include "third_party/blink/renderer/core/timing/performance_server_timing.h"
 #include "third_party/blink/renderer/core/timing/performance_soft_navigation.h"
 #include "third_party/blink/renderer/core/timing/performance_user_timing.h"
-#include "third_party/blink/renderer/core/timing/profiler.h"
-#include "third_party/blink/renderer/core/timing/profiler_group.h"
 #include "third_party/blink/renderer/core/timing/time_clamper.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
@@ -710,11 +707,11 @@ PerformanceEntryVector Performance::getEntriesByTypeInternal(
       entries = &long_animation_frame_buffer_;
       break;
 
-    // Conditional user timing entries are included in other relevant
+    // Annotation user timing entries are included in other relevant
     // Performance entries. They are not retrievable through Performance
     // interface.
-    case PerformanceEntry::kMarkConditional:
-    case PerformanceEntry::kMeasureConditional:
+    case PerformanceEntry::kMarkAnnotation:
+    case PerformanceEntry::kMeasureAnnotation:
       break;
 
     case PerformanceEntry::kInvalid:
@@ -1394,13 +1391,13 @@ void Performance::clearMeasures(const AtomicString& measure_name) {
   GetUserTiming().ClearMeasures(measure_name);
 }
 
-void Performance::markConditional(ScriptState* script_state,
-                                  const AtomicString& mark_name) {}
+void Performance::markAnnotation(ScriptState* script_state,
+                                 const AtomicString& mark_name) {}
 
-void Performance::measureConditional(ScriptState* script_state,
-                                     const AtomicString& measure_name,
-                                     const AtomicString& start_mark,
-                                     const AtomicString& end_mark) {}
+void Performance::measureAnnotation(ScriptState* script_state,
+                                    const AtomicString& measure_name,
+                                    const AtomicString& start_mark,
+                                    const AtomicString& end_mark) {}
 
 void Performance::RegisterPerformanceObserver(PerformanceObserver& observer) {
   observer_filter_options_ |= observer.FilterOptions();

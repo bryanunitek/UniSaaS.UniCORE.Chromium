@@ -16,6 +16,7 @@ import base64
 import codecs
 import hashlib  # noqa: F401
 import http.client
+import http.server
 import imghdr
 import json
 import math
@@ -98,6 +99,14 @@ if util.IsLinux():
 
 _ELEMENT_REF_REGEX = r'f\.[a-zA-Z0-9]+\.d\.[a-zA-Z0-9]+\.e\.\d+'
 
+# Default host-resolver-rules switch that makes any non-localhost hostname fail
+# to resolve, to prevent accidental access of external sites by tests.
+_DEFAULT_HOST_RESOLVER_RULES_SWITCH = (
+  '--host-resolver-rules='
+  'MAP * ^NOTFOUND, EXCLUDE localhost, EXCLUDE *.localhost, '
+  'EXCLUDE 127.0.0.1, EXCLUDE ::1'
+)
+
 _NEGATIVE_FILTER = [
   # This test is too flaky on the bots, but seems to run perfectly fine
   # on developer workstations.
@@ -128,8 +137,6 @@ _OS_SPECIFIC_FILTER['linux'] = []
 _OS_SPECIFIC_FILTER['mac'] = [
   # Flaky: crbug.com/40651570
   'ChromeDriverTest.testActionsMultiTouchPoint',
-  # Flaky: https://crbug.com/535680157
-  'ChromeDriverTest.testCloseWindowWhileExecutingCommands',
   # Flaky: https://crbug.com/446461733 (consistently times out on first attempt
   # then succeeds on retry)
   'ChromeDriverTest.testDoesntCrashOnClosingBrowserFromAsyncScript',
@@ -574,9 +581,17 @@ class ChromeDriverBaseTest(unittest.TestCase):
     browser_name=None,
     **kwargs,
   ):
-    kwargs.setdefault('chrome_switches', []).append(
-      '--force-device-scale-factor=1'
-    )
+    switches = list(kwargs.get('chrome_switches') or [])
+    switches.append('--force-device-scale-factor=1')
+    # If a test does not specify its own host-resolver-rules, supply a default
+    # that makes any non localhost fail to resolve, to prevent accidental
+    # access of external sites by tests.
+    if not any(
+      s.strip().removeprefix('--').startswith('host-resolver-rules=')
+      for s in switches
+    ):
+      switches.append(_DEFAULT_HOST_RESOLVER_RULES_SWITCH)
+    kwargs['chrome_switches'] = switches
     if server_url is None:
       server_url = _CHROMEDRIVER_SERVER_URL
     if server_pid is None:
@@ -1380,6 +1395,44 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     result = self._driver.ExecuteScript('return arguments[0];', shadow)
     self.assertIsInstance(result, webshadowroot.WebShadowRoot)
     self.assertEqual(shadow._id, result._id)
+
+  def testFindElementsByXPathInPolyfilledShadowRoot(self):
+    """Elements inside a shadow DOM polyfill (LWC synthetic shadow) are
+    returned and usable. Regression test for crbug.com/586222946."""
+    self._driver.Load(
+      self.GetHttpUrlForFile('/chromedriver/synthetic_shadow_dom.html')
+    )
+    links = self._driver.FindElements('xpath', '//a')
+    self.assertEqual(2, len(links))
+    self.assertEqual(
+      ['light', 'inner'], [link.GetAttribute('id') for link in links]
+    )
+
+    inner = self._driver.FindElement('xpath', '//a[@id="inner"]')
+    self.assertEqual('inside component', inner.GetText())
+    # Round-trip as a script argument and as a script result.
+    result = self._driver.ExecuteScript('return arguments[0];', inner)
+    self.assertEqual(inner._id, result._id)
+    self.assertEqual(
+      'inner', self._driver.ExecuteScript('return arguments[0].id;', inner)
+    )
+
+  def testExecuteScriptWithThrowingShadowRootHasInstance(self):
+    """A page ShadowRoot whose Symbol.hasInstance throws must not break
+    serialization of elements in native shadow roots."""
+    self._driver.Load(
+      self.GetHttpUrlForFile('/chromedriver/get_element_shadow_root.html')
+    )
+    element = self._driver.FindElement('tag name', 'custom-checkbox-element')
+    shadow = element.GetElementShadowRoot()
+    inner = shadow.FindElement('css selector', 'input')
+    self._driver.ExecuteScript(
+      'window.ShadowRoot = function() {};'
+      'Object.defineProperty(window.ShadowRoot, Symbol.hasInstance,'
+      '    {value: () => { throw new Error("boom"); }});'
+    )
+    result = self._driver.ExecuteScript('return arguments[0];', inner)
+    self.assertEqual(inner._id, result._id)
 
   def testExecuteScriptStaleElement1(self):
     # Test the standard compliance of error handling
@@ -4733,7 +4786,11 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
     self._driver.Load(self.GetHttpUrlForFile('/chromedriver/empty.html'))
     different_domain = self._driver.NewWindow()['handle']
     self._driver.SwitchToWindow(different_domain)
-    self._driver.Load('https://google.com')
+    self._driver.Load(
+      self.ReplaceHostName(
+        self.GetHttpUrlForFile('/chromedriver/empty.html'), 'localhost'
+      )
+    )
     self._driver.SetPermission(
       {'descriptor': {'name': 'geolocation'}, 'state': 'denied'}
     )
@@ -4767,7 +4824,7 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
       'minPinLength',
       'credBlob',
       'prf',
-      'cmtgKey',
+      'cmtgKeys',
     ]:
       self.assertEqual(
         is_desktop, self._driver.capabilities['webauthn:extension:' + extension]
@@ -4919,11 +4976,25 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
         pass
 
   def testCloseWindowWhileExecutingCommands(self):
-    def spamWithRequests(driver, stop_event):
-      # Make repeated requests to the target window until stop_event is set
+    def spamWithRequests(session_id, stop_event):
+      # Make repeated requests to the target window until stop_event is set.
+      # Send them over separate HTTP connections: the driver's client wraps a
+      # single http.client.HTTPConnection, which must not be shared between
+      # threads.
+      url = '%s/session/%s/execute/sync' % (
+        _CHROMEDRIVER_SERVER_URL,
+        session_id,
+      )
+      body = json.dumps({'script': 'return !!window.test;', 'args': []})
       while not stop_event.is_set():
         try:
-          driver.ExecuteScript("return !!window.test;")
+          request = urllib.request.Request(
+            url,
+            data=body.encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+            response.read()
         except Exception:
           # when window is closed this will eventually result in an error
           break
@@ -4936,7 +5007,9 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
 
       # Start thread to make repeated requests to the child window
       request_thread = threading.Thread(
-        target=spamWithRequests, args=(driver, stop_event), daemon=True
+        target=spamWithRequests,
+        args=(driver.GetSessionId(), stop_event),
+        daemon=True,
       )
 
       try:
@@ -4950,7 +5023,7 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
         # Ensure request thread stops
         stop_event.set()
         if request_thread.is_alive():
-          request_thread.join(timeout=1.0)
+          request_thread.join(timeout=30)
         driver.SwitchToWindow(baseWindow)
 
     self._driver.Load(
@@ -4969,19 +5042,21 @@ class ChromeDriverTest(ChromeDriverBaseTestWithWebServer):
       "</script>"
     )
 
+    base = self._driver.GetCurrentWindowHandle()
+
     # the crash doesn't consistently reproduce
     # it generally happens within 10 iterations
     for i in range(10):
       print(f"Test iteration {i + 1}/10")
 
+      old_handles = self._driver.GetWindowHandles()
       self._driver.FindElement("css selector", "#btn").Click()
 
-      # Switch to the newest window
-      handles = self._driver.GetWindowHandles()
-      base = handles[0]
-      if len(handles) < 2:
-        raise RuntimeError("Second window did not open")
-      child = handles[-1]
+      # The popup from the previous iteration may still be closing.
+      child = self.WaitForNewWindow(
+        self._driver, old_handles, check_closed_windows=False
+      )
+      self.assertIsNotNone(child, 'Second window did not open')
 
       # Close with timeout mechanism
       closeWindowWhileSpammingWithRequests(self._driver, child, base)
@@ -6031,7 +6106,7 @@ class ChromeDriverSecureContextTest(ChromeDriverBaseTestWithWebServer):
       hasResidentKey=True,
       hasUserVerification=True,
       isUserVerified=True,
-      extensions=['cmtgKey'],
+      extensions=['cmtgKeys'],
     )
 
     safe_credential_id = self.URLSafeBase64Encode("cred-safe")
@@ -6105,7 +6180,7 @@ class ChromeDriverSecureContextTest(ChromeDriverBaseTestWithWebServer):
       hasResidentKey=True,
       hasUserVerification=True,
       isUserVerified=True,
-      extensions=['cmtgKey'],
+      extensions=['cmtgKeys'],
     )
 
     # Try adding a credential with cmtgKeys not being a list.
@@ -7228,7 +7303,22 @@ class ChromeDriverSiteIsolation(ChromeDriverBaseTestWithWebServer):
             `?depth=${depth - 1}&fanout=${fanout}`;
         document.body.appendChild(iframe);
       }
-      fetch('/frame_loaded', {cache: 'no-store'});
+      const maxRetries = 10;
+      const reportLoaded = (attempt = 0) => {
+        fetch('/frame_loaded', {cache: 'no-store'})
+            .then((response) => {
+              if (!response.ok) {
+                throw new Error(response.status);
+              }
+            })
+            .catch(() => {
+              if (attempt < maxRetries) {
+                const delayMs = Math.min(100 * (2 ** attempt), 2000);
+                setTimeout(() => reportLoaded(attempt + 1), delayMs);
+              }
+            });
+      };
+      reportLoaded();
       </script></body></html>''',
     )
     self._http_server.SetDataForPath(
@@ -7239,15 +7329,29 @@ class ChromeDriverSiteIsolation(ChromeDriverBaseTestWithWebServer):
       <button id="consent"
           onclick="document.cookie = 'consent=1'">Accept all</button>
       <script>
-      window.addEventListener('load', () => setTimeout(() => {
+      window.addEventListener('load', () => setTimeout(async () => {
         if (!document.cookie.includes('consent=1')) {
           return;
         }
-        for (let i = 0; i < %d; ++i) {
-          const iframe = document.createElement('iframe');
-          iframe.src = `http://ads${i}.test:${location.port}/sync_frame.html` +
-              '?depth=%d&fanout=%d';
-          document.body.appendChild(iframe);
+        // Load trees in small batches so concurrent loopback connections stay
+        // below Windows 10's 200-connection listen backlog cap while still
+        // attaching all OOPIFs before ChromeDriver handles the burst.
+        const total = %d;
+        const batchSize = 4;
+        for (let start = 0; start < total; start += batchSize) {
+          const end = Math.min(start + batchSize, total);
+          const batchLoaded = [];
+          for (let i = start; i < end; ++i) {
+            const iframe = document.createElement('iframe');
+            batchLoaded.push(new Promise((resolve) => {
+              iframe.addEventListener('load', resolve, {once: true});
+              iframe.addEventListener('error', resolve, {once: true});
+            }));
+            iframe.src = `http://ads${i}.test:${location.port}/sync_frame.html` +
+                '?depth=%d&fanout=%d';
+            document.body.appendChild(iframe);
+          }
+          await Promise.all(batchLoaded);
         }
       }, 100));
       </script>
@@ -7264,7 +7368,7 @@ class ChromeDriverSiteIsolation(ChromeDriverBaseTestWithWebServer):
     # attach burst, so wait for every frame to load while ChromeDriver is idle:
     # any driver command would handle the burst of the frames loaded so far.
     if not self.WaitForCondition(
-      lambda: loaded_frame_count >= frame_count, timeout=30
+      lambda: loaded_frame_count >= frame_count, timeout=90
     ):
       self.fail(
         'Expected %d frames to load, got %d' % (frame_count, loaded_frame_count)
@@ -9161,6 +9265,7 @@ class ChromeDriverLogTest(CustomChromeDriverInstanceTest):
         chromedriver_server.GetPid(),
         chrome_binary=_CHROME_BINARY,
         http_timeout=_HTTP_TIMEOUT,
+        chrome_switches=[_DEFAULT_HOST_RESOLVER_RULES_SWITCH],
       )
       # Cause the renderer to crash.
       driver.SendCommandAndGetResult("Page.crash", {})
@@ -9342,6 +9447,8 @@ class RemoteBrowserTest(ChromeDriverBaseTest):
         '--no-first-run',
         '--use-mock-keychain',
         '--password-store=basic',
+        '--disable-background-networking',
+        _DEFAULT_HOST_RESOLVER_RULES_SWITCH,
         'data:,',
       ]
       process = subprocess.Popen(cmd)
@@ -9581,6 +9688,64 @@ class InvalidCertificateTest(ChromeDriverBaseTestWithWebServer):
     self._driver.FindElement('css selector', '#link')
 
 
+def _AddNetworkIntercept(conn, phase, url_patterns):
+  """Subscribes |conn| to the event of |phase| and blocks the requests that
+  match |url_patterns| in this phase."""
+  conn.SendCommand(
+    {
+      'method': 'session.subscribe',
+      'params': {'events': ['network.' + phase]},
+    }
+  )
+  conn.SendCommand(
+    {
+      'method': 'network.addIntercept',
+      'params': {
+        'phases': [phase],
+        'urlPatterns': [
+          {'type': 'string', 'pattern': pattern} for pattern in url_patterns
+        ],
+      },
+    }
+  )
+
+
+def _WaitForBlockedRequest(conn, event_name, url):
+  """Waits for the |event_name| event of a request to |url| that an intercept
+  blocks. Returns the id of the network request. Discards the other events
+  that |conn| has received."""
+  while True:
+    for event in conn.TakeEvents():
+      if event.get('method') != event_name:
+        continue
+      params = event['params']
+      if params['isBlocked'] and params['request']['url'] == url:
+        return params['request']['request']
+    conn.WaitForEvent(event_name)
+
+
+class _BasicAuthHandler(http.server.BaseHTTPRequestHandler):
+  """Requests HTTP Basic authentication. Sends a page in the response to a
+  request with credentials."""
+
+  def do_GET(self):
+    if self.headers.get('Authorization') is None:
+      self.send_response(401)
+      self.send_header('WWW-Authenticate', 'Basic realm="test"')
+      self.send_header('Content-Length', '0')
+      self.end_headers()
+      return
+    body = b'<html><title>Authenticated</title></html>'
+    self.send_response(200)
+    self.send_header('Content-Type', 'text/html')
+    self.send_header('Content-Length', str(len(body)))
+    self.end_headers()
+    self.wfile.write(body)
+
+  def log_message(self, *args, **kwargs):
+    """Overrides the base class method to disable logging."""
+
+
 class PureBidiTest(ChromeDriverBaseTestWithWebServer):
   def setUp(self):
     super().setUp()
@@ -9617,6 +9782,7 @@ class PureBidiTest(ChromeDriverBaseTestWithWebServer):
     chrome_switches.append('force-color-profile=srgb')
     # Resampling can change the distance of a synthetic scroll.
     chrome_switches.append('disable-features=ResamplingScrollEvents')
+    chrome_switches.append(_DEFAULT_HOST_RESOLVER_RULES_SWITCH)
     options['args'] = chrome_switches
     # TODO(crbug.com/40101714): Work around a bug with headless on Mac.
     if (
@@ -9687,6 +9853,153 @@ class PureBidiTest(ChromeDriverBaseTestWithWebServer):
           },
         }
       )
+
+  def testProvideResponseDuringBlockedNavigation(self):
+    """Regression test for crbug.com/425906330, without Classic commands.
+
+    The load event of the first page fires while the navigation to the second
+    page waits for a blocked request. The session thread then waits for a CDP
+    response that Chrome sends only after the navigation continues.
+    ChromeDriver must forward network.provideResponse during that time."""
+    image_url = 'http://image.test/image'
+    target_url = 'http://target.test/'
+    conn = self.createWebSocketConnection()
+    conn.SendCommand(self.createSessionNewCommand())
+    # If ChromeDriver does not forward the BiDi command, no response arrives.
+    conn.SetTimeout(20)
+    context_id = self.getContextId(conn, 0)
+    # The intercepts provide the responses. Thus the test needs no servers for
+    # the two hosts.
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [image_url, target_url])
+
+    # The blocked image request keeps the load event of the first page
+    # pending.
+    conn.SendCommand(
+      {
+        'method': 'browsingContext.navigate',
+        'params': {
+          'context': context_id,
+          'url': 'data:text/html,<img src="%s">' % image_url,
+          'wait': 'none',
+        },
+      }
+    )
+    image_request = _WaitForBlockedRequest(
+      conn, 'network.beforeRequestSent', image_url
+    )
+    navigate_id = conn.PostCommand(
+      {
+        'method': 'browsingContext.navigate',
+        'params': {
+          'context': context_id,
+          'url': target_url,
+          'wait': 'complete',
+        },
+      }
+    )
+    target_request = _WaitForBlockedRequest(
+      conn, 'network.beforeRequestSent', target_url
+    )
+    # Let the load event of the first page fire while the navigation waits.
+    conn.SendCommand(
+      {
+        'method': 'network.provideResponse',
+        'params': {
+          'request': image_request,
+          'statusCode': 200,
+          'body': {'type': 'string', 'value': ''},
+        },
+      }
+    )
+    # Let ChromeDriver handle the load event.
+    time.sleep(1)
+    conn.SendCommand(
+      {
+        'method': 'network.provideResponse',
+        'params': {
+          'request': target_request,
+          'statusCode': 200,
+          'headers': [
+            {
+              'name': 'content-type',
+              'value': {'type': 'string', 'value': 'text/html'},
+            }
+          ],
+          'body': {'type': 'string', 'value': '<p id="text">provided</p>'},
+        },
+      }
+    )
+    conn.WaitForResponse(navigate_id)
+    response = conn.SendCommand(
+      {
+        'method': 'script.evaluate',
+        'params': {
+          'expression': 'document.getElementById("text").textContent',
+          'awaitPromise': False,
+          'target': {'context': context_id},
+        },
+      }
+    )
+    self.assertEqual('provided', response['result']['value'])
+
+  def testSessionEndDuringBlockedNavigation(self):
+    """Tests that session.end finishes while a blocked navigation holds the
+    session thread in HandleMessagesAndTerminateIfNecessary()."""
+    image_url = 'http://image.test/image'
+    target_url = 'http://target.test/'
+    conn = self.createWebSocketConnection()
+    conn.SendCommand(self.createSessionNewCommand())
+    # If ChromeDriver does not abort the blocked session thread, session.end
+    # waits and hits this timeout.
+    conn.SetTimeout(15)
+    context_id = self.getContextId(conn, 0)
+    # The intercepts provide the responses. Thus the test needs no servers for
+    # the two hosts.
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [image_url, target_url])
+
+    # The blocked image request keeps the load event of the first page
+    # pending.
+    conn.SendCommand(
+      {
+        'method': 'browsingContext.navigate',
+        'params': {
+          'context': context_id,
+          'url': 'data:text/html,<img src="%s">' % image_url,
+          'wait': 'none',
+        },
+      }
+    )
+    image_request = _WaitForBlockedRequest(
+      conn, 'network.beforeRequestSent', image_url
+    )
+    conn.PostCommand(
+      {
+        'method': 'browsingContext.navigate',
+        'params': {
+          'context': context_id,
+          'url': target_url,
+          'wait': 'complete',
+        },
+      }
+    )
+    _WaitForBlockedRequest(conn, 'network.beforeRequestSent', target_url)
+    # Let the load event of the first page fire while the navigation waits.
+    conn.SendCommand(
+      {
+        'method': 'network.provideResponse',
+        'params': {
+          'request': image_request,
+          'statusCode': 200,
+          'body': {'type': 'string', 'value': ''},
+        },
+      }
+    )
+    # Let ChromeDriver handle the load event and block the session thread.
+    time.sleep(1)
+    conn.SendCommand({'method': 'session.end', 'params': {}})
+    # Verify that the ended session's WebSocket is closed.
+    with self.assertRaises(chromedriver.WebSocketConnectionClosedException):
+      conn.SendCommand({'method': 'browsingContext.getTree', 'params': {}})
 
   def testStatusInActiveSession(self):
     conn = self.createWebSocketConnection()
@@ -10174,6 +10487,325 @@ class BidiTest(ChromeDriverBaseTestWithWebServer):
       # BiDi messages cannot have negative "id".
       # Wait indefinitely until time out.
       conn.WaitForResponse(-1)
+
+  def evaluateWithBidi(self, conn, expression, context_id):
+    """Evaluates |expression| with a BiDi command and returns its value."""
+    cmd_id = self.postEvaluate(conn, expression, context_id=context_id)
+    return conn.WaitForResponse(cmd_id)['result'].get('value')
+
+  def waitForBidiExpression(self, conn, expression, context_id, timeout=10):
+    """Evaluates |expression| with BiDi commands until its value is true."""
+    deadline = time.monotonic() + timeout
+    while not self.evaluateWithBidi(conn, expression, context_id):
+      self.assertLess(time.monotonic(), deadline, expression)
+      time.sleep(0.05)
+
+  def testBidiCommandDuringBlockingClassicCommand(self):
+    """The BiDi thread forwards the BiDi traffic while a Classic command blocks
+    the session thread."""
+    conn = self.createWebSocketConnection()
+    # If ChromeDriver does not forward the BiDi commands, the test must fail
+    # before the Classic command returns with a script timeout error.
+    conn.SetTimeout(10)
+    context_id = self.getContextId(conn, 0)
+
+    # This command blocks the session thread until the page calls
+    # window.releaseClassicCommand(). Thus the test does not depend on the
+    # duration of the BiDi commands.
+    thread, errors, is_done = self.startClassicCommand(
+      lambda: self._driver.ExecuteAsyncScript(
+        'window.releaseClassicCommand = arguments[0];'
+      )
+    )
+    try:
+      # Wait until the script of the Classic command runs in the page.
+      self.waitForBidiExpression(
+        conn, 'typeof window.releaseClassicCommand === "function"', context_id
+      )
+      self.assertEqual(42, self.evaluateWithBidi(conn, '6 * 7', context_id))
+      # The BiDi responses arrived before the end of the Classic command.
+      self.assertFalse(is_done.is_set())
+    finally:
+      try:
+        # Let the Classic command return.
+        self.evaluateWithBidi(
+          conn,
+          'window.releaseClassicCommand && window.releaseClassicCommand()',
+          context_id,
+        )
+      finally:
+        thread.join()
+    self.assertEqual([], errors)
+
+  def testSessionEndWakesBlockingClassicCommand(self):
+    """The session teardown does not wait for a Classic command that blocks
+    the session thread."""
+    driver = self.CreateDriver(web_socket_url=True)
+    conn = self.createWebSocketConnection(driver)
+    conn.SetTimeout(15)
+    context_id = self.getContextId(conn, 0)
+
+    # Without the teardown this command blocks the session thread for 25
+    # seconds.
+    thread, errors, _ = self.startClassicCommand(
+      lambda: driver.ExecuteAsyncScript(
+        'window.classicCommandStarted = true;'
+        'const done = arguments[0]; setTimeout(done, 25000);'
+      )
+    )
+    start = time.monotonic()
+    try:
+      # Wait until the script of the Classic command runs in the page.
+      self.waitForBidiExpression(
+        conn, 'window.classicCommandStarted === true', context_id
+      )
+      start = time.monotonic()
+      conn.SendCommand({'method': 'session.end', 'params': {}})
+    finally:
+      thread.join()
+    # The teardown aborted the Classic command.
+    self.assertLess(time.monotonic() - start, 15)
+    self.assertEqual(1, len(errors))
+    self.assertIsInstance(errors[0], chromedriver.ChromeDriverException)
+
+  def testDeleteSessionWakesBlockingClassicCommand(self):
+    """DELETE /session/{id} does not wait for a Classic command that blocks
+    the session thread."""
+    driver = self.CreateDriver(web_socket_url=True)
+    conn = self.createWebSocketConnection(driver)
+    conn.SetTimeout(15)
+    context_id = self.getContextId(conn, 0)
+
+    # Without the teardown this command blocks the session thread for 25
+    # seconds.
+    thread, errors, _ = self.startClassicCommand(
+      lambda: driver.ExecuteAsyncScript(
+        'window.classicCommandStarted = true;'
+        'const done = arguments[0]; setTimeout(done, 25000);'
+      )
+    )
+    start = time.monotonic()
+    try:
+      # Wait until the script of the Classic command runs in the page.
+      self.waitForBidiExpression(
+        conn, 'window.classicCommandStarted === true', context_id
+      )
+      # The HTTP connection of |driver| waits for the Classic command. Send
+      # the DELETE command on a second HTTP connection.
+      server_url = urllib.parse.urlparse(_CHROMEDRIVER_SERVER_URL)
+      http_conn = http.client.HTTPConnection(
+        server_url.hostname, server_url.port, timeout=30
+      )
+      start = time.monotonic()
+      try:
+        http_conn.request(
+          'DELETE', server_url.path + '/session/' + driver.GetSessionId()
+        )
+        response = http_conn.getresponse()
+        response.read()
+        self.assertEqual(200, response.status)
+      finally:
+        http_conn.close()
+    finally:
+      thread.join()
+    # The teardown aborted the Classic command.
+    self.assertLess(time.monotonic() - start, 15)
+    self.assertEqual(1, len(errors))
+    self.assertIsInstance(errors[0], chromedriver.ChromeDriverException)
+
+  def startClassicCommand(self, command):
+    """Runs |command| on a new thread. A Classic command blocks its thread
+    until ChromeDriver returns the response.
+
+    Returns the thread, the list that receives the exception of |command|, and
+    the event that the thread sets after |command| returns."""
+    errors = []
+    is_done = threading.Event()
+
+    def Run():
+      try:
+        command()
+      except Exception as e:
+        errors.append(e)
+      is_done.set()
+
+    thread = threading.Thread(target=Run)
+    thread.start()
+    return thread, errors, is_done
+
+  def testContinueRequestDuringClassicNavigation(self):
+    """Regression test for crbug.com/425906330.
+
+    The Classic navigation waits for the page load on the session thread. The
+    page load waits for network.continueRequest. ChromeDriver must forward
+    this BiDi command while the Classic command runs."""
+    self._http_server.SetDataForPath(
+      '/intercepted.html', b'<html><title>Intercepted</title></html>'
+    )
+    url = self._http_server.GetUrl() + '/intercepted.html'
+    conn = self.createWebSocketConnection()
+    # If ChromeDriver does not forward the BiDi command, the test must fail
+    # before the Classic command returns with a timeout error.
+    conn.SetTimeout(10)
+    self._driver.SetTimeouts({'pageLoad': 20000})
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [url])
+
+    thread, errors, is_done = self.startClassicCommand(
+      lambda: self._driver.Load(url)
+    )
+    try:
+      request = _WaitForBlockedRequest(conn, 'network.beforeRequestSent', url)
+      self.assertFalse(is_done.is_set())
+      conn.SendCommand(
+        {'method': 'network.continueRequest', 'params': {'request': request}}
+      )
+    finally:
+      thread.join()
+    self.assertEqual([], errors)
+    self.assertEqual('Intercepted', self._driver.GetTitle())
+
+  def testFailRequestDuringClassicNavigation(self):
+    """Regression test for crbug.com/425906330.
+
+    The same as testContinueRequestDuringClassicNavigation, but the client
+    sends network.failRequest. The Classic navigation must end when the
+    request fails, not after the page load timeout."""
+    self._http_server.SetDataForPath(
+      '/intercepted.html', b'<html><title>Intercepted</title></html>'
+    )
+    url = self._http_server.GetUrl() + '/intercepted.html'
+    conn = self.createWebSocketConnection()
+    conn.SetTimeout(10)
+    self._driver.SetTimeouts({'pageLoad': 20000})
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [url])
+
+    thread, errors, is_done = self.startClassicCommand(
+      lambda: self._driver.Load(url)
+    )
+    try:
+      request = _WaitForBlockedRequest(conn, 'network.beforeRequestSent', url)
+      self.assertFalse(is_done.is_set())
+      conn.SendCommand(
+        {'method': 'network.failRequest', 'params': {'request': request}}
+      )
+    finally:
+      thread.join()
+    # The result of the Classic command for a failed request is not a subject
+    # of this test. The command must not wait for the page load timeout.
+    timeouts = [e for e in errors if isinstance(e, chromedriver.Timeout)]
+    self.assertEqual([], timeouts)
+    self.assertNotEqual('Intercepted', self._driver.GetTitle())
+
+  def testContinueWithAuthDuringClassicNavigation(self):
+    """Regression test for crbug.com/425906330.
+
+    The same as testContinueRequestDuringClassicNavigation, but the intercept
+    blocks the request in the authRequired phase, and the client sends
+    network.continueWithAuth."""
+    auth_server = http.server.ThreadingHTTPServer(
+      ('127.0.0.1', 0), _BasicAuthHandler
+    )
+    auth_server_thread = threading.Thread(target=auth_server.serve_forever)
+    auth_server_thread.daemon = True
+    auth_server_thread.start()
+    # The cleanups run in the reverse order.
+    self.addCleanup(auth_server.server_close)
+    self.addCleanup(auth_server.shutdown)
+    url = 'http://127.0.0.1:%s/' % auth_server.server_port
+    conn = self.createWebSocketConnection()
+    conn.SetTimeout(10)
+    self._driver.SetTimeouts({'pageLoad': 20000})
+    _AddNetworkIntercept(conn, 'authRequired', [url])
+
+    thread, errors, is_done = self.startClassicCommand(
+      lambda: self._driver.Load(url)
+    )
+    try:
+      request = _WaitForBlockedRequest(conn, 'network.authRequired', url)
+      self.assertFalse(is_done.is_set())
+      conn.SendCommand(
+        {
+          'method': 'network.continueWithAuth',
+          'params': {
+            'request': request,
+            'action': 'provideCredentials',
+            'credentials': {
+              'type': 'password',
+              'username': 'user',
+              'password': 'password',
+            },
+          },
+        }
+      )
+    finally:
+      thread.join()
+    self.assertEqual([], errors)
+    self.assertEqual('Authenticated', self._driver.GetTitle())
+
+  def testContinueRequestDuringClassicClick(self):
+    """Regression test for crbug.com/425906330.
+
+    A Classic click starts a navigation and waits for the page load. The page
+    load waits for network.continueRequest."""
+    self._http_server.SetDataForPath(
+      '/link.html',
+      b'<html><a id="link" href="/intercepted.html">link</a></html>',
+    )
+    self._http_server.SetDataForPath(
+      '/intercepted.html', b'<html><title>Intercepted</title></html>'
+    )
+    url = self._http_server.GetUrl() + '/intercepted.html'
+    conn = self.createWebSocketConnection()
+    conn.SetTimeout(10)
+    self._driver.SetTimeouts({'pageLoad': 20000})
+    self._driver.Load(self._http_server.GetUrl() + '/link.html')
+    link = self._driver.FindElement('css selector', '#link')
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [url])
+
+    thread, errors, is_done = self.startClassicCommand(link.Click)
+    try:
+      request = _WaitForBlockedRequest(conn, 'network.beforeRequestSent', url)
+      self.assertFalse(is_done.is_set())
+      conn.SendCommand(
+        {'method': 'network.continueRequest', 'params': {'request': request}}
+      )
+    finally:
+      thread.join()
+    self.assertEqual([], errors)
+    self.assertEqual('Intercepted', self._driver.GetTitle())
+
+  def testBidiCommandDuringClassicNavigationWithBlockedRequest(self):
+    """Regression test for crbug.com/425906330.
+
+    Each BiDi command of the session must return while a Classic navigation
+    waits for a blocked request, not only the commands of the network
+    module."""
+    self._http_server.SetDataForPath(
+      '/intercepted.html', b'<html><title>Intercepted</title></html>'
+    )
+    url = self._http_server.GetUrl() + '/intercepted.html'
+    conn = self.createWebSocketConnection()
+    conn.SetTimeout(10)
+    self._driver.SetTimeouts({'pageLoad': 20000})
+    _AddNetworkIntercept(conn, 'beforeRequestSent', [url])
+
+    thread, errors, is_done = self.startClassicCommand(
+      lambda: self._driver.Load(url)
+    )
+    try:
+      request = _WaitForBlockedRequest(conn, 'network.beforeRequestSent', url)
+      response = conn.SendCommand(
+        {'method': 'browsingContext.getTree', 'params': {}}
+      )
+      self.assertEqual(1, len(response['contexts']))
+      # The Classic navigation still waits for the blocked request.
+      self.assertFalse(is_done.is_set())
+      conn.SendCommand(
+        {'method': 'network.continueRequest', 'params': {'request': request}}
+      )
+    finally:
+      thread.join()
+    self.assertEqual([], errors)
 
   def testCmdIdCheatAndBrowserClosing(self):
     # Browser closing mechanism should not rely on command id
@@ -10708,18 +11340,12 @@ class CustomBidiMapperTest(CustomChromeDriverInstanceTest):
       _CHROMEDRIVER_BINARY, log_path=log_path, bidi_mapper_path=bidi_mapper_path
     )
 
-    driver = chromedriver.ChromeDriver(
+    return super().CreateDriver(
       server_url=chromedriver_server.GetUrl(),
       server_pid=chromedriver_server.GetPid(),
-      chrome_binary=_CHROME_BINARY,
-      http_timeout=_HTTP_TIMEOUT,
-      test_name=self.id(),
       web_socket_url=True,
-      browser_name=_BROWSER_NAME,
       **kwargs,
     )
-    self._drivers += [driver]
-    return driver
 
   def testInvalidCustomBidiMapperPath(self):
     # Test that an invalid bidi mapper path raises an exception.

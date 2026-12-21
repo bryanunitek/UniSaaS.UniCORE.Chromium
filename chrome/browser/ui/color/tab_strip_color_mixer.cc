@@ -133,9 +133,6 @@ void AddTabStripColorMixer(ui::ColorProvider* provider,
     }
   }
 
-  mixer[kColorDetachedTabBackgroundActiveFrameActive] = {
-      kColorTabBackgroundActiveFrameActive};
-
   // Fallbacks for ChromeRefresh2023, these colors dont exist in the
   // GM2TabStyleViews version of the tabstrip. They approximately replicate GM2
   // behavior. The main difference is that the tab hover color in GM2 depends on
@@ -230,7 +227,24 @@ void AddTabStripColorMixer(ui::ColorProvider* provider,
           kColorTabGroupEphemeralHeaderBackgroundFrameInactive,
           ui::GetColorWithMaxContrast(
               kColorTabGroupEphemeralHeaderBackgroundFrameInactive));
-  mixer[kColorTabStripComboButtonSeparator] = {ui::kColorSeparator};
+  mixer[kColorTabGroupAgentHeaderBackgroundGradientStart] = {
+      SkColorSetRGB(0x7C, 0xAC, 0xF8)};
+  mixer[kColorTabGroupAgentHeaderBackgroundGradientEnd] = {
+      SkColorSetRGB(0xA8, 0xC7, 0xFA)};
+  mixer[kColorTabGroupAgentHeaderForeground] = ui::GetColorWithMaxContrast(
+      kColorTabGroupAgentHeaderBackgroundGradientStart);
+  mixer[kColorTabAlertAgentBadgeCenter] = {
+      dark_mode ? SkColorSetRGB(0x28, 0x3D, 0x5E)
+                : SkColorSetRGB(0xD3, 0xE4, 0xFC)};
+  mixer[kColorTabAlertAgentBadgeEdge] = {dark_mode
+                                             ? SkColorSetRGB(0x4C, 0x7E, 0xD6)
+                                             : SkColorSetRGB(0x8F, 0xBE, 0xFE)};
+  mixer[kColorTabAlertAgentNeedsAttentionDot] = {
+      dark_mode ? SkColorSetRGB(0xF6, 0xAD, 0x2B)
+                : SkColorSetRGB(0xEE, 0x9A, 0x0A)};
+  mixer[kColorTabAlertAgentDoneDot] = {dark_mode
+                                           ? SkColorSetRGB(0x66, 0x9D, 0xF6)
+                                           : SkColorSetRGB(0x09, 0x57, 0xD0)};
   mixer[kColorTabStripControlButtonInkDrop] = ui::SetAlpha(
       kColorNewTabButtonInkDropFrameActive, std::ceil(0.16f * 255.0f));
   mixer[kColorTabStripControlButtonInkDropFrameInactive] = ui::SetAlpha(

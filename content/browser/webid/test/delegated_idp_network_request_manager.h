@@ -9,6 +9,10 @@
 #include "content/browser/webid/test/mock_idp_network_request_manager.h"
 #include "third_party/blink/public/mojom/webid/federated_request.mojom.h"
 
+namespace net {
+class HttpRequestHeaders;
+}  // namespace net
+
 namespace url {
 class Origin;
 }  // namespace url
@@ -30,6 +34,8 @@ class DelegatedIdpNetworkRequestManager : public MockIdpNetworkRequestManager {
       const DelegatedIdpNetworkRequestManager&) = delete;
 
   void FetchWellKnown(const GURL& provider,
+                      int brand_icon_ideal_size,
+                      int brand_icon_minimum_size,
                       FetchWellKnownCallback callback) override;
   void FetchConfig(const GURL& provider,
                    int idp_brand_icon_ideal_size,
@@ -46,7 +52,8 @@ class DelegatedIdpNetworkRequestManager : public MockIdpNetworkRequestManager {
   void SendTokenRequest(
       const GURL& token_url,
       const std::string& account,
-      const std::string& url_encoded_post_data,
+      const std::string& post_data,
+      const net::HttpRequestHeaders& extra_headers,
       bool idp_blindness,
       TokenRequestCallback callback,
       ContinueOnCallback continue_on,

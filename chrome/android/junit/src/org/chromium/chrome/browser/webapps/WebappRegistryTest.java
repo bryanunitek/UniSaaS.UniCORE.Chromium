@@ -42,11 +42,11 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Feature;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.ShortcutHelper;
 import org.chromium.chrome.browser.browserservices.TwaValidator;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
 import org.chromium.chrome.browser.browserservices.permissiondelegation.InstalledWebappPermissionStore;
-import org.chromium.chrome.browser.browsing_data.UrlFilters;
 import org.chromium.chrome.test.util.browser.webapps.WebApkIntentDataProviderBuilder;
 import org.chromium.components.embedder_support.util.Origin;
 import org.chromium.url.GURL;
@@ -138,6 +138,126 @@ public class WebappRegistryTest {
 
     @Test
     @Feature({"Webapp"})
+    public void testFirstFullLoadSetsStoragesLoadedAndNotifies() throws Exception {
+        addWebappsToRegistry("first");
+        WebappRegistry.resetWithoutLoadingForTesting();
+        WebappRegistry registry = WebappRegistry.getInstance();
+        // Observers read the state in the callback, e.g. LocationBarMediator via
+        // WebappRegistryAppInstalledDelegate.
+        List<Boolean> loadedAtNotify = new ArrayList<>();
+        WebappRegistry.Observer observer = () -> loadedAtNotify.add(registry.areStoragesLoaded());
+        registry.registerObserver(observer);
+        assertFalse(registry.areStoragesLoaded());
+
+        // A warm-up for one id, e.g. for a WebappActivity, loads its storage but is not a full
+        // load.
+        WebappRegistry.warmUpSharedPrefsForId("first");
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertNotNull(registry.getWebappDataStorage("first"));
+        assertFalse(registry.areStoragesLoaded());
+        assertEquals(List.of(false), loadedAtNotify);
+
+        // The first full load runs off the UI thread, as in deferred startup. It ends when the UI
+        // thread runs the posted task, and it notifies, also with no new storage to load.
+        Thread warmUpThread = new Thread(WebappRegistry::warmUpSharedPrefs);
+        warmUpThread.start();
+        warmUpThread.join();
+        assertFalse(registry.areStoragesLoaded());
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertTrue(registry.areStoragesLoaded());
+        assertEquals(List.of(false, true), loadedAtNotify);
+
+        // A later full load that loads nothing does not notify.
+        WebappRegistry.warmUpSharedPrefs();
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertTrue(registry.areStoragesLoaded());
+        assertEquals(List.of(false, true), loadedAtNotify);
+        registry.unregisterObserver(observer);
+    }
+
+    @Test
+    @Feature({"Webapp"})
+    public void testLoadStoragesAsyncStartsOneLoadOffUiThread() throws Exception {
+        addWebappsToRegistry("first");
+        WebappRegistry.resetWithoutLoadingForTesting();
+        WebappRegistry registry = WebappRegistry.getInstance();
+        WebappRegistry.Observer observer = mock(WebappRegistry.Observer.class);
+        registry.registerObserver(observer);
+
+        // Each omnibox read before the load asks for it. The load reads from disk, so it does not
+        // run inline on the UI thread.
+        registry.loadStoragesAsync();
+        registry.loadStoragesAsync();
+        assertFalse(registry.areStoragesLoaded());
+        assertNull(registry.getWebappDataStorage("first"));
+        assertEquals(1, RobolectricUtil.runAllBackgroundAndUi()); // One load, on a worker.
+        assertTrue(registry.areStoragesLoaded());
+        assertNotNull(registry.getWebappDataStorage("first"));
+        verify(observer).onOriginsWithInstalledAppChanged();
+
+        // Later requests, and the load in deferred startup, load nothing new: no notification.
+        registry.loadStoragesAsync();
+        WebappRegistry.warmUpSharedPrefs();
+        RobolectricUtil.runAllBackgroundAndUi();
+        verify(observer).onOriginsWithInstalledAppChanged();
+        registry.unregisterObserver(observer);
+
+        // If deferred startup started the first full load, a request posts no other load.
+        WebappRegistry.resetWithoutLoadingForTesting();
+        WebappRegistry.warmUpSharedPrefs(); // Runs inline on the UI thread in this test.
+        WebappRegistry.getInstance().loadStoragesAsync();
+        assertEquals(0, RobolectricUtil.runAllBackgroundAndUi());
+
+        // If deferred startup starts the first full load after a request posted one, the posted
+        // load does not open the storages again.
+        List<String> openedIds = new ArrayList<>();
+        WebappDataStorage.setFactoryForTests(
+                new WebappDataStorage.Factory() {
+                    @Override
+                    public WebappDataStorage create(String webappId) {
+                        openedIds.add(webappId);
+                        return super.create(webappId);
+                    }
+                });
+        WebappRegistry.resetWithoutLoadingForTesting();
+        WebappRegistry.getInstance().loadStoragesAsync();
+        WebappRegistry.warmUpSharedPrefs(); // Runs inline on the UI thread in this test.
+        assertTrue(WebappRegistry.getInstance().areStoragesLoaded());
+        assertEquals(1, RobolectricUtil.runAllBackgroundAndUi()); // The posted load runs.
+        assertEquals(List.of("first"), openedIds);
+    }
+
+    @Test
+    @Feature({"Webapp"})
+    public void testOverlappingFullLoadsRecordAndNotifyOnce() throws Exception {
+        addWebappsToRegistry("first");
+        WebappRegistry.resetWithoutLoadingForTesting();
+        WebappRegistry registry = WebappRegistry.getInstance();
+        WebappRegistry.Observer observer = mock(WebappRegistry.Observer.class);
+        registry.registerObserver(observer);
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher("WebApk.WebappRegistry.NumberOfOrigins", 0);
+
+        // Two full loads off the UI thread, for example from loadStoragesAsync() and deferred
+        // startup, both open "first" before the UI thread adds it.
+        for (int i = 0; i < 2; i++) {
+            Thread warmUpThread = new Thread(WebappRegistry::warmUpSharedPrefs);
+            warmUpThread.start();
+            warmUpThread.join();
+        }
+        assertFalse(registry.areStoragesLoaded());
+
+        // Only the first load records the WebAPK count, and only it adds "first", so the
+        // observers are notified once.
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertTrue(registry.areStoragesLoaded());
+        watcher.assertExpected();
+        verify(observer).onOriginsWithInstalledAppChanged();
+        registry.unregisterObserver(observer);
+    }
+
+    @Test
+    @Feature({"Webapp"})
     public void testWebappRegistrationAddsToSharedPrefs() throws Exception {
         registerWebappWithId("test", null);
         Set<String> actual = getRegisteredWebapps();
@@ -225,7 +345,7 @@ public class WebappRegistryTest {
         // Partial deletion.
         WebappRegistry.getInstance()
                 .unregisterWebappsForUrlsImpl(
-                        new UrlFilters.OneUrl("http://example.com/index.html"));
+                        url -> TextUtils.equals(url, "http://example.com/index.html"));
 
         Set<String> registeredWebapps = getRegisteredWebapps();
         assertEquals(2, registeredWebapps.size());
@@ -235,7 +355,7 @@ public class WebappRegistryTest {
         }
 
         // Full deletion.
-        WebappRegistry.getInstance().unregisterWebappsForUrlsImpl(new UrlFilters.AllUrls());
+        WebappRegistry.getInstance().unregisterWebappsForUrlsImpl(url -> true);
         assertTrue(getRegisteredWebapps().isEmpty());
     }
 
@@ -263,7 +383,7 @@ public class WebappRegistryTest {
         // Partial deletion.
         WebappRegistry.getInstance()
                 .unregisterWebappsForUrlsImpl(
-                        new UrlFilters.OneUrl("http://example.com/index.html"));
+                        url -> TextUtils.equals(url, "http://example.com/index.html"));
 
         for (String appName : apps.keySet()) {
             SharedPreferences webAppPrefs =
@@ -275,7 +395,7 @@ public class WebappRegistryTest {
         }
 
         // Full deletion.
-        WebappRegistry.getInstance().unregisterWebappsForUrlsImpl(new UrlFilters.AllUrls());
+        WebappRegistry.getInstance().unregisterWebappsForUrlsImpl(url -> true);
         for (String appName : apps.keySet()) {
             SharedPreferences webAppPrefs =
                     ContextUtils.getApplicationContext()
@@ -529,7 +649,7 @@ public class WebappRegistryTest {
 
         // Clear data for |webapp1Url|.
         WebappRegistry.getInstance()
-                .clearWebappHistoryForUrlsImpl(new UrlFilters.OneUrl(webapp1Url));
+                .clearWebappHistoryForUrlsImpl(url -> TextUtils.equals(url, webapp1Url));
 
         Set<String> actual = getRegisteredWebapps();
         assertEquals(2, actual.size());
@@ -563,7 +683,7 @@ public class WebappRegistryTest {
         assertEquals(webapp2Url, actualUrl);
 
         // Clear data for all urls.
-        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(new UrlFilters.AllUrls());
+        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(url -> true);
 
         // Verify that the last used time for both web apps is WebappDataStorage.TIMESTAMP_INVALID.
         actualLastUsed =
@@ -600,7 +720,7 @@ public class WebappRegistryTest {
                         .getSharedPreferences(
                                 WebappDataStorage.SHARED_PREFS_FILE_PREFIX + "webapp",
                                 Context.MODE_PRIVATE);
-        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(new UrlFilters.AllUrls());
+        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(url -> true);
 
         // Open the webapp up and set the last used time.
         WebappRegistry.getInstance().getWebappDataStorage("webapp").updateLastUsedTime();
@@ -635,7 +755,7 @@ public class WebappRegistryTest {
                 webappPrefs.getString(WebappDataStorage.KEY_SCOPE, WebappDataStorage.URL_INVALID);
         assertEquals(webappScope, actualScope);
 
-        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(new UrlFilters.AllUrls());
+        WebappRegistry.getInstance().clearWebappHistoryForUrlsImpl(url -> true);
 
         // Update the webapp from the intent again.
         WebappDataStorage storage = WebappRegistry.getInstance().getWebappDataStorage("webapp");

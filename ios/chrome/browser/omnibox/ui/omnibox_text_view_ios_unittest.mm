@@ -37,6 +37,8 @@
 
 namespace {
 
+NSString* const kTestOmniboxText = @"omnibox test string";
+
 class OmniboxTextViewIOSTest : public PlatformTest {
  protected:
   void SetUp() override {
@@ -194,21 +196,6 @@ TEST_F(OmniboxTextViewIOSTest, KeyCommandsForComposebox) {
   EXPECT_TRUE(hasShiftReturn);
 }
 
-// Tests that key commands for LocationBar do not include return keys.
-TEST_F(OmniboxTextViewIOSTest, KeyCommandsForLocationBar) {
-  text_view_ = [[OmniboxTextViewIOS alloc]
-            initWithFrame:CGRectMake(0, 0, 100, 100)
-                textColor:[UIColor colorWithWhite:0 alpha:1]
-                tintColor:[UIColor colorWithRed:0 green:0 blue:1 alpha:1]
-      presentationContext:OmniboxPresentationContext::kLocationBar];
-
-  NSArray<UIKeyCommand*>* commands = text_view_.keyCommands;
-
-  for (UIKeyCommand* command in commands) {
-    EXPECT_NSNE(command.input, @"\r");
-  }
-}
-
 // Tests canPerformAction for Shift+Return is always enabled.
 TEST_F(OmniboxTextViewIOSTest, CanPerformActionShiftReturn) {
   EXPECT_TRUE([text_view_
@@ -242,7 +229,7 @@ TEST_F(OmniboxTextViewIOSTest, TextInputShouldReturnOnNewline) {
                        shouldChangeTextInRange:NSMakeRange(0, 0)
                                replacementText:@"\n"];
 
-  [delegateMock verify];
+  EXPECT_OCMOCK_VERIFY(delegateMock);
   EXPECT_EQ(0, user_action_tester.GetActionCount(
                    "IOS.Omnibox.PhysicalKeyboardShiftReturn"));
 }
@@ -260,7 +247,7 @@ TEST_F(OmniboxTextViewIOSTest, TextInputShouldReturnOnCarriageReturn) {
                        shouldChangeTextInRange:NSMakeRange(0, 0)
                                replacementText:@"\r"];
 
-  [delegateMock verify];
+  EXPECT_OCMOCK_VERIFY(delegateMock);
   EXPECT_EQ(0, user_action_tester.GetActionCount(
                    "IOS.Omnibox.PhysicalKeyboardShiftReturn"));
 }
@@ -283,7 +270,7 @@ TEST_F(OmniboxTextViewIOSTest, TextInputShouldNotReturnOnParagraphSeparator) {
                                              replacementText:@"\u2029"];
   EXPECT_TRUE(result);
 
-  [delegateMock verify];
+  EXPECT_OCMOCK_VERIFY(delegateMock);
   EXPECT_EQ(0, user_action_tester.GetActionCount(
                    "IOS.Omnibox.PhysicalKeyboardShiftReturn"));
 }
@@ -419,6 +406,17 @@ TEST_F(OmniboxTextViewIOSTest,
 
   EXPECT_LT([text_view_ singleLineHeight], regular_line_height);
   EXPECT_NSEQ(text_view_.placeholderLabel.font, text_view_.font);
+}
+
+// Tests that `cut:` delegates to `textInputDidCut:`.
+TEST_F(OmniboxTextViewIOSTest, CutDelegatesToTextInputDelegate) {
+  OCMockObject<OmniboxTextInputDelegate>* mock_delegate =
+      OCMProtocolMock(@protocol(OmniboxTextInputDelegate));
+  text_view_.text = kTestOmniboxText;
+  text_view_.omniboxTextInputDelegate = mock_delegate;
+  OCMExpect([mock_delegate textInputDidCut:text_view_]);
+  [text_view_ cut:nil];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 }  // namespace

@@ -123,7 +123,7 @@ BASE_FEATURE(kPolicyUserInfoFetcherUseOmitBugWorkaround,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCbcmRequireErrorDetailForUnenrollment,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kRemoteCommandsRetryOnPolicyKeyChange,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -140,4 +140,6 @@ BASE_FEATURE(kQueueContendingDMServerRequests,
 const base::FeatureParam<base::TimeDelta> kDMServerRequestQueueSlotTimeout{
     &kQueueContendingDMServerRequests, "slot_timeout", base::Seconds(15)};
 
+BASE_FEATURE(kReportingAcceptExpectedMimeTypeFromProxy,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 }  // namespace policy::features

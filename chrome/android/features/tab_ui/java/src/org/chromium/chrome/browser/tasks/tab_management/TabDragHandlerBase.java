@@ -235,7 +235,7 @@ public abstract class TabDragHandlerBase
         return true;
     }
 
-    protected boolean canStartGroupDrag(Token tabGroupId) {
+    protected boolean canStartGroupDrag(TabGroupId tabGroupId) {
         if (isDragAlreadyInProgress()) {
             return false;
         }
@@ -257,7 +257,7 @@ public abstract class TabDragHandlerBase
             if (IncognitoUtils.shouldOpenIncognitoAsWindow()) {
                 @SupportedProfileType
                 int profileType =
-                        getCurrentModel().isIncognitoBranded()
+                        getCurrentModel().isOffTheRecord()
                                 ? SupportedProfileType.OFF_THE_RECORD
                                 : SupportedProfileType.REGULAR;
                 return MultiWindowUtils.getVisibleTabbedTaskCount(profileType) > 1;
@@ -267,8 +267,8 @@ public abstract class TabDragHandlerBase
         return true;
     }
 
-    private boolean shouldAllowGroupDragToCreateInstance(Token groupId) {
-        int groupSize = getCurrentModel().getTabCountForGroup(TabGroupId.fromRawToken(groupId));
+    private boolean shouldAllowGroupDragToCreateInstance(TabGroupId groupId) {
+        int groupSize = getCurrentModel().getTabCountForGroup(groupId);
         return getTabModelSelector().getTotalTabCount() > groupSize;
     }
 
@@ -393,9 +393,9 @@ public abstract class TabDragHandlerBase
      * @param tabGroupId The ID of the tab group being dragged.
      * @return The {@link ChromeDropDataAndroid} describing the dragged tab group.
      */
-    protected ChromeDropDataAndroid prepareGroupDropData(Token tabGroupId) {
+    protected ChromeDropDataAndroid prepareGroupDropData(TabGroupId tabGroupId) {
         TabModel tabModel = getCurrentModel();
-        List<Tab> groupedTabs = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+        List<Tab> groupedTabs = tabModel.getTabsInGroup(tabGroupId);
         int windowId = getWindowId();
         TabGroupMetadata metadata =
                 TabGroupMetadataExtractor.extractTabGroupMetadata(

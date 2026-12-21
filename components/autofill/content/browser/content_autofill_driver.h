@@ -41,6 +41,7 @@ class AutofillVisibilityObserver;
 
 class ContentAutofillDriverFactory;
 class AutofillDriverRouter;
+struct EmailVerificationParams;
 
 // ContentAutofillDriver drives the Autofill flow in the browser process based
 // on communication from the renderer and from the external world.
@@ -246,10 +247,10 @@ class ContentAutofillDriver : public AutofillDriver,
                         mojom::ActionPersistence action_persistence,
                         const FieldGlobalId& field_id,
                         const std::u16string& value) override;
-  void GetNonceForEmailVerification(
+  void GetEmailVerificationParams(
       FieldGlobalId email_field_id,
-      base::OnceCallback<void(const std::optional<std::string>&)> callback)
-      override;
+      base::OnceCallback<void(const std::optional<EmailVerificationParams>&)>
+          callback) override;
   void SendEmailVerificationToken(FieldGlobalId email_field_id,
                                   const std::string& email,
                                   const std::string& token) override;
@@ -331,7 +332,6 @@ class ContentAutofillDriver : public AutofillDriver,
   void TextFieldValueChanged(const FormData& form,
                              FieldRendererId field_id,
                              base::TimeTicks timestamp) final;
-  void TextFieldDidScroll(const FormData& form, FieldRendererId field_id) final;
   void FormWithEmailVerificationTokenSubmitted(
       const FormData& form,
       FieldRendererId email_field_id) final;

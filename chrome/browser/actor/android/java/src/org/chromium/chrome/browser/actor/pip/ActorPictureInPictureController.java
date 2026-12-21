@@ -44,6 +44,8 @@ import org.chromium.chrome.browser.actor.notifications.ActorBroadcastReceiver;
 import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
 import org.chromium.chrome.browser.actor.ui.R;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
+import org.chromium.chrome.browser.notifications.permissions.NotificationPermissionChangeNotifier;
 import org.chromium.chrome.browser.offscreen_rendering.OffscreenRenderingManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
@@ -56,6 +58,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -82,6 +85,20 @@ public class ActorPictureInPictureController
     private final Callback<Boolean> mOnPipChangedCallback;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
 
+    private final NotificationPermissionChangeNotifier.Observer mNotificationPermissionObserver =
+            new NotificationPermissionChangeNotifier.Observer() {
+                @Override
+                public void onAppNotificationPermissionChanged(boolean enabled) {
+                    onNotificationPermissionChanged();
+                }
+
+                @Override
+                public void onNotificationChannelStateChanged(String channelId, boolean enabled) {
+                    if (ChromeChannelDefinitions.ChannelId.ACTOR.equals(channelId)) {
+                        onNotificationPermissionChanged();
+                    }
+                }
+            };
     private @Nullable ActorKeyedService mActorService;
     private boolean mInActorPiP;
     private boolean mIsPipEnabled;
@@ -111,6 +128,31 @@ public class ActorPictureInPictureController
             Callback<Boolean> toggleGlicCallback,
             Size lastNormalSizeBeforePip,
             Callback<Boolean> onPipChangedCallback) {
+        this(
+                activity,
+                profileSupplier,
+                rootViewSupplier,
+                tabModelSelectorSupplier,
+                hideTabSwitcherCallback,
+                toggleGlicCallback,
+                lastNormalSizeBeforePip,
+                onPipChangedCallback,
+                // Use a sequenced runner so async setPictureInPictureParams IPCs stay off the UI
+                // thread while preserving FIFO order.
+                PostTask.createSequencedTaskRunner(TaskTraits.USER_VISIBLE_MAY_BLOCK));
+    }
+
+    @VisibleForTesting
+    ActorPictureInPictureController(
+            ComponentActivity activity,
+            Supplier<@Nullable Profile> profileSupplier,
+            Supplier<@Nullable ViewGroup> rootViewSupplier,
+            Supplier<@Nullable TabModelSelector> tabModelSelectorSupplier,
+            Runnable hideTabSwitcherCallback,
+            Callback<Boolean> toggleGlicCallback,
+            Size lastNormalSizeBeforePip,
+            Callback<Boolean> onPipChangedCallback,
+            Executor pipExecutor) {
         mActivity = activity;
         mProfileSupplier = profileSupplier;
         mRootViewSupplier = rootViewSupplier;
@@ -119,14 +161,12 @@ public class ActorPictureInPictureController
         mToggleGlicCallback = toggleGlicCallback;
         mLastNormalSizeBeforePip = lastNormalSizeBeforePip;
         mOnPipChangedCallback = onPipChangedCallback;
-        // Use a sequenced runner so async setPictureInPictureParams IPCs stay off the UI thread
-        // while preserving FIFO order.
-        mPipDelegate =
-                new BasicPictureInPicture(
-                        activity,
-                        PostTask.createSequencedTaskRunner(TaskTraits.USER_VISIBLE_MAY_BLOCK));
+        // Initialize the AndroidX PiP delegate.
+        // Activity extends ComponentActivity, so this is valid.
+        mPipDelegate = new BasicPictureInPicture(activity, pipExecutor);
         mPipDelegate.addOnPictureInPictureEventListener(
                 ContextCompat.getMainExecutor(activity), this);
+        NotificationPermissionChangeNotifier.addObserver(mNotificationPermissionObserver);
         updatePipState();
     }
 
@@ -158,6 +198,14 @@ public class ActorPictureInPictureController
         if (service == null || service.getActiveTasksCount() <= 0) return false;
         // Checked last because it queries NotificationManager over Binder on the UI thread.
         return !ActorUtils.isBackgroundActuationEnabled();
+    }
+
+    // Notification permission decides whether a task runs in the background or in PiP. A change
+    // while already in PiP leaves the Pause/Resume actions in place until the next task state
+    // change or exitPictureInPicture() refreshes the PiP state.
+    private void onNotificationPermissionChanged() {
+        if (mInActorPiP) return;
+        updatePipState();
     }
 
     /** Returns the current tab being acted upon by the active Actor task. */
@@ -480,6 +528,8 @@ public class ActorPictureInPictureController
             mPipOverlayCoordinator.destroy();
             mPipOverlayCoordinator = null;
         }
+
+        NotificationPermissionChangeNotifier.removeObserver(mNotificationPermissionObserver);
 
         if (mActorService != null) {
             // With background actuation, tasks outlive the activity and continue in the

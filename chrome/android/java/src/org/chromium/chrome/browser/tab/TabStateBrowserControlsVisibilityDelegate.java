@@ -9,13 +9,16 @@ import static org.chromium.build.NullUtil.assertNonNull;
 import android.annotation.SuppressLint;
 import android.os.Handler;
 import android.os.Message;
+import android.util.ArrayMap;
 import android.util.ArraySet;
 
+import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.TimeUtils;
 import org.chromium.base.UserData;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.metrics.RecordHistogram;
@@ -41,6 +44,9 @@ import org.chromium.ui.base.WindowAndroid;
 import org.chromium.url.GURL;
 import org.chromium.url.Origin;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -64,6 +70,91 @@ public final class TabStateBrowserControlsVisibilityDelegate
 
     private static final long SECURITY_MIN_LOCKOUT_DURATION_MS = 1000;
 
+    // Classifying if a committed main-frame navigation for the Clank Omnibox minimization
+    // experiment leads to the omnibox being hidden or not. Used to only measure metrics. These
+    // values are persisted to logs. Entries should not be renumbered and numeric values should
+    // never be reused.
+    // LINT.IfChange(SameOriginMinimizationNavigationType)
+    @IntDef({
+        NavigationType.CROSS_ORIGIN,
+        NavigationType.SAME_ORIGIN_FROM_VISIBLE,
+        NavigationType.SAME_ORIGIN_FROM_HIDDEN,
+        NavigationType.SAME_ORIGIN_FALLBACK_SHOWN_ON_SLOW_LOAD,
+        NavigationType.SAME_ORIGIN_NOT_CANDIDATE,
+        NavigationType.NUM_ENTRIES
+    })
+    @Retention(RetentionPolicy.SOURCE)
+    @VisibleForTesting
+    @interface NavigationType {
+        int CROSS_ORIGIN = 0;
+        int SAME_ORIGIN_FROM_VISIBLE = 1;
+        int SAME_ORIGIN_FROM_HIDDEN = 2;
+        int SAME_ORIGIN_FALLBACK_SHOWN_ON_SLOW_LOAD = 3;
+        int SAME_ORIGIN_NOT_CANDIDATE = 4;
+
+        int NUM_ENTRIES = 5;
+    }
+
+    // LINT.ThenChange(//tools/metrics/histograms/metadata/android/enums.xml:SameOriginMinimizationNavigationType)
+
+    private static final String NAVIGATION_TYPE_HISTOGRAM =
+            "Android.SameOriginMinimization.NavigationType";
+
+    // Android.SameOriginMinimization.PostNavTimeTo{Action}. One name per <variant> in
+    // histograms.xml.
+    private static final String POST_NAV_TIME_TO_BACK_HISTOGRAM =
+            "Android.SameOriginMinimization.PostNavTimeToBack";
+    private static final String POST_NAV_TIME_TO_APP_BACKGROUNDED_HISTOGRAM =
+            "Android.SameOriginMinimization.PostNavTimeToAppBackgrounded";
+
+    private static final long POST_NAV_TIME_MIN_MS = 1;
+    // An action at or after it records no sample.
+    private static final long POST_NAV_TIME_MAX_MS = 15_000;
+    private static final int POST_NAV_TIME_NUM_BUCKETS = 50;
+
+    /**
+     * Stopwatch for Android.SameOriginMinimization.PostNavTimeTo{Action}. Measures the time from
+     * the commit of a page to the first measured action on that page. Used for metrics only.
+     */
+    private static final class PostNavStopwatch {
+        private static final long NOT_RUNNING = -1;
+
+        // TimeUtils.uptimeMillis() at the commit of the measured page, or NOT_RUNNING.
+        private long mStartUptimeMs = NOT_RUNNING;
+
+        /** Starts to measure a page that just committed. Replaces an earlier measurement. */
+        void start() {
+            mStartUptimeMs = TimeUtils.uptimeMillis();
+        }
+
+        /** Stops the measurement. Nothing is recorded until the next start(). */
+        void stop() {
+            mStartUptimeMs = NOT_RUNNING;
+        }
+
+        /**
+         * Records {@code histogramName} if the stopwatch runs and the limit has not passed. Stops
+         * the stopwatch in every case, because the first action ends the measurement. The only
+         * place that records PostNavTimeTo{Action}.
+         *
+         * @param histogramName One of the POST_NAV_TIME_TO_*_HISTOGRAM names.
+         */
+        void recordAndStop(String histogramName) {
+            if (mStartUptimeMs == NOT_RUNNING) return;
+
+            long elapsedMs = TimeUtils.uptimeMillis() - mStartUptimeMs;
+            if (elapsedMs < POST_NAV_TIME_MAX_MS) {
+                RecordHistogram.recordCustomTimesHistogram(
+                        histogramName,
+                        elapsedMs,
+                        POST_NAV_TIME_MIN_MS,
+                        POST_NAV_TIME_MAX_MS,
+                        POST_NAV_TIME_NUM_BUCKETS);
+            }
+            stop();
+        }
+    }
+
     private static boolean sDisableLoadingCheck;
 
     private final Tab mTab;
@@ -82,6 +173,17 @@ public final class TabStateBrowserControlsVisibilityDelegate
     // Always a subset of mOutstandingNavigations.
     private final Set<Long> mKeepHiddenNavigationIds = new ArraySet<>();
 
+    // Used for metrics recording only. Outstanding navigations, keyed by navigation ID, with the
+    // NavigationType that each one records if it commits same-origin. CROSS_ORIGIN is never
+    // stored, because only the commit knows the final origin. A navigation that starts in a tab
+    // that the experiment does not cover (for example a Custom Tab) is not stored, so it records
+    // nothing even if the tab moves to the browser app before it finishes.
+    private final Map<Long, Integer> mPendingNavigationTypesForMetrics = new ArrayMap<>();
+
+    // Used for metrics recording only. Runs for the current page if that page committed as
+    // SAME_ORIGIN_FROM_VISIBLE or SAME_ORIGIN_FROM_HIDDEN.
+    private final PostNavStopwatch mPostNavStopwatch = new PostNavStopwatch();
+
     @SuppressLint("HandlerLeak")
     private final Handler mHandler =
             new Handler() {
@@ -92,6 +194,16 @@ public final class TabStateBrowserControlsVisibilityDelegate
                         if (!mIsFullscreenWaitingForLoad) return;
                         updateWaitingForLoad(false);
                     } else if (msg.what == MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD) {
+                        // Count only the navigations where the fallback revealed the Omnibox,
+                        // not the user. If the user or another lock already shows the toolbar,
+                        // the navigation stays `SAME_ORIGIN_FROM_HIDDEN`.
+                        if (canHideBrowserControls(/* ignoreLoadLock= */ false)
+                                && isToolbarScrolledOffScreen()) {
+                            for (Long id : mKeepHiddenNavigationIds) {
+                                mPendingNavigationTypesForMetrics.replace(
+                                        id, NavigationType.SAME_ORIGIN_FALLBACK_SHOWN_ON_SLOW_LOAD);
+                            }
+                        }
                         lockKeptHiddenNavigations();
                     }
                 }
@@ -128,23 +240,63 @@ public final class TabStateBrowserControlsVisibilityDelegate
                             Tab tab, NavigationHandle navigation) {
                         if (navigation.isSameDocument()) return;
 
+                        // Metrics only. A Back from the browser UI. A Back that the page starts
+                        // (history.back()) is not counted.
+                        if (navigation.isBack() && !navigation.isRendererInitiated()) {
+                            mPostNavStopwatch.recordAndStop(POST_NAV_TIME_TO_BACK_HISTOGRAM);
+                        }
+
                         boolean changed = mOutstandingNavigations.add(navigation.getNavigationId());
                         RecordHistogram.recordBooleanHistogram(
                                 "Android.BrowserControls.OutstandingChangedOnStart", changed);
 
                         mHandler.removeMessages(MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD);
 
-                        int fallbackShowAfterMs =
-                                BrowserControlsUtils.getSameOriginOmniboxFallbackShowAfterMs();
-                        if (shouldKeepControlsHiddenOnStart(navigation, fallbackShowAfterMs)) {
-                            mKeepHiddenNavigationIds.add(navigation.getNavigationId());
-                            // Keep the deadline of the first kept-hidden navigation while any
-                            // kept-hidden navigation is in flight.
-                            if (!mHandler.hasMessages(MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD)) {
-                                mHandler.sendEmptyMessageDelayed(
-                                        MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD, fallbackShowAfterMs);
+                        boolean isCandidateExceptToolbar =
+                                isOmniboxMinimizationCandidateExceptToolbar(
+                                        navigation, /* ignoreLoadLock= */ false);
+                        boolean isCandidateToKeepOmniboxHidden =
+                                isCandidateExceptToolbar && isToolbarScrolledOffScreen();
+
+                        // The type that the navigation records if it commits same-origin.
+                        // CROSS_ORIGIN is decided only at commit.
+                        @NavigationType int pendingType;
+                        if (isCandidateToKeepOmniboxHidden) {
+                            pendingType = NavigationType.SAME_ORIGIN_FROM_HIDDEN;
+                        } else if (isCandidateExceptToolbar) {
+                            pendingType = NavigationType.SAME_ORIGIN_FROM_VISIBLE;
+                        } else if (isOmniboxMinimizationCandidateExceptToolbar(
+                                navigation, /* ignoreLoadLock= */ true)) {
+                            // Metrics only. The navigation fails the candidate check only because
+                            // the load lock is on, and the load lock keeps the Omnibox visible.
+                            pendingType = NavigationType.SAME_ORIGIN_FROM_VISIBLE;
+                        } else {
+                            pendingType = NavigationType.SAME_ORIGIN_NOT_CANDIDATE;
+                        }
+
+                        // Only navigations that start in an eligible tab are tracked for metrics.
+                        if (isTabEligibleForOmniboxMinimization(mTab)) {
+                            mPendingNavigationTypesForMetrics.put(
+                                    navigation.getNavigationId(), pendingType);
+                        }
+
+                        if (isCandidateToKeepOmniboxHidden) {
+                            int fallbackShowAfterMs =
+                                    BrowserControlsUtils.getSameOriginOmniboxFallbackShowAfterMs();
+                            if (fallbackShowAfterMs > 0) {
+                                // Greater than zero values of `fallbackShowAfterMs` mean that the
+                                // feature flag for hiding of the omnibox on same origin navigations
+                                // is enabled, and as such, the omnibox can be hidden. Track the
+                                // navigation in `mKeepHiddenNavigationIds` to do so.
+                                mKeepHiddenNavigationIds.add(navigation.getNavigationId());
+                                // Keep the deadline of the first kept-hidden navigation while any
+                                // kept-hidden navigation is in flight.
+                                if (!mHandler.hasMessages(MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD)) {
+                                    mHandler.sendEmptyMessageDelayed(
+                                            MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD, fallbackShowAfterMs);
+                                }
+                                return;
                             }
-                            return;
                         }
                         boolean safe = WebDistillerUrlUtils.isDistilledPage(navigation.getUrl());
                         updateWaitingForLoad(!safe);
@@ -161,6 +313,11 @@ public final class TabStateBrowserControlsVisibilityDelegate
                                 "Android.BrowserControls.OutstandingChangedOnFinish", changed);
 
                         onKeptHiddenNavigationFinished(navigation);
+                        // Null if the navigation was not stored at start.
+                        @Nullable Integer typeAtStart =
+                                mPendingNavigationTypesForMetrics.remove(
+                                        navigation.getNavigationId());
+                        recordNavigationMetrics(navigation, typeAtStart);
 
                         if (mOutstandingNavigations.isEmpty()) {
                             mHandler.removeMessages(MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD);
@@ -174,6 +331,12 @@ public final class TabStateBrowserControlsVisibilityDelegate
 
                     @Override
                     public void onHidden(Tab tab, @TabHidingType int type) {
+                        if (type == TabHidingType.ACTIVITY_HIDDEN) {
+                            mPostNavStopwatch.recordAndStop(
+                                    POST_NAV_TIME_TO_APP_BACKGROUNDED_HISTOGRAM);
+                        } else {
+                            mPostNavStopwatch.stop();
+                        }
                         mHandler.removeMessages(MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD);
                         // While a main frame navigation is still in flight the controls must stay
                         // locked when the tab is shown again, otherwise hiding and showing the tab
@@ -207,6 +370,7 @@ public final class TabStateBrowserControlsVisibilityDelegate
                             // Cancel the slow-load timer and lock this delegate when the tab
                             // detaches from its activity.
                             lockKeptHiddenNavigations();
+                            mPostNavStopwatch.stop();
                         } else {
                             updateVisibilityConstraints();
                         }
@@ -214,6 +378,7 @@ public final class TabStateBrowserControlsVisibilityDelegate
 
                     @Override
                     public void onCrash(Tab tab) {
+                        mPostNavStopwatch.stop();
                         mIsFocusedNodeEditable = false;
                     }
 
@@ -247,6 +412,10 @@ public final class TabStateBrowserControlsVisibilityDelegate
         detachImeObserver();
         mWebContents = contents;
         lockKeptHiddenNavigations();
+        // Navigations of the previous WebContents never finish here, so drop their IDs.
+        mPendingNavigationTypesForMetrics.clear();
+        // The page of the previous WebContents is gone.
+        mPostNavStopwatch.stop();
 
         if (mWebContents == null) return;
 
@@ -267,8 +436,14 @@ public final class TabStateBrowserControlsVisibilityDelegate
      * can be hidden or must stay locked visible.
      *
      * @param recordMetrics Whether to record {@code Android.BrowserControls.LockedByTabState}.
+     * @param ignoreLoadLock Whether to answer as if the load lock was not active. Only the
+     *     NavigationType metric passes true.
      */
-    private boolean enableHidingBrowserControlsDueToLockState(boolean recordMetrics) {
+    private boolean enableHidingBrowserControlsDueToLockState(
+            boolean recordMetrics, boolean ignoreLoadLock) {
+        // LockedByTabState must include the load lock, which ignoreLoadLock leaves out.
+        assert !(recordMetrics && ignoreLoadLock);
+
         WebContents webContents = mTab.getWebContents();
         if (webContents == null || webContents.isDestroyed()) return false;
 
@@ -279,7 +454,7 @@ public final class TabStateBrowserControlsVisibilityDelegate
                         && !mTab.isShowingErrorPage()
                         && !mTab.isRendererUnresponsive()
                         && !mTab.isHidden()
-                        && !mIsFullscreenWaitingForLoad
+                        && (ignoreLoadLock || !mIsFullscreenWaitingForLoad)
                         // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not
                         // belong in Tab logic. They should be moved to application level checks.
                         && !ChromeAccessibilityUtil.get().isAccessibilityEnabled()
@@ -292,33 +467,45 @@ public final class TabStateBrowserControlsVisibilityDelegate
         return enableHidingBrowserControls;
     }
 
-    /** Returns whether the browser controls are unlocked and allowed to stay hidden. */
-    private boolean canHideBrowserControls() {
+    /**
+     * Returns whether the browser controls are unlocked and allowed to stay hidden.
+     *
+     * @param ignoreLoadLock Whether to answer as if the load lock was not active. Only the
+     *     NavigationType metric passes true.
+     */
+    private boolean canHideBrowserControls(boolean ignoreLoadLock) {
         // Require that the composed visibility constraints are not forced to SHOWN or HIDDEN (such
-        // as during a transient show or fullscreen) and that no tab state locks the controls.
-        return TabBrowserControlsConstraintsHelper.getConstraints(mTab) == BrowserControlsState.BOTH
-                && enableHidingBrowserControlsDueToLockState(/* recordMetrics= */ false);
+        // as during a transient show or fullscreen) and that no tab state locks the controls. The
+        // load lock forces the constraints to SHOWN.
+        boolean constraintsAllowHiding =
+                (ignoreLoadLock && mIsFullscreenWaitingForLoad)
+                        || TabBrowserControlsConstraintsHelper.getConstraints(mTab)
+                                == BrowserControlsState.BOTH;
+        return constraintsAllowHiding
+                && enableHidingBrowserControlsDueToLockState(
+                        /* recordMetrics= */ false, ignoreLoadLock);
     }
 
     private boolean enableHidingBrowserControls() {
-        return enableHidingBrowserControlsDueToLockState(/* recordMetrics= */ true);
+        return enableHidingBrowserControlsDueToLockState(
+                /* recordMetrics= */ true, /* ignoreLoadLock= */ false);
     }
 
     /**
-     * Returns whether a navigation can skip the load lock ({@code ClankOmniboxMinimization} {@code
-     * hide_on_same_origin_nav} arm). A fallback delay of 0 ms or less shows the controls at once,
-     * so the navigation takes the lock.
+     * Returns whether a navigation passes every check that ClankOmniboxMinimization
+     * (arm=hide_on_same_origin_nav) needs to keep the Omnibox hidden, other than the toolbar
+     * position: the tab and the navigation both qualify. A navigation that passes is a candidate
+     * only if the toolbar is also scrolled off screen. Does not read the feature flag, so every arm
+     * classifies navigations alike.
      *
-     * @param fallbackShowAfterMs The slow-load fallback delay, which is 0 when {@link
-     *     BrowserControlsUtils#isHideOmniboxOnSameOriginNavEnabled()} is false.
+     * @param ignoreLoadLock Whether to answer as if the load lock was not active. Pass true for
+     *     metrics only, never to decide whether the Omnibox stays hidden.
      */
-    private boolean shouldKeepControlsHiddenOnStart(
-            NavigationHandle navigation, int fallbackShowAfterMs) {
-        if (fallbackShowAfterMs <= 0 || !canKeepOmniboxHiddenInTab(mTab)) return false;
-        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
-        return provider != null
-                && BrowserControlsUtils.isToolbarScrolledOffScreen(provider)
-                && canHideBrowserControls()
+    private boolean isOmniboxMinimizationCandidateExceptToolbar(
+            NavigationHandle navigation, boolean ignoreLoadLock) {
+        return getBrowserControlsStateProvider() != null
+                && canKeepOmniboxHiddenInTab(mTab)
+                && canHideBrowserControls(ignoreLoadLock)
                 && isSameOriginHttpOrHttpsNavigation(navigation)
                 && isEligibleNavigationType(navigation);
     }
@@ -360,15 +547,10 @@ public final class TabStateBrowserControlsVisibilityDelegate
      * @param tab The tab to evaluate.
      */
     public static boolean canKeepOmniboxHiddenInTab(Tab tab) {
+        if (!isTabEligibleForOmniboxMinimization(tab)) return false;
         // A hidden tab reads the controls offset of the foreground tab, and a detached tab retains
         // its previous WindowAndroid without setting isHidden(). Keep the load lock for both.
-        if (!tab.isTabInBrowser() || tab.isHidden() || tab.isDetachedFromActivity()) {
-            return false;
-        }
-        if (DeviceInfo.isAutomotive() || DeviceInfo.isTV() || DeviceInfo.isXr()) {
-            return false;
-        }
-        return true;
+        return !tab.isHidden() && !tab.isDetachedFromActivity();
     }
 
     /** Returns whether the initiator origin of a navigation is the origin of its URL. */
@@ -389,9 +571,66 @@ public final class TabStateBrowserControlsVisibilityDelegate
                 && targetUrl.getOrigin().equals(currentUrl.getOrigin());
     }
 
+    /**
+     * Returns whether {@code tab} is of a kind that ClankOmniboxMinimization covers: a tab in the
+     * browser app, not on an automotive, TV or XR device. This changes only when the tab moves
+     * between a Custom Tab and the browser. {@link #canKeepOmniboxHiddenInTab(Tab)} builds on this
+     * check.
+     */
+    private static boolean isTabEligibleForOmniboxMinimization(Tab tab) {
+        // Custom Tabs, TWAs and WebAPKs are not in the browser app.
+        if (!tab.isTabInBrowser()) return false;
+        return !DeviceInfo.isAutomotive() && !DeviceInfo.isTV() && !DeviceInfo.isXr();
+    }
+
+    /**
+     * Returns whether the toolbar and the layers that scroll with it are scrolled off screen. A
+     * non-scrollable strip above them (for example the edge-to-edge top scalp) can still be
+     * visible.
+     */
+    private boolean isToolbarScrolledOffScreen() {
+        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
+        return provider != null && BrowserControlsUtils.isToolbarScrolledOffScreen(provider);
+    }
+
     private @Nullable BrowserControlsStateProvider getBrowserControlsStateProvider() {
         // Not cached: the provider belongs to the activity, and the tab can change windows.
         return BrowserControlsStateProviderSupplier.getValueOrNullFrom(mTab.getWindowAndroid());
+    }
+
+    /**
+     * Records the Clank Omnibox Minimization metrics for a finished main-frame navigation. Runs in
+     * every experiment arm.
+     *
+     * @param typeAtStart The NavigationType stored in mPendingNavigationTypesForMetrics for the
+     *     navigation, or null if the navigation was not stored at start.
+     */
+    private void recordNavigationMetrics(
+            NavigationHandle navigation, @Nullable Integer typeAtStart) {
+        // An uncommitted navigation (204, download, abort) leaves the previous page on screen.
+        if (!navigation.hasCommitted()) return;
+        // A new page committed, so the page that the stopwatch measured is gone, regardless if the
+        // new commit is eligible for the Omnibox Minimization experiment or not.
+        mPostNavStopwatch.stop();
+        // Tabs that the experiment never covers would only add to the other buckets.
+        if (!isTabEligibleForOmniboxMinimization(mTab)) return;
+        // The navigation started in a tab that the experiment does not cover, and the tab moved to
+        // the browser app before the finish.
+        if (typeAtStart == null) return;
+
+        // A same-origin start can redirect to another origin before commit.
+        @NavigationType
+        int type = navigation.isSameOrigin() ? typeAtStart : NavigationType.CROSS_ORIGIN;
+        RecordHistogram.recordEnumeratedHistogram(
+                NAVIGATION_TYPE_HISTOGRAM, type, NavigationType.NUM_ENTRIES);
+        // Measure only a page that is on screen at commit. If the tab was hidden or detached while
+        // the navigation was in flight, the time would include a period without the user.
+        if ((type == NavigationType.SAME_ORIGIN_FROM_VISIBLE
+                        || type == NavigationType.SAME_ORIGIN_FROM_HIDDEN)
+                && !mTab.isHidden()
+                && !mTab.isDetachedFromActivity()) {
+            mPostNavStopwatch.start();
+        }
     }
 
     /**

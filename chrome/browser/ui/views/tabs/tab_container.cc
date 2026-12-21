@@ -41,6 +41,7 @@
 #include "ui/views/mouse_watcher_view_host.h"
 #include "ui/views/rect_based_targeting_utils.h"
 #include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 
 namespace {
 // When the window has a top drag handle, a thin strip at the top of
@@ -390,11 +391,27 @@ void TabContainer::OnGroupMoved(const tab_groups::TabGroupId& group) {
 void TabContainer::OnGroupContentsChanged(const tab_groups::TabGroupId& group) {
   // If a tab was removed, the underline bounds might be stale.
   group_views_[group]->UpdateBounds();
+  // Group underline and active tab stroke colors can also change without
+  // bounds changing (e.g. when agent group state changes).
+  group_views_[group]->underline()->SchedulePaint();
+  group_views_[group]->drag_underline()->SchedulePaint();
   group_views_[group]->header()->OnGroupContentsChanged();
   // The group header may be in the wrong place if the tab didn't actually
   // move in terms of model indices.
   OnGroupMoved(group);
   AnimateToIdealBounds();
+
+  const std::optional<int> active_index = controller_->GetActiveIndex();
+  if (active_index.has_value() && *active_index >= 0 &&
+      *active_index < GetTabCount()) {
+    Tab* const active_tab = GetTabAtModelIndex(*active_index);
+    if (active_tab->group() == group) {
+      active_tab->SchedulePaint();
+      for (Tab* split_tab : tab_slot_controller_->GetTabsInSplit(active_tab)) {
+        split_tab->SchedulePaint();
+      }
+    }
+  }
 }
 
 void TabContainer::OnGroupVisualsChanged(
@@ -900,6 +917,18 @@ void TabContainer::Layout(PassKey) {
 
   SetTabSlotVisibility();
   UpdateAccessibleTabIndicesIfNeeded();
+
+  // When rich animations are disabled, BoundsAnimator completes synchronously
+  // without invoking OnBoundsAnimatorDone(), so refresh hover after layout
+  // if a tab close invalidated hover state and the cursor is over the strip.
+  if (hover_state_needs_refresh_ &&
+      !gfx::Animation::ShouldRenderRichAnimation() &&
+      !controller_->IsAnimatingInTabStrip()) {
+    hover_state_needs_refresh_ = false;
+    if (IsMouseHovered()) {
+      MaybeSynthesizeMouseMove();
+    }
+  }
 }
 
 void TabContainer::PaintChildren(const views::PaintInfo& paint_info) {
@@ -1152,18 +1181,8 @@ void TabContainer::OnBoundsAnimatorProgressed(views::BoundsAnimator* animator) {
 }
 
 void TabContainer::OnBoundsAnimatorDone(views::BoundsAnimator* animator) {
-  // Send the Container a message to simulate a mouse moved event at the current
-  // mouse position. This tickles the Tab the mouse is currently over to show
-  // the "hot" state of the close button, or to show the hover card, etc.  Note
-  // that this is not required (and indeed may crash!) during a drag session.
-  if (!IsDragSessionActive()) {
-    // The widget can apparently be null during shutdown.
-    views::Widget* widget = GetWidget();
-    if (widget) {
-      widget->SynthesizeMouseMoveEvent();
-    }
-  }
-
+  hover_state_needs_refresh_ = false;
+  MaybeSynthesizeMouseMove();
   PreferredSizeChanged();
 }
 
@@ -1347,6 +1366,30 @@ void TabContainer::StartRemoveTabAnimation(Tab* tab, int former_model_index) {
 
   AnimateViewTo(tab, target_bounds,
                 std::make_unique<RemoveTabDelegate>(this, tab));
+
+  // When rich animations are disabled, zero-duration animations finish
+  // synchronously inside AnimateViewTo() and BoundsAnimator never runs
+  // OnBoundsAnimatorDone(). Mark hover state to refresh on the next layout.
+  if (!bounds_animator_.IsAnimating()) {
+    hover_state_needs_refresh_ = true;
+  }
+}
+
+void TabContainer::MaybeSynthesizeMouseMove() {
+  // Send the Container a message to simulate a mouse moved event at the current
+  // mouse position. This tickles the Tab the mouse is currently over to show
+  // the "hot" state of the close button, or to show the hover card, etc.  Note
+  // that this is not required (and indeed may crash!) during a drag session.
+  if (IsDragSessionActive() || !IsDrawn()) {
+    return;
+  }
+  // The widget can apparently be null during shutdown, and we should not
+  // synthesize mouse moves for hidden widgets or when mouse events are
+  // disabled.
+  views::Widget* widget = GetWidget();
+  if (widget && widget->IsVisible() && widget->IsMouseEventsEnabled()) {
+    widget->SynthesizeMouseMoveEvent();
+  }
 }
 
 std::optional<tab_groups::TabGroupId>

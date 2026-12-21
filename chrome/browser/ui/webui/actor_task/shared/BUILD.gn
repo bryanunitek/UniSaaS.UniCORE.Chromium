@@ -1,0 +1,51 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//mojo/public/tools/bindings/mojom.gni")
+
+mojom("mojo_bindings") {
+  sources = [ "actor_task.mojom" ]
+  public_deps = [ "//mojo/public/mojom/base" ]
+  webui_module_path = "/"
+}
+
+source_set("shared") {
+  sources = [
+    "actor_task_list_handler.cc",
+    "actor_task_list_handler.h",
+    "task_mojom_conversion.cc",
+    "task_mojom_conversion.h",
+  ]
+  public_deps = [
+    ":mojo_bindings",
+    "//base",
+    "//chrome/browser/actor/task_ui",
+    "//mojo/public/cpp/bindings",
+  ]
+  deps = [ "//components/actor/core:actor_surface" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "actor_task_list_handler_unittest.cc",
+    "task_mojom_conversion_unittest.cc",
+  ]
+  deps = [
+    ":shared",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/actor",
+    "//chrome/browser/actor/task_ui/test:test_support",
+    "//chrome/test/base:testing_profile",
+    "//components/actor/core:actor_surface",
+    "//components/tabs:public",
+    "//components/tabs:test_support",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//mojo/public/cpp/bindings",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}

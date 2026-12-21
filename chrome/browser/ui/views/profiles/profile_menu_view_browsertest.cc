@@ -15,6 +15,7 @@
 #include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
@@ -180,8 +181,12 @@
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/signin/account_switching_manager.h"
+#include "chrome/browser/signin/account_switching_metrics.h"
+#include "chrome/browser/ui/signin/account_switching_switch_back_confirmation_dialog.h"
 #include "chrome/browser/ui/webui/signin/signout_confirmation/signout_confirmation_ui.h"
 #include "chrome/browser/ui/webui/signin/signout_confirmation/test_signout_confirmation_handler_waiter.h"
+#include "ui/events/test/test_event.h"
+#include "ui/views/interaction/element_tracker_views.h"
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 namespace {
@@ -298,7 +303,7 @@ class ProfileMenuViewTestBase {
   void OpenProfileMenu(BrowserWindowInterface* target_browser = nullptr,
                        bool from_avatar_promo = false) {
     if (target_browser == nullptr) {
-      target_browser = target_browser_;
+      target_browser = target_browser_.get();
     }
     ASSERT_NO_FATAL_FAILURE(
         ShowAndWaitForProfileMenu(target_browser, from_avatar_promo));
@@ -310,12 +315,15 @@ class ProfileMenuViewTestBase {
   }
 
   ProfileMenuViewBase* profile_menu_view() {
-    auto* coordinator = ProfileMenuCoordinator::From(target_browser_);
+    if (!target_browser_) {
+      return nullptr;
+    }
+    auto* coordinator = ProfileMenuCoordinator::From(target_browser_.get());
     return coordinator ? coordinator->GetProfileMenuViewBaseForTesting()
                        : nullptr;
   }
   void SetTargetBrowser(BrowserWindowInterface* browser) {
-    target_browser_ = browser;
+    target_browser_ = browser ? browser->GetWeakPtr() : nullptr;
   }
 
   BatchUploadServiceTestHelper& batch_upload_test_helper() {
@@ -410,8 +418,7 @@ class ProfileMenuViewTestBase {
   // e.g. using `SyncTest` base class.
   bool override_testing_factories_ = true;
 
-  raw_ptr<BrowserWindowInterface, AcrossTasksDanglingUntriaged>
-      target_browser_ = nullptr;
+  base::WeakPtr<BrowserWindowInterface> target_browser_;
 
   BatchUploadServiceTestHelper batch_upload_test_helper_;
   network::TestURLLoaderFactory test_url_loader_factory_;
@@ -2818,7 +2825,7 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewWebAppTest,
   SetTargetBrowser(toolbar_helper().app_browser());
 
   // Open profile menu.
-  OpenProfileMenu(toolbar_helper().browser_view()->browser());
+  OpenProfileMenu(toolbar_helper().GetBrowserView()->browser());
 
   // Select other profile by advancing the focus one step forward
   profile_menu_view()->GetFocusManager()->AdvanceFocus(/*reverse=*/false);
@@ -2852,7 +2859,7 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewWebAppTest,
                     /*from_avatar_promo=*/false);
   EXPECT_FALSE(coordinator->IsShowing());
 
-  toolbar_helper().browser_view()->ShowAvatarBubbleFromAvatarButton(
+  toolbar_helper().GetBrowserView()->ShowAvatarBubbleFromAvatarButton(
       /*is_source_accelerator=*/false);
   EXPECT_FALSE(coordinator->IsShowing());
 
@@ -2884,7 +2891,7 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewWebAppTest, SelectingOtherProfile) {
                    ->GetLastActiveBrowser());
 
   // Open profile menu in first profile.
-  OpenProfileMenu(toolbar_helper().browser_view()->browser());
+  OpenProfileMenu(toolbar_helper().GetBrowserView()->browser());
 
   // Select third profile by advancing the focus one step forward.
   profile_menu_view()->GetFocusManager()->AdvanceFocus(/*reverse=*/false);
@@ -2918,7 +2925,7 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewWebAppTest, ProfileMenuVisibility) {
 
   // Verify that avatar button is not visible.
   AvatarToolbarButtonTestAccessor avatar_accessor1(
-      toolbar_helper().browser_view()->browser());
+      toolbar_helper().GetBrowserView()->browser());
   ASSERT_TRUE(avatar_accessor1.GetEnabled());
   EXPECT_FALSE(avatar_accessor1.GetVisible());
 
@@ -2929,7 +2936,7 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewWebAppTest, ProfileMenuVisibility) {
   // Avatar button should be visible in both profiles.
   EXPECT_TRUE(avatar_accessor1.GetVisible());
   AvatarToolbarButtonTestAccessor avatar_accessor2(
-      toolbar_helper().browser_view()->browser());
+      toolbar_helper().GetBrowserView()->browser());
   ASSERT_TRUE(avatar_accessor1.GetEnabled());
   EXPECT_TRUE(avatar_accessor1.GetVisible());
 }
@@ -3158,6 +3165,9 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewTriggerTimeBrowserTest,
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 namespace {
 
+constexpr char kSwitchBackConfirmationDialogWidgetName[] =
+    "AccountSwitchingSwitchBackConfirmationDialogViews";
+
 HoverButton* FindHoverButtonWithTitle(views::View* root,
                                       const std::u16string& title) {
   if (auto* hover_button = views::AsViewClass<HoverButton>(root)) {
@@ -3171,6 +3181,20 @@ HoverButton* FindHoverButtonWithTitle(views::View* root,
     }
   }
   return nullptr;
+}
+
+void ClickSwitchBackDialogButtonAndWait(views::Widget* dialog_widget,
+                                        ui::ElementIdentifier button_id) {
+  ASSERT_NE(dialog_widget, nullptr);
+  ui::ElementContext context =
+      views::ElementTrackerViews::GetContextForWidget(dialog_widget);
+  auto* button = views::AsViewClass<views::LabelButton>(
+      views::ElementTrackerViews::GetInstance()->GetUniqueView(button_id,
+                                                               context));
+  ASSERT_NE(button, nullptr);
+  views::test::WidgetDestroyedWaiter destroyed_waiter(dialog_widget);
+  views::test::ButtonTestApi(button).NotifyClick(ui::test::TestEvent());
+  destroyed_waiter.Wait();
 }
 
 }  // namespace
@@ -3285,16 +3309,30 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountBrowserTest,
 
   base::HistogramTester histogram_tester;
 
-  // Clicking the row switches B -> A and closes the menu.
+  // Clicking the row closes the menu and shows the confirmation dialog without
+  // switching immediately; confirming switches B -> A.
   ASSERT_NO_FATAL_FAILURE(OpenProfileMenu());
   HoverButton* switch_button =
       FindHoverButtonWithTitle(profile_menu_view(), label_a);
   ASSERT_NE(switch_button, nullptr);
+  views::Widget* confirmation_dialog = nullptr;
   {
-    views::test::WidgetDestroyedWaiter waiter(profile_menu_view()->GetWidget());
+    views::test::WidgetDestroyedWaiter menu_waiter(
+        profile_menu_view()->GetWidget());
+    views::NamedWidgetShownWaiter dialog_waiter(
+        views::test::AnyWidgetTestPasskey{},
+        kSwitchBackConfirmationDialogWidgetName);
     Click(switch_button);
-    waiter.Wait();
+    menu_waiter.Wait();
+    confirmation_dialog = dialog_waiter.WaitIfNeededAndGet();
   }
+  ASSERT_NE(confirmation_dialog, nullptr);
+  EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
+                signin::ConsentLevel::kSignin),
+            account_b.GetAccountId());
+  ClickSwitchBackDialogButtonAndWait(
+      confirmation_dialog,
+      kAccountSwitchingSwitchBackConfirmationDialogConfirmButtonElementId);
   EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
                 signin::ConsentLevel::kSignin),
             account_a.GetAccountId());
@@ -3305,16 +3343,30 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountBrowserTest,
       "Signin.SignIn.Completed",
       signin_metrics::AccessPoint::kProfileMenuSwitchAccount, 1);
 
-  // Reopening shows the flipped row for B; clicking toggles A -> B.
+  // Reopening shows the flipped row for B; confirming the dialog toggles
+  // A -> B.
   ASSERT_NO_FATAL_FAILURE(OpenProfileMenu());
   EXPECT_EQ(FindHoverButtonWithTitle(profile_menu_view(), label_a), nullptr);
   switch_button = FindHoverButtonWithTitle(profile_menu_view(), label_b);
   ASSERT_NE(switch_button, nullptr);
+  confirmation_dialog = nullptr;
   {
-    views::test::WidgetDestroyedWaiter waiter(profile_menu_view()->GetWidget());
+    views::test::WidgetDestroyedWaiter menu_waiter(
+        profile_menu_view()->GetWidget());
+    views::NamedWidgetShownWaiter dialog_waiter(
+        views::test::AnyWidgetTestPasskey{},
+        kSwitchBackConfirmationDialogWidgetName);
     Click(switch_button);
-    waiter.Wait();
+    menu_waiter.Wait();
+    confirmation_dialog = dialog_waiter.WaitIfNeededAndGet();
   }
+  ASSERT_NE(confirmation_dialog, nullptr);
+  EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
+                signin::ConsentLevel::kSignin),
+            account_a.GetAccountId());
+  ClickSwitchBackDialogButtonAndWait(
+      confirmation_dialog,
+      kAccountSwitchingSwitchBackConfirmationDialogConfirmButtonElementId);
   EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
                 signin::ConsentLevel::kSignin),
             account_b.GetAccountId());
@@ -3324,10 +3376,75 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountBrowserTest,
   histogram_tester.ExpectUniqueSample(
       "Signin.SignIn.Completed",
       signin_metrics::AccessPoint::kProfileMenuSwitchAccount, 2);
+  histogram_tester.ExpectBucketCount(
+      "Signin.AccountSwitching.SwitchBack.Event",
+      signin::AccountSwitchingSwitchBackEvent::kRowShown, 2);
+  histogram_tester.ExpectBucketCount(
+      "Signin.AccountSwitching.SwitchBack.Event",
+      signin::AccountSwitchingSwitchBackEvent::kSwitchSucceeded, 2);
+  histogram_tester.ExpectTotalCount("Signin.AccountSwitching.SwitchBack.Event",
+                                    4);
   EXPECT_EQ(SigninPrefs(*browser()->GetProfile()->GetPrefs())
                 .GetAccountSwitchingSwitchBackCount(account_a.GetGaiaId(),
                                                     account_b.GetGaiaId()),
             2);
+}
+
+IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountBrowserTest,
+                       CancelSwitchBackConfirmationDialogKeepsPrimaryAccount) {
+  AccountInfo account_a =
+      identity_test_env()->MakeAccountAvailable("account.a@gmail.com");
+  AccountInfo account_b = identity_test_env()->MakePrimaryAccountAvailable(
+      "account.b@gmail.com", signin::ConsentLevel::kSignin);
+  SetSwitchBackWindow(account_a, account_b);
+
+  const std::u16string label_a =
+      signin::GetAccountSwitchingProfileMenuButtonLabel("account.a@gmail.com");
+
+  base::HistogramTester histogram_tester;
+
+  ASSERT_NO_FATAL_FAILURE(OpenProfileMenu());
+  HoverButton* switch_button =
+      FindHoverButtonWithTitle(profile_menu_view(), label_a);
+  ASSERT_NE(switch_button, nullptr);
+  views::Widget* confirmation_dialog = nullptr;
+  {
+    views::test::WidgetDestroyedWaiter menu_waiter(
+        profile_menu_view()->GetWidget());
+    views::NamedWidgetShownWaiter dialog_waiter(
+        views::test::AnyWidgetTestPasskey{},
+        kSwitchBackConfirmationDialogWidgetName);
+    Click(switch_button);
+    menu_waiter.Wait();
+    confirmation_dialog = dialog_waiter.WaitIfNeededAndGet();
+  }
+  ASSERT_NE(confirmation_dialog, nullptr);
+  ClickSwitchBackDialogButtonAndWait(
+      confirmation_dialog,
+      kAccountSwitchingSwitchBackConfirmationDialogCancelButtonElementId);
+
+  EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
+                signin::ConsentLevel::kSignin),
+            account_b.GetAccountId());
+  histogram_tester.ExpectUniqueSample(
+      "Profile.Menu.ClickedActionableItem",
+      ProfileMenuViewBase::ActionableItem::kSwitchAccountButton, 1);
+  histogram_tester.ExpectTotalCount("Signin.SignIn.Completed", 0);
+  histogram_tester.ExpectUniqueSample(
+      "Signin.AccountSwitching.SwitchBack.Event",
+      signin::AccountSwitchingSwitchBackEvent::kRowShown, 1);
+  EXPECT_EQ(SigninPrefs(*browser()->GetProfile()->GetPrefs())
+                .GetAccountSwitchingSwitchBackCount(account_a.GetGaiaId(),
+                                                    account_b.GetGaiaId()),
+            0);
+
+  // Switch-back row remains available after canceling.
+  ASSERT_NO_FATAL_FAILURE(OpenProfileMenu());
+  EXPECT_NE(FindHoverButtonWithTitle(profile_menu_view(), label_a), nullptr);
+  CloseProfileMenu();
+  histogram_tester.ExpectUniqueSample(
+      "Signin.AccountSwitching.SwitchBack.Event",
+      signin::AccountSwitchingSwitchBackEvent::kRowShown, 2);
 }
 
 IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountBrowserTest,
@@ -3359,6 +3476,7 @@ IN_PROC_BROWSER_TEST_F(
       "account.b@gmail.com", signin::ConsentLevel::kSignin);
   const std::u16string label_a =
       signin::GetAccountSwitchingProfileMenuButtonLabel("account.a@gmail.com");
+  base::HistogramTester histogram_tester;
 
   // 1. Expired timestamp hides the row and clears the pref.
   SetSwitchBackWindow(
@@ -3404,6 +3522,8 @@ IN_PROC_BROWSER_TEST_F(
                     account_a.GetGaiaId(), account_b.GetGaiaId()),
             std::nullopt);
   CloseProfileMenu();
+  histogram_tester.ExpectTotalCount("Signin.AccountSwitching.SwitchBack.Event",
+                                    0);
 }
 
 class ProfileMenuViewSwitchAccountMaxCountOneBrowserTest
@@ -3426,16 +3546,28 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountMaxCountOneBrowserTest,
   const std::u16string label_b =
       signin::GetAccountSwitchingProfileMenuButtonLabel("account.b@gmail.com");
 
-  // First click switches B -> A and exhausts the single allowed switch-back.
+  // First click opens the confirmation dialog; confirming switches B -> A and
+  // exhausts the single allowed switch-back.
+  base::HistogramTester histogram_tester;
   ASSERT_NO_FATAL_FAILURE(OpenProfileMenu());
   HoverButton* switch_button =
       FindHoverButtonWithTitle(profile_menu_view(), label_a);
   ASSERT_NE(switch_button, nullptr);
+  views::Widget* confirmation_dialog = nullptr;
   {
-    views::test::WidgetDestroyedWaiter waiter(profile_menu_view()->GetWidget());
+    views::test::WidgetDestroyedWaiter menu_waiter(
+        profile_menu_view()->GetWidget());
+    views::NamedWidgetShownWaiter dialog_waiter(
+        views::test::AnyWidgetTestPasskey{},
+        kSwitchBackConfirmationDialogWidgetName);
     Click(switch_button);
-    waiter.Wait();
+    menu_waiter.Wait();
+    confirmation_dialog = dialog_waiter.WaitIfNeededAndGet();
   }
+  ASSERT_NE(confirmation_dialog, nullptr);
+  ClickSwitchBackDialogButtonAndWait(
+      confirmation_dialog,
+      kAccountSwitchingSwitchBackConfirmationDialogConfirmButtonElementId);
   EXPECT_EQ(identity_test_env()->identity_manager()->GetPrimaryAccountId(
                 signin::ConsentLevel::kSignin),
             account_a.GetAccountId());
@@ -3453,5 +3585,8 @@ IN_PROC_BROWSER_TEST_F(ProfileMenuViewSwitchAccountMaxCountOneBrowserTest,
                                                     account_b.GetGaiaId()),
             0);
   CloseProfileMenu();
+  histogram_tester.ExpectBucketCount(
+      "Signin.AccountSwitching.SwitchBack.Event",
+      signin::AccountSwitchingSwitchBackEvent::kRowShown, 1);
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)

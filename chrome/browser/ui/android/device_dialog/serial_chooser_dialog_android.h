@@ -11,10 +11,10 @@
 #include <string>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "components/permissions/chooser_controller.h"
 #include "components/security_state/core/security_state.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -25,11 +25,12 @@ class RenderFrameHost;
 
 // Represents a way to ask the user to select a serial port from a list of
 // options.
-class SerialChooserDialogAndroid : public permissions::ChooserController::View {
+class SerialChooserDialogAndroid final
+    : public permissions::ChooserController::View {
  public:
   class JavaDialog {
    public:
-    explicit JavaDialog(const base::android::JavaRef<jobject>& dialog);
+    explicit JavaDialog(jni_zero::JavaRef<jobject> dialog);
     virtual ~JavaDialog();
 
     JavaDialog(const JavaDialog&) = delete;
@@ -44,17 +45,17 @@ class SerialChooserDialogAndroid : public permissions::ChooserController::View {
     virtual void OnAdapterAuthorizationChanged(bool authorized) const;
 
    private:
-    base::android::ScopedJavaGlobalRef<jobject> j_dialog_;
+    jni_zero::ScopedJavaGlobalRef<jobject> j_dialog_;
   };
 
   // The callback type for creating the java dialog object.
   using CreateJavaDialogCallback =
       base::OnceCallback<std::unique_ptr<JavaDialog>(
           JNIEnv*,
-          const base::android::JavaRef<jobject>&,  // Java Type: WindowAndroid
+          jni_zero::JavaRef<jobject>,  // Java Type: WindowAndroid
           const std::u16string&,
           security_state::SecurityLevel,
-          const base::android::JavaRef<jobject>&,  // Java Type: Profile
+          jni_zero::JavaRef<jobject>,  // Java Type: Profile
           SerialChooserDialogAndroid*)>;
 
   // Creates and shows the dialog. Will return nullptr if the dialog was not
@@ -102,6 +103,10 @@ class SerialChooserDialogAndroid : public permissions::ChooserController::View {
   void OpenBluetoothPermissionHelpPage(JNIEnv* env);
 
  private:
+  // Invokes `open_url` to open a help page and cancels the dialog if `this`
+  // remains alive.
+  void OpenHelpPage(base::FunctionRef<void()> open_url);
+
   // Called when the chooser dialog is closed.
   void Cancel();
 
@@ -121,6 +126,8 @@ class SerialChooserDialogAndroid : public permissions::ChooserController::View {
   std::vector<std::string> item_id_map_;
 
   std::unique_ptr<JavaDialog> java_dialog_;
+
+  base::WeakPtrFactory<SerialChooserDialogAndroid> weak_ptr_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_ANDROID_DEVICE_DIALOG_SERIAL_CHOOSER_DIALOG_ANDROID_H_

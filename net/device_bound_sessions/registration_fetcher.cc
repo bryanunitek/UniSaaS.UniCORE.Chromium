@@ -35,6 +35,7 @@
 #include "crypto/sign.h"
 #include "crypto/unexportable_key.h"
 #include "net/base/features.h"
+#include "net/base/load_flags.h"
 #include "net/base/net_errors.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/request_priority.h"
@@ -66,6 +67,12 @@ BASE_FEATURE(kDeviceBoundSessionsRequireSameSiteRefresh,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDeviceBoundSessionsCheckSubdomainOnRefresh,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kDeviceBoundSessionsRequireSameSiteRegistration,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kDeviceBoundSessionsIgnoreUrlCredentials,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 namespace {
@@ -961,7 +968,20 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
   void ConfigureRequest(URLRequest& request) {
     CHECK(IsSecure(fetcher_endpoint_));
     request.set_method("POST");
-    request.SetLoadFlags(LOAD_DISABLE_CACHE);
+    int load_flags = LOAD_DISABLE_CACHE;
+    if (base::FeatureList::IsEnabled(
+            kDeviceBoundSessionsIgnoreUrlCredentials)) {
+      // Per Fetch (https://fetch.spec.whatwg.org/#http-network-or-cache-fetch),
+      // URL-embedded credentials are only used on 401 retries for requests with
+      // a traversable for user prompts. DBSC fetches run in the background
+      // without one, so never use URL-embedded credentials or write them to
+      // `HttpAuthCache`. Unlike the Fetch spec (which skips 401 retries
+      // without a traversable), this keeps Chrome's standard 401 handling for
+      // credentialed requests: retrying with cached realm credentials and
+      // ambient (Negotiate/NTLM) credentials.
+      load_flags |= LOAD_DO_NOT_USE_EMBEDDED_IDENTITY;
+    }
+    request.SetLoadFlags(load_flags);
 
     // Apply baseline W3C Fetch-Metadata ('no-cors', 'empty', 'Sec-Fetch-Site')
     // and isolation boundaries utilized across all DBSC request pipelines.
@@ -1134,6 +1154,25 @@ class RegistrationFetcherImpl : public RegistrationFetcher {
             kDeviceBoundSessionsRequireSameSiteRefresh)) {
       RunCallback(CreateErrorRegistrationResult(
           SessionError(SessionError::kCrossSiteRefreshSessionConfig)));
+      // `this` may be deleted.
+      return;
+    }
+
+    // Likewise, a registration may not create a session for another site: a
+    // site that wants a session serves the registration header itself, and
+    // sharing a session's key across sites uses federated registration.
+    // `fetcher_endpoint_` is same-site with the response that carried the
+    // registration header, so the session config must come from that site.
+    // Redirects that bounce back to that site are still allowed.
+    // TODO(crbug.com/594765967): Propose this restriction to the DBSC spec
+    // (https://w3c.github.io/webappsec-dbsc/#algo-create-session).
+    if (!IsForRefreshRequest() &&
+        !SchemefulSite(fetcher_endpoint_)
+             .IsSameSiteWith(final_registration_url) &&
+        base::FeatureList::IsEnabled(
+            kDeviceBoundSessionsRequireSameSiteRegistration)) {
+      RunCallback(CreateErrorRegistrationResult(
+          SessionError(SessionError::kCrossSiteRegistrationSessionConfig)));
       // `this` may be deleted.
       return;
     }

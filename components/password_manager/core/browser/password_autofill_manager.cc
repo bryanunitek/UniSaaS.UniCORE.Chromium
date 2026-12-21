@@ -53,6 +53,7 @@
 #include "components/password_manager/core/browser/password_feature_manager.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/browser/password_manager_client.h"
+#include "components/password_manager/core/browser/password_manager_constants.h"
 #include "components/password_manager/core/browser/password_manager_driver.h"
 #include "components/password_manager/core/browser/password_manager_interface.h"
 #include "components/password_manager/core/browser/password_manager_metrics_recorder.h"
@@ -123,16 +124,6 @@ bool IsSuggestionHandledInPasswordManager(SuggestionType type) {
     case SuggestionType::kFillAutofillAi:
     case SuggestionType::kInsecureContextPaymentDisabledMessage:
     case SuggestionType::kAddressEntryOnTyping:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
     case SuggestionType::kPersonalContextNotice:
     case SuggestionType::kIdentityCredential:
     case SuggestionType::kLoyaltyCardEntry:
@@ -164,7 +155,6 @@ bool IsSuggestionHandledInPasswordManager(SuggestionType type) {
     case SuggestionType::kAutofillAiSourceAttribution:
     case SuggestionType::kRemoveAutofillAi:
     case SuggestionType::kBnplFootnote:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kManageOffers:
     case SuggestionType::kMaximizeCreditCardBenefitsEntry:
       return false;
@@ -394,9 +384,8 @@ void PasswordAutofillManager::DidSelectSuggestion(
       // leaking sensitive data to the renderer without user confirmation.
       return;
     }
-    size_t password_length = payload.backup_password->size();
     password_manager_driver_->PreviewSuggestion(
-        payload.username, std::u16string(password_length, '*'));
+        payload.username, std::u16string(kPasswordPreviewMask));
     return;
   }
   PreviewSuggestion(GetUsernameFromSuggestion(suggestion.main_text.value),
@@ -971,9 +960,8 @@ bool PasswordAutofillManager::PreviewSuggestion(const std::u16string& username,
       // confirmation.
       return false;
     }
-    size_t password_length = password_and_metadata->password_value.length();
     password_manager_driver_->PreviewSuggestion(
-        username, std::u16string(password_length, '*'));
+        username, std::u16string(kPasswordPreviewMask));
     return true;
   }
   return false;

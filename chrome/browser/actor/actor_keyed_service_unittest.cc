@@ -35,6 +35,7 @@
 #include "chrome/browser/actor/actor_task_metadata.h"
 #include "chrome/browser/actor/actor_task_options.h"
 #include "chrome/browser/actor/actor_test_util.h"
+#include "chrome/browser/actor/actor_util.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/tools/fake_tool_request.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
@@ -329,18 +330,22 @@ TEST_F(ActorKeyedServiceTest, PausedTaskTabs) {
 
 TEST_F(ActorKeyedServiceTest, SetsTaskSourceInfo) {
   auto* actor_service = ActorKeyedService::Get(profile());
-  const TaskSourceInfo::SourceDefinedId kId1 = "task1id";
-  const TaskSourceInfo::SourceDefinedId kId2 = "task2id";
+  const TaskSourceInfo::Conversation kConversation1{
+      TaskSourceInfo::Conversation::Provider::kGemini, "conv1"};
+  const TaskSourceInfo::Conversation kConversation2{
+      TaskSourceInfo::Conversation::Provider::kGemini, "conv2"};
 
   TaskId task1 = actor_service->CreateTaskWithOptions(
-      TaskSourceInfo(TaskSourceInfo::Client::kTest, kId1),
+      TaskSourceInfo(TaskSourceInfo::Client::kTest, kConversation1),
       NoEnterprisePolicyChecker(), ui_state_manager());
   TaskId task2 = actor_service->CreateTaskWithOptions(
-      TaskSourceInfo(TaskSourceInfo::Client::kTest, kId2),
+      TaskSourceInfo(TaskSourceInfo::Client::kTest, kConversation2),
       NoEnterprisePolicyChecker(), ui_state_manager());
 
-  EXPECT_EQ(actor_service->GetTask(task1)->source_info().id, kId1);
-  EXPECT_EQ(actor_service->GetTask(task2)->source_info().id, kId2);
+  EXPECT_EQ(actor_service->GetTask(task1)->source_info().conversation,
+            kConversation1);
+  EXPECT_EQ(actor_service->GetTask(task2)->source_info().conversation,
+            kConversation2);
 }
 
 // Tests that GetActiveTasks() can be called from a TaskStateChangedCallback
@@ -477,6 +482,7 @@ TEST_F(ActorKeyedServiceTest, InitialUnknownSurfaceNotAssociated) {
 
 // A HEADLESS task that has no initial surface gets a new headless surface.
 TEST_F(ActorKeyedServiceTest, HeadlessModeCreatesHeadlessSurface) {
+  auto allow_headless = SetSupportsHeadlessSurfaceCreationForTesting(true);
   auto* actor_service = ActorKeyedService::Get(profile());
   ActorTaskOptions options;
   options.execution_mode = proto::TargetSurface::HEADLESS;
@@ -493,9 +499,26 @@ TEST_F(ActorKeyedServiceTest, HeadlessModeCreatesHeadlessSurface) {
   EXPECT_TRUE(task->IsActingOnActorSurface(handle));
 }
 
+TEST_F(ActorKeyedServiceTest,
+       HeadlessModeSkipsSurfaceCreationWhenBackgroundActuationDisabled) {
+  auto disallow_headless = SetSupportsHeadlessSurfaceCreationForTesting(false);
+  auto* actor_service = ActorKeyedService::Get(profile());
+  ActorTaskOptions options;
+  options.execution_mode = proto::TargetSurface::HEADLESS;
+  TaskId id = actor_service->CreateTaskWithOptions(
+      TestTaskSourceInfo(), NoEnterprisePolicyChecker(), ui_state_manager(),
+      std::move(options));
+
+  ActorTask* task = actor_service->GetTask(id);
+  ASSERT_TRUE(task);
+  EXPECT_TRUE(task->GetActorSurfaces().empty());
+  EXPECT_TRUE(task->GetLastActuatedActorSurface().is_null());
+}
+
 // The service destroys the headless surface that it created for a task as
 // soon as the task completes.
 TEST_F(ActorKeyedServiceTest, StoppingTaskDestroysItsHeadlessSurface) {
+  auto allow_headless = SetSupportsHeadlessSurfaceCreationForTesting(true);
   auto* actor_service = ActorKeyedService::Get(profile());
   ActorTaskOptions options;
   options.execution_mode = proto::TargetSurface::HEADLESS;

@@ -4,6 +4,13 @@
 
 #include "components/zucchini/disassembler_no_op.h"
 
+#include <string>
+#include <vector>
+
+#include "components/zucchini/buffer_view.h"
+#include "components/zucchini/disassembler.h"
+#include "components/zucchini/image_utils.h"
+
 namespace zucchini {
 
 // |num_equivalence_iterations_| = 1 since no pointers are present.
@@ -24,7 +31,7 @@ std::vector<ReferenceGroup> DisassemblerNoOp::MakeReferenceGroups() const {
 }
 
 bool DisassemblerNoOp::Parse(ConstBufferView image) {
-  image_ = image;
+  set_image(image);
   return true;
 }
 

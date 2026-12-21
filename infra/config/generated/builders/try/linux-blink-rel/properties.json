@@ -15,6 +15,7 @@
             "builder_spec": {
               "builder_group": "tryserver.blink",
               "execution_mode": "COMPILE_AND_TEST",
+              "gn_check_generated": true,
               "legacy_chromium_config": {
                 "apply_configs": [
                   "mb"
@@ -42,15 +43,16 @@
       "targets_spec_directory": "infra/config/generated/builders/try/linux-blink-rel/targets"
     }
   },
+  "$build/flakiness": {
+    "check_for_flakiness": true
+  },
   "$build/siso": {
     "configs": [
       "builder"
     ],
     "enable_cloud_monitoring": true,
     "enable_cloud_trace": true,
-    "experiments": [
-      "auto-restat-content"
-    ],
+    "experiments": [],
     "profile_mode": "cloud",
     "project": "rbe-chromium-untrusted",
     "remote_jobs": 150
@@ -63,5 +65,6 @@
     ]
   },
   "builder_group": "tryserver.blink",
+  "cq": "path-based",
   "recipe": "chromium_trybot"
 }

@@ -67,8 +67,8 @@ include_rules = [
   "+components/data_sharing/test_support",
   "+components/feature_engagement/public/android/java/src/org/chromium/components/feature_engagement",
   "+components/payments/content/android/ui/java/src/org/chromium/components/payments/ui/CurrencyFormatter.java",
-  "+components/saved_tab_groups/public",
   "+components/search_engines/android/java/src/org/chromium/components/search_engines",
+  "+components/split_tabs/android/java",
   "+components/sync/android/java/src/org/chromium/components/sync",
   "+content/public/android/java/src/org/chromium/content_public/browser",
   "+content/public/android/java/src/org/chromium/content_public/common",
@@ -85,20 +85,11 @@ specific_include_rules = {
   "GroupWindowChecker.*\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/app/tabwindow/TabWindowManagerSingleton.java",
   ],
-  "GroupedLayoutDelegate.*\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
-  ],
   "IncognitoTabSwitcherPane.*\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolder.java",
   ],
   "TabDragHandlerBase.*\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java",
-  ],
-  "TabGridDialogViewBinder\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
-  ],
-  "TabGridView(Binder)?\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
   ],
   "TabGroupList(BottomSheet)?Coordinator\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabFavicon.java",
@@ -108,25 +99,12 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/app/tabwindow/TabWindowManagerSingleton.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java",
   ],
-  "TabHoverCardView\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
-  ],
-  "TabListContainerViewBinder\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
-  ],
   "TabListCoordinator\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabFavicon.java",
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
-  ],
-  "TabListEditorBookmarkAction\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerOpenerImpl.java",
   ],
   "TabListEditorCoordinator\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabFavicon.java",
-  ],
-  "TabListLayoutDelegate\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
   ],
   "TabSearchOverlayCoordinator.*\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/IntentHandler.java",
@@ -134,6 +112,7 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/app/tabwindow/TabWindowManagerSingleton.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolder.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/document/ChromeLauncherActivity.java",
+    "+chrome/android/java/src/org/chromium/chrome/browser/multiwindow/MultiWindowUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivitySession.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchActivityUtils.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/searchwidget/SearchBoxDataProvider.java",
@@ -147,9 +126,6 @@ specific_include_rules = {
   ],
   "TabSwitcherPaneFactory\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorViewHolder.java",
-  ],
-  "TabVerticalViewBinder\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
   ],
   "VerticalTabCollapseButtonContextMenuCoordinator\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/overlays/strip/TabStripContextMenuCoordinator.java",
@@ -173,14 +149,10 @@ specific_include_rules = {
   "IncognitoReauthPromoMessageServiceUnitTest\\.java": [
     "+chrome/browser/device_reauth/android",
   ],
-  "SelectableTabListEditorTest\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/app/bookmarks/BookmarkEditActivity.java",
-  ],
   "TabGridDialogMediatorUnitTest\\.java": [
     "+chrome/browser/signin/services/android",
   ],
   "TabGridDialogTest\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/app/bookmarks/BookmarkEditActivity.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/homepage/HomepagePolicyManager.java",
     "+chrome/browser/ui/android/night_mode",
   ],
@@ -256,9 +228,6 @@ specific_include_rules = {
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/Layout.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/layouts/LayoutManagerChrome.java",
     "+chrome/android/java/src/org/chromium/chrome/browser/compositor/overlays/strip/StripLayoutHelperManager.java",
-  ],
-  "TabThumbnailViewRenderTest\\.java": [
-    "+chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java",
   ],
   "TabUiTestHelper\\.java": [
     "+chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java",

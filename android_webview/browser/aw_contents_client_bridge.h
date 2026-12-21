@@ -9,8 +9,6 @@
 
 #include "android_webview/browser/network_service/aw_web_resource_request.h"
 #include "android_webview/browser/safe_browsing/aw_url_checker_delegate_impl.h"
-#include "base/android/jni_weak_ref.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/id_map.h"
 #include "base/functional/callback.h"
 #include "components/security_interstitials/core/unsafe_resource.h"
@@ -18,6 +16,8 @@
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/web_contents.h"
 #include "net/http/http_response_headers.h"
+#include "services/device/public/mojom/screen_orientation_lock_types.mojom-shared.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class GURL;
 
@@ -72,8 +72,7 @@ class AwContentsClientBridge {
   static AwContentsClientBridge* FromWebContents(
       content::WebContents* web_contents);
 
-  AwContentsClientBridge(JNIEnv* env,
-                         const base::android::JavaRef<jobject>& obj);
+  AwContentsClientBridge(JNIEnv* env, jni_zero::JavaRef<jobject> obj);
   ~AwContentsClientBridge();
 
   // AwContentsClientBridge implementation
@@ -131,6 +130,12 @@ class AwContentsClientBridge {
   void OnReceivedHttpError(const AwWebResourceRequest& request,
                            std::unique_ptr<HttpErrorInfo> error_info);
 
+  // Screen orientation lock delegation to the embedder's AwContentsClient.
+  bool IsScreenOrientationLockSupported() const;
+  bool LockScreenOrientation(
+      device::mojom::ScreenOrientationLockType requested_orientation);
+  void UnlockScreenOrientation();
+
   // This should be called from IO thread.
   static std::unique_ptr<HttpErrorInfo> ExtractHttpErrorInfo(
       const net::HttpResponseHeaders* response_headers);
@@ -140,8 +145,8 @@ class AwContentsClientBridge {
   void ProvideClientCertificateResponse(
       JNIEnv* env,
       int32_t request_id,
-      const base::android::JavaRef<jobjectArray>& encoded_chain_ref,
-      const base::android::JavaRef<jobject>& private_key_ref);
+      const std::optional<std::vector<std::string>>& encoded_chain_strings,
+      jni_zero::JavaRef<jobject> private_key_ref);
   void ConfirmJsResult(int id, std::optional<std::u16string> prompt);
   void CancelJsResult(int id);
   void CancelPendingJsDialogs();
@@ -149,7 +154,7 @@ class AwContentsClientBridge {
   void TakeSafeBrowsingAction(int action, bool reporting, int request_id);
 
  private:
-  JavaObjectWeakGlobalRef java_ref_;
+  jni_zero::ScopedJavaGlobalWeakRef java_ref_;
 
   base::IDMap<std::unique_ptr<CertErrorCallback>> pending_cert_error_callbacks_;
   base::IDMap<std::unique_ptr<SafeBrowsingActionCallback>>

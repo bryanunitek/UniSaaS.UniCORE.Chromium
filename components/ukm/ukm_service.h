@@ -59,6 +59,10 @@ enum class ResetReason {
 // components/metrics/demographics/demographic_metrics_provider.h.
 BASE_DECLARE_FEATURE(kReportUserNoisedUserBirthYearAndGender);
 
+// Skips decoding persisted UKM logs during selective purges when log metadata
+// records that the requested source category is absent.
+BASE_DECLARE_FEATURE(kSkipRedundantUkmLogPurge);
+
 // The URL-Keyed Metrics (UKM) service is responsible for gathering and
 // uploading reports that contain fine grained performance metrics including
 // URLs for top-level navigations.
@@ -144,6 +148,16 @@ class UkmService : public UkmRecorderImpl {
   void AddLogsObserver(metrics::MetricsLogsEventManager::Observer* observer);
   void RemoveLogsObserver(metrics::MetricsLogsEventManager::Observer* observer);
 
+  // Registers a callback invoked whenever UKM logs or in-memory recordings are
+  // purged. Safe regardless of destruction order between the caller and
+  // UkmService.
+  base::CallbackListSubscription RegisterLogsClearedCallback(
+      base::RepeatingClosure callback);
+
+  base::WeakPtr<UkmService> GetWeakPtr() {
+    return self_ptr_factory_.GetWeakPtr();
+  }
+
   metrics::MetricsServiceObserver* logs_event_observer() {
     return logs_event_observer_.get();
   }
@@ -202,6 +216,10 @@ class UkmService : public UkmRecorderImpl {
   // components/metrics/demographics/demographic_metrics_provider.h.
   void AddSyncedUserNoiseBirthYearAndGenderToReport(Report* report);
 
+  // Increments `purge_count_` and notifies log observers that in-memory logs
+  // and debug caches should be cleared.
+  void NotifyLogsCleared();
+
   void SetInitializationCompleteCallbackForTesting(base::OnceClosure callback);
 
   // A weak pointer to the PrefService used to read and write preferences.
@@ -247,6 +265,13 @@ class UkmService : public UkmRecorderImpl {
 
   // Event manager to notify observers of log events.
   metrics::MetricsLogsEventManager logs_event_manager_;
+
+  // Monotonic counter incremented on every purge, exposed to chrome://ukm so
+  // cached sources are cleared even if a push notification is missed.
+  uint64_t purge_count_ = 0;
+
+  // Callbacks notified whenever UKM logs or in-memory recordings are purged.
+  base::RepeatingClosureList logs_cleared_callbacks_;
 
   // An observer that observes all events notified through |logs_event_manager_|
   // since the creation of this UkmService instance. This is only created if

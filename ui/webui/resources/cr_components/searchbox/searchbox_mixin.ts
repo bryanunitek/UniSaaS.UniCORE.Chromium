@@ -17,6 +17,7 @@ import {KeywordModeEntryMethod, KeywordModeManager} from './keyword_mode_manager
 import {SearchboxBrowserProxy} from './searchbox_browser_proxy.js';
 import type {SearchboxDropdownElement} from './searchbox_dropdown.js';
 import type {SearchboxInputElement} from './searchbox_input.js';
+import type {MatchExecuteActionEvent} from './searchbox_match.js';
 import {kDefaultSelection} from './searchbox_match.js';
 import type {SearchboxSelectionMixinInterface} from './searchbox_selection_mixin.js';
 import {SearchboxSelectionMixin, selectionsEqual} from './searchbox_selection_mixin.js';
@@ -98,7 +99,7 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
     composeboxSource: string = loadTimeData.valueExists('composeboxSource') ?
         loadTimeData.getString('composeboxSource') :
         'Unknown';
-    accessor virtualFocusEnabled: boolean = false;
+    accessor virtualFocusEnabled: boolean = true;
     accessor searchboxAriaDescription: string = '';
     accessor dropdownIsVisible: boolean = false;
     // Tracks the latest query sent for autocompletion. Used to filter out
@@ -264,6 +265,16 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
         this.onMatchDeletionRequested_(
             hasSelectedMatch ? (e as CustomEvent<number|null>).detail : null);
       });
+      this.searchboxEventTracker_.add(
+          this, 'match-execute-action', (e: Event) => {
+            // Cancel the event so SearchboxMatchElement does not fall back to
+            // calling pageHandler().executeAction() directly, allowing the host
+            // to handle action execution via executeAction().
+            e.preventDefault();
+            const {matchIndex, actionIndex, destinationUrl, event} =
+                (e as MatchExecuteActionEvent).detail;
+            this.executeAction(matchIndex, actionIndex, destinationUrl, event);
+          });
       // Listen for 'keyup' on window to reliably catch Control key releases
       // even if the user clicks outside the searchbox while holding Control.
       this.searchboxEventTracker_.add(window, 'keyup', (e: Event) => {
@@ -428,6 +439,16 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
       return false;
     }
 
+    /**
+     * Whether selecting the default match should apply its
+     * `inlineAutocompletion` and `additionalText`. Subclasses that replace the
+     * input text without rerunning autocomplete (e.g. accepting additional
+     * text) override this to return false while the cached result is stale.
+     */
+    shouldApplyDefaultMatchAutocompletion(): boolean {
+      return true;
+    }
+
     isBackgroundTabNavigation(_e: KeyboardEvent|MouseEvent): boolean {
       return false;
     }
@@ -450,7 +471,10 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
       const isBackgroundTab = this.isBackgroundTabNavigation(e);
       if (!isBackgroundTab) {
         const fillText = this.keywordModeManager_.formatMatchFillIntoEdit(
-            match, matchIndex, this.lastQueriedInput);
+            match, matchIndex,
+            this.shouldApplyDefaultMatchAutocompletion() ?
+                this.lastQueriedInput :
+                null);
         this.getInputElement().setInput({
           text: fillText,
           inline: '',
@@ -564,10 +588,12 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
         } else {
           this.getDropdownElement().selectFirst();
         }
+        const applyAutocompletion =
+            this.shouldApplyDefaultMatchAutocompletion();
         this.getInputElement().setInput({
           text: this.lastQueriedInput ?? '',
-          inline: firstMatch.inlineAutocompletion,
-          additionalText: firstMatch.additionalText,
+          inline: applyAutocompletion ? firstMatch.inlineAutocompletion : '',
+          additionalText: applyAutocompletion ? firstMatch.additionalText : '',
         });
 
         // Navigate to the default up-to-date match if the user typed and
@@ -863,6 +889,63 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
     }
 
     /**
+     * Moves the virtual selection on 'Tab' or 'Shift+Tab'. Unlike the arrow
+     * keys, this also works without matches, e.g. to reach the AI Mode and "+"
+     * buttons. If the step would cycle (see `stepCyclesSelection()`), resets
+     * the selection and lets the browser move focus instead.
+     */
+    private async handleVirtualFocusTab_(e: KeyboardEvent) {
+      if (!this.result || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) {
+        return;
+      }
+      const direction = e.shiftKey ? SelectionDirection.kBackward :
+                                     SelectionDirection.kForward;
+      const step = SelectionStep.kStateOrLine;
+      if (this.stepCyclesSelection(
+              this.result, this.selection, direction, step)) {
+        this.setSelection(kDefaultSelection);
+        // Do not preventDefault, allow native browser focus to move.
+        return;
+      }
+      const nextSelection =
+          this.getNextSelection(this.result, this.selection, direction, step);
+      if (!selectionsEqual(nextSelection, this.selection)) {
+        await this.applyKeyboardSelection_(e, nextSelection);
+      }
+    }
+
+    /**
+     * Applies a selection made with the keyboard (e.g. arrow keys or 'Tab'):
+     * selects it, enters keyword mode if needed, keeps focus in the input and
+     * updates the input's text for it.
+     */
+    private async applyKeyboardSelection_(
+        e: KeyboardEvent, selection: OmniboxPopupSelection) {
+      e.preventDefault();
+      this.setSelection(selection);
+
+      // Entering keyword mode via the keyboard must also enter keyword mode in
+      // the browser, like clicking the keyword chip does in
+      // `cr-searchbox-match`; otherwise the browser's keyword state diverges
+      // from the WebUI's. Sent before `updateComplete` so it precedes the
+      // `setPopupSelection()` issued on update.
+      if (selection.state === SelectionLineState.kKeywordMode) {
+        const match = this.result?.matches[selection.line];
+        if (match?.keywordModel) {
+          this.pageHandler().activateKeyword(
+              selection.line, match.destinationUrl, mojoTimeTicks(Date.now()),
+              KeywordActivationMethod.kKeyboard);
+        }
+      }
+
+      this.getInputElement().focus();
+
+      await this.updateComplete;
+
+      this.updateInputForSelection(selection, e.key);
+    }
+
+    /**
      * Determines whether the key event originated from an element participating
      * in virtual focus navigation (the input, dropdown matches, or compose
      * button). Events from nested controls (e.g. contextual entrypoints, lens
@@ -907,10 +990,9 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
         e.preventDefault();
         const action = this.selectedMatch?.actions[this.selection.actionIndex];
         if (action) {
-          this.pageHandler().executeAction(
+          this.executeAction(
               this.selection.line, this.selection.actionIndex,
-              this.selectedMatch!.destinationUrl, mojoTimeTicks(Date.now()), 0,
-              e.altKey, e.ctrlKey, e.metaKey, e.shiftKey);
+              this.selectedMatch!.destinationUrl, e);
         }
         return true;
       }
@@ -1004,7 +1086,8 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
           selection.state === SelectionLineState.kKeywordMode;
       const isNormal = selection.state === SelectionLineState.kNormal;
       const isDefaultMatch = isNormal && !isKeywordMode &&
-          selection.line === 0 && match.allowedToBeDefaultMatch;
+          selection.line === 0 && match.allowedToBeDefaultMatch &&
+          this.shouldApplyDefaultMatchAutocompletion();
       const newInline = isDefaultMatch ? match.inlineAutocompletion : '';
       const newFillEnd = newFill.length - newInline.length;
       this.getInputElement().setInput({
@@ -1019,10 +1102,11 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
     /**
      * Narrates `selection` to screen readers with the label from
      * `getSelectionA11yLabel()`. This is the only narration of selection
-     * changes, so nothing else may announce them. Call it after the input
-     * reflects the selection (see `fillInputForSelection()`), so the label is
-     * the last thing screen readers are told about and the value change does
-     * not talk over it.
+     * changes, so nothing else may announce them. Call it in the same task as
+     * the input is filled for the selection (see `fillInputForSelection()`),
+     * so screen readers learn of the value change and of the focus change onto
+     * the label in the same update, and narrate the label rather than the
+     * value.
      */
     narrateSelection(selection: OmniboxPopupSelection) {
       this.getInputElement().setSelectionA11yLabel(
@@ -1204,6 +1288,8 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
             !this.isVirtualFocusEventTarget_(e)) {
           return;
         }
+        await this.handleVirtualFocusTab_(e);
+        return;
       }
 
       // ArrowUp/ArrowDown query autocomplete when matches are not
@@ -1243,6 +1329,16 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
 
       // Do not handle the following keys if there are no matches available.
       if (!this.result || this.result.matches.length === 0) {
+        // Bare Enter in multiline mode with no matches is a no-op and must not
+        // insert a newline into the `<textarea>`. Only prevent default when the
+        // keydown originated from the input element so Enter still activates
+        // nested buttons inside `#inputWrapper`.
+        const inputEl = this.getInputElement()?.inputElement;
+        if (this.multiLineEnabled && e.key === 'Enter' && !hasKeyModifiers(e) &&
+            ((inputEl && e.composedPath().includes(inputEl)) ||
+             e.target === this.getWrapperElement())) {
+          e.preventDefault();
+        }
         return;
       }
 
@@ -1261,43 +1357,27 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
         let direction = SelectionDirection.kForward;
         let valid = false;
 
-        if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-          if (e.key === 'Tab' && this.dropdownIsVisible) {
-            step = SelectionStep.kStateOrLine;
-            direction = e.shiftKey ? SelectionDirection.kBackward :
-                                     SelectionDirection.kForward;
+        if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          if (e.key === 'ArrowDown') {
+            step = SelectionStep.kWholeLine;
+            direction = SelectionDirection.kForward;
             valid = true;
-          } else if (!e.shiftKey) {
-            if (e.key === 'ArrowDown') {
-              step = SelectionStep.kWholeLine;
-              direction = SelectionDirection.kForward;
-              valid = true;
-            } else if (e.key === 'ArrowUp') {
-              step = SelectionStep.kWholeLine;
-              direction = SelectionDirection.kBackward;
-              valid = true;
-            } else if (e.key === 'PageDown') {
-              step = SelectionStep.kAllLines;
-              direction = SelectionDirection.kForward;
-              valid = true;
-            } else if (e.key === 'PageUp' || e.key === 'Escape') {
-              step = SelectionStep.kAllLines;
-              direction = SelectionDirection.kBackward;
-              valid = true;
-            }
+          } else if (e.key === 'ArrowUp') {
+            step = SelectionStep.kWholeLine;
+            direction = SelectionDirection.kBackward;
+            valid = true;
+          } else if (e.key === 'PageDown') {
+            step = SelectionStep.kAllLines;
+            direction = SelectionDirection.kForward;
+            valid = true;
+          } else if (e.key === 'PageUp' || e.key === 'Escape') {
+            step = SelectionStep.kAllLines;
+            direction = SelectionDirection.kBackward;
+            valid = true;
           }
         }
 
         if (valid) {
-          if (e.key === 'Tab') {
-            if (this.stepCyclesSelection(
-                    this.result, this.selection, direction, step)) {
-              this.setSelection(kDefaultSelection);
-              // Do not preventDefault, allow native browser focus to move.
-              return;
-            }
-          }
-
           const nextSelection = this.getNextSelection(
               this.result, this.selection, direction, step);
 
@@ -1310,34 +1390,16 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
             return;
           }
 
-          e.preventDefault();
-          this.setSelection(nextSelection);
-
-          // Entering keyword mode via the keyboard must also enter keyword
-          // mode in the browser, like clicking the keyword chip does in
-          // `cr-searchbox-match`; otherwise the browser's keyword state
-          // diverges from the WebUI's. Sent before `updateComplete` so it
-          // precedes the `setPopupSelection()` issued on update.
-          if (nextSelection.state === SelectionLineState.kKeywordMode) {
-            const match = this.result?.matches[nextSelection.line];
-            if (match?.keywordModel) {
-              this.pageHandler().activateKeyword(
-                  nextSelection.line, match.destinationUrl,
-                  mojoTimeTicks(Date.now()), KeywordActivationMethod.kKeyboard);
-            }
-          }
-
-          this.getInputElement().focus();
-
-          await this.updateComplete;
-
-          this.updateInputForSelection(nextSelection, e.key);
+          await this.applyKeyboardSelection_(e, nextSelection);
           return;
         }
       }
 
       if (e.key === 'Enter') {
-        this.handleEnterNavigation_(e);
+        if (this.isVirtualFocusEventTarget_(e) ||
+            e.target === this.getWrapperElement()) {
+          this.handleEnterNavigation_(e);
+        }
         return;
       }
 
@@ -1391,7 +1453,8 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
       if (this.selectedMatch) {
         const newFill = this.computeMatchFillIntoEdit(this.selectedMatch);
         const isDefaultMatch = this.selectedMatchIndex === 0 &&
-            this.selectedMatch.allowedToBeDefaultMatch;
+            this.selectedMatch.allowedToBeDefaultMatch &&
+            this.shouldApplyDefaultMatchAutocompletion();
         const newInline =
             isDefaultMatch ? this.selectedMatch.inlineAutocompletion : '';
         const newFillEnd = newFill.length - newInline.length;
@@ -1450,7 +1513,9 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
 
     computeMatchFillIntoEdit(match: AutocompleteMatch): string {
       return this.keywordModeManager_.formatMatchFillIntoEdit(
-          match, this.matchIndex, this.lastQueriedInput);
+          match, this.matchIndex,
+          this.shouldApplyDefaultMatchAutocompletion() ? this.lastQueriedInput :
+                                                         null);
     }
 
     async onKeywordClick(e: Event) {
@@ -1524,6 +1589,16 @@ export const SearchboxMixin = <T extends Constructor<CrLitElement>>(
       this.activeQueryId = this.nextQueryId_ - 1;
     }
 
+    executeAction(
+        matchIndex: number, actionIndex: number,
+        destinationUrl: AutocompleteMatch['destinationUrl'],
+        e: KeyboardEvent|MouseEvent) {
+      this.pageHandler().executeAction(
+          matchIndex, actionIndex, destinationUrl, mojoTimeTicks(Date.now()),
+          (e as MouseEvent).button || 0, e.altKey, e.ctrlKey, e.metaKey,
+          e.shiftKey);
+    }
+
     /** Asks the backend to delete `match`, the match at `line`. */
     private deleteMatch_(line: number, match: AutocompleteMatch) {
       this.onMatchDeletionRequested_(line);
@@ -1569,6 +1644,10 @@ export interface SearchboxMixinInterface extends
   acceptInlineAutocomplete(e: KeyboardEvent): boolean;
   clearAutocompleteMatches(): void;
   computeMatchFillIntoEdit(match: AutocompleteMatch): string;
+  executeAction(
+      matchIndex: number, actionIndex: number,
+      destinationUrl: AutocompleteMatch['destinationUrl'],
+      e: KeyboardEvent|MouseEvent): void;
   fillInputForSelection(selection: OmniboxPopupSelection): void;
   getDropdownElement(): SearchboxDropdownElement;
   getInputElement(): SearchboxInputElement;
@@ -1615,6 +1694,7 @@ export interface SearchboxMixinInterface extends
   shouldTabWaitForResults(): boolean;
   shouldKeepInlineAutocompletionWithoutMatches(
       previousResult: AutocompleteResult|null): boolean;
+  shouldApplyDefaultMatchAutocompletion(): boolean;
   updateInputForSelection(nextSelection: OmniboxPopupSelection, key: string):
       void;
 }

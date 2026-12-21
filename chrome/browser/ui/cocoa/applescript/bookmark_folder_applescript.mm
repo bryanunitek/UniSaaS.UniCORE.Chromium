@@ -4,7 +4,16 @@
 
 #import "chrome/browser/ui/cocoa/applescript/bookmark_folder_applescript.h"
 
+#import <Foundation/Foundation.h>
+
+#include <cstddef>
+#include <optional>
+#include <string>
+
+#include "base/location.h"
 #include "base/strings/sys_string_conversions.h"
+#import "chrome/browser/app_controller_mac.h"
+#import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #import "chrome/browser/ui/cocoa/applescript/bookmark_item_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
 #include "chrome/browser/ui/cocoa/applescript/error_applescript.h"
@@ -181,8 +190,8 @@ using bookmarks::BookmarkNode;
   }
 
   GURL url(base::SysNSStringToUTF8(bookmarkItem.URL));
-  if (!url.is_valid()) {
-    AppleScript::SetError(AppleScript::Error::kInvalidURL);
+  if (!AppleScript::ValidateScriptURL(
+          url, AppController.sharedController.lastProfile)) {
     return;
   }
 

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -78,10 +79,11 @@ bool HaveActiveTaskForContents(content::WebContents* source_contents);
 
 // Returns true if the given WebContents is associated with an actor task and
 // the task is running in the background.
-// This is based not just on whether the tab for the task is active, but also on
-// the Glic instance that could be seen by the user. If the Glic instance
-// associated with the task is showing, then the task is not considered to be in
-// the background.
+// For tab-backed surfaces, this is based not just on whether the tab for the
+// task is active, but also on the Glic instance that could be seen by the user:
+// if the Glic instance associated with the task is showing, then the task is
+// not considered to be in the background. Headless surfaces have no tab or
+// browser window and are always considered to be running in the background.
 bool IsRunningBackgroundActorTask(content::WebContents& source_contents);
 
 // Returns true if the given RenderFrameHost belongs to a tab being controlled
@@ -135,6 +137,18 @@ bool IsAndroidPdfBlockedByEnterprisePolicyForTesting(
 bool IsWebContentsBlockedByEnterprisePolicy(
     const EnterprisePolicyChecker& policy_checker,
     const content::WebContents& web_contents);
+
+// Returns whether background actuation is enabled on Android (always false on
+// other platforms).
+bool IsBackgroundActuationEnabled();
+
+// Returns whether a new headless surface may be created for a HEADLESS task.
+bool SupportsHeadlessSurfaceCreation();
+
+// Overrides `SupportsHeadlessSurfaceCreation()` for the lifetime of the
+// returned `base::AutoReset`.
+[[nodiscard]] base::AutoReset<std::optional<bool>>
+SetSupportsHeadlessSurfaceCreationForTesting(bool supported);
 
 }  // namespace actor
 

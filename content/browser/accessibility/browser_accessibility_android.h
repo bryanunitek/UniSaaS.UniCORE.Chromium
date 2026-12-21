@@ -12,16 +12,17 @@
 #include <string>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "content/common/content_export.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_node.h"
 #include "ui/accessibility/platform/ax_platform_node.h"
 #include "ui/accessibility/platform/browser_accessibility.h"
 
-namespace content {
-
+namespace ui {
 struct AXStyleData;
+}  // namespace ui
+
+namespace content {
 
 class CONTENT_EXPORT BrowserAccessibilityAndroid
     : public ui::BrowserAccessibility {
@@ -198,7 +199,7 @@ class CONTENT_EXPORT BrowserAccessibilityAndroid
   // If `style_data` is provided, it's populated with styling information.
   std::u16string GetSubstringTextContentUTF16(
       std::optional<size_t> min_length,
-      AXStyleData* style_data = nullptr) const;
+      ui::AXStyleData* style_data = nullptr) const;
   static EarlyExitPredicate NonEmptyPredicate();
   static EarlyExitPredicate LengthAtLeast(size_t length);
 
@@ -344,14 +345,22 @@ class CONTENT_EXPORT BrowserAccessibilityAndroid
   void EraseLeafCacheDataForNode();
 
  protected:
-  BrowserAccessibilityAndroid(ui::BrowserAccessibilityManager* manager,
-                              ui::AXNode* node);
+  explicit BrowserAccessibilityAndroid(ui::AXNode* node);
 
   std::u16string GetLocalizedString(int message_id) const override;
 
   friend class BrowserAccessibility;  // Needs access to our constructor.
 
  private:
+  // Text diff from `A + X' + B` to `A + X + B` for Android text-change events.
+  struct TextChange {
+    int from_index = 0;     // `len(A)`.
+    int added_count = 0;    // `len(X)`.
+    int removed_count = 0;  // `len(X')`.
+  };
+
+  std::optional<TextChange> TryGetImeCommittedTextChange() const;
+
   static size_t CommonPrefixLength(const std::u16string& a,
                                    const std::u16string& b);
   static size_t CommonSuffixLength(const std::u16string& a,
@@ -396,7 +405,7 @@ class CONTENT_EXPORT BrowserAccessibilityAndroid
   // recursively appending text from its subtree.
   void AppendSubtreeTextRecursive(std::u16string* accumulated_text,
                                   std::optional<size_t> min_length,
-                                  AXStyleData* style_data) const;
+                                  ui::AXStyleData* style_data) const;
 
   // Helper function that accumulates the text of a MathML root node by
   // recursively appending text from MathML nodes in its subtree.

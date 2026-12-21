@@ -4,8 +4,6 @@
 
 #include "chrome/browser/android/compositor/tab_strip_ntb_webui_host.h"
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -28,13 +26,11 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/jni_zero/jni_zero.h"
-#include "third_party/skia/include/core/SkColor.h"
 #include "ui/android/view_android.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -78,7 +74,7 @@ bool IsActivatingInputEvent(const blink::WebInputEvent& event) {
 TabStripNtbWebUiHost::TabStripNtbWebUiHost(
     Profile* profile,
     base::TimeTicks activity_creation_time,
-    const base::android::JavaRef<jobject>& java_coordinator)
+    jni_zero::JavaRef<jobject> java_coordinator)
     : activity_creation_time_(activity_creation_time),
       java_coordinator_(java_coordinator) {
   TRACE_EVENT("ui", "TabStripNtbWebUiHost::TabStripNtbWebUiHost");
@@ -205,13 +201,6 @@ scoped_refptr<cc::slim::Layer> TabStripNtbWebUiHost::GetLayer() {
   return web_contents_->GetNativeView()->GetLayer();
 }
 
-void TabStripNtbWebUiHost::RenderFrameCreated(
-    content::RenderFrameHost* render_frame_host) {
-  if (content::RenderWidgetHostView* view = render_frame_host->GetView()) {
-    view->SetBackgroundColor(SK_ColorTRANSPARENT);
-  }
-}
-
 void TabStripNtbWebUiHost::RenderFrameHostChanged(
     content::RenderFrameHost* old_host,
     content::RenderFrameHost* new_host) {
@@ -321,7 +310,7 @@ void TabStripNtbWebUiHost::OnInputEvent(const content::RenderWidgetHost& widget,
   // activating input event reaching the WebContents targets the button.
   if (java_coordinator_ && IsActivatingInputEvent(event)) {
     Java_NtbWebUiCoordinator_onInputInteraction(
-        base::android::AttachCurrentThread(), java_coordinator_,
+        jni_zero::AttachCurrentThread(), java_coordinator_,
         event.TimeStamp().ToUptimeMillis());
   }
 }
@@ -331,7 +320,7 @@ content::WebContents* TabStripNtbWebUiHost::GetWebContents() {
 }
 
 static jni_zero::JniUniquePtr<TabStripNtbWebUiHost>
-JNI_NtbWebUiCoordinator_Init(const base::android::JavaRef<jobject>& caller,
+JNI_NtbWebUiCoordinator_Init(jni_zero::JavaRef<jobject> caller,
                              Profile* profile,
                              int64_t activity_creation_uptime_ms) {
   base::TimeTicks activity_creation_time =

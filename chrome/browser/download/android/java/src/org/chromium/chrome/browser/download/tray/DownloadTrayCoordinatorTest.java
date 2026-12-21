@@ -7,11 +7,13 @@ package org.chromium.chrome.browser.download.tray;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.verify;
 
 import android.app.Activity;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -62,7 +64,6 @@ public class DownloadTrayCoordinatorTest {
 
     @Mock private OfflineContentProvider mProvider;
     @Mock private DownloadTrayDelegate mDelegate;
-    @Mock private Runnable mOnActioned;
 
     private DownloadStateModel mModel;
     private DownloadTrayCoordinator mCoordinator;
@@ -86,7 +87,6 @@ public class DownloadTrayCoordinatorTest {
                         () -> mAnchor,
                         /* isWindowFocused= */ () -> true,
                         /* isIncognitoSelected= */ () -> false,
-                        mOnActioned,
                         mDelegate);
     }
 
@@ -172,6 +172,18 @@ public class DownloadTrayCoordinatorTest {
         event.recycle();
     }
 
+    private static void dispatchMouseHoverOnPopupPadding(View content) {
+        // Robolectric drops menu_bg_tinted's 9-patch padding, so add padding on PopupBackgroundView
+        // so the (1, 1) hover hits the decor container rather than the laid-out row.
+        View root = content.getRootView();
+        View background = (View) content.getParent();
+        assertNotSame(root, background);
+        background.setPadding(10, 10, 10, 10);
+        ShadowLooper.idleMainLooper();
+        assertTrue(content.getLeft() > 1 && content.getTop() > 1);
+        dispatchMouseHover(root, MotionEvent.ACTION_HOVER_ENTER);
+    }
+
     @Test
     public void testCompletion_showsPopupThatAutoDismisses() {
         HistogramWatcher closeReason =
@@ -198,11 +210,50 @@ public class DownloadTrayCoordinatorTest {
         completeDownload();
         View row = firstRow();
 
-        MotionEvent hoverEnter =
-                MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_ENTER, 0, 0, /* metaState= */ 0);
-        hoverEnter.setSource(InputDevice.SOURCE_MOUSE);
-        row.dispatchGenericMotionEvent(hoverEnter);
-        hoverEnter.recycle();
+        dispatchMouseHover(row, MotionEvent.ACTION_HOVER_ENTER);
+
+        ShadowLooper.idleMainLooper(DownloadTrayCoordinator.AUTO_DISMISS_MS, TimeUnit.MILLISECONDS);
+        shownPopup();
+    }
+
+    @Test
+    public void testMouseEnteringPopupContainer_cancelsAutoDismiss() {
+        completeDownload();
+        ShadowLooper.idleMainLooper();
+
+        dispatchMouseHoverOnPopupPadding(shownContent());
+
+        ShadowLooper.idleMainLooper(DownloadTrayCoordinator.AUTO_DISMISS_MS, TimeUnit.MILLISECONDS);
+        shownPopup();
+    }
+
+    @Test
+    public void testMouseEnteringPopupContainerAfterFlip_cancelsAutoDismiss() {
+        completeDownload();
+        View initialRoot = shownContent().getRootView();
+        ShadowLooper.idleMainLooper();
+
+        // Move the anchor to the bottom so the popup flips above it, recreating PopupDecorView.
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) mAnchor.getLayoutParams();
+        params.gravity = Gravity.BOTTOM;
+        mAnchor.setLayoutParams(params);
+        ShadowLooper.idleMainLooper();
+
+        View content = shownContent();
+        assertNotSame(initialRoot, content.getRootView());
+        dispatchMouseHoverOnPopupPadding(content);
+
+        ShadowLooper.idleMainLooper(DownloadTrayCoordinator.AUTO_DISMISS_MS, TimeUnit.MILLISECONDS);
+        shownPopup();
+    }
+
+    @Test
+    public void testTouchInsidePopup_cancelsAutoDismiss() {
+        completeDownload();
+        View root = shownContent().getRootView();
+        ShadowLooper.idleMainLooper();
+
+        dispatchTouch(root, MotionEvent.ACTION_DOWN, 1, 1);
 
         ShadowLooper.idleMainLooper(DownloadTrayCoordinator.AUTO_DISMISS_MS, TimeUnit.MILLISECONDS);
         shownPopup();
@@ -227,7 +278,7 @@ public class DownloadTrayCoordinatorTest {
 
         firstRow().performClick();
 
-        verify(mOnActioned).run();
+        assertFalse(mModel.isCompletionUnactioned(item.id));
         verify(mDelegate).openItem(item);
         assertNull(mCoordinator.getPopupForTesting());
         closeReason.assertExpected();
@@ -254,7 +305,11 @@ public class DownloadTrayCoordinatorTest {
         ShadowLooper.idleMainLooper(DownloadTrayCoordinator.AUTO_DISMISS_MS, TimeUnit.MILLISECONDS);
         shownPopup();
 
-        content.findViewById(R.id.download_tray_close).performClick();
+        View closeButton = content.findViewById(R.id.download_tray_close);
+        assertEquals(
+                content.getContext().getString(R.string.close),
+                closeButton.getTooltipText().toString());
+        closeButton.performClick();
         assertNull(mCoordinator.getPopupForTesting());
         assertFalse(mAnchor.isSelected());
         // Closing the full tray doesn't record a second completion-popup close reason.

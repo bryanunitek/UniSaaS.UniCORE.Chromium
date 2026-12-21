@@ -2,12 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,8 +26,7 @@
 #include "chrome/browser/ttc/core/ttc_keyed_service.h"
 #include "chrome/browser/ttc/core/ttc_page_context_monitor.h"
 #include "components/actor/core/safety_list_manager.h"
-#include "components/optimization_guide/content/browser/page_context_eligibility.h"
-#include "components/optimization_guide/content/browser/page_context_eligibility_api.h"
+#include "components/optimization_guide/content/browser/no_response_ai_page_content_agent.h"
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/ttc/app/public/page_context_types.h"
@@ -45,6 +42,7 @@
 #include "pdf/buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/mojom/content_extraction/ai_page_content_metadata.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -116,56 +114,6 @@ std::vector<std::string> CollectText(
   return text;
 }
 
-bool IsIneligibleTestHost(std::string_view host) {
-  return host.contains("ineligible");
-}
-
-bool HasIneligibleFrame(
-    const std::vector<optimization_guide::FrameMetadata>& frame_metadata) {
-  return std::ranges::any_of(frame_metadata, &IsIneligibleTestHost,
-                             &optimization_guide::FrameMetadata::host);
-}
-
-constexpr optimization_guide::PageContextEligibilityAPI kTestEligibilityApi = {
-    .IsPageContextEligible =
-        [](const std::string& host,
-           const std::string&,
-           const std::vector<optimization_guide::FrameMetadata>&
-               frame_metadata) {
-          return !IsIneligibleTestHost(host) &&
-                 !HasIneligibleFrame(frame_metadata);
-        },
-    .IsPageContextEligibleWithAccount =
-        [](const std::string& host,
-           const std::string&,
-           const std::string&,
-           const std::vector<optimization_guide::FrameMetadata>&
-               frame_metadata) {
-          return !IsIneligibleTestHost(host) &&
-                 !HasIneligibleFrame(frame_metadata);
-        },
-    .ShouldReextractPageContext =
-        [](const std::string&,
-           const std::string&,
-           const std::vector<std::string>&) { return false; },
-    .GetMetaTagNamesAffectingEligibility =
-        [](std::string_view,
-           std::string_view,
-           const std::vector<optimization_guide::FrameMetadata>&) {
-          return optimization_guide::StringViewSpan{};
-        },
-    .CheckPageEligibility =
-        [](const std::vector<optimization_guide::FrameUrl>& frames) {
-          const bool ineligible =
-              std::ranges::any_of(frames, &IsIneligibleTestHost,
-                                  &optimization_guide::FrameUrl::host);
-          return optimization_guide::PageEligibilityResult{
-              .status = ineligible
-                            ? optimization_guide::PageEligibility::kIneligible
-                            : optimization_guide::PageEligibility::kEligible};
-        },
-};
-
 class PageContextMonitorBrowserTest : public TtcCoreBrowserTestBase {
  public:
   PageContextMonitorBrowserTest() = default;
@@ -228,46 +176,10 @@ class PageContextMonitorBrowserTest : public TtcCoreBrowserTestBase {
     return future;
   }
 
-  // Triggers a user speech turn on the session controller, resetting speaker
-  // state to `kIdle` first if needed so repeated calls always notify observers.
-  void TriggerUserSpeech() {
-    SessionController* controller = ttc_service().session_controller();
-    CHECK(controller);
-    if (ttc_service().GetSpeaker() == Speaker::kUser) {
-      controller->OnSpeakerChanged(Speaker::kIdle);
-    }
-    controller->OnSpeakerChanged(Speaker::kUser);
-  }
-
-  // Triggers a user speech turn, waits for a `SharedPageContext` matching
-  // `tab_matcher` and `apc_matcher`, clears mock expectations, and returns the
-  // extracted `AnnotatedPageContent`.
-  template <typename TabMatcher, typename ApcMatcher>
-  optimization_guide::proto::AnnotatedPageContent SpeakExpectingContext(
-      TabMatcher tab_matcher,
-      ApcMatcher apc_matcher) {
-    base::test::TestFuture<PageContextUpdate> sent;
-    EXPECT_CALL(*conversation(),
-                SendContextUpdate(SharedContextIs(std::move(tab_matcher),
-                                                  std::move(apc_matcher))))
-        .WillOnce(base::test::InvokeFuture(sent));
-    TriggerUserSpeech();
-    const bool received = sent.Wait();
-    EXPECT_TRUE(received);
-    EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(conversation()));
-    return received ? std::move(std::get<SharedPageContext>(sent.Take()).apc)
-                    : optimization_guide::proto::AnnotatedPageContent{};
-  }
-
-  template <typename TabMatcher>
-  optimization_guide::proto::AnnotatedPageContent SpeakExpectingContext(
-      TabMatcher tab_matcher) {
-    return SpeakExpectingContext(std::move(tab_matcher), testing::_);
-  }
-
   // Triggers a user speech turn and waits for a restricted context update with
-  // `reason` (never a `SharedPageContext`). `expect_fetch` verifies whether an
-  // APC extraction starts before the restriction is delivered.
+  // `reason` (never a `SharedPageContext`), then ends the user turn (`kIdle`).
+  // `expect_fetch` verifies whether an APC extraction starts before the
+  // restriction is delivered.
   void SpeakExpectingRestricted(PageRestrictionReason reason,
                                 bool expect_fetch = false) {
     auto restricted = ExpectRestrictedUpdate(reason);
@@ -276,6 +188,7 @@ class PageContextMonitorBrowserTest : public TtcCoreBrowserTestBase {
     EXPECT_TRUE(restricted.Wait());
     EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
     FlushMessageLoop();
+    ttc_service().session_controller()->OnSpeakerChanged(Speaker::kIdle);
     EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(conversation()));
   }
 
@@ -310,6 +223,7 @@ class PageContextMonitorBrowserTest : public TtcCoreBrowserTestBase {
       EXPECT_FALSE(monitor->IsFetchingForTesting());
     }
     FlushMessageLoop();
+    ttc_service().session_controller()->OnSpeakerChanged(Speaker::kIdle);
     EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(conversation()));
   }
 
@@ -347,6 +261,7 @@ class PageContextMonitorBrowserTest : public TtcCoreBrowserTestBase {
                           enterprise_policy_checker = nullptr) {
     base::test::TestFuture<std::optional<PageRestrictionReason>> restriction;
     GetPageRestrictionForUrl(url, enterprise_policy_checker,
+                             /*page_metadata=*/nullptr,
                              restriction.GetCallback());
     return !restriction.Get().has_value();
   }
@@ -717,18 +632,16 @@ class PageContextMonitorEligibilityBrowserTest
  public:
   void SetUpInProcessBrowserTestFixture() override {
     PageContextMonitorBrowserTest::SetUpInProcessBrowserTestFixture();
-    optimization_guide::PageContextEligibility::SetForTesting(
-        &test_eligibility_);
+    test_eligibility_.emplace();
   }
 
   void TearDownInProcessBrowserTestFixture() override {
-    optimization_guide::PageContextEligibility::SetForTesting(nullptr);
+    test_eligibility_.reset();
     PageContextMonitorBrowserTest::TearDownInProcessBrowserTestFixture();
   }
 
  private:
-  optimization_guide::PageContextEligibility test_eligibility_{
-      &kTestEligibilityApi};
+  std::optional<ScopedTestPageContextEligibility> test_eligibility_;
 };
 
 // Pages marked ineligible for server upload by `PageContextEligibility` must
@@ -740,6 +653,8 @@ IN_PROC_BROWSER_TEST_F(PageContextMonitorEligibilityBrowserTest,
       embedded_test_server()->GetURL("ineligible.com", "/simple.html");
   const GURL allowed_url =
       embedded_test_server()->GetURL("allowed.com", "/simple.html");
+  ASSERT_FALSE(IsUrlSupported(ineligible_url));
+  ASSERT_TRUE(IsUrlSupported(allowed_url));
 
   ASSERT_TRUE(content::NavigateToURL(web_contents(), ineligible_url));
 
@@ -768,6 +683,89 @@ IN_PROC_BROWSER_TEST_F(PageContextMonitorEligibilityBrowserTest,
   // under `PageContextEligibility`.
   SpeakExpectingContext(TabContextIs(allowed_url, "OK"));
 }
+
+// An eligible main frame containing an ineligible subframe must emit
+// `kSafetyPolicy` when extracted metadata is evaluated by
+// `GetPageRestrictionForUrl()`.
+IN_PROC_BROWSER_TEST_F(
+    PageContextMonitorEligibilityBrowserTest,
+    ServerUploadIneligibleSubframeSendsSafetyPolicyRestriction) {
+  const GURL main_url =
+      embedded_test_server()->GetURL("allowed.com", "/iframe.html");
+  const GURL subframe_url =
+      embedded_test_server()->GetURL("ineligible.com", "/simple.html");
+  ASSERT_TRUE(IsUrlSupported(main_url));
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), main_url));
+  ASSERT_TRUE(
+      content::NavigateIframeToURL(web_contents(), "test", subframe_url));
+
+  StartSession();
+  SpeakExpectingRestricted(PageRestrictionReason::kSafetyPolicy,
+                           /*expect_fetch=*/true);
+  SpeakExpectingNoUpdate();
+}
+
+// A failed APC extraction on a live ineligible page must still emit
+// `kSafetyPolicy` via `GetPageRestrictionForUrl()` instead of sharing tab
+// metadata.
+IN_PROC_BROWSER_TEST_F(
+    PageContextMonitorEligibilityBrowserTest,
+    ServerUploadIneligibleFailedFetchSendsSafetyPolicyRestriction) {
+  const GURL ineligible_url =
+      embedded_test_server()->GetURL("ineligible.com", "/simple.html");
+  ASSERT_FALSE(IsUrlSupported(ineligible_url));
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), ineligible_url));
+
+  optimization_guide::NoResponseAIPageContentAgent agent(
+      web_contents()->GetPrimaryMainFrame());
+
+  StartSession();
+
+  auto restricted =
+      ExpectRestrictedUpdate(PageRestrictionReason::kSafetyPolicy);
+  TriggerUserSpeech();
+  ASSERT_TRUE(page_context_monitor()->IsFetchingForTesting());
+  agent.WaitForRequest();
+  agent.Disconnect();
+  EXPECT_TRUE(restricted.Wait());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+  ttc_service().session_controller()->OnSpeakerChanged(Speaker::kIdle);
+  EXPECT_TRUE(testing::Mock::VerifyAndClearExpectations(conversation()));
+
+  SpeakExpectingNoUpdate();
+}
+
+#if BUILDFLAG(ENABLE_PDF)
+// PDFs on a server-upload-ineligible host must emit `kSafetyPolicy` via
+// `GetPageRestrictionForUrl()` instead of sharing tab metadata, while eligible
+// PDFs continue to share tab metadata and MIME type.
+IN_PROC_BROWSER_TEST_F(PageContextMonitorEligibilityBrowserTest,
+                       ServerUploadIneligiblePdfSendsSafetyPolicyRestriction) {
+  const GURL ineligible_pdf_url =
+      embedded_test_server()->GetURL("ineligible.com", "/pdf/test.pdf");
+  ASSERT_FALSE(IsUrlSupported(ineligible_pdf_url));
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), ineligible_pdf_url));
+
+  StartSession();
+  SpeakExpectingRestricted(PageRestrictionReason::kSafetyPolicy,
+                           /*expect_fetch=*/false);
+  SpeakExpectingNoUpdate();
+
+  const GURL allowed_pdf_url =
+      embedded_test_server()->GetURL("allowed.com", "/pdf/test.pdf");
+  ASSERT_TRUE(IsUrlSupported(allowed_pdf_url));
+  ASSERT_NO_FATAL_FAILURE(NavigateExpectingInvalidation(allowed_pdf_url));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return web_contents()->GetTitle() == u"test.pdf"; }));
+
+  const auto empty_apc = testing::Property(
+      "ByteSizeLong",
+      &optimization_guide::proto::AnnotatedPageContent::ByteSizeLong, 0u);
+  SpeakExpectingContext(
+      TabContextIs(allowed_pdf_url, "test.pdf", "application/pdf"), empty_apc);
+}
+#endif  // BUILDFLAG(ENABLE_PDF)
 
 // Extracted page context includes the content of a cross-site iframe.
 IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest,
@@ -916,6 +914,245 @@ IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest, PdfSendsMimeType) {
                         empty_apc);
 }
 #endif  // BUILDFLAG(ENABLE_PDF)
+
+// Navigating while the user is actively speaking invalidates stale context at
+// commit without starting a fresh extraction or deferring until load completes.
+IN_PROC_BROWSER_TEST_F(
+    PageContextMonitorBrowserTest,
+    CrossDocumentNavigationWhileSpeakingInvalidatesWithoutFetching) {
+  const GURL initial_url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
+
+  StartSession();
+  StartSpeakingExpectingContext(TabContextIs(initial_url, "OK"));
+  ASSERT_EQ(ttc_service().GetSpeaker(), Speaker::kUser);
+
+  auto navigated = ExpectPageChange();
+  EXPECT_CALL(*conversation(), SendContextUpdate(testing::_)).Times(0);
+  NavigateButBlockLoad();
+  EXPECT_TRUE(navigated.Wait());
+  ASSERT_TRUE(web_contents()->ShouldShowLoadingUI());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+
+  ASSERT_NO_FATAL_FAILURE(UnblockLoad());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+}
+
+// Switching to a tab that is still loading while the user is actively speaking
+// invalidates stale context and skips extraction without deferring until load
+// completes.
+IN_PROC_BROWSER_TEST_F(
+    PageContextMonitorBrowserTest,
+    SwitchingToLoadingTabWhileSpeakingInvalidatesWithoutFetching) {
+  const GURL initial_url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
+  NavigateButBlockLoad();
+  ASSERT_TRUE(web_contents()->ShouldShowLoadingUI());
+  tabs::TabInterface* loading_tab = active_tab();
+  ASSERT_TRUE(loading_tab);
+
+  const GURL loaded_url = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_NO_FATAL_FAILURE(OpenForegroundTab(loaded_url));
+
+  StartSession();
+  StartSpeakingExpectingContext(
+      TabContextIs(loaded_url, "Title Of Awesomeness"));
+  ASSERT_EQ(ttc_service().GetSpeaker(), Speaker::kUser);
+
+  auto tab_changed = ExpectPageChange();
+  EXPECT_CALL(*conversation(), SendContextUpdate(testing::_)).Times(0);
+  tab_list()->ActivateTab(loading_tab->GetHandle());
+  EXPECT_TRUE(tab_changed.Wait());
+  ASSERT_TRUE(web_contents()->ShouldShowLoadingUI());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+
+  ASSERT_NO_FATAL_FAILURE(UnblockLoad());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+}
+
+struct PendingRefreshTabSwitchParam {
+  const char* name;
+  // When true, the initial tab is a synchronously restricted URL whose refresh
+  // queues a posted restriction task on `weak_ptr_factory_` rather than an APC
+  // extraction on `fetch_weak_ptr_factory_`.
+  bool restricted_initial_tab;
+};
+
+class SwitchingTabsDuringPendingRefreshBrowserTest
+    : public PageContextMonitorBrowserTest,
+      public testing::WithParamInterface<PendingRefreshTabSwitchParam> {};
+
+// Switching tabs while a refresh (either an in-flight APC extraction or a
+// posted immediate-restriction task) is pending — even after the speaker
+// returns to idle — cancels the previous tab's work, invalidates context, and
+// fetches context for the newly active tab.
+IN_PROC_BROWSER_TEST_P(SwitchingTabsDuringPendingRefreshBrowserTest,
+                       CancelsPendingWorkAndRefetchesNewTab) {
+  const GURL first_url = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), first_url));
+  tabs::TabInterface* first_tab = active_tab();
+  ASSERT_TRUE(first_tab);
+
+  const GURL second_url = GetParam().restricted_initial_tab
+                              ? GURL("chrome://version/")
+                              : embedded_test_server()->GetURL("/simple.html");
+  ASSERT_NO_FATAL_FAILURE(OpenForegroundTab(second_url));
+  ASSERT_EQ(tab_list()->GetActiveIndex(), 1);
+
+  StartSession();
+
+  // Start a refresh on `second_url`, immediately return to `kIdle`, and
+  // synchronously switch to `first_tab` before delivery completes.
+  TriggerUserSpeech();
+  ASSERT_EQ(page_context_monitor()->IsFetchingForTesting(),
+            !GetParam().restricted_initial_tab);
+  ttc_service().session_controller()->OnSpeakerChanged(Speaker::kIdle);
+
+  testing::InSequence sequence;
+  auto tab_changed = ExpectPageChange();
+  auto first_tab_sent =
+      ExpectSharedContext(TabContextIs(first_url, "Title Of Awesomeness"));
+  tab_list()->ActivateTab(first_tab->GetHandle());
+  EXPECT_TRUE(tab_changed.Wait());
+  EXPECT_TRUE(first_tab_sent.Wait());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    SwitchingTabsDuringPendingRefreshBrowserTest,
+    testing::Values(
+        PendingRefreshTabSwitchParam{"InFlightFetch",
+                                     /*restricted_initial_tab=*/false},
+        PendingRefreshTabSwitchParam{"PendingRestrictionTask",
+                                     /*restricted_initial_tab=*/true}),
+    [](const testing::TestParamInfo<PendingRefreshTabSwitchParam>& info) {
+      return info.param.name;
+    });
+
+// Switching tabs while the user is actively speaking invalidates context and
+// immediately fetches context for the newly active tab without requiring a new
+// `Speaker::kUser` transition.
+IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest,
+                       SwitchingTabsWhileSpeakingRefetchesNewTabContext) {
+  const GURL first_url = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), first_url));
+  tabs::TabInterface* first_tab = active_tab();
+  ASSERT_TRUE(first_tab);
+
+  const GURL second_url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_NO_FATAL_FAILURE(OpenForegroundTab(second_url));
+
+  StartSession();
+  StartSpeakingExpectingContext(TabContextIs(second_url, "OK"));
+  ASSERT_EQ(ttc_service().GetSpeaker(), Speaker::kUser);
+
+  testing::InSequence sequence;
+  auto tab_changed = ExpectPageChange();
+  auto first_tab_sent =
+      ExpectSharedContext(TabContextIs(first_url, "Title Of Awesomeness"));
+  tab_list()->ActivateTab(first_tab->GetHandle());
+  EXPECT_TRUE(tab_changed.Wait());
+  EXPECT_TRUE(first_tab_sent.Wait());
+}
+
+// Aborting an uncommitted navigation while the user is speaking must not
+// invalidate existing page context or trigger a fetch.
+IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest,
+                       AbortedNavigationDoesNotInvalidateOrFetch) {
+  const GURL initial_url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), initial_url));
+
+  StartSession();
+  StartSpeakingExpectingContext(TabContextIs(initial_url, "OK"));
+  ASSERT_EQ(ttc_service().GetSpeaker(), Speaker::kUser);
+
+  const GURL aborted_url = embedded_test_server()->GetURL("/title2.html");
+  content::TestNavigationManager nav_manager(web_contents(), aborted_url);
+  EXPECT_CALL(*conversation(), OnPageContextInvalidated()).Times(0);
+  EXPECT_CALL(*conversation(), SendContextUpdate(testing::_)).Times(0);
+
+  web_contents()->GetController().LoadURL(aborted_url, content::Referrer(),
+                                          ui::PAGE_TRANSITION_TYPED,
+                                          std::string());
+  ASSERT_TRUE(nav_manager.WaitForRequestStart());
+  web_contents()->Stop();
+  ASSERT_TRUE(nav_manager.WaitForNavigationFinished());
+  ASSERT_FALSE(nav_manager.was_committed());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+  FlushMessageLoop();
+}
+
+// Crashing the renderer while an extraction is in flight cancels the pending
+// fetch and delivers `kRendererUnavailable`.
+IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest,
+                       RendererCrashDuringInFlightFetchCancelsPendingFetch) {
+  const GURL url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
+
+  StartSession();
+
+  // Hold the APC request in the browser process so `CrashTab()` does not race
+  // renderer-side Mojo pipe teardown against
+  // `PrimaryMainFrameRenderProcessGone`.
+  std::optional<optimization_guide::NoResponseAIPageContentAgent>
+      no_response_agent;
+  no_response_agent.emplace(web_contents()->GetPrimaryMainFrame());
+
+  TriggerUserSpeech();
+  no_response_agent->WaitForRequest();
+  ASSERT_TRUE(page_context_monitor()->IsFetchingForTesting());
+
+  auto restricted =
+      ExpectRestrictedUpdate(PageRestrictionReason::kRendererUnavailable);
+  content::CrashTab(web_contents());
+  EXPECT_TRUE(restricted.Wait());
+  EXPECT_FALSE(page_context_monitor()->IsFetchingForTesting());
+
+  // Closing the fake receiver after the crash confirms the cancelled fetch
+  // drops its late disconnect without delivering a stray `FetchFailed` update.
+  no_response_agent.reset();
+  FlushMessageLoop();
+}
+
+// Transitioning to `SessionLifecycle::kFinished` immediately resets the
+// monitor, cancelling pending fetches and ignoring subsequent navigations and
+// tab switches before async session destruction runs.
+IN_PROC_BROWSER_TEST_F(PageContextMonitorBrowserTest,
+                       FinishedSessionCancelsFetchAndIgnoresChanges) {
+  const GURL first_url = embedded_test_server()->GetURL("/title2.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), first_url));
+  tabs::TabInterface* first_tab = active_tab();
+  ASSERT_TRUE(first_tab);
+
+  const GURL second_url = embedded_test_server()->GetURL("/simple.html");
+  ASSERT_NO_FATAL_FAILURE(OpenForegroundTab(second_url));
+  content::WebContents* second_contents = web_contents();
+
+  StartSession();
+  TriggerUserSpeech();
+  ASSERT_TRUE(page_context_monitor()->IsFetchingForTesting());
+
+  MockConversation* conv = conversation();
+  EXPECT_CALL(*conv, OnPageContextInvalidated()).Times(0);
+  EXPECT_CALL(*conv, SendContextUpdate(testing::_)).Times(0);
+
+  auto* controller =
+      static_cast<SessionControllerImpl*>(ttc_service().session_controller());
+  controller->EndSessionAsync();
+  ASSERT_TRUE(ttc_service().session_controller());
+  EXPECT_FALSE(page_context_monitor());
+
+  // Switch tabs synchronously before async teardown destroys the controller,
+  // then navigate the previously monitored tab as teardown completes.
+  tab_list()->ActivateTab(first_tab->GetHandle());
+  EXPECT_FALSE(page_context_monitor());
+  ASSERT_TRUE(content::NavigateToURL(second_contents, first_url));
+  FlushMessageLoop();
+}
 
 }  // namespace
 }  // namespace ttc

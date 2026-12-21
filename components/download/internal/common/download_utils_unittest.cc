@@ -8,6 +8,7 @@
 
 #include "base/files/file_path.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "components/download/public/common/download_create_info.h"
 #include "components/download/public/common/download_features.h"
 #include "components/download/public/common/download_item_impl.h"
@@ -24,6 +25,17 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include <string_view>
+
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/test/android/content_uri_test_utils.h"
+#include "base/test/task_environment.h"
+#include "base/test/test_future.h"
+#include "components/download/internal/common/download_utils_internal.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 namespace download {
 namespace {
@@ -260,6 +272,270 @@ TEST(DownloadUtilsTest, HandleResponseHeadersPopulatesSaveInfoLastModified) {
               create_info.save_info->last_modified);
   }
 }
+
+TEST(DownloadUtilsTest, IsCompatiblePartialResumeContinuation_Compatible) {
+  auto initial_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+          .AddHeader("Access-Control-Allow-Credentials", "true")
+          .AddHeader("ETag", "\"v1\"")
+          .AddHeader("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+          .Build();
+
+  // Matching CORS headers and matching validators.
+  {
+    auto candidate =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "TRUE")
+            .AddHeader("ETag", "\"v1\"")
+            .AddHeader("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+            .Build();
+    EXPECT_TRUE(
+        IsCompatiblePartialResumeContinuation(*initial_headers, *candidate));
+  }
+
+  // Omitted ETag and Last-Modified on the 206 continuation.
+  {
+    auto candidate =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_TRUE(
+        IsCompatiblePartialResumeContinuation(*initial_headers, *candidate));
+  }
+
+  // No ACAO on initial 200.
+  {
+    auto headerless_initial =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+            .Build();
+    auto candidate = net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                                       "206 Partial Content")
+                         .AddHeader("Content-Range", "bytes 10-19/20")
+                         .Build();
+    EXPECT_TRUE(
+        IsCompatiblePartialResumeContinuation(*headerless_initial, *candidate));
+  }
+}
+
+TEST(DownloadUtilsTest, IsCompatiblePartialResumeContinuation_Rejected) {
+  auto initial_200 =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+          .AddHeader("Access-Control-Allow-Credentials", "true")
+          .AddHeader("ETag", "\"v1\"")
+          .AddHeader("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+          .Build();
+
+  // Non-2xx initial response.
+  {
+    auto initial_404 = net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                                         "404 Not Found")
+                           .Build();
+    auto candidate = net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                                       "206 Partial Content")
+                         .AddHeader("Content-Range", "bytes 10-19/20")
+                         .Build();
+    EXPECT_FALSE(
+        IsCompatiblePartialResumeContinuation(*initial_404, *candidate));
+  }
+
+  // Non-206 candidate response.
+  {
+    auto candidate_200 =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_FALSE(
+        IsCompatiblePartialResumeContinuation(*initial_200, *candidate_200));
+  }
+
+  // Byte-0 206 restart.
+  {
+    auto candidate_byte_zero =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 0-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(*initial_200,
+                                                       *candidate_byte_zero));
+  }
+
+  // 206 missing Content-Range.
+  {
+    auto candidate_no_range =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(*initial_200,
+                                                       *candidate_no_range));
+  }
+
+  // Dropped ACAO.
+  {
+    auto candidate_dropped_acao =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(
+        *initial_200, *candidate_dropped_acao));
+  }
+
+  // Mismatched ACAO.
+  {
+    auto candidate_mismatched_acao =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://other.example")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(
+        *initial_200, *candidate_mismatched_acao));
+  }
+
+  // Dropped ACAC.
+  {
+    auto candidate_dropped_acac =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(
+        *initial_200, *candidate_dropped_acac));
+  }
+
+  // Mismatched ACAC.
+  {
+    auto candidate_mismatched_acac =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "false")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(
+        *initial_200, *candidate_mismatched_acac));
+  }
+
+  // Conflicting ETag.
+  {
+    auto candidate_bad_etag =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .AddHeader("ETag", "\"v2\"")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(*initial_200,
+                                                       *candidate_bad_etag));
+  }
+
+  // Conflicting Last-Modified.
+  {
+    auto candidate_bad_last_modified =
+        net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                          "206 Partial Content")
+            .AddHeader("Content-Range", "bytes 10-19/20")
+            .AddHeader("Access-Control-Allow-Origin", "https://example.com")
+            .AddHeader("Access-Control-Allow-Credentials", "true")
+            .AddHeader("Last-Modified", "Thu, 22 Oct 2015 07:28:00 GMT")
+            .Build();
+    EXPECT_FALSE(IsCompatiblePartialResumeContinuation(
+        *initial_200, *candidate_bad_last_modified));
+  }
+}
+
+#if BUILDFLAG(IS_ANDROID)
+TEST(DownloadUtilsTest, SelectIntermediateUriDisplayName) {
+  const base::FilePath content_uri("content://org.chromium.test.provider/123");
+  const base::FilePath file_path("/storage/emulated/0/Download/evil.apk");
+  const base::FilePath queried_name("provider_evil.apk");
+  const base::FilePath suggested_name("suggested_safe.txt");
+
+  EXPECT_EQ(queried_name, SelectIntermediateUriDisplayName(
+                              content_uri, queried_name, suggested_name));
+  EXPECT_TRUE(SelectIntermediateUriDisplayName(content_uri, base::FilePath(),
+                                               suggested_name)
+                  .empty());
+  EXPECT_EQ(queried_name, SelectIntermediateUriDisplayName(
+                              file_path, queried_name, suggested_name));
+  EXPECT_EQ(suggested_name, SelectIntermediateUriDisplayName(
+                                file_path, base::FilePath(), suggested_name));
+}
+
+using ContentUriFactory =
+    std::optional<base::FilePath> (*)(const base::FilePath&);
+
+void VerifyDetermineLocalPathForContentUri(
+    std::string_view file_name_on_disk,
+    const GURL& url,
+    ContentUriFactory make_uri,
+    const base::FilePath& expected_display_name) {
+  base::ScopedTempDir temp_dir;
+  base::test::TaskEnvironment task_environment;
+  ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
+  base::FilePath file = temp_dir.GetPath().Append(file_name_on_disk);
+  ASSERT_TRUE(base::WriteFile(file, "payload"));
+
+  std::optional<base::FilePath> content_uri = make_uri(file);
+  ASSERT_TRUE(content_uri.has_value());
+
+  testing::NiceMock<MockDownloadItem> item;
+  ON_CALL(item, GetOriginalUrl()).WillByDefault(testing::ReturnRef(url));
+  ON_CALL(item, GetReferrerUrl()).WillByDefault(testing::ReturnRef(url));
+  ON_CALL(item, GetMimeType())
+      .WillByDefault(testing::Return("application/octet-stream"));
+  ON_CALL(item, GetFileNameToReportUser())
+      .WillByDefault(testing::Return(base::FilePath("stale_safe.txt")));
+
+  base::test::TestFuture<const base::FilePath&, const base::FilePath&> future;
+  DetermineLocalPath(&item, *content_uri, future.GetCallback());
+  const auto& [local_path, file_name] = future.Get();
+
+  EXPECT_EQ(*content_uri, local_path);
+  EXPECT_EQ(expected_display_name, file_name);
+}
+
+TEST(DownloadUtilsTest,
+     DetermineLocalPathDoesNotEchoReportedNameWhenDisplayNameUnavailable) {
+  VerifyDetermineLocalPathForContentUri(
+      "evil.apk", GURL("https://example.com/evil.apk"),
+      &base::test::android::GetInMemoryContentUriFromCacheDirFilePath,
+      base::FilePath());
+}
+
+TEST(DownloadUtilsTest,
+     DetermineLocalPathReturnsProviderDisplayNameInsteadOfReportedName) {
+  VerifyDetermineLocalPathForContentUri(
+      "evil.apk", GURL("https://example.com/safe.txt"),
+      &base::test::android::GetInMemoryContentDocumentUriFromCacheDirFilePath,
+      base::FilePath("evil.apk"));
+}
+
+TEST(DownloadUtilsTest,
+     DetermineLocalPathReturnsFileProviderDisplayNameViaCollectionBridge) {
+  VerifyDetermineLocalPathForContentUri(
+      "evil.apk", GURL("https://example.com/safe.txt"),
+      &base::test::android::GetContentUriFromCacheDirFilePath,
+      base::FilePath("evil.apk"));
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace
 }  // namespace download

@@ -29,12 +29,16 @@ build_webui("build") {
     "check_mark_wrapper.html.ts",
     "check_mark_wrapper.ts",
     "common.ts",
+    "customize_agents/agents.html.ts",
+    "customize_agents/agents.ts",
     "customize_toolbar/toolbar.html.ts",
     "customize_toolbar/toolbar.ts",
     "footer.html.ts",
     "footer.ts",
     "hover_button.html.ts",
     "hover_button.ts",
+    "presets.html.ts",
+    "presets.ts",
     "shortcuts.html.ts",
     "shortcuts.ts",
     "theme_snapshot.html.ts",
@@ -57,9 +61,11 @@ build_webui("build") {
     "cards.css",
     "categories.css",
     "check_mark_wrapper.css",
+    "customize_agents/agents.css",
     "customize_toolbar/toolbar.css",
     "footer.css",
     "hover_button.css",
+    "presets.css",
     "shortcuts.css",
     "theme_snapshot.css",
     "themes.css",
@@ -70,11 +76,13 @@ build_webui("build") {
   ]
 
   mojo_files_deps = [
+    "//chrome/browser/new_tab_page/modules/widget_platform:mojo_bindings_ts__generator",
     "//chrome/browser/ui/webui/customize_toolbar:mojo_bindings_ts__generator",
     "//chrome/browser/ui/webui/side_panel/customize_chrome:mojo_bindings_ts__generator",
     "//components/ntp_tiles:mojo_bindings_ts__generator",
   ]
   mojo_files = [
+    "$root_gen_dir/chrome/browser/new_tab_page/modules/widget_platform/widget_platform.mojom-webui.ts",
     "$root_gen_dir/chrome/browser/ui/webui/customize_toolbar/customize_toolbar.mojom-webui.ts",
     "$root_gen_dir/chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome.mojom-webui.ts",
     "$root_gen_dir/chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search.mojom-webui.ts",
@@ -103,6 +111,6 @@ build_webui("build") {
         rebase_path(
             "$root_gen_dir/chrome/browser/resources/side_panel/shared/tsc/*",
             target_gen_dir) ]
-  webui_context_type = "trusted"
+  import_urls_type = "trusted"
   generate_code_cache = enable_webui_generate_code_cache
 }

@@ -4,11 +4,12 @@
 
 #import "ios/chrome/browser/sync/model/device_info_sync_service_factory.h"
 
+#import <UserNotifications/UserNotifications.h>
+
 #import <optional>
 #import <utility>
 
 #import "base/check.h"
-#import "base/containers/flat_set.h"
 #import "base/feature_list.h"
 #import "base/features.h"
 #import "base/functional/bind.h"
@@ -34,6 +35,7 @@
 #import "ios/chrome/browser/push_notification/model/push_notification_client_id.h"
 #import "ios/chrome/browser/push_notification/model/push_notification_service.h"
 #import "ios/chrome/browser/push_notification/model/push_notification_settings_util.h"
+#import "ios/chrome/browser/push_notification/model/push_notification_util.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/profile_manager_ios.h"
@@ -85,7 +87,7 @@ class DeviceInfoSyncClient : public syncer::DeviceInfoSyncClient {
   }
 
   // syncer::DeviceInfoSyncClient:
-  std::optional<syncer::DeviceInfo::SharingInfo> GetLocalSharingInfo()
+  syncer::DeviceInfo::SharingInfo::StatusOrInfo GetLocalSharingInfo()
       const override {
     if (!identity_manager_) {
       return std::nullopt;
@@ -93,10 +95,22 @@ class DeviceInfoSyncClient : public syncer::DeviceInfoSyncClient {
     GaiaId gaia_id =
         identity_manager_->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin)
             .gaia;
+    PushNotificationService* push_notification_service =
+        GetApplicationContext()->GetPushNotificationService();
     std::string representative_target_id =
-        GetApplicationContext()
-            ->GetPushNotificationService()
-            ->GetRepresentativeTargetIdForGaiaId(gaia_id);
+        push_notification_service->GetRepresentativeTargetIdForGaiaId(gaia_id);
+    // Avoid overwriting the stored SharingInfo on cold start before APNs/Chime
+    // device registration completes asynchronously. APNs registration only runs
+    // when notification permission is authorized or provisional.
+    if (representative_target_id.empty() && !gaia_id.empty() &&
+        !push_notification_service->is_device_registered()) {
+      UNAuthorizationStatus permission_status =
+          [PushNotificationUtil getSavedPermissionSettings];
+      if (permission_status == UNAuthorizationStatusAuthorized ||
+          permission_status == UNAuthorizationStatusProvisional) {
+        return syncer::DeviceInfo::SharingInfo::NotReady();
+      }
+    }
     // Sharing info is not implemented on iOS, so empty structs are passed in.
     // TODO(crbug.com/352370268): Use SharingSyncPreference to hold SharingInfo.
     return syncer::DeviceInfo::SharingInfo(
@@ -165,20 +179,9 @@ class DeviceInfoSyncClient : public syncer::DeviceInfoSyncClient {
   }
 
   // syncer::DeviceInfoSyncClient:
-  syncer::DeviceInfo::GlicExperimentalTriggeringState
-  GetGlicExperimentalTriggeringState() const override {
-    return syncer::DeviceInfo::GlicExperimentalTriggeringState::kUnavailable;
-  }
-
-  // syncer::DeviceInfoSyncClient:
-  std::optional<int> GetGlicExperimentalTriggeringVersion() const override {
-    return std::nullopt;
-  }
-
-  // syncer::DeviceInfoSyncClient:
-  base::flat_set<std::string> GetGlicExperimentalTriggeringCapabilities()
-      const override {
-    return {};
+  syncer::DeviceInfo::GlicExperimentalTriggeringInfo::StatusOrInfo
+  GetGlicExperimentalTriggeringInfo() const override {
+    return syncer::DeviceInfo::GlicExperimentalTriggeringInfo();
   }
 
   // syncer::DeviceInfoSyncClient:

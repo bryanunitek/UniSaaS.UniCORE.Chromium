@@ -287,8 +287,6 @@ constexpr char kMockHost[] = "mock.host";
 constexpr char kTopFrameOriginForFetchRequest[] = "https://abc.com";
 constexpr char kFrameOriginForFetchRequest[] = "https://xyz.com";
 constexpr char kSecFetchStorageAccess[] = "Sec-Fetch-Storage-Access";
-constexpr char kStorageAccessStatusHistogram[] =
-    "API.StorageAccessHeader.StorageAccessStatusOutcome";
 
 #if BUILDFLAG(ENABLE_REPORTING)
 const base::FilePath::CharType kFilename[] =
@@ -2404,12 +2402,18 @@ TEST_F(NetworkContextTest, AddVariationsHeadersToReportingRequest) {
       google_url, net::DEFAULT_PRIORITY, nullptr, TRAFFIC_ANNOTATION_FOR_TESTS,
       net::handles::kInvalidNetworkHandle);
 
-  network_context->AddVariationsHeadersToReportingRequest(request.get());
+  network_context->AddVariationsHeadersToReportingRequest(google_url,
+                                                          request.get());
 
   std::optional<std::string> value =
       request->extra_request_headers().GetHeader("X-Client-Data");
   EXPECT_TRUE(value.has_value());
   EXPECT_EQ("abc", *value);
+
+  // Redirecting to a non-Google URL must strip X-Client-Data.
+  network_context->AddVariationsHeadersToReportingRequest(
+      GURL("https://example.com"), request.get());
+  EXPECT_FALSE(request->extra_request_headers().HasHeader("X-Client-Data"));
 }
 
 TEST_F(NetworkContextTest, AddVariationsHeadersToReportingRequestIncognito) {
@@ -2438,7 +2442,8 @@ TEST_F(NetworkContextTest, AddVariationsHeadersToReportingRequestIncognito) {
       google_url, net::DEFAULT_PRIORITY, nullptr, TRAFFIC_ANNOTATION_FOR_TESTS,
       net::handles::kInvalidNetworkHandle);
 
-  network_context->AddVariationsHeadersToReportingRequest(request.get());
+  network_context->AddVariationsHeadersToReportingRequest(google_url,
+                                                          request.get());
 
   std::optional<std::string> value =
       request->extra_request_headers().GetHeader("X-Client-Data");
@@ -6713,6 +6718,40 @@ TEST_F(NetworkContextTest, CreateRestrictedUDPSocket) {
               result.data.value());
     j++;
   }
+}
+
+TEST_F(NetworkContextTest, ClosingSocketFactoryDestroysOnlyItsSockets) {
+  std::unique_ptr<NetworkContext> network_context =
+      CreateContextWithParams(CreateNetworkContextParamsForTesting());
+
+  mojo::Remote<mojom::SocketFactory> factory1;
+  network_context->CreateSocketFactory(factory1.BindNewPipeAndPassReceiver());
+  mojo::Remote<mojom::UDPSocket> socket1;
+  factory1->CreateUDPSocket(socket1.BindNewPipeAndPassReceiver(),
+                            mojo::NullRemote());
+
+  mojo::Remote<mojom::SocketFactory> factory2;
+  network_context->CreateSocketFactory(factory2.BindNewPipeAndPassReceiver());
+  mojo::Remote<mojom::UDPSocket> socket2;
+  test::UDPSocketListenerImpl listener2;
+  mojo::Receiver<mojom::UDPSocketListener> listener_receiver2(&listener2);
+  factory2->CreateUDPSocket(socket2.BindNewPipeAndPassReceiver(),
+                            listener_receiver2.BindNewPipeAndPassRemote());
+  net::IPEndPoint addr2;
+  ASSERT_EQ(net::OK, test::UDPSocketTestHelper(&socket2).BindSync(
+                         GetLocalHostWithAnyPort(), nullptr, &addr2));
+
+  base::test::TestFuture<void> socket1_closed;
+  socket1.set_disconnect_handler(socket1_closed.GetCallback());
+  factory1.reset();
+  EXPECT_TRUE(socket1_closed.Wait());
+
+  // Socket 2 can still send to and receive from itself.
+  socket2->ReceiveMore(1);
+  EXPECT_EQ(net::OK, test::UDPSocketTestHelper(&socket2).SendToSync(
+                         addr2, CreateTestMessage(0, 32)));
+  listener2.WaitForReceivedResults(1);
+  EXPECT_EQ(net::OK, listener2.results()[0].net_error);
 }
 
 struct SendUdpToMulticastParams {
@@ -15456,16 +15495,11 @@ TEST_F(StorageAccessHeaderNetworkContextTest,
 
   network_context->cookie_manager()->BlockThirdPartyCookies(true);
 
-  base::HistogramTester histogram_tester;
   RunRequestToCompletion(std::move(network_context), std::move(params),
                          std::move(request));
 
   EXPECT_THAT(most_recent_request_headers(),
               ElementsAre(Not(Contains(Key(kSecFetchStorageAccess)))));
-  histogram_tester.ExpectUniqueSample(
-      kStorageAccessStatusHistogram, /*sample=*/
-      net::cookie_util::StorageAccessStatusOutcome::kOmittedSameSite,
-      /*expected_bucket_count=*/1);
 }
 
 TEST_F(StorageAccessHeaderNetworkContextTest,
@@ -15519,17 +15553,11 @@ TEST_F(StorageAccessHeaderNetworkContextTest, RequestHeader_None) {
       CreateContextWithParams(CreateNetworkContextParamsForTesting());
 
   network_context->cookie_manager()->BlockThirdPartyCookies(true);
-  base::HistogramTester histogram_tester;
 
   RunRequestToCompletion(std::move(network_context), std::move(params),
                          std::move(request));
   EXPECT_THAT(most_recent_request_headers(),
               ElementsAre(Contains(Pair(kSecFetchStorageAccess, "none"))));
-  histogram_tester.ExpectUniqueSample(
-      kStorageAccessStatusHistogram,
-      /*sample=*/
-      net::cookie_util::StorageAccessStatusOutcome::kValueNone,
-      /*expected_bucket_count=*/1);
 }
 
 TEST_P(StorageAccessHeaderNetworkContextParameterizedTest,
@@ -15554,7 +15582,6 @@ TEST_P(StorageAccessHeaderNetworkContextParameterizedTest,
       CreateContextWithParams(CreateNetworkContextParamsForTesting());
 
   network_context->cookie_manager()->BlockThirdPartyCookies(true);
-  base::HistogramTester histogram_tester;
 
   SetNonCookieContentSetting(
       ContentSettingsPattern::FromURLToSchemefulSitePattern(request.url),
@@ -15572,19 +15599,9 @@ TEST_P(StorageAccessHeaderNetworkContextParameterizedTest,
                     Pair(kSecFetchStorageAccess, "inactive"),
                     Pair(net::HttpRequestHeaders::kOrigin, "https://c.test"),
                 })));
-    histogram_tester.ExpectUniqueSample(
-        kStorageAccessStatusHistogram,
-        /*sample=*/
-        net::cookie_util::StorageAccessStatusOutcome::kValueInactive,
-        /*expected_bucket_count=*/1);
   } else {
     EXPECT_THAT(most_recent_request_headers(),
                 ElementsAre(Contains(Pair(kSecFetchStorageAccess, "none"))));
-    histogram_tester.ExpectUniqueSample(
-        kStorageAccessStatusHistogram,
-        /*sample=*/
-        net::cookie_util::StorageAccessStatusOutcome::kValueNone,
-        /*expected_bucket_count=*/1);
   }
 }
 
@@ -15611,7 +15628,6 @@ TEST_F(StorageAccessHeaderNetworkContextTest, RequestHeader_Active) {
       CreateContextWithParams(CreateNetworkContextParamsForTesting());
 
   network_context->cookie_manager()->BlockThirdPartyCookies(true);
-  base::HistogramTester histogram_tester;
 
   SetNonCookieContentSetting(
       ContentSettingsPattern::FromURLToSchemefulSitePattern(request.url),
@@ -15625,11 +15641,6 @@ TEST_F(StorageAccessHeaderNetworkContextTest, RequestHeader_Active) {
 
   EXPECT_THAT(most_recent_request_headers(),
               ElementsAre(Contains(Pair(kSecFetchStorageAccess, "active"))));
-  histogram_tester.ExpectUniqueSample(
-      kStorageAccessStatusHistogram,
-      /*sample=*/
-      net::cookie_util::StorageAccessStatusOutcome::kValueActive,
-      /*expected_bucket_count=*/1);
 }
 
 // This test recreates the case of StorageAccessHeaderRetry, with the
@@ -15659,7 +15670,6 @@ TEST_P(StorageAccessHeaderNetworkContextParameterizedTest, RetryAfterInactive) {
 
   EXPECT_TRUE(
       SetCookieHelper(network_context.get(), request.url, "3PCookie", "1"));
-  base::HistogramTester histogram_tester;
 
   mojo::Remote<mojom::URLLoaderFactory> loader_factory;
   mojom::URLLoaderFactoryParamsPtr params =
@@ -15691,27 +15701,10 @@ TEST_P(StorageAccessHeaderNetworkContextParameterizedTest, RetryAfterInactive) {
 
     // Values we expect after the request has been retried
     EXPECT_THAT(cookie_headers(), ElementsAre("None", "3PCookie=1"));
-
-    histogram_tester.ExpectBucketCount(
-        kStorageAccessStatusHistogram,
-        /*sample=*/
-        net::cookie_util::StorageAccessStatusOutcome::kValueInactive,
-        /*expected_count=*/1);
-    histogram_tester.ExpectBucketCount(
-        kStorageAccessStatusHistogram,
-        /*sample=*/
-        net::cookie_util::StorageAccessStatusOutcome::kValueActive,
-        /*expected_count=*/1);
   } else {
     EXPECT_THAT(most_recent_request_headers(),
                 ElementsAre(Contains(Pair(kSecFetchStorageAccess, "none"))));
     EXPECT_THAT(cookie_headers(), ElementsAre("None"));
-
-    histogram_tester.ExpectBucketCount(
-        kStorageAccessStatusHistogram,
-        /*sample=*/
-        net::cookie_util::StorageAccessStatusOutcome::kValueNone,
-        /*expected_count=*/1);
   }
 }
 
@@ -16207,6 +16200,69 @@ class ConnectionAllowlistReportingTest : public NetworkContextTest {
  private:
   base::test::ScopedFeatureList feature_list_;
 };
+
+TEST_F(ConnectionAllowlistReportingTest,
+       PrefetchDoesNotReportSpeculativeRedirect) {
+  base::test::ScopedFeatureList prefetch_feature;
+  prefetch_feature.InitAndEnableFeature(features::kNetworkContextPrefetch);
+
+  constexpr char kPrefetchTestHeader[] = "X-Prefetch-Test";
+  net::EmbeddedTestServer test_server;
+  net::test_server::RegisterDefaultHandlers(&test_server);
+  base::test::TestFuture<const net::test_server::HttpRequest&> request_future;
+  test_server.RegisterRequestMonitor(
+      request_future.GetSequenceBoundRepeatingCallback());
+  ASSERT_TRUE(test_server.Start());
+  const GURL allowed_url = test_server.GetURL("/echo");
+  const GURL blocked_url = test_server.GetURL("/blocked");
+  const auto isolation_info = net::IsolationInfo::CreateForInternalRequest(
+      url::Origin::Create(allowed_url));
+
+  auto network_context = CreateContextWithReporting();
+  const auto block_redirects_id = base::UnguessableToken::Create();
+  const auto allow_redirects_id = base::UnguessableToken::Create();
+  ConnectionAllowlist allowlist;
+  allowlist.allowlist = {allowed_url.spec()};
+  allowlist.reporting_endpoint = "enforced-endpoint";
+  allowlist.redirect_behavior = ConnectionAllowlist::RedirectBehavior::kBlock;
+  RestrictNetworkForIdWithAllowlists(network_context.get(), block_redirects_id,
+                                     allowlist, std::nullopt);
+  allowlist.redirect_behavior = ConnectionAllowlist::RedirectBehavior::kAllow;
+  RestrictNetworkForIdWithAllowlists(network_context.get(), allow_redirects_id,
+                                     std::move(allowlist), std::nullopt);
+
+  auto prefetch = [&](const GURL& url,
+                      const base::UnguessableToken& restrictions_id,
+                      std::string_view marker) {
+    ResourceRequest request = CreateResourceRequest("GET", url);
+    request.headers.SetHeader(kPrefetchTestHeader, marker);
+    request.trusted_params.emplace();
+    request.trusted_params->isolation_info = isolation_info;
+    request.site_for_cookies = isolation_info.site_for_cookies();
+    network_context->Prefetch(
+        /*request_id=*/0, mojom::kURLLoadOptionNone, request,
+        net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS),
+        restrictions_id);
+  };
+
+  prefetch(allowed_url, block_redirects_id, "block-redirects");
+  VerifyReports(network_context.get(), {});
+
+  prefetch(blocked_url, block_redirects_id, "blocked-url");
+  VerifyReports(network_context.get(), {{blocked_url, "enforced-endpoint"}});
+  ClearReports(network_context.get());
+
+  // Both attempts for `allowed_url` share a prefetch cache key. If the first
+  // wasn't skipped, the cache would suppress this request as a duplicate.
+  prefetch(allowed_url, allow_redirects_id, "allow-redirects");
+  ASSERT_TRUE(request_future.Wait());
+  const auto& received_request = request_future.Get();
+  EXPECT_EQ(received_request.GetURL(), allowed_url);
+  const auto marker = received_request.headers.find(kPrefetchTestHeader);
+  ASSERT_NE(marker, received_request.headers.end());
+  EXPECT_EQ(marker->second, "allow-redirects");
+  VerifyReports(network_context.get(), {});
+}
 
 TEST_F(ConnectionAllowlistReportingTest,
        ConnectionAllowlistsReportingEnforced) {

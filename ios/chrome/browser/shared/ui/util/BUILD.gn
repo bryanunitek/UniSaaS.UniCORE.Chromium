@@ -40,6 +40,7 @@ source_set("util") {
     "rtl_geometry.mm",
     "top_view_controller.h",
     "top_view_controller.mm",
+    "touch_area_extending.h",
     "transparent_link_button.h",
     "transparent_link_button.mm",
     "ui_view_controller_with_display_tracing.h",
@@ -94,6 +95,11 @@ swift_source_set("util_swift") {
     "frame_layout_guide.swift",
     "layout_guide_center.swift",
   ]
+
+  # Non-resilient `.swiftmodule` consumers of `util_swift` need this module on
+  # their Swift import search path.
+  public_deps =
+      [ "//ios/chrome/browser/shared/public/tracing:traced_dispatch_swift" ]
   frameworks = [ "UIKit.framework" ]
 }
 
@@ -211,7 +217,6 @@ source_set("eg2_tests") {
   deps = [
     "//components/omnibox/browser:pref_names",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
-    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/test/earl_grey:eg_test_support+eg2",
     "//ios/testing/earl_grey:eg_test_support+eg2",
     "//net:test_support",

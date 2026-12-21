@@ -39,7 +39,6 @@ class Label;
 namespace captions {
 
 class CaptionBubbleEventObserver;
-class CaptionBubbleFrameView;
 class CaptionBubbleLabel;
 class CaptionBubbleScrollView;
 class JumpToBottomButton;
@@ -153,8 +152,7 @@ class CaptionBubble : public views::BubbleDialogDelegateView,
   void OnBeforeBubbleWidgetInit(views::Widget::InitParams* params,
                                 views::Widget* widget) const override;
   bool ShouldShowCloseButton() const override;
-  std::unique_ptr<views::FrameView> CreateFrameView(
-      views::Widget* widget) override;
+  void AddedToWidget() override;
   gfx::Rect GetBubbleBounds() override;
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
   std::u16string GetAccessibleWindowTitle() const override;
@@ -254,12 +252,16 @@ class CaptionBubble : public views::BubbleDialogDelegateView,
   void AdjustPosition(CaptionBubbleModel::Id model_id,
                       const gfx::Rect& context_rect);
 
-  void MediaFoundationErrorCheckboxPressed();
-  bool HasMediaFoundationError();
+  void UnsupportedRendererErrorCheckboxPressed();
+  bool HasUnsupportedRendererError() const;
 
   void LogSessionEvent(SessionEvent event);
 
   std::vector<raw_ptr<views::View, DanglingUntriaged>> GetButtons();
+
+  // Additional hit-test handling so interactive controls remain clickable while
+  // the rest of the caption bubble acts as a draggable caption region.
+  int NonClientHitTest(const gfx::Point& point);
 
   void OnTitleTextChanged();
 
@@ -297,16 +299,15 @@ class CaptionBubble : public views::BubbleDialogDelegateView,
   raw_ptr<views::ImageButton> close_button_;
   raw_ptr<views::ImageButton> expand_button_;
   raw_ptr<views::ImageButton> collapse_button_;
-  raw_ptr<CaptionBubbleFrameView> frame_;
 
 #if BUILDFLAG(IS_WIN)
-  raw_ptr<views::StyledLabel> media_foundation_renderer_error_text_;
-  raw_ptr<views::ImageView> media_foundation_renderer_error_icon_;
-  raw_ptr<views::View> media_foundation_renderer_error_message_;
+  raw_ptr<views::StyledLabel> unsupported_renderer_error_text_;
+  raw_ptr<views::ImageView> unsupported_renderer_error_icon_;
+  raw_ptr<views::View> unsupported_renderer_error_message_;
 
   // Checkbox the user can use to indicate whether to silence the error message
   // for the origin.
-  raw_ptr<views::Checkbox> media_foundation_renderer_error_checkbox_ = nullptr;
+  raw_ptr<views::Checkbox> unsupported_renderer_error_checkbox_ = nullptr;
 #endif
 
   std::optional<ui::CaptionStyle> caption_style_;

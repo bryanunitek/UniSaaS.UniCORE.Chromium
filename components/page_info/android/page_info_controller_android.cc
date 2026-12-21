@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <string>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/command_line.h"
@@ -33,7 +32,6 @@
 #include "content/public/common/content_switches.h"
 #include "device/vr/buildflags/buildflags.h"
 #include "media/base/media_switches.h"
-#include "net/base/features.h"
 #include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -50,13 +48,13 @@
 
 using base::android::ConvertUTF16ToJavaString;
 using base::android::ConvertUTF8ToJavaString;
-using base::android::JavaRef;
+using jni_zero::JavaRef;
 
 // static
 static jni_zero::JniUniquePtr<PageInfoControllerAndroid>
 JNI_PageInfoController_Init(JNIEnv* env,
-                            const JavaRef<jobject>& obj,
-                            const JavaRef<jobject>& java_web_contents) {
+                            JavaRef<jobject> obj,
+                            JavaRef<jobject> java_web_contents) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(java_web_contents);
 
@@ -72,7 +70,7 @@ JNI_PageInfoController_Init(JNIEnv* env,
 
 PageInfoControllerAndroid::PageInfoControllerAndroid(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& java_page_info_pop,
+    JavaRef<jobject> java_page_info_pop,
     content::WebContents* web_contents) {
   content::NavigationEntry* nav_entry =
       web_contents->GetController().GetVisibleEntry();
@@ -104,7 +102,7 @@ void PageInfoControllerAndroid::UpdatePermissions(JNIEnv* env) {
 
 void PageInfoControllerAndroid::SetIdentityInfo(
     const IdentityInfo& identity_info) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::unique_ptr<PageInfoUI::SecurityDescription> security_description =
       GetSecurityDescription(identity_info);
 
@@ -112,43 +110,33 @@ void PageInfoControllerAndroid::SetIdentityInfo(
       (identity_info.safe_browsing_status ==
        PageInfo::SAFE_BROWSING_STATUS_WARNABLE_SUSPICIOUS_SITE);
 
-  if (base::FeatureList::IsEnabled(net::features::kVerifyQWACs)) {
-    if (PageInfo::IsFileOrInternalPage(url_)) {
-      // On Desktop, when PageInfo::IsFileOrInternalPage returns true, an
-      // InternalPageInfoBubbleView is used rather than the regular
-      // PageInfoBubbleView. That view displays only an info icon and a summary
-      // string.
-      Java_PageInfoController_showConnectionSecurityInfo(env,
-                                                         controller_jobject_);
-    } else if (is_suspicious_site_) {
-      // Have the controller set security description and configure suspicious
-      // site UI directly.
-      Java_PageInfoController_setSecurityDescription(
-          env, controller_jobject_,
-          ConvertUTF16ToJavaString(env, security_description->summary),
-          ConvertUTF16ToJavaString(env, security_description->details),
-          is_suspicious_site_);
-    } else if (security_description->summary_style ==
-               SecuritySummaryColor::GREEN) {
-      // Have the controller set up the button that will show the connection
-      // security subpage.
-      Java_PageInfoController_showOpenSecurityPageButton(
-          env, controller_jobject_,
-          ConvertUTF16ToJavaString(env, security_description->summary));
-    } else {
-      // Have the controller add the connection security UI directly to the page
-      // info UI.
-      Java_PageInfoController_showConnectionSecurityInfo(env,
-                                                         controller_jobject_);
-    }
-    return;
+  if (PageInfo::IsFileOrInternalPage(url_)) {
+    // On Desktop, when PageInfo::IsFileOrInternalPage returns true, an
+    // InternalPageInfoBubbleView is used rather than the regular
+    // PageInfoBubbleView. That view displays only an info icon and a summary
+    // string.
+    Java_PageInfoController_showConnectionSecurityInfo(env,
+                                                       controller_jobject_);
+  } else if (is_suspicious_site_) {
+    // Have the controller set security description and configure suspicious
+    // site UI directly.
+    Java_PageInfoController_setSuspiciousSiteUi(
+        env, controller_jobject_,
+        ConvertUTF16ToJavaString(env, security_description->summary),
+        ConvertUTF16ToJavaString(env, security_description->details));
+  } else if (security_description->summary_style ==
+             SecuritySummaryColor::GREEN) {
+    // Have the controller set up the button that will show the connection
+    // security subpage.
+    Java_PageInfoController_showOpenSecurityPageButton(
+        env, controller_jobject_,
+        ConvertUTF16ToJavaString(env, security_description->summary));
+  } else {
+    // Have the controller add the connection security UI directly to the page
+    // info UI.
+    Java_PageInfoController_showConnectionSecurityInfo(env,
+                                                       controller_jobject_);
   }
-
-  Java_PageInfoController_setSecurityDescription(
-      env, controller_jobject_,
-      ConvertUTF16ToJavaString(env, security_description->summary),
-      ConvertUTF16ToJavaString(env, security_description->details),
-      is_suspicious_site_);
 }
 
 void PageInfoControllerAndroid::OnSuspiciousSiteBackToSafety(JNIEnv* env) {
@@ -183,7 +171,7 @@ void PageInfoControllerAndroid::SetPageFeatureInfo(
 void PageInfoControllerAndroid::SetPermissionInfo(
     const PermissionInfoList& permission_info_list,
     ChosenObjectInfoList chosen_object_info_list) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   // Exit without permissions if it is an internal page.
   if (PageInfo::IsFileOrInternalPage(url_)) {

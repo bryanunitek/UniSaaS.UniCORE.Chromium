@@ -10,8 +10,10 @@
 
 #include "base/functional/bind.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -21,6 +23,7 @@
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/common/chrome_features.h"
 #include "components/metrics/content/subprocess_metrics_provider.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
@@ -88,7 +91,18 @@ class GlicApiBundleResourceBrowserTestBase : public GlicBrowserTest {
   GlicApiBundleResourceBrowserTestBase(
       std::vector<base::test::FeatureRef> enabled_features,
       std::vector<base::test::FeatureRef> disabled_features) {
-    feature_list_.InitWithFeatures(enabled_features, disabled_features);
+    std::vector<base::test::FeatureRefAndParams> enabled_with_params;
+    enabled_with_params.reserve(enabled_features.size() + 1);
+    for (const auto& feature : enabled_features) {
+      enabled_with_params.emplace_back(*feature, base::FieldTrialParams{});
+    }
+    // Disable background warming backfill so request-counting and V8 code cache
+    // tests observe only explicitly opened guest loads.
+    enabled_with_params.push_back(
+        {features::kGlicWebContentsWarming,
+         {{features::kGlicWebContentsWarmingDelay.name, "7d"}}});
+    feature_list_.InitWithFeaturesAndParameters(enabled_with_params,
+                                                disabled_features);
     GetGlicHttpsTestServer()->SetCertHostnames(
         {"login.corp.google.com", "127.0.0.1"});
   }
@@ -324,6 +338,9 @@ IN_PROC_BROWSER_TEST_F(GlicApiBundleV8CodeCacheBrowserTest,
     content::FetchHistogramsFromChildProcesses();
     metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
     GetTabListInterface()->CloseTab(tab->GetHandle());
+    // Drain already-queued browser thread-pool tasks (including pending code
+    // cache writes) before the next guest load opens the cache.
+    base::ThreadPoolInstance::Get()->FlushForTesting();
   };
 
   // Load 1: Cold cache -> records hot timestamp for `chrome__glic_api.js`.
@@ -339,7 +356,19 @@ IN_PROC_BROWSER_TEST_F(GlicApiBundleV8CodeCacheBrowserTest,
   // Load 2: Hot timestamp present -> produces and persists V8 bytecode.
   {
     base::HistogramTester histogram_tester;
-    ASSERT_NO_FATAL_FAILURE(open_in_fresh_guest_and_record());
+    tabs::TabInterface* tab = CreateAndActivateTab(GURL("about:blank"));
+    ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
+    ASSERT_OK(WaitForGlicClient(instance));
+    ASSERT_TRUE(base::test::RunUntil([&]() {
+      content::FetchHistogramsFromChildProcesses();
+      metrics::SubprocessMetricsProvider::MergeHistogramDeltasForTesting();
+      return histogram_tester.GetTotalCountForPrefix(
+                 "V8.ProduceCodeCacheMicroseconds") >= 1;
+    }));
+    GetTabListInterface()->CloseTab(tab->GetHandle());
+    // Drain already-queued browser thread-pool tasks before Load 3 opens the
+    // cache.
+    base::ThreadPoolInstance::Get()->FlushForTesting();
     const int hot_timestamp_hits =
         histogram_tester.GetBucketCount(
             "WebCore.Scripts.V8CodeCacheMetadata.Get",

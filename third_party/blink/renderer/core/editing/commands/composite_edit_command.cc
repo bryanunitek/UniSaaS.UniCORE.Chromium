@@ -148,6 +148,12 @@ VisibleSelection CompositeEditCommand::EndingVisibleSelection() const {
 
 bool CompositeEditCommand::Apply() {
   DCHECK(!IsCommandGroupWrapper());
+  if (RuntimeEnabledFeatures::PreventReentrantEditingEnabled()) {
+    if (LocalFrame* frame = GetDocument().GetFrame();
+        frame && frame->GetEditor().IsEditingInProgress()) {
+      return false;
+    }
+  }
   if (!IsRichlyEditablePosition(EndingVisibleSelection().Anchor())) {
     switch (GetInputType()) {
       case InputEvent::InputType::kInsertText:
@@ -159,7 +165,6 @@ bool CompositeEditCommand::Apply() {
       case InputEvent::InputType::kInsertTranspose:
       case InputEvent::InputType::kInsertReplacementText:
       case InputEvent::InputType::kInsertCompositionText:
-      case InputEvent::InputType::kInsertLink:
       case InputEvent::InputType::kDeleteWordBackward:
       case InputEvent::InputType::kDeleteWordForward:
       case InputEvent::InputType::kDeleteSoftLineBackward:
@@ -171,6 +176,12 @@ bool CompositeEditCommand::Apply() {
       case InputEvent::InputType::kDeleteByCut:
       case InputEvent::InputType::kDeleteByDrag:
       case InputEvent::InputType::kNone:
+        break;
+      case InputEvent::InputType::kInsertLink:
+        if (RuntimeEnabledFeatures::
+                EditingDisallowInsertLinkInPlainTextEnabled()) {
+          return false;
+        }
         break;
       default:
         return false;
@@ -194,6 +205,10 @@ bool CompositeEditCommand::Apply() {
   } else {
     DCHECK(frame);
   }
+  if (RuntimeEnabledFeatures::PreventReentrantEditingEnabled() && frame &&
+      frame->GetEditor().IsEditingInProgress()) {
+    return false;
+  }
   // directional is stored at the top level command, so that before and after
   // executing command same directional will be there.
   SetSelectionIsDirectional(frame->Selection().IsDirectional());
@@ -206,6 +221,7 @@ bool CompositeEditCommand::Apply() {
 
   EditingState editing_state;
   EventQueueScope event_queue_scope;
+  Editor::ScopedEditingInProgress editing_scope(frame->GetEditor());
   DoApply(&editing_state);
 
   // Only need to call appliedEditing for top-level commands, and TypingCommands
@@ -647,6 +663,7 @@ void CompositeEditCommand::ReplaceTextInNode(
 Position CompositeEditCommand::ReplaceSelectedTextInNode(
     const String& text,
     PasswordEchoBehavior password_echo_behavior) {
+  const String replacement_text = text;
   const Position& start = EndingSelection().Start();
   const Position& end = EndingSelection().End();
   auto* text_node = DynamicTo<Text>(start.ComputeContainerNode());
@@ -655,7 +672,6 @@ Position CompositeEditCommand::ReplaceSelectedTextInNode(
     return Position();
   }
 
-  const String replacement_text = text;
   ReplaceTextInNode(text_node, start.OffsetInContainerNode(),
                     end.OffsetInContainerNode() - start.OffsetInContainerNode(),
                     replacement_text, password_echo_behavior);

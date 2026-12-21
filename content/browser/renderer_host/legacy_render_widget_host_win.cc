@@ -33,9 +33,8 @@
 #include "ui/accessibility/platform/ax_platform.h"
 #include "ui/accessibility/platform/ax_system_caret_win.h"
 #include "ui/accessibility/platform/ax_unique_id.h"
+#include "ui/accessibility/platform/browser_accessibility.h"
 #include "ui/accessibility/platform/browser_accessibility_manager_win.h"
-#include "ui/accessibility/platform/browser_accessibility_win.h"
-#include "ui/accessibility/platform/one_shot_accessibility_tree_search.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/ui_base_features.h"
@@ -574,6 +573,11 @@ LRESULT LegacyRenderWidgetHostHWND::OnMouseActivate(UINT message,
   // is preserved. The only exception is if the parent was created with the
   // WS_EX_NOACTIVATE style.
   if (::GetWindowLong(GetParent(), GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
+    return MA_NOACTIVATE;
+  }
+  if (auto* event_target = GetWindowEventTarget(GetParent());
+      event_target &&
+      event_target->ShouldPreventMouseActivate(HIWORD(l_param))) {
     return MA_NOACTIVATE;
   }
   // On Windows, if we select the menu item by touch and if the window at the

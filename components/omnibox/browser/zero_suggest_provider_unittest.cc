@@ -40,6 +40,7 @@
 #include "components/variations/entropy_provider.h"
 #include "components/variations/scoped_variations_ids_provider.h"
 #include "components/variations/variations_associated_data.h"
+#include "net/base/url_util.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_util.h"
 #include "services/network/test/test_url_loader_factory.h"
@@ -224,6 +225,25 @@ class ZeroSuggestProviderTest : public testing::Test,
     return input;
   }
 
+  void ExpectAllowZeroPrefixSuggestionsOnFocusOnly(
+      metrics::OmniboxEventProto::PageClassification page_class) {
+    AutocompleteInput input(u"", page_class, TestSchemeClassifier());
+    input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
+    EXPECT_CALL(*client_, IsAuthenticated())
+        .WillRepeatedly(testing::Return(true));
+
+    // Offer ZPS when the user focuses the omnibox.
+    EXPECT_EQ(
+        std::make_pair(ZeroSuggestProvider::ResultType::kRemoteNoURL, true),
+        ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
+
+    // Don't offer ZPS when the user is typing.
+    input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_DEFAULT);
+    EXPECT_EQ(
+        std::make_pair(ZeroSuggestProvider::ResultType::kNone, false),
+        ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
+  }
+
   base::test::SingleThreadTaskEnvironment task_environment_;
   std::unique_ptr<base::test::ScopedFeatureList> scoped_feature_list_;
   variations::test::ScopedVariationsIdsProvider scoped_variations_ids_provider_{
@@ -294,23 +314,14 @@ TEST_F(ZeroSuggestProviderTest, AllowZeroPrefixSuggestionsNTP) {
 }
 
 TEST_F(ZeroSuggestProviderTest, AllowZeroPrefixSuggestionsOnSearchActivity) {
-  AutocompleteInput input(u"",
-                          metrics::OmniboxEventProto::ANDROID_SHORTCUTS_WIDGET,
-                          TestSchemeClassifier());
-  input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
-  EXPECT_CALL(*client_, IsAuthenticated())
-      .WillRepeatedly(testing::Return(true));
+  ExpectAllowZeroPrefixSuggestionsOnFocusOnly(
+      metrics::OmniboxEventProto::ANDROID_SHORTCUTS_WIDGET);
+}
 
-  // Offer ZPS when the user focus the omnibox.
-  EXPECT_EQ(
-      std::make_pair(ZeroSuggestProvider::ResultType::kRemoteNoURL, true),
-      ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
-
-  // Don't offer ZPS when the user is typing.
-  input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_DEFAULT);
-  EXPECT_EQ(
-      std::make_pair(ZeroSuggestProvider::ResultType::kNone, false),
-      ZeroSuggestProvider::GetResultTypeAndEligibility(client_.get(), input));
+TEST_F(ZeroSuggestProviderTest,
+       AllowZeroPrefixSuggestionsOnAndroidSearchWidget) {
+  ExpectAllowZeroPrefixSuggestionsOnFocusOnly(
+      metrics::OmniboxEventProto::ANDROID_SEARCH_WIDGET);
 }
 
 TEST_F(ZeroSuggestProviderTest, AllowZeroPrefixSuggestionsOnOmniboxEverywhere) {
@@ -3620,4 +3631,66 @@ TEST_F(ZeroSuggestProviderTest,
   PrefService* prefs = client_->GetPrefs();
   EXPECT_EQ(std::string(),
             prefs->GetString(omnibox::kZeroSuggestCachedResultsComposebox));
+}
+
+TEST_F(ZeroSuggestProviderTest,
+       TestNtpPrefetchAttachesActionChipsParamsWhenEligible) {
+  EXPECT_CALL(*client_, IsAuthenticated())
+      .WillRepeatedly(testing::Return(true));
+  EXPECT_CALL(*client_, GetActionChipsPrefetchParams())
+      .WillOnce(
+          testing::Return(AutocompleteProviderClient::ActionChipsPrefetchParams{
+              .additional_query_params = "ats=1,2&aits=5&pageTitle=Example",
+              .most_recent_tab_url = "https://example.com/page",
+          }));
+
+  AutocompleteInput input = ZeroPrefixInputForNTP(/*is_prefetch=*/true);
+  provider_->StartPrefetch(input);
+
+  ASSERT_EQ(1, test_loader_factory()->NumPending());
+  const GURL& request_url =
+      test_loader_factory()->GetPendingRequest(0)->request.url;
+  std::string value;
+  ASSERT_TRUE(net::GetValueForKeyInQuery(request_url, "ats", &value));
+  EXPECT_EQ(value, "1,2");
+  ASSERT_TRUE(net::GetValueForKeyInQuery(request_url, "aits", &value));
+  EXPECT_EQ(value, "5");
+  ASSERT_TRUE(net::GetValueForKeyInQuery(request_url, "pageTitle", &value));
+  EXPECT_EQ(value, "Example");
+  ASSERT_TRUE(net::GetValueForKeyInQuery(request_url, "url", &value));
+  EXPECT_EQ(value, "https://example.com/page");
+}
+
+TEST_F(ZeroSuggestProviderTest,
+       TestNtpPrefetchOmitsActionChipsParamsWhenNullopt) {
+  EXPECT_CALL(*client_, IsAuthenticated())
+      .WillRepeatedly(testing::Return(true));
+  EXPECT_CALL(*client_, GetActionChipsPrefetchParams())
+      .WillOnce(testing::Return(std::nullopt));
+
+  AutocompleteInput input = ZeroPrefixInputForNTP(/*is_prefetch=*/true);
+  provider_->StartPrefetch(input);
+
+  ASSERT_EQ(1, test_loader_factory()->NumPending());
+  const GURL& request_url =
+      test_loader_factory()->GetPendingRequest(0)->request.url;
+  std::string value;
+  EXPECT_FALSE(net::GetValueForKeyInQuery(request_url, "ats", &value));
+  EXPECT_FALSE(net::GetValueForKeyInQuery(request_url, "aits", &value));
+  EXPECT_FALSE(net::GetValueForKeyInQuery(request_url, "pageTitle", &value));
+  EXPECT_FALSE(net::GetValueForKeyInQuery(request_url, "url", &value));
+}
+
+TEST_F(ZeroSuggestProviderTest,
+       TestNonNtpPrefetchDoesNotRequestActionChipsParams) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(omnibox::kZeroSuggestPrefetchingOnWeb);
+
+  EXPECT_CALL(*client_, IsAuthenticated())
+      .WillRepeatedly(testing::Return(true));
+  EXPECT_CALL(*client_, GetActionChipsPrefetchParams()).Times(0);
+
+  AutocompleteInput input = ZeroPrefixInputForWeb(/*is_prefetch=*/true);
+  provider_->StartPrefetch(input);
+  ASSERT_EQ(1, test_loader_factory()->NumPending());
 }

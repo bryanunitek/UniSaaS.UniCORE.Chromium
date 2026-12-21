@@ -7,7 +7,13 @@ import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {AnimationTracker, BrowserProxyImpl, PinnedToolbarAction, PinnedToolbarActionEngagedIndicatorStyle, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
-import type {PinnedToolbarActionsElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import type {BrowserProxy, PinnedToolbarActionsElement, ToolbarUIServiceInterface} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+
+interface DragChannelMessage {
+  type: string;
+  itemId?: string;
+  aborted?: boolean;
+}
 
 suite('PinnedToolbarActions', function() {
   let container: PinnedToolbarActionsElement;
@@ -15,33 +21,35 @@ suite('PinnedToolbarActions', function() {
   let moveByCalls: Array<{itemId: number, delta: number}> = [];
 
   let originalBroadcastChannel: typeof BroadcastChannel;
-  let channels: any[] = [];
+  let channels: MockBroadcastChannel[] = [];
 
-  suiteSetup(() => {
-    originalBroadcastChannel = window.BroadcastChannel;
-    class MockBroadcastChannel {
-      name: string;
-      onmessage: ((e: MessageEvent) => void)|null = null;
-      constructor(name: string) {
-        this.name = name;
-        channels.push(this);
-      }
-      postMessage(msg: any) {
-        for (const channel of channels) {
-          if (channel !== this && channel.name === this.name &&
-              channel.onmessage) {
-            channel.onmessage(new MessageEvent('message', {data: msg}));
-          }
-        }
-      }
-      close() {
-        const idx = channels.indexOf(this);
-        if (idx !== -1) {
-          channels.splice(idx, 1);
+  class MockBroadcastChannel {
+    name: string;
+    onmessage: ((e: MessageEvent) => void)|null = null;
+    constructor(name: string) {
+      this.name = name;
+      channels.push(this);
+    }
+    postMessage(msg: unknown) {
+      for (const channel of channels) {
+        if (channel !== this && channel.name === this.name &&
+            channel.onmessage) {
+          channel.onmessage(new MessageEvent('message', {data: msg}));
         }
       }
     }
-    window.BroadcastChannel = MockBroadcastChannel as any;
+    close() {
+      const idx = channels.indexOf(this);
+      if (idx !== -1) {
+        channels.splice(idx, 1);
+      }
+    }
+  }
+
+  suiteSetup(() => {
+    originalBroadcastChannel = window.BroadcastChannel;
+    window.BroadcastChannel =
+        MockBroadcastChannel as unknown as typeof BroadcastChannel;
   });
 
   suiteTeardown(() => {
@@ -63,7 +71,7 @@ suite('PinnedToolbarActions', function() {
     moveCalls = [];
     moveByCalls = [];
 
-    const mockHandler = {
+    const mockHandler: Partial<ToolbarUIServiceInterface> = {
       movePinnedToolbarAction: (itemId: number, index: number) => {
         moveCalls.push({itemId, index});
       },
@@ -71,14 +79,17 @@ suite('PinnedToolbarActions', function() {
         moveByCalls.push({itemId, delta});
       },
     };
-    BrowserProxyImpl.setInstance({toolbarUIHandler: mockHandler} as any);
+    BrowserProxyImpl.setInstance({
+      toolbarUIHandler: mockHandler as ToolbarUIServiceInterface,
+    } as BrowserProxy);
 
-    const mockTrackedElementManager = {
+    const mockTrackedElementManager: Partial<TrackedElementManager> = {
       startTracking: () => {},
       stopTracking: () => {},
       notifyElementActivated: () => {},
     };
-    TrackedElementManager.setInstance(mockTrackedElementManager as any);
+    TrackedElementManager.setInstance(
+        mockTrackedElementManager as TrackedElementManager);
 
     container = document.createElement('pinned-toolbar-actions');
     document.body.appendChild(container);
@@ -87,7 +98,7 @@ suite('PinnedToolbarActions', function() {
     container.states = [
       {
         action: 1,  // kNewIncognitoWindow
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -104,7 +115,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: 2,  // kShowPasswordsBubbleOrPage
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -121,7 +132,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: PinnedToolbarAction.kDivider,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -144,7 +155,7 @@ suite('PinnedToolbarActions', function() {
     container.states = [
       {
         action: 1,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -161,7 +172,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: PinnedToolbarAction.kDivider,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -178,7 +189,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: 3,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -207,6 +218,60 @@ suite('PinnedToolbarActions', function() {
     assertTrue(action3.poppedOut);
   });
 
+  test('Reports running width animations', async () => {
+    // Transitions are disabled with reduced motion, which the C++ test fixture
+    // forces off.
+    assertFalse(
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        'Test requires reduced motion to be disabled');
+    assertFalse(container.hasRunningWidthAnimation());
+
+    // Layout constants are normally provided by the toolbar. Set the ones that
+    // affect the actions' widths, so they have widths to transition. Flush
+    // style while the container's `initial-load` class still disables
+    // transitions, so the existing actions don't transition to their new
+    // widths. The update below removes the class.
+    container.style.setProperty('--toolbar-button-height', '34px');
+    container.style.setProperty('--toolbar-button-icon-size', '20px');
+    container.style.setProperty('--toolbar-icon-default-margin', '4px');
+    container.getBoundingClientRect();
+
+    // Add an action, which slides in.
+    const newState = {
+      ...container.states[0]!,
+      action: 3,
+      elementId: 'action-3',
+    };
+    container.states = [
+      ...container.states.slice(0, 2),
+      newState,
+      ...container.states.slice(2),
+    ];
+    await container.updateComplete;
+    const newAction = container.shadowRoot.querySelector(
+        'pinned-toolbar-action[data-key="3"]')!;
+    assertTrue(!!newAction);
+    // getAnimations() updates style, which starts the transitions.
+    const transitions = newAction.getAnimations() as CSSTransition[];
+    assertTrue(transitions.some(t => t.transitionProperty === 'width'));
+    assertTrue(container.hasRunningWidthAnimation());
+
+    // Transitions of properties that don't affect the action's width, like
+    // opacity, are ignored.
+    const opacityTransition =
+        transitions.find(t => t.transitionProperty === 'opacity');
+    assertTrue(!!opacityTransition);
+    // Keep the opacity transition running indefinitely, and finish the others.
+    opacityTransition.playbackRate = 0;
+    for (const transition of transitions) {
+      if (transition !== opacityTransition) {
+        transition.finish();
+      }
+    }
+    assertEquals('running', opacityTransition.playState);
+    assertFalse(container.hasRunningWidthAnimation());
+  });
+
   test('Prevents overflow of highlighted actions', async () => {
     const actionElements =
         container.shadowRoot.querySelectorAll('pinned-toolbar-action');
@@ -218,16 +283,16 @@ suite('PinnedToolbarActions', function() {
 
     // Highlight action 2, as happens when its side panel is open. It's pinned,
     // not popped out, but should not be allowed to overflow.
-    container.states = container.states.map(
-        s => s.action === 2 ? {...s, highlighted: true} : s);
+    container.states =
+        container.states.map(s => s.action === 2 ? {...s, isActive: true} : s);
     await microtasksFinished();
     assertFalse(action1.preventOverflow);
     assertFalse(action2.poppedOut);
     assertTrue(action2.preventOverflow);
 
     // Unhighlight it.
-    container.states = container.states.map(
-        s => s.action === 2 ? {...s, highlighted: false} : s);
+    container.states =
+        container.states.map(s => s.action === 2 ? {...s, isActive: false} : s);
     await microtasksFinished();
     assertFalse(action1.preventOverflow);
     assertFalse(action2.preventOverflow);
@@ -309,7 +374,7 @@ suite('PinnedToolbarActions', function() {
     container.states = [
       {
         action: 1,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -326,7 +391,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: 2,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -390,7 +455,7 @@ suite('PinnedToolbarActions', function() {
     container.states = [
       {
         action: 1,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -407,7 +472,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: PinnedToolbarAction.kDivider,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -424,7 +489,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: 3,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -574,7 +639,7 @@ suite('PinnedToolbarActions', function() {
     container.states = [
       {
         action: 2,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -591,7 +656,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: 1,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: true,
         activated: false,
@@ -608,7 +673,7 @@ suite('PinnedToolbarActions', function() {
       },
       {
         action: PinnedToolbarAction.kDivider,
-        highlighted: false,
+        isActive: false,
         enabled: true,
         reorderable: false,
         activated: false,
@@ -699,17 +764,18 @@ suite('PinnedToolbarActions', function() {
     assertEquals(2, actionElements.length);
     const firstAction = actionElements[0]!;
 
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('pinned-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // Trigger dragstart on first action
     firstAction.fire('toolbar-action-drag-start', {itemId: '1'});
 
-    assertEquals('drag-start', receivedMessage?.type);
-    assertEquals('1', receivedMessage?.itemId);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-start', receivedMessages[0]!.type);
+    assertEquals('1', receivedMessages[0]!.itemId);
   });
 
   test('Local drag end broadcasts', () => {
@@ -721,16 +787,17 @@ suite('PinnedToolbarActions', function() {
     // Start drag first
     firstAction.fire('toolbar-action-drag-start', {itemId: '1'});
 
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('pinned-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // Trigger dragend
     container.fire('toolbar-action-drag-end');
 
-    assertEquals('drag-end', receivedMessage?.type);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-end', receivedMessages[0]!.type);
   });
 
   test('Cross-window dragover on itself marks as placeholder', () => {
@@ -823,25 +890,24 @@ suite('PinnedToolbarActions', function() {
     // Verify it is marked as dragging/placeholder locally
     let keyedStates = container.keyedStates;
     assertTrue(!!keyedStates[0]!.dragPlaceholder);
-    assertEquals('1', (container as any).draggedItemId_);
 
     // Set up broadcast listener to verify it broadcasts drag-end
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('pinned-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // 2. Dispatch a window-level mousemove event
     window.dispatchEvent(new MouseEvent('mousemove'));
 
     // Verify cleanup occurred
-    assertEquals(null, (container as any).draggedItemId_);
     keyedStates = container.keyedStates;
     assertTrue(!keyedStates[0]!.dragPlaceholder);
 
     // Verify broadcast occurred
-    assertEquals('drag-end', receivedMessage?.type);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-end', receivedMessages[0]!.type);
   });
 
   test(
@@ -858,13 +924,11 @@ suite('PinnedToolbarActions', function() {
         // Verify it is marked as dragging/placeholder locally
         let keyedStates = container.keyedStates;
         assertTrue(keyedStates[0]!.dragPlaceholder === true);
-        assertEquals('1', (container as any).draggedItemId_);
 
         // 2. Dispatch a window-level mousemove event with buttons pressed
         window.dispatchEvent(new MouseEvent('mousemove', {buttons: 1}));
 
         // Verify cleanup did NOT occur
-        assertEquals('1', (container as any).draggedItemId_);
         keyedStates = container.keyedStates;
         assertTrue(keyedStates[0]!.dragPlaceholder === true);
       });
@@ -1137,7 +1201,7 @@ suite('PinnedToolbarActions', function() {
         const firstAction = actionElements[0]!;
 
         // Set up broadcast listener
-        const receivedMessages: any[] = [];
+        const receivedMessages: DragChannelMessage[] = [];
         const listenerChannel = new BroadcastChannel('pinned-action-drag');
         listenerChannel.onmessage = (e) => {
           receivedMessages.push(e.data);
@@ -1159,14 +1223,13 @@ suite('PinnedToolbarActions', function() {
         });
         firstActionButton.dispatchEvent(dragStartEvent);
 
-        // Verify Action 1 is marked as placeholder and dragged ID is set
+        // Verify Action 1 is marked as placeholder
         let keyedStates = container.keyedStates;
         assertTrue(!!keyedStates[0]!.dragPlaceholder);
-        assertEquals('1', (container as any).draggedItemId_);
 
         // Verify drag-start was broadcast
         assertEquals(1, receivedMessages.length);
-        assertEquals('drag-start', receivedMessages[0].type);
+        assertEquals('drag-start', receivedMessages[0]!.type);
 
         // 2. Simulate a backend state update during drag (removing Action 2)
         container.states = [
@@ -1176,7 +1239,6 @@ suite('PinnedToolbarActions', function() {
         await microtasksFinished();
 
         // Verify drag is NOT aborted
-        assertEquals('1', (container as any).draggedItemId_);
         keyedStates = container.keyedStates;
         assertEquals(2, keyedStates.length);  // Action 1, Divider
         assertEquals('1', keyedStates[0]!.key);
@@ -1191,15 +1253,14 @@ suite('PinnedToolbarActions', function() {
         await microtasksFinished();
 
         // Verify layout is updated after drag ends
-        assertEquals(null, (container as any).draggedItemId_);
         keyedStates = container.keyedStates;
         assertEquals(2, keyedStates.length);  // Action 1, Divider
         assertFalse(keyedStates[0]!.dragPlaceholder === true);
 
         // Verify abort message was broadcasted now
         assertEquals(2, receivedMessages.length);
-        assertEquals('drag-end', receivedMessages[1].type);
-        assertTrue(receivedMessages[1].aborted);
+        assertEquals('drag-end', receivedMessages[1]!.type);
+        assertTrue(!!receivedMessages[1]!.aborted);
 
         listenerChannel.close();
       });
@@ -1225,7 +1286,7 @@ suite('PinnedToolbarActions', function() {
     });
     firstActionButton.dispatchEvent(dragStartEvent);
 
-    assertEquals('1', (container as any).draggedItemId_);
+    assertTrue(container.keyedStates[0]!.dragPlaceholder === true);
 
     // 2. Simulate removing Action 1 (dragged item)
     container.states = [
@@ -1235,12 +1296,12 @@ suite('PinnedToolbarActions', function() {
     await microtasksFinished();
 
     // Verify drag is aborted immediately and element is set to display: 'none'
-    assertEquals(null, (container as any).draggedItemId_);
     assertEquals('none', firstAction.style.display);
 
     // Verify layout is updated immediately (Action 1 removed)
     const keyedStates = container.keyedStates;
     assertEquals(2, keyedStates.length);  // Action 2, Divider
     assertEquals('2', keyedStates[0]!.key);
+    assertFalse(keyedStates.some(s => !!s.dragPlaceholder));
   });
 });

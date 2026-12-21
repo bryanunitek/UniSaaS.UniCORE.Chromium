@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "base/android/application_status_listener.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/check_deref.h"
 #include "base/containers/span.h"
@@ -31,6 +30,7 @@
 #include "components/send_tab_to_self/send_tab_to_self_model.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/origin.h"
@@ -39,8 +39,8 @@
 #include "chrome/android/chrome_jni_headers/NotificationManager_jni.h"
 #include "chrome/android/chrome_jni_headers/SendTabToSelfNotificationReceiver_jni.h"
 
-using base::android::ScopedJavaLocalRef;
 using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace send_tab_to_self {
 
@@ -191,9 +191,8 @@ void AndroidNotificationHandler::DisplayNewEntries(
   if (target_web_contents) {
     // If there is a target tab (i.e. Chrome is active / in the foreground),
     // open the entries in background tabs.
-    OpenEntriesInBackground(
-        new_entries, *target_web_contents,
-        AutoOpenOutcome::kTabsOpenedImmediatelyInBackground);
+    OpenEntries(new_entries, *target_web_contents,
+                AutoOpenOutcome::kTabsOpenedImmediatelyInBackground);
   } else {
     // Chrome is *not* in the foreground, so show notifications for the entries.
     for (const SendTabToSelfEntry* entry : new_entries) {
@@ -292,13 +291,13 @@ void AndroidNotificationHandler::CheckAndOpenPendingEntries() {
     return;
   }
 
-  OpenEntriesInBackground(
+  OpenEntries(
       send_tab_to_self_model_->GetUnopenedEntriesTargetedToLocalDevice(),
       *target_web_contents,
       AutoOpenOutcome::kTabsOpenedInBackgroundUponActivation);
 }
 
-void AndroidNotificationHandler::OpenEntriesInBackground(
+void AndroidNotificationHandler::OpenEntries(
     base::span<const SendTabToSelfEntry* const> entries,
     content::WebContents& target_web_contents,
     AutoOpenOutcome outcome) {
@@ -317,7 +316,8 @@ void AndroidNotificationHandler::OpenEntriesInBackground(
   std::string_view last_device_name;
 
   for (const SendTabToSelfEntry* entry : entries) {
-    OpenEntryInBackground(*entry, target_web_contents, next_tabstrip_index);
+    OpenEntry(*entry, target_web_contents, next_tabstrip_index,
+              ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
     RecordAutoOpenOutcome(outcome);
 
     if (next_tabstrip_index != TabModel::kInvalidIndex) {
@@ -339,17 +339,18 @@ void AndroidNotificationHandler::OpenEntriesInBackground(
   }
 }
 
-void AndroidNotificationHandler::OpenEntryInBackground(
+void AndroidNotificationHandler::OpenEntry(
     const SendTabToSelfEntry& entry,
     content::WebContents& target_web_contents,
-    int tabstrip_index) {
+    int tabstrip_index,
+    ui::mojom::WindowOpenDisposition disposition) {
   send_tab_to_self_model_->MarkEntryOpened(entry.GetGUID());
 
   auto nav_params = std::make_unique<NavigateParams>(
       Profile::FromBrowserContext(target_web_contents.GetBrowserContext()),
       entry.GetURL(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   nav_params->source_contents = &target_web_contents;
-  nav_params->disposition = ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
+  nav_params->disposition = disposition;
   nav_params->window_action = NavigateParams::WindowAction::kNoAction;
   nav_params->tabstrip_index = tabstrip_index;
   nav_params->internal_scroll_to_text_fragment =

@@ -21,7 +21,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_web_ui_view.h"
-#include "chrome/browser/ui/webui/side_panel/actor_task/actor_task_side_panel_ui.h"
+#include "chrome/browser/ui/webui/actor_task/side_panel/actor_task_side_panel_ui.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
 #include "chrome/browser/ui/webui_browser/webui_browser.h"
 #include "chrome/common/chrome_features.h"
@@ -101,11 +101,4 @@ void ActorTaskSidePanelCoordinator::Close() {
   } else {
     side_panel_ui->ResetLoadingEntry(key);
   }
-}
-
-bool ActorTaskSidePanelCoordinator::IsShowing() const {
-  const BrowserWindowInterface* browser = &browser_.get();
-  const SidePanelUI* side_panel_ui = SidePanelUI::From(browser);
-  return side_panel_ui && side_panel_ui->IsSidePanelEntryShowing(
-                              SidePanelEntryKey(SidePanelEntryId::kActorTask));
 }

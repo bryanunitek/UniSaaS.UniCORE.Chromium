@@ -7,10 +7,15 @@
 
 #include <memory>
 
+#include "base/memory/weak_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
 class SadTab;
+
+namespace content {
+struct GlobalRenderFrameHostId;
+}
 
 namespace tabs {
 class TabInterface;
@@ -27,12 +32,14 @@ class TabInterface;
 // WebContentsObserver::RenderViewReady is signalled and does not come back
 // unless the new frame also crashes.
 //
-// If we are not doing the early commit then the sad tab is removed when the new
-// frame is created but the new frame is left invisible, this leaves the empty
-// WebContents displaying. If the new frame commits, it becomes visible. If the
-// commit is aborted, we reinstate the sad tab.
+// If we are not doing the early commit then the sad tab is removed shortly
+// after a new RenderFrame is created for the primary main frame. The new frame
+// is left invisible, which leaves the empty WebContents displaying. If the new
+// frame commits, it becomes visible. If the commit is aborted, we reinstate the
+// sad tab. The sad tab is also removed when any navigation commits in the
+// primary main frame, e.g., when a prerendered page is activated.
 //
-class SadTabHelper : public content::WebContentsObserver {
+class SadTabHelper final : public content::WebContentsObserver {
  public:
   DECLARE_USER_DATA(SadTabHelper);
 
@@ -58,6 +65,13 @@ class SadTabHelper : public content::WebContentsObserver {
  private:
   void InstallSadTab(base::TerminationStatus status);
 
+  // Posts a task to remove the sad tab, if there is one and the RenderFrameHost
+  // identified by `render_frame_host_id` is still around and live by then.
+  void PostRemoveSadTab(content::GlobalRenderFrameHostId render_frame_host_id);
+  void RemoveSadTabIfFrameIsLive(
+      int sad_tab_id,
+      content::GlobalRenderFrameHostId render_frame_host_id);
+
   // Overridden from content::WebContentsObserver:
   void RenderFrameCreated(content::RenderFrameHost* render_frame_host) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -68,7 +82,14 @@ class SadTabHelper : public content::WebContentsObserver {
 
   std::unique_ptr<SadTab> sad_tab_;
 
+  // Incremented whenever a new sad tab is installed or the primary main
+  // frame's renderer goes away. Used to ignore removals that were posted
+  // before then.
+  int sad_tab_id_ = 0;
+
   ui::ScopedUnownedUserData<SadTabHelper> scoped_unowned_user_data_;
+
+  base::WeakPtrFactory<SadTabHelper> weak_ptr_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_SAD_TAB_HELPER_H_

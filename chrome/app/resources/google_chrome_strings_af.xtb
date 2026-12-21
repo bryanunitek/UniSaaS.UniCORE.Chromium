@@ -106,6 +106,7 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="1896602904211344018">Kry die Chrome-app</translation>
 <translation id="1919130412786645364">Laat Chrome-aanmelding toe</translation>
 <translation id="1925069572871307609">Jy het Windows 10-weergawe 1809 of nuwer nodig om in die toekoms Google Chrome-opdaterings te kry. Hierdie rekenaar gebruik ’n ouer weergawe van Windows 10.</translation>
+<translation id="196082935038228643">Verander jou rekening in Chrome terug na <ph name="USER_EMAIL" />?</translation>
 <translation id="1975069140856174874">Jy sal ’n porboodskap sien om Google se beste veiligheidkenmerke te kry wanneer jy volgende keer Chrome op jou <ph name="DEVICE_TYPE" /> oopmaak.</translation>
 <translation id="1975400514743766362">Gebruik die Chrome-app op jou <ph name="DEVICE_TYPE" /> om die veiligheid van Google saam te neem terwyl jy aan die beweeg is</translation>
 <translation id="1979600810166324878">Bly veiliger terwyl jy aan die beweeg is met Verbeterde Veiligblaai op Chrome vir iOS</translation>
@@ -132,6 +133,7 @@ Sommige kenmerke kan dalk nie beskikbaar wees nie en veranderings aan voorkeure 
 <translation id="2139300032719313227">Herbegin Chrome-bedryfstelsel</translation>
 <translation id="2147218225094845757">Versteek kantpaneel</translation>
 <translation id="2151406531797534936">Herbegin Chrome asseblief nou</translation>
+<translation id="2156074900444679177">Soek met Chrome (Canary)</translation>
 <translation id="2163089732491971196">Voer jou wagfrase in om Chrome-data in jou Google-rekening te gebruik en te stoor</translation>
 <translation id="2170098639895543546">Kies enigiets op die bladsy</translation>
 <translation id="2174917724755363426">Installering is nie afgehandel nie. Is jy seker jy wil kanselleer?</translation>
@@ -188,6 +190,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="2747021967398957654">{count,plural, =1{Sommige van jou Chrome-data is nog nie in jou Google-rekening gestoor nie. Probeer om ’n paar minute te wag voordat jy afmeld. As jy nou afmeld, sal hierdie data (1 item) uitgevee word.}other{Sommige van jou Chrome-data is nog nie in jou Google-rekening gestoor nie. Probeer om ’n paar minute te wag voordat jy afmeld. As jy nou afmeld, sal hierdie data ({count} items) uitgevee word.}}</translation>
 <translation id="2753623023919742414">Klik om te soek</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{Gevorderde Beskerming vereis dat jy Chrome herbegin om ’n opdatering toe te pas}=1{Gevorderde Beskerming vereis dat jy Chrome herbegin om ’n opdatering toe te pas. Jou Incognito-venster sal nie weer oopmaak nie.}other{Gevorderde Beskerming vereis dat jy Chrome herbegin om ’n opdatering toe te pas. Jou # Incognito-vensters sal nie weer oopmaak nie.}}</translation>
+<translation id="2774258043933839337">As jy ophou om <ph name="USER_EMAIL" /> as jou rekening in Chrome te gebruik, sal jy nie kan aangaan waar jy op jou tablet opgehou het nie.</translation>
 <translation id="2797864378188255696">Wanneer jy by Google-dienste soos Gmail of YouTube met <ph name="USER_EMAIL" /> aanmeld, kan jy met dieselfde rekening outomaties by Chrome aanmeld</translation>
 <translation id="2799162042226656283">Jou Chrome</translation>
 <translation id="2799223571221894425">Begin weer</translation>
@@ -222,6 +225,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="304285957253771186">Waarskuwing: Google Chrome kan nie verhoed dat uitbreidings jou blaaigeskiedenis aanteken nie. Ontkies dié opsie om hierdie uitbreiding in Isolasiemodus te deaktiveer.</translation>
 <translation id="3045032126857188731">Vertaalde taal: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Maak terugvoerdialoog toe</translation>
+<translation id="3053451595142418545">Skep ’n nuwe profiel om albei rekeninge in Chrome te gebruik.</translation>
 <translation id="306179102415443347">Gebruik jou kortpad om vinnig na Google Wagwoordbestuurder toe te gaan. Jy kan jou kortpad na jou rekenaar se tuisskerm of applanseerder toe skuif.</translation>
 <translation id="3065168410429928842">Chrome-oortjie</translation>
 <translation id="3080151273017101988">Hou aan om agtergrondprogramme te laat loop wanneer Google Chrome toe is</translation>
@@ -325,6 +329,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="4103543596018881622">Google Search in Chrome is aan die nutsbalk vasgespeld!</translation>
 <translation id="4110895483821904099">Stel jou nuwe Chrome-profiel op</translation>
 <translation id="4111566860456076004">Chrome kan nie verifieer waar hierdie uitbreiding vandaan kom nie, en dit kan dalk onveilig wees. Verwyder dit uit Chrome sodat dit nie meer jou data, insluitend persoonlike inligting, op werwe wat jy besoek kan sien en verander nie.</translation>
+<translation id="4148337376737923185">Beheer hoe blaaigeskiedenis saam met jou ander data in Google-dienste gebruik word. Skakel Web- en Appaktiwiteit aan en sluit Chrome-geskiedenis en -aktiwiteit in om meer gepersonaliseerde ervarings te kry.</translation>
 <translation id="4148957013307229264">Installeer tans …</translation>
 <translation id="4149882025268051530">Die installeerder kon nie die argief se saampersing omkeer nie. Laai Google Chrome asseblief weer af.</translation>
 <translation id="415112847282352845">Meld aan by Chrome om jou adresse en meer op al jou toestelle te kry. Hierdie adres sal in jou Google-rekening gestoor word nadat jy aangemeld het.</translation>
@@ -360,6 +365,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="4440999670272408191">Jy kan hulle enige tyd verwyder. Chrome kan hulle outomaties weer aflaai wanneer ’n werf of ’n kenmerk hulle nodig het.</translation>
 <translation id="4450664632294415862">Chrome – Netwerkaanmelding – <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">'n Ander handeling in Google Chrome vind tans plaas. Probeer asseblief later weer.</translation>
+<translation id="4486932506039159635">As jy ophou om <ph name="USER_EMAIL" /> as jou rekening in Chrome te gebruik, sal jy nie kan aangaan waar jy op jou ander toestelle opgehou het nie.</translation>
 <translation id="4493028449971051158">Aanskakelingfout: laat loop die installeerder as administrateur.</translation>
 <translation id="4501471624619070934">Installasie het misluk omdat toegang in hierdie land beperk is.</translation>
 <translation id="4501839397124711198">Jy kan Google Search in die kantpaneel vasspeld om vrae te vra terwyl jy blaai</translation>
@@ -372,6 +378,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="4608435347866444037">Soek hierdie prent met Google Lens</translation>
 <translation id="4624065194742029982">Chrome Incognito</translation>
 <translation id="4680828127924988555">Kanselleer installering</translation>
+<translation id="4708752532105362423">As jy ophou om <ph name="USER_EMAIL" /> as jou rekening in Chrome te gebruik, sal jy nie kan aangaan waar jy op jou foon opgehou het nie.</translation>
 <translation id="4720851490453439956">Google-opdateerderdiens (intern)</translation>
 <translation id="4724676981607797757">Installasie het misluk as gevolg van ’n ongesteunde protokolfout.</translation>
 <translation id="4728575227883772061">Installering het weens 'n ongespesifiseerde fout misluk. As Google Chrome tans gebruik word, maak dit asseblief toe en probeer weer.</translation>
@@ -405,6 +412,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="5003967926796347400">Klik “Google Wagwoordbestuurder”</translation>
 <translation id="5043786843026425788">Kry meer inligting oor hoe om met Google Lens in Chrome te soek</translation>
 <translation id="504867494566807945">Maak skakels in Chrome vanaf enige app oop. Dit word ook vir maklike toegang in jou taakbalk vasgespeld.</translation>
+<translation id="5063105938851626283">As jy ophou om <ph name="USER_EMAIL" /> as jou rekening in Chrome te gebruik, sal jy nie kan aangaan waar jy op jou ander rekenaar opgehou het nie.</translation>
 <translation id="507983337152787026">Begin nuwe gespreksdraad met Google Search</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{Gevorderde Beskerming vereis dat jy Chrome herbegin om ’n opdatering toe te pas. ’n Incognito- of geïsoleerde venster is oop. Dit sal nie weer oopmaak nadat jy herbegin het nie.}other{Gevorderde Beskerming vereis dat jy Chrome herbegin om ’n opdatering toe te pas. # Incognito- en geïsoleerde vensters is in alle profiele oop. Hulle sal nie weer oopmaak nadat jy herbegin het nie.}}</translation>
 <translation id="5105120510934353742">Jy het macOS 13 of nuwer nodig om in die toekoms Google Chrome-opdaterings te kry. Hierdie rekenaar gebruik macOS 12.</translation>
@@ -417,6 +425,7 @@ Probeer om optimering toe te laat as hierdie bladsy nie werk soos verwag nie.</t
 <translation id="5152381187352661267">Vaardighede in Chrome</translation>
 <translation id="5163087008893166964">Welkom by Chrome; nuwe blaaiervenster is oopgemaak</translation>
 <translation id="5166439563123238795">Chrome benodig toestemming om jou hande na te spoor</translation>
+<translation id="5168954962162525521">Vra oor hierdie bladsy</translation>
 <translation id="5169778651486082413">Gebruik jou wagwoorde met Chrome op jou foon</translation>
 <translation id="5170938038195470297">Jou profiel kan nie gebruik word nie, want dit kom van 'n nuwer weergawe van Google Chrome af.
 
@@ -574,6 +583,7 @@ Google Chrome kan nie jou instellings terugstel nie.</translation>
 <translation id="6532945796722480006">Maak Gemini in Chrome Kanarie oop</translation>
 <translation id="6539493053177300926">Maklike toegang om Gemini in Chrome oral op jou toestel te gebruik, selfs al is Chrome geminimeer.</translation>
 <translation id="6556755379298048869">Soek met ’n kortpadsleutel.</translation>
+<translation id="6568596721337235845">As jy ophou om <ph name="USER_EMAIL" /> as jou rekening in Chrome te gebruik, sal jy nie kan aangaan waar jy op jou ander toestel opgehou het nie.</translation>
 <translation id="6585124893636629274">Maak Gemini in Chrome toe</translation>
 <translation id="659498884637196217">In Google Wagwoordbestuurder op hierdie toestel</translation>
 <translation id="6612152958212564387">Jy stuur nie tans gebruikstatistieke en omvalverslae na Google toe nie. <ph name="BEGIN_LINK" />Bestuur<ph name="END_LINK" /></translation>
@@ -642,7 +652,6 @@ Google Chrome kan nie jou instellings terugstel nie.</translation>
 <translation id="7140653346177713799">{COUNT,plural, =0{'n Nuwe opdatering vir Chrome is beskikbaar en sal toegepas word sodra jy herbegin.}=1{'n Nuwe opdatering vir Chrome is beskikbaar en sal toegepas word sodra jy herbegin. Jou incognitovenster sal nie weer oopgemaak word nie.}other{'n Nuwe opdatering vir Chrome is beskikbaar en sal toegepas word sodra jy herbegin. Jou # incognitovensters sal nie weer oopgemaak word nie.}}</translation>
 <translation id="7161904924553537242">Welkom by Google Chrome</translation>
 <translation id="7193885263065350793">Jou organisasie maak Chrome toe wanneer dit <ph name="TIMEOUT_DURATION" /> lank nie gebruik is nie.</translation>
-<translation id="7194833607346290233">Kry meer van jou gestoorde Chrome-inligting</translation>
 <translation id="7274402351400635015">Jy kan Chrome enige tyd gebruik wanneer jy op skakels in boodskappe, dokumente en ander apps klik. Dit sal ook op jou taakbalk vasgespeld word.</translation>
 <translation id="7285616922384953075"><ph name="MANAGER" /> bestuur Chrome</translation>
 <translation id="7285990705317078173">Laai Chrome op jou foon af om pryse na te spoor en opletberigte te kry wanneer die prys op enige werf daal</translation>
@@ -660,6 +669,7 @@ Google Chrome kan nie jou instellings terugstel nie.</translation>
 <translation id="7419819959108735624">Kies enigiets om met Google Lens te soek</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{Een of meer Chrome-uitbreidings het toegang tot 1 USB-toestel gehad}=1{Een of meer Chrome-uitbreidings het tans toegang tot 1 USB-toestel}other{Een of meer Chrome-uitbreidings het tans toegang tot # USB-toestelle}}</translation>
 <translation id="7426611252293106642">Google Chrome sal dalk nie reg werk nie omdat dit nie meer in hierdie Linux-uitreiking gesteun word nie</translation>
+<translation id="7428739545490884944">Soek met Chrome (Beta)</translation>
 <translation id="7437998757836447326">Meld af uit Chrome</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{Jou organisasie maak Chrome outomaties toe nadat dit 1 minuut lank nie gebruik is nie.}other{Jou organisasie maak Chrome outomaties toe nadat dit # minute lank nie gebruik is nie.}}</translation>
 <translation id="7450541714075000668">Teks gekopieer</translation>
@@ -786,6 +796,7 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="8496177819998570653">Google W&amp;agwoordbestuurder</translation>
 <translation id="8498858610309223613">'n Spesiale sekuriteitsopdatering vir Google Chrome is sopas toegepas. Herbegin nou en ons sal jou oortjies teruglaai.</translation>
 <translation id="8502181052659370">Soek hierdie oortjie met Google Lens</translation>
+<translation id="8510716236965023037">Soek met Chrome (Dev)</translation>
 <translation id="8520489851087523435">Maak Google Search-kantpaneel weer oop</translation>
 <translation id="8521348052903287641">Inkomende reël vir Google Chrome Dev om mDNS-verkeer toe te laat.</translation>
 <translation id="852529348814672339">Vertoon Chrome in hierdie taal</translation>
@@ -793,7 +804,6 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="8533056045953418157">Stel Google Chrome as jou verstek-PDF-bekyker</translation>
 <translation id="854593887324189900">Soek hierdie prent met Google Lens</translation>
 <translation id="8555465886620020932">Diensfout: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8563392812123748563">Wanneer jy dieselfde rekening in Chrome op al jou toestelle gebruik, kan jy meer van jou data kry en aangaan waar jy opgehou het.</translation>
 <translation id="8564408666201523086">Sukses! Jy kan nou maklik vrae vra terwyl jy met Google Search in die kantpaneel blaai</translation>
 <translation id="856656450041460113">Deursoek lys tale</translation>
 <translation id="8568499811906962479">Jy kan die Google Search-paneel vasspeld om vrae te vra terwyl jy blaai</translation>
@@ -869,6 +879,7 @@ Nuwe boekmerke kan nie in jou rekening gestoor word totdat jy sommige uitvee nie
 <translation id="93760716455950538">Herbegin Chrome OS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{Ontdeel oortjie met Google Search}other{Ontdeel # oortjies met Google Search}}</translation>
 <translation id="945522503751344254">Stuur terugvoer</translation>
+<translation id="977913350136942227">Maak Google Lens toe</translation>
 <translation id="983803489796659991">Installering het misluk omdat die opdateringbediener nie enige hutsdata vir die app het nie.</translation>
 <translation id="989816563149873169"><ph name="SHORTCUT" /> kan tussen Chrome-profiele wissel</translation>
 </translationbundle>

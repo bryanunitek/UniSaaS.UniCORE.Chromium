@@ -4,6 +4,7 @@
 
 package org.chromium.base;
 
+import android.app.ActivityManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
@@ -92,6 +93,7 @@ public final class DeviceInfo {
 
     private static boolean sIsNativeLoaded;
     private static volatile boolean sIsGmsVersionNativeLoaded;
+    private static volatile boolean sIsRetailDemoModeNativeLoaded;
 
     private static final class GmsInfo {
         final String mVersionCode;
@@ -310,7 +312,6 @@ public final class DeviceInfo {
         return (sIsXrForTesting != null) ? sIsXrForTesting : getInstance().mIDeviceInfo.isXr;
     }
 
-    @CalledByNative
     public static boolean isRetailDemoMode() {
         if (sIsRetailDemoModeForTesting != null) {
             return sIsRetailDemoModeForTesting;
@@ -330,6 +331,25 @@ public final class DeviceInfo {
             instance.mIsRetailDemoMode = ret;
         }
         return ret;
+    }
+
+    @CalledByNative
+    private static boolean isRetailDemoModeForNative() {
+        sIsRetailDemoModeNativeLoaded = true;
+        return isRetailDemoMode();
+    }
+
+    /**
+     * Returns whether the device is running in a user test harness (always {@code false} in
+     * test-only builds).
+     */
+    public static boolean isRunningInUserTestHarness() {
+        // Always assume false for tests; some lab devices leave persist.sys.test_harness enabled.
+        if (BuildConfig.IS_FOR_TEST) {
+            return false;
+        }
+        return Build.VERSION.SDK_INT >= VERSION_CODES.Q
+                && ActivityManager.isRunningInUserTestHarness();
     }
 
     @CalledByNative
@@ -409,14 +429,27 @@ public final class DeviceInfo {
         resetInstance();
     }
 
+    @CalledByNativeForTesting
     public static void setIsRetailDemoModeForTesting(boolean value) {
         sIsRetailDemoModeForTesting = value;
-        ResettersForTesting.register(
-                () -> {
-                    sIsRetailDemoModeForTesting = null;
-                    resetInstance();
-                });
+        ResettersForTesting.register(DeviceInfo::resetIsRetailDemoModeForTesting);
         resetInstance();
+        clearNativeRetailDemoModeCache();
+    }
+
+    @CalledByNativeForTesting
+    static void resetIsRetailDemoModeForTesting() {
+        sIsRetailDemoModeForTesting = null;
+        resetInstance();
+        clearNativeRetailDemoModeCache();
+    }
+
+    private static void clearNativeRetailDemoModeCache() {
+        // Native caches the value only after its first read, which also means the library is
+        // loaded.
+        if (sIsRetailDemoModeNativeLoaded) {
+            DeviceInfoJni.get().clearRetailDemoModeCacheForTesting(); // IN-TEST
+        }
     }
 
     @CalledByNativeForTesting
@@ -633,20 +666,28 @@ public final class DeviceInfo {
                                 || CommandLine.getInstance()
                                         .hasSwitch(BaseSwitches.FORCE_DESKTOP_ANDROID);
 
-        // Detect whether device is foldable. The system feature alone is not sufficient: emulator
-        // system images declare FEATURE_SENSOR_HINGE_ANGLE in
-        // /vendor/etc/permissions/handheld_core_hardware.xml even for AVDs configured without a
-        // hinge (hw.sensor.hinge = no), so phone-sized emulators look like foldables. Devices with
-        // a real hinge must also expose a TYPE_HINGE_ANGLE sensor (CDD 7.3.12), so require the
-        // sensor itself. The sensor lookup is short-circuited by the feature check, so it is only
-        // performed on the few devices that declare the feature. See crbug.com/555859584.
-        mIDeviceInfo.isFoldable =
-                !mIDeviceInfo.isDesktop
-                        && Build.VERSION.SDK_INT >= VERSION_CODES.R
-                        && (systemFeatures != null
-                                ? systemFeatures.mHasHingeAngle
-                                : pm.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
-                        && hasHingeAngleSensor(appContext);
+        if (Process.isIsolated()) {
+            // TODO(crbug.com/583357788): All java DeviceInfo in child process should be populated
+            // from browser-provided DeviceInfo bundle.
+            mIDeviceInfo.isFoldable = DeviceInfoJni.get().isFoldable();
+        } else {
+            // Detect whether device is foldable. The system feature alone is not sufficient:
+            // emulator system images declare FEATURE_SENSOR_HINGE_ANGLE in
+            // /vendor/etc/permissions/handheld_core_hardware.xml even for AVDs configured without a
+            // hinge (hw.sensor.hinge = no), so phone-sized emulators look like foldables. Devices
+            // with a real hinge must also expose a TYPE_HINGE_ANGLE sensor (CDD 7.3.12), so require
+            // the sensor itself. The sensor lookup is short-circuited by the feature check, so it
+            // is only performed on the few devices that declare the feature. See
+            // crbug.com/555859584.
+            mIDeviceInfo.isFoldable =
+                    !mIDeviceInfo.isDesktop
+                            && Build.VERSION.SDK_INT >= VERSION_CODES.R
+                            && (systemFeatures != null
+                                    ? systemFeatures.mHasHingeAngle
+                                    : pm.hasSystemFeature(
+                                            PackageManager.FEATURE_SENSOR_HINGE_ANGLE))
+                            && hasHingeAngleSensor(appContext);
+        }
         if (sIsFoldableForTesting != null) {
             mIDeviceInfo.isFoldable = sIsFoldableForTesting;
         }
@@ -713,5 +754,9 @@ public final class DeviceInfo {
                 boolean wasLaunchedOnLargeDisplay);
 
         void setGmsVersionCode(@JniType("std::string") String gmsVersionCode);
+
+        boolean isFoldable();
+
+        void clearRetailDemoModeCacheForTesting(); // IN-TEST
     }
 }

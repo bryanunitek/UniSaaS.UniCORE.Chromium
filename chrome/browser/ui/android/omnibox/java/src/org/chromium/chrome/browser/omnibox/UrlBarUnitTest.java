@@ -29,6 +29,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.chromium.ui.test.util.MockitoHelper.clearInvocations;
 
 import android.app.Activity;
+import android.content.ClipDescription;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
@@ -47,12 +48,12 @@ import android.text.TextUtils;
 import android.text.method.MetaKeyKeyListener;
 import android.util.AttributeSet;
 import android.util.TypedValue;
+import android.view.DragEvent;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.View.MeasureSpec;
 import android.view.ViewStructure;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
@@ -78,6 +79,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.DragEventBuilder;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowSystemClock;
@@ -103,6 +105,8 @@ import org.chromium.components.omnibox.OmniboxUrlEmphasizer.UrlEmphasisColorSpan
 import org.chromium.components.omnibox.TextSelection;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.Clipboard;
+import org.chromium.ui.base.MimeTypeUtils;
+import org.chromium.ui.base.UiAndroidFeatures;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
@@ -328,10 +332,7 @@ public class UrlBarUnitTest {
     private void measureAndLayoutUrlBarForSize(int width, int height) {
         // Measure and layout the Url bar.
         mUrlBar.setLayoutParams(new LayoutParams(width, height));
-        mUrlBar.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-        mUrlBar.layout(0, 0, width, height);
+        RobolectricUtil.measureAndLayout(mUrlBar, width, height);
 
         // Confirmation check: new layout should be available.
         assertNotNull(mUrlBar.getLayout());
@@ -1450,10 +1451,7 @@ public class UrlBarUnitTest {
 
         mUrlBar.mRequestLayoutOnSetSelection = true;
         mUrlBar.setLayoutParams(new LayoutParams(URL_BAR_WIDTH, URL_BAR_HEIGHT));
-        mUrlBar.measure(
-                MeasureSpec.makeMeasureSpec(URL_BAR_WIDTH, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(URL_BAR_HEIGHT, MeasureSpec.EXACTLY));
-        mUrlBar.layout(0, 0, URL_BAR_WIDTH, URL_BAR_HEIGHT);
+        RobolectricUtil.measureAndLayout(mUrlBar, URL_BAR_WIDTH, URL_BAR_HEIGHT);
 
         assertEquals(0, mUrlBar.getSelectionStart());
         assertEquals(0, mUrlBar.getSelectionEnd());
@@ -1845,6 +1843,22 @@ public class UrlBarUnitTest {
     }
 
     @Test
+    public void fixupTextDirection_unfocusedWithText_useNaturalTextDirection() {
+        mUrlBar.onFocusChanged(
+                /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.setUseNaturalTextDirection(true);
+        mUrlBar.setText("test");
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        assertEquals(View.TEXT_DIRECTION_FIRST_STRONG, mUrlBar.getTextDirection());
+        assertEquals(View.TEXT_ALIGNMENT_TEXT_START, mUrlBar.getTextAlignment());
+
+        mUrlBar.setUseNaturalTextDirection(false);
+        assertEquals(View.TEXT_DIRECTION_LTR, mUrlBar.getTextDirection());
+        assertEquals(View.TEXT_ALIGNMENT_TEXT_START, mUrlBar.getTextAlignment());
+    }
+
+    @Test
     public void fixupTextDirection_focusedWithText() {
         mUrlBar.onFocusChanged(
                 /* focused= */ true, /* direction= */ 0, /* previouslyFocusedRect= */ null);
@@ -1856,6 +1870,17 @@ public class UrlBarUnitTest {
     @Test
     public void fixupTextDirection_unfocusedWithoutText() {
         mUrlBar.setText("test");
+        mUrlBar.onFocusChanged(
+                /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
+        mUrlBar.setText("");
+        assertEquals(View.TEXT_DIRECTION_FIRST_STRONG, mUrlBar.getTextDirection());
+        assertEquals(View.TEXT_ALIGNMENT_VIEW_START, mUrlBar.getTextAlignment());
+    }
+
+    @Test
+    public void fixupTextDirection_unfocusedWithoutText_useNaturalTextDirection() {
+        mUrlBar.setText("test");
+        mUrlBar.setUseNaturalTextDirection(true);
         mUrlBar.onFocusChanged(
                 /* focused= */ false, /* direction= */ 0, /* previouslyFocusedRect= */ null);
         mUrlBar.setText("");
@@ -1961,25 +1986,12 @@ public class UrlBarUnitTest {
     }
 
     @Test
-    @EnableFeatures(OmniboxFeatureList.URL_BAR_WITHOUT_LIGATURES)
-    public void testUrlBarWithoutLigaturesEnabled() {
+    public void testUrlBarWithoutLigatures() {
         assertEquals("liga=0, clig=0, calt=0, dlig=0", mUrlBar.getFontFeatureSettings());
     }
 
     @Test
-    @DisableFeatures(OmniboxFeatureList.URL_BAR_WITHOUT_LIGATURES)
-    public void testUrlBarWithoutLigaturesDisabled() {
-        // With the feature off the UrlBar does not set any font features of its own, but it still
-        // inherits the UI-wide defaults from the root TextAppearance style, which disables the
-        // "liga" and "calt" features for all Chrome Android UI text.
-        assertEquals(
-                mActivity.getString(R.string.default_font_feature_settings),
-                mUrlBar.getFontFeatureSettings());
-    }
-
-    @Test
     @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    @EnableFeatures(OmniboxFeatureList.URL_BAR_NO_HANDWRITING_BOUNDS_ABOVE)
     public void handwritingBounds_doNotExtendAboveUrlBar() {
         // The platform applies a non-zero vertical offset by default; we only drop the top one.
         float platformVerticalOffset = mUrlBar.getHandwritingBoundsOffsetBottom();
@@ -1989,18 +2001,6 @@ public class UrlBarUnitTest {
 
     @Test
     @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    @DisableFeatures(OmniboxFeatureList.URL_BAR_NO_HANDWRITING_BOUNDS_ABOVE)
-    public void handwritingBounds_killSwitchRestoresPlatformTopOffset() {
-        assertTrue(mUrlBar.getHandwritingBoundsOffsetTop() > 0);
-        assertEquals(
-                mUrlBar.getHandwritingBoundsOffsetBottom(),
-                mUrlBar.getHandwritingBoundsOffsetTop(),
-                0f);
-    }
-
-    @Test
-    @Config(sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    @EnableFeatures(OmniboxFeatureList.URL_BAR_NO_HANDWRITING_BOUNDS_ABOVE)
     public void setHandwritingBoundsExtendBelow_togglesOnlyBottomOffset() {
         float platformVerticalOffset = mUrlBar.getHandwritingBoundsOffsetBottom();
         float left = mUrlBar.getHandwritingBoundsOffsetLeft();
@@ -3425,6 +3425,43 @@ public class UrlBarUnitTest {
         mUrlBar.performLongClick();
         assertFalse(hasContextMenuItem(R.id.url_bar_always_show_ai_mode));
         assertFalse(hasContextMenuItem(R.id.url_bar_manage_search_engines));
+    }
+
+    @Test
+    @DisableFeatures(UiAndroidFeatures.ANDROID_BOOKMARK_DRAG_EXTERNAL_TARGETS)
+    public void onDragEvent_bookmarkDrag_featureDisabled_declined() {
+        setUpCursorVisible();
+        // A focused UrlBar with a visible cursor accepts other drags via TextView's default
+        // handling.
+        assertTrue(mUrlBar.onDragEvent(createDragStartedEvent()));
+
+        assertFalse(
+                mUrlBar.onDragEvent(
+                        createDragStartedEvent(MimeTypeUtils.CHROME_MIMETYPE_BOOKMARK_ITEM)));
+        assertFalse(
+                mUrlBar.onDragEvent(
+                        createDragStartedEvent(MimeTypeUtils.CHROME_MIMETYPE_BOOKMARK_FOLDER)));
+    }
+
+    @Test
+    @EnableFeatures(UiAndroidFeatures.ANDROID_BOOKMARK_DRAG_EXTERNAL_TARGETS)
+    public void onDragEvent_bookmarkDrag_featureEnabled_usesDefaultHandling() {
+        setUpCursorVisible();
+        assertTrue(mUrlBar.onDragEvent(createDragStartedEvent()));
+
+        assertTrue(
+                mUrlBar.onDragEvent(
+                        createDragStartedEvent(MimeTypeUtils.CHROME_MIMETYPE_BOOKMARK_ITEM)));
+        assertTrue(
+                mUrlBar.onDragEvent(
+                        createDragStartedEvent(MimeTypeUtils.CHROME_MIMETYPE_BOOKMARK_FOLDER)));
+    }
+
+    private static DragEvent createDragStartedEvent(String... mimeTypes) {
+        return DragEventBuilder.newBuilder()
+                .setAction(DragEvent.ACTION_DRAG_STARTED)
+                .setClipDescription(new ClipDescription(/* label= */ null, mimeTypes))
+                .build();
     }
 
     private void enableAiModeContextMenuItem() {

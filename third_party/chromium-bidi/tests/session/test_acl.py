@@ -227,28 +227,48 @@ async def test_acl_not_granted_script_rejected_for_target_context(
     ],
     ids=["missing_sandbox", "empty_sandbox"],
 )
-async def test_acl_script_requires_non_empty_sandbox(
-    websocket, context_id, method, make_target
+async def test_acl_script_allowed_in_main_world(
+    websocket, context_id, html, method, make_target
 ):
     await request_access(
         websocket,
         [
             {
-                "commands": ["script.callFunction", "script.evaluate"],
+                "commands": [
+                    "browsingContext.navigate",
+                    "script.callFunction",
+                    "script.evaluate",
+                ],
                 "events": [],
                 "context": context_id,
             }
         ],
     )
-    with pytest.raises(Exception) as exception_info:
-        await execute_command(
-            websocket, make_script_command(method, make_target(context_id))
-        )
+    url = html("<script>window.PAGE_GLOBAL = 'from_page';</script>")
+    await execute_command(
+        websocket,
+        {
+            "method": "browsingContext.navigate",
+            "params": {"context": context_id, "url": url, "wait": "complete"},
+        },
+    )
 
-    assert exception_info.value.args[0] == {
-        "error": "unsupported operation",
-        "message": "Restricted sessions require a browsing context target with a non-empty 'sandbox'.",
-    }
+    result = await execute_command(
+        websocket, make_script_command(method, make_target(context_id))
+    )
+
+    assert result == AnyExtending(
+        {
+            "type": "success",
+            "result": {
+                "type": "array",
+                "value": [
+                    {"type": "number", "value": 2},
+                    {"type": "string", "value": "string"},
+                ],
+            },
+        }
+    )
 
 
 @pytest.mark.asyncio
@@ -398,6 +418,95 @@ async def test_acl_get_accessibility_tree_allowed_when_granted(websocket, contex
     assert await execute_command(websocket, get_accessibility_tree_command) == {
         "root": AnyExtending({"role": "RootWebArea"})
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capabilities", [RESTRICTED_SESSION], indirect=True)
+@pytest.mark.parametrize("initial_acl", [GET_TREE_ACL], indirect=True)
+@pytest.mark.parametrize("method", ["script.callFunction", "script.evaluate"])
+async def test_acl_script_sandbox_world_read_only(websocket, context_id, method):
+    await request_access(
+        websocket,
+        [
+            {
+                "commands": [method],
+                "events": [],
+                "context": context_id,
+            }
+        ],
+    )
+
+    # Without `goog:useSandboxWorld: True`, write access is required.
+    with pytest.raises(Exception) as exception_info:
+        await execute_command(
+            websocket,
+            make_script_command(method, {"context": context_id, "sandbox": "agent"}),
+        )
+    assert exception_info.value.args[0] == {
+        "error": "unsupported operation",
+        "message": f"Command '{method}' without 'goog:useSandboxWorld': true requires write access for browsing context '{context_id}'.",
+    }
+
+    # With `goog:useSandboxWorld: True`, read access is enough and runs in a
+    # Blink SandboxWorld (no Blink WebIDL globals like `fetch`, read-only
+    # `document`).
+    expr = "[typeof fetch, typeof document.querySelector]"
+    command = (
+        {
+            "method": "script.callFunction",
+            "params": {
+                "functionDeclaration": f"() => {expr}",
+                "target": {"context": context_id, "sandbox": "agent"},
+                "awaitPromise": False,
+                "goog:useSandboxWorld": True,
+            },
+        }
+        if method == "script.callFunction"
+        else {
+            "method": "script.evaluate",
+            "params": {
+                "expression": expr,
+                "target": {"context": context_id, "sandbox": "agent"},
+                "awaitPromise": False,
+                "goog:useSandboxWorld": True,
+            },
+        }
+    )
+    result = await execute_command(websocket, command)
+    assert result == AnyExtending(
+        {
+            "type": "success",
+            "result": {
+                "type": "array",
+                "value": [
+                    {"type": "string", "value": "undefined"},
+                    {"type": "string", "value": "function"},
+                ],
+            },
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_unrestricted_session_ignores_use_sandbox_world(websocket, context_id):
+    result = await execute_command(
+        websocket,
+        {
+            "method": "script.evaluate",
+            "params": {
+                "expression": "typeof fetch",
+                "target": {"context": context_id, "sandbox": "agent"},
+                "awaitPromise": False,
+                "goog:useSandboxWorld": True,
+            },
+        },
+    )
+    assert result == AnyExtending(
+        {
+            "type": "success",
+            "result": {"type": "string", "value": "function"},
+        }
+    )
 
 
 @pytest.mark.asyncio

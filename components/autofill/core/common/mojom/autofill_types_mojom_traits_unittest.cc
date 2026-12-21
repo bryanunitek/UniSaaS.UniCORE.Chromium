@@ -2,16 +2,21 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/gtest_util.h"
 #include "base/test/task_environment.h"
 #include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/common/autocomplete_parsing_util.h"
 #include "components/autofill/core/common/autofill_clock.h"
 #include "components/autofill/core/common/autofill_constants.h"
+#include "components/autofill/core/common/email_verification_params.h"
 #include "components/autofill/core/common/form_data.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/autofill/core/common/html_field_types.h"
@@ -80,6 +85,7 @@ void CreateTestPasswordFormFillData(PasswordFormFillData* fill_data) {
   fill_data->additional_logins.push_back(pr);
 
   fill_data->wait_for_username = true;
+  fill_data->has_omitted_credentials = true;
 }
 
 void CreatePasswordGenerationUIData(
@@ -120,6 +126,7 @@ void CheckEqualPasswordFormFillData(const PasswordFormFillData& expected,
   EXPECT_EQ(expected.preferred_login, actual.preferred_login);
   EXPECT_EQ(expected.additional_logins, actual.additional_logins);
   EXPECT_EQ(expected.wait_for_username, actual.wait_for_username);
+  EXPECT_EQ(expected.has_omitted_credentials, actual.has_omitted_credentials);
 }
 
 void CheckEqualPassPasswordGenerationUIData(
@@ -479,6 +486,55 @@ TEST(AutofillTypesMojomTraitsTest, AutocompleteParsingResult) {
   EXPECT_TRUE(mojo::test::SerializeAndDeserialize<
               autofill::mojom::AutocompleteParsingResult>(original, copy));
   EXPECT_EQ(original, copy);
+}
+
+TEST(AutofillTypesMojomTraitsTest,
+     PasswordAndMetadataRejectsGroupedAffiliation) {
+  PasswordAndMetadata grouped;
+  grouped.username_value = u"grouped_user";
+  grouped.realm = "https://grouped.example/";
+  grouped.is_grouped_affiliation = true;
+
+  PasswordAndMetadata copy;
+  EXPECT_CHECK_DEATH((void)mojo::test::SerializeAndDeserialize<
+                     autofill::mojom::PasswordAndMetadata>(grouped, copy));
+}
+
+TEST(AutofillTypesMojomTraitsTest, EmailVerificationParams) {
+  const autofill::EmailVerificationParams kCases[] = {
+      autofill::EmailVerificationParams("", std::nullopt),
+      autofill::EmailVerificationParams("nonce1", std::nullopt),
+      autofill::EmailVerificationParams("nonce2", std::vector<std::string>{}),
+      autofill::EmailVerificationParams(
+          "nonce3", std::vector<std::string>{"ML-DSA-44", "RS256"}),
+  };
+
+  for (const auto& original : kCases) {
+    autofill::EmailVerificationParams copy;
+    EXPECT_TRUE(mojo::test::SerializeAndDeserialize<
+                autofill::mojom::EmailVerificationParams>(original, copy));
+    EXPECT_EQ(original, copy);
+  }
+}
+
+// Tests that EmailVerificationParams with an oversized nonce, too many accepted
+// algorithms, or an oversized accepted algorithm are rejected.
+TEST(AutofillTypesMojomTraitsTest, EmailVerificationParamsRejectsOversized) {
+  const std::string kLongString(autofill::kMaxStringLength + 1, 'a');
+  const autofill::EmailVerificationParams kCases[] = {
+      autofill::EmailVerificationParams(kLongString, std::nullopt),
+      autofill::EmailVerificationParams(
+          "nonce", std::vector<std::string>(
+                       autofill::kMaxEmailVerificationAcceptedAlgs + 1, "a")),
+      autofill::EmailVerificationParams(
+          "nonce", std::vector<std::string>{"ES256", kLongString}),
+  };
+
+  for (const auto& original : kCases) {
+    autofill::EmailVerificationParams copy;
+    EXPECT_FALSE(mojo::test::SerializeAndDeserialize<
+                 autofill::mojom::EmailVerificationParams>(original, copy));
+  }
 }
 
 }  // namespace

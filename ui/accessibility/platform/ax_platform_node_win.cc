@@ -48,7 +48,6 @@
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_action_handler_registry.h"
-#include "ui/accessibility/ax_active_popup.h"
 #include "ui/accessibility/ax_constants.mojom.h"
 #include "ui/accessibility/ax_enum_localization_util.h"
 #include "ui/accessibility/ax_enum_util.h"
@@ -519,9 +518,10 @@ SAFEARRAY* AXPlatformNodeWin::CreateUIAControllerForArray() {
   std::vector<AXPlatformNodeWin*> platform_node_list =
       CreatePlatformNodeVectorFromRelationIdVector(relation_id_list);
 
-  if (GetActivePopupAxUniqueId() != std::nullopt) {
-    AXPlatformNodeWin* view_popup_node_win = static_cast<AXPlatformNodeWin*>(
-        GetFromUniqueId(GetActivePopupAxUniqueId().value()));
+  if (std::optional<AXNodeID> active_popup_id =
+          AXPlatform::GetInstance().GetActivePopupAxUniqueId()) {
+    AXPlatformNodeWin* view_popup_node_win =
+        static_cast<AXPlatformNodeWin*>(GetFromUniqueId(*active_popup_id));
 
     if (IsValidUiaRelationTarget(view_popup_node_win))
       platform_node_list.push_back(view_popup_node_win);
@@ -9192,7 +9192,7 @@ void AXPlatformNodeWin::OnPropertiesUsed(WinApiType api) const {
   } else {
     AXPlatform::GetInstance().SetUiaActive();
   }
-  if (IsWebContent()) {
+  if (IsWebContent() && !IsNativeAdaptedWebContents()) {
     AXPlatform::GetInstance().OnPropertiesUsedInWebContent();
   } else {
     AXPlatform::GetInstance().OnPropertiesUsedInBrowserUI();
@@ -9205,7 +9205,7 @@ void AXPlatformNodeWin::OnExtendedPropertiesUsed(WinApiType api) const {
   } else {
     AXPlatform::GetInstance().SetUiaActive();
   }
-  if (IsWebContent()) {
+  if (IsWebContent() && !IsNativeAdaptedWebContents()) {
     AXPlatform::GetInstance().OnExtendedPropertiesUsedInWebContent();
   }
 }
@@ -9216,7 +9216,7 @@ void AXPlatformNodeWin::OnInlineTextBoxesUsed(WinApiType api) const {
   } else {
     AXPlatform::GetInstance().SetUiaActive();
   }
-  if (IsWebContent()) {
+  if (IsWebContent() && !IsNativeAdaptedWebContents()) {
     AXPlatform::GetInstance().OnInlineTextBoxesUsedInWebContent();
   }
 }

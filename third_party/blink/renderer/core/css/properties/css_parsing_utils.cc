@@ -52,7 +52,7 @@
 #include "third_party/blink/renderer/core/css/css_numeric_literal_value.h"
 #include "third_party/blink/renderer/core/css/css_paint_value.h"
 #include "third_party/blink/renderer/core/css/css_palette_mix_value.h"
-#include "third_party/blink/renderer/core/css/css_param_value_pair.h"
+#include "third_party/blink/renderer/core/css/css_param_value.h"
 #include "third_party/blink/renderer/core/css/css_path_value.h"
 #include "third_party/blink/renderer/core/css/css_primitive_value.h"
 #include "third_party/blink/renderer/core/css/css_progress_value.h"
@@ -977,56 +977,61 @@ bool IsImageSet(const CSSValueID id) {
   return id == CSSValueID::kWebkitImageSet || id == CSSValueID::kImageSet;
 }
 
-// Consumes a single param(<dashed-ident>: <declaration-value>?) function
-// from |stream|. Returns a CSSParamValuePair on success.
-CSSParamValuePair* ConsumeParam(CSSParserTokenStream& stream,
-                                const CSSParserContext& context,
-                                CSSParserLocalContext& local_context) {
+// Consumes a single param() function from `stream`. Returns a CSSParamValue on
+// success.
+CSSParamValue* ConsumeParam(CSSParserTokenStream& stream,
+                            const CSSParserContext& context) {
   if (stream.Peek().FunctionId() != CSSValueID::kParam) {
     return nullptr;
   }
 
-  CSSCustomIdentValue* name = nullptr;
+  AtomicString name;
   CSSUnparsedDeclarationValue* value = nullptr;
   {
     CSSParserTokenStream::RestoringBlockGuard guard(stream);
     stream.ConsumeWhitespace();
 
-    // Parse <dashed-ident>.
-    name = ConsumeDashedIdent(stream, context, local_context);
-    if (!name) {
+    bool require_value = false;
+    if (stream.Peek().Id() == CSSValueID::kColor) {
+      stream.ConsumeIncludingWhitespace();
+      name = GetCSSValueNameAs<AtomicString>(CSSValueID::kColor);
+    } else if (stream.Peek().GetType() == kIdentToken &&
+               stream.Peek().Value().starts_with(kTwoDashes)) {
+      name = stream.ConsumeIncludingWhitespace().Value().ToAtomicString();
+      require_value = true;
+    } else {
       return nullptr;
     }
 
     // A parameter name and explicit value are separated by a colon per
     // https://github.com/w3c/csswg-drafts/issues/14275.
-    if (stream.Peek().GetType() != kColonToken) {
-      return nullptr;
-    }
-    stream.Consume();
+    if (stream.Peek().GetType() == kColonToken) {
+      stream.Consume();
 
-    // Parse <declaration-value>? using existing variable parser
-    // infrastructure.
-    bool important = false;
-    CSSVariableData* data = CSSVariableParser::ConsumeUnparsedDeclaration(
-        stream,
-        /*allow_important_annotation=*/false,
-        /*is_animation_tainted=*/false,
-        /*must_contain_variable_reference=*/false,
-        /*restricted_value=*/false,
-        /*comma_ends_declaration=*/false, important, context);
-    if (!data) {
+      // Parse <declaration-value>? using existing variable parser
+      // infrastructure.
+      bool important = false;
+      CSSVariableData* data = CSSVariableParser::ConsumeUnparsedDeclaration(
+          stream,
+          /*allow_important_annotation=*/false,
+          /*is_animation_tainted=*/false,
+          /*must_contain_variable_reference=*/false,
+          /*restricted_value=*/false,
+          /*comma_ends_declaration=*/false, important, context);
+      if (!data || data->NeedsVariableResolution()) {
+        return nullptr;
+      }
+      value = MakeGarbageCollected<CSSUnparsedDeclarationValue>(data, &context);
+    } else if (require_value) {
       return nullptr;
     }
-    if (data->NeedsVariableResolution()) {
-      return nullptr;
-    }
-    value = MakeGarbageCollected<CSSUnparsedDeclarationValue>(data, &context);
 
-    guard.Release();
+    if (!guard.Release()) {
+      return nullptr;
+    }
   }
   stream.ConsumeWhitespace();
-  return MakeGarbageCollected<CSSParamValuePair>(*name, *value);
+  return MakeGarbageCollected<CSSParamValue>(name, value);
 }
 
 }  // namespace
@@ -1753,10 +1758,8 @@ cssvalue::CSSScopedKeywordValue* ConsumeScopedKeywordValue(
 }
 
 CSSValue* ConsumeLinkParameters(CSSParserTokenStream& stream,
-                                const CSSParserContext& context,
-                                CSSParserLocalContext& local_context) {
-  return ConsumeCommaSeparatedList(ConsumeParam, stream, context,
-                                   local_context);
+                                const CSSParserContext& context) {
+  return ConsumeCommaSeparatedList(ConsumeParam, stream, context);
 }
 
 CSSStringValue* ConsumeString(CSSParserTokenStream& stream) {
@@ -4070,6 +4073,16 @@ void CountKeywordOnlyPropertyUsage(CSSPropertyID property,
         context.Count(WebFeature::kCssValueWritingModeSidewaysRl);
       } else if (value_id == CSSValueID::kSidewaysLr) {
         context.Count(WebFeature::kCssValueWritingModeSidewaysLr);
+      }
+      break;
+    case CSSPropertyID::kImageRendering:
+      if (value_id == CSSValueID::kCrispEdges) {
+        context.Count(WebDXFeature::kCrispEdges);
+      }
+      break;
+    case CSSPropertyID::kTextDecorationSkipInk:
+      if (value_id == CSSValueID::kAll) {
+        context.Count(WebDXFeature::kTextDecorationSkipInkAll);
       }
       break;
     default:
@@ -9194,6 +9207,11 @@ CSSValue* ConsumeBasicShape(CSSParserTokenStream& stream,
     }
 
     context.Count(WebFeature::kCSSBasicShape);
+    if (id == CSSValueID::kRect || id == CSSValueID::kXywh) {
+      context.Count(WebDXFeature::kRectXywh);
+    } else if (id == CSSValueID::kShape) {
+      context.Count(WebDXFeature::kShapeFunction);
+    }
     guard.Release();
   }
   stream.ConsumeWhitespace();

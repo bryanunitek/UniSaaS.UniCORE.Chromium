@@ -6,6 +6,7 @@
 
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#import "base/check.h"
 #import "base/ios/ios_util.h"
 #import "base/memory/raw_ptr.h"
 #import "base/metrics/histogram_macros.h"
@@ -24,7 +25,7 @@
 #import "ios/chrome/browser/omnibox/ui/omnibox_focus_delegate.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_text_input.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_text_input_delegate.h"
-#import "ios/chrome/browser/shared/ui/util/pasteboard_util.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service.h"
 #import "ios/chrome/common/NSString+Chromium.h"
 #import "net/base/apple/url_conversions.h"
 #import "ui/base/mojom/window_open_disposition.mojom-shared.h"
@@ -53,17 +54,22 @@ const char kOmniboxFocusResultedInNavigation[] =
   NSRange _currentSelection;
   /// The previous text selection.
   NSRange _oldSelection;
+  /// Service used for pasteboard writes.
+  raw_ptr<PasteboardService> _pasteboardService;
 }
 
 - (instancetype)initWithOmniboxClient:(OmniboxClientIOS*)omniboxClient
                      omniboxTextModel:(OmniboxTextModel*)omniboxTextModel
                   presentationContext:
-                      (OmniboxPresentationContext)presentationContext {
+                      (OmniboxPresentationContext)presentationContext
+                    pasteboardService:(PasteboardService*)pasteboardService {
+  CHECK(pasteboardService);
   self = [super init];
   if (self) {
     _omniboxClient = omniboxClient;
     _omniboxTextModel = omniboxTextModel;
     _presentationContext = presentationContext;
+    _pasteboardService = pasteboardService;
     _currentSelection = NSMakeRange(0, 0);
     _oldSelection = NSMakeRange(0, 0);
   }
@@ -73,6 +79,7 @@ const char kOmniboxFocusResultedInNavigation[] =
 - (void)disconnect {
   _omniboxClient = nullptr;
   _omniboxTextModel = nullptr;
+  _pasteboardService = nullptr;
 }
 
 - (void)updateAppearance {
@@ -159,24 +166,11 @@ const char kOmniboxFocusResultedInNavigation[] =
     _omniboxTextModel->KillFocus();
   }
 
-  // Skip exit pre edit here to avoid resizing the multiline omnibox on exit.
-  // Exiting pre edit also shows the selections handle when animating the
-  // defocus (crbug.com/458055336).
-  BOOL skipExitPreEdit =
-      _presentationContext == OmniboxPresentationContext::kComposebox ||
-      _presentationContext == OmniboxPresentationContext::kCobrowse;
-  if (!skipExitPreEdit) {
-    [self.textInput exitPreEditState];
-  }
-
-  // The controller looks at the current pre-edit state, so the call to
-  // OnKillFocus() must come after exiting pre-edit.
   [self.focusDelegate omniboxDidEndEditing];
 
-  // Composebox is destroyed on endEditing, skip revert to avoid resizing on
-  // revert.
-  if (_presentationContext != OmniboxPresentationContext::kComposebox &&
-      _presentationContext != OmniboxPresentationContext::kCobrowse) {
+  // Composebox and Cobrowse UI are destroyed on endEditing; skip revert to
+  // avoid resizing on revert.
+  if (_presentationContext == OmniboxPresentationContext::kLensOverlay) {
     // Blow away any in-progress edits.
     [self revertAll];
     DCHECK(![self.textInput hasAutocompleteText]);
@@ -576,15 +570,13 @@ const char kOmniboxFocusResultedInNavigation[] =
   // behavior should not be invoked. When `is_lens_overlay_` is true, the
   // omnibox only display search terms.
   if (!popupOpenBeforeEdit &&
-      _presentationContext != OmniboxPresentationContext::kLensOverlay &&
-      _presentationContext != OmniboxPresentationContext::kCobrowse &&
+      _presentationContext == OmniboxPresentationContext::kComposebox &&
       !userInputInProgress) {
     [textInput enterPreEditState];
   }
 
-  // `location_bar_` is only forwarding the call to the BVC. This should only
-  // happen when the omnibox is being focused and it starts showing the popup;
-  // if the popup was already open, no need to call this.
+  // Only notify the focus delegate when the omnibox is being focused and
+  // starts showing the popup (or in Cobrowse, which has no popup).
   if (!popupOpenBeforeEdit ||
       _presentationContext == OmniboxPresentationContext::kCobrowse) {
     [self.focusDelegate omniboxDidBecomeFirstResponder];
@@ -603,15 +595,10 @@ const char kOmniboxFocusResultedInNavigation[] =
 
   if ([textInput isPreEditing]) {
     [textInput setClearingPreEditText:YES];
-    if (_presentationContext == OmniboxPresentationContext::kComposebox ||
-        _presentationContext == OmniboxPresentationContext::kCobrowse) {
-      // Clear pre-edit text manually instead of relying on clearsOnInsertion.
-      // clearsOnInsertion calls selectAll: which can can crash when called on
-      // begin editing (crbug.com/479185287).
-      [self removePreEditText];
-    } else {
-      [textInput exitPreEditState];
-    }
+    // Clear pre-edit text manually instead of relying on clearsOnInsertion.
+    // clearsOnInsertion calls selectAll: which can crash when called on begin
+    // editing (crbug.com/479185287).
+    [self removePreEditText];
 
     // Reset `range` to be of zero-length at location zero, as the input will be
     // now cleared.
@@ -620,8 +607,9 @@ const char kOmniboxFocusResultedInNavigation[] =
 
   // Figure out the old and current (new) selections. Assume the new selection
   // will be of zero-length, located at the end of `newText`.
+  const NSUInteger newTextLength = newText.length;
   NSRange oldRange = range;
-  NSRange newRange = NSMakeRange(range.location + [newText length], 0);
+  NSRange newRange = NSMakeRange(range.location + newTextLength, 0);
 
   // We may need to fix up the old and new ranges in the case where autocomplete
   // text was showing. If there is autocomplete text, assume it was selected.
@@ -631,8 +619,7 @@ const char kOmniboxFocusResultedInNavigation[] =
   // text input selection, or if the user entered multiple characters, clear the
   // autocomplete text and pretend it never existed.
   if ([textInput hasAutocompleteText]) {
-    BOOL addingText = (range.length < [newText length]);
-    BOOL deletingText = (range.length > [newText length]);
+    BOOL addingText = (range.length < newTextLength);
 
     if (addingText) {
       // TODO(crbug.com/379695322): What about cases where [newText length] >
@@ -641,14 +628,17 @@ const char kOmniboxFocusResultedInNavigation[] =
       // allow multiple characters, as long as the "old range" ends at the end
       // of the permanent text.
       NSString* userText = textInput.userText;
-      if (newText.length == 1 && range.location == userText.length) {
+      if (newTextLength == 1 && range.location == userText.length) {
         oldRange =
             NSMakeRange(userText.length, textInput.autocompleteText.length);
       }
-    } else if (deletingText) {
-      NSString* userText = textInput.userText;
-      if ([newText length] == 0 && range.location == [userText length] - 1) {
-        shouldChange = NO;
+    } else if (newTextLength == 0 && range.length == 1) {
+      UITextRange* selectedTextRange = textInput.selectedTextRange;
+      if (!selectedTextRange || selectedTextRange.empty) {
+        const NSUInteger userTextLength = [textInput userText].length;
+        if (userTextLength > 0 && range.location == userTextLength - 1) {
+          shouldChange = NO;
+        }
       }
     }
   }
@@ -720,7 +710,7 @@ const char kOmniboxFocusResultedInNavigation[] =
 }
 
 - (void)onCopy {
-  if (!_omniboxTextModel || !_omniboxClient) {
+  if (!_omniboxTextModel || !_omniboxClient || !_pasteboardService) {
     return;
   }
   NSString* selectedText = nil;
@@ -768,7 +758,9 @@ const char kOmniboxFocusResultedInNavigation[] =
 
   using enum OmniboxCopyType;
   if (writeURL && URL.is_valid()) {
-    [item setObject:net::NSURLWithGURL(URL) forKey:UTTypeURL.identifier];
+    if (NSURL* nsURL = net::NSURLWithGURL(URL)) {
+      [item setObject:nsURL forKey:UTTypeURL.identifier];
+    }
 
     if ([textInput isPreEditing]) {
       RecordOmniboxCopy(kPreEditURL);
@@ -779,7 +771,7 @@ const char kOmniboxFocusResultedInNavigation[] =
     RecordOmniboxCopy(kText);
   }
 
-  StoreItemInPasteboard(item);
+  _pasteboardService->StoreItem(item);
 }
 
 - (void)willPaste {

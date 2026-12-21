@@ -14,7 +14,8 @@
 #include "google_apis/gaia/gaia_id.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "google_apis/gaia/android/jni_headers/CoreAccountId_shared_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Represent the id of an account for interaction with GAIA.
@@ -117,7 +118,7 @@ struct hash<CoreAccountId> {
 #if BUILDFLAG(IS_ANDROID)
 // Constructs a Java CoreAccountId from the provided C++ CoreAccountId.
 COMPONENT_EXPORT(GOOGLE_APIS)
-base::android::ScopedJavaLocalRef<jobject> ConvertToJavaCoreAccountId(
+jni_zero::ScopedJavaLocalRef<jobject> ConvertToJavaCoreAccountId(
     JNIEnv* env,
     const CoreAccountId& account_id);
 
@@ -125,22 +126,27 @@ base::android::ScopedJavaLocalRef<jobject> ConvertToJavaCoreAccountId(
 COMPONENT_EXPORT(GOOGLE_APIS)
 CoreAccountId ConvertFromJavaCoreAccountId(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& j_core_account_id);
+    jni_zero::JavaRef<jobject> j_core_account_id);
 
 namespace jni_zero {
-template <>
-inline CoreAccountId FromJniType<CoreAccountId>(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& j_core_account_id) {
-  return ConvertFromJavaCoreAccountId(env, j_core_account_id);
-}
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    const CoreAccountId& core_account_id) {
-  return ConvertToJavaCoreAccountId(env, core_account_id);
-}
+struct FromJniTrait<CoreAccountId, JCoreAccountId> {
+  static CoreAccountId Convert(JNIEnv* env,
+                               JavaRef<JCoreAccountId> j_core_account_id) {
+    return ConvertFromJavaCoreAccountId(env, j_core_account_id);
+  }
+};
+
+template <>
+struct ToJniTrait<JCoreAccountId, CoreAccountId> {
+  static ScopedJavaLocalRef<JCoreAccountId> Convert(
+      JNIEnv* env,
+      const CoreAccountId& core_account_id) {
+    return ConvertToJavaCoreAccountId(env, core_account_id);
+  }
+};
+
 }  // namespace jni_zero
 #endif  // BUILDFLAG(IS_ANDROID)
 

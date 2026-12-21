@@ -97,6 +97,7 @@ import org.chromium.chrome.browser.findinpage.FindToolbarManager;
 import org.chromium.chrome.browser.findinpage.FindToolbarObserver;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.fullscreen.BrowserControlsManager;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.fullscreen.ImmersiveModeMetrics;
@@ -175,6 +176,7 @@ import org.chromium.chrome.browser.tab_ui.TabSwitcher;
 import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
+import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabstrip.StripVisibilityState;
 import org.chromium.chrome.browser.tabwindow.TabWindowInfo;
@@ -208,6 +210,7 @@ import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeUtils;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeUtils.MissingNavbarInsetsReason;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
 import org.chromium.chrome.browser.ui.edge_to_edge.TransitiveTopInsetProvider;
+import org.chromium.chrome.browser.ui.interaction.ElementIdentifiers;
 import org.chromium.chrome.browser.ui.lens.LensOverlayCoordinator;
 import org.chromium.chrome.browser.ui.lens.LensOverlayInvocationSource;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
@@ -252,6 +255,7 @@ import org.chromium.components.messages.MessageDispatcherProvider;
 import org.chromium.components.messages.MessagesFactory;
 import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
+import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.components.ukm.UkmRecorder;
 import org.chromium.components.web_distiller.core.WebDistillerUrlUtils;
 import org.chromium.content_public.browser.BrowserContextHandle;
@@ -265,10 +269,12 @@ import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.IntentRequestTracker;
 import org.chromium.ui.base.MimeTypeUtils;
 import org.chromium.ui.base.PageTransition;
+import org.chromium.ui.base.UiAndroidFeatureList;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.display.DisplayUtil;
 import org.chromium.ui.edge_to_edge.EdgeToEdgeManager;
 import org.chromium.ui.edge_to_edge.EdgeToEdgePadAdjuster;
+import org.chromium.ui.interaction.TrackedElementViews;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogManagerObserver;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -400,6 +406,7 @@ public class RootUiCoordinator
     private @Nullable BottomSheetObserver mBottomSheetObserver;
     protected final CallbackController mCallbackController;
     protected final BrowserControlsManager mBrowserControlsManager;
+    private @Nullable ChromeActionModeHandler mChromeActionModeHandler;
     private BrowserControlsStateProvider.@Nullable Observer mBrowserControlsObserver;
     protected final MonotonicObservableSupplier<TabModelSelector> mTabModelSelectorSupplier;
     protected final OneshotSupplier<TabSwitcher> mTabSwitcherSupplier;
@@ -413,6 +420,7 @@ public class RootUiCoordinator
     protected OneshotSupplierImpl<Boolean> mPromoShownOneshotSupplier = new OneshotSupplierImpl<>();
     private VoiceRecognitionHandler.@Nullable Observer mMicStateObserver;
     private @Nullable MediaCaptureOverlayController mCaptureController;
+    private @Nullable ViewGroup mCoordinatorView;
     private @Nullable ScrollCaptureManager mScrollCaptureManager;
     private @Nullable HandoffController mHandoffController;
     protected final ActivityLifecycleDispatcher mActivityLifecycleDispatcher;
@@ -725,7 +733,8 @@ public class RootUiCoordinator
                         edgeToEdgeManager.getEdgeToEdgeSystemBarColorHelper(),
                         mDesktopWindowStateManager,
                         mOverviewColorSupplier,
-                        mBrowserControlsManager);
+                        mBrowserControlsManager,
+                        mEdgeToEdgeControllerSupplier);
         mPageZoomManager =
                 new PageZoomManager(
                         new PageZoomManagerDelegate() {
@@ -973,6 +982,11 @@ public class RootUiCoordinator
 
         destroyUnownedUserDataSuppliers();
         mActivityLifecycleDispatcher.unregister(this);
+
+        if (mChromeActionModeHandler != null) {
+            mChromeActionModeHandler.destroy();
+            mChromeActionModeHandler = null;
+        }
 
         if (mExclusiveAccessManager != null) {
             mExclusiveAccessManager.destroy();
@@ -1252,6 +1266,13 @@ public class RootUiCoordinator
             mHandoffController = null;
         }
 
+        // Clear the default identifier from the root (or in this case, near-root) element.
+        if (mCoordinatorView != null) {
+            TrackedElementViews.setTrackedElementIdentifier(
+                    mCoordinatorView, /* nativeIdentifier= */ null);
+            mCoordinatorView = null;
+        }
+
         mActivity = null;
     }
 
@@ -1293,9 +1314,6 @@ public class RootUiCoordinator
     @Override
     public void onInflationComplete() {
         mScrimManagerSupplier.set(buildScrimWidget());
-        if (!ChromeFeatureList.sAndroidStartupImprovements.isEnabled()) {
-            mFindToolbarManagerSupplier.get();
-        }
         initializeToolbar();
     }
 
@@ -1316,18 +1334,26 @@ public class RootUiCoordinator
                     };
             modalDialogManager.addObserver(mModalDialogManagerObserver);
         }
-        new ChromeActionModeHandler(
-                mActivityTabProvider,
-                new WebSearchDelegate(mActivityTabProvider, mTabModelSelectorSupplier)
-                        ::performSearch,
-                showWebSearchInActionMode(),
-                mShareDelegateSupplier,
-                mBrowserControlsManager,
-                mReadAloudControllerSupplier);
+        mChromeActionModeHandler =
+                new ChromeActionModeHandler(
+                        mActivityTabProvider,
+                        new WebSearchDelegate(mActivityTabProvider, mTabModelSelectorSupplier)
+                                ::performSearch,
+                        showWebSearchInActionMode(),
+                        mShareDelegateSupplier,
+                        mBrowserControlsManager,
+                        mReadAloudControllerSupplier);
 
         mCaptureController =
                 new MediaCaptureOverlayController(
                         mWindowAndroid, mActivity.findViewById(R.id.capture_overlay));
+
+        // Assign the default identifier to the root (or in this case, near-root) element.
+        mCoordinatorView = mActivity.findViewById(R.id.coordinator);
+        if (mCoordinatorView != null) {
+            TrackedElementViews.setTrackedElementIdentifier(
+                    mCoordinatorView, ElementIdentifiers.BROWSER_VIEW_ELEMENT_ID);
+        }
 
         // Ensure the bottom sheet's container has been laid out at least once before hiding it.
         // TODO(crbug.com/40759801): This should be owned by the BottomSheetControllerImpl, but
@@ -1435,11 +1461,7 @@ public class RootUiCoordinator
         if (contextualSearchManager != null) {
             contextualSearchManager.addObserver(mReadAloudContextualSearchObserver);
         }
-        if (!ChromeFeatureList.sAndroidStartupImprovements.isEnabled()) {
-            initReaderModeBottomSheetManager();
-        } else {
-            initReaderModeBottomSheetLazyObserver();
-        }
+        initReaderModeBottomSheetLazyObserver();
 
         if (DeviceInfo.isAutomotive()) {
             mAutomotiveBackButtonToolbarCoordinator =
@@ -1468,7 +1490,6 @@ public class RootUiCoordinator
                     instanceof TransitiveTopInsetProvider transitiveTopInsetProvider) {
                 var topInsetCoordinator =
                         new TopInsetCoordinator(
-                                mActivity,
                                 mActivityTabProvider.asObservable(),
                                 mWindowAndroid.getInsetObserver(),
                                 mLayoutStateProviderOneShotSupplier);
@@ -2057,12 +2078,18 @@ public class RootUiCoordinator
             // same as Back presses, so we intercept them here and send them to the
             // BackPressManager, but Views can override this for custom behavior. Escape key
             // presses that include modifier keys (e.g. Ctrl), are not sent to BackPressManager.
-            if (ChromeFeatureList.sKeyboardEscBackNavigation.isEnabled()) {
-                if (mBackPressManager != null) {
-                    Boolean result = mBackPressManager.processEscapeKeyEvent();
-                    return result != null && result;
+            if (ChromeFeatures.KeyboardEscBackNavigation.isEnabled()
+                    && Boolean.TRUE.equals(mBackPressManager.processEscapeKeyEvent())) {
+                return true;
+            }
+            if (UiAndroidFeatureList.sAndroidUnifiedKeyboardShortcuts.isEnabled()) {
+                Tab tab = mActivityTabProvider.get();
+                if (tab != null && tab.isLoading()) {
+                    tab.stopLoading();
+                    return true;
                 }
             }
+            return false;
         } else if (id == R.id.focus_app_menu_button || id == R.id.focus_toolbar) {
             if (mToolbarManager == null) return false;
             if (id == R.id.focus_app_menu_button) {
@@ -2546,9 +2573,9 @@ public class RootUiCoordinator
     }
 
     private FindToolbarManager createFindToolbarManager() {
-        // This uses the activity, so it must not run after destroy(). The lazy supplier is
-        // triggered from onInflationComplete() (flag off, i.e. long before destroy()) and from
-        // getOrCreateFindToolbarManager(), which returns early once the activity is gone.
+        // This uses the activity, so it must not run after destroy(). The lazy supplier is only
+        // triggered from getOrCreateFindToolbarManager(), which returns early once the activity is
+        // gone.
         assert mActivity != null;
         int stubId = getFindToolbarStub();
         FindToolbarManager manager =
@@ -3117,14 +3144,25 @@ public class RootUiCoordinator
                     }
                 };
 
+        TabModelSelector tabModelSelector = mTabModelSelectorSupplier.get();
+        @Nullable TabModel regularTabModel =
+                tabModelSelector != null ? tabModelSelector.getModel(/* incognito= */ false) : null;
+
         mRestoreTabsFeatureHelper.maybeShowPromo(
                 mActivity,
                 mProfileSupplier.get(),
                 mTabCreatorManagerSupplier.asNonNull().get(),
+                regularTabModel,
+                getTabGroupUiActionHandlerSupplier(),
                 assertNonNull(getBottomSheetController()),
                 gtsTabListModelSizeSupplier,
                 scrollGTSToRestoredTabsCallback,
                 mModalDialogManagerSupplier);
+    }
+
+    /** Returns a supplier for the {@link TabGroupUiActionHandler} for this activity. */
+    protected Supplier<@Nullable TabGroupUiActionHandler> getTabGroupUiActionHandlerSupplier() {
+        return () -> null;
     }
 
     private void bringTabToFront(TabWindowInfo tabWindowInfo, GURL url) {

@@ -7,6 +7,7 @@
 #import <algorithm>
 #import <utility>
 #import <variant>
+#import <vector>
 
 #import "base/check_op.h"
 #import "base/functional/bind.h"
@@ -16,6 +17,7 @@
 #import "base/notreached.h"
 #import "base/strings/string_number_conversions.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/strings/to_string.h"
 #import "base/task/bind_post_task.h"
 #import "base/task/sequenced_task_runner.h"
 #import "base/time/time.h"
@@ -39,18 +41,30 @@
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_task_form_filling_handler.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_factory.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
+#import "ios/chrome/browser/intelligence/actor/tools/public/actor_tool_types.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/logging_util.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/profile_context_resolver.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
+#import "ios/chrome/browser/shared/model/web_state_list/browser_util.h"
+#import "ios/chrome/browser/shared/model/web_state_list/tab_group.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/tab_insertion/model/tab_insertion_browser_agent.h"
+#import "ios/web/public/navigation/navigation_context.h"
 #import "ios/web/public/web_state.h"
 #import "url/gurl.h"
+#import "url/url_constants.h"
 
 namespace actor {
 
 namespace {
+
+// Returns the type of the Browsers a task is allowed to act in.
+BrowserList::BrowserType AllowedBrowserType(bool allow_incognito_web_states) {
+  return allow_incognito_web_states
+             ? BrowserList::BrowserType::kRegularAndIncognito
+             : BrowserList::BrowserType::kRegular;
+}
 
 // Safety timeout duration to wait for pages to finish loading.
 constexpr base::TimeDelta kPageLoadTimeout = base::Seconds(7);
@@ -98,6 +112,25 @@ ActorControlState ControlStateForTaskState(ActorTaskState task_state) {
   NOTREACHED();
 }
 
+// Returns whether a blocked navigation in `state` may overwrite a deferred
+// `Act()` result.
+bool CanOverrideActResultInState(ActorTaskState state) {
+  switch (state) {
+    case ActorTaskState::kActing:
+    case ActorTaskState::kWaitingOnUser:
+      return true;
+    case ActorTaskState::kInit:
+    case ActorTaskState::kReflecting:
+    case ActorTaskState::kPausedByActor:
+    case ActorTaskState::kPausedByUser:
+    case ActorTaskState::kCancelled:
+    case ActorTaskState::kFinished:
+    case ActorTaskState::kFailed:
+      return false;
+  }
+  NOTREACHED();
+}
+
 // Returns the first live WebState in `web_states`, or null.
 web::WebState* GetFirstLiveControlledWebState(
     const std::vector<base::WeakPtr<web::WebState>>& web_states) {
@@ -106,6 +139,28 @@ web::WebState* GetFirstLiveControlledWebState(
       return web_state;
     }
   }
+  return nullptr;
+}
+
+// Returns a weak pointer to the live WebState in `web_states` matching
+// `web_state_id`, or null if none matches or `web_state_id` is invalid.
+base::WeakPtr<web::WebState> FindControlledWebState(
+    const std::vector<base::WeakPtr<web::WebState>>& web_states,
+    web::WebStateID web_state_id) {
+  if (!web_state_id.valid()) {
+    return nullptr;
+  }
+
+  for (const auto& weak_web_state : web_states) {
+    if (!weak_web_state) {
+      continue;
+    }
+
+    if (weak_web_state->GetUniqueIdentifier() == web_state_id) {
+      return weak_web_state;
+    }
+  }
+
   return nullptr;
 }
 
@@ -138,12 +193,13 @@ InterventionError ToInterventionError(InterventionDelegateError error) {
 }
 
 // Sends `observer` the snapshot of a task taken when it registered.
-void SendRegistrationSnapshot(id<ActorTaskUpdatesObserver> observer,
-                              ActorTaskId task_id,
-                              NSString* title,
-                              NSString* task_update,
-                              ActorTaskState state,
-                              NSArray<NSNumber*>* web_state_ids) {
+void SendRegistrationSnapshot(
+    id<ActorTaskUpdatesObserver> observer,
+    ActorTaskId task_id,
+    NSString* title,
+    NSString* task_update,
+    ActorTaskState state,
+    const std::vector<base::WeakPtr<web::WebState>>& web_states) {
   // TODO(crbug.com/501043031): Remove the check once `didRegister` is a
   // required protocol method.
   if (![observer
@@ -151,11 +207,12 @@ void SendRegistrationSnapshot(id<ActorTaskUpdatesObserver> observer,
                                        taskUpdate:currentState:webStates:)]) {
     return;
   }
+
   [observer didRegisterAsObserverForTaskID:task_id
                                  taskTitle:title
                                 taskUpdate:task_update
                               currentState:state
-                                 webStates:web_state_ids];
+                                 webStates:web_states];
 }
 
 }  // namespace
@@ -189,7 +246,9 @@ ActorTask::ActorTask(ActorTaskId task_id,
                      const ProfileContextResolver* profile_context_resolver,
                      BrowserList* browser_list,
                      base::WeakPtr<EnterprisePolicyChecker> policy_checker,
-                     base::OnceClosure on_stopped)
+                     base::OnceClosure on_stopped,
+                     StopRequestCallback on_stop_requested,
+                     std::vector<HostSuffix> preapproved_sensitive_sites)
     : task_id_(task_id),
       browser_list_(browser_list),
       title_(title),
@@ -199,12 +258,15 @@ ActorTask::ActorTask(ActorTaskId task_id,
       tool_factory_(tool_factory),
       profile_context_resolver_(profile_context_resolver),
       policy_checker_(std::move(policy_checker)),
-      on_stopped_(std::move(on_stopped)) {
+      on_stopped_(std::move(on_stopped)),
+      on_stop_requested_(std::move(on_stop_requested)),
+      preapproved_sensitive_sites_(std::move(preapproved_sensitive_sites)) {
   CHECK(journal);
   CHECK(tool_factory);
   CHECK(profile_context_resolver);
   CHECK(browser_list);
   CHECK(on_stopped_);
+  CHECK(on_stop_requested_);
   // TODO(crbug.com/504704411): Allow incognito WebStates.
   CHECK(!allow_incognito_web_states_);
   engine_ = std::make_unique<ActorEngine>(/*execution_updates_delegate=*/this,
@@ -219,6 +281,7 @@ ActorTask::ActorTask(ActorTaskId task_id,
 
 ActorTask::~ActorTask() {
   InvalidateOperationAsyncWork();
+  scoped_web_state_observations_.RemoveAllObservations();
   // Drop the operation and the wait without running their callbacks. Dropping
   // `pending_navigation_confirmation_callback_` makes ios/web cancel the
   // navigation.
@@ -235,11 +298,11 @@ ActorTask::~ActorTask() {
 }
 
 void ActorTask::AddObserver(id<ActorTaskUpdatesObserver> observer) {
-  NSMutableArray<NSNumber*>* web_state_ids = [NSMutableArray array];
+  std::vector<base::WeakPtr<web::WebState>> web_states;
+  web_states.reserve(controlled_web_states_.size());
   for (const auto& web_state_weak : controlled_web_states_) {
     if (web_state_weak) {
-      [web_state_ids
-          addObject:@(web_state_weak->GetUniqueIdentifier().identifier())];
+      web_states.push_back(web_state_weak);
     }
   }
 
@@ -250,7 +313,7 @@ void ActorTask::AddObserver(id<ActorTaskUpdatesObserver> observer) {
   [observers_ addObserver:observer
              onRegistered:^(id<ActorTaskUpdatesObserver> target) {
                SendRegistrationSnapshot(target, task_id, title, task_update,
-                                        state, web_state_ids);
+                                        state, web_states);
              }];
 }
 
@@ -296,10 +359,8 @@ void ActorTask::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
     return;
   }
   if (owes_pause_notice_) {
-    owes_pause_notice_ = false;
     active_operation_ = ActorTaskOperation::ForAct(std::move(callback));
-    active_operation_->SetPausedPayload();
-    ObserveForOperation();
+    CompleteWithPauseNotice();
     return;
   }
 
@@ -312,6 +373,10 @@ void ActorTask::Act(std::vector<std::unique_ptr<ActorToolRequest>> actions,
   engine_->Act(std::move(actions),
                base::BindOnce(&ActorTask::OnActCompleted,
                               operation_weak_ptr_factory_.GetWeakPtr()));
+}
+
+bool ActorTask::WillSkipNextActions() const {
+  return state_ == ActorTaskState::kPausedByUser || owes_pause_notice_;
 }
 
 bool ActorTask::HasPendingOperation() const {
@@ -330,6 +395,7 @@ void ActorTask::AddControlledWebState(web::WebState* web_state) {
         {{"web_state_id", base::NumberToString(
                               web_state->GetUniqueIdentifier().identifier())}});
     controlled_web_states_.push_back(web_state->GetWeakPtr());
+    scoped_web_state_observations_.AddObservation(web_state);
 
     // Attach a policy decider to intercept and gate implicit navigations
     // (e.g., link clicks, redirects) against origin policies.
@@ -351,11 +417,24 @@ void ActorTask::AddControlledWebState(web::WebState* web_state) {
     background_worker_->OnWebStateAdded(web_state);
 
     const ActorTaskId task_id = task_id_;
-    const web::WebStateID web_state_id = web_state->GetUniqueIdentifier();
+    base::WeakPtr<web::WebState> weak_web_state = web_state->GetWeakPtr();
     [observers_ postNotification:^(id<ActorTaskUpdatesObserver> observers) {
-      [observers actorTaskWithID:task_id didAddWebState:web_state_id];
+      [observers actorTaskWithID:task_id didAddWebState:weak_web_state];
     }];
   }
+}
+
+void ActorTask::RemoveControlledWebState(web::WebState* web_state) {
+  if (!IsControllingWebState(web_state)) {
+    return;
+  }
+  LogJournalEvent(
+      *journal_, GURL(), task_id_, "ActorTask::RemoveControlledWebState",
+      {{"web_state_id",
+        base::NumberToString(web_state->GetUniqueIdentifier().identifier())}});
+  // Before the release, which may get the task stopped.
+  background_worker_->OnWebStateRemoved(web_state);
+  ReleaseWebState(web_state);
 }
 
 void ActorTask::Stop(ActorTaskStoppedReason stop_reason) {
@@ -366,16 +445,20 @@ void ActorTask::Stop(ActorTaskStoppedReason stop_reason) {
   task_lifetime_weak_ptr_factory_.InvalidateWeakPtrs();
   // Replied first so that any reply is posted before the state transition.
   AbortOperationWork();
-  ClearObservedPageContentOnWebStates();
   if (std::unique_ptr<ActorTaskOperation> operation =
           std::move(active_operation_)) {
     operation->ReplyTaskWentAway(task_id_, *journal_);
   }
   policy_deciders_.clear();
+  scoped_web_state_observations_.RemoveAllObservations();
   SetInterventionDelegate(nil);
   navigation_confirmation_callback_.Reset();
-  // `SetState` also transitions the web states to `kInactive` control state.
+  // `SetState` also clears cached observations and transitions the web states
+  // to `kInactive` control state.
   SetState(TerminalStateForStopReason(stop_reason));
+  // Detach controlled tabs on stop; deferred destruction only cleans up tasks
+  // torn down without `Stop()`.
+  controlled_web_states_.clear();
 
   const bool success = stop_reason == ActorTaskStoppedReason::kTaskComplete ||
                        stop_reason == ActorTaskStoppedReason::kStoppedByUser;
@@ -390,7 +473,6 @@ void ActorTask::Pause() {
   }
   owes_pause_notice_ = true;
   AbortOperationWork();
-  ClearObservedPageContentOnWebStates();
   SetState(ActorTaskState::kPausedByUser);
 }
 
@@ -402,13 +484,7 @@ void ActorTask::Resume() {
     SetState(ActorTaskState::kReflecting);
     return;
   }
-  // The reply carries an observation taken after resuming, which supersedes
-  // the pause notice.
-  owes_pause_notice_ = false;
-  // Like Desktop, the reply reports the pause instead of any pre-pause results,
-  // as the user may have changed the page.
-  active_operation_->SetPausedPayload();
-  ObserveForOperation();
+  CompleteWithPauseNotice();
 }
 
 void ActorTask::SetInterventionDelegate(
@@ -443,11 +519,9 @@ void ActorTask::Interrupt(
     return;
   }
   if (owes_pause_notice_) {
-    owes_pause_notice_ = false;
     active_operation_ =
         ActorTaskOperation::ForInterrupt(std::move(on_response));
-    active_operation_->SetPausedPayload();
-    ObserveForOperation();
+    CompleteWithPauseNotice();
     return;
   }
   std::visit(
@@ -507,7 +581,7 @@ template <typename ResultT>
 base::OnceCallback<void(ResultT)> ActorTask::EnterWaitingOnUserWithCallback(
     ActorTaskState waiting_state,
     ActorTaskState resumed_state,
-    void (ActorTask::*on_resolved)(ResultT),
+    base::OnceCallback<void(ResultT)> on_resolved,
     const base::Location& location) {
   const uint64_t wait_id = EnterWaitingOnUser(waiting_state, resumed_state);
   // Post to avoid re-entering the task; bind to the operation weak factory to
@@ -515,17 +589,18 @@ base::OnceCallback<void(ResultT)> ActorTask::EnterWaitingOnUserWithCallback(
   return base::BindPostTaskToCurrentDefault(
       base::BindOnce(&ActorTask::OnWaitingOnUserResolved<ResultT>,
                      operation_weak_ptr_factory_.GetWeakPtr(), wait_id,
-                     on_resolved),
+                     std::move(on_resolved)),
       location);
 }
 
 template <typename ResultT>
-void ActorTask::OnWaitingOnUserResolved(uint64_t wait_id,
-                                        void (ActorTask::*on_resolved)(ResultT),
-                                        ResultT result) {
+void ActorTask::OnWaitingOnUserResolved(
+    uint64_t wait_id,
+    base::OnceCallback<void(ResultT)> on_resolved,
+    ResultT result) {
   const ActorTaskState resumed_state = ExitWaitingOnUser(wait_id);
   ResumeAfterWaitingOnUser(resumed_state);
-  (this->*on_resolved)(std::move(result));
+  std::move(on_resolved).Run(std::move(result));
 }
 
 uint64_t ActorTask::EnterWaitingOnUser(ActorTaskState waiting_state,
@@ -533,8 +608,7 @@ uint64_t ActorTask::EnterWaitingOnUser(ActorTaskState waiting_state,
                                        base::OnceClosure on_cancel) {
   CHECK(!waiting_on_user_);
   engine_->PauseOngoingActions();
-  scoped_web_state_observations_.RemoveAllObservations();
-  load_timeout_timer_.Stop();
+  ClearPendingPageLoads();
   const uint64_t wait_id = ++next_waiting_on_user_id_;
   waiting_on_user_.emplace(wait_id, waiting_state, resumed_state,
                            std::move(on_cancel));
@@ -563,7 +637,7 @@ void ActorTask::ResumeAfterWaitingOnUser(ActorTaskState resumed_state) {
     // Post so any already-queued WebKit policy decision (e.g. posted by
     // `OriginGatingChecker::ResolveGatingDecision()`) runs before observing.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&ActorTask::WaitForLoadsOrObserve,
+        FROM_HERE, base::BindOnce(&ActorTask::WaitForLoadsOrObserveForAct,
                                   operation_weak_ptr_factory_.GetWeakPtr()));
   }
 }
@@ -580,8 +654,7 @@ void ActorTask::CancelWaitingOnUser() {
 void ActorTask::InterruptFor(
     const ConfirmationInterrupt& confirmation,
     InterventionResultCallback<InterruptTaskResult> on_response) {
-  if (confirmation.title.empty() || confirmation.button_text.empty() ||
-      !intervention_delegate_) {
+  if (confirmation.message.empty() || !intervention_delegate_) {
     ActorTaskOperation::PostInterruptReply(
         std::move(on_response),
         base::unexpected(InterventionError::kTaskRejected));
@@ -596,27 +669,18 @@ void ActorTask::ShowInterruptConfirmation(
   ActorConfirmationCallback callback =
       base::CallbackToBlock(EnterWaitingOnUserWithCallback(
           ActorTaskState::kWaitingOnUser, ActorTaskState::kReflecting,
-          &ActorTask::OnInterruptConfirmationResolved));
+          base::BindOnce(&ActorTask::OnInterruptAnswered,
+                         operation_weak_ptr_factory_.GetWeakPtr())));
 
-  NSString* subtitle = confirmation.subtitle.empty()
-                           ? nil
-                           : base::SysUTF8ToNSString(confirmation.subtitle);
+  NSString* suggested_response =
+      confirmation.suggested_response.empty()
+          ? nil
+          : base::SysUTF8ToNSString(confirmation.suggested_response);
   [intervention_delegate_ actorTask:task_id_
-      requestUserInterventionWithTitle:base::SysUTF8ToNSString(
-                                           confirmation.title)
-                              subtitle:subtitle
-                            buttonText:base::SysUTF8ToNSString(
-                                           confirmation.button_text)
-                              callback:callback];
-}
-
-void ActorTask::OnInterruptConfirmationResolved(
-    InterventionDelegateResult<void> result) {
-  if (!result.has_value()) {
-    ResolveInterrupt(base::unexpected(ToInterventionError(result.error())));
-    return;
-  }
-  ResolveInterrupt(InterruptReply::Confirmed());
+      requestConfirmationWithMessage:base::SysUTF8ToNSString(
+                                         confirmation.message)
+                   suggestedResponse:suggested_response
+                            callback:callback];
 }
 
 void ActorTask::InterruptFor(
@@ -637,14 +701,15 @@ void ActorTask::ShowInterruptClarification(
   ActorClarificationCallback callback =
       base::CallbackToBlock(EnterWaitingOnUserWithCallback(
           ActorTaskState::kWaitingOnUser, ActorTaskState::kReflecting,
-          &ActorTask::OnInterruptClarificationResolved));
+          base::BindOnce(&ActorTask::OnInterruptAnswered,
+                         operation_weak_ptr_factory_.GetWeakPtr())));
   [intervention_delegate_ actorTask:task_id_
       requestClarificationWithMessage:base::SysUTF8ToNSString(
                                           clarification.message)
                              callback:callback];
 }
 
-void ActorTask::OnInterruptClarificationResolved(
+void ActorTask::OnInterruptAnswered(
     InterventionDelegateResult<NSString*> result) {
   if (!result.has_value()) {
     ResolveInterrupt(base::unexpected(ToInterventionError(result.error())));
@@ -664,35 +729,41 @@ void ActorTask::InterruptFor(
     return;
   }
   active_operation_ = ActorTaskOperation::ForInterrupt(std::move(on_response));
-  ShowInterruptTakeover(takeover);
+  StartUserTakeover(takeover.message,
+                    base::BindOnce(&ActorTask::OnInterruptTakeoverResolved,
+                                   operation_weak_ptr_factory_.GetWeakPtr()));
 }
 
-void ActorTask::ShowInterruptTakeover(const TakeoverInterrupt& takeover) {
-  // Waits in `kWaitingOnUser` until the user accepts takeover, then transitions
-  // to `kPausedByActor` to unlock controlled tabs until control is returned.
+void ActorTask::StartUserTakeover(
+    std::optional<std::string_view> prompt,
+    base::OnceCallback<void(InterventionDelegateResult<void>)> on_resolved) {
+  CHECK(intervention_delegate_);
   ActorTakeoverCallback completion_callback =
       base::CallbackToBlock(EnterWaitingOnUserWithCallback(
-          ActorTaskState::kWaitingOnUser, ActorTaskState::kReflecting,
-          &ActorTask::OnInterruptTakeoverResolved));
-  // Post to avoid re-entering the task; bind to the operation weak factory to
-  // drop late calls after cancel or destruction.
-  ProceduralBlock start_callback =
-      base::CallbackToBlock(base::BindPostTaskToCurrentDefault(base::BindOnce(
-          &ActorTask::OnInterruptTakeoverStarted,
-          operation_weak_ptr_factory_.GetWeakPtr(), waiting_on_user_->id)));
+          prompt ? ActorTaskState::kWaitingOnUser
+                 : ActorTaskState::kPausedByActor,
+          ActorTaskState::kReflecting, std::move(on_resolved)));
+  std::optional<TakeoverPrompt> takeover_prompt;
+  if (prompt) {
+    // Post to avoid re-entering the task; bind to the operation weak factory to
+    // drop late calls after cancel or destruction.
+    ProceduralBlock start_callback =
+        base::CallbackToBlock(base::BindPostTaskToCurrentDefault(base::BindOnce(
+            &ActorTask::OnUserTakeoverStarted,
+            operation_weak_ptr_factory_.GetWeakPtr(), waiting_on_user_->id)));
+    takeover_prompt.emplace(base::SysUTF8ToNSString(*prompt), start_callback);
+  }
   [intervention_delegate_ actorTask:task_id_
-      requestUserTakeoverWithMessage:base::SysUTF8ToNSString(takeover.message)
-                       startCallback:start_callback
-                  completionCallback:completion_callback];
+      requestUserTakeoverWithPrompt:std::move(takeover_prompt)
+                 completionCallback:completion_callback];
 }
 
-void ActorTask::OnInterruptTakeoverStarted(uint64_t wait_id) {
+void ActorTask::OnUserTakeoverStarted(uint64_t wait_id) {
   if (!waiting_on_user_ || waiting_on_user_->id != wait_id) {
     return;
   }
   CHECK_EQ(state_, ActorTaskState::kWaitingOnUser);
   CHECK_EQ(waiting_on_user_->waiting_state, ActorTaskState::kWaitingOnUser);
-  ClearObservedPageContentOnWebStates();
   waiting_on_user_->waiting_state = ActorTaskState::kPausedByActor;
   SetState(ActorTaskState::kPausedByActor);
 }
@@ -717,7 +788,7 @@ void ActorTask::ResolveInterrupt(InterventionResult<InterruptReply> result,
   }
 
   active_operation_->SetInterruptReply(std::move(result).value());
-  ObserveForOperation();
+  WaitForLoadsOrObserve();
 }
 
 bool ActorTask::CanBePaused() const {
@@ -742,14 +813,8 @@ bool ActorTask::IsControllingWebState(web::WebState* web_state) const {
     return false;
   }
 
-  for (const base::WeakPtr<web::WebState> controlled_web_state :
-       controlled_web_states_) {
-    if (controlled_web_state && controlled_web_state->GetUniqueIdentifier() ==
-                                    web_state->GetUniqueIdentifier()) {
-      return true;
-    }
-  }
-  return false;
+  return FindControlledWebState(controlled_web_states_,
+                                web_state->GetUniqueIdentifier()) != nullptr;
 }
 
 AggregatedJournal& ActorTask::GetJournal() const {
@@ -779,33 +844,106 @@ web::WebState* ActorTask::InsertWebState(
   if (!targeted_browser) {
     return nullptr;
   }
+
+  // Position the new tab immediately to the right of the first controlled
+  // WebState: the prompting tab, or the tab the task was moved to.
+  return InsertWebStateInBrowser(
+      targeted_browser, load_params, in_background,
+      GetFirstLiveControlledWebState(controlled_web_states_));
+}
+
+web::WebState* ActorTask::InsertWebStateInBrowser(
+    Browser* browser,
+    const web::NavigationManager::WebLoadParams& load_params,
+    bool in_background,
+    web::WebState* anchor_web_state) {
   TabInsertionBrowserAgent* insertion_agent =
-      TabInsertionBrowserAgent::FromBrowser(targeted_browser);
+      TabInsertionBrowserAgent::FromBrowser(browser);
   if (!insertion_agent) {
     return nullptr;
   }
 
+  WebStateList* web_state_list = browser->GetWebStateList();
   TabInsertion::Params insertion_params;
-  insertion_params.in_background = in_background;
+  // The tab is activated by `ControlWebState()`, once the task controls it.
+  insertion_params.in_background = true;
 
-  // Position the new tab immediately to the right of the prompting tab
-  // (which is the first controlled WebState).
-  if (web::WebState* prompting_web_state =
-          GetFirstLiveControlledWebState(controlled_web_states_)) {
-    int prompting_index =
-        targeted_browser->GetWebStateList()->GetIndexOfWebState(
-            prompting_web_state);
-    if (prompting_index != WebStateList::kInvalidIndex) {
-      insertion_params.index = prompting_index + 1;
+  if (anchor_web_state) {
+    const int anchor_index =
+        web_state_list->GetIndexOfWebState(anchor_web_state);
+    if (anchor_index != WebStateList::kInvalidIndex) {
+      // The new tab joins the tab group of `anchor_web_state`. This must be
+      // explicit, as a tab inserted after the last tab of a group is otherwise
+      // left out of the group.
+      if (const TabGroup* group =
+              web_state_list->GetGroupOfWebStateAt(anchor_index)) {
+        insertion_params.insert_in_group = true;
+        insertion_params.tab_group = group->GetWeakPtr();
+      }
+      // The new tab is not pinned, so it cannot go among the pinned tabs: it
+      // would otherwise be moved to the end of the list.
+      insertion_params.index =
+          std::max(anchor_index + 1, web_state_list->pinned_tabs_count());
     }
   }
 
   web::WebState* web_state =
       insertion_agent->InsertWebState(load_params, insertion_params);
-  if (web_state) {
-    AddControlledWebState(web_state);
+  if (!web_state) {
+    return nullptr;
+  }
+  ControlWebState(web_state_list, web_state, in_background);
+  // A tab that was never displayed does not load, nor navigate, until it is:
+  // this makes a tab left in background ready for the task to act on.
+  if (web_state->IsRealized()) {
+    web_state->GetNavigationManager()->LoadIfNecessary();
   }
   return web_state;
+}
+
+CreateActorWebStateResult ActorTask::CreateActorWebState(
+    web::WebState* initiator_web_state,
+    CreateActorWebStateOptions options) {
+  if (IsCompleted()) {
+    return base::unexpected(mojom::ActionResultCode::kTaskWentAway);
+  }
+  if (HasPendingOperation()) {
+    return base::unexpected(
+        mojom::ActionResultCode::kExecutionEngineExistingAction);
+  }
+  if (WillSkipNextActions()) {
+    return base::unexpected(mojom::ActionResultCode::kTaskPaused);
+  }
+  // No Browser means that `initiator_web_state` was closed, or that it is in
+  // a window the task must not act in, e.g. an incognito one.
+  Browser* browser = GetBrowserForWebState(initiator_web_state);
+  if (!browser) {
+    return base::unexpected(mojom::ActionResultCode::kNewTabCreationFailed);
+  }
+
+  LogJournalEvent(
+      *journal_, GURL(), task_id_, "ActorTask::CreateActorWebState",
+      {{"initiator_web_state_id",
+        base::NumberToString(
+            initiator_web_state->GetUniqueIdentifier().identifier())},
+       {"replace_initiator", base::ToString(options.replace_initiator)}});
+
+  base::WeakPtr<web::WebState> weak_initiator =
+      initiator_web_state->GetWeakPtr();
+  web::WebState* new_web_state = InsertWebStateInBrowser(
+      browser, web::NavigationManager::WebLoadParams(GURL(url::kAboutBlankURL)),
+      options.in_background, initiator_web_state);
+  CHECK(!IsCompleted());
+  if (!new_web_state) {
+    return base::unexpected(mojom::ActionResultCode::kNewTabCreationFailed);
+  }
+  // Capture before releasing `weak_initiator`, whose control-state callback
+  // could destroy `new_web_state` synchronously.
+  const web::WebStateID new_id = new_web_state->GetUniqueIdentifier();
+  if (options.replace_initiator && weak_initiator) {
+    RemoveControlledWebState(weak_initiator.get());
+  }
+  return new_id;
 }
 
 bool ActorTask::allow_incognito_web_states() const {
@@ -814,22 +952,58 @@ bool ActorTask::allow_incognito_web_states() const {
 
 #pragma mark - web::WebStateObserver
 
+void ActorTask::DidFinishNavigation(
+    web::WebState* web_state,
+    web::NavigationContext* navigation_context) {
+  CHECK(navigation_context);
+  CHECK(!IsCompleted());
+  if (!navigation_context->HasCommitted()) {
+    return;
+  }
+
+  const ActorTaskId task_id = task_id_;
+  base::WeakPtr<web::WebState> weak_web_state = web_state->GetWeakPtr();
+  [observers_ postNotification:^(id<ActorTaskUpdatesObserver> observers) {
+    [observers actorTaskWithID:task_id didNavigateWebState:weak_web_state];
+  }];
+}
+
 void ActorTask::DidStopLoading(web::WebState* web_state) {
   OnWebStateFinishedLoading(web_state);
 }
 
 void ActorTask::WebStateDestroyed(web::WebState* web_state) {
-  policy_deciders_.erase(web_state->GetUniqueIdentifier());
-  // Pruned first so that a deferred `Act()` finished below does not observe
-  // the WebState being destroyed.
-  PruneDestroyedWebStates(web_state);
-  OnWebStateFinishedLoading(web_state);
-  if (ActorTabHelper* tab_helper = ActorTabHelper::FromWebState(web_state)) {
-    tab_helper->SetControlState(ActorControlState::kInactive);
-  }
+  ReleaseWebState(web_state);
 }
 
 #pragma mark - Private
+
+void ActorTask::ReleaseWebState(web::WebState* web_state) {
+  CHECK(!IsCompleted());
+  scoped_web_state_observations_.RemoveObservation(web_state);
+  policy_deciders_.erase(web_state->GetUniqueIdentifier());
+  if (ActorTabHelper* tab_helper = ActorTabHelper::FromWebState(web_state)) {
+    tab_helper->SetControlState(ActorControlState::kInactive);
+    // `Stop()` and `Pause()` no longer reach `web_state` to clear it.
+    tab_helper->ClearLastObservedPageContent();
+  }
+  // Pruned first so that a pending operation observed below does not observe
+  // the WebState being destroyed.
+  PruneDestroyedWebStates(web_state);
+
+  // Cancel async operation work and request stop when no tab remains. Defer
+  // engine cancellation to `Stop()`: cancellation destroys the active tool
+  // synchronously, and `WebStateDestroyed()` runs inline when a tool closes the
+  // last tab during `Execute()`.
+  if (controlled_web_states_.empty()) {
+    InvalidateOperationAsyncWork();
+    if (on_stop_requested_) {
+      std::move(on_stop_requested_).Run(ActorTaskStoppedReason::kTabDetached);
+    }
+    return;
+  }
+  OnWebStateFinishedLoading(web_state);
+}
 
 void ActorTask::SetControlStateOnWebStates(ActorControlState control_state) {
   for (const base::WeakPtr<web::WebState>& web_state_weak :
@@ -872,6 +1046,9 @@ void ActorTask::SetState(ActorTaskState new_state) {
   ActorControlState old_control_state = ControlStateForTaskState(old_state);
   ActorControlState new_control_state = ControlStateForTaskState(new_state);
   if (old_control_state != new_control_state) {
+    if (new_control_state != ActorControlState::kActorControlled) {
+      ClearObservedPageContentOnWebStates();
+    }
     SetControlStateOnWebStates(new_control_state);
   }
 
@@ -887,8 +1064,7 @@ void ActorTask::SetState(ActorTaskState new_state) {
 
 void ActorTask::InvalidateOperationAsyncWork() {
   operation_weak_ptr_factory_.InvalidateWeakPtrs();
-  scoped_web_state_observations_.RemoveAllObservations();
-  load_timeout_timer_.Stop();
+  ClearPendingPageLoads();
   if (active_operation_) {
     active_operation_->CancelObservation();
   }
@@ -907,35 +1083,99 @@ void ActorTask::AbortOperationWork() {
 
 void ActorTask::OnActCompleted(std::vector<ActionResult> results) {
   CHECK(active_operation_);
+  if (!results.empty() && results.back().tool_result.requests_takeover()) {
+    HandleToolTakeover(std::move(results));
+    return;
+  }
   // TODO(crbug.com/503054406): Check for tool errors.
 
   active_operation_->SetActResults(std::move(results));
   // Defers while `kWaitingOnUser`; `ResumeAfterWaitingOnUser()` re-enters
-  // `WaitForLoadsOrObserve()` once the wait ends.
+  // `WaitForLoadsOrObserveForAct()` once the wait ends.
+  WaitForLoadsOrObserveForAct();
+}
+
+void ActorTask::HandleToolTakeover(std::vector<ActionResult> results) {
+  CHECK_EQ(state_, ActorTaskState::kActing);
+  CHECK(!waiting_on_user_);
+  // Replace with the fallback error upfront so a raw takeover result never
+  // leaks downstream.
+  results.back().tool_result =
+      results.back().tool_result.TakeoverFallbackResult();
+
+  if (!intervention_delegate_) {
+    LogJournalEvent(*journal_, GURL(), task_id_, "ActorTask::ToolTakeover",
+                    {{"status", "no_delegate"}});
+    active_operation_->SetActResults(std::move(results));
+    WaitForLoadsOrObserve();
+    return;
+  }
+
+  LogJournalEvent(*journal_, GURL(), task_id_, "ActorTask::ToolTakeover",
+                  {{"status", "requested"}});
+  StartUserTakeover(std::nullopt,
+                    base::BindOnce(&ActorTask::OnToolTakeoverResolved,
+                                   operation_weak_ptr_factory_.GetWeakPtr(),
+                                   std::move(results)));
+}
+
+void ActorTask::OnToolTakeoverResolved(
+    std::vector<ActionResult> fallback_results,
+    InterventionDelegateResult<void> result) {
+  CHECK(active_operation_);
+  if (!result.has_value()) {
+    active_operation_->SetActResults(std::move(fallback_results));
+  } else {
+    active_operation_->SetPausedPayload();
+  }
+  WaitForLoadsOrObserve();
+}
+
+void ActorTask::CompleteWithPauseNotice() {
+  CHECK(active_operation_);
+  CHECK(owes_pause_notice_);
+  // The reply carries an observation taken after resuming, which supersedes
+  // the pause notice.
+  owes_pause_notice_ = false;
+  // Like Desktop, the reply reports the pause instead of any pre-pause results,
+  // as the user may have changed the page.
+  active_operation_->SetPausedPayload();
+  // Leave `kPausedByUser` before waiting so tabs and observers reflect actor
+  // control even if observation waits for a loading page.
+  if (state_ != ActorTaskState::kReflecting) {
+    SetState(ActorTaskState::kReflecting);
+  }
+  WaitForLoadsOrObserve();
+}
+
+void ActorTask::WaitForLoadsOrObserveForAct() {
+  if (!CanObserveAct()) {
+    return;
+  }
   WaitForLoadsOrObserve();
 }
 
 void ActorTask::WaitForLoadsOrObserve() {
-  if (!CanObserveAct()) {
-    return;
-  }
-  if (ObserveLoadingWebStates()) {
+  CHECK(active_operation_);
+  CHECK(!waiting_on_user_);
+  CHECK(!active_operation_->IsObserving());
+  CHECK(!load_timeout_timer_.IsRunning());
+  if (TrackLoadingWebStates()) {
     StartPageLoadTimeout();
     return;
   }
   ObserveForOperation();
 }
 
-bool ActorTask::ObserveLoadingWebStates() {
+bool ActorTask::TrackLoadingWebStates() {
   for (const auto& weak_web_state : controlled_web_states_) {
     web::WebState* web_state = weak_web_state.get();
-    if (web_state && web_state->IsLoading() &&
-        !scoped_web_state_observations_.IsObservingSource(web_state)) {
-      scoped_web_state_observations_.AddObservation(web_state);
+    if (web_state && web_state->IsLoading()) {
+      pending_loading_web_states_.insert(web_state->GetUniqueIdentifier());
     }
   }
 
-  return scoped_web_state_observations_.IsObservingAnySource();
+  return !pending_loading_web_states_.empty();
 }
 
 void ActorTask::StartPageLoadTimeout() {
@@ -943,6 +1183,11 @@ void ActorTask::StartPageLoadTimeout() {
       FROM_HERE, kPageLoadTimeout,
       base::BindOnce(&ActorTask::OnPageLoadedTimeout,
                      operation_weak_ptr_factory_.GetWeakPtr()));
+}
+
+void ActorTask::ClearPendingPageLoads() {
+  pending_loading_web_states_.clear();
+  load_timeout_timer_.Stop();
 }
 
 void ActorTask::ObserveForOperation() {
@@ -979,24 +1224,23 @@ void ActorTask::ReplyToOperation() {
 }
 
 void ActorTask::OnWebStateFinishedLoading(web::WebState* web_state) {
-  if (!scoped_web_state_observations_.IsObservingSource(web_state)) {
+  if (!pending_loading_web_states_.erase(web_state->GetUniqueIdentifier())) {
     return;
   }
-  CHECK_NE(state_, ActorTaskState::kWaitingOnUser);
-  scoped_web_state_observations_.RemoveObservation(web_state);
+  CHECK(!waiting_on_user_);
 
-  if (scoped_web_state_observations_.IsObservingAnySource()) {
+  if (!pending_loading_web_states_.empty()) {
     return;
   }
 
-  // Stop the timeout and observe the tab since no more observed WebStates are
+  // Stop the timeout and observe the tab since no more tracked WebStates are
   // still loading.
   load_timeout_timer_.Stop();
   ObserveForOperation();
 }
 
 void ActorTask::OnPageLoadedTimeout() {
-  scoped_web_state_observations_.RemoveAllObservations();
+  pending_loading_web_states_.clear();
   ObserveForOperation();
 }
 
@@ -1006,20 +1250,19 @@ void ActorTask::OnWillExecuteTool(ToolType tool_type,
 
   const ActorTaskId task_id = task_id_;
   NSString* task_update = base::SysUTF8ToNSString(last_task_update_);
+  base::WeakPtr<web::WebState> weak_web_state =
+      FindControlledWebState(controlled_web_states_, web_state_id);
   [observers_ postNotification:^(id<ActorTaskUpdatesObserver> observers) {
     [observers actorTaskWithID:task_id
                willExecuteTool:tool_type
                     taskUpdate:task_update
-                    onWebState:web_state_id];
+                    onWebState:weak_web_state];
   }];
 }
 
 Browser* ActorTask::GetBrowserForWindowId(int32_t window_id) const {
-  BrowserList::BrowserType browser_type = BrowserList::BrowserType::kRegular;
-  if (allow_incognito_web_states_) {
-    browser_type = BrowserList::BrowserType::kRegularAndIncognito;
-  }
-  for (Browser* browser : browser_list_->BrowsersOfType(browser_type)) {
+  for (Browser* browser : browser_list_->BrowsersOfType(
+           AllowedBrowserType(allow_incognito_web_states_))) {
     ActorBrowserAgent* agent = ActorBrowserAgent::FromBrowser(browser);
     if (agent &&
         agent->browser_id() == SessionID::FromSerializedValue(window_id)) {
@@ -1027,6 +1270,29 @@ Browser* ActorTask::GetBrowserForWindowId(int32_t window_id) const {
     }
   }
   return nullptr;
+}
+
+Browser* ActorTask::GetBrowserForWebState(web::WebState* web_state) const {
+  if (!web_state) {
+    return nullptr;
+  }
+  return FindBrowserAndIndex(web_state->GetUniqueIdentifier(),
+                             browser_list_->BrowsersOfType(AllowedBrowserType(
+                                 allow_incognito_web_states_)))
+      .browser;
+}
+
+void ActorTask::ControlWebState(WebStateList* web_state_list,
+                                web::WebState* web_state,
+                                bool in_background) {
+  AddControlledWebState(web_state);
+  if (in_background) {
+    return;
+  }
+  // Activating an invalid index would deactivate the active WebState.
+  const int index = web_state_list->GetIndexOfWebState(web_state);
+  CHECK_NE(index, WebStateList::kInvalidIndex);
+  web_state_list->ActivateWebStateAt(index);
 }
 
 void ActorTask::PruneDestroyedWebStates(web::WebState* destroying_web_state) {
@@ -1042,7 +1308,7 @@ void ActorTask::OnNavigationBlocked(mojom::ActionResultCode code) {
   if (engine_) {
     engine_->FailCurrentTool(code);
   }
-  if (active_operation_) {
+  if (active_operation_ && CanOverrideActResultInState(state_)) {
     active_operation_->OverrideLastActResult(code);
   }
 }

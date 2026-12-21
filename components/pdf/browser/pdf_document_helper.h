@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -17,7 +18,6 @@
 #include "components/pdf/common/pdf_accessibility.mojom.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/render_frame_host_receiver_set.h"
-#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/touch_selection_controller_client_manager.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
@@ -32,7 +32,6 @@
 #include "ui/touch_selection/touch_selection_menu_runner.h"
 
 namespace content {
-class RenderWidgetHost;
 class WebContents;
 }  // namespace content
 
@@ -43,7 +42,6 @@ class PDFDocumentHelperClient;
 // Per-Document class to handle PDF messages.
 class PDFDocumentHelper
     : public content::DocumentUserData<PDFDocumentHelper>,
-      public content::RenderWidgetHostObserver,
       public mojom::PdfHost,
       public ui::TouchSelectionControllerClient,
       public ui::TouchSelectionMenuClient,
@@ -80,10 +78,6 @@ class PDFDocumentHelper
   // PDFDocumentHelper exists.
   static PDFDocumentHelper* MaybeGetForFullPagePdf(
       content::WebContents& contents);
-
-  // content::RenderWidgetHostObserver:
-  void RenderWidgetHostDestroyed(
-      content::RenderWidgetHost* widget_host) override;
 
   // ui::TouchSelectionControllerClient:
   bool SupportsAnimation() const override;
@@ -206,20 +200,16 @@ class PDFDocumentHelper
   bool IsFocused() const;
   void ClearUnfocusedSelection();
   void InitTouchSelectionClientManager();
-  gfx::PointF ConvertFromRoot(const gfx::PointF& point);
-  gfx::PointF ConvertToRoot(const gfx::PointF& point);
-  gfx::PointF ConvertHelper(const gfx::PointF& point, float scale);
+  // Transforms `point` from root-view coordinates into the PDF view's local
+  // coordinate space, clamping it to the PDF view bounds. Returns
+  // `std::nullopt` if the view is unavailable, empty, or the transform fails.
+  std::optional<gfx::PointF> ConvertFromRoot(const gfx::PointF& point) const;
   mojom::PdfAccessibility& GetRemotePdfAccessibility();
 
   content::RenderFrameHostReceiverSet<mojom::PdfHost> pdf_host_receivers_;
   std::unique_ptr<PDFDocumentHelperClient> const client_;
   raw_ptr<content::TouchSelectionControllerClientManager>
       touch_selection_controller_client_manager_ = nullptr;
-
-  // The `RenderWidgetHost` associated to the frame containing the PDF plugin.
-  // This should be null until the plugin is known to have been created; the
-  // signal comes from `SetListener()`.
-  raw_ptr<content::RenderWidgetHost> pdf_rwh_ = nullptr;
 
   // Latest selection bounds received from PDFium.
   gfx::PointF selection_left_;

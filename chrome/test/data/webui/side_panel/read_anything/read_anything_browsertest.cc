@@ -348,6 +348,12 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineFocusMoveMode) {
                    "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, LineFocusTextBoundsTracker) {
+  RunSidePanelTest(
+      "side_panel/read_anything/line_focus_text_bounds_tracker_test.js",
+      "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, DomQueries) {
   RunSidePanelTest("side_panel/read_anything/dom_queries_test.js",
                    "mocha.run()");
@@ -385,6 +391,16 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, PresentationMenu) {
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SettingsMenu) {
   RunSidePanelTest("side_panel/read_anything/settings_menu_test.js",
+                   "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, ChunkSelector) {
+  RunSidePanelTest("side_panel/read_anything/chunk_selector_test.js",
+                   "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingMochaTest, SmartSpacing) {
+  RunSidePanelTest("side_panel/read_anything/smart_spacing_test.js",
                    "mocha.run()");
 }
 

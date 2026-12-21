@@ -1016,14 +1016,6 @@ public class StripLayoutHelperManager
                 TraceEvent.scoped("StripLayoutHelperManager.getUpdatedSceneOverlayTree")) {
             assert mTabStripTreeProvider != null;
 
-            Tab activeTab =
-                    mTabModelSelector == null
-                            ? null
-                            : mTabModelSelector
-                                    .getCurrentModel()
-                                    .getTabAt(mTabModelSelector.getCurrentModel().index());
-            int activeTabId = activeTab == null ? TabModel.INVALID_TAB_INDEX : activeTab.getId();
-
             // When tab strip is hiding, animation will trigger the toolbar moving up and tab strip
             // fade-out in place. We use the visible height to decide the transition progress then
             // update the scrim opacity.
@@ -1043,7 +1035,6 @@ public class StripLayoutHelperManager
                     getActiveStripLayoutHelper().getStripLayoutTabsToRender(),
                     getActiveStripLayoutHelper().getStripLayoutGroupTitlesToRender(),
                     mSceneLayerYOffset,
-                    activeTabId,
                     getStripTransitionScrimColor(),
                     mStripTransitionScrimOpacity,
                     getActiveStripLayoutHelper().getLeftPaddingToDraw(),
@@ -1402,6 +1393,9 @@ public class StripLayoutHelperManager
 
         mTrailingButtonsCoordinator.updateGlicButtonOpacity(
                 isInMultiWindowMode(), mIsTopResumedActivity);
+        if (isAppInDesktopWindow()) {
+            mRenderHost.requestRender();
+        }
     }
 
     @Override
@@ -1704,19 +1698,19 @@ public class StripLayoutHelperManager
 
                     @Override
                     public void tabRemoved(Tab tab) {
-                        getStripLayoutHelper(tab.isIncognitoBranded()).tabClosed(tab);
+                        getStripLayoutHelper(tab.isOffTheRecord()).tabClosed(tab);
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 
                     @Override
                     public void didMoveTab(Tab tab, int newIndex, int curIndex) {
-                        getStripLayoutHelper(tab.isIncognitoBranded())
+                        getStripLayoutHelper(tab.isOffTheRecord())
                                 .tabMoved(tab.getId(), curIndex, newIndex);
                     }
 
                     @Override
                     public void tabClosureUndone(Tab tab) {
-                        getStripLayoutHelper(tab.isIncognitoBranded())
+                        getStripLayoutHelper(tab.isOffTheRecord())
                                 .tabClosureCancelled(time(), tab.getId());
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
@@ -1735,15 +1729,14 @@ public class StripLayoutHelperManager
                             boolean isAllTabs,
                             @TabClosingSource int closingSource) {
                         if (tabs.isEmpty()) return;
-                        getStripLayoutHelper(tabs.get(0).isIncognitoBranded())
-                                .multipleTabsClosed(tabs);
+                        getStripLayoutHelper(tabs.get(0).isOffTheRecord()).multipleTabsClosed(tabs);
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 
                     @Override
                     public void onFinishingTabClosure(
                             Tab tab, @TabClosingSource int closingSource) {
-                        getStripLayoutHelper(tab.isIncognitoBranded()).tabClosed(tab);
+                        getStripLayoutHelper(tab.isOffTheRecord()).tabClosed(tab);
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 
@@ -1751,7 +1744,7 @@ public class StripLayoutHelperManager
                     public void willCloseTabs(
                             List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
                         if (tabs.isEmpty()) return;
-                        getStripLayoutHelper(tabs.get(0).isIncognitoBranded())
+                        getStripLayoutHelper(tabs.get(0).isOffTheRecord())
                                 .willCloseTabs(tabs, isAllTabs, allowUndo);
                         if (isAllTabs) {
                             mTrailingButtonsCoordinator.updateTrailingButtons();
@@ -1761,7 +1754,7 @@ public class StripLayoutHelperManager
                     @Override
                     public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
                         if (tab.getId() == lastId) return;
-                        getStripLayoutHelper(tab.isIncognitoBranded())
+                        getStripLayoutHelper(tab.isOffTheRecord())
                                 .tabSelected(time(), tab.getId(), lastId);
                         // Under kUndoableTabClosureRework, didAddTab fires before
                         // applyUndoSelection sets a current tab, so updateTrailingButtons() in
@@ -1782,7 +1775,7 @@ public class StripLayoutHelperManager
                             boolean markedForSelection) {
                         boolean onStartup = type == TabLaunchType.FROM_RESTORE;
                         boolean closureCancelled = type == TabLaunchType.FROM_UNDO_CLOSURE;
-                        getStripLayoutHelper(tab.isIncognitoBranded())
+                        getStripLayoutHelper(tab.isOffTheRecord())
                                 .tabCreated(
                                         time(),
                                         tab.getId(),
@@ -1794,7 +1787,7 @@ public class StripLayoutHelperManager
                         // added back, update trailing buttons to restore them. On startup, trailing
                         // buttons are updated in onTabStateInitialized().
                         if (!onStartup
-                                && mTabModelSelector.getModel(tab.isIncognitoBranded()).getCount()
+                                && mTabModelSelector.getModel(tab.isOffTheRecord()).getCount()
                                         == 1) {
                             mTrailingButtonsCoordinator.updateTrailingButtons();
                         }
@@ -1819,7 +1812,7 @@ public class StripLayoutHelperManager
                         // Same-document navigations (e.g. pushState/fragment changes) should not
                         // show a spinner; doing so replaces the favicon and causes it to flash.
                         if (!toDifferentDocument) return;
-                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                         helper.tabLoadStarted(tab.getId());
                     }
 
@@ -1828,15 +1821,14 @@ public class StripLayoutHelperManager
                         if (!isSpinnerFixEnabled() && !toDifferentDocument) {
                             return;
                         }
-                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                         helper.tabLoadFinished(tab.getId());
                     }
 
                     @Override
                     public void onLoadProgressChanged(Tab tab, float progress) {
                         if (isSpinnerFixEnabled() && MathUtils.areFloatsEqual(progress, 1.0f)) {
-                            StripLayoutHelper helper =
-                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                             helper.tabLoadFinished(tab.getId());
                         }
                     }
@@ -1844,30 +1836,28 @@ public class StripLayoutHelperManager
                     @Override
                     public void onPageLoadFailed(Tab tab, int errorCode) {
                         if (isSpinnerFixEnabled()) {
-                            StripLayoutHelper helper =
-                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                             helper.tabLoadFinished(tab.getId());
                         }
                     }
 
                     @Override
                     public void onCrash(Tab tab) {
-                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                         helper.tabLoadFinished(tab.getId());
                     }
 
                     @Override
                     public void onDocumentLoadedInPrimaryMainFrame(Tab tab) {
                         if (isSpinnerFixEnabled()) {
-                            StripLayoutHelper helper =
-                                    getStripLayoutHelper(tab.isIncognitoBranded());
+                            StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                             helper.tabLoadFinished(tab.getId());
                         }
                     }
 
                     @Override
                     public void onPageLoadFinished(Tab tab, GURL url) {
-                        StripLayoutHelper helper = getStripLayoutHelper(tab.isIncognitoBranded());
+                        StripLayoutHelper helper = getStripLayoutHelper(tab.isOffTheRecord());
                         if (isSpinnerFixEnabled()) {
                             helper.tabLoadFinished(tab.getId());
                         }
@@ -2006,8 +1996,7 @@ public class StripLayoutHelperManager
         mUpdateHost.requestUpdate();
     }
 
-    @VisibleForTesting
-    void updateHelperEndMargins() {
+    private void updateHelperEndMargins() {
         float trailingButtonsTouchTargetSize =
                 mTrailingButtonsCoordinator.getTrailingButtonsWidthWithPadding();
         mNormalHelper.updateEndMarginForStripButtons(trailingButtonsTouchTargetSize);

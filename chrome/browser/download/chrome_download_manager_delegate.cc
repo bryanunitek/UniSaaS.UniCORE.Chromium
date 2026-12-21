@@ -47,6 +47,7 @@
 #include "chrome/browser/download/download_ui_safe_browsing_util.h"
 #include "chrome/browser/download/insecure_download_blocking.h"
 #include "chrome/browser/download/save_package_file_picker.h"
+#include "chrome/browser/enterprise/connectors/analysis/content_analysis_info.h"
 #include "chrome/browser/enterprise/connectors/common.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/platform_util.h"
@@ -344,7 +345,6 @@ void CheckDownloadUrlDone(
   }
   std::move(callback).Run(danger_type);
 }
-#endif  // SAFE_BROWSING_DOWNLOAD_PROTECTION
 
 // Returns true if the danger type is either FORCE_SAVE_TO_ONEDRIVE or
 // FORCE_SAVE_TO_GDrive.
@@ -352,6 +352,8 @@ bool IsForceSaveToCloud(download::DownloadDangerType danger_type) {
   return danger_type == download::DOWNLOAD_DANGER_TYPE_FORCE_SAVE_TO_ONEDRIVE ||
          danger_type == download::DOWNLOAD_DANGER_TYPE_FORCE_SAVE_TO_GDRIVE;
 }
+#endif  // SAFE_BROWSING_DOWNLOAD_PROTECTION
+
 // Called asynchronously to determine the MIME type for |path|.
 std::string GetMimeType(const base::FilePath& path) {
 #if BUILDFLAG(IS_ANDROID)
@@ -428,10 +430,17 @@ void CheckCanDownload(const content::WebContents::Getter& web_contents_getter,
 void OnDownloadDialogClosed(
     DownloadTargetDeterminerDelegate::ConfirmationCallback callback,
     DownloadDialogResult result) {
+  ui::SelectedFileInfo file_info(result.file_path);
+  if (result.file_path.IsContentUri()) {
+    // `DownloadDialogResult` only carries an unqueried path; clear the basename
+    // synthesized by `SelectedFileInfo` so content URIs do not bypass provider
+    // display-name resolution.
+    file_info.display_name.clear();
+  }
   switch (result.location_result) {
     case DownloadLocationDialogResult::USER_CONFIRMED:
       std::move(callback).Run(DownloadConfirmationResult::CONFIRMED_WITH_DIALOG,
-                              ui::SelectedFileInfo(result.file_path));
+                              std::move(file_info));
       break;
     case DownloadLocationDialogResult::USER_CANCELED:
       std::move(callback).Run(DownloadConfirmationResult::CANCELED,
@@ -445,7 +454,7 @@ void OnDownloadDialogClosed(
       // sense.
       std::move(callback).Run(
           DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION,
-          ui::SelectedFileInfo(result.file_path));
+          std::move(file_info));
       break;
   }
 }
@@ -457,7 +466,7 @@ base::FilePath GetTempPdfDir() {
 }
 
 bool ShouldOpenPdfInlineInternal(bool incognito) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return Java_PdfUtils_shouldOpenPdfInline(env, incognito);
 }
 
@@ -935,7 +944,8 @@ bool ChromeDownloadManagerDelegate::DetermineDownloadTarget(
 
 bool ChromeDownloadManagerDelegate::ShouldAutomaticallyOpenFile(
     const GURL& url,
-    const base::FilePath& path) {
+    const base::FilePath& path,
+    const std::string& mime_type) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
   if (path.Extension().empty()) {
     return false;
@@ -950,6 +960,10 @@ bool ChromeDownloadManagerDelegate::ShouldAutomaticallyOpenFile(
 #endif
 
   bool should_open = download_prefs_->IsAutoOpenEnabled(url, path);
+#if BUILDFLAG(IS_ANDROID)
+  should_open = should_open && DownloadUtils::IsMimeTypeConsistentWithExtension(
+                                   path, mime_type);
+#endif
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   int64_t file_type_uma_value =
       safe_browsing::FileTypePolicies::GetInstance()->UmaValueForFile(path);
@@ -967,7 +981,8 @@ bool ChromeDownloadManagerDelegate::ShouldAutomaticallyOpenFile(
 
 bool ChromeDownloadManagerDelegate::ShouldAutomaticallyOpenFileByPolicy(
     const GURL& url,
-    const base::FilePath& path) {
+    const base::FilePath& path,
+    const std::string& mime_type) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
   if (path.Extension().empty()) {
     return false;
@@ -980,7 +995,12 @@ bool ChromeDownloadManagerDelegate::ShouldAutomaticallyOpenFileByPolicy(
     return false;
   }
 #endif
+#if BUILDFLAG(IS_ANDROID)
+  return download_prefs_->IsAutoOpenByPolicy(url, path) &&
+         DownloadUtils::IsMimeTypeConsistentWithExtension(path, mime_type);
+#else
   return download_prefs_->IsAutoOpenByPolicy(url, path);
+#endif
 }
 
 // static
@@ -1242,7 +1262,10 @@ bool ChromeDownloadManagerDelegate::ShouldOpenDownload(
 
 bool ChromeDownloadManagerDelegate::ShouldObfuscateDownload(
     download::DownloadItem* item) {
-#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
+  // Obfuscated downloads are only restored after a deep scan, which needs
+  // download protection.
+#if (BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)) && \
+    BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
   if (!base::FeatureList::IsEnabled(
           enterprise_obfuscation::kEnterpriseFileObfuscation)) {
     return false;
@@ -2694,9 +2717,9 @@ void ChromeDownloadManagerDelegate::OnCheckDownloadAllowedComplete(
   std::move(check_download_allowed_cb).Run(allow);
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void ChromeDownloadManagerDelegate::AttachExtraInfo(
     download::DownloadItem* item) {
+#if !BUILDFLAG(IS_ANDROID)
   content::WebContents* web_contents =
       content::DownloadItemUtils::GetWebContents(item);
   BrowserWindowInterface* browser =
@@ -2709,14 +2732,18 @@ void ChromeDownloadManagerDelegate::AttachExtraInfo(
     DownloadItemWebAppData::CreateAndAttachToItem(
         item, web_app::AppBrowserController::From(browser)->app_id());
   }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && \
     BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   // Attach the extension that `CheckDownloadAllowed()` saved for this download.
   enterprise_connectors::ExtensionActorTracker::TagDownload(item);
 #endif
+
+  // Capture the Google account active in the tab now. The tab can show another
+  // page or account by the time the download is scanned or reported.
+  enterprise_connectors::DownloadContentAreaUserProvider::CaptureAccount(*item);
 }
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_ANDROID)
 bool ChromeDownloadManagerDelegate::IsFromExternalApp(

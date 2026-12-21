@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 
+#import <optional>
+
 #import "base/memory/scoped_refptr.h"
 #import "base/time/time.h"
 #import "components/commerce/core/shopping_service.h"
@@ -76,6 +78,11 @@ bool DisableFullscreenSigninPromo() {
   // Always disable fullscreen sign-in promo for perf tests.
   return true;
 }
+bool DisableSpotlight() {
+  // Keep Spotlight enabled in perf tests so startup and memory benchmarks
+  // reflect production behavior.
+  return false;
+}
 bool DisableUpdateService() {
   return false;
 }
@@ -137,6 +144,7 @@ std::unique_ptr<password_manager::RecipientsFetcher>
 GetOverriddenRecipientsFetcher() {
   return nullptr;
 }
+void AppendCommandLineSwitches(base::CommandLine* command_line) {}
 void SetUpTestsIfPresent() {}
 void RunTestsIfPresent() {}
 
@@ -181,6 +189,12 @@ base::TimeDelta GetSnackbarMessageDuration() {
 
 std::optional<base::TimeDelta> GetOverrideInfobarDuration() {
   return std::nullopt;
+}
+
+std::optional<base::TimeDelta>
+GetOverrideIgnoreEarlyTapsOnSuggestionsDuration() {
+  // No artificial delays for perf tests.
+  return base::TimeDelta();
 }
 
 UIImage* GetPHPickerViewControllerImage() {

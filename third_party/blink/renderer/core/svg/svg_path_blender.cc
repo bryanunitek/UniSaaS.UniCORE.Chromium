@@ -35,7 +35,7 @@ class SVGPathBlender::BlendState {
   STACK_ALLOCATED();
 
  public:
-  BlendState(float progress, unsigned add_types_count = 0)
+  BlendState(float progress, wtf_size_t add_types_count = 0)
       : progress_(progress),
         add_types_count_(add_types_count),
         is_in_first_half_of_animation_(progress < 0.5f),
@@ -301,7 +301,7 @@ SVGPathBlender::SVGPathBlender(SVGPathByteStreamSource* from_source,
   DCHECK(consumer_);
 }
 
-bool SVGPathBlender::AddAnimatedPath(unsigned repeat_count) {
+bool SVGPathBlender::AddAnimatedPath(wtf_size_t repeat_count) {
   BlendState blend_state(0, repeat_count);
   return BlendAnimatedPath(blend_state);
 }

@@ -52,17 +52,6 @@ bool IsValidOmniboxAutofillSuggestion(SuggestionType type) {
     case SuggestionType::kAddressFieldByFieldFilling:
     case SuggestionType::kAllLoyaltyCardsEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutocompleteEntry:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
@@ -141,8 +130,7 @@ OmniboxAutofillDelegate::~OmniboxAutofillDelegate() = default;
 void OmniboxAutofillDelegate::OnFieldTypesDetermined(
     AutofillManager& manager,
     FormGlobalId form_id,
-    AutofillManager::Observer::FieldTypeSource source,
-    bool small_forms_were_parsed) {
+    AutofillManager::Observer::FieldTypeSource source) {
   if (candidate_form_found_) {
     // Candidate already found and awaiting user action asynchronously.
     return;

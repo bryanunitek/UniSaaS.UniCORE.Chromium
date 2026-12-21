@@ -27,6 +27,7 @@ import org.junit.runner.RunWith;
 
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -119,9 +120,7 @@ public class SimulatedDisplaySmokeTest {
     public void testMoveToDisplayWithDifferentDensity() {
         Activity source = startChromeOnDefaultDisplay();
         int primaryDensity = primaryDensityDpi();
-        SimulatedDisplay display =
-                mDisplays.addDisplay(
-                        new DisplaySpec(1920, 1080, primaryDensity == 160 ? 240 : 160));
+        SimulatedDisplay display = mDisplays.addDisplay(DisplaySpec.differentDensityFromPrimary());
         assertNotEquals(
                 "The target's density should differ from the primary's",
                 primaryDensity,
@@ -149,6 +148,7 @@ public class SimulatedDisplaySmokeTest {
 
     @Test
     @LargeTest
+    @DisabledTest(message = "https://crbug.com/598032617")
     public void testDisplayRemovedUnderWindow() {
         Activity source = startChromeOnDefaultDisplay();
         SimulatedDisplay display = mDisplays.addDisplay(DisplaySpec.FHD_LANDSCAPE_160);

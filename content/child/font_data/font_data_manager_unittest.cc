@@ -30,6 +30,36 @@ namespace content {
 
 namespace {
 
+#if BUILDFLAG(IS_WIN)
+constexpr base::cstring_view kTestFamilyName = "Segoe UI";
+#elif BUILDFLAG(IS_ANDROID)
+constexpr base::cstring_view kTestFamilyName = "sans-serif";
+#else
+constexpr base::cstring_view kTestFamilyName = "Arimo";
+#endif
+
+std::string GetColorEmojiFamilyName(SkFontStyle style) {
+#if BUILDFLAG(IS_WIN)
+  return "Segoe UI Emoji";
+#elif BUILDFLAG(IS_ANDROID)
+  // On Android, Noto Color Emoji is an unnamed fallback family in `fonts.xml`
+  // whose synthetic name (e.g. "91##fallback") varies across OS/OEM builds.
+  const char* kEmojiLocales[] = {"und-Zsye"};
+  constexpr SkUnichar kGrinningFace = 0x1F600;
+  sk_sp<SkTypeface> typeface =
+      skia::DefaultFontMgr()->matchFamilyStyleCharacter(
+          nullptr, style, kEmojiLocales, 1, kGrinningFace);
+  if (!typeface) {
+    return {};
+  }
+  SkString family_name;
+  typeface->getFamilyName(&family_name);
+  return std::string(family_name.data(), family_name.size());
+#else
+  return "Noto Color Emoji";
+#endif
+}
+
 // Wrapper that implements FontDataService interface for unit tests purposes.
 // Replaces the mojo receiver in FontDataManager to track call counts and
 // simulate responses.
@@ -90,8 +120,9 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
                            static_cast<SkFontStyle::Slant>(style->slant));
     const std::string& family_to_match =
         matched_family_name_.empty() ? family_name : matched_family_name_;
-    sk_sp<SkTypeface> typeface =
-        skia::MakeTypefaceFromName(family_to_match.c_str(), font_style);
+    sk_sp<SkTypeface> typeface = skia::MakeTypefaceFromName(
+        family_to_match.empty() ? nullptr : family_to_match.c_str(),
+        font_style);
     if (!typeface) {
       return nullptr;
     }
@@ -99,6 +130,11 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
     auto result = font_data_service::mojom::MatchFamilyNameResult::New();
     result->ttc_index = ttc_index;
     result->typeface_id = typeface->uniqueID();
+#if BUILDFLAG(IS_ANDROID)
+    SkString sk_family_name;
+    typeface->getFamilyName(&sk_family_name);
+    result->family_name.assign(sk_family_name.data(), sk_family_name.size());
+#endif
     const int axis_count = typeface->getVariationDesignPosition({});
     if (axis_count > 0) {
       std::vector<SkFontArguments::VariationPosition::Coordinate>
@@ -176,12 +212,14 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
         MakeResult(family_name ? *family_name : "", std::move(style)));
   }
 
+#if BUILDFLAG(IS_WIN)
   void MatchLocalFont(const std::string& font_unique_name,
                       MatchLocalFontCallback callback) override {
     // Required stub: the Mojo interface now includes MatchLocalFont as a pure
     // virtual method. Return null since this mock does not need real matching.
     std::move(callback).Run(nullptr);
   }
+#endif
 
   size_t match_family_call_count() const { return match_family_call_count_; }
   const std::string& last_match_family_name() const {
@@ -280,6 +318,7 @@ class FontDataManagerUnitTestBase : public testing::Test {
         test_font_data_service_app_.CreateRemote());
   }
 
+#if BUILDFLAG(IS_WIN)
   void TearDown() override {
     if (!prewarmer_initialized_) {
       return;
@@ -295,11 +334,14 @@ class FontDataManagerUnitTestBase : public testing::Test {
         test_font_data_service_app_.CreateRemote());
     prewarmer_initialized_ = true;
   }
+#endif
 
   base::test::TaskEnvironment task_environment_;
   TestFontServiceApp test_font_data_service_app_;
   sk_sp<font_data_service::FontDataManager> skia_font_manager_;
+#if BUILDFLAG(IS_WIN)
   bool prewarmer_initialized_ = false;
+#endif
 };
 
 class FontDataManagerUnitTest : public FontDataManagerUnitTestBase,
@@ -314,14 +356,11 @@ class FontDataManagerUnitTest : public FontDataManagerUnitTestBase,
 
 using FontDataManagerDeathTest = FontDataManagerUnitTestBase;
 
+#if BUILDFLAG(IS_WIN)
 TEST_P(FontDataManagerUnitTest, PrewarmFamilyCachesTypeface) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   InitializePrewarmer();
 
   base::RunLoop run_loop;
@@ -339,11 +378,7 @@ TEST_P(FontDataManagerUnitTest, PrewarmFamilyCachesTypeface) {
 TEST_P(FontDataManagerUnitTest, FailedPrewarmDoesNotCacheFailure) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   InitializePrewarmer();
   test_font_data_service_app_.set_fail_match_family(true);
 
@@ -369,20 +404,18 @@ TEST_F(FontDataManagerDeathTest, PrewarmingRequiresEnabledFeature) {
           blink::WebString::FromUtf8("Unused Font"), base::OnceClosure()),
       "");
 }
+#endif  // BUILDFLAG(IS_WIN)
 
 TEST_P(FontDataManagerUnitTest, MatchFamilyStyle) {
   SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   sk_sp<SkTypeface> expected_typeface =
       skia::MakeTypefaceFromName(family_name.data(), style);
 
   // Test the initial typeface matches family name and font style.
   sk_sp<SkTypeface> result =
       skia_font_manager_->matchFamilyStyle(family_name.data(), style);
+  ASSERT_TRUE(result);
   EXPECT_EQ(result->fontStyle(), expected_typeface->fontStyle());
   SkString result_family_name;
   result->getFamilyName(&result_family_name);
@@ -408,10 +441,13 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyle) {
   // Test with a different family name and legacy method.
 #if BUILDFLAG(IS_WIN)
   family_name = "Arial";
+#elif BUILDFLAG(IS_ANDROID)
+  family_name = "serif";
 #else
   family_name = "Tinos";
 #endif
   result = skia_font_manager_->legacyMakeTypeface(family_name.data(), style);
+  ASSERT_TRUE(result);
   result->getFamilyName(&result_family_name);
   EXPECT_STREQ(result_family_name.c_str(), family_name.data());
   EXPECT_EQ(test_font_data_service_app_.legacy_make_typeface_call_count(), 1u);
@@ -426,23 +462,20 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyle) {
 
 TEST_P(FontDataManagerUnitTest, MatchFamilyStyleColorEmoji) {
   const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
-#if BUILDFLAG(IS_WIN)
-  constexpr char kEmojiFamilyName[] = "Segoe UI Emoji";
-#else
-  constexpr char kEmojiFamilyName[] = "Noto Color Emoji";
-#endif
+  const std::string emoji_family_name = GetColorEmojiFamilyName(style);
+  ASSERT_FALSE(emoji_family_name.empty());
 
   const sk_sp<SkTypeface> expected_typeface =
-      skia::MakeTypefaceFromName(kEmojiFamilyName, style);
+      skia::MakeTypefaceFromName(emoji_family_name.c_str(), style);
   ASSERT_TRUE(expected_typeface);
 
   const sk_sp<SkTypeface> result =
-      skia_font_manager_->matchFamilyStyle(kEmojiFamilyName, style);
+      skia_font_manager_->matchFamilyStyle(emoji_family_name.c_str(), style);
   ASSERT_TRUE(result);
 
   SkString result_family_name;
   result->getFamilyName(&result_family_name);
-  EXPECT_STREQ(result_family_name.c_str(), kEmojiFamilyName);
+  EXPECT_STREQ(result_family_name.c_str(), emoji_family_name.c_str());
 
   // Both text-default (U+263A) and emoji-default (U+1F600) codepoints must
   // resolve to the same non-zero glyph IDs as the direct SkFontMgr typeface.
@@ -463,6 +496,8 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCacheIgnoresAsciiCase) {
   const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
 #if BUILDFLAG(IS_WIN)
   constexpr char kFamilyName[] = "Segoe UI";
+#elif BUILDFLAG(IS_ANDROID)
+  constexpr char kFamilyName[] = "Sans-Serif";
 #else
   constexpr char kFamilyName[] = "Arimo";
 #endif
@@ -486,11 +521,8 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCacheIgnoresUnicodeCase) {
   const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
   constexpr char kUppercaseFamilyName[] = "СКОРБЬ СХОДИТ ЩЕДРОТ";
   constexpr char kLowercaseFamilyName[] = "скорбь сходит щедрот";
-#if BUILDFLAG(IS_WIN)
-  test_font_data_service_app_.set_matched_family_name("Segoe UI");
-#else
-  test_font_data_service_app_.set_matched_family_name("Arimo");
-#endif
+  test_font_data_service_app_.set_matched_family_name(
+      std::string(kTestFamilyName));
 
   const sk_sp<SkTypeface> uppercase_result =
       skia_font_manager_->matchFamilyStyle(kUppercaseFamilyName, style);
@@ -526,11 +558,7 @@ TEST_P(FontDataManagerUnitTest, UnmatchedFamilyIsCachedForAllStyles) {
                                                     italic_style));
   EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
 
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   EXPECT_TRUE(skia_font_manager_->matchFamilyStyle(family_name.data(), style));
   EXPECT_TRUE(
       skia_font_manager_->matchFamilyStyle(family_name.data(), bold_style));
@@ -562,6 +590,7 @@ TEST_P(FontDataManagerUnitTest, UnmatchedFamilyCacheIgnoresCase) {
   EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
 }
 
+#if BUILDFLAG(IS_WIN)
 TEST_P(FontDataManagerUnitTest, PrewarmSkipsUnmatchedFamily) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
@@ -582,6 +611,7 @@ TEST_P(FontDataManagerUnitTest, PrewarmSkipsUnmatchedFamily) {
       "Font From Elsewhere", SkFontStyle(700, 5, SkFontStyle::kUpright_Slant)));
   EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
 }
+#endif  // BUILDFLAG(IS_WIN)
 
 TEST_P(FontDataManagerUnitTest, LegacyMakeTypefaceNullFamilyName) {
   SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
@@ -618,31 +648,33 @@ TEST_P(FontDataManagerUnitTest, FontArgumentTest) {
 
 TEST_P(FontDataManagerUnitTest, MakeFromData) {
   SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   int ttc_index = 0;
   sk_sp<SkTypeface> typeface =
       skia::MakeTypefaceFromName(family_name.data(), style);
   std::unique_ptr<SkStreamAsset> asset = typeface->openStream(&ttc_index);
   sk_sp<SkTypeface> result = skia_font_manager_->makeFromData(
       SkData::MakeFromStream(asset.get(), asset->getLength()), 0);
+  ASSERT_TRUE(result);
 
   SkString result_family_name;
   result->getFamilyName(&result_family_name);
+#if BUILDFLAG(IS_ANDROID)
+  // `makeFromData()` parses the raw font stream directly, so it reports the
+  // embedded font-file family name (e.g. "Roboto") rather than the `fonts.xml`
+  // logical name ("sans-serif").
+  EXPECT_FALSE(result_family_name.isEmpty());
+#else
   EXPECT_STREQ(result_family_name.c_str(), family_name.data());
+#endif
+  EXPECT_EQ(result->countGlyphs(), typeface->countGlyphs());
+  EXPECT_EQ(result->countTables(), typeface->countTables());
 }
 
 TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCharacter) {
   SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
   SkUnichar uni_char = 0x0041;  // 'A'
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
   sk_sp<SkTypeface> expected_typeface =
       skia::MakeTypefaceFromName(family_name.data(), style);
 
@@ -651,6 +683,7 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCharacter) {
   const char* kBcp47Array[] = {kChineseBcp47};
   sk_sp<SkTypeface> result = skia_font_manager_->matchFamilyStyleCharacter(
       family_name.data(), style, kBcp47Array, 1, uni_char);
+  ASSERT_TRUE(result);
   EXPECT_EQ(result->fontStyle(), expected_typeface->fontStyle());
   SkString result_family_name;
   result->getFamilyName(&result_family_name);
@@ -670,11 +703,7 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCharacterCachesTypeface) {
   const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
   const SkFontStyle bold_style(700, 5, SkFontStyle::kUpright_Slant);
   const char* kBcp47Array[] = {"en"};
-#if BUILDFLAG(IS_WIN)
-  base::cstring_view family_name = "Segoe UI";
-#else
-  base::cstring_view family_name = "Arimo";
-#endif
+  base::cstring_view family_name = kTestFamilyName;
 
   // Repeated matches resolving to the same browser typeface_id return the exact
   // same SkTypeface instance.
@@ -717,6 +746,7 @@ TEST_P(FontDataManagerUnitTest, GetFamilyName) {
   EXPECT_TRUE(empty_family_name.isEmpty());
 }
 
+#if BUILDFLAG(IS_WIN)
 TEST_F(FontDataManagerUnitTestBase, DisconnectHandler) {
   EXPECT_TRUE(skia_font_manager_->IsFontServiceConnected());
 
@@ -744,6 +774,7 @@ TEST_F(FontDataManagerUnitTestBase, IsFontServiceConnectedSyncFailure) {
       skia_font_manager_->matchFamilyStyle("NonexistentFont", SkFontStyle()));
   EXPECT_FALSE(skia_font_manager_->IsFontServiceConnected());
 }
+#endif  // BUILDFLAG(IS_WIN)
 
 INSTANTIATE_TEST_SUITE_P(All, FontDataManagerUnitTest, testing::Bool());
 

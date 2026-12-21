@@ -23,6 +23,8 @@ import android.provider.Browser;
 
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatDelegate;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.filters.LargeTest;
 import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -37,6 +39,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -56,6 +59,7 @@ import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
+import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.MinAndroidSdkLevel;
@@ -79,8 +83,12 @@ import org.chromium.chrome.browser.night_mode.NightModeStateProvider;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tab.TabObserver;
+import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tabmodel.ChromeTabCreator;
 import org.chromium.chrome.browser.tabmodel.MismatchedIndicesHandler;
@@ -90,6 +98,7 @@ import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
 import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorImpl;
 import org.chromium.chrome.browser.tabstrip.StripVisibilityState;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
@@ -99,10 +108,15 @@ import org.chromium.chrome.browser.url_constants.UrlOverrideUtils;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
+import org.chromium.chrome.test.util.ChromeApplicationTestUtils;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.components.split_tabs.SplitTabId;
+import org.chromium.components.split_tabs.SplitTabLayout;
+import org.chromium.components.split_tabs.SplitTabVisualData;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
@@ -128,7 +142,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 @Batch(Batch.PER_CLASS)
 public class ChromeTabbedActivityTest {
-    private static final Token TAB_GROUP_ID = new Token(2L, 2L);
+    private static final TabGroupId TAB_GROUP_ID = TabGroupId.fromRawToken(new Token(2L, 2L));
     private static final String TAB_GROUP_TITLE = "Regrouped tabs";
     private static final ArrayList<Map.Entry<Integer, String>> TAB_IDS_TO_URLS =
             new ArrayList<>(
@@ -170,6 +184,7 @@ public class ChromeTabbedActivityTest {
                 .thenReturn(mActivity.getTabModelSelector());
         when(mMockHeadlessSelector.getModel(false)).thenReturn(mMockNormalModel);
         when(mMockHeadlessSelector.getModel(true)).thenReturn(mMockIncognitoModel);
+        when(mMockHeadlessSelector.moveTabToWindow(any(), any(), anyInt())).thenReturn(true);
 
         when(mMockNormalModel.getTabById(TEST_SESSION_ID)).thenReturn(mMockTab);
         when(mMockIncognitoModel.getTabById(TEST_SESSION_ID)).thenReturn(null);
@@ -443,6 +458,51 @@ public class ChromeTabbedActivityTest {
                     TabModel tabModel = mActivity.getCurrentTabModel();
                     Criteria.checkThat(tabModel.getCount(), Matchers.is(2));
                 });
+    }
+
+    @Test
+    @LargeTest
+    @Feature("Multi-Profile")
+    @MinAndroidSdkLevel(
+            value = VERSION_CODES.S,
+            reason = "Multi-instance singleInstancePerTask requires API 31+")
+    @Restriction(DeviceRestriction.RESTRICTION_TYPE_NON_AUTO)
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    @RequiresRestart("Recreates a secondary-profile ChromeTabbedActivity")
+    @DisabledTest(message = "crbug.com/565217500: Recreated window loses secondary profile.")
+    public void testExternalViewIntent_PreservesSecondaryProfileOnRecreate() {
+        Profile firstProfile = mPage.getOriginalProfile();
+        RegularNewTabPageStation secondWindow = mPage.openNewWindowInNewProfileFast("Secondary");
+        ChromeTabbedActivity secondActivity = secondWindow.getActivity();
+        Profile secondProfile = secondWindow.getOriginalProfile();
+        CriteriaHelper.pollUiThread(
+                () ->
+                        secondActivity.getWindow().getDecorView().hasWindowFocus()
+                                && !mActivity.getWindow().getDecorView().hasWindowFocus());
+
+        String url = mActivityTestRule.getTestServer().getURL(FILE_PATH);
+        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        viewIntent.setClass(mActivity, ChromeLauncherActivity.class);
+        viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        secondWindow.startActivityTo(viewIntent).reach(WebPageStation.at(url).inNewTab());
+
+        // Bring Window 1 to front so Window 2 does not re-activate its profile via
+        // onTopResumedActivityChangedWithNative() before recreation.
+        mPage.bringWindowToFront();
+        ThreadUtils.runOnUiThreadBlocking(() -> ProfileManager.onProfileActivated(firstProfile));
+
+        // Wait for Stage.CREATED rather than Stage.RESUMED since Window 2 may be STOPPED behind
+        // Window 1 (e.g. on API 31 or maximized desktop); the ProfileProvider supplier is
+        // initialized during onCreate().
+        ChromeTabbedActivity recreatedSecond =
+                ApplicationTestUtils.waitForActivityWithClass(
+                        ChromeTabbedActivity.class, Stage.CREATED, secondActivity::recreate);
+        CriteriaHelper.pollUiThread(
+                () -> recreatedSecond.getProfileProviderSupplier().get() != null);
+        Assert.assertEquals(
+                "Recreated secondary-profile window should keep its profile.",
+                secondProfile,
+                ThreadUtils.runOnUiThreadBlocking(recreatedSecond::getOriginalProfile));
     }
 
     @Test
@@ -960,25 +1020,16 @@ public class ChromeTabbedActivityTest {
                     for (int i = 1; i < tabModel.getCount() - 1; i++) {
                         Tab curTab = tabModel.getTabAt(i);
                         Assert.assertEquals(
-                                "tabGroupId is incorrect",
-                                TAB_GROUP_ID,
-                                TabGroupId.toOptionalToken(curTab.getTabGroupId()));
+                                "tabGroupId is incorrect", TAB_GROUP_ID, curTab.getTabGroupId());
                     }
 
                     // Verify other tab group properties.
-                    Assert.assertEquals(
-                            TAB_GROUP_TITLE,
-                            tabModel.getTabGroupTitle(TabGroupId.fromRawToken(TAB_GROUP_ID)));
-                    Assert.assertEquals(
-                            0, tabModel.getTabGroupColor(TabGroupId.fromRawToken(TAB_GROUP_ID)));
+                    Assert.assertEquals(TAB_GROUP_TITLE, tabModel.getTabGroupTitle(TAB_GROUP_ID));
+                    Assert.assertEquals(0, tabModel.getTabGroupColor(TAB_GROUP_ID));
                     if (shouldApplyCollapse) {
-                        Assert.assertTrue(
-                                tabModel.getTabGroupCollapsed(
-                                        TabGroupId.fromRawToken(TAB_GROUP_ID)));
+                        Assert.assertTrue(tabModel.getTabGroupCollapsed(TAB_GROUP_ID));
                     } else {
-                        Assert.assertFalse(
-                                tabModel.getTabGroupCollapsed(
-                                        TabGroupId.fromRawToken(TAB_GROUP_ID)));
+                        Assert.assertFalse(tabModel.getTabGroupCollapsed(TAB_GROUP_ID));
                     }
                 });
     }
@@ -1570,6 +1621,32 @@ public class ChromeTabbedActivityTest {
             "TabWindowManagerSingleton.setTabWindowManagerForTesting() resets the singleton to null"
                     + " on teardown, orphaning the shared ChromeTabbedActivity from the"
                     + " TabWindowManager that created its TabModelSelector")
+    public void testRestoreTabFromClosedWindow_moveRejected_removesObserver() {
+        int windowId = 2;
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        TabWindowManagerSingleton.setTabWindowManagerForTesting(
+                                mMockTabWindowManager));
+
+        when(mMockHeadlessSelector.moveTabToWindow(any(), any(), anyInt())).thenReturn(false);
+
+        boolean success =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> mActivity.restoreTabFromClosedWindow(windowId, TEST_SESSION_ID));
+
+        Assert.assertFalse("Restoration should fail when moveTabToWindow is rejected", success);
+        ArgumentCaptor<TabObserver> observerCaptor = ArgumentCaptor.forClass(TabObserver.class);
+        verify(mMockTab).addObserver(observerCaptor.capture());
+        verify(mMockTab).removeObserver(observerCaptor.getValue());
+    }
+
+    @Test
+    @MediumTest
+    @RequiresRestart(
+            "TabWindowManagerSingleton.setTabWindowManagerForTesting() resets the singleton to null"
+                    + " on teardown, orphaning the shared ChromeTabbedActivity from the"
+                    + " TabWindowManager that created its TabModelSelector")
     public void testRecentEntryWindowTabMenuItem_recordsReopen() {
         triggerRecentEntryWindowTabMenuItem();
 
@@ -1689,5 +1766,50 @@ public class ChromeTabbedActivityTest {
                         ArgumentMatchers.any(),
                         ArgumentMatchers.anyLong(),
                         ArgumentMatchers.eq(false));
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(ChromeFeatureList.ENABLE_ANDROID_SPLIT_VIEW)
+    public void testSplitViewVisibility_ActivityStopAndStartHidesAndShowsBothPanes()
+            throws Exception {
+        // Arrange: create a foreground Split View (tab0, tab1) with tab0 active.
+        Tab tab0 = mPage.getTab();
+        RegularNewTabPageStation page1 = mPage.openNewTabFast();
+        Tab tab1 = page1.getTab();
+        TabModelSelector selector = mActivity.getTabModelSelector();
+        TabModel regularModel = selector.getModel(/* incognito= */ false);
+        SplitTabId splitTabId =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                regularModel.createSplit(
+                                        List.of(tab0, tab1),
+                                        new SplitTabVisualData(
+                                                SplitTabLayout.SIDE_BY_SIDE,
+                                                /* splitRatio= */ 0.5f)));
+        assertNotNull(splitTabId);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        regularModel.setIndex(
+                                regularModel.indexOf(tab0), TabSelectionType.FROM_USER));
+        Assert.assertFalse(ThreadUtils.runOnUiThreadBlocking(tab0::isHidden));
+        Assert.assertFalse(ThreadUtils.runOnUiThreadBlocking(tab1::isHidden));
+        Assert.assertEquals(
+                List.of(tab0, tab1),
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> selector.getForegroundTabsSupplier().get()));
+
+        // Act & Assert 1: backgrounding the Activity hides both Split View panes.
+        ChromeApplicationTestUtils.fireHomeScreenIntent(
+                ApplicationProvider.getApplicationContext());
+        CriteriaHelper.pollUiThread(() -> tab0.isHidden() && tab1.isHidden());
+
+        // Act & Assert 2: returning to Chrome shows both Split View panes.
+        ChromeApplicationTestUtils.launchChrome(ApplicationProvider.getApplicationContext());
+        CriteriaHelper.pollUiThread(() -> !tab0.isHidden() && !tab1.isHidden());
+        Assert.assertEquals(
+                List.of(tab0, tab1),
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> selector.getForegroundTabsSupplier().get()));
     }
 }

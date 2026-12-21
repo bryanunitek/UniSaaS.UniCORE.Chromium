@@ -7,11 +7,13 @@
 #import <memory>
 #import <utility>
 
+#import "base/check_deref.h"
 #import "base/functional/callback.h"
 #import "base/functional/callback_helpers.h"
 #import "base/memory/raw_ptr.h"
 #import "base/strings/utf_string_conversions.h"
 #import "base/test/gtest_util.h"
+#import "base/test/ios/wait_util.h"
 #import "base/test/mock_callback.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
@@ -19,7 +21,6 @@
 #import "base/time/time.h"
 #import "base/values.h"
 #import "components/affiliations/core/browser/fake_affiliation_service.h"
-#import "components/autofill/core/browser/data_manager/autofill_ai/personal_context_entity_metadata_manager.h"
 #import "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #import "components/autofill/core/browser/foundations/browser_autofill_manager.h"
 #import "components/autofill/core/browser/foundations/test_autofill_manager_waiter.h"
@@ -47,6 +48,7 @@
 #import "components/infobars/core/infobar_manager.h"
 #import "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #import "components/personal_context/core/mock_personal_context_eligibility_service.h"
+#import "components/security_state/core/security_state.h"
 #import "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/signin/public/identity_manager/identity_test_utils.h"
@@ -58,9 +60,6 @@
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
-#import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_service.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
-#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_extractor_java_script_feature.h"
 #import "ios/chrome/browser/personal_context/model/ios_personal_context_eligibility_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
@@ -84,19 +83,28 @@
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/web/public/js_messaging/content_world.h"
 #import "ios/web/public/js_messaging/web_frames_manager.h"
+#import "ios/web/public/navigation/navigation_item.h"
+#import "ios/web/public/security/security_style.h"
+#import "ios/web/public/security/ssl_status.h"
+#import "ios/web/public/test/fakes/fake_navigation_manager.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
 #import "ios/web/public/test/fakes/fake_web_frames_manager.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
 #import "ios/web/public/test/js_test_util.h"
+#import "ios/web/public/test/navigation_test_util.h"
 #import "ios/web/public/test/scoped_testing_web_client.h"
 #import "ios/web/public/test/task_observer_util.h"
 #import "ios/web/public/test/web_state_test_util.h"
 #import "ios/web/public/test/web_task_environment.h"
+#import "net/test/embedded_test_server/default_handlers.h"
+#import "net/test/embedded_test_server/embedded_test_server.h"
 #import "testing/gmock/include/gmock/gmock.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+#import "url/gurl.h"
+#import "url/origin.h"
 
 using personal_context::MockPersonalContextEligibilityService;
 using personal_context::PersonalContextEligibilityState;
@@ -154,9 +162,6 @@ class ChromeAutofillClientIOSTest : public PlatformTest {
         IOSChromeAffiliationServiceFactory::GetInstance(),
         base::BindOnce(
             &std::make_unique<affiliations::FakeAffiliationService>));
-    builder.AddTestingFactory(
-        GeminiServiceFactory::GetInstance(),
-        base::BindOnce(&std::make_unique<FakeGeminiService>));
     builder.AddTestingFactory(
         IOSPersonalContextEligibilityServiceFactory::GetInstance(),
         base::BindOnce([](ProfileIOS&) {
@@ -742,17 +747,6 @@ TEST_F(ChromeAutofillClientIOSTest,
   EXPECT_EQ(main_frame_manager()->forms_seen_count(), forms_seen_before + 2);
 }
 
-// Test that `GetPersonalContextEntityMetadataManager` returns the manager for
-// the profile.
-TEST_F(ChromeAutofillClientIOSTest, GetPersonalContextEntityMetadataManager) {
-  base::test::ScopedFeatureList feature_list(
-      features::kAutofillAmbientAutofillSuppression);
-  PersonalContextEntityMetadataManager* manager =
-      client().GetPersonalContextEntityMetadataManager();
-  ASSERT_NE(manager, nullptr);
-  EXPECT_NE(manager->GetSyncControllerDelegate(), nullptr);
-}
-
 // Test that suggestion updates are attributed to the form and field the popup
 // was opened for. `UpdateAutofillSuggestions()` carries no `PopupOpenArgs`, so
 // the client has to reuse the IDs captured by `ShowAutofillSuggestions()`.
@@ -780,20 +774,6 @@ TEST_F(ChromeAutofillClientIOSTest, UpdateSuggestionsKeepsFormAndFieldId) {
   EXPECT_EQ(SuggestionType::kAddressEntry, suggestions[0].type);
   EXPECT_EQ(form_id, suggestions[0].metadata.form_id);
   EXPECT_EQ(field_id, suggestions[0].metadata.field_id);
-}
-
-// Test that `IsGlicEnabled` reflects Gemini eligibility for the profile.
-TEST_F(ChromeAutofillClientIOSTest, IsGlicEnabled) {
-  base::test::ScopedFeatureList feature_list(kPageActionMenu);
-  FakeGeminiService* fake_gemini_service = static_cast<FakeGeminiService*>(
-      GeminiServiceFactory::GetForProfile(profile()));
-  ASSERT_TRUE(fake_gemini_service);
-
-  fake_gemini_service->SetIsEligible(false);
-  EXPECT_FALSE(client().IsGlicEnabled());
-
-  fake_gemini_service->SetIsEligible(true);
-  EXPECT_TRUE(client().IsGlicEnabled());
 }
 
 // Tests that `GetAiPageContent` extracts page content in default mode when
@@ -881,9 +861,10 @@ TEST_F(ChromeAutofillClientIOSTest, GetAiPageContent_Default) {
   // - `include_sensitive_payments_for_redaction`: false
   // - `extract_autofill_otp_redactions`: false
   // - `extract_password_screenshot_redactions`: true
-  EXPECT_THAT(
-      base::UTF16ToUTF8(main_frame_ptr->GetLastJavaScriptCall()),
-      HasSubstr(", true, true, false, true, false, false, false, true]);"));
+  // - `preserve_rendered_whitespace`: true
+  EXPECT_THAT(base::UTF16ToUTF8(main_frame_ptr->GetLastJavaScriptCall()),
+              HasSubstr(", true, true, false, true, false, false, false, true, "
+                        "true]);"));
   ASSERT_EQ(result->root_node().children_nodes_size(), 1);
   const optimization_guide::proto::ContentNode& form_node =
       result->root_node().children_nodes(0);
@@ -983,9 +964,10 @@ TEST_F(ChromeAutofillClientIOSTest, GetAiPageContent_Actionable) {
   // - `include_sensitive_payments_for_redaction`: false
   // - `extract_autofill_otp_redactions`: false
   // - `extract_password_screenshot_redactions`: true
-  EXPECT_THAT(
-      base::UTF16ToUTF8(main_frame_ptr->GetLastJavaScriptCall()),
-      HasSubstr(", true, true, true, true, false, false, false, true]);"));
+  // - `preserve_rendered_whitespace`: true
+  EXPECT_THAT(base::UTF16ToUTF8(main_frame_ptr->GetLastJavaScriptCall()),
+              HasSubstr(", true, true, true, true, false, false, false, true, "
+                        "true]);"));
   ASSERT_EQ(result->root_node().children_nodes_size(), 1);
   const optimization_guide::proto::ContentNode& form_node =
       result->root_node().children_nodes(0);
@@ -1244,6 +1226,43 @@ TEST_F(ChromeAutofillClientIOSTest,
   EXPECT_FALSE(client().suggestion_controller().is_showing());
 }
 
+// Tests that `GetSecurityLevelForUmaHistograms()` uses the committed item
+// rather than the visible item.
+TEST_F(ChromeAutofillClientIOSTest,
+       GetSecurityLevelForUmaHistogramsUsesCommittedItem) {
+  // Declared before `fake_web_state` so items outlive `FakeNavigationManager`.
+  auto http_item = web::NavigationItem::Create();
+  http_item->SetURL(GURL("http://example.test"));
+  http_item->GetSSL().security_style = web::SECURITY_STYLE_UNAUTHENTICATED;
+  auto blank_item = web::NavigationItem::Create();
+
+  web::FakeWebState fake_web_state;
+  fake_web_state.SetBrowserState(profile());
+  for (auto content_world : {web::ContentWorld::kIsolatedWorld,
+                             web::ContentWorld::kPageContentWorld}) {
+    fake_web_state.SetWebFramesManager(
+        content_world, std::make_unique<web::FakeWebFramesManager>());
+  }
+  auto navigation_manager = std::make_unique<web::FakeNavigationManager>();
+  web::FakeNavigationManager* navigation_manager_ptr = navigation_manager.get();
+  fake_web_state.SetNavigationManager(std::move(navigation_manager));
+  InfoBarManagerImpl::CreateForWebState(&fake_web_state);
+
+  WithFakedFromWebState<ChromeAutofillClientIOS> fake_client(
+      profile(), &fake_web_state,
+      InfoBarManagerImpl::FromWebState(&fake_web_state), /*bridge=*/nil);
+
+  navigation_manager_ptr->SetLastCommittedItem(http_item.get());
+  navigation_manager_ptr->SetVisibleItem(blank_item.get());
+  EXPECT_EQ(fake_client.GetSecurityLevelForUmaHistograms(),
+            security_state::WARNING);
+
+  navigation_manager_ptr->SetLastCommittedItem(blank_item.get());
+  navigation_manager_ptr->SetVisibleItem(http_item.get());
+  EXPECT_EQ(fake_client.GetSecurityLevelForUmaHistograms(),
+            security_state::NONE);
+}
+
 class ChromeAutofillClientIOSPrivatePassRecordTypeTest
     : public ChromeAutofillClientIOSTest,
       public testing::WithParamInterface<EntityInstance::RecordType> {};
@@ -1297,6 +1316,154 @@ TEST_P(ChromeAutofillClientIOSPrivatePassRecordTypeTest,
       test::GetPassportEntityInstance({.record_type = GetParam()}));
   ASSERT_TRUE(params.has_value());
   EXPECT_FALSE(params->show_explicit_decline_button);
+}
+
+// Holds `ScopedFeatureList` so it is initialized before and destroyed after
+// `ChromeAutofillClientIOSTest`'s `web::WebTaskEnvironment`.
+struct ScopedOriginFeatureList {
+  explicit ScopedOriginFeatureList(bool enabled) {
+    feature_list.InitWithFeatureState(kAutofillUseMainFrameSecurityOriginIos,
+                                      enabled);
+  }
+  base::test::ScopedFeatureList feature_list;
+};
+
+class ChromeAutofillClientIOSOriginTest
+    : public testing::WithParamInterface<bool>,
+      private ScopedOriginFeatureList,
+      public ChromeAutofillClientIOSTest {
+ public:
+  ChromeAutofillClientIOSOriginTest() : ScopedOriginFeatureList(GetParam()) {}
+
+  bool UseMainFrameSecurityOrigin() const { return GetParam(); }
+
+ protected:
+  // Configures `fake_web_state` with the test profile, `committed_url`, an
+  // `InfoBarManagerImpl`, and empty `FakeWebFramesManager`s in both content
+  // worlds, returning the Autofill world's `FakeWebFramesManager`.
+  web::FakeWebFramesManager& SetUpFakeWebState(
+      web::FakeWebState& fake_web_state,
+      const GURL& committed_url) {
+    fake_web_state.SetBrowserState(profile());
+    fake_web_state.SetCurrentURL(committed_url);
+    for (auto content_world : {web::ContentWorld::kIsolatedWorld,
+                               web::ContentWorld::kPageContentWorld}) {
+      fake_web_state.SetWebFramesManager(
+          content_world, std::make_unique<web::FakeWebFramesManager>());
+    }
+    InfoBarManagerImpl::CreateForWebState(&fake_web_state);
+    return CHECK_DEREF(static_cast<web::FakeWebFramesManager*>(
+        AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+            &fake_web_state)));
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(, ChromeAutofillClientIOSOriginTest, testing::Bool());
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns the main
+// frame's opaque security origin when the kill switch is enabled, and falls
+// back to the URL-derived origin when disabled.
+TEST_P(ChromeAutofillClientIOSOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_OpaqueMainFrameOrigin) {
+  const GURL committed_url("https://example.test/checkout");
+  web::FakeWebState fake_web_state;
+  web::FakeWebFramesManager& frames_manager =
+      SetUpFakeWebState(fake_web_state, committed_url);
+  frames_manager.AddWebFrame(web::FakeWebFrame::CreateMainWebFrame(
+      /*security_origin=*/url::Origin()));
+
+  WithFakedFromWebState<ChromeAutofillClientIOS> fake_client(
+      profile(), &fake_web_state,
+      InfoBarManagerImpl::FromWebState(&fake_web_state), /*bridge=*/nil);
+
+  const url::Origin origin =
+      fake_client.GetLastCommittedPrimaryMainFrameOrigin();
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_TRUE(origin.opaque());
+  } else {
+    EXPECT_EQ(origin, url::Origin::Create(committed_url));
+  }
+}
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns the main
+// frame's tuple security origin when the kill switch is enabled, and falls
+// back to the URL-derived origin when disabled.
+TEST_P(ChromeAutofillClientIOSOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_TupleMainFrameOrigin) {
+  const GURL committed_url("https://url.test/checkout");
+  const url::Origin frame_origin =
+      url::Origin::Create(GURL("https://frame.test"));
+  web::FakeWebState fake_web_state;
+  web::FakeWebFramesManager& frames_manager =
+      SetUpFakeWebState(fake_web_state, committed_url);
+  frames_manager.AddWebFrame(
+      web::FakeWebFrame::CreateMainWebFrame(frame_origin));
+
+  WithFakedFromWebState<ChromeAutofillClientIOS> fake_client(
+      profile(), &fake_web_state,
+      InfoBarManagerImpl::FromWebState(&fake_web_state), /*bridge=*/nil);
+
+  const url::Origin origin =
+      fake_client.GetLastCommittedPrimaryMainFrameOrigin();
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_EQ(origin, frame_origin);
+  } else {
+    EXPECT_EQ(origin, url::Origin::Create(committed_url));
+  }
+}
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns an opaque
+// origin when no main frame is available and the kill switch is enabled, and
+// falls back to the URL-derived origin when disabled.
+TEST_P(ChromeAutofillClientIOSOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_NoMainFrame) {
+  const GURL committed_url("https://example.test/checkout");
+  web::FakeWebState fake_web_state;
+  SetUpFakeWebState(fake_web_state, committed_url);
+
+  WithFakedFromWebState<ChromeAutofillClientIOS> fake_client(
+      profile(), &fake_web_state,
+      InfoBarManagerImpl::FromWebState(&fake_web_state), /*bridge=*/nil);
+
+  const url::Origin origin =
+      fake_client.GetLastCommittedPrimaryMainFrameOrigin();
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_TRUE(origin.opaque());
+  } else {
+    EXPECT_EQ(origin, url::Origin::Create(committed_url));
+  }
+}
+
+// Tests that a CSP-sandboxed main frame loaded in WKWebView produces an opaque
+// origin from `GetLastCommittedPrimaryMainFrameOrigin()` when the kill switch
+// is enabled, and falls back to the URL-derived origin when disabled.
+TEST_P(ChromeAutofillClientIOSOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_CspSandboxedMainFrame) {
+  net::EmbeddedTestServer test_server;
+  net::test_server::RegisterDefaultHandlers(&test_server);
+  ASSERT_TRUE(test_server.Start());
+
+  const GURL sandboxed_url = test_server.GetURL(
+      "/set-header?Content-Security-Policy:%20sandbox%20allow-scripts");
+  web::test::LoadUrl(web_state(), sandboxed_url);
+  ASSERT_TRUE(web::test::WaitForPageToFinishLoading(web_state()));
+
+  web::WebFramesManager* frames_manager =
+      AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(
+          web_state());
+  ASSERT_TRUE(frames_manager);
+  ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+      base::test::ios::kWaitForPageLoadTimeout, ^{
+        return frames_manager->GetMainWebFrame() != nullptr;
+      }));
+
+  ASSERT_EQ(client().GetLastCommittedPrimaryMainFrameURL(), sandboxed_url);
+  const url::Origin origin = client().GetLastCommittedPrimaryMainFrameOrigin();
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_TRUE(origin.opaque());
+  } else {
+    EXPECT_EQ(origin, url::Origin::Create(sandboxed_url));
+  }
 }
 
 }  // namespace autofill

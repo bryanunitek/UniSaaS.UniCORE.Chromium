@@ -6,13 +6,17 @@
 
 #import <AuthenticationServices/AuthenticationServices.h>
 
+#import <cstdint>
+#import <optional>
 #import <vector>
 
 #import "base/apple/foundation_util.h"
 #import "base/check.h"
+#import "base/not_fatal_until.h"
+#import "base/numerics/safe_conversions.h"
 #import "base/time/time.h"
 #import "components/trusted_vault/trusted_vault_key_and_version.h"
-#import "components/webauthn/core/browser/passkey_model_utils.h"
+#import "device/fido/public/fido_constants.h"
 #import "ios/chrome/common/credential_provider/credential.h"
 #import "ios/chrome/common/credential_provider/net_util.h"
 #import "ios/chrome/credential_provider_extension/passkey_util.h"
@@ -23,6 +27,24 @@ namespace {
 // The maximum time elapsed since a password was used to consider it for a
 // passkey upgrade prompt.
 constexpr base::TimeDelta kPasskeyUpgradeRecencyThreshold = base::Minutes(5);
+
+// Returns whether `algorithm` is supported for passkey creation in CPE.
+// Note: CPE does not initialize `base::FeatureList`, so P-384 creation is
+// gated via `IsPasskeyP384CreateEnabled()` (mirrored from Chrome through App
+// Group UserDefaults) instead of `passkey_model_utils::IsSupportedAlgorithm()`.
+// LINT.IfChange(IsAlgorithmSupportedForPasskeyCreation)
+bool IsAlgorithmSupportedForPasskeyCreation(int32_t algorithm) {
+  if (algorithm ==
+      base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs256)) {
+    return true;
+  }
+  if (algorithm ==
+      base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs384)) {
+    return IsPasskeyP384CreateEnabled() && IsPasskeyP384AssertEnabled();
+  }
+  return false;
+}
+// LINT.ThenChange(//components/webauthn/core/browser/passkey_model_utils.cc:IsSupportedAlgorithm)
 }  // namespace
 
 @interface PasskeyRequestDetails ()
@@ -61,6 +83,9 @@ constexpr base::TimeDelta kPasskeyUpgradeRecencyThreshold = base::Minutes(5);
   PRFData* _prf;
   // Caches whether the registration request supports the large blob extension.
   BOOL _largeBlobCheckSupported;
+  // The selected COSE signing algorithm for passkey registration, or
+  // `std::nullopt` if none of the requested algorithms are supported.
+  std::optional<device::CoseAlgorithmIdentifier> _selectedAlgorithm;
 }
 
 // Checks if Large Blob support is requested from the registration input.
@@ -116,15 +141,18 @@ constexpr base::TimeDelta kPasskeyUpgradeRecencyThreshold = base::Minutes(5);
         passkeyCredentialRequest.userVerificationPreference,
         isBiometricAuthenticationEnabled, isConditionalCreate);
 
-    NSArray<NSNumber*>* supportedAlgorithms = [passkeyCredentialRequest
-                                                   .supportedAlgorithms
-        filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(
-                                                     NSNumber* algorithm,
-                                                     NSDictionary* bindings) {
-          return webauthn::passkey_model_utils::IsSupportedAlgorithm(
-              algorithm.intValue);
-        }]];
-    self.algorithmIsSupported = supportedAlgorithms.count > 0;
+    for (NSNumber* algorithm in passkeyCredentialRequest.supportedAlgorithms) {
+      const NSInteger algorithmValue = algorithm.integerValue;
+      if (base::IsValueInRangeForNumericType<int32_t>(algorithmValue)) {
+        const int32_t coseAlgorithm = static_cast<int32_t>(algorithmValue);
+        if (IsAlgorithmSupportedForPasskeyCreation(coseAlgorithm)) {
+          _selectedAlgorithm =
+              static_cast<device::CoseAlgorithmIdentifier>(coseAlgorithm);
+          break;
+        }
+      }
+    }
+    self.algorithmIsSupported = _selectedAlgorithm.has_value();
 
     ASPasskeyCredentialIdentity* identity =
         base::apple::ObjCCastStrict<ASPasskeyCredentialIdentity>(
@@ -169,10 +197,14 @@ constexpr base::TimeDelta kPasskeyUpgradeRecencyThreshold = base::Minutes(5);
     // Initialize prfInputs with a non nil empty array to check for support.
     prfInputs = [NSArray array];
   }
+  CHECK(_selectedAlgorithm.has_value(), base::NotFatalUntil::M165);
+  if (!_selectedAlgorithm.has_value()) {
+    return nil;
+  }
   PasskeyCreationOutput passkeyCreationOutput = PerformPasskeyCreation(
       self.clientDataHash, self.relyingPartyIdentifier, self.userName,
-      self.userHandle, gaia, std::move(trustedVaultKeys), prfInputs,
-      didCompleteUserVerification);
+      self.userHandle, gaia, std::move(trustedVaultKeys), *_selectedAlgorithm,
+      prfInputs, didCompleteUserVerification);
   if (passkeyCreationOutput.credential) {
     if ([passkeyCreationOutput.prf_outputs count]) {
       PRFOutputValues* prfOutputValues =
@@ -263,7 +295,7 @@ constexpr base::TimeDelta kPasskeyUpgradeRecencyThreshold = base::Minutes(5);
   NSUInteger credentialIndex = [credentials indexOfObjectPassingTest:^BOOL(
                                                 id<Credential> credential,
                                                 NSUInteger idx, BOOL* stop) {
-    return credential.isPasskey &&
+    return credential.isPasskey && !credential.hidden &&
            [credential.rpId isEqualToString:self.relyingPartyIdentifier] &&
            [self.excludedCredentials containsObject:credential.credentialId];
   }];

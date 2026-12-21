@@ -8,27 +8,15 @@
 #include <vector>
 
 #include "base/android/callback_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/flat_set.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "components/tabs/public/tab_interface.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 
-namespace jni_zero {
-template <>
-inline std::vector<TabAndroid*> FromJniType<std::vector<TabAndroid*>>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_object) {
-  if (!j_object) {
-    return {};
-  }
-  return FromJniCollection<std::vector<TabAndroid*>>(env, j_object);
-}
-}  // namespace jni_zero
-
-// Must come after all headers that specialize FromJniType() / ToJniType().
+// Must come after all headers that specialize FromJniTrait / ToJniTrait.
 #include "chrome/browser/glic/android/jni_headers/GlicTabPickerBridge_jni.h"
 
 namespace glic {
@@ -92,7 +80,7 @@ void GlicTabPickerBridge::OpenTabPicker(
     }
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto on_picker_done =
       base::BindOnce(&OnTabPickerCompleted, already_selected_tabs,
                      sharing_manager, std::move(on_complete_callback));

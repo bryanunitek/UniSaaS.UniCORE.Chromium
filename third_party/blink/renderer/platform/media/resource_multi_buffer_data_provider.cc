@@ -36,6 +36,8 @@
 #include "third_party/blink/renderer/platform/media/cache_util.h"
 #include "third_party/blink/renderer/platform/media/resource_fetch_context.h"
 #include "third_party/blink/renderer/platform/media/url_index.h"
+#include "third_party/blink/renderer/platform/network/http_names.h"
+#include "third_party/blink/renderer/platform/network/http_parsers.h"
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 
@@ -84,6 +86,56 @@ bool IsInvalidTargetUrlError(int reason) {
          reason == net::ERR_DISALLOWED_URL_SCHEME ||
          reason == net::ERR_UNKNOWN_URL_SCHEME ||
          reason == net::ERR_UNSAFE_PORT;
+}
+
+// An unmodified `fetch(event.request)` passthrough inside a service worker
+// preserves the privileged no-CORS `Range` header set by `Start()`, so
+// `response.HasRangeRequested()` is true and `GetServiceWorkerResponseSource()`
+// is `kNetwork` or `kHttpCache` (or `kUnspecified` when a `RaceNetworkRequest`
+// wins the race, since it forwards the browser's unmodified network response
+// directly with `was_fetched_via_service_worker = true`). Any `RequestInit`
+// modification (such as changing `credentials`, `method`, `body`, `headers`,
+// `cache`, or `referrerPolicy`) or header mutation strips `Range` per the Fetch
+// spec (and constructed `new Response()` responses also leave
+// `HasRangeRequested()` false). `CacheStorage` responses (`kCacheStorage`) may
+// persist `HasRangeRequested() == true` from an earlier load, so they are
+// always treated as unverified because they cannot be verified to match the
+// live request's parameters.
+bool IsUnverifiedOpaqueServiceWorkerResponse(const WebURLResponse& response,
+                                             bool is_cors_cross_origin) {
+  if (!is_cors_cross_origin || !response.WasFetchedViaServiceWorker()) {
+    return false;
+  }
+  if (response.HasRangeRequested() &&
+      response.GetServiceWorkerResponseSource() !=
+          network::mojom::FetchResponseSource::kCacheStorage) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(
+      media::kDisallowMixedOpaqueMediaResponses);
+}
+
+// Unverified opaque service worker responses are only allowed as a single
+// initial stream from byte 0; any follow-up or spliced response must be
+// rejected before length checks (crbug.com/587488702, crbug.com/594611406).
+bool IsDisallowedOpaqueServiceWorkerFollowUp(
+    const UrlData& old_url_data,
+    const UrlData& destination_url_data,
+    bool is_unverified_response,
+    int64_t byte_pos,
+    bool has_buffered_data) {
+  if (!is_unverified_response &&
+      !old_url_data.HasUnverifiedOpaqueServiceWorkerResponse() &&
+      !destination_url_data.HasUnverifiedOpaqueServiceWorkerResponse()) {
+    return false;
+  }
+  if (byte_pos <= 0 && !has_buffered_data &&
+      !old_url_data.data_origin().has_value() &&
+      !destination_url_data.data_origin().has_value()) {
+    return false;
+  }
+  return base::FeatureList::IsEnabled(
+      media::kDisallowMixedOpaqueMediaResponses);
 }
 
 }  // namespace
@@ -374,14 +426,33 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
                                    : redirect_state_.redirects_to;
   bool is_service_worker_substituted =
       redirect_state_.had_service_worker_redirect;
+  const bool is_basic_or_default_response =
+      response.GetType() == network::mojom::FetchResponseType::kBasic ||
+      response.GetType() == network::mojom::FetchResponseType::kDefault;
+  bool has_trusted_service_worker_url_list = false;
   KURL response_url;
   if (was_fetched_via_service_worker) {
     was_fetched_via_service_worker_ = true;
     if (response.HasUrlListViaServiceWorker()) {
-      response_url = response.ResponseUrl();
-      if (!EqualIgnoringFragmentIdentifier(
-              KURL(response.InitialUrlViaServiceWorker()), hop_request_url)) {
+      const KURL sw_response_url = response.ResponseUrl();
+      // A `kBasic` or `kDefault` service worker response is either same-origin
+      // or a synthetic `new Response()`. Passing a synthetic `new Response()`
+      // through `fetch(cross_origin_url)` (and Cache Storage) copies the
+      // request URL onto its URL list even though the service worker authored
+      // the bytes. Ignore cross-origin URLs on such responses (treating them
+      // like a direct `new Response()` with a null `KURL()`) so they cannot
+      // claim a cross-origin `data_origin_` (crbug.com/597761671).
+      if (is_basic_or_default_response && sw_response_url.IsValid() &&
+          !old_url_data->security_origin()->IsSameOriginWith(
+              SecurityOrigin::Create(sw_response_url).get())) {
         is_service_worker_substituted = true;
+      } else {
+        has_trusted_service_worker_url_list = true;
+        response_url = sw_response_url;
+        if (!EqualIgnoringFragmentIdentifier(
+                KURL(response.InitialUrlViaServiceWorker()), hop_request_url)) {
+          is_service_worker_substituted = true;
+        }
       }
     } else {
       is_service_worker_substituted = true;
@@ -464,32 +535,39 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
   const bool is_cors_cross_origin =
       is_opaque_response || (cors_mode_ == UrlData::CORS_UNSPECIFIED &&
                              request_has_unindexed_cross_origin_redirect);
-  const bool destination_has_cross_origin_redirect =
-      request_has_unindexed_cross_origin_redirect ||
-      (migrating_url_data && old_url_data->has_cross_origin_redirect());
-  const bool destination_is_cors_cross_origin =
-      is_cors_cross_origin ||
-      (migrating_url_data && old_url_data->is_cors_cross_origin());
-  const bool destination_was_fetched_via_service_worker =
-      has_service_worker_involvement ||
-      (migrating_url_data && old_url_data->HasOpaqueServiceWorkerResponse());
-  const bool cross_origin_failure = destination_is_cors_cross_origin ||
-                                    (cors_mode_ == UrlData::CORS_UNSPECIFIED &&
-                                     redirect_state_.has_cross_origin_redirect);
+  const bool is_unverified_opaque_service_worker_response =
+      IsUnverifiedOpaqueServiceWorkerResponse(response, is_cors_cross_origin);
+  const UrlData::DataOriginInfo response_origin_info{
+      .origin = response_url,
+      .is_cors_cross_origin = is_cors_cross_origin,
+      .has_cross_origin_redirect = redirect_state_.has_cross_origin_redirect,
+      .was_fetched_via_service_worker = has_service_worker_involvement,
+      .is_unverified_opaque_service_worker_response =
+          is_unverified_opaque_service_worker_response,
+      .request_include_credentials = response.RequestIncludeCredentials(),
+  };
+  UrlData::DataOriginInfo destination_origin_info = response_origin_info;
+  destination_origin_info.has_cross_origin_redirect =
+      request_has_unindexed_cross_origin_redirect;
+  if (migrating_url_data) {
+    destination_origin_info.MergeRedirectFlagsFrom(*old_url_data);
+  }
+  const bool cross_origin_failure =
+      destination_origin_info.is_cors_cross_origin ||
+      (cors_mode_ == UrlData::CORS_UNSPECIFIED &&
+       redirect_state_.has_cross_origin_redirect);
   const bool has_missing_response_url =
-      (!was_fetched_via_service_worker ||
-       response.HasUrlListViaServiceWorker() || is_opaque_response) &&
+      (!was_fetched_via_service_worker || has_trusted_service_worker_url_list ||
+       is_opaque_response) &&
       !response_url.IsValid();
 
   if (has_missing_response_url ||
-      !old_url_data->CanAcceptDataFrom(
-          response_url, is_cors_cross_origin,
-          redirect_state_.has_cross_origin_redirect,
-          has_service_worker_involvement) ||
-      !destination_url_data->CanAcceptDataFrom(
-          response_url, destination_is_cors_cross_origin,
-          destination_has_cross_origin_redirect,
-          destination_was_fetched_via_service_worker)) {
+      IsDisallowedOpaqueServiceWorkerFollowUp(
+          *old_url_data, *destination_url_data,
+          is_unverified_opaque_service_worker_response, byte_pos(),
+          HasBufferedData()) ||
+      !old_url_data->CanAcceptDataFrom(response_origin_info) ||
+      !destination_url_data->CanAcceptDataFrom(destination_origin_info)) {
     FailForInvalidResponse(cross_origin_failure);
     return;  // "this" may be deleted now.
   }
@@ -534,10 +612,8 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
       case kHttpOK: {
         const bool has_content_encoding =
             HasNonIdentityContentEncoding(response);
-        if (!VerifyOkResponse(*destination_url_data, content_length,
-                              has_content_encoding,
-                              destination_is_cors_cross_origin,
-                              destination_was_fetched_via_service_worker)) {
+        if (!VerifyOkResponse(*destination_url_data, destination_origin_info,
+                              content_length, has_content_encoding)) {
           FailForInvalidResponse(cross_origin_failure);
           return;  // "this" may be deleted now.
         }
@@ -557,8 +633,8 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
         break;
       }
       case kHttpRangeNotSatisfiable:
-        if (!VerifyRangeNotSatisfiableResponse(
-                *destination_url_data, destination_is_cors_cross_origin)) {
+        if (!VerifyRangeNotSatisfiableResponse(*destination_url_data,
+                                               destination_origin_info)) {
           FailForInvalidResponse(cross_origin_failure);
           return;  // "this" may be deleted now.
         }
@@ -590,16 +666,15 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
   bytes_to_discard_ = bytes_to_discard;
   destination_url_data->set_length(resolved_length);
   destination_url_data->set_encoded_content_length(encoded_content_length);
-  destination_url_data->SetDataOrigin(
-      response_url, destination_is_cors_cross_origin,
-      destination_has_cross_origin_redirect,
-      destination_was_fetched_via_service_worker);
-  if ((destination_is_cors_cross_origin && is_service_worker_substituted) ||
+  destination_url_data->SetDataOrigin(destination_origin_info);
+  if ((destination_origin_info.is_cors_cross_origin &&
+       is_service_worker_substituted) ||
       (migrating_url_data &&
        old_url_data->HasOpaqueServiceWorkerSubstitution())) {
     destination_url_data->set_has_opaque_service_worker_substitution();
   }
-  if (range_supported) {
+  if (range_supported &&
+      !destination_origin_info.is_unverified_opaque_service_worker_response) {
     destination_url_data->set_range_supported();
   }
 
@@ -623,10 +698,7 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
       response.TimingAllowPassed());
   destination_url_data =
       url_data_->url_index()->TryInsert(destination_url_data);
-  CHECK(destination_url_data->CanAcceptDataFrom(
-      response_url, destination_is_cors_cross_origin,
-      destination_has_cross_origin_redirect,
-      destination_was_fetched_via_service_worker));
+  CHECK(destination_url_data->CanAcceptDataFrom(destination_origin_info));
 
   // Only used for metrics.
   {
@@ -638,9 +710,13 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
       // probably accurate enough for metrics.
       destination_url_data->set_has_access_control();
     }
-
-    destination_url_data->set_mime_type(response.MimeType().Utf8());
   }
+
+  const auto content_type_options = ParseContentTypeOptionsHeader(
+      response.HttpHeaderField(http_names::kXContentTypeOptions));
+  destination_url_data->set_mime_type(response.MimeType().Utf8());
+  destination_url_data->set_has_nosniff(content_type_options ==
+                                        kContentTypeOptionsNosniff);
 
   if (destination_url_data != url_data_.get()) {
     // At this point, we've encountered a redirect, or found a better url data
@@ -662,10 +738,7 @@ void ResourceMultiBufferDataProvider::DidReceiveResponse(
     if (!weak_this) {
       return;  // "this" may be deleted now.
     }
-    CHECK(destination_url_data->CanAcceptDataFrom(
-        response_url, destination_is_cors_cross_origin,
-        destination_has_cross_origin_redirect,
-        destination_was_fetched_via_service_worker));
+    CHECK(destination_url_data->CanAcceptDataFrom(destination_origin_info));
   }
 
   if (end_of_file) {
@@ -962,15 +1035,14 @@ bool ResourceMultiBufferDataProvider::VerifyPartialResponse(
 
 bool ResourceMultiBufferDataProvider::VerifyOkResponse(
     const UrlData& destination_url_data,
+    const UrlData::DataOriginInfo& origin_info,
     int64_t content_length,
-    bool has_content_encoding,
-    bool is_cors_cross_origin,
-    bool was_fetched_via_service_worker) const {
+    bool has_content_encoding) const {
   // Opaque service worker responses at non-zero offsets must be 206 Partial
   // Content rather than 200 OK, so a service worker cannot strip the Range
   // header on a follow-up request to probe resource lengths.
-  if (is_cors_cross_origin && was_fetched_via_service_worker &&
-      byte_pos() > 0) {
+  if (origin_info.is_cors_cross_origin &&
+      origin_info.was_fetched_via_service_worker && byte_pos() > 0) {
     return false;
   }
 
@@ -995,10 +1067,10 @@ bool ResourceMultiBufferDataProvider::VerifyOkResponse(
 
 bool ResourceMultiBufferDataProvider::VerifyRangeNotSatisfiableResponse(
     const UrlData& destination_url_data,
-    bool is_cors_cross_origin) const {
+    const UrlData::DataOriginInfo& origin_info) const {
   // Reject opaque 416 responses so cross-origin error statuses cannot be used
   // to infer resource lengths.
-  if (is_cors_cross_origin) {
+  if (origin_info.is_cors_cross_origin) {
     return false;
   }
 

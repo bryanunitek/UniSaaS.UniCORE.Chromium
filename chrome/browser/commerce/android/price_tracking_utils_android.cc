@@ -2,25 +2,20 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "components/commerce/core/price_tracking_utils.h"
+
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/commerce/shopping_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
-#include "components/bookmarks/browser/bookmark_utils.h"
-#include "components/commerce/core/price_tracking_utils.h"
 #include "components/commerce/core/shopping_service.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/commerce/android/shopping_service_jni/PriceTrackingUtils_jni.h"
-
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
-using base::android::ScopedJavaLocalRef;
 
 namespace commerce {
 
@@ -41,8 +36,7 @@ static void JNI_PriceTrackingUtils_SetPriceTrackingStateForBookmark(
   CHECK(service);
   CHECK(model);
 
-  const bookmarks::BookmarkNode* node =
-      bookmarks::GetBookmarkNodeByID(model, bookmark_id);
+  const bookmarks::BookmarkNode* node = model->GetNodeById(bookmark_id);
 
   SetPriceTrackingStateForBookmark(service, model, node, enabled,
                                    std::move(callback),
@@ -64,8 +58,7 @@ static void JNI_PriceTrackingUtils_IsBookmarkPriceTracked(
   CHECK(service);
   CHECK(model);
 
-  const bookmarks::BookmarkNode* node =
-      bookmarks::GetBookmarkNodeByID(model, bookmark_id);
+  const bookmarks::BookmarkNode* node = model->GetNodeById(bookmark_id);
 
   IsBookmarkPriceTracked(service, model, node, std::move(callback));
 }

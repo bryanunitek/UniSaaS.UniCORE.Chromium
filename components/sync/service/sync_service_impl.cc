@@ -78,7 +78,6 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/device_info.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/memory/scoped_refptr.h"
@@ -87,6 +86,7 @@
 #include "components/sync/android/sync_service_android_bridge.h"
 #include "components/sync/model/crypto/nigori.h"
 #include "components/sync/protocol/nigori_specifics.pb.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace syncer {
@@ -799,7 +799,7 @@ std::unique_ptr<SyncEngine> SyncServiceImpl::ResetEngine(
 }
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject> SyncServiceImpl::GetJavaObject() {
+jni_zero::ScopedJavaLocalRef<jobject> SyncServiceImpl::GetJavaObject() {
   if (!sync_service_android_) {
     // Not `identity_manager_`, which is null if local sync is enabled: the Java
     // counterpart needs the accounts regardless of that.
@@ -1326,7 +1326,7 @@ void SyncServiceImpl::OnConfigureDone(
   // Update configured data types and start handling incoming invalidations. The
   // order is important to guarantee that data types are configured to prevent
   // filtering out invalidations.
-  UpdateDataTypesForInvalidations();
+  UpdateInterestedDataTypes();
   engine_->StartHandlingInvalidations();
 
   if (migrator_.get() && migrator_->state() != BackendMigrator::IDLE) {
@@ -1923,7 +1923,7 @@ bool SyncServiceImpl::UseTransportOnlyMode() const {
   return !IsSyncFeatureEnabled() && !IsLocalSyncEnabled();
 }
 
-void SyncServiceImpl::UpdateDataTypesForInvalidations() {
+void SyncServiceImpl::UpdateInterestedDataTypes() {
   // Wait for configuring data types. This is needed to consider proxy types
   // which become known during configuration.
   if (!data_type_manager_ ||
@@ -2047,35 +2047,30 @@ void SyncServiceImpl::OnAccountsInCookieUpdated(
 
 void SyncServiceImpl::OnPrimaryAccountChanged(
     const signin::PrimaryAccountChangeEvent& event_details) {
-  // When setting the primary account (at either ConsentLevel), record metrics.
-  for (signin::ConsentLevel consent_level :
-       {signin::ConsentLevel::kSignin, signin::ConsentLevel::kSync}) {
-    switch (event_details.GetEventTypeFor(consent_level)) {
-      case signin::PrimaryAccountChangeEvent::Type::kNone:
-      case signin::PrimaryAccountChangeEvent::Type::kCleared:
-        break;
-      case signin::PrimaryAccountChangeEvent::Type::kSet:
-        CHECK(event_details.GetSetPrimaryAccountAccessPoint().has_value());
-        signin_metrics::AccessPoint access_point =
-            event_details.GetSetPrimaryAccountAccessPoint().value();
+  switch (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin)) {
+    case signin::PrimaryAccountChangeEvent::Type::kNone:
+      break;
+    case signin::PrimaryAccountChangeEvent::Type::kSet: {
+      CHECK(event_details.GetSetPrimaryAccountAccessPoint().has_value());
+      signin_metrics::AccessPoint access_point =
+          event_details.GetSetPrimaryAccountAccessPoint().value();
 
-        // The history opt-in state can only be queried after sync's internal
-        // account state has been updated. That may or may not have happened
-        // yet; depends on the order of IdentityManager observers
-        // (SyncServiceImpl vs SyncAuthManager).
-        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-            FROM_HERE,
-            base::BindOnce(
-                &SyncServiceImpl::RecordHistoryOptInStateOnSigninHistograms,
-                weak_factory_.GetWeakPtr(), access_point, consent_level));
+      // The history opt-in state can only be queried after sync's internal
+      // account state has been updated. That may or may not have happened
+      // yet; depends on the order of IdentityManager observers
+      // (SyncServiceImpl vs SyncAuthManager).
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              &SyncServiceImpl::RecordHistoryOptInStateOnSigninHistograms,
+              weak_factory_.GetWeakPtr(), access_point));
+      break;
     }
-  }
-
-  if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
-      signin::PrimaryAccountChangeEvent::Type::kCleared) {
-    MaybeClearAccountKeyedPreferences(
-        identity_manager_, identity_manager_->GetAccountsInCookieJar(),
-        *user_settings_);
+    case signin::PrimaryAccountChangeEvent::Type::kCleared:
+      MaybeClearAccountKeyedPreferences(
+          identity_manager_, identity_manager_->GetAccountsInCookieJar(),
+          *user_settings_);
+      break;
   }
 }
 
@@ -2284,7 +2279,7 @@ void SyncServiceImpl::SetInvalidationsForSessionsEnabled(bool enabled) {
           kAlwaysRegisterSessionsInvalidationsAndroid)) {
     return;
   }
-  UpdateDataTypesForInvalidations();
+  UpdateInterestedDataTypes();
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -2329,7 +2324,7 @@ void SyncServiceImpl::SendExplicitPassphraseToPlatformClientImpl() {
   int32_t byte_size = proto.ByteSizeLong();
   std::vector<uint8_t> bytes(byte_size);
   proto.SerializeToArray(bytes.data(), byte_size);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   Java_ExplicitPassphrasePlatformClient_setExplicitDecryptionPassphrase(
       env, GetAccountInfo(), base::android::ToJavaByteArray(env, bytes));
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -2461,10 +2456,9 @@ void SyncServiceImpl::RemoveClientFromServer() const {
 }
 
 void SyncServiceImpl::RecordHistoryOptInStateOnSigninHistograms(
-    signin_metrics::AccessPoint access_point,
-    signin::ConsentLevel consent_level) {
+    signin_metrics::AccessPoint access_point) {
   signin_metrics::RecordHistoryOptInStateOnSignin(
-      access_point, consent_level,
+      access_point,
       user_settings_->GetSelectedTypes().Has(UserSelectableType::kHistory));
 }
 

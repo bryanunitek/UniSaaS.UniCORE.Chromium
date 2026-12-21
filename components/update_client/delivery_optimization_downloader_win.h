@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_UPDATE_CLIENT_DELIVERY_OPTIMIZATION_DOWNLOADER_WIN_H_
 #define COMPONENTS_UPDATE_CLIENT_DELIVERY_OPTIMIZATION_DOWNLOADER_WIN_H_
 
+#include <unknwn.h>
 #include <windows.h>
 
 #include <deliveryoptimization.h>
@@ -12,18 +13,22 @@
 #include <stdint.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
 
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/sequence_checker.h"
+#include "base/thread_annotations.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/types/pass_key.h"
+#include "components/update_client/cancellation.h"
 #include "components/update_client/crx_downloader.h"
 
 namespace base {
@@ -33,6 +38,8 @@ class SequencedTaskRunner;
 class GURL;
 
 namespace update_client {
+
+class DeliveryOptimizationDownloaderWinMockTest;
 
 // When enabled, the Windows CRX downloader chain is
 // Delivery Optimization -> BITS -> URL fetcher, instead of BITS -> URL fetcher.
@@ -54,9 +61,31 @@ BASE_DECLARE_FEATURE(kDeliveryOptimizationDownloader);
 // handles all client COM interaction with the DO service.
 class DeliveryOptimizationDownloader : public CrxDownloader {
  public:
-  explicit DeliveryOptimizationDownloader(
+  // Creates an `IDOManager` instance with its proxy blanket configured on
+  // the COM sequence.
+  using DeliveryOptimizationManagerFactory =
+      base::RepeatingCallback<HRESULT(Microsoft::WRL::ComPtr<IDOManager>*)>;
+
+  // Applies the COM impersonation proxy blanket to an `IDODownload` proxy.
+  using ProxyBlanketSetter = base::RepeatingCallback<HRESULT(IUnknown*)>;
+
+  // Constructs a Delivery Optimization downloader. When
+  // `allow_updates_on_metered_connection` is false, downloads are configured
+  // with `DODownloadCostPolicy_Unrestricted`.
+  DeliveryOptimizationDownloader(scoped_refptr<CrxDownloader> successor,
+                                 const std::string& prod_id,
+                                 bool allow_updates_on_metered_connection);
+
+  // Constructs a Delivery Optimization downloader with custom
+  // `DeliveryOptimizationManagerFactory` and `ProxyBlanketSetter` callbacks
+  // for tests.
+  DeliveryOptimizationDownloader(
+      base::PassKey<DeliveryOptimizationDownloaderWinMockTest>,
       scoped_refptr<CrxDownloader> successor,
-      const std::string& prod_id);
+      const std::string& prod_id,
+      bool allow_updates_on_metered_connection,
+      DeliveryOptimizationManagerFactory do_manager_factory,
+      ProxyBlanketSetter proxy_blanket_setter);
 
   // Pure helpers used by the state machine. Exposed for testing.
   //
@@ -78,23 +107,67 @@ class DeliveryOptimizationDownloader : public CrxDownloader {
                                    int64_t* downloaded_bytes,
                                    int64_t* total_bytes);
 
+  // Returns true if `error` comes from an HTTP response whose status
+  // `DODownloadProperty_HttpStatusCode` may reflect.
+  static bool IsHttpRelatedError(HRESULT error);
+
+  // Returns true if a download paused with `error` and `extended_error` must
+  // not be resumed (`http_status` is 0 if unknown). Returns false if neither
+  // `error` nor `extended_error` is a failure. The catch-all
+  // `HTTP_E_STATUS_UNEXPECTED` and `HTTP_E_STATUS_UNEXPECTED_CLIENT_ERROR`
+  // codes are treated as non-retryable only when `bytes_transferred == 0`, so
+  // a transient error mid-download does not discard partial progress.
+  static bool IsNonRetryablePausedError(HRESULT error,
+                                        HRESULT extended_error,
+                                        int http_status,
+                                        uint64_t bytes_transferred = 0);
+
+  // Returns true if the url should be marked handled and not retried by
+  // successors (download succeeded, or the server returned 5xx or a 429
+  // reported by DO). `error` is the overall download result (`SUCCEEDED(error)`
+  // counts as handled regardless of `extended_error`, while `DO_SIZE_MISMATCH`
+  // always returns false so successors can retry the url); `http_status` is 0
+  // if unknown.
+  static bool IsDownloadHandled(HRESULT error,
+                                HRESULT extended_error,
+                                int http_status);
+
+  // Returns true if both `expected_size` and `total_bytes` are positive and
+  // differ, indicating that DO observed a different payload length (for example
+  // a compressed Content-Range on its initial probe).
+  static bool IsUnexpectedTotalSize(int64_t total_bytes, int64_t expected_size);
+
+  // Returns true if `transferring_begin_time` is non-null and `now` is past the
+  // 0-byte transferring stall timeout from `transferring_begin_time`.
+  static bool IsZeroByteTransferringStuck(
+      base::TimeTicks transferring_begin_time,
+      base::TimeTicks now);
+
  private:
   friend class DeliveryOptimizationDownloaderWinTest;
+  friend class DeliveryOptimizationDownloaderWinMockTest;
   FRIEND_TEST_ALL_PREFIXES(DeliveryOptimizationDownloaderWinTest,
                            CleansStaleDownloads);
   FRIEND_TEST_ALL_PREFIXES(DeliveryOptimizationDownloaderWinTest,
                            RetainsRecentDownloads);
 
+  DeliveryOptimizationDownloader(
+      scoped_refptr<CrxDownloader> successor,
+      const std::string& prod_id,
+      bool allow_updates_on_metered_connection,
+      DeliveryOptimizationManagerFactory do_manager_factory,
+      ProxyBlanketSetter proxy_blanket_setter);
+
   // Overrides for CrxDownloader.
   ~DeliveryOptimizationDownloader() override;
   CancelCallback DoStartDownload(const GURL& url) override;
 
-  // Called asynchronously on the |com_task_runner_| at different stages during
-  // the download. |OnDownloading| can be called multiple times.
-  // |EndDownload| switches the execution flow from the |com_task_runner_| to
-  // the main sequence. |http_status| may be provided by callers which have
-  // already retrieved the HTTP status of the download.
-  void BeginDownload(const GURL& url);
+  // Called asynchronously on `com_task_runner_` at different stages during
+  // the download. `OnDownloading()` can be called multiple times.
+  // `EndDownload()` and `CancelOnComSequence()` switch execution back from
+  // `com_task_runner_` to the main sequence. `http_status` may be provided by
+  // callers which have already retrieved the HTTP status of the download.
+  void BeginDownload(const GURL& url, int64_t expected_size);
   void OnDownloading();
   void EndDownload(HRESULT hr, std::optional<int> http_status = std::nullopt);
 
@@ -124,23 +197,52 @@ class DeliveryOptimizationDownloader : public CrxDownloader {
   // final, or false, if the download is allowed to continue.
   bool OnStatePaused(const DO_DOWNLOAD_STATUS& status);
 
-  // Handles the download state corresponding to transferring data. Returns
-  // false always since this is never a final state.
+  // Handles the download state corresponding to transferring data. Returns true
+  // if the download is ended early (due to a size mismatch or stall timeout),
+  // or false to keep polling.
   bool OnStateTransferring(const DO_DOWNLOAD_STATUS& status);
 
   void StartTimer();
   void OnTimer();
 
-  // Creates or opens a download for the given url and starts it. Returns S_OK
-  // if a new download was created or S_FALSE if an existing download for the
-  // |url| was found in the DO queue.
+  // Cancels the active attempt on the main sequence with `mode`, stopping the
+  // polling timer and posting `CancelOnComSequence()`.
+  void Cancel(CancelMode mode);
+
+  // If a COM attempt is active on `com_task_runner_`, pauses or aborts
+  // `download_` according to `mode`, releases COM handles, and completes with
+  // `CrxDownloaderError::CANCELLED`. When `FAILED(cost_error)`, records
+  // `cost_error` in `DownloadMetrics::error` and `Result::extra_code1`.
+  void CancelOnComSequence(CancelMode mode, HRESULT cost_error = S_OK);
+
+  // Configures `DODownloadProperty_CostPolicy` on `download` without retaining
+  // it; returns `E_POINTER` if `download` is null. If `is_reopened` is true,
+  // queries the current property first and skips redundant `SetProperty()`
+  // calls.
+  HRESULT ConfigureDownloadCostPolicy(IDODownload* download, bool is_reopened);
+
+  // Queues and starts or resumes a DO download for `url` after configuring its
+  // cost policy. Writes `*download` on `S_OK`, and also when preserving a
+  // reopened cost-blocked partial download so a racing cancel can clean it up.
   HRESULT QueueDownload(const GURL& url,
                         Microsoft::WRL::ComPtr<IDODownload>* download);
+
+  // Creates or opens a usable download for `url` and configures its cost
+  // policy. On success, overwrites `download`, `is_reopened`, and `status`
+  // (populated from DO when `is_reopened` is true, zero-initialized
+  // otherwise); leaves them untouched on failure.
+  HRESULT CreateAndConfigureDownload(
+      const GURL& url,
+      Microsoft::WRL::ComPtr<IDODownload>& download,
+      bool& is_reopened,
+      DO_DOWNLOAD_STATUS& status);
+
+  // Creates or opens a download for `url`. Returns `S_OK` if a new download
+  // was created or `S_FALSE` if an existing download for `url` was found in
+  // the DO queue.
   HRESULT CreateOrOpenDownload(const GURL& url,
                                Microsoft::WRL::ComPtr<IDODownload>* download);
-  HRESULT InitializeNewDownload(
-      const Microsoft::WRL::ComPtr<IDODownload>& download,
-      const GURL& url);
+  HRESULT InitializeNewDownload(IDODownload* download, const GURL& url);
 
   // Returns true if at the time of the call, it appears that the download
   // has not been making progress toward completion.
@@ -175,9 +277,15 @@ class DeliveryOptimizationDownloader : public CrxDownloader {
   // on the main task runner.
   std::unique_ptr<base::OneShotTimer> timer_;
 
+  // Next polling delay for `timer_`; accessed only on the main sequence.
+  base::TimeDelta polling_interval_ GUARDED_BY_CONTEXT(sequence_checker_);
+
   // Valid only in the MTA associated with `com_task_runner_`;
   Microsoft::WRL::ComPtr<IDOManager> do_manager_;
   Microsoft::WRL::ComPtr<IDODownload> download_;
+
+  // Expected payload size in bytes for the current download, or -1 if unknown.
+  int64_t expected_size_ = -1;
 
   // Contains the time when the download of the current url has started.
   base::TimeTicks download_start_time_;
@@ -187,6 +295,11 @@ class DeliveryOptimizationDownloader : public CrxDownloader {
   // making progress when the number of bytes transferred grows.
   base::TimeTicks job_stuck_begin_time_;
   int64_t stuck_baseline_bytes_ = 0;
+
+  // Time when the current download entered `DODownloadState_Transferring` with
+  // zero bytes transferred after the total size is known, or null if not
+  // currently in that state.
+  base::TimeTicks zero_byte_transferring_begin_time_;
 
   // Contains the time when the download was last resumed after a transient
   // error, so that resumes are rate limited.
@@ -204,6 +317,29 @@ class DeliveryOptimizationDownloader : public CrxDownloader {
 
   // Used as a prefix for temporary directories.
   const base::FilePath::StringType prod_id_;
+
+  // True if updates are permitted while the device is on a metered connection.
+  const bool allow_updates_on_metered_connection_;
+
+  // Creates `do_manager_` with its proxy blanket configured on
+  // `com_task_runner_`.
+  const DeliveryOptimizationManagerFactory do_manager_factory_;
+
+  // Configures the COM impersonation proxy blanket on `IDODownload` proxies.
+  const ProxyBlanketSetter proxy_blanket_setter_;
+
+  // True if the current attempt has been cancelled on the main sequence.
+  bool is_attempt_cancelled_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+
+  // True once the current attempt has been cancelled. Shared via atomic rather
+  // than message passing so queued `BeginDownload()` / `OnDownloading()` tasks
+  // on `com_task_runner_` can bail out before issuing blocking COM calls such
+  // as `CreateDownload()` or `GetStatus()`.
+  std::atomic<bool> cancel_requested_ = false;
+
+  // True while an attempt is active on `com_task_runner_` and has not yet
+  // completed or been cancelled.
+  bool is_com_attempt_active_ GUARDED_BY_CONTEXT(com_sequence_checker_) = false;
 };
 
 }  // namespace update_client

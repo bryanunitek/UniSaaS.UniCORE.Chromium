@@ -11,7 +11,6 @@
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 
 using ios::provider::GeminiClientMode;
 using ios::provider::GeminiViewMode;
@@ -97,22 +96,21 @@ GeminiContainerUIState::WorklogDisplayMode() const {
   // Whether the personalization notice is currently shown, suppressing
   // zero-state suggestion chips until dismissed.
   BOOL _personalizationNoticeVisible;
-  // Entry points such as `AppSwitcherAISummarization` and `AtMemorySearch`
-  // require suppressing zero-state suggestion chips on invocation while
-  // restoring them once the user starts a new chat. Cached here until
-  // `handleNewChat`, a new invocation, or `reset` so intermediate refetches
-  // (e.g. when a loading page's context becomes eligible, when the
-  // personalization notice is dismissed, or on tab/attachment changes) keep
-  // chips suppressed, while tapping New Chat can clear suppression without
-  // mutating the session's initial entry point.
+  // Entry points such as `AppSwitcherAISummarization` require suppressing
+  // zero-state suggestion chips on invocation while restoring them once the
+  // user starts a new chat. Cached here until `handleNewChat`, a new
+  // invocation, or `reset` so intermediate refetches (e.g. when a loading
+  // page's context becomes eligible, when the personalization notice is
+  // dismissed, or on tab/attachment changes) keep chips suppressed, while
+  // tapping New Chat can clear suppression without mutating the session's
+  // initial entry point.
   BOOL _entryPointSuppressesSuggestionChips;
 }
 
 + (BOOL)shouldSuppressSuggestionChipsForEntryPoint:
     (gemini::EntryPoint)entryPoint {
-  return entryPoint == gemini::EntryPoint::AtMemorySearch ||
-         (entryPoint == gemini::EntryPoint::AppSwitcherAISummarization &&
-          IsAppSwitcherAISummarizationEnabled());
+  return entryPoint == gemini::EntryPoint::AppSwitcherAISummarization &&
+         IsAppSwitcherAISummarizationEnabled();
 }
 
 - (instancetype)init {
@@ -166,8 +164,14 @@ GeminiContainerUIState::WorklogDisplayMode() const {
     return;
   }
 
-  if (!actuating && _processingStatus == GeminiClientMode::kThinking) {
-    _thinkingStartTime = base::TimeTicks::Now();
+  if (!actuating) {
+    // Restart the thinking timer if still thinking after actuation; otherwise
+    // clear any pre-actuation timer (e.g. after `kDormant` arrived during
+    // actuation) so the next `kThinking` turn is not misclassified as a failed
+    // transition.
+    _thinkingStartTime = (_processingStatus == GeminiClientMode::kThinking)
+                             ? base::TimeTicks::Now()
+                             : base::TimeTicks();
   }
 
   GeminiContainerUIState state;
@@ -294,7 +298,27 @@ GeminiContainerUIState::WorklogDisplayMode() const {
 - (BOOL)shouldBeDismissed {
   return !_currentUIState.actuating && _viewMode == GeminiViewMode::kFloaty &&
          _currentUIState.detent == AssistantContainerDetent::kMinimized &&
-         _currentUIState.zeroStateVisible && IsChromeNextIaEnabled();
+         _currentUIState.zeroStateVisible;
+}
+
+- (BOOL)shouldFocusInputPlateOnInitialInvocation {
+  // Minimized initial invocations (e.g. auto-submit) and states with a hidden
+  // input plate (e.g. actuation) must not focus the input plate.
+  if (_currentUIState.detent == AssistantContainerDetent::kMinimized ||
+      !_currentUIState.InputPlateVisible()) {
+    return NO;
+  }
+  switch (GetIOSGeminiBottomSheetInitialInputPlateFocus()) {
+    case GeminiBottomSheetInitialInputPlateFocus::kNever:
+      return NO;
+    case GeminiBottomSheetInitialInputPlateFocus::kAlways:
+      return YES;
+    case GeminiBottomSheetInitialInputPlateFocus::kWithConversation:
+      return _hasConversation;
+    case GeminiBottomSheetInitialInputPlateFocus::kZeroStateOnly:
+      return !_hasConversation;
+  }
+  NOTREACHED();
 }
 
 - (BOOL)isInGeminiLiveMode {

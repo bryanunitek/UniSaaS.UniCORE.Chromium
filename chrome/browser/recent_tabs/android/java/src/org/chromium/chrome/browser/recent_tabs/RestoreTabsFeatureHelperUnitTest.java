@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,6 +30,7 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 
 import org.chromium.base.Callback;
+import org.chromium.base.Token;
 import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -40,6 +42,7 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSession;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSessionTab;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSessionWindow;
@@ -65,7 +68,12 @@ import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.TransportState;
 import org.chromium.components.sync.UserSelectableType;
 import org.chromium.components.sync_device_info.FormFactor;
+import org.chromium.components.tab_group_sync.LocalTabGroupId;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
+import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.url.JUnitTestGURLs;
 
@@ -84,9 +92,10 @@ public class RestoreTabsFeatureHelperUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Mock ForeignSessionHelper.Natives mForeignSessionHelperJniMock;
-    private JniUniquePtr<NativeForeignSessionHelper> mNativeForeignSessionHelper;
+    @Mock private JniUniquePtr<NativeForeignSessionHelper> mNativeForeignSessionHelper;
     @Mock private RestoreTabsControllerDelegate mDelegate;
     @Mock private Profile mProfile;
+    @Mock private Profile mOtherProfile;
     @Mock private Tracker mMockTracker;
     @Mock private TabCreatorManager mTabCreatorManager;
     @Mock private BottomSheetController mBottomSheetController;
@@ -108,7 +117,6 @@ public class RestoreTabsFeatureHelperUnitTest {
                         eq(RESTORE_TABS_FEATURE), eq(new FeatureProperties(UiFormat.BOTTOM_SHEET))))
                 .thenReturn(true);
         when(mMockTracker.shouldTriggerHelpUi(eq(RESTORE_TABS_FEATURE), any())).thenReturn(true);
-        mNativeForeignSessionHelper = JniUniquePtr.createForTesting(1L);
         when(mForeignSessionHelperJniMock.init(any(Profile.class)))
                 .thenReturn(mNativeForeignSessionHelper);
         when(mForeignSessionHelperJniMock.isTabSyncEnabled(mNativeForeignSessionHelper))
@@ -124,7 +132,6 @@ public class RestoreTabsFeatureHelperUnitTest {
     @After
     public void tearDown() {
         mHelper.destroy();
-        mNativeForeignSessionHelper.destroy();
     }
 
     @Test
@@ -133,6 +140,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -149,6 +158,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -184,6 +195,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -226,6 +239,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -269,6 +284,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -307,6 +324,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -333,6 +352,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,
@@ -639,6 +660,169 @@ public class RestoreTabsFeatureHelperUnitTest {
         verify(mDelegate).showPromo(anyList());
     }
 
+    @Test
+    @EnableFeatures(ChromeFeatureList.RESTORE_TAB_GROUPS_ON_FRE)
+    public void testRestoreTabsFeatureHelper_allAlreadyOpenGroups_skipsPromoBeforeTrigger() {
+        setUpTabGroupSync(/* enabled= */ true);
+        when(mTabGroupSyncService.isInitialized()).thenReturn(true);
+        when(mTabGroupSyncService.isSavedBridgeSyncing()).thenReturn(true);
+        SavedTabGroup openGroup = createAlreadyOpenGroup("g1", "t1");
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"g1"});
+        when(mTabGroupSyncService.getGroup("g1")).thenReturn(openGroup);
+
+        ForeignSession onlyOpenSession =
+                createSessionWithTabs(
+                        "tag1",
+                        32L,
+                        new ForeignSessionTab(
+                                JUnitTestGURLs.URL_1, "Open", 1L, 1L, 0, false, "t1"));
+        setUpSyncedSessions(List.of(onlyOpenSession));
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.RestoreTabsOnFRE.PromoShowResult2",
+                        RestoreTabsOnFREPromoShowResult.NO_RESTORABLE_TABS);
+        maybeShowPromo();
+
+        verify(mMockTracker, never()).shouldTriggerHelpUi(eq(RESTORE_TABS_FEATURE), any());
+        verify(mDelegate, never()).showPromo(anyList());
+        watcher.assertExpected();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.RESTORE_TAB_GROUPS_ON_FRE)
+    public void testRestoreTabsFeatureHelper_secondSessionHasRestorableTabs_showsPromo() {
+        setUpTabGroupSync(/* enabled= */ true);
+        when(mTabGroupSyncService.isInitialized()).thenReturn(true);
+        when(mTabGroupSyncService.isSavedBridgeSyncing()).thenReturn(true);
+        SavedTabGroup openGroup = createAlreadyOpenGroup("g1", "t1");
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"g1"});
+        when(mTabGroupSyncService.getGroup("g1")).thenReturn(openGroup);
+
+        ForeignSession onlyOpenSession =
+                createSessionWithTabs(
+                        "tag1",
+                        40L,
+                        new ForeignSessionTab(
+                                JUnitTestGURLs.URL_1, "Open", 1L, 1L, 0, false, "t1"));
+        ForeignSession restorableSession =
+                createSessionWithTabs(
+                        "tag2",
+                        32L,
+                        new ForeignSessionTab(JUnitTestGURLs.URL_2, "Loose", 2L, 2L, 1));
+        setUpSyncedSessions(List.of(onlyOpenSession, restorableSession));
+
+        maybeShowPromo();
+
+        verify(mMockTracker)
+                .shouldTriggerHelpUi(
+                        eq(RESTORE_TABS_FEATURE), eq(new FeatureProperties(UiFormat.BOTTOM_SHEET)));
+        verify(mDelegate).showPromo(anyList());
+    }
+
+    @Test
+    public void testRestoreTabsFeatureHelper_shutdownStarted_skipsPromo() {
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        HistogramWatcher watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.RestoreTabsOnFRE.PromoShowResult2",
+                        RestoreTabsOnFREPromoShowResult.NULL_PROFILE);
+
+        maybeShowPromo();
+
+        verify(mMockTracker, never()).wouldTriggerHelpUi(any(), any());
+        verify(mForeignSessionHelperJniMock, never()).init(any(Profile.class));
+        verify(mDelegate, never()).showPromo(anyList());
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void testRestoreTabsFeatureHelper_onProfileDestroyed_tearsDownHelper() {
+        setUpSyncedSession();
+        maybeShowPromo();
+        verify(mForeignSessionHelperJniMock, times(1)).init(mProfile);
+        verify(mDelegate).showPromo(anyList());
+
+        // Destroying an unrelated profile must not tear down `mProfile`'s helper.
+        ProfileManager.onProfileDestroyed(mOtherProfile);
+        verify(mNativeForeignSessionHelper, never()).destroy();
+
+        // Destroying `mProfile` destroys the active ForeignSessionHelper; subsequent destroy()
+        // is a safe no-op.
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        ProfileManager.onProfileDestroyed(mProfile);
+        verify(mNativeForeignSessionHelper).destroy();
+        verify(mMockTracker, never()).dismissed(any());
+        mHelper.destroy();
+        verify(mNativeForeignSessionHelper, times(1)).destroy();
+    }
+
+    @Test
+    public void testRestoreTabsFeatureHelper_destroyWhilePromoShowing_dismissesTracker() {
+        setUpSyncedSession();
+        maybeShowPromo();
+        verify(mDelegate).showPromo(anyList());
+
+        mHelper.destroy();
+        verify(mMockTracker, times(1)).dismissed(RESTORE_TABS_FEATURE);
+
+        mHelper.destroy();
+        verify(mMockTracker, times(1)).dismissed(RESTORE_TABS_FEATURE);
+    }
+
+    @Test
+    public void testRestoreTabsFeatureHelper_maybeShowPromo_destroysPreviousPromoFirst() {
+        setUpSyncedSession();
+        maybeShowPromo();
+        verify(mForeignSessionHelperJniMock, times(1)).init(mProfile);
+        verify(mDelegate, times(1)).showPromo(anyList());
+
+        when(mMockTracker.wouldTriggerHelpUi(
+                        eq(RESTORE_TABS_FEATURE), eq(new FeatureProperties(UiFormat.BOTTOM_SHEET))))
+                .thenReturn(false);
+        maybeShowPromo();
+
+        verify(mNativeForeignSessionHelper, times(1)).destroy();
+        verify(mMockTracker, times(1)).dismissed(RESTORE_TABS_FEATURE);
+        verify(mForeignSessionHelperJniMock, times(1)).init(mProfile);
+        verify(mDelegate, times(1)).showPromo(anyList());
+    }
+
+    private static SavedTabGroup createAlreadyOpenGroup(String syncId, String... tabGuids) {
+        SavedTabGroup group = new SavedTabGroup();
+        group.syncId = syncId;
+        group.title = "Work";
+        group.color = TabGroupColorId.BLUE;
+        group.localId = new LocalTabGroupId(TabGroupId.fromRawToken(new Token(1L, 2L)));
+        for (String guid : tabGuids) {
+            SavedTabGroupTab savedTab = new SavedTabGroupTab();
+            savedTab.syncId = guid;
+            group.savedTabs.add(savedTab);
+        }
+        return group;
+    }
+
+    private static ForeignSession createSessionWithTabs(
+            String tag, long modifiedTime, ForeignSessionTab... tabs) {
+        return new ForeignSession(
+                tag,
+                "Pixel",
+                modifiedTime,
+                List.of(new ForeignSessionWindow(31L, 1, List.of(tabs))),
+                FormFactor.PHONE);
+    }
+
+    private void setUpSyncedSessions(List<ForeignSession> sessions) {
+        doAnswer(
+                        invocation -> {
+                            List<ForeignSession> invokedSessions = invocation.getArgument(1);
+                            invokedSessions.addAll(sessions);
+                            return true;
+                        })
+                .when(mForeignSessionHelperJniMock)
+                .getMobileAndTabletForeignSessions(mNativeForeignSessionHelper, new ArrayList<>());
+    }
+
     private void setUpTabGroupSync(boolean enabled) {
         TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJniMock);
         when(mTabGroupSyncFeaturesJniMock.isTabGroupSyncEnabled(mProfile)).thenReturn(enabled);
@@ -669,6 +853,8 @@ public class RestoreTabsFeatureHelperUnitTest {
                 mActivity,
                 mProfile,
                 mTabCreatorManager,
+                /* regularTabModel= */ null,
+                /* tabGroupUiActionHandlerSupplier= */ null,
                 mBottomSheetController,
                 mGTSTabListModelSizeSupplier,
                 mScrollGTSToRestoredTabsCallback,

@@ -27,7 +27,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
-#include "base/test/test_mock_time_task_runner.h"
 #include "base/test/test_timeouts.h"
 #include "base/test/values_test_util.h"
 #include "base/threading/thread_restrictions.h"
@@ -44,7 +43,6 @@
 #include "content/browser/renderer_host/navigation_request.h"
 #include "content/browser/renderer_host/navigation_state_keep_alive.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
-#include "content/browser/renderer_host/spare_render_process_host_manager_impl.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/site_instance_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
@@ -251,8 +249,8 @@ class RenderFrameHostFactoryForHistoryBackInterceptor
         document_token, devtools_frame_token, initiator_state_token,
         devtools_navigation_token, renderer_initiated_creation, lifecycle_state,
         std::move(browsing_context_state),
-        frame_tree_node->frame_owner_element_type(), frame_tree_node->parent(),
-        frame_tree_node->fenced_frame_status()));
+        frame_tree_node->frame_owner_element_type(),
+        frame_tree_node->parent()));
   }
 };
 
@@ -7366,11 +7364,10 @@ IN_PROC_BROWSER_TEST_F(NavigationBrowserTestCredentiallessIframe,
 
   // Set up devtools client so we can check which cookies were sent and blocked
   // with frame navigation
-  TestDevToolsProtocolClient fenced_frame_devtools_client;
-  fenced_frame_devtools_client.AttachToFrameTreeHost(
-      child->current_frame_host());
-  fenced_frame_devtools_client.SendCommandAsync("Network.enable");
-  fenced_frame_devtools_client.ClearNotifications();
+  TestDevToolsProtocolClient iframe_devtools_client;
+  iframe_devtools_client.AttachToFrameTreeHost(child->current_frame_host());
+  iframe_devtools_client.SendCommandAsync("Network.enable");
+  iframe_devtools_client.ClearNotifications();
 
   // Set a cookie on the frame and reload so we can see which cookies are
   // included in the network request
@@ -7383,7 +7380,7 @@ IN_PROC_BROWSER_TEST_F(NavigationBrowserTestCredentiallessIframe,
   EXPECT_TRUE(ExecJs(child->current_frame_host(), "location.reload();"));
 
   // Check associated cookies according to devtools
-  base::DictValue params = fenced_frame_devtools_client.WaitForNotification(
+  base::DictValue params = iframe_devtools_client.WaitForNotification(
       "Network.requestWillBeSentExtraInfo", /*allow_existing=*/true);
 
   const base::ListValue* associated_cookies =
@@ -7412,7 +7409,7 @@ IN_PROC_BROWSER_TEST_F(NavigationBrowserTestCredentiallessIframe,
                              },
                              testing::Pointee(testing::IsEmpty()))))));
 
-  fenced_frame_devtools_client.DetachProtocolClient();
+  iframe_devtools_client.DetachProtocolClient();
 }
 
 IN_PROC_BROWSER_TEST_F(NavigationBrowserTestCredentiallessIframe,
@@ -9253,95 +9250,6 @@ IN_PROC_BROWSER_TEST_F(VisualPropertiesSynchronization,
             0);
 }
 
-#if BUILDFLAG(IS_ANDROID)
-class AndroidPrewarmSpareRendererTest
-    : public NavigationBrowserTest,
-      public ::testing::WithParamInterface<std::tuple<std::string, bool>> {
- public:
-  AndroidPrewarmSpareRendererTest() {
-    std::map<std::string, std::string> parameters = {
-        {"spare_renderer_creation_timing", std::get<0>(GetParam())},
-        {"spare_renderer_timeout_seconds",
-         std::get<1>(GetParam()) ? "10" : "-1"},
-    };
-    feature_list_.InitWithFeaturesAndParameters(
-        /*enabled_features=*/{{features::kAndroidWarmUpSpareRendererWithTimeout,
-                               parameters}},
-        /*disabled_features=*/{{features::kSpareRendererForSitePerProcess}});
-  }
-
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    // Enable site per process so that the navigation will take
-    // the spare process.
-    command_line->AppendSwitch(switches::kSitePerProcess);
-  }
-
-  bool SpareRendererHasTimeout() { return std::get<1>(GetParam()); }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-INSTANTIATE_TEST_SUITE_P(
-    All,
-    AndroidPrewarmSpareRendererTest,
-    testing::Combine(
-        testing::Values(
-            features::kAndroidSpareRendererCreationAfterLoading,
-            features::kAndroidSpareRendererCreationAfterFirstPaint,
-            features::kAndroidSpareRendererCreationDelayedDuringLoading),
-        testing::Bool()));
-
-IN_PROC_BROWSER_TEST_P(AndroidPrewarmSpareRendererTest, ReuseSpareRenderer) {
-  auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
-  spare_manager.CleanupSparesForTesting();
-  SpareRenderProcessHostStartedObserver spare_started_observer;
-  ASSERT_TRUE(NavigateToURL(
-      shell(), embedded_test_server()->GetURL("a.com", "/title1.html")));
-  RenderProcessHost* created_process =
-      spare_started_observer.WaitForSpareRenderProcessStarted();
-  ASSERT_TRUE(!!created_process);
-  ASSERT_THAT(spare_manager.GetSpares(), testing::ElementsAre(created_process));
-  WebContentsImpl* web_contents =
-      static_cast<WebContentsImpl*>(shell()->web_contents());
-  ASSERT_TRUE(NavigateToURL(
-      shell(), embedded_test_server()->GetURL("b.com", "/title1.html")));
-  ASSERT_EQ(web_contents->GetSiteInstance()->GetProcess(), created_process);
-}
-
-IN_PROC_BROWSER_TEST_P(AndroidPrewarmSpareRendererTest, RendererTimeout) {
-  scoped_refptr<base::TestMockTimeTaskRunner> task_runner =
-      new base::TestMockTimeTaskRunner();
-  auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
-  spare_manager.SetDeferTimerTaskRunnerForTesting(task_runner);
-  const base::TimeDelta kTimeout = base::Seconds(10);
-
-  spare_manager.CleanupSparesForTesting();
-  SpareRenderProcessHostStartedObserver spare_started_observer;
-  ASSERT_TRUE(NavigateToURL(
-      shell(), embedded_test_server()->GetURL("a.com", "/title1.html")));
-  RenderProcessHost* created_process =
-      spare_started_observer.WaitForSpareRenderProcessStarted();
-  ASSERT_TRUE(!!created_process);
-  ASSERT_THAT(spare_manager.GetSpares(), testing::ElementsAre(created_process));
-
-  if (!SpareRendererHasTimeout()) {
-    // Warming up a spare renderer with a timeout shall not override
-    // a spare renderer without a timeout.
-    spare_manager.WarmupSpare(shell()->web_contents()->GetBrowserContext(),
-                              kTimeout);
-  }
-  task_runner->FastForwardBy(kTimeout);
-  base::RunLoop().RunUntilIdle();
-  if (SpareRendererHasTimeout()) {
-    EXPECT_TRUE(spare_manager.GetSpares().empty());
-  } else {
-    ASSERT_THAT(spare_manager.GetSpares(),
-                testing::ElementsAre(created_process));
-  }
-}
-#endif  // BUILDFLAG(IS_ANDROID)
-
 class HstsUpgradeBrowserTest : public NavigationBrowserTest {
  public:
   HstsUpgradeBrowserTest() {
@@ -10325,6 +10233,96 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(deferred_url, observer.url());
   EXPECT_FALSE(observer.has_user_gesture_at_start());
   EXPECT_FALSE(observer.has_user_gesture_at_finish());
+}
+
+// Verifies that navigating a remote main frame (e.g. an OOPIF setting
+// `top.location`) synchronously consumes transient user activation, matching
+// `FrameLoader::StartNavigation()` for local main frames so a subsequent
+// `window.open()` in the same turn cannot reuse the activation.
+IN_PROC_BROWSER_TEST_F(
+    NavigationBrowserTest,
+    RemoteMainFrameNavigationConsumesTransientUserActivation) {
+  if (!AreAllSitesIsolatedForTesting()) {
+    GTEST_SKIP();
+  }
+  GURL main_url = embedded_test_server()->GetURL(
+      "a.com", "/cross_site_iframe_factory.html?a(b)");
+  ASSERT_TRUE(NavigateToURL(shell(), main_url));
+
+  RenderFrameHostImpl* main_rfh = web_contents()->GetPrimaryMainFrame();
+  ASSERT_EQ(1u, main_frame()->child_count());
+  RenderFrameHostImpl* child_rfh =
+      main_frame()->child_at(0)->current_frame_host();
+  ASSERT_NE(main_rfh->GetProcess(), child_rfh->GetProcess());
+
+  GURL target_url = embedded_test_server()->GetURL("c.com", "/title1.html");
+  TestNavigationManager navigation_manager(web_contents(), target_url);
+
+  // `EvalJs` grants transient user activation by default. Verify that
+  // `top.location = ...` synchronously consumes it while still propagating user
+  // activation to the resulting navigation.
+  base::Value result = EvalJs(child_rfh, JsReplace(R"(
+    (() => {
+      const before = navigator.userActivation.isActive;
+      top.location = $1;
+      const after = navigator.userActivation.isActive;
+      return {before, after};
+    })();
+  )",
+                                                   target_url))
+                           .TakeValue();
+  EXPECT_EQ(true, result.GetDict().FindBool("before"));
+  EXPECT_EQ(false, result.GetDict().FindBool("after"));
+
+  ASSERT_TRUE(navigation_manager.WaitForRequestStart());
+  EXPECT_TRUE(navigation_manager.GetNavigationHandle()
+                  ->StartedWithTransientActivation());
+  ASSERT_TRUE(navigation_manager.WaitForNavigationFinished());
+  EXPECT_TRUE(navigation_manager.was_successful());
+  EXPECT_EQ(target_url, web_contents()->GetLastCommittedURL());
+}
+
+// Verifies that navigating a cross-process opener (`opener.location = ...`)
+// does not consume transient user activation in the initiating popup's page,
+// matching same-process `FrameLoader::StartNavigation()` behavior.
+IN_PROC_BROWSER_TEST_F(
+    NavigationBrowserTest,
+    CrossProcessOpenerNavigationDoesNotConsumeInitiatorActivation) {
+  if (!AreAllSitesIsolatedForTesting()) {
+    GTEST_SKIP();
+  }
+  GURL opener_url = embedded_test_server()->GetURL("a.com", "/title1.html");
+  ASSERT_TRUE(NavigateToURL(shell(), opener_url));
+
+  GURL popup_url = embedded_test_server()->GetURL("b.com", "/title1.html");
+  Shell* popup_shell = OpenPopup(shell(), popup_url, "popup");
+  ASSERT_TRUE(popup_shell);
+
+  RenderFrameHostImpl* opener_rfh = web_contents()->GetPrimaryMainFrame();
+  RenderFrameHostImpl* popup_rfh =
+      static_cast<WebContentsImpl*>(popup_shell->web_contents())
+          ->GetPrimaryMainFrame();
+  ASSERT_NE(opener_rfh->GetProcess(), popup_rfh->GetProcess());
+
+  GURL target_url = embedded_test_server()->GetURL("c.com", "/title1.html");
+  TestNavigationManager navigation_manager(web_contents(), target_url);
+
+  base::Value result = EvalJs(popup_rfh, JsReplace(R"(
+    (() => {
+      const before = navigator.userActivation.isActive;
+      opener.location = $1;
+      const after = navigator.userActivation.isActive;
+      return {before, after};
+    })();
+  )",
+                                                   target_url))
+                           .TakeValue();
+  EXPECT_EQ(true, result.GetDict().FindBool("before"));
+  EXPECT_EQ(true, result.GetDict().FindBool("after"));
+
+  ASSERT_TRUE(navigation_manager.WaitForNavigationFinished());
+  EXPECT_TRUE(navigation_manager.was_successful());
+  EXPECT_EQ(target_url, web_contents()->GetLastCommittedURL());
 }
 
 }  // namespace content

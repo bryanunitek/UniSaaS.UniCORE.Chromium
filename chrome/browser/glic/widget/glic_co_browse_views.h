@@ -9,7 +9,6 @@
 #include <memory>
 #include <utility>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -17,6 +16,7 @@
 #include "base/memory/stack_allocated.h"
 #include "base/memory/weak_ptr.h"
 #include "components/tabs/public/tab_interface.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace content {
 class WebContents;
@@ -60,7 +60,7 @@ class GlicCoBrowseViews {
   [[nodiscard]] base::ScopedClosureRunner Configure(Params params);
 
   // Obtains or lazily creates the Java CoBrowseViews jobject.
-  base::android::ScopedJavaLocalRef<jobject> GetOrCreateJavaCoBrowseViews();
+  jni_zero::ScopedJavaLocalRef<jobject> GetOrCreateJavaCoBrowseViews();
 
   // Recreates the CoBrowseViews in Java (e.g. when WindowAndroid/layout is
   // ready).
@@ -91,11 +91,18 @@ class GlicCoBrowseViews {
   // Called from JNI when the user accepts the native FRE.
   void OnNativeFreAccepted();
 
+  // Forwards a change in whether the WebContents intercepts close signals
+  // (e.g. has an active CloseWatcher) to the Java views.
+  void DidChangeCloseSignalInterceptStatus();
+
   // Testing helpers.
   content::WebContents* web_contents_for_testing() const {
     return web_contents_.get();
   }
   bool is_loading_for_testing() const { return is_loading_; }
+  int close_signal_intercept_status_change_count_for_testing() const {
+    return close_signal_intercept_status_change_count_for_testing_;
+  }
   bool HasViewsBridgeForTesting() const { return views_bridge_ != nullptr; }
   bool HasJavaWebContentsForTesting() const;
   bool HasJavaNativeFreForTesting() const;
@@ -110,7 +117,7 @@ class GlicCoBrowseViews {
  private:
   void EnsureBridgeCreated();
   void ResetIfGenerationMatches(uint64_t generation);
-  base::android::ScopedJavaLocalRef<jobject> GetContainerView() const;
+  jni_zero::ScopedJavaLocalRef<jobject> GetContainerView() const;
   bool RequestContainerFocus();
   bool HasContainerFocus() const;
   bool IsBrowserWindowActive() const;
@@ -131,6 +138,8 @@ class GlicCoBrowseViews {
   base::WeakPtr<content::WebContents> web_contents_;
   bool is_loading_ = false;
   bool showing_native_fre_ = false;
+  // Only read by tests.
+  int close_signal_intercept_status_change_count_for_testing_ = 0;
 
   base::RepeatingClosure close_callback_;
   base::RepeatingClosure on_native_fre_accepted_;
@@ -139,7 +148,7 @@ class GlicCoBrowseViews {
   base::CallbackListSubscription consent_subscription_;
 
   std::unique_ptr<context_sharing::CoBrowseViewsBridge> views_bridge_;
-  base::android::ScopedJavaGlobalRef<jobject> component_provider_;
+  jni_zero::ScopedJavaGlobalRef<jobject> component_provider_;
 
   base::WeakPtrFactory<GlicCoBrowseViews> weak_ptr_factory_{this};
 };

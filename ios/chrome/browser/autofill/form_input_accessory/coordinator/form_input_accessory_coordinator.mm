@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/autofill/form_input_accessory/coordinator/form_input_accessory_coordinator.h"
 
 #import <ranges>
+#import <string>
 #import <variant>
 #import <vector>
 
@@ -101,6 +102,7 @@
 #import "ios/web/public/web_state.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 #import "url/gurl.h"
+#import "url/origin.h"
 
 namespace {
 // Delay between the time the view is shown, and the time the suggestion label
@@ -282,6 +284,27 @@ void UndoInSessionSuppressedEntity(
 
   __weak id<SecurityAlertCommands> securityAlertHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), SecurityAlertCommands);
+
+  auto autofillProviderGetter = base::BindRepeating(
+      [](web::WebState* webState) -> id<FormSuggestionProvider> {
+        if (auto* tabHelper = AutofillTabHelper::FromWebState(webState);
+            tabHelper) {
+          return AutofillTabHelper::FromWebState(webState)
+              ->GetSuggestionProvider();
+        }
+        return nil;
+      });
+
+  // Construct `_injectionHandler` before `_formInputAccessoryMediator` so it
+  // registers as a `FormActivityObserver` first and updates its focused frame
+  // before the accessory mediator reacts to focus changes.
+  _injectionHandler = [[ManualFillInjectionHandler alloc]
+        initWithWebStateList:self.browser->GetWebStateList()
+        securityAlertHandler:securityAlertHandler
+      reauthenticationModule:reauthenticationModule
+        formSuggestionClient:nil
+      autofillProviderGetter:autofillProviderGetter];
+
   _formInputAccessoryMediator = [[FormInputAccessoryMediator alloc]
             initWithConsumer:_formInputAccessoryViewController
                      handler:self
@@ -295,24 +318,9 @@ void UndoInSessionSuppressedEntity(
                                  self.profile)];
   _formInputAccessoryViewController.formSuggestionClient =
       _formInputAccessoryMediator;
+  _formInputAccessoryViewController.mutator = _formInputAccessoryMediator;
   _formInputAccessoryViewController.contextMenuHandler = self;
-
-  auto autofillProviderGetter = base::BindRepeating(
-      [](web::WebState* webState) -> id<FormSuggestionProvider> {
-        if (auto* tabHelper = AutofillTabHelper::FromWebState(webState);
-            tabHelper) {
-          return AutofillTabHelper::FromWebState(webState)
-              ->GetSuggestionProvider();
-        }
-        return nil;
-      });
-
-  _injectionHandler = [[ManualFillInjectionHandler alloc]
-        initWithWebStateList:self.browser->GetWebStateList()
-        securityAlertHandler:securityAlertHandler
-      reauthenticationModule:reauthenticationModule
-        formSuggestionClient:_formInputAccessoryMediator
-      autofillProviderGetter:autofillProviderGetter];
+  _injectionHandler.formSuggestionClient = _formInputAccessoryMediator;
 }
 
 - (void)stop {
@@ -524,6 +532,7 @@ void UndoInSessionSuppressedEntity(
                 didPressManualFillButton:(UIButton*)manualFillButton
                              forDataType:
                                  (manual_fill::ManualFillDataType)dataType {
+  [self.injectionHandler recordFocusedFrame];
   BOOL invokedOnObfuscatedField =
       [_formInputAccessoryMediator lastFocusedFieldWasObfuscated];
 
@@ -793,6 +802,13 @@ void UndoInSessionSuppressedEntity(
     (password_manager::CredentialUIEntry)credential {
   [self reset];
   [self dispatchCommandToEditPassword:credential];
+}
+
+- (void)showGroupedPasswordConfirmationForOrigin:(NSString*)passwordOrigin
+                                      completion:(ProceduralBlock)completion {
+  [self reset];
+  [self showConfirmationDialogForGroupedPasswordOrigin:passwordOrigin
+                                            completion:completion];
 }
 
 #pragma mark - ManualFillAllPasswordCoordinatorDelegate
@@ -1106,11 +1122,28 @@ void UndoInSessionSuppressedEntity(
 
 // Shows confirmation dialog before opening Other passwords.
 - (void)showConfirmationDialogToUseOtherPassword {
-  web::WebState* activeWebState = [self activeWebState];
+  // Snapshot the active frame's origin and ID so Continue can pin All Passwords
+  // to the confirmed frame and fail closed on opaque origins.
+  ManualFillInjectionHandler* injectionHandler = self.injectionHandler;
+  CHECK(injectionHandler);
+  const url::Origin activeOrigin = [injectionHandler activeWebFrameOrigin];
+  const std::string activeFrameID = [injectionHandler activeWebFrameID];
+  if (activeOrigin.opaque() || activeFrameID.empty()) {
+    return;
+  }
 
-  const GURL& URL = activeWebState->GetLastCommittedURL();
-  std::u16string origin = base::ASCIIToUTF16(
+  // TODO(crbug.com/594851242): Display the active frame's origin once aligned
+  // with Security Council and UX.
+  const GURL& URL = [self activeWebState]->GetLastCommittedURL();
+  std::u16string origin = base::UTF8ToUTF16(
       password_manager::GetShownOrigin(url::Origin::Create(URL)));
+  if (origin.empty()) {
+    return;
+  }
+
+  // Pin the recorded frame to the frame being confirmed so All Passwords fills
+  // remain allowed even if focus shifted since manual fill opened.
+  [injectionHandler recordFocusedFrame];
 
   NSString* title = l10n_util::GetNSString(
       IDS_IOS_MANUAL_FALLBACK_SELECT_PASSWORD_DIALOG_TITLE);
@@ -1135,18 +1168,106 @@ void UndoInSessionSuppressedEntity(
 
   NSString* actionTitle =
       l10n_util::GetNSString(IDS_IOS_CONFIRM_USING_OTHER_PASSWORD_CONTINUE);
-  [_alertCoordinator addItemWithTitle:actionTitle
-                               action:^{
-                                 [weakSelf showAllPasswords];
-                                 [weakSelf dismissAlertCoordinator];
-                               }
-                                style:UIAlertActionStyleDefault];
+  [_alertCoordinator
+      addItemWithTitle:actionTitle
+                action:^{
+                  [weakSelf showAllPasswordsForConfirmedOrigin:activeOrigin
+                                                       frameID:activeFrameID];
+                }
+                 style:UIAlertActionStyleDefault];
 
   [_alertCoordinator start];
 }
 
-// Opens other passwords.
-- (void)showAllPasswords {
+// Shows confirmation dialog before filling a grouped password saved for
+// `passwordOrigin` into the active frame, running `completion` if confirmed.
+- (void)showConfirmationDialogForGroupedPasswordOrigin:(NSString*)passwordOrigin
+                                            completion:
+                                                (ProceduralBlock)completion {
+  // Don't prompt if there is no valid active frame or its origin is opaque.
+  ManualFillInjectionHandler* injectionHandler = self.injectionHandler;
+  if (!injectionHandler) {
+    return;
+  }
+  url::Origin activeOrigin = [injectionHandler activeWebFrameOrigin];
+  std::string activeFrameID = [injectionHandler activeWebFrameID];
+  if (activeOrigin.opaque() || activeFrameID.empty()) {
+    return;
+  }
+  std::u16string passwordOrigin16 = base::SysNSStringToUTF16(passwordOrigin);
+  std::u16string currentOrigin16 =
+      base::UTF8ToUTF16(password_manager::GetShownOrigin(activeOrigin));
+
+  NSString* title = l10n_util::GetNSStringF(
+      IDS_IOS_MANUAL_FALLBACK_GROUPED_PASSWORD_DIALOG_TITLE, passwordOrigin16);
+  NSString* message = l10n_util::GetNSStringF(
+      IDS_IOS_MANUAL_FALLBACK_GROUPED_PASSWORD_DIALOG_MESSAGE, passwordOrigin16,
+      currentOrigin16);
+
+  [self dismissAlertCoordinator];
+  _alertCoordinator = [[AlertCoordinator alloc]
+      initWithBaseViewController:self.baseViewController
+                         browser:self.browser
+                           title:title
+                         message:message];
+
+  __weak __typeof__(self) weakSelf = self;
+  [_alertCoordinator addItemWithTitle:l10n_util::GetNSString(IDS_CANCEL)
+                               action:^{
+                                 [weakSelf dismissAlertCoordinator];
+                               }
+                                style:UIAlertActionStyleCancel];
+
+  NSString* confirmTitle = l10n_util::GetNSString(
+      IDS_IOS_MANUAL_FALLBACK_GROUPED_PASSWORD_DIALOG_CONFIRM_BUTTON);
+  [_alertCoordinator
+      addItemWithTitle:confirmTitle
+                action:^{
+                  [weakSelf confirmGroupedPasswordFillForOrigin:activeOrigin
+                                                        frameID:activeFrameID
+                                                     completion:completion];
+                }
+                 style:UIAlertActionStyleDefault
+             preferred:YES
+               enabled:YES];
+
+  [_alertCoordinator start];
+}
+
+// Dismisses the alert and runs `completion` if focus stayed on
+// `(expectedOrigin, expectedFrameID)`.
+- (void)confirmGroupedPasswordFillForOrigin:(const url::Origin&)expectedOrigin
+                                    frameID:(const std::string&)expectedFrameID
+                                 completion:(ProceduralBlock)completion {
+  [self dismissAlertCoordinator];
+  ManualFillInjectionHandler* injectionHandler = self.injectionHandler;
+  if (!injectionHandler ||
+      ![injectionHandler activeWebFrameOrigin].IsSameOriginWith(
+          expectedOrigin) ||
+      [injectionHandler activeWebFrameID] != expectedFrameID) {
+    return;
+  }
+  if (completion) {
+    completion();
+  }
+}
+
+// Dismisses the alert and opens other passwords if the active web frame still
+// matches `confirmedOrigin` and `frameID`.
+- (void)showAllPasswordsForConfirmedOrigin:(const url::Origin&)confirmedOrigin
+                                   frameID:(const std::string&)frameID {
+  [self dismissAlertCoordinator];
+  ManualFillInjectionHandler* injectionHandler = self.injectionHandler;
+  CHECK(injectionHandler);
+  if (confirmedOrigin.opaque() || frameID.empty()) {
+    return;
+  }
+  const url::Origin currentOrigin = [injectionHandler activeWebFrameOrigin];
+  const std::string currentFrameID = [injectionHandler activeWebFrameID];
+  if (!currentOrigin.IsSameOriginWith(confirmedOrigin) ||
+      currentFrameID != frameID) {
+    return;
+  }
   [self reset];
   // The old coordinator could still be alive at this point. Stop it and release
   // it before starting a new one. See crbug.com/40063966.
@@ -1155,7 +1276,9 @@ void UndoInSessionSuppressedEntity(
   _allPasswordCoordinator = [[ManualFillAllPasswordCoordinator alloc]
       initWithBaseViewController:self.baseViewController
                          browser:self.browser
-                injectionHandler:self.injectionHandler];
+                injectionHandler:injectionHandler
+                 confirmedOrigin:confirmedOrigin
+                confirmedFrameID:frameID];
   _allPasswordCoordinator.manualFillAllPasswordCoordinatorDelegate = self;
   [_allPasswordCoordinator start];
 }

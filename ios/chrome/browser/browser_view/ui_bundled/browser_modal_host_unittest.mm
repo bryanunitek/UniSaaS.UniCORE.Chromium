@@ -44,6 +44,7 @@
 #import "ios/chrome/browser/authentication/ui_bundled/enterprise/enterprise_prompt/enterprise_prompt_type.h"
 #import "ios/chrome/browser/collaboration/model/collaboration_service_factory.h"
 #import "ios/chrome/browser/default_browser/model/features.h"
+#import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/default_browser/model/utils_test_support.h"
 #import "ios/chrome/browser/default_browser/promo/contextual/coordinator/contextual_default_browser_promo_coordinator.h"
 #import "ios/chrome/browser/default_browser/promo/contextual/public/contextual_default_browser_promo_constants.h"
@@ -55,7 +56,6 @@
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/first_run/coordinator/deferred_first_run_coordinator.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/actor/coordinator/actor_overlay_coordinator.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
 #import "ios/chrome/browser/passwords/bottom_sheet/coordinator/credential_suggestion_bottom_sheet_coordinator.h"
@@ -122,6 +122,7 @@
 #import "ios/chrome/browser/whats_new/coordinator/whats_new_coordinator.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/scoped_key_window.h"
+#import "ios/web/public/test/fakes/fake_navigation_manager.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "ios/web/public/thread/web_task_traits.h"
@@ -378,11 +379,12 @@ TEST_F(BrowserModalHostTest, StartsAndStopsSaveToPhotosCoordinator) {
 // coordinator.
 TEST_F(BrowserModalHostTest, ShowShareSheet) {
   CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id mock_fullscreen_handler = OCMProtocolMock(@protocol(FullscreenCommands));
+  id mock_fullscreen_handler =
+      OCMStrictProtocolMock(@protocol(FullscreenCommands));
   [dispatcher startDispatchingToTarget:mock_fullscreen_handler
                            forProtocol:@protocol(FullscreenCommands)];
   OCMExpect([mock_fullscreen_handler
-      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kShareSheet
                        animated:YES]);
 
   UIView* source = [[UIView alloc] init];
@@ -458,51 +460,17 @@ TEST_F(BrowserModalHostTest, ShowShareSheet_DelegateShouldStop) {
   EXPECT_OCMOCK_VERIFY(class_mock);
 }
 
-// Tests that `-showShareSheet` exits legacy `FullscreenController` fullscreen
-// and starts the share coordinator when `kFullscreenRefactoring` is disabled.
-TEST_F(BrowserModalHostTest, ShowShareSheet_LegacyFullscreen) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({}, {kChromeNextIa, kFullscreenRefactoring});
-
-  TestFullscreenController::CreateForBrowser(browser_.get());
-  TestFullscreenController* controller =
-      TestFullscreenController::FromBrowser(browser_.get());
-  controller->EnterFullscreen();
-  ASSERT_EQ(0.0, controller->GetProgress());
-
-  UIView* source = [[UIView alloc] init];
-
-  id classMock = OCMClassMock([SharingCoordinator class]);
-  SharingCoordinator* mockSharingCoordinator = classMock;
-  OCMExpect([classMock alloc]).andReturn(classMock);
-  OCMExpect([[classMock ignoringNonObjectArgs]
-                initWithBaseViewController:[OCMArg any]
-                                   browser:browser_.get()
-                                    params:[OCMArg any]
-                                sourceItem:source])
-      .andReturn(mockSharingCoordinator);
-  OCMExpect([mockSharingCoordinator start]);
-
-  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id<ActivityServiceCommands> handler =
-      HandlerForProtocol(dispatcher, ActivityServiceCommands);
-
-  [handler showShareSheetFromShareButton:source];
-
-  EXPECT_EQ(1.0, controller->GetProgress());
-  EXPECT_OCMOCK_VERIFY(classMock);
-}
-
 // Tests that `-showShareSheetForChromeApp` is instantiating the
 // SharingCoordinator with SharingParams where scenario is ShareChrome, leaving
 // fullscreen and starting the share coordinator.
 TEST_F(BrowserModalHostTest, ShowShareSheetForChromeApp) {
   CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id mock_fullscreen_handler = OCMProtocolMock(@protocol(FullscreenCommands));
+  id mock_fullscreen_handler =
+      OCMStrictProtocolMock(@protocol(FullscreenCommands));
   [dispatcher startDispatchingToTarget:mock_fullscreen_handler
                            forProtocol:@protocol(FullscreenCommands)];
   OCMExpect([mock_fullscreen_handler
-      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kShareSheet
                        animated:YES]);
 
   id expectShareChromeScenarioArg =
@@ -528,45 +496,6 @@ TEST_F(BrowserModalHostTest, ShowShareSheetForChromeApp) {
 
   // Check that fullscreen is exited and `-start` has been called.
   EXPECT_OCMOCK_VERIFY(mock_fullscreen_handler);
-  EXPECT_OCMOCK_VERIFY(classMock);
-}
-
-// Tests that `-showShareSheetForChromeApp` exits legacy `FullscreenController`
-// fullscreen and starts the share coordinator when `kFullscreenRefactoring` is
-// disabled.
-TEST_F(BrowserModalHostTest, ShowShareSheetForChromeApp_LegacyFullscreen) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({}, {kChromeNextIa, kFullscreenRefactoring});
-
-  TestFullscreenController::CreateForBrowser(browser_.get());
-  TestFullscreenController* controller =
-      TestFullscreenController::FromBrowser(browser_.get());
-  controller->EnterFullscreen();
-  ASSERT_EQ(0.0, controller->GetProgress());
-
-  id expectShareChromeScenarioArg =
-      [OCMArg checkWithBlock:^BOOL(SharingParams* params) {
-        return params.scenario == SharingScenario::ShareChrome;
-      }];
-
-  id classMock = OCMClassMock([SharingCoordinator class]);
-  SharingCoordinator* mockSharingCoordinator = classMock;
-  OCMExpect([classMock alloc]).andReturn(classMock);
-  OCMExpect([[classMock ignoringNonObjectArgs]
-                initWithBaseViewController:[OCMArg any]
-                                   browser:browser_.get()
-                                    params:expectShareChromeScenarioArg
-                                sourceItem:[OCMArg any]])
-      .andReturn(mockSharingCoordinator);
-  OCMExpect([mockSharingCoordinator start]);
-
-  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id<ActivityServiceCommands> handler =
-      HandlerForProtocol(dispatcher, ActivityServiceCommands);
-
-  [handler showShareSheetForChromeApp];
-
-  EXPECT_EQ(1.0, controller->GetProgress());
   EXPECT_OCMOCK_VERIFY(classMock);
 }
 
@@ -1325,8 +1254,6 @@ TEST_F(BrowserModalHostTest, StartsAndStopsEnterprisePromptCoordinator) {
 // a new one (both for the same prompt type and for a different prompt type).
 TEST_F(BrowserModalHostTest,
        StopsExistingEnterprisePromptCoordinatorBeforeCreatingNewOne) {
-  scene_state_.activationLevel = SceneActivationLevelForegroundActive;
-
   id first_mock = OCMStrictClassMock([EnterprisePromptCoordinator class]);
   id second_mock = OCMStrictClassMock([EnterprisePromptCoordinator class]);
   id class_mock = OCMStrictClassMock([EnterprisePromptCoordinator class]);
@@ -2142,8 +2069,14 @@ TestProfileIOS::Builder ProfileBuilderWithTabGroupService() {
       TabGroupServiceFactory::GetInstance(),
       base::BindOnce([](ProfileIOS& profile) -> std::unique_ptr<KeyedService> {
         return std::make_unique<TabGroupService>(
-            &profile,
-            tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile));
+            tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile),
+            base::BindRepeating([]() -> std::unique_ptr<web::WebState> {
+              std::unique_ptr<web::FakeWebState> web_state =
+                  std::make_unique<web::FakeWebState>();
+              web_state->SetNavigationManager(
+                  std::make_unique<web::FakeNavigationManager>());
+              return web_state;
+            }));
       }));
   return builder;
 }
@@ -2588,4 +2521,97 @@ TEST_F(BrowserModalHostContextualPromoTest, SkipsPromoDuringActiveTransition) {
   [contextual_default_browser_promo_handler_
       maybeShowContextualDefaultBrowserPromo];
   EXPECT_EQ(0u, transitioning_view_controller.registeredCompletionCount);
+}
+
+// Tests that `-showDefaultBrowserPromoAfterRemindMeLater` shows the default
+// browser promo when Chrome is not likely the default browser.
+TEST_F(BrowserModalHostTest,
+       ShowsDefaultBrowserPromoAfterRemindMeLaterWhenNotDefault) {
+  ClearDefaultBrowserPromoData();
+  id<PromosManagerCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PromosManagerCommands);
+
+  id class_mock = OCMClassMock([DefaultBrowserGenericPromoCoordinator class]);
+  DefaultBrowserGenericPromoCoordinator* mock_coordinator = class_mock;
+  absl::Cleanup cleanup = [&] {
+    OCMStub([mock_coordinator stop]);
+    [modal_host_ clearPresentedState];
+    [class_mock stopMocking];
+  };
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([[class_mock ignoringNonObjectArgs]
+                initWithBaseViewController:base_view_controller_
+                                   browser:browser_.get()])
+      .andReturn(mock_coordinator);
+  OCMExpect([mock_coordinator setPromoWasFromRemindMeLater:YES]);
+  OCMExpect([mock_coordinator start]);
+
+  [handler showDefaultBrowserPromoAfterRemindMeLater];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
+// Tests that `-showDefaultBrowserPromoAfterRemindMeLater` does not show the
+// default browser promo, and reports the dismissal to the Promos Manager, when
+// Chrome became likely the default browser after the reminder was scheduled.
+TEST_F(BrowserModalHostTest,
+       SkipsDefaultBrowserPromoAfterRemindMeLaterWhenDefault) {
+  ClearDefaultBrowserPromoData();
+  LogOpenHTTPURLFromExternalURL();
+
+  PromosManager* promos_manager =
+      PromosManagerFactory::GetForProfile(profile_.get());
+  promos_manager->ForcedPromoWillBeDisplayed(
+      promos_manager::Promo::DefaultBrowserRemindMeLater);
+
+  id generic_promo_class_mock =
+      OCMClassMock([DefaultBrowserGenericPromoCoordinator class]);
+  OCMReject([generic_promo_class_mock alloc]);
+
+  id<PromosManagerCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PromosManagerCommands);
+  [handler showDefaultBrowserPromoAfterRemindMeLater];
+  EXPECT_OCMOCK_VERIFY(generic_promo_class_mock);
+  EXPECT_FALSE(promos_manager->CurrentPromo().has_value());
+
+  [generic_promo_class_mock stopMocking];
+  ClearDefaultBrowserPromoData();
+}
+
+// Tests that `-showDefaultBrowserPromoAfterRemindMeLater` stops any existing
+// default browser promo coordinator before skipping when Chrome became likely
+// the default browser.
+TEST_F(BrowserModalHostTest,
+       StopsExistingPromoBeforeSkippingRemindMeLaterWhenDefault) {
+  ClearDefaultBrowserPromoData();
+  id<PromosManagerCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PromosManagerCommands);
+
+  id class_mock = OCMClassMock([DefaultBrowserGenericPromoCoordinator class]);
+  DefaultBrowserGenericPromoCoordinator* mock_coordinator = class_mock;
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([[class_mock ignoringNonObjectArgs]
+                initWithBaseViewController:base_view_controller_
+                                   browser:browser_.get()])
+      .andReturn(mock_coordinator);
+  OCMExpect([mock_coordinator setPromoWasFromRemindMeLater:YES]);
+  OCMExpect([mock_coordinator start]);
+
+  [handler showDefaultBrowserPromoAfterRemindMeLater];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  PromosManager* promos_manager =
+      PromosManagerFactory::GetForProfile(profile_.get());
+  promos_manager->ForcedPromoWillBeDisplayed(
+      promos_manager::Promo::DefaultBrowserRemindMeLater);
+  LogOpenHTTPURLFromExternalURL();
+
+  OCMExpect([mock_coordinator stop]);
+  OCMReject([class_mock alloc]);
+
+  [handler showDefaultBrowserPromoAfterRemindMeLater];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+  EXPECT_FALSE(promos_manager->CurrentPromo().has_value());
+
+  [class_mock stopMocking];
+  ClearDefaultBrowserPromoData();
 }

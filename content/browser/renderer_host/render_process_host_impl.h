@@ -18,6 +18,7 @@
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/containers/flat_set.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
@@ -83,7 +84,6 @@
 #include "services/viz/public/mojom/compositing/compositing_mode_watcher.mojom.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/associated_interfaces/associated_interfaces.mojom-forward.h"
-#include "third_party/blink/public/mojom/background_sync/background_sync.mojom-forward.h"
 #include "third_party/blink/public/mojom/blob/file_backed_blob_factory.mojom.h"
 #include "third_party/blink/public/mojom/buckets/bucket_manager_host.mojom-forward.h"
 #include "third_party/blink/public/mojom/call_stack_generator/call_stack_generator.mojom.h"
@@ -100,7 +100,6 @@
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "content/browser/renderer_host/android_spare_renderer_navigation_throttle.h"
 #include "content/public/browser/android/child_process_importance.h"
 #endif
 
@@ -121,6 +120,7 @@ namespace base {
 class CommandLine;
 class PersistentMemoryAllocator;
 class ReadOnlySharedMemoryRegion;
+class ScopedClosureRunner;
 #if BUILDFLAG(IS_ANDROID)
 namespace android {
 enum class ChildBindingState;
@@ -186,6 +186,9 @@ typedef base::Thread* (*RendererMainThreadFactoryFunction)(
     const InProcessChildThreadParams& params,
     int32_t renderer_client_id,
     base::ReadOnlySharedMemoryRegion renderer_process_security_state);
+
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kPostFastShutdownForNonLiveRenderFrameHosts);
 
 // Implements a concrete RenderProcessHost for the browser process for talking
 // to actual renderer processes (as opposed to mocks).
@@ -281,7 +284,7 @@ class CONTENT_EXPORT RenderProcessHostImpl
   base::SafeRef<RenderProcessHost> GetSafeRef() const override;
   bool IsInitializedAndNotDead() override;
   bool IsDeletingSoon() override;
-  void SetBlocked(bool blocked) override;
+  base::ScopedClosureRunner CreateBlockedHandle() override;
   bool IsBlocked() override;
   base::CallbackListSubscription RegisterBlockStateChangedCallback(
       const BlockStateChangedCallback& cb) override;
@@ -297,7 +300,6 @@ class CONTENT_EXPORT RenderProcessHostImpl
   void ClearPriorityOverride() override;
 #if BUILDFLAG(IS_ANDROID)
   void GraduateSpareToNormalRendererPriority() override;
-  bool ShouldThrottleNavigationForSpareRendererGraduation() override;
   ChildProcessImportance GetEffectiveImportance() override;
   base::android::ChildBindingState GetEffectiveChildBindingState() override;
   void DumpProcessStack() override;
@@ -404,7 +406,6 @@ class CONTENT_EXPORT RenderProcessHostImpl
   void OnProcessLaunchFailed(int error_code) override;
 #if BUILDFLAG(IS_ANDROID)
   bool HasSpareRendererPriority() override;
-  void OnSpareRendererPriorityGraduated(bool is_alive) override;
   bool IsForOutermostMainFrame() override;
 #endif
 
@@ -447,6 +448,11 @@ class CONTENT_EXPORT RenderProcessHostImpl
       blink::DocumentToken& document_token,
       base::UnguessableToken& devtools_navigation_token,
       std::unique_ptr<base::UnguessableToken>& sandbox_origin_token);
+
+  // Returns true if the stored data of a frame token has
+  // `devtools_frame_token`. See TakeStoredDataForFrameToken().
+  bool HasStoredDevToolsFrameToken(
+      const base::UnguessableToken& devtools_frame_token) const;
 
   void AddInternalObserver(RenderProcessHostInternalObserver* observer);
   void RemoveInternalObserver(RenderProcessHostInternalObserver* observer);
@@ -589,6 +595,19 @@ class CONTENT_EXPORT RenderProcessHostImpl
       const IsolationContext& isolation_context,
       const SiteInfo& site_info);
 
+  // Returns true if the per-shard renderer process limit (or, when
+  // `features::kReuseShardProcessAtLimit` is enabled on a sharded context,
+  // the global process limit) has been reached and there is a process that is
+  // suitable for `site_info` and already used for its shard (see
+  // BrowserContext::SetSitesForEmbedderShard()). Such a process should be
+  // preferred to an unused one, which can still be used for any shard and would
+  // otherwise become another process of this shard. Unlike
+  // IsPerShardProcessLimitReached(), this doesn't count unused processes.
+  // Returns false if `site_info` requires a dedicated process.
+  static bool HasExistingProcessHostForShardAtLimit(
+      const IsolationContext& isolation_context,
+      const SiteInfo& site_info);
+
   // Registers the given |process| to be used for all sites identified by
   // |site_instance| within its BrowserContext. This should only be used for
   // process-per-site mode, which can be enabled globally with a command line
@@ -640,9 +659,9 @@ class CONTENT_EXPORT RenderProcessHostImpl
     kRefusedForPdfContent = 6,
     kRefusedForJitMismatch = 7,
     kRefusedForV8OptimizationMismatch = 8,
-    kRefusedNonNavigation = 9,
-    kCannotAddThrottle = 10,
-    kMaxValue = kCannotAddThrottle
+    // Obsolete: kRefusedNonNavigation = 9,
+    // Obsolete: kCannotAddThrottle = 10,
+    kMaxValue = kRefusedForV8OptimizationMismatch
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/histograms.xml:SpareProcessMaybeTakeAction)
 
@@ -875,22 +894,6 @@ class CONTENT_EXPORT RenderProcessHostImpl
       override;
 #endif
 
-  // Binds |receiver| to a OneShotBackgroundSyncService instance owned by the
-  // StoragePartition associated with the render process host, and is used by
-  // frames and service workers via BrowserInterfaceBroker.
-  void CreateOneShotSyncService(
-      const blink::StorageKey& storage_key,
-      mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
-          receiver) override;
-
-  // Binds |receiver| to a PeriodicBackgroundSyncService instance owned by the
-  // StoragePartition associated with the render process host, and is used by
-  // frames and service workers via BrowserInterfaceBroker.
-  void CreatePeriodicSyncService(
-      const blink::StorageKey& storage_key,
-      mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
-          receiver) override;
-
   // Binds |receiver| to a QuotaManagerHost instance indirectly owned by the
   // StoragePartition associated with the render process host. Used by workers
   // via BrowserInterfaceBroker. Frames should call out to QuotaContext directly
@@ -1035,14 +1038,6 @@ class CONTENT_EXPORT RenderProcessHostImpl
     // Only used on desktop.
     kForTopChromeWebUI = 1 << 5,
   };
-
-#if BUILDFLAG(IS_ANDROID)
-  enum class SpareRendererPriorityStatus {
-    kNormal = 0,
-    kSpare = 1,
-    kGraduating = 2,
-  };
-#endif  // BUILDFLAG(IS_ANDROID)
 
   // A RenderProcessHostImpl's IO thread implementation of the
   // |mojom::ChildProcessHost| interface. This exists to allow the process host
@@ -1266,6 +1261,10 @@ class CONTENT_EXPORT RenderProcessHostImpl
   // before initiating fast shutdown.
   void FastShutdown();
 
+  // Re-checks cleanup preconditions and calls `FastShutdown()`. Posted from
+  // `Cleanup()` when only non-live `RenderFrameHost`s remain.
+  void MaybeFastShutdownForNonLiveRenderFrameHosts();
+
   // Destroy all objects that can cause methods to be invoked on this object or
   // any other that hang off it.
   void ResetIPC();
@@ -1287,6 +1286,12 @@ class CONTENT_EXPORT RenderProcessHostImpl
       SiteInstanceImpl* site_instance);
   FRIEND_TEST_ALL_PREFIXES(RenderProcessHostUnitTest,
                            GuestsAreNotSuitableHosts);
+
+  // Returns a process for which HasExistingProcessHostForShardAtLimit() is
+  // true, or nullptr.
+  static RenderProcessHost* GetExistingProcessHostForShardAtLimit(
+      const IsolationContext& isolation_context,
+      const SiteInfo& site_info);
 
   // Returns a RenderProcessHost that is rendering a URL corresponding to
   // |site_instance| in one of its frames, or that is expecting a navigation to
@@ -1396,6 +1401,9 @@ class CONTENT_EXPORT RenderProcessHostImpl
       bool is_prewarmed_speculative);
 
   bool ShouldPauseChannelUntilProcessLaunched();
+
+  // Decrements `blocked_count_` and notifies observers when it reaches zero.
+  void DecrementBlockedCount();
 
   mojo::OutgoingInvitation mojo_invitation_;
 
@@ -1534,9 +1542,9 @@ class CONTENT_EXPORT RenderProcessHostImpl
   // Note: There may be frame-level disablers not tracked here.
   bool sudden_termination_allowed_ = true;
 
-  // Set to true if this process is blocked and shouldn't be sent input events.
-  // The checking of this actually happens in the RenderWidgetHost.
-  bool is_blocked_ = false;
+  // Incremented while this process is blocked and shouldn't be sent input
+  // events. The checking of this actually happens in the RenderWidgetHost.
+  size_t blocked_count_ = 0;
 
   // The clients who want to know when the blocked state has changed.
   BlockStateChangedCallbackList blocked_state_changed_callback_list_;
@@ -1570,6 +1578,10 @@ class CONTENT_EXPORT RenderProcessHostImpl
   // Indicates whether RenderProcessHostImpl::ProcessDied is currently iterating
   // and calling through RenderProcessHostObserver::RenderProcessExited.
   bool within_process_died_observer_ = false;
+
+  // True while a `MaybeFastShutdownForNonLiveRenderFrameHosts()` task is
+  // queued.
+  bool pending_fast_shutdown_for_non_live_rfhs_ = false;
 
   // Indicates whether OnRendererProcessLockedStateUpdated() has been called for
   // the renderer process.
@@ -1764,14 +1776,10 @@ class CONTENT_EXPORT RenderProcessHostImpl
   size_t max_outermost_main_frames_ = 0;
 
 #if BUILDFLAG(IS_ANDROID)
-  // The spare renderer priority status of the process.
-  // The attribute starts out as kNormal and is set to kSpare if this renderer
-  // process is launched as a spare process. When the process is taken for
-  // navigation, the value be set to kGraduating when
-  // GraduateSpareToNormalRendererPriority is called. The value will be further
-  // updated to kNormal when we receive the OnSpareRendererPriorityGraduated
-  // callback.
-  SpareRendererPriorityStatus spare_renderer_priority_status_;
+  // True if this renderer process was launched as a spare process and has not
+  // yet graduated to normal renderer priority via
+  // `GraduateSpareToNormalRendererPriority()`.
+  bool has_spare_renderer_priority_;
   bool next_launch_for_initial_outermost_main_frame_ = false;
 #endif  // BUILDFLAG(IS_ANDROID)
 

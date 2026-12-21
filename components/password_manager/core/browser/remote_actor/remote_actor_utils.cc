@@ -4,17 +4,18 @@
 
 #include "components/password_manager/core/browser/remote_actor/remote_actor_utils.h"
 
-#include <algorithm>
 #include <string>
 #include <string_view>
 
 #include "base/notreached.h"
-#include "base/strings/strcat.h"
-#include "base/strings/string_util.h"
+#include "build/build_config.h"
 #include "components/google/core/common/google_util.h"
 #include "components/password_manager/core/browser/features/password_manager_features_util.h"
+#include "components/password_manager/core/browser/password_store/actionable_error.h"
 #include "components/password_manager/core/browser/password_store/password_store_interface.h"
+#include "components/password_manager/core/browser/password_store/password_store_util.h"
 #include "components/password_manager/core/browser/password_sync_util.h"
+#include "components/password_manager/core/common/remote_actor/remote_actor_credential_sharing_policy.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
@@ -23,9 +24,7 @@
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "google_apis/gaia/google_service_auth_error.h"
-#include "net/base/url_util.h"
 #include "url/gurl.h"
-#include "url/url_constants.h"
 
 namespace password_manager {
 
@@ -56,86 +55,85 @@ bool IsGoogleOrGaiaUrl(const GURL& url) {
 
 std::optional<url::Origin> GetOriginFromDomainOrOrigin(
     std::string_view domain_or_origin) {
-  if (domain_or_origin.empty() || domain_or_origin.contains('\0') ||
-      std::ranges::any_of(domain_or_origin, &base::IsAsciiWhitespace<char>)) {
-    return std::nullopt;
-  }
-
-  const bool has_scheme_separator =
-      domain_or_origin.contains(url::kStandardSchemeSeparator);
-  if (!has_scheme_separator &&
-      (domain_or_origin.starts_with('/') ||
-       domain_or_origin.starts_with('\\') || domain_or_origin.contains(":/") ||
-       domain_or_origin.contains(":\\"))) {
-    return std::nullopt;
-  }
-
-  const GURL url =
-      has_scheme_separator
-          ? GURL(domain_or_origin)
-          : GURL(base::StrCat({url::kHttpsScheme, url::kStandardSchemeSeparator,
-                               domain_or_origin}));
-  // Only allow HTTPS non-IP, non-localhost domain origins without embedded
-  // userinfo or trailing dots.
-  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme) ||
-      url.has_username() || url.has_password() || url.HostIsIPAddress() ||
-      net::IsLocalhost(url)) {
-    return std::nullopt;
-  }
-
-  const std::string_view host = url.host();
-  if (host.empty() || host.ends_with('.')) {
-    return std::nullopt;
-  }
-
-  url::Origin origin = url::Origin::Create(url);
-  if (origin.opaque()) {
-    return std::nullopt;
-  }
-
+  std::optional<url::Origin> origin =
+      ParseRemoteActorTargetOrigin(domain_or_origin);
   // Block Google and Gaia origins so remote actors cannot read or inject
   // credentials for Google accounts or properties.
-  if (IsGoogleOrGaiaUrl(origin.GetURL())) {
+  if (!origin || IsGoogleOrGaiaUrl(origin->GetURL())) {
     return std::nullopt;
   }
-
   return origin;
+}
+
+RemoteActorIdentityAndVaultState CheckRemoteActorIdentityAndVaultState(
+    const signin::IdentityManager* identity_manager,
+    const syncer::SyncService* sync_service,
+    std::string_view gaia_id) {
+  if (!identity_manager) {
+    return RemoteActorIdentityAndVaultState::kNotSignedIn;
+  }
+  const CoreAccountInfo primary_account =
+      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
+  if (primary_account.gaia.empty()) {
+    return RemoteActorIdentityAndVaultState::kNotSignedIn;
+  }
+  if (primary_account.gaia != GaiaId(std::string(gaia_id))) {
+    return RemoteActorIdentityAndVaultState::kProfileMismatch;
+  }
+  if (identity_manager->HasAccountWithRefreshTokenInPersistentErrorState(
+          primary_account.account_id)) {
+    return RemoteActorIdentityAndVaultState::kNotSignedIn;
+  }
+  if (sync_service) {
+    if (sync_service->GetAuthError().IsPersistentError()) {
+      return RemoteActorIdentityAndVaultState::kNotSignedIn;
+    }
+    if (sync_service->GetUserSettings()
+            ->IsTrustedVaultKeyRequiredForPreferredDataTypes() ||
+        sync_service->GetUserSettings()
+            ->IsPassphraseRequiredForPreferredDataTypes()) {
+      return RemoteActorIdentityAndVaultState::kVaultLocked;
+    }
+  }
+  return RemoteActorIdentityAndVaultState::kReady;
 }
 
 bool VerifyRemoteActorUserIdentityAndSyncState(
     const signin::IdentityManager* identity_manager,
     const syncer::SyncService* sync_service,
     std::string_view gaia_id) {
-  if (!identity_manager) {
+  return CheckRemoteActorIdentityAndVaultState(identity_manager, sync_service,
+                                               gaia_id) ==
+         RemoteActorIdentityAndVaultState::kReady;
+}
+
+bool IsRemoteActorStoreReadyForSaving(const PasswordStoreInterface* store,
+                                      const syncer::SyncService* sync_service) {
+  if (!store) {
     return false;
   }
-  const CoreAccountInfo primary_account =
-      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
-  if (primary_account.gaia.empty() ||
-      primary_account.gaia != GaiaId(std::string(gaia_id))) {
-    return false;
+  const ActionableError error = store->GetError();
+  if (IsAbleToSavePasswords(error)) {
+    return true;
   }
-
-  if (identity_manager->HasAccountWithRefreshTokenInPersistentErrorState(
-          primary_account.account_id)) {
-    return false;
-  }
-
-  if (sync_service) {
-    if (sync_service->GetAuthError().IsPersistentError()) {
-      return false;
-    }
-    if (sync_service->GetUserSettings()
-            ->IsTrustedVaultKeyRequiredForPreferredDataTypes()) {
-      return false;
-    }
-    if (sync_service->GetUserSettings()
-            ->IsPassphraseRequiredForPreferredDataTypes()) {
-      return false;
+  // `PasswordStoreBuiltInBackend::GetError()` maps unrelated sync errors such
+  // as `kBookmarksLimitExceeded` (and `kDeviceManagementError` on iOS) to
+  // `ActionableError::kInactionable`, even though password operations are
+  // unaffected. Allow `kInactionable` when `sync_service` reports one of those
+  // unrelated errors while still failing closed on shut-down or failed-init
+  // stores (which report `kInactionable` without those errors).
+  if (error == ActionableError::kInactionable && sync_service) {
+    using SyncError = syncer::SyncService::UserActionableError;
+    const SyncError sync_error = sync_service->GetUserActionableError();
+    if (sync_error == SyncError::kBookmarksLimitExceeded
+#if BUILDFLAG(IS_IOS)
+        || sync_error == SyncError::kDeviceManagementError
+#endif
+    ) {
+      return true;
     }
   }
-
-  return true;
+  return false;
 }
 
 base::expected<RemoteActorSyncedStore, RemoteActorSyncedStoreError>

@@ -16,9 +16,11 @@
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/examples/example_layout.h"
 #include "ui/views/examples/examples_color_id.h"
 #include "ui/views/examples/examples_window.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/metadata/view_factory.h"
 #include "ui/views/widget/widget.h"
 
 using base::ASCIIToUTF16;
@@ -106,35 +108,46 @@ BubbleExample::BubbleExample() = default;
 BubbleExample::~BubbleExample() = default;
 
 void BubbleExample::CreateExampleView(View* container) {
-  auto* const box_layout =
-      container->SetLayoutManager(std::make_unique<BoxLayout>(
-          BoxLayout::Orientation::kHorizontal, gfx::Insets(), 10));
-  box_layout->set_cross_axis_alignment(BoxLayout::CrossAxisAlignment::kCenter);
-  box_layout->set_main_axis_alignment(BoxLayout::MainAxisAlignment::kCenter);
-
-  standard_shadow_ = container->AddChildView(std::make_unique<LabelButton>(
-      base::BindRepeating(&BubbleExample::ShowBubble, base::Unretained(this),
+  Builder<View>(container)
+      .AddChild(
+          // The buttons are centered so that there is room around them for
+          // bubbles with any arrow position.
+          CreateExampleLayout()
+              .SetOrientation(BoxLayout::Orientation::kHorizontal)
+              .SetBetweenChildSpacing(10)
+              .SetMainAxisAlignment(BoxLayout::MainAxisAlignment::kCenter)
+              .SetCrossAxisAlignment(BoxLayout::CrossAxisAlignment::kCenter)
+              .AddChildren(
+                  Builder<LabelButton>()
+                      .CopyAddressTo(&standard_shadow_)
+                      .SetText(u"Standard Shadow")
+                      .SetCallback(base::BindRepeating(
+                          &BubbleExample::ShowBubble, base::Unretained(this),
                           &standard_shadow_, BubbleBorder::STANDARD_SHADOW,
-                          false),
-      u"Standard Shadow"));
-  no_shadow_ = container->AddChildView(std::make_unique<LabelButton>(
-      base::BindRepeating(&BubbleExample::ShowBubble, base::Unretained(this),
-                          &no_shadow_, BubbleBorder::NO_SHADOW, false),
-      u"No Shadow"));
-  persistent_ = container->AddChildView(std::make_unique<LabelButton>(
-      base::BindRepeating(&BubbleExample::ShowBubble, base::Unretained(this),
-                          &persistent_, BubbleBorder::NO_SHADOW, true),
-      u"Persistent"));
+                          false)),
+                  Builder<LabelButton>()
+                      .CopyAddressTo(&no_shadow_)
+                      .SetText(u"No Shadow")
+                      .SetCallback(base::BindRepeating(
+                          &BubbleExample::ShowBubble, base::Unretained(this),
+                          &no_shadow_, BubbleBorder::NO_SHADOW, false)),
+                  Builder<LabelButton>()
+                      .CopyAddressTo(&persistent_)
+                      .SetText(u"Persistent")
+                      .SetCallback(base::BindRepeating(
+                          &BubbleExample::ShowBubble, base::Unretained(this),
+                          &persistent_, BubbleBorder::NO_SHADOW, true))))
+      .BuildChildren();
 }
 
 void BubbleExample::ShowBubble(raw_ptr<Button>* button,
                                BubbleBorder::Shadow shadow,
                                bool persistent,
                                const ui::Event& event) {
-  static int arrow_index = 0, color_index = 0;
   static const int count = std::size(arrows);
-  arrow_index = (arrow_index + count + (event.IsShiftDown() ? -1 : 1)) % count;
-  BubbleBorder::Arrow arrow = arrows[arrow_index];
+  arrow_index_ =
+      (arrow_index_ + count + (event.IsShiftDown() ? -1 : 1)) % count;
+  BubbleBorder::Arrow arrow = arrows[arrow_index_];
   if (event.IsControlDown()) {
     arrow = BubbleBorder::NONE;
   } else if (event.IsAltDown()) {
@@ -143,7 +156,7 @@ void BubbleExample::ShowBubble(raw_ptr<Button>* button,
 
   // |bubble| will be destroyed by its widget when the widget is destroyed.
   auto bubble = std::make_unique<ExampleBubble>(*button, arrow);
-  bubble->SetBackgroundColor(colors[(color_index++) % std::size(colors)]);
+  bubble->SetBackgroundColor(colors[(color_index_++) % std::size(colors)]);
   bubble->set_shadow_config({.shadow_type = shadow});
   if (persistent) {
     bubble->set_close_on_deactivate(false);

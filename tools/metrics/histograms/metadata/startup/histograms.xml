@@ -532,7 +532,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{FirstDrawSurface}.TimeToFirstDraw"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -556,7 +556,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{StartupType}.TimeSpentInBinder"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -575,7 +575,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Cold.{StartupType}.TotalBinderTransactions"
-    units="counts" expires_after="2027-04-11">
+    units="counts" expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -630,7 +630,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.InitializeFeatureListTime" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>martinkong@google.com</owner>
   <owner>agrieve@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -726,7 +726,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Android.Temperature" enum="AndroidStartupTemperature"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -748,7 +748,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BringToForegroundReason"
-    enum="BooleanBringToForegroundReason" expires_after="2027-04-11">
+    enum="BooleanBringToForegroundReason" expires_after="2027-06-13">
   <owner>peter@chromium.org</owner>
   <summary>
     Records the cause, each time Chrome is brought to the foreground. Currently
@@ -886,7 +886,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.BrowserWindow.FirstPaint{StartupTemperature}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>gab@chromium.org</owner>
 <!-- expires-never: used to diagnose regressions to Startup.FirstWebContents.NonEmptyPaint3 -->
 
@@ -1704,7 +1704,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Launch.InfoBar.{StartupLaunchInfoBarType}.Interaction"
-    enum="StartupLaunchInfoBarInteraction" expires_after="2027-04-11">
+    enum="StartupLaunchInfoBarInteraction" expires_after="2027-06-13">
   <owner>atharvmaan@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -1713,7 +1713,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Launch.InfoBar.{StartupLaunchInfoBarType}.Shown"
-    units="times" expires_after="2027-04-11">
+    units="times" expires_after="2027-06-13">
   <owner>atharvmaan@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -1723,7 +1723,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Launch.{StartupLaunchMode}.PreferenceChanged"
-    enum="BooleanEnabled" expires_after="2027-04-11">
+    enum="BooleanEnabled" expires_after="2027-06-13">
   <owner>atharvmaan@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -1783,7 +1783,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.MobileSessionStartFromApps"
-    enum="MobileSessionCallerApp" expires_after="2027-04-11">
+    enum="MobileSessionCallerApp" expires_after="2027-06-13">
   <owner>thegreenfrog@chromium.org</owner>
   <owner>olivierrobin@chromium.org</owner>
   <summary>The calling application (if any).</summary>
@@ -1824,7 +1824,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Startup.Renderer.LoadTime.ChromeMainToRendererStartRunLoop"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>spvm@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1851,6 +1851,27 @@ chromium-metrics-reviews@google.com.
     This metric is only recorded on Windows, and is recorded every time a
     renderer process starts its run loop, meaning that many instances of this
     metric will be recorded throughout one execution of the browser.
+  </summary>
+</histogram>
+
+<histogram name="Startup.RestartReason" enum="StartupRestartReason"
+    expires_after="2027-12-01">
+  <owner>anunoy@chromium.org</owner>
+  <owner>chrome-counter-abuse-alerts@google.com</owner>
+  <summary>
+    The reason the browser started, such as after a user quit, a crash, a
+    Chrome-initiated restart, an OS restart, or a non-standard launch like a PWA
+    or external link. Recorded once per desktop startup on Windows, macOS, and
+    Linux before profiles load, excluding headless launches.
+
+    Each startup maps to one bucket; see
+    browser_lifetime::ClassifyStartupRestart() for precedence. Update restart
+    buckets only apply to Chrome-initiated restarts where the version changed;
+    updates installed while Chrome was closed typically count as User quit. OS
+    auto-relaunch is recorded on Windows and macOS only. On macOS, opening an
+    external link is classified by the prior shutdown state rather than
+    Non-standard launch. Other covers first run, missing prior shutdown data,
+    and failed updates.
   </summary>
 </histogram>
 

@@ -1795,7 +1795,7 @@ IN_PROC_BROWSER_TEST_P(AvatarToolbarButtonWebAppBrowserTest,
 
   WebAppToolbarButtonContainer* right_container =
       toolbar_helper()
-          .web_app_frame_toolbar()
+          .GetWebAppFrameToolbar()
           ->get_right_container_for_testing();
   ASSERT_TRUE(right_container);
   AvatarToolbarButton* avatar_view = right_container->avatar_button();
@@ -1836,7 +1836,7 @@ IN_PROC_BROWSER_TEST_P(AvatarToolbarButtonWebAppBrowserTest,
       app_browser->GetProfile()));
   WebAppToolbarButtonContainer* right_container =
       toolbar_helper()
-          .web_app_frame_toolbar()
+          .GetWebAppFrameToolbar()
           ->get_right_container_for_testing();
   ASSERT_TRUE(right_container);
   AvatarToolbarButton* avatar_view = right_container->avatar_button();
@@ -2542,6 +2542,63 @@ IN_PROC_BROWSER_TEST_F(AvatarToolbarButtonBrowserTestBase,
       GetIdentityManager()->HasPrimaryAccount(signin::ConsentLevel::kSignin));
   // Previously added image on signin should still be shown in the new session.
   EXPECT_TRUE(WaitForIsSignedInImageUsed(true));
+}
+
+class ToolbarAvatarThumbnailBrowserTest
+    : public AvatarToolbarButtonBrowserTestBase {
+ protected:
+  static gfx::Image Photo() {
+    return gfx::test::CreateImage(256, 256, SK_ColorMAGENTA);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(ToolbarAvatarThumbnailBrowserTest,
+                       PRE_AccountPhotoAfterRestart) {
+  const AccountInfo account = Signin(u"person@example.test", u"Person");
+  AddAccountImage(account.GetAccountId(), Photo(), kSignedInImageUrl);
+  ASSERT_TRUE(WaitForIsSignedInImageUsed(true, Photo()));
+  ASSERT_TRUE(WaitForGAIAPictureSaved());
+}
+
+IN_PROC_BROWSER_TEST_F(ToolbarAvatarThumbnailBrowserTest,
+                       AccountPhotoAfterRestart) {
+  const auto* entry = GetProfileAttributesEntry(browser()->GetProfile());
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return entry->IsGAIAPictureLoaded(); }));
+  ASSERT_TRUE(WaitForIsSignedInImageUsed(true, Photo()));
+  const gfx::Image* cached = entry->GetGAIAPicture();
+  ASSERT_TRUE(cached);
+#if BUILDFLAG(IS_MAC)
+  // Other startup consumers may already have requested the full-size image.
+  const bool was_decoded = cached->HasRepresentation(gfx::Image::kImageRepSkia);
+  EXPECT_FALSE(
+      profiles::GetAvatarIconForNSMenu(browser()->GetProfile()->GetPath())
+          .IsEmpty());
+  EXPECT_EQ(was_decoded, cached->HasRepresentation(gfx::Image::kImageRepSkia));
+#else
+  EXPECT_FALSE(cached->HasRepresentation(gfx::Image::kImageRepSkia));
+#endif
+  EXPECT_TRUE(gfx::test::AreImagesEqual(Photo(), *cached));
+
+  if (features::IsWebUIAvatarButtonEnabled()) {
+    return;
+  }
+  // Other windows of the profile reuse the same toolbar icon.
+  const int icon_size =
+      GetLayoutConstant(LayoutConstant::kToolbarButtonIconSize);
+  const gfx::Image expected = profiles::GetSizedAvatarIcon(
+      Photo(), icon_size, icon_size, profiles::SHAPE_CIRCLE);
+  AvatarToolbarButtonTestAccessor new_accessor(
+      CreateBrowser(browser()->GetProfile()));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return gfx::test::AreImagesEqual(
+        gfx::Image(new_accessor.GetImage(views::Button::STATE_NORMAL)),
+        expected);
+  }));
+  EXPECT_TRUE(new_accessor.GetImage(views::Button::STATE_NORMAL)
+                  .BackedBySameObjectAs(
+                      AvatarToolbarButtonTestAccessor(browser()).GetImage(
+                          views::Button::STATE_NORMAL)));
 }
 
 IN_PROC_BROWSER_TEST_P(AvatarToolbarButtonBrowserTest, TooltipText) {

@@ -9,13 +9,17 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
+#include "base/rand_util.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -47,11 +51,27 @@ namespace {
 
 const char kPostContentType[] = "application/protobuf";
 
-// Number of times to retry on ERR_NETWORK_CHANGED errors.
-static_assert(DeviceManagementService::kMaxRetries <
+// Maximum total retries (connection errors plus configuration-requested
+// retries) must fit below the kRequestFailed UMA sentinel.
+static_assert(2 * DeviceManagementService::kMaxRetries <
                   static_cast<int>(DMServerRequestSuccess::kRequestFailed),
               "Maximum retries must be less than 10 which is uma sample of "
               "request failed.");
+static_assert(DeviceManagementService::kMaxRetries == 3,
+              "Update DMServerConfigRetryResult when changing kMaxRetries.");
+
+DMServerConfigRetryResult GetConfigRetrySuccessBucket(int config_retries) {
+  switch (config_retries) {
+    case 1:
+      return DMServerConfigRetryResult::kSucceededAfter1Retry;
+    case 2:
+      return DMServerConfigRetryResult::kSucceededAfter2Retries;
+    case 3:
+      return DMServerConfigRetryResult::kSucceededAfter3Retries;
+    default:
+      NOTREACHED();
+  }
+}
 
 // Delay after first unsuccessful upload attempt. After each additional failure,
 // the delay increases exponentially. Can be changed for testing to prevent
@@ -85,11 +105,8 @@ bool IsConnectionError(int net_error) {
   return false;
 }
 
-bool IsProtobufMimeType(const std::string& mime_type) {
-  return mime_type == "application/x-protobuffer";
-}
-
-bool FailedWithProxy(const std::string& mime_type,
+bool FailedWithProxy(const DeviceManagementService::JobConfiguration& config,
+                     const std::string& mime_type,
                      int response_code,
                      int net_error,
                      bool was_fetched_via_proxy) {
@@ -101,7 +118,7 @@ bool FailedWithProxy(const std::string& mime_type,
 
   if (net_error == net::OK &&
       response_code == DeviceManagementService::kSuccess &&
-      was_fetched_via_proxy && !IsProtobufMimeType(mime_type)) {
+      was_fetched_via_proxy && !config.IsExpectedResponseMimeType(mime_type)) {
     // The proxy server can be misconfigured but pointing to an existing
     // server that replies to requests. Try to recover if a successful
     // request that went through a proxy returns an unexpected mime type.
@@ -397,6 +414,11 @@ std::string JobConfigurationBase::GetContentType() {
   return kPostContentType;
 }
 
+bool JobConfigurationBase::IsExpectedResponseMimeType(
+    std::string_view mime_type) const {
+  return mime_type == "application/x-protobuffer";
+}
+
 bool JobConfigurationBase::AreCookiesUsed() {
   return use_cookies_;
 }
@@ -460,27 +482,64 @@ JobConfigurationBase::GetTrafficAnnotationTag() {
     case DeviceManagementService::JobConfiguration::TYPE_UPLOAD_STATUS:
     case DeviceManagementService::JobConfiguration::TYPE_CHROME_DESKTOP_REPORT:
     case DeviceManagementService::JobConfiguration::TYPE_CHROME_PROFILE_REPORT:
-    case DeviceManagementService::JobConfiguration::
-        TYPE_UPLOAD_REAL_TIME_REPORT:
-    case DeviceManagementService::JobConfiguration::TYPE_REQUEST_SAML_URL:
-    case DeviceManagementService::JobConfiguration::
-        TYPE_UPLOAD_ENCRYPTED_REPORT:
       return net::DefineNetworkTrafficAnnotation("device_management_reporting",
                                                  R"(
         semantics {
           sender: "Cloud Policy"
           description:
-            "Sends status reports, inventory data, and telemetry from the "
-            "managed browser to the Cloud Policy backend. This includes both "
-            "periodic inventory and real-time security events."
+            "Sends periodic status reports, browser/profile inventory data, "
+            "and telemetry from the managed browser to the Cloud Policy "
+            "backend."
           trigger:
-            "Periodic inventory timers (e.g., every 24 hours) or immediate "
-            "triggers from security events (e.g., data loss prevention or "
-            "malware detection triggers)."
+            "Periodic inventory timers (e.g., every 24 hours) or status "
+            "upload triggers."
           data:
-            "Browser inventory (extension IDs, versions), security event "
-            "metadata (URLs, file hashes, user names), and basic system "
-            "telemetry (CPU/RAM usage)."
+            "Browser and profile inventory (extension IDs, versions), basic "
+            "system telemetry (CPU/RAM usage), and device/authentication "
+            "identifiers."
+          user_data {
+            type: ACCESS_TOKEN
+            type: DEVICE_ID
+            type: PROFILE_DATA
+            type: USAGE_AND_PERFORMANCE_METRICS
+          }
+          destination: GOOGLE_OWNED_SERVICE
+          legacy_api_url: "https://m.google.com/devicemanagement/data/api"
+          last_reviewed: "2026-12-09"
+          internal {
+            contacts {
+              email: "cbe-eng@google.com"
+            }
+          }
+        }
+        policy {
+          cookies_allowed: NO
+          setting:
+            "This feature cannot be controlled by Chrome settings, but users "
+            "can sign out of Chrome to prevent signin-based management."
+          policy_exception_justification:
+            "Must be configured explicitly by the admin."
+        })");
+
+    case DeviceManagementService::JobConfiguration::
+        TYPE_UPLOAD_REAL_TIME_REPORT:
+    case DeviceManagementService::JobConfiguration::
+        TYPE_UPLOAD_ENCRYPTED_REPORT:
+      return net::DefineNetworkTrafficAnnotation(
+          "device_management_realtime_and_encrypted_reporting", R"(
+        semantics {
+          sender: "Cloud Policy"
+          description:
+            "Sends real-time security events and encrypted reporting records "
+            "from the managed browser to the Chrome Reporting API."
+          trigger:
+            "Immediate triggers from security events (e.g., data loss "
+            "prevention or malware detection triggers) or scheduled encrypted "
+            "reporting uploads."
+          data:
+            "Security event metadata (URLs, file hashes, user names), "
+            "encrypted reporting payloads, and authentication/device "
+            "identifiers."
           user_data {
             type: ACCESS_TOKEN
             type: DEVICE_ID
@@ -490,7 +549,8 @@ JobConfigurationBase::GetTrafficAnnotationTag() {
             type: FILE_DATA
           }
           destination: GOOGLE_OWNED_SERVICE
-          last_reviewed: "2026-04-29"
+          api_service_name: "chromereporting-pa.googleapis.com"
+          last_reviewed: "2026-12-09"
           internal {
             contacts {
               email: "cbe-eng@google.com"
@@ -562,6 +622,7 @@ JobConfigurationBase::GetTrafficAnnotationTag() {
     case DeviceManagementService::JobConfiguration::TYPE_GCM_ID_UPDATE:
     case DeviceManagementService::JobConfiguration::
         TYPE_UPLOAD_FM_REGISTRATION_TOKEN:
+    case DeviceManagementService::JobConfiguration::TYPE_REQUEST_SAML_URL:
     case DeviceManagementService::JobConfiguration::TYPE_INVALID:
     // TODO: crbug.com/507736506 - These are platform-specific
     // (ChromeOS/Android) and should be annotated appropriately.
@@ -792,13 +853,20 @@ class DeviceManagementService::JobImpl : public Job {
                           int response_code,
                           int net_error,
                           bool was_fetched_via_proxy);
-  int GetRetryDelay(RetryMethod method);
+  base::TimeDelta GetRetryDelay(RetryMethod method) const;
+  void RecordConfigRetryResultUma(bool succeeded) const;
+  int total_retries() const {
+    return connection_retries_count_ + config_retries_count_;
+  }
 
   std::unique_ptr<JobConfiguration> config_;
   bool bypass_proxy_ = false;
 
   // Number of times that this job has been retried due to connection errors.
-  int retries_count_ = 0;
+  int connection_retries_count_ = 0;
+
+  // Number of times that this job has been retried per JobConfiguration.
+  int config_retries_count_ = 0;
 
   // Network error code passed of last call to HandleResponseData().
   int last_error_ = 0;
@@ -904,14 +972,15 @@ DeviceManagementService::JobImpl::OnURLLoaderCompleteInternal(
   }
 
   config_->OnBeforeRetry(response_code, response_body);
-  int retry_delay = GetRetryDelay(retry_method);
+  const base::TimeDelta retry_delay = GetRetryDelay(retry_method);
   LOG_POLICY(WARNING, CBCM_ENROLLMENT)
       << "Request of type "
       << JobConfiguration::GetJobTypeAsString(config_->GetType())
       << " failed (net_error = " << net::ErrorToString(net_error) << " ("
       << net_error
       << "), response_code = " << ResponseCodeToString(response_code) << "( "
-      << response_code << ")), retrying in " << retry_delay << "ms.";
+      << response_code << ")), retrying in " << retry_delay.InMilliseconds()
+      << "ms.";
   if (!is_test) {
     // Release the slot during delayed backoff so waiting jobs can proceed.
     // Immediate retries retain their active lease (if not watchdog-evicted) so
@@ -926,13 +995,13 @@ DeviceManagementService::JobImpl::OnURLLoaderCompleteInternal(
           FROM_HERE,
           base::BindOnce(&DeviceManagementService::JobImpl::OnRetryTimerFired,
                          GetWeakPtr()),
-          base::Milliseconds(retry_delay));
+          retry_delay);
       return retry_method;
     }
     task_runner_->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(&DeviceManagementService::JobImpl::Start, GetWeakPtr()),
-        base::Milliseconds(retry_delay));
+        retry_delay);
   }
   return retry_method;
 }
@@ -949,6 +1018,7 @@ DeviceManagementService::JobImpl::HandleResponseData(
       // Using histogram functions which allows runtime histogram name.
       base::UmaHistogramEnumeration(config_->GetUmaName(),
                                     DMServerRequestSuccess::kRequestFailed);
+      RecordConfigRetryResultUma(/*succeeded=*/false);
     }
     LOG_POLICY(WARNING, CBCM_ENROLLMENT)
         << "Request of type "
@@ -973,19 +1043,22 @@ DeviceManagementService::JobImpl::HandleResponseData(
               {"Enterprise.DMServerResponseCode.",
                JobConfiguration::GetJobTypeAsString(config_->GetType())}),
           response_code);
+      RecordConfigRetryResultUma(/*succeeded=*/false);
     }
   } else {
-    // Success with retries_count_ retries.
-    if (retries_count_) {
+    // Success with total_retries() retries.
+    const int retries = total_retries();
+    if (retries) {
       LOG_POLICY(WARNING, CBCM_ENROLLMENT)
           << "Request of type "
           << JobConfiguration::GetJobTypeAsString(config_->GetType())
-          << " succeeded after " << retries_count_ << " retries.";
+          << " succeeded after " << retries << " retries.";
     }
     if (config_->ShouldRecordUma()) {
       base::UmaHistogramExactLinear(
-          config_->GetUmaName(), retries_count_,
+          config_->GetUmaName(), retries,
           static_cast<int>(DMServerRequestSuccess::kMaxValue) + 1);
+      RecordConfigRetryResultUma(/*succeeded=*/true);
     }
   }
 
@@ -1000,8 +1073,8 @@ DeviceManagementService::JobImpl::ShouldRetry(const std::string& response_body,
                                               int net_error,
                                               bool was_fetched_via_proxy) {
   last_error_ = net_error;
-  if (!bypass_proxy_ && FailedWithProxy(mime_type, response_code, net_error,
-                                        was_fetched_via_proxy)) {
+  if (!bypass_proxy_ && FailedWithProxy(*config_, mime_type, response_code,
+                                        net_error, was_fetched_via_proxy)) {
     // Retry the job immediately if it failed due to a broken proxy, by
     // bypassing the proxy on the next try.
     bypass_proxy_ = true;
@@ -1012,30 +1085,71 @@ DeviceManagementService::JobImpl::ShouldRetry(const std::string& response_body,
   // often interrupted during ChromeOS startup when network is not yet ready.
   // Allowing the fetcher to retry once after that is enough to recover; allow
   // it to retry up to 3 times just in case.
-  if (IsConnectionError(net_error) && retries_count_ < kMaxRetries) {
-    ++retries_count_;
+  if (IsConnectionError(net_error) && connection_retries_count_ < kMaxRetries) {
+    ++connection_retries_count_;
     if (config_->GetType() ==
         DeviceManagementService::JobConfiguration::TYPE_POLICY_FETCH) {
       // We must not delay when retrying policy fetch, because it is a blocking
       // call when logging in.
       return RETRY_IMMEDIATELY;
-    } else {
-      return RETRY_WITH_DELAY;
+    }
+    return RETRY_WITH_DELAY;
+  }
+
+  // The request didn't fail due to a retryable network error, or the limit of
+  // network retry attempts has been reached. Ask the config if the response
+  // should be retried.
+  if (config_retries_count_ < kMaxRetries) {
+    RetryMethod retry_method =
+        config_->ShouldRetry(response_code, response_body);
+    if (retry_method != NO_RETRY) {
+      ++config_retries_count_;
+      if (config_->ShouldRecordUma() && net_error == net::OK &&
+          response_code != 0) {
+        base::UmaHistogramSparse(
+            base::StrCat(
+                {"Enterprise.DMServerRetryResponseCode.",
+                 JobConfiguration::GetJobTypeAsString(config_->GetType())}),
+            response_code);
+      }
+      return retry_method;
     }
   }
 
-  // The request didn't fail, or the limit of retry attempts has been reached.
-  // Ask the config if this is a valid response.
-  return config_->ShouldRetry(response_code, response_body);
+  return NO_RETRY;
 }
 
-int DeviceManagementService::JobImpl::GetRetryDelay(RetryMethod method) {
+void DeviceManagementService::JobImpl::RecordConfigRetryResultUma(
+    bool succeeded) const {
+  if (config_retries_count_ == 0) {
+    return;
+  }
+  const DMServerConfigRetryResult result =
+      succeeded ? GetConfigRetrySuccessBucket(config_retries_count_)
+                : DMServerConfigRetryResult::kFailed;
+  base::UmaHistogramEnumeration(
+      base::StrCat({"Enterprise.DMServerConfigRetryResult.",
+                    JobConfiguration::GetJobTypeAsString(config_->GetType())}),
+      result);
+}
+
+base::TimeDelta DeviceManagementService::JobImpl::GetRetryDelay(
+    RetryMethod method) const {
   switch (method) {
-    case RETRY_WITH_DELAY:
-      return g_retry_delay_ms << (retries_count_ - 1);
+    case RETRY_WITH_DELAY: {
+      CHECK_GT(total_retries(), 0);
+      const int exponent = std::min(total_retries(), kMaxRetries) - 1;
+      const base::TimeDelta max_delay =
+          base::Milliseconds(int64_t{g_retry_delay_ms} << exponent);
+      // Apply 50% downward jitter ([50%, 100%) of the exponential delay) to
+      // desynchronize concurrent client retries (e.g. HTTP 429 bursts).
+      return max_delay.is_positive()
+                 ? base::RandTimeDelta(max_delay / 2, max_delay)
+                 : base::TimeDelta();
+    }
     case RETRY_IMMEDIATELY:
-      return 0;
-    default:
+      return base::TimeDelta();
+    case NO_RETRY:
       NOTREACHED();
   }
 }

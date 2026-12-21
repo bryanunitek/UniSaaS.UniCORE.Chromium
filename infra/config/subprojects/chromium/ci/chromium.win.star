@@ -112,6 +112,7 @@ ci.builder(
             target_bits = 32,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -157,6 +158,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -450,14 +452,6 @@ ci.builder(
             "browser_tests": targets.mixin(
                 enable_rts_filtering = True,
                 swarming = targets.swarming(
-                    # Move to faster machine types to reduce capacity impact.
-                    # TODO(crbug.com/541675870): Can remove this if/when
-                    # everything's been migrated.
-                    optional_dimensions = {
-                        30: {
-                            "cpu": "x86-64-e4",
-                        },
-                    },
                     # This is for slow test execution that often becomes a
                     # critical path of swarming jobs. crbug.com/868114
                     shards = 55,
@@ -498,14 +492,6 @@ ci.builder(
             "interactive_ui_tests": targets.mixin(
                 enable_rts_filtering = True,
                 swarming = targets.swarming(
-                    # Move to faster machine types to reduce capacity impact.
-                    # TODO(crbug.com/541675870): Can remove this if/when
-                    # everything's been migrated.
-                    optional_dimensions = {
-                        30: {
-                            "cpu": "x86-64-e4",
-                        },
-                    },
                     shards = 9,
                 ),
             ),
@@ -788,6 +774,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -932,6 +919,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1081,6 +1069,7 @@ ci.builder(
             target_platform = builder_config.target_platform.WIN,
             host_platform = builder_config.host_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [

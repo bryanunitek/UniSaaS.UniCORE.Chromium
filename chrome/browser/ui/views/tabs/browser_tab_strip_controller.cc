@@ -8,7 +8,6 @@
 #include <optional>
 #include <utility>
 
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -21,7 +20,6 @@
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_source.h"
 #include "chrome/browser/search/search.h"
-#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -30,8 +28,8 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/split_tab_util.h"
+#include "chrome/browser/ui/tabs/tab_accessibility.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -45,7 +43,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "chrome/browser/ui/tabs/tab_utils.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_close_button_controller.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
@@ -55,7 +52,6 @@
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
@@ -63,8 +59,6 @@
 #include "components/contextual_tasks/public/features.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
-#include "components/saved_tab_groups/public/saved_tab_group.h"
-#include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -197,10 +191,6 @@ void BrowserTabStripController::InitFromModel(TabStrip* tabstrip) {
     OnGlassFrameEligibilityChanged(
         service->IsBrowserWindowEligible(browser_view_->browser()));
   }
-
-  if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
-    UpdateAllTabsFocusFreezing();
-  }
 }
 
 void BrowserTabStripController::Reset() {
@@ -286,25 +276,6 @@ void BrowserTabStripController::RecordMetricsOnTabSelectionChange(
   }
 
   base::RecordAction(base::UserMetricsAction("TabGroups_SwitchGroupedTab"));
-
-  if (!tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups()) {
-    return;
-  }
-
-  tab_groups::TabGroupSyncService* tab_group_service =
-      tab_groups::TabGroupSyncServiceFactory::GetForProfile(
-          GetBrowserWindowInterface()->GetProfile());
-
-  if (!tab_group_service) {
-    return;
-  }
-
-  std::optional<tab_groups::SavedTabGroup> saved_group =
-      tab_group_service->GetGroup(group.value());
-  if (saved_group && saved_group->collaboration_id()) {
-    base::RecordAction(
-        base::UserMetricsAction("TabGroups.Shared.SwitchGroupedTab"));
-  }
 }
 
 void BrowserTabStripController::ExtendSelectionTo(int model_index) {
@@ -535,11 +506,6 @@ BrowserTabStripController::GetFocusedGroup() const {
   return model_->GetFocusedGroup();
 }
 
-void BrowserTabStripController::EnterFocusMode(
-    const tab_groups::TabGroupId& group) {
-  model_->EnterFocusMode(group);
-}
-
 void BrowserTabStripController::ExitFocusMode(
     std::optional<TabGroupFocusExitReason> reason) {
   model_->ExitFocusMode(reason);
@@ -599,9 +565,6 @@ void BrowserTabStripController::OnTabStripModelChanged(
                                .is_pinned = tab_interface->IsPinned()});
       }
       AddTabs(tabs_to_add);
-      for (const auto& contents : change.GetInsert()->contents) {
-        UpdateTabFocusFreezing(contents.tab->GetHandle());
-      }
       break;
     }
     case TabStripModelChange::kRemoved: {
@@ -689,14 +652,6 @@ void BrowserTabStripController::OnTabGroupChanged(
         gfx::Range tabs_in_group = ListTabsInGroup(change.group);
         for (auto i = tabs_in_group.start(); i < tabs_in_group.end(); ++i) {
           tabstrip_->tab_at(i)->SetVisible(!new_visuals->is_collapsed());
-          if (new_visuals->is_collapsed()) {
-            tabstrip_->tab_at(i)->CreateFreezingVote(
-                FreezingVoteReason::kCollapsedGroup,
-                model_->GetWebContentsAt(i));
-          } else {
-            tabstrip_->tab_at(i)->ReleaseFreezingVote(
-                FreezingVoteReason::kCollapsedGroup);
-          }
         }
       }
 
@@ -724,7 +679,6 @@ void BrowserTabStripController::OnTabPinnedStateChanged(tabs::TabHandle tab) {
   if (tabs::TabInterface* tab_interface = tab.Get()) {
     tabstrip_->OnTabPinnedStateChanged(tab, tab_interface->IsPinned());
   }
-  UpdateTabFocusFreezing(tab);
 }
 
 void BrowserTabStripController::TabGroupedStateChanged(
@@ -741,8 +695,6 @@ void BrowserTabStripController::TabGroupedStateChanged(
   if (new_group.has_value()) {
     tabstrip_->OnGroupContentsChanged(new_group.value());
   }
-
-  UpdateTabFocusFreezing(tab);
 }
 
 void BrowserTabStripController::OnSplitTabChanged(
@@ -786,8 +738,6 @@ void BrowserTabStripController::OnTabGroupFocusChanged(
       frame_view->SchedulePaint();
     }
   }
-
-  UpdateAllTabsFocusFreezing();
 }
 
 void BrowserTabStripController::OnTabGroupPromoted(
@@ -822,40 +772,6 @@ void BrowserTabStripController::UpdateFocusModeTheme(
 
   if (browser_view_ && browser_view_->browser_widget()) {
     browser_view_->browser_widget()->SetUserColorOverride(color);
-  }
-}
-
-void BrowserTabStripController::UpdateTabFocusFreezing(
-    tabs::TabHandle tab_handle) {
-  if (!features::IsTabGroupsFocusFreezingEnabled()) {
-    return;
-  }
-  tabs::TabInterface* tab_interface = tab_handle.Get();
-  if (!tabstrip_ || !tab_interface ||
-      model_->GetIndexOfTab(tab_handle) == TabStripModel::kNoTab) {
-    return;
-  }
-  Tab* tab = tabstrip_->GetTabForHandle(tab_handle);
-  if (!tab) {
-    return;
-  }
-  const std::optional<tab_groups::TabGroupId> focused_group =
-      model_->GetFocusedGroup();
-  if (focused_group.has_value() && !tab->data().pinned &&
-      tab->group() != focused_group.value()) {
-    tab->CreateFreezingVote(FreezingVoteReason::kFocusedGroup,
-                            tab_interface->GetContents());
-  } else {
-    tab->ReleaseFreezingVote(FreezingVoteReason::kFocusedGroup);
-  }
-}
-
-void BrowserTabStripController::UpdateAllTabsFocusFreezing() {
-  if (!features::IsTabGroupsFocusFreezingEnabled() || !tabstrip_) {
-    return;
-  }
-  for (tabs::TabInterface* tab : *model_) {
-    UpdateTabFocusFreezing(tab->GetHandle());
   }
 }
 

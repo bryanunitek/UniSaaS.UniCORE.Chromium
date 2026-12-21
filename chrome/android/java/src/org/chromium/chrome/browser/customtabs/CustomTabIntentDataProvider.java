@@ -96,6 +96,7 @@ import org.chromium.chrome.browser.customtabs.CustomTabsFeatureUsage.CustomTabsF
 import org.chromium.chrome.browser.firstrun.FirstRunStatus;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.flags.CustomTabProfileType;
 import org.chromium.chrome.browser.share.ShareUtils;
 import org.chromium.chrome.browser.tab.Tab;
@@ -408,7 +409,7 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     private static @Px int getInitialActivityHeight(
             boolean isTrustedIntent, @Px int initialActivityHeight, @Nullable String packageName) {
         boolean enabledDueToThirdParty =
-                ChromeFeatureList.sCctResizableForThirdParties.isEnabled()
+                ChromeFeatures.CCTResizableForThirdParties.isEnabled()
                         && isAllowedThirdParty(packageName);
         return (isTrustedIntent || enabledDueToThirdParty) ? initialActivityHeight : 0;
     }
@@ -1812,16 +1813,16 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     }
 
     private boolean isAllowedToAutoTranslate() {
-        if (!ChromeFeatureList.sCctAutoTranslate.isEnabled()) {
+        if (!ChromeFeatures.CctAutoTranslate.isEnabled()) {
             return false;
         }
         if (mDataHolder.mIsTrustedIntent
-                && ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.getValue()) {
+                && ChromeFeatures.CctAutoTranslateAllowAllFirstParties.getValue()) {
             return true;
         }
         return isPackageNameInList(
                 getClientPackageName(),
-                ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.getValue());
+                ChromeFeatures.CctAutoTranslatePackageNamesAllowlist.getValue());
     }
 
     @Override
@@ -1911,16 +1912,15 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
 
     static boolean isAllowedThirdParty(@Nullable String packageName) {
         if (packageName == null) return false;
-        String defaultPolicy =
-                ChromeFeatureList.sCctResizableForThirdPartiesDefaultPolicy.getValue();
+        String defaultPolicy = ChromeFeatures.CCTResizableForThirdPartiesDefaultPolicy.getValue();
         if (defaultPolicy.equals(DEFAULT_POLICY_USE_ALLOWLIST)) {
             return isPackageNameInList(
                     packageName,
-                    ChromeFeatureList.sCctResizableForThirdPartiesAllowlistEntries.getValue());
+                    ChromeFeatures.CCTResizableForThirdPartiesAllowlistEntries.getValue());
         } else if (defaultPolicy.equals(DEFAULT_POLICY_USE_DENYLIST)) {
             return !isPackageNameInList(
                     packageName,
-                    ChromeFeatureList.sCctResizableForThirdPartiesDenylistEntries.getValue());
+                    ChromeFeatures.CCTResizableForThirdPartiesDenylistEntries.getValue());
         }
         assert false : "We can't get here since the default policy is use denylist.";
         return false;

@@ -533,6 +533,17 @@ class ContextualTasksUiService : public KeyedService {
       Profile* profile,
       std::optional<base::flat_map<std::string, std::string>> params);
 
+  // Returns whether dashed red debug borders are enabled for Chrome-rendered
+  // Contextual Tasks UI surfaces in `profile`. Defaults to false and always
+  // returns false for null, off-the-record, and Guest profiles.
+  static bool IsDebugUiBordersEnabledForProfile(const Profile* profile);
+
+  // Sets whether dashed red debug borders are enabled for Chrome-rendered
+  // Contextual Tasks UI surfaces in `profile` for the current browser session.
+  // Ignored for null, off-the-record, and Guest profiles.
+  static void SetDebugUiBordersEnabledForProfile(Profile* profile,
+                                                 bool enabled);
+
  protected:
   friend class ContextualTasksUiServiceTest;
 
@@ -613,10 +624,11 @@ class ContextualTasksUiService : public KeyedService {
   // Captcha, or sign-in domain).
   virtual bool IsAllowedSidePanelUrl(const GURL& url);
 
-  // Returns whether the given navigation should be treated as a citation link
-  // click from within the side panel.
-  virtual bool ShouldHandleCitationClick(const GURL& url,
-                                         content::WebContents* source_contents);
+  // Returns whether the given navigation should be treated as a user-initiated
+  // citation link click from within the side panel.
+  virtual bool ShouldHandleCitationClick(
+      const content::OpenURLParams& url_params,
+      content::WebContents* source_contents);
 
   // Handles a citation link click originating in the side panel.
   // Routes video and PDF citations to the active tab, activates and scrolls

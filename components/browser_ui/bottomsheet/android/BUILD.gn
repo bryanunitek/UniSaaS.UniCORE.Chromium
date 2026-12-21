@@ -54,6 +54,7 @@ android_library("java") {
 
 android_resources("java_resources") {
   sources = [
+    "java/res/drawable/bottom_sheet_background_square.xml",
     "java/res/drawable/bottom_sheet_desktop_background.xml",
     "java/res/layout/bottom_sheet.xml",
     "java/res/layout/bottom_sheet_desktop.xml",
@@ -74,9 +75,7 @@ android_library("manager_java") {
   deps = [
     ":java",
     "//components/browser_ui/desktop_windowing/android:java",
-    "//components/browser_ui/widget/android:java",
     "//third_party/androidx:androidx_annotation_annotation_java",
-    "//ui/android:ui_full_java",
   ]
 }
 
@@ -84,7 +83,6 @@ android_library_factory("factory_java") {
   sources = [ "internal/java/src/org/chromium/components/browser_ui/bottomsheet/BottomSheetControllerFactory.java" ]
 
   deps = [
-    ":java",
     ":manager_java",
     "//base:base_java",
     "//components/browser_ui/desktop_windowing/android:java",

@@ -16,6 +16,7 @@
 #include "base/system/sys_info.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/branding_buildflags.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "components/safe_browsing/buildflags.h"
@@ -239,10 +240,16 @@ BASE_FEATURE(kClientSideDetectionScamDetectionRequestWithUrl,
 
 BASE_FEATURE(kClientSideDetectionScamScore, base::FEATURE_ENABLED_BY_DEFAULT);
 
+#if !BUILDFLAG(IS_IOS)
 BASE_FEATURE(kClientSideDetectionSecondForceRequestWithDelay,
              base::FEATURE_DISABLED_BY_DEFAULT);
 constexpr base::FeatureParam<int> kCsdForceRequestDelayMs{
     &kClientSideDetectionSecondForceRequestWithDelay, "RequestDelayMs", 2000};
+constexpr base::FeatureParam<bool>
+    kCsdForceRequestSkipSecondPingIfInnerTextUnchanged{
+        &kClientSideDetectionSecondForceRequestWithDelay,
+        "SkipIfInnerTextUnchanged", true};
+#endif
 
 #if BUILDFLAG(IS_IOS)
 BASE_FEATURE(kClientSideDetectionServerModelForScamDetectionIos,
@@ -450,7 +457,12 @@ constexpr base::FeatureParam<int> kHashPrefixRealTimeLookupsSampleRate{
 
 BASE_FEATURE(kLocalListsUseSBv5,
              "SafeBrowsingLocalListsUseSBv5",
-             base::FEATURE_ENABLED_BY_DEFAULT);
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+             base::FEATURE_ENABLED_BY_DEFAULT
+#else
+             base::FEATURE_DISABLED_BY_DEFAULT
+#endif
+);
 
 BASE_FEATURE(kMigrateToBlockV8OptimizerOnUnfamiliarSites,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -515,7 +527,7 @@ constexpr base::FeatureParam<int> kReportNotificationContentDetectionDataRate{
     "ReportNotificationContentDetectionDataRate",
     /*default_value=*/100};
 
-BASE_FEATURE(kRustPhishingModelSetter, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kRustPhishingModelSetter, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSafeBrowsingDailyPhishingReportsLimit,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -534,6 +546,12 @@ constexpr base::FeatureParam<int>
     kSafeBrowsingNoProtectionTemporaryDurationInSeconds{
         &kSafeBrowsingNoProtectionTemporary, "duration_seconds",
         /*default_value=*/0};
+
+BASE_FEATURE(kSafeBrowsingRetainSameOriginAsyncCheck,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSafeBrowsingRetainSameOriginAsyncQueries,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSafeBrowsingRustDmgParser, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -576,6 +594,9 @@ BASE_FEATURE(kSkipImageClassificationScoringForNonPageLoadTriggers,
 
 BASE_FEATURE(kSuspiciousSiteTriggerQuotaFeature,
              "SafeBrowsingSuspiciousSiteTriggerQuota",
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSuspiciousSiteWarningPersistOnNonHttpNavigation,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSuspiciousSiteWarningSurvey, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -637,7 +658,6 @@ base::ListValue GetFeatureStatusList() {
       &kClientSideDetectionKillswitch,
       &kClientSideDetectionLocalResourceCheckFix,
       &kClientSideDetectionRedirectChainKillswitch,
-      &kClientSideDetectionSecondForceRequestWithDelay,
       &kCreateNotificationsAcceptedClientSafeBrowsingReports,
       &kDlpRegionalizedEndpoints,
       &kEnhancedFieldsForSecOps,
@@ -656,6 +676,8 @@ base::ListValue GetFeatureStatusList() {
       &kSafeBrowsingDeleteUnusedStores,
       &kSafeBrowsingNoProtectionSuppressWarnings,
       &kSafeBrowsingNoProtectionTemporary,
+      &kSafeBrowsingRetainSameOriginAsyncCheck,
+      &kSafeBrowsingRetainSameOriginAsyncQueries,
       &kSafeBrowsingRustDmgParser,
       &kSafeBrowsingWaitForDnsForRealTimeLookup,
       &kShowManualNotificationRevocationsSafetyHub,
@@ -676,6 +698,13 @@ base::ListValue GetFeatureStatusList() {
       param_list.Append("Disabled");
     }
   }
+#if !BUILDFLAG(IS_IOS)
+  param_list.Append(kClientSideDetectionSecondForceRequestWithDelay.name);
+  param_list.Append(base::FeatureList::IsEnabled(
+                        kClientSideDetectionSecondForceRequestWithDelay)
+                        ? "Enabled"
+                        : "Disabled");
+#endif
 
   // Manually add experimental features that we want param values for.
   param_list.Append(kCsdEnforceIos.Get());

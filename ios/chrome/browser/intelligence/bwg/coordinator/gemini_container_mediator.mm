@@ -34,11 +34,11 @@
 #import "ios/chrome/browser/assistant/ui/assistant_container_view_controller.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/geolocation/model/geolocation_manager.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_actor_task_store.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_actor_task_store_manager.h"
+#import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_header_manager.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_mediator_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_mediator_event_handler.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_snackbar_manager.h"
@@ -76,7 +76,6 @@
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -93,7 +92,8 @@ using ios::provider::GeminiLocationPermissionState;
 using ios::provider::GeminiViewMode;
 using ios::provider::GeminiViewState;
 
-@interface GeminiContainerMediator () <GeminiActorTaskStoreManagerObserver,
+@interface GeminiContainerMediator () <GeminiActorTaskStoreDelegate,
+                                       GeminiActorTaskStoreManagerObserver,
                                        GeminiContainerUIStateManagerDelegate,
                                        IdentityManagerObserving,
                                        IncognitoStateObserver,
@@ -305,6 +305,9 @@ class GeminiContainerMediatorTabHelperObserver
   // non-positive value until it is computed. This is used to calculate the
   // medium detent height in zero state.
   NSInteger _lastLargeDetentHeight;
+  // Last UI state applied to the currently presented assistant container, or
+  // `std::nullopt` before initial setup or after dismissal.
+  std::optional<GeminiContainerUIState> _lastAppliedUIState;
 }
 
 - (instancetype)
@@ -503,6 +506,7 @@ class GeminiContainerMediatorTabHelperObserver
   _hasShownWhatCanGeminiDoSuggestion = NO;
 
   [self cancelPageContextGeneration];
+  _lastAppliedUIState = std::nullopt;
   [_stateManager reset];
   [self detachObservers];
   gemini::UpdateGeminiLiveIconVisibility(_profile, /*in_live_mode=*/false);
@@ -535,8 +539,8 @@ class GeminiContainerMediatorTabHelperObserver
   _sharedTabsManager = nullptr;
   _sessionMetricsManager = nil;
   self.fullscreenHandler = nil;
-  _fullscreenController = nullptr;
   self.snackbarHandler = nil;
+  self.headerManager = nil;
   self.snackbarManager = nil;
   _consumer = nil;
   _webStateList = nullptr;
@@ -625,6 +629,18 @@ class GeminiContainerMediatorTabHelperObserver
   [self forceDismiss];
 }
 
+#pragma mark - GeminiActorTaskStoreDelegate
+
+- (void)actorTaskStoreDidStartUserTakeover:(GeminiActorTaskStore*)store {
+  if (!_stateManager.currentUIState.actuating) {
+    return;
+  }
+  // The user takes over to act on the page, which the container covers. Its
+  // minimized header still offers to give the task back.
+  [self.containerHandler
+      animateAssistantContainerToDetent:AssistantContainerDetent::kMinimized];
+}
+
 #pragma mark - GeminiActorTaskStoreManagerObserver
 
 - (void)actorTaskStoreManager:(GeminiActorTaskStoreManager*)manager
@@ -632,6 +648,7 @@ class GeminiContainerMediatorTabHelperObserver
   // Actuation must be active before the worklog starts, otherwise its initial
   // height updates are ignored by `containerDidChangeActuationHeight:`.
   [self setActuationActive:YES];
+  store.delegate = self;
   [self.delegate geminiContainerMediator:self
       didStartActuationTaskWithDataSource:store
                             actionHandler:store];
@@ -693,7 +710,9 @@ class GeminiContainerMediatorTabHelperObserver
   } else if ([_stateManager shouldBeDismissed]) {
     [self.geminiHandler dismissGeminiFlowWithCompletion:nil];
   }
-  [self updateWorklogDisplayModeForUIState:_stateManager.currentUIState];
+  GeminiContainerUIState currentUIState = _stateManager.currentUIState;
+  [self.headerManager updateForUIState:currentUIState];
+  [self updateWorklogDisplayModeForUIState:currentUIState];
 }
 
 - (void)assistantContainerDidRequestDismissal:
@@ -915,24 +934,6 @@ class GeminiContainerMediatorTabHelperObserver
 }
 
 - (void)setActuationActive:(BOOL)actuationActive {
-  if (_stateManager.currentUIState.actuating == actuationActive) {
-    return;
-  }
-  if (actuationActive) {
-    [self.containerHandler setAssistantContainerLargestUndimmedDetent:kMedium];
-    [self.containerHandler
-        setAssistantContainerMinimizedDetentHeight:
-            ceil([self.consumer actuationMinimizedDetentHeight])];
-  } else {
-    [self.containerHandler
-        setAssistantContainerLargestUndimmedDetent:kMinimized];
-    [self.containerHandler setAssistantContainerMinimizedDetentHeight:
-                               kAssistantContainerMinimizedDetentHeight];
-    // The medium detent height is owned by actuation, so it must be reset
-    // before the post-actuation state applies its own height (if any).
-    [self.containerHandler
-        setAssistantContainerMediumDetentHeight:std::nullopt];
-  }
   [_stateManager handleActuationStateChanged:actuationActive];
 }
 
@@ -1058,28 +1059,45 @@ class GeminiContainerMediatorTabHelperObserver
 #pragma mark - GeminiContainerUIStateManagerDelegate
 
 - (void)didChangeUIState:(GeminiContainerUIState)containerUIState {
-  [self.consumer updateZeroStateVisibility:containerUIState.zeroStateVisible];
-  [self.consumer setHasPadding:(containerUIState.detent !=
-                                AssistantContainerDetent::kMinimized)];
-  [self updateWorklogDisplayModeForUIState:containerUIState];
-  [self.consumer setActuationActive:containerUIState.actuating];
+  // Update the header before `resetAssistantContainerConfiguration` so
+  // `actuationMinimizedDetentHeight` is measured with the new actuation header
+  // configurations, and before `setActuationActive:` reports the medium detent
+  // height so the container clamps medium against the new minimum.
+  [self.headerManager updateForUIState:containerUIState];
 
+  BOOL shouldResetContainerConfiguration =
+      !_lastAppliedUIState.has_value() ||
+      _lastAppliedUIState->actuating != containerUIState.actuating ||
+      (_lastAppliedUIState->zeroStateVisible &&
+       !containerUIState.zeroStateVisible);
+  // Reset the assistant container configuration on initial setup, when
+  // actuation changes, or when leaving zero state.
+  if (shouldResetContainerConfiguration) {
+    [self resetAssistantContainerConfiguration];
+  }
+  _lastAppliedUIState = containerUIState;
+
+  id<GeminiContainerConsumer> consumer = self.consumer;
+  id<AssistantContainerCommands> containerHandler = self.containerHandler;
+  [consumer updateZeroStateVisibility:containerUIState.zeroStateVisible];
+  [consumer setHasPadding:(containerUIState.detent !=
+                           AssistantContainerDetent::kMinimized)];
+  [self updateWorklogDisplayModeForUIState:containerUIState];
+  [consumer setActuationActive:containerUIState.actuating];
+
+  // Update the zero state medium detent height after UI updates that may change
+  // the content height (including restoring layout constraints when leaving
+  // actuation).
   if (containerUIState.zeroStateVisible) {
     [self updateZeroStateMediumDetentHeight];
-  } else if (!containerUIState.actuating) {
-    // While actuating, the medium detent height is owned by
-    // `containerDidChangeActuationHeight:`.
-    [self.containerHandler
-        setAssistantContainerMediumDetentHeight:std::nullopt];
   }
 
   if (containerUIState.detent != AssistantContainerDetent::kMinimized) {
     [self exitFullscreen];
   }
 
-  [self.containerHandler
-      animateAssistantContainerToDetent:containerUIState.detent];
-  [self.containerHandler
+  [containerHandler animateAssistantContainerToDetent:containerUIState.detent];
+  [containerHandler
       setAssistantContainerGrabberHidden:!containerUIState.hasGrabber
                                 animated:YES];
   ios::provider::SetShouldShowInputPlate(containerUIState.InputPlateVisible());
@@ -1098,6 +1116,7 @@ class GeminiContainerMediatorTabHelperObserver
 
 - (void)keyboardDidHide {
   [self updateZeroStateMediumDetentHeight];
+  [self returnActuationToCompactWorklog];
 }
 
 - (void)containerDidChangeActuationHeight:(CGFloat)height {
@@ -1115,12 +1134,8 @@ class GeminiContainerMediatorTabHelperObserver
   }
 }
 
-- (void)containerDidRequestActuationIntervention {
-  if (!_stateManager.currentUIState.actuating) {
-    return;
-  }
-  // The medium detent fits the compact worklog and the intervention.
-  [self.containerHandler animateAssistantContainerToDetent:kMedium];
+- (void)containerDidTriggerHeaderItemWithIdentifier:(NSString*)identifier {
+  [self.headerManager didTriggerHeaderItemWithIdentifier:identifier];
 }
 
 #pragma mark - TabGridStateObserving
@@ -1149,13 +1164,9 @@ class GeminiContainerMediatorTabHelperObserver
 
 // Exits fullscreen mode.
 - (void)exitFullscreen {
-  if (IsFullscreenRefactoringEnabled()) {
-    [self.fullscreenHandler
-        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
-                         animated:YES];
-  } else {
-    _fullscreenController->ExitFullscreen();
-  }
+  [self.fullscreenHandler
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+                       animated:YES];
 }
 
 // Updates the zero-state consumer with fetched `suggestions` and adapts the
@@ -1222,6 +1233,18 @@ class GeminiContainerMediatorTabHelperObserver
   }
 }
 
+// Brings the container expanded during actuation back to the medium detent,
+// which fits the compact worklog, so that the worklog does not stay expanded
+// over the page once the keyboard hides, e.g. after the user answered a
+// clarification.
+- (void)returnActuationToCompactWorklog {
+  const GeminiContainerUIState containerUIState = _stateManager.currentUIState;
+  if (!containerUIState.actuating || containerUIState.detent != kLarge) {
+    return;
+  }
+  [self.containerHandler animateAssistantContainerToDetent:kMedium];
+}
+
 // Forwards the worklog presentation for `state` to the consumer. Non-actuating
 // states are ignored since the worklog is hidden and its mode is re-sent on
 // entering actuation.
@@ -1265,6 +1288,27 @@ class GeminiContainerMediatorTabHelperObserver
   _pendingPresentation.Cancel();
 }
 
+// Resets assistant container configuration (dimming and detent heights) for
+// the current UI state. Called on initial presentation or when transitioning
+// between actuation, zero state, and regular chat states.
+- (void)resetAssistantContainerConfiguration {
+  id<AssistantContainerCommands> containerHandler = self.containerHandler;
+  if (_stateManager.currentUIState.actuating) {
+    [containerHandler setAssistantContainerLargestUndimmedDetent:kMedium];
+    [containerHandler setAssistantContainerMinimizedDetentHeight:
+                          ceil([self.consumer actuationMinimizedDetentHeight])];
+    return;
+  }
+
+  [containerHandler setAssistantContainerLargestUndimmedDetent:kMinimized];
+  [containerHandler setAssistantContainerMinimizedDetentHeight:
+                        kAssistantContainerMinimizedDetentHeight];
+  // While actuating, the medium detent height is owned by
+  // `containerDidChangeActuationHeight:`. Reset it when not actuating before
+  // the new state applies its own height (if any).
+  [containerHandler setAssistantContainerMediumDetentHeight:std::nullopt];
+}
+
 // Sets up the initial UI state for the container.
 - (void)setupInitialUIState {
   GeminiStartupState* startupState = self.startupState;
@@ -1284,8 +1328,6 @@ class GeminiContainerMediatorTabHelperObserver
         updateSuggestionChipsSuppressionForEntryPoint:startupState.entryPoint];
   }
 
-  [self.containerHandler setAssistantContainerLargestUndimmedDetent:
-                             AssistantContainerDetent::kMinimized];
   if (IsIOSGeminiBottomSheetMigrationEnabled()) {
     BOOL isAutoSubmit = IsAutoSubmitStartupState(startupState);
     [_sessionMetricsManager
@@ -1303,8 +1345,9 @@ class GeminiContainerMediatorTabHelperObserver
 
   [self fetchZeroStateSuggestions];
 
-  // In initial zero state the view shouldn't be focused for input.
-  [self.consumer dismissKeyboard];
+  if (_stateManager.shouldFocusInputPlateOnInitialInvocation) {
+    ios::provider::FocusInputPlate();
+  }
 }
 
 - (GeminiTabHelper*)activeTabHelper {

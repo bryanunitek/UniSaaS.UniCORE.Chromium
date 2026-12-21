@@ -204,7 +204,7 @@ public class TabStripDragHandlerTest {
     @Before
     @SuppressWarnings("DirectInvocationOnMock")
     public void beforeTest() {
-        mActivity = Robolectric.setupActivity(Activity.class);
+        mActivity = Robolectric.buildActivity(Activity.class).setup().get();
         mActivity.setTheme(R.style.Theme_BrowserUI_DayNight);
         mTabStripHeight = mActivity.getResources().getDimensionPixelSize(R.dimen.tab_strip_height);
 
@@ -535,7 +535,7 @@ public class TabStripDragHandlerTest {
         when(mMultiWindowUtils.isInMultiWindowMode(mActivity)).thenReturn(true);
 
         // Only 1 visible REGULAR window -> last regular tab drag should be blocked.
-        when(mTabModel.isIncognitoBranded()).thenReturn(false);
+        when(mTabModel.isOffTheRecord()).thenReturn(false);
         assertFalse(
                 "Should block startTabDragAction when only visible second window is incognito.",
                 mSourceInstance.startTabDragAction(
@@ -546,7 +546,7 @@ public class TabStripDragHandlerTest {
                         VIEW_WIDTH));
 
         // Only 1 visible OFF_THE_RECORD window -> last incognito tab drag should be blocked.
-        when(mTabModel.isIncognitoBranded()).thenReturn(true);
+        when(mTabModel.isOffTheRecord()).thenReturn(true);
         assertFalse(
                 "Should block startTabDragAction when only visible second window is regular.",
                 mSourceInstance.startTabDragAction(
@@ -559,7 +559,7 @@ public class TabStripDragHandlerTest {
         // Add a second visible REGULAR window -> regular tab drag should now succeed, while
         // incognito tab drag remains blocked.
         addVisibleChromeTabbedActivity(/* taskId= */ 3, SupportedProfileType.REGULAR);
-        when(mTabModel.isIncognitoBranded()).thenReturn(false);
+        when(mTabModel.isOffTheRecord()).thenReturn(false);
         assertTrue(
                 "Should allow startTabDragAction when two visible regular windows are open.",
                 mSourceInstance.startTabDragAction(
@@ -571,7 +571,8 @@ public class TabStripDragHandlerTest {
         mSourceInstance.onDrag(
                 mTabsToolbarView, mockDragEndEvent(/* res= */ false, DragType.SINGLE_TAB));
 
-        when(mTabModel.isIncognitoBranded()).thenReturn(true);
+        // isIncognitoBranded() remains false (default), so this also covers non-Incognito OTR.
+        when(mTabModel.isOffTheRecord()).thenReturn(true);
         assertFalse(
                 "Should still block incognito last-tab drag with only one incognito window.",
                 mSourceInstance.startTabDragAction(
@@ -1266,6 +1267,47 @@ public class TabStripDragHandlerTest {
         new DragEventInvoker(DragType.SINGLE_TAB);
         assertFalse(
                 "#onDragEnd runnable should not be posted.",
+                mSourceInstance
+                        .getHandlerForTesting()
+                        .hasCallbacks(mSourceInstance.getOnDragEndRunnableForTesting()));
+    }
+
+    @Test
+    public void testDestroy_removesPendingOnDragExitRunnable() {
+        startDragAction(DragType.SINGLE_TAB);
+        mSourceInstance.onDrag(
+                mTabsToolbarView,
+                mockDragEvent(DragEvent.ACTION_DRAG_STARTED, POS_X, mPosY, DragType.SINGLE_TAB));
+        assertTrue(
+                "#onDragExit runnable should be posted.",
+                mSourceInstance
+                        .getHandlerForTesting()
+                        .hasCallbacks(mSourceInstance.getOnDragExitRunnableForTesting()));
+
+        mSourceInstance.destroy();
+        assertFalse(
+                "#onDragExit runnable should be removed on destroy.",
+                mSourceInstance
+                        .getHandlerForTesting()
+                        .hasCallbacks(mSourceInstance.getOnDragExitRunnableForTesting()));
+    }
+
+    @Test
+    public void testDestroy_removesPendingOnDragEndRunnable() {
+        new DragEventInvoker(DragType.SINGLE_TAB)
+                .dragExit(mSourceInstance)
+                .dragEnter(mDestInstance)
+                .verifyNotifyChromeHandledDrop(/* didChromeHandleDrop= */ false)
+                .end(/* res= */ true);
+        assertTrue(
+                "#onDragEnd runnable should be posted.",
+                mSourceInstance
+                        .getHandlerForTesting()
+                        .hasCallbacks(mSourceInstance.getOnDragEndRunnableForTesting()));
+
+        mSourceInstance.destroy();
+        assertFalse(
+                "#onDragEnd runnable should be removed on destroy.",
                 mSourceInstance
                         .getHandlerForTesting()
                         .hasCallbacks(mSourceInstance.getOnDragEndRunnableForTesting()));

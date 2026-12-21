@@ -7,6 +7,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/time/time.h"
+#include "components/media_router/common/discovery/media_sink_internal.h"
 
 using cast_channel::ReceiverAppType;
 
@@ -33,6 +34,23 @@ void RecordLaunchSessionResponseAppType(const base::Value* app_type) {
     base::UmaHistogramEnumeration(kHistogramCastAppType,
                                   cast_channel::ReceiverAppType::kOther);
   }
+}
+
+void RecordCreateRouteSinkDiscoveryType(CastDiscoveryType discovery_type) {
+  base::UmaHistogramEnumeration(kHistogramCastCreateRouteSinkDiscoveryType,
+                                discovery_type);
+}
+
+void RecordMirroringToFlingingAutoJoinAttempt(
+    MirroringToFlingingAutoJoinAttempt attempt) {
+  base::UmaHistogramEnumeration(
+      kHistogramCastMirroringToFlingingAutoJoinAttempt, attempt);
+}
+
+void RecordMirroringToFlingingLaunchResult(
+    mojom::RouteRequestResultCode result_code) {
+  base::UmaHistogramEnumeration(kHistogramCastMirroringToFlingingLaunchResult,
+                                result_code);
 }
 
 }  // namespace media_router

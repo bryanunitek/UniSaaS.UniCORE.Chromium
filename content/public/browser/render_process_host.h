@@ -40,7 +40,6 @@
 #include "services/network/public/mojom/url_loader_factory.mojom-forward.h"
 #include "third_party/blink/public/common/oom_intervention/oom_intervention_types.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
-#include "third_party/blink/public/mojom/background_sync/background_sync.mojom.h"
 #include "third_party/blink/public/mojom/buckets/bucket_manager_host.mojom-forward.h"
 #include "third_party/blink/public/mojom/cache_storage/cache_storage.mojom-forward.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_manager.mojom.h"
@@ -274,10 +273,11 @@ class CONTENT_EXPORT RenderProcessHost : public IPC::Listener,
   virtual void OnImmersiveXrSessionStopped() = 0;
   virtual bool HasImmersiveXrSessionForTesting() const = 0;
 
-  // Returns true if this process was created for a Top Chrome WebUI, i.e. for
-  // a `SiteInstance` whose site URL satisfies
-  // `ContentBrowserClient::IsTopChromeWebUIURL()`. The value is set once when
-  // the process is created. Such a renderer is launched with
+  // Returns true if this process was created for a Top Chrome WebUI (a WebUI
+  // that is part of the embedder's browser UI rather than web content, e.g.
+  // Tab Search in Chrome), i.e. for a `SiteInstance` whose site URL satisfies
+  // `ContentBrowserClient::ShouldUseTopChromeWebUIProcess()`. The value is set
+  // once when the process is created. Such a renderer is launched with
   // `--top-chrome-webui` and gets Top Chrome WebUI-specific behavior, and the
   // browser process also checks this to treat the process differently.
   virtual bool IsForTopChromeWebUI() const = 0;
@@ -436,9 +436,15 @@ class CONTENT_EXPORT RenderProcessHost : public IPC::Listener,
   // Returns the renderer channel.
   virtual IPC::ChannelProxy* GetChannel() = 0;
 
-  // Sets whether this render process is blocked. This means that input events
-  // should not be sent to it, nor other timely signs of life expected from it.
-  virtual void SetBlocked(bool blocked) = 0;
+  // Marks this render process as blocked until the returned handle is
+  // destroyed or run. While blocked, input events should not be sent to it,
+  // nor other timely signs of life expected from it. Multiple callers may hold
+  // overlapping handles; the process remains blocked while any handle is live.
+  // Must be called, and the returned handle destroyed or run, on
+  // `BrowserThread::UI`. Safe to release after `this` is destroyed or across
+  // renderer process exit/reuse (renderer process exit clears any outstanding
+  // block and invalidates prior handles so later release is a no-op).
+  [[nodiscard]] virtual base::ScopedClosureRunner CreateBlockedHandle() = 0;
   virtual bool IsBlocked() = 0;
 
   using BlockStateChangedCallbackList = base::RepeatingCallbackList<void(bool)>;
@@ -478,12 +484,6 @@ class CONTENT_EXPORT RenderProcessHost : public IPC::Listener,
   // The function is exported only for supporting MockRenderProcessHost
   // and should not be called outside of content/.
   virtual void GraduateSpareToNormalRendererPriority() = 0;
-
-  // Returns if the renderer is still of the lowest priority on Android.
-  // Since the spare renderer priority update is asynchronous on Android,
-  // the function will return true until it gets the update complete
-  // callback for GraduateSpareToNormalRendererPriority.
-  virtual bool ShouldThrottleNavigationForSpareRendererGraduation() = 0;
 
   // Return the highest importance of all widgets in this process.
   // It might be boosted by the priority override.
@@ -770,14 +770,6 @@ class CONTENT_EXPORT RenderProcessHost : public IPC::Listener,
       mojo::PendingReceiver<media::mojom::FuchsiaMediaCodecProvider>
           receiver) = 0;
 #endif
-  virtual void CreateOneShotSyncService(
-      const blink::StorageKey& storage_key,
-      mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
-          receiver) = 0;
-  virtual void CreatePeriodicSyncService(
-      const blink::StorageKey& storage_key,
-      mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
-          receiver) = 0;
   virtual void BindQuotaManagerHost(
       const blink::StorageKey& storage_key,
       mojo::PendingReceiver<blink::mojom::QuotaManagerHost> receiver) = 0;

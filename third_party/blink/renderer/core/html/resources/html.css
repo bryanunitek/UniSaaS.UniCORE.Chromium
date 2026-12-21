@@ -968,10 +968,10 @@ input[type="submit" i],
 input[type="reset" i],
 input[type="file" i]::-webkit-file-upload-button,
 button {
-    cursor: default;
     box-sizing: border-box;
 
     @supports not blink-feature(AppearanceBase) {
+        cursor: default;
         text-align: center;
         padding-block: 1px;
         padding-inline: 6px;
@@ -981,22 +981,35 @@ button {
     }
 
     @supports blink-feature(AppearanceBase) {
-        color: -internal-auto-base(ButtonText, inherit);
+        /* https://drafts.csswg.org/css-forms-1/#stylesheet-button */
+        border: -internal-auto-base(2px outset ButtonBorder, 1px solid color-mix(currentColor 50%, transparent));
         background-color: -internal-auto-base(ButtonFace, transparent);
-        border: -internal-auto-base(2px outset ButtonBorder, 1px solid currentColor);
-
+        color: -internal-auto-base(ButtonText, inherit);
+        /* Padding prevents the text from sticking to the borders.
+         * optically centered to account for half leading */
         padding-block: -internal-auto-base(1px, 0.25em);
         padding-inline: -internal-auto-base(6px, 0.5em);
-        border-radius: -internal-auto-base(unset, 0.5em);
-        min-block-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px, 1lh)));
-        max-inline-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px)));
 
+        border-radius: -internal-auto-base(unset, 4px);
+
+        /* These min-size rules ensure accessibility by following WCAG rules:
+         * https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html
+         * The 1lh is there to make sure that options without text don't change
+         * the block size of the button. */
+        min-block-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px, 1lh)));
+        min-inline-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px)));
+
+        /* Push picker icon to the right of the box and have some space
+         * in between it and the text. */
         display: -internal-auto-base(revert-rule, inline-flex);
         gap: -internal-auto-base(unset, 0.5em);
 
         user-select: -internal-auto-base(revert-rule, none);
+        cursor: -internal-auto-base(default, pointer);
 
+        text-transform: -internal-auto-base(revert-rule, initial);
         text-align: -internal-auto-base(center, initial);
+        text-indent: -internal-auto-base(revert-rule, initial);
     }
 }
 
@@ -1062,6 +1075,7 @@ input[type="button" i]:disabled,
 input[type="submit" i]:disabled,
 input[type="reset" i]:disabled,
 input[type="file" i]:disabled::-webkit-file-upload-button,
+input[type="color" i]:disabled,
 button:disabled {
     @supports not blink-feature(AppearanceBase) {
         background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
@@ -1070,24 +1084,21 @@ button:disabled {
     }
 
     @supports blink-feature(AppearanceBase) {
-        background-color: -internal-auto-base(light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)), revert-rule);
-        border-color: -internal-auto-base(light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)), revert-rule);
-        color: -internal-auto-base(light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)), color-mix(currentColor 50%, transparent));
+        color: -internal-auto-base(light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)), color-mix(currentColor 55%, transparent));
+        border-color: -internal-auto-base(light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)), color-mix(currentColor 25%, transparent));
+        background-color: -internal-auto-base(light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)), color-mix(currentColor 6%, transparent));
         cursor: -internal-auto-base(default, not-allowed);
     }
 }
 
-input[type="color" i]:disabled {
-    @supports blink-feature(AppearanceBase) {
-        background-color: -internal-auto-base(light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3)), transparent);
-        border-color: -internal-auto-base(light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)), currentColor);
-        color: -internal-auto-base(light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)), color-mix(currentColor 50%, transparent));
-        cursor: -internal-auto-base(default, not-allowed);
+@supports blink-feature(AppearanceBase) {
+    /* Avoid double-dimming ::file-selector-button when its host <input type=file>
+     * is also dimmed by :disabled. */
+    input[type="file" i]:disabled {
+        color: -internal-auto-base(revert-rule, color-mix(currentColor 55%, transparent));
     }
-    @supports not blink-feature(AppearanceBase) {
-        background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
-        border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3));
-        color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
+    input[type="file" i]:disabled::-webkit-file-upload-button {
+        color: -internal-auto-base(revert-rule, inherit);
     }
 }
 
@@ -1171,9 +1182,9 @@ input[type="radio" i] {
 input[type="color" i] {
     appearance: auto;
     box-sizing: border-box;
-    cursor: default;
 
     @supports not blink-feature(AppearanceBase) {
+        cursor: default;
         inline-size: 50px;
         block-size: 27px;
         /* Same as native_theme_base. */
@@ -1187,38 +1198,45 @@ input[type="color" i] {
         inline-size: -internal-auto-base(50px, auto);
         block-size: -internal-auto-base(27px, auto);
         /* Same as native_theme_base when auto. */
-        border: 1px solid -internal-auto-base(ButtonBorder, currentColor);
-        padding: -internal-auto-base(1px 2px, 0);
+        border: 1px solid -internal-auto-base(ButtonBorder, color-mix(currentColor 50%, transparent));
         background-color: -internal-auto-base(ButtonFace, transparent);
         color: -internal-auto-base(ButtonText, inherit);
+        padding: -internal-auto-base(1px 2px, 0);
 
-        min-inline-size: -internal-auto-base(unset, 24px);
-        min-block-size: -internal-auto-base(unset, max(24px, 1lh));
-        user-select: -internal-auto-base(unset, none);
+        border-radius: -internal-auto-base(unset, 4px);
+
+        min-block-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px, 1lh)));
+        min-inline-size: -internal-auto-base(unset, calc-size(auto, max(size, 24px)));
+
         display: -internal-auto-base(inline-block, inline-flex);
         gap: -internal-auto-base(unset, 0.5em);
-        border-radius: -internal-auto-base(unset, 0.5em);
+
+        user-select: -internal-auto-base(unset, none);
+        cursor: -internal-auto-base(default, pointer);
+
         overflow: -internal-auto-base(revert-rule, clip);
     }
 }
 
 @supports blink-feature(AppearanceBase) {
-    input[type="button" i]:enabled:hover,
-    input[type="reset" i]:enabled:hover,
-    input[type="submit" i]:enabled:hover,
+    input[type="button" i]:enabled:is(:hover, :focus),
+    input[type="reset" i]:enabled:is(:hover, :focus),
+    input[type="submit" i]:enabled:is(:hover, :focus),
     input[type="file" i]:enabled::-webkit-file-upload-button:hover,
-    input[type="color" i]:enabled:hover,
-    button:enabled:hover {
-        background-color: -internal-auto-base(revert-rule, color-mix(currentColor 10%, transparent));
+    input[type="file" i]:enabled:focus::-webkit-file-upload-button,
+    input[type="color" i]:enabled:is(:hover, :focus),
+    button:enabled:is(:hover, :focus) {
+        border-color: -internal-auto-base(revert-rule, color-mix(currentColor 80%, transparent));
     }
 
     input[type="button" i]:enabled:active,
     input[type="reset" i]:enabled:active,
     input[type="submit" i]:enabled:active,
     input[type="file" i]:enabled::-webkit-file-upload-button:active,
+    input[type="file" i]:enabled:active::-webkit-file-upload-button,
     input[type="color" i]:enabled:active,
     button:enabled:active {
-        background-color: -internal-auto-base(revert-rule, color-mix(currentColor 20%, transparent));
+        background-color: -internal-auto-base(revert-rule, color-mix(currentColor 8%, transparent));
     }
 }
 
@@ -1413,7 +1431,7 @@ select:-internal-list-box:focus-visible option:-internal-multi-select-focus {
     outline-offset: -1px;
 }
 
-select option:enabled:hover {
+select option:where(:not(selectedcontent > option)):enabled:hover {
     background-color: -internal-auto-base(initial, color-mix(currentColor 10%, transparent));
 }
 
@@ -1429,6 +1447,10 @@ optgroup::-internal-optgroup-label {
 
 option {
     font-weight: -internal-auto-base(normal, inherit);
+    display: block;
+}
+
+option:where(:not(selectedcontent > option)) {
     display: -internal-auto-base(block, flex);
     padding-inline: -internal-auto-base(2px, 0.5em);
     padding-block-start: 0;
@@ -1475,7 +1497,7 @@ select:disabled {
 
 select:disabled,
 optgroup:disabled,
-option:disabled,
+option:where(:not(selectedcontent > option)):disabled,
 select[disabled]>option {
     color: -internal-auto-base(
         light-dark(GrayText, #aaa),
@@ -1797,20 +1819,18 @@ button[interestfor] {
 [interestfor]::interest-button {
   /* Specific to ::interest-button */
   display: inline-block;
-  vertical-align: middle;
   color: ButtonText;
   background-color: ButtonFace;
-  padding-inline: 0.25em;
-  align-content: center;
   text-align: center;
   cursor: help;
 
-  /* From appearance: base button styling */
+  /* From <button> styling */
+  appearance: auto;
+  -internal-align-content-block: center;
   box-sizing: border-box;
-  border: 1px solid color-mix(currentColor 50%, transparent);
-  border-radius: 4px;
-  min-inline-size: 24px;
-  min-block-size: max(24px, 1lh);
+  padding-block: 1px;
+  padding-inline: 6px;
+  border: 2px outset ButtonBorder;
   user-select: none;
 
   /* Inherited property resets */
@@ -1818,16 +1838,30 @@ button[interestfor] {
   text-indent: initial;
   line-height: normal;
 }
-/* State styling from appearance: base
- * (https://github.com/w3c/csswg-drafts/issues/14496) */
-[interestfor]::interest-button:is(:hover, :focus) {
-  border-color: color-mix(currentColor 80%, transparent);
-}
 [interestfor]::interest-button:active {
-  background-color: color-mix(currentColor 8%, ButtonFace);
+  border-style: inset;
 }
 [interestfor]::interest-button:focus-visible {
   outline: auto 1px -webkit-focus-ring-color;
+}
+@supports blink-feature(AppearanceBase) {
+  [interestfor]::interest-button {
+    /* From appearance: base button styling (keeping ButtonText/ButtonFace
+     * colors and inline-block centering above). */
+    border: -internal-auto-base(revert-rule, 1px solid color-mix(currentColor 50%, transparent));
+    padding-block: -internal-auto-base(revert-rule, 0.25em);
+    padding-inline: -internal-auto-base(revert-rule, 0.5em);
+    border-radius: -internal-auto-base(revert-rule, 4px);
+    min-block-size: -internal-auto-base(revert-rule, calc-size(auto, max(size, 24px, 1lh)));
+    min-inline-size: -internal-auto-base(revert-rule, calc-size(auto, max(size, 24px)));
+  }
+  [interestfor]::interest-button:is(:hover, :focus) {
+    border-color: -internal-auto-base(revert-rule, color-mix(currentColor 80%, transparent));
+  }
+  [interestfor]::interest-button:active {
+    border-style: -internal-auto-base(revert-rule, solid);
+    background-color: -internal-auto-base(revert-rule, color-mix(currentColor 8%, ButtonFace));
+  }
 }
 
 html:focus-visible, body:focus-visible {
@@ -2411,7 +2445,7 @@ select:not(:-internal-list-box)::picker(select) {
     self-block-start span-self-inline-start;
 }
 
-select:not(:-internal-list-box) option {
+select:not(:-internal-list-box) option:where(:not(selectedcontent > option)) {
   /* min-size rules ensure that we meet accessibility guidelines for minimum target size.
    * https://github.com/openui/open-ui/issues/1026
    * https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html */
@@ -2426,36 +2460,36 @@ select:not(:-internal-list-box) option {
   align-items: center;
   gap: 0.5em;
 }
-select:not(:-internal-list-box):not([multiple]) option {
+select:not(:-internal-list-box):not([multiple]) option:where(:not(selectedcontent > option)) {
   padding-inline: -internal-auto-base(2px, 0.5em);
   padding-block-end: -internal-auto-base(1px, 0);
   display: -internal-auto-base(block, flex);
 }
 /* In the multiple case, we want to use the same styles as base appearance
  * because the picker is rendered as a popover. */
-select:not(:-internal-list-box)[multiple] option {
+select:not(:-internal-list-box)[multiple] option:where(:not(selectedcontent > option)) {
   padding-inline: 0.5em;
   padding-block-end: 0;
   display: flex;
 }
 
-select:not(:-internal-list-box) option:enabled:hover {
+select:not(:-internal-list-box) option:where(:not(selectedcontent > option)):enabled:hover {
   background-color: color-mix(currentColor 10%, transparent);
 }
-select:not(:-internal-list-box) option:enabled:active {
+select:not(:-internal-list-box) option:where(:not(selectedcontent > option)):enabled:active {
   background-color: color-mix(currentColor 20%, transparent);
 }
-select:not(:-internal-list-box) option:disabled {
+select:not(:-internal-list-box) option:where(:not(selectedcontent > option)):disabled {
   color: -internal-auto-base(inherit, color-mix(currentColor 50%, transparent));
 }
-select:not(:-internal-list-box)[multiple] option:disabled {
+select:not(:-internal-list-box)[multiple] option:where(:not(selectedcontent > option)):disabled {
 /* This rule applies appearance:base styles to the appearance:auto
  * <select multiple size=1>. Without it, disabled options would not appear disabled. */
   color: color-mix(currentColor 50%, transparent);
 }
 /* :-internal-list-box is needed here in order to get precedence over this
  * selector: select:-internal-list-box option:enabled:hover */
-select:-internal-list-box option:enabled:active {
+select:-internal-list-box option:where(:not(selectedcontent > option)):enabled:active {
   background-color: color-mix(currentColor 20%, transparent);
 }
 
@@ -2484,6 +2518,10 @@ select[multiple] option:checked:disabled::checkmark {
 select option:not(:checked)::checkmark {
   /* appearance:auto renders an unchecked box instead of empty space. */
   visibility: -internal-auto-base(visible, hidden);
+}
+
+select selectedcontent > option:not(:checked) {
+  display: none;
 }
 
 select:-internal-autofill-selected,
@@ -2616,36 +2654,52 @@ select optgroup optgroup {
 }
 
 @supports blink-feature(MenuElements) {
+  menubar,
+  menulist {
+    box-sizing: border-box;
+    border: 1px solid;
+    border-color: if(
+      media(prefers-contrast: more): currentColor;
+      else: color-mix(currentColor 50%, transparent)
+    );
+    border-radius: 4px;
+    padding: 0.25rem;
+    cursor: default;
+    user-select: none;
+  }
+
   menubar {
     display: inline-flex;
     flex-direction: row;
-    gap: 0.5em;
+    align-items: unsafe center;
+    gap: 0.25rem;
     width: max-content;
-    background-color: transparent;
-    border: 1px solid currentColor;
-    border-radius: 0.25em;
-    padding: 0.25em;
+    background-color: light-dark(transparent, color-mix(in srgb, white 4%, transparent));
   }
 
   menulist {
     display: block;
     position: fixed;
-    margin: 0;
+    margin-block: 4px;
+    margin-inline: 0;
     inset: auto;
-    /* TODO(https://crbug.com/406566432): width:max-content probably isn't
-     * ideal, but ::picker(select) has the same desired behavior without
-     * setting width. We should figure out how ::picker(select) does this and
-     * copy it here. */
-    width: max-content;
+    inline-size: fit-content;
+    max-inline-size: calc(100dvi - 8px);
     max-block-size: stretch;
     overflow: auto;
     color: CanvasText;
     background-color: Canvas;
-    border: 1px solid currentColor;
-    padding: 0.25em;
+    box-shadow:
+      0 4px 6px -1px light-dark(rgba(0, 0, 0, 0.10), rgba(0, 0, 0, 0.35)),
+      0 8px 16px -4px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.25));
 
     /* Below and span-right, by default. */
     position-area: block-end span-inline-end;
+    position-try-order: most-block-size;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
   }
 
   menulist:-internal-popover-in-top-layer::backdrop {
@@ -2653,26 +2707,58 @@ select optgroup optgroup {
   }
 
   menulist:-internal-menulist-popover-with-menulist-anchor {
+    margin-block: 0;
     /* To the right, with its top aligned to the implicit anchor's top */
     position-area: inline-end span-block-end;
+    position-try-order: normal;
+    position-try-fallbacks:
+      flip-inline,
+      flip-block,
+      flip-inline flip-block;
   }
 
   menulist > fieldset {
     /* TODO(https://crbug.com/406566432): Consider making this
      * `display: contents`. */
+    box-sizing: border-box;
     margin-inline: 0;
     border: none;
     padding-block: 0;
     padding-inline: 0;
+    min-inline-size: 0;
   }
 
-  /* TODO(https://crbug.com/406566432): Should this be a descendant combinator
-   * instead? */
-  menulist > hr {
+  menulist > fieldset > legend {
+    box-sizing: border-box;
+    padding-block: 0.6rem 0.15rem;
+    padding-inline: 0.7rem;
+    font-size: 0.85em;
+    font-weight: 600;
+    color: if(
+      media(prefers-contrast: more): currentColor;
+      else: color-mix(currentColor 70%, transparent)
+    );
+    cursor: default;
+    user-select: none;
+  }
+
+  menulist hr {
     color: inherit;
+    margin-block: 0.25rem;
     margin-inline: 0;
     border: none;
-    border-block-start: 1px solid currentColor;
+    border-block-start: 1px solid;
+    border-block-start-color: if(
+      media(prefers-contrast: more): currentColor;
+      else: color-mix(currentColor 25%, transparent)
+    );
+  }
+
+  menuitemcheckbox::checkmark,
+  menuitemradio::checkmark,
+  menuitem::expand-icon {
+    box-sizing: border-box;
+    font: 100% system-ui;
   }
 
   menuitemcheckbox::checkmark,
@@ -2686,23 +2772,44 @@ select optgroup optgroup {
   }
 
   menuitem::expand-icon {
-    content: counter(fake-counter-name, disclosure-closed);
+    /* TODO(https://github.com/w3c/csswg-drafts/issues/14317): Switch to new
+     * chevron list-style keyword once specified and implemented. */
+    content: counter(fake-counter-name, disclosure-closed) / '';
     /* margin-inline-start adds a gap in between the text inside the menuitem
      * and the ::expand-icon. This matches select::picker-icon. */
     margin-inline-start: auto;
   }
 
   submenu {
+    box-sizing: border-box;
     display: contents;
   }
 
   menuitem,
   menuitemcheckbox,
   menuitemradio {
+    box-sizing: border-box;
     display: inline-flex;
+    align-content: unsafe center;
+    align-items: unsafe center;
+    white-space: nowrap;
+    overflow-inline: clip;
+    border-radius: 4px;
+    cursor: default;
+    user-select: none;
     /* menuitems in a menubar do not open on interest (hover), unless a menu
      * is already open (see below) */
     interest-delay-start: calc(infinity * 1s);
+  }
+
+  menuitem:disabled,
+  menuitemcheckbox:disabled,
+  menuitemradio:disabled {
+    color: if(
+      media(prefers-contrast: more): color-mix(currentColor 60%, transparent);
+      else: color-mix(currentColor 55%, transparent)
+    );
+    cursor: not-allowed;
   }
 
   menulist menuitem,
@@ -2724,9 +2831,7 @@ select optgroup optgroup {
 
   menubar, menulist {
     menuitem, menuitemcheckbox, menuitemradio {
-      align-items: center;
-      user-select: none;
-      gap: 0.5em;
+      gap: 0.5rem;
 
       /* The min-*-size rules below were inspired by the same rules for
        * customizable select, and mostly cater to WCAG accessibility guidelines
@@ -2737,7 +2842,8 @@ select optgroup optgroup {
       min-block-size: max(24px, 1lh);
 
       font-weight: inherit;
-      padding-inline: 0.5em;
+      padding-block: 0.5rem;
+      padding-inline: 0.7rem;
     }
 
     menuitem:enabled:hover,
@@ -2745,10 +2851,11 @@ select optgroup optgroup {
     menuitemradio:enabled:hover {
       background-color: color-mix(currentColor 10%, transparent);
     }
-    menuitem:disabled,
-    menuitemcheckbox:disabled,
-    menuitemradio:disabled {
-      color: color-mix(currentColor 50%, transparent);
+
+    menuitem:enabled:active,
+    menuitemcheckbox:enabled:active,
+    menuitemradio:enabled:active {
+      background-color: color-mix(currentColor 16%, transparent);
     }
 
     a:any-link, img[usemap] {
@@ -2757,6 +2864,12 @@ select optgroup optgroup {
        * navigation menus. */
       display: none;
     }
+  }
+
+  menulist menuitemcheckbox,
+  menulist menuitemradio {
+    /* Counter-balance ::checkmark. */
+    padding-inline-end: 1.4rem;
   }
 }
 

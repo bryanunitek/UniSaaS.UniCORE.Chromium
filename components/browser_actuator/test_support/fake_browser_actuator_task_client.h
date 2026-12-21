@@ -43,8 +43,8 @@ namespace browser_actuator {
 // `Cancel()`, or the destructor, and it is safe to destroy the fake inside any
 // observer callback.
 //
-// Code that gets its client from `BrowserActuatorService::CreateTaskClient()`
-// can get the fake in tests through `MockBrowserActuatorService`:
+// Code that gets its client from `AgentBrowserService::CreateTaskClient()`
+// can get the fake in tests through `MockAgentBrowserService`:
 //
 //   auto fake = std::make_unique<FakeBrowserActuatorTaskClient>();
 //   FakeBrowserActuatorTaskClient* fake_ptr = fake.get();
@@ -77,7 +77,8 @@ class FakeBrowserActuatorTaskClient : public BrowserActuatorTaskClient {
   // BrowserActuatorTaskClient:
   void StartTask(UseCase use_case,
                  const google::protobuf::MessageLite& feature_payload,
-                 Observer* observer) override;
+                 Observer* observer,
+                 StartTaskOptions options) override;
   void Cancel() override;
 
   // Server events. Each one does nothing unless a task is running.
@@ -95,6 +96,7 @@ class FakeBrowserActuatorTaskClient : public BrowserActuatorTaskClient {
   // Inspection.
   bool start_task_called() const;
   std::optional<UseCase> use_case() const;
+  std::optional<StartTaskOptions> start_options() const;
   // The `google.protobuf.Any` type URL of the `feature_payload` passed to
   // `StartTask()`: "type.googleapis.com/" followed by the message type name.
   const std::string& feature_payload_type_url() const;
@@ -127,6 +129,8 @@ class FakeBrowserActuatorTaskClient : public BrowserActuatorTaskClient {
   bool task_started_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
   raw_ptr<Observer> observer_ GUARDED_BY_CONTEXT(sequence_checker_) = nullptr;
   std::optional<UseCase> use_case_ GUARDED_BY_CONTEXT(sequence_checker_);
+  std::optional<StartTaskOptions> start_options_
+      GUARDED_BY_CONTEXT(sequence_checker_);
   std::string feature_payload_type_url_ GUARDED_BY_CONTEXT(sequence_checker_);
   std::string serialized_feature_payload_ GUARDED_BY_CONTEXT(sequence_checker_);
   int cancel_call_count_ GUARDED_BY_CONTEXT(sequence_checker_) = 0;

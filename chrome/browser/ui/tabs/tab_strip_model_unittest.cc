@@ -45,6 +45,7 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_test_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
@@ -58,6 +59,7 @@
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/split_tabs/split_update_type.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
@@ -2578,22 +2580,22 @@ TEST_F(TabStripModelTest, CloseTabWithOpenerShiftsSelectionToOpener) {
   ASSERT_TRUE(tabstrip()->empty());
 }
 
-TEST_F(TabStripModelTest, IsContextMenuCommandEnabledBadIndex) {
+TEST_F(TabStripModelTest, IsContextMenuCommandEnabledBadTab) {
   constexpr int kTestTabCount = 1;
 
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), kTestTabCount, 0, {0}));
   ASSERT_EQ(kTestTabCount, tabstrip()->count());
-  ASSERT_FALSE(tabstrip()->ContainsIndex(kTestTabCount));
 
-  // kNoTabs should return false for context menu commands being enabled.
+  // nullptr should return false for context menu commands being enabled.
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      TabStripModel::kNoTab, TabStripModel::CommandCloseTab));
+      nullptr, TabStripModel::CommandCloseTab));
 
-  // Indexes out of bounds should return false for context menu
-  // commands being enabled.
+  // Detached tab should return false for context menu commands being enabled.
+  std::unique_ptr<tabs::TabModel> detached_tab =
+      tabstrip()->DetachTabAtForInsertion(0);
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      kTestTabCount, TabStripModel::CommandCloseTab));
+      detached_tab.get(), TabStripModel::CommandCloseTab));
 }
 
 // Tests IsContextMenuCommandEnabled and ExecuteContextMenuCommand with
@@ -2603,16 +2605,18 @@ TEST_F(TabStripModelTest, CommandCloseTab) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 1, 0, {0}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseTab));
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandCloseTab);
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseTab));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandCloseTab);
   ASSERT_TRUE(tabstrip()->empty());
 
   // Make sure close on a tab that is selected affects all the selected tabs.
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseTab));
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandCloseTab);
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseTab));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandCloseTab);
   // Should have closed tabs 0 and 1.
   EXPECT_EQ("2", GetTabStripStateString(tabstrip()));
 
@@ -2624,8 +2628,9 @@ TEST_F(TabStripModelTest, CommandCloseTab) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseTab));
-  tabstrip()->ExecuteContextMenuCommand(2, TabStripModel::CommandCloseTab);
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseTab));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(2),
+                                        TabStripModel::CommandCloseTab);
   // Should have closed tab 2.
   EXPECT_EQ("0 1", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
@@ -2635,9 +2640,10 @@ TEST_F(TabStripModelTest, CommandCloseTab) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 1, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseTab));
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandCloseTab);
-  // Should have closed tab 2.
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseTab));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandCloseTab);
+  // Should have closed tabs 0 and 1.
   EXPECT_EQ("2", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
   EXPECT_TRUE(tabstrip()->empty());
@@ -2651,8 +2657,8 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseOtherTabs));
-  tabstrip()->ExecuteContextMenuCommand(0,
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseOtherTabs));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandCloseOtherTabs);
   EXPECT_EQ("0 1", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
@@ -2663,8 +2669,8 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseOtherTabs));
-  tabstrip()->ExecuteContextMenuCommand(0,
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseOtherTabs));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandCloseOtherTabs);
   EXPECT_EQ("0 1", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
@@ -2674,7 +2680,7 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {0, 1, 2}));
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseOtherTabs));
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseOtherTabs));
   tabstrip()->CloseAllTabs();
   EXPECT_TRUE(tabstrip()->empty());
 
@@ -2682,10 +2688,10 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 1, {1, 2}));
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCloseOtherTabs));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCloseOtherTabs));
   // If we don't pass in the pinned index, the command should be enabled.
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseOtherTabs));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseOtherTabs));
   tabstrip()->CloseAllTabs();
   EXPECT_TRUE(tabstrip()->empty());
 
@@ -2693,10 +2699,10 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 1, {1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCloseOtherTabs));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCloseOtherTabs));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseOtherTabs));
-  tabstrip()->ExecuteContextMenuCommand(1,
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseOtherTabs));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
                                         TabStripModel::CommandCloseOtherTabs);
   // The pinned tab shouldn't be closed.
   EXPECT_EQ("0p 1", GetTabStripStateString(tabstrip()));
@@ -2711,10 +2717,10 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabs) {
   tabstrip()->ActivateTabAt(3);
   ASSERT_EQ("0p 1s 2s 3", GetTabStripStateString(tabstrip()));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCloseOtherTabs));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCloseOtherTabs));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseOtherTabs));
-  tabstrip()->ExecuteContextMenuCommand(1,
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseOtherTabs));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
                                         TabStripModel::CommandCloseOtherTabs);
   // The pinned tab and the other tab in the split shouldn't be closed.
   EXPECT_EQ("0p 1s 2s", GetTabStripStateString(tabstrip()));
@@ -2763,7 +2769,7 @@ TEST_F(TabStripModelTest, CloseOtherTabsInGroupIndices) {
   // Execute "Close other tabs" on T1 (which is at index 1).
   // This should close T0 (index 0) and T2 (index 2).
   // T1 should remain in the group.
-  tabstrip()->ExecuteContextMenuCommand(1,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
                                         TabStripModel::CommandCloseOtherTabs);
 
   // We expect T0 (id 0) and T2 (id 2) to be removed from the group.
@@ -2796,12 +2802,12 @@ TEST_F(TabStripModelTest, CommandCloseTabsToRight) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 0, {1, 2}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCloseTabsToRight));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCloseTabsToRight));
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCloseTabsToRight));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCloseTabsToRight));
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseTabsToRight));
-  tabstrip()->ExecuteContextMenuCommand(0,
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseTabsToRight));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandCloseTabsToRight);
   EXPECT_EQ("0", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
@@ -2815,10 +2821,10 @@ TEST_F(TabStripModelTest, CommandCloseTabsToRight) {
   tabstrip()->ActivateTabAt(3);
   ASSERT_EQ("0p 1s 2s 3", GetTabStripStateString(tabstrip()));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCloseTabsToRight));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCloseTabsToRight));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandCloseTabsToRight));
-  tabstrip()->ExecuteContextMenuCommand(1,
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandCloseTabsToRight));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
                                         TabStripModel::CommandCloseTabsToRight);
   // The pinned tab and the other tab in the split shouldn't be closed.
   EXPECT_EQ("0p 1s 2s", GetTabStripStateString(tabstrip()));
@@ -2833,20 +2839,23 @@ TEST_F(TabStripModelTest, CommandTogglePinned) {
   ASSERT_NO_FATAL_FAILURE(
       PrepareTabstripForSelectionTest(tabstrip(), 3, 1, {0, 1}));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandTogglePinned));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandTogglePinned));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandTogglePinned));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandTogglePinned));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandTogglePinned));
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandTogglePinned);
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandTogglePinned));
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandTogglePinned);
   EXPECT_EQ("0p 1p 2", GetTabStripStateString(tabstrip()));
 
   // Execute CommandTogglePinned again, this should unpin.
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandTogglePinned);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandTogglePinned);
   EXPECT_EQ("0 1 2", GetTabStripStateString(tabstrip()));
 
   // Pin the last.
-  tabstrip()->ExecuteContextMenuCommand(2, TabStripModel::CommandTogglePinned);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(2),
+                                        TabStripModel::CommandTogglePinned);
   EXPECT_EQ("2p 0 1", GetTabStripStateString(tabstrip()));
 
   tabstrip()->CloseAllTabs();
@@ -3047,7 +3056,8 @@ TEST_F(TabStripModelTest, CommandCloseOtherTabsInFocusedGroupOnly) {
 
   // Execute "Close Other Tabs" on tab index 1.
   tabstrip()->ExecuteContextMenuCommand(
-      1, TabStripModel::ContextMenuCommand::CommandCloseOtherTabs);
+      tabstrip()->GetTabAtIndex(1),
+      TabStripModel::ContextMenuCommand::CommandCloseOtherTabs);
 
   // Tab 2 (in focused group) should be closed, but Tab 0 and Tab 3 (outside
   // group) remain.
@@ -3066,7 +3076,8 @@ TEST_F(TabStripModelTest, CommandCloseTabsToRightInFocusedGroupOnly) {
 
   // Execute "Close Tabs to the Right" on tab index 0 inside group_a.
   tabstrip()->ExecuteContextMenuCommand(
-      0, TabStripModel::ContextMenuCommand::CommandCloseTabsToRight);
+      tabstrip()->GetTabAtIndex(0),
+      TabStripModel::ContextMenuCommand::CommandCloseTabsToRight);
 
   // Tabs 1 and 2 (inside group_a) should be closed, but Tab 3 (group_b)
   // remains.
@@ -4030,12 +4041,14 @@ TEST_F(TabStripModelTest, SplitTabPinning) {
         tabstrip()->ActivateTabAt(1);
       }
 
-      tabstrip()->ExecuteContextMenuCommand(2 + !use_left_tab,
-                                            TabStripModel::CommandTogglePinned);
+      tabstrip()->ExecuteContextMenuCommand(
+          tabstrip()->GetTabAtIndex(2 + !use_left_tab),
+          TabStripModel::CommandTogglePinned);
       EXPECT_EQ("0p 2ps 3ps 1 4", GetTabStripStateString(tabstrip()));
 
-      tabstrip()->ExecuteContextMenuCommand(1 + !use_left_tab,
-                                            TabStripModel::CommandTogglePinned);
+      tabstrip()->ExecuteContextMenuCommand(
+          tabstrip()->GetTabAtIndex(1 + !use_left_tab),
+          TabStripModel::CommandTogglePinned);
       EXPECT_EQ("0p 2s 3s 1 4", GetTabStripStateString(tabstrip()));
 
       tabstrip()->CloseAllTabs();
@@ -4069,7 +4082,8 @@ TEST_F(TabStripModelTest, SplitTabPinningBulk) {
 
   // pin multiple selected tabs and splits
   tabstrip()->ExecuteContextMenuCommand(
-      5, TabStripModel::CommandTogglePinned);  // tab 5
+      tabstrip()->GetTabAtIndex(5),
+      TabStripModel::CommandTogglePinned);  // tab 5
   EXPECT_EQ("0p 1p 2p 4ps 5ps 7p 8ps 9ps 10p 3 6 11",
             GetTabStripStateString(tabstrip()));
 
@@ -4081,7 +4095,8 @@ TEST_F(TabStripModelTest, SplitTabPinningBulk) {
       base::MakeFlatSet<size_t>(std::vector{0, 3, 4, 5, 6, 7}),
       tabstrip()->selection_model().GetListSelectionModel().selected_indices());
   tabstrip()->ExecuteContextMenuCommand(
-      0, TabStripModel::CommandTogglePinned);  // tab 0
+      tabstrip()->GetTabAtIndex(0),
+      TabStripModel::CommandTogglePinned);  // tab 0
   EXPECT_EQ("1p 2p 10p 0 4s 5s 7 8s 9s 3 6 11",
             GetTabStripStateString(tabstrip()));
 
@@ -4663,7 +4678,7 @@ TEST_F(TabStripModelTest, ReplaceActiveTabInSplit) {
 
   tabstrip()->UpdateTabInSplit(tabstrip()->GetTabAtIndex(0)->GetHandle(),
                                tabstrip()->GetTabAtIndex(3)->GetHandle(),
-                               TabStripModel::SplitUpdateType::kReplace);
+                               split_tabs::SplitUpdateType::kReplace);
   EXPECT_EQ("2ps 3ps 1p 4", GetTabStripStateString(tabstrip()));
 
   tabstrip()->CloseAllTabs();
@@ -4693,7 +4708,7 @@ TEST_F(TabStripModelTest, SwapActiveTabInSplit) {
 
   tabstrip()->UpdateTabInSplit(tabstrip()->GetTabAtIndex(0)->GetHandle(),
                                tabstrip()->GetTabAtIndex(3)->GetHandle(),
-                               TabStripModel::SplitUpdateType::kSwap);
+                               split_tabs::SplitUpdateType::kSwap);
   EXPECT_EQ("2ps 3ps 1p 0 4", GetTabStripStateString(tabstrip()));
   testing::Mock::VerifyAndClearExpectations(&will_become_hiden_callback);
 
@@ -4719,7 +4734,7 @@ TEST_F(TabStripModelTest, SwapActiveTabInSplitWithOnlyTabInGroup) {
 
   tabstrip()->UpdateTabInSplit(tabstrip()->GetTabAtIndex(0)->GetHandle(),
                                tabstrip()->GetTabAtIndex(3)->GetHandle(),
-                               TabStripModel::SplitUpdateType::kSwap);
+                               split_tabs::SplitUpdateType::kSwap);
   EXPECT_EQ("2ps 3ps 1p 0 4", GetTabStripStateString(tabstrip()));
   EXPECT_EQ(tabstrip()->GetTabGroupForTab(3), update_group_id);
   tabstrip()->CloseAllTabs();
@@ -4739,12 +4754,12 @@ TEST_F(TabStripModelTest, UpdateTabInSplitWithNullOrDetachedTabDoesNotCrash) {
   // no-op.
   tabstrip()->UpdateTabInSplit(tabs::TabHandle::Null(),
                                tabstrip()->GetTabAtIndex(3)->GetHandle(),
-                               TabStripModel::SplitUpdateType::kSwap);
+                               split_tabs::SplitUpdateType::kSwap);
   tabstrip()->UpdateTabInSplit(tabstrip()->GetTabAtIndex(0)->GetHandle(),
                                tabs::TabHandle::Null(),
-                               TabStripModel::SplitUpdateType::kSwap);
+                               split_tabs::SplitUpdateType::kSwap);
   tabstrip()->UpdateTabInSplit(tabs::TabHandle::Null(), tabs::TabHandle::Null(),
-                               TabStripModel::SplitUpdateType::kSwap);
+                               split_tabs::SplitUpdateType::kSwap);
 
   EXPECT_EQ("0ps 3ps 1p 2 4", GetTabStripStateString(tabstrip()));
   tabstrip()->CloseAllTabs();
@@ -4801,7 +4816,7 @@ TEST_F(TabStripModelTest, ReverseAndReplaceTabsInSplit) {
 
   tabstrip()->UpdateTabInSplit(tabstrip()->GetTabAtIndex(1)->GetHandle(),
                                tabstrip()->GetTabAtIndex(0)->GetHandle(),
-                               TabStripModel::SplitUpdateType::kReplace);
+                               split_tabs::SplitUpdateType::kReplace);
   EXPECT_EQ("0s 1s", GetTabStripStateString(tabstrip()));
 
   tabstrip()->CloseAllTabs();
@@ -4820,15 +4835,16 @@ TEST_F(TabStripModelTest, CommandToggleGrouped) {
   ASSERT_TRUE(tabstrip()->GetTabGroupForTab(0).has_value());
 
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandToggleGrouped));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandToggleGrouped));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandToggleGrouped));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandToggleGrouped));
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandToggleGrouped));
+      tabstrip()->GetTabAtIndex(2), TabStripModel::CommandToggleGrouped));
 
   // Execute CommandToggleGrouped once. Expect both tabs to be in a new group,
   // since they weren't already in the same group.
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandToggleGrouped);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandToggleGrouped);
   EXPECT_TRUE(tabstrip()->GetTabGroupForTab(0).has_value());
   EXPECT_EQ(tabstrip()->GetTabGroupForTab(0), tabstrip()->GetTabGroupForTab(1));
   EXPECT_NE(tabstrip()->GetTabGroupForTab(0), original_group);
@@ -4840,12 +4856,14 @@ TEST_F(TabStripModelTest, CommandToggleGrouped) {
 
   // Execute CommandToggleGrouped again. Expect both tabs to be ungrouped, since
   // they were in the same group.
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandToggleGrouped);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandToggleGrouped);
   EXPECT_FALSE(tabstrip()->GetTabGroupForTab(0).has_value());
   EXPECT_FALSE(tabstrip()->GetTabGroupForTab(1).has_value());
 
   // Execute CommandToggleGrouped again. Expect both tabs to be grouped again.
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandToggleGrouped);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandToggleGrouped);
   EXPECT_TRUE(tabstrip()->GetTabGroupForTab(0).has_value());
   EXPECT_EQ(tabstrip()->GetTabGroupForTab(0), tabstrip()->GetTabGroupForTab(1));
 
@@ -4870,10 +4888,11 @@ TEST_F(TabStripModelTest, TestContextMenuCloseCommands) {
                       std::move(contents3));
   EXPECT_EQ(0, tabstrip()->active_index());
 
-  tabstrip()->ExecuteContextMenuCommand(2, TabStripModel::CommandCloseTab);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(2),
+                                        TabStripModel::CommandCloseTab);
   EXPECT_EQ(3, tabstrip()->count());
 
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandCloseTabsToRight);
   EXPECT_EQ(1, tabstrip()->count());
   EXPECT_EQ(raw_opener, tabstrip()->GetActiveWebContents());
@@ -4895,7 +4914,7 @@ TEST_F(TabStripModelTest, TestContextMenuCloseCommands) {
                        TabStripUserGestureDetails::GestureType::kOther));
   EXPECT_EQ(raw_dummy, tabstrip()->GetActiveWebContents());
 
-  tabstrip()->ExecuteContextMenuCommand(dummy_index,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(dummy_index),
                                         TabStripModel::CommandCloseOtherTabs);
   EXPECT_EQ(1, tabstrip()->count());
   EXPECT_EQ(raw_dummy, tabstrip()->GetActiveWebContents());
@@ -8273,14 +8292,14 @@ TEST_F(TabStripModelTest, MoveTabsToNewWindow) {
   EXPECT_EQ(delegate.move_calls().size(), 0u);
 
   EXPECT_TRUE(tabstrip.IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandMoveTabsToNewWindow));
+      tabstrip.GetTabAtIndex(2), TabStripModel::CommandMoveTabsToNewWindow));
 
   // ASSERT and not EXPECT since we're accessing back() later.
   ASSERT_EQ(delegate.can_move_calls().size(), 1u);
   EXPECT_EQ(delegate.move_calls().size(), 0u);
   EXPECT_EQ(delegate.can_move_calls().back(), 2);
 
-  tabstrip.ExecuteContextMenuCommand(0,
+  tabstrip.ExecuteContextMenuCommand(tabstrip.GetTabAtIndex(0),
                                      TabStripModel::CommandMoveTabsToNewWindow);
   // Whether ExecuteCommand checks if the command is valid or not is an
   // implementation detail, so let's not be brittle.
@@ -8299,9 +8318,9 @@ TEST_F(TabStripModelTest, MoveTabsToNewWindow_WithGroup) {
   tab_groups::TabGroupId group_id = tabstrip.AddToNewGroup({0});
 
   EXPECT_TRUE(tabstrip.IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandMoveTabsToNewWindow));
+      tabstrip.GetTabAtIndex(0), TabStripModel::CommandMoveTabsToNewWindow));
 
-  tabstrip.ExecuteContextMenuCommand(0,
+  tabstrip.ExecuteContextMenuCommand(tabstrip.GetTabAtIndex(0),
                                      TabStripModel::CommandMoveTabsToNewWindow);
 
   // Moving tabs in a group to a new window must not trigger group deletion
@@ -8450,18 +8469,19 @@ TEST_F(TabStripModelTest, ToggleSiteMuted) {
 
   // Validate if the mute site menu item shows up and the site is unmuted
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandToggleSiteMuted));
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandToggleSiteMuted));
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Validate if toggling the state successfully mutes the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteInContentSettingExceptionList(settings, url,
                                                   ContentSettingsType::SOUND));
 
   // Toggling the state again to successfully unmute the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_FALSE(IsSiteInContentSettingExceptionList(settings, url,
@@ -8485,7 +8505,8 @@ TEST_F(TabStripModelTest, ToggleSiteMutedWithLessSpecificRule) {
 
   // Validate if the mute site menu item shows up and the site is unmuted
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandToggleSiteMuted));
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandToggleSiteMuted));
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Add a wildcard to mute all HTTPS sites as a custom behavior
@@ -8499,19 +8520,19 @@ TEST_F(TabStripModelTest, ToggleSiteMutedWithLessSpecificRule) {
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Validate we are able to unmute the site (with the wildcard custom behavior)
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteInContentSettingExceptionList(settings, url,
                                                   ContentSettingsType::SOUND));
 
   // Validate we are able to mute the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Validate we are able to unmute the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteInContentSettingExceptionList(settings, url,
@@ -8535,7 +8556,8 @@ TEST_F(TabStripModelTest, ToggleSiteMutedWithOtherDisjointRule) {
 
   // Validate if the mute site menu item shows up and the site is unmuted
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandToggleSiteMuted));
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandToggleSiteMuted));
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Add a wildcard to mute all HTTPS sites as a custom behavior
@@ -8549,14 +8571,14 @@ TEST_F(TabStripModelTest, ToggleSiteMutedWithOtherDisjointRule) {
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Validate we are able to mute the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteInContentSettingExceptionList(settings, url,
                                                   ContentSettingsType::SOUND));
 
   // Validate we are able to unmute the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_FALSE(IsSiteInContentSettingExceptionList(settings, url,
@@ -8583,11 +8605,12 @@ TEST_F(TabStripModelTest, ToggleSiteMutedWithDifferentDefault) {
 
   // Validate if the mute site menu item shows up and the site is muted
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandToggleSiteMuted));
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandToggleSiteMuted));
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
 
   // Validate if toggling the state successfully unmutes the site
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteInContentSettingExceptionList(settings, url,
@@ -8619,19 +8642,96 @@ TEST_F(TabStripModelTest, ToggleMuteUnmuteMultipleSites) {
   EXPECT_TRUE(
       tabstrip()->selection_model().GetListSelectionModel().IsSelected(1));
 
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_TRUE(IsSiteMuted(tabstrip()->GetTabAtIndex(1)->GetHandle()));
 
-  tabstrip()->ExecuteContextMenuCommand(0,
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
                                         TabStripModel::CommandToggleSiteMuted);
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(0)->GetHandle()));
   EXPECT_FALSE(IsSiteMuted(tabstrip()->GetTabAtIndex(1)->GetHandle()));
 
-  // Also test null handles with IsSiteMuted and WillContextMenuMuteSites.
+  // Also test null handles with IsSiteMuted, HasTabMuteOverride,
+  // IsTabEffectivelyMuted, and WillContextMenuMuteSites.
   EXPECT_FALSE(IsSiteMuted(tabs::TabHandle::Null()));
+  EXPECT_FALSE(HasTabMuteOverride(tabs::TabHandle::Null()));
+  EXPECT_FALSE(IsTabEffectivelyMuted(tabs::TabHandle::Null()));
   EXPECT_FALSE(tabstrip()->WillContextMenuMuteSites(tabs::TabHandle::Null()));
+
+  tabstrip()->CloseAllTabs();
+}
+
+TEST_F(TabStripModelTest, ToggleSiteMutedWithPerTabOverride) {
+  GURL url("https://example.com/");
+  HostContentSettingsMap* settings =
+      HostContentSettingsMapFactory::GetForProfile(profile());
+
+  std::unique_ptr<WebContents> contents = CreateWebContents();
+  WebContents* raw_contents = contents.get();
+  content::WebContentsTester::For(raw_contents)->SetLastCommittedURL(url);
+  tabstrip()->AddWebContents(std::move(contents), -1, ui::PAGE_TRANSITION_TYPED,
+                             AddTabTypes::ADD_ACTIVE);
+  const tabs::TabHandle tab = tabstrip()->GetTabAtIndex(0)->GetHandle();
+
+  // Tab muted via AppleScript on an unmuted site: menu flips to unmute, and
+  // toggling clears only the tab override without touching content settings.
+  SetTabAudioMuted(raw_contents, true, TabMutedReason::kAppleScript, "");
+  EXPECT_FALSE(IsSiteMuted(tab));
+  EXPECT_TRUE(HasTabMuteOverride(tab));
+  EXPECT_TRUE(IsTabEffectivelyMuted(tab));
+  EXPECT_FALSE(tabstrip()->WillContextMenuMuteSites(tab));
+
+  tabstrip()->ExecuteContextMenuCommand(tab,
+                                        TabStripModel::CommandToggleSiteMuted);
+  EXPECT_FALSE(raw_contents->IsAudioMuted());
+  EXPECT_EQ(GetTabAudioMutedReason(raw_contents),
+            TabMutedReason::kContentSetting);
+  EXPECT_FALSE(HasTabMuteOverride(tab));
+  EXPECT_FALSE(IsSiteMuted(tab));
+  EXPECT_FALSE(IsSiteInContentSettingExceptionList(settings, url,
+                                                   ContentSettingsType::SOUND));
+  EXPECT_TRUE(tabstrip()->WillContextMenuMuteSites(tab));
+
+  // Tab unmuted via extension on a site blocked by default: menu flips to mute,
+  // and toggling clears the tab override without adding a redundant exception.
+  settings->SetDefaultContentSetting(ContentSettingsType::SOUND,
+                                     ContentSetting::CONTENT_SETTING_BLOCK);
+  SetTabAudioMuted(raw_contents, false, TabMutedReason::kExtension, "ext-id");
+  EXPECT_TRUE(IsSiteMuted(tab));
+  EXPECT_TRUE(HasTabMuteOverride(tab));
+  EXPECT_FALSE(IsTabEffectivelyMuted(tab));
+  EXPECT_TRUE(tabstrip()->WillContextMenuMuteSites(tab));
+
+  tabstrip()->ExecuteContextMenuCommand(tab,
+                                        TabStripModel::CommandToggleSiteMuted);
+  EXPECT_TRUE(raw_contents->IsAudioMuted());
+  EXPECT_EQ(GetTabAudioMutedReason(raw_contents),
+            TabMutedReason::kContentSetting);
+  EXPECT_FALSE(HasTabMuteOverride(tab));
+  EXPECT_TRUE(IsSiteMuted(tab));
+  EXPECT_FALSE(IsSiteInContentSettingExceptionList(settings, url,
+                                                   ContentSettingsType::SOUND));
+  EXPECT_FALSE(tabstrip()->WillContextMenuMuteSites(tab));
+
+  // For URLs where HostContentSettingsMap cannot store a per-site exception
+  // (e.g. `about:blank`), clearing a per-tab override reconciles the tab with
+  // the actual effective site setting rather than desynchronizing them.
+  settings->SetDefaultContentSetting(ContentSettingsType::SOUND,
+                                     ContentSetting::CONTENT_SETTING_ALLOW);
+  content::WebContentsTester::For(raw_contents)
+      ->SetLastCommittedURL(GURL("about:blank"));
+  SetTabAudioMuted(raw_contents, false, TabMutedReason::kExtension, "ext-id");
+  EXPECT_FALSE(IsSiteMuted(tab));
+  EXPECT_TRUE(tabstrip()->WillContextMenuMuteSites(tab));
+
+  tabstrip()->ExecuteContextMenuCommand(tab,
+                                        TabStripModel::CommandToggleSiteMuted);
+  EXPECT_FALSE(IsSiteMuted(tab));
+  EXPECT_FALSE(raw_contents->IsAudioMuted());
+  EXPECT_EQ(GetTabAudioMutedReason(raw_contents),
+            TabMutedReason::kContentSetting);
+  EXPECT_FALSE(HasTabMuteOverride(tab));
 
   tabstrip()->CloseAllTabs();
 }
@@ -9393,9 +9493,11 @@ TEST_F(TabStripModelCallbackTest, MoveTabToNewGroupThenCloseTab) {
   tabstrip()->AddToNewGroup({0});
   tabstrip()->SelectTabAt(0);
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandAddToNewGroupFromMenuItem));
+      tabstrip()->GetTabAtIndex(0),
+      TabStripModel::CommandAddToNewGroupFromMenuItem));
   tabstrip()->ExecuteContextMenuCommand(
-      0, TabStripModel::CommandAddToNewGroupFromMenuItem);
+      tabstrip()->GetTabAtIndex(0),
+      TabStripModel::CommandAddToNewGroupFromMenuItem);
   tabstrip()->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
   delegate()->RunCallback();
   EXPECT_EQ(tabstrip()->group_model()->ListTabGroups().size(), 0u);
@@ -9526,10 +9628,11 @@ TEST_F(TabStripModelTest,
 TEST_F(TabStripModelTest, CommandGlicUnshare) {
   tabstrip()->AppendWebContents(CreateWebContentsWithID(1), true);
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandGlicUnshare));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandGlicUnshare));
 
   // This should not crash (it CHECKs the delegate returns true).
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandGlicUnshare);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(0),
+                                        TabStripModel::CommandGlicUnshare);
 }
 
 TEST_F(TabStripModelTest, TabStripUIWasSetResetOnObserverRemoval) {
@@ -9675,20 +9778,26 @@ TEST_F(TabStripModelTest, ContextMenuCommandWindowActivation) {
   // activate it.
   ON_CALL(base_window, IsActive()).WillByDefault(::testing::Return(false));
   EXPECT_CALL(base_window, Activate()).Times(1);
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandNewTabToRight);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandNewTabToRight);
   testing::Mock::VerifyAndClearExpectations(&base_window);
 
   // Executing a context menu command when the window is already active should
   // not call Activate() again.
   ON_CALL(base_window, IsActive()).WillByDefault(::testing::Return(true));
   EXPECT_CALL(base_window, Activate()).Times(0);
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandTogglePinned);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandTogglePinned);
   testing::Mock::VerifyAndClearExpectations(&base_window);
 
   // Unpinning while inactive should activate the window.
   ON_CALL(base_window, IsActive()).WillByDefault(::testing::Return(false));
   EXPECT_CALL(base_window, Activate()).Times(1);
-  tabstrip()->ExecuteContextMenuCommand(0, TabStripModel::CommandTogglePinned);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandTogglePinned);
   testing::Mock::VerifyAndClearExpectations(&base_window);
 
   // Submenu commands should also activate an inactive window.
@@ -9709,11 +9818,15 @@ TEST_F(TabStripModelTest, ContextMenuCommandWindowActivation) {
   // Close commands should not activate an inactive window.
   ON_CALL(base_window, IsActive()).WillByDefault(::testing::Return(false));
   EXPECT_CALL(base_window, Activate()).Times(0);
-  tabstrip()->ExecuteContextMenuCommand(4, TabStripModel::CommandCloseTab);
-  tabstrip()->ExecuteContextMenuCommand(2,
-                                        TabStripModel::CommandCloseTabsToRight);
-  tabstrip()->ExecuteContextMenuCommand(0,
-                                        TabStripModel::CommandCloseOtherTabs);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(4)->GetHandle(),
+      TabStripModel::CommandCloseTab);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(2)->GetHandle(),
+      TabStripModel::CommandCloseTabsToRight);
+  tabstrip()->ExecuteContextMenuCommand(
+      tabstrip()->GetTabAtIndex(0)->GetHandle(),
+      TabStripModel::CommandCloseOtherTabs);
   testing::Mock::VerifyAndClearExpectations(&base_window);
 
   delegate()->SetBrowserWindowInterface(nullptr);
@@ -9968,9 +10081,10 @@ TEST_F(TabStripModelTest, CommandCopyLinks) {
 
     tabstrip()->ActivateTabAt(1);
     EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-        1, TabStripModel::CommandCopyLinks));
+        tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCopyLinks));
 
-    tabstrip()->ExecuteContextMenuCommand(1, TabStripModel::CommandCopyLinks);
+    tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
+                                          TabStripModel::CommandCopyLinks);
     EXPECT_EQ(0, user_action_tester.GetActionCount("TabContextMenu_CopyLinks"));
     histogram_tester.ExpectTotalCount(
         "Tab.ContextMenu.CopyLinks.SelectedTabsCount", 0);
@@ -9984,7 +10098,7 @@ TEST_F(TabStripModelTest, CommandCopyLinks) {
   // Command should be disabled when only tab 0 (chrome://version) is selected.
   tabstrip()->ActivateTabAt(0);
   EXPECT_FALSE(tabstrip()->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandCopyLinks));
+      tabstrip()->GetTabAtIndex(0), TabStripModel::CommandCopyLinks));
 
   // Mixed selection of chrome:// + https:// (tabs 0 and 1) -> enabled.
   {
@@ -9995,9 +10109,10 @@ TEST_F(TabStripModelTest, CommandCopyLinks) {
     tabstrip()->SetSelectionFromModel(mixed_selection);
 
     EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-        1, TabStripModel::CommandCopyLinks));
+        tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCopyLinks));
 
-    tabstrip()->ExecuteContextMenuCommand(1, TabStripModel::CommandCopyLinks);
+    tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
+                                          TabStripModel::CommandCopyLinks);
 
     EXPECT_EQ(1, user_action_tester.GetActionCount("TabContextMenu_CopyLinks"));
     histogram_tester.ExpectUniqueSample(
@@ -10019,9 +10134,10 @@ TEST_F(TabStripModelTest, CommandCopyLinks) {
   tabstrip()->SetSelectionFromModel(selection);
 
   EXPECT_TRUE(tabstrip()->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandCopyLinks));
+      tabstrip()->GetTabAtIndex(1), TabStripModel::CommandCopyLinks));
 
-  tabstrip()->ExecuteContextMenuCommand(1, TabStripModel::CommandCopyLinks);
+  tabstrip()->ExecuteContextMenuCommand(tabstrip()->GetTabAtIndex(1),
+                                        TabStripModel::CommandCopyLinks);
 
   // Check metrics.
   EXPECT_EQ(2, user_action_tester.GetActionCount("TabContextMenu_CopyLinks"));
@@ -10121,7 +10237,7 @@ class TabStripModelFocusCujTest : public TabStripModelTest {
   }
 
   void ToggleFocusFromContextMenu(TabStripModel* model, int tab_index) {
-    model->ExecuteContextMenuCommand(tab_index,
+    model->ExecuteContextMenuCommand(model->GetTabAtIndex(tab_index),
                                      TabStripModel::CommandToggleFocusGroup);
   }
 

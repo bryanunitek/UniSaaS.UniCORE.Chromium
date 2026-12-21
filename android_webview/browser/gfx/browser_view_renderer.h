@@ -114,6 +114,10 @@ class BrowserViewRenderer : public content::SynchronousCompositorClient,
   float dip_scale() const { return dip_scale_; }
   float page_scale_factor() const { return page_scale_factor_; }
 
+  // Sets how much of the app's top controls is visible, in physical pixels.
+  // The page is drawn below them.
+  void SetTopControlsVisibleHeight(int visible_height);
+
   // Set the root layer scroll offset to |new_value|. The |new_value| here is in
   // physical pixel.
   void ScrollTo(const gfx::Point& new_value);
@@ -202,6 +206,9 @@ class BrowserViewRenderer : public content::SynchronousCompositorClient,
       const gfx::Vector2dF& fling_velocity,
       const cc::OverscrollBehavior& overscroll_behavior)>;
   void SetOverscrollCallback(OverscrollCallback callback);
+  // Sets whether compositors, including ones added later, use async
+  // BeginFrames. Has no effect while kWebViewAsyncScrolling is disabled.
+  void SetAsyncScrollingEnabled(bool enabled);
 
   // Visible for testing.
   content::SynchronousCompositor* GetActiveCompositorForTesting() const {
@@ -286,6 +293,9 @@ class BrowserViewRenderer : public content::SynchronousCompositorClient,
   gfx::Rect last_on_draw_global_visible_rect_;
 
   gfx::Size size_;
+  // How much of the app's top controls is visible, in physical pixels: 0 if
+  // it has none. Goes with every draw of the view.
+  int top_controls_visible_height_ = 0;
 
   gfx::SizeF scrollable_size_dip_;
 
@@ -299,6 +309,10 @@ class BrowserViewRenderer : public content::SynchronousCompositorClient,
   // spot over a period of time).
   gfx::Vector2dF overscroll_rounding_error_;
   OverscrollCallback overscroll_callback_;
+  // Applied to every compositor in `compositor_map_`, including ones added
+  // later.
+  content::SynchronousCompositor::BeginFrameMode begin_frame_mode_ =
+      content::SynchronousCompositor::BeginFrameMode::kSynchronous;
 
   // The scroll to apply after the next scroll state update.
   std::optional<gfx::Point> scroll_on_scroll_state_update_;

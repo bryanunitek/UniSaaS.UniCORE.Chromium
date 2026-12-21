@@ -118,7 +118,6 @@ constexpr absl::Overload PreToolEventsFn{
     NoUiEvents<OpenKnownPageToolRequest>,
     NoUiEvents<OpenUrlToolRequest>,
     NoUiEvents<PauseMediaToolRequest>,
-    NoUiEvents<PerformSearchToolRequest>,
     NoUiEvents<PlayMediaToolRequest>,
     NoUiEvents<PromptGeminiPanelToolRequest>,
     NoUiEvents<ReloadPageToolRequest>,
@@ -129,6 +128,7 @@ constexpr absl::Overload PreToolEventsFn{
     NoUiEvents<SelectToolRequest>,
     NoUiEvents<SiteBasedSearchToolRequest>,
     NoUiEvents<SwitchTabToolRequest>,
+    NoUiEvents<TemplateUrlSearchToolRequest>,
     NoUiEvents<TranslatePageToolRequest>,
     [](const TypeToolRequest& tr) {
       std::optional<tabs::TabHandle> tab = GetTabHandle(tr);
@@ -176,7 +176,6 @@ constexpr absl::Overload PostToolEventsFn{
     NoUiEvents<OpenKnownPageToolRequest>,
     NoUiEvents<OpenUrlToolRequest>,
     NoUiEvents<PauseMediaToolRequest>,
-    NoUiEvents<PerformSearchToolRequest>,
     NoUiEvents<PlayMediaToolRequest>,
     NoUiEvents<PromptGeminiPanelToolRequest>,
     NoUiEvents<ReloadPageToolRequest>,
@@ -187,6 +186,7 @@ constexpr absl::Overload PostToolEventsFn{
     NoUiEvents<SelectToolRequest>,
     NoUiEvents<SiteBasedSearchToolRequest>,
     NoUiEvents<SwitchTabToolRequest>,
+    NoUiEvents<TemplateUrlSearchToolRequest>,
     NoUiEvents<TranslatePageToolRequest>,
     NoUiEvents<TypeToolRequest>,
     NoUiEvents<UndoCloseTabToolRequest>,

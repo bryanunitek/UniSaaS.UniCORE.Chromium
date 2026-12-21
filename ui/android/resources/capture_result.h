@@ -8,11 +8,11 @@
 #include <jni.h>
 
 #include "base/android/scoped_hardware_buffer_handle.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/stack_allocated.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/ui_android_export.h"
+#include "ui/android/ui_android_jni_headers/CaptureResult_shared_jni.h"
 
 namespace base {
 class ScopedClosureRunner;
@@ -30,7 +30,7 @@ class UI_ANDROID_EXPORT CaptureResult {
   STACK_ALLOCATED();
 
  public:
-  explicit CaptureResult(const base::android::JavaRef<jobject>& obj);
+  explicit CaptureResult(jni_zero::JavaRef<jobject> obj);
   CaptureResult(CaptureResult&& other) = delete;
   CaptureResult(const CaptureResult&) = delete;
   CaptureResult& operator=(const CaptureResult&) = delete;
@@ -46,7 +46,7 @@ class UI_ANDROID_EXPORT CaptureResult {
   base::ScopedClosureRunner GetReleaseCallback() const;
 
  private:
-  base::android::ScopedJavaLocalRef<jobject> java_capture_result_;
+  jni_zero::ScopedJavaLocalRef<jobject> java_capture_result_;
 };
 
 }  // namespace ui
@@ -54,11 +54,11 @@ class UI_ANDROID_EXPORT CaptureResult {
 namespace jni_zero {
 
 template <>
-inline ui::CaptureResult FromJniType(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& obj) {
-  return ui::CaptureResult(obj);
-}
+struct FromJniTrait<ui::CaptureResult, JCaptureResult> {
+  static ui::CaptureResult Convert(JavaRef<JCaptureResult> obj) {
+    return ui::CaptureResult(obj);
+  }
+};
 
 }  // namespace jni_zero
 

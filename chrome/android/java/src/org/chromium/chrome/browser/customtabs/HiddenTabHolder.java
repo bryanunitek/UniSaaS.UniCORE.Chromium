@@ -28,11 +28,14 @@ import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.WarmupManager;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
 import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
+import org.chromium.chrome.browser.customtabs.apptabs.TabbedCctAccountUtils;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityTabController;
 import org.chromium.chrome.browser.customtabs.content.TabObserverRegistrar;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.preloading.PreloadingDataBridge;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.tab.RedirectHandlerTabHelper;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -235,6 +238,8 @@ public class HiddenTabHolder {
                         /* isEarlyNav= */ false,
                         clientManager.getClientPackageNameForSession(session),
                         accountId);
+        ChromeNavigationUiData.getOrCreate(loadParams)
+                .setNavigationInitiator(ChromeNavigationInitiator.CHROME_CUSTOM_TABS);
         tab.loadUrl(loadParams);
     }
 
@@ -308,9 +313,8 @@ public class HiddenTabHolder {
                 normalizeEmptyToNull(launchPackageName))) {
             return false;
         }
-        return Objects.equals(
-                normalizeEmptyToNull(speculationAccountId),
-                normalizeEmptyToNull(intentDataProvider.getTabbedCctAccountId()));
+        return TabbedCctAccountUtils.isSameAccount(
+                speculationAccountId, intentDataProvider.getTabbedCctAccountId());
     }
 
     private static @Nullable String getLaunchClientPackageName(
@@ -336,11 +340,7 @@ public class HiddenTabHolder {
         if (TextUtils.isEmpty(clientPackageName)) return;
         if (mSpeculation == null || mSpeculation.isEarlyNav) return;
         if (!TextUtils.equals(clientPackageName, mSpeculation.clientPackageName)) return;
-        if (Objects.equals(
-                normalizeEmptyToNull(mSpeculation.accountId),
-                normalizeEmptyToNull(activeAccountId))) {
-            return;
-        }
+        if (TabbedCctAccountUtils.isSameAccount(mSpeculation.accountId, activeAccountId)) return;
         destroyHiddenTabAndObservers(mSpeculation.hiddenTab);
         mSpeculation = null;
     }
@@ -469,6 +469,10 @@ public class HiddenTabHolder {
         }
 
         intent.putExtra(IntentHandler.EXTRA_CCT_EARLY_NAV, true);
+        if (!isTrustedWebActivity && !IntentHandler.wasIntentSenderChrome(intent)) {
+            ChromeNavigationUiData.getOrCreate(params)
+                    .setNavigationInitiator(ChromeNavigationInitiator.CHROME_CUSTOM_TABS);
+        }
         tab.loadUrl(params);
         return true;
     }

@@ -28,6 +28,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/media_router/common/pref_names.h"
 #include "components/mirroring/mojom/cast_message_channel.mojom.h"
+#include "components/mirroring/mojom/mirroring_service.mojom.h"
 #include "components/mirroring/mojom/session_observer.mojom.h"
 #include "components/mirroring/mojom/session_parameters.mojom.h"
 #include "components/prefs/pref_service.h"
@@ -36,6 +37,8 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/service_process_host.h"
+#include "content/public/browser/service_process_info.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
@@ -91,6 +94,41 @@ content::DesktopMediaID BuildMediaIdForTabMirroring(
       process_id, frame_id, true /* disable_local_echo */);
   return media_id;
 }
+
+// Records how Mirroring Service processes end.
+class MirroringServiceProcessObserver final
+    : public content::ServiceProcessHost::Observer {
+ public:
+  MirroringServiceProcessObserver() {
+    content::ServiceProcessHost::AddObserver(this);
+  }
+  ~MirroringServiceProcessObserver() override {
+    content::ServiceProcessHost::RemoveObserver(this);
+  }
+
+  bool launched() const { return launched_; }
+  bool terminated_normally() const { return terminated_normally_; }
+  bool crashed() const { return crashed_; }
+
+  // content::ServiceProcessHost::Observer implementation.
+  void OnServiceProcessLaunched(
+      const content::ServiceProcessInfo& info) override {
+    launched_ |= info.IsService<mojom::MirroringService>();
+  }
+  void OnServiceProcessTerminatedNormally(
+      const content::ServiceProcessInfo& info) override {
+    terminated_normally_ |= info.IsService<mojom::MirroringService>();
+  }
+  void OnServiceProcessCrashed(
+      const content::ServiceProcessInfo& info) override {
+    crashed_ |= info.IsService<mojom::MirroringService>();
+  }
+
+ private:
+  bool launched_ = false;
+  bool terminated_normally_ = false;
+  bool crashed_ = false;
+};
 
 class MockVideoCaptureObserver final
     : public media::mojom::VideoCaptureObserver {
@@ -229,6 +267,18 @@ class CastMirroringServiceHostBrowserTest
   bool IsMirroringServiceBound() const {
     return host_ && host_->mirroring_service_.is_bound();
   }
+
+  bool IsResourceProviderBound() const {
+    return host_ && host_->resource_provider_receiver_.is_bound();
+  }
+
+  // Stops the session the same way as when the source tab is closed or the
+  // user stops casting from the tab sharing UI, but keeps the host alive.
+  void StopMirroringSession() { host_->StopMirroringSession(); }
+
+  // Destroys the host without stopping capture first, like a compromised
+  // Mirroring Service that keeps all of its connections open would.
+  void DestroyHost() { host_.reset(); }
 
   // Starts a tab mirroring session, and sets a target playout delay.
   // `media_source_delay` simulates the mirroring delay that is set from a media
@@ -614,6 +664,58 @@ IN_PROC_BROWSER_TEST_F(CastMirroringServiceHostBrowserTest,
   WaitForVideoCaptureRevoked(*first_receiver);
 
   StartVideoCapturing();
+  StopMirroring();
+}
+
+// Stopping the session must close the ResourceProvider connection, so that a
+// compromised Mirroring Service can't request new capture or audio streams.
+// Regression test for https://crbug.com/593944995.
+IN_PROC_BROWSER_TEST_F(CastMirroringServiceHostBrowserTest,
+                       StopMirroringSessionClosesResourceProvider) {
+  StartTabMirroring();
+  ASSERT_TRUE(IsResourceProviderBound());
+
+  StopMirroringSession();
+  EXPECT_FALSE(IsMirroringServiceBound());
+  EXPECT_FALSE(IsResourceProviderBound());
+  StopMirroring();
+}
+
+// Destroying the host (e.g. when the Cast route is terminated) must close the
+// video capture and audio connections, even if the Mirroring Service keeps its
+// end of them.
+// Regression test for https://crbug.com/593944995.
+IN_PROC_BROWSER_TEST_F(CastMirroringServiceHostBrowserTest,
+                       DestroyingHostRevokesCapture) {
+  StartTabMirroring();
+  GetVideoCaptureHost();
+  StartVideoCapturing();
+  std::unique_ptr<MockVideoCaptureObserver> receiver = TakeVideoFrameReceiver();
+  CreateAudioLoopbackStream();
+  audio_stream().FlushForTesting();
+  ASSERT_TRUE(audio_stream().is_connected());
+
+  DestroyHost();
+  WaitForVideoCaptureRevoked(*receiver);
+  EXPECT_TRUE(
+      base::test::RunUntil([&] { return !audio_stream().is_connected(); }));
+}
+
+// The Mirroring Service process normally exits by itself when the session
+// stops, and must not be killed.
+IN_PROC_BROWSER_TEST_F(CastMirroringServiceHostBrowserTest,
+                       StopMirroringSessionLetsServiceProcessExit) {
+  MirroringServiceProcessObserver process_observer;
+  StartTabMirroring();
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return process_observer.launched(); }));
+
+  StopMirroringSession();
+  EXPECT_TRUE(base::test::RunUntil([&] {
+    return process_observer.terminated_normally() || process_observer.crashed();
+  }));
+  EXPECT_TRUE(process_observer.terminated_normally());
+  EXPECT_FALSE(process_observer.crashed());
   StopMirroring();
 }
 

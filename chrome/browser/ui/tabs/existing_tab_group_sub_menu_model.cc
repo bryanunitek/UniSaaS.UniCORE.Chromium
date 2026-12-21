@@ -15,7 +15,6 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_on_close_helper.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_menu_utils.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
@@ -100,19 +99,6 @@ ExistingTabGroupSubMenuModel::ExistingTabGroupSubMenuModel(
 
   Build(IDS_TAB_CXMENU_SUBMENU_NEW_GROUP, menu_item_infos);
 }
-
-ExistingTabGroupSubMenuModel::ExistingTabGroupSubMenuModel(
-    ui::SimpleMenuModel::Delegate* parent_delegate,
-    TabMenuModelDelegate* tab_menu_model_delegate,
-    TabStripModel* model,
-    int context_index)
-    : ExistingTabGroupSubMenuModel(
-          parent_delegate,
-          tab_menu_model_delegate,
-          model,
-          model->ContainsIndex(context_index)
-              ? model->GetTabAtIndex(context_index)->GetHandle()
-              : tabs::TabHandle::Null()) {}
 
 ExistingTabGroupSubMenuModel::~ExistingTabGroupSubMenuModel() = default;
 
@@ -216,19 +202,6 @@ bool ExistingTabGroupSubMenuModel::ShouldShowSubmenu(
   }
 
   return false;
-}
-
-// static
-bool ExistingTabGroupSubMenuModel::ShouldShowSubmenu(
-    TabStripModel* model,
-    int context_index,
-    TabMenuModelDelegate* tab_menu_model_delegate) {
-  return ShouldShowSubmenu(
-      model,
-      model->ContainsIndex(context_index)
-          ? model->GetTabAtIndex(context_index)->GetHandle()
-          : tabs::TabHandle::Null(),
-      tab_menu_model_delegate);
 }
 
 void ExistingTabGroupSubMenuModel::ExecuteExistingCommand(size_t target_index) {

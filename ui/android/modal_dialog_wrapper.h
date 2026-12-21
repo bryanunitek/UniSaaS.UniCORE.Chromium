@@ -5,19 +5,22 @@
 #ifndef UI_ANDROID_MODAL_DIALOG_WRAPPER_H_
 #define UI_ANDROID_MODAL_DIALOG_WRAPPER_H_
 
+#include <jni.h>
+
 #include <optional>
 #include <vector>
 
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/ui_android_export.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/models/dialog_model_field.h"
 #include "ui/base/models/dialog_model_host.h"
 
 namespace ui {
+class BubbleAnchor;
 class DialogModel;
 class DialogModelMenuItem;
 class WindowAndroid;
@@ -51,6 +54,17 @@ class UI_ANDROID_EXPORT ModalDialogWrapper : public DialogModelHost,
 
   static void ShowTabModal(std::unique_ptr<ui::DialogModel> dialog_model,
                            ui::WindowAndroid* window);
+
+  // Shows `dialog_model` as a bubble attached to `anchor` when `window` has a
+  // BubbleManager attached; falls back to ShowTabModal otherwise. No-op if
+  // `window` is null. When non-null, `window` must outlive the shown bubble or
+  // dialog because ModalDialogWrapper retains a non-owning pointer to it until
+  // dismissal.
+  static void ShowBubble(std::unique_ptr<ui::DialogModel> dialog_model,
+                         ui::WindowAndroid* window,
+                         const BubbleAnchor& anchor,
+                         bool dismiss_on_narrow_resize = true,
+                         bool tab_scoped = true);
 
   static ModalDialogWrapper* GetDialogForTesting();
 
@@ -104,6 +118,8 @@ class UI_ANDROID_EXPORT ModalDialogWrapper : public DialogModelHost,
                            MenuItem_CallbackDismissesDialog);
   FRIEND_TEST_ALL_PREFIXES(ModalDialogWrapperTest,
                            NoCrashOnJavaDismissAfterNativeDestroy);
+  FRIEND_TEST_ALL_PREFIXES(ModalDialogWrapperTest,
+                           ShowBubble_CloseFromNativeDismissesBubble);
 
   ModalDialogWrapper(std::unique_ptr<ui::DialogModel> dialog_model,
                      ui::WindowAndroid* window_android);
@@ -126,10 +142,22 @@ class UI_ANDROID_EXPORT ModalDialogWrapper : public DialogModelHost,
   std::vector<raw_ptr<DialogModelMenuItem>> menu_items_;
 
   const raw_ptr<WindowAndroid> window_android_;
+  bool is_bubble_ = false;
 
-  base::android::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
 };
 
 }  // namespace ui
+
+namespace jni_zero {
+template <>
+inline ui::ModalDialogWrapper::DismissalCause
+FromJniType<ui::ModalDialogWrapper::DismissalCause>(
+    JNIEnv* env,
+    const JavaRef<jobject>& val) {
+  return static_cast<ui::ModalDialogWrapper::DismissalCause>(
+      FromJniType<int32_t>(val.As<JInteger>()));
+}
+}  // namespace jni_zero
 
 #endif  // UI_ANDROID_MODAL_DIALOG_WRAPPER_H_

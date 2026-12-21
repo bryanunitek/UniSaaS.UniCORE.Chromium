@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
@@ -30,6 +31,7 @@
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom-blink.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-blink.h"
+#include "third_party/blink/public/web/web_autofill_client.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_script_source.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_testing.h"
@@ -157,6 +159,15 @@ class AIPageContentAgentTest : public testing::Test {
               mojom::blink::AIPageContentAttributeType::kText);
     ASSERT_TRUE(attributes.text_info);
     EXPECT_EQ(attributes.text_info->text_content, expected_text);
+  }
+
+  void CheckTextChildren(const mojom::blink::AIPageContentNode& node,
+                         std::initializer_list<String> expected_texts) {
+    ASSERT_EQ(node.children_nodes.size(), expected_texts.size());
+    wtf_size_t index = 0;
+    for (const String& expected : expected_texts) {
+      CheckTextNode(*node.children_nodes[index++], expected);
+    }
   }
 
   bool TreeContainsTextSubstring(const mojom::blink::AIPageContentNode& node,
@@ -1104,7 +1115,7 @@ TEST_F(AIPageContentAgentTest, ImageWithC2PAManifest) {
   GetAIPageContentWithActionableElements();
 
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 3u);
+  ASSERT_EQ(root.children_nodes.size(), 5u);
 
   const auto& c2pa_image_node = *root.children_nodes[0];
   CheckImageNode(c2pa_image_node, "c2pa", KURL());
@@ -1112,14 +1123,18 @@ TEST_F(AIPageContentAgentTest, ImageWithC2PAManifest) {
   EXPECT_EQ(c2pa_image_node.content_attributes->image_info->has_c2pa_manifest,
             true);
 
-  const auto& non_c2pa_image_node = *root.children_nodes[1];
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  const auto& non_c2pa_image_node = *root.children_nodes[2];
   CheckImageNode(non_c2pa_image_node, "no-c2pa", KURL());
   ASSERT_TRUE(non_c2pa_image_node.content_attributes->image_info);
   EXPECT_EQ(
       non_c2pa_image_node.content_attributes->image_info->has_c2pa_manifest,
       false);
 
-  const auto& png_image_node = *root.children_nodes[2];
+  CheckTextNode(*root.children_nodes[3], " ");
+
+  const auto& png_image_node = *root.children_nodes[4];
   CheckImageNode(png_image_node, "png", KURL());
   ASSERT_TRUE(png_image_node.content_attributes->image_info);
   EXPECT_FALSE(png_image_node.content_attributes->image_info->has_c2pa_manifest
@@ -1249,7 +1264,7 @@ TEST_F(AIPageContentAgentTest, Video) {
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
-  EXPECT_EQ(root.children_nodes.size(), 2u);
+  EXPECT_EQ(root.children_nodes.size(), 3u);
 
   const auto& video1 = *root.children_nodes[0];
   EXPECT_EQ(video1.content_attributes->attribute_type,
@@ -1261,7 +1276,9 @@ TEST_F(AIPageContentAgentTest, Video) {
   EXPECT_EQ(video1.content_attributes->video_data->source_origin->ToString(),
             "https://example.com");
 
-  const auto& video2 = *root.children_nodes[1];
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  const auto& video2 = *root.children_nodes[2];
   EXPECT_EQ(video2.content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kVideo);
   ASSERT_TRUE(video2.content_attributes->video_data);
@@ -1591,9 +1608,9 @@ TEST_F(AIPageContentAgentTest, CrossSiteIframeIncluded) {
   ASSERT_EQ(same_site_iframe_root.children_nodes.size(), 1u);
   ASSERT_EQ(cross_site_iframe_root.children_nodes.size(), 1u);
 
-  CheckTextNode(*same_site_iframe_root.children_nodes[0], "I am an iframe\n");
+  CheckTextNode(*same_site_iframe_root.children_nodes[0], "I am an iframe");
   CheckTextNode(*cross_site_iframe_root.children_nodes[0],
-                "I am another iframe\n");
+                "I am another iframe");
 }
 
 TEST_F(AIPageContentAgentTest, CrossSiteIframeExcluded) {
@@ -1653,7 +1670,7 @@ TEST_F(AIPageContentAgentTest, CrossSiteIframeExcluded) {
   CheckRootNode(same_site_iframe_root);
   ASSERT_EQ(same_site_iframe_root.children_nodes.size(), 1u);
 
-  CheckTextNode(*same_site_iframe_root.children_nodes[0], "I am an iframe\n");
+  CheckTextNode(*same_site_iframe_root.children_nodes[0], "I am an iframe");
 }
 
 TEST_F(AIPageContentAgentTest, NoLayoutElement) {
@@ -2417,14 +2434,16 @@ TEST_F(AIPageContentAgentTest, Anchors) {
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 2u);
+  ASSERT_EQ(root.children_nodes.size(), 3u);
 
   const auto& link = *root.children_nodes[0];
   CheckAnchorNode(link, blink::KURL("https://www.google.com/"), {});
   const auto& link_text = *link.children_nodes[0];
   CheckTextNode(link_text, "Google");
 
-  const auto& link_with_rel = *root.children_nodes[1];
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  const auto& link_with_rel = *root.children_nodes[2];
   CheckAnchorNode(link_with_rel, blink::KURL("https://www.youtube.com/"),
                   {mojom::blink::AIPageContentAnchorRel::kRelationNoOpener,
                    mojom::blink::AIPageContentAnchorRel::kRelationNoReferrer});
@@ -3110,8 +3129,9 @@ TEST_F(AIPageContentAgentTest, MathML_WhitespaceHandlingInMtextVsContainer) {
   ASSERT_EQ(root.children_nodes.size(), 1u);
 
   const auto& math_node = *root.children_nodes[0];
-  // Verify indentation whitespace is stripped, <mtext> and <ms> spaces
-  // preserved, > escaped to &gt;.
+  // Verify indentation whitespace is stripped, <mtext> and <ms> spaces are
+  // preserved in `stripped_mathml` (while collapsed in rendered child text
+  // nodes), and > is escaped to &gt;.
   CheckMathNode(math_node,
                 "<math><mrow><mi>x</mi><mo>=</mo><ms>  str  </ms><mtext>  if  "
                 "</mtext><mi>y</mi><mo>&gt;</mo><mn>1</mn></mrow></math>",
@@ -3120,8 +3140,8 @@ TEST_F(AIPageContentAgentTest, MathML_WhitespaceHandlingInMtextVsContainer) {
   ASSERT_EQ(math_node.children_nodes.size(), 7u);
   CheckTextNode(*math_node.children_nodes[0], String(u"\u{1D465}"));  // x
   CheckTextNode(*math_node.children_nodes[1], "=");
-  CheckTextNode(*math_node.children_nodes[2], "  str  ");
-  CheckTextNode(*math_node.children_nodes[3], "  if  ");
+  CheckTextNode(*math_node.children_nodes[2], "str");
+  CheckTextNode(*math_node.children_nodes[3], "if");
   CheckTextNode(*math_node.children_nodes[4], String(u"\u{1D466}"));  // y
   CheckTextNode(*math_node.children_nodes[5], ">");
   CheckTextNode(*math_node.children_nodes[6], "1");
@@ -3404,7 +3424,7 @@ TEST_F(AIPageContentAgentTest, MathML_WebkitTextSecurityRedacts) {
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 2u);
+  ASSERT_EQ(root.children_nodes.size(), 3u);
 
   // 1. <math> with -webkit-text-security: all masked token children (<mi>,
   // <mo>, <mn>) are omitted from stripped_mathml and children_nodes.
@@ -3412,9 +3432,11 @@ TEST_F(AIPageContentAgentTest, MathML_WebkitTextSecurityRedacts) {
   CheckMathNode(redacted_math, "<math></math>", /*expected_is_block=*/false);
   EXPECT_TRUE(redacted_math.children_nodes.empty());
 
+  CheckTextNode(*root.children_nodes[1], " ");
+
   // 2. <math> with redacted descendants: omits redacted token elements from
   // stripped_mathml and children_nodes while preserving unredacted siblings.
-  const auto& partial_math = *root.children_nodes[1];
+  const auto& partial_math = *root.children_nodes[2];
   CheckMathNode(partial_math, "<math><mi>y</mi><mo>=</mo></math>",
                 /*expected_is_block=*/false);
   ASSERT_EQ(partial_math.children_nodes.size(), 2u);
@@ -3435,13 +3457,14 @@ TEST_F(AIPageContentAgentTest, MathML_WebkitTextSecurityRedacts) {
   GetAIPageContent();
 
   const auto& root2 = ContentRootNode();
-  ASSERT_EQ(root2.children_nodes.size(), 2u);
+  ASSERT_EQ(root2.children_nodes.size(), 3u);
   CheckMathNode(*root2.children_nodes[0], "<math></math>",
                 /*expected_is_block=*/false);
   EXPECT_TRUE(root2.children_nodes[0]->children_nodes.empty());
-  CheckMathNode(*root2.children_nodes[1], "<math><mi>y</mi><mo>=</mo></math>",
+  CheckTextNode(*root2.children_nodes[1], " ");
+  CheckMathNode(*root2.children_nodes[2], "<math><mi>y</mi><mo>=</mo></math>",
                 /*expected_is_block=*/false);
-  ASSERT_EQ(root2.children_nodes[1]->children_nodes.size(), 2u);
+  ASSERT_EQ(root2.children_nodes[2]->children_nodes.size(), 2u);
 }
 
 TEST_F(AIPageContentAgentTest, NativeModalDialog) {
@@ -3691,7 +3714,7 @@ TEST_F(AIPageContentAgentTest, ContentVisibilityHiddenIframeActionable) {
             0u);
 
   const auto& visible_text_node = *root.children_nodes[1];
-  CheckTextNode(visible_text_node, "  visible text");
+  CheckTextNode(visible_text_node, " visible text");
   ASSERT_TRUE(visible_text_node.content_attributes->geometry);
   EXPECT_FALSE(visible_text_node.content_attributes->geometry
                    ->visible_bounding_box.IsEmpty());
@@ -4164,12 +4187,13 @@ TEST_F(AIPageContentAgentTest, LineBreak) {
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
-  EXPECT_EQ(root.children_nodes.size(), 2u);
+  EXPECT_EQ(root.children_nodes.size(), 3u);
   CheckTextNode(*root.children_nodes[0],
                 "Lorem Ipsum is simply dummy text of the printing and "
                 "typesetting industry.");
+  CheckTextNode(*root.children_nodes[1], "\n");
   CheckTextNode(
-      *root.children_nodes[1],
+      *root.children_nodes[2],
       "Lorem Ipsum has been the industry's standard dummy text ever since the "
       "1500s, when an unknown printer took a galley of type and scrambled it "
       "to make a type specimen book. It has survived not only five centuries, "
@@ -4332,11 +4356,12 @@ TEST_F(AIPageContentAgentTest, FormWithTextInput) {
   // surface the submit destination.
   EXPECT_EQ(form.content_attributes->form_data->action_url,
             url_test_helpers::ToKURL("https://example.com/submit"));
-  EXPECT_EQ(form.children_nodes.size(), 4u);
+  EXPECT_EQ(form.children_nodes.size(), 7u);
 
   CheckLabelWithText(*form.children_nodes[0], "Lorem Ipsum");
+  CheckTextNode(*form.children_nodes[1], " ");
 
-  const auto& text_input1 = *form.children_nodes[1];
+  const auto& text_input1 = *form.children_nodes[2];
   CheckFormControlNode(text_input1, mojom::blink::FormControlType::kInputText);
   EXPECT_EQ(text_input1.content_attributes->form_control_data->field_name,
             "LI");
@@ -4350,9 +4375,11 @@ TEST_F(AIPageContentAgentTest, FormWithTextInput) {
   EXPECT_EQ(text_input1.children_nodes[0]->children_nodes.size(), 1u);
   CheckTextNode(*text_input1.children_nodes[0]->children_nodes[0], "Lorem");
 
-  CheckLabelWithText(*form.children_nodes[2], "Ipsum Dolor");
+  CheckTextNode(*form.children_nodes[3], " ");
+  CheckLabelWithText(*form.children_nodes[4], "Ipsum Dolor");
+  CheckTextNode(*form.children_nodes[5], " ");
 
-  const auto& text_input2 = *form.children_nodes[3];
+  const auto& text_input2 = *form.children_nodes[6];
   CheckFormControlNode(text_input2, mojom::blink::FormControlType::kInputText);
   EXPECT_EQ(text_input2.content_attributes->form_control_data->field_name,
             "ID");
@@ -4834,7 +4861,7 @@ TEST_F(AIPageContentAgentTest, FormWithCheckbox) {
   EXPECT_EQ(form.content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kForm);
   EXPECT_EQ(form.content_attributes->form_data->form_name, "vehicles");
-  EXPECT_EQ(form.children_nodes.size(), 4u);
+  EXPECT_EQ(form.children_nodes.size(), 8u);
 
   const auto& checkbox1 = *form.children_nodes[0];
   CheckFormControlNode(checkbox1,
@@ -4846,9 +4873,11 @@ TEST_F(AIPageContentAgentTest, FormWithCheckbox) {
   EXPECT_FALSE(checkbox1.content_attributes->form_control_data->is_checked);
   EXPECT_EQ(checkbox1.children_nodes.size(), 0u);
 
-  CheckLabelWithText(*form.children_nodes[1], "I have a bike");
+  CheckTextNode(*form.children_nodes[1], " ");
+  CheckLabelWithText(*form.children_nodes[2], "I have a bike");
+  CheckTextNode(*form.children_nodes[3], "\n");
 
-  const auto& checkbox2 = *form.children_nodes[2];
+  const auto& checkbox2 = *form.children_nodes[4];
   CheckFormControlNode(checkbox2,
                        mojom::blink::FormControlType::kInputCheckbox);
   EXPECT_EQ(checkbox2.content_attributes->form_control_data->field_name,
@@ -4858,7 +4887,9 @@ TEST_F(AIPageContentAgentTest, FormWithCheckbox) {
   EXPECT_TRUE(checkbox2.content_attributes->form_control_data->is_checked);
   EXPECT_EQ(checkbox2.children_nodes.size(), 0u);
 
-  CheckLabelWithText(*form.children_nodes[3], "I have a car");
+  CheckTextNode(*form.children_nodes[5], " ");
+  CheckLabelWithText(*form.children_nodes[6], "I have a car");
+  CheckTextNode(*form.children_nodes[7], "\n");
 }
 
 TEST_F(AIPageContentAgentTest, FormWithRadio) {
@@ -4887,7 +4918,7 @@ TEST_F(AIPageContentAgentTest, FormWithRadio) {
   EXPECT_EQ(form.content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kForm);
   EXPECT_EQ(form.content_attributes->form_data->form_name, "vehicles");
-  EXPECT_EQ(form.children_nodes.size(), 4u);
+  EXPECT_EQ(form.children_nodes.size(), 8u);
 
   const auto& radio1 = *form.children_nodes[0];
   CheckFormControlNode(radio1, mojom::blink::FormControlType::kInputRadio);
@@ -4899,9 +4930,11 @@ TEST_F(AIPageContentAgentTest, FormWithRadio) {
   EXPECT_FALSE(radio1.content_attributes->form_control_data->is_checked);
   EXPECT_EQ(radio1.children_nodes.size(), 0u);
 
-  CheckLabelWithText(*form.children_nodes[1], "I have a bike");
+  CheckTextNode(*form.children_nodes[1], " ");
+  CheckLabelWithText(*form.children_nodes[2], "I have a bike");
+  CheckTextNode(*form.children_nodes[3], "\n");
 
-  const auto& radio2 = *form.children_nodes[2];
+  const auto& radio2 = *form.children_nodes[4];
   CheckFormControlNode(radio2, mojom::blink::FormControlType::kInputRadio);
   EXPECT_EQ(radio2.content_attributes->form_control_data->field_name,
             "vehicle2");
@@ -4909,7 +4942,9 @@ TEST_F(AIPageContentAgentTest, FormWithRadio) {
   EXPECT_TRUE(radio2.content_attributes->form_control_data->is_checked);
   EXPECT_EQ(radio2.children_nodes.size(), 0u);
 
-  CheckLabelWithText(*form.children_nodes[3], "I have a car");
+  CheckTextNode(*form.children_nodes[5], " ");
+  CheckLabelWithText(*form.children_nodes[6], "I have a car");
+  CheckTextNode(*form.children_nodes[7], "\n");
 }
 
 TEST_F(AIPageContentAgentTest, FormWithPassword) {
@@ -7135,7 +7170,7 @@ TEST_F(AIPageContentAgentTest, PaidContentSubframeMicrodata) {
       ContainsRole(children1[1]->content_attributes->annotated_roles,
                    mojom::blink::AIPageContentAnnotatedRole::kPaidContent));
 
-  const auto& iframe2 = nodes[3];
+  const auto& iframe2 = nodes[4];
   EXPECT_EQ(iframe2->content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kIframe);
   EXPECT_TRUE(iframe2->content_attributes->iframe_data->content);
@@ -7151,7 +7186,7 @@ TEST_F(AIPageContentAgentTest, PaidContentSubframeMicrodata) {
       ContainsRole(children2[1]->content_attributes->annotated_roles,
                    mojom::blink::AIPageContentAnnotatedRole::kPaidContent));
 
-  const auto& iframe3 = nodes[4];
+  const auto& iframe3 = nodes[6];
   EXPECT_EQ(iframe3->content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kIframe);
   EXPECT_TRUE(iframe3->content_attributes->iframe_data->content);
@@ -7351,13 +7386,15 @@ TEST_F(AIPageContentAgentTest, LinkForClickability) {
 
   GetAIPageContentWithActionableElements();
 
-  EXPECT_EQ(ContentRootNode().children_nodes.size(), 2u);
+  EXPECT_EQ(ContentRootNode().children_nodes.size(), 3u);
 
   const auto& valid = *ContentRootNode().children_nodes[0];
   EXPECT_TRUE(valid.content_attributes->node_interaction_info);
   CheckHitTestableAndInteractive(valid, {ClickabilityReason::kCursorPointer});
 
-  const auto& invalid = *ContentRootNode().children_nodes[1];
+  CheckTextNode(*ContentRootNode().children_nodes[1], " ");
+
+  const auto& invalid = *ContentRootNode().children_nodes[2];
   EXPECT_TRUE(invalid.content_attributes->node_interaction_info);
   CheckHitTestableButNotInteractive(invalid);
 }
@@ -7374,7 +7411,7 @@ TEST_F(AIPageContentAgentTest, LabelWithForSibling) {
   GetAIPageContentWithActionableElements();
 
   const auto& root = ContentRootNode();
-  EXPECT_EQ(root.children_nodes.size(), 2u);
+  EXPECT_EQ(root.children_nodes.size(), 3u);
 
   const auto& input = *root.children_nodes[0];
   CheckFormControlNode(input, mojom::blink::FormControlType::kInputCheckbox);
@@ -7384,7 +7421,9 @@ TEST_F(AIPageContentAgentTest, LabelWithForSibling) {
   EXPECT_EQ(input.content_attributes->redaction_decision,
             mojom::AIPageContentRedactionDecision::kNoRedactionNecessary);
 
-  const auto& label = *root.children_nodes[1];
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  const auto& label = *root.children_nodes[2];
   CheckLabelNode(label);
   ASSERT_TRUE(label.content_attributes->node_interaction_info);
   EXPECT_TRUE(label.content_attributes->node_interaction_info
@@ -7409,7 +7448,7 @@ TEST_F(AIPageContentAgentTest, LabelGeometry) {
   GetAIPageContentWithActionableElements();
 
   const auto& root = ContentRootNode();
-  EXPECT_EQ(root.children_nodes.size(), 2u);
+  EXPECT_EQ(root.children_nodes.size(), 3u);
 
   const auto& label = *root.children_nodes[0];
   CheckLabelNode(label);
@@ -7417,7 +7456,9 @@ TEST_F(AIPageContentAgentTest, LabelGeometry) {
   EXPECT_TRUE(label.content_attributes->node_interaction_info
                   ->clickability_reasons.empty());
 
-  const auto& input = *root.children_nodes[1];
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  const auto& input = *root.children_nodes[2];
   CheckFormControlNode(input, mojom::blink::FormControlType::kInputCheckbox);
   ASSERT_TRUE(input.content_attributes->node_interaction_info);
   CheckHitTestableAndInteractive(input,
@@ -7497,8 +7538,7 @@ TEST_F(AIPageContentAgentTest, SVGWithText) {
   const auto& text_child = *svg.children_nodes[0];
   EXPECT_EQ(text_child.content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kText);
-  // Note that whitespace is kept.
-  CheckTextNode(text_child, "      Hello SVG Text!    ");
+  CheckTextNode(text_child, "Hello SVG Text!");
 }
 
 TEST_F(AIPageContentAgentTest, SVGWithNoText) {
@@ -7579,8 +7619,7 @@ TEST_F(AIPageContentAgentTest, SVGSubtreeContainersAreKept) {
   const auto& text_child = *a_child.children_nodes[2];
   EXPECT_EQ(text_child.content_attributes->attribute_type,
             mojom::blink::AIPageContentAttributeType::kText);
-  // Note that whitespace is kept.
-  CheckTextNode(text_child, "        Hello SVG Text!      ");
+  CheckTextNode(text_child, "Hello SVG Text!");
   ASSERT_TRUE(text_child.content_attributes->node_interaction_info);
   EXPECT_TRUE(text_child.content_attributes->node_interaction_info
                   ->clickability_reasons.empty());
@@ -8647,9 +8686,11 @@ TEST_F(AIPageContentAgentTest, AriaPresentationalRoleInteractionReason) {
 
   GetAIPageContentWithActionableElements();
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 2u);
+  ASSERT_EQ(root.children_nodes.size(), 3u);
+  CheckTextNode(*root.children_nodes[1], " ");
 
-  for (const auto& button : root.children_nodes) {
+  for (const wtf_size_t idx : {0u, 2u}) {
+    const auto& button = root.children_nodes[idx];
     // role=presentation and role=none are synonymous ARIA roles.
     EXPECT_EQ(button->content_attributes->aria_role,
               ax::mojom::blink::Role::kNone);
@@ -8815,19 +8856,21 @@ TEST_F(AIPageContentAgentTest, LabelAndCaptionUseLabelAttributeType) {
 
   GetAIPageContentWithActionableElements();
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 4u);
+  ASSERT_EQ(root.children_nodes.size(), 5u);
 
   const auto& label = *root.children_nodes.at(0);
   CheckLabelWithText(label, "Name");
   EXPECT_FALSE(label.content_attributes->aria_role.has_value());
 
-  const auto& table = *root.children_nodes.at(2);
+  CheckTextNode(*root.children_nodes.at(1), " ");
+
+  const auto& table = *root.children_nodes.at(3);
   ASSERT_EQ(table.children_nodes.size(), 2u);
   const auto& caption = *table.children_nodes.at(0);
   CheckLabelWithText(caption, "Users");
   EXPECT_FALSE(caption.content_attributes->aria_role.has_value());
 
-  const auto& figure = *root.children_nodes.at(3);
+  const auto& figure = *root.children_nodes.at(4);
   ASSERT_EQ(figure.children_nodes.size(), 1u);
   const auto& figcaption = *figure.children_nodes.at(0);
   CheckLabelWithText(figcaption, "Figure caption");
@@ -9137,14 +9180,16 @@ TEST_F(AIPageContentAgentTest, LabelNotActionable) {
 
   GetAIPageContentWithActionableElements();
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 2u);
+  ASSERT_EQ(root.children_nodes.size(), 3u);
 
   const auto& button = *root.children_nodes.at(0);
   ASSERT_TRUE(button.content_attributes->node_interaction_info);
   CheckHitTestableAndInteractive(button,
                                  {ClickabilityReason::kClickableControl});
 
-  const auto& label = *root.children_nodes.at(1);
+  CheckTextNode(*root.children_nodes.at(1), " ");
+
+  const auto& label = *root.children_nodes.at(2);
   ASSERT_TRUE(label.content_attributes->node_interaction_info);
   EXPECT_FALSE(label.content_attributes->node_interaction_info
                    ->document_scoped_z_order.has_value());
@@ -9175,13 +9220,15 @@ TEST_F(AIPageContentAgentTest, SelectLabelNotActionable) {
 
   GetAIPageContentWithActionableElements();
   const auto& root = ContentRootNode();
-  ASSERT_EQ(root.children_nodes.size(), 2u);
+  ASSERT_EQ(root.children_nodes.size(), 3u);
 
   const auto& label = *root.children_nodes.at(0);
   ASSERT_TRUE(label.content_attributes->node_interaction_info);
   CheckHitTestableButNotInteractive(label);
 
-  const auto& select = *root.children_nodes.at(1);
+  CheckTextNode(*root.children_nodes.at(1), " ");
+
+  const auto& select = *root.children_nodes.at(2);
   ASSERT_TRUE(select.content_attributes->node_interaction_info);
   CheckHitTestableAndInteractive(select,
                                  {ClickabilityReason::kClickableControl,
@@ -9556,10 +9603,12 @@ TEST_F(AIPageContentAgentTest, Autocomplete) {
 
   GetAIPageContentWithActionableElements();
 
+  ASSERT_EQ(ContentRootNode().children_nodes.size(),
+            std::size(kExpected) * 2 - 1);
   for (int i = 0; bool expected : kExpected) {
     SCOPED_TRACE(i);
 
-    const auto& input_node = *ContentRootNode().children_nodes[i];
+    const auto& input_node = *ContentRootNode().children_nodes[i * 2];
     ASSERT_TRUE(input_node.content_attributes->node_interaction_info);
     const auto& interaction_info =
         *input_node.content_attributes->node_interaction_info;
@@ -12727,8 +12776,7 @@ TEST_F(AIPageContentAgentTestTextEncoding, SVGRootCorrected) {
     if (include_subtree) {
       EXPECT_TRUE(svg.content_attributes->svg_root_data->inner_text.empty());
       ASSERT_EQ(svg.children_nodes.size(), 1u);
-      // The child keeps whitespace and replaces the unpaired Unicode surrogate.
-      CheckTextNode(*svg.children_nodes[0], u"      Hello\uFFFD    ");
+      CheckTextNode(*svg.children_nodes[0], u"Hello\uFFFD");
     } else {
       EXPECT_EQ(svg.content_attributes->svg_root_data->inner_text,
                 u"Hello\uFFFD");
@@ -14016,6 +14064,774 @@ TEST_F(AIPageContentAgentTest, AriaRangeWidgetsPopulateRangeData) {
   EXPECT_EQ(inverted_slider->content_attributes->range_data->max_value, 10.0);
   EXPECT_EQ(inverted_slider->content_attributes->range_data->current_value,
             7.0);
+}
+
+class ScopedTestAutofillClient final : public WebAutofillClient {
+  STACK_ALLOCATED();
+
+ public:
+  explicit ScopedTestAutofillClient(WebLocalFrame& frame)
+      : frame_(frame), previous_client_(frame.AutofillClient()) {
+    frame_.SetAutofillClient(this);
+  }
+  ~ScopedTestAutofillClient() override {
+    frame_.SetAutofillClient(previous_client_);
+  }
+
+  bool IsAutofillableElement(const WebFormControlElement&) const override {
+    return true;
+  }
+
+ private:
+  WebLocalFrame& frame_;
+  WebAutofillClient* previous_client_;
+};
+
+// Regression test for crbug.com/593895757. Verifies default-mode redaction
+// geometry falls back to layout-based mapping when LayoutObjects are
+// re-attached without PrePaint running.
+TEST_F(AIPageContentAgentTest,
+       DefaultModeRedactionGeometryAfterLayoutReattach) {
+  ScopedTestAutofillClient autofill_client(*helper_.LocalMainFrame());
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <style>
+        html, body { margin: 0; }
+        input, #masked {
+          position: absolute; box-sizing: border-box; border: 0; padding: 0;
+          margin: 0;
+        }
+        #otp { left: 200px; top: 150px; width: 320px; height: 80px; }
+        #pwd { left: 240px; top: 350px; width: 280px; height: 50px; }
+        #masked {
+          left: 260px; top: 430px; width: 200px; height: 40px;
+          -webkit-text-security: disc;
+        }
+      </style>
+      <body>
+        <form>
+          <input id="otp" autocomplete="one-time-code" value="123456">
+          <input id="pwd" type="password" value="sample_text">
+        </form>
+        <div id="masked">sample_text</div>
+        <p id="plain">plain</p>
+      </body>)HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document* document = helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  ASSERT_TRUE(document);
+
+  auto reattach_elements = [&]() {
+    document->View()->UpdateAllLifecyclePhasesForTest();
+    ASSERT_TRUE(document->GetLayoutView()
+                    ->FirstFragment()
+                    .HasLocalBorderBoxProperties());
+    helper_.LocalMainFrame()->ExecuteScript(WebScriptSource(R"JS(
+      for (const id of ['otp', 'pwd', 'masked']) {
+        const el = document.getElementById(id);
+        el.style.display = 'none';
+        el.offsetTop;
+        el.style.display = 'block';
+      }
+    )JS"));
+    ASSERT_LT(document->Lifecycle().GetState(),
+              DocumentLifecycle::kPrePaintClean);
+  };
+  auto expect_rect = [&](const char* selector, const gfx::Rect& rect) {
+    SCOPED_TRACE(selector);
+    const auto* node = FindNodeByDomNodeId(*Content()->root_node,
+                                           GetDomNodeIdForSelector(selector));
+    ASSERT_TRUE(node);
+    ASSERT_TRUE(node->content_attributes->geometry);
+    CheckGeometry(*node, rect, rect);
+  };
+  auto expect_no_geometry = [&](const char* selector) {
+    SCOPED_TRACE(selector);
+    const auto* node = FindNodeBySelector(selector);
+    ASSERT_TRUE(node);
+    EXPECT_FALSE(node->content_attributes->geometry);
+  };
+
+  // 1. OTP redaction stays layout-clean and maps accurately (not (0, 0)).
+  ASSERT_NO_FATAL_FAILURE(reattach_elements());
+  {
+    SCOPED_TRACE("1. OTP redaction");
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_otps_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    EXPECT_EQ(document->Lifecycle().GetState(),
+              DocumentLifecycle::kLayoutClean);
+    ASSERT_NO_FATAL_FAILURE(expect_rect("#otp", gfx::Rect(200, 150, 320, 80)));
+    ASSERT_NO_FATAL_FAILURE(expect_no_geometry("#plain"));
+  }
+
+  // 2. Password & CSS-masked redaction (CollectGeometryForRedactedNodes).
+  ASSERT_NO_FATAL_FAILURE(reattach_elements());
+  {
+    SCOPED_TRACE("2. Password and CSS-masked redaction");
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_passwords_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    EXPECT_EQ(document->Lifecycle().GetState(),
+              DocumentLifecycle::kLayoutClean);
+    ASSERT_NO_FATAL_FAILURE(expect_no_geometry("#pwd"));
+    ASSERT_NO_FATAL_FAILURE(expect_no_geometry("#plain"));
+    EXPECT_THAT(Content()->visible_bounding_boxes_for_password_redaction,
+                testing::UnorderedElementsAre(gfx::Rect(240, 350, 280, 50),
+                                              gfx::Rect(260, 430, 200, 40)));
+  }
+
+  // 3. Actionable mode with postponed lifecycle transitions at kLayoutClean
+  // falls back to layout-based geometry when
+  // UpdateAllLifecyclePhasesExceptPaint() returns false.
+  ASSERT_NO_FATAL_FAILURE(reattach_elements());
+  document->View()->UpdateLifecycleToLayoutClean(DocumentUpdateReason::kTest);
+  {
+    SCOPED_TRACE("3. Actionable mode with postponed lifecycle transitions");
+    DocumentLifecycle::PostponeTransitionScope postpone(document->Lifecycle());
+    GetAIPageContentWithActionableElements();
+    EXPECT_EQ(document->Lifecycle().GetState(),
+              DocumentLifecycle::kLayoutClean);
+    ASSERT_NO_FATAL_FAILURE(expect_rect("#otp", gfx::Rect(200, 150, 320, 80)));
+  }
+
+  // 4. Killswitch disabled reverts to GeometryMapper at kLayoutClean ((0, 0)).
+  ASSERT_NO_FATAL_FAILURE(reattach_elements());
+  {
+    SCOPED_TRACE("4. Killswitch disabled");
+    ScopedAIPageContentRequirePrePaintCleanForGeometryMapperForTest
+        disable_feature(false);
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_otps_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    ASSERT_NO_FATAL_FAILURE(expect_rect("#otp", gfx::Rect(0, 0, 320, 80)));
+  }
+}
+
+TEST_F(AIPageContentAgentTest,
+       DefaultModeMainFrameAccessibilityFocusAfterLayoutChange) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<style>html,body{margin:0}#target{position:absolute;left:180px;"
+      "top:120px;width:150px;height:40px;box-sizing:border-box;border:0;"
+      "padding:0;margin:0}</style>"
+      "<body><button id='target'>button</button><p id='other'>other</p></body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document* main_doc = helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  ASSERT_TRUE(main_doc);
+  main_doc->View()->UpdateAllLifecyclePhasesForTest();
+
+  auto context = std::make_unique<AXContext>(*main_doc, ui::kAXModeComplete);
+  auto* ax_cache = To<AXObjectCacheImpl>(main_doc->ExistingAXObjectCache());
+  ASSERT_TRUE(ax_cache);
+  ax_cache->UpdateAXForAllDocuments();
+
+  Element* button = main_doc->getElementById(AtomicString("target"));
+  ASSERT_TRUE(button);
+  ui::AXActionData action_data;
+  action_data.action = ax::mojom::blink::Action::kSetAccessibilityFocus;
+  auto* button_ax_object = ax_cache->Get(button);
+  ASSERT_TRUE(button_ax_object);
+  button_ax_object->PerformAction(action_data);
+  ASSERT_EQ(ax_cache->GetAccessibilityFocus(), button);
+
+  button->setAttribute(html_names::kStyleAttr,
+                       AtomicString("left: 240px; top: 160px;"));
+  main_doc->View()->UpdateLifecycleToLayoutClean(DocumentUpdateReason::kTest);
+  ASSERT_EQ(main_doc->Lifecycle().GetState(), DocumentLifecycle::kLayoutClean);
+
+  GetAIPageContent();
+
+  EXPECT_EQ(main_doc->Lifecycle().GetState(), DocumentLifecycle::kLayoutClean);
+  const auto* button_node = FindNodeByDomNodeId(DOMNodeIds::IdForNode(button));
+  ASSERT_TRUE(button_node);
+  ASSERT_TRUE(button_node->content_attributes->geometry);
+  CheckGeometry(*button_node, gfx::Rect(240, 160, 150, 40),
+                gfx::Rect(240, 160, 150, 40));
+  const auto* other_node = FindNodeBySelector("#other");
+  ASSERT_TRUE(other_node);
+  EXPECT_FALSE(other_node->content_attributes->geometry);
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+TEST_F(AIPageContentAgentTest, PopupRedactionGeometryAfterLayoutReattach) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<select id='opener'><option>Option</option></select>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document& document = *helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  auto* opener =
+      To<HTMLSelectElement>(document.getElementById(AtomicString("opener")));
+  auto* menu = MakeGarbageCollected<InternalPopupMenu>(
+      MakeGarbageCollected<EmptyChromeClient>(), *opener);
+  WebPagePopupImpl* popup =
+      document.GetPage()->GetChromeClient().GetWebView()->OpenPagePopup(menu);
+  ASSERT_TRUE(popup);
+  base::ScopedClosureRunner close_popup(
+      base::BindLambdaForTesting([&]() { popup->ClosePopup(); }));
+  popup->DidShowPopup();
+  popup->Resize(gfx::Size(200, 200));
+
+  Document& popup_document = *popup->GetDocument().Unwrap<Document>();
+  popup_document.body()->setAttribute(html_names::kStyleAttr,
+                                      AtomicString("margin: 0;"));
+  popup_document.body()->SetInnerHTMLWithoutTrustedTypes(
+      "<button id='popup-btn' style='position:absolute;left:10px;top:20px;"
+      "width:80px;height:30px;box-sizing:border-box;border:0;padding:0;"
+      "margin:0'>Pick</button>"
+      "<input id='popup-pwd' type='password' value='secret' style='"
+      "position:absolute;left:30px;top:70px;width:90px;height:25px;"
+      "box-sizing:border-box;border:0;padding:0;margin:0'>");
+
+  popup_document.View()->UpdateAllLifecyclePhasesForTest();
+  const DOMNodeId btn_id =
+      popup_document.getElementById(AtomicString("popup-btn"))->GetDomNodeId();
+  Element* popup_pwd = popup_document.getElementById(AtomicString("popup-pwd"));
+  ASSERT_TRUE(popup_pwd);
+
+  // Re-attach the popup password input so its fragment paint offset resets to
+  // (0, 0).
+  popup_pwd->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("display:none;position:absolute;left:30px;top:70px;"
+                   "width:90px;height:25px;box-sizing:border-box;border:0;"
+                   "padding:0;margin:0"));
+  popup_document.UpdateStyleAndLayout(DocumentUpdateReason::kTest);
+  popup_pwd->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("display:block;position:absolute;left:30px;top:70px;"
+                   "width:90px;height:25px;box-sizing:border-box;border:0;"
+                   "padding:0;margin:0"));
+
+  // 1. Default mode updates the popup only to kLayoutClean and maps the
+  // re-attached password input accurately via the layout slow path.
+  {
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_passwords_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    EXPECT_EQ(popup_document.Lifecycle().GetState(),
+              DocumentLifecycle::kLayoutClean);
+    ASSERT_TRUE(Content()->frame_data->popup);
+    EXPECT_TRUE(
+        FindNodeByDomNodeId(*Content()->frame_data->popup->root_node, btn_id));
+    EXPECT_THAT(Content()->visible_bounding_boxes_for_password_redaction,
+                testing::UnorderedElementsAre(gfx::Rect(30, 70, 90, 25)));
+  }
+
+  // 2. Actionable mode when popup lifecycle is postponed: opener updates to
+  // kPrePaintClean, while popup independently falls back to layout-based
+  // geometry for a moved button.
+  {
+    Element* popup_btn =
+        popup_document.getElementById(AtomicString("popup-btn"));
+    ASSERT_TRUE(popup_btn);
+    popup_btn->setAttribute(
+        html_names::kStyleAttr,
+        AtomicString("position:absolute;left:40px;top:50px;width:80px;"
+                     "height:30px;box-sizing:border-box;border:0;padding:0;"
+                     "margin:0"));
+    popup_document.View()->UpdateLifecycleToLayoutClean(
+        DocumentUpdateReason::kTest);
+    DocumentLifecycle::PostponeTransitionScope postpone(
+        popup_document.Lifecycle());
+    GetAIPageContentWithActionableElements();
+    EXPECT_EQ(document.Lifecycle().GetState(),
+              DocumentLifecycle::kPrePaintClean);
+    EXPECT_EQ(popup_document.Lifecycle().GetState(),
+              DocumentLifecycle::kLayoutClean);
+    ASSERT_TRUE(Content()->frame_data->popup);
+    const auto* btn =
+        FindNodeByDomNodeId(*Content()->frame_data->popup->root_node, btn_id);
+    ASSERT_TRUE(btn && btn->content_attributes->geometry);
+    gfx::Rect expected_rect(40, 50, 80, 30);
+    expected_rect.Offset(
+        Content()->frame_data->popup->visible_bounding_box.OffsetFromOrigin());
+    CheckGeometry(*btn, expected_rect, expected_rect);
+  }
+}
+#endif
+
+TEST_F(AIPageContentAgentTest,
+       DefaultModeRedactionGeometryFallsBackOnDirtyPaintProperties) {
+  ScopedTestAutofillClient autofill_client(*helper_.LocalMainFrame());
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<style>html,body{margin:0}#scroller{position:absolute;left:20px;"
+      "top:30px;width:300px;height:200px;overflow:scroll}#spacer{height:600px}"
+      "#otp{position:absolute;left:40px;top:60px;width:100px;height:40px;"
+      "box-sizing:border-box;border:0;padding:0;margin:0}</style>"
+      "<body><div id='scroller'><div id='spacer'></div><form>"
+      "<input id='otp' autocomplete='one-time-code' value='123456'>"
+      "</form></div></body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  Document* document = helper_.LocalMainFrame()->GetFrame()->GetDocument();
+  ASSERT_TRUE(document);
+  document->View()->UpdateAllLifecyclePhasesForTest();
+
+  // 1. Dirty scroll paint properties while Lifecycle() stays at kPaintClean.
+  document->getElementById(AtomicString("scroller"))->setScrollTop(50);
+  ASSERT_EQ(document->Lifecycle().GetState(), DocumentLifecycle::kPaintClean);
+  ASSERT_TRUE(document->GetLayoutView()->DescendantNeedsPaintPropertyUpdate());
+  {
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_otps_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    const auto* otp = FindNodeBySelector("#otp");
+    ASSERT_TRUE(otp && otp->content_attributes->geometry);
+    CheckGeometry(*otp, gfx::Rect(60, 40, 100, 40), gfx::Rect(60, 40, 100, 40));
+  }
+
+  // 2. Dirty VisualViewport paint properties while LayoutView stays clean.
+  VisualViewport& visual_viewport = document->GetPage()->GetVisualViewport();
+  ASSERT_TRUE(visual_viewport.IsActiveViewport());
+  visual_viewport.SetScaleAndLocation(2.0f, /*is_pinch_gesture_active=*/false,
+                                      gfx::PointF(0, 0));
+  document->View()->UpdateAllLifecyclePhasesForTest();
+  visual_viewport.SetLocation(gfx::PointF(10, 10));
+  ASSERT_EQ(document->Lifecycle().GetState(), DocumentLifecycle::kPaintClean);
+  ASSERT_FALSE(document->GetLayoutView()->NeedsPaintPropertyUpdate());
+  ASSERT_FALSE(document->GetLayoutView()->DescendantNeedsPaintPropertyUpdate());
+  ASSERT_TRUE(visual_viewport.NeedsPaintPropertyUpdate());
+  {
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_otps_for_redaction = true;
+    GetAIPageContent(std::move(options));
+    const auto* otp = FindNodeBySelector("#otp");
+    ASSERT_TRUE(otp && otp->content_attributes->geometry);
+    CheckGeometry(*otp, gfx::Rect(100, 60, 200, 80),
+                  gfx::Rect(100, 60, 200, 80));
+  }
+}
+
+TEST_F(AIPageContentAgentTest,
+       DefaultModeSkipsOffscreenReachabilityForScrollers) {
+  // Install a WebAutofillClient so IsAutofillable() returns true and
+  // `include_otps_for_redaction` populates geometry on both `<textarea>`
+  // scrollers in default mode. Without geometry,
+  // AddInteractionDisabledReasons() would not reach IsAnchoredOffscreen() in
+  // default mode even without this change.
+  ScopedTestAutofillClient autofill_client(*helper_.LocalMainFrame());
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<style>html,body{margin:0}"
+      "#offscreen{position:fixed;left:-500px;top:0;width:200px;height:80px;"
+      "overflow:scroll}"
+      "#modal{position:fixed;left:0;top:0;width:300px;height:200px;"
+      "overflow:auto}#spacer{height:1200px}"
+      "#modal-notes{width:200px;height:80px;overflow:scroll}</style>"
+      "<body><form>"
+      "<textarea id='offscreen'>1\n2\n3\n4\n5\n6\n7\n8</textarea>"
+      "</form><div id='modal'><div id='spacer'></div><form>"
+      "<textarea id='modal-notes'>1\n2\n3\n4\n5\n6\n7\n8</textarea>"
+      "</form></div></body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  // Search from Content()->root_node rather than FindNodeBySelector(), whose
+  // ContentRootNode() helper assumes a single child under root_node in
+  // actionable mode (violated by position: fixed siblings).
+  auto find_node =
+      [&](const char* selector) -> const mojom::blink::AIPageContentNode* {
+    const DOMNodeId id = GetDomNodeIdForSelector(selector);
+    if (id == kInvalidDOMNodeId) {
+      return nullptr;
+    }
+    return FindNodeByDomNodeId(*Content()->root_node, id);
+  };
+
+  // Default mode skips offscreen reachability, keeping scroller_info even when
+  // redaction populates geometry on offscreen textareas.
+  {
+    auto options = GetAIPageContentOptionsForTest();
+    options->include_otps_for_redaction = true;
+    GetAIPageContent(std::move(options));
+
+    for (const char* selector : {"#offscreen", "#modal-notes"}) {
+      SCOPED_TRACE(selector);
+      const auto* textarea = find_node(selector);
+      ASSERT_TRUE(textarea && textarea->content_attributes->geometry);
+      EXPECT_TRUE(textarea->content_attributes->geometry->visible_bounding_box
+                      .IsEmpty());
+      EXPECT_FALSE(
+          textarea->content_attributes->geometry->outer_bounding_box.IsEmpty());
+      EXPECT_FALSE(
+          textarea->content_attributes->geometry->outer_bounding_box.Intersects(
+              gfx::Rect(kWindowSize)));
+      ASSERT_TRUE(textarea->content_attributes->node_interaction_info);
+      EXPECT_TRUE(
+          textarea->content_attributes->node_interaction_info->scroller_info);
+    }
+  }
+
+  // Actionable mode still evaluates offscreen reachability and overflow
+  // containers: #offscreen drops scroller_info with kVisuallyUnreachable while
+  // #modal-notes remains reachable through #modal.
+  {
+    GetAIPageContentWithActionableElements();
+
+    const auto* offscreen = find_node("#offscreen");
+    ASSERT_TRUE(offscreen &&
+                offscreen->content_attributes->node_interaction_info);
+    EXPECT_FALSE(
+        offscreen->content_attributes->node_interaction_info->scroller_info);
+    EXPECT_THAT(
+        offscreen->content_attributes->node_interaction_info
+            ->interaction_disabled_reasons,
+        testing::ElementsAre(InteractionDisabledReason::kVisuallyUnreachable));
+
+    const auto* modal_notes = find_node("#modal-notes");
+    ASSERT_TRUE(modal_notes &&
+                modal_notes->content_attributes->node_interaction_info);
+    EXPECT_TRUE(
+        modal_notes->content_attributes->node_interaction_info->scroller_info);
+    EXPECT_TRUE(modal_notes->content_attributes->node_interaction_info
+                    ->interaction_disabled_reasons.empty());
+  }
+}
+
+TEST_F(AIPageContentAgentTest, RenderedWhitespacePreservationAndCollapsing) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <body>
+        <p id="split"><b>Cat</b>alog of <b>Cat</b>alysts</p>
+        <p id="spaced"><span>Hello</span> <span>world</span></p>
+        <p id="punct"><span>Hello</span>.</p>
+        <div id="unminified">
+          <span>Hello</span>
+        </div>
+        <div id="pre" style="white-space: pre">  foo
+  bar</div>
+        <div id="normal">  foo
+  bar</div>
+        <p id="br">Hello<br>world</p>
+      </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  // `split`, `spaced`, `punct`, flattened `#unminified` ("Hello"), `#pre`,
+  // `#normal`, and `br` (unrendered HTML indentation around `#unminified`
+  // is collapsed away).
+  ASSERT_EQ(root.children_nodes.size(), 7u);
+
+  // Intra-word inline splits must not introduce spaces between text nodes.
+  CheckParagraphNode(*root.children_nodes[0]);
+  CheckTextChildren(*root.children_nodes[0],
+                    {"Cat", "alog of ", "Cat", "alysts"});
+
+  // Rendered whitespace-only nodes between inline siblings are preserved.
+  CheckParagraphNode(*root.children_nodes[1]);
+  CheckTextChildren(*root.children_nodes[1], {"Hello", " ", "world"});
+
+  // Adjacent punctuation without intervening space emits no whitespace node.
+  CheckParagraphNode(*root.children_nodes[2]);
+  CheckTextChildren(*root.children_nodes[2], {"Hello", "."});
+
+  // Unrendered HTML formatting whitespace at block boundaries is collapsed
+  // away.
+  CheckTextNode(*root.children_nodes[3], "Hello");
+
+  // CSS `white-space: pre` preserves spaces and newlines while `normal`
+  // collapses source indentation and newlines.
+  CheckTextNode(*root.children_nodes[4], "  foo\n  bar");
+  CheckTextNode(*root.children_nodes[5], "foo bar");
+
+  // `<br>` emits an explicit newline text node.
+  CheckParagraphNode(*root.children_nodes[6]);
+  CheckTextChildren(*root.children_nodes[6], {"Hello", "\n", "world"});
+}
+
+TEST_F(AIPageContentAgentTest, RenderedWhitespaceEdgeCases) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <style>
+        #inline-fl::first-letter { font-size: 200%; }
+        #float-fl::first-letter { float: left; font-size: 200%; }
+        #single-fl::first-letter { font-size: 200%; }
+        #pseudo-spaces::before { content: "foo   bar"; }
+        #pseudo-pre::before { content: "a   b\A c"; white-space: pre; }
+        #pseudo-upper::before { content: "ßx"; text-transform: uppercase; }
+      </style>
+      <body>
+        <p id="wbr">https://<wbr>example.com</p>
+        <p id="inline-fl">Hello</p>
+        <p id="float-fl">World</p>
+        <p id="single-fl">H</p>
+        <div id="pseudo-spaces"></div>
+        <div id="pseudo-pre"></div>
+        <div id="pseudo-upper"></div>
+        <div id="pre-wrap" style="white-space: pre-wrap">  a  &#10;  b</div>
+        <div id="pre-line" style="white-space: pre-line">  a   b
+  c</div>
+        <div id="pre-ctrl" style="white-space: pre">a&#9;b&#13;&#10;c</div>
+        <div id="pre-cr-only" style="white-space: pre">&#13;</div>
+        <p id="disp-none"><span>a</span> <span style="display:none">b</span></p>
+        <p id="vis-hidden"><span>a</span> <span style="visibility:hidden">b</span></p>
+        <table><caption>  Padded
+  Foo<wbr>Bar  </caption><tr><td>cell</td></tr></table>
+        <table><caption style="content-visibility: hidden">Locked caption</caption><tr><td>y</td></tr></table>
+      </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 14u);
+
+  // `<wbr>` must not emit a U+200B zero-width space text node.
+  CheckTextChildren(*root.children_nodes[0], {"https://", "example.com"});
+
+  // `::first-letter` must not duplicate the first letter (inline, floating, or
+  // single-character).
+  CheckTextChildren(*root.children_nodes[1], {"H", "ello"});
+  CheckTextChildren(*root.children_nodes[2], {"W", "orld"});
+  CheckTextChildren(*root.children_nodes[3], {"H"});
+
+  // CSS generated content preserves exact inline layout collapsing,
+  // `white-space: pre`, and variable-length `text-transform`.
+  CheckTextNode(*root.children_nodes[4], "foo bar");
+  CheckTextNode(*root.children_nodes[5], "a   b\nc");
+  CheckTextNode(*root.children_nodes[6], "SSX");
+
+  // `white-space: pre-wrap` and `pre-line`, plus control chars (`\t` and `\n`
+  // preserved; unrendered `\r` omitted, so `#pre-cr-only` produces no node).
+  CheckTextNode(*root.children_nodes[7], "  a  \n  b");
+  EXPECT_TRUE(
+      root.children_nodes[7]
+          ->content_attributes->text_info->text_style->preserves_whitespace);
+  CheckTextNode(*root.children_nodes[8], "a b\nc");
+  EXPECT_FALSE(
+      root.children_nodes[8]
+          ->content_attributes->text_info->text_style->preserves_whitespace);
+  CheckTextNode(*root.children_nodes[9], "a\tb\nc");
+  EXPECT_TRUE(
+      root.children_nodes[9]
+          ->content_attributes->text_info->text_style->preserves_whitespace);
+
+  // `display: none` collapses the preceding space, whereas `visibility: hidden`
+  // still occupies inline layout so the space is rendered.
+  CheckTextChildren(*root.children_nodes[10], {"a"});
+  CheckTextChildren(*root.children_nodes[11], {"a", " "});
+
+  // Table captions collapse whitespace and omit `<wbr>` U+200B; display-locked
+  // captions do not leak locked caption text.
+  const auto& table = *root.children_nodes[12];
+  ASSERT_TRUE(table.content_attributes->table_data);
+  EXPECT_EQ(table.content_attributes->table_data->table_name, "Padded FooBar");
+
+  const auto& locked_caption_table = *root.children_nodes[13];
+  ASSERT_TRUE(locked_caption_table.content_attributes->table_data);
+  EXPECT_TRUE(
+      locked_caption_table.content_attributes->table_data->table_name.empty());
+}
+
+TEST_F(AIPageContentAgentTest, BreakElementEmitsPlainTextWithoutElementData) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <body>
+        <textarea></textarea>
+        <textarea>hello&#10;</textarea>
+        <div contenteditable="true">Hello<br role="presentation" title="line" aria-hidden="true">World</div>
+        <p>A<br id="textarea-placeholder-break">B</p>
+      </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent(CreateNodeIdPolicyOptionsForTest(
+      /*allowlisted_attribute_types=*/{},
+      mojom::blink::AIPageContentMode::kActionableElements));
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 5u);
+
+  // Empty `<textarea>` must not emit its UA-shadow placeholder `<br>` inside
+  // the inner editable box.
+  const auto& textarea = *root.children_nodes[0];
+  EXPECT_EQ(textarea.content_attributes->attribute_type,
+            mojom::blink::AIPageContentAttributeType::kFormControl);
+  ASSERT_EQ(textarea.children_nodes.size(), 1u);
+  CheckContainerNode(*textarea.children_nodes[0]);
+  EXPECT_TRUE(textarea.children_nodes[0]->children_nodes.empty());
+
+  CheckTextNode(*root.children_nodes[1], " ");
+
+  // Non-empty `<textarea>` ending in `\n` replaces `\n` with a real `<br>`
+  // followed by a trailing UA-shadow placeholder `<br>`; keep the single `\n`
+  // and suppress the placeholder.
+  const auto& trailing_nl_textarea = *root.children_nodes[2];
+  ASSERT_EQ(trailing_nl_textarea.children_nodes.size(), 1u);
+  CheckContainerNode(*trailing_nl_textarea.children_nodes[0]);
+  CheckTextChildren(*trailing_nl_textarea.children_nodes[0], {"hello", "\n"});
+
+  // `<br>` inside `contenteditable` emits a plain `kText("\n")` node with no
+  // element metadata, label, interaction info, or forced `dom_node_id`.
+  const auto& editable = *root.children_nodes[3];
+  ASSERT_EQ(editable.children_nodes.size(), 3u);
+  CheckTextNode(*editable.children_nodes[0], "Hello");
+  const auto& br = *editable.children_nodes[1];
+  CheckTextNode(br, "\n");
+  EXPECT_FALSE(br.content_attributes->node_interaction_info);
+  EXPECT_TRUE(br.content_attributes->label.IsNull());
+  EXPECT_FALSE(br.content_attributes->aria_role.has_value());
+  EXPECT_FALSE(br.content_attributes->is_ad_related);
+  EXPECT_FALSE(br.content_attributes->dom_node_id.has_value());
+  CheckTextNode(*editable.children_nodes[2], "World");
+
+  // Light-DOM `<br>` reusing the UA placeholder id is still emitted.
+  CheckTextChildren(*root.children_nodes[4], {"A", "\n", "B"});
+}
+
+TEST_F(AIPageContentAgentTest, PreserveRenderedWhitespaceKillSwitchOff) {
+  ScopedAIPageContentPreserveRenderedWhitespaceForTest disable_feature(false);
+
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <body>
+        <p id="spaced"><span>Hello</span> <span>world</span></p>
+        <p id="br">Hello<br>world</p>
+        <div>  foo
+  bar</div>
+        <div style="white-space: pre">  keep</div>
+      </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 4u);
+
+  CheckTextChildren(*root.children_nodes[0], {"Hello", "world"});
+  CheckTextChildren(*root.children_nodes[1], {"Hello", "world"});
+  CheckTextNode(*root.children_nodes[2], "  foo\n  bar");
+  CheckTextNode(*root.children_nodes[3], "  keep");
+  EXPECT_FALSE(
+      root.children_nodes[3]
+          ->content_attributes->text_info->text_style->preserves_whitespace);
+  EXPECT_FALSE(Content()->emits_rendered_whitespace);
+}
+
+TEST_F(AIPageContentAgentTest, SelectionOffsetsMatchCollapsedWhitespace) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <p id='p'>\n  Hello   world  </p>"
+      "  <script>"
+      "    const text = document.getElementById('p').firstChild;"
+      "    const range = document.createRange();"
+      "    range.setStart(text, 11);"
+      "    range.setEnd(text, 16);"
+      "    const sel = window.getSelection();"
+      "    sel.removeAllRanges();"
+      "    sel.addRange(range);"
+      "  </script>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 1u);
+  const auto& text_node = *root.children_nodes[0]->children_nodes[0];
+  CheckTextNode(text_node, "Hello world");
+
+  const auto& selection =
+      Content()->frame_data->frame_interaction_info->selection;
+  ASSERT_TRUE(selection);
+  EXPECT_EQ(selection->selected_text, "world");
+  EXPECT_EQ(selection->start_offset, 6);
+  EXPECT_EQ(selection->end_offset, 11);
+  EXPECT_TRUE(Content()->emits_rendered_whitespace);
+}
+
+TEST_F(AIPageContentAgentTest, SelectionOffsetsWithFloatedFirstLetter) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<head><style>p::first-letter { float: left; }</style></head>"
+      "<body>"
+      "  <p id='p'>(1)ab</p>"
+      "  <script>"
+      "    const text = document.getElementById('p').firstChild;"
+      "    const range = document.createRange();"
+      "    range.setStart(text, 1);"
+      "    range.setEnd(text, 3);"
+      "    const sel = window.getSelection();"
+      "    sel.removeAllRanges();"
+      "    sel.addRange(range);"
+      "  </script>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& selection =
+      Content()->frame_data->frame_interaction_info->selection;
+  ASSERT_TRUE(selection);
+  EXPECT_EQ(selection->start_offset, 0);
+  EXPECT_EQ(selection->end_offset, 0);
+
+  // Spanning into the remaining fragment ("(1)a" -> [1, 4)) maps to [0, 1).
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<head><style>p::first-letter { float: left; }</style></head>"
+      "<body>"
+      "  <p id='p'>(1)ab</p>"
+      "  <script>"
+      "    const text = document.getElementById('p').firstChild;"
+      "    const range = document.createRange();"
+      "    range.setStart(text, 1);"
+      "    range.setEnd(text, 4);"
+      "    const sel = window.getSelection();"
+      "    sel.removeAllRanges();"
+      "    sel.addRange(range);"
+      "  </script>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& spanning_selection =
+      Content()->frame_data->frame_interaction_info->selection;
+  ASSERT_TRUE(spanning_selection);
+  EXPECT_EQ(spanning_selection->start_offset, 0);
+  EXPECT_EQ(spanning_selection->end_offset, 1);
+}
+
+TEST_F(AIPageContentAgentTest, SelectionOffsetsWithWbrEndpoint) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <p id='p'>a<wbr id='w'>b</p>"
+      "  <script>"
+      "    const p = document.getElementById('p');"
+      "    const w = document.getElementById('w');"
+      "    const range = document.createRange();"
+      "    range.setStart(w, 0);"
+      "    range.setEnd(p.lastChild, 1);"
+      "    const sel = window.getSelection();"
+      "    sel.removeAllRanges();"
+      "    sel.addRange(range);"
+      "  </script>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& selection =
+      Content()->frame_data->frame_interaction_info->selection;
+  ASSERT_TRUE(selection);
+  EXPECT_EQ(selection->start_offset, 0);
+  EXPECT_EQ(selection->end_offset, 1);
 }
 
 }  // namespace

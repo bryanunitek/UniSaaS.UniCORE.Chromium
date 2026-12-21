@@ -14,6 +14,7 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_paths.h"
 #include "ui/gl/gl_surface.h"
+#include "ui/gl/gl_utils.h"
 #include "ui/gl/test/gl_surface_test_support.h"
 
 namespace {
@@ -36,11 +37,6 @@ class AndroidWebViewTestSuite : public base::TestSuite {
     ui::ResourceBundle::InitSharedInstanceWithPakPath(
         pak_path.AppendASCII("android_webview_unittests_resources.pak"));
   }
-
-  void Shutdown() override {
-    ui::ResourceBundle::CleanupSharedInstance();
-    base::TestSuite::Shutdown();
-  }
 };
 
 }  // namespace
@@ -52,6 +48,7 @@ int main(int argc, char** argv) {
   command_line->AppendSwitchASCII(switches::kEnableFeatures,
                                   ",WebViewNewInvalidateHeuristic");
 
+  gl::DisableANGLEVulkan();
   gl::GLSurfaceTestSupport::InitializeNoExtensionsOneOff();
   base::test::AllowCheckIsTestForTesting();
   AndroidWebViewTestSuite test_suite(argc, argv);

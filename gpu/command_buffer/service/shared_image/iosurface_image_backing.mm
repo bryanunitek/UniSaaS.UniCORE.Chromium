@@ -111,8 +111,7 @@ wgpu::Texture CreateWGPUTexture(wgpu::SharedTextureMemory shared_texture_memory,
 }
 
 id<MTLDevice> QueryMetalDeviceFromANGLE(EGLDisplay display) {
-  auto* display_egl =
-      gl::GLDisplayManagerEGL::GetInstance()->GetDisplay(display);
+  auto* display_egl = gl::GLDisplayManager::GetInstance()->GetDisplay(display);
   return display_egl ? display_egl->GetMetalDevice() : nil;
 }
 
@@ -375,9 +374,12 @@ class IOSurfaceImageBacking::GLTextureIRepresentation final
   bool BeginAccess(GLenum mode) override {
     DCHECK(mode_ == 0);
     AutoLock auto_lock(backing());
+    bool readonly = mode != GL_SHARED_IMAGE_ACCESS_MODE_READWRITE_CHROMIUM;
+    if (!egl_state_->BeginAccess(readonly)) {
+      return false;
+    }
     mode_ = mode;
-    bool readonly = mode_ != GL_SHARED_IMAGE_ACCESS_MODE_READWRITE_CHROMIUM;
-    return egl_state_->BeginAccess(readonly);
+    return true;
   }
 
   void EndAccess() override {

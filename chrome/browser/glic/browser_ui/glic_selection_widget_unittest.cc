@@ -7,8 +7,6 @@
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/test/bind.h"
-#include "base/test/scoped_feature_list.h"
-#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/views/chrome_views_test_base.h"
@@ -17,9 +15,14 @@
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animation_element.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/gfx/animation/animation_test_api.h"
+#include "ui/gfx/geometry/decomposed_transform.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/animation/ink_drop_host.h"
 #include "ui/views/controls/button/image_button.h"
@@ -47,7 +50,7 @@ class GlicSelectionWidgetTest : public ChromeViewsTestBase {
     ChromeViewsTestBase::TearDown();
   }
 
- private:
+ protected:
   gfx::AnimationTestApi::RenderModeResetter animation_resetter_;
 };
 
@@ -100,7 +103,8 @@ TEST_F(GlicSelectionWidgetTest, CopyButtonsHiddenByDefault) {
   auto test_delegate = std::make_unique<TestWidgetActionDelegate>();
   auto widget_delegate = std::make_unique<GlicSelectionWidgetDelegate>(
       *test_delegate, anchor_rect, selected_text,
-      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/false);
+      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/false,
+      GlicSelectionSmallChipFeatureParams{});
 
   views::View* contents_view = widget_delegate->GetContentsView();
   ASSERT_TRUE(contents_view);
@@ -133,7 +137,7 @@ TEST_F(GlicSelectionWidgetTest, ButtonsTriggerCallbacks) {
   auto test_delegate = std::make_unique<TestWidgetActionDelegate>();
   auto widget_delegate = std::make_unique<GlicSelectionWidgetDelegate>(
       *test_delegate, anchor_rect, selected_text, feature_params,
-      /*use_small_chip=*/false);
+      /*use_small_chip=*/false, GlicSelectionSmallChipFeatureParams{});
 
   views::View* contents_view = widget_delegate->GetContentsView();
   ASSERT_TRUE(contents_view);
@@ -189,7 +193,8 @@ TEST_F(GlicSelectionWidgetTest, ShowAndCloseWidget) {
   auto test_delegate = std::make_unique<TestWidgetActionDelegate>();
   auto widget_delegate = std::make_unique<GlicSelectionWidgetDelegate>(
       *test_delegate, anchor_rect, selected_text,
-      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/false);
+      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/false,
+      GlicSelectionSmallChipFeatureParams{});
 
   EXPECT_FALSE(widget_delegate->GetWidget());
 
@@ -223,7 +228,8 @@ TEST_F(GlicSelectionWidgetTest, SmallChip) {
   auto test_delegate = std::make_unique<TestWidgetActionDelegate>();
   auto widget_delegate = std::make_unique<GlicSelectionWidgetDelegate>(
       *test_delegate, anchor_rect, selected_text,
-      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/true);
+      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/true,
+      GlicSelectionSmallChipFeatureParams{});
 
   EXPECT_EQ(widget_delegate->arrow(), views::BubbleBorder::BOTTOM_LEFT);
 
@@ -277,17 +283,14 @@ TEST_F(GlicSelectionWidgetTest, SmallChip) {
 }
 
 TEST_F(GlicSelectionWidgetTest, SmallChipBottom) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeatureWithParameters(
-      features::kGlicSelectionSmallChip, {{"on_top", "false"}});
-
   gfx::Rect anchor_rect(10, 10, 100, 100);
   std::u16string selected_text = u"selected text";
 
   auto test_delegate = std::make_unique<TestWidgetActionDelegate>();
   auto widget_delegate = std::make_unique<GlicSelectionWidgetDelegate>(
       *test_delegate, anchor_rect, selected_text,
-      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/true);
+      GlicSelectionInlineCueFeatureParams{}, /*use_small_chip=*/true,
+      GlicSelectionSmallChipFeatureParams{.on_top = false});
 
   EXPECT_EQ(widget_delegate->arrow(), views::BubbleBorder::TOP_LEFT);
 
@@ -315,7 +318,8 @@ class GlicSelectionWidgetBoundsTest : public GlicSelectionWidgetTest {
     test_delegate_.container_bounds = kContainerBounds;
     return std::make_unique<GlicSelectionWidgetDelegate>(
         test_delegate_, selection, u"selected text",
-        GlicSelectionInlineCueFeatureParams{}, use_small_chip);
+        GlicSelectionInlineCueFeatureParams{}, use_small_chip,
+        GlicSelectionSmallChipFeatureParams{});
   }
 
   TestWidgetActionDelegate test_delegate_;
@@ -342,6 +346,39 @@ TEST_F(GlicSelectionWidgetBoundsTest, ShiftsHorizontallyWithoutFlipping) {
             kContainerBounds.right());
 
   TestWidgetObserver observer(widget);
+  base::RunLoop run_loop;
+  observer.quit_closure = run_loop.QuitClosure();
+  widget_delegate->CloseWidget();
+  run_loop.Run();
+}
+
+TEST_F(GlicSelectionWidgetBoundsTest, SmallChipPopsUpOnShow) {
+  animation_resetter_.reset();
+  animation_resetter_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  gfx::ScopedAnimationDurationScaleMode non_zero_duration(
+      gfx::ScopedAnimationDurationScaleMode::NON_ZERO_DURATION);
+
+  auto widget_delegate = CreateWidgetDelegate(gfx::Rect(200, 250, 15, 15),
+                                              /*use_small_chip=*/true);
+  std::unique_ptr<views::Widget> anchor_widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  anchor_widget->Show();
+  widget_delegate->set_parent_window(anchor_widget->GetNativeView());
+  widget_delegate->ShowWidget();
+
+  ui::Layer* layer = widget_delegate->GetContentsView()->layer();
+  ASSERT_TRUE(layer);
+  EXPECT_TRUE(layer->GetAnimator()->IsAnimatingProperty(
+      ui::LayerAnimationElement::TRANSFORM));
+  EXPECT_FALSE(layer->GetAnimator()->IsAnimatingProperty(
+      ui::LayerAnimationElement::OPACITY));
+  // Verify the start transform is decomposable so it actually interpolates
+  // instead of snapping straight to identity.
+  EXPECT_TRUE(layer->transform().Decompose().has_value());
+  EXPECT_LT(layer->transform().To2dScale().x(), 0.1f);
+
+  TestWidgetObserver observer(widget_delegate->GetWidget());
   base::RunLoop run_loop;
   observer.quit_closure = run_loop.QuitClosure();
   widget_delegate->CloseWidget();

@@ -30,6 +30,7 @@
 #include "components/autofill/core/common/autofill_debug_features.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_util.h"
+#include "components/autofill/core/common/email_verification_params.h"
 #include "components/autofill/core/common/form_data_predictions.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
 #include "components/autofill/core/common/signatures.h"
@@ -673,11 +674,12 @@ void ContentAutofillDriver::RendererShouldSetSuggestionAvailability(
                suggestion_availability);
 }
 
-void ContentAutofillDriver::GetNonceForEmailVerification(
+void ContentAutofillDriver::GetEmailVerificationParams(
     FieldGlobalId email_field_id,
-    base::OnceCallback<void(const std::optional<std::string>&)> callback) {
-  RouteToAgent(router(), &AutofillDriverRouter::GetNonceForEmailVerification,
-               &mojom::AutofillAgent::GetNonceForEmailVerification,
+    base::OnceCallback<void(const std::optional<EmailVerificationParams>&)>
+        callback) {
+  RouteToAgent(router(), &AutofillDriverRouter::GetEmailVerificationParams,
+               &mojom::AutofillAgent::GetEmailVerificationParams,
                email_field_id, std::move(callback));
 }
 
@@ -719,12 +721,6 @@ void ContentAutofillDriver::TextFieldValueChanged(const FormData& form,
   RouteToManager(*this, router(), &AutofillDriverRouter::TextFieldValueChanged,
                  &AutofillManager::OnTextFieldValueChanged, form, field_id,
                  timestamp);
-}
-
-void ContentAutofillDriver::TextFieldDidScroll(const FormData& form,
-                                               FieldRendererId field_id) {
-  RouteToManager(*this, router(), &AutofillDriverRouter::TextFieldDidScroll,
-                 &AutofillManager::OnTextFieldDidScroll, form, field_id);
 }
 
 void ContentAutofillDriver::SelectControlSelectionChanged(

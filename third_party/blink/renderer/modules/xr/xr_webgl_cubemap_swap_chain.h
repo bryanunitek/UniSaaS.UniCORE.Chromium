@@ -27,7 +27,6 @@ class XRWebGLCubemapSwapChain final : public XRWebGLSwapChain {
 
   void Dispose();
 
-  bool IsCube() const override { return true; }
   WebGLUnownedTexture* ProduceTexture() override;
 
   void OnFrameStart() override;
@@ -36,18 +35,22 @@ class XRWebGLCubemapSwapChain final : public XRWebGLSwapChain {
   void SetLayer(XRCompositionLayer* layer) override;
 
   std::unique_ptr<SharedImageHolder> TransferToSharedImageHolder() override;
+  std::unique_ptr<SharedImageHolder> DoneWithSharedBuffer() override;
 
   void Trace(Visitor* visitor) const override;
 
  private:
-  Member<WebGLUnownedTexture> owned_texture_;
+  void OnContextGenerationChanged() override;
+
   Member<XRWebGLSwapChain> wrapped_swapchain_;
+  GLuint owned_texture_ = 0;
   GLuint vertex_buffer_ = 0;
   GLuint index_buffer_ = 0;
+  GLuint vao_ = 0;
   GLuint copy_program_ = 0;
-  GLint texture_uniform_ = 0;
-  GLint face_index_uniform_ = 0;
-  GLint position_handle_ = 0;
+  GLint texture_uniform_ = -1;
+  GLint face_index_uniform_ = -1;
+  GLint position_handle_ = -1;
 };
 
 }  // namespace blink

@@ -16,7 +16,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.chromium.base.CallbackUtils;
-import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.ntp_customization.BottomSheetDelegate;
@@ -56,6 +55,8 @@ public class NtpThemeSyncHistoryCoordinator {
     private final Context mContext;
     private final BottomSheetDelegate mBottomSheetDelegate;
     private final Profile mProfile;
+    // Read in the constructor, so that the profile isn't used by async callbacks after destroy().
+    private final String mProfileBaseName;
     private final PropertyModel mPropertyModel;
     private final NtpBackgroundDataManager mNtpBackgroundDataManager;
     private final List<NtpBackgroundDataBase> mDataShowingList;
@@ -110,12 +111,8 @@ public class NtpThemeSyncHistoryCoordinator {
         mContext = context;
         mBottomSheetDelegate = bottomSheetDelegate;
         mProfile = profile;
+        mProfileBaseName = profile.getBaseName();
         mThemeCollectionManager = themeCollectionManager;
-
-        CrossDeviceThemeTracker tracker = CrossDeviceThemeTracker.getForProfile(mProfile);
-        if (tracker != null) {
-            tracker.setActivity(ContextUtils.activityFromContext(mContext));
-        }
 
         ViewGroup historyContainerView =
                 parentView.findViewById(R.id.ntp_theme_sync_history_container);
@@ -124,7 +121,7 @@ public class NtpThemeSyncHistoryCoordinator {
                 mPropertyModel, historyContainerView, NtpThemeSyncHistoryContainerViewBinder::bind);
         setupRecyclerView(historyContainerView);
 
-        mNtpBackgroundDataManager = new NtpBackgroundDataManager(mContext);
+        mNtpBackgroundDataManager = new NtpBackgroundDataManager(mProfileBaseName);
         mPropertyModel.set(NtpThemeSyncHistoryProperties.IS_VISIBLE, true);
         LinearLayoutManager layoutManager =
                 new LinearLayoutManager(mContext, LinearLayoutManager.HORIZONTAL, false);
@@ -153,10 +150,10 @@ public class NtpThemeSyncHistoryCoordinator {
                                 R.string.ntp_customization_theme_bottom_sheet_default_option)));
         mDefaultOptions.add(
                 new NtpBackgroundDataColor(
-                        context, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_ORANGE, false));
+                        PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_ORANGE, false));
         mDefaultOptions.add(
                 new NtpBackgroundDataColor(
-                        context, PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_VIOLET, false));
+                        PlatformType.ANDROID, NtpThemeColorId.NTP_COLORS_VIOLET, false));
 
         mThemeCollectionManager.getBackgroundCollections(this::onTheCollectionIdAvailable);
     }
@@ -226,7 +223,8 @@ public class NtpThemeSyncHistoryCoordinator {
         if (bitmap == null) return;
 
         NtpBackgroundDataThemeCollection themeCollection =
-                new NtpBackgroundDataThemeCollection(PlatformType.ANDROID, info, bitmap);
+                new NtpBackgroundDataThemeCollection(
+                        PlatformType.ANDROID, info, bitmap, mProfileBaseName);
         mDefaultThemeCollections.add(themeCollection);
         if (mDataShowingList.size() >= MAXIMUM_HISTORY_ITEM) {
             return;
@@ -464,8 +462,7 @@ public class NtpThemeSyncHistoryCoordinator {
             }
         }
 
-        NtpCustomizationConfigManager.getInstance()
-                .onBackgroundDataChanged(mContext, backgroundData);
+        NtpCustomizationConfigManager.getInstance().onBackgroundDataChanged(backgroundData);
 
         if (updateOtherPlatformThemeData) {
             // Updates the date in shared preference as the bitmap is saved on the device.
@@ -501,8 +498,7 @@ public class NtpThemeSyncHistoryCoordinator {
         themeCollectionData.setBitmap(bitmap);
         buildDefaultForThemeCollectionData(themeCollectionData);
 
-        NtpCustomizationConfigManager.getInstance()
-                .onBackgroundDataChanged(mContext, themeCollectionData);
+        NtpCustomizationConfigManager.getInstance().onBackgroundDataChanged(themeCollectionData);
     }
 
     private void buildDefaultForThemeCollectionData(

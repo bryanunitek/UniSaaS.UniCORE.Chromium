@@ -66,6 +66,11 @@ struct GlicSelectionInlineCueFeatureParams {
   base::flat_set<std::string> default_blocked_sites;
 };
 
+struct GlicSelectionSmallChipFeatureParams {
+  // Whether the small chip appears above the selection rather than below.
+  bool on_top = true;
+};
+
 struct GlicIndigoFeatureParams {
   GlicIndigoFeatureParams();
   GlicIndigoFeatureParams(const GlicIndigoFeatureParams&);
@@ -108,11 +113,19 @@ struct GlicTextSelectionContextMenuFeatureParams {
   bool auto_submit = false;
 };
 
+struct GlicContextMenuFeatureParams {
+  // Experiment arm of the page context menu item: "arm2" labels it "Summarize
+  // page" and auto-submits a summarize prompt, "arm3" opens Glic trusting the
+  // first click, and anything else trusts the first inline interaction.
+  std::string variant = "arm3";
+};
+
 struct GlicNetworkWarmupFeatureParams {
   bool enabled = false;
   base::TimeDelta interval = base::Days(1);
   base::TimeDelta startup_delay = base::Seconds(30);
   bool allow_cellular = false;
+  bool allow_without_fre = false;
   bool use_performance_manager = false;
 };
 
@@ -212,6 +225,10 @@ class GlicProviderSpec {
   // Rewrites a guest navigation URL to its side-panel equivalent if needed,
   // or returns `url` unchanged (or an empty `GURL` if `url` is invalid).
   virtual GURL CanonicalizeGuestNavigationUrl(const GURL& url) const = 0;
+  // Whether guest query parameters (such as `hl`) should still be restored on
+  // a navigation to `url` even when `CanonicalizeGuestNavigationUrl(url)` did
+  // not rewrite `url`.
+  virtual bool ShouldRestoreGuestQueryParams(const GURL& url) const = 0;
   // Returns the Gemini Enterprise-specific spec, or `nullptr` for non-Gemini
   // Enterprise providers. The pointee is owned by this `GlicProviderSpec` and
   // lives as long as it does.
@@ -275,16 +292,23 @@ class GlicProviderSpec {
       const = 0;
   virtual GlicSelectionInlineCueFeatureParams
   GetSelectionInlineCueFeatureParams() const = 0;
+  virtual GlicSelectionSmallChipFeatureParams
+  GetSelectionSmallChipFeatureParams() const = 0;
   virtual GlicIndigoFeatureParams GetIndigoFeatureParams() const = 0;
   virtual GlicMarketingAutoOpenFeatureParams GetMarketingAutoOpenFeatureParams()
       const = 0;
   virtual GlicTextSelectionContextMenuFeatureParams
   GetTextSelectionContextMenuFeatureParams() const = 0;
+  virtual GlicContextMenuFeatureParams GetContextMenuFeatureParams() const = 0;
   virtual GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
       const = 0;
-  // Whether this provider's guest supports server-side rendering.
+  // Whether this provider's guest supports server-side rendering for the
+  // consented initial input area.
   virtual bool SupportsSsr() const = 0;
-  // Whether this provider's NoWebview guest loads the Glic API bundle from
+  // Whether this provider's guest supports server-side rendering for the
+  // unconsented first-run experience (FRE).
+  virtual bool SupportsFreSsr() const = 0;
+  // Whether this provider's guest loads the Glic API bundle from
   // `chrome__glic_api.js` instead of the legacy `glic-bootstrap` postMessage.
   virtual bool SupportsApiBundleResource() const = 0;
   // Whether daisy-chained tabs (e.g. tabs opened via CreateTab or link clicks)

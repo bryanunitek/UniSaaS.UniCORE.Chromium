@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.ui.bottombar;
 
+import static org.chromium.build.NullUtil.assertNonNull;
+
 import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.res.Configuration;
@@ -42,6 +44,7 @@ public class BottomBarEducationDialogCoordinator
     private @Nullable PropertyModel mDialogModel;
     private @Nullable Tracker mTracker;
     private @Nullable PropertyModel mContentModel;
+    private @Nullable Profile mProfile;
     private @State int mState = State.IDLE;
 
     @IntDef({State.IDLE, State.SHOWING, State.OUTCOME_RECORDED})
@@ -84,6 +87,8 @@ public class BottomBarEducationDialogCoordinator
             mDialogModel = null;
             mContentModel = null;
         }
+        mTracker = null;
+        mProfile = null;
     }
 
     /**
@@ -104,13 +109,15 @@ public class BottomBarEducationDialogCoordinator
             return false;
         }
 
-        Tracker tracker = TrackerFactory.getTrackerForProfile(profile.getOriginalProfile());
+        Profile originalProfile = BottomBarEducationUtils.getAliveOriginalProfile(profile);
+        if (originalProfile == null) return false;
+        Tracker tracker = TrackerFactory.getTrackerForProfile(originalProfile);
         if (!tracker.isInitialized()) return false;
 
         // Resolve a pending pin first. A release that would flip the bar turns education off for
         // this run, so the dialog must not show.
         // TODO(crbug.com/582747594): Remove once AndroidBottomBar is enabled by default.
-        BottomBarEducationUtils.maybeBackfillEducationSeen(profile);
+        BottomBarEducationUtils.maybeBackfillEducationSeen(originalProfile);
         if (!BottomBarConfigUtils.isEligibleForEducationDialog(mContext)) return false;
 
         if (!tracker.shouldTriggerHelpUi(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION)) {
@@ -118,12 +125,13 @@ public class BottomBarEducationDialogCoordinator
         }
 
         mTracker = tracker;
+        mProfile = originalProfile;
 
         showDialog();
         // Record session state and the kept default at request time even if ModalDialogManager
         // queues the dialog, since Feature Engagement already counts the education as shown.
-        BottomBarEducationCoordinator.setEducationShownThisSession();
-        BottomBarConfigUtils.recordEducationShown();
+        BottomBarEducationCoordinator.setEducationShownThisSession(originalProfile);
+        BottomBarConfigUtils.recordEducationShown(originalProfile);
         return true;
     }
 
@@ -164,11 +172,14 @@ public class BottomBarEducationDialogCoordinator
     private void onPositiveClicked() {
         if (!maybeRecordOutcome(EducationOnboardingEvent.ACCEPTED)) return;
 
+        Profile profile = assertNonNull(mProfile);
         if (mDialogModel != null) {
             mModalDialogManager.dismissDialog(
                     mDialogModel, DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
         }
-        BottomBarConfigUtils.setBottomBarUserEnabled(/* enabled= */ true);
+        if (!profile.shutdownStarted()) {
+            BottomBarConfigUtils.setBottomBarUserEnabled(profile, /* enabled= */ true);
+        }
     }
 
     private void onNegativeClicked() {
@@ -203,7 +214,8 @@ public class BottomBarEducationDialogCoordinator
                 EducationOnboardingType.OPT_IN_DIALOG, event);
 
         Tracker tracker = mTracker;
-        if (tracker != null) {
+        mTracker = null;
+        if (tracker != null && mProfile != null && !mProfile.shutdownStarted()) {
             if (event == EducationOnboardingEvent.ACCEPTED) {
                 tracker.notifyEvent(EventConstants.ANDROID_BOTTOM_BAR_EDUCATION_USED);
                 tracker.notifyEvent(EventConstants.ANDROID_BOTTOM_BAR_EDUCATION_OPT_IN_ACCEPTED);
@@ -246,5 +258,6 @@ public class BottomBarEducationDialogCoordinator
         mDialogModel = null;
         mContentModel = null;
         mTracker = null;
+        mProfile = null;
     }
 }

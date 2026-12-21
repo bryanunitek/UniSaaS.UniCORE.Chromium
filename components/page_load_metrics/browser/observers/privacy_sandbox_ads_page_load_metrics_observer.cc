@@ -48,17 +48,11 @@ std::string PrivacySandboxAdsPageLoadMetricsObserver::GetHistogramName(
     PrivacySandboxAdsApi api) {
   const char* suffix;
   switch (api) {
-    case PrivacySandboxAdsApi::kFencedFrames:
-      suffix = "FencedFrames";
-      break;
     case PrivacySandboxAdsApi::kProtectedAudienceRunAdAuction:
       suffix = "ProtectedAudienceRunAdAuction";
       break;
     case PrivacySandboxAdsApi::kProtectedAudienceJoinAdInterestGroup:
       suffix = "ProtectedAudienceJoinAdInterestGroup";
-      break;
-    case PrivacySandboxAdsApi::kTopics:
-      suffix = "Topics";
       break;
   }
   return base::StrCat({prefix, suffix});
@@ -131,17 +125,11 @@ void PrivacySandboxAdsPageLoadMetricsObserver::OnFeaturesUsageObserved(
 
     std::optional<PrivacySandboxAdsApi> api;
     switch (static_cast<WebFeature>(feature.value())) {
-      case WebFeature::kHTMLFencedFrameElement:
-        api = PrivacySandboxAdsApi::kFencedFrames;
-        break;
       case WebFeature::kV8Navigator_RunAdAuction_Method:
         api = PrivacySandboxAdsApi::kProtectedAudienceRunAdAuction;
         break;
       case WebFeature::kV8Navigator_JoinAdInterestGroup_Method:
         api = PrivacySandboxAdsApi::kProtectedAudienceJoinAdInterestGroup;
-        break;
-      case WebFeature::kTopicsAPI_BrowsingTopics_Method:
-        api = PrivacySandboxAdsApi::kTopics;
         break;
       default:
         break;

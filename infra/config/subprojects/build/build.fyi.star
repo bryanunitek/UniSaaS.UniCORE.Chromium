@@ -30,8 +30,6 @@ ci.defaults.set(
     shadow_pool = ci_constants.DEFAULT_SHADOW_POOL,
     shadow_service_account = ci_constants.DEFAULT_SHADOW_SERVICE_ACCOUNT,
     shadow_siso_project = siso.project.DEFAULT_UNTRUSTED,
-    # TODO(575621006): Remove once auto-restat-content is enabled by default in Siso.
-    siso_experiments = ["auto-restat-content"],
     siso_project = siso.project.DEFAULT_TRUSTED,
     siso_remote_jobs = siso.remote_jobs.DEFAULT,
 )
@@ -71,6 +69,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = "ci/Mac Builder",
     targets = targets.bundle(
@@ -214,6 +213,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = "ci/Linux Builder",
     targets = targets.bundle(

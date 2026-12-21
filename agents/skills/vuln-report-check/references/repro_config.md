@@ -11,7 +11,7 @@ is required; use JSON `null` for "none". Unknown extra keys only give a tip.
 | `version`          | `1`                                                                                                           |
 | `environment`      | `chrome-desktop` or `d8` (automated), or a manual environment (below)                                         |
 | `binary`           | `chrome` or `d8`; `null` for manual environments                                                              |
-| `build`            | `asan`, `release`, `dcheck`; `msan`, `ubsan`, `hwasan`, `official` go to a human                              |
+| `build`            | `asan`, `release`, `dcheck`; `msan`, `ubsan`, `hwasan`, `mte`, `official` go to a human                       |
 | `flags`            | List of switches, may be `[]`. d8 puts `--run-as-security-poc` (or `--run-as-sandbox-security-poc`) first     |
 | `poc`              | Attached `poc.html`, `index.html`, or `poc.js`; `null` when `server` serves the page inline                   |
 | `server`           | `{"file": "server.py", "port": 8000}` or `null`                                                               |
@@ -46,8 +46,10 @@ Rules worth knowing:
   `dcheck_always_on=true` or `v8_dcheck_always_on=true` in the report's build
   arguments fails report quality. Set `dcheck_always_on=false` in ASan and
   release builds; it defaults to `true` in builds that are not official builds.
-- `release`, `official`, or `dcheck` with a sanitizer trace in `crash_log`
-  fails.
+- `release`, `official`, `dcheck`, or `mte` with a sanitizer trace in
+  `crash_log` fails.
+- `mte` is a build that shows the crash through Arm memory tagging (MTE). It
+  needs `"arch": "arm64"`, and a human reproduces it.
 - `null` for `user_interaction` or `preconditions` fails when the report steps
   say "click" or edit `/etc/hosts`.
 - `user_interaction` is `null` when the PoC triggers with no input when run with
@@ -66,7 +68,8 @@ Rules worth knowing:
 | HTTP server                | `server.py`                                        |
 | Reproduction aid           | `patch.diff`                                       |
 | Proposed fix (triage only) | Any `.diff` / `.patch` with whole-word `fix`       |
-| VRP flag proof             | `vrp-flag.json` + `poc-asan.html`                  |
+| VRP flag proof             | `vrp-flag.json`, `poc.html`                        |
+| VRP flag crash PoC         | `poc-asan.html` or `poc-mte.html`                  |
 | Anything else              | Flat descriptive names; no archives, no folders    |
 
 ## Manual environments
@@ -124,23 +127,5 @@ Changes for other setups (keep the other keys):
  "poc_delivery": "adb reverse tcp:8000 tcp:8000"}
 ```
 
-VRP flag proof (routed to a human): attach `poc-asan.html` and `vrp-flag.json`
-in the Chrome VRP FAQ format. No config key is needed; the checker validates the
-file and routes the report to a human.
-
-```json
-{
-  "flag": "read",
-  "params": {
-    "process": "browser",
-    "poc": "poc.html",
-    "chrome_version": "142.0.7444.59",
-    "os": "linux",
-    "arch": "x64",
-    "command_line": ["--enable-blink-features=MojoJS"]
-  }
-}
-```
-
-`params.poc` and `params.chrome_version` must match `repro.json`. `process` is
-`browser`, `network`, `gpu`, or `renderer`.
+VRP flag proof (`vrp-flag.json`): the four files and the extra rules for
+`repro.json` are in [vrp_flag.md](vrp_flag.md).

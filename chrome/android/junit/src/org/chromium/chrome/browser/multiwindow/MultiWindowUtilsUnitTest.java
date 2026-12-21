@@ -27,6 +27,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ActivityManager.AppTask;
 import android.app.ActivityManager.RecentTaskInfo;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -38,6 +39,7 @@ import android.widget.Toast;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
@@ -70,6 +72,8 @@ import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
+import org.chromium.chrome.browser.TestChromeTabbedActivity;
+import org.chromium.chrome.browser.app.tabmodel.TabModelOrchestrator;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
@@ -81,6 +85,7 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tabmodel.TabModelSelectorBase;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.browser.util.AndroidTaskUtils;
 import org.chromium.chrome.test.OverrideContextWrapperTestRule;
@@ -92,6 +97,7 @@ import org.chromium.components.messages.MessageIdentifier;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -105,46 +111,6 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(sdk = 31)
 public class MultiWindowUtilsUnitTest {
-    /**
-     * Minimal subclass to control methods that require native/window initialization or have no
-     * Robolectric setter ({@link Activity#getTaskId()}).
-     */
-    private static class TestChromeTabbedActivity extends ChromeTabbedActivity {
-        int mWindowId;
-        int mGetTaskIdCallCount;
-        boolean mIsIncognitoWindow;
-        @SupportedProfileType int mSupportedProfileType = SupportedProfileType.UNSET;
-        Intent mLastNewIntent;
-
-        @Override
-        public int getTaskId() {
-            mGetTaskIdCallCount++;
-            return mWindowId;
-        }
-
-        @Override
-        public int getWindowId() {
-            return mWindowId;
-        }
-
-        @Override
-        public boolean isIncognitoWindow() {
-            return mIsIncognitoWindow
-                    || mSupportedProfileType == SupportedProfileType.OFF_THE_RECORD;
-        }
-
-        @Override
-        public @SupportedProfileType int getSupportedProfileType() {
-            return mSupportedProfileType;
-        }
-
-        @Override
-        @SuppressWarnings("MissingSuperCall")
-        public void onNewIntent(Intent newIntent, Intent oldIntent) {
-            mLastNewIntent = newIntent;
-        }
-    }
-
     @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Rule
@@ -169,6 +135,7 @@ public class MultiWindowUtilsUnitTest {
     private boolean mIsInMultiDisplayMode;
 
     @Mock TabModelSelector mTabModelSelector;
+    @Mock TabModelSelectorBase mTabModelSelectorBase;
     @Mock TabModel mNormalTabModel;
     @Mock TabModel mIncognitoTabModel;
     @Mock Tab mTab1;
@@ -199,15 +166,44 @@ public class MultiWindowUtilsUnitTest {
                 7000 * ConversionUtils.KILOBYTES_PER_MEGABYTE);
     }
 
+    @After
+    public void tearDown() {
+        ApplicationStatus.destroyForJUnitTests();
+    }
+
     private TestChromeTabbedActivity addRunningTabbedActivity(int windowId) {
         return (TestChromeTabbedActivity) addActivity(windowId, /* tabbedActivity= */ true);
+    }
+
+    private TestChromeTabbedActivity addTabbedActivityWithTabState(
+            int windowId, boolean tabModelsInitialized, boolean tabStateInitialized) {
+        return addTabbedActivityWithTabState(
+                windowId,
+                tabModelsInitialized,
+                tabModelsInitialized ? mTabModelSelectorBase : null,
+                tabStateInitialized);
+    }
+
+    private TestChromeTabbedActivity addTabbedActivityWithTabState(
+            int windowId,
+            boolean tabModelsInitialized,
+            TabModelSelectorBase selector,
+            boolean tabStateInitialized) {
+        TestChromeTabbedActivity activity = addRunningTabbedActivity(windowId);
+        TabModelOrchestrator orchestrator = mock(TabModelOrchestrator.class);
+        when(orchestrator.areTabModelsInitialized()).thenReturn(tabModelsInitialized);
+        when(orchestrator.getTabModelSelector()).thenReturn(selector);
+        activity.setTabModelOrchestratorForTesting(orchestrator);
+        when(mTabModelSelectorBase.isTabStateInitialized()).thenReturn(tabStateInitialized);
+        return activity;
     }
 
     private Activity addActivity(int windowId, boolean tabbedActivity) {
         Activity activity;
         if (tabbedActivity) {
             TestChromeTabbedActivity cta = createActivity();
-            cta.mWindowId = windowId;
+            cta.setWindowId(windowId);
+            cta.setTaskId(windowId);
             activity = cta;
         } else {
             activity = Robolectric.buildActivity(Activity.class).get();
@@ -636,7 +632,7 @@ public class MultiWindowUtilsUnitTest {
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
         IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
         var activity = addRunningTabbedActivity(/* windowId= */ INSTANCE_ID_0);
-        activity.mIsIncognitoWindow = true;
+        activity.setIsIncognitoWindow(true);
         MultiWindowUtils.setMaxInstancesForTesting(3);
         // Create 1 active regular window, and 2 active incognito windows.
         MultiWindowTestUtils.createInstances(
@@ -885,13 +881,13 @@ public class MultiWindowUtilsUnitTest {
                 addRunningTabbedActivity(/* windowId= */ INSTANCE_ID_1);
         TestChromeTabbedActivity activity2 =
                 addRunningTabbedActivity(/* windowId= */ INSTANCE_ID_2);
-        activity1.mSupportedProfileType = SupportedProfileType.REGULAR;
-        activity2.mSupportedProfileType = SupportedProfileType.OFF_THE_RECORD;
+        activity1.setSupportedProfileType(SupportedProfileType.REGULAR);
+        activity2.setSupportedProfileType(SupportedProfileType.OFF_THE_RECORD);
         ApplicationStatus.onStateChangeForTesting(activity2, ActivityState.PAUSED);
 
         TestChromeTabbedActivity stoppedActivity =
                 addRunningTabbedActivity(/* windowId= */ TASK_ID_5);
-        stoppedActivity.mSupportedProfileType = SupportedProfileType.REGULAR;
+        stoppedActivity.setSupportedProfileType(SupportedProfileType.REGULAR);
         ApplicationStatus.onStateChangeForTesting(stoppedActivity, ActivityState.STOPPED);
 
         assertEquals(
@@ -933,7 +929,7 @@ public class MultiWindowUtilsUnitTest {
         Intent intent = new Intent();
         ChromeTabbedActivity activity2 = createActivity();
         MultiWindowUtils.launchIntentInMaybeClosedWindow(activity2, intent, INSTANCE_ID_0);
-        assertEquals(intent, activity1.mLastNewIntent);
+        assertEquals(intent, activity1.getLastNewIntent());
     }
 
     @Test
@@ -1673,7 +1669,8 @@ public class MultiWindowUtilsUnitTest {
         writeInstanceInfo(
                 INSTANCE_ID_0, URL_1, /* tabCount= */ 1, /* incognitoTabCount= */ 0, TASK_ID_5);
         TestChromeTabbedActivity caller = createActivity();
-        caller.mWindowId = TASK_ID_5;
+        caller.setWindowId(TASK_ID_5);
+        caller.setTaskId(TASK_ID_5);
         AppTask appTask = mock(AppTask.class);
         AndroidTaskUtils.setAppTaskForTesting(appTask);
 
@@ -1715,7 +1712,7 @@ public class MultiWindowUtilsUnitTest {
         // Set up a running tabbed activity and reset the Activity#getTaskId() call counter after
         // ApplicationStatus caches its task ID during registration.
         TestChromeTabbedActivity activity = addRunningTabbedActivity(TASK_ID_5);
-        activity.mGetTaskIdCallCount = 0;
+        activity.resetTaskIdCallCount();
 
         // Verify repeated UI-thread lookups return the task using ApplicationStatus's cached ID
         // without invoking Activity#getTaskId().
@@ -1725,7 +1722,7 @@ public class MultiWindowUtilsUnitTest {
         assertTrue(
                 MultiWindowUtils.getAllAppTaskInfos(ApplicationProvider.getApplicationContext())
                         .containsKey(TASK_ID_5));
-        assertEquals(0, activity.mGetTaskIdCallCount);
+        assertEquals(0, activity.getTaskIdCallCount());
     }
 
     @Test
@@ -1735,7 +1732,7 @@ public class MultiWindowUtilsUnitTest {
         ActivityManager mockActivityManager = mock(ActivityManager.class);
         setActivityManagerForTesting(mockActivityManager);
         TestChromeTabbedActivity activity = addRunningTabbedActivity(TASK_ID_5);
-        activity.mGetTaskIdCallCount = 0;
+        activity.resetTaskIdCallCount();
 
         // Run getAllAppTaskInfos() on a background thread.
         Context context = ApplicationProvider.getApplicationContext();
@@ -1758,7 +1755,7 @@ public class MultiWindowUtilsUnitTest {
         // Verify the off-UI-thread lookup succeeds by falling back to Activity#getTaskId().
         assertNull(failure.get());
         assertTrue(containsTask.get());
-        assertEquals(1, activity.mGetTaskIdCallCount);
+        assertEquals(1, activity.getTaskIdCallCount());
     }
 
     @Test
@@ -1818,7 +1815,7 @@ public class MultiWindowUtilsUnitTest {
 
         // At limit with a non-running Recents task: incognito source returns early without
         // getAppTasks(), while fallback queries getAppTasks() once per link-navigation check.
-        secondActivity.mIsIncognitoWindow = true;
+        secondActivity.setIsIncognitoWindow(true);
         secondActivity.finish();
         setRecentsTaskForTesting(mockActivityManager, TASK_ID_6);
         assertFalse(mUtils.isLinkNavigationToOtherWindowSupported(secondActivity));
@@ -1940,6 +1937,399 @@ public class MultiWindowUtilsUnitTest {
                 Set.of(INSTANCE_ID_0, INSTANCE_ID_1),
                 MultiWindowUtils.getPersistedInstanceIds(PersistedInstanceType.ACTIVE));
         verify(mockActivityManager, times(1)).getAppTasks();
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_noTasks() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks();
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_onlyRunningTasks() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ true, /* tabStateInitialized= */ true);
+        setRecentTabbedTasks(TASK_ID_5);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveTaskWithUninitializedTabModels() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a ChromeTabbedActivity mid-startup that has not yet created its tab models.
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ false, /* tabStateInitialized= */ false);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveTaskWithInitializedTabModelsButNoSelector() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a ChromeTabbedActivity whose createTabModels() failed at the window limit: tab
+        // models are marked initialized with a null selector while it awaits async destruction.
+        addTabbedActivityWithTabState(
+                TASK_ID_5,
+                /* tabModelsInitialized= */ true,
+                /* selector= */ null,
+                /* tabStateInitialized= */ false);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_checksEveryInstanceMappedToTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        // Stale data maps two instances to the same unloaded task; only the second one may hold
+        // incognito tabs.
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 1,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.REGULAR);
+        writeInstanceInfo(
+                INSTANCE_ID_1,
+                URL_2,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveTaskWithUninitializedTabState() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a ChromeTabbedActivity whose persisted incognito tabs are still being restored.
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ true, /* tabStateInitialized= */ false);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+
+        // Once tab state is restored, the live IncognitoTabHost covers the task.
+        when(mTabModelSelectorBase.isTabStateInitialized()).thenReturn(true);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveTaskWithUninitializedTabStateNoIncognito() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ true, /* tabStateInitialized= */ false);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveUninitializedTaskNotInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a ChromeTabbedActivity just launched into split-screen that getAppTasks() omits.
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ true, /* tabStateInitialized= */ false);
+        setRecentTabbedTasks();
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+
+        // Once tab state is restored, the live IncognitoTabHost covers the task.
+        when(mTabModelSelectorBase.isTabStateInitialized()).thenReturn(true);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_liveUninitializedUnmappedTaskNotInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a new window that has not persisted its instance-task mapping yet.
+        addTabbedActivityWithTabState(
+                TASK_ID_5, /* tabModelsInitialized= */ false, /* tabStateInitialized= */ false);
+        setRecentTabbedTasks();
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_finishingUninitializedTaskNotInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        TestChromeTabbedActivity activity =
+                addTabbedActivityWithTabState(
+                        TASK_ID_5,
+                        /* tabModelsInitialized= */ true,
+                        /* tabStateInitialized= */ false);
+        activity.finish();
+        setRecentTabbedTasks();
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_onlyNonTabbedActivityRunningInTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. Settings left on top of a task whose ChromeTabbedActivity was reclaimed.
+        Activity nonTabbedActivity =
+                new Activity() {
+                    @Override
+                    public int getTaskId() {
+                        return TASK_ID_5;
+                    }
+                };
+        ApplicationStatus.onStateChangeForTesting(nonTabbedActivity, ActivityState.CREATED);
+        ApplicationStatus.onStateChangeForTesting(nonTabbedActivity, ActivityState.RESUMED);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedWithIncognitoTabs() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 2,
+                /* incognitoTabCount= */ 1,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedOtrZeroTabs() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 0,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.OFF_THE_RECORD);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedMixedZeroTabs() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 0,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedUninitializedOtr() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfoWithoutTabCount(
+                INSTANCE_ID_0, TASK_ID_5, SupportedProfileType.OFF_THE_RECORD);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedUninitializedMixed() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfoWithoutTabCount(INSTANCE_ID_0, TASK_ID_5, SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedUninitializedRegular() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfoWithoutTabCount(INSTANCE_ID_0, TASK_ID_5, SupportedProfileType.REGULAR);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unmappedUnloadedTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_invalidTaskIdFailsSafe() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(INVALID_TASK_ID);
+        // An inactive regular instance without a task ID must not be matched to the task.
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 1,
+                /* incognitoTabCount= */ 0,
+                INVALID_TASK_ID,
+                SupportedProfileType.REGULAR);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_closedTaskLingeringInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a prior window closed back-to-back whose task has not yet left Recents.
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfoWithoutTabCount(INSTANCE_ID_0, TASK_ID_5, SupportedProfileType.MIXED);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of(TASK_ID_5)));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_closedUnmappedTaskLingeringInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // E.g. a regular window whose persisted task ID was cleared by closeWindow().
+        setRecentTabbedTasks(TASK_ID_5);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of(TASK_ID_5)));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_preApi31ClosedTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
+        setRecentTabbedTasks(TASK_ID_5);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of(TASK_ID_5)));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedRegularOnlyTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 0,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.REGULAR);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_unloadedMixedOnlyNormalTabs() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 3,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertFalse(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_preApi31UnloadedTask() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
+        setRecentTabbedTasks(TASK_ID_5);
+        writeInstanceInfo(
+                INSTANCE_ID_0,
+                URL_1,
+                /* tabCount= */ 3,
+                /* incognitoTabCount= */ 0,
+                TASK_ID_5,
+                SupportedProfileType.MIXED);
+        assertTrue(mayHaveUnloadedIncognitoTabs(Set.of()));
+    }
+
+    @Test
+    public void testGetRecentTabbedTaskIds_keepsInvalidTaskId() {
+        setRecentTabbedTasks(TASK_ID_5, INVALID_TASK_ID);
+        assertEquals(
+                Set.of(TASK_ID_5, INVALID_TASK_ID),
+                MultiWindowUtils.getRecentTabbedTaskIds(
+                        ApplicationProvider.getApplicationContext()));
+    }
+
+    private static boolean mayHaveUnloadedIncognitoTabs(Set<Integer> closedTabbedTaskIds) {
+        return MultiWindowUtils.mayHaveUnloadedIncognitoTabs(
+                MultiWindowUtils.getRecentTabbedTaskIds(
+                        ApplicationProvider.getApplicationContext()),
+                closedTabbedTaskIds);
+    }
+
+    private static void writeInstanceInfoWithoutTabCount(
+            int instanceId, int taskId, @SupportedProfileType int profileType) {
+        ChromeMultiInstancePersistentStore.writeLastAccessedTime(instanceId);
+        ChromeMultiInstancePersistentStore.writeTaskId(instanceId, taskId);
+        ChromeMultiInstancePersistentStore.writeProfileType(instanceId, profileType);
+    }
+
+    private static void setRecentTabbedTasks(int... taskIds) {
+        Context context = ApplicationProvider.getApplicationContext();
+        List<AppTask> appTasks = new ArrayList<>();
+        for (int taskId : taskIds) {
+            RecentTaskInfo info = new RecentTaskInfo();
+            info.taskId = taskId;
+            // Background-reclaimed tasks have id == -1 while preserving taskId.
+            info.id = INVALID_TASK_ID;
+            info.baseIntent =
+                    new Intent()
+                            .setComponent(
+                                    new ComponentName(
+                                            context, ChromeTabbedActivity.class.getName()));
+            AppTask appTask = mock(AppTask.class);
+            when(appTask.getTaskInfo()).thenReturn(info);
+            appTasks.add(appTask);
+        }
+        ActivityManager activityManager =
+                (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        Shadows.shadowOf(activityManager).setAppTasks(appTasks);
     }
 
     private void testRecordTabCountForRelaunchWhenActivityPausedImpl(int windowId) {

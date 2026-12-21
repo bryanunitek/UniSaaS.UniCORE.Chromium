@@ -41,7 +41,6 @@ static_library("parent_access") {
     "//content/public/common",
     "//mojo/public/cpp/bindings",
     "//ui/web_dialogs",
-    "//ui/webui/resources/cr_components/color_change_listener:mojom",
   ]
 
   deps = [
@@ -109,6 +108,7 @@ source_set("browser_tests") {
     "//content/public/browser",
     "//content/test:test_support",
     "//ui/base:types",
+    "//ui/base/mojom",
     "//ui/events:event_constants",
     "//ui/events:test_support",
     "//ui/gfx",

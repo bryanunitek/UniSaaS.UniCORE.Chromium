@@ -107,9 +107,6 @@ class AndroidAutofillManager : public AutofillManager {
                                    const FieldGlobalId& field_id,
                                    const base::TimeTicks timestamp) override;
 
-  void OnTextFieldDidScrollImpl(const FormData& form,
-                                const FieldGlobalId& field_id) override;
-
   void OnAskForValuesToFillImpl(
       const FormData& form,
       const FieldGlobalId& field_id,
@@ -139,7 +136,8 @@ class AndroidAutofillManager : public AutofillManager {
       base::TimeTicks detection_start_timestamp) override {}
 
   void OnFieldTypesDeterminedImpl(base::span<const FormGlobalId> forms,
-                                  FieldTypeSource source) override;
+                                  FieldTypeSource source,
+                                  bool triggered_by_forms_seen) override;
 
   bool ShouldParseForms() override;
 

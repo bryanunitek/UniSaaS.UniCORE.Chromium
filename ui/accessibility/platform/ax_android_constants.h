@@ -19,9 +19,11 @@ COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXBannerClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXButtonClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXCheckBoxClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXCheckedTextViewClassname[];
+COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXComplementaryClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXCompoundButtonClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXContentInfoClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXDatePickerClassname[];
+COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXDeletionClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXEditTextClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXGridViewClassname[];
 COMPONENT_EXPORT(AX_PLATFORM)
@@ -29,7 +31,10 @@ extern const char kAXHorizontalScrollViewClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXImageClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXImageButtonClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXImageViewClassname[];
+COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXInsertionClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXListViewClassname[];
+COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXMainContentClassname[];
+COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXMarkClassname[];
 COMPONENT_EXPORT(AX_PLATFORM) extern const char kAXMenuItemClassname[];
 COMPONENT_EXPORT(AX_PLATFORM)
 extern const char kAXMultiAutoCompleteTextViewClassname[];

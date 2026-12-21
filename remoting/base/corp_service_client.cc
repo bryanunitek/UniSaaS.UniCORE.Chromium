@@ -4,15 +4,24 @@
 
 #include "remoting/base/corp_service_client.h"
 
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/strings/stringize_macros.h"
 #include "net/http/http_request_headers.h"
-#include "remoting/base/corp_auth_util.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
 #include "remoting/base/internal_headers.h"
+#include "remoting/base/oauth_token_getter.h"
 #include "remoting/base/protobuf_http_request.h"
 #include "remoting/base/protobuf_http_request_config.h"
 #include "remoting/base/service_urls.h"
 #include "remoting/base/version.h"
+#include "remoting/proto/network_traversal_service.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
 #if BUILDFLAG(REMOTING_INTERNAL)
@@ -28,15 +37,14 @@ CorpServiceClient::CorpServiceClient(
                    url_loader_factory) {}
 
 CorpServiceClient::CorpServiceClient(
-    const std::string& refresh_token,
-    const std::string& service_account_email,
-    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory)
-    : oauth_token_getter_(CreateCorpTokenGetter(url_loader_factory,
-                                                service_account_email,
-                                                refresh_token)),
+    scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+    std::unique_ptr<OAuthTokenGetter> oauth_token_getter)
+    : oauth_token_getter_(std::move(oauth_token_getter)),
       http_client_(ServiceUrls::GetInstance()->remoting_corp_endpoint(),
                    oauth_token_getter_.get(),
-                   url_loader_factory) {}
+                   url_loader_factory) {
+  CHECK(oauth_token_getter_);
+}
 
 CorpServiceClient::~CorpServiceClient() = default;
 
@@ -141,99 +149,60 @@ void CorpServiceClient::ReportProvisioningError(
                  std::move(callback));
 }
 
-void CorpServiceClient::SendHeartbeat(const std::string& directory_id,
-                                      SendHeartbeatCallback callback) {
+void CorpServiceClient::GenerateIceConfig(GenerateIceConfigCallback callback) {
   constexpr net::NetworkTrafficAnnotationTag traffic_annotation =
-      net::DefineNetworkTrafficAnnotation("remoting_corp_send_heartbeat",
+      net::DefineNetworkTrafficAnnotation("remoting_corp_generate_ice_config",
                                           R"(
         semantics {
           sender: "Chrome Remote Desktop"
           description:
-            "Updates the last seen time in the Chrome Remote Desktop Directory "
-            "service for a given remote access host instance."
+            "Used only on Google-internal corporate machines running Chrome "
+            "Remote Desktop. Fetches network relay and server configuration "
+            "needed to establish and maintain a remote desktop connection "
+            "across firewalls and NATs."
           trigger:
-            "Configuring a Google Corp machine for CRD remote access host."
+            "When a user connects to a Google Corp remote access host and "
+            "periodically while a session is active if the configuration is "
+            "expired."
           user_data {
-            type: OTHER
+            type: ACCESS_TOKEN
           }
           data:
-            "An internal UUID to identify the remote access host instance."
+            "Access token for the device robot account associated with this "
+            "machine."
           destination: GOOGLE_OWNED_SERVICE
           api_service_name: "remotedesktop.corp.googleapis.com"
           internal {
             contacts { owners: "//remoting/OWNERS" }
           }
-          last_reviewed: "2024-09-23"
+          last_reviewed: "2026-12-07"
         }
         policy {
           cookies_allowed: NO
           setting:
             "This request cannot be stopped in settings, but will not be sent "
             "if the CRD host is not configured to run on a Corp machine."
-          policy_exception_justification:
-            "Not implemented."
-        })");
-
-  // HeartbeatSender has its own retry logic, so we disable it here.
-  ExecuteRequest(traffic_annotation, internal::GetSendHeartbeatRequestPath(),
-                 net::HttpRequestHeaders::kPostMethod,
-                 /*unauthenticated=*/false, /*enable_retries=*/false,
-                 internal::GetSendHeartbeatRequest(directory_id),
-                 std::move(callback));
-}
-
-void CorpServiceClient::UpdateRemoteAccessHost(
-    const std::string& directory_id,
-    std::optional<std::string> host_version,
-    std::optional<std::string> signaling_id,
-    std::optional<std::string> offline_reason,
-    std::optional<std::string> os_name,
-    std::optional<std::string> os_version,
-    UpdateRemoteAccessHostCallback callback) {
-  constexpr net::NetworkTrafficAnnotationTag traffic_annotation =
-      net::DefineNetworkTrafficAnnotation(
-          "remoting_corp_update_remote_access_host",
-          R"(
-        semantics {
-          sender: "Chrome Remote Desktop"
-          description:
-            "Updates the Chrome Remote Desktop Directory service with "
-            "environment details and signaling information for a given remote "
-            "access host instance."
-          trigger:
-            "Configuring a Google Corp machine for CRD remote access host."
-          user_data {
-            type: OTHER
+          chrome_policy {
+            RemoteAccessHostFirewallTraversal {
+              RemoteAccessHostFirewallTraversal: false
+            }
           }
-          data:
-            "Includes an internal UUID to identify the remote access host "
-            "instance, the name and version of the operating system, the "
-            "version of the CRD package installed, and a set of signaling ids "
-            "which the CRD client can use to send the host messages."
-          destination: GOOGLE_OWNED_SERVICE
-          api_service_name: "remotedesktop.corp.googleapis.com"
-          internal {
-            contacts { owners: "//remoting/OWNERS" }
-          }
-          last_reviewed: "2024-09-23"
-        }
-        policy {
-          cookies_allowed: NO
-          setting:
-            "This request cannot be stopped in settings, but will not be sent "
-            "if the CRD host is not configured to run on a Corp machine."
-          policy_exception_justification:
-            "Not implemented."
         })");
-  ExecuteRequest(
-      traffic_annotation, internal::GetUpdateRemoteAccessHostRequestPath(),
-      net::HttpRequestHeaders::kPatchMethod,
-      /*unauthenticated=*/false,
-      /*enable_retries=*/true,
-      internal::GetUpdateRemoteAccessHostRequest(
-          directory_id, std::move(host_version), std::move(signaling_id),
-          std::move(offline_reason), std::move(os_name), std::move(os_version)),
+  auto response_callback = base::BindOnce(
+      [](GenerateIceConfigCallback callback, const HttpStatus& status,
+         std::unique_ptr<internal::GenerateIceConfigResponse> response) {
+        std::move(callback).Run(
+            status,
+            response ? internal::GetGenerateIceConfigResponseStruct(*response)
+                     : nullptr);
+      },
       std::move(callback));
+  ExecuteRequest(traffic_annotation,
+                 internal::GetGenerateIceConfigRequestPath(),
+                 net::HttpRequestHeaders::kGetMethod,
+                 /*unauthenticated=*/false,
+                 /*enable_retries=*/true,
+                 /*request_message=*/nullptr, std::move(response_callback));
 }
 
 void CorpServiceClient::CancelPendingRequests() {
@@ -243,7 +212,7 @@ void CorpServiceClient::CancelPendingRequests() {
 template <typename CallbackType>
 void CorpServiceClient::ExecuteRequest(
     const net::NetworkTrafficAnnotationTag& traffic_annotation,
-    const std::string& path,
+    std::string_view path,
     const std::string& method,
     bool unauthenticated,
     bool enable_retries,
@@ -251,7 +220,7 @@ void CorpServiceClient::ExecuteRequest(
     CallbackType callback) {
   auto request_config =
       std::make_unique<ProtobufHttpRequestConfig>(traffic_annotation);
-  request_config->path = path;
+  request_config->path = std::string(path);
   request_config->method = method;
   if (unauthenticated) {
     request_config->api_key = internal::GetRemotingCorpApiKey();

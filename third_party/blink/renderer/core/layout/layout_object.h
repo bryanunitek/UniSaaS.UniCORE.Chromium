@@ -1983,6 +1983,20 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   inline void SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
       LayoutInvalidationReasonForTracing reason);
 
+  // Scroll marker groups are populated with nodes during layout, so make sure
+  // that no ancestor is marked for layout. Layout is performed manually when
+  // the group has been populated.
+  void SealScrollMarkerGroupForLayout();
+
+  bool IsScrollMarkerGroupSealedForLayout() const {
+    NOT_DESTROYED();
+    return is_scroll_marker_group_sealed_for_layout_;
+  }
+  void ClearIsScrollMarkerGroupSealedForLayout() {
+    NOT_DESTROYED();
+    is_scroll_marker_group_sealed_for_layout_ = false;
+  }
+
   // Returns false when certain font changes (e.g., font-face rule changes, web
   // font loaded, etc) have occurred, in which case |this| needs relayout.
   virtual bool IsFontFallbackValid() const;
@@ -2496,12 +2510,6 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // gfx::Rect can be larger than the integral size.
   gfx::Rect AbsoluteBoundingBoxRect(MapCoordinatesFlags = {}) const;
 
-  // Returns the absolute bounding box rect including ink overflow (such as CSS
-  // drop-shadow) of this unbounded element, mapped to absolute coordinates.
-  // This is a specialized API for unbounded elements that traverses document
-  // boundaries.
-  gfx::Rect AbsoluteBoundingBoxRectForUnboundedElement() const;
-
   // Returns the frame-coordinate bounds constraining an unbounded element due
   // to ancestor frame Permissions Policy, fenced frames, or unprivileged top
   // frame viewport clamping, or std::nullopt if unconstrained.
@@ -2781,11 +2789,11 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
                                   MapCoordinatesFlags) const;
 
   bool ShouldUseTransformFromContainer(const LayoutObject* container) const;
-  // If this object is a non-SVG box model object, returns the
-  // `LayoutHTMLCanvas` for its element's `CanvasForDrawing()`.
-  // Warning: This delegates to `Element::CanvasForDrawing()` and can be
-  // non-null for elements that escape their canvas into the top layer. See
-  // also `EffectPaintPropertyNode::HasCanvasDrawableState()` and
+
+  // If this object is a non-SVG box model object that does not escape its
+  // canvas into the top layer, returns the `LayoutHTMLCanvas` for its
+  // element's `CanvasForDrawing()`. See also
+  // `EffectPaintPropertyNode::HasCanvasDrawableState()` and
   // `EffectPaintPropertyNode::IsInDrawableCanvasSubtree()`.
   LayoutHTMLCanvas* CanvasForDrawingLayoutObject() const;
 
@@ -3897,6 +3905,8 @@ class CORE_EXPORT LayoutObject : public GarbageCollected<LayoutObject>,
   // Also maybe set to inline boxes to optimize the propagation.
   unsigned needs_collect_inlines_ : 1 = false;
 
+  unsigned is_scroll_marker_group_sealed_for_layout_ : 1 = false;
+
   // Paint related dirty bits.
   unsigned should_check_for_paint_invalidation_ : 1 = true;
   unsigned subtree_should_check_for_paint_invalidation_ : 1 = false;
@@ -4198,6 +4208,7 @@ inline void LayoutObject::ClearNeedsLayoutWithoutPaintInvalidation() {
   if (!ChildLayoutBlockedByDisplayLock()) {
     SetChildNeedsFullLayout(false);
     SetNeedsSimplifiedLayout(false);
+    ClearHasBrokenSpine();
   } else if (!ChildNeedsFullLayout()) {
     // We aren't clearing the child dirty bits because the node is locked and
     // layout for children was skipped. If ChildNeedsFullLayout() is already
@@ -4212,6 +4223,8 @@ inline void LayoutObject::ClearNeedsLayoutWithoutPaintInvalidation() {
   SetScrollAnchorDisablingStyleChanged(false);
 
   SetShouldSkipLayoutCache(false);
+
+  ClearIsScrollMarkerGroupSealedForLayout();
 }
 
 inline void LayoutObject::ClearNeedsLayout() {

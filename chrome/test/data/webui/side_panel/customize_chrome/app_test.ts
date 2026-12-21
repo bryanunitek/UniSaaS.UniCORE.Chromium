@@ -7,7 +7,9 @@ import 'chrome://customize-chrome-side-panel.top-chrome/app.js';
 import type {AppElement} from 'chrome://customize-chrome-side-panel.top-chrome/app.js';
 import type {BackgroundCollection, CustomizeChromePageRemote, ManagementNoticeState} from 'chrome://customize-chrome-side-panel.top-chrome/customize_chrome.mojom-webui.js';
 import {browserProxyFactory as customizeChromeBrowserProxyFactory, CustomizeChromePageHandlerRemote, CustomizeChromeSection, NewTabPageType} from 'chrome://customize-chrome-side-panel.top-chrome/customize_chrome.mojom-webui.js';
-import {browserProxyFactory as customizeToolbarBrowserProxyFactory, CustomizeToolbarHandlerRemote} from 'chrome://customize-chrome-side-panel.top-chrome/customize_toolbar.mojom-webui.js';
+import type {AgentSettings} from 'chrome://customize-chrome-side-panel.top-chrome/customize_toolbar.mojom-webui.js';
+import {AgentEntryPointPosition, AgentFlyoutContent, AgentHoverBehavior, AgentLeftClickAction, AgentSidePanelPosition, AgentTabIndicatorStyle, browserProxyFactory as customizeToolbarBrowserProxyFactory, CustomizeToolbarHandlerRemote} from 'chrome://customize-chrome-side-panel.top-chrome/customize_toolbar.mojom-webui.js';
+import {browserProxyFactory as widgetPlatformBrowserProxyFactory, PageHandlerRemote as WidgetPlatformPageHandlerRemote} from 'chrome://customize-chrome-side-panel.top-chrome/widget_platform.mojom-webui.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {getDeepActiveElement} from 'chrome://resources/js/util.js';
 import {assertEquals, assertFalse, assertGE, assertGT, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -28,8 +30,22 @@ function installToolbarHandlerMock() {
   toolbarHandler.setResultFor('listActions', Promise.resolve({actions: []}));
   toolbarHandler.setResultFor(
       'listCategories', Promise.resolve({categories: []}));
+  const agentSettings: AgentSettings = {
+    entryPointPosition: AgentEntryPointPosition.kRightOfOmnibox,
+    leftClickAction: AgentLeftClickAction.kOpenFlyout,
+    sidePanelPosition: AgentSidePanelPosition.kRight,
+    hoverBehavior: AgentHoverBehavior.kOff,
+    hoverDelay: {microseconds: 300000n},
+    tabIndicatorStyle: AgentTabIndicatorStyle.kRightOfTab,
+    aroundTabIndicatorSupported: false,
+    flyoutContent: AgentFlyoutContent.kChrome,
+  };
+  toolbarHandler.setResultFor(
+      'getAgentSettings', Promise.resolve({settings: agentSettings}));
   toolbarHandler.setResultFor(
       'getIsCustomized', Promise.resolve({customized: false}));
+  toolbarHandler.setResultFor(
+      'getIsAgentsCustomized', Promise.resolve({customized: false}));
 }
 
 suite('AppTest', () => {
@@ -611,10 +627,11 @@ suite('AppTest', () => {
     ];
 
     const checkIdsVisibility = (sourceTabType: NewTabPageType) => {
-      idsControlledByIsSourceTabFirstPartyNtp.forEach(
-          id => assertEquals(
-              sourceTabType === NewTabPageType.kFirstPartyWebUI,
-              !!customizeChromeApp.shadowRoot.querySelector(id)));
+      idsControlledByIsSourceTabFirstPartyNtp.forEach(id => {
+        assertEquals(
+            sourceTabType === NewTabPageType.kFirstPartyWebUI,
+            !!customizeChromeApp.shadowRoot.querySelector(id));
+      });
       idsNotControlledByIsSourceTabFirstPartyNtp.forEach(
           id => assertTrue(!!customizeChromeApp.shadowRoot.querySelector(id)));
     };
@@ -769,5 +786,326 @@ suite('AppTest', () => {
                 !!customizeChromeApp.shadowRoot.querySelector('#footer'));
           });
         });
+  });
+
+  suite('PresetsCardDisabled', () => {
+    let origWidgetPlatformEnabled: boolean;
+
+    suiteSetup(() => {
+      origWidgetPlatformEnabled =
+          loadTimeData.getBoolean('widgetPlatformEnabled');
+      loadTimeData.overrideValues({
+        'widgetPlatformEnabled': false,
+      });
+    });
+
+    suiteTeardown(() => {
+      loadTimeData.overrideValues({
+        'widgetPlatformEnabled': origWidgetPlatformEnabled,
+      });
+    });
+
+    test(
+        'presets card does not show when widgetPlatformEnabled is false',
+        async () => {
+          callbackRouter.attachedTabStateUpdated(
+              NewTabPageType.kFirstPartyWebUI);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+          assertFalse(
+              !!customizeChromeApp.shadowRoot.querySelector('#presets'));
+        });
+  });
+
+  suite('PresetsCardEnabled', () => {
+    let origWidgetPlatformEnabled: boolean;
+    let origModulesEnabled: boolean;
+    let widgetPlatformHandler: TestMock<WidgetPlatformPageHandlerRemote>;
+
+    suiteSetup(() => {
+      origWidgetPlatformEnabled =
+          loadTimeData.getBoolean('widgetPlatformEnabled');
+      origModulesEnabled = loadTimeData.getBoolean('modulesEnabled');
+      loadTimeData.overrideValues({
+        'widgetPlatformEnabled': true,
+        'modulesEnabled': true,
+      });
+      widgetPlatformHandler = installMock(
+          WidgetPlatformPageHandlerRemote,
+          (mock: WidgetPlatformPageHandlerRemote) => {
+            const {instance} =
+                widgetPlatformBrowserProxyFactory.createForTest(mock);
+            widgetPlatformBrowserProxyFactory.setInstance(instance);
+          });
+    });
+
+    teardown(() => {
+      widgetPlatformHandler.reset();
+    });
+
+    suiteTeardown(() => {
+      loadTimeData.overrideValues({
+        'widgetPlatformEnabled': origWidgetPlatformEnabled,
+        'modulesEnabled': origModulesEnabled,
+      });
+    });
+
+    test(
+        'mounts presets card between shortcuts and cards on first-party NTP',
+        async () => {
+          assertFalse(
+              !!customizeChromeApp.shadowRoot.querySelector('#presets'));
+          assertEquals(
+              0,
+              widgetPlatformHandler.getCallCount('updateWidgetPlatformState'));
+          assertEquals(
+              0, widgetPlatformHandler.getCallCount('updatePresetDetails'));
+
+          callbackRouter.attachedTabStateUpdated(
+              NewTabPageType.kFirstPartyWebUI);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+
+          const shortcuts =
+              customizeChromeApp.shadowRoot.querySelector('#shortcuts');
+          const presets =
+              customizeChromeApp.shadowRoot.querySelector('#presets');
+          const modules =
+              customizeChromeApp.shadowRoot.querySelector('#modules');
+          assertTrue(!!shortcuts);
+          assertTrue(!!presets);
+          assertTrue(!!modules);
+          assertTrue(!!presets.querySelector('customize-chrome-presets'));
+          assertTrue(
+              !!(shortcuts.compareDocumentPosition(presets) &
+                 Node.DOCUMENT_POSITION_FOLLOWING));
+          assertTrue(
+              !!(presets.compareDocumentPosition(modules) &
+                 Node.DOCUMENT_POSITION_FOLLOWING));
+        });
+
+    test('shows presets card only on first-party NTP', async () => {
+      const newTabPageTypes = [
+        NewTabPageType.kFirstPartyWebUI,
+        NewTabPageType.kExtension,
+        NewTabPageType.kFirstPartyWebUI,
+      ];
+
+      for (const t of newTabPageTypes) {
+        callbackRouter.attachedTabStateUpdated(t);
+        await callbackRouter.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            t === NewTabPageType.kFirstPartyWebUI,
+            !!customizeChromeApp.shadowRoot.querySelector('#presets'));
+      }
+    });
+
+    test(
+        'scrollToSection kPresets switches from subpage to overview before ' +
+            'scrolling',
+        async () => {
+          callbackRouter.attachedTabStateUpdated(
+              NewTabPageType.kFirstPartyWebUI);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+
+          const presets =
+              customizeChromeApp.shadowRoot.querySelector('#presets');
+          assertTrue(!!presets);
+          let overviewSelectedAtScroll = false;
+          let scrollCount = 0;
+          presets.scrollIntoView = () => {
+            scrollCount++;
+            overviewSelectedAtScroll =
+                customizeChromeApp.$.overviewPage.classList.contains(
+                    'selected');
+          };
+
+          customizeChromeApp.$.appearanceElement.dispatchEvent(
+              new Event('edit-theme-click'));
+          await microtasksFinished();
+          assertFalse(
+              customizeChromeApp.$.overviewPage.classList.contains('selected'));
+
+          callbackRouter.scrollToSection(CustomizeChromeSection.kPresets);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+
+          assertEquals(1, scrollCount);
+          assertTrue(overviewSelectedAtScroll);
+          assertTrue(
+              customizeChromeApp.$.overviewPage.classList.contains('selected'));
+        });
+
+    test(
+        'scrollToSection kPresets waits for render after ' +
+            'attachedTabStateUpdated',
+        async () => {
+          const origScrollIntoView = Element.prototype.scrollIntoView;
+          const scrolledElements: Element[] = [];
+          Element.prototype.scrollIntoView = function(this: Element) {
+            scrolledElements.push(this);
+          };
+          try {
+            assertFalse(
+                !!customizeChromeApp.shadowRoot.querySelector('#presets'));
+            callbackRouter.attachedTabStateUpdated(
+                NewTabPageType.kFirstPartyWebUI);
+            callbackRouter.scrollToSection(CustomizeChromeSection.kPresets);
+            await callbackRouter.$.flushForTesting();
+            await microtasksFinished();
+
+            const presets =
+                customizeChromeApp.shadowRoot.querySelector('#presets');
+            assertTrue(!!presets);
+            assertEquals(1, scrolledElements.length);
+            assertEquals(presets, scrolledElements[0]);
+          } finally {
+            Element.prototype.scrollIntoView = origScrollIntoView;
+          }
+        });
+
+    test(
+        'later scrollToSection supersedes an earlier in-flight scroll',
+        async () => {
+          callbackRouter.attachedTabStateUpdated(
+              NewTabPageType.kFirstPartyWebUI);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+
+          const presets =
+              customizeChromeApp.shadowRoot.querySelector('#presets');
+          const modules =
+              customizeChromeApp.shadowRoot.querySelector('#modules');
+          assertTrue(!!presets);
+          assertTrue(!!modules);
+
+          const scrolledElements: Element[] = [];
+          presets.scrollIntoView = () => scrolledElements.push(presets);
+          modules.scrollIntoView = () => scrolledElements.push(modules);
+
+          callbackRouter.scrollToSection(CustomizeChromeSection.kPresets);
+          callbackRouter.scrollToSection(CustomizeChromeSection.kModules);
+          await callbackRouter.$.flushForTesting();
+          await microtasksFinished();
+
+          assertEquals(1, scrolledElements.length);
+          assertEquals(modules, scrolledElements[0]);
+        });
+  });
+
+  suite('AgentsCustomizationDisabled', () => {
+    let origAgentsCustomizationEnabled: boolean;
+
+    suiteSetup(() => {
+      origAgentsCustomizationEnabled =
+          loadTimeData.getBoolean('agentsCustomizationEnabled');
+      loadTimeData.overrideValues({agentsCustomizationEnabled: false});
+    });
+
+    suiteTeardown(() => {
+      loadTimeData.overrideValues(
+          {agentsCustomizationEnabled: origAgentsCustomizationEnabled});
+    });
+
+    test('hides agents button and subpage when disabled', () => {
+      assertFalse(
+          !!customizeChromeApp.shadowRoot.querySelector('#agentsButton'));
+      assertFalse(!!customizeChromeApp.shadowRoot.querySelector('#agentsPage'));
+    });
+  });
+
+  suite('AgentsCustomizationEnabled', () => {
+    let origAgentsCustomizationEnabled: boolean;
+
+    suiteSetup(() => {
+      origAgentsCustomizationEnabled =
+          loadTimeData.getBoolean('agentsCustomizationEnabled');
+      loadTimeData.overrideValues({agentsCustomizationEnabled: true});
+      installToolbarHandlerMock();
+    });
+
+    suiteTeardown(() => {
+      loadTimeData.overrideValues(
+          {agentsCustomizationEnabled: origAgentsCustomizationEnabled});
+    });
+
+    test(
+        'renders agents button immediately after toolbar button and navigates',
+        async () => {
+          const toolbarButton =
+              customizeChromeApp.shadowRoot.querySelector<HTMLElement>(
+                  '#toolbarButton');
+          const agentsButton =
+              customizeChromeApp.shadowRoot.querySelector<HTMLElement>(
+                  '#agentsButton');
+          const agentsPage =
+              customizeChromeApp.shadowRoot.querySelector('#agentsPage');
+          assertTrue(!!toolbarButton);
+          assertTrue(!!agentsButton);
+          assertTrue(!!agentsPage);
+
+          // Agents button follows Toolbar button with a separator between them.
+          assertTrue(
+              !!(toolbarButton.compareDocumentPosition(agentsButton) &
+                 Node.DOCUMENT_POSITION_FOLLOWING));
+          assertEquals('HR', toolbarButton.nextElementSibling?.tagName);
+          assertEquals(
+              agentsButton,
+              toolbarButton.nextElementSibling?.nextElementSibling);
+
+          // Clicking #agentsButton opens #agentsPage and focuses its back
+          // button.
+          agentsButton.click();
+          await microtasksFinished();
+          assertTrue(agentsPage.classList.contains('selected'));
+          assertEquals(
+              agentsPage.shadowRoot!.querySelector('#heading')!.shadowRoot!
+                  .querySelector('#backButton'),
+              getDeepActiveElement());
+
+          // Agents subpage stays open on non-first-party NTPs and regular tabs.
+          callbackRouter.attachedTabStateUpdated(NewTabPageType.kExtension);
+          await microtasksFinished();
+          assertTrue(agentsPage.classList.contains('selected'));
+
+          callbackRouter.attachedTabStateUpdated(NewTabPageType.kNone);
+          await microtasksFinished();
+          assertTrue(agentsPage.classList.contains('selected'));
+
+          // Clicking back returns to overview and focuses #agentsButton.
+          agentsPage.dispatchEvent(new Event('back-click'));
+          await microtasksFinished();
+          assertTrue(
+              customizeChromeApp.$.overviewPage.classList.contains('selected'));
+          assertEquals(agentsButton, getDeepActiveElement());
+        });
+
+    test('keeps side panel header title when agents page is open', async () => {
+      const origSidePanelHeaderEnabled =
+          loadTimeData.getBoolean('sidePanelHeaderEnabled');
+      loadTimeData.overrideValues({sidePanelHeaderEnabled: true});
+      try {
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        const app = document.createElement('customize-chrome-app');
+        document.body.appendChild(app);
+        await microtasksFinished();
+
+        app.shadowRoot.querySelector<HTMLElement>('#agentsButton')!.click();
+        await microtasksFinished();
+
+        const agentsPage = app.shadowRoot.querySelector('#agentsPage')!;
+        assertTrue(agentsPage.classList.contains('selected'));
+        const heading =
+            app.shadowRoot.querySelector<HTMLElement>('#header h1')!;
+        assertEquals(
+            loadTimeData.getString('title'), heading.textContent.trim());
+        assertFalse(!!app.shadowRoot.querySelector('#header #backButton'));
+      } finally {
+        loadTimeData.overrideValues(
+            {sidePanelHeaderEnabled: origSidePanelHeaderEnabled});
+      }
+    });
   });
 });

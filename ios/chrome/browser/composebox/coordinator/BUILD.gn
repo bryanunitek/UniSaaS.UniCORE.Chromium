@@ -9,7 +9,6 @@ source_set("coordinator") {
     "composebox_navigation_mediator.h",
     "composebox_navigation_mediator.mm",
   ]
-  public_deps = [ ":availability" ]
   deps = [
     ":aim_deps",
     ":clipboard_deps",
@@ -37,26 +36,13 @@ source_set("coordinator") {
   frameworks = [ "PDFKit.framework" ]
 }
 
-source_set("availability") {
-  sources = [
-    "composebox_availability.h",
-    "composebox_availability.mm",
-  ]
-  public_deps = [ "//ios/chrome/browser/composebox/public:entrypoint" ]
-  deps = [
-    "//base",
-    "//ios/chrome/browser/shared/model/browser",
-    "//ios/chrome/browser/shared/public/commands",
-    "//ios/chrome/browser/shared/public/features",
-  ]
-}
-
 source_set("input_plate") {
   sources = [
     "composebox_cobrowse_omnibox_client.h",
     "composebox_cobrowse_omnibox_client.mm",
     "composebox_drag_and_drop_helper.h",
     "composebox_drag_and_drop_helper.mm",
+    "composebox_input_plate_coordinator+testing.h",
     "composebox_input_plate_coordinator.h",
     "composebox_input_plate_coordinator.mm",
     "composebox_input_plate_mediator+testing.h",
@@ -70,7 +56,6 @@ source_set("input_plate") {
     "composebox_url_loader.h",
   ]
   public_deps = [
-    ":availability",
     ":constants",
     "//third_party/omnibox_proto",
   ]
@@ -128,9 +113,8 @@ source_set("input_plate") {
     "//ios/chrome/browser/tabs/model",
     "//ios/chrome/browser/variations/model/client",
     "//ios/chrome/browser/voice/model",
+    "//ios/chrome/browser/voice/model:metrics_constants",
     "//ios/chrome/browser/voice/model:url_rewriter",
-    "//ios/chrome/browser/web/model",
-    "//ios/chrome/browser/web/model:page_placeholder",
     "//ios/web",
     "//ios/web/public",
     "//ui/base",
@@ -226,9 +210,9 @@ group("ntp_deps") {
   public_deps = [
     "//ios/chrome/browser/ntp/model",
     "//ios/chrome/browser/ntp/model:util",
+    "//ios/chrome/browser/ntp/public:feature_flags",
     "//ios/chrome/browser/ntp/shared/metrics:constants",
     "//ios/chrome/browser/ntp/shared/metrics:home_metrics",
-    "//ios/chrome/browser/ntp/ui_bundled:feature_flags",
   ]
 }
 
@@ -237,7 +221,6 @@ group("location_bar_deps") {
   public_deps = [
     "//ios/chrome/browser/location_bar/model",
     "//ios/chrome/browser/location_bar/ui_bundled:location_bar_model_delegate",
-    "//ios/chrome/browser/location_bar/ui_bundled:protocols",
   ]
 }
 
@@ -325,6 +308,7 @@ source_set("unit_tests") {
     "composebox_drag_and_drop_helper_unittest.mm",
     "composebox_drag_and_drop_test_utils.h",
     "composebox_drag_and_drop_test_utils.mm",
+    "composebox_input_plate_coordinator_unittest.mm",
     "composebox_input_plate_mediator_unittest.mm",
     "composebox_input_state_manager_unittest.mm",
     "composebox_navigation_mediator_unittest.mm",
@@ -336,6 +320,7 @@ source_set("unit_tests") {
     ":input_state_manager",
     ":lens_deps",
     ":ntp_deps",
+    ":omnibox_deps",
     ":url_loading_deps",
     "//base",
     "//base/test:test_support",
@@ -380,6 +365,7 @@ source_set("unit_tests") {
     "//ios/chrome/browser/signin/model",
     "//ios/chrome/browser/url_loading/model:test_support",
     "//ios/chrome/browser/voice/model",
+    "//ios/chrome/browser/voice/model:metrics_constants",
     "//ios/web/public/js_messaging",
     "//ios/web/public/navigation",
     "//ios/web/public/test",
@@ -391,6 +377,7 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//third_party/ocmock",
     "//ui/base",
+    "//ui/base:test_support",
     "//url",
   ]
 }

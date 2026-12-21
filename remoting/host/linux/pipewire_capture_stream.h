@@ -11,12 +11,15 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/sequence_checker.h"
 #include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/thread_annotations.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "remoting/host/linux/capture_stream.h"
 #include "third_party/webrtc/modules/desktop_capture/desktop_capture_types.h"
@@ -69,13 +72,37 @@ class PipewireCaptureStream : public CaptureStream {
     ScreenCastStream();
   };
 
+  // Controls how dynamic frame-rate updates are applied to the PipeWire stream.
+  enum class FrameRateUpdateMode {
+    // Forward frame-rate updates directly to PipeWire.
+    kInPlace,
+    // Briefly adjust the stream width by 2px so GNOME Mutter recreates the
+    // virtual monitor CRTC mode with the updated refresh rate.
+    kResolutionBounce,
+  };
+
+  // Invoked immediately before PipeWire frame-rate renegotiation so the desktop
+  // resizer can snapshot scale and layout before GNOME Mutter switches modes.
+  // `expected_resolution` is set to the target resolution whenever capture
+  // restarts with a changed frame rate or performs a temporary resolution
+  // bounce; it is nullopt for active in-place updates.
+  using FrameRateChangeCallback = base::RepeatingCallback<void(
+      webrtc::ScreenId screen_id,
+      std::optional<webrtc::DesktopSize> expected_resolution)>;
+
   // Inherit overloads from the base class.
   using CaptureStream::SetPipeWireStream;
 
   static std::unique_ptr<PipewireCaptureStream> CreateForTesting(
-      std::unique_ptr<ScreenCastStream> stream);
+      std::unique_ptr<ScreenCastStream> stream,
+      FrameRateUpdateMode frame_rate_update_mode =
+          FrameRateUpdateMode::kInPlace,
+      FrameRateChangeCallback on_frame_rate_change = base::NullCallback());
 
-  PipewireCaptureStream();
+  explicit PipewireCaptureStream(
+      FrameRateUpdateMode frame_rate_update_mode =
+          FrameRateUpdateMode::kInPlace,
+      FrameRateChangeCallback on_frame_rate_change = base::NullCallback());
   PipewireCaptureStream(const PipewireCaptureStream&) = delete;
   PipewireCaptureStream& operator=(const PipewireCaptureStream&) = delete;
   ~PipewireCaptureStream() override;
@@ -112,7 +139,17 @@ class PipewireCaptureStream : public CaptureStream {
  private:
   class CallbackProxy;
 
-  explicit PipewireCaptureStream(std::unique_ptr<ScreenCastStream> stream);
+  struct CompositorMode {
+    webrtc::DesktopSize resolution;
+    std::uint32_t frame_rate = 0;
+  };
+
+  // Matches `webrtc::SharedScreenCastStream`'s initial 60 FPS default.
+  static constexpr std::uint32_t kDefaultFrameRate = 60;
+
+  PipewireCaptureStream(FrameRateUpdateMode frame_rate_update_mode,
+                        std::unique_ptr<ScreenCastStream> stream,
+                        FrameRateChangeCallback on_frame_rate_change);
   // Recaptures (i.e. invokes `callback_` again with) the latest available frame
   // in the current call stack, with the entire frame marked as dirty, if video
   // capture is started, `callback_` is set, and no frame is currently being
@@ -126,6 +163,20 @@ class PipewireCaptureStream : public CaptureStream {
   void RecaptureLatestFrameAsDirty();
   void RemoveCursorObserver(CursorObserver* observer);
   void OnIdleFrameTimer();
+  bool ShouldBounceResolutionForFrameRate() const;
+  void NotifyFrameRateChange(
+      std::optional<webrtc::DesktopSize> expected_resolution);
+  void BeginResolutionBounce();
+  void CancelResolutionBounce(bool clear_bounce_resolution = true);
+  void StartResolutionRestoreTimer();
+  void RestoreResolutionAfterFrameRateChange(bool bounce_confirmed);
+  // Returns true if `frame` matches `bounce_resolution_` and should be dropped.
+  // If bounce-sized frames continue past the post-restore deadline, logs,
+  // clears the bounce filter (and zeroes `compositor_mode_->frame_rate` if the
+  // restored format was not confirmed, preserving `compositor_mode_`
+  // resolution), marks the current frame dirty, and returns false so video
+  // resumes.
+  bool ShouldDropBounceFrame(const webrtc::DesktopFrame& frame);
 
   // Called by the callback proxy.
   void OnFrameCaptureStart(int capture_session_token,
@@ -136,12 +187,40 @@ class PipewireCaptureStream : public CaptureStream {
                        std::unique_ptr<webrtc::DesktopFrame> frame);
   void OnCursorPositionChanged(int capture_session_token);
   void OnCursorShapeChanged(int capture_session_token);
+  void OnStreamFormatChanged(int capture_session_token,
+                             const webrtc::DesktopSize& size,
+                             std::optional<std::uint32_t> max_frame_rate);
+
+  const FrameRateUpdateMode frame_rate_update_mode_;
+  FrameRateChangeCallback on_frame_rate_change_
+      GUARDED_BY_CONTEXT(sequence_checker_);
 
   int pipewire_fd_ GUARDED_BY_CONTEXT(sequence_checker_) =
       webrtc::kInvalidPipeWireFd;
   std::uint32_t pipewire_node_ GUARDED_BY_CONTEXT(sequence_checker_) = 0;
 
   webrtc::DesktopSize resolution_ GUARDED_BY_CONTEXT(sequence_checker_);
+  std::uint32_t max_frame_rate_ GUARDED_BY_CONTEXT(sequence_checker_) =
+      kDefaultFrameRate;
+  // Workaround state for forcing GNOME Mutter to apply dynamic maxFramerate
+  // changes on virtual monitors via a temporary resolution bounce.
+  std::optional<CompositorMode> compositor_mode_
+      GUARDED_BY_CONTEXT(sequence_checker_);
+  std::optional<webrtc::DesktopSize> bounce_resolution_
+      GUARDED_BY_CONTEXT(sequence_checker_);
+  bool bounce_format_observed_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+  // Set once PipeWire confirms the restored target format; cleared on the first
+  // subsequent non-bounce frame so cached bounce frames cannot leak beforehand.
+  bool restored_format_observed_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+  bool pending_resolution_restore_ GUARDED_BY_CONTEXT(sequence_checker_) =
+      false;
+  // Timestamp when target resolution restore (or mid-bounce resize) was
+  // requested; null when no post-restore recovery deadline is armed, and
+  // ignored while `pending_resolution_restore_` is true.
+  base::TimeTicks bounce_restore_requested_time_
+      GUARDED_BY_CONTEXT(sequence_checker_);
+  base::OneShotTimer resolution_restore_timer_
+      GUARDED_BY_CONTEXT(sequence_checker_);
   bool video_capture_started_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
 
   // Emits periodic empty frames when no frames are received from PipeWire (e.g.

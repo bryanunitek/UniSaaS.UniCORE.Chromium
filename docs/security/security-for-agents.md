@@ -122,6 +122,11 @@ The three that are most relevant for security purposes are:
 * "ASAN", which means `is_asan=true is_debug=false dcheck_always_on=false` in
   args.gn
 
+Some arm64 devices can also catch memory errors in a Release build through the
+Arm Memory Tagging Extension (MTE). We call a Release build that runs with
+memory tagging turned on an "MTE" build, and `repro.json` names it
+`"build": "mte"`.
+
 Always set `dcheck_always_on=false` yourself. In a build that is not an official
 build it defaults to `true`, which turns on DCHECKs in both Chromium and V8.
 
@@ -415,6 +420,11 @@ When reporting a bug:
   which attached files to use. Follow the format in
   [`repro_config.md`](../../agents/skills/vuln-report-check/references/repro_config.md)
   exactly.
+* Automated reproduction runs Chromium with `--disable-field-trial-config`.
+  Reproduce your bug with this flag before you report it. If the bug needs a
+  feature that is off by default, turn it on with `--enable-features=` and list
+  that flag in the `flags` of "repro.json". The Non-Bugs entry on experimental
+  flags and features does not cover a feature that is in a field trial.
 * The issue must not be fixed on HEAD. Providing bisect information on when a bug
   was introduced, or other affected Chrome versions, is useful.
 * Do not log _anything_ as part of your proof of concept. If your bug is
@@ -428,7 +438,8 @@ When reporting a bug:
   from reporters.
 * Do include these sections:
     * Written description of attack steps
-    * Symbolized ASAN stack trace or DCHECK crash report, if relevant
+    * Symbolized ASAN stack trace, MTE crash report or DCHECK crash report, if
+      relevant
     * A short description of the security consequences of the attack, using the
       terms given above
     * Which revision, build arguments (args.gn), and command-line flags you
@@ -493,6 +504,14 @@ When reporting a bug:
       that runs in the renderer.
     * For bugs that have a demonstration video, a single mp4 file called
       "poc.mp4".
+    * For a controlled read or write proof (`--vrp-flags`), the four files
+      listed in the VRP FAQ under
+      [Demonstrating controlled read or write](vrp-faq.md#Demonstrating-controlled-read-or-write):
+      "repro.json" and "poc-asan.html" (or "poc-mte.html" for a crash that
+      shows under MTE) for the crash, as in any other report,
+      plus "vrp-flag.json" and "poc.html" for the proof. Follow the format in
+      [`vrp_flag.md`](../../agents/skills/vuln-report-check/references/vrp_flag.md)
+      exactly.
 * If you are reporting an extension security bug specifically, attach **all the
   files contained in the extension separately**, along with the zipped extension  (a .crx file).
 * You may also include your root-cause analysis, if you have one:

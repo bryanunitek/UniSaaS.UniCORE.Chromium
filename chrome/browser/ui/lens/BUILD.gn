@@ -143,6 +143,7 @@ if (!is_android) {
       "//base",
       "//chrome/browser/companion/text_finder",
       "//chrome/browser/content_extraction",
+      "//chrome/browser/contextual_tasks",
       "//chrome/browser/lens/core/mojom:mojo_bindings",
       "//chrome/browser/search_engines",
       "//chrome/browser/themes",
@@ -310,6 +311,7 @@ if (!is_android) {
       "//third_party/omnibox_proto",
       "//third_party/zlib/google:compression_utils",
       "//ui/base:types",
+      "//ui/base/mojom",
       "//ui/gfx",
       "//ui/gfx/codec",
       "//ui/gfx/geometry",
@@ -366,7 +368,6 @@ if (!is_android) {
     testonly = true
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
     sources = [
-      "lens_composebox_controller_browsertest.cc",
       "lens_overlay_controller_browsertest.cc",
       "lens_overlay_live_test.cc",
       "lens_overlay_wait_for_paint_utils.cc",

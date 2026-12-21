@@ -52,8 +52,8 @@ import java.util.function.Supplier;
 
 /**
  * Decides when the download tray shows downloads and builds the models for its rows. Mirrors the
- * desktop download bubble's partial view: once nothing is downloading, every download this window
- * saw complete that the user hasn't acted on yet is listed in a popup anchored to the toolbar
+ * desktop download bubble's partial view: once nothing is downloading, every download completed
+ * this session that the user hasn't acted on yet is listed in a popup anchored to the toolbar
  * button. The button opens the full tray of downloads in progress and recent ones, as desktop's
  * main view.
  */
@@ -92,21 +92,12 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     private final Supplier<@Nullable View> mAnchorSupplier;
     private final BooleanSupplier mIsWindowFocused;
     private final BooleanSupplier mIsIncognitoSelected;
-    private final Runnable mOnActioned;
     private final DownloadTrayDelegate mDelegate;
     private final PopupController mPopupController;
     private final ActionButton mPauseAction;
     private final ActionButton mResumeAction;
     private final ActionButton mRetryAction;
     private final ActionButton mCancelAction;
-
-    /**
-     * Downloads this window saw complete that the user hasn't acted on, as desktop's {@code
-     * !WasActionedOn()}. Their data comes from {@link DownloadStateModel#getRecentEndedItems} when
-     * shown, so ones that have aged out of it count as actioned, as on desktop. These sets and maps
-     * hold at most a few dozen entries (bounded by that list), so array-backed ones suffice.
-     */
-    private final Set<ContentId> mUnactionedIds = new ArraySet<>();
 
     /** The rows in the showing popup by download; empty if no popup is showing. */
     private final Map<ContentId, ListItem> mShownRows = new ArrayMap<>();
@@ -139,7 +130,6 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
      * @param isWindowFocused Whether this is the window the user last focused; only that window
      *     shows popups.
      * @param isIncognitoSelected Whether this window is showing incognito tabs.
-     * @param onActioned Invoked when the user acts on a download from the tray.
      * @param delegate Performs actions that need dependencies outside the download module.
      * @param popupController Shows and dismisses the popup.
      */
@@ -149,7 +139,6 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
             Supplier<@Nullable View> anchorSupplier,
             BooleanSupplier isWindowFocused,
             BooleanSupplier isIncognitoSelected,
-            Runnable onActioned,
             DownloadTrayDelegate delegate,
             PopupController popupController) {
         mContext = context;
@@ -157,7 +146,6 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         mAnchorSupplier = anchorSupplier;
         mIsWindowFocused = isWindowFocused;
         mIsIncognitoSelected = isIncognitoSelected;
-        mOnActioned = onActioned;
         mDelegate = delegate;
         mPopupController = popupController;
         mPauseAction =
@@ -175,7 +163,7 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         mRetryAction =
                 new ActionButton(
                         R.drawable.ic_refresh_24dp,
-                        R.string.download_notification_resume_button,
+                        R.string.try_again,
                         R.string.download_tray_item_retry_accessibility,
                         withActionMetric(Action.RETRY, mModel::resumeDownload));
         mCancelAction =
@@ -202,9 +190,9 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     }
 
     /**
-     * Opens the full tray of this window's recent downloads, or closes it if it is open. As
-     * desktop's main view, listed downloads count as acted on, and with nothing to list the
-     * download history opens instead.
+     * Opens the full tray of this window's recent downloads, or closes it if it is open. Opening
+     * the tray (or the download history, when nothing is listed) marks all completions visible in
+     * this window as acted on.
      *
      * @param openedByTouch Whether the toolbar button click came from a touchscreen.
      */
@@ -235,7 +223,7 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         mShownList = rows;
         mShownRows.putAll(rowsById);
         mIsFullTrayShowing = true;
-        mUnactionedIds.removeAll(rowsById.keySet());
+        mModel.markAllCompletionsActioned(mIsIncognitoSelected.getAsBoolean());
         DownloadTrayMetrics.recordShown(Surface.FULL_TRAY);
         DownloadTrayMetrics.recordFullTrayRowCount(rows.size());
     }
@@ -248,7 +236,9 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     }
 
     private void openDownloadHistory() {
-        mDelegate.showDownloadManager(mIsIncognitoSelected.getAsBoolean());
+        boolean isIncognitoSelected = mIsIncognitoSelected.getAsBoolean();
+        mModel.markAllCompletionsActioned(isIncognitoSelected);
+        mDelegate.showDownloadManager(isIncognitoSelected);
     }
 
     // DownloadStateModel.Observer implementation:
@@ -256,10 +246,12 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     @Override
     public void onItemChanged(OfflineItem item, @Nullable OfflineItem previous) {
         ContentId id = assumeNonNull(item.id); // The model only reports items with ids.
-        boolean completed = item.state == OfflineItemState.COMPLETE && !isDangerous(item);
+        boolean completed =
+                item.state == OfflineItemState.COMPLETE
+                        && DownloadStateModel.isListedWhenEnded(item);
         if (!completed) {
             // Not, or no longer, a completion, e.g. retried or flagged as dangerous.
-            dropCompletion(id);
+            mPendingIds.remove(id);
         }
         ListItem shownRow = mShownRows.get(id);
         if (shownRow != null) {
@@ -275,16 +267,10 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         // The model only caches active downloads, so a null previous means it wasn't active.
         if (previous == null) return;
         // As on desktop, an active download ends when it stops being active or is flagged as
-        // dangerous (desktop counts those as done). Pausing or waiting to auto-resume isn't an
-        // ending: a waiting completion is shown once that download ends.
-        if (DownloadStateModel.isActive(item) && !isDangerous(item)) return;
-
-        // Only a download this window saw in progress that has just completed is shown. It is
-        // remembered even if the window doesn't show it right now, e.g. an incognito download
-        // while regular tabs are shown, so it is listed once the window switches.
-        if (completed) {
-            mUnactionedIds.add(id);
-        }
+        // dangerous (which DownloadStateModel.isActive() excludes, as desktop counts those as
+        // done). Pausing or waiting to auto-resume isn't an ending: a waiting completion is shown
+        // once that download ends.
+        if (DownloadStateModel.isActive(item)) return;
 
         // Downloads this window doesn't show neither open its popup nor hold it back.
         if (!DownloadStateModel.isVisibleInWindow(item, mIsIncognitoSelected.getAsBoolean())) {
@@ -300,7 +286,7 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     @Override
     public void onItemRemoved(ContentId id, @Nullable OfflineItem previous) {
         // E.g. deleted from the Downloads page while its popup is showing.
-        dropCompletion(id);
+        mPendingIds.remove(id);
         removeShownRow(id);
         if (previous != null) {
             // An active download removed, e.g. cancelled, may leave nothing downloading.
@@ -308,10 +294,11 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         }
     }
 
-    /** Drops {@code id} from the un-actioned and pending completions. */
-    private void dropCompletion(ContentId id) {
-        mUnactionedIds.remove(id);
-        mPendingIds.remove(id);
+    @Override
+    public void onCompletionsActioned() {
+        // Drop completions already actioned (e.g. in another window or popup) so they
+        // do not trigger a popup or log a spurious NOTHING_NEW once active downloads finish.
+        mPendingIds.removeIf(id -> !mModel.isCompletionUnactioned(id));
     }
 
     /** Takes {@code id}'s row out of the showing popup, closing it once nothing is left. */
@@ -326,14 +313,12 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
 
     /** Whether the shown popup still lists {@code item}, so its row stays. */
     private boolean shouldKeepShownRow(OfflineItem item) {
-        if (isDangerous(item)) {
-            return false;
-        }
         if (DownloadStateModel.isActive(item)) {
             // Only the full tray lists downloads in progress; the completion popup doesn't.
             return mIsFullTrayShowing;
         }
-        // Ended: completed and interrupted downloads are listed, cancelled and failed ones aren't.
+        // Ended: completed and interrupted non-dangerous downloads are listed; cancelled, failed
+        // and dangerous ones aren't.
         return DownloadStateModel.isListedWhenEnded(item);
     }
 
@@ -363,6 +348,15 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
             return;
         }
 
+        // Check before the anchor so NOTHING_NEW wins over ANCHOR_HIDDEN regardless of whether
+        // the button hides first, while deferring row creation until the anchor is visible.
+        List<OfflineItem> recent = getRecentEndedItems();
+        if (!hasCompletionPopupItem(recent)) {
+            DownloadTrayMetrics.recordCompletionPopupNotShownReason(
+                    CompletionPopupNotShownReason.NOTHING_NEW);
+            return;
+        }
+
         View anchor = mAnchorSupplier.get();
         if (anchor == null || !anchor.isShown()) {
             boolean windowNotVisible =
@@ -377,12 +371,8 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         }
 
         Map<ContentId, ListItem> rowsById = new ArrayMap<>();
-        ModelList rows = buildCompletionPopupRows(rowsById);
-        if (rows.isEmpty()) {
-            DownloadTrayMetrics.recordCompletionPopupNotShownReason(
-                    CompletionPopupNotShownReason.NOTHING_NEW);
-            return;
-        }
+        ModelList rows = new ModelList();
+        addRows(rows, recent, mModel::isCompletionUnactioned, rowsById);
 
         // Showing replaces any previous popup, whose dismissal clears the shown rows, so set them
         // after.
@@ -398,11 +388,14 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         DownloadTrayMetrics.recordShown(Surface.COMPLETION_POPUP);
     }
 
-    /** Builds the completion popup's rows: the un-actioned completions this window shows. */
-    private ModelList buildCompletionPopupRows(Map<ContentId, ListItem> rowsById) {
-        ModelList rows = new ModelList();
-        addRecentRows(rows, mUnactionedIds::contains, rowsById);
-        return rows;
+    /** Returns whether {@code recent} has an un-actioned completion to show. */
+    private boolean hasCompletionPopupItem(List<OfflineItem> recent) {
+        for (OfflineItem item : recent) {
+            if (mModel.isCompletionUnactioned(assumeNonNull(item.id))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -421,7 +414,7 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         ModelList rows = new ModelList();
         Predicate<ContentId> listAll = _ -> true;
         addRows(rows, active, listAll, rowsById);
-        addRecentRows(rows, listAll, rowsById);
+        addRows(rows, getRecentEndedItems(), listAll, rowsById);
         return rows;
     }
 
@@ -435,23 +428,15 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         return Long.compare(b.creationTimeMs, a.creationTimeMs);
     }
 
-    /**
-     * Adds to {@code rows}, while there is room, a row for each of the model's recent ended
-     * downloads that this window shows and {@code shouldList} accepts, most recently started first.
-     */
-    private void addRecentRows(
-            ModelList rows, Predicate<ContentId> shouldList, Map<ContentId, ListItem> rowsById) {
+    /** Returns this window's recent ended downloads, most recently started first. */
+    private List<OfflineItem> getRecentEndedItems() {
         // Re-checked as the window may have switched between regular and incognito since.
-        boolean isIncognitoSelected = mIsIncognitoSelected.getAsBoolean();
-        List<OfflineItem> recent = mModel.getRecentEndedItems(isIncognitoSelected);
-        markNoLongerRecentAsActioned(recent, isIncognitoSelected);
-        addRows(rows, recent, shouldList, rowsById);
+        return mModel.getRecentEndedItems(mIsIncognitoSelected.getAsBoolean());
     }
 
     /**
      * Adds to {@code rows}, while there is room, a row for each of {@code items} that {@code
-     * shouldList} accepts and that isn't dangerous, recording each row's download in {@code
-     * rowsById}.
+     * shouldList} accepts, recording each row's download in {@code rowsById}.
      */
     private void addRows(
             ModelList rows,
@@ -463,34 +448,11 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
                 break;
             }
             ContentId id = assumeNonNull(item.id); // The model only keeps items with ids.
-            if (!shouldList.test(id) || isDangerous(item)) continue;
+            if (!shouldList.test(id)) continue;
             ListItem row = new ListItem(DownloadTrayItemProperties.ROW_TYPE, createItemModel(item));
             rows.add(row);
             rowsById.put(id, row);
         }
-    }
-
-    /**
-     * Marks un-actioned completions that no window lists any more (started over 24 hours ago or
-     * past the cap) as actioned, as desktop does. The other window mode's list is checked too, to
-     * keep those remembered for it, e.g. incognito ones while regular tabs show.
-     *
-     * @param recent The window's recent list for {@code isIncognitoSelected}.
-     * @param isIncognitoSelected Whether the window is showing incognito tabs.
-     */
-    private void markNoLongerRecentAsActioned(
-            List<OfflineItem> recent, boolean isIncognitoSelected) {
-        if (mUnactionedIds.isEmpty()) {
-            return;
-        }
-        Set<ContentId> listedIds = new ArraySet<>();
-        for (OfflineItem item : recent) {
-            listedIds.add(assumeNonNull(item.id));
-        }
-        for (OfflineItem item : mModel.getRecentEndedItems(!isIncognitoSelected)) {
-            listedIds.add(assumeNonNull(item.id));
-        }
-        mUnactionedIds.retainAll(listedIds);
     }
 
     /** Records {@code reason} once if the completion popup is currently showing. */
@@ -504,8 +466,7 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
     private void onOpen(OfflineItem item) {
         DownloadTrayMetrics.recordAction(Action.OPEN);
         recordCompletionPopupClosed(CompletionPopupCloseReason.ITEM_OPENED);
-        mUnactionedIds.remove(item.id);
-        mOnActioned.run();
+        mModel.markCompletionActioned(assumeNonNull(item.id));
         mPopupController.dismiss();
         mDelegate.openItem(item);
     }
@@ -529,17 +490,11 @@ class DownloadTrayMediator implements DownloadStateModel.Observer {
         boolean isIncognitoSelected = mIsIncognitoSelected.getAsBoolean();
         for (OfflineItem active : mModel.getActiveItems()) {
             if (active.state == OfflineItemState.IN_PROGRESS
-                    && !isDangerous(active)
                     && DownloadStateModel.isVisibleInWindow(active, isIncognitoSelected)) {
                 return true;
             }
         }
         return false;
-    }
-
-    /** Whether {@code item} is dangerous and so has its own warning UI instead of the tray. */
-    private static boolean isDangerous(OfflineItem item) {
-        return DownloadUtils.shouldDisplayDownloadAsDangerous(item.dangerType, item.state);
     }
 
     private PropertyModel createItemModel(OfflineItem item) {

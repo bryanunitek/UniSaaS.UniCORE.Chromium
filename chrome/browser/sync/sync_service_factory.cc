@@ -121,8 +121,8 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
 #include "chrome/browser/ntp_customization/ntp_android_custom_background_service_factory.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/device_form_factor.h"
 
 // Must come after other includes, because FromJniType() uses Profile.
@@ -271,9 +271,11 @@ syncer::DataTypeController::TypeVector CreateCommonControllers(
   builder.SetPasswordSenderService(
       PasswordSenderServiceFactory::GetForProfile(profile));
   builder.SetPasswordStore(ProfilePasswordStoreFactory::GetForProfile(
-                               profile, ServiceAccessType::IMPLICIT_ACCESS),
+                               profile, ServiceAccessType::IMPLICIT_ACCESS)
+                               .get(),
                            AccountPasswordStoreFactory::GetForProfile(
-                               profile, ServiceAccessType::IMPLICIT_ACCESS));
+                               profile, ServiceAccessType::IMPLICIT_ACCESS)
+                               .get());
   builder.SetPrefService(profile->GetPrefs());
   builder.SetPrefServiceSyncable(PrefServiceSyncableFromProfile(profile));
   builder.SetTabGroupSyncService(GetTabGroupSyncService(profile));
@@ -664,14 +666,14 @@ SyncServiceFactory::GetDefaultFactory(
 }
 
 #if BUILDFLAG(IS_ANDROID)
-static base::android::ScopedJavaLocalRef<jobject>
+static jni_zero::ScopedJavaLocalRef<jobject>
 JNI_SyncServiceFactory_GetForProfile(JNIEnv* env, Profile* profile) {
   CHECK(profile, base::NotFatalUntil::M163);
 
   syncer::SyncService* sync_service =
       SyncServiceFactory::GetForProfile(profile);
   if (!sync_service) {
-    return base::android::ScopedJavaLocalRef<jobject>();
+    return jni_zero::ScopedJavaLocalRef<jobject>();
   }
   return sync_service->GetJavaObject();
 }

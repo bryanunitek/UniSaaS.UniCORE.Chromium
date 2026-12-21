@@ -24,7 +24,6 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAllowKeyDownInKeyPressListeners);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAncestorThrottleEvaluateRedirectSource);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidDesktopStyleScrollbars);
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidDownloadableFontsMatching);
 #if BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidRestartInputAfterHiddenStateUpdate);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidSpeechRecognitionInProcessAudio);
@@ -85,7 +84,10 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kClankStartupOptimizations);
 #endif  // BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kClearClientCertCacheWithCookies);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kClearPendingUrlOnNonEmptyCompositorFrame);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kClipboardSourceForClosedTab);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCodeCacheDeletionWithoutFilter);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kContentStartupOptimizations);
+CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kWebUICacheStaticResources);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCopyFromSurfaceAlwaysCallCallback);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kCriticalClientHint);
 #if BUILDFLAG(USE_ZYGOTE)
@@ -123,8 +125,14 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kFocusRenderWidgetHostViewAndroidOnMouseDown);
 #endif
 
+#if BUILDFLAG(IS_ANDROID)
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kFontDataServiceAndroid);
+#endif
+
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kFontDataManagerCacheResolvedTypefaces);
+#if BUILDFLAG(IS_WIN)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kFontDataManagerPrewarming);
+#endif
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kFontDataServiceForCSSLocalFonts);
 
 bool IsFontDataServiceEnabled();
@@ -132,6 +140,7 @@ bool IsFontDataServiceEnabled();
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kFrameRoutingCache);
 CONTENT_EXPORT extern const base::FeatureParam<int>
     kFrameRoutingCacheResponseSize;
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kGpuShaderDiskCacheOnlyForOnDiskPartitions);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kGroupNIKByJoiningOrigin);
 #if BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kHidePastePopupOnGSB);
@@ -154,16 +163,14 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kLowPriorityGpuWorkerStream);
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kLocalNetworkAccessForWorkers);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kLocalNetworkAccessForWorkersWarningOnly);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kLocalNetworkAccessForNavigationalPreloading);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kLocalNetworkAccessForNavigations);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kLocalNetworkAccessForNavigationsWarningOnly);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kLocalNetworkAccessForSubframeNavigations);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kLocalNetworkAccessForSubframeNavigationsWarningOnly);
-CONTENT_EXPORT BASE_DECLARE_FEATURE(
-    kLocalNetworkAccessForFencedFrameNavigations);
-CONTENT_EXPORT BASE_DECLARE_FEATURE(
-    kLocalNetworkAccessForFencedFrameNavigationsWarningOnly);
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kMainFrameProcessReuseAllowDevToolsAttached);
@@ -175,6 +182,9 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kMojoDedicatedThread);
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNavigationFastFetchDryRun);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNavigationThrottleRunner2);
+#if BUILDFLAG(IS_ANDROID)
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kOffThreadAndroidTtsBinding);
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kPermissionsPolicyVerificationInContent);
@@ -208,6 +218,7 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kReloadHiddenTabsWithCrashedSubframes);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kPreferWarmRendererProcess);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kReusePrerenderingProcessForMainFrames);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kReuseShardProcessAtLimit);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kReplaceInitialEntryForReload);
 #if BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kRestrictOrientationLockToPhones);
@@ -220,9 +231,10 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kSandboxedProcessServiceLimitOnAndroid);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kScrollAfterOSKViewportShrinkFix);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kScrollFocusedNodeOnOSKViewportReshrink);
 #endif
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kSanitizeLocationHeadersDuringNavigation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSanitizeFailedSubframeNavigationUrls);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSanitizeOriginalUrlDuringNavigation);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kSanitizeRedirectParamsDuringNavigation);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kSeedChildFrameSizeFromEmbedderOnly);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kServiceWorkerAvoidMainThreadForInitialization);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
@@ -248,6 +260,7 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kServiceWorkerInlineRequestTimeouts);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kServiceWorkerVerifyMainScriptUrl);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kServiceWorkerSoftUpdateOnFunctionalEvent);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kServiceWorkerStrictContextValidation);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kSessionHistoryKeepInitiatorOnSameDocument);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSessionHistoryUseFrameCommittedEntry);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kSharedWorkerSecureContextDerivationFromBrowser);

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/autofill/chrome_autofill_client.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,22 +13,27 @@
 
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/autofill_entity_data_manager_factory.h"
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
+#include "chrome/browser/autofill/sms_otp_service_factory.h"
 #include "chrome/browser/autofill/ui/ui_util.h"
 #include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
 #include "chrome/browser/ssl/chrome_security_state_util.h"
+#include "chrome/browser/ssl/stateful_ssl_host_state_delegate_factory.h"
 #include "chrome/browser/ui/autofill/autofill_popup_controller_impl.h"
 #include "chrome/browser/ui/autofill/chrome_autofill_client_test_api.h"
 #include "chrome/browser/ui/autofill/edit_address_profile_dialog_controller_impl.h"
@@ -39,8 +45,10 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "chrome/test/base/testing_profile.h"
 #include "chrome/test/user_education/mock_browser_user_education_interface.h"
 #include "components/autofill/content/browser/autofill_test_util.h"
+#include "components/autofill/content/browser/content_autofill_driver.h"
 #include "components/autofill/content/browser/test_autofill_client_injector.h"
 #include "components/autofill/content/browser/test_autofill_driver_injector.h"
 #include "components/autofill/content/browser/test_content_autofill_driver.h"
@@ -68,25 +76,37 @@
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/autofill_test_util.h"
+#include "components/autofill/core/common/form_data.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/device_reauth/mock_device_auth_availability_checker.h"
 #include "components/feature_engagement/public/feature_constants.h"
+#include "components/keyed_service/core/keyed_service.h"
+#include "components/one_time_tokens/core/browser/fake_sms_otp_service.h"
+#include "components/one_time_tokens/core/browser/one_time_token.h"
+#include "components/one_time_tokens/core/browser/one_time_token_type.h"
+#include "components/one_time_tokens/core/browser/util/expiring_subscription.h"
 #include "components/password_manager/core/browser/features/password_features.h"
 #include "components/personal_context/core/personal_context_eligibility_service.h"
 #include "components/personal_context/core/personal_context_types.h"
 #include "components/prefs/pref_service.h"
+#include "components/security_interstitials/content/stateful_ssl_host_state_delegate.h"
 #include "components/security_state/core/security_state.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
+#include "content/public/browser/back_forward_cache.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/ssl_status.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
+#include "content/public/common/content_features.h"
 #include "content/public/common/page_type.h"
+#include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/test_utils.h"
@@ -95,6 +115,7 @@
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/base/net_errors.h"
 #include "net/cert/cert_status_flags.h"
+#include "net/cert/x509_certificate.h"
 #include "net/test/cert_test_util.h"
 #include "net/test/test_data_directory.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -118,6 +139,8 @@
 #include "components/autofill/core/browser/ui/autofill_ai/entity_attribute_update_details.h"
 #include "components/autofill/core/browser/ui/autofill_tapjacking_protector.h"
 #include "components/autofill/core/browser/ui/mock_autofill_tapjacking_protector.h"
+#include "ui/android/test_view_android_delegate.h"
+#include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
 #else  // BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/account_settings/account_setting_service_factory.h"
@@ -782,17 +805,6 @@ class ChromeAutofillClientGeminiEnterpriseTest
       glic::GlicProvider::kGeminiEnterprise};
 };
 
-// Autofill doesn't report Gemini Enterprise as Glic enabled.
-TEST_F(ChromeAutofillClientGeminiEnterpriseTest, GlicEntryPointsDisabled) {
-  glic::MockGlicKeyedService* mock_glic_service = SetUpMockGlicKeyedService();
-  ASSERT_TRUE(mock_glic_service);
-  ASSERT_TRUE(glic::GlicEnabling::IsEnabledForProfile(profile()));
-  ASSERT_EQ(glic::GetGlicProviderSpec(profile()).GetSettingsSectionId(),
-            glic::kGeminiEnterpriseSettingsSectionId);
-
-  EXPECT_FALSE(client()->IsGlicEnabled());
-}
-
 // Gemini Enterprise consent isn't reported to Autofill as Gemini in Chrome
 // consent.
 TEST_F(ChromeAutofillClientGeminiEnterpriseTest, GlicConsentNotReported) {
@@ -929,8 +941,11 @@ class ChromeAutofillClientActorCriticalActionLoggingTest
 // are logged as critical actions.
 TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
        OnActorTaskStateChange_GlicTaskLogsCriticalActions) {
-  StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
-                                       "conversation-123"));
+  StartTaskOnTab(actor::TaskSourceInfo(
+      actor::TaskSourceInfo::Client::kGlic,
+      actor::TaskSourceInfo::Conversation{
+          actor::TaskSourceInfo::Conversation::Provider::kGemini,
+          "conversation-123"}));
 
   ASSERT_TRUE(active_actor_task());
   EXPECT_TRUE(active_actor_task()->should_log_critical_actions);
@@ -941,8 +956,8 @@ TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
 // actions, while the tab stays in actor mode.
 TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
        OnActorTaskStateChange_UnsupportedTaskSourceDoesNotLogCriticalActions) {
-  StartTaskOnTab(actor::TaskSourceInfo(
-      actor::TaskSourceInfo::Client::kExperimentalActor, std::nullopt));
+  StartTaskOnTab(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kExperimentalActor));
 
   ASSERT_TRUE(active_actor_task());
   EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
@@ -956,8 +971,70 @@ TEST_F(
     OnActorTaskStateChange_SkipHistoryRecordingDisablesCriticalActionLogging) {
   actor::ActorTaskOptions options;
   options.skip_history_recording = true;
-  StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
-                                       "conversation-123"),
+  StartTaskOnTab(actor::TaskSourceInfo(
+                     actor::TaskSourceInfo::Client::kGlic,
+                     actor::TaskSourceInfo::Conversation{
+                         actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                         "conversation-123"}),
+                 std::move(options));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
+}
+
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_ReadsConversationIdFromTaskSourceInfo) {
+  StartTaskOnTab(actor::TaskSourceInfo(
+      actor::TaskSourceInfo::Client::kGlic,
+      actor::TaskSourceInfo::Conversation{
+          actor::TaskSourceInfo::Conversation::Provider::kGemini,
+          "conversation-123"}));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_EQ(active_actor_task()->conversation_id, "conversation-123");
+}
+
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_LeavesConversationIdEmptyWhenUnset) {
+  StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_TRUE(active_actor_task()->conversation_id.empty());
+}
+
+TEST_F(
+    ChromeAutofillClientActorCriticalActionLoggingTest,
+    OnActorTaskStateChange_BrowserActuatorTaskWithConversationLogsCriticalActions) {
+  StartTaskOnTab(actor::TaskSourceInfo(
+      actor::TaskSourceInfo::Client::kBrowserActuator,
+      actor::TaskSourceInfo::Conversation{
+          actor::TaskSourceInfo::Conversation::Provider::kGemini,
+          "conversation-123"}));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_TRUE(active_actor_task()->should_log_critical_actions);
+}
+
+TEST_F(
+    ChromeAutofillClientActorCriticalActionLoggingTest,
+    OnActorTaskStateChange_BrowserActuatorTaskWithoutConversationDisablesCriticalActionLogging) {
+  StartTaskOnTab(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kBrowserActuator));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
+}
+
+TEST_F(
+    ChromeAutofillClientActorCriticalActionLoggingTest,
+    OnActorTaskStateChange_BrowserActuatorSkipHistoryRecordingDisablesCriticalActionLogging) {
+  actor::ActorTaskOptions options;
+  options.skip_history_recording = true;
+  StartTaskOnTab(actor::TaskSourceInfo(
+                     actor::TaskSourceInfo::Client::kBrowserActuator,
+                     actor::TaskSourceInfo::Conversation{
+                         actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                         "conversation-123"}),
                  std::move(options));
 
   ASSERT_TRUE(active_actor_task());
@@ -1575,6 +1652,299 @@ TEST_F(ChromeAutofillClientTest, GetOtpCoordinator_FeatureDisabled) {
   EXPECT_EQ(client()->GetOtpCoordinator(), nullptr);
 }
 
+// Tests that `IsSoftKeyboardVisible()` reflects the window's soft-keyboard
+// visibility on Android when attached to a window with a container view
+// (returning false when detached or without a container view), and returns
+// false on non-Android platforms.
+TEST_F(ChromeAutofillClientTest, IsSoftKeyboardVisible) {
+#if BUILDFLAG(IS_ANDROID)
+  ui::ViewAndroid* view = web_contents()->GetNativeView();
+  ASSERT_TRUE(view);
+
+  // Returns false when detached from a `WindowAndroid`.
+  ASSERT_EQ(view->GetWindowAndroid(), nullptr);
+  EXPECT_FALSE(client()->IsSoftKeyboardVisible());
+
+  std::unique_ptr<ui::WindowAndroid::ScopedWindowAndroidForTesting> window =
+      ui::WindowAndroid::CreateForTesting();
+  window->get()->AddChild(view);
+  window->SetSoftKeyboardVisible(true);
+
+  // Returns false when attached to a window without a container view.
+  EXPECT_FALSE(client()->IsSoftKeyboardVisible());
+
+  // Reflects the window's soft-keyboard visibility once a container view is
+  // attached.
+  ui::TestViewAndroidDelegate delegate;
+  delegate.SetupTestDelegate(view);
+  EXPECT_TRUE(client()->IsSoftKeyboardVisible());
+
+  window->SetSoftKeyboardVisible(false);
+  EXPECT_FALSE(client()->IsSoftKeyboardVisible());
+
+  window->SetSoftKeyboardVisible(true);
+  EXPECT_TRUE(client()->IsSoftKeyboardVisible());
+
+  // Detach the view, verify visibility reverts to false, and clear the test
+  // delegate before local `delegate` and `window` are destroyed.
+  view->RemoveFromParent();
+  EXPECT_FALSE(client()->IsSoftKeyboardVisible());
+  view->SetDelegate(nullptr);
+#else
+  EXPECT_FALSE(client()->IsSoftKeyboardVisible());
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
+class CountingFakeSmsOtpService : public one_time_tokens::FakeSmsOtpService {
+ public:
+  // one_time_tokens::SmsOtpService:
+  void GetRecentOneTimeTokens(Callback callback) override {
+    ++get_recent_calls_;
+    FakeSmsOtpService::GetRecentOneTimeTokens(std::move(callback));
+  }
+
+  one_time_tokens::ExpiringSubscription Subscribe(
+      base::Time expiration,
+      Callback callback,
+      base::OnceClosure expiration_callback) override {
+    ++subscribe_calls_;
+    return FakeSmsOtpService::Subscribe(expiration, std::move(callback),
+                                        std::move(expiration_callback));
+  }
+
+  size_t subscribe_calls() const { return subscribe_calls_; }
+  size_t get_recent_calls() const { return get_recent_calls_; }
+
+ private:
+  size_t subscribe_calls_ = 0;
+  size_t get_recent_calls_ = 0;
+};
+
+class ChromeAutofillClientOtpListeningTestBase
+    : public ChromeAutofillClientTest {
+ protected:
+  TestingProfile::TestingFactories GetTestingFactories() const override {
+    TestingProfile::TestingFactories factories =
+        ChromeAutofillClientTest::GetTestingFactories();
+    factories.emplace_back(
+        SmsOtpServiceFactory::GetInstance(),
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
+          return std::make_unique<CountingFakeSmsOtpService>();
+        }));
+    return factories;
+  }
+
+  CountingFakeSmsOtpService& sms_otp_service() {
+    return *static_cast<CountingFakeSmsOtpService*>(
+        SmsOtpServiceFactory::GetForProfile(profile()));
+  }
+
+  void AddOtpFormToMainFrame() {
+    ContentAutofillDriver* main_driver = driver(main_rfh());
+    ASSERT_TRUE(main_driver);
+    FormData form = CreateFormDataForRenderFrameHost(
+        *main_rfh(),
+        {CreateTestFormField("OTP", "otp", "", FormControlType::kInputText,
+                             "one-time-code")});
+    TestAutofillManagerWaiter waiter(main_driver->GetAutofillManager(),
+                                     {AutofillManagerEvent::kFormsSeen});
+    main_driver->renderer_events().FormsSeen(/*updated_forms=*/{form},
+                                             /*removed_forms=*/{});
+    ASSERT_TRUE(waiter.Wait(/*num_expected_relevant_events=*/1));
+  }
+
+  void NavigateCrossOriginAndExpectPreviousInBFCache(
+      const GURL& destination,
+      content::GlobalRenderFrameHostId previous_rfh_id) {
+    content::NavigationSimulator::NavigateAndCommitFromBrowser(web_contents(),
+                                                               destination);
+    content::RenderFrameHost* cached_rfh =
+        content::RenderFrameHost::FromID(previous_rfh_id);
+    ASSERT_TRUE(cached_rfh);
+    ASSERT_EQ(cached_rfh->GetLifecycleState(),
+              content::RenderFrameHost::LifecycleState::kInBackForwardCache);
+  }
+
+  void MakeCurrentEntryHaveActiveMixedContent() {
+    content::NavigationEntry* const entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    ASSERT_NE(entry, nullptr);
+    entry->GetSSL().certificate =
+        net::ImportCertFromFile(net::GetTestCertsDirectory(), "ok_cert.pem");
+    ASSERT_NE(entry->GetSSL().certificate, nullptr);
+    entry->GetSSL().content_status = content::SSLStatus::RAN_INSECURE_CONTENT;
+  }
+
+  void MakeCurrentEntryHaveCertError() {
+    content::NavigationEntry* const entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    ASSERT_NE(entry, nullptr);
+    entry->GetSSL().certificate =
+        net::ImportCertFromFile(net::GetTestCertsDirectory(), "ok_cert.pem");
+    ASSERT_NE(entry->GetSSL().certificate, nullptr);
+    entry->GetSSL().cert_status = net::CERT_STATUS_DATE_INVALID;
+  }
+};
+
+class ChromeAutofillClientOtpListeningTest
+    : public ChromeAutofillClientOtpListeningTestBase {
+ public:
+  ChromeAutofillClientOtpListeningTest() {
+    feature_list_.InitWithFeaturesAndParameters(
+        content::GetDefaultEnabledBackForwardCacheFeaturesForTesting(
+            {{features::kAutofillOtpCoordinator, {}}}),
+        content::GetDefaultDisabledBackForwardCacheFeaturesForTesting());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+class ChromeAutofillClientOtpSameRfhNavigationTest
+    : public ChromeAutofillClientOtpListeningTestBase {
+ public:
+  ChromeAutofillClientOtpSameRfhNavigationTest() {
+    feature_list_.InitWithFeatures(
+        {features::kAutofillOtpCoordinator},
+        {::features::kBackForwardCache, ::features::kRenderDocument});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that restoring an HTTPS OTP page from BFCache after visiting an HTTP
+// page resumes SMS OTP listening once `DidFinishNavigation()` commits the
+// restored page and updates `IsContextSecure()`.
+TEST_F(ChromeAutofillClientOtpListeningTest,
+       ResumesOtpListeningAfterBFCacheRestoreFromHttp) {
+  if (!content::BackForwardCache::IsBackForwardCacheFeatureEnabled()) {
+    GTEST_SKIP() << "BackForwardCache is disabled.";
+  }
+
+  NavigateAndCommit(GURL("https://a.test/otp.html"));
+  ASSERT_TRUE(client()->IsContextSecure());
+
+  const content::GlobalRenderFrameHostId https_rfh_id =
+      main_rfh()->GetGlobalId();
+  ASSERT_NO_FATAL_FAILURE(AddOtpFormToMainFrame());
+  ASSERT_EQ(sms_otp_service().num_subscribers(), 1u);
+
+  // Navigate cross-origin to a plaintext HTTP page so the HTTPS frame enters
+  // BFCache and `IsContextSecure()` becomes false.
+  ASSERT_NO_FATAL_FAILURE(NavigateCrossOriginAndExpectPreviousInBFCache(
+      GURL("http://b.test/other.html"), https_rfh_id));
+  ASSERT_FALSE(client()->IsContextSecure());
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 0u);
+
+  // Navigating back restores the HTTPS frame from BFCache;
+  // `DidFinishNavigation()` reconciles listening after commit.
+  content::NavigationSimulator::GoBack(web_contents());
+  ASSERT_EQ(main_rfh()->GetGlobalId(), https_rfh_id);
+  ASSERT_TRUE(client()->IsContextSecure());
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 1u);
+}
+
+// Tests that restoring an insecure HTTPS OTP page from BFCache after visiting a
+// secure HTTPS page does not create any transient SMS OTP subscription or
+// fetch cached tokens during `kInactive -> kActive` before
+// `DidFinishNavigation()` commits.
+TEST_F(ChromeAutofillClientOtpListeningTest,
+       BFCacheRestoreToInsecureHttpsDoesNotTransientlySubscribe) {
+  if (!content::BackForwardCache::IsBackForwardCacheFeatureEnabled()) {
+    GTEST_SKIP() << "BackForwardCache is disabled.";
+  }
+
+  NavigateAndCommit(GURL("https://a.test/otp.html"));
+  ASSERT_NO_FATAL_FAILURE(MakeCurrentEntryHaveCertError());
+  ASSERT_FALSE(client()->IsContextSecure());
+
+  const content::GlobalRenderFrameHostId insecure_https_rfh_id =
+      main_rfh()->GetGlobalId();
+  ASSERT_NO_FATAL_FAILURE(AddOtpFormToMainFrame());
+  ASSERT_EQ(sms_otp_service().num_subscribers(), 0u);
+
+  // Navigate cross-origin to a secure HTTPS page so the insecure HTTPS frame
+  // enters BFCache while `IsContextSecure()` becomes true, and populate a
+  // cached SMS OTP in the service.
+  ASSERT_NO_FATAL_FAILURE(NavigateCrossOriginAndExpectPreviousInBFCache(
+      GURL("https://b.test/other.html"), insecure_https_rfh_id));
+  ASSERT_TRUE(client()->IsContextSecure());
+  sms_otp_service().SimulateOtpArrived(
+      one_time_tokens::OneTimeToken(one_time_tokens::OneTimeTokenType::kSmsOtp,
+                                    "654321", base::TimeTicks::Now()));
+
+  const size_t subscribe_calls_before = sms_otp_service().subscribe_calls();
+  const size_t get_recent_calls_before = sms_otp_service().get_recent_calls();
+
+  // Navigating back restores the insecure HTTPS frame while the committed entry
+  // still reflects `https://b.test/` during `kInactive -> kActive`, then
+  // commits and fires `DidFinishNavigation()`. Neither step should subscribe or
+  // query recent tokens.
+  content::NavigationSimulator::GoBack(web_contents());
+  ASSERT_EQ(main_rfh()->GetGlobalId(), insecure_https_rfh_id);
+  ASSERT_FALSE(client()->IsContextSecure());
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 0u);
+  EXPECT_EQ(sms_otp_service().subscribe_calls(), subscribe_calls_before);
+  EXPECT_EQ(sms_otp_service().get_recent_calls(), get_recent_calls_before);
+}
+
+// Tests that `DidChangeVisibleSecurityState()` tears down active SMS OTP
+// listening when a committed HTTPS page becomes insecure mid-page without a
+// navigation, and does not renew or query existing subscriptions while still
+// secure.
+TEST_F(
+    ChromeAutofillClientOtpListeningTest,
+    DidChangeVisibleSecurityStateDropsOtpListeningWhenContextBecomesInsecure) {
+  NavigateAndCommit(GURL("https://a.test/otp.html"));
+  ASSERT_TRUE(client()->IsContextSecure());
+  ASSERT_NO_FATAL_FAILURE(AddOtpFormToMainFrame());
+  ASSERT_EQ(sms_otp_service().num_subscribers(), 1u);
+
+  // Repeated notifications on a still-secure page neither re-subscribe nor
+  // re-query recent tokens.
+  const size_t subscribe_calls_before = sms_otp_service().subscribe_calls();
+  const size_t get_recent_calls_before = sms_otp_service().get_recent_calls();
+  web_contents()->DidChangeVisibleSecurityState();
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 1u);
+  EXPECT_EQ(sms_otp_service().subscribe_calls(), subscribe_calls_before);
+  EXPECT_EQ(sms_otp_service().get_recent_calls(), get_recent_calls_before);
+
+  // Downgrading the committed entry mid-page drops active OTP listening.
+  ASSERT_NO_FATAL_FAILURE(MakeCurrentEntryHaveActiveMixedContent());
+  ASSERT_FALSE(client()->IsContextSecure());
+  web_contents()->DidChangeVisibleSecurityState();
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 0u);
+}
+
+// Tests that a same-RFH cross-document navigation from an insecure HTTPS OTP
+// page to a secure page does not transiently start OTP subscriptions for the
+// outgoing document's stale cached form before driver reset.
+TEST_F(ChromeAutofillClientOtpSameRfhNavigationTest,
+       SameRfhNavigationFromInsecureOtpPageToSecurePageDoesNotSubscribe) {
+  NavigateAndCommit(GURL("https://a.test/otp.html"));
+  ASSERT_NO_FATAL_FAILURE(MakeCurrentEntryHaveActiveMixedContent());
+  ASSERT_FALSE(client()->IsContextSecure());
+
+  const content::GlobalRenderFrameHostId initial_rfh_id =
+      main_rfh()->GetGlobalId();
+  ASSERT_NO_FATAL_FAILURE(AddOtpFormToMainFrame());
+  ASSERT_EQ(sms_otp_service().num_subscribers(), 0u);
+
+  const size_t subscribe_calls_before = sms_otp_service().subscribe_calls();
+  const size_t get_recent_calls_before = sms_otp_service().get_recent_calls();
+
+  // Navigate cross-document within the same origin so the RFH is reused while
+  // the new committed entry becomes secure.
+  NavigateAndCommit(GURL("https://a.test/other.html"));
+  ASSERT_EQ(main_rfh()->GetGlobalId(), initial_rfh_id);
+  ASSERT_TRUE(client()->IsContextSecure());
+  EXPECT_EQ(sms_otp_service().num_subscribers(), 0u);
+  EXPECT_EQ(sms_otp_service().subscribe_calls(), subscribe_calls_before);
+  EXPECT_EQ(sms_otp_service().get_recent_calls(), get_recent_calls_before);
+}
+
 class ChromeAutofillClientReauthAvailabilityTest : public testing::Test {
  protected:
   using CheckerFactory =
@@ -1798,6 +2168,106 @@ TEST_F(ChromeAutofillClientTest,
   EXPECT_TRUE(client()->IsContextSecure());
   EXPECT_EQ(client()->GetSecurityLevelForUmaHistograms(),
             security_state::SECURE);
+}
+
+class ChromeAutofillClientCertErrorExceptionTest
+    : public ChromeAutofillClientTest {
+ protected:
+  void SetUp() override {
+    ChromeAutofillClientTest::SetUp();
+    cert_ =
+        net::ImportCertFromFile(net::GetTestCertsDirectory(), "ok_cert.pem");
+    ASSERT_TRUE(cert_);
+  }
+
+  StatefulSSLHostStateDelegate& ssl_delegate() {
+    return *StatefulSSLHostStateDelegateFactory::GetForProfile(profile());
+  }
+
+  content::StoragePartition* storage_partition() {
+    return main_rfh()->GetStoragePartition();
+  }
+
+  void AllowCertErrorForHost(const std::string& host) {
+    ssl_delegate().AllowCert(host, *cert_, net::ERR_CERT_DATE_INVALID,
+                             storage_partition());
+  }
+
+  // Commits `url` with a valid certificate, so that its security level is
+  // SECURE.
+  void NavigateWithValidCert(const GURL& url) {
+    NavigateAndCommit(url);
+    content::NavigationEntry* const entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    ASSERT_NE(entry, nullptr);
+    entry->GetSSL().certificate = cert_;
+    ASSERT_EQ(chrome_security_state::GetCommittedSecurityLevel(web_contents()),
+              security_state::SECURE);
+  }
+
+  scoped_refptr<net::X509Certificate> cert_;
+};
+
+// Tests that a host with an active or revoked same-session certificate allow
+// exception is not a secure context, even if the committed entry carries a
+// valid certificate, while unrelated hosts remain unaffected.
+TEST_F(ChromeAutofillClientCertErrorExceptionTest, ActiveAndRevokedException) {
+  const GURL affected_url("https://bad.example.test/form.html");
+  NavigateWithValidCert(affected_url);
+  EXPECT_TRUE(client()->IsContextSecure());
+
+  AllowCertErrorForHost(affected_url.GetHost());
+  EXPECT_FALSE(client()->IsContextSecure());
+
+  // Revoking the stored exception (e.g. after a valid-TLS subresource load)
+  // must not re-enable payments filling for this session.
+  ssl_delegate().RevokeUserAllowExceptions(affected_url.GetHost());
+  ASSERT_FALSE(ssl_delegate().HasCertAllowException(affected_url.GetHost(),
+                                                    storage_partition()));
+  EXPECT_FALSE(client()->IsContextSecure());
+
+  NavigateWithValidCert(GURL("https://other.example.test/form.html"));
+  EXPECT_TRUE(client()->IsContextSecure());
+}
+
+// Tests that HTTPS-First Mode HTTP allowlist entries do not count as
+// certificate exceptions.
+TEST_F(ChromeAutofillClientCertErrorExceptionTest, HttpAllowlistIgnored) {
+  const GURL url("https://http-allowed.example.test/form.html");
+  NavigateWithValidCert(url);
+  ssl_delegate().AllowHttpForHost(url.GetHost(), storage_partition());
+  EXPECT_TRUE(client()->IsContextSecure());
+}
+
+// Tests the scenario of crbug.com/596289882: An opener-written `about:blank`
+// popup inherits the origin of a host with a certificate exception and has
+// its URL rewritten to HTTPS via the History API. Its entry has an empty
+// `SSLStatus`, so its security level is NONE rather than DANGEROUS.
+TEST_F(ChromeAutofillClientCertErrorExceptionTest, InheritedPopup) {
+  const GURL affected_url("https://bad.example.test/form.html");
+  NavigateAndCommit(affected_url);
+  content::NavigationEntry* const entry =
+      web_contents()->GetController().GetLastCommittedEntry();
+  ASSERT_NE(entry, nullptr);
+  entry->GetSSL() = content::SSLStatus();
+  ASSERT_EQ(chrome_security_state::GetCommittedSecurityLevel(web_contents()),
+            security_state::NONE);
+  EXPECT_TRUE(client()->IsContextSecure());
+
+  AllowCertErrorForHost(affected_url.GetHost());
+  EXPECT_FALSE(client()->IsContextSecure());
+}
+
+// Tests that disabling `kAutofillBlockCertErrorExceptions` restores the
+// previous behavior.
+TEST_F(ChromeAutofillClientCertErrorExceptionTest, KillSwitch) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kAutofillBlockCertErrorExceptions);
+  const GURL affected_url("https://bad.example.test/form.html");
+  NavigateWithValidCert(affected_url);
+  AllowCertErrorForHost(affected_url.GetHost());
+  EXPECT_TRUE(client()->IsContextSecure());
 }
 
 #if !BUILDFLAG(IS_ANDROID)

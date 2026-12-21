@@ -345,6 +345,10 @@ bool FakeDownloadItem::IsPaused() const {
   return false;
 }
 
+bool FakeDownloadItem::IsResuming() const {
+  return false;
+}
+
 bool FakeDownloadItem::AllowMetered() const {
   NOTREACHED();
 }
@@ -439,6 +443,10 @@ base::FilePath FakeDownloadItem::GetTemporaryFilePath() const {
 }
 
 base::FilePath FakeDownloadItem::GetFileNameToReportUser() const {
+  NOTREACHED();
+}
+
+base::FilePath FakeDownloadItem::GetDisplayName() const {
   NOTREACHED();
 }
 

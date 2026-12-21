@@ -17,38 +17,41 @@
 
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
-#include "base/containers/fixed_flat_set.h"
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_span.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
-#include "base/strings/string_util.h"
-#include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
-#include "base/types/expected_macros.h"
+#include "base/trace_event/trace_event.h"
 #include "base/values.h"
+#include "build/build_config.h"
+#include "remoting/base/perfetto_trace_config.h"
+#include "remoting/base/perfetto_tracing.h"
 #include "remoting/codec/encoder_bitrate_filter.h"
 #include "remoting/codec/utils.h"
 #include "remoting/codec/webrtc_video_encoder_av1.h"
 #include "remoting/codec/webrtc_video_encoder_vpx.h"
+#include "remoting/test/benchmark_profiler.h"
+#include "remoting/test/frame_generator/composite_workflow_frame_generator.h"
 #include "remoting/test/frame_generator/differ_frame_generator.h"
 #include "remoting/test/frame_generator/file_frame_generator.h"
 #include "remoting/test/frame_generator/headless_frame_generator.h"
+#include "remoting/test/video_benchmark_config.h"
 #include "third_party/libyuv/include/libyuv/compare.h"
 #include "third_party/webrtc/api/environment/environment_factory.h"
 #include "third_party/webrtc/api/scoped_refptr.h"
@@ -65,54 +68,31 @@ namespace remoting {
 
 namespace {
 
-constexpr int kDefaultFrames = 100;
-constexpr double kDefaultFps = 30.0;
+constexpr char kHelpSwitch[] = "help";
+constexpr char kTraceDirKey[] = "trace_dir";
 
 // Matches `kKeepAliveInterval` in `WebrtcVideoEncoderWrapper`: once quality
 // top-off completes (`top_off_active_ == false`), zero-damage frames are
 // dropped until `kKeepAliveInterval` of simulated stream time has elapsed.
 constexpr base::TimeDelta kKeepAliveInterval = base::Seconds(2);
 
-enum class Codec {
-  kAv1,
-  kVp8,
-  kVp9,
-};
+using Codec = VideoBenchmarkCodec;
+using Profile = VideoBenchmarkProfile;
+using ColorSpace = VideoBenchmarkColorSpace;
+using EncoderConfig = VideoBenchmarkEncoderConfig;
 
-enum class Profile {
-  k0,
-  k1,
-};
-
-enum class ColorSpace {
-  kI420,
-  kI444,
-};
-
-struct EncoderConfig {
-  std::string name;
-  Codec codec = Codec::kAv1;
-  Profile profile = Profile::k0;
-  ColorSpace color_space = ColorSpace::kI420;
-  int encoder_speed = WebrtcVideoEncoderAV1::kDefaultEncoderSpeed;
-  bool use_active_map = false;
-  int bitrate_kbps = 0;
-};
-
-struct BenchmarkConfig {
-  int frames = kDefaultFrames;
-  double fps = kDefaultFps;
-  int bitrate_kbps = 0;
-  std::vector<webrtc::DesktopSize> sizes;
-  std::vector<std::string> scenarios;
-  std::vector<EncoderConfig> encoders;
-  base::FilePath frame_dir;
-  base::FilePath chrome_path;
-  base::FilePath output_json_path;
+struct BenchmarkConfig : public VideoBenchmarkConfig {
+  base::FilePath trace_dir;
+  base::FilePath trace_file_path;
+  std::string trace_categories{test::kDefaultBenchmarkTraceCategories};
+  // Non-owning file descriptors for `perf record --control`; `-1` indicates
+  // unset/disabled. `perf_ctl_ack_fd` is only used when `perf_ctl_fd >= 0`.
+  int perf_ctl_fd = -1;
+  int perf_ctl_ack_fd = -1;
 };
 
 struct RuntimeParams {
-  double fps = kDefaultFps;
+  double fps = 0.0;
   webrtc::DesktopSize size;
   std::string scenario;
 };
@@ -148,6 +128,8 @@ struct RunResults {
   int64_t updated_pixels = 0;
   std::vector<FrameMetric> frame_metrics;
   QualityStats quality_stats;
+  base::FilePath trace_path;
+  size_t trace_bytes = 0;
 };
 
 struct LatencyStats {
@@ -173,32 +155,6 @@ struct QuantizerStats {
   int min_qp = 0;
   int max_qp = 0;
 };
-
-std::string CodecToString(Codec codec) {
-  switch (codec) {
-    case Codec::kAv1:
-      return "av1";
-    case Codec::kVp8:
-      return "vp8";
-    case Codec::kVp9:
-      return "vp9";
-  }
-}
-
-std::string DefaultEncoderName(const EncoderConfig& config) {
-  int profile_num = (config.profile == Profile::k1) ? 1 : 0;
-  switch (config.codec) {
-    case Codec::kAv1:
-      return base::StringPrintf("av1_p%d_s%d_%s", profile_num,
-                                config.encoder_speed,
-                                config.use_active_map ? "am" : "no_am");
-    case Codec::kVp9:
-      return base::StringPrintf("vp9_p%d_s%d", profile_num,
-                                config.encoder_speed);
-    case Codec::kVp8:
-      return "vp8_p0";
-  }
-}
 
 // Returns the target bitrate (in kbps) for a benchmark run. If an explicit
 // bitrate was configured (via the top-level or per-encoder JSON "bitrate_kbps"
@@ -301,127 +257,6 @@ QuantizerStats ComputeQuantizerStats(const std::vector<int>& quantizers) {
   return stats;
 }
 
-// Generates a composite real-world desktop workflow sequence
-// ("desktop_workflow") that transitions through 6 consecutive regimes on a
-// single persistent encoder instance:
-//   1. Idle desktop (desktop_clock, 0..20%): initial keyframe, quality top-off,
-//      and post-top-off idle empty-frame throttling (plus 1 Hz <2.5% clock
-//      ticks when frames / fps > 5, e.g. frames >= 180 at 30 FPS).
-//   2. App launch & vertical scroll (scroll_vertical, 20..45%).
-//   3. Reading pause / simulated top-off (45..55%): repeats the final frame of
-//      phase 2 so DifferFrameGenerator emits an empty updated_region(). While
-//      top_off_active_ is true, EncoderBenchmark passes clear_active_map =
-//      false to simulate WebrtcVideoEncoderWrapper::ExtrapolateFrame() top-off
-//      inputs; once kMinQuantizer is reached, remaining zero-damage frames are
-//      dropped up to kKeepAliveInterval.
-//   4. Window drag / multitasking (moving_window, 55..75%).
-//   5. Burst of full-screen activity (chaos_stress, 75..85%).
-//   6. Clear desktop & return to idle recovery (desktop_clock, 85..100%):
-//      scene switch back to idle desktop, quality top-off, and 1 Hz <2.5%
-//      clock ticks.
-class CompositeWorkflowFrameGenerator : public FrameGenerator {
- public:
-  CompositeWorkflowFrameGenerator(const BenchmarkConfig& config,
-                                  const webrtc::DesktopSize& size)
-      : config_(config),
-        size_(size),
-        total_frames_(std::max(1, config_.frames)),
-        p1_end_(PhaseEnd(total_frames_, 0, 20)),
-        p2_end_(PhaseEnd(total_frames_, p1_end_, 45)),
-        p3_end_(PhaseEnd(total_frames_, p2_end_, 55)),
-        p4_end_(PhaseEnd(total_frames_, p3_end_, 75)),
-        p5_end_(PhaseEnd(total_frames_, p4_end_, 85)) {}
-
-  bool Initialize() {
-    auto init_sub = [&](const std::string& name, int frames,
-                        std::unique_ptr<HeadlessFrameGenerator>& out) -> bool {
-      if (frames <= 0) {
-        return true;
-      }
-      auto gen = std::make_unique<HeadlessFrameGenerator>(name, size_, frames,
-                                                          config_.fps);
-      if (!config_.chrome_path.empty()) {
-        gen->SetChromePath(config_.chrome_path);
-      }
-      if (!gen->Initialize()) {
-        return false;
-      }
-      out = std::move(gen);
-      return true;
-    };
-
-    const int clock_frames = p1_end_ + (total_frames_ - p5_end_);
-    const int scroll_frames = p2_end_ - p1_end_;
-    const int window_frames = p4_end_ - p3_end_;
-    const int chaos_frames = p5_end_ - p4_end_;
-
-    return init_sub("desktop_clock", clock_frames, clock_gen_) &&
-           init_sub("scroll_vertical", scroll_frames, scroll_gen_) &&
-           init_sub("moving_window", window_frames, window_gen_) &&
-           init_sub("chaos_stress", chaos_frames, chaos_gen_);
-  }
-
-  std::unique_ptr<webrtc::DesktopFrame> GenerateFrame() override {
-    if (frame_index_ >= total_frames_) {
-      return nullptr;
-    }
-
-    int idx = frame_index_++;
-    if (idx < p1_end_) {
-      return clock_gen_->GenerateFrame();
-    }
-    if (idx < p2_end_) {
-      auto frame = scroll_gen_->GenerateFrame();
-      if (frame && idx + 1 == p2_end_ && p3_end_ > p2_end_) {
-        last_scroll_frame_.reset(webrtc::BasicDesktopFrame::CopyOf(*frame));
-      }
-      return frame;
-    }
-    if (idx < p3_end_) {
-      // Static reading pause: return an identical copy of the last scroll frame
-      // so DifferFrameGenerator produces an empty updated_region().
-      if (!last_scroll_frame_) {
-        return nullptr;
-      }
-      if (idx + 1 == p3_end_) {
-        return std::move(last_scroll_frame_);
-      }
-      return base::WrapUnique(
-          webrtc::BasicDesktopFrame::CopyOf(*last_scroll_frame_));
-    }
-    if (idx < p4_end_) {
-      return window_gen_->GenerateFrame();
-    }
-    if (idx < p5_end_) {
-      return chaos_gen_->GenerateFrame();
-    }
-    return clock_gen_->GenerateFrame();
-  }
-
- private:
-  // Returns the frame index for `percent` of `total_frames`, advancing at least
-  // 1 frame past `prev_end` while never exceeding `total_frames`.
-  static int PhaseEnd(int total_frames, int prev_end, int percent) {
-    return std::min(total_frames,
-                    std::max(prev_end + 1, (total_frames * percent) / 100));
-  }
-
-  BenchmarkConfig config_;
-  webrtc::DesktopSize size_;
-  int total_frames_ = 0;
-  int p1_end_ = 0;
-  int p2_end_ = 0;
-  int p3_end_ = 0;
-  int p4_end_ = 0;
-  int p5_end_ = 0;
-  int frame_index_ = 0;
-  std::unique_ptr<HeadlessFrameGenerator> clock_gen_;
-  std::unique_ptr<HeadlessFrameGenerator> scroll_gen_;
-  std::unique_ptr<HeadlessFrameGenerator> window_gen_;
-  std::unique_ptr<HeadlessFrameGenerator> chaos_gen_;
-  std::unique_ptr<webrtc::DesktopFrame> last_scroll_frame_;
-};
-
 std::vector<std::unique_ptr<webrtc::SharedDesktopFrame>> LoadFrames(
     const BenchmarkConfig& config,
     const std::string& scenario,
@@ -430,8 +265,8 @@ std::vector<std::unique_ptr<webrtc::SharedDesktopFrame>> LoadFrames(
   if (!config.frame_dir.empty()) {
     generator = std::make_unique<FileFrameGenerator>(config.frame_dir, size);
   } else if (scenario == "desktop_workflow") {
-    auto workflow =
-        std::make_unique<CompositeWorkflowFrameGenerator>(config, size);
+    auto workflow = std::make_unique<CompositeWorkflowFrameGenerator>(
+        config.frames, config.fps, size, config.chrome_path);
     if (!workflow->Initialize()) {
       LOG(ERROR)
           << "Failed to initialize composite desktop_workflow generator.";
@@ -864,7 +699,7 @@ base::DictValue SummarizeAndPrintResults(const EncoderConfig& encoder_config,
   std::cout << "=================================================="
             << std::endl;
   std::cout << "RESULTS: " << encoder_config.name << " ("
-            << CodecToString(encoder_config.codec) << ", "
+            << VideoBenchmarkCodecToString(encoder_config.codec) << ", "
             << runtime_params.size.width() << "x"
             << runtime_params.size.height() << ", " << runtime_params.scenario
             << ", " << runtime_params.fps << " FPS)" << std::endl;
@@ -950,6 +785,11 @@ base::DictValue SummarizeAndPrintResults(const EncoderConfig& encoder_config,
               << " | final=" << quality_stats.final_frame_ssim
               << std::setprecision(2) << std::endl;
   }
+  if (!run_results.trace_path.empty() && run_results.trace_bytes > 0) {
+    std::cout << "Perfetto Trace:           "
+              << run_results.trace_path.AsUTF8Unsafe() << " ("
+              << (run_results.trace_bytes / 1024.0) << " KiB)" << std::endl;
+  }
   std::cout << "=================================================="
             << std::endl;
 
@@ -957,7 +797,7 @@ base::DictValue SummarizeAndPrintResults(const EncoderConfig& encoder_config,
 
   base::DictValue result;
   result.Set("encoder_name", encoder_config.name);
-  result.Set("codec", CodecToString(encoder_config.codec));
+  result.Set("codec", VideoBenchmarkCodecToString(encoder_config.codec));
   result.Set("profile", encoder_config.profile == Profile::k1 ? 1 : 0);
   result.Set("color_space",
              encoder_config.color_space == ColorSpace::kI444 ? "I444" : "I420");
@@ -1038,19 +878,39 @@ base::DictValue SummarizeAndPrintResults(const EncoderConfig& encoder_config,
   quality_dict.Set("min_ssim", quality_stats.min_ssim);
   quality_dict.Set("final_frame_ssim", quality_stats.final_frame_ssim);
   result.Set("quality", std::move(quality_dict));
+  if (!run_results.trace_path.empty() && run_results.trace_bytes > 0) {
+    static constexpr char kTraceFileKey[] = "trace_file";
+    static constexpr char kTraceBytesKey[] = "trace_bytes";
+    result.Set(kTraceFileKey, run_results.trace_path.AsUTF8Unsafe());
+    result.Set(kTraceBytesKey, static_cast<double>(run_results.trace_bytes));
+  }
 
   return result;
 }
 
 class EncoderBenchmark {
  public:
-  EncoderBenchmark() {
+  // `profiler_env` may be nullptr to disable profiling; if non-null, it is
+  // retained and must outlive this `EncoderBenchmark`.
+  explicit EncoderBenchmark(
+      test::BenchmarkProfilerEnvironment* profiler_env = nullptr,
+      std::string_view trace_categories =
+          test::kDefaultBenchmarkTraceCategories)
+      : profiler_env_(profiler_env), trace_categories_(trace_categories) {
     capture_task_runner_ = base::ThreadPool::CreateSingleThreadTaskRunner(
         {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
         base::SingleThreadTaskRunnerThreadMode::DEDICATED);
     encode_task_runner_ = base::ThreadPool::CreateSingleThreadTaskRunner(
         {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
         base::SingleThreadTaskRunnerThreadMode::DEDICATED);
+    capture_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce([]() {
+          SetCurrentThreadTrackName("CRD Benchmark Capture");
+        }));
+    encode_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce([]() {
+          SetCurrentThreadTrackName("CRD Benchmark VideoEncoder");
+        }));
   }
 
   ~EncoderBenchmark() {
@@ -1073,7 +933,8 @@ class EncoderBenchmark {
       const EncoderConfig& encoder_config,
       const RuntimeParams& runtime_params,
       base::span<const std::unique_ptr<webrtc::SharedDesktopFrame>>
-          preloaded_frames) {
+          preloaded_frames,
+      const base::FilePath& trace_path = base::FilePath()) {
     encoder_config_ = encoder_config;
     runtime_params_ = runtime_params;
     encoder_config_.bitrate_kbps = GetTargetBitrateKbps(
@@ -1083,6 +944,7 @@ class EncoderBenchmark {
     top_off_active_ = false;
     last_encoded_frame_index_.reset();
     run_results_ = RunResults();
+    run_results_.trace_path = trace_path;
     run_results_.frame_metrics.reserve(preloaded_frames.size());
 
     if (preloaded_frames.empty()) {
@@ -1115,15 +977,26 @@ class EncoderBenchmark {
 
     std::cout << "Running encoder '" << encoder_config_.name << "'..."
               << std::endl;
-    run_results_.start_time = base::TimeTicks::Now();
+    {
+      test::ScopedBenchmarkTraceSession trace_session(profiler_env_, trace_path,
+                                                      trace_categories_);
+      {
+        TRACE_EVENT(kRemotingTraceCategory, "EncoderBenchmark::Run", "encoder",
+                    encoder_config_.name, "scenario", runtime_params_.scenario,
+                    "width", runtime_params_.size.width(), "height",
+                    runtime_params_.size.height());
+        run_results_.start_time = base::TimeTicks::Now();
 
-    capture_task_runner_->PostTask(
-        FROM_HERE,
-        base::BindOnce(&EncoderBenchmark::CaptureNextFrameOnCaptureThread,
-                       base::Unretained(this)));
+        capture_task_runner_->PostTask(
+            FROM_HERE,
+            base::BindOnce(&EncoderBenchmark::CaptureNextFrameOnCaptureThread,
+                           base::Unretained(this)));
 
-    run_loop.Run();
-    run_results_.end_time = base::TimeTicks::Now();
+        run_loop.Run();
+        run_results_.end_time = base::TimeTicks::Now();
+      }
+      run_results_.trace_bytes = trace_session.StopAndSave();
+    }
 
     // Destroy the encoder between runs to ensure clean state.
     base::RunLoop destroy_loop;
@@ -1243,6 +1116,13 @@ class EncoderBenchmark {
       params.fps = static_cast<int>(std::round(runtime_params_.fps));
       params.key_frame = key_frame;
       params.clear_active_map = !top_off_active_;
+      params.screen_id = 0;
+      params.trace_id = NextPerfettoFrameTraceId();
+
+      TRACE_EVENT(kRemotingVideoTraceCategory,
+                  "EncoderBenchmark::DispatchFrame",
+                  perfetto::Flow::Global(params.trace_id), "frame_index",
+                  frame_index, "key_frame", key_frame);
 
       encode_task_runner_->PostTask(
           FROM_HERE,
@@ -1310,6 +1190,8 @@ class EncoderBenchmark {
                        base::Unretained(this)));
   }
 
+  raw_ptr<test::BenchmarkProfilerEnvironment> profiler_env_ = nullptr;
+  std::string trace_categories_;
   scoped_refptr<base::SingleThreadTaskRunner> capture_task_runner_;
   scoped_refptr<base::SingleThreadTaskRunner> encode_task_runner_;
   scoped_refptr<base::SingleThreadTaskRunner> main_task_runner_;
@@ -1337,6 +1219,12 @@ Options:
   --chrome-path=<path>   Override path to the Chrome/Chromium binary
   --frame-dir=<path>     Override path to pre-generated PNG frames
   --output-json=<path>   Write benchmark results to the specified JSON file
+  --trace-dir=<path>     Write per-run Perfetto .pftrace files into <path>
+  --trace-file=<path>    Write single-run Perfetto .pftrace file to <path>
+  --trace-categories=<csv>
+                         Override enabled Perfetto TrackEvent categories
+  --perf-ctl-fd=<fd>     Linux perf control FIFO fd (perf record --control)
+  --perf-ctl-ack-fd=<fd> Optional Linux perf ack FIFO fd
   --help                 Print this help message and JSON schema
 
 Supported scenarios ("scenarios" array in JSON config):
@@ -1379,353 +1267,151 @@ Example JSON configuration:
 )";
 }
 
-std::vector<std::string> GetDefaultScenarios() {
-  return {"desktop_clock", "scroll_vertical", "scroll_horizontal",
-          "moving_window", "busy_developer",  "low_motion",
-          "high_motion",   "chaos_stress"};
-}
+bool ConfigureBenchmarkProfiling(const base::CommandLine& cmd_line,
+                                 BenchmarkConfig& config) {
+  static constexpr char kTraceDirSwitch[] = "trace-dir";
+  static constexpr char kTraceFileSwitch[] = "trace-file";
+  static constexpr char kTraceCategoriesSwitch[] = "trace-categories";
+  static constexpr char kPerfCtlFdSwitch[] = "perf-ctl-fd";
+  static constexpr char kPerfCtlAckFdSwitch[] = "perf-ctl-ack-fd";
 
-std::vector<webrtc::DesktopSize> GetDefaultSizes() {
-  return {{1920, 1080}, {2560, 1440}, {3840, 2160}};
-}
-
-bool ParseSizeWxH(std::string_view size_str, webrtc::DesktopSize& out_size) {
-  std::vector<std::string_view> dims = base::SplitStringPiece(
-      size_str, "x", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-  if (dims.size() != 2) {
-    LOG(ERROR) << "Invalid size '" << size_str
-               << "'. Expected 'WxH' format (e.g., '1920x1080').";
-    return false;
-  }
-  int width = 0;
-  int height = 0;
-  if (!base::StringToInt(dims[0], &width) ||
-      !base::StringToInt(dims[1], &height) ||
-      width < WebrtcVideoEncoder::kMinDimension ||
-      height < WebrtcVideoEncoder::kMinDimension) {
-    LOG(ERROR) << "Invalid size dimensions '" << size_str
-               << "'. Width and height must be integers >= "
-               << WebrtcVideoEncoder::kMinDimension << ".";
-    return false;
-  }
-  out_size = webrtc::DesktopSize(width, height);
-  return true;
-}
-
-bool ParseEncoderConfig(const base::DictValue& dict,
-                        int default_bitrate_kbps,
-                        EncoderConfig& out_config) {
-  static constexpr auto kAllowedKeys = base::MakeFixedFlatSet<std::string_view>(
-      {"name", "codec", "profile", "encoder_speed", "use_active_map",
-       "bitrate_kbps"});
-  for (const auto [key, _] : dict) {
-    if (!kAllowedKeys.contains(key)) {
-      LOG(ERROR) << "Unknown key '" << key << "' in encoder configuration.";
+  if (cmd_line.HasSwitch(kTraceDirSwitch)) {
+    base::FilePath trace_dir = cmd_line.GetSwitchValuePath(kTraceDirSwitch);
+    if (trace_dir.empty()) {
+      LOG(ERROR) << "--" << kTraceDirSwitch << " requires a non-empty path.";
       return false;
     }
+    config.trace_dir = std::move(trace_dir);
   }
-
-  ASSIGN_OR_RETURN(std::string_view codec, dict.FindStr("codec"), [] {
-    LOG(ERROR) << "Encoder configuration is missing required 'codec' string.";
-    return false;
-  });
-  std::string codec_str = base::ToLowerASCII(codec);
-  if (codec_str == "av1") {
-    out_config.codec = Codec::kAv1;
-  } else if (codec_str == "vp8") {
-    out_config.codec = Codec::kVp8;
-  } else if (codec_str == "vp9") {
-    out_config.codec = Codec::kVp9;
-  } else {
-    LOG(ERROR) << "Invalid codec '" << codec
-               << "'. Supported codecs: av1, vp8, vp9.";
-    return false;
-  }
-
-  int profile_val = 0;
-  if (const base::Value* profile_value = dict.Find("profile")) {
-    if (!profile_value->is_int()) {
-      LOG(ERROR) << "'profile' must be an integer (0 or 1).";
+  if (cmd_line.HasSwitch(kTraceFileSwitch)) {
+    base::FilePath trace_file_path =
+        cmd_line.GetSwitchValuePath(kTraceFileSwitch);
+    if (trace_file_path.empty()) {
+      LOG(ERROR) << "--" << kTraceFileSwitch << " requires a non-empty path.";
       return false;
     }
-    profile_val = profile_value->GetInt();
-    if (profile_val != 0 && profile_val != 1) {
-      LOG(ERROR) << "Invalid profile " << profile_val
-                 << ". Only 0 and 1 are supported.";
+    config.trace_file_path = std::move(trace_file_path);
+  }
+  if (cmd_line.HasSwitch(kTraceCategoriesSwitch)) {
+    std::string trace_categories =
+        cmd_line.GetSwitchValueASCII(kTraceCategoriesSwitch);
+    PerfettoTraceConfig trace_config;
+    trace_config.enabled_categories =
+        base::SplitString(trace_categories, ",", base::TRIM_WHITESPACE,
+                          base::SPLIT_WANT_NONEMPTY);
+    if (!trace_config.IsValid()) {
+      LOG(ERROR) << "--" << kTraceCategoriesSwitch
+                 << " must specify at least one enabled Perfetto category.";
       return false;
     }
+    config.trace_categories = std::move(trace_categories);
   }
-  if (out_config.codec == Codec::kVp8 && profile_val != 0) {
-    LOG(ERROR) << "VP8 only supports profile 0.";
+  if (cmd_line.HasSwitch(kPerfCtlFdSwitch) ||
+      cmd_line.HasSwitch(kPerfCtlAckFdSwitch)) {
+#if !BUILDFLAG(IS_POSIX)
+    LOG(ERROR) << "--" << kPerfCtlFdSwitch << " and --" << kPerfCtlAckFdSwitch
+               << " are only supported on POSIX platforms.";
     return false;
-  }
-  out_config.profile = (profile_val == 1) ? Profile::k1 : Profile::k0;
-  out_config.color_space = (out_config.profile == Profile::k1)
-                               ? ColorSpace::kI444
-                               : ColorSpace::kI420;
-
-  if (const base::Value* speed_value = dict.Find("encoder_speed")) {
-    if (!speed_value->is_int()) {
-      LOG(ERROR) << "'encoder_speed' must be an integer.";
-      return false;
-    }
-    int speed = speed_value->GetInt();
-    if (out_config.codec == Codec::kAv1) {
-      if (speed < WebrtcVideoEncoderAV1::kMinEncoderSpeed ||
-          speed > WebrtcVideoEncoderAV1::kMaxEncoderSpeed) {
-        LOG(ERROR) << "AV1 encoder_speed must be between "
-                   << WebrtcVideoEncoderAV1::kMinEncoderSpeed << " and "
-                   << WebrtcVideoEncoderAV1::kMaxEncoderSpeed << " (got "
-                   << speed << ").";
+#else
+    if (cmd_line.HasSwitch(kPerfCtlFdSwitch)) {
+      if (!base::StringToInt(cmd_line.GetSwitchValueASCII(kPerfCtlFdSwitch),
+                             &config.perf_ctl_fd) ||
+          config.perf_ctl_fd < 0) {
+        LOG(ERROR) << "Invalid non-negative integer for --" << kPerfCtlFdSwitch
+                   << ".";
         return false;
       }
-      out_config.encoder_speed = speed;
-    } else if (out_config.codec == Codec::kVp9) {
-      if (speed < WebrtcVideoEncoderVpx::kVp9MinEncoderSpeed ||
-          speed > WebrtcVideoEncoderVpx::kVp9MaxEncoderSpeed) {
-        LOG(ERROR) << "VP9 encoder_speed must be between "
-                   << WebrtcVideoEncoderVpx::kVp9MinEncoderSpeed << " and "
-                   << WebrtcVideoEncoderVpx::kVp9MaxEncoderSpeed << " (got "
-                   << speed << ").";
+    }
+    if (cmd_line.HasSwitch(kPerfCtlAckFdSwitch)) {
+      if (!base::StringToInt(cmd_line.GetSwitchValueASCII(kPerfCtlAckFdSwitch),
+                             &config.perf_ctl_ack_fd) ||
+          config.perf_ctl_ack_fd < 0) {
+        LOG(ERROR) << "Invalid non-negative integer for --"
+                   << kPerfCtlAckFdSwitch << ".";
         return false;
       }
-      out_config.encoder_speed = speed;
-    } else {
-      LOG(ERROR) << "VP8 does not support configurable 'encoder_speed'.";
+    }
+    if (config.perf_ctl_ack_fd >= 0 && config.perf_ctl_fd < 0) {
+      LOG(ERROR) << "--" << kPerfCtlAckFdSwitch << " requires --"
+                 << kPerfCtlFdSwitch << ".";
       return false;
     }
-  } else {
-    switch (out_config.codec) {
-      case Codec::kAv1:
-        out_config.encoder_speed = WebrtcVideoEncoderAV1::kDefaultEncoderSpeed;
-        break;
-      case Codec::kVp9:
-        out_config.encoder_speed =
-            WebrtcVideoEncoderVpx::kVp9DefaultEncoderSpeed;
-        break;
-      case Codec::kVp8:
-        out_config.encoder_speed =
-            WebrtcVideoEncoderVpx::kVp8DefaultEncoderSpeed;
-        break;
-    }
-  }
-
-  if (const base::Value* active_map_value = dict.Find("use_active_map")) {
-    if (!active_map_value->is_bool()) {
-      LOG(ERROR) << "'use_active_map' must be a boolean.";
+    if (config.perf_ctl_ack_fd >= 0 &&
+        config.perf_ctl_ack_fd == config.perf_ctl_fd) {
+      LOG(ERROR) << "--" << kPerfCtlAckFdSwitch << " must differ from --"
+                 << kPerfCtlFdSwitch << ".";
       return false;
     }
-    if (out_config.codec != Codec::kAv1) {
-      LOG(ERROR) << "'use_active_map' can only be configured for AV1 (always "
-                    "enabled for VP8 and VP9).";
+#endif
+  }
+
+  if (!config.trace_file_path.empty()) {
+    if (!config.trace_dir.empty()) {
+      LOG(ERROR) << "--" << kTraceFileSwitch << " cannot be combined with --"
+                 << kTraceDirSwitch << " or JSON '" << kTraceDirKey << "'.";
       return false;
     }
-    out_config.use_active_map = active_map_value->GetBool();
-  } else {
-    out_config.use_active_map = (out_config.codec != Codec::kAv1);
-  }
-
-  out_config.bitrate_kbps = default_bitrate_kbps;
-  if (const base::Value* bitrate_value = dict.Find("bitrate_kbps")) {
-    if (!bitrate_value->is_int() || bitrate_value->GetInt() <= 0) {
-      LOG(ERROR) << "'bitrate_kbps' must be a positive integer.";
+    const bool single_run = config.scenarios.size() == 1 &&
+                            config.sizes.size() == 1 &&
+                            config.encoders.size() == 1;
+    if (!single_run) {
+      LOG(ERROR) << "--" << kTraceFileSwitch
+                 << " requires a single-run configuration (1 scenario, 1 size, "
+                    "1 encoder); use --"
+                 << kTraceDirSwitch << " for multi-run benchmarks.";
       return false;
-    }
-    out_config.bitrate_kbps = bitrate_value->GetInt();
-  }
-
-  if (std::optional<std::string_view> name_ptr = dict.FindStr("name")) {
-    if (name_ptr->empty()) {
-      LOG(ERROR) << "'name' cannot be empty when specified.";
-      return false;
-    }
-    out_config.name = *name_ptr;
-  } else {
-    out_config.name = DefaultEncoderName(out_config);
-  }
-
-  return true;
-}
-
-bool LoadJsonConfigFile(const base::FilePath& config_path,
-                        BenchmarkConfig& config) {
-  std::string json_content;
-  if (!base::ReadFileToString(config_path, &json_content)) {
-    LOG(ERROR) << "Failed to read config file: " << config_path;
-    return false;
-  }
-
-  auto parsed = base::JSONReader::ReadAndReturnValueWithError(
-      json_content, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
-  if (!parsed.has_value()) {
-    LOG(ERROR) << "Failed to parse JSON config " << config_path << " (line "
-               << parsed.error().line << ", col " << parsed.error().column
-               << "): " << parsed.error().message;
-    return false;
-  }
-  if (!parsed->is_dict()) {
-    LOG(ERROR) << "Root of JSON config must be an object.";
-    return false;
-  }
-
-  const base::DictValue& root = parsed->GetDict();
-  static constexpr auto kAllowedTopKeys =
-      base::MakeFixedFlatSet<std::string_view>(
-          {"frames", "fps", "bitrate_kbps", "sizes", "scenarios", "encoders",
-           "frame_dir", "chrome_path", "output_json"});
-  for (const auto [key, _] : root) {
-    if (!kAllowedTopKeys.contains(key)) {
-      LOG(ERROR) << "Unknown top-level key '" << key << "' in JSON config.";
-      return false;
-    }
-  }
-
-  if (const base::Value* frames_val = root.Find("frames")) {
-    if (!frames_val->is_int() || frames_val->GetInt() <= 0) {
-      LOG(ERROR) << "'frames' must be a positive integer.";
-      return false;
-    }
-    config.frames = frames_val->GetInt();
-  }
-
-  if (const base::Value* fps_val = root.Find("fps")) {
-    if ((!fps_val->is_double() && !fps_val->is_int()) ||
-        fps_val->GetDouble() <= 0.0) {
-      LOG(ERROR) << "'fps' must be a positive number.";
-      return false;
-    }
-    config.fps = fps_val->GetDouble();
-  }
-
-  if (const base::Value* bitrate_val = root.Find("bitrate_kbps")) {
-    if (!bitrate_val->is_int() || bitrate_val->GetInt() <= 0) {
-      LOG(ERROR) << "'bitrate_kbps' must be a positive integer.";
-      return false;
-    }
-    config.bitrate_kbps = bitrate_val->GetInt();
-  }
-
-  if (std::optional<std::string_view> frame_dir = root.FindStr("frame_dir")) {
-    config.frame_dir = base::FilePath::FromUTF8Unsafe(*frame_dir);
-  }
-
-  if (std::optional<std::string_view> chrome_path =
-          root.FindStr("chrome_path")) {
-    config.chrome_path = base::FilePath::FromUTF8Unsafe(*chrome_path);
-  }
-
-  if (std::optional<std::string_view> output_json =
-          root.FindStr("output_json")) {
-    config.output_json_path = base::FilePath::FromUTF8Unsafe(*output_json);
-  }
-
-  if (const base::Value* sizes_val = root.Find("sizes")) {
-    if (!sizes_val->is_list() || sizes_val->GetList().empty()) {
-      LOG(ERROR) << "'sizes' must be a non-empty array of 'WxH' strings.";
-      return false;
-    }
-    config.sizes.clear();
-    for (const base::Value& item : sizes_val->GetList()) {
-      if (!item.is_string()) {
-        LOG(ERROR) << "Each entry in 'sizes' must be a 'WxH' string.";
-        return false;
-      }
-      webrtc::DesktopSize parsed_size;
-      if (!ParseSizeWxH(item.GetStr(), parsed_size)) {
-        return false;
-      }
-      config.sizes.push_back(parsed_size);
-    }
-  }
-
-  if (const base::Value* scenarios_val = root.Find("scenarios")) {
-    if (!scenarios_val->is_list() || scenarios_val->GetList().empty()) {
-      LOG(ERROR) << "'scenarios' must be a non-empty array of strings.";
-      return false;
-    }
-    config.scenarios.clear();
-    for (const base::Value& item : scenarios_val->GetList()) {
-      if (!item.is_string() || item.GetStr().empty()) {
-        LOG(ERROR) << "Each entry in 'scenarios' must be a non-empty string.";
-        return false;
-      }
-      if (item.GetStr() == "all") {
-        config.scenarios = GetDefaultScenarios();
-        break;
-      }
-      config.scenarios.emplace_back(item.GetStr());
-    }
-  }
-
-  if (const base::Value* encoders_val = root.Find("encoders")) {
-    if (!encoders_val->is_list() || encoders_val->GetList().empty()) {
-      LOG(ERROR) << "'encoders' must be a non-empty array of encoder objects.";
-      return false;
-    }
-    config.encoders.clear();
-    for (const base::Value& item : encoders_val->GetList()) {
-      if (!item.is_dict()) {
-        LOG(ERROR) << "Each entry in 'encoders' must be a JSON object.";
-        return false;
-      }
-      EncoderConfig encoder_config;
-      if (!ParseEncoderConfig(item.GetDict(), config.bitrate_kbps,
-                              encoder_config)) {
-        return false;
-      }
-      config.encoders.push_back(std::move(encoder_config));
-    }
-  } else if (config.bitrate_kbps > 0) {
-    for (auto& encoder_config : config.encoders) {
-      encoder_config.bitrate_kbps = config.bitrate_kbps;
     }
   }
 
   return true;
 }
 
-bool InitializeBenchmarkConfig(const base::CommandLine* cmd_line,
+bool InitializeBenchmarkConfig(const base::CommandLine& cmd_line,
                                BenchmarkConfig& config) {
+  static constexpr char kConfigSwitch[] = "config";
   static constexpr const char* kRemovedSwitches[] = {
       "codec",    "profile", "encoder-speed", "use-active-map", "bitrate",
       "duration", "fps",     "max-frames",    "scenarios",      "sizes"};
   for (const char* removed : kRemovedSwitches) {
-    if (cmd_line->HasSwitch(removed)) {
+    if (cmd_line.HasSwitch(removed)) {
       LOG(ERROR) << "--" << removed
                  << " is no longer supported on the command line. Provide a "
-                    "JSON config file via --config=<path> (see --help).";
+                    "JSON config file via --"
+                 << kConfigSwitch << "=<path> (see --" << kHelpSwitch << ").";
       return false;
     }
   }
 
-  config.sizes = GetDefaultSizes();
-  config.scenarios = GetDefaultScenarios();
+  config.sizes = GetDefaultVideoBenchmarkSizes();
+  config.scenarios = GetDefaultVideoBenchmarkScenarios();
   EncoderConfig default_encoder;
-  default_encoder.name = DefaultEncoderName(default_encoder);
+  default_encoder.name = DefaultVideoBenchmarkEncoderName(default_encoder);
   config.encoders = {default_encoder};
 
-  if (cmd_line->HasSwitch("config")) {
-    base::FilePath config_path = cmd_line->GetSwitchValuePath("config");
-    if (!LoadJsonConfigFile(config_path, config)) {
+  if (cmd_line.HasSwitch(kConfigSwitch)) {
+    base::FilePath config_path = cmd_line.GetSwitchValuePath(kConfigSwitch);
+    auto extra_key_handler = base::BindRepeating(
+        [](BenchmarkConfig* out_config, std::string_view key,
+           const base::Value& value) {
+          if (key != kTraceDirKey) {
+            return false;
+          }
+          if (!value.is_string()) {
+            LOG(ERROR) << "'" << kTraceDirKey << "' must be a string.";
+            return false;
+          }
+          out_config->trace_dir =
+              base::FilePath::FromUTF8Unsafe(value.GetStr());
+          return true;
+        },
+        base::Unretained(&config));
+    if (!LoadVideoBenchmarkConfigFile(config_path, config, extra_key_handler)) {
       return false;
     }
   }
 
-  if (cmd_line->HasSwitch("frame-dir")) {
-    config.frame_dir = cmd_line->GetSwitchValuePath("frame-dir");
-  }
-  if (cmd_line->HasSwitch("chrome-path")) {
-    config.chrome_path = cmd_line->GetSwitchValuePath("chrome-path");
-  }
-  if (cmd_line->HasSwitch("output-json")) {
-    config.output_json_path = cmd_line->GetSwitchValuePath("output-json");
-  }
-
-  if (!config.frame_dir.empty()) {
-    config.scenarios = {"user_provided_frames"};
-  }
-
-  return true;
+  ApplyVideoBenchmarkCommonSwitches(cmd_line, config);
+  return ConfigureBenchmarkProfiling(cmd_line, config);
 }
 
 }  // namespace
@@ -1736,7 +1422,7 @@ int main(int argc, char** argv) {
   base::CommandLine::Init(argc, argv);
   base::CommandLine* cmd_line = base::CommandLine::ForCurrentProcess();
 
-  if (cmd_line->HasSwitch("help")) {
+  if (cmd_line->HasSwitch(remoting::kHelpSwitch)) {
     remoting::PrintHelp(argv[0]);
     return 0;
   }
@@ -1745,11 +1431,19 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment task_environment;
 
   remoting::BenchmarkConfig config;
-  if (!remoting::InitializeBenchmarkConfig(cmd_line, config)) {
+  if (!remoting::InitializeBenchmarkConfig(*cmd_line, config)) {
     return 1;
   }
 
-  remoting::EncoderBenchmark benchmark;
+  std::optional<remoting::test::BenchmarkProfilerEnvironment> profiler_env;
+  if (!config.trace_dir.empty() || !config.trace_file_path.empty() ||
+      config.perf_ctl_fd >= 0) {
+    profiler_env.emplace(config.perf_ctl_fd, config.perf_ctl_ack_fd,
+                         "CRD VideoEncoder Benchmark");
+  }
+
+  remoting::EncoderBenchmark benchmark(profiler_env ? &*profiler_env : nullptr,
+                                       config.trace_categories);
   base::ListValue all_results;
 
   for (const auto& scenario : config.scenarios) {
@@ -1767,8 +1461,14 @@ int main(int argc, char** argv) {
       runtime_params.scenario = scenario;
 
       for (const auto& encoder_config : config.encoders) {
-        base::DictValue run_result =
-            benchmark.Run(encoder_config, runtime_params, preloaded_frames);
+        base::FilePath trace_path =
+            !config.trace_file_path.empty()
+                ? config.trace_file_path
+                : remoting::test::BuildBenchmarkTraceFilePath(  // IN-TEST
+                      config.trace_dir, scenario, size.width(), size.height(),
+                      encoder_config.name);
+        base::DictValue run_result = benchmark.Run(
+            encoder_config, runtime_params, preloaded_frames, trace_path);
         if (!run_result.empty()) {
           all_results.Append(std::move(run_result));
         }

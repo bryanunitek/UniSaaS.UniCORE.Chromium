@@ -134,6 +134,8 @@ source_set("browser") {
     "aw_render_process_gone_delegate.h",
     "aw_renderer_priority.h",
     "aw_runtime_mutable_features.cc",
+    "aw_screen_orientation_delegate.cc",
+    "aw_screen_orientation_delegate.h",
     "aw_settings.cc",
     "aw_settings.h",
     "aw_speech_recognition_manager_delegate.cc",
@@ -273,6 +275,8 @@ source_set("browser") {
     "signin/aw_google_accounts_delegate.h",
     "signin/signin_url_loader_throttle.cc",
     "signin/signin_url_loader_throttle.h",
+    "site_isolation/aw_password_site_isolation_observer.cc",
+    "site_isolation/aw_password_site_isolation_observer.h",
     "state_serializer.cc",
     "state_serializer.h",
     "supervised_user/aw_supervised_user_blocking_page.cc",
@@ -290,9 +294,10 @@ source_set("browser") {
     "tracing/aw_tracing_delegate.h",
   ]
 
+  public_deps = [ "//android_webview:browser_jni_headers" ]
+
   deps = [
     ":render_process",
-    "//android_webview:browser_jni_headers",
     "//android_webview:generate_components_strings",
     "//android_webview/browser/gfx",
     "//android_webview/browser/lifecycle",
@@ -380,6 +385,7 @@ source_set("browser") {
     "//components/security_state/core",
     "//components/sensitive_content",
     "//components/signin/core/browser:signin_header_helper",
+    "//components/site_isolation",
     "//components/spellcheck:buildflags",
     "//components/strings:components_strings_grit",
     "//components/tracing:background_tracing_utils",
@@ -408,6 +414,7 @@ source_set("browser") {
     "//printing/buildflags",
     "//services/cert_verifier/public/mojom",
     "//services/data_decoder/public/cpp",
+    "//services/device/public/mojom:mojom_shared",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//services/network/public/mojom:url_loader_base",

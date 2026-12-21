@@ -384,7 +384,7 @@ enum class AccessPoint : int {
   kGeminiExternalAppStoreEvent = 113,
   // Sign-in promo card shown on the Password Manager page. Desktop only.
   kPasswordManagerCard = 114,
-  // Triggered by an enterprise proxy authentication challenge. iOS only.
+  // Triggered by an enterprise proxy authentication challenge. iOS and Android.
   kEnterpriseProxy = 115,
   // Triggered from the "Sync history to see other device tabs" item in the
   // "Other device tabs" app menu. Desktop only.
@@ -397,10 +397,13 @@ enum class AccessPoint : int {
   // Triggered when entering the Gemini flow from the Magic Stack Chrome Tip
   // card. iOS only.
   kGeminiMagicStackTip = 119,
+  // Triggered when a signed-out user, or one needing reauth, starts a TTC
+  // session. Android and Desktop.
+  kTtcEntryPoint = 120,
   // Add values above this line with a corresponding label to the
   // "SigninAccessPoint" enum in
   // tools/metrics/histograms/metadata/signin/enums.xml.
-  kMaxValue = kGeminiMagicStackTip,  // This must be last.
+  kMaxValue = kTtcEntryPoint,  // This must be last.
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/signin/enums.xml)
 
@@ -938,19 +941,14 @@ void RecordReauthFlowEventInExplicitFlow(ReauthAccessPoint access_point,
                                          ReauthFlowEvent event);
 #endif  // BUILDFLAG(IS_IOS)
 
-// Records the total number of open tabs at the moment of signin or enabling
-// sync.
-void RecordOpenTabCountOnSignin(signin::ConsentLevel consent_level,
-                                size_t tabs_count);
+// Records the total number of open tabs at the moment of signin.
+void RecordOpenTabCountOnSignin(size_t tabs_count);
 
-// Records the history opt-in state, at the moment of signin or turning on sync.
-// For `ConsentLevel::kSync` users, this is true by default. Conversely, for
-// `ConsentLevel::kSignin` users, it's false by default, unless the same user
-// was previously signed in and has opted in then. Note that, depending on the
-// signin entry point and other conditions, the user may be presented with a
-// history opt-in right after this is recorded.
+// Records the history opt-in state at the moment of signin. This is false by
+// default, unless the same user was previously signed in and has opted in then.
+// Note that, depending on the signin entry point and other conditions, the user
+// may be presented with a history opt-in right after this is recorded.
 void RecordHistoryOptInStateOnSignin(signin_metrics::AccessPoint access_point,
-                                     signin::ConsentLevel consent_level,
                                      bool opted_in);
 
 // -----------------------------------------------------------------------------

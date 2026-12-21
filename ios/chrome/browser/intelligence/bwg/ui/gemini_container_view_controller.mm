@@ -5,19 +5,32 @@
 #import "ios/chrome/browser/intelligence/bwg/ui/gemini_container_view_controller.h"
 
 #import <algorithm>
+#import <optional>
 
+#import "base/check.h"
 #import "base/check_op.h"
+#import "ios/chrome/browser/assistant/ui/assistant_container_detent.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_intervention_view_controller.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_constants.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_controller.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
 #import "ios/chrome/browser/intelligence/bwg/ui/gemini_container_zero_state_background_view.h"
+#import "ios/chrome/browser/intelligence/bwg/ui/gemini_header_configurations.h"
+#import "ios/chrome/browser/intelligence/bwg/ui/gemini_ui_utils.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
+#import "ios/chrome/browser/intelligence/ui/intelligence_header_configuration.h"
+#import "ios/chrome/browser/intelligence/ui/intelligence_header_view.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 
 namespace {
 // Small padding applied to all sides inside the container.
 constexpr CGFloat kContainerPadding = 14.0;
+
+// Text used to measure the minimized header as if it displayed both a title and
+// a subtitle so the minimized detent height stays stable before task text
+// arrives.
+NSString* const kHeaderSizingPlaceholderText = @"Placeholder";
 
 // Standard insets applied around the worklog and the intervention inside the
 // container.
@@ -28,7 +41,8 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 
 @interface GeminiContainerViewController () <
     ActuationInterventionViewControllerDelegate,
-    ActuationWorklogViewControllerDelegate>
+    ActuationWorklogViewControllerDelegate,
+    IntelligenceHeaderViewDelegate>
 @end
 
 @implementation GeminiContainerViewController {
@@ -40,6 +54,16 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   // The child view controller displaying the actuation intervention, below
   // `_worklogViewController`.
   ActuationInterventionViewController* _interventionViewController;
+  // Persistent native header view pinned to the top slot of the container.
+  IntelligenceHeaderView* _headerView;
+  // Offscreen header used to measure detent heights without mutating
+  // `_headerView`.
+  IntelligenceHeaderView* _sizingHeaderView;
+  // Per-detent configurations for `_headerView`, or `nil` when hidden.
+  GeminiHeaderConfigurations* _headerConfigurations;
+  // Current sheet detent used to pick the displayed header configuration, if
+  // received yet.
+  std::optional<AssistantContainerDetent> _detent;
   // Wrapper view holding the Gemini UI and zero-state suggestions. This allows
   // to hide all of gemini UI without forcing a collapse with the default
   // handling of `hidden` by the stack view.
@@ -54,9 +78,18 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   NSLayoutConstraint* _contentViewLeadingConstraint;
   NSLayoutConstraint* _contentViewTrailingConstraint;
   NSLayoutConstraint* _contentViewBottomConstraint;
+  // Top constraints positioning the worklog either below `_headerView` or at
+  // the top inset of `self.view` when no container header is shown.
+  NSLayoutConstraint* _worklogTopToHeaderConstraint;
+  NSLayoutConstraint* _worklogTopToContainerConstraint;
   // Measured heights of the worklog and the intervention.
   NSLayoutConstraint* _worklogHeightConstraint;
   NSLayoutConstraint* _interventionHeightConstraint;
+  // Pins the intervention to the bottom of `self.view`, lifted above the
+  // keyboard while it has focus.
+  NSLayoutConstraint* _interventionBottomConstraint;
+  // Last keyboard end frame, in screen coordinates.
+  CGRect _keyboardFrame;
   // Width at which `_interventionHeightConstraint` was last measured.
   CGFloat _interventionMeasurementWidth;
   // Pins `_geminiContentView` between the worklog and the intervention, instead
@@ -139,9 +172,18 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 
   if (_worklogViewController) {
     [self addActuationSubviews];
+    [defaultCenter addObserver:self
+                      selector:@selector(keyboardWillChangeFrame:)
+                          name:UIKeyboardWillChangeFrameNotification
+                        object:nil];
   }
-  // Applies the actuation state set before the view loaded.
+  // Adding last keeps `_headerView` above the opaque `worklogView` so circular
+  // button drop shadows are not clipped.
+  [self addHeaderView];
+  // Applies the header and actuation state set before the view loaded.
+  [self updateHeaderAnimated:NO];
   [self updateActuationLayout];
+  [self reportActuationMediumHeight];
 }
 
 - (void)viewWillLayoutSubviews {
@@ -153,6 +195,8 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
       [self interventionWidth] != _interventionMeasurementWidth) {
     [self updateInterventionHeight];
   }
+  // The sheet expands as the keyboard shows, changing the keyboard overlap.
+  [self updateInterventionKeyboardLift];
 }
 
 #pragma mark - ActuationWorklogViewControllerDelegate
@@ -160,12 +204,7 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 - (void)worklogViewControllerDidChangeHeight:
     (ActuationWorklogViewController*)viewController {
   [self updateActuationLayout];
-  [self reportActuationHeight];
-}
-
-- (void)worklogViewControllerDidRequestIntervention:
-    (ActuationWorklogViewController*)viewController {
-  [self.mutator containerDidRequestActuationIntervention];
+  [self reportActuationMediumHeight];
 }
 
 #pragma mark - ActuationInterventionViewControllerDelegate
@@ -173,7 +212,14 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 - (void)interventionViewControllerDidChangeHeight:
     (ActuationInterventionViewController*)viewController {
   [self updateActuationLayout];
-  [self reportActuationHeight];
+  [self reportActuationMediumHeight];
+}
+
+#pragma mark - IntelligenceHeaderViewDelegate
+
+- (void)headerView:(IntelligenceHeaderView*)headerView
+    didTriggerItemWithIdentifier:(NSString*)identifier {
+  [self.mutator containerDidTriggerHeaderItemWithIdentifier:identifier];
 }
 
 #pragma mark - GeminiContainerConsumer
@@ -193,13 +239,24 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   }
 }
 
+- (void)setHeaderConfigurations:(GeminiHeaderConfigurations*)configurations
+                         detent:(AssistantContainerDetent)detent {
+  BOOL configurationsChanged = (_headerConfigurations != configurations);
+  BOOL detentChanged = (_detent != detent);
+  if (!configurationsChanged && !detentChanged) {
+    return;
+  }
+  _headerConfigurations = configurations;
+  _detent = detent;
+  [self updateHeaderAndActuationLayoutAnimated:detentChanged];
+  if (configurationsChanged) {
+    [self reportActuationMediumHeight];
+  }
+}
+
 - (void)updateZeroStateVisibility:(BOOL)visible {
   self.zeroStateViewController.view.hidden = !visible;
   _zeroStateBackgroundView.hidden = !visible;
-}
-
-- (void)dismissKeyboard {
-  [self.view endEditing:YES];
 }
 
 - (void)setWorklogDisplayMode:(ActuationWorklogDisplayMode)displayMode {
@@ -208,6 +265,9 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   }
   _worklogViewController.displayMode = displayMode;
   [self updateActuationLayout];
+  // Re-report since the sheet width (and thus intervention wrapping) can change
+  // with the detent.
+  [self reportActuationMediumHeight];
 }
 
 - (void)setActuationActive:(BOOL)active {
@@ -216,13 +276,10 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   }
   _actuationActive = active;
   [self updateActuationLayout];
-  if (!active) {
-    return;
-  }
-  // The children may have reported their height before the mutator entered the
-  // actuating state (`ActorService` observer order is not guaranteed), in which
-  // case that report was ignored. Re-send it now that it will be applied.
-  [self reportActuationHeight];
+  // The children may have reported their height before actuation became active
+  // (`ActorService` observer order is not guaranteed), in which case that
+  // report was skipped. Re-send it now that it will be applied.
+  [self reportActuationMediumHeight];
 }
 
 - (void)setHasPadding:(BOOL)hasPadding {
@@ -253,33 +310,149 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 // TODO(crbug.com/581337477): Push the minimized height alongside the compact
 // height so the minimized detent stays in sync with header height changes.
 - (CGFloat)actuationMinimizedDetentHeight {
-  return
-      [self containerHeightForActuationHeight:
-                [_worklogViewController
-                    heightForDisplayMode:ActuationWorklogDisplayModeMinimized]];
+  DCHECK(_headerConfigurations);
+  CGFloat headerHeight =
+      [self headerHeightForConfiguration:
+                [_headerConfigurations
+                    configurationForDetent:AssistantContainerDetent::kMinimized]
+                         reserveTwoLines:YES];
+  return [self containerHeightForActuationHeight:headerHeight];
 }
 
 #pragma mark - Private
 
+// Adds `_headerView` pinned to the top of `self.view`, hidden until a
+// configuration is applied for the active detent.
+- (void)addHeaderView {
+  _headerView = [[IntelligenceHeaderView alloc] initWithFrame:CGRectZero];
+  _headerView.accessibilityIdentifier =
+      kGeminiContainerHeaderAccessibilityIdentifier;
+  _headerView.delegate = self;
+  _headerView.hidden = YES;
+  _headerView.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:_headerView];
+  AddSameConstraintsToSidesWithInsets(
+      _headerView, self.view, LayoutSides::kTop | LayoutSides::kHorizontal,
+      NSDirectionalEdgeInsetsMake(kActuationContainerInsets.top,
+                                  intelligence::actor::kTimelineLeadingInset, 0,
+                                  0));
+  // Keeps `_headerView` tightly fitted to its content height instead of
+  // stretching vertically when `_geminiContentView` prefers a shorter height
+  // in expanded actuation mode.
+  NSLayoutConstraint* headerHeightConstraint =
+      [_headerView.heightAnchor constraintEqualToConstant:0];
+  headerHeightConstraint.priority = UILayoutPriorityRequired - 3;
+  headerHeightConstraint.active = YES;
+  if (_worklogViewController) {
+    _worklogTopToHeaderConstraint = [_worklogViewController.view.topAnchor
+        constraintEqualToAnchor:_headerView.bottomAnchor];
+  }
+}
+
+// Returns the header configuration for the active detent, or `nil` when no
+// detent or configuration is active.
+- (IntelligenceHeaderConfiguration*)activeHeaderConfiguration {
+  if (!_detent) {
+    return nil;
+  }
+  return [_headerConfigurations configurationForDetent:*_detent];
+}
+
+// Updates `_headerView` (animating content changes when `animated` and already
+// visible) and refreshes the actuation layout if header visibility changed
+// while actuation is active.
+- (void)updateHeaderAndActuationLayoutAnimated:(BOOL)animated {
+  if (!self.viewLoaded) {
+    return;
+  }
+  BOOL wasHidden = _headerView.hidden;
+  [self updateHeaderAnimated:animated && !wasHidden];
+  if (_actuationActive && wasHidden != _headerView.hidden) {
+    [self updateActuationLayout];
+  }
+}
+
+// Applies the active detent's header configuration to `_headerView`, animating
+// the content change if `animated`, and updates its visibility.
+- (void)updateHeaderAnimated:(BOOL)animated {
+  if (!self.viewLoaded) {
+    return;
+  }
+  IntelligenceHeaderConfiguration* config = [self activeHeaderConfiguration];
+  if (!config) {
+    _headerView.hidden = YES;
+    [_headerView reset];
+    if (!_headerConfigurations) {
+      _sizingHeaderView = nil;
+    }
+    return;
+  }
+  [_headerView applyConfiguration:config animated:animated];
+  _headerView.hidden = NO;
+}
+
+// Measures the fitting height of `configuration` using an offscreen sizing view
+// so `_headerView` is not mutated. When `reserveTwoLines` is `YES`, substitutes
+// placeholder text for empty title/subtitle so the measured height reserves two
+// lines before task text arrives without clipping taller scripts.
+- (CGFloat)headerHeightForConfiguration:
+               (IntelligenceHeaderConfiguration*)configuration
+                        reserveTwoLines:(BOOL)reserveTwoLines {
+  if (!configuration) {
+    return 0.0;
+  }
+  if (!_sizingHeaderView) {
+    _sizingHeaderView =
+        [[IntelligenceHeaderView alloc] initWithFrame:CGRectZero];
+  }
+  [_sizingHeaderView applyConfiguration:configuration];
+  if (reserveTwoLines) {
+    if (configuration.title.length == 0) {
+      _sizingHeaderView.title = kHeaderSizingPlaceholderText;
+    }
+    if (configuration.subtitle.length == 0) {
+      _sizingHeaderView.subtitle = kHeaderSizingPlaceholderText;
+    }
+  }
+  CGFloat width =
+      self.viewLoaded
+          ? std::max(0.0, CGRectGetWidth(self.view.bounds) -
+                              intelligence::actor::kTimelineLeadingInset)
+          : 0.0;
+  return [GeminiUIUtils contentHeightForView:_sizingHeaderView
+                          withContainerWidth:width];
+}
+
 // Lays out the Gemini content, the worklog and the intervention for the
-// actuation state. At the expanded mode, the Gemini content is between the
-// worklog header and the intervention. Otherwise, it stays pinned to the
-// container, hidden during actuation, since collapsing it would make the SDK
-// lose its scroll position.
+// actuation state. At the expanded mode, the Gemini content is between
+// `_headerView` (when configured) and the intervention. Otherwise, it stays
+// pinned to the container, hidden during actuation, since collapsing it would
+// make the SDK lose its scroll position.
 - (void)updateActuationLayout {
   if (!self.isViewLoaded || !_worklogViewController) {
     return;
   }
+  BOOL hasHeader = [self activeHeaderConfiguration] != nil;
   ActuationWorklogDisplayMode mode = _worklogViewController.displayMode;
   BOOL expanded =
       _actuationActive && mode == ActuationWorklogDisplayModeExpanded;
   _geminiContentView.hidden = _actuationActive && !expanded;
-  _worklogViewController.view.hidden = !_actuationActive;
+  // The worklog only renders its compact step body while `_headerView` owns the
+  // header across all detents. Collapsing the hidden worklog to 0pt keeps
+  // `_expandedContentViewConstraints` and `interventionView`'s top constraint
+  // anchored flush below `_headerView` (or the top inset when hidden).
+  _worklogViewController.view.hidden =
+      !_actuationActive || mode != ActuationWorklogDisplayModeCompact;
   _interventionViewController.view.hidden =
       !_actuationActive || mode == ActuationWorklogDisplayModeMinimized;
   _worklogHeightConstraint.constant =
-      [_worklogViewController heightForDisplayMode:mode];
+      _worklogViewController.view.hidden
+          ? 0.0
+          : [_worklogViewController heightForDisplayMode:mode];
   [self updateInterventionHeight];
+
+  _worklogTopToContainerConstraint.active = !hasHeader;
+  _worklogTopToHeaderConstraint.active = hasHeader;
 
   // Deactivates first to avoid transiently conflicting constraints.
   NSArray<NSLayoutConstraint*>* edgeConstraints =
@@ -313,13 +486,19 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
          kActuationContainerInsets.bottom;
 }
 
-// Reports the container height fitting the compact worklog and the
-// intervention below it, used for the medium detent.
-- (void)reportActuationHeight {
-  if (!_worklogViewController) {
+// Reports the container height fitting the medium header (when configured),
+// compact worklog, and the intervention below it, used for the medium detent.
+- (void)reportActuationMediumHeight {
+  if (!_actuationActive || !self.viewLoaded || !_worklogViewController) {
     return;
   }
+  CGFloat headerHeight =
+      [self headerHeightForConfiguration:
+                [_headerConfigurations
+                    configurationForDetent:AssistantContainerDetent::kMedium]
+                         reserveTwoLines:NO];
   CGFloat actuationHeight =
+      headerHeight +
       [_worklogViewController
           heightForDisplayMode:ActuationWorklogDisplayModeCompact] +
       [_interventionViewController
@@ -340,6 +519,33 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   _interventionMeasurementWidth = [self interventionWidth];
   _interventionHeightConstraint.constant = [_interventionViewController
       fittingHeightForWidth:_interventionMeasurementWidth];
+}
+
+// Lifts the focused intervention above the keyboard, capped at the worklog to
+// keep `_interventionBottomConstraint` satisfiable without affecting the sheet.
+- (void)updateInterventionKeyboardLift {
+  if (!_worklogViewController) {
+    return;
+  }
+  CGFloat lift = 0;
+  // Converting `_keyboardFrame` from screen coordinates requires a window.
+  if (_actuationActive && self.view.window && !CGRectIsEmpty(_keyboardFrame) &&
+      GetFirstResponderSubview(_interventionViewController.view)) {
+    CGRect keyboardFrame =
+        [self.view convertRect:_keyboardFrame
+            fromCoordinateSpace:self.view.window.screen.coordinateSpace];
+    CGFloat overlap =
+        CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(keyboardFrame);
+    CGFloat headerHeight =
+        _headerView.hidden ? 0.0 : CGRectGetHeight(_headerView.bounds);
+    CGFloat actuationHeight = headerHeight + _worklogHeightConstraint.constant +
+                              _interventionHeightConstraint.constant;
+    CGFloat room = CGRectGetHeight(self.view.bounds) -
+                   [self containerHeightForActuationHeight:actuationHeight];
+    lift = std::max<CGFloat>(0, std::min(overlap, room));
+  }
+  _interventionBottomConstraint.constant =
+      kActuationContainerInsets.bottom + lift;
 }
 
 // Adds the zero-state view controller to `containerStack`.
@@ -373,9 +579,13 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   UIView* worklogView = _worklogViewController.view;
   worklogView.translatesAutoresizingMaskIntoConstraints = NO;
   [self.view addSubview:worklogView];
-  AddSameConstraintsToSidesWithInsets(
-      worklogView, self.view, LayoutSides::kTop | LayoutSides::kHorizontal,
-      kActuationContainerInsets);
+  AddSameConstraintsToSidesWithInsets(worklogView, self.view,
+                                      LayoutSides::kHorizontal,
+                                      kActuationContainerInsets);
+  _worklogTopToContainerConstraint = [worklogView.topAnchor
+      constraintEqualToAnchor:self.view.topAnchor
+                     constant:kActuationContainerInsets.top];
+  _worklogTopToContainerConstraint.active = YES;
   _worklogHeightConstraint =
       [worklogView.heightAnchor constraintEqualToConstant:0];
   _worklogHeightConstraint.active = YES;
@@ -391,25 +601,14 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
   _interventionHeightConstraint =
       [interventionView.heightAnchor constraintEqualToConstant:0];
   // Optional, so that the intervention slides below the worklog and is clipped
-  // when the sheet is too short for both. Lower than
-  // `interventionKeyboardConstraint` so the keyboard pushes it up.
-  NSLayoutConstraint* interventionBottomConstraint = [self.view.bottomAnchor
+  // when the sheet is too short for both.
+  _interventionBottomConstraint = [self.view.bottomAnchor
       constraintEqualToAnchor:interventionView.bottomAnchor
                      constant:kActuationContainerInsets.bottom];
-  interventionBottomConstraint.priority = UILayoutPriorityRequired - 2;
-  // Lifts the intervention above the keyboard, without overlapping the worklog.
-  // Ignoring the bottom safe area makes this a no-op without a keyboard.
-  self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
-  NSLayoutConstraint* interventionKeyboardConstraint =
-      [self.view.keyboardLayoutGuide.topAnchor
-          constraintGreaterThanOrEqualToAnchor:interventionView.bottomAnchor
-                                      constant:kActuationContainerInsets
-                                                   .bottom];
-  interventionKeyboardConstraint.priority = UILayoutPriorityRequired - 1;
+  _interventionBottomConstraint.priority = UILayoutPriorityRequired - 1;
   [NSLayoutConstraint activateConstraints:@[
     _interventionHeightConstraint,
-    interventionBottomConstraint,
-    interventionKeyboardConstraint,
+    _interventionBottomConstraint,
     // Never overlaps the worklog.
     [interventionView.topAnchor
         constraintGreaterThanOrEqualToAnchor:worklogView.bottomAnchor],
@@ -430,6 +629,9 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 
 // Called right before the keyboard is shown.
 - (void)keyboardWillShow:(NSNotification*)notification {
+  // Focus may move to or from the intervention without a keyboard frame change.
+  [self updateInterventionKeyboardLiftAlongsideKeyboard:notification];
+
   // Only proceed if the keyboard appeared because the view inside this
   // container or its subviews are the first responder.
   if (!GetFirstResponderSubview(self.view)) {
@@ -447,6 +649,42 @@ constexpr NSDirectionalEdgeInsets kActuationContainerInsets =
 // Called after the keyboard is hidden.
 - (void)keyboardDidHide:(NSNotification*)notification {
   [self.mutator keyboardDidHide];
+}
+
+// Called before the keyboard shows, hides or changes frame.
+- (void)keyboardWillChangeFrame:(NSNotification*)notification {
+  _keyboardFrame =
+      [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+  [self updateInterventionKeyboardLiftAlongsideKeyboard:notification];
+}
+
+// Updates the intervention's keyboard lift, animated alongside the keyboard
+// change described by `notification`.
+- (void)updateInterventionKeyboardLiftAlongsideKeyboard:
+    (NSNotification*)notification {
+  if (!_worklogViewController) {
+    return;
+  }
+  CGFloat previousConstant = _interventionBottomConstraint.constant;
+  [self updateInterventionKeyboardLift];
+  // Leaves the layout of the Gemini SDK view out of the keyboard animation.
+  if (_interventionBottomConstraint.constant == previousConstant) {
+    return;
+  }
+  NSDictionary* userInfo = notification.userInfo;
+  NSTimeInterval duration =
+      [userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+  // Shifts the keyboard curve into the options' curve bits to match its motion.
+  UIViewAnimationOptions options =
+      [userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue] << 16 |
+      UIViewAnimationOptionBeginFromCurrentState;
+  [UIView animateWithDuration:duration
+                        delay:0
+                      options:options
+                   animations:^{
+                     [self.view layoutIfNeeded];
+                   }
+                   completion:nil];
 }
 
 @end

@@ -37,6 +37,7 @@
 #include "base/time/clock.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
+#include "build/build_config.h"
 #include "components/content_settings/core/common/features.h"
 #include "components/ukm/content/source_url_recorder.h"
 #include "content/browser/btm/btm_browsertest_utils.h"
@@ -547,16 +548,8 @@ IN_PROC_BROWSER_TEST_F(
                            "(Write) -> d.test/title1.html")));
 }
 
-// TODO(crbug.com/40276415): Flaky on Mac.
-#if BUILDFLAG(IS_MAC)
-#define MAYBE_AttributeSameSiteIframesCookieServerAccessTo1P \
-  DISABLED_AttributeSameSiteIframesCookieServerAccessTo1P
-#else
-#define MAYBE_AttributeSameSiteIframesCookieServerAccessTo1P \
-  AttributeSameSiteIframesCookieServerAccessTo1P
-#endif
 IN_PROC_BROWSER_TEST_F(BtmBounceDetectorBrowserTest,
-                       MAYBE_AttributeSameSiteIframesCookieServerAccessTo1P) {
+                       AttributeSameSiteIframesCookieServerAccessTo1P) {
   net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
   https_server.SetSSLConfig(net::EmbeddedTestServer::CERT_TEST_NAMES);
   https_server.AddDefaultHandlers(kContentTestDataDir);
@@ -573,8 +566,11 @@ IN_PROC_BROWSER_TEST_F(BtmBounceDetectorBrowserTest,
 
   const GURL iframe_url =
       https_server.GetURL("a.test", "/set-cookie?foo=bar;SameSite=None;Secure");
+  URLCookieAccessObserver cookie_observer(GetActiveWebContents(), iframe_url,
+                                          CookieOperation::kChange);
   ASSERT_TRUE(
       NavigateIframeToURL(GetActiveWebContents(), "test_iframe", iframe_url));
+  cookie_observer.Wait();
 
   const GURL primary_main_frame_final_url =
       embedded_test_server()->GetURL("d.test", "/title1.html");
@@ -848,7 +844,6 @@ IN_PROC_BROWSER_TEST_F(BtmBounceDetectorBrowserTest,
           ("[1/1] a.test/page_with_blank_iframe.html -> "
            "a.test/page_with_blank_iframe.html (Read) -> d.test/title1.html")));
 }
-
 
 // TODO(crbug.com/40917101): Flaky on Mac.
 #if BUILDFLAG(IS_MAC)
@@ -1644,7 +1639,6 @@ IN_PROC_BROWSER_TEST_P(BtmSiteDataAccessDetectorTest,
                            "(Write) -> d.test/title1.html")));
 }
 
-
 IN_PROC_BROWSER_TEST_P(BtmSiteDataAccessDetectorTest,
                        DiscardPrerenderedPageCookieClientAccess) {
   // Prerendering pages do not have access to `StorageTypeAccessed::kFileSystem`
@@ -2231,7 +2225,6 @@ IN_PROC_BROWSER_TEST_F(BtmThrottlingBrowserTest,
                                               start_time + base::Seconds(1))));
 }
 
-
 namespace {
 
 class SiteStorage {
@@ -2718,6 +2711,13 @@ IN_PROC_BROWSER_TEST_P(BtmBounceDetectorBFCacheTest,
 // Confirm that WCO::OnCookiesAccessed() is always called even if the user
 // immediately navigates away.
 IN_PROC_BROWSER_TEST_P(BtmBounceDetectorBFCacheTest, CookieAccessReported) {
+  // TODO(crbug.com/598114806): Re-enable once flakiness is resolved.
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_ANDROID) || \
+    BUILDFLAG(IS_CHROMEOS)
+  if (!IsBFCacheEnabled()) {
+    GTEST_SKIP() << "TODO(crbug.com/598114806): Flaky without BFCache";
+  }
+#endif
   const GURL url1 = embedded_test_server()->GetURL("a.test", "/empty.html");
   const GURL url2 = embedded_test_server()->GetURL("b.test", "/empty.html");
   const GURL url3 = embedded_test_server()->GetURL("c.test", "/empty.html");

@@ -175,6 +175,7 @@ chromium-metrics-reviews@google.com.
   <variant name="SidePanelPinning" summary="the module for Side Panel Pinning"/>
   <variant name="SyncAccountSettings"
       summary="the module for Wallet integration in Autofill (obsolete)"/>
+  <variant name="TabGroupsFocusing" summary="the module for Focus Mode"/>
   <variant name="TabGroupsSync"
       summary="the module for Tab Groups that Sync (obsolete)"/>
   <variant name="TabOrganizer"
@@ -266,7 +267,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="UserEducation.DesktopToIOSPromo.{PromoType}.BubbleView.Created"
-    enum="DesktopToIOSPromoBubbleType" expires_after="2027-04-11">
+    enum="DesktopToIOSPromoBubbleType" expires_after="2027-06-13">
   <owner>hiramahmood@google.com</owner>
   <owner>bling-pandamonium@google.com</owner>
   <summary>
@@ -352,7 +353,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="UserEducation.MessageShown.TimeInQueue" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dfried@chromium.org</owner>
   <owner>frizzle-team@google.com</owner>
   <summary>
@@ -417,7 +418,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="UserEducation.NtpPromos.Promos.{NtpPromoIdentifier}.{NtpPromoAction}"
-    units="int" expires_after="2027-04-11">
+    units="int" expires_after="2027-06-13">
   <owner>cjgrant@chromium.org</owner>
   <owner>frizzle-team@google.com</owner>
   <summary>
@@ -824,10 +825,13 @@ chromium-metrics-reviews@google.com.
     Records load events for the What's New page when a load event occurs. This
     tracks how many times loading remote content is attempted, and whether it
     succeeds, fails and results in an error page, fails and redirects to the New
-    Tab Page, fails and doesn't open the tab (for preloading), or fails and
-    closes the tab. Load is attempted when the page is first opened or on first
-    startup after updating to a new milestone. Success or failure will occur
-    when the network request completes. Desktop only.
+    Tab Page (e.g. if an auto-opened tab is the only tab and its iframe is
+    blocked by CSP), fails and doesn't open the tab (for preloading, including
+    when redirected cross-origin), or fails and closes the tab (e.g. if an
+    auto-opened tab's iframe is blocked by CSP). Load is attempted when the page
+    is first opened or on first startup after updating to a new milestone.
+    Success or failure will occur when the network request completes. Desktop
+    only.
   </summary>
 </histogram>
 

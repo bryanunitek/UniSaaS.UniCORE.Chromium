@@ -13,7 +13,8 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "components/sync/android/jni_headers/LocalDataDescription_shared_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace syncer {
@@ -144,7 +145,7 @@ void PrintTo(const LocalDataDescription& local_data_description,
 #if BUILDFLAG(IS_ANDROID)
 // Constructs a Java LocalDataDescription from the provided C++
 // LocalDataDescription
-base::android::ScopedJavaLocalRef<jobject> ConvertToJavaLocalDataDescription(
+jni_zero::ScopedJavaLocalRef<jobject> ConvertToJavaLocalDataDescription(
     JNIEnv* env,
     const syncer::LocalDataDescription& local_data_description);
 #endif
@@ -155,11 +156,13 @@ base::android::ScopedJavaLocalRef<jobject> ConvertToJavaLocalDataDescription(
 namespace jni_zero {
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<syncer::LocalDataDescription>(
-    JNIEnv* env,
-    const syncer::LocalDataDescription& input) {
-  return syncer::ConvertToJavaLocalDataDescription(env, input);
-}
+struct ToJniTrait<JLocalDataDescription, syncer::LocalDataDescription> {
+  static ScopedJavaLocalRef<JLocalDataDescription> Convert(
+      JNIEnv* env,
+      const syncer::LocalDataDescription& input) {
+    return syncer::ConvertToJavaLocalDataDescription(env, input);
+  }
+};
 
 }  // namespace jni_zero
 #endif

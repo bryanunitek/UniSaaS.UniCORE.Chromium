@@ -12,8 +12,8 @@
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_element.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_mutator.h"
 
-@class BrowserLayoutState;
 @protocol LocationBarConsumer;
+class PasteboardService;
 class PlaceholderService;
 class TemplateURLService;
 class UrlLoadingBrowserAgent;
@@ -25,10 +25,13 @@ class WebStateList;
 @interface LocationBarMediator
     : NSObject <FullscreenBrowserAgentObserving, LocationBarMutator>
 
+// Initializes the mediator. `pasteboardService` must be non-null.
 - (instancetype)initWithURLLoadingBrowsingAgent:
                     (UrlLoadingBrowserAgent*)URLLoadingBrowserAgent
                           aimEligibilityService:
                               (AimEligibilityService*)aimEligibilityService
+                              pasteboardService:
+                                  (PasteboardService*)pasteboardService
                                     isIncognito:(BOOL)isIncognito
     NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
@@ -48,15 +51,10 @@ class WebStateList;
 // state.
 @property(nonatomic, assign) WebStateList* webStateList;
 
-// The BrowserLayoutState used to query the position of the omnibox.
-@property(nonatomic, weak) BrowserLayoutState* browserLayoutState;
-
-// Whether the location bar is the active one. Only set when `kChromeNextIa` is
-// enabled.
+// Whether the location bar is the active one.
 @property(nonatomic, assign) BOOL active;
 
-// Whether the location bar is at the top or bottom position. Only set when
-// `kChromeNextIa` is enabled.
+// Whether the location bar is at the top or bottom position.
 @property(nonatomic, assign) BOOL topPosition;
 
 // Adds a fullscreen UI element to be notified of fullscreen progress.

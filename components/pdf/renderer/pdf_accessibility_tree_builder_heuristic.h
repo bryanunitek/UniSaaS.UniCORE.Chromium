@@ -295,19 +295,21 @@ class PdfAccessibilityTreeBuilderHeuristic {
       const chrome_pdf::AccessibilityFormGraphicInfo* graphic);
 
   // Creates a `kListItem` node for `run_context` with `marker_kind`, updating
-  // `list_levels_` to open a new list, nest inside the previous item, or pop
-  // outdented levels.
+  // `list_levels_` to open a new list in `container_node`, nest inside the
+  // previous item, or pop outdented levels.
   ui::AXNodeData* CreateListItemNode(const TextRunContext& run_context,
                                      const ListMarkerKind& marker_kind,
-                                     std::vector<ListLevel> levels);
+                                     std::vector<ListLevel> levels,
+                                     ui::AXNodeData* container_node);
 
   ui::AXNodeData* CreateLineBreakingNode(ax::mojom::Role role,
                                          const std::string& language);
 
-  // Appends a list marker node with `name` and `bounds` to `item_node` and
-  // updates the bounds of `item_node` and the innermost list level.
-  void AddListMarkerToNode(const std::string& name,
-                           const gfx::RectF& bounds,
+  // Appends a list marker node for the run at `text_run_index` to `item_node`,
+  // records the marker characters in `consumed_list_marker_`, and updates
+  // `item_text_x` and bounds on the innermost list level.
+  void AddListMarkerForRun(size_t text_run_index,
+                           const ListMarkerKind& marker_kind,
                            ui::AXNodeData* item_node);
 
   // Appends inline text box and static text nodes for the text run at
@@ -390,6 +392,17 @@ class PdfAccessibilityTreeBuilderHeuristic {
       LineHelper* line_helper,
       size_t* text_run_index);
 
+  // Wraps remaining unanchored images in standalone paragraphs and inserts them
+  // into `block_nodes` and `page_node()->child_ids` in reading order before
+  // band sorting so wide images can split multi-column bands. Reorders `images`
+  // in place so full-page images come last, and advances `current_image_index_`
+  // past the inserted ones so `AddRemainingAnnotations()` handles the rest (as
+  // well as image-only pages).
+  void InsertUnanchoredImageParagraphs(
+      base::span<chrome_pdf::AccessibilityImageInfo> images,
+      const HeuristicPageProperties& page_properties,
+      std::vector<ui::AXNodeData*>& block_nodes);
+
   void AddRemainingAnnotations(
       base::span<const chrome_pdf::AccessibilityImageInfo> images,
       ui::AXNodeData* para_node
@@ -400,10 +413,19 @@ class PdfAccessibilityTreeBuilderHeuristic {
   );
 
   // Builds a `kTable` node for `table`, with a `kRow` for each row and a
-  // `kCell` for each cell, including empty ones. Each cell holds the text
-  // nodes for its text runs. Returns the table node; the caller adds it to the
-  // page. Must be called before any block node is created.
-  ui::AXNodeData* BuildTableNode(const HeuristicTable& table);
+  // `kCell` for each cell, including empty ones. Returns the table node; the
+  // caller adds it to the page. Must be called before any block node is
+  // created.
+  ui::AXNodeData* BuildTableNode(
+      const HeuristicTable& table,
+      const HeuristicPageProperties& page_properties);
+
+  // Populates `cell_node` with the text runs of `cell`, building lists and
+  // multiple paragraphs when present and leaving plain single-paragraph cells
+  // unwrapped.
+  void BuildTableCellContents(const HeuristicTableCell& cell,
+                              const HeuristicPageProperties& page_properties,
+                              ui::AXNodeData* cell_node);
 
   raw_ref<PdfAccessibilityTreeBuilder> builder_;
 

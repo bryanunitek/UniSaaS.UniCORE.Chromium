@@ -7,7 +7,6 @@
 # LSC Context: https://docs.google.com/document/d/1LuFqCJwtzZHuLfoj9yuupZnlCqwnbDXBgmF70tCwxDE
 allow_circular_includes_from_untriaged = [
   "//ash:ash",
-  "//base:base",
   "//build/rust/tests/test_cxx_circular:test_cxx_circular_cxx_generated",
   "//chrome/browser/android:android",
   "//chrome/browser/apps/app_preload_service:app_preload_service",
@@ -112,7 +111,6 @@ allow_circular_includes_from_untriaged = [
   "//chrome/browser/media/webrtc:webrtc",
   "//chrome/browser/policy:onc",
   "//chrome/browser/push_messaging:service_impl_public",
-  "//chrome/browser/renderer_context_menu:renderer_context_menu",
   "//chrome/browser/safe_browsing:safe_browsing",
   "//chrome/browser/search:search",
   "//chrome/browser/sync:sync",
@@ -182,9 +180,6 @@ allow_circular_includes_from_untriaged = [
   "//components/optimization_guide/internal/third_party/ml_drift:ml_drift",
   "//components/policy/core/common:internal",
   "//components/signin/public/identity_manager:identity_manager",
-  "//content/public/app:aperitif",
-  "//content/public/app:app",
-  "//content/public/app:app_sources",
   "//content/public/browser:browser_sources",
   "//content/public/common:common_sources",
   "//content/public/renderer:renderer_sources",
@@ -199,7 +194,6 @@ allow_circular_includes_from_untriaged = [
   "//ios/chrome/browser/shared/coordinator/scene:scene",
   "//ios/chrome/browser/sync/model:model",
   "//ios/chrome/browser/tab_switcher/ui_bundled:utils",
-  "//ios/chrome/browser/toolbar/legacy/ui_bundled:coordinator",
   "//ios/chrome/browser/translate/model:model",
   "//ios/chrome/browser/variations/model:store",
   "//ios/web/public/test:test",

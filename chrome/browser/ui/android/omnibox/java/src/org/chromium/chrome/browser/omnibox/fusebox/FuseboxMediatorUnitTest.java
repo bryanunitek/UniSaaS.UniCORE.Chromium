@@ -63,6 +63,7 @@ import org.robolectric.shadows.ShadowLooper;
 import org.chromium.base.Callback;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.Promise;
+import org.chromium.base.TimeUtils;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
@@ -94,7 +95,6 @@ import org.chromium.chrome.browser.omnibox.fusebox.FuseboxProperties.AnchoringMo
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxProperties.BackgroundStyle;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
 import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController;
-import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileResolver;
 import org.chromium.chrome.browser.profiles.ProfileResolverJni;
@@ -102,8 +102,10 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.utilities.TabLoadingService;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
+import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.util.ChromeItemPickerExtras;
 import org.chromium.components.browser_ui.util.ChromeItemPickerUtils;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
@@ -137,8 +139,6 @@ import org.chromium.components.omnibox.SectionConfigProto.SectionConfig;
 import org.chromium.components.omnibox.ToolConfigProto.ToolConfig;
 import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
 import org.chromium.components.omnibox.ToolModeUtils;
-import org.chromium.components.prefs.PrefService;
-import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.RenderWidgetHostView;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.base.MimeTypeUtils;
@@ -311,7 +311,6 @@ public class FuseboxMediatorUnitTest {
     @Mock private TabLoadingService mTabLoadingService;
     @Mock private SimpleRecyclerViewAdapter mMockAdapter;
     @Mock private Callback<Integer> mPopupStateObserver;
-    @Mock private PrefService mPrefService;
 
     @Captor private ArgumentCaptor<Intent> mIntentCaptor;
     @Captor private ArgumentCaptor<WindowAndroid.IntentCallback> mIntentCallbackCaptor;
@@ -359,7 +358,6 @@ public class FuseboxMediatorUnitTest {
                 .when(mProfileResolverNatives.tokenizeProfileToBytes(any()))
                 .thenReturn(new byte[] {1, 2, 3});
         TrackerFactory.setTrackerForTests(mTracker);
-        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
 
         mContext =
                 new ContextThemeWrapper(
@@ -2705,6 +2703,13 @@ public class FuseboxMediatorUnitTest {
     }
 
     @Test
+    public void testOnTabPickerResult_otrProfile_doesNotNotifyTabAttachedEvent() {
+        doReturn(true).when(mProfile).isOffTheRecord();
+        mMediator.onTabPickerResult(Activity.RESULT_OK, createTabPickerResultIntent(List.of(101)));
+        verify(mTracker, never()).notifyEvent(EventConstants.FUSEBOX_TAB_PICKER_TAB_ATTACHED);
+    }
+
+    @Test
     public void testOnTabPickerResult_newTabSelected_recordsAttachmentAdded() {
         HistogramWatcher watcher =
                 expectTabPickerOutcome(MobileFuseboxPickerOutcome.ATTACHMENT_ADDED);
@@ -2769,6 +2774,40 @@ public class FuseboxMediatorUnitTest {
     public void testAttachmentLimitReached() {
         mMediator.onAttachmentLimitReached();
         verify(mSnackbarManager).showSnackbar(any());
+    }
+
+    @Test
+    public void testSnackbarStyling_usesIsIncognitoBranded() {
+        doReturn(false).when(mProfile).isIncognitoBranded();
+        mMediator.beginInput(mSession);
+        mMediator.onAttachmentUploadFailed();
+
+        Snackbar expectedRegular =
+                Snackbar.make(
+                                mContext.getText(R.string.fusebox_upload_failed),
+                                /* controller= */ null,
+                                Snackbar.TYPE_NOTIFICATION,
+                                Snackbar.UMA_FUSEBOX_UPLOAD_FAILED)
+                        .setBackgroundColor(
+                                ChromeColors.getInverseBgColor(mContext, /* isIncognito= */ false))
+                        .setTextAppearance(R.style.TextAppearance_TextMedium_OnInverseSurface);
+        verify(mSnackbarManager).showSnackbar(expectedRegular);
+        clearInvocations(mSnackbarManager);
+
+        doReturn(true).when(mProfile).isIncognitoBranded();
+        mMediator.beginInput(mSession);
+        mMediator.onAttachmentUploadFailed();
+
+        Snackbar expectedIncognito =
+                Snackbar.make(
+                                mContext.getText(R.string.fusebox_upload_failed),
+                                /* controller= */ null,
+                                Snackbar.TYPE_NOTIFICATION,
+                                Snackbar.UMA_FUSEBOX_UPLOAD_FAILED)
+                        .setBackgroundColor(
+                                ChromeColors.getInverseBgColor(mContext, /* isIncognito= */ true))
+                        .setTextAppearance(R.style.TextAppearance_TextMedium_Primary_Baseline_Dark);
+        verify(mSnackbarManager).showSnackbar(expectedIncognito);
     }
 
     @Test
@@ -3200,10 +3239,7 @@ public class FuseboxMediatorUnitTest {
     }
 
     @Test
-    public void onInputStateChange_canvasDisablesTabs_whenFlagEnabled() {
-        FeatureOverrides.overrideFlag(OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS, true);
-        recreateMediator();
-
+    public void onInputStateChange_canvasDisablesTabs() {
         mInput.setRequestType(AutocompleteRequestType.CANVAS);
         mMediator.onPlusButtonClicked();
 
@@ -3243,23 +3279,7 @@ public class FuseboxMediatorUnitTest {
     }
 
     @Test
-    public void onInputStateChange_canvasDoesNotDisableTabs_whenFlagDisabled() {
-        FeatureOverrides.overrideFlag(OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS, false);
-        recreateMediator();
-
-        mInput.setRequestType(AutocompleteRequestType.CANVAS);
-        mMediator.onPlusButtonClicked();
-
-        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_CURRENT_TAB_ENABLED));
-        assertTrue(mModel.get(FuseboxProperties.POPUP_ATTACH_TAB_PICKER_ENABLED));
-        assertTrue(mModel.get(FuseboxProperties.POPUP_RECENT_TABS_ENABLED));
-    }
-
-    @Test
-    public void onInputStateChange_tabsDisableCanvas_whenFlagEnabled() {
-        FeatureOverrides.overrideFlag(OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS, true);
-        recreateMediator();
-
+    public void onInputStateChange_tabsDisableCanvas() {
         FuseboxAttachment attachment =
                 addAttachment("Tab Title", "token", FuseboxAttachmentType.ATTACHMENT_TAB);
         mMediator.onPlusButtonClicked();
@@ -3268,17 +3288,6 @@ public class FuseboxMediatorUnitTest {
 
         mMediator.onPlusButtonClicked();
         mAttachments.remove(attachment, /* isFailure= */ false);
-        mMediator.onPlusButtonClicked();
-
-        assertTrue(isToolEnabled(ToolMode.TOOL_MODE_CANVAS));
-    }
-
-    @Test
-    public void onInputStateChange_tabsDoNotDisableCanvas_whenFlagDisabled() {
-        FeatureOverrides.overrideFlag(OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS, false);
-        recreateMediator();
-
-        addAttachment("Tab Title", "token", FuseboxAttachmentType.ATTACHMENT_TAB);
         mMediator.onPlusButtonClicked();
 
         assertTrue(isToolEnabled(ToolMode.TOOL_MODE_CANVAS));
@@ -4497,49 +4506,6 @@ public class FuseboxMediatorUnitTest {
     }
 
     @Test
-    public void onUserNavigated_aimWithPopup_recordsPref() {
-        mMediator.onPlusButtonClicked();
-        mInput.setRequestType(AutocompleteRequestType.AI_MODE);
-
-        mMediator.onUserNavigated();
-
-        verify(mPrefService).setBoolean(Pref.FUSEBOX_AIM_QUERY_SUBMITTED, true);
-    }
-
-    @Test
-    public void onUserNavigated_popupNotUsed_doesNotRecordPref() {
-        mInput.setRequestType(AutocompleteRequestType.AI_MODE);
-
-        mMediator.onUserNavigated();
-
-        verify(mPrefService, never())
-                .setBoolean(eq(Pref.FUSEBOX_AIM_QUERY_SUBMITTED), anyBoolean());
-    }
-
-    @Test
-    public void onUserNavigated_conventionalSearch_doesNotRecordPref() {
-        mMediator.onPlusButtonClicked();
-        mInput.setRequestType(AutocompleteRequestType.SEARCH);
-
-        mMediator.onUserNavigated();
-
-        verify(mPrefService, never())
-                .setBoolean(eq(Pref.FUSEBOX_AIM_QUERY_SUBMITTED), anyBoolean());
-    }
-
-    @Test
-    public void onUserNavigated_offTheRecord_doesNotRecordPref() {
-        doReturn(true).when(mProfile).isOffTheRecord();
-        mMediator.onPlusButtonClicked();
-        mInput.setRequestType(AutocompleteRequestType.AI_MODE);
-
-        mMediator.onUserNavigated();
-
-        verify(mPrefService, never())
-                .setBoolean(eq(Pref.FUSEBOX_AIM_QUERY_SUBMITTED), anyBoolean());
-    }
-
-    @Test
     public void onPlusButtonClicked_showPopup_recordsShownButtons() {
         HistogramWatcher histogramWatcher =
                 HistogramWatcher.newBuilder()
@@ -4890,5 +4856,98 @@ public class FuseboxMediatorUnitTest {
         mModel.get(FuseboxProperties.REQUEST_TYPE_BUTTON_CLICKED).run();
 
         assertEquals(AutocompleteRequestType.SEARCH, mInput.getRequestType());
+    }
+
+    @Test
+    public void attachCurrentTab_attachesEligibleTabWithoutPopupMetrics() {
+        doReturn(mTab1).when(mTabModelSelector).getCurrentTab();
+        doReturn(1).when(mTab1).getId();
+        doReturn("Title1").when(mTab1).getTitle();
+        doReturn(new GURL("https://www.google.com")).when(mTab1).getUrl();
+        doReturn(true).when(mTab1).isInitialized();
+        doReturn(mWebContents).when(mTab1).getWebContents();
+        doReturn(mRenderWidgetHostView).when(mWebContents).getRenderWidgetHostView();
+
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Omnibox.MobileFusebox.AttachmentButtonUsed")
+                        .expectIntRecord(
+                                "Omnibox.MobileFusebox.AiModeActivationSource",
+                                AiModeActivationSource.CONTEXTUAL_ASK_SHORTCUT)
+                        .build();
+
+        assertTrue(
+                mMediator.attachCurrentTab(
+                        FuseboxAttachmentButtonType.CONTEXTUAL_ASK_SHORTCUT,
+                        AiModeActivationSource.CONTEXTUAL_ASK_SHORTCUT));
+        assertEquals(AutocompleteRequestType.AI_MODE, mInput.getRequestType());
+        assertTrue(mAttachments.getAttachedTabIds().contains(1));
+        assertEquals(
+                FuseboxAttachmentButtonType.CONTEXTUAL_ASK_SHORTCUT,
+                mAttachments.get(0).buttonType);
+        assertFalse(mMediator.wasPopupItemSelected());
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void attachCurrentTab_ineligibleTabReturnsFalse() {
+        doReturn(mTab1).when(mTabModelSelector).getCurrentTab();
+        doReturn(JUnitTestGURLs.NTP_URL).when(mTab1).getUrl();
+
+        assertFalse(
+                mMediator.attachCurrentTab(
+                        FuseboxAttachmentButtonType.CONTEXTUAL_ASK_SHORTCUT,
+                        AiModeActivationSource.CONTEXTUAL_ASK_SHORTCUT));
+        assertEquals(AutocompleteRequestType.SEARCH, mInput.getRequestType());
+        assertTrue(mAttachments.isEmpty());
+    }
+
+    @Test
+    public void attachCurrentTab_noInputSessionReturnsFalse() {
+        mMediator.endInput();
+
+        assertFalse(
+                mMediator.attachCurrentTab(
+                        FuseboxAttachmentButtonType.CONTEXTUAL_SUGGESTION,
+                        AiModeActivationSource.CONTEXTUAL_SUGGESTION));
+    }
+
+    @Test
+    public void attachCurrentTab_attachmentLimitReachedDoesNotActivateAiMode() {
+        doReturn("token").when(mComposeboxQueryControllerBridge).addFile(any(), any(), any());
+        for (int i = 0; i < FuseboxAttachmentModelList.MAX_ATTACHMENTS; i++) {
+            assertTrue(
+                    mAttachments.addFile(
+                            FuseboxAttachment.forImage(
+                                    /* thumbnail= */ null,
+                                    "image_" + i,
+                                    "image/png",
+                                    TimeUtils.elapsedRealtimeMillis(),
+                                    FuseboxAttachmentButtonType.CAMERA),
+                            new byte[] {1}));
+        }
+        assertEquals(0, mAttachments.getRemainingAttachments());
+        assertEquals(AutocompleteRequestType.SEARCH, mInput.getRequestType());
+
+        doReturn(mTab1).when(mTabModelSelector).getCurrentTab();
+        doReturn(1).when(mTab1).getId();
+        doReturn("Title1").when(mTab1).getTitle();
+        doReturn(new GURL("https://www.google.com")).when(mTab1).getUrl();
+        doReturn(true).when(mTab1).isInitialized();
+        doReturn(mWebContents).when(mTab1).getWebContents();
+        doReturn(mRenderWidgetHostView).when(mWebContents).getRenderWidgetHostView();
+
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Omnibox.MobileFusebox.AiModeActivationSource")
+                        .build();
+
+        assertFalse(
+                mMediator.attachCurrentTab(
+                        FuseboxAttachmentButtonType.CONTEXTUAL_SUGGESTION,
+                        AiModeActivationSource.CONTEXTUAL_SUGGESTION));
+        assertEquals(AutocompleteRequestType.SEARCH, mInput.getRequestType());
+        assertFalse(mAttachments.getAttachedTabIds().contains(1));
+        histogramWatcher.assertExpected();
     }
 }

@@ -150,16 +150,6 @@ class ImageDataSettings;
 class MemoryManagedPaintCanvas;
 class SVGResource;
 
-static mojom::blink::ColorScheme GetColorSchemeFromCanvas(
-    HTMLCanvasElement* canvas) {
-  if (canvas && canvas->isConnected()) {
-    if (auto* style = canvas->GetComputedStyle()) {
-      return style->UsedColorScheme();
-    }
-  }
-  return mojom::blink::ColorScheme::kLight;
-}
-
 CanvasRenderingContext* CanvasRenderingContext2D::Factory::Create(
     ExecutionContext* execution_context,
     CanvasRenderingContextHost* host,
@@ -202,7 +192,7 @@ CanvasRenderingContext2D::CanvasRenderingContext2D(
   if (canvas->GetDocument().GetSettings() &&
       canvas->GetDocument().GetSettings()->GetAntialiasedClips2dCanvasEnabled())
     clip_antialiasing_ = kAntiAliased;
-  SetColorScheme(GetColorSchemeFromCanvas(canvas));
+  ColorSchemeMayHaveChanged();
 }
 
 V8RenderingContext* CanvasRenderingContext2D::AsV8RenderingContext() {
@@ -269,8 +259,7 @@ void CanvasRenderingContext2D::SendContextLostEventIfNeeded() {
 }
 
 void CanvasRenderingContext2D::ScheduleContextLostEvent() {
-  if (HTMLCanvasElement* element = canvas();
-      element && element->IsPageVisible()) {
+  if (canvas()->IsPageVisible()) {
     dispatch_context_lost_event_timer_.StartOneShot(base::TimeDelta(),
                                                     FROM_HERE);
     return;
@@ -460,7 +449,7 @@ void CanvasRenderingContext2D::DidFlushRecording(
     const cc::PaintRecord& recording,
     bool clear_frame,
     FlushReason reason) {
-  bool want_to_print = (Host() && Host()->IsPrinting()) ||
+  bool want_to_print = Host()->IsPrinting() ||
                        reason == FlushReason::kPrinting ||
                        reason == FlushReason::kCanvasPushFrameWhilePrinting;
   if (want_to_print && clear_frame) {
@@ -730,7 +719,7 @@ bool CanvasRenderingContext2D::IsHibernating() const {
 
 Color CanvasRenderingContext2D::GetCurrentColor() const {
   const HTMLCanvasElement* const element = canvas();
-  if (!element || !element->isConnected() || !element->InlineStyle()) {
+  if (!element->isConnected() || !element->InlineStyle()) {
     return Color::kBlack;
   }
   Color color = Color::kBlack;
@@ -808,7 +797,7 @@ void CanvasRenderingContext2D::ShrinkRecordingIfFlushed() {
 }
 
 cc::Layer* CanvasRenderingContext2D::CcLayer() const {
-  return canvas() ? canvas()->GetOrCreateCcLayerForCanvas2DIfNeeded() : nullptr;
+  return canvas()->GetOrCreateCcLayerForCanvas2DIfNeeded();
 }
 
 void CanvasRenderingContext2D::drawFocusIfNeeded(Element* element) {
@@ -924,7 +913,9 @@ bool CanvasRenderingContext2D::ShouldDisableAccelerationBecauseOfReadback()
 }
 
 void CanvasRenderingContext2D::ColorSchemeMayHaveChanged() {
-  SetColorScheme(GetColorSchemeFromCanvas(canvas()));
+  const ComputedStyle* style =
+      canvas()->isConnected() ? canvas()->GetComputedStyle() : nullptr;
+  SetColorThemeInfo(style);
 }
 
 RespectImageOrientationEnum CanvasRenderingContext2D::RespectImageOrientation()
@@ -1045,11 +1036,6 @@ base::ByteSize CanvasRenderingContext2D::AllocatedBufferSize() const {
 }
 
 bool CanvasRenderingContext2D::InitializeBacking() {
-  HTMLCanvasElement* const element = canvas();
-  if (!element) [[unlikely]] {
-    return false;
-  }
-
   if (isContextLost() && !IsContextBeingRestored()) {
     DCHECK(!HasBacking());
     return false;

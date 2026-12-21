@@ -4,11 +4,14 @@
 
 // Page state of chrome://ttc-internals: what the browser has sent so far.
 
-import type {Issue, Snapshot, TimelineEvent, Turn} from './ttc_debug.mojom-webui.js';
+import type {Issue, Snapshot, TimelineEvent, ToolCall, Turn} from './ttc_debug.mojom-webui.js';
 
 // Lists that need to be rebuilt on the next animation frame.
 interface DirtyLists {
   problems: boolean;
+  toolCalls: boolean;
+  turns: boolean;
+  transcript: boolean;
   events: boolean;
 }
 
@@ -22,8 +25,15 @@ interface PageState {
   snapshotReceivedAt: number;
   events: TimelineEvent[];
   turns: Map<number, Turn>;
+  toolCalls: Map<number, ToolCall>;
   issues: Map<number, Issue>;
+  expandedToolCalls: Set<number>;
   openEvidence: Set<number>;
+  // Whether the timeline follows the present.
+  live: boolean;
+  viewEndMs: number;
+  viewSpanMs: number;
+  timelineDirty: boolean;
   dirty: DirtyLists;
 }
 
@@ -34,10 +44,19 @@ export const state: PageState = {
   snapshotReceivedAt: 0,
   events: [],
   turns: new Map(),
+  toolCalls: new Map(),
   issues: new Map(),
+  expandedToolCalls: new Set(),
   openEvidence: new Set(),
+  live: true,
+  viewEndMs: 30000,
+  viewSpanMs: 30000,
+  timelineDirty: true,
   dirty: {
     problems: true,
+    toolCalls: true,
+    turns: true,
+    transcript: true,
     events: true,
   },
 };
@@ -45,8 +64,12 @@ export const state: PageState = {
 export function markAllDirty() {
   state.dirty = {
     problems: true,
+    toolCalls: true,
+    turns: true,
+    transcript: true,
     events: true,
   };
+  state.timelineDirty = true;
 }
 
 let frameCallback = () => {};
@@ -68,6 +91,12 @@ export function scheduleRender() {
     frameRequested = false;
     frameCallback();
   });
+}
+
+// Redraws the timeline in the next animation frame.
+export function markTimelineDirty() {
+  state.timelineDirty = true;
+  scheduleRender();
 }
 
 export function hasSession(): boolean {

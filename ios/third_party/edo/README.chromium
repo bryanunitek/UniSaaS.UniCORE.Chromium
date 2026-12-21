@@ -2,7 +2,7 @@ Name: eDistantObject
 Short Name: EDO
 URL: https://github.com/google/eDistantObject
 Version: N/A
-Revision: 1fce0389b9c07d97eafeba4a1f3433e236fb9b57
+Revision: afa1383943add0c88790fe69bc852cd7c38e3dee
 Update Mechanism: Autoroll
 License: Apache-2.0
 License File: LICENSE

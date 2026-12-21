@@ -29,6 +29,7 @@ enum class Label {
   kPassword,
 };
 
+// LINT.IfChange(UnescapeField)
 // Unescapes a CSV field |str|. |str| is assumed to exclude the outer pair of
 // quotation marks, if originally present.
 std::string UnescapeCSVField(std::string_view str) {
@@ -36,7 +37,9 @@ std::string UnescapeCSVField(std::string_view str) {
   base::ReplaceSubstringsAfterOffset(&str_copy, 0, "\"\"", "\"");
   return str_copy;
 }
+// LINT.ThenChange(//components/password_manager/core/browser/import/rust/field_parser.rs:UnescapeField)
 
+// LINT.IfChange(ColumnNames)
 // Given a CSV column |name|, returns a pointer to the matching Label or nullptr
 // if the column name is not recognised.
 const Label* NameToLabel(std::string_view name) {
@@ -82,6 +85,7 @@ std::optional<size_t> GetNoteHeaderPriority(std::string_view name) {
   return it != kNoteLabelsPriority.end() ? std::optional(it->second)
                                          : std::nullopt;
 }
+// LINT.ThenChange(//components/password_manager/core/browser/import/rust/header_parser.rs:ColumnNames)
 
 // LINT.IfChange(ConsumeCsvLine)
 // Returns all the characters from the start of |input| until the first '\n',
@@ -126,6 +130,7 @@ std::string_view ConsumeCSVLine(std::string_view& input) {
 // static
 base::expected<CSVPasswordSequence, CSVPassword::Status>
 CSVPasswordSequence::Create(std::string_view csv) {
+  // LINT.IfChange(HeaderParsing)
   if (csv.empty()) {
     return base::unexpected(CSVPassword::Status::kSyntaxError);
   }
@@ -181,6 +186,7 @@ CSVPasswordSequence::Create(std::string_view csv) {
       !password.has_value()) {
     return base::unexpected(CSVPassword::Status::kSemanticError);
   }
+  // LINT.ThenChange(//components/password_manager/core/browser/import/rust/header_parser.rs:HeaderParsing)
 
   return CSVPasswordSequence(
       ColumnMap{

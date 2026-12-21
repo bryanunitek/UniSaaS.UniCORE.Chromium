@@ -8,7 +8,6 @@
 #include <memory>
 
 #include "base/android/android_info.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
@@ -36,11 +35,14 @@
 #include "components/autofill/core/common/signatures.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/password_manager/core/browser/password_form.h"
+#include "components/security_state/content/content_utils.h"
+#include "components/security_state/core/security_state.h"
 #include "components/webauthn/android/webauthn_cred_man_delegate_factory.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 #include "ui/gfx/geometry/rect_f.h"
 
@@ -49,7 +51,6 @@ namespace autofill {
 namespace {
 
 using ::autofill::mojom::SubmissionSource;
-using ::base::android::JavaRef;
 using ::content::BrowserThread;
 using ::password_manager::PasswordForm;
 using ::webauthn::WebAuthnCredManDelegate;
@@ -99,6 +100,30 @@ bool AllowCredManOnField(const FormFieldData& field) {
   return field.parsed_autocomplete() && field.parsed_autocomplete()->webauthn;
 }
 
+// Returns whether the committed main-frame document of `web_contents` was
+// loaded with a certificate error, i.e. the user proceeded through an SSL
+// interstitial. The Android Autofill framework only learns the web domain of a
+// form, so the Autofill service cannot tell such a page from the genuine
+// origin. Like Chrome's password manager (see
+// `ChromePasswordManagerClient::IsFillingEnabled()`), we therefore do not
+// expose the page to Autofill services at all.
+//
+// This intentionally checks only for certificate errors and not
+// `AutofillClient::IsContextSecure()`, which is also false for pages that are
+// secure contexts elsewhere, e.g. http://localhost.
+bool HasCertificateError(content::WebContents* web_contents) {
+  return security_state::HasMajorCertificateError(
+      *security_state::GetCommittedSecurityState(web_contents));
+}
+
+// Returns whether Android Autofill should be blocked on the current page of
+// `web_contents` because of a certificate error.
+bool ShouldBlockForCertificateError(content::WebContents* web_contents) {
+  return base::FeatureList::IsEnabled(
+             features::kAndroidAutofillBlockOnCertificateError) &&
+         HasCertificateError(web_contents);
+}
+
 constexpr base::TimeDelta kWasBottomSheetShownFlipTimeout =
     base::Milliseconds(50);
 
@@ -131,7 +156,7 @@ AndroidAutofillProvider::~AndroidAutofillProvider() = default;
 
 void AndroidAutofillProvider::AttachToJavaAutofillProvider(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& obj) {
+    jni_zero::JavaRef<jobject> obj) {
   bridge_->AttachToJavaAutofillProvider(env, obj);
 }
 
@@ -253,7 +278,7 @@ void AndroidAutofillProvider::OnAskForValuesToFill(
     return;
   }
   bridge_->ShowDatalistPopup(
-      field.datalist_options(),
+      field.datalist_options(), field.bounds(),
       field.text_direction() == base::i18n::RIGHT_TO_LEFT);
 }
 
@@ -286,6 +311,24 @@ bool AndroidAutofillProvider::IsFormSimilarToCachedForm(
 void AndroidAutofillProvider::StartNewSession(AndroidAutofillManager* manager,
                                               const FormData& form,
                                               const FormFieldData& field) {
+  // Without a session, the Autofill service is never queried and nothing can
+  // be filled or saved, so this is the chokepoint for broken-TLS pages. The
+  // metric is recorded independently of the feature state to measure how often
+  // sessions would be blocked.
+  const bool has_certificate_error = HasCertificateError(web_contents());
+  // Interactions with a form can call this function repeatedly (e.g. a blocked
+  // form never becomes the linked form), so record the metric once per form.
+  if (last_form_with_session_start_attempt_ != form.global_id()) {
+    last_form_with_session_start_attempt_ = form.global_id();
+    base::UmaHistogramBoolean(kCertificateErrorOnSessionStartUma,
+                              has_certificate_error);
+  }
+  if (has_certificate_error &&
+      base::FeatureList::IsEnabled(
+          features::kAndroidAutofillBlockOnCertificateError)) {
+    return;
+  }
+
   // Create session state if it doesn't exist
   if (!session_state_) {
     session_state_.emplace();
@@ -425,7 +468,7 @@ void AndroidAutofillProvider::OnAcceptDatalistSuggestion(
 }
 
 void AndroidAutofillProvider::SetAnchorViewRect(
-    const base::android::JavaRef<jobject>& anchor,
+    jni_zero::JavaRef<jobject> anchor,
     const gfx::RectF& bounds) {
   if (ui::ViewAndroid* view_android = web_contents()->GetNativeView()) {
     view_android->SetAnchorRect(anchor, bounds);
@@ -517,26 +560,6 @@ void AndroidAutofillProvider::OnTextFieldValueChanged(
     const FormFieldData& field,
     const base::TimeTicks timestamp) {
   MaybeFireFormFieldDidChange(manager, form, field);
-}
-
-void AndroidAutofillProvider::OnTextFieldDidScroll(
-    AndroidAutofillManager* manager,
-    const FormData& form,
-    const FormFieldData& field) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  FieldInfo field_info;
-  if (!IsLinkedForm(form)) {
-    return;
-  }
-  CHECK(session_state_ && session_state_->form);
-
-  // `IsLinkedForm()` ensures session_state_ and session_state_->form exist.
-  if (!session_state_->form->GetFieldByGlobalId(field, &field_info.index)) {
-    return;
-  }
-
-  field_info.bounds = ToClientAreaBound(field.bounds());
-  bridge_->OnTextFieldDidScroll(field_info);
 }
 
 void AndroidAutofillProvider::OnSelectControlSelectionChanged(
@@ -959,7 +982,11 @@ bool AndroidAutofillProvider::ArePrefillRequestsSupported() const {
 void AndroidAutofillProvider::MaybeSendPrefillRequest(
     const AndroidAutofillManager& manager,
     FormGlobalId form_id) {
-  if (!ArePrefillRequestsSupported()) {
+  // A prefill request cannot fill without a session (see `StartNewSession()`),
+  // but it would still send the form to the Autofill service and suppress the
+  // keyboard in anticipation of a bottom sheet.
+  if (!ArePrefillRequestsSupported() ||
+      ShouldBlockForCertificateError(web_contents())) {
     return;
   }
 

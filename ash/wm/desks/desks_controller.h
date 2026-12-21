@@ -59,6 +59,14 @@ enum class DeskCloseType {
   kMaxValue = kCloseAllWindowsAndWait,
 };
 
+// Controls whether adding or removing a window from
+// `DesksController::visible_on_all_desks_windows_` triggers user-facing
+// feedback (the bounce animation and ChromeVox alert).
+enum class VisibleOnAllDesksFeedback {
+  kNotify,
+  kQuiet,
+};
+
 class Desk;
 class DeskAnimationBase;
 class DeskBarController;
@@ -248,10 +256,10 @@ class ASH_EXPORT DesksController : public chromeos::DesksHelper,
   // |window->GetRootWindow()| if the window should stay on the same display.
   // If |window| is minimized and isn't visible on all desks, it will be
   // unminimized after it's moved to |target_desk|. Returns true on success,
-  // false otherwise (e.g. if |window| doesn't belong to the active desk or
-  // |window| is visible on all desks and user is manually moving it). If
-  // |window| is visible on all desks and |source| is kShortcut, it will be made
-  // not visible on all desks.
+  // false otherwise (e.g. if `window` or a non-floated `window`'s transient
+  // root doesn't belong to the active desk, or `window` is visible on all desks
+  // and user is manually moving it). If `window` is visible on all desks and
+  // `source` is kShortcut, it will be made not visible on all desks.
   bool MoveWindowFromActiveDeskTo(aura::Window* window,
                                   Desk* target_desk,
                                   aura::Window* target_root,
@@ -266,11 +274,17 @@ class ASH_EXPORT DesksController : public chromeos::DesksHelper,
                                    aura::Window* target_root,
                                    DesksMoveWindowFromActiveDeskSource source);
 
-  // Adds |window| to |visible_on_all_desks_windows_|.
-  void AddVisibleOnAllDesksWindow(aura::Window* window);
+  // Adds `window` to `visible_on_all_desks_windows_`. When `feedback` is
+  // `kQuiet`, updates tracking and desk content notifications without playing
+  // the bounce animation or firing the ChromeVox alert.
+  void AddVisibleOnAllDesksWindow(aura::Window* window,
+                                  VisibleOnAllDesksFeedback feedback);
 
-  // Removes |window| if it is in |visible_on_all_desks_windows_|.
-  void MaybeRemoveVisibleOnAllDesksWindow(aura::Window* window);
+  // Removes `window` if it is in `visible_on_all_desks_windows_`. When
+  // `feedback` is `kQuiet`, updates tracking and desk content notifications
+  // without playing the bounce animation or firing the ChromeVox alert.
+  void MaybeRemoveVisibleOnAllDesksWindow(aura::Window* window,
+                                          VisibleOnAllDesksFeedback feedback);
 
   // Used to indicate that the all-desk `window` has moved to a new root.
   void NotifyAllDeskWindowMovedToNewRoot(aura::Window* window);

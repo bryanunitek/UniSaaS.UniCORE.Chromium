@@ -24,6 +24,8 @@
 #include "chrome/test/chromedriver/chrome/ui_events.h"
 #include "chrome/test/chromedriver/command_listener.h"
 #include "chrome/test/chromedriver/prompt_behavior.h"
+#include "chrome/test/chromedriver/server/bidi_router.h"
+#include "chrome/test/chromedriver/session_abort_controller.h"
 
 // Controls whether ChromeDriver operates in W3C mode (when true) by default
 // or legacy mode (when false).
@@ -58,22 +60,6 @@ struct InputCancelListEntry {
   std::unique_ptr<KeyEvent> key_event;
 };
 
-typedef base::RepeatingCallback<void(std::string /*payload*/)> SendTextFunc;
-
-typedef base::RepeatingCallback<void()> CloseFunc;
-
-struct BidiConnection {
-  BidiConnection(int connection_id,
-                 SendTextFunc send_response,
-                 CloseFunc close_connection);
-  BidiConnection(BidiConnection&& other);
-  ~BidiConnection();
-  BidiConnection& operator=(BidiConnection&& other);
-  int connection_id;
-  SendTextFunc send_response;
-  CloseFunc close_connection;
-};
-
 struct Session {
   static const base::TimeDelta kDefaultImplicitWaitTimeout;
   static const base::TimeDelta kDefaultPageLoadTimeout;
@@ -97,14 +83,15 @@ struct Session {
   std::string GetCurrentFrameId() const;
   std::vector<WebDriverLog*> GetAllLogs() const;
 
-  Status OnBidiResponse(base::DictValue payload);
-  void AddBidiConnection(int connection_id,
-                         SendTextFunc send_response,
-                         CloseFunc close_connection);
-  void RemoveBidiConnection(int connection_id);
-  void CloseAllConnections();
   static void Terminate();
   Status SendBidiSessionEnd();
+  // Returns a callback that reads the connection state of the browser
+  // transport. The session thread gives it to the blocking methods of
+  // `bidi_router`: a closed transport cannot deliver the response, so the
+  // session thread must not wait for it. Run the callback only on the session
+  // thread, while the session exists. Returns a null callback if the session
+  // has no transport.
+  BidiRouterHandle::IsConnectedCallback GetIsTransportConnectedCallback() const;
   static void HandleMessagesAndTerminateIfNecessary();
 
   const std::string id;
@@ -159,11 +146,17 @@ struct Session {
   std::string host;
   scoped_refptr<base::SingleThreadTaskRunner> cmd_task_runner;
   base::OnceClosure terminate_on_cmd;
+  // Handle of the router that owns the client BiDi traffic of this session.
+  // The BiDi Mapper sends its BiDi messages only to the CDP session of the
+  // router, so the session thread sends its own BiDi commands through the
+  // router too.
+  BidiRouterHandle bidi_router;
+  // Shared with the command thread. Lets the command thread wake a command
+  // that blocks this session thread, when the session teardown starts.
+  scoped_refptr<SessionAbortController> abort_controller;
 
  private:
   void SwitchFrameInternal(bool for_top_frame);
-
-  std::vector<BidiConnection> bidi_connections_;
 };
 
 Session* GetThreadLocalSession();

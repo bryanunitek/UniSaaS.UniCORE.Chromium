@@ -756,8 +756,7 @@ void CheckKeyboardIsUpAndNotCovered() {
   CheckPasswordFillingOptionIsVisible(/*site=*/@"example.com");
 
   // Tap the password search.
-  [[EarlGrey selectElementWithMatcher:chrome_test_util::SearchBar()]
-      performAction:grey_tap()];
+  [ChromeEarlGreyUI focusSearchBar];
 
   // Verify that the password controller is still present.
   [[EarlGrey selectElementWithMatcher:manual_fill::PasswordTableViewMatcher()]
@@ -781,7 +780,7 @@ void CheckKeyboardIsUpAndNotCovered() {
 // the popover on iPad.
 - (void)testIPadTappingOutsidePopOverDismissPasswordController {
   if (![ChromeEarlGrey isIPadIdiom]) {
-    return;
+    EARL_GREY_TEST_SKIPPED(@"Popover presentation is only supported on iPad.");
   }
   // Bring up the keyboard.
   [[EarlGrey selectElementWithMatcher:chrome_test_util::WebViewMatcher()]
@@ -803,7 +802,7 @@ void CheckKeyboardIsUpAndNotCovered() {
 // keyboard.
 - (void)testTappingKeyboardDismissPasswordControllerPopOver {
   if (![ChromeEarlGrey isIPadIdiom]) {
-    return;
+    EARL_GREY_TEST_SKIPPED(@"Popover presentation is only supported on iPad.");
   }
   // Bring up the keyboard.
   [[EarlGrey selectElementWithMatcher:chrome_test_util::WebViewMatcher()]

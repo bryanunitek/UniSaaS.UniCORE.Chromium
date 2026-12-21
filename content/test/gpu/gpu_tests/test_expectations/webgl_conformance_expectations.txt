@@ -461,6 +461,9 @@ crbug.com/443182226 [ angle-vulkan arm fuchsia ] conformance/uniforms/no-over-op
 
 crbug.com/542707343 [ angle-vulkan arm fuchsia ] conformance/textures/misc/texture-srgb-upload.html [ Failure ]
 
+crbug.com/481364092 [ angle-vulkan arm fuchsia ] conformance/extensions/ext-blend-minmax.html [ Failure ]
+crbug.com/481364092 [ angle-vulkan arm fuchsia ] conformance/extensions/webgl-blend-func-extended.html [ Failure ]
+
 ####################
 # Win failures     #
 ####################
@@ -510,6 +513,7 @@ crbug.com/527353878 [ angle-metal intel-0x3e9b sequoia ] conformance/extensions/
 crbug.com/642822 [ mac amd ] conformance/rendering/clipping-wide-points.html [ Failure ]
 crbug.com/328100306 [ amd angle-metal sonoma ] conformance/glsl/bugs/sampler-array-using-loop-index.html [ Failure ]
 crbug.com/354627705 [ mac amd-0x7340 angle-metal ] conformance/extensions/webgl-polygon-mode.html [ Failure ]
+crbug.com/527353878 [ amd debug mac angle-metal ] conformance/extensions/khr-parallel-shader-compile.html [ RetryOnFailure ]
 
 ## Apple M2 ##
 
@@ -530,8 +534,6 @@ crbug.com/498282277 [ linux angle-opengl nvidia ] conformance/extensions/oes-tex
 ####################
 # Android failures #
 ####################
-
-crbug.com/594831810 [ android no-passthrough ] conformance/glsl/bugs/sampler-struct-function-arg.html [ Failure ]
 
 # Failure on validating command decoder only; won't fix.
 crbug.com/angleproject/5038 [ android no-passthrough qualcomm renderer-skia-gl ] conformance/extensions/ext-color-buffer-half-float.html [ Failure ]

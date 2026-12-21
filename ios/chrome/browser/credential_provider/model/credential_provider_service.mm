@@ -6,12 +6,15 @@
 
 #import <AuthenticationServices/AuthenticationServices.h>
 
+#import <cstdint>
 #import <unordered_set>
 
 #import "base/check.h"
 #import "base/check_is_test.h"
+#import "base/feature_list.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/notreached.h"
+#import "base/numerics/safe_conversions.h"
 #import "base/strings/strcat.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/task/bind_post_task.h"
@@ -35,6 +38,9 @@
 #import "components/sync/service/sync_service.h"
 #import "components/sync/service/sync_service_utils.h"
 #import "components/sync/service/sync_user_settings.h"
+#import "components/webauthn/core/browser/passkey_model_utils.h"
+#import "device/fido/public/features.h"
+#import "device/fido/public/fido_constants.h"
 #import "ios/chrome/browser/credential_provider/model/archivable_credential+password_form.h"
 #import "ios/chrome/browser/credential_provider/model/credential_provider_util.h"
 #import "ios/chrome/browser/credential_provider/model/features.h"
@@ -153,6 +159,25 @@ void RecordNumberFaviconsFetched(size_t fetched_favicon_count) {
                                 fetched_favicon_count);
 }
 
+// Syncs whether ECDSA P-384 (ES384) passkey creation and assertion are enabled
+// to App Group UserDefaults for the Credential Provider Extension.
+void UpdatePasskeyP384Settings() {
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  bool is_create_enabled = webauthn::passkey_model_utils::IsSupportedAlgorithm(
+      base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs384));
+  [user_defaults
+      setObject:[NSNumber numberWithBool:is_create_enabled]
+         forKey:
+             AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+
+  bool is_assert_enabled =
+      base::FeatureList::IsEnabled(device::kWebAuthnGpmPasskeysP384Assert);
+  [user_defaults
+      setObject:[NSNumber numberWithBool:is_assert_enabled]
+         forKey:
+             AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()];
+}
+
 }  // namespace
 
 CredentialProviderService::CredentialProviderService(
@@ -245,23 +270,39 @@ CredentialProviderService::CredentialProviderService(
   UpdatePasswordSyncSetting();
   UpdateAutomaticPasskeyUpgradeSetting();
   UpdatePasskeyLargeBlobSetting();
+  UpdatePasskeyP384Settings();
 }
 
 CredentialProviderService::~CredentialProviderService() {}
 
 void CredentialProviderService::Shutdown() {
-  profile_password_store_->RemoveObserver(this);
+  saving_passwords_enabled_.Destroy();
+  saving_passkeys_enabled_.Destroy();
+  automatic_passkey_upgrades_enabled_.Destroy();
+  affiliated_helper_.reset();
+  if (profile_password_store_) {
+    profile_password_store_->RemoveObserver(this);
+    profile_password_store_.reset();
+  }
   if (account_password_store_) {
     account_password_store_->RemoveObserver(this);
+    account_password_store_.reset();
   }
   if (passkey_model_) {
     passkey_model_->RemoveObserver(this);
+    passkey_model_ = nullptr;
   }
-  identity_manager_->RemoveObserver(this);
+  if (identity_manager_) {
+    identity_manager_->RemoveObserver(this);
+    identity_manager_ = nullptr;
+  }
   if (sync_service_) {
     sync_service_->RemoveObserver(this);
     sync_service_ = nullptr;
   }
+  favicon_loader_ = nullptr;
+  local_state_ = nullptr;
+  weak_ptr_factory_.InvalidateWeakPtrs();
 }
 
 void CredentialProviderService::OnLoginsChanged(
@@ -373,6 +414,8 @@ void CredentialProviderService::SyncStore() {
       base::BindOnce(&CredentialProviderService::CompleteSync,
                      weak_ptr_factory_.GetWeakPtr()));
 
+  // Pass `account_credential_store_` first so account credentials take
+  // precedence over duplicate `profile_credential_store_` entries.
   credential_store_util::ReadFromMultipleCredentialStoresAsync(
       @[ account_credential_store_, profile_credential_store_ ],
       std::move(update_store_on_current_thread));
@@ -386,7 +429,7 @@ void CredentialProviderService::CompleteSync(
 
   [dual_credential_store_ removeAllCredentials];
   for (id<Credential> credential in credentials) {
-    [dual_credential_store_ addCredential:credential];
+    [dual_credential_store_ addOrUpdateCredential:credential];
   }
   [dual_credential_store_ saveDataWithCompletion:nil];
   SyncASIdentityStore(credentials);
@@ -444,7 +487,7 @@ void CredentialProviderService::AddCredentialsLegacy(
                        favicon:favicon_key
                           gaia:gaia];
       DCHECK(credential);
-      [store addCredential:credential];
+      [store addOrUpdateCredential:credential];
     }
   }
 
@@ -473,7 +516,7 @@ void CredentialProviderService::AddCredentialsRefactored(
                        favicon:favicon_key
                           gaia:gaia];
       DCHECK(credential);
-      [store addCredential:credential];
+      [store addOrUpdateCredential:credential];
     }
   }
 
@@ -551,7 +594,7 @@ void CredentialProviderService::AddCredentials(
                                                  gaia:gaia
                                               passkey:passkey];
     DCHECK(credential);
-    [store addCredential:credential];
+    [store addOrUpdateCredential:credential];
   }
 }
 

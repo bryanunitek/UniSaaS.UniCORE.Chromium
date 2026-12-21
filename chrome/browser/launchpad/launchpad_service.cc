@@ -4,7 +4,9 @@
 
 #include "chrome/browser/launchpad/launchpad_service.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,7 +27,9 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/notreached.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/wall_clock_timer.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
@@ -36,13 +40,19 @@
 #include "chrome/browser/glic/public/glic_passkeys.h"
 #include "chrome/browser/launchpad/features.h"
 #include "chrome/browser/launchpad/launchpad_task.h"
+#include "chrome/browser/launchpad/prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_features.h"
+#include "components/personal_context/core/context_memory_error.h"
 #include "components/personal_context/core/personal_context_service.h"
 #include "components/personal_context/core/personal_context_types.h"
 #include "components/personal_context/proto/context_memory_service.pb.h"
 #include "components/personal_context/proto/features/auto_todos.pb.h"
 #include "components/personal_context/proto/features/common_data.pb.h"
+#include "components/prefs/pref_service.h"
+#include "components/signin/public/base/consent_level.h"
+#include "components/signin/public/base/persistent_repeating_timer.h"
+#include "net/base/backoff_entry.h"
 #include "url/gurl.h"
 
 namespace launchpad {
@@ -268,18 +278,38 @@ LaunchpadTask ToLaunchpadTask(
   if (todo.has_deadline()) {
     task.deadline = ParseTaskDeadline(todo.deadline());
   }
+  for (int raw_surface : todo.target_surfaces()) {
+    switch (raw_surface) {
+      case personal_context::proto::AutoTodoItem::SURFACE_NTP:
+        task.target_surfaces.push_back(TaskSurface::kNtp);
+        break;
+      case personal_context::proto::AutoTodoItem::SURFACE_CONTEXT_HUB:
+        task.target_surfaces.push_back(TaskSurface::kContextHub);
+        break;
+      case personal_context::proto::AutoTodoItem::SURFACE_UNSPECIFIED:
+        break;
+      default:
+        // Preserve unknown surface restrictions so `target_surfaces` remains
+        // non-empty and `FilterTasksForSurface` fails closed on known surfaces.
+        task.target_surfaces.push_back(TaskSurface::kUnknown);
+        break;
+    }
+  }
   return task;
 }
 
 void FetchAutoTodos(
     personal_context::PersonalContextService& personal_context_service,
     personal_context::proto::AutoTodosRequest::FetchMode mode,
-    personal_context::FetchContextCallback callback) {
+    personal_context::FetchContextCallback callback,
+    std::optional<base::TimeDelta> request_timeout = std::nullopt) {
   personal_context::proto::AutoTodosRequest request_metadata;
   request_metadata.set_fetch_mode(mode);
+  personal_context::ContextMemoryRequestOptions options;
+  options.request_timeout = request_timeout;
   personal_context_service.FetchContext(
       personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
-      request_metadata, /*options=*/{}, std::move(callback));
+      request_metadata, options, std::move(callback));
 }
 
 void RunCallbacks(base::WeakPtr<LaunchpadService> weak_service,
@@ -329,25 +359,44 @@ LaunchpadService::InFlightTaskMutation::~InFlightTaskMutation() = default;
 
 LaunchpadService::LaunchpadService(
     Profile* profile,
-    personal_context::PersonalContextService* personal_context_service)
+    personal_context::PersonalContextService* personal_context_service,
+    signin::IdentityManager* identity_manager)
     : profile_(CHECK_DEREF(profile)),
       personal_context_service_(CHECK_DEREF(personal_context_service)),
-      task_feedback_cache_(features::kMaxTaskFeedbackCacheSize.Get()) {}
+      identity_manager_(CHECK_DEREF(identity_manager)),
+      task_feedback_cache_(features::kMaxTaskFeedbackCacheSize.Get()),
+      background_generation_backoff_policy_{
+          .num_errors_to_ignore = 0,
+          // Clamp to >= 0: a negative `maximum_backoff_ms` disables the cap.
+          .initial_delay_ms = base::saturated_cast<int>(std::max<int64_t>(
+              0,
+              features::kBackgroundTaskGenerationRetryDelay.Get()
+                  .InMilliseconds())),
+          .multiply_factor = 2.0,
+          .jitter_factor = 0.2,
+          .maximum_backoff_ms = base::saturated_cast<int>(std::max<int64_t>(
+              0,
+              features::kBackgroundTaskGenerationMaxRetryDelay.Get()
+                  .InMilliseconds())),
+          .entry_lifetime_ms = -1,
+          .always_use_initial_delay = false,
+      },
+      active_primary_account_id_(identity_manager_->GetPrimaryAccountId(
+          signin::ConsentLevel::kSignin)) {
+  if (base::FeatureList::IsEnabled(features::kLaunchpad)) {
+    identity_manager_observation_.Observe(&identity_manager_.get());
+  }
+  EnsureBackgroundGenerationTimerStarted();
+}
 
 LaunchpadService::~LaunchpadService() = default;
 
 void LaunchpadService::Shutdown() {
   request_state_ = RequestState::kShutDown;
   generation_metadata_.is_generating = false;
-  ++generation_state_epoch_;
-  ++tasks_epoch_;
-  ++feedbacks_epoch_;
-  deadline_timer_.Stop();
-  next_deadline_expiration_ = base::Time();
-  fetch_weak_factory_.InvalidateWeakPtrs();
-  mutation_weak_factory_.InvalidateWeakPtrs();
+  CancelInFlightRequestsAndTimers();
+  identity_manager_observation_.Reset();
   weak_factory_.InvalidateWeakPtrs();
-  ClearTaskFeedbacks();
   std::vector<GenerateTasksCallback> generate_callbacks =
       std::exchange(pending_generate_callbacks_, {});
   std::vector<TasksStore::GetAllTasksCallback> fetch_callbacks =
@@ -356,6 +405,25 @@ void LaunchpadService::Shutdown() {
       std::exchange(in_flight_status_mutations_, {});
   std::vector<TasksStore::OperationCallback> stale_status_callbacks =
       std::exchange(stale_status_callbacks_, {});
+}
+
+void LaunchpadService::CancelInFlightRequestsAndTimers() {
+  ++generation_state_epoch_;
+  ++tasks_epoch_;
+  ++feedbacks_epoch_;
+  deadline_timer_.Stop();
+  next_deadline_expiration_ = base::Time();
+  background_generation_retry_timer_.Stop();
+  background_generation_timer_.reset();
+  pending_background_generation_ = false;
+  last_background_generation_failed_due_to_auth_ = false;
+  background_generation_weak_factory_.InvalidateWeakPtrs();
+  generation_weak_factory_.InvalidateWeakPtrs();
+  fetch_weak_factory_.InvalidateWeakPtrs();
+  mutation_weak_factory_.InvalidateWeakPtrs();
+  // Cleared without notifying so observers are not re-entered mid-teardown;
+  // `ResetForAccountChange()` notifies once state is consistent.
+  task_feedback_cache_.Clear();
 }
 
 void LaunchpadService::AddObserver(Observer* observer) {
@@ -383,14 +451,37 @@ void LaunchpadService::GenerateTasks(GenerateTasksCallback callback) {
   }
 
   // While the UI normally disables generation buttons while generating, attach
-  // to the in-flight request instead of starting a duplicate fetch to handle
-  // edge cases (e.g. multiple open surfaces, IPC races, or non-UI callers).
+  // to the in-flight manual request instead of starting a duplicate fetch to
+  // handle edge cases (e.g. multiple open surfaces, IPC races, or non-UI
+  // callers).
   if (request_state_ == RequestState::kGenerating) {
     return;
   }
 
+  // Promote an in-flight background request to a manual one instead of issuing
+  // a duplicate `FETCH_MODE_FORCE_REGENERATE`. Its completion then follows
+  // manual semantics (resolving `pending_generate_callbacks_` and surfacing
+  // errors). Observers already see `is_generating`.
+  if (request_state_ == RequestState::kBackgroundGenerating) {
+    request_state_ = RequestState::kGenerating;
+    // If the background run is waiting on a backoff retry, there is no request
+    // in flight to attach to, so issue the manual request immediately.
+    const bool waiting_to_retry =
+        background_generation_retry_timer_.IsRunning();
+    background_generation_retry_timer_.Stop();
+    if (std::exchange(generation_metadata_.has_error, false) &&
+        (!NotifyGenerationStateChanged(++generation_state_epoch_) ||
+         request_state_ != RequestState::kGenerating)) {
+      return;
+    }
+    if (waiting_to_retry) {
+      ExecuteGenerateTasksFetch();
+    }
+    return;
+  }
+
   // Cancel any in-flight fetch so a stale read response cannot overwrite the
-  // manual regeneration.
+  // regeneration.
   fetch_weak_factory_.InvalidateWeakPtrs();
 
   request_state_ = RequestState::kGenerating;
@@ -398,22 +489,20 @@ void LaunchpadService::GenerateTasks(GenerateTasksCallback callback) {
   generation_metadata_.has_error = false;
   const uint64_t state_epoch = ++generation_state_epoch_;
   if (!NotifyGenerationStateChanged(state_epoch) ||
-      request_state_ == RequestState::kShutDown) {
+      request_state_ != RequestState::kGenerating) {
     return;
   }
 
-  base::ScopedClosureRunner dropped_cleanup(
-      base::BindOnce(&LaunchpadService::CompleteTaskGeneration,
-                     weak_factory_.GetWeakPtr(), std::nullopt, std::nullopt));
-  FetchAutoTodos(
-      *personal_context_service_,
-      personal_context::proto::AutoTodosRequest::FETCH_MODE_FORCE_REGENERATE,
-      base::BindOnce(&LaunchpadService::OnTasksGenerated,
-                     weak_factory_.GetWeakPtr(), std::move(dropped_cleanup)));
+  ExecuteGenerateTasksFetch();
 }
 
 bool LaunchpadService::IsGeneratingTasks() const {
-  return request_state_ == RequestState::kGenerating;
+  return request_state_ == RequestState::kGenerating ||
+         request_state_ == RequestState::kBackgroundGenerating;
+}
+
+bool LaunchpadService::IsBackgroundGenerationInFlightForTesting() const {
+  return request_state_ == RequestState::kBackgroundGenerating;
 }
 
 const TasksGenerationMetadata& LaunchpadService::GetGenerationMetadata() const {
@@ -428,6 +517,10 @@ void LaunchpadService::GetAllTasks(TasksStore::GetAllTasksCallback callback) {
       pending_fetch_callbacks_.push_back(std::move(callback));
       return;
     case RequestState::kGenerating:
+    case RequestState::kBackgroundGenerating:
+      // Serve cached tasks while generating; observers receive the generated
+      // tasks via `OnTasksChanged()`. This also avoids exceeding
+      // PersonalContextManager's 1-fetcher limit for AUTO_TODOS.
       tasks_store_.GetAllTasks(
           base::BindOnce(&LaunchpadService::RunFilteredTaskCallback,
                          weak_factory_.GetWeakPtr(), std::move(callback)));
@@ -483,8 +576,8 @@ void LaunchpadService::UpdateTaskStatus(
   tasks_store_.UpdateTaskStatus(
       task_id, status,
       base::BindOnce(&LaunchpadService::OnTaskStatusUpdated,
-                     weak_factory_.GetWeakPtr(), std::string(task_id), status,
-                     std::move(callback)));
+                     mutation_weak_factory_.GetWeakPtr(), std::string(task_id),
+                     status, std::move(callback)));
 }
 
 bool LaunchpadService::SetTaskFeedback(std::string_view task_id, bool liked) {
@@ -586,10 +679,216 @@ bool LaunchpadService::ShouldFetchTasks() const {
   return elapsed >= features::kFetchTasksCooldown.Get();
 }
 
+void LaunchpadService::SyncWithPrimaryAccount() {
+  const CoreAccountId current_account_id =
+      identity_manager_->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
+  if (current_account_id != active_primary_account_id_) {
+    active_primary_account_id_ = current_account_id;
+    ResetForAccountChange();
+  }
+}
+
+void LaunchpadService::OnPrimaryAccountChanged(
+    const signin::PrimaryAccountChangeEvent& event_details) {
+  if (request_state_ == RequestState::kShutDown ||
+      !base::FeatureList::IsEnabled(features::kLaunchpad)) {
+    return;
+  }
+  base::WeakPtr<LaunchpadService> weak_this = weak_factory_.GetWeakPtr();
+  SyncWithPrimaryAccount();
+  if (!weak_this || request_state_ == RequestState::kShutDown) {
+    return;
+  }
+  if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
+      signin::PrimaryAccountChangeEvent::Type::kSet) {
+    EnsureBackgroundGenerationTimerStarted();
+  }
+}
+
+void LaunchpadService::OnRefreshTokensLoaded() {
+  if (request_state_ == RequestState::kShutDown ||
+      !features::IsBackgroundTaskGenerationEnabled()) {
+    return;
+  }
+  // Trigger generation once refresh tokens finish loading after startup to
+  // ensure authenticated network requests can succeed.
+  EnsureBackgroundGenerationTimerStarted();
+}
+
+void LaunchpadService::OnErrorStateOfRefreshTokenUpdatedForAccount(
+    const CoreAccountInfo& account_info,
+    const GoogleServiceAuthError& error,
+    signin_metrics::SourceForRefreshTokenOperation token_operation_source) {
+  if (request_state_ == RequestState::kShutDown ||
+      !features::IsBackgroundTaskGenerationEnabled()) {
+    return;
+  }
+  // Retry background generation only if an authentication error has been
+  // resolved for the primary account (e.g. after the user re-authenticates)
+  // after a prior permission failure. Other cases are covered by the timer
+  // started on sign-in or `OnRefreshTokensLoaded()`.
+  if (!last_background_generation_failed_due_to_auth_ ||
+      account_info.account_id != identity_manager_->GetPrimaryAccountId(
+                                     signin::ConsentLevel::kSignin) ||
+      error.state() != GoogleServiceAuthError::NONE) {
+    return;
+  }
+  last_background_generation_failed_due_to_auth_ = false;
+  profile_->GetPrefs()->ClearPref(
+      prefs::kLaunchpadLastBackgroundGenerationTime);
+  background_generation_timer_.reset();
+  EnsureBackgroundGenerationTimerStarted();
+}
+
+bool LaunchpadService::HasPrimaryAccountWithRefreshTokens() const {
+  return identity_manager_->HasPrimaryAccount(signin::ConsentLevel::kSignin) &&
+         identity_manager_->AreRefreshTokensLoaded();
+}
+
+void LaunchpadService::EnsureBackgroundGenerationTimerStarted() {
+  if (request_state_ == RequestState::kShutDown ||
+      !features::IsBackgroundTaskGenerationEnabled() ||
+      !HasPrimaryAccountWithRefreshTokens()) {
+    return;
+  }
+  const base::TimeDelta interval =
+      features::kBackgroundTaskGenerationInterval.Get();
+  if (!interval.is_positive()) {
+    return;
+  }
+  if (background_generation_timer_) {
+    background_generation_timer_->Start();
+    return;
+  }
+  // Unretained is safe because `background_generation_timer_` is owned by
+  // `this` and reset in `Shutdown()`.
+  background_generation_timer_ =
+      std::make_unique<signin::PersistentRepeatingTimer>(
+          profile_->GetPrefs(), prefs::kLaunchpadLastBackgroundGenerationTime,
+          interval,
+          base::BindRepeating(
+              &LaunchpadService::OnBackgroundGenerationTimerTriggered,
+              base::Unretained(this)));
+  background_generation_timer_->Start();
+}
+
+void LaunchpadService::ResetBackgroundGenerationTimerToNow() {
+  if (!features::IsBackgroundTaskGenerationEnabled()) {
+    return;
+  }
+  last_background_generation_failed_due_to_auth_ = false;
+  pending_background_generation_ = false;
+  background_generation_weak_factory_.InvalidateWeakPtrs();
+  profile_->GetPrefs()->SetTime(prefs::kLaunchpadLastBackgroundGenerationTime,
+                                base::Time::Now());
+  background_generation_timer_.reset();
+  EnsureBackgroundGenerationTimerStarted();
+}
+
+void LaunchpadService::OnBackgroundGenerationTimerTriggered() {
+  // `background_generation_timer_` only exists while background generation is
+  // enabled and is reset in `Shutdown()`.
+  DCHECK_NE(request_state_, RequestState::kShutDown);
+  if (request_state_ == RequestState::kBackgroundGenerating) {
+    return;
+  }
+  // `PersistentRepeatingTimer` has already recorded this run in prefs, so keep
+  // it pending until `StartBackgroundTaskGeneration()` actually starts it.
+  pending_background_generation_ = true;
+  MaybeRunPendingBackgroundGeneration();
+}
+
+void LaunchpadService::StartBackgroundTaskGeneration() {
+  // Only posted via `background_generation_weak_factory_`, which `Shutdown()`
+  // invalidates.
+  DCHECK_NE(request_state_, RequestState::kShutDown);
+  // A stale posted task is a no-op once the pending run has been consumed by an
+  // earlier posted task. If not `kIdle`, the run stays pending and is posted
+  // again once idle.
+  if (!pending_background_generation_ ||
+      request_state_ != RequestState::kIdle) {
+    return;
+  }
+  pending_background_generation_ = false;
+  last_background_generation_failed_due_to_auth_ = false;
+  background_generation_backoff_.Reset();
+  request_state_ = RequestState::kBackgroundGenerating;
+  generation_metadata_.is_generating = true;
+  // An observer may synchronously call `GenerateTasks()`, which promotes this
+  // run to `kGenerating` without dispatching a fetch, so dispatch in that case
+  // too.
+  if (!NotifyGenerationStateChanged(++generation_state_epoch_) ||
+      (request_state_ != RequestState::kBackgroundGenerating &&
+       request_state_ != RequestState::kGenerating)) {
+    return;
+  }
+  ExecuteGenerateTasksFetch();
+}
+
+void LaunchpadService::MaybeRunPendingBackgroundGeneration() {
+  if (!pending_background_generation_ ||
+      request_state_ != RequestState::kIdle) {
+    return;
+  }
+  // Post asynchronously so `PersistentRepeatingTimer::OnTimerFired()` and
+  // completion handlers unwind before observers or callbacks can reset
+  // `background_generation_timer_`. `pending_background_generation_` is
+  // cleared when the posted task starts the run.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&LaunchpadService::StartBackgroundTaskGeneration,
+                     background_generation_weak_factory_.GetWeakPtr()));
+}
+
+void LaunchpadService::ExecuteGenerateTasksFetch() {
+  if (request_state_ != RequestState::kGenerating &&
+      request_state_ != RequestState::kBackgroundGenerating) {
+    return;
+  }
+  base::WeakPtr<LaunchpadService> weak_this =
+      generation_weak_factory_.GetWeakPtr();
+  base::ScopedClosureRunner dropped_cleanup(
+      base::BindOnce(&LaunchpadService::CompleteTaskGeneration, weak_this,
+                     std::nullopt, std::nullopt));
+  FetchAutoTodos(
+      *personal_context_service_,
+      personal_context::proto::AutoTodosRequest::FETCH_MODE_FORCE_REGENERATE,
+      base::BindOnce(&LaunchpadService::OnTasksGenerated, weak_this,
+                     std::move(dropped_cleanup)),
+      features::kTaskGenerationTimeout.Get());
+}
+
 void LaunchpadService::OnTasksGenerated(
     base::ScopedClosureRunner dropped_cleanup,
     personal_context::FetchContextResult result) {
   std::ignore = dropped_cleanup.Release();
+  if (request_state_ == RequestState::kBackgroundGenerating &&
+      !result.response.has_value()) {
+    const auto error_code = result.response.error().error();
+    // `ContextMemoryError::transient()` hits `NOTREACHED()` for `kUnknown`, so
+    // exclude it before calling `transient()`.
+    const bool should_retry =
+        error_code !=
+            personal_context::ContextMemoryError::ExecutionError::kUnknown &&
+        error_code != personal_context::ContextMemoryError::ExecutionError::
+                          kRequestThrottled &&
+        result.response.error().transient();
+    if (should_retry &&
+        background_generation_backoff_.failure_count() <
+            features::kBackgroundTaskGenerationMaxRetries.Get()) {
+      // Stay in `kBackgroundGenerating` while waiting so surfaces keep task
+      // controls disabled until the run completes.
+      background_generation_backoff_.InformOfRequest(/*succeeded=*/false);
+      background_generation_retry_timer_.Start(
+          FROM_HERE, background_generation_backoff_.GetTimeUntilRelease(),
+          base::BindOnce(&LaunchpadService::ExecuteGenerateTasksFetch,
+                         generation_weak_factory_.GetWeakPtr()));
+      return;
+    }
+    last_background_generation_failed_due_to_auth_ =
+        error_code ==
+        personal_context::ContextMemoryError::ExecutionError::kPermissionDenied;
+  }
   std::optional<base::Time> last_generation_time;
   if (!UpdateTasksFromResult(result, &last_generation_time)) {
     CompleteTaskGeneration(std::nullopt, std::nullopt);
@@ -601,9 +900,9 @@ void LaunchpadService::OnTasksGenerated(
     return;
   }
 
-  tasks_store_.GetAllTasks(
-      base::BindOnce(&LaunchpadService::OnGeneratedTasksStored,
-                     weak_factory_.GetWeakPtr(), last_generation_time));
+  tasks_store_.GetAllTasks(base::BindOnce(
+      &LaunchpadService::OnGeneratedTasksStored,
+      generation_weak_factory_.GetWeakPtr(), last_generation_time));
 }
 
 void LaunchpadService::OnTasksFetched(
@@ -631,11 +930,16 @@ LaunchpadService::TakePendingFetchCallbacks() {
 }
 
 void LaunchpadService::ResolvePendingFetchFromCache() {
+  base::WeakPtr<LaunchpadService> weak_this = weak_factory_.GetWeakPtr();
   std::vector<TasksStore::GetAllTasksCallback> fetch_callbacks =
       TakePendingFetchCallbacks();
   tasks_store_.GetAllTasks(base::BindOnce(&LaunchpadService::RunFetchCallbacks,
-                                          weak_factory_.GetWeakPtr(),
+                                          weak_this,
                                           std::move(fetch_callbacks)));
+  // A fetch callback may destroy `this` synchronously.
+  if (weak_this) {
+    MaybeRunPendingBackgroundGeneration();
+  }
 }
 
 bool LaunchpadService::UpdateTasksFromResult(
@@ -684,6 +988,69 @@ void LaunchpadService::OnGeneratedTasksStored(
   CompleteTaskGeneration(std::move(stored_tasks), last_generation_time);
 }
 
+void LaunchpadService::CompleteTaskGeneration(
+    std::optional<std::vector<LaunchpadTask>> result,
+    std::optional<base::Time> last_generation_time) {
+  background_generation_retry_timer_.Stop();
+  generation_weak_factory_.InvalidateWeakPtrs();
+  // Dispatch on the state at completion time: a background request promoted by
+  // `GenerateTasks()` completes as a manual one.
+  const bool is_background =
+      request_state_ == RequestState::kBackgroundGenerating;
+  std::vector<GenerateTasksCallback> callbacks =
+      std::exchange(pending_generate_callbacks_, {});
+  std::vector<TasksStore::GetAllTasksCallback> fetch_callbacks =
+      std::exchange(pending_fetch_callbacks_, {});
+  std::vector<TasksStore::OperationCallback> stale_callbacks =
+      std::exchange(stale_status_callbacks_, {});
+  base::WeakPtr<LaunchpadService> weak_this = weak_factory_.GetWeakPtr();
+  if (is_background || request_state_ == RequestState::kGenerating) {
+    request_state_ = RequestState::kIdle;
+    generation_metadata_.is_generating = false;
+    const uint64_t state_epoch = ++generation_state_epoch_;
+    if (result.has_value()) {
+      last_background_generation_failed_due_to_auth_ = false;
+      generation_metadata_.last_generation_time = last_generation_time;
+      if (is_background) {
+        generation_metadata_.has_error = false;
+      } else {
+        ResetBackgroundGenerationTimerToNow();
+      }
+      if (!NotifyTasksChanged(*result)) {
+        return;
+      }
+    } else if (!is_background) {
+      // Background failures are not surfaced to the user.
+      generation_metadata_.has_error = true;
+    }
+    if (!NotifyGenerationStateChanged(state_epoch)) {
+      return;
+    }
+  }
+  if (!weak_this) {
+    return;
+  }
+  if (!fetch_callbacks.empty()) {
+    if (result.has_value()) {
+      RunFetchCallbacks(std::move(fetch_callbacks), *result);
+    } else {
+      tasks_store_.GetAllTasks(
+          base::BindOnce(&LaunchpadService::RunFetchCallbacks, weak_this,
+                         std::move(fetch_callbacks)));
+    }
+  }
+  for (auto& callback : callbacks) {
+    if (!weak_this) {
+      break;
+    }
+    std::move(callback).Run(result);
+  }
+  RunCallbacks(weak_this, std::move(stale_callbacks), false);
+  if (weak_this && !is_background) {
+    MaybeRunPendingBackgroundGeneration();
+  }
+}
+
 void LaunchpadService::OnFetchedTasksStored(
     std::optional<base::Time> last_generation_time,
     std::vector<LaunchpadTask> stored_tasks) {
@@ -709,54 +1076,10 @@ void LaunchpadService::OnFetchedTasksStored(
   if (weak_this) {
     RunFetchCallbacks(std::move(fetch_callbacks), std::move(stored_tasks));
   }
-  RunCallbacks(std::move(weak_this), std::move(stale_callbacks), false);
-}
-
-void LaunchpadService::CompleteTaskGeneration(
-    std::optional<std::vector<LaunchpadTask>> result,
-    std::optional<base::Time> last_generation_time) {
-  std::vector<GenerateTasksCallback> callbacks =
-      std::exchange(pending_generate_callbacks_, {});
-  std::vector<TasksStore::GetAllTasksCallback> fetch_callbacks =
-      std::exchange(pending_fetch_callbacks_, {});
-  std::vector<TasksStore::OperationCallback> stale_callbacks =
-      std::exchange(stale_status_callbacks_, {});
-  base::WeakPtr<LaunchpadService> weak_this = weak_factory_.GetWeakPtr();
-  if (request_state_ == RequestState::kGenerating) {
-    request_state_ = RequestState::kIdle;
-    generation_metadata_.is_generating = false;
-    const uint64_t state_epoch = ++generation_state_epoch_;
-    if (result.has_value()) {
-      generation_metadata_.last_generation_time = last_generation_time;
-      if (!NotifyTasksChanged(*result)) {
-        return;
-      }
-    } else {
-      generation_metadata_.has_error = true;
-    }
-    if (!NotifyGenerationStateChanged(state_epoch)) {
-      return;
-    }
+  RunCallbacks(weak_this, std::move(stale_callbacks), false);
+  if (weak_this) {
+    MaybeRunPendingBackgroundGeneration();
   }
-  if (!weak_this) {
-    return;
-  }
-  if (!fetch_callbacks.empty()) {
-    if (result.has_value()) {
-      RunFetchCallbacks(std::move(fetch_callbacks), *result);
-    } else {
-      tasks_store_.GetAllTasks(
-          base::BindOnce(&LaunchpadService::RunFetchCallbacks, weak_this,
-                         std::move(fetch_callbacks)));
-    }
-  }
-  for (auto& callback : callbacks) {
-    if (!weak_this) {
-      break;
-    }
-    std::move(callback).Run(result);
-  }
-  RunCallbacks(std::move(weak_this), std::move(stale_callbacks), false);
 }
 
 void LaunchpadService::OnTaskStatusUpdated(
@@ -1052,5 +1375,64 @@ void LaunchpadService::OnTasksRetrievedForTimerFire(
   if (stored_tasks.size() != initial_count) {
     std::ignore = NotifyTasksChanged(stored_tasks);
   }
+}
+
+void LaunchpadService::ResetForAccountChange() {
+  if (request_state_ == RequestState::kShutDown) {
+    return;
+  }
+  const bool metadata_changed =
+      generation_metadata_.is_generating ||
+      generation_metadata_.last_generation_time.has_value() ||
+      generation_metadata_.has_error;
+  const bool feedbacks_changed = !task_feedback_cache_.empty();
+  CancelInFlightRequestsAndTimers();
+  profile_->GetPrefs()->ClearPref(
+      prefs::kLaunchpadLastBackgroundGenerationTime);
+  request_state_ = RequestState::kIdle;
+  last_fetch_time_ = base::TimeTicks();
+  tasks_store_.Clear(base::DoNothing());
+
+  generation_metadata_ = TasksGenerationMetadata();
+  const uint64_t state_epoch = generation_state_epoch_;
+  const uint64_t feedbacks_epoch = feedbacks_epoch_;
+
+  std::vector<GenerateTasksCallback> generate_callbacks =
+      std::exchange(pending_generate_callbacks_, {});
+  std::vector<TasksStore::GetAllTasksCallback> fetch_callbacks =
+      std::exchange(pending_fetch_callbacks_, {});
+  // Status mutations for the previous account fail once observers see the
+  // cleared store.
+  std::vector<TasksStore::OperationCallback> status_callbacks =
+      std::exchange(stale_status_callbacks_, {});
+  for (auto& [task_id, mutation] :
+       std::exchange(in_flight_status_mutations_, {})) {
+    base::Extend(status_callbacks, std::move(mutation.active_callbacks));
+    base::Extend(status_callbacks, std::move(mutation.pending_callbacks));
+  }
+
+  base::WeakPtr<LaunchpadService> weak_this = weak_factory_.GetWeakPtr();
+  if (!NotifyTasksChanged({})) {
+    return;
+  }
+  if (metadata_changed && !NotifyGenerationStateChanged(state_epoch)) {
+    return;
+  }
+  if (feedbacks_changed && !NotifyTaskFeedbacksChanged(feedbacks_epoch)) {
+    return;
+  }
+  if (request_state_ == RequestState::kShutDown) {
+    return;
+  }
+  if (!fetch_callbacks.empty()) {
+    RunFetchCallbacks(std::move(fetch_callbacks), {});
+  }
+  for (auto& callback : generate_callbacks) {
+    if (!weak_this) {
+      return;
+    }
+    std::move(callback).Run(std::nullopt);
+  }
+  RunCallbacks(std::move(weak_this), std::move(status_callbacks), false);
 }
 }  // namespace launchpad

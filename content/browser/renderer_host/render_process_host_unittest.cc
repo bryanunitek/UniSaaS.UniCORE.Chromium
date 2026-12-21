@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -25,6 +27,7 @@
 #include "content/browser/site_instance_impl.h"
 #include "content/browser/site_shard.h"
 #include "content/common/content_navigation_policy.h"
+#include "content/common/features.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/site_isolation_policy.h"
@@ -268,6 +271,177 @@ TEST_F(RenderProcessHostShardTest, ServiceWorker) {
   // Committing the worker's origin in its process is allowed.
   ChildProcessSecurityPolicyImpl::GetInstance()->AddCommittedOrigin(
       worker_host->GetDeprecatedID(), url::Origin::Create(kWorkerUrl));
+}
+
+// Tests for process selection with shards once the renderer process limit has
+// been reached. Android WebView limits itself to one renderer process.
+class RenderProcessHostShardAtLimitTest : public RenderProcessHostShardTest {
+ public:
+  void SetUp() override {
+    RenderProcessHostShardTest::SetUp();
+    // Start without any process.
+    DeleteContents();
+    RenderProcessHost::SetMaxRendererProcessCount(1);
+  }
+
+  void TearDown() override {
+    RenderProcessHost::SetMaxRendererProcessCount(0);
+    RenderProcessHostShardTest::TearDown();
+  }
+
+  static RenderProcessHost* GetMainFrameProcess(WebContents* contents) {
+    return contents->GetPrimaryMainFrame()->GetProcess();
+  }
+
+  static void NavigateAndCommit(WebContents* contents, const GURL& url) {
+    static_cast<TestWebContents*>(contents)->NavigateAndCommit(url);
+  }
+};
+
+// Tests that a new WebContents, which gets an unused process before it
+// navigates, moves to the process that is already used for the destination's
+// shard, and keeps its own process if the shard has none yet.
+TEST_F(RenderProcessHostShardAtLimitTest, NavigationFromUnusedProcess) {
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  NavigateAndCommit(contents1.get(), GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host = GetMainFrameProcess(contents1.get());
+  ASSERT_EQ(SiteShard::kEmbedderSites, GetProcessShard(isolated_host));
+
+  // No process can host the initial SiteInstance, which has no site and so is
+  // in the default shard.
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  ASSERT_NE(isolated_host, GetMainFrameProcess(contents2.get()));
+  ASSERT_TRUE(GetMainFrameProcess(contents2.get())->IsUnused());
+  NavigateAndCommit(contents2.get(), GURL("https://isolated.com"));
+  EXPECT_EQ(isolated_host, GetMainFrameProcess(contents2.get()));
+
+  std::unique_ptr<WebContents> contents3 = CreateTestWebContents();
+  RenderProcessHost* default_host = GetMainFrameProcess(contents3.get());
+  ASSERT_NE(isolated_host, default_host);
+  ASSERT_TRUE(default_host->IsUnused());
+  NavigateAndCommit(contents3.get(), GURL("http://unisolated.com"));
+  EXPECT_EQ(default_host, GetMainFrameProcess(contents3.get()));
+  EXPECT_FALSE(default_host->IsUnused());
+
+  // Both shards have a process now, so a new WebContents starts in the one of
+  // the default shard and moves to the other one if needed.
+  std::unique_ptr<WebContents> contents4 = CreateTestWebContents();
+  EXPECT_EQ(default_host, GetMainFrameProcess(contents4.get()));
+  NavigateAndCommit(contents4.get(), GURL("http://isolated.com"));
+  EXPECT_EQ(isolated_host, GetMainFrameProcess(contents4.get()));
+
+  std::unique_ptr<WebContents> contents5 = CreateTestWebContents();
+  NavigateAndCommit(contents5.get(), GURL("http://unisolated2.com"));
+  EXPECT_EQ(default_host, GetMainFrameProcess(contents5.get()));
+}
+
+// Tests that a subframe on a page without a site moves to the process that is
+// already used for its shard, instead of marking its parent's unused process
+// as used for that shard.
+TEST_F(RenderProcessHostShardAtLimitTest, SubframeNavigationFromUnusedProcess) {
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  NavigateAndCommit(contents1.get(), GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host = GetMainFrameProcess(contents1.get());
+
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  RenderProcessHost* unused_host = GetMainFrameProcess(contents2.get());
+  ASSERT_NE(isolated_host, unused_host);
+  ASSERT_TRUE(unused_host->IsUnused());
+
+  RenderFrameHost* main_rfh = contents2->GetPrimaryMainFrame();
+  RenderFrameHostTester::For(main_rfh)->InitializeRenderFrameIfNeeded();
+  RenderFrameHost* subframe =
+      RenderFrameHostTester::For(main_rfh)->AppendChild("subframe");
+  subframe = NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("https://isolated.com"), subframe);
+  EXPECT_EQ(isolated_host, subframe->GetProcess());
+  EXPECT_EQ(unused_host, GetMainFrameProcess(contents2.get()));
+  EXPECT_TRUE(unused_host->IsUnused());
+}
+
+// Tests that a cross-shard subframe uses the process that is already used for
+// its shard rather than the unused process of another WebContents.
+TEST_F(RenderProcessHostShardAtLimitTest,
+       CrossShardSubframePrefersUsedProcess) {
+  RenderProcessHost::SetMaxRendererProcessCount(3);
+
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  NavigateAndCommit(contents1.get(), GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host = GetMainFrameProcess(contents1.get());
+
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  NavigateAndCommit(contents2.get(), GURL("http://unisolated.com"));
+  ASSERT_NE(isolated_host, GetMainFrameProcess(contents2.get()));
+
+  // This reaches the limit.
+  std::unique_ptr<WebContents> contents3 = CreateTestWebContents();
+  RenderProcessHost* unused_host = GetMainFrameProcess(contents3.get());
+  ASSERT_TRUE(unused_host->IsUnused());
+
+  RenderFrameHost* subframe =
+      RenderFrameHostTester::For(contents2->GetPrimaryMainFrame())
+          ->AppendChild("subframe");
+  subframe = NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("https://isolated.com"), subframe);
+  EXPECT_EQ(isolated_host, subframe->GetProcess());
+  EXPECT_TRUE(unused_host->IsUnused());
+}
+
+// Tests that a BrowserContext without shards isn't affected: a new WebContents
+// keeps its unused process even if it could share a used one.
+TEST_F(RenderProcessHostShardAtLimitTest,
+       NavigationFromUnusedProcessWithoutShards) {
+  RenderProcessHost::SetMaxRendererProcessCount(2);
+  TestBrowserContext unsharded_context;
+  auto create_contents = [&]() {
+    scoped_refptr<SiteInstance> instance =
+        SiteInstance::Create(&unsharded_context);
+    instance->GetOrCreateProcessForTesting()->Init();
+    return TestWebContents::Create(&unsharded_context, std::move(instance));
+  };
+
+  std::unique_ptr<WebContents> contents1 = create_contents();
+  NavigateAndCommit(contents1.get(), GURL("http://a.com"));
+  RenderProcessHost* used_host = GetMainFrameProcess(contents1.get());
+
+  // This reaches the limit.
+  std::unique_ptr<WebContents> contents2 = create_contents();
+  RenderProcessHost* unused_host = GetMainFrameProcess(contents2.get());
+  ASSERT_NE(used_host, unused_host);
+  ASSERT_TRUE(unused_host->IsUnused());
+  NavigateAndCommit(contents2.get(), GURL("http://b.com"));
+  EXPECT_EQ(unused_host, GetMainFrameProcess(contents2.get()));
+
+  // Release the processes of `unsharded_context` before it is destroyed.
+  contents2.reset();
+  contents1.reset();
+  base::RunLoop().RunUntilIdle();
+}
+
+// Tests that with the feature disabled, a new WebContents keeps its unused
+// process even when the destination's shard already has a used one.
+TEST_F(RenderProcessHostShardAtLimitTest,
+       NavigationFromUnusedProcessWithFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kReuseShardProcessAtLimit);
+
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  NavigateAndCommit(contents1.get(), GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host = GetMainFrameProcess(contents1.get());
+  ASSERT_EQ(SiteShard::kEmbedderSites, GetProcessShard(isolated_host));
+
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  RenderProcessHost* unused_host = GetMainFrameProcess(contents2.get());
+  ASSERT_NE(isolated_host, unused_host);
+  ASSERT_TRUE(unused_host->IsUnused());
+  auto* isolated_instance = static_cast<SiteInstanceImpl*>(
+      contents1->GetPrimaryMainFrame()->GetSiteInstance());
+  EXPECT_FALSE(RenderProcessHostImpl::HasExistingProcessHostForShardAtLimit(
+      isolated_instance->GetIsolationContext(),
+      isolated_instance->GetSiteInfo()));
+  NavigateAndCommit(contents2.get(), GURL("https://isolated.com"));
+  EXPECT_EQ(unused_host, GetMainFrameProcess(contents2.get()));
+  EXPECT_EQ(SiteShard::kEmbedderSites, GetProcessShard(unused_host));
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -1779,23 +1953,120 @@ TEST_F(SpareRenderProcessHostShardUnitTest, LimitWithoutShards) {
   PruneDeadRenderProcessHosts();
 }
 
-// Tests that no spare is created while an unused process exists, and that
-// several processes in one shard don't use up the slot of the other shard.
+// Tests that no spare is created while an unused process exists.
 TEST_F(SpareRenderProcessHostShardUnitTest, WarmupSpareWithUnusedProcess) {
   auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
 
-  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
-  ASSERT_TRUE(contents1->GetPrimaryMainFrame()->GetProcess()->IsUnused());
+  std::unique_ptr<WebContents> contents = CreateTestWebContents();
+  ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetProcess()->IsUnused());
   EXPECT_FALSE(spare_manager.WarmupSpare(browser_context()));
 
+  static_cast<TestWebContents*>(contents.get())
+      ->NavigateAndCommit(GURL("http://isolated.com"));
+  EXPECT_TRUE(spare_manager.WarmupSpare(browser_context()));
+}
+
+// Tests that a new WebContents, which gets an unused process before it
+// navigates, moves to the process of a shard at its limit when it navigates to
+// that shard, and keeps its own process otherwise.
+TEST_F(SpareRenderProcessHostShardUnitTest, NavigationFromUnusedProcess) {
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
   static_cast<TestWebContents*>(contents1.get())
       ->NavigateAndCommit(GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host =
+      contents1->GetPrimaryMainFrame()->GetProcess();
+
   std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  ASSERT_NE(isolated_host, contents2->GetPrimaryMainFrame()->GetProcess());
+  ASSERT_TRUE(contents2->GetPrimaryMainFrame()->GetProcess()->IsUnused());
   static_cast<TestWebContents*>(contents2.get())
       ->NavigateAndCommit(GURL("http://isolated2.com"));
-  ASSERT_NE(contents1->GetPrimaryMainFrame()->GetProcess(),
-            contents2->GetPrimaryMainFrame()->GetProcess());
-  EXPECT_TRUE(spare_manager.WarmupSpare(browser_context()));
+  EXPECT_EQ(isolated_host, contents2->GetPrimaryMainFrame()->GetProcess());
+
+  std::unique_ptr<WebContents> contents3 = CreateTestWebContents();
+  RenderProcessHost* unused_host =
+      contents3->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_NE(isolated_host, unused_host);
+  ASSERT_TRUE(unused_host->IsUnused());
+  static_cast<TestWebContents*>(contents3.get())
+      ->NavigateAndCommit(GURL("http://unisolated.com"));
+  EXPECT_EQ(unused_host, contents3->GetPrimaryMainFrame()->GetProcess());
+
+  // The default shard is at its limit now, so a new WebContents reuses its
+  // process rather than starting an unused one.
+  std::unique_ptr<WebContents> contents4 = CreateTestWebContents();
+  EXPECT_EQ(unused_host, contents4->GetPrimaryMainFrame()->GetProcess());
+  static_cast<TestWebContents*>(contents4.get())
+      ->NavigateAndCommit(GURL("http://unisolated2.com"));
+  EXPECT_EQ(unused_host, contents4->GetPrimaryMainFrame()->GetProcess());
+}
+
+// Tests that a subframe on a page without a site moves to the existing process
+// of a shard at its limit instead of marking its parent's unused process as
+// used for that shard.
+TEST_F(SpareRenderProcessHostShardUnitTest,
+       SubframeNavigationFromUnusedProcess) {
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  static_cast<TestWebContents*>(contents1.get())
+      ->NavigateAndCommit(GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host =
+      contents1->GetPrimaryMainFrame()->GetProcess();
+
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  RenderProcessHost* unused_host =
+      contents2->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_NE(isolated_host, unused_host);
+  ASSERT_TRUE(unused_host->IsUnused());
+
+  RenderFrameHost* main_rfh = contents2->GetPrimaryMainFrame();
+  RenderFrameHostTester::For(main_rfh)->InitializeRenderFrameIfNeeded();
+  RenderFrameHost* subframe =
+      RenderFrameHostTester::For(main_rfh)->AppendChild("subframe");
+  subframe = NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("http://isolated2.com"), subframe);
+  EXPECT_EQ(isolated_host, subframe->GetProcess());
+  EXPECT_EQ(unused_host, contents2->GetPrimaryMainFrame()->GetProcess());
+  EXPECT_TRUE(unused_host->IsUnused());
+}
+
+// Tests that a cross-shard subframe prefers a process already used for its
+// shard over an unused process of another WebContents.
+TEST_F(SpareRenderProcessHostShardUnitTest,
+       CrossShardSubframePrefersUsedShardProcess) {
+  browser_client_.set_limit(2);
+
+  std::unique_ptr<WebContents> contents1 = CreateTestWebContents();
+  static_cast<TestWebContents*>(contents1.get())
+      ->NavigateAndCommit(GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host1 =
+      contents1->GetPrimaryMainFrame()->GetProcess();
+
+  std::unique_ptr<WebContents> contents2 = CreateTestWebContents();
+  static_cast<TestWebContents*>(contents2.get())
+      ->NavigateAndCommit(GURL("http://isolated.com"));
+  RenderProcessHost* isolated_host2 =
+      contents2->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_NE(isolated_host1, isolated_host2);
+
+  std::unique_ptr<WebContents> contents3 = CreateTestWebContents();
+  static_cast<TestWebContents*>(contents3.get())
+      ->NavigateAndCommit(GURL("http://unisolated.com"));
+
+  // The default shard is still below the limit, so another WebContents gets an
+  // unused process.
+  std::unique_ptr<WebContents> contents4 = CreateTestWebContents();
+  RenderProcessHost* unused_host =
+      contents4->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(unused_host->IsUnused());
+
+  RenderFrameHost* subframe =
+      RenderFrameHostTester::For(contents3->GetPrimaryMainFrame())
+          ->AppendChild("subframe");
+  subframe = NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("http://isolated2.com"), subframe);
+  EXPECT_THAT(subframe->GetProcess(),
+              testing::AnyOf(isolated_host1, isolated_host2));
+  EXPECT_TRUE(unused_host->IsUnused());
 }
 
 TEST_F(SpareRenderProcessHostShardUnitTest, LimitGreaterThanOne) {
@@ -1831,6 +2102,97 @@ TEST_F(SpareRenderProcessHostShardUnitTest, GlobalLimitOverride) {
       CreateForUrl(browser_context(), GURL("http://b.com"));
   EXPECT_NE(si1->GetOrCreateProcessForTesting(),
             si2->GetOrCreateProcessForTesting());
+}
+
+TEST_F(RenderProcessHostUnitTest, CreateBlockedHandleOverlapping) {
+  std::vector<bool> notifications;
+  MockRenderProcessHost rph(browser_context());
+  base::CallbackListSubscription subscription =
+      rph.RegisterBlockStateChangedCallback(base::BindRepeating(
+          [](std::vector<bool>* out, bool blocked) { out->push_back(blocked); },
+          &notifications));
+
+  EXPECT_FALSE(rph.IsBlocked());
+
+  {
+    base::ScopedClosureRunner handle1 = rph.CreateBlockedHandle();
+    EXPECT_TRUE(rph.IsBlocked());
+    EXPECT_THAT(notifications, testing::ElementsAre(true));
+
+    {
+      base::ScopedClosureRunner handle2 = rph.CreateBlockedHandle();
+      EXPECT_TRUE(rph.IsBlocked());
+      EXPECT_THAT(notifications, testing::ElementsAre(true));
+
+      handle1.RunAndReset();
+      EXPECT_TRUE(rph.IsBlocked());
+      EXPECT_THAT(notifications, testing::ElementsAre(true));
+    }
+
+    EXPECT_FALSE(rph.IsBlocked());
+    EXPECT_THAT(notifications, testing::ElementsAre(true, false));
+  }
+}
+
+TEST_F(RenderProcessHostUnitTest, CreateBlockedHandleOutlivesHost) {
+  base::ScopedClosureRunner dangling_handle;
+  {
+    MockRenderProcessHost rph(browser_context());
+    dangling_handle = rph.CreateBlockedHandle();
+    EXPECT_TRUE(rph.IsBlocked());
+  }
+  dangling_handle.RunAndReset();
+}
+
+TEST_F(RenderProcessHostUnitTest, CreateBlockedHandleResetOnSimulatedExit) {
+  std::vector<bool> notifications;
+  MockRenderProcessHost rph(browser_context());
+  base::CallbackListSubscription subscription =
+      rph.RegisterBlockStateChangedCallback(base::BindRepeating(
+          [](std::vector<bool>* out, bool blocked) { out->push_back(blocked); },
+          &notifications));
+
+  base::ScopedClosureRunner stale_handle = rph.CreateBlockedHandle();
+  EXPECT_TRUE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true));
+
+  rph.SimulateRenderProcessExit(base::TERMINATION_STATUS_PROCESS_CRASHED, 0);
+  EXPECT_FALSE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false));
+
+  stale_handle.RunAndReset();
+  EXPECT_FALSE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false));
+
+  base::ScopedClosureRunner fresh_handle = rph.CreateBlockedHandle();
+  EXPECT_TRUE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false, true));
+  fresh_handle.RunAndReset();
+  EXPECT_FALSE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false, true, false));
+}
+
+TEST_F(RenderProcessHostUnitTest,
+       CreateBlockedHandleReentrantExitDuringNotify) {
+  std::vector<bool> notifications;
+  MockRenderProcessHost rph(browser_context());
+  base::CallbackListSubscription subscription =
+      rph.RegisterBlockStateChangedCallback(
+          base::BindLambdaForTesting([&](bool blocked) {
+            notifications.push_back(blocked);
+            if (blocked) {
+              rph.SimulateRenderProcessExit(
+                  base::TERMINATION_STATUS_PROCESS_CRASHED, 0);
+            }
+          }));
+
+  base::ScopedClosureRunner handle = rph.CreateBlockedHandle();
+  EXPECT_FALSE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false));
+
+  handle.RunAndReset();
+  EXPECT_FALSE(rph.IsBlocked());
+  EXPECT_THAT(notifications, testing::ElementsAre(true, false));
 }
 
 }  // namespace content

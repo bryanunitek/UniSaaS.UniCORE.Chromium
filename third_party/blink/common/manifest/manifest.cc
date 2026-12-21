@@ -4,15 +4,20 @@
 
 #include "third_party/blink/public/common/manifest/manifest.h"
 
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "base/check.h"
+#include "base/check_op.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/utf_string_conversions.h"
+#include "mojo/public/cpp/bindings/default_construct_tag.h"
 #include "third_party/blink/public/common/manifest/manifest_invariants.h"
+#include "third_party/blink/public/common/manifest/manifest_util.h"
 #include "third_party/blink/public/common/safe_url_pattern.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom-shared.h"
 #include "third_party/blink/public/mojom/manifest/manifest.mojom.h"
@@ -191,12 +196,13 @@ Manifest::DisplayOverride::DisplayOverride(
     blink::mojom::DisplayMode display_mode,
     std::vector<SafeUrlPattern> patterns)
     : display_(display_mode), url_patterns_(std::move(patterns)) {
+  CHECK(IsValidManifestDisplayMode(display_));
   CHECK(url_patterns_.empty() ||
         display_ == blink::mojom::DisplayMode::kUnframed)
       << "url_patterns is not allowed in display modes other than 'unframed'";
 }
 
-Manifest::DisplayOverride::DisplayOverride() = default;
+Manifest::DisplayOverride::DisplayOverride(mojo::DefaultConstruct::Tag) {}
 Manifest::DisplayOverride::DisplayOverride(const DisplayOverride& other) =
     default;
 Manifest::DisplayOverride::DisplayOverride(DisplayOverride&& other) = default;
@@ -246,7 +252,7 @@ bool Manifest::operator==(const Manifest& other) const {
   auto AsTuple = [](const Data& d) {
     return std::tie(
         d.id, d.start_url, d.scope, d.display, d.display_override,
-        d.manifest_url, d.dir, d.name, d.short_name, d.description,
+        d.manifest_url, d.dir, d.lang, d.name, d.short_name, d.description,
         d.has_custom_id, d.has_valid_specified_start_url, d.orientation,
         d.icons, d.screenshots, d.shortcuts, d.share_target, d.file_handlers,
         d.protocol_handlers, d.scope_extensions, d.lock_screen, d.note_taking,
@@ -356,6 +362,12 @@ Manifest::Builder& Manifest::Builder::SetManifestUrl(GURL manifest_url) {
 Manifest::Builder& Manifest::Builder::SetDir(
     mojom::Manifest_TextDirection dir) {
   data().dir = dir;
+  return *this;
+}
+
+Manifest::Builder& Manifest::Builder::SetLang(
+    std::optional<base::i18n::LanguageTag> lang) {
+  data().lang = std::move(lang);
   return *this;
 }
 

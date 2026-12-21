@@ -52,63 +52,6 @@ const OVERRIDE_RULES: Record<string, TypeRule> = {
   'mojo_base.mojom.BigBuffer': {},
 };
 
-// Temporary errata for structs that cannot use a plain generated converter yet.
-// Each entry forces emitting a `*Base` helper omitting the listed camelCase
-// fields (or suppresses generation if all fields are omitted), and cascades
-// `*Base` to outer structs referencing it so callers cannot bypass the wrapper.
-// Every entry is validated against the parsed Mojom AST at generation time and
-// should be removed once its follow-up lands.
-export type ConversionErrata = Record<Dir, Record<string, string[]>>;
-
-export const CONVERSION_ERRATA: ConversionErrata = {
-  toClient: {},
-  fromClient: {
-    // Validates `url` with `URL.canParse()` and maps invalid URLs to `''` so
-    // Mojo `GURL` deserialization doesn't close the pipe. Remove by changing
-    // `SendTabToSelfRequest.url` to `string?` in `glic.mojom` and validating
-    // with `GURL` in C++.
-    'SendTabToSelfRequest': ['url'],
-    // `screenshot_compression_quality` has no `= kMedium` default in
-    // `glic.mojom`, and the hand-written helper treats `0` as falsy and maps
-    // `undefined` to a non-null struct. Remove by adding the mojom default,
-    // making `TabContextOptions.screenshot_collection_options` nullable, and
-    // preserving `0`-valued enums.
-    'ScreenshotCollectionOptions':
-        ['screenshotCompressionQuality', 'screenshotImageFormat'],
-    // Applies JS byte-limit defaults, clamps `pdfSizeLimit`, and infers
-    // `viewportScreenshot` when `screenshotCollectionOptions` is set (cascades
-    // `*Base` to `CaptureRegionParams`). Remove by adding explicit defaults
-    // and nullable `screenshot_collection_options?` in `glic.mojom`, inferring
-    // screenshot capture and guarding `pdf_size_limit > 0` in
-    // `glic_page_context_fetcher.cc`, and clamping `pdfSizeLimit` at call
-    // sites.
-    'TabContextOptions':
-        ['innerTextBytesLimit', 'pdfSizeLimit', 'viewportScreenshot'],
-    // `actor_client.ts` overwrites `taskId` with trusted browser
-    // `request.taskId` (and sets `@glic_ignore` `errorReason: null`). Remove
-    // once C++ ignores renderer-supplied `task_id` (already `*Base` via
-    // `error_reason`).
-    'SelectCredentialDialogResponse': ['taskId'],
-    // Defaults `featureMode` to `UNSPECIFIED` and maps `actuationTabId: ''` to
-    // `null` instead of `0`. Remove by dropping the redundant `featureMode`
-    // default (`actor_task.cc` uses `value_or(kUnspecified)`) and normalizing
-    // empty `actuationTabId` in `createTask()`.
-    'TaskOptions': ['featureMode', 'actuationTabId'],
-    // `highlight` has no `= true` default in `glic.mojom`, and `url` maps `''`
-    // to `null` because C++ checks `params.url.has_value()`. Remove by adding
-    // `highlight = true` in `glic.mojom` and checking `!params.url->is_empty()`
-    // in `glic_annotation_manager.cc`.
-    'ScrollToParams': ['highlight', 'url'],
-    // `scriptToolRejectionsFromClient()` validates/normalizes `documentId` via
-    // `normalizeUnguessableToken()` (invalid/all-zero tokens throw or close the
-    // pipe), checks `reason` range, and filters empty `toolNames`/`documents`;
-    // suppressing avoids exporting unguarded drop-in converters. Remove once
-    // callers validate before conversion.
-    'ScriptToolRejectionDocument': ['tabId', 'documentId', 'toolNames'],
-    'ScriptToolRejection': ['reason', 'documents'],
-  },
-};
-
 const DIR_CFG = {
   toClient: {
     suffix: 'ToClient',
@@ -162,35 +105,10 @@ export class Generator {
   private valueFiles = new Set<string>();
   private needsOpt = false;
 
-  constructor(
-      private model: MojomModel,
-      private errata: ConversionErrata = CONVERSION_ERRATA) {
+  constructor(private model: MojomModel) {
     model.enums.forEach(e => this.enums.set(e.name, e));
     model.interfaces.forEach(i => this.ifaces.set(i.name, i));
-    this.validateErrata();
     this.computePlans();
-  }
-
-  private validateErrata() {
-    for (const dir of ['toClient', 'fromClient'] as const) {
-      for (const [ifaceName, fields] of Object.entries(this.errata[dir])) {
-        const iface = this.ifaces.get(ifaceName);
-        if (!iface) {
-          throw new Error(
-              `CONVERSION_ERRATA.${
-                  dir} references unknown @generate glic_api ` +
-              `type '${ifaceName}'`);
-        }
-        const fieldNames = new Set(iface.fields.map(f => f.name));
-        for (const fieldName of fields) {
-          if (!fieldNames.has(fieldName)) {
-            throw new Error(
-                `CONVERSION_ERRATA.${dir}['${ifaceName}'] references unknown ` +
-                `field '${fieldName}'`);
-          }
-        }
-      }
-    }
   }
 
   private use(set: Set<string>, name: string): string {
@@ -257,13 +175,13 @@ export class Generator {
     const plan = this.plans[dir].get(name);
     return Boolean(
         nested && !nested.isUnion && plan && !plan.isBase &&
-        nested.fields.length > 0 &&
-        nested.fields.every(
-            f => !f.isIgnored && !f.typeInfo.isNullable &&
-                !(dir === 'fromClient' && f.typeInfo.isOptional) &&
-                this.isIdentity(
-                    dir, f.typeInfo.mojomType, f.typeInfo.type,
-                    f.typeInfo.isStringlikeId)));
+        nested.fields.length > 0 && nested.fields.every(f => {
+          return !f.isIgnored && !f.typeInfo.isNullable &&
+              !(dir === 'fromClient' && f.typeInfo.isOptional) &&
+              this.isIdentity(
+                  dir, f.typeInfo.mojomType, f.typeInfo.type,
+                  f.typeInfo.isStringlikeId);
+        }));
   }
 
   private hasToClientOnlyField(
@@ -295,11 +213,12 @@ export class Generator {
     }
     visited.add(name);
     const nested = this.ifaces.get(name);
-    return Boolean(nested?.fields.some(
-        f => !f.isIgnored &&
-            this.hasToClientOnlyField(
-                f.typeInfo.mojomType, f.typeInfo.type,
-                f.typeInfo.isStringlikeId, visited)));
+    return Boolean(nested?.fields.some(f => {
+      return !f.isIgnored &&
+          this.hasToClientOnlyField(
+              f.typeInfo.mojomType, f.typeInfo.type, f.typeInfo.isStringlikeId,
+              visited);
+    }));
   }
 
   private defaultExpr(
@@ -370,10 +289,11 @@ export class Generator {
     if (needsDef && def === null) {
       return null;
     }
-    const wrapNullOrDef = (e: string, emptyVal: string) => nullable ?
-        `${access} ? ${e} : ${cfg.outNull}` :
-        needsDef ? `${access} ? ${e} : ${emptyVal}` :
-                   e;
+    const wrapNullOrDef = (e: string, emptyVal: string) => {
+      return nullable ? `${access} ? ${e} : ${cfg.outNull}` :
+          needsDef ? `${access} ? ${e} : ${emptyVal}` :
+                     e;
+    };
 
     const rule = this.ruleFor(t, ts, opts.isStringlikeId);
     if (rule) {
@@ -462,27 +382,24 @@ export class Generator {
 
   private planInterface(dir: Dir, iface: Interface, partial: boolean): Plan
       |null {
-    if (iface.isUnion &&
-        (partial || iface.fields.some(f => f.typeInfo.isNullable))) {
+    if (iface.isUnion && iface.fields.some(f => f.typeInfo.isNullable)) {
       return null;
     }
-    if (dir === 'fromClient' &&
-        iface.fields.some(
-            f => !f.isIgnored &&
-                this.hasToClientOnlyField(
-                    f.typeInfo.mojomType, f.typeInfo.type,
-                    f.typeInfo.isStringlikeId))) {
+    if (dir === 'fromClient' && iface.fields.some(f => {
+          return !f.isIgnored &&
+              this.hasToClientOnlyField(
+                  f.typeInfo.mojomType, f.typeInfo.type,
+                  f.typeInfo.isStringlikeId);
+        })) {
       return null;
     }
     const hasTsFields = dir === 'toClient' && (iface.tsFields?.length ?? 0) > 0;
-    const manualOmit = new Set(this.errata[dir][iface.name] ?? []);
-    const isErrata = iface.name in this.errata[dir];
     const candidates = dir === 'toClient' ?
         iface.fields.filter(f => !f.isIgnored) :
         iface.fields;
 
     if (!partial) {
-      if (hasTsFields || isErrata ||
+      if (hasTsFields ||
           (dir === 'fromClient' && iface.fields.some(f => f.isIgnored)) ||
           !candidates.every(f => this.fieldExpr(dir, iface, f) !== null)) {
         return null;
@@ -513,8 +430,7 @@ export class Generator {
     const fields: Field[] = [];
     const omitted: string[] = [];
     for (const f of candidates) {
-      if (f.isIgnored || manualOmit.has(f.name) ||
-          this.fieldExpr(dir, iface, f) === null) {
+      if (f.isIgnored || this.fieldExpr(dir, iface, f) === null) {
         omitted.push(f.name);
       } else {
         fields.push(f);
@@ -562,9 +478,26 @@ export class Generator {
     const inType = dir === 'toClient' ? mojomType : apiType;
     const fnName =
         `${lowerFirst(iface.name)}${cfg.suffix}${isBase ? 'Base' : ''}`;
+    let outType = dir === 'toClient' ? apiType : mojomType;
+    if (dir === 'toClient' && isBase) {
+      outType = `Pick<${apiType}, ${fields.map(f => `'${f.name}'`).join('|')}>`;
+    } else if (dir === 'fromClient' && omitted.length > 0) {
+      outType = `Omit<${mojomType}, ${omitted.map(n => `'${n}'`).join('|')}>`;
+    }
 
     if (iface.isUnion) {
-      const outType = dir === 'toClient' ? apiType : mojomType;
+      if (isBase) {
+        w.writeLine(`export function ${fnName}(v: ${inType}): ${outType}|${
+            cfg.outNull} {`);
+        for (const f of fields) {
+          const e = this.fieldExpr(dir, iface, f)!;
+          w.writeLine(`if (v.${f.name} != null) return {${f.name}: ${e}};`);
+        }
+        w.writeLine(`return ${cfg.outNull};`);
+        w.writeLine('}');
+        w.writeLine();
+        return;
+      }
       const alwaysNonNull = dir === 'toClient' || Boolean(unionDefault);
       if (alwaysNonNull) {
         w.writeLine(`export function ${fnName}(v: ${inType}): ${outType};`);
@@ -596,17 +529,12 @@ export class Generator {
       return;
     }
 
-    let outType = dir === 'toClient' ? apiType : mojomType;
-    if (dir === 'toClient' && isBase) {
-      outType = `Pick<${apiType}, ${fields.map(f => `'${f.name}'`).join('|')}>`;
-    } else if (dir === 'fromClient' && omitted.length > 0) {
-      outType = `Omit<${mojomType}, ${omitted.map(n => `'${n}'`).join('|')}>`;
-    }
-
-    const entries = fields.map(f => ({
-                                 name: f.name,
-                                 expr: this.fieldExpr(dir, iface, f)!,
-                               }));
+    const entries = fields.map(f => {
+      return {
+        name: f.name,
+        expr: this.fieldExpr(dir, iface, f)!,
+      };
+    });
     const canSpread =
         omitted.length === 0 && iface.fields.every(f => !f.isIgnored);
     const changed = entries.filter(e => e.expr !== `v.${e.name}`);

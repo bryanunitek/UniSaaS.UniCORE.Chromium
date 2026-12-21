@@ -64,7 +64,6 @@
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-blink-forward.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_canvas_text_align.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_canvas_text_baseline.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_text_cluster_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_element_elementimage.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_canvas_direction.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_canvas_font_kerning.h"
@@ -88,7 +87,6 @@
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/html/canvas/image_data.h"
 #include "third_party/blink/renderer/core/html/canvas/shaped_text.h"
-#include "third_party/blink/renderer/core/html/canvas/text_cluster.h"
 #include "third_party/blink/renderer/core/html/canvas/text_metrics.h"
 #include "third_party/blink/renderer/core/html/canvas/unique_font_selector.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
@@ -106,6 +104,7 @@
 #include "third_party/blink/renderer/platform/fonts/font.h"
 #include "third_party/blink/renderer/platform/fonts/font_selection_types.h"
 #include "third_party/blink/renderer/platform/fonts/font_selector.h"
+#include "third_party/blink/renderer/platform/fonts/plain_text_node.h"
 #include "third_party/blink/renderer/platform/fonts/plain_text_painter.h"
 #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
 #include "third_party/blink/renderer/platform/geometry/path.h"
@@ -163,6 +162,9 @@
 // IWYU pragma: no_include "base/numerics/clamped_math.h"
 
 namespace blink {
+
+BASE_FEATURE(kReleaseDrawlessCanvasRecordingAtLimit,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 class MemoryManagedPaintCanvas;
 
@@ -262,9 +264,6 @@ BaseRenderingContext2D::~BaseRenderingContext2D() {
     CheckGpuTimers(RasterInterface());
   }
   ResetSharedImagePool();
-  if (sw_image_provider_context_provider_wrapper_) {
-    sw_image_provider_context_provider_wrapper_->RemoveObserver(this);
-  }
 }
 
 void BaseRenderingContext2D::Dispose() {
@@ -397,10 +396,6 @@ void BaseRenderingContext2D::ResetBacking() {
   canvas_image_provider_.reset();
   cached_snapshot_.reset();
   cached_content_id_ = cc::PaintImage::kInvalidContentId;
-  if (sw_image_provider_context_provider_wrapper_) {
-    sw_image_provider_context_provider_wrapper_->RemoveObserver(this);
-    sw_image_provider_context_provider_wrapper_.reset();
-  }
   notify_gpu_context_lost_task_.Cancel();
   notified_context_lost_ = false;
   if (Host()) {
@@ -448,7 +443,6 @@ void BaseRenderingContext2D::CreateSharedImagePool(
     RasterMode raster_mode,
     gpu::SharedImageUsageSet shared_image_usage_flags) {
   CHECK(!HasBacking());
-  CHECK(!sw_image_provider_context_provider_wrapper_);
   CHECK(!shared_image_usage_flags.HasAny(gpu::SHARED_IMAGE_USAGE_WEBGPU_READ |
                                          gpu::SHARED_IMAGE_USAGE_WEBGPU_WRITE));
 
@@ -806,17 +800,10 @@ CanvasImageProvider* BaseRenderingContext2D::GetOrCreateCanvasImageProvider() {
   } else {
     cache = &Image::SharedCCDecodeCache();
 
-    if (context_provider_wrapper_) {
-      context_provider_wrapper = context_provider_wrapper_;
-    } else {
-      CHECK(!sw_image_provider_context_provider_wrapper_);
-      sw_image_provider_context_provider_wrapper_ =
-          SharedGpuContext::ContextProviderWrapper();
-      if (sw_image_provider_context_provider_wrapper_) {
-        sw_image_provider_context_provider_wrapper_->AddObserver(this);
-      }
-      context_provider_wrapper = sw_image_provider_context_provider_wrapper_;
-    }
+    // Without a GPU-composited backing, the provider gets the shared GPU
+    // context when it first draws a texture-backed image, so that canvases
+    // that never do don't create it.
+    context_provider_wrapper = context_provider_wrapper_;
   }
 
   canvas_image_provider_ = std::make_unique<CanvasImageProvider>(
@@ -1966,14 +1953,19 @@ void BaseRenderingContext2D::FlushIfRecordingLimitExceeded() {
   if (Host()->IsPrinting() && clear_frame()) {
     return;
   }
-  const MemoryManagedPaintRecorder* recorder = Recorder();
+  MemoryManagedPaintRecorder* recorder = Recorder();
   if (!recorder) {
     return;
   }
   if (recorder->ReleasableOpBytesUsed() > max_recorded_op_bytes() ||
       recorder->ReleasableImageBytesUsed() > max_pinned_image_bytes())
       [[unlikely]] {
-    FlushCanvas(FlushReason::kOther);
+    if (!recorder->HasReleasableDrawOps() &&
+        base::FeatureList::IsEnabled(kReleaseDrawlessCanvasRecordingAtLimit)) {
+      recorder->ReleaseMainRecording();
+    } else {
+      FlushCanvas(FlushReason::kOther);
+    }
   }
 }
 
@@ -2097,8 +2089,7 @@ void BaseRenderingContext2D::setDirection(const V8CanvasDirection direction) {
 void BaseRenderingContext2D::fillText(const String& text, double x, double y) {
   CanvasRenderingContext2DState& state = GetState();
   DrawTextInternal(text, x, y, CanvasRenderingContext2DState::kFillPaintType,
-                   state.GetTextAlign(), state.GetTextBaseline(), 0,
-                   text.length());
+                   state.GetTextAlign(), state.GetTextBaseline());
 }
 
 void BaseRenderingContext2D::fillText(const String& text,
@@ -2107,45 +2098,7 @@ void BaseRenderingContext2D::fillText(const String& text,
                                       double max_width) {
   CanvasRenderingContext2DState& state = GetState();
   DrawTextInternal(text, x, y, CanvasRenderingContext2DState::kFillPaintType,
-                   state.GetTextAlign(), state.GetTextBaseline(), 0,
-                   text.length(), &max_width);
-}
-
-void BaseRenderingContext2D::fillTextCluster(const TextCluster* text_cluster,
-                                             double x,
-                                             double y) {
-  fillTextCluster(text_cluster, x, y, /*cluster_options=*/nullptr);
-}
-
-void BaseRenderingContext2D::fillTextCluster(
-    const TextCluster* text_cluster,
-    double x,
-    double y,
-    const TextClusterOptions* cluster_options) {
-  DCHECK(text_cluster);
-  V8CanvasTextAlign::Enum cluster_align = text_cluster->align().AsEnum();
-  V8CanvasTextBaseline::Enum cluster_baseline =
-      text_cluster->baseline().AsEnum();
-  double cluster_x = text_cluster->x();
-  double cluster_y = text_cluster->y();
-  if (cluster_options != nullptr) {
-    if (cluster_options->hasX()) {
-      cluster_x = cluster_options->x();
-    }
-    if (cluster_options->hasY()) {
-      cluster_y = cluster_options->y();
-    }
-    if (cluster_options->hasAlign()) {
-      cluster_align = cluster_options->align().AsEnum();
-    }
-    if (cluster_options->hasBaseline()) {
-      cluster_baseline = cluster_options->baseline().AsEnum();
-    }
-  }
-  DrawTextInternal(text_cluster->text(), cluster_x + x, cluster_y + y,
-                   CanvasRenderingContext2DState::kFillPaintType, cluster_align,
-                   cluster_baseline, text_cluster->start(), text_cluster->end(),
-                   nullptr, text_cluster->textMetrics()->GetFont());
+                   state.GetTextAlign(), state.GetTextBaseline(), &max_width);
 }
 
 void BaseRenderingContext2D::strokeText(const String& text,
@@ -2153,8 +2106,7 @@ void BaseRenderingContext2D::strokeText(const String& text,
                                         double y) {
   CanvasRenderingContext2DState& state = GetState();
   DrawTextInternal(text, x, y, CanvasRenderingContext2DState::kStrokePaintType,
-                   state.GetTextAlign(), state.GetTextBaseline(), 0,
-                   text.length());
+                   state.GetTextAlign(), state.GetTextBaseline());
 }
 
 void BaseRenderingContext2D::strokeText(const String& text,
@@ -2163,46 +2115,7 @@ void BaseRenderingContext2D::strokeText(const String& text,
                                         double max_width) {
   CanvasRenderingContext2DState& state = GetState();
   DrawTextInternal(text, x, y, CanvasRenderingContext2DState::kStrokePaintType,
-                   state.GetTextAlign(), state.GetTextBaseline(), 0,
-                   text.length(), &max_width);
-}
-
-void BaseRenderingContext2D::strokeTextCluster(const TextCluster* text_cluster,
-                                               double x,
-                                               double y) {
-  strokeTextCluster(text_cluster, x, y, /*cluster_options=*/nullptr);
-}
-
-void BaseRenderingContext2D::strokeTextCluster(
-    const TextCluster* text_cluster,
-    double x,
-    double y,
-    const TextClusterOptions* cluster_options) {
-  DCHECK(text_cluster);
-  V8CanvasTextAlign::Enum cluster_align = text_cluster->align().AsEnum();
-  V8CanvasTextBaseline::Enum cluster_baseline =
-      text_cluster->baseline().AsEnum();
-  double cluster_x = text_cluster->x();
-  double cluster_y = text_cluster->y();
-  if (cluster_options != nullptr) {
-    if (cluster_options->hasX()) {
-      cluster_x = cluster_options->x();
-    }
-    if (cluster_options->hasY()) {
-      cluster_y = cluster_options->y();
-    }
-    if (cluster_options->hasAlign()) {
-      cluster_align = cluster_options->align().AsEnum();
-    }
-    if (cluster_options->hasBaseline()) {
-      cluster_baseline = cluster_options->baseline().AsEnum();
-    }
-  }
-  DrawTextInternal(text_cluster->text(), cluster_x + x, cluster_y + y,
-                   CanvasRenderingContext2DState::kStrokePaintType,
-                   cluster_align, cluster_baseline, text_cluster->start(),
-                   text_cluster->end(), nullptr,
-                   text_cluster->textMetrics()->GetFont());
+                   state.GetTextAlign(), state.GetTextBaseline(), &max_width);
 }
 
 void BaseRenderingContext2D::fillGlyphRun(const GlyphRun* glyph_run,
@@ -2215,8 +2128,7 @@ void BaseRenderingContext2D::fillGlyphRun(const GlyphRun* glyph_run,
       shaped_text->GetText(), glyph_run->x() + x, glyph_run->y() + y,
       CanvasRenderingContext2DState::kFillPaintType,
       V8CanvasTextAlign::Enum::kLeft, shaped_text->ContextTextBaseline(),
-      glyph_run->start(), glyph_run->end(), /*max_width=*/nullptr,
-      shaped_text->GetFont(), glyph_run);
+      /*max_width=*/nullptr, glyph_run);
 }
 
 void BaseRenderingContext2D::strokeGlyphRun(const GlyphRun* glyph_run,
@@ -2229,8 +2141,7 @@ void BaseRenderingContext2D::strokeGlyphRun(const GlyphRun* glyph_run,
       shaped_text->GetText(), glyph_run->x() + x, glyph_run->y() + y,
       CanvasRenderingContext2DState::kStrokePaintType,
       V8CanvasTextAlign::Enum::kLeft, shaped_text->ContextTextBaseline(),
-      glyph_run->start(), glyph_run->end(), /*max_width=*/nullptr,
-      shaped_text->GetFont(), glyph_run);
+      /*max_width=*/nullptr, glyph_run);
 }
 
 void BaseRenderingContext2D::fillGlyphRuns(
@@ -2258,10 +2169,7 @@ void BaseRenderingContext2D::DrawTextInternal(
     CanvasRenderingContext2DState::PaintType paint_type,
     V8CanvasTextAlign::Enum align,
     V8CanvasTextBaseline::Enum baseline,
-    unsigned run_start,
-    unsigned run_end,
     double* max_width,
-    const Font* cluster_font,
     const GlyphRun* glyph_run) {
   if (!std::isfinite(x) || !std::isfinite(y)) {
     return;
@@ -2271,11 +2179,16 @@ void BaseRenderingContext2D::DrawTextInternal(
   }
   const ShapedText* shaped_text = nullptr;
   const PlainTextNode* shaped_node = nullptr;
+  unsigned run_start = 0;
+  unsigned run_end = text.length();
   if (glyph_run != nullptr) {
     shaped_text = glyph_run->GetShapedText();
     DCHECK(shaped_text);
+    DCHECK_EQ(text, shaped_text->GetText());
     shaped_node = shaped_text->GetPlainTextNode();
     DCHECK(shaped_node);
+    run_start = glyph_run->start();
+    run_end = glyph_run->end();
   }
 
   HTMLCanvasElement* canvas = HostAsHTMLCanvasElement();
@@ -2293,8 +2206,8 @@ void BaseRenderingContext2D::DrawTextInternal(
         canvas, DocumentUpdateReason::kCanvas);
   }
 
-  const Font* font =
-      (cluster_font != nullptr) ? cluster_font : AccessFont(canvas);
+  // Glyph runs are drawn with the font they were shaped with.
+  const Font* font = shaped_text ? shaped_text->GetFont() : AccessFont(canvas);
   const SimpleFontData* font_data = font->PrimaryFont();
   DCHECK(font_data);
   if (!font_data) {
@@ -2341,12 +2254,8 @@ void BaseRenderingContext2D::DrawTextInternal(
     bounds.Offset(-run_visual_left, 0.0f);
   } else {
     TextRun text_run(text, direction, bidi_override);
-    if (run_start == 0 && run_end == text.length()) [[likely]] {
-      font_width = text_painter.ComputeInlineSize(text_run, *font, &bounds);
-    } else {
-      font_width = text_painter.ComputeSubInlineSize(text_run, run_start,
-                                                     run_end, *font, &bounds);
-    }
+    shaped_node = &text_painter.SegmentAndShape(text_run, *font);
+    font_width = shaped_node->AccumulateInlineSize(&bounds);
   }
 
   // Text measurement can trigger font loading and re-entrancy that resets the
@@ -2425,8 +2334,7 @@ void BaseRenderingContext2D::DrawTextInternal(
 
   Draw<OverdrawOp::kNone>(
       /*draw_func=*/
-      [font, shaped_node, text = std::move(text), direction, bidi_override,
-       location, run_start, run_end, canvas, &text_painter](
+      [font, shaped_node, location, run_start, run_end, canvas, &text_painter](
           MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
         // Font::DrawType::kGlyphsAndClusters is required for printing to PDF,
         // otherwise the character to glyph mapping will not be reversible,
@@ -2440,15 +2348,8 @@ void BaseRenderingContext2D::DrawTextInternal(
         Font::DrawType draw_type = (canvas && canvas->IsPrinting())
                                        ? Font::DrawType::kGlyphsAndClusters
                                        : Font::DrawType::kGlyphsOnly;
-        if (shaped_node) {
-          text_painter.DrawNode(*shaped_node, run_start, run_end, *font, *c,
-                                location, *flags, draw_type);
-          return;
-        }
-        TextRun text_run(text, direction, bidi_override);
-        text_painter.DrawWithBidiReorder(text_run, run_start, run_end, *font,
-                                         Font::kUseFallbackIfFontNotReady, *c,
-                                         location, *flags, draw_type);
+        text_painter.DrawNode(*shaped_node, run_start, run_end, *font, *c,
+                              location, *flags, draw_type);
       },
       NoOverdraw, bounds, paint_type, CanvasRenderingContext2DState::kNoImage,
       CanvasPerformanceMonitor::DrawType::kText, /*resolve_filter=*/false);

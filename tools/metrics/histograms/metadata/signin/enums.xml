@@ -329,6 +329,33 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Account is uknown with an invalid token"/>
 </enum>
 
+<!-- LINT.IfChange(AccountSwitchingConfirmationBubbleEvent) -->
+
+<enum name="AccountSwitchingConfirmationBubbleEvent">
+  <int value="0" label="Shown"/>
+  <int value="1" label="Acknowledged (Got it)"/>
+  <int value="2" label="Dismissed: close button"/>
+  <int value="3" label="Dismissed: Escape key"/>
+  <int value="4" label="Dismissed: avatar pill"/>
+  <int value="5" label="Closed: account invalidated"/>
+  <int value="6" label="Ignored"/>
+  <int value="7" label="Not displayed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_metrics.h:AccountSwitchingConfirmationBubbleEvent) -->
+
+<!-- LINT.IfChange(AccountSwitchingPromoBubbleDismissReason) -->
+
+<enum name="AccountSwitchingPromoBubbleDismissReason">
+  <int value="0" label="Other"/>
+  <int value="1" label="Close button"/>
+  <int value="2" label="Escape key"/>
+  <int value="3" label="Avatar pill"/>
+  <int value="4" label="Account invalidated"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_metrics.h:AccountSwitchingPromoBubbleDismissReason) -->
+
 <!-- LINT.IfChange(AccountSwitchingPromoEvent) -->
 
 <enum name="AccountSwitchingPromoEvent">
@@ -340,6 +367,57 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//components/signin/public/browser/account_switching_promo_metrics.h:AccountSwitchingPromoEvent) -->
+
+<!-- LINT.IfChange(AccountSwitchingPromoResult) -->
+
+<enum name="AccountSwitchingPromoResult">
+  <int value="0" label="Accepted"/>
+  <int value="1" label="Declined"/>
+  <int value="2" label="Dismissed"/>
+  <int value="3" label="Ignored"/>
+  <int value="4" label="Not displayed: other"/>
+  <int value="5" label="Not displayed: no avatar button"/>
+  <int value="6" label="Not displayed: no browser window"/>
+  <int value="7" label="Not displayed: competing UI"/>
+  <int value="8" label="Not displayed: preview data fetch failed"/>
+  <int value="9" label="Not displayed: preview data fetch timeout"/>
+  <int value="10" label="Not displayed: eligibility changed"/>
+  <int value="11" label="Not displayed: shutdown"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_manager.h:AccountSwitchingPromoResult) -->
+
+<!-- LINT.IfChange(AccountSwitchingPromoShouldShowResult) -->
+
+<enum name="AccountSwitchingPromoShouldShowResult">
+  <int value="0" label="Eligible"/>
+  <int value="1" label="Sign-in disallowed"/>
+  <int value="2" label="Sign-in cookies disallowed"/>
+  <int value="3" label="Sign-out disallowed"/>
+  <int value="4" label="Force sign-in enabled"/>
+  <int value="5" label="Profile creation disallowed"/>
+  <int value="6" label="Switch-back window active"/>
+  <int value="7" label="Promo or switch in progress"/>
+  <int value="8" label="No primary account"/>
+  <int value="9" label="Primary account has Sync consent"/>
+  <int value="10" label="Primary account auth error"/>
+  <int value="11" label="Primary account ineligible"/>
+  <int value="12" label="Primary account Sync error"/>
+  <int value="13" label="Primary account sign-in grace period"/>
+  <int value="14" label="Global ignore cap reached"/>
+  <int value="15" label="Global ignore cooldown"/>
+  <int value="16" label="Global explicit dismissal cooldown"/>
+  <int value="17" label="Post-switch cooldown"/>
+  <int value="18" label="No switching candidate"/>
+  <int value="19" label="Candidate account auth error"/>
+  <int value="20" label="Candidate account ineligible"/>
+  <int value="21" label="Candidate signed in on other profile"/>
+  <int value="22" label="Profile separation required"/>
+  <int value="23" label="Pair suppressed by switch"/>
+  <int value="24" label="Pair explicit dismissal cap reached"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_metrics.h:AccountSwitchingPromoShouldShowResult) -->
 
 <!-- LINT.IfChange(AccountSwitchingSelectionOutcome) -->
 
@@ -369,6 +447,30 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//components/signin/core/browser/account_preview_heuristic.h:AccountSwitchingSelectionOutcome) -->
+
+<!-- LINT.IfChange(AccountSwitchingSwitchBackConfirmationDialogEvent) -->
+
+<enum name="AccountSwitchingSwitchBackConfirmationDialogEvent">
+  <int value="0" label="Shown"/>
+  <int value="1" label="Confirmed"/>
+  <int value="2" label="Cancelled"/>
+  <int value="3" label="Dismissed: Escape key"/>
+  <int value="4" label="Closed: account invalidated"/>
+  <int value="5" label="Ignored"/>
+  <int value="6" label="Not displayed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_metrics.h:AccountSwitchingSwitchBackConfirmationDialogEvent) -->
+
+<!-- LINT.IfChange(AccountSwitchingSwitchBackEvent) -->
+
+<enum name="AccountSwitchingSwitchBackEvent">
+  <int value="0" label="Row shown"/>
+  <int value="1" label="Switch succeeded"/>
+  <int value="2" label="Switch failed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/signin/account_switching_metrics.h:AccountSwitchingSwitchBackEvent) -->
 
 <!-- LINT.IfChange(AccountSwitchingTag) -->
 
@@ -407,6 +509,21 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/authentication/age_mismatch_signout/coordinator/age_mismatch_signout_constants.h:AgeMismatchStaySignedOutButtonState) -->
+
+<!-- LINT.IfChange(BlessedAccountDailyState) -->
+
+<enum name="BlessedAccountDailyState">
+  <int value="0" label="Single account"/>
+  <int value="1" label="No blessed account"/>
+  <int value="2" label="On blessed account"/>
+  <int value="3" label="Other account with blessed available"/>
+  <int value="4"
+      label="Other account with switching promo eligible (SignedIn only)"/>
+  <int value="5" label="Incomplete preview data"/>
+  <int value="6" label="Primary account in auth error (SignedIn only)"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/signin/core/browser/account_preview_metrics_recorder.h:BlessedAccountDailyState) -->
 
 <enum name="BooleanBoundToTheSameKey">
   <int value="0" label="Bound to different keys"/>
@@ -564,6 +681,17 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="HasPrototypeSession"/>
   <int value="5" label="NotFirstRun"/>
   <int value="6" label="NeedsUpgrade"/>
+  <int value="7" label="NoAccountsToUpgrade">
+    The other upgrade preconditions are met, but there is no account to send to
+    OAuthMultilogin, for example because the primary account is in a persistent
+    auth error state. Recorded as NeedsUpgrade before M161.
+  </int>
+  <int value="8" label="NoBoundAccountsToUpgrade">
+    The other upgrade preconditions are met and there are accounts to send to
+    OAuthMultilogin, but none of them has a bound refresh token, for example
+    because the bound primary account is in a persistent auth error state.
+    Recorded as NeedsUpgrade before M161.
+  </int>
 </enum>
 
 <!-- LINT.ThenChange(//components/signin/core/browser/account_reconcilor.h:CookieBindingUpgradeStatus) -->
@@ -769,6 +897,17 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/extensions/api/identity/identity_get_auth_token_error.h:GetAuthTokenResult) -->
 
+<!-- LINT.IfChange(GoogleWebMostActiveAccount) -->
+
+<enum name="GoogleWebMostActiveAccount">
+  <int value="0" label="NoUsage"/>
+  <int value="1" label="PrimaryAccount"/>
+  <int value="2" label="SwitchingCandidate"/>
+  <int value="3" label="OtherAccount"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/signin/core/browser/google_web_account_alignment_recorder.h:GoogleWebMostActiveAccount) -->
+
 <enum name="IdentityConfirmationSnackbarDecision">
   <int value="0" label="Show"/>
   <int value="1" label="Don't show, no signed-in account"/>
@@ -800,7 +939,7 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Overflow Menu"/>
 </enum>
 
-<!-- LINT.ThenChange(//ios/chrome/browser/authentication/account_menu/public/account_menu_constants.h:AccountMenuAccessPoint) -->
+<!-- LINT.ThenChange(//ios/chrome/browser/authentication/account_menu/public/account_menu_constants.h:IOSAccountMenuAccessPoint) -->
 
 <!-- LINT.IfChange(IOSAccountProfileMappingCleanupAction) -->
 
@@ -1432,11 +1571,12 @@ chromium-metrics-reviews@google.com.
   <int value="112" label="App Switcher AI Summarization (iOS only)"/>
   <int value="113" label="Gemini External App Store Event (iOS only)"/>
   <int value="114" label="Password Manager card (Desktop only)"/>
-  <int value="115" label="Enterprise proxy (iOS only)"/>
+  <int value="115" label="Enterprise proxy (iOS and Android)"/>
   <int value="116" label="Other device tabs menu (Desktop only)"/>
   <int value="117" label="Account switching promo"/>
   <int value="118" label="Profile menu switch account (Desktop only)"/>
   <int value="119" label="Gemini Magic Stack tip (iOS only)"/>
+  <int value="120" label="TTC entry point (Android and Desktop)"/>
 </enum>
 
 <enum name="SigninAccountReconcilorState">
@@ -1471,7 +1611,7 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Interrupted"/>
 </enum>
 
-<!-- LINT.ThenChange(//ios/chrome/browser/authentication/add_account_signin/add_account_signin_manager.h:SigninAddAccountToDeviceResult) -->
+<!-- LINT.ThenChange(//ios/chrome/browser/authentication/add_account_signin/coordinator/add_account_signin_manager.h:SigninAddAccountToDeviceResult) -->
 
 <!-- LINT.IfChange(SigninAllowedOnStartupState) -->
 

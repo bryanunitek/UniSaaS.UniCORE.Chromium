@@ -306,7 +306,8 @@ class MockClientSideDetectionHostDelegate
       content::WebContents* web_contents)
       : ChromeClientSideDetectionHostDelegate(web_contents) {}
 
-  void GetInnerText(HostInnerTextCallback callback) override {
+  void GetInnerText(HostInnerTextCallback callback,
+                    InnerTextPurpose purpose) override {
     std::move(callback).Run(inner_text_);
   }
 
@@ -3791,8 +3792,7 @@ TEST_F(ClientSideDetectionHostCreditCardFormTest,
   autofill_manager()->NotifyObservers(
       &autofill::AutofillManager::Observer::OnFieldTypesDetermined,
       form_data.global_id(),
-      autofill::AutofillManager::Observer::FieldTypeSource::kAutofillServer,
-      /*small_forms_were_parsed=*/false);
+      autofill::AutofillManager::Observer::FieldTypeSource::kAutofillServer);
 
   WaitUntilHighConfidenceAllowlistCheckDone();
   WaitAndCheckPreClassificationChecks();
@@ -3828,8 +3828,7 @@ TEST_F(ClientSideDetectionHostCreditCardFormTest,
   autofill_manager()->NotifyObservers(
       &autofill::AutofillManager::Observer::OnFieldTypesDetermined,
       form_data.global_id(),
-      autofill::AutofillManager::Observer::FieldTypeSource::kAutofillServer,
-      /*small_forms_were_parsed=*/false);
+      autofill::AutofillManager::Observer::FieldTypeSource::kAutofillServer);
 
   WaitUntilHighConfidenceAllowlistCheckDone();
   WaitAndCheckPreClassificationChecks();
@@ -4759,10 +4758,10 @@ TEST_F(
   EXPECT_THAT(
       sent_requests[0].population().finch_active_groups(),
       testing::AllOf(
-          testing::Contains(
-              "ClientSideDetectionSecondForceRequestWithDelay.Enabled.2000"),
           testing::Contains("ClientSideDetectionSecondForceRequestWithDelay."
-                            "Enabled.2000.FirstPing")));
+                            "Enabled.2000.SkipUnchanged"),
+          testing::Contains("ClientSideDetectionSecondForceRequestWithDelay."
+                            "Enabled.2000.SkipUnchanged.FirstPing")));
   histogram_tester_.ExpectUniqueSample(
       "SBClientPhishing.ForceRequest.PingOrder",
       ForceRequestPingOrder::kFirstPing, 1);
@@ -4785,10 +4784,10 @@ TEST_F(
   EXPECT_THAT(
       sent_requests[1].population().finch_active_groups(),
       testing::AllOf(
-          testing::Contains(
-              "ClientSideDetectionSecondForceRequestWithDelay.Enabled.2000"),
           testing::Contains("ClientSideDetectionSecondForceRequestWithDelay."
-                            "Enabled.2000.SecondPing")));
+                            "Enabled.2000.SkipUnchanged"),
+          testing::Contains("ClientSideDetectionSecondForceRequestWithDelay."
+                            "Enabled.2000.SkipUnchanged.SecondPing")));
   histogram_tester_.ExpectBucketCount("SBClientPhishing.ForceRequest.PingOrder",
                                       ForceRequestPingOrder::kFirstPing, 1);
   histogram_tester_.ExpectBucketCount("SBClientPhishing.ForceRequest.PingOrder",
@@ -5251,31 +5250,26 @@ class ClientSideDetectionHostScamDetectionTest
           } else {
             EXPECT_FALSE(request->intelligent_scan_info().has_scam_score());
           }
+          const std::string expected_second_force_request_group =
+              base::FeatureList::IsEnabled(
+                  kClientSideDetectionSecondForceRequestWithDelay)
+                  ? base::StrCat(
+                        {"ClientSideDetectionSecondForceRequestWithDelay."
+                         "Enabled.",
+                         base::NumberToString(kCsdForceRequestDelayMs.Get()),
+                         kCsdForceRequestSkipSecondPingIfInnerTextUnchanged
+                                 .Get()
+                             ? ".SkipUnchanged"
+                             : ""})
+                  : "ClientSideDetectionSecondForceRequestWithDelay.Control";
           if (request->client_side_detection_type() ==
               ClientSideDetectionType::FORCE_REQUEST) {
-            EXPECT_THAT(
-                request->population().finch_active_groups(),
-                testing::Contains(
-                    base::FeatureList::IsEnabled(
-                        kClientSideDetectionSecondForceRequestWithDelay)
-                        ? "ClientSideDetectionSecondForceRequestWithDelay"
-                          ".Enabled." +
-                              base::NumberToString(
-                                  kCsdForceRequestDelayMs.Get())
-                        : "ClientSideDetectionSecondForceRequestWithDelay"
-                          ".Control"));
+            EXPECT_THAT(request->population().finch_active_groups(),
+                        testing::Contains(expected_second_force_request_group));
           } else {
-            EXPECT_THAT(
-                request->population().finch_active_groups(),
-                testing::Not(testing::Contains(
-                    base::FeatureList::IsEnabled(
-                        kClientSideDetectionSecondForceRequestWithDelay)
-                        ? "ClientSideDetectionSecondForceRequestWithDelay"
-                          ".Enabled." +
-                              base::NumberToString(
-                                  kCsdForceRequestDelayMs.Get())
-                        : "ClientSideDetectionSecondForceRequestWithDelay"
-                          ".Control")));
+            EXPECT_THAT(request->population().finch_active_groups(),
+                        testing::Not(testing::Contains(
+                            expected_second_force_request_group)));
           }
           std::move(callback).Run(example_url_, returned_is_phishing,
                                   net::HTTP_OK,

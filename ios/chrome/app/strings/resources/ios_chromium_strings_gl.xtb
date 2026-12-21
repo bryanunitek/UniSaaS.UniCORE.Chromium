@@ -93,6 +93,7 @@ Non poderás gardar máis ata que elimines uns cantos. Se pechas a sesión agora
 <translation id="2640367368802736659">Consello de Chromium: Busca o que ves con Google Lens</translation>
 <translation id="2650312721222849884">Para ver as túas pestanas desde calquera dispositivo no que utilices Chromium, activa a sincronización</translation>
 <translation id="2684230048001240293">Define Chromium como predeterminado para sincronizar as pestanas, os contrasinais e a información de pago con todos os teus dispositivos</translation>
+<translation id="2718579559592158649">Realiza tarefas coa navegación automática de Chromium</translation>
 <translation id="2730884209570016437">Chromium non pode usar a cámara porque a está usando outra aplicación</translation>
 <translation id="2798503587425057129">Abre a lista de lectura de Chromium.</translation>
 <translation id="28276745681323897">Na túa Conta de Google podes <ph name="BEGIN_LINK" />xestionar que datos de Chromium se gardan<ph name="END_LINK" />.
@@ -121,6 +122,7 @@ Se queres ver máis opcións de configuración que usen datos para mellorar a t�
 Espera uns minutiños antes de cambiar de conta. Se a cambias agora, eliminaranse eses datos.</translation>
 <translation id="3440830787838130530">Comparte de maneira sinxela e segura unha copia dun contrasinal co teu grupo familiar no xestor de contrasinais de Google</translation>
 <translation id="3445351634096573377">Abre as ligazóns de mensaxes e documentos directamente en Chromium.</translation>
+<translation id="3452692166512968448">Gemini en Chromium usa a navegación automática para traballar nas túas pestanas e completar as tarefas que lle encomendes. <ph name="BEGIN_LINK" />Máis información<ph name="END_LINK" /></translation>
 <translation id="3472200483164753384">Non compatible en Chromium Canary</translation>
 <translation id="347967311580159871">Se queres ver máis opcións de configuración que usen datos para mellorar a túa experiencia con Chromium, vai a <ph name="BEGIN_LINK" />Servizos de Google<ph name="END_LINK" />.</translation>
 <translation id="3512168799938877162">Non se compartiu o teu contrasinal. Comproba a túa conexión a Internet e asegúrate de que tes a sesión iniciada en Chromium. Despois, téntao de novo.</translation>
@@ -290,6 +292,7 @@ Cuestións que debes ter en conta:
 <translation id="6820823224820483452">Chromium non puido comprobar todos os contrasinais. Téntao de novo mañá.</translation>
 <translation id="6830782797004194206">Inicia sesión máis rápido coa función de autocompletar de Chromium</translation>
 <translation id="6831043979455480757">Traducir</translation>
+<translation id="6832746847700888936">Probar Gemini en Chromium</translation>
 <translation id="6852419005633611413">Accede a Chromium máis rápido desde a barra de aplicacións da pantalla de inicio</translation>
 <translation id="6852799557929001644">Accede aos teus contrasinais de Chromium e moito máis noutras aplicacións deste dispositivo.</translation>
 <translation id="6911341667534646387">Sigue usando os datos de Chromium na túa Conta de Google</translation>
@@ -320,6 +323,7 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="7531461704633548377">De Chromium</translation>
 <translation id="7554983317097061001">Consello de Chromium: Move Chromium á barra de aplicacións</translation>
 <translation id="7576863740961052505">Xestiona a configuración de Chromium</translation>
+<translation id="7656340475565475526">Permitir que Chromium navegue por ti</translation>
 <translation id="7674213385180944843">Abre Configuración &gt; Privacidade &gt; Cámara &gt; Chromium e activa a cámara.</translation>
 <translation id="7733418656985455268">Consello de Chromium: Fai buscas con Lens</translation>
 <translation id="7747820849741499258">Busca en Chromium</translation>
@@ -363,6 +367,7 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="8663480472502753423">Mantén Chromium actualizado</translation>
 <translation id="8671588626059602995">Asegúrate de que todas as ligazóns se abran sempre en Chromium.</translation>
 <translation id="8685813584220679697">Inicia sesión neste sitio e en Chromium.</translation>
+<translation id="86879825373524322">Gemini en Chromium usa a navegación automática para traballar nas túas pestanas e axudarche a realizar tarefas, como reservar citas ou crear carros da compra, entre outras cousas. Mostra os pasos que vai dar e tenta obter confirmación antes de levar a cabo accións delicadas. Podes detelo ou tomar o control cando queiras.</translation>
 <translation id="8697693743327341604">Se seleccionas ou ignoras unha suxestión, Chromium adaptarase para axudar a mostrarche suxestións máis relevantes no futuro.</translation>
 <translation id="869832267508702259">Define Chrome como navegador predeterminado para obter ideas de Gemini alí onde navegues</translation>
 <translation id="8698780336333802489">Importar a Chromium</translation>

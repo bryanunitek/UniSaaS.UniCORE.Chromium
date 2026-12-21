@@ -21,6 +21,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/synthetic_web_input_event_builders.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/hid/hid.mojom-forward.h"
 #include "third_party/blink/public/mojom/usb/web_usb_service.mojom-forward.h"
 #include "ui/base/page_transition_types.h"
@@ -49,6 +50,11 @@ namespace display {
 class Screen;
 #endif
 class ScopedNativeScreen;
+#if BUILDFLAG(IS_IOS)
+namespace test {
+class TestScreen;
+}  // namespace test
+#endif
 }  // namespace display
 
 namespace net {
@@ -148,6 +154,14 @@ class RenderFrameHostTester {
 
   // Get a count of the total number of heavy ad issues reported.
   virtual int GetHeavyAdIssueCount(HeavyAdIssueType type) = 0;
+
+  // Returns all generic DevTools issues reported to this frame.
+  virtual const std::vector<blink::mojom::GenericIssueDetailsPtr>&
+  GetGenericIssues() const = 0;
+
+  // Returns the (id, message) of every intervention report sent to this frame.
+  virtual const std::vector<std::pair<std::string, std::string>>&
+  GetInterventionReports() const = 0;
 
   // Simulates the receipt of a manifest URL.
   virtual void SimulateManifestURLUpdate(const GURL& manifest_url) = 0;
@@ -366,7 +380,9 @@ class RenderViewHostTestHarness : public ::testing::Test {
 #if BUILDFLAG(IS_WIN)
   std::unique_ptr<ui::ScopedOleInitializer> ole_initializer_;
 #endif
-#if BUILDFLAG(IS_APPLE)
+#if BUILDFLAG(IS_IOS)
+  std::unique_ptr<display::test::TestScreen> screen_;
+#elif BUILDFLAG(IS_MAC)
   std::unique_ptr<display::ScopedNativeScreen> screen_;
 #endif
 #if defined(USE_AURA)

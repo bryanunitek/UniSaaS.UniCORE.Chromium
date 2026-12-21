@@ -97,12 +97,19 @@ DEFINE_UI_CLASS_PROPERTY_KEY(BrowserFrameViewChromeOS*,
                              kBrowserFrameViewChromeOSKey,
                              nullptr)
 
+// Returns true if `browser` is a popup opened by an untrusted source, such as
+// web content calling window.open(). Such a popup has no tab strip, so its
+// location bar is the only indication of which origin it is showing.
+bool IsUntrustedPopup(const BrowserWindowInterface* browser) {
+  return browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP &&
+         !WindowFeatureController::From(browser)->IsTrustedSource();
+}
+
 // Returns true if the header should be painted so that it looks the same as
 // the header used for packaged apps.
 bool UsePackagedAppHeaderStyle(const BrowserWindowInterface* browser) {
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
-      (browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP &&
-       !WindowFeatureController::From(browser)->IsTrustedSource())) {
+      IsUntrustedPopup(browser)) {
     return false;
   }
 
@@ -207,8 +214,6 @@ void BrowserFrameViewChromeOS::Init() {
 
   UpdateProfileIcons();
 
-  window_observation_.Observe(GetFrameWindow());
-
   if (apps::AppServiceProxyFactory::IsAppServiceAvailableForProfile(
           browser->GetProfile())) {
     app_registry_cache_observation_.Observe(
@@ -225,6 +230,7 @@ void BrowserFrameViewChromeOS::Init() {
 
   display_observer_.emplace(this);
   frame_header_ = CreateFrameHeader();
+  window_observation_.Observe(GetFrameWindow());
 
   // BrowserFrameViewChromeOS should not paint titles for Web Apps given that
   // client view (BrowserView) paints/manages the window title for Web Apps.
@@ -770,6 +776,13 @@ void BrowserFrameViewChromeOS::OnWindowPropertyChanged(aura::Window* window,
   }
 }
 
+void BrowserFrameViewChromeOS::OnWindowVisibilityChanged(aura::Window* window,
+                                                         bool visible) {
+  if (window == GetFrameWindow() && visible) {
+    UpdateProfileIcons();
+  }
+}
+
 void BrowserFrameViewChromeOS::OnImmersiveFullscreenEntered() {
   ResetWindowControls();
   auto* container = GetBrowserView()->top_container();
@@ -833,9 +846,12 @@ bool BrowserFrameViewChromeOS::ShouldEnableImmersiveModeController() const {
   }
   if (display::Screen::Get()->InTabletMode() &&
       (IsSnapped() || browser_widget()->IsMaximized())) {
-    // Snapped or maximized browser windows that doesn't have tabstrip uses
-    // immersive frame to hide frame in tablet mode.
-    return !GetBrowserView()->GetSupportsTabStrip();
+    // Snapped or maximized browser windows that don't have a tabstrip use the
+    // immersive frame to hide the frame in tablet mode. Untrusted popups are
+    // the exception: immersive mode would slide their location bar offscreen,
+    // letting the page draw a fake one in its place (crbug.com/593921289).
+    return !GetBrowserView()->GetSupportsTabStrip() &&
+           !IsUntrustedPopup(GetBrowserView()->browser());
   }
 
   const auto* fullscreen_controller =
@@ -999,10 +1015,6 @@ bool BrowserFrameViewChromeOS::GetShowProfileIndicatorIcon() const {
   // window.
   BrowserWindowInterface* browser = GetBrowserView()->browser();
   if (browser->GetProfile()->IsIncognitoProfile()) {
-    return false;
-  }
-
-  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) {
     return false;
   }
 

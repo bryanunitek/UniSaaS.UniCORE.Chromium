@@ -20,7 +20,7 @@ import '../search/settings_search_dropdown.js';
 import '../settings_main/settings_main.js';
 import '../settings_menu/settings_menu.js';
 
-import {ColorChangeUpdater, COLORS_CSS_SELECTOR} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
+import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
 import type {CrDrawerElement} from 'chrome://resources/cr_elements/cr_drawer/cr_drawer.js';
 import type {CrLazyRenderLitElement} from 'chrome://resources/cr_elements/cr_lazy_render/cr_lazy_render_lit.js';
 import type {CrToolbarElement} from 'chrome://resources/cr_elements/cr_toolbar/cr_toolbar.js';
@@ -109,13 +109,7 @@ export class SettingsUiElement extends SettingsUiElementBase {
   override connectedCallback() {
     super.connectedCallback();
 
-    const enableThemedColors =
-        loadTimeData.getString('webuiRefresh2026') !== '' ||
-        loadTimeData.getString('settingsRefresh2026') !== '';
-    if (enableThemedColors) {
-      this.addThemedColors_();
-      ColorChangeUpdater.forDocument().start();
-    }
+    ColorChangeUpdater.forDocument().start();
     document.documentElement.classList.remove('loading');
 
     // Preload bold Roboto so it doesn't load and flicker the first time used.
@@ -256,6 +250,9 @@ export class SettingsUiElement extends SettingsUiElementBase {
   protected onSearchChanged_(e: CustomEvent<string>) {
     if (this.isSettingsSearch2026Enabled_) {
       this.lastSearchQuery_ = e.detail;
+      if (this.$.toolbar.getSearchField().isSearchFocused()) {
+        this.getSearchDropdown_().show();
+      }
       return;
     }
 
@@ -275,6 +272,48 @@ export class SettingsUiElement extends SettingsUiElementBase {
     const dropdown = this.shadowRoot.querySelector('settings-search-dropdown');
     assert(dropdown);
     return dropdown;
+  }
+
+  /**
+   * Reopens the search dropdown when the search field is clicked while it
+   * already has focus, e.g. after navigating to a result.
+   */
+  protected onToolbarClick_(e: Event) {
+    if (this.isSettingsSearch2026Enabled_ &&
+        this.$.toolbar.getSearchField().isSearchFocused()) {
+      this.showSearchDropdownIfInSearchField_(e);
+    }
+  }
+
+  /**
+   * Reopens the search dropdown when focus enters the search field. Focus
+   * moving between the search field's own controls doesn't fire 'focusin' on
+   * the toolbar, so this also covers focus that enters through the clear
+   * button on Shift+Tab.
+   */
+  protected onToolbarFocusin_(e: Event) {
+    if (this.isSettingsSearch2026Enabled_) {
+      this.showSearchDropdownIfInSearchField_(e);
+    }
+  }
+
+  /**
+   * Hides the search dropdown when focus leaves the toolbar, e.g. on a click
+   * outside or on Tab. Focus moving between the toolbar's own controls doesn't
+   * fire 'focusout' on the toolbar.
+   */
+  protected onToolbarFocusout_() {
+    if (this.isSettingsSearch2026Enabled_) {
+      this.getSearchDropdown_().hide();
+    }
+  }
+
+  /** Shows the search dropdown if `e` comes from the search field. */
+  private showSearchDropdownIfInSearchField_(e: Event) {
+    assert(this.isSettingsSearch2026Enabled_);
+    if (e.composedPath().includes(this.$.toolbar.getSearchField())) {
+      this.getSearchDropdown_().show();
+    }
   }
 
   /**
@@ -422,14 +461,6 @@ export class SettingsUiElement extends SettingsUiElementBase {
       };
       this.$.drawer.addEventListener('close', boundCloseListener);
     }
-  }
-
-  private addThemedColors_() {
-    assert(document.body.querySelector(COLORS_CSS_SELECTOR) === null);
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'chrome://theme/colors.css?sets=ui,chrome';
-    document.body.appendChild(link);
   }
 }
 

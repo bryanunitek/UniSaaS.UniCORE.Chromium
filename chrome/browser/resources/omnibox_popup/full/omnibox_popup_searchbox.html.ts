@@ -10,7 +10,6 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
   return html`
 <div id="inputWrapper" @focusout="${this.onInputWrapperFocusout}"
     @keydown="${this.onInputWrapperKeydown}"
-    @keyup="${this.onInputWrapperKeyup_}"
     ?unbounded="${this.unboundedSupported_}"
     @beforetoggle="${this.onInputWrapperBeforetoggle_}">
   <cr-searchbox-input id="input" exportparts="searchbox-input, mirror"
@@ -51,6 +50,7 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
     ${this.omniboxPopupDebugEnabled_ ? html`
       <div slot="action-buttons" class="searchbox-icon-button-container debug">
         <button id="debugButton" class="searchbox-icon-button"
+            @mousedown="${this.onNonInputMousedown_}"
             @click="${this.onDebugClick_}" title="Inspect WebUI Omnibox">
         </button>
       </div>
@@ -59,6 +59,7 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
       <div slot="action-buttons"
           class="searchbox-icon-button-container dogfood">
         <button id="dogfoodFeedbackButton" class="searchbox-icon-button"
+            @mousedown="${this.onNonInputMousedown_}"
             @click="${this.onDogfoodFeedbackClick_}"
             title="Submit Omnibox Dogfood Feedback"
             aria-label="Submit Omnibox Dogfood Feedback">
@@ -76,6 +77,7 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
         compose-icon="${this.aimButtonConfig_.icon}"
         ?has-virtual-focus="${this.isAiModeVirtualFocused()}"
         ?dropdown-is-visible="${this.dropdownIsVisible}"
+        @mousedown="${this.onNonInputMousedown_}"
         @focusin="${this.onComposeButtonFocusin_}"
         @focusout="${this.onComposeButtonFocusout_}"
         @compose-click="${this.onComposeClick_}">
@@ -84,21 +86,21 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
   <div class="dropdownContainer">
     <cr-searchbox-dropdown id="matches" part="searchbox-dropdown"
         exportparts="dropdown-content" role="listbox" .result="${this.result}"
-        .selectedMatchIndex="${this.selectedMatchIndex}"
         .virtualFocusEnabled="${this.isVirtualFocusEnabled_()}"
         .selection="${this.selection}"
         ?can-show-secondary-side="${this.canShowSecondarySide}"
         ?has-secondary-side="${this.hasSecondarySide}"
         @has-secondary-side-changed="${this.onHasSecondarySideChanged_}"
         @selection-changed="${this.onSelectionChanged}"
-        @selected-match-index-changed="${this.onSelectedMatchIndexChanged}"
-        @match-focusin="${this.onMatchFocusin}"
         @match-click="${this.onMatchClick}"
         @keyword-click="${this.onKeywordClick}"
         ?hidden="${!this.dropdownIsVisible}">
     </cr-searchbox-dropdown>
     <omnibox-popup-contextual-entrypoint
-        .dropdownIsVisible="${this.dropdownIsVisible}">
+        .dropdownIsVisible="${this.dropdownIsVisible}"
+        .webuiShadowEnabled="${this.webuiShadowEnabled_}"
+        @mousedown="${this.onNonInputMousedown_}"
+        @context-menu-closed="${this.onContextMenuClosed_}">
     </omnibox-popup-contextual-entrypoint>
   </div>
 </div>`;

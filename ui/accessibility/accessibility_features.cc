@@ -7,6 +7,7 @@
 #include "base/feature_list.h"
 #include "base/metrics/field_trial_params.h"
 #include "build/build_config.h"
+#include "build/chromecast_buildflags.h"
 #include "ui/accessibility/ax_features.mojom-features.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -51,6 +52,18 @@ bool IsAccessibilityCheckAXNodeIDsEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityCheckAXNodeIDs);
 }
 
+BASE_FEATURE(kAccessibilityBrowserContextualWordBoundaries,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityBrowserContextualWordBoundariesEnabled() {
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || \
+    (BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CASTOS))
+  return base::FeatureList::IsEnabled(
+      kAccessibilityBrowserContextualWordBoundaries);
+#else
+  return false;
+#endif
+}
+
 BASE_FEATURE(kAccessibilityTextFormatting, base::FEATURE_ENABLED_BY_DEFAULT);
 bool IsAccessibilityTextFormattingEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityTextFormatting);
@@ -68,11 +81,20 @@ bool IsAccessibilityLabeledByEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityLabeledBy);
 }
 
-BASE_FEATURE(kAccessibilityMapToNewClassNames,
+BASE_FEATURE(kAccessibilityMapToNewEditorialAnnotationsClassNames,
              base::FEATURE_DISABLED_BY_DEFAULT);
-bool IsAccessibilityMapToNewClassNamesEnabled() {
+bool IsAccessibilityMapToNewEditorialAnnotationsClassNamesEnabled() {
   return base::FeatureList::IsEnabled(
-      ::features::kAccessibilityMapToNewClassNames);
+      ::features::kAccessibilityMapToNewEditorialAnnotationsClassNames);
+}
+
+BASE_FEATURE(kAccessibilityDeprecateEditorialAnnotationsRoleDescriptions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityDeprecateEditorialAnnotationsRoleDescriptionsEnabled() {
+  return IsAccessibilityMapToNewEditorialAnnotationsClassNamesEnabled() &&
+         base::FeatureList::IsEnabled(
+             ::features::
+                 kAccessibilityDeprecateEditorialAnnotationsRoleDescriptions);
 }
 
 BASE_FEATURE(kAccessibilityMapToNewLandmarkClassNames,
@@ -91,6 +113,25 @@ bool ShouldDeprecateLandmarkRoleDescriptions() {
   return IsAccessibilityMapToNewLandmarkClassNamesEnabled() &&
          base::FeatureList::IsEnabled(
              ::features::kAccessibilityDeprecateLandmarkRoleDescriptions);
+}
+
+BASE_FEATURE(kAccessibilityMapToNewDocumentStructureClassNames,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityMapToNewDocumentStructureClassNamesEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kAccessibilityMapToNewDocumentStructureClassNames);
+}
+
+BASE_FEATURE(kAccessibilityDeprecateDocumentStructureRoleDescriptions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool ShouldDeprecateDocumentStructureRoleDescriptions() {
+  // Only deprecate roleDescription when the new document structure classNames
+  // are enabled. Check the deprecation feature last so clients without the
+  // mapping flag do not activate a field trial for it.
+  return IsAccessibilityMapToNewDocumentStructureClassNamesEnabled() &&
+         base::FeatureList::IsEnabled(
+             ::features::
+                 kAccessibilityDeprecateDocumentStructureRoleDescriptions);
 }
 
 BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -133,27 +174,8 @@ bool IsAccessibilityOnScreenAXModeEnabled() {
 }
 
 BASE_FEATURE(kAccessibilityCanvas, base::FEATURE_DISABLED_BY_DEFAULT);
-
-namespace {
-
-constexpr base::FeatureParam<CanvasAccessibilityMode>::Option
-    kAccessibilityCanvasParamOptions[2] = {
-        {CanvasAccessibilityMode::kBasic, "Basic"},
-        {CanvasAccessibilityMode::kAdvanced, "Advanced"}};
-
-BASE_FEATURE_ENUM_PARAM(CanvasAccessibilityMode,
-                        kCanvasAccessibilityMode,
-                        &kAccessibilityCanvas,
-                        CanvasAccessibilityMode::kBasic,
-                        &kAccessibilityCanvasParamOptions);
-
-}  // namespace
-
-CanvasAccessibilityMode GetCanvasAccessibilityMode() {
-  if (!base::FeatureList::IsEnabled(::features::kAccessibilityCanvas)) {
-    return CanvasAccessibilityMode::kDisabled;
-  }
-  return kCanvasAccessibilityMode.Get();
+bool IsAccessibilityCanvasEnabled() {
+  return base::FeatureList::IsEnabled(::features::kAccessibilityCanvas);
 }
 
 BASE_FEATURE(kEnableCollectAccessibilityHeuristicInCanvasUkm,
@@ -164,7 +186,8 @@ bool IsCollectAccessibilityHeuristicInCanvasUkmEnabled() {
       ::features::kEnableCollectAccessibilityHeuristicInCanvasUkm);
 }
 
-BASE_FEATURE(kAccessibilityAsyncActions, base::FEATURE_DISABLED_BY_DEFAULT);
+// TODO(crbug.com/580855300): Remove this kill switch after M164.
+BASE_FEATURE(kAccessibilityAsyncActions, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsAccessibilityAsyncActionsEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityAsyncActions);
@@ -231,13 +254,6 @@ BASE_FEATURE(kAccessibilityManifestV3ChromeVox,
 bool IsAccessibilityManifestV3EnabledForChromeVox() {
   return base::FeatureList::IsEnabled(
       ::features::kAccessibilityManifestV3ChromeVox);
-}
-
-BASE_FEATURE(kAccessibilityManifestV3GoogleTts,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-bool IsAccessibilityManifestV3EnabledForGoogleTts() {
-  return base::FeatureList::IsEnabled(
-      ::features::kAccessibilityManifestV3GoogleTts);
 }
 
 BASE_FEATURE(kAccessibilityChromeVoxJapaneseBraille,
@@ -331,6 +347,11 @@ bool IsReadAloudServerSynthesizerEnabled() {
          base::FeatureList::IsEnabled(ax::mojom::features::kReadAloudNative);
 }
 
+bool IsReadAloudSystemTtsFallbackEnabled() {
+  return base::FeatureList::IsEnabled(
+      ax::mojom::features::kReadAloudSystemTtsFallback);
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 #if !BUILDFLAG(IS_CHROMEOS)
 BASE_FEATURE(kPageColorsSettings, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -401,6 +422,14 @@ bool IsReadAnythingReadAloudExperimentalPlaybackUiEnabled() {
       ax::mojom::features::kReadAnythingReadAloudExperimentalPlaybackUi);
 }
 
+BASE_FEATURE(kReadAnythingAiPlaybackFeedbackOther,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsReadAnythingAiPlaybackFeedbackOtherEnabled() {
+  return IsReadAnythingReadAloudExperimentalPlaybackUiEnabled() &&
+         base::FeatureList::IsEnabled(
+             ::features::kReadAnythingAiPlaybackFeedbackOther);
+}
+
 BASE_FEATURE(kReadAnythingReadAloudPhraseHighlighting,
              base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsReadAnythingReadAloudPhraseHighlightingEnabled() {
@@ -435,7 +464,7 @@ bool IsReadAnythingDistillationQualityEvaluationEnabled() {
       ::features::kReadAnythingDistillationQualityEvaluation);
 }
 
-BASE_FEATURE(kReadAnythingDistillerRefactor, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kReadAnythingDistillerRefactor, base::FEATURE_ENABLED_BY_DEFAULT);
 bool IsReadAnythingDistillerRefactorEnabled() {
   return base::FeatureList::IsEnabled(
       ::features::kReadAnythingDistillerRefactor);
@@ -449,6 +478,13 @@ bool IsImmersiveReadAnythingPrintEnabled() {
 BASE_FEATURE(kReadAnythingSendFeedback, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsReadAnythingSendFeedbackEnabled() {
   return base::FeatureList::IsEnabled(::features::kReadAnythingSendFeedback);
+}
+
+BASE_FEATURE(kReadAnythingSmartSpacingMetrics,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+bool IsReadAnythingSmartSpacingMetricsEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kReadAnythingSmartSpacingMetrics);
 }
 
 // This feature is only used in tests and must not be enabled by default.

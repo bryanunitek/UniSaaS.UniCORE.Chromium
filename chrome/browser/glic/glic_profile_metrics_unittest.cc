@@ -4,12 +4,15 @@
 
 #include "chrome/browser/glic/glic_profile_metrics.h"
 
+#include <cstddef>
 #include <utility>
 
 #include "base/memory/raw_ptr.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names_internal.h"
@@ -21,12 +24,15 @@
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_provider.h"
+#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/selection/inline_cue_blocklist_utils.h"
 #include "chrome/browser/glic/service/glic_onboarding_status.h"
 #include "chrome/browser/glic/service/metrics/metrics_types.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
 #include "chrome/browser/glic/test_support/glic_test_util.h"
+#include "chrome/browser/glic/test_support/scoped_glic_provider_override.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/status_icons/status_icon.h"
 #include "chrome/browser/status_icons/status_icon_menu_model.h"
@@ -345,20 +351,6 @@ TEST_F(GlicProfileMetricsTest, RecordGlicProfilePreferences) {
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
 
-TEST_F(GlicProfileMetricsTest, FreUserInputEntrypointRecorded) {
-  metrics()->OnInvoke(mojom::InvocationSource::kOsButton,
-                      ukm::kInvalidSourceId);
-  metrics()->OnFreAccepted();
-
-  metrics()->OnUserInputSubmitted();
-  // Reset time and submit another input to make sure it's only recorded once.
-  metrics()->OnUserInputSubmitted();
-
-  histogram_tester().ExpectBucketCount("Glic.Fre.UserInput.InvocationSource",
-                                       mojom::InvocationSource::kOsButton, 1);
-  histogram_tester().ExpectTotalCount("Glic.Fre.UserInput.InvocationSource", 1);
-}
-
 TEST_F(GlicProfileMetricsTest, OnInvokeUpdatesOnboarding) {
   const ukm::SourceId source_id =
       ukm::ConvertToSourceId(1234, ukm::SourceIdType::NAVIGATION_ID);
@@ -473,6 +465,26 @@ TEST_F(GlicProfileMetricsFeaturesEnabledTest, TimeToEnabledFromStartupDelayed) {
 
   delayed_histogram_tester.ExpectTotalCount(
       "Glic.ProfileEnablement.TimeToEnabledFromStartup", 1);
+}
+
+class GlicProfileMetricsGeminiEnterpriseTest
+    : public GlicProfileMetricsFeaturesEnabledTest {
+ private:
+  ScopedGlicProviderOverride provider_override_{
+      GlicProvider::kGeminiEnterprise};
+};
+
+TEST_F(GlicProfileMetricsGeminiEnterpriseTest,
+       TimeToEnabledFromStartupNotRecorded) {
+  ASSERT_FALSE(
+      GetGlicProviderSpec(profile()).RequiresGeminiAccountEligibility());
+  ASSERT_TRUE(GlicKeyedService::Get(profile())->enabling().IsAllowed());
+  ASSERT_FALSE(startup_metric_utils::GetBrowser()
+                   .GetApplicationStartTicksForStartup()
+                   .is_null());
+
+  histogram_tester().ExpectTotalCount(
+      "Glic.ProfileEnablement.TimeToEnabledFromStartup", 0);
 }
 
 TEST_F(GlicProfileMetricsFeaturesEnabledTest, ImpressionBeforeFre) {
@@ -633,86 +645,53 @@ TEST_F(GlicProfileMetricsFeaturesEnabledTest,
             0);
 }
 
-TEST_F(GlicProfileMetricsTest, FreToFirstQueryElapsedTimeReportedOnce) {
-  metrics()->OnFreAccepted();
-  task_environment().FastForwardBy(base::Milliseconds(100));
+TEST_F(GlicProfileMetricsTest, ShutdownStopsOnboardingConsentSubscription) {
+  metrics()->OnInvoke(mojom::InvocationSource::kOsButton,
+                      ukm::kInvalidSourceId);
   metrics()->OnUserInputSubmitted();
-  histogram_tester().ExpectTotalCount("Glic.FreToFirstQueryTime", 1);
-  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTime", 100, 1);
-  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTimeMax24H", 100,
-                                        1);
+  ASSERT_EQ(profile()->GetPrefs()->GetInteger(prefs::kGlicOnboardingStatus),
+            static_cast<int>(OnboardingStatus::kPromptWithNoOptIn));
+  const size_t ukm_count_before_shutdown =
+      ukm_tester()
+          .GetEntriesByName(ukm::builders::Glic_Onboarding::kEntryName)
+          .size();
+
+  metrics()->Shutdown();
+
+  base::UserActionTester post_shutdown_user_action_tester;
+  enabling()->SetCompletedFre(prefs::FreStatus::kCompleted);
+
+  EXPECT_EQ(profile()->GetPrefs()->GetInteger(prefs::kGlicOnboardingStatus),
+            static_cast<int>(OnboardingStatus::kPromptWithNoOptIn));
+  EXPECT_EQ(ukm_tester()
+                .GetEntriesByName(ukm::builders::Glic_Onboarding::kEntryName)
+                .size(),
+            ukm_count_before_shutdown);
+  EXPECT_EQ(post_shutdown_user_action_tester.GetActionCount(
+                "Glic.Onboarding.Completed"),
+            0);
 }
 
-TEST_F(GlicProfileMetricsTest, FreFirstResponseReportedOnceAfterFirstQuery) {
-  metrics()->OnFreAccepted();
-  metrics()->OnUserInputSubmitted();
-  task_environment().FastForwardBy(base::Milliseconds(250));
-  metrics()->OnResponseStopped(mojom::ResponseStopCause::kUnknown);
-  // Later responses are not the first one.
-  metrics()->OnUserInputSubmitted();
-  metrics()->OnResponseStopped(mojom::ResponseStopCause::kOther);
-
-  histogram_tester().ExpectUniqueSample("Glic.Fre.FirstResponse.StopCause",
-                                        mojom::ResponseStopCause::kUnknown, 1);
-  histogram_tester().ExpectUniqueTimeSample("Glic.Fre.FirstResponseTime",
-                                            base::Milliseconds(250), 1);
-  EXPECT_EQ(user_action_tester().GetActionCount("Glic.Fre.FirstResponse"), 1);
-}
-
-TEST_F(GlicProfileMetricsTest,
-       FreFirstResponseNotReportedWithoutFreAcceptance) {
-  metrics()->OnUserInputSubmitted();
-  metrics()->OnResponseStopped(mojom::ResponseStopCause::kUnknown);
-
-  histogram_tester().ExpectTotalCount("Glic.Fre.FirstResponse.StopCause", 0);
-  histogram_tester().ExpectTotalCount("Glic.Fre.FirstResponseTime", 0);
-}
-
-// A first post-FRE query that is superseded before any response is reported
-// has no first response; the next turn's stop must not be counted as one.
-TEST_F(GlicProfileMetricsTest,
-       FreFirstResponseNotReportedWhenFirstQuerySuperseded) {
-  metrics()->OnFreAccepted();
-  metrics()->OnUserInputSubmitted();
-  metrics()->OnUserInputSubmitted();
-  metrics()->OnResponseStopped(mojom::ResponseStopCause::kUnknown);
-
-  histogram_tester().ExpectTotalCount("Glic.Fre.FirstResponse.StopCause", 0);
-  histogram_tester().ExpectTotalCount("Glic.Fre.FirstResponseTime", 0);
-  EXPECT_EQ(user_action_tester().GetActionCount("Glic.Fre.FirstResponse"), 0);
-}
-
-TEST_F(GlicProfileMetricsTest, FreFirstResponseRecordsStopCause) {
-  metrics()->OnFreAccepted();
-  metrics()->OnUserInputSubmitted();
-  metrics()->OnResponseStopped(mojom::ResponseStopCause::kUser);
-
-  histogram_tester().ExpectUniqueSample("Glic.Fre.FirstResponse.StopCause",
-                                        mojom::ResponseStopCause::kUser, 1);
-}
-
-TEST_F(GlicProfileMetricsTest, FreToFirstQueryElapsedTimeReportedOnlyOnce) {
-  metrics()->OnFreAccepted();
-  task_environment().FastForwardBy(base::Milliseconds(100));
-  metrics()->OnUserInputSubmitted();
-  // Second time should be ignored.
-  metrics()->OnUserInputSubmitted();
-  histogram_tester().ExpectTotalCount("Glic.FreToFirstQueryTime", 1);
-  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTime", 100, 1);
-  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTimeMax24H", 100,
-                                        1);
-}
-
-TEST_F(GlicProfileMetricsTest, FreToFirstQueryTimeRecorded) {
+TEST_F(GlicProfileMetricsTest, OnFreFunnelDelegatesToOnboardingTracker) {
   metrics()->OnInvoke(mojom::InvocationSource::kOsButton,
                       ukm::kInvalidSourceId);
   metrics()->OnFreAccepted();
-
-  task_environment().FastForwardBy(base::Seconds(1));
+  task_environment().FastForwardBy(base::Milliseconds(100));
   metrics()->OnUserInputSubmitted();
+  task_environment().FastForwardBy(base::Milliseconds(250));
+  metrics()->OnResponseStopped(mojom::ResponseStopCause::kUser);
 
-  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTime", 1000, 1);
+  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTime", 100, 1);
+  histogram_tester().ExpectUniqueSample("Glic.FreToFirstQueryTimeMax24H", 100,
+                                        1);
+  histogram_tester().ExpectUniqueSample("Glic.Fre.UserInput.InvocationSource",
+                                        mojom::InvocationSource::kOsButton, 1);
   EXPECT_EQ(user_action_tester().GetActionCount("Glic.Fre.InputSubmitted"), 1);
+  histogram_tester().ExpectUniqueSample("Glic.Fre.FirstResponse.StopCause",
+                                        mojom::ResponseStopCause::kUser, 1);
+  histogram_tester().ExpectUniqueTimeSample("Glic.Fre.FirstResponseTime",
+                                            base::Milliseconds(250), 1);
+  EXPECT_EQ(user_action_tester().GetActionCount("Glic.Fre.FirstResponse"), 1);
 }
 
 }  // namespace

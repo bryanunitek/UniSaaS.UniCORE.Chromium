@@ -110,16 +110,16 @@ void WriteStringPair(Pickle* pickle,
 
 // Writes out the field trial's contents to `pickle`. The format of the pickle
 // looks like:
-// TrialName, GroupName, is_overridden, ParamKey1, ParamValue1, ParamKey2,
+// TrialName, GroupName, override_type, ParamKey1, ParamValue1, ParamKey2,
 // ParamValue2, ... If there are no parameters, then it just ends at
-// is_overridden.
+// override_type.
 void WriteFieldTrialPickle(std::string_view trial_name,
                            std::string_view group_name,
-                           bool is_overridden,
+                           FieldTrial::OverrideType override_type,
                            const FieldTrialParams& params,
                            Pickle* pickle) {
   WriteStringPair(pickle, trial_name, group_name);
-  pickle->WriteBool(is_overridden);
+  pickle->WriteInt(static_cast<int>(override_type));
   for (const auto& param : params) {
     WriteStringPair(pickle, param.first, param.second);
   }
@@ -129,11 +129,11 @@ PersistentMemoryAllocator::Reference AllocateAndWriteFieldTrialEntry(
     PersistentMemoryAllocator* allocator,
     std::string_view trial_name,
     std::string_view group_name,
-    bool is_overridden,
+    FieldTrial::OverrideType override_type,
     const FieldTrialParams& params,
     bool activated) {
   Pickle pickle;
-  WriteFieldTrialPickle(trial_name, group_name, is_overridden, params, &pickle);
+  WriteFieldTrialPickle(trial_name, group_name, override_type, params, &pickle);
   const size_t total_size = sizeof(internal::FieldTrialEntry) + pickle.size();
   internal::FieldTrialEntry* entry =
       allocator->New<internal::FieldTrialEntry>(total_size);
@@ -289,8 +289,12 @@ void FieldTrial::SetForced() {
   forced_ = true;
 }
 
+FieldTrial::OverrideType FieldTrial::override_type() const {
+  return override_type_;
+}
+
 bool FieldTrial::IsOverridden() const {
-  return is_overridden_;
+  return override_type_ != OverrideType::kNone;
 }
 
 // static
@@ -314,12 +318,12 @@ FieldTrial* FieldTrial::CreateSimulatedFieldTrial(
   // can be set to an arbitrary value here.
   return new FieldTrial(trial_name, total_probability, default_group_name,
                         entropy_value, /*is_low_anonymity=*/false,
-                        /*is_overridden=*/false);
+                        OverrideType::kNone);
 }
 
 // static
 bool FieldTrial::ParseFieldTrialsString(std::string_view trials_string,
-                                        bool override_trials,
+                                        OverrideType override_type,
                                         std::vector<State>& entries) {
   // Each trial consumes two separator-delimited tokens (name and group), so
   // this is an upper bound on the number of entries that will be parsed.
@@ -365,7 +369,7 @@ bool FieldTrial::ParseFieldTrialsString(std::string_view trials_string,
         trials_string.substr(next_item, trial_name_end - next_item);
     entry.group_name = trials_string.substr(
         trial_name_end + 1, group_name_end - trial_name_end - 1);
-    entry.is_overridden = override_trials;
+    entry.override_type = override_type;
     // The next item starts after the delimiter, if it exists.
     next_item = group_name_end + 1;
 
@@ -390,7 +394,7 @@ FieldTrial::FieldTrial(std::string_view trial_name,
                        std::string_view default_group_name,
                        double entropy_value,
                        bool is_low_anonymity,
-                       bool is_overridden)
+                       OverrideType override_type)
     : trial_name_(trial_name),
       divisor_(total_probability),
       default_group_name_(default_group_name),
@@ -399,7 +403,7 @@ FieldTrial::FieldTrial(std::string_view trial_name,
       next_group_number_(kDefaultGroupNumber + 1),
       group_(kNotFinalized),
       forced_(false),
-      is_overridden_(is_overridden),
+      override_type_(override_type),
       group_reported_(false),
       trial_registered_(false),
       ref_(FieldTrialList::FieldTrialAllocator::kReferenceNull),
@@ -446,7 +450,7 @@ bool FieldTrial::GetActiveGroup(ActiveGroup* active_group) const {
   DCHECK_NE(group_, kNotFinalized);
   active_group->trial_name = trial_name_;
   active_group->group_name = group_name_;
-  active_group->is_overridden = is_overridden_;
+  active_group->override_type = override_type_;
   return true;
 }
 
@@ -455,7 +459,7 @@ void FieldTrial::GetStateWhileLocked(PickleState* field_trial_state) {
   field_trial_state->trial_name = &trial_name_;
   field_trial_state->group_name = &group_name_;
   field_trial_state->activated = group_reported_;
-  field_trial_state->is_overridden = is_overridden_;
+  field_trial_state->override_type = override_type_;
 }
 
 //------------------------------------------------------------------------------
@@ -493,8 +497,7 @@ FieldTrial* FieldTrialList::FactoryGetFieldTrial(
     std::string_view default_group_name,
     const FieldTrial::EntropyProvider& entropy_provider,
     uint32_t randomization_seed,
-    bool is_low_anonymity,
-    bool is_overridden) {
+    bool is_low_anonymity) {
   // Check if the field trial has already been created in some other way.
   FieldTrial* existing_trial = Find(trial_name);
   if (existing_trial) {
@@ -505,9 +508,9 @@ FieldTrial* FieldTrialList::FactoryGetFieldTrial(
   double entropy_value =
       entropy_provider.GetEntropyForTrial(trial_name, randomization_seed);
 
-  FieldTrial* field_trial =
-      new FieldTrial(trial_name, total_probability, default_group_name,
-                     entropy_value, is_low_anonymity, is_overridden);
+  FieldTrial* field_trial = new FieldTrial(
+      trial_name, total_probability, default_group_name, entropy_value,
+      is_low_anonymity, FieldTrial::OverrideType::kNone);
   FieldTrialList::Register(field_trial, /*is_randomized_trial=*/true);
   return field_trial;
 }
@@ -563,7 +566,7 @@ std::vector<FieldTrial::State> FieldTrialList::GetAllFieldTrialStates(
     entry.activated = trial.activated;
     entry.trial_name = *trial.trial_name;
     entry.group_name = *trial.group_name;
-    entry.is_overridden = trial.is_overridden;
+    entry.override_type = trial.override_type;
     states.push_back(std::move(entry));
   }
   return states;
@@ -657,9 +660,9 @@ FieldTrialList::GetActiveTrialsOfParentProcess() {
          nullptr) {
     std::string_view trial_name;
     std::string_view group_name;
-    bool is_overridden;
+    FieldTrial::OverrideType override_type;
     if (entry->activated.load(std::memory_order_relaxed) &&
-        entry->GetState(trial_name, group_name, is_overridden)) {
+        entry->GetState(trial_name, group_name, override_type)) {
       active_names.emplace_back(trial_name);
     }
   }
@@ -667,15 +670,16 @@ FieldTrialList::GetActiveTrialsOfParentProcess() {
 }
 
 // static
-bool FieldTrialList::CreateTrialsFromString(const std::string& trials_string,
-                                            bool override_trials) {
+bool FieldTrialList::CreateTrialsFromString(
+    const std::string& trials_string,
+    FieldTrial::OverrideType override_type) {
   DCHECK(global_);
   if (trials_string.empty() || !global_) {
     return true;
   }
 
   std::vector<FieldTrial::State> entries;
-  if (!FieldTrial::ParseFieldTrialsString(trials_string, override_trials,
+  if (!FieldTrial::ParseFieldTrialsString(trials_string, override_type,
                                           entries)) {
     return false;
   }
@@ -879,10 +883,11 @@ FieldTrialList::DuplicateRuntimeOverlayRegion() {
 }
 
 // static
-FieldTrial* FieldTrialList::CreateFieldTrial(std::string_view name,
-                                             std::string_view group_name,
-                                             bool is_low_anonymity,
-                                             bool is_overridden) {
+FieldTrial* FieldTrialList::CreateFieldTrial(
+    std::string_view name,
+    std::string_view group_name,
+    bool is_low_anonymity,
+    FieldTrial::OverrideType override_type) {
   DCHECK(global_);
   DCHECK_GE(name.size(), 0u);
   DCHECK_GE(group_name.size(), 0u);
@@ -901,7 +906,7 @@ FieldTrial* FieldTrialList::CreateFieldTrial(std::string_view name,
   }
   const int kTotalProbability = 100;
   field_trial = new FieldTrial(name, kTotalProbability, group_name, 0,
-                               is_low_anonymity, is_overridden);
+                               is_low_anonymity, override_type);
   // The group choice will be finalized in this method. So
   // `is_randomized_trial` should be false.
   FieldTrialList::Register(field_trial, /*is_randomized_trial=*/false);
@@ -986,45 +991,75 @@ size_t FieldTrialList::GetRandomizedFieldTrialCount() {
   return global_->num_registered_randomized_trials_;
 }
 
-// static
-bool FieldTrialList::GetParamsFromSharedMemory(FieldTrial* field_trial,
-                                               FieldTrialParams* params) {
-  DCHECK(global_);
+const internal::FieldTrialEntry*
+FieldTrialList::GetFieldTrialEntryFromSharedMemoryWhileLocked(
+    const FieldTrial& field_trial) const {
   // If the field trial allocator is not set up yet, then there are several
   // cases:
   //   - We are in the browser process and the allocator has not been set up
   //   yet. If we got here, then we couldn't find the params in
-  //   FieldTrialParamAssociator, so it's definitely not here. Return false.
+  //   FieldTrialParamAssociator, so it's definitely not here. Return nullptr.
   //   - Using shared memory for field trials is not enabled. If we got here,
-  //   then there's nothing in shared memory. Return false.
+  //   then there's nothing in shared memory. Return nullptr.
   //   - We are in the child process and the allocator has not been set up yet.
   //   If this is the case, then you are calling this too early. The field trial
   //   allocator should get set up very early in the lifecycle. Try to see if
   //   you can call it after it's been set up.
-  AutoLock auto_lock(global_->lock_);
-  if (!global_->field_trial_allocator_) {
-    return false;
+  if (!field_trial_allocator_) {
+    return nullptr;
   }
 
   // If ref_ isn't set, then the field trial data can't be in shared memory.
-  if (!field_trial->ref_) {
-    return false;
+  if (!field_trial.ref_) {
+    return nullptr;
   }
 
   size_t allocated_size = 0;
   const internal::FieldTrialEntry* entry =
-      global_->field_trial_allocator_->GetAsObject<internal::FieldTrialEntry>(
-          field_trial->ref_, &allocated_size);
+      field_trial_allocator_->GetAsObject<internal::FieldTrialEntry>(
+          field_trial.ref_, &allocated_size);
   CHECK(entry);
 
   base::CheckedNumeric<uint64_t> actual_size =
       sizeof(internal::FieldTrialEntry);
   actual_size += entry->pickle_size;
   if (!actual_size.IsValid() || allocated_size < actual_size.ValueOrDie()) {
+    return nullptr;
+  }
+
+  return entry;
+}
+
+// static
+bool FieldTrialList::GetParamsFromSharedMemory(
+    PassKey<FieldTrialParamAssociator>,
+    const FieldTrial& field_trial,
+    FieldTrialParams* params) {
+  CHECK(global_);
+  AutoLock auto_lock(global_->lock_);
+  const internal::FieldTrialEntry* entry =
+      global_->GetFieldTrialEntryFromSharedMemoryWhileLocked(field_trial);
+  if (!entry) {
     return false;
   }
 
   return entry->GetParams(params);
+}
+
+// static
+std::optional<std::string> FieldTrialList::GetParamValueFromSharedMemory(
+    PassKey<FieldTrialParamAssociator>,
+    const FieldTrial& field_trial,
+    std::string_view param_name) {
+  CHECK(global_);
+  AutoLock auto_lock(global_->lock_);
+  const internal::FieldTrialEntry* entry =
+      global_->GetFieldTrialEntryFromSharedMemoryWhileLocked(field_trial);
+  if (!entry) {
+    return std::nullopt;
+  }
+
+  return entry->GetParamValue(param_name);
 }
 
 // static
@@ -1056,14 +1091,14 @@ void FieldTrialList::ClearParamsFromSharedMemoryForTesting() {
         allocator->GetAsObject<internal::FieldTrialEntry>(prev_ref);
     std::string_view trial_name;
     std::string_view group_name;
-    bool is_overridden;
-    if (!prev_entry->GetState(trial_name, group_name, is_overridden)) {
+    FieldTrial::OverrideType override_type;
+    if (!prev_entry->GetState(trial_name, group_name, override_type)) {
       continue;
     }
 
     // Write a new entry, minus the params.
     Pickle pickle;
-    WriteFieldTrialPickle(trial_name, group_name, is_overridden,
+    WriteFieldTrialPickle(trial_name, group_name, override_type,
                           /*params=*/{}, &pickle);
 
     if (prev_entry->GetPickledDataAsSpan() == base::span(pickle)) {
@@ -1077,7 +1112,7 @@ void FieldTrialList::ClearParamsFromSharedMemoryForTesting() {
     }
 
     FieldTrial::FieldTrialRef new_ref = AllocateAndWriteFieldTrialEntry(
-        allocator, trial_name, group_name, is_overridden, /*params=*/{},
+        allocator, trial_name, group_name, override_type, /*params=*/{},
         prev_entry->activated.load(std::memory_order_relaxed) != 0);
     DCHECK_NE(new_ref, FieldTrialAllocator::kReferenceNull)
         << "Failed to allocate a new entry, likely because the allocator is "
@@ -1181,14 +1216,14 @@ bool FieldTrialList::CreateTrialsFromSharedMemoryMapping(
          nullptr) {
     std::string_view trial_name;
     std::string_view group_name;
-    bool is_overridden;
-    if (!entry->GetState(trial_name, group_name, is_overridden)) {
+    FieldTrial::OverrideType override_type;
+    if (!entry->GetState(trial_name, group_name, override_type)) {
       return false;
     }
     // TODO(crbug.com/40263398): Don't set is_low_anonymity=false, but instead
     // propagate the is_low_anonymity state to the child process.
     FieldTrial* trial = CreateFieldTrial(
-        trial_name, group_name, /*is_low_anonymity=*/false, is_overridden);
+        trial_name, group_name, /*is_low_anonymity=*/false, override_type);
     trial->ref_ = mem_iter.GetAsReference(entry);
     if (entry->activated.load(std::memory_order_relaxed)) {
       // Mark the trial as "used" and notify observers, if any.
@@ -1272,7 +1307,7 @@ void FieldTrialList::AddToAllocatorWhileLocked(
       *trial_state.trial_name, *trial_state.group_name, &params);
   FieldTrial::FieldTrialRef ref = AllocateAndWriteFieldTrialEntry(
       allocator, *trial_state.trial_name, *trial_state.group_name,
-      trial_state.is_overridden, params, trial_state.activated);
+      trial_state.override_type, params, trial_state.activated);
   if (ref == FieldTrialAllocator::kReferenceNull) {
     NOTREACHED();
   }
@@ -1348,7 +1383,7 @@ bool FieldTrialList::CreateTrialsFromFieldTrialStatesInternal(
   for (const auto& entry : entries) {
     FieldTrial* trial =
         CreateFieldTrial(entry.trial_name, entry.group_name,
-                         /*is_low_anonymity=*/false, entry.is_overridden);
+                         /*is_low_anonymity=*/false, entry.override_type);
     if (!trial) {
       return false;
     }
@@ -1383,7 +1418,7 @@ void FieldTrialList::GetActiveFieldTrialGroupsInternal(
       if (runtime_override->is_active()) {
         active_groups->emplace_back(runtime_override->trial_name(),
                                     runtime_override->group_name(),
-                                    /*is_overridden=*/false);
+                                    FieldTrial::OverrideType::kNone);
       }
       if (runtime_override->overridden_trial()) {
         trials_to_ignore.insert(

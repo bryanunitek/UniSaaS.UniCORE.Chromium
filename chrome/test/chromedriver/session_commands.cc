@@ -13,7 +13,6 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
-#include "base/json/json_reader.h"
 #include "base/location.h"
 #include "base/logging.h"  // For CHECK macros.
 #include "base/strings/string_number_conversions.h"
@@ -29,7 +28,6 @@
 #include "chrome/test/chromedriver/basic_types.h"
 #include "chrome/test/chromedriver/bidimapper/bidimapper.h"
 #include "chrome/test/chromedriver/capabilities.h"
-#include "chrome/test/chromedriver/chrome/bidi_tracker.h"
 #include "chrome/test/chromedriver/chrome/browser_info.h"
 #include "chrome/test/chromedriver/chrome/chrome.h"
 #include "chrome/test/chromedriver/chrome/chrome_desktop_impl.h"
@@ -98,6 +96,61 @@ void SetSerializedTimeout(base::DictValue& timeouts,
   }
 }
 
+// Attaches a second flattened CDP session to the BiDi Mapper target and gives
+// it to the BidiRouter. This CDP session carries only the BiDi traffic. The
+// reader thread of the browser transport routes its messages to the BiDi
+// thread, and the BiDi thread writes into it through the writer thread. The
+// session thread does not see this traffic.
+Status RegisterBidiClientSession(Session* session, const Timeout& timeout) {
+  DevToolsClient* browser_client = session->chrome->Client();
+  SyncWebSocket* socket =
+      browser_client ? browser_client->GetSyncWebSocket() : nullptr;
+  if (!socket) {
+    return Status{kUnknownError, "no transport for the BiDi session"};
+  }
+
+  base::DictValue params;
+  params.Set("targetId", session->bidi_mapper_web_view_id);
+  params.Set("flatten", true);
+  base::DictValue result;
+  Status status = browser_client->SendCommandAndGetResultWithTimeout(
+      "Target.attachToTarget", params, &timeout, &result);
+  if (status.IsError()) {
+    return status;
+  }
+  std::optional<std::string_view> maybe_cdp_session_id =
+      result.FindStr("sessionId");
+  if (!maybe_cdp_session_id) {
+    return Status{kUnknownError,
+                  "no sessionId in the response to Target.attachToTarget"};
+  }
+  const std::string cdp_session_id(*maybe_cdp_session_id);
+
+  // From now on the reader thread posts the messages of this CDP session to
+  // the BidiRouter. They do not enter the queue of the session thread.
+  socket->RegisterCdpSessionHandler(
+      cdp_session_id,
+      session->bidi_router.CreateCdpMessageCallback(session->id));
+
+  BidiSessionRegistration registration;
+  registration.session_id = session->id;
+  registration.cdp_session_id = cdp_session_id;
+  registration.mapper_target_id = session->bidi_mapper_web_view_id;
+  registration.post_message = socket->GetPostMessageCallback();
+  // The router enables the Runtime domain and adds the "sendBidiResponse"
+  // binding in the new CDP session. If the browser transport closes, the
+  // responses of these commands cannot arrive, and the call returns.
+  status = session->bidi_router.RegisterSession(
+      std::move(registration), timeout,
+      session->GetIsTransportConnectedCallback());
+  if (status.IsError()) {
+    // The router has no session for this CDP session. Remove the handler, so
+    // that the reader thread does not post its messages to the router.
+    socket->UnregisterCdpSessionHandler(cdp_session_id);
+  }
+  return status;
+}
+
 }  // namespace
 
 InitSessionParams::InitSessionParams(
@@ -105,12 +158,14 @@ InitSessionParams::InitSessionParams(
     const SyncWebSocketFactory& socket_factory,
     DeviceManager* device_manager,
     const scoped_refptr<base::SingleThreadTaskRunner> cmd_task_runner,
-    TerminateSessionCallback terminate_on_cmd)
+    TerminateSessionCallback terminate_on_cmd,
+    BidiRouterHandle bidi_router)
     : url_loader_factory(factory),
       socket_factory(socket_factory),
       device_manager(device_manager),
       cmd_task_runner(cmd_task_runner),
-      terminate_on_cmd(terminate_on_cmd) {}
+      terminate_on_cmd(terminate_on_cmd),
+      bidi_router(std::move(bidi_router)) {}
 
 InitSessionParams::InitSessionParams(const InitSessionParams& other) = default;
 
@@ -221,7 +276,7 @@ base::DictValue CreateCapabilities(Session* session,
   caps.Set("webauthn:extension:minPinLength", !capabilities.IsAndroid());
   caps.Set("webauthn:extension:credBlob", !capabilities.IsAndroid());
   caps.Set("webauthn:extension:prf", !capabilities.IsAndroid());
-  caps.Set("webauthn:extension:cmtgKey", !capabilities.IsAndroid());
+  caps.Set("webauthn:extension:cmtgKeys", !capabilities.IsAndroid());
 
   // See https://github.com/fedidcg/FedCM/pull/478
   caps.Set("fedcm:accounts", true);
@@ -298,6 +353,7 @@ Status InitSessionHelper(const InitSessionParams& bound_params,
                          const base::DictValue& params,
                          std::unique_ptr<base::Value>* value) {
   session->cmd_task_runner = bound_params.cmd_task_runner;
+  session->bidi_router = bound_params.bidi_router;
   session->terminate_on_cmd = base::BindPostTask(
       session->cmd_task_runner,
       base::BindOnce(bound_params.terminate_on_cmd, session->id), FROM_HERE);
@@ -330,15 +386,6 @@ Status InitSessionHelper(const InitSessionParams& bound_params,
   // |session| will own the |CommandListener|s.
   session->command_listeners.swap(command_listeners);
 
-  if (session->web_socket_url) {
-    // Suffixes used with the client channels.
-    BidiTracker* bidi_tracker = new BidiTracker();
-    bidi_tracker->SetChannelSuffix(std::move(Session::kChannelSuffix));
-    bidi_tracker->SetBidiCallback(base::BindRepeating(
-        &Session::OnBidiResponse, base::Unretained(session)));
-    devtools_event_listeners.emplace_back(bidi_tracker);
-  }
-
   status = LaunchChrome(
       bound_params.url_loader_factory, bound_params.socket_factory,
       *bound_params.device_manager, capabilities,
@@ -348,6 +395,18 @@ Status InitSessionHelper(const InitSessionParams& bound_params,
 
   if (status.IsError())
     return status;
+
+  if (session->abort_controller) {
+    // Let the command thread wake a command that waits for a CDP message, when
+    // the session teardown starts.
+    DevToolsClient* browser_client = session->chrome->Client();
+    SyncWebSocket* socket =
+        browser_client ? browser_client->GetSyncWebSocket() : nullptr;
+    if (socket) {
+      session->abort_controller->SetAbortTransportCallback(
+          socket->GetAbortCallback());
+    }
+  }
 
   if (capabilities.accept_insecure_certs) {
     status = session->chrome->SetAcceptInsecureCerts();
@@ -454,6 +513,15 @@ Status InitSessionHelper(const InitSessionParams& bound_params,
 
     bool enable_unsafe_extension_debugging =
         capabilities.switches.HasSwitch("enable-unsafe-extension-debugging");
+
+    // Create the CDP session of the client BiDi traffic before the mapper
+    // starts. This way the "sendBidiResponse" binding exists when the mapper
+    // sends its first message.
+    status = RegisterBidiClientSession(session, Timeout(base::Seconds(60)));
+    if (status.IsError()) {
+      return status;
+    }
+
     status = bidi_mapper_web_view->StartBidiServer(
         mapper_script, enable_unsafe_extension_debugging);
     if (status.IsError()) {
@@ -461,14 +529,17 @@ Status InitSessionHelper(const InitSessionParams& bound_params,
     }
 
     // Execute session.new for the newly-created mapper instance.
+    // The response arrives in the CDP session of the BidiRouter, therefore
+    // the command goes through the router.
     base::DictValue bidi_cmd;
     bidi_cmd.Set("goog:channel", "/init-bidi-session");
     bidi_cmd.Set("id", 1);
     bidi_cmd.Set("params", params.Clone());
     bidi_cmd.Set("method", "session.new");
     base::DictValue bidi_response;
-    status = bidi_mapper_web_view->SendBidiCommand(
-        std::move(bidi_cmd), Timeout(base::Seconds(20)), bidi_response);
+    status = session->bidi_router.SendInternalCommand(
+        session->id, std::move(bidi_cmd), Timeout(base::Seconds(20)),
+        session->GetIsTransportConnectedCallback(), &bidi_response);
     if (status.IsError()) {
       return status;
     }
@@ -794,26 +865,10 @@ Status ExecuteQuit(bool allow_detach,
 Status ExecuteBidiSessionEnd(Session* session,
                              const base::DictValue& params,
                              std::unique_ptr<base::Value>* value) {
-  Status status{kOk};
-  WebView* web_view = nullptr;
-  status = session->chrome->GetWebViewById(session->bidi_mapper_web_view_id,
-                                           &web_view);
-  if (status.IsOk()) {
-    // Keep a handle to prevent the mapper WebView from being disposed during
-    // event processing.
-    std::unique_ptr<WebViewHolder> scoped_web_view_lock =
-        web_view->GetHolder();
-    // Attempting to forward any pending BiDi responses / events.
-    status = web_view->HandleReceivedEvents();
-  }
-
-  if (status.IsError()) {
-    VLOG(0) << "Ignoring the error while shutting down a BiDi session: "
-            << status.message();
-  }
-
+  // The BidiRouter forwards the pending BiDi responses and events to the
+  // clients on the BiDi thread. The session thread has nothing to flush.
   session->quit = true;
-  status = session->chrome->Quit();
+  Status status = session->chrome->Quit();
   if (status.IsOk()) {
     *value = std::make_unique<base::Value>(base::Value::Type::DICT);
   }
@@ -1865,46 +1920,4 @@ Status ExecuteSetProtectedAudienceKAnonymity(
   body.Set("hashes", base::Value(hashes->Clone()));
 
   return web_view->SendCommand("Storage.setProtectedAudienceKAnonymity", body);
-}
-
-// Run a BiDi command
-Status ForwardBidiCommand(Session* session,
-                          const base::DictValue& params,
-                          std::unique_ptr<base::Value>* value) {
-  // session == nullptr is a valid case: ExecuteQuit has already been handled
-  // in the session thread but the following
-  // TerminateSessionThreadOnCommandThread has not yet been executed (the later
-  // destroys the session thread) The connection has already been accepted by
-  // the CMD thread but soon it will be closed. We don't need to do anything.
-  if (session == nullptr) {
-    return Status{kInvalidArgument, "session not found"};
-  }
-  const base::DictValue* data = params.FindDict("bidiCommand");
-  if (!data) {
-    return Status{kUnknownError, "bidiCommand is missing in params"};
-  }
-
-  std::optional<int> connection_id = params.FindInt("connectionId");
-  if (!connection_id) {
-    return Status{kUnknownCommand, "connectionId is missing in params"};
-  }
-
-  WebView* web_view = nullptr;
-  Status status = session->chrome->GetActivePageByWebViewId(
-      session->bidi_mapper_web_view_id, &web_view, /*wait_for_page=*/false);
-  if (status.IsError()) {
-    return status;
-  }
-
-  base::DictValue bidi_cmd = data->Clone();
-
-  std::string* user_channel = bidi_cmd.FindString("goog:channel");
-  std::string channel = (user_channel ? *user_channel : "") + "/" +
-                        base::NumberToString(*connection_id) +
-                        Session::kChannelSuffix;
-
-  bidi_cmd.Set("goog:channel", std::move(channel));
-  status = web_view->PostBidiCommand(std::move(bidi_cmd));
-
-  return status;
 }

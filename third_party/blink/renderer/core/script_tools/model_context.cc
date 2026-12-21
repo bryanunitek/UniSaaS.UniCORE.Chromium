@@ -4,6 +4,7 @@
 
 #include "third_party/blink/renderer/core/script_tools/model_context.h"
 
+#include "base/check_deref.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -11,20 +12,24 @@
 #include "base/unguessable_token.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/script_tools/script_tool_utils.h"
+#include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/web/web_script_tool_types.h"
 #include "third_party/blink/renderer/bindings/core/v8/capture_source_location.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_execute_tool_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_model_context_get_tool_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_model_context_tool.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_natural_language_properties.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_script_runner.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_annotations.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_tool_manager_tool.h"
 #include "third_party/blink/renderer/core/dom/abort_controller.h"
 #include "third_party/blink/renderer/core/dom/abort_signal.h"
 #include "third_party/blink/renderer/core/dom/document.h"
+#include "third_party/blink/renderer/core/dom/dom_exception.h"
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/scoped_abort_state.h"
 #include "third_party/blink/renderer/core/event_target_names.h"
@@ -46,10 +51,12 @@
 #include "third_party/blink/renderer/core/script_tools/model_context_tool_invocation.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_context.h"
 #include "third_party/blink/renderer/core/script_tools/tool.h"
+#include "third_party/blink/renderer/core/script_tools/tool_source_manager.h"
 #include "third_party/blink/renderer/core/script_tools/utils.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
+#include "third_party/blink/renderer/platform/bindings/v8_throw_exception.h"
 #include "third_party/blink/renderer/platform/heap/persistent.h"
 #include "third_party/blink/renderer/platform/json/json_parser.h"
 #include "third_party/blink/renderer/platform/json/json_values.h"
@@ -146,6 +153,42 @@ String ValidateAndStringifyValue(ScriptState* script_state,
   }
 
   return result;
+}
+
+mojom::blink::ScriptToolAnnotationsPtr ToMojoAnnotations(
+    const ToolAnnotations& annotations) {
+  auto script_tool_annotations = mojom::blink::ScriptToolAnnotations::New();
+  CHECK(annotations.hasReadOnlyHint());
+  script_tool_annotations->read_only = annotations.readOnlyHint();
+  CHECK(annotations.hasUntrustedContentHint());
+  script_tool_annotations->untrusted_content =
+      annotations.untrustedContentHint();
+  CHECK(annotations.hasConsequentialHint());
+  script_tool_annotations->consequential = annotations.consequentialHint();
+  CHECK(annotations.hasDebugging());
+  script_tool_annotations->debugging = annotations.debugging();
+  return script_tool_annotations;
+}
+
+// Returns whether `input_schema`, the JSON serialization of a tool's
+// `inputSchema`, has `"type": "object"` at its root.
+bool HasObjectTypeAtRoot(ScriptState* script_state,
+                         const String& input_schema) {
+  v8::Isolate* isolate = script_state->GetIsolate();
+  v8::TryCatch try_catch(isolate);
+  ScriptObject schema = JSONStringToScriptObject(script_state, input_schema);
+  if (schema.IsEmpty()) {
+    return false;
+  }
+  // Objects created by `JSON.parse()` only have own data properties, so reading
+  // one runs no script. Ignore an inherited `type`, whose getter could.
+  v8::Local<v8::Context> context = script_state->GetContext();
+  v8::Local<v8::Object> object = schema.V8Object();
+  v8::Local<v8::String> key = V8AtomicString(isolate, "type");
+  v8::Local<v8::Value> type;
+  return object->HasOwnProperty(context, key).FromMaybe(false) &&
+         object->Get(context, key).ToLocal(&type) && type->IsString() &&
+         ToCoreString(isolate, type.As<v8::String>()) == "object";
 }
 
 String ComputeScriptToolResult(const Document& document) {
@@ -385,52 +428,36 @@ ModelContext::ModelContext(Document& document)
       model_context_receiver_.BindNewEndpointAndPassRemote(task_runner_));
 }
 
-void ModelContext::ForEachScriptTool(
-    base::FunctionRef<void(const mojom::blink::ScriptTool&)> func) const {
+void ModelContext::ForEachNaturalLanguageTool(
+    base::FunctionRef<void(const ToolData&)> func) const {
   for (const ToolData* tool_data : ListTools()) {
-    func(tool_data->ScriptTool());
+    if (tool_data->HasNaturalLanguageProperties()) {
+      func(*tool_data);
+    }
   }
 }
 
 ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
     ScriptState* script_state,
-    const String& name,
-    const NaturalLanguageProperties* natural_language_properties,
-    V8ToolExecuteCallback* execute,
+    ToolManagerTool* tool,
     const Vector<String>& exposed_to,
     AbortSignal* signal) {
-  if (!document_->IsActive()) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
-                                           kInactiveDocumentErrorMessage));
+  const String& name = tool->name();
+  if (DOMException* exception = CheckCanRegisterTool(name)) {
+    return ScriptPromise<IDLUndefined>::RejectWithDOMException(script_state,
+                                                               exception);
   }
 
-  if (!document_->GetExecutionContext()->IsFeatureEnabled(
-          network::mojom::PermissionsPolicyFeature::kTools)) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state, MakeGarbageCollected<DOMException>(
-                          DOMExceptionCode::kNotAllowedError,
-                          kPermissionPolicyNotEnabledErrorMessage));
+  if (!tool->hasNaturalLanguageProperties()) {
+    return FinishRegisteringTool(script_state, name,
+                                 /*natural_language_properties=*/nullptr,
+                                 tool->execute(), exposed_to, signal);
   }
 
-  if (FindToolDataByName(name)) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
-                                           "Duplicate tool name"));
-  }
-
-  if (!IsValidScriptToolName(name.Utf8())) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
-                                           "Invalid tool name"));
-  }
-
-  if (natural_language_properties &&
-      StripLeadingAndTrailingHtmlSpaces(
-          natural_language_properties->description)
+  const NaturalLanguageProperties* natural_language_properties =
+      tool->naturalLanguageProperties();
+  if (StripLeadingAndTrailingHtmlSpaces(
+          natural_language_properties->description())
           .empty()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
@@ -438,51 +465,178 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
                                            "Description is required"));
   }
 
+  const String input_schema = ValidateAndStringifyValue(
+      script_state, PassThroughException(script_state->GetIsolate()),
+      natural_language_properties->inputSchema(), "input schema");
+  if (!input_schema) {
+    // Exception already thrown by `ValidateAndStringifyValue()`.
+    return EmptyPromise();
+  }
+
+  const String output_schema = ValidateAndStringifyValue(
+      script_state, PassThroughException(script_state->GetIsolate()),
+      natural_language_properties->outputSchema(), "output schema");
+  if (!output_schema) {
+    // Exception already thrown by `ValidateAndStringifyValue()`.
+    return EmptyPromise();
+  }
+
+  if (DOMException* exception = RecheckCanRegisterTool(name)) {
+    return ScriptPromise<IDLUndefined>::RejectWithDOMException(script_state,
+                                                               exception);
+  }
+
+  // MCP requires a tool's `inputSchema` to have `"type": "object"` at its root,
+  // since tool arguments are always objects. Check the serialization above, so
+  // that this checks exactly the schema that agents see.
+  if (!HasObjectTypeAtRoot(script_state, input_schema)) {
+    return ScriptPromise<IDLUndefined>::Reject(
+        script_state,
+        V8ThrowException::CreateTypeError(
+            script_state->GetIsolate(),
+            "Invalid inputSchema: The root schema must have \"type\": "
+            "\"object\", since tool arguments are always objects."));
+  }
+
+  auto mojo_natural_language_properties =
+      mojom::blink::NaturalLanguageProperties::New();
+  // If `title` is not provided, the null string is treated as a nullable
+  // member by mojo.
+  mojo_natural_language_properties->title =
+      natural_language_properties->hasTitle()
+          ? natural_language_properties->title()
+          : String();
+  mojo_natural_language_properties->description =
+      natural_language_properties->description();
+  mojo_natural_language_properties->input_schema = input_schema;
+  mojo_natural_language_properties->output_schema = output_schema;
+  if (natural_language_properties->hasAnnotations()) {
+    mojo_natural_language_properties->annotations =
+        ToMojoAnnotations(*natural_language_properties->annotations());
+  }
+  return FinishRegisteringTool(script_state, name,
+                               std::move(mojo_natural_language_properties),
+                               tool->execute(), exposed_to, signal);
+}
+
+ScriptPromise<IDLUndefined> ModelContext::LegacyRegisterTool(
+    ScriptState* script_state,
+    ModelContextTool* tool,
+    const Vector<String>& exposed_to,
+    AbortSignal* signal) {
+  const String& name = tool->name();
+  if (DOMException* exception = CheckCanRegisterTool(name)) {
+    return ScriptPromise<IDLUndefined>::RejectWithDOMException(script_state,
+                                                               exception);
+  }
+
+  if (StripLeadingAndTrailingHtmlSpaces(tool->description()).empty()) {
+    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
+        script_state,
+        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
+                                           "Description is required"));
+  }
+
+  // Unlike `ToolManager`'s, legacy tools' schemas are optional.
   String input_schema;
-  if (natural_language_properties &&
-      !natural_language_properties->input_schema.IsEmpty()) {
+  if (tool->hasInputSchema()) {
     input_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        natural_language_properties->input_schema, "input schema");
+        tool->inputSchema(), "input schema");
     if (!input_schema) {
-      // Exception already thrown by ValidateAndStringifyValue.
+      // Exception already thrown by `ValidateAndStringifyValue()`.
       return EmptyPromise();
     }
   }
 
   String output_schema;
-  if (natural_language_properties &&
-      !natural_language_properties->output_schema.IsEmpty()) {
+  if (tool->hasOutputSchema()) {
     output_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        natural_language_properties->output_schema, "output schema");
+        tool->outputSchema(), "output schema");
     if (!output_schema) {
-      // Exception already thrown by ValidateAndStringifyValue.
+      // Exception already thrown by `ValidateAndStringifyValue()`.
       return EmptyPromise();
     }
   }
 
-  // Serializing `inputSchema` or `outputSchema` above can run script (e.g., a
-  // `toJSON()` method) that makes the document inactive, for example by
-  // removing its iframe. The rest of this method requires an active document
-  // (e.g., it uses `model_context_host_remote_`), so check again.
+  if (DOMException* exception = RecheckCanRegisterTool(name)) {
+    return ScriptPromise<IDLUndefined>::RejectWithDOMException(script_state,
+                                                               exception);
+  }
+
+  auto natural_language_properties =
+      mojom::blink::NaturalLanguageProperties::New();
+  // If `title` is not provided, the null string is treated as a nullable
+  // member by mojo.
+  natural_language_properties->title =
+      tool->hasTitle() ? tool->title() : String();
+  natural_language_properties->description = tool->description();
+  natural_language_properties->input_schema = input_schema;
+  natural_language_properties->output_schema = output_schema;
+  if (tool->hasAnnotations()) {
+    natural_language_properties->annotations =
+        ToMojoAnnotations(*tool->annotations());
+  }
+  return FinishRegisteringTool(script_state, name,
+                               std::move(natural_language_properties),
+                               tool->execute(), exposed_to, signal);
+}
+
+DOMException* ModelContext::CheckCanRegisterTool(const String& name) const {
   if (!document_->IsActive()) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
-                                           kInactiveDocumentErrorMessage));
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kInvalidStateError, kInactiveDocumentErrorMessage);
+  }
+
+  if (!document_->GetExecutionContext()->IsFeatureEnabled(
+          network::mojom::PermissionsPolicyFeature::kTools)) {
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kNotAllowedError,
+        kPermissionPolicyNotEnabledErrorMessage);
+  }
+
+  if (FindToolDataByName(name)) {
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kInvalidStateError, "Duplicate tool name");
+  }
+
+  if (!IsValidScriptToolName(name.Utf8())) {
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kInvalidStateError, "Invalid tool name");
+  }
+
+  return nullptr;
+}
+
+DOMException* ModelContext::RecheckCanRegisterTool(const String& name) const {
+  // Serializing the tool's schemas can run script that makes the document
+  // inactive, for example by removing its iframe. The rest of registration
+  // requires an active document (e.g., it uses `model_context_host_remote_`),
+  // so check again.
+  if (!document_->IsActive()) {
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kInvalidStateError, kInactiveDocumentErrorMessage);
   }
 
   // Likewise, that script could have registered a tool with the same name, so
   // check for a duplicate again. Otherwise, the browser would receive two tools
   // with the same name from this document, and kill the renderer.
   if (FindToolDataByName(name)) {
-    return ScriptPromise<IDLUndefined>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
-                                           "Duplicate tool name"));
+    return MakeGarbageCollected<DOMException>(
+        DOMExceptionCode::kInvalidStateError, "Duplicate tool name");
   }
 
+  return nullptr;
+}
+
+ScriptPromise<IDLUndefined> ModelContext::FinishRegisteringTool(
+    ScriptState* script_state,
+    const String& name,
+    mojom::blink::NaturalLanguagePropertiesPtr natural_language_properties,
+    V8ToolExecuteCallback* execute,
+    const Vector<String>& exposed_to,
+    AbortSignal* signal) {
   auto* resolver =
       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
   ScriptPromise promise = resolver->Promise();
@@ -519,37 +673,8 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
   auto script_tool = mojom::blink::ScriptTool::New();
   script_tool->tool_id = tool_id;
   script_tool->name = name;
-
-  if (natural_language_properties) {
-    auto mojo_natural_language_properties =
-        mojom::blink::NaturalLanguageProperties::New();
-    // If `title` is not provided, the null string is treated as a nullable
-    // member by mojo.
-    mojo_natural_language_properties->title =
-        natural_language_properties->title;
-    mojo_natural_language_properties->description =
-        natural_language_properties->description;
-    mojo_natural_language_properties->input_schema = input_schema;
-    mojo_natural_language_properties->output_schema = output_schema;
-
-    if (const ToolAnnotations* annotations =
-            natural_language_properties->annotations) {
-      auto script_tool_annotations = mojom::blink::ScriptToolAnnotations::New();
-      CHECK(annotations->hasReadOnlyHint());
-      script_tool_annotations->read_only = annotations->readOnlyHint();
-      CHECK(annotations->hasUntrustedContentHint());
-      script_tool_annotations->untrusted_content =
-          annotations->untrustedContentHint();
-      CHECK(annotations->hasConsequentialHint());
-      script_tool_annotations->consequential = annotations->consequentialHint();
-      CHECK(annotations->hasDebugging());
-      script_tool_annotations->debugging = annotations->debugging();
-      mojo_natural_language_properties->annotations =
-          std::move(script_tool_annotations);
-    }
-    script_tool->natural_language_properties =
-        std::move(mojo_natural_language_properties);
-  }
+  script_tool->natural_language_properties =
+      std::move(natural_language_properties);
 
   auto* tool_data = MakeGarbageCollected<ToolData>(
       base::PassKey<ModelContext>(), std::move(script_tool),
@@ -566,7 +691,10 @@ ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
           },
           WrapPersistent(resolver)));
 
-  probe::WebMCPToolAdded(document_, *tool_data);
+  // DevTools only shows tools with natural language properties.
+  if (tool_data->HasNaturalLanguageProperties()) {
+    probe::WebMCPToolAdded(document_, *tool_data);
+  }
   MaybeRecordToolCount();
 
   return promise;
@@ -582,7 +710,9 @@ void ModelContext::UnregisterTool(const ScriptToolToken& tool_id) {
   auto it = tool_map_.find(tool_id);
   CHECK(it != tool_map_.end());
 
-  probe::WebMCPToolRemoved(document_, *it->value);
+  if (it->value->HasNaturalLanguageProperties()) {
+    probe::WebMCPToolRemoved(document_, *it->value);
+  }
   tool_map_.erase(it);
   // An inactive document (e.g., one whose frame was removed) has no browser
   // host to notify: its `model_context_host_remote_` is reset when its
@@ -641,35 +771,75 @@ bool ModelContext::StopWaitingOnPromise(PendingWaitForToolsPromise* pending) {
 
 void ModelContext::OnToolFailed(ScriptToolExecutedCallback callback,
                                 const ToolInvocationToken& invocation_id,
-                                ScriptToolError&& error) {
-  probe::WebMCPToolFailed(document_, error, invocation_id,
-                          /*exception=*/std::nullopt);
+                                ScriptToolError&& error,
+                                bool is_natural_language_tool) {
+  if (is_natural_language_tool) {
+    probe::WebMCPToolFailed(document_, error, invocation_id,
+                            /*exception=*/std::nullopt);
+  }
   task_runner_->PostTask(
       FROM_HERE,
       blink::BindOnce(std::move(callback), base::unexpected(std::move(error))));
 }
 
-bool ModelContext::ExecuteToolByName(
+std::optional<ScriptToolToken> ModelContext::FindNaturalLanguageTool(
+    const mojom::blink::ScriptToolSelector& tool) const {
+  const ToolData* tool_data = tool.is_id()
+                                  ? FindToolDataById(tool.get_id())
+                                  : FindToolDataByName(tool.get_name());
+  if (!tool_data || !tool_data->HasNaturalLanguageProperties()) {
+    return std::nullopt;
+  }
+  return tool_data->Id();
+}
+
+bool ModelContext::ExecuteNaturalLanguageTool(
+    ToolInvocationToken invocation_id,
+    const ScriptToolToken& tool_id,
+    const String& input_arguments,
+    NaturalLanguageToolExecutedCallback callback) {
+  // Callers only learn the ids of tools with natural language properties. If
+  // the tool is no longer registered, `ExecuteToolInternal()` reports the
+  // failure.
+  const ToolData* tool_data = FindToolDataById(tool_id);
+  CHECK(!tool_data || tool_data->HasNaturalLanguageProperties());
+  mojom::blink::NaturalLanguagePropertiesPtr natural_language_properties =
+      tool_data ? tool_data->ScriptTool().natural_language_properties.Clone()
+                : nullptr;
+  return ExecuteToolInternal(
+      invocation_id, tool_id, input_arguments,
+      /*is_natural_language_tool=*/true,
+      blink::BindOnce(std::move(callback),
+                      std::move(natural_language_properties)));
+}
+
+bool ModelContext::ExecuteNaturalLanguageToolByName(
     ToolInvocationToken invocation_id,
     const String& name,
     const String& input_arguments,
-    ScriptToolExecutedCallback tool_executed_cb) {
-  if (ToolData* tool_data = FindToolDataByName(name)) {
-    return ExecuteTool(invocation_id, tool_data->Id(), input_arguments,
-                       std::move(tool_executed_cb));
+    NaturalLanguageToolExecutedCallback callback) {
+  if (std::optional<ScriptToolToken> tool_id = FindNaturalLanguageTool(
+          *mojom::blink::ScriptToolSelector::NewName(name))) {
+    return ExecuteNaturalLanguageTool(invocation_id, *tool_id, input_arguments,
+                                      std::move(callback));
   }
   probe::WebMCPToolExecuted(document_, name, /*tool_id=*/std::nullopt,
                             input_arguments, invocation_id);
-  OnToolFailed(std::move(tool_executed_cb), invocation_id,
+  OnToolFailed(blink::BindOnce(std::move(callback),
+                               mojom::blink::NaturalLanguagePropertiesPtr()),
+               invocation_id,
                ScriptToolError(ScriptToolErrorCode::kInvalidToolName,
-                               StrCat({"Tool not found: ", name})));
+                               StrCat({"Tool not found: ", name})),
+               /*is_natural_language_tool=*/true);
   return false;
 }
 
-bool ModelContext::ExecuteTool(ToolInvocationToken invocation_id,
-                               const ScriptToolToken& tool_id,
-                               const String& input_arguments,
-                               ScriptToolExecutedCallback tool_executed_cb) {
+bool ModelContext::ExecuteToolInternal(
+    ToolInvocationToken invocation_id,
+    const ScriptToolToken& tool_id,
+    const String& input_arguments,
+    bool is_natural_language_tool,
+    ScriptToolExecutedCallback tool_executed_cb) {
   CHECK(document_->GetFrame());
   // Creating the AbortController via the main world's ScriptState is safe even
   // when tool callbacks execute in an isolated world, since DOM objects belong
@@ -692,25 +862,36 @@ bool ModelContext::ExecuteTool(ToolInvocationToken invocation_id,
     // gets the id. DevTools is trusted with the id, but the error message
     // below is surfaced to the `executeTool()` caller, and the id is not
     // web-exposed, so keep the message generic.
-    probe::WebMCPToolExecuted(document_, /*name=*/String(), tool_id,
-                              input_arguments, invocation_id);
+    if (is_natural_language_tool) {
+      probe::WebMCPToolExecuted(document_, /*name=*/String(), tool_id,
+                                input_arguments, invocation_id);
+    }
     OnToolFailed(std::move(tool_executed_cb), invocation_id,
                  ScriptToolError(ScriptToolErrorCode::kInvalidToolName,
-                                 "The tool is no longer registered."));
+                                 "The tool is no longer registered."),
+                 is_natural_language_tool);
     return false;
   }
 
   const String name = it->value->Name();
-  probe::WebMCPToolExecuted(document_, name, tool_id, input_arguments,
-                            invocation_id);
+  CHECK_EQ(it->value->HasNaturalLanguageProperties(), is_natural_language_tool);
+  // DevTools only shows tools with natural language properties.
+  if (is_natural_language_tool) {
+    probe::WebMCPToolExecuted(document_, name, tool_id, input_arguments,
+                              invocation_id);
+  }
 
-  bool success = true;
   if (V8ToolExecuteCallback* v8_tool_function =
           it->value->GetV8ToolExecuteCallback()) {
-    success = ExecuteV8Tool(v8_tool_function, invocation_id, tool_id, name,
-                            input_arguments, abort_controller,
-                            /*is_resumed=*/false, std::move(tool_executed_cb));
+    if (!ExecuteV8Tool(v8_tool_function, invocation_id, tool_id, name,
+                       input_arguments, abort_controller,
+                       /*is_resumed=*/false, is_natural_language_tool,
+                       std::move(tool_executed_cb))) {
+      return false;
+    }
   } else {
+    // Declarative tools always have natural language properties.
+    CHECK(is_natural_language_tool);
     ExecuteDeclarativeTool(it->value->DeclarativeTool(), invocation_id, tool_id,
                            input_arguments, abort_controller,
                            std::move(tool_executed_cb));
@@ -724,7 +905,7 @@ bool ModelContext::ExecuteTool(ToolInvocationToken invocation_id,
   // This is a synchronous, non-cancelable event.
   DispatchToolActivatedEvent(name);
 
-  return success;
+  return true;
 }
 
 bool ModelContext::CancelTool(ToolInvocationToken invocation_id) {
@@ -788,7 +969,8 @@ bool ModelContext::CancelTool(ToolInvocationToken invocation_id) {
     // This invokes a DevTools probe which can enter script and detach the
     // document.
     OnToolFailed(std::move(pending_execution->callback), invocation_id,
-                 ScriptToolError(ScriptToolErrorCode::kToolCancelled));
+                 ScriptToolError(ScriptToolErrorCode::kToolCancelled),
+                 pending_execution->is_natural_language_tool);
   }
 
   // Dispatch the synchronous toolcancel event for both types of tools.
@@ -862,7 +1044,8 @@ void ModelContext::ExecuteDeclarativeTool(
   pending_executions_.insert(
       invocation_id, MakeGarbageCollected<PendingExecution>(
                          tool->ToolName(), tool_id, std::move(tool_executed_cb),
-                         abort_controller));
+                         abort_controller, /*is_resumed=*/false,
+                         /*is_natural_language_tool=*/true));
 
   tool->ExecuteTool(
       invocation_id, input_arguments,
@@ -904,6 +1087,7 @@ bool ModelContext::ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
                                  const String& input_arguments,
                                  AbortController* abort_controller,
                                  bool is_resumed,
+                                 bool is_natural_language_tool,
                                  ScriptToolExecutedCallback tool_executed_cb) {
   UseCounter::Count(document_, WebFeature::kModelContextExecuteImperativeTool);
   CHECK(abort_controller);
@@ -918,7 +1102,8 @@ bool ModelContext::ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
   if (try_catch.HasCaught() || script_value.IsEmpty()) {
     OnToolFailed(std::move(tool_executed_cb), invocation_id,
                  ScriptToolError(ScriptToolErrorCode::kInvalidInputArguments,
-                                 "Failed to parse input arguments"));
+                                 "Failed to parse input arguments"),
+                 is_natural_language_tool);
     return false;
   }
 
@@ -932,10 +1117,11 @@ bool ModelContext::ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
   // Insert into `pending_executions_` before invoking `tool_function` so that
   // synchronous calls to `options.invocation.requestToken()` inside the
   // callback can find the active execution.
-  pending_executions_.insert(invocation_id,
-                             MakeGarbageCollected<PendingExecution>(
-                                 name, tool_id, std::move(tool_executed_cb),
-                                 abort_controller, is_resumed));
+  pending_executions_.insert(
+      invocation_id,
+      MakeGarbageCollected<PendingExecution>(
+          name, tool_id, std::move(tool_executed_cb), abort_controller,
+          is_resumed, is_natural_language_tool));
 
   ToolExecuteCallbackOptions* execute_options =
       ToolExecuteCallbackOptions::Create();
@@ -1028,11 +1214,15 @@ void ModelContext::OnToolExecuted(
   // report the handoff to DevTools instead of this step's own result, which is
   // not the final result of the tool call.
   if (result.has_value()) {
-    probe::WebMCPToolResponded(document_, result.value(), invocation_id);
+    if (pending_execution->is_natural_language_tool) {
+      probe::WebMCPToolResponded(document_, result.value(), invocation_id);
+    }
     std::move(pending_execution->callback).Run(result.value());
   } else {
     ScriptToolError error(ScriptToolErrorCode::kToolInvocationFailed);
-    probe::WebMCPToolFailed(document_, error, invocation_id, result.error());
+    if (pending_execution->is_natural_language_tool) {
+      probe::WebMCPToolFailed(document_, error, invocation_id, result.error());
+    }
     std::move(pending_execution->callback).Run(base::unexpected(error));
   }
 }
@@ -1065,6 +1255,14 @@ void ModelContext::PauseExecution() {
   script_tool_host_remote_->PauseExecution();
 }
 
+void ModelContext::SetObservedFrameTokens(
+    Vector<FrameToken> observed_frame_tokens) {
+  if (document_->IsActive()) {
+    model_context_host_remote_->SetObservedFrameTokens(
+        std::move(observed_frame_tokens));
+  }
+}
+
 void ModelContext::NotifyToolChange() {
   if (DOMModelContext* dom_model_context =
           ModelContextSupplement::DOMModelContextIfExists(*document_)) {
@@ -1073,21 +1271,39 @@ void ModelContext::NotifyToolChange() {
   }
 }
 
+void ModelContext::NotifyObservedScriptToolsChanged(
+    const FrameToken& observed_frame_token,
+    Vector<mojom::blink::ExposedScriptToolPtr> tools) {
+  if (!document_->IsActive() || !document_->domWindow()) {
+    return;
+  }
+  // The browser only notifies tokens sent with `SetObservedFrameTokens()`,
+  // which only the manager calls. The manager is a supplement of the window,
+  // so it outlives this document when the window is reused for a new one.
+  CHECK_DEREF(ToolSourceManager::FromIfExists(*document_->domWindow()))
+      .OnObservedFrameToolsChanged(observed_frame_token, std::move(tools));
+}
+
 void ModelContext::ExecuteScriptTool(const ToolInvocationToken& invocation_id,
                                      const ScriptToolToken& tool_id,
                                      const String& input_arguments,
                                      ExecuteScriptToolCallback callback) {
-  ExecuteTool(invocation_id, tool_id, input_arguments,
-              blink::BindOnce(
-                  [](ExecuteScriptToolCallback callback,
-                     base::expected<String, ScriptToolError> result) {
-                    if (result.has_value()) {
-                      std::move(callback).Run(result.value(), std::nullopt);
-                    } else {
-                      std::move(callback).Run(String(), result.error().code);
-                    }
-                  },
-                  std::move(callback)));
+  // TODO(crbug.com/590603017): The browser knows whether the tool has natural
+  // language properties when it routes the call. Pass that in the IPC when
+  // adding support for tool execution of non natural language tools.
+  ExecuteToolInternal(
+      invocation_id, tool_id, input_arguments,
+      /*is_natural_language_tool=*/true,
+      blink::BindOnce(
+          [](ExecuteScriptToolCallback callback,
+             base::expected<String, ScriptToolError> result) {
+            if (result.has_value()) {
+              std::move(callback).Run(result.value(), std::nullopt);
+            } else {
+              std::move(callback).Run(String(), result.error().code);
+            }
+          },
+          std::move(callback)));
 }
 
 void ModelContext::ResumeScriptTool(const ToolInvocationToken& invocation_id,
@@ -1140,6 +1356,7 @@ void ModelContext::RunResumedScriptTool(
   ExecuteV8Tool(v8_tool_function, invocation_id,
                 /*tool_id=*/std::nullopt, tool_name, input_arguments,
                 abort_controller, /*is_resumed=*/true,
+                /*is_natural_language_tool=*/true,
                 blink::BindOnce(
                     [](ResumeScriptToolCallback callback,
                        base::expected<String, ScriptToolError> result) {
@@ -1285,11 +1502,11 @@ void ModelContext::OnGetScriptToolsCompleted(
   resolver->Resolve(result_tools);
 }
 
-ScriptPromise<IDLNullable<IDLString>> ModelContext::LegacyExecuteTool(
+ScriptPromise<IDLNullable<IDLString>> ModelContext::ExecuteRemoteTool(
     ScriptState* script_state,
     Tool* tool,
     ScriptObject input_object,
-    const ExecuteToolOptions* options) {
+    AbortSignal* signal) {
   if (!document_->IsActive()) {
     return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
         script_state,
@@ -1344,8 +1561,7 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::LegacyExecuteTool(
   ToolInvocationToken invocation_id;
 
   std::unique_ptr<ScopedAbortState> scoped_abort_state;
-  if (options && options->hasSignal()) {
-    AbortSignal* signal = options->signal();
+  if (signal) {
     if (signal->aborted()) {
       resolver->Reject(signal->reason(resolver->GetScriptState()));
       return promise;

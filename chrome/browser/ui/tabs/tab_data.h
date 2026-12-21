@@ -13,8 +13,11 @@
 #include "base/observer_list.h"
 #include "chrome/browser/ui/tabs/contents_observing_tab_feature.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/tabs/public/tab_alert.h"
 #include "components/tabs/public/tab_network_state.h"
+#include "extensions/buildflags/buildflags.h"
 #include "ui/base/models/image_model.h"
 #include "url/gurl.h"
 
@@ -25,9 +28,12 @@ namespace content {
 class WebContents;
 }
 
-namespace tab_groups {
-class CollaborationMessagingTabData;
-}  // namespace tab_groups
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+namespace agents {
+enum class TabActivityState;
+struct TabIndicatorInfo;
+}  // namespace agents
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 namespace tabs {
 class TabInterface;
@@ -43,6 +49,11 @@ struct TabData {
   TabData& operator=(TabData&& other);
 
   bool operator==(const TabData& other) const;
+
+  // Returns the alert to render in the right-side AlertIndicatorButton. When
+  // an agent alert is active and rendered outside the right-side slot, falls
+  // back to `non_agent_alert_state` so lower-priority alerts stay visible.
+  std::optional<TabAlert> GetAlertStateForIndicator() const;
 
   // TabUIHelper properties:
   std::u16string title;
@@ -64,6 +75,14 @@ struct TabData {
 
   // Alert properties:
   std::optional<TabAlert> alert_state;
+  std::optional<TabAlert> non_agent_alert_state;
+
+  // Agent properties:
+  AgentActivityState agent_activity_state = AgentActivityState::kNone;
+  AgentIndicatorState agent_indicator_state = AgentIndicatorState::kNone;
+  AgentTabIndicatorStyle agent_tab_indicator_style =
+      AgentTabIndicatorStyle::kRightOfTab;
+  ui::ImageModel agent_icon;
 
   // TabInterface properties:
   bool pinned = false;
@@ -71,8 +90,6 @@ struct TabData {
 
   scoped_refptr<ThumbnailImage> thumbnail;
   scoped_refptr<const TabResourceUsage> tab_resource_usage;
-  base::WeakPtr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging = nullptr;
 };
 
 // Caches various data about a tab and notifies subscribers when any of the
@@ -90,7 +107,7 @@ class TabDataObserver {
  private:
   void NotifyTabDataChanged(TabChangeType change_type);
   void OnTabUIChange();
-  void OnAlertsChanged(std::optional<TabAlert> alert_to_show);
+  void OnAlertsChanged();
   void OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                             bool new_pinned_state);
   void OnBlockedStateChanged(tabs::TabInterface* tab_interface,
@@ -102,6 +119,11 @@ class TabDataObserver {
                      tabs::TabInterface::DetachReason reason);
   void OnResourceUsageChanged(scoped_refptr<const ::TabResourceUsage> usage);
 
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  void OnAgentIndicatorInfoChanged(const agents::TabIndicatorInfo& info);
+  void OnAgentTabIndicatorStyleChanged();
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
   TabData tab_data_;
 
   raw_ptr<tabs::TabInterface> tab_interface_;
@@ -112,6 +134,12 @@ class TabDataObserver {
   base::CallbackListSubscription tab_discarded_subscription_;
   base::CallbackListSubscription tab_detached_subscription_;
   base::CallbackListSubscription tab_resource_usage_subscription_;
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  base::CallbackListSubscription agent_indicator_info_subscription_;
+  PrefChangeRegistrar agent_pref_change_registrar_;
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
   base::RepeatingCallbackList<void(TabChangeType, const TabData&)>
       tab_data_changed_callback_list_;
 };

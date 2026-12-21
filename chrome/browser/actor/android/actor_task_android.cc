@@ -7,17 +7,23 @@
 #include <vector>
 
 #include "base/android/jni_string.h"
+#include "base/notreached.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/actor/actor_util.h"
 #include "chrome/browser/android/tab_android.h"
+#include "chrome/browser/glic/public/context/glic_sharing_manager.h"
+#include "chrome/browser/glic/public/glic_instance.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/actor/core/actor_surface.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_source_info.h"
+#include "components/tabs/public/tab_interface.h"
 #include "third_party/jni_zero/default_conversions.h"
 
 // Must come after headers that provide symbols used by @JniType.
 #include "chrome/browser/actor/android/jni_headers/ActorTask_jni.h"
 
-using base::android::ScopedJavaLocalRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace actor {
 
@@ -42,7 +48,7 @@ ActorTaskAndroid* ActorTaskAndroid::GetForTask(ActorTask* task) {
 }
 
 ActorTaskAndroid::ActorTaskAndroid(ActorTask* task) : task_(task) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   java_obj_.Reset(
       env,
       Java_ActorTask_Constructor(
@@ -52,7 +58,7 @@ ActorTaskAndroid::ActorTaskAndroid(ActorTask* task) : task_(task) {
 }
 
 ActorTaskAndroid::~ActorTaskAndroid() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   Java_ActorTask_clearNativePtr(env, java_obj_);
   task_ = nullptr;
 }
@@ -66,21 +72,19 @@ std::optional<std::string> ActorTaskAndroid::GetGlicConversationId() {
     return std::nullopt;
   }
   const TaskSourceInfo& source_info = task_->source_info();
-  std::optional<std::string> conversation_id;
-  if (source_info.conversation) {
-    switch (source_info.conversation->provider) {
-      case TaskSourceInfo::Conversation::Provider::kGemini:
-        conversation_id = source_info.conversation->id;
-        break;
-    }
-  } else if (source_info.type == TaskSourceInfo::Client::kGlic) {
-    conversation_id = source_info.id;
-  }
-  if (!conversation_id || conversation_id->empty() ||
-      !base::IsStringUTF8(*conversation_id)) {
+  if (!source_info.conversation) {
     return std::nullopt;
   }
-  return conversation_id;
+  switch (source_info.conversation->provider) {
+    case TaskSourceInfo::Conversation::Provider::kGemini: {
+      const std::string& conversation_id = source_info.conversation->id;
+      if (conversation_id.empty() || !base::IsStringUTF8(conversation_id)) {
+        return std::nullopt;
+      }
+      return conversation_id;
+    }
+  }
+  NOTREACHED();
 }
 
 std::string ActorTaskAndroid::GetCurrentActionName() {
@@ -118,6 +122,30 @@ std::vector<int32_t> ActorTaskAndroid::GetTabs() {
   return tab_ids;
 }
 
+std::vector<int32_t> ActorTaskAndroid::GetGlicPinnedTabs() {
+  if (!task_) {
+    return {};
+  }
+  glic::GlicInstance* instance = GetGlicInstanceForTask(*task_);
+  if (!instance || !instance->GetSharingManager()) {
+    return {};
+  }
+  std::vector<int32_t> tab_ids;
+  for (tabs::TabInterface* tab :
+       instance->GetSharingManager()->GetPinnedTabs()) {
+    if (!tab) {
+      continue;
+    }
+    if (auto* tab_android = TabAndroid::FromTabInterface(tab)) {
+      int32_t tab_id = tab_android->GetAndroidId();
+      if (tab_id != TabAndroid::kInvalidTabId) {
+        tab_ids.push_back(tab_id);
+      }
+    }
+  }
+  return tab_ids;
+}
+
 std::vector<int32_t> ActorTaskAndroid::GetLastActedTabs() {
   std::vector<int32_t> tab_ids;
   for (const auto& actor_surface_handle : task_->GetLastActedActorSurfaces()) {
@@ -145,6 +173,19 @@ bool ActorTaskAndroid::IsActingOnTab(int32_t tab_id) {
       if (tab_android->GetAndroidId() == tab_id) {
         return true;
       }
+    }
+  }
+  return false;
+}
+
+bool ActorTaskAndroid::HasHeadlessSurface() const {
+  if (!task_) {
+    return false;
+  }
+  for (const auto& actor_surface_handle : task_->GetActorSurfaces()) {
+    if (ActorSurface* surface = actor_surface_handle.Get();
+        surface && !surface->IsTab()) {
+      return true;
     }
   }
   return false;

@@ -1069,7 +1069,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DirectSockets.TCPReadableStreamError" enum="NetErrorCodes"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>How often tcp socket readable stream is errored.</summary>
@@ -1679,7 +1679,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.ChromeOSApp.PostSubmitAction"
-    enum="FeedbackAppPostSubmitAction" expires_after="2027-04-11">
+    enum="FeedbackAppPostSubmitAction" expires_after="2027-06-13">
   <owner>longbowei@google.com</owner>
   <owner>xiangdongkong@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
@@ -1776,7 +1776,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.DisabledDialog.ParentStatus"
-    enum="FeedbackDisabledDialogParentStatus" expires_after="2027-02-28">
+    enum="FeedbackDisabledDialogParentStatus" expires_after="2027-06-13">
   <owner>jlebel@chromium.org</owner>
   <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
@@ -1800,7 +1800,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.Duration.FormOpenToSubmit" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>xiangdongkong@google.com</owner>
   <owner>fernandex@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
@@ -1838,7 +1838,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="Feedback.HappinessTrackingSurvey.ShouldShowSurveyReason"
     enum="HappinessTrackingSurveyShouldShowSurveyReasons"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>sauski@google.com</owner>
   <owner>msramek@chromium.org</owner>
   <summary>
@@ -1849,7 +1849,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.HappinessTrackingSurvey.SurveyCompleted"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>ravjit@google.com</owner>
   <owner>msramek@google.com</owner>
   <summary>
@@ -1859,7 +1859,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.HappinessTrackingSurvey.{SurveyName}"
-    enum="HappinessTrackingSurvey" expires_after="2027-04-11">
+    enum="HappinessTrackingSurvey" expires_after="2027-06-13">
   <owner>zhouzj@google.com</owner>
   <owner>msramek@google.com</owner>
   <summary>
@@ -1946,7 +1946,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.ReportSending.Online" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>xiangdongkong@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
   <summary>
@@ -1955,7 +1955,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.ReportSending.Result"
-    enum="FeedbackReportSendingResult" expires_after="2027-04-11">
+    enum="FeedbackReportSendingResult" expires_after="2027-06-13">
   <owner>xiangdongkong@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
   <summary>
@@ -2725,7 +2725,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.FileReplaceResult{ImportantFileClients}"
-    enum="ImportantFileReplaceResult" expires_after="2027-04-11">
+    enum="ImportantFileReplaceResult" expires_after="2027-06-13">
   <owner>etienneb@chromium.org</owner>
   <owner>joenotcharles@google.com</owner>
   <summary>
@@ -2751,7 +2751,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.FileReplaceRetryCount2{ImportantFileClients}"
-    units="attempt count" expires_after="2027-04-11">
+    units="attempt count" expires_after="2027-06-13">
   <owner>etienneb@chromium.org</owner>
   <owner>joenotcharles@google.com</owner>
   <summary>
@@ -2782,7 +2782,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.SerializationDuration{ImportantFileClients}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>battre@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -2812,7 +2812,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.WriteDuration{ImportantFileClients}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>wylieb@google.com</owner>
   <owner>chrome-collections@google.com</owner>
   <summary>
@@ -3097,7 +3097,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Channel.WriteToReadLatencyUs" units="microseconds"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>lizeb@chromium.org</owner>
   <owner>rockot@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -3124,7 +3124,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.DirectReceiver.AdoptPipeResult"
-    enum="MojoAdoptPipeResult" expires_after="2027-04-11">
+    enum="MojoAdoptPipeResult" expires_after="2027-06-13">
   <owner>joenotcharles@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -3222,7 +3222,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Ipcz.ParcelAllocateBlockFailureSize"
-    enum="IpczBlockAllocationSize" expires_after="2027-04-11">
+    enum="IpczBlockAllocationSize" expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -3236,7 +3236,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Ipcz.ParcelAllocateBlockResult" enum="BooleanSuccess"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -3248,7 +3248,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Ipcz.ParcelAllocateBlockSuccessSize"
-    enum="IpczBlockAllocationSize" expires_after="2027-04-11">
+    enum="IpczBlockAllocationSize" expires_after="2027-06-13">
   <owner>nafisabedin@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -3278,7 +3278,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="MPArch.ChildProcessLauncher.{Event}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>ajgo@chromium.org</owner>
   <owner>src/sandbox/policy/win/OWNERS</owner>
   <summary>
@@ -3298,7 +3298,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="MPArch.ChildProcessLaunchFirst" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>pasko@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -4085,7 +4085,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Process.Sandbox.StartSandboxedWin.{Event}Duration"
-    units="microseconds" expires_after="2027-04-11">
+    units="microseconds" expires_after="2027-06-13">
   <owner>ajgo@chromium.org</owner>
   <owner>src/sandbox/policy/win/OWNERS</owner>
   <summary>
@@ -5644,7 +5644,7 @@ should be kept until we use this API.  -->
 </histogram>
 
 <histogram name="Tracing.ElevatedTracingService.LaunchResult.{Stage}"
-    enum="Hresult" expires_after="2026-12-16">
+    enum="Hresult" expires_after="2027-12-16">
   <owner>etiennep@chromium.org</owner>
   <owner>grt@chromium.org</owner>
   <summary>
@@ -5738,7 +5738,8 @@ should be kept until we use this API.  -->
   <summary>
     The time taken by the {CrxDownloaderType} downloader to download a CRX file.
     Recorded once per successful download attempt made by that downloader.
-    Failed attempts are not recorded.
+    Failed attempts are recorded in the corresponding FailureTime histogram
+    instead.
   </summary>
   <token key="CrxDownloaderType" variants="CrxDownloaderType"/>
 </histogram>
@@ -5755,16 +5756,36 @@ should be kept until we use this API.  -->
     are not recorded. Only recorded for the Windows background downloaders,
     whose error codes are HRESULTs, except for post-transfer hash verification
     failures, which are recorded as CrxDownloaderError::BAD_HASH (12), and
-    queue-limit failures, which use custom FACILITY_ITF HRESULTs
-    (BITS_TOO_MANY_JOBS = 0x8004001E, DO_TOO_MANY_DOWNLOADS = 0x80040026). For
-    Delivery Optimization, errors such as REGDB_E_CLASSNOTREG or E_ACCESSDENIED
-    indicate that the service is not available on the host.
+    custom FACILITY_ITF HRESULTs (BITS_TOO_MANY_JOBS = 0x80040200,
+    DO_TOO_MANY_DOWNLOADS = 0x80040201, DO_SIZE_MISMATCH = 0x80040202,
+    DO_ZERO_BYTE_TIMEOUT = 0x80040203). For Delivery Optimization, errors such
+    as REGDB_E_CLASSNOTREG or E_ACCESSDENIED indicate that the service is not
+    available on the host.
   </summary>
   <token key="CrxDownloaderType">
     <variant name="Bits" summary="BITS (Windows)"/>
     <variant name="DeliveryOptimization"
         summary="Delivery Optimization (Windows)"/>
   </token>
+</histogram>
+
+<histogram name="UpdateClient.CrxDownloader.{CrxDownloaderType}.FailureTime"
+    units="ms" expires_after="2027-07-21">
+  <owner>ganesh@chromium.org</owner>
+  <owner>sorin@chromium.org</owner>
+  <owner>src/components/update_client/OWNERS</owner>
+  <improvement direction="LOWER_IS_BETTER"/>
+  <summary>
+    The time taken by a failed {CrxDownloaderType} CRX download attempt,
+    measured from the start of the attempt to the error being reported. This
+    includes post-transfer hash verification failures (BAD_HASH), which report
+    their transfer time. For Delivery Optimization and BITS, timing starts on
+    the COM sequence and excludes waiting for the BEST_EFFORT task that begins
+    the attempt. Recorded once per failed download attempt made by that
+    downloader during a non-cancelled download operation; successful attempts
+    are recorded in the corresponding DownloadTime histogram instead.
+  </summary>
+  <token key="CrxDownloaderType" variants="CrxDownloaderType"/>
 </histogram>
 
 <histogram name="UpdateClient.CrxDownloader.{CrxDownloaderType}.Result"
@@ -5809,7 +5830,7 @@ should be kept until we use this API.  -->
   </summary>
 </histogram>
 
-<histogram name="UpdateClient.DeliveryOptimization.FinalDownloadState"
+<histogram name="UpdateClient.DeliveryOptimization.FinalDownloadState2"
     enum="DeliveryOptimizationFinalDownloadState" expires_after="2027-07-21">
   <owner>ganesh@chromium.org</owner>
   <owner>sorin@chromium.org</owner>
@@ -5818,28 +5839,31 @@ should be kept until we use this API.  -->
     The state of the Windows Delivery Optimization (DO) download at the time the
     DO downloader stopped handling it, either because the file was transferred
     and finalized or because the downloader gave up on it. Recorded once per
-    download attempt made by the DO downloader. Finalized indicates that DO
-    finalized the download (normally on completion, or if the file was
-    unexpectedly missing after finalizing or already finalized externally).
-    Transferred indicates that the transfer succeeded but completing or
-    finalizing the download failed before DO finalized it. Created, Paused or
-    Transferring indicate that the stuck download detector fired or a 5xx
-    response was received, Aborted that DO failed the download, Unknown that DO
-    reported an unrecognized state or that querying the download status failed
-    before any state was observed, and No download that no DO download object
-    existed, for instance because DO is not available on the host.
+    non-cancelled, non-cost-blocked download attempt made by the DO downloader
+    (cancelled and cost-policy-blocked attempts do not record this histogram).
+    Finalized indicates that DO finalized the download (normally on completion,
+    or if the file was unexpectedly missing after finalizing or already
+    finalized externally). Transferred indicates that the transfer succeeded but
+    completing or finalizing the download failed before DO finalized it.
+    Created, Paused or Transferring indicate that the stuck download detector
+    fired or a 5xx response was received, Aborted that DO failed the download,
+    Unknown that DO reported an unrecognized state or that querying the download
+    status failed before any state was observed, and No download that no DO
+    download object existed, for instance because DO is not available on the
+    host.
   </summary>
 </histogram>
 
-<histogram name="UpdateClient.DeliveryOptimization.ManagerCreateResult"
+<histogram name="UpdateClient.DeliveryOptimization.ManagerCreateResult2"
     enum="Hresult" expires_after="2027-07-21">
   <owner>ganesh@chromium.org</owner>
   <owner>sorin@chromium.org</owner>
   <owner>src/components/update_client/OWNERS</owner>
   <summary>
     The HRESULT of creating the Windows Delivery Optimization (DO) manager COM
-    object, recorded once per download attempt made by the DO downloader, which
-    is the first thing it does. Measures the availability of DO on the host:
+    object, recorded once per download attempt when the DO downloader
+    initializes the manager (attempts cancelled before BeginDownload runs do not
+    record this histogram). Measures the availability of DO on the host:
     REGDB_E_CLASSNOTREG means that the OS does not provide the DO COM API and
     E_ACCESSDENIED that the caller may not use it.
   </summary>
@@ -6158,7 +6182,7 @@ regressions. -->
 </histogram>
 
 <histogram name="VoiceInteraction.StartEventSource"
-    enum="VoiceInteractionEventSource" expires_after="2027-04-11">
+    enum="VoiceInteractionEventSource" expires_after="2027-06-13">
   <owner>basiaz@google.com</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -6191,7 +6215,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebContentsObserver.{Method}{FrameType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>

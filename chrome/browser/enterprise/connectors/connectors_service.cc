@@ -239,6 +239,7 @@ std::string ConnectorsService::GetManagementDomain() {
         AnalysisConnectorScopePref(AnalysisConnector::DATA_COPIED),
         AnalysisConnectorScopePref(AnalysisConnector::PRINT),
 #endif
+        AnalysisConnectorScopePref(AnalysisConnector::NETWORK_REQUEST),
         kOnSecurityEventScopePref}) {
 #if BUILDFLAG(IS_ANDROID)
     if (std::string_view(scope_pref) == kOnBulkDataEntryScopePref &&
@@ -246,7 +247,19 @@ std::string ConnectorsService::GetManagementDomain() {
          !base::FeatureList::IsEnabled(kEnableBulkDataEntryAndroid))) {
       continue;
     }
+    if (std::string_view(scope_pref) == kOnFileAttachedScopePref &&
+        (GetPrefs()->GetList(kOnFileAttachedPref).empty() ||
+         !base::FeatureList::IsEnabled(
+             kEnableFileAttachedEnterpriseScanOnClank))) {
+      continue;
+    }
 #endif
+    if (std::string_view(scope_pref) == kOnNetworkRequestScopePref &&
+        (GetPrefs()->GetList(kOnNetworkRequestPref).empty() ||
+         !base::FeatureList::IsEnabled(
+             kEnableAuditOnlyNetworkRequestConnector))) {
+      continue;
+    }
     std::optional<DmToken> dm_token = GetDmToken(scope_pref);
     if (dm_token.has_value()) {
       scope = dm_token.value().scope;

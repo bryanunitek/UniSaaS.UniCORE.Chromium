@@ -379,23 +379,11 @@ public class KeyboardShortcutsTest {
 
     @Test
     @SmallTest
-    @Features.DisableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
-    public void testTabSearchSideUI_disabled() {
+    public void testTabSearch() {
         assertTrue(
                 keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
         verify(mMenuOrKeyboardActionController, times(1))
                 .onMenuOrKeyboardAction(/* id= */ eq(R.id.tab_search), /* fromMenu= */ eq(false));
-    }
-
-    @Test
-    @SmallTest
-    @Features.EnableFeatures({ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP})
-    public void testTabSearchSideUI_enabled() {
-        assertTrue(
-                keyDown(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON, true));
-        verify(mMenuOrKeyboardActionController, times(1))
-                .onMenuOrKeyboardAction(
-                        /* id= */ eq(R.id.tab_search_side_ui), /* fromMenu= */ eq(false));
     }
 
     @Test
@@ -596,7 +584,7 @@ public class KeyboardShortcutsTest {
     @SmallTest
     public void testToggleVerticalTabsCollapseShortcutInGroup_VerticalTabsEnabled() {
         VerticalTabUtils.setIsVerticalTabsEligibleForTesting(true);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(ApplicationProvider.getApplicationContext(), true);
         try {
             assertTrue(
                     "Toggle vertical tabs shortcut should be in the group when vertical tabs are"
@@ -656,7 +644,7 @@ public class KeyboardShortcutsTest {
         Configuration config = new Configuration(baseContext.getResources().getConfiguration());
         config.smallestScreenWidthDp = 600;
         Context ctx = baseContext.createConfigurationContext(config);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(ctx, true);
         VerticalTabUtils.setIsVerticalTabsEligibleForTesting(false);
         List<KeyboardShortcutGroup> groups = KeyboardShortcuts.createShortcutGroup(ctx);
         List<String> groupLabels = new ArrayList<>(groups.size());

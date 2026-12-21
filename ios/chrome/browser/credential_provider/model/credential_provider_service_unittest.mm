@@ -36,6 +36,7 @@
 #import "components/sync/base/user_selectable_type.h"
 #import "components/sync/test/test_sync_service.h"
 #import "components/webauthn/core/browser/test_passkey_model.h"
+#import "device/fido/public/features.h"
 #import "google_apis/gaia/gaia_id.h"
 #import "ios/chrome/browser/credential_provider/model/credential_provider_test_util.h"
 #import "ios/chrome/browser/credential_provider/model/credential_provider_util.h"
@@ -74,6 +75,7 @@ constexpr char kEmailFoo[] = "foo@gmail.com";
 constexpr char kGaiaId[] = "gaia";
 constexpr char kManagedDomain[] = "managed.com";
 constexpr NSUInteger kMaxFaviconsForTesting = 10;
+constexpr base::TimeDelta kInitialSyncFastForwardDuration = base::Seconds(30);
 NSString* const kDummyFaviconFileFormat = @"file%d";
 NSString* const kDummyFaviconContent = @"dummy";
 
@@ -131,6 +133,13 @@ class CredentialProviderServiceTest : public PlatformTest {
   void TearDown() override {
     SetFaviconsFolderURLForTesting(nil);
     ResetMaxNumberOfFaviconsForTesting();
+    NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+    [user_defaults
+        removeObjectForKey:
+            AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+    [user_defaults
+        removeObjectForKey:
+            AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()];
 
     if (credential_provider_service_) {
       credential_provider_service_->Shutdown();
@@ -322,6 +331,56 @@ TEST_F(CredentialProviderServiceTest, TwoStores) {
   EXPECT_THAT(
       GetServiceNames(credential_store_.credentials),
       UnorderedElementsAre(GURL(kTestUrl1).host(), GURL(kTestUrl2).host()));
+}
+
+// Verifies that when the same login exists in both account and profile password
+// stores, the account store entry takes precedence over the profile store
+// entry.
+TEST_F(CredentialProviderServiceTest, DuplicateLoginPrefersAccountStore) {
+  CoreAccountInfo core_account =
+      identity_test_environment_.MakeAccountAvailable(kEmailFoo)
+          .GetCoreAccountInfo();
+  identity_test_environment_.SetPrimaryAccount(kEmailFoo,
+                                               signin::ConsentLevel::kSignin);
+  CreateCredentialProviderService(/*with_account_store=*/true);
+
+  password_manager::PasswordForm account_form;
+  account_form.url = GURL(kTestUrl1);
+  account_form.username_value = kTestUsername1;
+  account_form.password_value =
+      password_manager::PasswordString(kTestPassword2);
+  account_form.in_store = password_manager::PasswordForm::Store::kAccountStore;
+  account_password_store_->AddLogin(
+      password_manager::FromPasswordForm(account_form));
+  ASSERT_TRUE(WaitForCredentialCount(1u));
+
+  // Add a duplicate login with a different password plus a unique login to the
+  // profile store. Waiting for the unique login ensures the merge ran with both
+  // stores populated.
+  password_manager::PasswordForm profile_duplicate_form = account_form;
+  profile_duplicate_form.password_value =
+      password_manager::PasswordString(kTestPassword1);
+  profile_duplicate_form.in_store =
+      password_manager::PasswordForm::Store::kProfileStore;
+  password_store_->AddLogin(
+      password_manager::FromPasswordForm(profile_duplicate_form));
+
+  password_manager::PasswordForm profile_unique_form;
+  profile_unique_form.url = GURL(kTestUrl2);
+  profile_unique_form.username_value = kTestUsername2;
+  profile_unique_form.password_value =
+      password_manager::PasswordString(kTestPassword1);
+  password_store_->AddLogin(
+      password_manager::FromPasswordForm(profile_unique_form));
+
+  ASSERT_TRUE(WaitForCredentialCount(2u));
+  id<Credential> merged_credential = [credential_store_
+      credentialWithRecordIdentifier:RecordIdentifierForPasswordForm(
+                                         account_form)];
+  ASSERT_TRUE(merged_credential);
+  EXPECT_NSEQ(merged_credential.password,
+              base::SysUTF16ToNSString(kTestPassword2));
+  EXPECT_NSEQ(merged_credential.gaia, core_account.gaia.ToNSString());
 }
 
 // Test that CredentialProviderService observes changes in the password store.
@@ -1046,6 +1105,76 @@ TEST_F(CredentialProviderServiceTest,
   EXPECT_NSEQ(credential_store_.credentials[0].username, @"shadowing_username");
 }
 
+// Tests that `Shutdown()` cancels pending sync work, unsubscribes pref and
+// model observers, and clears references to observed services.
+TEST_F(CredentialProviderServiceTest,
+       ShutdownCancelsPendingSyncAndStopsObserving) {
+  sync_service_.SetSignedOut();
+
+  password_manager::PasswordForm existing_form;
+  existing_form.url = GURL(kTestUrl1);
+  existing_form.username_value = kTestUsername1;
+  existing_form.password_value =
+      password_manager::PasswordString(kTestPassword1);
+  password_store_->AddLogin(password_manager::FromPasswordForm(existing_form));
+  task_environment_.RunUntilIdle();
+
+  CreateCredentialProviderService(/*with_account_store=*/true);
+  ASSERT_EQ(credential_store_.credentials.count, 0u);
+
+  credential_provider_service_->Shutdown();
+
+  base::HistogramTester histogram_tester;
+
+  // Delayed initial sync must be cancelled by Shutdown().
+  task_environment_.FastForwardBy(kInitialSyncFastForwardDuration);
+
+  // Pref changes after Shutdown() must not update shared defaults.
+  testing_pref_service_.SetBoolean(
+      password_manager::prefs::kCredentialsEnableService, false);
+  testing_pref_service_.SetBoolean(
+      password_manager::prefs::kCredentialsEnablePasskeys, false);
+  testing_pref_service_.SetBoolean(
+      password_manager::prefs::kAutomaticPasskeyUpgrades, false);
+  EXPECT_TRUE([[app_group::GetGroupUserDefaults()
+      objectForKey:
+          AppGroupUserDefaultsCredentialProviderSavingPasswordsEnabled()]
+      boolValue]);
+  EXPECT_TRUE([[app_group::GetGroupUserDefaults()
+      objectForKey:
+          AppGroupUserDefaulsCredentialProviderAutomaticPasskeyUpgradeEnabled()]
+      boolValue]);
+
+  // Store, passkey, identity, and sync updates after Shutdown() are ignored.
+  password_manager::PasswordForm new_form = existing_form;
+  new_form.url = GURL(kTestUrl2);
+  password_store_->AddLogin(password_manager::FromPasswordForm(new_form));
+  account_password_store_->AddLogin(
+      password_manager::FromPasswordForm(new_form));
+  test_passkey_model_->AddNewPasskeyForTesting(CreatePasskey(
+      kRpId, /*user_id=*/{1, 2, 3, 4}, "passkey_username", "passkey_name"));
+
+  CoreAccountInfo account =
+      identity_test_environment_.MakeAccountAvailable(kEmailFoo)
+          .GetCoreAccountInfo();
+  identity_test_environment_.SetPrimaryAccount(kEmailFoo,
+                                               signin::ConsentLevel::kSignin);
+  sync_service_.SetSignedIn(signin::ConsentLevel::kSignin, account);
+  sync_service_.FireStateChanged();
+  task_environment_.RunUntilIdle();
+
+  // Destroying observed dependencies before service destruction must not
+  // leave dangling pointers.
+  test_passkey_model_.reset();
+
+  histogram_tester.ExpectTotalCount(kSyncStoreHistogramName, 0);
+  EXPECT_EQ(credential_store_.credentials.count, 0u);
+  EXPECT_FALSE([app_group::GetGroupUserDefaults()
+      stringForKey:AppGroupUserDefaultsCredentialProviderUserID()]);
+  EXPECT_FALSE([app_group::GetGroupUserDefaults()
+      stringForKey:AppGroupUserDefaultsCredentialProviderUserEmail()]);
+}
+
 TEST_F(CredentialProviderServiceTest,
        AutomaticPasskeyUpgradeDisabledsWithSavingPasswordsDisabled) {
   CreateCredentialProviderService();
@@ -1101,6 +1230,80 @@ TEST_F(CredentialProviderServiceTest,
       objectForKey:
           AppGroupUserDefaulsCredentialProviderAutomaticPasskeyUpgradeEnabled()]
       boolValue]);
+}
+
+// Tests that P-384 passkey creation and assertion eligibility are both mirrored
+// as `YES` to App Group UserDefaults when both flags are enabled.
+TEST_F(CredentialProviderServiceTest, PasskeyP384SettingsEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Create,
+                                 device::kWebAuthnGpmPasskeysP384Assert},
+                                {});
+  CreateCredentialProviderService();
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()],
+      @YES);
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()],
+      @YES);
+}
+
+// Tests that P-384 passkey creation is mirrored as `NO` while assertion remains
+// `YES` in App Group UserDefaults when `kWebAuthnGpmPasskeysP384Create` is
+// disabled.
+TEST_F(CredentialProviderServiceTest, PasskeyP384SettingsCreateDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Assert},
+                                {device::kWebAuthnGpmPasskeysP384Create});
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  [user_defaults
+      setObject:@YES
+         forKey:
+             AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+  CreateCredentialProviderService();
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()],
+      @NO);
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()],
+      @YES);
+}
+
+// Tests that P-384 passkey creation and assertion are both mirrored as `NO` to
+// App Group UserDefaults when `kWebAuthnGpmPasskeysP384Assert` is disabled.
+TEST_F(CredentialProviderServiceTest, PasskeyP384SettingsAssertDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Create},
+                                {device::kWebAuthnGpmPasskeysP384Assert});
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  [user_defaults
+      setObject:@YES
+         forKey:
+             AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+  [user_defaults
+      setObject:@YES
+         forKey:
+             AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()];
+  CreateCredentialProviderService();
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()],
+      @NO);
+  EXPECT_NSEQ(
+      [user_defaults
+          objectForKey:
+              AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()],
+      @NO);
 }
 
 }  // namespace

@@ -34,7 +34,6 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_selection_state.h"
-#include "chrome/browser/ui/tabs/tab_strip_scrubbing_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_id.h"
@@ -71,6 +70,7 @@ class SplitTabVisualData;
 enum class SplitTabLayout;
 enum class SplitTabCreatedSource;
 enum class SplitTabOrientationChangeSource;
+enum class SplitUpdateType;
 }  // namespace split_tabs
 
 namespace tabs {
@@ -678,10 +678,9 @@ class TabStripModel {
 
   // Updates `split_tab` with `update_tab`. The split that includes
   // `split_tab` must include the active tab in the tab strip.
-  enum class SplitUpdateType { kReplace, kSwap };
   void UpdateTabInSplit(tabs::TabHandle split_tab,
                         tabs::TabHandle update_tab,
-                        SplitUpdateType update_type);
+                        split_tabs::SplitUpdateType update_type);
 
   // Reverses the order of tabs with `split_id`.
   void ReverseTabsInSplit(split_tabs::SplitTabId split_id);
@@ -851,10 +850,11 @@ class TabStripModel {
   using ContextMenuCommand = tabs::TabContextMenuCommand;
   using enum tabs::TabContextMenuCommand;
 
-  // Returns true if the specified command is enabled. If `context_index` is
   // Returns true if the specified command is enabled for `context_tab`. If
   // `context_tab` is selected the response applies to all selected tabs.
   bool IsContextMenuCommandEnabled(tabs::TabHandle context_tab,
+                                   ContextMenuCommand command_id) const;
+  bool IsContextMenuCommandEnabled(tabs::TabInterface* context_tab,
                                    ContextMenuCommand command_id) const;
 
   // Performs the action associated with the specified command for
@@ -862,11 +862,7 @@ class TabStripModel {
   // selected tabs.
   void ExecuteContextMenuCommand(tabs::TabHandle context_tab,
                                  ContextMenuCommand command_id);
-
-  // Temporary shims for unmigrated call sites / tests:
-  bool IsContextMenuCommandEnabled(int context_index,
-                                   ContextMenuCommand command_id) const;
-  void ExecuteContextMenuCommand(int context_index,
+  void ExecuteContextMenuCommand(tabs::TabInterface* context_tab,
                                  ContextMenuCommand command_id);
 
   // Returns whether any tab would close when executing the command `id`
@@ -918,10 +914,14 @@ class TabStripModel {
                                          int browser_index);
 
   // Returns true if 'CommandToggleSiteMuted' will mute. `context_tab` is the
-  // tab supplied to `ExecuteContextMenuCommand`.
+  // tab supplied to `ExecuteContextMenuCommand`. Considers per-tab mute
+  // overrides (e.g. from extensions, AppleScript, or the tab audio indicator)
+  // in addition to site-level sound settings.
   bool WillContextMenuMuteSites(tabs::TabHandle context_tab);
 
-  // Sets the sound content setting for each site for `tabs`.
+  // Applies `mute` to `tabs`: updates each tab's site sound content setting
+  // when it differs from `mute`, and clears any per-tab mute override on `tabs`
+  // so they follow site-level rules again.
   void SetSitesMuted(const std::vector<tabs::TabHandle>& tabs, bool mute) const;
 
   // Returns true if 'CommandTogglePinned' will pin. `context_tab` is the tab
@@ -985,6 +985,11 @@ class TabStripModel {
   // called from the unload_controller. Ungroup the group to maintain
   // consistency with the user's intended action (to get rid of the group).
   void GroupCloseStopped(const tab_groups::TabGroupId& group);
+
+  // Notifies observers that closing `tab` was cancelled for `reason`.
+  void NotifyTabCloseCancelled(
+      tabs::TabHandle tab,
+      TabStripModelObserver::TabCloseCancelReason reason);
 
   // Serialise this object into a trace.
   void WriteIntoTrace(perfetto::TracedValue context) const;
@@ -1322,7 +1327,7 @@ class TabStripModel {
 
   void UpdateTabInSplitImpl(tabs::TabHandle split_tab,
                             tabs::TabHandle update_tab,
-                            SplitUpdateType update_type);
+                            split_tabs::SplitUpdateType update_type);
 
   // Adds tabs to newly-allocated group id `new_group`. This group must be new
   // and have no tabs in it.
@@ -1626,8 +1631,6 @@ class TabStripModel {
   // TabStripModel is not re-entrancy safe. This member is used to guard public
   // methods that mutate state of `selection_model_` or `contents_data_`.
   bool reentrancy_guard_ = false;
-
-  TabStripScrubbingMetrics scrubbing_metrics_;
 
   // Tracks whether a modal UI is showing.
   bool showing_modal_ui_ = false;

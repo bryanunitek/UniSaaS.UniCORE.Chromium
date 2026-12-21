@@ -31,13 +31,16 @@ import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Point;
+import android.graphics.drawable.ColorDrawable;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import androidx.annotation.ColorInt;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -76,7 +79,9 @@ import org.chromium.chrome.browser.magic_stack.ModuleRegistry;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
 import org.chromium.chrome.browser.ntp_customization.policy.NtpCustomizationPolicyManager;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpBackgroundImageCoordinator;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorFromHexInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataCustomizedColor;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataUploadImage;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.preferences.Pref;
@@ -475,12 +480,29 @@ public class FeedSurfaceCoordinatorTest {
                         mBackgroundImageInfo,
                         mBitmap,
                         /* primaryColor= */ null,
-                        FILE_ID_HASH);
-        configManager.onBackgroundDataChanged(mActivity, uploadImageData);
+                        FILE_ID_HASH,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
+        configManager.onBackgroundDataChanged(uploadImageData);
 
         // Verifies the coordinator delegates the setBackground call to the custom view.
         verify(mBackgroundImageCoordinator)
                 .setBackground(eq(mBitmap), eq(mBackgroundImageInfo), eq(IMAGE_FROM_DISK));
+        configManager.resetForTesting();
+    }
+
+    @Test
+    public void testSetBackground_withColor_setsBackgroundColor() {
+        mCoordinator.setBackgroundImageCoordinatorForTesting(mBackgroundImageCoordinator);
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+        @ColorInt int backgroundColor = Color.BLUE;
+        NtpBackgroundDataCustomizedColor colorData =
+                new NtpBackgroundDataCustomizedColor(
+                        PlatformType.ANDROID,
+                        new NtpThemeColorFromHexInfo(backgroundColor, Color.RED));
+        configManager.onBackgroundDataChanged(colorData);
+
+        assertEquals(backgroundColor, ((ColorDrawable) mRecyclerView.getBackground()).getColor());
+        verify(mBackgroundImageCoordinator).clearBackground();
         configManager.resetForTesting();
     }
 

@@ -541,7 +541,9 @@ TEST_F(FullscreenBrowserAgentTest, EnterFullscreenWhenDisabled) {
   range_observation.Observe(agent);
   agent->InvalidateInsetRange();
 
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   ASSERT_FALSE(agent->IsEnabled());
 
   // Advance time so timing histograms would be recorded if `EnterFullscreen()`
@@ -572,7 +574,9 @@ TEST_F(FullscreenBrowserAgentTest, EnterFullscreenWhenDisabled) {
 
   // Adding a nested disabler while already expanded does not reset the
   // `TimeNotInFullscreen` clock.
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   task_environment_.FastForwardBy(base::Seconds(3));
 
   // Re-enabling allows entering fullscreen again.
@@ -616,7 +620,9 @@ TEST_F(FullscreenBrowserAgentTest, IncrementDisabledCounterExpandsToolbars) {
 
   // First disabler starts an animated exit.
   observer.did_transition_called_ = false;
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/true);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/true);
   EXPECT_EQ(1u, agent->disabled_count());
   EXPECT_FALSE(agent->IsEnabled());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
@@ -624,14 +630,18 @@ TEST_F(FullscreenBrowserAgentTest, IncrementDisabledCounterExpandsToolbars) {
   ASSERT_FALSE(observer.did_transition_called_);
 
   // A nested animated disabler does not interrupt the in-flight animation.
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/true);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByBubble,
+      /*animated=*/true);
   EXPECT_EQ(2u, agent->disabled_count());
   ASSERT_TRUE(agent->is_animating());
   ASSERT_FALSE(observer.did_transition_called_);
 
   // A subsequent non-animated disabler interrupts the in-flight animation and
   // settles immediately to expanded without double-recording exit metrics.
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByInfobar,
+      /*animated=*/false);
   EXPECT_EQ(3u, agent->disabled_count());
   EXPECT_FALSE(agent->IsEnabled());
   EXPECT_FALSE(agent->is_animating());
@@ -640,7 +650,7 @@ TEST_F(FullscreenBrowserAgentTest, IncrementDisabledCounterExpandsToolbars) {
   EXPECT_EQ(FullscreenTransition::kExitFullscreen, observer.transition_);
   histogram_tester.ExpectUniqueSample(
       kExitFullscreenModeTransitionTriggerHistogram,
-      FullscreenModeTransitionTrigger::kForcedByCode, 1);
+      FullscreenModeTransitionTrigger::kDisabledByOverlay, 1);
 }
 
 // Tests that the disabled counter increments and decrements correctly.
@@ -649,9 +659,11 @@ TEST_F(FullscreenBrowserAgentTest, DisabledCounter) {
   FullscreenBrowserAgent* agent =
       FullscreenBrowserAgent::FromBrowser(browser_.get());
   EXPECT_EQ(0u, agent->disabled_count());
-  agent->IncrementDisabledCounter(PassKey(), true);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay, true);
   EXPECT_EQ(1u, agent->disabled_count());
-  agent->IncrementDisabledCounter(PassKey(), false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay, false);
   EXPECT_EQ(2u, agent->disabled_count());
   agent->DecrementDisabledCounter(PassKey());
   EXPECT_EQ(1u, agent->disabled_count());
@@ -717,8 +729,7 @@ TEST_F(FullscreenBrowserAgentTest, SettledStateCommittedWhenAnimationStarts) {
 // already running.
 TEST_F(FullscreenBrowserAgentTest, NonAnimatedTransitionInterruptsAnimation) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+  feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
 
   FullscreenBrowserAgent::CreateForBrowser(browser_.get());
   FullscreenBrowserAgent* agent =
@@ -794,7 +805,9 @@ TEST_F(FullscreenBrowserAgentTest, IsEnabled) {
   EXPECT_TRUE(agent->IsEnabled());
 
   // Disable fullscreen.
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   EXPECT_FALSE(agent->IsEnabled());
 
   // Re-enable.
@@ -843,7 +856,9 @@ TEST_F(FullscreenBrowserAgentTest, State) {
   EXPECT_EQ(FullscreenState::kUICollapsed, agent->State());
 
   // Disable fullscreen (which also exits fullscreen).
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
 }
 
@@ -905,6 +920,22 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenSingleFeature) {
   histogram_tester.ExpectBucketCount(
       kExitFullscreenModeTransitionTriggerHistogram,
       FullscreenModeTransitionTrigger::kForcedByFindInPage, 1);
+
+  agent->ForceFullscreen(PassKey(), /*enable=*/true,
+                         ForceFullscreenFeature::kKeyboard);
+  EXPECT_TRUE(agent->IsForceFullscreen());
+  EXPECT_EQ(FullscreenState::kUICollapsed, agent->State());
+  histogram_tester.ExpectBucketCount(
+      kEnterFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByKeyboard, 1);
+
+  agent->ForceFullscreen(PassKey(), /*enable=*/false,
+                         ForceFullscreenFeature::kKeyboard);
+  EXPECT_FALSE(agent->IsForceFullscreen());
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByKeyboard, 1);
 }
 
 // Test forcing fullscreen mode with multiple features.
@@ -935,7 +966,6 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenMultipleFeatures) {
 // already collapsed before forced fullscreen began, including across
 // overlapping forced features, without recording spurious transition triggers.
 TEST_F(FullscreenBrowserAgentTest, ForceFullscreenRestoresCollapsedState) {
-  base::test::ScopedFeatureList feature_list(kChromeNextIa);
   FullscreenBrowserAgent::CreateForBrowser(browser_.get());
   FullscreenBrowserAgent* agent =
       FullscreenBrowserAgent::FromBrowser(browser_.get());
@@ -981,7 +1011,6 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenRestoresCollapsedState) {
 // (`kInProgress`) expand toolbars instead of staying collapsed.
 TEST_F(FullscreenBrowserAgentTest,
        ExitFullscreenWhileForcedClearsSavedCollapsedState) {
-  base::test::ScopedFeatureList feature_list(kChromeNextIa);
   FullscreenBrowserAgent::CreateForBrowser(browser_.get());
   FullscreenBrowserAgent* agent =
       FullscreenBrowserAgent::FromBrowser(browser_.get());
@@ -1025,8 +1054,8 @@ TEST_F(FullscreenBrowserAgentTest,
                          /*animated=*/false);
   agent->ForceFullscreen(PassKey(), /*enable=*/true,
                          ForceFullscreenFeature::kKeyboard);
-  agent->ExitForceFullscreen(PassKey(),
-                             FullscreenModeTransitionTrigger::kForcedByUser);
+  agent->ExitForceFullscreen(
+      PassKey(), FullscreenModeTransitionTrigger::kUserTappedCollapsedToolbar);
   EXPECT_FALSE(agent->IsForceFullscreen());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
 }
@@ -1049,13 +1078,13 @@ TEST_F(FullscreenBrowserAgentTest, ExitForceFullscreen) {
       kEnterFullscreenModeTransitionTriggerHistogram,
       FullscreenModeTransitionTrigger::kForcedByHideToolbars, 1);
 
-  agent->ExitForceFullscreen(PassKey(),
-                             FullscreenModeTransitionTrigger::kForcedByUser);
+  agent->ExitForceFullscreen(
+      PassKey(), FullscreenModeTransitionTrigger::kUserTappedCollapsedToolbar);
   EXPECT_FALSE(agent->IsForceFullscreen());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
   histogram_tester.ExpectUniqueSample(
       kExitFullscreenModeTransitionTriggerHistogram,
-      FullscreenModeTransitionTrigger::kForcedByUser, 1);
+      FullscreenModeTransitionTrigger::kUserTappedCollapsedToolbar, 1);
 
   // Calling `ExitForceFullscreen()` when fullscreen was not forced still exits
   // regular fullscreen and records the passed trigger.
@@ -1065,13 +1094,13 @@ TEST_F(FullscreenBrowserAgentTest, ExitForceFullscreen) {
   EXPECT_FALSE(agent->IsForceFullscreen());
   EXPECT_EQ(FullscreenState::kUICollapsed, agent->State());
 
-  agent->ExitForceFullscreen(PassKey(),
-                             FullscreenModeTransitionTrigger::kForcedByUser);
+  agent->ExitForceFullscreen(
+      PassKey(), FullscreenModeTransitionTrigger::kUserTappedCollapsedToolbar);
   EXPECT_FALSE(agent->IsForceFullscreen());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
   histogram_tester.ExpectUniqueSample(
       kExitFullscreenModeTransitionTriggerHistogram,
-      FullscreenModeTransitionTrigger::kForcedByUser, 2);
+      FullscreenModeTransitionTrigger::kUserTappedCollapsedToolbar, 2);
 }
 
 // Test interaction between disabled counter and forced fullscreen mode.
@@ -1081,7 +1110,9 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenWithDisabledCounter) {
   FullscreenBrowserAgent* agent =
       FullscreenBrowserAgent::FromBrowser(browser_.get());
 
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   EXPECT_FALSE(agent->IsEnabled());
 
   agent->ForceFullscreen(PassKey(), /*enable=*/true,
@@ -1098,7 +1129,9 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenWithDisabledCounter) {
 
   // Adding a disabler while forced fullscreen is active must expand toolbars,
   // and releasing it must re-enter forced fullscreen.
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   EXPECT_FALSE(agent->IsEnabled());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
 
@@ -1112,7 +1145,9 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenWithDisabledCounter) {
   // `kFindInPage` re-enters with `kForcedByFindInPage`.
   agent->ForceFullscreen(PassKey(), /*enable=*/false,
                          ForceFullscreenFeature::kHideToolbars);
-  agent->IncrementDisabledCounter(PassKey(), /*animated=*/false);
+  agent->IncrementDisabledCounter(
+      PassKey(), FullscreenModeTransitionTrigger::kDisabledByOverlay,
+      /*animated=*/false);
   agent->ForceFullscreen(PassKey(), /*enable=*/true,
                          ForceFullscreenFeature::kFindInPage);
   agent->DecrementDisabledCounter(PassKey());

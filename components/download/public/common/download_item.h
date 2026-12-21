@@ -155,10 +155,7 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItem : public base::SupportsUserData {
     ReceivedSlice(int64_t offset, int64_t received_bytes, bool finished)
         : offset(offset), received_bytes(received_bytes), finished(finished) {}
 
-    bool operator==(const ReceivedSlice& rhs) const {
-      return offset == rhs.offset && received_bytes == rhs.received_bytes &&
-             finished == rhs.finished;
-    }
+    bool operator==(const ReceivedSlice& rhs) const = default;
 
     int64_t offset;
     int64_t received_bytes;
@@ -258,6 +255,11 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItem : public base::SupportsUserData {
   // determine whether the download was truly paused. Calling Resume() will
   // transition out of this paused state.
   virtual bool IsPaused() const = 0;
+
+  // Returns whether a request to resume an interrupted download is currently in
+  // progress (i.e., waiting for the server response to a resumption request).
+  // While resuming, GetState() returns IN_PROGRESS.
+  virtual bool IsResuming() const = 0;
 
   // Whether the download should be allowed to proceed in a metered network.
   virtual bool AllowMetered() const = 0;
@@ -372,6 +374,8 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItem : public base::SupportsUserData {
 
   // The fetch request mode of the request.
   virtual ::network::mojom::RequestMode GetFetchRequestMode() const = 0;
+  virtual void SetFetchRequestMode(
+      ::network::mojom::RequestMode fetch_request_mode);
 
   // The isolation mode of the request.
   virtual const std::optional<net::IsolationInfo>& GetIsolationInfo() const = 0;
@@ -412,6 +416,10 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItem : public base::SupportsUserData {
   // name has been explicitly set using SetDisplayName(), this function returns
   // that display name. Otherwise returns the final target filename.
   virtual base::FilePath GetFileNameToReportUser() const = 0;
+
+  // Returns the resolved display name for this download (for example, queried
+  // from an Android content URI), or an empty path if none has been set.
+  virtual base::FilePath GetDisplayName() const = 0;
 
   // See TargetDisposition.
   virtual TargetDisposition GetTargetDisposition() const = 0;

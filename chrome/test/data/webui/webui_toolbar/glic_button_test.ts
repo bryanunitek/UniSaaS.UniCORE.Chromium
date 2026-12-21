@@ -530,12 +530,12 @@ suite('GlicButtonTest', function() {
   test('ClickSuppressionAndTrackedElementActivation', function() {
     const activatedElements: HTMLElement[] = [];
     const originalGetInstance = TrackedElementManager.getInstance;
-    const mockManager = {
+    const mockManager: Partial<TrackedElementManager> = {
       notifyElementActivated: (el: HTMLElement) => {
         activatedElements.push(el);
       },
     };
-    TrackedElementManager.setInstance(mockManager as any);
+    TrackedElementManager.setInstance(mockManager as TrackedElementManager);
 
     try {
       const dispatchMouseClick = () => {
@@ -644,9 +644,11 @@ suite('GlicButtonTest', function() {
     element.style.setProperty('--color-toolbar', toolbarColor);
 
     const chip = element.$.button;
-    const bgColor = () => getComputedStyle(chip)
-                              .getPropertyValue('--toolbar-chip-bg-color')
-                              .trim();
+    const bgColor = () => {
+      return getComputedStyle(chip)
+          .getPropertyValue('--toolbar-chip-bg-color')
+          .trim();
+    };
     assertFalse(chip.hasAttribute('match-toolbar-style'));
     assertEquals(glicBgColor, bgColor());
 

@@ -38,6 +38,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "chrome/browser/apps/app_service/launch_utils.h"
 #include "chrome/browser/ash/drive/drive_integration_service.h"
@@ -55,7 +56,6 @@
 #include "chrome/browser/policy/system_features_disable_list_policy_handler.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/screen_ai/public/optical_character_recognizer.h"
 #include "chrome/browser/ui/ash/capture_mode/search_results_view.h"
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
 #include "chrome/browser/ui/webui/ash/cloud_upload/cloud_upload_util.h"
@@ -65,6 +65,9 @@
 #include "chromeos/ash/components/signin/identity_manager_provider.h"
 #include "chromeos/ash/experiences/screenshot_area/screenshot_area.h"
 #include "chromeos/ash/services/recording/public/mojom/recording_service.mojom.h"
+#include "components/accessibility/ocr/ocr_service_handler_factory.h"
+#include "components/accessibility/ocr/optical_character_recognizer.h"
+#include "components/account_id/account_id.h"
 #include "components/drive/file_errors.h"
 #include "components/lens/lens_constants.h"
 #include "components/lens/lens_metadata.mojom-shared.h"
@@ -78,6 +81,7 @@
 #include "components/session_manager/core/session.h"
 #include "components/session_manager/core/session_manager.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
+#include "components/user_manager/user.h"
 #include "content/public/browser/audio_service.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/download_manager.h"
@@ -707,10 +711,36 @@ void ChromeCaptureModeDelegate::FinalizeSavedFile(
     base::OnceCallback<void(bool, const base::FilePath&)> callback,
     const base::FilePath& path,
     const gfx::Image& thumbnail,
-    bool for_video) {
-  auto* profile = ProfileManager::GetActiveUserProfile();
-  if (!odfs_temp_dir_.path().empty() && odfs_temp_dir_.path().IsParent(path) &&
-      profile) {
+    bool for_video,
+    const AccountId& account_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!odfs_temp_dir_.path().empty() && odfs_temp_dir_.path().IsParent(path)) {
+    if (path.ReferencesParent()) {
+      std::move(callback).Run(/*success=*/false, base::FilePath());
+      return;
+    }
+    Profile* profile = nullptr;
+    const user_manager::User* user = nullptr;
+    if (account_id.is_valid()) {
+      if (auto* helper = ash::BrowserContextHelper::Get()) {
+        if (content::BrowserContext* browser_context =
+                helper->GetBrowserContextByAccountId(account_id)) {
+          profile = Profile::FromBrowserContext(browser_context);
+          user = helper->GetUserByBrowserContext(browser_context);
+        }
+      }
+    }
+    if (!profile || profile->ShutdownStarted() || !user ||
+        !user->is_logged_in()) {
+      base::ThreadPool::PostTask(
+          FROM_HERE,
+          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+          base::BindOnce(base::IgnoreResult(&base::DeleteFile), path));
+      std::move(callback).Run(/*success=*/false, base::FilePath());
+      return;
+    }
+
     // Passing the notification to the callback so that it's destructed once
     // file upload finishes.
     auto notification =
@@ -797,7 +827,8 @@ void ChromeCaptureModeDelegate::DetectTextInImage(
                        weak_ptr_factory_.GetWeakPtr()));
     optical_character_recognizer_ =
         screen_ai::OpticalCharacterRecognizer::CreateWithStatusCallback(
-            profile, screen_ai::mojom::OcrClientType::kScreenshotTextDetection,
+            screen_ai::OcrServiceHandlerFactory::GetForBrowserContext(profile),
+            screen_ai::mojom::OcrClientType::kScreenshotTextDetection,
             ocr_service_initialized_callback_.callback());
   }
 }

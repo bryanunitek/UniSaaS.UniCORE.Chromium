@@ -26,10 +26,6 @@ source_set("profiles") {
     "sql_init_error_message_ids.h",
   ]
 
-  if (is_android) {
-    public += [ "profile_key_android.h" ]
-  }
-
   public_deps = [
     ":profile",
     ":profile_manager",
@@ -37,6 +33,11 @@ source_set("profiles") {
     "//components/leveldb_proto",
     "//sql",
   ]
+
+  if (is_android) {
+    public += [ "profile_key_android.h" ]
+    public_deps += [ "//chrome/browser/profiles/android:jni_headers" ]
+  }
 }
 
 # This set of targets is currently logically homed in the profiles directory,
@@ -180,6 +181,8 @@ source_set("misc") {
       "//chrome/browser/profiles/android:jni_headers",
       "//chrome/common:constants",
       "//content/public/browser",
+      "//skia",
+      "//ui/gfx",
     ]
   } else {
     deps += [
@@ -463,7 +466,7 @@ source_set("profile") {
     ]
   }
   if (is_android) {
-    deps += [ "//chrome/browser/profiles/android:jni_headers" ]
+    public_deps += [ "//chrome/browser/profiles/android:jni_headers" ]
   }
 }
 
@@ -702,6 +705,7 @@ source_set("profile_util_impl") {
     "//components/pref_registry",
     "//components/prefs",
     "//components/profile_metrics",
+    "//components/profile_metrics:profile_counts_timer",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/supervised_user/core/browser",
@@ -776,7 +780,6 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/btm",
     "//chrome/browser/client_hints",
     "//chrome/browser/collaboration",
-    "//chrome/browser/collaboration/comments",
     "//chrome/browser/collaboration/messaging",
     "//chrome/browser/commerce",
     "//chrome/browser/consent_auditor",
@@ -817,6 +820,7 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/media",
     "//chrome/browser/media/router",
     "//chrome/browser/media/webrtc",
+    "//chrome/browser/metrics/critical_user_journeys",
     "//chrome/browser/net",
     "//chrome/browser/notebooks",
     "//chrome/browser/notifications",
@@ -971,8 +975,8 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/dictation",
       "//chrome/browser/indigo",
       "//chrome/browser/media/router/discovery/access_code:access_code_sink_service",
-      "//chrome/browser/metrics/critical_user_journeys",
       "//chrome/browser/new_tab_page",
+      "//chrome/browser/page_content_sharing",
       "//chrome/browser/profile_resetter",
       "//chrome/browser/search",
       "//chrome/browser/search_engine_choice",
@@ -1089,6 +1093,7 @@ source_set("profiles_extra_parts_impl") {
   if (enable_extensions) {
     deps += [
       "//apps",
+      "//chrome/browser/agent_provider",
       "//chrome/browser/apps/platform_apps",
       "//chrome/browser/apps/platform_apps/api",
       "//chrome/browser/controlled_frame:media_access_handler_impl",

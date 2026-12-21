@@ -128,6 +128,7 @@ Chrome təcrübənizi təkmilləşdirmək məqsədilə datadan istifadə edən d
 <translation id="1437543266176261764"><ph name="APP_NAME" /> tətbiqində işləyir</translation>
 <translation id="1452651021404174820">Cihaz seçin</translation>
 <translation id="1455845192930279203">Yenə də <ph name="DOWNLOAD_DOMAIN" /> domenindən "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />) faylını endirmək istəyirsiniz?</translation>
+<translation id="1458392174670503936">Chrome-u fərdiləşdirin və hər yerdə sizinlə olsun</translation>
 <translation id="1460751212339734034">Vaxta qənaət edin, az yazın</translation>
 <translation id="146522654774760805">Parollar və avtodoldurma</translation>
 <translation id="1466383950273130737">Chrome dilini seçin</translation>
@@ -202,7 +203,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="1779766957982586368">Pəncərəni qapadın</translation>
 <translation id="1780023393214832643">Parollar <ph name="USERNAME" /> hesabında yadda saxlandı</translation>
 <translation id="1789543093145556097">Həmişə gizlədilsin</translation>
-<translation id="1791662854739702043">Quraşdırıldı</translation>
 <translation id="1792959175193046959">İstənilən zaman defolt endirmə məkanını dəyişin</translation>
 <translation id="1796666869097395659">Sonra qayıtmaq üçün tabı kiçildin</translation>
 <translation id="1799920918471566157">Chrome ipucuları</translation>
@@ -298,6 +298,7 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="2158475082070321257">Vurğulamaya keçidi kopyalayın</translation>
 <translation id="2163089732491971196">Google Hesabında Chrome datasını istifadə etmək və yadda saxlamaq üçün parol ifadəsi daxil edin</translation>
 <translation id="2164015935042801524">Tabların şaquli göstərilməsi üçün burada sağ düymə ilə toxunun</translation>
+<translation id="216428714472334158">Artıq alətlər panelindən Gemini-a istənilən sualı verə bilərsiniz</translation>
 <translation id="2166228530126694506">Versiya <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Şəkil təsvirləri deaktivdir</translation>
 <translation id="2172905120685242547">Pəncərə bağlansın?</translation>
@@ -422,7 +423,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) "<ph name="GROUP_NAME" />" dərhal tab qrupuna girişini itirəcək və daha Google xidmətlərində sizinlə əlaqə saxlaya bilməyəcək.</translation>
 <translation id="2581165646603367611">Bu, Chrome'un vacib hesab etmədiyi kukilər, keş və digər sayt datalarını siləcək.</translation>
 <translation id="2587052924345400782">Ən yeni versiya əlçatandır</translation>
-<translation id="2593272815202181319">Monospace</translation>
 <translation id="2604138917550693049">Google Linza ilə şəkil axtarın</translation>
 <translation id="2604446170045642109">Ayarlarınızda saytlar üçün tünd temanı deaktiv edə bilərsiniz.</translation>
 <translation id="2605017215201958293">Sİ ilə bu səhifəni dinləyin</translation>
@@ -700,7 +700,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="3737319253362202215">Tərcümə ayarları</translation>
 <translation id="3738139272394829648">Axtarmaq üçün toxunun</translation>
 <translation id="3739455665973395693">Google Hesabınızda oğurlanmış parol yoxdur</translation>
-<translation id="3739899004075612870"><ph name="PRODUCT_NAME" /> məhsulunda əlfəcinlənib</translation>
 <translation id="3740290940447881599">Bu sayta etibar etdiyinizə əmin olun</translation>
 <translation id="3740525748616366977">Səsli axtarış bu cihazda əlçatan deyil</translation>
 <translation id="3749289110408117711">Fayl adı</translation>
@@ -722,12 +721,10 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="3810973564298564668">İdarə edin</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> endirmə silindi</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Fayllar əlavə edin</translation>
 <translation id="38243391581572867">Linza bu hesabda əlçatan deyil.</translation>
 <translation id="38258275871320156">Yalnız kiçik pəncərələr üçün əlçatandır</translation>
 <translation id="3826529618131025925">İpucu bildirişlərinə qoşulma ilə bağlı kömək və bələdçi üzrə aşağıdakı vərəq</translation>
 <translation id="3845098929839618392">Anonim tabda açın</translation>
-<translation id="3847319713229060696">Vebdə hər kəsin güvənliyini artırmağa yardım edin</translation>
 <translation id="385051799172605136">Geri</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> buradan kontent yerləşdirir: <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Bunun etibarlı təminatçı olduğunu doğrulayın, ya da daha sonra təkrar cəhd edin</translation>
@@ -747,7 +744,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, Seçilmiş, susdurulmuş tab</translation>
 <translation id="3911609878849982353">Z-dən A-ya çeşidlənir</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> aktivdir</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">son 4 həftə</translation>
 <translation id="393697183122708255">Aktiv səsli axtarış əlçatan deyil</translation>
 <translation id="3941718885865495207">Chrome Finds seçimi üzrə aşağıdakı vərəq</translation>
@@ -782,7 +778,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{Paylaşılan tab qruplarında yeni fəaliyyəti olan <ph name="TABS_COUNT_ONE" /> standart tab}other{Paylaşılan tab qruplarında yeni fəaliyyəti olan <ph name="TABS_COUNT_MANY" /> standart tab}}</translation>
 <translation id="405365679581583349">Google Play xidmətlərini yeniləyin</translation>
 <translation id="405399507749852140">Hər hansı bir saytda qiymət enərsə, bildiriş alın</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Leqal informasiya</translation>
 <translation id="4072805772816336153">Sonra yenidən sınayın</translation>
 <translation id="4084682180776658562">Əlfəcin</translation>
@@ -791,7 +786,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4095146165863963773">Tətbiq datası silinsin?</translation>
 <translation id="4095483462103784441">Yeni tab qrupu yaradın</translation>
 <translation id="4098552968111329864">Chrome-dakı işinizi qorumaq məqsədilə təşkilatınız Chrome-a daxil olduqda müəyyən məlumatlara baxa və ya onları idarə edə biləcək</translation>
-<translation id="4105527135143631701">Google Parol Meneceri güncəllənməsi açıldı</translation>
 <translation id="4107207375883769436">Təşkilatınız iş profilinizdəki baxış məlumatlarını, məsələn, brauzer tarixçənizi, habelə parollarınızı görə və idarə edə bilər</translation>
 <translation id="4112868928070921050">Google Workspace-i Axtarış xidmətləri ilə əlaqələndirmək üçün razılıq</translation>
 <translation id="4113030288477039509">Administrator tərəfindən idarə olunur</translation>
@@ -807,7 +801,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4150903149492129817">Chrome-un rahatlıq üçün yaradılmış yeni görünüşünü önizləyin</translation>
 <translation id="4162867837470729563">Paylaşım seçimlərinin siyahısı tam yüksəklikdədir.</translation>
 <translation id="4165077084524712774">Daha çox alət</translation>
-<translation id="4169156312706405526">Diskdən fayllar əlavə edin</translation>
 <translation id="4170577491341606575">Məlumatlarınız əldə edilir\u2026</translation>
 <translation id="4172051516777682613">Həmişə göstərin</translation>
 <translation id="4176838562184310003">Chrome düzgün söndürülmədi, itmiş pəncərə və tablarınızı bərpa etməyə cəhd edə bilər. Bərpa zamanı bəzi pəncərələr kiçildilə bilər.</translation>
@@ -862,7 +855,9 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4320177379694898372">İnternet bağlantısı yoxdur</translation>
 <translation id="4326079409704643112">Google Hesabında Chrome datasını istifadə etmək və yadda saxlamaq üçün kimliyinizi doğrulayın</translation>
 <translation id="4335835283689002019">Təhlükəsiz Baxış deaktivdir</translation>
+<translation id="4340891501470176587">Bütün cihazlarda əlfəcin, parol və daha çoxunu əldə etmək üçün Chrome-a daxil olun</translation>
 <translation id="4343250402091037179">Müəyyən bir saytı və ya Chrome'un bir hissəsini axtarmaq üçün ünvan panelinə onun qısayolunu, sonra isə tərcih etdiyiniz klaviatura qısayolunu yazın.</translation>
+<translation id="4349691813584114052">Tabları yenidən açmaq olmur</translation>
 <translation id="4351244548802238354">Dialoqu qapadın</translation>
 <translation id="4352287748243729941"><ph name="PROVIDER" /> parolunuz istifadə edilsin?</translation>
 <translation id="4355272626458588338">Əlfəcin əlavə etməklə vacib səhifəyə qayıda bilərsiniz</translation>
@@ -902,7 +897,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 əlfəcin}other{# əlfəcin}}</translation>
 <translation id="4464892890754749268">Bir toxunuşla brauzer tarixçənizi silin</translation>
 <translation id="4478161224666880173">Bu saytda <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> hesabını istifadə edə bilərsiniz. Davam etmək üçün <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> hesabına daxil olun.</translation>
-<translation id="4479972344484327217">Chrome üçün <ph name="MODULE" /> quraşdırılır…</translation>
 <translation id="4487967297491345095">Bütün Chrome tətbiq datası həmişəlik silinəcək. Bura fayllar, ayarlar, hesablar, data bazası və s. daxildir.</translation>
 <translation id="4494806687727322324">Parolun yadda saxlanılması administratorunuz tərəfindən aktiv edildi</translation>
 <translation id="4508528996305412043">Təchizat kartı menyusu açıqdır</translation>
@@ -931,7 +925,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4592634244097223647">Bu şəkil haqqında Google-dan soruşun</translation>
 <translation id="4594952190837476234">Bu səhifə <ph name="CREATION_TIME" /> tarixində yaradılıb və onlayn versiyadan fərqli ola bilər.</translation>
 <translation id="4595237294768457124">Yeni tab səhifəsi açın</translation>
-<translation id="4595276580892809760">Qalereyadan şəkillər əlavə edin</translation>
 <translation id="4595805675102978678">Google Hesabı xətası</translation>
 <translation id="4599585406846903742">Tək səhifə görünüşü</translation>
 <translation id="4601095002996233687">Şübhəli endirmələr üçün hərtərəfli skanlama.</translation>
@@ -1006,7 +999,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="4850886885716139402">Görünüş</translation>
 <translation id="4860895144060829044">Zəng</translation>
 <translation id="4864369630010738180">Daxil olunur...</translation>
-<translation id="4866368707455379617">Chrome üçün <ph name="MODULE" /> quraşdırmaq mümkün deyil</translation>
 <translation id="4875775213178255010">Kontent Təklifləri</translation>
 <translation id="4876880121961092787">Əlfəcin paneli gizlədilsin</translation>
 <translation id="4877678010818027629">Anonim rejimə daxil olun</translation>
@@ -1261,7 +1253,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="5865733239029070421">İstifadə statistikası və qəza raportlarını avtomatik Google'a göndərir</translation>
 <translation id="5869522115854928033">Saxlanılmış parollar</translation>
 <translation id="5870416898561279542">Dublikat tab və qruplar və ya <ph name="DAYS_INACTIVE" /> gün istifadə edilməyənlər bura köçürülür<ph name="AUTODELETE_SECTION" />. Bunu istənilən vaxt <ph name="DECLUTTER_SETTINGS_TITLE" /> bölməsində dəyişə bilərsiniz.</translation>
-<translation id="5882488054564514114">Datanızı cihazlarınızda əldə etmək və təcrübənizi fərdiləşdirmək üçün daxil olun.</translation>
 <translation id="5885378508678660271">Bildirişlər <ph name="SEPARATOR" /> Bu sayt təhlükəli olduğu üçün Chrome bu icazələri sildi</translation>
 <translation id="5895138241574237353">Yenidən başladın</translation>
 <translation id="5896944002928653773">Müəssisə siqnalları üzrə aşağıdakı imtina vərəqi bağlandı</translation>
@@ -1291,7 +1282,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="6022659036123304283">Chrome'u özünüzküləşdirin</translation>
 <translation id="6023820583797130428">Geri qayıtmaq üçün menyunu açın</translation>
 <translation id="6026538407078977628">Tam ekrana genişləndirin</translation>
-<translation id="6027619584715411062">Daxil olaraq bütün cihazlarda əlfəcin, parol və s. əldə edin.</translation>
 <translation id="6039379616847168523">Növbəti panelə keşin</translation>
 <translation id="6040143037577758943">Qapat</translation>
 <translation id="604124094241169006">Avtomatik</translation>
@@ -1473,7 +1463,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="6636623428211296678">Aşağıda digər ayarları araşdırın və ya indi bitirin</translation>
 <translation id="6637100877383020115">Tətbiqi təkmilləşdirməyə kömək etmək üçün Chrome istifadə və qəza datasını Google'a göndərir. <ph name="BEGIN_UMA_LINK" />İdarə edin<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Əsas funksiyalar aşağı alətlər panelindədir. İstənilən vaxt <ph name="BEGIN_LINK" />ayarlarda<ph name="END_LINK" /> əvvəlki versiyaya dəyişə bilərsiniz.</translation>
-<translation id="6642299196749785472">Tablar əlavə edin</translation>
 <translation id="6647441008198474441">Ziyarət etdiyiniz keçidlər növbəti dəfə hansı saytlara daxil ola biləcəyinizi proqnozlaşdırmaq üçün Google'a göndərilir</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 və <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> digəri}other{<ph name="CONTACT_PREVIEW" />\u2026 və <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> digəri}}</translation>
 <translation id="6659594942844771486">Tab</translation>
@@ -1520,7 +1509,6 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="6815692190508268848">Görünüş tərcihləriniz tətbiq edildi</translation>
 <translation id="6817747507826986771">Bu səhifəni cəld paylaşın. Bu qısayolu redaktə etmək üçün toxunub saxlayın.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Parol Meneceri güncəllənməsi bağlandı</translation>
 <translation id="6824933543577433709">Son fəaliyyət üzrə aşağıdakı vərəq bağlandı</translation>
 <translation id="6828070228333235514">Qiymətin izlənməsini dayandırın</translation>
 <translation id="6830728435402077660">Təhlükəsiz deyil</translation>
@@ -1575,6 +1563,7 @@ Yalnız parol ifadəsini bilən şəxs şifrələnmiş datanı oxuya bilər. Goo
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Cihaz</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Paylaşılan tab qruplarında yeni fəaliyyəti olan <ph name="TABS_COUNT_ONE" /> taba baxın}other{Paylaşılan tab qruplarında yeni fəaliyyəti olan <ph name="TABS_COUNT_MANY" /> taba baxın}}</translation>
+<translation id="6970220839340059505">Tabı yenidən açmaq olmur</translation>
 <translation id="6971555615916967190">Oxu rejimi tərcihləri yarım hündürlükdə açıldı</translation>
 <translation id="6971862865055170158">Təsdiqləməyin</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, yeni və ya güncəllənmiş tab</translation>
@@ -1926,7 +1915,6 @@ Bu ayarı dəyişmək üçün <ph name="BEGIN_LINK" />hesabda Chrome datasını 
 <translation id="8236917170563564587">Əvəzinə bu tabı paylaşın</translation>
 <translation id="8243077599929149377">İstifadəçi adınızı əlavə edin</translation>
 <translation id="8244387390464017490">Yeni tab səhifəsini fərdiləşdirin</translation>
-<translation id="8244444485683708655">Kamera şəkli əlavə edin</translation>
 <translation id="8250920743982581267">Sənədlər</translation>
 <translation id="8254205582828322729">Növbəti dəfə daxil olanda bu paroldan asanlıqla istifadə etmək üçün Yadda saxlayın seçiminə toxunun</translation>
 <translation id="8257429805444572809"><ph name="DOMAIN" /> abunəliyi ləğv edildi</translation>
@@ -2023,7 +2011,6 @@ Bu ayarı dəyişmək üçün <ph name="BEGIN_LINK" />hesabda Chrome datasını 
 <translation id="8570677896027847510">Faylı təhlükəsiz şəkildə endirmək mümkün deyil</translation>
 <translation id="8571213806525832805">Son 4 həftə</translation>
 <translation id="8580435650274205305">Bitmə tarixi, tələb olunur</translation>
-<translation id="8584698523080138290">Chrome-u özünüzlə aparın</translation>
 <translation id="8585103689515290060">Avtodoldurma xidmətləri</translation>
 <translation id="8586116786993312006">Chrome-da baxış datasını silmək üçün toxunun</translation>
 <translation id="859046281437143747">"Digər seçimlər" düyməsi ilə qiyməti izləyin</translation>
@@ -2099,12 +2086,10 @@ Bu ayarı dəyişmək üçün <ph name="BEGIN_LINK" />hesabda Chrome datasını 
 <translation id="8866771569205959287">Tərcih edilən dillər, tərcümələr</translation>
 <translation id="886968456388055613">Axtarış edən şəxsə görə filtrləyin</translation>
 <translation id="8872506776304248286">Tətbiqdə açın</translation>
-<translation id="8876112961028111440">Bütün cihazlarınızda əlfəcin, parol, Avtodoldurma məlumatlarınızı və daha çoxunu əldə etmək üçün daxil olun.</translation>
 <translation id="8880275451109933094">İki səhifə görünüşü</translation>
 <translation id="8890668505403261809">Anonim tablarınızı axtarın</translation>
 <translation id="8892234476517513962">Artıq daxil olmusunuz</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, Seçilmiş, qeydəalma anonim tabı</translation>
-<translation id="8898822736010347272">Yeni təhlükələri aşkarlamaq və vebdə hər kəsi qorumağa yardım etmək üçün daxil olduğunuz bəzi səhifələrin URL'lərini, məhdud sistem məlumatlarını və bəzi səhifə məzmunlarını Google'a göndərin.</translation>
 <translation id="8903921497873541725">Zoom</translation>
 <translation id="8909135823018751308">Paylaşın...</translation>
 <translation id="8918299437379122615">Bu sorğu üçün axtarış nəticələri səhifəsinə yönləndirən keçid paylaşın: <ph name="SEARCH_QUERY" />. Mənbə: <ph name="PAGE_URL" /></translation>

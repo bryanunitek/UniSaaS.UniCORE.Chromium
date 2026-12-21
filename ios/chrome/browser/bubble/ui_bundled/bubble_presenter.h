@@ -14,16 +14,13 @@
 @class BubbleViewControllerPresenter;
 @class FeedMetricsRecorder;
 @protocol FullscreenCommands;
-class FullscreenController;
 @protocol GeminiCommands;
 class HostContentSettingsMap;
 @class LayoutGuideCenter;
 class OverlayPresenter;
 @class SceneLayoutState;
-@protocol PageActionMenuEntryPointCommands;
 @protocol PopupMenuCommands;
 @protocol TabStripCommands;
-@protocol ToolbarCommands;
 class WebStateList;
 
 namespace feature_engagement {
@@ -45,8 +42,6 @@ class DeviceSwitcherResultDispatcher;
                 engagementTracker:
                     (raw_ptr<feature_engagement::Tracker>)engagementTracker
                      webStateList:(raw_ptr<WebStateList>)webStateList
-             fullscreenController:
-                 (raw_ptr<FullscreenController>)fullscreenController
                       layoutState:(SceneLayoutState*)layoutState
     overlayPresenterForWebContent:
         (raw_ptr<OverlayPresenter>)webContentOverlayPresenter
@@ -58,10 +53,6 @@ class DeviceSwitcherResultDispatcher;
 
 // Delegate object to handle interactions.
 @property(nonatomic, weak) id<BubblePresenterDelegate> delegate;
-
-// Command handler for dispatching page action menu entry point commands.
-@property(nonatomic, weak) id<PageActionMenuEntryPointCommands>
-    pageActionMenuEntryPointHandler;
 
 // Command handler for dispatching Fullscreen commands.
 @property(nonatomic, weak) id<FullscreenCommands> fullscreenHandler;
@@ -165,9 +156,8 @@ class DeviceSwitcherResultDispatcher;
 // configuration and the display history of the bubble.
 - (void)presentFeedSwipeBubble;
 
-// Optionally present a bubble associated with the page action menu icon in the
-// Omnibox. The eligibility is based off if the BWG Promo was shown and
-// dismissed.
+// Optionally presents a bubble associated with the Assistant button. The
+// eligibility is based off if the BWG Promo was shown and dismissed.
 - (void)presentPageActionMenuBubbleForFeature:(const base::Feature&)feature;
 
 // Optionally presents a bubble associated with the reader mode options.
@@ -182,12 +172,9 @@ class DeviceSwitcherResultDispatcher;
 - (void)presentBottomOmniboxBubble;
 
 // Optionally presents a bubble associated with the Gemini image remix feature
-// (Page Action Menu entry point).
+// anchored to the Assistant button.
 - (void)presentGeminiImageRemixBubbleWithGeminiHandler:
-            (id<GeminiCommands>)geminiHandler
-                       pageActionMenuEntryPointHandler:
-                           (id<PageActionMenuEntryPointCommands>)
-                               pageActionMenuEntryPointHandler;
+    (id<GeminiCommands>)geminiHandler;
 
 // Delegate method to be invoked when the user has performed a swipe on the
 // toolbar to switch tabs. Remove `toolbarSwipeGestureIPH` if visible.

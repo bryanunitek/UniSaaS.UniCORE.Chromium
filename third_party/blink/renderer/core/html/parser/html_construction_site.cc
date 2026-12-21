@@ -27,8 +27,10 @@
 #include "third_party/blink/renderer/core/html/parser/html_construction_site.h"
 
 #include <algorithm>
+#include <optional>
 #include <ranges>
 
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/notreached.h"
 #include "third_party/blink/renderer/core/dom/active_template_mutation_scope.h"
@@ -79,6 +81,7 @@
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/keywords.h"
 #include "third_party/blink/renderer/core/loader/frame_loader.h"
+#include "third_party/blink/renderer/core/mathml_names.h"
 #include "third_party/blink/renderer/core/sanitizer/sanitizer.h"
 #include "third_party/blink/renderer/core/script/ignore_destructive_write_count_incrementer.h"
 #include "third_party/blink/renderer/core/svg/svg_script_element.h"
@@ -92,8 +95,25 @@
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+#include "v8/include/v8-isolate.h"
 
 namespace blink {
+
+namespace {
+
+// TODO(b/592597065): Fold this helper into its call sites when
+// HTMLParserFastElementInsert is removed.
+HTMLStackItem* CreateStackItem(
+    ContainerNode* node,
+    AtomicHTMLToken* token,
+    const AtomicString& namespace_uri = html_names::xhtmlNamespaceURI) {
+  if (RuntimeEnabledFeatures::HTMLParserFastElementInsertEnabled()) {
+    return HTMLStackItem::CreateWithoutAttributes(node, token, namespace_uri);
+  }
+  return HTMLStackItem::Create(node, token, namespace_uri);
+}
+
+}  // namespace
 
 void HTMLConstructionSite::SetAttributes(Element* element,
                                          AtomicHTMLToken* token) {
@@ -102,17 +122,23 @@ void HTMLConstructionSite::SetAttributes(Element* element,
   }
   // If a synchronous custom element constructor already ran on `element`, it
   // may have manipulated attributes, children, or tree connectivity, so
-  // ParserSetAttributes() is no longer safe. This only happens for customized
-  // built-in elements (is="...") in InsertHTMLHtmlStartTagBeforeHTML and
-  // InsertScriptElement, and can be removed if customized built-in elements are
-  // removed.
-  if (element->GetCustomElementState() == CustomElementState::kCustom ||
-      element->GetCustomElementState() == CustomElementState::kFailed) {
-    for (const auto& attribute : token->Attributes()) {
-      element->setAttribute(attribute.GetName(), attribute.Value());
-    }
-  } else {
-    element->ParserSetAttributes(token->Attributes());
+  // ParserSetAttributes() is no longer safe. Only elements still in a
+  // pre-construction state (`kUncustomized` or `kUndefined`) can use
+  // ParserSetAttributes(). This only happens for customized built-in elements
+  // (is="...") in InsertHTMLHtmlStartTagBeforeHTML and InsertScriptElement,
+  // and can be removed if customized built-in elements are removed.
+  switch (element->GetCustomElementState()) {
+    case CustomElementState::kUncustomized:
+    case CustomElementState::kUndefined:
+      element->ParserSetAttributes(token->Attributes());
+      break;
+    case CustomElementState::kPreCustomized:
+    case CustomElementState::kCustom:
+    case CustomElementState::kFailed:
+      for (const auto& attribute : token->Attributes()) {
+        element->setAttribute(attribute.GetName(), attribute.Value());
+      }
+      break;
   }
   if (token->HasDuplicateAttribute()) {
     // UseCounter is not free, and only the first call matters. Only call to it
@@ -244,8 +270,23 @@ void HTMLConstructionSite::Insert(
 
   // https://html.spec.whatwg.org/C/#insert-a-foreign-element
   // 3.1, (3) Push (pop) an element queue
-  CEReactionsScope reactions(child->GetDocument().GetAgent().isolate());
+  const bool should_use_try_catch =
+      !RuntimeEnabledFeatures::HTMLParserFastElementInsertEnabled();
+  auto HasNoPendingException = [&]() {
+    v8::Isolate* isolate = child->GetDocument().GetAgent().isolate();
+    return !isolate->HasPendingException() || isolate->IsExecutionTerminating();
+  };
   {
+    std::optional<CEReactionsScope> reactions;
+    if (should_use_try_catch) {
+      reactions.emplace(child->GetDocument().GetAgent().isolate());
+    } else {
+      // ParserInsertBefore and ParserAppendChild do not take an ExceptionState
+      // or leave a pending V8 exception, so omit v8::TryCatch while keeping the
+      // reaction scope active.
+      DCHECK(HasNoPendingException());
+      reactions.emplace(CEReactionsScope::kNoTryCatch);
+    }
     ActiveTemplateMutationScope template_scope(status, invocation);
     if (location.next_child) {
       location.parent->ParserInsertBefore(child, *location.next_child);
@@ -253,6 +294,7 @@ void HTMLConstructionSite::Insert(
       location.parent->ParserAppendChild(child);
     }
   }
+  DCHECK(should_use_try_catch || HasNoPendingException());
 }
 
 // See https://github.com/whatwg/html/pull/12709
@@ -518,7 +560,7 @@ void HTMLConstructionSite::InsertHTMLHtmlStartTagBeforeHTML(
     AtomicHTMLToken* token) {
   DCHECK(document_);
   HTMLHtmlElement* element;
-  const auto* is_attribute = token->GetAttributeItem(html_names::kIsAttr);
+  const auto* is_attribute = token->GetIsAttributeItem();
   bool sanitizer_allows_is_attribute =
       is_attribute &&
       (!sanitizer_ || sanitizer_->AllowIsAttribute(html_names::kHTMLTag));
@@ -533,8 +575,13 @@ void HTMLConstructionSite::InsertHTMLHtmlStartTagBeforeHTML(
     element = MakeGarbageCollected<HTMLHtmlElement>(*document_);
   }
   SetAttributes(element, token);
+  // SetAttributes() may call setAttribute() on a connected element, which can
+  // synchronously run script (e.g., via blur events) and detach the parser.
+  if (!attachment_root_) {
+    return;
+  }
   Attach(attachment_root_, element);
-  open_elements_.PushHTMLHtmlElement(HTMLStackItem::Create(element, token));
+  open_elements_.PushHTMLHtmlElement(CreateStackItem(element, token));
   element->InsertedByParser();
 }
 
@@ -580,7 +627,7 @@ void HTMLConstructionSite::InsertHTMLBodyStartTagInBody(
   // DefaultForAfterHead). In that case, the parser only merges attributes onto
   // the existing body element rather than creating a new one, so we must
   // handle the customelementregistry attribute explicitly.
-  if (token->GetAttributeItem(html_names::kCustomelementregistryAttr)) {
+  if (token->HasCustomElementRegistryAttribute()) {
     Element* body = open_elements_.BodyElement();
     body->SetCustomElementRegistry(CustomElementRegistryAssignment::Wait());
     if (document_) {
@@ -917,8 +964,8 @@ void HTMLConstructionSite::InsertCommentOnHTMLHtmlElement(
 
 void HTMLConstructionSite::InsertHTMLHeadElement(AtomicHTMLToken* token) {
   DCHECK(!ShouldFosterParent());
-  head_ = HTMLStackItem::Create(
-      CreateElement(token, html_names::xhtmlNamespaceURI), token);
+  Element* head = CreateElement(token, html_names::xhtmlNamespaceURI);
+  head_ = CreateStackItem(head, token);
   Attach(CurrentInsertionLocation(), head_->GetElement());
   open_elements_.PushHTMLHeadElement(head_);
 }
@@ -927,7 +974,7 @@ void HTMLConstructionSite::InsertHTMLBodyElement(AtomicHTMLToken* token) {
   DCHECK(!ShouldFosterParent());
   Element* body = CreateElement(token, html_names::xhtmlNamespaceURI);
   Attach(CurrentInsertionLocation(), body);
-  open_elements_.PushHTMLBodyElement(HTMLStackItem::Create(body, token));
+  open_elements_.PushHTMLBodyElement(CreateStackItem(body, token));
   if (document_) {
     document_->WillInsertBody();
   }
@@ -946,7 +993,7 @@ void HTMLConstructionSite::InsertHTMLFormElement(
     UseCounter::Count(OwnerDocumentForCurrentNode(),
                       WebFeature::kDemotedFormElement);
   }
-  HTMLStackItem* item = HTMLStackItem::Create(form_element, token);
+  HTMLStackItem* item = CreateStackItem(form_element, token);
   AttachOrFosterParent(item);
 }
 
@@ -958,8 +1005,9 @@ void HTMLConstructionSite::InsertHTMLTemplateElement(
   // Shadow Root (has a valid attribute value and parent element), then the
   // template is only added to the stack of open elements, but is not attached
   // to the DOM tree.
-  auto* template_element = To<HTMLTemplateElement>(
-      CreateElement(token, html_names::xhtmlNamespaceURI));
+  bool is_customized_builtin = false;
+  auto* template_element = To<HTMLTemplateElement>(CreateElement(
+      token, html_names::xhtmlNamespaceURI, &is_customized_builtin));
 
   AtomicString patch_target =
       template_element->FastGetAttribute(html_names::kForAttr);
@@ -1030,7 +1078,7 @@ void HTMLConstructionSite::InsertHTMLTemplateElement(
     }
   }
 
-  HTMLStackItem* stack_item = HTMLStackItem::Create(template_element, token);
+  HTMLStackItem* stack_item = CreateStackItem(template_element, token);
 
   if (!should_attach_template) {
     open_elements_.Push(stack_item);
@@ -1059,10 +1107,11 @@ void HTMLConstructionSite::InsertHTMLTemplateElement(
   } else {
     patch_content_policy = kAllowScriptingContentAndMarkAsParserInserted;
   }
-  if (Patch* patch = Patch::Prepare(
-          current_insertion_location.parent, context_element_.Get(),
-          patch_target, template_element, sanitizer_.Get(),
-          patch_content_policy, FragmentPatchMarkersForLookup())) {
+  if (Patch* patch = Patch::Prepare(current_insertion_location.parent,
+                                    context_element_.Get(), patch_target,
+                                    *template_element, is_customized_builtin,
+                                    sanitizer_.Get(), patch_content_policy,
+                                    FragmentPatchMarkersForLookup())) {
     UseCounter::Count(OwnerDocumentForCurrentNode(), WebFeature::kHTMLPatching);
     template_element->SetPatch(patch);
 
@@ -1101,7 +1150,7 @@ void HTMLConstructionSite::InsertHTMLTemplateElement(
 
 void HTMLConstructionSite::InsertHTMLElement(AtomicHTMLToken* token) {
   Element* element = CreateElement(token, html_names::xhtmlNamespaceURI);
-  HTMLStackItem* item = HTMLStackItem::Create(element, token);
+  HTMLStackItem* item = CreateStackItem(element, token);
   AttachOrFosterParent(item);
 }
 
@@ -1121,17 +1170,21 @@ void HTMLConstructionSite::InsertFormattingElement(AtomicHTMLToken* token) {
   // http://www.whatwg.org/specs/web-apps/current-work/multipage/parsing.html#the-stack-of-open-elements
   // Possible active formatting elements include:
   // a, b, big, code, em, font, i, nobr, s, small, strike, strong, tt, and u.
-  InsertHTMLElement(token);
+  // Keep full token attributes on the stack item for Noah's Ark and adoption
+  // agency reconstruction.
+  Element* element = CreateElement(token, html_names::xhtmlNamespaceURI);
+  HTMLStackItem* item = HTMLStackItem::Create(element, token);
+  AttachOrFosterParent(item);
 
   // Disallow custom elements from being on the stack of active formatting
   // elements.  https://github.com/whatwg/html/issues/12327 suggests changing
   // the spec to match this behavior.
-  if (token->GetAttributeItem(html_names::kIsAttr) &&
+  if (token->HasIsAttribute() &&
       RuntimeEnabledFeatures::CustomElementsDisableFormattingFixupsEnabled()) {
     return;
   }
 
-  active_formatting_elements_.Append(CurrentStackItem());
+  active_formatting_elements_.Append(item);
 }
 
 void HTMLConstructionSite::InsertScriptElement(AtomicHTMLToken* token) {
@@ -1150,7 +1203,7 @@ void HTMLConstructionSite::InsertScriptElement(AtomicHTMLToken* token) {
                           should_be_parser_inserted ? document_ : nullptr)
       .SetAlreadyStarted(ShouldMarkScriptAlreadyStarted());
   HTMLScriptElement* element = nullptr;
-  const auto* is_attribute = token->GetAttributeItem(html_names::kIsAttr);
+  const auto* is_attribute = token->GetIsAttributeItem();
   bool sanitizer_allows_is_attribute =
       !sanitizer_ || sanitizer_->AllowIsAttribute(html_names::kScriptTag);
   if (is_attribute && sanitizer_allows_is_attribute) {
@@ -1162,7 +1215,7 @@ void HTMLConstructionSite::InsertScriptElement(AtomicHTMLToken* token) {
         OwnerDocumentForCurrentNode(), flags);
   }
   SetAttributes(element, token);
-  HTMLStackItem* item = HTMLStackItem::Create(element, token);
+  HTMLStackItem* item = CreateStackItem(element, token);
   if (is_scripting_content_allowed_) {
     AttachOrFosterParent(item);
   } else {
@@ -1178,10 +1231,17 @@ void HTMLConstructionSite::InsertForeignElement(
   DVLOG(1) << "Not implemented.";
 
   Element* element = CreateElement(token, namespace_uri);
-  HTMLStackItem* item =
-      !token->SelfClosing()
-          ? HTMLStackItem::Create(element, token, namespace_uri)
-          : nullptr;
+  HTMLStackItem* item = nullptr;
+  if (!token->SelfClosing()) {
+    // Retain token attributes so HTMLElementStack::IsHTMLIntegrationPoint()
+    // can inspect `encoding` on MathML `<annotation-xml>`.
+    const bool should_copy_stack_attributes =
+        namespace_uri == mathml_names::kNamespaceURI &&
+        token->GetName() == mathml_names::kAnnotationXmlTag.LocalName();
+    item = should_copy_stack_attributes
+               ? HTMLStackItem::Create(element, token, namespace_uri)
+               : CreateStackItem(element, token, namespace_uri);
+  }
   if (is_scripting_content_allowed_ || !element->IsScriptElement()) {
     AttachOrFosterParent(element, item, token->SelfClosing());
   } else if (item) {
@@ -1302,11 +1362,22 @@ CreateElementFlags HTMLConstructionSite::GetCreateElementFlags() const {
 }
 
 bool HTMLConstructionSite::ShouldMarkScriptAlreadyStarted() const {
-  return is_parsing_fragment_ &&
-         parser_content_policy_ !=
-             kAllowScriptingContentAndDoNotMarkAlreadyStarted &&
-         parser_content_policy_ !=
-             kAllowScriptingContentAndMarkAsParserInserted;
+  if (parser_content_policy_ ==
+          kAllowScriptingContentAndDoNotMarkAlreadyStarted ||
+      parser_content_policy_ == kAllowScriptingContentAndMarkAsParserInserted) {
+    return false;
+  }
+  if (is_parsing_fragment_) {
+    return true;
+  }
+  // Scripts parsed into a document without a browsing context (e.g. DOMParser,
+  // Document.parseHTMLUnsafe, createHTMLDocument + document.write, XHR) can
+  // never execute during parsing. Mark them "already started" at creation so
+  // unclosed <script> or implicitly-closed <svg><script> elements cannot
+  // execute later when cloned or imported into an active document.
+  return RuntimeEnabledFeatures::
+             HTMLFramelessDocumentScriptAlreadyStartedEnabled() &&
+         !document_->GetFrame();
 }
 
 Document& HTMLConstructionSite::OwnerDocumentForCurrentNode() {
@@ -1370,19 +1441,21 @@ CustomElementDefinition* HTMLConstructionSite::LookUpCustomElementDefinition(
 // https://html.spec.whatwg.org/C/#create-an-element-for-the-token
 Element* HTMLConstructionSite::CreateElement(
     AtomicHTMLToken* token,
-    const AtomicString& namespace_uri) {
+    const AtomicString& namespace_uri,
+    bool* has_custom_element_definition) {
   // "3. Let document be intended parent's node document."
   Document& document = OwnerDocumentForCurrentNode();
 
   // "4. Let local name be the tag name of the token."
+  const bool is_known_html_tag =
+      token->IsValidHTMLTag() && namespace_uri == html_names::xhtmlNamespaceURI;
   QualifiedName tag_name =
-      ((token->IsValidHTMLTag() &&
-        namespace_uri == html_names::xhtmlNamespaceURI)
-           ? static_cast<const QualifiedName&>(
-                 html_names::TagToQualifiedName(token->GetHTMLTag()))
-           : QualifiedName(g_null_atom, token->GetName(), namespace_uri));
+      is_known_html_tag
+          ? static_cast<const QualifiedName&>(
+                html_names::TagToQualifiedName(token->GetHTMLTag()))
+          : QualifiedName(g_null_atom, token->GetName(), namespace_uri);
   // "5. Let is be the value of the "is" attribute in the given token ..." etc.
-  const Attribute* is_attribute = token->GetAttributeItem(html_names::kIsAttr);
+  const Attribute* is_attribute = token->GetIsAttributeItem();
   // If sanitizer_ is set and if santizer_ would not allow the "is" attribute,
   // then we will just pretend to not have seen it.
   Document& creation_document =
@@ -1453,17 +1526,25 @@ Element* HTMLConstructionSite::CreateElement(
   // If the token has the "customelementregistry" content attribute, override
   // the registry to null. This allows declarative opt-out from the default
   // registry during parsing.
-  if (registry &&
-      token->GetAttributeItem(html_names::kCustomelementregistryAttr)) {
+  if (registry && token->HasCustomElementRegistryAttribute()) {
     document.SetScopedCustomElementRegistryUsed();
     registry = nullptr;
   }
   // 8. Let definition be the result of looking up a custom element definition
   // given registry, given namespace, local name and is.
+  // Built-in HTML tags never contain a hyphen, so without an `is` attribute
+  // they can never match a custom element definition.
   CustomElementDefinition* definition = nullptr;
-  if (!sanitizer_ || sanitizer_->IsElementAllowed(tag_name)) {
+  const bool is_builtin_uncustomized_html =
+      is_known_html_tag && is.IsNull() &&
+      RuntimeEnabledFeatures::HTMLParserBuiltinElementFastPathEnabled();
+  if (!is_builtin_uncustomized_html &&
+      (!sanitizer_ || sanitizer_->IsElementAllowed(tag_name))) {
     definition =
         LookUpCustomElementDefinition(document, tag_name, is, registry);
+  }
+  if (has_custom_element_definition) {
+    *has_custom_element_definition = definition != nullptr;
   }
   // "5. If definition is non-null and the parser was not originally created
   // for the HTML fragment parsing algorithm, then let will execute script
@@ -1521,19 +1602,30 @@ Element* HTMLConstructionSite::CreateElement(
                                           GetCreateElementFlags());
     } else {
       // SVG <script> in foreign content is created here, not in
-      // InsertScriptElement(). Mark fragment-parsed ones "already started" too,
-      // so an innerHTML-injected SVG script can't run when later cloned.
+      // InsertScriptElement(). Mark them "already started" when required by the
+      // parser (fragment parsing or frameless document parsing), so an inert
+      // SVG script can't run when later cloned or imported.
       CreateElementFlags flags = GetCreateElementFlags();
-      if (RuntimeEnabledFeatures::SvgScriptFragmentAlreadyStartedEnabled() &&
-          tag_name == svg_names::kScriptTag &&
-          ShouldMarkScriptAlreadyStarted()) {
+      if (tag_name == svg_names::kScriptTag &&
+          ShouldMarkScriptAlreadyStarted() &&
+          (!is_parsing_fragment_ ||
+           RuntimeEnabledFeatures::SvgScriptFragmentAlreadyStartedEnabled())) {
         flags.SetAlreadyStarted(true);
       }
-      element = CustomElement::CreateUncustomizedOrUndefinedElement(
-          creation_document, tag_name, flags, is,
+      const auto registry_assignment =
           CustomElementRegistryAssignment::ResolveNullableRegistry(
               registry,
-              CustomElementRegistryAssignment::NullRegistryFallback::kWait));
+              CustomElementRegistryAssignment::NullRegistryFallback::kWait);
+      if (is_builtin_uncustomized_html) {
+        // Known built-in HTML tags without `is` never need SetIsValue() or
+        // kUndefined custom-element state, so bypass CustomElement creation.
+        element =
+            creation_document.CreateRawHTMLElement(token->GetHTMLTag(), flags);
+        element->SetCustomElementRegistry(registry_assignment);
+      } else {
+        element = CustomElement::CreateUncustomizedOrUndefinedElement(
+            creation_document, tag_name, flags, is, registry_assignment);
+      }
     }
     // Definition for the created element does not exist here and it cannot be
     // custom, precustomized, or failed.
@@ -1563,33 +1655,35 @@ Element* HTMLConstructionSite::CreateElement(
     // 12. If element is a form-associated element, and the form
     // element pointer is not null, and there is no template element
     // on the stack of open elements, ...
-    auto* html_element = DynamicTo<HTMLElement>(element);
-    FormAssociated* form_associated_element =
-        html_element ? html_element->ToFormAssociatedOrNull() : nullptr;
-    if (form_associated_element && document.GetFrame() && form_.Get()) {
-      // ... and element is either not listed or doesn't have a form
-      // attribute, and the intended parent is in the same tree as the
-      // element pointed to by the form element pointer, associate
-      // element with the form element pointed to by the form element
-      // pointer, and suppress the running of the reset the form owner
-      // algorithm when the parser subsequently attempts to insert the
-      // element.
+    if (form_ && document.GetFrame()) {
+      auto* html_element = DynamicTo<HTMLElement>(element);
+      FormAssociated* form_associated_element =
+          html_element ? html_element->ToFormAssociatedOrNull() : nullptr;
+      if (form_associated_element) {
+        // ... and element is either not listed or doesn't have a form
+        // attribute, and the intended parent is in the same tree as the
+        // element pointed to by the form element pointer, associate
+        // element with the form element pointed to by the form element
+        // pointer, and suppress the running of the reset the form owner
+        // algorithm when the parser subsequently attempts to insert the
+        // element.
 
-      // TODO(dominicc): There are many differences to the spec here;
-      // some of them are observable:
-      //
-      // - The HTML spec tracks whether there is a template element on
-      //   the stack both for manipulating the form element pointer
-      //   and using it here.
-      // - FormAssociated::AssociateWith implementations don't do the
-      //   "same tree" check; for example
-      //   HTMLImageElement::AssociateWith just checks whether the form
-      //   is in *a* tree. This check should be done here consistently.
-      // - ListedElement is a mixin; add IsListedElement and skip
-      //   setting the form for listed attributes with form=. Instead
-      //   we set attributes (step 8) out of order, after this step,
-      //   to reset the form association.
-      form_associated_element->AssociateWith(form_.Get());
+        // TODO(dominicc): There are many differences to the spec here;
+        // some of them are observable:
+        //
+        // - The HTML spec tracks whether there is a template element on
+        //   the stack both for manipulating the form element pointer
+        //   and using it here.
+        // - FormAssociated::AssociateWith implementations don't do the
+        //   "same tree" check; for example
+        //   HTMLImageElement::AssociateWith just checks whether the form
+        //   is in *a* tree. This check should be done here consistently.
+        // - ListedElement is a mixin; add IsListedElement and skip
+        //   setting the form for listed attributes with form=. Instead
+        //   we set attributes (step 8) out of order, after this step,
+        //   to reset the form association.
+        form_associated_element->AssociateWith(form_);
+      }
     }
     // "8. Append each attribute in the given token to element."
     SetAttributes(element, token);

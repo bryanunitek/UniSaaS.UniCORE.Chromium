@@ -95,9 +95,8 @@ using base::UserMetricsAction;
     _omniboxPresentationContext = presentationContext;
 
     _autocompleteControllerObserverBridge =
-        std::make_unique<AutocompleteControllerObserverBridge>(self);
-    _autocompleteController->AddObserver(
-        _autocompleteControllerObserverBridge.get());
+        std::make_unique<AutocompleteControllerObserverBridge>(
+            self, _autocompleteController);
     _preferredOmniboxPosition = metrics::OmniboxEventProto::UNKNOWN_POSITION;
     _bottomOmniboxEnabled = [[PrefBackedBoolean alloc]
         initWithPrefService:GetApplicationContext()->GetLocalState()
@@ -110,11 +109,7 @@ using base::UserMetricsAction;
 }
 
 - (void)disconnect {
-  if (_autocompleteControllerObserverBridge && _autocompleteController) {
-    _autocompleteController->RemoveObserver(
-        _autocompleteControllerObserverBridge.get());
-    _autocompleteControllerObserverBridge.reset();
-  }
+  _autocompleteControllerObserverBridge.reset();
   [self.autocompleteResultWrapper disconnect];
   [_bottomOmniboxEnabled stop];
   [_bottomOmniboxEnabled setObserver:nil];
@@ -138,14 +133,10 @@ using base::UserMetricsAction;
 - (void)updatePopupSuggestions {
   [self clearPrerenderOnTouchDown];
   if (_autocompleteController) {
-    BOOL isFocusing = _autocompleteController->input().focus_type() ==
-                      metrics::OmniboxFocusType::INTERACTION_FOCUS;
-
     self.hasSuggestions = !_autocompleteController->result().empty();
     [self.delegate
         omniboxAutocompleteControllerDidUpdateSuggestions:self
-                                           hasSuggestions:self.hasSuggestions
-                                               isFocusing:isFocusing];
+                                           hasSuggestions:self.hasSuggestions];
     [self.debuggerDelegate omniboxAutocompleteController:self
                        didUpdateWithSuggestionsAvailable:self.hasSuggestions];
   }
@@ -679,39 +670,6 @@ using base::UserMetricsAction;
   return _autocompleteController ? &_autocompleteController->result() : nullptr;
 }
 
-#pragma mark - Prefetch events
-
-- (void)startZeroSuggestPrefetch {
-  TRACE_EVENT0("omnibox",
-               "OmniboxAutocompleteController::StartZeroSuggestPrefetch");
-
-  if (!_autocompleteController || !_omniboxClient) {
-    return;
-  }
-
-  auto page_classification =
-      _omniboxClient->GetPageClassification(/*is_prefetch=*/true);
-  GURL currentURL = _omniboxClient->GetURL();
-  std::u16string text = base::UTF8ToUTF16(currentURL.spec());
-
-  if (omnibox::IsNTPPage(page_classification)) {
-    text.clear();
-  }
-
-  AutocompleteInput input(text, page_classification,
-                          _omniboxClient->GetSchemeClassifier());
-  input.set_current_url(currentURL);
-  input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
-  _autocompleteController->StartPrefetch(input);
-}
-
-- (void)setBackgroundStateForProviders:(BOOL)inBackground {
-  if (_autocompleteController) {
-    _autocompleteController->autocomplete_provider_client()
-        ->set_in_background_state(inBackground);
-  }
-}
-
 #pragma mark - Private
 
 - (void)attachInputStateToAutocompleteInput:(AutocompleteInput&)input {
@@ -1073,18 +1031,15 @@ using base::UserMetricsAction;
 #pragma mark - Testing
 
 - (void)setAutocompleteController:(AutocompleteController*)controller {
-  CHECK(_autocompleteControllerObserverBridge);
   // Remove observation on old controller.
-  if (_autocompleteController) {
-    _autocompleteController->RemoveObserver(
-        _autocompleteControllerObserverBridge.get());
-  }
+  _autocompleteControllerObserverBridge.reset();
   // Set new controller.
   _autocompleteController = controller;
   // Observe new controller.
   if (_autocompleteController) {
-    _autocompleteController->AddObserver(
-        _autocompleteControllerObserverBridge.get());
+    _autocompleteControllerObserverBridge =
+        std::make_unique<AutocompleteControllerObserverBridge>(
+            self, _autocompleteController);
 
     // Update the autocomplete controller in the metrics recorder and the text
     // controller.

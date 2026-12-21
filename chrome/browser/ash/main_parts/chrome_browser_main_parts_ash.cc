@@ -95,7 +95,6 @@
 #include "chrome/browser/ash/dbus/arc_tracing_service_provider.h"
 #include "chrome/browser/ash/dbus/ash_dbus_helper.h"
 #include "chrome/browser/ash/dbus/chrome_features_service_provider.h"
-#include "chrome/browser/ash/dbus/component_updater_service_provider.h"
 #include "chrome/browser/ash/dbus/cryptohome_key_delegate_service_provider.h"
 #include "chrome/browser/ash/dbus/dlp_files_policy_service_provider.h"
 #include "chrome/browser/ash/dbus/drive_file_stream_service_provider.h"
@@ -203,7 +202,6 @@
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/task_manager/task_manager_interface.h"
 #include "chrome/browser/tracing/chrome_tracing_delegate.h"
 #include "chrome/browser/ui/ash/assistant/assistant_browser_delegate_impl.h"
 #include "chrome/browser/ui/ash/keyboard/chrome_keyboard_controller_client.h"
@@ -290,6 +288,7 @@
 #include "components/services/app_service/public/cpp/app_service_registry.h"
 #include "components/session_manager/core/session_manager.h"
 #include "components/sync/base/command_line_switches.h"
+#include "components/task_manager/task_manager_interface.h"
 #include "components/user_manager/known_user.h"
 #include "components/user_manager/user.h"
 #include "components/user_manager/user_manager.h"
@@ -357,9 +356,12 @@ void ChromeOSVersionCallback(const std::optional<std::string>& version) {
 
 void ApplySigninProfileModifications(Profile* profile) {
   CHECK(ProfileHelper::IsSigninProfile(profile), base::NotFatalUntil::M161);
-  auto* prefs = profile->GetPrefs();
-
-  prefs->SetBoolean(::prefs::kSafeBrowsingEnabled, false);
+  // |profile| is the off-the-record half of the sign-in profile, whose
+  // PrefService writes to an in-memory overlay. Write to its backing original
+  // profile instead so both halves see Safe Browsing disabled and the pref is
+  // persisted.
+  profile->GetOriginalProfile()->GetPrefs()->SetBoolean(
+      ::prefs::kSafeBrowsingEnabled, false);
 }
 
 #if !defined(USE_REAL_DBUS_CLIENTS)
@@ -445,15 +447,6 @@ class DBusServices {
         dbus::ObjectPath(chromeos::kVirtualFileRequestServicePath),
         CrosDBusService::CreateServiceProviderList(
             std::make_unique<VirtualFileRequestServiceProvider>()));
-
-    component_updater_service_ = CrosDBusService::Create(
-        system_bus, chromeos::kComponentUpdaterServiceName,
-        dbus::ObjectPath(chromeos::kComponentUpdaterServicePath),
-        CrosDBusService::CreateServiceProviderList(
-            std::make_unique<ComponentUpdaterServiceProvider>(
-                g_browser_process->platform_part()
-                    ->component_manager_ash()
-                    .get())));
 
     chrome_features_service_ = CrosDBusService::Create(
         system_bus, chromeos::kChromeFeaturesServiceName,
@@ -637,7 +630,6 @@ class DBusServices {
     kiosk_info_service_.reset();
     printers_service_.reset();
     virtual_file_request_service_.reset();
-    component_updater_service_.reset();
     chrome_features_service_.reset();
     vm_applications_service_.reset();
     vm_management_service_.reset();
@@ -671,7 +663,6 @@ class DBusServices {
   std::unique_ptr<CrosDBusService> printers_service_;
   std::unique_ptr<CrosDBusService> screen_lock_service_;
   std::unique_ptr<CrosDBusService> virtual_file_request_service_;
-  std::unique_ptr<CrosDBusService> component_updater_service_;
   std::unique_ptr<CrosDBusService> chrome_features_service_;
   std::unique_ptr<CrosDBusService> vm_applications_service_;
   std::unique_ptr<CrosDBusService> vm_management_service_;
@@ -817,8 +808,6 @@ void ChromeBrowserMainPartsAsh::PostCreateMainMessageLoop() {
   // device_event_log must be initialized after the message loop.
   device_event_log::Initialize(0 /* default max entries */);
 
-  // This has to be initialized before DBusServices
-  // (ComponentUpdaterServiceProvider).
   g_browser_process->platform_part()->InitializeComponentManager();
 
   dbus_services_ = std::make_unique<internal::DBusServices>(
@@ -1239,7 +1228,7 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
   // Must be created after `ChromeBrowserMainPartsLinux::PreProfileInit()`
   // (which initializes `Shell` and `MessageCenter`), before
   // `if (immediate_login)` (same reason as above), and before
-  // `DeviceDisablingManager` registers its observer in
+  // `DeviceDisabledStateTracker` registers its observer in
   // `ChromeBrowserMainExtraPartsAsh::PostProfileInit()` (so that
   // `kDeviceRestrictionScheduleShowPostLogoutNotification` is set before
   // `RestartToLoginScreen()` commits local state before exiting).
@@ -1870,9 +1859,9 @@ void ChromeBrowserMainPartsAsh::PostMainMessageLoopRun() {
   // has no URLRequest pending (see http://crbug.com/41039243).
   g_browser_process->platform_part()->ShutdownUserManager();
 
-  // Let the DeviceDisablingManager unregister itself as an observer of the
+  // Let the DeviceDisabledStateTracker unregister itself as an observer of the
   // CrosSettings singleton before it is destroyed.
-  g_browser_process->platform_part()->ShutdownDeviceDisablingManager();
+  g_browser_process->platform_part()->ShutdownDeviceDisabledStateTracker();
 
   // `PostLogoutNotificationController` and
   // `UpcomingLogoutNotificationController` must be destroyed before
@@ -1880,8 +1869,8 @@ void ChromeBrowserMainPartsAsh::PostMainMessageLoopRun() {
   // `ChromeBrowserMainPartsLinux::PostMainMessageLoopRun()` destroys `Shell`
   // (`MessageCenter`), and before `ShutdownSessionManager()`.
   // `ShutdownDeviceRestrictionScheduleController()` must run after
-  // `ShutdownDeviceDisablingManager()` and both notification controllers, which
-  // observe it.
+  // `ShutdownDeviceDisabledStateTracker()` and both notification controllers,
+  // which observe it.
   restriction_schedule_post_logout_notification_controller_.reset();
   restriction_schedule_upcoming_logout_notification_controller_.reset();
   g_browser_process->platform_part()
@@ -2073,8 +2062,6 @@ void ChromeBrowserMainPartsAsh::PostDestroyThreads() {
   // Destroy DBus services immediately after threads are stopped.
   dbus_services_.reset();
 
-  // This has to be destroyed after DBusServices
-  // (ComponentUpdaterServiceProvider).
   g_browser_process->platform_part()->ShutdownComponentManager();
 
   // BrowserController depends on GlobalFeatures and must be destroyed before

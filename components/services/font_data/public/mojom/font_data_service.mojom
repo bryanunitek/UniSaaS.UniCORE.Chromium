@@ -63,6 +63,12 @@ struct MatchFamilyNameResult {
   // Browser-side SkTypefaceID uniquely identifying the matched typeface, or 0
   // if unset (e.g. for local font matches).
   uint32 typeface_id;
+
+  // Canonical or synthetic family name reported by `SkFontMgr_Android` (e.g.,
+  // "sans-serif" or "91##fallback"), or empty if the renderer should use the
+  // family name from the font data directly.
+  [EnableIf=is_android]
+  string family_name;
 };
 
 // Why MatchFamilyName() produced no typeface. The renderer caches both
@@ -129,6 +135,6 @@ interface FontDataService {
   // Returns a match for a font identified by its PostScript name or full font
   // name (as used by @font-face src: local()). Returns null if not found or
   // if local font matching is not supported on the current platform.
-  [Sync]
+  [EnableIf=is_win, Sync]
   MatchLocalFont(string font_unique_name) => (MatchFamilyNameResult? result);
 };

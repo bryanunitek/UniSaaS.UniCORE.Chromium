@@ -21,6 +21,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/with_feature_override.h"
 #include "base/values.h"
 #include "chrome/browser/enterprise/connectors/test/deep_scanning_test_utils.h"
 #include "chrome/browser/policy/dm_token_utils.h"
@@ -1536,6 +1537,28 @@ TEST_F(ManagementUIHandlerTests, ReportWebsiteActivity) {
   ASSERT_PRED_FORMAT2(ReportingElementsToBeEQ, info, expected_elements);
 }
 
+TEST_F(ManagementUIHandlerTests, ReportWebsiteActivityAllowlistIsEscaped) {
+  ResetTestConfig(false);
+
+  base::ListValue allowed_urls;
+  allowed_urls.Append("<a href=\"https://example.com\">example.com</a>");
+  allowed_urls.Append("[*.]google.com");
+  GetTestConfig().report_website_activity_allowlist = std::move(allowed_urls);
+  const base::ListValue info = SetUpForReportingInfo();
+
+  ASSERT_EQ(1u, info.size());
+  const base::DictValue& element = info[0].GetDict();
+  EXPECT_EQ(kManagementReportWebsiteInfoAndActivity,
+            *element.FindString("messageId"));
+  const base::ListValue* message_params = element.FindList("messageParams");
+  ASSERT_TRUE(message_params);
+  ASSERT_EQ(1u, message_params->size());
+  EXPECT_EQ(
+      "&lt;a href=&quot;https://example.com&quot;&gt;example.com&lt;/a&gt;, "
+      "[*.]google.com",
+      (*message_params)[0].GetString());
+}
+
 TEST_F(ManagementUIHandlerTests, ReportNoWebsiteActivity) {
   ResetTestConfig(false);
 
@@ -1935,6 +1958,8 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
   SetConnectorPolicyValue(policy::key::kOnFileTransferEnterpriseConnector, "[]",
                           chrome_policies);
 #endif
+  SetConnectorPolicyValue(policy::key::kOnNetworkRequestEnterpriseConnector,
+                          "[]", chrome_policies);
   SetConnectorPolicyValue(policy::key::kOnSecurityEventEnterpriseConnector,
                           "[]", chrome_policies);
   profile_->GetPrefs()->SetInteger(
@@ -1971,6 +1996,9 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
       profile_->GetPrefs(), enterprise_connectors::FILE_TRANSFER,
       "[{\"service_provider\":\"google\"}]");
 #endif
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(), enterprise_connectors::NETWORK_REQUEST,
+      R"({"audit":{"tab_domain":["example.com"]},"tags":["dlp"]})");
   enterprise_connectors::test::SetOnSecurityEventReporting(
       /*prefs=*/profile_->GetPrefs(),
       /*enabled=*/true,
@@ -1993,24 +2021,36 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
   policy::SetDMTokenForTesting(policy::DMToken::CreateValidToken("fake-token"));
 
   info = handler_.GetThreatProtectionInfo(profile_);
-#if BUILDFLAG(IS_CHROMEOS)
-  const size_t expected_size = 9u;
-#elif BUILDFLAG(IS_ANDROID)
-  const size_t expected_size =
-      base::FeatureList::IsEnabled(
-          enterprise_connectors::kEnableBulkDataEntryAndroid)
-          ? 6u
-          : 5u;
+#if BUILDFLAG(IS_ANDROID)
+  // The file upload and paste connectors roll out behind feature flags on
+  // Android and are only disclosed while their flag is on.
+  const bool file_attached_disclosed = base::FeatureList::IsEnabled(
+      enterprise_connectors::kEnableFileAttachedEnterpriseScanOnClank);
+  const bool bulk_data_entry_disclosed = base::FeatureList::IsEnabled(
+      enterprise_connectors::kEnableBulkDataEntryAndroid);
 #else
-  const size_t expected_size = 8u;
-#endif
+  const bool file_attached_disclosed = true;
+  const bool bulk_data_entry_disclosed = true;
+#endif  // BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_CHROMEOS)
+  size_t expected_size = 9u;
+#elif BUILDFLAG(IS_ANDROID)
+  size_t expected_size = 4u + (file_attached_disclosed ? 1u : 0u) +
+                         (bulk_data_entry_disclosed ? 1u : 0u);
+#else
+  size_t expected_size = 8u;
+#endif  // BUILDFLAG(IS_CHROMEOS)
+  if (base::FeatureList::IsEnabled(
+          enterprise_connectors::kEnableAuditOnlyNetworkRequestConnector)) {
+    expected_size++;
+  }
   EXPECT_EQ(expected_size, info.FindList("info")->size());
   EXPECT_EQ(
       l10n_util::GetStringUTF16(IDS_MANAGEMENT_THREAT_PROTECTION_DESCRIPTION),
       base::UTF8ToUTF16(*info.FindString("description")));
 
   base::ListValue expected_info;
-  {
+  if (file_attached_disclosed) {
     base::DictValue value;
     value.Set("title", kManagementOnFileAttachedEvent);
     value.Set("permission", kManagementOnFileAttachedVisibleData);
@@ -2022,21 +2062,13 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
     value.Set("permission", kManagementOnFileDownloadedVisibleData);
     expected_info.Append(std::move(value));
   }
-#if BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(
-          enterprise_connectors::kEnableBulkDataEntryAndroid)) {
+  if (bulk_data_entry_disclosed) {
     base::DictValue value;
     value.Set("title", kManagementOnBulkDataEntryEvent);
     value.Set("permission", kManagementOnBulkDataEntryVisibleData);
     expected_info.Append(std::move(value));
   }
-#else
-  {
-    base::DictValue value;
-    value.Set("title", kManagementOnBulkDataEntryEvent);
-    value.Set("permission", kManagementOnBulkDataEntryVisibleData);
-    expected_info.Append(std::move(value));
-  }
+#if !BUILDFLAG(IS_ANDROID)
   {
     base::DictValue value;
     value.Set("title", kManagementOnDataCopiedEvent);
@@ -2058,6 +2090,13 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
     expected_info.Append(std::move(value));
   }
 #endif
+  if (base::FeatureList::IsEnabled(
+          enterprise_connectors::kEnableAuditOnlyNetworkRequestConnector)) {
+    base::DictValue value;
+    value.Set("title", kManagementOnNetworkRequestEvent);
+    value.Set("permission", kManagementOnNetworkRequestVisibleData);
+    expected_info.Append(std::move(value));
+  }
   {
     base::DictValue value;
     value.Set("title", kManagementEnterpriseReportingEvent);
@@ -2081,6 +2120,39 @@ TEST_F(ManagementUIHandlerTests, ThreatReportingInfo) {
 }
 
 #if BUILDFLAG(IS_ANDROID)
+class ManagementUIHandlerFileAttachedAndroidTest
+    : public base::test::WithFeatureOverride,
+      public ManagementUIHandlerTests {
+ public:
+  ManagementUIHandlerFileAttachedAndroidTest()
+      : base::test::WithFeatureOverride(
+            enterprise_connectors::kEnableFileAttachedEnterpriseScanOnClank) {}
+};
+
+// The file upload connector is only disclosed while its flag is on.
+TEST_P(ManagementUIHandlerFileAttachedAndroidTest, ThreatReportingInfo) {
+  ResetTestConfig();
+  ASSERT_TRUE(SetUpProfileAndHandler());
+
+  policy::SetDMTokenForTesting(policy::DMToken::CreateValidToken("fake-token"));
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(), enterprise_connectors::FILE_ATTACHED,
+      "[{\"service_provider\":\"google\"}]");
+
+  base::DictValue info = handler_.GetThreatProtectionInfo(profile_);
+  base::ListValue expected_info;
+  if (IsParamFeatureEnabled()) {
+    expected_info.Append(
+        base::DictValue()
+            .Set("title", kManagementOnFileAttachedEvent)
+            .Set("permission", kManagementOnFileAttachedVisibleData));
+  }
+  EXPECT_EQ(expected_info, *info.FindList("info"));
+}
+
+INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(
+    ManagementUIHandlerFileAttachedAndroidTest);
+
 TEST_F(ManagementUIHandlerTests,
        ThreatReportingInfo_BulkDataEntryAndroidDisabled) {
   base::test::ScopedFeatureList scoped_feature_list;
@@ -2120,6 +2192,48 @@ TEST_F(ManagementUIHandlerTests,
   EXPECT_EQ(expected_info, *info.FindList("info"));
 }
 #endif  // BUILDFLAG(IS_ANDROID)
+
+TEST_F(ManagementUIHandlerTests, ThreatReportingInfo_NetworkRequestDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      enterprise_connectors::kEnableAuditOnlyNetworkRequestConnector);
+  ResetTestConfig();
+  ASSERT_TRUE(SetUpProfileAndHandler());
+
+  policy::SetDMTokenForTesting(policy::DMToken::CreateValidToken("fake-token"));
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(), enterprise_connectors::NETWORK_REQUEST,
+      R"({"audit":{"tab_domain":["example.com"]},"tags":["dlp"]})");
+
+  base::DictValue info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_TRUE(info.FindList("info")->empty());
+}
+
+TEST_F(ManagementUIHandlerTests, ThreatReportingInfo_NetworkRequestEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      enterprise_connectors::kEnableAuditOnlyNetworkRequestConnector);
+  ResetTestConfig();
+  ASSERT_TRUE(SetUpProfileAndHandler());
+
+  policy::SetDMTokenForTesting(policy::DMToken::CreateInvalidToken());
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(), enterprise_connectors::NETWORK_REQUEST,
+      R"({"audit":{"tab_domain":["example.com"]},"tags":["dlp"]})");
+
+  base::DictValue info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_TRUE(info.FindList("info")->empty());
+
+  policy::SetDMTokenForTesting(policy::DMToken::CreateValidToken("fake-token"));
+
+  base::ListValue expected_info;
+  expected_info.Append(
+      base::DictValue()
+          .Set("title", kManagementOnNetworkRequestEvent)
+          .Set("permission", kManagementOnNetworkRequestVisibleData));
+
+  info = handler_.GetThreatProtectionInfo(profile_);
+  EXPECT_EQ(expected_info, *info.FindList("info"));
+}
 
 TEST_F(ManagementUIHandlerTests, ThreatReportingInfo_SecureGateway) {
   ResetTestConfig();

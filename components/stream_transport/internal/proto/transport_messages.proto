@@ -22,7 +22,7 @@ import "components/sharing_message/proto/actuator_downstream_message.proto";
 
 // Payload for a control command that is processed internally by the channel
 // (when the PayloadType is `..._CONTROL_COMMAND` typed).
-// Next ID: 7
+// Next ID: 10
 message ControlCommand {
   oneof command {
     CloseChannel close_channel = 1;
@@ -34,6 +34,16 @@ message ControlCommand {
     // Client-to-server notification that a requested upstream envelope is no
     // longer available in Chrome's replay buffer.
     UpstreamUnavailable upstream_unavailable = 6;
+    // Server-to-client tombstone sent in place of an undeliverable downstream
+    // message so the sequencer can advance.
+    DownstreamUnavailable downstream_unavailable = 7;
+    // Server-to-client request sent via FCM wake asking an active Chrome
+    // session to reconnect its WatchSessions stream without starting a new
+    // session.
+    ReconnectSession reconnect_session = 8;
+    // Client-to-server confirmation that an active Chrome session processed
+    // ReconnectSession.
+    ReconnectSessionAck reconnect_session_ack = 9;
   }
   // Closes the channel between the client and the server.
   message CloseChannel {}
@@ -71,6 +81,19 @@ message ControlCommand {
     }
     Reason reason = 1;
   }
+
+  // Sent from the server to Chrome in place of a downstream message it could
+  // not deliver so the sequencer can advance. The original payloads are lost.
+  // TODO(crbug.com/593540340): Request downstream replay on receipt.
+  message DownstreamUnavailable {}
+
+  // Sent downstream via FCM wake to ask an active Chrome session to reconnect
+  // its WatchSessions stream without starting a new session.
+  message ReconnectSession {}
+
+  // Confirmation sent from Chrome to server that ReconnectSession was
+  // processed.
+  message ReconnectSessionAck {}
 }
 
 // Synthetic end-to-end transport probe payload (when the PayloadType is

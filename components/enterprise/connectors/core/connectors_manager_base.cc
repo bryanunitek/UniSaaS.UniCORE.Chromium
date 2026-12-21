@@ -273,7 +273,20 @@ void ConnectorsManagerBase::CacheAnalysisConnectorPolicy(
       !base::FeatureList::IsEnabled(kEnableBulkDataEntryAndroid)) {
     return;
   }
+
+  if (connector == AnalysisConnector::FILE_ATTACHED && !policy_value.empty() &&
+      !base::FeatureList::IsEnabled(kEnableFileAttachedEnterpriseScanOnClank)) {
+    return;
+  }
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if !BUILDFLAG(IS_IOS)
+  if (connector == AnalysisConnector::NETWORK_REQUEST &&
+      !policy_value.empty() &&
+      !base::FeatureList::IsEnabled(kEnableAuditOnlyNetworkRequestConnector)) {
+    return;
+  }
+#endif  // !BUILDFLAG(IS_IOS)
 
   for (const base::Value& service_settings : policy_value) {
     if (connector == AnalysisConnector::NETWORK_REQUEST) {

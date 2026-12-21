@@ -15,13 +15,11 @@ using PageContextWrapperConfigTest = PlatformTest;
 // Tests that when flags are disabled, the builder defaults are correct.
 TEST_F(PageContextWrapperConfigTest, BuilderDefaults_FlagsDisabled) {
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {}, {kPageContextExtractorRefactored,
-           kPageContextScreenshotPasswordRedaction});
+  scoped_feature_list.InitAndDisableFeature(
+      kPageContextScreenshotPasswordRedaction);
 
   PageContextWrapperConfig config = PageContextWrapperConfigBuilder().Build();
 
-  EXPECT_FALSE(config.use_refactored_extractor());
   EXPECT_FALSE(config.graft_cross_origin_frame_content());
   EXPECT_FALSE(config.use_rich_extraction());
   EXPECT_FALSE(config.use_rich_extraction_with_actionable());
@@ -30,49 +28,42 @@ TEST_F(PageContextWrapperConfigTest, BuilderDefaults_FlagsDisabled) {
   EXPECT_EQ(config.snapshot_cache_policy(),
             PageContextWrapperConfig::SnapshotCachePolicy::
                 kCaptureWhenVisibleOrUncached);
-}
-
-// Tests that when the refactored extractor flag is enabled, it's reflected in
-// the default.
-TEST_F(PageContextWrapperConfigTest,
-       BuilderDefaults_RefactoredExtractorEnabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({kPageContextExtractorRefactored}, {});
-
-  PageContextWrapperConfig config = PageContextWrapperConfigBuilder().Build();
-
-  EXPECT_TRUE(config.use_refactored_extractor());
-  EXPECT_FALSE(config.graft_cross_origin_frame_content());
-  EXPECT_FALSE(config.use_rich_extraction());
-  EXPECT_FALSE(config.use_rich_extraction_with_actionable());
+  EXPECT_EQ(config.screenshot_format(),
+            PageContextWrapperConfig::ScreenshotFormat::kPng);
+  EXPECT_EQ(config.screenshot_quality(), std::nullopt);
+  EXPECT_EQ(config.screenshot_mime_type(), "image/png");
 }
 
 // Tests that the builder's setter methods correctly override defaults.
 TEST_F(PageContextWrapperConfigTest, BuilderSetters) {
   // Regardless of the feature flag state, explicit setters should work.
   base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {}, {kPageContextExtractorRefactored,
-           kPageContextScreenshotPasswordRedaction});
+  scoped_feature_list.InitAndDisableFeature(
+      kPageContextScreenshotPasswordRedaction);
 
   PageContextWrapperConfig config =
       PageContextWrapperConfigBuilder()
-          .SetUseRefactoredExtractor(true)
           .SetGraftCrossOriginFrameContent(true)
           .SetUseRichExtraction(true)
           .SetUseRichExtractionWithActionable(true)
           .SetExtractPasswordScreenshotRedactions(true)
           .SetSnapshotCachePolicy(
               PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache)
+          .SetScreenshotFormat(
+              PageContextWrapperConfig::ScreenshotFormat::kJpeg)
+          .SetScreenshotQuality(0.4f)
           .Build();
 
-  EXPECT_TRUE(config.use_refactored_extractor());
   EXPECT_TRUE(config.graft_cross_origin_frame_content());
   EXPECT_TRUE(config.use_rich_extraction());
   EXPECT_TRUE(config.use_rich_extraction_with_actionable());
   EXPECT_TRUE(config.extract_password_screenshot_redactions());
   EXPECT_EQ(config.snapshot_cache_policy(),
             PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache);
+  EXPECT_EQ(config.screenshot_format(),
+            PageContextWrapperConfig::ScreenshotFormat::kJpeg);
+  EXPECT_EQ(config.screenshot_quality(), 0.4f);
+  EXPECT_EQ(config.screenshot_mime_type(), "image/jpeg");
 }
 
 // Tests that extract_password_screenshot_redactions reflects feature flag

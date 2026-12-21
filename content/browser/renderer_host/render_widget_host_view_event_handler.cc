@@ -507,9 +507,9 @@ void RenderWidgetHostViewEventHandler::OnScrollEvent(ui::ScrollEvent* event) {
   }
 
   if (event->type() == ui::EventType::kScroll) {
+    // On Windows, ui::ScrollEvent created from WM_VSCROLL/WM_HSCROLL leaves
+    // finger_count() at 0 because ui::GetScrollOffsets() does not populate it.
 #if !BUILDFLAG(IS_WIN)
-    // TODO(ananta)
-    // Investigate if this is true for Windows 8 Metro ASH as well.
     if (event->finger_count() != 2)
       return;
 #endif
@@ -586,7 +586,7 @@ void RenderWidgetHostViewEventHandler::OnTouchEvent(ui::TouchEvent* event) {
 
   if (had_no_pointer && (handled || !ShouldRouteEvents())) {
     const gfx::PointF point = event->location_f();
-    host_view_->MaybeDismissUnboundedSurfaceForPoints(
+    host_view_->unbounded_surface_controller().MaybeDismissForPoints(
         base::span_from_ref(point), /*is_touch=*/true);
   }
   if (handled) {

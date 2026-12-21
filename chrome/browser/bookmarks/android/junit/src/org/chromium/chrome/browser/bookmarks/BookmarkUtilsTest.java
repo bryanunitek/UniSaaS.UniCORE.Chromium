@@ -60,7 +60,6 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.R;
 import org.chromium.chrome.browser.bookmarks.BookmarkUiPrefs.BookmarkRowDisplayPref;
 import org.chromium.chrome.browser.commerce.PriceTrackingUtils;
 import org.chromium.chrome.browser.commerce.PriceTrackingUtilsJni;
@@ -131,6 +130,7 @@ public class BookmarkUtilsTest {
     @Mock private BookmarkManagerOpener mBookmarkManagerOpener;
     @Mock private PriceDropNotificationManager mPriceDropNotificationManager;
     @Mock private BookmarkModel mTabBookmarkModel;
+    @Mock private BookmarkModel mMockBookmarkModel;
     @Mock private PriceTrackingUtils.Natives mPriceTrackingUtilsJni;
 
     private Activity mActivity;
@@ -1044,6 +1044,25 @@ public class BookmarkUtilsTest {
     }
 
     @Test
+    public void testGetDefaultReadingListFolder() {
+        BookmarkId localFallback = new BookmarkId(/* id= */ 0, BookmarkType.READING_LIST);
+        assertEquals(localFallback, BookmarkUtils.getDefaultReadingListFolder(null));
+
+        when(mMockBookmarkModel.isBookmarkModelLoaded()).thenReturn(false);
+        assertEquals(localFallback, BookmarkUtils.getDefaultReadingListFolder(mMockBookmarkModel));
+        verify(mMockBookmarkModel, never()).getDefaultReadingListFolder();
+
+        when(mMockBookmarkModel.isBookmarkModelLoaded()).thenReturn(true);
+        when(mMockBookmarkModel.getDefaultReadingListFolder()).thenReturn(null);
+        assertEquals(localFallback, BookmarkUtils.getDefaultReadingListFolder(mMockBookmarkModel));
+        verify(mMockBookmarkModel).getDefaultReadingListFolder();
+
+        assertEquals(
+                mBookmarkModel.getDefaultReadingListFolder(),
+                BookmarkUtils.getDefaultReadingListFolder(mBookmarkModel));
+    }
+
+    @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG)
     public void testIsDesktopBookmarksDialogEnabled_featureEnabled() {
         assertTrue(BookmarkUtils.isDesktopBookmarksDialogEnabled());
@@ -1422,11 +1441,7 @@ public class BookmarkUtilsTest {
                 Shadows.shadowOf(RuntimeEnvironment.getApplication()).getLatestPopupWindow();
         assertNotNull(popup);
         assertTrue(popup.isShowing());
-        // popup_title lives in this module's R, which is shadowed by the org.chromium.chrome.R
-        // import.
-        TextView header =
-                popup.getContentView()
-                        .findViewById(org.chromium.chrome.browser.bookmarks.R.id.popup_title);
+        TextView header = popup.getContentView().findViewById(R.id.popup_title);
         assertEquals(mActivity.getString(headerResId), header.getText());
     }
 

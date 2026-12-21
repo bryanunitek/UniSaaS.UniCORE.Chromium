@@ -143,9 +143,11 @@ FullscreenModeTransitionTrigger TriggerForForcedFeature(
     case ForceFullscreenFeature::kFindInPage:
       return FullscreenModeTransitionTrigger::kForcedByFindInPage;
     case ForceFullscreenFeature::kLensOverlay:
+      return FullscreenModeTransitionTrigger::kForcedByLensOverlay;
     case ForceFullscreenFeature::kAssistant:
+      return FullscreenModeTransitionTrigger::kForcedByAssistant;
     case ForceFullscreenFeature::kKeyboard:
-      return FullscreenModeTransitionTrigger::kForcedByCode;
+      return FullscreenModeTransitionTrigger::kForcedByKeyboard;
   }
 }
 
@@ -651,14 +653,15 @@ FullscreenState FullscreenBrowserAgent::State() const {
   return FullscreenState::kInProgress;
 }
 
-void FullscreenBrowserAgent::IncrementDisabledCounter(PassKey pass_key,
-                                                      bool animated) {
+void FullscreenBrowserAgent::IncrementDisabledCounter(
+    PassKey pass_key,
+    FullscreenModeTransitionTrigger trigger,
+    bool animated) {
   disabled_count_++;
   if (State() != FullscreenState::kUIExpanded || (!animated && is_animating_)) {
     // Disablers take precedence over forced fullscreen, matching
     // `ForceFullscreen()` and `DecrementDisabledCounter()`.
-    ExitFullscreenInternal(FullscreenModeTransitionTrigger::kForcedByCode,
-                           animated);
+    ExitFullscreenInternal(trigger, animated);
   }
 }
 
@@ -694,8 +697,7 @@ void FullscreenBrowserAgent::ForceFullscreen(PassKey pass_key,
   }
   FullscreenModeTransitionTrigger trigger = TriggerForForcedFeature(feature);
   if (IsForceFullscreen()) {
-    was_collapsed_before_force_ =
-        IsChromeNextIaEnabled() && State() == FullscreenState::kUICollapsed;
+    was_collapsed_before_force_ = State() == FullscreenState::kUICollapsed;
     if (!IsEnabled()) {
       return;
     }

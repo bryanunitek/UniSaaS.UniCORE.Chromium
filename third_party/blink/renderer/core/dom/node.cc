@@ -37,11 +37,13 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_node_string_trustedscript.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_string_trustedscript.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
+#include "third_party/blink/renderer/core/ad_tracker/script_initiation_monitor.h"
 #include "third_party/blink/renderer/core/animation/scroll_timeline.h"
 #include "third_party/blink/renderer/core/css/css_selector.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
 #include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
+#include "third_party/blink/renderer/core/display_lock/display_lock_context.h"
 #include "third_party/blink/renderer/core/display_lock/display_lock_document_state.h"
 #include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
 #include "third_party/blink/renderer/core/dom/attr.h"
@@ -181,6 +183,16 @@
 #endif
 
 namespace blink {
+
+namespace {
+
+ScriptInitiationMonitor* GetScriptInitiationMonitorForInsertion(
+    const Node& node) {
+  LocalFrame* frame = node.GetDocument().GetFrame();
+  return frame ? frame->GetScriptInitiationMonitor() : nullptr;
+}
+
+}  // namespace
 
 using ReattachHookScope = LayoutShiftTracker::ReattachHookScope;
 
@@ -741,6 +753,8 @@ Node* Node::getRootNode(const GetRootNodeOptions* options) const {
 Node* Node::insertBefore(Node* new_child,
                          Node* ref_child,
                          ExceptionState& exception_state) {
+  ScriptInitiationMonitor::ScopedNativeApiExecutionMonitor native_api_scope(
+      GetScriptInitiationMonitorForInsertion(*this), kDomInsertionApis);
   auto* this_node = DynamicTo<ContainerNode>(this);
   if (this_node) {
     return this_node->InsertBefore(new_child, ref_child, exception_state);
@@ -936,6 +950,8 @@ Node* Node::removeChild(Node* old_child) {
 }
 
 Node* Node::appendChild(Node* new_child, ExceptionState& exception_state) {
+  ScriptInitiationMonitor::ScopedNativeApiExecutionMonitor native_api_scope(
+      GetScriptInitiationMonitorForInsertion(*this), kDomInsertionApis);
   auto* this_node = DynamicTo<ContainerNode>(this);
   if (this_node) {
     return this_node->AppendChild(new_child, exception_state);
@@ -1100,6 +1116,8 @@ void Node::prepend(
 void Node::append(
     const HeapVector<Member<V8UnionNodeOrStringOrTrustedScript>>& nodes,
     ExceptionState& exception_state) {
+  ScriptInitiationMonitor::ScopedNativeApiExecutionMonitor native_api_scope(
+      GetScriptInitiationMonitorForInsertion(*this), kDomInsertionApis);
   auto* this_node = DynamicTo<ContainerNode>(this);
   if (!this_node) {
     exception_state.ThrowDOMException(
@@ -1854,7 +1872,14 @@ void Node::SetNeedsStyleRecalc(StyleChangeType change_type,
   }
 
   if (auto* svg_element = DynamicTo<SVGElement>(this)) {
-    svg_element->SetNeedsStyleRecalcForInstances(change_type, reason);
+    // Display-lock containment validation only updates this element's own lock
+    // state and `SkipsContents()` flag, which `<use>` shadow instances compute
+    // independently (and may live outside an active interleaving root).
+    if (!GetDocument()
+             .GetDisplayLockDocumentState()
+             .InContainmentValidation()) {
+      svg_element->SetNeedsStyleRecalcForInstances(change_type, reason);
+    }
   }
 }
 
@@ -2129,6 +2154,15 @@ void Node::AttachLayoutTree(AttachContext& context) {
 
   if (context.performing_reattach) {
     ReattachHookScope::NotifyAttach(*this);
+  }
+
+  if (RuntimeEnabledFeatures::DisplayLockLayoutObjectEligibilityEnabled()) {
+    if (auto* element = DynamicTo<Element>(this)) {
+      if (DisplayLockContext* display_lock_context =
+              element->GetDisplayLockContext()) {
+        display_lock_context->DidAttachLayoutTree();
+      }
+    }
   }
 }
 
@@ -3735,8 +3769,8 @@ DispatchEventResult Node::DispatchDOMActivateEvent(int detail,
   // DOMActivate inherits bubbles from the underlying event to prevent
   // activation behavior of parent elements from running when it doesn't bubble.
   const bool bubbles = underlying_event.bubbles();
-  event.initUIEvent(event_type_names::kDOMActivate, bubbles, true,
-                    GetDocument().domWindow(), detail);
+  event.initUIEvent(/*script_state=*/nullptr, event_type_names::kDOMActivate,
+                    bubbles, true, GetDocument().domWindow(), detail);
   event.SetUnderlyingEvent(&underlying_event);
   event.SetComposed(underlying_event.composed());
   if (!isConnected()) {
@@ -4165,6 +4199,41 @@ void Node::ParentSlotChanged() {
   FlatTreeParentChanged();
 }
 
+namespace {
+
+bool NeedsSubtreeRecalcForFlatTreeParentChange(const ComputedStyle& child_style,
+                                               const Element& new_parent) {
+  const ComputedStyle& parent_style = new_parent.ComputedStyleRef();
+  switch (child_style.Display()) {
+    case EDisplay::kContents:
+      // display:contents generates no box, so parent blockification,
+      // inlinification, z-index, and drawable-canvas flags pass through to
+      // descendants.
+      return child_style.IsInBlockifyingDisplay() !=
+                 parent_style.BlockifiesChildren() ||
+             child_style.IsInInlinifyingDisplay() !=
+                 parent_style.InlinifiesChildren() ||
+             child_style.IsInZIndexAllowingDisplay() !=
+                 parent_style.AllowsZIndexOnChildren() ||
+             child_style.IsContentDrawableCanvasChild() !=
+                 (parent_style.Display() == EDisplay::kContents &&
+                  parent_style.IsContentDrawableCanvasChild());
+    case EDisplay::kInline:
+    case EDisplay::kInlineListItem:
+      // Inline flow boxes recursively inlinify in-flow descendants, unlike
+      // atomic inlines (e.g. inline-block); see
+      // ComputedStyle::InlinifiesChildren().
+      return child_style.IsInInlinifyingDisplay() !=
+             parent_style.InlinifiesChildren();
+    default:
+      // Other display types create their own box, so parent display flags do
+      // not affect descendants.
+      return false;
+  }
+}
+
+}  // namespace
+
 void Node::FlatTreeParentChanged() {
   DCHECK(isConnected());
   if (Element* element = DynamicTo<Element>(this)) {
@@ -4202,8 +4271,12 @@ void Node::FlatTreeParentChanged() {
     // subtree may have styles changed via e.g. selector matching changes or
     // @container query changes. Also, DynamicRestyleFlags potentially need
     // updating, which happens during style recalc.
-    StyleChangeType change_type =
-        IsInAtomicMoveSubtree() ? kSubtreeStyleChange : kLocalStyleChange;
+    StyleChangeType change_type = kLocalStyleChange;
+    if (IsInAtomicMoveSubtree() ||
+        (style && NeedsSubtreeRecalcForFlatTreeParentChange(
+                      *style, *GetStyleRecalcParent()))) {
+      change_type = kSubtreeStyleChange;
+    }
     SetNeedsStyleRecalc(change_type, StyleChangeReasonForTracing::Create(
                                          style_change_reason::kFlatTreeChange));
     // We also need to force a layout tree re-attach since the layout tree

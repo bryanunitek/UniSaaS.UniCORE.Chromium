@@ -5,6 +5,7 @@
 #include "components/ukm/content/source_url_recorder.h"
 
 #include <cstddef>
+#include <set>
 #include <vector>
 
 #include "base/strings/stringprintf.h"
@@ -25,6 +26,26 @@
 
 using content::NavigationSimulator;
 
+namespace {
+
+// A TestAutoSetUkmRecorder that records which sources were marked for deletion.
+class DeletionTrackingUkmRecorder : public ukm::TestAutoSetUkmRecorder {
+ public:
+  void MarkSourceForDeletion(ukm::SourceId source_id) override {
+    marked_for_deletion_.insert(source_id);
+    ukm::TestAutoSetUkmRecorder::MarkSourceForDeletion(source_id);
+  }
+
+  bool IsMarkedForDeletion(ukm::SourceId source_id) const {
+    return marked_for_deletion_.contains(source_id);
+  }
+
+ private:
+  std::set<ukm::SourceId> marked_for_deletion_;
+};
+
+}  // namespace
+
 class SourceUrlRecorderWebContentsObserverTest
     : public content::RenderViewHostTestHarness {
  public:
@@ -39,8 +60,21 @@ class SourceUrlRecorderWebContentsObserverTest
     return src ? src->url() : GURL();
   }
 
+  // Returns the id of the NAVIGATION_ID source recorded for `url`, or
+  // kInvalidSourceId if there is none.
+  ukm::SourceId GetNavigationSourceIdForUrl(const GURL& url) {
+    for (const auto& [source_id, source] : test_ukm_recorder_.GetSources()) {
+      if (ukm::GetSourceIdType(source_id) ==
+              ukm::SourceIdObj::Type::NAVIGATION_ID &&
+          source->url() == url) {
+        return source_id;
+      }
+    }
+    return ukm::kInvalidSourceId;
+  }
+
  protected:
-  ukm::TestAutoSetUkmRecorder test_ukm_recorder_;
+  DeletionTrackingUkmRecorder test_ukm_recorder_;
 };
 
 TEST_F(SourceUrlRecorderWebContentsObserverTest, Basic) {
@@ -69,10 +103,11 @@ TEST_F(SourceUrlRecorderWebContentsObserverTest, InitialUrl) {
 
   const auto& sources = test_ukm_recorder_.GetSources();
 
-  // Expect three sources, one each for navigation, redirect, and document.
-  EXPECT_EQ(3ul, sources.size());
+  // Expect two sources, one each for navigation and document (redirect URLs
+  // are recorded on the navigation source rather than a separate REDIRECT_ID
+  // source).
+  EXPECT_EQ(2ul, sources.size());
   size_t navigation_type_source_count = 0;
-  size_t redirect_type_source_count = 0;
   size_t document_type_source_count = 0;
   for (const auto& kv : sources) {
     if (ukm::GetSourceIdType(kv.first) ==
@@ -82,11 +117,6 @@ TEST_F(SourceUrlRecorderWebContentsObserverTest, InitialUrl) {
                   testing::ElementsAre(initial_url, final_url));
       navigation_type_source_count++;
     }
-    if (ukm::GetSourceIdType(kv.first) == ukm::SourceIdObj::Type::REDIRECT_ID) {
-      // The redirect source has the initial URL which the navigation requested.
-      EXPECT_THAT(kv.second->urls(), testing::ElementsAre(initial_url));
-      redirect_type_source_count++;
-    }
     if (ukm::GetSourceIdType(kv.first) == ukm::SourceIdObj::Type::DEFAULT) {
       // The document source has the final URL which is one set on the
       // committed document.
@@ -95,7 +125,6 @@ TEST_F(SourceUrlRecorderWebContentsObserverTest, InitialUrl) {
     }
   }
   EXPECT_EQ(1u, navigation_type_source_count);
-  EXPECT_EQ(1u, redirect_type_source_count);
   EXPECT_EQ(1u, document_type_source_count);
 }
 
@@ -315,6 +344,92 @@ TEST_F(SourceUrlRecorderWebContentsObserverTest, SameDocumentNavigation) {
             full_nav_source2.navigation_time_msec());
   EXPECT_LE(full_nav_source2.navigation_time_msec(),
             same_doc_source2.navigation_time_msec());
+}
+
+TEST_F(SourceUrlRecorderWebContentsObserverTest,
+       WebContentsDestroyedMarksFullNavigationSource) {
+  GURL url("https://www.example.com/");
+  NavigationSimulator::NavigateAndCommitFromBrowser(web_contents(), url);
+  const ukm::SourceId full_nav_source_id = GetNavigationSourceIdForUrl(url);
+  ASSERT_NE(ukm::kInvalidSourceId, full_nav_source_id);
+  EXPECT_FALSE(test_ukm_recorder_.IsMarkedForDeletion(full_nav_source_id));
+
+  DeleteContents();
+
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(full_nav_source_id));
+}
+
+// Regression test for crbug.com/592201795: after a same-document navigation,
+// closing the tab must also mark the source of the full navigation, not only
+// the source of the same-document navigation.
+TEST_F(SourceUrlRecorderWebContentsObserverTest,
+       WebContentsDestroyedAfterSameDocumentMarksAllSources) {
+  GURL url("https://www.example.com/");
+  GURL same_document_url1("https://www.example.com/#samedocument1");
+  GURL same_document_url2("https://www.example.com/#samedocument2");
+  NavigationSimulator::NavigateAndCommitFromBrowser(web_contents(), url);
+  NavigationSimulator::CreateRendererInitiated(same_document_url1, main_rfh())
+      ->CommitSameDocument();
+  NavigationSimulator::CreateRendererInitiated(same_document_url2, main_rfh())
+      ->CommitSameDocument();
+
+  const ukm::SourceId full_nav_source_id = GetNavigationSourceIdForUrl(url);
+  const ukm::SourceId same_doc_source_id1 =
+      GetNavigationSourceIdForUrl(same_document_url1);
+  const ukm::SourceId same_doc_source_id2 =
+      GetNavigationSourceIdForUrl(same_document_url2);
+  ASSERT_NE(ukm::kInvalidSourceId, full_nav_source_id);
+  ASSERT_NE(ukm::kInvalidSourceId, same_doc_source_id1);
+  ASSERT_NE(ukm::kInvalidSourceId, same_doc_source_id2);
+  // The first same-document source was superseded by the second, while the
+  // full navigation source and latest same-document source remain alive while
+  // the tab may still record events for them.
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(same_doc_source_id1));
+  EXPECT_FALSE(test_ukm_recorder_.IsMarkedForDeletion(full_nav_source_id));
+  EXPECT_FALSE(test_ukm_recorder_.IsMarkedForDeletion(same_doc_source_id2));
+
+  DeleteContents();
+
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(full_nav_source_id));
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(same_doc_source_id2));
+}
+
+// Regression test for crbug.com/592201795: the source of a navigation that
+// does not commit must be marked for deletion, otherwise it is kept and
+// re-reported indefinitely.
+TEST_F(SourceUrlRecorderWebContentsObserverTest,
+       UncommittedNavigationSourceMarkedForDeletion) {
+  GURL committed_url("https://www.example.com/");
+  GURL aborted_url("https://www.aborted.com/");
+  GURL failed_aborted_url("https://www.failed-aborted.com/");
+  NavigationSimulator::NavigateAndCommitFromBrowser(web_contents(),
+                                                    committed_url);
+
+  auto renderer_aborted =
+      NavigationSimulator::CreateRendererInitiated(aborted_url, main_rfh());
+  renderer_aborted->Start();
+  renderer_aborted->AbortFromRenderer();
+
+  auto failed_aborted = NavigationSimulator::CreateBrowserInitiated(
+      failed_aborted_url, web_contents());
+  failed_aborted->Start();
+  failed_aborted->Fail(net::ERR_ABORTED);
+
+  const ukm::SourceId committed_source_id =
+      GetNavigationSourceIdForUrl(committed_url);
+  const ukm::SourceId aborted_source_id =
+      GetNavigationSourceIdForUrl(aborted_url);
+  const ukm::SourceId failed_aborted_source_id =
+      GetNavigationSourceIdForUrl(failed_aborted_url);
+  ASSERT_NE(ukm::kInvalidSourceId, committed_source_id);
+  ASSERT_NE(ukm::kInvalidSourceId, aborted_source_id);
+  ASSERT_NE(ukm::kInvalidSourceId, failed_aborted_source_id);
+
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(aborted_source_id));
+  EXPECT_TRUE(test_ukm_recorder_.IsMarkedForDeletion(failed_aborted_source_id));
+  // The committed page is still current, so its source must be kept.
+  EXPECT_FALSE(test_ukm_recorder_.IsMarkedForDeletion(committed_source_id));
+  EXPECT_EQ(committed_url, GetAssociatedURLForWebContentsDocument());
 }
 
 TEST_F(SourceUrlRecorderWebContentsObserverTest, NavigationMetadata) {

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/predictors/loading_predictor.h"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
@@ -24,6 +25,7 @@
 #include "base/strings/to_string.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
@@ -71,6 +73,7 @@
 #include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/commit_message_delayer.h"
 #include "content/public/test/content_mock_cert_verifier.h"
 #include "content/public/test/preconnect_test_util.h"
 #include "content/public/test/prerender_test_util.h"
@@ -88,6 +91,8 @@
 #include "net/test/embedded_test_server/http_response.h"
 #include "net/test/embedded_test_server/request_handler_util.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
+#include "services/network/public/cpp/connection_allowlist.h"
+#include "services/network/public/cpp/constants.h"
 #include "services/network/public/cpp/cors/cors_error_status.h"
 #include "services/network/public/cpp/features.h"
 #include "services/network/public/cpp/network_quality_tracker.h"
@@ -294,6 +299,15 @@ class TestPreconnectManagerObserver
     Wait();
   }
 
+  void WaitUntilPreconnectCount(const GURL& origin, size_t expected_count) {
+    DCHECK_EQ(origin, origin.DeprecatedGetOriginAsURL());
+    wait_event_ = WaitEvent::kPreconnect;
+    DCHECK(waiting_on_preconnect_origin_.is_empty());
+    waiting_on_preconnect_origin_ = origin;
+    waiting_on_preconnect_count_ = expected_count;
+    Wait();
+  }
+
   bool HasOriginAttemptedToPreconnect(const GURL& origin) {
     DCHECK_EQ(origin, origin.DeprecatedGetOriginAsURL());
     return preconnect_url_attempts_.contains(origin);
@@ -326,7 +340,7 @@ class TestPreconnectManagerObserver
   }
 
  private:
-  enum class WaitEvent { kNone, kDns, kProxy };
+  enum class WaitEvent { kNone, kDns, kProxy, kPreconnect };
 
   struct ResolveHostRequestInfo {
     bool operator<(const ResolveHostRequestInfo& other) const {
@@ -402,6 +416,16 @@ class TestPreconnectManagerObserver
         }
         waiting_on_proxy_ = ResolveProxyRequestInfo();
         break;
+      case WaitEvent::kPreconnect:
+        if (static_cast<size_t>(
+                std::ranges::count(preconnect_url_attempts_history_,
+                                   waiting_on_preconnect_origin_)) <
+            waiting_on_preconnect_count_) {
+          return;
+        }
+        waiting_on_preconnect_origin_ = GURL();
+        waiting_on_preconnect_count_ = 0;
+        break;
     }
     DCHECK(run_loop_);
     run_loop_->Quit();
@@ -418,6 +442,8 @@ class TestPreconnectManagerObserver
 
   ResolveProxyRequestInfo waiting_on_proxy_;
   std::set<ResolveProxyRequestInfo> successful_proxy_lookups_;
+  GURL waiting_on_preconnect_origin_;
+  size_t waiting_on_preconnect_count_ = 0;
   std::set<ResolveProxyRequestInfo> unsuccessful_proxy_lookups_;
   std::set<GURL> preconnect_url_attempts_;
   std::vector<GURL> preconnect_url_attempts_history_;
@@ -479,7 +505,6 @@ class LoadingPredictorBrowserTest : public InProcessBrowserTest {
   LoadingPredictorBrowserTest() {
     scoped_feature_list_.InitWithFeatures(
         {features::kLoadingOnlyLearnHighPriorityResources,
-         features::kLoadingPreconnectToRedirectTarget,
          features::kNavigationPredictorPreconnectHoldback},
         // TODO(crbug.com/40248833): Use HTTPS URLs in tests to avoid having to
         // disable this feature.
@@ -906,27 +931,13 @@ IN_PROC_BROWSER_TEST_F(LoadingPredictorBrowserTest,
   EXPECT_THAT(prediction->requests,
               testing::UnorderedElementsAreArray(expected_requests));
   // The predictor needs minimum two redirect hits to be confident in the
-  // redirect to generate the origins for subresources. However, after the
-  // first redirect, the predictor should learn the redirect origin for
-  // preconnect.
-  prediction = GetPreconnectPrediction(original_url);
-  ASSERT_TRUE(prediction);
-  EXPECT_FALSE(prediction->is_redirected);
-  EXPECT_EQ(prediction->host, original_url.GetHost());
-  std::vector<PreconnectRequest> expected_requests_1;
-  url::Origin redirect_origin = url::Origin::Create(
-      embedded_test_server()->GetURL(redirect_url.GetHost(), "/"));
-  expected_requests_1.emplace_back(
-      redirect_origin, 1, net::NetworkAnonymizationKey::CreateSameSite(site));
-  EXPECT_THAT(prediction->requests,
-              testing::UnorderedElementsAreArray(expected_requests_1));
+  // redirect to generate the origins for subresources.
+  EXPECT_FALSE(GetPreconnectPrediction(original_url));
 
   // The predictor will start predict for origins of subresources (based on
   // redirect) after the second navigation.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), original_url));
   prediction = GetPreconnectPrediction(original_url);
-  expected_requests.emplace_back(
-      redirect_origin, 1, net::NetworkAnonymizationKey::CreateSameSite(site));
   ASSERT_TRUE(prediction);
   EXPECT_EQ(prediction->is_redirected, true);
   EXPECT_EQ(prediction->host, redirect_url.GetHost());
@@ -1566,7 +1577,7 @@ class LoadingPredictorNetworkIsolationKeyBrowserTest
       case NetworkIsolationKeyMode::kDisabled:
         scoped_feature_list2_.InitWithFeatures(
             // enabled_features
-            {features::kLoadingPreconnectToRedirectTarget},
+            {},
             // disabled_features
             {net::features::kPartitionConnectionsByNetworkIsolationKey,
              net::features::kSplitCacheByNetworkIsolationKey});
@@ -1575,8 +1586,7 @@ class LoadingPredictorNetworkIsolationKeyBrowserTest
         scoped_feature_list2_.InitWithFeatures(
             // enabled_features
             {net::features::kPartitionConnectionsByNetworkIsolationKey,
-             net::features::kSplitCacheByNetworkIsolationKey,
-             features::kLoadingPreconnectToRedirectTarget},
+             net::features::kSplitCacheByNetworkIsolationKey},
             // disabled_features
             {});
         break;
@@ -1756,7 +1766,9 @@ IN_PROC_BROWSER_TEST_P(LoadingPredictorNetworkIsolationKeyBrowserTest,
   GURL redirecting_url = preconnecting_test_server()->GetURL(
       "/server-redirect?" + cacheable_url.spec());
 
-  // Learn the redirects from initial navigation.
+  // Learn the redirects from two initial navigations (predictor requires at
+  // least two hits to be confident in the redirect).
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), redirecting_url));
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), redirecting_url));
   EXPECT_EQ(0u, connection_tracker()->GetAcceptedSocketCount());
   EXPECT_EQ(0u, connection_tracker()->GetReadSocketCount());
@@ -1804,11 +1816,11 @@ IN_PROC_BROWSER_TEST_P(LoadingPredictorNetworkIsolationKeyBrowserTest,
 
   CacheUrl(redirecting_url);
 
-  // The first navigation learns to preconnect based on the redirect, and the
-  // second actually preconnects to the untracked server. All navigations should
-  // preconnect twice to the tracked server.
-  for (int i = 0; i < 2; ++i) {
-    if (i == 0) {
+  // The first two navigations learn to preconnect based on the redirect, and
+  // the third actually preconnects to the untracked server. All navigations
+  // should preconnect twice to the tracked server.
+  for (int i = 0; i < 3; ++i) {
+    if (i < 2) {
       // NavigateToURL waits long enough to ensure information from the
       // navigation is learned, while WaitForNavigationFinished() does not.
       ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), redirecting_url));
@@ -1821,7 +1833,7 @@ IN_PROC_BROWSER_TEST_P(LoadingPredictorNetworkIsolationKeyBrowserTest,
 
     // Verify that the redirect from |redirecting_url| to |destination_url| was
     // learned and preconnected to.
-    if (i == 1) {
+    if (i == 2) {
       preconnecting_server_connection_tracker()->WaitForAcceptedConnections(1);
     }
     EXPECT_EQ(0u, connection_tracker()->GetReadSocketCount());
@@ -2983,12 +2995,6 @@ IN_PROC_BROWSER_TEST_F(LoadingPredictorMultiplePageBrowserTest,
   EXPECT_EQ(2u, loading_predictor->GetTotalHintsActivatedForTesting());
 }
 
-// Test interaction with fenced frames.
-
-
-// Verify DNS prefetch is working in fenced frame.
-
-
 // TODO(crbug.com/489349560): Allow `LoadingPredictorBrowserTest` to specify the
 // type of EmbeddedTestServer, instead of the subclass to construct its own.
 class ConnectionAllowlistLoadingPredictorBrowserTest
@@ -3184,10 +3190,10 @@ IN_PROC_BROWSER_TEST_F(ConnectionAllowlistLoadingPredictorBrowserTest,
       net::NetworkAnonymizationKey::CreateSameSite(
           net::SchemefulSite(disallowed_url));
 
-  content::WebContentsAddedObserver popup_observer;
+  ui_test_utils::TabAddedWaiter popup_waiter(browser());
   ASSERT_TRUE(content::ExecJs(
       main_frame_rfh, content::JsReplace("window.open($1);", disallowed_url)));
-  content::WebContents* popup = popup_observer.GetWebContents();
+  content::WebContents* popup = popup_waiter.Wait();
   ASSERT_TRUE(popup);
   // The popup navigation is blocked by the Connection-Allowlist; wait for it to
   // finish so DidStartNavigation() (and any speculative preconnect it would
@@ -3437,6 +3443,155 @@ IN_PROC_BROWSER_TEST_F(
       dns_prefetch_url.GetHost(), network_anonymization_key))
       << "Entity-encoded rel in iframe contentWindow should be blocked "
          "for non-allowlisted host.";
+}
+
+// Navigates a fresh same-site iframe to a Connection-Allowlist document so the
+// commit reuses the iframe's RenderFrameHost in place. While that commit is
+// pending, triggers a main-frame history navigation via the iframe. Verifies
+// that LoadingPredictor starts no speculative preconnects.
+IN_PROC_BROWSER_TEST_F(
+    ConnectionAllowlistLoadingPredictorBrowserTest,
+    NoPreconnectForHistoryNavigationFromPendingAllowlistIframe) {
+  content::WebContents* tab =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  // Disable BFCache so the history navigation goes to the network.
+  content::DisableBackForwardCacheForTesting(
+      tab, content::BackForwardCache::DisableForTestingReason::
+               TEST_REQUIRES_NO_CACHING);
+
+  const GURL history_url =
+      embedded_https_test_server().GetURL("b.test", "/echo");
+  const GURL page_url = embedded_https_test_server().GetURL("a.test", "/echo");
+  const GURL allowlist_url =
+      embedded_https_test_server().GetURL("a.test", "/connection-allowlist");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), history_url));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
+  ASSERT_FALSE(tab->GetPrimaryMainFrame()
+                   ->GetConnectionAllowlists()
+                   .enforced.has_value());
+  ASSERT_FALSE(tab->GetPrimaryMainFrame()
+                   ->GetConnectionAllowlists()
+                   .report_only.has_value());
+
+  const GURL history_origin = history_url.DeprecatedGetOriginAsURL();
+  auto count_attempts = [&]() {
+    return std::ranges::count(
+        preconnect_manager_observer()->PreconnectUrlAttemptsHistory(),
+        history_origin);
+  };
+  const auto attempts_before_history_navigation = count_attempts();
+  const size_t hints_before_history_navigation =
+      loading_predictor()->GetTotalHintsActivatedForTesting();
+
+  content::TestNavigationManager back_manager(tab, history_url);
+  back_manager.AllowNestableTasks();
+  bool back_started_while_pending_commit = false;
+  content::CommitMessageDelayer delayer(
+      tab, allowlist_url,
+      base::BindLambdaForTesting([&](content::RenderFrameHost* iframe_rfh) {
+        // Confirm the state: the iframe has committed only the initial
+        // synchronous about:blank (no committed allowlist, reuses the RFH in
+        // place). Yet it has a pending commit with a Connection-Allowlist ID.
+        ASSERT_NE(iframe_rfh, tab->GetPrimaryMainFrame());
+        ASSERT_NE(iframe_rfh->GetNavigationId(), 0);
+        ASSERT_TRUE(iframe_rfh->GetLastCommittedURL().IsAboutBlank())
+            << iframe_rfh->GetLastCommittedURL();
+        ASSERT_FALSE(
+            iframe_rfh->GetPendingCommitCrossDocumentNavigations().empty());
+        ASSERT_TRUE(iframe_rfh->HasPolicyContainerHost());
+        ASSERT_FALSE(
+            iframe_rfh->GetConnectionAllowlists().enforced.has_value());
+        ASSERT_FALSE(
+            iframe_rfh->GetConnectionAllowlists().report_only.has_value());
+        ASSERT_NE(iframe_rfh->GetNetworkRestrictionsID(),
+                  network::GetNoOpNetworkRestrictionsId());
+
+        // Navigate back.
+        content::ExecuteScriptAsync(
+            tab,
+            "document.querySelector('iframe').contentWindow.history.back();");
+        ASSERT_TRUE(back_manager.WaitForRequestStart());
+        content::NavigationHandle* handle = back_manager.GetNavigationHandle();
+        ASSERT_TRUE(handle);
+        ASSERT_TRUE(handle->IsHistory());
+        ASSERT_EQ(handle->GetInitiatorFrameToken(),
+                  iframe_rfh->GetFrameToken());
+        back_started_while_pending_commit = true;
+      }));
+
+  // Create a fresh iframe and navigate it same-site to a document with a
+  // Connection-Allowlist.
+  content::ExecuteScriptAsync(tab, content::JsReplace(R"(
+        const iframe = document.createElement('iframe');
+        document.body.appendChild(iframe);
+        iframe.src = $1;
+      )",
+                                                      allowlist_url));
+  delayer.Wait();
+  ASSERT_TRUE(back_started_while_pending_commit);
+
+  ASSERT_TRUE(back_manager.WaitForNavigationFinished());
+  ASSERT_TRUE(back_manager.was_successful());
+  EXPECT_EQ(history_url, tab->GetLastCommittedURL());
+
+  EXPECT_EQ(hints_before_history_navigation,
+            loading_predictor()->GetTotalHintsActivatedForTesting());
+  EXPECT_EQ(attempts_before_history_navigation, count_attempts());
+}
+
+// Check that speculative preconnects start for a history navigation initiated
+// by a committed document with no Connection-Allowlist and no pending commit.
+IN_PROC_BROWSER_TEST_F(
+    ConnectionAllowlistLoadingPredictorBrowserTest,
+    PreconnectAllowedForHistoryNavigationFromUnrestrictedInitiator) {
+  content::WebContents* tab =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::DisableBackForwardCacheForTesting(
+      tab, content::BackForwardCache::DisableForTestingReason::
+               TEST_REQUIRES_NO_CACHING);
+
+  const GURL history_url =
+      embedded_https_test_server().GetURL("b.test", "/echo");
+  const GURL page_url = embedded_https_test_server().GetURL("a.test", "/echo");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), history_url));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page_url));
+
+  content::RenderFrameHost* initiator_rfh = tab->GetPrimaryMainFrame();
+  ASSERT_NE(initiator_rfh->GetNavigationId(), 0);
+  ASSERT_TRUE(
+      initiator_rfh->GetPendingCommitCrossDocumentNavigations().empty());
+  ASSERT_TRUE(initiator_rfh->HasPolicyContainerHost());
+  ASSERT_FALSE(initiator_rfh->GetConnectionAllowlists().enforced.has_value());
+  ASSERT_FALSE(
+      initiator_rfh->GetConnectionAllowlists().report_only.has_value());
+
+  const GURL history_origin = history_url.DeprecatedGetOriginAsURL();
+  auto count_attempts = [&]() {
+    return std::ranges::count(
+        preconnect_manager_observer()->PreconnectUrlAttemptsHistory(),
+        history_origin);
+  };
+  const auto attempts_before_history_navigation = count_attempts();
+  const size_t hints_before_history_navigation =
+      loading_predictor()->GetTotalHintsActivatedForTesting();
+
+  // Pause before finishing the back navigation so DidFinishNavigation() cannot
+  // cancel the page-load hint before the async ResolveHost IPC completes.
+  content::TestNavigationManager back_manager(tab, history_url);
+  content::ExecuteScriptAsync(tab, "history.back();");
+  ASSERT_TRUE(back_manager.WaitForRequestStart());
+
+  preconnect_manager_observer()->WaitUntilPreconnectCount(
+      history_origin, attempts_before_history_navigation + 1);
+  EXPECT_EQ(hints_before_history_navigation + 1,
+            loading_predictor()->GetTotalHintsActivatedForTesting());
+  EXPECT_GT(count_attempts(), attempts_before_history_navigation);
+
+  ASSERT_TRUE(back_manager.WaitForNavigationFinished());
+  ASSERT_TRUE(back_manager.was_successful());
+  EXPECT_EQ(history_url, tab->GetLastCommittedURL());
 }
 
 class ConnectionAllowlistPacLoadingPredictorBrowserTest

@@ -904,8 +904,8 @@ class RenderFrameHostFactoryForBeforeUnloadInterceptor
         document_token, devtools_frame_token, initiator_state_token,
         devtools_navigation_token, renderer_initiated_creation, lifecycle_state,
         std::move(browsing_context_state),
-        frame_tree_node->frame_owner_element_type(), frame_tree_node->parent(),
-        frame_tree_node->fenced_frame_status()));
+        frame_tree_node->frame_owner_element_type(),
+        frame_tree_node->parent()));
   }
 };
 
@@ -5220,7 +5220,8 @@ INSTANTIATE_TEST_SUITE_P(All,
 
 // Verifies that when a document navigates a cross-origin grandchild frame to
 // a fragment URL (i.e. a same-document navigation), the corresponding
-// FrameNavigationEntry initiator origin equals the document origin.
+// FrameNavigationEntry keeps the initiator origin of the document. See
+// https://crbug.com/367440964.
 IN_PROC_BROWSER_TEST_P(
     RenderFrameHostImplSiteIsolationBrowserTest,
     InitiatorOriginForSameDocumentNavigationInCrossOriginGrandchild) {
@@ -5242,17 +5243,9 @@ IN_PROC_BROWSER_TEST_P(
       GURL(base::StrCat({rfh_c->GetLastCommittedURL().spec(), "#x"}));
   NavigateToURLFromGrandparentDocument(shell(), c_url_with_fragment);
 
-  // A navigation initiated by the outer document should update the initiator to
-  // the origin of that document.
-  if (AreAllSitesIsolatedForTesting()) {
-    EXPECT_EQ(url::Origin::Create(a_url), GetInitiatorOrigin(rfh_c));
-  } else {
-    // TODO(crbug.com/367440964): The origin of the same-document navigation is
-    // currently used in place of the actual initiator_origin:
-    // https://source.chromium.org/chromium/chromium/src/+/main:content/browser/renderer_host/navigation_request.cc;l=1495-1497;drc=e66b343b5554785a32ad988bfe5c3c524f5e1857
-    EXPECT_EQ(url::Origin::Create(c_url_with_fragment),
-              GetInitiatorOrigin(rfh_c));
-  }
+  // A same-document navigation keeps the document, and hence its initiator.
+  EXPECT_EQ(embedded_test_server()->GetOrigin("b.com"),
+            GetInitiatorOrigin(rfh_c));
 }
 
 // Verifies that when a document navigates a same-origin grandchild frame to
@@ -5288,7 +5281,8 @@ IN_PROC_BROWSER_TEST_F(
 
 // Verifies that when a document navigates a same-origin grandchild frame to a
 // fragment URL (i.e. a same-document navigation), the corresponding
-// FrameNavigationEntry initiator origin equals the document origin.
+// FrameNavigationEntry keeps the initiator origin of the document. See
+// https://crbug.com/367440964.
 IN_PROC_BROWSER_TEST_F(
     RenderFrameHostImplBrowserTest,
     InitiatorOriginForSameDocumentNavigationInSameOriginGrandchild) {
@@ -5310,9 +5304,8 @@ IN_PROC_BROWSER_TEST_F(
       GURL(base::StrCat({rfh_a2->GetLastCommittedURL().spec(), "#x"}));
   NavigateToURLFromGrandparentDocument(shell(), a_url_with_fragment);
 
-  // A navigation initiated by the outer document should update the initiator to
-  // the origin of that document.
-  EXPECT_EQ(embedded_test_server()->GetOrigin("a.com"),
+  // A same-document navigation keeps the document, and hence its initiator.
+  EXPECT_EQ(embedded_test_server()->GetOrigin("b.com"),
             GetInitiatorOrigin(rfh_a2));
 }
 

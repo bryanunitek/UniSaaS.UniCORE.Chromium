@@ -470,12 +470,14 @@ TEST_F(InputStateModelTest, HidesToolsFromMenu) {
 
 TEST_F(InputStateModelTest, GetAllowedTools) {
   omnibox::SearchboxConfig config;
-  config.add_tool_configs()->set_tool(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
-  config.add_tool_configs()->set_tool(omnibox::ToolMode::TOOL_MODE_IMAGE_GEN);
-  config.add_tool_configs()->set_tool(
+  config.add_tool_configs()->set_tool_key(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  config.add_tool_configs()->set_tool_key(
+      omnibox::ToolMode::TOOL_MODE_IMAGE_GEN);
+  config.add_tool_configs()->set_tool_key(
       omnibox::ToolMode::TOOL_MODE_IMAGE_GEN_UPLOAD);
   auto* hidden_config = config.add_tool_configs();
-  hidden_config->set_tool(omnibox::ToolMode::TOOL_MODE_CANVAS);
+  hidden_config->set_tool_key(omnibox::ToolMode::TOOL_MODE_CANVAS);
   hidden_config->set_hide_from_menu(true);
 
   // Hidden tools and `TOOL_MODE_IMAGE_GEN_UPLOAD` are never allowed.
@@ -496,6 +498,58 @@ TEST_F(InputStateModelTest, GetAllowedTools) {
   EXPECT_EQ(
       input_state_model_->get_state_for_testing().allowed_tools,
       InputStateModel::GetAllowedTools(config, /*is_off_the_record=*/false));
+}
+
+// Tests that the model reads the numeric keys, which are all the server sends
+// once it clears the deprecated enum fields, including keys this build doesn't
+// know.
+TEST_F(InputStateModelTest, ReadsUnknownKeysWithoutDeprecatedEnums) {
+  constexpr omnibox::ToolKey kNewTool = 999;
+  constexpr omnibox::ModelKey kNewModel = 998;
+  constexpr omnibox::ModelKey kRegularModel =
+      omnibox::ModelMode::MODEL_MODE_GEMINI_REGULAR;
+  omnibox::SearchboxConfig config;
+  auto* tool_config = config.add_tool_configs();
+  tool_config->set_tool_key(kNewTool);
+  tool_config->mutable_rule()->set_allow_all_input_types(true);
+  auto* tool_param = tool_config->add_aim_url_params();
+  tool_param->set_param_key("ntl");
+  tool_param->set_param_value("1");
+
+  // The new model allows the new tool, and the regular model allows no tools.
+  auto* new_model_config = config.add_model_configs();
+  new_model_config->set_model_key(kNewModel);
+  new_model_config->mutable_rule()->set_allow_all_input_types(true);
+  new_model_config->mutable_rule()->add_allowed_tool_keys(kNewTool);
+  auto* model_param = new_model_config->add_aim_url_params();
+  model_param->set_param_key("nem");
+  model_param->set_param_value("200");
+  auto* regular_model_config = config.add_model_configs();
+  regular_model_config->set_model_key(kRegularModel);
+  regular_model_config->mutable_rule()->set_allow_all_input_types(true);
+
+  input_state_model_ = std::make_unique<InputStateModel>(
+      session_handle_, config,
+      GURL("https://www.google.com/search?ntl=1&nem=200"),
+      /*is_off_the_record=*/false, /*is_signed_in=*/false,
+      /*browser_identity_matches_aim_identity=*/false);
+  const auto& state = input_state_model_->get_state_for_testing();
+
+  EXPECT_THAT(state.allowed_tools, testing::ElementsAre(kNewTool));
+  EXPECT_THAT(state.allowed_models,
+              testing::ElementsAre(kNewModel, kRegularModel));
+  // The URL params select the new tool and model.
+  EXPECT_EQ(state.active_tool, kNewTool);
+  EXPECT_EQ(state.active_model, kNewModel);
+  EXPECT_THAT(state.disabled_models, testing::ElementsAre(kRegularModel));
+  EXPECT_THAT(input_state_model_->GetAdditionalQueryParams(),
+              testing::UnorderedElementsAre(testing::Pair("ntl", "1"),
+                                            testing::Pair("nem", "200")));
+
+  input_state_model_->SetActiveTool(omnibox::kUnspecifiedToolKey);
+  EXPECT_THAT(state.disabled_tools, testing::IsEmpty());
+  input_state_model_->SetActiveModel(kRegularModel);
+  EXPECT_THAT(state.disabled_tools, testing::ElementsAre(kNewTool));
 }
 
 TEST_F(InputStateModelTest, UpdateToolFromUrl) {
@@ -520,7 +574,6 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl) {
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // Verify: If we update with an unrelated URL, it preserves the current tool
   // (does not reset it).
@@ -529,7 +582,6 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl) {
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 }
 
 TEST_F(InputStateModelTest, UpdateToolFromUrl_ThreadChangedResetsTool) {
@@ -550,7 +602,6 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl_ThreadChangedResetsTool) {
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // Soft navigate within the SAME thread (thread ID 123) to unrelated URL.
   GURL other_url_same_thread("https://example.com/?other=1&mtid=123");
@@ -559,7 +610,6 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl_ThreadChangedResetsTool) {
   // Assert: Tool is preserved because thread is the same.
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // Switch to a DIFFERENT thread (thread ID 456) with no tool parameters.
   GURL normal_url_new_thread("https://example.com/?mtid=456");
@@ -568,7 +618,6 @@ TEST_F(InputStateModelTest, UpdateToolFromUrl_ThreadChangedResetsTool) {
   // Assert: Tool is reset because thread changed.
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
-  EXPECT_FALSE(state_model->get_state_for_testing().is_canvas_query_submitted);
 }
 
 TEST_F(InputStateModelTest, UserRemovedTool_PreventsStaleUrlReactivatingTool) {
@@ -597,12 +646,10 @@ TEST_F(InputStateModelTest, UserRemovedTool_PreventsStaleUrlReactivatingTool) {
   // (e.g. after submitting a query).
   state_model->UpdateStateFromUrl(canvas_url);
 
-  // Assert: Tool remains `UNSPECIFIED` and `is_canvas_query_submitted` is false
-  // because the user has removed the tool (as recorded by
-  // `user_removed_tools_`).
+  // Assert: Tool remains `UNSPECIFIED` because the user has removed the tool
+  // (as recorded by `user_removed_tools_`).
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
-  EXPECT_FALSE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // Navigating to a new thread resets the removed tools set.
   GURL new_thread_canvas_url("https://example.com/?rc=1&mtid=456");
@@ -672,7 +719,6 @@ TEST_F(InputStateModelTest, DelayedRc1ParameterAddedOnSameThread) {
   // Assert: Tool becomes CANVAS because user did not manually modify the tool.
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 }
 
 TEST_F(InputStateModelTest,
@@ -697,14 +743,12 @@ TEST_F(InputStateModelTest,
   state_model->SetActiveTool(omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
-  EXPECT_FALSE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // URL update with "rc=1" on the same thread must not re-activate Canvas.
   state_model->UpdateStateFromUrl(canvas_url);
 
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
-  EXPECT_FALSE(state_model->get_state_for_testing().is_canvas_query_submitted);
 
   // Switching to a new thread ("mtid=456") resets
   // `user_modified_tool_in_thread_`.
@@ -712,7 +756,6 @@ TEST_F(InputStateModelTest,
   state_model->UpdateStateFromUrl(new_thread_canvas_url);
   EXPECT_EQ(state_model->get_state_for_testing().active_tool,
             omnibox::ToolMode::TOOL_MODE_CANVAS);
-  EXPECT_TRUE(state_model->get_state_for_testing().is_canvas_query_submitted);
 }
 
 TEST_F(InputStateModelTest, RegularModelAllowsAllToolsAndInputsWithEmptyLists) {

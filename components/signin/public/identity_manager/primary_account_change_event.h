@@ -15,7 +15,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace signin {
@@ -26,7 +26,7 @@ class PrimaryAccountChangeEvent {
   enum class Type {
     // No change.
     kNone = 0,
-    // Primary account set or changed.
+    // Primary account set.
     kSet = 1,
     // Primary account cleared.
     kCleared = 2
@@ -54,10 +54,10 @@ class PrimaryAccountChangeEvent {
   ~PrimaryAccountChangeEvent();
 
   // Returns primary account change event type for the corresponding
-  // consent_level. There can be 3 different event types.
-  // kNone - No change in primary account for the given consent_level.
-  // kSet - A new primary account is set or changed for the given consent_level.
-  // kCleared - The primary account set for the consent level is cleared.
+  // `consent_level`. There can be 3 different event types.
+  // `kNone` - No change in primary account for the given `consent_level`.
+  // `kSet` - A primary account is set for the given `consent_level`.
+  // `kCleared` - The primary account set for the consent level is cleared.
   Type GetEventTypeFor(ConsentLevel consent_level) const;
 
   const State& GetPreviousState() const;
@@ -92,8 +92,7 @@ std::ostream& operator<<(std::ostream& os,
                          const PrimaryAccountChangeEvent& event);
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject>
-ConvertToJavaPrimaryAccountChangeEvent(
+jni_zero::ScopedJavaLocalRef<jobject> ConvertToJavaPrimaryAccountChangeEvent(
     JNIEnv* env,
     const PrimaryAccountChangeEvent& event_details);
 #endif

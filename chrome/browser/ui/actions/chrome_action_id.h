@@ -190,7 +190,6 @@
   E(kActionShowBetaForum, IDC_SHOW_BETA_FORUM) \
   E(kActionToggleJavascriptAppleEvents, IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS) \
   E(kActionInstallPwa, IDC_INSTALL_PWA) \
-  E(kActionShowCollaborationRecentActivity) \
   E(kActionShowManagementPage, IDC_SHOW_MANAGEMENT_PAGE) \
   E(kActionPasteAndGo, IDC_PASTE_AND_GO) \
   E(kActionShowFullUrls, IDC_SHOW_FULL_URLS) \
@@ -239,6 +238,14 @@
     IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH) \
   E(kActionContentContextAskGoogleAboutThisPage, \
     IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE) \
+  E(kActionContentContextUndo, IDC_CONTENT_CONTEXT_UNDO) \
+  E(kActionContentContextRedo, IDC_CONTENT_CONTEXT_REDO) \
+  E(kActionContentContextCut, IDC_CONTENT_CONTEXT_CUT) \
+  E(kActionContentContextCopy, IDC_CONTENT_CONTEXT_COPY) \
+  E(kActionContentContextPaste, IDC_CONTENT_CONTEXT_PASTE) \
+  E(kActionContentContextPasteAndMatchStyle, \
+    IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE) \
+  E(kActionContentContextSelectAll, IDC_CONTENT_CONTEXT_SELECTALL) \
   E(kActionAiMode) \
   E(kActionLensOverlayHomework) \
   /* Context menu items in the status tray */ \
@@ -333,9 +340,9 @@
   /* Side Panel items */ \
   E(kActionSidePanelShowAboutThisSite) \
   E(kActionSidePanelShowActorTask) \
+  E(kActionSidePanelShowAgentPane) \
   E(kActionSidePanelShowAssistant) \
   E(kActionSidePanelShowBookmarks, IDC_SHOW_BOOKMARK_SIDE_PANEL) \
-  E(kActionSidePanelShowComments, IDC_SHOW_COMMENTS_SIDE_PANEL) \
   E(kActionSidePanelShowCustomizeChrome, IDC_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL) \
   E(kActionSidePanelShowCustomizeChromeFooter) \
   E(kActionSidePanelShowCustomizeChromeToolbar, \
@@ -352,7 +359,6 @@
   E(kActionShowReadingModeKeyboard, IDC_SHOW_READING_MODE_KEYBOARD) \
   E(kActionSidePanelShowReadingList, IDC_READING_LIST_MENU_SHOW_UI) \
   E(kActionSidePanelShowRecordReplay) \
-  E(kActionSidePanelShowSearchCompanion) \
   E(kActionSidePanelShowShoppingInsights) \
   E(kActionSidePanelShowSideSearch) \
   E(kActionSidePanelShowMerchantTrust) \
@@ -364,7 +370,6 @@
   E(kActionForward, IDC_FORWARD) \
   E(kActionNewIncognitoWindow, IDC_NEW_INCOGNITO_WINDOW) \
   E(kActionNewIsolatedWindow, IDC_NEW_ISOLATED_WINDOW) \
-  E(kActionSendSharedTabGroupFeedback, IDC_SEND_SHARED_TAB_GROUP_FEEDBACK) \
   E(kActionShowPasswordManager, IDC_SHOW_PASSWORD_MANAGER) \
   E(kActionShowPaymentMethods, IDC_SHOW_PAYMENT_METHODS) \
   E(kActionShowAddressesBubbleOrPage) \

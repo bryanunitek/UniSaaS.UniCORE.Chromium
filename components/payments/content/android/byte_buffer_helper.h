@@ -10,11 +10,10 @@
 
 #include <vector>
 
-#include "base/android/jni_array.h"
 #include "base/android/jni_bytebuffer.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "mojo/public/cpp/bindings/struct_ptr.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace payments {
 namespace android {
@@ -22,10 +21,9 @@ namespace android {
 // Deserializes a java.nio.ByteBuffer into a native Mojo object. Returns true if
 // deserialization is successful.
 template <typename T>
-bool DeserializeFromJavaByteBuffer(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jbuffer,
-    mojo::StructPtr<T>* out) {
+bool DeserializeFromJavaByteBuffer(JNIEnv* env,
+                                   jni_zero::JavaRef<jobject> jbuffer,
+                                   mojo::StructPtr<T>* out) {
   DCHECK(out);
   base::span<const uint8_t> native_buffer =
       base::android::JavaByteBufferToSpan(env, jbuffer);
@@ -38,7 +36,7 @@ bool DeserializeFromJavaByteBuffer(
 template <typename T>
 bool DeserializeFromJavaByteBufferArray(
     JNIEnv* env,
-    const base::android::JavaRef<jobjectArray>& jbuffers,
+    jni_zero::JavaRef<jobjectArray> jbuffers,
     std::vector<mojo::StructPtr<T>>* out) {
   DCHECK(out);
   out->clear();
@@ -51,18 +49,6 @@ bool DeserializeFromJavaByteBufferArray(
     out->push_back(std::move(data));
   }
   return true;
-}
-
-// Serializes a vector of native Mojo objects into a Java byte[][].
-template <typename T>
-base::android::ScopedJavaLocalRef<jobjectArray>
-SerializeToJavaArrayOfByteArrays(JNIEnv* env,
-                                 const std::vector<mojo::StructPtr<T>>& input) {
-  std::vector<std::vector<uint8_t>> serialized_elements(input.size());
-  for (size_t i = 0; i < input.size(); i++) {
-    serialized_elements[i] = T::Serialize(&input[i]);
-  }
-  return base::android::ToJavaArrayOfByteArray(env, serialized_elements);
 }
 
 }  // namespace android

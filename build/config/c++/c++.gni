@@ -52,14 +52,6 @@ declare_args() {
   # implementations in compiler-rt are outdated, so avoid building them in this
   # case.
   use_llvm_libatomic = !is_apple
-
-  # Unified modules controls whether we unify sysroot, libc++, and builtins
-  # into a single module.
-  use_unified_system_module = true
-}
-
-if (enable_strict_deps) {
-  assert(use_unified_system_module, "strict deps requires unified modules")
 }
 
 use_custom_libcxx =
@@ -101,9 +93,6 @@ declare_args() {
       !(current_os == "ios" && host_os != "mac") &&
       # icecc doesn't handle headers in modulemap config.
       !is_cronet_for_aosp_build && cc_wrapper != "icecc" &&
-      # Due to libc++ headers having different dependencies in different
-      # language modes, see crbug.com/507307601
-      use_cxx23 &&
       # TODO: crbug.com/440481921 - Fix conflicting function types when enabling
       # fuzzer & coverage with modules.
       !(use_clang_coverage && use_libfuzzer) &&

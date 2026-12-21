@@ -57,7 +57,6 @@
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect_conversions.h"
-#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/vector2d.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/skia_paint_util.h"
@@ -275,86 +274,6 @@ BEGIN_METADATA(MediaFoundationRendererErrorMessageView)
 END_METADATA
 
 #endif
-
-// CaptionBubble implementation of BubbleFrameView. This class takes care
-// of making the caption draggable.
-class CaptionBubbleFrameView : public views::BubbleFrameView {
-  METADATA_HEADER(CaptionBubbleFrameView, views::BubbleFrameView)
-
- public:
-  CaptionBubbleFrameView(
-      std::vector<raw_ptr<views::View, DanglingUntriaged>> buttons,
-      raw_ptr<views::ScrollView> scrollable)
-      : views::BubbleFrameView(gfx::Insets(), gfx::Insets()),
-        buttons_(buttons),
-        scrollable_(scrollable) {
-    auto border = std::make_unique<views::BubbleBorder>(
-        views::BubbleBorder::FLOAT, views::BubbleBorder::DIALOG_SHADOW);
-    border->set_rounded_corners(gfx::RoundedCornersF(kCornerRadiusDip));
-    views::BubbleFrameView::SetBubbleBorder(std::move(border));
-  }
-
-  ~CaptionBubbleFrameView() override = default;
-  CaptionBubbleFrameView(const CaptionBubbleFrameView&) = delete;
-  CaptionBubbleFrameView& operator=(const CaptionBubbleFrameView&) = delete;
-
-  // TODO(crbug.com/40119836): This does not work on Linux because the bubble is
-  // not a top-level view, so it doesn't receive events. See crbug.com/1074054
-  // for more about why it doesn't work.
-  int NonClientHitTest(const gfx::Point& point) override {
-    // Outside of the window bounds, do nothing.
-    if (!bounds().Contains(point)) {
-      return HTNOWHERE;
-    }
-
-    // |point| is in coordinates relative to CaptionBubbleFrameView, i.e.
-    // (0,0) is the upper left corner of this view. Convert it to screen
-    // coordinates to see whether one of the buttons contains this point.
-    // If it is, return HTCLIENT, so that the click is sent through to be
-    // handled by CaptionBubble::BubblePressed().
-    gfx::Point point_in_screen =
-        GetBoundsInScreen().origin() + gfx::Vector2d(point.x(), point.y());
-    for (views::View* button : buttons_) {
-      // Check `button->GetVisible()` when scrollable is enabled so hidden
-      // footer buttons do not intercept clicks; `!scrollable_` preserves exact
-      // behavior when `kLiveCaptionScrollable` is disabled.
-      if ((!scrollable_ || button->GetVisible()) &&
-          button->GetBoundsInScreen().Contains(point_in_screen)) {
-        return HTCLIENT;
-      }
-    }
-
-    // Only return HTCLIENT for the visible scrollbar so that the text area
-    // remains HTCAPTION and the bubble can still be dragged by its body (mouse
-    // wheel and trackpad scroll events still reach the ScrollView).
-    if (scrollable_ && scrollable_->GetVisible() &&
-        scrollable_->vertical_scroll_bar()->GetVisible() &&
-        scrollable_->vertical_scroll_bar()->layer() &&
-        scrollable_->vertical_scroll_bar()->layer()->opacity() > 0.0f &&
-        scrollable_->vertical_scroll_bar()->GetBoundsInScreen().Contains(
-            point_in_screen)) {
-      return HTCLIENT;
-    }
-
-    // Ensure it's within the BubbleFrameView. This takes into account the
-    // rounded corners and drop shadow of the BubbleBorder.
-    int hit = views::BubbleFrameView::NonClientHitTest(point);
-
-    // After BubbleFrameView::NonClientHitTest processes the bubble-specific
-    // hits such as the rounded corners, it checks hits to the bubble's client
-    // view. Any hits to ClientFrameView::NonClientHitTest return HTCLIENT or
-    // HTNOWHERE. Override these to return HTCAPTION in order to make the
-    // entire widget draggable.
-    return (hit == HTCLIENT || hit == HTNOWHERE) ? HTCAPTION : hit;
-  }
-
- private:
-  const Views buttons_;
-  const raw_ptr<views::ScrollView> scrollable_;
-};
-
-BEGIN_METADATA(CaptionBubbleFrameView)
-END_METADATA
 
 #if defined(NEED_FOCUS_FOR_ACCESSIBILITY)
 // A helper class to the CaptionBubbleLabel which observes AXMode changes and
@@ -830,7 +749,7 @@ CaptionBubble::CaptionBubble(
     base::OnceClosure destroyed_callback,
     base::RepeatingClosure live_caption_language_changed_callback)
     : views::BubbleDialogDelegateView(nullptr,
-                                      views::BubbleBorder::TOP_LEFT,
+                                      views::BubbleBorder::FLOAT,
                                       views::BubbleBorder::DIALOG_SHADOW,
                                       true),
       caption_bubble_settings_(caption_bubble_settings),
@@ -848,6 +767,10 @@ CaptionBubble::CaptionBubble(
   SetShowTitle(false);
   SetTitle(IDS_LIVE_CAPTION_BUBBLE_TITLE);
   set_has_parent(false);
+  // Prevent Escape from closing the bubble.
+  SetCancelCallbackWithClose(base::BindRepeating([]() { return false; }));
+  set_corner_radius(kCornerRadiusDip);
+  set_frame_margins({.title = gfx::Insets(), .footnote = gfx::Insets()});
 
   controls_animation_.SetSlideDuration(kAnimationDuration);
   controls_animation_.SetTweenType(gfx::Tween::LINEAR);
@@ -943,42 +866,39 @@ void CaptionBubble::Init() {
 
 #if BUILDFLAG(IS_WIN)
   // Define an error message that will be displayed in the caption bubble if the
-  // renderer is using hardware-based decryption.
-  auto media_foundation_renderer_error_message =
-      std::make_unique<views::View>();
-  media_foundation_renderer_error_message
+  // media renderer is unsupported by Live Caption.
+  auto unsupported_renderer_error_message = std::make_unique<views::View>();
+  unsupported_renderer_error_message
       ->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets(),
           kErrorMessageBetweenChildSpacingDip))
       ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStart);
-  media_foundation_renderer_error_message->SetVisible(false);
-  auto media_foundation_renderer_error_icon =
-      std::make_unique<views::ImageView>();
-  auto media_foundation_renderer_error_text =
+  unsupported_renderer_error_message->SetVisible(false);
+  auto unsupported_renderer_error_icon = std::make_unique<views::ImageView>();
+  auto unsupported_renderer_error_text =
       std::make_unique<MediaFoundationRendererErrorMessageView>(this);
-  media_foundation_renderer_error_text->SetAutoColorReadabilityEnabled(false);
-  media_foundation_renderer_error_text->SetSubpixelRenderingEnabled(false);
-  media_foundation_renderer_error_text->SetFocusBehavior(FocusBehavior::ALWAYS);
-  media_foundation_renderer_error_text->SetTextContext(
+  unsupported_renderer_error_text->SetAutoColorReadabilityEnabled(false);
+  unsupported_renderer_error_text->SetSubpixelRenderingEnabled(false);
+  unsupported_renderer_error_text->SetFocusBehavior(FocusBehavior::ALWAYS);
+  unsupported_renderer_error_text->SetTextContext(
       views::style::CONTEXT_DIALOG_BODY_TEXT);
 
   // Make the whole text view behave as a link for accessibility.
-  media_foundation_renderer_error_text->GetViewAccessibility().SetRole(
+  unsupported_renderer_error_text->GetViewAccessibility().SetRole(
       ax::mojom::Role::kLink);
 
   const std::u16string link =
       l10n_util::GetStringUTF16(IDS_LIVE_CAPTION_BUBBLE_CONTENT_SETTINGS);
 
-  media_foundation_renderer_error_text->SetText(l10n_util::GetStringFUTF16(
+  unsupported_renderer_error_text->SetText(l10n_util::GetStringFUTF16(
       IDS_LIVE_CAPTION_BUBBLE_MEDIA_FOUNDATION_RENDERER_ERROR, link));
 
-  auto media_foundation_renderer_error_checkbox =
-      std::make_unique<views::Checkbox>(
-          l10n_util::GetStringUTF16(
-              IDS_LIVE_CAPTION_BUBBLE_MEDIA_FOUNDATION_RENDERER_ERROR_CHECKBOX),
-          base::BindRepeating(
-              &CaptionBubble::MediaFoundationErrorCheckboxPressed,
-              base::Unretained(this)));
+  auto unsupported_renderer_error_checkbox = std::make_unique<views::Checkbox>(
+      l10n_util::GetStringUTF16(
+          IDS_LIVE_CAPTION_BUBBLE_MEDIA_FOUNDATION_RENDERER_ERROR_CHECKBOX),
+      base::BindRepeating(
+          &CaptionBubble::UnsupportedRendererErrorCheckboxPressed,
+          base::Unretained(this)));
 #endif
 
   base::RepeatingClosure expand_or_collapse_callback = base::BindRepeating(
@@ -1037,23 +957,22 @@ void CaptionBubble::Init() {
       content_container->AddChildView(std::move(generic_error_message));
 
 #if BUILDFLAG(IS_WIN)
-  media_foundation_renderer_error_icon_ =
-      media_foundation_renderer_error_message->AddChildView(
-          std::move(media_foundation_renderer_error_icon));
+  unsupported_renderer_error_icon_ =
+      unsupported_renderer_error_message->AddChildView(
+          std::move(unsupported_renderer_error_icon));
 
   auto inner_box_layout = std::make_unique<views::BoxLayoutView>();
   inner_box_layout->SetOrientation(views::BoxLayout::Orientation::kVertical);
   inner_box_layout->SetBetweenChildSpacing(
       views::LayoutProvider::Get()->GetDistanceMetric(
           views::DISTANCE_UNRELATED_CONTROL_VERTICAL));
-  media_foundation_renderer_error_text_ = inner_box_layout->AddChildView(
-      std::move(media_foundation_renderer_error_text));
-  media_foundation_renderer_error_checkbox_ = inner_box_layout->AddChildView(
-      std::move(media_foundation_renderer_error_checkbox));
-  media_foundation_renderer_error_message->AddChildView(
-      std::move(inner_box_layout));
-  media_foundation_renderer_error_message_ = content_container->AddChildView(
-      std::move(media_foundation_renderer_error_message));
+  unsupported_renderer_error_text_ = inner_box_layout->AddChildView(
+      std::move(unsupported_renderer_error_text));
+  unsupported_renderer_error_checkbox_ = inner_box_layout->AddChildView(
+      std::move(unsupported_renderer_error_checkbox));
+  unsupported_renderer_error_message->AddChildView(std::move(inner_box_layout));
+  unsupported_renderer_error_message_ = content_container->AddChildView(
+      std::move(unsupported_renderer_error_message));
 #endif
 
   expand_button_ = content_container->AddChildView(std::move(expand_button));
@@ -1242,18 +1161,55 @@ bool CaptionBubble::ShouldShowCloseButton() const {
   return false;
 }
 
-std::unique_ptr<views::FrameView> CaptionBubble::CreateFrameView(
-    views::Widget* widget) {
-  std::vector<raw_ptr<views::View, DanglingUntriaged>> buttons = GetButtons();
+void CaptionBubble::AddedToWidget() {
+  views::BubbleDialogDelegateView::AddedToWidget();
   caption_bubble_event_observer_ =
-      std::make_unique<CaptionBubbleEventObserver>(this, widget);
+      std::make_unique<CaptionBubbleEventObserver>(this, GetWidget());
+  GetBubbleFrameView()->set_non_client_hit_test_callback(base::BindRepeating(
+      &CaptionBubble::NonClientHitTest, base::Unretained(this)));
+}
 
+// TODO(crbug.com/40119836): This does not work on Linux because the bubble is
+// not a top-level view, so it doesn't receive events. See crbug.com/1074054
+// for more about why it doesn't work.
+int CaptionBubble::NonClientHitTest(const gfx::Point& point) {
+  // `point` is in coordinates relative to BubbleFrameView, i.e. (0, 0) is the
+  // upper left corner of the frame view. Convert it to screen coordinates to
+  // see whether one of the buttons contains this point. If it is, return
+  // HTCLIENT so the click is sent through to the button.
+  gfx::Point point_in_screen =
+      GetBubbleFrameView()->GetBoundsInScreen().origin() +
+      gfx::Vector2d(point.x(), point.y());
+  std::vector<raw_ptr<views::View, DanglingUntriaged>> buttons = GetButtons();
   if (IsScrollabilityEnabled()) {
     buttons.emplace_back(jump_to_bottom_button_.get());
   }
-  auto frame = std::make_unique<CaptionBubbleFrameView>(buttons, scrollable_);
-  frame_ = frame.get();
-  return frame;
+  for (views::View* button : buttons) {
+    // Check `button->GetVisible()` when scrollable is enabled so hidden footer
+    // buttons do not intercept clicks; `!scrollable_` preserves exact behavior
+    // when `kLiveCaptionScrollable` is disabled.
+    if ((!scrollable_ || button->GetVisible()) &&
+        button->GetBoundsInScreen().Contains(point_in_screen)) {
+      return HTCLIENT;
+    }
+  }
+
+  // Only return HTCLIENT for the visible scrollbar so that the text area
+  // remains HTCAPTION and the bubble can still be dragged by its body (mouse
+  // wheel and trackpad scroll events still reach the ScrollView).
+  if (scrollable_ && scrollable_->GetVisible() &&
+      scrollable_->vertical_scroll_bar()->GetVisible() &&
+      scrollable_->vertical_scroll_bar()->layer() &&
+      scrollable_->vertical_scroll_bar()->layer()->opacity() > 0.0f &&
+      scrollable_->vertical_scroll_bar()->GetBoundsInScreen().Contains(
+          point_in_screen)) {
+    return HTCLIENT;
+  }
+
+  // BubbleFrameView already handles points outside the rounded contents bounds
+  // before invoking this callback. Return HTCAPTION so the entire bubble body
+  // remains draggable.
+  return HTCAPTION;
 }
 
 void CaptionBubble::OnWidgetActivationChanged(views::Widget* widget,
@@ -1546,13 +1502,12 @@ void CaptionBubble::OnErrorChanged(
   UpdateScrollControlsVisibility();
 
 #if BUILDFLAG(IS_WIN)
-  if (error_type ==
-      CaptionBubbleErrorType::kMediaFoundationRendererUnsupported) {
-    media_foundation_renderer_error_message_->SetVisible(has_error);
+  if (error_type == CaptionBubbleErrorType::kExternalAudioRendererUnsupported) {
+    unsupported_renderer_error_message_->SetVisible(has_error);
     generic_error_message_->SetVisible(false);
   } else {
     generic_error_message_->SetVisible(has_error);
-    media_foundation_renderer_error_message_->SetVisible(false);
+    unsupported_renderer_error_message_->SetVisible(false);
   }
 #else
   generic_error_message_->SetVisible(has_error);
@@ -1707,10 +1662,10 @@ void CaptionBubble::SetTextSizeAndFontFamily() {
                 kErrorImageSizeDip * textScaleFactor));
 
 #if BUILDFLAG(IS_WIN)
-  media_foundation_renderer_error_icon_->SetImageSize(
+  unsupported_renderer_error_icon_->SetImageSize(
       gfx::Size(kErrorImageSizeDip, kErrorImageSizeDip));
-  media_foundation_renderer_error_text_->SizeToFit(
-      kMaxWidthDip * textScaleFactor - kSidePaddingDip * 2);
+  unsupported_renderer_error_text_->SizeToFit(kMaxWidthDip * textScaleFactor -
+                                              kSidePaddingDip * 2);
 #endif
 }
 
@@ -1768,32 +1723,29 @@ void CaptionBubble::SetTextColor() {
       l10n_util::GetStringUTF16(IDS_LIVE_CAPTION_BUBBLE_CONTENT_SETTINGS),
       &offset);
 
-  media_foundation_renderer_error_text_->ClearStyleRanges();
+  unsupported_renderer_error_text_->ClearStyleRanges();
   views::StyledLabel::RangeStyleInfo error_message_style;
   error_message_style.override_color = primary_color;
-  media_foundation_renderer_error_text_->AddStyleRange(gfx::Range(0, offset),
-                                                       error_message_style);
+  unsupported_renderer_error_text_->AddStyleRange(gfx::Range(0, offset),
+                                                  error_message_style);
 
   views::StyledLabel::RangeStyleInfo link_style =
       views::StyledLabel::RangeStyleInfo::CreateForLink(
           base::BindRepeating(&CaptionBubble::OnContentSettingsLinkClicked,
                               base::Unretained(this)));
   link_style.override_color = ui::kColorLiveCaptionBubbleLink;
-  media_foundation_renderer_error_text_->AddStyleRange(
+  unsupported_renderer_error_text_->AddStyleRange(
       gfx::Range(offset, offset + link.length()), link_style);
 
-  media_foundation_renderer_error_text_->AddStyleRange(
+  unsupported_renderer_error_text_->AddStyleRange(
       gfx::Range(offset + link.length(), text.length()), error_message_style);
-  media_foundation_renderer_error_icon_->SetImage(
-      ui::ImageModel::FromVectorIcon(features::IsRoundedIconsEnabled()
-                                         ? vector_icons::kErrorIcon
-                                         : vector_icons::kErrorOutlineOldIcon,
-                                     primary_color));
-  media_foundation_renderer_error_checkbox_->SetEnabledTextColors(
-      primary_color);
-  media_foundation_renderer_error_checkbox_->SetTextSubpixelRenderingEnabled(
-      false);
-  media_foundation_renderer_error_checkbox_->SetCheckedIconImageColor(
+  unsupported_renderer_error_icon_->SetImage(ui::ImageModel::FromVectorIcon(
+      features::IsRoundedIconsEnabled() ? vector_icons::kErrorIcon
+                                        : vector_icons::kErrorOutlineOldIcon,
+      primary_color));
+  unsupported_renderer_error_checkbox_->SetEnabledTextColors(primary_color);
+  unsupported_renderer_error_checkbox_->SetTextSubpixelRenderingEnabled(false);
+  unsupported_renderer_error_checkbox_->SetCheckedIconImageColor(
       color_provider->GetColor(ui::kColorLiveCaptionBubbleCheckbox));
 #endif
   views::SetImageFromVectorIconWithColor(
@@ -1962,11 +1914,11 @@ void CaptionBubble::UpdateContentSize() {
   translation_view_wrapper_->UpdateContentSize();
 
 #if BUILDFLAG(IS_WIN)
-  // The Media Foundation renderer error message should not scale with the
-  // user's caption style preference.
-  if (HasMediaFoundationError()) {
+  // The unsupported renderer error message should not scale with the user's
+  // caption style preference.
+  if (HasUnsupportedRendererError()) {
     width = kMaxWidthDip;
-    content_height = media_foundation_renderer_error_message_
+    content_height = unsupported_renderer_error_message_
                          ->GetPreferredSize(
                              views::SizeBounds(width - kSidePaddingDip * 2, {}))
                          .height();
@@ -2050,18 +2002,18 @@ void CaptionBubble::Hide() {
   LogSessionEvent(SessionEvent::kStreamEnded);
 }
 
-void CaptionBubble::MediaFoundationErrorCheckboxPressed() {
+void CaptionBubble::UnsupportedRendererErrorCheckboxPressed() {
 #if BUILDFLAG(IS_WIN)
   error_silenced_callback_.Run(
-      CaptionBubbleErrorType::kMediaFoundationRendererUnsupported,
-      media_foundation_renderer_error_checkbox_->GetChecked());
+      CaptionBubbleErrorType::kExternalAudioRendererUnsupported,
+      unsupported_renderer_error_checkbox_->GetChecked());
 #endif
 }
 
-bool CaptionBubble::HasMediaFoundationError() {
+bool CaptionBubble::HasUnsupportedRendererError() const {
   return (model_ && model_->HasError() &&
           model_->ErrorType() ==
-              CaptionBubbleErrorType::kMediaFoundationRendererUnsupported);
+              CaptionBubbleErrorType::kExternalAudioRendererUnsupported);
 }
 
 void CaptionBubble::LogSessionEvent(SessionEvent event) {

@@ -128,6 +128,7 @@ Pentru mai multe setări care folosesc date pentru a-ți îmbunătăți experien
 <translation id="1437543266176261764">Rulează în <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Alege un dispozitiv</translation>
 <translation id="1455845192930279203">Vrei să descarci oricum <ph name="FILE_NAME" /> (<ph name="FILE_SIZE" />) de pe <ph name="DOWNLOAD_DOMAIN" />?</translation>
+<translation id="1458392174670503936">Personalizează Chrome și ia-l cu tine</translation>
 <translation id="1460751212339734034">Economisește timp, tastează mai puțin</translation>
 <translation id="146522654774760805">Parole și completare automată</translation>
 <translation id="1466383950273130737">Alege limba pentru Chrome</translation>
@@ -202,7 +203,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="1779766957982586368">Închide fereastra</translation>
 <translation id="1780023393214832643">Parolele s-au salvat pentru <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Ascunde întotdeauna</translation>
-<translation id="1791662854739702043">Instalat</translation>
 <translation id="1792959175193046959">Schimbă oricând locația de descărcare prestabilită</translation>
 <translation id="1796666869097395659">Minimizează fila pentru a reveni la ea mai târziu</translation>
 <translation id="1799920918471566157">Sfaturi pentru Chrome</translation>
@@ -298,6 +298,7 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="2158475082070321257">Copiază linkul către textul evidențiat</translation>
 <translation id="2163089732491971196">Pentru a folosi și a salva datele Chrome în Contul Google, introdu expresia de acces</translation>
 <translation id="2164015935042801524">Dă clic dreapta aici pentru a afișa filele pe verticală</translation>
+<translation id="216428714472334158">Întreabă Gemini orice, acum din bara de instrumente</translation>
 <translation id="2166228530126694506">Versiunea <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Descrierile imaginilor sunt dezactivate</translation>
 <translation id="2172905120685242547">Închizi fereastra?</translation>
@@ -422,7 +423,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) va pierde imediat accesul la grupul de file <ph name="GROUP_NAME" /> și nu va mai putea să interacționeze cu tine în serviciile Google.</translation>
 <translation id="2581165646603367611">Astfel, vor fi șterse cookie-urile, memoria cache și alte date ale site-urilor pe care Chrome nu le consideră importante.</translation>
 <translation id="2587052924345400782">Este disponibilă o versiune mai nouă</translation>
-<translation id="2593272815202181319">Un singur spațiu</translation>
 <translation id="2604138917550693049">Caută imaginea cu Google Lens</translation>
 <translation id="2604446170045642109">Poți să dezactivezi tema întunecată pentru site-uri din setări.</translation>
 <translation id="2605017215201958293">Ascultă pagina cu AI</translation>
@@ -700,7 +700,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="3737319253362202215">Setări de traducere</translation>
 <translation id="3738139272394829648">Atinge pentru a căuta</translation>
 <translation id="3739455665973395693">Nu există parole compromise în Contul Google</translation>
-<translation id="3739899004075612870">Marcat în <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Asigură-te că ai încredere în acest site</translation>
 <translation id="3740525748616366977">Căutarea vocală nu este disponibilă pe acest dispozitiv</translation>
 <translation id="3749289110408117711">Nume de fișier</translation>
@@ -722,12 +721,10 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="3810973564298564668">Gestionează</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> descărcări șterse</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Atașează fișiere</translation>
 <translation id="38243391581572867">Lens nu este disponibil în acest cont.</translation>
 <translation id="38258275871320156">Disponibilă numai pentru ferestre mici</translation>
 <translation id="3826529618131025925">Foaia din partea de jos cu ajutor și instrucțiuni pentru activarea notificărilor cu sfaturi</translation>
 <translation id="3845098929839618392">Deschide într-o filă incognito</translation>
-<translation id="3847319713229060696">Contribuie la îmbunătățirea securității pe web pentru toți utilizatorii</translation>
 <translation id="385051799172605136">Înapoi</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> încorporează conținut de la <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Confirmă dacă acesta este un furnizor valid sau încearcă din nou mai târziu</translation>
@@ -747,7 +744,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, filă selectată cu sunetul dezactivat</translation>
 <translation id="3911609878849982353">Se sortează de la Z la A</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> este activă</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">din ultimele 4 săptămâni</translation>
 <translation id="393697183122708255">Nu există căutare vocală activată</translation>
 <translation id="3941718885865495207">Opțiunea de activare pentru Chrome Finds este în foaia din partea de jos</translation>
@@ -782,7 +778,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> filă standard cu activitate nouă în grupurile de file comune}few{<ph name="TABS_COUNT_MANY" /> file standard cu activitate nouă în grupurile de file comune}other{<ph name="TABS_COUNT_MANY" /> de file standard cu activitate nouă în grupurile de file comune}}</translation>
 <translation id="405365679581583349">Actualizează serviciile Google Play</translation>
 <translation id="405399507749852140">Primește alerte dacă prețul scade pe orice site</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Informații juridice</translation>
 <translation id="4072805772816336153">Încearcă din nou mai târziu</translation>
 <translation id="4084682180776658562">Marcaj</translation>
@@ -791,7 +786,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="4095146165863963773">Ștergi datele aplicației?</translation>
 <translation id="4095483462103784441">Creează un nou grup de file</translation>
 <translation id="4098552968111329864">Pentru a-ți proteja activitatea în Chrome, organizația ta va putea să vadă sau să gestioneze anumite informații când te conectezi la Chrome</translation>
-<translation id="4105527135143631701">S-a deschis actualizarea Managerului de parole Google</translation>
 <translation id="4107207375883769436">Organizația ta poate avea nevoie să vadă și să gestioneze datele de navigare din profilul tău de serviciu, cum ar fi istoricul de navigare și parolele</translation>
 <translation id="4112868928070921050">Acordă consimțământul pentru conectarea Google Workspace la serviciile de Căutare</translation>
 <translation id="4113030288477039509">Gestionat de administratorul tău</translation>
@@ -807,7 +801,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="4150903149492129817">Previzualizează noul aspect al browserului Chrome, creat pentru confort</translation>
 <translation id="4162867837470729563">Lista cu opțiuni de permitere a accesului la înălțimea completă.</translation>
 <translation id="4165077084524712774">Mai multe instrumente</translation>
-<translation id="4169156312706405526">Atașează fișiere din Drive</translation>
 <translation id="4170577491341606575">Se preiau elementele\u2026</translation>
 <translation id="4172051516777682613">Afișați întotdeauna</translation>
 <translation id="4176838562184310003">Chrome nu s-a închis corect și poate încerca să restabilească ferestrele și filele pierdute. Unele ferestre pot fi minimizate când se restabilesc.</translation>
@@ -862,7 +855,9 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="4320177379694898372">Nu există conexiune la internet</translation>
 <translation id="4326079409704643112">Pentru a folosi și a salva datele Chrome în Contul Google, confirmă-ți identitatea</translation>
 <translation id="4335835283689002019">Navigarea sigură este dezactivată</translation>
+<translation id="4340891501470176587">Conectează-te la Chrome pentru a accesa marcajele, parolele și altele pe toate dispozitivele tale</translation>
 <translation id="4343250402091037179">Pentru a căuta un anumit site sau o anumită parte din Chrome, introdu comanda rapidă respectivă în bara de adrese, urmată de comanda rapidă de la tastatură preferată.</translation>
+<translation id="4349691813584114052">Nu se pot redeschide filele</translation>
 <translation id="4351244548802238354">Închide caseta de dialog</translation>
 <translation id="4352287748243729941">Folosești parola <ph name="PROVIDER" />?</translation>
 <translation id="4355272626458588338">Poți să revii la o pagină importantă adăugând un marcaj</translation>
@@ -902,7 +897,6 @@ Numai un utilizator care deține expresia ta de acces îți poate citi datele cr
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{Un marcaj}few{# marcaje}other{# de marcaje}}</translation>
 <translation id="4464892890754749268">Șterge istoricul de navigare cu o singură atingere</translation>
 <translation id="4478161224666880173">Poți folosi contul <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> pe acest site. Pentru a continua, conectează-te la <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Se instalează <ph name="MODULE" /> pentru Chrome…</translation>
 <translation id="4487967297491345095">Toate datele aplicației Chrome vor fi șterse definitiv. Sunt incluse toate fișierele, setările, conturile, bazele de date etc.</translation>
 <translation id="4494806687727322324">Salvarea parolelor a fost activată de administrator</translation>
 <translation id="4508528996305412043">Meniul cardului din feed este deschis</translation>
@@ -931,7 +925,6 @@ Contul Google poate să ofere alte forme ale istoricului de navigare, cum ar fi 
 <translation id="4592634244097223647">Întreabă Google despre această imagine</translation>
 <translation id="4594952190837476234">Această pagină offline este din data de <ph name="CREATION_TIME" /> și poate fi diferită de versiunea online.</translation>
 <translation id="4595237294768457124">Deschide o pagină Filă nouă</translation>
-<translation id="4595276580892809760">Atașează imagini din galerie</translation>
 <translation id="4595805675102978678">Eroare de Cont Google</translation>
 <translation id="4599585406846903742">Afișare cu o pagină</translation>
 <translation id="4601095002996233687">Scanări detaliate pentru descărcările suspecte.</translation>
@@ -1006,7 +999,6 @@ Contul Google poate să ofere alte forme ale istoricului de navigare, cum ar fi 
 <translation id="4850886885716139402">Afișează</translation>
 <translation id="4860895144060829044">Apelează</translation>
 <translation id="4864369630010738180">Se conectează...</translation>
-<translation id="4866368707455379617">Nu se poate instala <ph name="MODULE" /> pentru Chrome</translation>
 <translation id="4875775213178255010">Sugestii de conținut</translation>
 <translation id="4876880121961092787">Ascunde bara de marcaje</translation>
 <translation id="4877678010818027629">Intră în modul incognito</translation>
@@ -1261,7 +1253,6 @@ Contul Google poate să ofere alte forme ale istoricului de navigare, cum ar fi 
 <translation id="5865733239029070421">Trimite automat statistici de utilizare și rapoarte de blocare la Google</translation>
 <translation id="5869522115854928033">Parole salvate</translation>
 <translation id="5870416898561279542">Filele și grupurile dublură sau cele nefolosite timp de <ph name="DAYS_INACTIVE" /> zile sunt mutate aici<ph name="AUTODELETE_SECTION" />. Poți modifica oricând opțiunea din <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Conectează-te pentru a-ți accesa datele pe toate dispozitivele și a-ți personaliza experiența.</translation>
 <translation id="5885378508678660271">Notificări <ph name="SEPARATOR" /> Chrome a eliminat aceste permisiuni deoarece site-ul este periculos</translation>
 <translation id="5895138241574237353">Reîncepe</translation>
 <translation id="5896944002928653773">Foaia din partea de jos cu clauza de declinare a responsabilității privind semnalele de companie este închisă</translation>
@@ -1291,7 +1282,6 @@ Contul Google poate să ofere alte forme ale istoricului de navigare, cum ar fi 
 <translation id="6022659036123304283">Personalizează Chrome</translation>
 <translation id="6023820583797130428">Deschide meniul pentru a reveni</translation>
 <translation id="6026538407078977628">Extinde pe ecran complet</translation>
-<translation id="6027619584715411062">Conectează-te pentru a-ți accesa marcajele, parolele și alte lucruri pe toate dispozitivele tale.</translation>
 <translation id="6039379616847168523">Accesează fila următoare</translation>
 <translation id="6040143037577758943">Închide</translation>
 <translation id="604124094241169006">Automat</translation>
@@ -1475,7 +1465,6 @@ De exemplu, unele site-uri pot răspunde la această solicitare afișând anunț
 <translation id="6636623428211296678">Explorează mai multe dintre setările de mai jos sau finalizează acum</translation>
 <translation id="6637100877383020115">Pentru a contribui la îmbunătățirea aplicației, Chrome trimite date de utilizare și despre erori la Google. <ph name="BEGIN_UMA_LINK" />Gestionează<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Elementele esențiale, direct în bara de instrumente de jos. Poți reveni oricând în <ph name="BEGIN_LINK" />setări<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Atașează file</translation>
 <translation id="6647441008198474441">Adresele URL pe care le accesezi sunt trimise la Google pentru a anticipa site-urile pe care le-ai putea accesa pe viitor</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 și încă <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}few{<ph name="CONTACT_PREVIEW" />\u2026 și încă <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}other{<ph name="CONTACT_PREVIEW" />\u2026 și încă <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}}</translation>
 <translation id="6659594942844771486">Filă</translation>
@@ -1522,7 +1511,6 @@ De exemplu, unele site-uri pot răspunde la această solicitare afișând anunț
 <translation id="6815692190508268848">Preferințele pentru aspect au fost aplicate</translation>
 <translation id="6817747507826986771">Distribuie rapid pagina. Pentru a edita comanda rapidă, atinge-o lung.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Actualizarea despre Managerul de parole Google s-a închis</translation>
 <translation id="6824933543577433709">Foaia din partea de jos pentru activitatea recentă este închisă</translation>
 <translation id="6828070228333235514">Nu mai urmări prețul</translation>
 <translation id="6830728435402077660">Nesecurizată</translation>
@@ -1577,6 +1565,7 @@ De exemplu, unele site-uri pot răspunde la această solicitare afișând anunț
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Dispozitiv</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Vezi <ph name="TABS_COUNT_ONE" /> filă cu activitate nouă în grupurile de file folosite în comun}few{Vezi <ph name="TABS_COUNT_MANY" /> file cu activitate nouă în grupurile de file folosite în comun}other{Vezi <ph name="TABS_COUNT_MANY" /> de file cu activitate nouă în grupurile de file folosite în comun}}</translation>
+<translation id="6970220839340059505">Nu se poate redeschide fila</translation>
 <translation id="6971555615916967190">Preferințele pentru modul de lectură s-au deschis la jumătate din înălțime</translation>
 <translation id="6971862865055170158">Nu aproba</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, filă nouă sau actualizată</translation>
@@ -1928,7 +1917,6 @@ Pentru a modifica această setare, <ph name="BEGIN_LINK" />șterge datele Chrome
 <translation id="8236917170563564587">Distribuie această filă</translation>
 <translation id="8243077599929149377">Adaugă-ți numele de utilizator</translation>
 <translation id="8244387390464017490">Personalizează Fila nouă</translation>
-<translation id="8244444485683708655">Atașează o fotografie din galeria camerei</translation>
 <translation id="8250920743982581267">Documente</translation>
 <translation id="8254205582828322729">Atinge Salvează pentru a folosi cu ușurință această parolă data viitoare când te conectezi</translation>
 <translation id="8257429805444572809">Te-ai dezabonat de la <ph name="DOMAIN" /></translation>
@@ -2025,7 +2013,6 @@ Pentru a modifica această setare, <ph name="BEGIN_LINK" />șterge datele Chrome
 <translation id="8570677896027847510">Fișierul nu se poate descărca în siguranță</translation>
 <translation id="8571213806525832805">Ultimele 4 săptămâni</translation>
 <translation id="8580435650274205305">Data expirării, obligatorie</translation>
-<translation id="8584698523080138290">Ia-ți browserul Chrome cu tine</translation>
 <translation id="8585103689515290060">Servicii de completare automată</translation>
 <translation id="8586116786993312006">Atinge pentru a șterge datele de navigare din Chrome</translation>
 <translation id="859046281437143747">Urmărește prețul de la butonul Mai multe opțiuni</translation>
@@ -2101,12 +2088,10 @@ Pentru a modifica această setare, <ph name="BEGIN_LINK" />șterge datele Chrome
 <translation id="8866771569205959287">Limbi preferate, traduceri</translation>
 <translation id="886968456388055613">Filtrează după cine a navigat</translation>
 <translation id="8872506776304248286">Deschide în aplicație</translation>
-<translation id="8876112961028111440">Conectează-te pentru a-ți accesa marcajele, parolele, informațiile de completare automată și altele pe toate dispozitivele.</translation>
 <translation id="8880275451109933094">Afișare cu două pagini</translation>
 <translation id="8890668505403261809">Caută în filele incognito</translation>
 <translation id="8892234476517513962">Te-ai conectat deja</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, filă incognito de înregistrare selectată</translation>
-<translation id="8898822736010347272">Trimite la Google adrese URL ale unor pagini pe care le accesezi, informații despre sistem limitate și o parte din conținutul paginii pentru a identifica amenințările noi și a proteja toți utilizatorii de pe web.</translation>
 <translation id="8903921497873541725">Mărește</translation>
 <translation id="8909135823018751308">Trimite…</translation>
 <translation id="8918299437379122615">Trimite linkul spre pagina cu rezultatele căutării pentru: <ph name="SEARCH_QUERY" />. Sursă: <ph name="PAGE_URL" /></translation>

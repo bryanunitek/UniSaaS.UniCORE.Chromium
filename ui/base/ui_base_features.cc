@@ -109,6 +109,24 @@ BASE_FEATURE(kAlphaInsteadOfCATransaction, base::FEATURE_ENABLED_BY_DEFAULT);
 // detect when a window becomes visible during space transition gestures before
 // the active space changes.
 BASE_FEATURE(kDetectSpaceChangeViaOcclusion, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// On macOS 27+, sends touchscreen input on web content through Chromium's
+// touch and gesture pipeline instead of AppKit's mouse emulation.
+BASE_FEATURE(kMacDirectTouchEvents, base::FEATURE_DISABLED_BY_DEFAULT);
+
+namespace {
+bool g_ignore_macos_version_for_direct_touch = false;
+}  // namespace
+
+bool IsMacDirectTouchEventsEnabled() {
+  return (base::mac::MacOSMajorVersion() >= 27 ||
+          g_ignore_macos_version_for_direct_touch) &&
+         base::FeatureList::IsEnabled(kMacDirectTouchEvents);
+}
+
+base::AutoReset<bool> IgnoreMacOSVersionForMacDirectTouchEventsForTesting() {
+  return base::AutoReset<bool>(&g_ignore_macos_version_for_direct_touch, true);
+}
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -403,25 +421,6 @@ bool IsSwipeToMoveCursorEnabled() {
   return enabled;
 }
 
-BASE_FEATURE(kVariableRefreshRateAvailable, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kEnableVariableRefreshRate, base::FEATURE_DISABLED_BY_DEFAULT);
-bool IsVariableRefreshRateEnabled() {
-  if (base::FeatureList::IsEnabled(kEnableVariableRefreshRateAlwaysOn)) {
-    return true;
-  }
-
-  // Special default case for devices with inverted default behavior, indicated
-  // by |kVariableRefreshRateAvailable|. If |kEnableVariableRefreshRate| is not
-  // overridden, then VRR is enabled by default.
-  if (!(base::FeatureList::GetInstance() &&
-        base::FeatureList::GetInstance()->IsFeatureOverridden(
-            kEnableVariableRefreshRate.name)) &&
-      base::FeatureList::IsEnabled(kVariableRefreshRateAvailable)) {
-    return true;
-  }
-
-  return base::FeatureList::IsEnabled(kEnableVariableRefreshRate);
-}
 BASE_FEATURE(kEnableVariableRefreshRateAlwaysOn,
              base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsVariableRefreshRateAlwaysOn() {
@@ -550,6 +549,8 @@ BASE_FEATURE(kColorIdCssStyleSheetOptimization,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kColorIdCssStyleSheetCache, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kWebUIVersionedColorsCss, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kOmitNativeFrameOnShadowlessMenus,
              base::FEATURE_DISABLED_BY_DEFAULT);

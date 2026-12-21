@@ -14,9 +14,12 @@ const char kAXBannerClassname[] = "android.accessibility.role.Banner";
 const char kAXButtonClassname[] = "android.widget.Button";
 const char kAXCheckBoxClassname[] = "android.widget.CheckBox";
 const char kAXCheckedTextViewClassname[] = "android.widget.CheckedTextView";
+const char kAXComplementaryClassname[] =
+    "android.accessibility.role.Complementary";
 const char kAXCompoundButtonClassname[] = "android.widget.CompoundButton";
 const char kAXContentInfoClassname[] = "android.accessibility.role.ContentInfo";
 const char kAXDatePickerClassname[] = "android.widget.DatePicker";
+const char kAXDeletionClassname[] = "android.accessibility.role.Deletion";
 const char kAXEditTextClassname[] = "android.widget.EditText";
 const char kAXGridViewClassname[] = "android.widget.GridView";
 const char kAXHorizontalScrollViewClassname[] =
@@ -24,7 +27,10 @@ const char kAXHorizontalScrollViewClassname[] =
 const char kAXImageClassname[] = "android.widget.Image";
 const char kAXImageButtonClassname[] = "android.widget.ImageButton";
 const char kAXImageViewClassname[] = "android.widget.ImageView";
+const char kAXInsertionClassname[] = "android.accessibility.role.Insertion";
 const char kAXListViewClassname[] = "android.widget.ListView";
+const char kAXMainContentClassname[] = "android.accessibility.role.MainContent";
+const char kAXMarkClassname[] = "android.accessibility.role.Mark";
 const char kAXMenuItemClassname[] = "android.view.MenuItem";
 const char kAXMultiAutoCompleteTextViewClassname[] =
     "android.widget.MultiAutoCompleteTextView";

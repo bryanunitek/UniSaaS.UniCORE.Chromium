@@ -595,7 +595,9 @@ TEST_P(FillContentEditableJsTest, FillContentEditableWithChildTags) {
   if (IsParamFeatureEnabled()) {
     EXPECT_NSEQ(is_editable, @YES);
 
-    ExecuteJavaScript(@"document.getElementById('p').focus();");
+    // Focus the editing host: `<p>` is not focusable, so focusing it would
+    // leave `<body>` as the active element.
+    ExecuteJavaScript(@"document.getElementById('ce').focus();");
     // Set selection range to position 6, at the end of the text "Header".
     ExecuteJavaScript(
         @"const sel = window.getSelection();"
@@ -634,7 +636,9 @@ TEST_P(FillContentEditableJsTest, FillNestedContentEditable) {
     EXPECT_NSEQ(is_outer_editable, @YES);
     EXPECT_NSEQ(is_inner_editable, @YES);
 
-    ExecuteJavaScript(@"document.getElementById('inner').focus();");
+    // Focus the outermost editing host: the nested `contenteditable` is not
+    // focusable, so focusing it would leave `<body>` as the active element.
+    ExecuteJavaScript(@"document.getElementById('outer').focus();");
     ExecuteJavaScript(
         @"const sel = window.getSelection();"
         @"const range = document.createRange();"
@@ -735,6 +739,155 @@ TEST_P(FillContentEditableJsTest, FillContentEditableReplaceContent) {
     EXPECT_NSEQ(result, @"Replaced Content");
   } else {
     EXPECT_NSEQ(is_editable, @NO);
+  }
+}
+
+// Tests that `getRootEditableElement` returns the outermost `contenteditable`
+// ancestor, respecting `contenteditable='false'` boundaries.
+TEST_P(FillContentEditableJsTest, GetRootEditableElement) {
+  LoadHtml(@"<div id='plain'>Plain</div>"
+           @"<div id='outer' contenteditable='true'>"
+           @"  <div id='inner' contenteditable='true'>"
+           @"    <b id='child'>Bold</b>"
+           @"  </div>"
+           @"  <div contenteditable='false'>"
+           @"    <div id='isolated' contenteditable='true'>"
+           @"      <span id='isolated_child'>Text</span>"
+           @"    </div>"
+           @"  </div>"
+           @"</div>");
+
+  id plain_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')(document.getElementById('plain'))"
+      @"?.id ?? null;");
+  id child_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')(document.getElementById('child'))"
+      @"?.id ?? null;");
+  id inner_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')(document.getElementById('inner'))"
+      @"?.id ?? null;");
+  id isolated_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')("
+      @"document.getElementById('isolated_child'))?.id ?? null;");
+
+  EXPECT_NSEQ(plain_root, [NSNull null]);
+  if (IsParamFeatureEnabled()) {
+    EXPECT_NSEQ(child_root, @"outer");
+    EXPECT_NSEQ(inner_root, @"outer");
+    EXPECT_NSEQ(isolated_root, @"isolated");
+  } else {
+    EXPECT_NSEQ(child_root, [NSNull null]);
+    EXPECT_NSEQ(inner_root, [NSNull null]);
+    EXPECT_NSEQ(isolated_root, [NSNull null]);
+  }
+}
+
+// Tests that `getRootEditableElement` and `isContentEditable` are resilient to
+// `HTMLFormElement` DOM clobbering via named `parentElement` and
+// `isContentEditable` descendants.
+TEST_P(FillContentEditableJsTest, GetRootEditableElementDomClobbering) {
+  LoadHtml(@"<div id='outer' contenteditable='true'>"
+           @"  <form id='clobbered_parent'>"
+           @"    <fieldset id='child_fieldset' name='parentElement'></fieldset>"
+           @"  </form>"
+           @"</div>"
+           @"<form id='clobbered_editable'>"
+           @"  <input name='isContentEditable'/>"
+           @"  <div id='inner_editable' contenteditable='true'>"
+           @"    <span id='inner_child'>Text</span>"
+           @"  </div>"
+           @"</form>");
+
+  id clobbered_parent_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')("
+      @"document.getElementById('child_fieldset'))?.id ?? null;");
+  id clobbered_form_editable =
+      ExecuteJavaScript(@"__gCrWeb.getRegisteredApi('fill_test_api')."
+                        @"getFunction('isContentEditable')("
+                        @"document.getElementById('clobbered_editable'));");
+  id inner_child_root = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')."
+      @"getFunction('getRootEditableElement')("
+      @"document.getElementById('inner_child'))?.id ?? null;");
+
+  EXPECT_NSEQ(clobbered_form_editable, @NO);
+  if (IsParamFeatureEnabled()) {
+    EXPECT_NSEQ(clobbered_parent_root, @"outer");
+    EXPECT_NSEQ(inner_child_root, @"inner_editable");
+  } else {
+    EXPECT_NSEQ(clobbered_parent_root, [NSNull null]);
+    EXPECT_NSEQ(inner_child_root, [NSNull null]);
+  }
+}
+
+// Tests that `setContentEditableValue(..., /*insertAtCursor=*/true)` refuses to
+// fill when `document.activeElement` is `document.body` (unfocused) or in a
+// separate editing host across a `contenteditable="false"` island.
+TEST_P(FillContentEditableJsTest,
+       FillContentEditableInsertAtCursorRequiresSameRootHost) {
+  LoadHtml(@"<div id='outer' contenteditable='true'>Outer"
+           @"  <div id='island' contenteditable='false'>"
+           @"    <div id='innerHost' contenteditable='true'>Inner</div>"
+           @"  </div>"
+           @"</div>");
+
+  // Unfocused (`document.activeElement === document.body`) must not fill.
+  ASSERT_NSEQ(ExecuteJavaScript(@"document.activeElement === document.body;"),
+              @YES);
+  id unfocused_filled = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')"
+      @"    .getFunction('setContentEditableValue')("
+      @"        'Injected', document.getElementById('outer'), true);");
+  EXPECT_NSEQ(unfocused_filled, @NO);
+  EXPECT_NSEQ(
+      ExecuteJavaScript(@"document.getElementById('outer').firstChild.data;"),
+      @"Outer  ");
+
+  // Focusing `outer` with an active selection inside it must not allow filling
+  // `innerHost` across the `contenteditable="false"` island.
+  ExecuteJavaScript(
+      @"{ const outer = document.getElementById('outer');"
+      @"  outer.focus();"
+      @"  const sel = window.getSelection();"
+      @"  const range = document.createRange();"
+      @"  range.setStart(outer.firstChild, outer.firstChild.length);"
+      @"  range.setEnd(outer.firstChild, outer.firstChild.length);"
+      @"  sel.removeAllRanges();"
+      @"  sel.addRange(range); }");
+  ASSERT_NSEQ(ExecuteJavaScript(@"document.activeElement?.id;"), @"outer");
+  id cross_island_filled = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')"
+      @"    .getFunction('setContentEditableValue')("
+      @"        'Injected', document.getElementById('innerHost'), true);");
+  EXPECT_NSEQ(cross_island_filled, @NO);
+  EXPECT_NSEQ(
+      ExecuteJavaScript(@"document.getElementById('outer').firstChild.data;"),
+      @"Outer  ");
+  EXPECT_NSEQ(
+      ExecuteJavaScript(@"document.getElementById('innerHost').textContent;"),
+      @"Inner");
+}
+
+// Tests that `getRootEditableElement` stops at `document.body` rather than
+// climbing to `document.documentElement` when `document.designMode` is enabled.
+TEST_P(FillContentEditableJsTest,
+       GetRootEditableElementStopsAtBodyInDesignMode) {
+  LoadHtml(@"<div id='plain'>Plain</div>");
+  ExecuteJavaScript(@"document.designMode = 'on';");
+
+  id is_body = ExecuteJavaScript(
+      @"__gCrWeb.getRegisteredApi('fill_test_api')"
+      @"    .getFunction('getRootEditableElement')("
+      @"        document.getElementById('plain')) === document.body;");
+  if (IsParamFeatureEnabled()) {
+    EXPECT_NSEQ(is_body, @YES);
+  } else {
+    EXPECT_NSEQ(is_body, @NO);
   }
 }
 

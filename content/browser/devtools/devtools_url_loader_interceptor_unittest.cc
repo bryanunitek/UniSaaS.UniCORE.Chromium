@@ -7,15 +7,21 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
+#include "base/check_op.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
+#include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/public/common/child_process_id_util.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_storage_partition.h"
@@ -26,15 +32,22 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/base/auth.h"
+#include "net/base/features.h"
 #include "net/base/ip_address.h"
 #include "net/base/ip_endpoint.h"
+#include "net/base/isolation_info.h"
 #include "net/cookies/cookie_options.h"
+#include "net/cookies/cookie_partition_key.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_status_code.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
 #include "net/url_request/redirect_info.h"
+#include "services/network/public/cpp/header_util.h"
+#include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
+#include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
@@ -44,6 +57,8 @@
 #include "services/network/test/test_url_loader_factory.h"
 #include "services/network/test/test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace content {
 
@@ -61,6 +76,7 @@ class FakeCookieManager : public network::TestCookieManager {
       const net::CookieOptions& cookie_options,
       const net::CookiePartitionKeyCollection& cookie_partition_key_collection,
       GetCookieListCallback callback) override {
+    last_partition_keys_ = cookie_partition_key_collection;
     std::move(callback).Run({}, {});
   }
 
@@ -69,8 +85,14 @@ class FakeCookieManager : public network::TestCookieManager {
     receivers_.Add(this, std::move(receiver));
   }
 
+  const std::optional<net::CookiePartitionKeyCollection>& last_partition_keys()
+      const {
+    return last_partition_keys_;
+  }
+
  private:
   mojo::ReceiverSet<network::mojom::CookieManager> receivers_;
+  std::optional<net::CookiePartitionKeyCollection> last_partition_keys_;
 };
 
 class FakeNetworkContext : public network::TestNetworkContext {
@@ -79,6 +101,8 @@ class FakeNetworkContext : public network::TestNetworkContext {
       mojo::PendingReceiver<network::mojom::CookieManager> receiver) override {
     cookie_manager_.AddReceiver(std::move(receiver));
   }
+
+  const FakeCookieManager& cookie_manager() const { return cookie_manager_; }
 
  private:
   FakeCookieManager cookie_manager_;
@@ -182,7 +206,13 @@ class DevToolsURLLoaderInterceptorTest : public testing::Test {
   };
 
   DevToolsURLLoaderInterceptorTest()
-      : task_environment_(BrowserTaskEnvironment::IO_MAINLOOP) {}
+      : DevToolsURLLoaderInterceptorTest(/*observe_loader_requests=*/false) {}
+
+  // If `observe_loader_requests` is true, the loaders that reach
+  // `target_factory_` record the FollowRedirect() calls they get.
+  explicit DevToolsURLLoaderInterceptorTest(bool observe_loader_requests)
+      : task_environment_(BrowserTaskEnvironment::IO_MAINLOOP),
+        target_factory_(observe_loader_requests) {}
 
   void SetUp() override {
     storage_partition_.set_network_context(&network_context_);
@@ -205,11 +235,13 @@ class DevToolsURLLoaderInterceptorTest : public testing::Test {
   void TearDown() override { interceptor_.reset(); }
 
   mojo::Remote<network::mojom::URLLoaderFactory> CreateFactoryForProcess(
-      int process_id) {
+      int process_id,
+      const DevToolsCookieContext& cookie_context = {}) {
     network::mojom::URLLoaderFactoryOverride devtools_override;
     bool created = interceptor_->CreateProxyForInterception(
         process_id, &storage_partition_, base::UnguessableToken::Create(),
-        /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+        /*is_navigation=*/false, /*is_download=*/false, cookie_context,
+        &devtools_override,
         /*header_client=*/nullptr);
     CHECK(created);
     target_factory_.Clone(
@@ -225,6 +257,13 @@ class DevToolsURLLoaderInterceptorTest : public testing::Test {
     network::ResourceRequest request;
     request.url = url;
     request.method = "GET";
+    return StartRequestAndExpectInterception(factory, request_id, request);
+  }
+
+  StartedLoader StartRequestAndExpectInterception(
+      network::mojom::URLLoaderFactory* factory,
+      int32_t request_id,
+      const network::ResourceRequest& request) {
     return StartAndExpectInterception(
         factory, request_id, network::mojom::kURLLoadOptionNone, request);
   }
@@ -262,14 +301,92 @@ class DevToolsURLLoaderInterceptorTest : public testing::Test {
     target_factory_.WaitForRequest(url);
     CHECK_EQ(1, target_factory_.NumPending());
 
+    ReceiveRedirect(result, redirect_url);
+    return result;
+  }
+
+  std::optional<net::CookiePartitionKeyCollection> InterceptCookieRequest(
+      const DevToolsCookieContext& cookie_context,
+      std::optional<base::UnguessableToken> nonce = std::nullopt) {
+    mojo::Remote<network::mojom::URLLoaderFactory> factory =
+        CreateFactoryForProcess(/*process_id=*/42, cookie_context);
+    network::ResourceRequest request;
+    request.url = GURL("https://example.test/");
+    request.credentials_mode = network::mojom::CredentialsMode::kInclude;
+    request.trusted_params.emplace();
+    request.trusted_params->isolation_info =
+        nonce ? net::IsolationInfo::CreateTransient(nonce)
+              : net::IsolationInfo::CreateForInternalRequest(
+                    url::Origin::Create(request.url));
+    StartedLoader loader =
+        StartAndExpectInterception(factory.get(), /*request_id=*/1,
+                                   network::mojom::kURLLoadOptionNone, request);
+    return network_context_.cookie_manager().last_partition_keys();
+  }
+
+  void ContinueWithHeaders(
+      const StartedLoader& loader,
+      std::optional<DevToolsURLLoaderInterceptor::Modifications::HeadersVector>
+          headers) {
+    std::unique_ptr<DevToolsURLLoaderInterceptor::Modifications::HeadersVector>
+        modified_headers;
+    if (headers) {
+      modified_headers = std::make_unique<
+          DevToolsURLLoaderInterceptor::Modifications::HeadersVector>(
+          std::move(*headers));
+    }
+    interceptor_->ContinueInterceptedRequest(
+        loader.interception_id,
+        std::make_unique<DevToolsURLLoaderInterceptor::Modifications>(
+            /*modified_url=*/std::nullopt, /*modified_method=*/std::nullopt,
+            /*modified_post_data=*/std::nullopt, std::move(modified_headers),
+            /*intercept_response=*/std::nullopt),
+        std::make_unique<TestContinueRequestCallback>());
+  }
+
+  // Delivers a redirect to `redirect_url` to the request on the network, and
+  // waits for the request's client to receive it.
+  void ReceiveRedirect(const StartedLoader& loader, const GURL& redirect_url) {
     net::RedirectInfo redirect_info;
     redirect_info.status_code = net::HTTP_FOUND;
     redirect_info.new_method = "GET";
     redirect_info.new_url = redirect_url;
     target_factory_.GetPendingRequest(0)->client->OnReceiveRedirect(
         redirect_info, network::CreateURLResponseHead(net::HTTP_FOUND));
-    result.client->RunUntilRedirectReceived();
-    return result;
+    loader.client->RunUntilRedirectReceived();
+  }
+
+  // Delivers a redirect to `redirect_url` to the request on the network,
+  // follows it as the request's client would with `client_params`, and waits
+  // for the redirected request to pause.
+  void FollowRedirectAndExpectInterception(
+      StartedLoader& loader,
+      const GURL& redirect_url,
+      network::HttpRequestHeadersUpdateParams client_params = {}) {
+    ReceiveRedirect(loader, redirect_url);
+
+    base::RunLoop run_loop;
+    on_intercepted_ = run_loop.QuitClosure();
+    loader.loader->FollowRedirect(std::move(client_params),
+                                  /*new_url=*/std::nullopt);
+    run_loop.Run();
+    loader.interception_id = last_interception_id_;
+  }
+
+  // Continues the paused redirect, replacing its headers if `headers` is set,
+  // and returns the params that the interceptor sends to the network.
+  const network::HttpRequestHeadersUpdateParams& ContinueRedirect(
+      const StartedLoader& loader,
+      std::optional<DevToolsURLLoaderInterceptor::Modifications::HeadersVector>
+          headers) {
+    network::TestURLLoaderFactory::TestURLLoader* network_loader =
+        target_factory_.GetPendingRequest(0)->test_url_loader.get();
+    CHECK(network_loader);
+    ContinueWithHeaders(loader, std::move(headers));
+    CHECK(base::test::RunUntil(
+        [&] { return !network_loader->follow_redirect_params().empty(); }));
+    CHECK_EQ(1u, network_loader->follow_redirect_params().size());
+    return network_loader->follow_redirect_params()[0].headers_update_params;
   }
 
  private:
@@ -303,6 +420,52 @@ class DevToolsURLLoaderInterceptorTest : public testing::Test {
   std::unique_ptr<InterceptedRequestInfo> last_intercepted_info_;
   base::OnceClosure on_intercepted_;
 };
+
+TEST_F(DevToolsURLLoaderInterceptorTest,
+       UntrustedFactoryIgnoresRequestIsolationInfo) {
+  // Non-network factories have no factory parameters and default to untrusted.
+  EXPECT_EQ(InterceptCookieRequest({}), net::CookiePartitionKeyCollection());
+}
+
+TEST_F(DevToolsURLLoaderInterceptorTest,
+       TrustedFactoryUsesRequestIsolationInfo) {
+  const GURL url("https://example.test/");
+  EXPECT_EQ(
+      InterceptCookieRequest({.is_trusted = true}),
+      net::CookiePartitionKeyCollection(
+          net::CookiePartitionKey::FromURLForTesting(
+              url, net::CookiePartitionKey::AncestorChainBit::kSameSite)));
+}
+
+TEST_F(DevToolsURLLoaderInterceptorTest,
+       TrustedFactoryIsolationInfoTakesPrecedenceOverRequest) {
+  // InterceptCookieRequest supplies same-site isolation info for example.test.
+  const GURL factory_url("https://factory.test/");
+  const DevToolsCookieContext context{
+      .isolation_info = net::IsolationInfo::CreateForInternalRequest(
+          url::Origin::Create(factory_url)),
+      .is_trusted = true};
+  EXPECT_EQ(InterceptCookieRequest(context),
+            net::CookiePartitionKeyCollection(
+                net::CookiePartitionKey::FromURLForTesting(
+                    factory_url,
+                    net::CookiePartitionKey::AncestorChainBit::kCrossSite)));
+}
+
+TEST_F(DevToolsURLLoaderInterceptorTest, PrefetchDisablesPartitionedCookies) {
+  // A cross-origin prefetch uses the destination's isolation info for the
+  // HTTP cache only. Still query unpartitioned cookies.
+  EXPECT_EQ(InterceptCookieRequest({.is_trusted = true,
+                                    .force_disable_partitioned_cookies = true}),
+            net::CookiePartitionKeyCollection());
+}
+
+TEST_F(DevToolsURLLoaderInterceptorTest,
+       DisabledPartitionedCookiesWithNonceSkipsLookup) {
+  EXPECT_FALSE(InterceptCookieRequest(
+      {.is_trusted = true, .force_disable_partitioned_cookies = true},
+      base::UnguessableToken::Create()));
+}
 
 // Verifies that a browser-initiated request using a renderer process ID
 // (such as a dedicated worker main script fetch via WorkerScriptFetcher)
@@ -714,8 +877,8 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride devtools_override;
   ASSERT_TRUE(interceptor_->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, base::UnguessableToken::Create(),
-      /*is_navigation=*/true, /*is_download=*/false, &devtools_override,
-      &header_client));
+      /*is_navigation=*/true, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override, &header_client));
   ASSERT_TRUE(header_client.is_valid());
 
   target_factory_.Clone(
@@ -1094,8 +1257,8 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride override1;
   ASSERT_TRUE(interceptor1->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, base::UnguessableToken::Create(),
-      /*is_navigation=*/true, /*is_download=*/true, &override1,
-      /*header_client=*/nullptr));
+      /*is_navigation=*/true, /*is_download=*/true, /*cookie_context=*/{},
+      &override1, /*header_client=*/nullptr));
   target_factory_.Clone(std::move(override1.overridden_factory_receiver));
   mojo::Remote<network::mojom::URLLoaderFactory> factory1(
       std::move(override1.overriding_factory));
@@ -1103,8 +1266,8 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride override2;
   ASSERT_TRUE(interceptor2->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, base::UnguessableToken::Create(),
-      /*is_navigation=*/true, /*is_download=*/true, &override2,
-      /*header_client=*/nullptr));
+      /*is_navigation=*/true, /*is_download=*/true, /*cookie_context=*/{},
+      &override2, /*header_client=*/nullptr));
   target_factory_.Clone(std::move(override2.overridden_factory_receiver));
   mojo::Remote<network::mojom::URLLoaderFactory> factory2(
       std::move(override2.overriding_factory));
@@ -1397,13 +1560,15 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride devtools_override;
   bool created1 = interceptor1->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created1);
 
   bool created2 = interceptor2->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created2);
 
@@ -1527,13 +1692,15 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride devtools_override;
   bool created1 = interceptor1->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created1);
 
   bool created2 = interceptor2->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created2);
 
@@ -1679,13 +1846,15 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
   network::mojom::URLLoaderFactoryOverride devtools_override;
   bool created1 = interceptor1->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created1);
 
   bool created2 = interceptor2->CreateProxyForInterception(
       kRendererProcessId, &storage_partition_, frame_token,
-      /*is_navigation=*/false, /*is_download=*/false, &devtools_override,
+      /*is_navigation=*/false, /*is_download=*/false, /*cookie_context=*/{},
+      &devtools_override,
       /*header_client=*/nullptr);
   ASSERT_TRUE(created2);
 
@@ -1767,6 +1936,584 @@ TEST_F(DevToolsURLLoaderInterceptorTest,
 
   loader.reset();
   client.RunUntilDisconnect();
+}
+
+// Tests the User-Agent of intercepted requests with
+// AllowUserAgentHeaderFromScript enabled, where the context User-Agent is
+// `content_user_agent` rather than a header. The DevTools client sees and
+// changes the User-Agent as with the feature disabled.
+class DevToolsURLLoaderInterceptorUserAgentTest
+    : public DevToolsURLLoaderInterceptorTest {
+ public:
+  DevToolsURLLoaderInterceptorUserAgentTest()
+      : DevToolsURLLoaderInterceptorTest(/*observe_loader_requests=*/true) {
+    feature_list_.InitAndEnableFeature(
+        net::features::kAllowUserAgentHeaderFromScript);
+  }
+
+ protected:
+  static constexpr int kRendererProcessId = 42;
+  static constexpr int32_t kRequestId = 1;
+  static constexpr char kContextUserAgent[] = "ContextAgent/1.0";
+  static constexpr char kDevToolsUserAgent[] = "DevToolsAgent/1.0";
+  static constexpr char kCorsExemptUserAgent[] = "EmbedderAgent/1.0";
+  static constexpr char kHeaderUserAgent[] = "HeaderAgent/1.0";
+
+  // Starts a request with the context User-Agent, and with
+  // `cors_exempt_user_agent` as a CORS-exempt User-Agent if set, and waits for
+  // it to pause.
+  StartedLoader Start(
+      network::mojom::URLLoaderFactory* factory,
+      const GURL& url,
+      std::optional<std::string> cors_exempt_user_agent = std::nullopt) {
+    network::ResourceRequest request;
+    request.url = url;
+    request.method = "GET";
+    request.content_user_agent = kContextUserAgent;
+    if (cors_exempt_user_agent) {
+      request.cors_exempt_headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+                                            *cors_exempt_user_agent);
+    }
+    return StartRequestAndExpectInterception(factory, kRequestId, request);
+  }
+
+  // Continues the paused request, replacing its headers if `headers` is set,
+  // and returns the request that reaches the network.
+  const network::ResourceRequest& Continue(
+      const StartedLoader& loader,
+      const GURL& url,
+      std::optional<DevToolsURLLoaderInterceptor::Modifications::HeadersVector>
+          headers) {
+    ContinueWithHeaders(loader, std::move(headers));
+    target_factory_.WaitForRequest(url);
+    return target_factory_.GetPendingRequest(0)->request;
+  }
+
+  // Returns the User-Agent that the network service sends after `params`,
+  // given that it sent `before`.
+  static std::optional<std::string> UserAgentAfter(
+      std::optional<std::string> before,
+      const network::HttpRequestHeadersUpdateParams& params) {
+    if (network::ContainsHeaderName(params.removed_headers,
+                                    net::HttpRequestHeaders::kUserAgent)) {
+      before.reset();
+    }
+    if (std::optional<std::string> user_agent =
+            params.modified_headers.GetHeader(
+                net::HttpRequestHeaders::kUserAgent)) {
+      before = std::move(user_agent);
+    }
+    if (std::optional<std::string> user_agent =
+            params.modified_cors_exempt_headers.GetHeader(
+                net::HttpRequestHeaders::kUserAgent)) {
+      before = std::move(user_agent);
+    }
+    return before;
+  }
+
+  static std::optional<std::string_view> ShownUserAgent(
+      const InterceptedRequestInfo& info) {
+    return info.network_request->GetHeaders()->FindStr(
+        net::HttpRequestHeaders::kUserAgent);
+  }
+
+  const GURL kUrl{"http://example.com/a"};
+  const GURL kRedirectUrl{"http://example.com/b"};
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// The paused request shows the context User-Agent, which the network service
+// sends.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest, PausedRequestShowsIt) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+
+  EXPECT_EQ(kContextUserAgent, ShownUserAgent(*last_intercepted_info_));
+}
+
+// A paused request with a CORS-exempt User-Agent does not show the context
+// User-Agent, which the network service does not send.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       PausedRequestWithCorsExemptUserAgentDoesNotShowIt) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl, kCorsExemptUserAgent);
+
+  EXPECT_EQ(std::nullopt, ShownUserAgent(*last_intercepted_info_));
+}
+
+// A paused request shows a context User-Agent that is not UTF-8, which only a
+// compromised renderer sends, with the invalid bytes replaced.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       PausedRequestShowsNonUtf8UserAgentWithReplacementCharacter) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.content_user_agent = "Agent\xFF";
+
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+
+  EXPECT_EQ("Agent\xEF\xBF\xBD", ShownUserAgent(*last_intercepted_info_));
+}
+
+// Headers that replace the request's headers without a User-Agent remove the
+// context User-Agent, as they remove a User-Agent header.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest, ReplacedHeadersRemoveIt) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+
+  const network::ResourceRequest& request =
+      Continue(loader, kUrl, {{{"X-Test", "1"}}});
+
+  EXPECT_EQ(std::nullopt, request.content_user_agent);
+  EXPECT_EQ(std::nullopt,
+            request.headers.GetHeader(net::HttpRequestHeaders::kUserAgent));
+}
+
+// A User-Agent that the client sets on the request does not stick across a
+// redirect: the redirected request goes back to the context User-Agent, not
+// to none.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       OverrideDoesNotStickAcrossRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  const network::ResourceRequest& request =
+      Continue(loader, kUrl,
+               {{{net::HttpRequestHeaders::kUserAgent, kDevToolsUserAgent}}});
+  ASSERT_EQ(kDevToolsUserAgent,
+            request.headers.GetHeader(net::HttpRequestHeaders::kUserAgent));
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  EXPECT_EQ(kContextUserAgent, ShownUserAgent(*last_intercepted_info_));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_EQ(kContextUserAgent, UserAgentAfter(kDevToolsUserAgent, params));
+}
+
+// Headers that replace the redirected request's headers without a User-Agent
+// remove the context User-Agent from it.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       ReplacedHeadersRemoveItOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  Continue(loader, kUrl, std::nullopt);
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, {{{"X-Test", "1"}}});
+
+  EXPECT_EQ(std::nullopt, UserAgentAfter(kContextUserAgent, params));
+}
+
+// A User-Agent that the client sets on the redirected request is sent.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest, OverrideOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  Continue(loader, kUrl, std::nullopt);
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params = ContinueRedirect(
+      loader, {{{net::HttpRequestHeaders::kUserAgent, kDevToolsUserAgent}}});
+
+  EXPECT_EQ(kDevToolsUserAgent, UserAgentAfter(kContextUserAgent, params));
+}
+
+// A User-Agent that the request's client removes on a redirect, as
+// CorsURLLoader forwards a removal, does not come back from the context
+// User-Agent.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       ClientRemovalOnRedirectSticks) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  Continue(loader, kUrl, std::nullopt);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.removed_headers = {net::HttpRequestHeaders::kUserAgent};
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  EXPECT_EQ(std::nullopt, ShownUserAgent(*last_intercepted_info_));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_EQ(std::nullopt, UserAgentAfter(kContextUserAgent, params));
+}
+
+// A redirect that leaves the User-Agent alone keeps the context User-Agent,
+// and the params do not mention the User-Agent at all.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest, UnchangedOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  Continue(loader, kUrl, std::nullopt);
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+}
+
+// A redirect that leaves the User-Agent alone keeps a CORS-exempt one, so the
+// params do not mention the User-Agent at all.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       CorsExemptUserAgentUnchangedOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl, kCorsExemptUserAgent);
+  Continue(loader, kUrl, std::nullopt);
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_cors_exempt_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, UserAgentAfter(kCorsExemptUserAgent, params));
+}
+
+// A redirect whose client removes the User-Agent and sets a CORS-exempt one
+// sends the CORS-exempt User-Agent, as the network service applies removals
+// before modifications. The paused redirect forwards the client's CORS-exempt
+// headers, so the User-Agent is not among its modified headers.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       ClientCorsExemptUserAgentOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl);
+  Continue(loader, kUrl, std::nullopt);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.removed_headers = {net::HttpRequestHeaders::kUserAgent};
+  client_params.modified_cors_exempt_headers.SetHeader(
+      net::HttpRequestHeaders::kUserAgent, kCorsExemptUserAgent);
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, params.modified_cors_exempt_headers.GetHeader(
+                                      net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, UserAgentAfter(kContextUserAgent, params));
+}
+
+// A User-Agent that DevTools overrides does not stick across a redirect for a
+// request with a CORS-exempt User-Agent: the redirect keeps the CORS-exempt
+// one, and the params do not mention the User-Agent, which CorsURLLoader
+// would reject as a modification of a CORS-exempt header.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       CorsExemptUserAgentOverrideRevertedOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader = Start(factory.get(), kUrl, kCorsExemptUserAgent);
+  Continue(loader, kUrl,
+           {{{net::HttpRequestHeaders::kUserAgent, kDevToolsUserAgent}}});
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_cors_exempt_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, UserAgentAfter(kCorsExemptUserAgent, params));
+}
+
+// A header User-Agent that DevTools overrides does not stick across a
+// redirect for a request whose CORS-exempt User-Agent is the one sent: the
+// redirect restores the header User-Agent, which then goes into the
+// CORS-exempt headers, not into the modified headers, since CorsURLLoader
+// rejects a modified header that its request has as CORS-exempt.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       OverriddenHeaderUserAgentWithCorsExemptUserAgentOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.content_user_agent = kContextUserAgent;
+  request.headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+                            kHeaderUserAgent);
+  request.cors_exempt_headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+                                        kCorsExemptUserAgent);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+  Continue(loader, kUrl,
+           {{{net::HttpRequestHeaders::kUserAgent, kDevToolsUserAgent}}});
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, params.modified_cors_exempt_headers.GetHeader(
+                                      net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, UserAgentAfter(kCorsExemptUserAgent, params));
+}
+
+// As above, with a header User-Agent equal to the CORS-exempt one: the
+// restored header User-Agent already matches what the network service sends,
+// but it still must not stay among the modified headers.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       OverriddenHeaderUserAgentMatchingCorsExemptUserAgentOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.content_user_agent = kContextUserAgent;
+  request.headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+                            kCorsExemptUserAgent);
+  request.cors_exempt_headers.SetHeader(net::HttpRequestHeaders::kUserAgent,
+                                        kCorsExemptUserAgent);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+  Continue(loader, kUrl,
+           {{{net::HttpRequestHeaders::kUserAgent, kDevToolsUserAgent}}});
+
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl);
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(kCorsExemptUserAgent, UserAgentAfter(kCorsExemptUserAgent, params));
+}
+
+// A redirect that rewrites a CORS-exempt User-Agent keeps the casing that
+// the request uses for its key.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       CorsExemptUserAgentKeyCasePreservedOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.content_user_agent = kContextUserAgent;
+  request.cors_exempt_headers.SetHeader("user-agent", kCorsExemptUserAgent);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+  Continue(loader, kUrl, std::nullopt);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.modified_cors_exempt_headers.SetHeader("user-agent",
+                                                       kDevToolsUserAgent);
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  const net::HttpRequestHeaders::HeaderVector& headers =
+      params.modified_cors_exempt_headers.GetHeaderVector();
+  ASSERT_EQ(1u, headers.size());
+  EXPECT_EQ("user-agent", headers[0].key);
+  EXPECT_EQ(kDevToolsUserAgent, headers[0].value);
+}
+
+// A CORS-exempt User-Agent that the client sets to the value the network
+// service already sends needs no rewrite, and keeps its key casing.
+TEST_F(DevToolsURLLoaderInterceptorUserAgentTest,
+       ClientCorsExemptUserAgentEqualToEffectiveIsNotRewritten) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.content_user_agent = kContextUserAgent;
+  request.cors_exempt_headers.SetHeader("user-agent", kCorsExemptUserAgent);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+  Continue(loader, kUrl, std::nullopt);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.modified_cors_exempt_headers.SetHeader("user-agent",
+                                                       kCorsExemptUserAgent);
+  client_params.modified_cors_exempt_headers.SetHeader("X-Embedder", "1");
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_FALSE(network::ContainsHeaderName(
+      params.removed_headers, net::HttpRequestHeaders::kUserAgent));
+  EXPECT_EQ(std::nullopt, params.modified_headers.GetHeader(
+                              net::HttpRequestHeaders::kUserAgent));
+  // A rewrite would move the User-Agent after "X-Embedder".
+  const net::HttpRequestHeaders::HeaderVector& headers =
+      params.modified_cors_exempt_headers.GetHeaderVector();
+  ASSERT_EQ(2u, headers.size());
+  EXPECT_EQ("user-agent", headers[0].key);
+  EXPECT_EQ(kCorsExemptUserAgent, headers[0].value);
+  EXPECT_EQ("X-Embedder", headers[1].key);
+  EXPECT_EQ("1", headers[1].value);
+}
+
+// A paused redirect forwards the CORS-exempt headers that its client sets,
+// whether or not AllowUserAgentHeaderFromScript is enabled.
+class DevToolsURLLoaderInterceptorCorsExemptHeadersTest
+    : public DevToolsURLLoaderInterceptorTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  DevToolsURLLoaderInterceptorCorsExemptHeadersTest()
+      : DevToolsURLLoaderInterceptorTest(/*observe_loader_requests=*/true) {
+    feature_list_.InitWithFeatureState(
+        net::features::kAllowUserAgentHeaderFromScript, GetParam());
+  }
+
+ protected:
+  static constexpr int kRendererProcessId = 42;
+  static constexpr int32_t kRequestId = 1;
+  const GURL kUrl{"http://example.com/a"};
+  const GURL kRedirectUrl{"http://example.com/b"};
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         DevToolsURLLoaderInterceptorCorsExemptHeadersTest,
+                         testing::Bool());
+
+TEST_P(DevToolsURLLoaderInterceptorCorsExemptHeadersTest,
+       ClientCorsExemptHeadersOnRedirect) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, kUrl);
+  ContinueWithHeaders(loader, std::nullopt);
+  target_factory_.WaitForRequest(kUrl);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.modified_cors_exempt_headers.SetHeader("X-Embedder", "1");
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  const network::HttpRequestHeadersUpdateParams& params =
+      ContinueRedirect(loader, std::nullopt);
+
+  EXPECT_EQ("1", params.modified_cors_exempt_headers.GetHeader("X-Embedder"));
+}
+
+// A paused redirect whose client both removes and sets a CORS-exempt header
+// keeps the value that it sets.
+TEST_P(DevToolsURLLoaderInterceptorCorsExemptHeadersTest,
+       RemovedAndModifiedCorsExemptHeaderOnRedirect) {
+  const GURL kRestartUrl("http://example.com/c");
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, kUrl);
+  ContinueWithHeaders(loader, std::nullopt);
+  target_factory_.WaitForRequest(kUrl);
+
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.removed_headers.push_back("X-Embedder");
+  client_params.modified_cors_exempt_headers.SetHeader("X-Embedder", "1");
+  FollowRedirectAndExpectInterception(loader, kRedirectUrl,
+                                      std::move(client_params));
+  // Continuing with another URL restarts the request as the interceptor has it
+  // after the redirect.
+  interceptor_->ContinueInterceptedRequest(
+      loader.interception_id,
+      std::make_unique<DevToolsURLLoaderInterceptor::Modifications>(
+          kRestartUrl.spec(), /*modified_method=*/std::nullopt,
+          /*modified_post_data=*/std::nullopt, /*modified_headers=*/nullptr,
+          /*intercept_response=*/std::nullopt),
+      std::make_unique<TestContinueRequestCallback>());
+  target_factory_.WaitForRequest(kRestartUrl);
+
+  const network::ResourceRequest* request = nullptr;
+  ASSERT_TRUE(target_factory_.IsPending(kRestartUrl.spec(), &request));
+  EXPECT_EQ("1", request->cors_exempt_headers.GetHeader("X-Embedder"));
+}
+
+// DevTools may continue a paused redirect while being notified that it is
+// paused, which happens synchronously for a request that sends no cookies.
+TEST_P(DevToolsURLLoaderInterceptorCorsExemptHeadersTest,
+       ContinueRedirectSynchronouslyWhenPaused) {
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(kRendererProcessId);
+  network::ResourceRequest request;
+  request.url = kUrl;
+  request.method = "GET";
+  request.credentials_mode = network::mojom::CredentialsMode::kOmit;
+  StartedLoader loader =
+      StartRequestAndExpectInterception(factory.get(), kRequestId, request);
+  ContinueWithHeaders(loader, std::nullopt);
+  target_factory_.WaitForRequest(kUrl);
+  network::TestURLLoaderFactory::TestURLLoader* network_loader =
+      target_factory_.GetPendingRequest(0)->test_url_loader.get();
+  ReceiveRedirect(loader, kRedirectUrl);
+
+  on_intercepted_ = base::BindLambdaForTesting([&] {
+    loader.interception_id = last_interception_id_;
+    ContinueWithHeaders(loader, std::nullopt);
+  });
+  network::HttpRequestHeadersUpdateParams client_params;
+  client_params.modified_cors_exempt_headers.SetHeader("X-Embedder", "1");
+  loader.loader->FollowRedirect(std::move(client_params),
+                                /*new_url=*/std::nullopt);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !network_loader->follow_redirect_params().empty(); }));
+
+  EXPECT_EQ("1",
+            network_loader->follow_redirect_params()[0]
+                .headers_update_params.modified_cors_exempt_headers.GetHeader(
+                    "X-Embedder"));
+}
+
+// Tests that a paused request does not show `content_user_agent` with
+// AllowUserAgentHeaderFromScript disabled: the network service rejects such a
+// request, but some loaders, such as the keepalive loader for fetchLater(),
+// report it to DevTools before that.
+TEST_F(DevToolsURLLoaderInterceptorTest,
+       PausedRequestWithContentUserAgentAndFeatureDisabledDoesNotShowIt) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      net::features::kAllowUserAgentHeaderFromScript);
+  mojo::Remote<network::mojom::URLLoaderFactory> factory =
+      CreateFactoryForProcess(/*process_id=*/42);
+  network::ResourceRequest request;
+  request.url = GURL("http://example.com/a");
+  request.method = "GET";
+  request.content_user_agent = "ContextAgent/1.0";
+
+  StartedLoader loader = StartRequestAndExpectInterception(
+      factory.get(), /*request_id=*/1, request);
+
+  ASSERT_TRUE(last_intercepted_info_);
+  EXPECT_EQ(std::nullopt,
+            last_intercepted_info_->network_request->GetHeaders()->FindStr(
+                net::HttpRequestHeaders::kUserAgent));
 }
 
 }  // namespace content

@@ -30,6 +30,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_mutator.h"
 #include "crypto/sign.h"
+#include "google_apis/gaia/gaia_id.h"
 #include "google_apis/gaia/oauth2_access_token_manager.h"
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -37,9 +38,10 @@
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "base/containers/flat_map.h"
 #include "base/time/time.h"
+#include "components/signin/public/android/jni_headers/IdentityManager_shared_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -370,8 +372,8 @@ class IdentityManager : public KeyedService,
 
   // Returns extended information for account identified by |account_info|, or
   // an empty AccountInfo if the account is not found.
-  // Note: these functions return an empty AccountInfo if no refresh token is
-  // available for the account (in particular before tokens are loaded).
+  // Note: these functions don't require a refresh token to be available for the
+  // account, so they can be used before tokens are loaded.
   AccountInfo FindExtendedAccountInfo(
       const CoreAccountInfo& account_info) const;
   // The same as `FindExtendedAccountInfo()` but finds an account by account ID.
@@ -425,6 +427,11 @@ class IdentityManager : public KeyedService,
   // the order provided by the system (usually the order in which the accounts
   // were added).
   [[nodiscard]] std::vector<AccountInfo> GetAccountsOnDevice() const;
+
+  // Returns the `AccountInfo` for `gaia_id` from `GetAccountsOnDevice()`, or
+  // `std::nullopt` if not found.
+  [[nodiscard]] std::optional<AccountInfo> FindAccountInfoOnDeviceByGaiaId(
+      const GaiaId& gaia_id) const;
 #endif
 
   // Overrides the value of the given account capability for the account.
@@ -552,33 +559,31 @@ class IdentityManager : public KeyedService,
 
 #if BUILDFLAG(IS_ANDROID)
   // Get the reference on the java IdentityManager.
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject() const;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() const;
 
   // Get the reference on the java IdentityManager.
   static IdentityManager* FromJavaObject(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_identity_manager);
+      jni_zero::JavaRef<jobject> j_identity_manager);
 
   // Provide the reference on the java IdentityMutator.
-  base::android::ScopedJavaLocalRef<jobject> GetIdentityMutatorJavaObject();
+  jni_zero::ScopedJavaLocalRef<jobject> GetIdentityMutatorJavaObject();
 
   // Overloads for calls from java:
   bool HasPrimaryAccount(JNIEnv* env) const;
 
-  base::android::ScopedJavaLocalRef<jobject> GetPrimaryAccountInfo(
+  jni_zero::ScopedJavaLocalRef<jobject> GetPrimaryAccountInfo(
       JNIEnv* env) const;
 
-  base::android::ScopedJavaLocalRef<jobject> GetPrimaryAccountId(
-      JNIEnv* env) const;
+  jni_zero::ScopedJavaLocalRef<jobject> GetPrimaryAccountId(JNIEnv* env) const;
 
-  base::android::ScopedJavaLocalRef<jobject> FindExtendedAccountInfoByAccountId(
+  jni_zero::ScopedJavaLocalRef<jobject> FindExtendedAccountInfoByAccountId(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_account_id) const;
+      jni_zero::JavaRef<jobject> j_account_id) const;
 
-  base::android::ScopedJavaLocalRef<jobject>
-  FindExtendedAccountInfoByEmailAddress(
+  jni_zero::ScopedJavaLocalRef<jobject> FindExtendedAccountInfoByEmailAddress(
       JNIEnv* env,
-      const base::android::JavaRef<jstring>& j_email) const;
+      jni_zero::JavaRef<jstring> j_email) const;
 
   // Returns true if the browser allows the primary account to be cleared.
   bool IsClearPrimaryAccountAllowed(JNIEnv* env) const;
@@ -718,8 +723,8 @@ class IdentityManager : public KeyedService,
 
   // Returns the extended account info for the primary account. This function
   // does not require tokens to be loaded.
-  // Do not add more external callers, as account info is generally not
-  // available until tokens are loaded.
+  // Do not add more external callers. Use FindExtendedAccountInfo() instead,
+  // which doesn't require tokens to be loaded either.
   // TODO(crbug.com/40183609): Remove existing external callers.
   AccountInfo FindExtendedPrimaryAccountInfo(ConsentLevel consent_level);
 
@@ -827,7 +832,7 @@ class IdentityManager : public KeyedService,
 
 #if BUILDFLAG(IS_ANDROID)
   // Java-side IdentityManager object.
-  base::android::ScopedJavaGlobalRef<jobject> java_identity_manager_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_identity_manager_;
 #endif
   base::WeakPtrFactory<IdentityManager> weak_pointer_factory_;
 };
@@ -856,18 +861,21 @@ struct ScopedObservationTraits<signin::IdentityManager,
 #if BUILDFLAG(IS_ANDROID)
 namespace jni_zero {
 template <>
-inline signin::IdentityManager* FromJniType<signin::IdentityManager*>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_identity_manager) {
-  return signin::IdentityManager::FromJavaObject(env, j_identity_manager);
-}
+struct FromJniTrait<signin::IdentityManager*, JIdentityManager> {
+  static signin::IdentityManager* Convert(
+      JNIEnv* env,
+      JavaRef<JIdentityManager> j_identity_manager) {
+    return signin::IdentityManager::FromJavaObject(env, j_identity_manager);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    signin::IdentityManager* identity_manager) {
-  return identity_manager ? identity_manager->GetJavaObject() : nullptr;
-}
+struct ToJniTrait<JIdentityManager, signin::IdentityManager> {
+  static ScopedJavaLocalRef<JIdentityManager> Convert(
+      const signin::IdentityManager& identity_manager) {
+    return identity_manager.GetJavaObject();
+  }
+};
 }  // namespace jni_zero
 #endif
 

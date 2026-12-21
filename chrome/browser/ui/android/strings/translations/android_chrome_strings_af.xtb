@@ -128,6 +128,7 @@ Gaan na <ph name="BEGIN_LINK2" />Google-dienste<ph name="END_LINK2" /> vir meer 
 <translation id="1437543266176261764">Loop tans in <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Kies ’n toestel</translation>
 <translation id="1455845192930279203">Wil jy in elk geval “<ph name="FILE_NAME" />” (<ph name="FILE_SIZE" />) van <ph name="DOWNLOAD_DOMAIN" /> aflaai?</translation>
+<translation id="1458392174670503936">Maak Chrome joune en neem dit saam met jou</translation>
 <translation id="1460751212339734034">Spaar tyd, tik minder</translation>
 <translation id="146522654774760805">Wagwoorde en outovul</translation>
 <translation id="1466383950273130737">Kies Chrome se taal</translation>
@@ -202,7 +203,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="1779766957982586368">Maak venster toe</translation>
 <translation id="1780023393214832643">Wagwoorde is na <ph name="USERNAME" /> gestoor</translation>
 <translation id="1789543093145556097">Versteek altyd</translation>
-<translation id="1791662854739702043">Geïnstalleer</translation>
 <translation id="1792959175193046959">Verander enige tyd die verstekaflaailigging</translation>
 <translation id="1796666869097395659">Maak oortjie klein om later daarna terug te keer</translation>
 <translation id="1799920918471566157">Chrome-wenke</translation>
@@ -298,6 +298,7 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="2158475082070321257">Kopieer skakel na hoogtepunt</translation>
 <translation id="2163089732491971196">Voer jou wagfrase in om Chrome-data in jou Google-rekening te gebruik en te stoor</translation>
 <translation id="2164015935042801524">Regsklik hier om oortjies vertikaal te wys</translation>
+<translation id="216428714472334158">Vra Gemini enigiets, nou vanaf die nutsbalk</translation>
 <translation id="2166228530126694506">Weergawe <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Prentbeskrywings is af</translation>
 <translation id="2172905120685242547">Maak venster toe?</translation>
@@ -422,7 +423,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) sal onmiddellik toegang tot die “<ph name="GROUP_NAME" />”-oortjiegroep verloor en sal nie meer met jou in Google-dienste kan kommunikeer nie.</translation>
 <translation id="2581165646603367611">Dit sal koekies, kas en ander data uitvee van werwe wat Chrome nie dink belangrik is nie.</translation>
 <translation id="2587052924345400782">Nuwer weergawe is beskikbaar</translation>
-<translation id="2593272815202181319">Enkelspasie</translation>
 <translation id="2604138917550693049">Soek prent met Google Lens</translation>
 <translation id="2604446170045642109">Jy kan donkertema vir werwe in jou instellings afskakel.</translation>
 <translation id="2605017215201958293">Luister na hierdie bladsy met KI</translation>
@@ -700,7 +700,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="3737319253362202215">Vertaalinstellings</translation>
 <translation id="3738139272394829648">Raak om te soek</translation>
 <translation id="3739455665973395693">Geen gekompromitteerde wagwoorde in jou Google-rekening nie</translation>
-<translation id="3739899004075612870">Geboekmerk in <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Maak seker jy vertrou hierdie werf</translation>
 <translation id="3740525748616366977">Stemsoektog is nie op hierdie toestel beskikbaar nie</translation>
 <translation id="3749289110408117711">Lêernaam</translation>
@@ -722,12 +721,10 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="3810973564298564668">Bestuur</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> aflaaie is uitgevee</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Heg lêers aan</translation>
 <translation id="38243391581572867">Lens is nie op hierdie rekening beskikbaar nie.</translation>
 <translation id="38258275871320156">Slegs vir klein vensters beskikbaar</translation>
 <translation id="3826529618131025925">Wenke-kennisgewings se intekeningaanvaardinghulp en -leiding se onderste blad</translation>
 <translation id="3845098929839618392">Maak in Incognito-oortjie oop</translation>
-<translation id="3847319713229060696">Help om sekuriteit op die web vir almal beter te maak</translation>
 <translation id="385051799172605136">Terug</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> bed inhoud van <ph name="IFRAME_ETLD_PLUS_ONE" /> af in</translation>
 <translation id="3856096718352044181">Bevestig dat dit 'n geldige verskaffer is of probeer later weer</translation>
@@ -747,7 +744,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, gekose gedempte oortjie</translation>
 <translation id="3911609878849982353">Sorteer van Z tot A</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> is aan</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">afgelope 4 weke</translation>
 <translation id="393697183122708255">Geaktiveerde stemsoektog is onbeskikbaar</translation>
 <translation id="3941718885865495207">Onderste blad vir Chrome Finds-intekening</translation>
@@ -782,7 +778,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> standaardoortjie met nuwe aktiwiteit in gedeelde oortjiegroepe}other{<ph name="TABS_COUNT_MANY" /> standaardoortjies met nuwe aktiwiteit in gedeelde oortjiegroepe}}</translation>
 <translation id="405365679581583349">Dateer Google Play Dienste op</translation>
 <translation id="405399507749852140">Kry kennisgewings as die prys op enige werf daal</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Regsinligting</translation>
 <translation id="4072805772816336153">Probeer later weer</translation>
 <translation id="4084682180776658562">Boekmerk</translation>
@@ -791,7 +786,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="4095146165863963773">Vee appdata uit?</translation>
 <translation id="4095483462103784441">Skep nuwe oortjiegroep</translation>
 <translation id="4098552968111329864">Jou organisasie sal sekere inligting kan bekyk of bestuur om jou werk op Chrome te beveilig wanneer jy by Chrome aangemeld is</translation>
-<translation id="4105527135143631701">Google Wagwoordbestuurder se opdatering is oopgemaak</translation>
 <translation id="4107207375883769436">Dit kan nodig wees dat jou organisasie blaaierdata in jou werkprofiel moet sien en bestuur, soos jou blaaigeskiedenis en wagwoorde</translation>
 <translation id="4112868928070921050">Toestemming om Google Workspace aan Search-dienste te koppel</translation>
 <translation id="4113030288477039509">Deur jou administrateur bestuur</translation>
@@ -807,7 +801,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="4150903149492129817">Voorbeskou Chrome se nuwe voorkoms, gebou vir gerief</translation>
 <translation id="4162867837470729563">Lys deelopsies teen volle hoogte.</translation>
 <translation id="4165077084524712774">Meer nutsgoed</translation>
-<translation id="4169156312706405526">Heg lêers vanaf Drive aan</translation>
 <translation id="4170577491341606575">Kry tans jou goed \u2026</translation>
 <translation id="4172051516777682613">Wys altyd</translation>
 <translation id="4176838562184310003">Chrome het nie reg afgeskakel nie en kan probeer om jou verlore vensters en oortjies terug te stel. Sommige vensters kan geminimeer word wanneer hulle teruggestel word.</translation>
@@ -862,7 +855,9 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="4320177379694898372">Geen internetverbinding nie</translation>
 <translation id="4326079409704643112">Verifieer dis jy om Chrome-data in jou Google-rekening te gebruik en te stoor</translation>
 <translation id="4335835283689002019">Veiligblaai is af</translation>
+<translation id="4340891501470176587">Meld by Chrome aan om jou boekmerke, wagwoorde en meer op al jou toestelle te kry</translation>
 <translation id="4343250402091037179">Om 'n spesifieke werf of deel van Chrome te deursoek, moet jy sy kortpad by die adresbalk intik gevolg deur jou voorkeurkortpadsleutel.</translation>
+<translation id="4349691813584114052">Kan nie oortjies weer oopmaak nie</translation>
 <translation id="4351244548802238354">Maak dialoog toe</translation>
 <translation id="4352287748243729941">Gebruik jou <ph name="PROVIDER" />-wagwoord?</translation>
 <translation id="4355272626458588338">Jy kan ’n boekmerk byvoeg om terug te gaan na ’n bladsy wat vir jou belangrik is</translation>
@@ -902,7 +897,6 @@ Net iemand met jou wagfrase kan jou geënkripteerde data lees. Die wagfrase word
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 boekmerk}other{# boekmerke}}</translation>
 <translation id="4464892890754749268">Vee jou blaaigeskiedenis met een tik uit</translation>
 <translation id="4478161224666880173">Jy kan jou <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />-rekening op hierdie werf gebruik. Meld aan by <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> om voort te gaan.</translation>
-<translation id="4479972344484327217">Installeer tans <ph name="MODULE" /> vir Chrome …</translation>
 <translation id="4487967297491345095">Al Chrome se programdata sal permanent uitgevee word. Dit sluit in alle lêers, instellings, rekeninge, databasisse, ens.</translation>
 <translation id="4494806687727322324">Die stoor van wagwoorde is deur jou administrateur aangeskakel</translation>
 <translation id="4508528996305412043">Stroomkaartkieslys is oop</translation>
@@ -931,7 +925,6 @@ Jou Google-rekening het dalk ander vorme van blaaigeskiedenis, soos soektogte en
 <translation id="4592634244097223647">Vra Google oor hierdie prent</translation>
 <translation id="4594952190837476234">Hierdie vanlyn bladsy is van <ph name="CREATION_TIME" /> af en kan van die aanlyn weergawe verskil.</translation>
 <translation id="4595237294768457124">Maak ’n Nuwe oortjie-bladsy oop</translation>
-<translation id="4595276580892809760">Heg prente uit galery aan</translation>
 <translation id="4595805675102978678">Fout met Google-rekening</translation>
 <translation id="4599585406846903742">Enkelbladsyaansig</translation>
 <translation id="4601095002996233687">Omvattende skanderings vir verdagte aflaaie.</translation>
@@ -1006,7 +999,6 @@ Jou Google-rekening het dalk ander vorme van blaaigeskiedenis, soos soektogte en
 <translation id="4850886885716139402">Bekyk</translation>
 <translation id="4860895144060829044">Bel</translation>
 <translation id="4864369630010738180">Meld tans aan …</translation>
-<translation id="4866368707455379617">Kan nie <ph name="MODULE" /> vir Chrome installeer nie</translation>
 <translation id="4875775213178255010">Inhoudvoorstelle</translation>
 <translation id="4876880121961092787">Versteek boekmerkbalk</translation>
 <translation id="4877678010818027629">Gebruik Incognitomodus</translation>
@@ -1261,7 +1253,6 @@ Jou Google-rekening het dalk ander vorme van blaaigeskiedenis, soos soektogte en
 <translation id="5865733239029070421">Stuur gebruikstatistieke en omvalverslae outomaties na Google</translation>
 <translation id="5869522115854928033">Gestoorde wagwoorde</translation>
 <translation id="5870416898561279542">Duplikaatoortjies en -groepe of dié wat vir <ph name="DAYS_INACTIVE" /> dae nie gebruik is nie, word hierheen geskuif<ph name="AUTODELETE_SECTION" />. Jy kan dit enige tyd in <ph name="DECLUTTER_SETTINGS_TITLE" /> verander.</translation>
-<translation id="5882488054564514114">Meld aan om jou data op al jou toestelle te kry en jou ervaring te personaliseer.</translation>
 <translation id="5885378508678660271">Kennisgewings <ph name="SEPARATOR" /> Chrome het hierdie toestemmings verwyder want die werf is gevaarlik</translation>
 <translation id="5895138241574237353">Herbegin</translation>
 <translation id="5896944002928653773">Enterprise-seinevrywaring se onderste blad is toegemaak</translation>
@@ -1291,7 +1282,6 @@ Jou Google-rekening het dalk ander vorme van blaaigeskiedenis, soos soektogte en
 <translation id="6022659036123304283">Maak Chrome jou eie</translation>
 <translation id="6023820583797130428">Maak die kieslys oop om terug te gaan</translation>
 <translation id="6026538407078977628">Vou uit na volskerm</translation>
-<translation id="6027619584715411062">Meld aan om jou boekmerke, wagwoorde en meer op al jou toestelle te kry.</translation>
 <translation id="6039379616847168523">Spring na die volgende oortjie</translation>
 <translation id="6040143037577758943">Maak toe</translation>
 <translation id="604124094241169006">Outomaties</translation>
@@ -1475,7 +1465,6 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="6636623428211296678">Verken meer instellings hieronder of maak nou klaar</translation>
 <translation id="6637100877383020115">Chrome stuur gebruik- en omvaldata na Google toe om te help om die app beter te maak. <ph name="BEGIN_UMA_LINK" />Bestuur<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Jou noodsaaklikhede, direk op die onderste nutsbalk. Jy kan enige tyd in <ph name="BEGIN_LINK" />instellings<ph name="END_LINK" /> terugskakel.</translation>
-<translation id="6642299196749785472">Heg oortjies aan</translation>
 <translation id="6647441008198474441">URL'e wat jy besoek, word na Google toe gestuur om te voorspel watter werwe jy dalk volgende sal besoek</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" /> \u2026 en nog <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}other{<ph name="CONTACT_PREVIEW" /> \u2026 en nog <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}}</translation>
 <translation id="6659594942844771486">Oortjie</translation>
@@ -1522,7 +1511,6 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="6815692190508268848">Jou voorkomsvoorkeure is toegepas</translation>
 <translation id="6817747507826986771">Deel hierdie bladsy vinnig. Raak en hou om hierdie kortpad te wysig.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Wagwoordbestuurder se opdatering is toegemaak</translation>
 <translation id="6824933543577433709">Onderste blad van onlangse aktiwiteit is toegemaak</translation>
 <translation id="6828070228333235514">Stop prysnasporing</translation>
 <translation id="6830728435402077660">Nie veilig nie</translation>
@@ -1577,6 +1565,7 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Toestel</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Sien <ph name="TABS_COUNT_ONE" /> oortjie met nuwe aktiwiteit in gedeelde oortjiegroepe}other{Sien <ph name="TABS_COUNT_MANY" /> oortjies met nuwe aktiwiteit in gedeelde oortjiegroepe}}</translation>
+<translation id="6970220839340059505">Kan nie oortjie weer oopmaak nie</translation>
 <translation id="6971555615916967190">Leesmodusvoorkeure is teen halwe hoogte oopgemaak</translation>
 <translation id="6971862865055170158">Moenie goedkeur nie</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, nuwe of opgedateerde oortjie</translation>
@@ -1928,7 +1917,6 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="8236917170563564587">Deel eerder hierdie oortjie</translation>
 <translation id="8243077599929149377">Voeg jou gebruikernaam by</translation>
 <translation id="8244387390464017490">Pasmaak Nuwe Oortjie-bladsy</translation>
-<translation id="8244444485683708655">Heg kamerafoto aan</translation>
 <translation id="8250920743982581267">Dokumente</translation>
 <translation id="8254205582828322729">Tik op Stoor om hierdie wagwoord maklik te gebruik wanneer jy weer aanmeld</translation>
 <translation id="8257429805444572809">Uitgeteken van <ph name="DOMAIN" /></translation>
@@ -2025,7 +2013,6 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="8570677896027847510">Lêer kan nie veilig afgelaai word nie</translation>
 <translation id="8571213806525832805">Afgelope vier weke</translation>
 <translation id="8580435650274205305">Vervaldatum word vereis</translation>
-<translation id="8584698523080138290">Neem Chrome saam met jou</translation>
 <translation id="8585103689515290060">Outovuldienste</translation>
 <translation id="8586116786993312006">Tik om blaaierdata in Chrome uit te vee</translation>
 <translation id="859046281437143747">Spoor pryse deur die Meer Opsies-knoppie na</translation>
@@ -2101,12 +2088,10 @@ Byvoorbeeld, sommige webwerwe kan op hierdie versoek reageer deur vir jou advert
 <translation id="8866771569205959287">Voorkeurtale, vertalings</translation>
 <translation id="886968456388055613">Filtreer volgens wie geblaai het</translation>
 <translation id="8872506776304248286">Maak in app oop</translation>
-<translation id="8876112961028111440">Meld aan om jou boekmerke, wagwoorde, Outovul-inligting en meer op al jou toestelle te kry.</translation>
 <translation id="8880275451109933094">Tweebladsyaansig</translation>
 <translation id="8890668505403261809">Soek deur jou Incognito-oortjies</translation>
 <translation id="8892234476517513962">Jy is reeds aangemeld</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, gekose Incognito-oortjie wat opgeneem word</translation>
-<translation id="8898822736010347272">Stuur URL'e van sommige bladsye wat jy besoek, beperkte stelselinligting en sekere bladsyinhoud na Google toe om te help om nuwe bedreigings te ontdek en almal op die web te beskerm.</translation>
 <translation id="8903921497873541725">Zoem in</translation>
 <translation id="8909135823018751308">Deel …</translation>
 <translation id="8918299437379122615">Deel skakel na soekresultaatbladsy vir: <ph name="SEARCH_QUERY" />. Bron: <ph name="PAGE_URL" /></translation>

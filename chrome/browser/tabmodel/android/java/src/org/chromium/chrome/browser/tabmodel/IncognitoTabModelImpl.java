@@ -25,8 +25,10 @@ import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabmodel.NextTabPolicy.NextTabPolicySupplier;
 import org.chromium.chrome.browser.tabmodel.undo.UndoClosureSnapshot;
+import org.chromium.chrome.browser.ui.browser_window.NativeBrowserWindowInterface;
 import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.split_tabs.SplitTabVisualData;
+import org.chromium.components.split_tabs.SplitUpdateType;
 import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.TabStripCollection;
@@ -56,6 +58,9 @@ class IncognitoTabModelImpl implements IncognitoTabModelInternal {
 
         /** Returns the tab creator for incognito tabs. */
         TabCreator getIncognitoTabCreator();
+
+        /** Returns the original profile that owns the incognito tab model. */
+        Profile getOriginalProfile();
     }
 
     private final IncognitoTabModelDelegate mDelegate;
@@ -108,7 +113,7 @@ class IncognitoTabModelImpl implements IncognitoTabModelInternal {
                 }
             };
 
-    private long mNativeAndroidBrowserWindow;
+    private @Nullable JniPtr<NativeBrowserWindowInterface> mNativeAndroidBrowserWindow;
     private TabModelInternal mDelegateModel;
     private int mCountOfAddingOrClosingTabs;
     private boolean mActive;
@@ -135,7 +140,7 @@ class IncognitoTabModelImpl implements IncognitoTabModelInternal {
         if (!(mDelegateModel instanceof EmptyTabModel)) return;
 
         mDelegateModel = mDelegate.createTabModel();
-        if (mNativeAndroidBrowserWindow != 0) {
+        if (mNativeAndroidBrowserWindow != null) {
             mDelegateModel.associateWithBrowserWindow(mNativeAndroidBrowserWindow);
         }
         mDelegateModel.setActive(mActive);
@@ -217,17 +222,23 @@ class IncognitoTabModelImpl implements IncognitoTabModelInternal {
     }
 
     @Override
-    public void associateWithBrowserWindow(long nativeAndroidBrowserWindow) {
-        assert mNativeAndroidBrowserWindow == 0;
+    public Profile getOriginalProfile() {
+        return mDelegate.getOriginalProfile();
+    }
+
+    @Override
+    public void associateWithBrowserWindow(
+            JniPtr<NativeBrowserWindowInterface> nativeAndroidBrowserWindow) {
+        assert mNativeAndroidBrowserWindow == null;
         mNativeAndroidBrowserWindow = nativeAndroidBrowserWindow;
         mDelegateModel.associateWithBrowserWindow(nativeAndroidBrowserWindow);
     }
 
     @Override
     public void dissociateWithBrowserWindow() {
-        assert mNativeAndroidBrowserWindow != 0;
+        assert mNativeAndroidBrowserWindow != null;
         mDelegateModel.dissociateWithBrowserWindow();
-        mNativeAndroidBrowserWindow = 0;
+        mNativeAndroidBrowserWindow = null;
     }
 
     @Override
@@ -760,6 +771,16 @@ class IncognitoTabModelImpl implements IncognitoTabModelInternal {
     @Override
     public void unsplit(SplitTabId splitTabId) {
         mDelegateModel.unsplit(splitTabId);
+    }
+
+    @Override
+    public void updateTabInSplit(Tab tabInSplit, Tab tabToMove, @SplitUpdateType int updateType) {
+        mDelegateModel.updateTabInSplit(tabInSplit, tabToMove, updateType);
+    }
+
+    @Override
+    public void reverseSplit(SplitTabId splitTabId) {
+        mDelegateModel.reverseSplit(splitTabId);
     }
 
     @Override

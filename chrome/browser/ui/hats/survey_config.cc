@@ -11,6 +11,8 @@
 #include "base/feature_list.h"
 #include "base/features.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/metrics/critical_user_journeys/critical_user_journey.h"
+#include "chrome/browser/metrics/critical_user_journeys/features.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_features.h"
@@ -33,8 +35,6 @@
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/contextual_cueing/features.h"  // nogncheck
 #include "chrome/browser/download/download_warning_desktop_hats_utils.h"
-#include "chrome/browser/metrics/critical_user_journeys/critical_user_journey.h"
-#include "chrome/browser/metrics/critical_user_journeys/features.h"
 #include "components/performance_manager/public/features.h"  // nogncheck
 #include "components/permissions/constants.h"                // nogncheck
 #else
@@ -100,13 +100,6 @@ std::vector<hats::SurveyConfig> GetAllSurveyConfigs() {
   survey_configs.emplace_back(&features::kHaTSDesktopDevToolsIssuesCOEP,
                               "devtools-issues-coep",
                               "1DbEs89FS0ugnJ3q1cK0Nx6T99yT");
-  survey_configs.emplace_back(&features::kHaTSDesktopDevToolsIssuesMixedContent,
-                              "devtools-issues-mixed-content",
-                              "BhCYpUmyf0ugnJ3q1cK0VtxCftzo");
-  survey_configs.emplace_back(
-      &features::
-          kHappinessTrackingSurveysForDesktopDevToolsIssuesCookiesSameSite,
-      "devtools-issues-cookies-samesite", "w9JqqpmEr0ugnJ3q1cK0NezVg4iK");
   survey_configs.emplace_back(&features::kHaTSDesktopDevToolsIssuesHeavyAd,
                               "devtools-issues-heavy-ad",
                               "bAeiT5J4P0ugnJ3q1cK0Ra6jg7s8");
@@ -764,6 +757,20 @@ std::vector<hats::SurveyConfig> GetAllSurveyConfigs() {
       &metrics::kHappinessTrackingSurveysForPickUpJourney,
       metrics::kHatsSurveyTriggerPickUpJourney,
       /*presupplied_trigger_id=*/"tVsCZ2mLS0ugnJ3q1cK0RT87iGKb",
+      /*product_specific_bits_data_fields=*/std::vector<std::string>{},
+      /*product_specific_string_data_fields=*/cuj_string_psd_fields);
+
+  survey_configs.emplace_back(
+      &metrics::kHappinessTrackingSurveysForEditPdfJourney,
+      metrics::kHatsSurveyTriggerEditPdfJourney,
+      /*presupplied_trigger_id=*/"R8AcGDYzm0ugnJ3q1cK0YarDvL8r",
+      /*product_specific_bits_data_fields=*/std::vector<std::string>{},
+      /*product_specific_string_data_fields=*/cuj_string_psd_fields);
+
+  survey_configs.emplace_back(
+      &metrics::kHappinessTrackingSurveysForSearchJourney,
+      metrics::kHatsSurveyTriggerSearchJourney,
+      /*presupplied_trigger_id=*/"BKy8JpnJ50ugnJ3q1cK0YpTiy7AG",
       /*product_specific_bits_data_fields=*/std::vector<std::string>{},
       /*product_specific_string_data_fields=*/cuj_string_psd_fields);
 

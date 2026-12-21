@@ -796,9 +796,6 @@ external/wpt/css/css-backgrounds/background-attachment-local/attachment-local-cl
 external/wpt/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html [ Skip ]
 external/wpt/css/css-backgrounds/background-attachment-local/attachment-local-positioning-3.html [ Skip ]
 external/wpt/css/css-backgrounds/background-attachment-local/attachment-local-positioning-4.html [ Skip ]
-external/wpt/css/css-backgrounds/background-repeat/background-repeat-round-roundup.xht [ Skip ]
-external/wpt/css/css-backgrounds/background-repeat/background-repeat-round.xht [ Skip ]
-external/wpt/css/css-backgrounds/background-size/background-size-contain.xht [ Skip ]
 external/wpt/css/css-backgrounds/first-letter-space-not-selected.html [ Skip ]
 
 # These tests set extreme viewBox values and fail because of small differences.
@@ -1760,8 +1757,6 @@ crbug.com/346991169 [ Win ] external/wpt/file-system-access/local_FileSystemFile
 crbug.com/346991169 [ Win ] external/wpt/file-system-access/local_FileSystemWritableFileStream-manual.https.html [ Skip ]
 crbug.com/346991169 [ Win ] external/wpt/file-system-access/local_FileSystemWritableFileStream-piped-manual.https.html [ Skip ]
 crbug.com/346991169 [ Win ] external/wpt/file-system-access/local_FileSystemWritableFileStream-write-manual.https.html [ Skip ]
-crbug.com/346991169 [ Win ] external/wpt/file-system-access/showDirectoryPicker-manual.https.html [ Skip ]
-crbug.com/346991169 [ Win ] external/wpt/file-system-access/showOpenFilePicker-manual.https.html [ Skip ]
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemBaseHandle-IndexedDB-manual.https.html [ Skip ]
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemBaseHandle-getUniqueId-manual.https.html [ Skip ]
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemBaseHandle-isSameEntry-manual.https.html [ Skip ]
@@ -1788,8 +1783,6 @@ crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemFile
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemWritableFileStream-manual.https.html [ Skip ]
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemWritableFileStream-piped-manual.https.html [ Skip ]
 crbug.com/346991169 [ Mac ] external/wpt/file-system-access/local_FileSystemWritableFileStream-write-manual.https.html [ Skip ]
-crbug.com/346991169 [ Mac ] external/wpt/file-system-access/showDirectoryPicker-manual.https.html [ Skip ]
-crbug.com/346991169 [ Mac ] external/wpt/file-system-access/showOpenFilePicker-manual.https.html [ Skip ]
 
 # These tests do not test any browser side implementation
 external/wpt/infrastructure/* [ Skip ]

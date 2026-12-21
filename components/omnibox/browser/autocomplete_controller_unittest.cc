@@ -518,8 +518,15 @@ TEST_F(AutocompleteControllerTest, UpdateResult_MobileContextualSuggestions) {
   recent_match.suggestion_group_id = omnibox::GROUP_PERSONALIZED_ZERO_SUGGEST;
   recent_match.subtypes.insert(omnibox::SUBTYPE_ZERO_PREFIX);
 
+  AutocompleteMatch contextual_match =
+      CreateZeroSuggestContextualSearchMatch(u"contextual");
+  contextual_match.keyword =
+      controller_.template_url_service_->GetDefaultSearchProvider()->keyword();
+  contextual_match.description = u"Server subtitle";
+  contextual_match.description_class = {{0, ACMatchClassification::DIM}};
+
   std::vector<AutocompleteMatch> matches = {
-      CreateZeroSuggestContextualSearchMatch(u"contextual"),
+      contextual_match,
       CreateLensActionMatch(u"ask"),
       polaris_match,
       recent_match,
@@ -532,9 +539,12 @@ TEST_F(AutocompleteControllerTest, UpdateResult_MobileContextualSuggestions) {
 
   // Eligible with Lens and contextual suggest params: selects
   // `AndroidWebZpsContextualAskBottomSection` (contextual above ask, drops
-  // Polaris) across sync, intermediate async, and final async passes.
+  // Polaris) and finalizes the shortcut label across sync, intermediate async,
+  // and final async passes.
   {
     SCOPED_TRACE("Eligible sync and async passes");
+    const std::string ask_own_question =
+        l10n_util::GetStringUTF8(IDS_CONTEXTUAL_SEARCH_ASK_OWN_QUESTION);
     EXPECT_CALL(*provider_client(), IsLensEnabled())
         .WillRepeatedly(testing::Return(true));
     EXPECT_CALL(*provider_client(), ShouldSendContextualUrlSuggestParam())
@@ -542,13 +552,18 @@ TEST_F(AutocompleteControllerTest, UpdateResult_MobileContextualSuggestions) {
 
     EXPECT_THAT(controller_.SimulateAutocompletePass(
                     /*sync=*/true, /*done=*/false, matches, zps_input),
-                ElementsAre("contextual", "ask", "recent"));
+                ElementsAre("contextual", ask_own_question, "recent"));
     EXPECT_THAT(controller_.SimulateAutocompletePass(
                     /*sync=*/false, /*done=*/false, matches, zps_input),
-                ElementsAre("contextual", "ask", "recent"));
+                ElementsAre("contextual", ask_own_question, "recent"));
     EXPECT_THAT(controller_.SimulateAutocompletePass(
                     /*sync=*/false, /*done=*/true, matches, zps_input),
-                ElementsAre("contextual", "ask", "recent"));
+                ElementsAre("contextual", ask_own_question, "recent"));
+    ASSERT_GE(controller_.result().size(), 2u);
+    EXPECT_TRUE(controller_.result().match_at(0).description.empty());
+    EXPECT_TRUE(controller_.result().match_at(0).description_class.empty());
+    EXPECT_TRUE(controller_.result().match_at(1).description.empty());
+    EXPECT_TRUE(controller_.result().match_at(1).description_class.empty());
   }
 
   // Without `ShouldSendContextualUrlSuggestParam()`, falls back to
@@ -2549,9 +2564,9 @@ TEST_F(AutocompleteControllerTest, UpdateResult_ShowPopupWithoutMatches) {
   zps_input.set_current_url(GURL("https://google.com"));
   zps_input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_FOCUS);
 
-  // Set while the AI Mode popup is enabled, even if the page is paywalled and
-  // neither Lens nor AskG chips are enabled, so that the popup can show the
-  // "+" button without matches.
+  // Set while the AI Mode popup is enabled and the "Show AI Mode button"
+  // setting is on, even if the page is paywalled and Lens is disabled, so that
+  // the popup can show the "+" button without matches.
   EXPECT_CALL(*provider_client(), IsOmniboxNextAimPopupEnabled())
       .WillRepeatedly(testing::Return(true));
   EXPECT_CALL(*provider_client(), IsPagePaywalled())
@@ -2560,6 +2575,7 @@ TEST_F(AutocompleteControllerTest, UpdateResult_ShowPopupWithoutMatches) {
       .WillByDefault(testing::Return(false));
   ON_CALL(*provider_client(), IsAskGShowChipEnabled())
       .WillByDefault(testing::Return(false));
+  pref_service()->SetBoolean(omnibox::kShowAiModeOmniboxButton, true);
   controller_.SimulateAutocompletePass(/*sync=*/true, /*done=*/true, {},
                                        zps_input);
   EXPECT_TRUE(controller_.result().show_popup_without_matches());
@@ -2571,11 +2587,25 @@ TEST_F(AutocompleteControllerTest, UpdateResult_ShowPopupWithoutMatches) {
   controller_.ExpectOnResultChanged(0,
                                     AutocompleteController::UpdateType::kStop);
 
-  // Not set while the AI Mode popup is disabled, even if Lens is enabled.
+  // Not set if the setting is off, which also hides the "+" button.
+  pref_service()->SetBoolean(omnibox::kShowAiModeOmniboxButton, false);
+  controller_.SimulateAutocompletePass(/*sync=*/true, /*done=*/true, {},
+                                       zps_input);
+  EXPECT_FALSE(controller_.result().show_popup_without_matches());
+
+  // Set for AskG chips, even if the setting is off.
+  ON_CALL(*provider_client(), IsAskGShowChipEnabled())
+      .WillByDefault(testing::Return(true));
+  controller_.SimulateAutocompletePass(/*sync=*/true, /*done=*/true, {},
+                                       zps_input);
+  EXPECT_TRUE(controller_.result().show_popup_without_matches());
+
+  // Not set while the AI Mode popup is disabled, even if the setting is on.
   EXPECT_CALL(*provider_client(), IsOmniboxNextAimPopupEnabled())
       .WillRepeatedly(testing::Return(false));
-  ON_CALL(*provider_client(), IsLensEnabled())
-      .WillByDefault(testing::Return(true));
+  ON_CALL(*provider_client(), IsAskGShowChipEnabled())
+      .WillByDefault(testing::Return(false));
+  pref_service()->SetBoolean(omnibox::kShowAiModeOmniboxButton, true);
   controller_.SimulateAutocompletePass(/*sync=*/true, /*done=*/true, {},
                                        zps_input);
   EXPECT_FALSE(controller_.result().show_popup_without_matches());
@@ -3034,6 +3064,25 @@ TEST_F(AutocompleteControllerTest,
                       AutocompleteProvider::Type::kOpenTab,
                       AutocompleteProvider::Type::kBookmark,
                       AutocompleteProvider::Type::kHistoryQuick});
+}
+
+TEST_F(AutocompleteControllerTest,
+       ShouldRunProvider_AndroidRecentlyClosedTabsOnlyInTabSearch) {
+  // The provider exists for every Android omnibox when recent tabs are
+  // enabled, but must not run outside the Tab Search overlay.
+  base::test::ScopedFeatureList feature_list(
+      omnibox::kAndroidTabSearchRecentTabs);
+  auto provider = base::MakeRefCounted<FakeAutocompleteProvider>(
+      AutocompleteProvider::Type::kRecentlyClosedTabs);
+  for (auto page_classification :
+       {metrics::OmniboxEventProto::OTHER, metrics::OmniboxEventProto::NTP,
+        metrics::OmniboxEventProto::
+            SEARCH_RESULT_PAGE_NO_SEARCH_TERM_REPLACEMENT}) {
+    SCOPED_TRACE(page_classification);
+    controller_.input_ = AutocompleteInput(u"a", 1u, page_classification,
+                                           TestSchemeClassifier());
+    EXPECT_FALSE(controller_.ShouldRunProvider(provider.get()));
+  }
 }
 #endif
 
@@ -4021,6 +4070,40 @@ TEST_F(AutocompleteControllerTest,
   EXPECT_EQ(
       l10n_util::GetStringUTF16(IDS_CONTEXTUAL_SEARCH_OPENS_IN_SIDE_PANEL),
       controller_.internal_result_.match_at(0)->description);
+}
+
+TEST_F(AutocompleteControllerTest, UpdateKeywordDescriptions_ExtensionAskType) {
+  TemplateURLData ask_data;
+  ask_data.SetShortName(u"Agent");
+  ask_data.SetKeyword(u"agent");
+  ask_data.SetURL("chrome-extension://ext_ask/?q={searchTerms}");
+  const base::Time install_time = base::Time::FromSecondsSinceUnixEpoch(100);
+  controller_.template_url_service_->Add(std::make_unique<TemplateURL>(
+      ask_data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_ask", install_time,
+      false, /*is_agent_extension=*/true));
+
+  TemplateURLData plain_data;
+  plain_data.SetShortName(u"Plain");
+  plain_data.SetKeyword(u"plain");
+  plain_data.SetURL("chrome-extension://ext_plain/?q={searchTerms}");
+  controller_.template_url_service_->Add(std::make_unique<TemplateURL>(
+      plain_data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_plain", install_time,
+      false, /*is_agent_extension=*/false));
+
+  AutocompleteMatch ask_match(
+      nullptr, 1100, false, omnibox::AutocompleteMatchType::kSearchOtherEngine);
+  ask_match.keyword = u"agent";
+
+  AutocompleteMatch plain_match(
+      nullptr, 1000, false, omnibox::AutocompleteMatchType::kSearchOtherEngine);
+  plain_match.keyword = u"plain";
+
+  SetAutocompleteMatches({ask_match, plain_match});
+  controller_.UpdateKeywordDescriptions(&controller_.internal_result_);
+
+  EXPECT_EQ(u"Ask Agent",
+            controller_.internal_result_.match_at(0)->description);
+  EXPECT_EQ(u"Plain", controller_.internal_result_.match_at(1)->description);
 }
 
 TEST_F(AutocompleteControllerTest, ExcludedProviderStoppedAndUpdatesIgnored) {

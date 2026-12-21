@@ -81,6 +81,7 @@
 #include "third_party/blink/renderer/core/css/css_variable_data.h"
 #include "third_party/blink/renderer/core/css/document_style_environment_variables.h"
 #include "third_party/blink/renderer/core/css/font_face.h"
+#include "third_party/blink/renderer/core/css/font_face_cache.h"
 #include "third_party/blink/renderer/core/css/font_size_functions.h"
 #include "third_party/blink/renderer/core/css/media_list.h"
 #include "third_party/blink/renderer/core/css/media_query.h"
@@ -122,6 +123,7 @@
 #include "third_party/blink/renderer/core/dom/node.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/dom/tree_scope.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -129,6 +131,7 @@
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
 #include "third_party/blink/renderer/core/html/html_head_element.h"
+#include "third_party/blink/renderer/core/inspector/devtools_session.h"
 #include "third_party/blink/renderer/core/inspector/identifiers_factory.h"
 #include "third_party/blink/renderer/core/inspector/inspected_frames.h"
 #include "third_party/blink/renderer/core/inspector/inspector_base_agent.h"
@@ -872,14 +875,16 @@ void InspectorCSSAgent::Restore() {
 }
 
 void InspectorCSSAgent::FlushPendingProtocolNotifications() {
-  // Defer flushing while any V8 API interrupt is running on this thread so
-  // probe-driven flushes (such as `MediaQueryResultChanged()`) cannot re-enter
-  // `StyleEngine::UpdateActiveStyle()` from inside an interrupt callback, and
-  // guard against synchronous self-re-entrancy (for example via
-  // `BindStyleSheet()` reporting an `AuditsIssue` that triggers
-  // `GetFrontend()->flush()`). Deferred notifications are flushed later by
-  // `DevToolsSession::FlushProtocolNotifications()`.
+  // Defer flushing while any V8 API interrupt is running on this thread, while
+  // protocol notifications are deferred or slot assignment recalc is forbidden,
+  // or during synchronous self-re-entrancy (for example via `BindStyleSheet()`
+  // reporting an `AuditsIssue` that triggers `GetFrontend()->flush()`), so
+  // probe-driven flushes (such as `MediaQueryResultChanged()`) cannot enter
+  // `StyleEngine::UpdateActiveStyle()`. Deferred notifications are flushed
+  // later by `DevToolsSession::FlushProtocolNotifications()`.
   if (InspectorTaskRunner::IsInterruptingOnCurrentThread() ||
+      DevToolsSession::DeferProtocolNotificationsScope::Current() ||
+      SlotAssignmentRecalcForbiddenScope::IsForbidden() ||
       is_flushing_pending_protocol_notifications_) {
     return;
   }
@@ -972,12 +977,10 @@ void InspectorCSSAgent::CompleteEnabled() {
 }
 
 void InspectorCSSAgent::TriggerFontsUpdatedForDocument(Document* document) {
-  const HeapLinkedHashSet<Member<FontFace>>& faces =
-      document->GetStyleEngine()
-          .GetFontSelector()
-          ->GetFontFaceCache()
-          ->CssConnectedFontFaces();
-  for (FontFace* face : faces) {
+  FontFaceCache* cache =
+      document->GetStyleEngine().GetFontSelector()->GetFontFaceCache();
+  FontFaceCache::MutationForbiddenScope forbid_mutation(cache);
+  for (FontFace* face : cache->CssConnectedFontFaces()) {
     CSSFontFace* css_face = face->CssFontFace();
     if (!css_face)
       continue;
@@ -1597,10 +1600,21 @@ protocol::Response InspectorCSSAgent::getMatchedStylesForNode(
 
   // The source text of mutable stylesheets needs to be updated
   // to sync the latest changes.
-  for (InspectorStyleSheet* stylesheet :
-       css_style_sheet_to_inspector_style_sheet_.Values()) {
-    stylesheet->SyncTextIfNeeded();
-    ghost_sheets.push_back(stylesheet->PageStyleSheet());
+  // SyncTextIfNeeded() re-parses the sheet, which can synchronously flush
+  // pending notifications (e.g. via Audits.issueAdded) and unbind sheets from
+  // `css_style_sheet_to_inspector_style_sheet_`. Iterate over a copy and skip
+  // sheets that are no longer bound, then collect the ghost sheets from the
+  // map so that sheets bound by such a flush are included.
+  HeapVector<Member<InspectorStyleSheet>> stylesheets(
+      css_style_sheet_to_inspector_style_sheet_.Values());
+  for (InspectorStyleSheet* stylesheet : stylesheets) {
+    if (IsStyleSheetBound(stylesheet)) {
+      stylesheet->SyncTextIfNeeded();
+    }
+  }
+  for (CSSStyleSheet* sheet :
+       css_style_sheet_to_inspector_style_sheet_.Keys()) {
+    ghost_sheets.push_back(sheet);
   }
 
   ghost_rules.PopulateSheetsWithAssertion(std::move(ghost_sheets));
@@ -2307,11 +2321,6 @@ InspectorCSSAgent::CounterAtRulesForElement(Element* element) {
   AtomicString counter_style_name = list_style_type_data->GetCounterStyleName();
 
   Document& document = element->GetDocument();
-  auto style_sheets = document_to_css_style_sheets_.find(&document);
-  if (style_sheets == document_to_css_style_sheets_.end()) {
-    return nullptr;
-  }
-
   auto result = std::make_unique<protocol::Array<protocol::CSS::CSSAtRule>>();
   HashSet<AtomicString> seen_names;
 
@@ -2321,9 +2330,12 @@ InspectorCSSAgent::CounterAtRulesForElement(Element* element) {
     }
     seen_names.insert(counter_style_name);
 
+    // Look up the document's stylesheets on each iteration: BindStyleSheet()
+    // below can synchronously flush pending notifications and mutate
+    // `document_to_css_style_sheets_`.
     CSSCounterStyleRule* counter_style_rule =
-        FindCSSRuleInSet<CSSCounterStyleRule>(
-            *style_sheets->value,
+        FindCSSRuleInDocumentStyleSheets<CSSCounterStyleRule>(
+            document_to_css_style_sheets_, document,
             [&counter_style_name](CSSCounterStyleRule& css_rule) {
               return css_rule.name() == counter_style_name;
             });
@@ -4427,6 +4439,17 @@ String InspectorCSSAgent::UnbindStyleSheet(
         inspector_style_sheet->PageStyleSheet());
   }
   return id;
+}
+
+bool InspectorCSSAgent::IsStyleSheetBound(
+    InspectorStyleSheet* style_sheet) const {
+  CSSStyleSheet* page_style_sheet = style_sheet->PageStyleSheet();
+  if (!page_style_sheet) {
+    return false;
+  }
+  auto it = css_style_sheet_to_inspector_style_sheet_.find(page_style_sheet);
+  return it != css_style_sheet_to_inspector_style_sheet_.end() &&
+         it->value == style_sheet;
 }
 
 InspectorStyleSheet* InspectorCSSAgent::InspectorStyleSheetForRule(

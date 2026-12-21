@@ -575,6 +575,15 @@ BASE_FEATURE(kEncryptedMediaOcclusionTracking,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN)
 
+// Applies W3C EME section 7.6 media element restrictions to audio accessible
+// to script (WebAudio and element capture).
+BASE_FEATURE(kEncryptedMediaWebAudioRestriction,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables extended audio bitstream validation (e.g. USAC / xHE-AAC).
+BASE_FEATURE(kExtendedAudioBitstreamValidation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables extended video bitstream validation for H.264 and H.265.
 BASE_FEATURE(kExtendedVideoBitstreamValidation,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -729,6 +738,21 @@ BASE_FEATURE(kHeadlessCaptionEarlyStart, base::FEATURE_DISABLED_BY_DEFAULT);
 // Controls headless Live Caption experiment, which is likely unstable.
 BASE_FEATURE(kHeadlessLiveCaption, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Killswitch for enforcing HLS manifest MIME type and X-Content-Type-Options:
+// nosniff checks (crbug.com/590071819).
+BASE_FEATURE(kHlsEnforceManifestMimeAndNosniff,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Killswitch for rejecting tainted cross-origin HLS manifests and defaulting
+// unspecified HLS fetches to CORS anonymous (crbug.com/590071819).
+BASE_FEATURE(kHlsRestrictCrossOriginManifests,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Killswitch for rendering IAMF to the stream's channel layout when the sink
+// prefers the stream layout (e.g. WebAudio MediaElementAudioSourceNode).
+// Owner: lowkey@chromium.org. Expiry: M164.
+BASE_FEATURE(kIamfWebAudioStreamLayout, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables the internal Media Session logic without enabling the Media Session
 // service.
 BASE_FEATURE(kInternalMediaSession,
@@ -867,6 +891,9 @@ BASE_FEATURE(kMediaSourceSeiRecoveryPointKeyframe,
 BASE_FEATURE(kMediaTrasncriptsFlagInPageMetadata,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Allows video playback in Ogg containers (.ogv).
+BASE_FEATURE(kOggVideo, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables the On-Device Web Speech feature on supported devices.
 BASE_FEATURE(kOnDeviceWebSpeech,
 #if BUILDFLAG(IS_CHROMEOS)
@@ -985,6 +1012,17 @@ BASE_FEATURE(kResumeBackgroundVideo,
 BASE_FEATURE(kRevokeMediaSourceObjectURLOnAttach,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Hosts SpeechRecognitionServiceImpl recognizers and SODA lifecycle operations
+// on a dedicated background sequence instead of the speech recognition utility
+// process main thread. Disabled by default on Windows until a SODA.dll release
+// with thread-agnostic callstack verification is rolled out
+// (crbug.com/595532815).
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+BASE_FEATURE(kSodaOffMainThread, base::FEATURE_ENABLED_BY_DEFAULT);
+#else
+BASE_FEATURE(kSodaOffMainThread, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif
+
 // Asks the Speech On-Device API (SODA) to run its TFLite models through the
 // XNNPACK delegate. Older SODA binaries ignore the request.
 BASE_FEATURE(kSodaXnnpackDelegate, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -995,6 +1033,12 @@ BASE_FEATURE(kSpeakerChangeDetection, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // CanPlayThrough issued according to standard.
 BASE_FEATURE(kSpecCompliantCanPlayThrough, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Switches to the CDM's required renderer via a pipeline restart when SetCdm()
+// is called after a different renderer is already active (e.g. clear playback
+// transitioning to encrypted playback). Owner: xhwang@chromium.org.
+// TODO(b/591221182): Remove in M166 once stable.
+BASE_FEATURE(kSwitchRendererOnLateSetCdm, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables the Unified Autoplay policy by overriding the platform's default
 // autoplay policy.
@@ -1361,12 +1405,21 @@ BASE_FEATURE(kMediaDrmPreprovisioningAtStartup,
 // that it can be disabled for WebView as separate processes are not allowed.
 BASE_FEATURE(kMediaDrmQueryInSeparateProcess, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enables passing raw CENC initData (concatenated 'pssh' boxes) directly to
+// MediaDrm in session creation and updates (e.g. for embedded keys in the PSSH
+// to support key rotation) when supported by the platform CDM.
+BASE_FEATURE(kMediaDrmRawCencInitData, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Allows setting SVC bitrate layers for NdkVideoEncodeAccelerator.
 BASE_FEATURE(kNdkVideoEncodeAcceleratorBitrateLayering,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Allows native temporal layer ID retrieval for NdkVideoEncodeAccelerator.
 BASE_FEATURE(kNdkVideoEncodeAcceleratorNativeSvc,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Deduplicate media notification updates and skip redundant delayed hide tasks.
+BASE_FEATURE(kOptimizeMediaNotificationUpdatesAndroid,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Pause media when headphones are unplugged or an external audio device
@@ -1484,10 +1537,6 @@ BASE_FEATURE(kV4L2H264TemporalLayerHWEncoding,
 #endif  // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_FUCHSIA)
-// TODO(b:502631767): Remove this flag once the migration is done.
-// Enables migration of CDM storage path to use SHA256.
-BASE_FEATURE(kFuchsiaCdmStoragePathMigration, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables use of Fuchsia's Mediacodec service for encoding.
 BASE_FEATURE(kFuchsiaMediacodecVideoEncoder, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1524,6 +1573,10 @@ BASE_FEATURE(kPulseaudioLoopbackForScreenShare,
 // implementations.
 BASE_FEATURE(kVaapiIgnoreDriverChecks, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Block VA-API decoding on Mesa Gallium driver versions that are deemed likely
+// to not contain important security fixes.
+BASE_FEATURE(kVaapiBlockDecodeVulnerableMesaGalliumDrivers,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_MAC)
@@ -1549,7 +1602,7 @@ BASE_FEATURE(kMacAVFoundationPlayback, base::FEATURE_DISABLED_BY_DEFAULT);
 // captures via `content::desktop_capture::RetainNativeScreenCaptureSession()`.
 // Tracked under crbug.com/575410002; remove once caching has launched.
 BASE_FEATURE(kMacNativeScreenCapturePickerSessionCache,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Upper bound on the idle timeout that `NativeScreenCapturePickerMac` grants
 // to a retained capture session. Longer requests are clamped to this value;

@@ -43,6 +43,7 @@ source_set("hovercard") {
     "hover_card_anchor_target.h",
     "tab_hover_card_bubble_view.h",
     "tab_hover_card_controller.h",
+    "tab_hover_card_host.h",
   ]
 
   public_deps = [
@@ -83,16 +84,12 @@ source_set("impl") {
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/performance_controls",
     "//chrome/browser/ui/tabs",
-    "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/tabs/alert:tab_alert",
-    "//chrome/browser/ui/tabs/saved_tab_groups",
     "//chrome/browser/ui/thumbnails",
     "//chrome/browser/ui/views",
     "//chrome/browser/ui/views:layout_provider",
-    "//chrome/browser/ui/views/frame",
     "//chrome/browser/ui/web_applications",
     "//chrome/common:constants",
-    "//components/collaboration/public",
     "//components/prefs",
     "//components/strings",
     "//components/tabs:public",
@@ -162,17 +159,29 @@ source_set("browser_tests") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "tab_hover_card_bubble_view_unittest.cc" ]
+  sources = [
+    "tab_hover_card_bubble_view_unittest.cc",
+    "tab_hover_card_controller_unittest.cc",
+  ]
   deps = [
     ":hovercard",
     ":hovercard_helpers",
     "//base",
+    "//chrome/browser/ui/tabs",
     "//chrome/test/views",
     "//content/test:test_support",
     "//skia",
     "//testing/gtest",
+    "//ui/accessibility:ax_enums_mojo",
+    "//ui/base/interaction",
+    "//ui/events",
+    "//ui/events:test_support",
     "//ui/gfx",
+    "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
+    "//ui/views",
     "//ui/views:test_support",
+    "//url",
   ]
 }
 
@@ -186,6 +195,8 @@ if (!is_chromeos_device) {
       ":test_support",
       "//chrome/app:command_ids",
       "//chrome/browser/interstitials:test_support",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/tab_group_sync:factories",
       "//chrome/browser/ui:browser_command_controller",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_element_identifiers",
@@ -194,6 +205,7 @@ if (!is_chromeos_device) {
       "//chrome/browser/ui/performance_controls",
       "//chrome/browser/ui/performance_controls/test_support",
       "//chrome/browser/ui/tabs/saved_tab_groups",
+      "//chrome/browser/ui/tabs/saved_tab_groups:test_support",
       "//chrome/browser/ui/views/tabs/tab",
       "//chrome/browser/ui/views/tabs/tab:impl",
       "//chrome/browser/ui/views/test:test_support",
@@ -205,11 +217,10 @@ if (!is_chromeos_device) {
       "//chrome/test/base:interactive_test_utils",
       "//chrome/test/base:ui_test_utils",
       "//chrome/test/interaction",
-      "//components/collaboration/public",
-      "//components/data_sharing/public",
       "//components/lookalikes/core:safety_tips",
       "//components/performance_manager",
       "//components/strings",
+      "//components/tab_groups",
       "//components/tabs:public",
       "//content/public/browser",
       "//content/public/common",

@@ -4954,6 +4954,30 @@
           }
         ]
       },
+      "ToTLinuxArm64": {
+        "contact_team_email": "lexan@google.com",
+        "problem_specs": [
+          {
+            "name": "Unhealthy",
+            "period_days": 7,
+            "score": 5,
+            "thresholds": {
+              "build_time": {},
+              "fail_rate": {},
+              "infra_fail_rate": {},
+              "pending_time": {}
+            }
+          },
+          {
+            "name": "Low Value",
+            "period_days": 90,
+            "score": 1,
+            "thresholds": {
+              "fail_rate": {}
+            }
+          }
+        ]
+      },
       "ToTLinuxCoverage": {
         "contact_team_email": "lexan@google.com",
         "problem_specs": [
@@ -6632,6 +6656,27 @@
         ]
       },
       "android-14-automotive-landscape-x64-rel": {
+        "contact_team_email": "clank-engprod@google.com",
+        "problem_specs": [
+          {
+            "name": "Unhealthy",
+            "period_days": 7,
+            "score": 5,
+            "thresholds": {
+              "_default": "_default"
+            }
+          },
+          {
+            "name": "Low Value",
+            "period_days": 90,
+            "score": 1,
+            "thresholds": {
+              "_default": "_default"
+            }
+          }
+        ]
+      },
+      "android-14-automotive-landscape-x64-rel-cq": {
         "contact_team_email": "clank-engprod@google.com",
         "problem_specs": [
           {
@@ -13839,7 +13884,7 @@
         ]
       }
     },
-    "ssci": {
+    "trusted.robots": {
       "crowbar-builder-linux-amd64": {
         "contact_team_email": "chops-security-core@google.com",
         "problem_specs": [
@@ -13902,9 +13947,7 @@
             }
           }
         ]
-      }
-    },
-    "trusted.robots": {
+      },
       "linux_clang": {
         "contact_team_email": "dlf@google.com",
         "problem_specs": [

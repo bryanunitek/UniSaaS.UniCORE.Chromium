@@ -1097,7 +1097,7 @@ public class CustomTabActivityTest {
                                         }
                                     });
                 });
-        DOMUtils.clickNode(mCustomTabActivityTestRule.getWebContents(), "new_window");
+        DOMUtils.clickNodeWithJavaScript(mCustomTabActivityTestRule.getWebContents(), "new_window");
 
         openTabHelper.waitForCallback(0, 1);
         assertEquals(
@@ -1987,23 +1987,19 @@ public class CustomTabActivityTest {
 
         mCustomTabActivityTestRule.startCustomTabActivityWithIntent(
                 CustomTabsIntentTestUtils.createMinimalCustomTabIntent(context, mTestPage));
+        Profile profile =
+                mCustomTabActivityTestRule.getActivityTestRule().getProfile(/* incognito= */ false);
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     Assert.assertFalse(
                             WarmupManager.getInstance()
-                                    .hasSpareTab(
-                                            ProfileManager.getLastUsedRegularProfile(),
-                                            /* targetsNetwork= */ false));
+                                    .hasSpareTab(profile, /* targetsNetwork= */ false));
                     final CustomTabActivity activity = mCustomTabActivityTestRule.getActivity();
                     activity.getCustomTabActivityNavigationController().finish(FinishReason.OTHER);
                 });
         CriteriaHelper.pollUiThread(
-                () ->
-                        WarmupManager.getInstance()
-                                .hasSpareTab(
-                                        ProfileManager.getLastUsedRegularProfile(),
-                                        /* targetsNetwork= */ false),
+                () -> WarmupManager.getInstance().hasSpareTab(profile, /* targetsNetwork= */ false),
                 "No new spare tab");
     }
 

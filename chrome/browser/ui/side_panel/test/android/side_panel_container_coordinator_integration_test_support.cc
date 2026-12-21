@@ -2,10 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <jni.h>
+
 #include <memory>
 #include <string>
 
-#include "base/android/jni_android.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "chrome/browser/android/tab_android.h"
@@ -19,6 +20,7 @@
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after headers that provide symbols used by @JniType.
 #include "chrome/browser/ui/side_panel/test/android/integration_test_support_jni_headers/SidePanelContainerCoordinatorIntegrationTestSupport_jni.h"
@@ -28,9 +30,12 @@ namespace {
 std::unique_ptr<SidePanelNativeViewAndroid> CreateTestEntryView(
     TabAndroid* tab,
     SidePanelEntryScope& scope) {
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return std::make_unique<SidePanelNativeViewAndroid>(
       Java_SidePanelContainerCoordinatorIntegrationTestSupport_createTestView(
-          jni_zero::AttachCurrentThread(), tab->GetJavaObject()));
+          env, tab->GetJavaObject()),
+      Java_SidePanelContainerCoordinatorIntegrationTestSupport_getTestEntryBackPressDelegate(
+          env));
 }
 
 }  // namespace

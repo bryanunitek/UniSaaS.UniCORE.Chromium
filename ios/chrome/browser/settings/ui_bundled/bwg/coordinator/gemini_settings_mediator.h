@@ -10,6 +10,7 @@
 #import "ios/chrome/browser/settings/ui_bundled/bwg/coordinator/gemini_settings_mutator.h"
 
 class AuthenticationService;
+@protocol GeminiAutoBrowseConsumer;
 @protocol GeminiSettingsConsumer;
 @protocol GeminiSuggestionsConsumer;
 class PrefService;
@@ -40,13 +41,19 @@ class IdentityManager;
 // Consumer for the Gemini suggestions settings view controller.
 @property(nonatomic, weak) id<GeminiSuggestionsConsumer> suggestionsConsumer;
 
-// Designated initializer. All the parameters should not be null.
-// 'authService': authentication service for the profile.
-// `prefService`: preference service from the profile.
+// Consumer for the Gemini Auto Browse settings view controller.
+@property(nonatomic, weak) id<GeminiAutoBrowseConsumer> autoBrowseConsumer;
+
+// Designated initializer. `prefService` must not be null; `authService` and
+// `identityManager` may be null when only preference-backed settings are used.
 - (instancetype)initWithAuthService:(AuthenticationService*)authService
                         prefService:(PrefService*)prefService
                     identityManager:(signin::IdentityManager*)identityManager
     NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer for subpages that only read/write preferences via
+// `prefService`.
+- (instancetype)initWithPrefService:(PrefService*)prefService;
 
 - (instancetype)init NS_UNAVAILABLE;
 

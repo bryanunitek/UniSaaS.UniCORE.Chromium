@@ -26,7 +26,6 @@ import org.chromium.chrome.browser.flags.CustomTabProfileType;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
-import org.chromium.chrome.browser.recent_tabs.RecentlyClosedBridge;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedEntry;
 import org.chromium.chrome.browser.tab.SadTab;
 import org.chromium.chrome.browser.tab.Tab;
@@ -54,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -64,8 +64,6 @@ import java.util.function.Supplier;
  */
 @NullMarked
 public class TabModelSelectorImpl extends TabModelSelectorBase {
-    public static final int CUSTOM_TABS_SELECTOR_INDEX = -1;
-
     /** How to capture a thumbnail for a tab. */
     @IntDef({
         ThumbnailCaptureMode.NONE,
@@ -185,8 +183,7 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
 
         TabCreator regularTabCreator = getTabCreatorManager().getTabCreator(false);
         TabCreator incognitoTabCreator = getTabCreatorManager().getTabCreator(true);
-        mRecentlyClosedBridge =
-                new RecentlyClosedBridge(profileProvider.getOriginalProfile(), this);
+        initRecentlyClosedBridge(profileProvider.getOriginalProfile());
         Supplier<@Nullable TabModel> regularTabModelSupplier =
                 () -> getModel(/* incognito= */ false);
         TabRemover regularTabRemover =
@@ -412,13 +409,13 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
     public void openMostRecentlyClosedEntry(TabModel tabModel) {
         assert tabModel == getModel(false)
                 : "Trying to restore a tab from an off-the-record tab model.";
-        assumeNonNull(mRecentlyClosedBridge);
+        if (mRecentlyClosedBridge == null) return;
         mRecentlyClosedBridge.openMostRecentlyClosedEntry(tabModel);
     }
 
     @Override
     public long getMostRecentClosureTime() {
-        assumeNonNull(mRecentlyClosedBridge);
+        if (mRecentlyClosedBridge == null) return TabModel.INVALID_TIMESTAMP;
         List<RecentlyClosedEntry> entries =
                 mRecentlyClosedBridge.getRecentlyClosedEntries(/* maxEntryCount= */ 1);
         if (entries == null || entries.isEmpty()) return TabModel.INVALID_TIMESTAMP;
@@ -471,10 +468,12 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
     }
 
     @Override
-    public void moveTabToWindow(Tab tab, Activity activity, int newIndex) {
-        if (getModel(tab.isIncognito()).getTabById(tab.getId()) != tab) return;
+    public boolean moveTabToWindow(Tab tab, Activity activity, int newIndex) {
+        if (getModel(tab.isIncognito()).getTabById(tab.getId()) != tab) return false;
 
         int destWindowId = TabWindowManagerSingleton.getInstance().getIdForWindow(activity);
+        if (!canMoveToWindow(destWindowId, tab.getProfile())) return false;
+
         MultiInstanceOrchestratorFactory.getInstance()
                 .moveTabsToWindowByIdChecked(
                         destWindowId,
@@ -482,6 +481,7 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
                         newIndex,
                         /* destGroupTabId= */ TabList.INVALID_TAB_INDEX,
                         /* bringToFront= */ false);
+        return true;
     }
 
     @Override
@@ -489,6 +489,9 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
             TabGroupId tabGroupId, Activity activity, int newIndex, boolean isIncognito) {
         TabModel tabModel = getModel(isIncognito);
         if (!tabModel.containsTabGroup(tabGroupId)) return false;
+
+        int destWindowId = TabWindowManagerSingleton.getInstance().getIdForWindow(activity);
+        if (!canMoveToWindow(destWindowId, tabModel.getProfile())) return false;
 
         Tab currentTab = tabModel.getCurrentTabSupplier().get();
         assert currentTab != null;
@@ -503,7 +506,6 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
                         currentTab.getId());
         if (tabGroupMetadata == null) return false;
 
-        int destWindowId = TabWindowManagerSingleton.getInstance().getIdForWindow(activity);
         MultiInstanceOrchestratorFactory.getInstance()
                 .moveTabGroupToWindowByIdChecked(
                         destWindowId, tabGroupMetadata, newIndex, /* bringToFront= */ false);
@@ -573,6 +575,29 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
         return offTheRecord
                 ? profileProvider.getOffTheRecordProfile()
                 : profileProvider.getOriginalProfile();
+    }
+
+    private static boolean canMoveToWindow(int destWindowId, @Nullable Profile sourceProfile) {
+        if (sourceProfile == null || sourceProfile.shutdownStarted()) return false;
+        TabModelSelector destSelector =
+                TabWindowManagerSingleton.getInstance().getTabModelSelectorById(destWindowId);
+        if (destSelector == null) return false;
+        boolean isOffTheRecord = sourceProfile.isOffTheRecord();
+        if (destSelector instanceof TabModelSelectorImpl destImpl) {
+            @SupportedProfileType int supportedType = destImpl.mSupportedProfileType;
+            // Even when sEnforceIncognitoIsolation is disabled (so destModel is not a
+            // StubTabModel), ChromeTabbedActivity installs RedirectTabCreator for the unsupported
+            // type, which destroys the reparented tab in createNewTabs().
+            if ((isOffTheRecord && supportedType == SupportedProfileType.REGULAR)
+                    || (!isOffTheRecord && supportedType == SupportedProfileType.OFF_THE_RECORD)) {
+                return false;
+            }
+        }
+        TabModel destModel = destSelector.getModel(isOffTheRecord);
+        // StubTabModel extends EmptyTabModel, so this covers both isolated stubs and
+        // uninitialized or destroyed selectors.
+        if (destModel instanceof EmptyTabModel) return false;
+        return Objects.equals(destSelector.getProfile(isOffTheRecord), sourceProfile);
     }
 
     /**
@@ -647,7 +672,7 @@ public class TabModelSelectorImpl extends TabModelSelectorBase {
             return;
         }
 
-        if (!tab.isInitialized() || tab.needsReload()) {
+        if (!tab.isInitialized() || tab.needsReload() || tab.isHidden()) {
             return;
         }
 

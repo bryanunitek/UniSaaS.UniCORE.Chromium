@@ -189,9 +189,13 @@ source_set("context_hub") {
     public_deps += [ "//chrome/browser/launchpad/mojom:mojo_bindings" ]
     deps += [
       "//chrome/browser/launchpad",
+      "//chrome/browser/launchpad:types",
+      "//chrome/browser/signin",
       "//chrome/browser/ui/webui:favicon_source",
       "//chrome/browser/ui/webui/launchpad",
       "//chrome/browser/ui/webui/sanitized_image:sanitized_image_source",
+      "//components/signin/public/base",
+      "//components/signin/public/identity_manager",
     ]
   }
 }
@@ -208,9 +212,12 @@ source_set("unit_tests") {
     "//chrome/browser/history",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/personal_context",
+    "//chrome/browser/signin",
     "//chrome/browser/tab_group_sync:factories",
-    "//chrome/test:test_support",
+    "//chrome/common",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//chrome/test/base:testing_browser_process",
+    "//chrome/test/base:testing_profile",
     "//components/favicon/core/test:test_support",
     "//components/favicon_base",
     "//components/history/core/browser",

@@ -7,8 +7,6 @@
 #include <memory>
 
 #include "base/android/application_status_listener.h"
-#include "base/android/jni_android.h"
-#include "base/android/scudo_features.h"
 #include "base/android/scudo_purge_coordinator.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -34,6 +32,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/common/main_function_params.h"
 #include "net/base/network_change_notifier.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/resource/resource_bundle_android.h"
 #include "ui/base/ui_base_paths.h"
@@ -82,7 +81,7 @@ void ChromeBrowserMainPartsAndroid::PreProfileInit() {
     // Batch the night mode and accent color updates into one notification.
     ui::NativeTheme::UpdateNotificationDelayScoper scoper;
     ProcessInitializationHandlerJni::pushInitialOsThemeSettings(
-        base::android::AttachCurrentThread());
+        jni_zero::AttachCurrentThread());
   }
 }
 
@@ -112,12 +111,12 @@ void ChromeBrowserMainPartsAndroid::PostProfileInit(Profile* profile,
 
   // Start watching the preferences that need to be backed up backup using
   // Android backup, so that we create a new backup if they change.
-  base::android::ScopedJavaGlobalRef<jobject> watcher;
+  jni_zero::ScopedJavaGlobalRef<jobject> watcher;
   watcher.Reset(android::Java_ChromeBackupWatcher_Constructor(
-      base::android::AttachCurrentThread(), profile));
+      jni_zero::AttachCurrentThread(), profile));
   backup_watcher_runner_.ReplaceClosure(
       base::BindOnce(&android::Java_ChromeBackupWatcher_destroy,
-                     base::android::AttachCurrentThread(), watcher));
+                     jni_zero::AttachCurrentThread(), watcher));
 
   // The GCM driver can be used at this point because the primary profile has
   // been created. Register non-profile-specific things that use GCM so that no
@@ -172,22 +171,20 @@ void ChromeBrowserMainPartsAndroid::PostBrowserStart() {
   RegisterChromeJavaMojoInterfaces();
 
   scudo_purge_coordinator_ =
-      base::android::ScudoPurgeCoordinator::CreateIfEnabled();
+      std::make_unique<base::android::ScudoPurgeCoordinator>(
+          base::android::ScudoPurgeCoordinator::Configuration());
+  scudo_purge_coordinator_->Start();
 
-  if (scudo_purge_coordinator_) {
-    scudo_purge_coordinator_->Start();
+  // `base::Unretained(this)` is safe because `app_status_listener_` is owned
+  // by `this` and unregisters the listener upon destruction, ensuring the
+  // callback cannot be invoked after `this` is destroyed.
+  app_status_listener_ =
+      base::android::ApplicationStatusListener::New(base::BindRepeating(
+          &ChromeBrowserMainPartsAndroid::OnApplicationStateChange,
+          base::Unretained(this)));
 
-    // `base::Unretained(this)` is safe because `app_status_listener_` is owned
-    // by `this` and unregisters the listener upon destruction, ensuring the
-    // callback cannot be invoked after `this` is destroyed.
-    app_status_listener_ =
-        base::android::ApplicationStatusListener::New(base::BindRepeating(
-            &ChromeBrowserMainPartsAndroid::OnApplicationStateChange,
-            base::Unretained(this)));
-
-    OnApplicationStateChange(
-        base::android::ApplicationStatusListener::GetState());
-  }
+  OnApplicationStateChange(
+      base::android::ApplicationStatusListener::GetState());
 }
 
 void ChromeBrowserMainPartsAndroid::ShowMissingLocaleMessageBox() {

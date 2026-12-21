@@ -289,6 +289,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarMetrics) {
           "runMochaSuite('NewTabPageModulesCalendarTest metrics')");
 }
 
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarZeroState) {
+  RunTest("new_tab_page/modules/calendar/calendar_test.js",
+          "runMochaSuite('NewTabPageModulesCalendarTest zero state')");
+}
+
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, CalendarEvent) {
   RunTest("new_tab_page/modules/calendar/calendar_event_test.js",
           "runMochaSuite('NewTabPageModulesCalendarEventTest general')");
@@ -376,10 +381,22 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, OnboardingBanner) {
           "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, WidgetSignInPrompt) {
+  RunTest("new_tab_page/modules/widget_platform/widget_sign_in_prompt_test.js",
+          "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, RecentlyClosedWidget) {
   RunTest(
       "new_tab_page/modules/widget_platform/widgets/recently_closed/"
       "recently_closed_widget_test.js",
+      "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, OpenWindowsWidget) {
+  RunTest(
+      "new_tab_page/modules/widget_platform/widgets/open_windows/"
+      "open_windows_widget_test.js",
       "mocha.run()");
 }
 
@@ -609,4 +626,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesMostRelevantTabResumptionModuleTest,
   RunTest("new_tab_page/modules/most_relevant_tab_resumption/module_test.js",
           "runMochaSuite('NewTabPageModulesMostRelevantTabResumptionModuleTest "
           "Core')");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesMostRelevantTabResumptionModuleTest,
+                       WidgetPlatform) {
+  RunTest("new_tab_page/modules/most_relevant_tab_resumption/module_test.js",
+          "runMochaSuite('NewTabPageModulesMostRelevantTabResumptionModuleTest "
+          "WidgetPlatform')");
 }

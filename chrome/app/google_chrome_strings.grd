@@ -1346,15 +1346,31 @@ Google Chrome is unable to recover your settings.
         <message name="IDS_ACCOUNT_PREVIEW_PROFILE_SEPARATION_SUBTITLE_EXTENSIONS" desc="Body of the web signin interception bubble with account preview, informing the user they can keep accounts separate and access extensions on all their devices.">
           <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in. To keep your browsing separate, sign in to Chrome in your own profile as <ph name="USER_EMAIL_ADDRESS">$2<ex>bob.beckett@gmail.com</ex></ph>. You’ll also get your extensions and more on all your devices.
         </message>
-        <!-- Smart Account Switching Startup Prompt & Confirmation Bubble Branded Strings -->
-        <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_TITLE" desc="Title of the Smart Account Switching startup prompt bubble inviting the user to use their recommended Google Account.">
-          Get more of your saved Chrome info
-        </message>
-        <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_INTRO_DESC" desc="Introductory body paragraph of the Smart Account Switching startup prompt bubble explaining the benefit of using the same account across devices.">
-          When you use the same account in Chrome on all your devices, you can get more of your data and pick up where you left off.
-        </message>
+        <!-- Smart Account Switching Confirmation Bubble Branded Strings -->
         <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_CONFIRMATION_BUBBLE_BODY" desc="Primary body paragraph of the Smart Account Switching confirmation bubble shown after an in-profile account switch.">
           You can always manage your account in Chrome from this menu.
+        </message>
+        <!-- Smart Account Switching Switch-Back Confirmation Dialog Branded Strings -->
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_TITLE" desc="Title of the Smart Account Switching confirmation modal dialog shown before switching the profile's primary account back to the previous account.">
+          Change your account in Chrome back to <ph name="USER_EMAIL">$1<ex>camille.c.walsh@gmail.com</ex></ph>?
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_BODY_PHONE" desc="Primary body paragraph of the Smart Account Switching confirmation modal dialog explaining what happens when switching away from the current primary account, when the account's most recently used other Chrome device is a phone.">
+          If you stop using <ph name="USER_EMAIL">$1<ex>camille.c.walsh2@gmail.com</ex></ph> as your account in Chrome, you won’t be able to pick up where you left off on your phone.
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_BODY_TABLET" desc="Primary body paragraph of the Smart Account Switching confirmation modal dialog explaining what happens when switching away from the current primary account, when the account's most recently used other Chrome device is a tablet.">
+          If you stop using <ph name="USER_EMAIL">$1<ex>camille.c.walsh2@gmail.com</ex></ph> as your account in Chrome, you won’t be able to pick up where you left off on your tablet.
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_BODY_COMPUTER" desc="Primary body paragraph of the Smart Account Switching confirmation modal dialog explaining what happens when switching away from the current primary account, when the account's most recently used other Chrome device is another computer.">
+          If you stop using <ph name="USER_EMAIL">$1<ex>camille.c.walsh2@gmail.com</ex></ph> as your account in Chrome, you won’t be able to pick up where you left off on your other computer.
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_BODY_OTHER_DEVICE" desc="Primary body paragraph of the Smart Account Switching confirmation modal dialog explaining what happens when switching away from the current primary account, when the account's most recently used other Chrome device has an unspecified or other form factor.">
+          If you stop using <ph name="USER_EMAIL">$1<ex>camille.c.walsh2@gmail.com</ex></ph> as your account in Chrome, you won’t be able to pick up where you left off on your other device.
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_BODY_OTHER_DEVICES" desc="Primary body paragraph of the Smart Account Switching confirmation modal dialog explaining what happens when switching away from the current primary account, used as a fallback when no other signed-in Chrome device is available.">
+          If you stop using <ph name="USER_EMAIL">$1<ex>camille.c.walsh2@gmail.com</ex></ph> as your account in Chrome, you won’t be able to pick up where you left off on your other devices.
+        </message>
+        <message name="IDS_ACCOUNT_SWITCHING_SWITCH_BACK_CONFIRMATION_DIALOG_SECONDARY_BODY" desc="Secondary body paragraph of the Smart Account Switching confirmation modal dialog informing the user that they can create a new profile to use both accounts.">
+          To use both accounts in Chrome, create a new profile.
         </message>
         <!-- Account Preview Settings Signin Promo Subtitles -->
         <message name="IDS_ACCOUNT_PREVIEW_SETTINGS_PROMO_SUBTITLE_PASSWORDS_WITH_DEVICE" desc="Subtitle of a sign-in promo in Settings informing the user they can access their passwords from their other device.">
@@ -2211,6 +2227,11 @@ Google Chrome is unable to recover your settings.
         <message name="IDS_LENS_OVERLAY_SEARCH_SCREENSHOT_ACCESSIBILITY_LABEL"
           desc="Spoken by screen readers when the screenshot gets focus, but not visually rendered. Informs the user that the screenshot will be searched when activated.">
           Search this screenshot
+        </message>
+        <message name="IDS_LENS_OVERLAY_ASK_ABOUT_THIS_PAGE_BUTTON_LABEL"
+          meaning="Button label"
+          desc="Label for a button in the Lens Overlay that, when clicked, lets the user ask a question about the current page.">
+          Ask about this page
         </message>
 
 
@@ -3138,14 +3159,41 @@ Google Chrome is unable to recover your settings.
         <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE" desc="In Title Case: Label for the toggle item in the Search in Chrome status tray context menu.">
           Open Search with Chrome
         </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_BETA" desc="In Title Case: Label for the toggle item in the Search in Chrome status tray context menu in Chrome Beta.">
+          Open Search with Chrome (Beta)
+        </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_DEV" desc="In Title Case: Label for the toggle item in the Search in Chrome status tray context menu in Chrome Dev.">
+          Open Search with Chrome (Dev)
+        </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_CANARY" desc="In Title Case: Label for the toggle item in the Search in Chrome status tray context menu in Chrome Canary.">
+          Open Search with Chrome (Canary)
+        </message>
       </if>
       <if expr="not is_macosx">
         <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE" desc="Label for the toggle item in the Search in Chrome status tray context menu.">
           Open search with Chrome
         </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_BETA" desc="Label for the toggle item in the Search in Chrome status tray context menu in Chrome Beta.">
+          Open search with Chrome (Beta)
+        </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_DEV" desc="Label for the toggle item in the Search in Chrome status tray context menu in Chrome Dev.">
+          Open search with Chrome (Dev)
+        </message>
+        <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE_CANARY" desc="Label for the toggle item in the Search in Chrome status tray context menu in Chrome Canary.">
+          Open search with Chrome (Canary)
+        </message>
       </if>
       <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_TOOLTIP" desc="Tooltip text for the Search with Chrome status tray icon.">
         Search with Chrome
+      </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_TOOLTIP_BETA" desc="Tooltip text for the Search with Chrome status tray icon in Chrome Beta.">
+        Search with Chrome (Beta)
+      </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_TOOLTIP_DEV" desc="Tooltip text for the Search with Chrome status tray icon in Chrome Dev.">
+        Search with Chrome (Dev)
+      </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_TOOLTIP_CANARY" desc="Tooltip text for the Search with Chrome status tray icon in Chrome Canary.">
+        Search with Chrome (Canary)
       </message>
       <message name="IDS_OMNIBOX_EVERYWHERE_PROFILE_TOOLTIP" desc="Tooltip header for the profile icon in Omnibox Everywhere.">
         Chrome profile

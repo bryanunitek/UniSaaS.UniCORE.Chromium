@@ -47,6 +47,7 @@ import org.chromium.chrome.browser.night_mode.ChromeNightModeTestUtils;
 import org.chromium.chrome.browser.signin.services.AccountPreviewDataService;
 import org.chromium.chrome.browser.signin.services.AccountPreviewPreference;
 import org.chromium.chrome.browser.signin.services.SigninManager;
+import org.chromium.chrome.browser.signin.services.SigninPreferencesManager;
 import org.chromium.chrome.browser.ui.signin.SigninUtils;
 import org.chromium.chrome.test.ChromeJUnit4RunnerDelegate;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
@@ -132,6 +133,8 @@ public class AccountPickerBottomSheetRenderTest {
     @Mock(strictness = Mock.Strictness.LENIENT)
     private SigninManager mSigninManagerMock;
 
+    @Mock private SigninPreferencesManager mSigninPreferencesManagerMock;
+
     // TODO(crbug.com/553426053): Use real implementation of AccountPreviewDataService instead.
     @Mock private AccountPreviewDataService mAccountPreviewDataServiceMock;
 
@@ -177,7 +180,6 @@ public class AccountPickerBottomSheetRenderTest {
                 .when(mSigninManagerMock)
                 .signin(any(), anyInt(), any());
         when(mSigninManagerMock.isSigninAllowed()).thenReturn(true);
-        when(mSigninManagerMock.canAddAccount()).thenReturn(true);
         when(mSigninManagerMock.extractDomainName(any()))
                 .thenReturn(TestAccounts.ACCOUNT1.getEmail());
         when(mAccountPreviewDataServiceMock.getPreferredAccountForSignin()).thenReturn(null);
@@ -324,22 +326,6 @@ public class AccountPickerBottomSheetRenderTest {
         buildAndShowCollapsedBottomSheet();
         expandBottomSheet();
         mRenderTestRule.render(mCoordinator.getBottomSheetViewForTesting(), "expanded_sheet");
-    }
-
-    @Test
-    @MediumTest
-    @Feature("RenderTest")
-    @Features.EnableFeatures(SigninFeatures.SMART_EMAIL_LINE_BREAKING)
-    @UseMethodParameter(NightModeTestUtils.NightModeParams.class)
-    public void testExpandedSheetViewWithAddAccountBlocked(boolean nightModeEnabled)
-            throws IOException {
-        when(mSigninManagerMock.canAddAccount()).thenReturn(false);
-        mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
-        mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT2);
-        buildAndShowCollapsedBottomSheet();
-        expandBottomSheet();
-        mRenderTestRule.render(
-                mCoordinator.getBottomSheetViewForTesting(), "expanded_sheet_add_account_blocked");
     }
 
     @Test
@@ -531,6 +517,7 @@ public class AccountPickerBottomSheetRenderTest {
                                     mActivityTestRule.getActivity().getWindowAndroid(),
                                     mAccountManagerTestRule.getIdentityManager(),
                                     mSigninManagerMock,
+                                    mSigninPreferencesManagerMock,
                                     mAccountPreviewDataServiceMock,
                                     mActivityTestRule.getActivity().getModalDialogManager(),
                                     getBottomSheetController(),

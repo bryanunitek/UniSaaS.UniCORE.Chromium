@@ -8,12 +8,15 @@
 
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/i18n/rtl.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -31,6 +34,8 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/desktop_windows/desktop_window_service.h"
+#include "chrome/browser/ui/omnibox/omnibox_everywhere/desktop_windows/window_chips.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_fre_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
@@ -45,6 +50,7 @@
 #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
 #include "chrome/browser/ui/webui/cr_components/most_visited/most_visited_handler.h"
 #include "chrome/browser/ui/webui/cr_components/most_visited/most_visited_pref_observer.h"
+#include "chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_screenshare_controller.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/plural_string_provider.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
 #include "chrome/browser/ui/webui/favicon_source.h"
@@ -78,11 +84,15 @@
 #include "components/strings/grit/components_strings.h"
 #include "components/user_education/webui/help_bubble_handler.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/desktop_media_id.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -121,33 +131,36 @@ bool IsScreenshotCommand(int command_id) {
 // and the previous dropdown implementation (320px).
 constexpr int kScreenshotMenuWidth = 320;
 
-class OmniboxEverywhereMostVisitedPrefObserver
-    : public MostVisitedPrefObserver {
- public:
-  OmniboxEverywhereMostVisitedPrefObserver(Profile* profile,
-                                           MostVisitedHandler* handler)
-      : MostVisitedPrefObserver(profile, handler) {
-    if (profile_ && profile_->GetPrefs()) {
-      pref_change_registrar_.Add(
-          omnibox_everywhere::prefs::kOmniboxEverywhereShowShortcuts,
-          base::BindRepeating(&OmniboxEverywhereMostVisitedPrefObserver::
-                                  OnTilesVisibilityPrefChanged,
-                              base::Unretained(this)));
-    }
-    OnTilesVisibilityPrefChanged();
+OmniboxEverywhereUI::WindowChipResult ToWindowChipResult(
+    omnibox_everywhere::WindowChips::AddChipError error) {
+  using AddChipError = omnibox_everywhere::WindowChips::AddChipError;
+  using WindowChipResult = OmniboxEverywhereUI::WindowChipResult;
+  switch (error) {
+    case AddChipError::kWindowClosed:
+      return WindowChipResult::kWindowClosed;
+    case AddChipError::kWindowNotVisible:
+      return WindowChipResult::kWindowNotVisible;
+    case AddChipError::kCaptureFailed:
+      return WindowChipResult::kCaptureFailed;
   }
+  NOTREACHED();
+}
 
- protected:
-  bool IsShortcutsVisible() const override {
-    return omnibox_everywhere::prefs::IsOmniboxEverywhereShortcutsVisible(
-        profile_);
-  }
+void RecordWindowChipResult(OmniboxEverywhereUI::WindowChipResult result) {
+  base::UmaHistogramEnumeration("OmniboxEverywhere.WindowChips.Result", result);
+}
 
-  void OnTileTypesChanged() override {
-    MostVisitedPrefObserver::OnTileTypesChanged();
-    OnTilesVisibilityPrefChanged();
+void RecordWindowChipAttachDone(
+    base::OnceCallback<void(bool)> callback,
+    base::expected<base::UnguessableToken,
+                   omnibox_everywhere::WindowChips::AddChipError> result) {
+  if (result.has_value()) {
+    RecordWindowChipResult(OmniboxEverywhereUI::WindowChipResult::kAttached);
+  } else {
+    RecordWindowChipResult(ToWindowChipResult(result.error()));
   }
-};
+  std::move(callback).Run(result.has_value());
+}
 
 void AddMostVisitedSourceStrings(content::WebUIDataSource* source) {
   source->AddLocalizedStrings(MostVisitedHandler::GetWebUIDataSourceDict());
@@ -227,7 +240,7 @@ OmniboxEverywhereUI::OmniboxEverywhereUI(content::WebUI* web_ui)
   source->AddBoolean("omniboxEverywhereProfilePickerEnabled",
                      omnibox::kOmniboxEverywhereProfilePickerParam.Get());
   source->AddBoolean("omniboxEverywhereUnboundedEnabled",
-                     omnibox::kOmniboxEverywhereUnboundedParam.Get());
+                     omnibox::IsOmniboxEverywhereUnboundedEnabled());
   bool is_enterprise_profile =
       enterprise_util::CanShowEnterpriseBadgingForAvatar(profile_);
   source->AddBoolean("isEnterpriseProfile", is_enterprise_profile);
@@ -440,6 +453,12 @@ OmniboxEverywhereUI::OmniboxEverywhereUI(content::WebUI* web_ui)
   source->AddBoolean("composeboxEnergyEffectAnimationEnabled", true);
   source->AddBoolean("contextButtonShapeIsOblong",
                      omnibox::kContextButtonShapeIsOblong.Get());
+  // Where the system picker is used, the page shows one window chip that opens
+  // it instead of a chip per window.
+  source->AddBoolean(
+      "windowChipsUseNativePicker",
+      base::FeatureList::IsEnabled(omnibox::kOmniboxEverywhereSmartChips) &&
+          ContextualSearchboxScreenshareController::UsesNativePicker());
 
   ui::TrackedElementHandlerDocumentSingleton::Register(
       this, {kOmniboxEverywhereLensButtonElementId});
@@ -569,6 +588,14 @@ void OmniboxEverywhereUI::CreatePageHandler(
         pending_page_handler) {
   page_handler_ = std::make_unique<OmniboxEverywherePageHandler>(
       std::move(pending_page_handler), std::move(pending_page), this);
+
+  window_chips_.reset();
+  auto* service = OmniboxEverywhereServiceFactory::GetForProfile(profile_);
+  if (auto* desktop_windows =
+          service ? service->GetDesktopWindowService() : nullptr) {
+    window_chips_ =
+        std::make_unique<omnibox_everywhere::WindowChips>(*desktop_windows);
+  }
 }
 
 void OmniboxEverywhereUI::OnScreensharePickerOpened() {
@@ -668,9 +695,12 @@ void OmniboxEverywhereUI::CreatePageHandler(
       std::move(pending_page_handler), std::move(pending_page), profile_,
       web_ui()->GetWebContents(),
       std::make_unique<MostVisitedMetricsLogger>("Omnibox"));
-  most_visited_pref_observer_ =
-      std::make_unique<OmniboxEverywhereMostVisitedPrefObserver>(
-          profile_, most_visited_handler_.get());
+  auto pref_observer = std::make_unique<MostVisitedPrefObserver>(
+      profile_, most_visited_handler_.get(),
+      omnibox_everywhere::prefs::kOmniboxEverywhereShowShortcuts,
+      base::BindRepeating(
+          &omnibox_everywhere::prefs::IsOmniboxEverywhereShortcutsVisible));
+  most_visited_handler_->SetPrefObserver(std::move(pref_observer));
 }
 
 void OmniboxEverywhereUI::BindInterface(
@@ -995,6 +1025,51 @@ void OmniboxEverywhereUI::ExecuteScreenshotCommand(
   }
 }
 
+void OmniboxEverywhereUI::GetWindowChips(
+    omnibox_everywhere::WindowChips::GetChipsCallback callback) {
+  if (!window_chips_ || !CanUseWindowChips()) {
+    std::move(callback).Run({});
+    return;
+  }
+  window_chips_->GetChips(std::move(callback));
+}
+
+void OmniboxEverywhereUI::AddWindowChipContext(
+    uint32_t chip_id,
+    base::OnceCallback<void(bool attached)> callback) {
+  // There is no picker, so the browser requires recent user input in a visible
+  // popup.
+  content::RenderFrameHost* frame = web_ui()->GetRenderFrameHost();
+  if (!frame || !frame->HasTransientUserActivation() ||
+      !CanCaptureWindowChip()) {
+    std::move(callback).Run(false);
+    return;
+  }
+  // Resolve the chip now: the chip list can change while the disclosure is
+  // open.
+  std::optional<omnibox_everywhere::WindowId> window =
+      window_chips_->GetWindowId(chip_id);
+  if (!window) {
+    RecordWindowChipResult(WindowChipResult::kStaleChip);
+    std::move(callback).Run(false);
+    return;
+  }
+  if (IsAnyScreenshareInProgress()) {
+    RecordWindowChipResult(WindowChipResult::kBusy);
+    std::move(callback).Run(false);
+    return;
+  }
+  if (!frame->ConsumeTransientUserActivation()) {
+    std::move(callback).Run(false);
+    return;
+  }
+  // Dropped (e.g. the disclosure is cancelled) means nothing was attached.
+  RunAfterScreenshotDisclosure(base::BindOnce(
+      &OmniboxEverywhereUI::CaptureWindowChip, weak_factory_.GetWeakPtr(),
+      *window,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback), false)));
+}
+
 void OmniboxEverywhereUI::RunAfterScreenshotDisclosure(base::OnceClosure task) {
   if (!omnibox_everywhere::prefs::IsScreenshotDisclosureAccepted(profile_)) {
     auto* service = OmniboxEverywhereServiceFactory::GetForProfile(profile_);
@@ -1033,6 +1108,71 @@ bool OmniboxEverywhereUI::OpenPendingComposebox() {
   OpenComposebox(std::move(initial_state));
 
   return true;
+}
+
+bool OmniboxEverywhereUI::CanUseWindowChips() const {
+  // Window titles and screenshots are shared with AI Mode, and the page should
+  // only ask while the popup is showing (not demoted to the background).
+  content::WebContents* web_contents = web_ui()->GetWebContents();
+  auto* service = OmniboxEverywhereServiceFactory::GetForProfile(profile_);
+  return web_contents &&
+         web_contents->GetVisibility() == content::Visibility::VISIBLE &&
+         service && service->IsPopupVisibleForProfile() &&
+         IsFuseboxEnabled(profile_) &&
+         ContextualSearchServiceFactory::GetForProfile(profile_) &&
+         contextual_search::ContextualSearchService::IsContextSharingEnabled(
+             profile_->GetPrefs());
+}
+
+bool OmniboxEverywhereUI::CanCaptureWindowChip() const {
+  return window_chips_ && GetContextualSearchboxHandler() &&
+         CanUseWindowChips() && IsCommandIdEnabled(kScreenshotWindow);
+}
+
+bool OmniboxEverywhereUI::CanStartWindowChipCaptureOrRecordBusy() {
+  if (!CanCaptureWindowChip()) {
+    return false;
+  }
+  if (IsAnyScreenshareInProgress()) {
+    RecordWindowChipResult(WindowChipResult::kBusy);
+    return false;
+  }
+  return true;
+}
+
+bool OmniboxEverywhereUI::IsAnyScreenshareInProgress() const {
+  // A capture started from the searchbox keeps running on the omnibox
+  // handler's controller after the composebox opens, so check both.
+  return (omnibox_handler_ && omnibox_handler_->IsScreenshareInProgress()) ||
+         (composebox_handler_ &&
+          composebox_handler_->IsScreenshareInProgress());
+}
+
+void OmniboxEverywhereUI::CaptureWindowChip(
+    omnibox_everywhere::WindowId window,
+    base::OnceCallback<void(bool attached)> callback) {
+  // The disclosure may have been open for a while, so check again.
+  if (!CanStartWindowChipCaptureOrRecordBusy()) {
+    std::move(callback).Run(false);
+    return;
+  }
+  window_chips_->AddChipContext(
+      window,
+      base::BindOnce(&OmniboxEverywhereUI::StartWindowChipCapture,
+                     weak_factory_.GetWeakPtr()),
+      base::BindOnce(&RecordWindowChipAttachDone, std::move(callback)));
+}
+
+void OmniboxEverywhereUI::StartWindowChipCapture(
+    const content::DesktopMediaID& window,
+    omnibox_everywhere::WindowChips::CaptureDoneCallback done) {
+  // Things may have changed during the window re-check. Returning drops `done`,
+  // which replies false via the wrapper in `AddWindowChipContext()` without
+  // recording a capture failure.
+  if (!CanStartWindowChipCaptureOrRecordBusy()) {
+    return;
+  }
+  GetContextualSearchboxHandler()->CaptureWindow(window, std::move(done));
 }
 
 void OmniboxEverywhereUI::OnScreenshotCaptureDone(
@@ -1149,7 +1289,7 @@ void OmniboxEverywhereUI::AddFileContext(
 
 void OmniboxEverywhereUI::AddScreenshotContextToken(
     const base::UnguessableToken& token) {
-  if (is_composebox_mode_ && composebox_handler_) {
+  if (composebox_handler_) {
     composebox_handler_->AddScreenshotContextToken(token);
   } else {
     pending_screenshot_tokens_.push_back(token);

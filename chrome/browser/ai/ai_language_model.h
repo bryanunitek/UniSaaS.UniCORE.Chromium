@@ -15,6 +15,7 @@
 #include "base/containers/queue.h"
 #include "base/containers/span.h"
 #include "base/functional/callback_forward.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
 #include "chrome/browser/ai/ai_context_bound_object.h"
@@ -45,6 +46,19 @@ class AILanguageModel : public AIContextBoundObject,
   // starts using proto instead of string value for the request.
   static constexpr uint32_t kMinVersionUsingProto = 2;
 
+  // Outcome of the repetition guard for an unconstrained prompt generation.
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  // LINT.IfChange(AILanguageModelRepetitionGuardOutcome)
+  enum class RepetitionGuardOutcome {
+    kNoRepeats = 0,
+    kRepeatsCompleted = 1,
+    kRepeatsTruncated = 2,
+    kHalted = 3,
+    kMaxValue = kHalted,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/ai/enums.xml:AILanguageModelRepetitionGuardOutcome)
+
   // The Context class manages the history of prompt input and output. Context
   // is stored in a FIFO and kept below a limited number of tokens when overflow
   // occurs.
@@ -59,6 +73,7 @@ class AILanguageModel : public AIContextBoundObject,
 
       on_device_model::mojom::InputPtr input;
       uint32_t tokens = 0;
+      bool is_generated = false;
     };
 
     explicit Context(uint32_t total_model_tokens);
@@ -115,6 +130,9 @@ class AILanguageModel : public AIContextBoundObject,
     uint32_t non_evictable_tokens() const { return non_evictable_tokens_; }
     void set_non_evictable_tokens(uint32_t non_evictable_tokens) {
       non_evictable_tokens_ = non_evictable_tokens;
+    }
+    const std::deque<ContextItem>& context_items() const {
+      return context_items_;
     }
 
    private:
@@ -255,8 +273,8 @@ class AILanguageModel : public AIContextBoundObject,
   // remotes (e.g. a service crash).
   mojo::Remote<on_device_model::mojom::Session> initial_session_;
   on_device_model::mojom::InputPtr initial_input_;
-  // The tools declared for this session.
-  std::vector<blink::mojom::AILanguageModelToolDeclarationPtr> tools_;
+  // Names of tools declared for this session.
+  base::flat_set<std::string> declared_tool_names_;
   // The default thinking effort for prompts in this session.
   blink::mojom::AILanguageModelThinkingEffort thinking_effort_ =
       blink::mojom::AILanguageModelThinkingEffort::kNone;

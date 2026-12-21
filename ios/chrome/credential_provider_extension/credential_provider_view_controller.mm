@@ -82,6 +82,8 @@ enum class PasskeyCreationEligibility {
   kExcludedPasskey,
 };
 
+using PresentationAction = void (^)(UIViewController* presentingViewController);
+
 }  // namespace
 
 @interface CredentialProviderViewController () <
@@ -143,6 +145,31 @@ enum class PasskeyCreationEligibility {
 @implementation CredentialProviderViewController {
   // Information about a passkey credential request.
   PasskeyRequestDetails* _passkeyRequestDetails;
+
+  // Whether a passkey welcome screen presentation is currently in flight.
+  BOOL _pushingWelcomeScreen;
+
+  // `YES` when `-prepareInterfaceForUserChoosingTextToInsert` was called and
+  // should be handled once the view appears.
+  BOOL _isChoosingTextToInsert;
+
+  // `YES` while a text-to-insert request is active and allowed to complete via
+  // `-completeRequestWithTextToInsert:`.
+  BOOL _isTextToInsertSessionActive;
+
+  // Monotonic counter incremented whenever a new `prepare*` request starts or
+  // presented UI is cleaned up, so stale async validation, reauthentication,
+  // and trusted vault key-fetch callbacks are ignored.
+  NSUInteger _requestGeneration;
+
+  // Monotonic counter incremented whenever user validation starts, a competing
+  // request starts, or presented UI is cleaned up, so stale validation
+  // callbacks do not hide a newer validation's loading indicator.
+  NSUInteger _userValidationGeneration;
+
+  // `YES` while background notifications are registered on
+  // `NSNotificationCenter`.
+  BOOL _isObservingBackgroundNotifications;
 }
 
 + (void)initialize {
@@ -160,19 +187,18 @@ enum class PasskeyCreationEligibility {
   AddSameConstraintsToSides(navigationBar, self.view.safeAreaLayoutGuide,
                             LayoutSides::kTop | LayoutSides::kHorizontal);
 
-  NSNotificationCenter* defaultCenter = [NSNotificationCenter defaultCenter];
-  [defaultCenter addObserver:self
-                    selector:@selector(extensionDidEnterBackground)
-                        name:UIApplicationDidEnterBackgroundNotification
-                      object:nil];
-  [defaultCenter addObserver:self
-                    selector:@selector(extensionDidEnterBackground)
-                        name:NSExtensionHostDidEnterBackgroundNotification
-                      object:nil];
+  [self startObservingBackgroundNotifications];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
   [super viewWillAppear:animated];
+
+  if (_isChoosingTextToInsert) {
+    _isChoosingTextToInsert = NO;
+    [self validateAndShowCredentialListForServiceIdentifiers:@[]
+                                             forTextToInsert:YES];
+    return;
+  }
 
   // If identifiers were stored in
   // `-prepareCredentialListForServiceIdentifiers:`, handle that now.
@@ -180,29 +206,8 @@ enum class PasskeyCreationEligibility {
     NSArray<ASCredentialServiceIdentifier*>* serviceIdentifiers =
         self.serviceIdentifiers;
     self.serviceIdentifiers = nil;
-    BOOL isAccessingPasskeys = _passkeyRequestDetails != nil;
-
-    __weak __typeof__(self) weakSelf = self;
-    [self validateUserWithCompletion:^(BOOL userIsValid) {
-      if (!userIsValid) {
-        [weakSelf showStaleCredentials];
-        return;
-      }
-      [weakSelf
-          reauthenticateIfNeededToAccessPasskeys:isAccessingPasskeys
-                           withCompletionHandler:^(
-                               ReauthenticationResult result) {
-                             if (result != ReauthenticationResult::kFailure) {
-                               [weakSelf
-                                   showCredentialListForServiceIdentifiers:
-                                       serviceIdentifiers];
-                             } else {
-                               [weakSelf exitWithErrorCode:
-                                             ASExtensionErrorCodeFailed];
-                             }
-                           }];
-    }];
-
+    [self validateAndShowCredentialListForServiceIdentifiers:serviceIdentifiers
+                                             forTextToInsert:NO];
     return;
   }
 }
@@ -215,8 +220,9 @@ enum class PasskeyCreationEligibility {
   // the app is not foregrounded, so authentication fails. Instead of directly
   // authenticating and showing the credentials, store the list of
   // identifiers and authenticate once the extension is visible.
+  [self resetRequestState];
   self.serviceIdentifiers = serviceIdentifiers;
-  _passkeyRequestDetails = nil;
+  [self startObservingBackgroundNotifications];
 }
 
 // The system calls this method when there’s an active passkey request in the
@@ -226,9 +232,18 @@ enum class PasskeyCreationEligibility {
                                  requestParameters:
                                      (ASPasskeyCredentialRequestParameters*)
                                          requestParameters {
+  [self resetRequestState];
   self.serviceIdentifiers = serviceIdentifiers;
   _passkeyRequestDetails =
       [self passkeyDetailsFromParameters:requestParameters];
+  [self startObservingBackgroundNotifications];
+}
+
+- (void)prepareInterfaceForUserChoosingTextToInsert {
+  [self resetRequestState];
+  _isChoosingTextToInsert = YES;
+  _isTextToInsertSessionActive = YES;
+  [self startObservingBackgroundNotifications];
 }
 
 - (void)provideCredentialWithoutUserInteractionForRequest:
@@ -264,6 +279,8 @@ enum class PasskeyCreationEligibility {
 
 - (void)prepareInterfaceToProvideCredentialForRequest:
     (id<ASCredentialRequest>)credentialRequest {
+  [self resetRequestState];
+  [self startObservingBackgroundNotifications];
   __weak __typeof__(self) weakSelf = self;
   if (credentialRequest.type == ASCredentialRequestTypePasskeyAssertion) {
     // Reaching this code means that user reauthentication is needed in order to
@@ -283,27 +300,17 @@ enum class PasskeyCreationEligibility {
   // expected or whether it's called at all. Technically, when this method is
   // called, the CPE is not yet foregrounded and, hence, can't present the
   // reauthentication process.
+  const NSUInteger generation = _requestGeneration;
   [self validateUserWithCompletion:^(BOOL userIsValid) {
-    if (!userIsValid) {
-      [weakSelf showStaleCredentials];
-      return;
-    }
-    [weakSelf
-        reauthenticateIfNeededToAccessPasskeys:NO
-                         withCompletionHandler:^(
-                             ReauthenticationResult result) {
-                           if (result != ReauthenticationResult::kFailure) {
-                             [weakSelf
-                                 provideCredentialForRequest:credentialRequest];
-                           } else {
-                             [weakSelf exitWithErrorCode:
-                                           ASExtensionErrorCodeUserCanceled];
-                           }
-                         }];
+    [weakSelf handleUserValidationResult:userIsValid
+                    forCredentialRequest:credentialRequest
+                       requestGeneration:generation];
   }];
 }
 
 - (void)prepareInterfaceForExtensionConfiguration {
+  [self resetRequestState];
+  [self startObservingBackgroundNotifications];
   if (HasSavedPasskeys(self.credentialStore.credentials)) {
     __weak __typeof__(self) weakSelf = self;
     auto completion = ^(
@@ -358,6 +365,8 @@ enum class PasskeyCreationEligibility {
 
 - (void)prepareInterfaceForPasskeyRegistration:
     (id<ASCredentialRequest>)registrationRequest {
+  [self resetRequestState];
+  [self startObservingBackgroundNotifications];
   if (![registrationRequest isKindOfClass:[ASPasskeyCredentialRequest class]]) {
     [self exitWithErrorCode:ASExtensionErrorCodeFailed];
     return;
@@ -601,6 +610,10 @@ enum class PasskeyCreationEligibility {
                           completion:completion];
 }
 
+- (void)userSelectedTextToInsert:(NSString*)text {
+  [self completeRequestWithTextToInsert:text];
+}
+
 - (void)userCancelledRequestWithErrorCode:(ASExtensionErrorCode)errorCode {
   [self exitWithErrorCode:errorCode];
 }
@@ -814,22 +827,59 @@ enum class PasskeyCreationEligibility {
 
 // Asks user for hardware reauthentication if needed. `forPasskeys` indicates
 // whether the reauthentication is guarding an access to passkeys (when `YES`)
-// or an access to passwords (when `NO`).
+// or an access to passwords (when `NO`). Stale requests superseded before
+// presentation or completion are ignored.
 - (void)reauthenticateIfNeededToAccessPasskeys:(BOOL)forPasskeys
                          withCompletionHandler:
                              (ReauthenticationResultBlock)completionHandler {
+  const NSUInteger generation = _requestGeneration;
   __weak __typeof__(self) weakSelf = self;
-  auto handlerWrapper = ^(ReauthenticationResult result) {
-    if (result != ReauthenticationResult::kFailure) {
-      weakSelf.userVerificationStatus =
-          PasskeyUserVerificationStatus::kCompleted;
-    }
-    completionHandler(result);
-  };
+  [self performWithTopPresentingViewController:^(
+            UIViewController* presentingViewController) {
+    [weakSelf startReauthenticationForPasskeys:forPasskeys
+                      presentingViewController:presentingViewController
+                             requestGeneration:generation
+                             completionHandler:completionHandler];
+  }];
+}
 
-  [self.reauthenticationHandler verifyUserToAccessPasskeys:(BOOL)forPasskeys
-                                     withCompletionHandler:handlerWrapper
-                           presentReminderOnViewController:self];
+// Starts hardware reauthentication on `presentingViewController` if
+// `generation` is still active.
+- (void)startReauthenticationForPasskeys:(BOOL)forPasskeys
+                presentingViewController:
+                    (UIViewController*)presentingViewController
+                       requestGeneration:(NSUInteger)generation
+                       completionHandler:
+                           (ReauthenticationResultBlock)completionHandler {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  __weak __typeof__(self) weakSelf = self;
+  [self.reauthenticationHandler
+           verifyUserToAccessPasskeys:forPasskeys
+                withCompletionHandler:^(ReauthenticationResult result) {
+                  [weakSelf handleReauthenticationResult:result
+                                       requestGeneration:generation
+                                       completionHandler:completionHandler];
+                }
+      presentReminderOnViewController:presentingViewController];
+}
+
+// Updates `userVerificationStatus` and invokes `completionHandler` if
+// `generation` is still active; ignores stale reauthentication completions.
+- (void)handleReauthenticationResult:(ReauthenticationResult)result
+                   requestGeneration:(NSUInteger)generation
+                   completionHandler:
+                       (ReauthenticationResultBlock)completionHandler {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  if (result != ReauthenticationResult::kFailure) {
+    self.userVerificationStatus = PasskeyUserVerificationStatus::kCompleted;
+  }
+  if (completionHandler) {
+    completionHandler(result);
+  }
 }
 
 // Returns whether biometric authentication is enabled for the device.
@@ -916,7 +966,9 @@ enum class PasskeyCreationEligibility {
 
 // Shows a loading indicator,
 - (void)showLoadingIndicator {
-  DCHECK(!self.activityIndicatorView);
+  if (self.activityIndicatorView) {
+    return;
+  }
   self.activityIndicatorView = [[UIActivityIndicatorView alloc] init];
   UIActivityIndicatorView* activityView = self.activityIndicatorView;
   activityView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -938,29 +990,64 @@ enum class PasskeyCreationEligibility {
 }
 
 // Verifies that the user is still signed in.
-// Return NO in the completion when the user is no longer valid. YES otherwise.
+// Returns NO in `completion` when the user is no longer valid, YES otherwise.
 - (void)validateUserWithCompletion:(void (^)(BOOL))completion {
+  const NSUInteger validationGeneration = ++_userValidationGeneration;
   [self showLoadingIndicator];
-  auto handler = ^(BOOL isValid) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self hideLoadingIndicator];
-      if (completion) {
-        completion(isValid);
-      }
-    });
-  };
 
   NSString* validationID = UserDefaultsStringForKey(
       AppGroupUserDefaultsCredentialProviderManagedUserID(),
       /*default_value=*/nil);
   if (validationID) {
+    __weak __typeof__(self) weakSelf = self;
     [self.accountVerificator
         validateValidationID:validationID
            completionHandler:^(BOOL isValid, NSError* error) {
-             handler(!error && isValid);
+             [weakSelf
+                 dispatchUserValidationCompletionWithGeneration:
+                     validationGeneration
+                                                        isValid:(!error &&
+                                                                 isValid)
+                                                     completion:completion];
            }];
   } else {
-    handler(YES);
+    [self dispatchUserValidationCompletionWithGeneration:validationGeneration
+                                                 isValid:YES
+                                              completion:completion];
+  }
+}
+
+// Dispatches the user validation result onto the main queue.
+- (void)dispatchUserValidationCompletionWithGeneration:(NSUInteger)generation
+                                               isValid:(BOOL)isValid
+                                            completion:
+                                                (void (^)(BOOL))completion {
+  __weak __typeof__(self) weakSelf = self;
+  // `accountVerificator` may invoke its completion handler off the main thread,
+  // and callers perform UI updates (hiding the loading indicator and presenting
+  // views) that must run asynchronously on the main queue while preserving a
+  // consistent async completion contract. GCD is used because Chromium task
+  // runners (`base::SequencedTaskRunner`) are not available in the app
+  // extension.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weakSelf handleUserValidationCompletionWithGeneration:generation
+                                                   isValid:isValid
+                                                completion:completion];
+  });
+}
+
+// Hides the loading indicator and invokes `completion` with `isValid` if
+// `generation` is still the active user validation; ignores stale callbacks.
+- (void)handleUserValidationCompletionWithGeneration:(NSUInteger)generation
+                                             isValid:(BOOL)isValid
+                                          completion:
+                                              (void (^)(BOOL))completion {
+  if (_userValidationGeneration != generation) {
+    return;
+  }
+  [self hideLoadingIndicator];
+  if (completion) {
+    completion(isValid);
   }
 }
 
@@ -981,9 +1068,125 @@ enum class PasskeyCreationEligibility {
   [self presentViewController:navigationController animated:NO completion:nil];
 }
 
+// Validates the managed user, reauthenticates, and presents the credential list
+// for `serviceIdentifiers`.
+- (void)validateAndShowCredentialListForServiceIdentifiers:
+            (NSArray<ASCredentialServiceIdentifier*>*)serviceIdentifiers
+                                           forTextToInsert:
+                                               (BOOL)forTextToInsert {
+  const NSUInteger generation = _requestGeneration;
+  __weak __typeof__(self) weakSelf = self;
+  [self validateUserWithCompletion:^(BOOL userIsValid) {
+    [weakSelf handleUserValidationResult:userIsValid
+                      serviceIdentifiers:serviceIdentifiers
+                         forTextToInsert:forTextToInsert
+                       requestGeneration:generation];
+  }];
+}
+
+// Handles the managed-user validation result before reauthenticating to show
+// the credential list.
+- (void)handleUserValidationResult:(BOOL)userIsValid
+                serviceIdentifiers:
+                    (NSArray<ASCredentialServiceIdentifier*>*)serviceIdentifiers
+                   forTextToInsert:(BOOL)forTextToInsert
+                 requestGeneration:(NSUInteger)generation {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  if (!userIsValid) {
+    [self showStaleCredentials];
+    return;
+  }
+  BOOL isAccessingPasskeys = !forTextToInsert && _passkeyRequestDetails != nil;
+  __weak __typeof__(self) weakSelf = self;
+  [self
+      reauthenticateIfNeededToAccessPasskeys:isAccessingPasskeys
+                       withCompletionHandler:^(ReauthenticationResult result) {
+                         [weakSelf
+                             handleCredentialListReauthenticationResult:result
+                                                     serviceIdentifiers:
+                                                         serviceIdentifiers
+                                                        forTextToInsert:
+                                                            forTextToInsert
+                                                      requestGeneration:
+                                                          generation];
+                       }];
+}
+
+// Handles the reauthentication result before presenting the credential list.
+- (void)handleCredentialListReauthenticationResult:
+            (ReauthenticationResult)result
+                                serviceIdentifiers:
+                                    (NSArray<ASCredentialServiceIdentifier*>*)
+                                        serviceIdentifiers
+                                   forTextToInsert:(BOOL)forTextToInsert
+                                 requestGeneration:(NSUInteger)generation {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  switch (result) {
+    case ReauthenticationResult::kSuccess:
+    case ReauthenticationResult::kSkipped:
+      [self showCredentialListForServiceIdentifiers:serviceIdentifiers
+                                    forTextToInsert:forTextToInsert];
+      break;
+    case ReauthenticationResult::kFailure:
+      [self exitWithErrorCode:ASExtensionErrorCodeFailed];
+      break;
+  }
+}
+
+// Handles the managed-user validation result before reauthenticating to provide
+// `credentialRequest`.
+- (void)handleUserValidationResult:(BOOL)userIsValid
+              forCredentialRequest:(id<ASCredentialRequest>)credentialRequest
+                 requestGeneration:(NSUInteger)generation {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  if (!userIsValid) {
+    [self showStaleCredentials];
+    return;
+  }
+  __weak __typeof__(self) weakSelf = self;
+  [self
+      reauthenticateIfNeededToAccessPasskeys:NO
+                       withCompletionHandler:^(ReauthenticationResult result) {
+                         [weakSelf
+                             handleProvideCredentialReauthenticationResult:
+                                 result
+                                                         credentialRequest:
+                                                             credentialRequest
+                                                         requestGeneration:
+                                                             generation];
+                       }];
+}
+
+// Handles the reauthentication result before providing `credentialRequest`.
+- (void)
+    handleProvideCredentialReauthenticationResult:(ReauthenticationResult)result
+                                credentialRequest:
+                                    (id<ASCredentialRequest>)credentialRequest
+                                requestGeneration:(NSUInteger)generation {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  switch (result) {
+    case ReauthenticationResult::kSuccess:
+    case ReauthenticationResult::kSkipped:
+      [self provideCredentialForRequest:credentialRequest];
+      break;
+    case ReauthenticationResult::kFailure:
+      [self exitWithErrorCode:ASExtensionErrorCodeUserCanceled];
+      break;
+  }
+}
+
 // Starts the credential list feature.
 - (void)showCredentialListForServiceIdentifiers:
-    (NSArray<ASCredentialServiceIdentifier*>*)serviceIdentifiers {
+            (NSArray<ASCredentialServiceIdentifier*>*)serviceIdentifiers
+                                forTextToInsert:(BOOL)forTextToInsert {
   // Views in the password creation flow (FormInputAccessoryView) use
   // base::i18n::IsRTL(), which checks some values from the command line.
   // Initialize the command line for the process running this extension here
@@ -991,14 +1194,19 @@ enum class PasskeyCreationEligibility {
   if (!base::CommandLine::InitializedForCurrentProcess()) {
     base::CommandLine::Init(0, nullptr);
   }
-  self.listCoordinator = [[CredentialListCoordinator alloc]
-      initWithBaseViewController:self
-                 credentialStore:self.credentialStore
-              serviceIdentifiers:serviceIdentifiers
-         reauthenticationHandler:self.reauthenticationHandler
-       credentialResponseHandler:self];
-  self.listCoordinator.passkeyRequestDetails = _passkeyRequestDetails;
-  [self.listCoordinator start];
+  [self.listCoordinator stop];
+  CredentialListCoordinator* listCoordinator =
+      [[CredentialListCoordinator alloc]
+          initWithBaseViewController:self
+                     credentialStore:self.credentialStore
+                  serviceIdentifiers:serviceIdentifiers
+             reauthenticationHandler:self.reauthenticationHandler
+           credentialResponseHandler:self];
+  listCoordinator.passkeyRequestDetails =
+      forTextToInsert ? nil : _passkeyRequestDetails;
+  listCoordinator.forTextToInsert = forTextToInsert;
+  self.listCoordinator = listCoordinator;
+  [listCoordinator start];
 }
 
 // Convenience wrapper for
@@ -1008,6 +1216,22 @@ enum class PasskeyCreationEligibility {
   [self cleanUpPresentedUI];
   [self.extensionContext completeRequestWithSelectedCredential:credential
                                              completionHandler:nil];
+}
+
+// Convenience wrapper for
+// `-completeRequestWithTextToInsert:completionHandler:`.
+- (void)completeRequestWithTextToInsert:(NSString*)text {
+  if (!_isTextToInsertSessionActive) {
+    return;
+  }
+  NSString* textToInsert = [text copy];
+  if (!textToInsert.length) {
+    [self exitWithErrorCode:ASExtensionErrorCodeFailed];
+    return;
+  }
+  [self cleanUpPresentedUI];
+  [self.extensionContext completeRequestWithTextToInsert:textToInsert
+                                       completionHandler:nil];
 }
 
 // Convenience wrapper for
@@ -1044,28 +1268,67 @@ enum class PasskeyCreationEligibility {
   [self.extensionContext cancelRequestWithError:error];
 }
 
-// Stops observing background notifications, stops active coordinators, and
-// dismisses and clears `passkeyNavigationController` if it was created.
-- (void)cleanUpPresentedUI {
+// Registers background notification observers if not already observing.
+- (void)startObservingBackgroundNotifications {
+  if (_isObservingBackgroundNotifications) {
+    return;
+  }
+  _isObservingBackgroundNotifications = YES;
   NSNotificationCenter* defaultCenter = [NSNotificationCenter defaultCenter];
-  [defaultCenter removeObserver:self
-                           name:UIApplicationDidEnterBackgroundNotification
-                         object:nil];
-  [defaultCenter removeObserver:self
-                           name:NSExtensionHostDidEnterBackgroundNotification
-                         object:nil];
+  [defaultCenter addObserver:self
+                    selector:@selector(extensionDidEnterBackground)
+                        name:UIApplicationDidEnterBackgroundNotification
+                      object:nil];
+  [defaultCenter addObserver:self
+                    selector:@selector(extensionDidEnterBackground)
+                        name:NSExtensionHostDidEnterBackgroundNotification
+                      object:nil];
+}
+
+// Resets pending request state, invalidates in-flight async callbacks, clears
+// cached authentication validity without lazily instantiating
+// `_reauthenticationModule`, hides any active loading indicator, stops active
+// coordinators, and dismisses `passkeyNavigationController` if it was created.
+- (void)resetRequestState {
+  _isChoosingTextToInsert = NO;
+  _isTextToInsertSessionActive = NO;
+  _requestGeneration++;
+  _userValidationGeneration++;
+  [self hideLoadingIndicator];
+  self.serviceIdentifiers = nil;
+  _passkeyRequestDetails = nil;
+  [_reauthenticationModule clearAuthValidity];
   [self.consentCoordinator stop];
   self.consentCoordinator = nil;
   [self.listCoordinator stop];
   self.listCoordinator = nil;
+  _pushingWelcomeScreen = NO;
   if (!_passkeyNavigationController) {
     return;
   }
+  // Clear the navigation stack before starting dismissal; UIKit ignores
+  // `setViewControllers:` once a dismissal transition is in flight.
+  _passkeyNavigationController.viewControllers = @[];
   [_passkeyNavigationController.presentingViewController
       dismissViewControllerAnimated:NO
                          completion:nil];
-  _passkeyNavigationController.viewControllers = @[];
   _passkeyNavigationController = nil;
+}
+
+// Stops observing background notifications and resets all pending request state
+// and presented UI.
+- (void)cleanUpPresentedUI {
+  if (_isObservingBackgroundNotifications) {
+    _isObservingBackgroundNotifications = NO;
+    NSNotificationCenter* defaultCenter = [NSNotificationCenter defaultCenter];
+    [defaultCenter removeObserver:self
+                             name:UIApplicationDidEnterBackgroundNotification
+                           object:nil];
+    [defaultCenter removeObserver:self
+                             name:NSExtensionHostDidEnterBackgroundNotification
+                           object:nil];
+  }
+  [self resetRequestState];
 }
 
 // Cancels the extension request and cleans up presented coordinators/navigation
@@ -1132,7 +1395,12 @@ enum class PasskeyCreationEligibility {
                                action:@selector(dismissExtension)];
 
   navigationController.presentationController.delegate = self;
-  [self presentViewController:navigationController animated:YES completion:nil];
+  [self performWithTopPresentingViewController:^(
+            UIViewController* presentingViewController) {
+    [presentingViewController presentViewController:navigationController
+                                           animated:YES
+                                         completion:nil];
+  }];
 }
 
 // Returns the favicon associated with the rpId if it exists.
@@ -1169,9 +1437,11 @@ enum class PasskeyCreationEligibility {
   [self.passkeyNavigationController
       pushViewController:multiProfilePasskeyCreationViewController
                 animated:NO];
-  [self.presentingView presentViewController:self.passkeyNavigationController
-                                    animated:NO
-                                  completion:nil];
+  __weak __typeof(self) weakSelf = self;
+  [self performWithTopPresentingViewController:^(
+            UIViewController* presentingViewController) {
+    [weakSelf presentPasskeyNavigationControllerOn:presentingViewController];
+  }];
 }
 
 // Attempts to create a passkey.
@@ -1252,8 +1522,8 @@ enum class PasskeyCreationEligibility {
 }
 
 // Triggers the process to fetch the trusted vault keys and calls the completion
-// block with the trusted vault key as input. "credential" will be used to
-// validate the trusted vault key.
+// block with the trusted vault key as input if the request has not been
+// superseded. "credential" will be used to validate the trusted vault key.
 - (void)fetchTrustedVaultKeysForGaia:(NSString*)gaia
                           credential:(id<Credential>)credential
                              purpose:(webauthn::ReauthenticatePurpose)purpose
@@ -1270,11 +1540,39 @@ enum class PasskeyCreationEligibility {
     _userVerificationStatus = PasskeyUserVerificationStatus::kNotRequired;
   }
 
-  [self.passkeyKeychainProviderBridge fetchTrustedVaultKeysForGaia:gaia
-                                                        credential:credential
-                                                           purpose:purpose
-                                                           allowUI:YES
-                                                        completion:completion];
+  const NSUInteger generation = _requestGeneration;
+  __weak __typeof__(self) weakSelf = self;
+  auto guardedCompletion =
+      ^(std::vector<trusted_vault::TrustedVaultKeyAndVersion> trustedVaultKeys,
+        NSError* error) {
+        [weakSelf handleTrustedVaultKeysFetchResult:std::move(trustedVaultKeys)
+                                              error:error
+                                  requestGeneration:generation
+                                         completion:completion];
+      };
+  [self.passkeyKeychainProviderBridge
+      fetchTrustedVaultKeysForGaia:gaia
+                        credential:credential
+                           purpose:purpose
+                           allowUI:YES
+                        completion:guardedCompletion];
+}
+
+// Invokes `completion` with `trustedVaultKeys` and `error` if `generation` is
+// still active; ignores stale key-fetch completions.
+- (void)handleTrustedVaultKeysFetchResult:
+            (std::vector<trusted_vault::TrustedVaultKeyAndVersion>)
+                trustedVaultKeys
+                                    error:(NSError*)error
+                        requestGeneration:(NSUInteger)generation
+                               completion:(FetchTrustedVaultKeysCompletionBlock)
+                                              completion {
+  if (_requestGeneration != generation) {
+    return;
+  }
+  if (completion) {
+    completion(std::move(trustedVaultKeys), error);
+  }
 }
 
 - (BOOL)metricsAreEnabled {
@@ -1299,10 +1597,64 @@ enum class PasskeyCreationEligibility {
   return navigationBar;
 }
 
-// Returns the view currently being presented, which should therefore be the new
-// view to present the next one.
-- (UIViewController*)presentingView {
-  return self.presentedViewController ? self.presentedViewController : self;
+// Returns the topmost non-dismissing view controller currently being presented,
+// which should therefore be used to present the next modal view controller.
+- (UIViewController*)topPresentingViewController {
+  UIViewController* presentingViewController = self;
+  UIViewController* presentedViewController =
+      presentingViewController.presentedViewController;
+  while (presentedViewController && !presentedViewController.beingDismissed) {
+    presentingViewController = presentedViewController;
+    presentedViewController = presentingViewController.presentedViewController;
+  }
+  return presentingViewController;
+}
+
+// Invokes `action` with the current `[self topPresentingViewController]`.
+- (void)invokePresentationAction:(PresentationAction)action {
+  CHECK(action);
+  action([self topPresentingViewController]);
+}
+
+// Presents `_passkeyNavigationController` on `presentingViewController` if it
+// is still owned and not yet presented.
+- (void)presentPasskeyNavigationControllerOn:
+    (UIViewController*)presentingViewController {
+  if (!_passkeyNavigationController ||
+      _passkeyNavigationController.presentingViewController) {
+    _pushingWelcomeScreen = NO;
+    return;
+  }
+  __weak __typeof(self) weakSelf = self;
+  [presentingViewController
+      presentViewController:_passkeyNavigationController
+                   animated:NO
+                 completion:^{
+                   [weakSelf didFinishPushingWelcomeScreen];
+                 }];
+}
+
+// Runs `action` with `[self topPresentingViewController]`, deferring until any
+// active transition coordinator completes so UIKit does not drop modal
+// presentations.
+- (void)performWithTopPresentingViewController:(PresentationAction)action {
+  CHECK(action);
+  UIViewController* presentingViewController =
+      [self topPresentingViewController];
+  id<UIViewControllerTransitionCoordinator> transitionCoordinator =
+      presentingViewController.transitionCoordinator;
+  if (transitionCoordinator) {
+    __weak __typeof(self) weakSelf = self;
+    [transitionCoordinator
+        animateAlongsideTransition:nil
+                        completion:^(
+                            id<UIViewControllerTransitionCoordinatorContext>
+                                context) {
+                          [weakSelf invokePresentationAction:action];
+                        }];
+    return;
+  }
+  action(presentingViewController);
 }
 
 // Creates and configures a PasskeyErrorAlertViewController for the given
@@ -1330,16 +1682,35 @@ enum class PasskeyCreationEligibility {
                                    primaryButtonAction:
                                        (webauthn::PasskeyWelcomeScreenAction)
                                            primaryButtonAction {
-  // Early return if the `passkeyNavigationController` is already visible. This
-  // means that a passkey welcome screen is already presented and a new one
-  // shouldn't be shown. Hitting this early return is most likely a result of
-  // the user tapping a button multiple times, triggering the creation of
-  // multiple simultaneous passkey requests. See crbug.com/377712051.
-  if (self.passkeyNavigationController.visibleViewController) {
+  // Early return if a welcome screen presentation is already in flight or if
+  // `passkeyNavigationController` is already showing passkey bootstrapping UI
+  // (anything other than the multi-profile passkey creation prompt, which
+  // precedes key fetching). Hitting this early return is most likely a result
+  // of the user tapping a button multiple times, triggering multiple
+  // simultaneous passkey requests. See crbug.com/377712051.
+  if (_pushingWelcomeScreen) {
     return;
   }
 
-  if (!self.presentingView.view.window) {
+  UINavigationController* passkeyNavigationController =
+      self.passkeyNavigationController;
+  UIViewController* topViewController =
+      passkeyNavigationController.topViewController;
+  UIViewController* visibleViewController =
+      passkeyNavigationController.visibleViewController;
+  const BOOL hasOtherTopViewController =
+      topViewController &&
+      ![topViewController
+          isKindOfClass:[MultiProfilePasskeyCreationViewController class]];
+  const BOOL hasOtherVisibleViewController =
+      visibleViewController &&
+      ![visibleViewController
+          isKindOfClass:[MultiProfilePasskeyCreationViewController class]];
+  if (hasOtherTopViewController || hasOtherVisibleViewController) {
+    return;
+  }
+
+  if (![self topPresentingViewController].view.window) {
     // If the view of the presenting view controller doesn't have any window, it
     // means that it is currently not visible and that the CPE hasn't been
     // prepared to show some UI.
@@ -1388,11 +1759,28 @@ enum class PasskeyCreationEligibility {
               primaryButtonAction:action
                           strings:GetPasskeyWelcomeScreenStrings(purpose,
                                                                  userEmail)];
-  [self.passkeyNavigationController pushViewController:welcomeScreen
-                                              animated:NO];
-  [self.presentingView presentViewController:self.passkeyNavigationController
-                                    animated:NO
-                                  completion:nil];
+  // Replace the navigation stack so any prior multi-profile confirmation screen
+  // is removed without leaving a back button.
+  if (passkeyNavigationController.presentedViewController) {
+    [passkeyNavigationController dismissViewControllerAnimated:NO
+                                                    completion:nil];
+  }
+  [passkeyNavigationController setViewControllers:@[ welcomeScreen ]
+                                         animated:NO];
+  if (!passkeyNavigationController.presentingViewController) {
+    _pushingWelcomeScreen = YES;
+    __weak __typeof(self) weakSelf = self;
+    [self performWithTopPresentingViewController:^(
+              UIViewController* presentingViewController) {
+      [weakSelf presentPasskeyNavigationControllerOn:presentingViewController];
+    }];
+  }
+}
+
+// Clears `_pushingWelcomeScreen` once the welcome screen presentation
+// completes.
+- (void)didFinishPushingWelcomeScreen {
+  _pushingWelcomeScreen = NO;
 }
 
 // Starts the `consentCoordinator` to present the ConsentViewController.

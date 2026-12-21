@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_SYNC_SESSIONS_CROSS_DEVICE_TABS_SERVICE_IMPL_H_
 #define COMPONENTS_SYNC_SESSIONS_CROSS_DEVICE_TABS_SERVICE_IMPL_H_
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -20,10 +21,13 @@ class IdentityManager;
 }  // namespace signin
 
 namespace syncer {
+class DeviceInfoTracker;
 class SyncService;
 }  // namespace syncer
 
 namespace sync_sessions {
+
+class SessionSyncService;
 
 class CrossDeviceTabsServiceImpl final : public CrossDeviceTabsService {
  public:
@@ -38,7 +42,9 @@ class CrossDeviceTabsServiceImpl final : public CrossDeviceTabsService {
       PrefService* local_state,
       syncer::SyncService* sync_service,
       signin::IdentityManager* identity_manager,
-      signin::AccountPreviewDataService* account_preview_data_service);
+      signin::AccountPreviewDataService* account_preview_data_service,
+      syncer::DeviceInfoTracker* device_info_tracker,
+      SessionSyncService* session_sync_service);
 
   CrossDeviceTabsServiceImpl(const CrossDeviceTabsServiceImpl&) = delete;
   CrossDeviceTabsServiceImpl& operator=(const CrossDeviceTabsServiceImpl&) =
@@ -63,9 +69,18 @@ class CrossDeviceTabsServiceImpl final : public CrossDeviceTabsService {
   bool is_shutdown_ = false;
   raw_ptr<PrefService> profile_prefs_;
   raw_ptr<PrefService> local_state_;
+  // Populated until `Shutdown()`, when it is reset before `profile_prefs_` is
+  // cleared.
+  std::optional<SessionSyncPrefs> session_sync_prefs_;
   raw_ptr<syncer::SyncService> sync_service_;
   raw_ptr<signin::IdentityManager> identity_manager_;
   raw_ptr<signin::AccountPreviewDataService> account_preview_data_service_;
+  raw_ptr<syncer::DeviceInfoTracker> device_info_tracker_;
+  // TODO(crbug.com/593074561): Design the replacement architecture when
+  // deprecating `SessionSyncService` and split out the remaining session
+  // sync logic (bridge ownership, `OpenTabsUIDelegate`, and foreign-session
+  // change notifications) instead of depending on `SessionSyncService` here.
+  raw_ptr<SessionSyncService> session_sync_service_;
 };
 
 }  // namespace sync_sessions

@@ -248,6 +248,7 @@
 <translation id="1689333818294560261">כינוי</translation>
 <translation id="169048873465870056">להסיר את הכרטיסייה ולמחוק את הקבוצה?</translation>
 <translation id="1692115862433274081">חשבון אחר</translation>
+<translation id="1692775886887472370">התוכנית לפעולות אוטומטיות בדפדפן</translation>
 <translation id="1698090540708020240">ייבוא סיסמאות…</translation>
 <translation id="1700629756560807968"><ph name="NUMBER_OF_SELECTED_BOOKMARKS" /> נבחרו</translation>
 <translation id="1702583479431863204">ההצמדה של האתר בוטלה</translation>
@@ -382,7 +383,6 @@
 <translation id="2096716221239095980">מחיקת כל הנתונים</translation>
 <translation id="2097502812000646256">ההרשאות לאתר <ph name="SITE_DOMAIN" /> יושבתו אחרי היציאה ממנו</translation>
 <translation id="2102396546234652240">לא לאפשר לאתרים להשתמש במיקרופון</translation>
-<translation id="2104436223719117661">שאילתות חיפוש פופולריות</translation>
 <translation id="21133533946938348">הצמדת כרטיסייה</translation>
 <translation id="2113761902638026426">‏לאפשר ל-Gemini לעבור אל <ph name="SITE_DOMAIN" />?</translation>
 <translation id="2117650889962717098">כדי לשמור על פרטיות הגלישה, אפשר לעבור למצב פרטי</translation>
@@ -392,13 +392,13 @@
 <translation id="2122754583996902531">הדפדפן שלך מנוהל. <ph name="BEGIN_LINK" />מידע נוסף<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">חיפוש טקסט שהעתקת</translation>
 <translation id="2140913838150159519">הצמדת כרטיסייה</translation>
-<translation id="2147127444698817042">‏התכונה זמינה רק ב-iPhone</translation>
 <translation id="2148799636999124959">תתבצע כניסה אוטומטית לאתרים ולאפליקציות באמצעות הסיסמאות השמורות.</translation>
 <translation id="2149968176347646218">החיבור אינו מאובטח</translation>
 <translation id="2149973817440762519">עריכת סימניות</translation>
 <translation id="2155663190508912427">אני רוצה שהקובץ יימחק בעוד חודש</translation>
 <translation id="2161446265348023004">מעבר לחלון פתוח</translation>
 <translation id="2164946989711475905">כניסה…</translation>
+<translation id="2169879829959363619">‏‫Gemini יבחר באילו אתרים להשתמש כדי לבצע את המשימה, ויכול להיות שישתף את הפרטים האישיים שלך. הפעולות של Gemini במהלך המשימות הן באחריותך.</translation>
 <translation id="2175927920773552910">‏קוד QR</translation>
 <translation id="2180338296831857171">מחיקת הכתובות</translation>
 <translation id="218350106843433823">מילוי אוטומטי של סיסמאות ומפתחות גישה</translation>
@@ -466,7 +466,6 @@
 <translation id="2362083820973145409">נכנסת לחשבון בתור <ph name="USER_NAME" />. <ph name="USER_EMAIL" />. ההגדרות ייפתחו.</translation>
 <translation id="2367025302166767427">הייתה בעיה במילוי הפרטים</translation>
 <translation id="2371084566192454134">כרטיסיות וקבוצות של כרטיסיות</translation>
-<translation id="2371303771137626249">חדש</translation>
 <translation id="2375947780110007467">‏‫Google משתמשת בתוכן ובכתובת ה-URL של הכרטיסיות המשותפות. הכרטיסייה הנוכחית משותפת בשיחות חדשות. אפשר לשנות את ההגדרה הזו בכל שלב.</translation>
 <translation id="2381405137052800939">הגדרות בסיסיות</translation>
 <translation id="2384692388811649784">הסתרת הכרטיסיות הפרטיות</translation>
@@ -481,10 +480,12 @@
 <translation id="2424805048070062787">המשך הגלישה בכרטיסייה הזו</translation>
 <translation id="2426805022920575512">בחירת חשבון אחר</translation>
 <translation id="2428543302546523788">יופיעו קישורים גם במצב הקריאה</translation>
+<translation id="2429624843405543691">‏‫<ph name="TAB_TITLE" />, ‏Gemini מעבד נתונים בכרטיסייה הזו</translation>
 <translation id="243275146591958220">ביטול ההורדה</translation>
 <translation id="2434405374328098816">כבר שמרת סיסמה עבור המשתמש "<ph name="USERNAME" />" לאתר <ph name="WEBSITE" /></translation>
 <translation id="2434918313224755415">כדי לגלוש במצב פרטי, אפשר לגלול שמאלה.</translation>
 <translation id="2435457462613246316">הצגת סיסמה</translation>
+<translation id="245307875355990880">המשך המשימה</translation>
 <translation id="2458827363789845126">{count,plural, =1{פריט אחד ({count}) מההיסטוריה}one{‫{count} פריטים מההיסטוריה}two{‫{count} פריטים מההיסטוריה}other{‫{count} פריטים מההיסטוריה}}</translation>
 <translation id="2461070143328828326">הגדרות סיסמה</translation>
 <translation id="2462736546165239215">כאן אפשר למצוא את כל היסטוריית הגלישה.</translation>
@@ -647,6 +648,7 @@
 <translation id="2965594942405840553">לא תהיה לך אפשרות לבטל את המחיקה</translation>
 <translation id="2969979262385602596">לא ניתן היה להיכנס לחשבון. יש לנסות שוב מאוחר יותר.</translation>
 <translation id="2975761176769946178">‏נדרשת כתובת URL</translation>
+<translation id="2976021065742004496">הדרך הפשוטה לקנות, לתכנן ולשאול שאלות על כל מה שקורה בדף</translation>
 <translation id="297667759942911166">שיתוף פעולה בקבוצות של כרטיסיות</translation>
 <translation id="2986080119218811913">חזרה אל <ph name="ACTOR_NAME" /></translation>
 <translation id="298696743524648170">‏כדי להשתמש ב-Gemini ב-Chrome, צריך להיכנס ל-Chrome באמצעות חשבון Google</translation>
@@ -737,6 +739,7 @@
 <translation id="3254806613790954367">הכרטיסייה האחרונה שפתחת בכל המכשירים</translation>
 <translation id="325717987950204592">לוחצים על "פרטיות ואבטחה"</translation>
 <translation id="3259451381796379533">‏אי אפשר להשתמש ב-Gemini בחשבון הזה. אפשר להיכנס עם חשבון Google אחר.</translation>
+<translation id="3265340268770723962">אישור התוכנית</translation>
 <translation id="3265736395246760288">אפשר להיכנס לחשבון מהר יותר מכל מכשיר מסונכרן.</translation>
 <translation id="3268166994745151153">זה אומר שיהיה עליך להתחיל את תהליך הבחירה מחדש</translation>
 <translation id="3272527697863656322">ביטול</translation>
@@ -770,7 +773,6 @@
 <translation id="3380352560400387991">האתר הזה מנסה לפתוח אפליקציה. הפעולה הזו תוציא אותך ממצב פרטי.</translation>
 <translation id="3391765987934722383">לא כדאי לפספס ירידה במחיר</translation>
 <translation id="3404232721752787413">‏שמירה ב-Google Photos</translation>
-<translation id="3406506285180498376">שיתוף הדף…</translation>
 <translation id="340669334496430859">תאריך השינוי האחרון</translation>
 <translation id="3407832712016477396">‏‫Gemini יכול להשתמש במנהל הסיסמאות של Google כדי להיכנס בשבילך לחשבון</translation>
 <translation id="3409785640040772790">מפות</translation>
@@ -825,6 +827,7 @@
 <translation id="3565012355885596568">לא הצלחנו לטעון את התמונות</translation>
 <translation id="3565930036634619844">‏מקש Tab. ‫<ph name="TAB_INDEX" /> מתוך <ph name="NUMBER_OF_TABS" />.</translation>
 <translation id="3567168891086460374">שמירה בדרך אחרת</translation>
+<translation id="3570112771874223231">‏כתובות ה-URL ותוכן הדף ש-Gemini משתמש בהם במהלך משימה ישותפו עם Google ועשויים להיבדק לצורכי אבטחה.</translation>
 <translation id="3572607909481582402">‏בחשבון Google שלך</translation>
 <translation id="3575234738189584619">‏חיפוש באמצעות Lens</translation>
 <translation id="3575426792457739946">הרשימה הזו מכילה את כל הפרופילים שאפשר לעבור אליהם.</translation>
@@ -997,6 +1000,7 @@
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />,‏ <ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google Photos</translation>
 <translation id="4152011295694446843">הסימניות זמינות כאן</translation>
+<translation id="4154323711269699738">המשימה הושהתה</translation>
 <translation id="4154753961803534698">חיפוש באמצעות המצלמה</translation>
 <translation id="4158491215857439601">מנהל הסיסמאות</translation>
 <translation id="4159430626587776301">הצגת ביקורות על מוצרים שעיינת בהם לאחרונה</translation>
@@ -1008,6 +1012,7 @@
 <translation id="417138788035229076">ניהול הקבוצה</translation>
 <translation id="4172051516777682613">להציג תמיד</translation>
 <translation id="417273154673973994">{count,plural, =1{קבוצת כרטיסיות אחת נסגרה ונשמרה}one{‫{count} קבוצות הכרטיסיות נסגרו ונשמרו}two{‫{count} קבוצות הכרטיסיות נסגרו ונשמרו}other{‫{count} קבוצות הכרטיסיות נסגרו ונשמרו}}</translation>
+<translation id="4173129130568053653">‏‫Gemini יכול לעזור לקבוע פגישות, ליצור עגלות קניות או לעבוד על משימות אחרות שיוקצו לו.</translation>
 <translation id="4180726336228139707">רק במכשיר הזה</translation>
 <translation id="4181841719683918333">שפות</translation>
 <translation id="4182186201916145900">אם הכרטיסייה תיסגר, המשימה תופסק. כדי לגלוש באתרים אחרים בזמן שהמשימה מתבצעת, צריך לפתוח כרטיסייה חדשה.</translation>
@@ -1022,6 +1027,7 @@
 <translation id="422477017457571619">‏הגנה מבוססת-AI בזמן אמת מפני אתרים, הורדות ותוספים מסוכנים, על סמך נתוני הגלישה שלך שנשלחים אל Google</translation>
 <translation id="4231395118547300571">ההתראות של הטיימר לדיווח על מצב מסוכן מופעלות</translation>
 <translation id="4232817129213135694">הגדרת מפתחות גישה למכשיר הזה</translation>
+<translation id="4235373062340853035">הדרך הפשוטה לשאול שאלות על כל מה שקורה בדף</translation>
 <translation id="4237377247299956313">לוחצים על <ph name="BEGIN_BOLD" />אפליקציית הדפדפן שמוגדרת כברירת מחדל<ph name="END_BOLD" />.</translation>
 <translation id="424063167283213501">‏לשמור את מספר ה-KTN?</translation>
 <translation id="4241893428331130998">אין סיסמאות או מפתחות גישה שמורים</translation>
@@ -1053,7 +1059,6 @@
 <translation id="4302061870579014542">הגדרת המיקום</translation>
 <translation id="4304713468139749426">מנהל הסיסמאות</translation>
 <translation id="4309403553630140242">לחיצה פעמיים תציג מידע נוסף</translation>
-<translation id="4310738531374808763">התאמה אישית של דף הבית</translation>
 <translation id="4320848494125124980">מהזמן האחרון</translation>
 <translation id="4322394346347055525">סגירת כרטיסיות אחרות</translation>
 <translation id="4323122584592971322">‏OID.</translation>
@@ -1066,6 +1071,7 @@
 <translation id="4338258232580025606">לא הצלחתי להיכנס</translation>
 <translation id="4338650699862464074">‏שליחת כתובות URL של דפים שנכנסת אליהם אל Google.</translation>
 <translation id="4342946437867096381">‏כבר שמרת סיסמה לאתר הזה בחשבון Google. Google יכולה לבחור בשבילך את הסיסמה העדכנית ביותר.</translation>
+<translation id="4352287748243729941">להשתמש בסיסמה של <ph name="PROVIDER" />?</translation>
 <translation id="4355702523442402731">גלישה חלקה בין אפליקציות</translation>
 <translation id="4365121137632832185">קבוצת כרטיסיות. מצב מורחב.</translation>
 <translation id="4365685757967464989">‏רוצה לאפשר ל-Gemini להשתמש במצלמה כדי לצלם תמונות?</translation>
@@ -1119,9 +1125,7 @@
 <translation id="452750746583162491">סקירת הנתונים המסונכרנים</translation>
 <translation id="4532845899244822526">בחירת תיקייה</translation>
 <translation id="454217142158335225">אפשר לפתוח מחדש פריטים שנסגרו בקטעים "כרטיסיות אחרונות" או "קבוצות של כרטיסיות". הכרטיסיות המוצמדות לא ייסגרו.</translation>
-<translation id="4547181496285029457">חזרה לכרטיסייה הקודמת</translation>
 <translation id="4552042254369397518">מתבצעת העתקה…</translation>
-<translation id="4552089082226364758">Flash</translation>
 <translation id="4553044860350038560">עוד מפתחות גישה</translation>
 <translation id="4564893319561643483">הסתרה של '<ph name="TITLE" />'</translation>
 <translation id="456502772933839252">שיתוף של <ph name="PAGE_TITLE" /></translation>
@@ -1132,6 +1136,7 @@
 <translation id="4580716718466706433">מעבר אל "מנהל הסיסמאות"</translation>
 <translation id="4585751637295612750">אפשר לפתוח כרטיסייה חדשה כדי להוסיף אותה לשאלה</translation>
 <translation id="4587589328781138893">אתרים</translation>
+<translation id="4589197033939192905">נראה ש-<ph name="PASSWORD_DOMAIN" /> ו-<ph name="DOMAIN" /> קשורים. חשוב לוודא את המהימנות של <ph name="DOMAIN" /> לפני שמשתמשים בסיסמה.</translation>
 <translation id="4592672037257622855">{count,plural, =1{הדף נוסף לרשימת הקריאה}one{‫{count} דפים נוספו לרשימת הקריאה}two{‫{count} דפים נוספו לרשימת הקריאה}other{‫{count} דפים נוספו לרשימת הקריאה}}</translation>
 <translation id="459644946100970322">להפעיל את ההתראות על שינוי במחיר?</translation>
 <translation id="4597892826846980979">קבלת התראות על כרטיסיות</translation>
@@ -1220,7 +1225,6 @@
 <translation id="483689884442613745">שמירה…</translation>
 <translation id="4840495572919996524">‏הסימניות, ההיסטוריה, הסיסמאות ונתונים אחרים שלך כבר לא יסונכרנו עם חשבון Google.</translation>
 <translation id="484280513275854557">המערכת הוציאה אותך מהחשבון ונתוני הגלישה נמחקו</translation>
-<translation id="484462545196658690">אוטומטי</translation>
 <translation id="4850669014075537160">גלילה</translation>
 <translation id="4850886885716139402">הצגה</translation>
 <translation id="4854068532375923088">‏מתן הרשאה ל-"Gemini" להשתמש במצלמה</translation>
@@ -1398,6 +1402,7 @@
 <translation id="5355191726083956201">מופעלת הגנה משופרת</translation>
 <translation id="5359436665022446585">פתיחת קישורים בקלות</translation>
 <translation id="536067926684072644">הצגת הסימניות</translation>
+<translation id="5363863932842622610">המשימה כוללת אתר שעשוי להכיל מידע רגיש</translation>
 <translation id="5364647308446127983">{count,plural, =1{לא ניתן לייבא מפתח גישה אחד ({count})}one{לא ניתן לייבא {count} מפתחות גישה}two{לא ניתן לייבא {count} מפתחות גישה}other{לא ניתן לייבא {count} מפתחות גישה}}</translation>
 <translation id="5371112366564891538">הגדלת הטקסט</translation>
 <translation id="5376135254804080693">ביטול כל הבחירות</translation>
@@ -1435,7 +1440,6 @@
 <translation id="5501346139932663133">‏אפליקציות של Google</translation>
 <translation id="5506763544823940561">שמירת התמונה ב…</translation>
 <translation id="5511959326926949696">יש אפשרות להפעיל הגנה מתקדמת מאוד בדפדפן. חשוב להשתמש באפשרות הזו רק אם לדעתך סומנת כיעד למתקפת סייבר מתוחכמת במיוחד.</translation>
-<translation id="5513681519188741830">לפני <ph name="TIME" /> שעות</translation>
 <translation id="5520668942302483373">יציאה מהקבוצה</translation>
 <translation id="5524590039848017563">הכפתור הראשי בסרגל הכלים נסגר</translation>
 <translation id="553151287733286479">{COUNT,plural, =1{יש סיסמה חלשה אחת ({COUNT})}one{יש {COUNT} סיסמאות חלשות}two{יש {COUNT} סיסמאות חלשות}other{יש {COUNT} סיסמאות חלשות}}</translation>
@@ -1470,6 +1474,7 @@
 <translation id="5613297089029360427">מיון לפי הישן ביותר</translation>
 <translation id="561349411957324076">הושלמה</translation>
 <translation id="5614553682702429503">לשמור את הסיסמה?</translation>
+<translation id="5614666236296939157">שליחת חיפוש אוטומטית</translation>
 <translation id="5617769621178348890">פתיחה באפליקציה "קבצים"</translation>
 <translation id="5619871095170816857">בכרטיס הזה מוצגת הכרטיסייה הפתוחה האחרונה שהשתמשת בה בכל המכשירים המסונכרנים שלך ב-24 השעות האחרונות.</translation>
 <translation id="5624120631404540903">ניהול סיסמאות</translation>
@@ -1495,6 +1500,7 @@
 <translation id="5669528293118408608">www</translation>
 <translation id="5676124785522323481">ניהול אפליקציות מקושרות</translation>
 <translation id="567881659373499783">גרסה <ph name="PRODUCT_VERSION" /></translation>
+<translation id="5681317534997853121">‏חשוב להשתמש ב-Gemini בזהירות וב<ph name="BEGIN_LINK" />אופן בטוח<ph name="END_LINK" />. הפעולות ש-Gemini מבצע במהלך משימה הן באחריותך, כולל טעויות ו<ph name="BEGIN_LINK" />תוצאות לא צפויות<ph name="END_LINK" /> כמו רכישות.</translation>
 <translation id="5683499062697987550">‏כדי להשתמש בסיסמאות ולשמור אותן בחשבון Google, עליך לאמת את הזהות שלך.</translation>
 <translation id="5684761169742812828">‏הסיסמה הזו נחשפה בעקבות פרצה באבטחת מידע באינטרנט. אם אין לך זמן לשנות את ההודעה הזו כרגע, Google ממליצה לשמור את האזהרה הזו כדי להזכיר לך במועד מאוחר יותר.</translation>
 <translation id="5691020463738411542">סנכרון ההעדפות של "גלישה בטוחה" בין מכשירים</translation>
@@ -1550,6 +1556,7 @@
 <translation id="5857770089550859117">יש להזין את ביטוי הסיסמה כדי להפעיל את הסינכרון.</translation>
 <translation id="5859715514067755465">קדימה</translation>
 <translation id="5860491529813859533">הפעלה</translation>
+<translation id="5866363217037791319">סיום המשימה</translation>
 <translation id="5868644772996939262">מילוי אוטומטי של סיסמאות ומפתחות גישה</translation>
 <translation id="5887400589839399685">הכרטיס נשמר</translation>
 <translation id="5888889603768021126">נכנסת באמצעות</translation>
@@ -1576,7 +1583,6 @@
 <translation id="595662449352471176">התחלת המשימה</translation>
 <translation id="595769230373966252">חיפוש ב-<ph name="SEARCH_PROVIDER" /></translation>
 <translation id="5963694076845073027">רוצה שבפעם הבאה, קישורים ייפתחו ישירות כאן?</translation>
-<translation id="5963939892571022323">לא ניתן ליצור קישור לטקסט המודגש.</translation>
 <translation id="5968400720580217226">‏מצב AI</translation>
 <translation id="5971459446352190251">‏חיפוש של קוד QR</translation>
 <translation id="5971872012779224351">{count,plural, =1{סימנייה אחת נמחקה}one{{count} סימניות נמחקו}two{{count} סימניות נמחקו}other{{count} סימניות נמחקו}}</translation>
@@ -1714,15 +1720,16 @@
 <translation id="6351147166808964033">כניסה אל הכלי למעבר בין כרטיסיות</translation>
 <translation id="63519665078626091">‏כדי להשתמש ב'סוקר האינטרנט', צריך להתחבר למחשב באמצעות כבל, לפתוח את Safari ולגשת ל-iPad בתפריט 'פיתוח'. ניתן להפעיל את התפריט 'פיתוח' בקטע 'מתקדם' בהגדרות של Safari במחשב.</translation>
 <translation id="6354695695659930684">ממלא את הסיסמה</translation>
+<translation id="6355632359041940003">השתלטות על המשימה</translation>
 <translation id="6355820183143562453">הסתרת הכרטיס "מעקב מחירים"</translation>
 <translation id="6355820205320395730">קל לנחש סיסמאות חלשות. יש לוודא שהגדרת סיסמאות חזקות. <ph name="BEGIN_LINK" />עוד טיפים לגבי אבטחה<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">כדאי לך להיכנס לחשבון כדי לקבל גישה לכל הדברים שלך, כמו סיסמאות, סימניות ועוד.</translation>
 <translation id="6364268785720100355">כדאי להיכנס לחשבון כדי שהסיסמאות ונתונים נוספים יופיעו בכל המכשירים.</translation>
+<translation id="6367853307713830174">‏‫Gemini מציג את השלבים שהוא עובר ומנסה לקבל אישור לפני שהוא עושה פעולות רגישות. תמיד אפשר להפסיק את הפעולה או להמשיך אותה באופן עצמאי.</translation>
 <translation id="6368038301482806847">צריך לבחור מנוע חיפוש מהרשימה.</translation>
 <translation id="6368102751067608420">כדי למחוק את כל הנתונים של מנהל הסיסמאות</translation>
 <translation id="6372558618707314581">עוברים לכל דף שרוצים</translation>
 <translation id="6374469231428023295">ניסיון נוסף</translation>
-<translation id="6374514103145916800">יש לי שאלה</translation>
 <translation id="6381241974485088375">אפשר להתאים אישית את דף הכרטיסייה החדשה בכל שלב מכאן</translation>
 <translation id="6383719166112032471">פתיחת המיקום…</translation>
 <translation id="6387994324662817823">‏סיסמאות נשמרות במנהל הסיסמאות של Google במכשיר הזה בלבד.</translation>
@@ -1877,6 +1884,7 @@
 <translation id="6815692190508268848">העדפות העיצוב הוחלו</translation>
 <translation id="681631578600400068">לשמור את רישיון הנהיגה?</translation>
 <translation id="6825078212112407882">{count,plural, =1{‏נשמרה סימנייה בחשבון Google שלך, {email}}one{‏‫{count} סימניות נשמרו בחשבון Google שלך, {email}}two{‏‫{count} סימניות נשמרו בחשבון Google שלך, {email}}other{‏‫{count} סימניות נשמרו בחשבון Google שלך, {email}}}</translation>
+<translation id="6825385364789506352">‏‫Gemini לא יכול לבצע את המשימה כרגע. אפשר לנסות שוב אחר כך.</translation>
 <translation id="6830728435402077660">לא מאובטח</translation>
 <translation id="6831043979455480757">תרגום</translation>
 <translation id="6842136130964845393">כדי לוודא שתמיד תהיה לך גישה לסיסמאות השמורות, עליך לאמת את זהותך</translation>
@@ -1922,7 +1930,6 @@
 <translation id="693761253105515415">עליך להגדיר קוד גישה</translation>
 <translation id="6938212956536472404">אי אפשר לשתף את הכרטיסייה הזו</translation>
 <translation id="6945221475159498467">בחירה</translation>
-<translation id="6946722113367118030">הרהור</translation>
 <translation id="6950522403736391608">מוסתרים</translation>
 <translation id="6957084631403333422">רוצה לנסות דף כרטיסייה חדשה ממוקד?</translation>
 <translation id="695965663642079255">כדי לשלם מהר יותר, אפשר לשמור ולנהל את פרטי התשלום</translation>
@@ -1980,6 +1987,7 @@
 <translation id="7154417656353909837">הסרת הכתובות</translation>
 <translation id="715826717368497238">Better Together</translation>
 <translation id="7161230316646448869">סנכרון הסימניות, ההיסטוריה ונתונים נוספים בכל המכשירים</translation>
+<translation id="7164359352230417740">הדרך הפשוטה לסכם כרטיסיות ולהשוות ביניהן</translation>
 <translation id="7165323152084385463">מספר זיהוי הרכב</translation>
 <translation id="7171738306460065883">לאתר <ph name="SITE_DOMAIN" /> יש הרשאה להשתמש במצלמה בכל פעם שנכנסים אליו</translation>
 <translation id="7173114856073700355">פתיחת ההגדרות</translation>
@@ -2030,7 +2038,6 @@
 <translation id="7336264872878993241">הושלמה הורדה של <ph name="PERCENT" /> אחוז</translation>
 <translation id="7345061034321640811">הייבוא אסור</translation>
 <translation id="7346922058131593019">על מה נעבוד עכשיו, <ph name="USER_FIRST_NAME" />?</translation>
-<translation id="7347998088283246662">אפשר לייבא סיסמאות, היסטוריה, סימניות ועוד</translation>
 <translation id="7352651011704765696">משהו השתבש</translation>
 <translation id="736564850024123010">כדי להתאים אישית את חוויית השימוש, אפשר לשנות את המיקום של סרגל הכתובות.</translation>
 <translation id="7366909168761621528">נתוני גלישה</translation>
@@ -2092,7 +2099,6 @@
 <translation id="7506817096924591340"><ph name="FILENAME" /> ‏(<ph name="FILESIZE" />).</translation>
 <translation id="7508728395076009983">‏כדי לנעול את כרטיסיות המצב האנונימי, יש להגדיר Touch ID,‏ Face ID או קוד גישה.</translation>
 <translation id="750886945254958667">אפשר לשמור את הקבוצה הזו כדי להוסיף כרטיסיות מאוחר יותר, או לעזוב אותה אם אין לך יותר צורך בה</translation>
-<translation id="7511099437872594216">כרטיסיות</translation>
 <translation id="7511727374778217603">{COUNT,plural, =1{אפשר להוסיף רק כרטיסייה אחת}one{אפשר להוסיף עד {COUNT} כרטיסיות}two{אפשר להוסיף עד {COUNT} כרטיסיות}other{אפשר להוסיף עד {COUNT} כרטיסיות}}</translation>
 <translation id="7512909159512473473">הזנת ביטוי סיסמה…</translation>
 <translation id="7514365320538308">הורדה</translation>
@@ -2201,6 +2207,7 @@
 <translation id="7846161022626028328">אירעה שגיאה. אפשר לנסות שוב.</translation>
 <translation id="784623644169604270">אין פעילות מהתקופה האחרונה</translation>
 <translation id="7846296061357476882">‏שירותי Google</translation>
+<translation id="7848926355794727168">פעולות אוטומטיות בדפדפן</translation>
 <translation id="784934925303690534">טווח זמן</translation>
 <translation id="7851858861565204677">מכשירים אחרים</translation>
 <translation id="7853202427316060426">פעילות</translation>
@@ -2236,7 +2243,6 @@
 <translation id="7938254975914653459">FaceTime</translation>
 <translation id="7939856641500914040">מחיקת נתוני הגלישה מתבצעת…</translation>
 <translation id="7941578031639087549">{count,plural, =1{הדף נוסף לרשימת הקריאה בחשבון שלך, {email}}one{‫{count} דפים נוספו לרשימת הקריאה בחשבון שלך, {email}}two{‫{count} דפים נוספו לרשימת הקריאה בחשבון שלך, {email}}other{‫{count} דפים נוספו לרשימת הקריאה בחשבון שלך, {email}}}</translation>
-<translation id="7948579849190819732">הכרטיסייה הנוכחית</translation>
 <translation id="7952353944614086413">הכרטיסיות והקבוצות הפתוחות</translation>
 <translation id="7952670906562503188">‏בחרת למחוק {passkey_count} מפתחות גישה ואת רשימת האתרים והאפליקציות שבחרת לא לשמור בהם אף פעם פרטי כניסה. חשבונות שיצרת לאתרים ולאפליקציות לא יימחקו.</translation>
 <translation id="7958575506592576831">פרטי אבטחת הדף</translation>
@@ -2322,6 +2328,7 @@
 <translation id="8189615296021678665">כדי לקבל גישה נוחה לסיסמה הזו בכניסה הבאה לחשבון, צריך ללחוץ על 'שמירת הסיסמה'.</translation>
 <translation id="8195191503358432289">הוספת סיסמה</translation>
 <translation id="8195936400946057039">הגנה מפני איומים באינטרנט</translation>
+<translation id="8200772114523450471">חידוש</translation>
 <translation id="8205564605687841303">ביטול</translation>
 <translation id="8206354486702514201">הגדרה זו נאכפת על ידי מנהל המערכת שלך.</translation>
 <translation id="8209050860603202033">פתיחת התמונה</translation>
@@ -2336,6 +2343,7 @@
 <translation id="8233237502828137700">סגירת הבאנר של המבצע</translation>
 <translation id="823339794112333264">הפעלה של המיקרופון</translation>
 <translation id="8244387390464017490">התאמה אישית של דף הכרטיסייה החדשה</translation>
+<translation id="824542549449245880">‏סגירת Gemini</translation>
 <translation id="8250920743982581267">מסמכים</translation>
 <translation id="8258734532103758067">ייצאתי את הנתונים שלי</translation>
 <translation id="8258999165172757081">נוסף</translation>
@@ -2414,7 +2422,6 @@
 <translation id="8487700953926739672">זמין אופליין</translation>
 <translation id="8488065047914929586">מאז שהשלמת את המשימה "שמירת סיסמה"</translation>
 <translation id="8488923644885757471">חלון חדש</translation>
-<translation id="8490629238792920282">לא ניתן ליצור את הקישור</translation>
 <translation id="8501469528283376592">מחיקה אוטומטית של הורדות</translation>
 <translation id="8503813439785031346">שם משתמש</translation>
 <translation id="8505361906966222822">שמירה במיקום…</translation>
@@ -2471,7 +2478,6 @@
 <translation id="8639963783467694461">הגדרות מילוי אוטומטי</translation>
 <translation id="8642417828095157370">הכרטיסיות משותפות כדי ליצור תשובות רלוונטיות יותר</translation>
 <translation id="8643403533759285912">מחיקת הקבוצה</translation>
-<translation id="8646357898207744479">Lens</translation>
 <translation id="8654802032646794042">ביטול</translation>
 <translation id="8655861111558401309">צריך ללחוץ על "מחיקת נתוני הגלישה"</translation>
 <translation id="8659875081143553823">רק רגע</translation>
@@ -2511,8 +2517,6 @@
 <translation id="8739546376441802490">האתר המוצמד כבר קיים</translation>
 <translation id="8741627442233023406">{count,plural, =1{בדיקת הכרטיסייה…}one{בדיקת כל הכרטיסיות…}two{בדיקת כל הכרטיסיות…}other{בדיקת כל הכרטיסיות…}}</translation>
 <translation id="8741995161408053644">‏ייתכן שיהיה אפשר לגשת לסוגים אחרים של היסטוריית גלישה בחשבון Google בכתובת <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
-<translation id="874599634440689554">יצירת קישור</translation>
-<translation id="8746155870861185046">שיתוף של הטקסט המודגש</translation>
 <translation id="8748678031495824833">‏פתיחת כלי ה-AI בדף</translation>
 <translation id="8750037785291841318">הכרטיסיות זמינות כאן</translation>
 <translation id="8751126814549746156">ההיסטוריה שלך נמחקת באופן אוטומטי אחרי 18 חודשים. בהגדרות אפשר לשנות את פרק הזמן הזה. השיחות שנבדקות על ידי ספקי השירות מופרדות מהחשבון שלך ונשמרות למשך עד 3 שנים. תמיד אפשר <ph name="BEGIN_LINK" />להשבית<ph name="END_LINK" /> את הגדרת ההיסטוריה.</translation>
@@ -2564,6 +2568,7 @@
 <translation id="8900845556227858314">אפליקציית דפדפן</translation>
 <translation id="8903042868629070803">‏אם עברת את גיל 18, Google משתמשת בהיסטוריה שלך גם כדי <ph name="BEGIN_LINK" />לאמן מודלים של AI גנרטיבי<ph name="END_LINK" />. תמיד אפשר <ph name="BEGIN_LINK" />להשבית את ההגדרה הזו<ph name="END_LINK" /> לגבי שיחות עתידיות.</translation>
 <translation id="890565330728586731">אחורה</translation>
+<translation id="8907218563710492903">תמיד</translation>
 <translation id="8907722425137681851">חיפוש בדף…</translation>
 <translation id="8909135823018751308">שיתוף…</translation>
 <translation id="8909459547399237818">בוחרים במנהל הסיסמאות ולוחצים על 'הוספת ווידג'ט'</translation>
@@ -2573,7 +2578,6 @@
 <translation id="892185197271200809">כולם יאבדו באופן מיידי את הגישה לקבוצת הכרטיסיות "<ph name="GROUP_NAME" />", והיא תימחק מכל המכשירים</translation>
 <translation id="8923178205567790913">סיסמאות</translation>
 <translation id="8926498511977337209">גלישה במצב פרטי</translation>
-<translation id="892776311701544612">למידע נוסף…</translation>
 <translation id="8928133177108699615">מחשב</translation>
 <translation id="8928426232677696166">החשבון <ph name="EMAIL" /> מנוהל על ידי הארגון שלך. צריך לבחור חשבון.</translation>
 <translation id="894191600409472540">עליך ליצור סיסמאות חזקות</translation>
@@ -2629,7 +2633,6 @@
 <translation id="9099821309562615674">חשוב לוודא שהטקסט שמתרגמים מופיע בבירור ובאופן מלא בתמונה.</translation>
 <translation id="9100610230175265781">יש להזין ביטוי סיסמה</translation>
 <translation id="91023216973987714">אמצעי תשלום</translation>
-<translation id="9106655997975673326">מהמכשיר '<ph name="SOURCE_DEVICE" />'</translation>
 <translation id="9107664647686727385">בדיקה לאיתור סיסמאות שנחשפו</translation>
 <translation id="9115035712231910133">‏התמונה המצורפת {title}</translation>
 <translation id="9119764377203471454">אי אפשר לצרף קבצים</translation>
@@ -2644,7 +2647,6 @@
 <translation id="914781932147356857">סימון הכול…</translation>
 <translation id="9148126808321036104">כניסה חוזרת</translation>
 <translation id="9149866541089851383">עריכה…</translation>
-<translation id="9152637745605628097">אפשר לבחור מתוך קטגוריות העיצוב והאוספים המיוחדים או להעלות תמונה</translation>
 <translation id="9153159728062222866">די ל"העתק-הדבק"</translation>
 <translation id="9162412286847966593">‏הנתונים וההקלטות של הארגון שלך לא ישמשו לשיפור מודלים של AI גנרטיבי. <ph name="BEGIN_LINK" />הפרטיות שלך ו-Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">מפעילים את האפשרות מילוי אוטומטי של סיסמאות.</translation>
@@ -2654,7 +2656,6 @@
 <translation id="9183733013282108610">חיפוש במצב פרטי</translation>
 <translation id="9186762474139509529">תחילת רישום ביומן</translation>
 <translation id="9191031968346938109">הוספה אל…</translation>
-<translation id="9200875785104711666">לפני <ph name="TIME" /> ימים</translation>
 <translation id="9203093465376646297">המשימה הופעלה מחדש</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">מעבירים את סרגל הכתובות מהחלק העליון לתחתית המסך ונהנים מחוויית גלישה בהתאמה אישית.</translation>
@@ -2667,7 +2668,6 @@
 <translation id="9223358826628549784">דוח הקריסה נשלח.</translation>
 <translation id="926455622548529175">החלפה ומחיקה</translation>
 <translation id="927648083916327561"><ph name="USER_NAME" />,‏ <ph name="EMAIL" />. <ph name="MANAGED_STATUS" />. <ph name="AI_TIER" />.</translation>
-<translation id="929748059769569925">הטקסט המודגש</translation>
 <translation id="932305336591073205">{count,plural, =1{סגירת הכרטיסייה}one{סגירת הכרטיסיות}two{סגירת הכרטיסיות}other{סגירת הכרטיסיות}}</translation>
 <translation id="939472100615258482">האתר הנוכחי</translation>
 <translation id="939598580284253335">הזנת ביטוי סיסמה</translation>

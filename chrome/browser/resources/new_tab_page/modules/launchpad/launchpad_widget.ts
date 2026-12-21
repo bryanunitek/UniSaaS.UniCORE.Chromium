@@ -6,6 +6,7 @@ import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import 'chrome://resources/cr_elements/icons.html.js';
+import '../icons.html.js';
 import '../module_header.js';
 import './icons.html.js';
 import './launchpad_task_list.js';
@@ -250,6 +251,12 @@ export class LaunchpadWidgetElement extends LaunchpadWidgetElementBase {
   // fetch.
   override connectedCallback() {
     super.connectedCallback();
+    // Suppress the entry animation when reconnecting an already-loaded widget
+    // (e.g. when moved in the NTP grid) so CSS animations do not replay and
+    // flash the card.
+    if (this.hasLoadedTasks_) {
+      this.toggleAttribute('suppress-entry-animation', true);
+    }
     const {callbackRouter} = launchpadProxyFactory.getInstance();
     this.listenerIds_.push(
         callbackRouter.onTasksChanged.addListener((tasks: LaunchpadTask[]) => {

@@ -75,6 +75,9 @@ public class OmniboxFeatures {
     // Minimum number of characters required to trigger rich inline autocomplete.
     private static final int DEFAULT_RICH_INLINE_MIN_CHAR = 3;
 
+    private static final String MOBILE_CONTEXTUAL_SUGGESTIONS_ARM_PARAM = "arm";
+    private static final String MOBILE_CONTEXTUAL_SUGGESTIONS_MVT_ABLATION_ARM = "mvt_ablation";
+
     // Autopopulated list of Omnibox cached feature flags.
     // Each flag created via newFlag() will be automatically added to this list.
     private static final List<CachedFlag> sCachedFlags = new ArrayList<>();
@@ -110,23 +113,10 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.ZERO_SUGGEST_PREFETCH_ON_PAGE_LOAD_AND_TAB_SWITCH,
                     FeatureState.ENABLED_IN_TEST);
 
-    public static final CachedFlag sUrlBarWithoutLigatures =
-            newFlag(OmniboxFeatureList.URL_BAR_WITHOUT_LIGATURES, FeatureState.ENABLED_IN_PROD);
-
-    public static final CachedFlag sUrlBarNoHandwritingBoundsAbove =
-            newFlag(
-                    OmniboxFeatureList.URL_BAR_NO_HANDWRITING_BOUNDS_ABOVE,
-                    FeatureState.ENABLED_IN_PROD);
-
     public static final CachedFlag sUrlBarAimNaturalTextIme =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_URL_BAR_AIM_NATURAL_TEXT_IME,
                     FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sXGeoFailClosedOnPreciseLeak =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_X_GEO_FAIL_CLOSED_ON_PRECISE_LEAK,
-                    FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sPlatformAgnosticXGeo =
             newFlag(OmniboxFeatureList.PLATFORM_AGNOSTIC_X_GEO, FeatureState.ENABLED_IN_PROD);
@@ -148,9 +138,8 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_DEBOUNCE_KEYBOARD_VISIBILITY,
                     FeatureState.ENABLED_IN_PROD);
 
-    public static final CachedFlag sPostDelayedTaskFocusTab =
-            newFlag(OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB, FeatureState.ENABLED_IN_PROD);
-
+    private static final BooleanCachedFeatureParam sDebounceKeyboardVisibilityInUrlBar =
+            newBooleanParam(sDebounceKeyboardVisibility, "debounce_url_bar", false);
     public static final CachedFlag sOmniboxSiteSearch =
             newFlag(OmniboxFeatureList.OMNIBOX_SITE_SEARCH, FeatureState.ENABLED_IN_TEST);
 
@@ -163,16 +152,6 @@ public class OmniboxFeatures {
      */
     private static final CachedFlag sOmniboxAimOpenInNewTab =
             newFlag(OmniboxFeatureList.OMNIBOX_AIM_OPEN_IN_NEW_TAB, FeatureState.ENABLED_IN_TEST);
-
-    public static final CachedFlag sOmniboxSessionlessVoiceSearch =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_SESSIONLESS_VOICE_SEARCH,
-                    FeatureState.ENABLED_IN_PROD);
-
-    public static final CachedFlag sSuppressStatusIconDuringHttpNavigation =
-            newFlag(
-                    OmniboxFeatureList.SUPPRESS_STATUS_ICON_DURING_HTTP_NAVIGATION,
-                    FeatureState.ENABLED_IN_PROD);
 
     public static final CachedFlag sOmniboxSuggestSecureUrls =
             newFlag(OmniboxFeatureList.OMNIBOX_SUGGEST_SECURE_URLS, FeatureState.ENABLED_IN_PROD);
@@ -193,7 +172,7 @@ public class OmniboxFeatures {
     public static final CachedFlag sFuseboxUserEdGuidedTour =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_GUIDED_TOUR,
-                    FeatureState.DISABLED_IN_PROD);
+                    FeatureState.ENABLED_IN_TEST);
 
     public static final BooleanCachedFeatureParam sRedirectComposeplateButton =
             newBooleanParam(sOmniboxMultimodalInput, "redirect_composeplate_button", false);
@@ -260,9 +239,6 @@ public class OmniboxFeatures {
     public static final BooleanCachedFeatureParam sFocusFuseboxFromNtpPlusButton =
             newBooleanParam(sOmniboxMultimodalInput, "focus_fusebox_from_ntp_plus_button", false);
 
-    public static final CachedFlag sAIMSuppressVerbatimMatch =
-            newFlag(OmniboxFeatureList.AIM_SUPPRESS_VERBATIM_MATCH, FeatureState.ENABLED_IN_PROD);
-
     /**
      * Gates the AI Mode entrypoint for third party search engines. Even when enabled, the
      * entrypoint is additionally gated per search engine on whether that engine declares an {@code
@@ -283,10 +259,14 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_POST_FRAME_AUTOCOMPLETE_START,
                     FeatureState.ENABLED_IN_TEST);
 
-    public static final CachedFlag sOmniboxDisableTabsForCanvas =
+    /**
+     * Skips the duplicate focus-time zero-suggest prefetch when the on-focus zero-suggest request
+     * is already running. See b/580965524.
+     */
+    private static final CachedFlag sOmniboxSkipDuplicateZpsPrefetch =
             newFlag(
-                    OmniboxFeatureList.OMNIBOX_DISABLE_TABS_FOR_CANVAS,
-                    FeatureState.ENABLED_IN_PROD);
+                    OmniboxFeatureList.OMNIBOX_SKIP_DUPLICATE_ZPS_PREFETCH,
+                    FeatureState.ENABLED_IN_TEST);
 
     /** Shows a close button on open tab suggestions in the Android Tab Search overlay. */
     public static final CachedFlag sAndroidTabSearchCloseTabButton =
@@ -324,7 +304,10 @@ public class OmniboxFeatures {
     public static final CachedFlag sOmniboxStatefulAiModeButton =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_STATEFUL_AI_MODE_BUTTON,
-                    FeatureState.DISABLED_IN_PROD);
+                    FeatureState.ENABLED_IN_TEST);
+
+    public static final BooleanCachedFeatureParam sOmniboxStatefulAiModeButtonShowExitIcon =
+            newBooleanParam(sOmniboxStatefulAiModeButton, "show_exit_icon", false);
 
     private static final MutableFlagWithSafeDefault sDynamicAimFulfillment =
             OmniboxFeatureMap.getInstance()
@@ -352,9 +335,6 @@ public class OmniboxFeatures {
                     sTouchDownTriggerForPrefetch,
                     "max_prefetches_per_omnibox_session",
                     DEFAULT_MAX_PREFETCHES_PER_OMNIBOX_SESSION);
-
-    public static final IntCachedFeatureParam sPostDelayedTaskFocusTabTimeMillis =
-            newIntParam(sPostDelayedTaskFocusTab, "post_delayed_task_focus_tab_time_millis", 0);
 
     // Omnibox Diagnostics
     private static final CachedFlag sDiagnostics =
@@ -467,12 +447,32 @@ public class OmniboxFeatures {
 
     /** Returns whether mobile contextual suggestions are fulfilled in AI Mode in the Omnibox. */
     public static boolean isMobileContextualSuggestionsEnabled() {
-        return !OmniboxCapabilities.isDesktopPlatform() && sMobileContextualSuggestions.isEnabled();
+        if (OmniboxCapabilities.isDesktopPlatform()
+                || !OmniboxCapabilities.isFuseboxSupportedDeviceType()
+                || !sOmniboxMultimodalInput.isEnabled()
+                || !sMobileContextualSuggestions.isEnabled()) {
+            return false;
+        }
+        String arm =
+                OmniboxFeatureMap.getInstance()
+                        .getFieldTrialParamByFeature(
+                                OmniboxFeatureList.MOBILE_CONTEXTUAL_SUGGESTIONS,
+                                MOBILE_CONTEXTUAL_SUGGESTIONS_ARM_PARAM);
+        return !MOBILE_CONTEXTUAL_SUGGESTIONS_MVT_ABLATION_ARM.equals(arm);
     }
 
     /** Returns whether the AI Mode button stays visible in AI Mode and doubles as send button. */
     public static boolean isStatefulAiModeButtonEnabled() {
         return OmniboxCapabilities.isDesktopPlatform() && sOmniboxStatefulAiModeButton.isEnabled();
+    }
+
+    /**
+     * Returns whether the active stateful AI Mode button shows a close ("X") icon when there is no
+     * text or attachment to submit.
+     */
+    public static boolean isStatefulAiModeButtonExitIconEnabled() {
+        return isStatefulAiModeButtonEnabled()
+                && sOmniboxStatefulAiModeButtonShowExitIcon.getValue();
     }
 
     /** Returns whether dynamic AI Mode fulfillment routing is enabled for the Android Omnibox. */
@@ -483,7 +483,11 @@ public class OmniboxFeatures {
 
     private static @Nullable Boolean sDebounceKeyboardVisibilityForTesting;
 
-    /** Returns whether keyboard visibility transitions should be debounced. */
+    /**
+     * Returns whether the base Omnibox keyboard-visibility mitigation kill switch is enabled
+     * (suppresses the legacy NTP fakebox accessibility focus reset and gates {@link
+     * #shouldDebounceKeyboardVisibilityInUrlBar()}).
+     */
     public static boolean isDebounceKeyboardVisibilityEnabled() {
         if (sDebounceKeyboardVisibilityForTesting != null) {
             return sDebounceKeyboardVisibilityForTesting;
@@ -495,6 +499,21 @@ public class OmniboxFeatures {
     public static void setDebounceKeyboardVisibilityForTesting(@Nullable Boolean value) {
         sDebounceKeyboardVisibilityForTesting = value;
         ResettersForTesting.register(() -> sDebounceKeyboardVisibilityForTesting = null);
+    }
+
+    /**
+     * Returns whether {@code UrlBarCoordinator} should debounce keyboard visibility transitions.
+     * Gated separately from {@link #isDebounceKeyboardVisibilityEnabled()} so the legacy NTP
+     * fakebox accessibility workaround stays suppressed even when UrlBar debouncing is disabled.
+     */
+    public static boolean shouldDebounceKeyboardVisibilityInUrlBar() {
+        return isDebounceKeyboardVisibilityEnabled()
+                && sDebounceKeyboardVisibilityInUrlBar.getValue();
+    }
+
+    /** Modifies the {@code debounce_url_bar} parameter for testing. */
+    public static void setDebounceKeyboardVisibilityInUrlBarForTesting(boolean value) {
+        sDebounceKeyboardVisibilityInUrlBar.setForTesting(value);
     }
 
     /**
@@ -528,6 +547,14 @@ public class OmniboxFeatures {
      */
     public static boolean isPostFrameAutocompleteStartEnabled() {
         return sOmniboxPostFrameAutocompleteStart.isEnabled();
+    }
+
+    /**
+     * Returns whether the duplicate focus-time zero-suggest prefetch should be skipped when the
+     * on-focus zero-suggest request is already running.
+     */
+    public static boolean isSkipDuplicateZpsPrefetchEnabled() {
+        return sOmniboxSkipDuplicateZpsPrefetch.isEnabled();
     }
 
     /**

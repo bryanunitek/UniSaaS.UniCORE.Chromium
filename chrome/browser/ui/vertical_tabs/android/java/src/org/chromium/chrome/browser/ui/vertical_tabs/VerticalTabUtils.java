@@ -9,23 +9,30 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.util.TypedValue;
 
+import androidx.annotation.CheckResult;
 import androidx.annotation.IntDef;
 import androidx.annotation.StringRes;
 
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.metrics.RecordHistogram;
+import org.chromium.base.shared_preferences.SharedPreferenceObserver;
+import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator;
 import org.chromium.components.browser_ui.styles.NewLabelUtils;
 import org.chromium.components.feature_engagement.FeatureConstants;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.DeviceInput;
 
@@ -57,6 +64,19 @@ public class VerticalTabUtils {
 
     /** The ratio of window width that the vertical tabs rail can consume when expanded. */
     public static final float EXPANDED_WINDOW_WIDTH_RATIO = 0.33f;
+
+    /**
+     * The smallest tab count recorded in the overflow bucket of the
+     * Android.VerticalTabs.TabCountOnToggle.{Enable,Disable} histograms. Matches the tab switcher
+     * button, which stops displaying an exact count above 99 tabs.
+     */
+    private static final int MAX_TAB_COUNT_ON_TOGGLE_HISTOGRAM = 100;
+
+    /**
+     * The smallest tab group count recorded in the overflow bucket of the
+     * Android.VerticalTabs.TabGroupCountOnToggle.{Enable,Disable} histograms.
+     */
+    private static final int MAX_TAB_GROUP_COUNT_ON_TOGGLE_HISTOGRAM = 50;
 
     @IntDef({
         LayoutSwitchEntryPoint.APP_MENU,
@@ -202,30 +222,96 @@ public class VerticalTabUtils {
             return false;
         }
         boolean defaultValue = isVerticalTabsEnabledByDefault();
-        return ChromeSharedPreferences.getInstance()
-                .readBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, defaultValue);
+        return getVerticalTabsEnabledPrefs(context)
+                .readBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, defaultValue);
     }
 
     /**
-     * Sets whether Vertical Tabs are enabled in shared preferences.
+     * Sets whether Vertical Tabs are enabled in shared preferences for {@code profile}.
      *
+     * @param profile The {@link Profile} whose preference to update.
      * @param enabled Whether Vertical Tabs should be enabled.
      */
-    public static void setVerticalTabsEnabled(boolean enabled) {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, enabled);
+    public static void setVerticalTabsEnabled(Profile profile, boolean enabled) {
+        getVerticalTabsEnabledPrefs(profile)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, enabled);
     }
 
-    /** Returns whether the vertical tabs rail is collapsed as stored in shared preferences. */
-    public static boolean isRailCollapsedFromSharedPref() {
-        return ChromeSharedPreferences.getInstance()
-                .readBoolean(ChromePreferenceKeys.VERTICAL_TABS_COLLAPSED, false);
+    /**
+     * Sets whether Vertical Tabs are enabled in shared preferences for the profile owning {@code
+     * context}. Prefer {@link #setVerticalTabsEnabled(Profile, boolean)} when a {@link Profile} is
+     * available.
+     *
+     * @param context An Activity {@link Context} implementing {@link ProfileTokenProvider}.
+     * @param enabled Whether Vertical Tabs should be enabled.
+     */
+    public static void setVerticalTabsEnabled(Context context, boolean enabled) {
+        getVerticalTabsEnabledPrefs(context)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, enabled);
     }
 
-    /** Sets whether the vertical tabs rail is collapsed in shared preferences. */
-    public static void setRailCollapsedInSharedPref(boolean collapsed) {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_COLLAPSED, collapsed);
+    /**
+     * Starts notifying {@code onChanged} when the user preference for Vertical Tabs changes for
+     * {@code profile}. The caller must keep a reference to the returned observer and destroy it to
+     * stop observing.
+     *
+     * @param profile The {@link Profile} whose preference to observe.
+     * @param onChanged Called on the UI thread when the preference changes.
+     */
+    @CheckResult
+    public static SharedPreferenceObserver observeVerticalTabsEnabled(
+            Profile profile, Runnable onChanged) {
+        return getVerticalTabsEnabledPrefs(profile)
+                .observe(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, onChanged);
+    }
+
+    /**
+     * Starts notifying {@code onChanged} when the user preference for Vertical Tabs changes for the
+     * profile owning {@code context}. Prefer {@link #observeVerticalTabsEnabled(Profile, Runnable)}
+     * when a {@link Profile} is available.
+     *
+     * @param context An Activity {@link Context} implementing {@link ProfileTokenProvider}.
+     * @param onChanged Called on the UI thread when the preference changes.
+     */
+    @CheckResult
+    public static SharedPreferenceObserver observeVerticalTabsEnabled(
+            Context context, Runnable onChanged) {
+        return getVerticalTabsEnabledPrefs(context)
+                .observe(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, onChanged);
+    }
+
+    private static SharedPreferencesManager getVerticalTabsEnabledPrefs(Profile profile) {
+        return ProfileSharedPreferences.get(profile.getOriginalProfile());
+    }
+
+    private static SharedPreferencesManager getVerticalTabsEnabledPrefs(@Nullable Context context) {
+        return ProfileSharedPreferences.getForProfileToken(
+                context != null
+                        ? ProfileTokenProvider.fromContextOrDefault(context)
+                        : ProfileTokenProvider.DEFAULT_PROFILE_TOKEN);
+    }
+
+    /**
+     * Returns whether the vertical tabs rail is collapsed as stored in profile preferences.
+     *
+     * @param profile The profile whose setting to read. Off-the-record profiles use the setting of
+     *     their original profile.
+     */
+    public static boolean isRailCollapsed(Profile profile) {
+        return UserPrefs.get(profile.getOriginalProfile())
+                .getBoolean(Pref.VERTICAL_TABS_COLLAPSED_STATE);
+    }
+
+    /**
+     * Sets whether the vertical tabs rail is collapsed in profile preferences.
+     *
+     * @param profile The profile whose setting to change. Off-the-record profiles change the
+     *     setting of their original profile.
+     * @param collapsed Whether the rail is collapsed.
+     */
+    public static void setRailCollapsed(Profile profile, boolean collapsed) {
+        UserPrefs.get(profile.getOriginalProfile())
+                .setBoolean(Pref.VERTICAL_TABS_COLLAPSED_STATE, collapsed);
     }
 
     /**
@@ -239,12 +325,13 @@ public class VerticalTabUtils {
     /**
      * Returns the expanded vertical tabs rail width in dp that the user last chose by dragging the
      * rail's resize handle, or {@code 0} if the user has never resized the rail.
+     *
+     * @param profile The profile whose setting to read. Off-the-record profiles use the setting of
+     *     their original profile.
      */
-    public static int getUserResizedWidthDpFromSharedPref() {
-        return ChromeSharedPreferences.getInstance()
-                .readInt(
-                        ChromePreferenceKeys.VERTICAL_TABS_USER_RESIZED_WIDTH_DP,
-                        /* defaultValue= */ 0);
+    public static int getUserResizedWidthDp(Profile profile) {
+        return UserPrefs.get(profile.getOriginalProfile())
+                .getInteger(Pref.VERTICAL_TABS_UNCOLLAPSED_WIDTH);
     }
 
     /**
@@ -254,17 +341,18 @@ public class VerticalTabUtils {
      * <p>The width is stored as-is. Callers are responsible for clamping it to the rail's bounds
      * and to the width actually available when applying it.
      *
+     * @param profile The profile whose setting to change. Off-the-record profiles change the
+     *     setting of their original profile.
      * @param widthDp The user-chosen width in dp. A non-positive value clears the preference, so
      *     the rail width is determined automatically from the window size again.
      */
-    public static void setUserResizedWidthDpInSharedPref(int widthDp) {
+    public static void setUserResizedWidthDp(Profile profile, int widthDp) {
+        PrefService prefs = UserPrefs.get(profile.getOriginalProfile());
         if (widthDp <= 0) {
-            ChromeSharedPreferences.getInstance()
-                    .removeKey(ChromePreferenceKeys.VERTICAL_TABS_USER_RESIZED_WIDTH_DP);
+            prefs.clearPref(Pref.VERTICAL_TABS_UNCOLLAPSED_WIDTH);
             return;
         }
-        ChromeSharedPreferences.getInstance()
-                .writeInt(ChromePreferenceKeys.VERTICAL_TABS_USER_RESIZED_WIDTH_DP, widthDp);
+        prefs.setInteger(Pref.VERTICAL_TABS_UNCOLLAPSED_WIDTH, widthDp);
     }
 
     /**
@@ -303,6 +391,36 @@ public class VerticalTabUtils {
         }
     }
 
+    /**
+     * Records the number of regular (non-incognito) tabs in the window where the user toggled
+     * Vertical Tabs. Counts of 0-99 are recorded exactly, and larger counts are recorded in the
+     * overflow bucket.
+     *
+     * @param tabCount The number of regular tabs in the window.
+     * @param isEnabling Whether the user is enabling Vertical Tabs (true) or disabling (false).
+     */
+    public static void recordTabCountOnToggle(int tabCount, boolean isEnabling) {
+        RecordHistogram.recordExactLinearHistogram(
+                "Android.VerticalTabs.TabCountOnToggle." + (isEnabling ? "Enable" : "Disable"),
+                tabCount,
+                MAX_TAB_COUNT_ON_TOGGLE_HISTOGRAM);
+    }
+
+    /**
+     * Records the number of regular (non-incognito) tab groups in the window where the user toggled
+     * Vertical Tabs. Counts of 0-49 are recorded exactly, and larger counts are recorded in the
+     * overflow bucket.
+     *
+     * @param tabGroupCount The number of regular tab groups in the window.
+     * @param isEnabling Whether the user is enabling Vertical Tabs (true) or disabling (false).
+     */
+    public static void recordTabGroupCountOnToggle(int tabGroupCount, boolean isEnabling) {
+        RecordHistogram.recordExactLinearHistogram(
+                "Android.VerticalTabs.TabGroupCountOnToggle." + (isEnabling ? "Enable" : "Disable"),
+                tabGroupCount,
+                MAX_TAB_GROUP_COUNT_ON_TOGGLE_HISTOGRAM);
+    }
+
     /** Loads a float resource value (e.g. for alpha) from the given dimen resource id. */
     public static float getFloatResource(Context context, int resId) {
         TypedValue outValue = new TypedValue();
@@ -312,8 +430,8 @@ public class VerticalTabUtils {
 
     /**
      * Returns whether the expand-on-hover feature is available for Vertical Tabs, i.e. whether the
-     * user can turn it on or off. Use {@link #isExpandOnHoverEnabled()} to check whether the rail
-     * should actually expand on hover.
+     * user can turn it on or off. Use {@link #isExpandOnHoverEnabled(Profile)} to check whether the
+     * rail should actually expand on hover.
      *
      * <p>Requires a desktop device with a connected precision pointer (e.g. mouse or touchpad).
      * Tablets are excluded even with a precision pointer, as some report built-in input devices as
@@ -332,26 +450,29 @@ public class VerticalTabUtils {
      * Returns whether the collapsed vertical tabs rail should expand when the pointer hovers over
      * it. This requires the expand-on-hover feature to be available and the user to not have turned
      * it off. It is on by default.
+     *
+     * @param profile The profile whose setting to read. Off-the-record profiles use the setting of
+     *     their original profile.
      */
-    public static boolean isExpandOnHoverEnabled() {
+    public static boolean isExpandOnHoverEnabled(Profile profile) {
         return isExpandOnHoverFeatureEnabled()
-                && ChromeSharedPreferences.getInstance()
-                        .readBoolean(
-                                ChromePreferenceKeys.VERTICAL_TABS_EXPAND_ON_HOVER,
-                                /* defaultValue= */ true);
+                && UserPrefs.get(profile.getOriginalProfile())
+                        .getBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED);
     }
 
     /**
      * Sets whether the collapsed vertical tabs rail should expand when the pointer hovers over it,
      * and records the entry point the user changed it from.
      *
+     * @param profile The profile whose setting to change. Off-the-record profiles change the
+     *     setting of their original profile.
      * @param enabled Whether expand-on-hover should be enabled.
      * @param entryPoint The entry point from which the user changed the setting.
      */
-    public static void setExpandOnHoverEnabledInSharedPref(
-            boolean enabled, @ExpandOnHoverToggleEntryPoint int entryPoint) {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_EXPAND_ON_HOVER, enabled);
+    public static void setExpandOnHoverEnabled(
+            Profile profile, boolean enabled, @ExpandOnHoverToggleEntryPoint int entryPoint) {
+        UserPrefs.get(profile.getOriginalProfile())
+                .setBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED, enabled);
         RecordHistogram.recordEnumeratedHistogram(
                 "Android.VerticalTabs.ExpandOnHoverToggle." + (enabled ? "Enable" : "Disable"),
                 entryPoint,
@@ -496,13 +617,8 @@ public class VerticalTabUtils {
     /** Resets Vertical Tabs SharedPreferences. For testing use only. */
     public static void resetSharedPrefsForTesting() {
         sIsTabLayoutSwitchingInProgress = false;
-        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED);
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.VERTICAL_TABS_COLLAPSED);
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.VERTICAL_TABS_USER_RESIZED_WIDTH_DP);
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.VERTICAL_TABS_EXPAND_ON_HOVER);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
     }
 
     /** Sets whether Vertical Tabs is eligible for testing. */

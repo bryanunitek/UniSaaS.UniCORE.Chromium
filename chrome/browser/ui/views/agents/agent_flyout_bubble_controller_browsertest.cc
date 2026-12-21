@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/scoped_observation.h"
+#include "base/strings/strcat.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/agents/agent.h"
@@ -19,11 +20,10 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/in_process_browser_test.h"
-#include "components/sessions/content/session_tab_helper.h"
-#include "components/sessions/core/session_id.h"
-#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/url_constants.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "extensions/common/extension_id.h"
@@ -39,6 +39,11 @@ namespace {
 
 constexpr char kExtensionIdA[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 constexpr char kExtensionIdB[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+GURL GetAllAgentsFlyoutUrl() {
+  return GURL(base::StrCat({content::kChromeUIScheme, "://",
+                            chrome::kChromeUIAgentsFlyoutHost, "/"}));
+}
 
 class AgentFlyoutBubbleControllerBrowserTest : public InProcessBrowserTest {
  protected:
@@ -59,13 +64,17 @@ class AgentFlyoutBubbleControllerBrowserTest : public InProcessBrowserTest {
     return controller.bubble_manager_for_testing()->GetBubbleWidget();
   }
 
+  GURL GetLoadedUrl(AgentFlyoutBubbleController& controller) {
+    return controller.bubble_manager_for_testing()
+        ->GetContentsWrapper()
+        ->web_contents()
+        ->GetLastCommittedURL();
+  }
+
   std::string GetLoadedExtensionId(AgentFlyoutBubbleController& controller) {
-    GURL url = controller.bubble_manager_for_testing()
-                   ->GetContentsWrapper()
-                   ->web_contents()
-                   ->GetLastCommittedURL();
     std::string extension_id;
-    net::GetValueForKeyInQuery(url, "extension_id", &extension_id);
+    net::GetValueForKeyInQuery(GetLoadedUrl(controller), "extension_id",
+                               &extension_id);
     return extension_id;
   }
 
@@ -79,7 +88,8 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest, ShowAndClose) {
 
   controller.Show(anchor(), kExtensionIdA);
   EXPECT_TRUE(controller.IsShowing());
-  EXPECT_EQ(kExtensionIdA, controller.extension_id());
+  EXPECT_TRUE(controller.IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kExtensionIdA)));
   ASSERT_TRUE(WaitForVisible(controller));
   EXPECT_EQ(kExtensionIdA, GetLoadedExtensionId(controller));
   views::BubbleDialogDelegate* bubble_delegate =
@@ -117,9 +127,97 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
   ASSERT_TRUE(WaitForVisible(controller));
 
   controller.Show(anchor(), kExtensionIdB);
-  EXPECT_EQ(kExtensionIdB, controller.extension_id());
+  EXPECT_TRUE(controller.IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kExtensionIdB)));
   ASSERT_TRUE(WaitForVisible(controller));
   EXPECT_EQ(kExtensionIdB, GetLoadedExtensionId(controller));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowAllLoadsUrlWithoutExtensionId) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  EXPECT_EQ(GetAllAgentsFlyoutUrl(), GetLoadedUrl(controller));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       IsNotShowingForAllAgentsBeforeShow) {
+  AgentFlyoutBubbleController controller(browser());
+
+  EXPECT_FALSE(controller.IsShowingFor(
+      AgentFlyoutBubbleController::Target::AllAgents()));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowAllIsShowingForAllAgents) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+
+  EXPECT_TRUE(controller.IsShowingFor(
+      AgentFlyoutBubbleController::Target::AllAgents()));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowAllIsNotShowingForSingleAgent) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(controller.IsShowing());
+
+  EXPECT_FALSE(controller.IsShowingFor(
+      AgentFlyoutBubbleController::Target::ForAgent(kExtensionIdA)));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowingAllAgentsReplacesSingleAgentFlyout) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.Show(anchor(), kExtensionIdA);
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  EXPECT_EQ(GetAllAgentsFlyoutUrl(), GetLoadedUrl(controller));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowingSingleAgentReplacesAllAgentsFlyout) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  controller.Show(anchor(), kExtensionIdA);
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  EXPECT_EQ(kExtensionIdA, GetLoadedExtensionId(controller));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       AllAgentsFlyoutClosedByDeactivationIsRecentlyClosed) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  GetBubbleWidget(controller)
+      ->CloseWithReason(views::Widget::ClosedReason::kLostFocus);
+
+  EXPECT_TRUE(controller.WasRecentlyClosedByDeactivation(
+      AgentFlyoutBubbleController::Target::AllAgents()));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    AgentFlyoutBubbleControllerBrowserTest,
+    AllAgentsFlyoutClosedByDeactivationIsNotRecentlyClosedForAgent) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  GetBubbleWidget(controller)
+      ->CloseWithReason(views::Widget::ClosedReason::kLostFocus);
+
+  EXPECT_FALSE(controller.WasRecentlyClosedByDeactivation(
+      AgentFlyoutBubbleController::Target::ForAgent(kExtensionIdA)));
 }
 
 // Records the flyout actions that AgentService reports.
@@ -137,15 +235,19 @@ class FlyoutActionRecorder : public AgentService::Observer {
   std::vector<AgentService::FlyoutAction> actions;
 };
 
-// Clicking "Chat about tab" in the flyout reports the active tab of the
-// flyout's window to the agent, and closes the flyout through its embedder.
+// Clicking a conversation in the flyout reports it to the agent, and closes
+// the flyout through its embedder.
 IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
-                       ChatAboutTabReportsActiveTabAndClosesFlyout) {
+                       OpenConversationReportsConversationAndClosesFlyout) {
   AgentService* service =
       AgentServiceFactory::GetForProfile(browser()->GetProfile());
   std::vector<Agent> agents;
   agents.emplace_back(kExtensionIdA);
   agents.back().title = u"Test Agent";
+  Agent::Conversation conversation;
+  conversation.id = "conversation";
+  conversation.title = u"Conversation";
+  agents.back().conversations.push_back(std::move(conversation));
   service->SetAgentsForTesting(std::move(agents));
   FlyoutActionRecorder recorder;
   base::ScopedObservation<AgentService, AgentService::Observer> observation(
@@ -161,19 +263,55 @@ IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
                           ->GetContentsWrapper()
                           ->web_contents(),
                       "document.querySelector('agents-flyout-app').shadowRoot"
-                      ".querySelector('#chatAboutTab').click();"));
+                      ".querySelector('.conversation').click();"));
   ASSERT_TRUE(base::test::RunUntil([&] { return !recorder.actions.empty(); }));
   ASSERT_EQ(1u, recorder.actions.size());
   EXPECT_EQ(kExtensionIdA, recorder.extension_ids[0]);
-  EXPECT_EQ(AgentService::FlyoutAction::Type::kChatAboutTab,
+  EXPECT_EQ(AgentService::FlyoutAction::Type::kOpenConversation,
             recorder.actions[0].type);
-  EXPECT_TRUE(recorder.actions[0].id.empty());
-  const SessionID active_tab_id = sessions::SessionTabHelper::IdForTab(
-      browser()->GetActiveTabInterface()->GetContents());
-  ASSERT_TRUE(active_tab_id.is_valid());
-  EXPECT_EQ(active_tab_id.id(), recorder.actions[0].tab_id);
+  EXPECT_EQ("conversation", recorder.actions[0].id);
 
   EXPECT_TRUE(base::test::RunUntil([&] { return !controller.IsShowing(); }));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowEmptyStateForSingleAgent) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.Show(anchor(), kExtensionIdA);
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  content::WebContents* web_contents = controller.bubble_manager_for_testing()
+                                           ->GetContentsWrapper()
+                                           ->web_contents();
+  EXPECT_EQ(true, content::EvalJs(
+                      web_contents,
+                      "!!document.querySelector('agents-flyout-app').shadowRoot"
+                      ".querySelector('#emptyState')"));
+  EXPECT_EQ(
+      false,
+      content::EvalJs(web_contents,
+                      "!!document.querySelector('agents-flyout-app').shadowRoot"
+                      ".querySelector('#conversations')"));
+}
+
+IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,
+                       ShowEmptyStateForAllAgents) {
+  AgentFlyoutBubbleController controller(browser());
+  controller.ShowAll(anchor());
+  ASSERT_TRUE(WaitForVisible(controller));
+
+  content::WebContents* web_contents = controller.bubble_manager_for_testing()
+                                           ->GetContentsWrapper()
+                                           ->web_contents();
+  EXPECT_EQ(true, content::EvalJs(
+                      web_contents,
+                      "!!document.querySelector('agents-flyout-app').shadowRoot"
+                      ".querySelector('#emptyState')"));
+  EXPECT_EQ(
+      false,
+      content::EvalJs(web_contents,
+                      "!!document.querySelector('agents-flyout-app').shadowRoot"
+                      ".querySelector('#conversations')"));
 }
 
 IN_PROC_BROWSER_TEST_F(AgentFlyoutBubbleControllerBrowserTest,

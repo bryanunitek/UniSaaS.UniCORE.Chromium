@@ -53,7 +53,7 @@
 #import "ios/chrome/browser/intents/model/intents_donation_helper.h"
 #import "ios/chrome/browser/metrics/model/new_tab_page_uma.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_actions_delegate.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_actions_delegate.h"
 #import "ios/chrome/browser/ntp_tiles/model/tab_resumption/tab_resumption_prefs.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
 #import "ios/chrome/browser/page_image/model/page_image_service_factory.h"
@@ -457,9 +457,10 @@ class TabResumptionMediatorProxy {
   sync_sessions::OpenTabsUIDelegate* openTabsDelegate =
       SessionSyncServiceFactory::GetForProfile(profile)
           ->GetOpenTabsUIDelegate();
-  const sessions::SessionTab* sessionTab = nullptr;
-  if (openTabsDelegate && openTabsDelegate->GetForeignTab(
-                              _sessionTag, _tabId.value(), &sessionTab)) {
+  if (const sessions::SessionTab* sessionTab =
+          openTabsDelegate
+              ? openTabsDelegate->GetForeignTab(_sessionTag, _tabId.value())
+              : nullptr) {
     bool isNTP = _webStateList->GetActiveWebState()->GetVisibleURL() ==
                  kChromeUINewTabURL;
     new_tab_page_uma::RecordNTPAction(

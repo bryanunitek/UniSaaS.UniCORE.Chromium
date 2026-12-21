@@ -3236,6 +3236,84 @@ TEST_P(WaylandWindowTest, ConfigureEventIsNotAckedMultipleTimes) {
   AdvanceFrameToCurrent(window_.get(), delegate_);
 }
 
+// Regression test for crbug.com/595964249: compositors may emit configure
+// serials that do not increase monotonically (e.g. resetting to 0 or wrapping
+// around 32 bits).
+TEST_P(WaylandWindowTest, AckConfigureWithNonMonotonicSerial) {
+  constexpr gfx::Rect kBounds{500, 300};
+  auto state = InitializeWlArrayWithActivatedState();
+
+  EXPECT_CALL(delegate_, OnBoundsChanged(Eq(kDefaultBoundsChange)));
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_CALL(*mock_surface->xdg_surface(), AckConfigure(72u)).Times(1);
+  });
+  SendConfigureEvent(surface_id_, kBounds.size(), state, 72u);
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_CALL(*mock_surface->xdg_surface(), AckConfigure(0u)).Times(1);
+  });
+  SendConfigureEvent(surface_id_, kBounds.size(), state, 0u);
+  VerifyAndClearExpectations();
+}
+
+TEST_P(WaylandWindowTest, AckConfigureWithWrappedInFlightSerial) {
+  constexpr gfx::Rect kFirstBounds{500, 300};
+  constexpr gfx::Rect kSecondBounds{600, 400};
+  auto state = InitializeWlArrayWithActivatedState();
+
+  EXPECT_CALL(delegate_, OnBoundsChanged(Eq(kDefaultBoundsChange))).Times(2);
+  SendConfigureEvent(surface_id_, kFirstBounds.size(), state, UINT32_MAX);
+  const auto first_viz_seq = delegate_.viz_seq();
+  SendConfigureEvent(surface_id_, kSecondBounds.size(), state, 0u);
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_CALL(*mock_surface->xdg_surface(), AckConfigure(UINT32_MAX))
+        .Times(1);
+  });
+  AdvanceFrameToGivenVizSequenceId(window_.get(), delegate_, first_viz_seq);
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_CALL(*mock_surface->xdg_surface(), AckConfigure(0u)).Times(1);
+  });
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  VerifyAndClearExpectations();
+}
+
+// A server configure followed by a client-initiated request (serial == -1),
+// both latched by one sequence point, must ack the configure exactly once.
+TEST_P(WaylandWindowTest, AckConfigureLatchedWithClientRequest) {
+  constexpr uint32_t kConfigureSerial = 7u;
+  constexpr gfx::Rect kFirstBounds{500, 300};
+  constexpr gfx::Rect kSecondBounds{600, 400};
+  auto state = InitializeWlArrayWithActivatedState();
+
+  EXPECT_CALL(delegate_, OnBoundsChanged(Eq(kDefaultBoundsChange))).Times(2);
+  SendConfigureEvent(surface_id_, kFirstBounds.size(), state, kConfigureSerial);
+  window_->SetBoundsInDIP(kSecondBounds);
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([id = surface_id_, serial = kConfigureSerial](
+                          wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_CALL(*mock_surface->xdg_surface(), AckConfigure(serial)).Times(1);
+  });
+  AdvanceFrameToCurrent(window_.get(), delegate_);
+  VerifyAndClearExpectations();
+}
+
 TEST_P(WaylandWindowTest, ManyConfigureEventsDoesNotCrash) {
   constexpr uint32_t kConfigureSerial = 2u;
 
@@ -4980,6 +5058,57 @@ TEST_P(WaylandWindowTest, WaylandPopupSimpleParent) {
         EXPECT_EQ(mock_surface_popup->opaque_region(),
                   gfx::Rect(wayland_popup_bounds.size()));
       });
+
+  wayland_popup->Hide();
+}
+
+TEST_P(WaylandWindowTest, WaylandPopupSetInputRegion) {
+  VerifyAndClearExpectations();
+
+  gfx::Rect popup_bounds(gfx::Point(15, 15), gfx::Size(100, 80));
+  std::unique_ptr<WaylandWindow> wayland_popup =
+      CreateWaylandWindowWithParams(PlatformWindowType::kMenu, popup_bounds,
+                                    &delegate_, window_->GetWidget());
+  ASSERT_TRUE(wayland_popup);
+
+  wayland_popup->Show(false);
+  const uint32_t popup_surface_id =
+      wayland_popup->root_surface()->get_surface_id();
+
+  const gfx::Rect hit_test_rect(10, 12, 80, 56);
+  wayland_popup->SetInputRegion(std::vector<gfx::Rect>{hit_test_rect});
+  wayland_popup->root_surface()->ApplyPendingState();
+  wayland_popup->root_surface()->Commit();
+
+  PostToServerAndWait([popup_surface_id,
+                       hit_test_rect](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(popup_surface_id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_EQ(mock_surface->input_region(), hit_test_rect);
+  });
+
+  // An empty region: no input.
+  wayland_popup->SetInputRegion(std::vector<gfx::Rect>{gfx::Rect()});
+  wayland_popup->root_surface()->ApplyPendingState();
+  wayland_popup->root_surface()->Commit();
+
+  PostToServerAndWait([popup_surface_id](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(popup_surface_id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_EQ(mock_surface->input_region(), gfx::Rect());
+  });
+
+  // No region: input over the whole surface, which MockSurface records as
+  // (-1, -1, 0, 0).
+  wayland_popup->SetInputRegion(std::nullopt);
+  wayland_popup->root_surface()->ApplyPendingState();
+  wayland_popup->root_surface()->Commit();
+
+  PostToServerAndWait([popup_surface_id](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(popup_surface_id);
+    ASSERT_TRUE(mock_surface);
+    EXPECT_EQ(mock_surface->input_region(), gfx::Rect(-1, -1, 0, 0));
+  });
 
   wayland_popup->Hide();
 }

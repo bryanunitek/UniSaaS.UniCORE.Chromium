@@ -9,7 +9,7 @@
 
 #import "base/feature_list.h"
 #import "base/metrics/field_trial_params.h"
-#import "ios/chrome/browser/ntp/ui_bundled/feed_top_section/notifications_promo_view_constants.h"
+#import "ios/chrome/browser/ntp/feed_top_section/public/notifications_promo_view_constants.h"
 
 enum class FeedActivityBucket;
 
@@ -31,9 +31,6 @@ BASE_DECLARE_FEATURE(kSafetyCheckAutorunByManagerKillswitch);
 // Killswitch for conditionally hiding the Safety Check module in the Magic
 // Stack if no issues are found.
 BASE_DECLARE_FEATURE(kSafetyCheckModuleHiddenIfNoIssuesKillswitch);
-
-// Feature flag to enable Shared Highlighting (Link to Text).
-BASE_DECLARE_FEATURE(kSharedHighlightingIOS);
 
 // Feature flag to log metrics for the edit menu.
 BASE_DECLARE_FEATURE(kIOSBrowserEditMenuMetrics);
@@ -73,13 +70,6 @@ BASE_DECLARE_FEATURE(kLensOverlayNavigationHistory);
 
 // Feature flag to add a custom bottom sheet presentation Lens results.
 BASE_DECLARE_FEATURE(kLensOverlayCustomBottomSheet);
-
-// Variations of Composebox.
-extern const char kComposeboxParam[];
-extern const char kComposeboxParamAllOmniboxEntrypoints[];
-// Feature flag to enable UITraitCollection workaround for fixing incorrect
-// trait propagation.
-BASE_DECLARE_FEATURE(kEnableTraitCollectionWorkAround);
 
 // Feature flag to enable duplicate NTP cleanup.
 BASE_DECLARE_FEATURE(kRemoveExcessNTPs);
@@ -348,18 +338,6 @@ extern const char kIOSReactivationNotificationsOrderParam[];
 // Returns whether `kIOSReactivationNotifications` is enabled.
 bool IsIOSReactivationNotificationsEnabled();
 
-// Variations of expanded Setup List.
-extern const char kIOSExpandedSetupListVariationParam[];
-extern const char kIOSExpandedSetupListVariationParamSafariImport[];
-extern const char kIOSExpandedSetupListVariationParamBackgroundCustomization[];
-extern const char kIOSExpandedSetupListVariationParamAllExceptCPE[];
-extern const char kIOSExpandedSetupListVariationParamAll[];
-
-// Feature flag to add new items in the Setup List.
-BASE_DECLARE_FEATURE(kIOSExpandedSetupList);
-
-bool IsIOSExpandedSetupListEnabled();
-
 // Feature flag to enable Expanded Tips.
 BASE_DECLARE_FEATURE(kIOSExpandedTips);
 
@@ -374,28 +352,6 @@ bool IsIOSExpandedTipsEnabled();
 // are allowed.
 
 // Returns whether `kIOSReactivationNotifications` is enabled.
-
-extern const char kFullscreenTransitionSlower[];
-extern const char kFullscreenTransitionDefaultSpeed[];
-extern const char kFullscreenTransitionFaster[];
-extern const char kFullscreenTransitionSpeedParam[];
-
-enum class FullscreenTransitionSpeed {
-  kSlower = 0,
-  kFaster = 1,
-};
-
-FullscreenTransitionSpeed FullscreenTransitionSpeedParam();
-
-bool IsFullscreenTransitionSpeedSet();
-
-// Feature flag to changes the speed of the transition to fullscreen.
-BASE_DECLARE_FEATURE(kFullscreenTransitionSpeed);
-
-// Feature flag for switching the toolbar UI to an observer-based architecture.
-BASE_DECLARE_FEATURE(kRefactorToolbarsSize);
-
-bool IsRefactorToolbarsSize();
 
 // Feature that disables all IPH messages.
 BASE_DECLARE_FEATURE(kIPHAblation);
@@ -428,12 +384,6 @@ bool IsIPHGestureRecognitionImprovementEnabled();
 // Returns true if Maps Universal links are enabled (i.e. the current country
 // is not in the excluded list).
 bool IsMiniMapUniversalLinkEnabled();
-
-// Returns whether notification collision management is enabled.
-bool IsNotificationCollisionManagementEnabled();
-
-// Feature flag for enabling notification collision management.
-BASE_DECLARE_FEATURE(kNotificationCollisionManagement);
 
 // Feature flag to enable integration with iOS's
 // providesAppNotificationSettings.
@@ -498,11 +448,6 @@ BASE_DECLARE_FEATURE(kIOSDefaultBrowserOffCyclePromo);
 
 bool IsDefaultBrowserOffCyclePromoEnabled();
 
-// Feature flag for logging the app install attribution.
-BASE_DECLARE_FEATURE(kIOSLogInstallAttribution);
-
-bool IsInstallAttributionLoggingEnabled();
-
 // Feature flag for logging the app install attribution from App Preview.
 BASE_DECLARE_FEATURE(kIOSLogAppPreviewInstallAttribution);
 
@@ -523,15 +468,6 @@ bool ShouldShowEditMenuItemsSynchronously();
 // Feature flag for tips notifications alternative string experiment.
 BASE_DECLARE_FEATURE(kIOSTipsNotificationsAlternativeStrings);
 bool IsTipsNotificationsAlternativeStringsEnabled();
-
-// Enables the DisableKeyboardAccessory feature.
-BASE_DECLARE_FEATURE(kDisableKeyboardAccessory);
-
-// Variations for DisableKeyboardAccessory feature.
-extern const char kDisableKeyboardAccessoryParam[];
-extern const char kDisableKeyboardAccessoryOnlySymbols[];
-extern const char kDisableKeyboardAccessoryOnlyFeatures[];
-extern const char kDisableKeyboardAccessoryCompletely[];
 
 // Enables the keyboard accessory in the Fusebox.
 BASE_DECLARE_FEATURE(kEnableFuseboxKeyboardAccessory);
@@ -560,9 +496,6 @@ BASE_DECLARE_FEATURE(kLocationBarBadgeMigration);
 
 // Returns true if the LocationBarBadgeMigration feature is enabled.
 bool IsLocationBarBadgeMigrationEnabled();
-
-// Returns true if the Composebox feature is enabled.
-bool IsComposeboxIOSEnabled();
 
 // Feature flag to enable downsampling images in context menu preview to reduce
 // memory. When disabled, images are decoded at full resolution.
@@ -604,12 +537,6 @@ BASE_DECLARE_FEATURE(kComposeboxPlusButtonLargeCarousel);
 // Returns true if the ComposeboxPlusButtonLargeCarousel feature is enabled.
 bool IsComposeboxPlusButtonLargeCarousel();
 
-// Enables the ChromeNextIa feature.
-BASE_DECLARE_FEATURE(kChromeNextIa);
-
-// Returns true if the ChromeNextIa feature is enabled.
-bool IsChromeNextIaEnabled();
-
 // Enables the EnableNewStartupFlow feature.
 BASE_DECLARE_FEATURE(kEnableNewStartupFlow);
 
@@ -621,11 +548,6 @@ void SaveEnableNewStartupFlowForNextStart();
 
 // Resets the cached value for IsEnableNewStartupFlowEnabled, needed for tests.
 void ResetEnableNewStartupFlowEnabledForTesting();
-
-BASE_DECLARE_FEATURE(kUseSceneViewController);
-
-// Returns true if the UseSceneViewController feature is enabled.
-bool IsUseSceneViewControllerEnabled();
 
 BASE_DECLARE_FEATURE(kDisplayTracing);
 
@@ -697,12 +619,6 @@ BASE_DECLARE_FEATURE(kIncludeSystemLogInFeedback);
 
 // Returns true if system log should be included in user feedback reports.
 bool IsIncludeSystemLogInFeedbackEnabled();
-
-// Enables the FullscreenRefactoring feature.
-BASE_DECLARE_FEATURE(kFullscreenRefactoring);
-
-// Returns true if the FullscreenRefactoring feature or ChromeNext is enabled.
-bool IsFullscreenRefactoringEnabled();
 
 // Enables the FullscreenEasedTransitions feature.
 BASE_DECLARE_FEATURE(kFullscreenEasedTransitions);
@@ -836,12 +752,6 @@ BASE_DECLARE_FEATURE(kGlassToolbar);
 // Returns true if the GlassToolbar feature is enabled.
 bool IsGlassToolbarEnabled();
 
-// Enables the NextOldDesign feature.
-BASE_DECLARE_FEATURE(kNextOldDesign);
-
-// Returns true if the NextOldDesign feature is enabled.
-bool IsNextOldDesignEnabled();
-
 // Feature to control whether the application should try to restore the tabs
 // of the last closed window on startup when possible.
 BASE_DECLARE_FEATURE(kRecoverTabsOfLastClosedWindow);
@@ -851,6 +761,14 @@ BASE_DECLARE_FEATURE(kDomainLevelSitePermissions);
 
 // Returns true if DomainLevelSitePermissions is enabled.
 bool IsDomainLevelSitePermissionsEnabled();
+
+// Feature to show a blocked microphone or camera badge in the omnibox when a
+// site's permission request is denied.
+BASE_DECLARE_FEATURE(kBlockedPermissionsBadge);
+
+// Returns true if both `kDomainLevelSitePermissions` and
+// `kBlockedPermissionsBadge` are enabled.
+bool IsBlockedPermissionsBadgeEnabled();
 
 // Enables the AimHistoryThreadsManagement feature.
 BASE_DECLARE_FEATURE(kAimHistoryThreadsManagement);
@@ -918,12 +836,6 @@ BASE_DECLARE_FEATURE(kVoiceSearchServerSideEndpointing);
 // Returns true if `kVoiceSearchEvolutionPhase1` and
 // `kVoiceSearchServerSideEndpointing` are both enabled.
 bool IsVoiceSearchServerSideEndpointingEnabled();
-
-// Enables the FiveButtonAppBarLayout feature.
-BASE_DECLARE_FEATURE(kFiveButtonAppBarLayout);
-
-// Returns true if the FiveButtonAppBarLayout feature is enabled.
-bool IsFiveButtonAppBarLayoutEnabled();
 
 // Feature flag (acting as kill switch) to clear window rootViewController after
 // disconnecting scene state to avoid UIKit focus system exceptions.
@@ -1018,5 +930,29 @@ BASE_DECLARE_FEATURE(kBackToOpener);
 
 // Returns true if the BackToOpener feature is enabled.
 bool IsBackToOpenerEnabled();
+
+// Enables presenting the consistency sign-in sheet using a native form sheet
+// presentation instead of a custom presentation controller.
+BASE_DECLARE_FEATURE(kConsistencySigninFormSheet);
+
+// Parameter name for `kConsistencySigninFormSheet` controlling whether
+// interactive dismissal (swipe-to-dismiss and outside tap) is allowed.
+inline constexpr char kConsistencySigninFormSheetAllowSwipeToDismissParam[] =
+    "consistency_signin_form_sheet_allow_swipe_to_dismiss";
+
+// Returns true if `kConsistencySigninFormSheet` is enabled.
+bool IsConsistencySigninFormSheetEnabled();
+
+// Returns true only when `kConsistencySigninFormSheet` is enabled and
+// `kConsistencySigninFormSheetAllowSwipeToDismissParam` is true.
+bool IsConsistencySigninFormSheetSwipeToDismissAllowed();
+
+// Feature to make the iPhone Duo vertical sidebar clear so the page or NTP
+// shows through it, with pills that adapt to the content's brightness and
+// touches limited to the pills.
+BASE_DECLARE_FEATURE(kDuoVerticalSidebarPageColor);
+
+// Returns true if `kDuoVerticalSidebarPageColor` is enabled.
+bool IsDuoVerticalSidebarPageColorEnabled();
 
 #endif  // IOS_CHROME_BROWSER_SHARED_PUBLIC_FEATURES_FEATURES_H_

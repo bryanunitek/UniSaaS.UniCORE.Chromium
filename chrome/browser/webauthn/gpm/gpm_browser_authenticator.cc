@@ -5,14 +5,15 @@
 #include "chrome/browser/webauthn/gpm/gpm_browser_authenticator.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <utility>
 
 #include "base/check.h"
 #include "base/check_op.h"
-#include "base/containers/adapters.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/no_destructor.h"
@@ -32,6 +33,7 @@
 #include "device/fido/ctap_get_assertion_request.h"
 #include "device/fido/ctap_make_credential_request.h"
 #include "device/fido/prf_input.h"
+#include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_transport_protocol.h"
 #include "device/fido/public/fido_types.h"
@@ -88,7 +90,7 @@ GpmBrowserAuthenticatorRequest::MakeCredential::operator=(MakeCredential&&) =
 GpmBrowserAuthenticatorRequest::MakeCredential::~MakeCredential() = default;
 
 GpmBrowserAuthenticatorRequest::GetAssertion::GetAssertion(
-    std::vector<std::vector<uint8_t>> trusted_vault_keys,
+    std::vector<trusted_vault::TrustedVaultKeyAndVersion> trusted_vault_keys,
     sync_pb::WebauthnCredentialSpecifics entity)
     : trusted_vault_keys(std::move(trusted_vault_keys)),
       entity(std::move(entity)) {}
@@ -140,12 +142,13 @@ void GpmBrowserAuthenticator::MakeCredential(
   const auto& make_credential_data =
       std::get<GpmBrowserAuthenticatorRequest::MakeCredential>(request_.data);
 
-  if (std::ranges::none_of(
-          request.public_key_credential_params.public_key_credential_params(),
-          [](const auto& param) {
-            return param.type == device::CredentialType::kPublicKey &&
-                   passkey_model_utils::IsSupportedAlgorithm(param.algorithm);
-          })) {
+  const auto& params =
+      request.public_key_credential_params.public_key_credential_params();
+  const auto alg_it = std::ranges::find_if(params, [](const auto& param) {
+    return param.type == device::CredentialType::kPublicKey &&
+           passkey_model_utils::IsSupportedAlgorithm(param.algorithm);
+  });
+  if (alg_it == params.end()) {
     FIDO_LOG(ERROR) << "No supported algorithm in GPM MakeCredential request";
     std::move(callback).Run(device::MakeCredentialStatus::kNoCommonAlgorithms,
                             std::nullopt);
@@ -176,7 +179,8 @@ void GpmBrowserAuthenticator::MakeCredential(
           /*device_authorization_key=*/std::nullopt,
           passkey_model_utils::ExtensionInputData(request.prf,
                                                   request.prf_input),
-          &extension_output_data);
+          &extension_output_data,
+          static_cast<device::CoseAlgorithmIdentifier>(alg_it->algorithm));
 
   device::AuthenticatorMakeCredentialResponse response(
       device::FidoTransportProtocol::kInternal,
@@ -210,24 +214,13 @@ void GpmBrowserAuthenticator::GetAssertion(
   CHECK_EQ(request.allow_list.size(), 1u);
   CHECK(std::ranges::equal(request.allow_list[0].id, credential_id));
 
-  // TODO(crbug.com/570170982): Key versions from
-  // `TrustedVaultClient::FetchKeys()` are not yet plumbed here, and
-  // `entity.key_version()` might be unset, so try keys from newest to oldest.
-  std::optional<sync_pb::WebauthnCredentialSpecifics_Encrypted> secrets;
-  for (const std::vector<uint8_t>& trusted_vault_key :
-       base::Reversed(get_assertion_data.trusted_vault_keys)) {
-    sync_pb::WebauthnCredentialSpecifics_Encrypted decrypted;
-    // TODO(crbug.com/570170982): Plumb DeviceAuthorizationKey once
-    // DeviceAuthorizationService is available on desktop.
-    if (passkey_model_utils::DecryptWebauthnCredentialSpecificsData(
-            trusted_vault_key,
-            /*device_authorization_key=*/base::span<const uint8_t>(), entity,
-            &decrypted)) {
-      secrets = std::move(decrypted);
-      break;
-    }
-  }
-  if (!secrets) {
+  sync_pb::WebauthnCredentialSpecifics_Encrypted secrets;
+  // TODO(crbug.com/570170982): Plumb DeviceAuthorizationKey once
+  // DeviceAuthorizationService is available on desktop.
+  if (!passkey_model_utils::DecryptWebauthnCredentialSpecificsData(
+          get_assertion_data.trusted_vault_keys,
+          /*device_authorization_key=*/base::span<const uint8_t>(), entity,
+          &secrets)) {
     FIDO_LOG(ERROR) << "Failed to decrypt GPM passkey";
     std::move(callback).Run(device::GetAssertionStatus::kEnclaveError, {});
     return;
@@ -243,7 +236,7 @@ void GpmBrowserAuthenticator::GetAssertion(
                           request.client_data_hash.end());
   std::optional<std::vector<uint8_t>> signature =
       passkey_model_utils::GenerateEcSignature(
-          base::as_byte_span(secrets->private_key()), signed_over_data);
+          base::as_byte_span(secrets.private_key()), signed_over_data);
   if (!signature) {
     FIDO_LOG(ERROR) << "Failed to sign with GPM passkey";
     std::move(callback).Run(device::GetAssertionStatus::kEnclaveError, {});
@@ -261,7 +254,7 @@ void GpmBrowserAuthenticator::GetAssertion(
   if (const device::PRFInput* prf_input =
           SelectPrfInput(request.prf_inputs, credential_id)) {
     response.hmac_secret =
-        passkey_model_utils::EvaluateHMAC(*secrets, *prf_input);
+        passkey_model_utils::EvaluateHMAC(secrets, *prf_input);
   }
 
   std::vector<device::AuthenticatorGetAssertionResponse> responses;
@@ -272,6 +265,13 @@ void GpmBrowserAuthenticator::GetAssertion(
 
 std::optional<base::span<const int32_t>>
 GpmBrowserAuthenticator::GetAlgorithms() {
+  if (base::FeatureList::IsEnabled(device::kWebAuthnGpmPasskeysP384Create) &&
+      base::FeatureList::IsEnabled(device::kWebAuthnGpmPasskeysP384Assert)) {
+    static constexpr std::array<int32_t, 2> kSupportedAlgorithms = {
+        base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs256),
+        base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs384)};
+    return kSupportedAlgorithms;
+  }
   static constexpr std::array<int32_t, 1> kSupportedAlgorithms = {
       base::strict_cast<int32_t>(device::CoseAlgorithmIdentifier::kEs256)};
   return kSupportedAlgorithms;

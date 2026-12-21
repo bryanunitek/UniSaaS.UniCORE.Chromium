@@ -157,10 +157,6 @@ void DirectRenderer::SetHasBackBuffers(bool has_back_buffers) {
   DidChangeHasBackBuffers();
 }
 
-void DirectRenderer::ReallocatedFrameBuffers() {
-  next_frame_needs_full_frame_redraw_ = true;
-}
-
 void DirectRenderer::Reshape(
     const OutputSurface::ReshapeParams& reshape_params) {
   output_surface_->Reshape(reshape_params);
@@ -358,10 +354,8 @@ void DirectRenderer::DrawFrame(
   reshape_params.alpha_type = root_render_pass->has_transparent_background
                                   ? RenderPassAlphaType::kPremul
                                   : RenderPassAlphaType::kOpaque;
-  if (next_frame_needs_full_frame_redraw_ ||
-      reshape_params != reshape_params_ ||
+  if (reshape_params != reshape_params_ ||
       display_transform != reshape_display_transform_) {
-    next_frame_needs_full_frame_redraw_ = false;
     reshape_params_ = reshape_params;
     reshape_display_transform_ = display_transform;
     Reshape(reshape_params);
@@ -483,10 +477,6 @@ void DirectRenderer::DrawFrame(
 gfx::Rect DirectRenderer::GetCurrentFramebufferDamage(
     const AggregatedRenderPassId& render_pass_id) const {
   return output_surface_->GetCurrentFramebufferDamage();
-}
-
-gfx::Rect DirectRenderer::GetTargetDamageBoundingRect() const {
-    return gfx::Rect();
 }
 
 gfx::Rect DirectRenderer::DeviceViewportRectInDrawSpace() const {
@@ -943,6 +933,11 @@ DirectRenderer::CalculateRenderPassRequirements(
   return requirements;
 }
 
+AggregatedRenderPassId DirectRenderer::GetRenderPassBackingId(
+    const AggregatedRenderPass* render_pass) const {
+  return render_pass->id;
+}
+
 #if BUILDFLAG(IS_OZONE)
 void DirectRenderer::MaybeEnableHdrVideoPassthrough(
     const gfx::ColorSpace& frame_color_space) {
@@ -1013,7 +1008,8 @@ void DirectRenderer::EnsureRenderPassAllocated(
     requirements.size.Enlarge(enlarge_pass_texture_amount_.width(),
                               enlarge_pass_texture_amount_.height());
   }
-  AllocateRenderPassResourceIfNeeded(render_pass->id, requirements);
+  AllocateRenderPassResourceIfNeeded(GetRenderPassBackingId(render_pass),
+                                     requirements);
 }
 
 void DirectRenderer::ExpandDamageForPixelMovingFilters(
@@ -1069,7 +1065,7 @@ gfx::Rect DirectRenderer::ComputeScissorRectForRenderPass(
     // If |frame_buffer_damage|, which is carried over from the previous frame
     // when we want to preserve buffer content, is not empty, we should add it.
     gfx::Rect frame_buffer_damage =
-        GetCurrentFramebufferDamage(current_frame()->root_render_pass->id);
+        GetCurrentFramebufferDamage(GetRenderPassBackingId(root_render_pass));
 
     base::CheckedNumeric<int64_t> display_area =
         current_frame()->device_viewport_size.GetCheckedArea();
@@ -1296,12 +1292,6 @@ DelegatedInkPointRendererBase* DirectRenderer::GetDelegatedInkPointRenderer(
     bool create_if_necessary) {
   return nullptr;
 }
-
-bool DirectRenderer::CompositeTimeTracingEnabled() {
-  return false;
-}
-
-void DirectRenderer::AddCompositeTimeTraces(base::TimeTicks ready_timestamp) {}
 
 gfx::Rect DirectRenderer::GetDelegatedInkTrailDamageRect() {
   if (auto* ink_renderer =

@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.h"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "base/containers/fixed_flat_map.h"
 #include "base/containers/fixed_flat_set.h"
 #include "base/containers/flat_map.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/hash/hash.h"
@@ -548,7 +550,26 @@ NewTabPageHandler::NewTabPageHandler(
             ->AddElementShownInAnyContextCallback(
                 NewTabPageUI::kRealboxContextualEntrypointElementId,
                 base::BindRepeating(
-                    &NewTabPageHandler::TryShowRealboxContextualMenuIPH,
+                    &NewTabPageHandler::TryShowTrackedElementIPH,
+                    weak_ptr_factory_.GetWeakPtr(),
+                    std::cref(feature_engagement::
+                                  kIPHDesktopRealboxContextualSearchFeature)));
+  }
+  if (ntp::IsWidgetPlatformEnabled(profile_->GetPrefs()) &&
+      base::FeatureList::IsEnabled(
+          feature_engagement::kIPHDesktopNtpWidgetPresetsFeature)) {
+    widget_presets_chip_shown_subscription_ =
+        ui::ElementTracker::GetElementTracker()
+            ->AddElementShownInAnyContextCallback(
+                NewTabPageUI::kWidgetPresetsChipElementId,
+                base::BindRepeating(&NewTabPageHandler::TryShowWidgetPresetsIPH,
+                                    weak_ptr_factory_.GetWeakPtr()));
+    widget_presets_chip_activated_subscription_ =
+        ui::ElementTracker::GetElementTracker()
+            ->AddElementActivatedInAnyContextCallback(
+                NewTabPageUI::kWidgetPresetsChipElementId,
+                base::BindRepeating(
+                    &NewTabPageHandler::OnWidgetPresetsChipActivated,
                     weak_ptr_factory_.GetWeakPtr()));
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -574,16 +595,20 @@ NewTabPageHandler::~NewTabPageHandler() {
 }
 
 // Defined here rather than in new_tab_page_ui.cc so that `:core`, which owns
-// `GetTrackedElementIds()`, links without `:impl`. The identifier keeps its
-// "NewTabPageUI::kRealboxContextualEntrypointElementId" name because the
-// WebUI and user education tutorials reference it by that name.
+// `GetTrackedElementIds()`, links without `:impl`. These identifiers keep their
+// `NewTabPageUI::` names (`kRealboxContextualEntrypointElementId` and
+// `kWidgetPresetsChipElementId`) because WebUI and user education code
+// reference them by those names.
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(NewTabPageUI,
                                       kRealboxContextualEntrypointElementId);
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(NewTabPageUI,
+                                      kWidgetPresetsChipElementId);
 
 // static
 std::vector<ui::ElementIdentifier> NewTabPageHandler::GetTrackedElementIds() {
   return {CustomizeButtonsHandler::kCustomizeChromeButtonElementId,
-          NewTabPageUI::kRealboxContextualEntrypointElementId};
+          NewTabPageUI::kRealboxContextualEntrypointElementId,
+          NewTabPageUI::kWidgetPresetsChipElementId};
 }
 
 // static
@@ -1313,13 +1338,24 @@ void NewTabPageHandler::Fetch(const GURL& url,
             "Showing or clicking on the doodle or promo on the New Tab Page. "
             "Desktop only."
           data:
-            "String identifiying todays doodle or promo and token identifying "
-            "a single interaction session. Data does not contain PII."
+            "String identifying today's doodle or promo, token identifying "
+            "a single interaction session, and user cookies to attribute "
+            "doodle logs."
           destination: GOOGLE_OWNED_SERVICE
           legacy_api_url: "https://www.google.com/"
+          internal {
+            contacts {
+              email: "chrome-desktop-ntp@google.com"
+            }
+          }
+          user_data {
+            type: USAGE_AND_PERFORMANCE_METRICS
+          }
+          last_reviewed: "2026-12-15"
         }
         policy {
-          cookies_allowed: NO
+          cookies_allowed: YES
+          cookies_store: "user"
           setting:
             "Users can control this feature via selecting a non-Google default "
             "search engine in Chrome settings under 'Search Engine'."
@@ -1517,14 +1553,17 @@ bool NewTabPageHandler::SyncMicrosoftModulesWithAuth() {
 
 // TODO(b/502297163): Implement for Android.
 #if !BUILDFLAG(IS_ANDROID)
-void NewTabPageHandler::TryShowRealboxContextualMenuIPH(
-    ui::TrackedElement* element) {
-  if (!element || !element->IsA<ui::TrackedElementWebUI>()) {
-    return;
-  }
+bool NewTabPageHandler::IsElementInWebContents(
+    const ui::TrackedElement* element) const {
+  const auto* anchor =
+      element ? element->AsA<ui::TrackedElementWebUI>() : nullptr;
+  return anchor && anchor->handler()->web_contents() == web_contents_;
+}
 
-  auto* anchor = element->AsA<ui::TrackedElementWebUI>();
-  if (anchor->handler()->web_contents() != web_contents_) {
+void NewTabPageHandler::TryShowTrackedElementIPH(
+    const base::Feature& iph_feature,
+    ui::TrackedElement* element) {
+  if (!IsElementInWebContents(element)) {
     return;
   }
 
@@ -1537,14 +1576,36 @@ void NewTabPageHandler::TryShowRealboxContextualMenuIPH(
   // If a sign-in dialog is being currently displayed, the promo should not be
   // shown to avoid conflict. The sign-in dialog would be shown as soon as the
   // browser is opened, before the promo.
-  bool is_signin_modal_dialog_open =
-      feature_promo_helper_->IsSigninModalDialogOpen(web_contents_.get());
-  if (is_signin_modal_dialog_open) {
+  if (feature_promo_helper_->IsSigninModalDialogOpen(web_contents_.get())) {
     return;
   }
 
-  feature_promo_helper_->MaybeShowFeaturePromo(
-      feature_engagement::kIPHDesktopRealboxContextualSearchFeature,
+  feature_promo_helper_->MaybeShowFeaturePromo(iph_feature,
+                                               web_contents_.get());
+}
+
+void NewTabPageHandler::TryShowWidgetPresetsIPH(ui::TrackedElement* element) {
+  if (!IsElementInWebContents(element)) {
+    return;
+  }
+
+  if (!ntp::IsEligibleForWidgetPresetsIPH(profile_->GetPrefs(),
+                                          *module_id_details_)) {
+    return;
+  }
+
+  TryShowTrackedElementIPH(
+      feature_engagement::kIPHDesktopNtpWidgetPresetsFeature, element);
+}
+
+void NewTabPageHandler::OnWidgetPresetsChipActivated(
+    ui::TrackedElement* element) {
+  if (!IsElementInWebContents(element)) {
+    return;
+  }
+
+  feature_promo_helper_->RecordPromoFeatureUsageAndClosePromo(
+      feature_engagement::kIPHDesktopNtpWidgetPresetsFeature,
       web_contents_.get());
 }
 #endif  // !BUILDFLAG(IS_ANDROID)

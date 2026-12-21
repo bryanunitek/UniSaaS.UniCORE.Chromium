@@ -14,6 +14,7 @@
 #include "base/component_export.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
+#include "base/types/pass_key.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/gfx/geometry/rect.h"
@@ -23,10 +24,11 @@ template <typename T>
 class NoDestructor;
 }
 
+class ElementTrackerAndroidJniProxy;
+
 namespace ui {
 
 class TrackedElementAndroid;
-class ElementTrackerAndroidJniProxy;
 
 namespace internal {
 
@@ -70,6 +72,16 @@ class COMPONENT_EXPORT(UI_BASE_INTERACTION) ElementTrackerAndroidProxy {
   virtual gfx::Rect GetScreenBounds(
       ui::ElementIdentifier native_identifier,
       std::string_view secondary_identifier) const = 0;
+
+  // See `ElementTrackerAndroid::ForceElementVisibilityForTesting()`.
+  [[nodiscard]] virtual base::ScopedClosureRunner
+  ForceElementVisibilityForTesting(ui::ElementIdentifier id) = 0;
+
+  // Simulates a click on the element with the given identifiers.
+  // Returns true on success, false on failure.
+  virtual bool ClickElementForTesting(
+      ui::ElementIdentifier native_identifier,
+      std::string_view secondary_identifier) = 0;
 
   void set_delegate(Delegate* delegate) {
     CHECK(!delegate || !delegate_);
@@ -139,19 +151,29 @@ class COMPONENT_EXPORT(UI_BASE_INTERACTION) ElementTrackerAndroid
   [[nodiscard]] ScopedDelegateHandle SetProxyForTesting(
       internal::ElementTrackerAndroidProxy& proxy);
 
+  // For the purpose of testing on different form factors with different
+  // visibility rules, allows certain core tests where elements exist but are
+  // hidden by default to run anyway. USE SPARINGLY AND ONLY WHEN ABSOLUTELY
+  // NECESSARY.
+  [[nodiscard]] base::ScopedClosureRunner ForceElementVisibilityForTesting(
+      ui::ElementIdentifier id);
+
+  // Called by the JNI proxy when it's instantiated to install itself.
+  // No proxy should be already set.
+  void InstallProxy(base::PassKey<ElementTrackerAndroidJniProxy>,
+                    internal::ElementTrackerAndroidProxy* proxy);
+
+  // Simulates a click on the element.
+  bool ClickElementForTesting(TrackedElementAndroid* el);
+
  private:
   friend class TrackedElementAndroid;
-  friend class ElementTrackerAndroidJniProxy;
   friend class base::NoDestructor<ElementTrackerAndroid>;
   struct ElementDataAndroid;
 
   // The tracker is a singleton and is not created by other code.
   ElementTrackerAndroid();
   ~ElementTrackerAndroid();
-
-  // Called by the JNI proxy when it's instantiated to install itself.
-  // No proxy should be already set.
-  void InstallProxy(internal::ElementTrackerAndroidProxy* proxy);
 
   // ElementTrackerAndroidProxy::Delegate:
   void OnElementRegistered(ui::ElementIdentifier native_identifier,

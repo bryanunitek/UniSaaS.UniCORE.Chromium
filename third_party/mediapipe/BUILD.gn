@@ -9,6 +9,9 @@ import("//third_party/protobuf/proto_library.gni")
 import("//third_party/tflite/features.gni")
 import("//third_party/tflite/tflite_target.gni")
 
+assert(use_litert_tflite,
+       "third_party/mediapipe requires use_litert_tflite = true")
+
 action("stamp_metadata_parser_version") {
   script = "stamp_metadata_parser_version.py"
 
@@ -68,7 +71,7 @@ config("mediapipe_flags") {
 }
 
 config("com_google_audio_tools_config") {
-  include_dirs = [ "src/third_party/com_google_audio_tools" ]
+  include_dirs = [ "//third_party/com_google_audio_tools/src" ]
 }
 
 proto_library("any_lite_proto_impl") {
@@ -172,31 +175,31 @@ source_set("mediapipe_shims") {
 # Start: Audio dependencies for audio calculators.
 source_set("com_google_audio_tools_portable") {
   sources = [
-    "src/third_party/com_google_audio_tools/audio/dsp/portable/number_util.c",
-    "src/third_party/com_google_audio_tools/audio/dsp/portable/number_util.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/portable/number_util.c",
+    "//third_party/com_google_audio_tools/src/audio/dsp/portable/number_util.h",
   ]
   public_configs = [ ":com_google_audio_tools_config" ]
 }
 
 source_set("com_google_audio_tools") {
   sources = [
-    "src/third_party/com_google_audio_tools/audio/dsp/bessel_functions.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/bessel_functions.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/dct.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/dct.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/mel_filterbank.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/mel_filterbank.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/mfcc.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/mfcc/mfcc.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/number_util.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/number_util.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/portable/rational_factor_resampler_kernel.c",
-    "src/third_party/com_google_audio_tools/audio/dsp/resampler_q.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/resampler_q.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/spectrogram/spectrogram.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/spectrogram/spectrogram.h",
-    "src/third_party/com_google_audio_tools/audio/dsp/window_functions.cc",
-    "src/third_party/com_google_audio_tools/audio/dsp/window_functions.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/bessel_functions.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/bessel_functions.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/dct.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/dct.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/mel_filterbank.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/mel_filterbank.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/mfcc.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/mfcc/mfcc.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/number_util.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/number_util.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/portable/rational_factor_resampler_kernel.c",
+    "//third_party/com_google_audio_tools/src/audio/dsp/resampler_q.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/resampler_q.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/spectrogram/spectrogram.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/spectrogram/spectrogram.h",
+    "//third_party/com_google_audio_tools/src/audio/dsp/window_functions.cc",
+    "//third_party/com_google_audio_tools/src/audio/dsp/window_functions.h",
   ]
   deps = [
     ":com_google_audio_tools_portable",
@@ -299,8 +302,8 @@ tflite_source_set("mediapipe_tasks_always_link") {
     ":mediapipe_core",
     ":mediapipe_core_api2",
     ":mediapipe_tasks",
-    "//third_party/tflite",
-    "//third_party/tflite:tflite_builtin_op_resolver",
+    "//third_party/litert:tflite",
+    "//third_party/litert:tflite_builtin_op_resolver",
   ]
 }
 
@@ -344,8 +347,8 @@ tflite_source_set("mediapipe_core_always_link") {
   conditional_deps = [
     ":mediapipe_core",
     ":mediapipe_core_api2",
-    "//third_party/tflite",
-    "//third_party/tflite:tflite_builtin_op_resolver",
+    "//third_party/litert:tflite",
+    "//third_party/litert:tflite_builtin_op_resolver",
   ]
 }
 
@@ -388,18 +391,15 @@ tflite_static_library("mediapipe_core") {
     "src/mediapipe/framework/deps/mmapped_file.h",
     "src/mediapipe/framework/deps/monotonic_clock.cc",
     "src/mediapipe/framework/deps/monotonic_clock.h",
-    "src/mediapipe/framework/deps/no_destructor.h",
     "src/mediapipe/framework/deps/platform_strings.cc",
     "src/mediapipe/framework/deps/platform_strings.h",
     "src/mediapipe/framework/deps/registration.cc",
     "src/mediapipe/framework/deps/registration.h",
     "src/mediapipe/framework/deps/registration_token.cc",
     "src/mediapipe/framework/deps/registration_token.h",
-    "src/mediapipe/framework/deps/requires.h",
     "src/mediapipe/framework/deps/ret_check.cc",
     "src/mediapipe/framework/deps/ret_check.h",
     "src/mediapipe/framework/deps/safe_int.h",
-    "src/mediapipe/framework/deps/source_location.h",
     "src/mediapipe/framework/deps/status_macros.h",
     "src/mediapipe/framework/deps/strong_int.h",
     "src/mediapipe/framework/deps/threadpool.h",
@@ -462,6 +462,7 @@ tflite_static_library("mediapipe_core") {
     "src/mediapipe/framework/port/proto_ns.h",
     "src/mediapipe/framework/port/requires.h",
     "src/mediapipe/framework/port/ret_check.h",
+    "src/mediapipe/framework/port/source_location.h",
     "src/mediapipe/framework/port/status.h",
     "src/mediapipe/framework/port/status_builder.h",
     "src/mediapipe/framework/port/status_macros.h",
@@ -513,6 +514,7 @@ tflite_static_library("mediapipe_core") {
     "src/mediapipe/framework/tool/tag_map_helper.h",
     "src/mediapipe/framework/tool/template_expander.cc",
     "src/mediapipe/framework/tool/template_expander.h",
+    "src/mediapipe/framework/tool/type_util.cc",
     "src/mediapipe/framework/tool/type_util.h",
     "src/mediapipe/framework/tool/validate.cc",
     "src/mediapipe/framework/tool/validate.h",
@@ -527,6 +529,7 @@ tflite_static_library("mediapipe_core") {
     "src/mediapipe/framework/vlog_utils.h",
     "src/mediapipe/gpu/webgpu/webgpu_check.cc",
     "src/mediapipe/gpu/webgpu/webgpu_check.h",
+    "src/mediapipe/gpu/webgpu/webgpu_check_internal.h",
     "src/mediapipe/util/cpu_util.cc",
     "src/mediapipe/util/cpu_util.h",
     "src/mediapipe/util/label_map_util.cc",
@@ -596,8 +599,8 @@ tflite_static_library("mediapipe_core") {
   ]
 
   conditional_deps = [
-    "//third_party/tflite",
-    "//third_party/tflite:tflite_builtin_op_resolver",
+    "//third_party/litert:tflite",
+    "//third_party/litert:tflite_builtin_op_resolver",
   ]
 }
 
@@ -631,8 +634,8 @@ tflite_static_library("mediapipe_core_api2") {
 
   conditional_deps = [
     ":mediapipe_core",
-    "//third_party/tflite",
-    "//third_party/tflite:tflite_builtin_op_resolver",
+    "//third_party/litert:tflite",
+    "//third_party/litert:tflite_builtin_op_resolver",
   ]
 }
 
@@ -707,7 +710,8 @@ tflite_static_library("mediapipe_tasks") {
     "//third_party/minizip",
     "//third_party/protobuf:protobuf_lite",
     "//third_party/re2",
-    "//third_party/sentencepiece",
+    "//third_party/sentencepiece:sentencepiece_lite",
+    "//third_party/sentencepiece:sentencepiece_model_converters",
     "//third_party/tensorflow-text",
     "//third_party/zlib",
   ]
@@ -723,10 +727,10 @@ tflite_static_library("mediapipe_tasks") {
   conditional_deps = [
     ":mediapipe_core",
     ":mediapipe_core_api2",
-    "//third_party/tflite:tflite_builtin_op_resolver",
+    "//third_party/litert:tflite_builtin_op_resolver",
   ]
 
-  conditional_public_deps = [ "//third_party/tflite" ]
+  conditional_public_deps = [ "//third_party/litert:tflite" ]
 }
 
 tflite_group("mediapipe") {

@@ -9,6 +9,7 @@
 #import <memory>
 #import <optional>
 #import <string>
+#import <string_view>
 #import <vector>
 
 #import "base/callback_list.h"
@@ -18,11 +19,13 @@
 #import "base/memory/weak_ptr.h"
 #import "base/scoped_observation.h"
 #import "base/sequence_checker.h"
+#import "components/actor/public/mojom/actor_types.mojom-forward.h"
 #import "components/keyed_service/core/keyed_service.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task_entry.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_types.h"
+#import "ios/chrome/browser/intelligence/actor/public/host_suffix.h"
 #import "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #import "url/origin.h"
 
@@ -34,7 +37,7 @@ class ProfileIOS;
 
 namespace web {
 class WebState;
-}
+}  // namespace web
 
 namespace actor {
 
@@ -46,41 +49,44 @@ class AggregatedJournal;
 class ProfileContextResolver;
 struct ActorTaskOptions;
 
-// Service responsible for handling Actor requests. The normal flow is to
-// `CreateTask` and reuse this ID for an entire Actor task (journey).
-// `PerformActions` can be called multiple times on the same task sequentially.
-// Must be created and used on a single sequence. Observers passed to
-// `Add*Observer()` must not be nil, `Remove*Observer()` ignores nil.
+// Manages Actor task lifecycles and command dispatch on a single sequence.
+// Any method may be called from anywhere on that sequence, including observer,
+// delegate, and reply callbacks.
 //
-// Ordering model. Callers observe a single timeline, and may call any method
-// from anywhere on the service's sequence, including from observer and
-// delegate callbacks:
-// - Commands (`PerformActions`, `PauseTask`, `ResumeTask`, `InterruptTask`)
-//   are enqueued per task and return immediately. They run in call order,
-//   each as its own task, so task logic never runs on the caller's stack.
-// - `StopTask` and `StopTaskControllingWebState` preempt queued commands:
-//   they synchronously mark matching tasks stopping (dropping queued
-//   pause/resume, cancelling queued requests with `kTaskWentAway`, hiding them
-//   from active-task getters, and ignoring new registrations while still
-//   allowing teardown clearing), then asynchronously stop them.
-// - Task setup (`CreateTask`, `AddControlledWebState`) applies immediately, so
-//   that the task is usable as soon as the call returns.
-// - Replies and notifications are posted, in the order of the effects that
-//   produced them. Replies run at most once, and pending commands, replies,
-//   and notifications are dropped on `Shutdown()`. Callers holding state keyed
-//   on a pending reply must release it in their own teardown, which always
-//   precedes `Shutdown()`.
-// - Registrations (observers and the intervention delegate, and the navigation
-//   confirmation callback) apply immediately:
-//   an observer receives a notification if and only if it was posted after
-//   the observer is added and is delivered before it is removed.
-// - Getters return the state applied so far: commands still queued are not
-//   reflected yet, and notifications not delivered yet may be behind. Prefer
-//   replies and notifications over polling getters.
-// - A stopped task leaves the active set immediately and is destroyed from a
-//   posted task, since it may still be on the call stack.
-// - When the primary account is signed out or replaced, the stop of every
-//   active task is enqueued.
+// Execution contract. Every method falls into one of four kinds:
+//
+// COMMANDS: async, FIFO per task, never run on the caller's stack.
+//   `CreateTask`, `CreateActorWebState`, `PerformActions`, `InterruptTask`,
+//   `PauseTask`, `ResumeTask`.
+//   `CreateTask()` allocates the ID synchronously, so commands and wiring for
+//   it may be issued immediately.
+//
+// STOPS: bypass the queue. Sync cancel, async teardown.
+//   `StopTask` (also triggered for all tasks on primary account sign-out or
+//   switch).
+//   Synchronously cancel queued commands and hide the task from getters. Any
+//   live task is stopped asynchronously, releasing its tabs and posting its
+//   stop notification before any subsequent `CreateTask()` (and its start
+//   notification) or command on another task runs.
+//
+// WIRING: sync, effective immediately (even on a just-created ID or during
+// teardown).
+//   `Add/Remove*Observer`, `SetTaskInterventionDelegate`,
+//   `SetNavigationConfirmationCallback`.
+//   Removed or cleared targets are never invoked again. `Add*Observer()`
+//   rejects nil; `Remove*Observer()` ignores nil.
+//
+// GETTERS: sync, reflect only applied state (lag queued commands).
+//   Don't poll. Sequence via commands, react via callbacks and observers.
+//
+// Replies and notifications (all kinds): posted in causal order, run at most
+// once, dropped on `Shutdown()`. Release reply-keyed state in your own
+// teardown, which precedes `Shutdown()`.
+//
+// Tab ownership: a tab belongs to at most one task at a time (including while
+// a stop is queued), until that task releases it (e.g. when
+// `CreateActorWebState()` replaces an initiator tab or when `StopTask()`
+// finishes running).
 class ActorService : public KeyedService,
                      public signin::IdentityManager::Observer {
  public:
@@ -96,10 +102,14 @@ class ActorService : public KeyedService,
   void OnIdentityManagerShutdown(
       signin::IdentityManager* identity_manager) override;
 
-  // Creates a new task configured with `options`. Fails closed (returning a
-  // null task ID) if `options.policy_checker` is null or disallows web
-  // actuation.
-  ActorTaskId CreateTask(ActorTaskOptions options);
+  // Allocates a task ID and enqueues task creation with `options`, failing
+  // closed if `options.policy_checker` is null or disallows web actuation, or
+  // if a non-null `options.initial_web_state` is destroyed, not in an allowed
+  // browser for this profile, or already controlled by another task when
+  // creation runs. `callback`, if non-null, runs once creation completes,
+  // fails, or is stopped.
+  ActorTaskId CreateTask(ActorTaskOptions options,
+                         CreateTaskCallback callback = {});
 
   // Enqueues `actions` for the active task identified by `task_id` with
   // `task_update` (a short blurb telling the user what the Actor is currently
@@ -121,9 +131,15 @@ class ActorService : public KeyedService,
   // - `kExecutionEngineExistingAction` if a previous request, including its
   //   tab observation, is pending. The request's target WebStates and
   //   `added_writable_mainframe_origins` are then not added to the task.
+  // - `kTabOwnedByAnotherTask` if another task controls one of the request's
+  //   target WebStates. Target WebStates and
+  //   `added_writable_mainframe_origins` are then not added to the task.
   // If the user paused the task since the last reply, it instead runs once the
   // task resumes, with a single `kTaskPaused` result and a fresh observation;
-  // actions not yet run are skipped.
+  // actions not yet run are skipped. A tool requesting direct user takeover
+  // similarly holds the reply in `kPausedByActor` until the user returns
+  // control and replies `kTaskPaused` with a fresh observation (or the tool's
+  // fallback error if no supporting intervention delegate is available).
   void PerformActions(
       ActorTaskId task_id,
       std::vector<optimization_guide::proto::Action> actions,
@@ -147,9 +163,9 @@ class ActorService : public KeyedService,
   void SetTaskInterventionDelegate(ActorTaskId task_id,
                                    id<ActorTaskInterventionDelegate> delegate);
 
-  // Registers the safety-check callback for an active task's out-of-turn
-  // navigations. Confined to the ActorService sequence. Safely does nothing if
-  // the task has already ended.
+  // Registers the safety-check callback for a task's out-of-turn navigations.
+  // Confined to the ActorService sequence. Safely does nothing if the task has
+  // already ended.
   void SetNavigationConfirmationCallback(
       ActorTaskId task_id,
       NavigationConfirmationCallback callback);
@@ -166,24 +182,9 @@ class ActorService : public KeyedService,
                      InterruptRequest request,
                      InterventionResultCallback<InterruptTaskResult> callback);
 
-  // Stops `task_id`, preempting queued commands: synchronously marks it
-  // stopping and cancels queued commands, then asynchronously stops the task.
-  // Dropped on `Shutdown()` without a stop notification. `callback` runs
-  // asynchronously after the task has stopped and been destroyed (or on the
-  // next turn if the task is already gone), and is destroyed without running if
-  // the service shuts down first.
-  // TODO(crbug.com/593608788): Remove `callback` once `CreateTask()` is
-  // enqueued.
-  void StopTask(ActorTaskId task_id,
-                ActorTaskStoppedReason reason,
-                base::OnceClosure callback = {});
-
-  // Stops, with `reason`, the active task controlling `web_state`, preempting
-  // queued commands. The task is resolved immediately, so `web_state` may be
-  // destroyed before the stop runs. No-op if `web_state` is null or if no
-  // active task controls it.
-  void StopTaskControllingWebState(web::WebState* web_state,
-                                   ActorTaskStoppedReason reason);
+  // Stops `task_id` with `reason`, preempting queued commands and pending
+  // creation.
+  void StopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
 
   // Returns the aggregated journal for this service.
   AggregatedJournal* GetJournal() {
@@ -192,7 +193,10 @@ class ActorService : public KeyedService,
   }
 
   // Registers `observer` for updates of the task identified by `task_id` only.
-  // Returns false if `task_id` is unknown or already stopping.
+  // Returns false if `task_id` is unknown or already stopping. When called
+  // while creation is pending, returns true and attaches once creation
+  // succeeds, or drops `observer` without notification if creation later fails
+  // or is stopped.
   bool AddTaskUpdatesObserver(ActorTaskId task_id,
                               id<ActorTaskUpdatesObserver> observer);
 
@@ -210,11 +214,33 @@ class ActorService : public KeyedService,
   void RemoveTaskLifecycleObserver(id<ActorTaskLifecycleObserver> observer);
 
   // Returns the execution state of the most recently created active (not
-  // stopping) task, or `std::nullopt` if there are no active tasks.
+  // creating or stopping) task, or `std::nullopt` if there are no active tasks.
   std::optional<ActorTaskState> GetActiveTaskState() const;
 
-  // Adds a WebState to the set of controlled WebStates for the given task.
-  void AddControlledWebState(ActorTaskId task_id, web::WebState* web_state);
+  // Enqueues inserting a new blank (`about:blank`) controlled WebState next to
+  // `initiator_web_state` (in its tab group if any), activating it unless
+  // `options.in_background`. When `options.replace_initiator` is true, releases
+  // `initiator_web_state` from the task once the new WebState is controlled
+  // (no-op if this task does not control it). Callers decide whether to reuse
+  // an existing empty tab before calling this method.
+  //
+  // `callback` must be non-null and runs at most once, asynchronously and never
+  // after `Shutdown()`, with the identifier of the new WebState, or with:
+  // - `kTaskWentAway` if the task is not active or stops before the reply. A
+  //   WebState inserted before the task stopped is left open.
+  // No tab is changed when it runs with:
+  // - `kActionsBlockedByEnterprisePolicy` if web actuation is blocked by
+  //   enterprise policy.
+  // - `kExecutionEngineExistingAction` if a previous request is pending.
+  // - `kTaskPaused` if the user paused the task since the last reply: the
+  //   next `PerformActions()` then skips its actions.
+  // - `kNewTabCreationFailed` if `initiator_web_state` is null, was destroyed,
+  //   or is not in a window the task is allowed to act in, or if the insertion
+  //   failed.
+  void CreateActorWebState(ActorTaskId task_id,
+                           web::WebState* initiator_web_state,
+                           CreateActorWebStateOptions options,
+                           CreateActorWebStateCallback callback);
 
   // Returns a weak pointer to the background worker of each active task.
   std::vector<base::WeakPtr<ActorTaskBackgroundWorker>>
@@ -227,14 +253,17 @@ class ActorService : public KeyedService,
     return weak_this_;
   }
 
+  // Returns the pre-approved sensitive sites stored on the active task
+  // identified by `task_id`, or `std::nullopt` if `task_id` is not active.
+  std::optional<std::vector<HostSuffix>>
+  GetTaskPreapprovedSensitiveSitesForTesting(ActorTaskId task_id) const;
+
+  // Exposes `GetTaskControllingWebState()` for tests.
+  ActorTaskId GetTaskControllingWebStateForTesting(
+      web::WebState* web_state) const;
+
  private:
   friend class ActorServiceTest;
-
-  // Controls whether `FindTask()` includes tasks already marked stopping.
-  enum class TaskFilter {
-    kActiveOnly,
-    kIncludeStopping,
-  };
 
   // Actor tool factory.
   std::unique_ptr<ActorToolFactory> tool_factory_;
@@ -254,8 +283,8 @@ class ActorService : public KeyedService,
                           signin::IdentityManager::Observer>
       identity_manager_observation_{this};
 
-  // Map of active tasks, keyed by their task ID.
-  std::map<ActorTaskId, ActorTaskEntry> active_tasks_;
+  // Task entries (creating, active, and stopping), keyed by task ID.
+  std::map<ActorTaskId, ActorTaskEntry> tasks_;
 
   // Stopped tasks awaiting asynchronous destruction.
   std::map<ActorTaskId, ActorTaskEntry> pending_delete_tasks_;
@@ -295,6 +324,7 @@ class ActorService : public KeyedService,
   void RunReply(base::OnceClosure reply);
 
   // Command implementations of the public methods of the same name.
+  void DoCreateTask(ActorTaskId task_id);
   void DoPerformActions(
       ActorTaskId task_id,
       std::vector<optimization_guide::proto::Action> actions,
@@ -306,19 +336,41 @@ class ActorService : public KeyedService,
                        InterruptRequest request,
                        InterventionResultCallback<InterruptTaskResult> callback,
                        ActorTaskEntry::CommandStatus status);
+  void DoCreateActorWebState(ActorTaskId task_id,
+                             base::WeakPtr<web::WebState> initiator_web_state,
+                             CreateActorWebStateOptions options,
+                             CreateActorWebStateCallback callback,
+                             ActorTaskEntry::CommandStatus status);
   void DoPauseTask(ActorTaskId task_id);
   void DoResumeTask(ActorTaskId task_id);
-  void DoStopTask(ActorTaskId task_id,
-                  ActorTaskStoppedReason reason,
-                  base::OnceClosure callback);
+  void DoStopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
 
-  // Synchronously marks `entry` stopping, cancels its queued commands, and
-  // posts `DoStopTask`. If `entry` is already stopping, chains `callback` (if
-  // any) to run after the pending stop.
-  void CancelAndStopTask(ActorTaskId task_id,
-                         ActorTaskEntry& entry,
-                         ActorTaskStoppedReason reason,
-                         base::OnceClosure callback);
+  // Builds `ActorTask` for `task_id` and subscribes to its policy updates.
+  std::unique_ptr<ActorTask> BuildTask(ActorTaskId task_id,
+                                       ActorTaskOptions options);
+
+  // Activates `entry` with `task` and optional `initial_web_state`, posts
+  // lifecycle start and creation reply, and schedules any buffered commands.
+  void ActivateTask(ActorTaskEntry& entry,
+                    std::unique_ptr<ActorTask> task,
+                    web::WebState* initial_web_state);
+
+  // Logs `event_name` with `details`, extracts a pending creation entry, posts
+  // its failed creation callback, and replies `kTaskWentAway` to any buffered
+  // reply commands.
+  void FailPendingTaskCreation(ActorTaskId task_id,
+                               std::string_view event_name,
+                               std::vector<mojom::JournalDetailsPtr> details);
+
+  // Marks `entry` stopping and posts `kTaskWentAway` for all queued replies.
+  void CancelQueuedReplies(ActorTaskEntry& entry);
+
+  // Posts `callback` through `OnCreateTaskCompleted()` if non-null.
+  void PostCreateTaskReply(ActorTaskId task_id, CreateTaskCallback callback);
+
+  // Delivers a posted `CreateTask()` reply, overriding with failure if the task
+  // stopped after posting the reply.
+  void OnCreateTaskCompleted(ActorTaskId task_id, CreateTaskCallback callback);
 
   // Delivers `result` from an `ActorTask` operation to `callback`, overriding
   // the result with `kTaskWentAway` if the task stopped after posting the
@@ -331,20 +383,35 @@ class ActorService : public KeyedService,
   // Returns whether `Shutdown()` ran.
   bool IsShutDown() const { return !weak_this_; }
 
-  // Returns the task identified by `task_id`, or nullptr if not found (or if
-  // stopping and `filter` is `kActiveOnly`).
-  ActorTask* FindTask(ActorTaskId task_id,
-                      TaskFilter filter = TaskFilter::kActiveOnly);
+  // Returns the active (not creating or stopping) task for `task_id`, or
+  // nullptr.
+  ActorTask* FindTask(ActorTaskId task_id);
+
+  // Returns the ID of the task controlling `web_state`, or a null ID. Reflects
+  // applied state only (lags queued commands) and includes stopping tasks until
+  // `ActorTask::Stop()` clears their controlled WebStates.
+  ActorTaskId GetTaskControllingWebState(web::WebState* web_state) const;
+
+  // Posts the lifecycle start of `task` to lifecycle observers.
+  void NotifyTaskStarted(const ActorTask& task);
 
   // Posts the lifecycle stop of `task` to lifecycle observers.
   void NotifyTaskStopped(const ActorTask& task);
 
-  // Removes the stopped task from `active_tasks_`, notifies lifecycle
+  // Removes the stopped task from `tasks_`, notifies lifecycle
   // observers, and schedules its destruction.
   void OnTaskStopped(ActorTaskId task_id);
 
+  // Stops the task `task_id`, which asked to be stopped with `reason`.
+  void OnTaskRequestedStop(ActorTaskId task_id, ActorTaskStoppedReason reason);
+
   // Destroys the stopped task for `task_id`.
   void FinishStoppedTask(ActorTaskId task_id);
+
+  // Returns whether another task controls any target WebState in `actions`.
+  bool IsTargetControlledByAnotherTask(
+      const ActorTask& task,
+      const std::vector<std::unique_ptr<ActorToolRequest>>& actions) const;
 
   // Resolves target WebStates from ActorToolRequests and registers them in the
   // task's controlled WebStates.

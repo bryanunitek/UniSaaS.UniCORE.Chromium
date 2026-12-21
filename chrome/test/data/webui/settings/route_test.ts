@@ -172,6 +172,44 @@ suite('Basic', function() {
     assertEveryRouteHasIcon([routes.ADVANCED]);
   });
 
+  test('inline cue menu route icon', function() {
+    const prevShowAiPage = loadTimeData.getBoolean('showAiPage');
+    const prevShowInlineCueMenuControl =
+        loadTimeData.valueExists('showInlineCueMenuControl') ?
+        loadTimeData.getBoolean('showInlineCueMenuControl') :
+        false;
+
+    try {
+      loadTimeData.overrideValues({
+        settingsRefresh2026: '',
+        showAiPage: true,
+        showInlineCueMenuControl: true,
+      });
+      resetPageVisibilityForTesting();
+      resetRouterForTesting();
+      assertTrue(!!routes.INLINE_CUE_MENU);
+      assertEquals(
+          'settings20:text-select-end', routes.INLINE_CUE_MENU.getIcon());
+
+      loadTimeData.overrideValues({
+        settingsRefresh2026: 'settings-refresh-2026',
+      });
+      resetPageVisibilityForTesting();
+      resetRouterForTesting();
+      assertTrue(!!routes.INLINE_CUE_MENU);
+      assertEquals(
+          'settings20:text-analysis', routes.INLINE_CUE_MENU.getIcon());
+    } finally {
+      loadTimeData.overrideValues({
+        settingsRefresh2026: '',
+        showAiPage: prevShowAiPage,
+        showInlineCueMenuControl: prevShowInlineCueMenuControl,
+      });
+      resetPageVisibilityForTesting();
+      resetRouterForTesting();
+    }
+  });
+
   test('navigate back to parent previous route', function() {
     return testNavigateBackUsesHistory(
         routes.BASIC, routes.PEOPLE, routes.BASIC);
@@ -255,7 +293,7 @@ suite('Basic', function() {
     assertEquals(routes.BASIC, Router.getInstance().getCurrentRoute());
   });
 
-  test('popstate flag works', function() {
+  test('popstate flag works', async function() {
     const router = Router.getInstance();
     router.navigateTo(routes.BASIC);
     assertFalse(router.lastRouteChangeWasPopstate());
@@ -263,16 +301,20 @@ suite('Basic', function() {
     router.navigateTo(routes.PEOPLE);
     assertFalse(router.lastRouteChangeWasPopstate());
 
-    return whenPopState(function() {
-             window.history.back();
-           })
-        .then(function() {
-          assertEquals(routes.BASIC, router.getCurrentRoute());
-          assertTrue(router.lastRouteChangeWasPopstate());
+    await whenPopState(() => window.history.back());
+    assertEquals(routes.BASIC, router.getCurrentRoute());
+    assertTrue(router.lastRouteChangeWasPopstate());
 
-          router.navigateTo(routes.ADVANCED);
-          assertFalse(router.lastRouteChangeWasPopstate());
-        });
+    router.navigateTo(routes.ADVANCED);
+    assertFalse(router.lastRouteChangeWasPopstate());
+
+    router.navigateTo(routes.PEOPLE);
+    await whenPopState(() => window.history.back());
+    assertEquals(routes.BASIC, router.getCurrentRoute());
+    assertTrue(router.lastRouteChangeWasPopstate());
+
+    router.updateRouteParams(new URLSearchParams({settingId: '100'}));
+    assertFalse(router.lastRouteChangeWasPopstate());
   });
 
   test('getRouteForPath trailing slashes', function() {

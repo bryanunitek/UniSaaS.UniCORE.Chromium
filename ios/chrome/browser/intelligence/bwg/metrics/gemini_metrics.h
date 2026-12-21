@@ -79,6 +79,10 @@ extern const char kFirstRunEntryPointHistogram[];
 // UMA histogram key for IOS.Gemini.FRE.ConsentAction.
 extern const char kFirstRunConsentActionHistogram[];
 
+// UMA histogram key for IOS.Gemini.Actor.FRE.ConsentAction.
+inline constexpr char kActorFirstRunConsentActionHistogram[] =
+    "IOS.Gemini.Actor.FRE.ConsentAction";
+
 // UMA histogram keys for IOS.Gemini.FRE.ConsentAction.{Accept, Dismiss,
 // LinkClick}, which record the entry point that triggered the FRE.
 extern const char kFirstRunConsentActionAcceptHistogram[];
@@ -126,6 +130,9 @@ enum class IOSGeminiFirstRunAction {
 // triggered the FRE for that action.
 void RecordFirstRunConsentAction(IOSGeminiFirstRunAction action,
                                  gemini::EntryPoint entry_point);
+
+// Records the user action on the Gemini Actor FRE Consent Screen.
+void RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction action);
 
 // Enum for the IOS.Gemini.Live.FREOutcome histogram.
 // LINT.IfChange(IOSGeminiLiveFREOutcome)
@@ -307,7 +314,8 @@ enum class IOSGeminiFirstPromptSubmissionMethod {
   kAppSwitcherSummarize = 27,
   kLivePrompt = 28,
   kContextualCue = 29,
-  kMaxValue = kContextualCue,
+  kActuationConfirmationCard = 30,
+  kMaxValue = kActuationConfirmationCard,
 };
 // LINT.ThenChange(
 //   /tools/metrics/histograms/metadata/ios/enums.xml:IOSGeminiFirstPromptSubmissionMethod,
@@ -566,6 +574,9 @@ void RecordGeminiQuotaReached();
 // Records that the Gemini FRE was shown.
 void RecordFirstRunShown();
 
+// Records that the Gemini Actor FRE was shown.
+void RecordActorFirstRunShown();
+
 // Records user action for first response received.
 void RecordFirstResponseReceived();
 
@@ -700,12 +711,6 @@ void RecordGeminiNewChatButtonTapped();
 // Records that the user tapped the regenerate button in the Gemini floaty.
 void RecordGeminiRegenerateButtonTapped(gemini::RegenerateOptionType option);
 
-// Records that the AI Hub new badge was tapped.
-void RecordAIHubNewBadgeTapped();
-
-// Records that the AI Hub icon was tapped.
-void RecordAIHubIconTapped();
-
 // Records that the user sent a prompt in a Gemini session. Includes parameters
 // for histogram metrics.
 void RecordGeminiPromptSent(bool is_nano_banana_enabled,
@@ -805,6 +810,13 @@ extern const char kGeminiSuggestionsSettingEnabledHistogram[];
 // Records whether the Gemini suggestions preference is `enabled`. Recorded once
 // per profile, when its `GeminiService` is created.
 void RecordGeminiSuggestionsSettingEnabled(bool enabled);
+
+// UMA histogram key for IOS.Gemini.AutoBrowse.Settings.Enabled.
+extern const char kGeminiAutoBrowseSettingEnabledHistogram[];
+
+// Records whether the Gemini Auto Browse preference is `enabled`. Recorded once
+// per profile, when its `GeminiService` is created.
+void RecordGeminiAutoBrowseSettingEnabled(bool enabled);
 
 // UMA histogram key for IOS.ContextualCueing.CueFormFactor.Shown.
 extern const char kContextualCueFormFactorShownHistogram[];

@@ -12,6 +12,7 @@ import androidx.annotation.StringRes;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.components.browser_ui.settings.search.BaseSearchIndexProvider;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 
@@ -104,8 +105,8 @@ public final class SettingsIaArmHelper {
                         R.string.prefs_group_safety_and_protection,
                         withoutNested(
                                 nestedInPrivacy,
-                                MainSettings.PREF_AUTOFILL_AND_PASSWORDS,
                                 MainSettings.PREF_PRIVACY,
+                                MainSettings.PREF_AUTOFILL_AND_PASSWORDS,
                                 MainSettings.PREF_CONTENT_SETTINGS,
                                 MainSettings.PREF_SAFETY_HUB)),
                 new Group(
@@ -142,9 +143,15 @@ public final class SettingsIaArmHelper {
         return result;
     }
 
-    /** Returns the experiment arm, or {@link Arm#DIRECTION_1} if the param is not a known arm. */
+    /**
+     * Returns the experiment arm, or {@link Arm#DIRECTION_1} if the param is not a known arm.
+     *
+     * <p>Reads the param from native, not a cached copy, so a change in chrome://flags applies on
+     * the next launch. Requires native: only call after checking that SettingsIaReorganization is
+     * enabled.
+     */
     static @Arm String getArm() {
-        String arm = ChromeFeatureList.sSettingsIaReorganizationArm.getValue();
+        String arm = ChromeFeatures.SettingsIaReorganizationArm.getValue();
         switch (arm) {
             case Arm.DIRECTION_2:
             case Arm.DIRECTION_3:

@@ -11,7 +11,6 @@
 #import "ios/chrome/browser/authentication/test/signin_earl_grey_ui_test_util.h"
 #import "ios/chrome/browser/share_kit/model/test_constants.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_group_app_interface.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_groups_constants.h"
@@ -52,6 +51,11 @@ NSString* const kTab1Title = @"Tab1";
 NSString* const kTab2Title = @"Tab2";
 
 NSString* const kGroupTitle = @"Group Title";
+
+// Group names start with a digit to avoid sentence-case differences, as the
+// keyboard default can differ iPhone vs iPad, simulator vs device.
+NSString* const kGroup1Name = @"1group";
+NSString* const kGroup2Name = @"2group";
 
 // Matcher for the tab group indicator view.
 id<GREYMatcher> TabGroupIndicatorViewMatcher() {
@@ -445,56 +449,6 @@ void CreateSharedGroupAndOpenMenu(
       assertWithMatcher:grey_nil()];
 }
 
-// Tests that the tab group indicator is correctly displayed on the NTP.
-- (void)testTabGroupIndicatorNTP {
-  if ([ChromeEarlGrey isIPadIdiom] || [ChromeEarlGrey isChromeNextEnabled]) {
-    EARL_GREY_TEST_SKIPPED(@"On iPad, the tab indicator is not displayed if "
-                           @"the tab strip is visible. Indicator is also "
-                           @"visible in the NTP when Next IA is enabled.");
-  }
-
-  // Check that the indicator is not visible.
-  [[EarlGrey selectElementWithMatcher:TabGroupIndicatorViewMatcher()]
-      assertWithMatcher:grey_nil()];
-
-  CreateDefaultTabGroupAndOpenMenu(self.testServer);
-
-  // Tap on the "New tab in group" button.
-  [[EarlGrey
-      selectElementWithMatcher:MenuButtonMatcher(
-                                   IDS_IOS_CONTENT_CONTEXT_NEWTABINGROUP)]
-      performAction:grey_tap()];
-
-  // Check that there are now two tabs and the current tab has changed.
-  GREYAssertEqual(2UL, [ChromeEarlGrey mainTabCount],
-                  @"Expected 2 tabs to be present.");
-  NSString* newTabTitle = [ChromeEarlGrey currentTabTitle];
-  GREYAssertNotEqual(kTab1Title, newTabTitle,
-                     @"New current tab should have a different title");
-
-  // Check that the indicator is visible.
-  [[EarlGrey
-      selectElementWithMatcher:TabGroupIndicatorViewMatcherWithGroupTitle(
-                                   l10n_util::GetPluralNSStringF(
-                                       IDS_IOS_TAB_GROUP_TABS_NUMBER, 2))]
-      assertWithMatcher:grey_sufficientlyVisible()];
-
-  // Scroll down the NTP and check that the indicator is not visible.
-  [[EarlGrey selectElementWithMatcher:chrome_test_util::NTPCollectionView()]
-      performAction:grey_scrollToContentEdge(kGREYContentEdgeBottom)];
-  [[EarlGrey selectElementWithMatcher:TabGroupIndicatorViewMatcher()]
-      assertWithMatcher:grey_nil()];
-
-  // Scroll up the NTP and check that the indicator is visible.
-  [[EarlGrey selectElementWithMatcher:chrome_test_util::NTPCollectionView()]
-      performAction:grey_scrollToContentEdge(kGREYContentEdgeTop)];
-  [[EarlGrey
-      selectElementWithMatcher:TabGroupIndicatorViewMatcherWithGroupTitle(
-                                   l10n_util::GetPluralNSStringF(
-                                       IDS_IOS_TAB_GROUP_TABS_NUMBER, 2))]
-      assertWithMatcher:grey_sufficientlyVisible()];
-}
-
 // Tests that the Tab Grid button indicator is correctly updated whether a tab
 // is grouped or not.
 - (void)testTabGridButtonUpdatesWhenTabIsGroupedUngrouped {
@@ -616,29 +570,30 @@ void CreateSharedGroupAndOpenMenu(
 
   // Create two separate tab groups in the Tab Grid.
   [ChromeEarlGreyUI openTabGrid];
-  chrome_test_util::CreateTabGroupAtIndex(0, @"Group 1", /*first_group=*/true);
-  chrome_test_util::CreateTabGroupAtIndex(1, @"Group 2", /*first_group=*/false);
+  chrome_test_util::CreateTabGroupAtIndex(0, kGroup1Name, /*first_group=*/true);
+  chrome_test_util::CreateTabGroupAtIndex(1, kGroup2Name,
+                                          /*first_group=*/false);
 
-  // Close the Tab Grid; tab at index 1 ("Group 2") is active.
+  // Close the Tab Grid; tab at index 1 (`kGroup2Name`) is active.
   [[EarlGrey selectElementWithMatcher:chrome_test_util::TabGridDoneButton()]
       performAction:grey_tap()];
 
-  // Open the tab group indicator menu for "Group 2".
+  // Open the tab group indicator menu for `kGroup2Name`.
   [[EarlGrey
       selectElementWithMatcher:TabGroupIndicatorViewMatcherWithGroupTitle(
-                                   @"Group 2")] performAction:grey_tap()];
+                                   kGroup2Name)] performAction:grey_tap()];
   [ChromeEarlGrey
       waitForUIElementToAppearWithMatcher:MenuButtonMatcher(
                                               IDS_IOS_CONTENT_CONTEXT_UNGROUP)];
 
-  // Programmatically switch to the tab in "Group 1" without tapping the UI so
-  // menu dismissal must be triggered by the active-group change.
+  // Programmatically switch to the tab in `kGroup1Name` without tapping the UI
+  // so menu dismissal must be triggered by the active-group change.
   [ChromeEarlGrey selectTabAtIndex:0];
 
-  // Verify the indicator updated to "Group 1" and the menu was dismissed.
+  // Verify the indicator updated to `kGroup1Name` and the menu was dismissed.
   [[EarlGrey
       selectElementWithMatcher:TabGroupIndicatorViewMatcherWithGroupTitle(
-                                   @"Group 1")]
+                                   kGroup1Name)]
       assertWithMatcher:grey_sufficientlyVisible()];
   [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
                       MenuButtonMatcher(IDS_IOS_CONTENT_CONTEXT_UNGROUP)];

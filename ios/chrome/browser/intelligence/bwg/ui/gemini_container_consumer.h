@@ -9,21 +9,27 @@
 
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
 
+enum class AssistantContainerDetent : NSInteger;
+@class GeminiHeaderConfigurations;
+
 // Consumer protocol for updating the Gemini Container UI state.
 @protocol GeminiContainerConsumer <NSObject>
 
 // Sets the Gemini view controller to be displayed inside the container.
 - (void)setGeminiViewController:(UIViewController*)geminiViewController;
 
+// Sets the per-detent configurations for the container header (or `nil` to
+// hide and reset it) together with the current sheet `detent` so the header
+// transitions directly to the target configuration.
+- (void)setHeaderConfigurations:(GeminiHeaderConfigurations*)configurations
+                         detent:(AssistantContainerDetent)detent;
+
 // Updates the container's zero-state UI visibility.
 - (void)updateZeroStateVisibility:(BOOL)visible;
 
-// Instructs the container to dismiss any active keyboard.
-- (void)dismissKeyboard;
-
 // Sets how the actuation worklog is presented. At
 // `ActuationWorklogDisplayModeExpanded`, the Gemini content, which shows the
-// worklog inline, is shown between the worklog header and the intervention.
+// worklog inline, is shown between the container header and the intervention.
 - (void)setWorklogDisplayMode:(ActuationWorklogDisplayMode)displayMode;
 
 // Notifies consumer whether actuation is currently active.

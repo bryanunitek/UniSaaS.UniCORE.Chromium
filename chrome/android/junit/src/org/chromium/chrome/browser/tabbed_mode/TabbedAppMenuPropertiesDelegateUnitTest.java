@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -41,6 +42,7 @@ import android.widget.TextView;
 import androidx.annotation.Nullable;
 
 import org.hamcrest.Matchers;
+import org.jni_zero.JniUniquePtr;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -112,13 +114,16 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowTestUtils;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.offlinepages.OfflinePageUtils;
 import org.chromium.chrome.browser.omaha.UpdateMenuItemHelper;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.readaloud.ReadAloudController;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper;
+import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.NativeForeignSessionHelper;
+import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelperJni;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedEntriesManager;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
@@ -282,7 +287,8 @@ public class TabbedAppMenuPropertiesDelegateUnitTest {
     @Mock private IdentityManager mIdentityManager;
     @Mock private IdentityServicesProvider mIdentityService;
     @Mock private IncognitoUtils.Natives mIncognitoUtilsJniMock;
-    @Mock private ForeignSessionHelper mForeignSessionHelperMock;
+    @Mock private ForeignSessionHelper.Natives mForeignSessionHelperJniMock;
+    @Mock private JniUniquePtr<NativeForeignSessionHelper> mNativeForeignSessionHelper;
     @Mock public WebsitePreferenceBridge.Natives mWebsitePreferenceBridgeJniMock;
     @Mock private IncognitoReauthController mIncognitoReauthControllerMock;
     @Mock private CommerceFeatureUtils.Natives mCommerceFeatureUtilsJniMock;
@@ -481,9 +487,8 @@ public class TabbedAppMenuPropertiesDelegateUnitTest {
                         mTabbedAppMenuPropertiesDelegate.getSaveAndShareItemBuilderForTesting());
         mTabbedAppMenuPropertiesDelegate.setSaveAndShareItemBuilderForTesting(
                 mSaveAndShareItemBuilder);
-        mTabbedAppMenuPropertiesDelegate.setForeignSessionHelperForTesting(
-                mForeignSessionHelperMock);
-        when(mForeignSessionHelperMock.getForeignSessions()).thenReturn(new ArrayList<>());
+        ForeignSessionHelperJni.setInstanceForTesting(mForeignSessionHelperJniMock);
+        when(mForeignSessionHelperJniMock.init(mProfile)).thenReturn(mNativeForeignSessionHelper);
 
         MultiWindowTestUtils.resetInstanceInfo();
 
@@ -504,7 +509,8 @@ public class TabbedAppMenuPropertiesDelegateUnitTest {
         AccessibilityStateTestHelper.setIsKnownScreenReaderEnabledForTesting(false);
         BookmarkUtils.setReadingListSupportedForTesting(null);
         WebappsUtils.setAddToHomeIntentSupportedForTesting(null);
-        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
         DeviceInfo.resetIsDesktopForTesting();
     }
 
@@ -2864,8 +2870,8 @@ public class TabbedAppMenuPropertiesDelegateUnitTest {
         setMenuOptions(new MenuOptions());
         when(mTabModel.getCount()).thenReturn(1);
 
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, isVerticalTabsEnabled);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, isVerticalTabsEnabled);
 
         ModelList modelList = mTabbedAppMenuPropertiesDelegate.getMenuItems();
         List<ListItem> moreToolsItems = getSubmenuItems(modelList, R.id.more_tools_menu_id);
@@ -4706,5 +4712,42 @@ public class TabbedAppMenuPropertiesDelegateUnitTest {
                 item("Bookmark 1"),
                 item("Bookmark 2"),
                 item("Folder 1", item("Bookmark in folder 1"), item("Bookmark in folder 2")));
+    }
+
+    @Test
+    public void testGetTabGroupSyncService_incognitoShowing_returnsNull() {
+        TabGroupSyncService syncService = mock(TabGroupSyncService.class);
+        TabGroupSyncServiceFactory.setForTesting(syncService);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mIncognitoTabModel);
+        lenient()
+                .when(mTabModelSelector.getProfile(/* offTheRecord= */ false))
+                .thenReturn(mProfile);
+        lenient().when(mProfile.isNativeInitialized()).thenReturn(true);
+
+        assertNull(mTabbedAppMenuPropertiesDelegate.getTabGroupSyncService());
+        verify(mTabModelSelector, never()).getProfile(anyBoolean());
+    }
+
+    @Test
+    public void testGetTabGroupSyncService_nullOrUninitializedProfile_returnsNull() {
+        TabGroupSyncService syncService = mock(TabGroupSyncService.class);
+        TabGroupSyncServiceFactory.setForTesting(syncService);
+
+        when(mTabModelSelector.getProfile(/* offTheRecord= */ false)).thenReturn(null);
+        assertNull(mTabbedAppMenuPropertiesDelegate.getTabGroupSyncService());
+
+        when(mTabModelSelector.getProfile(/* offTheRecord= */ false)).thenReturn(mProfile);
+        when(mProfile.isNativeInitialized()).thenReturn(false);
+        assertNull(mTabbedAppMenuPropertiesDelegate.getTabGroupSyncService());
+    }
+
+    @Test
+    public void testGetTabGroupSyncService_regularInitializedProfile_returnsService() {
+        TabGroupSyncService syncService = mock(TabGroupSyncService.class);
+        TabGroupSyncServiceFactory.setForTesting(syncService);
+        when(mTabModelSelector.getProfile(/* offTheRecord= */ false)).thenReturn(mProfile);
+        when(mProfile.isNativeInitialized()).thenReturn(true);
+
+        assertEquals(syncService, mTabbedAppMenuPropertiesDelegate.getTabGroupSyncService());
     }
 }

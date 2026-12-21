@@ -48,6 +48,10 @@ type ToggleCollapseEvent = CustomEvent<{
   index: number,
 }>;
 
+export type OpenCriticalActionChatEvent = CustomEvent<{
+  actionId: string,
+}>;
+
 export interface HistoryListElement {
   $: {
     errorToast: CrToastElement,
@@ -62,6 +66,7 @@ declare global {
   interface HTMLElementEventMap {
     'domain-filter-selected': CustomEvent<{domain: string}>;
     'history-checkbox-select': HistoryCheckboxSelectEvent;
+    'open-critical-action-chat': OpenCriticalActionChatEvent;
     'open-menu': OpenMenuEvent;
     'remove-bookmark-stars': CustomEvent<string>;
     'toggle-card-collapse': ToggleCollapseEvent;
@@ -177,6 +182,10 @@ export class HistoryListElement extends HistoryListElementBase {
 
   private onHistoryDeletedListenerId_: number|null = null;
   private collapsedDays_: Set<string> = new Set();
+  // Whether the query that produced the current `historyData_` had an active
+  // filter. Updated only when not querying so clearing a filter does not flash
+  // the empty-history state before the new query returns.
+  private hasActiveFilter_: boolean = false;
 
   constructor() {
     super();
@@ -205,6 +214,9 @@ export class HistoryListElement extends HistoryListElementBase {
     if (changedPrivateProperties.has('historyData_')) {
       this.isEmpty = this.historyData_.length === 0;
     }
+    if (changedProperties.has('queryState') && !this.queryState.querying) {
+      this.hasActiveFilter_ = this.computeHasActiveFilter_();
+    }
   }
 
   override firstUpdated(changedProperties: PropertyValues<this>) {
@@ -213,6 +225,8 @@ export class HistoryListElement extends HistoryListElementBase {
     this.setAttribute('aria-roledescription', this.i18n('ariaRoleDescription'));
 
     this.addEventListener('history-checkbox-select', this.onItemSelected_);
+    this.addEventListener(
+        'open-critical-action-chat', this.onOpenCriticalActionChat_);
     this.addEventListener('open-menu', this.onOpenMenu_);
     this.addEventListener(
         'remove-bookmark-stars', e => this.onRemoveBookmarkStars_(e));
@@ -606,9 +620,32 @@ export class HistoryListElement extends HistoryListElementBase {
         loadTimeData.getBoolean('isCriticalActionsChatLinkoutsEnabled');
   }
 
+  private isActionLevelChatLinkoutsEnabled_(): boolean {
+    return loadTimeData.getBoolean(
+        'isCriticalActionsActionLevelChatLinkoutsEnabled');
+  }
+
   protected canShowGoToGeminiChat_(): boolean {
     return this.isCriticalActionsEnabled_() && this.isChatLinkoutsEnabled_() &&
+        !this.isActionLevelChatLinkoutsEnabled_() &&
         (this.actionMenuModel_?.item.criticalActions?.length ?? 0) > 0;
+  }
+
+  private async onOpenCriticalActionChat_(e: OpenCriticalActionChatEvent) {
+    let result: OpenConversationResult;
+    try {
+      ({result} = await BrowserProxyImpl.getInstance()
+                      .handler.openCriticalActionConversation(
+                          e.detail.actionId,
+                          OpenConversationSource.kCriticalActionRow));
+    } catch {
+      // The Mojo call rejects if the handler is disconnected. Treat that like
+      // any other failure to open the conversation.
+      result = OpenConversationResult.kErrorInternal;
+    }
+    if (result !== OpenConversationResult.kSuccess) {
+      this.$.errorToast.show();
+    }
   }
 
   protected async onGoToGeminiChatClick_() {
@@ -845,7 +882,7 @@ export class HistoryListElement extends HistoryListElementBase {
         this.isFilterByDomainEnabled_();
   }
 
-  private hasActiveFilter_(): boolean {
+  private computeHasActiveFilter_(): boolean {
     const hasActiveActorDropdownFilter =
         loadTimeData.getBoolean('isBrowsingHistoryFilterByActorEnabled') &&
         (!this.queryState.includeUserVisits ||
@@ -870,7 +907,7 @@ export class HistoryListElement extends HistoryListElementBase {
   // The loadTimeData id of the message shown when the list is empty.
   private noResultsMessageId_(): string {
     if (this.isHistoryFilteringEnabled_()) {
-      return this.searchedTerm !== '' || this.hasActiveFilter_() ?
+      return this.searchedTerm !== '' || this.hasActiveFilter_ ?
           'noMatchingResults' :
           'noResults';
     }

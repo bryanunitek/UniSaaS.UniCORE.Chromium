@@ -35,6 +35,7 @@
 #include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"
 #include "components/autofill/core/browser/integrators/identity_credential/identity_credential_delegate.h"
 #include "components/autofill/core/browser/integrators/password_form_classification.h"
+#include "components/autofill/core/browser/integrators/personal_context/personal_context_notice_tracker.h"
 #include "components/autofill/core/browser/logging/log_manager.h"
 #include "components/autofill/core/browser/metrics/form_interactions_ukm_logger.h"
 #include "components/autofill/core/browser/single_field_fillers/single_field_fill_router.h"
@@ -56,6 +57,10 @@
 #endif  // BUILDFLAG(IS_ANDROID)
 
 class ToastController;
+
+namespace content {
+class NavigationHandle;
+}
 
 namespace device_reauth {
 class DeviceAuthAvailabilityChecker;
@@ -154,6 +159,7 @@ class ChromeAutofillClient : public ContentAutofillClient {
   affiliations::AffiliationService* GetAffiliationService() final;
   personal_context::PersonalContextFirstRunService*
   GetPersonalContextFirstRunService() override;
+  PersonalContextNoticeTracker* GetPersonalContextNoticeTracker() final;
   AutocompleteHistoryManager* GetAutocompleteHistoryManager() final;
   AutofillComposeDelegate* GetComposeDelegate() final;
   personal_context::PersonalContextEligibilityState
@@ -216,7 +222,6 @@ class ChromeAutofillClient : public ContentAutofillClient {
   void HideSuggestions(SuggestionHidingReason reason,
                        std::optional<FillingProduct> product) final;
   void OpenGmailForOtps() final;
-  bool IsGlicEnabled() const final;
   bool IsGlicConsented() const final;
   void TriggerDeclinedSaveAddressReasonSurvey() final;
   void TriggerPersonalizationAndTrustSurveys(
@@ -261,6 +266,8 @@ class ChromeAutofillClient : public ContentAutofillClient {
   void ShowTapjackingProtector(
       AutofillTapjackingProtector::AuthorizationType authorization_type,
       AutofillTapjackingProtector::AuthorizationCallback callback) final;
+
+  bool IsSoftKeyboardVisible() const final;
 
   bool ShowAmbientAutofillNotice(
       base::WeakPtr<TouchToFillAutofillDelegate> delegate) override;
@@ -407,6 +414,7 @@ class ChromeAutofillClient : public ContentAutofillClient {
       this};
 
   std::unique_ptr<AutofillAiManager> autofill_ai_manager_;
+  PersonalContextNoticeTracker personal_context_notice_tracker_;
 
   // These members are initialized lazily in their respective getters.
   // Therefore, do not access the members directly.
@@ -459,6 +467,8 @@ class ChromeAutofillClient : public ContentAutofillClient {
   // Coordinates Email Verification Protocol (EVP) UI flows (first-run prompt,
   // loading UI, and completion notifications).
   std::unique_ptr<EmailVerificationController> email_verification_controller_;
+  // Must stay declared after `email_verification_controller_`, as its callback
+  // binds `base::Unretained(email_verification_controller_.get())`.
   std::unique_ptr<EmailVerifierDelegate> email_verifier_delegate_;
   std::unique_ptr<ChromeOtpPhishGuardDelegate> otp_phish_guard_delegate_;
   std::unique_ptr<OtpCoordinator> otp_coordinator_;
@@ -481,6 +491,9 @@ class ChromeAutofillClient : public ContentAutofillClient {
     ~OtpTabActivityObserver() override = default;
 
     // content::WebContentsObserver:
+    void DidFinishNavigation(
+        content::NavigationHandle* navigation_handle) override;
+    void DidChangeVisibleSecurityState() override;
     void OnVisibilityChanged(content::Visibility visibility) override;
     void OnWebContentsFocused(
         content::RenderWidgetHost* render_widget_host) override;

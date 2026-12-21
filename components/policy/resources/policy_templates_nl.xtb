@@ -656,6 +656,7 @@ Als dit beleid is ingesteld op een waarde hoger dan 0 en lager dan 2147483647, w
 
 Andere instellingen voor apparaatupdates, zoals versie vastzetten (<ph name="DEVICE_TARGET_VERSION_PREFIX_POLICY" />), updates uitzetten (<ph name="DEVICE_AUTO_UPDATE_DISABLED_POLICY" />) of instellingen voor releasekanalen (<ph name="DEVICE_RELEASE_CHANNEL_POLICY" />), kunnen voorkomen dat het apparaat de vereiste updates krijgt om met de migratie te beginnen, zelfs als hier een doeldatum is ingesteld. Beleid dat altijd moet worden toegepast. Niet ingesteld komt overeen met de Google-standaard, omdat de waarde van dit beleid van invloed kan zijn op de verwerking van het beleid voor apparaatupdates.</translation>
 <translation id="1447252610864877219">Toestaan dat de Gemini-app actie onderneemt op de webpagina's.</translation>
+<translation id="1448532609997015362">RTP-headerversleuteling (cryptex) aanzetten voor WebRTC</translation>
 <translation id="1449083855104537880">Als je het beleid instelt op True, worden de toegankelijkheidsopties weergegeven in het systeemvakmenu. Als je het beleid instelt op False, worden de opties niet weergegeven in het menu.
 
       Als je het beleid instelt, kunnen gebruikers het niet wijzigen. Als je het beleid niet instelt, worden de toegankelijkheidsopties niet weergegeven in het menu, maar kunnen gebruikers ze tonen via de pagina Instellingen.
@@ -770,6 +771,7 @@ Als dit beleid niet is ingesteld, wordt de emoji-kiezer aangezet voor normale ge
       Dit beleid is verouderd. Gebruik in plaats daarvan <ph name="DEVICE_PRINTERS_POLICY_NAME" />.</translation>
 <translation id="1509692106376861764">Dit beleid wordt niet meer gebruikt sinds <ph name="PRODUCT_NAME" /> versie 29.</translation>
 <translation id="1509839615768187049">De ingebouwde DNS-client altijd gebruiken</translation>
+<translation id="1511498704766927420">Gebeurtenissen voor <ph name="CLASS_TOOLS_NAME" />-sessies niet rapporteren</translation>
 <translation id="1514888685242892912"><ph name="PRODUCT_NAME" /> aanzetten</translation>
 <translation id="1514959848081381646">Met dit beleid bepaal je of integraties van de AI-modus van Google in de adresbalk en het zoekvak op de pagina Nieuw tabblad beschikbaar zijn.
 
@@ -1107,6 +1109,11 @@ Vanaf <ph name="PRODUCT_NAME" /> 147 wordt dit beleid beëindigd. IT-beheerders 
 
 Als je het beleid instelt op False, of niet instelt, worden er geen gebeurtenissen vastgelegd.</translation>
 <translation id="1692990221685273468">Bepaalt of de ingebouwde certificaatverificatie beperkingen afdwingt die zijn gecodeerd in vertrouwensankers die worden geladen vanuit de vertrouwde opslag van het platform.</translation>
+<translation id="1693129170415062132">Als je dit beleid instelt op <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_ENABLED" /> (waarde 1), vraagt <ph name="PRODUCT_NAME" /> een clientcertificaat aan bij de apparaatbeheerserver voor een beheerde browsersessie. Dit certificaat wordt beschikbaar gemaakt voor bijvoorbeeld mTLS-verbindingen.
+
+Als je dit beleid instelt op <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_DISABLED" /> (waarde 0) of niet instelt, kan <ph name="PRODUCT_NAME" /> het clientcertificaat niet aanvragen. Als het beheerde clientcertificaat van een browser al is geregistreerd omdat dit beleid eerder werd toegepast, wordt het niet verwijderd maar is het niet beschikbaar voor mTLS-verbindingen en wordt het niet verlengd als het verloopt.
+
+Vanaf <ph name="PRODUCT_NAME" /> 161 is het beheerde clientcertificaat van de browser niet beschikbaar in de incognitomodus of gastmodus.</translation>
 <translation id="169467210981344373">HTTP-verificatiecache met wereldwijd bereik uitzetten</translation>
 <translation id="1696501581280568361">Stelt profielscheiding voor</translation>
 <translation id="1698810555265314018">Dit beleid beheert de afbeeldingsresolutie voor afdrukken als <ph name="PRODUCT_NAME" /> gerasterde pdf's afdrukt.
@@ -1272,19 +1279,8 @@ Ongeacht de waarde kan de gebruiker bij het maken van een zakelijk profiel zelf 
 
 Dit beleid heeft geen effect als de optie om bestaande browsegegevens te behouden niet beschikbaar is. Dit gebeurt als scheiding voor zakelijke profielen strikt worden afgedwongen of als de gegevens afkomstig zijn van een al beheerd profiel.
 </translation>
-<translation id="1795105105645381965">
-      Als je het beleid toepast (True), vraagt <ph name="PRODUCT_NAME" /> om toestemming van beheerde gebruikers voordat het apparaatsignalen deelt op onbeheerde apparaten om toegang te krijgen.
-
-      Als je het beleid niet toepast (False) of niet instelt, kan <ph name="PRODUCT_NAME" /> geen apparaatsignalen verzamelen.
-
-      Voorbeelden van apparaatsignalen zijn onder andere OS-informatie, register en aanwezigheid van bestanden.</translation>
 <translation id="1797233582739332495">Toon de gebruiker een terugkerende prompt om aan te geven dat opnieuw opstarten vereist is</translation>
 <translation id="1798559516913615713">Levensduur GPO in cachegeheugen</translation>
-<translation id="180130467244315277">Met dit beleid kunnen beheerders de volgorde instellen van de voorkeurstalen in de instellingen van <ph name="PRODUCT_NAME" />.
-
-      De lijst wordt in dezelfde volgorde getoond in het gedeelte Talen rangschikken op basis van je voorkeur op chrome://settings/languages. Gebruikers kunnen talen die door het beleid zijn ingesteld niet verwijderen of anders indelen. Ze kunnen wel extra talen toevoegen onder de talen die door het beleid zijn ingesteld. Gebruikers hebben ook de volledige controle over de UI-taal van de browser en instellingen voor vertaling/spellingcontrole, tenzij die door ander beleid worden afgedwongen.
-
-      Als je het beleid niet instelt, kunnen gebruikers de hele lijst met voorkeurstalen aanpassen.</translation>
 <translation id="1803646570632580723">Lijst met vastgezette apps om in het opstartprogramma te tonen</translation>
 <translation id="180432221123109556">Hiermee kun je een lijst met URL-patronen instellen voor sites waarvoor geavanceerde JavaScript-optimalisaties zijn aangezet.
 
@@ -1781,15 +1777,6 @@ Ga naar https://support.google.com/chrome/a?p=generative_ai_settings voor meer i
 
       Als je het beleid toepast of niet instelt, wordt Definitie van Snelle antwoorden aangezet.
       Als je het beleid niet toepast, wordt Definitie van Snelle antwoorden uitgezet.</translation>
-<translation id="2095778788783569758">Lijst met bestandstypen die automatisch moeten worden geopend nadat ze zijn gedownload. Het voorafgaande scheidingsteken mag niet worden opgenomen als je het bestandstype vermeldt. Vermeld dus 'txt' in plaats van '.txt'.
-
-Bestanden met typen die automatisch moeten worden geopend, vallen nog steeds onder de geactiveerde Safe Browsing-checks en worden niet geopend als ze die checks niet doorstaan.
-
-Als dit beleid niet is ingesteld, worden alleen bestandstypen waarvoor een gebruiker dit al heeft aangegeven, automatisch geopend nadat ze zijn gedownload.
-
-In <ph name="MS_WIN_NAME" /> is dit beleid alleen beschikbaar voor instanties die zijn gekoppeld aan een <ph name="MS_AD_NAME" />-domein of aan <ph name="MS_AAD_NAME" />, of die zijn ingeschreven voor <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
-
-In <ph name="MAC_OS_NAME" /> is dit beleid alleen beschikbaar voor instanties die via MDM worden beheerd, via een MCX aan een domein zijn gekoppeld of zijn ingeschreven voor <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="209586405398070749">Stabiel kanaal</translation>
 <translation id="2096932573113293941">De gebruiker om toestemming vragen om plug-ins uit te voeren waarvoor machtiging is vereist</translation>
 <translation id="2098658257603918882">Rapportage van gebruiks- en crashgegevens aanzetten</translation>
@@ -1887,11 +1874,6 @@ Als dit beleid niet is ingesteld, worden DNS-over-HTTPS-verzoeken niet verstuurd
 
       Als je het beleid instelt op False, zijn de bestanden die eerder in de prullenbak stonden, nog steeds beschikbaar door verborgen bestanden te tonen en de directory .Trash te zoeken onder Mijn bestanden of Downloads.</translation>
 <translation id="215891883000260452">Verzameling van diagnostische WebRTC-logboeken aanzetten voor specifieke oorsprongen</translation>
-<translation id="2159092270572925582">Hiermee kun je een lijst met URL-patronen instellen van sites waarop blokkeerbare (actieve) gemengde content (zoals HTTP-content op een HTTPS-site) mag worden weergegeven en waarvoor optioneel blokkeerbare gemengde content wordt uitgezet.
-
-          Als je dit beleid niet instelt, wordt blokkeerbare gemengde content geblokkeerd en wordt optioneel blokkeerbare gemengde content geüpgraded. Bovendien kunnen gebruikers uitzonderingen instellen om dergelijke content toe te staan voor specifieke sites.
-
-          Ga naar https://chromeenterprise.google/policies/url-patterns voor gedetailleerde informatie over geldige URL-patronen. Jokertekens (<ph name="WILDCARD_VALUE" />) zijn toegestaan.</translation>
 <translation id="2159486052528894673">Toestaan dat cloudbeleidsregels voor gebruikers cloudbeleidsregels voor machines overschrijven.</translation>
 <translation id="2160170953213468208">Als je dit beleid toepast, wordt bij navigatie naar Office-documenten met een MIME-type dat normaal gesproken door de <ph name="BASIC_EDITOR_NAME" /> wordt verwerkt, afgedwongen dat het bestand wordt gedownload.
 
@@ -2974,6 +2956,17 @@ Als je 'command_line' instelt, kan de extensie niet worden geladen via de opdrac
 
       Als je 'ExternalStorageReadOnly' instelt op 'False' of niet instelt, kunnen gebruikers bestanden voor externe opslagapparaten met schrijffunctie maken en wijzigen, tenzij de externe opslag is geblokkeerd. (Je kunt externe opslag blokkeren door 'ExternalStorageDisable' in te stellen op 'True'.)</translation>
 <translation id="2789742777235177478">Beperken hoelang een gebruiker die via GAIA zonder SAML is geverifieerd offline kan inloggen op het vergrendelscherm</translation>
+<translation id="279048546458017868">Lijst met bestandstypen die automatisch moeten worden geopend nadat ze zijn gedownload. Het voorafgaande scheidingsteken mag niet worden opgenomen als je het bestandstype vermeldt. Vermeld dus 'txt' in plaats van '.txt'.
+
+Bestanden met typen die automatisch moeten worden geopend, vallen nog steeds onder de geactiveerde Safe Browsing-checks en worden niet geopend als ze die checks niet doorstaan.
+
+Als dit beleid niet is ingesteld, worden alleen bestandstypen waarvoor een gebruiker dit al heeft opgegeven, automatisch geopend nadat ze zijn gedownload.
+
+Op Android dekt het scannen van gedownloade content door Safe Browsing alleen apk-bestanden (geen andere niet-gevaarlijke typen). Overeenkomende downloads waarvan het MIME-type consistent is met de bestandsextensie, worden na afronding geopend in de standaard-app of intern in <ph name="PRODUCT_NAME" /> (zoals pdf of ondersteunde mediatypen), afhankelijk van de beperkingen voor het starten van achtergrondactiviteiten van Android OS. Downloads in de beperkte modus en downloads via de systeem-DownloadManager of OMA worden niet beïnvloed.
+
+In <ph name="MS_WIN_NAME" /> is dit beleid alleen beschikbaar voor instanties die zijn gekoppeld aan een <ph name="MS_AD_NAME" />-domein of aan <ph name="MS_AAD_NAME" />, of die zijn ingeschreven voor <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+In <ph name="MAC_OS_NAME" /> is dit beleid alleen beschikbaar voor instanties die via MDM worden beheerd, via een MCX aan een domein zijn gekoppeld of zijn ingeschreven voor <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="2794180170614133361">Virtueel aanraaktoetsenbord op basis van de standaard systeemheuristiek aanzetten op het inlogscherm</translation>
 <translation id="2795923835422513629">Als je het beleid instelt op 1, kunnen websites pop-ups tonen. Als je het beleid instelt op 2, worden pop-ups geblokkeerd.
 
@@ -3266,11 +3259,6 @@ Als je het beleid instelt op 'False', wordt er nooit adresinformatie voorgesteld
 <translation id="2962972237615992440"><ph name="CLOUD_PRINT_NAME" />-proxy uitzetten</translation>
 <translation id="2963292398266537394">Dicteren uitzetten</translation>
 <translation id="2964373560810620158">Niet toestaan dat gebruikers de <ph name="LACROS_NAME" />-browser gebruiken</translation>
-<translation id="2965032244124877282">Hiermee kun je een lijst met URL-patronen instellen van sites waarop blokkeerbare (actieve) gemengde content (zoals HTTP-content op HTTPS-sites) niet mag worden weergegeven en waarvoor optioneel blokkeerbare (passieve) gemengde content wordt geüpgraded.
-
-          Als je dit beleid niet instelt, wordt blokkeerbare gemengde content geblokkeerd en wordt optioneel blokkeerbare gemengde content geüpgraded. Gebruikers kunnen wel uitzonderingen instellen om dergelijke content toe te staan voor specifieke sites.
-
-          Ga naar https://chromeenterprise.google/policies/url-patterns voor gedetailleerde informatie over geldige URL-patronen. Jokertekens (<ph name="WILDCARD_VALUE" />) zijn toegestaan.</translation>
 <translation id="2965240371261684039">Als je het beleid instelt, bepaal je daarmee of de geselecteerde docenten op afstand de schermen van leerlingen kunnen bekijken.
 
 Als je dit instelt op Waar of niet instelt, kunnen ze de schermen van leerlingen bekijken.
@@ -3355,6 +3343,15 @@ Als je de waarde instelt op <ph name="DEFAULT_ENUM_VALUE" />, wordt het gedrag v
 Als je de waarde instelt op <ph name="ENABLED_ENUM_VALUE" />, worden entiteiten waargenomen, onderstreept en geactiveerd door één tik of lang indrukken.
 Als je de waarde instelt op <ph name="DISABLED_ENUM_VALUE" />, worden entiteiten niet waargenomen en kunnen er geen acties worden uitgevoerd.
 Als je de waarde instelt op <ph name="LONGPRESSONLY_ENUM_VALUE" />, worden entiteiten waargenomen en kunnen ze alleen actie ondernemen bij lang indrukken.</translation>
+<translation id="3007580483324589978">Dit beleid is beëindigd in M150 en heeft geen effect meer vanaf M161, omdat de ondersteuning voor roamingprofielen is verwijderd.
+
+      Vóór M161 stelde dit beleid de directory in die <ph name="PRODUCT_NAME" /> gebruikte om de roamingkopie van de profielen op te slaan als het beleid <ph name="ROAMING_PROFILE_SUPPORT_ENABLED_POLICY_NAME" /> was aangezet. Als het beleid <ph name="ROAMING_PROFILE_SUPPORT_ENABLED_POLICY_NAME" /> niet werd toegepast of niet was ingesteld, werd de waarde die in dit beleid was opgeslagen niet gebruikt.
+
+      Ga naar https://www.chromium.org/administrators/policy-list-3/user-data-directory-variables voor een lijst met variabelen die kunnen worden gebruikt.
+
+      Op niet-Windows-platforms moest dit beleid worden ingesteld om roamingprofielen te laten werken.
+
+      Als dit beleid niet was ingesteld in Windows, werd het standaardpad voor roamingprofielen gebruikt.</translation>
 <translation id="3010907817113180883">Snelheid voor verzameling van hartslag voor apparaatactiviteit in milliseconden.</translation>
 <translation id="3015732569734756809">Als gezichtsbediening actief is, kun je je hoofd gebruiken om de muiscursor te bedienen en gezichtsgebaren gebruiken om systeemacties uit te voeren. Zo kun je je apparaat handsfree bedienen.
 
@@ -4002,6 +3999,7 @@ Dit is verwijderd in Chrome 145. We raden je aan in plaats daarvan de methode re
       Ga naar https://chromeenterprise.google/policies/url-patterns voor gedetailleerde informatie over geldige site-URL-patronen. Jokertekens (<ph name="WILDCARD_VALUE" />) zijn toegestaan. Dit beleid zoekt alleen overeenkomsten op basis van de oorsprong, dus elk pad in het URL-patroon wordt genegeerd.
 
       Als dit beleid niet is ingesteld voor een site, is het beleid van <ph name="DEFAULT_LOCAL_FONTS_SETTING_POLICY_NAME" /> van toepassing op de site (als dit is ingesteld), anders worden de standaardinstellingen van de browser gevolgd en kunnen gebruikers per site kiezen of ze dit recht willen verlenen.</translation>
+<translation id="3435774311504119791">Standaardwaarde gebruiken voor RTP-headerversleuteling voor WebRTC</translation>
 <translation id="3435796032110614169">Verwijderen van afdrukgeschiedenis toestaan</translation>
 <translation id="3435849940943480491">Afgedwongen geïnstalleerde extensies staan altijd aan in de geïsoleerde modus en kunnen niet worden uitgezet</translation>
 <translation id="3436217793443508863">De tijdsduur zonder gebruikersinvoer waarna het scherm wordt vergrendeld als er op de batterij wordt gewerkt (in milliseconden)</translation>
@@ -4757,13 +4755,6 @@ Opmerking: Op <ph name="LINUX_OS_NAME" />, <ph name="MAC_OS_NAME" /> en <ph name
 <translation id="3928726028264020458">Rapportage van VPD-informatie van apparaat aanzetten</translation>
 <translation id="3935592079035695061">Milliseconden sinds middernacht.</translation>
 <translation id="3937800910397007337">Voorgrondprioriteit afdwingen voor alle tabbladen</translation>
-<translation id="3938885528378923718">Stel in hoe <ph name="PRODUCT_NAME" /> het basismodel voor generatieve AI downloadt en lokaal gebruikt voor inferentie.
-
-Als je het beleid toepast (0) of niet instelt, wordt het model automatisch gedownload en gebruikt voor inferentie.
-
-Als je het beleid niet toepast (1), wordt het model niet gedownload en wordt het bestaande model (als het al is gedownload) verwijderd.
-
-Op desktopplatforms kan het downloaden van modellen ook worden uitgezet door <ph name="COMPONENT_UPDATES_ENABLED_POLICY_NAME" /> in te stellen op onwaar.</translation>
 <translation id="3941289958028934630">Gesproken feedback op het inlogscherm uitzetten</translation>
 <translation id="3943930334592166130">Met dit beleid bepaal je of de gebruiker wordt gevraagd een clientcertificaat te selecteren als meerdere certificaten overeenkomen met <ph name="AUTO_SELECT_CERTIFICATE_FOR_URLS_POLICY_NAME" />.
       Als je dit beleid toepast, wordt de gebruiker gevraagd een clientcertificaat te selecteren als het beleid voor automatisch selecteren overeenkomt met meerdere certificaten.
@@ -5965,6 +5956,11 @@ Dit beleid vereist een <ph name="CHROME_ENTERPRISE_PREMIUM_NAME" />-licentie om 
 <translation id="4674542060943819878">Afwijzen van meldingen over gehackte wachtwoorden aanzetten</translation>
 <translation id="4674871290487541952">Onbeveiligde algoritmen toestaan in integriteitscontroles bij updates en installaties van extensies</translation>
 <translation id="4680961954980851756">Automatisch invullen aanzetten</translation>
+<translation id="4683649855646206165">Met dit beleid kunnen beheerders de volgorde instellen van de voorkeurstalen in de instellingen van <ph name="PRODUCT_NAME" />.
+
+      Op desktopplatforms wordt de volgorde van de lijst getoond in dezelfde volgorde als in het gedeelte Talen rangschikken op basis van je voorkeur in chrome://settings/languages. Op Android wordt dit toegepast in de taalinstellingen van Chrome. Gebruikers kunnen talen die door het beleid zijn ingesteld niet verwijderen of anders indelen. Ze kunnen wel extra talen toevoegen onder de talen die door het beleid zijn ingesteld. Gebruikers hebben ook de volledige controle over de UI-taal van de browser en instellingen voor vertaling/spellingcontrole, tenzij die door ander beleid worden afgedwongen.
+
+      Als je het beleid niet instelt, kunnen gebruikers de hele lijst met voorkeurstalen aanpassen.</translation>
 <translation id="46845898956959634">Sta Help me met schrijven toe en verbeter AI-modellen.</translation>
 <translation id="4685721728282448265">CECPQ2 (post-quantum sleutelovereenkomst) staat aan voor TLS</translation>
 <translation id="468822697351680932">Het SiteList-beleid van Internet Explorer gebruiken als bron van regels</translation>
@@ -6230,6 +6226,7 @@ Als je dit beleid instelt op waar of niet instelt, zijn GWA-gebruikersinstallati
 <translation id="4858735034935305895">Modus voor volledig scherm toestaan</translation>
 <translation id="4860900625632464759">Toestaan dat gebruikers sms-berichten synchroniseren tussen hun telefoon en Chromebook</translation>
 <translation id="486146220825734683">Gebruikers niet toestaan in te stellen dat Kerberos-wachtwoorden worden onthouden</translation>
+<translation id="4861697675712914893">Alle agents van derden uitzetten</translation>
 <translation id="4861767323695239729">De toegestane invoermethoden in een gebruikerssessie configureren</translation>
 <translation id="4866159293453405598">Als je het beleid instelt, kun je een lijst met URL-patronen instellen voor sites die het klembord niet kunnen gebruiken. Dit omvat niet alle klembordbewerkingen op oorsprongen die overeenkomen met de patronen. Gebruikers kunnen bijvoorbeeld nog steeds plakken met sneltoetsen, omdat dit niet wordt beperkt door de klembordrechten voor sites.
 
@@ -6368,11 +6365,6 @@ We raden je af videodecodering met hardwareversnelling uit te zetten. Dit leidt 
 
           Als dit beleid niet is ingesteld, staat monogeluid in eerste instantie uit op het inlogscherm. De gebruiker kan deze functie op elk gewenst moment aanzetten.</translation>
 <translation id="493253860646951791">Ondersteuning aanzetten voor onveilige WebGL-reserveoptie met SwiftShader</translation>
-<translation id="4933301190614090397">Beheert hoelang (in seconden) keepalive-verzoeken toegestaan blijven als de browser wordt afgesloten.
-
-      Als hiervoor een waarde is opgegeven, wordt gedurende het opgegeven aantal seconden voorkomen dat de browser afsluit, zodat keepalive-verzoeken (https://fetch.spec.whatwg.org/#request-keepalive-flag) kunnen worden verwerkt.
-
-      De standaardwaarde (0) betekent dat deze functie niet wordt gebruikt.</translation>
 <translation id="4933339133618140916">Als je het beleid instelt op True of niet instelt, toont <ph name="PRODUCT_NAME" /> gebruikers promotiecontent voor producten.
 
 Als je het beleid instelt op False, kan <ph name="PRODUCT_NAME" /> geen promotiecontent voor producten tonen.
@@ -6437,6 +6429,7 @@ Als dit beleid is ingesteld op Uitgeschakeld, past <ph name="PRODUCT_NAME" /> ni
 
           Als je dit beleid niet instelt, wordt er geen aanvullende informatie getoond en werkt het maken van het ticket zoals normaal.</translation>
 <translation id="4960597185231686653">Een Booleaanse markering die aangeeft of het schermtoetsenbord de optie voor spraakinvoer heeft.</translation>
+<translation id="4961454048408793489">Agents van derden toestaan</translation>
 <translation id="49677896192199414">Zet de functie Live ondertiteling aan.
 
 Als je dit beleid toepast, staat Live ondertiteling altijd aan.
@@ -7033,6 +7026,7 @@ Opmerking: Dit beleid is niet van toepassing op HSTS-upgrades.</translation>
 <translation id="5316856058059940708">Grote cursor uitzetten</translation>
 <translation id="5318185076587284965">Relayservers laten gebruiken door de host voor externe toegang</translation>
 <translation id="5319829127867277548">De systeemtitelbalk en -randen gebruiken</translation>
+<translation id="5320882370397556817">Agents van derden aanzetten</translation>
 <translation id="5321624917465764266">Als je het beleid toepast of niet instelt, kunnen de browser- en downloadgeschiedenis in Chrome worden verwijderd. Gebruikers kunnen deze instelling niet wijzigen.
 
 Als je dit beleid niet toepast, kunnen de browser- en downloadgeschiedenis niet worden verwijderd. Ook als je dit beleid niet toepast, kan niet worden gegarandeerd dat de browser- en downloadgeschiedenis behouden blijven. Gebruikers kunnen de databasebestanden van de geschiedenis rechtstreeks bewerken of verwijderen en de browser kan sommige of alle geschiedenisitems op elk moment laten verlopen of archiveren.</translation>
@@ -7077,15 +7071,6 @@ Dit beleid kan worden overschreven voor specifieke geïsoleerde web-app-oorspron
 <translation id="5345910753471481870">De Google Lens-knop niet tonen in het zoekvak op de pagina Nieuw tabblad.</translation>
 <translation id="5346587320074666194">Toegang tot sensoren op deze sites blokkeren</translation>
 <translation id="534702079563980696">Automatische downloads toestaan op deze sites</translation>
-<translation id="5347735051291224683">Met dit beleid bepaal je of webcontent op de achtergrond moet worden uitgevoerd met prioriteit op de voorgrond.
-
-De browser optimaliseert standaard resources door content op tabbladen op de achtergrond minder prioriteit te geven. Als je dit beleid aanzet, wordt dat gedrag overschreven en worden achtergrondtabbladen op dezelfde manier gepland als het actieve tabblad.
-
-Als je achtergrondcontent dwingt om te worden uitgevoerd met voorgrondprioriteit, kan dit de reactiesnelheid van het actieve tabblad enigszins beïnvloeden.
-
-Als je dit beleid toepast, wordt alle webcontent uitgevoerd met prioriteit op de voorgrond, ongeacht de zichtbaarheidsstatus.
-
-Als je dit beleid niet toepast of niet instelt, bepaalt de browser de prioriteit op basis van standaardheuristiek (bijvoorbeeld door content met een lagere prioriteit te geven die niet zichtbaar is, geen audio afspeelt of niet deelneemt aan videogesprekken).</translation>
 <translation id="534836255587440809">Automatisch klikken op het inlogscherm uitzetten</translation>
 <translation id="5348658899015174540">Met de <ph name="GET_DISPLAY_MEDIA_SET_NAME" /> API kunnen web-apps meerdere schermen tegelijk vastleggen.
       Dit beleid ontgrendelt de property <ph name="AUTO_SELECT_ALL_SCREENS_NAME" /> voor web-apps op gedefinieerde oorsprongen.
@@ -7473,17 +7458,6 @@ Opmerking: Dit beleid is niet van toepassing op de incognito- of gastmodus.</tra
 
       Dit beleid is verouderd. Gebruik in plaats daarvan <ph name="USER_PRINTERS_ALLOWED" />.
       </translation>
-<translation id="5582570632838248297">Tabbladen vergelijken is een AI-gestuurde tool om informatie op de tabbladen van een gebruiker te vergelijken. De functie kan bijvoorbeeld worden aangeboden aan de gebruiker als er meerdere tabbladen met producten in een vergelijkbare categorie zijn geopend.
-
-0 = Hiermee wordt toegestaan dat de functie wordt gebruikt en dat Google relevante gegevens gebruikt om de AI-modellen te verbeteren. Relevante gegevens kunnen prompts, invoer, uitvoer, bronmateriaal en geschreven feedback zijn, afhankelijk van de functie. De gegevens kunnen ook door mensen worden beoordeeld om AI-modellen te verbeteren. 0 is de standaardwaarde, behalve zoals hieronder aangegeven.
-
-1 = Hiermee wordt toegestaan dat de functie wordt gebruikt, maar wordt niet toegestaan dat Google modellen verbetert met content van gebruikers (waaronder prompts, invoer, uitvoer, bronmateriaal en geschreven feedback). 1 is de standaardwaarde voor zakelijke gebruikers die worden beheerd via <ph name="GOOGLE_ADMIN_CONSOLE_PRODUCT_NAME" /> en voor onderwijsaccounts die worden beheerd via <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" />.
-
-2 = Hiermee wordt de functie niet toegestaan.
-
-Als je het beleid niet instelt, wordt het gedrag bepaald door het beleid <ph name="GEN_AI_DEFAULT_SETTINGS_POLICY_NAME" />.
-
-Ga naar https://support.google.com/chrome/a?p=generative_ai_settings voor meer informatie over gegevensverwerking voor generatieve AI-functies.</translation>
 <translation id="5583806683960333345">Als deze instelling aanstaat, kunnen gebruikers instant tethering gebruiken, waarmee hun Google-telefoon mobiele data kan delen met hun apparaat.
 
       Als deze instelling uitstaat, kunnen gebruikers instant tethering niet gebruiken.
@@ -7658,13 +7632,6 @@ Dit beleid heeft invloed op de verificatieprocessen voor zowel inloggen als het 
 <translation id="5693469654327063861">Gegevensmigratie toestaan</translation>
 <translation id="56936613186060503">Downloadbeheer heeft geen optie om bestanden op te slaan in <ph name="GOOGLE_DRIVE_NAME" />.</translation>
 <translation id="569457565603183">URL's/domeinen waarvoor rechtstreekse bevestiging van beveiligingssleutels op het inlogscherm automatisch is toegestaan</translation>
-<translation id="5695209488612697377">Hiermee wordt een standaard zoekprovider in het contextmenu gebruikt.
-
-          Als je dit beleid niet toepast, is de zoekoptie in het contextmenu die je standaard zoekprovider gebruikt niet beschikbaar.
-
-          Als dit beleid is toegepast of niet is ingesteld, is de optie in het contextmenu voor je standaard zoekprovider beschikbaar.
-
-          De beleidswaarde wordt alleen toegepast als het beleid <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> is toegepast en is anders niet van toepassing.</translation>
 <translation id="5697306356229823047">Apparaatgebruikers melden</translation>
 <translation id="5697387906103995839">Systeemlogboeken voor zakelijke extensies uitzetten</translation>
 <translation id="569777361305162263">Weergave van promotiecontent op volledig tabblad uitzetten</translation>
@@ -8272,6 +8239,11 @@ Als dit beleid niet is ingesteld of de lijst geen geldige verwijzingen naar afbe
 <translation id="6135398260575578389">Safe Browsing is actief in de uitgebreide modus. Deze modus biedt betere beveiliging, maar vereist dat er meer browsegegevens worden gedeeld met Google.</translation>
 <translation id="6135552820180449830">Crosh (ondersteund sinds versie 99)</translation>
 <translation id="6138636318340561140">Safe Browsing-status van URL's in realtime checken</translation>
+<translation id="6140952678529160825">Hiermee bepaal je of agentextensies van derden mogen worden uitgevoerd in <ph name="PRODUCT_NAME" />.
+
+Als je dit beleid toepast of niet instelt, zijn agents van derden toegestaan, afhankelijk van andere toepasselijke beleidsregels zoals <ph name="THIRD_PARTY_AGENT_SETTINGS_POLICY_NAME" />.
+
+Als je dit beleid niet toepast, worden alle agents van derden uitgezet.</translation>
 <translation id="6141402445226505817">Altijd minder nauwkeurige tijdzonedetectie gebruiken</translation>
 <translation id="6141944295566709543">Gebruikers toestaan media af te spelen als het apparaat is vergrendeld</translation>
 <translation id="6142501278956229253">DPI voor afdrukrastering van pdf's</translation>
@@ -8601,7 +8573,6 @@ Als je dit beleid instelt op Onwaar, worden automatische herstarten uitgezet als
           Het waarschuwingsbericht wordt alleen getoond als de inactieve actie 'uitloggen' of 'afsluiten' is.</translation>
 <translation id="6331943515692769234">Afdwingen dat het eerdere User-Agent GREASE-algoritme wordt gebruikt.</translation>
 <translation id="6332546092866098577">Leestoegang via de File System API toestaan op deze sites</translation>
-<translation id="6333338054007607863">Het model automatisch downloaden</translation>
 <translation id="6334330017384340264">Dit beleid geeft aan welke apps en URL's worden toegestaan voor gebruiksbeperkingen per app.
         De geconfigureerde toelatingslijst wordt toegepast op de apps die zijn geïnstalleerd in <ph name="PRODUCT_OS_NAME" /> voor de betreffende gebruiker met tijdslimieten per app.
         De geconfigureerde toelatingslijst kan alleen worden toegepast op onderliggende gebruikersaccounts en wordt van kracht als het beleid <ph name="PER_APP_TIME_LIMITS_POLICY_NAME" /> is ingesteld.
@@ -8644,12 +8615,12 @@ Opmerking: Dit beleid geldt alleen voor platforms die extensies ondersteunen.</t
       Ga naar https://chromeenterprise.google/policies/url-patterns voor gedetailleerde informatie over geldige <ph name="URL_LABEL" />-patronen. <ph name="WILDCARD_VALUE" /> is geen geaccepteerde waarde voor dit beleid.</translation>
 <translation id="6362589180545896213">Videodecodering voor GPU-hardware uitzetten</translation>
 <translation id="6362805033373293870">Sta Tabbladorganisator toe zonder AI-modellen te verbeteren.</translation>
-<translation id="6362856770865555544">Als je het beleid toepast of niet instelt, staat WPAD-optimalisatie (Web Proxy Auto-Discovery) aan in <ph name="PRODUCT_NAME" />.
-
-      Als je het beleid niet toepast, staat WPAD-optimalisatie uit, waardoor <ph name="PRODUCT_NAME" /> langer moet wachten op DNS-gebaseerde WPAD-servers.
-
-      Ongeacht of dit beleid is ingesteld, kan de gebruiker de instelling voor WPAD-optimalisatie niet wijzigen.</translation>
 <translation id="6363485842496031347">De instelling voor de sneltoets Verwijderen gebruikt de sneltoets met de functietoets Alt</translation>
+<translation id="6364012476388926576">Dit beleid is beëindigd in M150 en heeft geen effect meer vanaf M161, omdat de ondersteuning voor roamingprofielen is verwijderd. Beheerders moeten deze configuratie migreren. <ph name="PRODUCT_NAME" /> leest of updatet geen gegevens meer uit roamingprofielen.
+
+      Vóór M161 zorgde deze instelling ervoor dat de instellingen die zijn opgeslagen in <ph name="PRODUCT_NAME" />-profielen, zoals bookmarks, gegevens voor automatisch invullen en wachtwoorden, ook werden weggeschreven naar een bestand dat is opgeslagen in de map met roaming-gebruikersprofielen of een locatie die de beheerder heeft aangegeven via het beleid <ph name="ROAMING_PROFILE_LOCATION_POLICY_NAME" />. Als je dit beleid aanzet, wordt cloudsynchronisatie uitgezet.
+
+      Als je dit beleid niet aanzette of niet instelde, werden alleen de gewone lokale profielen gebruikt.</translation>
 <translation id="6364336078281746235">Voorgrondprioriteit afdwingen voor specifieke URL's</translation>
 <translation id="6366574325767783825">Als je het beleid instelt op True of niet instelt, accepteert <ph name="PRODUCT_NAME" /> webcontent die wordt getoond als Signed HTTP Exchange.
 
@@ -10164,6 +10135,7 @@ Ondersteuning voor deze beleidsinstelling wordt beëindigd in <ph name="PRODUCT_
 
       Als je het beleid niet instelt, is het beleid <ph name="ASK_WINDOW_PLACEMENT_POLICY_NAME" /> van toepassing maar kunnen gebruikers deze instelling wijzigen.</translation>
 <translation id="7238335422094660594">De provider van <ph name="UIA_NAME" /> aanzetten.</translation>
+<translation id="7239488312666138853">Sessiegebeurtenissen voor <ph name="CLASS_TOOLS_NAME" /> rapporteren</translation>
 <translation id="7241007908714447207">Toestaan dat geïsoleerde web-app-oorsprongen vragen om verbinding te maken met smartcardlezers.</translation>
 <translation id="7241016798422122577">Gezichtsbediening op het inlogscherm aanzetten</translation>
 <translation id="7244600351241637530">Als je deze instelling aanzet, kunnen gebruikers die Telefoonhub al hebben toegestaan, recente foto's en video's die ze op hun telefoon hebben gemaakt, bekijken en downloaden via Chrome OS.
@@ -10303,15 +10275,7 @@ Dit beleid is bedoeld om bedrijven die afhankelijk zijn van het oude gedrag in d
 <translation id="7341773449551289679">Toelatingslijst voor externe opslag</translation>
 <translation id="7343004974628511824">Controles voor DNS-onderschepping uitvoeren</translation>
 <translation id="7343497214039883642">Configuratiebestand voor zakelijke printers voor apparaten</translation>
-<translation id="7344533124201531786">Stel de lijst met domeinen in waarvoor <ph name="PRODUCT_NAME" /> <ph name="PASSWORD_MANAGER_NAME" /> moet uitzetten. Dit betekent dat de workflows Opslaan en Invullen worden uitgezet, zodat wachtwoorden voor die websites niet worden opgeslagen of automatisch worden ingevuld in webformulieren.
-
-Als een domein in de lijst staat, wordt <ph name="PASSWORD_MANAGER_NAME" /> voor dat domein uitgezet.
-
-Als een domein niet in de lijst staat, is <ph name="PASSWORD_MANAGER_NAME" /> beschikbaar voor dat domein.
-
-Als je het beleid niet instelt, is <ph name="PASSWORD_MANAGER_NAME" /> beschikbaar voor alle domeinen.
-
-Ga naar https://support.google.com/chrome/a?p=url_blocklist_filter_format voor uitgebreide informatie over geldige <ph name="URL_LABEL" />-patronen.</translation>
+<translation id="7350486684289471921">RTP-headerversleuteling voor WebRTC aanzetten</translation>
 <translation id="7357148531287978404">Audio-invoer uitzetten</translation>
 <translation id="7358299261566939984">ServiceWorkerAutoPreload aanzetten</translation>
 <translation id="7358359585412734876"><ph name="LACROS_NAME" /> aanzetten</translation>
@@ -10709,6 +10673,7 @@ Ga naar https://chromeenterprise.google/policies/url-patterns voor gedetailleerd
 <translation id="7635106595080609261">Als je dit beleid toepast of niet instelt, kan Chrome dialoogvensters voor het selecteren van bestanden bekijken en kunnen gebruikers deze openen.
 
       Als je het beleid niet toepast, wordt er in plaats daarvan altijd een bericht getoond als gebruikers acties uitvoeren die een dialoogvenster voor het selecteren van bestanden aanroepen, zoals bookmarks importeren, bestanden uploaden en links opslaan. Er wordt vanuit gegaan dat de gebruiker op Annuleren heeft geklikt in het dialoogvenster voor het selecteren van bestanden.</translation>
+<translation id="7636125652726482842">RTP-headerversleuteling voor WebRTC uitzetten</translation>
 <translation id="7637522465980672147">Gezichtsbediening aanzetten</translation>
 <translation id="7638300388094655454">Google Cast</translation>
 <translation id="7638764766629234761">Systeemmeldingen toestaan</translation>
@@ -11076,7 +11041,6 @@ Als je dit beleid instelt op Het profiel labelen als School (1), wordt het label
 Dit beleid wordt overschreven door het beleid <ph name="CUSTOM_PROFILE_LABEL_POLICY_NAME" /> als dat beleid is ingesteld.</translation>
 <translation id="7853140303943875314">Automatisch inloggen voortijdig afbreken toestaan</translation>
 <translation id="7854187834842629068">Dicteren op het inlogscherm uitzetten</translation>
-<translation id="7858352166858826505">Instellingen voor lokaal basismodel van GenAI</translation>
 <translation id="7863947545897944083">Zet de toegankelijkheidsfunctie voor hoog contrast op het inlogscherm aan.
 
           Als dit beleid is ingesteld op True, staat hoog contrast altijd aan op het inlogscherm.
@@ -11378,6 +11342,13 @@ Ga naar https://support.google.com/chrome/a?p=generative_ai_settings voor meer i
 <translation id="8050080920415773384">Systeemeigen printer</translation>
 <translation id="8056237304861875584">Toestaan dat Phone Hub-taakvoortzetting wordt aangezet.</translation>
 <translation id="8056273037819805106">De inloggegevens van <ph name="PRODUCT_OS_NAME" /> worden gebruikt voor netwerkverificatie van een beheerde proxy.</translation>
+<translation id="8056285250219133363">Rapporteert gebeurtenissen voor het starten en beëindigen van <ph name="CLASS_TOOLS_NAME" />-sessies voor aangesloten gebruikers.
+
+Als je het beleid instelt op Waar, wordt een gebeurtenis gerapporteerd als een <ph name="CLASS_TOOLS_NAME" />-sessie waaraan de gebruiker als leerling deelneemt, begint en een andere gebeurtenis als deze eindigt. Elke gebeurtenis bevat de sessie-ID, de begintijd van de sessie die is geregistreerd door de <ph name="CLASS_TOOLS_NAME" />-server en de geplande sessieduur. Een eindgebeurtenis bevat ook de reden waarom de sessie is beëindigd, bijvoorbeeld omdat de docent de sessie heeft beëindigd, de geplande tijd is verstreken of de gebruiker is uitgelogd voordat de sessie is beëindigd.
+
+Als je het beleid instelt op Onwaar of niet instelt, worden gebeurtenissen in <ph name="CLASS_TOOLS_NAME" />-sessies niet gerapporteerd.
+
+Dit beleid is alleen van toepassing op gebruikers die <ph name="CLASS_TOOLS_NAME" /> hebben aangezet als leerlingen via het beleid <ph name="CLASS_MANAGEMENT_ENABLED_POLICY_NAME" />.</translation>
 <translation id="8056800559672904373">Een beheerd account moet een primair account zijn, mag geen secundaire accounts hebben en bestaande browsegegevens mogen worden geïmporteerd bij het maken van een profiel</translation>
 <translation id="8059164285174960932">URL waarbij clients met externe toegang hun verificatietoken moeten ophalen</translation>
 <translation id="8059262352692096329">Lijst met URL-patronen. Netwerkverzoeken die worden gestart vanaf websites die via overeenkomende oorsprongen worden geleverd aan het lokale apparaat, worden niet onderworpen aan <ph name="LOCAL_NETWORK_ACCESS" />-checks.
@@ -12195,7 +12166,6 @@ Als je het beleid niet instelt, kunnen gebruikers de game niet spelen op ingesch
           Als dit beleid niet is ingesteld, wordt er een standaard tijdsduur gebruikt.
 
           De beleidswaarde moet worden gespecificeerd in milliseconden.</translation>
-<translation id="8592363656632862875">Model niet downloaden</translation>
 <translation id="8592887929147817620">Als je het beleid toepast of niet instelt, kunnen gebruikers zoeken met hun camera's via <ph name="GOOGLE_LENS_PRODUCT_NAME" />. Als je het beleid niet toepast, zien gebruikers de knop <ph name="GOOGLE_LENS_PRODUCT_NAME" /> niet in het zoekvak als door de camera ondersteund zoeken via <ph name="GOOGLE_LENS_PRODUCT_NAME" /> wordt ondersteund.
 Vanaf <ph name="PRODUCT_NAME" /> 147 wordt dit beleid beëindigd. IT-beheerders kunnen <ph name="SEARCH_CONTENT_SHARING_SETTINGS_POLICY_NAME" /> gebruiken om deze functie in de toekomst te beheren.</translation>
 <translation id="859579553230883285">Zet de <ph name="PRIVACY_SANDBOX_NAME" />-instelling voor door sites voorgestelde advertenties voor je gebruikers uit.</translation>
@@ -12553,9 +12523,6 @@ Opmerking: Dit beleid heeft geen effect als DevicePowerBatteryChargingOptimizati
 <translation id="8834641112681661892">Als je het beleid instelt, wordt de maximumvertraging in milliseconden gespecificeerd tussen het ontvangen van een ongeldigverklaring van een beleid en het ophalen van het nieuwe beleid uit de apparaatbeheerservice. Geldige waarden liggen tussen 1000 (1 seconde) en 300.000 (5 minuten). Waarden buiten dit bereik worden vast ingesteld op de respectieve grenswaarde.
 
       Als je het beleid niet instelt, gebruikt <ph name="PRODUCT_NAME" /> de standaardwaarde van 10 seconden.</translation>
-<translation id="8835322836315560274">Met dit beleid bepaal je welke opdracht moet worden gebruikt om URL's te openen in een alternatieve browser. Je kunt dit beleid instellen op <ph name="INTERNET_EXPLORER_VALUE_PLACEHOLDER" />, <ph name="FIREFOX_VALUE_PLACEHOLDER" />, <ph name="SAFARI_VALUE_PLACEHOLDER" />, <ph name="OPERA_VALUE_PLACEHOLDER" />, <ph name="EDGE_VALUE_PLACEHOLDER" /> of een bestandspad. Als je dit beleid instelt op een bestandspad, wordt dat bestand als uitvoerbaar bestand gebruikt. <ph name="INTERNET_EXPLORER_VALUE_PLACEHOLDER" /> is alleen beschikbaar op <ph name="MS_WIN_NAME" />. <ph name="SAFARI_VALUE_PLACEHOLDER" /> en <ph name="EDGE_VALUE_PLACEHOLDER" /> zijn alleen beschikbaar op <ph name="MS_WIN_NAME" /> en <ph name="MAC_OS_NAME" />.
-
-      Als je het beleid niet instelt, wordt er een platformspecifieke standaard-app gebruikt: <ph name="IE_PRODUCT_NAME" /> voor <ph name="MS_WIN_NAME" /> en <ph name="SAFARI_PRODUCT_NAME" /> voor <ph name="MAC_OS_NAME" />. In <ph name="LINUX_OS_NAME" /> werkt het starten van een alternatieve browser niet.</translation>
 <translation id="8836975838488342340">Tijd dat de toegangscode geldig is (in seconden).</translation>
 <translation id="883744045558067826">Het gebruik van de Chrome Root Store is afhankelijk van het lanceringsproces van de functies.</translation>
 <translation id="8837957135252624017">Minstens 1 Chrome-tabblad open laten staan</translation>
@@ -12772,6 +12739,15 @@ Als je het beleid niet instelt, wordt browsernavigatie voorkomen als het Always-
 <translation id="8974588819713914715">Dit beleid is beëindigd en wordt niet ondersteund. Gebruik in plaats daarvan het beleid <ph name="URL_ALLOWLIST_POLICY_NAME" />.</translation>
 <translation id="8976248126101463034">Gnubby-verificatie toestaan voor hosts voor externe toegang</translation>
 <translation id="8976531594979650914">Standaardprinter van systeem gebruiken als standaard</translation>
+<translation id="8976645462271683473">Dit beleid bepaalt het inloggedrag van de browser. Je kunt instellen of de gebruiker met het eigen account kan inloggen bij <ph name="PRODUCT_NAME" /> en accountgerelateerde services kan gebruiken, zoals <ph name="PRODUCT_NAME" />-synchronisatie.
+
+      Als het beleid is ingesteld op 'Inloggen bij browser uitzetten', kan de gebruiker niet inloggen bij de browser en geen accountgebaseerde services gebruiken. Functies op browserniveau (zoals <ph name="PRODUCT_NAME" />-synchronisatie) kunnen in dit geval niet worden gebruikt en zijn niet beschikbaar. Voor <ph name="IOS_NAME" /> en <ph name="ANDROID_NAME" /> geldt dat als de gebruiker was ingelogd en het beleid niet wordt toegepast, de gebruiker meteen wordt uitgelogd. Op andere platforms wordt de gebruiker uitgelogd zodra deze <ph name="PRODUCT_NAME" /> weer gebruikt. Op alle platforms blijven de lokale profielgegevens van de gebruiker (zoals bookmarks en wachtwoorden) behouden en kan de gebruiker deze blijven gebruiken. De gebruiker kan nog steeds inloggen bij en gebruikmaken van Google-webservices zoals Gmail.
+
+      Als het beleid is ingesteld op 'Inloggen bij browser aanzetten', mag de gebruiker inloggen bij de browser. Op alle platforms behalve <ph name="IOS_NAME" /> wordt automatisch ingelogd bij de browser als de gebruiker is ingelogd bij Google-webservices zoals Gmail. Als een gebruiker wordt ingelogd bij de browser, betekent dit dat de accountgegevens van de gebruiker worden bewaard door de browser. Het betekent niet dat <ph name="PRODUCT_NAME" />-synchronisatie standaard wordt toegepast. De gebruiker moet zich afzonderlijk aanmelden voor gebruik van deze functie. Als dit beleid wordt toegepast, kan de gebruiker de instelling die inloggen bij de browser toestaat, niet uitzetten. Gebruik het beleid <ph name="SYNC_POLICY_NAME" /> om de beschikbaarheid van <ph name="PRODUCT_NAME" />-synchronisatie te beheren.
+
+      Als het beleid is ingesteld op 'Gebruikers dwingen in te loggen om de browser te gebruiken', krijgt de gebruiker een dialoogvenster voor accountselectie te zien en moet deze een account kiezen en inloggen om de browser te gebruiken. Dit zorgt ervoor dat voor beheerde accounts de aan het account gekoppelde beleidsregels worden toegepast en afgedwongen. Op <ph name="MS_WIN_NAME" />, <ph name="MAC_OS_NAME" /> en <ph name="LINUX_OS_NAME" /> wordt de standaardwaarde van <ph name="GUEST_MODE_POLICY_NAME" /> ingesteld op Uit en worden bestaande, niet-ondertekende profielen vergrendeld en ontoegankelijk nadat dit beleid is aangezet. Bekijk dit Helpcentrum-artikel voor meer informatie: https://support.google.com/chrome/?p=force_browser_signin. Op <ph name="ANDROID_NAME" /> wordt deze optie ondersteund vanaf versie 153. In eerdere versies wordt de reserveoptie 'Inloggen bij browser aanzetten' toegepast.
+
+      Als dit beleid niet is ingesteld, kan de gebruiker naar eigen inzicht via de instellingen van <ph name="PRODUCT_NAME" /> bepalen of die de optie voor inloggen bij de browser wil toepassen.</translation>
 <translation id="8977192934280677167">Toegang toestaan tot standaard zoekprovider in contextmenu</translation>
 <translation id="8979452496746546475">Voorkomen dat docenten transcripties naar leerlingen sturen</translation>
 <translation id="8983537551095611459">De lijst met extensie-ID's instellen die zijn vrijgesteld van de opschoonprocedure voor beperkte beheerde gastsessies</translation>
@@ -13161,6 +13137,13 @@ Als je dit beleid niet instelt, wordt de selectieballon voor invoermethoden stan
       Als je dit beleid niet toepast, staat <ph name="PRODUCT_NAME" /> geen nieuwe installatie van (en updates voor) dergelijke extensies toe. Dit beleid heeft geen invloed op <ph name="PRODUCT_NAME" /> 78 en hoger.
 
       Als je dit beleid niet instelt, is het beleid toegepast in <ph name="PRODUCT_NAME" /> 73 tot en met 75 en niet toegepast in <ph name="PRODUCT_NAME" /> 76 en 77.</translation>
+<translation id="93970466163985958">Als je het beleid toepast of niet instelt, wordt WPAD-optimalisatie (Web Proxy Auto-Discovery) aangezet in <ph name="PRODUCT_NAME" />.
+
+      Als je het beleid niet toepast, wordt WPAD-optimalisatie uitgezet, waardoor <ph name="PRODUCT_NAME" /> langer moet wachten op DNS-gebaseerde WPAD-servers.
+
+      Ongeacht of dit beleid is ingesteld, kan de gebruiker de instelling voor WPAD-optimalisatie niet wijzigen.
+
+      In <ph name="ANDROID_NAME" /> heeft dit beleid alleen effect als automatische proxydetectie aanstaat, bijvoorbeeld via het beleid <ph name="PROXY_SETTINGS_POLICY_NAME" />.</translation>
 <translation id="93985900824506396">3DES cipher suites worden uitgezet in TLS</translation>
 <translation id="940706688964479124">Lijst met bestandstypen die automatisch moeten worden geopend nadat ze zijn gedownload</translation>
 <translation id="942977875497446094">De browser automatisch starten bij opstarten</translation>

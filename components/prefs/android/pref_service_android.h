@@ -9,10 +9,11 @@
 
 #include <string>
 
-#include "base/android/jni_android.h"
 #include "base/component_export.h"
 #include "base/memory/raw_ptr.h"
+#include "components/prefs/android/jni_headers/PrefService_shared_jni.h"
 #include "components/prefs/prefs_export.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class PrefService;
 
@@ -26,45 +27,56 @@ class COMPONENTS_PREFS_EXPORT PrefServiceAndroid {
   ~PrefServiceAndroid();
 
   // Returns the native counterpart of a Java `PrefService`.
-  static PrefService* FromPrefServiceAndroid(
-      const base::android::JavaRef<jobject>& obj);
+  static PrefService* FromPrefServiceAndroid(jni_zero::JavaRef<jobject> obj);
 
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
 
   void ClearPref(const std::string& preference);
-  bool HasPrefPath(const std::string& preference);
-  bool GetBoolean(const std::string& preference);
+  bool HasPrefPath(const std::string& preference) const;
+  bool GetBoolean(const std::string& preference) const;
   void SetBoolean(const std::string& preference, bool value);
-  int32_t GetInteger(const std::string& preference);
+  int32_t GetInteger(const std::string& preference) const;
   void SetInteger(const std::string& preference, int32_t value);
-  double GetDouble(const std::string& preference);
+  double GetDouble(const std::string& preference) const;
   void SetDouble(const std::string& preference, double value);
-  int64_t GetLong(const std::string& preference);
+  int64_t GetLong(const std::string& preference) const;
   void SetLong(const std::string& preference, int64_t value);
-  std::string GetString(const std::string& preference);
+  std::string GetString(const std::string& preference) const;
   void SetString(const std::string& preference, const std::string& value);
-  bool IsManagedPreference(const std::string& preference);
-  bool HasRecommendation(const std::string& preference);
-  bool IsFollowingRecommendation(const std::string& preference);
-  bool IsRecommendedPreference(const std::string& preference);
-  bool IsDefaultValuePreference(const std::string& preference);
+  // Missing keys read as 0. Longs are stored with base::Int64ToValue().
+  int32_t GetDictionaryInteger(const std::string& preference,
+                               const std::string& key) const;
+  void SetDictionaryInteger(const std::string& preference,
+                            const std::string& key,
+                            int32_t value);
+  int64_t GetDictionaryLong(const std::string& preference,
+                            const std::string& key) const;
+  void SetDictionaryLong(const std::string& preference,
+                         const std::string& key,
+                         int64_t value);
+  bool IsManagedPreference(const std::string& preference) const;
+  bool HasRecommendation(const std::string& preference) const;
+  bool IsFollowingRecommendation(const std::string& preference) const;
+  bool IsRecommendedPreference(const std::string& preference) const;
+  bool IsDefaultValuePreference(const std::string& preference) const;
 
  private:
   raw_ptr<PrefService> pref_service_;
-  base::android::ScopedJavaGlobalRef<jobject> java_ref_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_ref_;
 };
 
 namespace jni_zero {
 template <>
-inline PrefService* FromJniType<PrefService*>(JNIEnv* env,
-                                              const JavaRef<jobject>& obj) {
-  return PrefServiceAndroid::FromPrefServiceAndroid(obj);
-}
+struct FromJniTrait<PrefService*, JPrefService> {
+  static PrefService* Convert(JavaRef<JPrefService> obj) {
+    return PrefServiceAndroid::FromPrefServiceAndroid(obj);
+  }
+};
 
 template <>
-COMPONENTS_PREFS_EXPORT ScopedJavaLocalRef<jobject> ToJniType<PrefService>(
-    JNIEnv* env,
-    PrefService* pref_service);
+struct COMPONENTS_PREFS_EXPORT ToJniTrait<JPrefService, PrefService*> {
+  static ScopedJavaLocalRef<JPrefService> Convert(PrefService* pref_service);
+};
 }  // namespace jni_zero
 
 #endif  // COMPONENTS_PREFS_ANDROID_PREF_SERVICE_ANDROID_H_

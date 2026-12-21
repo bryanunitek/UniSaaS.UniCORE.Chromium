@@ -9,11 +9,12 @@
 
 #include <memory>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/time/time.h"
+#include "components/embedder_support/android/util_jni/InputStreamUtil_shared_jni.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace net {
 class IOBuffer;
@@ -35,7 +36,7 @@ class InputStream {
 
   // |stream| should be an instance of the InputStream Java class.
   // |stream| can't be null.
-  explicit InputStream(const base::android::JavaRef<jobject>& stream);
+  explicit InputStream(jni_zero::JavaRef<jobject> stream);
 
   InputStream(const InputStream&) = delete;
   InputStream& operator=(const InputStream&) = delete;
@@ -43,7 +44,7 @@ class InputStream {
   virtual ~InputStream();
 
   // Gets the underlying Java object. Guaranteed non-NULL.
-  const base::android::JavaRef<jobject>& jobj() const { return jobject_; }
+  const jni_zero::JavaRef<jobject>& jobj() const { return jobject_; }
 
   // Sets |bytes_available| to the number of bytes that can be read (or skipped
   // over) from this input stream without blocking by the next caller of a
@@ -71,8 +72,8 @@ class InputStream {
   InputStream();
 
  private:
-  base::android::ScopedJavaGlobalRef<jobject> jobject_;
-  base::android::ScopedJavaGlobalRef<jbyteArray> buffer_;
+  jni_zero::ScopedJavaGlobalRef<jobject> jobject_;
+  jni_zero::ScopedJavaGlobalRef<jbyteArray> buffer_;
 
   int total_bytes_read_ = 0;
 
@@ -88,14 +89,16 @@ class InputStream {
 
 namespace jni_zero {
 template <>
-inline std::unique_ptr<embedder_support::InputStream> FromJniType(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jstream) {
-  if (!jstream) {
-    return nullptr;
+struct FromJniTrait<std::unique_ptr<embedder_support::InputStream>,
+                    JInputStream> {
+  static std::unique_ptr<embedder_support::InputStream> Convert(
+      JavaRef<JInputStream> jstream) {
+    if (!jstream) {
+      return nullptr;
+    }
+    return std::make_unique<embedder_support::InputStream>(jstream);
   }
-  return std::make_unique<embedder_support::InputStream>(jstream);
-}
+};
 }  // namespace jni_zero
 
 #endif  // COMPONENTS_EMBEDDER_SUPPORT_ANDROID_UTIL_INPUT_STREAM_H_

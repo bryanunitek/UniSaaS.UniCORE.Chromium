@@ -72,9 +72,9 @@ actor::TaskId ActorTaskHolder::EnsureTaskCreated() {
   options.flow_delegate = flow_delegate_.GetWeakPtr();
   options.allowed_schemes =
       actor::ActorKeyedService::AllowedSchemes::kRequireHttpsOrHttpOrNtp;
-  options.retain_tabs_after_act = false;
+  options.is_exclusive = false;
   task_id_ = actor_service->CreateTaskWithOptions(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTtc, session_id_),
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTtc),
       ttc_service->enterprise_policy_checker(),
       &ttc_service->actor_ui_state_manager(), std::move(options));
   CHECK(!task_id_.is_null());
@@ -106,16 +106,7 @@ void ActorTaskHolder::SetSessionId(const std::string& session_id) {
     return;
   }
   session_id_ = session_id;
-
-  actor::ActorKeyedService* actor_service =
-      actor::ActorKeyedService::Get(GetProfile());
-  CHECK(actor_service);
-  actor::ActorTask* task = actor_service->GetTask(task_id_);
-  if (!task) {
-    EnsureTaskCreated();
-  } else {
-    task->SetSourceId(session_id);
-  }
+  EnsureTaskCreated();
 
   if (auto* critical_action_service =
           critical_actions::CriticalActionFactory::GetForProfile(

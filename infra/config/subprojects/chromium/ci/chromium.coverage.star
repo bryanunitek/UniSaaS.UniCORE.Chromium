@@ -188,6 +188,7 @@ nightly_coverage_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -260,6 +261,7 @@ coverage_webview_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -327,6 +329,7 @@ nightly_coverage_builder(
         android_config = builder_config.android_config(
             config = "base_config",
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -384,15 +387,15 @@ nightly_coverage_builder(
             ),
 
             # Keep this same as android-10-x86-rel
-            "chrome_public_test_apk": targets.mixin(
-                swarming = targets.swarming(
-                    dimensions = {
-                        # use 8-core to shorten runtime
-                        "cores": "8",
-                    },
-                    shards = 75,
+            "chrome_public_test_apk": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 75,
+                    ),
                 ),
-            ),
+                # use 8-core to shorten runtime
+                "emulator-8-cores",
+            ],
             # Keep this same as android-10-x86-rel
             "components_browsertests": targets.mixin(
                 swarming = targets.swarming(
@@ -400,32 +403,32 @@ nightly_coverage_builder(
                 ),
             ),
             # Keep this same as android-10-x86-rel
-            "content_browsertests": targets.mixin(
-                args = [
-                    "--test-launcher-filter-file=../../testing/buildbot/filters/android.emulator_10_11.content_browsertests.filter",
-                ],
-                swarming = targets.swarming(
-                    dimensions = {
-                        # use 8-core to shorten runtime
-                        "cores": "8",
-                    },
-                    shards = 75,
+            "content_browsertests": [
+                targets.mixin(
+                    args = [
+                        "--test-launcher-filter-file=../../testing/buildbot/filters/android.emulator_10_11.content_browsertests.filter",
+                    ],
+                    swarming = targets.swarming(
+                        shards = 75,
+                    ),
                 ),
-            ),
+                # use 8-core to shorten runtime
+                "emulator-8-cores",
+            ],
             # Keep this same as android-10-x86-rel
             "content_shell_crash_test": targets.remove(
                 reason = "crbug.com/1084353",
             ),
             # Keep this same as android-10-x86-rel
-            "content_shell_test_apk": targets.mixin(
-                swarming = targets.swarming(
-                    dimensions = {
-                        # use 8-core to shorten runtime
-                        "cores": "8",
-                    },
-                    shards = 6,
+            "content_shell_test_apk": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 6,
+                    ),
                 ),
-            ),
+                # use 8-core to shorten runtime
+                "emulator-8-cores",
+            ],
             # Keep this same as android-10-x86-rel
             "content_unittests": targets.mixin(
                 ci_only = True,
@@ -534,6 +537,7 @@ nightly_coverage_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     # No symbols to prevent linker file too large error on
     # android_webview_unittests target.
@@ -654,6 +658,7 @@ coverage_webview_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     # No symbols to prevent linker file too large error on
     # android_webview_unittests target.
@@ -736,6 +741,7 @@ nightly_coverage_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     # No symbols to prevent linker file too large error on
     # android_webview_unittests target.
@@ -803,6 +809,7 @@ nightly_coverage_builder(
             target_platform = builder_config.target_platform.ANDROID,
         ),
         android_config = builder_config.android_config(config = "base_config"),
+        gn_check_generated = True,
     ),
     # No symbols to prevent linker file too large error on
     # android_webview_unittests target.
@@ -866,6 +873,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.FUCHSIA,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -916,8 +924,11 @@ nightly_coverage_builder(
                 ),
             ),
             "components_browsertests": targets.mixin(
+                args = [
+                    "--test-launcher-jobs=1",
+                ],
                 swarming = targets.swarming(
-                    shards = 8,
+                    shards = 20,
                 ),
             ),
             "components_unittests": targets.mixin(
@@ -1027,6 +1038,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.IOS,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1090,6 +1102,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.CHROMEOS,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1166,6 +1179,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1219,6 +1233,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.CHROMEOS,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1354,6 +1369,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.LINUX,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         args = {
@@ -1503,6 +1519,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.MAC,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -1598,6 +1615,7 @@ nightly_coverage_builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [

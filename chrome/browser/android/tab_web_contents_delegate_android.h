@@ -44,7 +44,7 @@ class TabWebContentsDelegateAndroid
       public content::WebContentsObserver {
  public:
   TabWebContentsDelegateAndroid(JNIEnv* env,
-                                const jni_zero::JavaRef<jobject>& obj,
+                                jni_zero::JavaRef<jobject> obj,
                                 content::WebContents* web_contents);
 
   TabWebContentsDelegateAndroid(const TabWebContentsDelegateAndroid&) = delete;
@@ -119,6 +119,10 @@ class TabWebContentsDelegateAndroid
       base::OnceCallback<void(content::NavigationHandle&)>
           navigation_handle_callback) override;
   bool ShouldResumeRequestsForCreatedWindow() override;
+  bool ShouldAllowRunningInsecureContent(content::WebContents* web_contents,
+                                         bool allowed_per_prefs,
+                                         const url::Origin& origin,
+                                         const GURL& resource_url) override;
   content::WebContents* AddNewContents(
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,

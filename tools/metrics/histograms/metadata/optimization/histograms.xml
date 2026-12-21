@@ -71,7 +71,6 @@ chromium-metrics-reviews@google.com.
 </variants>
 
 <variants name="LogAiDataRequestFeature">
-  <variant name="AtMemory" summary="At Memory"/>
   <variant name="BlingPrototyping" summary="Bling Prototyping"/>
   <variant name="Compose" summary="Compose"/>
   <variant name="ContextualTasksContext" summary="Contextual Tasks Context"/>
@@ -787,7 +786,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.AIPageContent.ExtractionStatus2"
-    enum="AIPageContentExtractionStatus" expires_after="2027-04-09">
+    enum="AIPageContentExtractionStatus" expires_after="2027-06-13">
   <owner>linnan@chromium.org</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -946,7 +945,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.AnnotatedPageContent.TotalNodeCount.{AIPageContentMode}"
-    units="nodes" expires_after="2027-04-11">
+    units="nodes" expires_after="2027-06-13">
   <owner>khushalsagar@chromium.org</owner>
   <owner>abigailbklein@google.com</owner>
   <owner>gklassen@chromium.org</owner>
@@ -989,7 +988,7 @@ chromium-metrics-reviews@google.com.
 <!-- LINT.ThenChange(//components/optimization_guide/content/browser/page_content_proto_util.h:PageContentMaxWordLimitForMetrics) -->
 
 <histogram name="OptimizationGuide.ApplyDecision.{OptimizationType}"
-    enum="OptimizationGuideOptimizationTypeDecision" expires_after="2027-04-14">
+    enum="OptimizationGuideOptimizationTypeDecision" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -1012,7 +1011,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="OptimizationGuide.HintCacheLevelDBStore.Status"
     enum="OptimizationGuideHintCacheLevelDBStoreStatus"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -1023,7 +1022,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.HintsFetcher.GetHintsRequest.FetchLatency.{RequestContext}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -1048,14 +1047,14 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.HintsFetcher.GetHintsRequest.HostCount.{RequestContext}"
-    units="total host count" expires_after="2026-12-21">
+    units="total host count" expires_after="2027-12-18">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
   <summary>
     Records the number of hosts selected for sending a hint request using
-    {RequestContext} of the OptmizationGuide HintsFetcher. This will be captured
-    when any hint request is initiated.
+    {RequestContext} of the OptimizationGuide HintsFetcher. This will be
+    captured when any hint request is initiated.
   </summary>
   <token key="RequestContext" variants="RequestContext"/>
 </histogram>
@@ -1112,7 +1111,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.HintsManager.ActiveTabUrlsToFetchFor"
-    units="counts" expires_after="2027-04-14">
+    units="counts" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -1151,7 +1150,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.HintsManager.RaceNavigationFetchAttemptStatus"
     enum="OptimizationGuideRaceNavigationFetchAttemptStatus"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -1225,7 +1224,8 @@ chromium-metrics-reviews@google.com.
   <token key="ModelExecutionFeature" variants="ModelExecutionFeature"/>
 </histogram>
 
-<histogram name="OptimizationGuide.ModelExecution.AndroidConfigCompatibility"
+<histogram
+    name="OptimizationGuide.ModelExecution.AndroidConfigCompatibility.{ModelExecutionFeature}"
     enum="OptimizationGuideAndroidConfigCompatibility"
     expires_after="2027-05-02">
   <owner>holte@chromium.org</owner>
@@ -1233,9 +1233,11 @@ chromium-metrics-reviews@google.com.
   <owner>feich@microsoft.com</owner>
   <summary>
     Records whether the Android solution config delivered by Component Updater
-    matches the AICore model. Recorded for each selection attempt with a
-    component config; repeated attempts can record the same result.
+    for {ModelExecutionFeature} matches the AICore model. Recorded for the first
+    comparison per feature and when the manifest snapshot ID or AICore model
+    name or version changes.
   </summary>
+  <token key="ModelExecutionFeature" variants="ModelExecutionFeature"/>
 </histogram>
 
 <histogram name="OptimizationGuide.ModelExecution.AndroidManifestLoadResult"
@@ -1319,7 +1321,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.FetchLatency2.{ModelExecutionFeature}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>arabm@google.com</owner>
   <owner>dullweber@chromium.org</owner>
   <owner>lamzin@google.com</owner>
@@ -1349,7 +1351,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceBaseModelIdleDisconnect"
-    enum="Boolean" expires_after="2027-04-14">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1387,7 +1389,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceExecuteModelResult.{ModelExecutionFeature}"
     enum="OptimizationGuideOnDeviceExecuteModelResult"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1415,7 +1417,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceFirstResponseTime.{ModelExecutionFeature}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1455,7 +1457,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.ModelExecution.OnDeviceModelCrashCount"
-    units="crashes" expires_after="2027-04-14">
+    units="crashes" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1469,7 +1471,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelEligibilityReason.{ModelExecutionFeature}"
     enum="OptimizationGuideOnDeviceModelEligibilityReason"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1481,7 +1483,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelEvictableAssetsCount"
-    units="counts" expires_after="2027-04-14">
+    units="counts" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1493,20 +1495,21 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelInstallCriteria.AtRegistration.DiskSpaceWhenNotEnoughAvailable"
-    units="GB" expires_after="2027-04-14">
+    units="GB" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
-    Records the number of GB of free disk space if it is determined that there
-    is insufficient disk space to install the on-device model at registration.
-    Recorded when the on-device model installer is registered near startup and
-    only if the device failed the disk space check.
+    Records the number of GB of free disk space when an on-device model asset
+    with AssetPriority::kBestEffort or higher demand cannot be registered for a
+    new target version due to insufficient disk space. Recorded at most once per
+    ManifestAssetManager session or sufficient-to-insufficient disk space
+    transition (including mid-session drops).
   </summary>
 </histogram>
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelInstalledAtRegistrationTime.{BaseModel}"
-    enum="Boolean" expires_after="2027-04-14">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1539,14 +1542,67 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceModelPerformanceClass"
-    enum="OnDeviceModelPerformanceClass" expires_after="2027-04-14">
+    enum="OnDeviceModelPerformanceClass" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
     Records the estimated performance class of this device based on a
-    microbenchmark. This is recorded once on startup after a delay.
+    microbenchmark or GPU blocklist/service disconnect outcome. Recorded once
+    per evaluation (typically on startup after a delay when the cached
+    classification is missing or the browser version changed). Starting in M161,
+    intentional service disconnects on non-CPU-capable devices record GPU
+    blocked or Failed to load library instead of Service Crash; starting in
+    M162, disconnects and blocked GPU responses further distinguish CPU-adapter
+    blocklist and GPU config error outcomes from GPU blocked.
   </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.ModelExecution.OnDeviceModelPerformanceClassStartupState"
+    enum="OnDeviceModelPerformanceClassStartupState" expires_after="2027-04-14">
+  <owner>cduvall@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records whether the cached on-device model performance class was reused at
+    startup or why re-evaluation was required. Recorded once when
+    PerformanceClassifier is constructed.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.ModelExecution.OnDeviceModelPerformanceClassTransition.{CachedPerformanceClass}"
+    enum="OnDeviceModelPerformanceClass" expires_after="2027-04-14">
+  <owner>cduvall@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the newly evaluated on-device model performance class when the
+    previous cached performance class in Local State prefs was
+    {CachedPerformanceClass}. Recorded each time PerformanceClassifier completes
+    an evaluation (via OnDeviceAndPerformanceInfo() or OnServiceDisconnected()),
+    including when a run-to-run downgrade on the same GPU is suppressed and does
+    not overwrite the cached pref.
+  </summary>
+<!-- LINT.IfChange(CachedPerformanceClass) -->
+
+  <token key="CachedPerformanceClass">
+    <variant name="Error" summary="Error"/>
+    <variant name="FailedToLoadLibrary" summary="FailedToLoadLibrary"/>
+    <variant name="GpuBlocked" summary="GpuBlocked"/>
+    <variant name="GpuBlockedCpuAdapter" summary="GpuBlockedCpuAdapter"/>
+    <variant name="GpuConfigError" summary="GpuConfigError"/>
+    <variant name="High" summary="High"/>
+    <variant name="Low" summary="Low"/>
+    <variant name="Medium" summary="Medium"/>
+    <variant name="ServiceCrash" summary="ServiceCrash"/>
+    <variant name="Unknown" summary="Unknown"/>
+    <variant name="VeryHigh" summary="VeryHigh"/>
+    <variant name="VeryLow" summary="VeryLow"/>
+  </token>
+<!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/performance_class.cc:SyntheticTrialGroupForPerformanceClass) -->
+
 </histogram>
 
 <histogram
@@ -1644,7 +1700,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceResponseCompleteTime.{ModelExecutionFeature}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <summary>
@@ -1657,7 +1713,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceResponseCompleteTokens.{ModelExecutionFeature}"
-    units="tokens" expires_after="2027-04-14">
+    units="tokens" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1683,7 +1739,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.OnDeviceResponseTokensTimeToNextToken.{ModelExecutionFeature}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>memmottt@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1697,7 +1753,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.Result.{ModelExecutionFeature}"
-    enum="Boolean" expires_after="2027-04-14">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>freedjm@google.com</owner>
@@ -1710,7 +1766,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecution.ServerError.{ModelExecutionFeature}"
-    enum="OptimizationGuideModelExecutionError" expires_after="2027-04-14">
+    enum="OptimizationGuideModelExecutionError" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>freedjm@google.com</owner>
@@ -1762,7 +1818,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.ModelExecutionFetcher.NetErrorCode"
-    enum="NetErrorCodes" expires_after="2027-04-14">
+    enum="NetErrorCodes" expires_after="2027-06-13">
   <owner>freedjm@google.com</owner>
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
@@ -1775,7 +1831,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.ModelExecutionFetcher.RequestStatus.{ModelExecutionFeature}"
     enum="OptimizationGuideModelExecutionFetcherRequestStatus"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>freedjm@google.com</owner>
@@ -1800,7 +1856,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.DidTimeout.{OptimizationTarget}"
-    enum="Boolean" expires_after="2027-04-14">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1813,7 +1869,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.ExecutionLatency.{OptimizationTarget}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1827,7 +1883,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.ExecutionStatus.{OptimizationTarget}"
-    enum="OptimizationGuideExecutionStatus" expires_after="2027-04-14">
+    enum="OptimizationGuideExecutionStatus" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1857,7 +1913,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.ExecutionThreadTimeMicroseconds.{OptimizationTarget}"
-    units="microseconds" expires_after="2027-04-14">
+    units="microseconds" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1871,7 +1927,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.ModelAvailableToLoad.{OptimizationTarget}"
-    enum="BooleanAvailable" expires_after="2027-04-14">
+    enum="BooleanAvailable" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1888,7 +1944,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.ModelLoadingDuration2.{OptimizationTarget}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1904,7 +1960,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelExecutor.TaskExecutionLatency.{OptimizationTarget}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1936,7 +1992,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelHandler.HandlerCreated.{OptimizationTarget}"
-    enum="BooleanCreated" expires_after="2027-04-14">
+    enum="BooleanCreated" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1949,7 +2005,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.ModelHandler.HandlerCreatedToModelAvailable.{OptimizationTarget}"
-    units="ms" expires_after="2027-04-14">
+    units="ms" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -1987,7 +2043,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="OptimizationGuide.ModelQualityLogsUploaderService.UploadStatus.{LogAiDataRequestFeature}"
     enum="OptimizationGuideModelQualityLogsUploadStatus"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>sreejakshetty@chromium.org</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -1997,6 +2053,19 @@ chromium-metrics-reviews@google.com.
     request.
   </summary>
   <token key="LogAiDataRequestFeature" variants="LogAiDataRequestFeature"/>
+</histogram>
+
+<histogram name="OptimizationGuide.OnDeviceModel.CapabilityDeletedFromSettings"
+    enum="InstalledModel" expires_after="2027-06-11">
+  <owner>wittman@chromium.org</owner>
+  <owner>msw@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <summary>
+    Records the base model deleted by the user via the per-capability delete
+    button on the On-device AI settings subpage. Recorded once per delete
+    request for a user-visible capability whose live status
+    (`OnDeviceModelControl::GetModelStatus()`) is `kReady`.
+  </summary>
 </histogram>
 
 <histogram
@@ -2019,7 +2088,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.OnDeviceModel.DetectedVram" units="MB"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>zekunjiang@google.com</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -2030,7 +2099,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.OnDeviceModel.FreeDiskSpace" units="MB"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>zekunjiang@google.com</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -2041,7 +2110,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.OnDeviceModel.InstalledModel"
-    enum="InstalledModel" expires_after="2027-04-14">
+    enum="InstalledModel" expires_after="2027-06-13">
   <owner>zekunjiang@google.com</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -2076,7 +2145,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.OnDeviceModel.ManifestBrokerInstantiated"
-    enum="Boolean" expires_after="2027-04-14">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>zekunjiang@google.com</owner>
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
@@ -2172,6 +2241,20 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="OptimizationGuide.OnDeviceModel.NoticeBubbleAction"
+    enum="OnDeviceAiNoticeBubbleAction" expires_after="2027-06-11">
+  <owner>wittman@chromium.org</owner>
+  <owner>msw@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <summary>
+    Records the user outcome for each impression of the on-device AI omnibox
+    notice bubble (Settings button, Got it button, or any non-button dismissal
+    such as Escape, close button, deactivation, tab switch, or window close).
+    Recorded exactly once per bubble shown via
+    `AIPageActionController::ShowBubble()`.
+  </summary>
+</histogram>
+
 <histogram name="OptimizationGuide.OnDeviceModel.StagingFreeDiskSpace"
     units="MB" expires_after="2027-05-20">
   <owner>zekunjiang@google.com</owner>
@@ -2196,8 +2279,44 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="OptimizationGuide.OnDeviceModel.UserSettingState{InstallExposure}"
+    enum="OnDeviceAiUserSettingState" expires_after="2027-06-11">
+  <owner>wittman@chromium.org</owner>
+  <owner>msw@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <summary>
+    Records the steady-state provenance of the On-device AI user setting
+    (`kOnDeviceAiUserSettingsEnabled`) and enterprise policy
+    (`GenAILocalFoundationalModelEnterprisePolicySettings`) for
+    {InstallExposure}. Recorded on every current-session UMA log upload via
+    `OnDeviceModelMetricsProvider::ProvideCurrentSessionData()` on desktop
+    builds with `USE_ON_DEVICE_MODEL_SERVICE`.
+  </summary>
+  <token key="InstallExposure">
+    <variant name="" summary="all desktop clients"/>
+    <variant name=".EverInstalled"
+        summary="clients that currently or previously installed an on-device
+                 model"/>
+  </token>
+</histogram>
+
+<histogram name="OptimizationGuide.OnDeviceModel.UserSettingToggled"
+    enum="OnDeviceAiUserSettingToggleAction" expires_after="2027-06-11">
+  <owner>wittman@chromium.org</owner>
+  <owner>msw@chromium.org</owner>
+  <owner>holte@chromium.org</owner>
+  <summary>
+    Records when the user toggles the On-device AI setting
+    (`kOnDeviceAiUserSettingsEnabled`) in Chrome Settings. Disable toggles are
+    split by whether an active on-device model is installed in
+    `kManifestAssetLedger` immediately before the preference is updated. Not
+    recorded for no-op writes or requests disallowed by enterprise policy.
+  </summary>
+</histogram>
+
 <histogram name="OptimizationGuide.OptimizationFilterStatus.{OptimizationType}"
-    enum="OptimizationGuideOptimizationFilterStatus" expires_after="2027-04-14">
+    enum="OptimizationGuideOptimizationFilterStatus" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -2210,7 +2329,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.OptimizationHintsComponent.MajorVersion2"
-    units="major version number" expires_after="2027-04-14">
+    units="major version number" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -2690,7 +2809,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PageContentExtraction.AutomaticOnLoad.StabilityLatency"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>alexmt@chromium.org</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -2698,6 +2817,84 @@ chromium-metrics-reviews@google.com.
     considered stable and extraction is triggered. Recorded once per automatic
     on-load extraction attempt. This metric is only recorded for cross-document
     navigations.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.CompressedSize"
+    units="KB" expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the gzip-compressed size (in KB) of a cached AnnotatedPageContent
+    proto. Recorded on a background thread pool task each time compression
+    succeeds when the PageContentExtractionCompressCache feature is enabled.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.CompressionLatency"
+    units="ms" expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the time spent serializing and gzip-compressing a cached
+    AnnotatedPageContent proto. Recorded on a background thread pool task each
+    time compression succeeds when the PageContentExtractionCompressCache
+    feature is enabled.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.CompressionRatio"
+    units="%" expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the compression ratio as compressed_size * 100 / serialized_size
+    (capped at 100%) for a cached AnnotatedPageContent proto. Recorded on a
+    background thread pool task when compression succeeds for a non-empty
+    serialized proto and the PageContentExtractionCompressCache feature is
+    enabled.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.CompressionResult"
+    enum="PageContentExtractionCachedContentCompressionResult"
+    expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the outcome of serializing and gzip-compressing a cached
+    AnnotatedPageContent proto. Recorded on a background thread pool task once
+    per compression attempt when the PageContentExtractionCompressCache feature
+    is enabled.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.DecompressionLatency"
+    units="ms" expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the time spent gzip-decompressing and parsing a compressed cached
+    AnnotatedPageContent proto. Recorded on the UI thread each time cached
+    content is inflated from its compressed form and parsing succeeds.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.PageContentExtraction.CachedContent.DecompressionResult"
+    enum="PageContentExtractionCachedContentDecompressionResult"
+    expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the outcome of gzip-decompressing and parsing a compressed cached
+    AnnotatedPageContent proto. Recorded on the UI thread each time a caller
+    reads cached content that is stored in its compressed form.
   </summary>
 </histogram>
 
@@ -3060,7 +3257,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionManager.ModelAvailableAtRegistration.{OptimizationTarget}"
-    enum="BooleanAvailable" expires_after="2027-04-14">
+    enum="BooleanAvailable" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3074,7 +3271,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionManager.ModelDeliveryEvents.{OptimizationTarget}"
-    enum="OptimizationGuideModelDeliveryEvent" expires_after="2027-04-14">
+    enum="OptimizationGuideModelDeliveryEvent" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3114,7 +3311,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelDownloadManager.DownloadSucceeded"
-    enum="BooleanSuccess" expires_after="2027-04-14">
+    enum="BooleanSuccess" expires_after="2027-06-13">
   <owner>holte@chromium.org</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3168,7 +3365,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelFetcher.GetModelsResponse.Status"
-    enum="HttpResponseCode" expires_after="2027-04-14">
+    enum="HttpResponseCode" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3182,7 +3379,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelLoadedVersion.{OptimizationTarget}"
-    units="version number" expires_after="2027-04-14">
+    units="version number" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3195,7 +3392,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelStore.ModelCount.{OptimizationTarget}"
-    units="counts" expires_after="2027-04-14">
+    units="counts" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3231,7 +3428,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelStore.TotalDirectorySize.{OptimizationTarget}"
-    units="MB" expires_after="2027-04-14">
+    units="MB" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3243,7 +3440,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PredictionModelUpdateVersion.{OptimizationTarget}"
-    units="version number" expires_after="2027-04-14">
+    units="version number" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <summary>
@@ -3254,7 +3451,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.ProcessHintsResult"
-    enum="OptimizationGuideProcessHintsResult" expires_after="2027-04-14">
+    enum="OptimizationGuideProcessHintsResult" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -3266,7 +3463,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.PushNotifications.ReceivedNotificationType"
-    enum="OptimizationType" expires_after="2027-04-14">
+    enum="OptimizationType" expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>
@@ -3278,7 +3475,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.RemoteFetchingEnabled" enum="BooleanEnabled"
-    expires_after="2027-04-14">
+    expires_after="2027-06-13">
   <owner>holte@google.com</owner>
   <owner>wittman@chromium.org</owner>
   <owner>catliu@chromium.org</owner>

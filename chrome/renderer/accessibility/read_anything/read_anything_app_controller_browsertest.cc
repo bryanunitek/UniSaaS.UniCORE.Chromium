@@ -5,6 +5,7 @@
 #include "chrome/renderer/accessibility/read_anything/read_anything_app_controller.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
@@ -118,6 +120,10 @@ class MockReadAnythingUntrustedPageHandler
   MOCK_METHOD(void, OnFontSizeChange, (double font_size), (override));
   MOCK_METHOD(void, OnLinksEnabledChanged, (bool enabled), (override));
   MOCK_METHOD(void, OnTranslationRequested, (), (override));
+  MOCK_METHOD(void,
+              CanManuallyTranslate,
+              (CanManuallyTranslateCallback callback),
+              (override));
   MOCK_METHOD(void, OnSendFeedback, (), (override));
   MOCK_METHOD(void, OnImagesEnabledChanged, (bool enabled), (override));
   MOCK_METHOD(void, OnSpeechRateChange, (double rate), (override));
@@ -415,6 +421,12 @@ class ReadAnythingAppControllerTest : public ChromeRenderViewTest {
   ui::AXTreeID tree_id_;
   raw_ptr<MockAXTreeDistiller> distiller_ = nullptr;
   testing::StrictMock<MockReadAnythingUntrustedPageHandler> page_handler_;
+  // TODO(crbug.com/571979322): Migrate these tests off the legacy `distiller_`
+  // hook and remove this override once kReadAnythingDistillerRefactor is
+  // removed.
+  base::test::ScopedFeatureList distiller_refactor_feature_list_{
+      /*enabled_features=*/{},
+      /*disabled_features=*/{features::kReadAnythingDistillerRefactor}};
   base::test::ScopedFeatureList scoped_feature_list_;
 
   // ReadAnythingAppController constructor and destructor are protected so
@@ -655,6 +667,72 @@ TEST_F(ReadAnythingAppControllerTest,
 }
 
 TEST_F(ReadAnythingAppControllerTest,
+       OnReadingModeShownAndHidden_NotifiesSetIsShown) {
+  ExecuteJavaScriptForTests(
+      "var isShownCalls = [];"
+      "chrome.readingMode.setIsShown = (shown) => { isShownCalls.push(shown); "
+      "};");
+
+  // Backgrounding a side-panel tab hides Reading Mode while keeping kSidePanel.
+  EXPECT_CALL(page_handler_, AckReadingModeHidden());
+  controller().OnReadingModeHidden(
+      /*tab_active=*/false,
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
+  controller().OnReadingModeShown(
+      read_anything::mojom::ReadAnythingOpenTrigger::kAppMenu,
+      read_anything::mojom::ReadAnythingWebUiOwner::kSidePanel);
+
+  int call_count = 0;
+  EXPECT_TRUE(
+      ExecuteJavaScriptAndReturnIntValue(u"isShownCalls.length", &call_count));
+  EXPECT_EQ(2, call_count);
+  int first_call = 1;
+  EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"isShownCalls[0] ? 1 : 0",
+                                                 &first_call));
+  EXPECT_EQ(0, first_call);
+  int second_call = 0;
+  EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"isShownCalls[1] ? 1 : 0",
+                                                 &second_call));
+  EXPECT_EQ(1, second_call);
+}
+
+TEST_F(ReadAnythingAppControllerTest, OnTabWillDetach_NotifiesSetIsShownFalse) {
+  ExecuteJavaScriptForTests(
+      "var isShownCalls = [];"
+      "chrome.readingMode.setIsShown = (shown) => { isShownCalls.push(shown); "
+      "};");
+
+  controller().OnTabWillDetach();
+
+  int call_count = 0;
+  EXPECT_TRUE(
+      ExecuteJavaScriptAndReturnIntValue(u"isShownCalls.length", &call_count));
+  EXPECT_EQ(1, call_count);
+  int first_call = 1;
+  EXPECT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"isShownCalls[0] ? 1 : 0",
+                                                 &first_call));
+  EXPECT_EQ(0, first_call);
+}
+
+TEST_F(ReadAnythingAppControllerTest,
+       OnPresentationTransitioned_DoesNotNotifySetIsShown) {
+  ExecuteJavaScriptForTests(
+      "var isShownCalls = [];"
+      "chrome.readingMode.setIsShown = (shown) => { isShownCalls.push(shown); "
+      "};");
+
+  controller().OnPresentationTransitioned(
+      read_anything::mojom::ReadAnythingOpenTrigger::
+          kReadAnythingTogglePresentationButton,
+      read_anything::mojom::ReadAnythingWebUiOwner::kImmersiveOverlay);
+
+  int call_count = 0;
+  EXPECT_TRUE(
+      ExecuteJavaScriptAndReturnIntValue(u"isShownCalls.length", &call_count));
+  EXPECT_EQ(0, call_count);
+}
+
+TEST_F(ReadAnythingAppControllerTest,
        OnReadingModeShown_ListenTrigger_ExecutesSetPlayOnOpen) {
   ExecuteJavaScriptForTests(
       "var setPlayOnOpenCalledCount = 0;"
@@ -889,6 +967,53 @@ TEST_F(ReadAnythingAppControllerTest,
   EXPECT_EQ(0, is_content_translated);
 }
 
+// TODO(crbug.com/597333580): Re-enable once `base::test::RunUntil` under
+// `MOCK_TIME` no longer times out on ASan builds.
+#if defined(ADDRESS_SANITIZER)
+#define MAYBE_RequestCanTranslate_ExecutesOnCanTranslateChanged \
+  DISABLED_RequestCanTranslate_ExecutesOnCanTranslateChanged
+#else
+#define MAYBE_RequestCanTranslate_ExecutesOnCanTranslateChanged \
+  RequestCanTranslate_ExecutesOnCanTranslateChanged
+#endif
+TEST_F(ReadAnythingAppControllerTest,
+       MAYBE_RequestCanTranslate_ExecutesOnCanTranslateChanged) {
+  EnableReadAnythingTranslation();
+  ExecuteJavaScriptForTests(
+      "var onCanTranslateChangedCalledCount = 0;"
+      "var lastCanTranslateArg = -1;"
+      "chrome.readingMode.onCanTranslateChanged = (canTranslate) => {"
+      "  onCanTranslateChangedCalledCount++;"
+      "  lastCanTranslateArg = canTranslate ? 1 : 0;"
+      "};");
+  int called_count = 0;
+  int last_arg = -1;
+
+  EXPECT_CALL(page_handler_, CanManuallyTranslate)
+      .WillOnce(base::test::RunOnceCallback<0>(true));
+  controller().RequestCanTranslate();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return ExecuteJavaScriptAndReturnIntValue(
+               u"onCanTranslateChangedCalledCount", &called_count) &&
+           called_count == 1;
+  }));
+  EXPECT_TRUE(
+      ExecuteJavaScriptAndReturnIntValue(u"lastCanTranslateArg", &last_arg));
+  EXPECT_EQ(1, last_arg);
+
+  EXPECT_CALL(page_handler_, CanManuallyTranslate)
+      .WillOnce(base::test::RunOnceCallback<0>(false));
+  controller().RequestCanTranslate();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return ExecuteJavaScriptAndReturnIntValue(
+               u"onCanTranslateChangedCalledCount", &called_count) &&
+           called_count == 2;
+  }));
+  EXPECT_TRUE(
+      ExecuteJavaScriptAndReturnIntValue(u"lastCanTranslateArg", &last_arg));
+  EXPECT_EQ(0, last_arg);
+}
+
 TEST_F(ReadAnythingAppControllerTest,
        OnTranslationFailed_WhileAwaiting_NotifiesFailureOnce) {
   base::test::ScopedFeatureList feature_list(translate::kEnableTranslatePdf);
@@ -1073,22 +1198,24 @@ TEST_F(ReadAnythingAppControllerTest, OnSendFeedback_ExposedToJavaScript) {
 class ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest
     : public ReadAnythingAppControllerTest {
  public:
-  ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest() {
-    scoped_feature_list_.InitAndEnableFeature(
-        features::kReadAnythingReadAloudExperimentalPlaybackUi);
+  explicit ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest(
+      std::vector<base::test::FeatureRef> enabled_features =
+          {features::kReadAnythingReadAloudExperimentalPlaybackUi},
+      std::vector<base::test::FeatureRef> disabled_features = {
+          features::kReadAnythingAiPlaybackFeedbackOther}) {
+    scoped_feature_list_.InitWithFeatures(enabled_features, disabled_features);
   }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest,
        SendAiPlaybackFeedback_ForwardsMappedNegativeReasons) {
+  // Other free-text is stripped while kReadAnythingAiPlaybackFeedbackOther is
+  // disabled by default.
   auto expected = read_anything::mojom::AiPlaybackFeedback::NewNegative(
       read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New(
           /*not_factually_correct=*/true, /*bad_voice=*/true,
           /*not_engaging=*/true, /*offensive_content=*/true,
-          /*technical_issue=*/true));
+          /*technical_issue=*/true, /*other_text=*/std::nullopt));
   EXPECT_CALL(page_handler_,
               OnAiPlaybackFeedback(testing::Eq(std::ref(expected))))
       .Times(1);
@@ -1097,7 +1224,8 @@ TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest,
       "chrome.readingMode.sendAiPlaybackFeedback("
       "  false,"
       "  ['not-factually-correct', 'bad-voice', 'bad-voice', 'not-engaging',"
-      "   'offensive-content', 'technical-issue', 'unknown-key']);");
+      "   'offensive-content', 'technical-issue', 'unknown-key'],"
+      "  '  Needs clearer\\0 pacing  ');");
   page_handler_.FlushForTesting();
 }
 
@@ -1105,9 +1233,71 @@ TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest,
        SendAiPlaybackFeedback_IgnoresEmptyOrUnknownNegativeReasons) {
   EXPECT_CALL(page_handler_, OnAiPlaybackFeedback).Times(0);
   ExecuteJavaScriptForTests(
-      "chrome.readingMode.sendAiPlaybackFeedback(false, []);");
+      "chrome.readingMode.sendAiPlaybackFeedback(false, [], '');");
   ExecuteJavaScriptForTests(
-      "chrome.readingMode.sendAiPlaybackFeedback(false, ['unknown-key']);");
+      "chrome.readingMode.sendAiPlaybackFeedback(false, ['unknown-key'], '');");
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback(false, [], 'text');");
+  page_handler_.FlushForTesting();
+}
+
+class ReadAnythingAppControllerAiPlaybackFeedbackOtherEnabledTest
+    : public ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest {
+ public:
+  ReadAnythingAppControllerAiPlaybackFeedbackOtherEnabledTest()
+      : ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest(
+            {features::kReadAnythingReadAloudExperimentalPlaybackUi,
+             features::kReadAnythingAiPlaybackFeedbackOther},
+            /*disabled_features=*/{}) {}
+};
+
+TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackOtherEnabledTest,
+       SendAiPlaybackFeedback_ForwardsSanitizedOtherText) {
+  auto expected_sanitized =
+      read_anything::mojom::AiPlaybackFeedback::NewNegative(
+          read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New(
+              /*not_factually_correct=*/false, /*bad_voice=*/false,
+              /*not_engaging=*/false, /*offensive_content=*/false,
+              /*technical_issue=*/false,
+              /*other_text=*/"Needs \xEF\xBF\xBE clearer pacing"));
+  auto expected_surrogate =
+      read_anything::mojom::AiPlaybackFeedback::NewNegative(
+          read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New(
+              /*not_factually_correct=*/false, /*bad_voice=*/false,
+              /*not_engaging=*/false, /*offensive_content=*/false,
+              /*technical_issue=*/false,
+              /*other_text=*/"\xEF\xBF\xBD"));
+  auto expected_truncated =
+      read_anything::mojom::AiPlaybackFeedback::NewNegative(
+          read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New(
+              /*not_factually_correct=*/false, /*bad_voice=*/false,
+              /*not_engaging=*/false, /*offensive_content=*/false,
+              /*technical_issue=*/false,
+              /*other_text=*/
+              std::string(kMaxAiPlaybackFeedbackOtherTextBytes, 'a')));
+  EXPECT_CALL(page_handler_,
+              OnAiPlaybackFeedback(testing::Eq(std::ref(expected_sanitized))))
+      .Times(1);
+  EXPECT_CALL(page_handler_,
+              OnAiPlaybackFeedback(testing::Eq(std::ref(expected_surrogate))))
+      .Times(1);
+  EXPECT_CALL(page_handler_,
+              OnAiPlaybackFeedback(testing::Eq(std::ref(expected_truncated))))
+      .Times(1);
+
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback("
+      "  false, [], '  Needs \\uFFFE clearer\\0 pacing  ');");
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback(false, [], '   ');");
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback(false, [], '  \\0  ');");
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback(false, [], '\\uD800');");
+  ExecuteJavaScriptForTests(
+      "chrome.readingMode.sendAiPlaybackFeedback("
+      "  false, [], 'a'.repeat(" +
+      base::NumberToString(kMaxAiPlaybackFeedbackOtherTextBytes + 100) + "));");
   page_handler_.FlushForTesting();
 }
 
@@ -1118,7 +1308,8 @@ TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackEnabledTest,
               OnAiPlaybackFeedback(testing::Eq(std::ref(expected))))
       .Times(1);
   ExecuteJavaScriptForTests(
-      "chrome.readingMode.sendAiPlaybackFeedback(true, ['bad-voice']);");
+      "chrome.readingMode.sendAiPlaybackFeedback(true, ['bad-voice'], "
+      "'text');");
   page_handler_.FlushForTesting();
 }
 
@@ -1139,8 +1330,8 @@ TEST_F(ReadAnythingAppControllerAiPlaybackFeedbackDisabledTest,
   EXPECT_CALL(page_handler_, OnAiPlaybackFeedback).Times(0);
 
   ExecuteJavaScriptForTests(
-      "chrome.readingMode.sendAiPlaybackFeedback(true, []);");
+      "chrome.readingMode.sendAiPlaybackFeedback(true, [], '');");
   ExecuteJavaScriptForTests(
-      "chrome.readingMode.sendAiPlaybackFeedback(false, ['bad-voice']);");
+      "chrome.readingMode.sendAiPlaybackFeedback(false, ['bad-voice'], '');");
   page_handler_.FlushForTesting();
 }

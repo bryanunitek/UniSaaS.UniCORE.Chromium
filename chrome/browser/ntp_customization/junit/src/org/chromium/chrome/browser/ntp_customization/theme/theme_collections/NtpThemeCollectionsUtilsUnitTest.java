@@ -31,17 +31,20 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.chrome.browser.ntp_customization.R;
 
 /** Unit tests for {@link NtpThemeCollectionsUtils}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class NtpThemeCollectionsUtilsUnitTest {
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private GridLayoutManager mGridLayoutManager;
     @Mock private Callback<Configuration> mMockConfigurationCallback;
@@ -111,36 +114,24 @@ public class NtpThemeCollectionsUtilsUnitTest {
 
         // 1. Not shown, should do nothing.
         recyclerView.setVisibility(View.INVISIBLE);
-        recyclerView.measure(
-                View.MeasureSpec.makeMeasureSpec(410, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
-        recyclerView.layout(0, 0, 410, 800);
+        RobolectricUtil.measureAndLayout(recyclerView, 410, 800);
         viewTreeObserver.dispatchOnGlobalLayout();
 
         // 2. Shown but width is 0, should do nothing.
         recyclerView.setVisibility(View.VISIBLE);
-        recyclerView.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
-        recyclerView.layout(0, 0, 0, 800);
+        RobolectricUtil.measureAndLayout(recyclerView, 0, 800);
         viewTreeObserver.dispatchOnGlobalLayout();
 
         // At this point, no update should have happened.
         verify(layoutManagerSpy, never()).setSpanCount(anyInt());
 
         // 3. Shown and has width, should update span count and remove listener.
-        recyclerView.measure(
-                View.MeasureSpec.makeMeasureSpec(410, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
-        recyclerView.layout(0, 0, 410, 800);
+        RobolectricUtil.measureAndLayout(recyclerView, 410, 800);
         viewTreeObserver.dispatchOnGlobalLayout();
         verify(layoutManagerSpy).setSpanCount(3);
 
         // 4. The listener was removed, so further layouts should not update the span count.
-        recyclerView.measure(
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
-        recyclerView.layout(0, 0, 800, 800);
+        RobolectricUtil.measureAndLayout(recyclerView, 800, 800);
         viewTreeObserver.dispatchOnGlobalLayout();
         verify(layoutManagerSpy, never()).setSpanCount(5);
     }

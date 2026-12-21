@@ -5,23 +5,29 @@
 #include "components/zucchini/reloc_elf.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
+#include "base/check.h"
 #include "base/logging.h"
 #include "base/memory/raw_ref.h"
+#include "base/numerics/safe_conversions.h"
+#include "components/zucchini/address_translator.h"
 #include "components/zucchini/algorithm.h"
 #include "components/zucchini/buffer_view.h"
 #include "components/zucchini/image_utils.h"
+#include "components/zucchini/type_elf.h"
 
 namespace zucchini {
 
 namespace {
 
-// Returns whether `offset` lies before the start of `section`.
-bool IsBeforeSection(offset_t offset, const SectionDimensionsElf& section) {
-  return offset < section.region.offset;
+// Returns the file offset where `section` starts.
+size_t SectionStart(const SectionDimensionsElf& section) {
+  return section.region.offset;
 }
 
 }  // namespace
@@ -39,16 +45,13 @@ bool SectionDimensionsElf::SortsBefore(const SectionDimensionsElf& a,
 void SectionDimensionsElf::ResolveOverlaps(
     std::vector<SectionDimensionsElf>* sorted_dims) {
   size_t hi = 0;
-  auto it = std::remove_if(
-      sorted_dims->begin(), sorted_dims->end(),
-      [&](const SectionDimensionsElf& v) {
-        if (v.region.size > 0 && v.region.lo() >= hi) {  // Keep if good.
-          hi = v.region.hi();
-          return false;
-        }
-        return true;
-      });
-  sorted_dims->erase(it, sorted_dims->end());
+  std::erase_if(*sorted_dims, [&](const SectionDimensionsElf& v) {
+    if (v.region.size > 0 && v.region.lo() >= hi) {  // Keep if good.
+      hi = v.region.hi();
+      return false;
+    }
+    return true;
+  });
 }
 
 /******** RelocReaderElf ********/
@@ -70,9 +73,8 @@ RelocReaderElf::RelocReaderElf(
   DCHECK(bitness_ == kBit32 || bitness_ == kBit64);
 
   // Find the relocation section at or right before |lo|.
-  cur_section_dimensions_ =
-      std::upper_bound(reloc_section_dimensions_->begin(),
-                       reloc_section_dimensions_->end(), lo, IsBeforeSection);
+  cur_section_dimensions_ = std::ranges::upper_bound(*reloc_section_dimensions_,
+                                                     lo, {}, SectionStart);
   if (cur_section_dimensions_ != reloc_section_dimensions_->begin()) {
     --cur_section_dimensions_;
   }
@@ -94,9 +96,8 @@ RelocReaderElf::RelocReaderElf(
         AlignCeil<offset_t>(lo - cursor_, cur_section_dimensions_->entry_size);
   }
 
-  auto end_section =
-      std::upper_bound(reloc_section_dimensions_->begin(),
-                       reloc_section_dimensions_->end(), hi_, IsBeforeSection);
+  auto end_section = std::ranges::upper_bound(*reloc_section_dimensions_, hi_,
+                                              {}, SectionStart);
   if (end_section != reloc_section_dimensions_->begin()) {
     --end_section;
     if (hi_ - end_section->region.offset < end_section->region.size) {

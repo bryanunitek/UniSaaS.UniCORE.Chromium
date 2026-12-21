@@ -546,6 +546,13 @@ Not: Bu politika yalnızca site ayarları kullanıcı arayüzünden manuel silme
 <translation id="1392703142209771447">Yazıcı kimliğiyle eşleşecek normal ifade.</translation>
 <translation id="1393485621820363363">Etkinleştirilmiş kurumsal cihaz yazıcıları</translation>
 <translation id="1395505489889158859">Kullanıcı adını ve dosya adını yerel yazıcılara göndermeyi etkinleştir</translation>
+<translation id="1395535539622745621">Tarayıcının dinamik olarak dolduracağı yer tutucular içerebilen başlık değeri:
+
+* "${profile_id}": Cihazdaki ilgili tarayıcı profilini temsil eden (tarayıcının profil kimliği hizmeti tarafından oluşturulan) sabit ve benzersiz bir tanımlayıcıyla doldurulur.
+
+* "${accept_language}": Tarayıcının mevcut tercih edilen dilleriyle doldurulur.
+
+* "${is_isolated_mode}": İstek kurumsal İzole Mod profilinden geliyorsa "doğru", aksi takdirde "yanlış" değerini alır. 161 sürümünden itibaren kullanılabilir.</translation>
 <translation id="1395988776118675626">Kerberos için "Şifreyi hatırla" özelliğini etkinleştir</translation>
 <translation id="1396119629372155901">ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes özelliği devre dışı</translation>
 <translation id="1397855852561539316">Arama önerileri için varsayılan arama sağlayıcı URL'si</translation>
@@ -679,6 +686,7 @@ Bu politika, 0'dan büyük ve 2147483647'den küçük bir değere ayarlanırsa c
 
 Sürüm sabitleme (<ph name="DEVICE_TARGET_VERSION_PREFIX_POLICY" />), güncellemeleri devre dışı bırakma (<ph name="DEVICE_AUTO_UPDATE_DISABLED_POLICY" />) veya sürüm kanalı ayarları (<ph name="DEVICE_RELEASE_CHANNEL_POLICY" />) gibi diğer cihaz güncelleme ayarlarının, burada bir hedef tarih ayarlanmış olsa bile cihazın taşıma işlemini başlatmak için gerekli güncellemeleri almasını engelleyebileceğini unutmayın. Politikanın sürekli yayınlanması amaçlanmıştır. Değeri, cihaz güncelleme politikalarının işlenmesini etkileyebileceğinden, ayarlanmamış olması Google varsayılanına karşılık gelir.</translation>
 <translation id="1447252610864877219">Gemini uygulamasının, web sayfalarında işlem yapmasına izin ver.</translation>
+<translation id="1448532609997015362">WebRTC için RTP başlık şifrelemesini (cryptex) etkinleştir</translation>
 <translation id="1449083855104537880">Politikayı True (Doğru) değerine ayarlamak, erişilebilirlik seçeneklerini sistem tepsisi menüsünde görüntüler. Politikayı False (Yanlış) değerine ayarlarsanız seçenekler menüde görünmez.
 
       Bu politikayı ayarlarsanız kullanıcılar değiştiremez. Ayarlanmazsa erişebilirlik seçenekleri menüde görünmez, ancak kullanıcılar bunları, Ayarlar sayfası aracılığıyla görünür hale getirebilir.
@@ -793,6 +801,7 @@ Bu politika ayarlanmazsa Emoji Seçici normal kullanıcı hesapları için etkin
       Bu politika kullanımdan kaldırıldı, bunun yerine lütfen <ph name="DEVICE_PRINTERS_POLICY_NAME" /> politikasını kullanın.</translation>
 <translation id="1509692106376861764">Bu politika, <ph name="PRODUCT_NAME" /> Sürüm 29 itibariyle kullanımdan kaldırılmıştır.</translation>
 <translation id="1509839615768187049">Yerleşik DNS istemcisini her zaman kullan</translation>
+<translation id="1511498704766927420"><ph name="CLASS_TOOLS_NAME" /> oturum etkinliklerini raporlama</translation>
 <translation id="1514888685242892912"><ph name="PRODUCT_NAME" /> ürününü etkinleştirin</translation>
 <translation id="1514959848081381646">Bu politika, adres çubuğundaki ve Yeni Sekme sayfası arama kutusundaki Google AI Modu entegrasyonlarını kontrol eder.
 
@@ -1131,6 +1140,11 @@ Bu politikanın desteği, <ph name="PRODUCT_NAME" /> 147 sürümünden itibaren 
 
 Politika, Yanlış değerine ayarlanır veya ayarlanmadan bırakılırsa hiçbir etkinliği yakalanmaz.</translation>
 <translation id="1692990221685273468">Yerleşik sertifika doğrulayıcının, platform güven deposundan yüklenen güven bağlantıları için kodlanmış kısıtlamalar uygulayıp uygulamayacağını belirler.</translation>
+<translation id="1693129170415062132">Bu politika <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_ENABLED" /> (1 değeri) olarak ayarlanırsa <ph name="PRODUCT_NAME" />, yönetilen bir tarayıcı oturumu için cihaz yönetim sunucusundan istemci sertifikası ister. Bu sertifika, örneğin mTLS bağlantılarında kullanılabilir.
+
+Bu politika <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_BROWSER_DISABLED" /> (0 değeri) olarak ayarlanırsa veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" />, istemci sertifikası istemez. Bir tarayıcının yönetilen istemci sertifikasının temel hazırlığı daha önce yapılmışsa bu politikanın daha önce etkinleştirilmesi nedeniyle sertifika silinmez ancak mTLS bağlantılarında kullanılamaz ve süresi dolduğunda yenilenmez.
+
+Tarayıcının yönetilen istemci sertifikası, <ph name="PRODUCT_NAME" /> 161 sürümünden itibaren Gizli modda veya Misafir Modu'nda kullanılamaz.</translation>
 <translation id="169467210981344373">Genel kapsamlı HTTP kimlik doğrulama önbelleğini devre dışı bırak</translation>
 <translation id="1696501581280568361">Profil ayırmayı önerir</translation>
 <translation id="1698810555265314018"><ph name="PRODUCT_NAME" />, pikselleştirme ile PDF yazdırdığında yazdırılan resmin çözünürlüğünü kontrol eder.
@@ -1299,19 +1313,8 @@ Değerden bağımsız olarak kullanıcılar, kurumsal profil oluştururken mevcu
 
 Kurumsal profil ayrımının katı bir şekilde zorunlu tutulması ya da ilgili verilerin halihazırda yönetilen bir profilden gelmesi halinde, mevcut tarama verilerini saklama seçeneği sunulmaz ve bu politika etkili olmaz.
 </translation>
-<translation id="1795105105645381965">
-      Politika, Etkin (Doğru) değerine ayarlanırsa <ph name="PRODUCT_NAME" />, yönetilmeyen cihazlarda cihaz sinyallerini paylaşmadan önce yönetilen kullanıcıların iznini isteyerek erişim elde edebilir.
-
-      Politika, Devre Dışı (Yanlış) değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" />, cihaz sinyallerini toplayamaz.
-
-      Cihaz sinyalleri arasında örneğin işletim sistemi bilgileri, kayıt defteri, dosya durumu gibi cihaz sinyalleri bulunur.</translation>
 <translation id="1797233582739332495">Kullanıcıya yeniden başlatmanın gerektiğini belirten yinelenen bir istem gösterme</translation>
 <translation id="1798559516913615713">GPO önbellek ömrü</translation>
-<translation id="180130467244315277">Bu politika, yöneticilerin <ph name="PRODUCT_NAME" /> ürününün ayarlarında tercih edilen dillerin sıralamasını yapılandırmalarına olanak tanır.
-
-      Listenin sırası, chrome://settings/languages adresindeki "Dilleri tercihinize göre sıralayın" bölümün altındaki liste ile aynı sırada görünür. Kullanıcılar, politika tarafından ayarlanan dilleri kaldıramaz veya sırasını değiştiremezler ancak politika tarafından ayarlanan dillerin altında yeni diller ekleyebilirler. Diğer politikalar tarafından uygulanmadığı sürece kullanıcılar ayrıca, tarayıcının hem kullanıcı arayüzü hem de çeviri/yazım denetimi ayarları üzerinde tam kontrol sahibi olurlar.
-
-      Politikanın ayarlanmadan bırakılması, kullanıcıların tercih edilen diller listesinin tamamını manipüle etmelerine olanak tanır.</translation>
 <translation id="1803646570632580723">Başlatıcıda gösterilecek sabitlenmiş uygulamalar listesi</translation>
 <translation id="180432221123109556">Gelişmiş JavaScript optimizasyonlarının etkinleştirildiği siteleri belirten site URL kalıplarının listesini oluşturmanıza olanak tanır.
 
@@ -1828,15 +1831,6 @@ Politika ayarlanmadan bırakılırsa davranışı <ph name="GEN_AI_DEFAULT_SETTI
 
       Politika etkinleştirilirse veya ayarlanmadan bırakılırsa Bil bakalım tanımı etkinleştirilir.
       Politika devre dışı bırakılırsa Bil bakalım tanımı devre dışı bırakılır.</translation>
-<translation id="2095778788783569758">İndirildiğinde otomatik olarak açılması gereken dosya türleri listesidir. Dosya türü listelenirken baştaki ayırıcının eklenmemesi gerektiğinden, ".txt" yerine "txt" yazın.
-
-Otomatik olarak açılması gereken türdeki dosyalar, yine de etkinleştirilmiş güvenli tarama kontrollerine tabidir ve bu kontrollerden geçmezse açılmaz.
-
-Bu politika ayarlanmazsa yalnızca kullanıcının otomatik olarak açılmasını zaten belirttiği dosya türleri indirildiğinde otomatik olarak açılır.
-
-<ph name="MS_WIN_NAME" /> işletim sisteminde bu politika yalnızca bir <ph name="MS_AD_NAME" /> veya <ph name="MS_AAD_NAME" /> alan adına katılmış ya da <ph name="CHROME_ENTERPRISE_CORE_NAME" /> öğesine kaydolmuş örneklerde kullanılabilir.
-
-<ph name="MAC_OS_NAME" /> işletim sisteminde bu politika yalnızca MDM ile çalışan, MCX aracılığıyla bir alan adına katılmış veya <ph name="CHROME_ENTERPRISE_CORE_NAME" /> öğesine kaydolmuş örneklerde kullanılabilir.</translation>
 <translation id="209586405398070749">Mevcut ürün kanalı</translation>
 <translation id="2096932573113293941">Yetkilendirme gerektiren eklentileri çalıştırmak için kullanıcıdan izin iste</translation>
 <translation id="2098658257603918882">Kullanım ve kilitlenme ile ilgili verilerin raporlanmasını etkinleştir</translation>
@@ -1934,11 +1928,6 @@ Bu politika ayarlanmadan bırakılırsa, yönetilen cihazlar için DNS-over-HTTP
 
       Politika, Yanlış değerine ayarlanırsa daha önce çöp kutusunda bulunan dosyalar, gizli dosyalar gösterilerek ve Dosyalarım veya İndirilenler bölümünde .çöp kutusu dizini bulunarak kullanılabilir olmaya devam eder.</translation>
 <translation id="215891883000260452">Belirli kaynaklar için WebRTC teşhis günlüklerinin toplanmasını etkinleştir</translation>
-<translation id="2159092270572925582">Engellenebilir (ör. etkin) karma içeriği (ör. HTTPS sitelerindeki HTTP içeriği) görüntülemesine izin verilen sitelerin belirtildiği ve isteğe bağlı olarak engellenebilir karma içerik yükseltmelerinin devre dışı bırakılacağı bir URL kalıpları listesini ayarlamanıza olanak tanır.
-
-          Bu politika ayarlanmadan bırakılırsa engellenebilir karma içerik engellenir ve isteğe bağlı olarak engellenebilir karma içerik yükseltilir, ayrıca kullanıcıların belirli sitelerde buna izin vermek üzere istisnalar ayarlamasına izin verilir.
-
-          Geçerli URL kalıpları hakkında ayrıntılı bilgi için https://chromeenterprise.google/policies/url-patterns adresine bakabilirsiniz. Joker karakterlere (<ph name="WILDCARD_VALUE" />) izin verilir.</translation>
 <translation id="2159486052528894673">Kullanıcı bulut politikalarının, makine bulut politikalarını geçersiz kılmasına izin ver.</translation>
 <translation id="2160170953213468208">Bu politika etkinleştirildiğinde, normalde <ph name="BASIC_EDITOR_NAME" /> tarafından işlenen MIME türüne sahip Office dokümanlarına gitmeye zorlayarak dosyayı indirir.
 
@@ -3013,6 +3002,17 @@ Politika, Devre dışı değerine ayarlanır veya ayarlanmadan bırakılırsa ku
       Bu politika ayarlanmadığında veya doğru değerine ayarlandığında PDF görüntüleyici PDF'lere not ekleyebilir.
 
       Bu politika yanlış değerine ayarlandığında PDF görüntüleyici PDF'lere not ekleyemez.</translation>
+<translation id="2768760584140302840">Bu politika, yönetilen bir hesap, içerik alanında oturum açtıktan sonra oluşturulmuş yönetilen profile kullanıcıların mevcut tarama verilerini taşımalarına izin verilip verilmediğini kontrol eder.
+
+Bu politika ayarlanmazsa veya <ph name="USER_OPTIN_DATA_ENUM_NAME" /> değerine ayarlanırsa kullanıcı, mevcut tarama verilerini yönetilen profile taşıyıp taşımayacağını seçebilir. Profil oluşturma iletişim kutusunda onay kutusu görünür ve varsayılan olarak kutunun işareti kaldırılmıştır.
+
+Bu politika, <ph name="USER_OPTOUT_DATA_ENUM_NAME" /> değerine (değer 2) ayarlanırsa kullanıcı, mevcut tarama verilerini yönetilen profile taşıyıp taşımayacağını seçebilir. Profil oluşturma iletişim kutusunda onay kutusu görünür ve varsayılan olarak işaretlidir. Bu seçeneğe yalnızca yönetilen cihazlarda izin verilir ve seçenek yalnızca makine düzeyinde yapılandırıldığında geçerli olur. Oturum açan hesap için kullanıcı düzeyinde yapılandırılmasının etkisi yoktur.
+
+Bu politika, <ph name="USER_ALWAYS_SEPARATE_DATA_ENUM_NAME" /> değerine (değer 3) ayarlanırsa kullanıcı, mevcut tarama verilerini yönetilen profile taşıyamaz. Profil oluşturma iletişim kutusunda onay kutusu görünmez.
+
+Mevcut tarama verilerini yönetilen profile taşımak, mevcut profilin yönetileceği anlamına gelir. Yeni profil oluşturulmaz.
+
+Mevcut tarama verilerinin yönetilen profile taşınmaması, yeni ve temiz bir profilin oluşturulacağı anlamına gelir. Mevcut tarama verileri, kullanıcının profil seçici aracılığıyla erişebileceği yönetilmeyen bir profilde kalır.</translation>
 <translation id="2769952903507981510">Uzaktan erişim ana makineleri için gerekli alan adını yapılandır</translation>
 <translation id="2770376586681635746">Kullanıcının Kerberos hesapları ekleyip ekleyemeyeceğini kontrol eder.
 
@@ -3343,11 +3343,6 @@ Politikayı False (Yanlış) değerine ayarlamak, Otomatik doldurmanın hiçbir 
 <translation id="2962972237615992440"><ph name="CLOUD_PRINT_NAME" /> proxy'sini devre dışı bırak</translation>
 <translation id="2963292398266537394">Dikteyi devre dışı bırak</translation>
 <translation id="2964373560810620158">Kullanıcıların <ph name="LACROS_NAME" /> tarayıcıyı kullanmalarını engelle</translation>
-<translation id="2965032244124877282">Engellenebilir (ör. etkin) karma içeriği (ör. HTTPS sitelerindeki HTTP içeriği) görüntülemelerine izin verilmeyen sitelerin belirtildiği ve isteğe bağlı olarak engellenebilir (ör. pasif) karma içeriğin yükseltileceği bir URL kalıpları listesini ayarlamanıza olanak tanır.
-
-          Bu politika ayarlanmadan bırakılırsa engellenebilir karma içerik engellenir ve isteğe bağlı olarak engellenebilir karma içerik yükseltilir, ancak kullanıcıların belirli sitelerde buna izin vermek üzere istisnalar ayarlamasına izin verilir.
-
-          Geçerli URL kalıpları hakkında ayrıntılı bilgi için https://chromeenterprise.google/policies/url-patterns adresine bakabilirsiniz. Joker karakterlere (<ph name="WILDCARD_VALUE" />) izin verilir.</translation>
 <translation id="2965240371261684039">Politikanın ayarlanması seçilen öğretmenlerin, öğrencilerin ekranını uzaktan görüntüleyip görüntüleyemeyeceğini belirler.
 
 Politika, Doğru değerine ayarlanır veya ayarlanmadan bırakılırsa öğretmenler, öğrencilerin ekranını görüntüleyebilir.
@@ -3433,6 +3428,15 @@ Değer <ph name="DEFAULT_ENUM_VALUE" /> olarak ayarlanırsa <ph name="DEFAULT_EN
 Değer <ph name="ENABLED_ENUM_VALUE" /> olarak ayarlanırsa öğeler algılanır, altları çizilir ve tek dokunuşla ya da uzun basmayla tetiklenir.
 Değer <ph name="DISABLED_ENUM_VALUE" /> olarak ayarlanırsa öğeler algılanmaz ve bunlarla ilgili işlem yapılamaz.
 Değer <ph name="LONGPRESSONLY_ENUM_VALUE" /> olarak ayarlanırsa öğeler algılanır ve bunlarla ilgili işlem yalnızca uzun basmayla yapılabilir.</translation>
+<translation id="3007580483324589978">Bu politikanın desteği M150 sürümünde sonlandırıldı ve dolaşım profili desteği kaldırıldığı için M161 sürümünden itibaren geçerli olmayacak.
+
+      M161'den önce bu politika, <ph name="ROAMING_PROFILE_SUPPORT_ENABLED_POLICY_NAME" /> politikası etkinleştirildiğinde profillerin dolaşım kopyasını depolamak için <ph name="PRODUCT_NAME" /> tarafından kullanılan dizini yapılandırıyordu. <ph name="ROAMING_PROFILE_SUPPORT_ENABLED_POLICY_NAME" /> politikası devre dışı veya ayarlanmadan bırakıldıysa bu politikada depolanan değer kullanılmıyordu.
+
+      Kullanılabilecek değişkenlerin listesi için https://www.chromium.org/administrators/policy-list-3/user-data-directory-variables sayfasına bakın.
+
+      Windows dışı platformlarda, dolaşım profillerinin çalışması için bu politikanın ayarlanması gerekiyordu.
+
+      Windows'da ise bu politika ayarlanmadan bırakıldığında varsayılan dolaşım profili yolu kullanılıyordu.</translation>
 <translation id="3010907817113180883">Milisaniye olarak cihaz etkinliği sinyalini toplama hızı.</translation>
 <translation id="3015732569734756809">Yüzle kumanda özelliği etkinken başınızı kullanarak fare imlecini kumanda edebilir, yüz hareketlerinizi kullanarak ise sistem işlemleri gerçekleştirebilirsiniz. Böylece cihazınızı ellerinizi kullanmadan kumanda edebilirsiniz.
 
@@ -4096,6 +4100,7 @@ Bu API, Chrome 145'te kaldırıldığından bunun yerine requestStorageAccess y�
       Geçerli site URL kalıpları hakkında ayrıntılı bilgi için https://chromeenterprise.google/policies/url-patterns adresine bakabilirsiniz. Joker karakterlere (<ph name="WILDCARD_VALUE" />) izin verilir. Bu politika, yalnızca kaynağa göre eşleşir. Dolayısıyla, URL kalıbındaki yollar yok sayılır.
 
       Bu politikanın ayarlanmadığı siteler için, ayarlanmışsa <ph name="DEFAULT_LOCAL_FONTS_SETTING_POLICY_NAME" /> politikası geçerli olur. Aksi takdirde ilgili izin, tarayıcının varsayılan ayarına uyarak kullanıcıların site bazında bu izni belirlemesine imkan verir.</translation>
+<translation id="3435774311504119791">WebRTC için RTP başlık şifrelemesinde varsayılan değeri kullan</translation>
 <translation id="3435796032110614169">Yazdırma işleri geçmişinin silinmesine izin ver</translation>
 <translation id="3435849940943480491">Zorunlu yüklenmiş uzantılar, İzole Mod'da her zaman etkindir ve devre dışı bırakılamaz</translation>
 <translation id="3436217793443508863">Pil gücüyle çalışırken, ekran kilitlenmeden önce kullanıcı girişi olmadan geçecek süre (milisaniye olarak)</translation>
@@ -4596,9 +4601,9 @@ Protected Audience API desteğinin sonlandırılmasıyla birlikte bu politikanı
 <translation id="3762520180381586267">Politika, Etkin değerine ayarlanırsa <ph name="PRODUCT_OS_NAME" />, kullanıcı cihazı kapattığında yeniden başlatma tetikler. <ph name="PRODUCT_OS_NAME" />, kullanıcı arayüzündeki tüm kapatma düğmelerini yeniden başlatma düğmeleriyle değiştirir. Kullanıcılar cihazları güç düğmesini kullanarak kapatırsa, cihazlar politika açık olsa bile otomatik olarak yeniden başlamaz.
 
       Politika, Devre Dışı değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_OS_NAME" /> kullanıcıların cihazları kapatmasına izin verir.</translation>
-<translation id="3762607777646064718">Politika True (Doğru) değerine ayarlandığında kurumsal politika tarafından yüklenen uzantıların Kurumsal Donanım Platformu API'sini kullanmasına izin verilir.
+<translation id="3762607777646064718">Politika True (Doğru) değerine ayarlandığında kurumsal politika tarafından yüklenen uzantıların Enterprise Hardware Platform API'sini kullanmasına izin verilir.
 
-      Politika False (Yanlış) değerine ayarlandığında veya ayarlanmadan bırakıldığında uzantıların bu API'yı kullanmasına izin verilmez.
+      Politika False (Yanlış) değerine ayarlandığında veya ayarlanmadan bırakıldığında uzantıların bu API'yi kullanmasına izin verilmez.
 
       Not: Bu politika, bileşen uzantıları için de geçerlidir.</translation>
 <translation id="376375951585423504">Kalıcı kotayı devre dışı bırak.</translation>
@@ -4872,13 +4877,6 @@ Not: <ph name="LINUX_OS_NAME" />, <ph name="MAC_OS_NAME" /> ve <ph name="PRODUCT
 <translation id="3928726028264020458">Cihazın VPD bilgileri raporlamasını etkinleştir</translation>
 <translation id="3935592079035695061">Gece yarısından bu yana milisaniye.</translation>
 <translation id="3937800910397007337">Tüm sekmeler için ön plan önceliğini zorla</translation>
-<translation id="3938885528378923718"><ph name="PRODUCT_NAME" /> öğesinin, üretken yapay zekanın temel modelini indirme ve yerel çıkarım için kullanma şeklini yapılandırın.
-
-Politika, İzin Verildi (0) değerine ayarlanır veya ayarlanmadan bırakılırsa model otomatik olarak indirilir ve çıkarım için kullanılır.
-
-Politika, Devre Dışı (1) değerine ayarlanırsa model indirilmez ve mevcut model (daha önce indirilmişse) silinir.
-
-Masaüstü platformlarda model indirme işlemi, <ph name="COMPONENT_UPDATES_ENABLED_POLICY_NAME" /> değerini yanlış olarak ayarlayarak da devre dışı bırakılabilir.</translation>
 <translation id="3941289958028934630">Giriş ekranında sözlü geri bildirimi devre dışı bırak</translation>
 <translation id="3943930334592166130">Bu politika, <ph name="AUTO_SELECT_CERTIFICATE_FOR_URLS_POLICY_NAME" /> ile eşleşen birden fazla sertifika olduğunda kullanıcıdan bir istemci sertifikası seçmesinin istenip istenmeyeceğini kontrol eder.
       Bu politika Etkin değerine ayarlanırsa, otomatik seçim politikası birden fazla sertifikayla eşleştiğinde kullanıcıdan bir istemci sertifikası seçmesi istenir.
@@ -5346,6 +5344,13 @@ Geçerli site URL kalıpları hakkında ayrıntılı bilgi için https://chromee
 
 Bu politika ayarlanmazsa tüm siteler için genel varsayılan değer kullanılır. Bu değer, ayarlanması halinde <ph name="DEFAULT_IDLE_DETECTION_SETTING_POLICY_NAME" /> (varsayılan boşta kalma algılama ayarı) politikasıyla, aksi takdirde kullanıcının kişisel yapılandırmasıyla belirlenir.</translation>
 <translation id="4248277954659222481">URL kalıpları izin verilenler listesinde medyanın otomatik olarak oynatılmasına izin ver</translation>
+<translation id="4248722430554973477">Politikayı Doğru değerine ayarlamak, <ph name="PRODUCT_NAME" /> ürününün her zaman başlangıçta varsayılan tarayıcı olup olmadığını denetlemesini ve mümkünse kendini otomatik olarak kaydetmesini sağlar. Politikayı Yanlış değerine ayarlamak, <ph name="PRODUCT_NAME" /> ürününün varsayılan olup olmadığını kontrol etmesini durdurup bu seçenek için kullanıcı denetimlerini kapatır.
+
+      Politikanının ayarlanmadan bırakılması, <ph name="PRODUCT_NAME" /> ürününün varsayılan olup olmadığını ve varsayılan değilse kullanıcı bildirimlerinin gösterilip gösterilmeyeceğini kullanıcının denetlemesine izin verdiği anlamına gelir.
+
+      Not: <ph name="MS_WIN_NAME" /> yöneticileri için bu ayar yalnızca Windows 7 çalıştıran makinelerde etkinleştirilebilir. Daha yeni sürümlerde <ph name="PRODUCT_NAME" /> ürününü <ph name="HTTPS_PROTOCOL" /> ve <ph name="HTTP_PROTOCOL" /> protokollerinin (ve isteğe bağlı olarak <ph name="FTP_PROTOCOL" /> protokolünün ve diğer dosya biçimlerinin) işleyicisi haline getiren bir "varsayılan uygulama ilişkilendirmeleri" dosyası dağıtmanız gerekir. Chrome Yardım'a (https://support.google.com/chrome?p=make_chrome_default_win) bakın.
+
+      <ph name="ANDROID_NAME" /> üzerinde <ph name="PRODUCT_NAME" />, kendisini otomatik olarak varsayılan tarayıcı olarak kaydedemez. Politika, Doğru değerine ayarlanırsa <ph name="PRODUCT_NAME" />, ilk çalıştırmadan sonra varsayılan tarayıcı olarak ayarlanmasına yönelik istemleri otomatik olarak göstermez. Politika, Yanlış değerine ayarlanırsa ilk çalıştırma da dahil olmak üzere <ph name="PRODUCT_NAME" /> ürününü varsayılan tarayıcı olarak ayarlamaya yönelik tüm istemler devre dışı bırakılır. Ayrıca ayarlarda ve uygulama menüsünde bu seçeneğin kullanıcı denetimleri gizlenir. Yönetilen cihazlarda varsayılan tarayıcıyı ayarlamak için <ph name="ANDROID_NAME" /> yönetim çözümünüzün varsayılan uygulama politikalarını kullanın.</translation>
 <translation id="4250680216510889253">Hayır</translation>
 <translation id="4251370222792468420">Chrome, iOS'te bazı karma içerik (HTTPS sitesinde HTTP) alt kaynaklarını yükseltmeye çalışır.
 Ayrıntılar için https://chromium.googlesource.com/chromium/src/+/main/docs/security/autoupgrade-mixed.md sayfasına göz atın.
@@ -5622,6 +5627,23 @@ Bu politikayı ayarlarsanız kullanıcılar <ph name="PRODUCT_NAME" /> ürünün
 <translation id="4447668084338250480">İntranet Yönlendirme Davranışı</translation>
 <translation id="4449469846627734399">Güç tüketimi en üst düzeydeyken pil kullanımına geçilecek gün yapılandırmasını ayarla</translation>
 <translation id="4449545651113180484">Ekranı saat yönünde 270 derece döndür</translation>
+<translation id="4451614606665615389"><ph name="PRODUCT_NAME" /> tarafından proxy yapılandırmalarını dinamik olarak getirmek için kullanılacak olan temel hazırlık alanlarının (PvD'ler) listesini yapılandırır.
+
+Bu politika, RFC 8801'de ("Discovering Provisioning Domain Names and Data") tanımlanan temel hazırlık alanlarını temsil eden alan adlarını liste halinde belirtmenize olanak tanır. Alan adlarına isteğe bağlı olarak bağlantı noktası eklenebilir (ör. "api.prod.securegateway.goog:443"). Tarayıcı, her PvD için "https://<ph name="PROXY_PROVISIONING_DOMAINS_PVD_ID" />/.well-known/pvd" şeklindeki iyi bilinen uç nokta yoluna bir HTTPS isteği göndererek ilgili JSON yapılandırmasını çözümler.
+
+Listedeki her giriş şunları belirtir:
+
+* <ph name="PROXY_PROVISIONING_DOMAINS_PVD_ID" />: Temel hazırlık alanının, URL şeması (ör. "https://") veya yol içermeyen alan adı biçimindeki tanımlayıcısı (isteğe bağlı olarak ":port" sonekiyle).
+
+* <ph name="PROXY_PROVISIONING_DOMAINS_AUTH_CONFIG" />: İsteğe bağlı kimlik doğrulama yapılandırması. Yapılandırılmazsa veya "none" değerine ayarlanırsa kimlik doğrulama yapılmaz. "profile_bearer_token" olarak ayarlandığında tarayıcı, oturum açılmış ana hesap için belirtilen kapsamda bir OAuth2 erişim jetonu alır ve bunu "Authorization" başlığına "Bearer" jetonu olarak ekler.
+
+* <ph name="PROXY_PROVISIONING_DOMAINS_EXTRA_HEADERS" />: PvD uç noktası sorgulanırken dahil edilecek isteğe bağlı özel HTTP üstbilgisi listesi. Bu başlıklara "profile_id", "accept_language" veya "is_isolated_mode" gibi dinamik değerler yerleştirilebilir. "profile_id", cihazdaki tarayıcı profilinin sabit ve benzersiz tanımlayıcısını temsil ederek yapılandırmaların profil bazında hedeflenmesini sağlar. "accept_language", tarayıcının tercih edilen dillerini temsil eder. "is_isolated_mode", 161 sürümünden itibaren kullanılabilir ve isteğin kurumsal İzole Mod profilinden gelip gelmediğine bağlı olarak "doğru" veya "yanlış" değerini alır.
+
+Getirilen yapılandırmalar, RFC 8801 şemasına göre ayrıştırılır. PvD'nin JSON yükünden yalnızca proxy yapılandırmasıyla ilgili yönlendirme kuralları ve proxy'ler uygulanır. Bu politika ayarlanmazsa hiçbir temel hazırlık alanı sorgulanmaz veya proxy yapılandırmalarını getirmek için kullanılmaz.
+
+Bu politika ancak kullanıcı tarayıcıyla ilişkiliyse, tarayıcı yönetilmiyorsa veya <ph name="ENABLE_PROXY_OVERRIDE_RULES_FOR_ALL_USERS_POLICY_NAME" /> politikası makine düzeyinde 1 değerine ayarlanmışsa kullanıcı düzeyinde ayarlanabilir. Platform tarafından yönetilen Android cihazlarda (EMM aracılığıyla yönetilen iş profili veya tümüyle yönetilen cihazlar) ve iOS cihazlarda (MDM tarafından yönetilen) kullanıcı kapsamlı <ph name="PROXY_PROVISIONING_DOMAINS_POLICY_NAME" /> için şu koşullardan biri gerekir: Chrome Tarayıcı Bulut Yönetimi kullanıcı ilişkilendirmesi veya <ph name="ENABLE_PROXY_OVERRIDE_RULES_FOR_ALL_USERS_POLICY_NAME" /> politikasının makine düzeyinde 1 değerine ayarlanması.
+
+Bu politika, normal profiller ve Kurumsal İzole Mod profilleri için geçerlidir. "profile_bearer_token" kimlik doğrulaması kullanan yapılandırmalar da dahil olmak üzere Gizli mod, misafir profilleri veya Android'deki geçici özel sekmeler için geçerli değildir. Yöneticiler, kullanıcıların yapılandırılmış temel hazırlık alanlarını atlamasını önlemek için <ph name="INCOGNITO_MODE_AVAILABILITY_POLICY_NAME" /> politikasını yapılandırarak Gizli modu ve <ph name="BROWSER_GUEST_MODE_ENABLED_POLICY_NAME" /> politikasını yapılandırarak misafir profillerini devre dışı bırakabilir. Gizli modun devre dışı bırakılması, Android'deki geçici özel sekmeleri engellemez.</translation>
 <translation id="4452653762766030431">ChromeOS için Ağ Dosya Paylaşımı'nın kullanılabilirliğini kontrol eder</translation>
 <translation id="445270821089253489">Ne tür kullanıcı ve cihaz bilgilerinin rapor edileceğini kontrol eder.</translation>
 <translation id="4453913621209182880">Yalnızca arka plan grafikleriyle yazdırmaya izin ver</translation>
@@ -6335,6 +6357,7 @@ Bu politika, Doğru değerine ayarlanırsa veya hiç ayarlanmazsa IWA kullanıc�
 <translation id="4858735034935305895">Tam ekran moduna izin ver</translation>
 <translation id="4860900625632464759">Kullanıcıların telefonları ile Chromebook'ları arasında SMS mesajlarını senkronize etmesine izin ver</translation>
 <translation id="486146220825734683">Kullanıcıların Kerberos şifrelerini hatırlamasına izin verme</translation>
+<translation id="4861697675712914893">Tüm üçüncü taraf ajanlarını devre dışı bırak</translation>
 <translation id="4861767323695239729">Kullanıcı oturumunda izin verilen giriş yöntemlerini yapılandır</translation>
 <translation id="4866159293453405598">Bu politikayı ayarlayarak, site pano iznini kullanamayacak siteleri belirten URL kalıplarını listeleyebilirsiniz. Kalıplarla eşleşen kaynaklardaki tüm pano işlemleri bu kapsama girmez. Örneğin, site pano izni tarafından denetlenmediğinden klavye kısayollarını kullanarak yapıştırma işlevi engellenmez.
 
@@ -6473,12 +6496,6 @@ Donanım hızlandırmalı video kodu çözme işleminin devre dışı bırakılm
 
           Bu politika ayarlanmadan bırakılırsa giriş ekranında mono ses başlangıçta devre dışı bırakılır, ancak kullanıcılar istedikleri zaman bunu etkinleştirebilir.</translation>
 <translation id="493253860646951791">Güvenli olmayan SwiftShader WebGL yedeğini etkinleştir</translation>
-<translation id="4933301190614090397">Tarayıcı kapanırken keepalive isteklerine tanınacak süreyi (saniye cinsinden) kontrol eder.
-
-      Bir değer belirtildiğinde keepalive isteklerini işlemek üzere (https://fetch.spec.whatwg.org/#request-keepalive-flag)
-       belirtilen süre boyunca tarayıcının kapanması engellenebilir.
-
-      Varsayılan değer (0) bu özelliğin devre dışı olduğu anlamına gelir.</translation>
 <translation id="4933339133618140916">Politika, Doğru değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" />, kullanıcılara ürünle ilgili tanıtım amaçlı içerik gösterebilir.
 
 Politika, Yanlış değerine ayarlanırsa <ph name="PRODUCT_NAME" />, ürünle ilgili tanıtım amaçlı içerik gösteremez.
@@ -6553,6 +6570,7 @@ Bu politika, Devre Dışı değerine ayarlanırsa <ph name="PRODUCT_NAME" />, di
 
           Bu politika ayarlanmazsa herhangi bir ek bilgi gösterilmez ve kayıt her zamanki gibi oluşturulur.</translation>
 <translation id="4960597185231686653">Dokunmatik klavyede ses girişi özelliği sunulup sunulamayacağını gösteren bir boole flag'i.</translation>
+<translation id="4961454048408793489">Üçüncü taraf ajanlara izin ver</translation>
 <translation id="49677896192199414">Canlı Altyazı özelliğini etkinleştirin.
 
 Bu politika, Etkin değerine ayarlanırsa Canlı Altyazı özelliği her zaman açık olur.
@@ -7159,6 +7177,7 @@ Not: Bu politika HSTS yükseltmeleri için geçerli değildir.</translation>
 <translation id="5316856058059940708">Büyük imleci devre dışı bırak</translation>
 <translation id="5318185076587284965">Uzaktan erişen ana makine tarafından geçiş sunucuları kullanılmasını etkinleştir</translation>
 <translation id="5319829127867277548">Sistem başlık çubuğunu ve kenarlıkları kullan</translation>
+<translation id="5320882370397556817">Üçüncü taraf ajanları etkinleştir</translation>
 <translation id="5321624917465764266">Politika, Etkin değerine ayarlanır veya ayarlanmadan bırakılırsa tarayıcı geçmişi ve indirme geçmişi Chrome'da silinebilir ve kullanıcılar bu ayarı değiştiremezler.
 
 Politika, Devre Dışı değerine ayarlanırsa tarayıcı geçmişi ve indirme geçmişi silinemez. Bu politika devre dışı bırakılsa bile tarama ve indirme geçmişinin saklanacağı garanti edilmez. Kullanıcılar geçmiş veritabanındaki dosyaları doğrudan düzenleyebilir veya silebilirler. Ayrıca tarayıcının kendisinin süresi dolabilir veya geçmiş öğelerinin herhangi birini veya tümünü her an arşive alabilir.</translation>
@@ -7203,22 +7222,6 @@ Bu politika, <ph name="SUB_APPS_WITHOUT_PROMPTS_ALLOWED_FOR_ORIGINS_POLICY_NAME"
 <translation id="5345910753471481870">Yeni sekme sayfasındaki arama kutusunda Google Lens düğmesini gösterme.</translation>
 <translation id="5346587320074666194">Bu sitelerde sensörlere erişimi engelle</translation>
 <translation id="534702079563980696">Bu sitelerde otomatik indirmeye izin verme</translation>
-<translation id="5347735051291224683">Bu politika, arka plandaki web içeriğinin ön plan önceliğinde çalışmaya zorlanıp zorlanmayacağını
-kontrol eder.
-
-Tarayıcı, varsayılan olarak kaynakları optimize etmek için arka plan sekmelerindeki içeriğin
-önceliğini düşürür. Bu politika etkinleştirildiğinde bu davranış geçersiz
-kılınır ve arka plan sekmeleri, etkin sekme ile aynı şekilde planlanır.
-
-Arka plandaki içeriği ön planda öncelikli olarak çalışmaya zorlamanın, etkin sekmenin
-yanıt verme hızını biraz etkileyebileceğini unutmayın.
-
-Bu politika, Etkin değerine ayarlanırsa tüm web içeriği görünürlük durumundan bağımsız
-olarak ön plan önceliğinde çalışır.
-
-Bu politika, Devre Dışı değerine ayarlanırsa veya ayarlanmadan bırakılırsa tarayıcı,
-önceliği standart buluşsal yöntemlere (ör. görünmeyen, ses çalmayan, görüntülü görüşmelere
-katılmayan içeriklerin önceliğini düşürme) göre belirler.</translation>
 <translation id="534836255587440809">Giriş ekranında otomatik tıklamayı devre dışı bırak</translation>
 <translation id="5348658899015174540"><ph name="GET_DISPLAY_MEDIA_SET_NAME" /> API, web uygulamalarının tek seferde birden çok yüzeyi yakalamasına izin verir.
       Bu politika, tanımlanan kaynaklardaki web uygulamaları için <ph name="AUTO_SELECT_ALL_SCREENS_NAME" /> özelliğinin kilidini açar.
@@ -7610,17 +7613,6 @@ Not: Bu politika gizli mod veya misafir modu için geçerli değildir.</translat
 
       Bu politika kullanımdan kaldırıldı, lütfen bunun yerine <ph name="USER_PRINTERS_ALLOWED" /> politikasını kullanın.
       </translation>
-<translation id="5582570632838248297">Sekme Karşılaştırma, kullanıcının sekmelerindeki bilgileri karşılaştırmak için kullanılan yapay zeka destekli bir araçtır. Bu özellik, örneğin benzer kategorideki ürünlerin bulunduğu birden fazla sekme açıkken kullanıcıya sunulabilir.
-
-0 = Özelliğin kullanılmasına izin verirken Google'ın yapay zeka modellerini iyileştirmek için ilgili verileri kullanmasına izin verir. İlgili veriler arasında özelliğe bağlı olarak istemler, girişler, çıkışlar, kaynak materyaller ve yazılı geri bildirimler yer alabilir. Bu bilgiler, gerçek kişiler tarafından da yapay zeka modellerini iyileştirmek için incelenebilir. Aşağıdaki değerler belirtilmediği sürece varsayılan değer 0'dır.
-
-1 = Özelliğin kullanılmasına izin verir ancak Google'ın kullanıcıların içeriklerini (istemler, girişler, çıkışlar, kaynak materyaller ve yazılı geri bildirimler dahil) kullanarak modelleri iyileştirmesine izin vermez. <ph name="GOOGLE_ADMIN_CONSOLE_PRODUCT_NAME" /> tarafından yönetilen kurumsal kullanıcılar ve <ph name="GOOGLE_WORKSPACE_PRODUCT_NAME" /> tarafından yönetilen eğitim hesapları için varsayılan değer 1'dir.
-
-2 = Özelliğe izin vermez.
-
-Politika ayarlanmadan bırakılırsa davranışı <ph name="GEN_AI_DEFAULT_SETTINGS_POLICY_NAME" /> politikasına göre belirlenir.
-
-Üretken yapay zeka özelliklerinde verilerin nasıl işlendiği hakkında daha fazla bilgi için lütfen https://support.google.com/chrome/a?p=generative_ai_settings adresine göz atın.</translation>
 <translation id="5583806683960333345">Bu ayar etkinleştirilirse, kullanıcılar, Google telefonlarının mobil veri bağlantısnı cihazlarıyla paylaşmasına olanak tanıyan Hızlı Tethering özelliğini kullanabilirler.
 
       Bu ayar devre dışı bırakılırsa, kullanıcıların Hızlı Tethering özelliğini kullanmalarına izin verilmez.
@@ -7796,13 +7788,6 @@ Bu politika hem giriş hem de kilit ekranı kimlik doğrulama akışlarını etk
 <translation id="5693469654327063861">Veri taşımaya izin ver</translation>
 <translation id="56936613186060503">İndirme yöneticisinde dosyaları <ph name="GOOGLE_DRIVE_NAME" /> hedefine kaydetme seçeneği bulunmaz.</translation>
 <translation id="569457565603183">Giriş ekranında doğrudan güvenlik anahtarı onayına otomatik olarak izin verilen URL'ler/alan adları</translation>
-<translation id="5695209488612697377">İçerik menüsünde bir varsayılan arama sağlayıcısının kullanılabilmesini sağlar.
-
-          Bu politikayı devre dışı değerine ayarlarsanız varsayılan arama sağlayıcınıza dayanan arama içerik menüsü öğesi kullanılamaz.
-
-          Bu politika etkin değerine ayarlanırsa veya ayarlanmadan bırakılırsa varsayılan arama içerik sağlayıcınız için olan içerik menüsü öğesi kullanılabilir.
-
-          Politika değeri yalnızca <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> politikası etkin olduğunda uygulanır ve bunun dışında uygulanmaz.</translation>
 <translation id="5697306356229823047">Cihaz kullanıcılarını raporla</translation>
 <translation id="5697387906103995839">Kurumsal uzantıların sistem günlük kaydını devre dışı bırak</translation>
 <translation id="569777361305162263">Tanıtım amaçlı içeriği tam sekmede göstermeyi devre dışı bırak</translation>
@@ -8314,6 +8299,7 @@ Politika, Yanlış değerine ayarlanırsa öğretmenler bu özelliğe erişemez.
 <translation id="6075316301208933536"><ph name="DEVICE_BATTERY_CHARGE_MODE_POLICY_NAME" />, <ph name="DEVICE_BATTERY_CHARGE_CUSTOM_MODE_NAME" /> olarak ayarlanırsa <ph name="DEVICE_BATTERY_CHARGE_CUSTOM_STOP_CHARGING_POLICY_NAME" /> ayarı, şarj yüzdesine göre pilin şarj edilmesinin ne zaman duracağını özelleştirir. <ph name="DEVICE_BATTERY_CHARGE_CUSTOM_START_CHARGING_POLICY_NAME" />, <ph name="DEVICE_BATTERY_CHARGE_CUSTOM_STOP_CHARGING_POLICY_NAME" /> değerinin en az yüzde 5 altında olmalıdır.
 
       Politika ayarlanmadan bırakılırsa <ph name="DEVICE_BATTERY_CHARGE_STANDARD_MODE_NAME" /> pil şarj modu uygulanır.</translation>
+<translation id="6075775203983932320">Temel hazırlık alanının, URL şeması veya yol içermeyen alan adı biçimindeki PvD kimliği (isteğe bağlı olarak ":port" ile). PvD'nin tam URL'si https://<ph name="PROXY_PROVISIONING_DOMAINS_PVD_ID" />/.well-known/pvd olur.</translation>
 <translation id="6077759101739558312">Politika, Etkin değerine ayarlanırsa Güvenli Tarama, belirttiğiniz alan adlarına güvenir. Bu alan adlarında kimlik avı, kötü amaçlı yazılım veya istenmeyen yazılım gibi tehlikeli kaynakların bulunup bulunmadığı kontrol edilmez. Güvenli Tarama'nın indirme işlemlerine yönelik koruma hizmeti (iOS'te desteklenmez), bu alanlarda barındırılan dosyaların indirilmesini kontrol etmez. Şifre koruma hizmeti, şifre yeniden kullanımını kontrol etmez.
 
 Politika ayarlanmadan bırakılırsa varsayılan Güvenli Tarama koruması tüm kaynaklar için geçerli olur.
@@ -8422,6 +8408,11 @@ Bu politika ayarlanmazsa veya listede geçerli bir resim referansı yoksa <ph na
 <translation id="6135398260575578389">Güvenli Tarama gelişmiş modda etkin. Bu mod daha yüksek güvenlik sağlar, ancak Google ile daha fazla tarama bilgisi paylaşmayı gerektirir.</translation>
 <translation id="6135552820180449830">Crosh (99 sürümünden itibaren desteklenir)</translation>
 <translation id="6138636318340561140">Ziyaret edilen URL'lerin Güvenli Tarama durumunu gerçek zamanlı olarak kontrol et</translation>
+<translation id="6140952678529160825">Üçüncü taraf ajanların uzantılarının <ph name="PRODUCT_NAME" /> içinde çalışmasına izin verilip verilmeyeceğini kontrol eder.
+
+Bu politika, Etkin değerine ayarlandığı veya ayarlanmadan bırakıldığı takdirde <ph name="THIRD_PARTY_AGENT_SETTINGS_POLICY_NAME" /> gibi geçerli diğer politikalara tabi olmak kaydıyla üçüncü taraf ajanlara izin verilmiş olur.
+
+Bu politika, Devre Dışı değerine ayarlanırsa tüm üçüncü taraf ajanlar devre dışı bırakılır.</translation>
 <translation id="6141402445226505817">Her zaman yüzeysel saat dilimi algılamasını kullan</translation>
 <translation id="6141944295566709543">Cihaz kilitliyken kullanıcıların medya oynatmasına izin ver</translation>
 <translation id="6142501278956229253">Yazdırma Pikselleştirme PDF DPI</translation>
@@ -8607,6 +8598,13 @@ Ayrıntılı bilgi için https://developer.chrome.com/blog/immutable-document-do
 <translation id="626942726350419209">Tüm sitelerin otomatik olarak birden fazla dosya indirmesine izin ver</translation>
 <translation id="6270615143812355589">Ses girişini etkinleştir</translation>
 <translation id="6270791075656665237">QUIC'ye izin verme</translation>
+<translation id="627113547395002135">Bellekten tasarruf etmek için sekmelerin silinmeye başlamasından önce (sekme tarafından kullanılan bellek serbest kalır ve sekmeye geçiş yapıldığında sekmenin yeniden yüklenmesi gerekir) tek bir <ph name="PRODUCT_NAME" /> örneğinin kullanabileceği bellek miktarını yapılandırır.
+
+      Politika ayarlanırsa tarayıcı, sınır geçildikten sonra bellekten tasarruf etmek için sekmeleri silmeye başlar. Bununla birlikte, tarayıcının her zaman sınırın altında çalışacağına dair herhangi bir garanti yoktur. 1024'ün altındaki değerler 1024'e yuvarlanır.
+
+      Bu politika ayarlanmazsa tarayıcı yalnızca makinesindeki fiziksel bellek miktarının düştüğünü algıladığında bellekten tasarruf etmeye çalışır.
+
+      <ph name="LINUX_OS_NAME" /> üzerinde bellek kullanımı, işlemler genelinde özel bellekte kaplanan toplam yer olarak ölçülür (<ph name="PRODUCT_NAME" /> Görev Yöneticisi'ndeki ölçümle eşleşir). <ph name="MS_WIN_NAME" /> ve <ph name="MAC_OS_NAME" /> üzerinde ise işlem başına yerleşik küme boyutlarının toplamı olarak ölçülür.</translation>
 <translation id="6273015149273504999">
       Kullanıcı etkileşimi olmadan giriş ekranında sessizce yüklenen ve kullanıcı tarafından yüklemesi kaldırılamayan veya devre dışı bırakılamayan uygulama ve uzantıların bir listesini belirtir.
 
@@ -8758,7 +8756,6 @@ Bu politika, Yanlış değerine ayarlanırsa tüm tarayıcı pencereleri kapatı
           Uyarı mesajı yalnızca boşta kalma işlemi, çıkış yapma veya cihazı kapatma olduğunda gösterilir.</translation>
 <translation id="6331943515692769234">Önceki kullanıcı aracısı GREASE algoritmasını kullanmaya zorla.</translation>
 <translation id="6332546092866098577">Bu sitelerde File System API üzerinden okuma erişimini engelle</translation>
-<translation id="6333338054007607863">Modeli otomatik olarak indirir</translation>
 <translation id="6334330017384340264">Bu politika, uygulama başına kullanım kısıtlamaları için hangi uygulamalara ve URL'lere izin verilmesi gerektiğini belirtir.
         Yapılandırılmış izin verilenler listesi, uygulama başına süre sınırlarına sahip belirtilen kullanıcı için <ph name="PRODUCT_OS_NAME" /> üzerinde yüklü uygulamalara uygulanır.
         Yapılandırılmış izin verilenler listesi, yalnızca alt kullanıcı hesaplarına uygulanabilir ve <ph name="PER_APP_TIME_LIMITS_POLICY_NAME" /> politikası ayarlandığında geçerli olur.
@@ -8801,12 +8798,12 @@ Not: Bu politika yalnızca uzantıları destekleyen platformlarda geçerlidir.</
       Geçerli <ph name="URL_LABEL" /> kalıpları hakkında ayrıntılı bilgi için https://chromeenterprise.google/policies/url-patterns adresine bakabilirsiniz. <ph name="WILDCARD_VALUE" />, bu politikada kabul edilen bir değer değildir.</translation>
 <translation id="6362589180545896213">GPU donanımı video kodu çözmeyi devre dışı bırak</translation>
 <translation id="6362805033373293870">Yapay zeka modellerini daha iyi hale getirmeden Sekme Düzenleyici'ye izin ver.</translation>
-<translation id="6362856770865555544">Politika, Etkin değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" /> ürününde WPAD (Otomatik Web Proxy Keşfi) optimizasyonu etkinleştirilir.
-
-      Politika, Devre Dışı değerine ayarlanırsa WPAD optimizasyonu devre dışı bırakılarak <ph name="PRODUCT_NAME" /> ürününün DNS tabanlı WPAD sunucularını daha fazla beklemesine neden olur.
-
-      Bu politika ayarlansa da ayarlanmasa da kullanıcılar WPAD optimizasyonu ayarını değiştiremez.</translation>
 <translation id="6363485842496031347">Delete kısayol ayarı, alt tuşu değiştiriciyi içeren kısayolu kullanır</translation>
+<translation id="6364012476388926576">Bu politikanın desteği M150 sürümünde sonlandırıldı ve dolaşım profili desteği kaldırıldığı için M161 sürümünden itibaren geçerli olmayacak. Yöneticiler bu yapılandırmadan geçiş yapmalıdır. <ph name="PRODUCT_NAME" /> artık dolaşım profili verilerini okumayacak veya güncellemeyecektir.
+
+      M161'den önce bu ayarın etkinleştirilmesi, <ph name="PRODUCT_NAME" /> profillerinde depolanan ayarların (ör. yer işaretleri, otomatik doldurma verileri, şifreler) Dolaşım kullanıcı profili klasöründe depolanan bir dosyaya veya <ph name="ROAMING_PROFILE_LOCATION_POLICY_NAME" /> politikası aracılığıyla yönetici tarafından belirtilen bir konuma yazılmasına da neden oluyordu. Bu politikanın etkinleştirilmesi bulut senkronizasyonunu devre dışı bırakıyordu.
+
+      Bu politika devre dışı veya ayarlanmadan bırakıldığında yalnızca normal yerel profiller kullanılıyordu.</translation>
 <translation id="6364336078281746235">Belirli URL'ler için ön plan önceliğini zorla</translation>
 <translation id="6366574325767783825">Politika True (Doğru) değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" />, İmzalanmış HTTP Takası olarak yayınlanan web içeriklerini kabul eder.
 
@@ -10365,6 +10362,7 @@ Bu politika ayarının desteği <ph name="PRODUCT_NAME" /> 146 sürümünde sonl
 
       Politikayı ayarlamadan bırakırsanız <ph name="ASK_WINDOW_PLACEMENT_POLICY_NAME" /> politikası geçerli olur. Kullanıcılar bu ayarı değiştirebilir.</translation>
 <translation id="7238335422094660594"><ph name="UIA_NAME" /> sağlayıcısını etkinleştir</translation>
+<translation id="7239488312666138853"><ph name="CLASS_TOOLS_NAME" /> oturum etkinliklerini raporla</translation>
 <translation id="7241007908714447207">Yalıtılmış web uygulaması kaynaklarının, akıllı kart okuyuculara bağlanmak için izin istemesine olanak tanır.</translation>
 <translation id="7241016798422122577">Yüzle kumandayı, giriş ekranında etkinleştir</translation>
 <translation id="7244600351241637530">Bu ayar etkinleştirilirse Telefon Merkezi'ne zaten kaydolmuş kullanıcılar, telefonlarında çekilmiş son fotoğrafları ve videoları ChromeOS'te görüntüleyip indirebilirler.
@@ -10504,15 +10502,7 @@ Bu politika devre dışı bırakılır veya ayarlanmazsa Kerberos Hesapları aya
 <translation id="7341773449551289679">Harici Depolama İzin Verilenler Listesi</translation>
 <translation id="7343004974628511824">DNS müdahale kontrolleri gerçekleştir</translation>
 <translation id="7343497214039883642">Cihazlar için kurumsal yazıcı yapılandırma dosyası</translation>
-<translation id="7344533124201531786"><ph name="PRODUCT_NAME" /> tarafından <ph name="PASSWORD_MANAGER_NAME" /> hizmetinin devre dışı bırakılacağı alanların listesini yapılandırın. Bu durumda Kaydet ve Doldur iş akışları devre dışı bırakılır ve bu web sitelerindeki şifreler kaydedilemez veya web formlarında otomatik olarak doldurulamaz.
-
-Listede yer alan bir alan için <ph name="PASSWORD_MANAGER_NAME" /> devre dışı bırakılır.
-
-Listede yer almayan bir alan için <ph name="PASSWORD_MANAGER_NAME" /> kullanılabilir.
-
-Politika ayarlanmadan bırakılırsa <ph name="PASSWORD_MANAGER_NAME" /> tüm alanlar için kullanılabilir.
-
-Geçerli <ph name="URL_LABEL" /> kalıpları hakkında ayrıntılı bilgi için https://support.google.com/chrome/a?p=url_blocklist_filter_format adresine bakabilirsiniz.</translation>
+<translation id="7350486684289471921">WebRTC için RTP başlık şifrelemesini etkinleştir</translation>
 <translation id="7357148531287978404">Ses girişini devre dışı bırak</translation>
 <translation id="7358299261566939984">ServiceWorkerAutoPreload'u etkinleştir</translation>
 <translation id="7358359585412734876"><ph name="LACROS_NAME" /> tarayıcısını etkinleştir</translation>
@@ -10918,6 +10908,7 @@ Geçerli URL kalıpları hakkında ayrıntılı bilgi için https://chromeenterp
 <translation id="7635106595080609261">Politika, Etkin değerine ayarlanır veya ayarlanmadan bırakılırsa dosya seçimi iletişim kutuları Chrome tarafından görüntülenebilir ve kullanıcılar tarafından açılabilir.
 
       Politika, Devre Dışı değerine ayarlanırsa kullanıcılar yer işareti içe aktarma, dosya yükleme ve bağlantı kaydetme gibi dosya seçimi iletişim kutusunun açılmasını sağlayan işlemler yaptıklarında bir mesaj görüntülenir. Kullanıcının dosya seçimi iletişim kutusunda İptal'i tıklamış olduğu varsayılır.</translation>
+<translation id="7636125652726482842">WebRTC için RTP başlığı şifrelemesini devre dışı bırak</translation>
 <translation id="7637522465980672147">Yüzle kumandayı etkinleştir</translation>
 <translation id="7638300388094655454">Google Cast</translation>
 <translation id="7638764766629234761">Sistem bildirimlerinin kullanılmasına izin ver</translation>
@@ -11192,7 +11183,7 @@ Internet Explorer'ın <ph name="IEEM_SITELIST_POLICY" /> politikası hakkında d
 <translation id="7802903687499576891">WebSocket'lar için Geri-İleri Önbelleğe İzin Ver (önbelleğe girerken bağlantılarını kes).</translation>
 <translation id="7803746915083973120">Bu politika, <ph name="URL_BLOCKLIST_POLICY_NAME" /> filtre biçimini kullanarak belirttiği kalıplardan en az bir tanesiyle eşleşen herhangi bir URL'nin, tarayıcı tarafından hiçbir zaman silinmemesini sağlar.
       Bu durum, bellek baskısı ve yüksek verimlilik modunun silinme işleminde de geçerlidir.
-      Silinmiş sayfa kaldırılır ve kaynakları tamamen geri alınır. İlişkili olduğu sekme, sekme şeridinde kalır ancak bu sekme görünür olduğunda tamamen yeniden yükleme işlemi tetiklenir.
+      Silinmiş sayfa kaldırılır ve kaynakları tamamen geri alınır. İlişkili olduğu sekme, sekme şeridinde kalır ancak bu sekme görünür olduğunda tam yeniden yükleme işlemi tetiklenir.
       Android'de, cihazın belleği azaldığında işletim sistemi eşleşen bir sayfanın işlemini sonlandırabilir. Bu politika, tarayıcının eşleşen sayfaları silmesini engeller ve arka plan işlemlerinin önceliğini yükseltir. Bu politikada yapılan değişiklikler, tarayıcı tarafından başlatılan silme işlemine hemen uygulanır. Halihazırda açık olan sekmeler için arka plan işlemi önceliği ise sekme gösterilinceye, sekmede gezinilinceye, sekme yeniden yükleninceye veya tarayıcı yeniden başlatılıncaya kadar bekler.
       </translation>
 <translation id="7804859754080118507">Kayıtlı cihazlarda ağ bağlantısı ve sinyal gücü etkinliklerini raporla.
@@ -11286,7 +11277,6 @@ Bu politika "Profili, Okul olarak etiketle (1)" değerine ayarlanırsa "Okul" et
 <ph name="CUSTOM_PROFILE_LABEL_POLICY_NAME" /> politikası ayarlanmışsa bu politikayı geçersiz kılar.</translation>
 <translation id="7853140303943875314">Otomatik giriş kurtarmayı etkinleştir</translation>
 <translation id="7854187834842629068">Giriş ekranında dikteyi devre dışı bırak</translation>
-<translation id="7858352166858826505">Üretken yapay zekanın yerel temel modeliyle ilgili ayarlar</translation>
 <translation id="7863947545897944083">Giriş ekranında yüksek kontrast erişilebilirlik özelliğini etkinleştirin.
 
           Bu politika true (doğru) değerine ayarlanırsa giriş ekranında yüksek kontrast her zaman etkinleştirilir.
@@ -11608,6 +11598,13 @@ Bu politika ayarlanmazsa özellik etkinleştirilir (<ph name="SEARCH_CONTENT_SHA
 <translation id="8050080920415773384">Yerel Yazdırma</translation>
 <translation id="8056237304861875584">Telefon Merkezi görev devamının etkinleştirilmesine izin ver.</translation>
 <translation id="8056273037819805106">Yönetilen proxy'de ağ kimlik doğrulaması için <ph name="PRODUCT_OS_NAME" /> giriş kimlik bilgilerini kullan.</translation>
+<translation id="8056285250219133363">İlişkili kullanıcılar için <ph name="CLASS_TOOLS_NAME" /> oturum başlatma ve sonlandırma etkinliklerini raporlar.
+
+Politika, Doğru değerine ayarlanırsa kullanıcının öğrenci olarak katıldığı <ph name="CLASS_TOOLS_NAME" /> oturumu başladığında ve sona erdiğinde bir etkinlik bildirilir. Her etkinlikte oturum kimliği, <ph name="CLASS_TOOLS_NAME" /> sunucusu tarafından kaydedilen oturum başlangıç zamanı ve planlanan oturum süresi yer alır. Bitiş etkinliği, oturumun sona erme nedenini de içerir. Örneğin, öğretmenin oturumu sonlandırması, planlanan sürenin dolması veya kullanıcının oturum sona ermeden önce oturumu kapatması.
+
+Politika, Yanlış değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="CLASS_TOOLS_NAME" /> oturum etkinlikleri raporlanmaz.
+
+Bu politika yalnızca <ph name="CLASS_MANAGEMENT_ENABLED_POLICY_NAME" /> politikası aracılığıyla <ph name="CLASS_TOOLS_NAME" /> oturumunu öğrenci olarak etkinleştirmiş kullanıcılar için geçerlidir.</translation>
 <translation id="8056800559672904373">Yönetilen hesapların birincil hesap olması ve ikincil hesaplarının bulunmaması zorunlu tutulur. Ayrıca profil oluşturulurken mevcut tarama verilerinin içe aktarılmasına izin verilir.</translation>
 <translation id="8059164285174960932">Uzaktan erişim istemcilerinin kimlik doğrulama jetonunu edinmesi gerektiği URL</translation>
 <translation id="8059262352692096329">URL kalıplarının listesi. Eşleşen kaynakların sunduğu web sitelerinden başlatılan yerel cihaza yönelik ağ istekleri, <ph name="LOCAL_NETWORK_ACCESS" /> kontrollerine tabi değildir.
@@ -12435,7 +12432,6 @@ Poltikanının ayarlanmadan bırakılması, kullanıcıların oyunu kayıtlı <p
           Bu politika ayarlanmadan bırakılırsa varsayılan süre kullanılır.
 
           Politika değeri milisaniye olarak belirtilmelidir.</translation>
-<translation id="8592363656632862875">Modeli indirme</translation>
 <translation id="8592887929147817620">Politika ayarlanmadan bırakılır veya Etkin değerine ayarlanırsa kullanıcıların <ph name="GOOGLE_LENS_PRODUCT_NAME" /> kullanarak kameralarıyla arama yapmasına izin verilir. Politika, Devre dışı değerine ayarlanırsa, <ph name="GOOGLE_LENS_PRODUCT_NAME" /> kamera destekli arama desteklense de kullanıcıya arama kutusunda <ph name="GOOGLE_LENS_PRODUCT_NAME" /> düğmesi gösterilmez.
 Bu politikanın desteği, <ph name="PRODUCT_NAME" /> 147 sürümünden itibaren sonlandırılacak. BT yöneticileri, gelecekte bu özelliği kontrol etmek için <ph name="SEARCH_CONTENT_SHARING_SETTINGS_POLICY_NAME" /> politikasını kullanabilir.</translation>
 <translation id="859579553230883285">Kullanıcılar için <ph name="PRIVACY_SANDBOX_NAME" /> site tarafından önerilen reklam ayarını devre dışı bırak.</translation>
@@ -12809,9 +12805,6 @@ Not: DevicePowerBatteryChargingOptimization ayarlanmışsa bu politikanın hiçb
 <translation id="8834641112681661892">Politikanın ayarlanması bir politika iptalinin alınmasıyla cihaz yönetimi hizmetinden yeni politikanın getirilmesi arasındaki maksimum gecikmeyi milisaniye olarak belirtir. Geçerli değerler, 1.000 (1 saniye) ile 300.000 (5 dakika) aralığındadır. Bu aralık dışındaki değerler ilgili sınıra ayarlanır.
 
       Politika ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" />, 10 saniye olan varsayılan değeri kullanır.</translation>
-<translation id="8835322836315560274">Bu politika, URL'leri alternatif tarayıcıda açmak için hangi komutun kullanılacağını kontrol eder. Politika; <ph name="INTERNET_EXPLORER_VALUE_PLACEHOLDER" />, <ph name="FIREFOX_VALUE_PLACEHOLDER" />, <ph name="SAFARI_VALUE_PLACEHOLDER" />, <ph name="OPERA_VALUE_PLACEHOLDER" />, <ph name="EDGE_VALUE_PLACEHOLDER" /> veya bir dosya yoluna ayarlanabilir. Bu politika bir dosya yoluna ayarlanırsa buradaki dosya yürütülebilir dosya olarak kullanılır. <ph name="INTERNET_EXPLORER_VALUE_PLACEHOLDER" />, sadece <ph name="MS_WIN_NAME" /> üzerinde kullanılabilir. <ph name="SAFARI_VALUE_PLACEHOLDER" /> ve <ph name="EDGE_VALUE_PLACEHOLDER" />, sadece <ph name="MS_WIN_NAME" /> ve <ph name="MAC_OS_NAME" /> üzerinde kullanılabilir.
-
-      Bu politika ayarlanmadan bırakılırsa platforma özgü bir varsayılan kullanılır: <ph name="MS_WIN_NAME" /> için <ph name="IE_PRODUCT_NAME" /> veya <ph name="MAC_OS_NAME" /> için <ph name="SAFARI_PRODUCT_NAME" />. <ph name="LINUX_OS_NAME" /> üzerinde alternatif tarayıcı açılamaz.</translation>
 <translation id="8836975838488342340">Erişim kodunun geçerli olacağı süre (saniye olarak).</translation>
 <translation id="883744045558067826">Özellik kullanıma sunma sürecine bağlı olarak Chrome Root Store kullanılabilir.</translation>
 <translation id="8837957135252624017">En az bir Chrome sekmesini açık tut</translation>
@@ -13029,6 +13022,15 @@ Politikanın ayarlanmadan bırakılması, yüksek düzey modunda Her zaman açı
 <translation id="8974588819713914715">Bu politikanın desteği sonlandırıldığı için lütfen bunun yerine "<ph name="URL_ALLOWLIST_POLICY_NAME" />" politikasını kullanın.</translation>
 <translation id="8976248126101463034">Uzak erişim ana makineleri için gnubby kimlik doğrulamasına izin ver</translation>
 <translation id="8976531594979650914">Varsayılan Olarak Sistem Varsayılan Yazıcısını Kullan</translation>
+<translation id="8976645462271683473">Bu politika, tarayıcının oturum açma davranışını denetler. Kullanıcının hesabıyla <ph name="PRODUCT_NAME" /> üzerinde oturum açıp açamayacağını ve <ph name="PRODUCT_NAME" /> Senkronizasyonu gibi hesapla alakalı hizmetleri kullanıp kullanamayacağını belirtmenize olanak tanır.
+
+      Politika "Tarayıcıda oturum açmayı devre dışı bırak" olarak ayarlanmışsa kullanıcı tarayıcıda oturum açamaz ve hesaba dayalı hizmetleri kullanamaz. Bu durumda, <ph name="PRODUCT_NAME" /> Senkronizasyonu gibi tarayıcı seviyesindeki özellikler kullanılamaz. <ph name="IOS_NAME" /> ve <ph name="ANDROID_NAME" /> platformlarında kullanıcının oturumu açıksa ve politika "Devre dışı" olarak ayarlanmışsa oturumları hemen kapatılır. Diğer platformlarda <ph name="PRODUCT_NAME" /> tarayıcısını tekrar çalıştırdıklarında oturumları kapatılır. Tüm platformlarda yer işaretleri ve şifreler gibi profil verileri halen kullanılabilir bir şekilde saklanır. Kullanıcı, Gmail gibi Google web hizmetlerinde oturum açarak bunları kullanmaya devam edebilir.
+
+      Politika "Tarayıcıda oturum açmayı etkinleştir" olarak ayarlanırsa kullanıcı tarayıcıda oturum açabilir. <ph name="IOS_NAME" /> dışındaki tüm platformlarda kullanıcı, Gmail gibi Google web hizmetlerinde oturum açtığında otomatik olarak tarayıcıda oturum açmış olur. Tarayıcıda oturum açmak demek, kullanıcının hesap bilgilerinin tarayıcı tarafından saklanması demektir. Ancak bu, <ph name="PRODUCT_NAME" /> Senkronizasyonunun varsayılan olarak açılacağı anlamına gelmez. Kullanıcının bu özelliği kullanabilmesi için ayrıca kaydolması gerekir. Bu politikanın etkinleştirilmesi kullanıcının tarayıcıda oturum açmaya imkan tanıyan ayarı kapatmasını engelleyecektir. <ph name="PRODUCT_NAME" /> Senkronizasyonunun kullanılabilirliğini denetlemek için <ph name="SYNC_POLICY_NAME" /> politikasını kullanın.
+
+      Politika "Tarayıcıda oturum açmaya zorla" olarak ayarlanmışsa kullanıcıya bir hesap seçimi iletişim kutusu sunulur. Tarayıcıyı kullanmak için kullanıcının bir hesap seçmesi ve bu hesapta oturum açması gerekir. Bu sayede, yönetilen hesaplarda hesapla ilişkili politikalar uygulanır ve zorunlu tutulur. <ph name="MS_WIN_NAME" />, <ph name="MAC_OS_NAME" /> ve <ph name="LINUX_OS_NAME" /> sürümlerinde <ph name="GUEST_MODE_POLICY_NAME" /> politikasının varsayılan değeri devre dışı olarak ayarlanır. Bu politika etkinleştirildikten sonra mevcut imzasız profiller kilitlenir ve erişilemez hale gelir. Daha fazla bilgi edinmek için https://support.google.com/chrome/?p=force_browser_signin adresindeki Yardım Merkezi makalesine bakın. Bu seçenek, <ph name="ANDROID_NAME" /> platformunda 153 sürümünden itibaren desteklenecek. Önceki sürümlerde "Tarayıcıda oturum açmayı etkinleştir" ayarına dönecek.
+
+      Bu politika ayarlanmazsa kullanıcı <ph name="PRODUCT_NAME" /> ayarlarında tarayıcıda oturum açmayı etkinleştirmeyle ilgili tercih yapabilir ve bunu uygun gördüğü şekilde kullanabilir.</translation>
 <translation id="8977192934280677167">Varsayılan arama sağlayıcısı içerik menüsü arama erişimine izin verir</translation>
 <translation id="8979452496746546475">Öğretmenlerin, öğrencilere transkript göndermesini engelle.</translation>
 <translation id="8983537551095611459">Kısıtlanmış yönetilen misafir oturumunu temizleme prosedüründen muaf tutulan uzantı kimliklerinin listesini yapılandırın</translation>
@@ -13419,6 +13421,13 @@ Ayarlanmadan bırakılırsa giriş yöntemleri seçim balonu varsayılan olarak 
       Politikanın Devre dışı değerine ayarlanması, <ph name="PRODUCT_NAME" /> ürününün bu tür uzantıların sıfırdan yüklenmesine (ve güncellenmesine) izin vermeyeceği anlamın gelir. Bu politikanın <ph name="PRODUCT_NAME" /> ürününün 78 ve sonraki sürümleri üzerinde bir etkisi yoktur.
 
       Ayarlanmadan bırakılması bu politikanın, <ph name="PRODUCT_NAME" /> ürününün 73'ten 75'e kadarki sürümlerinde Etkinleştirildiği, <ph name="PRODUCT_NAME" /> ürününün 76 ve 77 sürümlerinde Devre dışı bırakıldığı anlamına gelir.</translation>
+<translation id="93970466163985958">Politika, Etkin değerine ayarlanır veya ayarlanmadan bırakılırsa <ph name="PRODUCT_NAME" /> ürününde WPAD (Otomatik Web Proxy Keşfi) optimizasyonu etkinleştirilir.
+
+      Politika, Devre Dışı değerine ayarlanırsa WPAD optimizasyonu devre dışı bırakılarak <ph name="PRODUCT_NAME" /> ürününün DNS tabanlı WPAD sunucularını daha fazla beklemesine neden olur.
+
+      Bu politika ayarlansa da ayarlanmasa da kullanıcılar WPAD optimizasyonu ayarını değiştiremez.
+
+      <ph name="ANDROID_NAME" /> üzerinde bu politika, yalnızca otomatik proxy algılama özelliği etkinleştirildiğinde (örneğin, <ph name="PROXY_SETTINGS_POLICY_NAME" /> politikası aracılığıyla) geçerli olur.</translation>
 <translation id="93985900824506396">3DES şifre paketleri, TLS'de devre dışı bırakılacak</translation>
 <translation id="940706688964479124">İndirildiğinde otomatik olarak açılması gereken dosya türleri listesi</translation>
 <translation id="942977875497446094">Başlangıçta tarayıcıyı otomatik başlat</translation>

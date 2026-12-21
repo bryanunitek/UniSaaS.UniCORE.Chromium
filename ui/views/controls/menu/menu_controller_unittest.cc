@@ -45,6 +45,7 @@
 #include "ui/base/mojom/menu_source_type.mojom-shared.h"
 #include "ui/base/owned_window_anchor.h"
 #include "ui/base/ozone_buildflags.h"
+#include "ui/base/scoped_time.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
@@ -54,7 +55,9 @@
 #include "ui/events/event_handler.h"
 #include "ui/events/event_utils.h"
 #include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/test/event_generator.h"
+#include "ui/events/test/test_event_handler.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
@@ -84,6 +87,7 @@
 #include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/root_view.h"
+#include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_utils.h"
 
 #if BUILDFLAG(IS_OZONE)
@@ -103,6 +107,9 @@
 #include "ui/events/gesture_detection/gesture_configuration.h"
 #include "ui/views/controls/menu/menu_pre_target_handler.h"
 #include "ui/views/rect_based_targeting_utils.h"
+#include "ui/wm/core/base_focus_rules.h"
+#include "ui/wm/core/focus_controller.h"
+#include "ui/wm/public/activation_client.h"
 #endif
 
 #if BUILDFLAG(SUPPORTS_OZONE_X11)
@@ -1752,6 +1759,53 @@ TEST_F(MenuControllerTest, SelectByChar) {
   EXPECT_EQ(4, pending_state_item()->GetCommand());
 }
 
+// Tests that a unique match on the first character of the title only selects
+// an item that can't be activated by a character, while other items are still
+// activated by a unique match.
+TEST_F(MenuControllerTest, SelectByCharTitleMatchRespectsCanActivate) {
+  if (MenuConfig::instance().all_menus_use_prefix_selection) {
+    GTEST_SKIP() << "Title matches only select items on this platform";
+  }
+  CreateMenu();
+  SubmenuView* const submenu = menu_item()->GetSubmenu();
+  MenuItemView* const four = submenu->GetMenuItemAt(3);
+  four->set_can_activate_by_character(false);
+
+  // "Four" is the only item starting with 'f'. It's selected, not activated.
+  SelectByChar('f');
+  EXPECT_EQ(four, pending_state_item());
+  EXPECT_TRUE(showing());
+  EXPECT_EQ(MenuController::ExitType::kNone, menu_exit_type());
+  EXPECT_EQ(0, menu_controller_delegate()->on_menu_closed_called());
+
+  // "One" is the only item starting with 'o'. It's activated as before.
+  SelectByChar('o');
+  EXPECT_EQ(1, menu_controller_delegate()->on_menu_closed_called());
+  EXPECT_EQ(submenu->GetMenuItemAt(0),
+            menu_controller_delegate()->on_menu_closed_menu());
+}
+
+// Tests that a unique mnemonic match only selects an item that can't be
+// activated by a character.
+TEST_F(MenuControllerTest, SelectByCharMnemonicMatchRespectsCanActivate) {
+  if (!MenuConfig::instance().use_mnemonics) {
+    GTEST_SKIP() << "Mnemonics are not enabled on this platform";
+  }
+  CreateMenu();
+  SetHasMnemonics(true);
+  // The mnemonic differs from the first character of the title, so only a
+  // mnemonic match can find the item.
+  MenuItemView* const item = menu_item()->AppendMenuItem(5, u"Z&ebra");
+  item->set_can_activate_by_character(false);
+  ShowSubmenu();
+
+  SelectByChar('e');
+  EXPECT_EQ(item, pending_state_item());
+  EXPECT_TRUE(showing());
+  EXPECT_EQ(MenuController::ExitType::kNone, menu_exit_type());
+  EXPECT_EQ(0, menu_controller_delegate()->on_menu_closed_called());
+}
+
 TEST_F(MenuControllerTest, SelectChildButtonView) {
   CreateMenu();
   AddButtonMenuItems(/*single_child=*/false);
@@ -2475,6 +2529,41 @@ TEST_F(MenuControllerTest, RepostEventReleasesPressedLockAndAllowsReopen) {
   EXPECT_EQ(1, menu_controller_delegate()->on_menu_closed_called());
 }
 
+// Showing the menu may synchronously delete the MenuButton that opened it.
+// Code should defer deletion, but Run() should tolerate it.
+TEST_F(MenuControllerTest, ButtonDeletedWhileShowingMenu) {
+  class WillShowMenuDelegate : public test::TestMenuDelegate {
+   public:
+    explicit WillShowMenuDelegate(base::OnceClosure on_show)
+        : on_show_(std::move(on_show)) {}
+    void WillShowMenu(MenuItemView* menu) override {
+      if (on_show_) {
+        std::move(on_show_).Run();
+      }
+    }
+
+   private:
+    base::OnceClosure on_show_;
+  };
+
+  CreateMenu({.show = false});
+  auto* button = owner()->SetContentsView(
+      std::make_unique<MenuButton>(Button::PressedCallback(), u"Menu Button"));
+  ViewTracker button_tracker(button);
+  // Delete the button while showing the menu (unsupported, see above).
+  WillShowMenuDelegate delegate(base::BindLambdaForTesting(
+      [&] { owner()->SetContentsView(std::make_unique<View>()); }));
+  auto menu_item = std::make_unique<MenuItemView>(&delegate);
+  menu_item->AppendMenuItem(1, u"One");
+  menu_item->SetController(menu_controller());
+
+  menu_controller()->Run(owner(), button->button_controller(), menu_item.get(),
+                         gfx::Rect(), MenuAnchorPosition::kTopLeft);
+  EXPECT_FALSE(button_tracker.view());
+  EXPECT_TRUE(showing());
+  menu_controller()->Cancel(MenuController::ExitType::kAll);
+}
+
 // Tests that an asynchronous menu reposts touch events that occur outside of
 // the bounds of the menu, and that the menu closes.
 TEST_F(MenuControllerTest, AsynchronousTouchEventRepostEvent) {
@@ -3058,6 +3147,338 @@ TEST_F(DesktopMenuControllerTest,
   EXPECT_FALSE(root->GetSubmenu()->GetMenuItemAt(0)->IsSelected());
   EXPECT_FALSE(root->GetSubmenu()->GetMenuItemAt(1)->IsSelected());
   EXPECT_FALSE(root->GetSubmenu()->GetMenuItemAt(2)->IsSelected());
+}
+
+#endif  // BUILDFLAG(ENABLE_DESKTOP_AURA)
+
+// Tests which key events a menu handles, depending on the window they target.
+// The owner can be activated, like a browser window. By default, all windows
+// share a root window, like on Ash.
+class MenuControllerKeyEventTargetTest : public MenuControllerTest {
+ public:
+  void SetUp() override {
+    if (UseDesktopWidgets()) {
+      set_native_widget_type(NativeWidgetType::kDesktop);
+    }
+    MenuControllerTest::SetUp();
+    // Let the owner be activated, like a browser window, without actually
+    // activating it: platform activation changes can be asynchronous (e.g. on
+    // Windows) and close the menu at an arbitrary point in the test.
+    owner()->widget_delegate()->SetCanActivate(true);
+    if (!UseDesktopWidgets()) {
+      // The default test activation client can't determine top-level windows.
+      root_window_ = GetRootWindow(owner());
+      previous_activation_client_ = wm::GetActivationClient(root_window_);
+      focus_controller_ =
+          std::make_unique<wm::FocusController>(new TestFocusRules);
+      wm::SetActivationClient(root_window_, focus_controller_.get());
+#if BUILDFLAG(IS_CHROMEOS)
+      // Like on Ash, widgets without a parent (e.g. hosts of parentless menus)
+      // get a default context.
+      test_views_delegate()->set_context(root_window_);
+#endif
+    }
+  }
+
+  void TearDown() override {
+    // The menu observes the activation client, so destroy it first.
+    DestroyMenuController();
+    if (focus_controller_) {
+#if BUILDFLAG(IS_CHROMEOS)
+      test_views_delegate()->set_context(gfx::NativeWindow());
+#endif
+      wm::SetActivationClient(root_window_, previous_activation_client_);
+      focus_controller_.reset();
+    }
+    // Both are destroyed with the root window.
+    previous_activation_client_ = nullptr;
+    root_window_ = nullptr;
+    MenuControllerTest::TearDown();
+  }
+
+ protected:
+  virtual bool UseDesktopWidgets() const { return false; }
+
+  // Gives keyboard focus to `widget` when windows share a root window. With
+  // desktop widgets, PressKeyO() dispatches key events to the widget's own
+  // root window instead, which avoids platform activation changes.
+  void FocusIfSharedRootWindow(Widget* widget) {
+    if (!UseDesktopWidgets()) {
+      widget->GetNativeWindow()->Focus();
+    }
+  }
+
+  // Creates and shows another widget that can be activated, which receives
+  // keyboard focus instead of the owner.
+  std::unique_ptr<Widget> CreateOtherWidget() {
+    std::unique_ptr<Widget> widget =
+        CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                         Widget::InitParams::TYPE_WINDOW);
+    widget->ShowInactive();
+    FocusIfSharedRootWindow(widget.get());
+    return widget;
+  }
+
+  // Presses 'o' in `root_window`, targeting its focused window, if any. Returns
+  // the number of key events seen by `root_window`'s pre-target handlers, i.e.
+  // events that the menu didn't consume. "One" is the only item starting with
+  // 'o'.
+  int PressKeyO(aura::Window* root_window) {
+    ui::test::TestEventHandler handler;
+    root_window->AddPreTargetHandler(&handler);
+    ui::test::EventGenerator generator(root_window);
+    generator.PressKey(ui::VKEY_O, ui::EF_NONE);
+    root_window->RemovePreTargetHandler(&handler);
+    return handler.num_key_events();
+  }
+
+  void ExpectFirstItemActivated() {
+    EXPECT_EQ(1, menu_controller_delegate()->on_menu_closed_called());
+    EXPECT_EQ(menu_item()->GetSubmenu()->GetMenuItemAt(0),
+              menu_controller_delegate()->on_menu_closed_menu());
+  }
+
+  void ExpectCanceledWithoutActivation() {
+    EXPECT_EQ(MenuController::ExitType::kAll, menu_exit_type());
+    EXPECT_EQ(1, menu_controller_delegate()->on_menu_closed_called());
+    EXPECT_EQ(nullptr, menu_controller_delegate()->on_menu_closed_menu());
+  }
+
+  // Key events targeting the owner are handled by the menu.
+  void TestKeyEventForOwner() {
+    FocusIfSharedRootWindow(owner());
+    CreateMenu();
+    ASSERT_TRUE(showing());
+
+    EXPECT_EQ(0, PressKeyO(GetRootWindow(owner())));
+    ExpectFirstItemActivated();
+  }
+
+  // A key event targeting another top-level window closes the menu without
+  // activating an item, and reaches the window it targets.
+  void TestKeyEventForOtherWindow() {
+    // Another window already has keyboard focus when the owner shows the menu.
+    std::unique_ptr<Widget> other_widget = CreateOtherWidget();
+    CreateMenu();
+    ASSERT_TRUE(showing());
+    ASSERT_EQ(0, menu_controller_delegate()->on_menu_closed_called());
+
+    EXPECT_EQ(1, PressKeyO(GetRootWindow(other_widget.get())));
+    ExpectCanceledWithoutActivation();
+  }
+
+  // A menu whose owner and its primary window can't be activated (e.g. the
+  // ChromeOS shelf) handles key events targeting the window that has keyboard
+  // focus.
+  void TestKeyEventWithNonActivatableOwner() {
+    std::unique_ptr<Widget> menu_owner = CreateTestWidget(
+        Widget::InitParams::CLIENT_OWNS_WIDGET, Widget::InitParams::TYPE_POPUP);
+    menu_owner->Show();
+    ASSERT_FALSE(menu_owner->CanActivate());
+    ASSERT_EQ(menu_owner.get(), menu_owner->GetPrimaryWindowWidget());
+    FocusIfSharedRootWindow(owner());
+    CreateMenu({.show = false});
+    menu_controller()->Run(menu_owner.get(), nullptr, menu_item(), gfx::Rect(),
+                           MenuAnchorPosition::kTopLeft);
+    ASSERT_TRUE(showing());
+
+    EXPECT_EQ(0, PressKeyO(GetRootWindow(owner())));
+    ExpectFirstItemActivated();
+  }
+
+  // A menu owned by a widget whose primary window is the (activatable) owner(),
+  // e.g. a bubble anchored to a browser window, handles key events targeting
+  // the primary window, which may keep keyboard focus. `menu_owner_type`
+  // determines whether the menu's owner can be activated itself.
+  void TestKeyEventForPrimaryWindowOfOwner(
+      Widget::InitParams::Type menu_owner_type) {
+    std::unique_ptr<Widget> menu_owner = CreateSecondaryWidget(menu_owner_type);
+    ASSERT_EQ(menu_owner_type == Widget::InitParams::TYPE_WINDOW,
+              menu_owner->CanActivate());
+    ASSERT_EQ(owner(), menu_owner->GetPrimaryWindowWidget());
+    FocusIfSharedRootWindow(owner());
+    CreateMenu({.show = false});
+    menu_controller()->Run(menu_owner.get(), nullptr, menu_item(), gfx::Rect(),
+                           MenuAnchorPosition::kTopLeft);
+    ASSERT_TRUE(showing());
+
+    EXPECT_EQ(0, PressKeyO(GetRootWindow(owner())));
+    ExpectFirstItemActivated();
+  }
+
+  // For a menu owned by a widget whose primary window is the (activatable)
+  // owner(), a key event targeting a top-level window that is neither the
+  // menu's owner nor its primary window closes the menu, and reaches the window
+  // it targets. `menu_owner_type` determines whether the menu's owner can be
+  // activated itself.
+  void TestKeyEventForOtherWindowWithSecondaryOwner(
+      Widget::InitParams::Type menu_owner_type) {
+    std::unique_ptr<Widget> menu_owner = CreateSecondaryWidget(menu_owner_type);
+    ASSERT_EQ(menu_owner_type == Widget::InitParams::TYPE_WINDOW,
+              menu_owner->CanActivate());
+    std::unique_ptr<Widget> other_widget = CreateOtherWidget();
+    CreateMenu({.show = false});
+    menu_controller()->Run(menu_owner.get(), nullptr, menu_item(), gfx::Rect(),
+                           MenuAnchorPosition::kTopLeft);
+    ASSERT_TRUE(showing());
+    ASSERT_EQ(0, menu_controller_delegate()->on_menu_closed_called());
+
+    EXPECT_EQ(1, PressKeyO(GetRootWindow(other_widget.get())));
+    ExpectCanceledWithoutActivation();
+  }
+
+  // A menu without an owner (e.g. the ChromeOS clipboard history menu) handles
+  // key events targeting the window that has keyboard focus.
+  void TestKeyEventWithParentlessMenu() {
+    std::unique_ptr<Widget> other_widget = CreateOtherWidget();
+    CreateMenu({.show = false});
+    menu_controller()->Run(nullptr, nullptr, menu_item(), gfx::Rect(),
+                           MenuAnchorPosition::kTopLeft);
+    ASSERT_TRUE(showing());
+
+    EXPECT_EQ(0, PressKeyO(GetRootWindow(other_widget.get())));
+    ExpectFirstItemActivated();
+  }
+
+ private:
+  // A widget whose primary window is another widget, like a bubble anchored to
+  // a browser window.
+  class SecondaryWidget : public Widget {
+   public:
+    explicit SecondaryWidget(Widget* primary_window)
+        : primary_window_(primary_window) {}
+
+    // Widget:
+    Widget* GetPrimaryWindowWidget() override { return primary_window_; }
+
+   private:
+    const raw_ptr<Widget> primary_window_;
+  };
+
+  // Creates and shows a widget of `type` whose primary window is the owner,
+  // without activating it.
+  std::unique_ptr<Widget> CreateSecondaryWidget(Widget::InitParams::Type type) {
+    auto widget = std::make_unique<SecondaryWidget>(owner());
+    widget->Init(CreateParams(Widget::InitParams::CLIENT_OWNS_WIDGET, type));
+    widget->ShowInactive();
+    return widget;
+  }
+  // Treats the children of the root window as top-level windows.
+  class TestFocusRules : public wm::BaseFocusRules {
+   public:
+    bool SupportsChildActivation(const aura::Window* window) const override {
+      return window->IsRootWindow();
+    }
+  };
+
+  raw_ptr<aura::Window> root_window_ = nullptr;
+  raw_ptr<wm::ActivationClient> previous_activation_client_ = nullptr;
+  std::unique_ptr<wm::FocusController> focus_controller_;
+};
+
+TEST_F(MenuControllerKeyEventTargetTest, KeyEventForOwner) {
+  TestKeyEventForOwner();
+}
+
+TEST_F(MenuControllerKeyEventTargetTest, KeyEventForOtherWindow) {
+  TestKeyEventForOtherWindow();
+}
+
+TEST_F(MenuControllerKeyEventTargetTest, KeyEventWithNonActivatableOwner) {
+  TestKeyEventWithNonActivatableOwner();
+}
+
+TEST_F(MenuControllerKeyEventTargetTest, KeyEventForPrimaryWindowOfOwner) {
+  TestKeyEventForPrimaryWindowOfOwner(Widget::InitParams::TYPE_WINDOW);
+}
+
+TEST_F(MenuControllerKeyEventTargetTest,
+       KeyEventForOtherWindowWithSecondaryOwner) {
+  TestKeyEventForOtherWindowWithSecondaryOwner(Widget::InitParams::TYPE_WINDOW);
+}
+
+TEST_F(MenuControllerKeyEventTargetTest,
+       KeyEventForPrimaryWindowOfNonActivatableOwner) {
+  TestKeyEventForPrimaryWindowOfOwner(Widget::InitParams::TYPE_POPUP);
+}
+
+TEST_F(MenuControllerKeyEventTargetTest,
+       KeyEventForOtherWindowWithNonActivatableSecondaryOwner) {
+  TestKeyEventForOtherWindowWithSecondaryOwner(Widget::InitParams::TYPE_POPUP);
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Parentless menus need a default context when windows share a root window,
+// which tests can only provide on ChromeOS.
+TEST_F(MenuControllerKeyEventTargetTest, KeyEventWithParentlessMenu) {
+  TestKeyEventWithParentlessMenu();
+}
+#endif
+
+#if BUILDFLAG(ENABLE_DESKTOP_AURA)
+// Like MenuControllerKeyEventTargetTest, but every top-level window has its own
+// root window.
+class DesktopMenuControllerKeyEventTargetTest
+    : public MenuControllerKeyEventTargetTest {
+ protected:
+  bool UseDesktopWidgets() const override { return true; }
+};
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest, KeyEventForOwner) {
+  TestKeyEventForOwner();
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest, KeyEventForOtherWindow) {
+  TestKeyEventForOtherWindow();
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest,
+       KeyEventWithNonActivatableOwner) {
+  TestKeyEventWithNonActivatableOwner();
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest,
+       KeyEventForPrimaryWindowOfOwner) {
+  TestKeyEventForPrimaryWindowOfOwner(Widget::InitParams::TYPE_WINDOW);
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest,
+       KeyEventForOtherWindowWithSecondaryOwner) {
+  TestKeyEventForOtherWindowWithSecondaryOwner(Widget::InitParams::TYPE_WINDOW);
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest,
+       KeyEventForPrimaryWindowOfNonActivatableOwner) {
+  TestKeyEventForPrimaryWindowOfOwner(Widget::InitParams::TYPE_POPUP);
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest,
+       KeyEventForOtherWindowWithNonActivatableSecondaryOwner) {
+  TestKeyEventForOtherWindowWithSecondaryOwner(Widget::InitParams::TYPE_POPUP);
+}
+
+// Key events targeting a menu's own window are handled by the menu.
+TEST_F(DesktopMenuControllerKeyEventTargetTest, KeyEventForMenuWindow) {
+  CreateMenu();
+  Widget* const menu_widget = menu_item()->GetSubmenu()->GetWidget();
+  ASSERT_TRUE(menu_widget);
+  aura::Window* const menu_root = GetRootWindow(menu_widget);
+  ASSERT_NE(GetRootWindow(owner()), menu_root);
+
+  EXPECT_EQ(0, PressKeyO(menu_root));
+  ExpectFirstItemActivated();
+}
+
+TEST_F(DesktopMenuControllerKeyEventTargetTest, KeyEventWithParentlessMenu) {
+#if BUILDFLAG(IS_OZONE)
+  // Parentless popup menus are not supported on Wayland because xdg_popup
+  // requires a parent window. See crbug.com/529612149.
+  if (::ui::OzonePlatform::RunningOnWaylandForTest()) {
+    GTEST_SKIP() << "Parentless menus are not supported on Wayland "
+                    "(crbug.com/529612149)";
+  }
+#endif
+  TestKeyEventWithParentlessMenu();
 }
 #endif  // BUILDFLAG(ENABLE_DESKTOP_AURA)
 
@@ -4569,6 +4990,92 @@ TEST_F(MenuControllerTest, BorderFollowsHighlightedFootnote) {
                                   MenuItemView::Type::kHighlighted);
   menu_item()->ChildrenChanged();
   EXPECT_EQ(container->GetInsets(), insets_with_footnote);
+}
+
+// `SubmenuView::set_suppress_top_border_inset(true)` removes the container's
+// top vertical border inset when the border is created or recreated.
+TEST_F(MenuControllerTest, BorderFollowsSuppressedTopInset) {
+  CreateMenu({.show = false});
+  SubmenuView* const submenu = menu_item()->GetSubmenu();
+  submenu->set_suppress_top_border_inset(true);
+  CreateMenu();
+
+  MenuScrollViewContainer* const container = submenu->GetScrollViewContainer();
+  ASSERT_TRUE(container);
+  const gfx::Insets insets_with_suppressed_top = container->GetInsets();
+
+  submenu->set_suppress_top_border_inset(false);
+  container->OnThemeChanged();
+  const gfx::Insets insets_with_default_top = container->GetInsets();
+  EXPECT_GT(insets_with_default_top.top(), insets_with_suppressed_top.top());
+  EXPECT_EQ(insets_with_default_top.bottom(),
+            insets_with_suppressed_top.bottom());
+
+  submenu->set_suppress_top_border_inset(true);
+  container->OnThemeChanged();
+  EXPECT_EQ(container->GetInsets(), insets_with_suppressed_top);
+}
+
+TEST_F(MenuControllerTest, BubbleBorderFollowsSuppressedTopInset) {
+  CreateMenu({.show = false});
+  SubmenuView* const root_submenu = menu_item()->GetSubmenu();
+  root_submenu->set_suppress_top_border_inset(true);
+  CreateMenu({.position = MenuAnchorPosition::kBubbleRight});
+
+  MenuScrollViewContainer* const container =
+      root_submenu->GetScrollViewContainer();
+  ASSERT_TRUE(container);
+  ASSERT_TRUE(container->HasBubbleBorder());
+  const gfx::Insets insets_with_suppressed_top = container->GetInsets();
+  const int suppressed_top_inset = container->top_border_inset();
+  EXPECT_EQ(insets_with_suppressed_top.top() -
+                container->outside_border_insets().top(),
+            suppressed_top_inset);
+
+  root_submenu->set_suppress_top_border_inset(false);
+  container->OnThemeChanged();
+  const gfx::Insets insets_with_default_top = container->GetInsets();
+  const int default_top_inset = container->top_border_inset();
+  EXPECT_GT(insets_with_default_top.top(), insets_with_suppressed_top.top());
+  EXPECT_GT(default_top_inset, suppressed_top_inset);
+  EXPECT_EQ(
+      insets_with_default_top.top() - container->outside_border_insets().top(),
+      default_top_inset);
+
+  // Child submenu bubble positioning accounts for `top_border_inset()`.
+  MenuItemView* const sub_item = menu_item()->AppendSubMenu(5, u"Submenu");
+  sub_item->CreateSubmenu();
+  SubmenuView* const child_submenu = sub_item->GetSubmenu();
+  sub_item->AppendMenuItem(6, u"SubRow");
+  menu_item()->ChildrenChanged();
+
+  ShowSubmenu(root_submenu, [&](auto& params) {
+    params.bounds = gfx::Rect(100, 100, 200, 30);
+    params.bounds.Inset(-root_submenu->GetScrollViewContainer()->GetInsets());
+  });
+  MenuScrollViewContainer* const sub_container =
+      child_submenu->GetScrollViewContainer();
+  ASSERT_TRUE(sub_container);
+  // `AppendSubMenu` above creates `sub_container` eagerly once `menu_item()`
+  // has a controller, so recreate its border after toggling the flag.
+  child_submenu->set_suppress_top_border_inset(true);
+  const MenuBoundsOptions options = {
+      .monitor_bounds = gfx::Rect(0, 0, 2000, 2000),
+      .menu_anchor = MenuAnchorPosition::kBubbleRight};
+  SetUpMenuControllerForCalculateBounds(options, sub_item);
+  sub_container->OnThemeChanged();
+  ASSERT_TRUE(sub_container->HasBubbleBorder());
+  const int sub_suppressed_top_inset = sub_container->top_border_inset();
+  const gfx::Rect sub_bounds_suppressed =
+      CalculateBubbleMenuBoundsWithoutInsets(options, sub_item);
+
+  child_submenu->set_suppress_top_border_inset(false);
+  sub_container->OnThemeChanged();
+  const int sub_default_top_inset = sub_container->top_border_inset();
+  EXPECT_GT(sub_default_top_inset, sub_suppressed_top_inset);
+  const gfx::Rect sub_bounds_default =
+      CalculateBubbleMenuBoundsWithoutInsets(options, sub_item);
+  EXPECT_GT(sub_bounds_suppressed.y(), sub_bounds_default.y());
 }
 
 // Tests that updating an empty menu's children, while the "empty item"
@@ -6420,6 +6927,172 @@ TEST_F(MenuControllerTest, SetSelectionDoesNotOverwriteReentrantSelection) {
 
   EXPECT_TRUE(selection_fired);
   EXPECT_EQ(third, pending_state_item());
+}
+
+namespace {
+
+class RecordingMenuDelegate : public test::TestMenuDelegate {
+ public:
+  using test::TestMenuDelegate::ExecuteCommand;
+
+  void ExecuteCommand(int id, int mouse_event_flags) override {
+    execute_command_event_time =
+        ui::ScopedTime::GetCurrent(ui::kInputEventTime);
+    MenuDelegate::ExecuteCommand(id, mouse_event_flags);
+  }
+
+  void OnMenuClosed(MenuItemView* menu) override {
+    on_menu_closed_event_time = ui::ScopedTime::GetCurrent(ui::kInputEventTime);
+    TestMenuDelegate::OnMenuClosed(menu);
+  }
+
+  base::TimeTicks execute_command_event_time;
+  base::TimeTicks on_menu_closed_event_time;
+};
+
+}  // namespace
+
+class MenuControllerInputEventTimeTest : public ViewsTestBase {
+ public:
+  void SetUp() override {
+    ViewsTestBase::SetUp();
+    owner_ = CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET);
+    owner_->Show();
+    MenuController::TurnOffMenuSelectionHoldForTest();
+    root_ = std::make_unique<MenuItemView>(&delegate_);
+    item1_ = root_->AppendMenuItem(1, u"&One");
+    root_->AppendMenuItem(2, u"&Two");
+  }
+
+  void TearDown() override {
+    item1_ = nullptr;
+    runner_.reset();
+    root_.reset();
+    owner_.reset();
+    ViewsTestBase::TearDown();
+  }
+
+ protected:
+  void RunMenu() {
+    runner_ = std::make_unique<MenuRunner>(std::move(root_),
+                                           MenuRunner::HAS_MNEMONICS);
+    runner_->RunMenuAt(owner_.get(), /*button_controller=*/nullptr, gfx::Rect(),
+                       MenuAnchorPosition::kTopLeft,
+                       ui::mojom::MenuSourceType::kNone);
+    ASSERT_TRUE(runner_->IsRunning());
+  }
+
+  MenuController* controller() { return MenuController::GetActiveInstance(); }
+  SubmenuView* submenu() { return item1_->GetParentMenuItem()->GetSubmenu(); }
+
+  void PressKey(ui::KeyboardCode key_code, base::TimeTicks time_stamp) {
+    ui::KeyEvent key_event(ui::EventType::kKeyPressed, key_code, ui::EF_NONE,
+                           time_stamp);
+    controller()->OnWillDispatchKeyEvent(&key_event);
+  }
+
+  void ExpectExecutedWithTime(base::TimeTicks expected) {
+    views::test::WaitForMenuClosureAnimation();
+    EXPECT_FALSE(runner_->IsRunning());
+    EXPECT_EQ(1, delegate_.execute_command_id());
+    EXPECT_EQ(expected, delegate_.execute_command_event_time);
+    EXPECT_TRUE(ui::ScopedTime::GetCurrent(ui::kInputEventTime).is_null());
+  }
+
+  const base::TimeTicks event_time_ =
+      base::TimeTicks::Now() - base::Milliseconds(25);
+  std::unique_ptr<Widget> owner_;
+  RecordingMenuDelegate delegate_;
+  std::unique_ptr<MenuItemView> root_;
+  raw_ptr<MenuItemView> item1_ = nullptr;
+  std::unique_ptr<MenuRunner> runner_;
+#if BUILDFLAG(IS_MAC)
+  // test::WaitForMenuClosureAnimation() only completes the closure when
+  // animations are disabled.
+  MenuClosureAnimationMac::ScopedDisableAnimationsForTesting
+      disable_closure_animations_;
+#endif
+};
+
+TEST_F(MenuControllerInputEventTimeTest, MouseRelease) {
+  RunMenu();
+  const gfx::Point center = item1_->bounds().CenterPoint();
+  View* const source = submenu();
+  View* const root_view = source->GetWidget()->GetRootView();
+  const ui::MouseEvent press(ui::EventType::kMousePressed, center, center,
+                             event_time_ - base::Milliseconds(10),
+                             ui::EF_LEFT_MOUSE_BUTTON,
+                             ui::EF_LEFT_MOUSE_BUTTON);
+  controller()->OnMousePressed(submenu(),
+                               ui::MouseEvent(press, source, root_view));
+  const ui::MouseEvent release(ui::EventType::kMouseReleased, center, center,
+                               event_time_, ui::EF_LEFT_MOUSE_BUTTON,
+                               ui::EF_LEFT_MOUSE_BUTTON);
+  controller()->OnMouseReleased(submenu(),
+                                ui::MouseEvent(release, source, root_view));
+  ExpectExecutedWithTime(event_time_);
+}
+
+TEST_F(MenuControllerInputEventTimeTest, GestureTap) {
+  RunMenu();
+  const gfx::Point center = item1_->bounds().CenterPoint();
+  View* const source = submenu();
+  const ui::GestureEvent tap(
+      center.x(), center.y(), /*flags=*/0, event_time_,
+      ui::GestureEventDetails(ui::EventType::kGestureTap));
+  ui::GestureEvent converted(tap, source, source->GetWidget()->GetRootView());
+  controller()->OnGestureEvent(submenu(), &converted);
+  ExpectExecutedWithTime(event_time_);
+}
+
+TEST_F(MenuControllerInputEventTimeTest, KeyReturn) {
+  RunMenu();
+  PressKey(ui::VKEY_DOWN, event_time_ - base::Milliseconds(10));
+  PressKey(ui::VKEY_RETURN, event_time_);
+  ExpectExecutedWithTime(event_time_);
+}
+
+TEST_F(MenuControllerInputEventTimeTest, KeyMnemonic) {
+  if (MenuConfig::instance().all_menus_use_prefix_selection) {
+    GTEST_SKIP();
+  }
+  RunMenu();
+  ui::KeyEvent mnemonic = ui::KeyEvent::FromCharacter(
+      'o', ui::VKEY_UNKNOWN, ui::DomCode::NONE, ui::EF_NONE, event_time_);
+  controller()->OnWillDispatchKeyEvent(&mnemonic);
+  ExpectExecutedWithTime(event_time_);
+}
+
+TEST_F(MenuControllerInputEventTimeTest, KeyEscapeCancelClearsEventTime) {
+  RunMenu();
+  PressKey(ui::VKEY_ESCAPE, event_time_);
+  views::test::WaitForMenuClosureAnimation();
+  EXPECT_FALSE(runner_->IsRunning());
+  EXPECT_EQ(test::TestMenuDelegate::kInvalidExecuteCommandId,
+            delegate_.execute_command_id());
+  EXPECT_EQ(1, delegate_.on_menu_closed_called());
+  EXPECT_EQ(base::TimeTicks(), delegate_.on_menu_closed_event_time);
+  EXPECT_TRUE(ui::ScopedTime::GetCurrent(ui::kInputEventTime).is_null());
+}
+
+TEST_F(MenuControllerInputEventTimeTest, HotTrackedButtonKeyReturn) {
+  item1_->SetTitle({});
+  base::TimeTicks button_event_time;
+  base::TimeTicks button_scoped_time;
+  Button* const button = item1_->AddChildView(std::make_unique<LabelButton>(
+      base::BindLambdaForTesting([&](const ui::Event& event) {
+        button_event_time = event.time_stamp();
+        button_scoped_time = ui::ScopedTime::GetCurrent(ui::kInputEventTime);
+      }),
+      u"Action"));
+  button->SetFocusBehavior(View::FocusBehavior::ALWAYS);
+  RunMenu();
+  PressKey(ui::VKEY_DOWN, event_time_ - base::Milliseconds(10));
+  ASSERT_TRUE(button->IsHotTracked());
+  PressKey(ui::VKEY_RETURN, event_time_);
+  EXPECT_EQ(event_time_, button_event_time);
+  EXPECT_EQ(event_time_, button_scoped_time);
+  EXPECT_TRUE(ui::ScopedTime::GetCurrent(ui::kInputEventTime).is_null());
 }
 
 }  // namespace views

@@ -7,7 +7,6 @@
 #include <memory>
 
 #include "base/functional/bind.h"
-#include "chrome/browser/extensions/api/bookmark_manager_private/bookmark_manager_private_api.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
@@ -15,12 +14,13 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_scope.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/webui/side_panel/reading_list/reading_list_ui.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
-#include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/views/view_class_properties.h"
+#include "url/gurl.h"
 
 using SidePanelWebUIViewT_ReadingListUI = SidePanelWebUIViewT<ReadingListUI>;
 BEGIN_TEMPLATE_METADATA(SidePanelWebUIViewT_ReadingListUI, SidePanelWebUIViewT)
@@ -37,14 +37,12 @@ ReadLaterSidePanelWebView::ReadLaterSidePanelWebView(
               base::Unretained(this)),
           close_cb,
           std::make_unique<WebUIContentsWrapperT<ReadingListUI>>(
-              GURL(chrome::kChromeUIReadLaterURL),
+              ReadingListUIConfig::GetURL(),
               profile,
               IDS_READ_LATER_TITLE,
               /*esc_closes_ui=*/false)) {
   SetProperty(views::kElementIdentifierKey,
               kReadLaterSidePanelWebViewElementId);
-  extensions::BookmarkManagerPrivateDragEventRouter::CreateForWebContents(
-      contents_wrapper()->web_contents());
   BrowserWindowInterface& browser = scope.GetBrowserWindowInterface();
   active_tab_subscription_ = browser.RegisterActiveTabDidChange(
       base::BindRepeating(&ReadLaterSidePanelWebView::OnActiveTabChanged,

@@ -4733,7 +4733,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4179" label="V8FunctionPrototypeArguments"/>
   <int value="4180" label="V8FunctionPrototypeCaller"/>
   <int value="4181" label="BluetoothDeviceForget"/>
-  <int value="4182" label="TopicsAPI_BrowsingTopics_Method"/>
+  <int value="4182" label="OBSOLETE_TopicsAPI_BrowsingTopics_Method"/>
   <int value="4183" label="BlockingAttributeRenderToken"/>
   <int value="4184" label="PressureObserver_Unobserve"/>
   <int value="4185" label="PressureObserver_Disconnect"/>
@@ -5042,7 +5042,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4458"
       label="OBSOLETE_V8RegExpUnicodeSetIncompatibilitiesWithUnicodeMode"/>
   <int value="4459" label="FedCmAutoReauthn"/>
-  <int value="4460" label="TopicsAPIFetch"/>
+  <int value="4460" label="OBSOLETE_TopicsAPIFetch"/>
   <int value="4461" label="OBSOLETE_TopicsAPIXhr"/>
   <int value="4462" label="ParseFromString"/>
   <int value="4463"
@@ -5082,7 +5082,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="4494" label="DanglingMarkupInTargetNotEndsWithGT"/>
   <int value="4495" label="DanglingMarkupInTargetNotEndsWithNewLineOrGT"/>
   <int value="4496" label="AttributionFencedFrameReportingBeacon"/>
-  <int value="4497" label="IframeBrowsingTopicsAttribute"/>
+  <int value="4497" label="OBSOLETE_IframeBrowsingTopicsAttribute"/>
   <int value="4498" label="SpeculationRulesSelectorMatches"/>
   <int value="4499" label="SpeculationRulesExplicitEagerness"/>
   <int value="4500" label="SpeculationRulesEagernessConservative"/>
@@ -5770,7 +5770,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5099" label="CssDisplayPropertyMultipleValues"/>
   <int value="5100" label="DocumentPolicyExpectNoLinkedResources"/>
   <int value="5101" label="OBSOLETE_SelectionIsCollapsedBehaviorChange"/>
-  <int value="5102" label="TopicsAPIAll"/>
+  <int value="5102" label="OBSOLETE_TopicsAPIAll"/>
   <int value="5103" label="PaymentRequestDeprecatedPaymentMethod"/>
   <int value="5104"
       label="V8PublicKeyCredential_SignalUnknownCredential_Method"/>
@@ -5934,7 +5934,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="5237" label="CanvasTextDirectionGetInherit"/>
   <int value="5238" label="CanvasTextDirectionSet"/>
   <int value="5239" label="CanvasTextDirectionSetInherit"/>
-  <int value="5240" label="TopicsAPIImg"/>
+  <int value="5240" label="OBSOLETE_TopicsAPIImg"/>
   <int value="5241" label="MediaSessionEnterPictureInPicture"/>
   <int value="5242" label="OBSOLETE_V8AILanguageDetector_Detect_Method"/>
   <int value="5243" label="CharsetAutoDetection"/>
@@ -6952,6 +6952,9 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="6177" label="ContainerTimingAttributeOnBodyOrHtml"/>
   <int value="6178" label="LinkRelStyleSheetImport"/>
   <int value="6179" label="HTMLFrameElementSrcdoc"/>
+  <int value="6180" label="ToolSourceCreated"/>
+  <int value="6181" label="MediaElementAudioSourceWithEncryptedMedia"/>
+  <int value="6182" label="ScopedCustomElementRegistry"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom:WebFeature) -->
@@ -7197,7 +7200,7 @@ Called by update_permissions_policy_enum.py.-->
   <int value="8" label="Segmentation platform (obsolete)"/>
 </enum>
 
-<!-- LINT.ThenChange(//content/public/browser/webid/identity_request_dialog_controller.h:DismissReason) -->
+<!-- LINT.ThenChange(//content/public/browser/webid/dialog_controller.h:DismissReason) -->
 
 <!-- LINT.IfChange(FedCmClosePopupWindowReason) -->
 
@@ -7691,7 +7694,7 @@ Called by update_permissions_policy_enum.py.-->
   <int value="3" label="User signed in"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/ui/webid/identity_dialog_controller.h:UserAction) -->
+<!-- LINT.ThenChange(//chrome/browser/ui/webid/ui_feedback_tracker.h:UserAction) -->
 
 <!-- LINT.IfChange(FedCmUserInfoStatus) -->
 
@@ -7726,19 +7729,6 @@ Called by update_permissions_policy_enum.py.-->
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/webid/metrics.h:VerifyingDialogResult) -->
-
-<enum name="FencedFrameCreationOutcome">
-  <int value="0" label="(Obsolete) Success (default mode)"/>
-  <int value="1" label="Success (opaque ads mode)"/>
-  <int value="2" label="Required sandbox flags not set"/>
-  <int value="3" label="(Obsolete) Mode incompatible with parent's mode"/>
-  <int value="4" label="Load in an insecure context"/>
-  <int value="5" label="(Obsolete) URL is incompatible with mode=default"/>
-  <int value="6" label="URL is incompatible with mode=opaque ads"/>
-  <int value="7"
-      label="Supports-Loading-Mode response header 'fenced-frame' not
-             opted-in"/>
-</enum>
 
 <!-- LINT.IfChange(FirstCookieRequest) -->
 
@@ -9315,7 +9305,7 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="304" label="AppShareTargets"/>
   <int value="305" label="AppShortcuts"/>
   <int value="306" label="Fetchlater"/>
-  <int value="307" label="DRAFT_WasmBranchHinting"/>
+  <int value="307" label="WasmBranchHinting"/>
   <int value="308" label="ExplicitResourceManagement"/>
   <int value="309" label="AppLaunchHandler"/>
   <int value="310" label="Function"/>
@@ -9487,6 +9477,20 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="475" label="WasmJspi"/>
   <int value="476" label="ProgressFunction"/>
   <int value="477" label="SiblingCount"/>
+  <int value="478" label="SwitchControl"/>
+  <int value="479" label="IteratorConcat"/>
+  <int value="480" label="MathSumPrecise"/>
+  <int value="481" label="AnimationsCssAnimationAccessors"/>
+  <int value="482" label="RectXywh"/>
+  <int value="483" label="ShapeFunction"/>
+  <int value="484" label="CrispEdges"/>
+  <int value="485" label="ToggleeventSource"/>
+  <int value="486" label="TextDecorationSkipInkAll"/>
+  <int value="487" label="TextIndentEachLine"/>
+  <int value="488" label="TextIndentHanging"/>
+  <int value="489" label="Autocorrect"/>
+  <int value="490" label="ScopedCustomElementRegistries"/>
+  <int value="491" label="Dirname"/>
 </enum>
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/use_counter/metrics/webdx_feature.mojom:WebDXFeature) -->
@@ -9573,27 +9577,6 @@ Called by update_use_counter_feature_enum.py.-->
   <int value="3" label="Extended File Format - Animation"/>
   <int value="4" label="Extended File Format - Animation and Alpha"/>
   <int value="5" label="Unknown"/>
-</enum>
-
-<enum name="WebSandboxFlags">
-  <int value="1" label="Navigation"/>
-  <int value="2" label="Plugins"/>
-  <int value="4" label="Origin"/>
-  <int value="8" label="Forms"/>
-  <int value="16" label="Scripts"/>
-  <int value="32" label="Top Navigation"/>
-  <int value="64" label="Popups"/>
-  <int value="128" label="Automatic Features"/>
-  <int value="256" label="Pointer Lock"/>
-  <int value="512" label="Document Domain"/>
-  <int value="1024" label="Orientation Lock"/>
-  <int value="2048" label="Propagates To Auxiliary Browsing Contexts"/>
-  <int value="4096" label="Modals"/>
-  <int value="8192" label="Presentation Controller"/>
-  <int value="16384" label="Top Navigation By User Activation"/>
-  <int value="32768" label="Downloads"/>
-  <int value="65536" label="Storage Access By User Activation"/>
-  <int value="131072" label="Top Navigation To Custom Protocols"/>
 </enum>
 
 </enums>

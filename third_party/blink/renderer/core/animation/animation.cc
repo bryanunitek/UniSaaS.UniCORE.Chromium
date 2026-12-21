@@ -30,6 +30,7 @@
 
 #include "third_party/blink/renderer/core/animation/animation.h"
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -51,6 +52,7 @@
 #include "third_party/blink/renderer/core/animation/css/css_animation.h"
 #include "third_party/blink/renderer/core/animation/css/css_animations.h"
 #include "third_party/blink/renderer/core/animation/css/css_transition.h"
+#include "third_party/blink/renderer/core/animation/deferred_compositing_data.h"
 #include "third_party/blink/renderer/core/animation/document_animations.h"
 #include "third_party/blink/renderer/core/animation/document_timeline.h"
 #include "third_party/blink/renderer/core/animation/element_animations.h"
@@ -92,6 +94,7 @@
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/event_loop.h"
 #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+#include "third_party/blink/renderer/platform/wtf/text/atomic_string_hash.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
 namespace blink {
@@ -119,6 +122,12 @@ namespace {
 #else
 #define VERIFY_PAINT_CLEAN_LOG_ONCE()
 #endif
+
+bool ShouldDeferPromiseSettlement() {
+  return ScriptForbiddenScope::IsScriptForbidden() ||
+         (ScriptForbiddenScope::WillBeScriptForbidden() &&
+          RuntimeEnabledFeatures::PreserveScriptForbiddenInLifecycleEnabled());
+}
 
 enum class PseudoPriority {
   kNone,
@@ -900,12 +909,8 @@ bool Animation::PreCommit(
     ElementAnimations* element_animations =
         target ? target->GetElementAnimations() : nullptr;
     if (element_animations) {
-      if (DeferredCompositingData* deferred_compositing_data =
-              element_animations->GetBackgroundColorDeferredCompositingData()) {
-        deferred_compositing_data->NotifyNotComposited(this);
-      }
-      if (DeferredCompositingData* deferred_compositing_data =
-              element_animations->GetClipPathDeferredCompositingData()) {
+      for (DeferredCompositingData* deferred_compositing_data :
+           element_animations->GetDeferredCompositingData()) {
         deferred_compositing_data->NotifyNotComposited(this);
       }
     }
@@ -1632,8 +1637,14 @@ void Animation::ResetPendingTasks() {
   // 6. Let animation’s current ready promise be the result of creating a new
   //    resolved Promise object with value animation in the relevant Realm of
   //    animation.
-  if (ready_promise_)
-    RejectAndResetPromiseMaybeAsync(ready_promise_.Get());
+  if (ready_promise_) {
+    // Detach synchronously so subsequent reads of `ready` observe a fresh
+    // resolved promise even when rejection is deferred to a task.
+    AnimationPromise* old_promise = ready_promise_.Release();
+    if (old_promise->GetState() == AnimationPromise::kPending) {
+      RejectPromiseMaybeAsync(old_promise);
+    }
+  }
 }
 
 // ----------------------------------------------
@@ -1708,7 +1719,7 @@ void Animation::PauseInternal(ExceptionState& exception_state) {
   if (pending_play_) {
     pending_play_ = false;
   } else if (ready_promise_) {
-    ready_promise_->Reset();
+    ready_promise_ = nullptr;
   }
 
   // 10. Schedule a task to be executed at the first possible moment where both
@@ -1920,7 +1931,7 @@ void Animation::PlayInternal(AutoRewind auto_rewind,
   // 12. If has pending ready promise is false, let animation’s current ready
   //     promise be a new promise in the relevant Realm of animation.
   if (ready_promise_ && !has_pending_ready_promise) {
-    ready_promise_->Reset();
+    ready_promise_ = nullptr;
   }
 
   // 13. Schedule a task to run as soon as animation is ready.
@@ -2055,6 +2066,9 @@ void Animation::UpdateFinishedState(UpdateType update_type,
     inactive_ = false;
     pending_finish_notification_ = false;
     committed_finish_notification_ = false;
+    if (IsFinishedPromiseResolved()) {
+      ResetFinishedPromise();
+    }
     return;
   }
 
@@ -2144,9 +2158,8 @@ void Animation::UpdateFinishedState(UpdateType update_type,
     //    create a new promise.
     inactive_ = pending_finish_notification_ = committed_finish_notification_ =
         false;
-    if (finished_promise_ &&
-        finished_promise_->GetState() == AnimationPromise::kResolved) {
-      finished_promise_->Reset();
+    if (IsFinishedPromiseResolved()) {
+      ResetFinishedPromise();
     }
   }
 }
@@ -2196,9 +2209,12 @@ void Animation::CommitFinishNotification() {
   }
 
   // 2. Resolve animation’s current finished promise object with animation.
-  if (finished_promise_ &&
+  if (finished_promise_ && !IsFinishedPromiseResolved() &&
       finished_promise_->GetState() == AnimationPromise::kPending) {
     ResolvePromiseMaybeAsync(finished_promise_.Get());
+    if (finished_promise_->GetState() == AnimationPromise::kPending) {
+      is_finished_promise_resolve_pending_ = true;
+    }
   }
 
   // 3. Create an AnimationPlaybackEvent, finishEvent.
@@ -2337,7 +2353,7 @@ bool Animation::HasPendingActivity() const {
   // processed.
   bool has_pending_promise =
       (CalculateAnimationPlayState() != V8AnimationPlayState::Enum::kIdle) &&
-      finished_promise_ &&
+      finished_promise_ && !IsFinishedPromiseResolved() &&
       finished_promise_->GetState() == AnimationPromise::kPending;
 
   bool can_trigger = false;
@@ -3365,22 +3381,30 @@ bool Animation::Update(TimingUpdateReason reason) {
     }
   }
 
-  if (idle || CalculateAnimationPlayState() ==
-                  V8AnimationPlayState::Enum::kFinished) {
-    // See crbug.com/420284818. Reset composited paint status to avoid
-    // staleness that can occur during the process of tearing down an
-    // animation. This is known to occur when a retargeted transition is
-    // finished before PreCommit has run the first time and a compositor state
-    // has been created.
-    if (!inactive_ && !HasActiveAnimationsOnCompositor() &&
-        CompositorPending()) {
-      // TODO(kevers): Revisit this special casing for guarding against a stale
-      // compositing decision. The compositing decision should be linked to the
-      // animation and not the element. When the animation changes, we should
-      // reset. Otherwise, a compositor decision on a finished animation should
-      // remain firm.
-      UpdateCompositedPaintStatus(
-          CompositorPendingReason::kPendingEffectChange);
+  if (idle ||
+      CalculateAnimationPlayState() == V8AnimationPlayState::Enum::kFinished) {
+    // See crbug.com/420284818 and crbug.com/595834174. Reset composited paint
+    // status to avoid staleness that can occur during the process of tearing
+    // down an animation. This can happen when a retargeted transition is
+    // finished before PreCommit runs, or when an animation whose compositor
+    // state was dropped while off-screen finishes while still tracked by
+    // DeferredCompositingData.
+    if (!inactive_ && !HasActiveAnimationsOnCompositor()) {
+      if (CompositorPending()) {
+        UpdateCompositedPaintStatus(
+            CompositorPendingReason::kPendingEffectChange);
+      } else if (IsTrackedByDeferredCompositingData()) {
+        if (idle || !content_->IsInEffect()) {
+          UpdateCompositedPaintStatus(
+              CompositorPendingReason::kPendingEffectChange);
+        } else {
+          // The animation finished while still in effect (e.g. fill: forwards)
+          // and is still tracked by DeferredCompositingData. Mark compositor
+          // pending so PreCommit downgrades the status to kNotComposited
+          // without leaving Paint and CC out of sync (see crbug.com/562847604).
+          SetCompositorPending(CompositorPendingReason::kPendingUpdate);
+        }
+      }
     }
 
     // Animations linked to scroll-timelines remain active since a scroll update
@@ -3470,10 +3494,14 @@ void Animation::cancel() {
     ResetPendingTasks();
 
     if (finished_promise_) {
-      if (finished_promise_->GetState() == AnimationPromise::kPending)
-        RejectAndResetPromiseMaybeAsync(finished_promise_.Get());
-      else
-        finished_promise_->Reset();
+      if (!IsFinishedPromiseResolved() &&
+          finished_promise_->GetState() == AnimationPromise::kPending) {
+        AnimationPromise* old_promise = finished_promise_;
+        ResetFinishedPromise();
+        RejectPromiseMaybeAsync(old_promise);
+      } else {
+        ResetFinishedPromise();
+      }
     }
 
     const AtomicString& event_type = event_type_names::kCancel;
@@ -3593,7 +3621,7 @@ bool Animation::StartTriggeredAnimationOnCompositor(
   }
 
   if (has_cc_animation) {
-    return true;
+    return HasActiveAnimationsOnCompositor();
   }
 
   // We would like to avoid the CheckCanComposite check as it can be expensive.
@@ -3699,17 +3727,25 @@ void Animation::DisableCompositedAnimationForTesting() {
 
 void Animation::InvalidateKeyframeEffect(
     const TreeScope& tree_scope,
-    const StyleChangeReasonForTracing& reason) {
+    const StyleChangeReasonForTracing& reason,
+    const HashSet<AtomicString>* changed_keyframes_names) {
   auto* keyframe_effect = DynamicTo<KeyframeEffect>(content_.Get());
   if (!keyframe_effect)
     return;
 
+  if (changed_keyframes_names) {
+    // Only CSS animations that are still owned by an element use @keyframes
+    // rules, and only the rule matching their animation-name.
+    const auto* css_animation = DynamicTo<CSSAnimation>(this);
+    if (!css_animation || !css_animation->OwningElement() ||
+        !changed_keyframes_names->Contains(
+            AtomicString(css_animation->animationName()))) {
+      return;
+    }
+  }
+
   Element* target = keyframe_effect->EffectTarget();
 
-  // TODO(alancutter): Remove dependency of this function on CSSAnimations.
-  // This function makes the incorrect assumption that the animation uses
-  // @keyframes for its effect model when it may instead be using JS provided
-  // keyframes.
   if (target &&
       CSSAnimations::IsAffectedByKeyframesFromScope(*target, tree_scope)) {
     target->SetNeedsStyleRecalc(kLocalStyleChange, reason);
@@ -3734,33 +3770,54 @@ void Animation::InvalidateNormalizedTiming() {
     effect()->InvalidateNormalizedTiming();
 }
 
+bool Animation::IsFinishedPromiseResolved() const {
+  return finished_promise_ &&
+         (is_finished_promise_resolve_pending_ ||
+          finished_promise_->GetState() == AnimationPromise::kResolved);
+}
+
+void Animation::ResetFinishedPromise() {
+  is_finished_promise_resolve_pending_ = false;
+  if (!finished_promise_) {
+    return;
+  }
+  if (ExecutionContext* context = GetExecutionContext()) {
+    finished_promise_ = MakeGarbageCollected<AnimationPromise>(context);
+    // Do not report unhandled rejections of the finished promise.
+    finished_promise_->MarkAsHandled();
+  } else {
+    finished_promise_ = nullptr;
+  }
+}
+
 void Animation::ResolvePromiseMaybeAsync(AnimationPromise* promise) {
-  if (ScriptForbiddenScope::IsScriptForbidden()) {
-    GetExecutionContext()
-        ->GetTaskRunner(TaskType::kDOMManipulation)
-        ->PostTask(FROM_HERE,
-                   BindOnce(&AnimationPromise::Resolve<Animation*>,
-                            WrapPersistent(promise), WrapPersistent(this)));
+  if (ShouldDeferPromiseSettlement()) {
+    if (ExecutionContext* context = GetExecutionContext()) {
+      context->GetTaskRunner(TaskType::kDOMManipulation)
+          ->PostTask(FROM_HERE,
+                     BindOnce(&AnimationPromise::Resolve<Animation*>,
+                              WrapPersistent(promise), WrapPersistent(this)));
+    }
   } else {
     promise->Resolve(this);
   }
 }
 
-void Animation::RejectAndResetPromise(AnimationPromise* promise) {
+// static
+void Animation::RejectPromise(AnimationPromise* promise) {
   promise->Reject(
       MakeGarbageCollected<DOMException>(DOMExceptionCode::kAbortError));
-  promise->Reset();
 }
 
-void Animation::RejectAndResetPromiseMaybeAsync(AnimationPromise* promise) {
-  if (ScriptForbiddenScope::IsScriptForbidden()) {
-    GetExecutionContext()
-        ->GetTaskRunner(TaskType::kDOMManipulation)
-        ->PostTask(FROM_HERE,
-                   BindOnce(&Animation::RejectAndResetPromise,
-                            WrapPersistent(this), WrapPersistent(promise)));
+void Animation::RejectPromiseMaybeAsync(AnimationPromise* promise) {
+  if (ShouldDeferPromiseSettlement()) {
+    if (ExecutionContext* context = GetExecutionContext()) {
+      context->GetTaskRunner(TaskType::kDOMManipulation)
+          ->PostTask(FROM_HERE, BindOnce(&Animation::RejectPromise,
+                                         WrapPersistent(promise)));
+    }
   } else {
-    RejectAndResetPromise(promise);
+    RejectPromise(promise);
   }
 }
 
@@ -4042,6 +4099,27 @@ void Animation::UpdateCompositedPaintStatus(CompositorPendingReason reason) {
   element_animations->RecalcCompositedStatus(target, reason);
 }
 
+bool Animation::IsTrackedByDeferredCompositingData() const {
+  if (GetDeferredCompositingReasons() == kNoPaintWorklet &&
+      prior_deferred_compositing_reasons_.value_or(kNoPaintWorklet) ==
+          kNoPaintWorklet) {
+    return false;
+  }
+
+  auto* keyframe_effect = DynamicTo<KeyframeEffect>(content_.Get());
+  Element* target = keyframe_effect ? keyframe_effect->EffectTarget() : nullptr;
+  ElementAnimations* element_animations =
+      target ? target->GetElementAnimations() : nullptr;
+  if (!element_animations) {
+    return false;
+  }
+
+  return std::ranges::any_of(element_animations->GetDeferredCompositingData(),
+                             [this](const DeferredCompositingData* data) {
+                               return data->GetAnimation() == this;
+                             });
+}
+
 void Animation::Trace(Visitor* visitor) const {
   visitor->Trace(content_);
   visitor->Trace(document_);
@@ -4119,6 +4197,10 @@ void Animation::RemoveTrigger(AnimationTrigger* trigger) {
 
 const HeapHashSet<WeakMember<AnimationTrigger>>& Animation::GetTriggers() {
   return triggers_;
+}
+
+bool Animation::HasTrigger() const {
+  return !triggers_.empty();
 }
 
 void Animation::DisassociateTriggers() {

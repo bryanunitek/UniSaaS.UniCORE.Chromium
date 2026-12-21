@@ -11,7 +11,7 @@
 
 @protocol BrowserCoordinatorCommands;
 @protocol EditMenuAlertDelegate;
-class FullscreenController;
+class FullscreenBrowserAgent;
 class PrefService;
 
 // Mediator that mediates between the browser container views and the
@@ -21,8 +21,8 @@ class PrefService;
 // Initializer for a mediator.
 - (instancetype)initWithBaseViewController:(UIViewController*)baseViewController
                                prefService:(PrefService*)prefs
-                      fullscreenController:
-                          (FullscreenController*)fullscreenController
+                    fullscreenBrowserAgent:
+                        (FullscreenBrowserAgent*)fullscreenBrowserAgent
                                  incognito:(BOOL)incognito
     NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;

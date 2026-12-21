@@ -11,15 +11,11 @@ import android.os.Build.VERSION_CODES;
 import android.view.Window;
 
 import androidx.annotation.IntDef;
-import androidx.annotation.OptIn;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.graphics.Insets;
-import androidx.core.os.BuildCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import org.chromium.base.ApkInfo;
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.Log;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.blink.mojom.ViewportFit;
@@ -32,7 +28,6 @@ import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.components.browser_ui.display_cutout.DisplayCutoutController;
 import org.chromium.components.browser_ui.display_cutout.DisplayCutoutController.SafeAreaInsetsTracker;
 import org.chromium.components.embedder_support.util.UrlUtilities;
-import org.chromium.content_public.browser.WebContentsObserver;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.display.DisplayUtil;
 
@@ -47,11 +42,17 @@ import java.util.function.Supplier;
  */
 @NullMarked
 public class EdgeToEdgeUtils {
-    private static final String TAG = "E2E_Utils";
-    private static @Nullable Boolean sIsTargetSdkEnforceEdgeToEdge;
     private static boolean sAlwaysDrawWebEdgeToEdgeForTesting;
     private static @Nullable Boolean sHas3ButtonNavBarForTesting;
     private static @Nullable Boolean sIsEdgeToEdgeAutomotiveEnabledForTesting;
+
+    /**
+     * Minimum screen width (in dp) at or above which a tablet is no longer considered a "small
+     * tablet". By default, the bottom chin will be hidden on tablets with a minimum width above
+     * this threshold and shown on tablets with a minimum width below this threshold (assuming
+     * that ShowBottomChinOnSmallTablets is enabled).
+     */
+    private static final int SMALL_TABLET_MIN_WIDTH_DP = 768;
 
     private static final String ELIGIBLE_HISTOGRAM = "Android.EdgeToEdge.Eligible2";
     private static final String INELIGIBLE_REASON_HISTOGRAM =
@@ -235,13 +236,6 @@ public class EdgeToEdgeUtils {
             return false;
         }
 
-        // Not supported on tablet unless the flag is on and it meets the minimum screen size.
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(activity)
-                && (!isEdgeToEdgeTabletEnabled()
-                        || !isBottomEdgeToEdgeSupportedOnTablet(activity))) {
-            return false;
-        }
-
         return !DeviceInfo.isAutomotive() && !hasTappableNavigationBar(activity.getWindow());
     }
 
@@ -278,47 +272,19 @@ public class EdgeToEdgeUtils {
         return isInGestureNavigationMode(insets) && !hasTappableBarIgnoringTop(() -> insets);
     }
 
-    /** Whether the edge-to-edge feature is enabled on tablet. */
-    public static boolean isEdgeToEdgeTabletEnabled() {
-        return ChromeFeatureList.sEdgeToEdgeTablet.isEnabled();
-    }
-
     /**
-     * Returns whether the tablet's smallest screen width meets the minimum width threshold ({@code
-     * MinWidthThreshold}) for bottom edge-to-edge.
-     *
-     * <ul>
-     *   <li>width < MinWidthThreshold: bottom e2e disabled.
-     *   <li>MinWidthThreshold <= width < InvisibleBottomChinMinWidth: bottom e2e enabled and the
-     *       bottom chin is visible by default. Same as behavior on phone.
-     *   <li>InvisibleBottomChinMinWidth <= width: fully e2e and the bottom chin is invisible by
-     *       default.
-     * </ul>
-     */
-    public static boolean isBottomEdgeToEdgeSupportedOnTablet(Context context) {
-        int widthThreshold = ChromeFeatureList.sEdgeToEdgeTabletMinWidthThreshold.getValue();
-        if (widthThreshold == -1) {
-            return true;
-        }
-        return DisplayUtil.getCurrentSmallestScreenWidth(context) >= widthThreshold;
-    }
-
-    /**
-     * Returns {@code true} when the tablet's smallest screen width is below {@code
-     * InvisibleBottomChinMinWidth} (meaning the bottom chin is visible by default like on phones,
-     * whereas wider tablets hide the bottom chin by default).
+     * Returns {@code true} when {@code ShowBottomChinOnSmallTablets} is enabled and the tablet's
+     * smallest screen width is below {@link #SMALL_TABLET_MIN_WIDTH_DP} (meaning the bottom chin is
+     * visible by default like on phones, whereas wider tablets hide the bottom chin by default).
      */
     public static boolean shouldShowBottomChinByDefaultOnTablet(Context context) {
-        int widthThreshold =
-                ChromeFeatureList.sEdgeToEdgeTabletInvisibleBottomChinMinWidth.getValue();
-        if (widthThreshold == -1) {
+        if (!ChromeFeatureList.sShowBottomChinOnSmallTablets.isEnabled()) {
             return false;
         }
-        return DisplayUtil.getCurrentSmallestScreenWidth(context) < widthThreshold;
+        return DisplayUtil.getCurrentSmallestScreenWidth(context) < SMALL_TABLET_MIN_WIDTH_DP;
     }
 
     /** Whether edge-to-edge should be enabled everywhere. */
-    @OptIn(markerClass = BuildCompat.PrereleaseSdkCheck.class)
     public static boolean isEdgeToEdgeEverywhereEnabled() {
         if (!EdgeToEdgeFieldTrialImpl.getEverywhereOverrides().isEnabledForManufacturerVersion()) {
             return false;
@@ -328,16 +294,7 @@ public class EdgeToEdgeUtils {
             return false;
         }
 
-        if (ChromeFeatureList.sEdgeToEdgeEverywhere.isEnabled()) {
-            return true;
-        }
-
-        if (sIsTargetSdkEnforceEdgeToEdge == null) {
-            // TODO(crbug.com/394945134): Switch to SDK_INT / BuildCompat when it's available.
-            sIsTargetSdkEnforceEdgeToEdge = ApkInfo.targetAtLeastB() && BuildCompat.isAtLeastB();
-            Log.i(TAG, "sIsTargetSdkEnforceEdgeToEdge " + sIsTargetSdkEnforceEdgeToEdge);
-        }
-        return sIsTargetSdkEnforceEdgeToEdge;
+        return true;
     }
 
     /**
@@ -383,15 +340,6 @@ public class EdgeToEdgeUtils {
                     ineligibleName,
                     IneligibilityReason.NAVIGATION_MODE,
                     IneligibilityReason.NUM_TYPES);
-        }
-
-        // Not supported on tablet unless the flag is on and it meets the minimum screen size.
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(activity)
-                && (!isEdgeToEdgeTabletEnabled()
-                        || !isBottomEdgeToEdgeSupportedOnTablet(activity))) {
-            eligible = false;
-            RecordHistogram.recordEnumeratedHistogram(
-                    ineligibleName, IneligibilityReason.FORM_FACTOR, IneligibilityReason.NUM_TYPES);
         }
 
         if (Build.VERSION.SDK_INT < VERSION_CODES.R) {
@@ -634,7 +582,7 @@ public class EdgeToEdgeUtils {
      * @param value The new viewport-fit value of the root frame.
      */
     static boolean isPageOptedIntoBottomEdgeToEdge(
-            @Nullable Tab tab, @WebContentsObserver.ViewportFitType int value) {
+            @Nullable Tab tab, @ViewportFit.EnumType int value) {
         if (tab == null || tab.isNativePage()) {
             return isNativeTabDrawingToBottomEdge(tab);
         }
@@ -843,8 +791,7 @@ public class EdgeToEdgeUtils {
      * @param tab The Tab to check.
      * @param value The new viewport-fit value of the root frame.
      */
-    static boolean tabSupportsTopEdgeToEdge(
-            @Nullable Tab tab, @WebContentsObserver.ViewportFitType int value) {
+    static boolean tabSupportsTopEdgeToEdge(@Nullable Tab tab, @ViewportFit.EnumType int value) {
         if (!isEdgeToEdgeRefactorEnabled() || tab == null) {
             return false;
         }

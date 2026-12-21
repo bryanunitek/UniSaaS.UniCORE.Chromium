@@ -6,7 +6,6 @@ package org.chromium.chrome.browser.toolbar;
 
 import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.build.NullUtil.assumeNonNull;
-import static org.chromium.chrome.browser.preferences.ChromePreferenceKeys.ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS;
 
 import android.content.ComponentCallbacks;
 import android.content.Context;
@@ -44,7 +43,6 @@ import org.chromium.base.CallbackController;
 import org.chromium.base.CallbackUtils;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.JavaExceptionReporter;
-import org.chromium.base.TimeUtils;
 import org.chromium.base.TraceEvent;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordUserAction;
@@ -70,7 +68,6 @@ import org.chromium.chrome.browser.IntentHandler;
 import org.chromium.chrome.browser.app.download.DownloadTrayDelegateImpl;
 import org.chromium.chrome.browser.back_press.BackPressManager;
 import org.chromium.chrome.browser.back_press.BackPressMetrics;
-import org.chromium.chrome.browser.back_press.BackPressMetrics.NavigationDirection;
 import org.chromium.chrome.browser.back_press.BackPressMetrics.PredictiveGestureNavPhase;
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.bookmarks.BookmarkModelObserver;
@@ -93,7 +90,6 @@ import org.chromium.chrome.browser.download.DownloadFeatures;
 import org.chromium.chrome.browser.download.DownloadStateModel;
 import org.chromium.chrome.browser.download.DownloadToolbarButtonController;
 import org.chromium.chrome.browser.download.DownloadToolbarButtonState;
-import org.chromium.chrome.browser.download.items.OfflineContentAggregatorFactory;
 import org.chromium.chrome.browser.download.tray.DownloadTrayCoordinator;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
@@ -148,7 +144,6 @@ import org.chromium.chrome.browser.omnibox.suggestions.action.OmniboxActionDeleg
 import org.chromium.chrome.browser.omnibox.voice.VoiceRecognitionHandler;
 import org.chromium.chrome.browser.page_info.ChromePageInfo;
 import org.chromium.chrome.browser.partnercustomizations.PartnerBrowserCustomizations;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.readaloud.ReadAloudController;
 import org.chromium.chrome.browser.reader_mode.ReaderModeTabUtils;
@@ -193,6 +188,7 @@ import org.chromium.chrome.browser.theme.ThemeColorProvider.TintObserver;
 import org.chromium.chrome.browser.theme.ToolbarThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.LocationBarModel.OfflineStatus;
 import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarPrefs;
 import org.chromium.chrome.browser.toolbar.back_button.BackButtonCoordinator;
 import org.chromium.chrome.browser.toolbar.bottom.BottomBarConstraintsSupplier;
 import org.chromium.chrome.browser.toolbar.bottom.BottomControlsContentDelegate;
@@ -479,7 +475,6 @@ public class ToolbarManager
     private @MonotonicNonNull ForwardButtonCoordinator mForwardButtonCoordinator;
     private @Nullable ExtensionsToolbarCoordinator mExtensionsToolbarCoordinator;
 
-    private @Nullable DownloadStateModel mDownloadStateModel;
     private @Nullable DownloadToolbarButtonController mDownloadToolbarButtonController;
     private @Nullable DownloadTrayCoordinator mDownloadTrayCoordinator;
     private final Callback<DownloadToolbarButtonState> mDownloadButtonStateObserver =
@@ -552,8 +547,6 @@ public class ToolbarManager
     private final ToolbarProgressBarLayer mToolbarProgressBarLayer;
     private @Nullable Supplier<Integer> mBookmarkBarHeightSupplier;
     private boolean mInTabSwitcherTransition;
-
-    private @Nullable Tab mLastTab;
 
     private @Nullable StripLayoutHelperManager mStripLayoutHelperManager;
     private @Nullable MiniOriginBarController mMiniOriginBarController;
@@ -1249,11 +1242,11 @@ public class ToolbarManager
             progressBarStub.setLayoutParams(progressBarParams);
         }
 
-        if (ChromeFeatureList.sAndroidAnimatedProgressBarInBrowser.isEnabled()
-                && ChromeFeatureList.sAndroidApb144Patch4.isEnabled()) {
+        int topProgressBarGravity = ToolbarProgressBarLayer.getTopAnchoredProgressBarGravity();
+        if (topProgressBarGravity != Gravity.CENTER) {
             CoordinatorLayout.LayoutParams progressBarParams =
                     (CoordinatorLayout.LayoutParams) progressBarStub.getLayoutParams();
-            progressBarParams.gravity = Gravity.BOTTOM;
+            progressBarParams.gravity = topProgressBarGravity;
             progressBarStub.setLayoutParams(progressBarParams);
         }
 
@@ -1434,7 +1427,8 @@ public class ToolbarManager
             mToolbarLayout.setBrowserControlsVisibilityDelegate(mControlsVisibilityDelegate);
             mToolbarLayout.setBrowserControlsStateProvider(mBrowserControlsSizer);
             mLocationBar = locationBarCoordinator;
-            mAppInstalledDelegate = new WebappRegistryAppInstalledDelegate();
+            mAppInstalledDelegate =
+                    new WebappRegistryAppInstalledDelegate(mActivityLifecycleDispatcher);
             mLocationBarModel.setAppInstalledDelegate(mAppInstalledDelegate);
             locationBarCoordinator.setOnStatusViewHiddenForPageInfoRemoval(
                     () -> {
@@ -1464,11 +1458,6 @@ public class ToolbarManager
 
         mActivityTabTabObserver =
                 new ActivityTabTabObserver(mActivityTabProvider) {
-                    private @Nullable NavigationHandle mLastNavigation;
-                    private @Nullable String mLastUrl;
-                    private @Nullable String mCurrentUrl;
-                    private long mLastNavigationTimestamp;
-
                     @Override
                     public void onObservingDifferentTab(@Nullable Tab tab) {
                         // ActivityTabProvider will null out the tab passed to
@@ -1484,11 +1473,6 @@ public class ToolbarManager
                         if (tab == null) {
                             mLocationBarModel.notifyUrlChanged(false);
                             return;
-                        }
-                        // Switching tabs.
-                        if (mLastTab != tab) {
-                            // Update mLastTab.
-                            mLastTab = tab;
                         }
 
                         refreshSelectedTab(tab);
@@ -1626,39 +1610,6 @@ public class ToolbarManager
                             Tab tab, NavigationHandle navigation) {
                         onBackPressStateChanged();
                         if (navigation.hasCommitted() && !navigation.isSameDocument()) {
-                            String newUrl = navigation.getUrl().getSpec();
-
-                            if (mLastUrl != null
-                                    && mLastUrl.equals(newUrl)
-                                    && !mLastUrl.equals(mCurrentUrl)) {
-                                assumeNonNull(mLastNavigation);
-
-                                // Backfalsing detected, emit metrics.
-                                // NavigationHandle#isBack or #isForward is true when the
-                                // navigation is caused by Tab#goBack or #goForward, such as
-                                // the back/forward button in toolbar, the navigation gesture,
-                                // the back button in system navigation bar.
-                                // 0: forward nav, 1: backward nav, 2: neither.
-                                @NavigationDirection int direction = NavigationDirection.NEITHER;
-                                if (mLastNavigation.isBack() && !navigation.isBack()) {
-                                    direction = NavigationDirection.FORWARD;
-                                } else if (mLastNavigation.isForward() && navigation.isBack()) {
-                                    direction = NavigationDirection.BACKWARD;
-                                }
-                                if (TimeUtils.elapsedRealtimeMillis() - mLastNavigationTimestamp
-                                        <= 3 * 1000) {
-                                    // Only record if two consecutive navigations happen with 3
-                                    // seconds.
-                                    BackPressMetrics.recordStrictBackFalsing(direction);
-                                }
-                                BackPressMetrics.recordBackFalsing(direction);
-                            }
-                            // Update the URLs and index.
-                            mLastUrl = mCurrentUrl;
-                            mCurrentUrl = newUrl;
-                            mLastNavigation = navigation;
-                            mLastNavigationTimestamp = TimeUtils.elapsedRealtimeMillis();
-
                             mToolbar.onNavigatedToDifferentPage();
                             maybeTriggerCacheRefreshForZeroSuggest(navigation.getUrl());
                             mBottomControlsStacker.notifyDidFinishNavigationInPrimaryMainFrame();
@@ -2197,9 +2148,11 @@ public class ToolbarManager
     // TODO(b/315204103): add tests
     private void onReadAloudReadabilityUpdated() {
         // Update the button if ReadAloud is set as the customized button.
-        if (ChromeSharedPreferences.getInstance().readInt(ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS)
-                        == AdaptiveToolbarButtonVariant.READ_ALOUD
-                && mInitializedWithNative) {
+        Profile profile = mProfileSupplier.get();
+        if (mInitializedWithNative
+                && profile != null
+                && AdaptiveToolbarPrefs.getCustomizationSetting(profile)
+                        == AdaptiveToolbarButtonVariant.READ_ALOUD) {
             updateButtonStatus();
         }
     }
@@ -3004,25 +2957,25 @@ public class ToolbarManager
         if (DownloadFeatures.isDownloadToolbarButtonEnabled()
                 && mToolbarLayout instanceof ToolbarTablet) {
             // Only ToolbarTablet has the download button stub, and the offline content aggregator
-            // requires native, so the download model, controller and tray are created here.
-            mDownloadStateModel = new DownloadStateModel(OfflineContentAggregatorFactory.get());
+            // requires native, so the download controller and tray are created here over the
+            // process-wide DownloadStateModel.
+            DownloadStateModel downloadStateModel = DownloadStateModel.getInstance();
             mDownloadToolbarButtonController =
                     new DownloadToolbarButtonController(
-                            mDownloadStateModel, mIncognitoStateProvider);
+                            downloadStateModel, mIncognitoStateProvider);
             mDownloadToolbarButtonController
                     .getStateSupplier()
                     .addSyncObserverAndCall(mDownloadButtonStateObserver);
             mDownloadTrayCoordinator =
                     new DownloadTrayCoordinator(
                             mActivity,
-                            mDownloadStateModel,
+                            downloadStateModel,
                             this::getDownloadButtonView,
                             // As on desktop (the profile's last active browser), only the last
                             // focused window pops up the tray; unlike window focus, this still
                             // holds while e.g. the app menu is open.
                             () -> ApplicationStatus.getLastTrackedFocusedActivity() == mActivity,
                             mIncognitoStateProvider::isIncognitoSelected,
-                            mDownloadToolbarButtonController::markActioned,
                             new DownloadTrayDelegateImpl(mActivity));
         }
 
@@ -3037,7 +2990,7 @@ public class ToolbarManager
             mDownloadTrayCoordinator.toggleFullTray(openedByTouch);
         }
         if (mDownloadToolbarButtonController != null) {
-            mDownloadToolbarButtonController.markActioned();
+            mDownloadToolbarButtonController.refreshState();
         }
     }
 
@@ -3280,6 +3233,10 @@ public class ToolbarManager
             mBackButtonCoordinator.destroy();
         }
 
+        if (mForwardButtonCoordinator != null) {
+            mForwardButtonCoordinator.destroy();
+        }
+
         if (mHomeButtonCoordinator != null) {
             mHomeButtonCoordinator.destroy();
         }
@@ -3295,11 +3252,6 @@ public class ToolbarManager
                     .removeObserver(mDownloadButtonStateObserver);
             mDownloadToolbarButtonController.destroy();
             mDownloadToolbarButtonController = null;
-        }
-
-        if (mDownloadStateModel != null) {
-            mDownloadStateModel.destroy();
-            mDownloadStateModel = null;
         }
 
         if (mOverviewModeMenuButtonCoordinator != null) {
@@ -3869,7 +3821,7 @@ public class ToolbarManager
 
         View locationBarView = mControlContainer.findViewById(R.id.location_bar);
         if (BottomBarConfigUtils.isBottomBarEnabled(mActivity)
-                && BottomBarConfigUtils.isEducationAddressBarIphEnabled()) {
+                && BottomBarConfigUtils.isEducationAddressBarIphEnabled(mActivity)) {
             if (mBrowserControlsSizer.getControlsPosition() == ControlsPosition.TOP
                     && (mToolbarPositionController == null
                             || !mToolbarPositionController.doesPrefMismatchPosition())) {
@@ -3929,6 +3881,7 @@ public class ToolbarManager
 
         mLayoutStateProvider = layoutStateProvider;
         mLayoutStateProvider.addObserver(mLayoutStateObserver);
+        mToolbarProgressBarLayer.setLayoutStateProvider(layoutStateProvider);
 
         // TODO(crbug.com/40187309): We shouldn't need to post this. Instead we should wait until
         // the dependencies are ready. This logic was introduced to move asynchronous observer
@@ -4316,8 +4269,7 @@ public class ToolbarManager
                                     : null;
                     GroupWindowChecker windowChecker =
                             new GroupWindowChecker(mActivity, syncService, tabModel);
-                    return windowChecker.hasOtherGroups(
-                            currentTabGroupId == null ? null : currentTabGroupId.getToken());
+                    return windowChecker.hasOtherGroups(currentTabGroupId);
                 });
     }
 

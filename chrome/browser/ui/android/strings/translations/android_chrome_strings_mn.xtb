@@ -128,6 +128,7 @@
 <translation id="1437543266176261764"><ph name="APP_NAME" />-д ажиллуулж байна</translation>
 <translation id="1452651021404174820">Төхөөрөмж сонгох</translation>
 <translation id="1455845192930279203">Та ямартай ч "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />)-г <ph name="DOWNLOAD_DOMAIN" />-с татмаар байна уу?</translation>
+<translation id="1458392174670503936">Chrome-г өөрийн болгож, өөртөө авч яваарай</translation>
 <translation id="1460751212339734034">Цаг хэмнэж, бага бичээрэй</translation>
 <translation id="146522654774760805">Нууц үг, автоматаар бөглөх хэсэг</translation>
 <translation id="1466383950273130737">Chrome-н хэл сонгоно уу</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">Цонхыг хаах</translation>
 <translation id="1780023393214832643"><ph name="USERNAME" />-д хадгалсан нууц үгнүүд</translation>
 <translation id="1789543093145556097">Үргэлж нуух</translation>
-<translation id="1791662854739702043">Суулгасан</translation>
 <translation id="1792959175193046959">Таталтын өгөгдмөл байршлыг дурын үед өөрчлөх</translation>
 <translation id="1796666869097395659">Таб руу дараа буцаж очихын тулд үүнийг багасгана уу</translation>
 <translation id="1799920918471566157">Chrome-н зөвлөгөөнүүд</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">Тодруулсан текстийн холбоосыг хуулах</translation>
 <translation id="2163089732491971196">Google Бүртгэлийнхээ Chrome-н өгөгдлийг ашиглах болон хадгалахын тулд нэвтрэх үгээ оруулна уу</translation>
 <translation id="2164015935042801524">Табуудыг босоо байдлаар харуулахын тулд энд хулганын баруун талыг товшино уу</translation>
+<translation id="216428714472334158">Одоо хэрэгслийн мөрөөс Gemini-с хүссэн зүйлээ асуугаарай</translation>
 <translation id="2166228530126694506">Хувилбар <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Зургийн тайлбар унтраалттай байна</translation>
 <translation id="2172905120685242547">Цонхыг хаах уу?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) “<ph name="GROUP_NAME" />” табын бүлэгт хандах эрхээ тэр даруй алдах бөгөөд тантай цаашид Google-н үйлчилгээн дээр харилцан үйлдэл хийх боломжгүй болно.</translation>
 <translation id="2581165646603367611">Энэ нь күүки, кэш болон Chrome-н чухалд тооцдоггүй бусад сайтын өгөгдлийг устгах болно.</translation>
 <translation id="2587052924345400782">Сүүлийн үеийн хувилбарыг ашиглах боломжтой</translation>
-<translation id="2593272815202181319">Моноспэйс</translation>
 <translation id="2604138917550693049">Google Lens-р зураг хайх</translation>
 <translation id="2604446170045642109">Та тохиргоондоо сайтуудын бараан загварыг унтраах боломжтой.</translation>
 <translation id="2605017215201958293">ХОУ-аар энэ хуудсыг сонсоорой</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">Орчуулгын тохиргоо</translation>
 <translation id="3738139272394829648">Хайлт хийхийн тулд хүрнэ үү</translation>
 <translation id="3739455665973395693">Таны Google Бүртгэлээс алдагдсан ямар ч нууц үг байхгүй</translation>
-<translation id="3739899004075612870"><ph name="PRODUCT_NAME" />-д хавчуулсан</translation>
 <translation id="3740290940447881599">Та энэ сайтад итгэдэг эсэхээ нягтална уу</translation>
 <translation id="3740525748616366977">Энэ төхөөрөмж дээр дуут хайлт боломжгүй</translation>
 <translation id="3749289110408117711">Файлын нэр</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">удирдах</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> таталтыг устгасан</translation>
 <translation id="3823019343150397277">Олон улсын банк акаунтны дугаар</translation>
-<translation id="3824259034819781947">Файлууд хавсаргах</translation>
 <translation id="38243391581572867">Lens энэ бүртгэл дээр боломжгүй байна.</translation>
 <translation id="38258275871320156">Зөвхөн жижиг цонхонд боломжтой</translation>
 <translation id="3826529618131025925">Зөвлөгөөний мэдэгдэлд нэгдэх тусламж, удирдамжийн доод хүснэгт</translation>
 <translation id="3845098929839618392">Нууцлалтай табд нээнэ үү</translation>
-<translation id="3847319713229060696">Хүн бүрийн төлөө вебийн аюулгүй байдлыг сайжруулахад туслах</translation>
 <translation id="385051799172605136">Буцах</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> <ph name="IFRAME_ETLD_PLUS_ONE" />-с контент оруулна</translation>
 <translation id="3856096718352044181">Энэ нь хүчинтэй нийлүүлэгч болохыг бататгах эсвэл дараа дахин оролдоно уу</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, Сонгогдож, дууг нь хаасан таб</translation>
 <translation id="3911609878849982353">Я-с А руу эрэмбэлж байна</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> идэвхтэй байна</translation>
-<translation id="3927692899758076493">Санс сериф</translation>
 <translation id="3931947361983910192">сүүлийн 4 долоо хоног</translation>
 <translation id="393697183122708255">Идэвхжүүлсэн дуут хайлт байхгүй байна</translation>
 <translation id="3941718885865495207">Chrome-р зөвлөмж олуулахад нэгдэх доод хүснэгт</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{Хуваалцсан табын бүлгүүдэд шинэ үйл ажиллагаатай <ph name="TABS_COUNT_ONE" /> стандарт таб}other{Хуваалцсан табын бүлгүүдэд шинэ үйл ажиллагаатай <ph name="TABS_COUNT_MANY" /> стандарт таб}}</translation>
 <translation id="405365679581583349">Google Play үйлчилгээг шинэчлэх</translation>
 <translation id="405399507749852140">Аль нэг сайт дээр үнэ буурсан тохиолдолд сэрэмжлүүлэг аваарай</translation>
-<translation id="4056223980640387499">Сепиа</translation>
 <translation id="4062305924942672200">Хууль, эрх зүйн мэдээлэл</translation>
 <translation id="4072805772816336153">Дараа дахин оролдоно уу</translation>
 <translation id="4084682180776658562">Хадгалах</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">Апп-н өгөгдлийг устгах уу?</translation>
 <translation id="4095483462103784441">Шинэ табын бүлэг үүсгэх</translation>
 <translation id="4098552968111329864">Таны Chrome дээрх ажлыг хамгаалахын тулд таныг Chrome-д нэвтрэхэд танай байгууллага зарим мэдээллийг харах, удирдах боломжтой болно</translation>
-<translation id="4105527135143631701">Google Нууц үгний менежерийн шинэчлэлтийг нээсэн</translation>
 <translation id="4107207375883769436">Танай байгууллага таны хөтчийн түүх, нууц үг зэрэг таны ажлын профайл дахь интернэтээр үзсэн өгөгдлийг харж, удирдах шаардлагатай байж магадгүй</translation>
 <translation id="4112868928070921050">Google Workspace-г Хайлтын үйлчилгээнд холбох зөвшөөрөл</translation>
 <translation id="4113030288477039509">Администратор хариуцаж байна</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">Chrome-н дөхөм хэрэглээнд зориулан бүтээсэн шинэ төрхийг урьдчилан үзээрэй</translation>
 <translation id="4162867837470729563">Бүтэн хэмжээтэйгээр хуваалцах сонголтын жагсаалт.</translation>
 <translation id="4165077084524712774">Бусад хэрэгсэл</translation>
-<translation id="4169156312706405526">Драйваас файл хавсаргах</translation>
 <translation id="4170577491341606575">Таны юмнуудыг авч байна\u2026</translation>
 <translation id="4172051516777682613">Байнга харуулж байна уу</translation>
 <translation id="4176838562184310003">Chrome зохих ёсоор унтраагүй бөгөөд таны алдсан цонх, табыг сэргээхээр оролдох боломжтой. Сэргээхэд зарим цонхыг багасгасан байж магадгүй.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">Интернетийн холболтгүй байна</translation>
 <translation id="4326079409704643112">Google Бүртгэлдээ Chrome-н өгөгдлийг ашиглах болон хадгалахын тулд өөрийгөө мөн болохыг баталгаажуулна уу</translation>
 <translation id="4335835283689002019">Аюулгүй үзэх тохиргоо унтраалттай байна</translation>
+<translation id="4340891501470176587">Хавчуурга, нууц үг болон бусад зүйлээ бүх төхөөрөмждөө авахын тулд Chrome-д нэвтэрнэ үү</translation>
 <translation id="4343250402091037179">Тодорхой сайт эсвэл Chrome-н хэсгийг хайхын тулд хаяг оруулах хэсэгт түүний товчлолын араас сонгосон товчлуурын шууд холбоосоо бичнэ үү.</translation>
+<translation id="4349691813584114052">Табуудыг дахин нээх боломжгүй</translation>
 <translation id="4351244548802238354">Харилцах цонхыг хаах</translation>
 <translation id="4352287748243729941"><ph name="PROVIDER" />-н нууц үгээ ашиглах уу?</translation>
 <translation id="4355272626458588338">Та хавчуурга нэмснээр чухал хуудас руугаа буцаж очих боломжтой</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 хавчуурга}other{# хавчуурга}}</translation>
 <translation id="4464892890754749268">Нэг товшилтоор хөтчийн түүхээ устгаарай</translation>
 <translation id="4478161224666880173">Та энэ сайтад <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> бүртгэлээ ашиглах боломжтой. Үргэлжлүүлэхийн тулд <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />-д нэвтэрнэ үү.</translation>
-<translation id="4479972344484327217"><ph name="MODULE" />-г Chrome-д суулгаж байна…</translation>
 <translation id="4487967297491345095">Chrome-н бүх аппын өгөгдлийг бүрмөсөн устгана. Үүнд бүх файл, тохиргоо, бүртгэл, өгөгдлийн сан орно.</translation>
 <translation id="4494806687727322324">Нууц үг хадгалахыг танай администратор асаасан</translation>
 <translation id="4508528996305412043">Сувгийн картын цэсийг нээсэн байна</translation>
@@ -931,7 +925,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="4592634244097223647">Google-с энэ зургийн тухай асуу</translation>
 <translation id="4594952190837476234">Энэ офлайн хуудсыг <ph name="CREATION_TIME" />-с харуулж байгаа бөгөөд онлайн хувилбараас өөр байж болзошгүй.</translation>
 <translation id="4595237294768457124">Шинэ таб хуудсыг нээх</translation>
-<translation id="4595276580892809760">Зургийн цомгоос зураг хавсаргах</translation>
 <translation id="4595805675102978678">Google Бүртгэлийн алдаа</translation>
 <translation id="4599585406846903742">Нэг хуудсыг харах</translation>
 <translation id="4601095002996233687">Сэжигтэй татаж авсан файлд хийх нарийвчилсан скан.</translation>
@@ -1006,7 +999,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="4850886885716139402">Харах</translation>
 <translation id="4860895144060829044">Дуудлага</translation>
 <translation id="4864369630010738180">Нэвтэрч байна…</translation>
-<translation id="4866368707455379617"><ph name="MODULE" />-г Chrome-д суулгах боломжгүй байна</translation>
 <translation id="4875775213178255010">Агуулгын зөвлөмж</translation>
 <translation id="4876880121961092787">Хавчуургын хэсгийг нуух</translation>
 <translation id="4877678010818027629">Нууцлалтай горимд нэвтрэх</translation>
@@ -1261,7 +1253,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="5865733239029070421">Хэрэглээний статистик мэдээ болон алдааны тайланг Google-д автоматаар илгээдэг</translation>
 <translation id="5869522115854928033">Хадгалагдсан нууц үг</translation>
 <translation id="5870416898561279542">Хуулбар таб, бүлэг эсвэл <ph name="DAYS_INACTIVE" /> хоногийн турш ашиглаагүй табуудыг ийш зөөж, <ph name="AUTODELETE_SECTION" />. Та үүнийг хүссэн үедээ <ph name="DECLUTTER_SETTINGS_TITLE" />-д өөрчлөх боломжтой.</translation>
-<translation id="5882488054564514114">Өгөгдлөө бүх төхөөрөмж дээрээ авч, өөртөө нийцсэн үйлчилгээ авахын тулд нэвтэрнэ үү.</translation>
 <translation id="5885378508678660271">Мэдэгдэл <ph name="SEPARATOR" /> Энэ сайт аюултай тул Chrome эдгээр зөвшөөрлийг хассан</translation>
 <translation id="5895138241574237353">Дахин асаах</translation>
 <translation id="5896944002928653773">Байгууллагын дохионы татгалзлын доод хүснэгтийг хаасан</translation>
@@ -1291,7 +1282,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="6022659036123304283">Chrome-г хүссэнээрээ тохируулаарай</translation>
 <translation id="6023820583797130428">Буцаж очихын тулд цэсийг нээнэ үү</translation>
 <translation id="6026538407078977628">Бүтэн дэлгэц рүү дэлгэх</translation>
-<translation id="6027619584715411062">Хавчуурга, нууц үг болон бусад зүйлийг бүх төхөөрөмждөө авахын тулд нэвтэрнэ үү.</translation>
 <translation id="6039379616847168523">Дараагийн табад очих</translation>
 <translation id="6040143037577758943">Хаах</translation>
 <translation id="604124094241169006">Автомат</translation>
@@ -1475,7 +1465,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="6636623428211296678">Доорх бусад тохиргоог судлах эсвэл одоо дуусгах</translation>
 <translation id="6637100877383020115">Аппыг сайжруулахад туслахын тулд Chrome нь ашиглалт болон гэмтлийн өгөгдлийг Google-д илгээдэг. <ph name="BEGIN_UMA_LINK" />Удирдах<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Таны чухал зүйлс яг хэрэгслийн доод мөрд байна. Та хүссэн үедээ <ph name="BEGIN_LINK" />тохиргооноос<ph name="END_LINK" /> буцаж сэлгэх боломжтой.</translation>
-<translation id="6642299196749785472">Таб хавсаргах</translation>
 <translation id="6647441008198474441">Таны зочилсон URL-г Google рүү илгээж, дараа нь ямар сайтад зочилж болохыг таамаглах болно</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 болон бусад <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}other{<ph name="CONTACT_PREVIEW" />\u2026 болон бусад <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}}</translation>
 <translation id="6659594942844771486">Таб</translation>
@@ -1522,7 +1511,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="6815692190508268848">Таны харагдах байдлын сонголтуудыг ашигласан</translation>
 <translation id="6817747507826986771">Энэ хуудсыг шуурхай хуваалцаарай. Энэ товчлолыг засахын тулд хүрээд удаан дарна уу.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Нууц үгний менежерийн шинэчлэлтийг хаасан</translation>
 <translation id="6824933543577433709">Саяхны үйл ажиллагааны доод хүснэгтийг хаасан</translation>
 <translation id="6828070228333235514">Үнэ хянахыг зогсоох</translation>
 <translation id="6830728435402077660">Аюултай</translation>
@@ -1577,6 +1565,7 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Төхөөрөмж</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Хуваалцсан табын бүлгүүдэд шинэ үйл ажиллагаатай <ph name="TABS_COUNT_ONE" /> табыг харах}other{Хуваалцсан табын бүлгүүдэд шинэ үйл ажиллагаатай <ph name="TABS_COUNT_MANY" /> табыг харах}}</translation>
+<translation id="6970220839340059505">Табыг дахин нээх боломжгүй</translation>
 <translation id="6971555615916967190">Унших горимын сонголтуудыг тал өндрөөр нээсэн</translation>
 <translation id="6971862865055170158">Бүү зөвшөөр</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, шинэ эсвэл шинэчилсэн таб</translation>
@@ -1928,7 +1917,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="8236917170563564587">Оронд нь энэ табыг хуваалцах</translation>
 <translation id="8243077599929149377">Хэрэглэгчийн нэрээ нэмэх</translation>
 <translation id="8244387390464017490">Шинэ таб хуудсыг өөрчлөх</translation>
-<translation id="8244444485683708655">Камерын зураг хавсаргах</translation>
 <translation id="8250920743982581267">Документ</translation>
 <translation id="8254205582828322729">Та дараагийн удаа нэвтрэхдээ энэ нууц үгийг хялбархан ашиглахын тулд Хадгалах дээр товшино уу</translation>
 <translation id="8257429805444572809"><ph name="DOMAIN" />-с захиалгаа цуцалсан</translation>
@@ -2025,7 +2013,6 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="8570677896027847510">Файлыг аюулгүйгээр татах боломжгүй</translation>
 <translation id="8571213806525832805">Сүүлийн 4 долоо хоног</translation>
 <translation id="8580435650274205305">Хүчинтэй хугацаа, оруулах шаардлагатай</translation>
-<translation id="8584698523080138290">Chrome-г өөртөө авч яваарай</translation>
 <translation id="8585103689515290060">Автоматаар бөглөх хэсгийн үйлчилгээ</translation>
 <translation id="8586116786993312006">Chrome-н интернэтээр үзсэн өгөгдлийг устгахын тулд товшино уу</translation>
 <translation id="859046281437143747">Бусад сонголт товчлуураас үнэ хянаарай</translation>
@@ -2101,12 +2088,10 @@ Tаны Google бүртгэл <ph name="BEGIN_LINK" />history.google.com<ph name
 <translation id="8866771569205959287">Сонгосон хэл, орчуулга</translation>
 <translation id="886968456388055613">Хэн үзсэнээр шүүх</translation>
 <translation id="8872506776304248286">Апп-д нээх</translation>
-<translation id="8876112961028111440">Хавчуурга, нууц үг, Автоматаар бөглөх онцлогийн мэдээлэл болон бусад зүйлээ бүх төхөөрөмж дээрээ авахын тулд нэвтэрнэ үү.</translation>
 <translation id="8880275451109933094">Хоёр хуудсыг харах</translation>
 <translation id="8890668505403261809">Нууцлалтай табуудаасаа хайх</translation>
 <translation id="8892234476517513962">Та аль хэдийн нэвтэрсэн байна</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, Сонгогдож, бичлэг хийж буй нууцлалтай таб</translation>
-<translation id="8898822736010347272">Шинэ аюул заналыг олж илрүүлэх болон веб дээрх бүх хүнийг хамгаалахад туслахын тулд таны зочилдог зарим хуудасны URL, системийн хязгаарлагдмал мэдээлэл болон хуудасны зарим контентыг Google рүү илгээдэг.</translation>
 <translation id="8903921497873541725">Томруулж харах</translation>
 <translation id="8909135823018751308">Мэдээллийг хуваалцах ...</translation>
 <translation id="8918299437379122615">Дараах асуулгын хайлтын илэрцийн хуудасны холбоосыг хуваалцана уу: <ph name="SEARCH_QUERY" />. Эх сурвалж: <ph name="PAGE_URL" /></translation>

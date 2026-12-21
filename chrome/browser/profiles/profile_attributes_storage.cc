@@ -45,6 +45,7 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/profile_metrics/profile_counts_timer.h"
 #include "components/profile_metrics/state.h"
 #include "components/signin/public/base/persistent_repeating_timer.h"
 #include "components/signin/public/base/signin_pref_names.h"
@@ -97,7 +98,6 @@ enum class MultiProfileUserType {
                         // used.
 };
 
-const char kProfileCountLastUpdatePref[] = "profile.profile_counts_reported";
 constexpr char kProfilesOrderMigrated[] = "profile.profiles_order_migrated";
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
 const char kLegacyProfileNameMigrated[] = "legacy.profile.name.migrated";
@@ -359,7 +359,11 @@ ProfileAttributesStorage::ProfileAttributesStorage(
   if (!disable_avatar_download_for_testing_)
     DownloadAvatars();
 
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID)
+  if (profiles::IsMultipleProfilesEnabled()) {
+    LoadGAIAPictureIfNeeded();
+  }
+#else
   LoadGAIAPictureIfNeeded();
 #endif
 
@@ -372,9 +376,8 @@ ProfileAttributesStorage::ProfileAttributesStorage(
     prefs_->SetBoolean(kLegacyProfileNameMigrated, true);
   }
 
-  repeating_timer_ = std::make_unique<signin::PersistentRepeatingTimer>(
-      prefs_, kProfileCountLastUpdatePref, base::Hours(24),
-      base::BindRepeating(&ProfileMetrics::LogNumberOfProfiles, this));
+  repeating_timer_ = profile_metrics::CreateProfileCountsTimer(
+      prefs_, base::BindRepeating(&ProfileMetrics::LogNumberOfProfiles, this));
   repeating_timer_->Start();
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
 
@@ -388,7 +391,7 @@ void ProfileAttributesStorage::RegisterPrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(prefs::kProfileAttributes);
   registry->RegisterListPref(prefs::kProfilesOrder);
   registry->RegisterBooleanPref(kProfilesOrderMigrated, false);
-  registry->RegisterTimePref(kProfileCountLastUpdatePref, base::Time());
+  profile_metrics::RegisterProfileCountsTimerPrefs(registry);
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
   registry->RegisterBooleanPref(kLegacyProfileNameMigrated, false);
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
@@ -1178,7 +1181,6 @@ void ProfileAttributesStorage::DownloadAvatars() {
 #endif
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 void ProfileAttributesStorage::LoadGAIAPictureIfNeeded() {
   std::vector<ProfileAttributesEntry*> entries = GetAllProfilesAttributes();
   for (ProfileAttributesEntry* entry : entries) {
@@ -1193,7 +1195,6 @@ void ProfileAttributesStorage::LoadGAIAPictureIfNeeded() {
       entry->GetGAIAPicture();
   }
 }
-#endif
 
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
 void ProfileAttributesStorage::MigrateLegacyProfileNamesAndRecomputeIfNeeded() {

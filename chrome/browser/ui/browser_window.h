@@ -90,14 +90,19 @@ enum class ShowTranslateBubbleResult {
   kEditableFieldIsActive,
 };
 
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(BrowserThemeChangeType)
 enum class BrowserThemeChangeType {
   // User changes the browser theme.
-  kBrowserTheme,
+  kBrowserTheme = 0,
   // User changes the OS native theme.
-  kNativeTheme,
+  kNativeTheme = 1,
   // A web app sets a theme color at launch, or changes theme color.
-  kWebAppTheme
+  kWebAppTheme = 2,
+  kMaxValue = kWebAppTheme,
 };
+// LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:BrowserThemeChangeType)
 
 ////////////////////////////////////////////////////////////////////////////////
 // BrowserWindow interface
@@ -315,6 +320,10 @@ class BrowserWindow : public ui::BaseWindow {
 
   // Returns whether the tab strip is editable (for extensions).
   virtual bool IsTabStripEditable() const = 0;
+
+  // Returns whether the tab strip allows the window to be closed (false while
+  // an originating tab drag session is active, unless moving the last tab).
+  virtual bool IsTabStripCloseable() const;
 
   // Forces the tab strip into a not editable state for testing.
   virtual void DisableTabStripEditingForTesting() = 0;

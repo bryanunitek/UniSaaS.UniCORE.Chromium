@@ -17,6 +17,7 @@
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "third_party/blink/public/common/manifest/manifest.h"
 #include "third_party/blink/public/common/manifest/manifest_invariants.h"
+#include "third_party/blink/public/common/manifest/manifest_util.h"
 #include "third_party/blink/public/common/safe_url_pattern.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom.h"
 #include "third_party/blink/public/mojom/manifest/manifest.mojom-data-view.h"
@@ -351,6 +352,10 @@ bool StructTraits<blink::mojom::DisplayOverrideItemDataView,
     return false;
   }
 
+  if (!blink::IsValidManifestDisplayMode(display_mode)) {
+    return false;
+  }
+
   std::vector<::blink::SafeUrlPattern> url_patterns;
   if (!data.ReadUrlPatterns(&url_patterns)) {
     return false;
@@ -469,6 +474,9 @@ StructTraits<blink::mojom::ManifestDataView, ::blink::Manifest>::Read(
     return base::unexpected(mojo::DeserializationError());
   }
   if (!data.ReadDir(&manifest_data->dir)) {
+    return base::unexpected(mojo::DeserializationError());
+  }
+  if (!data.ReadLang(&manifest_data->lang)) {
     return base::unexpected(mojo::DeserializationError());
   }
   if (!data.ReadName(&manifest_data->name)) {

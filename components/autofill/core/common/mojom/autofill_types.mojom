@@ -418,7 +418,6 @@ struct PasswordAndMetadata {
   mojo_base.mojom.String16 password_value;
   string realm;
   bool uses_account_store;
-  bool is_grouped_affiliation;
 };
 
 // autofill::PasswordFormFillData
@@ -432,6 +431,7 @@ struct PasswordFormFillData {
   array<PasswordAndMetadata> additional_logins;
   bool wait_for_username;
   array<FieldRendererId> suggestion_banned_fields;
+  bool has_omitted_credentials;
 };
 
 // autofill::PasswordFormGenerationData
@@ -661,6 +661,18 @@ struct JavaScriptFieldModification {
   // The timestamp of the first JavaScript modification to this field during the
   // window.
   mojo_base.mojom.TimeTicks timestamp;
+};
+
+// autofill::EmailVerificationParams
+// (components/autofill/core/common/email_verification_params.h)
+struct EmailVerificationParams {
+  string nonce;
+
+  // Signing algorithms accepted by the relying party (parsed from the
+  // document's `<meta http-equiv="Email-Verification-Accepted-Alg-Values">`
+  // tag). Null when no matching `<meta>` tag is present; an empty array when
+  // present with no valid tokens.
+  array<string>? accepted_algs;
 };
 
 // Observer interface to receive visibility notifications for a field.

@@ -560,6 +560,9 @@ void ConvertTextInfo(const blink::mojom::AIPageContentTextInfo& mojom_text_info,
       ConvertTextSize(mojom_text_info.text_style->text_size));
   text_style->set_has_emphasis(mojom_text_info.text_style->has_emphasis);
   text_style->set_color(mojom_text_info.text_style->color);
+  if (mojom_text_info.text_style->preserves_whitespace) {
+    text_style->set_preserves_whitespace(true);
+  }
 }
 
 void ConvertImageInfo(
@@ -937,16 +940,6 @@ base::expected<void, AIPageContentError> ConvertAttributes(
   if (mojom_attributes.node_interaction_info) {
     ConvertNodeInteractionInfo(*mojom_attributes.node_interaction_info,
                                proto_attributes->mutable_interaction_info());
-  }
-  if (mojom_attributes.node_interaction_info &&
-      mojom_attributes.form_control_data &&
-      mojom_attributes.form_control_data->is_readonly) {
-    // Temporarily map readonly to disabled. This is a lossy workaround that
-    // preserves "do not edit" intent for consumers that only read proto data.
-    //
-    // TODO(linnan): Remove when consumers are migrated to
-    // FormControlData.is_readonly.
-    proto_attributes->mutable_interaction_info()->set_is_disabled(true);
   }
 
   if (mojom_attributes.text_info) {
@@ -1902,6 +1895,9 @@ base::expected<void, AIPageContentError> ConvertAIPageContentToProto(
   }
   page_content_result.proto.set_version(kAnnotatedPageContentVersion);
   page_content_result.proto.set_mode(mode);
+  if (main_frame_page_content->emits_rendered_whitespace) {
+    page_content_result.proto.set_emits_rendered_whitespace(true);
+  }
 
   return base::ok();
 }

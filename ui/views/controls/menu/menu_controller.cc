@@ -22,6 +22,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/base/class_property.h"
 #include "ui/base/dragdrop/drag_drop_types.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
@@ -30,11 +31,13 @@
 #include "ui/base/ime/text_input_client.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/owned_window_anchor.h"
+#include "ui/base/scoped_time.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_utils.h"
+#include "ui/events/types/event_type.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/vector2d.h"
@@ -109,6 +112,11 @@ namespace {
 DEFINE_UI_CLASS_PROPERTY_KEY(views::MenuController*,
                              kMenuControllerKey,
                              nullptr)
+
+base::TimeTicks GetEventTime(const ui::Event& event) {
+  return event.type() == ui::EventType::kUnknown ? base::TimeTicks()
+                                                 : event.time_stamp();
+}
 
 // Returns `view` or its nearest ancestor that is a Textfield, if any.
 Textfield* GetEnclosingTextfield(View* view) {
@@ -974,6 +982,12 @@ void MenuController::Run(Widget* parent,
   state_ = State();
   UpdateInitialLocation(anchor_bounds, position, menu_type);
 
+  // Lock before showing the menu, which may synchronously delete the button.
+  if (button_controller) {
+    pressed_lock_ = button_controller->TakeLock(
+        false, ui::LocatedEvent::FromIfValid(event));
+  }
+
   if (views::PlatformStyle::kAutoSelectFirstMenuItemFromKeyboard && to_select) {
     // If menu is opened via keyboard, set focus on first selectable menu item,
     // but don't open the submenu automatically to maintain the behavior a
@@ -1003,11 +1017,6 @@ void MenuController::Run(Widget* parent,
   } else {
     // Set the selection, which opens the initial menu.
     SetSelection(root, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
-  }
-
-  if (button_controller) {
-    pressed_lock_ = button_controller->TakeLock(
-        false, ui::LocatedEvent::FromIfValid(event));
   }
 
   if (for_drop_) {
@@ -1221,6 +1230,29 @@ void MenuController::OnDidChangeFocus(View* focused_before, View* focused_now) {
 
 void MenuController::OnFocusManagerDestroying(FocusManager* focus_manager) {
   submenu_focus_manager_observations_.RemoveObservation(focus_manager);
+}
+
+std::vector<Widget*> MenuController::GetMenuHostWidgets() {
+  // `state_` and `pending_state_` usually share the same root item.
+  std::vector<MenuItemView*> root_items;
+  auto add_root_item = [&root_items](MenuItemView* item) {
+    if (item) {
+      MenuItemView* root_item = item->GetRootMenuItem();
+      if (!std::ranges::contains(root_items, root_item)) {
+        root_items.push_back(root_item);
+      }
+    }
+  };
+  add_root_item(state_.item);
+  add_root_item(pending_state_.item);
+  for (const NestedState& nested_state : menu_stack_) {
+    add_root_item(nested_state.first.item);
+  }
+  std::vector<Widget*> widgets;
+  for (MenuItemView* root_item : root_items) {
+    CollectWidgets(root_item, &widgets);
+  }
+  return widgets;
 }
 
 void MenuController::SelectItemAndOpenSubmenu(MenuItemView* item) {
@@ -1472,6 +1504,7 @@ void MenuController::OnMouseReleased(SubmenuView* source,
       }
     }
     const int command = part.menu->GetCommand();
+    ui::ScopedTime scoped_event_time(ui::kInputEventTime, GetEventTime(event));
     if (part.menu->GetDelegate()->ShouldExecuteCommandWithoutClosingMenu(
             command, event)) {
       part.menu->GetDelegate()->ExecuteCommand(command, event.flags());
@@ -1625,6 +1658,8 @@ void MenuController::OnGestureEvent(SubmenuView* source,
     if (!part.is_scroll() && part.menu &&
         !(part.should_submenu_show && part.menu->HasSubmenu())) {
       const int command = part.menu->GetCommand();
+      ui::ScopedTime scoped_event_time(ui::kInputEventTime,
+                                       GetEventTime(*event));
       if (part.menu->GetDelegate()->ShouldExecuteCommandWithoutClosingMenu(
               command, *event)) {
         item_selected_by_touch_ = true;
@@ -1935,6 +1970,7 @@ ui::PostDispatchAction MenuController::OnWillDispatchKeyEvent(
   }
 
   if (event->type() == ui::EventType::kKeyPressed) {
+    ui::ScopedTime scoped_event_time(ui::kInputEventTime, GetEventTime(*event));
     bool key_handled = false;
 #if BUILDFLAG(IS_MAC)
     // Special handling for Option-Up and Option-Down, which should behave like
@@ -2874,7 +2910,9 @@ bool MenuController::SendAcceleratorToHotTrackedView(int event_flags) {
   }
 
   ViewTracker hot_view_tracker(hot_view);
-  ui::Accelerator accelerator(ui::VKEY_RETURN, event_flags);
+  ui::Accelerator accelerator(ui::VKEY_RETURN, event_flags,
+                              ui::Accelerator::KeyState::PRESSED,
+                              ui::ScopedTime::GetCurrent(ui::kInputEventTime));
   hot_view->AcceleratorPressed(accelerator);
   // An accelerator may have canceled the menu after activation.
   if (!destroy_pending_ && hot_view_tracker) {
@@ -2975,6 +3013,7 @@ void MenuController::Accept(MenuItemView* item, int event_flags) {
   // because we want the Cancel's exit type to take precedence.
   result_ = item;
   accept_event_flags_ = event_flags;
+  accept_event_time_ = ui::ScopedTime::GetCurrent(ui::kInputEventTime);
   ClearFocusedTextfield();
 
 #if BUILDFLAG(IS_MAC)
@@ -3957,12 +3996,8 @@ gfx::Rect MenuController::CalculateBubbleMenuBounds(
     menu_size.set_height(std::min(
         menu_size.height(), monitor_bounds.height() + border_insets.height()));
 
-    const int corner_radius = menu_config.CornerRadiusForMenu(this);
     y = anchor_bounds.y() - border_insets.top() -
-        (use_ash_system_ui_layout_
-             ? menu_config.vertical_touchable_menu_item_padding
-             : menu_config.rounded_menu_vertical_border_size.value_or(
-                   corner_radius));
+        scroll_view_container->top_border_inset();
     auto y_min = monitor_bounds.y() - border_insets.top();
     auto y_max =
         monitor_bounds.bottom() + border_insets.bottom() - menu_size.height();
@@ -4261,6 +4296,10 @@ void MenuController::AcceptOrSelect(MenuItemView* parent,
       }
     } else if (item->HasSubmenu()) {
       SetSelection(item, SELECTION_OPEN_SUBMENU | SELECTION_UPDATE_IMMEDIATELY);
+    } else if (!item->can_activate_by_character()) {
+      // The item opted out of single-key activation, so only select it. The
+      // user can still activate it explicitly.
+      SelectItemAndHotTrackButton(item, nullptr);
     } else {
       Accept(item, 0);
     }
@@ -4542,12 +4581,22 @@ void MenuController::ExitMenu() {
   // ExitTopMostMenu unwinds nested delegates
   internal::MenuControllerDelegate* delegate = this->delegate();
   int accept_event_flags = accept_event_flags_;
+  // Consume `accept_event_time_` before notifying the delegate so recursive
+  // ExitMenu() calls for nested menus (or later runs on the same controller)
+  // do not reuse a stale timestamp.
+  const base::TimeTicks accept_event_time =
+      std::exchange(accept_event_time_, base::TimeTicks());
   // Dangling since a lot of tests in `views_unittests` and
   // `interactive_ui_tests` detect this (likely correctly) as a dangling
   // pointer.
   raw_ptr<MenuItemView, DanglingUntriaged> result =
       ExitTopMostMenu().ExtractAsDangling();
   if (delegate) {
+    // Re-bind `ui::kInputEventTime` for async close animations (macOS), or
+    // shadow any outer input timestamp with a null value when the menu was
+    // canceled without a selected item.
+    ui::ScopedTime scoped_event_time(
+        ui::kInputEventTime, result ? accept_event_time : base::TimeTicks());
     delegate->OnMenuClosed(internal::MenuControllerDelegate::NOTIFY_DELEGATE,
                            result.get(), accept_event_flags);
   }

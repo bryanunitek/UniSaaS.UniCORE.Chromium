@@ -74,8 +74,16 @@
   vertical-align: middle;
 }
 
-#textContainer.force-ltr {
-  direction: ltr;
+/* Align text to the UI's leading edge rather than the <input>'s own dir,
+ * matching #textContainerWrap, OmniboxViewViews, and
+ * omnibox_popup_searchbox.css (keeping forced-LTR URLs right-aligned in RTL
+ * UI locales). */
+:host(:dir(ltr)) #textInput::part(searchbox-input) {
+  text-align: left;
+}
+
+:host(:dir(rtl)) #textInput::part(searchbox-input) {
+  text-align: right;
 }
 
 #textInput::part(searchbox-input)::selection {
@@ -97,20 +105,24 @@
   visibility: visible;
 }
 
-#textContainer .color-dim {
+#textContainer .color-dim,
+#textInput::part(searchbox-input)::highlight(toolbar-omnibox-dim) {
   color: var(--color-omnibox-text-dimmed);
 }
 
 #textContainer .color-foreground-disabled,
-#textInput.color-foreground-disabled::part(searchbox-input)::placeholder  {
+#textInput.color-foreground-disabled::part(searchbox-input)::placeholder,
+#textInput::part(searchbox-input)::highlight(toolbar-omnibox-disabled) {
   color: var(--color-omnibox-foreground-disabled);
 }
 
-#textContainer .color-danger {
+#textContainer .color-danger,
+#textInput::part(searchbox-input)::highlight(toolbar-omnibox-danger) {
   color: var(--color-omnibox-security-chip-dangerous);
 }
 
-#textContainer .strikethrough {
+#textContainer .strikethrough,
+#textInput::part(searchbox-input)::highlight(toolbar-omnibox-strike) {
   text-decoration: line-through;
 }
 

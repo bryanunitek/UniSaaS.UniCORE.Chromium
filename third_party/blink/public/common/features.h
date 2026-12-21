@@ -194,6 +194,12 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     std::string,
     kBackForwardCacheCCNSAllowedDomains);
 
+// When enabled, empty cross-origin `no-cors` opaque `fetch()` responses without
+// `Timing-Allow-Origin` that carry `Cache-Control: no-store` will not disable
+// back/forward cache.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kBackForwardCacheCCNSExemptEmptyOpaqueFetch);
+
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kBackgroundResourceFetch);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     bool,
@@ -239,11 +245,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kBoostRenderBlockingStyleLoadingTaskPriority);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kBoostNonRenderBlockingStyleLoadingTaskPriority);
-
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCacheStorageCodeCacheHintHeader);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    std::string,
-    kCacheStorageCodeCacheHintHeaderName);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCanvas2DHibernation);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCanvas2DHibernationDefer);
@@ -437,6 +438,11 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDevToolsAllowInterestForcing);
 
 // Enables the DevTools 'Application > Application > Ads' panel.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDevToolsAdsPanel);
+
+// Gates browser-authoritative CDP Page.Frame construction and typed Mojo Page
+// lifecycle and navigation events. See https://crbug.com/595134705.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kDevToolsBrowserAuthoritativePageEvents);
 
 // TODO(https://crbug.com/1201109): temporary flag to disable new ArrayBuffer
 // size limits, so that tests can be written against code receiving these
@@ -1438,6 +1444,11 @@ BLINK_COMMON_EXPORT extern const char
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kPrerender2EarlyDocumentLifecycleUpdate);
 
+// When enabled, selections made by script (e.g. `select()`) aren't written to
+// the PRIMARY selection clipboard on Linux. Kill switch for
+// https://crbug.com/591676472.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kPrimarySelectionIgnoresScript);
+
 // If set, HTMLDocumentParser processes data immediately rather than after a
 // delay. This is further controlled by the feature params starting with the
 // same name. Also note that this only applies to uses that are normally
@@ -1793,6 +1804,10 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUsePersistentCacheForCodeCache);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUseZstdForParkableStrings);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kZstdCompressionLevel);
+
+// Defers Visit-2 V8 code cache serialization in Window contexts to main-thread
+// idle tasks after HTML parsing finishes.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kV8IdleCodeCacheProduction);
 
 // Feature flag for driving decoding with the Metronome by VSyncs instead of by
 // timer.

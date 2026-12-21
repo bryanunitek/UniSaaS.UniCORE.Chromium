@@ -15,6 +15,7 @@
 #include "base/task/task_runner.h"
 #include "base/types/expected.h"
 #include "base/types/optional_ref.h"
+#include "base/version.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_names.h"
 #include "components/optimization_guide/proto/manifest.pb.h"
 #include "components/optimization_guide/public/mojom/model_broker.mojom-shared.h"
@@ -48,6 +49,15 @@ inline constexpr const base::FilePath::CharType kManifestFileName[] =
 
 // Manifest is a C++ representation of the manifest proto. It provides APIs for
 // getting the information needed by the model broker implementation.
+//
+// Invariants for all valid `Manifest` instances:
+// - Model weight assets (`BaseModelRecipe::weights_file`,
+//   `AdaptationRecipe::weights_file`) always reference an
+//   `on_demand_components` asset (never `kManifestAssetName`).
+// - `SolutionRecipe::config_file` always references `kManifestAssetName`.
+//   Note: this second constraint is temporary; configs may move to separate
+//   components later with dedicated handling, so code assuming it should
+//   document the dependency.
 class Manifest final {
  public:
   using AssetId = std::string;
@@ -61,6 +71,7 @@ class Manifest final {
     kMissingIdentifier,
     kConflictingComponent,
     kInvalidUiMetadata,
+    kInvalidTargetVersion,
   };
 
   // LINT.IfChange(UninstallReason)
@@ -81,10 +92,31 @@ class Manifest final {
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/optimization/enums.xml:OnDeviceModelUninstallReason)
 
+  // Reasons a PromptTemplateOverride entry in a reachable BaseModelRecipe was
+  // skipped during manifest resolution. These values are persisted to logs.
+  // Entries should not be renumbered and numeric values should never be reused.
+  // LINT.IfChange(PromptTemplateOverrideSkipReason)
+  enum class PromptTemplateOverrideSkipReason {
+    kMissingMinVersion = 0,
+    kMalformedBounds = 1,
+    kInvertedBounds = 2,
+    kEmptyTemplateId = 3,
+    kInvalidRelativePath = 4,
+    kUnsupportedAssetId = 5,
+    kMaxValue = kUnsupportedAssetId,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/on_device_model/enums.xml:PromptTemplateOverrideSkipReason)
+
   static base::expected<Manifest, ParseError> Create(
       const base::FilePath& directory,
       proto::Manifest manifest,
       DeviceCategory device_category);
+
+  static base::expected<Manifest, ParseError> CreateForTesting(
+      const base::FilePath& directory,
+      proto::Manifest manifest,
+      DeviceCategory device_category,
+      const base::Version& chrome_version);
 
   static void Load(
       base::TaskRunner& task_runner,
@@ -147,7 +179,18 @@ class Manifest final {
   const proto::Assets& GetAssets() const { return assets_; }
   const base::FilePath& GetDirectory() const { return directory_; }
 
+  // Returns the resolved PromptTemplateOverride for `base_model_id` matching
+  // the running Chrome version, or nullptr if none matched.
+  const proto::PromptTemplateOverride* GetPromptTemplateOverride(
+      const std::string& base_model_id) const;
+
  private:
+  static base::expected<Manifest, ParseError> CreateInternal(
+      const base::FilePath& directory,
+      proto::Manifest manifest,
+      DeviceCategory device_category,
+      const base::Version& chrome_version);
+
   Manifest(base::FilePath directory,
            proto::DeviceCategoryConfig device_category_config,
            proto::Recipes recipes,

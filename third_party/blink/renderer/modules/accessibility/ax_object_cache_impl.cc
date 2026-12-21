@@ -28,10 +28,13 @@
 
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <iterator>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -56,6 +59,7 @@
 #include "third_party/blink/renderer/core/dom/node_traversal.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/editing/markers/document_marker_controller.h"
 #include "third_party/blink/renderer/core/events/event_util.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
@@ -80,7 +84,6 @@
 #include "third_party/blink/renderer/core/html/html_image_element.h"
 #include "third_party/blink/renderer/core/html/html_map_element.h"
 #include "third_party/blink/renderer/core/html/html_plugin_element.h"
-#include "third_party/blink/renderer/core/html/html_progress_element.h"
 #include "third_party/blink/renderer/core/html/html_script_element.h"
 #include "third_party/blink/renderer/core/html/html_slot_element.h"
 #include "third_party/blink/renderer/core/html/html_style_element.h"
@@ -115,20 +118,15 @@
 #include "third_party/blink/renderer/core/svg/svg_style_element.h"
 #include "third_party/blink/renderer/modules/accessibility/aria_notification.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_block_flow_iterator.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_image_map_link.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_inline_text_box.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_media_control.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_media_element.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_node_object.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object-inl.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_post_layout_callback_queue.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_progress_indicator.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_relation_cache.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_slider.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_validation_message.h"
 #include "third_party/blink/renderer/platform/graphics/compositor_element_id.h"
 #include "third_party/blink/renderer/platform/graphics/dom_node_id.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
@@ -584,7 +582,8 @@ bool IsLayoutObjectRelevantForAccessibility(const LayoutObject& layout_object) {
   if (layout_object.IsText())
     return IsLayoutTextRelevantForAccessibility(To<LayoutText>(layout_object));
 
-  // An AXImageMapLink will be created, which does not store the LayoutObject.
+  // An AXNodeObject will be created from the node, which does not store the
+  // LayoutObject.
   if (IsA<HTMLAreaElement>(layout_object.GetNode()))
     return false;
 
@@ -854,7 +853,47 @@ LayoutObject* PreviousLayoutObjectTextOnLine(
   return nullptr;
 }
 
+// An entry of `RemoveSubtreeInternal()`'s stack, for `node` and its children.
+struct SubtreeRemovalStackEntry {
+  DISALLOW_NEW();
+
+ public:
+  enum class State : uint8_t {
+    // Before iterating over any children.
+    kInitial,
+    // Iterating over the DOM children of `node`.
+    kDOMChildren,
+    // Iterating over the cached children of `object`.
+    kCachedChildren,
+  };
+
+  explicit SubtreeRemovalStackEntry(const Node* node) : node(node) {}
+
+  void Trace(Visitor* visitor) const {
+    visitor->Trace(node);
+    visitor->Trace(object);
+    visitor->Trace(dom_child);
+  }
+
+  // The node whose children are being removed.
+  Member<const Node> node;
+  // `node`'s `AXObject` and its ID.
+  Member<AXObject> object;
+  AXID ax_id = 0;
+  // DOM child of `node` whose subtree is currently being removed.
+  Member<Node> dom_child;
+  // Start of `object`'s cached children in the walk's `children_to_remove`.
+  wtf_size_t children_to_remove_start = 0;
+  State state = State::kInitial;
+};
+
 }  // namespace
+
+}  // namespace blink
+
+WTF_ALLOW_MOVE_AND_INIT_WITH_MEM_FUNCTIONS(blink::SubtreeRemovalStackEntry)
+
+namespace blink {
 
 #define DEBUG_STRING_CASE(ReasonName) \
   case TreeUpdateReason::ReasonName:  \
@@ -936,12 +975,14 @@ AXObjectCacheImpl::AXObjectCacheImpl(Document& document,
                                      const ui::AXMode& ax_mode,
                                      bool for_snapshot_only)
     : document_(document),
+#if AX_FAIL_FAST_BUILD()
 #if DCHECK_IS_ON()
       // TODO(accessibility): turn on the UI checker for devtools.
       internal_ui_checker_on_(GetDocument().Url().Protocol() == "chrome"),
 #else
       internal_ui_checker_on_(false),
 #endif
+#endif  // AX_FAIL_FAST_BUILD()
       ax_mode_(ax_mode),
       validation_message_axid_(0),
       active_aria_modal_dialog_(nullptr),
@@ -1399,10 +1440,6 @@ AXObject* AXObjectCacheImpl::Get(
   return result;
 }
 
-AXObject* AXObjectCacheImpl::GetAnchorForPositionedObject(const AXObject* obj) {
-  return relation_cache_->GetAnchorForPositionedObject(obj);
-}
-
 AXObject* AXObjectCacheImpl::GetAXImageForMap(const HTMLMapElement& map) {
   // Find first child node of <map> that has an AXObject and return it's
   // parent, which should be a native image.
@@ -1423,30 +1460,6 @@ AXObject* AXObjectCacheImpl::GetAXImageForMap(const HTMLMapElement& map) {
     child = NodeTraversal::NextSibling(*child);
   }
   return nullptr;
-}
-
-AXObject* AXObjectCacheImpl::CreateFromRenderer(LayoutObject* layout_object) {
-  Node* node = layout_object->GetNode();
-
-  // media element
-  if (node && node->IsMediaElement())
-    return AccessibilityMediaElement::Create(layout_object, *this);
-
-  if (node && node->IsMediaControlElement())
-    return AccessibilityMediaControl::Create(layout_object, *this);
-
-  if (auto* html_input_element = DynamicTo<HTMLInputElement>(node)) {
-    FormControlType type = html_input_element->FormControlType();
-    if (type == FormControlType::kInputRange) {
-      return MakeGarbageCollected<AXSlider>(layout_object, *this);
-    }
-  }
-
-  if (IsA<HTMLProgressElement>(node)) {
-    return MakeGarbageCollected<AXProgressIndicator>(layout_object, *this);
-  }
-
-  return MakeGarbageCollected<AXNodeObject>(layout_object, *this);
 }
 
 // static
@@ -1592,13 +1605,6 @@ bool AXObjectCacheImpl::IsRelevantPseudoElementDescendant(
   }
 }
 
-AXObject* AXObjectCacheImpl::CreateFromNode(Node* node) {
-  if (auto* area = DynamicTo<HTMLAreaElement>(node))
-    return MakeGarbageCollected<AXImageMapLink>(area, *this);
-
-  return MakeGarbageCollected<AXNodeObject>(node, *this);
-}
-
 AXObject* AXObjectCacheImpl::GetOrCreate(const Node* node, AXObject* parent) {
   return GetOrCreate(const_cast<Node*>(node), parent);
 }
@@ -1715,18 +1721,17 @@ AXObject* AXObjectCacheImpl::CreateAndInit(Node* node,
   // Create the new AXObject.
   AXObject* new_obj = nullptr;
   if (ax_type == kCreateFromLayout) {
-    // Prefer to create from renderer if there is a layout object because
-    // AXLayoutObjects can provide information about bounding boxes.
+    // Prefer to create from a layout object when available, so the AXObject
+    // can provide information about bounding boxes.
     if (!node) {
       DCHECK(!layout_object_mapping_.Contains(layout_object))
           << "Already have an AXObject for " << layout_object;
       layout_object_mapping_.Set(layout_object, axid);
     }
-    new_obj = CreateFromRenderer(layout_object);
+    new_obj = MakeGarbageCollected<AXNodeObject>(layout_object, *this);
   } else {
-    new_obj = CreateFromNode(node);
+    new_obj = MakeGarbageCollected<AXNodeObject>(node, *this);
   }
-  DCHECK(new_obj) << "Could not create AXObject.";
 
   // Give the AXObject its ID and initialize.
   AssociateAXID(new_obj, axid);
@@ -2091,7 +2096,15 @@ void AXObjectCacheImpl::RemoveNodeWithAXID(Node* node,
 
   if (node == active_aria_modal_dialog_ &&
       lifecycle_.StateAllowsAXObjectsToBeDirtied()) {
-    UpdateActiveAriaModalDialog(FocusedNode());
+    if (SlotAssignmentRecalcForbiddenScope::IsForbidden()) {
+      // AncestorAriaModalDialog() may walk the flat tree; defer until layout
+      // and slot assignments are clean in CommitAXUpdates().
+      active_aria_modal_dialog_ = nullptr;
+      needs_active_aria_modal_dialog_update_ = true;
+      MarkDocumentDirty();
+    } else {
+      UpdateActiveAriaModalDialog(FocusedNode());
+    }
   }
 
   CHECK(lifecycle_.StateAllowsRemovingAXObjects()) << *this;
@@ -2219,9 +2232,8 @@ void AXObjectCacheImpl::RemoveSubtree(const Node* node,
   }
   {
     base::AutoReset<bool> in_remove_subtree(&in_remove_subtree_, true);
-    HashSet<AXID> removing_subtree_axids;
     RemoveSubtreeInternal(node, remove_root, notify_parent,
-                          dom_children_already_removed, removing_subtree_axids);
+                          dom_children_already_removed);
   }
 
   if (!in_remove_subtree_ && relation_cache_ &&
@@ -2231,124 +2243,224 @@ void AXObjectCacheImpl::RemoveSubtree(const Node* node,
 }
 
 void AXObjectCacheImpl::RemoveSubtreeInternal(
-    const Node* node,
+    const Node* root,
     bool remove_root,
     bool notify_parent,
-    bool dom_children_already_removed,
-    HashSet<AXID>& removing_subtree_axids) {
-  DCHECK(node);
-  AXObject* object = Get(node);
-  AXID ax_id = object ? object->AXObjectID() : 0;
-  if (ax_id && removing_subtree_axids.Contains(ax_id)) {
-    return;
-  }
-
-  if (!object && !remove_root) {
+    bool dom_children_already_removed) {
+  DCHECK(root);
+  AXObject* root_object = Get(root);
+  if (!root_object && !remove_root) {
     // With remove_root=false, this operation prunes a cached AX subtree
     // anchored at the root object. If the root has no cached AXObject, there is
     // no such subtree to prune.
     return;
   }
 
-  if (const HTMLMapElement* map_element = DynamicTo<HTMLMapElement>(node)) {
-    // If this node is an image map, it is necessary to notify the <img> node
-    // associated with this map that its children will be deleted. The a11y tree
-    // will add the children of the image map as children of the image itself
-    // (see AXNodeObject::AddImageMapChildren for more details). However, the
-    // dom node traversal below would delete these children without notifying
-    // their parent that children will change, so this special check here is a
-    // must. For all other cases, this is not necessary because the parent is
-    // part of the subtree removal or will be notified via notify_parent defined
-    // above.
-    if (AXObject* image_ax_object = GetAXImageForMap(*map_element)) {
-      // Note here that an image will only be returned if the map has children
-      // and at least one of them points to an image, so it is guaranteed that
-      // we are not notifying a parent if children are not being removed.
-      // **important**: this call must come before the node traversal remove
-      // below since that could remove a child which would cause it to not point
-      // to its image parent, making it impossible to notify the parent.
-      if (lifecycle_.GetState() ==
-          AXObjectCacheLifecycle::kProcessDeferredUpdates) {
-        if (AXObject* ancestor = InvalidateChildren(image_ax_object)) {
-          ancestor->ChildrenChangedWithCleanLayout();
-        }
-      } else {
-        NotifyParentChildrenChanged(image_ax_object);
-      }
-    }
-  }
-
-  if (!dom_children_already_removed) {
-    // Remove children found through dom traversal.
-    if (Node* first_child = NodeTraversal::FirstChild(*node)) {
-      if (ax_id) {
-        removing_subtree_axids.insert(ax_id);
-      }
-      for (Node* child_node = first_child; child_node;
-           child_node = NodeTraversal::NextSibling(*child_node)) {
-        RemoveSubtreeInternal(child_node, /*remove_root=*/true,
-                              /*notify_parent=*/false,
-                              /*dom_children_already_removed=*/false,
-                              removing_subtree_axids);
-      }
-    }
-  } else {
 #if AX_FAIL_FAST_BUILD()
-    for (Node* child_node = NodeTraversal::FirstChild(*node); child_node;
-         child_node = NodeTraversal::NextSibling(*child_node)) {
-      CHECK(!Get(child_node)) << Get(child_node) << " under " << node;
+  if (dom_children_already_removed) {
+    for (const Node& child : NodeTraversal::ChildrenOf(*root)) {
+      CHECK(!Get(&child)) << "A DOM child's AXObject should have been removed:"
+                          << "\n* Child: " << Get(&child)
+                          << "\n* Parent: " << root << ", " << root_object;
     }
+  }
 #endif
+
+  // The subtree walk can be skipped if `root` doesn't have an `AXObject` and
+  // its descendants were already removed or don't have AXObjects yet.
+  if (!root_object) {
+    if (dom_children_already_removed) {
+      return;
+    }
+    const Node* node = NodeTraversal::FirstChild(*root);
+    while (node && !Get(node)) {
+      node = NodeTraversal::Next(*node, root);
+    }
+    if (!node) {
+      return;
+    }
   }
 
-  if (!object) {
-    return;
-  }
+  using State = SubtreeRemovalStackEntry::State;
 
-  // When removing children, use the cached children to avoid creating a child
-  // just to destroy it.
-  if (ui::CanHaveInlineTextBoxChildren(object->RoleValue())) {
-    // Inline textboxes are leaves with no node of their own, so removing one
-    // cannot change |object|'s children. Walk them without a copy.
-    for (AXObject* child : object->CachedChildrenIncludingIgnored()) {
-      DCHECK(child->IsAXInlineTextBox());
-      if (child->ParentObjectIfPresent() == object) {
-        Remove(child, /* notify_parent */ false);
-      }
-    }
-  } else {
-    // Removing these children can clear or rebuild |object|'s children, so
-    // walk a copy. The DOM walk above already removed light-DOM children, so
-    // only copy the ones still parented by |object|.
-    AXObject::AXObjectVector children_to_remove;
-    for (AXObject* child : object->CachedChildrenIncludingIgnored()) {
-      if (child->ParentObjectIfPresent() == object) {
-        children_to_remove.push_back(child);
-      }
-    }
-    for (AXObject* ax_included_child : children_to_remove) {
-      // An earlier removal can detach or reparent a later child.
-      if (ax_included_child->ParentObjectIfPresent() != object) {
-        continue;
-      }
-      if (ax_included_child->GetNode()) {
-        DCHECK(ax_included_child->GetNode() != node);
-        if (ax_id) {
-          removing_subtree_axids.insert(ax_id);
+  // The walk has its own scope, so that `stack` and the other containers are
+  // destroyed before the root is removed and the change is notified.
+  {
+    // AXObjects whose children were pushed to `stack`, so they can be skipped
+    // if reached again through a cycle of DOM and cached children (e.g.
+    // aria-owns).
+    HashSet<AXID> removing_subtree_axids;
+
+    // Keep an entry for each node whose subtree is being removed, from `root`
+    // at the bottom of the stack to the current node at the top.
+    HeapVector<SubtreeRemovalStackEntry, 4> stack;
+    stack.emplace_back(root);
+
+    // Cached children left to remove (e.g. aria-owned, shadow DOM) for the
+    // entries in `stack`. The children of each entry are stored in reverse
+    // order, after those of the entries below it, and removed from the back.
+    HeapVector<Member<AXObject>, 4> children_to_remove;
+
+    while (true) {
+      // `break` finishes this entry, while `continue` keeps it.
+      // `stack_entry` isn't used after a push, as `stack` can be reallocated.
+      SubtreeRemovalStackEntry& stack_entry = stack.back();
+      const bool is_root = stack.size() == 1;
+      switch (stack_entry.state) {
+        case State::kInitial: {
+          const Node* node = stack_entry.node;
+          AXObject* object = is_root ? root_object : Get(node);
+          AXID ax_id = object ? object->AXObjectID() : 0;
+          if (ax_id && removing_subtree_axids.Contains(ax_id)) {
+            break;
+          }
+
+          stack_entry.object = object;
+          stack_entry.ax_id = ax_id;
+
+          if (const HTMLMapElement* map_element =
+                  DynamicTo<HTMLMapElement>(node)) {
+            // If this node is an image map, it is necessary to notify the
+            // <img> node associated with this map that its children will be
+            // deleted. The a11y tree will add the children of the image map as
+            // children of the image itself (see
+            // AXNodeObject::AddImageMapChildren for more details). However,
+            // the dom node traversal below would delete these children without
+            // notifying their parent that children will change, so this
+            // special check here is a must. For all other cases, this is not
+            // necessary because the parent is part of the subtree removal or
+            // will be notified via notify_parent defined above.
+            if (AXObject* image_ax_object = GetAXImageForMap(*map_element)) {
+              // Note here that an image will only be returned if the map has
+              // children and at least one of them points to an image, so it is
+              // guaranteed that we are not notifying a parent if children are
+              // not being removed.
+              // **important**: this call must come before the node traversal
+              // remove below since that could remove a child which would cause
+              // it to not point to its image parent, making it impossible to
+              // notify the parent.
+              if (lifecycle_.GetState() ==
+                  AXObjectCacheLifecycle::kProcessDeferredUpdates) {
+                if (AXObject* ancestor = InvalidateChildren(image_ax_object)) {
+                  ancestor->ChildrenChangedWithCleanLayout();
+                }
+              } else {
+                NotifyParentChildrenChanged(image_ax_object);
+              }
+            }
+          }
+
+          stack_entry.state = State::kDOMChildren;
+          if (!is_root || !dom_children_already_removed) {
+            // Remove children found through dom traversal.
+            if (Node* first_child = NodeTraversal::FirstChild(*node)) {
+              if (ax_id && !removing_subtree_axids.empty()) {
+                removing_subtree_axids.insert(ax_id);
+              }
+              stack_entry.dom_child = first_child;
+              stack.emplace_back(first_child);
+              continue;
+            }
+          }
+          // Nothing was pushed, so `stack_entry` is still valid.
+          [[fallthrough]];
         }
-        RemoveSubtreeInternal(ax_included_child->GetNode(),
-                              /*remove_root=*/true,
-                              /*notify_parent=*/false,
-                              /*dom_children_already_removed=*/false,
-                              removing_subtree_axids);
-      } else {
-        RemoveIncludedSubtree(ax_included_child, /* remove_root */ true);
+
+        case State::kDOMChildren: {
+          if (stack_entry.dom_child) {
+            // `dom_child`'s subtree was removed; continue with its next
+            // sibling.
+            Node* next_child =
+                NodeTraversal::NextSibling(*stack_entry.dom_child);
+            stack_entry.dom_child = next_child;
+            if (next_child) {
+              stack.emplace_back(next_child);
+              continue;
+            }
+          }
+
+          // Removing the DOM children can remove `object`.
+          AXObject* object = stack_entry.object;
+          if (!object || object->IsDetached()) {
+            break;
+          }
+
+          // When removing children, use the cached children to avoid creating
+          // a child just to destroy it.
+          stack_entry.children_to_remove_start = children_to_remove.size();
+          if (ui::CanHaveInlineTextBoxChildren(object->RoleValue())) {
+            // Inline textboxes are leaves with no node of their own, so
+            // removing one cannot change `object`'s children. Walk them
+            // without a copy.
+            for (AXObject* child : object->CachedChildrenIncludingIgnored()) {
+              DCHECK(child->IsAXInlineTextBox());
+              if (child->ParentObjectIfPresent() == object) {
+                Remove(child, /* notify_parent */ false);
+              }
+            }
+          } else {
+            // Removing these children can clear or rebuild `object`'s
+            // children, so walk a copy. The DOM walk already removed light-DOM
+            // children, so only copy the ones still parented by `object`.
+            for (AXObject* child : std::views::reverse(
+                     object->CachedChildrenIncludingIgnored())) {
+              if (child->ParentObjectIfPresent() == object) {
+                children_to_remove.push_back(child);
+              }
+            }
+          }
+          stack_entry.state = State::kCachedChildren;
+          [[fallthrough]];
+        }
+
+        case State::kCachedChildren: {
+          AXObject* object = stack_entry.object;
+          if (children_to_remove.size() >
+              stack_entry.children_to_remove_start) {
+            AXObject* ax_included_child = children_to_remove.back();
+            children_to_remove.pop_back();
+            // An earlier removal can detach or reparent a later child.
+            if (ax_included_child->ParentObjectIfPresent() != object) {
+              continue;
+            }
+            if (Node* child_node = ax_included_child->GetNode()) {
+              DCHECK(child_node != stack_entry.node);
+              if (removing_subtree_axids.empty()) {
+                // The set can stay empty until the first cached child is
+                // pushed, because DOM children can't form a cycle on their own.
+                for (const SubtreeRemovalStackEntry& entry : stack) {
+                  if (entry.ax_id) {
+                    removing_subtree_axids.insert(entry.ax_id);
+                  }
+                }
+              } else {
+                removing_subtree_axids.insert(stack_entry.ax_id);
+              }
+              stack.emplace_back(child_node);
+            } else {
+              RemoveIncludedSubtree(ax_included_child, /* remove_root */ true);
+            }
+            continue;
+          }
+
+          // Removing the children can remove `object`.
+          if (!is_root && !object->IsDetached()) {
+            Remove(object, /* notify_parent */ false);
+          }
+          break;
+        }
       }
+
+      // The walk ends with the root's entry, which doesn't need to be popped.
+      if (is_root) {
+        break;
+      }
+      stack.pop_back();
     }
   }
 
-  // Removing the children can remove |object|.
-  if (object->IsDetached()) {
+  // Removing the children can remove `root_object`.
+  if (!root_object || root_object->IsDetached()) {
     return;
   }
 
@@ -2361,10 +2473,11 @@ void AXObjectCacheImpl::RemoveSubtreeInternal(
     // If the root is being removed, then it's the root's parent.
     // If the root isn't being removed, its child subtrees are being removed,
     // and thus the root itself is the parent who's children are changing.
-    parent_to_notify = remove_root ? object->ParentObjectIfPresent() : object;
+    parent_to_notify =
+        remove_root ? root_object->ParentObjectIfPresent() : root_object;
   }
   if (remove_root) {
-    Remove(object, /* notify_parent */ false);
+    Remove(root_object, /* notify_parent */ false);
   }
   if (parent_to_notify) {
     NotifyParentChildrenChanged(parent_to_notify);
@@ -2478,17 +2591,6 @@ void AXObjectCacheImpl::RemoveReferencesToAXID(AXID obj_id) {
   }
 
   RemoveCustomAppA11yTracking(obj_id);
-}
-
-AXObject* AXObjectCacheImpl::NearestExistingAncestor(Node* node) {
-  // Find the nearest ancestor that already has an accessibility object, since
-  // we might be in the middle of a layout.
-  while (node) {
-    if (AXObject* obj = Get(node))
-      return obj;
-    node = node->parentNode();
-  }
-  return nullptr;
 }
 
 void AXObjectCacheImpl::InvalidateBoundingBoxForFixedOrStickyPosition() {
@@ -3109,8 +3211,8 @@ void AXObjectCacheImpl::NodeIsAttached(Node* node) {
   if (node->GetLayoutObject()) {
     // Handle subtree that was previously display:none gaining layout.
     if (AXObject* obj = Get(node); obj && !obj->GetLayoutObject()) {
-      // Had a previous AXObject, but wasn't an AXLayoutObject, even though
-      // there is a layout object available.
+      // The existing AXObject has no layout object, even though its node now
+      // does.
       RemoveSubtree(node);
       return;
     }
@@ -3890,7 +3992,7 @@ bool AXObjectCacheImpl::CommitAXUpdates(Document& document, bool force) {
       relation_cache_->ProcessUpdatesWithCleanLayout();
 
       EnsureFocusedObject();
-      if (active_aria_modal_dialog_) {
+      if (active_aria_modal_dialog_ || needs_active_aria_modal_dialog_update_) {
         UpdateActiveAriaModalDialog(FocusedNode());
       }
       if (mark_all_dirty_) {
@@ -4457,13 +4559,6 @@ void AXObjectCacheImpl::ProcessCleanLayoutCallbacks(Document& document) {
       FireTreeUpdatedEventForAXID(tree_update, document);
     }
   }
-}
-
-void AXObjectCacheImpl::PostNotification(const LayoutObject* layout_object,
-                                         ax::mojom::blink::Event notification) {
-  if (!layout_object)
-    return;
-  PostNotification(Get(layout_object), notification);
 }
 
 void AXObjectCacheImpl::PostNotification(Node* node,
@@ -5544,7 +5639,8 @@ AXObject* AXObjectCacheImpl::GetOrCreateValidationMessageObject() {
     if (IsFrozen()) {
       return nullptr;
     }
-    message_ax_object = MakeGarbageCollected<AXValidationMessage>(*this);
+    message_ax_object =
+        MakeGarbageCollected<AXObject>(*this, AXObject::ValidationMessageTag{});
     CHECK(message_ax_object);
     CHECK(!message_ax_object->IsDetached());
     // Cache the validation message container for reuse.
@@ -6582,6 +6678,7 @@ void AXObjectCacheImpl::HandleFocusedUIElementChanged(
 // Check if the focused node is inside an active aria-modal dialog. If so, we
 // should mark the cache as dirty to recompute the ignored status of each node.
 void AXObjectCacheImpl::UpdateActiveAriaModalDialog(Node* focused_node) {
+  needs_active_aria_modal_dialog_update_ = false;
   Settings* settings = GetSettings();
   if (!settings || !settings->GetAriaModalPrunesAXTree()) {
     return;
@@ -7488,6 +7585,18 @@ String AXObjectCacheImpl::ComputedNameForNode(Node* node) {
   return obj ? obj->ComputedName() : "";
 }
 
+bool AXObjectCacheImpl::HasRichHintTargetPopover(const Element& invoker) {
+  // Accessibility tree must be updated before getting an object. See comment in
+  // `ComputedRoleForNode()` for explanation of disallow transition scope usage.
+  DocumentLifecycle::DisallowTransitionScope scoped(document_->Lifecycle());
+  if (IsDirty()) {
+    CommitAndSerializeAXUpdates(GetDocument(), /*force*/ true);
+  }
+  ScopedFreezeAXCache scoped_freeze_cache(*this);
+  AXObject* obj = Get(&invoker);
+  return obj && obj->GetRichHintTargetPopover();
+}
+
 void AXObjectCacheImpl::OnTouchAccessibilityHover(const gfx::Point& location) {
   DocumentLifecycle::DisallowTransitionScope disallow(document_->Lifecycle());
   AXObject* hit = Root()->AccessibilityHitTest(location);
@@ -7804,15 +7913,6 @@ void AXObjectCacheImpl::ClearPluginTreeSourceIfMatches(
   if (source && plugin_tree_source_.get() == source) {
     SetPluginTreeSource(ui::AXNodeData::kInvalidAXID, nullptr);
   }
-}
-
-ui::AXTreeSerializer<const ui::AXNode*,
-                     std::vector<const ui::AXNode*>,
-                     ui::AXTreeUpdate*,
-                     ui::AXTreeData*,
-                     ui::AXNodeData>*
-AXObjectCacheImpl::GetPluginTreeSerializer() {
-  return plugin_serializer_.get();
 }
 
 void AXObjectCacheImpl::ResetPluginTreeSerializer() {

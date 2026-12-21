@@ -82,10 +82,11 @@ BASE_DECLARE_FEATURE(kBrowsingHistoryFilterByDomainV2);
 COMPONENT_EXPORT(HISTORY_FEATURES)
 BASE_DECLARE_FEATURE(kBrowsingHistoryFilterByTime);
 
-#if !BUILDFLAG(IS_IOS)
+COMPONENT_EXPORT(HISTORY_FEATURES)
+BASE_DECLARE_FEATURE(kBrowsingHistoryFilterSelectChip);
+
 COMPONENT_EXPORT(HISTORY_FEATURES)
 BASE_DECLARE_FEATURE(kBrowsingHistoryFilterByActor);
-#endif  // !BUILDFLAG(IS_IOS)
 
 // Returns true if browsing history filtering by device is enabled.
 COMPONENT_EXPORT(HISTORY_FEATURES)
@@ -132,6 +133,17 @@ extern const base::FeatureParam<base::TimeDelta>
 COMPONENT_EXPORT(HISTORY_FEATURES)
 extern const base::FeatureParam<bool>
     kBrowsingHistoryRetryWebHistoryEmptyFirstPage;
+
+// If enabled, `TopSitesBackend` runs initial database setup and the initial
+// MostVisited read at `USER_BLOCKING` priority, then lowers its task runner to
+// `USER_VISIBLE` priority for subsequent background updates.
+COMPONENT_EXPORT(HISTORY_FEATURES)
+BASE_DECLARE_FEATURE(kTopSitesUserBlockingInit);
+
+// When enabled, `HistoryBackend::QueryHistoryText()` reads matching URLs newest
+// first and stops once it holds `max_count` visits that no unread URL can beat.
+COMPONENT_EXPORT(HISTORY_FEATURES)
+BASE_DECLARE_FEATURE(kHistoryQueryTextEarlyTermination);
 
 }  // namespace history
 

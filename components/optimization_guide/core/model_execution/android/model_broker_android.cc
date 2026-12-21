@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "base/barrier_closure.h"
@@ -20,6 +21,7 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
@@ -32,7 +34,6 @@
 #include "components/optimization_guide/core/model_execution/on_device_model_download_progress_manager.h"
 #include "components/optimization_guide/core/model_execution/on_device_prefs.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
-#include "components/optimization_guide/proto/android_solution_config.pb.h"
 #include "components/optimization_guide/proto/manifest.pb.h"
 #include "components/optimization_guide/proto/model_quality_metadata.pb.h"
 #include "components/optimization_guide/proto/on_device_model_execution_config.pb.h"
@@ -41,6 +42,7 @@
 #include "services/on_device_model/android/downloader_params.mojom.h"
 #include "services/on_device_model/android/model_downloader_android.h"
 #include "services/on_device_model/on_device_model_mojom_impl.h"
+#include "services/on_device_model/public/cpp/capabilities.h"
 #include "services/on_device_model/public/mojom/on_device_model.mojom.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 
@@ -152,6 +154,7 @@ class SolutionImpl : public ModelBrokerImpl::Solution {
   // ModelBrokerImpl::Solution:
   bool IsValid() const override;
   mojom::ModelSolutionConfigPtr MakeConfig() const override;
+  on_device_model::Capabilities GetCapabilities() const override;
 
   // mojom::ModelSolution
   void CreateSession(
@@ -193,8 +196,12 @@ mojom::ModelSolutionConfigPtr SolutionImpl::MakeConfig() const {
   auto config = mojom::ModelSolutionConfig::New();
   config->feature_config = mojo_base::ProtoWrapper(config_.feature());
   config->model_versions = mojo_base::ProtoWrapper(GetModelVersions(spec_));
-  config->model_capabilities = AICoreModelCapabilities();
+  config->model_capabilities = GetCapabilities();
   return config;
+}
+
+on_device_model::Capabilities SolutionImpl::GetCapabilities() const {
+  return AICoreModelCapabilities();
 }
 
 void SolutionImpl::CreateSession(
@@ -294,6 +301,14 @@ class ModelBrokerAndroid::SolutionFactory final
       AICoreFeature,
       base::expected<AICoreModelSpec, OnDeviceModelEligibilityReason>>
       base_model_specs_;
+
+  struct RecordedSelection {
+    base::Token manifest_id;
+    AICoreModelSpec model_spec;
+  };
+  // Each use case records at most once for the same manifest and model spec.
+  absl::flat_hash_map<mojom::OnDeviceFeature, RecordedSelection>
+      recorded_selections_;
 
   // Map from AICore feature to the downloader for the base model. The
   // downloader is not null if and only if a download is ongoing.
@@ -443,15 +458,30 @@ ModelBrokerAndroid::SolutionFactory::MakeSolution(
   // factory. Add a CHECK to ensure the manifest exists.
   CHECK(parent_->manifest_);
   const AICoreModelSpec& spec = spec_it->second.value();
-  const auto* config =
+  const auto selected =
       parent_->manifest_->SelectConfig(ToUseCaseName(feature), spec);
-  if (!config) {
+  if (selected.compatibility) {
+    const auto previous = recorded_selections_.find(feature);
+    if (previous == recorded_selections_.end() ||
+        !parent_->IsManifestActive(previous->second.manifest_id) ||
+        !parent_->IsModelSpecActive(*aicore_feature,
+                                    previous->second.model_spec)) {
+      recorded_selections_.insert_or_assign(
+          feature, RecordedSelection{parent_->manifest_->id(), spec});
+      base::UmaHistogramEnumeration(
+          base::StrCat(
+              {"OptimizationGuide.ModelExecution.AndroidConfigCompatibility.",
+               GetVariantName(feature)}),
+          *selected.compatibility);
+    }
+  }
+  if (!selected.config) {
     return base::unexpected(
         OnDeviceModelEligibilityReason::kConfigNotAvailableForFeature);
   }
 
   return std::make_unique<SolutionImpl>(parent_->weak_ptr_factory_.GetWeakPtr(),
-                                        *config, *aicore_feature, spec,
+                                        *selected.config, *aicore_feature, spec,
                                         parent_->manifest_->id());
 }
 
@@ -580,30 +610,19 @@ ModelBrokerAndroid::~ModelBrokerAndroid() = default;
 // TODO(crbug.com/585296921): Move manifest loading, fallback selection, and
 // policy handling into an AndroidManifestMonitor.
 void ModelBrokerAndroid::OnManifestReady(base::FilePath directory) {
-  manifest_task_runner_->PostTaskAndReplyWithResult(
-      FROM_HERE, base::BindOnce(&AndroidManifest::Load, std::move(directory)),
+  AndroidManifest::Load(
+      *manifest_task_runner_, directory,
       base::BindOnce(&ModelBrokerAndroid::OnComponentManifestLoaded,
                      weak_ptr_factory_.GetWeakPtr()));
 }
 
 void ModelBrokerAndroid::OnComponentManifestLoaded(
-    base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-        config) {
-  if (!config) {
+    base::expected<AndroidManifest, AndroidManifest::LoadResult> manifest) {
+  if (!manifest) {
     // kSuccess is a histogram result, not a valid error, so error() should
     // never return kSuccess.
-    CHECK_NE(config.error(), AndroidManifest::LoadResult::kSuccess);
+    CHECK_NE(manifest.error(), AndroidManifest::LoadResult::kSuccess);
   }
-
-  // Propagate load errors without constructing a manifest.
-  base::expected<AndroidManifest, AndroidManifest::LoadResult> manifest =
-      std::move(config).transform(
-          [](proto::AndroidSolutionConfig loaded_config) {
-            AndroidManifest::ConfigMap configs;
-            configs.emplace(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
-                            std::move(loaded_config));
-            return AndroidManifest::CreateFromComponent(std::move(configs));
-          });
 
   base::UmaHistogramEnumeration(
       "OptimizationGuide.ModelExecution.AndroidManifestLoadResult",

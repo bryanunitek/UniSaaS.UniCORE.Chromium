@@ -92,8 +92,9 @@ class PasswordManagerDriver {
 
   // Tells the renderer to fill the given `value` into the triggering field.
   // Also includes the `FieldPropertiesFlags` used to update the
-  // `FieldPropertiesMask` of the filled field. It invokes `success_callback`
-  // with true if the filling could be performed and false otherwise.
+  // `FieldPropertiesMask` of the filled field. Asynchronously invokes
+  // `success_callback` with whether the field was filled; false if the driver
+  // refuses to fill. The callback may be dropped if the renderer disconnects.
   virtual void FillField(autofill::FieldRendererId triggering_field_id,
                          const std::u16string& value,
                          autofill::FieldPropertiesFlags field_flags,
@@ -107,7 +108,14 @@ class PasswordManagerDriver {
   // Tells the renderer to fill and submit a change password form, specifically
   // `password_element_id` with `old_password` and `new_password_element_id`,
   // `confirm_password_element_id` with `new_password`. Upon completion
-  // asynchronously returns `form_data` with filled values.
+  // asynchronously invokes `form_data_callback` with filled `form_data`, or
+  // `std::nullopt` if filling fails or is skipped because the frame is
+  // inactive, unsupported, disconnected, or filling is disabled for the frame,
+  // its outermost main frame, or an intermediate cross-origin ancestor.
+  // Pre-IPC rejections may still run `form_data_callback` after driver
+  // destruction or document reset; the callback may be dropped on no-op
+  // implementations, on IPC disconnect, or if the frame becomes inactive,
+  // navigates, or is destroyed while the IPC is in flight.
   // Keep the passwords protected until serializing them for the renderer.
   virtual void FillChangePasswordForm(
       autofill::FieldRendererId password_element_id,

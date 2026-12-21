@@ -4,8 +4,8 @@
 
 import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
-import {assertEquals, assertFalse, assertGE, assertLE, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {assertArrayEquals, assertDeepEquals, assertEquals, assertFalse, assertGE, assertLE, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {BrowserProxyImpl, OmniboxTextColor, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {ReadonlyOmniboxElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
@@ -55,26 +55,7 @@ suite('ReadonlyOmnibox', function() {
 
   function getStringSelection(): string {
     const inp = getTextInput();
-    // Verify that both copies of selected text are in sync; modulo the
-    // special case for inline autocompletion.
-    const inputSelection =
-        inp.value.substring(inp.selectionStart || 0, inp.selectionEnd || 0);
-    let start = omnibox.omniboxViewState.selection?.start || 0;
-    let end = omnibox.omniboxViewState.selection?.end || 0;
-    if (start > end) {
-      [start, end] = [end, start];
-    }
-    if (omnibox.omniboxViewState.inlineAutocompletion.length === 0) {
-      const stateSelection = inp.value.substring(start, end);
-      assertEquals(stateSelection, inputSelection);
-    } else {
-      // If we're displaying inline autocompletion as selection, state's
-      // selection will be of caret at end of the user input portion, and
-      // match the <input> selection's start.
-      assertEquals(start, inp.selectionStart);
-      assertEquals(end, inp.selectionStart);
-    }
-    return inputSelection;
+    return inp.value.substring(inp.selectionStart || 0, inp.selectionEnd || 0);
   }
 
   function fakeKeyDown(key: string, shiftDown: boolean = false) {
@@ -262,6 +243,46 @@ suite('ReadonlyOmnibox', function() {
     checkPiece(pieces[5], 'C1', true, 'rgb(0, 0, 255)');
     checkPiece(pieces[6], 'D0', false, 'rgb(255, 0, 0)');
     checkPiece(pieces[7], 'D1', true, 'rgb(255, 0, 0)');
+
+    // Check CSS highlights.
+    function verifyHighlight(
+        hlName: string, expectText: string[], expectColor: string,
+        expectStrike: boolean, expectPriority: number) {
+      const hl = CSS.highlights.get(hlName);
+      assertTrue(!!hl);
+      assertEquals(expectPriority, hl.priority);
+      assertEquals(expectText.length, hl.size);
+      const text = [];
+      for (const range of hl.values()) {
+        text.push(
+            getTextInput().value.substring(range.startOffset, range.endOffset));
+        const hlStyle =
+            getComputedStyle(getTextInput(), `::highlight(${hlName})`);
+        assertEquals(expectColor, hlStyle.color);
+        assertEquals(
+            expectStrike ? 'line-through' : 'none', hlStyle.textDecorationLine);
+      }
+      expectText.sort();
+      text.sort();
+      assertArrayEquals(expectText, text);
+    }
+
+    // The color highlight ranges don't include the strikethrough state (since
+    // that's a separate highlight).
+    verifyHighlight(
+        'toolbar-omnibox-dim', ['B0', 'B1'], 'rgb(0, 255, 0)',
+        /*expectStrike=*/ false, /*expectPriority=*/ 0);
+    verifyHighlight(
+        'toolbar-omnibox-disabled', ['C0', 'C1'], 'rgb(0, 0, 255)',
+        /*expectStrike=*/ false, /*expectPriority=*/ 0);
+    verifyHighlight(
+        'toolbar-omnibox-danger', ['D0', 'D1'], 'rgb(255, 0, 0)',
+        /*expectStrike=*/ false, /*expectPriority=*/ 0);
+
+    // Likewise strikethrough doesn't set color, so it gets the default.
+    verifyHighlight(
+        'toolbar-omnibox-strike', ['A1', 'B1', 'C1', 'D1'], 'rgb(0, 255, 255)',
+        /*expectStrike=*/ true, /*expectPriority=*/ 1);
   });
 
   test('Placeholder formatting', async () => {
@@ -349,6 +370,82 @@ suite('ReadonlyOmnibox', function() {
     assertGE(spanBound1.x, omniboxBounds.x + omniboxBounds.width * 0.6);
     assertGE(spanBound2.x, omniboxBounds.x + omniboxBounds.width * 0.6);
   });
+
+  test(
+      'Omnibox dir and text-align match URL state and UI direction',
+      async () => {
+        const input = getTextInput();
+        const textContainer = omnibox.$.textContainer;
+        omnibox.dir = 'rtl';
+
+        // URLs stay forced-LTR in RTL UI locales while remaining right-aligned.
+        omnibox.browserOmniboxState = {
+          ...initialState,
+          browserVersion: 1,
+          textPieces: [{
+            text: 'example.com/\u05d0/path',
+            strikethrough: false,
+            color: OmniboxTextColor.kOmniboxText,
+          }],
+          textIsUrl: true,
+        };
+        await microtasksFinished();
+        assertEquals('ltr', input.dir);
+        assertEquals('ltr', getComputedStyle(input).direction);
+        assertEquals('right', getComputedStyle(input).textAlign);
+        assertEquals('ltr', textContainer.dir);
+        assertEquals('ltr', getComputedStyle(textContainer).direction);
+
+        // Non-URL queries use `auto` directionality so Latin text resolves to
+        // LTR instead of inheriting the RTL UI, while staying aligned to UI
+        // start.
+        omnibox.browserOmniboxState = {
+          ...initialState,
+          browserVersion: 2,
+          textPieces: [{
+            text: 'hello world!',
+            strikethrough: false,
+            color: OmniboxTextColor.kOmniboxText,
+          }],
+          textIsUrl: false,
+        };
+        await microtasksFinished();
+        assertEquals('auto', input.dir);
+        assertEquals('ltr', getComputedStyle(input).direction);
+        assertEquals('right', getComputedStyle(input).textAlign);
+        assertEquals('auto', textContainer.dir);
+        assertEquals('ltr', getComputedStyle(textContainer).direction);
+
+        // Empty input inherits the UI direction.
+        omnibox.browserOmniboxState = {
+          ...initialState,
+          browserVersion: 3,
+          textPieces: [],
+          inlineAutocompletion: '',
+          textIsUrl: true,
+        };
+        await microtasksFinished();
+        assertEquals('', input.dir);
+        assertEquals('rtl', getComputedStyle(input).direction);
+        assertEquals('right', getComputedStyle(input).textAlign);
+        assertEquals('', textContainer.dir);
+        assertEquals('rtl', getComputedStyle(textContainer).direction);
+
+        // Inline autocompletion counts as non-empty text, and LTR UI aligns
+        // left.
+        omnibox.dir = 'ltr';
+        omnibox.browserOmniboxState = {
+          ...initialState,
+          browserVersion: 4,
+          textPieces: [],
+          inlineAutocompletion: 'example.com',
+          textIsUrl: true,
+        };
+        await microtasksFinished();
+        assertEquals('ltr', input.dir);
+        assertEquals('ltr', textContainer.dir);
+        assertEquals('left', getComputedStyle(input).textAlign);
+      });
 
   test('Inline completion', async () => {
     omnibox.browserOmniboxState = {
@@ -798,9 +895,16 @@ suite('ReadonlyOmnibox', function() {
     }
   });
 
+  // A matching-uiVersion browser update arriving before selectionchange must
+  // neither clobber the input's unsynced caret nor record it as already
+  // synced, so the subsequent selectionchange still forwards it to the browser.
   test(
       'Disregarding browser selection when ui-controlled properly',
       async () => {
+        const input = getTextInput();
+        input.focus();
+        const initialSelectionChange =
+            eventToPromise('selectionchange', document);
         omnibox.browserOmniboxState = {
           ...initialState,
           textPieces: [
@@ -813,17 +917,23 @@ suite('ReadonlyOmnibox', function() {
           selection: {start: 0, end: 3},
           textIsUrl: true,
         };
-        await microtasksFinished();
+        await omnibox.updateComplete;
+        await initialSelectionChange;
 
         // Pretend we typed in ftp
-        const input = getTextInput();
+        const typingSelectionChange =
+            eventToPromise('selectionchange', document);
         input.value = 'ftp.example.';
         input.dispatchEvent(new InputEvent('input'));
-        await microtasksFinished();
+        await typingSelectionChange;
         assertEquals(1, omnibox.omniboxViewState.uiVersion);
 
+        uiHandler.reset();
+
         // and that we changed the caret on mouse down or arrow, etc., which
-        // didn't get synced yet.
+        // didn't get synced yet before the browser update runs Lit's microtask.
+        const caretSelectionChange =
+            eventToPromise('selectionchange', document);
         input.setSelectionRange(4, 4);
 
         // Browser sends out-of-dated selection for some reason.
@@ -839,11 +949,93 @@ suite('ReadonlyOmnibox', function() {
           selection: {start: 3, end: 3},
           textIsUrl: true,
           uiVersion: 1,
+          userInputInProgress: true,
         };
-        await microtasksFinished();
+        await omnibox.updateComplete;
 
-        // input's selection isn't restored to wrong value.
+        // input's selection isn't restored to wrong value, and selectionchange
+        // hasn't fired yet.
         assertEquals(4, input.selectionStart);
+        assertEquals(4, input.selectionEnd);
+        assertEquals(0, uiHandler.getCallCount('onOmniboxAction'));
+
+        // Once selectionchange fires, the local caret move is still sent.
+        await caretSelectionChange;
+        assertEquals(1, uiHandler.getCallCount('onOmniboxAction'));
+        const args = uiHandler.getArgs('onOmniboxAction');
+        assertTrue(!!args[0].textInput);
+        assertEquals('ftp.example.', args[0].textInput.text);
+        assertFalse(args[0].textInput.unelision);
+        assertEquals(4, args[0].textInput.selection.start);
+        assertEquals(4, args[0].textInput.selection.end);
+        assertEquals(2, args[0].textInput.uiVersion);
+      });
+
+  // Mouse drag-selection sends the updated range via sendInputToBrowser() and
+  // updates the tracked synced selection, so selectionchange does not resend it
+  // and a later move back to the pre-drag caret is still forwarded.
+  test(
+      'Mouse selection updates synced selection across matching browser echo',
+      async () => {
+        const baseState = {
+          ...initialState,
+          textPieces: [
+            {
+              text: 'hello',
+              strikethrough: false,
+              color: OmniboxTextColor.kOmniboxText,
+            },
+          ],
+          formattedFullUrl: 'hello',
+          selection: {start: 5, end: 5},
+        };
+        const input = getTextInput();
+        input.focus();
+        const initialSelectionChange =
+            eventToPromise('selectionchange', document);
+        omnibox.browserOmniboxState = baseState;
+        await omnibox.updateComplete;
+        await initialSelectionChange;
+
+        uiHandler.reset();
+
+        // Drag-select (2, 5) so mouseup sends it without select-all/unelision.
+        const dragSelectionChange = eventToPromise('selectionchange', document);
+        fakeLeftMouseDown();
+        input.dispatchEvent(new MouseEvent('mousemove', {clientX: 10}));
+        input.setSelectionRange(2, 5);
+        fakeLeftMouseUp();
+
+        omnibox.browserOmniboxState = {
+          ...baseState,
+          selection: {start: 2, end: 5},
+          uiVersion: 1,
+        };
+        await omnibox.updateComplete;
+        await dragSelectionChange;
+
+        // Only pointerdown, mouseup textInput, and pointerup should be sent;
+        // selectionchange must not send a duplicate textInput.
+        assertEquals(3, uiHandler.getCallCount('onOmniboxAction'));
+        const dragArgs = uiHandler.getArgs('onOmniboxAction');
+        assertTrue(!!dragArgs[1].textInput);
+        assertEquals(2, dragArgs[1].textInput.selection.start);
+        assertEquals(5, dragArgs[1].textInput.selection.end);
+
+        // Moving the caret back to the pre-drag position (5, 5) must still be
+        // detected and sent.
+        uiHandler.reset();
+        const moveBackSelectionChange =
+            eventToPromise('selectionchange', document);
+        input.setSelectionRange(5, 5);
+        await moveBackSelectionChange;
+
+        assertEquals(1, uiHandler.getCallCount('onOmniboxAction'));
+        const moveBackArgs = uiHandler.getArgs('onOmniboxAction');
+        assertTrue(!!moveBackArgs[0].textInput);
+        assertEquals(5, moveBackArgs[0].textInput.selection.start);
+        assertEquals(5, moveBackArgs[0].textInput.selection.end);
+        assertEquals(2, moveBackArgs[0].textInput.uiVersion);
       });
 
   test('Unelision on home', async () => {
@@ -1375,6 +1567,7 @@ suite('ReadonlyOmnibox', function() {
         const arrowModifiersList = [
           {ctrlKey: true},
           {altKey: true},
+          {modifierAltGraph: true},
           {shiftKey: true},
           {metaKey: true},
           {metaKey: true, altKey: true},
@@ -1397,6 +1590,7 @@ suite('ReadonlyOmnibox', function() {
         const pageModifiersList = [
           {ctrlKey: true},
           {altKey: true},
+          {modifierAltGraph: true},
           {shiftKey: true},
         ];
 
@@ -1573,9 +1767,8 @@ suite('ReadonlyOmnibox', function() {
   });
 
   // Like the native omnibox, a drop within the omnibox puts the caret after the
-  // dropped text. The caret is sent to the browser right away, since a browser
-  // update arriving before the selectionchange event would store it as the
-  // synced selection, and the event would not send it.
+  // dropped text and sends it to the browser right away rather than waiting for
+  // selectionchange.
   test('Dropping on self sends the caret after the dropped text', async () => {
     const input = getTextInput();
     input.focus();
@@ -1759,6 +1952,133 @@ suite('ReadonlyOmnibox', function() {
         await microtasksFinished();
 
         assertEquals(0, uiHandler.getCallCount('onOmniboxAction'));
+      });
+
+  test('Copying all text notifies browser with copyOrCutAll', async () => {
+    omnibox.browserOmniboxState = {
+      ...initialState,
+      browserVersion: 3,
+      textPieces: [{
+        text: 'example.com/path',
+        strikethrough: false,
+        color: OmniboxTextColor.kOmniboxText,
+      }],
+      formattedFullUrl: 'https://example.com/path',
+      selection: null,
+    };
+    await microtasksFinished();
+
+    const input = getTextInput();
+    input.focus();
+    input.setSelectionRange(0, input.value.length);
+    await uiHandler.whenCalled('adjustOmniboxTextForCopy');
+    await microtasksFinished();
+    // Even if the asynchronous adjusted copy result has not resolved yet,
+    // copying all text still notifies the browser with the current version.
+    omnibox.adjustedCopyResult = null;
+    await microtasksFinished();
+
+    uiHandler.reset();
+    input.dispatchEvent(new ClipboardEvent('copy', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    }));
+    await microtasksFinished();
+
+    assertEquals(1, uiHandler.getCallCount('onOmniboxAction'));
+    const [action] = uiHandler.getArgs('onOmniboxAction');
+    assertDeepEquals({copyOrCutAll: 3}, action);
+  });
+
+  test('Copying partial selection does not send copyOrCutAll', async () => {
+    omnibox.browserOmniboxState = {
+      ...initialState,
+      textPieces: [{
+        text: 'example.com/path',
+        strikethrough: false,
+        color: OmniboxTextColor.kOmniboxText,
+      }],
+      formattedFullUrl: 'https://example.com/path',
+      selection: null,
+    };
+    await microtasksFinished();
+
+    const input = getTextInput();
+    input.focus();
+    input.setSelectionRange(2, 7);
+    await uiHandler.whenCalled('adjustOmniboxTextForCopy');
+    await microtasksFinished();
+
+    uiHandler.reset();
+    input.dispatchEvent(new ClipboardEvent('copy', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    }));
+    await microtasksFinished();
+
+    assertEquals(0, uiHandler.getCallCount('onOmniboxAction'));
+  });
+
+  test('Copying empty omnibox does not send copyOrCutAll', async () => {
+    const input = getTextInput();
+    input.focus();
+    input.setSelectionRange(0, 0);
+    await microtasksFinished();
+
+    uiHandler.reset();
+    input.dispatchEvent(new ClipboardEvent('copy', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    }));
+    await microtasksFinished();
+
+    assertEquals(0, uiHandler.getCallCount('onOmniboxAction'));
+  });
+
+  test(
+      'Cutting all text notifies browser with copyOrCutAll before textInput',
+      async () => {
+        omnibox.browserOmniboxState = {
+          ...initialState,
+          browserVersion: 5,
+          textPieces: [{
+            text: 'example.com/path',
+            strikethrough: false,
+            color: OmniboxTextColor.kOmniboxText,
+          }],
+          formattedFullUrl: 'https://example.com/path',
+          selection: null,
+        };
+        await microtasksFinished();
+
+        const input = getTextInput();
+        input.focus();
+        input.setSelectionRange(0, input.value.length);
+        await uiHandler.whenCalled('adjustOmniboxTextForCopy');
+        await microtasksFinished();
+        omnibox.adjustedCopyResult = {
+          adjustedText: 'https://example.com/path',
+          adjustedUrl: 'https://example.com/path',
+          pageTitle: 'Example',
+        };
+        await microtasksFinished();
+
+        uiHandler.reset();
+        input.dispatchEvent(new ClipboardEvent('cut', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: new DataTransfer(),
+        }));
+        await microtasksFinished();
+
+        const actions = uiHandler.getArgs('onOmniboxAction');
+        assertEquals(2, actions.length);
+        assertDeepEquals({copyOrCutAll: 5}, actions[0]);
+        assertTrue('textInput' in actions[1]);
+        assertEquals('', actions[1].textInput.text);
       });
 
   test('RetracksElementOnReconnect', async () => {

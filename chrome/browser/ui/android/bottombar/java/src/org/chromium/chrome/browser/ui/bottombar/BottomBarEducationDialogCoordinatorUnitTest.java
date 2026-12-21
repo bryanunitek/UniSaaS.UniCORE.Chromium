@@ -17,6 +17,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
@@ -44,9 +45,9 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.TestProfile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils.DefaultPinState;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarMetrics.EducationOnboardingEvent;
@@ -79,9 +80,11 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
 
     @Before
     public void setUp() {
+        BottomBarEducationCoordinator.resetEducationShownThisSessionAfterTestForTesting();
         mActivity = Robolectric.buildActivity(TestActivity.class).setup().get();
         TrackerFactory.setTrackerForTests(mTracker);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        when(mProfile.getBaseName()).thenReturn("Default");
         when(mTracker.isInitialized()).thenReturn(true);
         when(mTracker.shouldTriggerHelpUi(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION))
                 .thenReturn(true);
@@ -92,9 +95,9 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
 
     @After
     public void tearDown() {
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE);
-        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.BOTTOM_BAR_ENABLED);
+        BottomBarConfigUtils.getPrefs(mProfile)
+                .removeKey(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE);
+        BottomBarConfigUtils.getPrefs(mProfile).removeKey(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED);
     }
 
     @Test
@@ -118,8 +121,8 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
 
     @Test
     public void testNotShownWhenUserEnabled() {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.BOTTOM_BAR_ENABLED, /* value= */ true);
+        BottomBarConfigUtils.getPrefs(mProfile)
+                .writeBoolean(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED, /* value= */ true);
         assertFalse(mCoordinator.maybeShow(mProfile));
         verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
     }
@@ -127,8 +130,8 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
     @Test
     public void testNotShownWhenHasUserSetBottomBarEnabled() {
         // Preference contains the key, even if false
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.BOTTOM_BAR_ENABLED, /* value= */ false);
+        BottomBarConfigUtils.getPrefs(mProfile)
+                .writeBoolean(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED, /* value= */ false);
         assertFalse(mCoordinator.maybeShow(mProfile));
         verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
     }
@@ -139,8 +142,8 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
                 .thenReturn(false);
         assertFalse(mCoordinator.maybeShow(mProfile));
         assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .contains(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE));
+                BottomBarConfigUtils.getPrefs(mProfile)
+                        .contains(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE));
         verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
     }
 
@@ -161,7 +164,7 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
         assertEquals(DefaultPinState.RELEASED, readPinState());
         verify(mTracker, never()).shouldTriggerHelpUi(any());
         verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
-        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
     }
 
     @Test
@@ -185,7 +188,7 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
     @Test
     public void testShownAndTitleText() {
         assertTrue(mCoordinator.maybeShow(mProfile));
-        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         assertEquals(DefaultPinState.KEPT_OFF, readPinState());
         verify(mModalDialogManager)
                 .showDialog(
@@ -230,7 +233,7 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
 
         doAnswer(
                         invocation -> {
-                            assertFalse(BottomBarConfigUtils.isBottomBarUserEnabled());
+                            assertFalse(BottomBarConfigUtils.isBottomBarUserEnabled(mProfile));
                             return null;
                         })
                 .when(mModalDialogManager)
@@ -248,7 +251,7 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
         inOrder.verify(mModalDialogManager)
                 .dismissDialog(model, DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
 
-        assertTrue(BottomBarConfigUtils.isBottomBarUserEnabled());
+        assertTrue(BottomBarConfigUtils.isBottomBarUserEnabled(mProfile));
         histogramWatcher.assertExpected();
     }
 
@@ -278,8 +281,8 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
                 .notifyEvent(EventConstants.ANDROID_BOTTOM_BAR_EDUCATION_OPT_IN_ACCEPTED);
         verify(mTracker, times(1)).dismissed(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION);
         assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .contains(ChromePreferenceKeys.BOTTOM_BAR_ENABLED));
+                BottomBarConfigUtils.getPrefs(mProfile)
+                        .contains(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED));
         verify(mModalDialogManager)
                 .dismissDialog(model, DialogDismissalCause.NEGATIVE_BUTTON_CLICKED);
         histogramWatcher.assertExpected();
@@ -459,13 +462,68 @@ public class BottomBarEducationDialogCoordinatorUnitTest {
         verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
     }
 
-    private static @DefaultPinState int readPinState() {
-        return ChromeSharedPreferences.getInstance()
-                .readInt(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, DefaultPinState.NONE);
+    @Test
+    public void testEducationShownThisSession_IsolatedAcrossProfiles() {
+        TestProfile profileA = TestProfile.createRegular("Default");
+        TestProfile profileB = TestProfile.createRegular("Profile 1");
+
+        assertTrue(mCoordinator.maybeShow(profileA));
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(profileA));
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(profileB));
     }
 
-    private static void writePinState(@DefaultPinState int state) {
-        ChromeSharedPreferences.getInstance()
-                .writeInt(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, state);
+    @Test
+    public void testMaybeShow_ProfileShuttingDown_DoesNotQueryTracker() {
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        assertFalse(mCoordinator.maybeShow(mProfile));
+        verifyNoInteractions(mTracker);
+        verify(mModalDialogManager, never()).showDialog(any(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testMaybeShow_AlreadyShowing_ReturnsTrueWithoutInspectingProfile() {
+        assertTrue(mCoordinator.maybeShow(mProfile));
+
+        clearInvocations(mProfile);
+        assertTrue(mCoordinator.maybeShow(mProfile));
+        verifyNoInteractions(mProfile);
+    }
+
+    @Test
+    public void testDestroy_ProfileShuttingDown_DoesNotAccessTracker() {
+        assertTrue(mCoordinator.maybeShow(mProfile));
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mCoordinator.destroy();
+
+        verify(mTracker, never()).dismissed(any());
+    }
+
+    @Test
+    public void testPositiveClick_ProfileShuttingDown_DoesNotAccessTracker() {
+        assertTrue(mCoordinator.maybeShow(mProfile));
+        verify(mModalDialogManager)
+                .showDialog(
+                        mModelCaptor.capture(),
+                        eq(ModalDialogManager.ModalDialogType.APP),
+                        eq(true));
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mCoordinator.onClick(mModelCaptor.getValue(), ModalDialogProperties.ButtonType.POSITIVE);
+
+        verify(mTracker, never()).notifyEvent(any());
+        verify(mTracker, never()).dismissed(any());
+        assertFalse(BottomBarConfigUtils.hasUserSetBottomBarEnabled(mProfile));
+    }
+
+    private @DefaultPinState int readPinState() {
+        return BottomBarConfigUtils.getPrefs(mProfile)
+                .readInt(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, DefaultPinState.NONE);
+    }
+
+    private void writePinState(@DefaultPinState int state) {
+        BottomBarConfigUtils.getPrefs(mProfile)
+                .writeInt(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, state);
     }
 }

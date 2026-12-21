@@ -277,6 +277,22 @@ AccountId GetPrimaryUserAccountId() {
       ->user_info.account_id;
 }
 
+// Updates `kWindowWorkspaceKey` for windows on `desk` that are not visible on
+// all workspaces. Uses `aura::WindowTracker` because `SetProperty` notifies
+// observers synchronously and may reallocate `Desk::windows_` or destroy
+// windows on `desk`.
+void UpdateDeskWindowWorkspaces(const Desk* desk, int workspace_index) {
+  aura::WindowTracker windows(desk->windows());
+  while (!windows.windows().empty()) {
+    aura::Window* window = windows.Pop();
+    if (!std::ranges::contains(desk->windows(), window) ||
+        desks_util::IsWindowVisibleOnAllWorkspaces(window)) {
+      continue;
+    }
+    window->SetProperty(aura::client::kWindowWorkspaceKey, workspace_index);
+  }
+}
+
 }  // namespace
 
 // Class that can hold the data for a removed desk while it waits for a user
@@ -746,11 +762,7 @@ void DesksController::ReorderDesk(int old_index, int new_index) {
   // 4. For restoring windows to the right desks, update workspaces of all
   // windows in the affected desks for all simultaneously logged-in users.
   for (int i = starting_affected_index; i <= ending_affected_index; i++) {
-    for (aura::Window* window : desks_[i]->windows()) {
-      if (desks_util::IsWindowVisibleOnAllWorkspaces(window))
-        continue;
-      window->SetProperty(aura::client::kWindowWorkspaceKey, i);
-    }
+    UpdateDeskWindowWorkspaces(desks_[i].get(), i);
   }
 }
 
@@ -925,7 +937,9 @@ bool DesksController::MoveWindowFromDeskAtIndexTo(
                                     target_root, source);
 }
 
-void DesksController::AddVisibleOnAllDesksWindow(aura::Window* window) {
+void DesksController::AddVisibleOnAllDesksWindow(
+    aura::Window* window,
+    VisibleOnAllDesksFeedback feedback) {
   // Now that WorkspaceLayoutManager requests
   // Add/MaybeRemoveVisibleOnAllDesksWindow when a child window is added in
   // OnWindowAddedToLayout, the window could be the one that has already been
@@ -942,18 +956,20 @@ void DesksController::AddVisibleOnAllDesksWindow(aura::Window* window) {
   }
 
   // A window is made visible on all desks by always keeping it on the active
-  // desk. If `window` isn't already on the active desk, then we need to move it
-  // there. We will also skip the bounce animation.
-  bool do_window_bound_animation = true;
-  if (const Desk* window_desk = desks_util::GetDeskForContext(window);
-      window_desk != active_desk_) {
-    do_window_bound_animation = false;
-
+  // desk. If `window` isn't already on the active desk (or on the desk
+  // currently being activated), move it there. Skip the bounce animation
+  // whenever `window` is not already on `active_desk_` or `feedback` is
+  // `kQuiet`.
+  const Desk* window_desk = desks_util::GetDeskForContext(window);
+  CHECK(window_desk);
+  const bool notify = feedback == VisibleOnAllDesksFeedback::kNotify;
+  const bool do_window_bound_animation = notify && window_desk == active_desk_;
+  if (window_desk != active_desk_ && window_desk != desk_to_activate_) {
     // TODO(b/295371112): It is unexpected that we get here. Dump a call stack
-    // to help figure out why it happens.
+    // to help figure out why it happens. Note that `MoveWindowToDesk()` skips
+    // the move if `window`'s transient root lives outside `window_desk`.
     base::debug::DumpWithoutCrashing();
 
-    CHECK(window_desk);
     const_cast<Desk*>(window_desk)
         ->MoveWindowToDesk(window, active_desk_, window->GetRootWindow(),
                            /*unminimize=*/false);
@@ -966,23 +982,29 @@ void DesksController::AddVisibleOnAllDesksWindow(aura::Window* window) {
   }
 
   NotifyAllDesksForContentChanged();
-  Shell::Get()
-      ->accessibility_controller()
-      ->TriggerAccessibilityAlertWithMessage(l10n_util::GetStringFUTF8(
-          IDS_ASH_VIRTUAL_DESKS_ASSIGNED_TO_ALL_DESKS, window->GetTitle()));
-}
-
-void DesksController::MaybeRemoveVisibleOnAllDesksWindow(aura::Window* window) {
-  if (visible_on_all_desks_windows_.erase(window)) {
-    UntrackWindowFromAllDesks(window);
-
-    wm::AnimateWindow(window, wm::WINDOW_ANIMATION_TYPE_BOUNCE);
-    NotifyAllDesksForContentChanged();
+  if (notify) {
     Shell::Get()
         ->accessibility_controller()
         ->TriggerAccessibilityAlertWithMessage(l10n_util::GetStringFUTF8(
-            IDS_ASH_VIRTUAL_DESKS_UNASSIGNED_FROM_ALL_DESKS, window->GetTitle(),
-            active_desk_->name()));
+            IDS_ASH_VIRTUAL_DESKS_ASSIGNED_TO_ALL_DESKS, window->GetTitle()));
+  }
+}
+
+void DesksController::MaybeRemoveVisibleOnAllDesksWindow(
+    aura::Window* window,
+    VisibleOnAllDesksFeedback feedback) {
+  if (visible_on_all_desks_windows_.erase(window)) {
+    UntrackWindowFromAllDesks(window);
+    NotifyAllDesksForContentChanged();
+
+    if (feedback == VisibleOnAllDesksFeedback::kNotify) {
+      wm::AnimateWindow(window, wm::WINDOW_ANIMATION_TYPE_BOUNCE);
+      Shell::Get()
+          ->accessibility_controller()
+          ->TriggerAccessibilityAlertWithMessage(l10n_util::GetStringFUTF8(
+              IDS_ASH_VIRTUAL_DESKS_UNASSIGNED_FROM_ALL_DESKS,
+              window->GetTitle(), active_desk_->name()));
+    }
   }
 }
 
@@ -1770,11 +1792,7 @@ void DesksController::RemoveDeskInternal(const Desk* desk,
   // removed desk since indices of those desks shift by one.
   for (int i = removed_desk_index + 1; i < static_cast<int>(desks_.size());
        i++) {
-    for (aura::Window* window : desks_[i]->windows()) {
-      if (desks_util::IsWindowVisibleOnAllWorkspaces(window))
-        continue;
-      window->SetProperty(aura::client::kWindowWorkspaceKey, i - 1);
-    }
+    UpdateDeskWindowWorkspaces(desks_[i].get(), i - 1);
   }
 
   // If the removed desk is before the active desk (or the active desk) of any
@@ -2243,8 +2261,20 @@ void DesksController::MoveVisibleOnAllDesksWindowsFromActiveDeskTo(
   auto* mru_tracker = Shell::Get()->mru_window_tracker();
   mru_tracker->SetIgnoreActivations(true);
 
-  for (aura::Window* visible_on_all_desks_window :
-       visible_on_all_desks_windows_) {
+  // Moving a window can synchronously mutate `visible_on_all_desks_windows_`
+  // (e.g., unfloating a window on `new_desk` can reparent an all-desks
+  // transient child into a desk container, or an observer can unassign or
+  // destroy a window). Iterate over an `aura::WindowTracker` snapshot instead
+  // of the live `flat_set`.
+  aura::WindowTracker tracker;
+  for (aura::Window* window : visible_on_all_desks_windows_) {
+    tracker.Add(window);
+  }
+  while (!tracker.windows().empty()) {
+    aura::Window* visible_on_all_desks_window = tracker.Pop();
+    if (!visible_on_all_desks_windows_.contains(visible_on_all_desks_window)) {
+      continue;
+    }
     MoveWindowFromActiveDeskTo(
         visible_on_all_desks_window, new_desk,
         visible_on_all_desks_window->GetRootWindow(),
@@ -2361,10 +2391,18 @@ bool DesksController::MoveWindowFromSourceDeskTo(
 
   // An active window might be an always-on-top or pip which doesn't belong to
   // the active desk, and cannot be removed. Except floated window, which is
-  // handled by `FloatController::OnMovingFloatedWindowToDesk`.
+  // handled by `FloatController::OnMovingFloatedWindowToDesk`. Also skip
+  // non-floated transient children whose transient root does not belong to
+  // `source_desk` (e.g., parented to a floated or other-desk window), since
+  // `Desk::MoveWindowToDesk` moves the transient root.
   const bool is_floated = WindowState::Get(window)->IsFloated();
-  if (!std::ranges::contains(source_desk->windows(), window) && !is_floated) {
-    return false;
+  if (!is_floated) {
+    const aura::Window* transient_root = wm::GetTransientRoot(window);
+    if (!std::ranges::contains(source_desk->windows(), window) ||
+        (transient_root != window &&
+         !std::ranges::contains(source_desk->windows(), transient_root))) {
+      return false;
+    }
   }
 
   const bool visible_on_all_desks =

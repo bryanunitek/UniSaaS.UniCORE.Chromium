@@ -95,6 +95,7 @@ BASE_DECLARE_FEATURE(kNtpNextCanvasChip);
 BASE_DECLARE_FEATURE(kNtpStarterChip);
 BASE_DECLARE_FEATURE(kNtpOneGoogleBarAsyncBarParts);
 BASE_DECLARE_FEATURE(kNtpFooter);
+BASE_DECLARE_FEATURE(kNtp1PFooterRedesign);
 BASE_DECLARE_FEATURE(kNtpTabGroupsModule);
 BASE_DECLARE_FEATURE(kNtpTabGroupsModuleZeroState);
 BASE_DECLARE_FEATURE(kNtpFeatureOptimizationModuleRemoval);
@@ -332,6 +333,10 @@ extern const base::FeatureParam<bool> kNtpWidgetPlatformCalendarParam;
 // `kNtpWidgetPlatform` is enabled.
 extern const base::FeatureParam<bool> kNtpWidgetPlatformDriveParam;
 
+// Parameter determining whether the consumer Google Drive widget is enabled
+// when `kNtpWidgetPlatform` is enabled.
+extern const base::FeatureParam<bool> kNtpWidgetPlatformConsumerDriveParam;
+
 // Parameter determining whether the Launchpad widget is enabled when
 // `kNtpWidgetPlatform` is enabled.
 extern const base::FeatureParam<bool> kNtpWidgetPlatformLaunchpadParam;
@@ -344,6 +349,10 @@ extern const base::FeatureParam<bool> kNtpWidgetPlatformTabResumptionParam;
 // `kNtpWidgetPlatform` is enabled.
 extern const base::FeatureParam<bool> kNtpWidgetPlatformChromeShortcutsParam;
 
+// Parameter determining the default single-row height in pixels of the NTP
+// widget platform grid when `kNtpWidgetPlatform` is enabled.
+extern const base::FeatureParam<int> kNtpWidgetPlatformRowHeightParam;
+
 // Parameter determining whether the Recently Closed widget is shown when
 // `kNtpWidgetPlatform` is enabled.
 extern const base::FeatureParam<bool> kNtpRecentlyClosedWidgetParam;
@@ -351,6 +360,10 @@ extern const base::FeatureParam<bool> kNtpRecentlyClosedWidgetParam;
 // Parameter determining how far back closed tabs and windows are shown
 // in the Recently Closed widget.
 extern const base::FeatureParam<base::TimeDelta> kNtpRecentlyClosedMaxTimeParam;
+
+// Parameter determining whether the Open Windows widget is enabled when
+// `kNtpWidgetPlatform` is enabled.
+extern const base::FeatureParam<bool> kNtpWidgetPlatformOpenWindowsParam;
 
 // Returns the timeout after which the load of a module should be aborted.
 base::TimeDelta GetModulesLoadTimeout();

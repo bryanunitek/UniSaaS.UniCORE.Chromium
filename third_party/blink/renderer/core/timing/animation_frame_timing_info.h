@@ -7,6 +7,7 @@
 
 #include <utility>
 
+#include "base/check.h"
 #include "base/time/time.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
@@ -24,6 +25,7 @@ namespace blink {
 // timestamps at reporting time.
 using TimingInterval = std::pair<base::TimeTicks, base::TimeTicks>;
 
+class AnimationFrameTimingMonitor;
 class ExecutionContext;
 class SourceLocation;
 class LocalDOMWindow;
@@ -119,15 +121,15 @@ class ScriptTimingInfo : public GarbageCollected<ScriptTimingInfo> {
   scoped_refptr<const SecurityOrigin> security_origin_;
 };
 
-// Base class for the conditional user timing entries recorded during an
+// Base class for the annotation user timing entries recorded during an
 // animation frame.
-class ConditionalUserTimingInfo
-    : public GarbageCollected<ConditionalUserTimingInfo> {
+class AnnotationUserTimingInfo
+    : public GarbageCollected<AnnotationUserTimingInfo> {
  public:
-  ConditionalUserTimingInfo(LocalDOMWindow* window,
-                            const AtomicString& name,
-                            base::TimeTicks start_time);
-  virtual ~ConditionalUserTimingInfo() = default;
+  AnnotationUserTimingInfo(LocalDOMWindow* window,
+                           const AtomicString& name,
+                           base::TimeTicks start_time);
+  virtual ~AnnotationUserTimingInfo() = default;
 
   virtual void Trace(Visitor*) const;
 
@@ -149,18 +151,18 @@ class ConditionalUserTimingInfo
   scoped_refptr<const SecurityOrigin> security_origin_;
 };
 
-class ConditionalMarkInfo final : public ConditionalUserTimingInfo {
+class AnnotationMarkInfo final : public AnnotationUserTimingInfo {
  public:
-  using ConditionalUserTimingInfo::ConditionalUserTimingInfo;
+  using AnnotationUserTimingInfo::AnnotationUserTimingInfo;
 };
 
-class ConditionalMeasureInfo final : public ConditionalUserTimingInfo {
+class AnnotationMeasureInfo final : public AnnotationUserTimingInfo {
  public:
-  ConditionalMeasureInfo(LocalDOMWindow* window,
-                         const AtomicString& name,
-                         base::TimeTicks start_time,
-                         base::TimeTicks end_time)
-      : ConditionalUserTimingInfo(window, name, start_time),
+  AnnotationMeasureInfo(LocalDOMWindow* window,
+                        const AtomicString& name,
+                        base::TimeTicks start_time,
+                        base::TimeTicks end_time)
+      : AnnotationUserTimingInfo(window, name, start_time),
         end_time_(end_time) {}
 
   base::TimeTicks EndTime() const { return end_time_; }
@@ -180,6 +182,7 @@ class AnimationFrameTimingInfo final
 
   explicit AnimationFrameTimingInfo(base::TimeTicks start_time)
       : frame_start_time(start_time) {}
+
   void SetRenderStartTime(base::TimeTicks time) { render_start_time = time; }
 
   void SetStyleAndLayoutStartTime(base::TimeTicks time) {
@@ -193,54 +196,71 @@ class AnimationFrameTimingInfo final
     first_ui_event_origin_ = std::move(origin);
   }
 
+  // Frame/task and render-phase timings (render-phase LoAF entries are only
+  // delivered to the local root).
   base::TimeTicks FrameStartTime() const { return frame_start_time; }
   base::TimeTicks RenderStartTime() const { return render_start_time; }
   base::TimeTicks StyleAndLayoutStartTime() const {
     return style_and_layout_start_time;
   }
   base::TimeTicks RenderEndTime() const { return render_end_time; }
-  // Event timestamp of the first UI event across all frames in this local root
-  // (for trusted tracing/instrumentation only; web-exposed consumers must
-  // check FirstUIEventOrigin() via CanAccess()).
-  base::TimeTicks FirstUIEventTime() const { return first_ui_event_time_; }
-  const SecurityOrigin* FirstUIEventOrigin() const {
-    return first_ui_event_origin_.get();
-  }
+  base::TimeDelta StyleDuration() const { return render_style_duration_; }
+  base::TimeDelta LayoutDuration() const { return render_layout_duration_; }
   base::TimeDelta Duration() const {
     return RenderEndTime() - FrameStartTime();
   }
 
-  const HeapVector<Member<ScriptTimingInfo>>& Scripts() const {
-    return scripts_;
+  // Per-entry origin-protected attribution (fails closed when `observer` or
+  // the entry origin is null or inaccessible via CanAccess()).
+  base::TimeTicks FirstUIEventTime(const SecurityOrigin* observer) const {
+    return !first_ui_event_time_.is_null() &&
+                   CanAccessOrigin(observer, first_ui_event_origin_.get())
+               ? first_ui_event_time_
+               : base::TimeTicks();
+  }
+
+  uint32_t ScriptCount(const SecurityOrigin* observer) const {
+    uint32_t total = 0;
+    for (const auto& entry : script_counts_) {
+      if (CanAccessOrigin(observer, entry.security_origin.get())) {
+        total += entry.count;
+      }
+    }
+    return total;
+  }
+
+  HeapVector<Member<ScriptTimingInfo>> Scripts(
+      const SecurityOrigin* observer) const {
+    return FilterByOrigin(scripts_, observer);
+  }
+  HeapVector<Member<AnnotationMarkInfo>> AnnotationMarks(
+      const SecurityOrigin* observer) const {
+    return FilterByOrigin(annotation_marks_, observer);
+  }
+  HeapVector<Member<AnnotationMeasureInfo>> AnnotationMeasures(
+      const SecurityOrigin* observer) const {
+    return FilterByOrigin(annotation_measures_, observer);
+  }
+
+  void CheckNoAnnotationUserTiming() const {
+    CHECK(annotation_marks_.empty());
+    CHECK(annotation_measures_.empty());
   }
 
   void SetScripts(HeapVector<Member<ScriptTimingInfo>> scripts) {
     scripts_ = std::move(scripts);
   }
 
-  const HeapVector<Member<ConditionalMarkInfo>>& ConditionalMarks() const {
-    return conditional_marks_;
+  void SetAnnotationMarks(
+      HeapVector<Member<AnnotationMarkInfo>> annotation_marks) {
+    annotation_marks_ = std::move(annotation_marks);
   }
 
-  void SetConditionalMarks(
-      HeapVector<Member<ConditionalMarkInfo>> conditional_marks) {
-    conditional_marks_ = std::move(conditional_marks);
+  void SetAnnotationMeasures(
+      HeapVector<Member<AnnotationMeasureInfo>> annotation_measures) {
+    annotation_measures_ = std::move(annotation_measures);
   }
 
-  const HeapVector<Member<ConditionalMeasureInfo>>& ConditionalMeasures()
-      const {
-    return conditional_measures_;
-  }
-
-  void SetConditionalMeasures(
-      HeapVector<Member<ConditionalMeasureInfo>> conditional_measures) {
-    conditional_measures_ = std::move(conditional_measures);
-  }
-
-  // Raw (uncoarsened) blocking duration for internal metrics (UKM/tracing)
-  // only. Web-exposed blocking duration must be computed from task/render
-  // intervals using CoarsenedBlockingDuration().
-  base::TimeDelta UnsafeTotalBlockingDuration() const;
   base::TimeDelta BlockingDurationThreshold() const {
     return blocking_duration_threshold_;
   }
@@ -255,29 +275,15 @@ class AnimationFrameTimingInfo final
     return task_intervals_;
   }
 
-  // Raw (uncoarsened) durations for internal metrics (UKM/tracing) only.
-  // Web-exposed durations must use the interval vectors with
-  // Performance::CoarsenedIntervalsDuration() instead.
-  base::TimeDelta UnsafeStyleDuration() const;
-  base::TimeDelta UnsafeLayoutDuration() const;
-
-  void SetStyleIntervals(Vector<TimingInterval> intervals) {
-    style_intervals_ = std::move(intervals);
-  }
-  void SetLayoutIntervals(Vector<TimingInterval> intervals) {
-    layout_intervals_ = std::move(intervals);
-  }
-  void SetStyleDuringLayoutIntervals(Vector<TimingInterval> intervals) {
-    style_during_layout_intervals_ = std::move(intervals);
-  }
-  const Vector<TimingInterval>& StyleIntervals() const {
-    return style_intervals_;
-  }
-  const Vector<TimingInterval>& LayoutIntervals() const {
-    return layout_intervals_;
-  }
-  const Vector<TimingInterval>& StyleDuringLayoutIntervals() const {
-    return style_during_layout_intervals_;
+  // Stores render-phase style and layout durations pre-coarsened using the
+  // local root's CrossOriginIsolatedCapability() (each interval's absolute
+  // timestamps clamped before summing). Render-phase entries are only
+  // delivered to the local root, so this resolution always matches the
+  // observer's capability.
+  void SetRenderStyleAndLayoutDurations(base::TimeDelta style_duration,
+                                        base::TimeDelta layout_duration) {
+    render_style_duration_ = style_duration;
+    render_layout_duration_ = layout_duration;
   }
 
   void SetBeginFrameId(viz::BeginFrameId begin_frame_id) {
@@ -288,7 +294,6 @@ class AnimationFrameTimingInfo final
   void SetDidPause() { did_pause_ = true; }
   bool DidPause() const { return did_pause_; }
 
-  const OriginScriptCounts& ScriptCounts() const { return script_counts_; }
   void SetScriptCounts(OriginScriptCounts counts) {
     script_counts_ = std::move(counts);
   }
@@ -298,6 +303,43 @@ class AnimationFrameTimingInfo final
   void Trace(Visitor*) const;
 
  private:
+  friend class AnimationFrameTimingMonitor;
+
+  // Unfiltered accessors for trusted tracing/UKM in
+  // AnimationFrameTimingMonitor only. Web-exposed consumers must use the
+  // SecurityOrigin-gated getters above.
+  base::TimeTicks UnsafeFirstUIEventTime() const {
+    return first_ui_event_time_;
+  }
+  const HeapVector<Member<ScriptTimingInfo>>& UnsafeScripts() const {
+    return scripts_;
+  }
+  // Raw (uncoarsened) blocking duration for internal metrics (UKM/tracing)
+  // only. Web-exposed blocking duration must be computed from task/render
+  // intervals using CoarsenedBlockingDuration().
+  base::TimeDelta UnsafeTotalBlockingDuration() const;
+
+  template <typename T>
+  static HeapVector<Member<T>> FilterByOrigin(
+      const HeapVector<Member<T>>& items,
+      const SecurityOrigin* observer) {
+    HeapVector<Member<T>> result;
+    if (!observer) {
+      return result;
+    }
+    for (T* item : items) {
+      if (CanAccessOrigin(observer, item->GetSecurityOrigin())) {
+        result.push_back(item);
+      }
+    }
+    return result;
+  }
+
+  static bool CanAccessOrigin(const SecurityOrigin* observer,
+                              const SecurityOrigin* target) {
+    return observer && target && observer->CanAccess(target);
+  }
+
   // Measured at the beginning of the first task that caused a frame update,
   // or at the beginning of rendering.
   base::TimeTicks frame_start_time;
@@ -322,19 +364,14 @@ class AnimationFrameTimingInfo final
   // Window LoAFs use 50 ms; worker congested moments use 200 ms.
   base::TimeDelta blocking_duration_threshold_ = base::Milliseconds(50);
 
-  // Render-phase style recalculation intervals (absolute timestamp pairs).
-  Vector<TimingInterval> style_intervals_;
-
-  // Render-phase layout intervals (absolute timestamp pairs).
-  Vector<TimingInterval> layout_intervals_;
-
-  // Style intervals that occurred during layout, tracked separately to
-  // subtract from layout duration (avoiding double-counting).
-  Vector<TimingInterval> style_during_layout_intervals_;
+  // Coarsened render-phase style and layout durations for the local root's
+  // rendering update.
+  base::TimeDelta render_style_duration_;
+  base::TimeDelta render_layout_duration_;
 
   HeapVector<Member<ScriptTimingInfo>> scripts_;
-  HeapVector<Member<ConditionalMarkInfo>> conditional_marks_;
-  HeapVector<Member<ConditionalMeasureInfo>> conditional_measures_;
+  HeapVector<Member<AnnotationMarkInfo>> annotation_marks_;
+  HeapVector<Member<AnnotationMeasureInfo>> annotation_measures_;
 
   // Id for the BeginFrame, which triggered this animation frame.
   viz::BeginFrameId begin_frame_id_;

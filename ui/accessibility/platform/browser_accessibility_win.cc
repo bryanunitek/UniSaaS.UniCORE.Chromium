@@ -6,6 +6,7 @@
 
 #include "base/memory/ptr_util.h"
 #include "ui/accessibility/accessibility_features.h"
+#include "ui/accessibility/ax_role_properties.h"
 #include "ui/accessibility/platform/ax_platform.h"
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
 #include "ui/accessibility/platform/browser_accessibility_manager_win.h"
@@ -14,15 +15,12 @@ namespace ui {
 
 // static
 std::unique_ptr<BrowserAccessibility> BrowserAccessibility::Create(
-    BrowserAccessibilityManager* manager,
     AXNode* node) {
-  return base::WrapUnique(new BrowserAccessibilityWin(manager, node));
+  return base::WrapUnique(new BrowserAccessibilityWin(node));
 }
 
-BrowserAccessibilityWin::BrowserAccessibilityWin(
-    BrowserAccessibilityManager* manager,
-    AXNode* node)
-    : BrowserAccessibility(manager, node) {
+BrowserAccessibilityWin::BrowserAccessibilityWin(AXNode* node)
+    : BrowserAccessibility(node) {
   UpdatePlatformNode();
 }
 

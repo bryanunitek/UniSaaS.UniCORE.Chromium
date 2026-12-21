@@ -6,7 +6,10 @@
 
 #include "base/containers/flat_map.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
@@ -14,6 +17,7 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/uuid.h"
+#include "chrome/browser/companion/text_finder/text_finder_manager.h"
 #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
 #include "chrome/browser/contextual_search/contextual_search_web_contents_helper.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
@@ -72,6 +76,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
@@ -81,6 +86,9 @@
 #include "base/android/device_info.h"
 #include "ui/android/view_android.h"
 #else
+#include "chrome/browser/contextual_tasks/contextual_tasks_panel_thread_observer.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -3371,6 +3379,56 @@ TEST_F(ContextualTasksUiServiceTest,
 }
 
 TEST_F(ContextualTasksUiServiceTest,
+       DebugUiBorders_DefaultsOffAndScopedPerProfileExcludesOtrAndGuest) {
+  EXPECT_FALSE(
+      ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(nullptr));
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(nullptr, true);
+  EXPECT_FALSE(
+      ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(nullptr));
+
+  EXPECT_FALSE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      profile_.get()));
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(profile_.get(),
+                                                               true);
+  EXPECT_TRUE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      profile_.get()));
+
+  // A second regular profile does not inherit `profile_`'s debug border state.
+  TestingProfile other_profile;
+  EXPECT_FALSE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      &other_profile));
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(&other_profile,
+                                                               false);
+  EXPECT_TRUE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      profile_.get()));
+
+  // Off-the-record profiles always return false and ignore writes.
+  Profile* otr_profile =
+      profile_->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  EXPECT_FALSE(
+      ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(otr_profile));
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(otr_profile,
+                                                               true);
+  EXPECT_FALSE(
+      ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(otr_profile));
+
+  // Guest profiles always return false and ignore writes.
+  std::unique_ptr<TestingProfile> guest_profile =
+      TestingProfile::Builder().SetGuestSession().Build();
+  EXPECT_FALSE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      guest_profile.get()));
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(
+      guest_profile.get(), true);
+  EXPECT_FALSE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      guest_profile.get()));
+
+  ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(profile_.get(),
+                                                               false);
+  EXPECT_FALSE(ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+      profile_.get()));
+}
+
+TEST_F(ContextualTasksUiServiceTest,
        ForcedEmbeddedPageParams_InvalidEntriesFilteredAndNoLoop) {
   auto web_contents = content::WebContentsTester::CreateTestWebContents(
       profile_.get(), content::SiteInstance::Create(profile_.get()));
@@ -3689,6 +3747,7 @@ TEST_F(
       ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
       ui::PageTransition::PAGE_TRANSITION_LINK,
       /*is_renderer_initiated=*/true);
+  open_params.user_gesture = true;
 
   EXPECT_TRUE(service_for_nav_->HandleNavigation(
       std::move(open_params), web_contents.get(),
@@ -3781,8 +3840,17 @@ TEST_F(ContextualTasksUiServiceTest,
   service_for_nav_->SetIsWebContentsInSidePanelForTesting(true);
 
   GURL fragment_url("https://example.com/article#:~:text=sample+text");
-  EXPECT_TRUE(service_for_nav_->ShouldHandleCitationClick(fragment_url,
-                                                          web_contents.get()));
+  EXPECT_TRUE(service_for_nav_->ShouldHandleCitationClick(
+      CreateOpenUrlParams(fragment_url, /*is_renderer_initiated=*/true),
+      web_contents.get()));
+
+  // Renderer-initiated navigations without a user gesture must not be treated
+  // as citation clicks.
+  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(
+      CreateOpenUrlParams(fragment_url, /*is_renderer_initiated=*/true,
+                          ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                          /*user_gesture=*/false),
+      web_contents.get()));
 }
 
 TEST_F(ContextualTasksUiServiceTest,
@@ -3796,8 +3864,9 @@ TEST_F(ContextualTasksUiServiceTest,
   service_for_nav_->SetIsWebContentsInSidePanelForTesting(true);
 
   GURL srp_url("https://www.google.com/search?q=test");
-  EXPECT_FALSE(
-      service_for_nav_->ShouldHandleCitationClick(srp_url, web_contents.get()));
+  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(
+      CreateOpenUrlParams(srp_url, /*is_renderer_initiated=*/true),
+      web_contents.get()));
 }
 
 TEST_F(ContextualTasksUiServiceTest,
@@ -3814,8 +3883,9 @@ TEST_F(ContextualTasksUiServiceTest,
   service_for_nav_->SetIsWebContentsInSidePanelForTesting(true);
 
   GURL external_url("https://example.com/page");
-  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(external_url,
-                                                           web_contents.get()));
+  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(
+      CreateOpenUrlParams(external_url, /*is_renderer_initiated=*/true),
+      web_contents.get()));
 }
 
 TEST_F(ContextualTasksUiServiceTest, ShouldHandleCitationClick_NotInSidePanel) {
@@ -3828,8 +3898,9 @@ TEST_F(ContextualTasksUiServiceTest, ShouldHandleCitationClick_NotInSidePanel) {
   service_for_nav_->SetIsWebContentsInSidePanelForTesting(false);
 
   GURL fragment_url("https://example.com/article#:~:text=sample+text");
-  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(fragment_url,
-                                                           web_contents.get()));
+  EXPECT_FALSE(service_for_nav_->ShouldHandleCitationClick(
+      CreateOpenUrlParams(fragment_url, /*is_renderer_initiated=*/true),
+      web_contents.get()));
 }
 
 TEST_F(
@@ -3888,7 +3959,38 @@ TEST_F(
 
   GURL citation_url("https://example.com/article#:~:text=sample+text");
 
-  // Since existing tab is found, it should NOT route to OpenUrl.
+  // Without a user gesture, a renderer-initiated navigation to the citation URL
+  // must be blocked without focusing the existing tab, creating a
+  // TextFinderManager, or spawning a new tab via OpenUrl.
+  {
+    EXPECT_CALL(*service_for_nav_, OpenUrl(_, _, _)).Times(0);
+
+    EXPECT_TRUE(service_for_nav_->HandleNavigation(
+        CreateOpenUrlParams(citation_url, /*is_renderer_initiated=*/true,
+                            ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                            /*user_gesture=*/false),
+        panel_contents.get(), /*is_from_embedded_page=*/false,
+        /*from_can_create_window=*/false, /*is_same_site_or_from_ui=*/false,
+        /*is_mobile_ua=*/false, std::nullopt, std::nullopt,
+        blink::mojom::WindowFeatures()));
+
+    base::RunLoop flush_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, flush_loop.QuitClosure());
+    flush_loop.Run();
+    EXPECT_FALSE(companion::TextFinderManager::GetForPage(
+        tab_contents->GetPrimaryPage()));
+    EXPECT_EQ(0, histogram_tester.GetBucketCount(
+                     "ContextualTasks.AiResponse.UserAction.LinkClicked.Panel",
+                     true));
+    EXPECT_EQ(0,
+              user_action_tester.GetActionCount(
+                  "ContextualTasks.AiResponse.UserAction.LinkClicked.Panel"));
+    testing::Mock::VerifyAndClearExpectations(service_for_nav_.get());
+  }
+
+  // With a user gesture, since the existing tab is found, it should highlight
+  // text on that tab and NOT route to OpenUrl.
   EXPECT_CALL(*service_for_nav_, OpenUrl(_, _, _)).Times(0);
 
   EXPECT_TRUE(service_for_nav_->HandleNavigation(
@@ -3903,6 +4005,83 @@ TEST_F(
              "ContextualTasks.AiResponse.UserAction.LinkClicked.Panel", true));
   EXPECT_EQ(1, user_action_tester.GetActionCount(
                    "ContextualTasks.AiResponse.UserAction.LinkClicked.Panel"));
+}
+
+TEST_F(
+    ContextualTasksUiServiceTest,
+    HandleNavigation_PostRearchitecture_Lens_CitationFallback_WithoutUserGesture_Blocked) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {contextual_tasks::kContextualTasksSidePanelRearchitecture},
+      {contextual_tasks::kContextualTasksClobberActiveTab});
+
+  ON_CALL(*aim_eligibility_service_, IsAimUrl(_, _))
+      .WillByDefault(testing::Return(false));
+
+  base::HistogramTester histogram_tester;
+
+  auto panel_contents = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), content::SiteInstance::Create(profile_.get()));
+  auto tab_contents = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), content::SiteInstance::Create(profile_.get()));
+  sessions::SessionTabHelper::CreateForWebContents(
+      tab_contents.get(),
+      base::BindRepeating([](content::WebContents* contents) {
+        return static_cast<sessions::SessionTabHelperDelegate*>(nullptr);
+      }));
+
+  base::Uuid task_id = base::Uuid::GenerateRandomV4();
+  ContextualTask task(task_id);
+  ON_CALL(*contextual_tasks_service_, GetContextualTaskForTab(_))
+      .WillByDefault(Return(task));
+
+  GURL panel_url = net::AppendOrReplaceQueryParameter(
+      GURL("https://www.google.com/search?q=lens"), "chrome_task_id",
+      task_id.AsLowercaseString());
+  content::WebContentsTester::For(panel_contents.get())
+      ->SetLastCommittedURL(panel_url);
+
+  GURL srp_url("https://www.google.com/search?q=secret");
+  content::WebContentsTester::For(tab_contents.get())
+      ->SetLastCommittedURL(srp_url);
+
+  tabs::MockTabInterface mock_tab;
+  ON_CALL(mock_tab, GetContents).WillByDefault(Return(tab_contents.get()));
+  NiceMock<MockBrowserWindowInterface> browser;
+  NiceMock<MockTabListInterface> mock_tab_list;
+  ON_CALL(mock_tab_list, GetTabCount).WillByDefault(Return(1));
+  ON_CALL(mock_tab_list, GetTab(0)).WillByDefault(Return(&mock_tab));
+  ON_CALL(mock_tab_list, GetActiveTab).WillByDefault(Return(&mock_tab));
+  ui::ScopedUnownedUserData<TabListInterface> tab_list_registration(
+      browser.GetUnownedUserDataHost(), mock_tab_list);
+  webui::SetBrowserWindowInterface(panel_contents.get(), &browser);
+  service_for_nav_->SetSidePanelWebContentsForTesting(panel_contents.get());
+
+  // A Google SRP URL with a text fragment enters HandleLensNavigation() and
+  // falls back to HandleCitationClick(). Without a user gesture, it must be
+  // blocked without creating a TextFinderManager, recording LinkClicked
+  // metrics, or spawning a new tab via OpenUrl.
+  GURL srp_citation_url("https://www.google.com/search?q=secret#:~:text=foo");
+  EXPECT_CALL(*service_for_nav_, OpenUrl(_, _, _)).Times(0);
+
+  EXPECT_TRUE(service_for_nav_->HandleNavigation(
+      CreateOpenUrlParams(srp_citation_url, /*is_renderer_initiated=*/true,
+                          ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                          /*user_gesture=*/false),
+      panel_contents.get(), /*is_from_embedded_page=*/false,
+      /*from_can_create_window=*/false, /*is_same_site_or_from_ui=*/false,
+      /*is_mobile_ua=*/false, std::nullopt, std::nullopt,
+      blink::mojom::WindowFeatures()));
+
+  base::RunLoop flush_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, flush_loop.QuitClosure());
+  flush_loop.Run();
+  EXPECT_FALSE(
+      companion::TextFinderManager::GetForPage(tab_contents->GetPrimaryPage()));
+  EXPECT_EQ(
+      0, histogram_tester.GetBucketCount(
+             "ContextualTasks.AiResponse.UserAction.LinkClicked.Panel", true));
 }
 
 TEST_F(
@@ -3993,6 +4172,49 @@ TEST_F(
       CreateOpenUrlParams(citation_url, /*is_renderer_initiated=*/true),
       panel_contents.get(), /*is_from_embedded_page=*/false,
       /*from_can_create_window=*/false, /*is_same_site_or_from_ui=*/false,
+      /*is_mobile_ua=*/false, std::nullopt, std::nullopt,
+      blink::mojom::WindowFeatures()));
+
+  run_loop.Run();
+}
+
+TEST_F(
+    ContextualTasksUiServiceTest,
+    HandleNavigation_PreRearchitecture_SidePanel_ThreadLink_WithoutUserGesture_NotHandledAsThreadLink) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {}, {contextual_tasks::kContextualTasksSidePanelRearchitecture,
+           kAimTriggeredThreadLinks});
+
+  ON_CALL(*aim_eligibility_service_, IsAimUrl(_, _))
+      .WillByDefault(Return(false));
+  ON_CALL(*aim_eligibility_service_, IsAimHost(_, _))
+      .WillByDefault(Return(false));
+
+  auto web_contents = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), content::SiteInstance::Create(profile_.get()));
+  content::WebContentsTester::For(web_contents.get())
+      ->SetLastCommittedURL(GURL(chrome::kChromeUIContextualTasksURL));
+
+  GURL citation_url("https://example.com/article#:~:text=sample+text");
+
+  // In the pre-rearchitecture flow, a renderer-initiated navigation without a
+  // user gesture must not be dispatched to OnThreadLinkClicked and should
+  // instead open as a standard new foreground tab via OpenUrl.
+  base::RunLoop run_loop;
+  EXPECT_CALL(*service_for_nav_, OnThreadLinkClicked(_, _, _, _, _)).Times(0);
+  EXPECT_CALL(
+      *service_for_nav_,
+      OpenUrl(testing::Field(&content::OpenURLParams::url, citation_url), _, _))
+      .WillOnce(testing::InvokeWithoutArgs(&run_loop, &base::RunLoop::Quit));
+
+  EXPECT_TRUE(service_for_nav_->HandleNavigationImpl(
+      CreateOpenUrlParams(citation_url, /*is_renderer_initiated=*/true,
+                          ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                          /*user_gesture=*/false),
+      web_contents.get(), /*tab=*/nullptr,
+      /*is_from_embedded_page=*/true,
+      /*from_can_create_window=*/false, /*is_same_site_or_from_ui=*/true,
       /*is_mobile_ua=*/false, std::nullopt, std::nullopt,
       blink::mojom::WindowFeatures()));
 
@@ -4120,16 +4342,22 @@ TEST_F(ContextualTasksUiServiceTest,
   ui::ScopedUnownedUserData<TabListInterface> tab_list_registration(
       browser.GetUnownedUserDataHost(), mock_tab_list);
 
-  // When kContextualTasksSidePanelTabState is disabled (default), any matching
-  // open tab in the task blocks opening a new tab.
-  EXPECT_FALSE(service_for_nav_->ShouldAllowNewTabOpen(
-      GURL("https://example.com/active"), &browser, task_id));
-  EXPECT_FALSE(service_for_nav_->ShouldAllowNewTabOpen(
-      GURL("https://example.com/background#:~:text=foo"), &browser, task_id));
+  // When kContextualTasksSidePanelTabState is disabled, any matching open tab
+  // in the task blocks opening a new tab.
+  {
+    base::test::ScopedFeatureList disabled_feature_list;
+    disabled_feature_list.InitAndDisableFeature(
+        contextual_tasks::kContextualTasksSidePanelTabState);
+    EXPECT_FALSE(service_for_nav_->ShouldAllowNewTabOpen(
+        GURL("https://example.com/active"), &browser, task_id));
+    EXPECT_FALSE(service_for_nav_->ShouldAllowNewTabOpen(
+        GURL("https://example.com/background#:~:text=foo"), &browser, task_id));
+  }
 
-  base::test::ScopedFeatureList scoped_feature_list(
+  // When kContextualTasksSidePanelTabState is enabled, only text fragment
+  // citations matching the active tab block opening a new tab.
+  base::test::ScopedFeatureList enabled_feature_list(
       contextual_tasks::kContextualTasksSidePanelTabState);
-
   // Regular URL without text fragments on active tab allows new tab open.
   EXPECT_TRUE(service_for_nav_->ShouldAllowNewTabOpen(
       GURL("https://example.com/active"), &browser, task_id));
@@ -4335,6 +4563,7 @@ TEST_F(
       ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
       ui::PageTransition::PAGE_TRANSITION_LINK,
       /*is_renderer_initiated=*/true);
+  open_params.user_gesture = true;
 
   EXPECT_TRUE(service_for_nav_->HandleNavigation(
       std::move(open_params), panel_contents.get(),
@@ -5639,6 +5868,40 @@ TEST_F(
   }));
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+TEST_F(
+    ContextualTasksUiServiceTest,
+    HandleNavigation_WebUI_DisabledContextualTasks_SidePanelDisabled_Redirects_WhenNotInSidePanel) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {}, {contextual_tasks::kContextualTasks,
+           contextual_tasks::kContextualTasksSidePanel,
+           contextual_tasks::kContextualTasksRearchitecture,
+           contextual_tasks::kContextualTasksSidePanelRearchitecture});
+  GURL webui_url(chrome::kChromeUIContextualTasksURL);
+  std::unique_ptr<content::WebContents> web_contents =
+      content::WebContentsTester::CreateTestWebContents(
+          profile_.get(), content::SiteInstance::Create(profile_.get()));
+
+  EXPECT_CALL(*aim_eligibility_service_, IsAimEligible())
+      .WillRepeatedly(Return(true));
+  service_for_nav_->GetFakeEligibilityManager()->SetIsEligible(true);
+  service_for_nav_->SetIsWebContentsInSidePanelForTesting(false);
+
+  EXPECT_TRUE(service_for_nav_->HandleNavigation(
+      CreateOpenUrlParams(webui_url, false), web_contents.get(),
+      /*is_from_embedded_page=*/false, /*from_can_create_window=*/false,
+      /*is_same_site_or_from_ui=*/true, /*is_mobile_ua=*/false, std::nullopt,
+      std::nullopt, blink::mojom::WindowFeatures()));
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    content::NavigationEntry* entry =
+        web_contents->GetController().GetPendingEntry();
+    return entry && entry->GetURL().host() == "www.google.com";
+  }));
+}
+#endif
+
 TEST_F(
     ContextualTasksUiServiceTest,
     HandleNavigation_WebUI_DisabledContextualTasks_SidePanelEnabled_NoRedirect_WhenInSidePanel) {
@@ -6763,6 +7026,7 @@ TEST_F(ContextualTasksUiServiceTest,
       GURL("https://example.com/article"), content::Referrer(),
       ui::mojom::WindowOpenDisposition::kCurrentTab, ui::PAGE_TRANSITION_LINK,
       /*is_renderer_initiated=*/true);
+  params.user_gesture = true;
   params.initiator_origin = url::Origin::Create(GURL("https://www.google.com"));
 
   base::RunLoop run_loop;
@@ -6822,6 +7086,7 @@ TEST_F(ContextualTasksUiServiceTest,
       content::Referrer(), ui::mojom::WindowOpenDisposition::kCurrentTab,
       ui::PAGE_TRANSITION_LINK,
       /*is_renderer_initiated=*/true);
+  params.user_gesture = true;
   params.initiator_origin = url::Origin::Create(GURL("https://www.google.com"));
 
   base::RunLoop run_loop;
@@ -6905,5 +7170,176 @@ TEST_F(ContextualTasksUiServiceDogfoodFeedbackTest,
 
   service->OpenDogfoodFeedbackUi(nullptr, GURL("https://www.google.com"));
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+TEST_F(ContextualTasksUiServiceTest,
+       StartTaskUiInSidePanel_ResetsAlreadyOpenPanelToZeroStateInRearch) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kContextualTasks, kContextualTasksRearchitecture,
+       kContextualTasksSidePanelRearchitecture,
+       kContextualTasksUpdatedEntryPoints,
+       kContextualTasksForceEntryPointEligibility,
+       omnibox::kWebUIOmniboxAskGAboutThisPage},
+      {});
+
+  ON_CALL(*aim_eligibility_service_, IsAimUrl(_, _))
+      .WillByDefault([](const GURL& url, std::optional<HostOverride>) {
+        return url.host() == "www.google.com" || url.host() == "google.com";
+      });
+  ON_CALL(*aim_eligibility_service_, IsAimHost(_, _))
+      .WillByDefault([](const GURL& url, std::optional<HostOverride>) {
+        return url.host() == "www.google.com" || url.host() == "google.com";
+      });
+
+  auto tab_contents = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), content::SiteInstance::Create(profile_.get()));
+  content::WebContentsTester::For(tab_contents.get())
+      ->NavigateAndCommit(GURL("https://example.com/article"));
+  sessions::SessionTabHelper::CreateForWebContents(
+      tab_contents.get(),
+      base::BindRepeating([](content::WebContents* contents) {
+        return static_cast<sessions::SessionTabHelperDelegate*>(nullptr);
+      }));
+  const SessionID tab_session_id =
+      sessions::SessionTabHelper::IdForTab(tab_contents.get());
+
+  auto panel_contents = content::WebContentsTester::CreateTestWebContents(
+      profile_.get(), content::SiteInstance::Create(profile_.get()));
+
+  ui::UnownedUserDataHost tab_user_data_host;
+  tabs::MockTabInterface tab;
+  ON_CALL(tab, GetContents()).WillByDefault(Return(tab_contents.get()));
+  ON_CALL(tab, GetProfile()).WillByDefault(Return(profile_.get()));
+  ON_CALL(tab, IsActivated()).WillByDefault(Return(true));
+  ON_CALL(tab, GetUnownedUserDataHost())
+      .WillByDefault(ReturnRef(tab_user_data_host));
+  ON_CALL(testing::Const(tab), GetUnownedUserDataHost())
+      .WillByDefault(ReturnRef(tab_user_data_host));
+
+  NiceMock<MockBrowserWindowInterface> mock_browser_window;
+  ON_CALL(mock_browser_window, GetProfile())
+      .WillByDefault(Return(profile_.get()));
+  ON_CALL(testing::Const(mock_browser_window), GetProfile())
+      .WillByDefault(Return(profile_.get()));
+  ui::UnownedUserDataHost browser_user_data_host;
+  ON_CALL(mock_browser_window, GetUnownedUserDataHost())
+      .WillByDefault(ReturnRef(browser_user_data_host));
+  NiceMock<MockTabListInterface> mock_tab_list;
+  ON_CALL(mock_tab_list, GetActiveTab()).WillByDefault(Return(&tab));
+  ON_CALL(mock_tab_list, GetAllTabs())
+      .WillByDefault(Return(std::vector<tabs::TabInterface*>{&tab}));
+  ui::ScopedUnownedUserData<TabListInterface> tab_list_registration(
+      browser_user_data_host, mock_tab_list);
+  webui::SetBrowserWindowInterface(panel_contents.get(), &mock_browser_window);
+
+  NiceMock<MockContextualTasksPanelController> mock_panel_controller(
+      &mock_browser_window);
+  ON_CALL(mock_panel_controller, GetActiveWebContents())
+      .WillByDefault(Return(panel_contents.get()));
+  ON_CALL(mock_panel_controller, IsPanelOpenForContextualTask())
+      .WillByDefault(Return(true));
+
+  const base::Uuid old_task_id = base::Uuid::GenerateRandomV4();
+  const base::Uuid new_task_id = base::Uuid::GenerateRandomV4();
+  const base::Uuid second_task_id = base::Uuid::GenerateRandomV4();
+  auto* factory_service = static_cast<NiceMock<MockContextualTasksService>*>(
+      ContextualTasksServiceFactory::GetInstance()->SetTestingFactoryAndUse(
+          profile_.get(),
+          base::BindRepeating(
+              [](content::BrowserContext*) -> std::unique_ptr<KeyedService> {
+                return std::make_unique<NiceMock<MockContextualTasksService>>();
+              })));
+  EXPECT_CALL(*factory_service, CreateTask())
+      .WillOnce(Return(ContextualTask(new_task_id)))
+      .WillOnce(Return(ContextualTask(second_task_id)));
+
+  auto* helper = ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
+      panel_contents.get());
+  auto old_handle = std::make_unique<
+      NiceMock<contextual_search::MockContextualSearchSessionHandle>>();
+  helper->SetTaskSession(old_task_id, std::move(old_handle),
+                         /*input_state_model=*/nullptr);
+
+  auto* user_data =
+      ContextualTasksWebContentsUserData::GetOrCreateForWebContents(
+          panel_contents.get());
+  ContextualTasksPanelThreadObserver::CreateForWebContents(
+      panel_contents.get());
+  content::WebContentsTester::For(panel_contents.get())
+      ->NavigateAndCommit(GURL(
+          "https://www.google.com/search?udm=50&mtid=thread_1&mstk=turn_1"));
+  ON_CALL(mock_panel_controller, OnTaskChanged(_, _))
+      .WillByDefault([&](content::WebContents*, base::Uuid target_task_id) {
+        auto fresh_handle = std::make_unique<
+            NiceMock<contextual_search::MockContextualSearchSessionHandle>>();
+        helper->SetTaskSession(target_task_id, std::move(fresh_handle),
+                               /*input_state_model=*/nullptr);
+        user_data->ClearInputPlateState();
+      });
+
+  // Resetting from an active thread moves to a new task, installs the incoming
+  // session handle, and navigates with the `aep` query parameter.
+  auto incoming_handle = std::make_unique<
+      NiceMock<contextual_search::MockContextualSearchSessionHandle>>();
+  contextual_search::MockContextualSearchSessionHandle* incoming_ptr =
+      incoming_handle.get();
+  service_for_nav_->StartTaskUiInSidePanel(
+      &mock_browser_window, &tab, GURL(kAimHomepage),
+      std::move(incoming_handle),
+      StartTaskUiOptions{
+          .entry_point = omnibox::ChromeAimEntryPoint::
+              DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION,
+      });
+
+  EXPECT_EQ(helper->task_id(), new_task_id);
+  EXPECT_EQ(helper->session_handle(), incoming_ptr);
+  content::NavigationEntry* pending_entry =
+      panel_contents->GetController().GetPendingEntry();
+  ASSERT_NE(pending_entry, nullptr);
+  std::string aep_param;
+  EXPECT_TRUE(
+      net::GetValueForKeyInQuery(pending_entry->GetURL(), "aep", &aep_param));
+  EXPECT_EQ(aep_param, base::NumberToString(static_cast<int>(
+                           omnibox::ChromeAimEntryPoint::
+                               DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION)));
+
+  // Resetting again from zero state creates a fresh task, clears stale input
+  // plate state, installs the new handle, and updates `aep`.
+  content::WebContentsTester::For(panel_contents.get())
+      ->NavigateAndCommit(GURL(kAimHomepage));
+  incoming_ptr->AddPendingDelayedTab(
+      tab_session_id.id(), GURL("https://example.com/stale"), "Stale");
+  user_data->set_has_unsubmitted_query(true);
+  auto second_handle = std::make_unique<
+      NiceMock<contextual_search::MockContextualSearchSessionHandle>>();
+  contextual_search::MockContextualSearchSessionHandle* second_ptr =
+      second_handle.get();
+  service_for_nav_->StartTaskUiInSidePanel(
+      &mock_browser_window, &tab, GURL(kAimHomepage), std::move(second_handle),
+      StartTaskUiOptions{
+          .entry_point = omnibox::ChromeAimEntryPoint::
+              DESKTOP_CHROME_CHROMNIENT_HOMEWORK_ACTION_CHIP,
+      });
+
+  EXPECT_EQ(helper->task_id(), second_task_id);
+  EXPECT_EQ(helper->session_handle(), second_ptr);
+  EXPECT_FALSE(user_data->HasUnsubmittedQuery());
+  EXPECT_TRUE(second_ptr->GetTabContextState().attached.empty());
+  pending_entry = panel_contents->GetController().GetPendingEntry();
+  ASSERT_NE(pending_entry, nullptr);
+  EXPECT_TRUE(
+      net::GetValueForKeyInQuery(pending_entry->GetURL(), "aep", &aep_param));
+  EXPECT_EQ(aep_param,
+            base::NumberToString(static_cast<int>(
+                omnibox::ChromeAimEntryPoint::
+                    DESKTOP_CHROME_CHROMNIENT_HOMEWORK_ACTION_CHIP)));
+
+  webui::SetBrowserWindowInterface(panel_contents.get(), nullptr);
+  panel_contents.reset();
+  ContextualTasksServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), ContextualTasksServiceFactory::TestingFactory());
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 }  // namespace contextual_tasks

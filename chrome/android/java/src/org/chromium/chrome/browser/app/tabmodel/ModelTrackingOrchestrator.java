@@ -137,7 +137,11 @@ public class ModelTrackingOrchestrator {
                 @Override
                 public void didBecomeEmpty() {
                     mActiveTabCache.clearActiveTab(/* incognito= */ true);
-                    assumeNonNull(mIncognitoSynchronizerManager).reset();
+                    assumeNonNull(mIncognitoSynchronizerManager)
+                            .reset(/* clearUnpersistedTabs= */ true);
+                    if (!mIsAuthoritative && mIsRestoreFinished) {
+                        markModelCaughtUp(/* incognito= */ true);
+                    }
                 }
             };
 
@@ -154,6 +158,13 @@ public class ModelTrackingOrchestrator {
             createVisualDataUpdateObserver(/* incognito= */ false);
     private final TabGroupObserver mIncognitoVisualDataUpdateObserver =
             createVisualDataUpdateObserver(/* incognito= */ true);
+    private final TabStateStorageService.Observer mStorageServiceObserver =
+            new TabStateStorageService.Observer() {
+                @Override
+                public void onDatabaseRazed() {
+                    ModelTrackingOrchestrator.this.onDatabaseRazed();
+                }
+            };
 
     private final Set<Tab> mRegularDirtyTabs = new HashSet<>();
     private final Set<Tab> mIncognitoDirtyTabs = new HashSet<>();
@@ -168,6 +179,8 @@ public class ModelTrackingOrchestrator {
     private boolean mIsAuthoritativeStateLoaded;
     private boolean mIsRestoreFinished;
     private boolean mShadowStoreCaughtUpNotified;
+    private boolean mIsDestroyed;
+    private boolean mDatabaseRazed;
 
     /**
      * @param windowTag The window tag to use for the window.
@@ -229,6 +242,8 @@ public class ModelTrackingOrchestrator {
         } else {
             mIncognitoSynchronizerManager = null;
         }
+
+        mTabStateStorageService.addObserver(mStorageServiceObserver);
     }
 
     /** Called when the authoritative store has finished loading state for the window. */
@@ -275,6 +290,7 @@ public class ModelTrackingOrchestrator {
      * @param incognito Whether the model is incognito.
      */
     public void onRestoredForModel(boolean incognito) {
+        if (mIsDestroyed) return;
         if (!incognito) {
             mRegularSynchronizerManager.onRestoreFinished();
         } else if (mIncognitoSynchronizerManager != null) {
@@ -314,11 +330,9 @@ public class ModelTrackingOrchestrator {
 
     /** Performs the cleanup required for the synchronizers when the TabStateStore is destroyed. */
     public void destroy() {
-        mIncognitoModelCaughtUp = false;
-        mRegularModelCaughtUp = false;
-        mIsAuthoritativeStateLoaded = false;
-        mIsRestoreFinished = false;
-        mShadowStoreCaughtUpNotified = false;
+        if (mIsDestroyed) return;
+        mIsDestroyed = true;
+        mTabStateStorageService.removeObserver(mStorageServiceObserver);
 
         TabModel incognitoModel = mTabModelSelector.getModel(true);
         if (mIncognitoSynchronizerManager != null
@@ -326,23 +340,26 @@ public class ModelTrackingOrchestrator {
             itm.removeIncognitoObserver(mIncognitoTabModelObserver);
         }
 
-        for (boolean incognito : new boolean[] {false, true}) {
-            TabModel tabModel = getTabModel(incognito);
-            if (tabModel != null) {
-                tabModel.removeTabGroupObserver(
-                        incognito
-                                ? mIncognitoVisualDataUpdateObserver
-                                : mRegularVisualDataUpdateObserver);
-            }
+        reset();
+    }
+
+    /** Resets tracking state for both models. */
+    public void reset() {
+        mIncognitoModelCaughtUp = !mIsDestroyed && mIncognitoSynchronizerManager == null;
+        mRegularModelCaughtUp = !mIsDestroyed && !wasModelCreated(/* incognito= */ false);
+        mIsAuthoritativeStateLoaded = false;
+        mIsRestoreFinished = false;
+        mShadowStoreCaughtUpNotified = false;
+        mLoadIncognitoTabsOnStart = false;
+        mDatabaseRazed = false;
+
+        mRegularSynchronizerManager.reset(/* clearUnpersistedTabs= */ true);
+        if (mIncognitoSynchronizerManager != null) {
+            mIncognitoSynchronizerManager.reset(/* clearUnpersistedTabs= */ true);
+        } else {
+            mIncognitoDirtyTabs.clear();
+            mIncognitoUnpersistedTabs.clear();
         }
-
-        mRegularDirtyTabs.clear();
-        mIncognitoDirtyTabs.clear();
-        mRegularUnpersistedTabs.clear();
-        mIncognitoUnpersistedTabs.clear();
-
-        mRegularSynchronizerManager.reset();
-        if (mIncognitoSynchronizerManager != null) mIncognitoSynchronizerManager.reset();
     }
 
     private Set<Tab> getDirtyTabs(boolean incognito) {
@@ -522,6 +539,10 @@ public class ModelTrackingOrchestrator {
         return synchronizer != null;
     }
 
+    boolean isModelCaughtUpForTesting(boolean incognito) {
+        return incognito ? mIncognitoModelCaughtUp : mRegularModelCaughtUp;
+    }
+
     private StorageCollectionSynchronizer getSynchronizer(
             ProfileAndCollection profileAndCollection, boolean incognito) {
         if (incognito) {
@@ -584,6 +605,11 @@ public class ModelTrackingOrchestrator {
             getDirtyTabs(incognito).add(tab);
         }
 
+        SynchronizerManager manager =
+                incognito
+                        ? assumeNonNull(mIncognitoSynchronizerManager)
+                        : mRegularSynchronizerManager;
+        final int resetGeneration = manager.mResetGeneration;
         initializeTrackingSuite(incognito);
         try (ScopedStorageBatch ignored = mTabStateStorageService.createBatch()) {
             saveStructureSnapshot(
@@ -591,10 +617,26 @@ public class ModelTrackingOrchestrator {
                     /* clearUnusedNodes= */ true,
                     () ->
                             PostTask.postTask(
-                                    TaskTraits.UI_DEFAULT, () -> markModelCaughtUp(incognito)));
+                                    TaskTraits.UI_DEFAULT,
+                                    () -> {
+                                        if (!mIsDestroyed
+                                                && resetGeneration == manager.mResetGeneration) {
+                                            markModelCaughtUp(incognito);
+                                        }
+                                    }));
             flushPendingStructureSnapshot(incognito);
         }
         return true;
+    }
+
+    private void onDatabaseRazed() {
+        if (mIsDestroyed) return;
+        mDatabaseRazed = true;
+        mMigrationManager.onTabStateStorageRazed(mIsAuthoritative);
+        mRegularSynchronizerManager.resaveIfTracking();
+        if (mIncognitoSynchronizerManager != null) {
+            mIncognitoSynchronizerManager.resaveIfTracking();
+        }
     }
 
     private void markModelCaughtUp(boolean incognito) {
@@ -608,7 +650,7 @@ public class ModelTrackingOrchestrator {
     }
 
     private void maybeMarkShadowStoreCaughtUp() {
-        if (mShadowStoreCaughtUpNotified) return;
+        if (mShadowStoreCaughtUpNotified || mDatabaseRazed) return;
         if (mRegularModelCaughtUp && mIncognitoModelCaughtUp && mIsAuthoritativeStateLoaded) {
             mShadowStoreCaughtUpNotified = true;
             mMigrationManager.onShadowStoreCaughtUp();
@@ -720,9 +762,30 @@ public class ModelTrackingOrchestrator {
         private @SynchronizerState int mState = SynchronizerState.START;
         private @Nullable Runnable mInitRestoreOrchestratorCallback;
         private boolean mIsRestoreCancelled;
+        private int mResetGeneration;
+        private boolean mHasResavedAfterRaze;
 
         SynchronizerManager(boolean incognito) {
             mIncognito = incognito;
+        }
+
+        /**
+         * Performs a single best-effort full save after a database raze while tracking.
+         *
+         * @return Whether a full resave was triggered.
+         */
+        public boolean resaveIfTracking() {
+            if (mState != SynchronizerState.TRACKING || mHasResavedAfterRaze) {
+                return false;
+            }
+            if (getTabModel(mIncognito).getProfile() == null) {
+                return false;
+            }
+            reset(/* clearUnpersistedTabs= */ false);
+            mHasResavedAfterRaze = true;
+            fullSaveAndInitTracking(mIncognito);
+            mState = SynchronizerState.TRACKING;
+            return true;
         }
 
         public void onDataLoaded(StorageLoadedData data) {
@@ -772,9 +835,13 @@ public class ModelTrackingOrchestrator {
                 mState = SynchronizerState.START;
             } else if (mIsAuthoritative && mState == SynchronizerState.RESTORING) {
                 mState = SynchronizerState.TRACKING;
-                initCollectionTracking(mIncognito);
-                saveStructureSnapshot(
-                        mIncognito, /* clearUnusedNodes= */ true, CallbackUtils.emptyRunnable());
+                if (!mDatabaseRazed || !resaveIfTracking()) {
+                    initCollectionTracking(mIncognito);
+                    saveStructureSnapshot(
+                            mIncognito,
+                            /* clearUnusedNodes= */ true,
+                            CallbackUtils.emptyRunnable());
+                }
             }
             if (mIncognito) {
                 mLoadIncognitoTabsOnStart = false;
@@ -797,9 +864,17 @@ public class ModelTrackingOrchestrator {
             }
         }
 
-        public void reset() {
+        /**
+         * Resets tracking state for this synchronizer.
+         *
+         * @param clearUnpersistedTabs Whether to clear tracked unpersisted tabs.
+         */
+        void reset(boolean clearUnpersistedTabs) {
+            mResetGeneration++;
             getDirtyTabs(mIncognito).clear();
-            getUnpersistedTabs(mIncognito).clear();
+            if (clearUnpersistedTabs) {
+                getUnpersistedTabs(mIncognito).clear();
+            }
             if (mIncognito) {
                 if (mIncognitoSynchronizer != null) {
                     mIncognitoSynchronizer.destroy();
@@ -812,9 +887,15 @@ public class ModelTrackingOrchestrator {
                     mRegularSynchronizer = null;
                 }
             }
+            getTabModel(mIncognito)
+                    .removeTabGroupObserver(
+                            mIncognito
+                                    ? mIncognitoVisualDataUpdateObserver
+                                    : mRegularVisualDataUpdateObserver);
             mState = SynchronizerState.START;
             mInitRestoreOrchestratorCallback = null;
             mIsRestoreCancelled = false;
+            mHasResavedAfterRaze = false;
             cleanActiveTabTracking(mIncognito);
         }
     }

@@ -10,7 +10,6 @@
 #include <ostream>
 
 #include "base/callback_list.h"
-#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -20,10 +19,9 @@
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/glic.mojom-forward.h"
+#include "chrome/browser/glic/host/glic_guest_contents_manager.h"
 #include "chrome/browser/glic/host/glic_overlay_contents_manager.h"
-#include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
-#include "chrome/browser/glic/host/glic_zoom_controller.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/glic_instance.h"
 #include "ui/gfx/geometry/size.h"
@@ -33,10 +31,6 @@ class Profile;
 namespace content {
 class WebContents;
 }  // namespace content
-
-namespace pwc {
-class PrivilegedWebContents;
-}
 
 namespace glic {
 
@@ -56,7 +50,6 @@ class Host;
 // host UI, swapping from the overlay WebContents to the guest WebContents once
 // the guest is connected and responsive.
 class GlicWebContentsManagerImpl : public GlicWebContentsManager,
-                                   public GlicWebClientManager::Delegate,
                                    public GlicOverlayContentsManager::Delegate {
  public:
   using GuestState = glic::GuestState;
@@ -76,29 +69,19 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   void SetVisibility(content::Visibility visibility) override;
   content::WebContents* active_web_contents() const override;
   bool IsShowingNativeLoading() const override;
+  void OnPanelSizeChanged() override;
   base::CallbackListSubscription RegisterNativeLoadingChangedCallback(
       NativeLoadingChangedCallback callback) override;
   content::WebContents* overlay_contents() const override;
   content::WebContents* guest_contents() const override;
   std::optional<GuestState> GetGuestState() const override;
-  void OnActuatingChanged(bool actuating) override;
-  void OnAwaitingResponseChanged(bool awaiting_response) override;
-  void OnTaskTabsVisibilityChanged(bool has_visible_tab) override;
   base::CallbackListSubscription RegisterWebContentsChangedCallback(
       WebContentsChangedCallback callback) override;
-  GlicWebClientManager& web_client_manager() override;
+  GlicGuestContentsManager& guest_contents_manager() override;
   bool ShouldReloadOnShow() const override;
   bool IsCrashed() const override;
   void Zoom(mojom::ZoomAction zoom_action, ZoomSource source) override;
   void SetErrorCallback(base::RepeatingClosure callback) override;
-
-  // GlicWebClientManager::Delegate implementation:
-  void OnGuestNavigationStarted() override;
-  void OnGuestNavigated(const GuestNavigationInfo& navigation) override;
-  void OnGuestMainPageLoaded() override;
-  void OnGuestProcessGone(base::TerminationStatus status) override;
-  void OnWebClientCreated() override;
-  void OnWebClientStateChanged(mojom::WebClientState state) override;
 
   // GlicOverlayContentsManager::Delegate implementation:
   void OnOverlayResized(const gfx::Size& size) override;
@@ -120,6 +103,10 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
     // Visible to user, guest not yet ready; native loading placeholder is
     // showing and WebUI overlay is not created.
     kShowingNativeLoading,
+    // Visible to user, guest is ready and attached to the view, but the native
+    // loading placeholder remains visible until the guest commits a frame (or
+    // the hold timer expires).
+    kRevealingGuest,
     // Visible to user, guest not yet ready or error active; overlay is created
     // and showing.
     kShowingOverlay,
@@ -148,10 +135,13 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   void ClearErrorState();
 
   std::optional<mojom::ErrorPanelType> error_type() const {
-    return *error_type_;
+    const std::optional<GuestError>& error = ActiveError();
+    return error ? std::optional(error->panel_type) : std::nullopt;
   }
 
-  ObservableValueView<GuestState>& guest_state() { return guest_state_; }
+  GuestState guest_state() const {
+    return guest_manager_.guest_status()->state;
+  }
 
   // Returns the Mojo page handler for the overlay UI, used for testing.
   mojom::GlicOverlayPageHandler* GetOverlayPageHandlerForTesting();
@@ -172,10 +162,16 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
     return overlay_deletion_timer_;
   }
 
-  base::OneShotTimer& loading_timer_for_testing() { return loading_timer_; }
+  base::OneShotTimer& loading_timer_for_testing() {
+    return guest_manager_.loading_timer_for_testing();
+  }
 
   base::OneShotTimer& unconnected_hibernation_timer_for_testing() {
     return unconnected_hibernation_timer_;
+  }
+
+  base::OneShotTimer& reveal_hold_timer_for_testing() {
+    return reveal_hold_timer_;
   }
 
  private:
@@ -194,19 +190,13 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   // Cancels any scheduled overlay deletion.
   void CancelOverlayDeletion();
 
-  // Initiates navigation of the guest WebContents to the Glic guest URL.
-  void LoadGuest();
-
   // Notifies registered subscribers that the active WebContents has changed
   // (e.g. when swapping between overlay and guest).
   void NotifyWebContentsChanged();
 
-  // Injects the bootstrap ping script into the guest main frame to initiate the
-  // Glic API client connection.
-  void StartGuestBootstrap();
-
-  // Cancels the in-guest bootstrap ping interval.
-  void StopGuestBootstrap();
+  // Returns the active error panel, giving `blocking_error_` precedence over
+  // guest errors.
+  const std::optional<GuestError>& ActiveError() const;
 
   // Evaluates current visibility, guest readiness, and error state to determine
   // the desired display state.
@@ -223,50 +213,19 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   // Re-evaluates and applies the desired display state, coordinating
   // transitions and cleaning up overlay resources.
   void UpdateDisplayState();
-
-  // Sets the error state unconditionally, bypassing `SetErrorState()`'s guard
-  // against overwriting non-transient errors with transient ones.
-  void ForceSetErrorState(mojom::ErrorPanelType error_type,
-                          const ClientLoadError& error);
-
-  // Clears transient/recoverable errors (e.g. network/offline or generic load
-  // errors) if one is active, while preserving policy/auth error states (e.g.
-  // sign-in required or disabled by admin).
-  void ClearTransientErrorState();
-
-  // Applies the target viewport size (from the host panel, cached overlay
-  // size, or default warming size) to the guest WebContentsView (and any active
-  // RenderWidgetHostView).
-  //
-  // Sizing the WebContentsView container bounds (`WebContents::Resize()` /
-  // `ViewAndroid::OnSizeChanged()`) before `LoadURLWithParams()` in
-  // `LoadGuest()` ensures `WebContentsImpl::GetSizeForMainFrame()` returns the
-  // target size when creating both the initial `RenderWidgetHostView` and any
-  // speculative `RenderWidgetHostView` (e.g. for `Cross-Origin-Opener-Policy`
-  // or `RenderDocument` swaps), even before a `RenderWidgetHostView` exists.
-  void ApplySizeToGuest();
-
-  // Displays the guest WebContents directly for guest pages that bypass the
-  // web client bootstrap (e.g. login, security interstitial, or guest error
-  // pages).
-  void ShowGuestDirectly(GuestState state);
+  void OnGuestStatusChanged(const GuestStatus& status);
 
   // Transitions the manager to `next_state`, coordinating overlay allocation,
   // destruction, and active WebContents change notifications.
   void TransitionTo(DisplayState next_state);
 
-  // Updates the performance traits tracker with actuation state changes.
-  void UpdateActuationTracker();
+  // Used in `DisplayState::kRevealingGuest` with
+  // `kGlicSyncGuestSizeBeforeReveal`. Asks the guest renderer to report when it
+  // has committed a frame so the native loading placeholder can be hidden.
+  void RequestRevealFrame();
+  void OnRevealFrame(bool updated);
+  void FinishReveal();
 
-  // Starts or stops the loading timeout timer based on visibility, guest
-  // readiness, and active error state.
-  void UpdateLoadingTimer();
-
-  // Invoked when the loading timeout expires without the guest client
-  // connecting.
-  void OnLoadingTimeout();
-
-  void OnZoomLevelChange();
   void OnProfileReadyStateChanged();
   // Called when the attached host's provider change state changes because of
   // something the user did elsewhere, e.g. continued from the provider switch
@@ -287,10 +246,9 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   // provider switch notice, if any, in that order of priority. These panels
   // take priority over profile and guest errors. Returns whether one is shown.
   bool MaybeShowProviderChangePanel();
-  // Shows an error from a guest navigation, unless a provider change panel
-  // takes priority.
-  void SetGuestNavigationErrorState(mojom::ErrorPanelType error_type,
-                                    const ClientLoadError& error);
+  // Latches an owner-level blocking error (profile, policy, or provider
+  // change) that supersedes guest errors and pauses guest bootstrap/timeouts.
+  void SetBlockingError(GuestError error);
   // Whether a non-transient error panel (e.g. sign-in, disabled by admin, or a
   // provider change panel) is showing. Transient errors don't block the guest.
   bool HasNonTransientError() const;
@@ -301,21 +259,13 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   raw_ptr<Host> host_ = nullptr;
   std::unique_ptr<Metrics> metrics_;
 
-  // Lifecycle state of the guest WebContents.
-  ObservableValue<GuestState> guest_state_{GuestState::kLoading};
-  ObservableValue<bool> guest_main_page_loaded_{false};
-  ObservableValue<std::optional<mojom::ErrorPanelType>> error_type_;
-  // Active failure details corresponding to `error_type_`. If set before a Host
-  // is attached (while warming in the background), `AttachToHost()` reports it
-  // to the Host so failures during warming are not silently lost. Cleared by
-  // `ClearErrorState()`.
-  std::optional<ClientLoadError> client_load_error_;
-  base::CallbackListSubscription error_type_subscription_;
+  // Owner-level non-transient blocking error (pending provider change,
+  // assistant choice prompt, provider switch notice, or non-transient profile
+  // ready-state error). Takes precedence over guest errors.
+  ObservableValue<std::optional<GuestError>> blocking_error_;
 
-  GlicWebClientManager web_client_manager_;
+  GlicGuestContentsManager guest_manager_;
   GlicOverlayContentsManager overlay_manager_;
-  std::unique_ptr<pwc::PrivilegedWebContents> privileged_guest_contents_;
-  GlicZoomController zoom_controller_;
 
   // Current display lifecycle state.
   DisplayState state_ = DisplayState::kWarming;
@@ -323,30 +273,29 @@ class GlicWebContentsManagerImpl : public GlicWebContentsManager,
   // True if Glic is currently visible to the user.
   bool is_visible_ = false;
 
-  // Actuation tracking state.
-  bool is_actuating_ = false;
-  bool is_actuating_on_visible_tab_ = false;
-  base::ScopedClosureRunner guest_capture_runner_;
-  // Keeps the hidden guest in kHiddenButPainting while awaiting a response
-  // without holding a display wake lock.
-  base::ScopedClosureRunner awaiting_response_capture_runner_;
-
-  // Cached viewport size from the overlay used to size the guest before swap.
-  gfx::Size cached_overlay_size_;
+  // Bounds how long `DisplayState::kRevealingGuest` keeps the native loading
+  // placeholder up while waiting for the guest's first frame.
+  base::OneShotTimer reveal_hold_timer_;
 
   base::RepeatingCallbackList<void(content::WebContents*)>
       web_contents_changed_callbacks_;
   base::RepeatingCallbackList<void(bool)> native_loading_changed_callbacks_;
 
-  base::CallbackListSubscription profile_ready_subscription_;
-  base::CallbackListSubscription sign_in_completed_subscription_;
-  base::CallbackListSubscription provider_change_state_subscription_;
-
   base::OneShotTimer overlay_deletion_timer_;
-  base::OneShotTimer loading_timer_;
   base::OneShotTimer unconnected_hibernation_timer_;
   base::RepeatingClosure error_callback_;
 
+  // Subscriptions declared after timers, callback lists, `overlay_manager_`,
+  // and `guest_manager_` so callbacks disconnect before any state they
+  // access is torn down.
+  base::CallbackListSubscription blocking_error_subscription_;
+  base::CallbackListSubscription guest_status_subscription_;
+  base::CallbackListSubscription profile_ready_subscription_;
+  base::CallbackListSubscription provider_change_state_subscription_;
+  base::CallbackListSubscription sign_in_completed_subscription_;
+
+  base::WeakPtrFactory<GlicWebContentsManagerImpl> reveal_frame_weak_factory_{
+      this};
   base::WeakPtrFactory<GlicWebContentsManagerImpl> weak_ptr_factory_{this};
 };
 
@@ -360,6 +309,8 @@ inline std::ostream& operator<<(
       return os << "kAttachedHidden";
     case GlicWebContentsManagerImpl::DisplayState::kShowingNativeLoading:
       return os << "kShowingNativeLoading";
+    case GlicWebContentsManagerImpl::DisplayState::kRevealingGuest:
+      return os << "kRevealingGuest";
     case GlicWebContentsManagerImpl::DisplayState::kShowingOverlay:
       return os << "kShowingOverlay";
     case GlicWebContentsManagerImpl::DisplayState::kShowingGuest:

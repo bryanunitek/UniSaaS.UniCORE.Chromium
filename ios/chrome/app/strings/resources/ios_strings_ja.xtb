@@ -248,6 +248,7 @@
 <translation id="1689333818294560261">ニックネーム</translation>
 <translation id="169048873465870056">タブとグループを削除しますか？</translation>
 <translation id="1692115862433274081">別のアカウントを使用</translation>
+<translation id="1692775886887472370">自動ブラウジング プランの確認</translation>
 <translation id="1698090540708020240">パスワードをインポート…</translation>
 <translation id="1700629756560807968"><ph name="NUMBER_OF_SELECTED_BOOKMARKS" />件選択しました</translation>
 <translation id="1702583479431863204">サイトの固定を解除しました</translation>
@@ -382,7 +383,6 @@
 <translation id="2096716221239095980">すべてのデータを削除</translation>
 <translation id="2097502812000646256"><ph name="SITE_DOMAIN" /> の権限は、このサイトから離れるとオフにリセットされます</translation>
 <translation id="2102396546234652240">サイトにマイクの使用を許可しない</translation>
-<translation id="2104436223719117661">急上昇ワード</translation>
 <translation id="21133533946938348">タブを固定</translation>
 <translation id="2113761902638026426">Gemini に <ph name="SITE_DOMAIN" /> へのアクセスを許可しますか？</translation>
 <translation id="2117650889962717098">シークレット モードに切り替えることで、ブラウジングのプライバシーを保護できます</translation>
@@ -392,13 +392,13 @@
 <translation id="2122754583996902531">お使いのブラウザは管理されています。<ph name="BEGIN_LINK" />詳細<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">コピーしたテキストを検索</translation>
 <translation id="2140913838150159519">タブを固定する</translation>
-<translation id="2147127444698817042">iPhone でのみご利用いただける機能</translation>
 <translation id="2148799636999124959">保存したパスワードを使って、サイトやアプリにすばやくログインできます。</translation>
 <translation id="2149968176347646218">接続は安全ではありません</translation>
 <translation id="2149973817440762519">ブックマークを編集</translation>
 <translation id="2155663190508912427">1 か月後に削除</translation>
 <translation id="2161446265348023004">開いているウィンドウに切り替え</translation>
 <translation id="2164946989711475905">ログイン…</translation>
+<translation id="2169879829959363619">Gemini は、このタスクの実行に使用するサイトを選択し、個人情報を共有する場合があります。タスク実行中の Gemini の操作については、ユーザーが責任を負います。</translation>
 <translation id="2175927920773552910">QR コード</translation>
 <translation id="2180338296831857171">住所を削除</translation>
 <translation id="218350106843433823">パスワードとパスキーを自動入力</translation>
@@ -466,7 +466,6 @@
 <translation id="2362083820973145409"><ph name="USER_NAME" />（<ph name="USER_EMAIL" />）としてログインしています。設定を開きます。</translation>
 <translation id="2367025302166767427">情報を入力できません</translation>
 <translation id="2371084566192454134">タブとタブグループ</translation>
-<translation id="2371303771137626249">新規</translation>
 <translation id="2375947780110007467">Google は、共有されたタブのコンテンツと URL を使用します。現在のタブが新しいチャットで共有されます。この設定はいつでも変更できます。</translation>
 <translation id="2381405137052800939">基本設定</translation>
 <translation id="2384692388811649784">シークレット タブを非表示にする</translation>
@@ -481,10 +480,12 @@
 <translation id="2424805048070062787">このタブを続行</translation>
 <translation id="2426805022920575512">別のアカウントを選択</translation>
 <translation id="2428543302546523788">リーディング モードがオンのときにリンクを表示します</translation>
+<translation id="2429624843405543691"><ph name="TAB_TITLE" />、Gemini がこのタブを処理しています</translation>
 <translation id="243275146591958220">ダウンロードをキャンセル</translation>
 <translation id="2434405374328098816"><ph name="WEBSITE" /> の「<ph name="USERNAME" />」のパスワードは保存済みです</translation>
 <translation id="2434918313224755415">左にスクロールすると、シークレット モードでブラウジングできます。</translation>
 <translation id="2435457462613246316">パスワードを表示</translation>
+<translation id="245307875355990880">タスクを再開</translation>
 <translation id="2458827363789845126">{count,plural, =1{{count} 件の履歴}other{{count} 件の履歴}}</translation>
 <translation id="2461070143328828326">パスワードの設定</translation>
 <translation id="2462736546165239215">こちらですべての閲覧履歴を確認できます。</translation>
@@ -738,6 +739,7 @@
 <translation id="3254806613790954367">すべてのデバイスで最後に開いたタブ</translation>
 <translation id="325717987950204592">[プライバシーとセキュリティ] をタップします</translation>
 <translation id="3259451381796379533">このアカウントでは Gemini を使用できません。別の Google アカウントでログインしてください。</translation>
+<translation id="3265340268770723962">プランを承認</translation>
 <translation id="3265736395246760288">同期しているすべてのデバイスからすばやくログインできます。</translation>
 <translation id="3268166994745151153">現在の選択内容は失われます</translation>
 <translation id="3272527697863656322">キャンセル</translation>
@@ -771,7 +773,6 @@
 <translation id="3380352560400387991">このサイトはアプリケーションを開こうとしています。シークレット モードを終了します。</translation>
 <translation id="3391765987934722383">値下げ情報をチェック</translation>
 <translation id="3404232721752787413">Google フォトに保存</translation>
-<translation id="3406506285180498376">ページを共有…</translation>
 <translation id="340669334496430859">最終更新日</translation>
 <translation id="3407832712016477396">Gemini は Google パスワード マネージャーを使用して、ユーザーの代わりにログインできます</translation>
 <translation id="3409785640040772790">マップ</translation>
@@ -826,6 +827,7 @@
 <translation id="3565012355885596568">画像を読み込めませんでした</translation>
 <translation id="3565930036634619844">タブ <ph name="TAB_INDEX" />/<ph name="NUMBER_OF_TABS" />。</translation>
 <translation id="3567168891086460374">別の方法で保存</translation>
+<translation id="3570112771874223231">タスクの実行中に Gemini が使用するページのコンテンツと URL は、Google と共有され、安全性の確認が行われることがあります。</translation>
 <translation id="3572607909481582402">Google アカウント</translation>
 <translation id="3575234738189584619">レンズで検索</translation>
 <translation id="3575426792457739946">読み込まれたすべてのプロフィールのリストです。</translation>
@@ -998,6 +1000,7 @@
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />、<ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google フォト</translation>
 <translation id="4152011295694446843">ブックマークはここに表示されます</translation>
+<translation id="4154323711269699738">タスクを一時停止しました</translation>
 <translation id="4154753961803534698">カメラで検索</translation>
 <translation id="4158491215857439601">パスワード マネージャー</translation>
 <translation id="4159430626587776301">最近閲覧した商品のレビューが表示されます</translation>
@@ -1009,6 +1012,7 @@
 <translation id="417138788035229076">グループを管理</translation>
 <translation id="4172051516777682613">常に表示</translation>
 <translation id="417273154673973994">{count,plural, =1{1 個のタブグループを閉じて保存しました}other{{count} 個のタブグループを閉じて保存しました}}</translation>
+<translation id="4173129130568053653">Gemini が予約やショッピング カートの作成など、さまざまなタスクをサポートします。</translation>
 <translation id="4180726336228139707">このデバイスのみ</translation>
 <translation id="4181841719683918333">言語</translation>
 <translation id="4182186201916145900">このタブを閉じると、タスクを終了します。他のサイトにアクセスしている間もこのタスクを続行するには、新しいタブを開きます。</translation>
@@ -1055,7 +1059,6 @@
 <translation id="4302061870579014542">位置を設定</translation>
 <translation id="4304713468139749426">パスワード マネージャー</translation>
 <translation id="4309403553630140242">詳細を確認するにはダブルタップします</translation>
-<translation id="4310738531374808763">ホームページをカスタマイズ</translation>
 <translation id="4320848494125124980">最近使用したアイテム</translation>
 <translation id="4322394346347055525">他のタブをすべて閉じる</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -1068,6 +1071,7 @@
 <translation id="4338258232580025606">ログインできません</translation>
 <translation id="4338650699862464074">アクセスしたページの URL を Google に送信します。</translation>
 <translation id="4342946437867096381">このサイトのパスワードは Google アカウントにすでに保存されています。Google では最新のパスワードが自動的に選択されます。</translation>
+<translation id="4352287748243729941"><ph name="PROVIDER" /> のパスワードを使用しますか？</translation>
 <translation id="4355702523442402731">アプリをまたいだスムーズなブラウジング</translation>
 <translation id="4365121137632832185">タブグループ。開いています。</translation>
 <translation id="4365685757967464989">写真を撮影するには、Gemini にカメラの使用を許可してください</translation>
@@ -1121,9 +1125,7 @@
 <translation id="452750746583162491">同期したデータを確認する</translation>
 <translation id="4532845899244822526">フォルダの選択</translation>
 <translation id="454217142158335225">閉じたタブやタブグループは、[最近使ったタブ] または [タブグループ] で再度開くことができます。固定タブは閉じられません。</translation>
-<translation id="4547181496285029457">最近使用したタブに戻る</translation>
 <translation id="4552042254369397518">コピー中…</translation>
-<translation id="4552089082226364758">Flash</translation>
 <translation id="4553044860350038560">その他のパスキー</translation>
 <translation id="4564893319561643483">「<ph name="TITLE" />」を非表示にする</translation>
 <translation id="456502772933839252"><ph name="PAGE_TITLE" /> の共有</translation>
@@ -1134,6 +1136,7 @@
 <translation id="4580716718466706433">[パスワード マネージャー] に移動します</translation>
 <translation id="4585751637295612750">質問に追加するには新しいタブを開いてください</translation>
 <translation id="4587589328781138893">ウェブサイト</translation>
+<translation id="4589197033939192905"><ph name="PASSWORD_DOMAIN" /> と <ph name="DOMAIN" /> は関連しているようです。<ph name="DOMAIN" /> が信用できるか確認してから、パスワードを使用してください。</translation>
 <translation id="4592672037257622855">{count,plural, =1{リーディング リストにページを追加しました}other{リーディング リストに {count} 件のページを追加しました}}</translation>
 <translation id="459644946100970322">値下げの通知をオンにしますか？</translation>
 <translation id="4597892826846980979">タブの通知を受け取る</translation>
@@ -1222,7 +1225,6 @@
 <translation id="483689884442613745">保存…</translation>
 <translation id="4840495572919996524">ブックマーク、履歴、パスワードなどの設定は Google アカウントと同期されなくなります。</translation>
 <translation id="484280513275854557">ログアウトして閲覧データを削除しました</translation>
-<translation id="484462545196658690">自動</translation>
 <translation id="4850669014075537160">スクロール</translation>
 <translation id="4850886885716139402">表示</translation>
 <translation id="4854068532375923088">「Gemini」にカメラの使用を許可する</translation>
@@ -1400,6 +1402,7 @@
 <translation id="5355191726083956201">保護強化機能がオンになっています</translation>
 <translation id="5359436665022446585">リンク移動をよりスムーズに</translation>
 <translation id="536067926684072644">ブックマークを表示する</translation>
+<translation id="5363863932842622610">機密情報を含むサイトにアクセスする可能性があります</translation>
 <translation id="5364647308446127983">{count,plural, =1{{count} 件のパスキーをインポートできませんでした}other{{count} 件のパスキーをインポートできませんでした}}</translation>
 <translation id="5371112366564891538">文字サイズを拡大</translation>
 <translation id="5376135254804080693">選択をすべて解除</translation>
@@ -1437,7 +1440,6 @@
 <translation id="5501346139932663133">Google のアプリ</translation>
 <translation id="5506763544823940561">画像を保存…</translation>
 <translation id="5511959326926949696">極めて強力なブラウザの保護設定。非常に高度なサイバー攻撃の標的になっている可能性がある場合にのみ使用してください。</translation>
-<translation id="5513681519188741830"><ph name="TIME" /> 時間前</translation>
 <translation id="5520668942302483373">グループから退出</translation>
 <translation id="5524590039848017563">折りたたまれたメインのツールバー ボタン</translation>
 <translation id="553151287733286479">{COUNT,plural, =1{脆弱なパスワード: {COUNT} 件}other{脆弱なパスワード: {COUNT} 件}}</translation>
@@ -1498,6 +1500,7 @@
 <translation id="5669528293118408608">www</translation>
 <translation id="5676124785522323481">接続済みのアプリを管理</translation>
 <translation id="567881659373499783">バージョン <ph name="PRODUCT_VERSION" /></translation>
+<translation id="5681317534997853121">Gemini は慎重かつ<ph name="BEGIN_LINK" />安全に<ph name="END_LINK" />使用してください。タスクの実行中に Gemini が行った操作（間違いや購入などの<ph name="BEGIN_LINK" />予期しない結果<ph name="END_LINK" />を含む）については、ユーザーが責任を負います。</translation>
 <translation id="5683499062697987550">Google アカウントでパスワードを使用して保存するには、本人確認を行ってください。</translation>
 <translation id="5684761169742812828">このパスワードはインターネット上のデータ侵害で漏洩しました。今すぐパスワードを変更できない場合は、この警告を残し、後で確認することをおすすめします。</translation>
 <translation id="5691020463738411542">セーフ ブラウジングの設定をデバイス間で同期</translation>
@@ -1553,6 +1556,7 @@
 <translation id="5857770089550859117">同期を開始するにはパスフレーズが必要です。</translation>
 <translation id="5859715514067755465">進む</translation>
 <translation id="5860491529813859533">オンにする</translation>
+<translation id="5866363217037791319">タスクを終了</translation>
 <translation id="5868644772996939262">パスワードとパスキーを自動入力</translation>
 <translation id="5887400589839399685">カードが保存されました</translation>
 <translation id="5888889603768021126">ログインに使用した ID プロバイダ</translation>
@@ -1579,7 +1583,6 @@
 <translation id="595662449352471176">タスクを開始</translation>
 <translation id="595769230373966252"><ph name="SEARCH_PROVIDER" /> で検索</translation>
 <translation id="5963694076845073027">次回からここでリンクを開く</translation>
-<translation id="5963939892571022323">選択箇所へのリンクを作成できません。</translation>
 <translation id="5968400720580217226">AI モード</translation>
 <translation id="5971459446352190251">QR コード検索</translation>
 <translation id="5971872012779224351">{count,plural, =1{1 個のブックマークが削除されました}other{{count} 個のブックマークが削除されました}}</translation>
@@ -1717,15 +1720,16 @@
 <translation id="6351147166808964033">タブ切り替え機能を開始</translation>
 <translation id="63519665078626091">ウェブ インスペクタを使用するには、ケーブルを使用してパソコンで Safari に接続し、[開発] メニューから iPad にアクセスします。[開発] メニューは、パソコンの Safari の [詳細] 設定で有効にできます。</translation>
 <translation id="6354695695659930684">パスワードを入力しています</translation>
+<translation id="6355632359041940003">タスクを引き継ぐ</translation>
 <translation id="6355820183143562453">価格トラッキング カードを非表示にする</translation>
 <translation id="6355820205320395730">脆弱なパスワードは簡単に推測されてしまいます。安全なパスワードを作成してください。<ph name="BEGIN_LINK" />セキュリティに関する他のヒントを見る<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">ログインすると、パスワードやブックマークなど、すべての設定やデータにアクセスできます。</translation>
 <translation id="6364268785720100355">ログインすると、保存済みのパスワードなどをすべてのデバイスで使用できるようになります。</translation>
+<translation id="6367853307713830174">Gemini が行うタスクの手順を表示し、機密情報を含む手順の前にはユーザーに確認します。ユーザーはいつでもタスクを停止したり、手動に切り替えたりできます。</translation>
 <translation id="6368038301482806847">リストから対象の検索エンジンを選択します。</translation>
 <translation id="6368102751067608420">パスワード マネージャーのすべてのデータを削除するには</translation>
 <translation id="6372558618707314581">好きなページを表示します</translation>
 <translation id="6374469231428023295">再試行</translation>
-<translation id="6374514103145916800">尋ねる</translation>
 <translation id="6381241974485088375">新しいタブページはここからいつでもカスタマイズできます</translation>
 <translation id="6383719166112032471">場所を開く…</translation>
 <translation id="6387994324662817823">パスワードは、このデバイスの Google パスワード マネージャーにのみ保存されます。</translation>
@@ -1880,6 +1884,7 @@
 <translation id="6815692190508268848">デザインの設定を適用しました</translation>
 <translation id="681631578600400068">運転免許証を保存</translation>
 <translation id="6825078212112407882">{count,plural, =1{Google アカウント（{email}）にブックマークを保存しました}other{Google アカウント（{email}）に　{count}　件のブックマークを保存しました}}</translation>
+<translation id="6825385364789506352">現在、Gemini はタスクを完了できません。しばらくしてからもう一度お試しください。</translation>
 <translation id="6830728435402077660">保護されていません</translation>
 <translation id="6831043979455480757">翻訳</translation>
 <translation id="6842136130964845393">保存したパスワードに常にアクセスできるようにするには、本人確認を行ってください</translation>
@@ -1925,7 +1930,6 @@
 <translation id="693761253105515415">パスコードの設定</translation>
 <translation id="6938212956536472404">このタブは共有できません</translation>
 <translation id="6945221475159498467">選択</translation>
-<translation id="6946722113367118030">考えている</translation>
 <translation id="6950522403736391608">非表示</translation>
 <translation id="6957084631403333422">フォーカス モードの新しいタブページを試す</translation>
 <translation id="695965663642079255">お支払い情報を保存、管理して、購入手続きをスムーズに行います</translation>
@@ -2034,7 +2038,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="7336264872878993241"><ph name="PERCENT" />%ダウンロード</translation>
 <translation id="7345061034321640811">インポートは許可されていません</translation>
 <translation id="7346922058131593019"><ph name="USER_FIRST_NAME" /> さん、何をしますか？</translation>
-<translation id="7347998088283246662">パスワード、履歴、ブックマークなどをインポートできます</translation>
 <translation id="7352651011704765696">問題が発生しました</translation>
 <translation id="736564850024123010">アドレスバーの位置を変更して使用環境をカスタマイズできます。</translation>
 <translation id="7366909168761621528">閲覧履歴データ</translation>
@@ -2096,7 +2099,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="7506817096924591340"><ph name="FILENAME" />（<ph name="FILESIZE" />）。</translation>
 <translation id="7508728395076009983">シークレット タブをロックするには、Touch ID、Face ID、またはパスコードを設定してください。</translation>
 <translation id="750886945254958667">後でタブを追加できるようにこのグループを保持するか、今後使用しない場合は退出します</translation>
-<translation id="7511099437872594216">タブ</translation>
 <translation id="7511727374778217603">{COUNT,plural, =1{追加できるタブは 1 個までです}other{追加できるタブは {COUNT} 個までです}}</translation>
 <translation id="7512909159512473473">パスフレーズを入力…</translation>
 <translation id="7514365320538308">ダウンロード</translation>
@@ -2205,6 +2207,7 @@ Level Up はいつでも再開できます。</translation>
 <translation id="7846161022626028328">エラーが発生しました。もう一度お試しください。</translation>
 <translation id="784623644169604270">最近のアクティビティはありません</translation>
 <translation id="7846296061357476882">Google のサービス</translation>
+<translation id="7848926355794727168">自動ブラウジング</translation>
 <translation id="784934925303690534">期間</translation>
 <translation id="7851858861565204677">他のデバイス</translation>
 <translation id="7853202427316060426">アクティビティ</translation>
@@ -2240,7 +2243,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="7938254975914653459">FaceTime</translation>
 <translation id="7939856641500914040">閲覧履歴データを削除...</translation>
 <translation id="7941578031639087549">{count,plural, =1{アカウント「{email}」のリーディング リストにページを追加しました}other{アカウント「{email}」のリーディング リストに {count} 件のページを追加しました}}</translation>
-<translation id="7948579849190819732">現在のタブ</translation>
 <translation id="7952353944614086413">開いているタブとグループ</translation>
 <translation id="7952670906562503188">{passkey_count} 件のパスキーと、ログイン情報を保存しない設定にしたサイトとアプリの一覧を削除しようとしています。サイトやアプリで作成したアカウントは削除されません。</translation>
 <translation id="7958575506592576831">ページのセキュリティ情報</translation>
@@ -2326,6 +2328,7 @@ Level Up はいつでも再開できます。</translation>
 <translation id="8189615296021678665">[保存] をタップすると、次回ログイン時にこのパスワードを簡単に使用できます。</translation>
 <translation id="8195191503358432289">パスワードを追加</translation>
 <translation id="8195936400946057039">オンラインの脅威から保護</translation>
+<translation id="8200772114523450471">再開</translation>
 <translation id="8205564605687841303">キャンセル</translation>
 <translation id="8206354486702514201">この設定は管理者によって制御されています。</translation>
 <translation id="8209050860603202033">画像を開く</translation>
@@ -2419,7 +2422,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="8487700953926739672">オフラインでの利用</translation>
 <translation id="8488065047914929586">「パスワードを保存する」を完了してから</translation>
 <translation id="8488923644885757471">新しいウインドウ</translation>
-<translation id="8490629238792920282">リンクを作成できません</translation>
 <translation id="8501469528283376592">ダウンロードの自動削除</translation>
 <translation id="8503813439785031346">ユーザー名</translation>
 <translation id="8505361906966222822">保存先を選択…</translation>
@@ -2476,7 +2478,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="8639963783467694461">自動入力の設定</translation>
 <translation id="8642417828095157370">より適切な回答のためにタブを共有</translation>
 <translation id="8643403533759285912">グループを削除</translation>
-<translation id="8646357898207744479">レンズ</translation>
 <translation id="8654802032646794042">キャンセル</translation>
 <translation id="8655861111558401309">[閲覧履歴データを削除] を選択</translation>
 <translation id="8659875081143553823">少々お待ちください</translation>
@@ -2516,8 +2517,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="8739546376441802490">固定されたサイトはすでに存在します</translation>
 <translation id="8741627442233023406">{count,plural, =1{タブを確認…}other{すべてのタブを確認…}}</translation>
 <translation id="8741995161408053644">Google アカウントでの他の形式の閲覧履歴が <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> に残ることがあります。</translation>
-<translation id="874599634440689554">リンクを作成</translation>
-<translation id="8746155870861185046">選択箇所を共有</translation>
 <translation id="8748678031495824833">ページ上の AI ツールを開く</translation>
 <translation id="8750037785291841318">タブはここに表示されます</translation>
 <translation id="8751126814549746156">履歴は 18 か月後に自動的に削除されます。この期間は [設定] で変更できます。サービス プロバイダによってレビューされたチャットはアカウントから切り離され、最長 3 年間保存されます。履歴の設定はいつでも<ph name="BEGIN_LINK" />オフ<ph name="END_LINK" />にできます。</translation>
@@ -2569,6 +2568,7 @@ Level Up はいつでも再開できます。</translation>
 <translation id="8900845556227858314">ブラウザアプリ</translation>
 <translation id="8903042868629070803">18 歳以上の場合、Google は<ph name="BEGIN_LINK" />生成 AI モデルのトレーニング<ph name="END_LINK" />にも履歴を使用します。今後のチャットでは、いつでも<ph name="BEGIN_LINK" />この設定をオフ<ph name="END_LINK" />にできます。</translation>
 <translation id="890565330728586731">戻る</translation>
+<translation id="8907218563710492903">常時</translation>
 <translation id="8907722425137681851">ページ内を検索…</translation>
 <translation id="8909135823018751308">共有...</translation>
 <translation id="8909459547399237818">パスワード マネージャーを選択し、[ウィジェットを追加] をタップ</translation>
@@ -2578,7 +2578,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="892185197271200809">全員が「<ph name="GROUP_NAME" />」タブグループに直ちにアクセスできなくなり、すべてのデバイスから削除されます</translation>
 <translation id="8923178205567790913">パスワード</translation>
 <translation id="8926498511977337209">シークレット モードでブラウジング</translation>
-<translation id="892776311701544612">詳細…</translation>
 <translation id="8928133177108699615">デスクトップ</translation>
 <translation id="8928426232677696166"><ph name="EMAIL" />、組織によって管理されており、現在選択されています。アカウントを選択してください。</translation>
 <translation id="894191600409472540">安全なパスワードを作成してください</translation>
@@ -2634,7 +2633,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="9099821309562615674">翻訳するテキストが明瞭で、フレームに収まっていることを確認してください。</translation>
 <translation id="9100610230175265781">パスフレーズを入力してください</translation>
 <translation id="91023216973987714">お支払い方法</translation>
-<translation id="9106655997975673326">「<ph name="SOURCE_DEVICE" />」から</translation>
 <translation id="9107664647686727385">不正使用されたパスワードがないか確認します</translation>
 <translation id="9115035712231910133">添付された画像「{title}」</translation>
 <translation id="9119764377203471454">添付ファイルを追加できません</translation>
@@ -2649,7 +2647,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="914781932147356857">すべてマーク…</translation>
 <translation id="9148126808321036104">もう一度ログインする</translation>
 <translation id="9149866541089851383">編集...</translation>
-<translation id="9152637745605628097">テーマや色を選択したり、画像をアップロードしたりできます</translation>
 <translation id="9153159728062222866">コピーと貼り付けを不要に</translation>
 <translation id="9162412286847966593">組織のデータや録音内容が、生成 AI モデルの改善に使用されることはありません。<ph name="BEGIN_LINK" />お客様のプライバシーと Gemini について<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">[パスワードを自動入力] をオンにする</translation>
@@ -2659,7 +2656,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="9183733013282108610">シークレット検索</translation>
 <translation id="9186762474139509529">ログ記録を開始</translation>
 <translation id="9191031968346938109">追加先…</translation>
-<translation id="9200875785104711666"><ph name="TIME" /> 日前</translation>
 <translation id="9203093465376646297">タスクを続行</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">アドレスバーの位置を上から下に変更して、ブラウジング環境をカスタマイズできます。</translation>
@@ -2672,7 +2668,6 @@ Level Up はいつでも再開できます。</translation>
 <translation id="9223358826628549784">クラッシュレポートを送信しました。</translation>
 <translation id="926455622548529175">切り替えて削除</translation>
 <translation id="927648083916327561"><ph name="USER_NAME" />、<ph name="EMAIL" />。<ph name="MANAGED_STATUS" />。<ph name="AI_TIER" />。</translation>
-<translation id="929748059769569925">選択したテキスト</translation>
 <translation id="932305336591073205">{count,plural, =1{タブを閉じる}other{タブを閉じる}}</translation>
 <translation id="939472100615258482">現在のサイト</translation>
 <translation id="939598580284253335">パスフレーズを入力</translation>

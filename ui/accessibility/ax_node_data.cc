@@ -102,7 +102,7 @@ bool IsNodeIdIntAttribute(ax::mojom::IntAttribute attr) {
     case ax::mojom::IntAttribute::kNextOnLineId:
     case ax::mojom::IntAttribute::kPopupForId:
     case ax::mojom::IntAttribute::kPreviousOnLineId:
-    case ax::mojom::IntAttribute::kTableHeaderId:
+    case ax::mojom::IntAttribute::kTableHeaderIdDeprecated:
     case ax::mojom::IntAttribute::kTableColumnHeaderId:
     case ax::mojom::IntAttribute::kTableRowHeaderId:
     case ax::mojom::IntAttribute::kNextFocusId:
@@ -241,7 +241,7 @@ AXNodeData::AXNodeData(const AXNodeData& other) {
   relative_bounds = other.relative_bounds;
 }
 
-AXNodeData::AXNodeData(AXNodeData&& other) {
+AXNodeData::AXNodeData(AXNodeData&& other) noexcept {
   id = other.id;
   role = other.role;
   state = other.state;
@@ -260,6 +260,7 @@ AXNodeData::AXNodeData(AXNodeData&& other) {
   other.role = ax::mojom::Role::kUnknown;
   other.state = AXStates(0U);
   other.actions = 0ULL;
+  other.bool_attributes = {};
 }
 
 AXNodeData& AXNodeData::operator=(const AXNodeData& other) {
@@ -276,6 +277,32 @@ AXNodeData& AXNodeData::operator=(const AXNodeData& other) {
   html_attributes = other.html_attributes;
   child_ids = other.child_ids;
   relative_bounds = other.relative_bounds;
+  return *this;
+}
+
+AXNodeData& AXNodeData::operator=(AXNodeData&& other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+  id = other.id;
+  role = other.role;
+  state = other.state;
+  actions = other.actions;
+  string_attributes = std::move(other.string_attributes);
+  int_attributes = std::move(other.int_attributes);
+  float_attributes = std::move(other.float_attributes);
+  bool_attributes = std::move(other.bool_attributes);
+  intlist_attributes = std::move(other.intlist_attributes);
+  stringlist_attributes = std::move(other.stringlist_attributes);
+  html_attributes = std::move(other.html_attributes);
+  child_ids = std::move(other.child_ids);
+  relative_bounds = std::move(other.relative_bounds);
+
+  other.id = kInvalidAXNodeID;
+  other.role = ax::mojom::Role::kUnknown;
+  other.state = AXStates(0U);
+  other.actions = 0ULL;
+  other.bool_attributes = {};
   return *this;
 }
 
@@ -496,6 +523,10 @@ void AXNodeData::AddAction(ax::mojom::Action action_enum) {
     case ax::mojom::Action::kSuspendMedia:
     case ax::mojom::Action::kLongClick:
     case ax::mojom::Action::kRequestLayoutBasedAction:
+    case ax::mojom::Action::kCopy:
+    case ax::mojom::Action::kCut:
+    case ax::mojom::Action::kImeEnter:
+    case ax::mojom::Action::kPaste:
       break;
   }
 
@@ -1082,7 +1113,7 @@ std::string AXNodeData::ToString(bool verbose) const {
       case ax::mojom::IntAttribute::kTableColumnIndex:
         base::StrAppend(&result, {" column_index=", value});
         break;
-      case ax::mojom::IntAttribute::kTableHeaderId:
+      case ax::mojom::IntAttribute::kTableHeaderIdDeprecated:
         base::StrAppend(&result, {" header_id=", value});
         break;
       case ax::mojom::IntAttribute::kTableRowHeaderId:
@@ -1536,7 +1567,7 @@ std::string AXNodeData::ToString(bool verbose) const {
       case ax::mojom::StringAttribute::kAriaValueText:
         base::StrAppend(&result, {" aria_valuetext=", value});
         break;
-      case ax::mojom::StringAttribute::kVirtualContent:
+      case ax::mojom::StringAttribute::kVirtualContentDeprecated:
         base::StrAppend(&result, {" virtual_content=", value});
         break;
       case ax::mojom::StringAttribute::kClassName:
@@ -1604,7 +1635,7 @@ std::string AXNodeData::ToString(bool verbose) const {
       case ax::mojom::BoolAttribute::kContainerLiveBusy:
         base::StrAppend(&result, {" container_busy=", value});
         break;
-      case ax::mojom::BoolAttribute::kUpdateLocationOnly:
+      case ax::mojom::BoolAttribute::kUpdateLocationOnlyDeprecated:
         base::StrAppend(&result, {" update_location_only=", value});
         break;
       case ax::mojom::BoolAttribute::kCanvasHasFallback:

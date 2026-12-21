@@ -14,9 +14,7 @@
 #include <vector>
 
 #include "base/android/content_uri_utils.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -73,6 +71,9 @@
 #include "components/blocked_content/popup_tracker.h"
 #include "components/browser_ui/util/android/url_constants.h"
 #include "components/content_settings/browser/page_specific_content_settings.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/external_intents/android/external_intents_features.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
@@ -115,6 +116,7 @@
 #include "third_party/blink/public/mojom/picture_in_picture/picture_in_picture.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkRect.h"
 #include "third_party/skia/include/core/SkRegion.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
@@ -126,6 +128,7 @@
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "url/android/gurl_android.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
 #if BUILDFLAG(ENABLE_PAINT_PREVIEW)
@@ -135,11 +138,10 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/android/chrome_jni_headers/TabWebContentsDelegateAndroidImpl_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 using blink::mojom::FileChooserParams;
 using content::WebContents;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace {
 
@@ -186,6 +188,23 @@ void ShowFramebustBlockMessageInternal(
       HostContentSettingsMapFactory::GetForProfile(
           web_contents->GetBrowserContext()),
       base::NullCallback());
+}
+
+// Returns whether an active actor task should redirect a new-tab navigation
+// from `rfh` into the same tab.
+bool ShouldForceSameTabForActor(content::RenderFrameHost* rfh) {
+  if (!rfh || !actor::HasActorTaskPreventingNewWebContents(rfh)) {
+    return false;
+  }
+
+  // If the initiating frame is sandboxed and restricted from top-level
+  // navigation, we cannot force a same-tab redirection as it would violate the
+  // sandbox. Instead, allow the browser to safely open a new popup/tab (since
+  // kPopups is allowed).
+  if (rfh->IsSandboxed(network::mojom::WebSandboxFlags::kTopNavigation)) {
+    return false;
+  }
+  return true;
 }
 
 constexpr char kPdfPageUrlPrefix[] = "chrome-native://pdf/link?url=";
@@ -367,7 +386,7 @@ namespace android {
 
 TabWebContentsDelegateAndroid::TabWebContentsDelegateAndroid(
     JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& obj,
+    jni_zero::JavaRef<jobject> obj,
     content::WebContents* web_contents)
     : WebContentsDelegateAndroid(env, obj),
       content::WebContentsObserver(web_contents) {
@@ -446,7 +465,7 @@ void TabWebContentsDelegateAndroid::BeforeUnloadFired(
   // method returns, in
   // RenderFrameHostImpl::ProcessBeforeUnloadCompletedFromFrame and in
   // RenderFrameHostManager::BeforeUnloadCompleted.
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return;
@@ -520,7 +539,7 @@ void TabWebContentsDelegateAndroid::FindMatchRectsReply(
     int version,
     const std::vector<gfx::RectF>& rects,
     const gfx::RectF& active_rect) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return;
@@ -539,21 +558,12 @@ bool TabWebContentsDelegateAndroid::IsWebContentsCreationOverridden(
     const GURL& opener_url,
     const std::string& frame_name,
     const GURL& target_url) {
-  if (actor::HasActorTaskPreventingNewWebContents(opener)) {
+  if (ShouldForceSameTabForActor(opener)) {
     // If an ExecutionEngine is acting on the opener, prevent it from creating a
     // new WebContents. We'll instead force the navigation to happen in the same
     // tab. Note, we do this even if the task isn't active (e.g. paused) so that
     // a user action on behalf of the actor has the same behavior since the
     // resumed task will still be fixed to the tab.
-
-    // However, if the opener is sandboxed and restricted from top-level
-    // navigation, we cannot force a same-tab redirection as it would violate
-    // the sandbox. Instead, we decline to override creation, allowing the
-    // browser to safely open a new popup window (since kPopups is allowed).
-    if (opener &&
-        opener->IsSandboxed(network::mojom::WebSandboxFlags::kTopNavigation)) {
-      return false;
-    }
     return true;
   }
 
@@ -575,7 +585,7 @@ content::WebContents* TabWebContentsDelegateAndroid::CreateCustomWebContents(
     const blink::mojom::WindowFeatures& window_features,
     const content::StoragePartitionConfig& partition_config,
     content::SessionStorageNamespaceHandle* session_storage_namespace) {
-  if (actor::HasActorTaskPreventingNewWebContents(opener)) {
+  if (ShouldForceSameTabForActor(opener)) {
     // If an ExecutionEngine is acting on the opener, we force the navigation
     // to happen in the same tab.
     content::NavigationController::LoadURLParams params(target_url);
@@ -644,7 +654,7 @@ bool TabWebContentsDelegateAndroid::CheckMediaAccessPermission(
 }
 
 void TabWebContentsDelegateAndroid::SetOverlayMode(bool use_overlay_mode) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return;
@@ -700,6 +710,26 @@ WebContents* TabWebContentsDelegateAndroid::OpenURLFromTab(
     }
   }
 
+  if (disposition != ui::mojom::WindowOpenDisposition::kCurrentTab &&
+      params.is_renderer_initiated) {
+    // Do not fall back to `source->GetPrimaryMainFrame()`: a detached or
+    // unknown subframe must not bypass `kTopNavigation` sandboxing.
+    content::RenderFrameHost* source_rfh = content::RenderFrameHost::FromID(
+        params.source_render_process_id, params.source_render_frame_id);
+    if (ShouldForceSameTabForActor(source_rfh)) {
+      content::OpenURLParams updated_params(params);
+      updated_params.disposition =
+          ui::mojom::WindowOpenDisposition::kCurrentTab;
+      // Clear `frame_tree_node_id` so a subframe navigation redirects the main
+      // tab, matching `CreateCustomWebContents`, and ensure it pushes a new
+      // history entry rather than replacing the current one.
+      updated_params.frame_tree_node_id = content::FrameTreeNodeId();
+      updated_params.should_replace_current_entry = false;
+      return WebContentsDelegateAndroid::OpenURLFromTab(
+          source, updated_params, std::move(navigation_handle_callback));
+    }
+  }
+
   if (disposition == ui::mojom::WindowOpenDisposition::kCurrentTab) {
     // Ask the parent to handle in-place opening.
     return WebContentsDelegateAndroid::OpenURLFromTab(
@@ -712,7 +742,7 @@ WebContents* TabWebContentsDelegateAndroid::OpenURLFromTab(
 }
 
 bool TabWebContentsDelegateAndroid::ShouldResumeRequestsForCreatedWindow() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return true;
@@ -720,6 +750,32 @@ bool TabWebContentsDelegateAndroid::ShouldResumeRequestsForCreatedWindow() {
 
   return Java_TabWebContentsDelegateAndroidImpl_shouldResumeRequestsForCreatedWindow(
       env, obj);
+}
+
+bool TabWebContentsDelegateAndroid::ShouldAllowRunningInsecureContent(
+    content::WebContents* web_contents,
+    bool allowed_per_prefs,
+    const url::Origin& origin,
+    const GURL& resource_url) {
+  if (allowed_per_prefs) {
+    return true;
+  }
+  if (!web_contents) {
+    return false;
+  }
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents->GetBrowserContext());
+  if (!profile) {
+    return false;
+  }
+  HostContentSettingsMap* content_settings =
+      HostContentSettingsMapFactory::GetForProfile(profile);
+  if (!content_settings) {
+    return false;
+  }
+  return content_settings->GetContentSetting(
+             web_contents->GetLastCommittedURL(), GURL(),
+             ContentSettingsType::MIXEDSCRIPT) == CONTENT_SETTING_ALLOW;
 }
 
 WebContents* TabWebContentsDelegateAndroid::AddNewContents(
@@ -910,7 +966,7 @@ void TabWebContentsDelegateAndroid::CapturePaintPreviewOfSubframe(
 
 void TabWebContentsDelegateAndroid::OnFindResultAvailable(
     WebContents* web_contents) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return;
@@ -946,7 +1002,7 @@ void TabWebContentsDelegateAndroid::DidReceiveFindReply(
 
 bool TabWebContentsDelegateAndroid::ShouldEnableEmbeddedMediaExperience()
     const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -957,7 +1013,7 @@ bool TabWebContentsDelegateAndroid::ShouldEnableEmbeddedMediaExperience()
 
 bool TabWebContentsDelegateAndroid::IsDocumentPictureInPictureBlockedBySystem()
     const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -968,7 +1024,7 @@ bool TabWebContentsDelegateAndroid::IsDocumentPictureInPictureBlockedBySystem()
 }
 
 bool TabWebContentsDelegateAndroid::IsPictureInPictureEnabled() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -978,7 +1034,7 @@ bool TabWebContentsDelegateAndroid::IsPictureInPictureEnabled() const {
 }
 
 bool TabWebContentsDelegateAndroid::CanShowAppBanners() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -987,7 +1043,7 @@ bool TabWebContentsDelegateAndroid::CanShowAppBanners() const {
 }
 
 const GURL TabWebContentsDelegateAndroid::GetManifestScope() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return GURL();
@@ -997,7 +1053,7 @@ const GURL TabWebContentsDelegateAndroid::GetManifestScope() const {
 }
 
 bool TabWebContentsDelegateAndroid::IsCustomTab() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -1007,7 +1063,7 @@ bool TabWebContentsDelegateAndroid::IsCustomTab() const {
 
 bool TabWebContentsDelegateAndroid::IsInstalledWebappDelegateGeolocation()
     const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;
@@ -1017,7 +1073,7 @@ bool TabWebContentsDelegateAndroid::IsInstalledWebappDelegateGeolocation()
 }
 
 bool TabWebContentsDelegateAndroid::IsModalContextMenu() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return true;
@@ -1026,7 +1082,7 @@ bool TabWebContentsDelegateAndroid::IsModalContextMenu() const {
 }
 
 bool TabWebContentsDelegateAndroid::IsDynamicSafeAreaInsetsEnabled() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaDelegate(env);
   if (obj.is_null()) {
     return false;

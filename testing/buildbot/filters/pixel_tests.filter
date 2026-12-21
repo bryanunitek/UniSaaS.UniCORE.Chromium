@@ -10,6 +10,7 @@ AccessCodeCastDialogBrowserTest.*
 AccountSettingsPagePixelBrowserTest.*
 AccountSwitchingBubbleUIPixelTest.*
 AccountSwitchingConfirmationBubbleUIPixelTest.*
+AccountSwitchingSwitchBackConfirmationDialogUIPixelTest.*
 ActorUiDomNodeGeometryBrowserTest.*
 ActorUiHandoffButtonControllerPixelTest.*
 *AutofillAiLocalSaveNotificationViewBrowsertest.*
@@ -50,6 +51,7 @@ CryptoModulePasswordDialogTest.*
 *DataControlsDialogUiTest.*
 DashboardKombuchaInteractiveUITest.*
 DeepScanningFailureModalDialogTest.*
+DefaultBrowserModalWin10PixelTest.*
 DiscountBubbleViewBrowserTest.*
 DiceMigrationServicePixelBrowserTest.*
 *DiceWebSigninInterceptionBubblePixelTest.InvokeUi_*
@@ -156,9 +158,9 @@ ProfileTypeChoiceUIPixelTest.*
 PromptForScanningModalDialogTest.*
 QrCodeGeneratorServicePixelTest.*
 QuietPromptInteractiveUITest.*
-RecentActivityBubbleDialogViewInteractiveUiTest.*
 RelaunchRecommendedBubbleViewDialogTest.*
 RelaunchRequiredDialogViewDialogTest.*
+RemoteActorManualEntryDialogBrowserTest.InvokeUi_*
 ReopenTabPromoControllerDialogBrowserTest.*
 ReportUnsafeSiteDialogInteractiveUiTest.ExcludeScreenshotPixelTest
 SafetyTipPageInfoBubbleViewDialogTest.*
@@ -173,7 +175,6 @@ SendTabToSelfReceivingUiHandlerInteractiveUiTest.*
 SessionCrashedBubbleViewTest.*
 SettingsOverriddenExplicitChoiceDialogInteractiveUiTest.*
 *SharedPasswordsNotificationBubbleInteractiveUiTest.*
-SharedTabGroupInteractiveUiTest.SharedTabGroupIn*
 SingleBookmarkUploadDialogPixelTest.InvokeUi
 SearchAIModeSignInPromoViewPixelTest.*
 *SkillsPageScreenshotInteractiveUITest.*

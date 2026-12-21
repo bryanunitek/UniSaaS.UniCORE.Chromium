@@ -14,8 +14,8 @@
 #include "build/build_config.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
+#include "components/origin_matcher/android/jni/OriginMatcher_shared_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace url {
@@ -94,23 +94,15 @@ class OriginMatcher {
   RuleSet rules_;
 };
 
-#if BUILDFLAG(IS_ANDROID)
-OriginMatcher ToNativeOriginMatcher(JNIEnv* env,
-                                    const jni_zero::JavaRef<jobject>& jobject);
-#endif  // BUILDFLAG(IS_ANDROID)
-
 }  // namespace origin_matcher
 
 #if BUILDFLAG(IS_ANDROID)
 namespace jni_zero {
 template <>
-inline origin_matcher::OriginMatcher FromJniType(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& obj) {
-  // This creates a copy of the OriginMatcher in native because the Java object
-  // needs to manage the lifetime of the native instance.
-  return origin_matcher::ToNativeOriginMatcher(env, obj);
-}
+struct FromJniTrait<origin_matcher::OriginMatcher, JOriginMatcher> {
+  static origin_matcher::OriginMatcher Convert(JNIEnv* env,
+                                               JavaRef<JOriginMatcher> obj);
+};
 }  // namespace jni_zero
 #endif  // BUILDFLAG(IS_ANDROID)
 

@@ -65,6 +65,8 @@ class AndroidAutofillProvider : public AutofillProvider,
 
   static constexpr char kPrefillRequestStateUma[] =
       "Autofill.WebView.PrefillRequestState";
+  static constexpr char kCertificateErrorOnSessionStartUma[] =
+      "Autofill.AndroidAutofill.CertificateErrorOnSessionStart";
 
   static void CreateForWebContents(content::WebContents* web_contents);
 
@@ -76,9 +78,8 @@ class AndroidAutofillProvider : public AutofillProvider,
   ~AndroidAutofillProvider() override;
 
   // Attach this detached object to `jcaller`.
-  void AttachToJavaAutofillProvider(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jcaller);
+  void AttachToJavaAutofillProvider(JNIEnv* env,
+                                    jni_zero::JavaRef<jobject> jcaller);
 
   // AutofillProvider:
   void OnAskForValuesToFill(
@@ -90,9 +91,6 @@ class AndroidAutofillProvider : public AutofillProvider,
                                const FormData& form,
                                const FormFieldData& field,
                                const base::TimeTicks timestamp) override;
-  void OnTextFieldDidScroll(AndroidAutofillManager* manager,
-                            const FormData& form,
-                            const FormFieldData& field) override;
   void OnSelectControlSelectionChanged(AndroidAutofillManager* manager,
                                        const FormData& form,
                                        const FormFieldData& field) override;
@@ -125,7 +123,7 @@ class AndroidAutofillProvider : public AutofillProvider,
   // AndroidAutofillProviderBridge::Delegate:
   void OnAutofillAvailable() override;
   void OnAcceptDatalistSuggestion(const std::u16string& value) override;
-  void SetAnchorViewRect(const base::android::JavaRef<jobject>& anchor,
+  void SetAnchorViewRect(jni_zero::JavaRef<jobject> anchor,
                          const gfx::RectF& bounds) override;
   void OnShowBottomSheetResult(bool is_shown,
                                bool provided_autofill_structure) override;
@@ -397,6 +395,11 @@ class AndroidAutofillProvider : public AutofillProvider,
   static constexpr SessionId kMaximumSessionId = SessionId(0xffff);
   // The last assigned session id.
   std::optional<SessionId> last_session_id_;
+
+  // The last form for which `StartNewSession()` was called. Used to record
+  // `kCertificateErrorOnSessionStartUma` once per form. Form ids are unique
+  // across documents, so this does not need to be reset on navigation.
+  std::optional<FormGlobalId> last_form_with_session_start_attempt_;
 
   // The bridge for C++ <-> Java communication.
   std::unique_ptr<AndroidAutofillProviderBridge> bridge_;

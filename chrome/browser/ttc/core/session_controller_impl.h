@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_TTC_CORE_SESSION_CONTROLLER_IMPL_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/check_deref.h"
@@ -32,7 +33,9 @@
 #include "chrome/browser/ttc/core/transcript_tracker.h"
 #include "chrome/browser/ttc/core/ttc_page_context_monitor.h"
 #include "chrome/browser/ttc/core/voice_focused_contents_tracker.h"
+#include "chrome/browser/ttc/core/warning_codes.h"
 #include "components/actor/core/task_id.h"
+#include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/ttc/app/public/conversation.h"
 
 namespace content {
@@ -47,6 +50,7 @@ class PointF;
 
 namespace ttc {
 
+class AudioDuckingController;
 class PointerInputObserver;
 class PointerSnapshotCache;
 class PointerTracker;
@@ -63,6 +67,17 @@ class SessionControllerImpl : public SessionController,
                               public SessionViewDelegate,
                               public VoiceFocusedContentsTracker::Observer {
  public:
+  struct CachedPageContext {
+    CachedPageContext(base::WeakPtr<content::Page> page,
+                      optimization_guide::proto::AnnotatedPageContent apc);
+    ~CachedPageContext();
+    CachedPageContext(CachedPageContext&&) noexcept;
+    CachedPageContext& operator=(CachedPageContext&&) noexcept;
+
+    base::WeakPtr<content::Page> page;
+    optimization_guide::proto::AnnotatedPageContent apc;
+  };
+
   explicit SessionControllerImpl(
       TtcKeyedService& service,
       std::unique_ptr<AudioController> audio_controller = nullptr);
@@ -111,6 +126,17 @@ class SessionControllerImpl : public SessionController,
   void OnVoiceFocusedContentsChanged(
       content::WebContents* web_contents) override;
 
+  // Returns the last AnnotatedPageContent sent to the model along with the
+  // primary page it came from, or null if none is cached.
+  const CachedPageContext* cached_page_context() const {
+    return cached_page_context_ && cached_page_context_->page
+               ? &*cached_page_context_
+               : nullptr;
+  }
+  void SetCachedPageContextForTesting(
+      content::Page& page,
+      optimization_guide::proto::AnnotatedPageContent apc);
+
   actor::TaskId GetActorTaskId() const;
 
   // Replaces the session's actor task if it was stopped outside of the
@@ -140,7 +166,7 @@ class SessionControllerImpl : public SessionController,
   // Snapshots of where the user pointed as they spoke, for their current
   // request: like `user_turn_start()`, they carry over when the user interrupts
   // the model, and are dropped once the model has finished a turn. Null unless
-  // actor::kActorGetPointerTool and its speech_capture param are enabled.
+  // actor::kActorGetPointerTool is enabled.
   PointerSnapshotCache* pointer_snapshot_cache() {
     return pointer_snapshot_cache_.get();
   }
@@ -157,6 +183,9 @@ class SessionControllerImpl : public SessionController,
   base::TimeTicks user_turn_start() const { return user_turn_start_; }
 
  private:
+  // Clears the cached page context and notifies the conversation.
+  void OnPageContextInvalidated();
+
   // Sends the context `result` fetched for `page`, the primary page of the
   // voice-focused contents, to the conversation.
   void OnPageContextFetched(content::Page& page, PageContextResult result);
@@ -166,7 +195,7 @@ class SessionControllerImpl : public SessionController,
   void OnInactivityTimeout();
   void OnSessionEndConditionDetected(
       SessionEndConditionDetector::Reason reason);
-  void NotifySpeakerVolumeWarning(SpeakerVolumeWarning warning);
+  void NotifyWarning(WarningCode warning);
 
   // Notifies observers of the tool call completion and returns the response to
   // forward it to the chained callback.
@@ -176,6 +205,7 @@ class SessionControllerImpl : public SessionController,
   // Passes the transcripts of the current exchange on to observers.
   void NotifyTranscriptsUpdated();
   void MaybeStartSpeechMonitor();
+  void UpdateAudioDucking();
 
   // Called when `pointer_snapshot_cache_` starts the capture for a word that
   // was spoken with the pointer at `point`.
@@ -207,6 +237,10 @@ class SessionControllerImpl : public SessionController,
   // `actor_task_holder_`, which it asks for the session's actor task.
   std::unique_ptr<TtcToolCallTracer> tool_call_tracer_;
 #endif  // BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+  // Last APC sent to the model and the primary page it came from. Cleared
+  // whenever page context is invalidated, restricted, or fails to fetch.
+  std::optional<CachedPageContext> cached_page_context_;
+
   ToolController tool_controller_;
 
   // Both null unless actor::kActorGetPointerTool is enabled; the observer also
@@ -257,6 +291,8 @@ class SessionControllerImpl : public SessionController,
   // Never null. Declared after `hotl_manager_` and `observers_` so it
   // destructs first and detaches its `HotlObserver` observation automatically.
   std::unique_ptr<SessionView> session_view_;
+
+  std::unique_ptr<AudioDuckingController> audio_ducking_controller_;
 
   base::WeakPtrFactory<SessionControllerImpl> weak_ptr_factory_{this};
 };

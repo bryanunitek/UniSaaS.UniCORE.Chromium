@@ -12,6 +12,7 @@ enum class TabMutedReason {
   kAudioIndicator,        // Mute toggled via tab-strip audio icon.
   kContentSetting,        // The sound content setting was set to BLOCK.
   kContentSettingChrome,  // Mute toggled on chrome:// URL.
+  kAppleScript,           // Mute state changed via AppleScript.
 };
 
 // Source of the call to CloseTab().
@@ -162,4 +163,40 @@ enum class TabGroupFocusExitReason {
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/enums.xml:TabGroupFocusExitReason)
 
+// Reasons for placing a freezing vote on a tab.
+enum class FreezingVoteReason {
+  // For the tabs inside a collapsed tab group.
+  kCollapsedGroup,
+
+  // For the unpinned tabs outside a focused tab group.
+  kFocusedGroup,
+};
+
+namespace tabs {
+
+// Source-agnostic agent activity state for a tab in the tab strip.
+// Task-done tabs return to kNone.
+enum class AgentActivityState {
+  kNone = 0,
+  kViewing = 1,
+  kWorking = 2,
+  kPaused = 3,
+};
+
+// Visual status badge for a tab being acted on by an agent.
+enum class AgentIndicatorState {
+  kNone = 0,
+  kWorking = 1,
+  kNeedsAttention = 2,
+  kDone = 3,
+};
+
+// Placement style for the per-tab agent indicator.
+enum class AgentTabIndicatorStyle {
+  kRightOfTab = 0,
+  kLeftOfFavicon = 1,
+  kAroundFavicon = 2,
+  kAroundTab = 3,
+};
+}  // namespace tabs
 #endif  // CHROME_BROWSER_UI_TABS_TAB_ENUMS_H_

@@ -5,9 +5,8 @@
 #ifndef CONTENT_PUBLIC_BROWSER_ANDROID_MESSAGE_PAYLOAD_H_
 #define CONTENT_PUBLIC_BROWSER_ANDROID_MESSAGE_PAYLOAD_H_
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "content/common/content_export.h"
+#include "content/public/android/content_public_browser_jni/MessagePayload_shared_jni.h"
 #include "content/public/browser/android/message_payload_type.h"
 #include "third_party/blink/public/common/messaging/string_message_codec.h"
 #include "third_party/blink/public/common/messaging/transferable_message.h"
@@ -21,12 +20,12 @@ namespace content::android {
 
 // Construct Java `org.chromium.content_public.browser.MessagePayload` from
 // `blink::WebMessagePayload`.
-CONTENT_EXPORT base::android::ScopedJavaLocalRef<jobject>
+CONTENT_EXPORT jni_zero::ScopedJavaLocalRef<jobject>
 ConvertWebMessagePayloadToJava(const blink::WebMessagePayload& payload);
 
 CONTENT_EXPORT blink::WebMessagePayload ConvertToWebMessagePayloadFromJava(
-    const base::android::ScopedJavaLocalRef<
-        jobject>& /* org.chromium.content_public.browser.MessagePayload */);
+    jni_zero::JavaRef<
+        jobject> /* org.chromium.content_public.browser.MessagePayload */);
 
 }  // namespace content::android
 
@@ -34,11 +33,12 @@ CONTENT_EXPORT blink::WebMessagePayload ConvertToWebMessagePayloadFromJava(
 namespace jni_zero {
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<blink::WebMessagePayload>(
-    JNIEnv* env,
-    const blink::WebMessagePayload& payload) {
-  return content::android::ConvertWebMessagePayloadToJava(payload);
-}
+struct ToJniTrait<JMessagePayload, blink::WebMessagePayload> {
+  static ScopedJavaLocalRef<JMessagePayload> Convert(
+      const blink::WebMessagePayload& payload) {
+    return content::android::ConvertWebMessagePayloadToJava(payload);
+  }
+};
 
 }  // namespace jni_zero
 

@@ -5,9 +5,10 @@
 import type {Module, ModulesElement, ModuleWrapperElement, NamedWidth} from 'chrome://new-tab-page/lazy_load.js';
 import {ModuleDescriptor, ModuleRegistry, SUPPORTED_MODULE_WIDTHS, WidgetPlatformProxy} from 'chrome://new-tab-page/lazy_load.js';
 import type {PageRemote, WidgetPlatformPageRemote} from 'chrome://new-tab-page/new_tab_page.js';
-import {newTabPageProxyFactory, PageHandlerRemote, WidgetPlatformPageHandlerRemote, widgetPlatformProxyFactory, WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
+import {getAnnouncerInstance, newTabPageProxyFactory, PageHandlerRemote, WidgetPlatformPageHandlerRemote, widgetPlatformProxyFactory, WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
 import {assert} from 'chrome://resources/js/assert.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
+import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {FakeMediaQueryList} from 'chrome://webui-test/fake_media_query_list.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
@@ -1376,6 +1377,10 @@ suite('NewTabPageModulesModulesV2Test', () => {
         waitToLoadModules: false,
         modulesReloadable: false,
       });
+      // TODO(crbug.com/592754522): Stub ariaNotify() so force-accessibility
+      // Linux builds (ATK < 2.50) do not hit a DCHECK in AXTree when layout
+      // changes occur between announcements.
+      getAnnouncerInstance().$.messages.ariaNotify = () => {};
     });
 
     async function createWidgetPlatformModulesElement(
@@ -1386,10 +1391,12 @@ suite('NewTabPageModulesModulesV2Test', () => {
       });
       moduleRegistry.setResultFor(
           'initializeWidgetPlatformModules',
-          enabledDescriptors.map(descriptor => ({
-                                   descriptor,
-                                   elements: [createElement()],
-                                 })));
+          enabledDescriptors.map(descriptor => {
+            return {
+              descriptor,
+              elements: [createElement()],
+            };
+          }));
 
       const modulesElement = document.createElement('ntp-modules');
       document.body.style.width = `${SAMPLE_SCREEN_WIDTH}px`;
@@ -1397,16 +1404,20 @@ suite('NewTabPageModulesModulesV2Test', () => {
       widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
         activePresetId: 'productivity',
         layout: [
-          ...enabledDescriptors.map(d => ({
-                                      moduleId: d.id,
-                                      size: {colSpan: 1, rowSpan: 1},
-                                      enabled: true,
-                                    })),
-          ...disabledDescriptors.map(d => ({
-                                       moduleId: d.id,
-                                       size: {colSpan: 1, rowSpan: 1},
-                                       enabled: false,
-                                     })),
+          ...enabledDescriptors.map(d => {
+            return {
+              moduleId: d.id,
+              size: {colSpan: 1, rowSpan: 1},
+              enabled: true,
+            };
+          }),
+          ...disabledDescriptors.map(d => {
+            return {
+              moduleId: d.id,
+              size: {colSpan: 1, rowSpan: 1},
+              enabled: false,
+            };
+          }),
         ],
         previewing: false,
         browseWidgetsDismissed: false,
@@ -1515,7 +1526,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           ['bar', 'foo'], items.map(item => item.dataset['moduleId']));
       assertEquals(1, widgetPlatformHandler.getCallCount('setWidgetPosition'));
       assertDeepEquals(
-          ['bar', 'foo'], widgetPlatformHandler.getArgs('setWidgetPosition')[0]);
+          ['bar', 'foo'],
+          widgetPlatformHandler.getArgs('setWidgetPosition')[0]);
 
       // Act: move `bar` to the end (`insertBeforeModuleId` should be null).
       grid.fire(
@@ -1554,6 +1566,42 @@ suite('NewTabPageModulesModulesV2Test', () => {
           ['foo', {colSpan: 2, rowSpan: 3}],
           widgetPlatformHandler.getArgs('setWidgetSize')[0]);
     });
+
+    test(
+        'persists widget size when resized from module header menu',
+        async () => {
+          // Arrange.
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const modulesElement = await createWidgetPlatformModulesElement(
+              /*enabledDescriptors=*/[fooDescriptor]);
+          const grid =
+              modulesElement.shadowRoot.querySelector('ntp-widget-platform');
+          assertTrue(!!grid);
+          const wrapper = grid.shadowRoot.querySelector('ntp-module-wrapper');
+          assertTrue(!!wrapper);
+
+          const header = document.createElement('ntp-module-header');
+          header.headerText = 'Foo';
+          wrapper.module!.element.appendChild(header);
+          await microtasksFinished();
+
+          // Act.
+          header.$.menuButton.click();
+          await microtasksFinished();
+          const button2x2 = header.shadowRoot.querySelector<HTMLButtonElement>(
+              'button.size-option[data-col-span="2"][data-row-span="2"]');
+          assertTrue(!!button2x2);
+          button2x2.click();
+          await microtasksFinished();
+
+          // Assert.
+          assertEquals(2, wrapper.colSpan);
+          assertEquals(2, wrapper.rowSpan);
+          assertEquals(1, widgetPlatformHandler.getCallCount('setWidgetSize'));
+          assertDeepEquals(
+              ['foo', {colSpan: 2, rowSpan: 2}],
+              widgetPlatformHandler.getArgs('setWidgetSize')[0]);
+        });
 
     test(
         'loads enabled modules in widgetPlatformState layout order without ' +
@@ -1600,8 +1648,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           const grid =
               modulesElement.shadowRoot.querySelector('ntp-widget-platform');
           assertTrue(!!grid);
-          const wrappers = Array.from(
-              grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          const wrappers =
+              Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
                   'ntp-module-wrapper'));
           assertEquals(2, wrappers.length);
           assertEquals('bar', wrappers[0]!.module!.descriptor.id);
@@ -1612,9 +1660,11 @@ suite('NewTabPageModulesModulesV2Test', () => {
           assertEquals(1, wrappers[1]!.rowSpan);
           assertTrue(modulesElement.modulesShownToUser);
           assertEquals(
-              1, metrics.count('NewTabPage.Modules.EnabledOnNTPLoad.bar', true));
+              1,
+              metrics.count('NewTabPage.Modules.EnabledOnNTPLoad.bar', true));
           assertEquals(
-              1, metrics.count('NewTabPage.Modules.EnabledOnNTPLoad.foo', true));
+              1,
+              metrics.count('NewTabPage.Modules.EnabledOnNTPLoad.foo', true));
           assertEquals(
               1,
               metrics.count('NewTabPage.Modules.EnabledOnNTPLoad.baz', false));
@@ -1645,8 +1695,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           await widgetPlatformCallbackRouterRemote.$.flushForTesting();
           await microtasksFinished();
 
-          let wrappers = Array.from(
-              grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          let wrappers =
+              Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
                   'ntp-module-wrapper'));
           assertDeepEquals(['bar'], wrappers.map(w => w.module!.descriptor.id));
 
@@ -1663,8 +1713,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           await widgetPlatformCallbackRouterRemote.$.flushForTesting();
           await microtasksFinished();
 
-          wrappers = Array.from(
-              grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          wrappers =
+              Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
                   'ntp-module-wrapper'));
           assertDeepEquals(
               ['bar', 'foo'], wrappers.map(w => w.module!.descriptor.id));
@@ -1685,8 +1735,8 @@ suite('NewTabPageModulesModulesV2Test', () => {
           await widgetPlatformCallbackRouterRemote.$.flushForTesting();
           await microtasksFinished();
 
-          wrappers = Array.from(
-              grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          wrappers =
+              Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
                   'ntp-module-wrapper'));
           assertEquals(fooWrapper, wrappers[1]);
           assertEquals(3, wrappers[1]!.colSpan);
@@ -1702,11 +1752,265 @@ suite('NewTabPageModulesModulesV2Test', () => {
           await widgetPlatformCallbackRouterRemote.$.flushForTesting();
           await microtasksFinished();
 
-          wrappers = Array.from(
-              grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          wrappers =
+              Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
                   'ntp-module-wrapper'));
           assertEquals(0, wrappers.length);
           assertFalse(modulesElement.modulesShownToUser);
+        });
+
+    async function pushWidgetPlatformState(
+        layout: Array<{
+          moduleId: string,
+          size?: {colSpan: number, rowSpan: number}, enabled: boolean,
+        }>,
+        options: {
+          activePresetId?: string,
+          previewing?: boolean,
+          browseWidgetsDismissed?: boolean,
+        } = {}) {
+      widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+        activePresetId: options.activePresetId ?? 'productivity',
+        layout: layout.map(item => {
+          return {
+            moduleId: item.moduleId,
+            size: item.size ?? {colSpan: 1, rowSpan: 1},
+            enabled: item.enabled,
+          };
+        }),
+        previewing: options.previewing ?? false,
+        browseWidgetsDismissed: options.browseWidgetsDismissed ?? false,
+      });
+      await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+      await microtasksFinished();
+    }
+
+    function getWidgetWrappers(modulesElement: ModulesElement):
+        ModuleWrapperElement[] {
+      const grid =
+          modulesElement.shadowRoot.querySelector('ntp-widget-platform');
+      assertTrue(!!grid);
+      return Array.from(grid.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+          'ntp-module-wrapper'));
+    }
+
+    test(
+        'dynamically loads module enabled after initial load with layout ' +
+            'order and spans',
+        async () => {
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const barDescriptor = new ModuleDescriptor('bar', initNullModule);
+          const modulesElement = await createWidgetPlatformModulesElement(
+              /*enabledDescriptors=*/[fooDescriptor],
+              /*disabledDescriptors=*/[barDescriptor]);
+
+          assertEquals(1, handler.getCallCount('onModulesLoadedWithData'));
+          assertDeepEquals(
+              ['foo'], handler.getArgs('onModulesLoadedWithData')[0]);
+
+          moduleRegistry.setResultMapperFor(
+              'initializeModuleById', (id: string) => {
+                assertEquals('bar', id);
+                return Promise.resolve({
+                  descriptor: barDescriptor,
+                  elements: [createElement()],
+                });
+              });
+
+          await pushWidgetPlatformState([
+            {moduleId: 'bar', size: {colSpan: 2, rowSpan: 2}, enabled: true},
+            {moduleId: 'foo', enabled: true},
+          ]);
+
+          assertEquals(1, moduleRegistry.getCallCount('initializeModuleById'));
+          const wrappers = getWidgetWrappers(modulesElement);
+          assertDeepEquals(
+              ['bar', 'foo'], wrappers.map(w => w.module!.descriptor.id));
+          assertEquals(2, wrappers[0]!.colSpan);
+          assertEquals(2, wrappers[0]!.rowSpan);
+          assertEquals(1, wrappers[1]!.colSpan);
+          assertEquals(1, wrappers[1]!.rowSpan);
+          assertEquals(2, handler.getCallCount('onModulesLoadedWithData'));
+          assertDeepEquals(
+              ['bar'], handler.getArgs('onModulesLoadedWithData')[1]);
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedModulesCount', 2));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.bar', 'foo'));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.foo', 'bar'));
+        });
+
+    test(
+        'loads multiple modules in parallel on preset switch and commits as ' +
+            'a single batch',
+        async () => {
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const barDescriptor = new ModuleDescriptor('bar', initNullModule);
+          handler.setResultFor('getModulesIdNames', {
+            data: [fooDescriptor, barDescriptor],
+          });
+          moduleRegistry.setResultFor('initializeWidgetPlatformModules', []);
+
+          const modulesElement = document.createElement('ntp-modules');
+          document.body.style.width = `${SAMPLE_SCREEN_WIDTH}px`;
+          document.body.appendChild(modulesElement);
+          await pushWidgetPlatformState([], {activePresetId: 'classic'});
+          await moduleRegistry.whenCalled('initializeWidgetPlatformModules');
+          await microtasksFinished();
+
+          assertFalse(modulesElement.modulesShownToUser);
+          assertEquals(0, handler.getCallCount('onModulesLoadedWithData'));
+
+          const fooResolver = new PromiseResolver<Module|null>();
+          const barResolver = new PromiseResolver<Module|null>();
+          moduleRegistry.setResultMapperFor(
+              'initializeModuleById', (id: string) => {
+                if (id === 'foo') {
+                  return fooResolver.promise;
+                }
+                if (id === 'bar') {
+                  return barResolver.promise;
+                }
+                return Promise.resolve(null);
+              });
+
+          await pushWidgetPlatformState(
+              [
+                {
+                  moduleId: 'bar',
+                  size: {colSpan: 2, rowSpan: 1},
+                  enabled: true,
+                },
+                {
+                  moduleId: 'foo',
+                  size: {colSpan: 1, rowSpan: 2},
+                  enabled: true,
+                },
+              ],
+              {previewing: true});
+
+          // Both initializations start in parallel before either resolves.
+          assertEquals(2, moduleRegistry.getCallCount('initializeModuleById'));
+          assertDeepEquals(
+              ['bar', 'foo'],
+              moduleRegistry.getArgs('initializeModuleById').map(a => a[0]));
+          assertEquals(0, getWidgetWrappers(modulesElement).length);
+          assertFalse(modulesElement.modulesShownToUser);
+
+          // Resolving only the first module does not insert yet.
+          fooResolver.resolve({
+            descriptor: fooDescriptor,
+            elements: [createElement()],
+          });
+          await microtasksFinished();
+          assertEquals(0, getWidgetWrappers(modulesElement).length);
+          assertFalse(modulesElement.modulesShownToUser);
+          assertEquals(0, handler.getCallCount('onModulesLoadedWithData'));
+
+          // Resolving the second commits the batch in layout order.
+          barResolver.resolve({
+            descriptor: barDescriptor,
+            elements: [createElement()],
+          });
+          await microtasksFinished();
+
+          const wrappers = getWidgetWrappers(modulesElement);
+          assertDeepEquals(
+              ['bar', 'foo'], wrappers.map(w => w.module!.descriptor.id));
+          assertEquals(2, wrappers[0]!.colSpan);
+          assertEquals(1, wrappers[0]!.rowSpan);
+          assertEquals(1, wrappers[1]!.colSpan);
+          assertEquals(2, wrappers[1]!.rowSpan);
+          assertTrue(modulesElement.modulesShownToUser);
+          assertEquals(1, handler.getCallCount('onModulesLoadedWithData'));
+          assertDeepEquals(
+              ['bar', 'foo'], handler.getArgs('onModulesLoadedWithData')[0]);
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedModulesCount', 2));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.bar', 'foo'));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.foo', 'bar'));
+        });
+
+    test(
+        'reload metrics count only visible modules and exclude disabled ones',
+        async () => {
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const barDescriptor = new ModuleDescriptor('bar', initNullModule);
+          const bazDescriptor = new ModuleDescriptor('baz', initNullModule);
+          const modulesElement = await createWidgetPlatformModulesElement(
+              /*enabledDescriptors=*/[fooDescriptor, barDescriptor],
+              /*disabledDescriptors=*/[bazDescriptor]);
+
+          moduleRegistry.setResultMapperFor(
+              'initializeModuleById', (id: string) => {
+                assertEquals('baz', id);
+                return Promise.resolve({
+                  descriptor: bazDescriptor,
+                  elements: [createElement()],
+                });
+              });
+
+          // Disable `foo` while enabling `baz`.
+          await pushWidgetPlatformState([
+            {moduleId: 'foo', enabled: false},
+            {moduleId: 'bar', enabled: true},
+            {moduleId: 'baz', enabled: true},
+          ]);
+
+          assertDeepEquals(
+              ['bar', 'baz'],
+              getWidgetWrappers(modulesElement)
+                  .map(w => w.module!.descriptor.id));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedModulesCount', 2));
+          assertEquals(
+              0, metrics.count('NewTabPage.Modules.ReloadedModulesCount', 3));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.bar', 'baz'));
+          assertEquals(
+              1, metrics.count('NewTabPage.Modules.ReloadedWith.baz', 'bar'));
+          assertEquals(
+              0, metrics.count('NewTabPage.Modules.ReloadedWith.bar', 'foo'));
+          assertEquals(
+              0, metrics.count('NewTabPage.Modules.ReloadedWith.baz', 'foo'));
+          assertEquals(0, metrics.count('NewTabPage.Modules.ReloadedWith.foo'));
+        });
+
+    test(
+        'aborts cleanly if disconnected while dynamic load is in flight',
+        async () => {
+          const fooDescriptor = new ModuleDescriptor('foo', initNullModule);
+          const barDescriptor = new ModuleDescriptor('bar', initNullModule);
+          const modulesElement = await createWidgetPlatformModulesElement(
+              /*enabledDescriptors=*/[fooDescriptor],
+              /*disabledDescriptors=*/[barDescriptor]);
+
+          assertEquals(1, handler.getCallCount('onModulesLoadedWithData'));
+
+          const barResolver = new PromiseResolver<Module|null>();
+          moduleRegistry.setResultMapperFor(
+              'initializeModuleById', () => barResolver.promise);
+
+          await pushWidgetPlatformState([
+            {moduleId: 'foo', enabled: true},
+            {moduleId: 'bar', enabled: true},
+          ]);
+          assertEquals(1, moduleRegistry.getCallCount('initializeModuleById'));
+
+          modulesElement.remove();
+          barResolver.resolve({
+            descriptor: barDescriptor,
+            elements: [createElement()],
+          });
+          await microtasksFinished();
+
+          assertEquals(1, handler.getCallCount('onModulesLoadedWithData'));
+          assertEquals(
+              0, metrics.count('NewTabPage.Modules.ReloadedModulesCount'));
+          assertEquals(0, metrics.count('NewTabPage.Modules.ReloadedWith.bar'));
         });
   });
 
@@ -1778,15 +2082,15 @@ suite('NewTabPageModulesModulesV2Test', () => {
           modulesElement.appendChild(slotted);
           await microtasksFinished();
 
-          // SAMPLE_SCREEN_WIDTH (1080) - 96 = 984 -> breakpointCols = 3 ->
-          // 1 module takes 1 track (312px) and slotted spans remaining 2 cols:
-          // 2 * 312 + 8 = 632px.
+          // SAMPLE_SCREEN_WIDTH (1080) - 96 = 984 -> breakpointCols = 3.
+          // 1 module takes 1 track (312px) and the slotted element takes 1
+          // more track (312px) in the same row.
           assertTrue(modulesElement.modulesShownToUser);
           assertEquals(NARROW_WIDTH.name, moduleElement.getAttribute('format'));
           assertEquals(NARROW_WIDTH.value, moduleElement.clientWidth);
-          assertEquals(WIDE_WIDTH.name, slotted.getAttribute('format'));
-          assertEquals('span 2', slotted.style.gridColumn);
-          assertEquals(632, slotted.clientWidth);
+          assertEquals(NARROW_WIDTH.name, slotted.getAttribute('format'));
+          assertEquals('', slotted.style.gridColumn);
+          assertEquals(NARROW_WIDTH.value, slotted.clientWidth);
 
           slotted.remove();
           await microtasksFinished();

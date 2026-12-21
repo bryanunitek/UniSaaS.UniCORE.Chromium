@@ -92,6 +92,9 @@ CONTENT_EXPORT
 - (void)updateScreenProperties;
 // Indicate if the embedding WebContents is showing a web content context menu.
 - (void)setShowingContextMenu:(BOOL)showing;
+// Ends any active touchscreen touches with a touchcancel. For interruptions
+// that AppKit doesn't report, such as a nested menu loop or a navigation.
+- (void)cancelActiveDirectTouches;
 // Indicate if the native context menu should display "AutoFill" items.
 - (void)setSupportsAutoFill:(BOOL)supports;
 // Set the current TextInputManager::TextSelection from the renderer.
@@ -132,6 +135,10 @@ CONTENT_EXPORT
 - (void)processedGestureScrollEvent:(const blink::WebGestureEvent&)event
                            consumed:(BOOL)consumed;
 - (void)processedOverscroll:(const ui::DidOverscrollParams&)params;
+
+// Whether the responder delegate is handling a touchscreen scroll. If true, the
+// scroll should not scroll the page.
+- (BOOL)responderDelegateIsHandlingTouchscreenScroll;
 @end
 
 #endif  // CONTENT_APP_SHIM_REMOTE_COCOA_RENDER_WIDGET_HOST_VIEW_COCOA_H_

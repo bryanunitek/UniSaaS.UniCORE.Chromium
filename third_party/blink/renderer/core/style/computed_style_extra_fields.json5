@@ -535,7 +535,7 @@
     },
     // True for any ComputedStyle in the flat-tree subtree of an HTML canvas
     // element (excluding that <canvas> element itself, and crossing rendered
-    // LocalFrame boundaries).
+    // LocalFrame boundaries), including non-drawable and top-layer elements.
     {
       name: "IsInCanvasSubtree",
       inherited: true,
@@ -827,6 +827,14 @@
       field_group: "*",
       default_value: "false",
       invalidate: ["compositing", "has-transform"],
+    },
+    {
+      name: "HasCurrentNonAxisAlignedTransformAnimation",
+      field_template: "primitive",
+      type_name: "bool",
+      field_group: "*",
+      default_value: "false",
+      invalidate: ["compositing"],
     },
     {
       name: "HasCurrentFilterAnimation",

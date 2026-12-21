@@ -7,10 +7,15 @@
 #import <string_view>
 
 #import "base/metrics/histogram_functions.h"
+#import "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
+#import "components/autofill/core/browser/integrators/personal_context/personal_context_notice_tracker.h"
 #import "components/autofill/ios/browser/autofill_client_ios.h"
-#import "components/personal_context/first_run/personal_context_first_run_service.h"
+#import "components/autofill/ios/browser/autofill_suggestion_controller_ios.h"
+#import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_tab_helper.h"
+#import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
+#import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/web/public/web_state.h"
 
 namespace {
@@ -28,7 +33,15 @@ enum class PopupNoticeInteractions {
   kLinkButtonClicked = 3,
   kMaxValue = kLinkButtonClicked,
 };
-// LINT.ThenChange(tools/metrics/histograms/metadata/personal_context/enums.xml:PopupNoticeInteractions)
+// LINT.ThenChange(
+//     //tools/metrics/histograms/metadata/personal_context/enums.xml:PopupNoticeInteractions
+// )
+
+// Returns the `AutofillClientIOS` for `web_state`, or nullptr if unavailable.
+autofill::AutofillClientIOS* GetAutofillClient(web::WebState* web_state) {
+  return web_state ? autofill::AutofillClientIOS::FromWebState(web_state)
+                   : nullptr;
+}
 
 }  // namespace
 
@@ -39,25 +52,43 @@ enum class PopupNoticeInteractions {
   autofill::FormActivityParams _params;
   // Handler for dispatching Autofill commands.
   __weak id<AutofillCommands> _autofillHandler;
+  // Handler for dispatching Settings commands.
+  __weak id<SettingsCommands> _settingsHandler;
 }
 
 - (instancetype)initWithWebState:(base::WeakPtr<web::WebState>)webState
                           params:(const autofill::FormActivityParams&)params
-                 autofillHandler:(id<AutofillCommands>)autofillHandler {
+                 autofillHandler:(id<AutofillCommands>)autofillHandler
+                 settingsHandler:(id<SettingsCommands>)settingsHandler {
   self = [super init];
   if (self) {
     _webState = webState;
     _params = params;
     _autofillHandler = autofillHandler;
-    base::UmaHistogramEnumeration(kNoticeInteractionsHistogram,
-                                  PopupNoticeInteractions::kShown);
+    _settingsHandler = settingsHandler;
   }
   return self;
+}
+
+#pragma mark - Public
+
+- (void)recordNoticeShown {
+  base::UmaHistogramEnumeration(kNoticeInteractionsHistogram,
+                                PopupNoticeInteractions::kShown);
+  autofill::AutofillClientIOS* client = GetAutofillClient(_webState.get());
+  autofill::PersonalContextNoticeTracker* tracker =
+      client ? client->GetPersonalContextNoticeTracker() : nullptr;
+  if (!tracker) {
+    return;
+  }
+  tracker->RecordAmbientAutofillNoticeImpression(
+      autofill::GenerateSuggestionUiSessionId());
 }
 
 - (void)didAcknowledgeNotice {
   base::UmaHistogramEnumeration(kNoticeInteractionsHistogram,
                                 PopupNoticeInteractions::kAcknowledged);
+  [self markNoticeAcknowledged];
   if (_webState) {
     AutofillBottomSheetTabHelper* tabHelper =
         AutofillBottomSheetTabHelper::FromWebState(_webState.get());
@@ -71,8 +102,8 @@ enum class PopupNoticeInteractions {
 - (void)didTapSettings {
   base::UmaHistogramEnumeration(kNoticeInteractionsHistogram,
                                 PopupNoticeInteractions::kLinkButtonClicked);
-  // TODO(crbug.com/533502803): Redirect to the appropriate settings page.
-  [_autofillHandler dismissAmbientAutofillNotice];
+  [self markNoticeAcknowledged];
+  [_settingsHandler showSuggestionsFromGemini];
 }
 
 - (void)didDismissNotice {
@@ -81,21 +112,17 @@ enum class PopupNoticeInteractions {
   [_autofillHandler dismissAmbientAutofillNotice];
 }
 
-#pragma mark - Public
+#pragma mark - Private
 
-- (void)markNoticeShown {
-  if (!_webState) {
+// Marks the Ambient Autofill notice as acknowledged in profile preferences.
+- (void)markNoticeAcknowledged {
+  autofill::AutofillClientIOS* client = GetAutofillClient(_webState.get());
+  PrefService* prefs = client ? client->GetPrefs() : nullptr;
+  if (!prefs) {
     return;
   }
-  autofill::AutofillClientIOS* client =
-      autofill::AutofillClientIOS::FromWebState(_webState.get());
-  if (!client) {
-    return;
-  }
-  if (personal_context::PersonalContextFirstRunService* service =
-          client->GetPersonalContextFirstRunService()) {
-    service->MarkPersonalContextAmbientAutofillNoticeAsAcknowledged();
-  }
+  autofill::MarkPersonalContextAmbientAutofillNoticeAsAcknowledged(prefs);
+  prefs->SetBoolean(prefs::kAmbientAutofillNoticeExplicitlyAcknowledged, true);
 }
 
 @end

@@ -50,6 +50,7 @@
 #include "components/autofill/core/browser/integrators/one_time_tokens/otp_phish_guard_delegate.h"
 #include "components/autofill/core/browser/integrators/optimization_guide/mock_autofill_optimization_guide_decider.h"
 #include "components/autofill/core/browser/integrators/password_manager/password_manager_delegate.h"
+#include "components/autofill/core/browser/integrators/personal_context/personal_context_notice_tracker.h"
 #include "components/autofill/core/browser/logging/log_manager.h"
 #include "components/autofill/core/browser/logging/log_router.h"
 #include "components/autofill/core/browser/logging/text_log_receiver.h"
@@ -573,6 +574,10 @@ class TestAutofillClientTemplate : public T {
     return &personal_context_first_run_service_;
   }
 
+  PersonalContextNoticeTracker* GetPersonalContextNoticeTracker() override {
+    return &personal_context_notice_tracker_;
+  }
+
   personal_context::PersonalContextEligibilityService*
   GetPersonalContextEligibilityService() const override {
     return personal_context_eligibility_service_;
@@ -714,9 +719,15 @@ class TestAutofillClientTemplate : public T {
     test_sync_service_ = test_sync_service;
   }
 
-  void set_last_committed_primary_main_frame_url(const GURL& url) {
+  // Sets the last committed primary main frame URL and origin. `origin`
+  // defaults to the origin of `url`; only pass it to override that, e.g. to
+  // simulate a sandboxed document.
+  void set_last_committed_primary_main_frame_url(
+      const GURL& url,
+      std::optional<url::Origin> origin = std::nullopt) {
     last_committed_primary_main_frame_url_ = url;
-    last_committed_primary_main_frame_origin_ = url::Origin::Create(url);
+    last_committed_primary_main_frame_origin_ =
+        origin ? *std::move(origin) : url::Origin::Create(url);
   }
 
   void SetVariationConfigCountryCode(
@@ -848,6 +859,14 @@ class TestAutofillClientTemplate : public T {
     return otp_coordinator_.get();
   }
 
+  bool IsSoftKeyboardVisible() const override {
+    return is_soft_keyboard_visible_;
+  }
+
+  void set_is_soft_keyboard_visible(bool is_soft_keyboard_visible) {
+    is_soft_keyboard_visible_ = is_soft_keyboard_visible;
+  }
+
   CustomFormControlScriptIndex* GetCustomFormControlScriptIndex() {
     return &custom_form_control_script_index_;
   }
@@ -942,9 +961,11 @@ class TestAutofillClientTemplate : public T {
   bool is_credit_card_upload_enabled_ = true;
 
   bool is_tab_in_actor_mode_ = false;
+  bool is_soft_keyboard_visible_ = false;
 
   personal_context::TestPersonalContextFirstRunService
       personal_context_first_run_service_;
+  PersonalContextNoticeTracker personal_context_notice_tracker_{prefs_.get()};
 
   SuggestionHidingReason popup_hidden_reason_ =
       SuggestionHidingReason::kNoSuggestions;

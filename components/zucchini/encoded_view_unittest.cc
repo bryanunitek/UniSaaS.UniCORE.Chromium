@@ -4,11 +4,16 @@
 
 #include "components/zucchini/encoded_view.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <iterator>
 #include <numeric>
 #include <vector>
 
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/image_index.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/test_disassembler.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -16,7 +21,7 @@ namespace zucchini {
 
 namespace {
 
-constexpr size_t PADDING = kReferencePaddingProjection;
+constexpr size_t kPadding = kReferencePaddingProjection;
 
 template <class It1, class It2>
 void TestInputIterator(It1 first_expected,
@@ -114,7 +119,7 @@ class EncodedViewTest : public testing::Test {
   EncodedViewTest()
       : buffer_(20),
         image_index_(ConstBufferView(buffer_.data(), buffer_.size())) {
-    std::iota(buffer_.begin(), buffer_.end(), 0);
+    std::ranges::iota(buffer_, 0);
     TestDisassembler disasm({2, TypeTag(0), PoolTag(0)},
                             {{1, 0}, {8, 1}, {10, 2}},
                             {4, TypeTag(1), PoolTag(0)}, {{3, 3}},
@@ -144,24 +149,24 @@ TEST_F(EncodedViewTest, Unlabeled) {
   std::vector<size_t> expected = {
       0,                                     // raw
       kBaseReferenceProjection + 0 + 0 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 1 + 0 * 3,  // ref 1
-      PADDING,
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
+      kPadding,
       7,                                     // raw
       kBaseReferenceProjection + 0 + 0 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 0 + 0 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 2 + 0 * 3,  // ref 2
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
       15,  // raw
       16,
       kBaseReferenceProjection + 2 + 0 * 3,  // ref 2
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
   };
   EXPECT_EQ(kBaseReferenceProjection + 3 * 1, encoded_view.Cardinality());
   CheckView(expected, encoded_view);
@@ -176,24 +181,24 @@ TEST_F(EncodedViewTest, Labeled) {
   std::vector<size_t> expected = {
       0,                                     // raw
       kBaseReferenceProjection + 0 + 0 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 1 + 2 * 3,  // ref 1
-      PADDING,
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
+      kPadding,
       7,                                     // raw
       kBaseReferenceProjection + 0 + 2 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 0 + 1 * 3,  // ref 0
-      PADDING,
+      kPadding,
       kBaseReferenceProjection + 2 + 0 * 3,  // ref 2
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
       15,  // raw
       16,
       kBaseReferenceProjection + 2 + 0 * 3,  // ref 2
-      PADDING,
-      PADDING,
+      kPadding,
+      kPadding,
   };
   EXPECT_EQ(kBaseReferenceProjection + 3 * 3, encoded_view.Cardinality());
   CheckView(expected, encoded_view);

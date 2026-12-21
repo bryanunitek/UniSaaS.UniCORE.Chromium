@@ -31,6 +31,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -38,6 +39,7 @@ import org.robolectric.shadows.ShadowProcess;
 
 import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.chrome.browser.activity.SynchronousStartupDelegate;
 import org.chromium.chrome.browser.download.DownloadBrowserStartupHelper;
 import org.chromium.chrome.browser.language.GlobalAppLocaleController;
 import org.chromium.chrome.browser.lifetime.ApplicationLifetime;
@@ -63,7 +65,8 @@ public class ChromeBrowserInitializerUnitTest {
         }
     }
 
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private BrowserStartupController mBrowserStartupController;
     @Mock private BrowserParts mBrowserParts;
@@ -133,7 +136,6 @@ public class ChromeBrowserInitializerUnitTest {
                 ProcessInitializationHandler.maybeTerminateForLocaleChange(/* forceKill= */ true));
         assertEquals(INVALID_PID, ShadowKillProcess.sKilledPid);
 
-        when(mMockInitializer.isFullBrowserInitialized()).thenReturn(true);
         ChromeBrowserInitializer.setForTesting(mMockInitializer);
         Locale.setDefault(Locale.forLanguageTag("fr"));
         ApplicationLifetime.setRestartForLocaleSwitch(true);
@@ -224,5 +226,17 @@ public class ChromeBrowserInitializerUnitTest {
 
         parts.finishNativeInitialization();
         verify(onNativeInitialized).run();
+    }
+
+    @Test
+    public void testSynchronousStartupDelegate_DelegatesToInitializer() {
+        ChromeBrowserInitializer.setForTesting(mMockInitializer);
+        SynchronousStartupDelegate delegate =
+                ServiceLoaderUtil.maybeCreate(SynchronousStartupDelegate.class);
+        assertNotNull(delegate);
+        assertTrue(delegate instanceof ChromeBrowserInitializer.SynchronousStartupDelegateImpl);
+
+        delegate.handleSynchronousStartup();
+        verify(mMockInitializer).handleSynchronousStartup();
     }
 }

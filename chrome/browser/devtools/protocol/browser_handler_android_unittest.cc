@@ -9,7 +9,6 @@
 #include <optional>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/auto_reset.h"
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
@@ -23,6 +22,8 @@
 #include "components/sessions/core/session_id.h"
 #include "content/public/browser/web_contents.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/inspector_protocol/crdtp/dispatch.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/gfx/geometry/rect.h"
@@ -257,7 +258,7 @@ TEST_F(BrowserHandlerAndroidTest,
   BrowserWindowInterface* live_window = reinterpret_cast<
       BrowserWindowInterface*>(
       Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_createBrowserWindow(
-          base::android::AttachCurrentThread(), /*taskId=*/1,
+          jni_zero::AttachCurrentThread(), /*taskId=*/1,
           profile()->GetJavaObject()));
   ASSERT_NE(nullptr, live_window);
   SessionID live_id = live_window->GetSessionID();
@@ -267,7 +268,7 @@ TEST_F(BrowserHandlerAndroidTest,
   EXPECT_EQ(live_window->GetWindow(), resolved);
 
   Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_destroyBrowserWindow(
-      base::android::AttachCurrentThread(), /*taskId=*/1);
+      jni_zero::AttachCurrentThread(), /*taskId=*/1);
 }
 
 TEST_F(BrowserHandlerAndroidTest,
@@ -277,7 +278,7 @@ TEST_F(BrowserHandlerAndroidTest,
   BrowserWindowInterface* live_window = reinterpret_cast<
       BrowserWindowInterface*>(
       Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_createBrowserWindow(
-          base::android::AttachCurrentThread(), /*taskId=*/1,
+          jni_zero::AttachCurrentThread(), /*taskId=*/1,
           profile()->GetJavaObject()));
   ASSERT_NE(nullptr, live_window);
   SessionID unregistered_window_id = SessionID::NewUnique();
@@ -287,7 +288,7 @@ TEST_F(BrowserHandlerAndroidTest,
                          unregistered_window_id.id()));
 
   Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_destroyBrowserWindow(
-      base::android::AttachCurrentThread(), /*taskId=*/1);
+      jni_zero::AttachCurrentThread(), /*taskId=*/1);
 }
 
 TEST_F(BrowserHandlerAndroidTest,
@@ -366,7 +367,7 @@ TEST_F(BrowserHandlerAndroidTest,
   BrowserWindowInterface* live_window = reinterpret_cast<
       BrowserWindowInterface*>(
       Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_createBrowserWindow(
-          base::android::AttachCurrentThread(), /*taskId=*/1,
+          jni_zero::AttachCurrentThread(), /*taskId=*/1,
           profile()->GetJavaObject()));
   ASSERT_NE(nullptr, live_window);
 
@@ -394,7 +395,7 @@ TEST_F(BrowserHandlerAndroidTest,
   EXPECT_FALSE(fallback_window.IsMinimized());
 
   Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_destroyBrowserWindow(
-      base::android::AttachCurrentThread(), /*taskId=*/1);
+      jni_zero::AttachCurrentThread(), /*taskId=*/1);
 }
 
 TEST(BrowserHandlerAndroidBoundsTest, BuildsBoundsAndStateFromWindow) {
@@ -787,4 +788,59 @@ TEST_F(BrowserHandlerAndroidMutationTest, RejectsNormalFromFullscreen) {
 
   EXPECT_FALSE(response.IsSuccess());
   EXPECT_EQ("Cannot exit fullscreen on Android", response.Message());
+}
+
+TEST_F(BrowserHandlerAndroidMutationTest, RejectsOutOfRangeBounds) {
+  FakeBaseWindow window(gfx::Rect(0, 0, 800, 600), gfx::Rect(), false, false,
+                        false);
+  RegisterLiveWindow(&window);
+
+  {
+    auto bounds = protocol::Browser::Bounds::Create()  // nocheck
+                      .SetWidth(131073)
+                      .Build();
+    protocol::Response response = SetWindowBounds(std::move(bounds));
+    EXPECT_EQ(crdtp::DispatchCode::INVALID_PARAMS, response.Code());
+    EXPECT_EQ("Window 'width' must be between 0 and 131072",
+              response.Message());
+  }
+  {
+    auto bounds = protocol::Browser::Bounds::Create()  // nocheck
+                      .SetHeight(-1)
+                      .Build();
+    protocol::Response response = SetWindowBounds(std::move(bounds));
+    EXPECT_EQ(crdtp::DispatchCode::INVALID_PARAMS, response.Code());
+    EXPECT_EQ("Window 'height' must be between 0 and 131072",
+              response.Message());
+  }
+  {
+    auto bounds = protocol::Browser::Bounds::Create()  // nocheck
+                      .SetWidth(32768)
+                      .SetHeight(32768)
+                      .Build();
+    protocol::Response response = SetWindowBounds(std::move(bounds));
+    EXPECT_EQ(crdtp::DispatchCode::INVALID_PARAMS, response.Code());
+    EXPECT_EQ("Window area ('width' * 'height') must not exceed 268435456",
+              response.Message());
+  }
+  {
+    auto bounds = protocol::Browser::Bounds::Create()  // nocheck
+                      .SetLeft(-10000001)
+                      .Build();
+    protocol::Response response = SetWindowBounds(std::move(bounds));
+    EXPECT_EQ(crdtp::DispatchCode::INVALID_PARAMS, response.Code());
+    EXPECT_EQ("Window 'left' must be between -10000000 and 10000000",
+              response.Message());
+  }
+  {
+    auto bounds = protocol::Browser::Bounds::Create()  // nocheck
+                      .SetTop(10000001)
+                      .Build();
+    protocol::Response response = SetWindowBounds(std::move(bounds));
+    EXPECT_EQ(crdtp::DispatchCode::INVALID_PARAMS, response.Code());
+    EXPECT_EQ("Window 'top' must be between -10000000 and 10000000",
+              response.Message());
+  }
+
+  EXPECT_EQ(gfx::Rect(0, 0, 800, 600), window.GetBounds());
 }

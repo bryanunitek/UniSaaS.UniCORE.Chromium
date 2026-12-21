@@ -32,10 +32,12 @@ import org.chromium.chrome.browser.toolbar.top.ToolbarChildButton;
 import org.chromium.chrome.browser.ui.actions.appmenu.MenuButtonState;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuButtonHelper;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
+import org.chromium.chrome.browser.ui.interaction.ElementIdentifiers;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.ui.UiUtils;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.interaction.TrackedElementViews;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.ui.util.KeyboardNavigationListener;
@@ -48,7 +50,6 @@ import java.util.function.Supplier;
  */
 @NullMarked
 public class MenuButtonCoordinator extends ToolbarChildButton {
-
     /** Delegate for handling the visibility of the menu button. */
     public interface VisibilityDelegate {
         /**
@@ -132,6 +133,17 @@ public class MenuButtonCoordinator extends ToolbarChildButton {
                                     }
                                 })
                         .build();
+
+        // Note: this callback will actually be called when the menu is shown. However, this is
+        // equivalent to clicking the menu button in most cases, so for the purposes of, for
+        // example, Critical User Journeys, this is fine. In the future it may be necessary to
+        // move this hook further up to where click callbacks are actually set.
+        Runnable actualOnMenuButtonClicked =
+                () -> {
+                    TrackedElementViews.maybeSendActivatedEvent(mMenuButton);
+                    onMenuButtonClicked.run();
+                };
+
         mMediator =
                 new MenuButtonMediator(
                         mPropertyModel,
@@ -144,7 +156,7 @@ public class MenuButtonCoordinator extends ToolbarChildButton {
                         appMenuCoordinatorSupplier,
                         windowAndroid,
                         menuButtonStateSupplier,
-                        onMenuButtonClicked,
+                        actualOnMenuButtonClicked,
                         visibilityDelegate,
                         themeColorProvider,
                         isWebApp);
@@ -152,6 +164,8 @@ public class MenuButtonCoordinator extends ToolbarChildButton {
                 .getMenuButtonHelperSupplier()
                 .addSyncObserverAndPostIfNonNull((helper) -> mAppMenuButtonHelper = helper);
         if (mMenuButton != null) {
+            TrackedElementViews.setTrackedElementIdentifier(
+                    mMenuButton, ElementIdentifiers.TOOLBAR_APP_MENU_BUTTON_ELEMENT_ID);
             mChangeProcessor =
                     PropertyModelChangeProcessor.create(
                             mPropertyModel, mMenuButton, new MenuButtonViewBinder());
@@ -189,7 +203,14 @@ public class MenuButtonCoordinator extends ToolbarChildButton {
      * @param menuButton The underlying MenuButton view.
      */
     public void setMenuButton(@Nullable MenuButton menuButton) {
+        if (mMenuButton != null) {
+            TrackedElementViews.setTrackedElementIdentifier(mMenuButton, null);
+        }
         mMenuButton = menuButton;
+        if (mMenuButton != null) {
+            TrackedElementViews.setTrackedElementIdentifier(
+                    mMenuButton, ElementIdentifiers.TOOLBAR_APP_MENU_BUTTON_ELEMENT_ID);
+        }
 
         if (mChangeProcessor != null) {
             mChangeProcessor.destroy();
@@ -258,6 +279,10 @@ public class MenuButtonCoordinator extends ToolbarChildButton {
     @Override
     public void destroy() {
         super.destroy();
+        if (mMenuButton != null) {
+            TrackedElementViews.setTrackedElementIdentifier(mMenuButton, null);
+        }
+
         if (mMediator != null) {
             mMediator.destroy();
             mMediator = null;

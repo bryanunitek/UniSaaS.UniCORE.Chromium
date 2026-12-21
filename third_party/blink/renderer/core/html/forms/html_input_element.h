@@ -126,6 +126,7 @@ class CORE_EXPORT HTMLInputElement
   bool IsTelephone() const;
   // To override from TextControlElement
   bool IsAutoDirectionalityFormAssociated() const final;
+  bool SupportsDirname() const final;
   // Do not add type check predicates for concrete input types; e.g.  isImage,
   // isRadio, isFile.  If you want to check the input type, you may use
   // |input->FormControlType() == FormControlType::kInputImage|, etc.
@@ -391,6 +392,7 @@ class CORE_EXPORT HTMLInputElement
   mojom::blink::FormControlType FormControlType() const final;
 
   bool SupportsReadOnly() const override;
+  bool SupportsRequired() const override;
   bool isMutable();
   void showPicker(ExceptionState&);
   bool IsPickerVisible() const;
@@ -534,6 +536,7 @@ class CORE_EXPORT HTMLInputElement
 
   void InitializeTypeInParsing();
   void UpdateType(const AtomicString&);
+  void CountSwitchUsageIfNeeded();
 
   void UpdateHasBeenPasswordField(const AtomicString& new_type_name);
 

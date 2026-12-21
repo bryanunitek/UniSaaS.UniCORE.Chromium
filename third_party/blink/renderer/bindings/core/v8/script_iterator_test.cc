@@ -4,11 +4,8 @@
 
 #include "third_party/blink/renderer/bindings/core/v8/script_iterator.h"
 
-#include "base/functional/callback.h"
-#include "base/test/bind.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/renderer/bindings/core/v8/iterable.h"
-#include "third_party/blink/renderer/bindings/core/v8/script_function.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_tester.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
@@ -16,6 +13,7 @@
 #include "third_party/blink/renderer/platform/bindings/exception_code.h"
 #include "third_party/blink/renderer/platform/bindings/exception_context.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
@@ -642,107 +640,6 @@ void SetGlobalFunction(V8TestingScope& scope,
                   .FromMaybe(false));
 }
 
-// Wraps a C++ predicate returning a JS boolean so the stack-unwinding JS loop
-// knows when to stop invoking the callback.
-class PredicateFunction final : public ScriptFunction {
- public:
-  explicit PredicateFunction(base::RepeatingCallback<bool()> callback)
-      : callback_(std::move(callback)) {}
-
-  ScriptValue Call(ScriptState* state, ScriptValue) override {
-    return ScriptValue(state->GetIsolate(),
-                       v8::Boolean::New(state->GetIsolate(), callback_.Run()));
-  }
-
- private:
-  base::RepeatingCallback<bool()> callback_;
-};
-
-TEST_F(ScriptIteratorTest, CloseAsyncFromSyncRejectsNearStackLimit) {
-  V8TestingScope scope;
-  v8::Isolate* isolate = scope.GetIsolate();
-  v8::Local<v8::Context> ctx = scope.GetContext();
-  // A JS return() consumes more JS stack than v8::Promise::Then(), so it would
-  // overflow before reaching AsyncFromSyncIteratorContinuation(). Using a C++
-  // callback lets return() succeed and pushes the overflow into
-  // PerformPromiseThen(), while `return_calls` confirms return() actually ran
-  // before the rejection.
-  static int return_calls = 0;
-  return_calls = 0;
-  SetGlobalFunction(
-      scope, "returnFn", [](const v8::FunctionCallbackInfo<v8::Value>& info) {
-        ++return_calls;
-        v8::Isolate* iso = info.GetIsolate();
-        info.GetReturnValue().Set(bindings::ESCreateIterResultObject(
-            ScriptState::ForCurrentRealm(iso), /*done=*/true,
-            v8::Integer::New(iso, 1)));
-      });
-  ScriptIterator iterator = OpenAsAsyncSequence(
-      scope,
-      EvalObject(scope,
-                 "({ [Symbol.iterator]() { return { next() {}, return: "
-                 "returnFn }; } })"),
-      scope.GetExceptionState());
-  ASSERT_FALSE(iterator.IsNull());
-
-  bool saw_post_return_range_error = false;
-  bool saw_pending_success = false;
-  // Invoked at each unwinding stack depth: verifies CloseAsync() never leaks a
-  // pending exception or returns an empty promise. Returns false while still
-  // hitting RangeError to keep unwinding, and true once CloseAsync() succeeds
-  // (or fails unexpectedly) to stop the unwind loop.
-  auto* trigger =
-      MakeGarbageCollected<PredicateFunction>(base::BindLambdaForTesting([&]() {
-        int before = return_calls;
-        ScriptPromise<IDLUndefined> promise =
-            iterator.CloseAsync(scope.GetScriptState(), TestExceptionContext());
-        EXPECT_FALSE(isolate->HasPendingException());
-        EXPECT_FALSE(promise.IsEmpty());
-        if (promise.IsEmpty()) {
-          return true;
-        }
-        v8::Local<v8::Promise> v8_promise = promise.V8Promise();
-        if (v8_promise->State() == v8::Promise::kRejected) {
-          promise.MarkAsHandled();
-          v8::Local<v8::Value> reason = v8_promise->Result();
-          EXPECT_TRUE(
-              reason->IsObject() &&
-              ToCoreString(isolate,
-                           reason.As<v8::Object>()->GetConstructorName()) ==
-                  "RangeError");
-          saw_post_return_range_error |= return_calls > before;
-          return false;
-        }
-        saw_pending_success = v8_promise->State() == v8::Promise::kPending;
-        return true;
-      }));
-  ASSERT_TRUE(ctx->Global()
-                  ->Set(ctx, V8String(isolate, "trigger"),
-                        trigger->ToV8Function(scope.GetScriptState()))
-                  .FromMaybe(false));
-
-  // Recurse to the JS stack limit, then invoke trigger() on each unwinding
-  // frame until enough stack is free for CloseAsync() to succeed.
-  ASSERT_FALSE(v8::Script::Compile(ctx, V8String(isolate, R"JS(
-      let done = false;
-      (function step() {
-        try {
-          step();
-        } catch {}
-        if (!done) {
-          done = trigger();
-        }
-      })();)JS"))
-                   .ToLocalChecked()
-                   ->Run(ctx)
-                   .IsEmpty());
-
-  // Confirm we exercised both the post-return() RangeError rejection at tight
-  // stack depth and normal settlement once enough stack unwound.
-  EXPECT_TRUE(saw_post_return_range_error);
-  EXPECT_TRUE(saw_pending_success);
-}
-
 TEST_F(ScriptIteratorTest, AsyncFromSyncPreservesExecutionTermination) {
   V8TestingScope scope;
   v8::Isolate* isolate = scope.GetIsolate();
@@ -801,6 +698,92 @@ TEST_F(ScriptIteratorTest, AsyncFromSyncPreservesExecutionTermination) {
   // while preserving termination on the outer TryCatch.
   EXPECT_TRUE(close(return_iter).IsEmpty());
   expect_terminated_and_reset();
+}
+
+TEST_F(ScriptIteratorTest, ScriptForbiddenScopeBlocksGettersAndClosing) {
+  V8TestingScope scope;
+  v8::Isolate* isolate = scope.GetIsolate();
+
+  v8::Local<v8::Object> sync_getter_iterable = EvalObject(scope, R"JS(
+      globalThis.calls = 0;
+      ({ get [Symbol.iterator]() {
+           globalThis.calls++;
+           return () => ({ next() { return { done: true }; } });
+         } }))JS");
+  v8::Local<v8::Object> async_getter_iterable = EvalObject(scope, R"JS(
+      ({ get [Symbol.asyncIterator]() {
+           globalThis.calls++;
+           return () => ({ next() { return Promise.resolve({ done: true }); } });
+         } }))JS");
+  v8::Local<v8::Object> sync_iterable = EvalObject(scope, R"JS(
+      ({ [Symbol.iterator]() {
+           return { next() { return { value: 1, done: false }; },
+                    get return() {
+                      globalThis.calls++;
+                      return () => ({ done: true });
+                    } };
+         } }))JS");
+  v8::Local<v8::Object> async_iterable = EvalObject(scope, R"JS(
+      ({ [Symbol.asyncIterator]() {
+           return { next() { return Promise.resolve({ done: false }); },
+                    get return() {
+                      globalThis.calls++;
+                      return () => Promise.resolve({ done: true });
+                    } };
+         } }))JS");
+
+  DummyExceptionStateForTesting setup_exception_state;
+  ScriptIterator sync_iterator =
+      OpenSync(scope, sync_iterable, setup_exception_state);
+  ScriptIterator async_iterator = ScriptIterator::FromIterable(
+      isolate, async_iterable, ScriptIterator::Kind::kAsync,
+      setup_exception_state);
+  ScriptIterator async_from_sync_iterator =
+      OpenAsAsyncSequence(scope, sync_iterable, setup_exception_state);
+  ASSERT_FALSE(setup_exception_state.HadException());
+  ASSERT_FALSE(sync_iterator.IsNull());
+  ASSERT_FALSE(async_iterator.IsNull());
+  ASSERT_FALSE(async_from_sync_iterator.IsNull());
+
+  {
+    ScriptForbiddenScope forbid_script;
+
+    for (const auto& [iterable, kind] :
+         {std::pair{sync_getter_iterable, ScriptIterator::Kind::kSync},
+          std::pair{async_getter_iterable, ScriptIterator::Kind::kAsync}}) {
+      DummyExceptionStateForTesting exception_state;
+      ScriptIterator forbidden = ScriptIterator::FromIterable(
+          isolate, iterable, kind, exception_state);
+      EXPECT_TRUE(forbidden.IsNull());
+      EXPECT_TRUE(exception_state.HadException());
+      EXPECT_FALSE(isolate->HasPendingException());
+    }
+
+    DummyExceptionStateForTesting close_exception_state;
+    ScriptValue close_result = sync_iterator.CloseSync(
+        scope.GetScriptState(), v8::Undefined(isolate), close_exception_state);
+    EXPECT_TRUE(close_result.IsEmpty());
+    EXPECT_TRUE(close_exception_state.HadException());
+    EXPECT_FALSE(isolate->HasPendingException());
+
+    v8::TryCatch try_catch(isolate);
+    ScriptValue passthrough_close_result =
+        sync_iterator.CloseSync(scope.GetScriptState(), v8::Undefined(isolate),
+                                PassThroughException(isolate));
+    EXPECT_TRUE(passthrough_close_result.IsEmpty());
+    EXPECT_TRUE(try_catch.HasCaught());
+    try_catch.Reset();
+
+    EXPECT_TRUE(async_iterator
+                    .CloseAsync(scope.GetScriptState(), TestExceptionContext())
+                    .IsEmpty());
+    EXPECT_TRUE(async_from_sync_iterator
+                    .CloseAsync(scope.GetScriptState(), TestExceptionContext())
+                    .IsEmpty());
+    EXPECT_FALSE(isolate->HasPendingException());
+  }
+
+  EXPECT_EQ(0, ReadGlobalInt(scope, "calls"));
 }
 
 }  // namespace

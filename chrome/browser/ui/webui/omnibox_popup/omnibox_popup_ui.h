@@ -119,6 +119,9 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   const OmniboxPopupHandler* popup_handler() const {
     return std::as_const(*window_session_).popup_handler();
   }
+  bool is_popup_handler_ready() const {
+    return window_session_->is_popup_handler_ready();
+  }
 
   // omnibox_popup_aim::mojom::PageHandlerFactory:
   void BindInterface(
@@ -200,21 +203,17 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   // `context`, on first load and when the popup moves to another browser
   // window of the same profile. Works before the page has committed, when
   // `web_contents` has no `OmniboxPopupUI` yet: the handlers the page creates
-  // later read `context` from `OmniboxPopupWebContentsHelper`. If the page
-  // has handlers, they are rebound to the window and send its results and
-  // selection to the page if it has any. A page that connected a
-  // `WindowSessionClient` gets new handlers for the window instead.
+  // later read `context` from `OmniboxPopupWebContentsHelper`. A page that
+  // connected a `WindowSessionClient` gets new handlers for the window; a
+  // loaded page without a client gets no new handlers from `AttachToWindow()`.
+  // Any handlers from a previous window are destroyed first.
   static void AttachToWindow(content::WebContents* web_contents,
                              const OmniboxPopupWindowContext& context);
   // Detaches the popup in `web_contents` from its current window. Must run
-  // while the old window still embeds the popup: the handlers stop observing
-  // that window's omnibox and tabs, the AI Mode popup's own autocomplete stops,
-  // and the contextual session, which holds context from the old window, is
-  // dropped. If the page connected a `WindowSessionClient`, the handlers are
-  // destroyed instead. Afterwards the WebUI keeps no pointer into the old
-  // window, so it may close before `AttachToWindow()` runs. Without a
-  // `WindowSessionClient`, not supported for the full WebUI omnibox popup with
-  // `WebuiOmniboxFullHandler`.
+  // while the old window still embeds the popup: destroys the page's handlers
+  // and contextual session so the WebUI keeps no pointer into the old window,
+  // which may close before `AttachToWindow()` runs. A page that connected a
+  // `WindowSessionClient` gets new handlers in the next window.
   static void DetachFromWindow(content::WebContents* web_contents);
 
   // Returns whether the handlers hold no work for the current window that a
@@ -232,17 +231,15 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   // Lens icon IPH if `element` belongs to this popup.
   void OnLensIconShown(ui::TrackedElement* element);
 
-  // Rebinds the page's handlers to the window described by `context`, or
-  // creates new ones for it if the page has a `WindowSessionClient`. Called
-  // by `AttachToWindow()`.
-  void OnAttachedToWindow(const OmniboxPopupWindowContext& context);
-  // Makes the page's handlers drop the state of the window they are bound to,
-  // or destroys them if the page has a `WindowSessionClient`. Called by
-  // `DetachFromWindow()`.
+  // Drops any handlers from a previous window and, if the page has a
+  // `WindowSessionClient`, creates new ones for the attached window. Called by
+  // `AttachToWindow()`.
+  void OnAttachedToWindow();
+  // Destroys the page's handlers and contextual session so nothing points into
+  // the old window. Called by `DetachFromWindow()`.
   void OnDetachedFromWindow();
-  // For a popup hosted in a tab, rebinds the page's handlers when the tab
+  // For a popup hosted in a tab, updates the window session when the tab
   // leaves its window (`omnibox_controller` is null) or lands in another one.
-  // A page with a `WindowSessionClient` gets new handlers instead.
   void OnTabWindowChanged(OmniboxController* omnibox_controller);
 
   // Whether the page gets its handlers through a `WindowSessionClient`.
@@ -257,10 +254,8 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   // and the page must be of that kind and have no client or handlers yet.
   bool CanConnectWindowSessionClient(bool for_aim_page);
   // If a window embeds the popup, creates the page's handlers for it and gives
-  // them to the page's `WindowSessionClient`. For a classic or full popup,
-  // tells the window's popup view that the handler exists if
-  // `notify_popup_handler_ready`.
-  void CreateHandlersForWindowSessionClient(bool notify_popup_handler_ready);
+  // them to the page's `WindowSessionClient`.
+  void CreateHandlersForWindowSessionClient();
   // Destroys the page's handlers, which closes their pipes to the page, and
   // the contextual session.
   void ResetWindowSession();
@@ -271,7 +266,7 @@ class OmniboxPopupUI : public TopChromeWebUIController,
   raw_ptr<Profile> profile_;
 
   // The page's handlers and the contextual session they share. Replaced when
-  // the popup leaves a window and the page has a `WindowSessionClient`.
+  // the popup leaves a window.
   std::unique_ptr<OmniboxPopupWindowSession> window_session_;
 
   // At most one is bound: by a classic or full popup page, or by an AIM popup

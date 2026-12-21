@@ -97,15 +97,13 @@
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/pick_up_cuj_controller.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/most_recent_shared_tab_update_store.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/session_service_tab_group_sync_observer.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/shared_tab_group_feedback_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_highlight_controller.h"
 #include "chrome/browser/ui/tabs/split_view_cuj_controller.h"
 #include "chrome/browser/ui/tabs/split_view_iph_controller.h"
 #include "chrome/browser/ui/tabs/tab_drag_api/desktop_tab_drag_impl/tab_drag_window_adapter_impl.h"
 #include "chrome/browser/ui/tabs/tab_drag_api/tab_drag_service_feature.h"
+#include "chrome/browser/ui/tabs/tab_freezing_vote_coordinator.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
 #include "chrome/browser/ui/tabs/tab_group_focus_iph_controller.h"
 #include "chrome/browser/ui/tabs/tab_list_bridge.h"
@@ -158,12 +156,10 @@
 #include "chrome/browser/ui/views/sharing/sharing_window_controller.h"
 #include "chrome/browser/ui/views/side_panel/actor_task/actor_task_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/bookmarks/bookmarks_side_panel_coordinator.h"
-#include "chrome/browser/ui/views/side_panel/comments/comments_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/history_clusters/history_clusters_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/reading_list/reading_list_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-#include "chrome/browser/ui/views/tabs/groups/recent_activity_bubble_dialog_view.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_action_container.h"
 #include "chrome/browser/ui/views/toolbar/chrome_labs/chrome_labs_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -214,7 +210,7 @@
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "chrome/browser/agents/agent_service_factory.h"
-#include "chrome/browser/agents/agent_window_controller.h"
+#include "chrome/browser/ui/views/agents/agent_side_panel_coordinator.h"
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -247,6 +243,8 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
+#include "chrome/browser/ui/tabs/tab_scrubber_target.h"
+#include "chrome/browser/ui/views/frame/browser_view_tab_scrubber_target.h"
 #endif
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -534,6 +532,9 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
             *browser, std::move(adapter), browser->GetUnownedUserDataHost());
   }
 
+  tab_freezing_vote_coordinator_ =
+      std::make_unique<tabs::TabFreezingVoteCoordinator>(tab_strip_model_);
+
   tab_group_deletion_dialog_controller_ =
       GetUserDataFactory().CreateInstance<tab_groups::DeletionDialogController>(
           *browser, browser, profile, tab_strip_model_);
@@ -576,15 +577,6 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
   // instantiated in this block (please keep this list ordered without taking
   // into consideration buildflags, repeating buildflags is ok):
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-    if (agents::AgentService* agent_service =
-            agents::AgentServiceFactory::GetForProfile(profile)) {
-      agent_window_controller_ =
-          GetUserDataFactory().CreateInstance<agents::AgentWindowController>(
-              *browser, *browser, *agent_service);
-    }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-
     if (ttc::AiOverlayDialogController::IsEnabledForProfile(profile)) {
       ai_overlay_dialog_controller_ =
           GetUserDataFactory()
@@ -611,7 +603,9 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
       }
     }
 
-    initial_web_ui_manager_ = std::make_unique<InitialWebUIManager>(browser);
+    if (!webui_browser::IsWebUIBrowserEnabled()) {
+      initial_web_ui_manager_ = std::make_unique<InitialWebUIManager>(browser);
+    }
 
     if (search::IsInstantExtendedAPIEnabled()) {
       browser_instant_controller_ =
@@ -624,11 +618,6 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
     if (profile->IsRegularProfile() &&
         browser->GetTabStripModel()->SupportsTabGroups() &&
         tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile)) {
-      most_recent_shared_tab_update_store_ =
-          GetUserDataFactory()
-              .CreateInstance<tab_groups::MostRecentSharedTabUpdateStore>(
-                  *browser, browser);
-
       session_service_tab_group_sync_observer_ =
           std::make_unique<tab_groups::SessionServiceTabGroupSyncObserver>(
               profile, browser->GetTabStripModel(), browser->GetSessionID());
@@ -938,12 +927,6 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
   // TODO(webium): Consider supporting additional side panels beyond reading
   // list and bookmarks.
   if (!webui_browser::IsWebUIBrowserEnabled()) {
-    if (CommentsSidePanelCoordinator::IsSupported()) {
-      comments_side_panel_coordinator_ =
-          GetUserDataFactory().CreateInstance<CommentsSidePanelCoordinator>(
-              *browser, browser);
-    }
-
     history_clusters_side_panel_coordinator_ =
         GetUserDataFactory()
             .CreateInstance<HistoryClustersSidePanelCoordinator>(
@@ -970,8 +953,18 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
           *browser, browser, browser->GetTabStripModel(),
           browser->GetSessionID(), browser->GetType());
 
+#if BUILDFLAG(IS_CHROMEOS)
+  if (browser_view) {
+    tab_scrubber_target_ =
+        GetUserDataFactory().CreateInstance<BrowserViewTabScrubberTarget>(
+            *browser, *browser_view);
+  }
+#endif
+
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
-      browser->GetType() == BrowserWindowInterface::Type::TYPE_APP) {
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_APP ||
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP ||
+      browser->GetType() == BrowserWindowInterface::Type::TYPE_APP_POPUP) {
     toast_service_ =
         GetUserDataFactory().CreateInstance<ToastService>(*browser, browser);
     toast_controller_ = GetUserDataFactory().CreateInstance<ToastController>(
@@ -983,7 +976,9 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
       std::make_unique<UpgradeNotificationController>(browser);
 
   if (browser_view) {
-    user_education_->Init(browser_view);
+    user_education_->Init(browser_view->GetWidget());
+  } else if (webui_browser_window) {
+    user_education_->Init(webui_browser_window->widget());
   }
 
 #if BUILDFLAG(IS_MAC)
@@ -1027,6 +1022,18 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
           GetUserDataFactory().CreateInstance<ActorTaskSidePanelCoordinator>(
               *browser, browser);
     }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+    if (!webui_browser::IsWebUIBrowserEnabled()) {
+      if (agents::AgentService* agent_service =
+              agents::AgentServiceFactory::GetForProfile(profile)) {
+        agent_side_panel_coordinator_ =
+            GetUserDataFactory()
+                .CreateInstance<agents::AgentSidePanelCoordinator>(
+                    *browser, *browser, *agent_service);
+      }
+    }
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
     if (browser_view) {
       if (base::FeatureList::IsEnabled(features::kGlicActorUi)) {
@@ -1117,21 +1124,6 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
       omnibox_latency_tracker_ =
           GetUserDataFactory().CreateInstance<OmniboxLatencyTracker>(*browser,
                                                                      *browser);
-    }
-
-    if (browser->GetTabStripModel()->SupportsTabGroups() &&
-        tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups() &&
-        tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile)) {
-      if (browser_view) {
-        shared_tab_group_feedback_controller_ =
-            GetUserDataFactory()
-                .CreateInstance<tab_groups::SharedTabGroupFeedbackController>(
-                    *browser, browser_view->browser());
-        shared_tab_group_feedback_controller_->Init();
-      }
-      recent_activity_bubble_coordinator_ =
-          GetUserDataFactory().CreateInstance<RecentActivityBubbleCoordinator>(
-              *browser, browser);
     }
 
     sharing_window_controller_ =
@@ -1225,10 +1217,6 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   split_view_iph_controller_.reset();
   split_tab_highlight_controller_.reset();
   sharing_window_controller_.reset();
-  recent_activity_bubble_coordinator_.reset();
-  if (shared_tab_group_feedback_controller_) {
-    shared_tab_group_feedback_controller_->TearDown();
-  }
   omnibox_latency_tracker_.reset();
   memory_saver_opt_in_iph_controller_.reset();
   ios_promo_controller_.reset();
@@ -1244,6 +1232,9 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
     actor_ui_window_controller_->TearDown();
   }
   actor_task_side_panel_coordinator_.reset();
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  agent_side_panel_coordinator_.reset();
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
   // Owned-by-all members.
   // Must be before user_education_: cancel delayed avatar IPHs first.
@@ -1263,12 +1254,14 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   // The controller borrows the registry owned by the service.
   toast_controller_.reset();
   toast_service_.reset();
+#if BUILDFLAG(IS_CHROMEOS)
+  tab_scrubber_target_.reset();
+#endif
   synced_window_delegate_.reset();
   skills_ui_window_controller_.reset();
   tabs_from_other_devices_side_panel_coordinator_.reset();
   reading_list_side_panel_coordinator_.reset();
   history_clusters_side_panel_coordinator_.reset();
-  comments_side_panel_coordinator_.reset();
   bookmarks_side_panel_coordinator_.reset();
   if (side_panel_ui_) {
     side_panel_ui_->TearDownPreBrowserWindowDestruction();
@@ -1284,6 +1277,8 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   // Must be before exclusive_access_manager_ (destroy fullscreen control host
   // before exclusive access manager).
   fullscreen_control_host_.reset();
+  // Must be before find_bar_owner_ (FindBarHost borrows FindBarOwner).
+  find_bar_controller_.reset();
   find_bar_owner_.reset();
   extension_window_controller_.reset();
   extension_side_panel_manager_.reset();
@@ -1321,9 +1316,6 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   glic_iph_controller_.reset();
   initial_web_ui_manager_.reset();
   ai_overlay_dialog_controller_.reset();
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  agent_window_controller_.reset();
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
   // Owned-by-all members.
   // contextual_tasks_* are reset first because the group is constructed last
@@ -1337,7 +1329,6 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   lens_overlay_entry_point_controller_.reset();
   // Must be before window_feature_controller_ (raw pointer).
   immersive_mode_controller_.reset();
-  find_bar_controller_.reset();
   extension_installed_watcher_.reset();
   context_highlight_window_feature_.reset();
   if (auto* const provider = browser_elements_->AsA<BrowserElementsViews>()) {

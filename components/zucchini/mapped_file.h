@@ -6,7 +6,6 @@
 #define COMPONENTS_ZUCCHINI_MAPPED_FILE_H_
 
 #include <stddef.h>
-#include <stdint.h>
 
 #include <string>
 
@@ -28,8 +27,8 @@ class MappedFileReader {
 
   zucchini::ConstBufferView region() const { return buffer_.bytes(); }
 
-  bool HasError() { return !error_.empty() || !buffer_.IsValid(); }
-  const std::string& error() { return error_; }
+  bool HasError() const { return !error_.empty() || !buffer_.IsValid(); }
+  const std::string& error() const { return error_; }
 
  private:
   std::string error_;
@@ -52,8 +51,8 @@ class MappedFileWriter {
 
   zucchini::MutableBufferView region() { return buffer_.mutable_bytes(); }
 
-  bool HasError() { return !error_.empty() || !buffer_.IsValid(); }
-  const std::string& error() { return error_; }
+  bool HasError() const { return !error_.empty() || !buffer_.IsValid(); }
+  const std::string& error() const { return error_; }
 
   // Indicates that the file should not be deleted on destruction. Returns true
   // iff the operation succeeds.

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/feature_list.h"
 #include "base/json/json_reader.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -22,12 +23,15 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/execution_engine.h"
+#include "chrome/browser/actor/javascript_dialog_interceptor.h"
 #include "chrome/browser/actor/tab_observation_strategy.h"
 #include "chrome/browser/actor/tools/execute_js_tool_host.h"
 #include "chrome/browser/actor/tools/execute_js_tool_request.h"
 #include "chrome/browser/actor/tools/sensitive_data_taint.h"
 #include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/tools_test_util.h"
+#include "chrome/browser/enterprise/browser_management/management_service_factory.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/actor/actor_constants.h"
@@ -38,6 +42,8 @@
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
+#include "components/policy/core/common/management/management_service.h"
+#include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
@@ -56,6 +62,7 @@ namespace actor {
 
 namespace {
 
+using ::testing::AllOf;
 using ::testing::EndsWith;
 using ::testing::Eq;
 using ::testing::HasSubstr;
@@ -135,7 +142,14 @@ class ActorToolsExecuteJsTest : public ActorToolsTest {
 
   void SetUpOnMainThread() override {
     ActorToolsTest::SetUpOnMainThread();
+    unmanaged_override_ = std::make_unique<ScopedUnmanagedForTesting>(
+        Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
     ASSERT_TRUE(embedded_https_test_server().Start());
+  }
+
+  void TearDownOnMainThread() override {
+    unmanaged_override_.reset();
+    ActorToolsTest::TearDownOnMainThread();
   }
 
   // Page actions on localhost are gated as sensitive (see
@@ -210,6 +224,7 @@ class ActorToolsExecuteJsTest : public ActorToolsTest {
 
  private:
   base::test::ScopedFeatureList features_;
+  std::unique_ptr<ScopedUnmanagedForTesting> unmanaged_override_;
 };
 
 IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTest, SimpleReturn) {
@@ -2572,13 +2587,44 @@ IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsDialogInterceptionTest,
             "Before crash");
 }
 
-// With `kActorExecuteJsIsolatedWorldCsp` disabled, the actor's world has no
-// policy of its own, so its scripts can still evaluate strings and make network
-// requests.
+// Both `kActorExecuteJsIsolatedWorldCsp` and
+// `kActorExecuteJsIsolatedWorldTrustedTypes` are enabled by default, so the
+// actor's isolated world blocks network fetches and raw HTML/script DOM sinks
+// without explicit feature overrides.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTest,
+                       EnforcesCspAndTrustedTypesByDefault) {
+  EXPECT_TRUE(base::FeatureList::IsEnabled(kActorExecuteJsIsolatedWorldCsp));
+  EXPECT_TRUE(
+      base::FeatureList::IsEnabled(kActorExecuteJsIsolatedWorldTrustedTypes));
+
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr fetch_result = RunExecuteJsTool(
+      "fetch('/title2.html').then(() => 'allowed', e => e.name)");
+  ASSERT_TRUE(fetch_result);
+  EXPECT_EQ(GetResponse(*fetch_result), "\"TypeError\"");
+
+  mojom::ActionResultPtr srcdoc_result = RunExecuteJsTool(
+      "const iframe = document.createElement('iframe');"
+      "iframe.srcdoc = '<b>blocked</b>';");
+  ASSERT_TRUE(srcdoc_result);
+  EXPECT_EQ(srcdoc_result->code,
+            mojom::ActionResultCode::kExecuteJsScriptFailed);
+  EXPECT_THAT(
+      GetJsErrorMessage(*srcdoc_result),
+      Optional(AllOf(HasSubstr("TypeError"), HasSubstr("TrustedHTML"))));
+}
+
+// With `kActorExecuteJsIsolatedWorldCsp` and
+// `kActorExecuteJsIsolatedWorldTrustedTypes` disabled, the actor's world has no
+// policy of its own, so its scripts can still evaluate strings, assign HTML
+// sinks, and make network requests.
 class ActorToolsExecuteJsCspDisabledTest : public ActorToolsExecuteJsTest {
  public:
   ActorToolsExecuteJsCspDisabledTest() {
-    csp_feature_.InitAndDisableFeature(kActorExecuteJsIsolatedWorldCsp);
+    csp_feature_.InitWithFeatures({},
+                                  {kActorExecuteJsIsolatedWorldCsp,
+                                   kActorExecuteJsIsolatedWorldTrustedTypes});
   }
 
  private:
@@ -2599,10 +2645,25 @@ IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspDisabledTest,
   EXPECT_EQ(GetResponse(*result), "\"allowed\"");
 }
 
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspDisabledTest,
+                       IframeSrcdocAllowed) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "const iframe = document.createElement('iframe');"
+      "iframe.srcdoc = '<b>allowed</b>';"
+      "document.body.appendChild(iframe);"
+      "iframe.srcdoc;");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result), "\"<b>allowed</b>\"");
+}
+
 class ActorToolsExecuteJsCspTest : public ActorToolsExecuteJsTest {
  public:
   ActorToolsExecuteJsCspTest() {
-    csp_feature_.InitAndEnableFeature(kActorExecuteJsIsolatedWorldCsp);
+    csp_feature_.InitWithFeatures({kActorExecuteJsIsolatedWorldCsp},
+                                  {kActorExecuteJsIsolatedWorldTrustedTypes});
   }
 
  private:
@@ -2798,6 +2859,621 @@ IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest,
   auto result = RunExecuteJsTool(kAccessFrameCookies);
   ASSERT_TRUE(result);
   EXPECT_EQ(GetResponse(*result), "\"SecurityError,true\"");
+}
+
+// When kActorExecuteJsIsolatedWorldCsp is disabled, the actor's isolated world
+// is not marked restricted and retains access to storage APIs and workers.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspDisabledTest,
+                       StorageAndWorkersAllowedWhenUnrestricted) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  ASSERT_TRUE(content::ExecJs(web_contents(),
+                              "localStorage.setItem('k', 'v');"
+                              "sessionStorage.setItem('sk', 'sv');"));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(R"(
+    (async () => {
+      const idbOk = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('allowed-db', 1);
+        req.onsuccess = () => { req.result.close(); resolve(true); };
+        req.onerror = () => reject(req.error);
+      });
+      const cacheOk = !!(await caches.open('allowed-cache'));
+      const dir = await navigator.storage.getDirectory();
+      const workerUrl = URL.createObjectURL(
+          new Blob(['self.postMessage("pong");'],
+                   {type: 'application/javascript'}));
+      const workerMsg = await new Promise(resolve => {
+        const w = new Worker(workerUrl);
+        w.onmessage = e => { w.terminate(); resolve(e.data); };
+      });
+      URL.revokeObjectURL(workerUrl);
+      return [
+        localStorage.getItem('k'),
+        sessionStorage.getItem('sk'),
+        idbOk,
+        cacheOk,
+        dir.kind,
+        workerMsg,
+      ];
+    })()
+  )");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result),
+            "[\"v\",\"sv\",true,true,\"directory\",\"pong\"]");
+}
+
+// DOM Storage (including via a same-origin iframe) and cross-document `storage`
+// events are blocked in the actor's isolated world without affecting the main
+// world or other isolated worlds. Detailed semantics are covered by Blink unit
+// tests.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, DomStorageBlocked) {
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GetTestPageUrl("/iframe.html")));
+  ASSERT_TRUE(content::ExecJs(web_contents(),
+                              "localStorage.setItem('secret', 'local-val');"
+                              "sessionStorage.setItem('secret', 'sess-val');"));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(R"(
+    (() => {
+      window._actorStorageEvents = [];
+      window.addEventListener('storage', e => {
+        window._actorStorageEvents.push(e.key);
+      });
+      const frame = document.getElementById('test').contentWindow;
+      return [
+        () => window.localStorage,
+        () => window.sessionStorage,
+        () => frame.localStorage,
+      ].map(fn => {
+        try { fn(); return 'allowed'; } catch (e) { return e.name; }
+      });
+    })()
+  )");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result),
+            "[\"SecurityError\",\"SecurityError\",\"SecurityError\"]");
+
+  // A cross-document `storage` event from a same-origin frame reaches the main
+  // world, but not the actor's isolated world.
+  EXPECT_EQ("evt=1", content::EvalJs(web_contents(), R"(
+              new Promise(resolve => {
+                window.addEventListener('storage', e => {
+                  resolve(e.key + '=' + e.newValue);
+                }, {once: true});
+                document.getElementById('test').contentWindow.localStorage
+                    .setItem('evt', '1');
+              })
+            )"));
+  mojom::ActionResultPtr events =
+      RunExecuteJsTool("window._actorStorageEvents");
+  ASSERT_TRUE(events);
+  EXPECT_EQ(events->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*events), "[]");
+
+  EXPECT_EQ("local-val",
+            content::EvalJs(web_contents(), "localStorage.getItem('secret')"));
+  EXPECT_EQ("sess-val", content::EvalJs(web_contents(),
+                                        "sessionStorage.getItem('secret')"));
+  EXPECT_EQ("local-val",
+            content::EvalJs(web_contents(), "localStorage.getItem('secret')",
+                            content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                            ISOLATED_WORLD_ID_EXTENSIONS));
+}
+
+// Smoke-checks one entry point per sibling origin-scoped storage API category.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest,
+                       OriginScopedStorageApisBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(R"(
+    (async () => {
+      const trySync = fn => {
+        try { fn(); return 'allowed'; } catch (e) { return e.name; }
+      };
+      const tryAsync = async fn => {
+        try { await fn(); return 'allowed'; } catch (e) { return e.name; }
+      };
+      // window.indexedDB itself never throws; its operations are gated.
+      const idb = window.indexedDB;
+      return [
+        trySync(() => idb.open('actor-test-db', 1)),
+        trySync(() => window.caches),
+        await tryAsync(() => navigator.storage.getDirectory()),
+        await tryAsync(() => navigator.storage.estimate()),
+        await tryAsync(() => navigator.storageBuckets.open('actor-bucket')),
+        await new Promise(resolve => {
+          navigator.webkitTemporaryStorage.queryUsageAndQuota(
+              () => resolve('allowed'), e => resolve(e.name));
+        }),
+        await new Promise(resolve => {
+          window.webkitRequestFileSystem(
+              window.TEMPORARY, 1024,
+              () => resolve('allowed'), e => resolve(e.name));
+        }),
+      ];
+    })()
+  )");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result),
+            "[\"SecurityError\",\"SecurityError\",\"SecurityError\","
+            "\"SecurityError\",\"SecurityError\",\"SecurityError\","
+            "\"SecurityError\"]");
+
+  // Main world storage remains usable.
+  EXPECT_EQ(true, content::EvalJs(web_contents(),
+                                  "caches.open('main-cache').then(c => !!c)"));
+}
+
+// A real `StorageAccessHandle` obtained in a same-origin subframe still blocks
+// gated storage and SharedWorker accessors in the actor's isolated world.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, StorageAccessHandleBlocked) {
+  ASSERT_TRUE(
+      content::NavigateToURL(web_contents(), GetTestPageUrl("/iframe.html")));
+
+  // Run ExecuteJsTool once to configure ISOLATED_WORLD_ID_ACTOR as restricted,
+  // then stop the task so PermissionContextBase's active-actor guard doesn't
+  // reject requestStorageAccess() before returning a handle.
+  mojom::ActionResultPtr init = RunExecuteJsTool("'ready'");
+  ASSERT_TRUE(init);
+  EXPECT_EQ(init->code, mojom::ActionResultCode::kOk);
+  actor_keyed_service().StopTask(task_id_,
+                                 ActorTask::StoppedReason::kStoppedByUser);
+
+  content::RenderFrameHost* child_frame =
+      content::ChildFrameAt(web_contents()->GetPrimaryMainFrame(), 0);
+  ASSERT_TRUE(child_frame);
+  EXPECT_EQ(true, content::EvalJs(child_frame, R"(
+              document.requestStorageAccess({all: true})
+                  .then(h => h.caches.keys())
+                  .then(keys => Array.isArray(keys))
+            )"));
+
+  EXPECT_EQ(
+      "SecurityError,SecurityError,SecurityError,SecurityError,SecurityError",
+      content::EvalJs(child_frame, R"(
+              (async () => {
+                const handle = await document.requestStorageAccess({all: true});
+                const trySync = fn => {
+                  try { fn(); return 'allowed'; } catch (e) { return e.name; }
+                };
+                const tryAsync = async fn => {
+                  try { await fn(); return 'allowed'; }
+                  catch (e) { return e.name; }
+                };
+                const workerUrl = URL.createObjectURL(
+                    new Blob([''], {type: 'application/javascript'}));
+                const sharedWorkerRes =
+                    trySync(() => handle.SharedWorker(workerUrl));
+                URL.revokeObjectURL(workerUrl);
+                return [
+                  trySync(() => handle.localStorage),
+                  trySync(() => handle.caches),
+                  // Unlike window.indexedDB, StorageAccessHandle.indexedDB
+                  // throws directly in the getter.
+                  trySync(() => handle.indexedDB),
+                  await tryAsync(() => handle.getDirectory()),
+                  sharedWorkerRes,
+                ].join(',');
+              })()
+            )",
+                      content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                      ISOLATED_WORLD_ID_ACTOR));
+}
+
+// Spawning `Worker` or `SharedWorker` is blocked in the actor's isolated world
+// so scripts cannot escape into an unrestricted worker world.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest,
+                       WorkerAndSharedWorkerCreationBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(R"(
+    (() => {
+      const url = URL.createObjectURL(
+          new Blob(['self.postMessage("escaped");'],
+                   {type: 'application/javascript'}));
+      const trySync = fn => {
+        try { fn(); return 'allowed'; } catch (e) { return e.name; }
+      };
+      const outcomes = [
+        trySync(() => new Worker(url)),
+        trySync(() => new SharedWorker(url)),
+      ];
+      URL.revokeObjectURL(url);
+      return outcomes;
+    })()
+  )");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result), "[\"SecurityError\",\"SecurityError\"]");
+
+  EXPECT_EQ("ok", content::EvalJs(web_contents(), R"(
+              new Promise(resolve => {
+                const url = URL.createObjectURL(
+                    new Blob(['self.postMessage("ok");'],
+                             {type: 'application/javascript'}));
+                const w = new Worker(url);
+                w.onmessage = e => {
+                  w.terminate();
+                  URL.revokeObjectURL(url);
+                  resolve(e.data);
+                };
+              })
+            )"));
+}
+
+class ActorToolsExecuteJsTrustedTypesTest : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsTrustedTypesTest() {
+    features_.InitWithFeatures({kActorExecuteJsIsolatedWorldCsp,
+                                kActorExecuteJsIsolatedWorldTrustedTypes},
+                               {});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+// Assigning raw HTML to `iframe.srcdoc` from the actor's isolated world must
+// fail with a Trusted Types TypeError instead of executing script in the main
+// world of the host page.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTrustedTypesTest,
+                       IframeSrcdocMainWorldXssBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "window.__ghAppSessionStore = 'secret-session';"
+      "window.__leaked = null;"
+      "window.__cspViolations = 0;"
+      "document.addEventListener('securitypolicyviolation', () => {"
+      "  window.__cspViolations++;"
+      "});"));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "const iframe = document.createElement('iframe');"
+      "iframe.id = 'preview-frame';"
+      "iframe.srcdoc = '<script>window.parent.__leaked = "
+      "window.parent.__ghAppSessionStore;</script>';"
+      "document.body.appendChild(iframe);");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kExecuteJsScriptFailed);
+  EXPECT_THAT(
+      GetJsErrorMessage(*result),
+      Optional(AllOf(HasSubstr("TypeError"), HasSubstr("TrustedHTML"))));
+  EXPECT_EQ(true, content::EvalJs(web_contents(), "window.__leaked === null"));
+  EXPECT_EQ(0, content::EvalJs(web_contents(), "window.__cspViolations"));
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTrustedTypesTest,
+                       HtmlAndScriptSinksAndPolicyCreationBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "const div = document.createElement('div');"
+      "document.body.appendChild(div);"
+      "const script = document.createElement('script');"
+      "const checks = ["
+      "  () => { div.innerHTML = '<b>x</b>'; },"
+      "  () => { div.outerHTML = '<b>x</b>'; },"
+      "  () => { div.insertAdjacentHTML('beforeend', '<b>x</b>'); },"
+      "  () => { script.text = 'window.__ran = 1;'; },"
+      "  () => { script.textContent = 'window.__ran = 1;'; },"
+      "  () => { script.src = 'https://example.com/blocked.js'; },"
+      "  () => { trustedTypes.createPolicy('p', {createHTML: s => s}); },"
+      "];"
+      "checks.map(fn => {"
+      "  try { fn(); return 'allowed'; } catch (e) { return e.name; }"
+      "});");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result),
+            "[\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\","
+            "\"TypeError\",\"TypeError\",\"TypeError\"]");
+
+  // Uncaught sink assignment reports `kExecuteJsScriptFailed` with the
+  // Trusted Types TypeError in `js_error_message`.
+  mojom::ActionResultPtr uncaught =
+      RunExecuteJsTool("document.body.innerHTML = '<b>blocked</b>';");
+  ASSERT_TRUE(uncaught);
+  EXPECT_EQ(uncaught->code, mojom::ActionResultCode::kExecuteJsScriptFailed);
+  EXPECT_THAT(
+      GetJsErrorMessage(*uncaught),
+      Optional(AllOf(HasSubstr("TypeError"), HasSubstr("TrustedHTML"))));
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTrustedTypesTest,
+                       ReadOnlyDomInspectionAndSafeMutationAllowed) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  ASSERT_TRUE(content::ExecJs(web_contents(),
+                              "const pre = document.createElement('pre');"
+                              "pre.id = 'diff-fixture';"
+                              "pre.setAttribute('data-kind', 'preview');"
+                              "pre.textContent = 'line1\\nline2';"
+                              "document.body.appendChild(pre);"));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "const pre = document.querySelector('#diff-fixture');"
+      "const note = document.createElement('div');"
+      "note.textContent = 'safe';"
+      "document.body.appendChild(note);"
+      "({ text: pre.textContent, kind: pre.getAttribute('data-kind'),"
+      "   hasRect: pre.getBoundingClientRect().width >= 0,"
+      "   note: note.textContent });");
+  ASSERT_TRUE(result);
+  ASSERT_EQ(result->code, mojom::ActionResultCode::kOk);
+  std::optional<base::Value> parsed = ParseJsonResponse(*result);
+  ASSERT_TRUE(parsed && parsed->is_dict());
+  EXPECT_THAT(parsed->GetDict().FindStr("text"), Optional(Eq("line1\nline2")));
+  EXPECT_THAT(parsed->GetDict().FindStr("kind"), Optional(Eq("preview")));
+  EXPECT_THAT(parsed->GetDict().FindBool("hasRect"), Optional(Eq(true)));
+  EXPECT_THAT(parsed->GetDict().FindStr("note"), Optional(Eq("safe")));
+
+  // Result normalization continues to work in the Trusted-Types-enforced world.
+  mojom::ActionResultPtr body_result = RunExecuteJsTool("document.body");
+  ASSERT_TRUE(body_result);
+  ASSERT_EQ(body_result->code, mojom::ActionResultCode::kOk);
+  std::optional<base::Value> body_parsed = ParseJsonResponse(*body_result);
+  ASSERT_TRUE(body_parsed && body_parsed->is_dict());
+  EXPECT_THAT(body_parsed->GetDict().FindStr("tag"), Optional(Eq("body")));
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTrustedTypesTest,
+                       MainWorldUnaffectedAndNoHostViolations) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "window.__cspViolations = 0;"
+      "document.addEventListener('securitypolicyviolation', () => {"
+      "  window.__cspViolations++;"
+      "});"));
+
+  // Trigger a Trusted Types violation in the actor's isolated world first.
+  mojom::ActionResultPtr result =
+      RunExecuteJsTool("document.body.innerHTML = '<b>blocked</b>';");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kExecuteJsScriptFailed);
+
+  // The host document must not see isolated-world violations and must remain
+  // free to assign raw HTML sinks in its main world.
+  EXPECT_EQ(0, content::EvalJs(web_contents(), "window.__cspViolations"));
+  EXPECT_EQ("main-html",
+            content::EvalJs(web_contents(),
+                            "const d = document.createElement('div');"
+                            "d.innerHTML = '<span>main-html</span>';"
+                            "d.textContent;"));
+  EXPECT_EQ(
+      "main-srcdoc",
+      content::EvalJs(web_contents(),
+                      "new Promise(resolve => {"
+                      "  const iframe = document.createElement('iframe');"
+                      "  iframe.onload = () =>"
+                      "      resolve(iframe.contentDocument.body.textContent);"
+                      "  iframe.srcdoc = '<span>main-srcdoc</span>';"
+                      "  document.body.appendChild(iframe);"
+                      "});"));
+}
+
+// `kActorExecuteJsIsolatedWorldTrustedTypes` enforces Trusted Types even when
+// `kActorExecuteJsIsolatedWorldCsp` is disabled, while leaving
+// non-Trusted-Types capabilities (such as `fetch`) controlled solely by the CSP
+// flag.
+class ActorToolsExecuteJsTrustedTypesOnlyTest : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsTrustedTypesOnlyTest() {
+    features_.InitWithFeatures({kActorExecuteJsIsolatedWorldTrustedTypes},
+                               {kActorExecuteJsIsolatedWorldCsp});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsTrustedTypesOnlyTest,
+                       EnforcesTrustedTypesIndependentlyOfCspFlag) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr srcdoc_result = RunExecuteJsTool(
+      "const iframe = document.createElement('iframe');"
+      "iframe.srcdoc = '<b>blocked</b>';");
+  ASSERT_TRUE(srcdoc_result);
+  EXPECT_EQ(srcdoc_result->code,
+            mojom::ActionResultCode::kExecuteJsScriptFailed);
+  EXPECT_THAT(
+      GetJsErrorMessage(*srcdoc_result),
+      Optional(AllOf(HasSubstr("TypeError"), HasSubstr("TrustedHTML"))));
+
+  mojom::ActionResultPtr sinks_result = RunExecuteJsTool(
+      "const div = document.createElement('div');"
+      "const script = document.createElement('script');"
+      "const checks = ["
+      "  () => { script.src = 'https://example.com/blocked.js'; },"
+      "  () => { script.text = 'window.__ran = 1;'; },"
+      "  () => eval('1'),"
+      "  () => { div.setAttribute('onclick', 'window.__ran = 1;'); },"
+      "];"
+      "checks.map(fn => {"
+      "  try { fn(); return 'allowed'; } catch (e) { return e.name; }"
+      "});");
+  ASSERT_TRUE(sinks_result);
+  EXPECT_EQ(sinks_result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*sinks_result),
+            "[\"TypeError\",\"TypeError\",\"EvalError\",\"TypeError\"]");
+
+  mojom::ActionResultPtr fetch_result = RunExecuteJsTool(
+      "fetch('/title2.html').then(() => 'allowed', e => e.name)");
+  ASSERT_TRUE(fetch_result);
+  EXPECT_EQ(fetch_result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*fetch_result), "\"allowed\"");
+}
+
+class ActorToolsExecuteJsEnterpriseDisabledTest
+    : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsEnterpriseDisabledTest() {
+    features_.InitAndDisableFeature(kActorExecuteJsForEnterprise);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsEnterpriseDisabledTest,
+                       BlockedOnManagedProfileAndDevice) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  Profile* profile =
+      Profile::FromBrowserContext(web_contents()->GetBrowserContext());
+  base::UnguessableToken document_id =
+      optimization_guide::DocumentIdentifierUserData::
+          GetOrCreateForCurrentDocument(main_frame())
+              ->token();
+
+  {
+    policy::ScopedManagementServiceOverrideForTesting profile_override(
+        policy::ManagementServiceFactory::GetForProfile(profile),
+        policy::EnterpriseManagementAuthority::CLOUD);
+    // Verify `TimeOfUseValidation()` itself rejects before `Invoke()` runs.
+    ExecuteJsToolHost host(actor_task().id(), actor_task().GetExecutionEngine(),
+                           ActorSurfaceHandle::From(active_tab()->GetHandle()),
+                           document_id, "window.scriptRan = true;",
+                           /*timeout_ms=*/5000);
+    mojom::ActionResultPtr validation_result =
+        host.TimeOfUseValidation(/*last_observation=*/nullptr);
+    ASSERT_TRUE(validation_result);
+    EXPECT_EQ(validation_result->code, mojom::ActionResultCode::kToolUnknown);
+
+    mojom::ActionResultPtr result =
+        RunExecuteJsTool("window.scriptRan = true; 'ran'");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->code, mojom::ActionResultCode::kToolUnknown);
+    EXPECT_EQ(false, content::EvalJs(web_contents(), "!!window.scriptRan",
+                                     content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                                     ISOLATED_WORLD_ID_ACTOR));
+  }
+
+  {
+    policy::ScopedManagementServiceOverrideForTesting platform_override(
+        policy::ManagementServiceFactory::GetForPlatform(),
+        policy::EnterpriseManagementAuthority::DOMAIN_LOCAL);
+    mojom::ActionResultPtr result =
+        RunExecuteJsTool("window.scriptRan = true; 'ran'");
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->code, mojom::ActionResultCode::kToolUnknown);
+    EXPECT_EQ(false, content::EvalJs(web_contents(), "!!window.scriptRan",
+                                     content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                                     ISOLATED_WORLD_ID_ACTOR));
+  }
+}
+
+// Even if `TimeOfUseValidation()` passed before the profile became managed,
+// `Invoke()` re-checks and refuses to run the script.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsEnterpriseDisabledTest,
+                       ManagedAfterTimeOfUseValidationBlocksInvoke) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  base::UnguessableToken document_id =
+      optimization_guide::DocumentIdentifierUserData::
+          GetOrCreateForCurrentDocument(main_frame())
+              ->token();
+  ExecuteJsToolHost host(actor_task().id(), actor_task().GetExecutionEngine(),
+                         ActorSurfaceHandle::From(active_tab()->GetHandle()),
+                         document_id, "window.scriptRan = true;",
+                         /*timeout_ms=*/5000);
+  mojom::ActionResultPtr validation_result =
+      host.TimeOfUseValidation(/*last_observation=*/nullptr);
+  ASSERT_TRUE(validation_result);
+  ASSERT_EQ(validation_result->code, mojom::ActionResultCode::kOk);
+
+  policy::ScopedManagementServiceOverrideForTesting profile_override(
+      policy::ManagementServiceFactory::GetForProfile(
+          Profile::FromBrowserContext(web_contents()->GetBrowserContext())),
+      policy::EnterpriseManagementAuthority::CLOUD);
+
+  base::test::TestFuture<mojom::ActionResultPtr> invoke_result;
+  host.Invoke(invoke_result.GetCallback());
+  ASSERT_TRUE(invoke_result.Get());
+  EXPECT_EQ(invoke_result.Get()->code, mojom::ActionResultCode::kToolUnknown);
+  EXPECT_EQ(false, content::EvalJs(web_contents(), "!!window.scriptRan",
+                                   content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                                   ISOLATED_WORLD_ID_ACTOR));
+}
+
+class ActorToolsExecuteJsEnterpriseDisabledDialogTest
+    : public ActorToolsExecuteJsEnterpriseDisabledTest {
+ public:
+  ActorToolsExecuteJsEnterpriseDisabledDialogTest() {
+    dialog_features_.InitAndEnableFeature(kActorInterceptJavaScriptDialogs);
+  }
+
+ private:
+  base::test::ScopedFeatureList dialog_features_;
+};
+
+// If the profile becomes managed while a script is in flight, `OnToolInvoked()`
+// withholds the script's response and clears any JavaScript dialogs intercepted
+// before the transition.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsEnterpriseDisabledDialogTest,
+                       ManagedWhileScriptRunningWithholdsResultAndDialogs) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  content::TitleWatcher title_watcher(web_contents(), u"waiting");
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(MakeRequest("new Promise(resolve => {"
+                                             "  window.alert('before-managed');"
+                                             "  window.settle = resolve;"
+                                             "  document.title = 'waiting';"
+                                             "})",
+                                             /*timeout_ms=*/kMaxTimeoutMs)),
+                   result.GetCallback());
+  ASSERT_EQ(title_watcher.WaitAndGetTitle(), u"waiting");
+  // `window.alert()` is a sync IPC that blocks until `RunJavaScriptDialog()`
+  // buffers and resolves it; confirm the interceptor attached before flipping
+  // management.
+  ASSERT_NE(JavaScriptDialogInterceptor::FromWebContents(web_contents()),
+            nullptr);
+
+  policy::ScopedManagementServiceOverrideForTesting profile_override(
+      policy::ManagementServiceFactory::GetForProfile(
+          Profile::FromBrowserContext(web_contents()->GetBrowserContext())),
+      policy::EnterpriseManagementAuthority::CLOUD);
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), "window.settle('withheld');",
+                              content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                              ISOLATED_WORLD_ID_ACTOR));
+
+  const auto& action_results = result.Get();
+  ASSERT_EQ(action_results.size(), 1u);
+  const mojom::ActionResultPtr& action_result =
+      action_results[0].tool_result.deprecated_action_result();
+  ASSERT_TRUE(action_result);
+  EXPECT_EQ(action_result->code, mojom::ActionResultCode::kToolUnknown);
+  EXPECT_FALSE(action_result->execute_js_response);
+  EXPECT_TRUE(action_results[0].javascript_dialogs.empty());
+}
+
+class ActorToolsExecuteJsEnterpriseEnabledTest
+    : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsEnterpriseEnabledTest() {
+    features_.InitAndEnableFeature(kActorExecuteJsForEnterprise);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsEnterpriseEnabledTest,
+                       AllowedOnManagedProfile) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  policy::ScopedManagementServiceOverrideForTesting profile_override(
+      policy::ManagementServiceFactory::GetForProfile(
+          Profile::FromBrowserContext(web_contents()->GetBrowserContext())),
+      policy::EnterpriseManagementAuthority::CLOUD);
+
+  mojom::ActionResultPtr result = RunExecuteJsTool("2 + 2");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(GetResponse(*result), "4");
 }
 
 }  // namespace actor

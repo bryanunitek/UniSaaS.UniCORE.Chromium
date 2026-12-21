@@ -8,7 +8,6 @@
 #include "third_party/blink/public/platform/web_common.h"
 #include "third_party/blink/public/web/web_ax_object.h"
 #include "third_party/blink/public/web/web_document.h"
-#include "ui/accessibility/ax_error_types.h"
 #include "ui/accessibility/ax_event.h"
 
 namespace ui {
@@ -28,7 +27,6 @@ class BLINK_EXPORT WebAXContext {
   ~WebAXContext();
 
   bool HasActiveDocument() const;
-  bool HasAXObjectCache() const;
 
   const ui::AXMode& GetAXMode() const;
 
@@ -85,12 +83,6 @@ class BLINK_EXPORT WebAXContext {
   // TODO(accessibility): This method can eventually be moved to AXObjectCache
   // when legacy mode is removed.
   void OnSerializationCancelled();
-
-  // Inform AXObjectCacheImpl that a serialization just started to be sent to
-  // the browser. Check IsSerializationInFlight details.
-  // TODO(accessibility): This method can eventually be moved to AXObjectCache
-  // when legacy mode is removed.
-  void OnSerializationStartSend();
 
   // Determine if a serialization is in progress or not. Sometimes when
   // serializing the events, more events are generated and a new lifecycle

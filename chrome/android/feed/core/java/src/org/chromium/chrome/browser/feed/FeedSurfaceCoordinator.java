@@ -507,11 +507,12 @@ public class FeedSurfaceCoordinator
                         @Override
                         public void onBackgroundColorChanged(
                                 @Nullable NtpThemeColorInfo ntpThemeColorInfo,
-                                @ColorInt int backgroundColor,
                                 boolean fromInitialization,
                                 @NtpBackgroundType int oldType,
                                 @NtpBackgroundType int newType) {
-                            setBackgroundColor(backgroundColor);
+                            setBackgroundColor(
+                                    assumeNonNull(mNtpCustomizationConfigManager)
+                                            .getBackgroundColor(mActivity));
                         }
 
                         @Override
@@ -521,7 +522,7 @@ public class FeedSurfaceCoordinator
                     };
 
             mNtpCustomizationConfigManager.addListener(
-                    mHomepageStateListener, activity, /* skipNotify= */ false);
+                    mHomepageStateListener, /* skipNotify= */ false);
         } else {
             setBackgroundColor(mDefaultBackgroundColor);
         }

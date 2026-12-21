@@ -11,7 +11,6 @@
 #include "base/auto_reset.h"
 #include "base/check_op.h"
 #include "base/debug/dump_without_crashing.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/strings/utf_string_conversions.h"
@@ -20,7 +19,6 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/browser/ui/views/chrome_typography.h"
-#include "chrome/browser/web_applications/link_capturing_features.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/services/app_service/public/cpp/intent_util.h"
@@ -647,8 +645,7 @@ IntentPickerBubbleView::IntentPickerBubbleView(
     : LocationBarBubbleDelegateView(bubble_anchor, web_contents),
       intent_picker_cb_(std::move(intent_picker_cb)),
       app_info_(std::move(app_info)),
-      use_grid_view_(apps::features::ShouldShowLinkCapturingUX() &&
-                     bubble_type == BubbleType::kLinkCapturing),
+      use_grid_view_(bubble_type == BubbleType::kLinkCapturing),
       show_stay_in_chrome_(show_stay_in_chrome && !use_grid_view_),
       show_remember_selection_(show_remember_selection),
       bubble_type_(bubble_type),
@@ -669,10 +666,13 @@ IntentPickerBubbleView::IntentPickerBubbleView(
   SetCloseCallback(base::BindOnce(&IntentPickerBubbleView::OnDialogClosed,
                                   base::Unretained(this)));
 
-  // Intent picker bubbles are handled in `intent_picker_helpers`, where they
-  // get closed on each navigation start and should stay open until after
-  // navigation finishes.
-  SetCloseOnMainFrameOriginNavigation(false);
+  // For kLinkCapturing, the bubble is tied to the current page's intent chip
+  // and its callback is invalidated on navigation by IntentPickerTabHelper.
+  // For kExternalProtocol (and any future non-link-capturing bubble type),
+  // close the bubble when the primary main frame navigates to a different
+  // origin so a stale external protocol prompt cannot spoof the new origin.
+  SetCloseOnMainFrameOriginNavigation(bubble_type !=
+                                      BubbleType::kLinkCapturing);
   // Margins are manually added in Initialize().
   set_margins(gfx::Insets());
 }
@@ -717,9 +717,10 @@ void IntentPickerBubbleView::OnAppSelected(std::optional<size_t> index,
 
 void IntentPickerBubbleView::Initialize() {
   const bool show_origin =
-      initiating_origin_ &&
-      !initiating_origin_->IsSameOriginWith(
-          web_contents()->GetPrimaryMainFrame()->GetLastCommittedOrigin());
+      initiating_origin_ && !initiating_origin_->opaque() &&
+      (bubble_type_ == BubbleType::kExternalProtocol ||
+       !initiating_origin_->IsSameOriginWith(
+           web_contents()->GetPrimaryMainFrame()->GetLastCommittedOrigin()));
 
   auto leading_content_type = use_grid_view_
                                   ? views::DialogContentType::kText

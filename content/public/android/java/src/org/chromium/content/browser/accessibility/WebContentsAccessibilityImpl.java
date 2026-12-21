@@ -100,8 +100,10 @@ import androidx.core.view.accessibility.AccessibilityNodeProviderCompat;
 
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
+import org.jni_zero.JniPtr;
 import org.jni_zero.NativeMethods;
 
+import org.chromium.ax.mojom.Action;
 import org.chromium.base.ActivityLifecycleCallbacksAdapter;
 import org.chromium.base.CommandLine;
 import org.chromium.base.ContextUtils;
@@ -138,6 +140,7 @@ import org.chromium.ui.accessibility.AccessibilityFeatures;
 import org.chromium.ui.accessibility.AccessibilityFeaturesMap;
 import org.chromium.ui.accessibility.AccessibilityState;
 import org.chromium.ui.accessibility.AccessibilitySwitches;
+import org.chromium.ui.accessibility.NativeAXTreeUpdate;
 import org.chromium.ui.base.ViewAndroidDelegate;
 import org.chromium.ui.base.WindowAndroid;
 
@@ -206,6 +209,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
             "android.view.accessibility.extra.ABSOLUTE_DRAWING_ORDER";
 
     private final AccessibilityDelegate mDelegate;
+    private final boolean mHasNativeAxTree;
     protected Context mContext;
     private final @Nullable String mProductVersion;
     protected long mNativeObj;
@@ -614,8 +618,10 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
                 new AccessibilityEventDispatcher(
                         client, eventThrottleDelays, viewIndependentEvents, new HashSet<Integer>());
 
-        if (mDelegate.getNativeAXTree() != 0) {
-            initializeNativeWithAXTreeUpdate(mDelegate.getNativeAXTree());
+        JniPtr<NativeAXTreeUpdate> nativeAxTree = mDelegate.getNativeAXTree();
+        mHasNativeAxTree = nativeAxTree != null;
+        if (nativeAxTree != null) {
+            initializeNativeWithAXTreeUpdate(nativeAxTree);
         }
         // If the AXTree is not provided, native is initialized lazily, when node provider is
         // actually requested.
@@ -1331,7 +1337,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
                 && !commandLine.hasSwitch(AccessibilitySwitches.DISABLE_RENDERER_ACCESSIBILITY);
     }
 
-    protected void initializeNativeWithAXTreeUpdate(long nativeAxTree) {
+    protected void initializeNativeWithAXTreeUpdate(JniPtr<NativeAXTreeUpdate> nativeAxTree) {
         assert !isNativeInitialized();
 
         mNativeObj = WebContentsAccessibilityImplJni.get().initWithAXTree(nativeAxTree);
@@ -1710,7 +1716,20 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         // that are not (any longer) in the tree.
         if (!isAccessibilityEnabled()
                 || shouldPreventNativeEngineUse()
-                || !WebContentsAccessibilityImplJni.get().isNodeValid(mNativeObj, virtualViewId)) {
+                || virtualViewId == View.NO_ID) {
+            return false;
+        }
+
+        // Handle hiding tooltips before `isNodeValid()` so an active tooltip can still be hidden
+        // when the node is ignored or removed from the tree.
+        if (action == ACTION_HIDE_TOOLTIP.getId()) {
+            boolean handled =
+                    WebContentsAccessibilityImplJni.get().hideTooltip(mNativeObj, virtualViewId);
+            if (handled && mTracker != null) mTracker.addAction(action, arguments);
+            return handled;
+        }
+
+        if (!WebContentsAccessibilityImplJni.get().isNodeValid(mNativeObj, virtualViewId)) {
             return false;
         }
 
@@ -1852,24 +1871,10 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
             return scrollForward(virtualViewId);
         } else if (action == ACTION_SCROLL_BACKWARD.getId()) {
             return scrollBackward(virtualViewId);
-        } else if (action == ACTION_CUT.getId()) {
-            if (mDelegate.getWebContents() != null) {
-                ((WebContentsImpl) mDelegate.getWebContents()).cut();
-                return true;
-            }
-            return false;
-        } else if (action == ACTION_COPY.getId()) {
-            if (mDelegate.getWebContents() != null) {
-                ((WebContentsImpl) mDelegate.getWebContents()).copy();
-                return true;
-            }
-            return false;
-        } else if (action == ACTION_PASTE.getId()) {
-            if (mDelegate.getWebContents() != null) {
-                ((WebContentsImpl) mDelegate.getWebContents()).paste();
-                return true;
-            }
-            return false;
+        } else if (action == ACTION_CUT.getId()
+                || action == ACTION_COPY.getId()
+                || action == ACTION_PASTE.getId()) {
+            return performEditAction(action, virtualViewId);
         } else if (action == ACTION_EXPAND.getId()) {
             return WebContentsAccessibilityImplJni.get().expand(mNativeObj, virtualViewId);
         } else if (action == ACTION_COLLAPSE.getId()) {
@@ -1918,7 +1923,11 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
             WebContents webContents = mDelegate.getWebContents();
             if (webContents != null) {
                 ImeAdapterImpl adapter = ImeAdapterImpl.fromWebContents(webContents);
-                if (adapter != null) {
+                if (adapter != null && adapter.isValid()) {
+                    if (WebContentsAccessibilityImplJni.get()
+                            .performEditAction(mNativeObj, virtualViewId, Action.IME_ENTER)) {
+                        return true;
+                    }
                     // We send an unspecified action to ensure Enter key is hit
                     return adapter.performEditorAction(EditorInfo.IME_ACTION_UNSPECIFIED);
                 }
@@ -1966,14 +1975,37 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
                             /* endOffsetType= */ endOffsetType);
         } else if (action == ACTION_SHOW_TOOLTIP.getId()) {
             return WebContentsAccessibilityImplJni.get().showTooltip(mNativeObj, virtualViewId);
-        } else if (action == ACTION_HIDE_TOOLTIP.getId()) {
-            return WebContentsAccessibilityImplJni.get().hideTooltip(mNativeObj, virtualViewId);
         } else {
             // This should never be hit, so do the equivalent of NOTREACHED;
             assert false : "AccessibilityNodeProvider called performAction with unexpected action.";
 
             return false;
         }
+    }
+
+    private boolean performEditAction(int action, int virtualViewId) {
+        WebContentsImpl webContents = (WebContentsImpl) mDelegate.getWebContents();
+        if (webContents == null) return false;
+        int axAction;
+        if (action == ACTION_CUT.getId()) {
+            axAction = Action.CUT;
+        } else if (action == ACTION_COPY.getId()) {
+            axAction = Action.COPY;
+        } else {
+            axAction = Action.PASTE;
+        }
+        if (WebContentsAccessibilityImplJni.get()
+                .performEditAction(mNativeObj, virtualViewId, axAction)) {
+            return true;
+        }
+        if (action == ACTION_CUT.getId()) {
+            webContents.cut();
+        } else if (action == ACTION_COPY.getId()) {
+            webContents.copy();
+        } else {
+            webContents.paste();
+        }
+        return true;
     }
 
     @Override
@@ -2222,7 +2254,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
     }
 
     private boolean scrollToMakeNodeVisible(int virtualViewId) {
-        if (mDelegate.getNativeAXTree() != 0) {
+        if (mHasNativeAxTree) {
             return mDelegate.scrollToMakeNodeVisible(getAbsolutePositionForNode(virtualViewId));
         } else {
             mPendingScrollToMakeNodeVisible = true;
@@ -2232,7 +2264,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
     }
 
     private boolean performClick(int virtualViewId) {
-        if (mDelegate.getNativeAXTree() != 0) {
+        if (mHasNativeAxTree) {
             return mDelegate.performClick(getAbsolutePositionForNode(virtualViewId));
         } else {
             return WebContentsAccessibilityImplJni.get().click(mNativeObj, virtualViewId);
@@ -2608,16 +2640,6 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
     }
 
     @CalledByNative
-    private void handleActiveDescendantChanged(int id, int activeDescendantId) {
-        if (activeDescendantId != View.NO_ID) {
-            moveAccessibilityFocusToId(activeDescendantId);
-        } else {
-            // Return focus to the node that had the event dispatched upon it.
-            moveAccessibilityFocusToId(id);
-        }
-    }
-
-    @CalledByNative
     private void handleTextSelectionChanged(int id) {
         // Ignore selection changes on unrelated nodes.
         if (id == mCurrentRootId || id == mAccessibilityFocusId) {
@@ -2704,7 +2726,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
     }
 
     @CalledByNative
-    private void handleScrolledToAnchor(int id) {
+    private void handleMoveAccessibilityFocus(int id) {
         moveAccessibilityFocusToId(id);
     }
 
@@ -2748,7 +2770,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
         sendAccessibilityEvent(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
         // The above call doesn't work reliably for nodes that weren't in the viewport when
         // using an AXTree that was cached.
-        if (mDelegate.getNativeAXTree() != 0) {
+        if (mHasNativeAxTree) {
             // As a workaround force the node into focus when a paint preview is showing.
             moveAccessibilityFocusToId(id);
         }
@@ -3041,7 +3063,7 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
     interface Natives {
         long init(WebContents webContents);
 
-        long initWithAXTree(long axTreePtr);
+        long initWithAXTree(JniPtr<NativeAXTreeUpdate> axTree);
 
         void connectInstanceToRootManager(long nativeWebContentsAccessibilityBase);
 
@@ -3131,6 +3153,8 @@ public class WebContentsAccessibilityImpl extends AccessibilityNodeProviderCompa
                 int endOffsetType);
 
         boolean clearExtendedSelection(long nativeWebContentsAccessibilityBase, int id);
+
+        boolean performEditAction(long nativeWebContentsAccessibilityBase, int id, int action);
 
         boolean moveAtGranularity(
                 long nativeWebContentsAccessibilityBase,

@@ -16,6 +16,7 @@
 <translation id="1008261151167010035"><ph name="BRAND" /> se souvient de la façon dont vous vous êtes connecté et vous connecte automatiquement lorsque cela est possible. Lorsqu'il est désactivé, une confirmation vous sera demandée à chaque fois.</translation>
 <translation id="1008557486741366299">Pas maintenant</translation>
 <translation id="100881991356161927">Nom du site</translation>
+<translation id="1009435228598430690">Onglets partagés : <ph name="COUNT" /></translation>
 <translation id="1010833424573920260">{NUM_PAGES,plural, =1{La page ne répond pas}one{La page ne répond pas}other{Les pages ne répondent pas}}</translation>
 <translation id="1011431628606634753">Modifier votre NIP de récupération pour le gestionnaire de mots de passe Google</translation>
 <translation id="1015318665228971643">Modifier le nom du dossier</translation>
@@ -95,6 +96,8 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1086486568852410168">Rechercher avec Lentille Google</translation>
 <translation id="1090126737595388931">Aucune application ne fonctionne en arrière-plan</translation>
 <translation id="109038914521989341">Veuillez entrer la raison pour laquelle vous copiez ces données :</translation>
+<translation id="1092336815781089546">Désactivez cette option pour faire passer votre page en mode Sans distractions</translation>
+<translation id="1092750063697752984">Votre téléphone utilise un autre compte avec plus d'informations enregistrées. Pour transférer ce compte sur cet ordinateur, créez un profil dans une nouvelle fenêtre. Vos onglets actuels restent ouverts.</translation>
 <translation id="1094158807129647987">Poser des questions à propos de « <ph name="SELECTION" /> »</translation>
 <translation id="1095879482467973146">Gestionnaire de mots de passe Google sur le Web</translation>
 <translation id="1097016918605049747">Impossible de traduire cette page</translation>
@@ -104,12 +107,12 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1100504063505580045">Icône actuelle</translation>
 <translation id="1101267749138963680">Vérification en matière de sécurité en cours…</translation>
 <translation id="1103523840287552314">Toujours traduire les pages rédigées en <ph name="LANGUAGE" /></translation>
-<translation id="1104098698795583187">Vous perdrez immédiatement l'accès au groupe d'onglets, et il sera supprimé de tous vos appareils.</translation>
 <translation id="1106270460549661906">Annuler le partage avec Gemini</translation>
 <translation id="1108600514891325577">&amp;Arrêter</translation>
 <translation id="1108938384783527433">Synchronisation de l'historique</translation>
 <translation id="1109482864356262001">Les fonctionnalités qui nécessitent l'accès aux capteurs de mouvement ou de luminosité ne seront pas accessibles</translation>
 <translation id="1110155001042129815">Attendre</translation>
+<translation id="1110313526420181175">Passer au compte sur un autre appareil</translation>
 <translation id="111168944932507021">Mettre en évidence le groupe d'onglets</translation>
 <translation id="1112227834592480032">Sélectionnez le bouton Lentille Google, puis cliquez sur le problème et faites glisser le curseur</translation>
 <translation id="1112420131909513020">L'onglet d'arrière-plan utilise le Bluetooth</translation>
@@ -140,6 +143,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1137589305610962734">données temporaires</translation>
 <translation id="1137673463384776352">Ouvrir le lien dans <ph name="APP" /></translation>
 <translation id="1138686548582345331">{MUTED_NOTIFICATIONS_COUNT,plural, =1{Nouvelle notification}one{# nouvelle notification}other{# nouvelles notifications}}</translation>
+<translation id="1138691154716715755">Plus tôt ce mois-ci</translation>
 <translation id="1140317858355046628">Si vous le supprimez, tout le monde perdra immédiatement l'accès au groupe d'onglets « <ph name="GROUP_NAME" /> » et il sera supprimé de tous les appareils.</translation>
 <translation id="1140351953533677694">Accéder à vos appareils connectés par Bluetooth et en série</translation>
 <translation id="1142713751288681188">Type de papier</translation>
@@ -177,7 +181,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1174073918202301297">Raccourci ajouté</translation>
 <translation id="1174759280027683968">Accéder à Chrome</translation>
 <translation id="1175131936083782305">Votre administrateur a désactivé cette fonctionnalité.</translation>
-<translation id="1175277108283187866">Visitez un site ou lancez une recherche dans la barre d'adresse</translation>
 <translation id="1175364870820465910">Im&amp;primer...</translation>
 <translation id="1176471985365269981">Non autorisés à modifier les fichiers ni les dossiers qui se trouvent sur votre appareil</translation>
 <translation id="1177548198167638471">Ne plus me demander</translation>
@@ -214,9 +217,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1202116106683864634">Voulez-vous vraiment supprimer cette clé d'accès?</translation>
 <translation id="1202892408424955784">Produits suivis</translation>
 <translation id="1203247227716551969">Vérifier votre compte</translation>
-<translation id="1203942045716040624">Traitement partagé : <ph name="SCRIPT_URL" /></translation>
 <translation id="1206832039833782423">Votre code de sécurité se trouve au verso de votre carte</translation>
-<translation id="1207569719181453240">Utiliser le compte recommandé</translation>
 <translation id="1208339823324516598">{GROUP_COUNT,plural, =1{Supprimer le groupe}one{Supprimer le groupe}other{Supprimer les groupes}}</translation>
 <translation id="1210376751550516429">Choisissez un périphérique de sortie audio</translation>
 <translation id="1211769675100312947">Vous organisez les raccourcis vous-même</translation>
@@ -237,6 +238,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1227260640693522019">Château</translation>
 <translation id="1227660082540388410">Modifier la clé d'accès</translation>
 <translation id="1227993798763400520">Échec de la diffusion. Veuillez réessayer.</translation>
+<translation id="123061949293974774">Revenir à <ph name="PRESET_NAME" /></translation>
 <translation id="1230961867057865279">La page n'est pas en <ph name="LANGUAGE" /></translation>
 <translation id="1231489110997683307">La page n'est pas en <ph name="LANGUAGE" /></translation>
 <translation id="1231572247662419826">Les sites peuvent demander à capturer et à utiliser les entrées de votre souris</translation>
@@ -292,6 +294,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1285484354230578868">Stocker les données dans votre compte Google Disque</translation>
 <translation id="1286901453440314450">Certificats non fiables</translation>
 <translation id="1288235441231062220">Nombre maximum de caractères de <ph name="MAX_CHARS" /> atteint</translation>
+<translation id="1291216973208695748">Fournissez plus de commentaires</translation>
 <translation id="1293556467332435079">Fichiers</translation>
 <translation id="12951065153783848">Votre organisation gère votre compte</translation>
 <translation id="129553762522093515">Récemment fermés</translation>
@@ -384,10 +387,12 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1411400282355634827">Réinitialiser toutes les autorisations des appareils Bluetooth?</translation>
 <translation id="1414315029670184034">Ne pas autoriser les sites à utiliser votre caméra</translation>
 <translation id="1415708812149920388">Accès en lecture au presse-papiers refusé</translation>
+<translation id="1417092723421264764">Page actuelle</translation>
 <translation id="141720836055413739">Téléversement impossible.  Essayez un autre format de fichier.</translation>
 <translation id="1417428793154876133">{NUM_APPS,plural, =1{Retirer l'application}one{Retirer l'application}other{Retirer les applications}}</translation>
 <translation id="1419086691207546433">Ajoutez des extensions pour rester organisé, simplifier des tâches et améliorer votre navigation</translation>
 <translation id="1419274664315195766">Vérification de la dernière mise à jour :</translation>
+<translation id="14201241782450007">Votre tablette utilise un autre compte avec plus d'informations enregistrées. Vous pouvez également utiliser ce compte sur cet ordinateur. Vos onglets actuels restent ouverts.</translation>
 <translation id="1421334842435688311">Renseignements sur la localisation cellulaire</translation>
 <translation id="1421514190500081936">Veuillez entrer la raison pour laquelle vous téléchargez ces données :</translation>
 <translation id="1422159345171879700">Charger des scripts non sécurisés</translation>
@@ -411,7 +416,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1450484535522155181">Ouvrir le profil d'invité</translation>
 <translation id="1450831951450934841">En savoir plus sur la navigation automatique de Gemini Enterprise</translation>
 <translation id="1451375123200651445">Page Web, fichier unique</translation>
-<translation id="1451820830020478570">Raccourcis de Chrome</translation>
 <translation id="1452651021404174820">Choisir un appareil</translation>
 <translation id="1453561711872398978">Envoyer les <ph name="BEGIN_LINK" />journaux de débogage<ph name="END_LINK" /> (recommandé)</translation>
 <translation id="1454223536435069390">Faire une s&amp;aisie d'écran</translation>
@@ -484,6 +488,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1512642802859169995">Le fichier <ph name="FILE_NAME" /> est chiffré. Demandez à son propriétaire de le déchiffrer.</translation>
 <translation id="151501797353681931">Importés de Safari</translation>
 <translation id="1517467582299994451">Pour diffuser avec un code, activez les réglages de synchronisation du navigateur Chrome</translation>
+<translation id="1518936887781519196">Modifié · <ph name="WIDGET_SUMMARY" /></translation>
 <translation id="1521442365706402292">Gérer les certificats</translation>
 <translation id="1524903662136734524">Ajouter un fichier à partir de Disque</translation>
 <translation id="1526274304859009691">Connectez-vous pour récupérer vos extensions et plus encore à partir de <ph name="DEVICE" /></translation>
@@ -615,7 +620,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1666704368140506043">Contenu choquant</translation>
 <translation id="1668231044084098661"><ph name="TASK_TITLE" /> : Gemini a terminé votre tâche; vous pouvez la consulter dans Chrome</translation>
 <translation id="1668804837842452164">Enregistrer dans <ph name="BRAND" /> pour <ph name="EMAIL" /></translation>
-<translation id="1670070366970670971">Sous-cadre de fichier PDF : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670399744444387456">De base</translation>
 <translation id="1671525612731130246">Choisir un compte Disque</translation>
 <translation id="1671749176392751693">Identifiants de contenu protégé autorisés</translation>
@@ -627,6 +631,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1677306805708094828">Impossible d'ajouter <ph name="EXTENSION_TYPE_PARAMETER" /></translation>
 <translation id="1678849866171627536">Échec de l'analyse. Ce fichier peut être un virus ou un logiciel malveillant.</translation>
 <translation id="1679068421605151609">Outils pour développeurs</translation>
+<translation id="1680276953419215057">Créer un profil pour le compte sur votre autre ordinateur</translation>
 <translation id="1682195225331129001">Essayer maintenant</translation>
 <translation id="1682548588986054654">Nouvelle fenêtre de navigation privée</translation>
 <translation id="1682867089915960590">Activer la navigation au clavier?</translation>
@@ -747,7 +752,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1812027881030482584"><ph name="SITE_ETLD_PLUS_ONE" /> ne peut pas continuer à utiliser <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="1812284620455788548">Diffusion de <ph name="TAB_NAME" /></translation>
 <translation id="1813278315230285598">Services</translation>
-<translation id="1813828404076816564">Sélectionner le bouton de commentaires pour envoyer des commentaires concernant la fonctionnalité de groupes d'onglets partagés</translation>
 <translation id="1815083418640426271">Coller en tant que texte brut</translation>
 <translation id="181577467034453336"><ph name="NUMBER_OF_VIEWS" /> autres…</translation>
 <translation id="1817871734039893258">Récupération de fichier Microsoft</translation>
@@ -803,6 +807,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1869433484041798909">Bouton de favori</translation>
 <translation id="1871098866036088250">Ouvrir dans le navigateur Chrome</translation>
 <translation id="1871131409931646355">Historique complet des téléchargements</translation>
+<translation id="1871706713528993521">Le champ de recherche et vos raccourcis</translation>
 <translation id="1872846000961079826">Lors de la modification du mot de passe, le contenu des pages de mot de passe et les informations connexes sont envoyés à Google et peuvent être examinés par des humains afin d'améliorer la qualité de cette fonctionnalité</translation>
 <translation id="1873513359268939357">Calendrier Outlook</translation>
 <translation id="1873920700418191231">Autoriser à nouveau les autorisations pour <ph name="WEBSITE" /></translation>
@@ -881,7 +886,9 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="1947136734041527201">Vous permet de vous connecter à des sites Web en utilisant le compte que vous détenez auprès d'un service de vérification de l'identité</translation>
 <translation id="1949054568937504107">Populaires dans votre région</translation>
 <translation id="1949332606889020901">Identifiants de plantage</translation>
+<translation id="1949393936404125385"><ph name="MEMORY" /> (<ph name="MEMORY_LIVE" /> en direct)</translation>
 <translation id="1949980990364952348">Nom de l'application</translation>
+<translation id="1950875465199125152">Vous pouvez replacer vos onglets sur le côté en faisant un clic droit sur la barre d'onglets et en sélectionnant « Afficher les onglets verticalement »</translation>
 <translation id="1951823516285577843">Trouver une extension de remplacement</translation>
 <translation id="1953626242273481999">Autoriser le débogage à distance?</translation>
 <translation id="1953796913175502363">Configurer votre profil professionnel</translation>
@@ -1043,7 +1050,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2142826581348795579">Groupe d'onglets non mis en évidence</translation>
 <translation id="2143765403545170146">Toujours afficher la barre d'outils en plein écran</translation>
 <translation id="2144536955299248197">Lecteur de certificat : <ph name="CERTIFICATE_NAME" /></translation>
-<translation id="2145468727756963476">Actualisation de Gemini en cours…</translation>
 <translation id="2145688286532368277">L'optimisation JavaScript est désactivée pour ce site.</translation>
 <translation id="2146263598007866206">Les sites peuvent télécharger automatiquement et en même temps les fichiers associés pour vous faire gagner du temps</translation>
 <translation id="2147402320887035428">Ce fichier est peut-être un logiciel malveillant.<ph name="LINE_BREAK" />La Navigation sécurisée Google vérifie si ce fichier est dangereux : une analyse prend généralement quelques secondes.</translation>
@@ -1057,7 +1063,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2151576029659734873">L'index de l'onglet entré est incorrect.</translation>
 <translation id="2153809900849531051">Nébuleuse</translation>
 <translation id="2154484045852737596">Modifier la carte</translation>
-<translation id="2156294658807918600">Service Worker : <ph name="SCRIPT_URL" /></translation>
 <translation id="2156707722163479690">Autorisé à faire défiler et à zoomer les onglets partagés</translation>
 <translation id="215753907730220065">Quitter le mode plein écran</translation>
 <translation id="2157632422749995237">Plus tard, Portefeuille pourra vous envoyer des notifications concernant vos événements</translation>
@@ -1074,7 +1079,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2175384018164129879">&amp;Gérer les moteurs de recherche et la recherche de sites</translation>
 <translation id="2175773164573457310">Sélectionnez n'importe quel texte ou n'importe quelle image pour poser une question à Gemini</translation>
 <translation id="2175927920773552910">Code QR</translation>
-<translation id="2177950615300672361">Onglet de navigation privée : <ph name="TAB_NAME" /></translation>
 <translation id="2178614541317717477">Autorité de certification compromise</translation>
 <translation id="2180082148774168439">Accédez à ce site dans une fenêtre dédiée sur votre ordinateur</translation>
 <translation id="2180620921879609685">Bloquer le contenu sur n'importe quelle page</translation>
@@ -1178,7 +1182,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2278562042389100163">Ouvrir une fenêtre de navigateur</translation>
 <translation id="2280486287150724112">Marge de droite</translation>
 <translation id="2281511031159517364">Pour envoyer des liens entre les appareils, connectez-vous avec le même compte.</translation>
-<translation id="2282146716419988068">Processus de GPU</translation>
 <translation id="228293613124499805">La plupart des sites que vous visitez peuvent enregistrer des données sur votre appareil, souvent pour améliorer votre expérience en enregistrant vos préférences ou en fonction de vos interactions avec le site. Nous vous recommandons de conserver ce paramètre activé.</translation>
 <translation id="2283599456633275070">Voyage</translation>
 <translation id="2285109769884538519">{COUNT,plural, =0{Tout ouvrir dans &amp;un nouveau groupe d'onglets}=1{Tout ouvrir dans &amp;un nouveau groupe d'onglets}one{Tout ouvrir ({COUNT}) dans un nouveau groupe d'onglets}other{Tout ouvrir ({COUNT}) dans un nouveau groupe d'onglets}}</translation>
@@ -1233,7 +1236,6 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2343160676229467122">Les extensions ne sont pas autorisées sur <ph name="SITE_NAME" /></translation>
 <translation id="2343390523044483367">Parc national des montagnes Rocheuses</translation>
 <translation id="234559068082989648">Les anciennes versions des applications Chrome ne s'ouvriront plus après décembre 2022. Communiquez avec votre administrateur pour passer à une nouvelle version ou retirer cette application.</translation>
-<translation id="2346930159146218161">Sur cet ordinateur</translation>
 <translation id="2348729153658512593"><ph name="WINDOW_TITLE" /> : autorisation demandée, appuyez sur Ctrl+Suivant pour répondre</translation>
 <translation id="2349610121459545414">Continuer d'autoriser ce site à accéder à votre position</translation>
 <translation id="2350133097354918058">Actualisée</translation>
@@ -1307,6 +1309,7 @@ Vous pouvez vérifier vos mots de passe en tout temps dans le menu <ph name="GOO
 <translation id="2435670725585845785">Épingler la Recherche d'onglets</translation>
 <translation id="2436385001956947090">Copier le lien</translation>
 <translation id="2437561292559037753">Partage de données</translation>
+<translation id="243878895369688216">Ouvert hier</translation>
 <translation id="2438853563451647815">Aucune imprimante connectée</translation>
 <translation id="2439626940657133600"><ph name="WINDOW_TITLE" /> en cours de chargement…</translation>
 <translation id="2440604414813129000">Afficher le code s&amp;ource</translation>
@@ -1370,6 +1373,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="2496341582341465204">Vous pouvez continuer à naviguer et à travailler avec Gemini, mais celui-ci n'est pas connecté aux sources de votre organisation. Les réponses ne seront pas ancrées dans les fichiers ni les services de votre organisation, et votre historique des discussions ne sera pas transféré.</translation>
 <translation id="2496616243169085015">Photographie</translation>
 <translation id="24977856422126200"><ph name="WINDOW_TITLE" /> – Vous partagez cet onglet avec Gemini pour toute la durée de cette conversation</translation>
+<translation id="2498435670446402865">Renommer groupe onglets</translation>
 <translation id="2498539833203011245">Réduire</translation>
 <translation id="2498765460639677199">Très grand</translation>
 <translation id="2500471369733289700">Bloquée afin de protéger votre confidentialité</translation>
@@ -1520,7 +1524,6 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="2658510146844889864">Clés d'accès et clés de sécurité</translation>
 <translation id="2658941648214598230">Afficher le contenu original?</translation>
 <translation id="2660779039299703961">Événement</translation>
-<translation id="2661315027005813059">Page de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2662876636500006917">Boutique en ligne Chrome Web Store</translation>
 <translation id="2665056444046933274">Les sites peuvent utiliser cette fonctionnalité pour accéder à d'autres applis et services sur cet appareil</translation>
 <translation id="2665394472441560184">Ajouter un nouveau mot</translation>
@@ -1533,7 +1536,6 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="2670102641511624474"><ph name="APP_NAME" /> partage un onglet Chrome.</translation>
 <translation id="2670168377011445813">Si Chrome indique qu'un de vos mots de passe a été découvert dans un cas de violation de données public, le gestionnaire de mots de passe Google peut vous proposer de le modifier pour vous si votre compte est connecté. <ph name="BEGIN_LINK" />En savoir plus sur la modification automatique du mot de passe<ph name="END_LINK" /></translation>
 <translation id="2670403088701171361">Ne pas autoriser les sites à accéder au texte ni aux images de votre presse-papiers</translation>
-<translation id="2671423594960767771">Partager le groupe</translation>
 <translation id="2671451824761031126">Vos favoris et paramètres ont été importés</translation>
 <translation id="267276224968585180">Chrome charge les indicateurs à partir d'un fichier de ligne de commande. La stabilité et la sécurité pourraient être compromises.</translation>
 <translation id="2673135533890720193">Consulter votre historique de navigation</translation>
@@ -1542,10 +1544,10 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="2676084251379299915">Cette extension a été désactivée par la politique de l'entreprise, car elle n'est plus offerte sur la boutique en ligne Chrome Web Store</translation>
 <translation id="2676780859508944670">Opération en cours...</translation>
 <translation id="2677748264148917807">Quitter</translation>
-<translation id="267829273183481634">{NUM_GROUPS,plural, =1{Conserver le groupe d'onglets?}one{Conserver le groupe d'onglets?}other{Conserver les groupes d'onglets?}}</translation>
 <translation id="268053382412112343">Hi&amp;storique</translation>
 <translation id="2683638487103917598">Dossier trié</translation>
 <translation id="2690024944919328218">Afficher les options de langue</translation>
+<translation id="2691456337999647108">Impossible de diffuser la vidéo protégée</translation>
 <translation id="2692901429679246677">Turquoise</translation>
 <translation id="2694330288297637442">Exécution de la tâche en cours… Demander à Gemini</translation>
 <translation id="2695943520968279338">Découvrir des extensions</translation>
@@ -1597,7 +1599,6 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="274229007420507506">Modifier le raccourci dans <ph name="BEGIN_LINK" />Paramètres<ph name="END_LINK" /></translation>
 <translation id="2742373789128106053"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> n'est pas disponible pour le moment.</translation>
 <translation id="2743378970365831481">Pour enregistrer votre mot de passe dans le gestionnaire de mots de passe Google, cliquez sur l'icône du gestionnaire de mots de passe dans la barre d'adresse</translation>
-<translation id="2744221223678373668">Partagé</translation>
 <translation id="2744919074068076548">Ouvrir l'affichage partagé</translation>
 <translation id="2745080116229976798">Subordination qualifiée de Microsoft</translation>
 <translation id="2747970947836470432">Partager des onglets avec <ph name="ORIGIN" /></translation>
@@ -1606,7 +1607,6 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="2751320815618312249">+ <ph name="NUM" /> autres</translation>
 <translation id="2751883373055093745"><ph name="WEBSITE" /> souhaite connaître le numéro d'identifiant de votre clé de sécurité. Le site saura exactement quelle clé de sécurité vous utilisez.</translation>
 <translation id="2755367719610958252">Gérer les fonctionnalités d'accessibilité</translation>
-<translation id="2755485474385016903">Les modifications apportées sont visibles pour tous les membres du groupe</translation>
 <translation id="2756754491396884324">Bloquer et quitter le groupe?</translation>
 <translation id="2756936198272359372">Non autorisés à utiliser JavaScript</translation>
 <translation id="2757292392033317957">Réactiver le son du site de droite</translation>
@@ -1641,7 +1641,6 @@ https://support.google.com/chrome/?p=applescript</translation>
 <translation id="2787354132612937472">—</translation>
 <translation id="2788135150614412178">+</translation>
 <translation id="2790090628764536480">Les onglets sont partagés pour fournir des réponses plus pertinentes. Google utilise le contenu et l'URL des onglets partagés. Votre onglet actuel est partagé dans les nouveaux clavardages. Vous pouvez modifier ce paramètre à tout moment. Les données de votre organisation sont confidentielles et en sécurité. Elles ne seront pas utilisées pour améliorer les modèles d'IA générative.</translation>
-<translation id="2790112944253231361">A modifié cet onglet</translation>
 <translation id="2794977172822818797">Ajouter des sites actuels</translation>
 <translation id="2795716239552913152">Les sites utilisent généralement votre position pour proposer des fonctionnalités ou de l'information pertinente, comme la météo locale ou des magasins à proximité</translation>
 <translation id="2797712124653482791">Masquer durant <ph name="DISMISS_DAYS" /> jours?</translation>
@@ -1680,7 +1679,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="2835761321523638096">Lire et modifier des entrées dans la Liste de lecture</translation>
 <translation id="2836112522909777958">Pour supprimer les données, fermez toutes les fenêtres de navigation privée</translation>
 <translation id="2836269494620652131">Plantage</translation>
-<translation id="2837436785711770027">{NUM_GROUPS,plural, =1{Supprimer le groupe}one{Supprimer le groupe}other{Supprimer les groupes}}</translation>
 <translation id="2838586216723890961">Activer</translation>
 <translation id="2839032553903800133">Notifications bloquées</translation>
 <translation id="2841013758207633010">Heure</translation>
@@ -1815,7 +1813,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="2983818520079887040">Paramètres...</translation>
 <translation id="2984923316661218534">Obtenez vos clés d'accès sur cet appareil avec le gestionnaire de mots de passe Google</translation>
 <translation id="2985476671756533899">{NUM_SUB_APPS,plural, =1{<ph name="APP_NAME" /> a désinstallé une application}one{<ph name="APP_NAME" /> a désinstallé # application}other{<ph name="APP_NAME" /> a désinstallé # applications}}</translation>
-<translation id="2988018669686457659">Processus de rendu de réserve</translation>
 <translation id="2988328607561082373">Vous ne réutilisez aucun mot de passe</translation>
 <translation id="298928587890404307">Vous donne des points clés, un court résumé ou un titre</translation>
 <translation id="2989523299700148168">Visites récentes</translation>
@@ -1826,7 +1823,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="2993517869960930405">Détails de l'appli</translation>
 <translation id="2994495699095559601">Pour vous donner des réponses plus pertinentes, Google utilise le contenu et l'URL des onglets partagés. Votre onglet actuel est partagé dans les nouveaux clavardages. Vous pouvez modifier ce paramètre à tout moment.</translation>
 <translation id="2994804273850542871">Niveau 4 : ULTRA</translation>
-<translation id="2995472388018163047">{NUM_GROUPS,plural, =1{Conservez ce groupe pour y ajouter des onglets plus tard ou quittez-le si vous ne voulez plus y accéder}one{Conservez ce groupe pour y ajouter des onglets plus tard ou quittez-le si vous ne voulez plus y accéder}other{Conservez ces groupes pour y ajouter des onglets plus tard ou quittez-les si vous ne voulez plus y accéder}}</translation>
 <translation id="2996071302059856125">En savoir plus sur la façon dont l'IA façonne votre expérience et sur les commandes offertes par Chrome</translation>
 <translation id="2996722619877761919">Retourner sur les bords longs</translation>
 <translation id="2998097899774209901">Activée • Cette extension ne respecte pas la politique de la boutique en ligne Chrome Web Store</translation>
@@ -1892,7 +1888,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="3048742847101793553">Votre organisation a bloqué ce fichier parce que l'analyse a échoué.</translation>
 <translation id="3048917188684939573">Journaux de diffusion et de l'appareil</translation>
 <translation id="3049356453907822148">Ajouter une nouvelle compétence</translation>
-<translation id="3049518648433463756">Compte existant</translation>
 <translation id="3053273573829329829">Activer le NIP de l'utilisateur</translation>
 <translation id="3057938290530993634">Maintenez le doigt sur l'écran pour épingler vos sites Web les plus visités afin d'y accéder facilement la prochaine fois.</translation>
 <translation id="3058498974290601450">Vous pouvez activer la synchronisation à tout moment dans les paramètres</translation>
@@ -1924,6 +1919,7 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="3088052000289932193">Le site utilise un appareil MIDI</translation>
 <translation id="3088325635286126843">&amp;Renommer...</translation>
 <translation id="3089137131053189723">Recherche effacée</translation>
+<translation id="3089311951553368322">Bannière de promotion fermée</translation>
 <translation id="3093714882666365141">Ne pas autoriser les sites à installer des modules de traitement de paiement</translation>
 <translation id="3094521107841754472">Le prix est passé de <ph name="PREVIOUS_PRICE" /> à <ph name="CURRENT_PRICE" />.</translation>
 <translation id="3099754485438181407">Essayez le nouveau style dans les paramètres. Vous pouvez toujours revenir à l'apparence classique.</translation>
@@ -1941,7 +1937,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="3111160012329776038">Personnalisez cette page</translation>
 <translation id="3112378005171663295">Réduire</translation>
 <translation id="3112532142993641404">Pour obtenir vos onglets à partir de vos autres appareils, connectez-vous et synchronisez votre historique. Vous obtiendrez également vos favoris et plus encore sur tous vos appareils. Vous pouvez arrêter la synchronisation en tout temps dans les paramètres. Google peut personnaliser la recherche et d'autres services en fonction de votre historique.</translation>
-<translation id="311347022006935575">A ajouté cet onglet</translation>
 <translation id="311394601889664316">Ne pas autoriser les sites à modifier les fichiers ni les dossiers sur votre appareil</translation>
 <translation id="3113970906450647715">Épinglage du bouton annulé</translation>
 <translation id="3115147772012638511">En attente de l'affichage du cache…</translation>
@@ -2041,7 +2036,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3209703592917353472">Un site que vous visitez peut enregistrer des informations en fonction de votre activité pour fonctionner comme prévu : par exemple, pour maintenir votre connexion à un site ou pour conserver des articles dans votre panier. Souvent, les sites enregistrent temporairement ces données sur votre appareil.</translation>
 <translation id="3210736980143419785">Impossible de terminer le téléchargement</translation>
 <translation id="321084946921799184">Jaune et blanc</translation>
-<translation id="3212691651066766046">Survolez ou sélectionnez un onglet pour en afficher l'aperçu</translation>
+<translation id="3212691651066766046">Pointez ou sélectionnez un onglet pour en afficher l'aperçu</translation>
 <translation id="321367297115597343">Ajoutez un signet à ce dossier</translation>
 <translation id="3213681682237645841">Téléchargement des voix (<ph name="LANGUAGE" />) en cours…</translation>
 <translation id="3217843140356091325">Créer un raccourci?</translation>
@@ -2057,7 +2052,6 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3228962656492373217">Fermer les onglets ci-dessous</translation>
 <translation id="3228985231489269630">{NUM_EXTENSIONS,plural, =1{Retirez-la ou remplacez-la par des extensions similaires de la <ph name="BEGIN_LINK" />boutique en ligne Chrome Web Store<ph name="END_LINK" />.}one{Retirez-la ou remplacez-la par des extensions similaires de la <ph name="BEGIN_LINK" />boutique en ligne Chrome Web Store<ph name="END_LINK" />}other{Retirez-les ou remplacez-les par des extensions similaires de la <ph name="BEGIN_LINK" />boutique en ligne Chrome Web Store<ph name="END_LINK" />}}</translation>
 <translation id="3229254977651514276">Vérifiez la date</translation>
-<translation id="3232168089952388105">Partager des renseignements sur votre appareil?</translation>
 <translation id="3232217591415188687">La galerie de compétences Chrome n'est actuellement pas prise en charge pour Gemini Enterprise. Vous pouvez toujours créer des compétences et explorer celles gérées par votre organisation dans l'appli Gemini Enterprise.</translation>
 <translation id="323251815203765852">Créatif</translation>
 <translation id="323262942975422760">Plus d'options pour modifier ou supprimer <ph name="ENTITY_INSTANCE_LABEL" />, <ph name="ENTITY_INSTANCE_SUBLABEL" /></translation>
@@ -2108,6 +2102,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3275464924531706548">Réduire <ph name="HEADER" /></translation>
 <translation id="3275778913554317645">Ouvrir dans une fenêtre</translation>
 <translation id="3277325180914877290">Augmenter la taille du texte</translation>
+<translation id="3278775704893809168">Gardez les titres des pages visibles et gérez facilement les groupes d'onglets en passant aux onglets verticaux</translation>
 <translation id="3280237271814976245">Enreg&amp;istrer sous...</translation>
 <translation id="3280243678470289153">Rester dans Chrome</translation>
 <translation id="3282210178675490297">Partage d'un onglet avec <ph name="APP_NAME" /> en cours…</translation>
@@ -2257,6 +2252,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3429174588714165399">Créer un raccourci vers cette page</translation>
 <translation id="343084100869297747">Les applis Web isolées suivent automatiquement ce paramètre</translation>
 <translation id="3431715928297727378"><ph name="WINDOW_TITLE" /> – <ph name="MEMORY_VALUE" /> libérés</translation>
+<translation id="3433226814703931041">Passer au compte sur votre téléphone</translation>
 <translation id="3434025015623587566">Le gestionnaire de mots de passe Google demande davantage d'accès</translation>
 <translation id="3434512374684753970">Audio et vidéo</translation>
 <translation id="3435738964857648380">Sécurité</translation>
@@ -2285,7 +2281,6 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3456750372063895499">Ouvrir le lien dans une fenêtre i&amp;solée</translation>
 <translation id="345693547134384690">Ouvrir l'&amp;image dans un nouvel onglet</translation>
 <translation id="3456949031754827166">Réorganiser</translation>
-<translation id="3459071708136098445">{NUM_GROUPS,plural, =1{Conserver le groupe}one{Conserver le groupe}other{Conserver les groupes}}</translation>
 <translation id="3460458947710119567">{NUM_BOOKMARKS,plural, =1{Un favori supprimé}one{# favori supprimé}other{# favoris supprimés}}</translation>
 <translation id="3471687177769494956">Modifier le raccourci de navigation</translation>
 <translation id="3472469028191701821">S'ouvre dans un nouvel onglet</translation>
@@ -2360,6 +2355,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="354949590254473526">Entrez l'URL de la requête DNS personnalisée</translation>
 <translation id="3549827561154008969">Reprise du téléchargement</translation>
 <translation id="3551320343578183772">Fermer l'onglet</translation>
+<translation id="3552587109852915854">Votre tablette utilise un autre compte avec plus d'informations enregistrées. Pour transférer ce compte sur cet ordinateur, créez un profil dans une nouvelle fenêtre. Vos onglets actuels restent ouverts.</translation>
 <translation id="3553442438687311630">Authentification Microsoft</translation>
 <translation id="3554493885489666172">Votre appareil est géré par <ph name="PROFILE_NAME" />. Les administrateurs ont accès aux données de tous les profils enregistrés sur cet appareil.</translation>
 <translation id="3555812735919707620">Retirer l'extension</translation>
@@ -2489,7 +2485,6 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3676777756440746804">Les sites ne sont pas autorisés à vous demander d'utiliser les informations qu'ils ont enregistrées à votre sujet</translation>
 <translation id="3677897809642449131">Les sites peuvent demander à utiliser les capteurs de mouvement</translation>
 <translation id="3677911431265050325">Voir la version pour appareil mobile</translation>
-<translation id="3678156199662914018">Extension : <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678188444105291936">Les pages que vous consultez dans cette fenêtre ne sont pas consignées dans l'historique du navigateur et ne laisseront aucune autre trace sur votre ordinateur (comme des témoins) après la déconnexion. Les fichiers que vous téléchargez et les favoris que vous créez ne seront pas conservés.</translation>
 <translation id="3681191721636073359">Chrome croit que vous ne souhaitez pas utiliser la localisation sur ce site. Par conséquent, les demandes sont masquées pour réduire les interruptions.</translation>
 <translation id="3681311097828166361">Nous vous remercions de vos commentaires. Vous êtes actuellement hors connexion, et votre rapport sera envoyé plus tard.</translation>
@@ -2549,7 +2544,6 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3727187387656390258">Inspecter la fenêtre contextuelle</translation>
 <translation id="372722114124766626">Une seule fois</translation>
 <translation id="3727332897090187514">Aucune note ajoutée</translation>
-<translation id="3727473233247516571">Sous-cadre de la mise en cache complète bidirectionnelle :<ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727558469988088200">Obtenir des clés d'accès</translation>
 <translation id="3727850735097852673">Pour utiliser le gestionnaire de mots de passe Google avec le trousseau macOS, relancez Chrome et autorisez l'accès au trousseau. Vos onglets s'ouvriront à nouveau après la relance.</translation>
 <translation id="3728572446941976198">Votre contenu ne sera pas utilisé par des réviseurs humains afin d'améliorer l'IA. Votre organisation peut modifier ces paramètres à tout moment.</translation>
@@ -2598,6 +2592,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3763549179847864476">Bouton Précédent du Guide sur la confidentialité</translation>
 <translation id="3764583730281406327">{NUM_DEVICES,plural, =1{Communique avec un appareil USB}one{Communique avec # appareil USB}other{Communique avec # appareils USB}}</translation>
 <translation id="3765055238058255342">ce type de carte</translation>
+<translation id="3765841986579723851">Modifié aujourd'hui</translation>
 <translation id="3767835232661747729">Pour l'instant, vous ne pouvez partager les mots de passe qu'avec les membres de la famille. <ph name="BEGIN_LINK" />Invitez les membres de la famille<ph name="END_LINK" /> à se joindre à votre groupe et profitez davantage de vos produits et abonnements sur Google.</translation>
 <translation id="377050016711188788">Crème glacée</translation>
 <translation id="3771290962915251154">Ce paramètre est désactivé parce que les contrôles parentaux sont activés</translation>
@@ -2619,6 +2614,7 @@ l‘<ph name="BEGIN_LINK" />
 <translation id="3786224729726357296">Supprimer les autorisations et les données relatives aux sites pour <ph name="SITE" /></translation>
 <translation id="3786890785076278600">Ligne statique</translation>
 <translation id="3787434344076711519">En attente de traduction</translation>
+<translation id="378881628763859478">Votre prochaine réunion est demain à <ph name="START_TIME" /></translation>
 <translation id="3789432704615470433">Fichiers SharePoint et OneDrive</translation>
 <translation id="3789493399245366422">plein écran, plein-écran, maximiser, immersif, masquer la barre d'outils, présentation, F11</translation>
 <translation id="3789841737615482174">Installer</translation>
@@ -2702,7 +2698,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="3856902135796972992">Ce site nécessite une action supplémentaire. Effectuez-la sur la page pour que la modification du mot de passe puisse se terminer.</translation>
 <translation id="3858860766373142691">Nom</translation>
 <translation id="385939467708172187">Utiliser un mot de passe fort</translation>
-<translation id="3859869403161297890">Envoyez vos commentaires sur les groupes d'onglets partagés ici.</translation>
 <translation id="386009056910366930">Gérer le groupe d'onglets « <ph name="GROUP_NAME" /> »</translation>
 <translation id="3861977424605124250">Afficher au démarrage</translation>
 <translation id="3863215163880213672">Importer et lier à <ph name="CERT_GROUP" /></translation>
@@ -2727,6 +2722,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="3875815154304214043">L'application <ph name="APP_NAME" /> est configurée pour s'ouvrir dans un nouvel onglet du navigateur, les liens pris en charge s'ouvriront aussi dans le navigateur. <ph name="BEGIN_LINK_LEARN_MORE" />En savoir plus<ph name="END_LINK_LEARN_MORE" /></translation>
 <translation id="3877209288227498506">Choisissez d'afficher l'utilisation de la mémoire et les images dans la fiche informative d'aperçu de l'onglet</translation>
 <translation id="3880513902716032002">Certaines des pages que vous visitez sont préchargées</translation>
+<translation id="3886872229787704059">Ouvert aujourd'hui</translation>
 <translation id="3893268973182382220">Impossible de charger ce panneau pour le moment</translation>
 <translation id="3893536212201235195">Consulter et modifier vos paramètres d'accessibilité</translation>
 <translation id="3893858854379998374">Pour enregistrer des favoris dans votre compte, supprimez vos favoris inutilisés</translation>
@@ -2757,6 +2753,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="3920938867981797493">Service de mise à jour des politiques</translation>
 <translation id="3921132130819999051">Laisser Chrome naviguer pour vous</translation>
 <translation id="3922823422695198027">D'autres applications sont configurées pour ouvrir les mêmes liens que ceux de l'application <ph name="APP_NAME" />. Cette option désactivera l'ouverture des liens compatibles par les applications <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> et<ph name="APP_NAME_4" />.</translation>
+<translation id="3922981856298530337">Rétablir</translation>
 <translation id="3923676227229836009">Cette page possède l'autorisation pour afficher des fichiers</translation>
 <translation id="3923958273791212723">Alertes relatives aux problèmes de performance</translation>
 <translation id="3924487862883651986">Il envoie des URL à la navigation sécurisée pour les vérifier. Il transmet également un petit échantillon de pages, de téléchargements, de l'activité des extensions et de données système afin de cerner les nouvelles menaces. De même, pour vous protéger dans l'ensemble des applications Google, il associe temporairement ces données à votre compte Google lorsque vous êtes connecté.</translation>
@@ -2815,6 +2812,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="3980708588513986958">Afficher et gérer vos compétences</translation>
 <translation id="398095528354975981">Masquer ces onglets</translation>
 <translation id="3981760180856053153">Format d'enregistrement incorrect.</translation>
+<translation id="398335557938868146">Changer de compte</translation>
 <translation id="3983586614702900908">appareils d'un fournisseur inconnu</translation>
 <translation id="3984135167056005094">Ne pas inclure l'adresse de courriel</translation>
 <translation id="398477389655464998">Copier le lien vers l'élément en surbrillance</translation>
@@ -2853,6 +2851,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4029556917477724407">Retour à partir de la page <ph name="PAGE_TITLE" /></translation>
 <translation id="4031179711345676612">Le microphone est autorisé</translation>
 <translation id="4031527940632463547">Capteurs bloqués</translation>
+<translation id="4032175885665689035">Onglets surchargés?</translation>
 <translation id="4033471457476425443">Ajouter un dossier</translation>
 <translation id="4033963223187371752">Les sites sécurisés peuvent intégrer du contenu comme des images ou des cadres Web non sécurisés</translation>
 <translation id="4034824040120875894">Imprimante</translation>
@@ -2863,6 +2862,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4042863763121826131">{NUM_PAGES,plural, =1{Quitter la page}one{Quitter la page}other{Quitter les pages}}</translation>
 <translation id="4042941173059740150">Continuer jusqu'à <ph name="SITE_ETLD_PLUS_ONE" /> avec <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="404493185430269859">Moteur de recherche par défaut</translation>
+<translation id="4045441967987592849">Rouvrir</translation>
 <translation id="4046013316139505482">Ces extensions n'ont pas besoin de consulter ni de modifier l'information sur ce site.</translation>
 <translation id="4046123991198612571">Piste suivante</translation>
 <translation id="4046655456159965535">Supprimer les données affichées?</translation>
@@ -2899,6 +2899,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4089235344645910861">Paramètres enregistrés. Synchronisation lancée.</translation>
+<translation id="4090539374356483788">Aucune réunion aujourd'hui</translation>
 <translation id="4091346685368677743">Partager avec l'audio du système. Le son de cet appareil sera désactivé pour éviter l'effet Larsen.</translation>
 <translation id="4092709865241032354">Pour aider le gestionnaire de mots de passe Google à enregistrer vos renseignements de connexion, ajoutez votre nom d'utilisateur pour ce site</translation>
 <translation id="4093955363990068916">Fichier local :</translation>
@@ -2938,6 +2939,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4135370802895537423">Ouvrir le lien dans l'affichage de droite</translation>
 <translation id="4137923333452716643">Mettre en évidence le texte que vous souhaitez afficher en mode lecture</translation>
 <translation id="413915106327509564"><ph name="WINDOW_TITLE" /> - appareil HID connecté</translation>
+<translation id="4142827529465076053">Préréglage <ph name="PRESET_NAME" /> conservé</translation>
 <translation id="4146026355784316281">Toujours ouvrir avec System Viewer</translation>
 <translation id="4148957013307229264">Installation...</translation>
 <translation id="4150201353443180367">Affichage</translation>
@@ -2987,6 +2989,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4206585797409671301">Autorisé à afficher les demandes</translation>
 <translation id="4207638506590582629"><ph name="DEVICE_NAME" /> (<ph name="LAST_ACTIVE_TIME" />)</translation>
 <translation id="4207932031282227921">Autorisation demandée, appuyez sur F6 pour répondre</translation>
+<translation id="4208735142505895994">Profil créé pour <ph name="USER_EMAIL" />. Vous pouvez changer de profil dans ce menu.</translation>
 <translation id="4209092469652827314">Grand</translation>
 <translation id="4209247656298167054">Aucune mise à jour</translation>
 <translation id="4209251085232852247">Désactivé</translation>
@@ -3036,7 +3039,6 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4255841059940367080">Une protection propulsée par l'IA en temps réel contre les sites, les extensions et les téléchargements dangereux, basée sur vos données de navigation envoyées à Google</translation>
 <translation id="4256316378292851214">Enregistrer la &amp;vidéo sous...</translation>
 <translation id="4257175174234042421">Modification automatique du mot de passe</translation>
-<translation id="4258860425202724393">{NUM_GROUPS,plural, =1{Conserver le groupe}one{Conserver le groupe}other{Conserver les groupes}}</translation>
 <translation id="4262004481148703251">Fermer l'avertissement</translation>
 <translation id="4262060800239714974">Pour obtenir vos onglets à partir de votre <ph name="DEVICE" />, synchronisez votre historique et vos onglets avec l'adresse <ph name="EMAIL" />. Vous pouvez arrêter la synchronisation en tout temps dans les paramètres. Google peut personnaliser la recherche et d'autres services en fonction de votre historique.</translation>
 <translation id="4263470758446311292">Obtenez des économies maximales de mémoire. Vos onglets deviennent inactifs après une plus courte période.</translation>
@@ -3045,6 +3047,7 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4265517943561857930">Réactiver le son du site du haut</translation>
 <translation id="426564820080660648">Pour rechercher des mises à jour, veuillez utiliser une connexion Ethernet, Wi-Fi ou de données mobiles.</translation>
 <translation id="426652736638196239">Ce IBAN sera enregistré sur cet appareil uniquement</translation>
+<translation id="4266880267902413153">Option activée : les données sont enregistrées dans votre compte Google, <ph name="EMAIL" />, et peuvent être utilisées sur tous vos appareils. Option désactivée : les données sont enregistrées uniquement sur cet appareil.</translation>
 <translation id="4267792239557443927">{COUNT,plural, =0{Aucun mot de passe trouvé}=1{1 résultat trouvé}one{{COUNT} résultats trouvés}other{{COUNT} résultats trouvés}}</translation>
 <translation id="4268168858499812335">Raccourcis de sites disponibles</translation>
 <translation id="4268516942564021145">Ce paramètre n'est pas accessible pour votre compte.</translation>
@@ -3109,7 +3112,6 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4330963457501417204">Développer les onglets réduits en pointant la souris</translation>
 <translation id="4334768748331667190">Vous ne verrez plus <ph name="MODULE_NAME" /></translation>
 <translation id="4335835283689002019">La navigation sécurisée est désactivée</translation>
-<translation id="4336342431188283719">Utiliser le compte recommandé</translation>
 <translation id="4336967529148557673">Vous devez vous connecter avant que Chromium puisse terminer cette tâche</translation>
 <translation id="433776600277609450">Ajouter un filtre</translation>
 <translation id="4339203724549370495">Désinstaller l'application</translation>
@@ -3145,7 +3147,6 @@ Souhaitez-vous lancer <ph name="CONTROL_PANEL_APPLET_NAME" />?</translation>
 <translation id="4370759810292068807">Ces fonctionnalités utilisent l'IA, en sont aux premiers stades de développement et ne donnent pas toujours le bon résultat</translation>
 <translation id="4373973310429385827">Phare</translation>
 <translation id="4375035964737468845">Ouvrir les fichiers téléchargés</translation>
-<translation id="4375713324844644827">Sur votre <ph name="DEVICE" /></translation>
 <translation id="4376226992615520204">La localisation est désactivée</translation>
 <translation id="4377363674125277448">Un problème est survenu avec le certificat du serveur.</translation>
 <translation id="4378154925671717803">Numéro de téléphone</translation>
@@ -3273,6 +3274,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4510195992002502722">Échec de l'envoi des commentaires. Nouvelle tentative en cours…</translation>
 <translation id="4511344327646819192">Pour empêcher d'autres personnes d'utiliser votre mot de passe, modifiez-le sur <ph name="WEBSITE" /></translation>
 <translation id="4513946894732546136">Commentaires</translation>
+<translation id="4514978952234852339">{NUM_PASSWORDS,plural, =1{# mot de passe}one{# mot de passe}other{# mots de passe}}</translation>
 <translation id="4516395361210407049">Les boutons de la barre d'outils ont été réinitialisés</translation>
 <translation id="4519331665958994620">Les sites peuvent demander à utiliser votre caméra</translation>
 <translation id="452039078290142656">appareils inconnus de <ph name="VENDOR_NAME" /></translation>
@@ -3286,6 +3288,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4531451811601110068">Vous pouvez réessayer ou communiquer avec votre administrateur pour obtenir de l'aide</translation>
 <translation id="4532183705767666195">{COUNT,plural, =1{1 clé d'accès}one{{COUNT} clé d'accès}other{{COUNT} clés d'accès}}</translation>
 <translation id="4532646538815530781">Ce site utilise des capteurs de mouvement.</translation>
+<translation id="4533776209722472459">Conserver <ph name="PRESET_NAME" /></translation>
 <translation id="4533985347672295764">Temps CPU</translation>
 <translation id="4535127706710932914">Profil par défaut</translation>
 <translation id="4538417792467843292">Supprimer un mot</translation>
@@ -3329,6 +3332,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4580596421317071374">Les mots de passe sont enregistrés dans le <ph name="GOOGLE_PASSWORD_MANAGER" /> sur cet appareil.</translation>
 <translation id="4582297591746054421">Les sites lisent généralement le contenu de votre presse-papiers pour proposer certaines fonctionnalités, comme la conservation du formatage du texte copié</translation>
 <translation id="4582563038311694664">Réinitialiser tous les paramètres</translation>
+<translation id="458270732699112320">Créer un profil pour le compte sur un autre appareil</translation>
 <translation id="4584094413232466841">Retirer ces informations du remplissage automatique de Chrome?</translation>
 <translation id="4584770411839426377">Fenêtre</translation>
 <translation id="4584836561445313300">Votre organisation pourra voir et gérer toutes les données de navigation existantes, comme les mots de passe et autres</translation>
@@ -3393,6 +3397,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4648491805942548247">Autorisations insuffisantes.</translation>
 <translation id="4652921642122345344">Vitesse de la voix <ph name="RATE" />x</translation>
 <translation id="4654801841330730814">Toutes</translation>
+<translation id="4656293982926141856">Cet ordinateur</translation>
 <translation id="4656949320553787832">Autoriser le glisser-déposer en mode Affichage partagé sur le bord gauche, droit ou inférieur de la fenêtre</translation>
 <translation id="4657724094180965385">Pas intéressé</translation>
 <translation id="4657810666108475055">Recherche d'onglet</translation>
@@ -3433,7 +3438,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4688036121858134881">Identifiant du journal local : <ph name="WEBRTC_EVENT_LOG_LOCAL_ID" />.</translation>
 <translation id="4688870304423708920">Vérifiez votre connexion Internet et essayez d'utiliser Gemini à nouveau</translation>
 <translation id="4692342362587775867">Les notifications de ce site peuvent être dérangeantes</translation>
-<translation id="4692530924160500770">{MEMBER_COUNT,plural, =1{# membre dans le groupe}one{# membre dans le groupe}other{# membres dans le groupe}}</translation>
 <translation id="4692623383562244444">Moteurs de recherche</translation>
 <translation id="4692736633446859167">Vous avez précédemment choisi de n'autoriser aucune extension sur <ph name="SITE" />. Si vous ajoutez ce site ici, d'autres extensions peuvent également demander à lire et à modifier vos données relatives aux sites sur <ph name="SITE" />.</translation>
 <translation id="4693155481716051732">Sushi</translation>
@@ -3447,13 +3451,13 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4700248816060146237">Bienvenue dans Gemini Enterprise dans Chrome</translation>
 <translation id="4700734033170984447">Résumer cette page avec Gemini</translation>
 <translation id="4705082603944362042">{MIN_PIN_LENGTH,plural, =1{Entrez votre nouveau NIP. Un NIP doit comporter au moins un caractère et peut contenir des lettres, des chiffres et d'autres caractères.}one{Entrez votre nouveau NIP. Un NIP doit comporter au moins # caractère et peut contenir des lettres, des chiffres et d'autres caractères.}other{Entrez votre nouveau NIP. Un NIP doit comporter au moins # caractères et peut contenir des lettres, des chiffres et d'autres caractères.}}</translation>
-<translation id="4705416609012354006">Utilisez <ph name="USER_EMAIL_ADDRESS" /> dans une nouvelle fenêtre de profil. Vos onglets actuels restent ouverts.</translation>
 <translation id="4707337002099455863">Toujours activée sur tous les sites</translation>
 <translation id="4708849949179781599">Quitter <ph name="PRODUCT_NAME" /></translation>
 <translation id="4708892882822652439">Autoriser également l'audio des onglets</translation>
 <translation id="4710347732286177840">Sélectionner une zone de l'écran pour le suivi</translation>
 <translation id="4711638718396952945">Restaurer les paramètres</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
+<translation id="4713137606517046007">Passer au compte sur votre tablette</translation>
 <translation id="4713409221649555176">Supprimer lorsque vous fermez toutes les fenêtres</translation>
 <translation id="4714414859110184926">Obtenir des clés d'accès</translation>
 <translation id="4715398813921022332">Gère de nombreuses tâches, de sorte qu'un seul téléchargement couvre plusieurs fonctionnalités</translation>
@@ -3488,6 +3492,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4745500401920035244">Votre administrateur a apporté une modification à l'échelle du système qui désactive certains anciens profils. Vous ne pouvez plus accéder à ce profil, mais pouvez toujours le retirer</translation>
 <translation id="4746757725581505837">Vous êtes sur le point de supprimer vos données <ph name="BRAND" /> enregistrées sur cet appareil</translation>
 <translation id="4748783296226936791">Les sites se connectent généralement aux appareils HID pour accéder aux fonctionnalités permettant d'utiliser des claviers peu courants, des manettes de jeu et d'autres appareils</translation>
+<translation id="4750394297954878236">Suggestions</translation>
 <translation id="475088594373173692">Premier utilisateur</translation>
 <translation id="4751925628341802838">Pour obtenir votre historique à partir de vos autres appareils, connectez-vous et synchronisez votre historique et vos onglets avec l'adresse <ph name="EMAIL" />. Vous obtiendrez également vos extensions et plus encore sur tous vos appareils. Vous pouvez arrêter la synchronisation en tout temps dans les paramètres. Google peut personnaliser la recherche et d'autres services en fonction de votre historique.</translation>
 <translation id="4754590344707355551">Améliorez votre navigateur avec des extensions</translation>
@@ -3518,6 +3523,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4777866634702576038">Supprimer le groupe d'onglets?</translation>
 <translation id="4778630024246633221">Gestionnaire de certificats</translation>
 <translation id="4778653490315793244">Rien à montrer pour le moment</translation>
+<translation id="4778654838507641640">Passer au compte sur votre autre ordinateur</translation>
 <translation id="4779083564647765204">Zoom</translation>
 <translation id="4779136857077979611">Onigiri</translation>
 <translation id="4780321648949301421">Enregistrer la page sous…</translation>
@@ -3599,6 +3605,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4864334716800138793">La configuration du profil professionnel est désactivée par votre organisation</translation>
 <translation id="4865526064010209178"><ph name="TASK_TITLE" /> : travail sur votre tâche de l'appli Gemini dans Chrome en cours… Vérifier si d'autres mises à jour sont proposées pour Chrome</translation>
 <translation id="486635084936119914">Ouvrir automatiquement certains types de fichiers après le téléchargement</translation>
+<translation id="4867297348137739678">La semaine dernière</translation>
 <translation id="4868284252360267853">Cette boîte de dialogue n'est pas actuellement sélectionnée. Appuyez sur les touches Commande+Maj+Option+A pour sélectionner cette boîte de dialogue.</translation>
 <translation id="4869170227080975044">Lire les renseignements sur le réseau ChromeOS</translation>
 <translation id="4870724079713069532">Vous pouvez ouvrir et modifier les fichiers pris en charge avec cette application à partir de l'explorateur de fichiers ou d'autres applications. Pour contrôler quels fichiers s'ouvrent dans cette application par défaut, accédez aux <ph name="BEGIN_LINK" />paramètres des fenêtres<ph name="END_LINK" />.</translation>
@@ -3690,6 +3697,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4954652437333037880">Fichier</translation>
 <translation id="4954831709600868883">Poser une question à propos de : <ph name="TEXT" /></translation>
 <translation id="4956593309300508411">Arrêter le partage?</translation>
+<translation id="4957834029862932650">Votre autre ordinateur utilise un compte différent avec plus d'informations enregistrées. Pour transférer ce compte sur cet ordinateur, créez un profil dans une nouvelle fenêtre. Vos onglets actuels restent ouverts.</translation>
 <translation id="4958009531430054995">Enregistrer dans un dossier uniquement sur cet appareil?</translation>
 <translation id="4958931830785526368">Désactiver le son du site du bas</translation>
 <translation id="4959262764292427323">Les mots de passe sont enregistrés dans votre compte Google afin que vous puissiez les utiliser sur n'importe quel appareil</translation>
@@ -3724,6 +3732,8 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="4992066212339426712">Réactiver le son</translation>
 <translation id="4994754230098574403">Configuration</translation>
 <translation id="4995676741161760215">Activée, extension activée</translation>
+<translation id="4996127101220660414">Votre téléphone utilise un autre compte avec plus d'informations enregistrées. Vous pouvez également utiliser ce compte sur cet ordinateur. Vos onglets actuels restent ouverts.</translation>
+<translation id="4996607983523315798">Rétablir</translation>
 <translation id="4997086284911172121">Aucune connexion Internet.</translation>
 <translation id="4999850761179946438">Demander à Gemini des informations sur cette image</translation>
 <translation id="5001526427543320409">Témoins tiers</translation>
@@ -3764,11 +3774,13 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5045367873597907704">À propos des appareils HID</translation>
 <translation id="5045550434625856497">Mot de passe incorrect</translation>
 <translation id="504561833207953641">Ouverture dans une session de navigateur existante.</translation>
+<translation id="5050042263972837708">Nom du groupe</translation>
 <translation id="5051461727068120271">Télécharger le fichier non vérifié</translation>
 <translation id="5051836348807686060">Le correcteur orthographique n'est pas pris en charge pour les langues que vous avez sélectionnées</translation>
 <translation id="5052499409147950210">Modifier le site</translation>
 <translation id="5053233576223592551">Ajouter un nom d'utilisateur</translation>
 <translation id="5054634168672649013">{COUNT,plural, =1{Vous devriez le modifier maintenant}one{Vous devriez le modifier maintenant}other{Vous devriez les modifier maintenant}}</translation>
+<translation id="5055015094595227120">Position exacte</translation>
 <translation id="5057110919553308744">Lorsque vous cliquez sur l'extension</translation>
 <translation id="5057480703570202545">Historique des téléchargements</translation>
 <translation id="5058771692413403640"><ph name="SITE" /> veut confirmer qu'il s'agit bien de vous</translation>
@@ -3808,7 +3820,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5091636240353511739">Afficher le NIP</translation>
 <translation id="5092567114307895466">Vérifiez que vous êtes admissible et que vous répondez aux exigences</translation>
 <translation id="5093447877601682598">Envoyer des commentaires concernant la barre d'onglets</translation>
-<translation id="5093569275467863761">Sous-cadre de navigation privée de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094176498302660097">Vous pouvez ouvrir et modifier les fichiers pris en charge avec cette application à partir de l'application Fichiers ou d'autres applications. Pour contrôler quels fichiers ouvrent cette application par défaut, <ph name="BEGIN_LINK" />découvrez comment définir des applications par défaut sur votre appareil<ph name="END_LINK" />.</translation>
 <translation id="5094721898978802975">Permettre la communication avec les applications natives associées</translation>
 <translation id="5095252080770652994">Progression</translation>
@@ -3818,7 +3829,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5098963855433723436">S'ouvre dans une application distincte</translation>
 <translation id="5100775515702043594"><ph name="EXTENSION_NAME" /> est épinglée par votre administrateur</translation>
 <translation id="5101683448725092498">Sauvegardez vos données</translation>
-<translation id="5105228265654873067">{NUM_GROUPS,plural, =1{Supprimer le groupe}one{Supprimer le groupe}other{Supprimer les groupes}}</translation>
 <translation id="5107093668001980925">Ne jamais afficher <ph name="MODULE_NAME" /></translation>
 <translation id="5109044022078737958">Mia</translation>
 <translation id="5111326646107464148">Ouvrir le groupe dans une nouvelle fenêtre</translation>
@@ -3870,6 +3880,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5163910114647549394">Onglet déplacé à la fin de la barre d'onglets</translation>
 <translation id="5166614864040402649">Revenez à l'affichage côte à côte en ouvrant les paramètres, puis Affichage, et sélectionnez Panneau latéral.</translation>
 <translation id="5170568018924773124">Afficher dans le dossier</translation>
+<translation id="5170728736029349208">Créer un profil pour le compte sur votre tablette</translation>
 <translation id="5171045022955879922">Effectuez une recherche ou entrez une adresse URL</translation>
 <translation id="5171343362375269016">Mémoire échangée</translation>
 <translation id="5173668317844998239">Ajoutez et supprimez des empreintes digitales enregistrées sur votre clé de sécurité</translation>
@@ -3943,6 +3954,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5240247138804326767">Organiser le mode Écran divisé</translation>
 <translation id="5241361816687301119">Ouvrir dans une fenêtre isolée</translation>
 <translation id="5244474230056479698">Synchronisation avec <ph name="EMAIL" /></translation>
+<translation id="5244640756118398205">La synchronisation de l'historique est désactivée sur <ph name="DEVICE_NAME" /></translation>
 <translation id="5246282308050205996"><ph name="APP_NAME" /> a planté. Cliquez sur cette infobulle pour redémarrer l'application.</translation>
 <translation id="5247243947166567755">Sélectionner <ph name="BOOKMARK_TITLE" /></translation>
 <translation id="524751727772074981">Poser toutes vos questions, où que vous soyez, avec Gemini dans Chrome</translation>
@@ -3963,6 +3975,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="526622169288322445">Autres actions pour <ph name="ADDRESS_SUMMARY" /></translation>
 <translation id="5267544731219369573">Pour utiliser Skills, connectez-vous à Chrome avec un compte Google pour lequel Gemini dans Chrome est activé</translation>
 <translation id="5267572070504076962">Activez la Navigation sécurisée pour profiter d'une protection contre les sites dangereux</translation>
+<translation id="5269594127152097328">Rien n'a été fermé récemment</translation>
 <translation id="5269659747698455324">Déverrouiller vos clés d'accès</translation>
 <translation id="5269977353971873915">Échec de l'impression</translation>
 <translation id="5271124474068841290">Partage l'onglet actuel avec Gemini, même lorsque vous changez d'onglet. Vos données ne sont pas utilisées pour améliorer les modèles d'IA générative.</translation>
@@ -4024,6 +4037,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5340787663756381836">et Rechercher et modifier</translation>
 <translation id="534449933710420173">Dossier sans nom</translation>
 <translation id="5345916423802287046">Démarrer l'application lorsque vous vous connectez</translation>
+<translation id="5346502268358693029">Option activée : les données sont enregistrées dans votre compte Google, <ph name="EMAIL" />, et peuvent être utilisées sur tous vos appareils. Option désactivée : les données sont enregistrées uniquement sur cet appareil. Pour consulter les options de synchronisation de ChromeOS, accédez aux <ph name="LINK_BEGIN" />paramètres de ChromeOS<ph name="LINK_END" />.</translation>
 <translation id="5350116201946341974">Fantaisiste</translation>
 <translation id="535123479159372765">Texte copié à partir d'un autre appareil</translation>
 <translation id="5352257124367865087">Gérer les autorisations du site</translation>
@@ -4031,6 +4045,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5357010010552553606">Non autorisé à passer automatiquement au mode Plein écran</translation>
 <translation id="5359910752122114278">1 résultat</translation>
 <translation id="5359944933953785675"><ph name="NUM" /> onglet</translation>
+<translation id="5361178654165527562">Les réunions des sept prochains jours s'affichent ici</translation>
 <translation id="5362741141255528695">Sélectionnez le fichier de clé privée.</translation>
 <translation id="536278396489099088">État du système ChromeOS et rapports connexes</translation>
 <translation id="5362916924854054326">Ne pas afficher les fichiers SharePoint et OneDrive</translation>
@@ -4196,7 +4211,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5542132724887566711">Profil</translation>
 <translation id="5543983818738093899">Vérification de l'état en cours...</translation>
 <translation id="5544910982070988770">Votre journée en cartes</translation>
-<translation id="554517701842997186">Processus de rendu</translation>
 <translation id="5545335608717746497">{NUM_TABS,plural, =1{Ajouter un onglet au groupe}one{Ajouter un onglet au groupe}other{Ajouter des onglets au groupe}}</translation>
 <translation id="554535686826424776">Trouver des coupons</translation>
 <translation id="5546865291508181392">Rechercher</translation>
@@ -4232,7 +4246,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5572166921642484567">Choisir un mode de modèle de couleurs</translation>
 <translation id="5572252023412311448">Afficher les détails du site pour <ph name="SITE_GROUP" /></translation>
 <translation id="557506220935336383">Voir les autorisations d'extension pour d'autres sites</translation>
-<translation id="5575473780076478375">Extension en mode de navigation privée : <ph name="EXTENSION_NAME" /></translation>
 <translation id="557893471177655572">Essayer la mise en évidence de la ligne</translation>
 <translation id="5579039729633239699">{ITEM_COUNT,plural, =1{1 élément est enregistré uniquement sur cet appareil. Pour l'utiliser sur vos autres appareils, <ph name="BEGIN_LINK" />enregistrez-le dans votre compte Google<ph name="END_LINK" />.}one{{ITEM_COUNT} élément est enregistré uniquement sur cet appareil. Pour l'utiliser sur vos autres appareils, <ph name="BEGIN_LINK" />enregistrez-le dans votre compte Google<ph name="END_LINK" />.}other{{ITEM_COUNT} éléments sont enregistrés uniquement sur cet appareil. Pour les utiliser sur vos autres appareils, <ph name="BEGIN_LINK" />enregistrez-le dans votre compte Google<ph name="END_LINK" />.}}</translation>
 <translation id="5579225964082017560">Retirer <ph name="SITE" /> de la liste <ph name="SECTION_HEADER" /></translation>
@@ -4248,6 +4261,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5587592231724900065">Une extension contrôle ce paramètre</translation>
 <translation id="5588712142463367677">Filtrer les sites sur la page</translation>
 <translation id="5591465468509111843">Lettres très espacées</translation>
+<translation id="5592724290430498199"><ph name="FIRST_ITEM" /> · <ph name="SECOND_ITEM" /></translation>
 <translation id="5594371836748657471">Le microphone est désactivé dans les paramètres système du Mac</translation>
 <translation id="5594899180331219722">Sélectionner un fichier</translation>
 <translation id="5595307023264033512">Espace de stockage total utilisé par les sites : <ph name="TOTAL_USAGE" /></translation>
@@ -4278,7 +4292,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5623842676595125836">Journal</translation>
 <translation id="5624120631404540903">Gérer les mots de passe</translation>
 <translation id="5624959475330585145">Demander avant d'utiliser des connexions non sécurisées</translation>
-<translation id="5625225435499354052">Modifier dans Google Pay</translation>
 <translation id="5632059346822207074">Autorisation demandée, appuyez sur Ctrl+Suivant pour répondre</translation>
 <translation id="5632221585574759616">Apprenez-en plus sur les autorisations des extensions</translation>
 <translation id="5632300633605675627">Configuration de votre profil en cours…</translation>
@@ -4349,6 +4362,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="5719854774000914513">Les sites peuvent demander à se connecter à des appareils HID</translation>
 <translation id="5720729194423017301">Raccourcis pour les sites et les moteurs de recherche</translation>
 <translation id="5722086096420375088">Vert et blanc</translation>
+<translation id="572328651809341494">Onglets récents</translation>
 <translation id="5723508132121499792">Aucune application ne fonctionne en arrière-plan</translation>
 <translation id="5724723163580775373">Grande mise en évidence</translation>
 <translation id="5725112283692663422">Envoyez des commentaires sur Créer un thème avec l'IA</translation>
@@ -4511,6 +4525,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
   Exposant public (<ph name="PUBLIC_EXPONENT_NUM_BITS" /> bits) :
   <ph name="EXPONENT_HEX_DUMP" /></translation>
 <translation id="5915207966717429886">Autoriser la sauvegarde des données</translation>
+<translation id="5915683862610989323">Programmer pour plus tard</translation>
 <translation id="5916664084637901428">Activé</translation>
 <translation id="59174027418879706">Activé</translation>
 <translation id="5922493635960054020">Bloquez l'accès à l'optimiseur JavaScript sur les sites nouvellement visités Nécessite la navigation sécurisée</translation>
@@ -4610,6 +4625,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6022659036123304283">Appropriez-vous Chrome</translation>
 <translation id="6024317249717725918">&amp;amp;Rechercher l'image vidéo avec <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
 <translation id="6025215716629925253">Trace de la pile</translation>
+<translation id="6025847581686394662">Vous pouvez déplacer vos onglets sur le côté en ouvrant un menu contextuel d'onglet et en sélectionnant « Afficher les onglets verticalement »</translation>
 <translation id="6026819612896463875"><ph name="WINDOW_TITLE" /> - Appareil USB connecté</translation>
 <translation id="6027945736510816438">Vouliez-vous dire <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Ajouter une empreinte digitale</translation>
@@ -4726,6 +4742,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6155141482566063812">L'onglet d'arrière-plan partage votre écran</translation>
 <translation id="6156323911414505561">Afficher la barre de favoris</translation>
 <translation id="6156863943908443225">Cache des scripts</translation>
+<translation id="6157917544115107235">Vous devrez peut-être actualiser les onglets de certaines applis Google, comme Gmail ou YouTube.</translation>
 <translation id="615930144153753547">Les sites peuvent afficher des images</translation>
 <translation id="6160625263637492097">Fournir des certificats pour l'authentification</translation>
 <translation id="6160887111111841751">Les informations enregistrées s'afficheront ici</translation>
@@ -4771,6 +4788,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6200780647297916498">Position de l'onglet</translation>
 <translation id="6201345951596836663">Lien copié</translation>
 <translation id="6203247599828309566">Vous avez enregistré une note pour un mot de passe sur ce site. Pour l'afficher, cliquez sur l'icône de la clé.</translation>
+<translation id="6205807433466016885">Vous pouvez replacer vos onglets sur le côté en faisant un clic droit sur la barre d'onglets et en sélectionnant « Afficher les onglets verticalement »</translation>
 <translation id="6205993460077903908"><ph name="WINDOW_TITLE" /> – Enregistrement par microphone</translation>
 <translation id="6206199626856438589">Vous serez déconnecté des sites affichés, y compris dans les onglets ouverts</translation>
 <translation id="6206311232642889873">Cop&amp;ier l'image</translation>
@@ -4814,7 +4832,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6247557882553405851">Gestionnaire de mots de passe Google</translation>
 <translation id="6248988683584659830">Rechercher dans les paramètres</translation>
 <translation id="6250186368828697007">Les renseignements sont masqués quand vous partagez votre écran</translation>
-<translation id="6250887692313997958">Choisir un onglet à ajouter à l'affichage partagé</translation>
 <translation id="6251870443722440887">Descripteurs GDI</translation>
 <translation id="6251924700383757765">Politique de confidentialité</translation>
 <translation id="6253801023880399036">Les mots de passe sont enregistrés dans le <ph name="GOOGLE_PASSWORD_MANAGER" />.</translation>
@@ -4927,7 +4944,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6383382161803538830">Le mode lecture n'est pas accessible sur cette page</translation>
 <translation id="638418309848716977">Liens compatibles</translation>
 <translation id="6384275966486438344">Changer vos paramètres de recherche à : <ph name="SEARCH_HOST" /></translation>
-<translation id="6384512202164833048">{NUM_GROUPS,plural, =1{Conservez ce groupe pour y ajouter des onglets plus tard, ou supprimez-le si vous n'en avez plus besoin.}one{Conservez ce groupe pour y ajouter des onglets plus tard, ou supprimez-le si vous n'en avez plus besoin.}other{Conservez ces groupes pour y ajouter des onglets plus tard, ou supprimez-les si vous n'en avez plus besoin.}}</translation>
 <translation id="6385382178401976503">Carte : <ph name="CARD" /></translation>
 <translation id="6385994920693662133">Avertissement : La création de journaux détaillés est activée. Les journaux ci-dessous peuvent contenir des URL ou d'autres éléments d'information confidentielle. Veuillez examiner les données incluses et confirmer que vous consentez à leur envoi.</translation>
 <translation id="6388152137132427505">Partagez toujours les liens judicieusement. Les liens expirent dans 48 heures.</translation>
@@ -4936,6 +4952,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6390046581187330789">{COUNT,plural, =0{Aucun}=1{Pour <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /> et 1 autre}one{Pour <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /> et {COUNT} autre}other{Pour <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /> et {COUNT} autres}}</translation>
 <translation id="6393156038355142111">Suggérer un mot de passe fort</translation>
 <translation id="6393550101331051049">Autorisés à afficher le contenu non sécurisé</translation>
+<translation id="6394271730634470150">Sélectionner à partir de cet écran</translation>
 <translation id="6394634179843537518">Ajouter un fichier</translation>
 <translation id="6395423953133416962">Envoyer de l'<ph name="BEGIN_LINK1" />information système<ph name="END_LINK1" /> et des <ph name="BEGIN_LINK2" />statistiques<ph name="END_LINK2" /></translation>
 <translation id="6397487714290370018">Relancer Chrome pour commencer à naviguer avec Gemini Enterprise dans Chrome</translation>
@@ -5020,7 +5037,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6480327114083866287">Géré par <ph name="MANAGER" /></translation>
 <translation id="6480532238409319936">Échec de l'opération de mise à jour</translation>
 <translation id="6483485061007832714">Ouvrir le téléchargement</translation>
-<translation id="6483727753854114405">{NUM_GROUPS,plural, =1{Conserver le groupe d'onglets?}one{Conserver le groupe d'onglets?}other{Conserver les groupes d'onglets?}}</translation>
 <translation id="6486301003991593638">Pour gérer les clés d'accès, utilisez une version plus récente de Windows</translation>
 <translation id="6488266788670893993"><ph name="BRAND" /> ne peut pas vérifier si vos mots de passe vous protègent d'une violation de données. Essayez de vérifier votre connexion Internet.</translation>
 <translation id="6491890991754498129">Ouvrir &amp;avec…</translation>
@@ -5036,7 +5052,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="6505525633061207363">authentifiants, connexion, clé d'accès, verrouillage, coffre-fort, clés, se connecter</translation>
 <translation id="6507194767856842483">{NUM_SUB_APP_INSTALLS,plural, =1{« <ph name="APP_NAME" /> » souhaite installer l'application suivante sur cet appareil :}one{« <ph name="APP_NAME" /> » souhaite installer l'application suivante sur cet appareil :}other{« <ph name="APP_NAME" /> » souhaite installer les applications suivantes sur cet appareil :}}</translation>
 <translation id="6508248480704296122">En lien avec <ph name="NAME_PH" /></translation>
-<translation id="6508261954199872201">Application : <ph name="APP_NAME" /></translation>
 <translation id="6512759338201777379">Image <ph name="INDEX" /> de <ph name="SUBJECT" /> générée, avec l'ambiance <ph name="MOOD" />.</translation>
 <translation id="6516990372629061585">Afficher les certificats importés de Linux</translation>
 <translation id="6517382055541687102">L'appareil sélectionné est maintenant <ph name="DEVICE_NAME" /></translation>
@@ -5163,7 +5178,6 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6630117778953264026">Sécurité renforcée</translation>
 <translation id="6630211688479622571">Afficher les plus récents</translation>
 <translation id="6630452975878488444">Raccourci de sélection</translation>
-<translation id="6633847349217844732">{NUM_GROUPS,plural, =1{Quitter le groupe}one{Quitter le groupe}other{Quitter les groupes}}</translation>
 <translation id="663569763553406962">Voir quelles extensions peuvent lire ou modifier un site</translation>
 <translation id="6636258750460740634">Historique</translation>
 <translation id="6636623428211296678">Explorez plus de paramètres ci-dessous ou terminez maintenant</translation>
@@ -5222,7 +5236,6 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6691936601825168937">A&amp;vancer</translation>
 <translation id="6693745645188488741">{COUNT,plural, =1{1 page}one{{COUNT} page}other{{COUNT} pages}}</translation>
 <translation id="6693820805264897502">Remplacer les mots de passe existants</translation>
-<translation id="6694634756612002311">Gérer le partage</translation>
 <translation id="6697172646384837537">Indiquez où importer vos mots de passe</translation>
 <translation id="6698810901424468597">Accéder à vos données sur <ph name="WEBSITE_1" /> et <ph name="WEBSITE_2" /> et les modifier</translation>
 <translation id="6698843902793742388">Passer d'un profil à l'autre à tout moment</translation>
@@ -5267,6 +5280,7 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6738180164164974883">Autoriser l'activation de témoins tiers</translation>
 <translation id="6739153164244375709">Rendu hôte Gemini</translation>
 <translation id="6739923123728562974">Afficher le raccourci du bureau</translation>
+<translation id="6740921000592957362">{MINUTES,plural, =1{1 min}one{# min}other{# min}}</translation>
 <translation id="6744397361782514824">Échanger avec l'affichage de gauche</translation>
 <translation id="6745569635660688171">Capture d'écran de la région sélectionnée</translation>
 <translation id="6746124502594467657">Déplacer vers le bas</translation>
@@ -5279,10 +5293,10 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6756882635793733911">Posez des questions sur tout ce qui se trouve sur votre écran</translation>
 <translation id="6757615605516049275">Veuillez déverrouiller <ph name="TOKEN_NAME" />.</translation>
 <translation id="6760354150216532978">Attention : Ce site peut voir les modifications que vous apportez</translation>
+<translation id="6760445870754327294">Nouveauté sur votre page Nouvel onglet</translation>
 <translation id="676158322851696513">« <ph name="EXTENSION_NAME" /> »</translation>
 <translation id="6761623907967804682">Données relatives aux sites sur l'appareil non autorisées</translation>
 <translation id="6762861159308991328">Vous pouvez modifier la façon dont les liens s'ouvrent dans les paramètres de l'application</translation>
-<translation id="676560328519657314">Vos modes de paiement dans Google Pay</translation>
 <translation id="6766488013065406604">Accéder au gestionnaire de mots de passe Google</translation>
 <translation id="6767566652486411142">Choisir une autre langue…</translation>
 <translation id="6767985414346720220"><ph name="DISPLAYED_TEXT" />, Gemini dans Chrome</translation>
@@ -5329,7 +5343,6 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6802031077390104172"><ph name="USAGE" /> (<ph name="OID" />)</translation>
 <translation id="6803766346203101854">Ce site est autorisé à enregistrer des données sur votre appareil.</translation>
 <translation id="6805478749741295868">Il s'agit d'une fonctionnalité d'IA expérimentale et elle ne fonctionnera pas toujours correctement.</translation>
-<translation id="6805817411033102703">Commentaires sur les groupes d'onglets partagés</translation>
 <translation id="6807225474325352189">Cliquez sur Commandes multimédias</translation>
 <translation id="6808039367995747522">Pour continuer, insérez et touchez votre clé de sécurité</translation>
 <translation id="6808166974213191158">Générateur d'images du système Chrome OS Flex</translation>
@@ -5343,6 +5356,7 @@ Vous avez # autres mots de passe compromis. Le gestionnaire de mots de passe de
 <translation id="6815787852028615386">Ce fichier est trompeur et peut apporter des modifications inattendues à votre appareil</translation>
 <translation id="6816637904848970547">Utilisez les flèches vers le haut et vers le bas pour parcourir la liste.</translation>
 <translation id="6818198425579322765">Langue source</translation>
+<translation id="6819620738406509436">Pour commencer à utiliser cette extension, ouvrez le menu des extensions dans la barre d'outils et cliquez sur l'extension</translation>
 <translation id="6820107710950761542">Communiquez avec votre administrateur ou consultez la page <ph name="BEGIN_LINK" /><ph name="LINK_TEXT" /><ph name="END_LINK" /> pour en savoir plus</translation>
 <translation id="6821439254917412979">Annuler l'épinglage de <ph name="EXTENSION_NAME" /></translation>
 <translation id="6822549133264420850">Style de mise en évidence petit</translation>
@@ -5376,7 +5390,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="6846861364742126526">Utilisez votre microphone pour discuter avec Gemini. Vos données ne sont pas utilisées pour améliorer les modèles d'IA générative.</translation>
 <translation id="6847125920277401289">Libérez de l'espace pour continuer</translation>
 <translation id="6850286078059909152">Couleur du texte</translation>
-<translation id="6850925512806464982">Tous les utilisateurs perdront immédiatement l'accès au groupe d'onglets, et ce dernier sera supprimé de tous les appareils.</translation>
 <translation id="6851497530878285708">Application activée</translation>
 <translation id="6853118789186721762">Rappel envoyé à votre <ph name="DEVICE_TYPE" /></translation>
 <translation id="6853767770825049629"><ph name="DROPDOWN_NAME" /> an</translation>
@@ -5636,12 +5649,14 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="71200494435060621">Se joindre en tant que <ph name="OWNER_FULL_NAME" /></translation>
 <translation id="7121728544325372695">Tirets intelligents</translation>
 <translation id="7123030151043029868">Autorisés à télécharger automatiquement plusieurs fichiers</translation>
+<translation id="7123552243137865079">Les réunions d'aujourd'hui et de demain s'affichent ici</translation>
 <translation id="7124712201233930202">Les politiques de votre organisation ne sont pas respectées</translation>
 <translation id="7125576351373654452">Connectez-vous pour récupérer vos extensions et plus encore sur tous vos appareils</translation>
 <translation id="7127980134843952133">Historique des téléchargements</translation>
 <translation id="7130680050151101667">Ne pas montrer cette carte</translation>
 <translation id="7131040479572660648">Lire vos données sur <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> et <ph name="WEBSITE_3" /></translation>
 <translation id="713122686776214250">Ajouter une pa&amp;ge...</translation>
+<translation id="7132242727287316150">{TAB_COUNT,plural, =1{Fenêtre · 1 onglet}one{Fenêtre · # onglet}other{Fenêtre · # onglets}}</translation>
 <translation id="7133176876277573225">Gemini Enterprise peut vous aider à naviguer sur des sites, à remplir des formulaires ou à effectuer d'autres tâches que vous lui confiez.</translation>
 <translation id="7134227297966612037">Poser des questions à propos de cette page</translation>
 <translation id="7134951043985383439">Fichier dangereux téléchargé</translation>
@@ -5665,7 +5680,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7160835047878907171">Organiser l'affichage partagé – affichage du bas actif</translation>
 <translation id="716210145227921528">Clé d'accès supprimé</translation>
 <translation id="7165263843655074092">Vous bénéficiez d'une protection de sécurité standard sur cet appareil</translation>
-<translation id="7166017546802325772">Aucun changement pour ce groupe</translation>
 <translation id="7167486101654761064">&amp;Toujours ouvrir les fichiers de ce type</translation>
 <translation id="7167492035723448423">Rétablir <ph name="USER_EMAIL" /></translation>
 <translation id="7168109975831002660">Taille de police minimale</translation>
@@ -5740,13 +5754,12 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7227458944009118910">Les applications énumérées ci-dessous peuvent également prendre en charge les liens des protocoles. Les autres applications demanderont l'autorisation pour le faire.</translation>
 <translation id="7232962679391151113">{BOOKMARK_COUNT,plural, =1{1 favori et d'autres éléments sont enregistrés uniquement sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}one{{BOOKMARK_COUNT} favori et d'autres éléments sont enregistrés uniquement sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}other{{BOOKMARK_COUNT} favoris et d'autres éléments sont enregistrés uniquement sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}}</translation>
 <translation id="723343421145275488">Rechercher des images au moyen de <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
-<translation id="7234562059184754703">Passez à <ph name="USER_EMAIL_ADDRESS" /> dans cette fenêtre. Vos onglets actuels restent ouverts.</translation>
 <translation id="7235716375204803342">Récupération des activités en cours…</translation>
 <translation id="7235737137505019098">Votre clé de sécurité n'a pas suffisamment d'espace libre pour qu'on y enregistre des comptes supplémentaires.</translation>
 <translation id="7235873936132740888">Les sites peuvent traiter des tâches particulières lorsque vous cliquez sur certains types de liens (ils peuvent, par exemple, créer un courriel à l'aide de votre client de messagerie ou ajouter des événements dans votre agenda en ligne)</translation>
 <translation id="7237454422623102448">paramètres système</translation>
 <translation id="7237820815228048635">Pour <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /></translation>
-<translation id="7238677216545503547">Vous devrez peut-être actualiser les pages de certaines applis Google, comme Gmail ou YouTube.</translation>
+<translation id="7239335629631933323">Synchronisez l'historique pour voir les onglets des autres appareils</translation>
 <translation id="7239401402533584029">Vous aide à rédiger n'importe quel texte sur le Web avec un peu plus de soin ou d'inspiration créative.</translation>
 <translation id="7241763419756062043">Choisir la qualité désirée en matière de recherche et de navigation</translation>
 <translation id="7243092385765551741">Supprimer la clé d'accès?</translation>
@@ -5765,6 +5778,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="725758059478686223">Service d'impression</translation>
 <translation id="7257666756905341374">Accéder aux données que vous copiez et collez</translation>
 <translation id="7258192266780953209">Transformations</translation>
+<translation id="7258828758145722155">Modifié hier</translation>
 <translation id="7262162806583378242">Sélectionnez n'importe quel élément sur votre écran pendant que vous naviguez pour magasiner, traduire et rechercher du contenu à l'aide de l'IA</translation>
 <translation id="7262564444061174264">En savoir plus sur le raccourci de navigation</translation>
 <translation id="7264695323040866038">Toujours utiliser l'application <ph name="APP" /> pour ouvrir les liens Web pris en charge?</translation>
@@ -5820,7 +5834,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7314814439604294185">Gemini Enterprise montre les étapes qu'il suit et essaie d'obtenir une confirmation avant d'entreprendre toute étape délicate. Vous pouvez l'arrêter ou prendre le contrôle en tout temps.</translation>
 <translation id="7314989823816739632">Romantique</translation>
 <translation id="7317342082064136423">Vérifier votre compte</translation>
-<translation id="731827437403763009">Innovations en matière d'IA</translation>
 <translation id="7319983568955948908">Arrêter le partage</translation>
 <translation id="7321545336522791733">Serveur inaccessible</translation>
 <translation id="7321838786611890851">Vos interactions avec Gemini peuvent ne pas bénéficier des protections configurées par <ph name="DOMAIN" />, et différentes conditions de confidentialité des données peuvent s'appliquer.</translation>
@@ -5831,8 +5844,8 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="732845903678043302">{BOOKMARK_COUNT,plural, =1{1 favori est enregistré uniquement sur cet appareil. Pour l'utiliser sur vos autres appareils, enregistrez-le dans votre compte Google.}one{{BOOKMARK_COUNT} favori est enregistré uniquement sur cet appareil. Pour l'utiliser sur vos autres appareils, enregistrez-le dans votre compte Google.}other{{BOOKMARK_COUNT} favoris sont enregistrés uniquement sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}}</translation>
 <translation id="7328867076235380839">Combinaison incorrecte</translation>
+<translation id="7329498115253166766">Votre autre ordinateur utilise un compte différent avec plus d'informations enregistrées. Vous pouvez également utiliser ce compte sur cet ordinateur. Vos onglets actuels restent ouverts.</translation>
 <translation id="733058866272972585">Ce site a été bloqué pour qu'il ne puisse pas utiliser d'identifiants pour faire jouer du contenu protégé.</translation>
-<translation id="7332053360324989309">Traitement dédié : <ph name="SCRIPT_URL" /></translation>
 <translation id="7332618715997319332">Démarrée</translation>
 <translation id="7335974957018254119">Utiliser le correcteur orthographique pour</translation>
 <translation id="7337258336304389677">Utilisez votre téléphone ou votre tablette</translation>
@@ -5870,6 +5883,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7364796246159120393">Sélectionner un fichier</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> - Épinglé</translation>
 <translation id="7366415735885268578">Ajouter un site</translation>
+<translation id="7368269419268714200">Partager cet écran pour sélectionner une région</translation>
 <translation id="7368695150573390554">Toutes les données hors ligne seront supprimées</translation>
 <translation id="736877393389250337">L'adresse <ph name="URL" /> n'a pas pu être ouverte dans <ph name="ALTERNATIVE_BROWSER_NAME" />. Communiquez avec votre administrateur système.</translation>
 <translation id="7368927539449986686">Modifier la recherche sur le site</translation>
@@ -5935,7 +5949,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7421925624202799674">Affic&amp;her le code source de la page</translation>
 <translation id="7422192691352527311">Préférences...</translation>
 <translation id="7425037327577270384">Aide à la rédaction</translation>
-<translation id="7427348830195639090">Page en arrière-plan : <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Ce profil est géré</translation>
 <translation id="7428628421298269695">Utiliser l'entrée vocale</translation>
 <translation id="7429568074268678162">Le fichier <ph name="FILENAME" /> pourrait être dangereux. Ajoutez un mot de passe si vous souhaitez que Chrome le vérifie ou vous pouvez le télécharger directement.</translation>
@@ -5963,7 +5976,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7461924472993315131">NIP</translation>
 <translation id="7462644385455960321">Quitter le mode Plein écran pour afficher les onglets horizontalement</translation>
 <translation id="7463985990119325874">Votre organisation gère la façon dont les données recueillies par ces fonctionnalités peuvent être utilisées.</translation>
-<translation id="7464645554245611385">Dernière mise à jour de cet onglet</translation>
 <translation id="7465778193084373987">URL de révocation de certificat Netscape</translation>
 <translation id="7466431077154602932">Vue compacte</translation>
 <translation id="7467547999067230412">Améliorer votre recherche avec des onglets, des fichiers ou un outil d'IA</translation>
@@ -6015,6 +6027,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7508707215237589321">Supprimer « <ph name="CERT_NAME" /> »?</translation>
 <translation id="7508971277215079477">{MULTI_GROUP_TAB_COUNT,plural, =0{Fermer l'onglet et supprimer le groupe?}=1{Fermer l'onglet et supprimer le groupe?}one{Fermer l'onglet et supprimer le groupe?}other{Fermer les onglets et supprimer les groupes?}}</translation>
 <translation id="7509539379068593709">Désinstaller l'application</translation>
+<translation id="7511089201454813690">Conserver ma page telle quelle</translation>
 <translation id="7513438205469584978">Suggestions basées sur votre <ph name="BEGIN_LINK_GOOGLE_ACTIVITY" />activité Google<ph name="END_LINK_GOOGLE_ACTIVITY" /></translation>
 <translation id="7514365320538308">Télécharger</translation>
 <translation id="7515139121338932179">Pour partager votre fenêtre, utilisez le sélecteur de fenêtre de votre système</translation>
@@ -6022,11 +6035,13 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7517292544534877198">Utiliser le chiffrement par défaut de Google pour les mots de passe de votre compte Google</translation>
 <translation id="7517959947270534934">Le membre de votre famille ne peut pas recevoir de mots de passe pour le moment. Demandez-lui de mettre à jour Chrome et de synchroniser ses mots de passe.</translation>
 <translation id="7518079994230200553">Cette option n'est pas disponible pour le moment.</translation>
+<translation id="7518369641379048523">Passage aux onglets verticaux effectué</translation>
 <translation id="752021853309481824">Pour obtenir vos informations enregistrées et plus encore sur tous vos appareils, connectez-vous au moyen de l'adresse <ph name="EMAIL" /></translation>
 <translation id="752098910262610337">Afficher les raccourcis</translation>
 <translation id="7521805955117875767">Votre barre de favoris a été masquée parce que vous ne l'avez pas utilisée récemment</translation>
 <translation id="7525067979554623046">Créer</translation>
 <translation id="7526083414913154899">En savoir plus sur les tâches Gemini</translation>
+<translation id="7526139040829362392">Changer de compte</translation>
 <translation id="7528224636098571080">Ne pas ouvrir</translation>
 <translation id="7528440855533975803">{GROUP_COUNT,plural, =1{Dissocier le groupe d'onglets?}one{Dissocier le groupe d'onglets?}other{Dissocier les groupes d'onglets?}}</translation>
 <translation id="75362970626182391">Nouveau groupe d'onglets</translation>
@@ -6047,6 +6062,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7552196109089297786">Se déconnecter de Microsoft</translation>
 <translation id="7552846755917812628">Essayez les conseils suivants :</translation>
 <translation id="7554791636758816595">Nouvel onglet</translation>
+<translation id="755673540429820145">Essayer le préréglage <ph name="PRESET_NAME" /></translation>
 <translation id="7561196759112975576">Toujours</translation>
 <translation id="7563576896417108627">Personnalisez et contrôlez <ph name="APP_NAME" />. Une mise à jour est offerte.</translation>
 <translation id="756445078718366910">Ouvrir une fenêtre du navigateur</translation>
@@ -6055,6 +6071,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7568014768212280234">Votre groupe d'onglets est complet, les nouveaux membres ne peuvent pas se joindre avec le lien</translation>
 <translation id="756876171895853918">Personnaliser l'avatar</translation>
 <translation id="7568790562536448087">Mise à jour</translation>
+<translation id="7569074589409043705">Rédigez des commentaires</translation>
 <translation id="7569983096843329377">Noir</translation>
 <translation id="7573594921350120855">Les sites utilisent généralement votre caméra vidéo pour proposer des fonctionnalités de communication, comme le clavardage vidéo</translation>
 <translation id="7576690715254076113">Assembler</translation>
@@ -6068,6 +6085,7 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7586498138629385861">Chrome continuera à fonctionner tant que des applications Chrome seront ouvertes.</translation>
 <translation id="7587297195142686341">Gemini peut se connecter à votre place.</translation>
 <translation id="7589448773774086276">Nouvel affichage partagé avec l'onglet actuel</translation>
+<translation id="7592220421768782272">Aucun widget</translation>
 <translation id="7595547011743502844"><ph name="ERROR" /> (code d'erreur <ph name="ERROR_CODE" />).</translation>
 <translation id="7597816893408026784">Ouvrez-le à partir de la barre de menu Mac</translation>
 <translation id="7600054753482800821">&amp;Gérer les moteurs de recherche et la recherche de sites</translation>
@@ -6095,13 +6113,14 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7620616707541471029">Sélectionnez un compte pour continuer</translation>
 <translation id="762200934554267613">Les sites peuvent demander à accéder à d'autres applis et services sur cet appareil</translation>
 <translation id="7622768823216805500">Les sites font généralement appel à des modules de traitement des paiements pour proposer certaines fonctionnalités d'achat, comme un paiement simplifié</translation>
+<translation id="7625223912513642674">{NUM_AUTOFILL_ENTRIES,plural, =1{# entrée de remplissage automatique}one{# entrée de remplissage automatique}other{# entrées de remplissage automatique}}</translation>
 <translation id="7625568159987162309">Afficher les autorisations et les données stockées sur tous les sites</translation>
 <translation id="7625823789272218216">Nouvel onglet à gauche</translation>
 <translation id="762730429396410864">Définissez manuellement le niveau de performance du processeur signalé aux sites Web</translation>
 <translation id="7627749368210392160">Les sites peuvent utiliser cette fonctionnalité pour accéder à d'autres appareils sur votre réseau local</translation>
 <translation id="7629206210984165492">Tamisé</translation>
-<translation id="7629827748548208700">Onglet : <ph name="TAB_NAME" /></translation>
 <translation id="7631887513477658702">&amp;Toujours ouvrir les fichiers de ce type</translation>
+<translation id="7634098349019154859">Ouvrir Disque</translation>
 <translation id="7635048370253485243">Épinglée par votre administrateur</translation>
 <translation id="7635733478696751470">Faire un clic droit pour regrouper les onglets associés</translation>
 <translation id="7636175154537919400">Faites un clic droit pour masquer temporairement les autres onglets</translation>
@@ -6149,9 +6168,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou afficher plu
 <translation id="7678588695732963732">Réinitialiser toutes les autorisations de périphérique USB?</translation>
 <translation id="7681095912841365527">Le site peut utiliser le Bluetooth</translation>
 <translation id="7681597159868843240">Les sites utilisent généralement les capteurs de mouvement de votre appareil pour proposer des fonctionnalités comme la réalité virtuelle ou le suivi des activités physiques</translation>
-<translation id="7681757571815416227">Pour utiliser votre appareil avec votre profil <ph name="DOMAIN" />, votre organisation doit obtenir des renseignements sur l'appareil.
-
-Cela peut inclure des renseignements sur les fichiers, les logiciels installés, votre navigateur, le système d'exploitation de l'appareil et les adresses IP.</translation>
 <translation id="7684212569183643648">Élément installé par votre administrateur</translation>
 <translation id="7684547908663093354">Connectez-vous pour récupérer vos mots de passe et plus encore à partir de <ph name="DEVICE" /></translation>
 <translation id="7684803937028953000">Votre organisation a bloqué le téléchargement local de ce fichier.</translation>
@@ -6181,6 +6197,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7716648931428307506">Indiquez où enregistrer votre mot de passe</translation>
 <translation id="7716781361494605745">URL de la politique de l'autorité de certification Netscape</translation>
 <translation id="7719367874908701697">Zoom de la page</translation>
+<translation id="7719886413539966695">{NUM_READING_LIST_ITEMS,plural, =1{# élément de liste de lecture}one{# élément de liste de lecture}other{# éléments de liste de lecture}}</translation>
 <translation id="7721105961977907890"><ph name="WEBSITE" />, voir les détails</translation>
 <translation id="7721258531237831532">Votre organisation doit disposer d'un profil</translation>
 <translation id="7724603315864178912">Couper</translation>
@@ -6203,6 +6220,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7744047395460924128">Afficher votre historique d'impression</translation>
 <translation id="7744192722284567281">Trouvé dans une violation de données</translation>
 <translation id="7745554356330788383">Actualisez cette page pour appliquer vos paramètres mis à jour pour « <ph name="EXTENSION_NAME" /> » sur ce site</translation>
+<translation id="7746547737780904959">Préréglages</translation>
 <translation id="7750228210027921155">Incrustation d'image</translation>
 <translation id="7751260505918304024">Tout afficher</translation>
 <translation id="7752832973194460442">Informations sur l'application Android</translation>
@@ -6261,6 +6279,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7810202088502699111">Des fenêtres contextuelles ont été bloquées sur cette page.</translation>
 <translation id="7810951505946824824">Chrome fonctionne grâce au projet de logiciel libre Chromium ainsi qu'à d'autres <ph name="BEGIN_HIGHLIGHT" />logiciels libres<ph name="END_HIGHLIGHT" />.</translation>
 <translation id="7811263553491007091">Réessayez ou sélectionnez l'un des thèmes générés précédemment ci-dessous.</translation>
+<translation id="7811562792995120469">Actuellement connecté en tant que <ph name="USER_EMAIL" /></translation>
 <translation id="7811926937048662341">Faites un clic droit ici et sélectionnez « Afficher les onglets verticalement »</translation>
 <translation id="7811986034759500329">Définis dans les paramètres système</translation>
 <translation id="7812170317334653156">Google Agenda masqué</translation>
@@ -6294,6 +6313,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="784652447248278262">Fenêtre actuelle</translation>
 <translation id="7848244988854036372">Tout ouvrir (<ph name="URL_COUNT" />) dans un nouveau groupe d'onglets</translation>
 <translation id="7848892492535275379"><ph name="CREDENTIAL_TYPE" /> pour <ph name="USER_EMAIL" /></translation>
+<translation id="7848926355794727168">Navigation automatique</translation>
 <translation id="7849264908733290972">Ouvrir l'&amp;image dans un nouvel onglet</translation>
 <translation id="784934925303690534">Intervalle de temps</translation>
 <translation id="7851303446278533774">Créez, planifiez, résumez</translation>
@@ -6331,7 +6351,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7900950034255258543">Pour veiller à ce que cet appareil puisse être utilisé en toute sécurité, votre organisation peut consulter des renseignements sur son système d'exploitation, son navigateur et ses paramètres ainsi que sur les logiciels qui y sont installés</translation>
 <translation id="7901728443188947649">Créer des images</translation>
 <translation id="7903481341948453971">Utiliser le verrouillage de l'écran lors du remplissage des mots de passe</translation>
-<translation id="7903925330883316394">Utilitaire : <ph name="UTILITY_TYPE" /></translation>
 <translation id="790436879532554973">Fermer la barre latérale</translation>
 <translation id="7904492297081735975">&amp;Ouvrir le gestionnaire de favoris</translation>
 <translation id="7907312522152480478">Pour obtenir vos onglets à partir de vos autres appareils, confirmez qu'il s'agit bien de vous et synchronisez votre historique et vos onglets. Vous pouvez arrêter la synchronisation en tout temps dans les paramètres. Google peut personnaliser la recherche et d'autres services en fonction de votre historique.</translation>
@@ -6359,7 +6378,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="79312157130859720"><ph name="APP_NAME" /> partage votre écran et le son.</translation>
 <translation id="7933314993013528982">{NUM_TABS,plural, =1{Réactiver le son sur le site}one{Réactiver le son sur le site}other{Réactiver le son sur les sites}}</translation>
 <translation id="7933486544522242079">Sauvegarder et partager</translation>
-<translation id="7933518760693751884">Pour enregistrer une page à lire plus tard, cliquez sur l'icône de favori</translation>
 <translation id="7935072572536724392">Échec de la modification automatique du mot de passe</translation>
 <translation id="7936195481975600746">Pour partager votre écran, utilisez le sélecteur d'écran de votre système</translation>
 <translation id="7937809006412909895">Collecte des données de diagnostic en cours…</translation>
@@ -6377,7 +6395,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7946243258100028201"><ph name="ORIGIN" /> pourra afficher les fichiers dans <ph name="FOLDERNAME" /> et en créer ses propres copies jusqu'à ce que vous fermiez tous les onglets de ce site</translation>
 <translation id="7946586320617670168">L'origine doit être sécuritaire</translation>
 <translation id="794676567536738329">Confirmer les autorisations</translation>
-<translation id="7947179918742716848">Profil créé pour <ph name="USER_EMAIL" />. Vous pouvez revenir à votre autre profil dans ce menu.</translation>
 <translation id="7947962633355574091">C&amp;opier l'adresse de la vidéo</translation>
 <translation id="7947964080535614577">Les sites affichent généralement des annonces afin de pouvoir proposer des contenus ou des services gratuits. Toutefois, certains sites sont connus pour afficher des annonces intrusives ou trompeuses.</translation>
 <translation id="7949038991703929816">Échec du chargement de l'historique. Assurez-vous que les fichiers contiennent des journaux du service de mise à jour valides.</translation>
@@ -6414,12 +6431,12 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="7980066177668669492">Certificats multiples chiffrés en base64 ASCII</translation>
 <translation id="7981410461060625406">Utiliser une clé d'accès enregistrée pour <ph name="APP_NAME" /></translation>
 <translation id="7981445433812028278">Impossible de vérifier votre adresse courriel</translation>
-<translation id="7982578888426609524">Dernières mises à jour de ce groupe</translation>
 <translation id="7982789257301363584">Réseau</translation>
 <translation id="7986295104073916105">Consulter et modifier les paramètres de mots de passe enregistrés</translation>
 <translation id="798779949890829624">Ce paramètre est géré par votre administrateur</translation>
 <translation id="7988355189918024273">Activer les fonctionnalités d'accessibilité</translation>
 <translation id="7992462686695281167">&amp;Navigation privée</translation>
+<translation id="7995510082635820598">Vous pouvez déplacer vos onglets sur le côté en ouvrant un menu contextuel d'onglet et en sélectionnant « Afficher les onglets verticalement »</translation>
 <translation id="7997826902155442747">Priorité de processus</translation>
 <translation id="7998701048266085837">URL</translation>
 <translation id="7999229196265990314">Les fichiers suivants ont été créés :
@@ -6435,7 +6452,6 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8001985815636144092">Choisir comment elle accède à vos données</translation>
 <translation id="8002597610026749658">Chrome peut créer des sous-titres pour les langues affichées ici</translation>
 <translation id="8004092996156083991">Si vos mots de passe sont compromis, nous vous en aviserons.</translation>
-<translation id="8004582292198964060">Navigateur</translation>
 <translation id="8005600846065423578">Toujours autoriser <ph name="HOST" /> à voir le presse-papiers</translation>
 <translation id="8006630792898017994">Espace ou tabulation</translation>
 <translation id="8006906484704059308">Continuer à bloquer ce site pour qu'il ne puisse pas contrôler ni reprogrammer vos appareils MIDI</translation>
@@ -6449,9 +6465,11 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8014154204619229810">L'outil de mise à jour est en cours d'exécution. Procédez à une actualisation dans une minute pour vérifier à nouveau.</translation>
 <translation id="8015021949830563076">Cette fonctionnalité utilise l'IA, en est aux premiers stades de développement et ne donne pas toujours le bon résultat</translation>
 <translation id="8017679124341497925">Raccourci modifié</translation>
+<translation id="8018192911041116887">Partager les onglets</translation>
 <translation id="8018298733481692628">Supprimer ce profil?</translation>
 <translation id="8018313076035239964">Contrôlez les renseignements que les sites Web peuvent utiliser et le contenu qu'ils peuvent vous montrer</translation>
 <translation id="801927266093816478">Gérez la façon dont les sites utilisent les témoins et vos données</translation>
+<translation id="8019287756929464919">Certaines de ces fonctionnalités envoient des données à Google. Consultez les paramètres pertinents pour en savoir plus</translation>
 <translation id="802154636333426148">Échec du téléchargement</translation>
 <translation id="8023133589013344428">Gérer les langues dans les paramètres de Chrome OS Flex</translation>
 <translation id="8023801379949507775">Mettre à jour les extensions maintenant</translation>
@@ -6466,17 +6484,18 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8029492516535178472"><ph name="WINDOW_TITLE" /> : autorisation demandée, appuyez sur ⌘+Option+flèche vers le haut pour répondre</translation>
 <translation id="8030814978699290230">Tentative de connexion en cours…</translation>
 <translation id="8034697324150621782">Échanger avec l'affichage du haut</translation>
-<translation id="8035059678007243127">Page de navigation privée de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035129145306910594">Oui</translation>
 <translation id="8036143516314698610">Afficher le bouton des groupes d'onglets enregistrés</translation>
 <translation id="8036193484521570992">Aidez-nous à améliorer le remplissage automatique</translation>
 <translation id="803639495237134713">Personnaliser le raccourci-clavier</translation>
 <translation id="8036504271468642248">Phrase précédente</translation>
 <translation id="8037117027592400564">Lire tout le texte énoncé à l'aide de la synthèse vocale</translation>
+<translation id="8037262207035689217">Passage au préréglage <ph name="PRESET_NAME" /> effectué</translation>
 <translation id="8037357227543935929">Demander (par défaut)</translation>
 <translation id="803771048473350947">Fichier</translation>
 <translation id="8037801708772278989">Dernière vérification : à l'instant</translation>
 <translation id="8038111231936746805">(par défaut)</translation>
+<translation id="8040059848165158050">Les onglets et les fenêtres que vous fermez s'affichent ici pendant une heure.</translation>
 <translation id="804060420274176929">M'envoyer un rappel sur iOS</translation>
 <translation id="8041089156583427627">Envoyer des commentaires</translation>
 <translation id="8041093619605951337">Heureux</translation>
@@ -6588,10 +6607,12 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8160775796528709999">Activez l'option de sous-titres instantanés dans les paramètres pour afficher les sous-titres de vos contenus vidéo et audio</translation>
 <translation id="816095449251911490"><ph name="SPEED" /> - <ph name="RECEIVED_AMOUNT" />, <ph name="TIME_REMAINING" /></translation>
 <translation id="8161095570253161196">Reprendre la navigation</translation>
+<translation id="8162119658466024976">Votre prochaine réunion est <ph name="DAY" /> à <ph name="START_TIME" /></translation>
 <translation id="8162984717805647492">{NUM_TABS,plural, =1{Déplacer l'onglet vers une nouvelle fenêtre}one{Déplacer l'onglet vers une nouvelle fenêtre}other{Déplacer les onglets vers une nouvelle fenêtre}}</translation>
 <translation id="8163152278172770963">Ne pas autoriser les sites à entrer automatiquement l'Incrustation d'image</translation>
 <translation id="8163708146810922598">La plus ancienne</translation>
 <translation id="8164842729077473463">Continuer à bloquer ce site pour qu'il ne puisse pas utiliser des identifiants pour faire jouer du contenu protégé</translation>
+<translation id="8165789580595874008">Essayer maintenant</translation>
 <translation id="8168423969194642240">Vous pouvez maintenant naviguer avec Gemini, conçu pour le travail. Il peut trouver des informations ou fournir des réponses ancrées dans les fichiers et les services de votre organisation.</translation>
 <translation id="8168435359814927499">Contenu</translation>
 <translation id="8169165065843881617">{NUM_TABS,plural, =1{Ajouter l'onglet à la liste de lecture}one{Ajouter l'onglet à la liste de lecture}other{Ajouter les onglets à la liste de lecture}}</translation>
@@ -6683,6 +6704,7 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8260177673299865994">Améliorer la protection des téléchargements</translation>
 <translation id="8261378640211443080">Cette extension ne figure pas dans la boutique <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> et peut avoir été ajoutée à votre insu.</translation>
 <translation id="8261506727792406068">Supprimer</translation>
+<translation id="8262511836401011407">Afficher une plus grande partie des titres de vos pages</translation>
 <translation id="8263149565724023141">Applis connexes</translation>
 <translation id="8263228331881858381">Clé d'accès enregistrée</translation>
 <translation id="8264024885325823677">C'est votre administrateur qui gère ce paramètre.</translation>
@@ -6729,8 +6751,6 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8315018673856831477">Options d'Économiseur de mémoire</translation>
 <translation id="8317291727028594010">Non autorisé à accéder à d'autres applis et services sur cet appareil</translation>
 <translation id="8317965619823678157">copier les mots de passe</translation>
-<translation id="8318680582681577962">Sous-cadre de fichier PDF en mode Navigation privée : <ph name="SUBFRAME_SITE" /></translation>
-<translation id="8320212361750431956">Activité récente</translation>
 <translation id="8322000044173139239">Confirmez qu'il s'agit bien de vous pour obtenir vos clés d'accès sur cet appareil</translation>
 <translation id="8322814362483282060">L'accès à votre microphone est bloqué pour cette page</translation>
 <translation id="8323167517179506834">Entrer une adresse URL</translation>
@@ -6795,6 +6815,7 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8387361103813440603">Non autorisés à consulter votre position</translation>
 <translation id="8387617938027387193">Confirmer votre identité</translation>
 <translation id="8389492867173948260">Permettez à cette extension de lire et de modifier toutes vos données sur les sites Web que vous consultez :</translation>
+<translation id="8389638407792712197">Ouvrir une nouvelle fenêtre</translation>
 <translation id="8390449457866780408">Serveur inaccessible.</translation>
 <translation id="8391172837960094276">Pour afficher et gérer vos mots de passe, <ph name="BEGIN_LINK" />confirmez votre identité<ph name="END_LINK" />.</translation>
 <translation id="8391218455464584335">Disque de vinyle</translation>
@@ -6806,6 +6827,7 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8398877366907290961">Continuer</translation>
 <translation id="8399282673057829204">Afficher le mot de passe</translation>
 <translation id="8399889560226245071">{SELECTED_ITEMS,plural, =0{Favoris}=1{Favori ({SELECTED_ITEMS})}one{Favori ({SELECTED_ITEMS})}other{Favoris ({SELECTED_ITEMS})}}</translation>
+<translation id="8401381774125364040">Essayez de déplacer vos onglets sur le côté</translation>
 <translation id="8403807918453631441"><ph name="BRAND" /> ne peut vérifier vos mots de passe que si vous les enregistrez</translation>
 <translation id="8405118833120731611">{0,plural, =1{Fermer ce profil}one{Fermer ce profil (# fenêtre)}other{Fermer ce profil (# fenêtres)}}</translation>
 <translation id="8407199357649073301">Niveau de journalisation :</translation>
@@ -6832,7 +6854,6 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8434837876193928924">Détails du groupe d'onglets</translation>
 <translation id="8435951291982398331">{NUM_TABS,plural, =1{Corriger cet onglet}one{Corriger cet onglet}other{Corriger ces onglets}}</translation>
 <translation id="8436800506934625875">Créer un NIP de récupération alphanumérique pour le gestionnaire de mots de passe Google</translation>
-<translation id="8437114898564982762">Vous êtes connecté à d'autres applis Google sur cet ordinateur en tant que <ph name="USER_EMAIL" /></translation>
 <translation id="8438518537545182071">Les choix de tes parents protégeront désormais davantage ta présence en ligne</translation>
 <translation id="8438566539970814960">Amélioration des recherches et de la navigation</translation>
 <translation id="8439351243086395033">envoyer et recevoir des messages avec des appareils Bluetooth Low Energy.</translation>
@@ -6998,7 +7019,6 @@ Conservez votre fichier de clé en lieu sûr. Vous en aurez besoin lors de la cr
 <translation id="8613504115484579584">Méthodes de connexion</translation>
 <translation id="8613645710357126807">Non autorisés à utiliser des extensions</translation>
 <translation id="8613786722548417558">Impossible d'effectuer une vérification de sécurité du fichier <ph name="FILE_NAME" /> parce qu'il est trop volumineux. Vous ne pouvez pas ouvrir de fichiers de plus de 50 Mo.</translation>
-<translation id="8615618338313291042">Application en mode de navigation privée : <ph name="APP_NAME" /></translation>
 <translation id="8617601976406256334">Supprimer les autorisations et les données relatives aux sites pour <ph name="SITE_NAME" />?</translation>
 <translation id="8618586951885164886">&amp;Coordonnées</translation>
 <translation id="8619369551122276044">Non autorisés à demander d'installer des applis Web sur votre appareil</translation>
@@ -7074,7 +7094,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="8685882652128627032">Cliquer sur le bouton pour ouvrir la boîte de dialogue Ajouter une recherche de site</translation>
 <translation id="8687103160920393343">Annuler <ph name="FILE_NAME" /></translation>
 <translation id="8687774873995698516">Toujours bloquer <ph name="HOST" /> pour qu'il ne puisse pas utiliser des identifiants pour faire jouer du contenu protégé</translation>
-<translation id="8689811383248488428">Refuser et fermer le profil</translation>
 <translation id="8689957514193802371">Laissez Chromium modifier automatiquement le mot de passe pour <ph name="WEBSITE" /></translation>
 <translation id="8690129572193755009">Les sites peuvent demander à gérer des protocoles</translation>
 <translation id="869144235543261764">Cet onglet fait jouer une vidéo en mode d'incrustation d'image</translation>
@@ -7159,9 +7178,6 @@ Vous pouvez gérer les paramètres à partir du menu de la carte ou voir plus d'
 <translation id="8767621466733104912">Mettre à jour Chrome automatiquement pour tous les utilisateurs</translation>
 <translation id="8767731819450513349">Désactiver le son du site de droite</translation>
 <translation id="8768559850883798245">Activer l'expansion automatique des onglets</translation>
-<translation id="8769047324653576116">Pour utiliser votre appareil avec le profil de votre organisation, votre organisation doit obtenir des renseignements sur l'appareil.
-
-Cela peut inclure des renseignements sur les fichiers, les logiciels installés, votre navigateur, le système d'exploitation de l'appareil et les adresses IP.</translation>
 <translation id="8770406935328356739">Répertoire racine de l'extension</translation>
 <translation id="8772460977477465365">Version suivante : <ph name="VERSION" /></translation>
 <translation id="8773535891252326047">Lien copié pour mettre en évidence</translation>
@@ -7191,6 +7207,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8805140816472474147">Confirmez les paramètres de synchronisation pour lancer la synchronisation.</translation>
 <translation id="8805255531353778052">Économies énormes</translation>
 <translation id="8805385115381080995">La navigation est plus rapide, car il est moins probable qu'un site vérifie que vous êtes bien une personne réelle</translation>
+<translation id="8806541647632154365">Pour commencer à utiliser cette extension, cliquez sur son icône dans la barre d'outils ou sélectionnez-la dans le menu des extensions</translation>
 <translation id="8808478386290700967">Boutique en ligne Chrome</translation>
 <translation id="8808686172382650546">Chat</translation>
 <translation id="8809147117840417135">Turquoise clair</translation>
@@ -7214,7 +7231,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8831769650322069887">Ouvrir <ph name="FILE_NAME" /></translation>
 <translation id="8834894991122882949">{NUM_SITES,plural, =1{Autorisations retirées pour 1 site}one{Autorisations retirées pour {NUM_SITES} site}other{Autorisations retirées pour {NUM_SITES} sites}}</translation>
 <translation id="8835005853697140186">Autoriser les outils pour les développeurs à modifier des fichiers?</translation>
-<translation id="8836553134303716111">{NUM_GROUPS,plural, =1{Quitter le groupe}one{Quitter le groupe}other{Quitter les groupes}}</translation>
 <translation id="8837072669197607689">Autoriser en mode Isolé</translation>
 <translation id="8837573527470979311">Échanger avec l'affichage du bas</translation>
 <translation id="8838601485495657486">Opaque</translation>
@@ -7235,7 +7251,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8855242995793521265">Ne ralentit pas de manière perceptible votre navigateur ou votre appareil.</translation>
 <translation id="8858010757866773958">{NUM_SUB_APP_INSTALLS,plural, =1{Installer l'application?}one{Installer l'application?}other{Installer les applications?}}</translation>
 <translation id="8858449624332155432">La politique a été configurée avec des valeurs en conflit provenant de plusieurs sources.</translation>
-<translation id="8859174528519900719">Sous-cadre : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8859662783913000679">Compte parental</translation>
 <translation id="8860973272057162405">{COUNT,plural, =1{{COUNT} compte}one{{COUNT} compte}other{{COUNT} comptes}}</translation>
 <translation id="8862171793076850931">L'autorisation de diffuser est refusée. Ouvrez un article du centre d'aide dans un nouvel onglet pour en savoir plus.</translation>
@@ -7250,6 +7265,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8871043459130124414">S'exécute uniquement après avoir cliqué sur l'extension</translation>
 <translation id="8871696467337989339">Vous utilisez un indicateur de ligne de commande qui n'est pas pris en charge, <ph name="BAD_FLAG" />, ce qui va nuire à la stabilité et à la sécurité.</translation>
 <translation id="8871974300055371298">Paramètres de contenu</translation>
+<translation id="8872391180696784709">Un autre appareil utilise un compte différent avec plus d'informations enregistrées. Vous pouvez également utiliser ce compte sur cet ordinateur. Vos onglets actuels restent ouverts.</translation>
 <translation id="8872506776304248286">Ouvrir dans l'appli.</translation>
 <translation id="887292602123626481">En savoir plus sur les moteurs de recherche par défaut</translation>
 <translation id="8873075098103007382">Rester organisé avec les groupes d'onglets</translation>
@@ -7276,6 +7292,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8904787158537906492">Lien copié dans le presse-papiers</translation>
 <translation id="890518297681039136">L'opération a échoué pour une raison inconnue.</translation>
 <translation id="8905253417215700291"><ph name="GOOGLE_PASSWORD_MANAGER" /> a créé un mot de passe fort pour ce site Web</translation>
+<translation id="8905373190779815968">Envoyez des commentaires à propos de l'IA sur l'appareil</translation>
 <translation id="890616557918890486">Changer de source</translation>
 <translation id="8909833622202089127">Le site effectue le suivi de votre position</translation>
 <translation id="8911478306361447917">Vos raccourcis de fonctionnalités et d'extensions</translation>
@@ -7285,7 +7302,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8914504000324227558">Relancer Google Chrome</translation>
 <translation id="8915307125957890427">Faites un clic droit sur un onglet et sélectionnez « Ajouter un onglet au groupe », puis « Nouveau groupe »</translation>
 <translation id="8915370057835397490">Chargement des suggestions en cours…</translation>
-<translation id="8916476537757519021">Sous-cadre de navigation privée : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8919468987486771003">Téléversement impossible. Le téléversement du fichier a échoué aux vérifications de validation.</translation>
 <translation id="8920133120839850939">Sélectionnez l'onglet Plus de gestes, puis activez Naviguer d'une page à l'autre pour naviguer vers l'avant et l'arrière</translation>
 <translation id="8923880975836399332">Turquoise foncé</translation>
@@ -7329,6 +7345,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="8970887620466824814">Une erreur s'est produite.</translation>
 <translation id="8972513834460200407">Veuillez vérifier auprès de votre administrateur réseau que le pare-feu ne bloque pas les téléchargements des serveurs Google.</translation>
 <translation id="8973263196882835828">&amp;Activer les sous-titres instantanés</translation>
+<translation id="8973364424200579960">Créer un profil pour le compte sur votre téléphone</translation>
 <translation id="8973557916016709913">Supprimer le niveau de zoom</translation>
 <translation id="897414447285476047">Le téléchargement du fichier de destination n'a pas été terminé en raison d'un problème de connexion.</translation>
 <translation id="8974261761101622391">Trouver une autre option pour <ph name="EXTENSION_NAME" /></translation>
@@ -7454,6 +7471,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="909554839118732438">Fermer les fenêtres de navigation privée</translation>
 <translation id="9095819602391364796">N'autorisez pas les sites à contrôler ni à reprogrammer vos appareils MIDI</translation>
 <translation id="9096776523567481218">non installé localement</translation>
+<translation id="9097305144250507866">Nombre maximal d'onglets partagés atteint</translation>
 <translation id="9099383880226822604">Forêt tropicale</translation>
 <translation id="9100765901046053179">Paramètres avancés</translation>
 <translation id="9100928301185810363">Mis en évidence : groupe sans nom – <ph name="GROUP_CONTENTS" /></translation>
@@ -7472,7 +7490,6 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="9113240369465613386">Pages impaires uniquement</translation>
 <translation id="9113469270512809735">Basculez entre les éléments récemment fermés</translation>
 <translation id="9113529408970052045">L'« Aide à la rédaction » peut s'ouvrir automatiquement lorsqu'une zone de texte sur un site peut être remplie par du contenu abrégé</translation>
-<translation id="9114210796909453187">Remplir votre affichage partagé</translation>
 <translation id="9114663181201435112">Connectez-vous facilement</translation>
 <translation id="9115675100829699941">&amp;Favoris</translation>
 <translation id="9116366756388192417">Choisir un sujet</translation>
@@ -7490,6 +7507,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="9133568201369135151">La collecte des données de diagnostic est terminée. Certains de vos renseignements personnels sont inclus dans ces données.</translation>
 <translation id="9133985615769429248">Si vous partagez cet appareil avec d'autres personnes, vous pouvez utiliser le verrouillage d'écran pour vérifier qu'il s'agit bien de vous lorsque que vous utilisez un mot de passe enregistré</translation>
 <translation id="9134066738478820307">Les sites peuvent utiliser des identifiants pour faire jouer du contenu protégé</translation>
+<translation id="9137727811098628699">Un autre appareil utilise un compte différent avec plus d'informations enregistrées. Pour transférer ce compte sur cet ordinateur, créez un profil dans une nouvelle fenêtre. Vos onglets actuels restent ouverts.</translation>
 <translation id="9137916601698928395">Ouvrir le lien en tant que <ph name="USER" /></translation>
 <translation id="9138978632494473300">Ajouter des raccourcis vers les endroits suivants :</translation>
 <translation id="9140050311673642960">Explorez en détail quelque chose de nouveau</translation>
@@ -7536,6 +7554,7 @@ Cela peut inclure des renseignements sur les fichiers, les logiciels installés,
 <translation id="9207434080086272167">Ensoleillé</translation>
 <translation id="9207990187617864000">intelligence, artificielle, rédaction, aide, assistant, recherche, clavardage, requête, invite, Gemini, IA</translation>
 <translation id="9212565256020141627">Impossible de partager l'image avec Gemini. Réessayez ou essayez avec une autre image.</translation>
+<translation id="9213433120051936369">Personnaliser l'apparence</translation>
 <translation id="9215293857209265904">« <ph name="EXTENSION_NAME" /> » a été ajouté</translation>
 <translation id="9218430445555521422">Définir par défaut</translation>
 <translation id="9218842937876577955"><ph name="APP_NAME" /> (application non prise en charge)</translation>

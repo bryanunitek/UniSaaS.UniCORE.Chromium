@@ -13,6 +13,7 @@
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
+#include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
@@ -28,7 +29,7 @@
 #include "components/sync_preferences/pref_service_syncable_observer.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 class PrefService;
@@ -86,18 +87,18 @@ class CrossDevicePrefTrackerImpl : public CrossDevicePrefTracker,
 
 #if BUILDFLAG(IS_ANDROID)
   // Return the java object that allows access to the SyncService.
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject() override;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() override;
   int GetServiceStatus(JNIEnv* env) const override;
   // Java versions of query methods.
-  base::android::ScopedJavaLocalRef<jobjectArray> GetValues(
+  jni_zero::ScopedJavaLocalRef<jobjectArray> GetValues(
       JNIEnv* env,
-      const base::android::JavaRef<jstring>& pref_name,
+      jni_zero::JavaRef<jstring> pref_name,
       std::optional<int> os_type,
       std::optional<int> form_factor,
       std::optional<int64_t> max_sync_recency_microseconds) const override;
-  base::android::ScopedJavaLocalRef<jobject> GetMostRecentValue(
+  jni_zero::ScopedJavaLocalRef<jobject> GetMostRecentValue(
       JNIEnv* env,
-      const base::android::JavaRef<jstring>& pref_name,
+      jni_zero::JavaRef<jstring> pref_name,
       std::optional<int> os_type,
       std::optional<int> form_factor,
       std::optional<int64_t> max_sync_recency_microseconds) const override;
@@ -115,7 +116,7 @@ class CrossDevicePrefTrackerImpl : public CrossDevicePrefTracker,
   // synchronizing each pref. The associated PrefService is derived from the
   // `registrar`.
   void StartTrackingPrefs(
-      const base::flat_set<std::string_view>& pref_names,
+      base::span<const std::string_view> pref_names,
       PrefChangeRegistrar& registrar,
       const PrefChangeRegistrar::NamedChangeAsViewCallback& callback);
 
@@ -123,7 +124,7 @@ class CrossDevicePrefTrackerImpl : public CrossDevicePrefTracker,
   // storage. This is used for initial synchronization and is NOT considered
   // an observed change.
   void SyncOnDevicePrefsToCrossDevice(
-      const base::flat_set<std::string_view>& pref_names,
+      base::span<const std::string_view> pref_names,
       PrefService* tracked_pref_service);
 
   // Handles notifications from the `PrefChangeRegistrar` when a tracked profile
@@ -275,7 +276,7 @@ class CrossDevicePrefTrackerImpl : public CrossDevicePrefTracker,
   ServiceStatus service_status_ = ServiceStatus::kSyncNotConfigured;
 
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
 #endif  // BUILDFLAG(IS_ANDROID)
 
   base::WeakPtrFactory<CrossDevicePrefTrackerImpl> weak_ptr_factory_{this};

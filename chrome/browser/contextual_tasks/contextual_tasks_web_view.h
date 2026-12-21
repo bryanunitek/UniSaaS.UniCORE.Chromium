@@ -14,12 +14,12 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/time/time.h"
 #include "components/infobars/core/infobar_container.h"
 #include "components/web_modal/web_contents_modal_dialog_manager_delegate.h"
 #include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom-forward.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom-forward.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -43,6 +43,10 @@ class BrowserWindowInterface;
 class GURL;
 class InfoBarContainerView;
 class Profile;
+
+namespace url {
+class Origin;
+}  // namespace url
 
 namespace views {
 class AccessiblePaneView;
@@ -127,6 +131,9 @@ class ContextualTasksWebView
       content::WebContents* web_contents,
       const content::MediaStreamRequest& request,
       content::MediaResponseCallback callback) override;
+  bool CheckMediaAccessPermission(content::RenderFrameHost* render_frame_host,
+                                  const url::Origin& security_origin,
+                                  blink::mojom::MediaStreamType type) override;
   content::WebContents* OpenURLFromTab(
       content::WebContents* source,
       const content::OpenURLParams& params,
@@ -223,12 +230,6 @@ class ContextualTasksWebView
   // redirect to `url`.
   void UpdateGhostLoaderForPendingNavigation(const GURL& url);
 
-  // Consumes and returns whether `source_rfh` has a valid transient user
-  // activation or a recent unconsumed browser-verified user interaction (when
-  // Blink already consumed the transient activation before sending `OpenURL()`,
-  // e.g. for Cmd+Click).
-  bool ConsumeUserActivation(content::RenderFrameHost* source_rfh);
-
   // Returns whether a permission request chip or activity indicator chip is
   // currently visible in the side panel toolbar.
   bool IsPermissionChipVisible() const;
@@ -285,10 +286,6 @@ class ContextualTasksWebView
   // Accessibility alert text queued before initial `views::Widget` attachment,
   // flushed in `AddedToWidget()`.
   std::optional<std::u16string> pending_alert_;
-
-  // Timestamp of the last browser-verified user interaction consumed by
-  // `ConsumeUserActivation()` to prevent replay.
-  base::TimeTicks last_consumed_interaction_time_;
 
   // Subscription for synced thread title updates on the active `WebContents`.
   base::CallbackListSubscription thread_title_changed_subscription_;

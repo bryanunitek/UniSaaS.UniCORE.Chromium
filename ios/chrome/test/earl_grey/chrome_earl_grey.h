@@ -1051,9 +1051,6 @@ id<GREYAction> grey_longPressWithDuration(base::TimeDelta duration);
 // Returns YES if kTestFeature is enabled.
 - (BOOL)isTestFeatureEnabled;
 
-// Returns YES if Fullscreen smooth scrolling is supported.
-- (BOOL)isFullscreenSmoothScrollingSupported;
-
 // Returns YES if DemographicMetricsReporting feature is enabled.
 - (BOOL)isDemographicMetricsReportingEnabled [[nodiscard]];
 
@@ -1078,27 +1075,13 @@ id<GREYAction> grey_longPressWithDuration(base::TimeDelta duration);
 // Returns whether the unfocused omnibox is at the bottom.
 - (BOOL)isUnfocusedOmniboxAtBottom;
 
-// Returns whether Chrome Next is enabled.
-- (BOOL)isChromeNextEnabled;
-
-// Returns whether Next Old Design is enabled.
-- (BOOL)isNextOldDesignEnabled;
-
-// Returns whether the 5-button App Bar layout is enabled.
-- (BOOL)isFiveButtonAppBarLayoutEnabled;
-
-// Returns whether the toolbar's forward button is hidden, rather than shown
-// disabled, while there's no forward history.
-- (BOOL)isForwardButtonHiddenWhenDisabled;
+// Returns whether the glass toolbar is enabled.
+- (BOOL)isGlassToolbarEnabled;
 
 // Returns whether the App Bar hosts the toolbar buttons, including the Tab Grid
-// ones. This is the case with Chrome Next outside Regular x Regular size
-// classes and outside the iPhone Duo folded layout, where the vertical sidebar
-// replaces the App Bar.
+// ones. This is the case outside Regular x Regular size classes and outside the
+// iPhone Duo folded layout, where the vertical sidebar replaces the App Bar.
 - (BOOL)isAppBarLayout;
-
-// Returns whether overflow menu refactoring on the NTP is enabled.
-- (BOOL)isOverflowMenuNTPRefactorEnabled;
 
 // Returns whether Aim Cobrowse Web Selection Search is enabled.
 - (BOOL)isAimCobrowseWebSelectionSearchEnabled;

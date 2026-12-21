@@ -27,6 +27,7 @@
 #include "components/access_code_cast/common/access_code_cast_metrics.h"
 #include "components/media_router/browser/logger_impl.h"
 #include "components/media_router/browser/media_router_metrics.h"
+#include "components/media_router/browser/mirroring_to_flinging_switcher.h"
 #include "components/media_router/common/media_source.h"
 #include "components/media_router/common/mojom/debugger.mojom.h"
 #include "components/media_router/common/mojom/logger.mojom.h"
@@ -35,6 +36,8 @@
 #include "components/media_router/common/providers/cast/channel/cast_message_util.h"
 #include "components/media_router/common/providers/cast/channel/enum_table.h"
 #include "components/media_router/common/route_request_result.h"
+#include "content/public/browser/browser_task_traits.h"
+#include "content/public/browser/browser_thread.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "url/origin.h"
 
@@ -288,13 +291,29 @@ void CastActivityManager::JoinSession(
   AppActivity* activity = nullptr;
   if (presentation_id == kAutoJoinPresentationId) {
     activity = FindActivityForAutoJoin(cast_source, origin, frame_tree_node_id);
-    if (!activity && cast_source.default_action_policy() !=
-                         DefaultActionPolicy::kCastThisTab) {
-      auto sink = GetSinkForMirroringActivity(frame_tree_node_id);
-      if (sink) {
-        LaunchSession(cast_source, *sink, presentation_id, origin,
-                      frame_tree_node_id, std::move(callback));
-        return;
+    if (!activity) {
+      if (auto sink = GetSinkForMirroringActivity(frame_tree_node_id)) {
+        if (cast_source.default_action_policy() ==
+            DefaultActionPolicy::kCastThisTab) {
+          RecordMirroringToFlingingAutoJoinAttempt(
+              MirroringToFlingingAutoJoinAttempt::kBlockedCastThisTabPolicy);
+        } else if (!MediaSource(cast_source.source_id())
+                        .IsCastPresentationUrl() ||
+                   cast_source.ContainsStreamingApp()) {
+          RecordMirroringToFlingingAutoJoinAttempt(
+              MirroringToFlingingAutoJoinAttempt::kBlockedInvalidSource);
+        } else {
+          content::GetUIThreadTaskRunner({})->PostTaskAndReplyWithResult(
+              FROM_HERE,
+              base::BindOnce(&CanSwitchMirroringToFlinging,
+                             cast_source.source_id(), origin,
+                             frame_tree_node_id),
+              base::BindOnce(&CastActivityManager::SwitchMirroringToFlinging,
+                             weak_ptr_factory_.GetWeakPtr(), cast_source,
+                             presentation_id, origin, frame_tree_node_id,
+                             std::move(callback)));
+          return;
+        }
       }
     }
   } else {
@@ -348,6 +367,43 @@ void CastActivityManager::JoinSession(
   logger_.get()->LogInfo(mojom::LogCategory::kRoute, kLoggerComponent,
                          "Successfully joined session", sink->id(),
                          cast_source.source_id(), presentation_id);
+}
+
+void CastActivityManager::SwitchMirroringToFlinging(
+    const CastMediaSource& cast_source,
+    const std::string& presentation_id,
+    const url::Origin& origin,
+    content::FrameTreeNodeId frame_tree_node_id,
+    mojom::MediaRouteProvider::JoinRouteCallback callback,
+    bool can_switch) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (std::optional<MediaSinkInternal> sink;
+      can_switch && (sink = GetSinkForMirroringActivity(frame_tree_node_id))) {
+    RecordMirroringToFlingingAutoJoinAttempt(
+        MirroringToFlingingAutoJoinAttempt::kAllowed);
+    auto metrics_callback = base::BindOnce(
+        [](mojom::MediaRouteProvider::JoinRouteCallback cb,
+           const std::optional<MediaRoute>& route,
+           mojom::RoutePresentationConnectionPtr connection,
+           const std::optional<std::string>& error_text,
+           mojom::RouteRequestResultCode result_code) {
+          RecordMirroringToFlingingLaunchResult(result_code);
+          std::move(cb).Run(route, std::move(connection), error_text,
+                            result_code);
+        },
+        std::move(callback));
+    LaunchSession(cast_source, *sink, presentation_id, origin,
+                  frame_tree_node_id, std::move(metrics_callback));
+  } else {
+    RecordMirroringToFlingingAutoJoinAttempt(
+        can_switch
+            ? MirroringToFlingingAutoJoinAttempt::kMirroringStoppedBeforeCheck
+            : MirroringToFlingingAutoJoinAttempt::
+                  kBlockedDefaultRequestMismatch);
+    std::move(callback).Run(std::nullopt, nullptr,
+                            std::string("No matching route"),
+                            mojom::RouteRequestResultCode::ROUTE_NOT_FOUND);
+  }
 }
 
 void CastActivityManager::OnActivityStopped(const std::string& route_id) {

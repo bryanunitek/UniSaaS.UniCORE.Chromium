@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/files/file_path.h"
@@ -27,11 +28,13 @@
 #include "base/metrics/statistics_recorder.h"
 #include "base/metrics/user_metrics.h"
 #include "base/strings/to_string.h"
+#include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/thread_annotations.h"
 #include "base/threading/platform_thread.h"
 #include "build/build_config.h"
 #include "components/metrics/birth_year_offset_state.h"
@@ -46,6 +49,7 @@
 #include "components/metrics/metrics_scheduler.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/metrics_upload_scheduler.h"
+#include "components/metrics/persistent_system_profile.h"
 #include "components/metrics/stability_metrics_helper.h"
 #include "components/metrics/stability_metrics_provider.h"
 #include "components/metrics/startup_visibility.h"
@@ -240,6 +244,70 @@ class TestIndependentMetricsProvider : public MetricsProvider {
  private:
   bool has_independent_metrics_called_ = false;
   bool provide_independent_metrics_called_ = false;
+};
+
+class DeferredIndependentMetricsProvider : public MetricsProvider {
+ public:
+  DeferredIndependentMetricsProvider() = default;
+  ~DeferredIndependentMetricsProvider() override = default;
+
+  // MetricsProvider:
+  bool HasIndependentMetrics() override {
+    ++has_independent_metrics_calls_;
+    return has_metrics_;
+  }
+
+  void ProvideIndependentMetrics(
+      base::OnceClosure serialize_log_callback,
+      base::OnceCallback<void(bool)> done_callback,
+      ChromeUserMetricsExtension* uma_proto,
+      base::HistogramSnapshotManager* snapshot_manager) override {
+    ++provide_independent_metrics_calls_;
+    uma_proto->set_client_id(123);
+    pending_done_callback_ = std::move(done_callback);
+  }
+
+  int has_independent_metrics_calls() const {
+    return has_independent_metrics_calls_;
+  }
+  int provide_independent_metrics_calls() const {
+    return provide_independent_metrics_calls_;
+  }
+  bool HasPendingDoneCallback() const {
+    return !pending_done_callback_.is_null();
+  }
+  void RunPendingDoneCallback(bool success) {
+    std::move(pending_done_callback_).Run(success);
+  }
+  void set_has_metrics(bool has_metrics) { has_metrics_ = has_metrics; }
+
+ private:
+  bool has_metrics_ = true;
+  int has_independent_metrics_calls_ = 0;
+  int provide_independent_metrics_calls_ = 0;
+  base::OnceCallback<void(bool)> pending_done_callback_;
+};
+
+class CapturingMetricsServiceClient : public TestMetricsServiceClient {
+ public:
+  void CollectFinalMetricsForLog(base::OnceClosure done_callback) override {
+    pending_callback_ = std::move(done_callback);
+  }
+
+  bool HasPendingCallback() const { return !pending_callback_.is_null(); }
+  void RunPendingCallback() { std::move(pending_callback_).Run(); }
+
+ private:
+  base::OnceClosure pending_callback_;
+};
+
+class CountingDidCreateMetricsProvider : public TestMetricsProvider {
+ public:
+  void OnDidCreateMetricsLog() override { ++did_create_calls_; }
+  int did_create_calls() const { return did_create_calls_; }
+
+ private:
+  int did_create_calls_ = 0;
 };
 
 class MetricsServiceTest : public testing::Test {
@@ -469,15 +537,24 @@ TEST_F(MetricsServiceTest, Purge) {
                            LogMetadata(),
                            MetricsLogsEventManager::CreateReason::kUnknown);
 
+  // Populate a saved system profile in prefs as well.
+  GetLocalState()->SetString(prefs::kStabilitySavedSystemProfile, "profile");
+  GetLocalState()->SetString(prefs::kStabilitySavedSystemProfileHash, "hash");
+
   EXPECT_TRUE(test_log_store->has_staged_log());
   EXPECT_TRUE(test_log_store->has_unsent_logs());
 
   // Purge data.
   service.Purge();
 
-  // Verify log store is empty.
+  // Verify log store and saved system profile are empty.
   EXPECT_FALSE(test_log_store->has_staged_log());
   EXPECT_FALSE(test_log_store->has_unsent_logs());
+  EXPECT_TRUE(
+      GetLocalState()->GetString(prefs::kStabilitySavedSystemProfile).empty());
+  EXPECT_TRUE(GetLocalState()
+                  ->GetString(prefs::kStabilitySavedSystemProfileHash)
+                  .empty());
 }
 
 TEST_F(MetricsServiceTest, RecordId) {
@@ -2227,6 +2304,367 @@ TEST_F(MetricsServiceTest, ClearLogRecordAndSessionIdPrefsResetsOnReEnable) {
   EXPECT_EQ(0, GetLocalState()->GetInteger(prefs::kMetricsSessionID));
 }
 
+TEST_F(MetricsServiceTest,
+       PrepareProviderMetricsStopsOnOptOutAndDiscardsInFlightLog) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+
+  auto provider = std::make_unique<DeferredIndependentMetricsProvider>();
+  DeferredIndependentMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  // Fast-forward to trigger PrepareProviderMetricsTask().
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(2 * initialization_delay);
+  ASSERT_EQ(1, provider_ptr->has_independent_metrics_calls());
+  ASSERT_EQ(1, provider_ptr->provide_independent_metrics_calls());
+  ASSERT_TRUE(provider_ptr->HasPendingDoneCallback());
+
+  // Stop and purge while the independent metrics load is in flight.
+  service.Stop();
+  service.Purge();
+
+  // Complete the in-flight independent metrics load; it must be discarded.
+  provider_ptr->RunPendingDoneCallback(true);
+  EXPECT_FALSE(service.has_unsent_logs());
+
+  // Advancing past both the 5s and 15m intervals must not poll providers while
+  // recording is inactive.
+  task_environment_.FastForwardBy(base::Minutes(20));
+  EXPECT_EQ(1, provider_ptr->has_independent_metrics_calls());
+  EXPECT_FALSE(service.has_unsent_logs());
+
+  // Re-enabling recording in the same session restarts independent metrics
+  // polling.
+  provider_ptr->set_has_metrics(false);
+  service.Start();
+  task_environment_.FastForwardBy(2 * initialization_delay);
+  EXPECT_EQ(2, provider_ptr->has_independent_metrics_calls());
+}
+
+TEST_F(MetricsServiceTest,
+       PrepareProviderMetricsDiscardsStaleInFlightLogAfterStopAndStart) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+
+  auto provider = std::make_unique<DeferredIndependentMetricsProvider>();
+  DeferredIndependentMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(2 * initialization_delay);
+  ASSERT_EQ(1, provider_ptr->provide_independent_metrics_calls());
+  ASSERT_TRUE(provider_ptr->HasPendingDoneCallback());
+
+  // Stop and immediately re-enable recording (without Purge()) while the
+  // independent metrics load is still in flight, verifying DisableRecording()
+  // alone invalidates the in-flight load.
+  service.Stop();
+  service.Start();
+  ASSERT_TRUE(service.recording_active());
+
+  // Stop() persists the open ongoing log into the log store (since Purge() was
+  // not called). Completing the stale pre-stop load must not add a new log
+  // despite recording being active again, while still resetting
+  // independent_loader_active_.
+  MetricsLogStore* log_store = service.LogStoreForTest();
+  const size_t ongoing_logs_after_restart = log_store->ongoing_log_count();
+  provider_ptr->RunPendingDoneCallback(true);
+  EXPECT_EQ(ongoing_logs_after_restart, log_store->ongoing_log_count());
+
+  // The next scheduled check (5s after the first found log) should start a new
+  // independent load that succeeds and is stored.
+  task_environment_.FastForwardBy(base::Seconds(5));
+  ASSERT_EQ(2, provider_ptr->provide_independent_metrics_calls());
+  ASSERT_TRUE(provider_ptr->HasPendingDoneCallback());
+  provider_ptr->set_has_metrics(false);
+  const size_t ongoing_logs_before_new_load = log_store->ongoing_log_count();
+  provider_ptr->RunPendingDoneCallback(true);
+  EXPECT_EQ(ongoing_logs_before_new_load + 1, log_store->ongoing_log_count());
+}
+
+TEST_F(MetricsServiceTest,
+       PrepareProviderMetricsDiscardsStaleInFlightLogOnPurge) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+
+  auto provider = std::make_unique<DeferredIndependentMetricsProvider>();
+  DeferredIndependentMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(2 * initialization_delay);
+  ASSERT_EQ(1, provider_ptr->provide_independent_metrics_calls());
+  ASSERT_TRUE(provider_ptr->HasPendingDoneCallback());
+
+  // Purge while recording remains active (e.g. OnClonedInstallDetected()),
+  // verifying Purge() alone invalidates the in-flight load.
+  service.Purge();
+  ASSERT_TRUE(service.recording_active());
+
+  provider_ptr->RunPendingDoneCallback(true);
+  EXPECT_FALSE(service.has_unsent_logs());
+
+  // Subsequent independent loads should still succeed once the stale load
+  // finishes and clears independent_loader_active_.
+  task_environment_.FastForwardBy(base::Seconds(5));
+  ASSERT_EQ(2, provider_ptr->provide_independent_metrics_calls());
+  ASSERT_TRUE(provider_ptr->HasPendingDoneCallback());
+  provider_ptr->set_has_metrics(false);
+  provider_ptr->RunPendingDoneCallback(true);
+  EXPECT_TRUE(service.has_unsent_logs());
+}
+
+TEST_F(MetricsServiceTest, StopAndDiscardLogsDiscardsCurrentLogWithoutSaving) {
+  class CountingMetricsProvider : public TestMetricsProvider {
+   public:
+    void OnDidCreateMetricsLog() override { ++did_create_calls_; }
+    void ProvideSystemProfileMetrics(
+        SystemProfileProto* system_profile_proto) override {
+      TestMetricsProvider::ProvideSystemProfileMetrics(system_profile_proto);
+      ++system_profile_calls_;
+    }
+
+    int did_create_calls() const { return did_create_calls_; }
+    int system_profile_calls() const { return system_profile_calls_; }
+
+   private:
+    int did_create_calls_ = 0;
+    int system_profile_calls_ = 0;
+  };
+
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+
+  auto provider = std::make_unique<CountingMetricsProvider>();
+  CountingMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  // Advance to SENDING_LOGS so normal Stop() would close and persist a log.
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  ASSERT_EQ(TestMetricsService::INIT_TASK_DONE, service.state());
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_EQ(TestMetricsService::SENDING_LOGS, service.state());
+
+  // Clear logs and saved system profile before calling StopAndDiscardLogs() so
+  // we can verify StopAndDiscardLogs() neither creates a new log nor rewrites
+  // the saved system profile.
+  service.Purge();
+  ASSERT_FALSE(service.has_unsent_logs());
+  ASSERT_NE(nullptr, service.GetCurrentLogForTest());
+
+  const int did_create_before = provider_ptr->did_create_calls();
+  const int system_profile_before = provider_ptr->system_profile_calls();
+
+  service.StopAndDiscardLogs();
+
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_TRUE(provider_ptr->on_recording_disabled_called());
+  EXPECT_EQ(did_create_before, provider_ptr->did_create_calls());
+  EXPECT_EQ(system_profile_before, provider_ptr->system_profile_calls());
+  EXPECT_EQ(nullptr, service.GetCurrentLogForTest());
+  EXPECT_FALSE(service.has_unsent_logs());
+  EXPECT_TRUE(
+      GetLocalState()->GetString(prefs::kStabilitySavedSystemProfile).empty());
+  EXPECT_TRUE(GetLocalState()
+                  ->GetString(prefs::kStabilitySavedSystemProfileHash)
+                  .empty());
+}
+
+TEST_F(MetricsServiceTest, StopAndDiscardLogsFollowedByPurgeClearsAllState) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  // Advance to SENDING_LOGS so an unsent log and saved system profile exist.
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  ASSERT_EQ(TestMetricsService::INIT_TASK_DONE, service.state());
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_EQ(TestMetricsService::SENDING_LOGS, service.state());
+  ASSERT_TRUE(service.has_unsent_logs());
+  ASSERT_FALSE(
+      GetLocalState()->GetString(prefs::kStabilitySavedSystemProfile).empty());
+
+  // Production opt-out order: StopAndDiscardLogs() followed by Purge().
+  service.StopAndDiscardLogs();
+  service.Purge();
+
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_EQ(nullptr, service.GetCurrentLogForTest());
+  EXPECT_FALSE(service.has_unsent_logs());
+  EXPECT_TRUE(
+      GetLocalState()->GetString(prefs::kStabilitySavedSystemProfile).empty());
+  EXPECT_TRUE(GetLocalState()
+                  ->GetString(prefs::kStabilitySavedSystemProfileHash)
+                  .empty());
+}
+
+TEST_F(MetricsServiceTest, InFlightAsyncPeriodicLogDiscardedOnOptOut) {
+  EnableMetricsReporting();
+  CapturingMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  auto provider = std::make_unique<CountingDidCreateMetricsProvider>();
+  CountingDidCreateMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  ASSERT_EQ(TestMetricsService::INIT_TASK_DONE, service.state());
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_TRUE(client.HasPendingCallback());
+
+  // Trigger OnFinalLogInfoCollectionDone(), which posts the async log
+  // finalization task to ThreadPool.
+  client.RunPendingCallback();
+
+  // Stop and purge before the ThreadPool reply runs on the main thread.
+  service.Stop();
+  service.Purge();
+  const int did_create_before_reply = provider_ptr->did_create_calls();
+
+  // Let the background finalization task and its main-thread reply run.
+  task_environment_.RunUntilIdle();
+
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_FALSE(service.has_unsent_logs());
+  EXPECT_FALSE(service.LogStoreForTest()->has_staged_log());
+  EXPECT_EQ(did_create_before_reply, provider_ptr->did_create_calls());
+}
+
+TEST_F(MetricsServiceTest,
+       InFlightAsyncPeriodicLogDiscardedAfterStopAndStart) {
+  EnableMetricsReporting();
+  CapturingMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  auto provider = std::make_unique<CountingDidCreateMetricsProvider>();
+  CountingDidCreateMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_TRUE(client.HasPendingCallback());
+
+  // Start async periodic log finalization on ThreadPool.
+  client.RunPendingCallback();
+
+  // Stop and immediately re-enable recording (without Purge()) before the
+  // ThreadPool reply runs, verifying DisableRecording() alone invalidates the
+  // in-flight log and EnableRecording() defers OnDidCreateMetricsLog() until
+  // the stale background snapshot finishes.
+  service.Stop();
+  const int did_create_before_start = provider_ptr->did_create_calls();
+  service.Start();
+  EXPECT_EQ(did_create_before_start, provider_ptr->did_create_calls());
+  const size_t log_count_before_reply =
+      service.LogStoreForTest()->ongoing_log_count();
+
+  // Let the stale pre-stop ThreadPool reply run; it must be discarded without
+  // adding to the log store, while invoking the deferred
+  // OnDidCreateMetricsLog() for the replacement log now that recording is
+  // active.
+  task_environment_.RunUntilIdle();
+
+  EXPECT_TRUE(service.recording_active());
+  EXPECT_EQ(log_count_before_reply,
+            service.LogStoreForTest()->ongoing_log_count());
+  EXPECT_EQ(did_create_before_start + 1, provider_ptr->did_create_calls());
+
+  // Verify the rotation scheduler recovers after re-opt-in and produces a new
+  // periodic log on the next interval.
+  service.Purge();
+  task_environment_.FastForwardBy(client.GetUploadInterval());
+  ASSERT_TRUE(client.HasPendingCallback());
+  client.RunPendingCallback();
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(service.has_unsent_logs());
+}
+
+TEST_F(MetricsServiceTest, InFlightAsyncPeriodicLogDiscardedOnPurge) {
+  EnableMetricsReporting();
+  CapturingMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  auto provider = std::make_unique<CountingDidCreateMetricsProvider>();
+  CountingDidCreateMetricsProvider* provider_ptr = provider.get();
+  service.RegisterMetricsProvider(std::move(provider));
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_TRUE(client.HasPendingCallback());
+
+  // Start async periodic log finalization on ThreadPool.
+  client.RunPendingCallback();
+
+  // Purge while recording remains active (e.g. OnClonedInstallDetected()),
+  // verifying Purge() alone invalidates the in-flight log.
+  service.Purge();
+  ASSERT_TRUE(service.recording_active());
+  const int did_create_before_reply = provider_ptr->did_create_calls();
+
+  // Let the stale pre-purge ThreadPool reply run; it must be discarded without
+  // storing, while still invoking OnDidCreateMetricsLog() for the replacement
+  // log that was opened with call_providers=false.
+  task_environment_.RunUntilIdle();
+
+  EXPECT_TRUE(service.recording_active());
+  EXPECT_FALSE(service.has_unsent_logs());
+  EXPECT_FALSE(service.LogStoreForTest()->has_staged_log());
+  EXPECT_EQ(did_create_before_reply + 1, provider_ptr->did_create_calls());
+
+  // Verify the rotation scheduler recovers and produces a new periodic log on
+  // the next interval.
+  task_environment_.FastForwardBy(client.GetUploadInterval());
+  ASSERT_TRUE(client.HasPendingCallback());
+  client.RunPendingCallback();
+  task_environment_.RunUntilIdle();
+  EXPECT_TRUE(service.has_unsent_logs());
+}
+
 #if BUILDFLAG(IS_CHROMEOS)
 TEST_F(MetricsServiceTest, ResetClientIdReplacesOpenCurrentLog) {
   constexpr char kRecoveredClientId[] = "11111111-1111-4111-8111-111111111111";
@@ -2432,6 +2870,92 @@ TEST_F(MetricsServiceTest, UnsettingLogStoreShouldDisableRecording) {
   base::RecordAction(base::UserMetricsAction("TestAction"));
 }
 
+TEST_F(MetricsServiceTest,
+       StopAndDiscardLogsFollowedByUnsetUserLogStoreBeforeSendingLogs) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  service.InitializeMetricsRecordingState();
+  service.Start();
+  ASSERT_EQ(TestMetricsService::INIT_TASK_SCHEDULED, service.state());
+
+  service.SetUserLogStore(InitializeTestLogStoreAndGet());
+  service.StopAndDiscardLogs();
+  ASSERT_EQ(nullptr, service.GetCurrentLogForTest());
+
+  // Unsetting the user log store after StopAndDiscardLogs() before SENDING_LOGS
+  // must not crash on a null current_log_.
+  service.UnsetUserLogStore();
+  EXPECT_FALSE(service.HasUserLogStore());
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_EQ(nullptr, service.GetCurrentLogForTest());
+}
+
+TEST_F(MetricsServiceTest,
+       StopAndDiscardLogsFollowedByUnsetUserLogStoreAfterSendingLogs) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_EQ(TestMetricsService::SENDING_LOGS, service.state());
+
+  service.SetUserLogStore(InitializeTestLogStoreAndGet());
+  service.StopAndDiscardLogs();
+  service.Purge();
+  ASSERT_EQ(nullptr, service.GetCurrentLogForTest());
+
+  // Unsetting the user log store after StopAndDiscardLogs() once SENDING_LOGS
+  // is reached must not reopen current_log_ while recording is inactive.
+  service.UnsetUserLogStore();
+  EXPECT_FALSE(service.HasUserLogStore());
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_EQ(nullptr, service.GetCurrentLogForTest());
+  EXPECT_FALSE(service.has_unsent_logs());
+}
+
+TEST_F(MetricsServiceTest,
+       StopAndDiscardLogsFollowedBySetUserLogStoreAfterSendingLogs) {
+  EnableMetricsReporting();
+  TestMetricsServiceClient client;
+  TestMetricsService service(GetMetricsStateManager(), &client,
+                             GetLocalState());
+  service.InitializeMetricsRecordingState();
+  service.Start();
+
+  const base::TimeDelta initialization_delay = service.GetInitializationDelay();
+  task_environment_.FastForwardBy(initialization_delay);
+  task_environment_.FastForwardBy(
+      base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()) -
+      initialization_delay);
+  ASSERT_EQ(TestMetricsService::SENDING_LOGS, service.state());
+
+  // Simulate a device-level opt-out past SENDING_LOGS that also clears the
+  // in-memory client ID.
+  GetLocalState()->ClearPref(prefs::kMetricsClientID);
+  service.StopAndDiscardLogs();
+  service.Purge();
+  GetMetricsStateManager()->ClearClientIdIfPrefCleared();
+  ASSERT_TRUE(service.GetClientId().empty());
+  ASSERT_EQ(nullptr, service.GetCurrentLogForTest());
+
+  // Setting a user log store while recording is inactive must not reopen
+  // current_log_ (which would also trip empty client ID DCHECKs).
+  service.SetUserLogStore(InitializeTestLogStoreAndGet());
+  EXPECT_TRUE(service.HasUserLogStore());
+  EXPECT_FALSE(service.recording_active());
+  EXPECT_EQ(nullptr, service.GetCurrentLogForTest());
+  EXPECT_FALSE(service.has_unsent_logs());
+}
+
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
@@ -2441,18 +2965,27 @@ TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
     TestFlushTrackingAllocator()
         : base::LocalPersistentMemoryAllocator(64 << 10, 0, "") {}
 
-    void FlushPartial(size_t length, bool sync) override {
+    // PersistentMemoryAllocator:
+    void FlushPartialRange(size_t offset, size_t length, bool sync) override {
       if (sync) {
-        sync_flush_count_.fetch_add(1, std::memory_order_relaxed);
+        base::AutoLock lock(lock_);
+        flushed_offsets_.push_back(offset);
       }
     }
 
-    int sync_flush_count() const {
-      return sync_flush_count_.load(std::memory_order_relaxed);
+    size_t sync_flush_count() const {
+      base::AutoLock lock(lock_);
+      return flushed_offsets_.size();
+    }
+
+    std::vector<size_t> flushed_offsets() const {
+      base::AutoLock lock(lock_);
+      return flushed_offsets_;
     }
 
    private:
-    std::atomic<int> sync_flush_count_{0};
+    mutable base::Lock lock_;
+    std::vector<size_t> flushed_offsets_ GUARDED_BY(lock_);
   };
 
   base::test::ScopedFeatureList feature_list;
@@ -2465,6 +2998,8 @@ TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
   TestFlushTrackingAllocator* raw_allocator = tracking_allocator.get();
   base::GlobalHistogramAllocator::CreateWithAllocatorForTesting(
       std::move(tracking_allocator));
+  GlobalPersistentSystemProfile::GetInstance()->RegisterPersistentAllocator(
+      raw_allocator);
 
   EnableMetricsReporting();
   TestMetricsServiceClient client;
@@ -2475,17 +3010,23 @@ TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
   std::unique_ptr<MetricsLog> log =
       service.CreateLogForTesting(MetricsLog::ONGOING_LOG);
 
-  // Explicit flush_persistent_system_profile=true schedules a sync flush.
+  // Explicit flush_persistent_system_profile=true schedules a sync FlushBlock()
+  // for the active persistent system profile segment(s).
+  const std::vector<base::PersistentMemoryAllocator::Reference> expected_refs =
+      GlobalPersistentSystemProfile::GetInstance()->GetFlushRefs(raw_allocator);
+  ASSERT_EQ(1U, expected_refs.size());
   service.RecordCurrentEnvironment(log.get(), /*complete=*/true,
                                    /*flush_persistent_system_profile=*/true);
   task_environment_.RunUntilIdle();
-  EXPECT_EQ(1, raw_allocator->sync_flush_count());
+  EXPECT_EQ(1U, raw_allocator->sync_flush_count());
+  EXPECT_EQ(std::vector<size_t>({expected_refs[0]}),
+            raw_allocator->flushed_offsets());
 
   // Explicit flush_persistent_system_profile=false skips the flush.
   service.RecordCurrentEnvironment(log.get(), /*complete=*/true,
                                    /*flush_persistent_system_profile=*/false);
   task_environment_.RunUntilIdle();
-  EXPECT_EQ(1, raw_allocator->sync_flush_count());
+  EXPECT_EQ(1U, raw_allocator->sync_flush_count());
 
   // Starting recording triggers a flush in EnableRecording(); advance mock time
   // to SENDING_LOGS so Stop() exercises CloseCurrentLog(kServiceShutdown), then
@@ -2496,8 +3037,8 @@ TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
       base::Seconds(MetricsScheduler::GetInitialIntervalSeconds()));
   task_environment_.RunUntilIdle();
   ASSERT_EQ(TestMetricsService::SENDING_LOGS, service.state());
-  const int flushes_before_stop = raw_allocator->sync_flush_count();
-  EXPECT_GT(flushes_before_stop, 1);
+  const size_t flushes_before_stop = raw_allocator->sync_flush_count();
+  EXPECT_GT(flushes_before_stop, 1U);
   const size_t logs_before_stop =
       service.LogStoreForTest()->ongoing_log_count();
 
@@ -2506,6 +3047,8 @@ TEST_F(MetricsServiceTest, FlushPersistentSystemProfileSkippedOnShutdown) {
   EXPECT_GT(service.LogStoreForTest()->ongoing_log_count(), logs_before_stop);
   EXPECT_EQ(flushes_before_stop, raw_allocator->sync_flush_count());
 
+  GlobalPersistentSystemProfile::GetInstance()->DeregisterPersistentAllocator(
+      raw_allocator);
   raw_allocator = nullptr;
   base::GlobalHistogramAllocator::ReleaseForTesting();
   base::GlobalHistogramAllocator::Set(old_allocator);

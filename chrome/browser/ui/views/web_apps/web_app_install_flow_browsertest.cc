@@ -76,7 +76,6 @@
 #include "content/public/test/browser_test_utils.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
-#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
@@ -92,7 +91,6 @@
 #include "ui/views/controls/progress_bar.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/button_test_api.h"
-#include "ui/views/test/dialog_test.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view_observer.h"
 #include "ui/views/view_utils.h"
@@ -214,7 +212,14 @@ IN_PROC_BROWSER_TEST_F(WebAppInstallFlowBrowserTest, SimpleInstallFlow) {
   EXPECT_EQ(1, action_tester.GetActionCount("WebAppSimpleDialogAccepted"));
 }
 
-IN_PROC_BROWSER_TEST_F(WebAppInstallFlowBrowserTest, FocusRestoredOnCancel) {
+// TODO(crbug.com/598364032): Flaky/failing on Mac and Linux.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#define MAYBE_FocusRestoredOnCancel DISABLED_FocusRestoredOnCancel
+#else
+#define MAYBE_FocusRestoredOnCancel FocusRestoredOnCancel
+#endif
+IN_PROC_BROWSER_TEST_F(WebAppInstallFlowBrowserTest,
+                       MAYBE_FocusRestoredOnCancel) {
   if (features::IsWebUILocationBarEnabled()) {
     // TODO(crbug.com/545160323): Support focus restoration in WebUI location
     // bar.

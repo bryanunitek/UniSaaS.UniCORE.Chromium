@@ -14,8 +14,8 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/gtest_prod_util.h"
-#include "base/memory/raw_ref.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -52,7 +52,6 @@ class URLLoaderThrottle;
 
 namespace content {
 
-class BrowserContext;
 class KeepAliveRequestTracker;
 class KeepAliveRequestBrowserTestBase;
 class KeepAliveURLLoaderService;
@@ -168,12 +167,15 @@ class CONTENT_EXPORT KeepAliveURLLoader
   // Kicks off loading the request, including prepare for requests, and setting
   // up communication with network service.
   // This method must only be called when `IsStarted()` is false.
+  // WARNING: This may synchronously delete `this` (e.g., if a throttle
+  // synchronously cancels the request), so callers must not access `this`
+  // after calling `Start()`.
   void Start();
 
   // Called when the receiver of URLLoader implemented by this is disconnected.
   void OnURLLoaderDisconnected();
 
-  // Called when the `browser_context_` is shutting down.
+  // Called when the browser context is shutting down.
   void Shutdown();
 
   // Called when a new document with the given NetworkIsolationKey became
@@ -218,6 +220,9 @@ class CONTENT_EXPORT KeepAliveURLLoader
         KeepAliveURLLoader* loader,
         const network::URLLoaderCompletionStatus& completion_status) = 0;
     virtual void OnCompleteProcessed(
+        KeepAliveURLLoader* loader,
+        const network::URLLoaderCompletionStatus& completion_status) = 0;
+    virtual void OnCancelWithStatus(
         KeepAliveURLLoader* loader,
         const network::URLLoaderCompletionStatus& completion_status) = 0;
 
@@ -482,12 +487,6 @@ class CONTENT_EXPORT KeepAliveURLLoader
   // The trackers to record the browser-side UKM metrics for this request.
   std::vector<std::unique_ptr<KeepAliveRequestTracker>> request_trackers_;
 
-  // The BrowserContext that owns `storage_partition_`. Cached because
-  // `StoragePartitionImpl::~StoragePartitionImpl()` clears its BrowserContext
-  // pointer in the destructor body before member destruction tears down the
-  // KeepAliveURLLoaderService that owns this loader.
-  const raw_ref<BrowserContext> browser_context_;
-
   // The StoragePartition that initiates this loader.
   // It is ensured to outlive this because it owns KeepAliveURLLoaderService
   // which owns this loader.
@@ -577,6 +576,11 @@ class CONTENT_EXPORT KeepAliveURLLoader
   // For testing only:
   // Not owned.
   scoped_refptr<TestObserver> observer_for_testing_ = nullptr;
+
+  // Completion token returned by
+  // ContentBrowserClient::AcquireFetchKeepAliveRequestHold(). Runs on
+  // destruction, or earlier when entering a long-lived FetchRetry wait.
+  base::ScopedClosureRunner keep_alive_request_token_;
 
   // Must be the last field.
   base::WeakPtrFactory<KeepAliveURLLoader> weak_ptr_factory_{this};

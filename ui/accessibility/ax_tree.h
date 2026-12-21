@@ -29,6 +29,8 @@
 
 namespace ui {
 
+class AXTreeManager;
+
 struct AXEvent;
 class AXNode;
 struct AXNodeData;
@@ -140,6 +142,10 @@ class AX_EXPORT AXTree {
   explicit AXTree(const AXTreeUpdate& initial_state);
   virtual ~AXTree();
 
+  // The AXTreeManager owning this tree, or nullptr if unattached.
+  AXTreeManager* manager() { return manager_; }
+  const AXTreeManager* manager() const { return manager_; }
+
   // AXTree owns pointers so copying is non-trivial.
   AXTree(const AXTree&) = delete;
   AXTree& operator=(const AXTree&) = delete;
@@ -153,6 +159,15 @@ class AX_EXPORT AXTree {
   AXNode* root() const { return root_; }
 
   const AXTreeData& data() const;
+
+  // Local source information, not an AXTreeUpdate attribute. Only opt in if
+  // the source is known to omit Blink inline word offsets. Other producers,
+  // including subtrees stitched under an embed, keep their raw/ICU semantics.
+  void SetBlinkWordBoundarySource(bool enabled);
+
+  // Returns the generation shared by all word scopes, or nullopt if this
+  // tree isn't eligible for browser-computed word boundaries.
+  std::optional<uint64_t> GetWordBoundaryCacheGeneration() const;
 
   // Destroys the tree and notifies all observers.
   void Destroy();
@@ -177,6 +192,12 @@ class AX_EXPORT AXTree {
   // and this tree should be destroyed, and the source of the tree update
   // should not be trusted any longer.
   virtual bool Unserialize(const AXTreeUpdate& update);
+
+  // Move-enabled overload that steals `AXNodeData` entries from `update.nodes`
+  // during node application to avoid deep-copying node attributes and child
+  // lists. `update` is left in a valid but unspecified state on both success
+  // and failure.
+  virtual bool Unserialize(AXTreeUpdate&& update);
 
   // Used by tests to update the tree data without changing any of the nodes in
   // the tree, notifying all tree observers in the process.
@@ -228,6 +249,12 @@ class AX_EXPORT AXTree {
 
   // Get all of the child tree IDs referenced by any node in this tree.
   const std::set<AXTreeID> GetAllChildTreeIds() const;
+
+  // Map from each referenced child tree ID to its host node ID(s).
+  const std::map<AXTreeID, std::set<AXNodeID>>& child_tree_id_reverse_map()
+      const {
+    return child_tree_id_reverse_map_;
+  }
 
   // The nodes that could be ignored and host a child tree. Such a node is
   // transparent, and the root of the tree that it hosts takes its place among
@@ -292,7 +319,7 @@ class AX_EXPORT AXTree {
   bool HasPaginationSupport() const;
 
   // Event metadata while applying a tree update during unserialization.
-  AXEvent* event_data() const { return event_data_.get(); }
+  const AXEvent* event_data() const { return event_data_.get(); }
 
   // Notify the delegate that the tree manager for |previous_tree_id| will be
   // removed from the AXTreeManagerMap. Because we sometimes remove the tree
@@ -353,10 +380,29 @@ class AX_EXPORT AXTree {
                                    bool is_new_root,
                                    AXTreeUpdateState* update_state);
 
+  // Shared implementation for `Unserialize(const AXTreeUpdate&)` and
+  // `Unserialize(AXTreeUpdate&&)`. When `mutable_update` is non-null, it points
+  // to the same object as `update` and its `nodes` entries may be moved into
+  // the tree during `UpdateNode()`.
+  bool UnserializeImpl(const AXTreeUpdate& update,
+                       AXTreeUpdate* mutable_update);
+
   // This is called from within Unserialize(), it returns true on success.
+  // When `mutable_src` is non-null, it aliases `src` and may be moved into the
+  // node via `AXNode::SetData(AXNodeData&&)`.
   bool UpdateNode(const AXNodeData& src,
+                  AXNodeData* mutable_src,
                   bool is_new_root,
                   AXTreeUpdateState* update_state);
+
+  // A parent-only update can change the text and length cached by an inline
+  // text box whose name was omitted because it matched its parent's.
+  void InvalidateInheritedInlineTextIfNeeded(const AXNodeData& old_data,
+                                             const AXNodeData& new_data);
+
+  // Ordinary edits clear the scope root's AXComputedNodeData. Use this for
+  // changes that can affect scopes outside the edited nodes' ancestor paths.
+  void MarkAllWordBoundaryCachesDirty();
 
   // Notify the delegate that the subtree rooted at |node| will be
   // destroyed or reparented.
@@ -483,6 +529,9 @@ class AX_EXPORT AXTree {
   std::string error_;
   AXTreeData data_;
 
+  bool blink_word_boundary_source_ = false;
+  uint64_t word_boundary_cache_generation_ = 0;
+
   // Map from an int attribute (if IsNodeIdIntAttribute is true) to
   // a reverse mapping from target nodes to source nodes.
   IntReverseRelationMap int_reverse_relations_;
@@ -568,7 +617,12 @@ class AX_EXPORT AXTree {
   int unserialize_count_ = 0;
 #endif
 
-  std::unique_ptr<AXEvent> event_data_;
+  raw_ptr<const AXEvent> event_data_ = nullptr;
+
+  // The manager owning this tree, if any. Cleared before manager teardown.
+  friend class AXTreeManager;
+  void set_manager(AXTreeManager* manager) { manager_ = manager; }
+  raw_ptr<AXTreeManager> manager_ = nullptr;
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
   std::unique_ptr<ExtraAnnouncementNodes> extra_announcement_nodes_ = nullptr;

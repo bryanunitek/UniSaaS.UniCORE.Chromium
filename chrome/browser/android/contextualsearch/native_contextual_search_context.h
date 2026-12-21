@@ -5,7 +5,8 @@
 #ifndef CHROME_BROWSER_ANDROID_CONTEXTUALSEARCH_NATIVE_CONTEXTUAL_SEARCH_CONTEXT_H_
 #define CHROME_BROWSER_ANDROID_CONTEXTUALSEARCH_NATIVE_CONTEXTUAL_SEARCH_CONTEXT_H_
 
-#include "base/android/jni_android.h"
+#include <jni.h>
+
 #include "components/touch_to_search/core/browser/contextual_search_context.h"
 
 // A ContextualSearchContext subclass that is modifiable via JNI. This is the
@@ -13,8 +14,7 @@
 // are managed by the associated Java object.
 class NativeContextualSearchContext final : public ContextualSearchContext {
  public:
-  NativeContextualSearchContext(JNIEnv* env,
-                                const base::android::JavaRef<jobject>& obj);
+  NativeContextualSearchContext();
 
   NativeContextualSearchContext(const NativeContextualSearchContext&) = delete;
   NativeContextualSearchContext& operator=(
@@ -57,9 +57,6 @@ class NativeContextualSearchContext final : public ContextualSearchContext {
                                const std::string& fluent_languages);
 
  private:
-  // The linked Java object.
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
-
   base::WeakPtrFactory<NativeContextualSearchContext> weak_ptr_factory_{this};
 };
 

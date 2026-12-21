@@ -2,13 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {html} from '//resources/lit/v3_0/lit.rollup.js';
+import {html} from '//resources/cr_elements/i18n_html.js';
 
 import type {HistoryItemElement} from './history_item.js';
 
 export function getHtml(this: HistoryItemElement) {
-  // clang-format off
-  return html`<!--_html_template_start_-->
+  return html`
 <div id="main-container">
   <div id="background-clip" aria-hidden="true">
     <div id="background"></div>
@@ -72,8 +71,13 @@ export function getHtml(this: HistoryItemElement) {
                     title="${this.item?.title}"
                     search-term="${this.searchTerm}">
                 </history-searched-label>
+<if expr="is_android">
+                <span id="domain">${this.item?.domain}</span>
+</if>
               </a>
+<if expr="not is_android">
               <span id="domain">${this.item?.domain}</span>
+</if>
             </div>
             <div id="icons">
               ${this.shouldShowActorTooltip_() ? html`
@@ -126,30 +130,65 @@ export function getHtml(this: HistoryItemElement) {
                         </div>
                       ` : ''}
                       ${group.actions.map(({action, flatIndex}) => html`
-                        <div
-                            class="critical-action-row ${
-                                     this.hasLinkout_(action) ?
-                                'with-linkout' :
-                                ''}"
-                            role="listitem" data-index="${flatIndex}"
-                            focus-row-control focus-type="critical-action"
-                            tabindex="0" aria-label="${action.label}"
-                            aria-describedby="${
-                                this.getCriticalActionAriaDescribedBy_(
-                                    action, flatIndex, groupIndex)}"
-                            @click="${this.onCriticalActionClick_}"
-                            @keydown="${this.onCriticalActionKeydown_}">
-                          <span class="critical-action-label">
-                            ${action.label}
-                          </span>
-                          ${this.hasLinkout_(action) ? html`
-                            <cr-icon id="critical-action-icon-${flatIndex}"
-                                class="critical-action-button"
-                                icon="cr:open-in-new" role="img"
-                                title="${action.tooltip}" aria-label="${
-                                    this.getCriticalActionAriaLabel_(action)}">
-                            </cr-icon>
-                          ` : ''}
+                        <div class="critical-action-row" role="listitem">
+                          <!-- Rows without an actionable control expose their
+                            label as a non-actionable FocusRow stop, so that
+                            keyboard and screen reader users still reach them.
+                          -->
+                          ${this.isLabelFocusStop_(action) ? html`
+                            <span id="critical-action-label-${flatIndex}"
+                                class="critical-action-label" role="note"
+                                aria-label="${action.label}"
+                                aria-describedby="critical-action-time-${
+                                    groupIndex}"
+                                focus-row-control
+                                focus-type="critical-action-label">
+                              ${action.label}
+                            </span>
+                          ` : html`
+                            <span id="critical-action-label-${flatIndex}"
+                                class="critical-action-label">
+                              ${action.label}
+                            </span>
+                          `}
+                          <div class="critical-action-actions">
+                            <!-- Controls of the same kind share one focus-type
+                              across action rows on purpose: moving focus to an
+                              adjacent history row lands on that row's first
+                              control of the same kind. -->
+                            ${this.hasChatLinkout_(action) ? html`
+                              <cr-button
+                                  id="critical-action-chat-linkout-${
+                                      flatIndex}"
+                                  class="critical-action-chat-linkout-button"
+                                  data-index="${flatIndex}" focus-row-control
+                                  focus-type="critical-action-chat-linkout"
+                                  aria-label="${
+                                      this.getChatLinkoutAriaLabel_(action)}"
+                                  aria-describedby="critical-action-time-${
+                                      groupIndex}"
+                                  @click="${this.onChatLinkoutClick_}">
+                                $i18n{criticalActionOpenChat}
+                              </cr-button>
+                            ` : ''}
+                            ${this.hasServiceLinkout_(action) ? html`
+                              <cr-icon-button
+                                  id="critical-action-service-linkout-${
+                                      flatIndex}"
+                                  class="critical-action-service-linkout-button"
+                                  iron-icon="cr:open-in-new"
+                                  data-index="${flatIndex}" focus-row-control
+                                  focus-type="critical-action-service-linkout"
+                                  title="${action.tooltip}" aria-label="${
+                                      this.getServiceLinkoutAriaLabel_(
+                                          action)}"
+                                  aria-describedby="critical-action-label-${
+                                      flatIndex} critical-action-time-${
+                                      groupIndex}"
+                                  @click="${this.onServiceLinkoutClick_}">
+                              </cr-icon-button>
+                            ` : ''}
+                          </div>
                         </div>
                       `)}
                     </div>
@@ -195,7 +234,5 @@ export function getHtml(this: HistoryItemElement) {
       </div>
     </div>
   </cr-collapse>
-</div>
-<!--_html_template_end_-->`;
-  // clang-format on
+</div>`;
 }

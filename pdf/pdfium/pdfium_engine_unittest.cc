@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/check_op.h"
@@ -21,6 +22,8 @@
 #include "base/i18n/language_tag.h"
 #include "base/i18n/string_search.h"
 #include "base/i18n/tag_converters.h"
+#include "base/memory/weak_ptr.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
@@ -87,7 +90,6 @@
 #include "base/base_paths.h"
 #include "base/containers/span.h"
 #include "base/numerics/byte_conversions.h"
-#include "base/numerics/safe_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "pdf/pdf_ink_brush.h"
 #include "pdf/pdf_ink_constants.h"
@@ -212,6 +214,36 @@ class MockTestClient : public TestClient {
 #endif  // BUILDFLAG(ENABLE_PDF_INK2)
 };
 
+// Returns the middle of the character at `offset` in the first `text` on the
+// first page.
+gfx::PointF PointOnText(PDFiumEngine& engine,
+                        std::u16string_view text,
+                        size_t offset) {
+  std::u16string page_text;
+  for (uint32_t i = 0; i < engine.GetCharCount(0); ++i) {
+    page_text.push_back(
+        static_cast<char16_t>(engine.GetCharUnicode(PageCharacterIndex{0, i})));
+  }
+  const size_t index = page_text.find(text);
+  if (index == std::u16string::npos) {
+    ADD_FAILURE() << "No such text on the page: " << text;
+    return gfx::PointF();
+  }
+  const std::vector<gfx::Rect> rects = engine.GetScreenRectsForCaret(
+      {0, base::checked_cast<uint32_t>(index + offset)});
+  EXPECT_THAT(rects, SizeIs(1));
+  return rects.empty() ? gfx::PointF() : gfx::PointF(rects[0].CenterPoint());
+}
+
+// Returns the word at that character, or an empty string if it has none.
+std::u16string WordAtText(PDFiumEngine& engine,
+                          std::u16string_view text,
+                          size_t offset) {
+  const std::optional<PDFiumEngine::TextInfo> word =
+      engine.GetWordAtPoint(PointOnText(engine, text, offset));
+  return word ? word->text : std::u16string();
+}
+
 void SimulateMultiClick(PDFiumEngine& engine,
                         const gfx::PointF& position,
                         int click_count) {
@@ -230,6 +262,16 @@ void SimulateMultiClick(PDFiumEngine& engine,
   }
 }
 
+// Returns what a double click on the character at `offset` in the first `text`
+// on the first page selects.
+std::u16string DoubleClickOnText(PDFiumEngine& engine,
+                                 std::u16string_view text,
+                                 size_t offset) {
+  SimulateMultiClick(engine, PointOnText(engine, text, offset), 2);
+  return base::UTF8ToUTF16(engine.GetSelectedText());
+}
+
+#if BUILDFLAG(ENABLE_PDF_INK2)
 std::u16string UTF16BEBlobToString(base::span<const unsigned char> blob) {
   if (blob.empty()) {
     return u"";
@@ -271,6 +313,7 @@ TestFont GetTestEmojiFont() {
       .font_id = static_cast<FontId>(typeface->uniqueID()),
   };
 }
+#endif  // BUILDFLAG(ENABLE_PDF_INK2)
 
 // Counts pixels in `bitmap` matching each non-white color.
 base::flat_map<SkColor, int> CountNonWhiteColors(const SkBitmap& bitmap) {
@@ -1525,6 +1568,61 @@ TEST_P(PDFiumEngineSelectionTest, SelectTextBackwards) {
             engine->GetSelectedText());
 }
 
+// A selection does not start or end between a letter and its combining mark.
+TEST_P(PDFiumEngineSelectionTest, SelectTextWithCombiningMark) {
+  // The text is "cafe\u0300s ok": an "e" and a combining grave accent, which
+  // is drawn above the right half of the "e".
+  ASSERT_TRUE(CreateEngine(FILE_PATH_LITERAL("combining_mark.pdf")));
+
+  constexpr gfx::PointF kLeftHalfOfF(107, 115);
+  constexpr gfx::PointF kLeftHalfOfE(118, 115);
+  constexpr gfx::PointF kRightHalfOfE(129, 115);
+  constexpr gfx::PointF kLeftHalfOfS(136, 115);
+
+  EXPECT_EQ("f", DoForwardBackwardSelections(kLeftHalfOfF, kLeftHalfOfE));
+  EXPECT_EQ("fe\u0300",
+            DoForwardBackwardSelections(kLeftHalfOfF, kRightHalfOfE));
+  EXPECT_EQ("e\u0300",
+            DoForwardBackwardSelections(kLeftHalfOfE, kRightHalfOfE));
+  EXPECT_EQ("e\u0300", DoForwardBackwardSelections(kLeftHalfOfE, kLeftHalfOfS));
+  EXPECT_EQ("", DoForwardBackwardSelections(kRightHalfOfE, kLeftHalfOfS));
+
+  // This is on the accent itself: in its left half, but in the right half of
+  // the "e" and the accent together.
+  constexpr gfx::PointF kLeftHalfOfAccent(127, 105);
+  EXPECT_EQ("fe\u0300",
+            DoForwardBackwardSelections(kLeftHalfOfF, kLeftHalfOfAccent));
+  EXPECT_EQ("", DoForwardBackwardSelections(kLeftHalfOfAccent, kLeftHalfOfS));
+}
+
+TEST_P(PDFiumEngineSelectionTest, SelectTextWithCombiningMarkRtl) {
+  // The second line is "\u05E9\u05DC\u05D5\u05B9\u05DD", from right to left:
+  // the letters shin, lamed, vav and mem, with a combining holam that is drawn
+  // above the left part of the vav. The holam on its own has no direction.
+  ASSERT_TRUE(CreateEngine(FILE_PATH_LITERAL("combining_mark.pdf")));
+
+  constexpr gfx::PointF kLeftHalfOfShin(125, 182);
+  constexpr gfx::PointF kRightHalfOfVav(111, 182);
+  constexpr gfx::PointF kLeftHalfOfVav(102, 182);
+  constexpr gfx::PointF kRightHalfOfMem(92, 182);
+
+  EXPECT_EQ("\u05DC",
+            DoForwardBackwardSelections(kLeftHalfOfShin, kRightHalfOfVav));
+  EXPECT_EQ("\u05DC\u05D5\u05B9",
+            DoForwardBackwardSelections(kLeftHalfOfShin, kLeftHalfOfVav));
+  EXPECT_EQ("\u05D5\u05B9",
+            DoForwardBackwardSelections(kRightHalfOfVav, kLeftHalfOfVav));
+  EXPECT_EQ("", DoForwardBackwardSelections(kLeftHalfOfVav, kRightHalfOfMem));
+
+  // This is on the holam itself: in its right half, but in the left half of the
+  // vav and the holam together.
+  constexpr gfx::PointF kRightHalfOfHolam(105, 172);
+  EXPECT_EQ("\u05DC\u05D5\u05B9",
+            DoForwardBackwardSelections(kLeftHalfOfShin, kRightHalfOfHolam));
+  EXPECT_EQ("",
+            DoForwardBackwardSelections(kRightHalfOfHolam, kRightHalfOfMem));
+}
+
 TEST_P(PDFiumEngineSelectionTest, SelectionBoundingBoxIncludesAllLines) {
   NiceMock<MockTestClient> mock_client(/*use_skia_renderer=*/GetParam());
   std::unique_ptr<PDFiumEngine> engine =
@@ -2007,12 +2105,103 @@ TEST_P(PDFiumEngineSelectionTest, SelectTextWithDoubleClickAtEndOfPage) {
   PDFiumEngine* engine = CreateEngine(FILE_PATH_LITERAL("hello_world2.pdf"));
   ASSERT_TRUE(engine);
 
+  // On the "!" that the page's text ends with. Punctuation is a segment of its
+  // own.
+  constexpr gfx::PointF kPosition(195, 130);
+  EXPECT_TRUE(engine->HandleInputEvent(MouseEventBuilder()
+                                           .CreateLeftClickAtPosition(kPosition)
+                                           .SetClickCount(2)
+                                           .Build()));
+  EXPECT_EQ("!", engine->GetSelectedText());
+}
+
+TEST_P(PDFiumEngineSelectionTest,
+       SelectTextWithDoubleClickAtEndOfPageWithoutIcu) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kPdfIcuWordBreak);
+
+  PDFiumEngine* engine = CreateEngine(FILE_PATH_LITERAL("hello_world2.pdf"));
+  ASSERT_TRUE(engine);
+
+  // The same position as in SelectTextWithDoubleClickAtEndOfPage. The old rule
+  // selects nothing on a word boundary that is the last character of a page.
   constexpr gfx::PointF kPosition(195, 130);
   EXPECT_TRUE(engine->HandleInputEvent(MouseEventBuilder()
                                            .CreateLeftClickAtPosition(kPosition)
                                            .SetClickCount(2)
                                            .Build()));
   EXPECT_THAT(engine->GetSelectedText(), IsEmpty());
+}
+
+// Words are what ICU's word break iterator finds, for a double click and for
+// the word at a point.
+TEST_P(PDFiumEngineSelectionTest, SelectTextWithDoubleClickWordBoundaries) {
+  // The text is these three lines, with a no-break space in "tin can":
+  //   Don't pay 3.14 for it
+  //   “jam”—kite… naïve
+  //   tin can cafés
+  PDFiumEngine* engine = CreateEngine(FILE_PATH_LITERAL("word_boundaries.pdf"));
+  ASSERT_TRUE(engine);
+
+  // An apostrophe and a period are part of a word when they are inside it.
+  EXPECT_EQ(u"Don't", DoubleClickOnText(*engine, u"Don't", 0));
+  EXPECT_EQ(u"Don't", DoubleClickOnText(*engine, u"Don't", 4));
+  EXPECT_EQ(u"Don't", WordAtText(*engine, u"Don't", 3));
+  EXPECT_EQ(u"Don't", WordAtText(*engine, u"Don't", 4));
+  EXPECT_EQ(u"3.14", DoubleClickOnText(*engine, u"3.14", 2));
+  EXPECT_EQ(u"3.14", WordAtText(*engine, u"3.14", 2));
+
+  // Punctuation that is not ASCII is not part of a word.
+  EXPECT_EQ(u"jam", DoubleClickOnText(*engine, u"jam", 1));
+  EXPECT_EQ(u"jam", WordAtText(*engine, u"jam", 1));
+  EXPECT_EQ(u"kite", DoubleClickOnText(*engine, u"kite", 0));
+  EXPECT_EQ(u"kite", WordAtText(*engine, u"kite", 3));
+  EXPECT_EQ(u"“", DoubleClickOnText(*engine, u"“jam", 0));
+  EXPECT_EQ(u"", WordAtText(*engine, u"“jam", 0));
+  EXPECT_EQ(u"—", DoubleClickOnText(*engine, u"—kite", 0));
+  EXPECT_EQ(u"", WordAtText(*engine, u"—kite", 0));
+
+  // Neither is a no-break space.
+  EXPECT_EQ(u"tin", DoubleClickOnText(*engine, u"tin", 1));
+  EXPECT_EQ(u"tin", WordAtText(*engine, u"tin", 1));
+  EXPECT_EQ(u"can", DoubleClickOnText(*engine, u"can caf", 1));
+  EXPECT_EQ(u"can", WordAtText(*engine, u"can caf", 1));
+
+  // Letters that are not ASCII are.
+  EXPECT_EQ(u"naïve", DoubleClickOnText(*engine, u"naïve", 2));
+  EXPECT_EQ(u"cafés", WordAtText(*engine, u"cafés", 3));
+}
+
+// Without the feature, a word ends at an ASCII character that is not a letter,
+// a digit or an underscore, as it did before ICU found the words.
+TEST_P(PDFiumEngineSelectionTest,
+       SelectTextWithDoubleClickWordBoundariesWithoutIcu) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kPdfIcuWordBreak);
+
+  // The same file as in SelectTextWithDoubleClickWordBoundaries.
+  PDFiumEngine* engine = CreateEngine(FILE_PATH_LITERAL("word_boundaries.pdf"));
+  ASSERT_TRUE(engine);
+
+  // An apostrophe and a period end a word.
+  EXPECT_EQ(u"Don", DoubleClickOnText(*engine, u"Don't", 0));
+  EXPECT_EQ(u"t", DoubleClickOnText(*engine, u"Don't", 4));
+  EXPECT_EQ(u"t", WordAtText(*engine, u"Don't", 4));
+  EXPECT_EQ(u"", WordAtText(*engine, u"Don't", 3));
+  EXPECT_EQ(u"14", DoubleClickOnText(*engine, u"3.14", 2));
+  EXPECT_EQ(u"14", WordAtText(*engine, u"3.14", 2));
+
+  // Punctuation that is not ASCII and no-break spaces do not.
+  constexpr char16_t kQuotedWords[] = u"“jam”—kite…";
+  EXPECT_EQ(kQuotedWords, DoubleClickOnText(*engine, u"jam", 1));
+  EXPECT_EQ(kQuotedWords, WordAtText(*engine, u"kite", 3));
+  EXPECT_EQ(kQuotedWords, WordAtText(*engine, u"“jam", 0));
+  EXPECT_EQ(u"tin\u00A0can", DoubleClickOnText(*engine, u"tin", 1));
+  EXPECT_EQ(u"tin\u00A0can", WordAtText(*engine, u"can caf", 1));
+
+  // Neither do letters that are not ASCII.
+  EXPECT_EQ(u"naïve", DoubleClickOnText(*engine, u"naïve", 2));
+  EXPECT_EQ(u"cafés", WordAtText(*engine, u"cafés", 3));
 }
 
 TEST_P(PDFiumEngineSelectionTest, SelectTextWithNonPrintableCharacter) {
@@ -2337,12 +2526,60 @@ INSTANTIATE_TEST_SUITE_P(All, PDFiumEngineDeathTest, testing::Bool());
 
 class PDFiumEnginePageMutationTest : public PDFiumEngineTest {
  protected:
+  using ProgressivePaint = PDFiumEngine::ProgressivePaint;
+
   FPDF_FORMHANDLE GetFormHandle(PDFiumEngine* engine) { return engine->form(); }
 
   FPDF_DOCUMENT GetDoc(PDFiumEngine* engine) { return engine->doc(); }
 
   void InvalidateAllPages(PDFiumEngine* engine) {
     engine->InvalidateAllPages();
+  }
+
+  void LoadPageSizes(PDFiumEngine* engine,
+                     const DocumentLayout::Options& options) {
+    engine->LoadPageSizes(options);
+  }
+
+  int GetVisiblePageIndex(PDFiumEngine* engine, FPDF_PAGE page) {
+    return engine->GetVisiblePageIndex(page);
+  }
+
+  const std::vector<uint32_t>& GetVisiblePages(PDFiumEngine* engine) const {
+    return engine->visible_pages_;
+  }
+
+  base::WeakPtr<ProgressivePaint> StartPaint(PDFiumEngine* engine,
+                                             uint32_t page_index,
+                                             const gfx::Rect& dirty) {
+    return engine->StartPaint(page_index, dirty);
+  }
+
+  bool ContinuePaint(PDFiumEngine* engine,
+                     base::WeakPtr<ProgressivePaint> paint,
+                     SkBitmap& image_data) {
+    return engine->ContinuePaint(std::move(paint), image_data);
+  }
+
+  bool FinishPaint(PDFiumEngine* engine,
+                   base::WeakPtr<ProgressivePaint> paint,
+                   SkBitmap& image_data) {
+    return engine->FinishPaint(std::move(paint), image_data);
+  }
+
+  base::WeakPtr<ProgressivePaint> GetProgressiveForPage(
+      PDFiumEngine* engine,
+      uint32_t page_index) const {
+    return engine->GetProgressiveForPage(page_index);
+  }
+
+  bool IsPageScheduledForPaint(const PDFiumEngine* engine,
+                               uint32_t page_index) const {
+    return engine->IsPageScheduledForPaint(page_index);
+  }
+
+  std::vector<gfx::Rect> CancelPaints(PDFiumEngine* engine) {
+    return engine->CancelPaints();
   }
 
   void SetLastFocusedPage(PDFiumEngine* engine, int page_index) {
@@ -2501,6 +2738,188 @@ TEST_P(PDFiumEnginePageMutationTest, ForEachPageMidIterationPageDeletion) {
   // Iteration should complete safely without crashing or accessing deleted
   // page.
   EXPECT_EQ(1, visited_count);
+}
+
+TEST_P(PDFiumEnginePageMutationTest, CancelPaintsDoesNotLoadPage) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+  ASSERT_FALSE(GetPDFiumPage(*engine, 0).page());
+
+  constexpr gfx::Rect kDirtyRect(0, 0, 100, 100);
+  StartPaint(engine.get(), 0, kDirtyRect);
+  EXPECT_THAT(CancelPaints(engine.get()), ElementsAre(kDirtyRect));
+  EXPECT_FALSE(GetPDFiumPage(*engine, 0).page());
+}
+
+TEST_P(PDFiumEnginePageMutationTest, PostPaintDoesNotLoadPage) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+  ASSERT_FALSE(GetPDFiumPage(*engine, 0).page());
+
+  StartPaint(engine.get(), 0, gfx::Rect(0, 0, 100, 100));
+  engine->PostPaint();
+  EXPECT_FALSE(GetPDFiumPage(*engine, 0).page());
+  EXPECT_TRUE(CancelPaints(engine.get()).empty());
+}
+
+TEST_P(PDFiumEnginePageMutationTest, CancelPaintsAndPostPaintOutOfBounds) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+
+  constexpr gfx::Rect kDirtyRect(0, 0, 100, 100);
+  StartPaint(engine.get(), 1, kDirtyRect);
+
+  // Shrink `pages_` without canceling paints first, leaving an out-of-bounds
+  // page index in `progressive_paints_`.
+  FPDFPage_Delete(GetDoc(engine.get()), 1);
+  engine->RotateClockwise();
+  ASSERT_EQ(1, engine->GetNumberOfPages());
+
+  engine->PostPaint();
+  EXPECT_TRUE(CancelPaints(engine.get()).empty());
+
+  // Also test `CancelPaints()` directly with an out-of-bounds page index.
+  StartPaint(engine.get(), 1, kDirtyRect);
+  EXPECT_THAT(CancelPaints(engine.get()), ElementsAre(kDirtyRect));
+}
+
+TEST_P(PDFiumEnginePageMutationTest, GetVisiblePageIndexDoesNotLoadPages) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+
+  engine->PluginSizeUpdated({1024, 4096});
+  ASSERT_TRUE(engine->IsPageVisible(0));
+  ASSERT_TRUE(engine->IsPageVisible(1));
+  // `SetCurrentPage(0)` loads page 0; unload it so an earlier visible page is
+  // unloaded before looking up page 1.
+  ASSERT_TRUE(GetPDFiumPage(*engine, 0).Unload());
+  ASSERT_FALSE(GetPDFiumPage(*engine, 0).page());
+
+  // Load only page 1; looking it up must not load page 0.
+  FPDF_PAGE page1 = GetPDFiumPage(*engine, 1).GetPage();
+  ASSERT_TRUE(page1);
+  EXPECT_EQ(1, GetVisiblePageIndex(engine.get(), page1));
+  EXPECT_FALSE(GetPDFiumPage(*engine, 0).page());
+  EXPECT_EQ(-1, GetVisiblePageIndex(engine.get(), nullptr));
+  EXPECT_FALSE(GetPDFiumPage(*engine, 0).page());
+}
+
+TEST_P(PDFiumEnginePageMutationTest, LoadPageSizesPrunesVisiblePages) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+
+  engine->PluginSizeUpdated({1024, 4096});
+  ASSERT_THAT(GetVisiblePages(engine.get()), ElementsAre(0, 1));
+
+  // Deleting page 1 and calling `LoadPageSizes()` directly should prune
+  // out-of-bounds indices from `visible_pages_` immediately.
+  FPDFPage_Delete(GetDoc(engine.get()), 1);
+  LoadPageSizes(engine.get(), DocumentLayout::Options());
+  ASSERT_EQ(1, engine->GetNumberOfPages());
+  EXPECT_THAT(GetVisiblePages(engine.get()), ElementsAre(0));
+  EXPECT_TRUE(engine->IsPageVisible(0));
+  EXPECT_FALSE(engine->IsPageVisible(1));
+
+  // Deleting the remaining page should empty `visible_pages_`.
+  FPDFPage_Delete(GetDoc(engine.get()), 0);
+  LoadPageSizes(engine.get(), DocumentLayout::Options());
+  ASSERT_EQ(0, engine->GetNumberOfPages());
+  EXPECT_THAT(GetVisiblePages(engine.get()), IsEmpty());
+  EXPECT_FALSE(engine->IsPageVisible(0));
+}
+
+TEST_P(PDFiumEnginePageMutationTest, InvalidateAllPagesWithZeroPages) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+
+  engine->PluginSizeUpdated({1024, 4096});
+  ASSERT_THAT(GetVisiblePages(engine.get()), ElementsAre(0, 1));
+
+  // Delete all pages and trigger `InvalidateAllPages()`. Even though
+  // `CalculateVisiblePages()` returns early when `pages_` is empty,
+  // `LoadPageSizes()` must still have cleared `visible_pages_`.
+  FPDFPage_Delete(GetDoc(engine.get()), 1);
+  FPDFPage_Delete(GetDoc(engine.get()), 0);
+  InvalidateAllPages(engine.get());
+  ASSERT_EQ(0, engine->GetNumberOfPages());
+  EXPECT_THAT(GetVisiblePages(engine.get()), IsEmpty());
+}
+
+TEST_P(PDFiumEnginePageMutationTest, ProgressivePaintWeakPtrInvalidation) {
+  NiceMock<MockTestClient> client(/*use_skia_renderer=*/GetParam());
+  std::unique_ptr<PDFiumEngine> engine = InitializeEngine(
+      &client, FILE_PATH_LITERAL("annotation_form_fields.pdf"));
+  ASSERT_TRUE(engine);
+  ASSERT_EQ(2, engine->GetNumberOfPages());
+
+  constexpr gfx::Rect kDirtyRect(0, 0, 100, 100);
+  EXPECT_FALSE(IsPageScheduledForPaint(engine.get(), 0));
+  EXPECT_FALSE(GetProgressiveForPage(engine.get(), 0));
+
+  base::WeakPtr<ProgressivePaint> paint =
+      StartPaint(engine.get(), 0, kDirtyRect);
+  ASSERT_TRUE(paint);
+  EXPECT_TRUE(IsPageScheduledForPaint(engine.get(), 0));
+  EXPECT_EQ(paint.get(), GetProgressiveForPage(engine.get(), 0).get());
+
+  // Cancelling paints destroys `ProgressivePaint` and invalidates `WeakPtr`s.
+  EXPECT_THAT(CancelPaints(engine.get()), ElementsAre(kDirtyRect));
+  EXPECT_FALSE(paint);
+  EXPECT_FALSE(IsPageScheduledForPaint(engine.get(), 0));
+  EXPECT_FALSE(GetProgressiveForPage(engine.get(), 0));
+
+  // Unpainted entries discarded by `PostPaint()` also invalidate `WeakPtr`s.
+  paint = StartPaint(engine.get(), 0, kDirtyRect);
+  ASSERT_TRUE(paint);
+  engine->PostPaint();
+  EXPECT_FALSE(paint);
+  EXPECT_FALSE(IsPageScheduledForPaint(engine.get(), 0));
+
+  // Completing a paint via `ContinuePaint()` + `FinishPaint()` removes the
+  // entry and invalidates the `WeakPtr`.
+  engine->PluginSizeUpdated({1024, 4096});
+  SkBitmap image_data;
+  image_data.allocN32Pixels(1024, 4096);
+  paint = StartPaint(engine.get(), 0, engine->GetPageScreenRect(0));
+  ASSERT_TRUE(paint);
+  ASSERT_TRUE(ContinuePaint(engine.get(), paint, image_data));
+  ASSERT_TRUE(paint);
+  EXPECT_TRUE(FinishPaint(engine.get(), paint, image_data));
+  EXPECT_FALSE(paint);
+  EXPECT_FALSE(IsPageScheduledForPaint(engine.get(), 0));
+
+  // `FinishPaint()` with an already-invalidated `WeakPtr` safely returns false.
+  EXPECT_FALSE(FinishPaint(engine.get(), paint, image_data));
+
+  // Invalidating all pages after `ContinuePaint()` (while `ProgressivePaint`
+  // owns its bitmap/render state) destroys the pending paint, invalidates the
+  // `WeakPtr`, and causes `FinishPaint()` to return false.
+  paint = StartPaint(engine.get(), 0, engine->GetPageScreenRect(0));
+  ASSERT_TRUE(paint);
+  ASSERT_TRUE(ContinuePaint(engine.get(), paint, image_data));
+  ASSERT_TRUE(paint);
+  InvalidateAllPages(engine.get());
+  EXPECT_FALSE(paint);
+  EXPECT_FALSE(IsPageScheduledForPaint(engine.get(), 0));
+  EXPECT_FALSE(FinishPaint(engine.get(), paint, image_data));
 }
 
 INSTANTIATE_TEST_SUITE_P(All, PDFiumEnginePageMutationTest, testing::Bool());

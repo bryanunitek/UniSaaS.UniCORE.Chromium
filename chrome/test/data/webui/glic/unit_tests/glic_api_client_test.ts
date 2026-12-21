@@ -3,22 +3,37 @@
 // found in the LICENSE file.
 
 import type {PageMetadata as PageMetadataMojo} from '//webui-test/glic/ai_page_content_metadata.mojom-webui.js';
-import {DrivePickerErrorReason as DrivePickerErrorReasonMojo, HostCapability as HostCapabilityMojo} from '//webui-test/glic/glic.mojom-webui.js';
+import {                                                             //
+  DrivePickerErrorReason as DrivePickerErrorReasonMojo,              //
+  HostCapability as HostCapabilityMojo,                              //
+  ScreenshotCompressionQuality as ScreenshotCompressionQualityMojo,  //
+  ScreenshotImageFormat as ScreenshotImageFormatMojo,                //
+} from '//webui-test/glic/glic.mojom-webui.js';
 import type {WebClientHandlerRemote, WebClientInitialState} from '//webui-test/glic/glic.mojom-webui.js';
-import {DrivePickerErrorReason, ExecuteToolErrorReason} from '//webui-test/glic/glic_api/glic_api.js';
+import {                           //
+  DEFAULT_INNER_TEXT_BYTES_LIMIT,  //
+  DEFAULT_PDF_SIZE_LIMIT,          //
+  DrivePickerErrorReason,          //
+  ExecuteToolErrorReason,          //
+  ScreenshotCompressionQuality,    //
+  ScreenshotImageFormat,           //
+} from '//webui-test/glic/glic_api/glic_api.js';
 import type {PageMetadata} from '//webui-test/glic/glic_api/glic_api.js';
-import {                         //
-  bigIntFromClient,              //
-  byteArrayFromClient,           //
-  byteArrayToClient,             //
-  byteStreamToClient,            //
-  byteStringFromClient,          //
-  byteStringToClient,            //
-  driveFileSelectionToClient,    //
-  drivePickerOptionsFromClient,  //
-  drivePickerResultToClient,     //
-  numberToClient,                //
-  originToClientOpaqueAsNull,    //
+import {                                  //
+  bigIntFromClient,                       //
+  byteArrayFromClient,                    //
+  byteArrayToClient,                      //
+  byteStreamToClient,                     //
+  byteStringFromClient,                   //
+  byteStringToClient,                     //
+  clampPdfSizeLimit,                      //
+  driveFileSelectionToClient,             //
+  drivePickerOptionsFromClient,           //
+  drivePickerResultToClient,              //
+  numberToClient,                         //
+  originToClientOpaqueAsNull,             //
+  screenshotCollectionOptionsFromClient,  //
+  tabContextOptionsFromClient,            //
 } from '//webui-test/glic/glic_api_impl/conversions.js';
 import {GlicBrowserHostImpl, GlicClientStorageImpl, PageMetadataObservableSet} from '//webui-test/glic/glic_api_impl/glic_api_client.js';
 import type {ClientStorageHandler, PageMetadataHandler} from '//webui-test/glic/glic_api_impl/glic_api_client.js';
@@ -335,9 +350,9 @@ suite('TabObservableSet', () => {
       next() {},
     });
 
-    // Access the private receiver and close it to simulate a pipe closure from
+    // Access the receiver and close it to simulate a pipe closure from
     // the host.
-    const receiver = (obs as any).receiver;
+    const receiver = obs.receiver;
     assertTrue(!!receiver, 'Receiver should be established after subscription');
     receiver.close();
 
@@ -360,7 +375,7 @@ suite('TabObservableSet', () => {
         const env = createEnvironment();
         const obs1 = env.obs.getObservableByTabId('123');
 
-        let reSubscribedObs: any = null;
+        let reSubscribedObs: TestTabObservable|null = null;
         obs1.subscribe({
           complete() {
             // Re-subscribe immediately during the complete notification!
@@ -677,6 +692,40 @@ suite('DrivePickerApiClient', () => {
     assertEquals(drivePickerOptionsFromClient(undefined), null);
   });
 
+  test('screenshotCollectionOptionsFromClient preserves zero enums', () => {
+    assertEquals(screenshotCollectionOptionsFromClient(undefined), null);
+    assertDeepEquals(screenshotCollectionOptionsFromClient({}), {
+      maxWidth: 0,
+      maxHeight: 0,
+      screenshotImageFormat: ScreenshotImageFormatMojo.kJpeg,
+      screenshotCompressionQuality: ScreenshotCompressionQualityMojo.kMedium,
+    });
+    assertDeepEquals(
+        screenshotCollectionOptionsFromClient({
+          screenshotImageFormat: ScreenshotImageFormat.JPEG,
+          screenshotCompressionQuality: ScreenshotCompressionQuality.NONE,
+        }),
+        {
+          maxWidth: 0,
+          maxHeight: 0,
+          screenshotImageFormat: ScreenshotImageFormatMojo.kJpeg,
+          screenshotCompressionQuality: ScreenshotCompressionQualityMojo.kNone,
+        });
+  });
+
+  test('clampPdfSizeLimit clamps pdfSizeLimit and preserves defaults', () => {
+    assertDeepEquals(clampPdfSizeLimit({}), {});
+    assertDeepEquals(
+        clampPdfSizeLimit({innerTextBytesLimit: 100, pdfSizeLimit: Infinity}),
+        {innerTextBytesLimit: 100, pdfSizeLimit: Number.MAX_SAFE_INTEGER});
+    assertDeepEquals(
+        clampPdfSizeLimit({pdfSizeLimit: 1024}), {pdfSizeLimit: 1024});
+    const defaults = tabContextOptionsFromClient(clampPdfSizeLimit({}));
+    assertEquals(defaults.innerTextBytesLimit, DEFAULT_INNER_TEXT_BYTES_LIMIT);
+    assertEquals(defaults.pdfSizeLimit, DEFAULT_PDF_SIZE_LIMIT);
+    assertEquals(defaults.screenshotCollectionOptions, null);
+  });
+
   test('conversion helpers handle boundary values', async () => {
     assertEquals(bigIntFromClient(0), 0n);
     assertEquals(bigIntFromClient(42), 42n);
@@ -776,9 +825,11 @@ suite('DrivePickerApiClient', () => {
   test('showDrivePicker returns errorReason on error', async () => {
     const fakeHost = {
       handler: {
-        showDrivePicker: () => Promise.resolve({
-          result: {errorReason: DrivePickerErrorReasonMojo.kAccountMismatch},
-        }),
+        showDrivePicker: () => {
+          return Promise.resolve({
+            result: {errorReason: DrivePickerErrorReasonMojo.kAccountMismatch},
+          });
+        },
       },
     };
     const result = await GlicBrowserHostImpl.prototype.showDrivePicker!.call(
@@ -893,6 +944,53 @@ suite('GlicBrowserHostTools', () => {
         const res = await preInitToolsHost.executeTool!('go_back', '{}');
         assertEquals(ExecuteToolErrorReason.EXECUTION_FAILED, res.errorReason);
         assertEquals(0, env.getCreateCalls());
+      });
+
+  test(
+      'allows wake_transport_session with only enableWakeTransportSession',
+      async () => {
+        const wokenSessionIds: string[] = [];
+        let createCalls = 0;
+        const handler = {
+          createAiOverlayTools() {
+            createCalls++;
+          },
+          wakeTransportSession(sessionId: string) {
+            if (sessionId === 'fail') {
+              return Promise.resolve({success: false});
+            }
+            wokenSessionIds.push(sessionId);
+            return Promise.resolve({success: true});
+          },
+        } as unknown as WebClientHandlerRemote;
+
+        const hostTools = new GlicBrowserHostTools();
+        hostTools.initialize(
+            {
+              hostCapabilities: [],
+              enableWakeTransportSession: true,
+            } as unknown as WebClientInitialState,
+            handler);
+
+        assertTrue(Boolean(hostTools.tools));
+        const toolsHost = hostTools.tools!();
+        assertEquals(undefined, await toolsHost.getChromeTools!());
+
+        const chromeToolRes = await toolsHost.executeTool!('go_back', '{}');
+        assertEquals(
+            ExecuteToolErrorReason.EXECUTION_FAILED, chromeToolRes.errorReason);
+        assertEquals(0, createCalls);
+
+        const failRes = await toolsHost.executeTool!(
+            'wake_transport_session', JSON.stringify({session_id: 'fail'}));
+        assertEquals(
+            ExecuteToolErrorReason.EXECUTION_FAILED, failRes.errorReason);
+
+        const okRes = await toolsHost.executeTool!(
+            'wake_transport_session', JSON.stringify({session_id: 'sess_1'}));
+        assertEquals(undefined, okRes.errorReason);
+        assertEquals('{}', okRes.result);
+        assertDeepEquals(['sess_1'], wokenSessionIds);
       });
 });
 

@@ -19,7 +19,9 @@
 #include "content/browser/permissions/permission_subscription_impl.h"
 #include "content/browser/permissions/permission_util.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/web_contents/web_contents_impl.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/disallow_activation_reason.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_controller_delegate.h"
@@ -33,6 +35,7 @@
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "third_party/blink/public/mojom/permissions/permission.mojom-forward.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/origin.h"
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -97,6 +100,7 @@ PermissionToSchedulingFeature(PermissionType permission_name) {
     case PermissionType::LOCAL_NETWORK:
     case PermissionType::LOOPBACK_NETWORK:
     case PermissionType::PUBLIC_KEY_CREDENTIALS_REMOTE_CLIENT_DATA_JSON:
+    case PermissionType::GPU:
       return std::nullopt;
   }
 }
@@ -537,6 +541,12 @@ void PermissionControllerImpl::RequestPermissionsFromCurrentDocument(
     return;
   }
 
+  if (!request_description.permissions.empty()) {
+    // Requesting permissions is not possible from an unmodified blank tab.
+    static_cast<RenderFrameHostImpl*>(render_frame_host)
+        ->EnsureNotUnmodifiedBlankTab();
+  }
+
   for (const auto& permission : request_description.permissions) {
     NotifySchedulerAboutPermissionRequest(
         render_frame_host,
@@ -913,6 +923,23 @@ PermissionControllerImpl::GetExclusionAreaBoundsInScreen(
       browser_context_->GetPermissionControllerDelegate();
   return delegate ? delegate->GetExclusionAreaBoundsInScreen(web_contents)
                   : std::nullopt;
+}
+
+void PermissionControllerImpl::NotifyExclusionAreaChanged(
+    WebContents* web_contents) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  if (!web_contents) {
+    return;
+  }
+  DCHECK_EQ(web_contents->GetBrowserContext(), browser_context_);
+  auto* outermost_web_contents =
+      static_cast<WebContentsImpl*>(web_contents->GetOutermostWebContents());
+  std::optional<gfx::Rect> exclusion_area_bounds =
+      GetExclusionAreaBoundsInScreen(outermost_web_contents);
+  if (exclusion_area_bounds && !exclusion_area_bounds->IsEmpty()) {
+    outermost_web_contents->ClosePopupWidgetsIntersectingExclusionArea(
+        *exclusion_area_bounds);
+  }
 }
 
 void PermissionControllerImpl::NotifyEventListener() {

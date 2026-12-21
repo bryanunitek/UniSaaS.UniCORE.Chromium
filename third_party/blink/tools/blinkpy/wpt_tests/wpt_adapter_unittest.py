@@ -294,6 +294,19 @@ class WPTAdapterTest(unittest.TestCase):
         )
         calls.setup.assert_not_called()
 
+    def test_headless_shell_disables_xvfb(self):
+        adapter = WPTAdapter.from_args(
+            self.host, ['--no-manifest-update'], 'test-linux-trusty'
+        )
+        self.assertFalse(adapter.options.use_xvfb)
+
+        chrome_adapter = WPTAdapter.from_args(
+            self.host,
+            ['--no-manifest-update', '--product=chrome'],
+            'test-linux-trusty',
+        )
+        self.assertTrue(chrome_adapter.options.use_xvfb)
+
     def test_basic_passthrough(self):
         mock_datetime = self._mocks.enter_context(
             mock.patch('blinkpy.wpt_tests.logging.datetime')
@@ -578,6 +591,16 @@ class WPTAdapterTest(unittest.TestCase):
             run_info = self._read_run_info(options)
             self.assertTrue(run_info['sanitizer_enabled'])
 
+    def test_log_raw(self):
+        adapter = WPTAdapter.from_args(
+            self.host,
+            ['--no-manifest-update', '--log-raw=/tmp/raw.log'],
+            'test-linux-trusty',
+        )
+        with adapter.test_env() as options:
+            self.assertEqual(len(options.log_raw), 1)
+            self.assertEqual(options.log_raw[0].name, '/tmp/raw.log')
+
     def test_retry_unexpected(self):
         self.fs.write_text_file(
             self.finder.path_from_web_tests('TestLists', 'Default.txt'),
@@ -636,12 +659,6 @@ class WPTAdapterTest(unittest.TestCase):
                 'blinkpy', 'web_tests', 'results.html'
             ),
             '<h1>Test run summary</h1> ...',
-        )
-        self.host.filesystem.write_text_file(
-            self.finder.path_from_blink_tools(
-                'blinkpy', 'web_tests', 'results.html.version'
-            ),
-            '1.0',
         )
         post_run_tasks = mock.Mock()
         self._mocks.enter_context(

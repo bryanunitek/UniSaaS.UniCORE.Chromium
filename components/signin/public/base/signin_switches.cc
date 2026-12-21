@@ -6,6 +6,7 @@
 
 #include "base/feature.h"
 #include "base/feature_list.h"
+#include "base/notreached.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/prefs/pref_service.h"
@@ -227,6 +228,11 @@ BASE_FEATURE(kCrossDeviceSigninPromoEligibilityLogging,
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+BASE_FEATURE(kDiceEnableSyncResponseHeaderOutermostMainFrameOnly,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
 BASE_FEATURE(kDiceHeaderVersion2, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
@@ -236,6 +242,11 @@ BASE_FEATURE(kDiceInterceptSanitizeGaiaUrl, base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 BASE_FEATURE(kDiceLinkedAccounts, base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+BASE_FEATURE(kDiceSignoutResponseHeaderOutermostMainFrameOnly,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 #if BUILDFLAG(IS_ANDROID)
@@ -300,8 +311,11 @@ BASE_FEATURE(kEnableAccountPreviewEntityPreviews,
 // Controls whether storing and exposing the preferred account when offering
 // signed-out users to sign in is enabled. This flag has no effect if
 // `kEnableAccountPreviewData` is not enabled.
+// ChromeOS does not create `AccountPreviewDataService`, so this flag has no
+// effect there and needs no ChromeOS guard when removed.
 BASE_FEATURE(kEnableAccountPreviewPreferredAccount,
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || \
+    BUILDFLAG(IS_LINUX)
              base::FEATURE_ENABLED_BY_DEFAULT
 #else
              base::FEATURE_DISABLED_BY_DEFAULT
@@ -434,6 +448,15 @@ BASE_FEATURE_ENUM_PARAM(
     &kEnableAccountPreviewSwitchingAccount,
     AccountPreviewSwitchingAccountDesktopArm::kInProfileSwitch,
     &kAccountPreviewSwitchingAccountDesktopArmOptions);
+bool IsAccountPreviewSwitchingAccountNewProfileArm() {
+  switch (kAccountPreviewSwitchingAccountDesktopArm.Get()) {
+    case AccountPreviewSwitchingAccountDesktopArm::kInProfileSwitch:
+      return false;
+    case AccountPreviewSwitchingAccountDesktopArm::kNewProfile:
+      return true;
+  }
+  NOTREACHED();
+}
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kAccountPreviewSwitchingAccountStartupDelay,
                    &kEnableAccountPreviewSwitchingAccount,
@@ -468,7 +491,12 @@ BASE_FEATURE(kEnableAddSessionRedirect, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables the AI subscription level decorative ring around the user's avatar.
 BASE_FEATURE(kEnableAiSubscriptionAvatarRing,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+             base::FEATURE_ENABLED_BY_DEFAULT
+#else
+             base::FEATURE_DISABLED_BY_DEFAULT
+#endif
+);
 
 #if BUILDFLAG(IS_IOS)
 BASE_FEATURE(kEnableASWebAuthenticationSession,
@@ -516,6 +544,12 @@ bool IsChromeRefreshTokenBindingEnabled(const PrefService* profile_prefs) {
   return base::FeatureList::IsEnabled(kEnableChromeRefreshTokenBinding);
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+// Enables ES384 (ECDSA P-384 with SHA-384) for Chrome refresh token binding.
+// Prototype bound sessions parse algorithms with the same
+// `signin::ParseSignatureAlgorithm()`, so this also enables ES384 for them.
+BASE_FEATURE(kEnableChromeRefreshTokenBindingEs384,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 // Enables opportunistically upgrading unbound refresh tokens and session
@@ -793,6 +827,11 @@ BASE_FEATURE(kMakeIdentityManagerSourceOfAccountsPart3,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+BASE_FEATURE(kMeasureGoogleWebAccountAlignment,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled a new library is used to fetch accounts via
 // AccountManagerAccountManagerDelegate
@@ -879,7 +918,7 @@ BASE_FEATURE(kSigninButtonProfileMenuErrorCard,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSigninButtonProfileMenuRefinements,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -889,6 +928,11 @@ BASE_FEATURE(kSigninInterceptGraphicUpdate, base::FEATURE_DISABLED_BY_DEFAULT);
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 BASE_FEATURE(kSignInPromoMaterialNextUI, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+BASE_FEATURE(kSigninURLLoaderThrottleNavigationOnly,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 BASE_FEATURE(kSigninWindows10DepreciationStateBypassForTesting,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -907,8 +951,7 @@ bool IsSigninWindows10DepreciationState() {
     return true;
   }
 #if BUILDFLAG(IS_WIN)
-  return base::win::GetVersion() >= base::win::Version::WIN7 &&
-         base::win::GetVersion() <= base::win::Version::WIN10_22H2;
+  return base::win::GetVersion() <= base::win::Version::WIN10_22H2;
 #else
   return false;
 #endif
@@ -920,9 +963,6 @@ BASE_FEATURE(kSignOutWhenSigninNotAllowed, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSkipListAccountsWithoutGaiaCookies,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kSkipRefreshTokenCheckInIdentityManager,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kSmartEmailLineBreaking, base::FEATURE_ENABLED_BY_DEFAULT);

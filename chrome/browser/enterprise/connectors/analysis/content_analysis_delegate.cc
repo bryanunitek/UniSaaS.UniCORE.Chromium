@@ -19,7 +19,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
-#include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
@@ -27,19 +26,15 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/enterprise/connectors/analysis/content_analysis_dialog_controller.h"
 #include "chrome/browser/enterprise/connectors/analysis/files_request_handler.h"
 #include "chrome/browser/enterprise/connectors/common.h"
 #include "chrome/browser/enterprise/connectors/connectors_service.h"
 #include "chrome/browser/enterprise/connectors/referrer_cache_utils.h"
 #include "chrome/browser/enterprise/connectors/reporting/reporting_event_router_factory.h"
-#include "chrome/browser/file_util_service.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/safe_browsing/cloud_content_scanning/deep_scanning_utils.h"
-#include "chrome/browser/safe_browsing/cloud_content_scanning/file_analysis_request.h"
-#include "chrome/browser/safe_browsing/download_protection/check_client_download_request.h"
-#include "chrome/browser/safe_browsing/navigation_observer/safe_browsing_navigation_observer_manager_factory.h"
-#include "chrome/browser/safe_browsing/realtime/chrome_enterprise_url_lookup_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/enterprise/buildflags/buildflags.h"
@@ -79,7 +74,6 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/enterprise/connectors/analysis/content_analysis_dialog_controller.h"
 #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
 #include "chrome/browser/enterprise/connectors/analysis/page_print_analysis_request.h"
 #include "chrome/browser/enterprise/connectors/analysis/page_print_request_handler.h"
@@ -507,23 +501,24 @@ void ContentAnalysisDelegate::CreateForWebContents(
   // toasts. UI toast elements are handled separately since the copy trigger is
   // the only DLP rule showing toasts in the context of Chrome Enterprise
   // Premium (CEP).
+#if BUILDFLAG(IS_ANDROID)
+  // On Android, only clipboard paste dialog UX is implemented so far; other
+  // access points (e.g. file attach) continue scanning without UI.
+  const bool can_show_dialog = access_point == DeepScanAccessPoint::PASTE;
+#else
+  const bool can_show_dialog = access_point != DeepScanAccessPoint::COPY;
+#endif  // BUILDFLAG(IS_ANDROID)
   bool show_in_progress_ui =
       upload_data_status == UploadDataStatus::kInProgress && wait_for_verdict &&
-      (*UIEnabledStorage()) && access_point != DeepScanAccessPoint::COPY;
+      (*UIEnabledStorage()) && can_show_dialog;
   bool show_fail_closed_ui =
       delegate->IsFailClosed(upload_data_status, should_allow_by_default) &&
-      (*UIEnabledStorage()) && access_point != DeepScanAccessPoint::COPY;
+      (*UIEnabledStorage()) && can_show_dialog;
 
   DVLOG(1) << __func__ << ": show_fail_closed_ui=" << show_fail_closed_ui;
 
   // If the UI is enabled, create the modal dialog.
   if (show_in_progress_ui || show_fail_closed_ui) {
-#if BUILDFLAG(IS_ANDROID)
-    // TODO(crbug.com/428696170): Implement ContentAnalysisDialogController on
-    // Android, then remove this branch. Until then, the analysis continues
-    // without UI.
-    NOTIMPLEMENTED();
-#else
     ContentAnalysisDelegate* delegate_ptr = delegate.get();
     int files_count = delegate_ptr->data_.paths.size();
 
@@ -540,9 +535,10 @@ void ContentAnalysisDelegate::CreateForWebContents(
         std::move(delegate),
         delegate_ptr->data_.settings.cloud_or_local_settings
             .is_cloud_analysis(),
-        top_web_contents, access_point, files_count, result);
+        top_web_contents, access_point, files_count, result,
+        /*download_item=*/nullptr,
+        delegate_ptr->data_.allow_input_until_dialog_shown);
     return;
-#endif  // BUILDFLAG(IS_ANDROID)
   }
 
   // If local client cannot be found, fail open on all the OS except on Windows
@@ -753,9 +749,6 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
     return false;
   }
 
-#if BUILDFLAG(IS_ANDROID)
-  NOTREACHED();
-#else
   if (access_point_ == DeepScanAccessPoint::ACTOR && web_contents_ &&
       !web_contents_->IsBeingDestroyed() &&
       final_result_ != FinalContentAnalysisResult::SUCCESS) {
@@ -767,7 +760,6 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
 
   dialog_->ShowResult(final_result_);
   return true;
-#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 bool ContentAnalysisDelegate::ShowFinalResultInToast() {
@@ -813,7 +805,7 @@ bool ContentAnalysisDelegate::ShowFinalResultInToast() {
         if (!wait_for_verdict) {
           return false;
         }
-        // Some windows can't show toasts, e.g. popups (crbug.com/582866360).
+        // Some windows can't show toasts, e.g. Picture-in-Picture or DevTools.
         // Block the copy then, rather than leaving it waiting on a warning the
         // user can't see. MaybeShowToast() only fails if CanShowToast() does.
         auto* toast_controller =
@@ -931,12 +923,8 @@ bool ContentAnalysisDelegate::CancelDialog() {
     return false;
   }
 
-#if BUILDFLAG(IS_ANDROID)
-  NOTREACHED();
-#else
   dialog_->CancelDialogAndDelete();
   return true;
-#endif  // BUILDFLAG(IS_ANDROID)
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -997,7 +985,8 @@ ContentAnalysisDelegate::UploadData() {
         this, GetBinaryUploadService(), profile_, url_, "", "",
         GetContentTransferMethod(), access_point_, data_.paths,
         base::BindOnce(&ContentAnalysisDelegate::FilesRequestCallback,
-                       weak_ptr_factory_.GetWeakPtr()));
+                       weak_ptr_factory_.GetWeakPtr()),
+        data_.obfuscated_files);
     files_request_complete_ = !files_request_handler_->UploadData();
   } else {
     // If no files should be uploaded, the file request is complete.
@@ -1173,12 +1162,6 @@ void ContentAnalysisDelegate::FillAllResultsWith(bool status) {
 
 BinaryUploadService* ContentAnalysisDelegate::GetBinaryUploadService() {
   return GetBinaryUploadServiceForConnector(profile_, data_.settings);
-}
-
-safe_browsing::SafeBrowsingNavigationObserverManager*
-ContentAnalysisDelegate::GetNavigationObserverManager() const {
-  return safe_browsing::SafeBrowsingNavigationObserverManagerFactory::
-      GetForBrowserContext(profile_);
 }
 
 bool ContentAnalysisDelegate::UpdateUI() {

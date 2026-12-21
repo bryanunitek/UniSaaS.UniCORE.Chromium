@@ -9,8 +9,6 @@
 #include <optional>
 #include <vector>
 
-#include "base/android/jni_weak_ref.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/span.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
@@ -36,10 +34,6 @@ class PersonalContextEligibilityService;
 enum class PersonalContextEligibilityState;
 }  // namespace personal_context
 
-namespace subscription_eligibility {
-class SubscriptionEligibilityService;
-}  // namespace subscription_eligibility
-
 namespace signin {
 class IdentityManager;
 }
@@ -64,7 +58,7 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
  public:
   EntityDataManagerAndroid(
       JNIEnv* env,
-      const jni_zero::JavaRef<jobject>& obj,
+      jni_zero::JavaRef<jobject> obj,
       const GoogleGroupsManager* google_groups_manager,
       PrefService* prefs,
       signin::IdentityManager* identity_manager,
@@ -73,8 +67,6 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
       consent_auditor::ConsentAuditor* consent_auditor,
       personal_context::PersonalContextEligibilityService*
           personal_context_eligibility_service,
-      subscription_eligibility::SubscriptionEligibilityService*
-          subscription_eligibility_service,
       bool is_off_the_record,
       WalletPassAccessManager* wallet_pass_access_manager,
       EntityDataManager* entity_data_manager);
@@ -121,10 +113,10 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
   // Google Wallet.
   void AddOrUpdateEntityInstance(
       JNIEnv* env,
-      const jni_zero::JavaRef<jobject>& jEntity,
+      jni_zero::JavaRef<jobject> jEntity,
       base::span<const int32_t> description_string_ids,
       int32_t accept_button_string_id,
-      const jni_zero::JavaRef<jbyteArray>& j_legal_message_token,
+      jni_zero::JavaRef<jbyteArray> j_legal_message_token,
       base::OnceClosure on_local_save_fallback);
 
   // Pre-fetches the details (legal message and legal message token) required to
@@ -277,7 +269,7 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
       entity_data_manager_observer_{this};
 
   // Pointer to the java counterpart.
-  JavaObjectWeakGlobalRef weak_java_obj_;
+  jni_zero::ScopedJavaGlobalWeakRef weak_java_obj_;
 
   const raw_ptr<const GoogleGroupsManager> google_groups_manager_;
   const raw_ptr<PrefService> prefs_;
@@ -288,8 +280,6 @@ class EntityDataManagerAndroid : public EntityDataManager::Observer {
   const raw_ptr<consent_auditor::ConsentAuditor> consent_auditor_;
   const raw_ptr<personal_context::PersonalContextEligibilityService>
       personal_context_eligibility_service_;
-  const raw_ptr<subscription_eligibility::SubscriptionEligibilityService>
-      subscription_eligibility_service_;
   const bool is_off_the_record_;
   const raw_ptr<WalletPassAccessManager> wallet_pass_access_manager_;
 

@@ -2,18 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {assert} from '//resources/js/assert.js';
-
-import {TextSegmenter} from '../shared/text_segmenter.js';
-import type {Sentence} from '../shared/text_segmenter.js';
+import {groupOpeningPunctuationWithNextSentence, groupSuperscriptsWithPreviousSentence, TextSegmenter} from '../shared/text_segmenter.js';
+import type {JoinedText, OffsetByNode, Sentence} from '../shared/text_segmenter.js';
 import {getReadingModeTextNodes} from '../shared/tree_traversal.js';
 
 import type {AudioBrowserProxy} from './audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from './audio_browser_proxy.js';
 import type {ReadAloudModel} from './read_aloud_model.js';
-import type {OffsetByNode, Segment, SegmentedSentence} from './read_aloud_types.js';
+import type {Segment, SegmentedSentence} from './read_aloud_types.js';
 import {ReadAloudNode} from './read_aloud_types.js';
-import {textEndsWithOpeningPunctuation} from './speech_presentation_rules.js';
 
 // The number of sentences, starting with the current sentence, that phrase
 // boundaries are requested for at once. Prefetching is meant to be repeated as
@@ -23,44 +20,6 @@ import {textEndsWithOpeningPunctuation} from './speech_presentation_rules.js';
 // content changes. This value may be adjusted in the future based on
 // realistic phrase highlighting usage.
 const PHRASE_PREFETCH_WINDOW_SIZE = 5;
-
-// Adjusts sentences where the rules for Intl.Segmenter don't quite match
-// what is needed for read aloud.
-// e.g. Intl.Segmenter will segment "Hello(Goodbye)" into "Hello("
-// and "goodbye)" but for read aloud (especially sentence highlighting), it
-// makes more sense for the trailing parenthesis to be grouped later such
-// that the sentences are "Hello" and "(goodbye)".
-function groupOpeningPunctuationWithNextSentence(initialSentences: Sentence[]):
-    Sentence[] {
-  const finalSentences: Sentence[] = [];
-
-  for (let i = 0; i < initialSentences.length; i++) {
-    const sentence = initialSentences[i];
-    if (!sentence) {
-      continue;
-    }
-
-    // If there's a sentence that ends with opening punctuation and there's
-    // another sentence after it, group the opening punctuation with the
-    // next sentence instead.
-    const match = textEndsWithOpeningPunctuation(sentence.text);
-    if (match) {
-      const openingPunctuation = match[0];
-      const openingPunctuationLength = openingPunctuation.length;
-      sentence.text = sentence.text.slice(0, -openingPunctuationLength);
-      if (i + 1 < initialSentences.length && initialSentences[i + 1]) {
-        initialSentences[i + 1]!.text =
-            `${openingPunctuation}${initialSentences[i + 1]!.text}`;
-        initialSentences[i + 1]!.index -= openingPunctuationLength;
-      }
-    }
-    finalSentences.push({text: sentence.text, index: sentence.index});
-  }
-
-  // TODO: crbug.com/440400392- Filter out "sentences" that are just
-  // punctuation.
-  return finalSentences;
-}
 
 // Read aloud model implementation that segments the DOM content of the
 // Reading mode panel into sentences, words, and phrases for Read Aloud.
@@ -185,16 +144,16 @@ export class ReadAloudModelImpl implements ReadAloudModel {
 
     // Gather the text from all of the text nodes and their offset within
     // the entire block of text.
-    const {fullText, nodeOffsets} = this.buildTextAndOffsets_(textNodes);
+    const joinedText = this.buildTextAndOffsets_(textNodes);
 
     // Use TextSegmenter to get the list of sentences making up the text.
     const sentences = groupOpeningPunctuationWithNextSentence(
-        this.textSegmenter_.getSentences(fullText));
+        this.textSegmenter_.getSentences(joinedText.text));
 
     // Now map the list of sentences to an array of an array of text segments.
     // Each list of segments represents a sentence that should be spoken.
     this.sentences_ =
-        this.processSentencesAndMapSegments_(sentences, nodeOffsets, fullText);
+        this.processSentencesAndMapSegments_(sentences, joinedText);
 
     this.initialized_ = true;
     if (this.sentences_.length > 0) {
@@ -295,12 +254,10 @@ export class ReadAloudModelImpl implements ReadAloudModel {
   // Takes a list of nodes to process and returns an object containing the
   // concatenated text content and a list of nodes with their starting offset
   // in their node in the concatenated text.
-  private buildTextAndOffsets_(textNodes: ReadAloudNode[]): {
-    fullText: string,
-    nodeOffsets: OffsetByNode[],
-  } {
-    let fullText = '';
-    const nodeOffsets: OffsetByNode[] = [];
+  private buildTextAndOffsets_(textNodes: ReadAloudNode[]):
+      JoinedText<ReadAloudNode> {
+    let text = '';
+    const nodeOffsets: Array<OffsetByNode<ReadAloudNode>> = [];
     for (let i = 0; i < textNodes.length; i++) {
       const textNode = textNodes[i];
       if (!textNode) {
@@ -308,9 +265,9 @@ export class ReadAloudModelImpl implements ReadAloudModel {
       }
       nodeOffsets.push({
         node: textNode,
-        startOffset: fullText.length,
+        startOffset: text.length,
       });
-      fullText += textNode.getText();
+      text += textNode.getText();
 
       // If there's a node after this one, check to see if there should be
       // a line break between this node and the next. If there is, add a
@@ -319,19 +276,19 @@ export class ReadAloudModelImpl implements ReadAloudModel {
       if (i < textNodes.length - 1) {
         const nextNode = textNodes[i + 1];
         if (nextNode && this.isLineBreakingItem(textNode, nextNode)) {
-          fullText += '\n';
+          text += '\n';
         } else if (
             nextNode && nextNode.isSuperscript() && !textNode.isSuperscript() &&
-            !fullText.endsWith(' ')) {
+            !text.endsWith(' ')) {
           // Add whitespace between a non-superscript and a superscript. This
           // is to prevent the text being segmented together as a single word.
           // e.g. without this, "pop<sup>i</sup>" would be read out loud as
           // "popi" instead of two separate words: "pop" and "i".
-          fullText += ' ';
+          text += ' ';
         }
       }
     }
-    return {fullText, nodeOffsets};
+    return {text, nodeOffsets};
   }
 
   private isLineBreakingItem(node1: ReadAloudNode, node2: ReadAloudNode):
@@ -346,205 +303,39 @@ export class ReadAloudModelImpl implements ReadAloudModel {
     return false;
   }
 
-  // Process sentences with semantic node information to better segment the
-  // text. Then map sentence boundaries from the concatenated text back to their
-  // original DOM nodes.
-  // Returns a list of sentences, where each sentence is a list of segments.
+  // Maps sentence boundaries from the concatenated text back to their original
+  // DOM nodes. Returns a list of sentences, where each sentence is a list of
+  // segments.
   private processSentencesAndMapSegments_(
-      sentences: Sentence[], nodeOffsets: OffsetByNode[],
-      fullText: string): SegmentedSentence[] {
+      sentences: Sentence[],
+      joinedText: JoinedText<ReadAloudNode>): SegmentedSentence[] {
     const sentenceSegments: SegmentedSentence[] = [];
     let nodeIndex = 0;
-
-    // Buffer for the previous sentence being built, potentially including
-    // superscripts from the next sentence.
-    let previousSentence: Sentence|null = null;
-
-    for (const sentence of sentences) {
-      let currentSentence: Sentence|null = sentence;
-
-      // Merge any superscripts that should be merged with the previous
-      // sentence.
-      if (previousSentence) {
-        currentSentence = this.maybeMergeSuperscripts_(
-            currentSentence, nodeOffsets, fullText, previousSentence,
-            nodeIndex);
-      }
-
-      // Add the completed sentence to the segments array
-      if (previousSentence) {
-        // Create segments for the completed sentence in the buffer
-        const {segments, nextNodeIndex} = this.createSegmentsForSentence_(
-            previousSentence, nodeOffsets, nodeIndex);
-
-        if (segments.length > 0) {
-          sentenceSegments.push({
-            sentenceInfo: previousSentence,
-            segments: segments,
-          });
-        }
-        nodeIndex = nextNodeIndex;
-      }
-
-      // Set the buffer to the current (potentially remaining) sentence
-      previousSentence = currentSentence;
-    }
-
-    if (previousSentence) {
-      const {segments} = this.createSegmentsForSentence_(
-          previousSentence, nodeOffsets, nodeIndex);
-
+    const groupedSentences = groupSuperscriptsWithPreviousSentence(
+        sentences, joinedText, node => node.isSuperscript(),
+        node => node.getText());
+    for (const sentence of groupedSentences) {
+      const {segments, nextNodeIndex} = this.createSegmentsForSentence_(
+          sentence, joinedText.nodeOffsets, nodeIndex);
       if (segments.length > 0) {
         sentenceSegments.push({
-          sentenceInfo: previousSentence,
+          sentenceInfo: sentence,
           segments: segments,
         });
       }
+      nodeIndex = nextNodeIndex;
     }
-
     return sentenceSegments;
-  }
-
-  // Intl.Segmenter tends to group superscripts, particularly citations, with
-  // the succeeding sentence instead of the sentence. e.g.
-  // This is a fact.^[1] And this is another fact.
-  // is segmented as "This is a fact." and "[1] And this is another fact."
-  // Instead, during postprocessing with the semantic node information, regroup
-  // the superscripts with the preceding sentence.
-  // currentSentence represents the current sentence that contains superscripts
-  // and previousSentence represents the sentence that any superscripts in
-  // currentSentence should be merged back into.
-  // Returns null if the entire currentSentence was a superscript and merged
-  // into previousSentence. If not, returns the remaining part of
-  // currentSentence that wasn't merged.
-  private moveSuperscriptsToPrecedingSentence_(
-      nodes: OffsetByNode[], fullText: string, currentSentence: Sentence|null,
-      previousSentence: Sentence): Sentence|null {
-    assert(nodes.length > 0, 'attempting to merge superscript with no nodes');
-
-    // Find the first superscript node that has non-empty text.
-    let superscriptText = '';
-    for (const node of nodes) {
-      if (!node.node.isSuperscript()) {
-        break;
-      }
-      superscriptText = node.node.getText().trim();
-      if (superscriptText) {
-        break;
-      }
-    }
-
-    if (!superscriptText) {
-      return currentSentence;
-    }
-
-    let superscriptStartIndex: number =
-        currentSentence!.text.indexOf(superscriptText);
-    if (superscriptStartIndex === -1 ||
-        currentSentence!.text.substring(0, superscriptStartIndex).trim() !==
-            '') {
-      const superscriptIndexInBothSentences: number =
-          (previousSentence.text + currentSentence!.text)
-              .indexOf(superscriptText);
-      if (superscriptIndexInBothSentences <= 0) {
-        // This isn't a sentence that starts with a superscript, or there's
-        // text before the superscript that shouldn't be merged with the current
-        // block of superscript text.
-        return currentSentence;
-      }
-      superscriptStartIndex =
-          superscriptIndexInBothSentences - previousSentence.text.length;
-    }
-
-    // The sentence starts with a superscript. Merge it with the previous
-    // sentence.
-    const superscriptEndIndex = superscriptStartIndex + superscriptText.length;
-    if (superscriptEndIndex <= 0) {
-      return currentSentence;
-    }
-
-    // Update sentence buffer to contain the superscript.
-    const endOfSuperscriptInSentenceIndex =
-        currentSentence!.index + superscriptEndIndex;
-    previousSentence.text = fullText.substring(
-        previousSentence.index, endOfSuperscriptInSentenceIndex);
-
-    const remainder = currentSentence!.text.substring(superscriptEndIndex);
-
-    if (remainder.trim().length > 0) {
-      return {
-        text: remainder,
-        index: currentSentence!.index + superscriptEndIndex,
-      };
-    }
-
-    return null;
-  }
-
-  // Returns the list of ReadAloudNodes associated with the provided sentence.
-  // Nodes before `startNodeIndex` must end before the sentence starts.
-  private findNodesForSentence_(
-      sentence: Sentence, nodeOffsets: OffsetByNode[],
-      startNodeIndex: number): OffsetByNode[] {
-    const sentenceStart = sentence.index;
-    const sentenceEnd = sentence.index + sentence.text.length;
-    const nodes: OffsetByNode[] = [];
-    for (let i = startNodeIndex; i < nodeOffsets.length; i++) {
-      const offsetByNode = nodeOffsets[i]!;
-      const nodeLength = offsetByNode.node.getText().length;
-      const nodeEndOffset = offsetByNode.startOffset + nodeLength;
-      if (offsetByNode.startOffset >= sentenceEnd) {
-        break;
-      }
-      if (nodeEndOffset <= sentenceStart) {
-        continue;
-      }
-      nodes.push(offsetByNode);
-    }
-    return nodes;
   }
 
   resetModel() {
     this.resetState_();
   }
 
-
-  // Helper method to handle superscript merging
-  private maybeMergeSuperscripts_(
-      currentSentence: Sentence, nodeOffsets: OffsetByNode[], fullText: string,
-      previousSentence: Sentence, startNodeIndex: number): Sentence|null {
-    let finalSentence: Sentence|null = currentSentence;
-
-    while (finalSentence) {
-      const nodes = this.findNodesForSentence_(
-          finalSentence, nodeOffsets, startNodeIndex);
-      // If there are no nodes in the current sentence or the first node
-      // is not a superscript, no need to continue with postprocessing.
-      if (nodes.length === 0 || !nodes[0]!.node.isSuperscript()) {
-        break;
-      }
-
-      const nextSentence = this.moveSuperscriptsToPrecedingSentence_(
-          nodes, fullText, finalSentence, previousSentence);
-
-      // If the sentence returned is the same as the current working sentence,
-      // the superscripts were unable to be grouped.
-      if (nextSentence === finalSentence) {
-        break;
-      }
-
-      // A merge occurred. The next sentence is either the remainder or null.
-      finalSentence = nextSentence;
-    }
-
-    // Returns the unmerged part of the sentence or null
-    return finalSentence;
-  }
-
   // Creates a list of segments for a given sentence.
   private createSegmentsForSentence_(
       sentence: Sentence,
-      nodeOffsets: OffsetByNode[],
+      nodeOffsets: Array<OffsetByNode<ReadAloudNode>>,
       startNodeIndex: number,
       ): {segments: Segment[], nextNodeIndex: number} {
     const sentenceStart = sentence.index;

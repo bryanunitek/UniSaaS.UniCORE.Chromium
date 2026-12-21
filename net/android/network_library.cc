@@ -7,16 +7,15 @@
 #include <android/multinetwork.h>
 #include <dlfcn.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/android/android_info.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
@@ -28,12 +27,14 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/trace_event/trace_event.h"
 #include "base/types/expected.h"
 #include "net/base/cronet_buildflags.h"
 #include "net/base/features.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_handle.h"
 #include "net/dns/public/dns_protocol.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 #if BUILDFLAG(CRONET_FOR_AOSP_BUILD)
 #include <android/net/address_sorter.h>
@@ -46,13 +47,11 @@
 #include "net/net_jni_headers/AndroidNetworkLibrary_jni.h"
 #include "net/net_jni_headers/DnsStatus_jni.h"
 
-using base::android::AttachCurrentThread;
 using base::android::ConvertJavaStringToUTF8;
 using base::android::ConvertUTF8ToJavaString;
-using base::android::JavaArrayOfByteArrayToStringVector;
-using base::android::ScopedJavaLocalRef;
-using base::android::ToJavaArrayOfByteArray;
 using base::android::ToJavaByteArray;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace net::android {
 
@@ -65,13 +64,8 @@ BASE_FEATURE(kPropagateStrictEchMode,
 );
 
 std::vector<std::string> GetUserAddedRoots() {
-  std::vector<std::string> roots;
   JNIEnv* env = AttachCurrentThread();
-
-  ScopedJavaLocalRef<jobjectArray> roots_byte_array =
-      Java_AndroidNetworkLibrary_getUserAddedRoots(env);
-  JavaArrayOfByteArrayToStringVector(env, roots_byte_array, &roots);
-  return roots;
+  return Java_AndroidNetworkLibrary_getUserAddedRoots(env);
 }
 
 void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
@@ -83,10 +77,6 @@ void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
                          bool* is_issued_by_known_root,
                          std::vector<std::string>* verified_chain) {
   JNIEnv* env = AttachCurrentThread();
-
-  ScopedJavaLocalRef<jobjectArray> chain_byte_array =
-      ToJavaArrayOfByteArray(env, cert_chain);
-  DCHECK(!chain_byte_array.is_null());
 
   ScopedJavaLocalRef<jstring> auth_string =
       ConvertUTF8ToJavaString(env, auth_type);
@@ -113,11 +103,26 @@ void VerifyX509CertChain(const std::vector<std::string>& cert_chain,
 
   ScopedJavaLocalRef<jobject> result =
       Java_AndroidNetworkLibrary_verifyServerCertificates(
-          env, chain_byte_array, auth_string, host_string, ocsp_response_byte,
+          env, cert_chain, auth_string, host_string, ocsp_response_byte,
           sct_list_byte);
 
   ExtractCertVerifyResult(result, status, is_issued_by_known_root,
                           verified_chain);
+}
+
+std::optional<std::vector<uint8_t>> GetRequestedTrustAnchorIds(
+    std::string_view host) {
+  TRACE_EVENT0("net", "AndroidNetworkLibrary::GetRequestedTrustAnchorIds");
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jbyteArray> java_ids =
+      Java_AndroidNetworkLibrary_getRequestedTrustAnchorIds(env,
+                                                            std::string(host));
+  std::optional<std::vector<uint8_t>> ids;
+  if (!java_ids.is_null()) {
+    ids.emplace();
+    base::android::JavaByteArrayToByteVector(env, java_ids, &*ids);
+  }
+  return ids;
 }
 
 void AddTestRootCertificate(base::span<const uint8_t> cert) {
@@ -180,35 +185,31 @@ bool GetMimeTypeFromExtension(std::string_view extension, std::string* result) {
 
 std::string GetTelephonyNetworkOperator() {
   return base::android::ConvertJavaStringToUTF8(
-      Java_AndroidNetworkLibrary_getNetworkOperator(
-          base::android::AttachCurrentThread()));
+      Java_AndroidNetworkLibrary_getNetworkOperator(AttachCurrentThread()));
 }
 
 bool GetIsRoaming() {
-  return Java_AndroidNetworkLibrary_getIsRoaming(
-      base::android::AttachCurrentThread());
+  return Java_AndroidNetworkLibrary_getIsRoaming(AttachCurrentThread());
 }
 
 bool GetIsCaptivePortal() {
-  return Java_AndroidNetworkLibrary_getIsCaptivePortal(
-      base::android::AttachCurrentThread());
+  return Java_AndroidNetworkLibrary_getIsCaptivePortal(AttachCurrentThread());
 }
 
 std::string GetWifiSSID() {
   return base::android::ConvertJavaStringToUTF8(
-      Java_AndroidNetworkLibrary_getWifiSSID(
-          base::android::AttachCurrentThread()));
+      Java_AndroidNetworkLibrary_getWifiSSID(AttachCurrentThread()));
 }
 
 void SetWifiEnabledForTesting(bool enabled) {
-  Java_AndroidNetworkLibrary_setWifiEnabledForTesting(
-      base::android::AttachCurrentThread(), enabled);
+  Java_AndroidNetworkLibrary_setWifiEnabledForTesting(  // IN-TEST
+      AttachCurrentThread(), enabled);
 }
 
 std::optional<int32_t> GetWifiSignalLevel() {
   const int count_buckets = 5;
   int signal_strength = Java_AndroidNetworkLibrary_getWifiSignalLevel(
-      base::android::AttachCurrentThread(), count_buckets);
+      AttachCurrentThread(), count_buckets);
   if (signal_strength < 0)
     return std::nullopt;
   DCHECK_LE(0, signal_strength);
@@ -220,15 +221,14 @@ std::optional<int32_t> GetWifiSignalLevel() {
 namespace {
 
 bool GetDnsServersInternal(JNIEnv* env,
-                           const base::android::JavaRef<jobject>& dns_status,
+                           jni_zero::JavaRef<jobject> dns_status,
                            std::vector<IPEndPoint>* dns_servers,
                            bool* dns_over_tls_active,
                            std::string* dns_over_tls_hostname,
                            std::vector<std::string>* search_suffixes) {
   // Parse the DNS servers.
-  std::vector<std::vector<uint8_t>> dns_servers_data;
-  base::android::JavaArrayOfByteArrayToBytesVector(
-      env, Java_DnsStatus_getDnsServers(env, dns_status), &dns_servers_data);
+  std::vector<std::vector<uint8_t>> dns_servers_data =
+      Java_DnsStatus_getDnsServers(env, dns_status);
   for (const std::vector<uint8_t>& dns_address_data : dns_servers_data) {
     IPAddress dns_address(dns_address_data);
     IPEndPoint dns_server(dns_address, dns_protocol::kDefaultPort);
@@ -254,7 +254,7 @@ bool GetCurrentDnsServers(std::vector<IPEndPoint>* dns_servers,
                           bool* dns_over_tls_active,
                           std::string* dns_over_tls_hostname,
                           std::vector<std::string>* search_suffixes) {
-  if (!base::android::IsJavaAvailable()) {
+  if (jni_zero::GetVM() == nullptr) {
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
@@ -275,7 +275,7 @@ bool GetDnsServersForNetwork(std::vector<IPEndPoint>* dns_servers,
   DCHECK_GE(base::android::android_info::sdk_int(),
             base::android::android_info::SDK_VERSION_P);
 
-  if (!base::android::IsJavaAvailable()) {
+  if (jni_zero::GetVM() == nullptr) {
     return false;
   }
   JNIEnv* env = AttachCurrentThread();
@@ -288,7 +288,7 @@ bool GetDnsServersForNetwork(std::vector<IPEndPoint>* dns_servers,
 }
 
 bool ReportBadDefaultNetwork() {
-  if (!base::android::IsJavaAvailable()) {
+  if (jni_zero::GetVM() == nullptr) {
     return false;
   }
   return Java_AndroidNetworkLibrary_reportBadDefaultNetwork(

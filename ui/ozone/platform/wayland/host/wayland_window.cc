@@ -34,6 +34,7 @@
 #include "ui/events/event_utils.h"
 #include "ui/events/ozone/events_ozone.h"
 #include "ui/events/platform/platform_event_source.h"
+#include "ui/events/pointer_details.h"
 #include "ui/gfx/color_space.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
@@ -150,8 +151,7 @@ WaylandWindow::~WaylandWindow() {
     parent_window_->set_child_popup(nullptr);
   }
 
-  WaylandToplevelWindow* root =
-      GetRootParentWindow()->AsWaylandToplevelWindow();
+  WaylandWindow* root = GetRootParentWindow();
   base::WeakPtr<WaylandWindow> weak_root =
       root && root != this ? root->AsWeakPtr() : nullptr;
   const bool was_bubble_ancestor = weak_root && root->IsInBubbleAncestry(this);
@@ -453,6 +453,7 @@ bool WaylandWindow::StartDrag(
     const ui::OSExchangeData& data,
     int operations,
     mojom::DragEventSource source,
+    std::optional<PointerId> touch_id,
     gfx::NativeCursor cursor,
     bool can_grab_pointer,
     base::OnceClosure drag_started_callback,
@@ -550,6 +551,9 @@ void WaylandWindow::Hide() {
 void WaylandWindow::ClearInFlightRequestsSerial() {
   for (auto& request : in_flight_requests_) {
     request.serial = -1;
+  }
+  for (auto& [state, serial, force] : reentrant_requests_) {
+    serial = -1;
   }
 }
 
@@ -882,6 +886,24 @@ bool WaylandWindow::ShouldUpdateWindowShape() const {
   return false;
 }
 
+void WaylandWindow::SetOpaqueRegion(
+    std::optional<std::vector<gfx::Rect>> region_px) {
+  if (!ShouldUpdateWindowShape()) {
+    return;
+  }
+  opaque_region_px_ = region_px;
+  root_surface()->set_opaque_region(region_px);
+}
+
+void WaylandWindow::SetInputRegion(
+    std::optional<std::vector<gfx::Rect>> region_px) {
+  if (!ShouldUpdateWindowShape()) {
+    return;
+  }
+  input_region_px_ = region_px;
+  root_surface()->set_input_region(region_px);
+}
+
 bool WaylandWindow::CanDispatchEvent(const PlatformEvent& event) {
   return CanAcceptEvent(*event);
 }
@@ -929,11 +951,10 @@ uint32_t WaylandWindow::DispatchEvent(const PlatformEvent& native_event) {
 
   if (event->IsKeyEvent()) {
     auto* root = GetRootParentWindow();
-    if (auto* toplevel = root->AsWaylandToplevelWindow();
-        toplevel && toplevel->active_bubble()) {
+    if (auto* bubble = root->active_bubble()) {
       // Typically wl_keyboard.enter and leave are not called for
       // wl_subsurfaces, so route key events to the active subsurface bubble.
-      return toplevel->active_bubble()->DispatchEventToDelegate(event);
+      return bubble->DispatchEventToDelegate(event);
     }
     return root->DispatchEventToDelegate(event);
   }
@@ -1223,8 +1244,7 @@ WaylandWindow* WaylandWindow::GetTopMostChildWindow() {
 
 WaylandWindow* WaylandWindow::GetXdgParentWindow() {
   auto* xdg_parent_window = parent_window();
-  while (xdg_parent_window && !xdg_parent_window->AsWaylandToplevelWindow() &&
-         !xdg_parent_window->AsWaylandPopup()) {
+  while (xdg_parent_window && !xdg_parent_window->CanBeXdgPopupParent()) {
     xdg_parent_window = xdg_parent_window->parent_window();
   }
   return xdg_parent_window;
@@ -1246,6 +1266,36 @@ void WaylandWindow::HideChildPopups() {
   }
 }
 
+bool WaylandWindow::HideChildWindows() {
+  if (hiding_children_) {
+    return false;
+  }
+  auto weak_this = AsWeakPtr();
+  hiding_children_ = true;
+  SetActiveBubble(nullptr);
+  if (!weak_this) {
+    return false;
+  }
+  if (!GetXdgSurface()) {
+    hiding_children_ = false;
+    return false;
+  }
+  HideChildPopups();
+  if (!weak_this) {
+    return false;
+  }
+  if (!GetXdgSurface()) {
+    hiding_children_ = false;
+    return false;
+  }
+  set_child_popup(nullptr);
+  for (WaylandBubble* bubble : child_bubbles()) {
+    bubble->Hide();
+  }
+  hiding_children_ = false;
+  return true;
+}
+
 bool WaylandWindow::HasVisibleSecuritySurfaceBubble() const {
   return std::ranges::any_of(child_bubbles_, [](const WaylandBubble* bubble) {
     return bubble->is_security_surface() && bubble->IsVisible();
@@ -1258,14 +1308,163 @@ bool WaylandWindow::IsOpaqueWindow() const {
 
 bool WaylandWindow::IsActive() const {
   // Please read the comment where the IsActive method is declared.
-  return false;
+  return is_active_;
 }
 
 bool WaylandWindow::IsSuspended() const {
   return false;
 }
 
+void WaylandWindow::UpdateActivationState() {
+  // Popups and bubbles follow their root's activation. An orphaned one has
+  // itself as root while its parent is torn down, so skip it here.
+  if (!SupportsBubbleActivation()) {
+    return;
+  }
+
+  bool prev_is_active = is_active_;
+
+  // Determine active state from keyboard focus. If keyboard is unavailable,
+  // determine it from zwp_text_input_v3::{enter,leave}.
+  // If neither of those are available, use GetFallbackActivationState().
+  if (connection()->IsKeyboardAvailable()) {
+    auto* keyboard_focused_window =
+        connection()->window_manager()->GetCurrentKeyboardFocusedWindow();
+    is_active_ = keyboard_focused_window &&
+                 keyboard_focused_window->GetRootParentWindow() == this;
+  } else if (connection()->SupportsTextInputFocus()) {
+    // Note: Some compositors (sway, niri, cosmic etc.) may not send
+    // text-input-v3 enter/leave events if an IM framework is not
+    // installed/running. So text input focus cannot be used always instead of
+    // keyboard focus above. However, if there is no physical keyboard, there
+    // should be an IM framework to facilitate inputting text in some way, e.g.
+    // using a virtual keyboard, and so it should be okay to expect focus to be
+    // received from text-input in that case if text-input-v3 is available.
+    auto* text_input_focused_window =
+        connection()->window_manager()->GetCurrentTextInputFocusedWindow();
+    is_active_ = text_input_focused_window &&
+                 text_input_focused_window->GetRootParentWindow() == this;
+  } else {
+    is_active_ = GetFallbackActivationState();
+  }
+
+  if (prev_is_active != is_active_) {
+    ++bubble_activation_epoch_;
+    // `active_bubble_` is kept across OS deactivation, so that it rather than
+    // this window is reactivated when the window regains activation, e.g.
+    // after a file chooser opened from the bubble closes.
+    if (active_bubble_) {
+      if (!active_bubble_->shutting_down()) {
+        active_bubble_->delegate()->OnActivationChanged(is_active_);
+      }
+    } else {
+      delegate()->OnActivationChanged(is_active_);
+    }
+  }
+}
+
+bool WaylandWindow::CanBeXdgPopupParent() const {
+  return false;
+}
+
+struct xdg_surface* WaylandWindow::GetXdgSurface() const {
+  return nullptr;
+}
+
+void WaylandWindow::SetActiveBubble(WaylandBubble* new_bubble) {
+  if (!SupportsBubbleActivation()) {
+    return;
+  }
+  auto can_activate_bubble = [this] {
+    return !shutting_down() && !hiding_children_ && IsVisible();
+  };
+  // Like Aura activation, a bubble may become active within an unfocused
+  // root window (e.g. one shown before the compositor activates the root).
+  if (new_bubble) {
+    CHECK(new_bubble->activatable());
+    CHECK_EQ(new_bubble->GetRootParentWindow(), this);
+    if (!can_activate_bubble() || !new_bubble->IsVisible() ||
+        new_bubble->shutting_down()) {
+      return;
+    }
+  }
+  if (active_bubble_ == new_bubble) {
+    return;
+  }
+
+  const uint64_t epoch = ++bubble_activation_epoch_;
+  auto weak_this = AsWeakPtr();
+  base::WeakPtr<WaylandWindow> weak_new =
+      new_bubble ? new_bubble->AsWeakPtr() : nullptr;
+
+  if (WaylandBubble* prev = std::exchange(active_bubble_, nullptr)) {
+    if (!prev->shutting_down()) {
+      prev->delegate()->OnActivationChanged(false);
+    }
+  } else if (new_bubble) {
+    delegate()->OnActivationChanged(false);
+  }
+  if (!weak_this || bubble_activation_epoch_ != epoch ||
+      !can_activate_bubble()) {
+    return;
+  }
+
+  if (weak_new && new_bubble->IsVisible() && !new_bubble->shutting_down() &&
+      new_bubble->GetRootParentWindow() == this) {
+    active_bubble_ = new_bubble;
+    new_bubble->delegate()->OnActivationChanged(true);
+  } else if (IsActive()) {
+    delegate()->OnActivationChanged(true);
+  }
+}
+
+bool WaylandWindow::IsInBubbleAncestry(const WaylandWindow* window) const {
+  for (const WaylandWindow* cur = active_bubble_; cur;
+       cur = cur->parent_window()) {
+    if (cur == window) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool WaylandWindow::SupportsBubbleActivation() const {
+  return false;
+}
+
+bool WaylandWindow::GetFallbackActivationState() const {
+  return false;
+}
+
 void WaylandWindow::OnFrameCallbackOcclusionChanged() {}
+
+void WaylandWindow::OnSequencePoint(int64_t seq) {
+  if (!IsVisible()) {
+    return;
+  }
+
+  // `ProcessSequencePoint()` may call `OnStateUpdate()`, which may destroy
+  // `this`.
+  auto weak_this = AsWeakPtr();
+  ProcessSequencePoint(seq);
+  if (!weak_this) {
+    return;
+  }
+  MaybeApplyLatestStateRequest(/*force=*/false);
+}
+
+void WaylandWindow::UpdateWindowMask() {
+  std::vector<gfx::Rect> region{gfx::Rect({}, latched_state().size_px)};
+  root_surface()->set_opaque_region(
+      opaque_region_px_.has_value()
+          ? opaque_region_px_
+          : (IsOpaqueWindow() ? std::optional<std::vector<gfx::Rect>>(region)
+                              : std::nullopt));
+  if (ShouldUpdateWindowShape()) {
+    root_surface()->set_input_region(input_region_px_ ? input_region_px_
+                                                      : region);
+  }
+}
 
 WaylandBubble* WaylandWindow::AsWaylandBubble() {
   return nullptr;
@@ -1649,7 +1848,7 @@ void WaylandWindow::RequestState(PlatformWindowDelegate::State state,
   // raise xdg_wm_base.invalid_surface_state).
   if (state.window_state == PlatformWindowState::kNormal) {
     const gfx::Rect adjusted_bounds_dip =
-        AdjustBoundsToConstraintsDIP(state.bounds_dip);
+        AdjustBoundsToConstraintsDIP(state.bounds_dip, state.ui_scale);
     if (adjusted_bounds_dip.size() != state.bounds_dip.size()) {
       state.geometry_size_dip = BoundsSizeToGeometrySizeDIP(
           adjusted_bounds_dip.size(), state.window_state, state.ui_scale);
@@ -1673,22 +1872,22 @@ void WaylandWindow::RequestState(PlatformWindowDelegate::State state,
       .state = state, .serial = serial, .from_client = serial == -1};
   if (in_flight_requests_.empty()) {
     in_flight_requests_.push_back(req);
-  } else {
-    // Propagate largest serial number so far, if we have one, since we
-    // can have configure requests with no serial number (value -1).
-    req.serial = std::max(req.serial, in_flight_requests_.back().serial);
-
-    if (!in_flight_requests_.back().applied) {
-      // If the last request has not been applied yet, overwrite it since
-      // there's no point in requesting an old state.
-      in_flight_requests_.back() = req;
-    } else if (in_flight_requests_.back().state == req.state) {
-      // If we already asked for this configure state, we can send back a higher
-      // wayland serial for ack while needing a lower viz_seq.
-      in_flight_requests_.back().serial = req.serial;
-    } else {
-      in_flight_requests_.push_back(req);
+  } else if (!in_flight_requests_.back().applied) {
+    // Overwriting an unapplied request: preserve its configure serial if the
+    // replacement is client-initiated (serial == -1). Otherwise the newer
+    // server configure supersedes it regardless of numeric serial ordering.
+    if (req.serial == -1) {
+      req.serial = in_flight_requests_.back().serial;
     }
+    in_flight_requests_.back() = req;
+  } else if (in_flight_requests_.back().state == req.state) {
+    // The state is already applied; adopt the newer configure serial so it is
+    // acked when that frame latches.
+    if (req.serial != -1) {
+      in_flight_requests_.back().serial = req.serial;
+    }
+  } else {
+    in_flight_requests_.push_back(req);
   }
 
   MaybeApplyLatestStateRequest(force);
@@ -1724,24 +1923,32 @@ void WaylandWindow::ProcessSequencePoint(int64_t viz_seq) {
     return;
   }
 
-  if (UseTestConfigForPlatformWindows()) {
-    const auto end = std::next(iter);
-    for (auto i = in_flight_requests_.begin(); i != end; ++i) {
-      // We need to set `latest_latched_viz_seq_for_testing_` to the highest viz
-      // seq for all requests at or before the last request we latch.
+  // Find the latest configure serial among all requests latched by this
+  // sequence point, as later client-initiated requests have serial == -1.
+  int64_t serial_to_ack = -1;
+  const auto end = std::next(iter);
+  for (auto i = in_flight_requests_.begin(); i != end; ++i) {
+    if (i->serial != -1) {
+      serial_to_ack = i->serial;
+    }
+    if (UseTestConfigForPlatformWindows()) {
+      // Set `latest_latched_viz_seq_for_testing_` to the highest viz seq for
+      // all requests at or before the last request latched.
       latest_latched_viz_seq_for_testing_ =
           std::max(i->viz_seq, latest_latched_viz_seq_for_testing_);
     }
   }
 
   // Latch the latest state which was actually applied.
+  StateRequest latched_req = *iter;
+  latched_req.serial = serial_to_ack;
   auto weak_this = AsWeakPtr();
-  LatchStateRequest(*iter);
+  LatchStateRequest(latched_req);
   if (!weak_this) {
     return;
   }
 
-  in_flight_requests_.erase(in_flight_requests_.begin(), ++iter);
+  in_flight_requests_.erase(in_flight_requests_.begin(), end);
 
   // Now a new state is latched we may want to apply previously throttled
   // requests.
@@ -1779,7 +1986,8 @@ gfx::Rect WaylandWindow::AdjustBoundsToConstraintsPx(
 }
 
 gfx::Rect WaylandWindow::AdjustBoundsToConstraintsDIP(
-    const gfx::Rect& bounds_dip) {
+    const gfx::Rect& bounds_dip,
+    float ui_scale) {
   gfx::Rect adjusted_bounds_dip = bounds_dip;
   if (const auto min_size_dip = delegate_->GetMinimumSizeForWindow()) {
     if (min_size_dip->width() > 0 &&
@@ -1972,7 +2180,7 @@ void WaylandWindow::SetLatchImmediately(bool latch_immediately) {
 }
 
 void WaylandWindow::ActivateWithinToplevel() {
-  auto* root = GetRootParentWindow()->AsWaylandToplevelWindow();
+  auto* root = GetRootParentWindow();
   if (!root || (!root->IsActive() && !root->active_bubble())) {
     return;
   }

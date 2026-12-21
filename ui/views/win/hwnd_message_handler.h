@@ -214,9 +214,10 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
   // that no display was specified, so the current display may be used.
   virtual void SetFullscreen(bool fullscreen, int64_t target_display_id);
 
-  // Updates the aspect ratio of the window.
-  virtual void SetAspectRatio(float aspect_ratio,
-                              const gfx::Size& excluded_mar);
+  // Updates the aspect ratio of the window. Passing `std::nullopt` resets the
+  // aspect ratio constraint.
+  virtual void SetAspectRatio(std::optional<float> aspect_ratio,
+                              const gfx::Size& excluded_margin);
 
   // Updates the window style to reflect whether it can be resized or maximized.
   virtual void SizeConstraintsChanged();
@@ -302,7 +303,21 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
  private:
   friend class ::views::test::DesktopWindowTreeHostWinTestApi;
 
-  class ScopedMessageHandlingDepth;
+  class MoveLoopMouseWatcher;
+  class VIEWS_EXPORT ScopedMessageHandlingDepth {
+   public:
+    explicit ScopedMessageHandlingDepth(
+        base::WeakPtr<HWNDMessageHandler> handler);
+
+    ScopedMessageHandlingDepth(const ScopedMessageHandlingDepth&) = delete;
+    ScopedMessageHandlingDepth& operator=(const ScopedMessageHandlingDepth&) =
+        delete;
+
+    ~ScopedMessageHandlingDepth();
+
+   private:
+    base::WeakPtr<HWNDMessageHandler> handler_;
+  };
 
   using TouchIDs = std::set<DWORD>;
   enum class DwmFrameState { kOff, kOn };
@@ -337,6 +352,7 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
                              WPARAM w_param,
                              LPARAM l_param,
                              bool* handled) override;
+  bool ShouldPreventMouseActivate(unsigned int mouse_msg) const override;
   LRESULT HandleKeyboardMessage(unsigned int message,
                                 WPARAM w_param,
                                 LPARAM l_param,
@@ -479,7 +495,6 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
     CR_MESSAGE_HANDLER_EX(WM_NCUAHDRAWCAPTION, OnNCUAHDrawCaption)
     CR_MESSAGE_HANDLER_EX(WM_NCUAHDRAWFRAME, OnNCUAHDrawFrame)
 
-    // Win 8.1 and newer
     CR_MESSAGE_HANDLER_EX(WM_DPICHANGED, OnDpiChanged)
 
     // Non-atlcrack.h handlers
@@ -1001,6 +1016,10 @@ class VIEWS_EXPORT HWNDMessageHandler : public gfx::WindowImpl,
 
   // Populated if the cursor position is being mocked for testing purposes.
   std::optional<gfx::Point> mock_cursor_position_;
+
+  // Points to the active `MoveLoopMouseWatcher`'s mouse-up flag while inside
+  // `RunMoveLoop()`, cleared on unhook.
+  raw_ptr<bool> move_loop_got_mouse_up_ = nullptr;
 
   base::ScopedObservation<ui::InputMethod, ui::InputMethodObserver>
       observation_{this};

@@ -38,6 +38,7 @@ import org.chromium.ui.text.EmptyTextWatcher;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Coordinator for the NTP appearance chrome colors bottom sheet in the NTP customization. */
 @NullMarked
@@ -147,7 +148,7 @@ public class NtpChromeColorsCoordinator implements ThemeBottomSheetObserver {
         // Initializes the state of the color list recyclerview.
         int primaryColorIndex =
                 NtpThemeColorUtils.initColorsListAndFindPrimaryColorIndex(
-                        mContext, mChromeColorsList, currentColorInfo);
+                        mChromeColorsList, currentColorInfo);
         if (mNtpChromeColorsAdapter == null) {
             mNtpChromeColorsAdapter =
                     new NtpChromeColorsAdapter(
@@ -184,12 +185,11 @@ public class NtpChromeColorsCoordinator implements ThemeBottomSheetObserver {
         // Saves the current color again with the new setting, so that the setting is stored with
         // the color in native preferences and synced to other devices.
         configManager.onBackgroundDataChanged(
-                mContext,
                 new NtpBackgroundDataColor(
                         PlatformType.ANDROID, isChecked, colorData.getNtpThemeColorInfo()));
         // The color with and without daily refresh are different entries in the theme history. The
         // bottom sheet only saves to the history on close when the color changed, so save it here.
-        configManager.maybeSaveUserSelectedBackgroundTypeToSharedPreference(mContext);
+        configManager.maybeSaveUserSelectedBackgroundTypeToSharedPreference();
     }
 
     /**
@@ -199,9 +199,7 @@ public class NtpChromeColorsCoordinator implements ThemeBottomSheetObserver {
      */
     @VisibleForTesting
     void onItemClicked(NtpThemeColorInfo ntpThemeColorInfo) {
-        mDelegate.onNewColorSelected(
-                !NtpThemeColorUtils.isPrimaryColorMatched(
-                        mContext, mPrimaryColorInfo, ntpThemeColorInfo));
+        mDelegate.onNewColorSelected(!Objects.equals(mPrimaryColorInfo, ntpThemeColorInfo));
 
         NtpBackgroundDataBase backgroundData;
         if (ntpThemeColorInfo instanceof NtpThemeColorFromHexInfo colorFromHexInfo) {
@@ -215,8 +213,7 @@ public class NtpChromeColorsCoordinator implements ThemeBottomSheetObserver {
             mLastClickedColorInfo = ntpThemeColorInfo;
         }
 
-        NtpCustomizationConfigManager.getInstance()
-                .onBackgroundDataChanged(mContext, backgroundData);
+        NtpCustomizationConfigManager.getInstance().onBackgroundDataChanged(backgroundData);
 
         mOnChromeColorSelectedCallback.run();
     }
@@ -309,7 +306,7 @@ public class NtpChromeColorsCoordinator implements ThemeBottomSheetObserver {
 
         NtpThemeColorInfo colorInfo =
                 new NtpThemeColorFromHexInfo(
-                        mContext, mTypedBackgroundColor.intValue(), mTypedPrimaryColor.intValue());
+                        mTypedBackgroundColor.intValue(), mTypedPrimaryColor.intValue());
         onItemClicked(colorInfo);
     }
 

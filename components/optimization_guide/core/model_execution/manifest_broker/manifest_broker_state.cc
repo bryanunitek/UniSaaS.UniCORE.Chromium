@@ -4,9 +4,9 @@
 
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_broker_state.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -23,8 +23,8 @@
 #include "base/task/thread_pool.h"
 #include "base/trace_event/trace_event.h"
 #include "base/types/expected.h"
-#include "components/optimization_guide/core/model_execution/manifest_broker/manifest_solution_factory.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_validation.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/per_manifest_state.h"
 #include "components/optimization_guide/core/model_execution/on_device_features.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_access_controller.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_names.h"
@@ -79,15 +79,18 @@ ManifestBrokerState::ManifestBrokerState(
               base::Unretained(this)),
           base::BindRepeating(&ManifestBrokerState::AddDownloadProgressObserver,
                               base::Unretained(this)),
-          base::BindRepeating(&ManifestBrokerState::EnsureDiskSpaceEvaluated,
-                              base::Unretained(this))),
+          base::BindRepeating(&DiskSpaceStatus::EnsureEvaluated,
+                              base::Unretained(&disk_space_status_))),
       performance_classifier_(&local_state, service_client_.GetSafeRef()),
       manifest_monitor_(local_state, performance_classifier_, *delegate_),
       manifest_validator_(access_controller_, model_broker_impl_) {
   CHECK(is_model_enabled_);
-  service_client_.set_on_disconnect_fn(
+  service_disconnect_subscription_ = service_client_.AddOnDisconnectCallback(
       base::BindRepeating(&ManifestBrokerState::OnServiceDisconnected,
                           weak_ptr_factory_.GetWeakPtr()));
+  // Load persistent state from the ledger before registering the manifest
+  // callback, which can synchronously construct `ManifestAssetManager`.
+  ledger_.Load();
   manifest_monitor_.SetCallback(base::BindRepeating(
       &ManifestBrokerState::OnManifestUpdated, weak_ptr_factory_.GetWeakPtr()));
   base::UmaHistogramBoolean(
@@ -154,7 +157,7 @@ std::unique_ptr<OnDeviceSession> ManifestBrokerState::StartSession(
     if (unavailable_reason == mojom::ModelUnavailableReason::kUnknown ||
         unavailable_reason == mojom::ModelUnavailableReason::kTransientError) {
       EnsureInitialization(BrokerInit::TaskCallback());
-      EnsureDiskSpaceEvaluated(base::DoNothing());
+      disk_space_status_.EnsureEvaluated();
     }
     VLOG(1) << "Failed to create Session:" << reason;
     return nullptr;
@@ -200,8 +203,7 @@ OnDeviceModelEligibilityReason ManifestBrokerState::GetOnDeviceModelEligibility(
   //   asset_manager_->factory_->UpdateSolutions();
   // }
 
-  return model_broker_impl_.GetSolutionProvider(feature).solution().error_or(
-      OnDeviceModelEligibilityReason::kSuccess);
+  return model_broker_impl_.GetSolutionProvider(feature).eligibility();
 }
 
 void ManifestBrokerState::GetOnDeviceModelEligibilityAsync(
@@ -223,7 +225,7 @@ void ManifestBrokerState::GetOnDeviceModelEligibilityAsync(
     return;
   }
   PromoteInitialization();
-  EnsureDiskSpaceEvaluated(base::BindOnce(
+  disk_space_status_.EnsureEvaluated(base::BindOnce(
       [](base::WeakPtr<ManifestBrokerState> self,
          BrokerInit::TaskCallback callback) {
         if (self) {
@@ -252,13 +254,9 @@ void ManifestBrokerState::EnsureInitialization(
   }
 }
 
-void ManifestBrokerState::EnsureDiskSpaceEvaluated(base::OnceClosure callback) {
+void ManifestBrokerState::OnDiskSpaceEvaluated() {
   if (asset_manager_) {
-    asset_manager_->EnsureDiskSpaceEvaluated(std::move(callback));
-    return;
-  }
-  if (callback) {
-    std::move(callback).Run();
+    asset_manager_->OnDiskSpaceEvaluated();
   }
 }
 
@@ -288,11 +286,15 @@ void ManifestBrokerState::OnManifestUpdated(
 
   model_broker_impl_.SetFeatureConfigs(GetFeatureConfigs(*manifest));
 
+  // Make sure the ledger tracks all assets and current asset IDs before
+  // creating or updating the solution factory and asset manager.
+  ledger_.TrackAssets(*manifest);
+
   // Init will complete the first time we finish loading all available assets
   // for a manifest.
   const bool has_assets = manifest->HasAssets();
-  auto factory = std::make_unique<ManifestSolutionFactory>(
-      std::move(*manifest), model_broker_impl_, usage_tracker_, service_client_,
+  auto manifest_state = std::make_unique<PerManifestState>(
+      std::move(*manifest), usage_tracker_, model_broker_impl_, service_client_,
       access_controller_, performance_classifier_,
       base::BindOnce(&ManifestBrokerState::OnSolutionFactoryInit,
                      weak_ptr_factory_.GetWeakPtr(), has_assets),
@@ -300,11 +302,15 @@ void ManifestBrokerState::OnManifestUpdated(
           &ManifestBrokerState::NotifyObserversOfBrokerStateChange,
           weak_ptr_factory_.GetWeakPtr()));
   if (!asset_manager_) {
+    // Evaluate disk space before constructing `asset_manager_` so synchronous
+    // `GetFreeDiskSpace()` implementations populate freshness before
+    // `ManifestAssetManager::UpdateRegistrations()` runs in the constructor.
+    disk_space_status_.EnsureEvaluated();
     asset_manager_ = std::make_unique<ManifestAssetManager>(
-        *local_state_, usage_tracker_, *delegate_, component_update_service_,
-        model_observers_, std::move(factory));
+        *local_state_, usage_tracker_, ledger_, disk_space_status_, *delegate_,
+        component_update_service_, model_observers_, std::move(manifest_state));
   } else {
-    asset_manager_->UpdateSolutionFactory(std::move(factory));
+    asset_manager_->UpdateManifestState(std::move(manifest_state));
   }
   NotifyObserversOfBrokerStateChange();
 }
@@ -369,6 +375,8 @@ void ManifestBrokerState::OnServiceDisconnected(
               "ManifestBrokerState::OnServiceDisconnected", "reason", reason);
   switch (reason) {
     case on_device_model::ServiceDisconnectReason::kGpuBlocked:
+    case on_device_model::ServiceDisconnectReason::kGpuBlockedCpuAdapter:
+    case on_device_model::ServiceDisconnectReason::kGpuConfigError:
       access_controller_.OnGpuBlocked();
       if (asset_manager_) {
         asset_manager_->RefreshSolutions();
@@ -457,17 +465,12 @@ ManifestBrokerState::GetVisibleCapabilities() const {
   return models;
 }
 
-bool ManifestBrokerState::IsModelVisible(OnDeviceBaseModel base_model) const {
-  return std::ranges::contains(
-      GetVisibleCapabilities(), base_model,
-      [](const auto& entry) { return entry.first.base_model; });
-}
-
 void ManifestBrokerState::InstallCapability(OnDeviceBaseModel base_model) {
   EnsureInitialization(base::BindOnce(
       [](base::WeakPtr<ManifestBrokerState> self, OnDeviceBaseModel base_model,
          const on_device_model::Capabilities&) {
-        if (self && self->asset_manager_ && self->IsModelVisible(base_model)) {
+        if (self && self->asset_manager_ &&
+            self->GetModelStatus(base_model).has_value()) {
           self->asset_manager_->InstallCapability(base_model);
         }
       },
@@ -478,7 +481,8 @@ void ManifestBrokerState::UninstallCapability(OnDeviceBaseModel base_model) {
   EnsureInitialization(base::BindOnce(
       [](base::WeakPtr<ManifestBrokerState> self, OnDeviceBaseModel base_model,
          const on_device_model::Capabilities&) {
-        if (self && self->asset_manager_ && self->IsModelVisible(base_model)) {
+        if (self && self->asset_manager_ &&
+            self->GetModelStatus(base_model).has_value()) {
           self->asset_manager_->UninstallCapability(base_model);
         }
       },
@@ -515,9 +519,22 @@ void ManifestBrokerState::GetModels(ModelsCallback callback) {
       weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
 }
 
+std::optional<OnDeviceModelControl::ModelStatus>
+ManifestBrokerState::GetModelStatus(OnDeviceBaseModel base_model) const {
+  if (!broker_init_.is_complete()) {
+    return std::nullopt;
+  }
+  for (const auto& [model_info, _] : GetVisibleCapabilities()) {
+    if (model_info.base_model == base_model) {
+      return model_info.status;
+    }
+  }
+  return std::nullopt;
+}
+
 OnDeviceModelControl::ModelInstallState
 ManifestBrokerState::GetModelInstallState(OnDeviceBaseModel base_model) const {
-  return ManifestAssetManager::GetModelInstallState(*local_state_, base_model);
+  return AssetLedger::GetModelInstallState(*local_state_, base_model);
 }
 
 void ManifestBrokerState::AddObserver(

@@ -25,7 +25,6 @@
 #include "chrome/browser/ash/login/demo_mode/demo_mode_dimensions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/component_updater/component_installer_errors.h"
-#include "chrome/browser/component_updater/metadata_table_chromeos.h"
 #include "chrome/common/pref_names.h"
 #include "chromeos/ash/components/dbus/dbus_thread_manager.h"
 #include "chromeos/ash/components/dbus/image_loader/image_loader_client.h"
@@ -145,10 +144,6 @@ update_client::CrxInstaller::Result
 CrOSComponentInstallerPolicy::OnCustomInstall(
     const base::DictValue& manifest,
     const base::FilePath& install_dir) {
-  content::GetUIThreadTaskRunner({})->PostTask(
-      FROM_HERE, base::BindOnce(&CrOSComponentInstaller::EmitInstalledSignal,
-                                cros_component_installer_, GetName()));
-
   return update_client::CrxInstaller::Result(update_client::InstallError::NONE);
 }
 
@@ -286,20 +281,13 @@ GrowthCampaignsInstallerPolicy::GetInstallerAttributes() const {
 }
 
 CrOSComponentInstaller::CrOSComponentInstaller(
-    std::unique_ptr<MetadataTable> metadata_table,
     ComponentUpdateService* component_updater)
-    : metadata_table_(std::move(metadata_table)),
-      component_updater_(component_updater) {
+    : component_updater_(component_updater) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
 }
 
 CrOSComponentInstaller::~CrOSComponentInstaller() {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-}
-
-void CrOSComponentInstaller::SetDelegate(Delegate* delegate) {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  delegate_ = delegate;
 }
 
 void CrOSComponentInstaller::Load(const std::string& name,
@@ -333,9 +321,7 @@ bool CrOSComponentInstaller::Unload(const std::string& name) {
     return false;
   }
   const std::string id = GenerateId(config->sha2hash);
-  metadata_table_->DeleteComponentForCurrentUser(name);
-  return metadata_table_->HasComponentForAnyUser(name) ||
-         component_updater_->UnregisterComponent(id);
+  return component_updater_->UnregisterComponent(id);
 }
 
 void CrOSComponentInstaller::GetVersion(
@@ -393,13 +379,6 @@ base::FilePath CrOSComponentInstaller::GetCompatiblePath(
   const auto it = compatible_components_.find(name);
   return it == compatible_components_.end() ? base::FilePath()
                                             : it->second.path;
-}
-
-void CrOSComponentInstaller::EmitInstalledSignal(const std::string& component) {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  if (delegate_) {
-    delegate_->EmitInstalledSignal(component);
-  }
 }
 
 std::map<std::string, CrOSComponentInstaller::LoadInfo>&

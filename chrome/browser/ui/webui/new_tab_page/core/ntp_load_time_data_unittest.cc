@@ -26,6 +26,7 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "chrome/test/base/scoped_browser_locale.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/prefs/pref_service.h"
 #include "components/search/ntp_features.h"
@@ -35,6 +36,7 @@
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "components/variations/scoped_variations_ids_provider.h"
 #include "content/public/browser/web_contents.h"
+#include "google_apis/gaia/google_service_auth_error.h"
 #include "skia/ext/skia_utils_base.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -136,6 +138,7 @@ TEST_F(NtpLoadTimeDataTest, BuildLoadTimeDataExcludesDynamicEntries) {
   EXPECT_EQ(dict.FindStr("launchpadFeedbackUrl"), std::nullopt);
   EXPECT_EQ(dict.FindStr("userGivenName"), std::nullopt);
   EXPECT_EQ(dict.FindBool("widgetPlatformEnabled"), std::nullopt);
+  EXPECT_EQ(dict.FindBool("isSignedIn"), std::nullopt);
   EXPECT_EQ(dict.FindBool("focusModeEnabled"), std::nullopt);
   EXPECT_EQ(dict.FindBool("browseWidgetsDismissed"), std::nullopt);
   EXPECT_EQ(dict.FindString("backgroundColor"), nullptr);
@@ -146,6 +149,65 @@ TEST_F(NtpLoadTimeDataTest, BrowserPromosEnabledByDefault) {
   base::DictValue dict =
       ntp::BuildLoadTimeData(profile(), /*session_allows_drag_and_drop=*/false);
   EXPECT_EQ(dict.FindBool("browserPromosEnabled"), !BUILDFLAG(IS_ANDROID));
+}
+
+TEST_F(NtpLoadTimeDataTest, BuildNavigationLoadTimeDataSetsIsSignedIn) {
+  EXPECT_EQ(
+      ntp::BuildNavigationLoadTimeData(profile(), {}).FindBool("isSignedIn"),
+      false);
+
+  const AccountInfo account = identity_test_env()->MakePrimaryAccountAvailable(
+      "user@example.com", signin::ConsentLevel::kSignin);
+  EXPECT_EQ(
+      ntp::BuildNavigationLoadTimeData(profile(), {}).FindBool("isSignedIn"),
+      true);
+
+  // Sign-in paused / "Verify it's you" state should be treated as signed out.
+  identity_test_env()->UpdatePersistentErrorOfRefreshTokenForAccount(
+      account.GetAccountId(),
+      GoogleServiceAuthError::FromInvalidGaiaCredentialsReason(
+          GoogleServiceAuthError::InvalidGaiaCredentialsReason::
+              CREDENTIALS_REJECTED_BY_SERVER));
+  EXPECT_EQ(
+      ntp::BuildNavigationLoadTimeData(profile(), {}).FindBool("isSignedIn"),
+      false);
+}
+
+TEST_F(NtpLoadTimeDataTest,
+       SmallActionChipsEnabledDependsOnLocaleAndOverrides) {
+  for (const char* launched_locale : {"en-US", "en-GB"}) {
+    ScopedBrowserLocale locale(launched_locale);
+    base::DictValue dict = ntp::BuildLoadTimeData(
+        profile(), /*session_allows_drag_and_drop=*/false);
+    EXPECT_EQ(dict.FindBool("ntpSmallActionChipsEnabled"), true)
+        << launched_locale;
+  }
+
+  {
+    ScopedBrowserLocale locale("fr");
+    base::DictValue dict = ntp::BuildLoadTimeData(
+        profile(), /*session_allows_drag_and_drop=*/false);
+    EXPECT_EQ(dict.FindBool("ntpSmallActionChipsEnabled"), false);
+  }
+
+  {
+    ScopedBrowserLocale locale("fr");
+    base::test::ScopedFeatureList feature_list(
+        ntp_features::kNtpScaledActionChipsSmall);
+    base::DictValue dict = ntp::BuildLoadTimeData(
+        profile(), /*session_allows_drag_and_drop=*/false);
+    EXPECT_EQ(dict.FindBool("ntpSmallActionChipsEnabled"), true);
+  }
+
+  {
+    ScopedBrowserLocale locale("en-US");
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(
+        ntp_features::kNtpScaledActionChipsSmall);
+    base::DictValue dict = ntp::BuildLoadTimeData(
+        profile(), /*session_allows_drag_and_drop=*/false);
+    EXPECT_EQ(dict.FindBool("ntpSmallActionChipsEnabled"), false);
+  }
 }
 
 TEST_F(NtpLoadTimeDataTest, BuildNavigationLoadTimeData) {
@@ -278,6 +340,59 @@ TEST_F(NtpLoadTimeDataTest,
       ntp::BuildNavigationLoadTimeData(profile(), /*module_id_details=*/{});
   EXPECT_EQ(unmanaged_update.FindBool("widgetPlatformEnabled"), true);
   EXPECT_EQ(unmanaged_update.FindBool("focusModeEnabled"), true);
+}
+
+// Initializes ScopedFeatureList before ChromeRenderViewHostTestHarness starts
+// BrowserTaskEnvironment threads to avoid TSAN races.
+class Ntp1PFooterRedesignFeatureMixin {
+ protected:
+  Ntp1PFooterRedesignFeatureMixin(
+      const std::vector<base::test::FeatureRef>& enabled_features,
+      const std::vector<base::test::FeatureRef>& disabled_features) {
+    feature_list_.InitWithFeatures(enabled_features, disabled_features);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+class NtpLoadTimeData1PFooterRedesignEnabledTest
+    : private Ntp1PFooterRedesignFeatureMixin,
+      public NtpLoadTimeDataTest {
+ public:
+  NtpLoadTimeData1PFooterRedesignEnabledTest()
+      : Ntp1PFooterRedesignFeatureMixin(
+            {ntp_features::kNtpFooter, ntp_features::kNtp1PFooterRedesign},
+            {}) {}
+};
+
+class NtpLoadTimeData1PFooterRedesignNtpFooterDisabledTest
+    : private Ntp1PFooterRedesignFeatureMixin,
+      public NtpLoadTimeDataTest {
+ public:
+  NtpLoadTimeData1PFooterRedesignNtpFooterDisabledTest()
+      : Ntp1PFooterRedesignFeatureMixin({ntp_features::kNtp1PFooterRedesign},
+                                        {ntp_features::kNtpFooter}) {}
+};
+
+TEST_F(NtpLoadTimeDataTest, Ntp1PFooterRedesignDisabledByDefault) {
+  base::DictValue dict =
+      ntp::BuildLoadTimeData(profile(), /*session_allows_drag_and_drop=*/false);
+  EXPECT_EQ(dict.FindBool("ntp1PFooterRedesignEnabled"), false);
+}
+
+TEST_F(NtpLoadTimeData1PFooterRedesignEnabledTest,
+       Ntp1PFooterRedesignEnabledWhenBothFeaturesEnabled) {
+  base::DictValue dict =
+      ntp::BuildLoadTimeData(profile(), /*session_allows_drag_and_drop=*/false);
+  EXPECT_EQ(dict.FindBool("ntp1PFooterRedesignEnabled"), true);
+}
+
+TEST_F(NtpLoadTimeData1PFooterRedesignNtpFooterDisabledTest,
+       Ntp1PFooterRedesignDisabledWhenNtpFooterDisabled) {
+  base::DictValue dict =
+      ntp::BuildLoadTimeData(profile(), /*session_allows_drag_and_drop=*/false);
+  EXPECT_EQ(dict.FindBool("ntp1PFooterRedesignEnabled"), false);
 }
 
 TEST_F(NtpLoadTimeDataTest,
@@ -453,6 +568,80 @@ INSTANTIATE_TEST_SUITE_P(
         std::tuple<LaunchpadUrlParamConfig, LaunchpadUrlTestCase>>& info) {
       return std::string(std::get<0>(info.param).suite_label) + "_" +
              std::string(std::get<1>(info.param).name);
+    });
+
+struct WidgetPlatformRowHeightTestCase {
+  std::string_view name;
+  // std::nullopt disables `kNtpWidgetPlatform`; an empty string enables it
+  // without specifying the `row_height` param; a non-empty string passes that
+  // value as `row_height`.
+  std::optional<std::string_view> param_value;
+  int expected_height;
+};
+
+class WidgetPlatformRowHeightFeatureMixin {
+ protected:
+  explicit WidgetPlatformRowHeightFeatureMixin(
+      std::optional<std::string_view> param_value) {
+    if (!param_value.has_value()) {
+      feature_list_.InitAndDisableFeature(ntp_features::kNtpWidgetPlatform);
+    } else if (param_value->empty()) {
+      feature_list_.InitAndEnableFeature(ntp_features::kNtpWidgetPlatform);
+    } else {
+      feature_list_.InitAndEnableFeatureWithParameters(
+          ntp_features::kNtpWidgetPlatform,
+          {{ntp_features::kNtpWidgetPlatformRowHeightParam.name,
+            std::string(*param_value)}});
+    }
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+class NtpLoadTimeDataWidgetPlatformRowHeightTest
+    : public testing::WithParamInterface<WidgetPlatformRowHeightTestCase>,
+      private WidgetPlatformRowHeightFeatureMixin,
+      public NtpLoadTimeDataTest {
+ public:
+  NtpLoadTimeDataWidgetPlatformRowHeightTest()
+      : WidgetPlatformRowHeightFeatureMixin(GetParam().param_value) {}
+};
+
+TEST_P(NtpLoadTimeDataWidgetPlatformRowHeightTest,
+       SetsWidgetPlatformRowHeight) {
+  base::DictValue dict =
+      ntp::BuildLoadTimeData(profile(), /*session_allows_drag_and_drop=*/false);
+  EXPECT_EQ(dict.FindInt("widgetPlatformRowHeight"),
+            GetParam().expected_height);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    NtpLoadTimeDataWidgetPlatformRowHeightTest,
+    testing::Values(
+        WidgetPlatformRowHeightTestCase{
+            .name = "FeatureDisabled",
+            .param_value = std::nullopt,
+            .expected_height = 360,
+        },
+        WidgetPlatformRowHeightTestCase{
+            .name = "DefaultHeight",
+            .param_value = "",
+            .expected_height = 360,
+        },
+        WidgetPlatformRowHeightTestCase{
+            .name = "CustomHeight",
+            .param_value = "276",
+            .expected_height = 276,
+        },
+        WidgetPlatformRowHeightTestCase{
+            .name = "InvalidFallsBackToDefault",
+            .param_value = "invalid",
+            .expected_height = 360,
+        }),
+    [](const testing::TestParamInfo<WidgetPlatformRowHeightTestCase>& info) {
+      return std::string(info.param.name);
     });
 
 }  // namespace

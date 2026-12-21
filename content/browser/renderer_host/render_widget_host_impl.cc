@@ -36,6 +36,7 @@
 #include "base/metrics/histogram_macros.h"
 #include "base/observer_list.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/current_thread.h"
 #include "base/task/single_thread_task_runner.h"
@@ -413,14 +414,65 @@ bool ShouldProcessKeyEventForListeners(
   return false;
 }
 
-void DismissUnboundedSurfaceOnKeyDown(
+bool IsKeyDown(const input::NativeWebKeyboardEvent& key_event) {
+  return key_event.GetType() == WebInputEvent::Type::kRawKeyDown ||
+         key_event.GetType() == WebInputEvent::Type::kKeyDown;
+}
+
+bool IsEscapeKeyDown(const input::NativeWebKeyboardEvent& key_event) {
+  return key_event.windows_key_code == ui::VKEY_ESCAPE && IsKeyDown(key_event);
+}
+
+// Returns whether `host`'s root view has an active unbounded surface.
+bool HasActiveUnboundedSurface(RenderWidgetHostImpl& host) {
+  RenderWidgetHostViewBase* view = host.GetView();
+  RenderWidgetHostViewBase* root_view = view ? view->GetRootView() : nullptr;
+  return root_view &&
+         root_view->unbounded_surface_controller().HasActiveSurface();
+}
+
+// TODO(crbug.com/567606684): Mirrors Chrome's zoom accelerators in
+// chrome/browser/ui/accelerator_table.cc and
+// chrome/browser/ui/cocoa/accelerators_cocoa.mm (and IsZoomCommand() in
+// unbounded_surface_window_mac.mm). Delegate to the embedder instead of
+// duplicating zoom key bindings in content/ if non-Chrome embedders adopt
+// unbounded elements or if accelerators diverge.
+bool IsZoomShortcut(const input::NativeWebKeyboardEvent& key_event) {
+  const int modifiers = key_event.GetModifiers() &
+                        (WebInputEvent::kControlKey | WebInputEvent::kAltKey |
+                         WebInputEvent::kMetaKey);
+#if BUILDFLAG(IS_MAC)
+  constexpr int kPrimaryModifier = WebInputEvent::kMetaKey;
+#else
+  constexpr int kPrimaryModifier = WebInputEvent::kControlKey;
+#endif
+  if (modifiers != kPrimaryModifier) {
+    return false;
+  }
+  switch (key_event.windows_key_code) {
+    case ui::VKEY_OEM_MINUS:
+    case ui::VKEY_SUBTRACT:
+    case ui::VKEY_OEM_PLUS:
+    case ui::VKEY_ADD:
+    case ui::VKEY_0:
+    case ui::VKEY_NUMPAD0:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Dismisses the active unbounded surface of `host`'s root view, if any, for a
+// keydown. Returns true if a dismissal was requested.
+bool DismissUnboundedSurfaceOnKeyDown(
     base::WeakPtr<RenderWidgetHostImpl> host,
     const input::NativeWebKeyboardEvent& key_event) {
-  if (host && host->GetView() &&
-      (key_event.GetType() == WebInputEvent::Type::kRawKeyDown ||
-       key_event.GetType() == WebInputEvent::Type::kKeyDown)) {
-    host->GetView()->DismissUnboundedSurface();
+  if (!host || !IsKeyDown(key_event) || !HasActiveUnboundedSurface(*host) ||
+      IsZoomShortcut(key_event)) {
+    return false;
   }
+  host->GetView()->GetRootView()->unbounded_surface_controller().Dismiss();
+  return true;
 }
 
 gfx::Rect ClampPopupBounds(const gfx::Rect& bounds) {
@@ -943,7 +995,11 @@ bool RenderWidgetHostImpl::ShouldShowStaleContentOnEviction() {
 }
 
 void RenderWidgetHostImpl::ShutdownAndDestroyWidget(bool also_delete) {
+  base::WeakPtr<RenderWidgetHostImpl> weak_ptr = weak_factory_.GetWeakPtr();
   CancelKeyboardLock();
+  if (!weak_ptr) {
+    return;
+  }
   RejectPointerLockOrUnlockIfNecessary(
       blink::mojom::PointerLockResult::kElementDestroyed);
   Destroy(also_delete);
@@ -1009,7 +1065,7 @@ void RenderWidgetHostImpl::WasHidden() {
   if (view_) {
     // Synchronously tear down the floating window since a hidden widget will
     // not present a post-dismissal frame.
-    view_->DestroyUnboundedSurfaceForThisView();
+    view_->unbounded_surface_controller().DestroyForThisView();
   }
 
   if (view_) {
@@ -1699,8 +1755,9 @@ void RenderWidgetHostImpl::SetPageFocus(bool focused) {
 
   if (!focused && view_) {
     auto* root_view = view_->GetRootView();
-    if (root_view && root_view->HasActiveUnboundedSurface()) {
-      root_view->DismissUnboundedSurface();
+    if (root_view &&
+        root_view->unbounded_surface_controller().HasActiveSurface()) {
+      root_view->unbounded_surface_controller().Dismiss();
     }
   }
 }
@@ -1740,7 +1797,11 @@ void RenderWidgetHostImpl::SendPointerLockLost() {
 }
 
 void RenderWidgetHostImpl::ViewDestroyed() {
+  base::WeakPtr<RenderWidgetHostImpl> weak_ptr = weak_factory_.GetWeakPtr();
   CancelKeyboardLock();
+  if (!weak_ptr) {
+    return;
+  }
   RejectPointerLockOrUnlockIfNecessary(
       blink::mojom::PointerLockResult::kElementDestroyed);
 
@@ -1900,8 +1961,8 @@ void RenderWidgetHostImpl::ForwardMouseEventWithLatencyInfo(
   // its window bounds.
   if (mouse_event.GetType() == WebInputEvent::Type::kMouseDown && GetView()) {
     const gfx::PointF point = mouse_event.PositionInWidget();
-    GetView()->MaybeDismissUnboundedSurfaceForPoints(base::span_from_ref(point),
-                                                     /*is_touch=*/false);
+    GetView()->unbounded_surface_controller().MaybeDismissForPoints(
+        base::span_from_ref(point), /*is_touch=*/false);
   }
 
   // Protect against delegate handling possibly destroying `this`.
@@ -2049,21 +2110,6 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
       key_event.GetType() == WebKeyboardEvent::Type::kKeyDown;
   const auto weak_this = weak_factory_.GetWeakPtr();
 
-  // Dismiss any active unbounded surface when the Escape key is pressed.
-  if (GetView() && is_key_down &&
-      key_event.windows_key_code == ui::VKEY_ESCAPE) {
-    if (auto* root_view = GetView()->GetRootView()) {
-      if (root_view->HasActiveUnboundedSurface()) {
-        root_view->DismissUnboundedSurface();
-        if (weak_this) {
-          weak_this->StopAutoscrollOnKeyDown(is_key_down,
-                                             /*cancel_unlocked_fallback=*/true);
-        }
-        return;
-      }
-    }
-  }
-
   // First, let keypress listeners take a shot at handling the event.  If a
   // listener handles the event, it should not be propagated to the renderer.
   if (!process_blocked && KeyPressListenersHandleEvent(key_event)) {
@@ -2152,13 +2198,21 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
   // PreHandleKeyboardEvent() so browser pre-handling still runs while the
   // renderer process is blocked). Do not forward events that entered while the
   // process was blocked even if PreHandleKeyboardEvent() unblocked it
-  // re-entrantly, since pre-forwarding gates above were bypassed.
+  // re-entrantly, since pre-forwarding gates above were bypassed. The page
+  // can't consume an Escape keydown that isn't forwarded, so it dismisses any
+  // active unbounded surface right away.
   if (owner_delegate_ &&
       !owner_delegate_->MayRenderWidgetForwardKeyboardEvent(key_event)) {
+    if (IsEscapeKeyDown(key_event)) {
+      DismissUnboundedSurfaceOnKeyDown(weak_this, key_event);
+    }
     return;
   }
 
   if (process_blocked || IsIgnoringWebInputEvents(key_event)) {
+    if (IsEscapeKeyDown(key_event)) {
+      DismissUnboundedSurfaceOnKeyDown(weak_this, key_event);
+    }
     return;
   }
 
@@ -2184,6 +2238,17 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
   }
 
   {
+    // If the renderer hangs before it acks an Escape keydown,
+    // `RendererIsUnresponsive()` dismisses the active unbounded surface instead
+    // of `OnKeyboardEventAck()`. If it's already unresponsive, dismiss now
+    // rather than waiting for another hang monitor cycle.
+    if (IsEscapeKeyDown(key_event) && HasActiveUnboundedSurface(*this)) {
+      if (is_unresponsive_) {
+        GetView()->GetRootView()->unbounded_surface_controller().Dismiss();
+      } else {
+        unbounded_surface_escape_ack_pending_ = true;
+      }
+    }
     input::ScopedDispatchToRendererCallback dispatch_callback(
         GetRenderInputRouter()->GetDispatchToRendererCallback());
     input_router()->SendKeyboardEvent(
@@ -2646,9 +2711,11 @@ void RenderWidgetHostImpl::GetSnapshotFromBrowser(
 
 void RenderWidgetHostImpl::SelectionChanged(const std::u16string& text,
                                             uint32_t offset,
-                                            const gfx::Range& range) {
+                                            const gfx::Range& range,
+                                            bool set_by_script) {
   if (view_) {
-    view_->SelectionChanged(text, static_cast<size_t>(offset), range);
+    view_->SelectionChanged(text, static_cast<size_t>(offset), range,
+                            set_by_script);
   }
 }
 
@@ -3018,6 +3085,14 @@ void RenderWidgetHostImpl::RendererIsUnresponsive(
     base::RepeatingClosure restart_hang_monitor_timeout) {
   is_unresponsive_ = true;
 
+  // The renderer may never ack a pending Escape keydown, so dismiss the active
+  // unbounded surface now. `UnboundedSurfaceHostImpl` tears the surface down
+  // even if the renderer doesn't respond to the dismissal either.
+  if (std::exchange(unbounded_surface_escape_ack_pending_, false) &&
+      HasActiveUnboundedSurface(*this)) {
+    GetView()->GetRootView()->unbounded_surface_controller().Dismiss();
+  }
+
   base::UmaHistogramEnumeration("Renderer.Unresponsive.Reason", reason);
   if (IsHidden()) {
     base::UmaHistogramEnumeration("Renderer.Unresponsive.Reason.NotVisible",
@@ -3090,6 +3165,17 @@ void RenderWidgetHostImpl::OnKeyboardEventAck(
   bool processed =
       (blink::mojom::InputEventResultState::kConsumed == ack_result);
 
+  // Like a popover's light dismiss, an Escape keydown that the page didn't
+  // consume (e.g. with `preventDefault()`) dismisses any active unbounded
+  // surface, instead of reaching the delegate.
+  if (IsEscapeKeyDown(event.event)) {
+    unbounded_surface_escape_ack_pending_ = false;
+    if (!processed &&
+        DismissUnboundedSurfaceOnKeyDown(weak_this, event.event)) {
+      return;
+    }
+  }
+
   // We only send unprocessed key event upwards if we are not hidden and the
   // page is visible, because the user has moved away from us and no longer
   // expects any effect of this key event. The page visibility check covers a
@@ -3121,13 +3207,13 @@ void RenderWidgetHostImpl::SetPopupBounds(const gfx::Rect& bounds,
                                           SetPopupBoundsCallback callback) {
   // If the browser changes bounds, do not allow renderer changing bounds at the
   // same time until it acked the changes. Otherwise, if they simultaneously
-  // change bounds, browser's bounds can be clobbered.
-  if (view_ && !waiting_for_screen_rects_ack_) {
-    const gfx::Rect clamped_bounds = ClampPopupBounds(bounds);
-    gfx::Rect constrained_bounds =
-        delegate_ ? delegate_->ConstrainPopupBounds(clamped_bounds)
-                  : clamped_bounds;
-    view_->SetBounds(constrained_bounds);
+  // change bounds, browser's bounds can be clobbered. Also ignore bounds
+  // updates if the delegate is gone or before `Init()` has shown the popup.
+  if (delegate_ && view_ && !waiting_for_init_ &&
+      !waiting_for_screen_rects_ack_) {
+    // `SetPopupWidgetBounds()` may synchronously destroy `this` if the updated
+    // bounds are not permitted.
+    delegate_->SetPopupWidgetBounds(this, ClampPopupBounds(bounds));
   }
   std::move(callback).Run();
 }
@@ -3247,7 +3333,7 @@ void RenderWidgetHostImpl::NotifyObserversOfInputEventWithSource(
   }
 
   // This call includes non-dispatched events, see the header file comment.
-  AddExpectedUserActivationNotification(event);
+  MaybeAddExpectedUserActivationNotification(event);
 
   if (dispatched_to_renderer) {
     delegate_->DidReceiveInputEvent(this, event);
@@ -3344,7 +3430,10 @@ void RenderWidgetHostImpl::UpdateTooltipFromKeyboard(
     const std::u16string& tooltip_text,
     base::i18n::TextDirection text_direction_hint,
     const gfx::Rect& bounds) {
-  if (!GetView()) {
+  if (!GetView() ||
+      (!base::FeatureList::IsEnabled(features::kKeyboardAccessibleTooltip) &&
+       !base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kEnableExperimentalWebPlatformFeatures))) {
     return;
   }
 
@@ -3353,7 +3442,10 @@ void RenderWidgetHostImpl::UpdateTooltipFromKeyboard(
 }
 
 void RenderWidgetHostImpl::ClearKeyboardTriggeredTooltip() {
-  if (!GetView()) {
+  if (!GetView() ||
+      (!base::FeatureList::IsEnabled(features::kKeyboardAccessibleTooltip) &&
+       !base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kEnableExperimentalWebPlatformFeatures))) {
     return;
   }
 
@@ -3550,6 +3642,23 @@ void RenderWidgetHostImpl::StartDragging(
       filtered_data.file_system_files.push_back(file_system_file);
     }
   }
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // `fs/*` custom DataTransfer types are reserved for the ChromeOS Files app.
+  // Strip them unless the initiating frame's origin is allowed to use them.
+  if (!GetContentClient()->browser()->CanUseFileSystemCustomData(
+          source_rfh.GetLastCommittedOrigin())) {
+    std::erase_if(filtered_data.custom_data, [](const auto& kv) {
+      return base::StartsWith(kv.first, u"fs/",
+                              base::CompareCase::INSENSITIVE_ASCII);
+    });
+    std::erase_if(drag_data->items, [](const blink::mojom::DragItemPtr& item) {
+      return item->is_string() &&
+             base::StartsWith(item->get_string()->string_type, "fs/",
+                              base::CompareCase::INSENSITIVE_ASCII);
+    });
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
   if (frame_tree_) {
     bool intercepted = false;
@@ -4241,7 +4350,11 @@ void RenderWidgetHostImpl::RequestKeyboardLock(
 
 void RenderWidgetHostImpl::CancelKeyboardLock() {
   if (delegate_) {
+    base::WeakPtr<RenderWidgetHostImpl> weak_ptr = weak_factory_.GetWeakPtr();
     delegate_->CancelKeyboardLock(this);
+    if (!weak_ptr) {
+      return;
+    }
   }
 
   UnlockKeyboard();
@@ -5221,21 +5334,17 @@ bool RenderWidgetHostImpl::ExpectedUserActivationNotificationQueue::
   return available;
 }
 
-void RenderWidgetHostImpl::AddExpectedUserActivationNotification(
+void RenderWidgetHostImpl::MaybeAddExpectedUserActivationNotification(
     const blink::WebInputEvent& event) {
   if (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
       event.GetType() == blink::WebInputEvent::Type::kKeyDown ||
       event.GetType() == blink::WebInputEvent::Type::kRawKeyDown ||
       event.GetType() == blink::WebInputEvent::Type::kTouchStart) {
-    AddExpectedUserActivationNotificationInternal();
+    AddExpectedUserActivationNotification();
   }
 }
 
-void RenderWidgetHostImpl::AddExpectedUserActivationNotificationForTesting() {
-  AddExpectedUserActivationNotificationInternal();
-}
-
-void RenderWidgetHostImpl::AddExpectedUserActivationNotificationInternal() {
+void RenderWidgetHostImpl::AddExpectedUserActivationNotification() {
   if (!base::FeatureList::IsEnabled(
           blink::features::kTrustedUserActivationTriggers)) {
     return;
@@ -5247,7 +5356,7 @@ void RenderWidgetHostImpl::AddExpectedUserActivationNotificationInternal() {
     if (auto* creator_rfh =
             RenderFrameHostImpl::FromID(*popup_creator_frame_id_)) {
       if (auto* creator_rwh = creator_rfh->GetRenderWidgetHost()) {
-        creator_rwh->AddExpectedUserActivationNotificationInternal();
+        creator_rwh->AddExpectedUserActivationNotification();
       }
     }
     return;

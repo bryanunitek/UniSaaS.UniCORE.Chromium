@@ -88,6 +88,8 @@ class WPTAdapter:
     ):
         options, tests = parse_arguments(args)
         cls._ensure_value(options, 'wpt_only', True)
+        if options.product == 'headless_shell':
+            options.use_xvfb = False
         if options.use_upstream_wpt:
             cls._ensure_value(options, 'no_virtual_tests', True)
             cls._ensure_value(
@@ -244,6 +246,10 @@ class WPTAdapter:
                         self.port.results_directory(), 'wpt_screenshots.txt'
                     )
                 )
+            ]
+        if self.options.log_raw:
+            runner_options.log_raw = [
+                mozlog.commandline.log_file(self.options.log_raw)
             ]
 
         # Dump `*-{actual,expected}.png` screenshots for all failures like

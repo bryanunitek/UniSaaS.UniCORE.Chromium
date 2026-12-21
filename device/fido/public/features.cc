@@ -69,11 +69,6 @@ BASE_FEATURE(kWebAuthnWinApiCacheBindingFailures,
 BASE_FEATURE(kWebAuthnActorCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Not yet enabled by default.
-BASE_FEATURE(kWebAuthnICloudKeychainForActiveWithoutDrive,
-             "WebAuthenticationICloudKeychainForActiveWithoutDrive",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Not yet enabled by default.
 BASE_FEATURE(kWebAuthnICloudKeychainForInactiveWithoutDrive,
              "WebAuthenticationICloudKeychainForInactiveWithoutDrive",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -190,4 +185,22 @@ BASE_FEATURE(kWebAuthnOmitExtensionsInSilentGetAssertion,
 // `device/fido/large_blob_compression.h` for details.
 BASE_FEATURE(kWebAuthnLargeBlobRustCompression,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Not yet enabled by default.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_FEATURE(kWebAuthnGpmPasskeysP384Create, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch, enabled by default in M162. Remove in or after M165.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_FEATURE(kWebAuthnGpmPasskeysP384Assert, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Not yet enabled by default.
+BASE_FEATURE(kWebAuthnCredentialCleanUpAllowed,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Disabled by default in M162. Remove in or after M165. When removing this
+// flag, also remove the `allow_skipping_pin_touch` parameters/fields from
+// `AuthenticatorCommonImpl::Start{MakeCredential,GetAssertion}Request` and the
+// request handlers.
+BASE_FEATURE(kWebAuthnAllowSkippingPinTouch, base::FEATURE_DISABLED_BY_DEFAULT);
 }  // namespace device

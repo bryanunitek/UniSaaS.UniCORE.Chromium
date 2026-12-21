@@ -8,16 +8,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace zucchini {
+namespace zucchini::ztf {
 
-namespace ztf {
-
-typedef int16_t dim_t;
+using dim_t = int16_t;
 
 // A exclusive upper bound on number of lines and/or columns. Throughout the ZTF
 // code a dimension (dim) refers to a block of 1-3 digits which contain a line
 // or column number.
-enum : size_t { kMaxDimValue = 1000 };
+inline constexpr size_t kMaxDimValue = 1000;
 
 enum SignChar : uint8_t {
   kMinus = '-',
@@ -47,8 +45,6 @@ constexpr LineCol operator+(const LineCol& lhs, const DeltaLineCol& rhs) {
                  static_cast<dim_t>(lhs.col + rhs.col)};
 }
 
-}  // namespace ztf
-
-}  // namespace zucchini
+}  // namespace zucchini::ztf
 
 #endif  // COMPONENTS_ZUCCHINI_TYPE_ZTF_H_

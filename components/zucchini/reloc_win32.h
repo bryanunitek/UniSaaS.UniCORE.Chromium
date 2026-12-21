@@ -48,7 +48,7 @@ struct RelocUnitWin32 {
 // each reloc unit that lies strictly inside |[lo, hi)|.
 class RelocRvaReaderWin32 {
  public:
-  enum : ptrdiff_t { kRelocUnitSize = sizeof(uint16_t) };
+  static constexpr ptrdiff_t kRelocUnitSize = sizeof(uint16_t);
 
   // Parses |image| at |reloc_region| to find beginning offsets of each reloc
   // block. On success, writes the result to |reloc_block_offsets| and returns
@@ -64,7 +64,7 @@ class RelocRvaReaderWin32 {
                       const std::vector<offset_t>& reloc_block_offsets,
                       offset_t lo,
                       offset_t hi);
-  RelocRvaReaderWin32(RelocRvaReaderWin32&&);
+  RelocRvaReaderWin32(RelocRvaReaderWin32&&) noexcept;
   RelocRvaReaderWin32& operator=(RelocRvaReaderWin32&&) = delete;
   ~RelocRvaReaderWin32();
 

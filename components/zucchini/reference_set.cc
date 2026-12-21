@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <vector>
 
 #include "base/check_op.h"
 #include "components/zucchini/image_utils.h"
@@ -17,10 +18,7 @@ namespace {
 
 // Returns true if |refs| is sorted by location.
 bool IsReferenceListSorted(const std::vector<Reference>& refs) {
-  return std::is_sorted(refs.begin(), refs.end(),
-                        [](const Reference& a, const Reference& b) {
-                          return a.location < b.location;
-                        });
+  return std::ranges::is_sorted(refs, {}, &Reference::location);
 }
 
 }  // namespace
@@ -28,7 +26,7 @@ bool IsReferenceListSorted(const std::vector<Reference>& refs) {
 ReferenceSet::ReferenceSet(const ReferenceTypeTraits& traits,
                            const TargetPool& target_pool)
     : traits_(traits), target_pool_(target_pool) {}
-ReferenceSet::ReferenceSet(ReferenceSet&&) = default;
+ReferenceSet::ReferenceSet(ReferenceSet&&) noexcept = default;
 ReferenceSet::~ReferenceSet() = default;
 
 void ReferenceSet::InitReferences(ReferenceReader& ref_reader) {
@@ -47,10 +45,8 @@ void ReferenceSet::InitReferences(const std::vector<Reference>& refs) {
 }
 
 Reference ReferenceSet::at(offset_t offset) const {
-  auto pos = std::upper_bound(references_.begin(), references_.end(), offset,
-                              [](offset_t offset, const Reference& ref) {
-                                return offset < ref.location;
-                              });
+  auto pos =
+      std::ranges::upper_bound(references_, offset, {}, &Reference::location);
 
   DCHECK(pos != references_.begin());  // Iterators.
   --pos;

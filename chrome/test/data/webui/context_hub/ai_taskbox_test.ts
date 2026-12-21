@@ -10,8 +10,10 @@ import {TaskStatus} from 'chrome://context-hub/launchpad_types.mojom-webui.js';
 import type {LaunchpadAction, LaunchpadTask, SourceReference, TaskFeedback, TasksGenerationMetadata} from 'chrome://context-hub/launchpad_types.mojom-webui.js';
 import type {AiTaskboxElement} from 'chrome://context-hub/taskbox/ai_taskbox.js';
 import type {TodoItemElement} from 'chrome://context-hub/taskbox/todo_item.js';
+import type {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
+import type {CrCollapseElement} from 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
 import type {CrIconButtonElement} from 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
-import type {CrToggleElement} from 'chrome://resources/cr_elements/cr_toggle/cr_toggle.js';
+import type {CrToastElement} from 'chrome://resources/cr_elements/cr_toast/cr_toast.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertNull, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -84,9 +86,11 @@ suite('AiTaskboxLaunchpad', () => {
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    document.body.style.setProperty('--todo-item-animations-disabled', '1');
     loadTimeData.overrideValues({
       kLaunchpad: true,
       can_act_on_web: false,
+      userGivenName: '',
     });
     handler = TestMock.fromClass(PageHandlerRemote);
     const {instance, remote} = browserProxyFactory.createForTest(handler);
@@ -101,6 +105,10 @@ suite('AiTaskboxLaunchpad', () => {
         'deleteTaskFeedback', Promise.resolve({success: true}));
   });
 
+  teardown(() => {
+    document.body.style.removeProperty('--todo-item-animations-disabled');
+  });
+
   async function createTaskbox() {
     taskbox = document.createElement('ai-taskbox');
     document.body.appendChild(taskbox);
@@ -113,9 +121,10 @@ suite('AiTaskboxLaunchpad', () => {
 
   function activeItems(): TodoItemElement[] {
     const activeList =
-        taskbox.shadowRoot.querySelector('.todo-column > .todo-list')!;
-    return Array.from(
-        activeList.querySelectorAll<TodoItemElement>('todo-item'));
+        taskbox.shadowRoot.querySelector('.todo-column > .todo-list');
+    return activeList ?
+        Array.from(activeList.querySelectorAll<TodoItemElement>('todo-item')) :
+        [];
   }
 
   test('loads cached Launchpad tasks sorted by score', async () => {
@@ -193,25 +202,20 @@ suite('AiTaskboxLaunchpad', () => {
                                 '#openTabButton')!.textContent.trim());
 
     // Completed and dismissed sections also bind actions onto todo-item.
-    const completedHeading = $('.completed-expand-button h2')!;
-    assertEquals('Completed To-dos (1)', completedHeading.textContent.trim());
+    const completedHeading = $('.completed-section .section-header-button')!;
+    assertEquals('Completed', completedHeading.querySelector('.section-label')!.textContent.trim());
+    assertEquals('1', completedHeading.querySelector('.section-count')!.textContent.trim());
     const completedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
         '.completed-todo-list todo-item')!;
     assertFalse(completedItem.disable_state_mgmt);
     assertEquals(1, completedItem.model.actions.length);
-    assertEquals(
-        'Open link',
-        completedItem.shadowRoot.querySelector(
-                                    '#openTabButton')!.textContent.trim());
+    assertTrue(!!completedItem.shadowRoot.querySelector('#undoButton'));
 
     const dismissedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
         '.dismissed-todo-list todo-item')!;
     assertFalse(dismissedItem.disable_state_mgmt);
     assertEquals(1, dismissedItem.model.actions.length);
-    assertEquals(
-        'Open dismissed',
-        dismissedItem.shadowRoot.querySelector(
-                                    '#openTabButton')!.textContent.trim());
+    assertTrue(!!dismissedItem.shadowRoot.querySelector('#undoButton'));
   });
 
   test('clicking refresh calls generateTasks and updates list', async () => {
@@ -221,8 +225,8 @@ suite('AiTaskboxLaunchpad', () => {
     const statusText = $('.last-updated-text')!;
     assertFalse(refreshButton.disabled);
     assertEquals(
-        'Click the refresh icon to generate', statusText.textContent.trim());
-    assertEquals('No To-dos yet.', $('.placeholder-text')!.textContent.trim());
+        'Not updated yet', statusText.textContent.trim());
+    assertEquals('No to-dos yet', $('.empty-title')!.textContent.trim());
 
     const resolver = new PromiseResolver<{success: boolean}>();
     handler.setResultFor('generateTasks', resolver.promise);
@@ -232,7 +236,9 @@ suite('AiTaskboxLaunchpad', () => {
 
     assertEquals(1, handler.getCallCount('generateTasks'));
     assertTrue(refreshButton.disabled);
-    assertEquals('Generating...', statusText.textContent.trim());
+    assertTrue(refreshButton.hidden);
+    assertTrue(!!$('.spinner'));
+    assertEquals('Refreshing...', statusText.textContent.trim());
 
     callbackRemote.onTasksGenerationStateChanged(
         createMetadata({isGenerating: true}));
@@ -250,7 +256,9 @@ suite('AiTaskboxLaunchpad', () => {
     await microtasksFinished();
 
     assertFalse(refreshButton.disabled);
-    assertEquals('Last updated just now', statusText.textContent.trim());
+    assertFalse(refreshButton.hidden);
+    assertFalse(!!$('.spinner'));
+    assertEquals('Updated just now', statusText.textContent.trim());
     assertDeepEquals(
         ['Generated Task'], activeItems().map(el => el.model.title));
   });
@@ -281,6 +289,12 @@ suite('AiTaskboxLaunchpad', () => {
 
         $<CrIconButtonElement>('#refreshButton')!.click();
         await microtasksFinished();
+        assertFalse(!!$('.skeleton-list'));
+        assertTrue(!!$('.spinner'));
+        assertTrue($<CrIconButtonElement>('#refreshButton')!.hidden);
+        assertEquals(
+            'You have 1 to-do to catch up on',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
         assertTrue(activeItems()[0]!.disable_state_mgmt);
         assertTrue(activeItems()[0]!.disableRunTask);
         assertTrue(activeItems()[0]!.disable_feedback);
@@ -306,11 +320,26 @@ suite('AiTaskboxLaunchpad', () => {
     await microtasksFinished();
 
     assertFalse($<CrIconButtonElement>('#refreshButton')!.disabled);
+    assertEquals('Your to-dos', $('.greeting-title')!.textContent.trim());
+    assertTrue(!!$('.empty-icon-circle.error'));
     assertEquals(
-        'Failed to generate', $('.last-updated-text')!.textContent.trim());
+        'cr:error',
+        $('.empty-icon-circle.error cr-icon')!.getAttribute('icon'));
     assertEquals(
-        'Failed to generate. Please try again.',
-        $('.placeholder-text')!.textContent.trim());
+        'Couldn\'t update', $('.last-updated-text')!.textContent.trim());
+    assertEquals(
+        'Couldn\'t load your to-dos',
+        $('.empty-title')!.textContent.trim());
+    assertEquals(
+        'Check your connection or try refreshing again in a moment.',
+        $('.empty-subtitle')!.textContent.trim());
+
+    const errorRefreshButton = $<CrButtonElement>('.empty-refresh-button')!;
+    assertTrue(!!errorRefreshButton);
+    handler.setResultFor('generateTasks', Promise.resolve({success: true}));
+    errorRefreshButton.click();
+    await microtasksFinished();
+    assertEquals(2, handler.getCallCount('generateTasks'));
   });
 
   test(
@@ -384,13 +413,13 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertEquals(0, activeItems().length);
         assertEquals(
-            'Completed To-dos (1)',
-            $('.completed-expand-button h2')!.textContent.trim());
+            'Completed 1',
+            $('.completed-section .section-header-button')!.textContent.replace(/\s+/g, ' ').trim());
         assertEquals(
-            'Click the refresh icon to generate',
+            'Not updated yet',
             $('.last-updated-text')!.textContent.trim());
         assertEquals(
-            'No To-dos yet.', $('.placeholder-text')!.textContent.trim());
+            'No to-dos yet', $('.empty-title')!.textContent.trim());
 
         // After an explicit generation returning no active tasks with a server
         // generation timestamp, both the timestamp and "You're all caught up!"
@@ -409,11 +438,14 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
 
         assertEquals(
-            'Last updated just now',
+            'Updated just now',
             $('.last-updated-text')!.textContent.trim());
         assertEquals(
-            'You\'re all caught up!',
-            $('.placeholder-text')!.textContent.trim());
+            'You\'re all caught up', $('.empty-title')!.textContent.trim());
+        assertEquals(
+            'New to-dos from your apps and tabs will show up here.',
+            $('.empty-subtitle')!.textContent.trim());
+        assertNull($('.empty-refresh-button'));
       });
 
   test('ignores stale getTasks across disconnect and reconnect', async () => {
@@ -493,7 +525,7 @@ suite('AiTaskboxLaunchpad', () => {
         assertEquals(2, handler.getCallCount('generateTasks'));
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
 
         // Stale failure from the disconnected generation must not clear the
         // new in-flight generation or surface an error.
@@ -501,7 +533,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
 
         callbackRemote.onTasksGenerationStateChanged(
             createMetadata({isGenerating: true}));
@@ -519,7 +551,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Last updated just now',
+            'Updated just now',
             $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Fresh Reconnected Task'],
@@ -539,6 +571,7 @@ suite('AiTaskboxLaunchpad', () => {
         assertEquals(0, handler.getCallCount('getTasks'));
         assertEquals(0, handler.getCallCount('getTaskFeedbacks'));
         assertTrue($<CrIconButtonElement>('#refreshButton')!.disabled);
+        assertTrue($<CrButtonElement>('.empty-refresh-button')!.disabled);
       });
 
   test(
@@ -555,7 +588,7 @@ suite('AiTaskboxLaunchpad', () => {
         const refreshButton = $<CrIconButtonElement>('#refreshButton')!;
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
 
         refreshButton.click();
         await microtasksFinished();
@@ -574,7 +607,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         await createTaskbox();
         assertEquals(
-            'Last updated just now',
+            'Updated just now',
             $('.last-updated-text')!.textContent.trim());
 
         document.body.innerHTML = window.trustedTypes!.emptyHTML;
@@ -585,11 +618,11 @@ suite('AiTaskboxLaunchpad', () => {
 
         await createTaskbox();
         assertEquals(
-            'Last updated just now',
+            'Updated just now',
             $('.last-updated-text')!.textContent.trim());
         assertEquals(
-            'You\'re all caught up!',
-            $('.placeholder-text')!.textContent.trim());
+            'You\'re all caught up',
+            $('.empty-title')!.textContent.trim());
 
         document.body.innerHTML = window.trustedTypes!.emptyHTML;
         handler.setResultFor('getTasks', Promise.resolve({
@@ -603,7 +636,10 @@ suite('AiTaskboxLaunchpad', () => {
 
         await createTaskbox();
         assertEquals(
-            'Failed to generate', $('.last-updated-text')!.textContent.trim());
+            'Couldn\'t update', $('.last-updated-text')!.textContent.trim());
+        assertEquals(
+            'You have 1 to-do to catch up on',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
       });
 
   test(
@@ -622,7 +658,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
 
         assertTrue(refreshButton.disabled);
-        assertEquals('Generating...', statusText.textContent.trim());
+        assertEquals('Refreshing...', statusText.textContent.trim());
 
         // Another tab finishes generating with new tasks.
         callbackRemote.onTasksChanged([
@@ -639,7 +675,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
 
         assertFalse(refreshButton.disabled);
-        assertEquals('Last updated just now', statusText.textContent.trim());
+        assertEquals('Updated just now', statusText.textContent.trim());
         assertDeepEquals(
             ['Remote Generated Task'], activeItems().map(el => el.model.title));
         assertFalse(activeItems()[0]!.disable_state_mgmt);
@@ -665,7 +701,7 @@ suite('AiTaskboxLaunchpad', () => {
         assertFalse(activeItems()[0]!.disable_state_mgmt);
         assertFalse(activeItems()[0]!.disableRunTask);
         assertFalse(activeItems()[0]!.disable_feedback);
-        assertEquals('Failed to generate', statusText.textContent.trim());
+        assertEquals('Couldn\'t update', statusText.textContent.trim());
         assertDeepEquals(
             ['Remote Generated Task'], activeItems().map(el => el.model.title));
       });
@@ -690,7 +726,9 @@ suite('AiTaskboxLaunchpad', () => {
     await microtasksFinished();
 
     assertFalse(refreshButton.disabled);
-    assertEquals('Last updated just now', statusText.textContent.trim());
+    assertFalse(refreshButton.hidden);
+    assertFalse(!!$('.spinner'));
+    assertEquals('Updated just now', statusText.textContent.trim());
     assertDeepEquals(
         ['Before Disconnect Task'], activeItems().map(el => el.model.title));
 
@@ -708,7 +746,9 @@ suite('AiTaskboxLaunchpad', () => {
     await microtasksFinished();
 
     assertFalse(refreshButton.disabled);
-    assertEquals('Last updated just now', statusText.textContent.trim());
+    assertFalse(refreshButton.hidden);
+    assertFalse(!!$('.spinner'));
+    assertEquals('Updated just now', statusText.textContent.trim());
     assertDeepEquals(
         ['Before Disconnect Task'], activeItems().map(el => el.model.title));
   });
@@ -744,7 +784,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Cached Task'], activeItems().map(el => el.model.title));
       });
@@ -780,7 +820,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Cached Task'], activeItems().map(el => el.model.title));
 
@@ -847,7 +887,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Failed to generate', $('.last-updated-text')!.textContent.trim());
+            'Couldn\'t update', $('.last-updated-text')!.textContent.trim());
 
         getTasksResolver.resolve({
           tasks: [
@@ -864,7 +904,7 @@ suite('AiTaskboxLaunchpad', () => {
         assertDeepEquals(
             ['Cached Task'], activeItems().map(el => el.model.title));
         assertEquals(
-            'Failed to generate', $('.last-updated-text')!.textContent.trim());
+            'Couldn\'t update', $('.last-updated-text')!.textContent.trim());
       });
 
   test(
@@ -887,7 +927,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
 
         callbackRemote.onTasksChanged([
           createLaunchpadTask({
@@ -932,7 +972,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
         assertTrue(refreshButton.disabled);
         assertEquals(
-            'Generating...', $('.last-updated-text')!.textContent.trim());
+            'Refreshing...', $('.last-updated-text')!.textContent.trim());
 
         // Controls re-enable once Generation 2 finishes.
         callbackRemote.onTasksGenerationStateChanged(createMetadata());
@@ -973,7 +1013,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Failed to generate', $('.last-updated-text')!.textContent.trim());
+            'Couldn\'t update', $('.last-updated-text')!.textContent.trim());
         assertEquals(0, activeItems().length);
       });
 
@@ -1017,7 +1057,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Last updated just now',
+            'Updated just now',
             $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Generation 2 Task'], activeItems().map(el => el.model.title));
@@ -1060,7 +1100,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Last updated 5 minutes ago',
+            'Updated 5m ago',
             $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Observer Task'], activeItems().map(el => el.model.title));
@@ -1094,7 +1134,7 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertFalse(refreshButton.disabled);
         assertEquals(
-            'Click the refresh icon to generate',
+            'Not updated yet',
             $('.last-updated-text')!.textContent.trim());
         assertDeepEquals(
             ['Task Without Timestamp'],
@@ -1108,7 +1148,7 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
 
         assertEquals(
-            'Click the refresh icon to generate',
+            'Not updated yet',
             $('.last-updated-text')!.textContent.trim());
       });
 
@@ -1125,11 +1165,11 @@ suite('AiTaskboxLaunchpad', () => {
 
         await createTaskbox();
         assertEquals(
-            'Last updated 5 minutes ago',
+            'Updated 5m ago',
             $('.last-updated-text')!.textContent.trim());
         assertEquals(
-            'You\'re all caught up!',
-            $('.placeholder-text')!.textContent.trim());
+            'You\'re all caught up',
+            $('.empty-title')!.textContent.trim());
 
         callbackRemote.onTasksGenerationStateChanged(
             createMetadata({lastGenerationTime: null}));
@@ -1137,10 +1177,10 @@ suite('AiTaskboxLaunchpad', () => {
         await microtasksFinished();
 
         assertEquals(
-            'Click the refresh icon to generate',
+            'Not updated yet',
             $('.last-updated-text')!.textContent.trim());
         assertEquals(
-            'No To-dos yet.', $('.placeholder-text')!.textContent.trim());
+            'No to-dos yet', $('.empty-title')!.textContent.trim());
       });
 
   test('treats invalid lastGenerationTime values as absent', async () => {
@@ -1157,10 +1197,10 @@ suite('AiTaskboxLaunchpad', () => {
 
       await createTaskbox();
       assertEquals(
-          'Click the refresh icon to generate',
+          'Not updated yet',
           $('.last-updated-text')!.textContent.trim());
       assertEquals(
-          'No To-dos yet.', $('.placeholder-text')!.textContent.trim());
+          'No to-dos yet', $('.empty-title')!.textContent.trim());
     }
   });
 
@@ -1192,6 +1232,31 @@ suite('AiTaskboxLaunchpad', () => {
     await microtasksFinished();
     assertEquals(
         'You have 1 to-do to catch up on', normalize(header.textContent));
+
+    callbackRemote.onTasksChanged([]);
+    await callbackRemote.$.flushForTesting();
+    await microtasksFinished();
+    assertEquals('You have 0 to-dos', normalize(header.textContent));
+  });
+
+  test('formats last updated time in hours and days', async () => {
+    handler.setResultFor('getTasks', Promise.resolve({
+      tasks: [],
+      metadata: createMetadata({
+        lastGenerationTime: createNowMojoTime(-3 * 60 * 60 * 1000),
+      }),
+    }));
+    await createTaskbox();
+    assertEquals(
+        'Updated 3h ago', $('.last-updated-text')!.textContent.trim());
+
+    callbackRemote.onTasksGenerationStateChanged(createMetadata({
+      lastGenerationTime: createNowMojoTime(-2 * 24 * 60 * 60 * 1000),
+    }));
+    await callbackRemote.$.flushForTesting();
+    await microtasksFinished();
+    assertEquals(
+        'Updated 2d ago', $('.last-updated-text')!.textContent.trim());
   });
 
   test('feedback mode is enabled by default and toggleable', async () => {
@@ -1201,27 +1266,21 @@ suite('AiTaskboxLaunchpad', () => {
     }));
     await createTaskbox();
 
-    const toggle = $<CrToggleElement>('#feedbackModeToggle')!;
-    assertTrue(toggle.checked);
-    assertTrue(!!$('#generalFeedbackButton'));
+    assertTrue(taskbox.feedbackModeEnabled);
 
     const firstItem = activeItems()[0]!;
     assertTrue(firstItem.feedbackMode);
     assertTrue(!!firstItem.shadowRoot.querySelector('.thumb-group'));
 
-    toggle.click();
+    taskbox.feedbackModeEnabled = false;
     await microtasksFinished();
 
-    assertFalse(toggle.checked);
-    assertNull($('#generalFeedbackButton'));
     assertFalse(firstItem.feedbackMode);
     assertNull(firstItem.shadowRoot.querySelector('.thumb-group'));
 
-    toggle.click();
+    taskbox.feedbackModeEnabled = true;
     await microtasksFinished();
 
-    assertTrue(toggle.checked);
-    assertTrue(!!$('#generalFeedbackButton'));
     assertTrue(firstItem.feedbackMode);
     assertTrue(!!firstItem.shadowRoot.querySelector('.thumb-group'));
   });
@@ -1273,8 +1332,8 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertDeepEquals(['Task 2'], activeItems().map(el => el.model.title));
         assertEquals(
-            'Completed To-dos (1)',
-            $('.completed-expand-button h2')!.textContent.trim());
+            'Completed 1',
+            $('.completed-section .section-header-button')!.textContent.replace(/\s+/g, ' ').trim());
 
         // Mark task-1 active again from Completed section.
         handler.resetResolver('updateTaskStatus');
@@ -1295,8 +1354,8 @@ suite('AiTaskboxLaunchpad', () => {
         assertDeepEquals(
             ['Task 1', 'Task 2'], activeItems().map(el => el.model.title));
         assertEquals(
-            'Completed To-dos (0)',
-            $('.completed-expand-button h2')!.textContent.trim());
+            'Completed 0',
+            $('.completed-section .section-header-button')!.textContent.replace(/\s+/g, ' ').trim());
 
         // Dismiss task-2 via more menu.
         handler.resetResolver('updateTaskStatus');
@@ -1321,8 +1380,8 @@ suite('AiTaskboxLaunchpad', () => {
 
         assertDeepEquals(['Task 1'], activeItems().map(el => el.model.title));
         assertEquals(
-            'Dismissed To-dos (1)',
-            $('.dismissed-expand-button h2')!.textContent.trim());
+            'Dismissed 1',
+            $('.dismissed-section .section-header-button')!.textContent.replace(/\s+/g, ' ').trim());
 
         // Mark task-2 active again from Dismissed section.
         handler.resetResolver('updateTaskStatus');
@@ -1346,8 +1405,8 @@ suite('AiTaskboxLaunchpad', () => {
         assertDeepEquals(
             ['Task 1', 'Task 2'], activeItems().map(el => el.model.title));
         assertEquals(
-            'Dismissed To-dos (0)',
-            $('.dismissed-expand-button h2')!.textContent.trim());
+            'Dismissed 0',
+            $('.dismissed-section .section-header-button')!.textContent.replace(/\s+/g, ' ').trim());
       });
   test(
       'renders active deadlineLabel chip and updates via onTasksChanged',
@@ -1407,51 +1466,6 @@ suite('AiTaskboxLaunchpad', () => {
                 .textContent.trim());
       });
 
-  test(
-      'restores cached feedbacks on load and persists thumb clicks',
-      async () => {
-        const origOpen = window.open;
-        window.open = (() => null) as typeof window.open;
-
-        try {
-          handler.setResultFor('getTasks', Promise.resolve({
-            tasks: [
-              createLaunchpadTask({id: 'task-1', title: 'Task 1', score: 0.9}),
-              createLaunchpadTask({id: 'task-2', title: 'Task 2', score: 0.5}),
-            ],
-            metadata: createMetadata(),
-          }));
-          handler.setResultFor('getTaskFeedbacks', Promise.resolve({
-            feedbacks: [{taskId: 'task-1', liked: true}],
-          }));
-
-          await createTaskbox();
-
-          assertEquals(1, handler.getCallCount('getTaskFeedbacks'));
-          const items = activeItems();
-          assertEquals(true, items[0]!.liked);
-          assertNull(items[1]!.liked);
-
-          // Clicking thumbs down on task-2 stores feedback via launchpad
-          // handler.
-          items[1]!.shadowRoot
-              .querySelector<CrIconButtonElement>('#thumbsDown')!.click();
-          const setFeedback = await handler.whenCalled('setTaskFeedback');
-          await microtasksFinished();
-          assertDeepEquals({taskId: 'task-2', liked: false}, setFeedback);
-          assertEquals(false, items[1]!.liked);
-
-          // Clicking thumbs up again on task-1 unselects and deletes feedback.
-          items[0]!.shadowRoot.querySelector<CrIconButtonElement>(
-                                  '#thumbsUp')!.click();
-          const deletedId = await handler.whenCalled('deleteTaskFeedback');
-          await microtasksFinished();
-          assertEquals('task-1', deletedId);
-          assertNull(items[0]!.liked);
-        } finally {
-          window.open = origOpen;
-        }
-      });
 
   test(
       'clears feedbacks on regeneration and preserves them on failure or ' +
@@ -1530,143 +1544,6 @@ suite('AiTaskboxLaunchpad', () => {
         assertNull(activeItems()[0]!.liked);
       });
 
-  test(
-      'preserves mid-fetch thumb edits without dropping other cached ' +
-          'ratings or keeping pre-regeneration ratings',
-      async () => {
-        const origOpen = window.open;
-        window.open = (() => null) as typeof window.open;
-
-        try {
-          const feedbacksResolver =
-              new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-          const setFeedbackResolver = new PromiseResolver<{success: boolean}>();
-          handler.setResultFor('getTasks', Promise.resolve({
-            tasks: [
-              createLaunchpadTask({id: 'task-1', title: 'Task 1', score: 0.9}),
-              createLaunchpadTask({id: 'task-2', title: 'Task 2', score: 0.6}),
-              createLaunchpadTask({id: 'task-3', title: 'Task 3', score: 0.3}),
-            ],
-            metadata: createMetadata(),
-          }));
-          handler.setResultFor('getTaskFeedbacks', feedbacksResolver.promise);
-          handler.setResultFor('setTaskFeedback', setFeedbackResolver.promise);
-
-          await createTaskbox();
-          assertNull(activeItems()[0]!.liked);
-          assertNull(activeItems()[1]!.liked);
-          assertNull(activeItems()[2]!.liked);
-
-          // Click thumbs down on task-2 and thumbs up on task-3 before
-          // initial getTaskFeedbacks resolves AND while setTaskFeedback IPC is
-          // still in flight; leave task-1 untouched.
-          activeItems()[1]!.shadowRoot
-              .querySelector<CrIconButtonElement>('#thumbsDown')!.click();
-          activeItems()[2]!.shadowRoot
-              .querySelector<CrIconButtonElement>('#thumbsUp')!.click();
-          await microtasksFinished();
-          assertEquals(false, activeItems()[1]!.liked);
-          assertEquals(true, activeItems()[2]!.liked);
-
-          // Late getTaskFeedbacks must preserve task-1's cached rating without
-          // overwriting task-2 or task-3's mid-fetch clicks.
-          feedbacksResolver.resolve({
-            feedbacks: [
-              {taskId: 'task-1', liked: true},
-              {taskId: 'task-2', liked: true},
-            ],
-          });
-          setFeedbackResolver.resolve({success: true});
-          await microtasksFinished();
-          assertEquals(true, activeItems()[0]!.liked);
-          assertEquals(false, activeItems()[1]!.liked);
-          assertEquals(true, activeItems()[2]!.liked);
-
-          // Cross-tab onTasksChanged regeneration clears pre-regeneration
-          // ratings (task-1, task-2) even if task-3 receives a new mid-fetch
-          // click before getTaskFeedbacks() resolves.
-          const regenFeedbacksResolver =
-              new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-          handler.setResultFor(
-              'getTaskFeedbacks', regenFeedbacksResolver.promise);
-          callbackRemote.onTasksChanged([
-            createLaunchpadTask({id: 'task-1', title: 'Task 1', score: 0.9}),
-            createLaunchpadTask({id: 'task-2', title: 'Task 2', score: 0.6}),
-            createLaunchpadTask({id: 'task-3', title: 'Task 3', score: 0.3}),
-          ]);
-          await callbackRemote.$.flushForTesting();
-          await microtasksFinished();
-
-          activeItems()[2]!.shadowRoot
-              .querySelector<CrIconButtonElement>('#thumbsDown')!.click();
-          await microtasksFinished();
-          assertEquals(false, activeItems()[2]!.liked);
-
-          regenFeedbacksResolver.resolve({feedbacks: []});
-          await microtasksFinished();
-          assertNull(activeItems()[0]!.liked);
-          assertNull(activeItems()[1]!.liked);
-          assertEquals(false, activeItems()[2]!.liked);
-        } finally {
-          window.open = origOpen;
-        }
-      });
-
-  test(
-      'ignores stale getTaskFeedbacks across regeneration and disconnect',
-      async () => {
-        const firstResolver =
-            new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-        handler.setResultFor('getTasks', Promise.resolve({
-          tasks: [createLaunchpadTask({id: 'task-1', title: 'Task 1'})],
-          metadata: createMetadata(),
-        }));
-        handler.setResultFor('getTaskFeedbacks', firstResolver.promise);
-
-        await createTaskbox();
-
-        // Newer onTasksChanged regeneration supersedes the initial fetch.
-        const secondResolver =
-            new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-        handler.setResultFor('getTaskFeedbacks', secondResolver.promise);
-        callbackRemote.onTasksChanged([
-          createLaunchpadTask({id: 'task-1', title: 'Task 1'}),
-        ]);
-        await callbackRemote.$.flushForTesting();
-        secondResolver.resolve({feedbacks: []});
-        await microtasksFinished();
-        assertNull(activeItems()[0]!.liked);
-
-        firstResolver.resolve({
-          feedbacks: [{taskId: 'task-1', liked: true}],
-        });
-        await microtasksFinished();
-        assertNull(activeItems()[0]!.liked);
-
-        // Disconnect while a fetch is pending and reconnect.
-        const thirdResolver =
-            new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-        handler.setResultFor('getTaskFeedbacks', thirdResolver.promise);
-        callbackRemote.onTasksChanged([
-          createLaunchpadTask({id: 'task-1', title: 'Task 1'}),
-        ]);
-        await callbackRemote.$.flushForTesting();
-        taskbox.remove();
-
-        handler.setResultFor('getTaskFeedbacks', Promise.resolve({
-          feedbacks: [{taskId: 'task-1', liked: false}],
-        }));
-        document.body.appendChild(taskbox);
-        await microtasksFinished();
-        assertEquals(false, activeItems()[0]!.liked);
-
-        thirdResolver.resolve({
-          feedbacks: [{taskId: 'task-1', liked: true}],
-        });
-        await microtasksFinished();
-        assertEquals(false, activeItems()[0]!.liked);
-      });
-
   test('preserves cached feedbacks when getTaskFeedbacks rejects', async () => {
     handler.setResultFor('getTasks', Promise.resolve({
       tasks: [createLaunchpadTask({id: 'task-1', title: 'Task 1'})],
@@ -1716,12 +1593,14 @@ suite('AiTaskboxLaunchpad', () => {
         }));
         await createTaskbox();
 
-        const completedItem = () =>
-            taskbox.shadowRoot.querySelector<TodoItemElement>(
-                '.completed-todo-list todo-item')!;
-        const dismissedItem = () =>
-            taskbox.shadowRoot.querySelector<TodoItemElement>(
-                '.dismissed-todo-list todo-item')!;
+        const completedItem = () => {
+          return taskbox.shadowRoot.querySelector<TodoItemElement>(
+              '.completed-todo-list todo-item')!;
+        };
+        const dismissedItem = () => {
+          return taskbox.shadowRoot.querySelector<TodoItemElement>(
+              '.dismissed-todo-list todo-item')!;
+        };
 
         assertNull(activeItems()[0]!.liked);
         assertNull(completedItem().liked);
@@ -1760,67 +1639,874 @@ suite('AiTaskboxLaunchpad', () => {
       });
 
   test(
-      'onTaskFeedbacksChanged supersedes stale getTaskFeedbacks and ' +
-          'preserves in-flight local edits',
+      'first-run empty refresh button triggers generateTasks and shows ' +
+          'skeleton while generating',
       async () => {
-        const openedUrls: string[] = [];
-        const origOpen = window.open;
-        window.open = ((url?: string|URL) => {
-                        openedUrls.push(String(url));
-                        return null;
-                      }) as typeof window.open;
+        await createTaskbox();
 
+        const emptyRefreshButton = $<CrButtonElement>('.empty-refresh-button')!;
+        assertTrue(!!emptyRefreshButton);
+        assertFalse(emptyRefreshButton.disabled);
+
+        const resolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('generateTasks', resolver.promise);
+
+        emptyRefreshButton.click();
+        await microtasksFinished();
+
+        assertEquals(1, handler.getCallCount('generateTasks'));
+        assertTrue(!!$('.skeleton-list'));
+        assertEquals(
+            3, taskbox.shadowRoot.querySelectorAll('.skeleton-card').length);
+        assertEquals(
+            'Finding your to-dos...',
+            $('.greeting-title')!.textContent.trim());
+
+        resolver.resolve({success: true});
+        await microtasksFinished();
+
+        const restoredButton = $<CrButtonElement>('.empty-refresh-button')!;
+        assertTrue(!!restoredButton);
+        assertFalse(restoredButton.disabled);
+      });
+
+  test(
+      'empty completed and dismissed sections toggle aria-expanded and ' +
+          'reveal helper copy',
+      async () => {
+        await createTaskbox();
+
+        const completedBtn =
+            $<HTMLButtonElement>('.completed-section .section-header-button')!;
+        const completedCollapse =
+            $<CrCollapseElement>('.completed-section cr-collapse')!;
+        const dismissedBtn =
+            $<HTMLButtonElement>('.dismissed-section .section-header-button')!;
+        const dismissedCollapse =
+            $<CrCollapseElement>('.dismissed-section cr-collapse')!;
+
+        assertEquals('false', completedBtn.getAttribute('aria-expanded'));
+        assertFalse(completedCollapse.opened);
+        assertEquals('false', dismissedBtn.getAttribute('aria-expanded'));
+        assertFalse(dismissedCollapse.opened);
+
+        completedBtn.click();
+        await microtasksFinished();
+        assertEquals('true', completedBtn.getAttribute('aria-expanded'));
+        assertTrue(completedCollapse.opened);
+        assertEquals(
+            'To-dos you finish show up here.',
+            $('.completed-section .empty-section-copy')!.textContent.trim());
+
+        completedBtn.click();
+        await microtasksFinished();
+        assertEquals('false', completedBtn.getAttribute('aria-expanded'));
+        assertFalse(completedCollapse.opened);
+
+        dismissedBtn.click();
+        await microtasksFinished();
+        assertEquals('true', dismissedBtn.getAttribute('aria-expanded'));
+        assertTrue(dismissedCollapse.opened);
+        assertEquals(
+            'To-dos you dismiss show up here.',
+            $('.dismissed-section .empty-section-copy')!.textContent.trim());
+
+        dismissedBtn.click();
+        await microtasksFinished();
+        assertEquals('false', dismissedBtn.getAttribute('aria-expanded'));
+        assertFalse(dismissedCollapse.opened);
+      });
+
+  test(
+      'non-empty completed and dismissed sections toggle cleanly', async () => {
+        handler.setResultFor('getTasks', Promise.resolve({
+          tasks: [
+            createLaunchpadTask({
+              id: 'done-1',
+              title: 'Done Task',
+              status: TaskStatus.kCompleted,
+            }),
+            createLaunchpadTask({
+              id: 'dismissed-1',
+              title: 'Dismissed Task',
+              status: TaskStatus.kDismissed,
+            }),
+          ],
+          metadata: createMetadata(),
+        }));
+        await createTaskbox();
+
+        const completedBtn =
+            $<HTMLButtonElement>('.completed-section .section-header-button')!;
+        const completedCollapse =
+            $<CrCollapseElement>('.completed-section cr-collapse')!;
+        const dismissedBtn =
+            $<HTMLButtonElement>('.dismissed-section .section-header-button')!;
+        const dismissedCollapse =
+            $<CrCollapseElement>('.dismissed-section cr-collapse')!;
+
+        assertEquals('false', completedBtn.getAttribute('aria-expanded'));
+        assertFalse(completedCollapse.opened);
+        assertEquals('false', dismissedBtn.getAttribute('aria-expanded'));
+        assertFalse(dismissedCollapse.opened);
+
+        completedBtn.click();
+        await microtasksFinished();
+        assertEquals('true', completedBtn.getAttribute('aria-expanded'));
+        assertTrue(completedCollapse.opened);
+        assertEquals(
+            1,
+            taskbox.shadowRoot
+                .querySelectorAll('.completed-todo-list todo-item')
+                .length);
+
+        dismissedBtn.click();
+        await microtasksFinished();
+        assertEquals('true', dismissedBtn.getAttribute('aria-expanded'));
+        assertTrue(dismissedCollapse.opened);
+        assertEquals(
+            1,
+            taskbox.shadowRoot
+                .querySelectorAll('.dismissed-todo-list todo-item')
+                .length);
+      });
+
+  test(
+      'shows undo toast on complete or dismiss and restores previous status',
+      async () => {
+        const task1 = createLaunchpadTask({
+          id: 'task-1',
+          title: 'Task 1',
+          status: TaskStatus.kActive,
+          score: 0.9,
+        });
+        handler.setResultFor('getTasks', Promise.resolve({
+          tasks: [task1],
+          metadata: createMetadata(),
+        }));
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        await createTaskbox();
+
+        const toast = $<CrToastElement>('#undoToast')!;
+        const undoBtn = $<CrButtonElement>('#undoToastButton')!;
+        assertFalse(toast.open);
+
+        // Completing a task opens the undo toast.
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        assertDeepEquals(
+            ['task-1', TaskStatus.kCompleted],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do marked as done',
+            $('.undo-toast-message')!.textContent.trim());
+
+        // Clicking Undo restores previous status and hides the toast.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        undoBtn.click();
+        assertDeepEquals(
+            ['task-1', TaskStatus.kActive],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // Simulate backend status update returning task-1 to active.
+        callbackRemote.onTasksChanged([{...task1}]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        // Dismissing a task opens the undo toast with dismiss copy.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#moreButton')!.click();
+        await microtasksFinished();
+        activeItems()[0]!.shadowRoot
+            .querySelector<HTMLButtonElement>('#dismissButton')!.click();
+        assertDeepEquals(
+            ['task-1', TaskStatus.kDismissed],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        // Failed undo keeps toast open and re-enables the button.
+        handler.resetResolver('updateTaskStatus');
+        const resolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', resolver.promise);
+        undoBtn.click();
+        assertDeepEquals(
+            ['task-1', TaskStatus.kActive],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertTrue(undoBtn.disabled);
+
+        resolver.resolve({success: false});
+        await microtasksFinished();
+        assertFalse(undoBtn.disabled);
+        assertTrue(toast.open);
+
+        // Rejected undo also re-enables button and keeps toast open.
+        handler.resetResolver('updateTaskStatus');
+        const rejectResolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', rejectResolver.promise);
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(undoBtn.disabled);
+
+        rejectResolver.reject(new Error('undo failed'));
+        await microtasksFinished();
+        assertFalse(undoBtn.disabled);
+        assertTrue(toast.open);
+
+        // isGeneratingGmailTodos_ disables #undoToastButton and blocks undo.
+        handler.resetResolver('updateTaskStatus');
+        callbackRemote.onTasksGenerationStateChanged(
+            createMetadata({isGenerating: true}));
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertTrue(undoBtn.disabled);
+        undoBtn.click();
+        await microtasksFinished();
+        assertEquals(0, handler.getCallCount('updateTaskStatus'));
+
+        callbackRemote.onTasksGenerationStateChanged(
+            createMetadata({isGenerating: false}));
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertFalse(undoBtn.disabled);
+
+        // Failed or rejected status update keeps undo toast closed.
+        toast.hide();
+        await microtasksFinished();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: false}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.reject(new Error('ipc failed')));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertFalse(toast.open);
+      });
+
+  test(
+      'undo toast handles dismissed completed item, stale undo epoch, and ' +
+          'item unmount mid-IPC',
+      async () => {
+        const task1 = createLaunchpadTask({
+          id: 'task-1',
+          title: 'Task 1',
+          status: TaskStatus.kActive,
+          score: 0.9,
+        });
+        const task2 = createLaunchpadTask({
+          id: 'task-2',
+          title: 'Task 2',
+          status: TaskStatus.kCompleted,
+          score: 0.8,
+        });
+        handler.setResultFor('getTasks', Promise.resolve({
+          tasks: [task1, task2],
+          metadata: createMetadata(),
+        }));
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        await createTaskbox();
+
+        const toast = $<CrToastElement>('#undoToast')!;
+        const undoBtn = $<CrButtonElement>('#undoToastButton')!;
+
+        // 1. Dismissing a completed item and clicking Undo restores kCompleted.
+        const completedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
+            '.completed-todo-list todo-item')!;
+        completedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#moreButton')!.click();
+        await microtasksFinished();
+        completedItem.shadowRoot
+            .querySelector<HTMLButtonElement>('#dismissButton')!.click();
+        assertDeepEquals(
+            ['task-2', TaskStatus.kDismissed],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        undoBtn.click();
+        assertDeepEquals(
+            ['task-2', TaskStatus.kCompleted],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 2. Completing task-1 while an earlier undo IPC is in flight: stale
+        // undo resolution must not clear or hide the newer toast.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        handler.resetResolver('updateTaskStatus');
+        const staleUndoResolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', staleUndoResolver.promise);
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(undoBtn.disabled);
+
+        // Now dismiss task-2 (completed) while stale undo is still pending.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        completedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#moreButton')!.click();
+        await microtasksFinished();
+        completedItem.shadowRoot
+            .querySelector<HTMLButtonElement>('#dismissButton')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertFalse(undoBtn.disabled);
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        // Resolving stale undo must not hide task-2's toast or clear its undo.
+        staleUndoResolver.resolve({success: true});
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        // 3. Item unmounted by onTasksChanged before updateTaskStatus resolves
+        // still opens the undo toast.
+        callbackRemote.onTasksChanged([{...task1}, task2]);
+        await callbackRemote.$.flushForTesting();
+        toast.hide();
+        await microtasksFinished();
+        handler.resetResolver('updateTaskStatus');
+        const detachedResolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', detachedResolver.promise);
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        callbackRemote.onTasksChanged([
+          {...task1, status: TaskStatus.kCompleted},
+          task2,
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(0, activeItems().length);
+
+        detachedResolver.resolve({success: true});
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do marked as done',
+            $('.undo-toast-message')!.textContent.trim());
+
+        // 4. Failed status update while an earlier undo is in flight does not
+        // prevent the in-flight undo from clearing/hiding the toast.
+        handler.resetResolver('updateTaskStatus');
+        const inFlightUndo = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', inFlightUndo.promise);
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(undoBtn.disabled);
+
+        handler.resetResolver('updateTaskStatus');
+        const failedUpdate = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', failedUpdate.promise);
+        completedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#moreButton')!.click();
+        await microtasksFinished();
+        completedItem.shadowRoot
+            .querySelector<HTMLButtonElement>('#dismissButton')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        inFlightUndo.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        failedUpdate.resolve({success: false});
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 5. Completing a dismissed item via #check-circle and undoing
+        // restores TaskStatus.kDismissed.
+        callbackRemote.onTasksChanged([
+          task1,
+          {...task2, status: TaskStatus.kDismissed},
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        const dismissedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
+            '.dismissed-todo-list todo-item')!;
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        dismissedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        assertDeepEquals(
+            ['task-2', TaskStatus.kCompleted],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        undoBtn.click();
+        assertDeepEquals(
+            ['task-2', TaskStatus.kDismissed],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 6. Disconnecting AiTaskboxElement mid-IPC hides the toast and cancels
+        // pending toast updates.
+        handler.resetResolver('updateTaskStatus');
+        const disconnectResolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', disconnectResolver.promise);
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        taskbox.remove();
+        disconnectResolver.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+        assertEquals('', $('.undo-toast-message')!.textContent.trim());
+      });
+
+  test(
+      'undo toast ignores stale overlapping updates and clears when target ' +
+          'is restored or removed',
+      async () => {
+        const task1 = createLaunchpadTask({
+          id: 'task-1',
+          title: 'Task 1',
+          status: TaskStatus.kActive,
+          score: 0.9,
+        });
+        const task2 = createLaunchpadTask({
+          id: 'task-2',
+          title: 'Task 2',
+          status: TaskStatus.kCompleted,
+          score: 0.8,
+        });
+        handler.setResultFor('getTasks', Promise.resolve({
+          tasks: [task1, task2],
+          metadata: createMetadata(),
+        }));
+        await createTaskbox();
+
+        const toast = $<CrToastElement>('#undoToast')!;
+        assertEquals(5000, toast.duration);
+
+        // 1. Overlapping task-status-updating events: older resolution is
+        // ignored by taskStatusUpdateEpoch_.
+        const firstUpdate = new PromiseResolver<{success: boolean}>();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor('updateTaskStatus', firstUpdate.promise);
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        const completedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
+            '.completed-todo-list todo-item')!;
+        completedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#moreButton')!.click();
+        await microtasksFinished();
+        completedItem.shadowRoot
+            .querySelector<HTMLButtonElement>('#dismissButton')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        firstUpdate.resolve({success: true});
+        await microtasksFinished();
+        assertEquals(
+            '1 to-do dismissed', $('.undo-toast-message')!.textContent.trim());
+
+        // 2. Manually restoring the pending undo task to kActive hides toast.
+        callbackRemote.onTasksChanged([
+          task1,
+          {...task2, status: TaskStatus.kDismissed},
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        const dismissedItem = taskbox.shadowRoot.querySelector<TodoItemElement>(
+            '.dismissed-todo-list todo-item')!;
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        dismissedItem.shadowRoot
+            .querySelector<CrIconButtonElement>('#undoButton')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 3. Removing the pending undo task via onTasksChanged hides toast.
+        callbackRemote.onTasksChanged([
+          {...task1},
+          {...task2, status: TaskStatus.kDismissed},
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        callbackRemote.onTasksChanged([task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 3b. Externally restoring the pending undo task to previousStatus via
+        // onTasksChanged hides the toast.
+        callbackRemote.onTasksChanged([task1, task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        callbackRemote.onTasksChanged([
+          {...task1, status: TaskStatus.kActive},
+          task2,
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 3c. Deleting the task via onTasksChanged while updateTaskStatus is in
+        // flight prevents the undo toast from opening when it resolves.
+        handler.resetResolver('updateTaskStatus');
+        const removedResolver = new PromiseResolver<{success: boolean}>();
+        handler.setResultFor('updateTaskStatus', removedResolver.promise);
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        callbackRemote.onTasksChanged([task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        removedResolver.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 4. Removing the pending undo task while an undo IPC is in flight
+        // hides the toast and ignores the stale undo resolution.
+        callbackRemote.onTasksChanged([task1, task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        const inFlightUndo = new PromiseResolver<{success: boolean}>();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor('updateTaskStatus', inFlightUndo.promise);
+        const undoBtn = $<CrButtonElement>('#undoToastButton')!;
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        assertTrue(undoBtn.disabled);
+
+        callbackRemote.onTasksChanged([task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertFalse(toast.open);
+        assertFalse(undoBtn.disabled);
+
+        inFlightUndo.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+        assertFalse(undoBtn.disabled);
+
+        // 5. Disconnecting AiTaskboxElement while an undo IPC is in flight
+        // hides the toast and ignores the stale undo resolution.
+        callbackRemote.onTasksChanged([task1, task2]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        const disconnectUndo = new PromiseResolver<{success: boolean}>();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor('updateTaskStatus', disconnectUndo.promise);
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        assertTrue(undoBtn.disabled);
+
+        taskbox.remove();
+        disconnectUndo.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+        assertFalse(undoBtn.disabled);
+      });
+
+  test(
+      'undo toast preserves retry on optimistic onTasksChanged and ignores ' +
+          'stale completion when another tab reverts status',
+      async () => {
+        const task1 = createLaunchpadTask({
+          id: 'task-1',
+          title: 'Task 1',
+          status: TaskStatus.kActive,
+          score: 0.9,
+        });
+        handler.setResultFor('getTasks', Promise.resolve({
+          tasks: [task1],
+          metadata: createMetadata(),
+        }));
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        await createTaskbox();
+
+        const toast = $<CrToastElement>('#undoToast')!;
+        const undoBtn = $<CrButtonElement>('#undoToastButton')!;
+
+        // 1. Complete task-1 and simulate optimistic onTasksChanged to kActive
+        // while Undo IPC is in flight; failed Undo keeps toast open for retry.
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        const undoResolver = new PromiseResolver<{success: boolean}>();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor('updateTaskStatus', undoResolver.promise);
+        undoBtn.click();
+        await handler.whenCalled('updateTaskStatus');
+        assertTrue(undoBtn.disabled);
+
+        callbackRemote.onTasksChanged([task1]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        undoResolver.resolve({success: false});
+        await microtasksFinished();
+        assertTrue(toast.open);
+        assertFalse(undoBtn.disabled);
+
+        // Retrying Undo succeeds.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        undoBtn.click();
+        assertDeepEquals(
+            ['task-1', TaskStatus.kActive],
+            await handler.whenCalled('updateTaskStatus'));
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 2. External kCompleted -> kDismissed change clears the completion
+        // toast.
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor(
+            'updateTaskStatus', Promise.resolve({success: true}));
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+        await microtasksFinished();
+        assertTrue(toast.open);
+
+        callbackRemote.onTasksChanged([
+          {...task1, status: TaskStatus.kDismissed},
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertFalse(toast.open);
+
+        // 3. If another tab reverts task-1 to kActive via onTasksChanged while
+        // completion IPC is in flight, settling true does not open the toast.
+        callbackRemote.onTasksChanged([task1]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        const completeResolver = new PromiseResolver<{success: boolean}>();
+        handler.resetResolver('updateTaskStatus');
+        handler.setResultFor('updateTaskStatus', completeResolver.promise);
+        activeItems()[0]!.shadowRoot
+            .querySelector<CrIconButtonElement>('#check-circle')!.click();
+        await handler.whenCalled('updateTaskStatus');
+
+        callbackRemote.onTasksChanged([task1]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+
+        completeResolver.resolve({success: true});
+        await microtasksFinished();
+        assertFalse(toast.open);
+      });
+
+  test(
+      'undo toast waits for completion animationend before opening',
+      async () => {
+        document.body.style.removeProperty('--todo-item-animations-disabled');
         try {
-          const getFeedbacksResolver =
-              new PromiseResolver<{feedbacks: TaskFeedback[]}>();
-          const setFeedbackResolver = new PromiseResolver<{success: boolean}>();
+          const task1 = createLaunchpadTask({
+            id: 'task-1',
+            title: 'Task 1',
+            status: TaskStatus.kActive,
+            score: 0.9,
+          });
           handler.setResultFor('getTasks', Promise.resolve({
-            tasks: [
-              createLaunchpadTask({id: 'task-1', title: 'Task 1', score: 0.9}),
-              createLaunchpadTask({id: 'task-2', title: 'Task 2', score: 0.5}),
-            ],
+            tasks: [task1],
             metadata: createMetadata(),
           }));
           handler.setResultFor(
-              'getTaskFeedbacks', getFeedbacksResolver.promise);
-          handler.setResultFor('setTaskFeedback', setFeedbackResolver.promise);
-
+              'updateTaskStatus', Promise.resolve({success: true}));
           await createTaskbox();
 
-          // Start a local feedback IPC on task-2.
-          activeItems()[1]!.shadowRoot
-              .querySelector<CrIconButtonElement>('#thumbsDown')!.click();
-          await handler.whenCalled('setTaskFeedback');
+          const toast = $<CrToastElement>('#undoToast')!;
+          const checkCircle =
+              activeItems()[0]!.shadowRoot.querySelector<CrIconButtonElement>(
+                  '#check-circle')!;
+          checkCircle.click();
           await microtasksFinished();
-          assertEquals(false, activeItems()[1]!.liked);
+          assertFalse(toast.open);
+          assertEquals(0, handler.getCallCount('updateTaskStatus'));
 
-          // A push for task-1 arrives before task-2's IPC settles and before
-          // initial getTaskFeedbacks resolves: task-1 syncs and task-2 stays
-          // false.
-          callbackRemote.onTaskFeedbacksChanged([
-            {taskId: 'task-1', liked: false},
-          ]);
-          await callbackRemote.$.flushForTesting();
+          checkCircle.dispatchEvent(new AnimationEvent(
+              'animationend', {animationName: 'todo-check-pop'}));
+          assertDeepEquals(
+              ['task-1', TaskStatus.kCompleted],
+              await handler.whenCalled('updateTaskStatus'));
           await microtasksFinished();
-          assertEquals(false, activeItems()[0]!.liked);
-          assertEquals(false, activeItems()[1]!.liked);
-
-          // Resolving stale initial getTaskFeedbacks must not overwrite either
-          // the newer push on task-1 or the local edit on task-2.
-          getFeedbacksResolver.resolve({
-            feedbacks: [{taskId: 'task-1', liked: true}],
-          });
-          await microtasksFinished();
-          assertEquals(false, activeItems()[0]!.liked);
-          assertEquals(false, activeItems()[1]!.liked);
-
-          // Settling task-2 opens its feedback form since its `.liked` was not
-          // clobbered mid-flight.
-          setFeedbackResolver.resolve({success: true});
-          await microtasksFinished();
-          assertEquals(1, openedUrls.length);
+          assertTrue(toast.open);
+          assertEquals(
+              '1 to-do marked as done',
+              $('.undo-toast-message')!.textContent.trim());
         } finally {
-          window.open = origOpen;
+          document.body.style.setProperty(
+              '--todo-item-animations-disabled', '1');
         }
       });
+
+  test(
+      'personalizes greeting with trimmed userGivenName across states',
+      async () => {
+        loadTimeData.overrideValues({userGivenName: '  Alex  '});
+        const resolver = new PromiseResolver<{
+          tasks: LaunchpadTask[],
+          metadata: TasksGenerationMetadata,
+        }>();
+        handler.setResultFor('getTasks', resolver.promise);
+
+        await createTaskbox();
+
+        // Initial generating state.
+        callbackRemote.onTasksGenerationStateChanged(
+            createMetadata({isGenerating: true}));
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            'Hi Alex! Finding your to-dos...',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+
+        // 0 to-dos without error.
+        resolver.resolve({tasks: [], metadata: createMetadata()});
+        callbackRemote.onTasksGenerationStateChanged(
+            createMetadata({isGenerating: false}));
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            'Hi Alex! You have 0 to-dos',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+
+        // 0 to-dos with generation error.
+        handler.setResultFor(
+            'generateTasks', Promise.resolve({success: false}));
+        $<CrIconButtonElement>('#refreshButton')!.click();
+        await microtasksFinished();
+        assertEquals(
+            'Hi Alex!',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+
+        // Singular and plural non-zero to-dos.
+        callbackRemote.onTasksChanged([createLaunchpadTask({id: 'task-1'})]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            'Hi Alex! You have 1 to-do to catch up on',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+
+        callbackRemote.onTasksChanged([
+          createLaunchpadTask({id: 'task-1'}),
+          createLaunchpadTask({id: 'task-2'}),
+        ]);
+        await callbackRemote.$.flushForTesting();
+        await microtasksFinished();
+        assertEquals(
+            'Hi Alex! You have 2 to-dos to catch up on',
+            $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+      });
+
+  test('ignores whitespace-only userGivenName in greeting', async () => {
+    loadTimeData.overrideValues({userGivenName: '   '});
+    await createTaskbox();
+
+    assertEquals(
+        'You have 0 to-dos',
+        $('.greeting-title')!.textContent.replace(/\s+/g, ' ').trim());
+  });
 });

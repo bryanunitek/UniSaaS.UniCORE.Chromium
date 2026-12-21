@@ -68,6 +68,9 @@ class EslintTsTest(unittest.TestCase):
               "//resources/lit/v3_0/lit.rollup.js": [
                 rel_lit_path + "/lit.d.ts"
               ],
+              "//resources/cr_elements/i18n_html.js": [
+                rel_lit_path + "/lit.d.ts"
+              ],
               "third_party/lit/v3_0/lit.rollup.js": [
                 rel_lit_path + "/lit.d.ts"
               ],
@@ -747,6 +750,11 @@ class EslintTsTest(unittest.TestCase):
     _EXPECTED_STRING = "@webui-eslint/lit-element-template-structure"
     self.assertTrue(_EXPECTED_STRING in str(context.exception))
 
+    _ALIASED_HTML_IMPORT_ERROR = (
+      "Aliased html import '%(localName)s' found in the HTML template file. "
+      "Import html without an alias (e.g. 'import {html} from ...')"
+    )
+
     _FOR_STATEMENT_ERROR = "For loop found in getHtml() method. Use Array#map() to render the same HTML for an array of items, and delegate more complex logic to the class definition file"
 
     _IF_STATEMENT_ERROR = "If statement found in getHtml() method. Use ternary statements for conditional rendering, and delegate more complex logic to the class definition file"
@@ -775,6 +783,8 @@ class EslintTsTest(unittest.TestCase):
 
     # The following strings *should* appear in the error output.
     errors = [
+      _ALIASED_HTML_IMPORT_ERROR % {'localName': '_i18nHtml'},
+      _ALIASED_HTML_IMPORT_ERROR % {'localName': '_litHtml'},
       _FOR_STATEMENT_ERROR,
       _IF_STATEMENT_ERROR,
       _SWITCH_STATEMENT_ERROR,
@@ -802,6 +812,8 @@ class EslintTsTest(unittest.TestCase):
 
     # The following strings *should not* appear in the error output.
     non_errors = [
+      # Unaliased html import is allowed.
+      _ALIASED_HTML_IMPORT_ERROR % {'localName': 'html'},
       # getHtml() declaration is allowed.
       _FUNCTION_DEFINITION_ERROR % {'functionName': 'getHtml'},
       _INCORRECT_EVENT_LISTENER_NAME_ERROR
@@ -859,9 +871,10 @@ class EslintTsTest(unittest.TestCase):
     )
 
     _INVALID_TERNARY_ALTERNATE_ERROR = "Ternary operator in template must return a tagged template literal (html`...`). Nested ternaries should be within the literal, i.e. '${cond1 ? html`<template>` : html`${cond2 ? html`<template>` : ''}`}'"
-    self.assertTrue(
-      _INVALID_TERNARY_ALTERNATE_ERROR in str(context.exception),
-      f"Didn't find expected error: {_INVALID_TERNARY_ALTERNATE_ERROR}",
+    self.assertEqual(
+      2,
+      str(context.exception).count(_INVALID_TERNARY_ALTERNATE_ERROR),
+      f"Didn't find 2 occurrences of: {_INVALID_TERNARY_ALTERNATE_ERROR}",
     )
 
   def testWebUiEslintPlugin_LitElementTemplateStructure_LoopVariables(self):
@@ -2127,6 +2140,240 @@ class EslintTsTest(unittest.TestCase):
       self.assertFalse(
         e in str(context.exception), f'Found unexpected error: {e}'
       )
+
+  def testWebUiEslintPlugin_NoUnsafeI18nHtml(self):
+    with self.assertRaises(RuntimeError) as context:
+      self._run_test(
+        ["with_webui_plugin_no_unsafe_i18n_html_violations.html.ts"]
+      )
+
+    _EXPECTED_STRING = "@webui-eslint/no-unsafe-i18n-html"
+    self.assertTrue(_EXPECTED_STRING in str(context.exception))
+
+    _UNQUOTED_I18N_PLACEHOLDER_ERROR = (
+      "Unquoted i18n placeholder '%(placeholder)s' inside <%(tagName)s> tag."
+      ' Wrap attribute values in double quotes (e.g.'
+      ' attr="%(placeholder)s")'
+    )
+
+    _UNSAFE_I18N_PLACEHOLDER_ERROR = (
+      "Unsafe i18n placeholder '%(placeholder)s' in %(context)s."
+      ' Use a Lit binding or static markup instead'
+    )
+
+    _MISSING_I18N_HTML_IMPORT_ERROR = (
+      'Found $i18n{} placeholder in a Lit template without '
+      '<!--_html_template_start_--> / <!--_html_template_end_--> markers. '
+      "Import `html` from '//resources/cr_elements/i18n_html.js' instead"
+    )
+
+    _MISSING_MARKERS_I18N_RAW_ERROR = (
+      'Found $i18nRaw{} placeholder in a Lit template without '
+      '<!--_html_template_start_--> / <!--_html_template_end_--> markers. '
+      'Use .innerHTML="${this.i18nAdvanced(...)}" instead'
+    )
+
+    errors = [
+      _UNQUOTED_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{helperUnquotedAttr}',
+        'tagName': 'div',
+      },
+      _UNQUOTED_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{unquotedAttr}',
+        'tagName': 'div',
+      },
+      _UNQUOTED_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{singleQuotedAttr}',
+        'tagName': 'div',
+      },
+      _UNQUOTED_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{unquotedAttrName}',
+        'tagName': 'div',
+      },
+      _UNQUOTED_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{unquotedAttrNameWithValue}',
+        'tagName': 'div',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{srcdocAttr}',
+        'context': "attribute 'srcdoc' on <iframe>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{onclickAttr}',
+        'context': "attribute 'onclick' on <div>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{styleAttr}',
+        'context': "attribute 'style' on <div>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{styleAfterExpr}',
+        'context': "attribute 'style' on <div>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{dotInnerHtmlProp}',
+        'context': "attribute '.innerHTML' on <div>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{scriptSrcAttr}',
+        'context': "attribute 'src' on <script>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{scriptDotSrcProp}',
+        'context': "attribute '.src' on <script>",
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{inStyleElem}',
+        'context': '<style> element',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{inScriptElem}',
+        'context': '<script> element',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{tagNameOpen}',
+        'context': 'tag name',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{tagNameClose}',
+        'context': 'tag name',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{partialOpenTag}',
+        'context': 'tag name',
+      },
+      _UNSAFE_I18N_PLACEHOLDER_ERROR
+      % {
+        'placeholder': '$i18n{partialCloseTag}',
+        'context': 'tag name',
+      },
+    ]
+    for e in errors:
+      self.assertTrue(
+        e in str(context.exception), f'Didn\'t find expected error: {e}'
+      )
+    self.assertEqual(
+      2, str(context.exception).count(_MISSING_I18N_HTML_IMPORT_ERROR)
+    )
+    self.assertEqual(
+      1, str(context.exception).count(_MISSING_MARKERS_I18N_RAW_ERROR)
+    )
+
+    non_errors = [
+      '$i18n{quotedAttr}',
+      '$i18n{textContent}',
+      '$i18n{quotedAfterExpr}',
+      '$i18n{commentedAttr}',
+      '$i18n{imgSrcAttr}',
+      '$i18n{quotedLt}',
+      '$i18n{inStyleFoo}',
+    ]
+    for e in non_errors:
+      self.assertFalse(
+        e in str(context.exception), f'Found unexpected error: {e}'
+      )
+
+  def testWebUiEslintPlugin_I18nHtmlImport(self):
+    # Verify lit-element-structure catches `import {html}` from i18n_html.js
+    # (both //resources/cr_elements/ and relative paths) in a .ts element file.
+    for test_file in [
+      "with_webui_plugin_i18n_html_import_ts_violations.ts",
+      "with_webui_plugin_i18n_html_import_relative_ts_violations.ts",
+    ]:
+      with self.assertRaises(RuntimeError) as context:
+        self._run_test([test_file])
+
+      output = str(context.exception)
+      self.assertTrue("@webui-eslint/lit-element-structure" in output)
+      self.assertTrue(
+        "Found import of html in file containing a CrLitElement subclass "
+        "definition. Templates for CrLitElement subclasses belong in the "
+        ".html.ts template file, not the class definition file" in output,
+        f"Didn't find expected htmlImportInTsFile error in:\n{output}",
+      )
+
+    # Verify template rules (lit-element-template-structure,
+    # lit-reactive-properties, lit-element-expressions, no-unsafe-i18n-html)
+    # all activate when a .html.ts file imports `html` from
+    # //resources/cr_elements/i18n_html.js.
+    with self.assertRaises(RuntimeError) as context:
+      self._run_test(
+        [
+          "with_webui_plugin_i18n_html_import_template_violations.ts",
+          "with_webui_plugin_i18n_html_import_template_violations.html.ts",
+        ]
+      )
+
+    output = str(context.exception)
+    expected_errors = [
+      "@webui-eslint/lit-element-template-structure",
+      (
+        "If statement found in getHtml() method. Use ternary statements for "
+        "conditional rendering, and delegate more complex logic to the class "
+        "definition file"
+      ),
+      "@webui-eslint/lit-reactive-properties",
+      (
+        "Missing Lit reactive property declaration for property "
+        "'nonReactiveProp_' in class 'I18nHtmlTemplateViolationsElement'"
+      ),
+      "@webui-eslint/lit-element-expressions",
+      (
+        "Incorrect assignment to property 'reactiveStr_' using boolean "
+        "attribute expression '?hidden='. Boolean attribute expressions "
+        "should only be assigned to boolean properties. To bind to the "
+        "truthiness of 'reactiveStr_', convert it to a boolean using '!!'"
+      ),
+      "@webui-eslint/no-unsafe-i18n-html",
+      (
+        "Unquoted i18n placeholder '$i18n{unquotedAttr}' inside <div> tag."
+        ' Wrap attribute values in double quotes (e.g.'
+        ' attr="$i18n{unquotedAttr}")'
+      ),
+      (
+        "Unsafe i18n placeholder '$i18n{styleAttr}' in attribute 'style' on"
+        " <div>. Use a Lit binding or static markup instead"
+      ),
+      (
+        'Unnecessary <!--_html_template_start_--> / '
+        '<!--_html_template_end_--> markers found when using i18n_html.js. '
+        'Remove these markers to avoid double i18n replacement by C++'
+      ),
+      (
+        '$i18nRaw{} is not supported when using i18n_html.js. Use '
+        '.innerHTML="${this.i18nAdvanced(...)}" instead'
+      ),
+    ]
+    for e in expected_errors:
+      self.assertTrue(e in output, f"Didn't find expected error: {e}\n{output}")
+    self.assertEqual(
+      1,
+      output.count(
+        'Unnecessary <!--_html_template_start_--> / '
+        '<!--_html_template_end_--> markers found when using i18n_html.js.'
+      ),
+    )
+    self.assertFalse(
+      'Found $i18n{} placeholder in a Lit template without' in output,
+      f'Found unexpected missingI18nHtmlImport error in:\n{output}',
+    )
 
 
 if __name__ == "__main__":

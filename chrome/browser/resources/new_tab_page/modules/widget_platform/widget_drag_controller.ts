@@ -38,14 +38,6 @@ const AUTO_SCROLL_MIN_DRAG_PX = 12;
 // timer processes the frame instead.
 const FRAME_FALLBACK_MS = 50;
 
-// Interactive elements inside slotted modules that keep normal pointer clicks
-// instead of initiating a card drag.
-const INTERACTIVE_SELECTOR =
-    'a, button, input, textarea, select, cr-button, cr-icon-button, ' +
-    'cr-chip, cr-action-menu, cr-dialog, cr-checkbox, cr-toggle, ' +
-    'cr-search-field, cr-input, [role="button"], [role="link"], ' +
-    '[role="menuitem"], [role="tab"], [contenteditable="true"]';
-
 export type DragPhase = 'idle'|'lifting'|'lifted'|'dropping';
 
 export interface DragState {
@@ -72,6 +64,9 @@ export interface WidgetDragHost {
   // Height of a single grid row, in px.
   getRowHeight(): number;
   getUpdateComplete(): Promise<boolean>;
+  // Called right before a drag lift measures and floats a card, so the host
+  // can cancel any in-flight glide before the card's rect is read.
+  onBeforeDragLift?(): void;
   onDragStateChanged(state: DragState): void;
   onOrderCommitted(order: string[], movedKey: string): void;
 }
@@ -249,7 +244,8 @@ export function pickOptimalColumns(
 
 /**
  * Glides every card of `beforeRects` from the rect it was last painted at to
- * its current position (FLIP). The running animations are tracked in
+ * its current rect (FLIP), animating its width too if that changed, e.g. when
+ * a span is clamped to fewer columns. The running animations are tracked in
  * `activeAnimations`; those already in there are cancelled first.
  */
 export function playFlipAnimations(
@@ -261,25 +257,50 @@ export function playFlipAnimations(
   }
   activeAnimations.clear();
 
-  // Read every new position before starting any animation so the loop
-  // never forces a synchronous layout.
-  const moves: Array<{card: HTMLElement, dx: number, dy: number}> = [];
+  // Read every new rect before starting any animation so the loop never
+  // forces a synchronous layout.
+  const rtl = isRTL();
+  const moves: Array<{card: HTMLElement, from: Keyframe, to: Keyframe}> = [];
   for (const [card, oldRect] of beforeRects) {
     if (!card.isConnected) {
       continue;
     }
     const newRect = card.getBoundingClientRect();
-    const dx = oldRect.left - newRect.left;
-    const dy = oldRect.top - newRect.top;
-    if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
-      moves.push({card, dx, dy});
+    // Skip elements that were hidden (e.g. `display: none`) before or after
+    // the update so they do not glide from or to `(0, 0)` and `width: 0px`.
+    if ((oldRect.width === 0 && oldRect.height === 0) ||
+        (newRect.width === 0 && newRect.height === 0)) {
+      continue;
     }
+    // Grid items sized wider or narrower than their grid area align to the
+    // inline-start edge; both edges move alike when the width holds.
+    const dx =
+        rtl ? oldRect.right - newRect.right : oldRect.left - newRect.left;
+    const dy = oldRect.top - newRect.top;
+    const moved = Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5;
+    const resizesWidth = Math.abs(oldRect.width - newRect.width) >= 0.5;
+    if (!moved && !resizesWidth) {
+      continue;
+    }
+    const from: Keyframe = {};
+    const to: Keyframe = {};
+    if (moved) {
+      from['transform'] = `translate(${dx}px, ${dy}px)`;
+      to['transform'] = 'none';
+    }
+    // Animate the width itself rather than `scale` so the card's content,
+    // borders and corners are not distorted. Grid tracks have fixed sizes, so
+    // this does not move any other card.
+    if (resizesWidth) {
+      from['width'] = `${oldRect.width}px`;
+      to['width'] = `${newRect.width}px`;
+    }
+    moves.push({card, from, to});
   }
 
-  for (const {card, dx, dy} of moves) {
+  for (const {card, from, to} of moves) {
     const animation = card.animate(
-        [{transform: `translate(${dx}px, ${dy}px)`}, {transform: 'none'}],
-        {duration: FLIP_DURATION_MS, easing: FLIP_EASING});
+        [from, to], {duration: FLIP_DURATION_MS, easing: FLIP_EASING});
     activeAnimations.add(animation);
     const untrack = () => activeAnimations.delete(animation);
     animation.addEventListener('finish', untrack);
@@ -398,19 +419,15 @@ export class WidgetDragController {
     return this.previewOrder_;
   }
 
-  // Prevent native HTML5 image/element dragging from interfering with
-  // pointer-driven card lifting on non-interactive module surfaces.
+  // Prevent native HTML5 dragging from interfering with pointer-driven card
+  // lifting, while keeping native link, input, and text-selection drags on
+  // non-draggable module content intact.
   onCardDragstart(e: DragEvent) {
     const card = e.currentTarget as HTMLElement;
-    for (const node of e.composedPath()) {
-      if (node === card) {
-        break;
-      }
-      if (node instanceof Element && node.matches('input, textarea')) {
-        return;
-      }
+    if ((this.dragSession_ && this.dragPhase_ !== 'dropping') ||
+        this.canStartDrag_(e, card)) {
+      e.preventDefault();
     }
-    e.preventDefault();
   }
 
   onCardPointerdown(e: PointerEvent) {
@@ -418,18 +435,11 @@ export class WidgetDragController {
       return;
     }
     const card = e.currentTarget as HTMLElement;
-    const key = card.dataset['moduleId'];
+    if (!this.canStartDrag_(e, card)) {
+      return;
+    }
+    const key = card.dataset['moduleId']!;
     const visibleKeys = this.host_.getVisibleKeys();
-    if (!key || visibleKeys.length < 2) {
-      return;
-    }
-    // Resizing from the corner handle is owned by `<ntp-module-wrapper>`.
-    if (card.hasAttribute('resizing') || this.isResizeHandleTarget_(e, card)) {
-      return;
-    }
-    if (this.isInteractiveTarget_(e, card)) {
-      return;
-    }
 
     this.dragSession_ = {
       key,
@@ -551,28 +561,36 @@ export class WidgetDragController {
     });
   }
 
-  private isInteractiveTarget_(e: PointerEvent, card: HTMLElement): boolean {
-    for (const node of e.composedPath()) {
-      if (node === card) {
-        break;
-      }
-      if (node instanceof Element && node.matches(INTERACTIVE_SELECTOR)) {
-        return true;
-      }
+  private canStartDrag_(e: Event, card: HTMLElement): boolean {
+    const key = card.dataset['moduleId'];
+    if (!key || this.host_.getVisibleKeys().length < 2 ||
+        card.hasAttribute('resizing')) {
+      return false;
     }
-    return false;
+    return this.isDraggableTarget_(e, card);
   }
 
-  private isResizeHandleTarget_(e: PointerEvent, card: HTMLElement): boolean {
-    for (const node of e.composedPath()) {
-      if (node === card) {
-        break;
-      }
-      if (node instanceof Element && node.id === 'resizeHandle') {
-        return true;
-      }
+  private isDraggableTarget_(e: Event, card: HTMLElement): boolean {
+    const target = e.composedPath()[0];
+    if (!(target instanceof Element)) {
+      return false;
     }
-    return false;
+    if (target === card) {
+      return true;
+    }
+    const root = target.getRootNode();
+    // Outer frame owned by `<ntp-module-wrapper>` (e.g. `#moduleElement`
+    // padding around the slotted module and `#dragGrip`). Resizing from the
+    // corner handle is owned by `<ntp-module-wrapper>`.
+    if (card.shadowRoot && root === card.shadowRoot) {
+      return !target.closest('#resizeHandle');
+    }
+    // Empty space in a module's shared `<ntp-module-header>` bar. Checking
+    // only `#titleContainer` and `#headerSpacer` keeps `#title` selectable and
+    // excludes `#menuButton`, `#actionMenu`, and slotted icons or actions.
+    return root instanceof ShadowRoot &&
+        root.host.localName === 'ntp-module-header' &&
+        (target.id === 'titleContainer' || target.id === 'headerSpacer');
   }
 
   private suppressNextClick_(): () => void {
@@ -668,6 +686,9 @@ export class WidgetDragController {
   }
 
   private startLift_(session: ActiveDragSession) {
+    // Cancel any in-flight resize glide before measuring `card` so its locked
+    // floating rect reflects its settled layout, not an intermediate glide.
+    this.host_.onBeforeDragLift?.();
     const card = session.card;
     const rect = card.getBoundingClientRect();
     session.started = true;
@@ -716,6 +737,9 @@ export class WidgetDragController {
     this.draggedKey_ = session.key;
     this.dragPhase_ = 'lifting';
     this.setBodyDragging_(true);
+    // Clear any text selection started before the pointer crossed
+    // DRAG_THRESHOLD_PX.
+    window.getSelection()?.removeAllRanges();
     session.disarmClick = this.suppressNextClick_();
     this.notifyState_();
 

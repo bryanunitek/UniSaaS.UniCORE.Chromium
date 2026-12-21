@@ -1488,7 +1488,6 @@ RenderFrameImpl* RenderFrameImpl::CreateMainFrame(
     blink::WebView* web_view,
     blink::WebFrame* opener,
     bool is_for_nested_main_frame,
-    bool is_for_scalable_page,
     blink::mojom::FrameReplicationStatePtr replication_state,
     const base::UnguessableToken& devtools_frame_token,
     mojom::CreateLocalMainFrameParamsPtr params,
@@ -1529,7 +1528,7 @@ RenderFrameImpl* RenderFrameImpl::CreateMainFrame(
       std::move(params->widget_params->widget),
       viz::FrameSinkId(RenderThread::Get()->GetClientId(),
                        params->widget_params->routing_id),
-      is_for_nested_main_frame, is_for_scalable_page,
+      is_for_nested_main_frame, /*is_for_scalable_page=*/true,
       /*hidden=*/true);
   mojo::PendingRemote<viz::mojom::CompositorFrameSink> initial_frame_sink;
   mojo::PendingReceiver<viz::mojom::CompositorFrameSinkClient>
@@ -3784,11 +3783,15 @@ void RenderFrameImpl::DidCommitNavigation(
     render_accessibility_manager_->CloseConnection();
   }
 
-  // Drop the old document's `KeySystemSupport` connection. This is needed even
-  // when `BrowserInterfaceBroker` is reused (e.g. navigating from the initial
-  // empty document to a same-origin document), since browser-side
-  // `KeySystemSupportImpl` (`DocumentUserData`) is destroyed on every
-  // cross-document commit.
+  // Drop the old document's `KeySystemSupport` connection so the new document
+  // observes its own `KeySystemSupportImpl` (`DocumentUserData`), even when
+  // `BrowserInterfaceBroker` is reused (e.g. navigating from the initial empty
+  // document to a same-origin document).
+  // TODO(crbug.com/489920801): Rebinding over a reused `BrowserInterfaceBroker`
+  // can race with `DidCommitProvisionalLoad`, and synchronous `about:blank`
+  // commits do not reset `DocumentUserData` on the browser side. Order
+  // `KeySystemSupport` binding with navigation commit and handle browser-side
+  // rebinding/reset.
   media_factory_.ResetKeySystemSupport();
 
   // Notify the MediaPermissionDispatcher that its connection will be closed
@@ -5130,12 +5133,6 @@ void RenderFrameImpl::BeginNavigation(
   }
 #endif
 
-  // TODO(crbug.com/40221940): Refactor _unfencedTop handling.
-  if (info->is_unfenced_top_navigation) {
-    OpenURL(std::move(info));
-    return;
-  }
-
   // If the browser is interested, then give it a chance to look at the request.
   if (IsTopLevelNavigation(frame_) &&
       GetWebView()
@@ -5508,6 +5505,7 @@ void RenderFrameImpl::OpenURL(std::unique_ptr<blink::WebNavigationInfo> info) {
     params->initiator_base_url = info->requestor_base_url;
   }
   params->actual_navigation_start = info->actual_navigation_start;
+  params->input_start = info->input_start;
   params->post_body = blink::GetRequestBodyForWebURLRequest(info->url_request);
   DCHECK_EQ(!!params->post_body, IsHttpPost(info->url_request));
   params->extra_headers =
@@ -5524,7 +5522,6 @@ void RenderFrameImpl::OpenURL(std::unique_ptr<blink::WebNavigationInfo> info) {
       GetWebView()->HistoryBackListCount() +
           GetWebView()->HistoryForwardListCount() + 1;
   params->user_gesture = info->has_transient_user_activation;
-  params->is_unfenced_top_navigation = info->is_unfenced_top_navigation;
   params->initiator_navigation_state_keep_alive_handle =
       std::move(info->initiator_navigation_state_keep_alive_handle);
 
@@ -6344,10 +6341,6 @@ url::Origin RenderFrameImpl::GetSecurityOriginOfTopFrame() {
 
 base::WeakPtr<media::DecoderFactory> RenderFrameImpl::GetMediaDecoderFactory() {
   return media_factory_.GetDecoderFactory();
-}
-
-media::mojom::KeySystemSupport* RenderFrameImpl::BindKeySystemSupport() {
-  return media_factory_.BindKeySystemSupport();
 }
 
 gfx::Rect RenderFrameImpl::ConvertViewportToWindow(const gfx::Rect& rect) {

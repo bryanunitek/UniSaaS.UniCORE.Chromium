@@ -4,6 +4,7 @@
 
 #include "android_webview/browser/aw_contents.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <limits>
@@ -46,6 +47,7 @@
 #include "android_webview/browser/popup_touch_handle_drawable.h"
 #include "android_webview/browser/prefetch/aw_preloading_utils.h"
 #include "android_webview/browser/signin/aw_google_accounts_delegate.h"
+#include "android_webview/browser/site_isolation/aw_password_site_isolation_observer.h"
 #include "android_webview/browser/state_serializer.h"
 #include "android_webview/common/aw_features.h"
 #include "android_webview/common/aw_switches.h"
@@ -53,10 +55,8 @@
 #include "android_webview/common/mojom/frame.mojom.h"
 #include "base/android/apk_info.h"
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
@@ -142,6 +142,7 @@
 #include "third_party/jni_zero/jni_zero.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "third_party/skia/include/core/SkPicture.h"
+#include "ui/android/view_android.h"
 #include "ui/gfx/android/java_bitmap.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
@@ -151,11 +152,14 @@
 
 namespace jni_zero {
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<base::i18n::LanguageTag>(
-    JNIEnv* env,
-    const base::i18n::LanguageTag& tag) {
-  return ToJniType(env, std::string(tag.tag_string()));
-}
+struct ToJniTrait<jstring, base::i18n::LanguageTag> {
+  static ScopedJavaLocalRef<jstring> Convert(
+      JNIEnv* env,
+      const base::i18n::LanguageTag& tag) {
+    return ToJniTrait<jstring, std::string_view>::Convert(env,
+                                                          tag.tag_string());
+  }
+};
 }  // namespace jni_zero
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -165,15 +169,15 @@ inline ScopedJavaLocalRef<jobject> ToJniType<base::i18n::LanguageTag>(
 
 struct AwDrawSWFunctionTable;
 
-using base::android::AttachCurrentThread;
-using base::android::HasException;
 using base::android::JavaIntArrayToIntVector;
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
-using base::android::ScopedJavaLocalRef;
 using content::BrowserThread;
 using content::RenderFrameHost;
 using content::WebContents;
+using jni_zero::AttachCurrentThread;
+using jni_zero::HasException;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaGlobalRef;
+using jni_zero::ScopedJavaLocalRef;
 using js_injection::JsCommunicationHost;
 using navigation_interception::InterceptNavigationDelegate;
 using NotRestoredReason = content::BackForwardCache::NotRestoredReason;
@@ -387,25 +391,27 @@ void AwContents::UpdateAwRenderProcessAssociation() {
   }
 
   if (rph) {
+    // TODO(b/597054870): Drop has_shards() plumbing once the //content fix
+    // lands.
     AwRenderProcessKeepAlive::GetInstanceForRenderProcessHost(rph)
-        ->AddAwContents();
+        ->AddAwContents(AwBrowserContext::FromWebContents(web_contents_.get())
+                            ->has_shards());
   }
 
   associated_rph_id_ = new_id;
 }
 
-void AwContents::SetJavaPeers(
-    JNIEnv* env,
-    const JavaRef<jobject>& aw_contents,
-    const JavaRef<jobject>& web_contents_delegate,
-    const JavaRef<jobject>& contents_client_bridge,
-    const JavaRef<jobject>& io_thread_client,
-    const JavaRef<jobject>& intercept_navigation_delegate,
-    const JavaRef<jobject>& navigation_client) {
+void AwContents::SetJavaPeers(JNIEnv* env,
+                              JavaRef<jobject> aw_contents,
+                              JavaRef<jobject> web_contents_delegate,
+                              JavaRef<jobject> contents_client_bridge,
+                              JavaRef<jobject> io_thread_client,
+                              JavaRef<jobject> intercept_navigation_delegate,
+                              JavaRef<jobject> navigation_client) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // The |aw_content| param is technically spurious as it duplicates |obj| but
   // is passed over anyway to make the binding more explicit.
-  java_ref_ = JavaObjectWeakGlobalRef(env, aw_contents);
+  java_ref_ = jni_zero::ScopedJavaGlobalWeakRef(env, aw_contents);
 
   web_contents_delegate_ =
       std::make_unique<AwWebContentsDelegate>(env, web_contents_delegate);
@@ -450,6 +456,11 @@ void AwContents::InitializeAndroidAutofill(JNIEnv* env) {
   }
   android_autofill::AndroidAutofillClient::CreateForWebContents(
       web_contents_.get());
+  if (base::FeatureList::IsEnabled(
+          features::kWebViewSiteIsolationForPasswordSites)) {
+    AwPasswordSiteIsolationObserver::MaybeCreateForWebContents(
+        web_contents_.get());
+  }
 
   // We need to initialize the keyboard suppressor before creating any
   // AutofillManagers and after the autofill client is available.
@@ -517,8 +528,8 @@ void AwContents::OnGoogleAccountsRequest(
     bool is_outermost_main_frame,
     bool is_navigation_request) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  JNIEnv* env = base::android::AttachCurrentThread();
-  base::android::ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  jni_zero::ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
   if (!obj) {
     return;
   }
@@ -532,21 +543,20 @@ std::string AwContents::GetGaiaId() {
   return gaia_id_;
 }
 
-base::android::ScopedJavaLocalRef<jobject> AwContents::GetWebContents(
-    JNIEnv* env) {
+jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetWebContents(JNIEnv* env) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   DCHECK(web_contents_);
   if (!web_contents_) {
-    return base::android::ScopedJavaLocalRef<jobject>();
+    return jni_zero::ScopedJavaLocalRef<jobject>();
   }
 
   return web_contents_->GetJavaWebContents();
 }
 
-base::android::ScopedJavaLocalRef<jobject> AwContents::GetBrowserContext(
+jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetBrowserContext(
     JNIEnv* env) {
   if (!web_contents_) {
-    return base::android::ScopedJavaLocalRef<jobject>();
+    return jni_zero::ScopedJavaLocalRef<jobject>();
   }
   return AwBrowserContext::FromWebContents(web_contents_.get())
       ->GetJavaBrowserContext();
@@ -575,8 +585,8 @@ ScopedJavaLocalRef<jobject> AwContents::GetRenderProcess(JNIEnv* env) {
   return render_process->GetJavaObject();
 }
 
-base::android::ScopedJavaLocalRef<jobject> AwContents::GetJavaObject() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+jni_zero::ScopedJavaLocalRef<jobject> AwContents::GetJavaObject() {
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return java_ref_.get(env);
 }
 
@@ -633,8 +643,8 @@ JNI_AwContents_GetSafeBrowsingLocaleForTesting() {
 
 static ScopedJavaLocalRef<jobject> JNI_AwContents_FromWebContents(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& jweb_contents) {
-  base::android::ScopedJavaLocalRef<jobject> jaw_contents;
+    jni_zero::JavaRef<jobject> jweb_contents) {
+  jni_zero::ScopedJavaLocalRef<jobject> jaw_contents;
 
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(jweb_contents);
@@ -654,8 +664,7 @@ void DocumentHasImagesCallback(const ScopedJavaGlobalRef<jobject>& message,
 }
 }  // namespace
 
-void AwContents::DocumentHasImages(JNIEnv* env,
-                                   const JavaRef<jobject>& message) {
+void AwContents::DocumentHasImages(JNIEnv* env, JavaRef<jobject> message) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   ScopedJavaGlobalRef<jobject> j_message;
   j_message.Reset(env, message);
@@ -665,9 +674,9 @@ void AwContents::DocumentHasImages(JNIEnv* env,
 
 void AwContents::PostSharedArrayBufferMessageToMainFrame(
     JNIEnv* env,
-    const JavaRef<jobject>& payload_obj,
+    JavaRef<jobject> payload_obj,
     const std::u16string& target_origin,
-    const JavaRef<jobjectArray>& ports) {
+    JavaRef<jobjectArray> ports) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   blink::WebMessagePayload payload =
@@ -708,7 +717,7 @@ void AwContents::PostSharedArrayBufferMessageToMainFrame(
 }
 
 namespace {
-void GenerateMHTMLCallback(const JavaRef<jobject>& callback,
+void GenerateMHTMLCallback(JavaRef<jobject> callback,
                            const base::FilePath& path,
                            int64_t size) {
   JNIEnv* env = AttachCurrentThread();
@@ -720,7 +729,7 @@ void GenerateMHTMLCallback(const JavaRef<jobject>& callback,
 
 void AwContents::GenerateMHTML(JNIEnv* env,
                                const std::string& path,
-                               const JavaRef<jobject>& callback) {
+                               JavaRef<jobject> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   base::FilePath target_path(path);
   web_contents_->GenerateMHTML(
@@ -729,13 +738,12 @@ void AwContents::GenerateMHTML(JNIEnv* env,
                      ScopedJavaGlobalRef<jobject>(env, callback), target_path));
 }
 
-void AwContents::CreatePdfExporter(JNIEnv* env,
-                                   const JavaRef<jobject>& pdfExporter) {
+void AwContents::CreatePdfExporter(JNIEnv* env, JavaRef<jobject> pdfExporter) {
   pdf_exporter_ =
       std::make_unique<AwPdfExporter>(env, pdfExporter, web_contents_.get());
 }
 
-bool AwContents::OnReceivedHttpAuthRequest(const JavaRef<jobject>& handler,
+bool AwContents::OnReceivedHttpAuthRequest(JavaRef<jobject> handler,
                                            const std::string& host,
                                            const std::string& realm) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -756,6 +764,11 @@ void AwContents::SetOffscreenPreRaster(bool enabled) {
   browser_view_renderer_.SetOffscreenPreRaster(enabled);
 }
 
+void AwContents::SetAsyncScrollingEnabled(bool enabled) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  browser_view_renderer_.SetAsyncScrollingEnabled(enabled);
+}
+
 void AwContents::AddVisitedLinks(
     const std::vector<std::string>& visited_link_strings) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -771,8 +784,9 @@ void AwContents::AddVisitedLinks(
 
 namespace {
 
-void ShowGeolocationPromptHelperTask(const JavaObjectWeakGlobalRef& java_ref,
-                                     const GURL& origin) {
+void ShowGeolocationPromptHelperTask(
+    const jni_zero::ScopedJavaGlobalWeakRef& java_ref,
+    const GURL& origin) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> j_ref = java_ref.get(env);
   if (j_ref.obj()) {
@@ -783,8 +797,9 @@ void ShowGeolocationPromptHelperTask(const JavaObjectWeakGlobalRef& java_ref,
   }
 }
 
-void ShowGeolocationPromptHelper(const JavaObjectWeakGlobalRef& java_ref,
-                                 const GURL& origin) {
+void ShowGeolocationPromptHelper(
+    const jni_zero::ScopedJavaGlobalWeakRef& java_ref,
+    const GURL& origin) {
   JNIEnv* env = AttachCurrentThread();
   if (java_ref.get(env).obj()) {
     content::GetUIThreadTaskRunner({})->PostTask(
@@ -869,7 +884,7 @@ base::WeakPtr<AwPermissionRequest> AwContents::OnPermissionRequest(
 
   base::WeakPtr<AwPermissionRequest> weak_request;
   // The Create method also assigns the `weak_request` ptr.
-  base::android::ScopedJavaLocalRef<jobject> j_request =
+  jni_zero::ScopedJavaLocalRef<jobject> j_request =
       AwPermissionRequest::Create(std::move(permission_request), &weak_request);
 
   Java_AwContents_onPermissionRequest(env, j_ref, j_request);
@@ -1094,7 +1109,7 @@ void AwContents::SetPreferredFrameInterval(
   }
 }
 
-base::android::ScopedJavaLocalRef<jbyteArray> AwContents::GetCertificate(
+jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetCertificate(
     JNIEnv* env) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   content::NavigationEntry* entry =
@@ -1153,11 +1168,36 @@ void AwContents::OnSizeChanged(JNIEnv* env, int w, int h, int ow, int oh) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   gfx::Size size(w, h);
   web_contents_->GetNativeView()->OnPhysicalBackingSizeChanged(size);
-  web_contents_->GetNativeView()->OnSizeChanged(w, h);
+  web_contents_->GetNativeView()->OnSizeChanged(w, GetLayoutHeight(h));
   browser_view_renderer_.OnSizeChanged(w, h);
   AwBrowserProcess::GetInstance()
       ->visibility_metrics_logger()
       ->ClientVisibilityChanged(this);
+}
+
+void AwContents::OnTopControlsLayoutChanged(JNIEnv* env) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  ui::ViewAndroid* view = web_contents_->GetNativeView();
+  const gfx::Size size = browser_view_renderer_.size();
+  view->OnSizeChanged(size.width(), GetLayoutHeight(size.height()));
+  view->OnBrowserControlsHeightChanged();
+}
+
+void AwContents::SetTopControlsVisibleHeight(JNIEnv* env, int visible_height) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  browser_view_renderer_.SetTopControlsVisibleHeight(visible_height);
+}
+
+int AwContents::GetLayoutHeight(int view_height) const {
+  // The page gives up the space under the app's top controls for as long as
+  // they are fully shown.
+  if (!web_contents_delegate_ ||
+      !web_contents_delegate_->DoBrowserControlsShrinkRendererSize(
+          web_contents_.get())) {
+    return view_height;
+  }
+  return std::max(0,
+                  view_height - web_contents_delegate_->GetTopControlsHeight());
 }
 
 void AwContents::SetViewVisibility(JNIEnv* env, bool visible) {
@@ -1216,7 +1256,7 @@ bool AwContents::IsDisplayingInterstitialForTesting(JNIEnv* env) {
          security_interstitial_tab_helper->IsDisplayingInterstitial();
 }
 
-base::android::ScopedJavaLocalRef<jbyteArray> AwContents::GetOpaqueState(
+jni_zero::ScopedJavaLocalRef<jbyteArray> AwContents::GetOpaqueState(
     JNIEnv* env,
     int32_t max_size,
     bool include_forward_state) {
@@ -1240,7 +1280,7 @@ base::android::ScopedJavaLocalRef<jbyteArray> AwContents::GetOpaqueState(
 }
 
 bool AwContents::RestoreFromOpaqueState(JNIEnv* env,
-                                        const JavaRef<jbyteArray>& state) {
+                                        JavaRef<jbyteArray> state) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   // TODO(boliu): This copy can be optimized out if this is a performance
   // problem.
@@ -1253,7 +1293,7 @@ bool AwContents::RestoreFromOpaqueState(JNIEnv* env,
 }
 
 bool AwContents::OnDraw(JNIEnv* env,
-                        const JavaRef<jobject>& canvas,
+                        JavaRef<jobject> canvas,
                         bool is_hardware_accelerated,
                         int32_t scroll_x,
                         int32_t scroll_y,
@@ -1491,10 +1531,11 @@ void AwContents::EnableOnNewPicture(JNIEnv* env, bool enabled) {
 }
 
 namespace {
-void InvokeVisualStateCallback(const JavaObjectWeakGlobalRef& java_ref,
-                               int64_t request_id,
-                               const JavaRef<jobject>& callback,
-                               bool result) {
+void InvokeVisualStateCallback(
+    const jni_zero::ScopedJavaGlobalWeakRef& java_ref,
+    int64_t request_id,
+    JavaRef<jobject> callback,
+    bool result) {
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = java_ref.get(env);
   if (!obj) {
@@ -1506,7 +1547,7 @@ void InvokeVisualStateCallback(const JavaObjectWeakGlobalRef& java_ref,
 
 void AwContents::InsertVisualStateCallback(JNIEnv* env,
                                            int64_t request_id,
-                                           const JavaRef<jobject>& callback) {
+                                           JavaRef<jobject> callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   web_contents_->GetPrimaryMainFrame()->InsertVisualStateCallback(
       base::BindOnce(&InvokeVisualStateCallback, java_ref_, request_id,
@@ -1564,7 +1605,7 @@ void AwContents::RemovePersistentJavaScript(JNIEnv* env, int32_t script_id) {
 }
 
 std::u16string AwContents::AddWebMessageListener(
-    const base::android::JavaRef<jobject>& listener,
+    jni_zero::JavaRef<jobject> listener,
     const std::u16string& js_object_name,
     const std::vector<std::string>& allowed_origin_rules,
     int32_t world_id) {
@@ -1664,7 +1705,7 @@ void AwContents::PrerenderInfo::OnLifecycleStateChanged(
 int64_t AwContents::StartPrerendering(
     JNIEnv* env,
     const std::string& prerendering_url,
-    const base::android::JavaRef<jobject>& j_prefetch_params,
+    jni_zero::JavaRef<jobject> j_prefetch_params,
     base::OnceClosure&& activation_callback,
     base::OnceClosure&& error_callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -1886,6 +1927,19 @@ void LogSiteVisitOnBackgroundThread(int64_t site_hash) {
 }
 
 }  // namespace
+
+void AwContents::RenderFrameHostChanged(content::RenderFrameHost* old_host,
+                                        content::RenderFrameHost* new_host) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  if (old_host || !new_host || new_host->GetParent() ||
+      new_host->GetLifecycleState() !=
+          content::RenderFrameHost::LifecycleState::kPrerendering) {
+    return;
+  }
+  AwRenderProcessKeepAlive::MarkUnusedHostAsDefaultShardIfNeeded(
+      new_host->GetProcess(),
+      AwBrowserContext::FromWebContents(web_contents_.get())->has_shards());
+}
 
 void AwContents::PrimaryPageChanged(content::Page& page) {
   UpdateAwRenderProcessAssociation();

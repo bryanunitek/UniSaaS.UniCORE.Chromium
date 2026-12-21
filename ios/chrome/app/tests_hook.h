@@ -36,6 +36,7 @@ class ContextualSearchService;
 }  // namespace contextual_search
 
 namespace base {
+class CommandLine;
 class TimeDelta;
 }  // namespace base
 
@@ -144,6 +145,10 @@ std::unique_ptr<ProfileOAuth2TokenService> GetOverriddenTokenService(
 // other tests to run unimpeded.
 bool DisableFullscreenSigninPromo();
 
+// Returns true if Spotlight indexing should be disabled to avoid background
+// CoreSpotlight work and delayed main-queue dispatches during testing.
+bool DisableSpotlight();
+
 // Returns true if the update service should be disabled so that the update
 // infobar won't be shown during testing.
 bool DisableUpdateService();
@@ -222,6 +227,12 @@ GetOverriddenBulkLeakCheckService();
 std::unique_ptr<password_manager::RecipientsFetcher>
 GetOverriddenRecipientsFetcher();
 
+// Allows tests to append switches to `command_line` during early startup after
+// `FeatureList` is initialized and before browser threads are created.
+// Switches affecting `local_state_` or `FeatureList` are not supported here.
+// Must not create threads or post tasks.
+void AppendCommandLineSwitches(base::CommandLine* command_line);
+
 // Global integration tests setup.
 void SetUpTestsIfPresent();
 
@@ -267,6 +278,12 @@ base::TimeDelta GetSnackbarMessageDuration();
 
 // Returns override duration for infobar if exists.
 std::optional<base::TimeDelta> GetOverrideInfobarDuration();
+
+// Returns the override duration during which the keyboard accessory ignores
+// taps on suggestions after they appear or change, if any. Test targets
+// override this to zero since they interact with suggestions immediately.
+std::optional<base::TimeDelta>
+GetOverrideIgnoreEarlyTapsOnSuggestionsDuration();
 
 // Returns a UIImage for users of PHPickerViewController to use to skip
 // presenting that picker view controller in tests.

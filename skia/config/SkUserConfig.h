@@ -147,8 +147,6 @@ SK_API void SkLog_FileLine(const char* file,
 
 #define SK_DISABLE_GRAPHITE_NONINTEGRAL_VARYINGS_FLAT_INTERPOLATION
 
-#define SK_LEGACY_LINEAR_INSET
-
 // Packed 4:2:2 format support
 #define SK_ENABLE_YUVA_PACKED_422
 
@@ -160,7 +158,9 @@ SK_API void SkLog_FileLine(const char* file,
 
 #define SK_LEGACY_SPECIAL_IMAGE_SAMPLING
 
-#define SK_LEGACY_SHADER_BLUR_1D_BOUNDS
+// Use pure gamma 2.4 for SkNamedTransferFn::kRec2020 (matching CSS Color 4 and
+// ITU-R BT.1886).
+#define SK_USE_GAMMA_24_FOR_REC2020
 
 ///////////////////////// Imported from BUILD.gn and skia_common.gypi
 

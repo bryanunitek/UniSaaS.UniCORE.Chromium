@@ -63,8 +63,10 @@
 #include "third_party/blink/renderer/core/image_replacement/image_replacement.h"
 #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
+#include "third_party/blink/renderer/core/inspector/devtools_session.h"
 #include "third_party/blink/renderer/core/inspector/inspector_audits_issue.h"
 #include "third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h"
+#include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
 #include "third_party/blink/renderer/core/layout/layout_block_flow.h"
 #include "third_party/blink/renderer/core/layout/layout_image.h"
 #include "third_party/blink/renderer/core/layout/layout_image_replacement.h"
@@ -124,7 +126,8 @@ HTMLImageElement::HTMLImageElement(Document& document, bool created_by_parser)
       is_lcp_element_(false),
       is_auto_sized_(false),
       is_predicted_lcp_element_(false),
-      is_lazy_load_issue_reported_(false) {
+      is_lazy_load_issue_reported_(false),
+      needs_select_source_after_insertion_(false) {
   if (blink::LcppScriptObserverEnabled()) {
     if (LocalFrame* frame = document.GetFrame()) {
       if (LCPScriptObserver* script_observer = frame->GetScriptObserver()) {
@@ -525,9 +528,10 @@ bool HTMLImageElement::IsUrlInCandidateSet(const AtomicString& url) const {
   return false;
 }
 
+namespace {
+
 // https://html.spec.whatwg.org/#dimension-attribute-aspect-ratio
-static std::optional<float> DimensionAttributeAspectRatio(
-    const Element& element) {
+std::optional<double> DimensionAttributeAspectRatio(const Element& element) {
   const AtomicString& width_attr =
       element.FastGetAttribute(html_names::kWidthAttr);
   const AtomicString& height_attr =
@@ -542,8 +546,10 @@ static std::optional<float> DimensionAttributeAspectRatio(
       width.Value() == 0 || height.Value() == 0) {
     return std::nullopt;
   }
-  return static_cast<float>(width.Value() / height.Value());
+  return width.Value() / height.Value();
 }
+
+}  // namespace
 
 // http://picture.responsiveimages.org/#update-source-set
 ImageCandidate HTMLImageElement::FindBestFitImageFromPictureParent() {
@@ -577,7 +583,7 @@ ImageCandidate HTMLImageElement::FindBestFitImageFromPictureParent() {
     if (!source->MediaQueryMatches())
       continue;
 
-    std::optional<float> default_aspect_ratio;
+    std::optional<double> default_aspect_ratio;
     if (RuntimeEnabledFeatures::SrcsetTwoDimensionalSizesEnabled()) {
       // Use the source's dimension attribute aspect ratio if it has a width or
       // height attribute, and the img's otherwise.
@@ -684,11 +690,17 @@ Node::InsertionNotificationRequest HTMLImageElement::InsertedInto(
   }
 
   if (was_added_to_picture_parent) {
-    // Defer SelectSourceURL() during atomic moves until MovedFrom() so source
-    // selection does not force a style/layout update or attach fallback shadow
-    // DOM mid-move.
+    // Source selection can force a style/layout update or attach fallback
+    // shadow DOM, so it must not run mid-insertion. Defer it during atomic
+    // moves until MovedFrom(), and for connected insertions until
+    // DidNotifySubtreeInsertionsToDocument(), after every descendant of the
+    // inserted subtree has been notified.
     if (!GetDocument().IsNodeBeingAtomicallyMoved(*this)) {
-      SelectSourceURL(ImageLoader::kUpdateIgnorePreviousError);
+      if (insertion_point.isConnected()) {
+        needs_select_source_after_insertion_ = true;
+      } else {
+        SelectSourceURL(ImageLoader::kUpdateIgnorePreviousError);
+      }
     }
   } else if (insertion_point.isConnected()) {
     // If the <img> was inserted into the tree, and the image is not
@@ -726,7 +738,21 @@ Node::InsertionNotificationRequest HTMLImageElement::InsertedInto(
     }
   }
 
-  return HTMLElement::InsertedInto(insertion_point);
+  const InsertionNotificationRequest request =
+      HTMLElement::InsertedInto(insertion_point);
+  return needs_select_source_after_insertion_
+             ? kInsertionShouldCallDidNotifySubtreeInsertions
+             : request;
+}
+
+void HTMLImageElement::DidNotifySubtreeInsertionsToDocument() {
+  if (!needs_select_source_after_insertion_) {
+    return;
+  }
+  needs_select_source_after_insertion_ = false;
+  if (IsA<HTMLPictureElement>(parentNode())) {
+    SelectSourceURL(ImageLoader::kUpdateIgnorePreviousError);
+  }
 }
 
 void HTMLImageElement::RemovedFrom(ContainerNode& insertion_point) {
@@ -1156,12 +1182,30 @@ TargetBoxSize HTMLImageElement::AutoSizesSize() const {
     return {static_cast<float>(LayoutBoxWidth())};
   }
   // https://html.spec.whatwg.org/#parsing-a-sizes-attribute
-  // Source selection maps the computed 'object-fit' to how the image is fit
-  // into the box; see SourceConcreteWidth().
+  // Use the unrounded content box width and height, and map the computed
+  // 'object-fit' to the source size's fit ("contain", "cover", or "fill").
   const LayoutBox* box = GetLayoutBox();
-  return {static_cast<float>(LayoutBoxWidth()),
-          static_cast<float>(LayoutBoxHeight()),
-          box ? box->Style().GetObjectFit() : EObjectFit::kFill};
+  if (!box) {
+    return {0, 0, EObjectFit::kFill};
+  }
+  const PhysicalRect content_box = box->PhysicalContentBoxRect();
+  EObjectFit fit = EObjectFit::kFill;
+  switch (box->Style().GetObjectFit()) {
+    case EObjectFit::kContain:
+    case EObjectFit::kScaleDown:
+      fit = EObjectFit::kContain;
+      break;
+    case EObjectFit::kCover:
+      fit = EObjectFit::kCover;
+      break;
+    case EObjectFit::kFill:
+    case EObjectFit::kNone:
+      fit = EObjectFit::kFill;
+      break;
+  }
+  return {absolute_zoom::AdjustLayoutUnit(content_box.Width(), *box).ToFloat(),
+          absolute_zoom::AdjustLayoutUnit(content_box.Height(), *box).ToFloat(),
+          fit};
 }
 
 void HTMLImageElement::ObjectFitChanged() {
@@ -1188,10 +1232,16 @@ void HTMLImageElement::SelectSourceURL(
   if (!GetDocument().IsActive())
     return;
 
+  // Defer DevTools protocol notification flushes (e.g. triggered by srcset
+  // parse console warnings) until source selection completes so a synchronous
+  // InspectorCSSAgent flush cannot reallocate this element's attribute storage
+  // while FastGetAttribute() references are still in use.
+  DevToolsSession::DeferProtocolNotificationsScope defer_devtools_notifications;
+
   HTMLSourceElement* old_source = source_;
   ImageCandidate candidate = FindBestFitImageFromPictureParent();
   if (candidate.IsEmpty()) {
-    std::optional<float> default_aspect_ratio;
+    std::optional<double> default_aspect_ratio;
     if (RuntimeEnabledFeatures::SrcsetTwoDimensionalSizesEnabled()) {
       default_aspect_ratio = DimensionAttributeAspectRatio(*this);
     }

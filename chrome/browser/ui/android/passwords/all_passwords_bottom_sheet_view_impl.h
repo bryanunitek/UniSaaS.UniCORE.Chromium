@@ -7,10 +7,10 @@
 
 #include <memory>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/android/passwords/all_passwords_bottom_sheet_view.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom-forward.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class AllPasswordsBottomSheetController;
 
@@ -46,9 +46,8 @@ class AllPasswordsBottomSheetViewImpl : public AllPasswordsBottomSheetView {
 
  private:
   // Returns either the fully initialized java counterpart of this bridge or
-  // a is_null() reference if the creation failed. By using this method, the
-  // bridge will try to recreate the java object if it failed previously (e.g.
-  // because there was no native window available).
+  // an `is_null()` reference if creation failed (e.g., because there was no
+  // native window available).
   jni_zero::ScopedJavaGlobalRef<jobject> GetOrCreateJavaObject();
 
   jni_zero::ScopedJavaGlobalRef<jobject> java_object_internal_;

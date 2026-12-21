@@ -128,6 +128,7 @@
 <translation id="1437543266176261764">Се извршува во <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Изберете уред</translation>
 <translation id="1455845192930279203">Дали сепак сакате да ја преземете датотеката „<ph name="FILE_NAME" />“ (<ph name="FILE_SIZE" />) од <ph name="DOWNLOAD_DOMAIN" />?</translation>
+<translation id="1458392174670503936">Персонализирајте го Chrome и носете го со себе</translation>
 <translation id="1460751212339734034">Штедете време, пишувајте помалку</translation>
 <translation id="146522654774760805">Лозинки и „Автоматско пополнување“</translation>
 <translation id="1466383950273130737">Изберете јазик за Chrome</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">Затвори го прозорецот</translation>
 <translation id="1780023393214832643">Лозинки зачувани во <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Секогаш скриено</translation>
-<translation id="1791662854739702043">Инсталирано</translation>
 <translation id="1792959175193046959">Променете ја стандардната локација за преземање во секое време</translation>
 <translation id="1796666869097395659">Минимизирајте ја картичката за да се вратите на неа подоцна</translation>
 <translation id="1799920918471566157">Совети за Chrome</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">Копирај го линкот до нагласената ставка</translation>
 <translation id="2163089732491971196">За да користите и зачувувате податоци од Chrome во вашата сметка на Google, внесете ја вашата лозинка</translation>
 <translation id="2164015935042801524">Кликнете со десното копче овде за да се прикажат картичките вертикално</translation>
+<translation id="216428714472334158">Прашајте го Gemini што било – отсега од алатникот</translation>
 <translation id="2166228530126694506">Верзија <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Описите за слики се исклучени.</translation>
 <translation id="2172905120685242547">Да се затвори прозорецот?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) веднаш ќе го изгуби пристапот до групата картички „<ph name="GROUP_NAME" />“ и веќе нема да може да стапува во интеракција со вас на услугите на Google.</translation>
 <translation id="2581165646603367611">Ова ќе ги избрише колачињата, кешот и другите податоци од сајтовите за коишто Chrome смета дека не се важни.</translation>
 <translation id="2587052924345400782">Достапна е понова верзија</translation>
-<translation id="2593272815202181319">Monospace</translation>
 <translation id="2604138917550693049">Пребарај ја сликата со Google Lens</translation>
 <translation id="2604446170045642109">Може да ја исклучите темната тема за сајтовите во вашите поставки.</translation>
 <translation id="2605017215201958293">Слушајте ја страницава со AI</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">Поставки за превод</translation>
 <translation id="3738139272394829648">Допри за пребарување</translation>
 <translation id="3739455665973395693">Нема компромитирани лозинки во вашата сметка на Google</translation>
-<translation id="3739899004075612870">Обележано во <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Уверете се дека имате доверба во сајтов</translation>
 <translation id="3740525748616366977">Гласовното пребарување не е достапено на уредов</translation>
 <translation id="3749289110408117711">Име на датотека</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">Управувај</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> преземања се избришани</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Приложете датотеки</translation>
 <translation id="38243391581572867">Lens не е достапна на сметкава.</translation>
 <translation id="38258275871320156">Достапно само за мали прозорци</translation>
 <translation id="3826529618131025925">Долен лист со помош и упатства за прифаќање на „Известувања за совети“</translation>
 <translation id="3845098929839618392">Отвори во картичка „Инкогнито“</translation>
-<translation id="3847319713229060696">Помогнете да се подобри безбедноста на интернет за сите</translation>
 <translation id="385051799172605136">Назад</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> вметнува содржини од <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Потврдете дека ова е вистински давател на услуги или обидете се повторно подоцна</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, избрана картичка со исклучен звук</translation>
 <translation id="3911609878849982353">Се подредува од Ш до А</translation>
 <translation id="3924911262913579434">Режимот „<ph name="SAFE_BROWSING_MODE" />“ е вклучен</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">последните 4 недели</translation>
 <translation id="393697183122708255">Нема достапно овозможено гласовно барање</translation>
 <translation id="3941718885865495207">Долен лист за прифаќање на препораките што ги наоѓа Chrome</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> стандардна картичка со нова активност во споделените групи картички}one{<ph name="TABS_COUNT_MANY" /> стандардна картичка со нова активност во споделените групи картички}other{<ph name="TABS_COUNT_MANY" /> стандардни картички со нова активност во споделените групи картички}}</translation>
 <translation id="405365679581583349">Ажурирајте ги „Услугите на Google Play“</translation>
 <translation id="405399507749852140">Добивајте предупредувања ако цената се намали на кој било сајт</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Правни информации</translation>
 <translation id="4072805772816336153">Обидете се повторно подоцна</translation>
 <translation id="4084682180776658562">Обележувач</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">Избриши ги податоците на апликацијата?</translation>
 <translation id="4095483462103784441">Создајте нова група картички</translation>
 <translation id="4098552968111329864">За заштита на вашата работа на Chrome, вашата организација ќе може да прегледува или да управува со одредени податоци кога сте најавени на Chrome</translation>
-<translation id="4105527135143631701">Прозорецот за ажурирање на Google Password Manager е отворен</translation>
 <translation id="4107207375883769436">Вашата организација може да треба да ги прегледува и да управува со податоците од прелистување во вашиот работен профил, како историјата на прелистувањето и лозинките</translation>
 <translation id="4112868928070921050">Согласност за поврзување на Google Workspace со пребарувачките услуги</translation>
 <translation id="4113030288477039509">Управувано од вашиот администратор</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">Прегледајте го новиот изглед на Chrome, создаден за погодност</translation>
 <translation id="4162867837470729563">Список со опции за споделување отворен на целосен екран.</translation>
 <translation id="4165077084524712774">Повеќе алатки</translation>
-<translation id="4169156312706405526">Приложете датотеки од Drive</translation>
 <translation id="4170577491341606575">Се преземаат вашите работи…</translation>
 <translation id="4172051516777682613">Секогаш прикажувај</translation>
 <translation id="4176838562184310003">Chrome не се исклучи правилно и може да се обиде да ги врати изгубените прозорци и картички. Некои прозорци може да се минимизираат кога ќе се вратат.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">Нема интернет поврзување</translation>
 <translation id="4326079409704643112">За да користите и зачувувате податоци од Chrome во вашата сметка на Google, потврдете го вашиот идентитет</translation>
 <translation id="4335835283689002019">„Безбедното прелистување“ е исклучено</translation>
+<translation id="4340891501470176587">Најавете се на Chrome за да ги добиете обележувачите, лозинките и друго на сите ваши уреди</translation>
 <translation id="4343250402091037179">За да пребарувате одреден сајт или дел од Chrome, напишете ја кратенката во лентата за адреси, а потоа претпочитаната кратенка од тастатура.</translation>
+<translation id="4349691813584114052">Не може да се отворат повторно картичките</translation>
 <translation id="4351244548802238354">Затвори дијалог</translation>
 <translation id="4352287748243729941">Да се користи лозинката за <ph name="PROVIDER" />?</translation>
 <translation id="4355272626458588338">Може да се вратите на страница што ви е важна така што ќе додадете обележувач</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 обележувач}one{# обележувач}other{# обележувачи}}</translation>
 <translation id="4464892890754749268">Избришете ја историјата на прелистувањето со еден допир</translation>
 <translation id="4478161224666880173">Може да ја користите вашата сметка на <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> на сајтов. За да продолжите, најавете се на <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Се инсталира <ph name="MODULE" /> за Chrome…</translation>
 <translation id="4487967297491345095">Сите податоци од апликациите на Chrome ќе се избришат трајно. Тука спаѓаат сите датотеки, поставки, сметки, бази на податоци итн.</translation>
 <translation id="4494806687727322324">Администраторот го вклучил зачувувањето лозинки</translation>
 <translation id="4508528996305412043">Менито на картичката за активност е отворено</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">Прашајте го Google за сликава</translation>
 <translation id="4594952190837476234">Офлајн страницава е од <ph name="CREATION_TIME" /> и може да се разликува од онлајн верзијата.</translation>
 <translation id="4595237294768457124">Отворете страница во нова картичка</translation>
-<translation id="4595276580892809760">Приложете слики од галеријата</translation>
 <translation id="4595805675102978678">Грешка на сметката на Google</translation>
 <translation id="4599585406846903742">Приказ на една страница</translation>
 <translation id="4601095002996233687">Детални скенирања за сомнителни преземања.</translation>
@@ -942,6 +935,7 @@
 <translation id="4628972300801601502">Стереоскопски од 360°</translation>
 <translation id="4634124774493850572">Употреби ја лозинката</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{1 лозинка и други ставки се зачувани само на овој уред. За да ги користите на другите ваши уреди, зачувајте ги во вашата сметка на Google.}one{# лозинка и други ставки се зачувани само на овој уред. За да ги користите на другите ваши уреди, зачувајте ги во вашата сметка на Google.}other{# лозинки и други ставки се зачувани само на овој уред. За да ги користите на другите ваши уреди, зачувајте ги во вашата сметка на Google.}}</translation>
+<translation id="4634967805680719927">Gemini и Chrome бараат дозвола да ја користат камерата</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{1 компромитирана лозинка}one{# компромитирана лозинка}other{# компромитирани лозинки}}</translation>
 <translation id="4641919525231168205">Оди на следната страница</translation>
 <translation id="4642472735733036929">Следењето на цените е сопрено</translation>
@@ -1005,7 +999,6 @@
 <translation id="4850886885716139402">Приказ</translation>
 <translation id="4860895144060829044">Повикајте</translation>
 <translation id="4864369630010738180">Се најавува…</translation>
-<translation id="4866368707455379617">Не може да се инсталира <ph name="MODULE" /> за Chrome</translation>
 <translation id="4875775213178255010">Предлози за содржина</translation>
 <translation id="4876880121961092787">Скриј ја лентата со обележувачи</translation>
 <translation id="4877678010818027629">Влезете во режим „Инкогнито“</translation>
@@ -1044,6 +1037,7 @@
 <translation id="4996042648402406470">Добијте</translation>
 <translation id="4996095658297597226">Да се користи предложената лозинка?</translation>
 <translation id="4996275162531289114">Најбезбедното доживување со прелистување на Google</translation>
+<translation id="4999530514893182271">Променете ја профилната слика</translation>
 <translation id="5007392906805964215">Прегледајте</translation>
 <translation id="5010886807652684893">Визуелен приказ</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> сака да се поврзе</translation>
@@ -1259,7 +1253,6 @@
 <translation id="5865733239029070421">Автоматски испраќа статистика на користењето и извештаи за падовите до Google.</translation>
 <translation id="5869522115854928033">Зачувани лозинки</translation>
 <translation id="5870416898561279542">Дупликат картичките и групите или оние што не се користеле <ph name="DAYS_INACTIVE" /> дена се преместуваат овде<ph name="AUTODELETE_SECTION" />. Ова може да го промените кога сакате во <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Најавете се за да ги добиете податоците на вашите уреди и да го персонализирате вашето доживување.</translation>
 <translation id="5885378508678660271">Известувања <ph name="SEPARATOR" /> Chrome ги отстрани дозволиве бидејќи сајтов е опасен</translation>
 <translation id="5895138241574237353">Рестартирај</translation>
 <translation id="5896944002928653773">Долниот лист со оградување за сигналите на претпријатието е затворен</translation>
@@ -1289,7 +1282,6 @@
 <translation id="6022659036123304283">Направете го Chrome свој</translation>
 <translation id="6023820583797130428">Отворете го менито за да се вратите назад</translation>
 <translation id="6026538407078977628">Прошири на цел екран</translation>
-<translation id="6027619584715411062">Најавете се за да ги добиете обележувачите, лозинките и друго на сите ваши уреди.</translation>
 <translation id="6039379616847168523">Скокнете на следната картичка</translation>
 <translation id="6040143037577758943">Затвори</translation>
 <translation id="604124094241169006">Автоматски</translation>
@@ -1473,7 +1465,6 @@
 <translation id="6636623428211296678">Истражете други поставки долу или завршете сега</translation>
 <translation id="6637100877383020115">За да се подобри апликацијата, Chrome испраќа податоци за користењето и падовите во Google. <ph name="BEGIN_UMA_LINK" />Управувајте<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Вашите неопходни нешта, директно на долниот алатник. Може да се вратите на претходниот изглед во секое време во <ph name="BEGIN_LINK" />поставките<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Приложете картички</translation>
 <translation id="6647441008198474441">URL-адресите што ги посетувате се испраќаат во Google за да се предвидат сајтовите што можеби ќе ги посетите следно</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />… и уште <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}one{<ph name="CONTACT_PREVIEW" />… и уште <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}other{<ph name="CONTACT_PREVIEW" />… и уште <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}}</translation>
 <translation id="6659594942844771486">Картичка</translation>
@@ -1520,7 +1511,6 @@
 <translation id="6815692190508268848">Поставките за изглед се применети</translation>
 <translation id="6817747507826986771">Брзо споделете ја страницава. За да ја измените сликава од екранот, допрете и задржете.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Прозорецот за ажурирање на Google Password Manager е затворен</translation>
 <translation id="6824933543577433709">Долниот лист на неодамнешната активност е затворен</translation>
 <translation id="6828070228333235514">Запри го следењето цени</translation>
 <translation id="6830728435402077660">Небезбедно</translation>
@@ -1575,6 +1565,7 @@
 <translation id="6965382102122355670">Во ред</translation>
 <translation id="6965978654500191972">Уред</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Погледнете <ph name="TABS_COUNT_ONE" /> картичка со нова активност во споделените групи картички}one{Погледнете <ph name="TABS_COUNT_MANY" /> картичка со нова активност во споделените групи картички}other{Погледнете <ph name="TABS_COUNT_MANY" /> картички со нова активност во споделените групи картички}}</translation>
+<translation id="6970220839340059505">Не може да се отвори повторно картичката</translation>
 <translation id="6971555615916967190">Поставките за „Режим за читање“ се отворени на половина висина</translation>
 <translation id="6971862865055170158">Не одобрувај</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, нова или ажурирана картичка</translation>
@@ -1926,7 +1917,6 @@
 <translation id="8236917170563564587">Наместо тоа, сподели ја картичкава</translation>
 <translation id="8243077599929149377">Додајте го вашето корисничко име</translation>
 <translation id="8244387390464017490">Страница во нова картичка</translation>
-<translation id="8244444485683708655">Приложете слика од камерата</translation>
 <translation id="8250920743982581267">Документи</translation>
 <translation id="8254205582828322729">Допрете „Зачувај“ за да може лесно да ја користите лозинкава при следното најавување</translation>
 <translation id="8257429805444572809">Се отпишавте од <ph name="DOMAIN" /></translation>
@@ -2023,7 +2013,6 @@
 <translation id="8570677896027847510">Датотеката не може да се преземе безбедно</translation>
 <translation id="8571213806525832805">Изминатите 4 седмици</translation>
 <translation id="8580435650274205305">Датум на истекување, задолжително</translation>
-<translation id="8584698523080138290">Носете го Chrome со себе</translation>
 <translation id="8585103689515290060">Услуги за автоматско пополнување</translation>
 <translation id="8586116786993312006">Допрете за да ги избришете податоците од прелистување во Chrome</translation>
 <translation id="859046281437143747">Следете ја цената преку копчето „Повеќе опции“</translation>
@@ -2099,12 +2088,10 @@
 <translation id="8866771569205959287">Претпочитани јазици, преводи</translation>
 <translation id="886968456388055613">Филтрирајте според тоа кој прелистувал</translation>
 <translation id="8872506776304248286">Отвори во апликација</translation>
-<translation id="8876112961028111440">Најавете се за да ги добиете обележувачите, лозинките, податоците за „Автоматско пополнување“ и друго на сите ваши уреди.</translation>
 <translation id="8880275451109933094">Приказ на две страници</translation>
 <translation id="8890668505403261809">Пребарајте ги картичките „Инкогнито“</translation>
 <translation id="8892234476517513962">Веќе сте најавени</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, избрана картичка „Инкогнито“ за снимање</translation>
-<translation id="8898822736010347272">Испраќа URL-адреси до Google од некои страници што ги посетувате, како и ограничени податоци за системот и некои содржини од страниците за да помогне да се откријат нови закани и да се заштитат сите на интернет.</translation>
 <translation id="8903921497873541725">Зумирај</translation>
 <translation id="8909135823018751308">Сподели…</translation>
 <translation id="8918299437379122615">Споделете го линкот до страницата со резултати од пребарување за: <ph name="SEARCH_QUERY" />. Извор: <ph name="PAGE_URL" /></translation>

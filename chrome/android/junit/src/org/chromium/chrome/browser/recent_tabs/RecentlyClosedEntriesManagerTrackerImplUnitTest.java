@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -17,6 +18,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.multiwindow.InstanceInfo;
@@ -25,12 +27,13 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 
+import java.util.ArrayList;
 import java.util.Collections;
 
 /** Unit tests for {@link RecentlyClosedEntriesManagerTrackerImpl}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class RecentlyClosedEntriesManagerTrackerImplUnitTest {
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private MultiInstanceManager mMultiInstanceManager;
     @Mock private TabModelSelector mTabModelSelector;
@@ -48,6 +51,13 @@ public class RecentlyClosedEntriesManagerTrackerImplUnitTest {
         mTracker =
                 (RecentlyClosedEntriesManagerTrackerImpl)
                         RecentlyClosedEntriesManagerTrackerFactory.getInstance();
+    }
+
+    @After
+    public void tearDown() {
+        for (RecentlyClosedEntriesManager manager : new ArrayList<>(mTracker.getManagers())) {
+            mTracker.destroy(manager);
+        }
     }
 
     @Test

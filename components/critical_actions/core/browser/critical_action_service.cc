@@ -15,14 +15,17 @@
 #include <vector>
 
 #include "base/check.h"
+#include "base/check_op.h"
 #include "base/containers/flat_set.h"
 #include "base/logging.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "components/critical_actions/core/browser/critical_action_backend.h"
 #include "components/critical_actions/core/browser/critical_action_metrics.h"
 #include "components/critical_actions/core/browser/critical_action_service_observer.h"
+#include "components/critical_actions/core/browser/critical_action_types.h"
 #include "components/critical_actions/core/browser/features.h"
 
 namespace critical_actions {
@@ -69,6 +72,37 @@ void ErasePendingConversationIdsIf(Cache& cache, Predicate predicate) {
   }
 }
 
+// Returns the capacity for a cache sized by `param`, falling back to its
+// default if configured to 0: base::LRUCache::Put() inserts nothing into a
+// cache with a max size of 0. Negative values already fall back to
+// `default_value` inside `base::FeatureParam<size_t>`.
+size_t GetCacheCapacity(const base::FeatureParam<size_t>& param) {
+  CHECK_GT(param.default_value, 0u);
+  const size_t capacity = param.Get();
+  if (capacity > 0) {
+    return capacity;
+  }
+  DVLOG(1) << "Field trial param " << param.name
+           << " is 0. Falling back to default value of " << param.default_value;
+  return param.default_value;
+}
+
+// Drops `entry.metadata` if it fails `IsValidMetadata()`.
+void DropInvalidMetadata(CriticalActionEntry& entry) {
+  if (IsValidMetadata(entry.metadata)) {
+    return;
+  }
+  RecordMetadataDropped(entry.metadata.size() > kMaxMetadataLength
+                            ? MetadataDropReason::kServiceTooLong
+                            : MetadataDropReason::kServiceInvalidJson);
+  DLOG(WARNING) << "Dropping invalid or oversized metadata (length="
+                << entry.metadata.size() << ")";
+  // Assign default-constructed std::string() rather than .clear() so any
+  // oversized heap buffer is freed immediately before queuing in
+  // `navigation_cache_` or posting to the backend.
+  entry.metadata = std::string();
+}
+
 }  // namespace
 
 CriticalActionService::CriticalActionService(
@@ -83,15 +117,16 @@ CriticalActionService::CriticalActionService(
           // which disables queueing.
           base::saturated_cast<size_t>(features::kMaxPendingDeletions.Get()),
           base::saturated_cast<size_t>(features::kMaxPendingVisitIds.Get())),
-      navigation_cache_(features::kMaxNavigationCacheCapacity.Get()),
+      navigation_cache_(
+          GetCacheCapacity(features::kMaxNavigationCacheCapacity)),
       redirect_metrics_recorder_(
-          features::kMaxVisitToActionsCacheCapacity.Get()),
+          GetCacheCapacity(features::kMaxVisitToActionsCacheCapacity)),
       task_to_conversation_cache_(
-          features::kMaxTaskToConversationCacheCapacity.Get()),
+          GetCacheCapacity(features::kMaxTaskToConversationCacheCapacity)),
       task_to_critical_action_ids_cache_(
-          features::kMaxTaskToCriticalActionIdsCacheCapacity.Get()),
-      task_to_anchor_cache_(base::saturated_cast<size_t>(
-          features::kMaxTaskToAnchorCacheCapacity.Get())) {
+          GetCacheCapacity(features::kMaxTaskToCriticalActionIdsCacheCapacity)),
+      task_to_anchor_cache_(
+          GetCacheCapacity(features::kMaxTaskToAnchorCacheCapacity)) {
   // `backend_` opens the database lazily on first use, so that creating the
   // service with the profile does not open (or create) the database file.
   if (history_service) {
@@ -178,6 +213,8 @@ void CriticalActionService::OnURLVisitedWithNavigationId(
   auto it = navigation_cache_.Get(nav_id);
   if (it == navigation_cache_.end()) {
     it = navigation_cache_.Put(nav_id, NavigationState());
+    // Put() fails only for a max size of 0, which the constructor rules out.
+    CHECK(it != navigation_cache_.end());
   }
 
   NavigationState& state = it->second;
@@ -213,6 +250,7 @@ void CriticalActionService::AddCriticalAction(
                     entry, /*navigation_id=*/std::nullopt);
   CriticalActionEntry resolved_entry = entry;
   MaybeResolveConversationAnchorId(resolved_entry);
+  DropInvalidMetadata(resolved_entry);
   PersistCriticalAction(std::move(resolved_entry));
 }
 
@@ -306,6 +344,7 @@ void CriticalActionService::AddCriticalActionWithNavigationId(
 
   CriticalActionEntry resolved_entry = entry;
   MaybeResolveConversationAnchorId(resolved_entry);
+  DropInvalidMetadata(resolved_entry);
 
   auto it = navigation_cache_.Get(navigation_id);
   if (it != navigation_cache_.end() && it->second.visit_id.has_value()) {
@@ -328,6 +367,8 @@ void CriticalActionService::AddCriticalActionWithNavigationId(
                          VisitIdResolutionOutcome::kEvictedCapacityExceeded);
     }
     it = navigation_cache_.Put(navigation_id, NavigationState());
+    // Put() fails only for a max size of 0, which the constructor rules out.
+    CHECK(it != navigation_cache_.end());
   }
   it->second.pending_actions.push_back(std::move(resolved_entry));
 }
@@ -512,6 +553,7 @@ CriticalActionService::ResolveConversationAnchorId(CriticalActionEntry& entry) {
 
 void CriticalActionService::PersistCriticalAction(CriticalActionEntry entry) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(IsValidMetadata(entry.metadata));
   if (!backend_) {
     return;
   }
@@ -551,7 +593,7 @@ ConversationIdResolutionOutcome CriticalActionService::MaybeSetConversationId(
 
   if (task_to_critical_action_ids_cache_.size() >=
           task_to_critical_action_ids_cache_.max_size() &&
-      task_to_critical_action_ids_cache_.max_size() > 0) {
+      !task_to_critical_action_ids_cache_.empty()) {
     for (const auto& pending_action :
          task_to_critical_action_ids_cache_.rbegin()->second) {
       RecordConversationIdDeferredResolutionOutcome(

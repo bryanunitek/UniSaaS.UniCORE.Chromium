@@ -5,6 +5,7 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_XR_XR_WEBGL_TEXTURE_ARRAY_SWAP_CHAIN_H_
 #define THIRD_PARTY_BLINK_RENDERER_MODULES_XR_XR_WEBGL_TEXTURE_ARRAY_SWAP_CHAIN_H_
 
+#include "gpu/command_buffer/common/sync_token.h"
 #include "third_party/blink/renderer/modules/xr/xr_webgl_swap_chain.h"
 #include "third_party/blink/renderer/platform/heap/prefinalizer.h"
 
@@ -37,8 +38,12 @@ class XRWebGLTextureArraySwapChain final : public XRWebGLSwapChain {
 
   std::unique_ptr<SharedImageHolder> TransferToSharedImageHolder() override;
   std::unique_ptr<SharedImageHolder> DoneWithSharedBuffer() override;
+  gpu::SyncToken GetSyncToken() const override;
 
   void Trace(Visitor* visitor) const override;
+
+ protected:
+  void OnContextGenerationChanged() override;
 
  private:
   GLuint GetCopyProgram();
@@ -47,8 +52,8 @@ class XRWebGLTextureArraySwapChain final : public XRWebGLSwapChain {
   GLuint owned_texture_ = 0;
 
   GLuint copy_program_ = 0;
-  GLuint texture_uniform_ = 0;
-  GLuint layer_count_uniform_ = 0;
+  GLint texture_uniform_ = -1;
+  GLint layer_count_uniform_ = -1;
   GLuint vao_ = 0;
 };
 

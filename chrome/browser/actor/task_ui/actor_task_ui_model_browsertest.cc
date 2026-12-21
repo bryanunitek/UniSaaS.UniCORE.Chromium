@@ -20,6 +20,9 @@
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/side_panel/actor_task/actor_task_side_panel_coordinator.h"
@@ -33,7 +36,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "ui/base/window_open_disposition.h"
+#include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "url/gurl.h"
 
 namespace actor {
@@ -105,10 +108,15 @@ class ActorTaskUiModelBrowserTest : public InProcessBrowserTest {
 
   // Creates a browser-actuator task running on `tab` with
   // `stop_task_on_detach=false` and returns its actor task ID and UI model ID.
+  // The task starts from a Gemini conversation, so its client allows every
+  // control.
   std::pair<TaskId, TaskUiId> StartRunningTaskOnTab(tabs::TabInterface& tab) {
     const TaskId task_id = GetActorService().CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
-                       /*id=*/std::nullopt),
+        TaskSourceInfo(
+            TaskSourceInfo::Client::kBrowserActuator,
+            TaskSourceInfo::Conversation{
+                .provider = TaskSourceInfo::Conversation::Provider::kGemini,
+                .id = "conversation"}),
         NoEnterprisePolicyChecker());
     ActorTask* task = GetActorService().GetTask(task_id);
     CHECK(task);
@@ -197,13 +205,19 @@ IN_PROC_BROWSER_TEST_F(ActorTaskUiModelBrowserTest,
   ActorTaskSidePanelCoordinator* coordinator =
       ActorTaskSidePanelCoordinator::From(browser());
   ASSERT_NE(coordinator, nullptr);
+  SidePanelUI* side_panel_ui = SidePanelUI::From(browser());
+  ASSERT_NE(side_panel_ui, nullptr);
+  const SidePanelEntryKey actor_task_key(SidePanelEntryId::kActorTask);
 
   coordinator->Show();
-  ASSERT_TRUE(base::test::RunUntil([&]() { return coordinator->IsShowing(); }));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return side_panel_ui->IsSidePanelEntryShowing(actor_task_key);
+  }));
 
   coordinator->Close();
-  ASSERT_TRUE(
-      base::test::RunUntil([&]() { return !coordinator->IsShowing(); }));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !side_panel_ui->IsSidePanelEntryShowing(actor_task_key);
+  }));
 
   ActorTask* task = GetActorService().GetTask(task_id);
   ASSERT_NE(task, nullptr);
@@ -223,6 +237,39 @@ IN_PROC_BROWSER_TEST_F(ActorTaskUiModelBrowserTest,
   ASSERT_TRUE(task_view.has_value());
   ASSERT_EQ(task_view->worklog.size(), 1u);
   EXPECT_EQ(task_view->worklog[0].text, "Updated while panel closed");
+}
+
+IN_PROC_BROWSER_TEST_F(ActorTaskUiModelBrowserTest,
+                       FocusTabFocusesBackgroundActingTabWithoutTakingOver) {
+  tabs::TabInterface& acting_tab = OpenSecondTab();
+  const auto [task_id, ui_id] = StartRunningTaskOnTab(acting_tab);
+
+  TabStripModel* tab_strip = browser()->GetTabStripModel();
+  ASSERT_EQ(tab_strip->GetActiveTab(), &acting_tab);
+
+  // Switch away so the acting tab is in the background.
+  tab_strip->ActivateTabAt(0);
+  ASSERT_NE(tab_strip->GetActiveTab(), &acting_tab);
+
+  GetUiModel().FocusTab(ui_id);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return tab_strip->GetActiveTab() == &acting_tab; }));
+
+  ActorTask* task = GetActorService().GetTask(task_id);
+  ASSERT_NE(task, nullptr);
+  EXPECT_EQ(task->GetState(), ActorTask::State::kActing);
+  EXPECT_FALSE(task->IsTakenOver());
+
+  // Focusing the tab still works after the task completes.
+  GetActorService().StopTask(task_id, ActorTask::StoppedReason::kTaskComplete);
+  ASSERT_EQ(GetUiModel().GetTask(ui_id)->lifecycle, Lifecycle::kSucceeded);
+
+  tab_strip->ActivateTabAt(0);
+  ASSERT_NE(tab_strip->GetActiveTab(), &acting_tab);
+
+  GetUiModel().FocusTab(ui_id);
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return tab_strip->GetActiveTab() == &acting_tab; }));
 }
 
 }  // namespace

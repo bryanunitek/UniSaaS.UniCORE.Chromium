@@ -34,9 +34,6 @@
 # https://crbug.com/538259295
 -AppBannerManagerBrowserTestWithChromeBFCache.VerifyBFCacheBehavior
 
-# https://crbug.com/538266164
--AppBannerManagerFencedFrameBrowserTest.FencedFrameShouldNotUpdateState
-
 # https://crbug.com/538266717
 -org.chromium.chrome.browser.popups.PopupMultiwindowPTTest*
 
@@ -53,7 +50,6 @@
 -PasswordGenerationAgentTest.*
 
 # https://crbug.com/544822220
--DwaBrowserTest.IncognitoPlusRegularBrowserCheck
 -ExtensionContentSettingsApiTest.IncognitoIsolation
 -ExtensionOverrideTest.OverrideBookmarks
 -ExtensionTabsTest.TabsGroupAcrossWindows

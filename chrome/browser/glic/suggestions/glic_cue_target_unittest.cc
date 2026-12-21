@@ -4,8 +4,10 @@
 
 #include "chrome/browser/glic/suggestions/glic_cue_target.h"
 
+#include <array>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -13,7 +15,11 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "chrome/browser/account_settings/account_setting_service_factory.h"
+#include "chrome/browser/actor/actor_keyed_service_factory.h"
+#include "chrome/browser/actor/actor_keyed_service_fake.h"
 #include "chrome/browser/contextual_cueing/features.h"
+#include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names_internal.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
@@ -29,9 +35,12 @@
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/browser/sync/sync_service_factory.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/account_settings/account_settings.h"
+#include "components/account_settings/mock_account_setting_service.h"
 #include "components/page_content_annotations/core/page_category_classifier_bridge.h"
 #include "components/page_content_annotations/core/page_content_annotations_common.h"
 #include "components/page_content_annotations/core/test_page_content_annotations_service.h"
@@ -74,8 +83,8 @@ class GlicCueTargetTest : public ChromeRenderViewHostTestHarness {
     };
     std::vector<base::test::FeatureRef> disabled_features;
     if (enable_travel) {
-      enabled_features.push_back({features::kGlicContextualCuesHandleTravel,
-                                  {}});
+      enabled_features.push_back(
+          {features::kGlicContextualCuesHandleTravel, {}});
     } else {
       disabled_features.push_back(features::kGlicContextualCuesHandleTravel);
     }
@@ -105,10 +114,11 @@ class GlicCueTargetTest : public ChromeRenderViewHostTestHarness {
     // We don't strictly need these to be fully functional because
     // GetMatchedUcbTargetKeys doesn't use them, but the constructor requires
     // them.
+    actor_keyed_service_ = CreateActorKeyedService();
     mock_glic_keyed_service_ = std::make_unique<MockGlicKeyedService>(
         profile(), IdentityManagerFactory::GetForProfile(profile()),
         TestingBrowserProcess::GetGlobal()->profile_manager(),
-        &glic_profile_manager_, nullptr, nullptr);
+        &glic_profile_manager_, nullptr, actor_keyed_service_.get());
 
     mock_tab_ = std::make_unique<tabs::MockTabInterface>();
     EXPECT_CALL(*mock_tab_, GetProfile())
@@ -132,6 +142,7 @@ class GlicCueTargetTest : public ChromeRenderViewHostTestHarness {
 #endif
     mock_tab_.reset();
     mock_glic_keyed_service_.reset();
+    actor_keyed_service_.reset();
     identity_test_env_adaptor_.reset();
     ChromeRenderViewHostTestHarness::TearDown();
     TestingBrowserProcess::GetGlobal()->TearDownGlobalFeaturesForTesting();
@@ -152,6 +163,11 @@ class GlicCueTargetTest : public ChromeRenderViewHostTestHarness {
          {type2, static_cast<float>(score2_percent) / 100.0f}});
   }
 
+  virtual std::unique_ptr<actor::ActorKeyedServiceFake>
+  CreateActorKeyedService() {
+    return nullptr;
+  }
+
   bool IsPageEligible(const PageContentAnnotationsResult& result) const {
     return !target_->GetMatchedUcbTargetKeys(result, web_contents()).empty();
   }
@@ -169,6 +185,7 @@ class GlicCueTargetTest : public ChromeRenderViewHostTestHarness {
   std::unique_ptr<testing::NiceMock<MockBrowserWindowInterface>>
       mock_browser_window_interface_;
 #endif
+  std::unique_ptr<actor::ActorKeyedServiceFake> actor_keyed_service_;
   std::unique_ptr<MockGlicKeyedService> mock_glic_keyed_service_;
 
   std::unique_ptr<GlicCueTarget> target_;
@@ -217,6 +234,20 @@ TEST_F(GlicCueTargetGeminiEnterpriseTest, IsEligible_Ineligible) {
       syncer::UserSelectableType::kHistory, true);
 
   EXPECT_FALSE(target_->IsEligible());
+}
+
+TEST_F(GlicCueTargetGeminiEnterpriseTest,
+       SupportsPersonalContext_FalseForGeminiEnterprise) {
+  AccountSettingServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        auto mock = std::make_unique<
+            testing::NiceMock<account_settings::MockAccountSettingService>>();
+        ON_CALL(*mock, GetBoolean(testing::_))
+            .WillByDefault(testing::Return(true));
+        return mock;
+      }));
+  EXPECT_FALSE(target_->SupportsPersonalContext());
 }
 
 TEST_F(GlicCueTargetTest, IsEligible_NoBrowserWindow) {
@@ -624,13 +655,12 @@ TEST_F(GlicCueTargetTravelEnabledTest,
                            contextual_cueing::UcbTargetKey::kGlicTravel));
 
   // Edu vs Travel score ordering (Travel > Edu and Edu > Travel).
-  EXPECT_THAT(
-      target_->GetMatchedUcbTargetKeys(
-          CreateMultiAnnotationResult(CategoryType::kEducation, 80,
-                                      CategoryType::kTravel, 95),
-          web_contents()),
-      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel,
-                           contextual_cueing::UcbTargetKey::kGlicEdu));
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(
+                  CreateMultiAnnotationResult(CategoryType::kEducation, 80,
+                                              CategoryType::kTravel, 95),
+                  web_contents()),
+              testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel,
+                                   contextual_cueing::UcbTargetKey::kGlicEdu));
   EXPECT_THAT(
       target_->GetMatchedUcbTargetKeys(
           CreateMultiAnnotationResult(CategoryType::kEducation, 95,
@@ -657,9 +687,9 @@ TEST_F(GlicCueTargetTravelEnabledTest, ShoppingAndTravelPdfHandling) {
   // Shopping + Travel PDF is always dropped when kDiscardShoppingPdfs is true.
   auto shopping_and_travel_pdf = CreateMultiAnnotationResult(
       CategoryType::kShopping, 80, CategoryType::kTravel, 95);
-  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(shopping_and_travel_pdf,
-                                               web_contents()),
-              testing::IsEmpty());
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(shopping_and_travel_pdf, web_contents()),
+      testing::IsEmpty());
 
   // Travel-only PDF remains eligible.
   auto travel_only_pdf = CreateAnnotationResult(CategoryType::kTravel, 95);
@@ -670,9 +700,9 @@ TEST_F(GlicCueTargetTravelEnabledTest, ShoppingAndTravelPdfHandling) {
   // Sub-threshold Shopping + high Travel PDF remains eligible for Travel.
   auto low_shopping_travel_pdf = CreateMultiAnnotationResult(
       CategoryType::kShopping, 50, CategoryType::kTravel, 95);
-  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(low_shopping_travel_pdf,
-                                               web_contents()),
-              testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(low_shopping_travel_pdf, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel));
 
   // Even when Shopping cues are disabled, Shopping + Travel PDFs remain
   // discarded while Travel-only and sub-threshold-Shopping PDFs stay eligible.
@@ -691,6 +721,174 @@ TEST_F(GlicCueTargetTravelEnabledTest, ShoppingAndTravelPdfHandling) {
                                          web_contents()),
         testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel));
   }
+}
+
+TEST_F(GlicCueTargetTest, HomepageGuardingForEduAndShopping) {
+  auto shopping_and_edu = CreateMultiAnnotationResult(
+      CategoryType::kShopping, 80, CategoryType::kEducation, 90);
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(shopping_and_edu, web_contents()),
+      testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/us/en"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(shopping_and_edu, web_contents()),
+      testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/products/123"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(shopping_and_edu, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicEdu,
+                           contextual_cueing::UcbTargetKey::kGlicShopping));
+}
+
+TEST_F(GlicCueTargetTravelEnabledTest,
+       HomepageDisallowsTravelWithoutAutobrowse) {
+  ASSERT_FALSE(mock_glic_keyed_service_->HasActorPolicyChecker());
+  auto all_verticals = PageContentAnnotationsResult::CreateCategoryResults(
+      {{CategoryType::kShopping, 0.90f},
+       {CategoryType::kEducation, 0.95f},
+       {CategoryType::kTravel, 0.85f}});
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+              testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/us/en"));
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+              testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/deals/flight"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicEdu,
+                           contextual_cueing::UcbTargetKey::kGlicShopping,
+                           contextual_cueing::UcbTargetKey::kGlicTravel));
+}
+
+class GlicCueTargetTravelAutobrowseTest
+    : public GlicCueTargetTravelEnabledTest {
+ public:
+  GlicCueTargetTravelAutobrowseTest() {
+    autobrowse_features_.InitWithFeatures(
+        {features::kGlicActor, features::kGlicActorPolicyControlExemption}, {});
+  }
+
+  std::unique_ptr<actor::ActorKeyedServiceFake> CreateActorKeyedService()
+      override {
+    return std::make_unique<actor::ActorKeyedServiceFake>(profile());
+  }
+
+ private:
+  base::test::ScopedFeatureList autobrowse_features_;
+};
+
+TEST_F(GlicCueTargetTravelAutobrowseTest,
+       HomepageAllowsTravelOnlyWhenAutobrowseEnabled) {
+  ASSERT_TRUE(mock_glic_keyed_service_->HasActorPolicyChecker());
+  ASSERT_TRUE(mock_glic_keyed_service_->actor_policy_checker().CanActOnWeb());
+
+  auto all_verticals = PageContentAnnotationsResult::CreateCategoryResults(
+      {{CategoryType::kShopping, 0.90f},
+       {CategoryType::kEducation, 0.95f},
+       {CategoryType::kTravel, 0.85f}});
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel));
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/us/en"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicTravel));
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/deals/flight"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicEdu,
+                           contextual_cueing::UcbTargetKey::kGlicShopping,
+                           contextual_cueing::UcbTargetKey::kGlicTravel));
+
+  // Shopping + Travel PDF on a homepage is still discarded by
+  // kDiscardShoppingPdfs.
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  content::WebContentsTester::For(web_contents())
+      ->SetMainFrameMimeType(pdf::kPDFMimeType);
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+              testing::IsEmpty());
+}
+
+TEST_F(GlicCueTargetTravelAutobrowseTest,
+       HomepageDisallowsTravelWhenCanActOnWebIsFalse) {
+  base::test::ScopedFeatureList disable_exemption;
+  disable_exemption.InitAndDisableFeature(
+      features::kGlicActorPolicyControlExemption);
+  // Re-evaluate policy checker with the exemption disabled.
+  target_.reset();
+  mock_glic_keyed_service_ = std::make_unique<MockGlicKeyedService>(
+      profile(), IdentityManagerFactory::GetForProfile(profile()),
+      TestingBrowserProcess::GetGlobal()->profile_manager(),
+      &glic_profile_manager_, nullptr, actor_keyed_service_.get());
+  target_ = std::make_unique<GlicCueTarget>(
+      *mock_glic_keyed_service_,
+      /*optimization_guide_keyed_service=*/nullptr, *mock_tab_);
+  ASSERT_FALSE(mock_glic_keyed_service_->actor_policy_checker().CanActOnWeb());
+
+  auto all_verticals = PageContentAnnotationsResult::CreateCategoryResults(
+      {{CategoryType::kShopping, 0.90f},
+       {CategoryType::kEducation, 0.95f},
+       {CategoryType::kTravel, 0.85f}});
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+              testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/deals/flight"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicEdu,
+                           contextual_cueing::UcbTargetKey::kGlicShopping,
+                           contextual_cueing::UcbTargetKey::kGlicTravel));
+}
+
+TEST_F(GlicCueTargetTravelAutobrowseTest,
+       HomepageDisallowsTravelWhenGlicActorDisabled) {
+  base::test::ScopedFeatureList disable_actor;
+  disable_actor.InitAndDisableFeature(features::kGlicActor);
+  ASSERT_TRUE(mock_glic_keyed_service_->actor_policy_checker().CanActOnWeb());
+
+  auto all_verticals = PageContentAnnotationsResult::CreateCategoryResults(
+      {{CategoryType::kShopping, 0.90f},
+       {CategoryType::kEducation, 0.95f},
+       {CategoryType::kTravel, 0.85f}});
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/"));
+  EXPECT_THAT(target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+              testing::IsEmpty());
+
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/deals/flight"));
+  EXPECT_THAT(
+      target_->GetMatchedUcbTargetKeys(all_verticals, web_contents()),
+      testing::ElementsAre(contextual_cueing::UcbTargetKey::kGlicEdu,
+                           contextual_cueing::UcbTargetKey::kGlicShopping,
+                           contextual_cueing::UcbTargetKey::kGlicTravel));
 }
 
 class GlicCueTargetDoNotDiscardShoppingPdfsTest : public GlicCueTargetTest {
@@ -807,20 +1005,18 @@ class GlicCueTargetAsyncTest : public ChromeRenderViewHostTestHarness {
         GetIdentityTestEnvironmentFactoriesWithAppendedFactories(
             {TestingProfile::TestingFactory{
                  PageContentAnnotationsServiceFactory::GetInstance(),
-                 base::BindRepeating(
-                     [](content::BrowserContext* context)
-                         -> std::unique_ptr<KeyedService> {
-                       return page_content_annotations::
-                           TestPageContentAnnotationsService::Create(
-                               /*optimization_guide_model_provider=*/nullptr,
-                               /*history_service=*/nullptr);
-                     })},
-             TestingProfile::TestingFactory{
-                 HistoryServiceFactory::GetInstance(),
                  base::BindRepeating([](content::BrowserContext* context)
                                          -> std::unique_ptr<KeyedService> {
-                   return nullptr;
+                   return page_content_annotations::
+                       TestPageContentAnnotationsService::Create(
+                           /*optimization_guide_model_provider=*/nullptr,
+                           /*history_service=*/nullptr);
                  })},
+             TestingProfile::TestingFactory{
+                 HistoryServiceFactory::GetInstance(),
+                 base::BindRepeating(
+                     [](content::BrowserContext* context)
+                         -> std::unique_ptr<KeyedService> { return nullptr; })},
              TestingProfile::TestingFactory{
                  SyncServiceFactory::GetInstance(),
                  base::BindRepeating([](content::BrowserContext* context)
@@ -842,7 +1038,8 @@ class GlicCueTargetAsyncTest : public ChromeRenderViewHostTestHarness {
     mock_glic_keyed_service_ = std::make_unique<MockGlicKeyedService>(
         profile(), IdentityManagerFactory::GetForProfile(profile()),
         TestingBrowserProcess::GetGlobal()->profile_manager(),
-        &glic_profile_manager_, nullptr, nullptr);
+        &glic_profile_manager_, nullptr,
+        actor::ActorKeyedServiceFactory::GetActorKeyedService(profile()));
     mock_tab_ = std::make_unique<tabs::MockTabInterface>();
     EXPECT_CALL(*mock_tab_, GetProfile())
         .WillRepeatedly(testing::Return(profile()));
@@ -1349,6 +1546,285 @@ TEST_F(GlicCueTargetTest, RequiresModelExecutionAndSupportsIntrusiveness) {
       contextual_cueing::CueIntrusiveness::kLoud));
   EXPECT_FALSE(target_->SupportsIntrusiveness(
       contextual_cueing::CueIntrusiveness::kQuiet));
+}
+
+TEST_F(GlicCueTargetTest, ShouldIncludeActiveTabScriptToolsDisabledByDefault) {
+  EXPECT_FALSE(target_->ShouldIncludeActiveTabScriptTools());
+}
+
+TEST_F(GlicCueTargetTest, ShouldIncludeActiveTabScriptTools_RequiresGlicActor) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kGlicContextualCuesWebMcp,
+       features::kGlicActorPolicyControlExemption},
+      {::features::kGlicActor});
+  EXPECT_FALSE(target_->ShouldIncludeActiveTabScriptTools());
+}
+
+TEST_F(GlicCueTargetTest,
+       ShouldIncludeActiveTabScriptTools_RequiresWebMcpFeature) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {::features::kGlicActor, features::kGlicActorPolicyControlExemption},
+      {features::kGlicContextualCuesWebMcp});
+  EXPECT_FALSE(target_->ShouldIncludeActiveTabScriptTools());
+}
+
+TEST_F(GlicCueTargetTest, ShouldIncludeActiveTabScriptTools_RequiresCanActOnWeb) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {features::kGlicContextualCuesWebMcp, ::features::kGlicActor},
+      {features::kGlicActorPolicyControlExemption});
+  EXPECT_FALSE(target_->ShouldIncludeActiveTabScriptTools());
+}
+
+class GlicCueTargetWebMcpTest : public GlicCueTargetTest {
+ public:
+  GlicCueTargetWebMcpTest() {
+    webmcp_feature_list_.InitWithFeatures(
+        {features::kGlicContextualCuesWebMcp, ::features::kGlicActor,
+         features::kGlicActorPolicyControlExemption},
+        {});
+  }
+
+  std::unique_ptr<actor::ActorKeyedServiceFake> CreateActorKeyedService()
+      override {
+    return std::make_unique<actor::ActorKeyedServiceFake>(profile());
+  }
+
+ private:
+  base::test::ScopedFeatureList webmcp_feature_list_;
+};
+
+TEST_F(GlicCueTargetWebMcpTest, ShouldIncludeActiveTabScriptTools) {
+  ON_CALL(*mock_tab_, GetContents())
+      .WillByDefault(testing::Return(web_contents()));
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(GURL("https://example.com/travel"));
+  EXPECT_TRUE(target_->ShouldIncludeActiveTabScriptTools());
+}
+
+class GlicCueTargetWebMcpAsyncTest : public GlicCueTargetAsyncTest {
+ public:
+  GlicCueTargetWebMcpAsyncTest() {
+    webmcp_feature_list_.InitWithFeatures(
+        {features::kGlicContextualCuesWebMcp, ::features::kGlicActor,
+         features::kGlicActorPolicyControlExemption,
+         features::kGlicContextualCuesHandleTravel},
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList webmcp_feature_list_;
+};
+
+TEST_F(GlicCueTargetWebMcpAsyncTest,
+       CheckEligibility_IncludesScriptToolsWhenEligible) {
+  const GURL travel_url("https://example.com/travel");
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(travel_url);
+
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      travel_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            travel_future.GetCallback());
+  cue_tab_state_->OnPageContentAnnotated(
+      CreateVisit(travel_url),
+      PageContentAnnotationsResult::CreateCategoryResults(
+          {{CategoryType::kTravel, 0.9f}}));
+  const auto& result = travel_future.Get();
+  EXPECT_TRUE(result.eligible);
+  EXPECT_TRUE(result.include_active_tab_script_tools);
+}
+
+TEST_F(
+    GlicCueTargetWebMcpAsyncTest,
+    CheckEligibility_ExcludesScriptToolsWhenIneligibleAndIncludesOnCacheHit) {
+  const GURL travel_url("https://example.com/travel");
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(travel_url);
+
+  // Ineligible annotation -> include_active_tab_script_tools must be false.
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      ineligible_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            ineligible_future.GetCallback());
+  cue_tab_state_->OnPageContentAnnotated(
+      CreateVisit(travel_url),
+      PageContentAnnotationsResult::CreateCategoryResults(
+          {{CategoryType::kTravel, 0.1f}}));
+  EXPECT_FALSE(ineligible_future.Get().eligible);
+  EXPECT_FALSE(ineligible_future.Get().include_active_tab_script_tools);
+
+  // Cache-hit eligible path -> include_active_tab_script_tools is true.
+  cue_tab_state_->OnPageContentAnnotated(
+      CreateVisit(travel_url),
+      PageContentAnnotationsResult::CreateCategoryResults(
+          {{CategoryType::kTravel, 0.9f}}));
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      cached_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            cached_future.GetCallback());
+  EXPECT_TRUE(cached_future.Get().eligible);
+  EXPECT_TRUE(cached_future.Get().include_active_tab_script_tools);
+}
+
+class GlicCueTargetPersonalContextTest : public GlicCueTargetTest {
+ public:
+  TestingProfile::TestingFactories GetTestingFactories() const override {
+    auto factories = GlicCueTargetTest::GetTestingFactories();
+    factories.emplace_back(
+        AccountSettingServiceFactory::GetInstance(),
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
+          return std::make_unique<
+              testing::NiceMock<account_settings::MockAccountSettingService>>();
+        }));
+    return factories;
+  }
+
+  account_settings::MockAccountSettingService* mock_account_setting_service() {
+    return static_cast<account_settings::MockAccountSettingService*>(
+        AccountSettingServiceFactory::GetForProfile(profile()));
+  }
+};
+
+TEST_F(GlicCueTargetPersonalContextTest,
+       SupportsPersonalContext_FalseWhenNoSourcesConnected) {
+  ON_CALL(*mock_account_setting_service(), GetBoolean(testing::_))
+      .WillByDefault(testing::Return(false));
+  EXPECT_FALSE(target_->SupportsPersonalContext());
+
+  ON_CALL(*mock_account_setting_service(), GetBoolean(testing::_))
+      .WillByDefault(testing::Return(std::nullopt));
+  EXPECT_FALSE(target_->SupportsPersonalContext());
+}
+
+TEST_F(GlicCueTargetPersonalContextTest,
+       SupportsPersonalContext_TrueWhenAnySourceConnected) {
+  const std::array<const account_settings::AccountSetting*, 4> sources = {
+      &account_settings::kAccountSettingContextWorkspace,
+      &account_settings::kAccountSettingContextPhotos,
+      &account_settings::kAccountSettingContextSearch,
+      &account_settings::kAccountSettingContextYoutube,
+  };
+  for (const auto* source : sources) {
+    ON_CALL(*mock_account_setting_service(), GetBoolean(testing::_))
+        .WillByDefault(testing::Return(false));
+    ON_CALL(*mock_account_setting_service(),
+            GetBoolean(testing::Field(&account_settings::AccountSetting::name,
+                                      testing::StrEq(source->name))))
+        .WillByDefault(testing::Return(true));
+    EXPECT_TRUE(target_->SupportsPersonalContext()) << source->name;
+  }
+}
+
+TEST_F(GlicCueTargetPersonalContextTest,
+       SupportsPersonalContext_FalseWhenAccountSettingServiceIsNull) {
+  AccountSettingServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        return nullptr;
+      }));
+  EXPECT_FALSE(target_->SupportsPersonalContext());
+}
+
+class GlicCueTargetPersonalContextAsyncTest : public GlicCueTargetAsyncTest {
+ public:
+  GlicCueTargetPersonalContextAsyncTest() {
+    travel_feature_list_.InitAndEnableFeature(
+        features::kGlicContextualCuesHandleTravel);
+  }
+
+  TestingProfile::TestingFactories GetTestingFactories() const override {
+    auto factories = GlicCueTargetAsyncTest::GetTestingFactories();
+    factories.emplace_back(
+        AccountSettingServiceFactory::GetInstance(),
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
+          auto mock = std::make_unique<
+              testing::NiceMock<account_settings::MockAccountSettingService>>();
+          ON_CALL(*mock, GetBoolean(testing::_))
+              .WillByDefault(testing::Return(false));
+          ON_CALL(*mock,
+                  GetBoolean(testing::Field(
+                      &account_settings::AccountSetting::name,
+                      testing::StrEq(
+                          account_settings::kAccountSettingContextWorkspace
+                              .name))))
+              .WillByDefault(testing::Return(true));
+          return mock;
+        }));
+    return factories;
+  }
+
+  account_settings::MockAccountSettingService* mock_account_setting_service() {
+    return static_cast<account_settings::MockAccountSettingService*>(
+        AccountSettingServiceFactory::GetForProfile(profile()));
+  }
+
+ private:
+  base::test::ScopedFeatureList travel_feature_list_;
+};
+
+TEST_F(GlicCueTargetPersonalContextAsyncTest,
+       CheckEligibility_PropagatesSupportsPersonalContext) {
+  const GURL travel_url("https://example.com/travel");
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(travel_url);
+
+  // Ineligible annotation -> supports_personal_context must be false.
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      ineligible_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            ineligible_future.GetCallback());
+  cue_tab_state_->OnPageContentAnnotated(
+      CreateVisit(travel_url),
+      PageContentAnnotationsResult::CreateCategoryResults(
+          {{CategoryType::kTravel, 0.1f}}));
+  EXPECT_FALSE(ineligible_future.Get().eligible);
+  EXPECT_FALSE(ineligible_future.Get().supports_personal_context);
+
+  // Eligible async annotation -> supports_personal_context is true.
+  const GURL travel_url_2("https://example.com/travel2");
+  content::WebContentsTester::For(web_contents())
+      ->NavigateAndCommit(travel_url_2);
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      eligible_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            eligible_future.GetCallback());
+  cue_tab_state_->OnPageContentAnnotated(
+      CreateVisit(travel_url_2),
+      PageContentAnnotationsResult::CreateCategoryResults(
+          {{CategoryType::kTravel, 0.9f}}));
+  EXPECT_TRUE(eligible_future.Get().eligible);
+  EXPECT_TRUE(eligible_future.Get().supports_personal_context);
+
+  // Cache-hit eligible path -> supports_personal_context is true.
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      cached_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            cached_future.GetCallback());
+  EXPECT_TRUE(cached_future.Get().eligible);
+  EXPECT_TRUE(cached_future.Get().supports_personal_context);
+
+  // Disconnecting all sources -> cache-hit eligible path reports
+  // supports_personal_context == false.
+  ON_CALL(*mock_account_setting_service(), GetBoolean(testing::_))
+      .WillByDefault(testing::Return(false));
+  base::test::TestFuture<contextual_cueing::CueTarget::EligibilityCheckResult>
+      disconnected_future;
+  target_->CheckEligibility(web_contents()->GetWeakPtr(),
+                            contextual_cueing::CueIntrusiveness::kLoud,
+                            disconnected_future.GetCallback());
+  EXPECT_TRUE(disconnected_future.Get().eligible);
+  EXPECT_FALSE(disconnected_future.Get().supports_personal_context);
 }
 
 }  // namespace glic

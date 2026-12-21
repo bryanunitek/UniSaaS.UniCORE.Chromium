@@ -20,6 +20,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -396,8 +397,9 @@ uint32_t SharedImageFormatToVAFourCC(viz::SharedImageFormat format) {
 }
 
 media::VAImplementation VendorStringToImplementationType(
-    const std::string& va_vendor_string) {
-  if (va_vendor_string.starts_with("Mesa Gallium driver")) {
+    std::string_view va_vendor_string) {
+  if (base::StartsWith(va_vendor_string, "mesa gallium",
+                       base::CompareCase::INSENSITIVE_ASCII)) {
     return media::VAImplementation::kMesaGallium;
   } else if (va_vendor_string.starts_with("Intel i965 driver")) {
     return media::VAImplementation::kIntelI965;
@@ -773,7 +775,7 @@ bool IsLowPowerIntelProcessor() {
 bool IsModeDecoding(VaapiWrapper::CodecMode mode) {
   return mode == VaapiWrapper::CodecMode::kDecode
 #if BUILDFLAG(IS_CHROMEOS)
-         || VaapiWrapper::CodecMode::kDecodeProtected
+         || mode == VaapiWrapper::CodecMode::kDecodeProtected
 #endif
       ;
 }
@@ -900,9 +902,147 @@ bool IsVAProfileSupported(VAProfile va_profile, bool is_encoding) {
       &decltype(kMediaToVAProfileMap)::value_type::second);
 }
 
+// Parses the driver version from an Intel iHD VA-API vendor string such as
+// "Intel iHD driver for Intel(R) Gen Graphics - 23.2.4 ()" or
+// "Intel iHD driver - 2.0.0".
+std::optional<base::Version> ParseIntelIHDDriverVersion(
+    std::string_view va_vendor_string) {
+  constexpr std::string_view kSeparator = " - ";
+  const size_t sep_pos = va_vendor_string.find(kSeparator);
+
+  if (sep_pos == std::string_view::npos) {
+    return std::nullopt;
+  }
+
+  std::string_view version_part = base::TrimWhitespaceASCII(
+      va_vendor_string.substr(sep_pos + kSeparator.size()), base::TRIM_LEADING);
+  const size_t version_end = version_part.find_first_not_of("0123456789.");
+  if (version_end != std::string_view::npos) {
+    const char delim = version_part[version_end];
+    if (!base::IsAsciiWhitespace(delim) && delim != '(' && delim != '+' &&
+        delim != '-') {
+      return std::nullopt;
+    }
+    // Reject pre-release suffixes like "-rc1" while allowing distro revisions
+    // like "-1ubuntu1".
+    if (delim == '-' && (version_end + 1 >= version_part.size() ||
+                         !base::IsAsciiDigit(version_part[version_end + 1]))) {
+      return std::nullopt;
+    }
+  }
+  base::Version version(version_part.substr(0, version_end));
+  if (!version.IsValid() || version.components().size() < 2) {
+    return std::nullopt;
+  }
+  return version;
+}
+
+bool IsIntelIHDAV1DecodeBlocked(std::string_view va_vendor_string) {
+  if (VendorStringToImplementationType(va_vendor_string) !=
+      VAImplementation::kIntelIHD) {
+    return false;
+  }
+  // Older Intel iHD drivers (< 23.2.4) allocate only 512 AV1 tile parameter
+  // entries without validating cumulative tile counts across VA buffers,
+  // leading to a heap buffer overflow (crbug.com/556576976,
+  // crbug.com/592297884).
+  const base::Version kMinSafeIntelIHDVersion({23, 2, 4});
+  const std::optional<base::Version> version =
+      ParseIntelIHDDriverVersion(va_vendor_string);
+  return !version || *version < kMinSafeIntelIHDVersion;
+}
+
+#if !BUILDFLAG(IS_CHROMEOS)
+// Parses the driver version from a Mesa Gallium VA-API vendor string such as
+// "Mesa Gallium driver 23.0.2 for AMD Radeon Graphics".
+std::optional<base::Version> ParseMesaGalliumDriverVersion(
+    std::string_view va_vendor_string) {
+  constexpr std::string_view kPrefix = "Mesa Gallium driver ";
+  if (!base::StartsWith(va_vendor_string, kPrefix)) {
+    return std::nullopt;
+  }
+  std::string_view version_part = base::TrimWhitespaceASCII(
+      va_vendor_string.substr(kPrefix.size()), base::TRIM_LEADING);
+  const size_t version_end = version_part.find_first_not_of("0123456789.");
+  if (version_end != std::string_view::npos) {
+    const char delim = version_part[version_end];
+    if (!base::IsAsciiWhitespace(delim) && delim != '-') {
+      return std::nullopt;
+    }
+    // Reject pre-release suffixes like "-rc1" or "-devel" while allowing distro
+    // revisions like "-1ubuntu1" and "-arch1.3".
+    if (delim == '-') {
+      constexpr std::string_view kArchPrefix = "arch";
+      const std::string_view after_hyphen =
+          version_part.substr(version_end + 1);
+      const bool is_distro_revision_that_starts_with_digit =
+          !after_hyphen.empty() && base::IsAsciiDigit(after_hyphen[0]);
+      const bool is_arch_distro_revision =
+          after_hyphen.starts_with(kArchPrefix) &&
+          after_hyphen.size() > kArchPrefix.size() &&
+          base::IsAsciiDigit(after_hyphen[kArchPrefix.size()]);
+      if (!is_distro_revision_that_starts_with_digit &&
+          !is_arch_distro_revision) {
+        return std::nullopt;
+      }
+    }
+  }
+  base::Version version(version_part.substr(0, version_end));
+  if (!version.IsValid() || version.components().size() < 2 ||
+      version.components().size() > 3) {
+    return std::nullopt;
+  }
+  return version;
+}
+#endif
+
+bool IsMesaGalliumDecodeBlocked(std::string_view va_vendor_string) {
+#if BUILDFLAG(IS_CHROMEOS)
+  return false;
+#else
+  if (VendorStringToImplementationType(va_vendor_string) !=
+      VAImplementation::kMesaGallium) {
+    return false;
+  }
+  if (!base::FeatureList::IsEnabled(
+          kVaapiBlockDecodeVulnerableMesaGalliumDrivers)) {
+    return false;
+  }
+  // Older Mesa Gallium drivers (< 25.0.5) don't handle more slices than the
+  // limit properly. This doesn't apply to ChromeOS where the fix is backported.
+  const base::Version kMinSafeMesaGalliumVersion({25, 0, 5});
+  const std::optional<base::Version> version =
+      ParseMesaGalliumDriverVersion(va_vendor_string);
+  return !version || *version < kMinSafeMesaGalliumVersion;
+#endif
+}
+
 bool IsBlockedDriver(VaapiWrapper::CodecMode mode,
                      VAProfile va_profile,
-                     const std::string& va_vendor_string) {
+                     std::string_view va_vendor_string) {
+  const bool is_decoding = IsModeDecoding(mode);
+  const bool is_av1 = va_profile == VAProfileAV1Profile0 ||
+                      va_profile == VAProfileAV1Profile1
+#if VA_CHECK_VERSION(1, 23, 0)
+                      || va_profile == VAProfileAV1Profile2
+#endif
+      ;
+  const bool is_iHD_blocked = IsIntelIHDAV1DecodeBlocked(va_vendor_string);
+  if (is_decoding && is_av1 && is_iHD_blocked) {
+    VLOGF(1) << "Blocking AV1 decode on outdated or unparseable iHD driver: "
+             << va_vendor_string;
+    return true;
+  }
+
+  const bool is_mesa_gallium_blocked =
+      IsMesaGalliumDecodeBlocked(va_vendor_string);
+  if (is_decoding && is_mesa_gallium_blocked) {
+    VLOGF(1)
+        << "Blocking decode on outdated or unparseable Mesa Gallium driver: "
+        << va_vendor_string;
+    return true;
+  }
+
   if (!IsModeEncoding(mode)) {
     return false;
   }
@@ -1944,6 +2084,28 @@ base::expected<scoped_refptr<VaapiWrapper>, DecoderStatus> VaapiWrapper::Create(
     return base::unexpected(DecoderStatus::Codes::kFailed);
   }
 
+  // VASupportedProfiles applies the driver blocklist (IsBlockedDriver()) only
+  // once per process, using whichever driver backed the VADisplay at that time.
+  // However, the VADisplay is re-initialized whenever a VADisplayStateHandle is
+  // requested after all the previous ones have been destroyed, and libva could
+  // in theory load a different driver then. Therefore, we check the blocklist
+  // again against the driver that actually backs |va_display_state_handle|.
+  const std::string& va_vendor_string =
+      va_display_state_handle->vendor_string();
+  if (IsBlockedDriver(mode, va_profile, va_vendor_string)) {
+    LOG(ERROR) << "The VA-API driver is blocked for va_profile "
+               << vaProfileStr(va_profile) << ": " << va_vendor_string;
+    return base::unexpected(DecoderStatus::Codes::kUnsupportedProfile);
+  }
+#if BUILDFLAG(IS_CHROMEOS)
+  if (mode == kDecodeProtected &&
+      IsBlockedDriver(mode, VAProfileProtected, va_vendor_string)) {
+    LOG(ERROR) << "The VA-API driver is blocked for protected content: "
+               << va_vendor_string;
+    return base::unexpected(DecoderStatus::Codes::kUnsupportedEncryptionMode);
+  }
+#endif
+
   if (mode == kDecode) {
     static const auto decoder_instances_limit =
         VaapiWrapper::GetMaxNumDecoderInstances();
@@ -2293,6 +2455,14 @@ VaapiWrapper::GetSupportedConfigurationsForCodecModeForTesting(CodecMode mode) {
         supported_profile.va_entrypoint);
   }
   return configurations;
+}
+
+// static
+bool VaapiWrapper::IsBlockedDriverForTesting(
+    CodecMode mode,
+    VAProfile va_profile,
+    std::string_view va_vendor_string) {
+  return IsBlockedDriver(mode, va_profile, va_vendor_string);
 }
 
 // static
@@ -3452,10 +3622,8 @@ VaapiWrapper::VaapiWrapper(VADisplayStateHandle va_display_state_handle,
 
 VaapiWrapper::~VaapiWrapper() {
   VAAPI_CHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // Destroy ScopedVABuffer before VaapiWrappers are destroyed to ensure
-  // VADisplay is valid on ScopedVABuffer's destruction.
-  va_buffer_for_vpp_.reset();
-  DestroyPendingBuffers();
+  // DestroyContext() resets |va_buffer_for_vpp_| and destroys
+  // |pending_va_buffers_| before destroying the context and VADisplay.
   DestroyContext();
   Deinitialize();
   if (mode_ == kDecode) {
@@ -3569,6 +3737,13 @@ void VaapiWrapper::DestroyContext() {
 
   base::AutoLockMaybe auto_lock(va_lock_.get());
   DVLOG(2) << "Destroying context";
+
+  // Destroy pending buffers before destroying the context. Drivers such as
+  // Intel iHD free context-associated slice buffers inside vaDestroyContext()
+  // and recycle their VABufferIDs across contexts sharing the VADisplay, so
+  // calling vaDestroyBuffer() on them afterward could destroy buffers now
+  // owned by another context.
+  DestroyPendingBuffers_Locked();
 
   if (va_context_id_ != VA_INVALID_ID) {
 #if BUILDFLAG(IS_CHROMEOS)

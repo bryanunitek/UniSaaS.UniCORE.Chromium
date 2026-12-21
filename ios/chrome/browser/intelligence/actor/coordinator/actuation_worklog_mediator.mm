@@ -51,7 +51,6 @@
   _actionHandler = nil;
   _observing = NO;
   _state = nil;
-  [self.consumer setActuationActive:NO];
   [self.consumer reset];
   [self.interventionConsumer setIntervention:nil];
   [self.suggestionsConsumer setSuggestions:nil
@@ -82,8 +81,6 @@
   }
   _state = state;
 
-  [self.consumer setActuationActive:state.actuationActive];
-  [self.consumer setHeaderContentVariants:state.headerContent];
   [self updateEntriesWithDiff:diff
                     lastEntry:state.entries.lastObject
                      animated:animated];
@@ -118,16 +115,6 @@
     return;
   }
   [self applyState:state];
-}
-
-#pragma mark - ActuationWorklogMutator
-
-- (void)stopActuation {
-  [_actionHandler stopTask];
-}
-
-- (void)pauseActuation {
-  [_actionHandler pauseTask];
 }
 
 #pragma mark - ActuationInterventionMutator

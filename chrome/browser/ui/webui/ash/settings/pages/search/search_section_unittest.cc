@@ -15,6 +15,7 @@
 #include "ash/webui/settings/public/constants/setting.mojom-shared.h"
 #include "base/auto_reset.h"
 #include "base/files/file_path.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/to_string.h"
@@ -58,6 +59,15 @@ FakeScannerProfileScopedDelegate* GetFakeScannerProfileScopedDelegate(
 // Test for the search settings page.
 class SearchSectionTest : public ChromeAshTestBase {
  public:
+  // ChromeAshTestBase:
+  void SetUpInitParams(AshTestHelper::InitParams& init_params) override {
+    ChromeAshTestBase::SetUpInitParams(init_params);
+    // TODO(crbug.com/473653626): Migrate to AshTestHelper::LogIn().
+    // UserManager is initialized before AshTestHelper::SetUp(), so
+    // UserSessionTestEnvironment is not available.
+    init_params.use_legacy_login = true;
+  }
+
   SearchSectionTest()
       : local_search_service_proxy_(
             std::make_unique<
@@ -117,7 +127,8 @@ TEST_F(SearchSectionTest,
   magic_boost_state.SetAvailability(false);
   magic_boost_state.SetMagicBoostEnabled(true);
   FakeQuickAnswersState quick_answers_state;
-  quick_answers_state.SetApplicationLocale("en");
+  quick_answers_state.SetApplicationLocale(
+      base::i18n::GetKnownLanguageTag("en"));
   ASSERT_EQ(QuickAnswersState::FeatureType::kQuickAnswers,
             QuickAnswersState::GetFeatureType())
       << "Current feature type is set to kQuickAnswers. This is simulating the "
@@ -245,6 +256,15 @@ TEST_F(SearchSectionTestWithLobsterEnabled,
 
 class SearchSectionTestWithScannerEnabled : public ChromeAshTestBase {
  public:
+  // ChromeAshTestBase:
+  void SetUpInitParams(AshTestHelper::InitParams& init_params) override {
+    ChromeAshTestBase::SetUpInitParams(init_params);
+    // TODO(crbug.com/473653626): Migrate to AshTestHelper::LogIn().
+    // UserManager is initialized before AshTestHelper::SetUp(), so
+    // UserSessionTestEnvironment is not available.
+    init_params.use_legacy_login = true;
+  }
+
   SearchSectionTestWithScannerEnabled()
       : local_search_service_proxy_(
             std::make_unique<

@@ -8,6 +8,8 @@ import type {SettingsHomePageElement} from './home_page.js';
 
 export function getHtml(this: SettingsHomePageElement) {
   return html`<!--_html_template_start_-->
+<profile-header no-search></profile-header>
+
 <div id="quickActionChips" no-search>
   <quick-action-chip icon="settings:palette"
       label="$i18n{homeCustomizeAppearance}" url="chrome://settings/appearance">
@@ -31,7 +33,7 @@ export function getHtml(this: SettingsHomePageElement) {
     ${this.maySetDefaultBrowser_ ? html`
       <div class="flex cr-padded-text">
         <div id="canBeDefaultBrowser">$i18n{defaultBrowser}</div>
-        <div class="secondary" id="makeDefaultLabel">
+        <div class="secondary settings-supporting-text" id="makeDefaultLabel">
           ${this.getMakeDefaultLabel_()}
         </div>
       </div>

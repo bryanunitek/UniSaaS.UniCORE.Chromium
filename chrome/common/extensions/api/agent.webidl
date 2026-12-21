@@ -77,15 +77,41 @@ dictionary Shortcut {
 // Permissions scoped to a conversation's active task. Omitted lists default to
 // empty sets.
 dictionary TaskPermissions {
-  // Tab IDs the agent may capture screenshots from (at most 100 entries).
+  // Non-incognito regular-profile tab IDs the agent may capture screenshots
+  // from (at most 100 entries).
   sequence<long> allowedReadTabs;
 
-  // Tab IDs the agent may actuate (at most 100 entries).
+  // Non-incognito regular-profile tab IDs the agent may actuate (at most 100
+  // entries).
   sequence<long> allowedWriteTabs;
 
   // HTTP or HTTPS origins (scheme, host, and optional port) to which the agent
   // may navigate (at most 100 entries).
   sequence<DOMString> allowedOrigins;
+};
+
+// Identifies who granted permission for an agent to navigate to an origin.
+enum OriginPermissionSource {
+  // Explicitly granted by the user (for example, via a permission prompt or
+  // browser settings).
+  "user",
+  // Granted automatically by Chrome (for example, via auto-approve settings).
+  "chrome",
+  // Granted by the agent's own self-critic review.
+  "agent",
+  // Granted by an enterprise policy.
+  "enterprise_policy"
+};
+
+// An origin an agent task is allowed to navigate to, together with who granted
+// permission.
+dictionary AllowedOrigin {
+  // Canonical serialized HTTP(S) origin (for example,
+  // <code>"https://example.com"</code>).
+  required DOMString origin;
+
+  // Entity that granted permission for this origin.
+  required OriginPermissionSource grantedBy;
 };
 
 // Represents a task to start within a conversation.
@@ -102,6 +128,41 @@ dictionary Task {
   // Initial permissions requested for the task. Defaults to empty permissions
   // when omitted.
   TaskPermissions permissions;
+};
+
+// Activity state override for a tab in an agent conversation's active task.
+enum TabActivityState {
+  // The agent is reading or viewing the tab. Requires read or write permission
+  // on the tab.
+  "reading",
+  // The agent is actively working on (actuating) the tab. Requires write
+  // permission on the tab.
+  "working",
+  // The agent's work on the tab is paused. Requires write permission on the
+  // tab.
+  "paused",
+  // The agent needs human input or attention on the tab. Requires read or
+  // write permission on the tab.
+  "needs_human_input"
+};
+
+// Options when stopping an active task.
+dictionary StopTaskOptions {
+  // Tabs from the stopping task to mark as done until the user activates or
+  // closes them (at most 100 entries). Each tab must belong to the stopping
+  // task's <code>allowedReadTabs</code> or <code>allowedWriteTabs</code>.
+  // Tabs that are already active are skipped.
+  sequence<long> doneTabs;
+};
+
+// Associates a tab with its current activity state override for an active task.
+dictionary TabState {
+  // The ID of the tab. Must refer to a non-incognito tab in the regular profile
+  // and be unique within the list.
+  required long tabId;
+
+  // Current activity state for the tab.
+  required TabActivityState state;
 };
 
 // The kind of action the user took in the agent's menu in browser UI.
@@ -129,12 +190,194 @@ dictionary FlyoutAction {
   long tabId;
 };
 
+// Presentation mode of an agent-owned pane (1 pane = 1 WebContents).
+enum PaneMode {
+  // Docked in a window's side panel and bound to one or more target tabs.
+  "cobrowse",
+  // Promoted to a normal browser tab in a tab strip.
+  "tab",
+  // Popped out into a floating always-on-top browser window.
+  "pip",
+  // Live WebContents kept off-screen, not attached to a side panel or tab strip.
+  "hidden",
+  // Terminal state emitted when a pane has closed or detached from management.
+  "closed"
+};
+
+// Reason a pane's presentation state changed.
+enum PaneChangeReason {
+  // Triggered by a <code>chrome.agent</code> API call or agent unload.
+  "api",
+  // Triggered directly by the user (e.g. closing the side panel or tab).
+  "user_action",
+  // Another pane was bound to one or more of this pane's target tabs.
+  "binding_replaced",
+  // A bound target tab was closed.
+  "tab_closed",
+  // A bound target tab was dragged to another window and unbound.
+  "tab_detached_to_other_window",
+  // The pane navigated outside the agent's allowed origins.
+  "navigated_away"
+};
+
+// Snapshot of an agent pane's current metadata and presentation state.
+dictionary PaneInfo {
+  // Opaque, stable identifier across <code>cobrowse</code>, <code>tab</code>,
+  // <code>pip</code>, and <code>hidden</code> transitions.
+  required DOMString paneId;
+
+  // Current URL loaded in the pane.
+  required DOMString url;
+
+  // Current presentation mode of the pane.
+  required PaneMode mode;
+
+  // Window hosting the pane when <code>mode</code> is <code>cobrowse</code>,
+  // <code>tab</code>, or <code>pip</code>. Unset when <code>hidden</code> or
+  // <code>closed</code>.
+  long windowId;
+
+  // Browser tab ID when <code>mode</code> is <code>tab</code>. Unset otherwise.
+  long tabId;
+
+  // Target tab IDs bound to this pane when <code>mode</code> is
+  // <code>cobrowse</code>; empty otherwise.
+  required sequence<long> targetTabs;
+
+  // Optional conversation ID associated with this pane.
+  DOMString conversationId;
+};
+
+// Optional bounds for a floating <code>pip</code> pane window.
+// <code>width</code> and <code>height</code> specify the inner content size in
+// DIPs (frame and title-bar chrome are added automatically). When both
+// <code>left</code> and <code>top</code> are specified and not
+// <code>(0, 0)</code>, they set the outer window origin in screen coordinates;
+// omitting them (or specifying <code>(0, 0)</code>) uses default
+// floating-window placement on creation or preserves the window's current
+// origin on update. On creation, bounds are clamped to the target display's
+// work area (capped at 80% of each display dimension while preserving the
+// requested origin). Resizing an existing <code>pip</code> pane when growing
+// currently applies the 25% display-area PiP cap, which may clamp to a smaller
+// size and ignore requested <code>left</code>/<code>top</code>.
+// TODO(crbug.com/593046030): Align UpdateFloatingWindow() resize clamping with
+// creation clamping.
+dictionary PaneBounds {
+  // Optional outer window X coordinate in screen coordinates. Must be provided
+  // together with <code>top</code>.
+  long left;
+
+  // Optional outer window Y coordinate in screen coordinates. Must be provided
+  // together with <code>left</code>.
+  long top;
+
+  // Inner content width in DIPs (must be positive).
+  required long width;
+
+  // Inner content height in DIPs (must be positive).
+  required long height;
+};
+
+// Options for <code>chrome.agent.createPane()</code>.
+dictionary CreatePaneOptions {
+  // URL to load. Must be on the agent's own extension origin (or a relative
+  // extension path) or same-origin with the agent's declared website URL.
+  required DOMString url;
+
+  // Initial presentation mode. Defaults to <code>cobrowse</code>.
+  PaneMode mode;
+
+  // Target tab IDs to bind when <code>mode</code> is <code>cobrowse</code>
+  // (at most 100 entries, all in the same normal browser window).
+  sequence<long> targetTabs;
+
+  // Target window ID when <code>mode</code> is <code>tab</code>. Defaults to
+  // the last-focused normal browser window.
+  long windowId;
+
+  // Whether to focus the newly created tab when <code>mode</code> is
+  // <code>tab</code>. Defaults to <code>true</code>.
+  boolean active;
+
+  // Optional initial bounds when <code>mode</code> is <code>pip</code>; ignored
+  // for other modes.
+  PaneBounds pipBounds;
+
+  // Optional conversation ID to associate with the pane. Must match an
+  // existing conversation of the calling agent.
+  DOMString conversationId;
+};
+
+// Options for <code>chrome.agent.createPaneFromTab()</code>.
+dictionary CreatePaneFromTabOptions {
+  // Target tab IDs to bind the pane to in <code>cobrowse</code> mode
+  // (non-empty, at most 100 entries, all in the same normal window, excluding
+  // the source tab).
+  required sequence<long> targetTabs;
+
+  // Optional conversation ID to associate with the pane. Must match an
+  // existing conversation of the calling agent.
+  DOMString conversationId;
+};
+
+// Options for <code>chrome.agent.showAsTab()</code>.
+dictionary ShowAsTabOptions {
+  // Target normal browser window ID. Defaults to the pane's current window
+  // (or the last-focused normal window when promoting a <code>hidden</code>
+  // or <code>pip</code> pane).
+  long windowId;
+
+  // Whether to focus the tab within its window. Defaults to <code>true</code>.
+  boolean active;
+
+  // Optional insertion index in the target window's tab strip.
+  long index;
+};
+
+// Options for <code>chrome.agent.showAsPip()</code>.
+dictionary ShowAsPipOptions {
+  // Optional bounds for the floating window. When omitted, creation uses
+  // default side-panel-proportioned dimensions and updates preserve current
+  // bounds.
+  PaneBounds bounds;
+};
+
+// Filter for <code>chrome.agent.getPanes()</code>. Omitted fields match any
+// value.
+dictionary PaneFilter {
+  PaneMode mode;
+  DOMString conversationId;
+  long windowId;
+  long targetTab;
+};
+
+// Payload delivered to <code>onPanePresentationChanged</code>.
+dictionary PanePresentationChange {
+  required DOMString paneId;
+  required PaneMode previousMode;
+  required PaneMode newMode;
+  required PaneChangeReason reason;
+  required PaneInfo pane;
+
+  // Set when <code>reason</code> is <code>tab_detached_to_other_window</code>.
+  long detachedTabId;
+};
+
 callback OnFlyoutActionListener = undefined (FlyoutAction action);
 
 interface OnFlyoutActionEvent : ExtensionEvent {
   static undefined addListener(OnFlyoutActionListener listener);
   static undefined removeListener(OnFlyoutActionListener listener);
   static boolean hasListener(OnFlyoutActionListener listener);
+};
+
+callback OnPanePresentationChangedListener = undefined (
+    PanePresentationChange change);
+
+interface OnPanePresentationChangedEvent : ExtensionEvent {
+  static undefined addListener(OnPanePresentationChangedListener listener);
+  static undefined removeListener(OnPanePresentationChangedListener listener);
+  static boolean hasListener(OnPanePresentationChangedListener listener);
 };
 
 // Use the <code>chrome.agent</code> API to surface agent state in the browser
@@ -178,12 +421,45 @@ interface Agent {
   static Promise<undefined> setTaskPermissions(DOMString conversationId,
                                                TaskPermissions permissions);
 
+  // Returns the current list of origins the active task in
+  // <code>conversationId</code> is allowed to navigate to (combining
+  // enterprise policy, profile-wide always-allowed settings, and task-scoped
+  // grants, minus any always-disallowed origins), along with who granted each
+  // permission.
+  // TODO(crbug.com/593046030): Decide before launch whether this getter should
+  // only return origins this task requested or was granted instead of exposing
+  // the shared profile-wide always-allowed list across agents (and align prompt
+  // skipping in startTask/setTaskPermissions with that decision).
+  // |conversationId|: Identifies the conversation. Must be non-empty, at most
+  // 256 characters, and match an existing conversation with an active task.
+  // |Returns|: Resolves with the allowed origins and their grant sources.
+  // |PromiseValue|: origins
+  static Promise<sequence<AllowedOrigin>> getTaskAllowedOrigins(
+      DOMString conversationId);
+
   // Stops the active task in an existing conversation of the calling agent and
   // clears its permissions.
   // |conversationId|: Identifies the conversation. Must be non-empty, at most
   // 256 characters, and match an existing conversation with an active task.
+  // |options|: Optional stop-task options, such as tabs to mark as done.
   // |Returns|: Resolves once the task has been stopped.
-  static Promise<undefined> stopTask(DOMString conversationId);
+  static Promise<undefined> stopTask(DOMString conversationId,
+                                     optional StopTaskOptions options);
+
+  // Replaces the per-tab activity overrides for the active task in an existing
+  // conversation of the calling agent. <code>"working"</code> and
+  // <code>"paused"</code> require write permission
+  // (<code>allowedWriteTabs</code>); <code>"reading"</code> and
+  // <code>"needs_human_input"</code> require read or write permission
+  // (<code>allowedReadTabs</code> or <code>allowedWriteTabs</code>). Omitted
+  // <code>allowedWriteTabs</code> default to <code>"working"</code>; omitted
+  // <code>allowedReadTabs</code> stay idle.
+  // |conversationId|: Identifies the conversation. Must be non-empty, at most
+  // 256 characters, and match an existing conversation with an active task.
+  // |tabStates|: The per-tab activity overrides (at most 100 entries).
+  // |Returns|: Resolves once the tab states have been updated.
+  static Promise<undefined> setTabStates(DOMString conversationId,
+                                         sequence<TabState> tabStates);
 
   // Attaches a WebDriver BiDi session to an existing conversation of the
   // calling agent so the session's ACL requests are evaluated against that
@@ -196,9 +472,91 @@ interface Agent {
   static Promise<undefined> attachSession(DOMString sessionId,
                                           DOMString conversationId);
 
+  // Creates a new agent-owned pane (<code>WebContents</code>) in the requested
+  // presentation mode.
+  // |options|: Creation parameters, including URL and initial mode.
+  // |Returns|: Resolves with the created pane's state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> createPane(CreatePaneOptions options);
+
+  // Claims an existing normal browser tab on the agent's extension or declared
+  // origin as a managed co-browse pane docked beside
+  // <code>options.targetTabs</code> without reloading its document.
+  // |tabId|: Browser tab ID of the tab to claim.
+  // |options|: Target tabs and optional conversation ID.
+  // |Returns|: Resolves with the created pane's state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> createPaneFromTab(long tabId,
+                                             CreatePaneFromTabOptions options);
+
+  // Replaces a pane's bound target tabs atomically. Passing an empty array
+  // unbinds the pane into <code>hidden</code> mode while keeping its document
+  // alive.
+  // |paneId|: Identifier of the pane to update.
+  // |targetTabs|: Target tab IDs to bind (empty to hide; at most 100 entries,
+  // all in the same normal browser window).
+  // |Returns|: Resolves with the updated pane state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> bindToTabs(DOMString paneId,
+                                      sequence<long> targetTabs);
+
+  // Promotes a <code>cobrowse</code>, <code>pip</code>, or <code>hidden</code>
+  // pane to a normal browser tab without reloading its document, or
+  // moves/focuses an existing <code>tab</code> pane.
+  // |paneId|: Identifier of the pane to show as a tab.
+  // |options|: Optional target window, activation, and tab strip index.
+  // |Returns|: Resolves with the updated pane state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> showAsTab(DOMString paneId,
+                                     optional ShowAsTabOptions options);
+
+  // Pops a <code>cobrowse</code>, <code>tab</code>, or <code>hidden</code>
+  // pane out into a floating always-on-top browser window without reloading its
+  // document, or focuses/resizes an existing <code>pip</code> pane.
+  // |paneId|: Identifier of the pane to show in floating PiP mode.
+  // |options|: Optional bounds for the floating window.
+  // |Returns|: Resolves with the updated pane state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> showAsPip(DOMString paneId,
+                                     optional ShowAsPipOptions options);
+
+  // Associates a pane owned by the calling agent with an existing
+  // conversation, or clears its conversation association when
+  // <code>conversationId</code> is omitted.
+  // |paneId|: Identifier of the pane to update.
+  // |conversationId|: Conversation ID matching an existing conversation of the
+  // calling agent, or omitted to disassociate the pane.
+  // |Returns|: Resolves with the updated pane state.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo> setPaneConversation(
+      DOMString paneId,
+      optional DOMString conversationId);
+
+  // Lists live panes owned by the calling agent matching <code>filter</code>.
+  // |filter|: Optional filter criteria.
+  // |Returns|: Resolves with matching panes in creation order.
+  // |PromiseValue|: panes
+  static Promise<sequence<PaneInfo>> getPanes(optional PaneFilter filter);
+
+  // Returns the calling document's own pane info, or <code>null</code> when
+  // called from a non-pane context (such as a service worker).
+  // |Returns|: Resolves with the calling pane's state, or <code>null</code>.
+  // |PromiseValue|: pane
+  static Promise<PaneInfo?> getCurrentPane();
+
+  // Closes a pane owned by the calling agent and destroys its WebContents (or
+  // closes its hosted browser tab).
+  // |paneId|: Identifier of the pane to close.
+  // |Returns|: Resolves once the pane has been closed.
+  static Promise<undefined> closePane(DOMString paneId);
+
   // Fired when the user takes an action in the calling agent's menu in
   // browser UI. Only the agent whose menu it is receives the event.
   static attribute OnFlyoutActionEvent onFlyoutAction;
+
+  // Fired whenever a pane owned by the calling agent changes mode, tab
+  // bindings, or window, or closes.
+  static attribute OnPanePresentationChangedEvent onPanePresentationChanged;
 };
 
 partial interface Browser {

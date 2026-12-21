@@ -20,9 +20,14 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/hit_test_region_observer.h"
+#include "ui/events/platform/platform_event_source.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/vector2d.h"
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/test/base/ui_test_utils.h"
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "base/test/scoped_feature_list.h"
@@ -56,6 +61,22 @@ class ActorDragAndReleaseToolBrowserTest : public ActorToolsTest {
   }
   ~ActorDragAndReleaseToolBrowserTest() override = default;
 
+  void SetUp() override {
+    // Prevent native and Aura-synthesized OS mouse events from interfering with
+    // page mouse event logs (e.g., if the idle OS cursor rests over
+    // #dragLogger). Actor tools inject input directly into Blink.
+    old_ignore_native_platform_events_ =
+        ::ui::PlatformEventSource::ShouldIgnoreNativePlatformEvents();
+    ::ui::PlatformEventSource::SetIgnoreNativePlatformEvents(true);
+    ActorToolsTest::SetUp();
+  }
+
+  void TearDown() override {
+    ActorToolsTest::TearDown();
+    ::ui::PlatformEventSource::SetIgnoreNativePlatformEvents(
+        old_ignore_native_platform_events_);
+  }
+
   void SetUpOnMainThread() override {
     ActorToolsTest::SetUpOnMainThread();
     ASSERT_TRUE(embedded_test_server()->Start());
@@ -63,6 +84,7 @@ class ActorDragAndReleaseToolBrowserTest : public ActorToolsTest {
   }
 
  private:
+  bool old_ignore_native_platform_events_ = false;
 #if BUILDFLAG(IS_CHROMEOS)
   base::test::ScopedFeatureList scoped_feature_list_;
 #endif  // BUILDFLAG(IS_CHROMEOS)
@@ -186,9 +208,6 @@ IN_PROC_BROWSER_TEST_F(ActorDragAndReleaseToolBrowserTest,
       embedded_https_test_server().GetURL("example.com", "/actor/drag.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
 
-  // Log starts off empty.
-  ASSERT_EQ("", EvalJs(web_contents(), "event_log.join(',')"));
-
   // Try to drag the range - it should fail since the range is offscreen (and so
   // the range_rect has bounds outside the viewport).
   {
@@ -236,6 +255,15 @@ IN_PROC_BROWSER_TEST_F(ActorDragAndReleaseToolBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(ActorDragAndReleaseToolBrowserTest,
                        DragAndReleaseTool_CrossOriginSubframe) {
+#if BUILDFLAG(IS_LINUX)
+  // TODO(crbug.com/465305046): Investigate how the rounded windows feature
+  // affects the hit test.
+  // Rounded corners of restored windows make viz hit testing of the main
+  // frame asynchronous, so coordinates can't be routed synchronously to
+  // cross-process subframes. Go fullscreen, as page_tool_toctou_popup
+  // browser tests do on ChromeOS.
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+#endif
   const GURL url = embedded_https_test_server().GetURL(
       "example.com", "/actor/positioned_iframe_no_scroll.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
@@ -397,6 +425,38 @@ IN_PROC_BROWSER_TEST_F(ActorDragAndReleaseToolBrowserTest,
 
     EXPECT_EQ("", EvalJs(subframe, "event_log.join(',')"));
   }
+}
+
+// Verify HTML5 draggable="true" drag-and-drop works in-process without relying
+// on an OS drag session or the physical mouse cursor.
+IN_PROC_BROWSER_TEST_F(ActorDragAndReleaseToolBrowserTest,
+                       DragAndReleaseTool_Html5DragAndDrop) {
+  const GURL url =
+      embedded_https_test_server().GetURL("example.com", "/actor/drag.html");
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), url));
+
+  ASSERT_EQ("", EvalJs(web_contents(), "html5_drag_log.join(',')"));
+  ASSERT_EQ("", EvalJs(web_contents(), "html5_dropped_data"));
+
+  gfx::RectF source_rect =
+      GetBoundingClientRect(*main_frame(), "#html5DragSource");
+  gfx::RectF target_rect =
+      GetBoundingClientRect(*main_frame(), "#html5DropTarget");
+
+  gfx::Point start = gfx::ToFlooredPoint(source_rect.CenterPoint());
+  gfx::Point end = gfx::ToFlooredPoint(target_rect.CenterPoint());
+
+  std::unique_ptr<ToolRequest> action =
+      MakeDragAndReleaseRequest(*active_tab(), start, end);
+
+  ActResultFuture result_success;
+  actor_task().Act(ToRequestList(action), result_success.GetCallback());
+  ExpectOkResult(result_success);
+
+  EXPECT_EQ("{\"item\":\"drag-json\"}",
+            EvalJs(web_contents(), "html5_dropped_data"));
+  EXPECT_EQ("dragstart,dragenter,dragover,drop,dragend:copy",
+            EvalJs(web_contents(), "html5_drag_log.join(',')"));
 }
 
 }  // namespace

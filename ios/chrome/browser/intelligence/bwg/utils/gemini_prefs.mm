@@ -28,7 +28,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(prefs::kIOSBWGPageContentSetting, true);
   registry->RegisterBooleanPref(prefs::kIOSGeminiCameraSetting, false);
   registry->RegisterBooleanPref(prefs::kIOSGeminiSuggestionsSetting, true);
-  registry->RegisterDictionaryPref(prefs::kIOSContextualCueingVerticalUiState);
+  registry->RegisterBooleanPref(prefs::kIOSGeminiAutoBrowseSetting, true);
   registry->RegisterBooleanPref(prefs::kIOSGeminiLiveClosedCaptioningSetting,
                                 false);
   registry->RegisterBooleanPref(prefs::kIOSGeminiLiveMicrophoneSetting, true);
@@ -47,7 +47,6 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterIntegerPref(
       prefs::kGeminiSparkSettings,
       static_cast<int>(gemini::SparkSettingsPolicy::kNotAllowed));
-  registry->RegisterBooleanPref(prefs::kAIHubEligibilityTriggered, false);
 }
 
 bool GeminiAllowedByPolicy(PrefService* prefs) {

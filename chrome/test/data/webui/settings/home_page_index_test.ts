@@ -14,19 +14,25 @@ import type {SettingsHomePageIndexElement} from 'chrome://settings/settings.js';
 // <if expr="not is_chromeos">
 import {DefaultBrowserBrowserProxyImpl} from 'chrome://settings/settings.js';
 // </if>
-import {loadTimeData, PrefService, resetPageVisibilityForTesting, resetRouterForTesting, Router, routes, SignedInState, StatusAction, SyncBrowserProxyImpl} from 'chrome://settings/settings.js';
+import {loadTimeData, PrefService, ProfileInfoBrowserProxyImpl, resetPageVisibilityForTesting, resetRouterForTesting, Router, routes, SignedInState, StatusAction, SyncBrowserProxyImpl} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 // <if expr="not is_chromeos">
 import {TestDefaultBrowserBrowserProxy} from './test_default_browser_browser_proxy.js';
 // </if>
+import {TestProfileInfoBrowserProxy} from './test_profile_info_browser_proxy.js';
 import {TestSyncBrowserProxy} from './test_sync_browser_proxy.js';
 // clang-format on
 
 suite('HomePageIndex', function() {
+  // <if expr="is_chromeos">
+  const initialIsAccountManagerEnabled =
+      loadTimeData.getBoolean('isAccountManagerEnabled');
+  // </if>
   let index: SettingsHomePageIndexElement;
   let browserProxy: TestSyncBrowserProxy;
+  let profileInfoBrowserProxy: TestProfileInfoBrowserProxy;
   // <if expr="not is_chromeos">
   let defaultBrowserProxy: TestDefaultBrowserBrowserProxy;
   // </if>
@@ -35,6 +41,9 @@ suite('HomePageIndex', function() {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     loadTimeData.overrideValues({
       settingsRefresh2026: 'settings-refresh-2026',
+      // <if expr="is_chromeos">
+      isAccountManagerEnabled: false,
+      // </if>
       // <if expr="not is_chromeos">
       showWhatsNewChip: true,
       // </if>
@@ -47,6 +56,9 @@ suite('HomePageIndex', function() {
     DefaultBrowserBrowserProxyImpl.setInstance(defaultBrowserProxy);
     // </if>
 
+    profileInfoBrowserProxy = new TestProfileInfoBrowserProxy();
+    ProfileInfoBrowserProxyImpl.setInstance(profileInfoBrowserProxy);
+
     browserProxy = new TestSyncBrowserProxy();
     SyncBrowserProxyImpl.setInstance(browserProxy);
     browserProxy.testSyncStatus = {
@@ -58,6 +70,7 @@ suite('HomePageIndex', function() {
     Router.getInstance().navigateTo(routes.BASIC);
     index = document.createElement('settings-home-page-index');
     document.body.appendChild(index);
+    await profileInfoBrowserProxy.whenCalled('getProfileInfo');
     // <if expr="not is_chromeos">
     await defaultBrowserProxy.whenCalled('requestDefaultBrowserState');
     // </if>
@@ -67,6 +80,9 @@ suite('HomePageIndex', function() {
   teardown(function() {
     loadTimeData.overrideValues({
       settingsRefresh2026: '',
+      // <if expr="is_chromeos">
+      isAccountManagerEnabled: initialIsAccountManagerEnabled,
+      // </if>
       // <if expr="not is_chromeos">
       showWhatsNewChip: false,
       // </if>
@@ -157,7 +173,7 @@ suite('HomePageIndex', function() {
         !!index.$.viewManager.querySelector('#parent:not([hidden-by-search])'));
   });
 
-  test('SearchExcludesQuickActionChips', async function() {
+  test('SearchExcludesProfileHeaderAndQuickActionChips', async function() {
     const homePage = index.$.viewManager.querySelector('settings-home-page');
     assertTrue(!!homePage);
     const chips = homePage.shadowRoot.querySelectorAll('quick-action-chip');
@@ -177,6 +193,14 @@ suite('HomePageIndex', function() {
       assertTrue(
           !!index.$.viewManager.querySelector('#parent[hidden-by-search]'));
     }
+
+    const result = await index.searchContents(
+        profileInfoBrowserProxy.fakeProfileInfo.name);
+    assertFalse(result.canceled);
+    assertEquals(0, result.matchCount);
+    assertFalse(result.wasClearSearch);
+    assertTrue(
+        !!index.$.viewManager.querySelector('#parent[hidden-by-search]'));
   });
 
   // <if expr="not is_chromeos">

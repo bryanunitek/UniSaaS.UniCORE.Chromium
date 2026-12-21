@@ -49,6 +49,7 @@
 
 #include "base/check.h"
 #include "base/check_deref.h"
+#include "base/not_fatal_until.h"
 #include "base/numerics/checked_math.h"
 #include "base/task/single_thread_task_runner.h"
 #include "cc/animation/animation_timeline.h"
@@ -127,8 +128,7 @@
 #include "third_party/blink/renderer/core/scroll/scrollable_area.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
-#include "third_party/blink/renderer/core/timing/dom_window_performance.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
 #include "third_party/blink/renderer/platform/graphics/paint/drawing_recorder.h"
@@ -164,6 +164,7 @@ PaintLayerScrollableArea::PaintLayerScrollableArea(PaintLayer& layer)
       is_scrollbar_freeze_root_(false),
       is_horizontal_scrollbar_frozen_(false),
       is_vertical_scrollbar_frozen_(false),
+      has_been_disposed_(false),
       scrollbar_manager_(*this),
       has_last_committed_scroll_offset_(false),
       scroll_corner_(nullptr),
@@ -187,6 +188,14 @@ PaintLayerScrollableArea::~PaintLayerScrollableArea() {
   CHECK(HasBeenDisposed());
 }
 
+void PaintLayerScrollableArea::WillSweep() {
+  if (RuntimeEnabledFeatures::ScrollableAreaNoPreFinalizerDisposeEnabled()) {
+    CHECK(has_been_disposed_, base::NotFatalUntil::M165);
+  } else {
+    Dispose();
+  }
+}
+
 PaintLayerScrollableArea* PaintLayerScrollableArea::FromNode(const Node& node) {
   const LayoutBox* box = node.GetLayoutBox();
   return box ? box->GetScrollableArea() : nullptr;
@@ -199,7 +208,10 @@ void PaintLayerScrollableArea::DidCompositorScroll(const gfx::PointF& position,
   CHECK(!HasBeenDisposed());
 }
 
-void PaintLayerScrollableArea::DisposeImpl() {
+void PaintLayerScrollableArea::Dispose() {
+  if (HasBeenDisposed()) {
+    return;
+  }
   rare_data_.Clear();
 
   for (ScrollMarkerGroupData* scroll_marker_group :
@@ -253,6 +265,7 @@ void PaintLayerScrollableArea::DisposeImpl() {
   ResetAnimators();
 
   layer_ = nullptr;
+  has_been_disposed_ = true;
 }
 
 void PaintLayerScrollableArea::ApplyPendingHistoryRestoreScrollOffset() {
@@ -525,9 +538,7 @@ void PaintLayerScrollableArea::UpdateScrollOffset(
   GetLayoutBox()->View()->ClearHitTestCache();
 
   if (LocalDOMWindow* current_window = frame->DomWindow()) {
-    WindowPerformance* window_performance =
-        DOMWindowPerformance::performance(*current_window);
-    window_performance->OnPageScroll();
+    EventTiming::From(*current_window).OnPageScroll();
   }
 
   // Inform the FrameLoader of the new scroll position, so it can be restored
@@ -678,7 +689,11 @@ gfx::Vector2d PaintLayerScrollableArea::MaximumScrollOffsetInt() const {
 }
 
 void PaintLayerScrollableArea::VisibleSizeChanged() {
-  ShowNonMacOverlayScrollbars();
+  // Fluent overlay scrollbars match Mac and do not flash on initial layout or
+  // resize.
+  if (!GetPageScrollbarTheme().UsesFluentOverlayScrollbars()) {
+    ShowNonMacOverlayScrollbars();
+  }
   if (AXObjectCache* cache =
           GetLayoutBox()->GetDocument().ExistingAXObjectCache()) {
     cache->HandleScrollDimensionsChanged(GetLayoutBox());
@@ -1022,10 +1037,29 @@ void PaintLayerScrollableArea::UpdateScrollbarEnabledState(
 }
 
 void PaintLayerScrollableArea::UpdateScrollbarProportions() {
-  if (Scrollbar* horizontal_scrollbar = HorizontalScrollbar())
+  Scrollbar* horizontal_scrollbar = HorizontalScrollbar();
+  Scrollbar* vertical_scrollbar = VerticalScrollbar();
+  if (!horizontal_scrollbar && !vertical_scrollbar) {
+    return;
+  }
+  const bool cache_maximum =
+      RuntimeEnabledFeatures::CacheScrollbarMaximumEnabled();
+  gfx::Vector2d max_offset;
+  if (cache_maximum) {
+    max_offset = MaximumScrollOffsetInt() - MinimumScrollOffsetInt();
+  }
+  if (horizontal_scrollbar) {
     horizontal_scrollbar->SetProportion(VisibleWidth(), ContentsSize().width());
-  if (Scrollbar* vertical_scrollbar = VerticalScrollbar())
+    if (cache_maximum) {
+      horizontal_scrollbar->SetMaximum(max_offset.x());
+    }
+  }
+  if (vertical_scrollbar) {
     vertical_scrollbar->SetProportion(VisibleHeight(), ContentsSize().height());
+    if (cache_maximum) {
+      vertical_scrollbar->SetMaximum(max_offset.y());
+    }
+  }
 }
 
 void PaintLayerScrollableArea::SetScrollOffsetUnconditionally(
@@ -1266,6 +1300,9 @@ void PaintLayerScrollableArea::ClampScrollOffsetAfterOverflowChangeInternal() {
   }
 
   UpdateScrollDimensions();
+  if (RuntimeEnabledFeatures::CacheScrollbarMaximumEnabled()) {
+    UpdateScrollbarProportions();
+  }
   if (ScrollOriginChanged()) {
     SetScrollOffsetUnconditionally(ClampScrollOffset(GetScrollOffset()));
   } else {
@@ -1304,6 +1341,9 @@ void PaintLayerScrollableArea::DidChangeGlobalRootScroller() {
     SetHasHorizontalScrollbar(needs_horizontal_scrollbar);
     SetHasVerticalScrollbar(needs_vertical_scrollbar);
     UpdateScrollOrigin();
+  }
+  if (RuntimeEnabledFeatures::CacheScrollbarMaximumEnabled()) {
+    UpdateScrollbarProportions();
   }
 
   // Recalculate the snap container data since the scrolling behaviour for this

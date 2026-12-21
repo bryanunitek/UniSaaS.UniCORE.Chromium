@@ -132,6 +132,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHTabGroupsRemoteGroupFeature,
     &kIPHTabGroupsSurfaceFeature,
     &kIPHTabGroupsSurfaceOnHideFeature,
+    &kIPHTabGroupSyncAppMenuFeature,
     &kIPHTabGroupSyncOnStripFeature,
     &kIPHTabPickerSelectTabsFeature,
     &kIPHTabSwitcherAddToGroup,
@@ -142,7 +143,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHThreeDotMenuBackButton,
     &kIPHTouchToSearchCalloutFeature,
     &kIPHTranslateMenuButtonFeature,
-    // keep-sorted end
+// keep-sorted end
 // ALL_FEATURES_ANDROID_END
 #else
     // keep-sorted start case=no
@@ -173,7 +174,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHFollowWhileBrowsingFeature,
     &kIPHHomeCustomizationMenuFeature,
     &kIPHiOSActiveDaysTrackingFeature,
-    &kIPHiOSAIHubNewBadge,
     &kIPHiOSBackendPromoFeature,
     &kIPHiOSBackgroundNewBadge,
     &kIPHiOSBottomOmniboxFeature,
@@ -265,6 +265,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHExtensionsZeroStatePromoFeature,
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
     // keep-sorted start case=no
+    &kIPH_VerticalTabsPostUndoFeature,
     &kIPH_VerticalTabsTabGroupsInOrganizerFeature,
     &kIPHBackNavigationMenuFeature,
     &kIPHBatterySaverModeFeature,
@@ -280,6 +281,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHDelightDinoBookmarkFeature,
     &kIPHDesktopCustomizeChromeAutoOpenFeature,
     &kIPHDesktopCustomizeChromeExperimentFeature,
+    &kIPHDesktopNtpWidgetPresetsFeature,
     &kIPHDesktopPwaInstallFeature,
     &kIPHDesktopRealboxContextualSearchFeature,
     &kIPHDesktopSharedHighlightingFeature,
@@ -353,8 +355,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHTabGroupsNonGroupFocusingFeature,
     &kIPHTabGroupsSaveV2CloseGroupFeature,
     &kIPHTabGroupsSaveV2IntroFeature,
-    &kIPHTabGroupsSharedTabChangedFeature,
-    &kIPHTabGroupsSharedTabFeedbackFeature,
     &kIPHTabGroupsUnfocusingFeature,
     &kIPHTabScrollButtonFeature,
     &kIPHVerticalTabsExpandOnHoverFeature,

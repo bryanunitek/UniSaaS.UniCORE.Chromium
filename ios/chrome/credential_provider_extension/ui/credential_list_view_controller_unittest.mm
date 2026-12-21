@@ -9,13 +9,51 @@
 #import "base/apple/foundation_util.h"
 #import "base/files/scoped_temp_dir.h"
 #import "base/test/ios/wait_util.h"
+#import "ios/chrome/common/app_group/app_group_constants.h"
+#import "ios/chrome/common/app_group/app_group_metrics.h"
 #import "ios/chrome/common/credential_provider/archivable_credential.h"
+#import "ios/chrome/common/credential_provider/archivable_credential_test_util.h"
 #import "ios/chrome/common/ui/favicon/favicon_attributes.h"
 #import "ios/chrome/common/ui/favicon/favicon_view.h"
 #import "ios/chrome/common/ui/table_view/favicon_table_view_cell.h"
 #import "ios/chrome/credential_provider_extension/favicon_util.h"
+#import "ios/chrome/credential_provider_extension/generated_localized_strings.h"
+#import "ios/chrome/credential_provider_extension/ui/credential_list_header_view.h"
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
+
+// Fake handler recording `userSelectedCredential:` calls.
+@interface FakeCredentialListHandler : NSObject <CredentialListHandler>
+
+@property(nonatomic, strong) id<Credential> selectedCredential;
+
+@end
+
+@implementation FakeCredentialListHandler
+
+#pragma mark - CredentialListHandler
+
+- (void)navigationCancelButtonWasPressed:(UIButton*)button {
+  // No-op.
+}
+
+- (void)userSelectedCredential:(id<Credential>)credential {
+  self.selectedCredential = credential;
+}
+
+- (void)updateResultsWithFilter:(NSString*)filter {
+  // No-op.
+}
+
+- (void)showDetailsForCredential:(id<Credential>)credential {
+  // No-op.
+}
+
+- (void)newPasswordWasSelected {
+  // No-op.
+}
+
+@end
 
 namespace {
 
@@ -59,7 +97,7 @@ class CredentialListViewControllerTest : public PlatformTest {
     ASSERT_TRUE(favicon_folder_.CreateUniqueTempDir());
     SetFaviconFolderForTesting(
         base::apple::FilePathToNSURL(favicon_folder_.GetPath()));
-    controller_ = [[CredentialListViewController alloc] init];
+    controller_ = [[CredentialListViewController alloc] initForTextToInsert:NO];
     controller_.view.frame = CGRectMake(0, 0, 400, 800);
     first_row_ = [NSIndexPath indexPathForRow:0 inSection:0];
   }
@@ -279,6 +317,93 @@ TEST_F(CredentialListViewControllerTest, UncachedFaviconLoadsAsynchronously) {
         return [DisplayedMonogram(favicon_cell.faviconView)
             isEqualToString:kMonogram];
       }));
+}
+
+// Tests that the section header uses "All Passwords" for a mixed list even when
+// a passkey sorts first, and uses "All Passkeys" only for passkey-only lists.
+TEST_F(CredentialListViewControllerTest, SectionHeaderForMixedAndPasskeyLists) {
+  ArchivableCredential* passkey = TestPasskeyCredential(
+      TestPasskeyCredentialOverrides{.favicon = nil, .rp_id = @"a.com"});
+  ArchivableCredential* password = MakeCredential(@"z.com");
+
+  [controller_ presentSuggestedCredentials:@[ passkey ]
+                            allCredentials:@[ passkey, password ]
+                             showSearchBar:YES
+                     showNewPasswordOption:NO];
+  UITableView* table_view = controller_.tableView;
+  ASSERT_EQ(table_view.numberOfSections, 2);
+  CredentialListHeaderView* mixed_header =
+      base::apple::ObjCCastStrict<CredentialListHeaderView>(
+          [controller_ tableView:table_view viewForHeaderInSection:1]);
+  EXPECT_NSEQ(mixed_header.headerTextLabel.text,
+              CredentialProviderAllPasswordsString());
+
+  [controller_ presentSuggestedCredentials:@[ passkey ]
+                            allCredentials:@[ passkey ]
+                             showSearchBar:YES
+                     showNewPasswordOption:NO];
+  ASSERT_EQ(table_view.numberOfSections, 2);
+  CredentialListHeaderView* passkey_only_header =
+      base::apple::ObjCCastStrict<CredentialListHeaderView>(
+          [controller_ tableView:table_view viewForHeaderInSection:1]);
+  EXPECT_NSEQ(passkey_only_header.headerTextLabel.text,
+              CredentialProviderAllPasskeysString());
+}
+
+// Tests that `forTextToInsert` displays a disclosure indicator instead of the
+// info button and does not increment the password-use metric on row selection,
+// while normal mode keeps the info button and increments the metric.
+TEST_F(CredentialListViewControllerTest,
+       TextToInsertModeUsesDisclosureAccessoryAndSkipsUseMetric) {
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  [user_defaults
+      removeObjectForKey:app_group::kCredentialExtensionPasswordUseCount];
+
+  FakeCredentialListHandler* handler = [[FakeCredentialListHandler alloc] init];
+  CredentialListViewController* text_to_insert_controller =
+      [[CredentialListViewController alloc] initForTextToInsert:YES];
+  text_to_insert_controller.view.frame = CGRectMake(0, 0, 400, 800);
+  text_to_insert_controller.delegate = handler;
+
+  ArchivableCredential* credential = MakeCredential(@"example.com", @"user");
+  [text_to_insert_controller presentSuggestedCredentials:@[]
+                                          allCredentials:@[ credential ]
+                                           showSearchBar:NO
+                                   showNewPasswordOption:NO];
+
+  UITableViewCell* cell =
+      [text_to_insert_controller tableView:text_to_insert_controller.tableView
+                     cellForRowAtIndexPath:first_row_];
+  EXPECT_EQ(cell.accessoryView, nil);
+  EXPECT_EQ(cell.accessoryType, UITableViewCellAccessoryDisclosureIndicator);
+
+  [text_to_insert_controller tableView:text_to_insert_controller.tableView
+               didSelectRowAtIndexPath:first_row_];
+  EXPECT_EQ(handler.selectedCredential, credential);
+  EXPECT_EQ([user_defaults
+                integerForKey:app_group::kCredentialExtensionPasswordUseCount],
+            0);
+
+  // Normal mode displays the info button and increments the password-use
+  // metric on row selection.
+  controller_.delegate = handler;
+  [controller_ presentSuggestedCredentials:@[]
+                            allCredentials:@[ credential ]
+                             showSearchBar:NO
+                     showNewPasswordOption:NO];
+  UITableViewCell* normal_cell = [controller_ tableView:controller_.tableView
+                                  cellForRowAtIndexPath:first_row_];
+  EXPECT_NE(normal_cell.accessoryView, nil);
+  EXPECT_EQ(normal_cell.accessoryType, UITableViewCellAccessoryNone);
+
+  [controller_ tableView:controller_.tableView
+      didSelectRowAtIndexPath:first_row_];
+  EXPECT_EQ([user_defaults
+                integerForKey:app_group::kCredentialExtensionPasswordUseCount],
+            1);
+
+  [user_defaults
+      removeObjectForKey:app_group::kCredentialExtensionPasswordUseCount];
 }
 
 }  // namespace

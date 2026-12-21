@@ -6,8 +6,10 @@
 
 #import <algorithm>
 
+#import "base/apple/foundation_util.h"
 #import "ios/chrome/browser/shared/ui/elements/elements_constants.h"
 #import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_view+Testing.h"
+#import "ios/chrome/browser/shared/ui/util/touch_area_extending.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
 #import "testing/platform_test.h"
 
@@ -24,6 +26,9 @@ constexpr CGRect kPortraitBarRegion = {{12, 174}, {48, 470}};
 // X coordinate of the pills' centers, in the middle of `kPortraitBarRegion`.
 constexpr CGFloat kPillsCenterX =
     kPortraitBarRegion.origin.x + kPortraitBarRegion.size.width / 2;
+// Width of the strip along the outer edge that passes touches through in
+// `VerticalSidebarTouchMode::kAllButOuterEdge`.
+constexpr CGFloat kOuterEdgeStripWidth = 20;
 
 // Size of the placeholder buttons, larger than a sidebar item.
 constexpr CGFloat kButtonSize = 44;
@@ -104,9 +109,15 @@ void SetBarRegion(VerticalSidebarView* sidebar, CGRect frame) {
 class VerticalSidebarViewTest : public PlatformTest {
  protected:
   VerticalSidebarViewTest() {
-    sidebar_ = [[VerticalSidebarView alloc]
-        initWithFrame:CGRectMake(0, 0, kColumnWidth, kColumnHeight)];
-    SetBarRegion(sidebar_, kPortraitBarRegion);
+    sidebar_ = CreateSidebar(VerticalSidebarTouchMode::kPillsOnly);
+  }
+
+  VerticalSidebarView* CreateSidebar(VerticalSidebarTouchMode touch_mode) {
+    VerticalSidebarView* sidebar = [[VerticalSidebarView alloc]
+        initWithFrame:CGRectMake(0, 0, kColumnWidth, kColumnHeight)
+            touchMode:touch_mode];
+    SetBarRegion(sidebar, kPortraitBarRegion);
+    return sidebar;
   }
 
   VerticalSidebarView* sidebar_;
@@ -161,6 +172,12 @@ TEST_F(VerticalSidebarViewTest, SeparatorOnInnerEdge) {
   EXPECT_DOUBLE_EQ(0, separator.frame.origin.y);
   EXPECT_DOUBLE_EQ(kColumnHeight, separator.frame.size.height);
   EXPECT_DOUBLE_EQ(1, separator.frame.size.width);
+  EXPECT_FALSE(sidebar_.separatorHidden);
+  EXPECT_FALSE(separator.hidden);
+
+  sidebar_.separatorHidden = YES;
+  EXPECT_TRUE(sidebar_.separatorHidden);
+  EXPECT_TRUE(separator.hidden);
 }
 
 // Tests that the separator is black at 8% opacity in light mode, and white at
@@ -256,12 +273,13 @@ TEST_F(VerticalSidebarViewTest, PassesThroughTouchesOutsidePills) {
                        withEvent:nil]);
 }
 
-// Tests that with `takesAllTouches`, the column takes the touches outside the
-// pills, while the pills keep theirs.
-TEST_F(VerticalSidebarViewTest, TakesAllTouches) {
+// Tests that with `VerticalSidebarTouchMode::kAllButOuterEdge`, the column
+// takes the touches outside the pills, except along its outer edge, while the
+// pills keep theirs.
+TEST_F(VerticalSidebarViewTest, TakesAllTouchesButOuterEdge) {
+  sidebar_ = CreateSidebar(VerticalSidebarTouchMode::kAllButOuterEdge);
   NSArray<UIView*>* top = Buttons(1);
   [sidebar_ setTopGroups:@[ top ] bottomGroups:@[]];
-  sidebar_.takesAllTouches = YES;
   [sidebar_ layoutIfNeeded];
 
   EXPECT_EQ(top[0], [sidebar_ hitTest:CenterInSidebar(top[0], sidebar_)
@@ -272,6 +290,37 @@ TEST_F(VerticalSidebarViewTest, TakesAllTouches) {
                     withEvent:nil]);
   EXPECT_EQ(sidebar_,
             [sidebar_ hitTest:CGPointMake(kPillsCenterX, kColumnHeight / 2)
+                    withEvent:nil]);
+  // Along the outer (right) edge.
+  EXPECT_FALSE([sidebar_
+        hitTest:CGPointMake(kColumnWidth - 1, kColumnHeight / 2)
+      withEvent:nil]);
+  EXPECT_FALSE([sidebar_
+        hitTest:CGPointMake(kColumnWidth - kOuterEdgeStripWidth + 1,
+                            kColumnHeight / 2)
+      withEvent:nil]);
+  EXPECT_EQ(
+      sidebar_,
+      [sidebar_ hitTest:CGPointMake(kColumnWidth - kOuterEdgeStripWidth - 1,
+                                    kColumnHeight / 2)
+              withEvent:nil]);
+}
+
+// Tests that with `VerticalSidebarTouchMode::kAllButOuterEdge`, the strip that
+// passes touches through follows the outer edge to the left.
+TEST_F(VerticalSidebarViewTest, PassesThroughTouchesAlongLeftOuterEdge) {
+  sidebar_ = CreateSidebar(VerticalSidebarTouchMode::kAllButOuterEdge);
+  sidebar_.outerEdge = UIRectEdgeLeft;
+  [sidebar_ layoutIfNeeded];
+
+  EXPECT_FALSE([sidebar_ hitTest:CGPointMake(1, kColumnHeight / 2)
+                       withEvent:nil]);
+  EXPECT_EQ(sidebar_, [sidebar_ hitTest:CGPointMake(kOuterEdgeStripWidth + 1,
+                                                    kColumnHeight / 2)
+                              withEvent:nil]);
+  // Next to the separator, now on the inner (right) edge.
+  EXPECT_EQ(sidebar_,
+            [sidebar_ hitTest:CGPointMake(kColumnWidth - 2, kColumnHeight / 2)
                     withEvent:nil]);
 }
 
@@ -307,6 +356,48 @@ TEST_F(VerticalSidebarViewTest, ExtendsTouchTargetsToTheirCell) {
   UIView* hidden_hit = [sidebar_ hitTest:first withEvent:nil];
   EXPECT_TRUE(hidden_hit);
   EXPECT_NE(buttons[0], hidden_hit);
+}
+
+// Tests that each view's cell says it forwards the touches anywhere in it to
+// the view, so that code checking where a touch lands (e.g. for a disabled
+// button, which doesn't hit-test) can count the whole cell.
+TEST_F(VerticalSidebarViewTest, CellsExtendTouchAreaOfTheirView) {
+  NSArray<UIView*>* buttons = Buttons(2);
+  [sidebar_ setTopGroups:@[ buttons ] bottomGroups:@[]];
+  [sidebar_ layoutIfNeeded];
+
+  UIView* cell = buttons[0].superview;
+  ASSERT_TRUE([cell conformsToProtocol:@protocol(TouchAreaExtending)]);
+  id<TouchAreaExtending> touch_area = (id<TouchAreaExtending>)cell;
+  // Near the pill's outer side, outside the button but inside its cell.
+  const CGRect cell_bounds = cell.bounds;
+  CGPoint pill_side =
+      CGPointMake(CGRectGetMaxX(cell_bounds) - 1, CGRectGetMidY(cell_bounds));
+  ASSERT_FALSE(CGRectContainsPoint(
+      [buttons[0] convertRect:buttons[0].bounds toView:cell], pill_side));
+  EXPECT_TRUE([touch_area forwardsTouchAtPoint:pill_side toSubview:buttons[0]]);
+  // Not to another view, nor outside the cell.
+  EXPECT_FALSE([touch_area forwardsTouchAtPoint:pill_side
+                                      toSubview:buttons[1]]);
+  EXPECT_FALSE([touch_area
+      forwardsTouchAtPoint:CGPointMake(CGRectGetMaxX(cell_bounds) + 1,
+                                       CGRectGetMidY(cell_bounds))
+                 toSubview:buttons[0]]);
+
+  // A zero-sized view cannot receive forwarded touches, matching `-hitTest:`.
+  NSArray<UIView*>* empty_buttons = Buttons(1, 0);
+  [sidebar_ setTopGroups:@[ empty_buttons ] bottomGroups:@[]];
+  [sidebar_ layoutIfNeeded];
+  UIView* empty_button = empty_buttons[0];
+  ASSERT_TRUE(CGRectIsEmpty(empty_button.bounds));
+  UIView* empty_cell = empty_button.superview;
+  ASSERT_TRUE([empty_cell conformsToProtocol:@protocol(TouchAreaExtending)]);
+  const CGRect empty_cell_bounds = empty_cell.bounds;
+  ASSERT_FALSE(CGRectIsEmpty(empty_cell_bounds));
+  EXPECT_FALSE([(id<TouchAreaExtending>)empty_cell
+      forwardsTouchAtPoint:CGPointMake(CGRectGetMidX(empty_cell_bounds),
+                                       CGRectGetMidY(empty_cell_bounds))
+                 toSubview:empty_button]);
 }
 
 // Tests that setting new groups replaces the previous pills and their views.
@@ -481,12 +572,30 @@ TEST_F(VerticalSidebarViewTest, KeepsBottomPillsInColumnWithEmptyBarRegion) {
 // (outside a window, or with SDKs before iOS 27.1) lays out without crashing,
 // and the views keep their size.
 TEST_F(VerticalSidebarViewTest, LaysOutUnsizedColumn) {
-  VerticalSidebarView* sidebar =
-      [[VerticalSidebarView alloc] initWithFrame:CGRectZero];
+  VerticalSidebarView* sidebar = [[VerticalSidebarView alloc]
+      initWithFrame:CGRectZero
+          touchMode:VerticalSidebarTouchMode::kPillsOnly];
   NSArray<UIView*>* top = Buttons(2);
   [sidebar setTopGroups:@[ top ] bottomGroups:@[ Buttons(2), Buttons(1) ]];
   [sidebar layoutIfNeeded];
 
   EXPECT_DOUBLE_EQ(kButtonSize, top[0].bounds.size.width);
   EXPECT_DOUBLE_EQ(kButtonSize, top[0].bounds.size.height);
+}
+
+// Tests that the pills are interactive glass, which shows the press feedback
+// for all their buttons as the system vertical bar's pills do.
+TEST_F(VerticalSidebarViewTest, PillsAreInteractiveGlass) {
+  [sidebar_ setTopGroups:@[ Buttons(2) ] bottomGroups:@[ Buttons(1) ]];
+  NSArray<UIVisualEffectView*>* pills =
+      chrome_test_util::FindViewsByClass<UIVisualEffectView>(sidebar_);
+  ASSERT_EQ(2u, pills.count);
+  if (@available(iOS 26, *)) {
+    for (UIVisualEffectView* pill in pills) {
+      EXPECT_TRUE(
+          base::apple::ObjCCastStrict<UIGlassEffect>(pill.effect).interactive);
+    }
+  } else {
+    GTEST_SKIP() << "Glass pills need iOS 26.";
+  }
 }

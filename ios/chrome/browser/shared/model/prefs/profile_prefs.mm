@@ -41,6 +41,7 @@
 #import "components/policy/core/browser/url_list/url_list_policy_pref_names.h"
 #import "components/policy/core/common/policy_pref_names.h"
 #import "components/pref_registry/pref_registry_syncable.h"
+#import "components/prefs/pref_service.h"
 #import "components/proxy_config/pref_proxy_config_tracker_impl.h"
 #import "components/regional_capabilities/regional_capabilities_prefs.h"
 #import "components/safe_browsing/core/common/safe_browsing_prefs.h"
@@ -238,6 +239,14 @@ constexpr auto kDeprecatedPreferences = std::to_array<DeprecatedPreference>({
         .kind = PreferenceKind::kInteger,
         .name = "ios.bwg.promo_impressions",
     },
+    {
+        .kind = PreferenceKind::kBoolean,
+        .name = "ios.ntp.following_feed_default_sort_type_changed",
+    },
+    {
+        .kind = PreferenceKind::kBoolean,
+        .name = "ios.ai_hub_eligibility_triggered",
+    },
 });
 
 }  // namespace
@@ -352,10 +361,6 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   // Register pref used to show the "Reading mode available" message.
   registry->RegisterBooleanPref(prefs::kIosReaderModeShowAvailability, true);
 
-  // Register pref to determine if the user changed the Following sort type.
-  registry->RegisterBooleanPref(prefs::kDefaultFollowingFeedSortTypeChanged,
-                                false);
-
   // Register pref storing the entry point chosen by the user for the AppBar
   // assistant button.
   registry->RegisterIntegerPref(prefs::kAppBarAssistantButtonPreferredState, 0);
@@ -390,6 +395,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
                                 PrefRegistry::LOSSY_PREF);
   registry->RegisterTimePref(prefs::kIosShareChromeLastShare, base::Time(),
                              PrefRegistry::LOSSY_PREF);
+
+  registry->RegisterTimePref(prefs::kIosRecentlyClosedLastReopenTime,
+                             base::Time());
 
   // Register pref storing whether Web Inspector support is enabled.
 #if BUILDFLAG(CHROMIUM_BRANDING) && !defined(NDEBUG)
@@ -620,6 +628,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
 
   registry->RegisterBooleanPref(prefs::kUniversalOptOutErrorToastShown, false);
 
+  // Records explicit post-fix Ambient Autofill notice acknowledgments on iOS;
+  // cleared on sign-out alongside the other Personal Context notice prefs.
+  registry->RegisterBooleanPref(
+      prefs::kAmbientAutofillNoticeExplicitlyAcknowledged, false,
+      user_prefs::PrefRegistrySyncable::CLEAR_ON_SIGNOUT);
+
   signin::RegisterAccountSwitchingPromoProfilePrefs(registry);
 
   // Register deprecated prefs.
@@ -635,4 +649,16 @@ void MigrateObsoleteProfilePrefs(PrefService* prefs) {
   // Added 06/2026.
   syncer::ClearAccountKeyedPrefValue(
       prefs, autofill::prefs::kAutofillAiOptInStatus, {});
+
+  // Added 12/2026.
+  // Re-show the Ambient Autofill notice once for iOS users whose notice was
+  // marked acknowledged before dismissal stopped acknowledging it.
+  // TODO(crbug.com/595765896): Remove once the re-show migration is no longer
+  // needed.
+  if (!prefs->GetBoolean(prefs::kAmbientAutofillNoticeExplicitlyAcknowledged)) {
+    prefs->ClearPref(personal_context::prefs::
+                         kPersonalContextAmbientAutofillNoticeShouldBeShown);
+    prefs->ClearPref(
+        personal_context::prefs::kAmbientAutofillNoticeAcknowledgedTimestamp);
+  }
 }

@@ -6,9 +6,12 @@
 
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+#include "chrome/browser/ui/views/tabs/tab/agent_tab_badge_painter.h"
+#include "chrome/browser/ui/views/tabs/tab/agent_tab_indicator_view.h"
 #include "chrome/browser/ui/views/tabs/tab/alert_indicator_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
@@ -37,6 +40,10 @@ void TabViewVerticalLayout::OnInstalled(views::View* host) {
                      /*align_leading=*/false,
                      /*expand=*/false,
                      /*decorate_on_collapse=*/true),
+      TabChildConfig(TabView().agent_indicator_, kAgentTabBadgeContainerSize,
+                     kDefaultPadding,
+                     /*align_leading=*/true,
+                     /*expand=*/false),
       TabChildConfig(TabView().icon_, kIconDesignWidth, kHorizontalInset,
                      /*align_leading=*/true,
                      /*expand=*/false),
@@ -175,6 +182,41 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
     return current_alert_state.has_value();
   }
 
+  if (child_view == TabView().agent_indicator_) {
+    if (!TabView().agent_indicator_->HasIndicator()) {
+      return false;
+    }
+    const bool has_favicon = TabView().data().should_display_favicon;
+    const bool is_centered = (TabView().pinned_ || TabView().collapsed_) &&
+                             !TabView().IsInExpandOnHover(width);
+    if (is_centered) {
+      // Favicon takes priority over the leading agent badge in single-slot
+      // pinned/collapsed vertical tabs.
+      return !has_favicon && !IsChildVisible(TabView().alert_indicator_, width);
+    }
+    const int contents_width =
+        width - TabView().tab_styling()->GetContentsInsets().width();
+    int trailing_children = 0;
+    if (IsChildVisible(TabView().close_button_, width)) {
+      ++trailing_children;
+    }
+    if (IsChildVisible(TabView().alert_indicator_, width)) {
+      ++trailing_children;
+    }
+    const int remaining_width =
+        contents_width -
+        trailing_children * (kIconDesignWidth + kDefaultPadding);
+    constexpr int kMinWidthForAgentAndFavicon =
+        kAgentTabBadgeContainerSize + kDefaultPadding + kIconDesignWidth +
+        kHorizontalInset;
+    if (has_favicon && (trailing_children > 0
+                            ? remaining_width <= kMinWidthForAgentAndFavicon
+                            : remaining_width < kMinWidthForAgentAndFavicon)) {
+      return false;
+    }
+    return true;
+  }
+
   if (child_view == TabView().icon_) {
     return !TabView().pinned_ ||
            !IsChildVisible(TabView().alert_indicator_, width);
@@ -182,6 +224,10 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
 
   if (child_view == TabView().close_button_) {
     if (TabView().pinned_) {
+      return false;
+    }
+    if (!TabView().active_ && TabView().data().agent_activity_state ==
+                                  tabs::AgentActivityState::kWorking) {
       return false;
     }
 

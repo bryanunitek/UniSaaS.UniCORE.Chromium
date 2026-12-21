@@ -6,6 +6,7 @@
 
 #include "base/check_deref.h"
 #include "base/feature_list.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
 #include "base/trace_event/trace_event.h"
@@ -90,7 +91,6 @@
 #include "content/public/common/window_container_type.mojom-shared.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
-#include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
 #include "extensions/browser/process_manager.h"
 #include "extensions/browser/process_map.h"
 #include "extensions/buildflags/buildflags.h"
@@ -632,6 +632,9 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
   const bool is_popup =
       source && blocked_content::ConsiderForPopupBlocking(
                     popup_delegate->nav_params()->disposition);
+  // Navigate() may synchronously destroy `source`, e.g. by exiting auto-PiP.
+  base::WeakPtr<content::WebContents> weak_source =
+      source ? source->GetWeakPtr() : nullptr;
 
   chrome::ConfigureTabGroupForNavigation(popup_delegate->nav_params());
 
@@ -656,12 +659,12 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
     // |source| so that WebContentsImpl::OpenURL() sees new_contents == this and
     // skips the DidOpenRequestedURL notification, which is only meant for newly
     // created WebContents.
-    return source;
+    return weak_source.get();
   }
 
-  if (is_popup && navigated_or_inserted_contents) {
+  if (is_popup && weak_source && navigated_or_inserted_contents) {
     auto* tracker = blocked_content::PopupTracker::CreateForWebContents(
-        navigated_or_inserted_contents, source,
+        navigated_or_inserted_contents, weak_source.get(),
         popup_delegate->nav_params()->disposition);
     tracker->set_is_trusted(
         params.triggering_event_info !=
@@ -1198,13 +1201,6 @@ BrowserWebContentsDelegate::GetJavaScriptDialogManager(
     return interceptor;
   }
   return javascript_dialogs::TabModalDialogManager::FromWebContents(source);
-}
-
-bool BrowserWebContentsDelegate::GuestSaveFrame(
-    content::WebContents* guest_web_contents) {
-  auto* guest_view =
-      extensions::MimeHandlerViewGuest::FromWebContents(guest_web_contents);
-  return guest_view && guest_view->PluginDoSave();
 }
 
 void BrowserWebContentsDelegate::RunFileChooser(

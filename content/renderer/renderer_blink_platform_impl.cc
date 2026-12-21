@@ -88,6 +88,8 @@
 #include "services/network/public/cpp/wrapper_shared_url_loader_factory.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "services/viz/public/cpp/gpu/context_provider_command_buffer.h"
+#include "services/webnn/in_process_context_provider.h"
+#include "services/webnn/public/mojom/webnn_context_provider.mojom.h"
 #include "storage/common/database/database_identifier.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/origin_trials/trial_token_validator.h"
@@ -124,7 +126,8 @@
 #include "third_party/blink/public/web/win/web_font_rendering.h"
 #endif
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+    BUILDFLAG(IS_ANDROID)
 #include "content/child/font_data/font_data_manager.h"
 #endif
 
@@ -218,7 +221,8 @@ RendererBlinkPlatformImpl::RendererBlinkPlatformImpl(
     SkFontConfigInterface::SetGlobal(font_loader);
 #endif
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || \
+    BUILDFLAG(IS_ANDROID)
     // Create a FontDataManager if it's enabled, and if we're not in a
     // single-process environment. In single process, the SkFontMgr is already
     // installed by browser process code at this point.
@@ -923,6 +927,19 @@ RendererBlinkPlatformImpl::CreateWebGPUGraphicsContext3DProvider(
   return CreateWebGPUGraphicsContext3DImpl(document_url, reply_thread,
                                            gpu_channel_host);
 #endif
+}
+
+void RendererBlinkPlatformImpl::BindInProcessWebNNContextProvider(
+    blink::CrossVariantMojoReceiver<
+        webnn::mojom::WebNNContextProviderInterfaceBase> receiver,
+    blink::CrossVariantMojoRemote<
+        webnn::mojom::WebNNWeightsFileCreatorInterfaceBase>
+        weights_file_creator,
+    scoped_refptr<base::SingleThreadTaskRunner> task_runner,
+    webnn::WebGPUContextHelperCallback webgpu_context_helper) {
+  webnn::BindInProcessContextProvider(
+      std::move(receiver), std::move(weights_file_creator),
+      std::move(task_runner), std::move(webgpu_context_helper));
 }
 
 void RendererBlinkPlatformImpl::CreateWebGPUGraphicsContext3DProviderAsync(

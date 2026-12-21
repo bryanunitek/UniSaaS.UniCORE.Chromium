@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
 #include "base/files/file_util.h"
@@ -28,12 +29,15 @@
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/thread.h"
+#include "base/time/time.h"
+#include "base/timer/wall_clock_timer.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -78,6 +82,12 @@ const char kDevToolsHandlerThreadName[] = "Chrome_DevToolsHandlerThread";
 
 const char kPageUrlPrefix[] = "/devtools/page/";
 const char kBrowserUrlPrefix[] = "/devtools/browser";
+constexpr char kAuthTokenHeader[] = "X-DevTools-Auth-Token";
+constexpr char kAuthTokenHeaderLower[] = "x-devtools-auth-token";
+
+// Auth tokens stay valid for this time after the last WebSocket connection
+// closes.
+constinit base::TimeDelta g_auth_token_ttl = base::Minutes(30);
 
 const char kTargetIdField[] = "id";
 const char kTargetParentIdField[] = "parentId";
@@ -157,7 +167,8 @@ class ServerWrapper : net::HttpServer::Delegate {
   int GetLocalAddress(net::IPEndPoint* address);
 
   void AcceptWebSocket(int connection_id,
-                       const net::HttpServerRequestInfo& request);
+                       const net::HttpServerRequestInfo& request,
+                       base::StringPairs response_headers);
   void SendOverWebSocket(int connection_id, std::string message);
   void SendResponse(int connection_id, net::HttpServerResponseInfo response);
   void Send200(int connection_id,
@@ -201,11 +212,13 @@ int ServerWrapper::GetLocalAddress(net::IPEndPoint* address) {
 }
 
 void ServerWrapper::AcceptWebSocket(int connection_id,
-                                    const net::HttpServerRequestInfo& request) {
+                                    const net::HttpServerRequestInfo& request,
+                                    base::StringPairs response_headers) {
   server_->SetSendBufferSize(connection_id, kSendBufferSizeForDevTools);
   server_->SetReceiveBufferSize(connection_id, kReceiveBufferSizeForDevTools);
   server_->AcceptWebSocket(connection_id, request,
-                           kDevtoolsHttpHandlerTrafficAnnotation);
+                           kDevtoolsHttpHandlerTrafficAnnotation,
+                           response_headers);
 }
 
 void ServerWrapper::SendOverWebSocket(int connection_id, std::string message) {
@@ -831,21 +844,58 @@ void DevToolsHttpHandler::OnFrontendResourceRequest(int connection_id,
 #endif
 }
 
+void DevToolsHttpHandler::ConnectBrowserTarget(
+    int connection_id,
+    const net::HttpServerRequestInfo& request,
+    base::StringPairs response_headers) {
+  scoped_refptr<DevToolsAgentHost> browser_agent =
+      DevToolsAgentHost::CreateForBrowser(
+          thread_->task_runner(),
+          base::BindRepeating(&DevToolsSocketFactory::CreateForTethering,
+                              base::Unretained(socket_factory_.get())));
+  connection_to_client_[connection_id] =
+      std::make_unique<DevToolsAgentHostClientImpl>(
+          thread_->task_runner(), server_wrapper_.get(), connection_id,
+          browser_agent, request.peer);
+  UpdateAuthTokenExpiryTimer();
+  AcceptWebSocket(connection_id, request, std::move(response_headers));
+}
+
+// static
+base::AutoReset<base::TimeDelta> DevToolsHttpHandler::SetAuthTokenTtlForTesting(
+    base::TimeDelta ttl) {
+  return base::AutoReset<base::TimeDelta>(&g_auth_token_ttl, ttl);
+}
+
+void DevToolsHttpHandler::UpdateAuthTokenExpiryTimer() {
+  if (approved_tokens_.empty() || !connection_to_client_.empty()) {
+    auth_token_expiry_timer_.Stop();
+    return;
+  }
+  auth_token_expiry_timer_.Start(FROM_HERE,
+                                 base::Time::Now() + g_auth_token_ttl, this,
+                                 &DevToolsHttpHandler::ExpireAuthTokens);
+}
+
+void DevToolsHttpHandler::ExpireAuthTokens() {
+  approved_tokens_.clear();
+}
+
 void DevToolsHttpHandler::HandleDebuggingApproval(
     int connection_id,
     const net::HttpServerRequestInfo& request,
     DevToolsManagerDelegate::AcceptConnectionResult result) {
+  if (!pending_approval_connections_.erase(connection_id) || !thread_) {
+    return;
+  }
   if (result == DevToolsManagerDelegate::AcceptConnectionResult::kAllow) {
-    scoped_refptr<DevToolsAgentHost> browser_agent =
-        DevToolsAgentHost::CreateForBrowser(
-            thread_->task_runner(),
-            base::BindRepeating(&DevToolsSocketFactory::CreateForTethering,
-                                base::Unretained(socket_factory_.get())));
-    connection_to_client_[connection_id] =
-        std::make_unique<DevToolsAgentHostClientImpl>(
-            thread_->task_runner(), server_wrapper_.get(), connection_id,
-            browser_agent, request.peer);
-    AcceptWebSocket(connection_id, request);
+    base::StringPairs response_headers;
+    if (delegate_->ShouldIssueDebuggingAuthTokens()) {
+      std::string token = base::Uuid::GenerateRandomV4().AsLowercaseString();
+      approved_tokens_.insert(token);
+      response_headers.emplace_back(kAuthTokenHeader, std::move(token));
+    }
+    ConnectBrowserTarget(connection_id, request, std::move(response_headers));
   } else {
     Send403(connection_id, "Connection rejected");
   }
@@ -883,6 +933,13 @@ void DevToolsHttpHandler::OnWebSocketRequest(
       DevToolsAgentHost::RemoteDebuggingServerMode::kWithApprovalOnly) {
     if (base::StartsWith(request.path, kBrowserUrlPrefix,
                          base::CompareCase::SENSITIVE)) {
+      std::string auth_token = request.GetHeaderValue(kAuthTokenHeaderLower);
+      if (!auth_token.empty() && approved_tokens_.contains(auth_token) &&
+          delegate_->ShouldIssueDebuggingAuthTokens()) {
+        ConnectBrowserTarget(connection_id, request);
+        return;
+      }
+      pending_approval_connections_.insert(connection_id);
       delegate_->AcceptDebugging(
           base::BindOnce(&DevToolsHttpHandler::HandleDebuggingApproval,
                          weak_factory_.GetWeakPtr(), connection_id, request));
@@ -895,16 +952,7 @@ void DevToolsHttpHandler::OnWebSocketRequest(
 
   if (base::StartsWith(request.path, browser_guid_,
                        base::CompareCase::SENSITIVE)) {
-    scoped_refptr<DevToolsAgentHost> browser_agent =
-        DevToolsAgentHost::CreateForBrowser(
-            thread_->task_runner(),
-            base::BindRepeating(&DevToolsSocketFactory::CreateForTethering,
-                                base::Unretained(socket_factory_.get())));
-    connection_to_client_[connection_id] =
-        std::make_unique<DevToolsAgentHostClientImpl>(
-            thread_->task_runner(), server_wrapper_.get(), connection_id,
-            browser_agent, request.peer);
-    AcceptWebSocket(connection_id, request);
+    ConnectBrowserTarget(connection_id, request);
     return;
   }
 
@@ -946,7 +994,11 @@ void DevToolsHttpHandler::OnWebSocketMessage(int connection_id,
 }
 
 void DevToolsHttpHandler::OnClose(int connection_id) {
+  pending_approval_connections_.erase(connection_id);
   auto removed_count = connection_to_client_.erase(connection_id);
+  if (removed_count > 0) {
+    UpdateAuthTokenExpiryTimer();
+  }
   if (delegate_ && removed_count > 0 &&
       mode_ ==
           DevToolsAgentHost::RemoteDebuggingServerMode::kWithApprovalOnly) {
@@ -1071,7 +1123,8 @@ void DevToolsHttpHandler::Send500(int connection_id,
 
 void DevToolsHttpHandler::AcceptWebSocket(
     int connection_id,
-    const net::HttpServerRequestInfo& request) {
+    const net::HttpServerRequestInfo& request,
+    base::StringPairs response_headers) {
   if (!thread_)
     return;
   if (mode_ ==
@@ -1079,9 +1132,10 @@ void DevToolsHttpHandler::AcceptWebSocket(
     delegate_->SetActiveWebSocketConnections(connection_to_client_.size());
   }
   thread_->task_runner()->PostTask(
-      FROM_HERE, base::BindOnce(&ServerWrapper::AcceptWebSocket,
-                                base::Unretained(server_wrapper_.get()),
-                                connection_id, request));
+      FROM_HERE,
+      base::BindOnce(&ServerWrapper::AcceptWebSocket,
+                     base::Unretained(server_wrapper_.get()), connection_id,
+                     request, std::move(response_headers)));
 }
 
 base::DictValue DevToolsHttpHandler::SerializeDescriptor(

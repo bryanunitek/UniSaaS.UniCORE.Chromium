@@ -37,17 +37,18 @@
 #include "chrome/browser/actor/tools/navigate_tool_request.h"
 #include "chrome/browser/actor/tools/page_tool_request.h"
 #include "chrome/browser/actor/tools/password_manager/attempt_login/attempt_login_tool_request.h"
-#include "chrome/browser/actor/tools/perform_search_tool_request.h"
 #include "chrome/browser/actor/tools/script_tool_request.h"
 #include "chrome/browser/actor/tools/scroll_to_tool_request.h"
 #include "chrome/browser/actor/tools/scroll_tool_request.h"
 #include "chrome/browser/actor/tools/select_tool_request.h"
 #include "chrome/browser/actor/tools/site_based_search_tool_request.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
+#include "chrome/browser/actor/tools/template_url_search_tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/translate_page_tool_request.h"
 #include "chrome/browser/actor/tools/type_tool_request.h"
 #include "chrome/browser/actor/tools/wait_tool_request.h"
+#include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
@@ -62,6 +63,8 @@
 #include "components/optimization_guide/core/hints/hints_manager.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
 #include "components/optimization_guide/proto/hints.pb.h"
+#include "components/policy/core/common/management/management_service.h"
+#include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/global_routing_id.h"
@@ -668,17 +671,20 @@ std::unique_ptr<ToolRequest> MakeNavigateRequest(TabInterface& tab,
   return std::make_unique<NavigateToolRequest>(
       ActorSurfaceHandle::From(tab.GetHandle()), GURL(target_url));
 }
-std::unique_ptr<ToolRequest> MakePerformSearchRequest(TabInterface& tab,
-                                                      std::string_view query) {
-  return std::make_unique<PerformSearchToolRequest>(
-      ActorSurfaceHandle::From(tab.GetHandle()), std::string(query));
-}
 std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(
     TabInterface& tab,
     const GURL& site_url,
     std::string_view query) {
   return std::make_unique<SiteBasedSearchToolRequest>(
       ActorSurfaceHandle::From(tab.GetHandle()), site_url, std::string(query));
+}
+std::unique_ptr<ToolRequest> MakeTemplateUrlSearchRequest(
+    TabInterface& tab,
+    std::optional<GURL> site_url,
+    std::string_view query) {
+  return std::make_unique<TemplateUrlSearchToolRequest>(
+      ActorSurfaceHandle::From(tab.GetHandle()), std::move(site_url),
+      std::string(query));
 }
 std::unique_ptr<ToolRequest> MakeTypeRequest(content::RenderFrameHost& rfh,
                                              int content_node_id,
@@ -961,6 +967,25 @@ std::optional<DomNode> GetDomNodeOnPage(content::RenderFrameHost& rfh,
                  .document_identifier = std::move(document_identifier)};
 }
 
+std::optional<DomNode> GetDomNodeInIframe(content::RenderFrameHost& main_rfh,
+                                          content::RenderFrameHost& iframe_rfh,
+                                          std::string_view iframe_selector,
+                                          std::string_view query_selector) {
+  ASSIGN_OR_RETURN(int node_id,
+                   iframe_rfh.IsCrossProcessSubframe()
+                       ? content::GetDOMNodeId(iframe_rfh, query_selector)
+                       : content::GetDOMNodeIdFromLocalSubframe(
+                             main_rfh, iframe_selector, query_selector));
+  // Unlike `GetDomNodeOnPage()`, use `GetOrCreateForCurrentDocument()` instead
+  // of `GetDocumentIdentifier()` because newly navigated iframes may not have
+  // `DocumentIdentifierUserData` attached yet.
+  std::string document_identifier =
+      DocumentIdentifierUserData::GetOrCreateForCurrentDocument(&iframe_rfh)
+          ->serialized_token();
+  return DomNode{.node_id = node_id,
+                 .document_identifier = std::move(document_identifier)};
+}
+
 bool SetUpOptimizationGuideComponentBlocklist(const base::FilePath& path,
                                               const std::string& blocked_host) {
   base::ScopedAllowBlockingForTesting allow_blocking;
@@ -1048,6 +1073,7 @@ MockActorTaskDelegate::MockActorTaskDelegate() {
             base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
                 FROM_HERE, base::BindOnce(std::move(callback), MakeOkResult()));
           });
+  ON_CALL(*this, CanObserveActorSurface).WillByDefault(testing::Return(true));
 }
 MockActorTaskDelegate::~MockActorTaskDelegate() = default;
 
@@ -1087,7 +1113,7 @@ const EnterprisePolicyChecker* NoEnterprisePolicyChecker() {
 
 const TaskSourceInfo& TestTaskSourceInfo() {
   static base::NoDestructor<TaskSourceInfo> task_source_info(
-      TaskSourceInfo::Client::kTest, /*id=*/std::nullopt);
+      TaskSourceInfo::Client::kTest);
   return *task_source_info.get();
 }
 
@@ -1170,5 +1196,17 @@ void ActorJournalRecorder::WillAddJournalEntry(
     recorded.details.emplace(detail->key, detail->value);
   }
 }
+
+ScopedUnmanagedForTesting::ScopedUnmanagedForTesting(Profile* profile)
+    : platform_override_(
+          std::make_unique<policy::ScopedManagementServiceOverrideForTesting>(
+              policy::ManagementServiceFactory::GetForPlatform(),
+              policy::EnterpriseManagementAuthority::NONE)),
+      profile_override_(
+          std::make_unique<policy::ScopedManagementServiceOverrideForTesting>(
+              policy::ManagementServiceFactory::GetForProfile(profile),
+              policy::EnterpriseManagementAuthority::NONE)) {}
+
+ScopedUnmanagedForTesting::~ScopedUnmanagedForTesting() = default;
 
 }  // namespace actor

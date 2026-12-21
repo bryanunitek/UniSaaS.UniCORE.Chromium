@@ -53,7 +53,9 @@ import org.robolectric.shadows.ShadowToast;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.Promise;
+import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
+import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRule;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -154,7 +156,8 @@ public class FullscreenSigninMediatorTest {
     private final OneshotSupplierImpl<ProfileProvider> mProfileSupplier =
             new OneshotSupplierImpl<>();
     private OneshotSupplierImpl<Boolean> mPolicyLoadListener = new OneshotSupplierImpl<>();
-    private OneshotSupplierImpl<Boolean> mChildAccountStatusSupplier = new OneshotSupplierImpl<>();
+    private SettableMonotonicObservableSupplier<Boolean> mChildAccountStatusSupplier =
+            ObservableSuppliers.createMonotonic();
     private final Promise<Void> mNativeInitializationPromise = new Promise<>();
     private final FakeProfileAttributesStorage mProfileAttributesStorage =
             new FakeProfileAttributesStorage();
@@ -226,6 +229,8 @@ public class FullscreenSigninMediatorTest {
 
         assertLoadingSpinnerVisibility(false);
         assertSelectedAccountIsDisplayed(TestAccounts.ACCOUNT1);
+        assertTrue(mModel.get(FullscreenSigninProperties.IS_SIGNIN_SUPPORTED));
+        assertFalse(mModel.get(FullscreenSigninProperties.SHOULD_HIDE_DISMISS_BUTTON));
         verify(mDelegateMock, times(1)).onInitialLoadCompleted();
         verify(mSigninMetricsUtilsJniMock)
                 .logSigninFunnelEvent(
@@ -324,7 +329,7 @@ public class FullscreenSigninMediatorTest {
     @Test
     public void testInitialLoadWaitsForChildAccountStatusLoad() {
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
-        mChildAccountStatusSupplier = new OneshotSupplierImpl<>();
+        mChildAccountStatusSupplier = ObservableSuppliers.createMonotonic();
         when(mDelegateMock.getChildAccountStatusSupplier()).thenReturn(mChildAccountStatusSupplier);
 
         createMediator();
@@ -364,12 +369,32 @@ public class FullscreenSigninMediatorTest {
         createMediator();
         initializeNative();
         assertSelectedAccountIsDisplayed(TestAccounts.ACCOUNT1);
+        assertTrue(mModel.get(FullscreenSigninProperties.ENABLE_ACCOUNT_SELECTION));
 
         mAccountManagerTestRule.removeAccount(TestAccounts.ACCOUNT1.getId());
         RobolectricUtil.runAllBackgroundAndUi();
 
         assertNoAccountIsDisplayed();
         assertFalse(mModel.get(FullscreenSigninProperties.ENABLE_ACCOUNT_SELECTION));
+    }
+
+    @Test
+    public void testSelectedAccount_keptAcrossAccountUpdates() {
+        setUpSigninSupported(true);
+        mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
+        mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT2);
+        mSelectedAccountEmail = TestAccounts.ACCOUNT2.getEmail();
+        createMediator();
+        initializeNative();
+        assertSelectedAccountIsDisplayed(TestAccounts.ACCOUNT2);
+
+        mAccountManagerTestRule.addAccount(TestAccounts.TEST_ACCOUNT_NO_NAME);
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertSelectedAccountIsDisplayed(TestAccounts.ACCOUNT2);
+
+        mAccountManagerTestRule.removeAccount(TestAccounts.ACCOUNT2.getId());
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertSelectedAccountIsDisplayed(TestAccounts.ACCOUNT1);
     }
 
     @Test
@@ -571,6 +596,7 @@ public class FullscreenSigninMediatorTest {
         when(mDelegateMock.getPolicyLoadListener()).thenReturn(mPolicyLoadListener);
         createMediator();
         initializeNative();
+        assertTrue(mModel.get(FullscreenSigninProperties.IS_SIGNIN_SUPPORTED));
 
         // Policies apply their prefs before they're reported as loaded.
         when(mPrefServiceMock.getBoolean(Pref.SIGNIN_ALLOWED)).thenReturn(false);
@@ -579,6 +605,8 @@ public class FullscreenSigninMediatorTest {
 
         verify(mDelegateMock).onInitialLoadCompleted();
         verify(mSigninMetricsUtilsJniMock, never()).logSigninFunnelEvent(anyInt(), anyInt());
+        assertFalse(mModel.get(FullscreenSigninProperties.IS_SIGNIN_SUPPORTED));
+        assertTrue(mModel.get(FullscreenSigninProperties.SHOULD_HIDE_DISMISS_BUTTON));
     }
 
     @Test
@@ -796,7 +824,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testForcedSignin_showsAndHidesForcedSigninScreen() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(true);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
         enableForcedSigninPolicy();
@@ -808,6 +835,7 @@ public class FullscreenSigninMediatorTest {
         initializeNative();
 
         verify(mForcedSigninStatusProviderMock).showForcedSigninScreen();
+        assertTrue(mModel.get(FullscreenSigninProperties.SHOULD_HIDE_DISMISS_BUTTON));
         destroyMediator();
         verify(mForcedSigninStatusProviderMock).hideForcedSigninScreen(forcedSigninToken);
     }
@@ -977,7 +1005,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testSigninFunnel_pendingSelectedAccount_noAccountSelectedEventLogged() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(true);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT2);
@@ -1025,7 +1052,7 @@ public class FullscreenSigninMediatorTest {
     @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
     public void testPreselectedAccountSignedInToOtherProfile_selectsPreferredAccount() {
-        assumeLegacyMediatorWithIdentityManager();
+        assumeTrue(mIsIdentityManagerSourceOfAccounts);
         FeatureOverrides.enable(SigninFeatures.ENABLE_ACCOUNT_PREVIEW_PREFERRED_ACCOUNT);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT2);
@@ -1224,7 +1251,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testSyncDataManagedByPolicy_showsSubtitleWithoutSync() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(true);
         mAccountManagerTestRule.addAccount(TestAccounts.ACCOUNT1);
         when(mSyncServiceMock.isTypeManagedByPolicy(anyInt())).thenReturn(false);
@@ -1237,6 +1263,21 @@ public class FullscreenSigninMediatorTest {
                 RuntimeEnvironment.getApplication()
                         .getString(R.string.signin_fre_subtitle_without_sync),
                 mModel.get(FullscreenSigninProperties.SUBTITLE_STRING));
+    }
+
+    @Test
+    public void testEnterpriseManagementNotice_shownWhenPoliciesPresent() {
+        setUpSigninSupported(true);
+        mPolicyLoadListener = new OneshotSupplierImpl<>();
+        mPolicyLoadListener.set(true);
+        when(mDelegateMock.getPolicyLoadListener()).thenReturn(mPolicyLoadListener);
+        when(mDelegateMock.shouldDisplayManagementNoticeOnManagedDevices()).thenReturn(true);
+
+        createMediator();
+        initializeNative();
+
+        assertTrue(mModel.get(FullscreenSigninProperties.SHOW_ENTERPRISE_MANAGEMENT_NOTICE));
+        assertNull(mModel.get(FullscreenSigninProperties.SUBTITLE_STRING));
     }
 
     @Test
@@ -1373,7 +1414,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testSetConfig_updatesTitleAndSubtitleAfterInitialLoad() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(true);
         createMediator();
         initializeNative();
@@ -1388,7 +1428,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testSetConfig_preservesForcedByPolicyTitleAndSubtitle() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(true);
         enableForcedSigninPolicy();
         createMediator();
@@ -1413,7 +1452,6 @@ public class FullscreenSigninMediatorTest {
 
     @Test
     public void testSetConfig_preservesUnsupportedSigninTitleAndSubtitle() {
-        assumeFalse(mIsStateMachineEnabled);
         setUpSigninSupported(false);
         createMediator();
         initializeNative();

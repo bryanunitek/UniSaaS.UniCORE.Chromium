@@ -21,6 +21,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutHelperManager.TabModelStartupInfo;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
@@ -50,6 +51,7 @@ public class TabModelOrchestrator {
     protected @MonotonicNonNull TabPersistencePolicy mTabPersistencePolicy;
     protected @Nullable TabPersistentStore mShadowTabPersistentStore;
     protected @Nullable PersistentStoreMigrationManager mMigrationManager;
+    protected @MonotonicNonNull ProfileToken mOriginalProfileToken;
     protected boolean mTabPersistentStoreDestroyedEarly;
     private boolean mTabModelsInitialized;
     private @Nullable Callback<String> mOnStandardActiveIndexRead;
@@ -107,6 +109,23 @@ public class TabModelOrchestrator {
     public TabPersistentStore getTabPersistentStore() {
         assert mTabPersistentStore != null;
         return mTabPersistentStore;
+    }
+
+    /**
+     * Returns the regular {@link ProfileToken} associated with this orchestrator, or null if
+     * uninitialized.
+     */
+    public @Nullable ProfileToken getOriginalProfileTokenForTesting() {
+        return mOriginalProfileToken;
+    }
+
+    /**
+     * Sets the original {@link ProfileToken} for testing.
+     *
+     * @param originalProfileToken The regular profile token to set.
+     */
+    public void setOriginalProfileTokenForTesting(ProfileToken originalProfileToken) {
+        mOriginalProfileToken = originalProfileToken;
     }
 
     /** Destroy the {@link TabPersistentStore} and {@link TabModelSelectorImpl} members. */
@@ -211,8 +230,10 @@ public class TabModelOrchestrator {
         assertInitialized();
         if (mTabModelStartupInfoSupplier != null) {
             assert mTabModelSelector != null;
-            boolean createdStandardTabOnStartup = mTabModelSelector.getModel(false).getCount() > 0;
-            boolean createdIncognitoTabOnStartup = mTabModelSelector.getModel(true).getCount() > 0;
+            int standardTabsCreatedOnStartup = mTabModelSelector.getModel(false).getCount();
+            int incognitoTabsCreatedOnStartup = mTabModelSelector.getModel(true).getCount();
+            boolean createdStandardTabOnStartup = standardTabsCreatedOnStartup > 0;
+            boolean createdIncognitoTabOnStartup = incognitoTabsCreatedOnStartup > 0;
 
             // Incognito tabs are read first, so we have to adjust to find the real active index in
             // the standard model.
@@ -234,8 +255,8 @@ public class TabModelOrchestrator {
             }
 
             // Account for tabs created on startup (e.g. through intents).
-            if (createdStandardTabOnStartup) mStandardCount++;
-            if (createdIncognitoTabOnStartup) mIncognitoCount++;
+            mStandardCount += standardTabsCreatedOnStartup;
+            mIncognitoCount += incognitoTabsCreatedOnStartup;
 
             mTabModelStartupInfoSupplier.set(
                     new TabModelStartupInfo(
@@ -288,9 +309,10 @@ public class TabModelOrchestrator {
      * @param instanceId Instance ID.
      */
     public void cleanupInstance(int instanceId) {
+        assert mOriginalProfileToken != null;
         String windowTag = String.valueOf(instanceId);
         PersistentStoreMigrationManager migrationManager =
-                new PersistentStoreMigrationManagerImpl(windowTag);
+                new PersistentStoreMigrationManagerImpl(mOriginalProfileToken, windowTag);
         migrationManager.onWindowCleared();
     }
 

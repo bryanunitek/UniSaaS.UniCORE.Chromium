@@ -127,7 +127,8 @@ class ActorTaskUiModel {
     // Identifies this task in the model.
     TaskUiId id;
     // Identifies who started the task, so surfaces can show its name and
-    // icon. Opaque to this model.
+    // icon: one of the client IDs in `ActorTaskClientUiConfig`, or empty when
+    // Chrome doesn't know who started the task.
     std::string caller_id;
     // The actor task that acts for this task on this device, if there is one.
     std::optional<TaskId> actor_task_id;
@@ -154,14 +155,18 @@ class ActorTaskUiModel {
     // The surface the task most recently acted in on this device: a tab, or a
     // headless page that isn't in any tab (`GetTabHandle()` is then null). Kept
     // after the task ends. Null when the task has no surface on this device.
+    // `Get()` is null once the surface is destroyed. After a tab closes,
+    // `GetTabHandle()` still returns its handle until the current posted task
+    // finishes.
     ActorSurfaceHandle actor_surface_handle;
 
     // When the task was requested.
     base::Time start_time;
 
-    // Which controls the task allows right now, given its lifecycle and its
-    // state, such as whether its page is in a tab. Surfaces offer only these.
-    // Empty when none apply.
+    // Which controls the task allows right now, given its lifecycle, its
+    // state, such as whether its page is in a tab, and the controls its client
+    // permits in `ActorTaskClientUiConfig`. Surfaces offer only these. Empty
+    // when none apply.
     Controls allowed_controls;
 
     friend bool operator==(const TaskView&, const TaskView&) = default;
@@ -170,7 +175,10 @@ class ActorTaskUiModel {
   class Observer : public base::CheckedObserver {
    public:
     // Called when the model starts listing `task`, and whenever any field of
-    // `task` changes after that, including a new worklog entry.
+    // `task` changes after that, including a new worklog entry. Even when no
+    // `TaskView` field changes, the model calls `OnTaskUpdated()` when the
+    // surface behind `task.actor_surface_handle` is destroyed, or when the
+    // task's surfaces change before the task ends (except moving out of a tab).
     virtual void OnTaskUpdated(const TaskView& task) {}
     // The model no longer lists the task.
     virtual void OnTaskRemoved(TaskUiId id) {}
@@ -202,6 +210,13 @@ class ActorTaskUiModel {
   // Hands control back to the task after `kPaused`, `kNeedsUser`, or
   // `kUserInControl`.
   virtual void Resume(TaskUiId id) = 0;
+
+  // Selects the task's acting tab and brings its window to the front, without
+  // pausing or taking over the task. Works for finished tasks while their tab
+  // is still open. Does nothing when the task is unknown, has no live tab
+  // (such as a headless task, which requires `TakeOver()`), or its tab is not
+  // in a window's tab list.
+  virtual void FocusTab(TaskUiId id) = 0;
 };
 
 }  // namespace actor

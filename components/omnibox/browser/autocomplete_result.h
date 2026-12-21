@@ -27,7 +27,7 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/jni_array.h"
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 class AutocompleteInput;
@@ -77,7 +77,7 @@ class AutocompleteResult {
 #if BUILDFLAG(IS_ANDROID)
   // Returns a corresponding Java object, creating it if necessary.
   // NOTE: Android specific methods are defined in autocomplete_match_android.cc
-  base::android::ScopedJavaLocalRef<jobject> GetOrCreateJavaObject(
+  jni_zero::ScopedJavaLocalRef<jobject> GetOrCreateJavaObject(
       JNIEnv* env,
       const TemplateURLService* template_url_service) const;
 
@@ -87,7 +87,7 @@ class AutocompleteResult {
 
   // Construct an array of AutocompleteMatch objects arranged in the exact same
   // order as |matches_|.
-  base::android::ScopedJavaLocalRef<jobjectArray> BuildJavaMatches(
+  jni_zero::ScopedJavaLocalRef<jobjectArray> BuildJavaMatches(
       JNIEnv* env,
       const TemplateURLService* template_url_service) const;
 
@@ -108,7 +108,7 @@ class AutocompleteResult {
   // bounds of valid AutocompleteResult indices, where every other aspect of the
   // AutocompleteResult is correct.
   bool VerifyCoherency(JNIEnv* env,
-                       const base::android::JavaRef<jlongArray>& matches,
+                       jni_zero::JavaRef<jlongArray> matches,
                        int32_t match_index,
                        int32_t verification_point);
 #endif
@@ -339,8 +339,10 @@ class AutocompleteResult {
     }
   }
 
-  void set_suggestions_shown_in_session(bool is_zero_suggest,
-                                        const AutocompleteMatch& match) {
+  void set_suggestions_shown_in_session(
+      bool is_zero_suggest,
+      const AutocompleteMatch& match,
+      bool is_mobile_contextual_ask_in_ai_mode = false) {
     bool is_search = OmniboxMetricsProvider::GetClientSummarizedResultType(
                          match.GetOmniboxEventResultType()) ==
                      ClientSummarizedResultType::kSearch;
@@ -369,7 +371,9 @@ class AutocompleteResult {
           session_.contextual_search_suggestions_shown_in_session |= true;
           break;
         case OmniboxActionId::CONTEXTUAL_SEARCH_OPEN_LENS:
-          session_.lens_action_shown_in_session |= true;
+          if (!is_mobile_contextual_ask_in_ai_mode) {
+            session_.lens_action_shown_in_session |= true;
+          }
           break;
         default:
           break;
@@ -621,7 +625,7 @@ class AutocompleteResult {
   // for throw away AutocompleteMatch objects, eg. during Classify() or
   // QualifyPartialUrlQuery() calls.
   // See AutocompleteControllerAndroid for more details.
-  mutable base::android::ScopedJavaGlobalRef<jobject> java_result_;
+  mutable jni_zero::ScopedJavaGlobalRef<jobject> java_result_;
 #endif
 
   // For LOG debugging.

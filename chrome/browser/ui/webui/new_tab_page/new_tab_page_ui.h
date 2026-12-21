@@ -11,6 +11,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/scoped_observation.h"
 #include "build/build_config.h"
+#include "chrome/browser/new_tab_page/modules/chrome_shortcuts/chrome_shortcuts.mojom.h"
 #include "chrome/browser/new_tab_page/modules/file_suggestion/drive_suggestion.mojom.h"
 #include "chrome/browser/new_tab_page/modules/file_suggestion/microsoft_files.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/calendar/google_calendar.mojom.h"
@@ -18,6 +19,7 @@
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/tab_groups/tab_groups.mojom.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform.mojom.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widgets/open_windows/open_windows.mojom.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed/recently_closed.mojom.h"
 #include "chrome/browser/ui/webui/customize_buttons/customize_buttons.mojom.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom.h"
@@ -87,6 +89,7 @@ class NewTabPageUI : public ui::MojoWebUIController,
   ~NewTabPageUI() override;
 
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kRealboxContextualEntrypointElementId);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kWidgetPresetsChipElementId);
 
   static scoped_refptr<base::RefCountedMemory> GetFaviconResourceBytes(
       ui::ResourceScaleFactor scale_factor);
@@ -131,6 +134,9 @@ class NewTabPageUI : public ui::MojoWebUIController,
       mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandlerFactory>
           pending_receiver);
 #if !BUILDFLAG(IS_ANDROID)
+  void BindInterface(
+      mojo::PendingReceiver<ntp::chrome_shortcuts::mojom::PageHandler>
+          pending_page_handler);
   void BindInterface(mojo::PendingReceiver<launchpad::mojom::PageHandlerFactory>
                          pending_receiver);
   void BindInterface(mojo::PendingReceiver<ntp::tab_groups::mojom::PageHandler>
@@ -150,6 +156,9 @@ class NewTabPageUI : public ui::MojoWebUIController,
           pending_receiver);
   void BindInterface(
       mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandlerFactory>
+          pending_receiver);
+  void BindInterface(
+      mojo::PendingReceiver<ntp::open_windows::mojom::PageHandlerFactory>
           pending_receiver);
   void BindInterface(
       mojo::PendingReceiver<ntp::recently_closed::mojom::PageHandlerFactory>

@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <iterator>
 #include <string>
@@ -19,6 +20,7 @@
 #include "base/format_macros.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/stringprintf.h"
+#include "components/zucchini/address_translator.h"
 #include "components/zucchini/arm_utils.h"
 #include "components/zucchini/buffer_view.h"
 #include "components/zucchini/disassembler_elf.h"
@@ -28,17 +30,17 @@
 namespace zucchini {
 
 TEST(Abs32GapFinderTest, All) {
-  const size_t kRegionTotal = 99;
+  constexpr size_t kRegionTotal = 99;
   std::vector<uint8_t> buffer(kRegionTotal);
   ConstBufferView image(buffer.data(), buffer.size());
 
   // Common test code that returns the resulting segments as a string.
   auto run_test = [&](size_t rlo, size_t rhi,
                       std::deque<offset_t> abs32_locations,
-                      std::ptrdiff_t abs32_width) -> std::string {
+                      ptrdiff_t abs32_width) -> std::string {
     CHECK_LE(rlo, kRegionTotal);
     CHECK_LE(rhi, kRegionTotal);
-    CHECK(std::is_sorted(abs32_locations.begin(), abs32_locations.end()));
+    CHECK(std::ranges::is_sorted(abs32_locations));
     CHECK_GT(abs32_width, 0);
     ConstBufferView region = ConstBufferView::FromRange(
         UNSAFE_TODO(image.begin() + rlo), UNSAFE_TODO(image.begin() + rhi));
@@ -145,7 +147,7 @@ AddressTranslator GetTrivialTranslator(size_t size) {
 }  // namespace
 
 TEST(Rel32FinderTest, Scan) {
-  const size_t kRegionTotal = 99;
+  constexpr size_t kRegionTotal = 99;
   std::vector<uint8_t> buffer(kRegionTotal);
   ConstBufferView image(buffer.data(), buffer.size());
   AddressTranslator translator(GetTrivialTranslator(image.size()));
@@ -257,8 +259,8 @@ TEST(Rel32FinderX86Test, FindNext) {
     EXPECT_TRUE(rel_finder.FindNext());
     auto rel32 = rel_finder.GetRel32();
 
-    EXPECT_EQ(location.first,
-              size_t(rel_finder.region().begin() - image.begin()));
+    EXPECT_EQ(location.first, base::checked_cast<size_t>(
+                                  rel_finder.region().begin() - image.begin()));
     EXPECT_EQ(location.second, rel32.location);
     UNSAFE_TODO(EXPECT_EQ(image.begin() + (rel32.location + 4),
                           rel_finder.accept_it()));
@@ -306,14 +308,25 @@ TEST(Rel32FinderX86Test, Integrated) {
 }
 
 TEST(Rel32FinderX86Test, Accept) {
-  constexpr uint8_t data[] = {
-      0xB9, 0x00, 0x00, 0x00, 0xE9,  // 00: mov   E9000000
-      0xE8, 0x00, 0x00, 0x00, 0xE9,  // 05: call  E900000A
-      0xE8, 0x00, 0x00, 0x00, 0xE9,  // 0A: call  E900000F
-  };
+  static constexpr auto kData = std::to_array<uint8_t>({
+      0xB9,
+      0x00,
+      0x00,
+      0x00,
+      0xE9,  // 00: mov   E9000000
+      0xE8,
+      0x00,
+      0x00,
+      0x00,
+      0xE9,  // 05: call  E900000A
+      0xE8,
+      0x00,
+      0x00,
+      0x00,
+      0xE9,  // 0A: call  E900000F
+  });
 
-  ConstBufferView image =
-      ConstBufferView::FromRange(std::begin(data), std::end(data));
+  ConstBufferView image(kData);
 
   auto next_location = [](Rel32FinderX86& rel_finder) -> offset_t {
     EXPECT_TRUE(rel_finder.FindNext());
@@ -411,8 +424,8 @@ TEST(Rel32FinderX64Test, FindNext) {
   for (auto location : expected_locations) {
     EXPECT_TRUE(rel_finder.FindNext());
     auto rel32 = rel_finder.GetRel32();
-    EXPECT_EQ(location.first,
-              size_t(rel_finder.region().begin() - image.begin()));
+    EXPECT_EQ(location.first, base::checked_cast<size_t>(
+                                  rel_finder.region().begin() - image.begin()));
     EXPECT_EQ(location.second, rel32.location);
     UNSAFE_TODO(EXPECT_EQ(image.begin() + (rel32.location + 4),
                           rel_finder.accept_it()));
@@ -423,8 +436,8 @@ TEST(Rel32FinderX64Test, FindNext) {
   for (auto location : expected_locations_rip) {
     EXPECT_TRUE(rel_finder.FindNext());
     auto rel32 = rel_finder.GetRel32();
-    EXPECT_EQ(location.first,
-              size_t(rel_finder.region().begin() - image.begin()));
+    EXPECT_EQ(location.first, base::checked_cast<size_t>(
+                                  rel_finder.region().begin() - image.begin()));
     EXPECT_EQ(location.second, rel32.location);
     UNSAFE_TODO(EXPECT_EQ(image.begin() + (rel32.location + 4),
                           rel_finder.accept_it()));
@@ -488,18 +501,18 @@ namespace {
 // Runs the ARM rel32 extraction (nested) loop on |image| using |rel32_finder|,
 // given |abs32_locations| for abs32 references each having |abs32_width|.
 // Returns the list of extracted references.
-template <class REL32_FINDER>
-std::vector<typename REL32_FINDER::Result> ArmExtractRel32(
+template <class Rel32FinderT>
+std::vector<typename Rel32FinderT::Result> ArmExtractRel32(
     ConstBufferView image,
     const std::deque<offset_t>& abs32_locations,
     int abs32_width,
-    REL32_FINDER& rel32_finder) {
-  std::vector<typename REL32_FINDER::Result> results;
+    Rel32FinderT& rel32_finder) {
+  std::vector<typename Rel32FinderT::Result> results;
   Abs32GapFinder gap_finder(image, image, abs32_locations, abs32_width);
   while (gap_finder.FindNext()) {
     rel32_finder.SetRegion(gap_finder.GetGap());
     while (rel32_finder.FindNext()) {
-      typename REL32_FINDER::Result rel32 = rel32_finder.GetRel32();
+      typename Rel32FinderT::Result rel32 = rel32_finder.GetRel32();
       rel32_finder.Accept();
       results.emplace_back(rel32);
     }
@@ -532,10 +545,10 @@ TEST(Rel32FinderAArch32Test, IntegratedArmModeWithoutAbs32) {
   using AddrType = AArch32Rel32Translator::AddrType;
   using Result = Rel32FinderAArch32::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x80408, AddrType::ADDR_A24}, {0x04, 0x8040C, AddrType::ADDR_A24},
-      {0x08, 0x80410, AddrType::ADDR_A24}, {0x0C, 0x80414, AddrType::ADDR_A24},
-      {0x10, 0x80418, AddrType::ADDR_A24}, {0x14, 0x8041C, AddrType::ADDR_A24},
-      {0x18, 0x80420, AddrType::ADDR_A24},
+      {0x00, 0x80408, AddrType::kAddrA24}, {0x04, 0x8040C, AddrType::kAddrA24},
+      {0x08, 0x80410, AddrType::kAddrA24}, {0x0C, 0x80414, AddrType::kAddrA24},
+      {0x10, 0x80418, AddrType::kAddrA24}, {0x14, 0x8041C, AddrType::kAddrA24},
+      {0x18, 0x80420, AddrType::kAddrA24},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(
@@ -554,13 +567,13 @@ TEST(Rel32FinderAArch32Test, IntegratedArmModeWithAbs32) {
   using AddrType = AArch32Rel32Translator::AddrType;
   using Result = Rel32FinderAArch32::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x80408, AddrType::ADDR_A24},
-      /* {0x04, 0x8040C, AddrType::ADDR_A24}, */
-      /* {0x08, 0x80410, AddrType::ADDR_A24}, */
-      {0x0C, 0x80414, AddrType::ADDR_A24},
-      /* {0x10, 0x80418, AddrType::ADDR_A24}, */
-      /* {0x14, 0x8041C, AddrType::ADDR_A24}, */
-      {0x18, 0x80420, AddrType::ADDR_A24},
+      {0x00, 0x80408, AddrType::kAddrA24},
+      /* {0x04, 0x8040C, AddrType::kAddrA24}, */
+      /* {0x08, 0x80410, AddrType::kAddrA24}, */
+      {0x0C, 0x80414, AddrType::kAddrA24},
+      /* {0x10, 0x80418, AddrType::kAddrA24}, */
+      /* {0x14, 0x8041C, AddrType::kAddrA24}, */
+      {0x18, 0x80420, AddrType::kAddrA24},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(
@@ -613,16 +626,16 @@ TEST(Rel32FinderAArch32Test, IntegratedThumb2ModeWithoutAbs32) {
   using AddrType = AArch32Rel32Translator::AddrType;
   using Result = Rel32FinderAArch32::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x04, AddrType::ADDR_T8},  {0x02, 0x06, AddrType::ADDR_T8},
-      {0x04, 0x08, AddrType::ADDR_T8},  {0x06, 0x0A, AddrType::ADDR_T8},
-      {0x08, 0x0C, AddrType::ADDR_T11}, {0x0A, 0x0E, AddrType::ADDR_T11},
-      {0x0C, 0x10, AddrType::ADDR_T11}, {0x0E, 0x12, AddrType::ADDR_T11},
-      {0x10, 0x14, AddrType::ADDR_T20}, {0x14, 0x18, AddrType::ADDR_T20},
-      {0x18, 0x1C, AddrType::ADDR_T20}, {0x1C, 0x20, AddrType::ADDR_T20},
-      {0x20, 0x24, AddrType::ADDR_T24}, {0x24, 0x28, AddrType::ADDR_T24},
-      {0x28, 0x28, AddrType::ADDR_T8},  {0x2A, 0x2E, AddrType::ADDR_T24},
-      {0x2E, 0x30, AddrType::ADDR_T24}, {0x34, 0x38, AddrType::ADDR_T24},
-      {0x38, 0x3C, AddrType::ADDR_T24},
+      {0x00, 0x04, AddrType::kAddrT8},  {0x02, 0x06, AddrType::kAddrT8},
+      {0x04, 0x08, AddrType::kAddrT8},  {0x06, 0x0A, AddrType::kAddrT8},
+      {0x08, 0x0C, AddrType::kAddrT11}, {0x0A, 0x0E, AddrType::kAddrT11},
+      {0x0C, 0x10, AddrType::kAddrT11}, {0x0E, 0x12, AddrType::kAddrT11},
+      {0x10, 0x14, AddrType::kAddrT20}, {0x14, 0x18, AddrType::kAddrT20},
+      {0x18, 0x1C, AddrType::kAddrT20}, {0x1C, 0x20, AddrType::kAddrT20},
+      {0x20, 0x24, AddrType::kAddrT24}, {0x24, 0x28, AddrType::kAddrT24},
+      {0x28, 0x28, AddrType::kAddrT8},  {0x2A, 0x2E, AddrType::kAddrT24},
+      {0x2E, 0x30, AddrType::kAddrT24}, {0x34, 0x38, AddrType::kAddrT24},
+      {0x38, 0x3C, AddrType::kAddrT24},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(
@@ -641,27 +654,27 @@ TEST(Rel32FinderAArch32Test, IntegratedThumb2ModeWithAbs32) {
   using AddrType = AArch32Rel32Translator::AddrType;
   using Result = Rel32FinderAArch32::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x04, AddrType::ADDR_T8},
-      {0x02, 0x06, AddrType::ADDR_T8},
-      /* {0x04, 0x08, AddrType::ADDR_T8}, */
-      /* {0x06, 0x0A, AddrType::ADDR_T8}, */
-      /* {0x08, 0x0C, AddrType::ADDR_T11}, */
-      {0x0A, 0x0E, AddrType::ADDR_T11},
-      {0x0C, 0x10, AddrType::ADDR_T11},
-      /* {0x0E, 0x12, AddrType::ADDR_T11}, */
-      /* {0x10, 0x14, AddrType::ADDR_T20}, */
-      {0x14, 0x18, AddrType::ADDR_T20},
-      /* {0x18, 0x1C, AddrType::ADDR_T20}, */
-      {0x1C, 0x20, AddrType::ADDR_T20},
-      {0x20, 0x24, AddrType::ADDR_T24},
-      /* {0x24, 0x28, AddrType::ADDR_T24}, */
-      /* {0x28, 0x28, AddrType::ADDR_T8}, */
-      /* {0x2A, 0x2E, AddrType::ADDR_T24}, */
+      {0x00, 0x04, AddrType::kAddrT8},
+      {0x02, 0x06, AddrType::kAddrT8},
+      /* {0x04, 0x08, AddrType::kAddrT8}, */
+      /* {0x06, 0x0A, AddrType::kAddrT8}, */
+      /* {0x08, 0x0C, AddrType::kAddrT11}, */
+      {0x0A, 0x0E, AddrType::kAddrT11},
+      {0x0C, 0x10, AddrType::kAddrT11},
+      /* {0x0E, 0x12, AddrType::kAddrT11}, */
+      /* {0x10, 0x14, AddrType::kAddrT20}, */
+      {0x14, 0x18, AddrType::kAddrT20},
+      /* {0x18, 0x1C, AddrType::kAddrT20}, */
+      {0x1C, 0x20, AddrType::kAddrT20},
+      {0x20, 0x24, AddrType::kAddrT24},
+      /* {0x24, 0x28, AddrType::kAddrT24}, */
+      /* {0x28, 0x28, AddrType::kAddrT8}, */
+      /* {0x2A, 0x2E, AddrType::kAddrT24}, */
       // Abs32 reference 0x27 disrupts alignment, and THUMB2 disassembly starts
       // at 0x2C, causing the following to be excluded!
-      /* {0x2E, 0x30, AddrType::ADDR_T24}, */
-      {0x34, 0x38, AddrType::ADDR_T24},
-      {0x38, 0x3C, AddrType::ADDR_T24},
+      /* {0x2E, 0x30, AddrType::kAddrT24}, */
+      {0x34, 0x38, AddrType::kAddrT24},
+      {0x38, 0x3C, AddrType::kAddrT24},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(
@@ -704,11 +717,11 @@ TEST(Rel32FinderAArch64Test, IntegratedWithoutAbs32) {
   using AddrType = AArch64Rel32Translator::AddrType;
   using Result = Rel32FinderAArch64::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x00, AddrType::ADDR_IMMD14}, {0x04, 0x04, AddrType::ADDR_IMMD14},
-      {0x08, 0x08, AddrType::ADDR_IMMD14}, {0x0C, 0x0C, AddrType::ADDR_IMMD19},
-      {0x10, 0x10, AddrType::ADDR_IMMD19}, {0x14, 0x14, AddrType::ADDR_IMMD19},
-      {0x18, 0x18, AddrType::ADDR_IMMD26}, {0x1C, 0x1C, AddrType::ADDR_IMMD26},
-      {0x20, 0x20, AddrType::ADDR_IMMD26}, {0x24, 0x24, AddrType::ADDR_IMMD26},
+      {0x00, 0x00, AddrType::kAddrImmd14}, {0x04, 0x04, AddrType::kAddrImmd14},
+      {0x08, 0x08, AddrType::kAddrImmd14}, {0x0C, 0x0C, AddrType::kAddrImmd19},
+      {0x10, 0x10, AddrType::kAddrImmd19}, {0x14, 0x14, AddrType::kAddrImmd19},
+      {0x18, 0x18, AddrType::kAddrImmd26}, {0x1C, 0x1C, AddrType::kAddrImmd26},
+      {0x20, 0x20, AddrType::kAddrImmd26}, {0x24, 0x24, AddrType::kAddrImmd26},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(std::begin(kDataAarch64),
@@ -727,16 +740,16 @@ TEST(Rel32FinderAArch64Test, IntegratedWithAbs32) {
   using AddrType = AArch64Rel32Translator::AddrType;
   using Result = Rel32FinderAArch64::Result;
   std::vector<Result> expected_results = {
-      {0x00, 0x00, AddrType::ADDR_IMMD14},
-      /* {0x04, 0x04, AddrType::ADDR_IMMD14}, */
-      /* {0x08, 0x08, AddrType::ADDR_IMMD14}, */
-      /* {0x0C, 0x0C, AddrType::ADDR_IMMD19}, */
-      {0x10, 0x10, AddrType::ADDR_IMMD19},
-      /* {0x14, 0x14, AddrType::ADDR_IMMD19}, */
-      /* {0x18, 0x18, AddrType::ADDR_IMMD26}, */
-      {0x1C, 0x1C, AddrType::ADDR_IMMD26},
-      {0x20, 0x20, AddrType::ADDR_IMMD26},
-      {0x24, 0x24, AddrType::ADDR_IMMD26},
+      {0x00, 0x00, AddrType::kAddrImmd14},
+      /* {0x04, 0x04, AddrType::kAddrImmd14}, */
+      /* {0x08, 0x08, AddrType::kAddrImmd14}, */
+      /* {0x0C, 0x0C, AddrType::kAddrImmd19}, */
+      {0x10, 0x10, AddrType::kAddrImmd19},
+      /* {0x14, 0x14, AddrType::kAddrImmd19}, */
+      /* {0x18, 0x18, AddrType::kAddrImmd26}, */
+      {0x1C, 0x1C, AddrType::kAddrImmd26},
+      {0x20, 0x20, AddrType::kAddrImmd26},
+      {0x24, 0x24, AddrType::kAddrImmd26},
   };
 
   ConstBufferView image = ConstBufferView::FromRange(std::begin(kDataAarch64),

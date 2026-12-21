@@ -50,10 +50,10 @@ SectionDimensionsElf MakeSectionDimensions(const BufferRegion& region,
 }
 
 // Helper to manipulate an image with one or more relocation tables.
-template <class ELF_INTEL_TRAITS>
+template <class ElfIntelTraitsT>
 class FakeImageWithReloc {
  public:
-  using ElfIntelTraits = ELF_INTEL_TRAITS;
+  using ElfIntelTraits = ElfIntelTraitsT;
   struct RelocSpec {
     offset_t start;
     std::vector<uint8_t> data;
@@ -161,7 +161,7 @@ TEST(RelocElfTest, ResolveOverlaps) {
   auto run_test = [](std::string_view expected_mask,
                      std::vector<BufferRegion> sorted_regions) {
     // |entsize| doesn't matter; just use constant.
-    constexpr size_t ENTSIZE = 4U;
+    constexpr size_t kEntSize = 4U;
 
     size_t n = sorted_regions.size();
     ASSERT_EQ(n, expected_mask.length());
@@ -169,15 +169,15 @@ TEST(RelocElfTest, ResolveOverlaps) {
     std::vector<SectionDimensionsElf> expected_dims;
     for (size_t i = 0; i < n; ++i) {
       auto region = sorted_regions[i];
-      sorted_dims.emplace_back(region.offset, region.size, ENTSIZE);
+      sorted_dims.emplace_back(region.offset, region.size, kEntSize);
       if (expected_mask[i] == '1') {
         expected_dims.emplace_back(sorted_dims.back());
       }
     }
-    ASSERT_TRUE(std::is_sorted(sorted_dims.begin(), sorted_dims.end(),
-                               SectionDimensionsElf::SortsBefore));
-    ASSERT_TRUE(std::is_sorted(expected_dims.begin(), expected_dims.end(),
-                               SectionDimensionsElf::SortsBefore));
+    ASSERT_TRUE(
+        std::ranges::is_sorted(sorted_dims, SectionDimensionsElf::SortsBefore));
+    ASSERT_TRUE(std::ranges::is_sorted(expected_dims,
+                                       SectionDimensionsElf::SortsBefore));
     SectionDimensionsElf::ResolveOverlaps(&sorted_dims);
     EXPECT_EQ(expected_dims, sorted_dims);
   };

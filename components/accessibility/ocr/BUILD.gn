@@ -12,6 +12,8 @@ source_set("ocr") {
     "ocr_service_handler.h",
     "ocr_service_handler_factory.cc",
     "ocr_service_handler_factory.h",
+    "optical_character_recognizer.cc",
+    "optical_character_recognizer.h",
   ]
 
   public_deps = [
@@ -20,27 +22,55 @@ source_set("ocr") {
     "//components/keyed_service/content",
     "//mojo/public/cpp/bindings",
     "//services/screen_ai/public/mojom",
+    "//ui/accessibility:ax_base",
   ]
 
   deps = [
     "//components/accessibility/screen_ai:library_provider",
     "//content/public/browser",
+    "//skia",
+  ]
+}
+
+source_set("test_support") {
+  testonly = true
+  sources = [
+    "test/fake_optical_character_recognizer.cc",
+    "test/fake_optical_character_recognizer.h",
+  ]
+
+  deps = [
+    "//base",
+    "//services/screen_ai/public/mojom",
+  ]
+  public_deps = [
+    ":ocr",
     "//ui/accessibility:ax_base",
   ]
+
+  if (is_chromeos) {
+    deps += [ "//ui/gfx/geometry" ]
+  }
 }
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "ocr_service_handler_factory_unittest.cc" ]
+  sources = [
+    "ocr_service_handler_factory_unittest.cc",
+    "optical_character_recognizer_unittest.cc",
+  ]
 
   deps = [
     ":ocr",
     "//base",
     "//base/test:test_support",
     "//components/accessibility/screen_ai:library_provider",
+    "//components/accessibility/screen_ai:test_support",
     "//components/keyed_service/content",
     "//content/public/browser",
     "//content/test:test_support",
+    "//services/screen_ai/public/mojom",
+    "//skia",
     "//testing/gtest",
     "//ui/accessibility:ax_features_mojo",
   ]

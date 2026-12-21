@@ -40,6 +40,7 @@ typedef NS_ENUM(NSInteger, SectionIdentifier) {
   SectionIdentifierSuggestions,
   SectionIdentifierPreferences,
   SectionIdentifierMicrophone,
+  SectionIdentifierAutoBrowse,
 };
 
 typedef NS_ENUM(NSInteger, ItemType) {
@@ -51,6 +52,7 @@ typedef NS_ENUM(NSInteger, ItemType) {
   ItemTypeClosedCaptioning,
   ItemTypeMicrophone,
   ItemTypeSuggestions,
+  ItemTypeAutoBrowse,
   ItemTypeLocationFooter,
   ItemTypeCameraFooter,
   ItemTypePageContentSharingFooter,
@@ -67,6 +69,7 @@ NSString* const kCameraCellId = @"CameraCellId";
 NSString* const kMicrophoneCellId = @"MicrophoneCellId";
 NSString* const kPageContentSharingCellId = @"PageContentSharingCellId";
 NSString* const kSuggestionsCellId = @"SuggestionsCellId";
+NSString* const kAutoBrowseCellId = @"AutoBrowseCellId";
 
 // Action identifier on a tap on links.
 NSString* const kLocationLinkAction = @"LocationLinkAction";
@@ -87,6 +90,8 @@ NSString* const kPageContentSharingAction = @"PageContentSharingAction";
   TableViewSwitchItem* _cameraItem;
   // Suggestions item.
   TableViewMultiDetailTextItem* _suggestionsItem;
+  // Auto browse item.
+  TableViewMultiDetailTextItem* _autoBrowseItem;
   // Switch item for toggling microphone.
   TableViewSwitchItem* _microphoneItem;
   // Switch item for toggling page content sharing.
@@ -101,6 +106,8 @@ NSString* const kPageContentSharingAction = @"PageContentSharingAction";
   BOOL _cameraEnabled;
   // Suggestions preference value.
   BOOL _suggestionsEnabled;
+  // Auto browse preference value.
+  BOOL _autoBrowseEnabled;
   // Microphone preference value.
   BOOL _microphoneEnabled;
   // Page content sharing preference value.
@@ -299,6 +306,24 @@ NSString* const kPageContentSharingAction = @"PageContentSharingAction";
                                    IDS_IOS_GEMINI_SETTINGS_PERMISSIONS_HEADER)]
         forSectionWithIdentifier:*firstPermissionsSectionIdentifier];
   }
+
+  // 3. Auto Browse Section.
+  // Enterprise policy gating (`CanActOnWeb`) will be added in a follow-up.
+  if (IsGeminiActorEnabled()) {
+    _autoBrowseItem = [self
+             detailItemWithType:ItemTypeAutoBrowse
+                           text:l10n_util::GetNSString(
+                                    IDS_IOS_GEMINI_SETTINGS_AUTO_BROWSE_TITLE)
+             trailingDetailText:[self autoBrowseTrailingDetailText]
+        accessibilityIdentifier:kAutoBrowseCellId];
+    [model addSectionWithIdentifier:SectionIdentifierAutoBrowse];
+    [model setHeader:[self headerItemWithText:
+                               l10n_util::GetNSString(
+                                   IDS_IOS_GEMINI_SETTINGS_AUTO_BROWSE_TITLE)]
+        forSectionWithIdentifier:SectionIdentifierAutoBrowse];
+    [model addItem:_autoBrowseItem
+        toSectionWithIdentifier:SectionIdentifierAutoBrowse];
+  }
 }
 
 #pragma mark - SettingsControllerProtocol
@@ -456,43 +481,56 @@ NSString* const kPageContentSharingAction = @"PageContentSharingAction";
   return l10n_util::GetNSString(IDS_IOS_SETTING_OFF);
 }
 
+// Returns auto browse trailing detail text which depends on the related pref
+// value.
+- (NSString*)autoBrowseTrailingDetailText {
+  if (_autoBrowseEnabled) {
+    return l10n_util::GetNSString(IDS_IOS_SETTING_ON);
+  }
+
+  return l10n_util::GetNSString(IDS_IOS_SETTING_OFF);
+}
+
 #pragma mark - UITableViewDelegate
 
 - (void)tableView:(UITableView*)tableView
     performPrimaryActionForRowAtIndexPath:(NSIndexPath*)indexPath {
-  if ([self.tableViewModel itemTypeForIndexPath:indexPath] ==
-      ItemTypeLocation) {
-    _locationViewController = [[GeminiLocationViewController alloc]
-        initWithStyle:ChromeTableViewStyle()];
-    _locationViewController.navigationItem.backButtonTitle =
-        l10n_util::GetNSString(IDS_IOS_BWG_LOCATION_BACK_BUTTON_TITLE);
-    _locationViewController.preciseLocationEnabled = _preciseLocationEnabled;
-    _locationViewController.mutator = self.mutator;
-    [self.navigationController pushViewController:_locationViewController
-                                         animated:YES];
+  TableViewModel* model = self.tableViewModel;
+  NSInteger itemType = [model itemTypeForIndexPath:indexPath];
+  switch (itemType) {
+    case ItemTypeLocation:
+      _locationViewController = [[GeminiLocationViewController alloc]
+          initWithStyle:ChromeTableViewStyle()];
+      _locationViewController.navigationItem.backButtonTitle =
+          l10n_util::GetNSString(IDS_IOS_BWG_LOCATION_BACK_BUTTON_TITLE);
+      _locationViewController.preciseLocationEnabled = _preciseLocationEnabled;
+      _locationViewController.mutator = self.mutator;
+      [self.navigationController pushViewController:_locationViewController
+                                           animated:YES];
+      break;
+    case ItemTypeSuggestions:
+      [self.presentationDelegate
+          geminiSettingsViewControllerDidSelectSuggestions:self];
+      break;
+    case ItemTypeAutoBrowse:
+      [self.presentationDelegate
+          geminiSettingsViewControllerDidSelectAutoBrowse:self];
+      break;
+    case ItemTypeAppActivity:
+      RecordGeminiSettingsItemUsed(IOSGeminiSettingsItem::kGeminiAppsActivity);
+      RecordGeminiSettingsAppsActivity();
+      [self.mutator openNewTabWithURL:GURL(kGeminiAppActivityURL)];
+      break;
+    case ItemTypeExtensions:
+      RecordGeminiSettingsItemUsed(IOSGeminiSettingsItem::kExtensions);
+      RecordGeminiSettingsExtensions();
+      [self.mutator openNewTabWithURL:GURL(kGeminiExtensionsURL)];
+      break;
+    default:
+      break;
   }
 
-  if ([self.tableViewModel itemTypeForIndexPath:indexPath] ==
-      ItemTypeSuggestions) {
-    [self.presentationDelegate
-        geminiSettingsViewControllerDidSelectSuggestions:self];
-  }
-
-  if ([self.tableViewModel itemTypeForIndexPath:indexPath] ==
-      ItemTypeAppActivity) {
-    RecordGeminiSettingsItemUsed(IOSGeminiSettingsItem::kGeminiAppsActivity);
-    RecordGeminiSettingsAppsActivity();
-    [self.mutator openNewTabWithURL:GURL(kGeminiAppActivityURL)];
-  }
-
-  if ([self.tableViewModel itemTypeForIndexPath:indexPath] ==
-      ItemTypeExtensions) {
-    RecordGeminiSettingsItemUsed(IOSGeminiSettingsItem::kExtensions);
-    RecordGeminiSettingsExtensions();
-    [self.mutator openNewTabWithURL:GURL(kGeminiExtensionsURL)];
-  }
-
-  TableViewItem* item = [self.tableViewModel itemAtIndexPath:indexPath];
+  TableViewItem* item = [model itemAtIndexPath:indexPath];
   GeminiDynamicSettingsItem* dynamicSettingsItem =
       base::apple::ObjCCast<GeminiDynamicSettingsItem>(item);
 
@@ -585,6 +623,19 @@ NSString* const kPageContentSharingAction = @"PageContentSharingAction";
   if ([self isViewLoaded]) {
     _suggestionsItem.trailingDetailText = [self suggestionsTrailingDetailText];
     [self reconfigureCellsForItems:@[ _suggestionsItem ]];
+  }
+}
+
+- (void)setAutoBrowseEnabled:(BOOL)enabled {
+  if (!IsGeminiActorEnabled()) {
+    return;
+  }
+
+  _autoBrowseEnabled = enabled;
+
+  if ([self isViewLoaded] && _autoBrowseItem) {
+    _autoBrowseItem.trailingDetailText = [self autoBrowseTrailingDetailText];
+    [self reconfigureCellsForItems:@[ _autoBrowseItem ]];
   }
 }
 

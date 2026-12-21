@@ -2,12 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
+import 'chrome://omnibox-everywhere/omnibox_everywhere.js';
 
-import {FreChinMode} from 'chrome://omnibox-everywhere.top-chrome/fre_chin.js';
-import type {FreChinElement} from 'chrome://omnibox-everywhere.top-chrome/fre_chin.js';
-import {browserProxyFactory as omniboxEverywhereProxyFactory, ComposeboxProxyImpl, OmniboxEverywherePageHandlerRemote, SearchboxBrowserProxy} from 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
-import type {OmniboxEverywhereAppElement, OmniboxEverywhereComposeboxElement, OmniboxEverywhereOmniboxElement, OmniboxEverywherePageRemote, OmniboxEverywhereProfileIconElement, OtherEligibleProfileInfo} from 'chrome://omnibox-everywhere.top-chrome/omnibox_everywhere.js';
+import {FreChinMode} from 'chrome://omnibox-everywhere/fre_chin.js';
+import type {FreChinElement} from 'chrome://omnibox-everywhere/fre_chin.js';
+import {browserProxyFactory as omniboxEverywhereProxyFactory, ComposeboxProxyImpl, OmniboxEverywherePageHandlerRemote, SearchboxBrowserProxy} from 'chrome://omnibox-everywhere/omnibox_everywhere.js';
+import type {OmniboxEverywhereAppElement, OmniboxEverywhereComposeboxElement, OmniboxEverywhereOmniboxElement, OmniboxEverywherePageRemote, OmniboxEverywhereProfileIconElement, OtherEligibleProfileInfo} from 'chrome://omnibox-everywhere/omnibox_everywhere.js';
 import {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxState} from 'chrome://resources/cr_components/composebox/common.js';
 import {PageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
@@ -74,7 +74,6 @@ function createTestInputState(overrides: Partial<InputState> = {}): InputState {
     hintText: '',
     maxInputsByType: {},
     maxTotalInputs: 0,
-    isCanvasQuerySubmitted: false,
     willFulfillInAim: false,
     ...overrides,
   };
@@ -103,6 +102,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
       profileEmail: 'test@example.com',
       profileTooltipHeader: 'Chrome profile',
       omniboxEverywhereProfilePickerEnabled: false,
+      omniboxEverywhereUnboundedEnabled: false,
       isEnterpriseProfile: false,
       searchboxLayoutMode: 'TallBottomContext',
       searchboxMultiline: true,
@@ -428,6 +428,53 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     assertEquals('', omnibox.$.input.inputElement.value);
     assertFalse(omnibox.dropdownIsVisible);
   });
+
+  test(
+      'keyboard Enter on focused action clears input text and matches',
+      async () => {
+        omnibox.setInputText('query');
+        omnibox.activeQueryId = 0;
+        omnibox.lastQueriedInput = 'query';
+        testProxy.page.autocompleteResultChanged(createAutocompleteResult({
+          queryId: 0,
+          input: 'query',
+          matches: [
+            createSearchMatch({
+              allowedToBeDefaultMatch: true,
+              fillIntoEdit: 'query match',
+              actions: [{
+                hint: 'Switch to this tab',
+                suggestionContents: '',
+                iconPath: 'icon.png',
+                a11yLabel: 'Switch to this tab',
+              }],
+            }),
+          ],
+        }));
+        await microtasksFinished();
+
+        omnibox.$.input.inputElement.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'Tab',
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+            }));
+        await microtasksFinished();
+
+        omnibox.$.input.inputElement.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'Enter',
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+            }));
+        await microtasksFinished();
+
+        await testProxy.handler.whenCalled('executeAction');
+        assertEquals('', omnibox.$.input.inputElement.value);
+        assertFalse(omnibox.dropdownIsVisible);
+      });
 
   test('multiLineEnabled is initialized from loadTimeData', () => {
     assertTrue(omnibox.multiLineEnabled);
@@ -847,7 +894,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
             .getPropertyValue('--cr-searchbox-icon-left-position')
             .trim());
     assertEquals(
-        '9px',
+        '16px',
         window.getComputedStyle(inputWrapper)
             .getPropertyValue('--cr-searchbox-match-padding-inline-start')
             .trim());
@@ -1369,12 +1416,23 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     assertFalse(omnibox.showContextEntrypoint);
   });
 
+  // The label last passed to the input's `setSelectionA11yLabel()`, i.e. the
+  // selection screen readers were last told about.
+  let selectionA11yLabel: string = '';
+
   async function createOmniboxWithProfilePicker() {
     loadTimeData.overrideValues({omniboxEverywhereProfilePickerEnabled: true});
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     omnibox = document.createElement('omnibox-everywhere-omnibox');
     document.body.appendChild(omnibox);
     await microtasksFinished();
+    selectionA11yLabel = '';
+    const input = omnibox.$.input;
+    const setSelectionA11yLabel = input.setSelectionA11yLabel.bind(input);
+    input.setSelectionA11yLabel = (label: string) => {
+      selectionA11yLabel = label;
+      setSelectionA11yLabel(label);
+    };
   }
 
   async function showDropdownWithVirtualFocus(matches: AutocompleteMatch[]) {
@@ -1447,8 +1505,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
         assertTrue(profileIcon.hasAttribute('has-virtual-focus'));
         assertNotEquals('none', profileRing());
         assertEquals(
-            'Chrome profile Test Profile test@example.com',
-            omnibox.$.input.$.selectionAnnouncement.textContent);
+            'Chrome profile Test Profile test@example.com', selectionA11yLabel);
 
         // Tab 3 -> Contextual entrypoint (+) button.
         await dispatchTab();
@@ -1652,15 +1709,15 @@ suite('OmniboxEverywhereOmniboxTest', () => {
   test('profile button virtual focus placement and picker gating', async () => {
     const defaultMatch = createSearchMatch({allowedToBeDefaultMatch: true});
     const match = createSearchMatch();
-    const getStates = (matches: AutocompleteMatch[]) =>
-        omnibox.getAvailableSelections(createAutocompleteResult({matches}))
-            .map(s => [s.line, s.state]);
+    const getStates = (matches: AutocompleteMatch[]) => {
+      return omnibox.getAvailableSelections(createAutocompleteResult({matches}))
+          .map(s => [s.line, s.state]);
+    };
 
     // Omitted when the profile picker is disabled.
-    assertFalse(getStates([defaultMatch])
-                    .some(
-                        ([, state]) => state ===
-                            SelectionLineState.kFocusedButtonProfile));
+    assertFalse(getStates([defaultMatch]).some(([, state]) => {
+      return state === SelectionLineState.kFocusedButtonProfile;
+    }));
 
     await createOmniboxWithProfilePicker();
     const profile = [-1, SelectionLineState.kFocusedButtonProfile];
@@ -1752,7 +1809,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
         await microtasksFinished();
         await closeMenu();
         assertEquals(omnibox.$.input.inputElement, getDeepActiveElement());
-        assertEquals('', omnibox.$.input.$.selectionAnnouncement.textContent);
+        assertEquals('', selectionA11yLabel);
 
         // Enter on the virtually focused profile button opens the menu without
         // navigating, and closing it restores input focus and re-narrates.
@@ -1772,19 +1829,18 @@ suite('OmniboxEverywhereOmniboxTest', () => {
         await closeMenu();
         assertEquals(omnibox.$.input.inputElement, getDeepActiveElement());
         assertEquals(
-            'Chrome profile Test Profile test@example.com',
-            omnibox.$.input.$.selectionAnnouncement.textContent);
+            'Chrome profile Test Profile test@example.com', selectionA11yLabel);
 
         // Closing while inactive (persistent mode keeps the window visible)
         // leaves focus and narration untouched.
-        omnibox.$.input.$.selectionAnnouncement.textContent = '';
+        selectionA11yLabel = '';
         dispatchKeyOnInput({key: 'Enter'});
         await microtasksFinished();
         assertTrue(profileIcon.$.profileMenu.open);
         omnibox.isActive = false;
         await closeMenu();
         assertEquals(profileIcon.$.profileContainer, getDeepActiveElement());
-        assertEquals('', omnibox.$.input.$.selectionAnnouncement.textContent);
+        assertEquals('', selectionA11yLabel);
         omnibox.isActive = true;
         await microtasksFinished();
 
@@ -1801,7 +1857,7 @@ suite('OmniboxEverywhereOmniboxTest', () => {
           document.dispatchEvent(new Event('visibilitychange'));
           await closed;
           assertEquals(profileIcon.$.profileContainer, getDeepActiveElement());
-          assertEquals('', omnibox.$.input.$.selectionAnnouncement.textContent);
+          assertEquals('', selectionA11yLabel);
         } finally {
           Reflect.deleteProperty(document, 'hidden');
         }
@@ -1919,9 +1975,11 @@ suite('OmniboxEverywhereOmniboxTest', () => {
       async () => {
         const inputEl = omnibox.$.input.inputElement;
         const lensPlaceholder = omnibox.$.lensPlaceholder;
-        const getPlaceholderAnimations = (targetInput: HTMLElement = inputEl) =>
-            (targetInput.closest('#mirrorContainer') ?? targetInput)
-                .getAnimations();
+        const getPlaceholderAnimations =
+            (targetInput: HTMLElement = inputEl) => {
+              return (targetInput.closest('#mirrorContainer') ?? targetInput)
+                  .getAnimations();
+            };
         const advanceToNextPlaceholder =
             async (targetInput: HTMLElement = inputEl) => {
           for (let i = 0; i < 3; i++) {
@@ -2269,6 +2327,134 @@ suite('OmniboxEverywhereOmniboxTest', () => {
     assertEquals('auto', getComputedStyle(omnibox.$.input.$.icon).cursor);
     assertEquals('text', getComputedStyle(omnibox.$.input.inputElement).cursor);
   });
+
+  test('dropdown aligns flush with expanded card edges', async () => {
+    omnibox.dropdownIsVisible = true;
+    await microtasksFinished();
+
+    const dropdown = omnibox.shadowRoot.querySelector('cr-searchbox-dropdown');
+    assertTrue(!!dropdown);
+    const style = getComputedStyle(dropdown);
+    assertEquals('-7px', style.marginInlineStart);
+    assertEquals('-7px', style.marginInlineEnd);
+    assertEquals('hidden', style.overflow);
+    assertEquals(
+        '16px',
+        style.getPropertyValue('--cr-searchbox-match-padding-inline-start'));
+    assertEquals(
+        '16px',
+        style.getPropertyValue(
+            '--cr-searchbox-dropdown-header-padding-inline-start'));
+  });
+
+  test(
+      'pressing Enter on empty multiline input prevents newline insertion',
+      async () => {
+        omnibox.multiLineEnabled = true;
+        await microtasksFinished();
+
+        const inputEl = omnibox.$.input.inputElement;
+        const enterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        inputEl.dispatchEvent(enterEvent);
+        assertTrue(enterEvent.defaultPrevented);
+
+        const shiftEnterEmptyEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          shiftKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        inputEl.dispatchEvent(shiftEnterEmptyEvent);
+        assertTrue(shiftEnterEmptyEvent.defaultPrevented);
+        assertEquals('', omnibox.$.input.getInputValue());
+
+        omnibox.$.input.setInput({text: 'hello', inline: ''});
+        await microtasksFinished();
+        const shiftEnterNonEmptyEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          shiftKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        inputEl.dispatchEvent(shiftEnterNonEmptyEvent);
+        assertFalse(shiftEnterNonEmptyEvent.defaultPrevented);
+
+        // Enter and Shift+Enter on a nested button inside #inputWrapper must
+        // not be intercepted so native button activation works.
+        const lensButton =
+            omnibox.shadowRoot.querySelector<HTMLElement>('#lensSearchButton');
+        assertTrue(!!lensButton);
+        const buttonEnterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        lensButton.dispatchEvent(buttonEnterEvent);
+        assertFalse(buttonEnterEvent.defaultPrevented);
+
+        const buttonShiftEnterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          shiftKey: true,
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        lensButton.dispatchEvent(buttonShiftEnterEvent);
+        assertFalse(buttonShiftEnterEvent.defaultPrevented);
+
+        // With matches populated in multiline mode, bare Enter must still
+        // reach SearchboxMixin and open the selected match.
+        omnibox.setInputText('hello');
+        omnibox.activeQueryId = 0;
+        omnibox.lastQueriedInput = 'hello';
+        testProxy.page.autocompleteResultChanged(createAutocompleteResult({
+          queryId: 0,
+          input: 'hello',
+          matches: [createSearchMatch({allowedToBeDefaultMatch: true})],
+        }));
+        await testProxy.page.$.flushForTesting();
+        await microtasksFinished();
+        testProxy.handler.resetResolver('openAutocompleteMatch');
+        const submitEnterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        inputEl.dispatchEvent(submitEnterEvent);
+        await testProxy.handler.whenCalled('openAutocompleteMatch');
+        assertTrue(submitEnterEvent.defaultPrevented);
+        assertEquals(
+            1, testProxy.handler.getCallCount('openAutocompleteMatch'));
+
+        // Even with matches populated, Enter on nested controls inside
+        // #inputWrapper must not trigger handleEnterNavigation_.
+        const overflowEnterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        omnibox.$.overflowMenuButton.dispatchEvent(overflowEnterEvent);
+        assertFalse(overflowEnterEvent.defaultPrevented);
+
+        const profileEnterEvent = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        omnibox.$.profileIcon.dispatchEvent(profileEnterEvent);
+        assertFalse(profileEnterEvent.defaultPrevented);
+      });
 });
 
 
@@ -2289,6 +2475,7 @@ suite('OmniboxEverywhereComposeboxTest', () => {
       profileName: 'Test Profile',
       profileEmail: 'test@example.com',
       omniboxEverywhereProfilePickerEnabled: false,
+      omniboxEverywhereUnboundedEnabled: false,
       searchboxLayoutMode: 'TallBottomContext',
       composeboxCancelButtonTitle: 'Close AI Mode',
       composeboxCancelButtonTitleInput: 'Clear text',
@@ -3029,7 +3216,6 @@ suite('OmniboxEverywhereComposeboxTest', () => {
       hintText: '',
       maxInputsByType: {},
       maxTotalInputs: 0,
-      isCanvasQuerySubmitted: false,
       willFulfillInAim: false,
     };
     composebox.inputState = baseInputState;
@@ -3087,7 +3273,6 @@ suite('OmniboxEverywhereComposeboxTest', () => {
           hintText: '',
           maxInputsByType: {},
           maxTotalInputs: 0,
-          isCanvasQuerySubmitted: false,
           willFulfillInAim: false,
         };
         const file = ComposeboxFile.createFromFile(
@@ -3336,10 +3521,11 @@ suite('OmniboxEverywhereAppTest', () => {
           removeListener: () => {},
         }) as unknown as MediaQueryList &
             {matches: boolean};
-        window.matchMedia = (query: string) =>
-            query === '(prefers-color-scheme: dark)' ?
-            mediaQuery :
-            originalMatchMedia.call(window, query);
+        window.matchMedia = (query: string) => {
+          return query === '(prefers-color-scheme: dark)' ?
+              mediaQuery :
+              originalMatchMedia.call(window, query);
+        };
         try {
           document.body.innerHTML = window.trustedTypes!.emptyHTML;
           const themedApp = document.createElement('omnibox-everywhere-app');
@@ -4441,17 +4627,18 @@ suite('OmniboxEverywhereAppTest', () => {
         document.body.appendChild(dynamicApp);
         await microtasksFinished();
 
-        const testTiles = Array.from(
-            {length: 5}, (_, i) => ({
-                           title: `Site ${i}`,
-                           titleDirection: TextDirection.LEFT_TO_RIGHT,
-                           url: `https://site${i}.example/`,
-                           source: 0,
-                           titleSource: 0,
-                           isQueryTile: false,
-                           allowUserEdit: false,
-                           allowUserDelete: false,
-                         }));
+        const testTiles = Array.from({length: 5}, (_, i) => {
+          return {
+            title: `Site ${i}`,
+            titleDirection: TextDirection.LEFT_TO_RIGHT,
+            url: `https://site${i}.example/`,
+            source: 0,
+            titleSource: 0,
+            isQueryTile: false,
+            allowUserEdit: false,
+            allowUserDelete: false,
+          };
+        });
         mvRemote.setMostVisitedInfo({
           customLinksEnabled: false,
           enterpriseShortcutsEnabled: false,
@@ -4640,6 +4827,9 @@ suite('OmniboxEverywhereAppTest', () => {
         assertTrue(dynamicApp.hasAttribute('small-loomnibox'));
         testProxy.page.onScreenshotMenuClosed();
         await testProxy.page.$.flushForTesting();
+        searchbox.shadowRoot
+            .querySelector<HTMLElement&{close(): void}>('#screenshotMenu')
+            ?.close();
         await microtasksFinished();
         assertFalse(searchbox.isScreenshotMenuOpen);
         assertTrue(dynamicApp.hasAttribute('small-loomnibox'));
@@ -4655,6 +4845,9 @@ suite('OmniboxEverywhereAppTest', () => {
         // (e.g. by a native menu), still expands. Blink trims this `focusin`
         // at the omnibox host (target and relatedTarget retarget to the same
         // element), so the app never sees it; the searchbox reports it.
+        // Re-focus `lensButton` because closing the unbounded `<dialog>`
+        // menu above moves focus to `#wrapper`.
+        lensButton.focus();
         window.dispatchEvent(new Event('blur'));
         await microtasksFinished();
         assertEquals(lensButton, getDeepActiveElement());
@@ -4813,7 +5006,8 @@ suite('OmniboxEverywhereAppTest', () => {
   });
 
   test(
-      'dynamicSizing hotkey expands even while the FRE intro modal shows',
+      'dynamicSizing hotkey expands and focuses input while the FRE intro ' +
+          'modal shows',
       async () => {
         document.body.innerHTML = window.trustedTypes!.emptyHTML;
         testProxy.handler.resetResolver('recordFreImpression');
@@ -4826,20 +5020,29 @@ suite('OmniboxEverywhereAppTest', () => {
         const dynamicApp = document.createElement('omnibox-everywhere-app');
         document.body.appendChild(dynamicApp);
         await microtasksFinished();
+        const searchbox =
+            dynamicApp.shadowRoot.querySelector('omnibox-everywhere-omnibox')!;
+        const inputElement = searchbox.$.input.inputElement;
+        assertEquals(inputElement, getDeepActiveElement());
+        assertFalse(searchbox.dropdownIsVisible);
+
         testEverywherePage.onDemoted();
         await testEverywherePage.$.flushForTesting();
         await microtasksFinished();
         assertTrue(dynamicApp.hasAttribute('small-loomnibox'));
         assertFalse(!!dynamicApp.shadowRoot.querySelector('fre-modal'));
+        assertEquals(document.body, getDeepActiveElement());
         assertEquals(1, testProxy.handler.getCallCount('recordFreImpression'));
 
-        // The input can't take focus under the modal, but the hotkey still
-        // expands Loomnibox and shows the FRE modal.
+        // Hotkey invocation expands Loomnibox, shows the FRE modal, and
+        // focuses the searchbox input without opening suggestions over it.
         testEverywherePage.focusInput();
         await testEverywherePage.$.flushForTesting();
         await microtasksFinished();
         assertFalse(dynamicApp.hasAttribute('small-loomnibox'));
         assertTrue(dynamicApp.hasAttribute('is-active'));
+        assertEquals(inputElement, getDeepActiveElement());
+        assertFalse(searchbox.dropdownIsVisible);
         assertFalse(
             dynamicApp.shadowRoot.querySelector('fre-modal')!.hasAttribute(
                 'small-loomnibox'));
@@ -4854,12 +5057,15 @@ suite('OmniboxEverywhereAppTest', () => {
         await microtasksFinished();
         assertTrue(dynamicApp.hasAttribute('small-loomnibox'));
         assertFalse(dynamicApp.hasAttribute('is-active'));
+        assertEquals(document.body, getDeepActiveElement());
         assertFalse(!!dynamicApp.shadowRoot.querySelector('fre-modal'));
 
         testEverywherePage.focusInput();
         await testEverywherePage.$.flushForTesting();
         await microtasksFinished();
         assertFalse(dynamicApp.hasAttribute('small-loomnibox'));
+        assertEquals(inputElement, getDeepActiveElement());
+        assertFalse(searchbox.dropdownIsVisible);
         assertEquals(1, testProxy.handler.getCallCount('recordFreImpression'));
       });
 
@@ -5053,7 +5259,7 @@ suite('OmniboxEverywhereAppTest', () => {
       });
 
   test(
-      'window focus event does not focus input when FRE intro modal is open',
+      'window focus event focuses input when FRE intro modal is open',
       async () => {
         testProxy.page.setFreState({
           stage: FreStage.kIntroModal,
@@ -5072,7 +5278,9 @@ suite('OmniboxEverywhereAppTest', () => {
         window.dispatchEvent(new Event('focus'));
         await microtasksFinished();
 
-        assertFalse(focusCalled);
+        assertTrue(focusCalled);
+        assertTrue(!!app.shadowRoot.querySelector('fre-modal'));
+        assertFalse(searchbox.dropdownIsVisible);
       });
 
   test(
@@ -5677,10 +5885,11 @@ suite('OmniboxEverywhereAppTest', () => {
           assertEquals('false', dropdownTrigger.getAttribute('aria-expanded'));
 
           let resolveDropdown: () => void;
-          testProxy.handler.showHotkeyDropdown = () =>
-              new Promise<void>((resolve) => {
-                resolveDropdown = resolve;
-              });
+          testProxy.handler.showHotkeyDropdown = () => {
+            return new Promise<void>((resolve) => {
+              resolveDropdown = resolve;
+            });
+          };
 
           dropdownTrigger.click();
           await microtasksFinished();
@@ -5804,12 +6013,17 @@ suite('OmniboxEverywhereAppTest', () => {
         assertEquals(1, testProxy.handler.getCallCount('recordFreImpression'));
 
         // Demoting also hides the intro modal immediately; focusInput restores
-        // it without counting another impression.
+        // it and focuses the searchbox input without counting another
+        // impression.
+        const persistentSearchbox = persistentApp.shadowRoot.querySelector(
+            'omnibox-everywhere-omnibox')!;
+        const persistentInputElement = persistentSearchbox.$.input.inputElement;
         testEverywherePage.onDemoted();
         await testEverywherePage.$.flushForTesting();
         await microtasksFinished();
         assertFalse(persistentApp.hasAttribute('is-active'));
         assertFalse(!!persistentApp.shadowRoot.querySelector('fre-modal'));
+        assertEquals(document.body, getDeepActiveElement());
         assertTrue(mvContainer.hidden);
 
         testEverywherePage.focusInput();
@@ -5817,6 +6031,7 @@ suite('OmniboxEverywhereAppTest', () => {
         await microtasksFinished();
         assertTrue(persistentApp.hasAttribute('is-active'));
         assertTrue(!!persistentApp.shadowRoot.querySelector('fre-modal'));
+        assertEquals(persistentInputElement, getDeepActiveElement());
         assertEquals(1, testProxy.handler.getCallCount('recordFreImpression'));
 
         // Stage 2: Shortcut setup chin hides on blur and restores on focus
@@ -6053,6 +6268,32 @@ suite('OmniboxEverywhereAppTest', () => {
             null, freModal.shadowRoot?.querySelector('.dropdown-trigger'));
         assertEquals(2, testProxy.handler.getCallCount('recordFreImpression'));
       });
+
+  test(
+      'shares softened card shadow token across omnibox and composebox',
+      async () => {
+        const cardShadow =
+            getComputedStyle(app)
+                .getPropertyValue('--omnibox-everywhere-card-shadow')
+                .trim();
+        assertNotEquals('', cardShadow);
+
+        const omniboxEl =
+            app.shadowRoot.querySelector('omnibox-everywhere-omnibox')!;
+        const omniboxShadow =
+            getComputedStyle(omniboxEl.$.inputWrapper, '::before').boxShadow;
+        assertNotEquals('none', omniboxShadow);
+
+        await app.openComposebox();
+        await microtasksFinished();
+        const composeboxEl =
+            app.shadowRoot.querySelector('omnibox-everywhere-composebox')!;
+        const shadowContainer =
+            composeboxEl.shadowRoot.querySelector<HTMLElement>(
+                '#shadow-container')!;
+        assertEquals(
+            omniboxShadow, getComputedStyle(shadowContainer).boxShadow);
+      });
 });
 
 suite('OmniboxEverywhereProfileIconTest', () => {
@@ -6287,12 +6528,14 @@ suite('OmniboxEverywhereProfileIconTest', () => {
   test(
       'focusing overflowing profile items scrolls list into view', async () => {
         await createProfileIcon(true);
-        testEverywherePage.updateOtherEligibleProfilesForSwitch(Array.from(
-            {length: 10}, (_, i) => ({
-                            id: `0000000000000000000000000000000${i}`,
-                            name: `Profile ${i + 1}`,
-                            avatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_28',
-                          })));
+        testEverywherePage.updateOtherEligibleProfilesForSwitch(
+            Array.from({length: 10}, (_, i) => {
+              return {
+                id: `0000000000000000000000000000000${i}`,
+                name: `Profile ${i + 1}`,
+                avatarUrl: 'chrome://theme/IDR_PROFILE_AVATAR_28',
+              };
+            }));
         await microtasksFinished();
 
         profileIcon.$.profileContainer.click();
@@ -6476,6 +6719,7 @@ suite('OmniboxEverywhereContextMenuTest', () => {
       profileName: 'Test Profile',
       profileEmail: 'test@example.com',
       omniboxEverywhereProfilePickerEnabled: false,
+      omniboxEverywhereUnboundedEnabled: false,
       searchboxLayoutMode: 'TallBottomContext',
       dynamicSizing: false,
       dynamicSizingWidth: 680,
@@ -6946,11 +7190,15 @@ suite('OmniboxEverywhereContextMenuTest', () => {
           const pillAfterStyle =
               window.getComputedStyle(omnibox.$.inputWrapper, '::after');
           const omniboxStyle = window.getComputedStyle(omnibox);
-          if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          const isDarkScheme =
+              window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const collapsedBorderColor = pillAfterStyle.borderTopColor;
+          let expandedBorderColor = '';
+          if (isDarkScheme) {
             assertEquals('rgb(34, 36, 42)', pillBeforeStyle.backgroundColor);
             assertEquals('solid', pillAfterStyle.borderTopStyle);
             assertEquals('1px', pillAfterStyle.borderTopWidth);
-            assertNotEquals('rgba(0, 0, 0, 0)', pillAfterStyle.borderTopColor);
+            assertNotEquals('rgba(0, 0, 0, 0)', collapsedBorderColor);
             assertEquals('0px', pillAfterStyle.insetInlineStart);
             assertEquals('0px', pillAfterStyle.insetInlineEnd);
             assertEquals(
@@ -7018,6 +7266,15 @@ suite('OmniboxEverywhereContextMenuTest', () => {
               'rgb(60, 60, 60)',
               omniboxStyle.getPropertyValue('--color-searchbox-background')
                   .trim());
+          if (isDarkScheme) {
+            const expandedAfterStyle =
+                window.getComputedStyle(omnibox.$.inputWrapper, '::after');
+            expandedBorderColor = expandedAfterStyle.borderTopColor;
+            assertEquals('solid', expandedAfterStyle.borderTopStyle);
+            assertEquals('1px', expandedAfterStyle.borderTopWidth);
+            assertNotEquals('rgba(0, 0, 0, 0)', expandedBorderColor);
+            assertNotEquals(collapsedBorderColor, expandedBorderColor);
+          }
           omnibox.removeAttribute('dropdown-is-visible');
           await microtasksFinished();
           assertEquals(
@@ -7156,6 +7413,14 @@ suite('OmniboxEverywhereContextMenuTest', () => {
           const composebox =
               app.shadowRoot.querySelector('omnibox-everywhere-composebox')!;
           assertTrue(!!composebox);
+          if (isDarkScheme) {
+            const composeboxAfterStyle =
+                window.getComputedStyle(composebox.$.composebox, '::after');
+            assertEquals('solid', composeboxAfterStyle.borderTopStyle);
+            assertEquals('1px', composeboxAfterStyle.borderTopWidth);
+            assertEquals(
+                expandedBorderColor, composeboxAfterStyle.borderTopColor);
+          }
           const composeboxStyle = window.getComputedStyle(composebox);
           for (const prop
                    of ['--color-composebox-background',
@@ -7280,11 +7545,13 @@ suite('OmniboxEverywhereContextMenuTest', () => {
 
         let stoppedTracks = 0;
         const fakeStream = {
-          getTracks: () => [{
-            stop: () => {
-              stoppedTracks++;
-            },
-          }],
+          getTracks: () => {
+            return [{
+              stop: () => {
+                stoppedTracks++;
+              },
+            }];
+          },
         } as unknown as MediaStream;
 
         try {
@@ -7318,20 +7585,24 @@ suite('OmniboxEverywhereContextMenuTest', () => {
 
         let staleStopped = 0;
         const staleStream = {
-          getTracks: () => [{
-            stop: () => {
-              staleStopped++;
-            },
-          }],
+          getTracks: () => {
+            return [{
+              stop: () => {
+                staleStopped++;
+              },
+            }];
+          },
         } as unknown as MediaStream;
 
         let activeStopped = 0;
         const activeStream = {
-          getTracks: () => [{
-            stop: () => {
-              activeStopped++;
-            },
-          }],
+          getTracks: () => {
+            return [{
+              stop: () => {
+                activeStopped++;
+              },
+            }];
+          },
         } as unknown as MediaStream;
 
         window.AudioContext =
@@ -8154,6 +8425,58 @@ suite('OmniboxEverywhereContextMenuTest', () => {
           await testEverywhereHandler.whenCalled('onLensSearchClicked');
           assertEquals(
               1, testEverywhereHandler.getCallCount('onLensSearchClicked'));
+        } finally {
+          loadTimeData.overrideValues({
+            omniboxEverywhereUnboundedEnabled: false,
+          });
+        }
+      });
+
+  test(
+      'composebox uses shared context menu for unbounded and Views fallback',
+      async () => {
+        document.body.innerHTML = window.trustedTypes!.emptyHTML;
+        loadTimeData.overrideValues({
+          omniboxEverywhereUnboundedEnabled: true,
+        });
+        try {
+          const composebox =
+              document.createElement('omnibox-everywhere-composebox');
+          document.body.appendChild(composebox);
+          await composebox.updateComplete;
+          await microtasksFinished();
+          // Set inputState after connectedCallback's initial getInputState()
+          // resolves so the mock default empty state does not overwrite it.
+          composebox.inputState = createTestInputState();
+          await composebox.updateComplete;
+          await microtasksFinished();
+
+          const unboundedEntrypoint = composebox.shadowRoot.querySelector<
+              HTMLElement>(
+              'cr-composebox-contextual-entrypoint-and-menu#contextEntrypoint');
+          assertTrue(!!unboundedEntrypoint);
+          assertTrue((unboundedEntrypoint as unknown as {
+                       unboundedMenuEnabled: boolean,
+                     }).unboundedMenuEnabled);
+
+          composebox.omniboxEverywhereUnboundedEnabled = false;
+          await composebox.updateComplete;
+          await microtasksFinished();
+
+          const fallbackEntrypoint = composebox.shadowRoot.querySelector<
+              HTMLElement>(
+              'cr-composebox-contextual-entrypoint-button#contextEntrypoint');
+          assertTrue(!!fallbackEntrypoint);
+          fallbackEntrypoint.dispatchEvent(
+              new CustomEvent('context-menu-entrypoint-click', {
+                bubbles: true,
+                composed: true,
+                detail: {anchorRect: {x: 10, y: 20, width: 30, height: 40}},
+              }));
+          const rect =
+              await testEverywhereHandler.whenCalled('showContextActionMenu');
+          assertEquals(10, rect.x);
+          assertEquals(20, rect.y);
         } finally {
           loadTimeData.overrideValues({
             omniboxEverywhereUnboundedEnabled: false,

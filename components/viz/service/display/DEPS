@@ -24,6 +24,7 @@ include_rules = [
   "+gpu/command_buffer/service",
   "+gpu/GLES2",
   "+gpu/config/gpu_finch_features.h",
+  "+gpu/config/gpu_switches.h",
   "+gpu/ipc/client/client_shared_image_interface.h",
   "+gpu/vulkan",
   "+media/base",
@@ -87,8 +88,12 @@ specific_include_rules = {
   "delegated_ink_point_renderer.*" : [
     "+mojo/public/cpp/bindings",
   ],
-  "viz_pixel_test\\.(cc|h)": [
+  "pixel_test\\.(cc|h)": [
+    "+cc/test",
+    "+components/viz/client",
+    "+components/viz/service/display_embedder",
     "+components/viz/test",
+    "+third_party/dawn/include/dawn",
   ],
   "output_surface\\.h": [
     "+mojo/public/cpp/bindings/pending_receiver.h",

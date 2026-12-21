@@ -102,14 +102,35 @@ class AutofillDriverIOSFactory final
   void WebFrameBecameAvailable(web::WebFramesManager* web_frames_manager,
                                web::WebFrame* web_frame) override;
   void WebFrameBecameUnavailable(web::WebFramesManager* web_frames_manager,
-                                 const std::string& frame_id) override;
+                                 const std::string& frame_id,
+                                 bool removing_all_frames) override;
 
   web::WebFramesManager& GetWebFramesManager();
   web::WebState* web_state();
 
+  // Returns whether any frame has a last interacted form.
+  bool HasAnyLastInteractedForm() const;
+
+  // Submits the last interacted form of each frame with
+  // `mojom::SubmissionSource::PROBABLY_FORM_SUBMITTED`. Called when a script
+  // starts a navigation of the main frame to a new document, while all frames
+  // still exist.
+  void SubmitLastInteractedFormsOnNavigation();
+
   // Returns whether the most recently started cross-document navigation of the
   // main frame has not finished yet.
   bool IsCrossDocumentNavigationInProgress() const;
+
+  // Submits the last interacted forms of the unloading frame of `driver` and of
+  // the frames nested in it, up to four levels below it. An iframe that unloads
+  // after the user edited it is a sign that the page submitted the edits.
+  // Unlike on desktop, this includes iframes that navigate or reload, which
+  // unload too. Does nothing while the main frame loads a new document, which
+  // unloads all frames, or if `removing_all_frames` is true, e.g. when a
+  // navigation fails. Also does nothing with
+  // `kAutofillSubmissionDetectionIframesIos` disabled.
+  void SubmitLastInteractedFormsOnUnload(AutofillDriverIOS& driver,
+                                         bool removing_all_frames);
 
   raw_ref<AutofillClientIOS> client_;
   AutofillDriverRouter router_;

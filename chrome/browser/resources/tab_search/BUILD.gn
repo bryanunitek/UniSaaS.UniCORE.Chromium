@@ -42,7 +42,6 @@ build_webui("build") {
     "tab_search_page.ts",
     "tab_search_split_item.html.ts",
     "tab_search_split_item.ts",
-    "tab_search_sync_browser_proxy.ts",
     "tab_search_utils.ts",
     "title_item.ts",
   ]
@@ -88,7 +87,7 @@ build_webui("build") {
             "$root_gen_dir/chrome/browser/resources/tab_group_shared/tsc/*",
             target_gen_dir) ]
 
-  webui_context_type = "trusted"
+  import_urls_type = "trusted"
   optimize = optimize_webui
   if (optimize) {
     optimize_webui_host = "tab-search.top-chrome"

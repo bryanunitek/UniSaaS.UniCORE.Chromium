@@ -67,7 +67,6 @@ class BrowserWindowZoomObserver;
 class CallToActionLock;
 class ChromeLabsCoordinator;
 class ColorProviderBrowserHelper;
-class CommentsSidePanelCoordinator;
 class ContentsBorderController;
 class ContextHighlightWindowFeature;
 
@@ -97,7 +96,6 @@ class PickUpCujController;
 class ProfileMenuCoordinator;
 class OrganizerPanelController;
 class ReadingListSidePanelCoordinator;
-class RecentActivityBubbleCoordinator;
 class ScrimViewController;
 class SearchboxContextData;
 class SessionServiceBrowserHelper;
@@ -152,11 +150,13 @@ class AIPageActionController;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 namespace agents {
-class AgentWindowController;
+class AgentSidePanelCoordinator;
 }  // namespace agents
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(IS_CHROMEOS)
+class TabScrubberTarget;
+
 namespace ash::boca {
 class OnTaskLockedController;
 }  // namespace ash::boca
@@ -246,12 +246,11 @@ class SplitTabHighlightController;
 
 namespace tab_groups {
 class DeletionDialogController;
-class MostRecentSharedTabUpdateStore;
 class SessionServiceTabGroupSyncObserver;
-class SharedTabGroupFeedbackController;
 }  // namespace tab_groups
 
 namespace tabs {
+class TabFreezingVoteCoordinator;
 class VerticalTabStripStateController;
 }  // namespace tabs
 
@@ -352,8 +351,6 @@ class BrowserWindowFeatures {
   std::unique_ptr<BrowserWindowZoomObserver> browser_window_zoom_observer_;
   std::unique_ptr<CallToActionLock> call_to_action_lock_;
   std::unique_ptr<ChromeLabsCoordinator> chrome_labs_coordinator_;
-  std::unique_ptr<CommentsSidePanelCoordinator>
-      comments_side_panel_coordinator_;
 
   // Helper which implements the ContentSettingBubbleModel interface.
   std::unique_ptr<BrowserContentSettingBubbleModelDelegate>
@@ -397,11 +394,12 @@ class BrowserWindowFeatures {
   std::unique_ptr<extensions::BrowserExtensionWindowController>
       extension_window_controller_;
 
+  // Must outlive `find_bar_controller_` (whose `FindBarHost` borrows it).
+  std::unique_ptr<FindBarOwner> find_bar_owner_;
+
   // The Find Bar. This may be NULL if there is no Find Bar, and if it is
   // non-NULL, it may or may not be visible.
   std::unique_ptr<FindBarController> find_bar_controller_;
-
-  std::unique_ptr<FindBarOwner> find_bar_owner_;
   std::unique_ptr<BrowserWindowFullscreenController> fullscreen_controller_;
   std::unique_ptr<glic::GlicIphController> glic_iph_controller_;
   std::unique_ptr<glic::SelectionToolbarController>
@@ -433,15 +431,11 @@ class BrowserWindowFeatures {
 
   std::unique_ptr<memory_saver::MemorySaverBubbleController>
       memory_saver_bubble_controller_;
-  std::unique_ptr<tab_groups::MostRecentSharedTabUpdateStore>
-      most_recent_shared_tab_update_store_;
   std::unique_ptr<PickUpCujController> pick_up_cuj_controller_;
   std::unique_ptr<ProfileMenuCoordinator> profile_menu_coordinator_;
   std::unique_ptr<OrganizerPanelController> organizer_panel_controller_;
   std::unique_ptr<ReadingListSidePanelCoordinator>
       reading_list_side_panel_coordinator_;
-  std::unique_ptr<RecentActivityBubbleCoordinator>
-      recent_activity_bubble_coordinator_;
   std::unique_ptr<SearchboxContextData> searchbox_context_data_;
   std::unique_ptr<SessionServiceBrowserHelper> session_service_browser_helper_;
   std::unique_ptr<tab_groups::SessionServiceTabGroupSyncObserver>
@@ -453,6 +447,8 @@ class BrowserWindowFeatures {
   std::unique_ptr<SplitViewIphController> split_view_iph_controller_;
   std::unique_ptr<BrowserSyncedWindowDelegate> synced_window_delegate_;
   std::unique_ptr<TabDragServiceFeature> tab_drag_service_feature_;
+  std::unique_ptr<tabs::TabFreezingVoteCoordinator>
+      tab_freezing_vote_coordinator_;
   std::unique_ptr<tab_groups::DeletionDialogController>
       tab_group_deletion_dialog_controller_;
   std::unique_ptr<TabMenuModelDelegate> tab_menu_model_delegate_;
@@ -515,8 +511,6 @@ class BrowserWindowFeatures {
   std::unique_ptr<OmniboxLatencyTracker> omnibox_latency_tracker_;
   std::unique_ptr<omnibox::OmniboxPopupCloser> omnibox_popup_closer_;
   std::unique_ptr<ScrimViewController> scrim_view_controller_;
-  std::unique_ptr<tab_groups::SharedTabGroupFeedbackController>
-      shared_tab_group_feedback_controller_;
   std::unique_ptr<SidePanelUI> side_panel_ui_;
   std::unique_ptr<skills::SkillsUiWindowController>
       skills_ui_window_controller_;
@@ -549,6 +543,7 @@ class BrowserWindowFeatures {
 #if BUILDFLAG(IS_CHROMEOS)
   std::unique_ptr<chromeos::LockedStateController> locked_state_controller_;
   std::unique_ptr<ash::boca::OnTaskLockedController> on_task_locked_controller_;
+  std::unique_ptr<TabScrubberTarget> tab_scrubber_target_;
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -560,7 +555,8 @@ class BrowserWindowFeatures {
 #endif  // defined(USE_AURA)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  std::unique_ptr<agents::AgentWindowController> agent_window_controller_;
+  std::unique_ptr<agents::AgentSidePanelCoordinator>
+      agent_side_panel_coordinator_;
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)

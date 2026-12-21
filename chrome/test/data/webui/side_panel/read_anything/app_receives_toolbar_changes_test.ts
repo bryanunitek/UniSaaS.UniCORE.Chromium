@@ -6,7 +6,7 @@ import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js'
 
 import type {CrIconButtonElement} from '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import type {AiFeedbackDialogElement, AiPlaybackHeaderElement, AppElement, ContentController, LanguageToastElement, LineFocusController, SpeechController, VoiceLanguageController, VoiceNotificationManager} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {AiFeedbackState, AiNegativeFeedbackReason, Colors, ContentType, HighlightGranularity, LetterSpacing, LineFocus, LineFocusMovement, LineFocusStyle, LineSpacing, ReadAloudSettingsChange, ReadAnythingAiPlaybackFeedbackDialogOutcome, ReadAnythingSettingsChange, ReadAnythingWebUiOwner, ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {AiFeedbackState, AiNegativeFeedbackReason, Colors, ContentType, HighlightGranularity, LetterSpacing, LineFocus, LineFocusMovement, LineFocusStyle, LineSpacing, ReadAloudSettingsChange, ReadAnythingAiPlaybackFeedbackDialogOutcome, ReadAnythingSettingsAction, ReadAnythingSettingsChange, ReadAnythingWebUiOwner, ToolbarEvent} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 import {assertArrayEquals, assertDeepEquals, assertEquals, assertFalse, assertLT, assertNotEquals, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {keyDownOn} from 'chrome-untrusted://webui-test/keyboard_mock_interactions.js';
 import {eventToPromise, hasStyle, microtasksFinished, whenCheck} from 'chrome-untrusted://webui-test/test_util.js';
@@ -254,7 +254,7 @@ suite('AppReceivesToolbarChanges', () => {
     assertEquals(0, getLineFocusPadding(app));
     // Ensure there's content so that padding can be added.
     app.updateContent();
-    await whenCheck(app, () => getLineFocusPadding(app) !== 0);
+    await whenCheck(app.$.container, () => getLineFocusPadding(app) !== 0);
     assertLT(0, getLineFocusPadding(app));
 
     // Toggling off should remove padding.
@@ -434,13 +434,15 @@ suite('AppReceivesToolbarChanges', () => {
         app, ToolbarEvent.LINE_FOCUS_STYLE,
         {detail: {data: LineFocusStyle.UNDERLINE}});
     await microtasksFinished();
-    const startingHeight = app.style.getPropertyValue('--line-focus-height');
+    const startingHeight =
+        app.$.lineFocus.style.getPropertyValue('--line-focus-height');
 
     visualBrowserProxy.fontSize = 3;
     emitFontSize(true);
     await microtasksFinished();
 
-    const newHeight = app.style.getPropertyValue('--line-focus-height');
+    const newHeight =
+        app.$.lineFocus.style.getPropertyValue('--line-focus-height');
     assertEquals('8px', newHeight);
     assertNotEquals(startingHeight, newHeight);
   });
@@ -453,13 +455,14 @@ suite('AppReceivesToolbarChanges', () => {
             {detail: {data: LineFocusStyle.SMALL_WINDOW}});
         await microtasksFinished();
         const startingHeight =
-            app.style.getPropertyValue('--line-focus-height');
+            app.$.lineFocus.style.getPropertyValue('--line-focus-height');
 
         visualBrowserProxy.fontSize = 3;
         emitFontSize(true);
         await microtasksFinished();
 
-        const newHeight = app.style.getPropertyValue('--line-focus-height');
+        const newHeight =
+            app.$.lineFocus.style.getPropertyValue('--line-focus-height');
         assertEquals(startingHeight, newHeight);
       });
 
@@ -884,6 +887,57 @@ suite('AppReceivesToolbarChanges', () => {
     assertFalse(app.$.toolbar.isReadAnythingPinned);
   });
 
+  test('onCanTranslateChanged updates toolbar canTranslate', async () => {
+    assertFalse(app.$.toolbar.canTranslate);
+
+    contentBrowserProxy.onCanTranslateChanged.callListeners(true);
+    await microtasksFinished();
+    assertTrue(app.$.toolbar.canTranslate);
+
+    contentBrowserProxy.onCanTranslateChanged.callListeners(false);
+    await microtasksFinished();
+    assertFalse(app.$.toolbar.canTranslate);
+  });
+
+  test('opening settings requests canTranslate when flags enabled', () => {
+    visualBrowserProxy.readAnythingImprovedUiEnabled = false;
+    visualBrowserProxy.translationEnabled = true;
+    emitEvent(app, ToolbarEvent.SETTINGS_OPENED);
+    assertEquals(0, contentBrowserProxy.getCallCount('requestCanTranslate'));
+
+    visualBrowserProxy.readAnythingImprovedUiEnabled = true;
+    visualBrowserProxy.translationEnabled = false;
+    emitEvent(app, ToolbarEvent.SETTINGS_OPENED);
+    assertEquals(0, contentBrowserProxy.getCallCount('requestCanTranslate'));
+
+    visualBrowserProxy.translationEnabled = true;
+    emitEvent(app, ToolbarEvent.SETTINGS_OPENED);
+    assertEquals(1, contentBrowserProxy.getCallCount('requestCanTranslate'));
+  });
+
+  test('connect requests canTranslate only when flags enabled', async () => {
+    // Default setup() has both flags disabled.
+    assertEquals(0, contentBrowserProxy.getCallCount('requestCanTranslate'));
+
+    await setupApp({
+      readAnythingImprovedUiEnabled: false,
+      translationEnabled: true,
+    });
+    assertEquals(0, contentBrowserProxy.getCallCount('requestCanTranslate'));
+
+    await setupApp({
+      readAnythingImprovedUiEnabled: true,
+      translationEnabled: false,
+    });
+    assertEquals(0, contentBrowserProxy.getCallCount('requestCanTranslate'));
+
+    await setupApp({
+      readAnythingImprovedUiEnabled: true,
+      translationEnabled: true,
+    });
+    assertEquals(1, contentBrowserProxy.getCallCount('requestCanTranslate'));
+  });
+
   test('languageChanged updates page language on toolbar', async () => {
     audioBrowserProxy.baseLanguageForSpeech = 'fr';
 
@@ -1263,12 +1317,47 @@ suite('AppReceivesToolbarChanges', () => {
           visualBrowserProxy.getCallCount('sendPinStateRequest'));
     });
 
-    test('translation requested', () => {
+    test('translation requested', async () => {
       visualBrowserProxy.translationEnabled = true;
+      contentBrowserProxy.onCanTranslateChanged.callListeners(true);
+      await microtasksFinished();
       emitEvent(app, ToolbarEvent.TRANSLATION_REQUESTED);
 
       assertEquals(
           1, visualBrowserProxy.getCallCount('onTranslationRequested'));
+      assertEquals(
+          ReadAnythingSettingsAction.TRANSLATE_ACTION,
+          await metrics.whenCalled('recordSettingsAction'));
+    });
+
+    test(
+        'translation requested ignored when canTranslate is false',
+        async () => {
+          visualBrowserProxy.translationEnabled = true;
+          emitEvent(app, ToolbarEvent.TRANSLATION_REQUESTED);
+          assertEquals(
+              0, visualBrowserProxy.getCallCount('onTranslationRequested'));
+          assertEquals(0, metrics.getCallCount('recordSettingsAction'));
+
+          contentBrowserProxy.onCanTranslateChanged.callListeners(true);
+          await microtasksFinished();
+          contentBrowserProxy.onCanTranslateChanged.callListeners(false);
+          await microtasksFinished();
+          emitEvent(app, ToolbarEvent.TRANSLATION_REQUESTED);
+          assertEquals(
+              0, visualBrowserProxy.getCallCount('onTranslationRequested'));
+          assertEquals(0, metrics.getCallCount('recordSettingsAction'));
+        });
+
+    test('translation requested ignored when flag disabled', async () => {
+      visualBrowserProxy.translationEnabled = false;
+      contentBrowserProxy.onCanTranslateChanged.callListeners(true);
+      await microtasksFinished();
+      emitEvent(app, ToolbarEvent.TRANSLATION_REQUESTED);
+
+      assertEquals(
+          0, visualBrowserProxy.getCallCount('onTranslationRequested'));
+      assertEquals(0, metrics.getCallCount('recordSettingsAction'));
     });
 
     test('send feedback requested', () => {

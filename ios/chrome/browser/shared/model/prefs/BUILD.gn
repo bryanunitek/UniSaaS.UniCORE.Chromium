@@ -57,13 +57,13 @@ source_set("local_state_prefs") {
     "//components/webui/chrome_urls",
     "//components/webui/flags",
     "//ios/chrome/app:variations_app_state_agent",
+    "//ios/chrome/browser/default_browser/default_status/model",
     "//ios/chrome/browser/download/model/auto_deletion",
     "//ios/chrome/browser/incognito_reauth/ui_bundled:incognito_reauth_scene_agent",
     "//ios/chrome/browser/memory/model",
     "//ios/chrome/browser/metrics/model",
     "//ios/chrome/browser/ntp/model:set_up_list_prefs",
     "//ios/chrome/browser/policy/model:policy_util",
-    "//ios/chrome/browser/push_notification/model:push_notification_client",
     "//ios/chrome/browser/push_notification/model:push_notification_service_header",
     "//ios/chrome/browser/safety_check/model",
     "//ios/chrome/browser/safety_check/model:constants",
@@ -71,9 +71,6 @@ source_set("local_state_prefs") {
     "//ios/chrome/browser/tips_notifications/model:client",
     "//ios/chrome/common/app_group",
   ]
-  if (target_environment != "catalyst") {
-    deps += [ "//ios/chrome/browser/default_browser/default_status/model" ]
-  }
 }
 
 source_set("profile_prefs") {
@@ -109,6 +106,7 @@ source_set("profile_prefs") {
     "//components/payments/core",
     "//components/personal_context/core:prefs",
     "//components/pref_registry",
+    "//components/prefs",
     "//components/proxy_config",
     "//components/regional_capabilities",
     "//components/safe_browsing/core/common:safe_browsing_prefs",

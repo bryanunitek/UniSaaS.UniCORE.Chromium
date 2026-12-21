@@ -64,6 +64,24 @@ ArchivableCredential* TestPasswordCredential2() {
                                        lastUsedTime:0];
 }
 
+ArchivableCredential* TestPasswordCredentialWithService(
+    NSString* service_name,
+    NSString* registry_controlled_domain = nil) {
+  return [[ArchivableCredential alloc]
+               initWithFavicon:nil
+                          gaia:nil
+                      password:@"qwerty123"
+                          rank:1
+              recordIdentifier:service_name
+             serviceIdentifier:[@"https://"
+                                   stringByAppendingString:service_name]
+                   serviceName:service_name
+      registryControlledDomain:registry_controlled_domain ?: service_name
+                      username:@"username_value"
+                          note:@"note"
+                  lastUsedTime:0];
+}
+
 NSArray<ASCredentialServiceIdentifier*>* ServiceIdentifierWithName(
     NSString* serviceName) {
   ASCredentialServiceIdentifier* serviceIdentifier =
@@ -115,7 +133,8 @@ TEST_F(CredentialListMediatorTest, FetchPasswordCredential) {
                     credentialStore:credentialStore
                  serviceIdentifiers:ServiceIdentifierWithName(
                                         credential.serviceName)
-          credentialResponseHandler:credentialResponseHandler];
+          credentialResponseHandler:credentialResponseHandler
+                    forTextToInsert:NO];
 
   __block BOOL blockWaitCompleted = NO;
   consumer.presentSuggestedCredentialsBlock =
@@ -153,12 +172,12 @@ TEST_F(CredentialListMediatorTest, FetchPasskeyCredential) {
       [[MockCredentialListConsumer alloc] init];
 
   CredentialListMediator* credentialListMediator =
-      [[CredentialListMediator alloc]
-                   initWithConsumer:consumer
-                          UIHandler:UIHandler
-                    credentialStore:credentialStore
-                 serviceIdentifiers:nil
-          credentialResponseHandler:credentialResponseHandler];
+      [[CredentialListMediator alloc] initWithConsumer:consumer
+                                             UIHandler:UIHandler
+                                       credentialStore:credentialStore
+                                    serviceIdentifiers:nil
+                             credentialResponseHandler:credentialResponseHandler
+                                       forTextToInsert:NO];
 
   __block BOOL blockWaitCompleted = NO;
   consumer.presentSuggestedCredentialsBlock =
@@ -194,7 +213,8 @@ TEST_F(CredentialListMediatorTest, FetchAllCredentials) {
                                              UIHandler:UIHandler
                                        credentialStore:credentialStore
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   NSArray<id<Credential>>* allCredentials =
       [credentialListMediator fetchAllCredentials];
@@ -207,7 +227,8 @@ TEST_F(CredentialListMediatorTest, FetchAllCredentials) {
                                              UIHandler:UIHandler
                                        credentialStore:credentialStore
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
   allCredentials = [credentialListMediator fetchAllCredentials];
   ASSERT_EQ(allCredentials.count, 1u);
   EXPECT_TRUE(allCredentials[0].isPasskey);
@@ -237,15 +258,56 @@ TEST_F(CredentialListMediatorTest, FetchAllCredentialsPasskeysAndPasswords) {
                     credentialStore:credential_store
                  serviceIdentifiers:ServiceIdentifierWithName(
                                         password_credential_1.serviceName)
-          credentialResponseHandler:nil];
+          credentialResponseHandler:nil
+                    forTextToInsert:NO];
 
   NSArray<id<Credential>>* all_credentials =
       [credential_list_mediator fetchAllCredentials];
 
   ASSERT_EQ(all_credentials.count, 3u);
   EXPECT_NSEQ(all_credentials[0], password_credential_1);
-  EXPECT_NSEQ(all_credentials[1], password_credential_2);
-  EXPECT_NSEQ(all_credentials[2], passkey_credential);
+  EXPECT_NSEQ(all_credentials[1], passkey_credential);
+  EXPECT_NSEQ(all_credentials[2], password_credential_2);
+}
+
+// Tests that fetching all credentials sorts mixed passkeys and passwords by
+// identifier when passwords are included in a passkey request.
+TEST_F(CredentialListMediatorTest,
+       FetchAllCredentialsPasskeysAndPasswordsIsSorted) {
+  ArchivableCredential* password_z =
+      TestPasswordCredentialWithService(@"z.com");
+  ArchivableCredential* password_login_m =
+      TestPasswordCredentialWithService(@"login.m.com", @"m.com");
+  ArchivableCredential* password_a =
+      TestPasswordCredentialWithService(@"a.com");
+  ArchivableCredential* passkey_m =
+      TestPasskeyCredential(TestPasskeyCredentialOverrides{.rp_id = @"m.com"});
+
+  NSArray<id<Credential>>* credentials =
+      @[ password_z, passkey_m, password_login_m, password_a ];
+  NS_VALID_UNTIL_END_OF_SCOPE id<CredentialStore> credential_store =
+      [[MockCredentialStore alloc] initWithCredentials:credentials];
+
+  NS_VALID_UNTIL_END_OF_SCOPE id<CredentialListUIHandler> ui_handler =
+      UIHandlerWithCredential(passkey_m);
+
+  CredentialListMediator* credential_list_mediator =
+      [[CredentialListMediator alloc]
+                   initWithConsumer:nil
+                          UIHandler:ui_handler
+                    credentialStore:credential_store
+                 serviceIdentifiers:ServiceIdentifierWithName(@"m.com")
+          credentialResponseHandler:nil
+                    forTextToInsert:NO];
+
+  NSArray<id<Credential>>* all_credentials =
+      [credential_list_mediator fetchAllCredentials];
+
+  ASSERT_EQ(all_credentials.count, 4u);
+  EXPECT_NSEQ(all_credentials[0], password_a);
+  EXPECT_NSEQ(all_credentials[1], password_login_m);
+  EXPECT_NSEQ(all_credentials[2], passkey_m);
+  EXPECT_NSEQ(all_credentials[3], password_z);
 }
 
 // Tests that fetching all credentials works properly when there there are only
@@ -269,7 +331,8 @@ TEST_F(CredentialListMediatorTest, FetchAllCredentialsPasskeysOnly) {
                                              UIHandler:ui_handler
                                        credentialStore:credential_store
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   NSArray<id<Credential>>* all_credentials =
       [credential_list_mediator fetchAllCredentials];
@@ -297,7 +360,8 @@ TEST_F(CredentialListMediatorTest, FetchAllCredentialsWithHiddenPasskeys) {
                                              UIHandler:ui_handler
                                        credentialStore:credential_store
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   NSArray<id<Credential>>* all_credentials =
       [credential_list_mediator fetchAllCredentials];
@@ -323,7 +387,8 @@ TEST_F(CredentialListMediatorTest, FilterPasskeyCredentials) {
                                              UIHandler:UIHandler
                                        credentialStore:credentialStore
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   credentialListMediator.allCredentials =
       [credentialListMediator fetchAllCredentials];
@@ -352,7 +417,8 @@ TEST_F(CredentialListMediatorTest, FilterPasswordCredentials) {
                     credentialStore:credentialStore
                  serviceIdentifiers:ServiceIdentifierWithName(
                                         credential2.serviceName)
-          credentialResponseHandler:nil];
+          credentialResponseHandler:nil
+                    forTextToInsert:NO];
 
   credentialListMediator.allCredentials =
       [credentialListMediator fetchAllCredentials];
@@ -387,7 +453,8 @@ TEST_F(CredentialListMediatorTest, FilterPasskeyAndPasswordCredentials) {
                     credentialStore:credentialStore
                  serviceIdentifiers:ServiceIdentifierWithName(
                                         password_credential_1.serviceName)
-          credentialResponseHandler:nil];
+          credentialResponseHandler:nil
+                    forTextToInsert:NO];
 
   credential_list_mediator.allCredentials =
       [credential_list_mediator fetchAllCredentials];
@@ -431,7 +498,8 @@ TEST_F(CredentialListMediatorTest, FilterPasswordCredentialsSubdomain) {
                                              UIHandler:nil
                                        credentialStore:credentialStore
                                     serviceIdentifiers:serviceIdentifiers
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   credentialListMediator.allCredentials =
       [credentialListMediator fetchAllCredentials];
@@ -486,7 +554,8 @@ TEST_F(CredentialListMediatorTest, FilterPasswordCredentialsNoFalseMatch) {
                                              UIHandler:nil
                                        credentialStore:credentialStore
                                     serviceIdentifiers:serviceIdentifiers
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   credentialListMediator.allCredentials =
       [credentialListMediator fetchAllCredentials];
@@ -532,7 +601,8 @@ TEST_F(CredentialListMediatorTest,
                                              UIHandler:nil
                                        credentialStore:credentialStore
                                     serviceIdentifiers:serviceIdentifiers
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
   mediator.allCredentials = [mediator fetchAllCredentials];
   EXPECT_EQ([mediator filterCredentials].count, 0u);
 }
@@ -558,7 +628,8 @@ TEST_F(CredentialListMediatorTest,
                                              UIHandler:nil
                                        credentialStore:nil
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   // Exact match.
   EXPECT_TRUE([credentialListMediator passwordCredential:credential
@@ -643,7 +714,8 @@ TEST_F(CredentialListMediatorTest,
                                              UIHandler:nil
                                        credentialStore:nil
                                     serviceIdentifiers:nil
-                             credentialResponseHandler:nil];
+                             credentialResponseHandler:nil
+                                       forTextToInsert:NO];
 
   // Exact matches.
   ASCredentialServiceIdentifier* serviceIdentifierExact =
@@ -680,6 +752,110 @@ TEST_F(CredentialListMediatorTest,
   EXPECT_FALSE([credentialListMediator
              passwordCredential:credential
       matchesServiceIdentifiers:@[ serviceIdentifierEvilSuffix ]]);
+}
+
+// Tests that `forTextToInsert` suppresses `showNewPasswordOption` in both
+// `presentCredentials` and `updateResultsWithFilter:` even when password
+// creation is enabled and `serviceIdentifiers` is non-empty.
+TEST_F(CredentialListMediatorTest, ForTextToInsertSuppressesNewPasswordOption) {
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  NSString* saving_enabled_key =
+      AppGroupUserDefaultsCredentialProviderSavingPasswordsEnabled();
+  id<NSObject> previous_value = [user_defaults objectForKey:saving_enabled_key];
+  [user_defaults setObject:@YES forKey:saving_enabled_key];
+
+  MockCredentialResponseHandler* credential_response_handler =
+      [[MockCredentialResponseHandler alloc] init];
+  ArchivableCredential* credential = TestPasswordCredential();
+  id<CredentialListUIHandler> ui_handler = UIHandlerWithCredential(nil);
+  id<CredentialStore> credential_store =
+      [[MockCredentialStore alloc] initWithCredentials:@[ credential ]];
+  MockCredentialListConsumer* consumer =
+      [[MockCredentialListConsumer alloc] init];
+
+  CredentialListMediator* mediator = [[CredentialListMediator alloc]
+               initWithConsumer:consumer
+                      UIHandler:ui_handler
+                credentialStore:credential_store
+             serviceIdentifiers:ServiceIdentifierWithName(
+                                    credential.serviceName)
+      credentialResponseHandler:credential_response_handler
+                forTextToInsert:YES];
+
+  __block bool block_wait_completed = false;
+  __block bool received_show_new_password_option = true;
+  consumer.presentSuggestedCredentialsBlock =
+      ^(NSArray<id<Credential>>* suggested, NSArray<id<Credential>>* all,
+        BOOL showSearchBar, BOOL showNewPasswordOption) {
+        EXPECT_EQ(suggested.count, 1u);
+        EXPECT_EQ(all.count, 1u);
+        EXPECT_TRUE(showSearchBar);
+        received_show_new_password_option = showNewPasswordOption;
+        block_wait_completed = true;
+      };
+
+  [mediator fetchCredentials];
+  EXPECT_TRUE(WaitUntilConditionOrTimeout(kWaitForFileOperationTimeout, ^BOOL {
+    return block_wait_completed;
+  }));
+  EXPECT_FALSE(received_show_new_password_option);
+
+  // Verify `updateResultsWithFilter:` suppresses `showNewPasswordOption` for
+  // both empty and non-empty filters.
+  received_show_new_password_option = true;
+  [consumer.delegate updateResultsWithFilter:@""];
+  EXPECT_FALSE(received_show_new_password_option);
+
+  received_show_new_password_option = true;
+  [consumer.delegate updateResultsWithFilter:@"example"];
+  EXPECT_FALSE(received_show_new_password_option);
+
+  if (previous_value) {
+    [user_defaults setObject:previous_value forKey:saving_enabled_key];
+  } else {
+    [user_defaults removeObjectForKey:saving_enabled_key];
+  }
+}
+
+// Tests that `forTextToInsert` triggers `showEmptyCredentials` when the store
+// has no saved passwords, even when password creation is enabled and
+// `serviceIdentifiers` is non-empty.
+TEST_F(CredentialListMediatorTest,
+       ForTextToInsertShowsEmptyCredentialsWhenStoreIsEmpty) {
+  NSUserDefaults* user_defaults = app_group::GetGroupUserDefaults();
+  NSString* saving_enabled_key =
+      AppGroupUserDefaultsCredentialProviderSavingPasswordsEnabled();
+  id<NSObject> previous_value = [user_defaults objectForKey:saving_enabled_key];
+  [user_defaults setObject:@YES forKey:saving_enabled_key];
+
+  MockCredentialResponseHandler* credential_response_handler =
+      [[MockCredentialResponseHandler alloc] init];
+  MockCredentialListUIHandler* ui_handler =
+      [[MockCredentialListUIHandler alloc] initWithAllowedCredentials:nil
+                                               relyingPartyIdentifier:nil];
+  id<CredentialStore> credential_store =
+      [[MockCredentialStore alloc] initWithCredentials:@[]];
+  MockCredentialListConsumer* consumer =
+      [[MockCredentialListConsumer alloc] init];
+
+  CredentialListMediator* mediator = [[CredentialListMediator alloc]
+               initWithConsumer:consumer
+                      UIHandler:ui_handler
+                credentialStore:credential_store
+             serviceIdentifiers:ServiceIdentifierWithName(@"example.com")
+      credentialResponseHandler:credential_response_handler
+                forTextToInsert:YES];
+
+  [mediator fetchCredentials];
+  EXPECT_TRUE(WaitUntilConditionOrTimeout(kWaitForFileOperationTimeout, ^BOOL {
+    return ui_handler.showEmptyCredentialsCalled;
+  }));
+
+  if (previous_value) {
+    [user_defaults setObject:previous_value forKey:saving_enabled_key];
+  } else {
+    [user_defaults removeObjectForKey:saving_enabled_key];
+  }
 }
 
 }  // namespace credential_provider_extension

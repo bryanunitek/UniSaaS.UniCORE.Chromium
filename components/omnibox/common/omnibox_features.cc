@@ -5,6 +5,7 @@
 #include "components/omnibox/common/omnibox_features.h"
 
 #include "base/feature_list.h"
+#include "base/metrics/field_trial_params.h"
 #include "build/android_buildflags.h"
 #include "build/build_config.h"
 
@@ -209,10 +210,6 @@ BASE_FEATURE(kOmniboxFuseboxUserEdModelSubtitles, DISABLED);
 // Enables the Fusebox guided tour and NTP promo card.
 BASE_FEATURE(kOmniboxFuseboxUserEdGuidedTour, DISABLED);
 
-// Disables tab attachments for Canvas requests and disables Canvas if tabs are
-// attached.
-BASE_FEATURE(kOmniboxDisableTabsForCanvas, ENABLED);
-
 // When enabled, AIM queries submitted from the Omnibox while on a web page open
 // in a new tab instead of navigating away from the current page.
 BASE_FEATURE(kOmniboxAimOpenInNewTab, DISABLED);
@@ -223,10 +220,6 @@ BASE_FEATURE(kMobileContextualSuggestions, DISABLED);
 BASE_FEATURE(kAim3pEntrypoint, ENABLED);
 const base::FeatureParam<bool> kAim3pEntrypointDebug{
     &kAim3pEntrypoint, "Aim3pEntrypointDebug", false};
-
-// When enabled, AI mode will remove verbatim suggestions from the suggestions
-// list.
-BASE_FEATURE(kAIMSuppressVerbatimMatch, ENABLED);
 
 // When enabled, the AIM WebUI popup will defer showing until the WebUI has
 // painted a clean frame, avoiding the issue of the popup being shown with a
@@ -365,9 +358,10 @@ BASE_FEATURE(kOmniboxAimPopupRequireEligibility, ENABLED);
 // OmniboxEditModel.
 BASE_FEATURE(kWebUISearchboxWithoutModelController, DISABLED);
 
-// If enabled, debounces soft keyboard show/hide transitions in the Omnibox and
-// suppresses the legacy NTP fakebox accessibility focus reset that hides the
-// keyboard right after showing it. See crbug.com/534375541.
+// If enabled, suppresses the legacy NTP fakebox accessibility focus reset that
+// hides the keyboard right after showing it, and optionally debounces soft
+// keyboard visibility transitions in UrlBarCoordinator (controlled by the
+// `debounce_url_bar` boolean param, default false). See crbug.com/534375541.
 // Enabled by default; retained as a kill switch.
 BASE_FEATURE(kOmniboxDebounceKeyboardVisibility, ENABLED);
 
@@ -466,6 +460,10 @@ BASE_FEATURE(kStarterPackIPH, DISABLED);
 // Enables an '@aimode' starter pack keyword for eligible users only.
 BASE_FEATURE(kAiModeStartPack, DISABLED);
 
+// Enables '@'-discovery in FeaturedSearchProvider for agent-marked
+// OMNIBOX_API_EXTENSION keywords.
+BASE_FEATURE(kFeaturedAgentExtensionSearch, DISABLED);
+
 // If enabled, |SearchProvider| will not function in Zero Suggest.
 BASE_FEATURE(kAblateSearchProviderWarmup, DISABLED);
 
@@ -499,11 +497,6 @@ BASE_FEATURE(kOmniboxMobileParityUpdate, ENABLED);
 // Updates various NTP/Omnibox assets and descriptions for visual alignment on
 // Android and iOS, V2.
 BASE_FEATURE(kOmniboxMobileParityUpdateV2, ENABLED);
-
-// Kill switch. If enabled, the Android X-Geo header is dropped when the device
-// hands back a precise fix for a site that only holds approximate location
-// permission, rather than sending the precise coordinates tagged as coarse.
-BASE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak, ENABLED);
 
 // Kill switch. If enabled, BaseSearchProvider::SetDeletionURL() validates that
 // the deletion URL is valid, uses HTTP or HTTPS, and is same-origin with the
@@ -553,15 +546,14 @@ BASE_FEATURE(kComposeboxUsesChromeComposeClient, ENABLED);
 BASE_FEATURE(kComposeboxAttachmentsTypedState, DISABLED);
 
 // Whether to enable Google Drive context menu option in the composebox.
-BASE_FEATURE(kComposeboxDriveContextMenuOption,
-             enable_if(!IS_ANDROID && !IS_IOS));
+BASE_FEATURE(kComposeboxDriveContextMenuOption, enable_if(!IS_ANDROID));
 const base::FeatureParam<bool> kComposeboxDriveIdentityFallback{
     &kComposeboxDriveContextMenuOption, "enable_identity_fallback", true};
 
 // Whether to enable Google Drive context menu option's disclaimer flow in the
 // composebox.
 BASE_FEATURE(kComposeboxDriveContextMenuOptionDisclaimer,
-             enable_if(!IS_ANDROID && !IS_IOS));
+             enable_if(!IS_ANDROID));
 
 // For Workspace AIM, the Flow ID is the ConsentKit frontend identifier
 // (CHOICEFLOW_PCONTEXT_WORKSPACE_AIM = 76).
@@ -616,6 +608,24 @@ BASE_FEATURE(kDisableComposeboxWarmupRequests, ENABLED);
 BASE_FEATURE(kAimUrlInterceptPassthrough, DISABLED);
 
 BASE_FEATURE(kOmniboxDebugLogs, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Controls the network RequestPriority used for interactive Omnibox Suggest
+// requests (RemoteRequestType::kSearch and RemoteRequestType::kZeroSuggest).
+BASE_FEATURE(kOmniboxSuggestRequestPriority, DISABLED);
+
+namespace {
+constexpr base::FeatureParam<SuggestRequestPriority>::Option
+    kOmniboxSuggestRequestPriorityOptions[] = {
+        {SuggestRequestPriority::kMedium, "medium"},
+        {SuggestRequestPriority::kHighest, "highest"},
+};
+}  // namespace
+
+BASE_FEATURE_ENUM_PARAM(SuggestRequestPriority,
+                        kOmniboxSuggestRequestPriorityLevel,
+                        &kOmniboxSuggestRequestPriority,
+                        SuggestRequestPriority::kHighest,
+                        &kOmniboxSuggestRequestPriorityOptions);
 
 // Kill switch - Enables voice search coherence across composeboxes in NTP,
 // cobrowsing, omnibox by default, unless feature param overrides.
@@ -677,25 +687,11 @@ const base::FeatureParam<bool> kVoiceSearchCoherenceRealboxKeepLegacyUi{
 // the volume of JNI jumps.
 BASE_FEATURE(kSuppressIntermediateACUpdatesOnLowEndDevices, DISABLED);
 
-// When enabled, delay focusTab to prioritize navigation
-// (https://crbug.com/374852568).
-BASE_FEATURE(kPostDelayedTaskFocusTab, ENABLED);
-
 // Controls various Omnibox Diagnostics features.
 BASE_FEATURE(kDiagnostics, "OmniboxDiagnostics", DISABLED);
 
 // Force the realbox on Android regardless of platform/configuration checks.
 BASE_FEATURE(kForceAndroidRealbox, DISABLED);
-
-// If enabled, disables ligatures in the URL bar on Android.
-BASE_FEATURE(kUrlBarWithoutLigatures, ENABLED);
-
-// Kill switch: when enabled, the URL bar's stylus handwriting bounds do not
-// extend above the URL bar. The Android platform default extends the
-// handwriting-initiation area 40dp above an editable TextView, which overlaps
-// the tablet tab strip and causes stylus drags on tabs to start handwriting in
-// the omnibox instead (b/514550853).
-BASE_FEATURE(kUrlBarNoHandwritingBoundsAbove, ENABLED);
 
 // When enabled, the UrlBar switches IME input type between URL entry
 // (TYPE_TEXT_VARIATION_URI) for conventional requests and natural text
@@ -713,12 +709,10 @@ BASE_FEATURE(kResetSuggestionsScroll, DISABLED);
 // (b/578525544).
 BASE_FEATURE(kOmniboxPostFrameAutocompleteStart, DISABLED);
 
-// Kill switch for special handling for session-less voice search queries
-// (e.g. from NTP fakebox). This special case was added to address b/541295247.
-BASE_FEATURE(kOmniboxSessionlessVoiceSearch, ENABLED);
-
-// Kill switch for suppressing status icon during HTTP/HTTPS navigation.
-BASE_FEATURE(kSuppressStatusIconDuringHttpNavigation, ENABLED);
+// If enabled, skips the duplicate focus-time zero-suggest prefetch in
+// LocationBarMediator#onUrlFocusChange when the on-focus zero-suggest request
+// is already running (b/580965524).
+BASE_FEATURE(kOmniboxSkipDuplicateZpsPrefetch, DISABLED);
 
 // Kill switch for displaying security-oriented URLs in Omnibox suggestions.
 BASE_FEATURE(kOmniboxSuggestSecureUrls, ENABLED);
@@ -757,12 +751,8 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxPrefetchSelectedSuggestionsOmtAndroid,
       &kOmniboxEarlyInflation,
       &kRichAutocompletion,
-      &kUrlBarWithoutLigatures,
-      &kUrlBarNoHandwritingBoundsAbove,
       &kOmniboxUrlBarAimNaturalTextIme,
-      &kPostDelayedTaskFocusTab,
       &kOmniboxMobileParityUpdateV2,
-      &kOmniboxXGeoFailClosedOnPreciseLeak,
       &kPlatformAgnosticXGeo,
       &kInlineLocationSignaling,
       &kOmniboxSiteSearch,
@@ -770,20 +760,17 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxFuseboxPopupVariations,
       &kOmniboxFuseboxUserEdModelSubtitles,
       &kOmniboxFuseboxUserEdGuidedTour,
-      &kAIMSuppressVerbatimMatch,
       &kAim3pEntrypoint,
       &kResetSuggestionsScroll,
       &kOmniboxPostFrameAutocompleteStart,
+      &kOmniboxSkipDuplicateZpsPrefetch,
       &kStarterPackExpansion,
       &kOmniboxSearchPrefetchOnEnterKeyDown,
       &kOmniboxSearchPrefetchOnImeActionKeyDown,
       &kOmniboxAimImageDownscaling,
       &kOmniboxDebounceKeyboardVisibility,
-      &kOmniboxDisableTabsForCanvas,
       &kOmniboxAimOpenInNewTab,
       &kMobileContextualSuggestions,
-      &kOmniboxSessionlessVoiceSearch,
-      &kSuppressStatusIconDuringHttpNavigation,
       &kOmniboxSuggestSecureUrls,
       &kZeroSuggestPrefetchOnPageLoadAndTabSwitch,
       &kAndroidTabSearchCloseTabButton,

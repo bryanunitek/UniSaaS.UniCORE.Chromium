@@ -26,13 +26,13 @@ import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/h
 import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
 import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {assert} from 'chrome://resources/js/assert.js';
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import {AiPageActions} from '../ai_page/constants.js';
 import type {SettingsToggleButtonElement} from '../controls/settings_toggle_button.js';
+import {loadTimeData} from '../i18n_setup.js';
 import type {MetricsBrowserProxy} from '../metrics_browser_proxy.js';
 import {MetricsBrowserProxyImpl} from '../metrics_browser_proxy.js';
 import {routes} from '../route.js';
@@ -107,22 +107,32 @@ export class SettingsGlicSubpageElement extends SettingsGlicSubpageElementBase {
       experimentalTriggeringExpanded_: {type: Boolean},
       defaultTabAccessToggleExpanded_: {type: Boolean},
       webActuationEnabledPref_: {type: Object},
+      webActuationSectionHidden_: {type: Boolean},
       isWebActuationDisabledForEnterprise_: {type: Boolean},
     };
   }
 
   protected accessor disallowedByAdmin_: boolean = false;
+  protected accessor showDevicePolicyToggle_: boolean = false;
   private accessor userStatusPref_:
       chrome.settingsPrivate.PrefObject<GlicUserStatusPref>|
       undefined = undefined;
   private accessor launcherEnabledPref_:
       chrome.settingsPrivate.PrefObject<boolean>|undefined = undefined;
-  private accessor webActuationEnabledPref_:
-      chrome.settingsPrivate.PrefObject<boolean>|undefined = undefined;
   protected accessor registeredShortcut_: string = '';
   protected accessor registeredFocusToggleShortcut_: string = '';
   protected accessor registeredSelectionShortcut_: string = '';
   protected accessor tabAccessToggleExpanded_: boolean = false;
+  protected accessor experimentalTriggeringExpanded_: boolean = false;
+  protected accessor defaultTabAccessToggleExpanded_: boolean = false;
+  private accessor webActuationEnabledPref_:
+      chrome.settingsPrivate.PrefObject<boolean>|undefined = undefined;
+  private accessor webActuationSectionHidden_: boolean = true;
+  private accessor isWebActuationDisabledForEnterprise_: boolean =
+      loadTimeData.getBoolean('isWebActuationDisabledForEnterprise');
+
+  protected readonly settingsRefresh2026Enabled_: boolean =
+      loadTimeData.getString('settingsRefresh2026') !== '';
   protected readonly closedCaptionsToggleEnabled_: boolean =
       loadTimeData.getBoolean('glicCanUseLive');
   protected readonly headlessCaptionsEnabled_: boolean =
@@ -139,7 +149,6 @@ export class SettingsGlicSubpageElement extends SettingsGlicSubpageElementBase {
       loadTimeData.getBoolean('showGlicDefaultTabContextSetting');
   protected readonly showGlicExperimentalTriggering_: boolean =
       loadTimeData.getBoolean('showGlicExperimentalTriggering');
-  protected accessor experimentalTriggeringExpanded_: boolean = false;
   protected readonly showGlicPersonalContextLink_: boolean =
       loadTimeData.getBoolean('showGeminiPersonalContextLink');
   protected readonly showGlicInstructionLink_: boolean =
@@ -150,12 +159,8 @@ export class SettingsGlicSubpageElement extends SettingsGlicSubpageElementBase {
       loadTimeData.getBoolean('showGlicShakeTrigger');
   protected readonly microphoneToggleEnabled_: boolean =
       loadTimeData.getBoolean('glicCanUseLive');
-  protected accessor defaultTabAccessToggleExpanded_: boolean = false;
-  private accessor isWebActuationDisabledForEnterprise_: boolean =
-      loadTimeData.getBoolean('isWebActuationDisabledForEnterprise');
   protected readonly actorLoginFederatedLoginSupportEnabled_: boolean =
       loadTimeData.getBoolean('actorLoginFederatedLoginSupportEnabled');
-  protected accessor showDevicePolicyToggle_: boolean = false;
 
   private shortcutInput_: string = '';
   private focusToggleShortcutInput_: string = '';
@@ -415,6 +420,15 @@ export class SettingsGlicSubpageElement extends SettingsGlicSubpageElementBase {
   protected onActivityRowClick_() {
     OpenWindowProxyImpl.getInstance().openUrl(
         this.i18n('glicActivityButtonUrl'));
+  }
+
+  protected onWebActuationSectionHiddenChanged_(
+      e: CustomEvent<{value: boolean}>) {
+    this.webActuationSectionHidden_ = e.detail.value;
+  }
+
+  protected shouldShowActorLoginInAutoBrowse_(): boolean {
+    return this.settingsRefresh2026Enabled_ && !this.webActuationSectionHidden_;
   }
 
   protected onActorLoginPermissionsRowClick_() {

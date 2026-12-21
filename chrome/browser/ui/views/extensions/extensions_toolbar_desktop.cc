@@ -297,6 +297,8 @@ ExtensionsToolbarDesktop::~ExtensionsToolbarDesktop() {
   manage_site_access_menu_close_pin_.reset();
   CancelManageSiteAccessTutorialIfRunning();
 
+  extensions_button_ = nullptr;
+  request_access_button_ = nullptr;
   close_side_panel_button_ = nullptr;
 
   // The child views hold pointers to the |actions_|, and thus need to be
@@ -499,7 +501,7 @@ void ExtensionsToolbarDesktop::ShowPinnedByDefaultIPH(
 ToolbarActionView* ExtensionsToolbarDesktop::GetViewForId(
     const std::string& id) {
   const auto it = icons_.find(id);
-  return (it == icons_.end()) ? nullptr : it->second;
+  return (it == icons_.end()) ? nullptr : it->second.get();
 }
 
 void ExtensionsToolbarDesktop::ShowWidgetForExtension(
@@ -876,8 +878,8 @@ bool ExtensionsToolbarDesktop::CanStartDragForView(View* sender,
                                                    const gfx::Point& press_pt,
                                                    const gfx::Point& p) {
   // Find the action ID from the View.
-  auto it = std::ranges::find(icons_, sender,
-                              [](const auto& pair) { return pair.second; });
+  auto it = std::ranges::find(
+      icons_, sender, [](const auto& pair) { return pair.second.get(); });
   if (it == icons_.end()) {
     return false;
   }

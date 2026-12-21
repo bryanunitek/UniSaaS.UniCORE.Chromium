@@ -128,6 +128,7 @@
 <translation id="1437543266176261764">Выполняется в <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Выберите устройство</translation>
 <translation id="1455845192930279203">Все равно скачать файл <ph name="FILE_NAME" /> (<ph name="FILE_SIZE" />) на странице <ph name="DOWNLOAD_DOMAIN" />?</translation>
+<translation id="1458392174670503936">Chrome — ваш браузер</translation>
 <translation id="1460751212339734034">Экономьте время</translation>
 <translation id="146522654774760805">Пароли и автозаполнение</translation>
 <translation id="1466383950273130737">Выбор языка для Chrome</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">Закрыть окно</translation>
 <translation id="1780023393214832643">Пароли, сохраненные в аккаунте <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Всегда скрывать</translation>
-<translation id="1791662854739702043">Установлено</translation>
 <translation id="1792959175193046959">Вы можете в любой момент изменить расположение скачиваемых файлов по умолчанию.</translation>
 <translation id="1796666869097395659">Свернуть вкладку, чтобы вернуться к ней позже</translation>
 <translation id="1799920918471566157">Советы по работе с Chrome</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">Скопировать ссылку на выделенный текст</translation>
 <translation id="2163089732491971196">Чтобы использовать и сохранять данные Chrome в аккаунте Google, введите кодовую фразу.</translation>
 <translation id="2164015935042801524">Нажмите здесь правой кнопкой мыши, чтобы расположить вкладки вертикально</translation>
+<translation id="216428714472334158">Спрашивайте Gemini о чем угодно прямо на панели инструментов</translation>
 <translation id="2166228530126694506">Версия <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Описания изображений отключены.</translation>
 <translation id="2172905120685242547">Закрыть окно?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) сразу потеряет доступ к группе вкладок "<ph name="GROUP_NAME" />" и больше не сможет взаимодействовать с вами в сервисах Google.</translation>
 <translation id="2581165646603367611">Будет очищен кеш, а также удалены файлы cookie и другие данные, которые система сочтет маловажными.</translation>
 <translation id="2587052924345400782">Доступна новая версия</translation>
-<translation id="2593272815202181319">Моноширинный</translation>
 <translation id="2604138917550693049">Найти через Google Объектив</translation>
 <translation id="2604446170045642109">Вы можете отключить тёмную тему для сайтов.</translation>
 <translation id="2605017215201958293">Прослушать текст на странице с помощью ИИ</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">Настройки перевода</translation>
 <translation id="3738139272394829648">Быстрый поиск</translation>
 <translation id="3739455665973395693">В аккаунте Google нет раскрытых паролей</translation>
-<translation id="3739899004075612870"><ph name="PRODUCT_NAME" />: добавлена закладка</translation>
 <translation id="3740290940447881599">Убедитесь, что доверяете этому сайту.</translation>
 <translation id="3740525748616366977">Голосовой поиск недоступен на этом устройстве.</translation>
 <translation id="3749289110408117711">Название файла</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">Настроить</translation>
 <translation id="3819178904835489326">Удаленные скачивания: <ph name="NUMBER_OF_DOWNLOADS" /></translation>
 <translation id="3823019343150397277">Код IBAN</translation>
-<translation id="3824259034819781947">Прикрепить файлы</translation>
 <translation id="38243391581572867">Объектив недоступен в этом аккаунте.</translation>
 <translation id="38258275871320156">Доступно только для маленьких окон.</translation>
 <translation id="3826529618131025925">Нижний экран, на котором рассказывается о полезных советах и предлагается включить уведомления</translation>
 <translation id="3845098929839618392">Открыть в режиме инкогнито</translation>
-<translation id="3847319713229060696">Помочь сделать интернет безопасным для всех</translation>
 <translation id="385051799172605136">Назад</translation>
 <translation id="3851464569313827017">На сайте <ph name="SITE_ETLD_PLUS_ONE" /> встроен контент с ресурса <ph name="IFRAME_ETLD_PLUS_ONE" />.</translation>
 <translation id="3856096718352044181">Убедитесь, что это действительный поставщик услуг, или повторите попытку позже.</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825">Выбранная вкладка "<ph name="TAB_TITLE" />" с отключенным звуком</translation>
 <translation id="3911609878849982353">Сортировка по алфавиту (от Я до А)</translation>
 <translation id="3924911262913579434">Включен режим "<ph name="SAFE_BROWSING_MODE" />"</translation>
-<translation id="3927692899758076493">Без засечек</translation>
 <translation id="3931947361983910192">последние 4 недели</translation>
 <translation id="393697183122708255">Голосовой поиск недоступен</translation>
 <translation id="3941718885865495207">Нижний экран с предложением разрешить Автопоиск в Chrome</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> стандартная вкладка с новым действием. Она помещена в группу вкладок с общим доступом.}one{<ph name="TABS_COUNT_MANY" /> стандартная вкладка с новым действием. Они помещены в группу вкладок с общим доступом.}few{<ph name="TABS_COUNT_MANY" /> стандартные вкладки с новым действием. Они помещены в группу вкладок с общим доступом.}many{<ph name="TABS_COUNT_MANY" /> стандартных вкладок с новым действием. Они помещены в группу вкладок с общим доступом.}other{<ph name="TABS_COUNT_MANY" /> стандартной вкладки с новым действием. Они помещены в группу вкладок с общим доступом.}}</translation>
 <translation id="405365679581583349">Обновите сервисы Google Play</translation>
 <translation id="405399507749852140">Если на одном из сайтов цена снизится, вы получите уведомление.</translation>
-<translation id="4056223980640387499">Сепия</translation>
 <translation id="4062305924942672200">Юридическая информация</translation>
 <translation id="4072805772816336153">Повторите попытку позже.</translation>
 <translation id="4084682180776658562">Закладка</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">Удалить данные приложения?</translation>
 <translation id="4095483462103784441">Создать новую группу вкладок</translation>
 <translation id="4098552968111329864">Чтобы обеспечить безопасность работы в Chrome, организация сможет просматривать определенные данные и управлять ими, пока вы не выйдете из аккаунта Chrome.</translation>
-<translation id="4105527135143631701">Открыто окно с предложением обновить Google Менеджер паролей</translation>
 <translation id="4107207375883769436">Вашей организации может потребоваться просматривать данные о работе в браузере, сохраненные в вашем рабочем профиле (например, историю браузера и пароли), а также управлять ими.</translation>
 <translation id="4112868928070921050">Согласие на подключение Google Workspace к сервисам Поиска</translation>
 <translation id="4113030288477039509">Управляется администратором</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">Попробуйте новый удобный дизайн Chrome</translation>
 <translation id="4162867837470729563">Список способов отправки развернут на весь экран.</translation>
 <translation id="4165077084524712774">Ещё инструменты</translation>
-<translation id="4169156312706405526">Прикрепить файлы с Диска</translation>
 <translation id="4170577491341606575">Загрузка данных\u2026</translation>
 <translation id="4172051516777682613">Показывать всегда</translation>
 <translation id="4176838562184310003">Работа Chrome была завершена некорректно. Можно попробовать восстановить закрытые окна и вкладки. После восстановления некоторые окна могут быть свернуты.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">Нет подключения к интернету</translation>
 <translation id="4326079409704643112">Чтобы использовать и сохранять данные Chrome в аккаунте Google, подтвердите свою личность.</translation>
 <translation id="4335835283689002019">Безопасный просмотр отключен</translation>
+<translation id="4340891501470176587">Войдите в Chrome, чтобы закладки, пароли и другие данные были доступны на всех ваших устройствах.</translation>
 <translation id="4343250402091037179">Для поиска по определенному сайту или в отдельной части Chrome введите в адресной строке подходящую быструю команду и нажмите нужное сочетание клавиш.</translation>
+<translation id="4349691813584114052">Не удалось восстановить вкладки.</translation>
 <translation id="4351244548802238354">Закрыть</translation>
 <translation id="4352287748243729941">Использовать пароль (<ph name="PROVIDER" />)?</translation>
 <translation id="4355272626458588338">Добавьте важные для вас страницы в закладки, чтобы легко возвращаться к ним.</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 закладка}one{# закладка}few{# закладки}many{# закладок}other{# закладки}}</translation>
 <translation id="4464892890754749268">Удаляйте историю браузера одним нажатием.</translation>
 <translation id="4478161224666880173">Вы можете использовать аккаунт <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> на этом сайте. Чтобы продолжить, войдите в аккаунт <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Установка модуля "<ph name="MODULE" />" для Chrome…</translation>
 <translation id="4487967297491345095">Все данные приложения Chrome, включая файлы, настройки, аккаунты и базы данных, будут безвозвратно удалены.</translation>
 <translation id="4494806687727322324">Администратор разрешил сохранять пароли.</translation>
 <translation id="4508528996305412043">Меню карточки из ленты открыто целиком</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">Спросить Google об этом изображении</translation>
 <translation id="4594952190837476234">Офлайн-версия страницы сохранена <ph name="CREATION_TIME" />. Она может отличаться от онлайн-версии.</translation>
 <translation id="4595237294768457124">Откройте новую вкладку.</translation>
-<translation id="4595276580892809760">Прикрепить изображения из галереи</translation>
 <translation id="4595805675102978678">Ошибка в аккаунте Google</translation>
 <translation id="4599585406846903742">Одностраничный режим</translation>
 <translation id="4601095002996233687">Выполняет тщательную проверку подозрительных файлов, которые вы скачали.</translation>
@@ -1006,7 +999,6 @@
 <translation id="4850886885716139402">Смотреть</translation>
 <translation id="4860895144060829044">Позвонить</translation>
 <translation id="4864369630010738180">Вход в систему...</translation>
-<translation id="4866368707455379617">Не удается установить модуль "<ph name="MODULE" />" для Chrome</translation>
 <translation id="4875775213178255010">Предлагаемый контент</translation>
 <translation id="4876880121961092787">Скрыть панель закладок</translation>
 <translation id="4877678010818027629">Включить режим инкогнито</translation>
@@ -1261,7 +1253,6 @@
 <translation id="5865733239029070421">Автоматически отправлять в Google статистику использования и отчеты о сбоях</translation>
 <translation id="5869522115854928033">Сохраненные пароли</translation>
 <translation id="5870416898561279542">Сюда переносятся одинаковые вкладки и группы, а также те, которые не использовались в течение <ph name="DAYS_INACTIVE" /> дн. <ph name="AUTODELETE_SECTION" />. Чтобы изменить этот параметр, перейдите в <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Войдите в аккаунт, чтобы получить доступ к своим данным на всех устройствах и персонализировать Chrome.</translation>
 <translation id="5885378508678660271">Уведомления <ph name="SEPARATOR" /> Chrome отозвал разрешения у этого опасного сайта</translation>
 <translation id="5895138241574237353">Перезапустить</translation>
 <translation id="5896944002928653773">Нижний экран с отказом от обязательств в отношении сигналов Enterprise закрыт</translation>
@@ -1291,7 +1282,6 @@
 <translation id="6022659036123304283">Настройте Chrome для себя</translation>
 <translation id="6023820583797130428">Открыть меню для перехода назад</translation>
 <translation id="6026538407078977628">Перейти в полноэкранный режим</translation>
-<translation id="6027619584715411062">Войдите, чтобы получить доступ к своим закладкам, паролям и многому другому на всех своих устройствах.</translation>
 <translation id="6039379616847168523">Перейти к следующей вкладке</translation>
 <translation id="6040143037577758943">Закрыть</translation>
 <translation id="604124094241169006">Автоматически</translation>
@@ -1475,7 +1465,6 @@
 <translation id="6636623428211296678">Вы можете посмотреть другие настройки ниже или завершить проверку.</translation>
 <translation id="6637100877383020115">Chrome отправляет в Google информацию об использовании и сбоях, которая помогает улучшать приложение. <ph name="BEGIN_UMA_LINK" />Настроить отправку данных<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Всё самое важное — на нижней панели инструментов. Вернуться к прежнему виду можно в любое время в <ph name="BEGIN_LINK" />настройках<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Прикрепить вкладки</translation>
 <translation id="6647441008198474441">Для прогнозирования ваших дальнейших запросов URL посещенных вами страниц отправляются в Google.</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" /> и ещё <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> контактное лицо}one{<ph name="CONTACT_PREVIEW" /> и ещё <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> контактное лицо}few{<ph name="CONTACT_PREVIEW" /> и ещё <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> контактных лица}many{<ph name="CONTACT_PREVIEW" /> и ещё <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> контактных лиц}other{<ph name="CONTACT_PREVIEW" /> и ещё <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> контактного лица}}</translation>
 <translation id="6659594942844771486">Tab</translation>
@@ -1522,7 +1511,6 @@
 <translation id="6815692190508268848">Настройки внешнего вида применены.</translation>
 <translation id="6817747507826986771">Поделиться этой страницей. Чтобы изменить функцию кнопки, нажмите и удерживайте ее.</translation>
 <translation id="6820686453637990663">CVC-код</translation>
-<translation id="6820942662346226299">Закрыто окно с предложением обновить Google Менеджер паролей</translation>
 <translation id="6824933543577433709">Нижний экран недавних действий закрыт</translation>
 <translation id="6828070228333235514">Прекратить отслеживание цен</translation>
 <translation id="6830728435402077660">Не защищено</translation>
@@ -1577,6 +1565,7 @@
 <translation id="6965382102122355670">ОК</translation>
 <translation id="6965978654500191972">Устройство</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Посмотреть <ph name="TABS_COUNT_ONE" /> вкладку с новым действием из групп с общим доступом}one{Посмотреть <ph name="TABS_COUNT_MANY" /> вкладку с новыми действиями из групп с общим доступом}few{Посмотреть <ph name="TABS_COUNT_MANY" /> вкладки с новыми действиями из групп с общим доступом}many{Посмотреть <ph name="TABS_COUNT_MANY" /> вкладок с новыми действиями из групп с общим доступом}other{Посмотреть <ph name="TABS_COUNT_MANY" /> вкладки с новыми действиями из групп с общим доступом}}</translation>
+<translation id="6970220839340059505">Не удалось восстановить вкладку.</translation>
 <translation id="6971555615916967190">Настройки режима чтения открыты на половину экрана</translation>
 <translation id="6971862865055170158">Не разрешать</translation>
 <translation id="6976223255612495095">Новая или обновленная вкладка "<ph name="TAB_TITLE" />"</translation>
@@ -1928,7 +1917,6 @@
 <translation id="8236917170563564587">Демонстрировать эту вкладку</translation>
 <translation id="8243077599929149377">Добавьте свое имя пользователя</translation>
 <translation id="8244387390464017490">Настройки новой вкладки</translation>
-<translation id="8244444485683708655">Сделать фото и прикрепить его</translation>
 <translation id="8250920743982581267">Документы</translation>
 <translation id="8254205582828322729">Чтобы быстро использовать этот пароль при следующем входе, нажмите "Сохранить".</translation>
 <translation id="8257429805444572809">Вы отказались от уведомлений с сайта <ph name="DOMAIN" />.</translation>
@@ -2025,7 +2013,6 @@
 <translation id="8570677896027847510">Невозможно безопасно скачать файл</translation>
 <translation id="8571213806525832805">Последние 4 недели</translation>
 <translation id="8580435650274205305">Срок действия (обязательно)</translation>
-<translation id="8584698523080138290">Chrome всегда под рукой</translation>
 <translation id="8585103689515290060">Сервисы автозаполнения</translation>
 <translation id="8586116786993312006">Нажмите, чтобы удалить данные о работе в браузере Chrome.</translation>
 <translation id="859046281437143747">Нажмите кнопку "Ещё" и выберите пункт "Отслеживание цен"</translation>
@@ -2101,12 +2088,10 @@
 <translation id="8866771569205959287">Предпочитаемые языки, переводы</translation>
 <translation id="886968456388055613">Фильтровать по просмотревшему пользователю</translation>
 <translation id="8872506776304248286">Открыть в приложении</translation>
-<translation id="8876112961028111440">Войдите, чтобы получить доступ к закладкам, паролям, данным автозаполнения и многому другому на всех своих устройствах.</translation>
 <translation id="8880275451109933094">Двухстраничный режим</translation>
 <translation id="8890668505403261809">Поиск по вкладкам инкогнито</translation>
 <translation id="8892234476517513962">Вы уже вошли в аккаунт</translation>
 <translation id="8894890673032951011">Выбранная вкладка инкогнито "<ph name="TAB_TITLE" />", на которой ведется запись</translation>
-<translation id="8898822736010347272">Отправлять в Google URL и контент некоторых посещенных страниц, а также определенную информацию о системе (это помогает обнаруживать новые угрозы и защищать всех пользователей интернета)</translation>
 <translation id="8903921497873541725">Увеличить</translation>
 <translation id="8909135823018751308">Поделиться...</translation>
 <translation id="8918299437379122615">Поделиться ссылкой на страницу результатов поиска по запросу: <ph name="SEARCH_QUERY" />. Источник: <ph name="PAGE_URL" />.</translation>

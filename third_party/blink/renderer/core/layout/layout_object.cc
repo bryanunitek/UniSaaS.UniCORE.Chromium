@@ -57,6 +57,7 @@
 #include "third_party/blink/renderer/core/dom/column_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/element_traversal.h"
 #include "third_party/blink/renderer/core/dom/first_letter_pseudo_element.h"
+#include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/scroll_marker_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
@@ -97,6 +98,7 @@
 #include "third_party/blink/renderer/core/intersection_observer/element_intersection_observer_data.h"
 #include "third_party/blink/renderer/core/layout/block_node.h"
 #include "third_party/blink/renderer/core/layout/custom/layout_custom.h"
+#include "third_party/blink/renderer/core/layout/disable_layout_side_effects_scope.h"
 #include "third_party/blink/renderer/core/layout/flex/layout_flexible_box.h"
 #include "third_party/blink/renderer/core/layout/forms/layout_fieldset.h"
 #include "third_party/blink/renderer/core/layout/geometry/axis.h"
@@ -139,7 +141,6 @@
 #include "third_party/blink/renderer/core/overscroll/overscroll_utils.h"
 #include "third_party/blink/renderer/core/page/autoscroll_controller.h"
 #include "third_party/blink/renderer/core/page/page.h"
-#include "third_party/blink/renderer/core/paint/clip_path_clipper.h"
 #include "third_party/blink/renderer/core/paint/fragment_data_iterator.h"
 #include "third_party/blink/renderer/core/paint/object_paint_invalidator.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
@@ -362,6 +363,7 @@ PhysicalRect LocalRectForBoxQuad(const PhysicalBoxFragment& fragment,
       rect.Expand(fragment.Margins());
       break;
     case BoxQuadType::kBorder:
+      rect = fragment.PhysicalShapedBorderRect();
       break;
     case BoxQuadType::kPadding:
       rect.Contract(fragment.Borders() + fragment.Scrollbar());
@@ -1477,6 +1479,12 @@ static inline bool ObjectIsRelayoutBoundary(const LayoutObject* object) {
       return false;
     }
 
+    // If a box has any OOF descendants, they are propagated up the tree to
+    // accumulate their static-position.
+    if (fragment.HasOutOfFlowPositionedDescendants()) {
+      return false;
+    }
+
     // Anchors should be propagated across the layout boundaries, even when
     // `contain: strict` is explicitly set.
     if (fragment.HasChildAnchors()) {
@@ -1818,6 +1826,30 @@ void LayoutObject::SetIntrinsicLogicalWidthsDirty(
 void LayoutObject::ClearIntrinsicLogicalWidthsDirty() {
   NOT_DESTROYED();
   intrinsic_logical_widths_dirty_ = false;
+}
+
+void LayoutObject::SealScrollMarkerGroupForLayout() {
+  NOT_DESTROYED();
+  DCHECK(IsScrollMarkerGroup());
+  DCHECK(!DisableLayoutSideEffectsScope::IsDisabled());
+  if (NeedsLayout()) {
+    // It already needs layout. We don't have to seal it.
+    return;
+  }
+
+  // A scroll-marker-group is usually a box sibling of its originating scroller
+  // element (except if this is the root node, in which case it's a child of its
+  // originating element).
+  //
+  // If it is a sibling, it may still not be a true sibling of its originating
+  // element in the box fragment tree, if one of them is out-of-flow positioned,
+  // and the other one is not. Make sure that detaching/attaching doesn't mark
+  // outside the scroll-marker-group (and thus parts of the document tree that
+  // we may already be done with).
+  SetNeedsLayout(layout_invalidation_reason::kScrollMarkersChanged,
+                 kMarkOnlyThis);
+  SetChildNeedsLayout(kMarkOnlyThis);
+  is_scroll_marker_group_sealed_for_layout_ = true;
 }
 
 bool LayoutObject::IsFontFallbackValid() const {
@@ -2205,99 +2237,6 @@ bool DoesParentFrameAllowUnboundedElementEscape(const Frame* parent,
 // LINT.ThenChange(//content/browser/renderer_host/render_frame_host_impl.cc:UnboundedElementEscape)
 
 }  // namespace
-
-static void ExpandUnboundedBoundsForDescendants(
-    const LayoutBoxModelObject& root,
-    const PaintLayer& layer,
-    PhysicalRect& overflow) {
-  for (const PaintLayer* child = layer.FirstChild(); child;
-       child = child->NextSibling()) {
-    const auto& child_object = child->GetLayoutObject();
-    if (child_object.Style().Visibility() == EVisibility::kVisible) {
-      // `MapToVisualRectInAncestorSpace` below already expands `child_rect` for
-      // filters when `child_object` is a box, but not when it is an inline.
-      // Avoid including filters here for boxes so filters aren't applied twice.
-      PhysicalRect child_rect =
-          child_object.IsBox()
-              ? child_object.VisualOverflowRect()
-              : child_object.VisualOverflowRectIncludingFilters();
-      if (child_object.MapToVisualRectInAncestorSpace(&root, child_rect)) {
-        // `MapToVisualRectInAncestorSpace` applies clips and scroll offsets for
-        // ancestors up to `root`, but does not apply `root`'s own clip or
-        // scroll offset. Apply them here if `root` is in `child_object`'s
-        // containing block chain.
-        if (const auto* root_box = DynamicTo<LayoutBox>(&root)) {
-          const LayoutObject* current = &child_object;
-          LayoutObject::AncestorSkipInfo skip_info(&root);
-          while (current) {
-            const LayoutObject* container = current->Container(&skip_info);
-            if (skip_info.AncestorSkipped() || !container) {
-              break;
-            }
-            if (container == &root) {
-              if (root_box->ContainedContentsScroll(*current)) {
-                child_rect.Move(-root_box->ScrolledContentOffset());
-              }
-              if (root_box->HasClipRelatedProperty()) {
-                child_rect.Intersect(root_box->ClippingRect());
-              }
-              break;
-            }
-            current = container;
-          }
-        }
-        overflow.Unite(child_rect);
-      }
-    }
-
-    ExpandUnboundedBoundsForDescendants(root, *child, overflow);
-  }
-}
-
-gfx::Rect LayoutObject::AbsoluteBoundingBoxRectForUnboundedElement() const {
-  NOT_DESTROYED();
-  DCHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
-  gfx::Rect result;
-  if (const auto* box_model = DynamicTo<LayoutBoxModelObject>(this)) {
-    PhysicalRect overflow = box_model->VisualOverflowRectIncludingFilters();
-    if (const auto* layer = box_model->Layer()) {
-      ExpandUnboundedBoundsForDescendants(*box_model, *layer, overflow);
-    }
-    // Intersect with the clip-path bounding box so that the browser-side window
-    // bounds match the clipped/visible area of the element rather than its
-    // unclipped layout size. This prevents size/origin mismatches in the
-    // compositor.
-    if (auto clip_path_bounds =
-            ClipPathClipper::LocalClipPathBoundingBox(*this)) {
-      overflow.Intersect(PhysicalRect::EnclosingRect(*clip_path_bounds));
-    }
-    result = ToEnclosingRect(LocalToAbsoluteRect(overflow));
-  } else {
-    result = AbsoluteBoundingBoxRect();
-  }
-
-  std::optional<gfx::Rect> constraining_bounds =
-      UnboundedFrameConstrainingBounds();
-  if (constraining_bounds.has_value()) {
-    gfx::Rect unconstrained = result;
-    result.Intersect(*constraining_bounds);
-    if (result.IsEmpty()) {
-      // Intersect() resets to (0, 0, 0, 0) when completely out of bounds. Pin a
-      // 1x1 rect to the nearest allowed edge instead so the surface stays
-      // non-empty.
-      int max_x =
-          std::max(constraining_bounds->x(), constraining_bounds->right() - 1);
-      int max_y =
-          std::max(constraining_bounds->y(), constraining_bounds->bottom() - 1);
-      int clamped_x =
-          std::clamp(unconstrained.x(), constraining_bounds->x(), max_x);
-      int clamped_y =
-          std::clamp(unconstrained.y(), constraining_bounds->y(), max_y);
-      result = gfx::Rect(clamped_x, clamped_y, 1, 1);
-    }
-  }
-  return result;
-}
 
 std::optional<gfx::Rect> LayoutObject::UnboundedFrameConstrainingBounds()
     const {
@@ -3469,7 +3408,10 @@ void LayoutObject::SetStyle(const ComputedStyle& new_style,
 
   // TODO(cbiesinger): Shouldn't this check container->NeedsLayout, since that's
   // the one we'll mark for NeedsOverflowRecalc()?
-  if (diff.transform_changed && !NeedsLayout()) {
+  if ((diff.transform_changed ||
+       (diff.border_shape_changed &&
+        RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled())) &&
+      !NeedsLayout()) {
     if (LayoutBox* container = ContainingBox()) {
       container->SetNeedsOverflowRecalc();
     }
@@ -4045,12 +3987,39 @@ LayoutHTMLCanvas* LayoutObject::CanvasForDrawingLayoutObject() const {
   if (!IsBoxModelObject() || IsSVGChild() || !Style().IsInCanvasSubtree()) {
     return nullptr;
   }
-  if (const auto* element = DynamicTo<Element>(GetNode())) {
-    if (HTMLCanvasElement* canvas = element->CanvasForDrawing()) {
-      return DynamicTo<LayoutHTMLCanvas>(canvas->GetLayoutObject());
+  const auto* element = DynamicTo<Element>(GetNode());
+  if (!element) {
+    return nullptr;
+  }
+  HTMLCanvasElement* canvas = element->CanvasForDrawing();
+  if (!canvas) {
+    return nullptr;
+  }
+  auto* canvas_layout = DynamicTo<LayoutHTMLCanvas>(canvas->GetLayoutObject());
+  if (!canvas_layout) {
+    return nullptr;
+  }
+  // `CanvasForDrawing()` only matches a <canvas> in the same document, so if
+  // this document has no active top-layer elements, this object cannot have
+  // escaped its canvas into the top layer.
+  if (GetDocument().TopLayerElements().empty()) {
+    return canvas_layout;
+  }
+  // Check whether this element or any flat-tree ancestor up to `canvas` is
+  // rendered in the top layer. Checking `ComputedStyle` rather than layout
+  // ancestry works before `AddChild()` during `SetStyle()`.
+  if (Style().IsRenderedInTopLayer(*element)) {
+    return nullptr;
+  }
+  for (const Element* ancestor = FlatTreeTraversal::ParentElement(*element);
+       ancestor && ancestor != canvas;
+       ancestor = FlatTreeTraversal::ParentElement(*ancestor)) {
+    if (const ComputedStyle* ancestor_style = ancestor->GetComputedStyle();
+        ancestor_style && ancestor_style->IsRenderedInTopLayer(*ancestor)) {
+      return nullptr;
     }
   }
-  return nullptr;
+  return canvas_layout;
 }
 
 void LayoutObject::MapLocalToAncestor(const LayoutBoxModelObject* ancestor,
@@ -5215,7 +5184,10 @@ void LayoutObject::ImageNotifyFinished(ImageResourceContent* image) {
                  (frame && frame->IsAdFrame());
 
     if (is_ad) {
-      if (Image* img = image->GetImage()) {
+      // Only bitmap images can have HDR headroom; calling
+      // PaintImageForCurrentFrame() on an SVGImage synchronously updates its
+      // lifecycle and can re-enter layout.
+      if (Image* img = image->GetImage(); img && img->IsBitmapImage()) {
         // Headroom is on a log2 scale. 0.5f corresponds to 2^0.5 ~= 1.41x SDR
         // white.
         if (img->PaintImageForCurrentFrame().GetMaximumRenderedHdrHeadroom() >=

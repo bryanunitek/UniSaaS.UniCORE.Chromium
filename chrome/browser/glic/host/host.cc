@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <string>
 
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
@@ -20,13 +21,12 @@
 #include "chrome/browser/glic/host/context/glic_pin_candidate_provider.h"
 #include "chrome/browser/glic/host/context/glic_sharing_manager_provider.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic_guest_contents_manager.h"
 #include "chrome/browser/glic/host/glic_skills_manager.h"
 #include "chrome/browser/glic/host/glic_web_client_access.h"
 #include "chrome/browser/glic/host/glic_web_client_handler.h"
-#include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
-#include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
 #include "chrome/browser/glic/service/glic_instance_coordinator_impl.h"
 #include "chrome/browser/profiles/profile.h"
@@ -371,26 +371,19 @@ bool Host::Print() {
 }
 
 GlicWebClientAccess* Host::GetPrimaryWebClient() const {
-  auto* manager = web_client_manager();
+  auto* manager = guest_contents_manager();
   return manager ? manager->web_client_access() : nullptr;
 }
 
 void Host::UnsetWebClient() {
   client_state_.open_complete = false;
-  if (auto* manager = web_client_manager()) {
+  if (auto* manager = guest_contents_manager()) {
     manager->UnsetWebClient();
   }
 }
 
-void Host::CreateWebClient(
-    mojo::PendingReceiver<glic::mojom::WebClientHandler> web_client_receiver) {
-  if (auto* manager = web_client_manager()) {
-    manager->CreateWebClient(std::move(web_client_receiver));
-  }
-}
-
 void Host::WebClientInitialized() {
-  if (auto* manager = web_client_manager()) {
+  if (auto* manager = guest_contents_manager()) {
     manager->WebClientInitialized();
   }
   auto* client = GetPrimaryWebClient();
@@ -513,7 +506,7 @@ content::Visibility Host::GetExpectedVisibility() const {
 }
 
 content::WebContents* Host::web_client_contents() const {
-  auto* manager = web_client_manager();
+  auto* manager = guest_contents_manager();
   return manager ? manager->web_client_contents() : nullptr;
 }
 
@@ -530,30 +523,30 @@ void Host::OnGuestWebClientCleared(bool had_web_client) {
 }
 
 content::RenderFrameHost* Host::GetGuestMainFrame() const {
-  auto* manager = web_client_manager();
-  return manager ? manager->GetGuestMainFrame() : nullptr;
+  content::WebContents* contents = web_client_contents();
+  return contents ? contents->GetPrimaryMainFrame() : nullptr;
 }
 
-GlicWebClientManager* Host::web_client_manager() {
+GlicGuestContentsManager* Host::guest_contents_manager() {
   if (contents_) {
-    return &contents_->web_client_manager();
+    return &contents_->guest_contents_manager();
   }
   return nullptr;
 }
 
-const GlicWebClientManager* Host::web_client_manager() const {
+const GlicGuestContentsManager* Host::guest_contents_manager() const {
   if (contents_) {
-    return &contents_->web_client_manager();
+    return &contents_->guest_contents_manager();
   }
   return nullptr;
 }
 
-GlicWebClientManager* Host::GetWebClientManagerForTesting() {
-  return web_client_manager();
+GlicGuestContentsManager* Host::GetGuestContentsManagerForTesting() {
+  return guest_contents_manager();
 }
 
 mojom::WebClientState Host::web_client_state() const {
-  const auto* manager = web_client_manager();
+  const auto* manager = guest_contents_manager();
   return manager ? manager->web_client_state()
                  : mojom::WebClientState::kUninitialized;
 }
@@ -653,6 +646,12 @@ void Host::OnPanelUserInteraction() {
   observers_.Notify(&Observer::PanelUserInteraction);
 }
 
+void Host::OnPanelSizeChanged() {
+  if (contents_) {
+    contents_->OnPanelSizeChanged();
+  }
+}
+
 void Host::UpdateNativeLoadingState() {
   const bool should_show = ComputeIsShowingNativeLoading();
   if (is_showing_native_loading_ == should_show) {
@@ -673,24 +672,6 @@ void Host::NotifyInstanceActivationChanged(bool is_active) {
   }
 }
 
-void Host::OnActuatingChanged(bool actuating) {
-  if (contents_) {
-    contents_->OnActuatingChanged(actuating);
-  }
-}
-
-void Host::OnAwaitingResponseChanged(bool awaiting_response) {
-  if (contents_) {
-    contents_->OnAwaitingResponseChanged(awaiting_response);
-  }
-}
-
-void Host::OnTaskTabsVisibilityChanged(bool has_visible_tab) {
-  if (contents_) {
-    contents_->OnTaskTabsVisibilityChanged(has_visible_tab);
-  }
-}
-
 void Host::NotifyAdditionalContext(mojom::AdditionalContextPtr context) {
   if (IsPrimaryClientOpen()) {
     GetPrimaryWebClient()->NotifyAdditionalContext(std::move(context));
@@ -704,6 +685,44 @@ void Host::NotifyDataTransferActionsBlocked(
   if (auto* client = GetPrimaryWebClient()) {
     client->NotifyDataTransferActionsBlocked(std::move(notice));
   }
+}
+
+bool Host::TryCoalescePendingPanelOpenTurnId(
+    mojom::InvocationSource invocation_source,
+    const std::string& turn_id) {
+  // Only coalesce when the pending unsent PanelWillOpen came from the same
+  // invocation source and already carries a non-empty turn_id, replacing the
+  // superseded turn in place. Otherwise let the caller deliver `turn_id` via
+  // InvokeOptions::navigate_to_turn, since the web client gates
+  // PanelOpeningData.conversationInfo.turnId on invocationSource for backwards
+  // compatibility with older Chrome versions.
+  if (turn_id.empty() || !panel_open_ || GetPrimaryWebClient() ||
+      invocation_source_ != invocation_source || !pending_panel_open_options_ ||
+      !pending_panel_open_options_->conversation_info) {
+    return false;
+  }
+  const auto& pending_turn_id =
+      pending_panel_open_options_->conversation_info->turn_id;
+  if (!pending_turn_id || pending_turn_id->empty()) {
+    return false;
+  }
+  pending_panel_open_options_->conversation_info->turn_id = turn_id;
+  return true;
+}
+
+std::optional<std::string> Host::GetPendingPanelOpenTurnId(
+    mojom::InvocationSource invocation_source) const {
+  if (GetPrimaryWebClient() || invocation_source_ != invocation_source ||
+      !pending_panel_open_options_ ||
+      !pending_panel_open_options_->conversation_info) {
+    return std::nullopt;
+  }
+  const std::optional<std::string>& pending_turn_id =
+      pending_panel_open_options_->conversation_info->turn_id;
+  if (!pending_turn_id || pending_turn_id->empty()) {
+    return std::nullopt;
+  }
+  return pending_turn_id;
 }
 
 content::RenderProcessHost* Host::GetWebClientRenderProcessHost() const {

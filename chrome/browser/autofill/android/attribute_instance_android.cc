@@ -15,7 +15,7 @@
 
 namespace autofill {
 
-base::android::ScopedJavaLocalRef<jobject> AttributeInstanceAndroid::Create(
+jni_zero::ScopedJavaLocalRef<jobject> AttributeInstanceAndroid::Create(
     JNIEnv* env,
     const AttributeInstanceAndroid& attribute_instance) {
   if (std::holds_alternative<AttributeInstanceAndroidDateType>(
@@ -23,22 +23,24 @@ base::android::ScopedJavaLocalRef<jobject> AttributeInstanceAndroid::Create(
     const AttributeInstanceAndroidDateType& date_value =
         std::get<AttributeInstanceAndroidDateType>(attribute_instance.value);
     return Java_AttributeInstance_Constructor(
-        env, jni_zero::ToJniType(env, attribute_instance.attribute_type),
+        env,
+        AttributeTypeAndroid::Create(env, attribute_instance.attribute_type),
         date_value.day, date_value.month, date_value.year,
         attribute_instance.verification_status);
   } else {
     const std::u16string& string_value =
         std::get<std::u16string>(attribute_instance.value);
     return Java_AttributeInstance_Constructor(
-        env, jni_zero::ToJniType(env, attribute_instance.attribute_type),
+        env,
+        AttributeTypeAndroid::Create(env, attribute_instance.attribute_type),
         string_value, attribute_instance.verification_status);
   }
 }
 
 AttributeInstanceAndroid AttributeInstanceAndroid::FromJavaAttributeInstance(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& j_attribute_instance) {
-  AttributeTypeAndroid type = jni_zero::FromJniType<AttributeTypeAndroid>(
+    jni_zero::JavaRef<jobject> j_attribute_instance) {
+  AttributeTypeAndroid type = AttributeTypeAndroid::FromJavaAttributeType(
       env, Java_AttributeInstance_getAttributeType(env, j_attribute_instance));
   VerificationStatus attribute_verification_status =
       Java_AttributeInstance_getVerificationStatus(env, j_attribute_instance);

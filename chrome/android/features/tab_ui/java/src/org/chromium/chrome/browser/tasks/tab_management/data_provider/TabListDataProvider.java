@@ -6,7 +6,6 @@ package org.chromium.chrome.browser.tasks.tab_management.data_provider;
 
 import org.chromium.base.Callback;
 import org.chromium.base.ObserverList;
-import org.chromium.base.Token;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
@@ -14,6 +13,8 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tabmodel.IncognitoTabModel;
+import org.chromium.chrome.browser.tabmodel.IncognitoTabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabGroupColorUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabGroupTitleUtils;
@@ -41,6 +42,16 @@ public abstract class TabListDataProvider {
     private final @Nullable NullableObservableSupplier<TabModel> mHighlightTabModelSupplier;
     private final Callback<@Nullable TabModel> mOnHighlightTabModelChanged =
             model -> refreshHighlight();
+    // Non-highlight attached models retain their own foreground tabs, so ignore the firing model's
+    // list and re-read from the highlight model.
+    private final Callback<List<Tab>> mOnForegroundTabsChanged = tabs -> updateForegroundTabs();
+    private final IncognitoTabModelObserver mIncognitoTabModelObserver =
+            new IncognitoTabModelObserver() {
+                @Override
+                public void onIncognitoModelCreated() {
+                    assertModelsSupported(mAttachedTabModels);
+                }
+            };
 
     /**
      * The models currently observed, in the order they were attached, with each tab ID held by at
@@ -206,7 +217,20 @@ public abstract class TabListDataProvider {
         // The provider only attaches to models between requestDataReset() and stop(), but the
         // mediator also asks while the list is hidden, so read the supplier's list instead.
         List<TabModel> models = mTabModelListSupplier.get();
+        assert haveSameProfile(models) : "All TabModels in one list must share one Profile.";
         return !models.isEmpty() && models.get(0).isIncognitoBranded();
+    }
+
+    /**
+     * Returns whether the TabModels this provider shows tabs from are off the record or false when
+     * there are none. {@link #haveSameProfile} asserts that all of them give the same answer, so
+     * the first model answers for all of them.
+     */
+    public boolean isOffTheRecord() {
+        // Reads the supplier's list for the same reason as isIncognitoBranded().
+        List<TabModel> models = mTabModelListSupplier.get();
+        assert haveSameProfile(models) : "All TabModels in one list must share one Profile.";
+        return !models.isEmpty() && models.get(0).isOffTheRecord();
     }
 
     /**
@@ -216,7 +240,9 @@ public abstract class TabListDataProvider {
      */
     public @Nullable Profile getProfile() {
         // Reads the supplier's list for the same reason as isIncognitoBranded().
-        for (TabModel model : mTabModelListSupplier.get()) {
+        List<TabModel> models = mTabModelListSupplier.get();
+        assert haveSameProfile(models) : "All TabModels in one list must share one Profile.";
+        for (TabModel model : models) {
             Profile profile = model.getProfile();
             if (profile != null) return profile;
         }
@@ -243,6 +269,12 @@ public abstract class TabListDataProvider {
     public @Nullable Tab getSelectedTab() {
         TabModel model = getHighlightTabModel();
         return model == null ? null : TabModelUtils.getCurrentTab(model);
+    }
+
+    /** Returns the highlight {@link TabModel}'s foreground tabs, or an empty list if none. */
+    public List<Tab> getForegroundTabs() {
+        TabModel model = getHighlightTabModel();
+        return model == null ? List.of() : model.getForegroundTabsSupplier().get();
     }
 
     /**
@@ -358,7 +390,7 @@ public abstract class TabListDataProvider {
      *
      * @param tabGroupId The ID of the tab group to check.
      */
-    protected boolean isGroupRemoving(Token tabGroupId) {
+    protected boolean isGroupRemoving(TabGroupId tabGroupId) {
         return false;
     }
 
@@ -381,11 +413,13 @@ public abstract class TabListDataProvider {
      * @return A new {@link TabItem} representing {@code tab}.
      */
     protected TabItem createTabItem(@Nullable Tab selectedTab, Tab tab) {
+        @TabId int tabId = tab.getId();
         return new TabItem(
-                tab.getId(),
+                tabId,
                 tab.equals(selectedTab),
                 tab.getIsPinned(),
-                isTabMultiSelected(tab.getId()));
+                isTabMultiSelected(tabId),
+                containsTabId(getForegroundTabs(), tabId));
     }
 
     /**
@@ -550,6 +584,33 @@ public abstract class TabListDataProvider {
         }
     }
 
+    /** Emits {@link PayloadType#SPLIT_STATE} for each visible {@link TabItem} in {@code tabs}. */
+    protected void notifySplitStateChanged(List<Tab> tabs) {
+        for (Tab tab : tabs) {
+            notifySplitStateChanged(tab);
+        }
+    }
+
+    /**
+     * Emits {@link PayloadType#SPLIT_STATE} once for each visible {@link TabItem} in {@code
+     * newTabs} or removed from {@code prevTabs}.
+     */
+    protected void notifySplitStateChanged(List<Tab> prevTabs, List<Tab> newTabs) {
+        notifySplitStateChanged(newTabs);
+        for (Tab tab : prevTabs) {
+            if (!containsTabId(newTabs, tab.getId())) {
+                notifySplitStateChanged(tab);
+            }
+        }
+    }
+
+    private void notifySplitStateChanged(Tab tab) {
+        int index = indexOfTabId(tab.getId());
+        if (index != TabList.INVALID_TAB_INDEX) {
+            updateTabItem((TabItem) mItems.get(index), PayloadType.SPLIT_STATE);
+        }
+    }
+
     /**
      * Notifies observers that a tab closure was undone if the tab is in scope.
      *
@@ -670,7 +731,7 @@ public abstract class TabListDataProvider {
      *
      * @param tabGroupId The ID of the tab group to find.
      */
-    protected int indexOfTabGroupId(Token tabGroupId) {
+    protected int indexOfTabGroupId(TabGroupId tabGroupId) {
         for (int i = 0; i < mItems.size(); i++) {
             if (matchesTabGroupId(mItems.get(i), tabGroupId)) return i;
         }
@@ -697,7 +758,7 @@ public abstract class TabListDataProvider {
         int itemIndex = 0;
         for (Tab tab : model) {
             int tabId = tab.getId();
-            Token tabGroupId = TabGroupId.toOptionalToken(tab.getTabGroupId());
+            TabGroupId tabGroupId = tab.getTabGroupId();
             // Skip headers of groups being removed. When a group's last tab merges into a later
             // group, its empty header stays in mItems until didRemoveTabGroup, and no TabModel
             // tab would ever step past it.
@@ -743,13 +804,21 @@ public abstract class TabListDataProvider {
         return item instanceof TabItem tabItem && tabItem.getTabId() == tabId;
     }
 
+    /** Returns whether {@code tabs} contains a {@link Tab} with ID {@code tabId}. */
+    private static boolean containsTabId(List<Tab> tabs, @TabId int tabId) {
+        for (int i = 0; i < tabs.size(); i++) {
+            if (tabs.get(i).getId() == tabId) return true;
+        }
+        return false;
+    }
+
     /**
      * Returns whether {@code item} is a {@link TabGroupItem} matching {@code tabGroupId}.
      *
      * @param item The {@link TabListItem} to check.
-     * @param tabGroupId The tab group {@link Token} to match against, or null.
+     * @param tabGroupId The {@link TabGroupId} to match against, or null.
      */
-    private static boolean matchesTabGroupId(TabListItem item, @Nullable Token tabGroupId) {
+    private static boolean matchesTabGroupId(TabListItem item, @Nullable TabGroupId tabGroupId) {
         return tabGroupId != null
                 && item instanceof TabGroupItem groupItem
                 && groupItem.getTabGroupId().equals(tabGroupId);
@@ -790,7 +859,21 @@ public abstract class TabListDataProvider {
         Tab tab = getSelectedTab();
         int index = tab == null ? TabList.INVALID_TAB_INDEX : indexOfItemForTab(tab.getId());
         moveHighlightTo(index);
+        updateForegroundTabs();
         updateMultiSelection();
+    }
+
+    private void updateForegroundTabs() {
+        List<Tab> foregroundTabs = getForegroundTabs();
+        for (int i = 0; i < mItems.size(); i++) {
+            if (mItems.get(i) instanceof TabItem tabItem) {
+                boolean isInForeground = containsTabId(foregroundTabs, tabItem.getTabId());
+                if (tabItem.isInForeground() != isInForeground) {
+                    updateItemAt(
+                            i, tabItem.withInForeground(isInForeground), PayloadType.FOREGROUND);
+                }
+            }
+        }
     }
 
     /**
@@ -851,6 +934,7 @@ public abstract class TabListDataProvider {
 
     private void attachToModels(List<TabModel> models) {
         if (hasSameModels(models) || mTabModelObserver == null) return;
+        assertModelsSupported(models);
         detachFromAttachedModels();
         for (TabModel model : models) {
             attachToModel(model);
@@ -872,6 +956,10 @@ public abstract class TabListDataProvider {
         if (mTabGroupObserver != null) {
             model.addTabGroupObserver(mTabGroupObserver);
         }
+        model.getForegroundTabsSupplier().addSyncObserver(mOnForegroundTabsChanged);
+        if (supportsMultipleModels() && model instanceof IncognitoTabModel incognitoModel) {
+            incognitoModel.addIncognitoObserver(mIncognitoTabModelObserver);
+        }
         mAttachedTabModels.add(model);
         if (!model.isTabStateInitialized()) mLoadingTabModels.add(model);
     }
@@ -882,6 +970,10 @@ public abstract class TabListDataProvider {
         }
         if (mTabGroupObserver != null) {
             model.removeTabGroupObserver(mTabGroupObserver);
+        }
+        model.getForegroundTabsSupplier().removeObserver(mOnForegroundTabsChanged);
+        if (supportsMultipleModels() && model instanceof IncognitoTabModel incognitoModel) {
+            incognitoModel.removeIncognitoObserver(mIncognitoTabModelObserver);
         }
         mAttachedTabModels.remove(model);
         mLoadingTabModels.remove(model);
@@ -944,26 +1036,38 @@ public abstract class TabListDataProvider {
 
     /**
      * Returns whether every model in {@code models} has the same off-the-record and incognito
-     * branded state, and every model that has a profile has the same one.
+     * branded state, every model that has a profile has the same one, and every model that reports
+     * an owning original profile has the same one.
      */
     private static boolean haveSameProfile(List<TabModel> models) {
-        if (models.isEmpty()) return true;
-        // An incognito model has no profile until its first tab is created, but it already reports
-        // that it's off the record, so compare that for every model and skip the null profile.
+        if (models.size() <= 1) return true;
+        // An incognito model has no off-the-record profile until its first tab is created, but it
+        // already reports that it's off the record and may report its owning original profile, so
+        // compare those for every model and skip null profiles.
         boolean offTheRecord = models.get(0).isOffTheRecord();
         // Some off-the-record models don't use the incognito look (e.g. ephemeral Custom Tabs), so
         // compare that too.
         boolean incognitoBranded = models.get(0).isIncognitoBranded();
         Profile profile = null;
+        Profile originalProfile = null;
         for (TabModel model : models) {
             if (model.isOffTheRecord() != offTheRecord) return false;
             if (model.isIncognitoBranded() != incognitoBranded) return false;
             Profile modelProfile = model.getProfile();
-            if (modelProfile == null) continue;
-            if (profile == null) {
-                profile = modelProfile;
-            } else if (modelProfile != profile) {
-                return false;
+            if (modelProfile != null) {
+                if (profile == null) {
+                    profile = modelProfile;
+                } else if (modelProfile != profile) {
+                    return false;
+                }
+            }
+            Profile modelOriginalProfile = model.getOriginalProfile();
+            if (modelOriginalProfile != null) {
+                if (originalProfile == null) {
+                    originalProfile = modelOriginalProfile;
+                } else if (modelOriginalProfile != originalProfile) {
+                    return false;
+                }
             }
         }
         return true;

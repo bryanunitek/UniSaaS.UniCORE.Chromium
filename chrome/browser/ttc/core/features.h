@@ -52,6 +52,27 @@ BASE_DECLARE_FEATURE(kTtcHotlClickConfirmation);
 inline constexpr base::FeatureParam<base::TimeDelta> kHotlConfirmationTimeout{
     &kTtcHotlClickConfirmation, "confirmation_timeout", base::Seconds(10)};
 
+// Finch-configurable maximum time to let already-queued model playback finish
+// draining before flushing it and routing microphone audio to the HOTL speech
+// recognizer.
+inline constexpr base::FeatureParam<base::TimeDelta> kHotlPlaybackDrainTimeout{
+    &kTtcHotlClickConfirmation, "playback_drain_timeout", base::Seconds(2)};
+
+// Finch-configurable delay after queued playback drains or flushes before
+// routing microphone frames to the HOTL speech recognizer, covering output
+// latency and in-flight capture chunks.
+inline constexpr base::FeatureParam<base::TimeDelta>
+    kHotlPlaybackDrainTailGuard{&kTtcHotlClickConfirmation,
+                                "playback_drain_tail_guard",
+                                base::Milliseconds(250)};
+
+// Finch-configurable delay after a finalized ambiguous confirmation utterance
+// before aborting confirmation, allowing hesitation fillers and multi-segment
+// corrections to finish before handing control back to the model.
+inline constexpr base::FeatureParam<base::TimeDelta>
+    kHotlAmbiguousSpeechDebounce{&kTtcHotlClickConfirmation,
+                                 "ambiguous_speech_debounce", base::Seconds(1)};
+
 // Warns the user with a toast when the system output is muted or very quiet,
 // so that they know why they don't hear the model. Only ChromeOS reads the
 // output volume so far; other platforms never warn.
@@ -88,6 +109,10 @@ BASE_DECLARE_FEATURE(kTtcOpenUrlValidation);
 // Enables the `get_screenshot` tool for TTC.
 // TODO(b/592436054): Re-enable by default once follow-up work lands.
 BASE_DECLARE_FEATURE(kTtcGetScreenshot);
+
+// Ducks playing Chrome tab audio via MediaSession AudioFocusManager while the
+// model is speaking on Desktop.
+BASE_DECLARE_FEATURE(kTtcAudioDucking);
 
 }  // namespace ttc
 

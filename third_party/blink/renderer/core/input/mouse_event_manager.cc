@@ -52,7 +52,7 @@
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
 #include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/vector2d_f.h"
@@ -302,8 +302,7 @@ MouseEventManager::DispatchMouseEvent(
         HTMLDialogElement::HandleDialogLightDismissForClick(
             *pointer_down_target, *pointer_up_target);
       }
-      UIEventTiming event_timing(frame_.Get(),
-                                 target_node->GetDocument().GetFrame(), *event);
+      UIEventTiming event_timing(target_node->GetDocument().GetFrame(), *event);
 
       if (should_dispatch) {
         input_event_result = event_handling_util::ToWebInputEventResult(
@@ -320,8 +319,7 @@ MouseEventManager::DispatchMouseEvent(
           mouse_event.FromTouch() ? MouseEvent::kFromTouch
                                   : MouseEvent::kRealOrIndistinguishable,
           mouse_event.menu_source_type);
-      UIEventTiming event_timing(frame_.Get(),
-                                 target_node->GetDocument().GetFrame(), *event);
+      UIEventTiming event_timing(target_node->GetDocument().GetFrame(), *event);
 
       if (should_dispatch) {
         input_event_result = event_handling_util::ToWebInputEventResult(
@@ -344,15 +342,18 @@ MouseEventManager::SetElementUnderMouseAndDispatchMouseEvent(
     const WebMouseEvent& web_mouse_event,
     PointerEventFactory::PointerTarget* pointer_down_target,
     PointerEventFactory::PointerTarget* pointer_up_target) {
-  // This method is used by GestureManager::HandleGestureTap to apply hover
-  // states based on the tap. Note that we do not want to update the cached
-  // mouse position here (using SetLastKnownMousePosition), since that would
-  // cause the hover state to stick to the tap's viewport coordinates after a
-  // scroll.
-  //
-  // TODO(crbug.com/368256331): If there IS a cached mouse position, the hover
-  // state will revert to it as soon as somebody calls MarkHoverStateDirty,
-  // which isn't ideal.
+  // This method is used by GestureManager to apply hover states based on touch
+  // gestures. Note that we do not want to update the cached mouse position here
+  // (using SetLastKnownMousePosition), since that would cause the hover state
+  // to stick to the tap's viewport coordinates after a scroll
+  // (crbug.com/366020097). Instead, clear the cached mouse position across the
+  // local frame tree so subsequent layout changes or scrolls do not revert
+  // hover to a stale mouse position (crbug.com/368256331).
+  if (web_mouse_event.FromTouch()) {
+    frame_->LocalFrameRoot()
+        .GetEventHandler()
+        .ClearLastKnownMousePositionInLocalSubtree();
+  }
 
   SetElementUnderMouse(target_element, web_mouse_event);
   return DispatchMouseEvent(

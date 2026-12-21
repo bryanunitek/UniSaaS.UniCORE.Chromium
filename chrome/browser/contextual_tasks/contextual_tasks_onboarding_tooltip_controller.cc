@@ -15,6 +15,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/feature_engagement/tracker_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -291,10 +292,11 @@ void ContextualTasksOnboardingTooltipController::CloseBubbleWidget() {
 
   if (bubble_widget_) {
     bubble_widget_observation_.Reset();
+    // Reset via a local so re-entrant callbacks observe a null `bubble_widget_`
+    // while `~Widget()` closes the `CLIENT_OWNS_WIDGET` native window
+    // asynchronously.
     std::unique_ptr<views::Widget> widget = std::move(bubble_widget_);
-    if (!widget->IsClosed()) {
-      widget->CloseNow();
-    }
+    widget.reset();
   }
 }
 
@@ -355,6 +357,8 @@ void ContextualTasksOnboardingTooltipController::MaybeShowBubble(
   if (bubble_widget_) {
     CloseBubbleWidget();
   }
+  const bool show_debug_ui_border =
+      ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(profile_);
   if (IsAskGoogleEntryPointEligible()) {
     if (ShouldShowVariant(
             ContextualTasksOnboardingBubbleView::Variant::kAskGoogle)) {
@@ -369,7 +373,7 @@ void ContextualTasksOnboardingTooltipController::MaybeShowBubble(
               &ContextualTasksOnboardingTooltipController::OnLearnMorePressed,
               weak_ptr_factory_.GetWeakPtr(),
               ContextualTasksOnboardingBubbleView::Variant::kAskGoogle),
-          GetBrowserParentWindow(browser_window_));
+          GetBrowserParentWindow(browser_window_), show_debug_ui_border);
 
       if (bubble_widget_) {
         RefreshWebContentsObservations();
@@ -395,7 +399,7 @@ void ContextualTasksOnboardingTooltipController::MaybeShowBubble(
             &ContextualTasksOnboardingTooltipController::OnLearnMorePressed,
             weak_ptr_factory_.GetWeakPtr(),
             ContextualTasksOnboardingBubbleView::Variant::kOnboarding),
-        GetBrowserParentWindow(browser_window_));
+        GetBrowserParentWindow(browser_window_), show_debug_ui_border);
     if (bubble_widget_) {
       RefreshWebContentsObservations();
       active_variant_ =
@@ -547,10 +551,16 @@ void ContextualTasksOnboardingTooltipController::OnLearnMorePressed(
                         ContextualTasksOnboardingBubbleView::Variant::kAskGoogle
                     ? GetContextualTasksTabHelpUrl()
                     : GetContextualTasksOnboardingTooltipHelpUrl());
-  if (help_url.is_valid()) {
-    browser_window_->OpenGURL(
-        help_url, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
+  if (!help_url.is_valid()) {
+    return;
   }
+  if (auto* panel_controller =
+          ContextualTasksPanelController::From(browser_window_)) {
+    panel_controller->OpenUrlInNewTab(help_url);
+    return;
+  }
+  browser_window_->OpenGURL(
+      help_url, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
 }
 
 void ContextualTasksOnboardingTooltipController::OnImpressionTimerFired(

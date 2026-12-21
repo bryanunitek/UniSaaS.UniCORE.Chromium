@@ -22,6 +22,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/pass_key.h"
+#include "mojo/public/cpp/bindings/connection_group.h"
 #include "mojo/public/cpp/bindings/connection_group_ref.h"
 #include "mojo/public/cpp/bindings/interface_endpoint_client.h"
 #include "mojo/public/cpp/bindings/interface_endpoint_controller.h"
@@ -486,6 +487,11 @@ void MultiplexRouter::SetIncomingMessageFilter(
 
 void MultiplexRouter::SetConnectionGroup(ConnectionGroupRef ref) {
   connector_.SetConnectionGroup(std::move(ref));
+}
+
+void MultiplexRouter::SetWeakConnectionGroup(
+    scoped_refptr<ConnectionGroup> group) {
+  connector_.SetWeakConnectionGroup(std::move(group));
 }
 
 InterfaceId MultiplexRouter::AssociateInterface(
@@ -1383,6 +1389,23 @@ void MultiplexRouter::CloseEndpointsForMessage(const Message& message) {
   }
 
   ProcessTasks(NO_DIRECT_CLIENT_CALLS, nullptr);
+}
+
+void EnableUnassociatedUsage(ScopedInterfaceEndpointHandle* handle) {
+  DCHECK(handle->is_valid());
+
+  MessagePipe pipe;
+  scoped_refptr<MultiplexRouter> router0 =
+      MultiplexRouter::CreateAndStartReceiving(
+          std::move(pipe.handle0), MultiplexRouter::MULTI_INTERFACE, false,
+          base::SequencedTaskRunner::GetCurrentDefault());
+  scoped_refptr<MultiplexRouter> router1 =
+      MultiplexRouter::CreateAndStartReceiving(
+          std::move(pipe.handle1), MultiplexRouter::MULTI_INTERFACE, true,
+          base::SequencedTaskRunner::GetCurrentDefault());
+
+  InterfaceId id = router1->AssociateInterface(std::move(*handle));
+  *handle = router0->CreateLocalEndpointHandle(id);
 }
 
 }  // namespace mojo::internal

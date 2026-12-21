@@ -6,19 +6,25 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "base/check.h"
 #include "base/containers/adapters.h"
+#include "base/containers/enum_set.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/notreached.h"
+#include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/task_ui/actor_task_client_ui_config.h"
+#include "chrome/browser/actor/task_ui/actor_task_ui_metrics.h"
 #include "chrome/browser/tab_list/constants.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -41,6 +47,23 @@ using UserRequest = ActorTaskUiModel::UserRequest;
 // other clients have their own task UI.
 bool SupportsTaskType(const ActorTask& task) {
   return task.source_info().type == TaskSourceInfo::Client::kBrowserActuator;
+}
+
+// Returns the `ActorTaskClientUiConfig` client ID for `task`, or an empty
+// string when Chrome doesn't know who started it. A task started from a Gemini
+// conversation belongs to the Gemini client.
+std::string_view GetClientId(const ActorTask& task) {
+  const std::optional<TaskSourceInfo::Conversation>& conversation =
+      task.source_info().conversation;
+  if (!conversation.has_value()) {
+    return {};
+  }
+  // Exhaustive so that a new provider needs an explicit client ID.
+  switch (conversation->provider) {
+    case TaskSourceInfo::Conversation::Provider::kGemini:
+      return kGeminiClientId;
+  }
+  NOTREACHED();
 }
 
 Lifecycle GetLifecycle(const ActorTask& task) {
@@ -78,8 +101,7 @@ Lifecycle GetLifecycle(const ActorTask& task) {
 //   to: `kOther`. No reason stands for a sign-in yet, so `kSignIn` isn't
 //   produced.
 UserRequest::Kind GetUserRequestKind(const ActorTask& task) {
-  // A task the actor paused has handed its page to the user. Check this first:
-  // the interrupt reason of an earlier interruption can still be set.
+  // A task the actor paused has handed its page to the user.
   if (task.GetState() == State::kPausedByActor) {
     return UserRequest::Kind::kActOnPage;
   }
@@ -91,6 +113,7 @@ UserRequest::Kind GetUserRequestKind(const ActorTask& task) {
   using enum ActorTask::InterruptReason;
   switch (*reason) {
     case kWaitingUserConfirmation:
+    case kWaitingUserNavigationConfirmation:
       return UserRequest::Kind::kConfirmation;
     case kWaitingUserInput:
     case kWaitingUserClarification:
@@ -148,8 +171,6 @@ Controls GetAllowedControls(Lifecycle lifecycle,
 // Selects the tab behind `actor_surface_handle`, if it still exists, and brings
 // its window to the front.
 void ActivateTab(ActorSurfaceHandle actor_surface_handle) {
-  // Observers run inside `ActorTask::TakeOver()`, and one may close the tab, so
-  // it can be gone here. The takeover still stands; there's nothing to focus.
   tabs::TabInterface* tab = actor_surface_handle.GetTabHandle().Get();
   if (!tab) {
     return;
@@ -165,10 +186,38 @@ void ActivateTab(ActorSurfaceHandle actor_surface_handle) {
       return;
     }
     tab_list->ActivateTab(tab->GetHandle());
+    // Re-resolve `tab` and `window` after activation, which runs observers
+    // synchronously and may close the tab or window.
+    tab = actor_surface_handle.GetTabHandle().Get();
+    if (!tab) {
+      return;
+    }
+    window = tab->GetBrowserWindowInterface();
+    if (!window) {
+      return;
+    }
   }
   if (::ui::BaseWindow* base_window = window->GetWindow()) {
     base_window->Activate();
   }
+}
+
+std::optional<ActorTaskUiOutcome> ToTerminalOutcome(Lifecycle lifecycle) {
+  switch (lifecycle) {
+    case Lifecycle::kSucceeded:
+      return ActorTaskUiOutcome::kSucceeded;
+    case Lifecycle::kFailed:
+      return ActorTaskUiOutcome::kFailed;
+    case Lifecycle::kCancelled:
+      return ActorTaskUiOutcome::kCancelled;
+    case Lifecycle::kStarting:
+    case Lifecycle::kRunning:
+    case Lifecycle::kPaused:
+    case Lifecycle::kNeedsUser:
+    case Lifecycle::kUserInControl:
+      return std::nullopt;
+  }
+  NOTREACHED();
 }
 
 }  // namespace
@@ -186,6 +235,7 @@ ActorTaskUiModelImpl::ActorTaskUiModelImpl(ActorKeyedService& service)
       service_->AddTaskSurfacesChangedCallback(
           base::BindRepeating(&ActorTaskUiModelImpl::OnTaskActorSurfacesChanged,
                               weak_ptr_factory_.GetWeakPtr()));
+  surface_registry_observation_.Observe(&service_->GetSurfaceRegistry());
 }
 
 ActorTaskUiModelImpl::~ActorTaskUiModelImpl() {
@@ -240,6 +290,18 @@ void ActorTaskUiModelImpl::Resume(TaskUiId id) {
   PostControl(id, Control::kResume);
 }
 
+void ActorTaskUiModelImpl::FocusTab(TaskUiId id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!tasks_.contains(id)) {
+    return;
+  }
+  // Posted so that a surface can call `FocusTab()` from an observer method
+  // without tab/window activation re-entering model notifications.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ActorTaskUiModelImpl::RunFocusTab,
+                                weak_ptr_factory_.GetWeakPtr(), id));
+}
+
 void ActorTaskUiModelImpl::OnTaskStateChanged(ActorTask& task) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!SupportsTaskType(task)) {
@@ -259,6 +321,12 @@ void ActorTaskUiModelImpl::OnTaskStepProgressChanged(
   if (!task_view || task.IsCompleted() || step_progress.empty()) {
     return;
   }
+  TaskMetricsState& metrics_state = task_metrics_state_.at(task_view->id);
+  if (!metrics_state.recorded_first_status) {
+    metrics_state.recorded_first_status = true;
+    RecordActorTaskUiTimeToFirstStatus(base::TimeTicks::Now() -
+                                       metrics_state.created_time);
+  }
   task_view->worklog.emplace_back(base::Time::Now(), step_progress);
   NotifyTaskUpdated(*task_view);
 }
@@ -274,6 +342,17 @@ void ActorTaskUiModelImpl::OnTaskActorSurfacesChanged(ActorTask& task) {
   // Notify even if the view looks unchanged: a headless actor surface that
   // moves into a tab keeps its handle, but `GetTabHandle()` changes.
   NotifyTaskUpdated(*task_view);
+}
+
+void ActorTaskUiModelImpl::OnActorSurfaceDestroyed(
+    ActorSurfaceHandle actor_surface_handle) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  CHECK(!actor_surface_handle.is_null());
+  for (const auto& [_, task_view] : tasks_) {
+    if (task_view.actor_surface_handle == actor_surface_handle) {
+      NotifyTaskUpdated(task_view);
+    }
+  }
 }
 
 ActorTaskUiModel::TaskView* ActorTaskUiModelImpl::FindTaskView(TaskId task_id) {
@@ -299,8 +378,19 @@ ActorTaskUiModelImpl::CreateOrUpdateTaskView(const ActorTask& task) {
     task_view->id = id;
     task_view->actor_task_id = task.id();
     task_view->title = task.title();
+    // The task's conversation is set when the task is created, so its client
+    // doesn't change.
+    task_view->caller_id = std::string(GetClientId(task));
     task_view->start_time = base::Time::Now();
+    task_metrics_state_.emplace(
+        id, TaskMetricsState{.created_time = base::TimeTicks::Now()});
+    RecordActorTaskUiTaskStarted(
+        ActorTaskClientUiConfig::ForClient(task_view->caller_id).metric_id);
   }
+  const std::optional<UserRequest::Kind> previous_request_kind =
+      (!is_new_task && task_view->user_request)
+          ? std::make_optional(task_view->user_request->kind)
+          : std::nullopt;
   const Lifecycle lifecycle = GetLifecycle(task);
   std::optional<UserRequest> user_request;
   if (lifecycle == Lifecycle::kNeedsUser) {
@@ -308,8 +398,11 @@ ActorTaskUiModelImpl::CreateOrUpdateTaskView(const ActorTask& task) {
   }
   const ActorSurfaceHandle actor_surface_handle =
       task.GetLastActuatedActorSurface();
-  const Controls allowed_controls =
-      GetAllowedControls(lifecycle, task, actor_surface_handle);
+  // Offer only the controls that both the task's state and its client allow.
+  const Controls allowed_controls = base::Intersection(
+      GetAllowedControls(lifecycle, task, actor_surface_handle),
+      ActorTaskClientUiConfig::ForClient(task_view->caller_id)
+          .allowed_controls);
   const bool changed =
       is_new_task ||
       std::tie(task_view->lifecycle, task_view->user_request,
@@ -320,6 +413,31 @@ ActorTaskUiModelImpl::CreateOrUpdateTaskView(const ActorTask& task) {
   task_view->user_request = std::move(user_request);
   task_view->actor_surface_handle = actor_surface_handle;
   task_view->allowed_controls = allowed_controls;
+
+  if (previous_request_kind && !task_view->user_request &&
+      (lifecycle == Lifecycle::kRunning ||
+       lifecycle == Lifecycle::kUserInControl ||
+       lifecycle == Lifecycle::kSucceeded)) {
+    RecordActorTaskUiUserRequestAnswered(*previous_request_kind);
+  }
+  if (task_view->user_request &&
+      (!previous_request_kind ||
+       task_view->user_request->kind != *previous_request_kind)) {
+    RecordActorTaskUiUserRequestShown(task_view->user_request->kind);
+  }
+  TaskMetricsState& metrics_state = task_metrics_state_.at(task_view->id);
+  if (lifecycle == Lifecycle::kUserInControl) {
+    metrics_state.had_take_over = true;
+  }
+  if (!metrics_state.recorded_outcome) {
+    if (std::optional<ActorTaskUiOutcome> outcome =
+            ToTerminalOutcome(lifecycle)) {
+      metrics_state.recorded_outcome = true;
+      RecordActorTaskUiTaskOutcome(*outcome);
+      RecordActorTaskUiTaskHadTakeOver(metrics_state.had_take_over);
+      RecordActorTaskUiTaskWasStopped(metrics_state.was_stopped);
+    }
+  }
   return {task_view, changed};
 }
 
@@ -362,26 +480,21 @@ void ActorTaskUiModelImpl::RunControl(TaskUiId id, Control control) {
     }
     return;
   }
+  RecordActorTaskUiControl(control);
   switch (control) {
     case Control::kStop:
+      task_metrics_state_.at(id).was_stopped = true;
       service_->StopTask(actor_task_id,
                          ActorTask::StoppedReason::kStoppedByUser);
       return;
     case Control::kPause:
       task->Pause(/*from_actor=*/false);
       return;
-    case Control::kTakeOver: {
-      // Read before `TakeOver()`, whose state change updates `task_view`.
-      const ActorSurfaceHandle actor_surface_handle =
-          task_view->actor_surface_handle;
-      // `kTakeOver` is allowed only for a live tab the task still owns, and
-      // the view was just refreshed from the task.
-      CHECK(task->HasActorSurface(actor_surface_handle));
-      CHECK(actor_surface_handle.GetTabHandle().Get());
-      task->TakeOver();
-      ActivateTab(actor_surface_handle);
+    case Control::kTakeOver:
+      // Copy `actor_surface_handle` before `RunTakeOver()` activates the tab,
+      // which may update `task_view`.
+      RunTakeOver(actor_task_id, *task, task_view->actor_surface_handle);
       return;
-    }
     case Control::kResume:
       if (task->GetState() == State::kWaitingOnUser) {
         task->Uninterrupt(std::nullopt);
@@ -391,6 +504,69 @@ void ActorTaskUiModelImpl::RunControl(TaskUiId id, Control control) {
       return;
   }
   NOTREACHED();
+}
+
+void ActorTaskUiModelImpl::RunTakeOver(
+    TaskId actor_task_id,
+    const ActorTask& task,
+    ActorSurfaceHandle actor_surface_handle) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // `kTakeOver` is allowed only for a live tab the task still owns, and
+  // the view was just refreshed from the task.
+  CHECK(task.HasActorSurface(actor_surface_handle));
+  CHECK(actor_surface_handle.GetTabHandle().Get());
+  // Activate the task's tab before `TakeOver()` so tab-scoped takeover UI
+  // opens on the task's tab rather than the previously active tab.
+  base::WeakPtr<ActorTaskUiModelImpl> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
+  ActivateTab(actor_surface_handle);
+  // Tab/window activation runs observers synchronously, which may shut down
+  // `ActorKeyedService` (destroying `this`), stop/destroy/interrupt the
+  // task, or close/detach its tab.
+  if (!weak_this) {
+    return;
+  }
+  ActorTask* refreshed_task = service_->GetTask(actor_task_id);
+  if (!refreshed_task) {
+    return;
+  }
+  auto [refreshed_view, refreshed_changed] =
+      CreateOrUpdateTaskView(*refreshed_task);
+  // Also guard against activation switching the task's surface to another
+  // tab.
+  if (!refreshed_view->allowed_controls.Has(Control::kTakeOver) ||
+      !refreshed_task->HasActorSurface(actor_surface_handle) ||
+      !actor_surface_handle.GetTabHandle().Get()) {
+    if (refreshed_changed) {
+      NotifyTaskUpdated(*refreshed_view);
+    }
+    return;
+  }
+  refreshed_task->TakeOver(actor_surface_handle.GetTabHandle());
+}
+
+void ActorTaskUiModelImpl::RunFocusTab(TaskUiId id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto it = tasks_.find(id);
+  if (it == tasks_.end()) {
+    return;
+  }
+  ActorSurfaceHandle actor_surface_handle = it->second.actor_surface_handle;
+  if (it->second.actor_task_id.has_value()) {
+    if (ActorTask* task = service_->GetTask(*it->second.actor_task_id)) {
+      auto [task_view, changed] = CreateOrUpdateTaskView(*task);
+      actor_surface_handle = task_view->actor_surface_handle;
+      if (changed) {
+        base::WeakPtr<ActorTaskUiModelImpl> weak_this =
+            weak_ptr_factory_.GetWeakPtr();
+        NotifyTaskUpdated(*task_view);
+        if (!weak_this) {
+          return;
+        }
+      }
+    }
+  }
+  ActivateTab(actor_surface_handle);
 }
 
 }  // namespace actor

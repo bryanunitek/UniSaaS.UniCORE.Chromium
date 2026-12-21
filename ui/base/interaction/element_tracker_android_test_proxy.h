@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/functional/callback_helpers.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/interaction/element_tracker_android.h"
 #include "ui/gfx/geometry/rect.h"
@@ -44,6 +45,10 @@ class ElementTrackerAndroidTestProxy
   gfx::Rect GetScreenBounds(
       ui::ElementIdentifier native_identifier,
       std::string_view secondary_identifier) const override;
+  [[nodiscard]] base::ScopedClosureRunner ForceElementVisibilityForTesting(
+      ui::ElementIdentifier id) override;
+  bool ClickElementForTesting(ui::ElementIdentifier native_identifier,
+                              std::string_view secondary_identifier) override;
 
   // Sets a value to be returned by `GetScreenBounds()`. If no value is set, an
   // empty rectangle is returned.

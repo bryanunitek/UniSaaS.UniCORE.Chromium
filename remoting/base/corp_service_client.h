@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/memory/scoped_refptr.h"
@@ -29,6 +30,14 @@ namespace remoting {
 class HttpStatus;
 class OAuthTokenGetter;
 
+namespace internal {
+struct GenerateIceConfigResponseStruct;
+}  // namespace internal
+
+// OAuth scope required for authenticated requests to Corp backend APIs.
+inline constexpr char kCorpOAuthScope[] =
+    "https://www.googleapis.com/auth/chromoting.me2me.host";
+
 // A helper class that communicates with backend services using the Corp API.
 class CorpServiceClient {
  public:
@@ -37,20 +46,18 @@ class CorpServiceClient {
       std::unique_ptr<internal::ProvisionCorpMachineResponse>)>;
   using ReportProvisioningErrorCallback =
       base::OnceCallback<void(const HttpStatus&, std::unique_ptr<Empty>)>;
-  using SendHeartbeatCallback =
-      base::OnceCallback<void(const HttpStatus&, std::unique_ptr<Empty>)>;
-  using UpdateRemoteAccessHostCallback = base::OnceCallback<void(
+  using GenerateIceConfigCallback = base::OnceCallback<void(
       const HttpStatus&,
-      std::unique_ptr<internal::RemoteAccessHostV1Proto>)>;
+      std::unique_ptr<internal::GenerateIceConfigResponseStruct>)>;
 
   // C'tor to use for unauthenticated service requests.
   explicit CorpServiceClient(
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory);
-  // C'tor to use for authenticated requests using the device robot account.
+  // C'tor to use for authenticated requests with a custom OAuthTokenGetter.
+  // `oauth_token_getter` must be non-null.
   CorpServiceClient(
-      const std::string& refresh_token,
-      const std::string& service_account_email,
-      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory);
+      scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
+      std::unique_ptr<OAuthTokenGetter> oauth_token_getter);
   ~CorpServiceClient();
 
   CorpServiceClient(const CorpServiceClient&) = delete;
@@ -66,16 +73,7 @@ class CorpServiceClient {
                                const std::string& error_message,
                                ReportProvisioningErrorCallback callback);
 
-  void SendHeartbeat(const std::string& directory_id,
-                     SendHeartbeatCallback callback);
-
-  void UpdateRemoteAccessHost(const std::string& directory_id,
-                              std::optional<std::string> host_version,
-                              std::optional<std::string> signaling_id,
-                              std::optional<std::string> offline_reason,
-                              std::optional<std::string> os_name,
-                              std::optional<std::string> os_version,
-                              UpdateRemoteAccessHostCallback callback);
+  void GenerateIceConfig(GenerateIceConfigCallback callback);
 
   void CancelPendingRequests();
 
@@ -83,7 +81,7 @@ class CorpServiceClient {
   template <typename CallbackType>
   void ExecuteRequest(
       const net::NetworkTrafficAnnotationTag& traffic_annotation,
-      const std::string& path,
+      std::string_view path,
       const std::string& method,
       bool unauthenticated,
       bool enable_retries,

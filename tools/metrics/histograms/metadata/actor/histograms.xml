@@ -98,7 +98,6 @@ chromium-metrics-reviews@google.com.
   <variant name="OpenKnownPage" summary="Open Known Page"/>
   <variant name="OpenUrl" summary="Open URL"/>
   <variant name="PauseMedia" summary="Pause Media"/>
-  <variant name="PerformSearch" summary="Perform Search"/>
   <variant name="PlayMedia" summary="Play Media"/>
   <variant name="PromptGeminiPanel" summary="Prompt Gemini Panel"/>
   <variant name="ReloadPage" summary="Reload Page"/>
@@ -111,6 +110,7 @@ chromium-metrics-reviews@google.com.
   <variant name="Select" summary="Select"/>
   <variant name="SiteBasedSearch" summary="SiteBasedSearch tool"/>
   <variant name="SwitchTab" summary="Switch Tab"/>
+  <variant name="TemplateUrlSearch" summary="TemplateUrlSearch tool"/>
   <variant name="TranslatePage" summary="Translate Page"/>
   <variant name="Type" summary="Type"/>
   <variant name="UndoCloseTab" summary="Undo Close Tab"/>
@@ -471,6 +471,41 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Actor.JavaScriptDialog.ExistingDialogDismissed2"
+    enum="Boolean" expires_after="2027-06-16">
+  <owner>junzou@chromium.org</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Records when JavaScriptDialogInterceptor dismisses a pre-existing active or
+    pending tab-modal JavaScript dialog on a WebContents immediately before an
+    execute_js action is invoked on it, or when a task interrupted
+    mid-execute_js is uninterrupted under actor control. Emitted once per
+    dismissed dialog (true only) when ActorInterceptJavaScriptDialogs is
+    enabled. Does not emit false for dialog-free invocations so they do not
+    prematurely activate the ActorInterceptJavaScriptDialogs field trial.
+    Excludes app-modal beforeunload dialogs and stale dialogs closed when a
+    subsequent dialog is intercepted.
+  </summary>
+</histogram>
+
+<histogram name="Actor.JavaScriptDialog.InterceptedType2"
+    enum="ActorJavaScriptDialogType" expires_after="2027-06-16">
+  <owner>junzou@chromium.org</owner>
+  <owner>weiguo@google.com</owner>
+  <owner>chrome-synapse-team@google.com</owner>
+  <summary>
+    Records the type of JavaScript dialog (alert, confirm, or prompt)
+    intercepted and auto-dismissed by JavaScriptDialogInterceptor while an
+    execute_js action is being invoked on a WebContents controlled by an active
+    actor task. Emitted once per intercepted dialog when
+    ActorInterceptJavaScriptDialogs is enabled, including dialogs from
+    opaque-origin or cross-origin subframes, non-MPArch guest WebContents, and
+    dialogs beyond the 50-dialog per-drain receipt buffer cap. Excludes
+    beforeunload dialogs, which are not intercepted by this manager.
+  </summary>
+</histogram>
+
 <histogram name="Actor.Login.AccountAutoSelected" enum="Boolean"
     expires_after="2027-05-30">
   <owner>ioanap@google.com</owner>
@@ -591,7 +626,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.MayOriginGatePageTransition" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dylancutler@google.com</owner>
   <owner>johannhof@google.com</owner>
   <summary>
@@ -604,7 +639,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.NavigationGating.AllowListSize" units="origins"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dylancutler@google.com</owner>
   <owner>johannhof@google.com</owner>
   <summary>
@@ -616,7 +651,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.NavigationGating.AppliedGate" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dylancutler@google.com</owner>
   <owner>johannhof@google.com</owner>
   <summary>
@@ -730,6 +765,36 @@ chromium-metrics-reviews@google.com.
     whether the tab was successfully found and selected, closed, not found, or
     timed out during restoration. Note that this metric is only recorded on
     Android.
+  </summary>
+</histogram>
+
+<histogram name="Actor.Notification.OptInMessage.Eligibility"
+    enum="ActorNotificationOptInEligibility" expires_after="2027-11-24">
+  <owner>bbetini@google.com</owner>
+  <owner>ritikagup@google.com</owner>
+  <summary>
+    Recorded whenever ActorNotificationEnablingMessageController evaluates
+    whether to enqueue the Actor notification enabling message (e.g. on Actor
+    task start in a window or from standalone callers). Eligible means the
+    message was enqueued (the banner may remain suspended while a bottom sheet
+    is expanded above peek; actual shown impressions are tracked by
+    Android.Messages.TimeToFullyShow.ActorNotificationOptIn). FeatureDisabled is
+    recorded when context and permission eligibility checks pass but
+    ActorNotificationOptInMessage is disabled. Already-consented users with OS
+    notification permission granted but the Actor channel disabled fall into
+    AlreadyGranted. Note that this metric is only recorded on Android.
+  </summary>
+</histogram>
+
+<histogram name="Actor.Notification.OptInMessage.PermissionPromptResult"
+    enum="Boolean" expires_after="2027-11-24">
+  <owner>bbetini@google.com</owner>
+  <owner>ritikagup@google.com</owner>
+  <summary>
+    Recorded when the user responds to the Android OS notification permission
+    dialog launched from the Actor notification opt-in message. Captures whether
+    the POST_NOTIFICATIONS permission was granted. Note that this metric is only
+    recorded on Android.
   </summary>
 </histogram>
 
@@ -1028,7 +1093,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Pip.Status" enum="ActorPipStatus"
-    expires_after="2027-03-31">
+    expires_after="2027-06-13">
   <owner>bbetini@google.com</owner>
   <owner>ritikagup@google.com</owner>
   <summary>
@@ -1038,7 +1103,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Pip.UserInteractions" enum="ActorPipUserInteraction"
-    expires_after="2027-03-31">
+    expires_after="2027-06-13">
   <owner>bbetini@google.com</owner>
   <owner>ritikagup@google.com</owner>
   <summary>
@@ -1363,7 +1428,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Task.Duration.{StoppedReason}.{GlicInvocationSource}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>yuhengh@chromium.org</owner>
   <owner>nyquist@chromium.org</owner>
   <owner>dtrainor@chromium.org</owner>
@@ -1478,6 +1543,95 @@ chromium-metrics-reviews@google.com.
   <token key="ToolRequest" variants="ToolRequest"/>
 </histogram>
 
+<histogram name="Actor.TaskUi.Control" enum="ActorTaskUiControl"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded whenever a user control (Stop, Pause, TakeOver, or Resume) is
+    executed through ActorTaskUiModelImpl after verifying the control is
+    allowed.
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.TaskHadTakeOver" enum="Boolean"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded once per browser-actuation task tracked by ActorTaskUiModelImpl
+    when the task reaches a terminal lifecycle state. True if the task entered
+    Lifecycle::kUserInControl at least once (either through
+    ActorTaskUiModelImpl::TakeOver() or directly via ActorTask::TakeOver()).
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.TaskOutcome" enum="ActorTaskUiOutcome"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded once per browser-actuation task tracked by ActorTaskUiModelImpl
+    when the task reaches a terminal lifecycle state (Succeeded, Failed, or
+    Cancelled).
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.TaskStarted" enum="ActorTaskUiClient"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded once when ActorTaskUiModelImpl first starts tracking a new
+    browser-actuation task, bucketed by the client that initiated the task.
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.TaskWasStopped" enum="Boolean"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded once per browser-actuation task tracked by ActorTaskUiModelImpl
+    when the task reaches a terminal lifecycle state. True if the user invoked
+    Stop through ActorTaskUiModelImpl.
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.TimeToFirstStatus" units="ms"
+    expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded once per task in ActorTaskUiModelImpl when the first non-empty
+    worklog status update arrives. Measures the elapsed monotonic time from when
+    the task was first tracked by the model.
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.UserRequest.Answered"
+    enum="ActorTaskUiUserRequestKind" expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded when a task in ActorTaskUiModelImpl leaves the kNeedsUser lifecycle
+    state for kRunning, kUserInControl, or kSucceeded (excluding kPaused,
+    kFailed, and kCancelled), bucketed by the kind of user request that was
+    pending.
+  </summary>
+</histogram>
+
+<histogram name="Actor.TaskUi.UserRequest.Shown"
+    enum="ActorTaskUiUserRequestKind" expires_after="2027-12-11">
+  <owner>lyungwen@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Recorded when a task in ActorTaskUiModelImpl enters the kNeedsUser lifecycle
+    state or transitions to a different user request kind, bucketed by the kind
+    of user request shown.
+  </summary>
+</histogram>
+
 <histogram name="Actor.Tools.ExecutionDuration.{ActorMode}.{ActorTaskState}"
     units="ms" expires_after="2027-10-09">
   <owner>bbetini@google.com</owner>
@@ -1496,7 +1650,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.ExecutionDuration.{ToolRequest}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dtapuska@google.com</owner>
   <owner>bokan@google.com</owner>
   <owner>chrome-synapse-team@google.com</owner>
@@ -1529,7 +1683,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Actor.Tools.PageStabilization.{ToolRequest}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dtapuska@google.com</owner>
   <owner>bokan@google.com</owner>
   <owner>chrome-synapse-team@google.com</owner>
@@ -1616,6 +1770,20 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Actor.Transport.UnsupportedDialogRequest"
+    enum="ActorTransportUnsupportedDialogRequest" expires_after="2027-12-14">
+  <owner>apachaury@google.com</owner>
+  <owner>romanarora@chromium.org</owner>
+  <summary>
+    Records which delegate request (for example credential selection or user
+    confirmation) failed a task started over the actuation transport because the
+    request can't be served over transport yet. Recorded each time such a
+    request fails the task with kChromeFailure, in
+    BrowserActuatorActorTaskDelegate::FailTaskForUnsupportedRequest. Used to
+    decide which requests to support over transport first.
+  </summary>
+</histogram>
+
 <histogram name="Actor.Ui.GlobalTaskIndicator.Nudge.Shown"
     enum="TaskNudgeState" expires_after="2027-09-28">
   <owner>shaktisahu@chromium.org</owner>
@@ -1678,6 +1846,58 @@ chromium-metrics-reviews@google.com.
     Reports the number of pending callbacks for async ui calls before the
     callbacks are invoked in ActorUiTabController.
   </summary>
+</histogram>
+
+<histogram name="Actor.YieldScreenshot.PayloadSizeBytes" units="bytes"
+    expires_after="2027-12-01">
+  <owner>praneethsn@google.com</owner>
+  <owner>src/components/actor/transport/OWNERS</owner>
+  <summary>
+    Size of a serialized YieldScreenshotPayload proto before it is uploaded to
+    TabContext storage (or the raw encoded image size when rejected before
+    serialization for already exceeding the TabContextItemUploader payload
+    limit). Recorded after each successful capture and encoding into an
+    allowlisted raster format.
+  </summary>
+</histogram>
+
+<histogram name="Actor.YieldScreenshot.Status"
+    enum="ActorYieldScreenshotStatus" expires_after="2027-12-01">
+  <owner>praneethsn@google.com</owner>
+  <owner>src/components/actor/transport/OWNERS</owner>
+  <summary>
+    Outcome of an attempt to capture a yield screenshot and upload it to
+    TabContext storage. Recorded once per attempt, which happens when an
+    opted-in actor task controlled over the actuation transport yields to the
+    user or is paused for a yield.
+  </summary>
+</histogram>
+
+<histogram name="Actor.YieldScreenshot.{Phase}Duration" units="ms"
+    expires_after="2027-12-01">
+  <owner>praneethsn@google.com</owner>
+  <owner>src/components/actor/transport/OWNERS</owner>
+  <summary>
+    Duration of a yield screenshot phase, which Chrome captures when an opted-in
+    actor task controlled over the actuation transport yields to the user and
+    uploads to encrypted TabContext storage. {Phase}
+  </summary>
+  <token key="Phase">
+    <variant name="Capture"
+        summary="Time spent capturing and encoding the viewport via
+                 PageContextFetcher. Recorded whenever the fetch completes
+                 (whether or not it succeeded), even if the yield screenshot
+                 attempt already timed out or was cancelled."/>
+    <variant name="Total"
+        summary="Time from the start of the attempt until its outcome is
+                 reported. Recorded once per attempt that started capturing,
+                 whatever its outcome."/>
+    <variant name="Upload"
+        summary="Time between dispatching the TabContext upload and when the
+                 upload callback runs (success, error, or uploader timeout).
+                 Recorded whenever the callback runs, even if the yield
+                 screenshot attempt already timed out."/>
+  </token>
 </histogram>
 
 </histograms>

@@ -2,17 +2,27 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
 #include <string>
+#include <utility>
 
+#include "base/functional/callback.h"
+#include "base/run_loop.h"
+#include "base/strings/strcat.h"
+#include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/values.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/keep_alive_url_loader_utils.h"
 #include "fuchsia_web/common/string_util.h"
 #include "fuchsia_web/common/test/frame_for_test.h"
 #include "fuchsia_web/common/test/frame_test_util.h"
 #include "fuchsia_web/common/test/test_navigation_listener.h"
 #include "fuchsia_web/common/test/url_request_rewrite_test_util.h"
+#include "fuchsia_web/webengine/browser/context_impl.h"
 #include "fuchsia_web/webengine/browser/frame_impl_browser_test_base.h"
 #include "fuchsia_web/webengine/switches.h"
+#include "net/base/net_errors.h"
 #include "testing/gmock/include/gmock/gmock.h"
 
 namespace {
@@ -58,6 +68,18 @@ class RequestMonitoringTest : public FrameImplTestBase {
                                      "Test,Test1,Test2,Test3,Test4");
   }
 
+  void WaitForRequest(const GURL& url) {
+    if (accumulated_requests_.contains(url)) {
+      return;
+    }
+    base::RunLoop run_loop;
+    waited_url_ = url;
+    quit_waiting_ = run_loop.QuitClosure();
+    run_loop.Run();
+    waited_url_ = GURL();
+    quit_waiting_.Reset();
+  }
+
   std::map<GURL, net::test_server::HttpRequest> accumulated_requests_;
 
  private:
@@ -73,9 +95,14 @@ class RequestMonitoringTest : public FrameImplTestBase {
   void MonitorRequestOnMainThread(
       const net::test_server::HttpRequest& request) {
     accumulated_requests_[request.GetURL()] = request;
+    if (request.GetURL() == waited_url_ && quit_waiting_) {
+      std::move(quit_waiting_).Run();
+    }
   }
 
   net::test_server::EmbeddedTestServerHandle test_server_handle_;
+  GURL waited_url_;
+  base::OnceClosure quit_waiting_;
 };
 
 IN_PROC_BROWSER_TEST_F(RequestMonitoringTest, ExtraHeaders) {
@@ -224,6 +251,95 @@ IN_PROC_BROWSER_TEST_F(RequestMonitoringTest, UrlRequestRewriteSelectiveAllow) {
                                          fuchsia::web::LoadUrlParams(),
                                          page_url_localhost.spec()));
     frame.navigation_listener().RunUntilNavigationStateMatches(error_state);
+  }
+}
+
+// Tests that UrlRequestActions are re-evaluated on HTTP redirects for both
+// top-level navigations and subresource requests.
+IN_PROC_BROWSER_TEST_F(RequestMonitoringTest,
+                       UrlRequestRewriteSelectiveAllowRedirect) {
+  auto frame = FrameForTest::Create(context(), {});
+
+  // Allow 127.0.0.1.
+  fuchsia::web::UrlRequestRewriteRule rule;
+  rule.set_hosts_filter({"127.0.0.1"});
+  rule.set_action(fuchsia::web::UrlRequestAction::ALLOW);
+  std::vector<fuchsia::web::UrlRequestRewriteRule> rules;
+  rules.push_back(std::move(rule));
+
+  // Deny everything else.
+  rule = {};
+  rule.set_action(fuchsia::web::UrlRequestAction::DENY);
+  rules.push_back(std::move(rule));
+
+  base::RunLoop rules_run_loop;
+  frame->SetUrlRequestRewriteRules(
+      std::move(rules), [&rules_run_loop]() { rules_run_loop.Quit(); });
+  rules_run_loop.Run();
+
+  const GURL allowed_page_url(embedded_test_server()->GetURL(kPage1Path));
+  const GURL denied_page_server_url(embedded_test_server()->GetURL(kPage2Path));
+  const GURL denied_img_server_url(
+      embedded_test_server()->GetURL(kPage3ImgPath));
+
+  GURL::Replacements localhost_replacements;
+  localhost_replacements.SetHostStr("localhost");
+  const GURL denied_page_url =
+      denied_page_server_url.ReplaceComponents(localhost_replacements);
+  const GURL denied_img_url =
+      denied_img_server_url.ReplaceComponents(localhost_replacements);
+
+  // Redirect from 127.0.0.1 to 127.0.0.1 should be allowed.
+  {
+    const GURL redirect_url(embedded_test_server()->GetURL(
+        base::StrCat({"/server-redirect?", allowed_page_url.spec()})));
+    EXPECT_TRUE(LoadUrlAndExpectResponse(frame.GetNavigationController(),
+                                         fuchsia::web::LoadUrlParams(),
+                                         redirect_url.spec()));
+    frame.navigation_listener().RunUntilUrlAndTitleEquals(allowed_page_url,
+                                                          kPage1Title);
+    EXPECT_THAT(accumulated_requests_,
+                testing::Contains(testing::Key(allowed_page_url)));
+  }
+
+  // Main-frame redirect from 127.0.0.1 to "localhost" should be blocked.
+  {
+    const GURL redirect_url(embedded_test_server()->GetURL(
+        base::StrCat({"/server-redirect?", denied_page_url.spec()})));
+    fuchsia::web::NavigationState error_state;
+    error_state.set_page_type(fuchsia::web::PageType::ERROR);
+    error_state.set_error_detail(fuchsia::web::ErrorDetail::LOAD_FAILED);
+    EXPECT_TRUE(LoadUrlAndExpectResponse(frame.GetNavigationController(),
+                                         fuchsia::web::LoadUrlParams(),
+                                         redirect_url.spec()));
+    frame.navigation_listener().RunUntilNavigationStateMatches(error_state);
+    WaitForRequest(redirect_url);
+    EXPECT_THAT(
+        accumulated_requests_,
+        testing::Not(testing::Contains(testing::Key(denied_page_server_url))));
+  }
+
+  // Subresource redirect from 127.0.0.1 to "localhost" should be blocked.
+  {
+    EXPECT_TRUE(LoadUrlAndExpectResponse(frame.GetNavigationController(),
+                                         fuchsia::web::LoadUrlParams(),
+                                         allowed_page_url.spec()));
+    frame.navigation_listener().RunUntilUrlAndTitleEquals(allowed_page_url,
+                                                          kPage1Title);
+
+    const GURL subresource_redirect_url(embedded_test_server()->GetURL(
+        base::StrCat({"/server-redirect?", denied_img_url.spec()})));
+    EXPECT_TRUE(ExecuteJavaScript(
+        frame.get(),
+        base::StrCat({"fetch('", subresource_redirect_url.spec(),
+                      "', {mode: 'no-cors'}).then(() => { document.title = "
+                      "'loaded'; }, () => { document.title = 'blocked'; }); "
+                      "true;"})));
+    frame.navigation_listener().RunUntilTitleEquals("blocked");
+    WaitForRequest(subresource_redirect_url);
+    EXPECT_THAT(
+        accumulated_requests_,
+        testing::Not(testing::Contains(testing::Key(denied_img_server_url))));
   }
 }
 
@@ -773,6 +889,130 @@ IN_PROC_BROWSER_TEST_F(RequestMonitoringTest,
               testing::Not(testing::Contains(testing::Key("Test2"))));
   EXPECT_THAT(iter->second.headers,
               testing::Not(testing::Contains(testing::Key("Test4"))));
+}
+
+// Tests that URLRequestRewrite deny and header rules apply to fetchLater()
+// requests, including deferred requests sent when the Frame is closed.
+IN_PROC_BROWSER_TEST_F(RequestMonitoringTest, UrlRequestRewriteFetchLater) {
+  GURL::Replacements localhost_replacements;
+  localhost_replacements.SetHostStr("localhost");
+
+  const GURL page_url = embedded_test_server()
+                            ->GetURL(kPage1Path)
+                            .ReplaceComponents(localhost_replacements);
+  const GURL blocked_immediate_url =
+      embedded_test_server()->GetURL("/blocked-fetch-later");
+  const GURL blocked_on_close_url =
+      embedded_test_server()->GetURL("/blocked-fetch-later-on-close");
+  // EmbeddedTestServer builds HttpRequest::GetURL() from its 127.0.0.1 base
+  // URL even when requests are sent to "localhost".
+  const GURL expected_allowed_immediate_url =
+      embedded_test_server()->GetURL("/allowed-fetch-later");
+  const GURL allowed_immediate_url =
+      expected_allowed_immediate_url.ReplaceComponents(localhost_replacements);
+  const GURL expected_allowed_on_close_url =
+      embedded_test_server()->GetURL("/allowed-fetch-later-on-close");
+  const GURL allowed_on_close_url =
+      expected_allowed_on_close_url.ReplaceComponents(localhost_replacements);
+
+  auto create_rewrite_rules = []() {
+    fuchsia::web::UrlRequestRewriteRule deny_rule;
+    deny_rule.set_hosts_filter({"127.0.0.1"});
+    deny_rule.set_action(fuchsia::web::UrlRequestAction::DENY);
+
+    std::vector<fuchsia::web::UrlRequestRewrite> rewrites;
+    rewrites.push_back(CreateRewriteAddHeaders("Test", "Value"));
+    fuchsia::web::UrlRequestRewriteRule header_rule;
+    header_rule.set_hosts_filter({"localhost"});
+    header_rule.set_rewrites(std::move(rewrites));
+
+    std::vector<fuchsia::web::UrlRequestRewriteRule> rules;
+    rules.push_back(std::move(deny_rule));
+    rules.push_back(std::move(header_rule));
+    return rules;
+  };
+
+  // Verify DENY rules deterministically for both immediate and on-close
+  // fetchLater() requests using KeepAliveURLLoadersTestObserver.
+  {
+    std::optional<content::KeepAliveURLLoadersTestObserver> blocked_observer;
+    {
+      auto frame = FrameForTest::Create(context(), {});
+      frame->SetUrlRequestRewriteRules(create_rewrite_rules(), []() {});
+
+      EXPECT_TRUE(LoadUrlAndExpectResponse(frame.GetNavigationController(),
+                                           fuchsia::web::LoadUrlParams(),
+                                           page_url.spec()));
+      frame.navigation_listener().RunUntilUrlAndTitleEquals(page_url,
+                                                            kPage1Title);
+
+      blocked_observer.emplace(context_impl()->browser_context());
+
+      ASSERT_EQ(ExecuteJavaScript(
+                    frame.get(),
+                    base::StringPrintf(
+                        "fetchLater('%s', {method: 'POST', body: 'blocked', "
+                        "activateAfter: 0}); true;",
+                        blocked_immediate_url.spec().c_str())),
+                base::Value(true));
+      blocked_observer->WaitForTotalOnCancelWithStatus({net::ERR_ABORTED});
+
+      ASSERT_EQ(
+          ExecuteJavaScript(
+              frame.get(),
+              base::StringPrintf(
+                  "fetchLater('%s', {method: 'POST', body: 'blocked_close'}); "
+                  "true;",
+                  blocked_on_close_url.spec().c_str())),
+          base::Value(true));
+    }
+    // Destroying `frame` closes the WebContents and triggers the deferred
+    // blocked fetchLater() request, which must also be canceled.
+    blocked_observer->WaitForTotalOnCancelWithStatus(
+        {net::ERR_ABORTED, net::ERR_ABORTED});
+    EXPECT_FALSE(accumulated_requests_.contains(blocked_immediate_url));
+    EXPECT_FALSE(accumulated_requests_.contains(blocked_on_close_url));
+  }
+
+  // Verify header rewrite rules for allowed immediate and on-close
+  // fetchLater() requests.
+  {
+    auto frame = FrameForTest::Create(context(), {});
+    frame->SetUrlRequestRewriteRules(create_rewrite_rules(), []() {});
+
+    EXPECT_TRUE(LoadUrlAndExpectResponse(frame.GetNavigationController(),
+                                         fuchsia::web::LoadUrlParams(),
+                                         page_url.spec()));
+    frame.navigation_listener().RunUntilUrlAndTitleEquals(page_url,
+                                                          kPage1Title);
+
+    ASSERT_EQ(
+        ExecuteJavaScript(
+            frame.get(),
+            base::StringPrintf(
+                "fetchLater('%s', {method: 'POST', body: 'allowed', "
+                "activateAfter: 0});"
+                "fetchLater('%s', {method: 'POST', body: 'allowed_close'});"
+                "true;",
+                allowed_immediate_url.spec().c_str(),
+                allowed_on_close_url.spec().c_str())),
+        base::Value(true));
+
+    WaitForRequest(expected_allowed_immediate_url);
+    const auto iter =
+        accumulated_requests_.find(expected_allowed_immediate_url);
+    ASSERT_NE(iter, accumulated_requests_.end());
+    EXPECT_THAT(iter->second.headers,
+                testing::Contains(testing::Pair("Test", "Value")));
+  }
+
+  // Destroying `frame` closes the WebContents and triggers the deferred
+  // allowed fetchLater() request.
+  WaitForRequest(expected_allowed_on_close_url);
+  const auto iter = accumulated_requests_.find(expected_allowed_on_close_url);
+  ASSERT_NE(iter, accumulated_requests_.end());
+  EXPECT_THAT(iter->second.headers,
+              testing::Contains(testing::Pair("Test", "Value")));
 }
 
 }  // namespace

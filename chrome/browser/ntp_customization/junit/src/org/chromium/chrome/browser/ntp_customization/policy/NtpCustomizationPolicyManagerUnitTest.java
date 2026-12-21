@@ -177,6 +177,28 @@ public class NtpCustomizationPolicyManagerUnitTest {
     }
 
     @Test
+    public void testOnDeferredStartup_Disabled_usesAttachedProfile() {
+        ChromeSharedPreferences.getInstance()
+                .writeBoolean(ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_ENABLED, false);
+        NtpCustomizationPolicyManager manager = new NtpCustomizationPolicyManager();
+        manager.onFinishNativeInitialization(mProfile);
+        when(mOriginalProfile.getBaseName()).thenReturn("Profile 1");
+        var sharedPreferencesManager = ChromeSharedPreferences.getInstance();
+        sharedPreferencesManager.writeInt(
+                ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_TYPE,
+                NtpBackgroundType.IMAGE_FROM_DISK);
+
+        manager.onDeferredStartup();
+
+        assertFalse(
+                sharedPreferencesManager.contains(
+                        ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_TYPE));
+        // The attached profile's base name is used rather than the fallback.
+        verify(mOriginalProfile).getBaseName();
+        manager.destroy();
+    }
+
+    @Test
     public void testOnDeferredStartup_Enabled() {
         ChromeSharedPreferences.getInstance()
                 .writeBoolean(ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_ENABLED, true);
@@ -272,7 +294,7 @@ public class NtpCustomizationPolicyManagerUnitTest {
         int seedColor = Color.parseColor("#1A73E8");
 
         NtpThemeColorFromHexInfo info =
-                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(context, seedColor);
+                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(seedColor);
         assertNotEquals(info.backgroundColorLight, info.backgroundColorDark);
         assertNotEquals(info.primaryColorLight, info.primaryColorDark);
 
@@ -280,19 +302,21 @@ public class NtpCustomizationPolicyManagerUnitTest {
         ColorUtils.colorToM3HCT(seedColor, hct);
         assertEquals(ColorUtils.M3HCTToColor(hct[0], 40f, 40f), info.primaryColorLight);
         assertEquals(ColorUtils.M3HCTToColor(hct[0], 40f, 67f), info.primaryColorDark);
-        assertEquals(ColorUtils.M3HCTToColor(hct[0], 6f, 92f), info.backgroundColorLight);
-        assertEquals(ColorUtils.M3HCTToColor(hct[0], 6f, 6f), info.backgroundColorDark);
+        assertEquals(
+                Integer.valueOf(ColorUtils.M3HCTToColor(hct[0], 6f, 92f)),
+                info.backgroundColorLight);
+        assertEquals(
+                Integer.valueOf(ColorUtils.M3HCTToColor(hct[0], 6f, 6f)), info.backgroundColorDark);
 
         NtpThemeColorFromHexInfo whiteInfo =
-                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(context, Color.WHITE);
+                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(Color.WHITE);
         assertNotEquals(whiteInfo.backgroundColorLight, whiteInfo.backgroundColorDark);
         assertNotEquals(whiteInfo.primaryColorLight, whiteInfo.primaryColorDark);
 
         NtpThemeColorFromHexInfo blackInfo =
-                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(context, Color.BLACK);
+                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(Color.BLACK);
         NtpThemeColorFromHexInfo nearBlackInfo =
-                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(
-                        context, Color.rgb(1, 1, 1));
+                NtpCustomizationPolicyManager.createPolicyThemeColorInfo(Color.rgb(1, 1, 1));
         assertEquals(nearBlackInfo.primaryColorLight, blackInfo.primaryColorLight);
         assertEquals(nearBlackInfo.primaryColorDark, blackInfo.primaryColorDark);
         assertEquals(nearBlackInfo.backgroundColorLight, blackInfo.backgroundColorLight);

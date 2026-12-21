@@ -9,12 +9,10 @@
 #include <string_view>
 
 #include "base/callback_list.h"
-#include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
-#include "chrome/browser/ui/tabs/tab_group_attention_indicator.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_unfocus_button.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_tracker.h"
@@ -23,6 +21,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom-forward.h"
 #include "ui/views/context_menu_controller.h"
 #include "ui/views/view_observer.h"
@@ -34,10 +33,16 @@ struct TabSizeInfo;
 class TabStyle;
 
 namespace tabs {
+struct TabGroupData;
 class TabGroupDataObserver;
-}
+}  // namespace tabs
+
+namespace gfx {
+class RoundedCornersF;
+}  // namespace gfx
 
 namespace views {
+class Background;
 class ImageView;
 class Label;
 class View;
@@ -114,33 +119,29 @@ class TabGroupHeader : public TabSlotView,
 
   int GetCollapsedHeaderWidth() const;
 
-  // Returns whether the attention indicator should be shown.
-  bool ShouldShowAttentionIndicator() const;
-
   bool IsGroupFocused() const;
+  bool HasAgentIcon() const;
 
   // Returns the separator opacities for testing.
   TabStyle::SeparatorOpacities GetSeparatorOpacitiesForTesting() const;
 
-  // Returns the title text for testing.
-  std::u16string_view GetTitleTextForTesting() const;
-
   bool is_collapsed_for_testing() const { return is_collapsed_; }
   views::View* title_chip_for_testing() const { return title_chip_; }
+  const views::ImageView* sync_icon_for_testing() const { return sync_icon_; }
   TabGroupUnfocusButton* unfocus_chip_for_testing() const {
     return unfocus_chip_;
   }
+  void ApplyTabGroupDataForTesting(const tabs::TabGroupData& tab_group_data);
 
  private:
   friend class TabGroupEditorBubbleViewDialogBrowserTest;
-  FRIEND_TEST_ALL_PREFIXES(TabStripSaveBrowsertest, AttentionIndicatorIsShown);
 
   // Returns the opacities of the separators painted by this header.
   TabStyle::SeparatorOpacities GetSeparatorOpacities() const;
 
   // Calculate the width for this View.
   int GetDesiredWidth() const;
-  // Determines if the sync icon should be shown in the header.
+  // Determines if the sync or agent icon should be shown in the header.
   bool ShouldShowHeaderIcon() const;
 
   // Returns the current animated height of the chip.
@@ -152,9 +153,14 @@ class TabGroupHeader : public TabSlotView,
   // Updates the local is_collapsed_ state.
   void SetCollapsedState();
 
+  SkColor GetForegroundColor() const;
+  std::unique_ptr<views::Background> CreateHeaderChipBackground(
+      bool is_titled,
+      bool is_focused,
+      const gfx::RoundedCornersF& radii) const;
+
   void UpdateTitleView();
   void UpdateSyncIconView();
-  void UpdateAttentionIndicatorView();
   void UpdateIsCollapsed();
 
   // Creates a squircle (cross between a square and a circle).
@@ -166,6 +172,7 @@ class TabGroupHeader : public TabSlotView,
   void UpdateAccessibleName();
 
   void OnTabGroupDataChanged();
+  void ApplyTabGroupData(const tabs::TabGroupData& tab_group_data);
   int GetUnfocusChipWidthWithGap() const;
   void MaybeUpdateHoverStatus(const ui::MouseEvent& event);
 
@@ -188,10 +195,6 @@ class TabGroupHeader : public TabSlotView,
   // the tabstrip.
   const raw_ptr<views::ImageView> sync_icon_;
 
-  // The circle indicator rendered after the title when a tab group has
-  // needs_attention_ set to true.
-  const raw_ptr<views::ImageView> attention_indicator_;
-
   const raw_ref<const TabGroupStyleViews> group_style_;
   const raw_ptr<const TabStyle> tab_style_;
 
@@ -209,11 +212,9 @@ class TabGroupHeader : public TabSlotView,
   // changed in the model and we need to react to that.
   bool is_collapsed_;
 
-  // Determines whether the header UI should show the attention indicator needed
-  // for collaboration messaging.
-  bool needs_attention_ = false;
   bool is_ephemeral_ = false;
   bool is_title_chip_hovered_ = false;
+  ui::ImageModel agent_icon_;
 
   TabGroupEditorBubbleTracker editor_bubble_tracker_;
   base::CallbackListSubscription editor_bubble_opened_subscription_;

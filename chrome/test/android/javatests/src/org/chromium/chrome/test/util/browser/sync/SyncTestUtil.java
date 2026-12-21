@@ -16,6 +16,7 @@ import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.components.sync.SyncService;
@@ -60,35 +61,13 @@ public final class SyncTestUtil {
                 INTERVAL_MS);
     }
 
-    /** Waits for sync's engine to be initialized. */
-    public static void waitForEngineInitialized() {
-        CriteriaHelper.pollUiThread(
-                () -> getSyncServiceForLastUsedProfile().isEngineInitialized(),
-                "Timed out waiting for sync's engine to initialize.",
-                TIMEOUT_MS,
-                INTERVAL_MS);
-    }
-
     /** Waits for sync being in the desired TrustedVaultKeyRequired state. */
-    public static void waitForTrustedVaultKeyRequired(boolean desiredValue) {
+    public static void waitForTrustedVaultKeyRequired(Profile profile, boolean required) {
         CriteriaHelper.pollUiThread(
                 () -> {
                     Criteria.checkThat(
-                            getSyncServiceForLastUsedProfile().isTrustedVaultKeyRequired(),
-                            Matchers.is(desiredValue));
-                },
-                TIMEOUT_MS,
-                INTERVAL_MS);
-    }
-
-    /** Waits for sync being in the desired value for isTrustedVaultRecoverabilityDegraded(). */
-    public static void waitForTrustedVaultRecoverabilityDegraded(boolean desiredValue) {
-        CriteriaHelper.pollUiThread(
-                () -> {
-                    Criteria.checkThat(
-                            getSyncServiceForLastUsedProfile()
-                                    .isTrustedVaultRecoverabilityDegraded(),
-                            Matchers.is(desiredValue));
+                            SyncServiceFactory.getForProfile(profile).isTrustedVaultKeyRequired(),
+                            Matchers.is(required));
                 },
                 TIMEOUT_MS,
                 INTERVAL_MS);
@@ -131,10 +110,10 @@ public final class SyncTestUtil {
     }
 
     /** Waits for bookmarks and reading list to be active. */
-    public static void waitForBookmarksAndReadingListEnabled() {
+    public static void waitForBookmarksAndReadingListEnabled(Profile profile) {
         CriteriaHelper.pollUiThread(
                 () ->
-                        getSyncServiceForLastUsedProfile()
+                        SyncServiceFactory.getForProfile(profile)
                                 .getSelectedTypes()
                                 .containsAll(
                                         Set.of(
@@ -143,40 +122,42 @@ public final class SyncTestUtil {
     }
 
     /** Triggers a sync cycle. */
-    public static void triggerSync() {
+    public static void triggerSync(Profile profile) {
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    getSyncServiceForLastUsedProfile().triggerRefresh();
-                });
+                () -> SyncServiceFactory.getForProfile(profile).triggerRefresh());
     }
 
     /**
      * Triggers a sync and tries to wait until it is complete.
      *
-     * This method polls until *a* sync cycle completes, but there is no guarantee it is the same
-     * one that it triggered. Therefore this method should only be used where it can result in
-     * false positives (e.g. checking that something doesn't sync), not false negatives.
+     * <p>This method polls until *a* sync cycle completes, but there is no guarantee it is the same
+     * one that it triggered. Therefore this method should only be used where it can result in false
+     * positives (e.g. checking that something doesn't sync), not false negatives.
      */
-    public static void triggerSyncAndWaitForCompletion() {
-        final long oldSyncTime = getCurrentSyncTime();
-        triggerSync();
-        CriteriaHelper.pollInstrumentationThread(
+    public static void triggerSyncAndWaitForCompletion(Profile profile) {
+        long oldSyncTime =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            SyncService syncService = SyncServiceFactory.getForProfile(profile);
+                            long lastSyncedTime = syncService.getLastSyncedTimeForDebugging();
+                            syncService.triggerRefresh();
+                            return lastSyncedTime;
+                        });
+        CriteriaHelper.pollUiThread(
                 () -> {
-                    Criteria.checkThat(getCurrentSyncTime(), Matchers.greaterThan(oldSyncTime));
+                    Criteria.checkThat(
+                            SyncServiceFactory.getForProfile(profile)
+                                    .getLastSyncedTimeForDebugging(),
+                            Matchers.greaterThan(oldSyncTime));
                 },
                 TIMEOUT_MS,
                 INTERVAL_MS);
     }
 
-    private static long getCurrentSyncTime() {
-        return ThreadUtils.runOnUiThreadBlocking(
-                () -> getSyncServiceForLastUsedProfile().getLastSyncedTimeForDebugging());
-    }
-
     /**
      * Retrieves the local Sync data as a JSONArray via SyncService.
      *
-     * This method blocks until the data is available or until it times out.
+     * <p>This method blocks until the data is available or until it times out.
      */
     private static JSONArray getAllNodesAsJsonArray() {
         class NodesCallbackHelper extends CallbackHelper {
@@ -302,18 +283,20 @@ public final class SyncTestUtil {
      * Encrypts the profile with the input |passphrase|. It will then block until the sync server is
      * successfully using the passphrase.
      */
-    public static void encryptWithPassphrase(final String passphrase) {
+    public static void encryptWithPassphrase(Profile profile, final String passphrase) {
         ThreadUtils.runOnUiThreadBlocking(
-                () -> getSyncServiceForLastUsedProfile().setEncryptionPassphrase(passphrase));
+                () ->
+                        SyncServiceFactory.getForProfile(profile)
+                                .setEncryptionPassphrase(passphrase));
         // Make sure the new encryption settings make it to the server.
-        SyncTestUtil.triggerSyncAndWaitForCompletion();
+        triggerSyncAndWaitForCompletion(profile);
     }
 
     /** Decrypts the profile using the input |passphrase|. */
-    public static void decryptWithPassphrase(final String passphrase) {
+    public static void decryptWithPassphrase(Profile profile, final String passphrase) {
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    getSyncServiceForLastUsedProfile().setDecryptionPassphrase(passphrase);
-                });
+                () ->
+                        SyncServiceFactory.getForProfile(profile)
+                                .setDecryptionPassphrase(passphrase));
     }
 }

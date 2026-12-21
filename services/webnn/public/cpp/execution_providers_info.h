@@ -6,6 +6,8 @@
 #define SERVICES_WEBNN_PUBLIC_CPP_EXECUTION_PROVIDERS_INFO_H_
 
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <string_view>
 
 #include "base/containers/fixed_flat_map.h"
@@ -101,6 +103,21 @@ struct EpWorkarounds {
   // indices to their equivalent non-negative value.
   bool gather_scatter_indices_require_nonnegative = false;
 
+  // Some EPs mishandle a grouped ConvTranspose whose groups equals the input
+  // channel count (one input channel per group) when a group has more than one
+  // output channel, i.e. a depthwise ConvTranspose with a depth multiplier
+  // greater than 1. When set, the graph builder rejects such a ConvTranspose
+  // with a NotSupportedError.
+  bool conv_transpose2d_depthwise_multiplier_unsupported = false;
+
+  // The maximum supported effective (dilated) kernel size, i.e.
+  // `(filter_size - 1) * dilation + 1`, of a 1-D conv2d or convTranspose2d
+  // kernel, whose filter height or width is 1, with one input channel per
+  // group, or `std::nullopt` if unlimited. When set, the graph builder rejects
+  // such a conv2d or convTranspose2d whose effective kernel size exceeds it
+  // with a NotSupportedError.
+  std::optional<uint32_t> conv2d_max_single_channel_1d_kernel_size;
+
   // Whether the EP may report the NPU driver version in legacy concatenated
   // format (e.g., "1004404") instead of 4-part dot-separated format. This is
   // a per-EP reporting format statement queried directly by
@@ -112,6 +129,15 @@ struct EpWorkarounds {
     resample2d_limit_to_nchw |= other.resample2d_limit_to_nchw;
     gather_scatter_indices_require_nonnegative |=
         other.gather_scatter_indices_require_nonnegative;
+    conv_transpose2d_depthwise_multiplier_unsupported |=
+        other.conv_transpose2d_depthwise_multiplier_unsupported;
+    if (other.conv2d_max_single_channel_1d_kernel_size.has_value()) {
+      conv2d_max_single_channel_1d_kernel_size =
+          conv2d_max_single_channel_1d_kernel_size.has_value()
+              ? std::min(*conv2d_max_single_channel_1d_kernel_size,
+                         *other.conv2d_max_single_channel_1d_kernel_size)
+              : *other.conv2d_max_single_channel_1d_kernel_size;
+    }
     return *this;
   }
 };
@@ -241,6 +267,10 @@ inline constexpr auto kKnownEPs = base::MakeFixedFlatMap<std::string_view,
                 {
                     .resample2d_limit_to_nchw = true,
                     .gather_scatter_indices_require_nonnegative = true,
+                    .conv_transpose2d_depthwise_multiplier_unsupported = true,
+                    // The smallest maximum kernel size across Intel NPU
+                    // generations.
+                    .conv2d_max_single_channel_1d_kernel_size = 11u,
                     // The OpenVINO EP currently reports NPU driver versions in
                     // legacy concatenated format (e.g., "1004404").
                     .npu_concatenated_driver_version = true,

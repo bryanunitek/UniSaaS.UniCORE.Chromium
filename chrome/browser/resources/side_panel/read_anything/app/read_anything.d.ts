@@ -79,6 +79,9 @@ declare namespace chrome {
     let lastNonDisabledLineFocus: number;
     // Whether line focus is currently on. i.e. it is in a mode other than off.
     let isLineFocusOn: boolean;
+    // Whether the user turned on caret browsing ("Navigate pages with a text
+    // cursor").
+    let isCaretBrowsingEnabled: boolean;
 
     // Enum values for speech stop sources.
     let pauseButtonStopSource: number;
@@ -264,8 +267,8 @@ declare namespace chrome {
 
     // Called when the user submits AI playback feedback from the AI Playback
     // header buttons or the negative feedback dialog.
-    function sendAiPlaybackFeedback(isPositive: boolean, reasons: string[]):
-        void;
+    function sendAiPlaybackFeedback(
+        isPositive: boolean, reasons: string[], otherText: string): void;
 
     // Called when the Read Anything panel is scrolled.
     function onScroll(onSelection: boolean): void;
@@ -286,6 +289,10 @@ declare namespace chrome {
 
     // Called when a user requests translation via the webui toolbar.
     function onTranslationRequested(): void;
+
+    // Requests whether the active tab can currently be manually translated.
+    // The result is returned via onCanTranslateChanged().
+    function requestCanTranslate(): void;
 
     // Called when a user requests to send feedback via the webui toolbar.
     function onSendFeedback(): void;
@@ -410,6 +417,9 @@ declare namespace chrome {
     // Updates the WebUI with the current ReadAnythingWebUiOwner enum value.
     function onWebUiOwnerReceived(webUiOwner: number): void;
 
+    // Updates the WebUI on whether Reading Mode is currently shown.
+    function setIsShown(isShown: boolean): void;
+
     function onPinStateReceived(pinState: boolean): void;
 
     // Display the empty state page to tell the user we can't distill the page.
@@ -432,6 +442,10 @@ declare namespace chrome {
     // can be read from isContentTranslated and translationState.
     function onTranslationStateChanged(): void;
 
+    // Called with the response of requestCanTranslate() indicating whether the
+    // active tab can currently be manually translated.
+    function onCanTranslateChanged(canTranslate: boolean): void;
+
     // Read Aloud state should be updated if the lock screen state changes.
     function onLockScreen(): void;
 
@@ -445,8 +459,9 @@ declare namespace chrome {
     function onNodeWillBeDeleted(nodeId: number): void;
 
     // Called with the response of sendGetVoicePackInfoRequest() or
-    // sendInstallVoicePackRequest()
-    function updateVoicePackStatus(lang: string, status: string): void;
+    // sendInstallVoicePackRequest(). status is a VoiceInstallationState enum
+    // value.
+    function updateVoiceStatus(lang: string, status: number): void;
 
     // Ping that the theme choices of the user have been retrieved from
     // preferences and can be used to set up the page.

@@ -87,6 +87,12 @@ class DeviceInfo {
 
   // A struct that holds information regarding to Sharing features.
   struct SharingInfo {
+    // NotReady indicates that more time is needed to calculate the
+    // SharingInfo.
+    using NotReady =
+        base::StrongAlias<class SharingInfoNotReadyTag, std::monostate>;
+    using StatusOrInfo = std::variant<NotReady, std::optional<SharingInfo>>;
+
     SharingInfo(SharingTargetInfo sharing_target_info,
                 std::string chime_representative_target_id,
                 std::set<SharingFeature> enabled_features);
@@ -225,6 +231,32 @@ class DeviceInfo {
   // LINT.ThenChange(//components/sync/protocol/sync_enums.proto:GlicExperimentalTriggeringState,
   // //tools/metrics/histograms/metadata/glic/enums.xml:GlicExperimentalTriggeringState)
 
+  // Holds the device's Glic experimental triggering state, protocol version,
+  // and capabilities, or `NotReady` while startup dependencies are still
+  // initializing.
+  struct GlicExperimentalTriggeringInfo {
+    using NotReady =
+        base::StrongAlias<class GlicExperimentalTriggeringNotReadyTag,
+                          std::monostate>;
+    using StatusOrInfo = std::variant<NotReady, GlicExperimentalTriggeringInfo>;
+
+    GlicExperimentalTriggeringInfo();
+    GlicExperimentalTriggeringInfo(GlicExperimentalTriggeringState state,
+                                   std::optional<int> version,
+                                   base::flat_set<std::string> capabilities);
+    GlicExperimentalTriggeringInfo(const GlicExperimentalTriggeringInfo&);
+    GlicExperimentalTriggeringInfo& operator=(
+        const GlicExperimentalTriggeringInfo&);
+    GlicExperimentalTriggeringInfo(GlicExperimentalTriggeringInfo&&) noexcept;
+    GlicExperimentalTriggeringInfo& operator=(GlicExperimentalTriggeringInfo&&);
+    ~GlicExperimentalTriggeringInfo();
+
+    GlicExperimentalTriggeringState state =
+        GlicExperimentalTriggeringState::kUnavailable;
+    std::optional<int> version;
+    base::flat_set<std::string> capabilities;
+  };
+
   DeviceInfo(
       const std::string& guid,
       const std::string& client_name,
@@ -334,6 +366,9 @@ class DeviceInfo {
   const std::string& fcm_registration_token() const;
 
   // Returns the data types for which this device receives invalidations.
+  // `CrossDeviceTabsServiceImpl` also relies on `SESSIONS` being included here
+  // whenever tab sync is enabled on a remote device (M156+ on Android, all
+  // versions elsewhere) to infer remote tab-sync state.
   const DataTypeSet& interested_data_types() const;
 
   // Returns the time at which this device was last signed into the device.
@@ -401,7 +436,7 @@ class DeviceInfo {
 
   // Sets the capabilities supported for Glic experimental triggering.
   void set_glic_experimental_triggering_capabilities(
-      const base::flat_set<std::string>& capabilities);
+      base::flat_set<std::string> capabilities);
 
  private:
   // Used by DeepCopyForTesting().

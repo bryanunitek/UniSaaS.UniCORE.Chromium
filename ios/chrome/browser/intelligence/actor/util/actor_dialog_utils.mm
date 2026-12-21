@@ -24,6 +24,10 @@ bool ShouldSuppressDialogDuringActuation(web::WebState* web_state,
   switch (type) {
     case ActorSuppressedDialogType::kPermissions:
       return kActorSuppressDialogsPermissionsFeatureParam.Get();
+    case ActorSuppressedDialogType::kPreExistingDialogs:
+      return kActorSuppressDialogsPreExistingDialogsFeatureParam.Get();
+    case ActorSuppressedDialogType::kJavaScriptDialogs:
+      return kActorSuppressDialogsJsDialogsFeatureParam.Get();
   }
   NOTREACHED();
 }

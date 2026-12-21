@@ -90,6 +90,13 @@ void StandaloneTrustedVaultClient::AddTrustedRecoveryMethod(
                                       method_type_hint, std::move(cb));
 }
 
+void StandaloneTrustedVaultClient::IsEnrolled(
+    const CoreAccountInfo& account_info,
+    base::OnceCallback<void(bool, Staleness)> cb) {
+  CHECK(cb);
+  frontend_->IsEnrolled(account_info, security_domain_, std::move(cb));
+}
+
 void StandaloneTrustedVaultClient::CanEnroll(
     const CoreAccountInfo& account_info,
     base::OnceCallback<void(bool)> cb) {

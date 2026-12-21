@@ -150,18 +150,26 @@ emulator failures tracked in crbug.com/544212552.
   `#tabMenu` on trigger occlusion, and gates trigger/row actions on
   `event.isTrusted`.
 - **Constrained PEPC styling**: Initial style tokens may arrive via URL query
-  parameters (`cs`, `bg`, `fg`, `tr`, `mr`, `fs`, `fw`, `ff`) and live updates
-  arrive via `postMessage` strictly from `window.top` on an allowlisted Gemini
-  Web origin; both paths pass through the same `applyValidatedStyleTokens_()`
-  validator. Colors must be opaque and satisfy >= 4.5:1 WCAG contrast (invalid
-  colors reset to defaults); border radii, font size (`12-16px`), font weight
-  (`400-600`), and font families are clamped/allowlisted.
+  parameters (`cs`, `bg`, `fg`, `tr`, `th`, `mr`, `fs`, `fw`, `ff`) and live
+  updates arrive via `postMessage` strictly from `window.top` on an allowlisted
+  Gemini Web origin; both paths pass through the same
+  `applyValidatedStyleTokens_()` validator. Colors must be opaque and satisfy
+  >= 4.5:1 WCAG contrast (invalid colors reset to defaults); border radii,
+  trigger height (`32-48px`), font size (`12-17px`), font weight (`400-600`),
+  and font families are clamped/allowlisted. Each `postMessage` replaces the
+  non-`colorScheme` token snapshot wholesale (so embedders sending updates must
+  include all active tokens such as `triggerHeightPx` rather than relying on
+  initial query values), and embedders must size the `<iframe>` height to at
+  least `triggerHeightPx` (otherwise `#shareTabsTrigger` overflows the iframe
+  viewport with `intersectionRatio < 0.99` and IOv2 occlusion protection
+  intentionally fails closed).
 
 ### `kWeb` Native Picker Guardrails
 
 - **Ranking delegation**: Delegates MRU candidate enumeration and ranked search
   (scoring URL-fallback tab titles, hostnames, and tab-group titles, and
-  retaining non-matching tabs in MRU order) directly to
+  omitting non-matching tabs for non-empty queries via
+  `exclude_non_matches = true`) directly to
   `GlicWebDocumentSession::GetPinCandidates()` ->
   `GlicPinCandidateProvider::GetPinCandidates()`, then post-filters with
   `IsTabEligibleForGlicContextSharing()`.
@@ -173,17 +181,20 @@ emulator failures tracked in crbug.com/544212552.
   (`local-missing-user-gesture`), and a per-session token-bucket pull rate
   limit (`local-rate-limited`) persisted across `switchConversation` (reset
   only on session detach/BFCache/shutdown).
-- **URL/domain stripping & ranking-order caveat**: C++ clears
+- **URL/domain stripping & domain-presence caveat**: C++ clears
   `PinCandidateTab.domain` to `""` and `background.ts` omits `domain` when
   forwarding to Gemini Web (`PinCandidateTab` has no `url` field); untitled
   tabs return an empty `title` string rather than falling back to the host/URL.
-  Because query ranking delegates to `GlicPinCandidateProvider`, however, query
-  ranking order can still reflect domain/URL matches (and retains non-matching
-  tabs in MRU order), which must be evaluated during Security/Privacy sign-off
-  before launch (a title-only provider option can be added if needed). (By
-  contrast, in `kIframe` mode, `PinCandidateTab.domain` is populated and
-  untitled tabs fall back to the domain or filename, remaining confined inside
-  the extension OOPIF.)
+  Because query ranking and filtering delegate to `GlicPinCandidateProvider`
+  with `exclude_non_matches = true`, however, domain matching acts as a direct
+  presence filter rather than just a ranking-order signal (empty vs. non-empty
+  results reveal whether an eligible tab matches the queried host, even for
+  untitled tabs, bounded by the user-activation and rate-limit gates). This
+  behavior must be evaluated during Security/Privacy sign-off before launch (a
+  title-only provider option can be added if needed). (By contrast, in
+  `kIframe` mode, `PinCandidateTab.domain` is populated and untitled tabs fall
+  back to the domain or filename, remaining confined inside the extension
+  OOPIF.)
 - **Surfaced-candidate allowlist & partial `pinTabs` contract**:
   `GlicPrivateTabSharingEventRouter` records recently surfaced
   `{tabs::TabHandle, content::WeakDocumentPtr}` entries per session (bounded to
@@ -257,16 +268,20 @@ emulator failures tracked in crbug.com/544212552.
 ### Service Worker Uploader (`glic_context_uploader.ts`)
 
 - Fetches serialized `AnnotatedPageContent` via `getContextFromTab`, encrypts
-  it client-side with Tink AES-GCM (`AesGcmKey`), and uploads encrypted bytes
-  either inline in `ProcessFile` (`<= 1 MiB`) or via a Scotty raw upload
-  (`X-Goog-Upload-Protocol: raw`) followed by `ProcessFile` (`> 1 MiB`). The
-  serialized Tink keyset is sent alongside the payload in `ProcessFile` (and
-  cached in `chrome.storage.session`), so this encryption protects the blob in
-  transit and in Scotty storage rather than hiding plaintext from the Gemini
-  backend.
+  it client-side with Tink AES-GCM (`AesGcmKey`), and always uploads the
+  encrypted bytes via a Scotty raw upload (`X-Goog-Upload-Protocol: raw`). By
+  default (`skip_process_file=false`), it then calls `ProcessFile` with the
+  Scotty `blobId` and returns both `blobId` and `referenceId`. When
+  `skip_process_file=true` on `kApiGlicPrivateTabSharing`,
+  `getContextUploadConfig()` omits `uploadGrpcUrl` and the uploader returns
+  `blobId` directly without calling `ProcessFile`. The serialized Tink keyset is
+  sent in the attachment metadata (and cached in `chrome.storage.session`), so
+  this encryption protects the blob in transit and in Scotty storage rather than
+  hiding plaintext from the Gemini backend.
 - Obtains OAuth2 credentials and browser-validated upload endpoints
   (`IsValidContextUploadUrl()`) via `chrome.glicPrivate.getContextUploadConfig()`,
-  with a single token-refresh retry on HTTP 401 or gRPC `UNAUTHENTICATED` (16).
+  with a single token-refresh retry on HTTP 401 or OnePlatform ESF
+  `UNAUTHENTICATED` (16) (`google.rpc.Status` / `StreamBody.status`).
 - Caches uploaded descriptors in `chrome.storage.session` keyed per
   `(documentId, tabId)` and validated by APC content SHA-256 with a 5-minute
   TTL (with in-flight deduplication per `(documentId, tabId, sha256Hex)`).

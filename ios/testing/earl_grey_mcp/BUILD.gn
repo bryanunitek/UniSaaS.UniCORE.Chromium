@@ -47,6 +47,10 @@ source_set("runtime_dispatcher") {
   sources = [
     "eg_mcp_object_store.h",
     "eg_mcp_object_store.mm",
+    "eg_mcp_runtime_dispatcher.h",
+    "eg_mcp_runtime_dispatcher.mm",
+    "eg_mcp_value_marshaling.h",
+    "eg_mcp_value_marshaling.mm",
   ]
   public_deps = [ ":eg_app_support+eg2" ]
   deps = [ "//base" ]
@@ -58,6 +62,7 @@ source_set("unit_tests") {
   sources = [ "eg_mcp_runtime_dispatcher_unittest.mm" ]
   deps = [
     ":runtime_dispatcher",
+    "//base",
     "//testing/gtest",
   ]
   frameworks = [ "Foundation.framework" ]

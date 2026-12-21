@@ -123,8 +123,13 @@ public class NtpCustomizationPolicyManager implements ProfileManager.Observer {
     public void onDeferredStartup() {
         if (mIsNtpCustomBackgroundEnabled) return;
 
-        // Removes all NTP custom background related info if disabled by policy.
-        NtpCustomizationUtils.resetNtpCustomBackgroundDataForPolicy();
+        // Removes all NTP custom background related info if disabled by policy. No profile is
+        // attached if the NTP theme isn't supported on the device, or after it is destroyed.
+        // TODO(crbug.com/595240120): Pass in the profile which owns the background.
+        NtpCustomizationUtils.resetNtpCustomBackgroundDataForPolicy(
+                mProfile != null
+                        ? mProfile.getBaseName()
+                        : NtpCustomizationUtils.getProfileBaseNameForThemeImages());
     }
 
     /** Returns whether New Tab Page customization is allowed by enterprise policy. */
@@ -144,11 +149,9 @@ public class NtpCustomizationPolicyManager implements ProfileManager.Observer {
      * Derives a Material 3 TonalSpot {@link NtpThemeColorFromHexInfo} (light and dark background
      * and primary colors) from the enterprise policy seed color.
      *
-     * @param context The context to load the icon resources with.
      * @param seedColor The opaque seed color configured by the BrowserThemeColor policy.
      */
-    public static NtpThemeColorFromHexInfo createPolicyThemeColorInfo(
-            Context context, @ColorInt int seedColor) {
+    public static NtpThemeColorFromHexInfo createPolicyThemeColorInfo(@ColorInt int seedColor) {
         float hue = getPolicySeedHue(seedColor);
         @ColorInt
         int primaryLight =
@@ -173,7 +176,7 @@ public class NtpCustomizationPolicyManager implements ProfileManager.Observer {
                         POLICY_TONAL_SPOT_BACKGROUND_CHROMA,
                         POLICY_TONAL_SPOT_BACKGROUND_DARK_TONE);
         return new NtpThemeColorFromHexInfo(
-                context, backgroundLight, backgroundDark, primaryLight, primaryDark);
+                backgroundLight, backgroundDark, primaryLight, primaryDark);
     }
 
     /**

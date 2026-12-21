@@ -146,9 +146,9 @@ TEST_F(TabSessionSourceTest, Bucketize) {
 }
 
 TEST_F(TabSessionSourceTest, ProcessLocal) {
-  const sync_sessions::SyncedSession* local_session = nullptr;
-  ASSERT_TRUE(session_sync_service_.GetOpenTabsUIDelegate()->GetLocalSession(
-      &local_session));
+  const sync_sessions::SyncedSession* local_session =
+      session_sync_service_.GetOpenTabsUIDelegate()->GetLocalSession();
+  ASSERT_NE(local_session, nullptr);
   auto& picked_tab =
       local_session->windows.begin()->second->wrapped_window.tabs[0];
   const base::TimeDelta kNavTime1 = base::Seconds(40);
@@ -179,11 +179,11 @@ TEST_F(TabSessionSourceTest, ProcessLocal) {
 }
 
 TEST_F(TabSessionSourceTest, ProcessForeign) {
-  std::vector<const sync_sessions::SyncedSession*> foreign_sessions;
-  ASSERT_TRUE(
+  std::vector<const sync_sessions::SyncedSession*> foreign_sessions =
       session_sync_service_.GetOpenTabsUIDelegate()->GetAllForeignSessions(
-          &foreign_sessions, sync_sessions::OpenTabsUIDelegate::
-                                 ForeignSessionFilter::kPresentable));
+          sync_sessions::OpenTabsUIDelegate::ForeignSessionFilter::
+              kPresentable);
+  ASSERT_FALSE(foreign_sessions.empty());
   const auto* picked_session = foreign_sessions[0];
   auto& picked_tab =
       picked_session->windows.begin()->second->wrapped_window.tabs[0];
@@ -212,9 +212,8 @@ TEST_F(TabSessionSourceTest, ProcessForeign) {
 // Verifies that in-session ranking for a local tab counts newer tabs in the
 // local session via `GetLocalSession()`.
 TEST_F(TabSessionSourceTest, ProcessLocalTabRanksMultipleLocalTabs) {
-  const sync_sessions::SyncedSession* local_session = nullptr;
-  ASSERT_TRUE(session_sync_service_.GetOpenTabsUIDelegate()->GetLocalSession(
-      &local_session));
+  const sync_sessions::SyncedSession* local_session =
+      session_sync_service_.GetOpenTabsUIDelegate()->GetLocalSession();
   ASSERT_NE(local_session, nullptr);
   ASSERT_EQ(local_session->windows.size(), 1u);
   const SessionID older_tab_id =

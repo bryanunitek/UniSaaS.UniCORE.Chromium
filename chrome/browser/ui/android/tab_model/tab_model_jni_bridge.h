@@ -12,13 +12,13 @@
 #include <set>
 #include <vector>
 
-#include "base/android/jni_weak_ref.h"
-#include "base/android/scoped_java_ref.h"
 #include "chrome/browser/flags/android/chrome_session_state.h"
+#include "chrome/browser/tabmodel/jni_headers/TabModel_shared_jni.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "url/gurl.h"
 
@@ -38,7 +38,7 @@ class WebContents;
 class TabModelJniBridge : public TabModel {
  public:
   TabModelJniBridge(JNIEnv* env,
-                    const jni_zero::JavaRef<jobject>& jobj,
+                    jni_zero::JavaRef<jobject> jobj,
                     Profile* profile,
                     chrome::android::ActivityType activity_type,
                     std::optional<chrome::android::CustomTabProfileType>
@@ -50,7 +50,7 @@ class TabModelJniBridge : public TabModel {
 
   ~TabModelJniBridge() override;
 
-  void AssociateWithBrowserWindow(int64_t native_android_browser_window);
+  void AssociateWithBrowserWindow(BrowserWindowInterface* browser_window);
   void DissociateWithBrowserWindow();
   void TabAddedToModel(TabAndroid* tab);
   TabAndroid* DuplicateTab(TabAndroid* tab);
@@ -63,6 +63,11 @@ class TabModelJniBridge : public TabModel {
   void SetMuteSetting(const std::vector<TabAndroid*>& tabs, bool mute);
   int32_t GetNativeSessionId();
   chrome::android::ActivityType GetActivityTypeForTesting();
+
+  // TODO(crbug.com/585322789): Remove if TabListInterface::ReverseSplit() is
+  // added.
+  void ReverseSplitForTesting(const split_tabs::SplitTabId& split_id);
+
   // TODO(crbug.com/585322789): Remove once
   // TabListInterface::SetSplitTabVisualData() is added.
   void SetSplitTabVisualDataForTesting(
@@ -96,7 +101,7 @@ class TabModelJniBridge : public TabModel {
       bool should_pin) override;
   tabs::TabInterface* CreateFrozenTab(
       int index,
-      const base::android::JavaRef<jobject>& web_contents_state_buffer,
+      jni_zero::JavaRef<jobject> web_contents_state_buffer,
       int web_contents_state_version,
       TabLaunchType type,
       bool should_pin) override;
@@ -196,10 +201,10 @@ class TabModelJniBridge : public TabModel {
                                         bool is_new_tab_incognito,
                                         bool is_current_model_incognito);
 
-  static TabModel* FromJavaObject(const jni_zero::JavaRef<jobject>& obj);
+  static TabModel* FromJavaObject(jni_zero::JavaRef<jobject> obj);
 
  private:
-  JavaObjectWeakGlobalRef java_object_;
+  jni_zero::ScopedJavaGlobalWeakRef java_object_;
 
   // The observer bridge. This exists as long as there are registered observers.
   // It corresponds to a Java observer that is registered with the corresponding
@@ -220,17 +225,18 @@ class TabModelJniBridge : public TabModel {
 
 namespace jni_zero {
 template <>
-inline TabModel* FromJniType<TabModel*>(JNIEnv* env,
-                                        const JavaRef<jobject>& j_tab_model) {
-  return TabModelJniBridge::FromJavaObject(j_tab_model);
-}
+struct FromJniTrait<TabModel*, JTabModel> {
+  static TabModel* Convert(JavaRef<JTabModel> j_tab_model) {
+    return TabModelJniBridge::FromJavaObject(j_tab_model);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<TabModel>(
-    JNIEnv* env,
-    const TabModel& tab_model) {
-  return tab_model.GetJavaObject();
-}
+struct ToJniTrait<JTabModel, TabModel> {
+  static ScopedJavaLocalRef<JTabModel> Convert(const TabModel& tab_model) {
+    return tab_model.GetJavaObject();
+  }
+};
 }  // namespace jni_zero
 
 #endif  // CHROME_BROWSER_UI_ANDROID_TAB_MODEL_TAB_MODEL_JNI_BRIDGE_H_

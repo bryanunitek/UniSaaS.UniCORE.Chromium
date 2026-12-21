@@ -135,6 +135,10 @@ std::string_view GetSigninFunnelAccessPointName(AccessPoint access_point) {
       return "HistoryPage";
     case AccessPoint::kTipsNotification:
       return "TipsNotification";
+    case AccessPoint::kEnterpriseProxy:
+      return "EnterpriseProxy";
+    case AccessPoint::kTtcEntryPoint:
+      return "TtcEntryPoint";
     default:
       return std::string_view();
   }
@@ -243,6 +247,7 @@ std::optional<AccessPoint> AccessPointFromInt(int value) {
     case AccessPoint::kAccountSwitchingPromo:
     case AccessPoint::kProfileMenuSwitchAccount:
     case AccessPoint::kGeminiMagicStackTip:
+    case AccessPoint::kTtcEntryPoint:
       return access_point;
   }
 
@@ -532,28 +537,17 @@ void RecordReauthFlowEventInExplicitFlow(ReauthAccessPoint access_point,
 }
 #endif  // BUILDFLAG(IS_IOS)
 
-void RecordOpenTabCountOnSignin(signin::ConsentLevel consent_level,
-                                size_t tabs_count) {
-  std::string_view consent_level_token =
-      consent_level == signin::ConsentLevel::kSignin ? ".OnSignin" : ".OnSync";
-  base::UmaHistogramCounts1000(
-      base::StrCat({"Signin.OpenTabsCount", consent_level_token}), tabs_count);
+void RecordOpenTabCountOnSignin(size_t tabs_count) {
+  base::UmaHistogramCounts1000("Signin.OpenTabsCount.OnSignin", tabs_count);
 }
 
 void RecordHistoryOptInStateOnSignin(signin_metrics::AccessPoint access_point,
-                                     signin::ConsentLevel consent_level,
                                      bool opted_in) {
-  std::string_view consent_level_token =
-      consent_level == signin::ConsentLevel::kSignin ? ".OnSignin" : ".OnSync";
-  base::UmaHistogramBoolean(
-      base::StrCat({"Signin.HistoryOptInState", consent_level_token}),
-      opted_in);
+  base::UmaHistogramBoolean("Signin.HistoryOptInState.OnSignin", opted_in);
 
   if (opted_in) {
     base::UmaHistogramEnumeration(
-        base::StrCat(
-            {"Signin.HistoryAlreadyOptedInAccessPoint", consent_level_token}),
-        access_point);
+        "Signin.HistoryAlreadyOptedInAccessPoint.OnSignin", access_point);
   }
 }
 
@@ -867,6 +861,10 @@ void RecordSigninUserActionForAccessPoint(AccessPoint access_point) {
       base::RecordAction(
           base::UserMetricsAction("Signin_Signin_FromGeminiMagicStackTip"));
       break;
+    case AccessPoint::kTtcEntryPoint:
+      base::RecordAction(
+          base::UserMetricsAction("Signin_Signin_FromTtcEntryPoint"));
+      break;
   }
 }
 
@@ -1076,6 +1074,7 @@ void RecordSigninImpressionUserActionForAccessPoint(AccessPoint access_point) {
     case AccessPoint::kAccountSwitchingPromo:
     case AccessPoint::kProfileMenuSwitchAccount:
     case AccessPoint::kGeminiMagicStackTip:
+    case AccessPoint::kTtcEntryPoint:
       NOTREACHED() << "Signin_Impression_From* user actions are not recorded "
                       "for access point "
                    << static_cast<int>(access_point);

@@ -25,6 +25,8 @@ export {SecureDnsMode, SecureDnsUiManagementMode, SecurityPageBrowserProxyImpl} 
 export type {ResolverOption, SecureDnsSetting, SecurityPageBrowserProxy} from '/shared/settings/security_page/security_page_browser_proxy.js';
 export {browserProxyFactory as customizeColorSchemeModeBrowserProxyFactory, ColorSchemeMode, CustomizeColorSchemeModeClientCallbackRouter, CustomizeColorSchemeModeClientRemote, CustomizeColorSchemeModeHandlerRemote} from 'chrome://resources/cr_components/customize_color_scheme_mode/customize_color_scheme_mode.mojom-webui.js';
 export type {BrowserProxy as CustomizeColorSchemeModeBrowserProxy} from 'chrome://resources/cr_components/customize_color_scheme_mode/customize_color_scheme_mode.mojom-webui.js';
+export {getInstance as getAnnouncerInstance} from 'chrome://resources/cr_elements/cr_a11y_announcer/cr_a11y_announcer.js';
+export type {CrA11yAnnouncerMessagesSentEvent} from 'chrome://resources/cr_elements/cr_a11y_announcer/cr_a11y_announcer.js';
 export {CrActionMenuElement} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
 export {CrButtonElement} from 'chrome://resources/cr_elements/cr_button/cr_button.js';
 export {CrDialogElement} from 'chrome://resources/cr_elements/cr_dialog/cr_dialog.js';
@@ -92,6 +94,7 @@ export {SettingsGlicWebActuationSectionElement} from './glic_page/glic_web_actua
 export {resetGlobalScrollTargetForTesting, setGlobalScrollTarget} from './global_scroll_target_mixin.js';
 export {SettingsHomePageElement} from './home_page/home_page.js';
 export {SettingsHomePageIndexElement} from './home_page/home_page_index.js';
+export {ProfileHeaderElement} from './home_page/profile_header.js';
 export {QuickActionChipElement} from './home_page/quick_action_chip.js';
 export {loadTimeData} from './i18n_setup.js';
 // <if expr="not is_chromeos">
@@ -108,7 +111,7 @@ export {SettingsStartupUrlsPageElement} from './on_startup_page/startup_urls_pag
 export {StartupUrlsPageBrowserProxyImpl} from './on_startup_page/startup_urls_page_browser_proxy.js';
 export type {StartupPageInfo, StartupUrlsPageBrowserProxy} from './on_startup_page/startup_urls_page_browser_proxy.js';
 export {pageVisibility, resetPageVisibilityForTesting} from './page_visibility.js';
-export type {PrivacyPageVisibility} from './page_visibility.js';
+export type {PageVisibility} from './page_visibility.js';
 // <if expr="is_chromeos">
 export {AccountManagerBrowserProxyImpl} from './people_page/account_manager_browser_proxy.js';
 export type {Account, AccountManagerBrowserProxy} from './people_page/account_manager_browser_proxy.js';
@@ -147,7 +150,7 @@ export {SettingsResetProfileBannerElement} from './reset_page/reset_profile_bann
 export {AiSettingsSection, buildRouter, getTopLevelRoute, resetRouterForTesting, routes} from './route.js';
 export {Route, Router} from './router.js';
 export type {SettingsRoutes} from './router.js';
-export {showDeepLinkedSetting} from './search/deep_link.js';
+export {getDeepLinkSettingId, showDeepLinkedSetting} from './search/deep_link.js';
 export {SettingsSearchDropdownElement} from './search/settings_search_dropdown.js';
 export {MAX_SEARCH_RESULTS, SettingsSearchManagerImpl} from './search/settings_search_manager.js';
 export type {SettingsSearchManager, SettingsSearchRequest} from './search/settings_search_manager.js';

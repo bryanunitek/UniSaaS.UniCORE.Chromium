@@ -10,8 +10,14 @@ import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/re
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {AnimationTracker, BrowserProxyImpl, FlatEdge, helpBubbleBrowserProxyFactory, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
-import type {ExtensionActionId, ExtensionActionInfo, ExtensionsElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {AnimationTracker, BrowserProxyImpl, ExtensionHoverCardUpdateType, FlatEdge, helpBubbleBrowserProxyFactory, IconTable, IconType, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import type {BrowserProxy, ExtensionActionId, ExtensionActionInfo, ExtensionsElement, ToolbarUIServiceInterface} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+
+interface DragChannelMessage {
+  type: string;
+  itemId?: string;
+  aborted?: boolean;
+}
 
 class TestHelpBubbleHandler extends TestBrowserProxy implements
     HelpBubbleHandlerInterface {
@@ -44,38 +50,43 @@ suite('Extensions', function() {
       [];
   let moveCalls: Array<{extensionId: string, index: number}> = [];
   let moveByCalls: Array<{extensionId: string, delta: number}> = [];
+  let hoverCardCalls: Array<
+      {extensionId: string | null, updateType: ExtensionHoverCardUpdateType}> =
+      [];
   let startTrackingCalls:
       Array<[HTMLElement, string, {secondaryId?: string} | undefined]> = [];
   let stopTrackingCalls: HTMLElement[] = [];
 
   let originalBroadcastChannel: typeof BroadcastChannel;
-  let channels: any[] = [];
+  let channels: MockBroadcastChannel[] = [];
 
-  suiteSetup(() => {
-    originalBroadcastChannel = window.BroadcastChannel;
-    class MockBroadcastChannel {
-      name: string;
-      onmessage: ((e: MessageEvent) => void)|null = null;
-      constructor(name: string) {
-        this.name = name;
-        channels.push(this);
-      }
-      postMessage(msg: any) {
-        for (const channel of channels) {
-          if (channel !== this && channel.name === this.name &&
-              channel.onmessage) {
-            channel.onmessage(new MessageEvent('message', {data: msg}));
-          }
-        }
-      }
-      close() {
-        const idx = channels.indexOf(this);
-        if (idx !== -1) {
-          channels.splice(idx, 1);
+  class MockBroadcastChannel {
+    name: string;
+    onmessage: ((e: MessageEvent) => void)|null = null;
+    constructor(name: string) {
+      this.name = name;
+      channels.push(this);
+    }
+    postMessage(msg: unknown) {
+      for (const channel of channels) {
+        if (channel !== this && channel.name === this.name &&
+            channel.onmessage) {
+          channel.onmessage(new MessageEvent('message', {data: msg}));
         }
       }
     }
-    window.BroadcastChannel = MockBroadcastChannel as any;
+    close() {
+      const idx = channels.indexOf(this);
+      if (idx !== -1) {
+        channels.splice(idx, 1);
+      }
+    }
+  }
+
+  suiteSetup(() => {
+    originalBroadcastChannel = window.BroadcastChannel;
+    window.BroadcastChannel =
+        MockBroadcastChannel as unknown as typeof BroadcastChannel;
   });
 
   suiteTeardown(() => {
@@ -89,10 +100,11 @@ suite('Extensions', function() {
     contextMenuCalls = [];
     moveCalls = [];
     moveByCalls = [];
+    hoverCardCalls = [];
     startTrackingCalls = [];
     stopTrackingCalls = [];
 
-    const mockHandler = {
+    const mockHandler: Partial<ToolbarUIServiceInterface> = {
       executeExtensionAction: (id: ExtensionActionId) => {
         executeCalls.push(id);
       },
@@ -106,15 +118,22 @@ suite('Extensions', function() {
       moveExtensionActionBy: (extensionId: string, delta: number) => {
         moveByCalls.push({extensionId, delta});
       },
+      updateExtensionHoverCard:
+          (extensionId: string|null,
+           updateType: ExtensionHoverCardUpdateType) => {
+            hoverCardCalls.push({extensionId, updateType});
+          },
     };
-    BrowserProxyImpl.setInstance({toolbarUIHandler: mockHandler} as any);
+    BrowserProxyImpl.setInstance({
+      toolbarUIHandler: mockHandler as ToolbarUIServiceInterface,
+    } as BrowserProxy);
 
     const {instance, remote} = helpBubbleBrowserProxyFactory.createForTest(
         new TestHelpBubbleHandler());
     helpBubbleBrowserProxyFactory.setInstance(instance);
     helpBubbleRemote = remote;
 
-    const mockTrackedElementManager = {
+    const mockTrackedElementManager: Partial<TrackedElementManager> = {
       startTracking:
           (el: HTMLElement, nativeId: string,
            options?: {secondaryId?: string}) => {
@@ -125,7 +144,8 @@ suite('Extensions', function() {
       },
       notifyElementActivated: () => {},
     };
-    TrackedElementManager.setInstance(mockTrackedElementManager as any);
+    TrackedElementManager.setInstance(
+        mockTrackedElementManager as TrackedElementManager);
 
     container = document.createElement('webui-toolbar-extensions');
     container.style.setProperty('--animations-enabled', '0');
@@ -261,6 +281,42 @@ suite('Extensions', function() {
         newSecondAction.shadowRoot.querySelector('toolbar-chip-button'));
   });
 
+  test('Keyboard reorder is mirrored in RTL', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    const button =
+        actionElements[0]!.shadowRoot.querySelector('toolbar-chip-button')!;
+
+    const oldDir = document.documentElement.dir;
+    try {
+      // In RTL the actions are laid out right to left, so ArrowLeft moves the
+      // action visually left by moving it toward the end of the model.
+      document.documentElement.dir = 'rtl';
+
+      button.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        ctrlKey: true,
+        bubbles: true,
+        composed: true,
+      }));
+      assertEquals(1, moveByCalls.length);
+      assertEquals('action-1', moveByCalls[0]!.extensionId);
+      assertEquals(1, moveByCalls[0]!.delta);
+
+      button.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        ctrlKey: true,
+        bubbles: true,
+        composed: true,
+      }));
+      assertEquals(2, moveByCalls.length);
+      assertEquals('action-1', moveByCalls[1]!.extensionId);
+      assertEquals(-1, moveByCalls[1]!.delta);
+    } finally {
+      document.documentElement.dir = oldDir;
+    }
+  });
+
   test('Cross-window dragover identifies action from broadcast', () => {
     const actionElements =
         container.shadowRoot.querySelectorAll('webui-toolbar-extension');
@@ -320,17 +376,18 @@ suite('Extensions', function() {
     assertEquals(3, actionElements.length);
     const firstAction = actionElements[0]!;
 
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('extension-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // Trigger dragstart on first action
     firstAction.fire('toolbar-action-drag-start', {itemId: 'action-1'});
 
-    assertEquals('drag-start', receivedMessage?.type);
-    assertEquals('action-1', receivedMessage?.itemId);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-start', receivedMessages[0]!.type);
+    assertEquals('action-1', receivedMessages[0]!.itemId);
   });
 
   test('Local drag end broadcasts', () => {
@@ -342,17 +399,18 @@ suite('Extensions', function() {
     // Start drag first
     firstAction.fire('toolbar-action-drag-start', {itemId: 'action-1'});
 
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('extension-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // Trigger dragend
     container.fire(
         'toolbar-action-drag-end', {itemId: 'action-1', dropEffect: 'move'});
 
-    assertEquals('drag-end', receivedMessage?.type);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-end', receivedMessages[0]!.type);
   });
 
   test('Cross-window dragover on itself marks as placeholder', () => {
@@ -447,25 +505,24 @@ suite('Extensions', function() {
     // Verify it is marked as dragging/placeholder locally
     let keyedStates = container.keyedStates;
     assertTrue(!!keyedStates[0]!.dragPlaceholder);
-    assertEquals('action-1', (container as any).draggedItemId_);
 
     // Set up broadcast listener to verify it broadcasts drag-end
-    let receivedMessage: any = null;
+    const receivedMessages: DragChannelMessage[] = [];
     const listenerChannel = new BroadcastChannel('extension-action-drag');
     listenerChannel.onmessage = (e) => {
-      receivedMessage = e.data;
+      receivedMessages.push(e.data);
     };
 
     // 2. Dispatch a window-level mousemove event
     window.dispatchEvent(new MouseEvent('mousemove'));
 
     // Verify cleanup occurred
-    assertEquals(null, (container as any).draggedItemId_);
     keyedStates = container.keyedStates;
     assertTrue(!keyedStates[0]!.dragPlaceholder);
 
     // Verify broadcast occurred
-    assertEquals('drag-end', receivedMessage?.type);
+    assertEquals(1, receivedMessages.length);
+    assertEquals('drag-end', receivedMessages[0]!.type);
   });
 
   test(
@@ -482,13 +539,11 @@ suite('Extensions', function() {
         // Verify it is marked as dragging/placeholder locally
         let keyedStates = container.keyedStates;
         assertTrue(keyedStates[0]!.dragPlaceholder === true);
-        assertEquals('action-1', (container as any).draggedItemId_);
 
         // 2. Dispatch a window-level mousemove event with buttons pressed
         window.dispatchEvent(new MouseEvent('mousemove', {buttons: 1}));
 
         // Verify cleanup did NOT occur
-        assertEquals('action-1', (container as any).draggedItemId_);
         keyedStates = container.keyedStates;
         assertTrue(keyedStates[0]!.dragPlaceholder === true);
       });
@@ -775,7 +830,7 @@ suite('Extensions', function() {
         });
         button.dispatchEvent(dragStartEvent);
 
-        assertEquals('action-1', (container as any).draggedItemId_);
+        assertTrue(container.keyedStates[0]!.dragPlaceholder === true);
 
         // 2. Update state (add action-3)
         container.states = [
@@ -831,10 +886,8 @@ suite('Extensions', function() {
 
         await microtasksFinished();
 
-        // Verify drag is NOT aborted
-        assertEquals('action-1', (container as any).draggedItemId_);
-
-        // Verify update is applied (length is 4) and placeholder is preserved
+        // Verify drag is NOT aborted, update is applied (length is 4), and
+        // placeholder is preserved
         const keyedStates = container.keyedStates;
         assertEquals(4, keyedStates.length);
         assertEquals('action-1', keyedStates[0]!.key);
@@ -854,7 +907,6 @@ suite('Extensions', function() {
         button.dispatchEvent(dragEndEvent);
 
         await microtasksFinished();
-        assertEquals(null, (container as any).draggedItemId_);
         assertFalse(container.keyedStates[0]!.dragPlaceholder === true);
       });
 
@@ -1025,7 +1077,7 @@ suite('Extensions', function() {
         });
         button.dispatchEvent(dragStartEvent);
 
-        assertEquals('action-1', (container as any).draggedItemId_);
+        assertTrue(container.keyedStates[0]!.dragPlaceholder === true);
 
         // 2. Update state changing order (swap action-1 and action-2 in Mojo)
         container.states = [
@@ -1069,11 +1121,8 @@ suite('Extensions', function() {
 
         await microtasksFinished();
 
-        // Verify drag is NOT aborted
-        assertEquals('action-1', (container as any).draggedItemId_);
-
-        // Verify layout is NOT updated immediately to the new Mojo order,
-        // it should preserve local placeholder index 0.
+        // Verify drag is NOT aborted and layout is NOT updated immediately to
+        // the new Mojo order, preserving local placeholder index 0.
         let keyedStates = container.keyedStates;
         assertEquals('action-1', keyedStates[0]!.key);
         assertTrue(keyedStates[0]!.dragPlaceholder === true);
@@ -1095,7 +1144,6 @@ suite('Extensions', function() {
 
         // Verify drag is now ended and layout updated to the deferred Mojo
         // order
-        assertEquals(null, (container as any).draggedItemId_);
         keyedStates = container.keyedStates;
         assertEquals('action-2', keyedStates[0]!.key);
         assertEquals('action-1', keyedStates[1]!.key);
@@ -1122,7 +1170,7 @@ suite('Extensions', function() {
     });
     button.dispatchEvent(dragStartEvent);
 
-    assertEquals('action-1', (container as any).draggedItemId_);
+    assertTrue(container.keyedStates[0]!.dragPlaceholder === true);
 
     // 2. Update state removing action-1
     container.states = [
@@ -1154,13 +1202,12 @@ suite('Extensions', function() {
 
     await microtasksFinished();
 
-    // Verify drag is aborted immediately
-    assertEquals(null, (container as any).draggedItemId_);
-
-    // Verify layout is updated immediately (action-1 removed)
+    // Verify drag is aborted immediately and layout is updated (action-1
+    // removed).
     let keyedStates = container.keyedStates;
     assertEquals(2, keyedStates.length);  // action-2, button
     assertEquals('action-2', keyedStates[0]!.key);
+    assertFalse(keyedStates.some(s => !!s.dragPlaceholder));
 
     // 3. Re-add action-1 to states
     container.states = [
@@ -1510,6 +1557,39 @@ suite('Extensions', function() {
     }
   });
 
+  test('Extensions menu button icon uses the toolbar icon color', async () => {
+    const iconTable = IconTable.getInstance();
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--color-toolbar-button-icon', 'rgb(0, 255, 0)');
+    try {
+      iconTable.applyUpdates([{
+        handleId: 3n,
+        iconUrlOrName: 'puppy.svg',
+        iconType: IconType.kMaskUrl,
+        color: {value: 0xFFFF0000},
+      }]);
+
+      const menuButton =
+          container.shadowRoot.querySelectorAll('webui-toolbar-extension')[2]!;
+      menuButton.state = {...menuButton.state, icon: {handleId: 3n}};
+      await microtasksFinished();
+
+      const iconFromTable =
+          menuButton.shadowRoot.querySelector('icon-from-table')!;
+      await iconFromTable.updateComplete;
+      const renderer =
+          iconFromTable.shadowRoot.querySelector('#maskIconContainer');
+      assertTrue(!!renderer);
+      // The icon table's color (kColorMenuIcon, which follows light/dark mode
+      // but not the theme) is ignored in favor of the toolbar icon color, as
+      // in native ExtensionsToolbarButton.
+      assertEquals('rgb(0, 255, 0)', getComputedStyle(renderer).color);
+    } finally {
+      rootStyle.removeProperty('--color-toolbar-button-icon');
+      iconTable.reset();
+    }
+  });
+
   test('Request access button', async () => {
     container.states = [
       ...container.states.slice(0, 2),
@@ -1532,9 +1612,10 @@ suite('Extensions', function() {
     const requestAccessButton = Array
                                     .from(container.shadowRoot.querySelectorAll(
                                         'webui-toolbar-extension'))
-                                    .find(
-                                        el => el.getAttribute('data-key') ===
-                                            'ExtensionsRequestAccessButton');
+                                    .find(el => {
+                                      return el.getAttribute('data-key') ===
+                                          'ExtensionsRequestAccessButton';
+                                    });
     assertTrue(!!requestAccessButton);
 
     // The request access button isn't an extension action.
@@ -1578,6 +1659,82 @@ suite('Extensions', function() {
     assertEquals(0, contextMenuCalls.length);
     assertEquals(1, executeCalls.length);
   });
+
+  test(
+      'Request access button ignores mouse clicks right after it moves',
+      async () => {
+        // Waits until the button's move observer has been notified of the
+        // changes made so far. ResizeObserver notifications are delivered
+        // while the next frame is rendered, and IntersectionObserver
+        // notifications in a task queued after that frame, so this waits for
+        // the frame after next.
+        async function waitForPendingNotifications() {
+          for (let i = 0; i < 2; ++i) {
+            await new Promise<void>(
+                resolve => requestAnimationFrame(() => setTimeout(resolve)));
+          }
+        }
+
+        // Recreate the container with the request access button in its
+        // initial state, so that the button doesn't animate in, which would
+        // count as moving.
+        const states = [
+          ...container.states.slice(0, 2),
+          {
+            id: {requestAccessButton: 1},
+            accessibleName: '',
+            tooltip: 'Request Access Tooltip',
+            isVisible: true,
+            forceVisible: true,
+            icon: {handleId: 0n},
+            isPinnedByDefaultIphAnchor: false,
+            isContextMenuVisible: false,
+            text: 'Allow 1?',
+            flatEdge: FlatEdge.kEnd,
+          },
+          ...container.states.slice(2),
+        ];
+        container.remove();
+        container = document.createElement('webui-toolbar-extensions');
+        container.style.setProperty('--animations-enabled', '0');
+        document.body.appendChild(container);
+        container.states = states;
+        await container.updateComplete;
+        container.markInitialStateRendered();
+        await waitForPendingNotifications();
+
+        const requestAccessButton =
+            Array
+                .from(container.shadowRoot.querySelectorAll(
+                    'webui-toolbar-extension'))
+                .find(el => {
+                  return el.getAttribute('data-key') ===
+                      'ExtensionsRequestAccessButton';
+                });
+        assertTrue(!!requestAccessButton);
+        const button = requestAccessButton.shadowRoot.querySelector(
+            'toolbar-chip-button')!;
+        function click(pointerType: string) {
+          button.dispatchEvent(new PointerEvent(
+              'click', {bubbles: true, composed: true, pointerType}));
+        }
+
+        // A mouse click goes through while the button stays put.
+        click('mouse');
+        assertEquals(1, executeCalls.length);
+
+        // A mouse click right after the button moved, for a reason the
+        // browser doesn't know about, is ignored.
+        container.style.marginLeft = '60px';
+        await waitForPendingNotifications();
+        click('mouse');
+        assertEquals(1, executeCalls.length);
+
+        // A keyboard-initiated click right after the move still goes
+        // through.
+        click('');
+        assertEquals(2, executeCalls.length);
+      });
 
   test(
       'ArrowDown opens context menu and ArrowUp activates extension action',
@@ -1802,4 +1959,116 @@ suite('Extensions', function() {
         await microtasksFinished();
         assertFalse(firstAction.hasHelpBubble);
       });
+
+  test('Hovering extension actions updates hover card', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    assertEquals(3, actionElements.length);
+    const firstButton = actionElements[0]!.$.button;
+    const secondButton = actionElements[1]!.$.button;
+    const menuButton = actionElements[2]!.$.button;
+
+    firstButton.dispatchEvent(new MouseEvent('mouseenter'));
+    assertEquals(1, hoverCardCalls.length);
+    assertEquals('action-1', hoverCardCalls[0]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kHover, hoverCardCalls[0]!.updateType);
+
+    firstButton.dispatchEvent(new MouseEvent('mouseleave'));
+    assertEquals(2, hoverCardCalls.length);
+    assertEquals(null, hoverCardCalls[1]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kHover, hoverCardCalls[1]!.updateType);
+
+    secondButton.dispatchEvent(new MouseEvent('mouseenter'));
+    assertEquals(3, hoverCardCalls.length);
+    assertEquals('action-2', hoverCardCalls[2]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kHover, hoverCardCalls[2]!.updateType);
+
+    // Extensions menu button should not trigger hover card updates.
+    hoverCardCalls = [];
+    menuButton.dispatchEvent(new MouseEvent('mouseenter'));
+    menuButton.dispatchEvent(new MouseEvent('mouseleave'));
+    assertEquals(0, hoverCardCalls.length);
+  });
+
+  test('Focusing extension actions updates hover card', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    assertEquals(3, actionElements.length);
+    const firstAction = actionElements[0]!;
+    const secondAction = actionElements[1]!;
+    const menuAction = actionElements[2]!;
+
+    // Focus first extension action.
+    firstAction.focus({focusVisible: true} as FocusOptions);
+    assertEquals(1, hoverCardCalls.length);
+    assertEquals('action-1', hoverCardCalls[0]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kFocus, hoverCardCalls[0]!.updateType);
+
+    // Move focus to second extension action: should transition directly
+    // without sending a null focus-clear update in between.
+    secondAction.focus({focusVisible: true} as FocusOptions);
+    assertEquals(2, hoverCardCalls.length);
+    assertEquals('action-2', hoverCardCalls[1]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kFocus, hoverCardCalls[1]!.updateType);
+
+    // Move focus to the extensions menu button: should dismiss hover card.
+    menuAction.focus({focusVisible: true} as FocusOptions);
+    assertEquals(3, hoverCardCalls.length);
+    assertEquals(null, hoverCardCalls[2]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kFocus, hoverCardCalls[2]!.updateType);
+  });
+
+  test('Pointerdown on extension action dismisses hover card', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    assertEquals(3, actionElements.length);
+    const firstButton = actionElements[0]!.$.button;
+    const menuButton = actionElements[2]!.$.button;
+
+    firstButton.dispatchEvent(new PointerEvent('pointerdown'));
+    assertEquals(1, hoverCardCalls.length);
+    assertEquals(null, hoverCardCalls[0]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kEvent, hoverCardCalls[0]!.updateType);
+
+    // Menu button should not send hover card updates.
+    hoverCardCalls = [];
+    menuButton.dispatchEvent(new PointerEvent('pointerdown'));
+    assertEquals(0, hoverCardCalls.length);
+  });
+
+  test('Pointer-induced focus does not show hover card', () => {
+    const actionElements =
+        container.shadowRoot.querySelectorAll('webui-toolbar-extension');
+    assertEquals(3, actionElements.length);
+    const firstAction = actionElements[0]!;
+    const secondAction = actionElements[1]!;
+
+    // Simulate pointerdown on first action followed by focusin (even with
+    // focusVisible: true, e.g. under always-show-focus accessibility setting).
+    firstAction.$.button.dispatchEvent(new PointerEvent('pointerdown'));
+    firstAction.focus({focusVisible: true} as FocusOptions);
+    window.dispatchEvent(new PointerEvent('pointerup'));
+    assertEquals(2, hoverCardCalls.length);
+    assertEquals(null, hoverCardCalls[0]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kEvent, hoverCardCalls[0]!.updateType);
+    assertEquals(null, hoverCardCalls[1]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kFocus, hoverCardCalls[1]!.updateType);
+
+    // Subsequent keyboard focus on second action should show its hover card.
+    hoverCardCalls = [];
+    secondAction.focus({focusVisible: true} as FocusOptions);
+    assertEquals(1, hoverCardCalls.length);
+    assertEquals('action-2', hoverCardCalls[0]!.extensionId);
+    assertEquals(
+        ExtensionHoverCardUpdateType.kFocus, hoverCardCalls[0]!.updateType);
+  });
 });

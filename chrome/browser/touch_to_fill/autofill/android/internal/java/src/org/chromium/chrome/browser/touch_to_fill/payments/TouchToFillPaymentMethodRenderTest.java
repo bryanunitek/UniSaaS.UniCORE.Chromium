@@ -42,7 +42,7 @@ import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
-import org.chromium.chrome.browser.autofill.AutofillTestHelper;
+import org.chromium.chrome.browser.autofill.AutofillImageFetcherFactory;
 import org.chromium.chrome.browser.autofill.AutofillUiUtils;
 import org.chromium.chrome.browser.autofill.PersonalDataManager;
 import org.chromium.chrome.browser.autofill.PersonalDataManager.CreditCard;
@@ -100,8 +100,8 @@ public class TouchToFillPaymentMethodRenderTest {
     @Rule
     public final ChromeRenderTestRule mRenderTestRule =
             ChromeRenderTestRule.Builder.withPublicCorpus()
-                    .setRevision(20)
-                    .setDescription("Convert fre_product_logo PNGs to VectorDrawable")
+                    .setRevision(21)
+                    .setDescription("Use built-in bottom sheet handlebar")
                     .setBugComponent(Component.UI_BROWSER_AUTOFILL)
                     .build();
 
@@ -484,7 +484,8 @@ public class TouchToFillPaymentMethodRenderTest {
                             new TouchToFillPaymentMethodCoordinator(
                                     mActivityTestRule.getActivity(),
                                     mActivityTestRule.getProfile(/* incognito= */ false),
-                                    AutofillTestHelper.getAutofillImageFetcherForLastUsedProfile(),
+                                    AutofillImageFetcherFactory.getForProfile(
+                                            mActivityTestRule.getProfile(/* incognito= */ false)),
                                     mBottomSheetController,
                                     mDelegateMock,
                                     mBottomSheetFocusHelper);

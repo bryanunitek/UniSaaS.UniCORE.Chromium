@@ -57,7 +57,6 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia_operations.h"
 #include "ui/views/accessibility/view_accessibility.h"
-#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/radio_button.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -630,6 +629,7 @@ PasswordCombinedSelectorView::PasswordCombinedSelectorView(
   set_fixed_width(views::LayoutProvider::Get()->GetDistanceMetric(
       views::DISTANCE_MODAL_DIALOG_PREFERRED_WIDTH));
   SetModalType(ui::mojom::ModalType::kChild);
+  SetTriggerInputProtectionOnActivation(true);
   set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(
       views::DialogContentType::kControl, views::DialogContentType::kControl));
 }
@@ -787,9 +787,7 @@ void PasswordCombinedSelectorView::OnWidgetInitialized() {
   header_view->SetVerticalAlignment(views::ImageView::Alignment::kLeading);
   header_view->SetID(kHeaderActorIconId);
 
-  if (GetBubbleFrameView()) {
-    header_image_view_ = SetHeaderView(std::move(header_view));
-  }
+  header_image_view_ = SetHeaderView(std::move(header_view));
 
   const GURL actor_icon_url = controller_->GetActorIconUrl();
   content::RenderFrameHost* main_frame =

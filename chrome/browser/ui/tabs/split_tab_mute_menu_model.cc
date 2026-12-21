@@ -56,16 +56,6 @@ SplitTabMuteMenuModel::SplitTabMuteMenuModel(TabStripModel* tab_strip_model,
   AddItem(static_cast<int>(CommandId::kToggleEndSiteMuted), std::u16string());
 }
 
-SplitTabMuteMenuModel::SplitTabMuteMenuModel(TabStripModel* tab_strip_model,
-                                             int tab_index,
-                                             split_tabs::SplitTabId split_id)
-    : SplitTabMuteMenuModel(
-          tab_strip_model,
-          tab_strip_model->ContainsIndex(tab_index)
-              ? tab_strip_model->GetTabAtIndex(tab_index)->GetHandle()
-              : tabs::TabHandle::Null(),
-          split_id) {}
-
 SplitTabMuteMenuModel::~SplitTabMuteMenuModel() = default;
 
 bool SplitTabMuteMenuModel::IsItemForCommandIdDynamic(int command_id) const {
@@ -158,8 +148,10 @@ void SplitTabMuteMenuModel::ExecuteCommand(int command_id, int event_flags) {
       base::UserMetricsAction(mute ? "SoundContentSetting.MuteBy.TabStrip"
                                    : "SoundContentSetting.UnmuteBy.TabStrip"));
 
-  // This changes the sound content setting for the view's site, so it also
-  // affects the other view when both views show the same site.
+  // This changes the sound content setting for the view's site (affecting the
+  // other view as well when both show the same site), unless the view only has
+  // a per-tab mute override (e.g. from an extension or AppleScript), in which
+  // case only that tab's override is cleared.
   tab_strip_model_->SetSitesMuted({tab}, mute);
 }
 
@@ -188,5 +180,5 @@ bool SplitTabMuteMenuModel::WillMute(CommandId id) const {
            tab_strip_model_->WillContextMenuMuteSites(context_tab_);
   }
   tabs::TabHandle tab = GetTabForCommand(id);
-  return !tab.Get() || !IsSiteMuted(tab);
+  return !tab.Get() || !IsTabEffectivelyMuted(tab);
 }

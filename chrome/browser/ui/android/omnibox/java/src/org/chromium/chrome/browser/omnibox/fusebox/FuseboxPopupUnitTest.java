@@ -114,7 +114,7 @@ public class FuseboxPopupUnitTest {
                     }
                 });
 
-        mActivity = Robolectric.setupActivity(TestActivity.class);
+        mActivity = Robolectric.buildActivity(TestActivity.class).setup().get();
         mContentView = LayoutInflater.from(mActivity).inflate(R.layout.fusebox_context_popup, null);
         mViewGroup = mContentView.findViewById(R.id.fusebox_view_group);
 
@@ -177,6 +177,21 @@ public class FuseboxPopupUnitTest {
         when(mInsetObserver.getLastRawWindowInsets()).thenReturn(mWindowInsets);
         when(mWindowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()))
                 .thenReturn(navBarInsets);
+    }
+
+    @Test
+    public void testAttachmentItems_noContentDescription() {
+        // Visible labels are resolved at bind time; a static content description would make
+        // accessibility services announce a different label than the one shown.
+        for (View item :
+                List.of(
+                        mFuseboxPopup.mTabButton,
+                        mFuseboxPopup.mCameraButton,
+                        mFuseboxPopup.mGalleryButton,
+                        mFuseboxPopup.mFileButton,
+                        mFuseboxPopup.mDriveButton)) {
+            assertNull(item.getContentDescription());
+        }
     }
 
     @Test

@@ -33,11 +33,6 @@ BASE_FEATURE(kDisableBoostPriority, base::FEATURE_DISABLED_BY_DEFAULT);
 // process). For debugging purposes only.
 BASE_FEATURE(kAppShimRemoteCocoa, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// This is used to control the new app close behavior on macOS wherein closing
-// all windows for an app leaves the app running.
-// https://crbug.com/40130206
-BASE_FEATURE(kAppShimNewCloseBehavior, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // When enabled, app shims try to launch chrome silently if chrome isn't already
 // running, rather than have chrome launch visibly with a new tab/profile
 // selector.
@@ -128,6 +123,13 @@ BASE_FEATURE(kAgents, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Restricts agent navigations to origins approved for the active task.
 BASE_FEATURE(kAgentsOriginGating, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables the <chrome-agent-permission> custom element for agent extensions.
+BASE_FEATURE(kAgentsPermissionElement, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables the shared tabs indicator chip and bubble in agent side panel
+// headers.
+BASE_FEATURE(kAgentsSharedTabsIndicator, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables stricter cryptography settings for CNSA2 compliance. This is not
 // needed for security, but may be required by some organizations.
@@ -312,7 +314,7 @@ const base::FeatureParam<std::string>
 BASE_FEATURE(kGlicActorUi, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicConfirmTabClose, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enables the actor task UI: chrome://actor-task-side-panel.top-chrome, its
+// Enables the actor task UI: chrome://actor-task-side-panel, its
 // side panel entry, and the task model and caller registry behind them.
 BASE_FEATURE(kActorTaskUi, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -366,6 +368,15 @@ const base::FeatureParam<int> kGlicActorUiMagicCursorMaxDuration{
 // If enabled, a chip next to the magic cursor shows the actor task's step
 // progress text.
 BASE_FEATURE(kGlicActorUiMagicCursorChip, base::FEATURE_DISABLED_BY_DEFAULT);
+
+const base::FeatureParam<double> kGlicActorUiMagicCursorChipSpeed{
+    &kGlicActorUiMagicCursorChip, "magic-cursor-chip-speed-px-per-ms", 0.5};
+
+const base::FeatureParam<int> kGlicActorUiMagicCursorChipMinDuration{
+    &kGlicActorUiMagicCursorChip, "magic-cursor-chip-min-duration-ms", 400};
+
+const base::FeatureParam<int> kGlicActorUiMagicCursorChipMaxDuration{
+    &kGlicActorUiMagicCursorChip, "magic-cursor-chip-max-duration-ms", 800};
 
 // If enabled, tool execution is split into separate Validate and Execute steps.
 // The Validate step initializes the tool in the renderer and returns the
@@ -524,11 +535,6 @@ BASE_FEATURE(kGlicLocaleFiltering, base::FEATURE_ENABLED_BY_DEFAULT);
 // (e.g. minors). When disabled, such users are blocked in all countries.
 // See chrome/browser/glic/public/glic_enabling.h for more details.
 BASE_FEATURE(kGlicMinorCountryFiltering, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Controls the bugfix where the unified FRE synchronizes cookies to the wrong
-// storage partition.
-BASE_FEATURE(kGlicUseMainPartitionForUnifiedFre,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicMessageFirstFre, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -905,8 +911,6 @@ BASE_FEATURE(kGlicDefaultTabContextSetting, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicDefaultContextPinOnBind, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGlicUnloadOnClose, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // When enabled, don't try to update the views background color based on the
 // glic client background color.
 BASE_FEATURE(kGlicExplicitBackgroundColor, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -940,9 +944,6 @@ bool IsGlicRegionSelectionLineAllowed() {
   return base::FeatureList::IsEnabled(kGlicRegionSelectionLine) ||
          base::FeatureList::IsEnabled(kGlicRegionSelectionLineForTouch);
 }
-
-BASE_FEATURE(kGlicWebClientUnresponsiveMetrics,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicParameterizedShader, base::FEATURE_ENABLED_BY_DEFAULT);
 extern const base::FeatureParam<std::string> kGlicParameterizedShaderColors{
@@ -1098,16 +1099,6 @@ BASE_FEATURE(kHappinessTrackingSurveysDefaultProductSpecificData,
 // Enables or disables the Happiness Tracking System for COEP issues in Chrome
 // DevTools on Desktop.
 BASE_FEATURE(kHaTSDesktopDevToolsIssuesCOEP, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables or disables the Happiness Tracking System for Mixed Content issues in
-// Chrome DevTools on Desktop.
-BASE_FEATURE(kHaTSDesktopDevToolsIssuesMixedContent,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables or disables the Happiness Tracking System for same-site cookies
-// issues in Chrome DevTools on Desktop.
-BASE_FEATURE(kHappinessTrackingSurveysForDesktopDevToolsIssuesCookiesSameSite,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables or disables the Happiness Tracking System for Heavy Ad issues in
 // Chrome DevTools on Desktop.
@@ -1505,8 +1496,8 @@ BASE_FEATURE_PARAM(bool,
 // services (which do not register startup observers or perform proactive
 // background work at profile startup) are instantiated lazily on demand.
 //
-// TODO(crbug.com/527272238): Temporarily disabled due to increased renderer hangs on
-// ChromeOS caused by extension API resource managers
+// TODO(crbug.com/527272238): Temporarily disabled due to increased renderer
+// hangs on ChromeOS caused by extension API resource managers
 BASE_FEATURE_PARAM(bool,
                    kLazyKeyedServiceInstantiationExtensionsChromeOSResources,
                    &kLazyKeyedServiceInstantiation,
@@ -1536,6 +1527,18 @@ BASE_FEATURE_PARAM(bool,
                    kPageActionsLazyViewCreation,
                    &kInitialWebUIChromeOptimizations,
                    true);
+
+#if BUILDFLAG(IS_MAC)
+// Skips the legacy 2010 `SecKeychainAddCallback()` priming call in
+// `PreCreateThreadsImpl()` while verifying via Finch that live Keychain
+// notifications (`Net.Certificate.ChangeNotification`) remain intact on macOS.
+// TODO(crbug.com/40233280): Remove this param, `KeychainCallback()`, the
+// guarded call, and `#include <Security/Security.h>` once launched.
+BASE_FEATURE_PARAM(bool,
+                   kSkipEagerMacKeychainCallback,
+                   &kInitialWebUIChromeOptimizations,
+                   true);
+#endif  // BUILDFLAG(IS_MAC)
 
 // If enabled, the initial WebUI skips spell check initialization on startup for
 // NTP.
@@ -2032,8 +2035,8 @@ const base::FeatureParam<base::TimeDelta> kTopChromeWebUIPrerenderingDelay{
     &kTopChromeWebUIPrerendering, "TopChromeWebUIPrerenderingDelay",
     base::Seconds(2)};
 // How long the refill waits for the new window's toolbar to paint before it
-// starts the delay above anyway. A window that built its own toolbar, rather
-// than taking a prewarmed one, always waits this long.
+// starts the delay above anyway. Caps how long a refill waits when a toolbar
+// paints slowly, never paints, or no toolbar `WebContents` is created.
 const base::FeatureParam<base::TimeDelta>
     kTopChromeWebUIPrerenderingPaintDeadline{
         &kTopChromeWebUIPrerendering, "TopChromeWebUIPrerenderingPaintDeadline",
@@ -2082,6 +2085,16 @@ BASE_FEATURE_PARAM(bool,
 // do not read this param.
 BASE_FEATURE_PARAM(bool,
                    kTopChromeWebUIPrerenderingAtStartup,
+                   &kTopChromeWebUIPrerendering,
+                   false);
+// Whether per-profile prerendering only creates spares for the first regular
+// profile that uses it, instead of keeping one spare per regular profile.
+// Intended for platforms such as ChromeOS where `TopChromeWebUIProfile` is not
+// enabled and memory constraints limit extra per-profile spares. Has no effect
+// when `TopChromeWebUIPrerenderingUnbound` is active, because unbound mode
+// already holds a single process-wide spare across all profiles.
+BASE_FEATURE_PARAM(bool,
+                   kTopChromeWebUIPrerenderingSingleProfile,
                    &kTopChromeWebUIPrerendering,
                    false);
 // Switches location bar over to a WebUI implementation.

@@ -1,0 +1,86 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module settings_agents.mojom;
+
+import "url/mojom/origin.mojom";
+import "url/mojom/url.mojom";
+
+// Display data for an installed agent extension shown in
+// chrome://settings/ai/agents.
+//
+// Trust: sent by the browser process. `title` comes from the extension manifest
+// and is untrusted; the page must render it only as text (through Lit
+// bindings), never as HTML or a URL. `icon_url` is a browser-encoded PNG data
+// URL (or null when no bitmap is loaded yet).
+struct AgentInfo {
+  // The extension ID of the agent, set by the browser.
+  string id;
+  // Display name of the agent.
+  string title;
+  // Browser-generated PNG data URL for the agent's icon, or null if no bitmap
+  // icon is loaded yet.
+  url.mojom.Url? icon_url;
+};
+
+// Used by chrome://settings (renderer) to bootstrap two-way communication with
+// the browser-side AgentsHandler. Scoped 1:1 with SettingsUI;
+// `CreateAgentsHandler` may only be called once per binding while a handler is
+// live (enforced via ReportBadMessage).
+interface AgentsHandlerFactory {
+  // Binds `page` and `handler` to a new AgentsHandler in the browser process.
+  CreateAgentsHandler(pending_remote<AgentsPage> page,
+                      pending_receiver<AgentsHandler> handler);
+};
+
+// Profile-wide always-allowed and always-disallowed origins for agents shown in
+// chrome://settings/ai/agents.
+//
+// Trust: sent by the browser process as canonical HTTP(S) origins. The page
+// must render them only as text.
+struct OriginLists {
+  array<url.mojom.Origin> always_allowed;
+  array<url.mojom.Origin> always_disallowed;
+};
+
+// Browser-side handler for requests from chrome://settings/ai/agents
+// (renderer -> browser). Scoped 1:1 with SettingsUI.
+interface AgentsHandler {
+  // Returns the profile's currently enabled agents.
+  GetAgents() => (array<AgentInfo> agents);
+
+  // Returns the profile's always-allowed and always-disallowed origins.
+  GetOriginLists() => (OriginLists lists);
+
+  // Parses untrusted free-text `origin` input in the browser process as an
+  // HTTP(S) origin and adds it to the always-allowed list (removing it from
+  // always-disallowed if present). Returns false without modifying prefs if
+  // `origin` is invalid.
+  AddAlwaysAllowedOrigin(string origin) => (bool success);
+
+  // Removes `origin` from the always-allowed list if present.
+  RemoveAlwaysAllowedOrigin(url.mojom.Origin origin) => ();
+
+  // Parses untrusted free-text `origin` input in the browser process as an
+  // HTTP(S) origin and adds it to the always-disallowed list (removing it from
+  // always-allowed if present). Returns false without modifying prefs if
+  // `origin` is invalid.
+  AddAlwaysDisallowedOrigin(string origin) => (bool success);
+
+  // Removes `origin` from the always-disallowed list if present.
+  RemoveAlwaysDisallowedOrigin(url.mojom.Origin origin) => ();
+};
+
+// WebUI-side receiver for change notifications pushed from the browser-side
+// AgentsHandler (browser -> renderer). Scoped 1:1 with SettingsUI.
+interface AgentsPage {
+  // Notifies the page that the list of enabled agents or their displayed
+  // metadata has changed and it should re-fetch via `AgentsHandler.GetAgents`.
+  OnAgentsChanged();
+
+  // Notifies the page that the profile's always-allowed or always-disallowed
+  // origin lists have changed and it should re-fetch via
+  // `AgentsHandler.GetOriginLists`.
+  OnOriginListsChanged();
+};

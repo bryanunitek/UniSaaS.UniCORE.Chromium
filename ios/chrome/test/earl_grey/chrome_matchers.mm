@@ -612,10 +612,6 @@ id<GREYMatcher> SystemSelectionCallout() {
   return [EditMenuAppInterface editMenuButtonMatcher];
 }
 
-id<GREYMatcher> SystemSelectionCalloutLinkToTextButton() {
-  return [EditMenuAppInterface editMenuLinkToTextButtonMatcher];
-}
-
 id<GREYMatcher> SystemSelectionCalloutCopyButton() {
   return [EditMenuAppInterface editMenuCopyButtonMatcher];
 }
@@ -666,10 +662,6 @@ id<GREYMatcher> SwipeActionDeleteButton() {
 
 id<GREYMatcher> ContextMenuCopyButton() {
   return [ChromeMatchersAppInterface contextMenuCopyButton];
-}
-
-id<GREYMatcher> NewTabPageOmnibox() {
-  return [ChromeMatchersAppInterface NTPOmnibox];
 }
 
 id<GREYMatcher> FakeOmnibox() {

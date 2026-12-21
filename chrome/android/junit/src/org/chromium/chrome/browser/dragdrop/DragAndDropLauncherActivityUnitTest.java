@@ -22,16 +22,16 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
-import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features;
-import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.TestChromeTabbedActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
@@ -44,6 +44,7 @@ import org.chromium.chrome.browser.tabmodel.MultiTabMetadata;
 import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.dragdrop.DragDropMetricUtils.UrlIntentSource;
 import org.chromium.url.JUnitTestGURLs;
 
@@ -57,22 +58,11 @@ import java.util.Map.Entry;
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(sdk = 31)
 public class DragAndDropLauncherActivityUnitTest {
-    // Subclass needed to stub getSupportedProfileType() without running full ChromeActivity
-    // startup.
-    private static class TestChromeTabbedActivity extends ChromeTabbedActivity {
-        private @SupportedProfileType int mSupportedProfileType = SupportedProfileType.UNSET;
+    private static final TabGroupId TAB_GROUP_ID = TabGroupId.generateNew();
 
-        void setSupportedProfileTypeForTesting(@SupportedProfileType int type) {
-            mSupportedProfileType = type;
-        }
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
-        @Override
-        public @SupportedProfileType int getSupportedProfileType() {
-            return mSupportedProfileType;
-        }
-    }
-
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
     @Rule public ExpectedException exception = ExpectedException.none();
     @Mock private Profile mProfile;
     private TestChromeTabbedActivity mActivity;
@@ -211,7 +201,7 @@ public class DragAndDropLauncherActivityUnitTest {
 
         int sourceWindowId = 1;
 
-        mActivity.setSupportedProfileTypeForTesting(SupportedProfileType.OFF_THE_RECORD);
+        mActivity.setSupportedProfileType(SupportedProfileType.OFF_THE_RECORD);
         Intent intent =
                 DragAndDropLauncherActivity.buildTabOrGroupIntent(
                         dropData, mActivity, sourceWindowId, /* destWindowId= */ 2);
@@ -231,7 +221,7 @@ public class DragAndDropLauncherActivityUnitTest {
 
         int sourceWindowId = 1;
 
-        mActivity.setSupportedProfileTypeForTesting(SupportedProfileType.REGULAR);
+        mActivity.setSupportedProfileType(SupportedProfileType.REGULAR);
         Intent intent =
                 DragAndDropLauncherActivity.buildTabOrGroupIntent(
                         dropData, mActivity, sourceWindowId, /* destWindowId= */ 2);
@@ -363,7 +353,6 @@ public class DragAndDropLauncherActivityUnitTest {
     }
 
     private TabGroupMetadata buildTabGroupMetadata() {
-        Token tabGroupId = new Token(2L, 2L);
         String tabGroupTitle = "Regrouped tabs";
         ArrayList<Entry<Integer, String>> tabIdsToUrls =
                 new ArrayList<>(
@@ -376,7 +365,7 @@ public class DragAndDropLauncherActivityUnitTest {
                 new TabGroupMetadata(
                         /* selectedTabId= */ 1,
                         /* sourceWindowId= */ TabWindowManager.INVALID_WINDOW_ID,
-                        tabGroupId,
+                        TAB_GROUP_ID,
                         tabIdsToUrls,
                         /* tabGroupColor= */ 0,
                         tabGroupTitle,

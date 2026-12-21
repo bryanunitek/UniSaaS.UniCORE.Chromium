@@ -14,6 +14,8 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -44,9 +46,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom.h"
 #include "ui/accessibility/accessibility_features.h"
-#import "ui/accessibility/platform/browser_accessibility_cocoa.h"
-#import "ui/accessibility/platform/browser_accessibility_mac.h"
-#include "ui/accessibility/platform/browser_accessibility_manager_mac.h"
+#include "ui/accessibility/ax_mode.h"
 #import "ui/base/clipboard/clipboard_util_mac.h"
 #import "ui/base/cocoa/appkit_utils.h"
 #include "ui/base/cocoa/drag_coordinator.h"
@@ -277,13 +277,20 @@ void ExtractUnderlines(NSAttributedString* string,
 - (void)requestTextSubstitutions;
 - (void)didGetRect:(const std::optional<gfx::Rect>&)rect
     forTextCheckingResult:(NSTextCheckingResult*)result;
-- (BOOL)isPendingCorrectionTextUnchanged;
+- (void)dismissPendingCorrection;
 - (BOOL)isPasswordLike;
 - (void)requestTextSuggestions;
 - (void)sendWindowFrameInScreenToHost;
 - (bool)hostIsDisconnected;
 - (void)invalidateTouchBar;
 - (void)synchronizeFirstResponderWithKeyTrackingWindow:(BOOL)isFirstResponder;
+
+// RenderWidgetHostDirectTouchGestureRecognizer support
+- (BOOL)hasActiveDirectTouches;
+- (void)handleDirectTouchEvent:(NSEvent*)event
+                       touches:(NSSet<NSTouch*>*)touches
+                         phase:(NSTouchPhase)phase;
+- (void)cancelTrackedDirectTouchesAndCancelRecognizer:(BOOL)cancelRecognizer;
 
 // NSCandidateListTouchBarItemDelegate implementation
 - (void)candidateListTouchBarItem:(NSCandidateListTouchBarItem*)anItem
@@ -294,12 +301,163 @@ void ExtractUnderlines(NSAttributedString* string,
 
 namespace {
 
+// A pending text replacement candidate and the renderer-reported selection
+// state when it was created. The snapshot is stored separately from
+// RenderWidgetHostViewCocoa's cached selection ivars because
+// `-insertText:replacementRange:` mutates those optimistically before the
+// renderer responds.
+struct PendingCorrection {
+  NSTextCheckingResult* __strong result;
+  NSUInteger change_number = 0;
+  std::u16string available_text;
+  size_t available_text_offset = 0;
+  gfx::Range selection_range;
+
+  bool MatchesSelection(std::u16string_view text,
+                        size_t offset,
+                        const gfx::Range& range) const {
+    return text == available_text && offset == available_text_offset &&
+           range == selection_range;
+  }
+
+  // Whether the text that `result` replaces still matches the slice at the same
+  // range in `text`, starting at `offset` within the field.
+  bool IsReplacedTextUnchanged(std::u16string_view text, size_t offset) const {
+    const NSRange range = result.range;
+    if (range.location < available_text_offset ||
+        NSMaxRange(range) > available_text_offset + available_text.length() ||
+        range.location < offset || NSMaxRange(range) > offset + text.length()) {
+      return false;
+    }
+
+    const std::u16string_view original_text =
+        std::u16string_view(available_text)
+            .substr(range.location - available_text_offset, range.length);
+    return text.substr(range.location - offset, range.length) == original_text;
+  }
+};
+
 gfx::PointF GetSanitizedFlippedPoint(NSPoint point, CGFloat height) {
   return gfx::PointF(gfx::ClampFloatGeometry(point.x),
                      gfx::ClampFloatGeometry(height - point.y));
 }
 
 }  // namespace
+
+// Receives direct (touchscreen) touches for web content on macOS 27+. AppKit
+// only delivers direct touches to gesture recognizers, not through
+// -sendEvent: or the responder chain.
+@interface RenderWidgetHostDirectTouchGestureRecognizer : NSGestureRecognizer
+- (instancetype)initWithHostView:(RenderWidgetHostViewCocoa*)hostView;
+@end
+
+@implementation RenderWidgetHostDirectTouchGestureRecognizer {
+  RenderWidgetHostViewCocoa* __weak _hostView;
+}
+
+- (instancetype)initWithHostView:(RenderWidgetHostViewCocoa*)hostView {
+  if ((self = [super initWithTarget:nil action:nil])) {
+    _hostView = hostView;
+  }
+  return self;
+}
+
+- (NSSet<NSTouch*>*)touchesForEvent:(NSEvent*)event {
+  return [event touchesMatchingPhase:NSTouchPhaseAny inView:self.view];
+}
+
+- (void)endGestureUnlessTouching:(NSSet<NSTouch*>*)touches {
+  for (NSTouch* touch in touches) {
+    if (touch.phase & NSTouchPhaseTouching) {
+      return;
+    }
+  }
+
+  self.state = (self.state == NSGestureRecognizerStatePossible)
+                   ? NSGestureRecognizerStateFailed
+                   : NSGestureRecognizerStateEnded;
+}
+
+#pragma mark - NSGestureRecognizer (NSSubclassUse)
+
+// Once tracking, this recognizer stops others (such as AppKit's mouse
+// emulation) from also turning the same touches into mouse or scroll events.
+// Nothing may prevent it, since web content needs the complete touch stream.
+- (BOOL)canPreventGestureRecognizer:
+    (NSGestureRecognizer*)preventedGestureRecognizer {
+  return YES;
+}
+
+- (BOOL)canBePreventedByGestureRecognizer:
+    (NSGestureRecognizer*)preventingGestureRecognizer {
+  return NO;
+}
+
+- (void)touchesBeganWithEvent:(NSEvent*)event {
+  [super touchesBeganWithEvent:event];
+  RenderWidgetHostViewCocoa* hostView = _hostView;
+  if (!hostView) {
+    self.state = NSGestureRecognizerStateFailed;
+    return;
+  }
+
+  [hostView handleDirectTouchEvent:event
+                           touches:[self touchesForEvent:event]
+                             phase:NSTouchPhaseBegan];
+  if ([hostView hasActiveDirectTouches]) {
+    self.state = (self.state == NSGestureRecognizerStatePossible)
+                     ? NSGestureRecognizerStateBegan
+                     : NSGestureRecognizerStateChanged;
+  }
+}
+
+- (void)touchesMovedWithEvent:(NSEvent*)event {
+  [super touchesMovedWithEvent:event];
+  RenderWidgetHostViewCocoa* hostView = _hostView;
+  if (!hostView) {
+    return;
+  }
+
+  [hostView handleDirectTouchEvent:event
+                           touches:[self touchesForEvent:event]
+                             phase:NSTouchPhaseMoved];
+  if (self.state == NSGestureRecognizerStateBegan ||
+      self.state == NSGestureRecognizerStateChanged) {
+    self.state = NSGestureRecognizerStateChanged;
+  }
+}
+
+- (void)touchesEndedWithEvent:(NSEvent*)event {
+  [super touchesEndedWithEvent:event];
+  RenderWidgetHostViewCocoa* hostView = _hostView;
+  NSSet<NSTouch*>* touches = [self touchesForEvent:event];
+  [hostView handleDirectTouchEvent:event
+                           touches:touches
+                             phase:NSTouchPhaseEnded];
+  if (![hostView hasActiveDirectTouches]) {
+    [self endGestureUnlessTouching:touches];
+  } else if (self.state == NSGestureRecognizerStateBegan ||
+             self.state == NSGestureRecognizerStateChanged) {
+    self.state = NSGestureRecognizerStateChanged;
+  }
+}
+
+- (void)touchesCancelledWithEvent:(NSEvent*)event {
+  [super touchesCancelledWithEvent:event];
+  [_hostView cancelTrackedDirectTouchesAndCancelRecognizer:NO];
+  self.state = (self.state == NSGestureRecognizerStatePossible)
+                   ? NSGestureRecognizerStateFailed
+                   : NSGestureRecognizerStateCancelled;
+}
+
+- (void)reset {
+  [super reset];
+  // AppKit sends no more updates for touches that began before a reset, so
+  // cancel any that are still tracked.
+  [_hostView cancelTrackedDirectTouchesAndCancelRecognizer:NO];
+}
+
+@end
 
 @implementation RenderWidgetHostViewCocoa {
   // Dummy host and host helper that are always valid (see comments below about
@@ -476,13 +634,14 @@ gfx::PointF GetSanitizedFlippedPoint(NSPoint point, CGFloat height) {
   // Whether an edit command ran since the user last typed, so `_typedText`
   // should be trimmed to match the renderer's text.
   BOOL _shouldSyncTypedText;
-  // The text replacement candidate whose correction indicator is waiting for
-  // the bounds of the text it replaces (see -requestTextSubstitutions).
-  NSTextCheckingResult* __strong _pendingCorrectionResult;
-  NSUInteger _pendingCorrectionChangeNumber;
-  std::u16string _pendingCorrectionText;
+  // The text replacement candidate while its bounds are in flight or its
+  // correction indicator is shown (see -requestTextSubstitutions).
+  std::optional<PendingCorrection> _pendingCorrection;
   bool _sonomaAccessibilityRefinementsAreActive;
   std::unique_ptr<content::ScopedAccessibilityMode> _basic_accessibility_mode;
+  input::MacDirectTouchEventBuilder _directTouchEventBuilder;
+  RenderWidgetHostDirectTouchGestureRecognizer* __strong
+      _directTouchGestureRecognizer;
 }
 
 @synthesize markedRange = _markedRange;
@@ -506,7 +665,8 @@ static NSWindow* __weak _deferredResignKeyWindow;
               withHostHelper:(RenderWidgetHostNSViewHostHelper*)hostHelper {
   self = [super initWithFrame:NSZeroRect tracking:YES];
   if (self) {
-    // Enable trackpad touches ("direct" touches are touchbar touches).
+    // Enable trackpad touches. Direct (touchscreen) touches go to
+    // RenderWidgetHostDirectTouchGestureRecognizer below.
     self.allowedTouchTypes |= NSTouchTypeMaskIndirect;
     _editCommandHelper =
         std::make_unique<RenderWidgetHostViewMacEditCommandHelper>();
@@ -522,6 +682,12 @@ static NSWindow* __weak _deferredResignKeyWindow;
         base::mac::MacOSVersion() >= 14'00'00 &&
         base::FeatureList::IsEnabled(
             features::kSonomaAccessibilityActivationRefinements);
+    if (features::IsMacDirectTouchEventsEnabled()) {
+      _directTouchGestureRecognizer =
+          [[RenderWidgetHostDirectTouchGestureRecognizer alloc]
+              initWithHostView:self];
+      [self addGestureRecognizer:_directTouchGestureRecognizer];
+    }
   }
   return self;
 }
@@ -611,12 +777,13 @@ static NSWindow* __weak _deferredResignKeyWindow;
     return;
   }
 
-  const size_t candidateStart =
-      candidateResult.range.location - _availableTextOffset;
-  _pendingCorrectionResult = candidateResult;
-  _pendingCorrectionChangeNumber = _availableTextChangeCounter;
-  _pendingCorrectionText =
-      _availableText.substr(candidateStart, candidateResult.range.length);
+  _pendingCorrection = PendingCorrection{
+      .result = candidateResult,
+      .change_number = _availableTextChangeCounter,
+      .available_text = _availableText,
+      .available_text_offset = _availableTextOffset,
+      .selection_range = _textSelectionRange,
+  };
   RenderWidgetHostViewCocoa* __weak weakSelf = self;
   _host->GetFirstRectForRange(
       gfx::Range::FromPossiblyInvalidNSRange(candidateResult.range),
@@ -629,14 +796,14 @@ static NSWindow* __weak _deferredResignKeyWindow;
     forTextCheckingResult:(NSTextCheckingResult*)result {
   // Ignore the bounds if the candidate is no longer pending, e.g. because the
   // text changed or the composition was cancelled before they arrived.
-  if (_pendingCorrectionResult != result) {
+  if (!_pendingCorrection || _pendingCorrection->result != result) {
     return;
   }
 
   // Check IsZero instead of IsEmpty (the caret's position is a zero-width rect)
   // to ensure we only drop rects with no size at all.
   if (!rect || rect->size().IsZero()) {
-    _pendingCorrectionResult = nil;
+    _pendingCorrection.reset();
     return;
   }
 
@@ -646,7 +813,7 @@ static NSWindow* __weak _deferredResignKeyWindow;
   textRectInViewCoordinates.origin.y =
       NSHeight([self frame]) - NSMaxY(textRectInViewCoordinates);
 
-  NSUInteger changeNumber = _pendingCorrectionChangeNumber;
+  NSUInteger changeNumber = _pendingCorrection->change_number;
   [self.spellChecker
       showCorrectionIndicatorOfType:NSCorrectionIndicatorTypeDefault
                       primaryString:result.replacementString
@@ -654,8 +821,9 @@ static NSWindow* __weak _deferredResignKeyWindow;
                     forStringInRect:textRectInViewCoordinates
                                view:self
                   completionHandler:^(NSString* acceptedString) {
-                    if (self->_pendingCorrectionResult == result) {
-                      self->_pendingCorrectionResult = nil;
+                    if (self->_pendingCorrection &&
+                        self->_pendingCorrection->result == result) {
+                      self->_pendingCorrection.reset();
                       [self didAcceptReplacementString:acceptedString
                                  forTextCheckingResult:result
                                       withChangeNumber:changeNumber];
@@ -663,16 +831,13 @@ static NSWindow* __weak _deferredResignKeyWindow;
                   }];
 }
 
-// Returns whether the text that the pending correction replaces is unchanged.
-- (BOOL)isPendingCorrectionTextUnchanged {
-  // `_availableText` starts at `_availableTextOffset` within the field.
-  const NSRange range = _pendingCorrectionResult.range;
-  if (range.location < _availableTextOffset ||
-      NSMaxRange(range) > _availableTextOffset + _availableText.length()) {
-    return NO;
-  }
-  return _availableText.compare(range.location - _availableTextOffset,
-                                range.length, _pendingCorrectionText) == 0;
+// Clears the pending correction and dismisses any shown indicator without
+// accepting it.
+- (void)dismissPendingCorrection {
+  // Clear `_pendingCorrection` before dismissing so the indicator's completion
+  // handler ignores the callback fired by NSSpellChecker.
+  _pendingCorrection.reset();
+  [self.spellChecker dismissCorrectionIndicatorForView:self];
 }
 
 - (void)didAcceptReplacementString:(NSString*)acceptedString
@@ -880,19 +1045,29 @@ static NSWindow* __weak _deferredResignKeyWindow;
       _typedText.pop_back();
     }
   }
-  // Dismissing the indicator makes NSSpellChecker accept the correction, so
-  // decide here instead: accept it only if its text is unchanged.
-  NSTextCheckingResult* pendingResult = _pendingCorrectionResult;
-  const BOOL isSuggestionTextUnchanged =
-      pendingResult && [self isPendingCorrectionTextUnchanged];
-  _pendingCorrectionResult = nil;
-  [self.spellChecker dismissCorrectionIndicatorForView:self];
-  if (isSuggestionTextUnchanged) {
-    [self didAcceptReplacementString:pendingResult.replacementString
-               forTextCheckingResult:pendingResult
-                    withChangeNumber:_pendingCorrectionChangeNumber];
+  // Ignore redundant selection syncs carrying the same text, offset, and range
+  // as `_pendingCorrection`, so they don't dismiss or accept it. Blink can
+  // resend an unchanged selection when a page prevents keypress or re-applies
+  // a collapsed selection while handling input in JS.
+  const bool isRedundantUpdateForPendingCorrection =
+      _pendingCorrection &&
+      _pendingCorrection->MatchesSelection(_availableText, _availableTextOffset,
+                                           _textSelectionRange);
+  if (!isRedundantUpdateForPendingCorrection) {
+    // Dismissing the indicator makes NSSpellChecker accept the correction, so
+    // decide here instead: accept it only if its text is unchanged.
+    std::optional<PendingCorrection> pending =
+        std::exchange(_pendingCorrection, std::nullopt);
+    [self.spellChecker dismissCorrectionIndicatorForView:self];
+    if (pending && pending->IsReplacedTextUnchanged(_availableText,
+                                                    _availableTextOffset)) {
+      [self didAcceptReplacementString:pending->result.replacementString
+                 forTextCheckingResult:pending->result
+                      withChangeNumber:pending->change_number];
+    }
   }
   if (_shouldRequestTextSubstitutions && !_substitutionWasApplied &&
+      !isRedundantUpdateForPendingCorrection &&
       _textSelectionRange.is_empty()) {
     _shouldRequestTextSubstitutions = NO;
     [self requestTextSubstitutions];
@@ -978,6 +1153,12 @@ static NSWindow* __weak _deferredResignKeyWindow;
 
 - (void)processedOverscroll:(const ui::DidOverscrollParams&)params {
   [_responderDelegate rendererHandledOverscrollEvent:params];
+}
+
+- (BOOL)responderDelegateIsHandlingTouchscreenScroll {
+  return [_responderDelegate
+             respondsToSelector:@selector(isHandlingTouchscreenScroll)] &&
+         [_responderDelegate isHandlingTouchscreenScroll];
 }
 
 - (BOOL)respondsToSelector:(SEL)selector {
@@ -1079,6 +1260,8 @@ static NSWindow* __weak _deferredResignKeyWindow;
   _host = _dummyHost.get();
   _hostHelper = _dummyHostHelper.get();
   _unmatchedKeyDownEvents.clear();
+  _directTouchEventBuilder.CancelAllActiveTouches();
+  _directTouchGestureRecognizer.enabled = NO;
 
   // |responderDelegate_| may attempt to access the RenderWidgetHostViewMac
   // through its internal pointers, so detach it here.
@@ -1147,6 +1330,11 @@ static NSWindow* __weak _deferredResignKeyWindow;
   }
 
   _showingContextMenu = showing;
+  if (showing) {
+    // The context menu's tracking loop swallows touch-ups, so cancel active
+    // touches now.
+    [self cancelActiveDirectTouches];
+  }
 
   // Create a fake mouse event to inform the render widget that the mouse
   // left or entered.
@@ -2000,6 +2188,72 @@ static NSWindow* __weak _deferredResignKeyWindow;
   }
 }
 
+#pragma mark - Direct Touch Handling
+
+- (BOOL)hasActiveDirectTouches {
+  return _directTouchEventBuilder.HasActiveTouches();
+}
+
+- (void)handleDirectTouchEvent:(NSEvent*)event
+                       touches:(NSSet<NSTouch*>*)touches
+                         phase:(NSTouchPhase)phase {
+  if (ui::PlatformEventSource::ShouldIgnoreNativePlatformEvents() ||
+      [self hostIsDisconnected]) {
+    return;
+  }
+
+  if (phase == NSTouchPhaseBegan) {
+    // Like -mouseEvent:, commit any IME composition and become first
+    // responder.
+    [self finishComposingText];
+    if ([self acceptsFirstResponder]) {
+      if ([self.window firstResponder] != self) {
+        [self.window makeFirstResponder:self];
+      } else if ([[self keyTrackingWindow] firstResponder] != self) {
+        [self synchronizeFirstResponderWithKeyTrackingWindow:YES];
+      }
+    }
+
+    // Either of the above can disconnect the host or hide the view.
+    if ([self hostIsDisconnected] || self.isHiddenOrHasHiddenAncestor) {
+      return;
+    }
+  }
+
+  std::vector<blink::WebTouchEvent> webEvents =
+      _directTouchEventBuilder.Build(event, touches, self, phase);
+  for (const blink::WebTouchEvent& webEvent : webEvents) {
+    if ([self hostIsDisconnected]) {
+      break;
+    }
+
+    _hostHelper->RouteOrProcessTouchEvent(webEvent);
+  }
+}
+
+- (void)cancelActiveDirectTouches {
+  [self cancelTrackedDirectTouchesAndCancelRecognizer:YES];
+}
+
+// Ends all active touches with a touchcancel. If `cancelRecognizer`, also
+// cancels the recognizer so AppKit stops delivering the interrupted touches;
+// pass NO when AppKit has already ended the recognizer's gesture.
+- (void)cancelTrackedDirectTouchesAndCancelRecognizer:(BOOL)cancelRecognizer {
+  std::optional<blink::WebTouchEvent> cancelEvent =
+      _directTouchEventBuilder.CancelAllActiveTouches();
+  if (cancelEvent && ![self hostIsDisconnected]) {
+    _hostHelper->RouteOrProcessTouchEvent(*cancelEvent);
+  }
+
+  const NSGestureRecognizerState state = _directTouchGestureRecognizer.state;
+  if (cancelRecognizer && (state == NSGestureRecognizerStateBegan ||
+                           state == NSGestureRecognizerStateChanged)) {
+    // Disable the recognizer to cancel it.
+    _directTouchGestureRecognizer.enabled = NO;
+    _directTouchGestureRecognizer.enabled = YES;
+  }
+}
+
 - (void)touchesMovedWithEvent:(NSEvent*)event {
   [_responderDelegate touchesMovedWithEvent:event];
 }
@@ -2100,8 +2354,16 @@ static NSWindow* __weak _deferredResignKeyWindow;
   return self.keyTrackingWindow.isKeyWindow;
 }
 
+- (void)viewDidHide {
+  [self cancelActiveDirectTouches];
+  [super viewDidHide];
+}
+
 - (void)viewWillMoveToWindow:(NSWindow*)newWindow {
   NSWindow* oldWindow = [self window];
+  if (oldWindow != newWindow) {
+    [self cancelActiveDirectTouches];
+  }
   NSWindow* oldKeyTrackingWindow = [self keyTrackingWindow];
 
   NSNotificationCenter* notificationCenter =
@@ -2319,6 +2581,9 @@ static NSWindow* __weak _deferredResignKeyWindow;
   }
   RenderWidgetHostViewCocoa.deferredResignKeyWindow = nil;
 
+  // AppKit keeps delivering active touches to a window that is no longer key,
+  // even after the app is deactivated.
+  [self cancelActiveDirectTouches];
   _host->OnWindowIsKeyChanged(false);
   if (base::FeatureList::IsEnabled(
           features::kCancelCompositionWhenWindowLosesFocus)) {
@@ -3075,9 +3340,8 @@ extern NSString* NSTextInputReplacementRangeAttributeName;
     // Keep `_typedText` in sync with edits (deletions, caret moves, etc.) once
     // the renderer reports their effect; see -setTextSelectionText:.
     _shouldSyncTypedText = YES;
-    if (_pendingCorrectionResult) {
-      _pendingCorrectionResult = nil;
-      [self.spellChecker dismissCorrectionIndicatorForView:self];
+    if (_pendingCorrection) {
+      [self dismissPendingCorrection];
     }
   }
 
@@ -3304,10 +3568,9 @@ extern NSString* NSTextInputReplacementRangeAttributeName;
 }
 
 - (void)cancelComposition {
-  [NSSpellChecker.sharedSpellChecker dismissCorrectionIndicatorForView:self];
-  // Don't show an indicator for a pending correction once the input session is
-  // cancelled, e.g. because focus moved.
-  _pendingCorrectionResult = nil;
+  // Don't accept or show an indicator for a pending correction once the input
+  // session is cancelled, e.g. because focus moved.
+  [self dismissPendingCorrection];
 
   if (!_hasMarkedText)
     return;

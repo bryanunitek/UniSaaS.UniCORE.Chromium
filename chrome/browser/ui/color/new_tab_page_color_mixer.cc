@@ -149,11 +149,12 @@ ui::ColorTransform SelectBasedOnWhiteNtpBackground(
 // CWS/extension) so surfaces, text, tooltips, accents, dividers, scrollbars,
 // and state layers stay contrast-matched to the rail background rather than OS
 // dark mode. The remaining rail tokens (`BrandPrimaryFont`,
-// `BrandSecondaryFont`, `ContainerBackground`, `MenuOpenBackground`,
-// `SelectedBackground`, `Scrim`, and `UpdateDot`) are defined in
-// `AddWebThemeNewTabPageColors` via intra-rail ColorId aliases/transforms that
-// resolve lazily from the tokens overridden here or theme-independent `ui::`
-// tokens (`kColorSysStateScrim`).
+// `BrandSecondaryFont`, `ContainerBackground`, `LoaderBase`,
+// `LoaderHighlight`, `MenuOpenBackground`, `SelectedBackground`, `Scrim`,
+// and `UpdateDot`) are defined in `AddWebThemeNewTabPageColors` via
+// intra-rail ColorId aliases/transforms that resolve lazily from the tokens
+// overridden here or theme-independent `ui::` tokens
+// (`kColorSysStateScrim`).
 void AddCustomThemeThreadsRailColors(
     ui::ColorMixer& mixer,
     ui::ColorTransform element_background_color,
@@ -197,12 +198,6 @@ void AddCustomThemeThreadsRailColors(
   mixer[kColorNewTabPageThreadsRailDivider] =
       ui::SelectBasedOnDarkInput(kColorNewTabPageThreadsRailBackground,
                                  gfx::kGoogleGrey700, gfx::kGoogleGrey300);
-  mixer[kColorNewTabPageThreadsRailLoaderBase] =
-      ui::SelectBasedOnDarkInput(kColorNewTabPageThreadsRailBackground,
-                                 gfx::kGoogleGrey700, gfx::kGoogleGrey200);
-  mixer[kColorNewTabPageThreadsRailLoaderHighlight] =
-      ui::SelectBasedOnDarkInput(kColorNewTabPageThreadsRailBackground,
-                                 gfx::kGoogleGrey600, gfx::kGoogleGrey050);
   mixer[kColorNewTabPageThreadsRailScrollbarThumb] = ui::SetAlpha(
       kColorNewTabPageThreadsRailPrimaryFont, 0.6f * SK_AlphaOPAQUE);
 }
@@ -700,21 +695,47 @@ void AddWebThemeNewTabPageColors(ui::ColorMixer& mixer, bool dark_mode) {
       {dark_mode ? gfx::kGoogleBlue900 : gfx::kGoogleBlue100}};
   mixer[kColorNewTabPageModuleCalendarDividerColor] = {
       {dark_mode ? gfx::kGoogleBlue900 : gfx::kGoogleBlue100}};
+  // Drive module hero card colors.
+  mixer[kColorNewTabPageModuleDriveHeroSheetBackground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleItemBackground,
+                                 SkColorSetRGB(0x18, 0x4A, 0x27),
+                                 gfx::kGoogleGreen100);
+  mixer[kColorNewTabPageModuleDriveHeroSheetForeground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleDriveHeroSheetBackground,
+                                 gfx::kGoogleGrey200,
+                                 SkColorSetRGB(0x07, 0x27, 0x11));
+  mixer[kColorNewTabPageModuleDriveHeroDocBackground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleItemBackground,
+                                 SkColorSetRGB(0x1B, 0x3A, 0x6B),
+                                 gfx::kGoogleBlue100);
+  mixer[kColorNewTabPageModuleDriveHeroDocForeground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleDriveHeroDocBackground,
+                                 gfx::kGoogleGrey200,
+                                 SkColorSetRGB(0x04, 0x1E, 0x49));
+  mixer[kColorNewTabPageModuleDriveHeroSlideBackground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleItemBackground,
+                                 SkColorSetRGB(0x4A, 0x38, 0x00),
+                                 gfx::kGoogleYellow100);
+  mixer[kColorNewTabPageModuleDriveHeroSlideForeground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleDriveHeroSlideBackground,
+                                 gfx::kGoogleGrey200,
+                                 SkColorSetRGB(0x2D, 0x1F, 0x00));
+  mixer[kColorNewTabPageModuleDriveHeroPdfBackground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleItemBackground,
+                                 SkColorSetRGB(0x5C, 0x1B, 0x18),
+                                 gfx::kGoogleRed100);
+  mixer[kColorNewTabPageModuleDriveHeroPdfForeground] =
+      ui::SelectBasedOnDarkInput(kColorNewTabPageModuleDriveHeroPdfBackground,
+                                 gfx::kGoogleGrey200,
+                                 SkColorSetRGB(0x41, 0x0E, 0x0B));
+  mixer[kColorNewTabPageModuleDriveHeroOtherBackground] = {
+      kColorNewTabPageModuleDriveHeroDocBackground};
+  mixer[kColorNewTabPageModuleDriveHeroOtherForeground] = {
+      kColorNewTabPageModuleDriveHeroDocForeground};
+
   mixer[kColorNewTabPageModuleLaunchpadErrorForeground] =
       ui::PickGoogleColor(gfx::kGoogleRed700, kColorNewTabPageModuleBackground,
                           color_utils::kMinimumReadableContrastRatio);
-  mixer[kColorNewTabPageModuleLaunchpadSuccessBackground] =
-      ui::SelectBasedOnDarkInput(
-          kColorNewTabPageModuleItemBackground,
-          ui::AlphaBlend(gfx::kGoogleGreen300,
-                         kColorNewTabPageModuleItemBackground,
-                         /* 16% opacity */ 0.16f * SK_AlphaOPAQUE),
-          gfx::kGoogleGreen050);
-  mixer[kColorNewTabPageModuleLaunchpadSuccessForeground] =
-      ui::PickGoogleColorTwoBackgrounds(
-          gfx::kGoogleGreen700, kColorNewTabPageModuleBackground,
-          kColorNewTabPageModuleLaunchpadSuccessBackground,
-          color_utils::kMinimumReadableContrastRatio);
   if (dark_mode) {
     mixer[kColorNewTabPageHistoryClustersModuleItemBackground] = {
         kColorNewTabPageBackground};
@@ -830,10 +851,19 @@ void AddWebThemeNewTabPageColors(ui::ColorMixer& mixer, bool dark_mode) {
   mixer[kColorNewTabPageThreadsRailDivider] = {dark_mode ? gfx::kGoogleGrey700
                                                          : gfx::kGoogleGrey300};
   mixer[kColorNewTabPageThreadsRailScrim] = {ui::kColorSysStateScrim};
-  mixer[kColorNewTabPageThreadsRailLoaderBase] = {
-      dark_mode ? gfx::kGoogleGrey700 : gfx::kGoogleGrey200};
-  mixer[kColorNewTabPageThreadsRailLoaderHighlight] = {
-      dark_mode ? gfx::kGoogleGrey600 : gfx::kGoogleGrey050};
+  // Mirror the GM3 loader tints pre-composited over the rail background so
+  // stacked loader layers stay opaque and adapt to custom theme hues.
+  mixer[kColorNewTabPageThreadsRailLoaderBase] =
+      ui::GetResultingPaintColor(kColorNewTabPageThreadsRailHoverBackground,
+                                 kColorNewTabPageThreadsRailBackground);
+  mixer[kColorNewTabPageThreadsRailLoaderHighlight] =
+      ui::SelectBasedOnDarkInput(
+          kColorNewTabPageThreadsRailBackground,
+          ui::AlphaBlend(gfx::kGoogleGrey900,
+                         kColorNewTabPageThreadsRailBackground,
+                         0.12f * SK_AlphaOPAQUE),
+          ui::AlphaBlend(SK_ColorWHITE, kColorNewTabPageThreadsRailBackground,
+                         0.16f * SK_AlphaOPAQUE));
   mixer[kColorNewTabPageThreadsRailScrollbarThumb] = {
       ui::kColorOverlayScrollbarFill};
   mixer[kColorNewTabPageThreadsRailUpdateDot] = {

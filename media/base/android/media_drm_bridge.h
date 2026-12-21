@@ -13,7 +13,6 @@
 #include <string>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
@@ -36,6 +35,7 @@
 #include "media/base/media_export.h"
 #include "media/base/provision_fetcher.h"
 #include "media/base/status.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/origin.h"
 
 namespace base {
@@ -43,6 +43,8 @@ class SingleThreadTaskRunner;
 }
 
 namespace media {
+
+class MediaDrmBridgeDelegate;
 
 // Implements a CDM using Android MediaDrm API.
 //
@@ -278,15 +280,13 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   // posted by MediaDrm listeners run after preceding promise resolutions.
 
   // Called by Java after a MediaCrypto object is created.
-  void OnMediaCryptoReady(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_media_crypto);
+  void OnMediaCryptoReady(JNIEnv* env,
+                          jni_zero::JavaRef<jobject> j_media_crypto);
 
   // Called by Java when we need to send a provisioning request,
-  void OnProvisionRequest(
-      JNIEnv* env,
-      const base::android::JavaRef<jstring>& j_default_url,
-      const base::android::JavaRef<jbyteArray>& j_request_data);
+  void OnProvisionRequest(JNIEnv* env,
+                          jni_zero::JavaRef<jstring> j_default_url,
+                          jni_zero::JavaRef<jbyteArray> j_request_data);
 
   // Called by Java when provisioning is complete. This is only in response to a
   // provision() request.
@@ -296,48 +296,44 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
 
   // Callbacks to resolve the promise for |promise_id|.
   void OnPromiseResolved(JNIEnv* env, int32_t j_promise_id);
-  void OnPromiseResolvedWithSession(
-      JNIEnv* env,
-      int32_t j_promise_id,
-      const base::android::JavaRef<jbyteArray>& j_session_id);
+  void OnPromiseResolvedWithSession(JNIEnv* env,
+                                    int32_t j_promise_id,
+                                    jni_zero::JavaRef<jbyteArray> j_session_id);
 
   // Callback to reject the promise for |promise_id| with |error_message|.
   // Note: No |system_error| is available from MediaDrm.
   // TODO(xhwang): Implement Exception code.
-  void OnPromiseRejected(
-      JNIEnv* env,
-      int32_t j_promise_id,
-      int32_t j_system_code,
-      const base::android::JavaRef<jstring>& j_error_message);
+  void OnPromiseRejected(JNIEnv* env,
+                         int32_t j_promise_id,
+                         int32_t j_system_code,
+                         jni_zero::JavaRef<jstring> j_error_message);
 
   // Session event callbacks.
 
   void OnSessionMessage(JNIEnv* env,
-                        const base::android::JavaRef<jbyteArray>& j_session_id,
+                        jni_zero::JavaRef<jbyteArray> j_session_id,
                         int32_t j_message_type,
-                        const base::android::JavaRef<jbyteArray>& j_message);
+                        jni_zero::JavaRef<jbyteArray> j_message);
   void OnSessionClosed(JNIEnv* env,
-                       const base::android::JavaRef<jbyteArray>& j_session_id,
+                       jni_zero::JavaRef<jbyteArray> j_session_id,
                        int32_t j_reason);
 
   // Called when key statuses of session are changed. |is_key_release| is set to
   // true when releasing keys. Some of the MediaDrm key status codes should be
   // mapped to CDM key status differently (e.g. EXPIRE -> RELEASED).
-  void OnSessionKeysChange(
-      JNIEnv* env,
-      const base::android::JavaRef<jbyteArray>& j_session_id,
-      // List<KeyStatus>
-      const base::android::JavaRef<jobjectArray>& j_keys_info,
-      bool has_additional_usable_key,
-      bool is_key_release);
+  void OnSessionKeysChange(JNIEnv* env,
+                           jni_zero::JavaRef<jbyteArray> j_session_id,
+                           // List<KeyStatus>
+                           jni_zero::JavaRef<jobjectArray> j_keys_info,
+                           bool has_additional_usable_key,
+                           bool is_key_release);
 
   // |expiry_time_ms| is the new expiration time for the keys in the session.
   // The time is in milliseconds, relative to the Unix epoch. A time of 0
   // indicates that the keys never expire.
-  void OnSessionExpirationUpdate(
-      JNIEnv* env,
-      const base::android::JavaRef<jbyteArray>& j_session_id,
-      int64_t expiry_time_ms);
+  void OnSessionExpirationUpdate(JNIEnv* env,
+                                 jni_zero::JavaRef<jbyteArray> j_session_id,
+                                 int64_t expiry_time_ms);
 
   // Called when an error happens during creation of the MediaDrmBridge Java
   // object.
@@ -353,6 +349,15 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   FRIEND_TEST_ALL_PREFIXES(MediaDrmBridgeTest, MaybeParseCdmVersion);
   FRIEND_TEST_ALL_PREFIXES(MediaDrmBridgeTest,
                            ProvisionAfterDestroyedWhileProvisioning_Widevine);
+  FRIEND_TEST_ALL_PREFIXES(MediaDrmBridgeTest,
+                           PsshUpdate_RejectedBeforeKeysLoaded);
+  FRIEND_TEST_ALL_PREFIXES(MediaDrmBridgeTest,
+                           PsshUpdate_NotifiesAdditionalUsableKeyOnlyOnResolve);
+  FRIEND_TEST_ALL_PREFIXES(MediaDrmBridgeTest,
+                           SupportsRawCencInitData_CachesPerInstance);
+  FRIEND_TEST_ALL_PREFIXES(
+      MediaDrmBridgeTest,
+      SupportsRawCencInitData_FeatureFlagDisabledAndDefaultDelegate);
   FRIEND_TEST_ALL_PREFIXES(
       MediaDrmBridgeTest,
       UpdateSession_ClearKey_DeliversListenerCallbacksOnTaskRunner);
@@ -385,12 +390,16 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   // Returns the version of the CDM.
   std::string GetVersionInternal();
 
+  // Returns whether raw CENC initData (concatenated 'pssh' boxes) should be
+  // passed to MediaDrm based on |delegate| and this instance's CDM version.
+  bool SupportsRawCencInitData(const MediaDrmBridgeDelegate* delegate);
+
   // Get the Current HDCP level of the device.
   HdcpVersion GetCurrentHdcpLevel();
 
   // A helper method that is called when MediaCrypto is ready.
   void NotifyMediaCryptoReady(
-      base::android::ScopedJavaGlobalRef<jobject> j_media_crypto);
+      jni_zero::ScopedJavaGlobalRef<jobject> j_media_crypto);
 
   // Sends HTTP provisioning request to a provisioning server.
   void SendProvisioningRequest(const GURL& default_url,
@@ -401,6 +410,13 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
 
   // Called on the |task_runner_| when there is additional usable key.
   void OnHasAdditionalUsableKey();
+
+  // Routes UpdateSession() using |delegate| (when present), handling raw PSSH
+  // updates via MediaDrm.getKeyRequest().
+  void UpdateSessionInternal(const MediaDrmBridgeDelegate* delegate,
+                             const std::string& session_id,
+                             const std::vector<uint8_t>& response,
+                             std::unique_ptr<SimpleCdmPromise> promise);
 
   // Converts `last_create_error_` to `CreateCdmStatus` using
   // `security_level_`. Returns `CreateCdmStatus::kSuccess` if no create error
@@ -414,7 +430,7 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   std::unique_ptr<MediaDrmStorageBridge> storage_;
 
   // Java MediaDrm instance.
-  base::android::ScopedJavaGlobalRef<jobject> j_media_drm_;
+  jni_zero::ScopedJavaGlobalRef<jobject> j_media_drm_;
 
   // Java MediaCrypto instance. Possible values are:
   // `!j_media_crypto_.has_value()`:
@@ -424,7 +440,7 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   //   MediaCrypto creation failed and it has been notified.
   // `j_media_crypto_.has_value() && !j_media_crypto_->is_null()`:
   //   MediaCrypto creation succeeded and it has been notified.
-  std::optional<base::android::ScopedJavaGlobalRef<jobject>> j_media_crypto_;
+  std::optional<jni_zero::ScopedJavaGlobalRef<jobject>> j_media_crypto_;
 
   // The callback to create a ProvisionFetcher.
   CreateFetcherCB create_fetcher_cb_;
@@ -455,6 +471,18 @@ class MEDIA_EXPORT MediaDrmBridge : public ContentDecryptionModule,
   const SecurityLevel security_level_;
 
   MediaCryptoContextImpl media_crypto_context_;
+
+  // Cached result of SupportsRawCencInitData() for this MediaDrm instance.
+  std::optional<bool> supports_raw_cenc_init_data_;
+
+  // Sessions whose keys MediaDrm has reported as usable. PSSH updates before
+  // a session's initial license loads are rejected with INVALID_STATE_ERROR.
+  base::flat_set<std::string> sessions_with_keys_;
+
+  // Promise IDs for in-flight PSSH UpdateSession() calls. MediaDrm doesn't
+  // fire a key status change when a PSSH update loads embedded keys, so
+  // ResolvePromise() notifies waiting decoders via OnHasAdditionalUsableKey().
+  base::flat_set<uint32_t> pending_pssh_update_promises_;
 
   // Error recorded when creating MediaDrmBridge Java object or completing its
   // initialization. Only set on failure.

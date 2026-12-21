@@ -44,9 +44,9 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/recent_tabs/jni_headers/ForeignSessionHelper_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaLocalRef;
 using sync_sessions::OpenTabsUIDelegate;
 using sync_sessions::SyncedSession;
 
@@ -71,10 +71,9 @@ const sessions::SessionTab* GetForeignSessionTab(OpenTabsUIDelegate* open_tabs,
     return nullptr;
   }
 
-  const sessions::SessionTab* session_tab = nullptr;
-  if (!open_tabs->GetForeignTab(session_tag,
-                                SessionID::FromSerializedValue(session_tab_id),
-                                &session_tab)) {
+  const sessions::SessionTab* session_tab = open_tabs->GetForeignTab(
+      session_tag, SessionID::FromSerializedValue(session_tab_id));
+  if (!session_tab) {
     return nullptr;
   }
 
@@ -91,6 +90,22 @@ int32_t GetAndroidTabId(content::WebContents* web_contents) {
   TabAndroid* tab =
       web_contents ? TabAndroid::FromWebContents(web_contents) : nullptr;
   return tab ? tab->GetAndroidId() : TabAndroid::kInvalidTabId;
+}
+
+// Returns the WebContents for `tab_android` if its TabModel belongs to
+// `profile`, or nullptr otherwise.
+content::WebContents* GetWebContentsForProfile(TabAndroid* tab_android,
+                                               const Profile* profile) {
+  content::WebContents* web_contents =
+      tab_android ? tab_android->web_contents() : nullptr;
+  if (!web_contents) {
+    return nullptr;
+  }
+  TabModel* tab_model = TabModelList::GetTabModelForWebContents(web_contents);
+  if (!tab_model || tab_model->GetProfile() != profile) {
+    return nullptr;
+  }
+  return web_contents;
 }
 
 static void JNI_ForeignSessionHelper_CopyTabToJava(
@@ -241,7 +256,7 @@ void ForeignSessionHelper::TriggerSessionSync() {
 }
 
 void ForeignSessionHelper::SetOnForeignSessionCallback(
-    const JavaRef<jobject>& callback) {
+    JavaRef<jobject> callback) {
   callback_.Reset(callback);
 }
 
@@ -255,15 +270,15 @@ void ForeignSessionHelper::FireForeignSessionCallback() {
 }
 
 bool ForeignSessionHelper::GetForeignSessions(JNIEnv* env,
-                                              const JavaRef<jobject>& result) {
+                                              JavaRef<jobject> result) {
   OpenTabsUIDelegate* open_tabs = GetOpenTabsUIDelegate(profile_);
   if (!open_tabs) {
     return false;
   }
 
-  std::vector<const SyncedSession*> sessions;
-  if (!open_tabs->GetAllForeignSessions(
-          &sessions, OpenTabsUIDelegate::ForeignSessionFilter::kPresentable)) {
+  std::vector<const SyncedSession*> sessions = open_tabs->GetAllForeignSessions(
+      OpenTabsUIDelegate::ForeignSessionFilter::kPresentable);
+  if (sessions.empty()) {
     return false;
   }
 
@@ -307,15 +322,15 @@ bool ForeignSessionHelper::GetForeignSessions(JNIEnv* env,
 
 bool ForeignSessionHelper::GetMobileAndTabletForeignSessions(
     JNIEnv* env,
-    const JavaRef<jobject>& result) {
+    JavaRef<jobject> result) {
   OpenTabsUIDelegate* open_tabs = GetOpenTabsUIDelegate(profile_);
   if (!open_tabs) {
     return false;
   }
 
-  std::vector<const SyncedSession*> sessions;
-  if (!open_tabs->GetAllForeignSessions(
-          &sessions, OpenTabsUIDelegate::ForeignSessionFilter::kPresentable)) {
+  std::vector<const SyncedSession*> sessions = open_tabs->GetAllForeignSessions(
+      OpenTabsUIDelegate::ForeignSessionFilter::kPresentable);
+  if (sessions.empty()) {
     return false;
   }
 
@@ -364,10 +379,8 @@ bool ForeignSessionHelper::OpenForeignSessionTab(TabAndroid* tab_android,
     return false;
   }
 
-  if (!tab_android) {
-    return false;
-  }
-  content::WebContents* web_contents = tab_android->web_contents();
+  content::WebContents* web_contents =
+      GetWebContentsForProfile(tab_android, profile_);
   if (!web_contents) {
     return false;
   }
@@ -404,14 +417,9 @@ ForeignSessionHelper::OpenForeignSessionTabsAsBackgroundTabs(
     const std::string& session_tag) {
   std::vector<int32_t> restored_tab_ids(session_tab_ids.size(),
                                         TabAndroid::kInvalidTabId);
-  if (session_tab_ids.empty() || !tab_android) {
-    return restored_tab_ids;
-  }
-
   // Restore only into a tab model that belongs to this helper's profile.
-  TabModel* tab_model =
-      TabModelList::GetTabModelForWebContents(tab_android->web_contents());
-  if (!tab_model || tab_model->GetProfile() != profile_) {
+  if (session_tab_ids.empty() ||
+      !GetWebContentsForProfile(tab_android, profile_)) {
     return restored_tab_ids;
   }
 

@@ -18,6 +18,7 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -43,18 +44,16 @@
 #include "components/sync_preferences/pref_service_syncable.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
-#include "base/containers/span.h"
 #include "components/sync_preferences/cross_device_pref_tracker/android/timestamped_pref_value_bridge_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "components/sync_preferences/cross_device_pref_tracker/android/jni_headers/CrossDevicePrefTracker_jni.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_ANDROID)
-using base::android::ScopedJavaLocalRef;
+using jni_zero::ScopedJavaLocalRef;
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace sync_preferences {
@@ -583,7 +582,7 @@ CrossDevicePrefTrackerImpl::CrossDevicePrefTrackerImpl(
 #if BUILDFLAG(IS_ANDROID)
   // This needs to come at the start of the constructor; otherwise, methods we
   // call in the constructor will NPE.
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   java_object_.Reset(Java_CrossDevicePrefTracker_Constructor(
       env, reinterpret_cast<intptr_t>(this)));
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -780,8 +779,8 @@ void CrossDevicePrefTrackerImpl::Shutdown() {
   sync_service_ = nullptr;
 
 #if BUILDFLAG(IS_ANDROID)
-  Java_CrossDevicePrefTracker_clearNativePtr(
-      base::android::AttachCurrentThread(), java_object_);
+  Java_CrossDevicePrefTracker_clearNativePtr(jni_zero::AttachCurrentThread(),
+                                             java_object_);
 #endif  // BUILDFLAG(IS_ANDROID)
 }
 
@@ -823,9 +822,9 @@ void CrossDevicePrefTrackerImpl::OnSyncShutdown(syncer::SyncService* sync) {
 }
 
 void CrossDevicePrefTrackerImpl::StartObservingCrossDevicePrefs() {
-  const base::flat_set<std::string_view>& profile_prefs =
+  const base::span<const std::string_view> profile_prefs =
       pref_provider_->GetProfilePrefs();
-  const base::flat_set<std::string_view>& local_state_prefs =
+  const base::span<const std::string_view> local_state_prefs =
       pref_provider_->GetLocalStatePrefs();
 
   const size_t total_prefs = profile_prefs.size() + local_state_prefs.size();
@@ -834,7 +833,7 @@ void CrossDevicePrefTrackerImpl::StartObservingCrossDevicePrefs() {
 
   // Helper lambda to validate mappings and collect cross-device cache entries.
   auto process_prefs =
-      [&](const base::flat_set<std::string_view>& tracked_prefs,
+      [&](base::span<const std::string_view> tracked_prefs,
           PrefService* tracked_pref_service) {
         for (std::string_view tracked_pref_name : tracked_prefs) {
           std::string cross_device_pref_name =
@@ -871,7 +870,7 @@ void CrossDevicePrefTrackerImpl::StartObservingCrossDevicePrefs() {
 }
 
 void CrossDevicePrefTrackerImpl::StartTrackingPrefs(
-    const base::flat_set<std::string_view>& pref_names,
+    base::span<const std::string_view> pref_names,
     PrefChangeRegistrar& registrar,
     const PrefChangeRegistrar::NamedChangeAsViewCallback& callback) {
   PrefService* tracked_pref_service = registrar.prefs();
@@ -886,7 +885,7 @@ void CrossDevicePrefTrackerImpl::StartTrackingPrefs(
 }
 
 void CrossDevicePrefTrackerImpl::SyncOnDevicePrefsToCrossDevice(
-    const base::flat_set<std::string_view>& pref_names,
+    base::span<const std::string_view> pref_names,
     PrefService* tracked_pref_service) {
   // Only push initial state if data sync has begun. We want to be able to add
   // new data to the existing remote dictionary rather than overwrite all remote
@@ -1086,9 +1085,8 @@ void CrossDevicePrefTrackerImpl::NotifyRemotePrefChanged(
 #if BUILDFLAG(IS_ANDROID)
   TimestampedPrefValueBridge bridge(timestamped_value);
   Java_CrossDevicePrefTracker_onRemotePrefChanged(
-      base::android::AttachCurrentThread(), java_object_,
-      tracked_pref_name.data(), bridge.GetJavaObject(),
-      static_cast<int>(remote_device_info.os_type()),
+      jni_zero::AttachCurrentThread(), java_object_, tracked_pref_name.data(),
+      bridge.GetJavaObject(), static_cast<int>(remote_device_info.os_type()),
       static_cast<int>(remote_device_info.form_factor()));
 #endif  // BUILDFLAG(IS_ANDROID)
 }
@@ -1332,7 +1330,7 @@ void CrossDevicePrefTrackerImpl::RefreshServiceStatusAndSyncState() {
     for (const auto& [pref_name, change_time] : pending_observed_changes_) {
       // Determine which service own the pref.
       PrefService* tracked_pref_service =
-          pref_provider_->GetProfilePrefs().contains(pref_name)
+          std::ranges::contains(pref_provider_->GetProfilePrefs(), pref_name)
               ? static_cast<PrefService*>(profile_pref_service_)
               : local_pref_service_.get();
 
@@ -1350,7 +1348,7 @@ void CrossDevicePrefTrackerImpl::RefreshServiceStatusAndSyncState() {
 
 #if BUILDFLAG(IS_ANDROID)
   Java_CrossDevicePrefTracker_onServiceStatusChanged(
-      base::android::AttachCurrentThread(), java_object_,
+      jni_zero::AttachCurrentThread(), java_object_,
       static_cast<int>(service_status_));
 #endif  // BUILDFLAG(IS_ANDROID)
 }
@@ -1402,7 +1400,7 @@ int CrossDevicePrefTrackerImpl::GetServiceStatus(JNIEnv* env) const {
 
 ScopedJavaLocalRef<jobjectArray> CrossDevicePrefTrackerImpl::GetValues(
     JNIEnv* env,
-    const base::android::JavaRef<jstring>& pref_name,
+    jni_zero::JavaRef<jstring> pref_name,
     std::optional<int> os_type,
     std::optional<int> form_factor,
     std::optional<int64_t> max_sync_recency_microseconds) const {
@@ -1419,7 +1417,7 @@ ScopedJavaLocalRef<jobjectArray> CrossDevicePrefTrackerImpl::GetValues(
 
 ScopedJavaLocalRef<jobject> CrossDevicePrefTrackerImpl::GetMostRecentValue(
     JNIEnv* env,
-    const base::android::JavaRef<jstring>& pref_name,
+    jni_zero::JavaRef<jstring> pref_name,
     std::optional<int> os_type,
     std::optional<int> form_factor,
     std::optional<int64_t> max_sync_recency_microseconds) const {

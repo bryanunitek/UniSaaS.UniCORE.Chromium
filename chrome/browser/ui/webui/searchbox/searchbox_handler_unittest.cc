@@ -23,6 +23,7 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
@@ -63,6 +64,8 @@
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/browser/mock_autocomplete_provider_client.h"
 #include "components/omnibox/browser/omnibox_client.h"
+#include "components/omnibox/browser/omnibox_event_global_tracker.h"
+#include "components/omnibox/browser/omnibox_log.h"
 #include "components/omnibox/browser/omnibox_popup_selection.h"
 #include "components/omnibox/browser/omnibox_pref_names.h"
 #include "components/omnibox/browser/omnibox_prefs.h"
@@ -75,6 +78,8 @@
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/permissions/permission_prompt_observer.h"
 #include "components/search/ntp_features.h"
+#include "components/search_engines/template_url.h"
+#include "components/search_engines/template_url_data.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/search_engines/template_url_starter_pack_data.h"
 #include "components/strings/grit/components_strings.h"
@@ -101,12 +106,15 @@
 #include "third_party/omnibox_proto/suggest_template_info.pb.h"
 #include "third_party/omnibox_proto/tool_config.pb.h"
 #include "third_party/omnibox_proto/tool_mode.pb.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 #include "ui/base/webui/web_ui_util.h"
+#include "ui/gfx/image/image.h"
+#include "ui/gfx/image/image_unittest_util.h"
 #include "ui/webui/resources/cr_components/composebox/composebox.mojom.h"
 #include "url/gurl.h"
 
@@ -2367,6 +2375,64 @@ TEST_F(WebuiOmniboxHandlerTest, CreateAutocompleteMatch_SecondaryTextIsUrl) {
   }
 }
 
+TEST_F(WebuiOmniboxHandlerTest,
+       CreateAutocompleteMatch_FeaturedAgentExtensionIcon) {
+  bookmarks::BookmarkModel* bookmark_model =
+      BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmark_model->LoadEmptyForTest();
+  auto* client = static_cast<TestOmniboxClient*>(omnibox_controller_->client());
+  TemplateURLService* turl_service = client->GetTemplateURLService();
+  turl_service->Load();
+  const base::Time install_time = base::Time::FromSecondsSinceUnixEpoch(100);
+  turl_service->RegisterExtensionControlledTURL(
+      "ext_agent", "Agent Ext", "myagent",
+      "chrome-extension://ext_agent/?q={searchTerms}", install_time,
+      /*unscoped_mode_allowed=*/false);
+
+  auto create_mojom_match = [&](const AutocompleteMatch& match) {
+    return handler_->CreateAutocompleteMatch(
+        match, bookmark_model, omnibox::GroupConfigMap(), turl_service);
+  };
+
+  AutocompleteMatch agent_match(
+      nullptr, 1465, false,
+      omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch);
+  agent_match.keyword = u"myagent";
+  agent_match.destination_url =
+      GURL("chrome-extension://ext_agent/?q={searchTerms}");
+
+  // Non-empty extension icon populates a PNG data URL.
+  EXPECT_CALL(*client, GetExtensionIcon(testing::_))
+      .WillOnce(
+          testing::Return(gfx::test::CreateImage(16, 16, SK_ColorYELLOW)));
+  auto mojom_match = create_mojom_match(agent_match);
+  ASSERT_TRUE(mojom_match.has_value());
+  EXPECT_TRUE(mojom_match.value()->icon_url.SchemeIs("data"));
+  EXPECT_TRUE(mojom_match.value()->icon_url.spec().starts_with(
+      "data:image/png;base64,"));
+
+  // Empty extension icon leaves icon_url empty.
+  EXPECT_CALL(*client, GetExtensionIcon(testing::_))
+      .WillOnce(testing::Return(gfx::Image()));
+  mojom_match = create_mojom_match(agent_match);
+  ASSERT_TRUE(mojom_match.has_value());
+  EXPECT_TRUE(mojom_match.value()->icon_url.is_empty());
+
+  // Stale match whose keyword is now owned by a non-extension TemplateURL must
+  // not call GetExtensionIcon().
+  turl_service->RemoveExtensionControlledTURL(
+      "ext_agent", TemplateURL::OMNIBOX_API_EXTENSION);
+  TemplateURLData normal_data;
+  normal_data.SetShortName(u"Other");
+  normal_data.SetKeyword(u"myagent");
+  normal_data.SetURL("https://other.example.com/?q={searchTerms}");
+  turl_service->Add(std::make_unique<TemplateURL>(normal_data));
+  EXPECT_CALL(*client, GetExtensionIcon(testing::_)).Times(0);
+  mojom_match = create_mojom_match(agent_match);
+  ASSERT_TRUE(mojom_match.has_value());
+  EXPECT_TRUE(mojom_match.value()->icon_url.is_empty());
+}
+
 // The WebUI omnibox shows the additional text after the input text and inline
 // autocompletion, like the native omnibox's additional text label, so it must
 // be formatted the same way.
@@ -2758,6 +2824,131 @@ TEST_F(WebuiOmniboxHandlerTest, OpenAutocompleteMatch_HistoricalSnapshot) {
       SearchboxHandler::MatchActivationStatus::kSnapshotMatch, 1);
   histogram_tester.ExpectUniqueSample(
       SearchboxHandler::kSnapshotMatchSequenceDistanceHistogram, 1, 1);
+}
+
+TEST_F(WebuiOmniboxHandlerTest,
+       OpenAutocompleteMatch_HistoricalSnapshotEvictedDuringOpen) {
+  page_.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&page_);
+  EXPECT_CALL(page_, AutocompleteResultChanged(testing::_))
+      .Times(testing::AnyNumber());
+
+  scoped_refptr<FakeAutocompleteProvider> provider =
+      new FakeAutocompleteProvider(AutocompleteProvider::Type::kSearch);
+  AutocompleteMatch match1(provider.get(), 1000, false,
+                           omnibox::AutocompleteMatchType::kUrlWhatYouTyped);
+  match1.destination_url = GURL("https://snapshot-match.test");
+
+  auto fake_autocomplete_controller =
+      std::make_unique<FakeAutocompleteController>(&task_environment_);
+  fake_autocomplete_controller->providers_.push_back(provider);
+  fake_autocomplete_controller->internal_result_.AppendMatches({match1});
+  fake_autocomplete_controller->published_result_.AppendMatches({match1});
+  handler_->autocomplete_controller_observation_.Reset();
+  auto* controller_ptr = fake_autocomplete_controller.get();
+  handler_->SetAutocompleteControllerForTesting(
+      std::move(fake_autocomplete_controller));
+
+  controller_ptr->input_ =
+      FakeAutocompleteController::CreateInput(u"snapshot-match.test");
+  controller_ptr->input_.set_added_default_scheme_to_typed_url(true);
+  const uint32_t seq1 = controller_ptr->result().sequence_id();
+  handler_->OnResultChanged(controller_ptr, true);
+  ASSERT_NE(handler_->GetSnapshot(seq1), nullptr);
+
+  // Advance the controller to a newer result so `OpenAutocompleteMatch()` takes
+  // the historical snapshot path for `seq1`.
+  AutocompleteMatch match2(provider.get(), 1000, false,
+                           omnibox::AutocompleteMatchType::kUrlWhatYouTyped);
+  match2.destination_url = GURL("https://newer-match.test");
+  controller_ptr->internal_result_ = AutocompleteResult();
+  controller_ptr->internal_result_.AppendMatches({match2});
+  controller_ptr->published_result_ = AutocompleteResult();
+  controller_ptr->published_result_.AppendMatches({match2});
+  ASSERT_NE(controller_ptr->result().sequence_id(), seq1);
+  controller_ptr->input_ =
+      FakeAutocompleteController::CreateInput(u"newer-match.test");
+
+  // Simulate `OnResultChanged()` firing mid-`OpenMatch()` (e.g., triggered by
+  // `Revert()` stopping autocomplete). Inserting more than the cache size of
+  // newer results forces `autocomplete_result_snapshots_` to reallocate and
+  // evict `seq1` before `OnAutocompleteAccept()` reads from the snapshot's
+  // `AutocompleteInput`.
+  bool evicted_during_open = false;
+  const int num_eviction_updates =
+      omnibox::kWebUIOmniboxFullPopupSnapshotCacheSize.Get() + 1;
+  base::CallbackListSubscription subscription =
+      OmniboxEventGlobalTracker::GetInstance()->RegisterCallback(
+          base::BindLambdaForTesting([&](OmniboxLog* log) {
+            for (int i = 0; i < num_eviction_updates; ++i) {
+              controller_ptr->published_result_ = AutocompleteResult();
+              handler_->OnResultChanged(controller_ptr, true);
+            }
+            evicted_during_open = handler_->GetSnapshot(seq1) == nullptr;
+            // Dereference `log->result` (a `raw_ref` into `snapshot->result`)
+            // after eviction to verify the ref-counted snapshot stays valid.
+            ASSERT_EQ(log->result->size(), 1u);
+            EXPECT_EQ(log->result->match_at(0).destination_url,
+                      GURL("https://snapshot-match.test"));
+          }));
+
+  TestOmniboxClient* client =
+      static_cast<TestOmniboxClient*>(omnibox_controller_->client());
+  EXPECT_CALL(*client, OnAutocompleteAccept(
+                           GURL("https://snapshot-match.test"), _,
+                           ui::mojom::WindowOpenDisposition::kCurrentTab, _,
+                           omnibox::AutocompleteMatchType::kUrlWhatYouTyped, _,
+                           /*destination_url_entered_without_scheme=*/true,
+                           /*destination_url_entered_with_http_scheme=*/false,
+                           std::u16string(u"snapshot-match.test"), _, _))
+      .Times(1);
+
+  auto modifiers = searchbox::mojom::ActionModifiers::New();
+  handler_->OpenAutocompleteMatch(seq1, 0, GURL("https://snapshot-match.test"),
+                                  /*are_matches_showing=*/false,
+                                  /*mouse_button=*/0, std::move(modifiers),
+                                  /*via_keyboard=*/true);
+
+  EXPECT_TRUE(evicted_during_open);
+}
+
+TEST_F(WebuiOmniboxHandlerTest, OnControllerDestroying_ClearsSnapshots) {
+  page_.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&page_);
+  EXPECT_CALL(page_, AutocompleteResultChanged(testing::_))
+      .Times(testing::AnyNumber());
+
+  auto fake_autocomplete_controller =
+      std::make_unique<FakeAutocompleteController>(&task_environment_);
+  // Do in a scope to avoid a dangling AutocompleteMatch::provider.
+  {
+    scoped_refptr<FakeAutocompleteProvider> provider =
+        new FakeAutocompleteProvider(AutocompleteProvider::Type::kSearch);
+    AutocompleteMatch match(provider.get(), 1000, false,
+                            omnibox::AutocompleteMatchType::kUrlWhatYouTyped);
+    match.destination_url = GURL("https://snapshot-match.test");
+    fake_autocomplete_controller->providers_.push_back(std::move(provider));
+    fake_autocomplete_controller->internal_result_.AppendMatches({match});
+    fake_autocomplete_controller->published_result_.AppendMatches({match});
+  }
+
+  handler_->autocomplete_controller_observation_.Reset();
+  auto* controller_ptr = fake_autocomplete_controller.get();
+  handler_->SetAutocompleteControllerForTesting(
+      std::move(fake_autocomplete_controller));
+  handler_->autocomplete_controller_observation_.Observe(controller_ptr);
+
+  controller_ptr->input_ =
+      FakeAutocompleteController::CreateInput(u"snapshot-match.test");
+  const uint32_t seq1 = controller_ptr->result().sequence_id();
+  handler_->OnResultChanged(controller_ptr, true);
+  ASSERT_NE(handler_->GetSnapshot(seq1), nullptr);
+
+  // Destroying the observed AutocompleteController must clear snapshots before
+  // its providers are destroyed so AutocompleteMatch::provider cannot dangle.
+  handler_->SetAutocompleteControllerForTesting(nullptr);
+  EXPECT_EQ(handler_->GetSnapshot(seq1), nullptr);
+  EXPECT_FALSE(handler_->autocomplete_controller_observation_.IsObserving());
 }
 
 TEST_F(WebuiOmniboxHandlerTest, OpenAutocompleteMatch_LiveResultMatch) {
@@ -3375,6 +3566,42 @@ TEST_F(WebuiOmniboxHandlerTest, ShowAimActivityLink) {
   }
 }
 
+// Verifies that the result sent to the page has `show_popup_without_matches`.
+TEST_F(WebuiOmniboxHandlerTest, ShowPopupWithoutMatches) {
+  auto fake_autocomplete_controller =
+      std::make_unique<FakeAutocompleteController>(&task_environment_);
+  auto* controller_ptr = fake_autocomplete_controller.get();
+
+  handler_->autocomplete_controller_observation_.Reset();
+  handler_->SetAutocompleteControllerForTesting(
+      std::move(fake_autocomplete_controller));
+
+  for (const bool show_without_matches : {false, true}) {
+    SCOPED_TRACE(show_without_matches);
+    page_.FlushForTesting();
+    testing::Mock::VerifyAndClearExpectations(&page_);
+
+    controller_ptr->published_result_.Reset();
+    controller_ptr->published_result_.set_show_popup_without_matches(
+        show_without_matches);
+
+    searchbox::mojom::AutocompleteResultPtr received_result;
+    EXPECT_CALL(page_, AutocompleteResultChanged)
+        .WillOnce(
+            [&received_result](searchbox::mojom::AutocompleteResultPtr result) {
+              received_result = std::move(result);
+            });
+
+    handler_->OnResultChanged(handler_->autocomplete_controller(), false);
+    page_.FlushForTesting();
+
+    ASSERT_TRUE(received_result);
+    EXPECT_TRUE(received_result->matches.empty());
+    EXPECT_EQ(show_without_matches,
+              received_result->show_popup_without_matches);
+  }
+}
+
 namespace {
 
 class MockActiveTaskContextProvider
@@ -3510,7 +3737,7 @@ class WebuiOmniboxHandlerTabScopingTest : public WebuiOmniboxHandlerTest {
     if (!state) {
       return std::nullopt;
     }
-    return state->model_state.user_text;
+    return state->model_state->user_text;
   }
 
   base::test::ScopedFeatureList scoped_feature_list_;
@@ -3599,54 +3826,6 @@ TEST_F(WebuiOmniboxHandlerTabScopingTest,
 }
 
 TEST_F(WebuiOmniboxHandlerTabScopingTest,
-       DetachedController_MojoEntrypointsFailClosedWithoutCrash) {
-  const int32_t active_tab_id = mock_active_tab_.GetHandle().raw_value();
-  test_omnibox_view_->SetWindowTextAndCaretPos(u"foreground untouched", 20,
-                                               /*update_popup=*/false,
-                                               /*notify_text_changed=*/false);
-  EXPECT_CALL(*mock_autocomplete_controller_, Start(_)).Times(0);
-
-  handler_->DetachFromOmniboxController();
-
-  handler_->QueryAutocomplete(
-      1, /*tab_id=*/std::nullopt, u"detached focus",
-      /*prevent_inline_autocomplete=*/false, 14,
-      omnibox::SuggestInventory::SUGGEST_INVENTORY_DEFAULT,
-      /*is_on_focus=*/true, /*keyword=*/"",
-      searchbox::mojom::InputMethod::kKeyboard);
-  handler_->QueryAutocomplete(
-      2, active_tab_id, u"detached typed",
-      /*prevent_inline_autocomplete=*/false, 14,
-      omnibox::SuggestInventory::SUGGEST_INVENTORY_DEFAULT,
-      /*is_on_focus=*/false, /*keyword=*/"",
-      searchbox::mojom::InputMethod::kKeyboard);
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndDisableFeature(
-        omnibox::internal::kWebUIOmniboxFullPopup);
-    handler_->QueryAutocomplete(
-        3, /*tab_id=*/std::nullopt, u"detached non full",
-        /*prevent_inline_autocomplete=*/false, 17,
-        omnibox::SuggestInventory::SUGGEST_INVENTORY_DEFAULT,
-        /*is_on_focus=*/false, /*keyword=*/"",
-        searchbox::mojom::InputMethod::kKeyboard);
-  }
-  handler_->ActivateKeyword(
-      /*line=*/0, GURL("https://example.com"), base::TimeTicks::Now(),
-      searchbox::mojom::KeywordActivationMethod::kKeyboard);
-  handler_->OpenLensSearch();
-  handler_->OnFocusChanged(/*focused=*/true);
-  handler_->OnFocusChanged(/*focused=*/false);
-  auto selection = searchbox::mojom::OmniboxPopupSelection::New();
-  selection->line = 0;
-  selection->state = searchbox::mojom::SelectionLineState::kNormal;
-  selection->action_index = 0;
-  handler_->SetPopupSelection(std::move(selection));
-
-  EXPECT_EQ(test_omnibox_view_->GetText(), u"foreground untouched");
-}
-
-TEST_F(WebuiOmniboxHandlerTabScopingTest,
        QueryAutocomplete_BackgroundTabMismatched) {
   tabs::MockTabInterface mock_background_tab;
   auto background_web_contents = CreateBackgroundTab(mock_background_tab);
@@ -3673,8 +3852,8 @@ TEST_F(WebuiOmniboxHandlerTabScopingTest,
   auto* background_state = static_cast<OmniboxState*>(
       background_web_contents->GetUserData(OmniboxTabHelper::kOmniboxStateKey));
   ASSERT_TRUE(background_state);
-  EXPECT_EQ(background_state->model_state.user_text, u"new background query");
-  EXPECT_TRUE(background_state->model_state.user_input_in_progress);
+  EXPECT_EQ(background_state->model_state->user_text, u"new background query");
+  EXPECT_TRUE(background_state->model_state->user_input_in_progress);
   EXPECT_EQ(background_state->selection, gfx::Range(4, 4));
 
   // Foreground view text should remain untouched.
@@ -3739,7 +3918,7 @@ TEST_F(WebuiOmniboxHandlerTabScopingTest,
     QueryAutocompleteForTab(tab->id(), u"modified query");
   }
 
-  // While the popup is detached (`current_window == nullptr`), every tab is
+  // When the popup has no window (`current_window == nullptr`), every tab is
   // ignored, including same-profile ones: the popup's null window must not
   // match a detached tab's null window.
   webui::SetBrowserWindowInterface(web_contents_.get(), nullptr);
@@ -3918,26 +4097,24 @@ TEST_F(WebuiOmniboxHandlerTabScopingTest,
   EXPECT_THAT(handler_->GetSelectedTabIds(), testing::ElementsAre(valid_id));
 
   // Reject both an attached same-profile tab and a detached same-profile tab
-  // when the popup WebContents is detached (`current_window == nullptr`),
-  // preserving existing selected tabs and avoiding `nullptr == nullptr` match.
+  // when the popup has no window (`current_window == nullptr`), preserving
+  // existing selected tabs and avoiding a `nullptr == nullptr` match.
   webui::SetBrowserWindowInterface(web_contents_.get(), nullptr);
   expect_rejected("detached_popup_valid_tab", valid_id);
   expect_rejected("detached_popup_and_detached_tab", detached_tab.id());
   EXPECT_THAT(handler_->GetSelectedTabIds(), testing::ElementsAre(valid_id));
 
-  // Reattach the window so `DetachFromOmniboxController()` cleans up the
-  // window's local underline and clears `selected_tabs`, then verify that
-  // `AddTabContext` fails closed while detached from `OmniboxController`.
+  // Reattach the window so destroying the handler cleans up the window's local
+  // tab underline.
   webui::SetBrowserWindowInterface(web_contents_.get(),
                                    browser_window_interface_.get());
   EXPECT_CALL(
       mock_context_provider,
       RemoveLocalTabUnderline(tabs::TabHandle(valid_id), web_contents_.get()))
       .Times(1);
-  handler_->DetachFromOmniboxController();
+  mock_autocomplete_controller_ = nullptr;
+  handler_.reset();
   testing::Mock::VerifyAndClearExpectations(&mock_context_provider);
-  EXPECT_TRUE(handler_->GetSelectedTabIds().empty());
-  expect_rejected("detached_controller", valid_id);
 }
 
 #endif

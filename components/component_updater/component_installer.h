@@ -127,10 +127,11 @@ class ComponentInstallerPolicy {
   // Returns true if the component may update over metered connections.
   // Defaults to `true`. If false, the component updater does not start an
   // update on a metered connection. On platforms that report connection cost
-  // changes, it also cancels an in-browser (`UrlFetcherDownloader`) download
-  // in progress when the connection becomes metered (on Windows, background
-  // downloads use DO/BITS and are not cancelled), and retries the update once
-  // it is no longer metered.
+  // changes, it also cancels a download in progress when the connection
+  // becomes metered and retries the update once it is no longer metered. On
+  // Windows, the updater suspends a BITS job or pauses a Delivery
+  // Optimization download so the retry can resume it; a background downloader
+  // that can't interrupt its transfer (macOS) may complete it.
   virtual bool AllowUpdatesOnMeteredConnections() const;
 
   // Returns true if the component is allowed to update.
@@ -250,7 +251,7 @@ class ComponentInstaller final : public update_client::CrxInstaller {
   void DeleteUnselectedComponentVersions(
       const base::FilePath& base_dir,
       std::optional<base::Version> selected_version);
-  std::optional<base::FilePath> GetComponentDirectory();
+  std::optional<base::FilePath> GetOrCreateComponentDirectory();
   void ComponentReady(base::DictValue manifest);
   void UninstallOnTaskRunner();
 

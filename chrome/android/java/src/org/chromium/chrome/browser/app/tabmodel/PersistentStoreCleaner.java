@@ -20,6 +20,7 @@ import org.chromium.chrome.browser.app.tabmodel.TabStateStore.TabStateStoreClean
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabArchiveSettings;
 import org.chromium.chrome.browser.tab.TabId;
@@ -125,8 +126,7 @@ public class PersistentStoreCleaner implements Destroyable {
     }
 
     /**
-     * Creates a {@link PersistentStoreCleaner} for {@code profile} and initializes its persistence
-     * policy.
+     * Creates a {@link PersistentStoreCleaner} for {@code profile}.
      *
      * @param profile The original profile used for dependencies.
      * @param tabStateStoreCleaner The cleaner for {@link TabStateStore}.
@@ -139,15 +139,13 @@ public class PersistentStoreCleaner implements Destroyable {
         // Do not need to provide a valid window ID, since it is not used for any operation.
         TabbedModeTabPersistencePolicy persistencePolicy =
                 new TabbedModeTabPersistencePolicy(
+                        ProfileTokenProvider.fromProfile(profile),
                         /* selectorIndex= */ TabWindowManager.INVALID_WINDOW_ID,
                         /* mergeTabsOnStartup= */ false,
                         /* tabMergingEnabled= */ false,
                         ObservableSuppliers.createNonNull(false));
-        PersistentStoreCleaner cleaner =
-                new PersistentStoreCleaner(
-                        profile, tabStateStoreCleaner, legacyCleaner, persistencePolicy);
-        cleaner.mPersistencePolicy.performInitialization(cleaner.mSequencedTaskRunner);
-        return cleaner;
+        return new PersistentStoreCleaner(
+                profile, tabStateStoreCleaner, legacyCleaner, persistencePolicy);
     }
 
     static PersistentStoreCleaner createForTesting(
@@ -167,7 +165,10 @@ public class PersistentStoreCleaner implements Destroyable {
      */
     public void clearState(TabModelOrchestrator orchestrator) {
         if (storeDoesNotExist(orchestrator, StoreType.LEGACY)) {
-            mLegacyCleaner.clearState(mPersistencePolicy, mSequencedTaskRunner);
+            mLegacyCleaner.clearState(
+                    ProfileTokenProvider.fromProfile(mProfile),
+                    mPersistencePolicy,
+                    mSequencedTaskRunner);
         }
 
         if (storeDoesNotExist(orchestrator, StoreType.TAB_STATE_STORE)) {

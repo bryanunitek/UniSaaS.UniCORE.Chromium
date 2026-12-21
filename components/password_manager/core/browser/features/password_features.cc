@@ -35,7 +35,7 @@ BASE_FEATURE(kActorLoginPermissionsUi, base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kAndroidSelectPasswordContextMenu,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kApplyClientsideModelPredictionsForPasswordTypes,
@@ -77,6 +77,9 @@ BASE_FEATURE(kClearUndecryptablePasswordsOnSync,
 // Enabled by default in M157. Remove in or after M163.
 BASE_FEATURE(kCredentialManagementUnifiedUi, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ANDROID)
+
+BASE_FEATURE(kDestroyPasswordStoreOnProfileShutdown,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_WIN)
 BASE_FEATURE(kDeviceAuthenticatorWinCancel, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -130,6 +133,9 @@ BASE_FEATURE(kPasswordBlockCertErrorExceptions,
 BASE_FEATURE(kPasswordBlockInsecureContent, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPasswordBlockOpaqueOrigins, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kPasswordCheckFillingEnabledBeforeFill,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kPassDeletionOriginToAndroidBackend,
@@ -215,6 +221,11 @@ BASE_FEATURE(kPasswordSignInInContextErrorResolution,
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kPasswordStoreAndroidBackendPagedReads,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 BASE_FEATURE(kPreventNonHttpSuggestionsInHttpManualFallbackFlows,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -223,6 +234,11 @@ BASE_FEATURE(kPreventPasswordManagerOnFederatedLogin,
 
 // Remove in or after M155.
 BASE_FEATURE(kRecordPasswordReadiness, base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if !BUILDFLAG(IS_IOS)
+BASE_FEATURE(kRequireAcceptedGenerationForPresave,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // !BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 BASE_FEATURE(kRestartToGainAccessToKeychain,

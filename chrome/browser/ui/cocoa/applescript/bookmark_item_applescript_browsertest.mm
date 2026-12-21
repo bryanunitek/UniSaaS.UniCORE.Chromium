@@ -10,15 +10,14 @@
 
 #include "base/strings/sys_string_conversions.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
+#import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #import "chrome/browser/ui/cocoa/applescript/bookmark_applescript_test_utils.h"
-#import "chrome/browser/ui/cocoa/applescript/error_applescript.h"
+#include "chrome/browser/ui/cocoa/applescript/error_applescript.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #import "testing/gtest_mac.h"
-#include "testing/platform_test.h"
 #include "url/gurl.h"
 
 using BookmarkItemAppleScriptTest = BookmarkAppleScriptTest;
@@ -58,12 +57,14 @@ IN_PROC_BROWSER_TEST_F(BookmarkItemAppleScriptTest, GetAndSetJavascriptURL) {
 
   NSArray* bookmark_items = bookmark_bar_.bookmarkItems;
   BookmarkItemAppleScript* item1 = bookmark_items[0];
+  NSString* original_url = [item1.URL copy];
 
   NSScriptCommand* fake_script_command = [[NSScriptCommand alloc] init];
   ScopedCurrentScriptCommand scoped_current_command(fake_script_command);
   item1.URL = @"javascript:alert('hi');";
   EXPECT_EQ(std::to_underlying(Error::kJavaScriptUnsupported),
             fake_script_command.scriptErrorNumber);
+  EXPECT_NSEQ(original_url, item1.URL);
 
   prefs->SetBoolean(prefs::kAllowJavascriptAppleEvents, true);
   item1.URL = @"javascript:alert('hi');";

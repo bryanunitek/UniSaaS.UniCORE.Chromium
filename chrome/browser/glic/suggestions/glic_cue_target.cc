@@ -15,10 +15,12 @@
 #include "base/notimplemented.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/account_settings/account_setting_service_factory.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_controller.h"
 #include "chrome/browser/contextual_cueing/contextual_cueing_metrics.h"
 #include "chrome/browser/contextual_cueing/cueing_log.h"
 #include "chrome/browser/contextual_cueing/features.h"
+#include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names_internal.h"
 #include "chrome/browser/glic/public/features.h"
@@ -37,6 +39,10 @@
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/chrome_features.h"
+#include "components/account_settings/account_setting_service.h"
+#include "components/account_settings/account_settings.h"
+#include "components/contextual_cueing/contextual_cueing_utils.h"
 #include "components/optimization_guide/proto/features/contextual_cueing.pb.h"
 #include "components/pdf/common/constants.h"
 #include "components/prefs/pref_service.h"
@@ -56,11 +62,17 @@
 namespace glic {
 namespace {
 
+enum class HomepagePolicy {
+  kDisallow,
+  kAllowIfAutobrowseEnabled,
+};
+
 struct GlicVerticalSpec {
   const raw_ref<const base::Feature> feature;
   page_content_annotations::CategoryType category_type;
   const raw_ref<const base::FeatureParam<double>> threshold;
   contextual_cueing::UcbTargetKey ucb_key;
+  HomepagePolicy homepage_policy;
 };
 
 // Ordered with default-enabled verticals first so IsAnyVerticalEnabled()
@@ -72,15 +84,17 @@ auto GetGlicVerticalSpecs() {
       {raw_ref(features::kGlicContextualCuesHandleShopping),
        page_content_annotations::CategoryType::kShopping,
        raw_ref(contextual_cueing::kShoppingClassifierThreshold),
-       contextual_cueing::UcbTargetKey::kGlicShopping},
+       contextual_cueing::UcbTargetKey::kGlicShopping,
+       HomepagePolicy::kDisallow},
       {raw_ref(features::kGlicContextualCuesHandleEdu),
        page_content_annotations::CategoryType::kEducation,
        raw_ref(contextual_cueing::kEduClassifierThreshold),
-       contextual_cueing::UcbTargetKey::kGlicEdu},
+       contextual_cueing::UcbTargetKey::kGlicEdu, HomepagePolicy::kDisallow},
       {raw_ref(features::kGlicContextualCuesHandleTravel),
        page_content_annotations::CategoryType::kTravel,
        raw_ref(contextual_cueing::kTravelClassifierThreshold),
-       contextual_cueing::UcbTargetKey::kGlicTravel},
+       contextual_cueing::UcbTargetKey::kGlicTravel,
+       HomepagePolicy::kAllowIfAutobrowseEnabled},
   });
 }
 
@@ -189,6 +203,23 @@ GlicCueTarget::GetMatchedUcbTargetKeys(
   }
 
   const auto specs = GetGlicVerticalSpecs();
+  const bool is_homepage = contextual_cueing::IsHomepageUrl(
+      active_web_contents->GetLastCommittedURL());
+  std::optional<bool> is_autobrowse_enabled;
+  auto can_show_on_homepage = [&](HomepagePolicy policy) {
+    switch (policy) {
+      case HomepagePolicy::kDisallow:
+        return false;
+      case HomepagePolicy::kAllowIfAutobrowseEnabled:
+        if (!is_autobrowse_enabled.has_value()) {
+          is_autobrowse_enabled =
+              base::FeatureList::IsEnabled(features::kGlicActor) &&
+              glic_keyed_service_->HasActorPolicyChecker() &&
+              glic_keyed_service_->actor_policy_checker().CanActOnWeb();
+        }
+        return *is_autobrowse_enabled;
+    }
+  };
   std::array<std::optional<float>, std::tuple_size_v<decltype(specs)>>
       matched_scores;
   bool raw_passes_shopping = false;
@@ -203,6 +234,9 @@ GlicCueTarget::GetMatchedUcbTargetKeys(
       if (category.category_type ==
           page_content_annotations::CategoryType::kShopping) {
         raw_passes_shopping = true;
+      }
+      if (is_homepage && !can_show_on_homepage(specs[i].homepage_policy)) {
+        continue;
       }
       matched_scores[i] = matched_scores[i]
                               ? std::max(*matched_scores[i], category.score)
@@ -245,6 +279,44 @@ GlicCueTarget::GetMatchedUcbTargetKeys(
       "raw_passes_shopping=%d",
       keys.size(), raw_passes_shopping));
   return keys;
+}
+
+bool GlicCueTarget::ShouldIncludeActiveTabScriptTools() const {
+  content::WebContents* web_contents = tab_->GetContents();
+  return web_contents &&
+         base::FeatureList::IsEnabled(features::kGlicContextualCuesWebMcp) &&
+         base::FeatureList::IsEnabled(::features::kGlicActor) &&
+         glic_keyed_service_->HasActorPolicyChecker() &&
+         glic_keyed_service_->actor_policy_checker().GlicApiCanActOnWeb() &&
+         glic_keyed_service_->actor_policy_checker().Evaluate(
+             web_contents->GetLastCommittedURL()) !=
+             GlicActorPolicyChecker::UrlBlockReason::kExplicitlyBlocked;
+}
+
+bool GlicCueTarget::SupportsPersonalContext() const {
+  Profile* profile = tab_->GetProfile();
+  if (!profile || !GetGlicProviderSpec(profile).SupportsFeature(
+                      GlicFeature::kPersonalContext)) {
+    return false;
+  }
+  account_settings::AccountSettingService* account_setting_service =
+      AccountSettingServiceFactory::GetForProfile(profile);
+  if (!account_setting_service) {
+    return false;
+  }
+  static constexpr std::array<const account_settings::AccountSetting*, 4>
+      kPersonalContextSettings = {
+          &account_settings::kAccountSettingContextWorkspace,
+          &account_settings::kAccountSettingContextPhotos,
+          &account_settings::kAccountSettingContextSearch,
+          &account_settings::kAccountSettingContextYoutube,
+      };
+  return std::ranges::any_of(
+      kPersonalContextSettings,
+      [account_setting_service](
+          const account_settings::AccountSetting* setting) {
+        return account_setting_service->GetBoolean(*setting).value_or(false);
+      });
 }
 
 bool GlicCueTarget::IsEligible() const {

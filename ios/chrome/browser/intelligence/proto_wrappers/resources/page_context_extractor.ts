@@ -2,20 +2,75 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import {HAS_BEEN_PASSWORD_SYMBOL} from '//components/autofill/ios/form_util/resources/fill_constants.js';
 import {extractAnnotatedPageContent} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/annotated_page_content_extraction.js';
-import {ApcCrashPhase, clearApcCrashKeys, getRemoteFrameRemoteToken, MAX_APC_NODE_DEPTH, MAX_APC_RESPONSE_DEPTH, NONCE_ATTR, setApcCrashConfig, setApcCrashPhase} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/common.js';
+import type {AnnotatedPageContentDelegate} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/annotated_page_content_extraction.js';
+import {clearApcCrashKeys, getRemoteFrameRemoteToken, setApcCrashConfig, setApcCrashPhase} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/common.js';
+import {getNodeId, getOrCreateNodeId} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/dom_node_ids.js';
+import {ApcCrashPhase, MAX_APC_NODE_DEPTH, MAX_APC_RESPONSE_DEPTH, NONCE_ATTR} from '//ios/chrome/browser/intelligence/proto_wrappers/resources/page_content_constants.js';
 import {CrWebApi, gCrWeb} from '//ios/web/public/js_messaging/resources/gcrweb.js';
+
+// An HTMLInputElement that can be tracked with a Symbol property to indicate
+// it has been a password field.
+interface PasswordTrackedElement extends HTMLInputElement {
+  [HAS_BEEN_PASSWORD_SYMBOL]?: boolean;
+}
+
+function hasBeenPassword(input: HTMLInputElement): boolean {
+  return Boolean((input as PasswordTrackedElement)[HAS_BEEN_PASSWORD_SYMBOL]);
+}
+
+function getLocalFrameId(contentWindow: Window): string|undefined {
+  return (contentWindow as any).__gCrWeb?.getFrameId?.();
+}
+
+function isActionableOptimizationEnabled(): boolean {
+  // Replaced during FeatureScript placeholder substitution. See
+  // ios/chrome/browser/intelligence/proto_wrappers/page_context_extractor_java_script_feature.mm.
+  return (window as any).gCrWebPlaceholderPageContextActionableOptimization ??
+      false;
+}
+
+const IOS_APC_DELEGATE: AnnotatedPageContentDelegate = {
+  getRemoteFrameToken: getRemoteFrameRemoteToken,
+  getLocalFrameId,
+  getNodeId,
+  getOrCreateNodeId,
+  hasBeenPassword,
+  isActionableOptimizationEnabled,
+  setCrashPhase: setApcCrashPhase,
+};
 
 // Cache JSON.stringify to protect against website overrides.
 const JSONStringify = JSON.stringify;
 
-// Direct references to `Element`/`HTMLElement` members, used to read shadow
-// roots and query descendants without going through instance properties that a
-// hostile page could clobber (e.g. a form control named `querySelectorAll` or
-// `shadowRoot`).
+// Direct prototype references for `Document`, `Element`, `TreeWalker`, and
+// subframe elements, used to traverse shadow roots and same-origin subframes
+// without cross-realm `instanceof` issues or property clobbering by the page
+// (e.g. a form control named `querySelectorAll` or `shadowRoot`).
 const shadowRootGetter =
     Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
 const querySelectorAllMethod = Element.prototype.querySelectorAll;
+const createTreeWalkerMethod = Document.prototype.createTreeWalker;
+const nextNodeMethod = TreeWalker.prototype.nextNode;
+const defaultViewGetter =
+    Object.getOwnPropertyDescriptor(Document.prototype, 'defaultView')?.get;
+const localNameGetter =
+    Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get;
+const iframeContentDocumentGetter =
+    Object
+        .getOwnPropertyDescriptor(
+            HTMLIFrameElement.prototype, 'contentDocument')
+        ?.get;
+const frameContentDocumentGetter =
+    Object
+        .getOwnPropertyDescriptor(HTMLFrameElement.prototype, 'contentDocument')
+        ?.get;
+const objectContentDocumentGetter =
+    Object
+        .getOwnPropertyDescriptor(
+            HTMLObjectElement.prototype, 'contentDocument')
+        ?.get;
 
 // Returns the equivalent of `element.shadowRoot` but reads directly from the
 // `Element` prototype to prevent clobbering. Only open shadow roots are
@@ -69,18 +124,113 @@ interface DetachData {
 // used if extraction failed for some reason.
 type ExtractionResult = DetachData|string|null;
 
-// Returns true if the page context should be detached, false otherwise. The
-// logic is defined in the placeholder replacement.
-function shouldDetachPageContext(): boolean {
+// Returns the same-origin `contentDocument` for iframe/frame/object elements
+// without using `instanceof` (which fails across realms for nested subframes)
+// or direct property reads that a page could clobber.
+function safeSubframeContentDocument(element: Element): Document|null {
+  const localName =
+      localNameGetter ? localNameGetter.call(element) : element.localName;
+  let getter: (() => Document | null)|undefined;
+  if (localName === 'iframe') {
+    getter = iframeContentDocumentGetter;
+  } else if (localName === 'frame') {
+    getter = frameContentDocumentGetter;
+  } else if (localName === 'object') {
+    getter = objectContentDocumentGetter;
+  } else {
+    return null;
+  }
+  if (!getter) {
+    return null;
+  }
+  try {
+    return getter.call(element) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Evaluates the detach check snippet for `doc` (and its `defaultView` window).
+function shouldDetachDocument(doc: Document): boolean {
+  let win: Window|null = null;
+  try {
+    win = defaultViewGetter ? defaultViewGetter.call(doc) : doc.defaultView;
+  } catch {
+  }
   // This statement is replaced by a function block during placeholder
   // replacement. See
   // ios/chrome/browser/intelligence/proto_wrappers/page_context_extractor_java_script_feature.mm.
-  // Falls back to false by default if no value can be provided from the call.
-  return (window as any).gCrWebPlaceholderPageContextShouldDetach() ?? false;
+  // Passing `{}` when `defaultView` is null avoids falling back to the outer
+  // realm's `window` on detached documents while still passing `doc`.
+  return Boolean(
+      (window as any).gCrWebPlaceholderPageContextShouldDetach(win ?? {}, doc));
 }
 
-// Keep this implementation in sync with `getInnerTextIncludingShadowDom()` in
-// page_context_wrapper.mm.
+// Collects unvisited same-origin subframe documents reachable from `doc`'s
+// light DOM or open shadow DOM.
+function collectSameOriginChildDocs(
+    doc: Document, visitedDocs: Set<Document>): Document[] {
+  const childDocs: Document[] = [];
+  const roots: Array<Document|ShadowRoot> = [doc];
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    const walker =
+        createTreeWalkerMethod.call(doc, root, NodeFilter.SHOW_ELEMENT);
+    let node: Element|null;
+    while ((node = nextNodeMethod.call(walker) as Element | null)) {
+      const shadowRoot = safeShadowRoot(node);
+      if (shadowRoot) {
+        roots.push(shadowRoot);
+      }
+      const childDoc = safeSubframeContentDocument(node);
+      if (childDoc && !visitedDocs.has(childDoc)) {
+        childDocs.push(childDoc);
+      }
+    }
+  }
+  return childDocs;
+}
+
+// Returns true if any same-origin subframe document reachable from `rootDoc`
+// (excluding `rootDoc` itself) signals that PageContext should detach.
+function shouldDetachSameOriginSubframes(rootDoc: Document): boolean {
+  const visitedDocs = new Set<Document>([rootDoc]);
+  const pendingDocs = collectSameOriginChildDocs(rootDoc, visitedDocs);
+
+  while (pendingDocs.length > 0) {
+    const doc = pendingDocs.pop()!;
+    if (visitedDocs.has(doc)) {
+      continue;
+    }
+    visitedDocs.add(doc);
+
+    if (shouldDetachDocument(doc)) {
+      return true;
+    }
+
+    const childDocs = collectSameOriginChildDocs(doc, visitedDocs);
+    for (const childDoc of childDocs) {
+      pendingDocs.push(childDoc);
+    }
+  }
+  return false;
+}
+
+// Returns true if `rootDoc` or any same-origin subframe reachable from its
+// DOM (including open Shadow DOM) signals that PageContext should detach.
+function shouldDetachDocumentOrSameOriginFrames(rootDoc: Document): boolean {
+  return shouldDetachDocument(rootDoc) ||
+      shouldDetachSameOriginSubframes(rootDoc);
+}
+
+// Returns true when running in a child frame whose immediate parent shares a
+// non-opaque origin, meaning the top-most same-origin ancestor already handles
+// extraction and subframe detach traversal for this subtree.
+function isNonTopMostSameOriginFrame(): boolean {
+  return window.self !== window.top && location.origin !== 'null' &&
+      location.ancestorOrigins?.[0] === location.origin;
+}
+
 // Collects the innerText of a node, additionally piercing open Shadow DOM
 // roots whose text is not reflected in Element.innerText. Nested shadow roots
 // are handled through the recursion. Closed shadow roots are inaccessible from
@@ -204,6 +354,8 @@ const constructInnerTextTree =
     return result;
   };
 
+const DETACH_ONLY_APC_CRASH_CONFIG = 'detach_only|none';
+
 // Formats the active extraction mode and applicable boolean flags into a
 // compact, PII-safe `apc_cfg` value (pipe-delimited mode and comma-separated
 // flags, or `none`). Only flags that affect the chosen extraction mode are
@@ -251,18 +403,25 @@ function extractPageContextImpl(
     extractPaidContent: boolean, attemptPaidContentJsonFixing: boolean,
     includeSensitivePaymentsForRedaction: boolean,
     extractAutofillOtpRedactions: boolean,
-    extractPasswordScreenshotRedactions: boolean): ExtractionResult {
-  // If the PageContext should be detached, early return.
-  if (shouldDetachPageContext()) {
+    extractPasswordScreenshotRedactions: boolean,
+    preserveRenderedWhitespace: boolean = true): ExtractionResult {
+  // Always check this frame's own document first so frames unreachable from a
+  // parent DOM walk (e.g. inside a closed shadow root) still trigger detach
+  // before non-top-most same-origin frames exit early.
+  if (shouldDetachDocument(document)) {
     return {shouldDetachPageContext: true} as DetachData;
   }
 
   // The script should only run if it has no same-origin parent. (The script
   // should only start execution on top-most nodes of a given origin).
-  if (window.self !== window.top &&
-      location.ancestorOrigins?.[0] === location.origin) {
-    // Not the top-most same-origin frame, early exit.
+  if (isNonTopMostSameOriginFrame()) {
+    // Not the top-most same-origin frame, early exit without re-walking
+    // subtrees already reachable from the top-most same-origin ancestor.
     return null;
+  }
+
+  if (shouldDetachSameOriginSubframes(document)) {
+    return {shouldDetachPageContext: true} as DetachData;
   }
 
   if (useRichExtraction) {
@@ -273,7 +432,8 @@ function extractPageContextImpl(
     const apc = extractAnnotatedPageContent(
         document, nonce, 0, maxDepth, actionableMode, extractPaidContent,
         attemptPaidContentJsonFixing, includeSensitivePaymentsForRedaction,
-        extractAutofillOtpRedactions, extractPasswordScreenshotRedactions);
+        extractAutofillOtpRedactions, extractPasswordScreenshotRedactions,
+        IOS_APC_DELEGATE, preserveRenderedWhitespace);
     setApcCrashPhase(ApcCrashPhase.JSON_STRINGIFY);
     return JSONStringify(apc);
   }
@@ -288,32 +448,14 @@ function extractPageContextImpl(
   return JSONStringify(innerTextTree);
 }
 
-// Extracts the page context in a tree structure starting from the document body
-// as the root, and recursively traverses through same-origin nested iframes to
-// retrieve their context as well, constructing the tree structure. iframes are
-// marked as processed with a nonce to avoid double extracting the context from
-// frames, but only for the current run. Early returns if the PageContext should
-// be detached, or the frame is not the top-most same-origin frame.
-function extractPageContext(
-    nonce: string, keepCrossOriginFrameData: boolean,
-    useRichExtraction: boolean, actionableMode: boolean,
-    extractPaidContent: boolean, attemptPaidContentJsonFixing: boolean,
-    includeSensitivePaymentsForRedaction: boolean,
-    extractAutofillOtpRedactions: boolean,
-    extractPasswordScreenshotRedactions: boolean): ExtractionResult {
-  setApcCrashConfig(formatApcCrashConfig(
-      keepCrossOriginFrameData, useRichExtraction, actionableMode,
-      extractPaidContent, attemptPaidContentJsonFixing,
-      includeSensitivePaymentsForRedaction, extractAutofillOtpRedactions,
-      extractPasswordScreenshotRedactions));
+// Sets `apc_cfg` / `apc_phase` crash keys for the duration of `fn`, clearing
+// them on return or unreportable throws.
+function runWithApcCrashKeys<T>(config: string, fn: () => T): T {
+  setApcCrashConfig(config);
   setApcCrashPhase(ApcCrashPhase.DETACH_CHECK);
 
   try {
-    const result = extractPageContextImpl(
-        nonce, keepCrossOriginFrameData, useRichExtraction, actionableMode,
-        extractPaidContent, attemptPaidContentJsonFixing,
-        includeSensitivePaymentsForRedaction, extractAutofillOtpRedactions,
-        extractPasswordScreenshotRedactions);
+    const result = fn();
     clearApcCrashKeys();
     return result;
   } catch (error) {
@@ -329,8 +471,45 @@ function extractPageContext(
   }
 }
 
+// Extracts the page context in a tree structure starting from the document body
+// as the root, and recursively traverses through same-origin nested iframes to
+// retrieve their context as well, constructing the tree structure. iframes are
+// marked as processed with a nonce to avoid double extracting the context from
+// frames, but only for the current run. Early returns if the PageContext should
+// be detached, or the frame is not the top-most same-origin frame.
+function extractPageContext(
+    nonce: string, keepCrossOriginFrameData: boolean,
+    useRichExtraction: boolean, actionableMode: boolean,
+    extractPaidContent: boolean, attemptPaidContentJsonFixing: boolean,
+    includeSensitivePaymentsForRedaction: boolean,
+    extractAutofillOtpRedactions: boolean,
+    extractPasswordScreenshotRedactions: boolean,
+    preserveRenderedWhitespace: boolean = true): ExtractionResult {
+  const config = formatApcCrashConfig(
+      keepCrossOriginFrameData, useRichExtraction, actionableMode,
+      extractPaidContent, attemptPaidContentJsonFixing,
+      includeSensitivePaymentsForRedaction, extractAutofillOtpRedactions,
+      extractPasswordScreenshotRedactions);
+  return runWithApcCrashKeys(
+      config,
+      () => extractPageContextImpl(
+          nonce, keepCrossOriginFrameData, useRichExtraction, actionableMode,
+          extractPaidContent, attemptPaidContentJsonFixing,
+          includeSensitivePaymentsForRedaction, extractAutofillOtpRedactions,
+          extractPasswordScreenshotRedactions, preserveRenderedWhitespace));
+}
+
+// Evaluates the detach check across the current frame and any same-origin
+// subframes reachable from its DOM.
+function checkShouldDetach(): boolean {
+  return runWithApcCrashKeys(
+      DETACH_ONLY_APC_CRASH_CONFIG,
+      () => shouldDetachDocumentOrSameOriginFrames(document));
+}
+
 const pageExtractorApi = new CrWebApi('pageContextExtractor');
 
+pageExtractorApi.addFunction('checkShouldDetach', checkShouldDetach);
 pageExtractorApi.addFunction('extractPageContext', extractPageContext);
 
 gCrWeb.registerApi(pageExtractorApi);

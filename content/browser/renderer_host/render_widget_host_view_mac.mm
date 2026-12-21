@@ -64,9 +64,9 @@
 #include "third_party/blink/public/mojom/input/input_handler.mojom.h"
 #include "ui/accessibility/platform/ax_platform_node.h"
 #include "ui/accessibility/platform/ax_platform_node_delegate.h"
+#include "ui/accessibility/platform/browser_accessibility.h"
 #import "ui/accessibility/platform/browser_accessibility_cocoa.h"
-#import "ui/accessibility/platform/browser_accessibility_mac.h"
-#include "ui/accessibility/platform/browser_accessibility_manager_mac.h"
+#include "ui/accessibility/platform/browser_accessibility_manager.h"
 #import "ui/base/clipboard/clipboard_util_mac.h"
 #include "ui/base/cocoa/animation_utils.h"
 #include "ui/base/cocoa/cocoa_base_utils.h"
@@ -82,11 +82,13 @@
 #include "ui/display/display.h"
 #include "ui/display/display_util.h"
 #include "ui/display/screen.h"
+#include "ui/events/blink/blink_event_util.h"
 #include "ui/events/blink/did_overscroll_params.h"
 #include "ui/events/cocoa/cocoa_event_utils.h"
 #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/dom/dom_keyboard_layout_map.h"
+#include "ui/events/velocity_tracker/motion_event.h"
 #include "ui/gfx/apple/owned_objc.h"
 #include "ui/gfx/geometry/dip_util.h"
 #include "ui/gfx/geometry/rect.h"
@@ -356,7 +358,7 @@ void RenderWidgetHostViewMac::MigrateNSViewBridge(
   }
 
   // Unbounded surfaces are not supported for remote NSViews (e.g. PWAs).
-  DCHECK(!unbounded_surface_window_);
+  DCHECK(!unbounded_surface_controller().HasActiveSurface());
 
   mojo::PendingAssociatedRemote<remote_cocoa::mojom::RenderWidgetHostNSViewHost>
       client = remote_ns_view_client_receiver_.BindNewEndpointAndPassRemote();
@@ -741,8 +743,8 @@ void RenderWidgetHostViewMac::DisplayCursor(const ui::Cursor& cursor) {
   ns_view_->DisplayCursor(cursor);
   // The surface window shows the cursor itself while the pointer is over it;
   // see UnboundedSurfaceWindowMac::DisplayCursor().
-  if (unbounded_surface_window_) {
-    unbounded_surface_window_->DisplayCursor(cursor);
+  if (auto* window = unbounded_surface_controller().GetWindow()) {
+    window->DisplayCursor(cursor);
   }
 }
 
@@ -753,11 +755,37 @@ input::CursorManager* RenderWidgetHostViewMac::GetCursorManager() {
 void RenderWidgetHostViewMac::OnOldViewDidNavigatePreCommit() {
   CHECK(browser_compositor_) << "Shouldn't be called during destruction!";
   browser_compositor_->DidNavigateMainFramePreCommit();
-  gesture_provider_->ResetDetection();
+  ResetGestureDetection();
 }
 
 void RenderWidgetHostViewMac::OnNewViewDidNavigatePostCommit() {
-  gesture_provider_->ResetDetection();
+  ResetGestureDetection();
+}
+
+void RenderWidgetHostViewMac::ResetGestureDetection() {
+  if (!features::IsMacDirectTouchEventsEnabled()) {
+    gesture_provider_->ResetDetection();
+    return;
+  }
+
+  // Send the touchcancel from here; one from an out-of-process NSView would
+  // arrive too late.
+  ScopedInputDispatchPin pin(this);
+  if (gesture_provider_->GetCurrentDownEvent()) {
+    std::unique_ptr<ui::MotionEvent> cancel_event =
+        gesture_provider_->GetLastEventWithoutHistory()->Cancel();
+    RouteOrProcessTouchEvent(ui::CreateWebTouchEventFromMotionEvent(
+        *cancel_event, /*may_cause_scrolling=*/false, /*hovering=*/false));
+  } else {
+    gesture_provider_->ResetDetection();
+  }
+
+  if (!destroy_pending()) {
+    // For an out-of-process view, this cancellation is sent over IPC. If that
+    // view receives a new touch before it processes the cancellation, the new
+    // touch is cancelled as well.
+    ns_view_->CancelActiveDirectTouches();
+  }
 }
 
 void RenderWidgetHostViewMac::DidEnterBackForwardCache() {
@@ -914,12 +942,37 @@ void RenderWidgetHostViewMac::OnTextSelectionChanged(
 
 void RenderWidgetHostViewMac::OnGestureEvent(
     const ui::GestureEventData& gesture) {
-  if (!host()) {
+  if (!host() || destroy_pending()) {
     return;
   }
+
+  const bool direct_touch_enabled = features::IsMacDirectTouchEventsEnabled();
+  if (direct_touch_enabled &&
+      (gesture.type() == ui::EventType::kGesturePinchBegin ||
+       gesture.type() == ui::EventType::kGesturePinchUpdate ||
+       gesture.type() == ui::EventType::kGesturePinchEnd) &&
+      !host()->IsPinchToZoomEnabled()) {
+    return;
+  }
+
   ScopedInputDispatchPin pin(this);
   blink::WebGestureEvent web_gesture =
       ui::CreateWebGestureEventFromGestureEventData(gesture);
+
+  if (direct_touch_enabled) {
+    if (gesture.type() == ui::EventType::kGestureScrollBegin) {
+      // End any pending wheel scroll first to keep wheel latching correct.
+      mouse_wheel_phase_handler_.DispatchPendingWheelEndEvent();
+      if (!host() || destroy_pending()) {
+        return;
+      }
+    } else if (gesture.type() == ui::EventType::kGestureScrollEnd ||
+               gesture.type() == ui::EventType::kScrollFlingStart) {
+      // Wheel events are ignored during a touchscreen scroll, so make sure the
+      // next one starts a new wheel scroll.
+      mouse_wheel_phase_handler_.IgnorePendingWheelEndEvent();
+    }
+  }
 
   ui::LatencyInfo latency_info;
 
@@ -1666,6 +1719,22 @@ RenderWidgetHostViewMac::GetKeyboardLayoutMap() {
   return ui::GenerateDomKeyboardLayoutMap();
 }
 
+blink::mojom::InputEventResultState RenderWidgetHostViewMac::FilterInputEvent(
+    const blink::WebInputEvent& input_event) {
+  // A touchscreen scroll that the responder delegate is handling itself (as a
+  // history swipe) shouldn't also scroll the page. kNoConsumerExists, unlike
+  // kConsumed, also stops any fling. A remote view's delegate can't be asked.
+  if (input_event.GetType() == WebInputEvent::Type::kGestureScrollUpdate &&
+      static_cast<const WebGestureEvent&>(input_event).SourceDevice() ==
+          blink::WebGestureDevice::kTouchscreen &&
+      features::IsMacDirectTouchEventsEnabled() && !remote_ns_view_ &&
+      [GetInProcessNSView() responderDelegateIsHandlingTouchscreenScroll]) {
+    return blink::mojom::InputEventResultState::kNoConsumerExists;
+  }
+
+  return blink::mojom::InputEventResultState::kNotConsumed;
+}
+
 void RenderWidgetHostViewMac::GestureEventAck(
     const WebGestureEvent& event,
     blink::mojom::InputEventResultSource ack_source,
@@ -1676,7 +1745,11 @@ void RenderWidgetHostViewMac::GestureEventAck(
   // but not consumed.
   StopFlingingIfNecessary(event, ack_result);
 
-  mouse_wheel_phase_handler_.GestureEventAck(event, ack_result);
+  // Touchscreen scrolls don't affect wheel latching.
+  if (event.SourceDevice() != blink::WebGestureDevice::kTouchscreen ||
+      !features::IsMacDirectTouchEventsEnabled()) {
+    mouse_wheel_phase_handler_.GestureEventAck(event, ack_result);
+  }
 
   bool consumed = ack_result == blink::mojom::InputEventResultState::kConsumed;
   switch (event.GetType()) {
@@ -2107,7 +2180,8 @@ void RenderWidgetHostViewMac::OnWindowIsKeyChanged(bool is_key) {
   is_window_key_ = is_key;
   accessibility_focus_overrider_.SetWindowIsKey(is_window_key_);
   if (!is_window_key_) {
-    DismissUnboundedSurface();
+    unbounded_surface_controller().Dismiss();
+    SetTooltipText(std::u16string());
   }
   if (is_first_responder_)
     SetActive(is_key);
@@ -2243,6 +2317,13 @@ void RenderWidgetHostViewMac::RouteOrProcessTouchEvent(
   if (destroy_pending()) {
     return;
   }
+
+  // Ignore cancels when no touch sequence is active.
+  if (const_web_event.GetType() == WebInputEvent::Type::kTouchCancel &&
+      !gesture_provider_->GetCurrentDownEvent()) {
+    return;
+  }
+
   blink::WebTouchEvent web_event = const_web_event;
   ScopedInputDispatchPin pin(this);
   scoped_refptr<ui::FilteredGestureProvider> protector(gesture_provider_);
@@ -2252,6 +2333,7 @@ void RenderWidgetHostViewMac::RouteOrProcessTouchEvent(
     return;
   }
 
+  web_event.moved_beyond_slop_region = result.moved_beyond_slop_region;
   ui::LatencyInfo latency_info;
   latency_info.AddLatencyNumber(ui::INPUT_EVENT_LATENCY_UI_COMPONENT);
   if (ShouldRouteEvents()) {
@@ -2897,17 +2979,19 @@ RenderWidgetHostViewMac::MaybeUpdateScreenInfosForHiDPI() {
   return {false, false};
 }
 
-void RenderWidgetHostViewMac::CreateUnboundedSurface(
+std::unique_ptr<UnboundedSurfaceWindow>
+RenderWidgetHostViewMac::CreateUnboundedSurfaceWindow(
     const gfx::Rect& bounds_in_screen,
     base::WeakPtr<RenderWidgetHostViewBase> subframe_view) {
   // Unbounded surfaces are not supported for remote NSViews (e.g. PWAs).
   DCHECK(!remote_ns_view_);
-  unbounded_surface_window_ = std::make_unique<UnboundedSurfaceWindowMac>(
+  auto window = std::make_unique<UnboundedSurfaceWindowMac>(
       this, bounds_in_screen, std::move(subframe_view));
   // Blink only sends cursor changes, so seed the new window with the cursor
   // currently displayed; otherwise it would show the arrow until the cursor
   // next changes. The window applies it once the pointer enters.
-  unbounded_surface_window_->DisplayCursor(last_displayed_cursor_);
+  window->DisplayCursor(last_displayed_cursor_);
+  return window;
 }
 
 bool RenderWidgetHostViewMac::IsHeadless() const {

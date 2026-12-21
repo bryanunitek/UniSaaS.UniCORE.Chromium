@@ -14,6 +14,7 @@
 #include "base/json/json_reader.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
@@ -280,6 +281,11 @@ bool DevToolsAgentHost::HasFor(WebContents* web_contents) {
 // static
 bool RenderFrameDevToolsAgentHost::WasEverAttachedToAnyFrame() {
   return g_was_ever_attached_to_any_frame;
+}
+
+// static
+void RenderFrameDevToolsAgentHost::ResetWasEverAttachedToAnyFrameForTesting() {
+  g_was_ever_attached_to_any_frame = false;
 }
 
 // static
@@ -1143,7 +1149,6 @@ namespace {
 
 constexpr char kSubtypeDisconnected[] = "disconnected";
 constexpr char kSubtypePrerender[] = "prerender";
-constexpr char kSubtypeFenced[] = "fenced";
 
 }  // namespace
 
@@ -1160,8 +1165,6 @@ std::string RenderFrameDevToolsAgentHost::GetSubtype() {
       return "";
     case FrameType::kPrerenderMainFrame:
       return kSubtypePrerender;
-    case FrameType::kFencedFrameRoot:
-      return kSubtypeFenced;
   }
 }
 

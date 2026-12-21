@@ -46,6 +46,7 @@
 #include "services/webnn/ort/environment.h"                // nogncheck
 #include "services/webnn/ort/ort_data_type.h"              // nogncheck
 #include "services/webnn/ort/ort_session_options.h"        // nogncheck
+#include "services/webnn/ort/platform_functions_ort.h"     // nogncheck
 #include "services/webnn/public/cpp/execution_providers_info.h"
 #include "services/webnn/public/cpp/win_app_runtime_package_info.h"
 #include "services/webnn/public/mojom/ep_package_info.mojom.h"
@@ -427,15 +428,18 @@ void WebNNContextProviderImpl::CreateWebNNContext(
   bool use_main_thread = (g_backend_for_testing != nullptr);
 
 #if BUILDFLAG(IS_APPLE)
-  // Skip Core ML in Incognito mode (because Core ML writes compiled model
-  // artifacts to disk) and when third-party cookies are blocked (so backend
-  // differences between Core ML and LiteRT cannot be used to detect Incognito
-  // mode).
+  // Skip Core ML for CPU contexts so CPU inference runs in the sandboxed
+  // renderer via LiteRT (XNNPACK) instead of Apple's libBNNS.dylib in the GPU
+  // process. Also skip Core ML in Incognito mode (because Core ML writes
+  // compiled model artifacts to disk) and when third-party cookies are blocked
+  // (so backend differences between Core ML and LiteRT cannot be used to detect
+  // Incognito mode).
   bool should_create_coreml_context = false;
   if (__builtin_available(macOS 14.4, *)) {
     should_create_coreml_context =
         base::FeatureList::IsEnabled(mojom::features::kWebNNCoreML) &&
-        !params.is_incognito && !params.are_third_party_cookies_blocked
+        options->device != mojom::Device::kCpu && !params.is_incognito &&
+        !params.are_third_party_cookies_blocked
 #if BUILDFLAG(IS_MAC)
         && base::mac::GetCPUType() == base::mac::CPUType::kArm
 #endif  // BUILDFLAG(IS_MAC)
@@ -996,6 +1000,25 @@ void WebNNContextProviderImpl::OnOrtEnvCreatedForIntrospection(
   }
 
   std::move(callback).Run(environment.value()->GetAvailableEpDetails());
+}
+
+void WebNNContextProviderImpl::GetOrtLibraryDetails(
+    GetOrtLibraryDetailsCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(main_sequence_checker_);
+  // Check the library rather than the environment, since the library stays
+  // loaded after the environment is destroyed, e.g. right after a forced
+  // creation with no contexts.
+  const ort::PlatformFunctions* platform_functions =
+      ort::PlatformFunctions::TryGetInstance();
+  if (!platform_functions) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
+
+  std::move(callback).Run(mojom::WebNNOrtLibraryDetails::New(
+      uint32_t{ORT_API_VERSION},
+      std::string(platform_functions->GetLibraryVersion()),
+      platform_functions->library_path()));
 }
 #endif  // BUILDFLAG(IS_WIN)
 

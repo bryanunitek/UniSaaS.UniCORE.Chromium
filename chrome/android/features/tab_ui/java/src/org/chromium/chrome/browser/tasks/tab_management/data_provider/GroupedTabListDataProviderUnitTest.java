@@ -32,7 +32,6 @@ import org.chromium.chrome.browser.tabmodel.TabGroupObserver.DidRemoveTabGroupRe
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataObserver.PayloadType;
 import org.chromium.components.tab_groups.TabGroupColorId;
-import org.chromium.components.tab_groups.TabGroupId;
 
 import java.util.List;
 
@@ -621,9 +620,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         // The group is collapsed while the closure of TAB2 is pending.
         mCollapsed.put(TAB_GROUP_ID, /* value= */ true);
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ true,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ true, /* animate= */ false);
         clearInvocations(mObserver);
 
         undoCloseTab(mTab2, /* modelIndex= */ 1);
@@ -850,8 +847,8 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
 
         // Moving mTab2 directly into TAB_GROUP_ID_2 fires didMoveTabOutOfGroup with non-null
         // tabGroupId before didMergeTabToGroup.
-        mTab2.setTabGroupId(TabGroupId.fromRawToken(TAB_GROUP_ID_2));
-        mTabGroupObserver.didMoveTabOutOfGroup(mTab2, TabGroupId.fromRawToken(TAB_GROUP_ID));
+        mTab2.setTabGroupId(TAB_GROUP_ID_2);
+        mTabGroupObserver.didMoveTabOutOfGroup(mTab2, TAB_GROUP_ID);
 
         verify(mObserver)
                 .onItemUpdated(
@@ -867,9 +864,9 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1, mTab2);
 
         removingTabGroup(TAB_GROUP_ID);
-        mTab1.setTabGroupId(TabGroupId.fromRawToken(TAB_GROUP_ID_2));
+        mTab1.setTabGroupId(TAB_GROUP_ID_2);
         moveTab(mTab1, /* newIndex= */ 1);
-        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TabGroupId.fromRawToken(TAB_GROUP_ID));
+        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TAB_GROUP_ID);
         mTabGroupObserver.didMergeTabToGroup(mTab1, /* isDestinationTab= */ false);
         removeTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.MERGE);
 
@@ -887,9 +884,9 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         // Mirrors TabCollectionTabModelImpl merging mTab1 into TAB_GROUP_ID_2: TAB_GROUP_ID's
         // header stays in the list with no tabs until didRemoveTabGroup fires after the merge.
         removingTabGroup(TAB_GROUP_ID);
-        mTab1.setTabGroupId(TabGroupId.fromRawToken(TAB_GROUP_ID_2));
+        mTab1.setTabGroupId(TAB_GROUP_ID_2);
         moveTab(mTab1, /* newIndex= */ 1);
-        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TabGroupId.fromRawToken(TAB_GROUP_ID));
+        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TAB_GROUP_ID);
         mTabGroupObserver.didMergeTabToGroup(mTab1, /* isDestinationTab= */ false);
         removeTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.MERGE);
 
@@ -913,8 +910,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         groupTabs(TAB_GROUP_ID, mTab1, mTab2);
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1, mTab2);
 
-        mTabGroupObserver.didChangeTabGroupTitle(
-                TabGroupId.fromRawToken(TAB_GROUP_ID), "New Title");
+        mTabGroupObserver.didChangeTabGroupTitle(TAB_GROUP_ID, "New Title");
 
         verify(mObserver)
                 .onItemUpdated(
@@ -928,8 +924,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
     public void testDidChangeTabGroupTitle_UnknownGroup_NoOps() {
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1);
 
-        mTabGroupObserver.didChangeTabGroupTitle(
-                TabGroupId.fromRawToken(TAB_GROUP_ID), "New Title");
+        mTabGroupObserver.didChangeTabGroupTitle(TAB_GROUP_ID, "New Title");
 
         verifyNoMoreInteractions(mObserver);
         assertItems(item(TAB1_ID));
@@ -940,8 +935,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         groupTabs(TAB_GROUP_ID, mTab1, mTab2);
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1, mTab2);
 
-        mTabGroupObserver.didChangeTabGroupColor(
-                TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
+        mTabGroupObserver.didChangeTabGroupColor(TAB_GROUP_ID, TabGroupColorId.BLUE);
 
         verify(mObserver)
                 .onItemUpdated(
@@ -955,8 +949,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
     public void testDidChangeTabGroupColor_UnknownGroup_NoOps() {
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1);
 
-        mTabGroupObserver.didChangeTabGroupColor(
-                TabGroupId.fromRawToken(TAB_GROUP_ID), TabGroupColorId.BLUE);
+        mTabGroupObserver.didChangeTabGroupColor(TAB_GROUP_ID, TabGroupColorId.BLUE);
 
         verifyNoMoreInteractions(mObserver);
         assertItems(item(TAB1_ID));
@@ -968,9 +961,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1, mTab2);
 
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ false,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ false, /* animate= */ false);
 
         verifyNoMoreInteractions(mObserver);
         assertItems(group(TAB_GROUP_ID, /* isSelected= */ false, /* isCollapsed= */ true));
@@ -988,9 +979,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
 
         mCollapsed.put(TAB_GROUP_ID, /* value= */ true);
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ true,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ true, /* animate= */ false);
 
         verify(mObserver)
                 .onItemUpdated(
@@ -1011,9 +1000,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
 
         mCollapsed.put(TAB_GROUP_ID, /* value= */ false);
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ false,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ false, /* animate= */ false);
 
         verify(mObserver)
                 .onItemUpdated(
@@ -1037,9 +1024,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         setUpProviderWithTabs(/* supportsGroupExpansion= */ true, mTab1, mTab2);
 
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ true,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ true, /* animate= */ false);
 
         verifyNoMoreInteractions(mObserver);
         assertItems(group(TAB_GROUP_ID, /* isSelected= */ false, /* isCollapsed= */ true));
@@ -1050,9 +1035,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         setUpProviderWithTabs(/* supportsGroupExpansion= */ true, mTab1);
 
         mTabGroupObserver.didChangeTabGroupCollapsed(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* isCollapsed= */ true,
-                /* animate= */ false);
+                TAB_GROUP_ID, /* isCollapsed= */ true, /* animate= */ false);
 
         verifyNoMoreInteractions(mObserver);
         assertItems(item(TAB1_ID));
@@ -1232,9 +1215,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         setUpProviderWithTabs(/* supportsGroupExpansion= */ false, mTab1, mTab2, mTab3);
 
         mTabGroupObserver.onTabGroupMoved(
-                TabGroupId.fromRawToken(TAB_GROUP_ID),
-                /* tabModelOldIndex= */ 0,
-                /* tabModelNewIndex= */ 0);
+                TAB_GROUP_ID, /* tabModelOldIndex= */ 0, /* tabModelNewIndex= */ 0);
 
         verify(mObserver, never()).onItemsMoved(any(), any());
         assertItems(
@@ -1491,7 +1472,7 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
         mTab1.setTabGroupId(null);
         mTab1.setIsPinned(true);
         moveTab(mTab1, /* newIndex= */ 0);
-        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TabGroupId.fromRawToken(TAB_GROUP_ID));
+        mTabGroupObserver.didMoveTabOutOfGroup(mTab1, TAB_GROUP_ID);
         removeTabGroup(TAB_GROUP_ID, DidRemoveTabGroupReason.PIN);
         mTabModelObserver.didChangePinState(mTab1);
 
@@ -1624,6 +1605,67 @@ public class GroupedTabListDataProviderUnitTest extends TabListDataProviderTestB
                         /* supportsGroupExpansion= */ false);
         assertTrue(provider.supportsReorder());
         provider.destroy();
+    }
+
+    @Test
+    public void testForegroundTabs_InitialUpdateAndDelayedInitWithoutRestoreCallback() {
+        when(mTabModel.isTabStateInitialized()).thenReturn(false);
+        setUpProviderWithTabs(/* supportsGroupExpansion= */ true, mTab1, mTab2, mTab3);
+
+        // Updates while uninitialized are ignored, while the observer stays attached for models
+        // (such as IncognitoTabModelImpl) that finish initializing without restoreCompleted().
+        setForegroundTabs(mTabModel, mTab1, mTab2);
+        verifyNoInteractions(mObserver);
+
+        when(mTabModel.isTabStateInitialized()).thenReturn(true);
+        mProvider.requestDataReset();
+        assertResetWithItems(foreground(TAB1_ID), foreground(TAB2_ID), item(TAB3_ID));
+        clearInvocations(mObserver);
+
+        setForegroundTabs(mTabModel, mTab3);
+        verify(mObserver).onItemUpdated(item(TAB1_ID), PayloadType.FOREGROUND);
+        verify(mObserver).onItemUpdated(item(TAB2_ID), PayloadType.FOREGROUND);
+        verify(mObserver).onItemUpdated(foreground(TAB3_ID), PayloadType.FOREGROUND);
+        verifyNoMoreInteractions(mObserver);
+    }
+
+    @Test
+    public void testSplitTabAddedAndRemoved_EmitsOnlyForVisibleItems() {
+        groupTabs(TAB_GROUP_ID, mTab3, mTab4);
+        mCollapsed.put(TAB_GROUP_ID, true);
+        setUpProviderWithTabs(/* supportsGroupExpansion= */ true, mTab1, mTab2, mTab3, mTab4);
+
+        mTabModelObserver.onSplitTabAdded(SPLIT_TAB_ID, List.of(mTab1, mTab3), SPLIT_VISUAL_DATA);
+        verify(mObserver).onItemUpdated(item(TAB1_ID), PayloadType.SPLIT_STATE);
+        verifyNoMoreInteractions(mObserver);
+        clearInvocations(mObserver);
+
+        mTabModelObserver.onSplitTabRemoved(SPLIT_TAB_ID, List.of(mTab1, mTab2));
+        verify(mObserver).onItemUpdated(item(TAB1_ID), PayloadType.SPLIT_STATE);
+        verify(mObserver).onItemUpdated(item(TAB2_ID), PayloadType.SPLIT_STATE);
+        verifyNoMoreInteractions(mObserver);
+    }
+
+    @Test
+    public void testSplitTabContentsChanged_EmitsOnceForNewAndRemovedVisibleItems() {
+        groupTabs(TAB_GROUP_ID, mTab3, mTab4);
+        mCollapsed.put(TAB_GROUP_ID, true);
+        setUpProviderWithTabs(/* supportsGroupExpansion= */ true, mTab1, mTab2, mTab3, mTab4);
+
+        // Reversing panes notifies each visible tab once without duplicating shared tabs.
+        mTabModelObserver.onSplitTabContentsChanged(
+                SPLIT_TAB_ID, List.of(mTab1, mTab2), List.of(mTab2, mTab1));
+        verify(mObserver).onItemUpdated(item(TAB1_ID), PayloadType.SPLIT_STATE);
+        verify(mObserver).onItemUpdated(item(TAB2_ID), PayloadType.SPLIT_STATE);
+        verifyNoMoreInteractions(mObserver);
+        clearInvocations(mObserver);
+
+        // Replacing a pane notifies both the kept and removed visible tabs, skipping hidden tabs.
+        mTabModelObserver.onSplitTabContentsChanged(
+                SPLIT_TAB_ID, List.of(mTab1, mTab2), List.of(mTab1, mTab3));
+        verify(mObserver).onItemUpdated(item(TAB1_ID), PayloadType.SPLIT_STATE);
+        verify(mObserver).onItemUpdated(item(TAB2_ID), PayloadType.SPLIT_STATE);
+        verifyNoMoreInteractions(mObserver);
     }
 
     // ============================================================================================

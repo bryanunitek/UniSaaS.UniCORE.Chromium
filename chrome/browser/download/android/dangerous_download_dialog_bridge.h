@@ -7,10 +7,10 @@
 
 #include <vector>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
+#include "base/scoped_multi_source_observation.h"
 #include "components/download/public/common/download_item.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace ui {
 class WindowAndroid;
@@ -53,7 +53,11 @@ class DangerousDownloadDialogBridge : public download::DownloadItem::Observer {
   std::vector<raw_ptr<download::DownloadItem>> download_items_;
 
   // The corresponding java object.
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
+
+  base::ScopedMultiSourceObservation<download::DownloadItem,
+                                     download::DownloadItem::Observer>
+      download_observations_{this};
 };
 
 #endif  // CHROME_BROWSER_DOWNLOAD_ANDROID_DANGEROUS_DOWNLOAD_DIALOG_BRIDGE_H_

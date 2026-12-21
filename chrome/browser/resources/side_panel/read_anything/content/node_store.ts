@@ -5,10 +5,11 @@
 import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
 import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
 import type {AncestorNode, ReadAloudNode} from '../read_aloud/read_aloud_types.js';
-import {getWordCount, isDistilledByReadability, isTranslatePdfEnabled} from '../shared/common.js';
+import {isDistilledByReadability, isTranslatePdfEnabled} from '../shared/common.js';
 import type {MetricsBrowserProxy} from '../shared/metrics_browser_proxy.js';
 import {MetricsBrowserProxyImpl} from '../shared/metrics_browser_proxy.js';
 import {isRectMostlyVisible} from '../shared/rect_calculations.js';
+import {TextSegmenter} from '../shared/text_segmenter.js';
 
 import type {SelectionWithIds} from './read_anything_types.js';
 
@@ -95,12 +96,12 @@ export class NodeStore {
   private countWordsTimer_?: number;
   private wordsSeenLastSavedTime_: number = Date.now();
 
-  // Key: a DOM node that's already been read aloud
-  // Value: the index offset at which this node's text begins within its parent
-  // text. For reading aloud we sometimes split up nodes so the speech sounds
-  // more natural. When that text is then selected we need to pass the correct
-  // index down the pipeline, so we store that info here.
-  private textNodeToAncestor_: Map<Node, AncestorNode> = new Map();
+  // Key: a text node created when splitting a DOM node for read aloud
+  // highlighting.
+  // Value: the ancestor highlight container and the character offset where this
+  // text node begins within that ancestor's text. Used to map selections and
+  // line focus positions back to the ancestor node and offset.
+  private textNodeToAncestor_: WeakMap<Node, AncestorNode> = new WeakMap();
 
   // Key: a DOM node in the reading mode panel
   // Value: the character offset where this node's text begins within its
@@ -150,6 +151,7 @@ export class NodeStore {
   clearDomNodes() {
     this.domNodeToAxNodeIdMap_.clear();
     this.axNodeOffset_.clear();
+    this.textNodeToAncestor_ = new WeakMap();
     this.textsInOrder_ = [];
     this.textIdToOrder_.clear();
     this.blockIdToTextOrders_.clear();
@@ -239,7 +241,9 @@ export class NodeStore {
   private estimateWordCount_(texts: Set<Text>): number {
     return Array.from(texts).reduce((totalCount, currentNode) => {
       const text = currentNode.textContent?.trim();
-      return text ? totalCount + getWordCount(text) : totalCount;
+      return text ?
+          totalCount + TextSegmenter.getInstance().getWordCount(text) :
+          totalCount;
     }, 0);
   }
 
@@ -484,11 +488,7 @@ export class NodeStore {
   }
 
   getAncestor(node: Node): AncestorNode|undefined {
-    if (this.textNodeToAncestor_.has(node)) {
-      return this.textNodeToAncestor_.get(node);
-    }
-
-    return undefined;
+    return this.textNodeToAncestor_.get(node);
   }
 
   static getInstance(): NodeStore {

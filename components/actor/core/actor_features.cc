@@ -165,8 +165,6 @@ const base::FeatureParam<int> kActorGetPointerToolMaxResults{
     &kActorGetPointerTool, "max_results", 1};
 const base::FeatureParam<base::TimeDelta> kActorGetPointerToolCaptureTimeout{
     &kActorGetPointerTool, "capture_timeout", base::Seconds(3)};
-const base::FeatureParam<bool> kActorGetPointerToolSpeechCapture{
-    &kActorGetPointerTool, "speech_capture", false};
 const base::FeatureParam<base::TimeDelta> kActorGetPointerToolSpeechLag{
     &kActorGetPointerTool, "speech_lag", base::Milliseconds(400)};
 const base::FeatureParam<int> kActorGetPointerToolMaxSnapshots{
@@ -216,11 +214,13 @@ BASE_FEATURE(kActorScriptToolTransientUserActivation,
 BASE_FEATURE(kActorScriptToolIdValidation, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kActorExecuteJsTool, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kActorExecuteJsForEnterprise, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kActorInterceptJavaScriptDialogs,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kActorExecuteJsIsolatedWorldCsp,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kActorExecuteJsIsolatedWorldCsp, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kActorExecuteJsIsolatedWorldTrustedTypes,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kActorRecordInvocationSourceCompletionMetrics,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -321,5 +321,8 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    base::Milliseconds(60));
 
 BASE_FEATURE(kActorTaskViewerDebugUI, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kActorTransportCredentialSelectionYield,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace actor

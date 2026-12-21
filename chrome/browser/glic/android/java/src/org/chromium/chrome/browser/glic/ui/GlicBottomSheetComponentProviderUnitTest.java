@@ -31,9 +31,11 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.ContextUtils;
+import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.glic.GlicEnabling;
 import org.chromium.chrome.browser.glic.GlicEnablingJni;
@@ -51,7 +53,8 @@ public class GlicBottomSheetComponentProviderUnitTest {
     private static final long CROSSFADE_ADVANCE_MS =
             GlicBottomSheetFreTransitionController.CROSSFADE_DURATION_MS + 50;
 
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private Profile mProfile;
     @Mock private GlicBottomSheetComponentProvider.Natives mNativesMock;
@@ -141,7 +144,16 @@ public class GlicBottomSheetComponentProviderUnitTest {
 
         View contentView = createFakeContentView();
         TabBottomSheetContent content =
-                provider.createContent(contentView, 0.5f, 1.0f, 0, 0, 12345, () -> {});
+                provider.createContent(
+                        contentView,
+                        0.5f,
+                        1.0f,
+                        0,
+                        0,
+                        12345,
+                        () -> {},
+                        ObservableSuppliers.alwaysFalse(),
+                        () -> {});
         assertTrue(content instanceof GlicBottomSheetContent);
         GlicBottomSheetContent glicContent = (GlicBottomSheetContent) content;
 
@@ -171,7 +183,16 @@ public class GlicBottomSheetComponentProviderUnitTest {
 
         View contentView = createFakeContentView();
         TabBottomSheetContent content =
-                provider.createContent(contentView, 0.5f, 1.0f, 0, 0, 12345, () -> {});
+                provider.createContent(
+                        contentView,
+                        0.5f,
+                        1.0f,
+                        0,
+                        0,
+                        12345,
+                        () -> {},
+                        ObservableSuppliers.alwaysFalse(),
+                        () -> {});
         GlicBottomSheetContent glicContent = (GlicBottomSheetContent) content;
         assertTrue(glicContent.isNativeFreShowingForTesting());
 
@@ -203,12 +224,30 @@ public class GlicBottomSheetComponentProviderUnitTest {
         View contentView = createFakeContentView();
         GlicBottomSheetContent first =
                 (GlicBottomSheetContent)
-                        provider.createContent(contentView, 0.5f, 1.0f, 0, 0, 12345, () -> {});
+                        provider.createContent(
+                                contentView,
+                                0.5f,
+                                1.0f,
+                                0,
+                                0,
+                                12345,
+                                () -> {},
+                                ObservableSuppliers.alwaysFalse(),
+                                () -> {});
         assertTrue(first.isNativeFreShowingForTesting());
 
         GlicBottomSheetContent second =
                 (GlicBottomSheetContent)
-                        provider.createContent(contentView, 0.5f, 1.0f, 0, 0, 12345, () -> {});
+                        provider.createContent(
+                                contentView,
+                                0.5f,
+                                1.0f,
+                                0,
+                                0,
+                                12345,
+                                () -> {},
+                                ObservableSuppliers.alwaysFalse(),
+                                () -> {});
         assertFalse(first.isNativeFreShowingForTesting());
         assertTrue(second.isNativeFreShowingForTesting());
 

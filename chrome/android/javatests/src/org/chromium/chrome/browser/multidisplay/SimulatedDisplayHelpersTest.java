@@ -103,7 +103,7 @@ public class SimulatedDisplayHelpersTest {
     public void testMoveToDisplayWithDifferentDensity() {
         Activity activity = startBlankActivityOnDefaultDisplay();
         int primaryDensity = primaryDensityDpi();
-        DisplaySpec spec = new DisplaySpec(1920, 1080, primaryDensity == 160 ? 240 : 160);
+        DisplaySpec spec = DisplaySpec.differentDensityFromPrimary();
         SimulatedDisplay display = mDisplays.addDisplay(spec);
         assertNotEquals(
                 "The target's density should differ from the primary's",
@@ -126,6 +126,21 @@ public class SimulatedDisplayHelpersTest {
                 densityOf(display));
 
         Activity moved = SimulatedDisplayTestUtils.moveToDisplay(activity, display.getDisplayId());
+
+        assertEquals(display.getDisplayId(), displayIdOf(moved));
+    }
+
+    @Test
+    @MediumTest
+    public void testStartMoveToDisplay() {
+        Activity activity = startBlankActivityOnDefaultDisplay();
+        int taskId = ThreadUtils.runOnUiThreadBlocking(activity::getTaskId);
+        SimulatedDisplay display = mDisplays.addDisplay(DisplaySpec.sameAsPrimary());
+
+        // Returns without waiting, so wait for the move here.
+        SimulatedDisplayTestUtils.startMoveToDisplay(activity, display.getDisplayId());
+        Activity moved =
+                SimulatedDisplayTestUtils.waitForTaskOnDisplay(taskId, display.getDisplayId());
 
         assertEquals(display.getDisplayId(), displayIdOf(moved));
     }

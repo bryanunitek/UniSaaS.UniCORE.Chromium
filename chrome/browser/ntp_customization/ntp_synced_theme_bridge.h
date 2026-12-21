@@ -5,9 +5,10 @@
 #ifndef CHROME_BROWSER_NTP_CUSTOMIZATION_NTP_SYNCED_THEME_BRIDGE_H_
 #define CHROME_BROWSER_NTP_CUSTOMIZATION_NTP_SYNCED_THEME_BRIDGE_H_
 
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class Profile;
+struct AndroidCustomThemeColors;
 
 // The C++ counterpart to NtpSyncedThemeBridge.java. It reports synced theme
 // changes from NtpAndroidCustomBackgroundService to its Java peer, which it
@@ -30,13 +31,17 @@ class NtpSyncedThemeBridge {
   virtual ~NtpSyncedThemeBridge();
 
   // Returns the Java peer owned by this bridge.
-  const base::android::ScopedJavaGlobalRef<jobject>& java_object() const {
+  const jni_zero::ScopedJavaGlobalRef<jobject>& java_object() const {
     return j_java_obj_;
   }
 
   // Called when a Chrome color is synced from Chrome Sync, or replayed from
   // preferences.
   virtual void OnChromeColorSynced(int color_id, bool daily_refresh_enabled);
+
+  // Called when a custom color is synced from Chrome Sync, or replayed from
+  // preferences. `colors` are the colors generated from it.
+  virtual void OnCustomColorSynced(const AndroidCustomThemeColors& colors);
 
   // Called when the default theme is restored from Chrome Sync.
   virtual void OnDefaultThemeSynced();
@@ -54,7 +59,7 @@ class NtpSyncedThemeBridge {
   NtpSyncedThemeBridge();
 
  private:
-  base::android::ScopedJavaGlobalRef<jobject> j_java_obj_;
+  jni_zero::ScopedJavaGlobalRef<jobject> j_java_obj_;
 };
 
 #endif  // CHROME_BROWSER_NTP_CUSTOMIZATION_NTP_SYNCED_THEME_BRIDGE_H_

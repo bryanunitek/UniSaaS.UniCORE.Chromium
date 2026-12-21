@@ -5,21 +5,24 @@
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
+#include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_group_data.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/tabs/fake_base_tab_strip_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
-#include "chrome/browser/ui/views/tabs/shared/tab_strip_observer.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
@@ -36,12 +39,15 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/accessibility/platform/assistive_tech.h"
 #include "ui/accessibility/platform/ax_platform.h"
+#include "ui/base/models/image_model.h"
 #include "ui/base/pointer/touch_ui_controller.h"
+#include "ui/color/color_provider.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/skia_conversions.h"
+#include "ui/gfx/image/image_unittest_util.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/test/ax_event_counter.h"
@@ -66,38 +72,6 @@ constexpr TabStripUnittestParams kTabStripUnittestParams[] = {
     {true},
 };
 }  // namespace
-
-class TestTabStripObserver : public TabStripObserver {
- public:
-  explicit TestTabStripObserver(TabStrip* tab_strip) : tab_strip_(tab_strip) {
-    tab_strip_->SetTabStripObserver(this);
-  }
-  TestTabStripObserver(const TestTabStripObserver&) = delete;
-  TestTabStripObserver& operator=(const TestTabStripObserver&) = delete;
-  ~TestTabStripObserver() override { tab_strip_->SetTabStripObserver(nullptr); }
-
-  int last_tab_added() const { return last_tab_added_; }
-  int last_tab_removed() const { return last_tab_removed_; }
-  int last_tab_moved_from() const { return last_tab_moved_from_; }
-  int last_tab_moved_to() const { return last_tab_moved_to_; }
-
- private:
-  // TabStripObserver overrides.
-  void OnTabAdded(int index) override { last_tab_added_ = index; }
-
-  void OnTabMoved(int from_index, int to_index) override {
-    last_tab_moved_from_ = from_index;
-    last_tab_moved_to_ = to_index;
-  }
-
-  void OnTabRemoved(int index) override { last_tab_removed_ = index; }
-
-  raw_ptr<TabStrip> tab_strip_;
-  int last_tab_added_ = -1;
-  int last_tab_removed_ = -1;
-  int last_tab_moved_from_ = -1;
-  int last_tab_moved_to_ = -1;
-};
 
 // TabStripTestBase contains no test cases.
 class TabStripTestBase : public ChromeViewsTestBase {
@@ -207,6 +181,46 @@ class TabStripTestBase : public ChromeViewsTestBase {
       result.push_back(group_view_pair.second.get());
     }
     return result;
+  }
+
+  void AppendTabs(int count, int pinned_count = 0) {
+    CHECK_EQ(tab_strip_->GetTabCount(), 0);
+    CHECK_GE(pinned_count, 0);
+    CHECK_LE(pinned_count, count);
+    for (int i = 0; i < count; ++i) {
+      controller_->AddTab(
+          i, i == 0 ? TabActive::kActive : TabActive::kInactive,
+          i < pinned_count ? TabPinned::kPinned : TabPinned::kUnpinned);
+    }
+  }
+
+  tab_groups::TabGroupId AddTabToNewGroup(int tab_index) {
+    tab_groups::TabGroupId group = tab_groups::TabGroupId::GenerateNew();
+    controller_->MoveTabIntoGroup(tab_index, group);
+    return group;
+  }
+
+  void AddTabToExistingGroup(int tab_index, tab_groups::TabGroupId group) {
+    controller_->MoveTabIntoGroup(tab_index, group);
+  }
+
+  std::vector<Tab*> GetTabs() const {
+    std::vector<Tab*> tabs;
+    tabs.reserve(tab_strip_->GetTabCount());
+    for (int i = 0; i < tab_strip_->GetTabCount(); ++i) {
+      tabs.push_back(tab_strip_->tab_at(i));
+    }
+    return tabs;
+  }
+
+  std::vector<Tab*> GetTabsInOrder(const std::vector<int>& order) const {
+    CHECK_EQ(order.size(), static_cast<size_t>(tab_strip_->GetTabCount()));
+    std::vector<Tab*> tabs;
+    tabs.reserve(order.size());
+    for (int index : order) {
+      tabs.push_back(tab_strip_->tab_at(index));
+    }
+    return tabs;
   }
 
   // Owned by TabStrip.
@@ -341,37 +355,29 @@ TEST_P(TabStripTest, tab_count) {
 }
 
 TEST_P(TabStripTest, AddTabAt) {
-  TestTabStripObserver observer(tab_strip_);
   controller_->AddTab(0, TabActive::kInactive);
   ASSERT_EQ(1, tab_strip_->GetTabCount());
-  EXPECT_EQ(0, observer.last_tab_added());
   Tab* tab = tab_strip_->tab_at(0);
   EXPECT_FALSE(tab == nullptr);
 }
 
 TEST_P(TabStripTest, MoveTab) {
-  TestTabStripObserver observer(tab_strip_);
   controller_->AddTab(0, TabActive::kInactive);
   controller_->AddTab(1, TabActive::kInactive);
   controller_->AddTab(2, TabActive::kInactive);
   ASSERT_EQ(3, tab_strip_->GetTabCount());
-  EXPECT_EQ(2, observer.last_tab_added());
   Tab* tab = tab_strip_->tab_at(0);
   controller_->MoveTab(0, 1);
-  EXPECT_EQ(0, observer.last_tab_moved_from());
-  EXPECT_EQ(1, observer.last_tab_moved_to());
   EXPECT_EQ(tab, tab_strip_->tab_at(1));
 }
 
 // Verifies child views are deleted after an animation completes.
 TEST_P(TabStripTest, RemoveTab) {
-  TestTabStripObserver observer(tab_strip_);
   controller_->AddTab(0, TabActive::kInactive);
   controller_->AddTab(1, TabActive::kInactive);
   const size_t num_children = NumTabSlotViews();
   EXPECT_EQ(2, tab_strip_->GetTabCount());
   controller_->RemoveTab(0);
-  EXPECT_EQ(0, observer.last_tab_removed());
   // When removing a tab the tabcount should immediately decrement.
   EXPECT_EQ(1, tab_strip_->GetTabCount());
   // But the number of views should remain the same (it's animatining closed).
@@ -384,7 +390,7 @@ TEST_P(TabStripTest, RemoveTab) {
   // Remove the last tab to make sure things are cleaned up correctly when
   // the TabStrip is destroyed and an animation is ongoing.
   controller_->RemoveTab(0);
-  EXPECT_EQ(0, observer.last_tab_removed());
+  EXPECT_EQ(0, tab_strip_->GetTabCount());
 }
 
 // Tests that the tab close buttons of non-active tabs are hidden when
@@ -847,6 +853,425 @@ TEST_P(TabStripTest, TabIconActiveState) {
   controller_->SelectTab(0, dummy_event_);
   ASSERT_EQ(2, tab_strip_->GetTabCount());
   EXPECT_TRUE(tab0->GetTabIconForTesting()->GetActiveStateForTesting());
+}
+
+TEST_P(TabStripTest, AgentGroupUsesAgentColorAcrossTabStrip) {
+  controller_->AddTab(0, TabActive::kActive);
+  const tab_groups::TabGroupId group = tab_groups::TabGroupId::GenerateNew();
+  controller_->MoveTabIntoGroup(0, group);
+  CompleteAnimationAndLayout();
+
+  Tab* const tab = tab_strip_->tab_at(0);
+  TabGroupHeader* const header = tab_strip_->group_header(group);
+  TabGroupViews* const group_views =
+      tab_strip_->tab_container_for_testing()->GetGroupViews(group);
+  ASSERT_TRUE(header);
+  ASSERT_TRUE(group_views);
+
+  const ui::ColorProvider* cp = tab_strip_->GetColorProvider();
+  ASSERT_TRUE(cp);
+  const SkColor agent_color =
+      cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart);
+  const SkColor default_color = tab_strip_->GetPaintedGroupColorForGroup(group);
+  ASSERT_NE(agent_color, default_color);
+
+  // Apply an agent icon on an untitled group (where header width may not grow
+  // if the chip already fits, or grows from the untitled dot).
+  tabs::TabGroupData agent_data;
+  agent_data.agent_icon =
+      ui::ImageModel::FromImage(gfx::test::CreateImage(16, 16));
+  header->ApplyTabGroupDataForTesting(agent_data);
+
+  EXPECT_EQ(agent_color, tab_strip_->GetPaintedGroupColorForGroup(group));
+  EXPECT_EQ(agent_color, tab->GetGroupColor());
+  EXPECT_EQ(agent_color, group_views->GetGroupColor());
+
+  // Clearing the agent icon restores the group's regular painted color.
+  agent_data.agent_icon = ui::ImageModel();
+  header->ApplyTabGroupDataForTesting(agent_data);
+
+  EXPECT_EQ(default_color, tab_strip_->GetPaintedGroupColorForGroup(group));
+  EXPECT_EQ(default_color, tab->GetGroupColor());
+  EXPECT_EQ(default_color, group_views->GetGroupColor());
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_Success) {
+  AppendTabs(3);
+
+  const auto expected = GetTabsInOrder({1, 0, 2});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(1));
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_AddsToGroup) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(2));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(2)->group(), group);
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_PastCollapsedGroup_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto expected = GetTabsInOrder({2, 0, 1});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(2));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group));
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), std::nullopt);
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), group);
+  EXPECT_EQ(tab_strip_->tab_at(2)->group(), group);
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_BetweenTwoCollapsedGroups_Success) {
+  AppendTabs(5);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group1);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group1));
+  tab_strip_->ToggleTabGroupCollapsedState(group1);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(2);
+  AddTabToExistingGroup(3, group2);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group2));
+  tab_strip_->ToggleTabGroupCollapsedState(group2);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+
+  const auto expected = GetTabsInOrder({0, 1, 4, 2, 3});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(4));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), group1);
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), group1);
+  EXPECT_EQ(tab_strip_->tab_at(2)->group(), std::nullopt);
+  EXPECT_EQ(tab_strip_->tab_at(3)->group(), group2);
+  EXPECT_EQ(tab_strip_->tab_at(4)->group(), group2);
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_RemovesFromGroup) {
+  AppendTabs(3);
+  AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(1));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), std::nullopt);
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_ShiftsBetweenGroups) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(1));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), std::nullopt);
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(1));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), group);
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(0));
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftTabPrevious_Failure_Pinned) {
+  AppendTabs(3, /*pinned_count=*/1);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftTabPrevious(tab_strip_->tab_at(1));
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftTabNext_Success) {
+  AppendTabs(3);
+
+  const auto expected = GetTabsInOrder({1, 0, 2});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftTabNext_AddsToGroup) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), group);
+}
+
+TEST_P(TabStripTest, ShiftTabNext_PastCollapsedGroup_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto expected = GetTabsInOrder({1, 2, 0});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group));
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), group);
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), group);
+  EXPECT_EQ(tab_strip_->tab_at(2)->group(), std::nullopt);
+}
+
+TEST_P(TabStripTest, ShiftTabNext_BetweenTwoCollapsedGroups_Success) {
+  AppendTabs(5);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group1);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group1));
+  tab_strip_->ToggleTabGroupCollapsedState(group1);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(3);
+  AddTabToExistingGroup(4, group2);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group2));
+  tab_strip_->ToggleTabGroupCollapsedState(group2);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+
+  const auto expected = GetTabsInOrder({1, 2, 0, 3, 4});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+  EXPECT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), group1);
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), group1);
+  EXPECT_EQ(tab_strip_->tab_at(2)->group(), std::nullopt);
+  EXPECT_EQ(tab_strip_->tab_at(3)->group(), group2);
+  EXPECT_EQ(tab_strip_->tab_at(4)->group(), group2);
+}
+
+TEST_P(TabStripTest, ShiftTabNext_RemovesFromGroup) {
+  AppendTabs(3);
+  AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(1));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(1)->group(), std::nullopt);
+}
+
+TEST_P(TabStripTest, ShiftTabNext_ShiftsBetweenGroups) {
+  AppendTabs(3);
+  AddTabToNewGroup(0);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+
+  const auto expected = GetTabsInOrder({0, 1, 2});
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), std::nullopt);
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(expected, GetTabs());
+  EXPECT_EQ(tab_strip_->tab_at(0)->group(), group);
+}
+
+TEST_P(TabStripTest, ShiftTabNext_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(2));
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftTabNext_Failure_Pinned) {
+  AppendTabs(3, /*pinned_count=*/1);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftTabNext(tab_strip_->tab_at(0));
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupLeft_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+
+  const auto expected = GetTabsInOrder({1, 2, 0});
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupLeft_OtherGroup) {
+  AppendTabs(4);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(2);
+  AddTabToExistingGroup(3, group1);
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group2);
+
+  const auto expected = GetTabsInOrder({2, 3, 0, 1});
+  tab_strip_->ShiftGroupLeft(group1);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupLeft_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupLeft_Failure_Pinned) {
+  AppendTabs(3, /*pinned_count=*/1);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupRight_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group);
+
+  const auto expected = GetTabsInOrder({2, 0, 1});
+  tab_strip_->ShiftGroupRight(group);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupRight_OtherGroup) {
+  AppendTabs(4);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group1);
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(2);
+  AddTabToExistingGroup(3, group2);
+
+  const auto expected = GetTabsInOrder({2, 3, 0, 1});
+  tab_strip_->ShiftGroupRight(group1);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftGroupRight_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupRight(group);
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupLeft_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto expected = GetTabsInOrder({1, 2, 0});
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupLeft_OtherCollapsedGroup) {
+  AppendTabs(5);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(2);
+  AddTabToExistingGroup(3, group1);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group1));
+  tab_strip_->ToggleTabGroupCollapsedState(group1);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group2);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group2));
+  tab_strip_->ToggleTabGroupCollapsedState(group2);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+
+  const auto expected = GetTabsInOrder({2, 3, 0, 1, 4});
+  tab_strip_->ShiftGroupLeft(group1);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupLeft_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupLeft_Failure_Pinned) {
+  AppendTabs(3, /*pinned_count=*/1);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupLeft(group);
+  EXPECT_EQ(tabs, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupRight_Success) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto expected = GetTabsInOrder({2, 0, 1});
+  tab_strip_->ShiftGroupRight(group);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupRight_OtherCollapsedGroup) {
+  AppendTabs(5);
+  const tab_groups::TabGroupId group1 = AddTabToNewGroup(0);
+  AddTabToExistingGroup(1, group1);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group1));
+  tab_strip_->ToggleTabGroupCollapsedState(group1);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group1));
+
+  const tab_groups::TabGroupId group2 = AddTabToNewGroup(2);
+  AddTabToExistingGroup(3, group2);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group2));
+  tab_strip_->ToggleTabGroupCollapsedState(group2);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group2));
+
+  const auto expected = GetTabsInOrder({2, 3, 0, 1, 4});
+  tab_strip_->ShiftGroupRight(group1);
+  EXPECT_EQ(expected, GetTabs());
+}
+
+TEST_P(TabStripTest, ShiftCollapsedGroupRight_Failure_EdgeOfTabstrip) {
+  AppendTabs(3);
+  const tab_groups::TabGroupId group = AddTabToNewGroup(1);
+  AddTabToExistingGroup(2, group);
+  ASSERT_FALSE(tab_strip_->IsGroupCollapsed(group));
+  tab_strip_->ToggleTabGroupCollapsedState(group);
+  ASSERT_TRUE(tab_strip_->IsGroupCollapsed(group));
+
+  const auto tabs = GetTabs();
+  tab_strip_->ShiftGroupRight(group);
+  EXPECT_EQ(tabs, GetTabs());
 }
 
 INSTANTIATE_TEST_SUITE_P(All,

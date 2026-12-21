@@ -299,6 +299,7 @@ source_set("filters") {
       "mac/audio_toolbox_audio_encoder.h",
     ]
     deps += [ "//media/base/mac" ]
+    public_deps = [ "//media/formats:usac_parser" ]
   }
   if (is_win && enable_platform_dts_audio) {
     sources += [
@@ -422,6 +423,7 @@ source_set("unit_tests") {
     "//media:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//third_party/fuzztest",
     "//ui/gfx:test_support",
   ]
 
@@ -478,12 +480,34 @@ source_set("unit_tests") {
     sources += [ "dav2d_video_decoder_unittest.cc" ]
   }
 
+  if (is_mac) {
+    sources += [ "mac/audio_toolbox_audio_decoder_unittest.cc" ]
+  }
+
+  # Drives both libvpx and dav1d.
+  if (media_use_libvpx && enable_dav1d_decoder) {
+    sources += [ "software_video_decoder_fuzztest.cc" ]
+  }
+
   if (is_win || use_vaapi) {
     sources += [ "h26x_annex_b_bitstream_builder_unittest.cc" ]
   }
 
+  if (is_win && proprietary_codecs) {
+    sources += [ "win/media_foundation_audio_decoder_unittest.cc" ]
+    deps += [ "//media" ]
+    libs = [
+      "mfplat.lib",
+      "mfuuid.lib",
+    ]
+  }
+
   if (proprietary_codecs) {
     sources += [ "h264_to_annex_b_bitstream_converter_unittest.cc" ]
+
+    if (is_mac) {
+      sources += [ "mac/audio_toolbox_audio_encoder_unittest.cc" ]
+    }
 
     if (enable_platform_hevc) {
       sources += [ "h265_to_annex_b_bitstream_converter_unittest.cc" ]

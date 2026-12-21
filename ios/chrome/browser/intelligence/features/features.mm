@@ -5,10 +5,8 @@
 #import "ios/chrome/browser/intelligence/features/features.h"
 
 #import <algorithm>
-#import <array>
 #import <optional>
 #import <string>
-#import <string_view>
 
 #import "base/check.h"
 #import "base/containers/fixed_flat_set.h"
@@ -20,6 +18,7 @@
 #import "base/strings/string_util.h"
 #import "base/time/time.h"
 #import "components/application_locale_storage/application_locale_storage.h"
+#import "components/browser_actuator/public/features.h"
 #import "components/feature_engagement/public/feature_constants.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
 #import "components/page_content_annotations/core/page_content_annotations_features.h"
@@ -39,40 +38,206 @@ bool IsEnhancedCalendarEnabled() {
   return base::FeatureList::IsEnabled(kEnhancedCalendar);
 }
 
-// Launched for kDefaultEnabledCountries and kDefaultEnabledLocales, but
-// remains disabled by default for other locales and countries.
-BASE_FEATURE(kPageActionMenu, base::FEATURE_DISABLED_BY_DEFAULT);
+// Launched for Expansion V4 countries and `kDefaultEnabledLocales` /
+// `kDefaultEnabledLocalesiOSOnly`, and disabled by default for other locales
+// and countries.
+BASE_FEATURE_WITH_COUNTRY_RESTRICTIONS(kPageActionMenu,
+                                       base::FEATURE_ENABLED_FOR_COUNTRIES,
+                                       // Phase 1
+                                       "us",
+                                       "ca",
+                                       "nz",
+                                       "in",
+
+                                       // Phase 2
+                                       "as",
+                                       "au",
+                                       "bd",
+                                       "bn",
+                                       "bt",
+                                       "cc",
+                                       "ck",
+                                       "cx",
+                                       "fj",
+                                       "fm",
+                                       "gu",
+                                       "hk",
+                                       "hm",
+                                       "id",
+                                       "kh",
+                                       "ki",
+                                       "kr",
+                                       "la",
+                                       "lk",
+                                       "mh",
+                                       "mm",
+                                       "mn",
+                                       "mo",
+                                       "mp",
+                                       "mv",
+                                       "my",
+                                       "nc",
+                                       "nf",
+                                       "np",
+                                       "nr",
+                                       "nu",
+                                       "pf",
+                                       "pg",
+                                       "ph",
+                                       "pk",
+                                       "pn",
+                                       "pw",
+                                       "sb",
+                                       "sg",
+                                       "th",
+                                       "tk",
+                                       "tl",
+                                       "to",
+                                       "tv",
+                                       "tw",
+                                       "vn",
+                                       "vu",
+                                       "wf",
+                                       "ws",
+
+                                       // Phase 3
+                                       "ag",
+                                       "ar",
+                                       "bb",
+                                       "bo",
+                                       "br",
+                                       "bs",
+                                       "bz",
+                                       "cl",
+                                       "co",
+                                       "cr",
+                                       "dm",
+                                       "do",
+                                       "ec",
+                                       "gd",
+                                       "gt",
+                                       "gy",
+                                       "hn",
+                                       "ht",
+                                       "jm",
+                                       "kn",
+                                       "lc",
+                                       "mx",
+                                       "ni",
+                                       "pa",
+                                       "pe",
+                                       "py",
+                                       "sr",
+                                       "sv",
+                                       "tt",
+                                       "uy",
+                                       "vc",
+                                       "ve",
+                                       "ae",
+                                       "am",
+                                       "ao",
+                                       "aq",
+                                       "az",
+                                       "ba",
+                                       "bf",
+                                       "bh",
+                                       "bi",
+                                       "bj",
+                                       "bw",
+                                       "cd",
+                                       "cf",
+                                       "cg",
+                                       "ci",
+                                       "cm",
+                                       "cv",
+                                       "dj",
+                                       "dz",
+                                       "eg",
+                                       "eh",
+                                       "er",
+                                       "et",
+                                       "ga",
+                                       "ge",
+                                       "gh",
+                                       "gm",
+                                       "gn",
+                                       "gq",
+                                       "gw",
+                                       "il",
+                                       "iq",
+                                       "jo",
+                                       "ke",
+                                       "kg",
+                                       "km",
+                                       "kw",
+                                       "kz",
+                                       "lb",
+                                       "lr",
+                                       "ls",
+                                       "ly",
+                                       "ma",
+                                       "md",
+                                       "me",
+                                       "mg",
+                                       "mk",
+                                       "ml",
+                                       "mr",
+                                       "mu",
+                                       "mw",
+                                       "mz",
+                                       "na",
+                                       "ne",
+                                       "ng",
+                                       "om",
+                                       "pr",
+                                       "ps",
+                                       "qa",
+                                       "rs",
+                                       "rw",
+                                       "sa",
+                                       "sc",
+                                       "sd",
+                                       "sl",
+                                       "sn",
+                                       "so",
+                                       "ss",
+                                       "st",
+                                       "sz",
+                                       "td",
+                                       "tg",
+                                       "tj",
+                                       "tm",
+                                       "tn",
+                                       "tz",
+                                       "ua",
+                                       "ug",
+                                       "um",
+                                       "uz",
+                                       "vi",
+                                       "xk",
+                                       "ye",
+                                       "za",
+                                       "zm",
+                                       "zw",
+
+                                       // Phase 4
+                                       "ai",
+                                       "bm",
+                                       "fk",
+                                       "gb",
+                                       "gg",
+                                       "gi",
+                                       "gs",
+                                       "im",
+                                       "io",
+                                       "je",
+                                       "ky",
+                                       "ms",
+                                       "sh",
+                                       "tc",
+                                       "vg");
 
 BASE_FEATURE(kGeminiKillSwitch, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Default enabled countries for PageActionMenu in Gemini for Chrome
-// Expansion V4.
-constexpr std::array<std::string_view, 186> kDefaultEnabledCountries = {
-    // Phase 1
-    "us", "ca", "nz", "in",
-
-    // Phase 2
-    "as", "au", "bd", "bn", "bt", "cc", "ck", "cx", "fj", "fm", "gu", "hk",
-    "hm", "id", "kh", "ki", "kr", "la", "lk", "mh", "mm", "mn", "mo", "mp",
-    "mv", "my", "nc", "nf", "np", "nr", "nu", "pf", "pg", "ph", "pk", "pn",
-    "pw", "sb", "sg", "th", "tk", "tl", "to", "tv", "tw", "vn", "vu", "wf",
-    "ws",
-
-    // Phase 3
-    "ag", "ar", "bb", "bo", "br", "bs", "bz", "cl", "co", "cr", "dm", "do",
-    "ec", "gd", "gt", "gy", "hn", "ht", "jm", "kn", "lc", "mx", "ni", "pa",
-    "pe", "py", "sr", "sv", "tt", "uy", "vc", "ve", "ae", "am", "ao", "aq",
-    "az", "ba", "bf", "bh", "bi", "bj", "bw", "cd", "cf", "cg", "ci", "cm",
-    "cv", "dj", "dz", "eg", "eh", "er", "et", "ga", "ge", "gh", "gm", "gn",
-    "gq", "gw", "il", "iq", "jo", "ke", "kg", "km", "kw", "kz", "lb", "lr",
-    "ls", "ly", "ma", "md", "me", "mg", "mk", "ml", "mr", "mu", "mw", "mz",
-    "na", "ne", "ng", "om", "pr", "ps", "qa", "rs", "rw", "sa", "sc", "sd",
-    "sl", "sn", "so", "ss", "st", "sz", "td", "tg", "tj", "tm", "tn", "tz",
-    "ua", "ug", "um", "uz", "vi", "xk", "ye", "za", "zm", "zw",
-
-    // Phase 4
-    "ai", "bm", "fk", "gb", "gg", "gi", "gs", "im", "io", "je", "ky", "ms",
-    "sh", "tc", "vg"};
 
 // Default enabled locales for PageActionMenu. Locales are
 // matching desktop in chrome/browser/glic/public/glic_enabling.cc.
@@ -144,35 +309,33 @@ const char kPageActionMenuDirectEntryPointParam[] =
     "PageActionMenuDirectEntryPoint";
 
 bool IsPageActionMenuEnabled() {
-  // Checks the killswtich, allowing to disable the feature for any user
+  // Checks the killswitch, allowing to disable the feature for any user
   // including those in launched locales.
   if (base::FeatureList::IsEnabled(kGeminiKillSwitch)) {
     return false;
   }
 
-  // Checks if enabled for country and locale.
-  variations::VariationsService* variations_service =
-      GetApplicationContext()->GetVariationsService();
-  std::string country =
-      variations_service
-          ? base::ToLowerASCII(variations_service->GetStoredPermanentCountry())
-          : "";
+  // Allows explicit Finch or chrome://flags overrides (enable or disable) to
+  // take precedence over the default country and locale gates.
+  if (std::optional<bool> overridden =
+          base::FeatureList::GetStateIfOverridden(kPageActionMenu);
+      overridden.has_value()) {
+    return *overridden;
+  }
 
+  // Checks if enabled for locale and startup-frozen variations country.
   ApplicationLocaleStorage* locale_storage =
       GetApplicationContext()->GetApplicationLocaleStorage();
-
-  bool is_launched_country =
-      std::ranges::contains(kDefaultEnabledCountries, country);
   bool is_launched_locale =
       locale_storage &&
       (kDefaultEnabledLocales.contains(locale_storage->GetTag()) ||
        kDefaultEnabledLocalesiOSOnly.contains(locale_storage->GetTag()));
-
-  if (is_launched_country && is_launched_locale) {
-    return true;
+  if (!is_launched_locale) {
+    return false;
   }
 
-  // Allows for the feature to be enabled through Finch or chrome://flags.
+  // Evaluates `FEATURE_ENABLED_FOR_COUNTRIES` against `FeatureList`'s
+  // startup-frozen variation country so the state cannot flip mid-session.
   return base::FeatureList::IsEnabled(kPageActionMenu);
 }
 
@@ -236,11 +399,6 @@ bool IsGeminiPreciseLocationEnabled() {
     return false;
   }
   return base::FeatureList::IsEnabled(kGeminiPreciseLocation);
-}
-
-BASE_FEATURE(kAIHubNewBadge, base::FEATURE_DISABLED_BY_DEFAULT);
-bool IsAIHubNewBadgeEnabled() {
-  return IsPageActionMenuEnabled();
 }
 
 bool ShouldDeleteGeminiConsentPref() {
@@ -375,16 +533,6 @@ bool IsZeroStateSuggestionsWCGDEnabled() {
 
 BASE_FEATURE(kZeroStateSuggestionsCentralization,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool IsZeroStateSuggestionsCentralizationEnabled() {
-  return base::FeatureList::IsEnabled(kZeroStateSuggestionsCentralization);
-}
-
-BASE_FEATURE(kPageContextExtractorRefactored, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsPageContextExtractorRefactoredEnabled() {
-  return base::FeatureList::IsEnabled(kPageContextExtractorRefactored);
-}
 
 BASE_FEATURE(kGeminiEligibilityAblation, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -664,6 +812,17 @@ BASE_FEATURE_PARAM(bool,
                    kActorSuppressDialogsPermissionsParam,
                    true);
 
+BASE_FEATURE_PARAM(bool,
+                   kActorSuppressDialogsPreExistingDialogsFeatureParam,
+                   &kActorSuppressDialogs,
+                   kActorSuppressDialogsPreExistingDialogsParam,
+                   true);
+BASE_FEATURE_PARAM(bool,
+                   kActorSuppressDialogsJsDialogsFeatureParam,
+                   &kActorSuppressDialogs,
+                   kActorSuppressDialogsJsDialogsParam,
+                   true);
+
 BASE_FEATURE(kActorOriginGating, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsActorOriginGatingEnabled() {
@@ -790,7 +949,7 @@ bool IsGeminiAureusForegroundQuotaRefreshEnabled() {
 
 BASE_FEATURE(kGeminiActor, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGeminiActorFRE, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeminiActorAllFormFactors, base::FEATURE_DISABLED_BY_DEFAULT);
 
 const char kGeminiActorBackgroundingParam[] = "backgrounding_enabled";
 
@@ -825,9 +984,13 @@ BASE_FEATURE_PARAM(base::TimeDelta,
                    base::Seconds(4));
 
 bool IsGeminiActorFormFactorSupported() {
-  // TODO(crbug.com/590877582): Support tablet and iPhone Duo form factors.
-  return ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET &&
-         !IsDuoDevice();
+  // TODO(crbug.com/590877582): Support tablet and iPhone Duo form factors by
+  // default.
+  if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET &&
+      !IsDuoDevice()) {
+    return true;
+  }
+  return base::FeatureList::IsEnabled(kGeminiActorAllFormFactors);
 }
 
 bool IsGeminiActorEnabled() {
@@ -841,11 +1004,6 @@ bool IsGeminiActorEnabled() {
   }
 
   return base::FeatureList::IsEnabled(kGeminiActor);
-}
-
-bool IsGeminiActorFREEnabled() {
-  return IsGeminiActorEnabled() &&
-         base::FeatureList::IsEnabled(kGeminiActorFRE);
 }
 
 bool IsGeminiActorBackgroundingEnabled() {
@@ -873,6 +1031,15 @@ base::TimeDelta GetGeminiActorBackgroundProgressHeartbeatInterval() {
 
 base::TimeDelta GetActorTabObservationPageContextTimeout() {
   return kActorTabObservationPageContextTimeout.Get();
+}
+
+BASE_FEATURE(kActorTabObservationIncludeCrossSiteFrames,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsActorTabObservationIncludeCrossSiteFramesEnabled() {
+  return base::FeatureList::IsEnabled(
+             kActorTabObservationIncludeCrossSiteFrames) &&
+         IsPageContextScreenshotIframeInfoForAllFramesEnabled();
 }
 
 BASE_FEATURE(kGeminiUnaryMigration, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -995,11 +1162,48 @@ bool IsActorServiceLoggingEnabled() {
   return base::FeatureList::IsEnabled(kActorServiceLogging);
 }
 
+BASE_FEATURE(kForceGeminiActorFRE, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool ShouldForceGeminiActorFRE() {
+  return base::FeatureList::IsEnabled(kForceGeminiActorFRE);
+}
+
 BASE_FEATURE(kIOSGeminiBottomSheetMigration, base::FEATURE_DISABLED_BY_DEFAULT);
+
+namespace {
+
+constexpr base::FeatureParam<GeminiBottomSheetInitialInputPlateFocus>::Option
+    kIOSGeminiBottomSheetInitialInputPlateFocusOptions[] = {
+        {GeminiBottomSheetInitialInputPlateFocus::kNever,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusNever},
+        {GeminiBottomSheetInitialInputPlateFocus::kAlways,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusAlways},
+        {GeminiBottomSheetInitialInputPlateFocus::kWithConversation,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusWithConversation},
+        {GeminiBottomSheetInitialInputPlateFocus::kZeroStateOnly,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusZeroStateOnly},
+};
+
+constexpr base::FeatureParam<GeminiBottomSheetInitialInputPlateFocus>
+    kIOSGeminiBottomSheetInitialInputPlateFocus{
+        &kIOSGeminiBottomSheetMigration,
+        kIOSGeminiBottomSheetMigrationInitialInputPlateFocusParam,
+        GeminiBottomSheetInitialInputPlateFocus::kNever,
+        &kIOSGeminiBottomSheetInitialInputPlateFocusOptions};
+
+}  // namespace
 
 bool IsIOSGeminiBottomSheetMigrationEnabled() {
   return IsAssistantContainerEnabled() &&
          base::FeatureList::IsEnabled(kIOSGeminiBottomSheetMigration);
+}
+
+GeminiBottomSheetInitialInputPlateFocus
+GetIOSGeminiBottomSheetInitialInputPlateFocus() {
+  if (!IsIOSGeminiBottomSheetMigrationEnabled()) {
+    return GeminiBottomSheetInitialInputPlateFocus::kNever;
+  }
+  return kIOSGeminiBottomSheetInitialInputPlateFocus.Get();
 }
 
 BASE_FEATURE(kGeminiQuizzes, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1076,6 +1280,21 @@ bool IsPageContextScreenshotPasswordRedactionEnabled() {
   return base::FeatureList::IsEnabled(kPageContextScreenshotPasswordRedaction);
 }
 
+BASE_FEATURE(kPageContextScreenshotIframeInfoForAllFrames,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsPageContextScreenshotIframeInfoForAllFramesEnabled() {
+  return base::FeatureList::IsEnabled(
+      kPageContextScreenshotIframeInfoForAllFrames);
+}
+
+BASE_FEATURE(kPageContextPreserveRenderedWhitespace,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsPageContextPreserveRenderedWhitespaceEnabled() {
+  return base::FeatureList::IsEnabled(kPageContextPreserveRenderedWhitespace);
+}
+
 BASE_FEATURE(kGeminiInsightsChipAblation, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsGeminiInsightsChipAblationEnabled() {
@@ -1106,4 +1325,25 @@ BASE_FEATURE(kGeminiActuationScreenshotEncryption,
 
 bool IsGeminiActuationScreenshotEncryptionEnabled() {
   return base::FeatureList::IsEnabled(kGeminiActuationScreenshotEncryption);
+}
+
+BASE_FEATURE(kIOSBrowserActuator, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsIOSBrowserActuatorEnabled() {
+  return base::FeatureList::IsEnabled(kIOSBrowserActuator) &&
+         base::FeatureList::IsEnabled(browser_actuator::kBrowserActuator);
+}
+
+BASE_FEATURE(kActorTabObservationScreenshotJpeg,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+bool IsActorTabObservationScreenshotJpegEnabled() {
+  return base::FeatureList::IsEnabled(kActorTabObservationScreenshotJpeg);
+}
+
+BASE_FEATURE(kGeminiHideContainerOnDismiss, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsGeminiHideContainerOnDismissEnabled() {
+  return IsIOSGeminiBottomSheetMigrationEnabled() &&
+         base::FeatureList::IsEnabled(kGeminiHideContainerOnDismiss);
 }

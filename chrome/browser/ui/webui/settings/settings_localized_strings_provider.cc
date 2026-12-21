@@ -390,6 +390,10 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
 
 void AddAiStrings(content::WebUIDataSource* html_source) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
+      {"aiFeaturesSectionTitle", IDS_SETTINGS_AI_FEATURES_SECTION_TITLE},
+      {"aiPageEditorialTitle", IDS_SETTINGS_AI_PAGE_EDITORIAL_TITLE},
+      {"aiPageEditorialDescription",
+       IDS_SETTINGS_AI_PAGE_EDITORIAL_DESCRIPTION},
       {"aiPageMainTitle", IDS_SETTINGS_AI_PAGE_MAIN_TITLE},
       {"aiPageMainSublabel1", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_1},
       {"aiPageMainSublabel2", IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_2_DESKTOP},
@@ -448,11 +452,30 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_LABEL},
       {"agentsAutoApprovePermissionsSublabel",
        IDS_SETTINGS_AGENTS_AUTO_APPROVE_PERMISSIONS_SUBLABEL},
+      {"agentsInstalledAgentsHeader",
+       IDS_SETTINGS_AGENTS_INSTALLED_AGENTS_HEADER},
+      {"agentsNoAgentsInstalled", IDS_SETTINGS_AGENTS_NO_AGENTS_INSTALLED},
+      {"agentsAlwaysAllowedOriginsHeader",
+       IDS_SETTINGS_AGENTS_ALWAYS_ALLOWED_ORIGINS_HEADER},
+      {"agentsAlwaysAllowedOriginsSublabel",
+       IDS_SETTINGS_AGENTS_ALWAYS_ALLOWED_ORIGINS_SUBLABEL},
+      {"agentsAlwaysAllowedOriginsEmpty",
+       IDS_SETTINGS_AGENTS_ALWAYS_ALLOWED_ORIGINS_EMPTY},
+      {"agentsAlwaysDisallowedOriginsHeader",
+       IDS_SETTINGS_AGENTS_ALWAYS_DISALLOWED_ORIGINS_HEADER},
+      {"agentsAlwaysDisallowedOriginsSublabel",
+       IDS_SETTINGS_AGENTS_ALWAYS_DISALLOWED_ORIGINS_SUBLABEL},
+      {"agentsAlwaysDisallowedOriginsEmpty",
+       IDS_SETTINGS_AGENTS_ALWAYS_DISALLOWED_ORIGINS_EMPTY},
+      {"agentsOriginInputPlaceholder",
+       IDS_SETTINGS_AGENTS_ORIGIN_INPUT_PLACEHOLDER},
+      {"agentsOriginInvalidError", IDS_SETTINGS_AGENTS_ORIGIN_INVALID_ERROR},
+      {"agentsRemoveOriginAriaLabel",
+       IDS_SETTINGS_AGENTS_REMOVE_ORIGIN_ARIA_LABEL},
 
       // Skills settings.
       {"skillsGalleryHeader", IDS_SETTINGS_SKILLS_GALLERY_HEADER},
       {"skillsGalleryLabel", IDS_SETTINGS_SKILLS_GALLERY_LABEL},
-      {"skillsSettingLabel", IDS_SETTINGS_SKILLS_SETTING_LABEL},
       {"skillsSettingSublabel", IDS_SETTINGS_SKILLS_SETTING_SUBLABEL},
       {"skillsToggleLabel", IDS_SETTINGS_SKILLS_TOGGLE_LABEL},
       {"skillsWhenOnBulletOne", IDS_SETTINGS_SKILLS_WHEN_ON_BULLET_ONE},
@@ -467,14 +490,10 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
       {"indigoSublabel", IDS_INDIGO_SETTINGS_SUB_LABEL},
 
       // Google Search AI Mode and connected apps (AIM Workspace) strings.
-      {"googleSearchAiModeWorkspaceLabel",
-       IDS_SETTINGS_GOOGLE_SEARCH_AI_MODE_WORKSPACE_LABEL},
       {"googleSearchAiModeWorkspaceSublabel",
        IDS_SETTINGS_GOOGLE_SEARCH_AI_MODE_WORKSPACE_SUBLABEL},
 
       // AI Mode Search Settings strings for Smart Tab Sharing (STS)
-      {"stsSettingsEntrypointGoogleSearchAiMode",
-       IDS_STS_SETTINGS_ENTRYPOINT_GOOGLE_SEARCH_AI_MODE},
       {"stsSettingsEntrypointGetResponsesWithContext",
        IDS_STS_SETTINGS_ENTRYPOINT_GET_RESPONSES_WITH_CONTEXT},
       {"stsSettingsOption1ShareOpenTabsForEveryThreadV3",
@@ -486,7 +505,6 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
        IDS_STS_SETTINGS_OPTION_1_NEVER_SHARE_THESE_SITES},
 
       // Suggestions strings.
-      {"aiSuggestionsLabel", IDS_CONTEXTUAL_CUEING_SETTINGS_PAGE_TITLE},
       {"aiSuggestionsSublabel", IDS_CONTEXTUAL_CUEING_SETTINGS_PAGE_SUBLABEL},
       {"aiSuggestionsToggleLabel", IDS_CONTEXTUAL_CUEING_SETTINGS_TOGGLE_LABEL},
       {"aiSuggestionsToggleSublabel",
@@ -509,9 +527,18 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_DICTATION_SHORTCUT_CLEAR_LABEL},
       {"dictationOnDeviceLabel", IDS_SETTINGS_DICTATION_ON_DEVICE_LABEL},
       {"dictationOnDeviceSublabel", IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL},
+
+      // Voice features strings.
+      {"voiceFeaturesSettingLabel", IDS_SETTINGS_VOICE_FEATURES_SETTING_LABEL},
+      {"voiceFeaturesSettingSublabel",
+       IDS_SETTINGS_VOICE_FEATURES_SETTING_SUBLABEL},
+      {"ttcSectionHeader", IDS_SETTINGS_TTC_SECTION_HEADER},
+      {"ttcSectionDescription", IDS_SETTINGS_TTC_SECTION_DESCRIPTION},
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
       {"onDeviceAiEnabledLabel",
        IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL},
+      {"onDeviceAiModelsToggleLabel",
+       IDS_SETTINGS_ON_DEVICE_AI_MODELS_TOGGLE_LABEL},
       {"onDeviceAiSectionTitle", IDS_SETTINGS_ON_DEVICE_AI_SECTION_TITLE},
       {"onDeviceAiRowSubLabel", IDS_SETTINGS_ON_DEVICE_AI_ROW_SUB_LABEL},
       {"onDeviceAiCapabilitiesLabel",
@@ -547,9 +574,27 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
   html_source->AddLocalizedString("aiPageTitle",
-                                  features::IsWebuiRefresh2026Enabled()
-                                      ? IDS_SETTINGS_AI_PAGE_TITLE
-                                      : IDS_SETTINGS_AI_INNOVATIONS_PAGE_TITLE);
+                                  features::IsSettingsRefresh2026Enabled()
+                                      ? IDS_SETTINGS_AI_CONTROLS_PAGE_TITLE
+                                      : IDS_SETTINGS_AI_PAGE_TITLE);
+  html_source->AddLocalizedString(
+      "stsSettingsEntrypointGoogleSearchAiMode",
+      features::IsSettingsRefresh2026Enabled()
+          ? IDS_SETTINGS_AI_MODE_SECTION_TITLE
+          : IDS_STS_SETTINGS_ENTRYPOINT_GOOGLE_SEARCH_AI_MODE);
+  html_source->AddLocalizedString(
+      "googleSearchAiModeWorkspaceLabel",
+      features::IsSettingsRefresh2026Enabled()
+          ? IDS_SETTINGS_AI_MODE_CONNECTED_CONTENT_APPS_LABEL
+          : IDS_SETTINGS_GOOGLE_SEARCH_AI_MODE_WORKSPACE_LABEL);
+  html_source->AddLocalizedString("skillsSettingLabel",
+                                  features::IsSettingsRefresh2026Enabled()
+                                      ? IDS_SETTINGS_SKILLS_SETTING_LABEL_V2
+                                      : IDS_SETTINGS_SKILLS_SETTING_LABEL);
+  html_source->AddLocalizedString(
+      "aiSuggestionsLabel", features::IsSettingsRefresh2026Enabled()
+                                ? IDS_SETTINGS_AI_SUGGESTIONS_LABEL_V2
+                                : IDS_CONTEXTUAL_CUEING_SETTINGS_PAGE_TITLE);
   html_source->AddLocalizedString(
       "aiSuggestionsConsider1",
       contextual_cueing::kUsePrivateAi.Get()
@@ -904,11 +949,8 @@ void AddGeicStrings(content::WebUIDataSource* html_source, Profile* profile) {
 
   const std::u16string default_domain =
       l10n_util::GetStringUTF16(IDS_SETTINGS_GEIC_DEFAULT_MANAGEMENT_DOMAIN);
-  std::optional<std::string> device_manager = GetDeviceManagerIdentity();
   const std::u16string device_manager_domain =
-      device_manager && !device_manager->empty()
-          ? base::UTF8ToUTF16(*device_manager)
-          : default_domain;
+      settings_utils::GetGeicDeviceManagerDomain();
   std::optional<std::string> account_manager =
       GetAccountManagerIdentity(profile);
   const std::u16string account_manager_domain =
@@ -1048,13 +1090,13 @@ void AddGlicWebActuationStrings(content::WebUIDataSource* html_source,
 void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       {"glicPageTitle", IDS_SETTINGS_GLIC_PAGE_TITLE},
-      {"glicSectionTitle", IDS_SETTINGS_GLIC_SECTION_TITLE},
       {"glicRowLabel", IDS_SETTINGS_GLIC_ROW_LABEL},
       {"glicRowSublabel", IDS_SETTINGS_GLIC_ROW_SUBLABEL},
       {"glicPolicyDisabledMessage", IDS_SETTINGS_GLIC_POLICY_DISABLED_MESSAGE},
       {"glicPreferencesSection", IDS_SETTINGS_GLIC_PREFERENCES_SECTION},
       {"glicDataSection", IDS_SETTINGS_GLIC_PERMISSIONS_SECTION},
-      {"glicAutoBrowseSection", IDS_SETTINGS_GLIC_AUTO_BROWSE_SECTION},
+      {"glicGeminiAppSettingsSection",
+       IDS_SETTINGS_GLIC_GEMINI_APP_SETTINGS_SECTION},
       {"glicTabstripButtonToggle", IDS_SETTINGS_GLIC_BUTTON_TOGGLE},
       {"glicTabstripButtonToggleSublabel",
        IDS_SETTINGS_GLIC_BUTTON_TOGGLE_SUBLABEL},
@@ -1099,7 +1141,6 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"glicShakeTriggerToggle", IDS_SETTINGS_GLIC_SHAKE_TRIGGER_TOGGLE},
       {"glicShakeTriggerToggleSublabel",
        IDS_SETTINGS_GLIC_SHAKE_TRIGGER_TOGGLE_SUBLABEL},
-      {"glicLocationToggle", IDS_SETTINGS_GLIC_PERMISSIONS_LOCATION_TOGGLE},
       {"glicLocationToggleSublabel",
        IDS_SETTINGS_GLIC_PERMISSIONS_LOCATION_TOGGLE_SUBLABEL},
       {"glicLocationToggleSublabelDataProtected",
@@ -1202,6 +1243,20 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
        IDS_SETTINGS_GLIC_HOTKEY_GLOBAL_SCOPE_DESCRIPTION},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
+
+  html_source->AddLocalizedString("glicSectionTitle",
+                                  features::IsSettingsRefresh2026Enabled()
+                                      ? IDS_SETTINGS_GLIC_SECTION_TITLE_V2
+                                      : IDS_SETTINGS_GLIC_SECTION_TITLE);
+  html_source->AddLocalizedString("glicAutoBrowseSection",
+                                  features::IsSettingsRefresh2026Enabled()
+                                      ? IDS_SETTINGS_GLIC_AUTO_BROWSE_SECTION_V2
+                                      : IDS_SETTINGS_GLIC_AUTO_BROWSE_SECTION);
+  html_source->AddLocalizedString(
+      "glicLocationToggle",
+      features::IsSettingsRefresh2026Enabled()
+          ? IDS_SETTINGS_GLIC_PERMISSIONS_LOCATION_TOGGLE_V2
+          : IDS_SETTINGS_GLIC_PERMISSIONS_LOCATION_TOGGLE);
 
   html_source->AddString("glicActivityButtonUrl", chrome::kGlicActivityUrl);
 
@@ -1985,8 +2040,6 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
 #endif
     {"noAddressesFound", IDS_SETTINGS_ADDRESS_NONE},
     {"noSearchResults", IDS_SEARCH_NO_RESULTS},
-    {"searchResultsPlural", IDS_SEARCH_RESULTS_PLURAL},
-    {"searchResultsSingular", IDS_SEARCH_RESULTS_SINGULAR},
     {"addVirtualCard", IDS_AUTOFILL_ADD_VIRTUAL_CARD},
     {"savedToThisDeviceOnly", IDS_SETTINGS_PAYMENTS_SAVED_TO_THIS_DEVICE_ONLY},
     {"paymentsSavedToGoogleAccount",
@@ -2134,12 +2187,19 @@ void AddAutofillStrings(content::WebUIDataSource* html_source) {
   html_source->AddString("manageCreditCardsLabel", GetManageCreditCardsLabel());
   // When enabled, loyalty cards are managed in their own settings leaf, so the
   // payments sublabel should not mention them.
+  const bool offers_and_loyalty_cards_settings_enabled =
+      base::FeatureList::IsEnabled(
+          autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings);
   html_source->AddLocalizedString(
       "paymentsSublabel",
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings)
+      offers_and_loyalty_cards_settings_enabled
           ? IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_LOYALTY_CARDS
           : IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL);
+  html_source->AddLocalizedString(
+      "paymentsSublabelWithoutIbans",
+      offers_and_loyalty_cards_settings_enabled
+          ? IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_IBANS_AND_LOYALTY_CARDS
+          : IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_IBANS);
   html_source->AddString("managePaymentMethodsUrl",
                          autofill::payments::GetManageInstrumentsUrl().spec());
   html_source->AddString("managePrivatePassesUrl",
@@ -2380,6 +2440,8 @@ void AddBrowserSyncPageStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_DESC_WITH_LINKED_SERVICES},
       {"personalizeGoogleServicesWaaTitle",
        IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_WAA_TITLE},
+      {"personalizeGoogleServicesWaaDesc",
+       IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_WAA_DESC},
       {"personalizeGoogleServicesLinkedServicesTitle",
        IDS_SETTINGS_PERSONALIZE_GOOGLE_SERVICES_LINKED_SERVICES_TITLE},
       {"personalizeGoogleServicesLinkedServicesDesc",
@@ -2501,8 +2563,11 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"accountDataTypesHeading", IDS_SETTINGS_ACCOUNT_DATATYPES_HEADING},
 #if BUILDFLAG(IS_CHROMEOS)
       {"accountDataTypesBody", IDS_SETTINGS_ACCOUNT_BODY_CHROMEOS},
+      {"accountDataTypesBodyWithEmail",
+       IDS_SETTINGS_ACCOUNT_BODY_CHROMEOS_WITH_EMAIL},
 #else
       {"accountDataTypesBody", IDS_SETTINGS_ACCOUNT_BODY},
+      {"accountDataTypesBodyWithEmail", IDS_SETTINGS_ACCOUNT_BODY_WITH_EMAIL},
 #endif
       {"googleServicesPageTitle", IDS_SETTINGS_GOOGLE_SERVICES_PAGE_TITLE},
       {"syncDisabledUserInformation", IDS_SETTINGS_ACCOUNT_SYNC_DISABLED},
@@ -3086,6 +3151,8 @@ void AddSearchInSettingsStrings(content::WebUIDataSource* html_source) {
       {"searchPrompt", IDS_SETTINGS_SEARCH_PROMPT},
       {"searchNoResults", IDS_SEARCH_NO_RESULTS},
       {"searchResults", IDS_SEARCH_RESULTS},
+      {"searchResultsPlural", IDS_SEARCH_RESULTS_PLURAL},
+      {"searchResultsSingular", IDS_SEARCH_RESULTS_SINGULAR},
       {"clearSearch", IDS_CLEAR_SEARCH},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);

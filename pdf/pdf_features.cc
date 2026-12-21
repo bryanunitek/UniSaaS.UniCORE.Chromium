@@ -23,11 +23,15 @@ BASE_FEATURE(kPdfEnableFontations, base::FEATURE_DISABLED_BY_DEFAULT);
 // converting page coordinates to pixels.
 BASE_FEATURE(kPdfExactPageToPixelTransform, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Finds the word for a double click, a long press and the macOS lookup with
+// ICU's word break iterator. When disabled, a word ends at an ASCII character
+// that is not a letter, a digit or an underscore, as before. Kill switch.
+// TODO(crbug.com/597067770): Remove once M162 is in stable.
+BASE_FEATURE(kPdfIcuWordBreak, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // "Incremental loading" refers to loading the PDF as it arrives.
 // TODO(crbug.com/40123601): Remove this once incremental loading is fixed.
 BASE_FEATURE(kPdfIncrementalLoading, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kPdfOopif, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // "Partial loading" refers to loading only specific parts of the PDF.
 // TODO(crbug.com/40123601): Remove this once partial loading is fixed.
@@ -98,9 +102,5 @@ const base::FeatureParam<std::string> kPdfSaveToDriveSurveyConsumerTriggerId{
 const base::FeatureParam<std::string> kPdfSaveToDriveSurveyEnterpriseTriggerId{
     &kPdfSaveToDriveSurvey, "enterprise-trigger-id", ""};
 #endif  // BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)
-
-bool IsOopifPdfEnabled() {
-  return base::FeatureList::IsEnabled(kPdfOopif);
-}
 
 }  // namespace chrome_pdf::features

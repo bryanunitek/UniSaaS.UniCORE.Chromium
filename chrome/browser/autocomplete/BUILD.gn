@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//extensions/buildflags/buildflags.gni")
+import("//ui/webui/webui_features.gni")
 
 source_set("autocomplete") {
   sources = [
@@ -104,6 +105,7 @@ source_set("impl") {
     "//chrome/common:chrome_features",
     "//chrome/common:constants",
     "//components/bookmarks/browser",
+    "//components/contextual_search:public",
     "//components/custom_handlers",
     "//components/history/core/common",
     "//components/history_clusters/core",
@@ -112,6 +114,7 @@ source_set("impl") {
     "//components/translate/core/browser",
     "//components/unified_consent",
     "//content/public/browser",
+    "//ui/webui:buildflags",
   ]
 
   if (is_android) {
@@ -122,6 +125,7 @@ source_set("impl") {
       "//chrome/browser/lens:jni_headers",
       "//chrome/browser/ui/android/omnibox:jni_headers",
       "//chrome/browser/ui/android/tab_model",
+      "//ui/base",
     ]
   } else {
     sources += [ "tab_matcher_desktop.cc" ]
@@ -140,6 +144,10 @@ source_set("impl") {
     deps += [ "//chrome/browser/ash/app_list/search/essential_search" ]
   }
 
+  if (enable_webui_ntp) {
+    deps += [ "//chrome/browser/ui/webui/new_tab_page/action_chips" ]
+  }
+
   if (enable_extensions_core) {
     sources += [
       "keyword_extensions_delegate_impl.cc",
@@ -150,6 +158,7 @@ source_set("impl") {
       "//chrome/browser/extensions",
       "//chrome/browser/extensions/api/omnibox",
       "//chrome/browser/omnibox",
+      "//chrome/common/extensions",
       "//extensions/browser",
     ]
   }
@@ -255,6 +264,7 @@ if (!is_android) {
       "//third_party/metrics_proto",
       "//third_party/omnibox_proto",
       "//ui/base:types",
+      "//ui/base/mojom",
       "//ui/base/unowned_user_data",
       "//url",
     ]
@@ -276,6 +286,7 @@ source_set("unit_tests") {
     ":aim_eligibility_service",
     ":autocomplete",
     "//base",
+    "//base/test:test_support",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/external_protocol",
     "//chrome/browser/history",
@@ -324,6 +335,10 @@ source_set("unit_tests") {
     "//url",
   ]
 
+  if (enable_extensions_core || is_android) {
+    sources += [ "chrome_autocomplete_provider_client_unittest.cc" ]
+  }
+
   if (enable_extensions_core) {
     sources += [ "keyword_extensions_delegate_impl_unittest.cc" ]
     deps += [
@@ -338,6 +353,7 @@ source_set("unit_tests") {
     deps += [
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/ui/android/tab_model:test_support",
+      "//components/contextual_search:prefs",
       "//components/location/android:test_support",
     ]
   }

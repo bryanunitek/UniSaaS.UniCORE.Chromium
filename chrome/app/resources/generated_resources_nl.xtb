@@ -16,6 +16,7 @@
 <translation id="1008261151167010035"><ph name="BRAND" /> onthoudt hoe je bent ingelogd en logt je automatisch in als dat mogelijk is. Als dit uitstaat, word je elke keer om bevestiging gevraagd.</translation>
 <translation id="1008557486741366299">Niet nu</translation>
 <translation id="100881991356161927">Sitenaam</translation>
+<translation id="1009435228598430690">Gedeelde tabbladen: <ph name="COUNT" /></translation>
 <translation id="1010833424573920260">{NUM_PAGES,plural, =1{Pagina reageert niet}other{Pagina's reageren niet}}</translation>
 <translation id="1011431628606634753">Je herstelpincode voor Google Wachtwoordmanager wijzigen</translation>
 <translation id="1015318665228971643">Mapnaam bewerken</translation>
@@ -95,6 +96,8 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1086486568852410168">Zoeken met Google Lens</translation>
 <translation id="1090126737595388931">Geen actieve achtergrondapps</translation>
 <translation id="109038914521989341">Voer een reden in waarom je deze gegevens kopieert:</translation>
+<translation id="1092336815781089546">Zet dit uit om je pagina te wisselen naar Focus</translation>
+<translation id="1092750063697752984">Je telefoon gebruikt een ander account met meer opgeslagen informatie. Als je dat account naar deze computer wilt overzetten, maak je een profiel in een nieuw venster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="1094158807129647987">Vragen stellen over <ph name="SELECTION" /></translation>
 <translation id="1095879482467973146">Google Wachtwoordmanager op internet</translation>
 <translation id="1097016918605049747">Deze pagina kan niet worden vertaald</translation>
@@ -104,12 +107,12 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1100504063505580045">Huidig icoon</translation>
 <translation id="1101267749138963680">Checken op veiligheid...</translation>
 <translation id="1103523840287552314"><ph name="LANGUAGE" /> altijd vertalen</translation>
-<translation id="1104098698795583187">Je raakt meteen de toegang tot deze tabbladgroep kwijt en de groep wordt verwijderd van al je apparaten</translation>
 <translation id="1106270460549661906">Delen met Gemini ongedaan maken</translation>
 <translation id="1108600514891325577">&amp;Stop</translation>
 <translation id="1108938384783527433">Geschiedenissynchronisatie</translation>
 <translation id="1109482864356262001">Functies waarvoor bewegings- of lichtsensoren nodig zijn, werken niet</translation>
 <translation id="1110155001042129815">Wachten</translation>
+<translation id="1110313526420181175">Overschakelen naar het account op een ander apparaat</translation>
 <translation id="111168944932507021">Focus op tabbladgroep plaatsen</translation>
 <translation id="1112227834592480032">Selecteer de Google Lens-knop en klik en sleep over een probleem</translation>
 <translation id="1112420131909513020">Achtergrondtabblad gebruikt Bluetooth</translation>
@@ -140,6 +143,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1137589305610962734">tijdelijke gegevens</translation>
 <translation id="1137673463384776352">Link openen in <ph name="APP" /></translation>
 <translation id="1138686548582345331">{MUTED_NOTIFICATIONS_COUNT,plural, =1{Nieuwe melding}other{# nieuwe meldingen}}</translation>
+<translation id="1138691154716715755">Eerder deze maand</translation>
 <translation id="1140317858355046628">Als je de groep verwijdert, raakt iedereen meteen de toegang tot de tabbladgroep <ph name="GROUP_NAME" /> kwijt en wordt deze verwijderd van alle apparaten.</translation>
 <translation id="1140351953533677694">Toegang tot je seriële en Bluetooth-apparaten</translation>
 <translation id="1142713751288681188">Type papier</translation>
@@ -177,7 +181,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1174073918202301297">Snelkoppeling toegevoegd</translation>
 <translation id="1174759280027683968">Ga naar Chrome</translation>
 <translation id="1175131936083782305">Je beheerder heeft deze functie uitgezet.</translation>
-<translation id="1175277108283187866">Bezoek een site of start een zoekopdracht in de adresbalk</translation>
 <translation id="1175364870820465910">&amp;Afdrukken...</translation>
 <translation id="1176471985365269981">Geen toestemming om bestanden of mappen op je apparaat te bewerken</translation>
 <translation id="1177548198167638471">Niet meer vragen</translation>
@@ -214,9 +217,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1202116106683864634">Weet je zeker dat je deze toegangscode wilt verwijderen?</translation>
 <translation id="1202892408424955784">Gevolgde producten</translation>
 <translation id="1203247227716551969">Je account laten verifiëren</translation>
-<translation id="1203942045716040624">Gedeelde worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="1206832039833782423">De beveiligingscode staat op de achterkant van je kaart</translation>
-<translation id="1207569719181453240">Aanbeveling gebruiken</translation>
 <translation id="1208339823324516598">{GROUP_COUNT,plural, =1{Groep verwijderen}other{Groepen verwijderen}}</translation>
 <translation id="1210376751550516429">Kies een audio-uitvoerapparaat</translation>
 <translation id="1211769675100312947">Snelkoppelingen worden door jou beheerd</translation>
@@ -237,6 +238,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1227260640693522019">Kasteel</translation>
 <translation id="1227660082540388410">Toegangscode bewerken</translation>
 <translation id="1227993798763400520">Kan niet casten. Probeer het opnieuw.</translation>
+<translation id="123061949293974774">Terugschakelen naar <ph name="PRESET_NAME" /></translation>
 <translation id="1230961867057865279">Pagina niet in het <ph name="LANGUAGE" /></translation>
 <translation id="1231489110997683307">Pagina niet in het <ph name="LANGUAGE" /></translation>
 <translation id="1231572247662419826">Sites kunnen vragen of ze je muisinvoer mogen vastleggen en gebruiken</translation>
@@ -292,6 +294,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1285484354230578868">Gegevens opslaan in je Google Drive-account</translation>
 <translation id="1286901453440314450">Niet-vertrouwde certificaten</translation>
 <translation id="1288235441231062220">Tekenlimiet van <ph name="MAX_CHARS" /> tekens is bereikt</translation>
+<translation id="1291216973208695748">Aanvullende feedback geven</translation>
 <translation id="1293556467332435079">Bestanden</translation>
 <translation id="12951065153783848">Je organisatie beheert je account</translation>
 <translation id="129553762522093515">Recent gesloten</translation>
@@ -340,6 +343,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1343920184519992513">Ga verder waar je gebleven was en open een specifieke set pagina's.</translation>
 <translation id="1344216785734288669">Apple Wachtwoorden</translation>
 <translation id="1346748346194534595">Rechts</translation>
+<translation id="1348450173527248695">Klik hier om Gemini in Chrome weer te gebruiken</translation>
 <translation id="1352834119074414157">Deze bundel is misschien beschadigd of geïnfecteerd. Sluit dit venster en download de bundel opnieuw.</translation>
 <translation id="1354045473509304750">Blijven toestaan dat <ph name="HOST" /> de camera gebruikt en beweegt</translation>
 <translation id="1354148503392558902">Wachtwoord wijzigen...</translation>
@@ -384,10 +388,12 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1411400282355634827">Rechten voor alle bluetooth-apparaten resetten?</translation>
 <translation id="1414315029670184034">Niet toestaan dat sites je camera gebruiken</translation>
 <translation id="1415708812149920388">Leestoegang voor klembord geweigerd</translation>
+<translation id="1417092723421264764">Huidige pagina</translation>
 <translation id="141720836055413739">Kan niet uploaden.  Probeer een andere bestandsindeling.</translation>
 <translation id="1417428793154876133">{NUM_APPS,plural, =1{App verwijderen}other{Apps verwijderen}}</translation>
 <translation id="1419086691207546433">Voeg extensies toe om georganiseerd te blijven, taken te vereenvoudigen en beter te browsen</translation>
 <translation id="1419274664315195766">Controle van laatste update:</translation>
+<translation id="14201241782450007">Je tablet gebruikt een ander account met meer opgeslagen informatie. Je kunt dat account ook op deze computer gebruiken. Je huidige tabbladen blijven geopend.</translation>
 <translation id="1421334842435688311">Informatie over mobiele locatie</translation>
 <translation id="1421514190500081936">Voer een reden in waarom je deze gegevens downloadt:</translation>
 <translation id="1422159345171879700">Onveilige scripts laden</translation>
@@ -411,7 +417,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1450484535522155181">Gastprofiel openen</translation>
 <translation id="1450831951450934841">Meer informatie over automatisch browsen met Gemini Enterprise</translation>
 <translation id="1451375123200651445">Webpagina, één bestand</translation>
-<translation id="1451820830020478570">Snelkoppelingen voor Chrome</translation>
 <translation id="1452651021404174820">Kies een apparaat</translation>
 <translation id="1453561711872398978"><ph name="BEGIN_LINK" />Logboeken voor foutopsporing<ph name="END_LINK" /> sturen (aanbevolen)</translation>
 <translation id="1454223536435069390">&amp;Screenshot maken</translation>
@@ -484,6 +489,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1512642802859169995"><ph name="FILE_NAME" /> is versleuteld. Vraag de eigenaar om het te ontsleutelen.</translation>
 <translation id="151501797353681931">Geïmporteerd uit Safari</translation>
 <translation id="1517467582299994451">Als je wilt casten met een code, zet je de synchronisatie-instellingen van de Chrome-browser aan</translation>
+<translation id="1518936887781519196">Bewerkt · <ph name="WIDGET_SUMMARY" /></translation>
 <translation id="1521442365706402292">Certificaten beheren</translation>
 <translation id="1524903662136734524">Toevoegen uit Drive</translation>
 <translation id="1526274304859009691">Log in om onder andere je extensies van <ph name="DEVICE" /> te gebruiken</translation>
@@ -615,7 +621,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1666704368140506043">Aanstootgevende content</translation>
 <translation id="1668231044084098661"><ph name="TASK_TITLE" />: Gemini heeft je taak afgerond. Je kunt deze bekijken in Chrome.</translation>
 <translation id="1668804837842452164">Opslaan in <ph name="BRAND" /> voor <ph name="EMAIL" /></translation>
-<translation id="1670070366970670971">Pdf-subframe: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670399744444387456">Basis</translation>
 <translation id="1671525612731130246">Drive-account kiezen</translation>
 <translation id="1671749176392751693">ID's voor beveiligde content toegestaan</translation>
@@ -627,6 +632,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1677306805708094828">Kan <ph name="EXTENSION_TYPE_PARAMETER" /> niet toevoegen</translation>
 <translation id="1678849866171627536">Scannen mislukt. Dit bestand is misschien een virus of malware.</translation>
 <translation id="1679068421605151609">Ontwikkelaarstools</translation>
+<translation id="1680276953419215057">Maak een profiel voor het account op je andere computer</translation>
 <translation id="1682195225331129001">Nu proberen</translation>
 <translation id="1682548588986054654">Nieuw incognitovenster</translation>
 <translation id="1682867089915960590">Browsen met navigatietoetsen aanzetten?</translation>
@@ -747,7 +753,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1812027881030482584"><ph name="SITE_ETLD_PLUS_ONE" /> kan <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> niet meer gebruiken</translation>
 <translation id="1812284620455788548"><ph name="TAB_NAME" /> casten</translation>
 <translation id="1813278315230285598">Services</translation>
-<translation id="1813828404076816564">Selecteer de feedbackknop om feedback te sturen over de functie voor gedeelde tabbladgroepen</translation>
 <translation id="1815083418640426271">Plakken als tekst zonder opmaak</translation>
 <translation id="181577467034453336">Nog <ph name="NUMBER_OF_VIEWS" /> meer...</translation>
 <translation id="1817871734039893258">Microsoft-bestandsherstel</translation>
@@ -803,6 +808,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1869433484041798909">Knop voor bookmark</translation>
 <translation id="1871098866036088250">Openen in de Chrome-browser</translation>
 <translation id="1871131409931646355">Volledige downloadgeschiedenis</translation>
+<translation id="1871706713528993521">Het zoekvak en je snelkoppelingen</translation>
 <translation id="1872846000961079826">Tijdens de wachtwoordwijziging worden content van wachtwoordpagina's en gerelateerde informatie naar Google gestuurd en kunnen deze door mensen worden beoordeeld om de kwaliteit van deze functie te verbeteren</translation>
 <translation id="1873513359268939357">Outlook Agenda</translation>
 <translation id="1873920700418191231">Rechten opnieuw toestaan voor <ph name="WEBSITE" /></translation>
@@ -881,8 +887,11 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="1947136734041527201">Hiermee kun je inloggen bij websites met het account dat je hebt bij een identiteitsservice</translation>
 <translation id="1949054568937504107">Populair in je regio</translation>
 <translation id="1949332606889020901">Crash-ID's</translation>
+<translation id="1949393936404125385"><ph name="MEMORY" /> (<ph name="MEMORY_LIVE" /> live)</translation>
 <translation id="1949980990364952348">App-naam</translation>
+<translation id="1950875465199125152">Je kunt je tabbladen weer naar de zijkant verplaatsen door met de rechtermuisknop op de tabbladstrook te klikken en Tabbladen verticaal tonen te selecteren.</translation>
 <translation id="1951823516285577843">Alternatief zoeken</translation>
+<translation id="1953584308438464864">Geopende vensters</translation>
 <translation id="1953626242273481999">Foutopsporing op afstand toestaan?</translation>
 <translation id="1953796913175502363">Je werkprofiel instellen</translation>
 <translation id="1954597385941141174">Sites kunnen vragen of ze verbinding mogen maken met USB-apparaten</translation>
@@ -1043,7 +1052,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2142826581348795579">Focus van tabbladgroep verwijderd</translation>
 <translation id="2143765403545170146">Werkbalk altijd tonen op volledig scherm</translation>
 <translation id="2144536955299248197">Certificaatweergave: <ph name="CERTIFICATE_NAME" /></translation>
-<translation id="2145468727756963476">Gemini wordt vernieuwd...</translation>
 <translation id="2145688286532368277">JavaScript-optimalisatie staat uit voor deze site.</translation>
 <translation id="2146263598007866206">Sites kunnen gerelateerde bestanden automatisch samen downloaden om tijd te besparen</translation>
 <translation id="2147402320887035428">Dit bestand is misschien malware.<ph name="LINE_BREAK" />Google Safe Browsing checkt of dit bestand onveilig is. Een scan duurt meestal een paar seconden.</translation>
@@ -1057,7 +1065,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2151576029659734873">Ongeldige tabbladindex opgegeven.</translation>
 <translation id="2153809900849531051">Nevel</translation>
 <translation id="2154484045852737596">Pas bewerken</translation>
-<translation id="2156294658807918600">Service worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156707722163479690">Scrollen en zoomen op gedeelde tabbladen toegestaan</translation>
 <translation id="215753907730220065">Volledig scherm sluiten</translation>
 <translation id="2157632422749995237">Later kan Wallet je meldingen sturen over je evenementen</translation>
@@ -1074,7 +1081,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2175384018164129879">Zoek&amp;machines en Site Search beheren</translation>
 <translation id="2175773164573457310">Selecteer tekst of een afbeelding om Gemini vragen te stellen</translation>
 <translation id="2175927920773552910">QR-code</translation>
-<translation id="2177950615300672361">Incognitotabblad: <ph name="TAB_NAME" /></translation>
 <translation id="2178614541317717477">Inbreuk op CA</translation>
 <translation id="2180082148774168439">Open deze site in een speciaal venster op je computer</translation>
 <translation id="2180620921879609685">Content op elke pagina blokkeren</translation>
@@ -1178,7 +1184,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2278562042389100163">Browservenster openen</translation>
 <translation id="2280486287150724112">Marge rechts</translation>
 <translation id="2281511031159517364">Als je links tussen apparaten wilt sturen, log je in met hetzelfde account.</translation>
-<translation id="2282146716419988068">GPU-proces</translation>
 <translation id="228293613124499805">De meeste sites die je bezoekt, slaan waarschijnlijk gegevens op je apparaat op. Dit gebeurt vaak om de functionaliteit te verbeteren door je voorkeuren of met de site gedeelde informatie op te slaan. We raden je aan deze instelling aan te laten.</translation>
 <translation id="2283599456633275070">Reizen</translation>
 <translation id="2285109769884538519">{COUNT,plural, =0{Alles openen in &amp;nieuwe tabbladgroep}=1{Openen in &amp;nieuwe tabbladgroep}other{Alles ({COUNT}) openen in &amp;nieuwe tabbladgroep}}</translation>
@@ -1233,7 +1238,6 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2343160676229467122">Extensies zijn niet toegestaan op <ph name="SITE_NAME" /></translation>
 <translation id="2343390523044483367">Rocky Mountains National Park</translation>
 <translation id="234559068082989648">Oude versies van Chrome-apps worden na december 2022 niet meer geopend. Neem contact op met je beheerder als je wilt updaten naar een nieuwe versie of verwijder deze app.</translation>
-<translation id="2346930159146218161">Op deze computer</translation>
 <translation id="2348729153658512593"><ph name="WINDOW_TITLE" />: rechten gevraagd, druk op Ctrl + Volgende om te reageren</translation>
 <translation id="2349610121459545414">Toestaan dat deze site toegang tot je locatie blijft houden</translation>
 <translation id="2350133097354918058">Opnieuw geladen</translation>
@@ -1307,6 +1311,7 @@ Je kunt je wachtwoorden altijd checken in <ph name="GOOGLE_PASSWORD_MANAGER" />.
 <translation id="2435670725585845785">Tabbladen doorzoeken vastzetten</translation>
 <translation id="2436385001956947090">&amp;Link kopiëren</translation>
 <translation id="2437561292559037753">Gegevens delen</translation>
+<translation id="243878895369688216">Gisteren geopend</translation>
 <translation id="2438853563451647815">Niet verbonden met printer</translation>
 <translation id="2439626940657133600"><ph name="WINDOW_TITLE" /> laden</translation>
 <translation id="2440604414813129000">Br&amp;on bekijken</translation>
@@ -1370,6 +1375,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2496341582341465204">Je kunt blijven browsen en werken met Gemini, maar deze is niet gekoppeld aan de bronnen van je organisatie. Antwoorden worden niet gebaseerd op de bestanden en services van je organisatie en je gespreksgeschiedenis wordt niet overgezet.</translation>
 <translation id="2496616243169085015">Fotografie</translation>
 <translation id="24977856422126200"><ph name="WINDOW_TITLE" /> - Je deelt dit tabblad met Gemini voor de duur van dit gesprek</translation>
+<translation id="2498435670446402865">Naam tabbladgr. wijzigen</translation>
 <translation id="2498539833203011245">Minimaliseren</translation>
 <translation id="2498765460639677199">Heel groot</translation>
 <translation id="2500471369733289700">Geblokkeerd ter bescherming van je privacy</translation>
@@ -1519,7 +1525,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2658510146844889864">Toegangssleutels en beveiligingssleutels</translation>
 <translation id="2658941648214598230">Oorspronkelijke content bekijken?</translation>
 <translation id="2660779039299703961">Gebeurtenis</translation>
-<translation id="2661315027005813059">Pagina in Back-Forward Cache: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
 <translation id="2665056444046933274">Sites kunnen deze functie gebruiken om toegang te krijgen tot andere apps en services op dit apparaat</translation>
 <translation id="2665394472441560184">Een nieuw woord toevoegen</translation>
@@ -1532,19 +1537,19 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2670102641511624474"><ph name="APP_NAME" /> deelt een Chrome-tabblad.</translation>
 <translation id="2670168377011445813">Als Chrome een van je wachtwoorden vindt bij een openbaar gegevenslek, kan Google Wachtwoordmanager aanbieden om je wachtwoord te wijzigen als je bent ingelogd. <ph name="BEGIN_LINK" />Meer informatie over geautomatiseerde wachtwoordwijziging<ph name="END_LINK" /></translation>
 <translation id="2670403088701171361">Niet toestaan dat sites tekst of afbeeldingen op je klembord bekijken</translation>
-<translation id="2671423594960767771">Groep delen</translation>
 <translation id="2671451824761031126">Je bookmarks en instellingen zijn klaar</translation>
 <translation id="267276224968585180">Chrome laadt markeringen uit een opdrachtregelbestand. Dit kan gevolgen hebben voor de stabiliteit en beveiliging.</translation>
 <translation id="2673135533890720193">Je browsegeschiedenis lezen</translation>
+<translation id="2673647146397140906">Als je Gemini in Chrome weer wilt gebruiken, selecteer je de Gemini-knop bovenaan het venster of druk je op <ph name="HOTKEY" /></translation>
 <translation id="2674756932811577764">Effecten onderbreken</translation>
 <translation id="2675160405921703214">Maak kennis met Gemini in Chrome</translation>
 <translation id="2676084251379299915">Deze extensie is uitgezet op basis van bedrijfsbeleid omdat de extensie niet meer beschikbaar is in de Chrome Web Store.</translation>
 <translation id="2676780859508944670">Bezig…</translation>
 <translation id="2677748264148917807">Verlaten</translation>
-<translation id="267829273183481634">{NUM_GROUPS,plural, =1{Tabbladgroep behouden?}other{Tabbladgroepen behouden?}}</translation>
 <translation id="268053382412112343">Geschi&amp;edenis</translation>
 <translation id="2683638487103917598">Map gesorteerd</translation>
 <translation id="2690024944919328218">Taalopties bekijken</translation>
+<translation id="2691456337999647108">Beveiligde video kan niet worden gecast</translation>
 <translation id="2692901429679246677">Zeegroen</translation>
 <translation id="2694330288297637442">Bezig met taak. Vraag het Gemini</translation>
 <translation id="2695943520968279338">Extensies verkennen</translation>
@@ -1596,7 +1601,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="274229007420507506">Sneltoets wijzigen in <ph name="BEGIN_LINK" />Instellingen<ph name="END_LINK" /></translation>
 <translation id="2742373789128106053"><ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> is op dit moment niet beschikbaar.</translation>
 <translation id="2743378970365831481">Als je je wachtwoord wilt opslaan in Google Wachtwoordmanager, klik je op het icoon van Wachtwoordmanager in de locatiebalk</translation>
-<translation id="2744221223678373668">Gedeeld</translation>
 <translation id="2744919074068076548">Gesplitste weergave openen</translation>
 <translation id="2745080116229976798">Gekwalificeerde ondergeschiktheid van Microsoft</translation>
 <translation id="2747970947836470432">Tabbladen delen met <ph name="ORIGIN" /></translation>
@@ -1605,7 +1609,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2751320815618312249">+ nog <ph name="NUM" /></translation>
 <translation id="2751883373055093745"><ph name="WEBSITE" /> wil het ID-nummer van je beveiligingssleutel weten. De site weet dan precies welke beveiligingssleutel je gebruikt.</translation>
 <translation id="2755367719610958252">Toegankelijkheidsfuncties beheren</translation>
-<translation id="2755485474385016903">Aangebrachte wijzigingen zijn zichtbaar voor iedereen in de groep</translation>
 <translation id="2756754491396884324">Blokkeren en groep verlaten?</translation>
 <translation id="2756936198272359372">Geen toestemming om JavaScript te gebruiken</translation>
 <translation id="2757292392033317957">Geluid van site rechts aanzetten</translation>
@@ -1641,7 +1644,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2787354132612937472">—</translation>
 <translation id="2788135150614412178">+</translation>
 <translation id="2790090628764536480">Tabbladen worden gedeeld voor relevantere antwoorden. Google gebruikt de content en URL van gedeelde tabbladen. Je huidige tabblad wordt gedeeld in nieuwe gesprekken. Je kunt deze instelling op elk moment aanpassen. De gegevens van je organisatie zijn privé en beschermd. De gegevens worden niet gebruikt om generatieve AI-modellen te verbeteren.</translation>
-<translation id="2790112944253231361">heeft dit tabblad gewijzigd</translation>
 <translation id="2794977172822818797">Huidige sites toevoegen</translation>
 <translation id="2795716239552913152">Sites gebruiken je locatie meestal voor relevante functies of informatie, zoals lokaal nieuws of winkels in de buurt</translation>
 <translation id="2797712124653482791"><ph name="DISMISS_DAYS" /> dagen verbergen</translation>
@@ -1678,7 +1680,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2835761321523638096">Items in de leeslijst lezen en wijzigen</translation>
 <translation id="2836112522909777958">Sluit alle incognitovensters om gegevens te verwijderen</translation>
 <translation id="2836269494620652131">Crash</translation>
-<translation id="2837436785711770027">{NUM_GROUPS,plural, =1{Groep verwijderen}other{Groepen verwijderen}}</translation>
 <translation id="2838586216723890961">Aanzetten</translation>
 <translation id="2839032553903800133">Meldingen geblokkeerd</translation>
 <translation id="2841013758207633010">Tijd</translation>
@@ -1813,7 +1814,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2983818520079887040">Instellingen...</translation>
 <translation id="2984923316661218534">Haal je toegangssleutels op dit apparaat op met Google Wachtwoordmanager</translation>
 <translation id="2985476671756533899">{NUM_SUB_APPS,plural, =1{<ph name="APP_NAME" /> heeft een app verwijderd}other{<ph name="APP_NAME" /> heeft # apps verwijderd}}</translation>
-<translation id="2988018669686457659">Extra weergaveprogramma</translation>
 <translation id="2988328607561082373">Je hergebruikt geen wachtwoorden</translation>
 <translation id="298928587890404307">Geeft je de belangrijkste punten, een korte samenvatting of een kop</translation>
 <translation id="2989523299700148168">Onlangs bezocht</translation>
@@ -1824,7 +1824,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="2993517869960930405">App-informatie</translation>
 <translation id="2994495699095559601">Google gebruikt de content en de URL van gedeelde tabbladen om relevantere antwoorden te geven. Je huidige tabblad wordt gedeeld in nieuwe gesprekken. Je kunt deze instelling op elk moment aanpassen.</translation>
 <translation id="2994804273850542871">Niveau 4: ULTRA</translation>
-<translation id="2995472388018163047">{NUM_GROUPS,plural, =1{Behoud deze groep om later tabbladen toe te voegen of verlaat de groep als je er geen toegang meer toe wilt}other{Behoud deze groepen om later tabbladen toe te voegen of verlaat de groepen als je er geen toegang meer toe wilt}}</translation>
 <translation id="2996071302059856125">Meer informatie over hoe AI van invloed is op de functionaliteit en de bedieningselementen die Chrome biedt</translation>
 <translation id="2996722619877761919">Omslaan aan lange zijde</translation>
 <translation id="2998097899774209901">Aan • Deze extensie schendt het beleid voor de Chrome Web Store</translation>
@@ -1890,7 +1889,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3048742847101793553">Je organisatie heeft dit bestand geblokkeerd, omdat de scan is mislukt.</translation>
 <translation id="3048917188684939573">Cast- en apparaatlogboeken</translation>
 <translation id="3049356453907822148">Een nieuwe vaardigheid toevoegen</translation>
-<translation id="3049518648433463756">Bestaand</translation>
 <translation id="3053273573829329829">Gebruikerspincode aanzetten</translation>
 <translation id="3057938290530993634">Houd je vinger op je meest bezochte websites om ze vast te zetten voor snelle toegang de volgende keer</translation>
 <translation id="3058498974290601450">Je kunt synchronisatie op elk gewenst moment aanzetten via de instellingen</translation>
@@ -1922,6 +1920,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3088052000289932193">De site gebruikt MIDI</translation>
 <translation id="3088325635286126843">&amp;Naam wijzigen...</translation>
 <translation id="3089137131053189723">Zoekopdracht gewist</translation>
+<translation id="3089311951553368322">Promotie gesloten</translation>
 <translation id="3093714882666365141">Niet toestaan dat sites betalingshandlers installeren</translation>
 <translation id="3094521107841754472">De prijs is gewijzigd van <ph name="PREVIOUS_PRICE" /> naar <ph name="CURRENT_PRICE" />.</translation>
 <translation id="3099754485438181407">Probeer de nieuwe stijl via de instellingen. Je kunt altijd teruggaan naar de klassieke look.</translation>
@@ -1939,7 +1938,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3111160012329776038">Maak deze pagina uniek</translation>
 <translation id="3112378005171663295">Samenvouwen</translation>
 <translation id="3112532142993641404">Log in en synchroniseer je geschiedenis om de tabbladen van je andere apparaten te krijgen. Je kunt ook onder andere je bookmarks op al je apparaten gebruiken. Je kunt de synchronisatie op elk moment stopzetten via de instellingen. Google kan Zoeken en andere services personaliseren op basis van je geschiedenis.</translation>
-<translation id="311347022006935575">heeft dit tabblad toegevoegd</translation>
 <translation id="311394601889664316">Niet toestaan dat sites bestanden of mappen op je apparaat bewerken</translation>
 <translation id="3113970906450647715">Knop losgemaakt</translation>
 <translation id="3115147772012638511">Wachten op cache...</translation>
@@ -2053,7 +2051,6 @@ Je kunt instellingen op deze kaart altijd beheren of meer opties bekijken in het
 <translation id="3228962656492373217">Tabbladen hieronder sluiten</translation>
 <translation id="3228985231489269630">{NUM_EXTENSIONS,plural, =1{Verwijder de extensie of vervang deze door een vergelijkbare extensie uit de <ph name="BEGIN_LINK" />Chrome Web Store<ph name="END_LINK" />.}other{Verwijder de extensies of vervang ze door vergelijkbare extensies uit de <ph name="BEGIN_LINK" />Chrome Web Store<ph name="END_LINK" />}}</translation>
 <translation id="3229254977651514276">Check de datum</translation>
-<translation id="3232168089952388105">Informatie over je apparaat delen?</translation>
 <translation id="3232217591415188687">De Chrome-vaardighedengalerij wordt op dit moment niet ondersteund voor Gemini Enterprise. Je kunt nog steeds vaardigheden maken en de vaardigheden verkennen die door je organisatie worden beheerd in de Gemini Enterprise-app.</translation>
 <translation id="323251815203765852">Creatief</translation>
 <translation id="323262942975422760">Meer opties om <ph name="ENTITY_INSTANCE_LABEL" />, <ph name="ENTITY_INSTANCE_SUBLABEL" /> te bewerken of te verwijderen</translation>
@@ -2104,6 +2101,7 @@ Je kunt instellingen op deze kaart altijd beheren of meer opties bekijken in het
 <translation id="3275464924531706548"><ph name="HEADER" /> samenvouwen</translation>
 <translation id="3275778913554317645">Openen als venster</translation>
 <translation id="3277325180914877290">Tekst groter maken</translation>
+<translation id="3278775704893809168">Houd paginatitels zichtbaar en beheer tabbladgroepen makkelijk door over te schakelen naar verticale tabbladen</translation>
 <translation id="3280237271814976245">Opslaan &amp;als...</translation>
 <translation id="3280243678470289153">In Chrome blijven</translation>
 <translation id="3282210178675490297">Er wordt een tabblad gedeeld met <ph name="APP_NAME" /></translation>
@@ -2214,6 +2212,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3389326266972418853">Meer informatie over geautomatiseerde wachtwoordwijziging</translation>
 <translation id="3390442085511866400">Video&amp;frame opslaan als...</translation>
 <translation id="3390530051434634135">Opmerking: <ph name="NOTE" /></translation>
+<translation id="3391776717191823093">Open Gemini in Chrome op elk moment opnieuw met de Gemini-knop bovenaan het venster</translation>
 <translation id="3393554941209044235">Documentanalyse van Chrome</translation>
 <translation id="3394072120086516913">Pc is bedraad en cast-apparaat gebruikt wifi</translation>
 <translation id="3394850431319394743">Toestemming om ID's te gebruiken om beveiligde content af te spelen</translation>
@@ -2253,6 +2252,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3429174588714165399">Een snelkoppeling naar deze pagina maken</translation>
 <translation id="343084100869297747">Geïsoleerde web-apps volgen deze instelling automatisch</translation>
 <translation id="3431715928297727378"><ph name="WINDOW_TITLE" /> - <ph name="MEMORY_VALUE" /> vrijgemaakt</translation>
+<translation id="3433226814703931041">Overschakelen naar het account op je telefoon</translation>
 <translation id="3434025015623587566">Google Wachtwoordmanager heeft meer toegang nodig</translation>
 <translation id="3434512374684753970">Audio en video</translation>
 <translation id="3435738964857648380">Beveiliging</translation>
@@ -2281,7 +2281,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3456750372063895499">Link openen in geïsoleerd venster</translation>
 <translation id="345693547134384690">&amp;Afbeelding openen in nieuw tabblad</translation>
 <translation id="3456949031754827166">Opnieuw indelen</translation>
-<translation id="3459071708136098445">{NUM_GROUPS,plural, =1{Groep behouden}other{Groepen behouden}}</translation>
 <translation id="3460458947710119567">{NUM_BOOKMARKS,plural, =1{1 bookmark verwijderd}other{# bookmarks verwijderd}}</translation>
 <translation id="3471687177769494956">Navigatiesnelkoppeling bewerken</translation>
 <translation id="3472469028191701821">Opent in nieuw tabblad</translation>
@@ -2356,6 +2355,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="354949590254473526">Voer de URL voor een aangepaste DNS-zoekopdracht in</translation>
 <translation id="3549827561154008969">Download is hervat</translation>
 <translation id="3551320343578183772">Tabblad sluiten</translation>
+<translation id="3552587109852915854">Je tablet gebruikt een ander account met meer opgeslagen informatie. Als je dat account naar deze computer wilt overzetten, maak je een profiel in een nieuw venster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="3553442438687311630">Microsoft-verificatie</translation>
 <translation id="3554493885489666172">Je apparaat wordt beheerd door <ph name="PROFILE_NAME" />. Beheerders hebben op dit apparaat toegang tot de gegevens van elk profiel.</translation>
 <translation id="3555812735919707620">Extensie verwijderen</translation>
@@ -2485,7 +2485,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3676777756440746804">Sites kunnen je niet vragen om informatie te gebruiken die ze over jou hebben opgeslagen</translation>
 <translation id="3677897809642449131">Sites kunnen vragen of ze bewegingssensoren mogen gebruiken</translation>
 <translation id="3677911431265050325">Mobiele site opvragen</translation>
-<translation id="3678156199662914018">Extensie: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678188444105291936">Pagina's die je in dit venster bekijkt, zijn niet zichtbaar in de browsergeschiedenis en laten geen sporen (zoals cookies) achter op de computer nadat je bent uitgelogd. Bestanden die je downloadt en bookmarks die je instelt, worden niet bewaard.</translation>
 <translation id="3681191721636073359">Chrome denkt dat je je locatie niet wilt gebruiken op deze site. Daarom worden verzoeken verborgen om onderbrekingen te verminderen.</translation>
 <translation id="3681311097828166361">Bedankt voor je feedback. Je bent nu offline en je rapport wordt later verzonden.</translation>
@@ -2545,7 +2544,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3727187387656390258">Pop-up controleren</translation>
 <translation id="372722114124766626">Eenmalig</translation>
 <translation id="3727332897090187514">Geen opmerking toegevoegd</translation>
-<translation id="3727473233247516571">Subframe in Back-Forward Cache: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727558469988088200">Toegangssleutels ophalen</translation>
 <translation id="3727850735097852673">Als je Google Wachtwoordmanager wilt gebruiken met macOS-sleutelhanger, herstart je Chrome en sta je sleutelhangertoegang toe. Je tabbladen worden opnieuw geopend na de herstart.</translation>
 <translation id="3728572446941976198">Je content wordt niet gebruikt door menselijke reviewers om AI te verbeteren. Je organisatie kan deze instellingen op elk moment wijzigen.</translation>
@@ -2594,6 +2592,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3763549179847864476">Terugknop voor Privacygids</translation>
 <translation id="3764583730281406327">{NUM_DEVICES,plural, =1{Communiceren met een USB-apparaat}other{Communiceren met # USB-apparaten}}</translation>
 <translation id="3765055238058255342">dit type kaart</translation>
+<translation id="3765841986579723851">Vandaag bewerkt</translation>
 <translation id="3767835232661747729">Voorlopig kun je alleen wachtwoorden delen met gezinsleden. <ph name="BEGIN_LINK" />Nodig gezinsleden uit<ph name="END_LINK" /> om lid te worden van je groep en haal meer uit je producten en abonnementen op Google.</translation>
 <translation id="377050016711188788">IJs</translation>
 <translation id="3771290962915251154">Deze instelling staat uit omdat ouderlijk toezicht is aangezet</translation>
@@ -2615,6 +2614,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3786224729726357296">Sitegegevens en rechten verwijderen voor <ph name="SITE" /></translation>
 <translation id="3786890785076278600">Statische regel</translation>
 <translation id="3787434344076711519">Wachten op vertaling</translation>
+<translation id="378881628763859478">Je volgende vergadering is morgen om <ph name="START_TIME" /></translation>
 <translation id="3789432704615470433">SharePoint- en OneDrive-bestanden</translation>
 <translation id="3789493399245366422">fullscreen, volledig scherm, maximaliseren, immersief, werkbalk verbergen, presentatie, F11</translation>
 <translation id="3789841737615482174">Installeren</translation>
@@ -2698,7 +2698,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3856902135796972992">Voor deze site is een aanvullende actie vereist. Rond deze actie af op de pagina zodat de wachtwoordwijziging kan worden afgerond.</translation>
 <translation id="3858860766373142691">Naam</translation>
 <translation id="385939467708172187">Gebruik een sterk wachtwoord</translation>
-<translation id="3859869403161297890">Stuur hier je feedback over gedeelde tabbladgroepen</translation>
 <translation id="386009056910366930">Tabbladgroep <ph name="GROUP_NAME" /> beheren</translation>
 <translation id="3861977424605124250">Tonen bij opstarten</translation>
 <translation id="3863215163880213672">Importeren en binden aan <ph name="CERT_GROUP" /></translation>
@@ -2723,6 +2722,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3875815154304214043">Er is ingesteld dat <ph name="APP_NAME" /> wordt geopend in een nieuw browsertabblad. Ondersteunde links worden ook geopend in de browser. <ph name="BEGIN_LINK_LEARN_MORE" />Meer informatie<ph name="END_LINK_LEARN_MORE" /></translation>
 <translation id="3877209288227498506">Kies of je geheugengebruik en afbeeldingen wilt tonen op pop-upkaarten voor tabbladen</translation>
 <translation id="3880513902716032002">Sommige pagina's die je bezoekt, worden vooraf geladen</translation>
+<translation id="3886872229787704059">Vandaag geopend</translation>
 <translation id="3893268973182382220">Kan dit deelvenster op dit moment niet laden</translation>
 <translation id="3893536212201235195">Je toegankelijkheidsinstellingen lezen en wijzigen</translation>
 <translation id="3893858854379998374">Verwijder je ongebruikte bookmarks om bookmarks op te slaan in je account</translation>
@@ -2753,6 +2753,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3920938867981797493">Updaterbeleid</translation>
 <translation id="3921132130819999051">Laat Chrome voor je browsen</translation>
 <translation id="3922823422695198027">Andere apps zijn ingesteld om dezelfde links te openen als <ph name="APP_NAME" />. Hiermee zet je uit dat <ph name="APP_NAME_2" />, <ph name="APP_NAME_3" /> en <ph name="APP_NAME_4" /> ondersteunde links openen.</translation>
+<translation id="3922981856298530337">Teruggaan</translation>
 <translation id="3923676227229836009">Deze pagina heeft toestemming om bestanden bekijken</translation>
 <translation id="3923958273791212723">Meldingen over prestatieproblemen</translation>
 <translation id="3924487862883651986">Stuurt URL's naar Safe Browsing om deze te controleren. Stuurt ook een klein gedeelte pagina's, downloads, extensie-activiteit en systeeminformatie om nieuwe dreigingen te kunnen detecteren. Koppelt deze gegevens tijdelijk aan je Google-account als je bent ingelogd om je te beschermen binnen de Google-apps.</translation>
@@ -2811,6 +2812,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="3980708588513986958">Je vaardigheden bekijken en beheren</translation>
 <translation id="398095528354975981">Deze tabbladen verbergen</translation>
 <translation id="3981760180856053153">Ongeldig opslagtype opgegeven.</translation>
+<translation id="398335557938868146">Account wijzigen</translation>
 <translation id="3983586614702900908">apparaten van een onbekende leverancier</translation>
 <translation id="3984135167056005094">E-mailadres niet opnemen</translation>
 <translation id="398477389655464998">Link naar markering kopiëren</translation>
@@ -2849,6 +2851,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4029556917477724407">Terug vanaf de pagina <ph name="PAGE_TITLE" /></translation>
 <translation id="4031179711345676612">Microfoon toegestaan</translation>
 <translation id="4031527940632463547">Sensoren geblokkeerd</translation>
+<translation id="4032175885665689035">Te veel tabbladen?</translation>
 <translation id="4033471457476425443">Nieuwe map toevoegen</translation>
 <translation id="4033963223187371752">Beveiligde sites kunnen niet-beveiligde content insluiten, zoals afbeeldingen of webframes</translation>
 <translation id="4034824040120875894">Printer</translation>
@@ -2859,6 +2862,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4042863763121826131">{NUM_PAGES,plural, =1{Pagina afsluiten}other{Pagina's afsluiten}}</translation>
 <translation id="4042941173059740150">Doorgaan naar <ph name="SITE_ETLD_PLUS_ONE" /> met <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
 <translation id="404493185430269859">Standaard­ zoekmachine</translation>
+<translation id="4045441967987592849">Opnieuw openen</translation>
 <translation id="4046013316139505482">Deze extensies hoeven geen informatie op deze site te bekijken en te wijzigen.</translation>
 <translation id="4046123991198612571">Volgend nummer</translation>
 <translation id="4046655456159965535">Weergegeven gegevens verwijderen?</translation>
@@ -2895,6 +2899,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4089235344645910861">Instellingen opgeslagen. Synchronisatie gestart.</translation>
+<translation id="4090539374356483788">Geen vergaderingen vandaag</translation>
 <translation id="4091346685368677743">Delen met systeemaudio. Dit apparaat wordt uitgezet om audiofeedback te voorkomen.</translation>
 <translation id="4092709865241032354">Voeg je gebruikersnaam voor deze site toe, zodat Google Wachtwoordmanager je inloggegevens kan opslaan</translation>
 <translation id="4093955363990068916">Lokaal bestand:</translation>
@@ -2933,6 +2938,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4135370802895537423">Link openen in weergave rechts</translation>
 <translation id="4137923333452716643">Markeer de tekst die je in de leesmodus wilt openen</translation>
 <translation id="413915106327509564"><ph name="WINDOW_TITLE" />: HID-apparaat verbonden</translation>
+<translation id="4142827529465076053"><ph name="PRESET_NAME" /> behouden</translation>
 <translation id="4146026355784316281">Altijd openen met systeemviewer</translation>
 <translation id="4148957013307229264">Installeren...</translation>
 <translation id="4150201353443180367">Weergave</translation>
@@ -2982,6 +2988,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4206585797409671301">Toestemming om verzoeken te tonen</translation>
 <translation id="4207638506590582629"><ph name="DEVICE_NAME" /> (<ph name="LAST_ACTIVE_TIME" />)</translation>
 <translation id="4207932031282227921">Rechten gevraagd, druk op F6 om te reageren</translation>
+<translation id="4208735142505895994">Profiel gemaakt voor <ph name="USER_EMAIL" />. In dit menu kun je van profiel wisselen.</translation>
 <translation id="4209092469652827314">Groot</translation>
 <translation id="4209247656298167054">Geen update</translation>
 <translation id="4209251085232852247">Uitgezet</translation>
@@ -3031,7 +3038,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4255841059940367080">Realtime, AI-gestuurde bescherming tegen gevaarlijke sites, downloads en extensies op basis van je browsegegevens die naar Google worden gestuurd.</translation>
 <translation id="4256316378292851214">&amp;Video opslaan als...</translation>
 <translation id="4257175174234042421">Wachtwoord automatisch wijzigen</translation>
-<translation id="4258860425202724393">{NUM_GROUPS,plural, =1{Groep behouden}other{Groepen behouden}}</translation>
 <translation id="4262004481148703251">Waarschuwing sluiten</translation>
 <translation id="4262060800239714974">Synchroniseer je geschiedenis en tabbladen met <ph name="EMAIL" /> om de tabbladen van <ph name="DEVICE" /> te krijgen. Je kunt de synchronisatie op elk moment stopzetten via de instellingen. Google kan Zoeken en andere services personaliseren op basis van je geschiedenis.</translation>
 <translation id="4263470758446311292">Krijg maximale geheugenbesparingen. Je tabbladen worden na een kortere periode inactief.</translation>
@@ -3040,6 +3046,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4265517943561857930">Geluid van site bovenaan aanzetten</translation>
 <translation id="426564820080660648">Gebruik ethernet, wifi of mobiele data om op updates te controleren.</translation>
 <translation id="426652736638196239">Dit IBAN-nummer wordt alleen op dit apparaat opgeslagen</translation>
+<translation id="4266880267902413153">Als dit aanstaat, worden gegevens opgeslagen in je Google-account, <ph name="EMAIL" />, en kun je ze op al je apparaten gebruiken. Staat dit uit, dan worden gegevens alleen opgeslagen op dit apparaat.</translation>
 <translation id="4267792239557443927">{COUNT,plural, =0{Geen wachtwoorden gevonden}=1{1 resultaat gevonden}other{{COUNT} resultaten gevonden}}</translation>
 <translation id="4268168858499812335">Beschikbare snelkoppelingen voor sites</translation>
 <translation id="4268516942564021145">Deze instelling is niet beschikbaar voor je account.</translation>
@@ -3104,7 +3111,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4330963457501417204">Samengevouwen tabbladen uitvouwen door de cursor erop te plaatsen</translation>
 <translation id="4334768748331667190">Je krijgt <ph name="MODULE_NAME" /> niet meer te zien</translation>
 <translation id="4335835283689002019">Safe Browsing staat uit</translation>
-<translation id="4336342431188283719">Aanbeveling gebruiken</translation>
 <translation id="4336967529148557673">Je moet inloggen voordat Chromium deze taak kan afronden</translation>
 <translation id="433776600277609450">Filter toevoegen</translation>
 <translation id="4339203724549370495">App verwijderen</translation>
@@ -3140,7 +3146,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4370759810292068807">Deze functies gebruiken AI, bevinden zich in een vroege ontwikkelingsfase en zitten er weleens naast</translation>
 <translation id="4373973310429385827">Vuurtoren</translation>
 <translation id="4375035964737468845">Gedownloade bestanden openen</translation>
-<translation id="4375713324844644827">Op <ph name="DEVICE" /></translation>
 <translation id="4376226992615520204">Locatie staat uit</translation>
 <translation id="4377363674125277448">Er is een probleem met het certificaat van de server.</translation>
 <translation id="4378154925671717803">Telefoon</translation>
@@ -3268,6 +3273,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4510195992002502722">Kan feedback niet sturen. Opnieuw proberen…</translation>
 <translation id="4511344327646819192">Als je niet wilt dat anderen je wachtwoord gebruiken, wijzig je het op <ph name="WEBSITE" /></translation>
 <translation id="4513946894732546136">Feedback</translation>
+<translation id="4514978952234852339">{NUM_PASSWORDS,plural, =1{# wachtwoord}other{# wachtwoorden}}</translation>
 <translation id="4516395361210407049">De knoppen op werkbalk zijn gereset</translation>
 <translation id="4519331665958994620">Sites kunnen toegang tot je camera vragen</translation>
 <translation id="452039078290142656">onbekende apparaten van <ph name="VENDOR_NAME" /></translation>
@@ -3281,6 +3287,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4531451811601110068">Je kunt het opnieuw proberen of contact opnemen met je beheerder voor hulp</translation>
 <translation id="4532183705767666195">{COUNT,plural, =1{1 toegangssleutel}other{{COUNT} toegangssleutels}}</translation>
 <translation id="4532646538815530781">Deze site gebruikt bewegingssensoren.</translation>
+<translation id="4533776209722472459"><ph name="PRESET_NAME" /> behouden</translation>
 <translation id="4533985347672295764">CPU-tijd</translation>
 <translation id="4535127706710932914">Standaardprofiel</translation>
 <translation id="4538417792467843292">Woord verwijderen</translation>
@@ -3324,6 +3331,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4580596421317071374">Wachtwoorden worden opgeslagen in <ph name="GOOGLE_PASSWORD_MANAGER" /> op dit apparaat.</translation>
 <translation id="4582297591746054421">Sites lezen je klembord meestal voor functies zoals behoud van opmaak van de tekst die je hebt gekopieerd</translation>
 <translation id="4582563038311694664">Alle instellingen opnieuw instellen</translation>
+<translation id="458270732699112320">Maak een profiel voor het account op een ander apparaat</translation>
 <translation id="4584094413232466841">Deze informatie verwijderen uit automatisch invullen in Chrome?</translation>
 <translation id="4584770411839426377">Venster</translation>
 <translation id="4584836561445313300">Je organisatie kan bestaande browsegegevens, zoals wachtwoorden, bekijken en beheren</translation>
@@ -3388,6 +3396,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4648491805942548247">Onvoldoende rechten</translation>
 <translation id="4652921642122345344">Spraaksnelheid <ph name="RATE" />x</translation>
 <translation id="4654801841330730814">Alle</translation>
+<translation id="4656293982926141856">Deze computer</translation>
 <translation id="4656949320553787832">Slepen en neerzetten voor gesplitste weergave toestaan aan de linker-, rechter- of onderrand van het venster</translation>
 <translation id="4657724094180965385">Niet geïnteresseerd</translation>
 <translation id="4657810666108475055">Tabbladen zoeken</translation>
@@ -3428,7 +3437,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4688036121858134881">ID van lokaal logboek: <ph name="WEBRTC_EVENT_LOG_LOCAL_ID" />.</translation>
 <translation id="4688870304423708920">Check je internetverbinding en probeer Gemini opnieuw te gebruiken</translation>
 <translation id="4692342362587775867">Meldingen van deze site kunnen storend zijn</translation>
-<translation id="4692530924160500770">{MEMBER_COUNT,plural, =1{# lid in de groep}other{# leden in de groep}}</translation>
 <translation id="4692623383562244444">Zoekmachines</translation>
 <translation id="4692736633446859167">Je hebt er eerder voor gekozen om geen extensies op <ph name="SITE" /> toe te staan. Als je deze site hier toevoegt, kunnen andere extensies ook vragen om je sitegegevens op <ph name="SITE" /> te lezen en te wijzigen.</translation>
 <translation id="4693155481716051732">Sushi</translation>
@@ -3442,13 +3450,13 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4700248816060146237">Welkom bij Gemini Enterprise in Chrome</translation>
 <translation id="4700734033170984447">Deze pagina samenvatten met Gemini</translation>
 <translation id="4705082603944362042">{MIN_PIN_LENGTH,plural, =1{Geef je nieuwe pincode op. Een pincode moet uit minstens 1 teken bestaan en mag letters, cijfers en andere tekens bevatten.}other{Geef je nieuwe pincode op. Een pincode moet uit minstens # tekens bestaan en mag letters, cijfers en andere tekens bevatten.}}</translation>
-<translation id="4705416609012354006">Gebruik <ph name="USER_EMAIL_ADDRESS" /> in een nieuw profielvenster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="4707337002099455863">Altijd op alle sites</translation>
 <translation id="4708849949179781599">Stop <ph name="PRODUCT_NAME" /></translation>
 <translation id="4708892882822652439">Tabbladaudio ook toestaan</translation>
 <translation id="4710347732286177840">Selecteer een gedeelte van het scherm voor een follow-up</translation>
 <translation id="4711638718396952945">Instellingen herstellen</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
+<translation id="4713137606517046007">Overschakelen naar het account op je tablet</translation>
 <translation id="4713409221649555176">Verwijderen als je alle vensters sluit</translation>
 <translation id="4714414859110184926">Toegangssleutels ophalen</translation>
 <translation id="4715398813921022332">Kan veel taken uitvoeren, dus één download dekt meerdere functies</translation>
@@ -3483,6 +3491,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4745500401920035244">Je beheerder heeft een wijziging in het systeem aangebracht waardoor sommige oude profielen niet meer kunnen worden gebruikt. Je hebt geen toegang meer tot dit profiel, maar je kunt het nog wel verwijderen.</translation>
 <translation id="4746757725581505837">Je staat op het punt om je gegevens van <ph name="BRAND" /> te verwijderen die zijn opgeslagen op dit apparaat</translation>
 <translation id="4748783296226936791">Sites maken meestal verbinding met HID-apparaten voor functies die ongebruikelijke toetsenborden, gamecontrollers en andere apparaten gebruiken</translation>
+<translation id="4750394297954878236">Suggesties</translation>
 <translation id="475088594373173692">Eerste gebruiker</translation>
 <translation id="4751925628341802838">Log in en synchroniseer je geschiedenis en tabbladen met <ph name="EMAIL" /> om de geschiedenis van je andere apparaten te krijgen. Je kunt ook onder andere je extensies op al je apparaten gebruiken. Je kunt de synchronisatie op elk moment stopzetten via de instellingen. Google kan Zoeken en andere services personaliseren op basis van je geschiedenis.</translation>
 <translation id="4754590344707355551">Breid je browser uit met extensies</translation>
@@ -3513,6 +3522,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4777866634702576038">Tabbladgroep verwijderen?</translation>
 <translation id="4778630024246633221">Certificaatbeheer</translation>
 <translation id="4778653490315793244">Er is nog niets om te laten zien</translation>
+<translation id="4778654838507641640">Overschakelen naar het account op je andere computer</translation>
 <translation id="4779083564647765204">Zoom</translation>
 <translation id="4779136857077979611">Onigiri</translation>
 <translation id="4780321648949301421">Bewaar pagina als...</translation>
@@ -3594,6 +3604,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4864334716800138793">Instellen van werkprofiel is uitgezet door je organisatie</translation>
 <translation id="4865526064010209178"><ph name="TASK_TITLE" />: Werken aan je Gemini-app-taak in Chrome. Check Chrome voor meer updates</translation>
 <translation id="486635084936119914">Bepaalde bestandstypen na downloaden automatisch openen</translation>
+<translation id="4867297348137739678">Vorige week</translation>
 <translation id="4868284252360267853">De focus staat momenteel niet op dit dialoogvenster. Druk op Command-Shift-Option A om de focus op dit dialoogvenster te zetten.</translation>
 <translation id="4869170227080975044">ChromeOS-netwerkgegevens lezen</translation>
 <translation id="4870724079713069532">Je kunt ondersteunde bestanden openen en bewerken met deze app vanuit de bestandsverkenner of andere apps. Ga naar de <ph name="BEGIN_LINK" />Windows-instellingen<ph name="END_LINK" /> om te bepalen welke bestanden standaard worden geopend in deze app.</translation>
@@ -3685,6 +3696,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4954652437333037880">Archief</translation>
 <translation id="4954831709600868883">Stel een vraag over <ph name="TEXT" /></translation>
 <translation id="4956593309300508411">Delen stoppen?</translation>
+<translation id="4957834029862932650">Je andere computer gebruikt een ander account met meer opgeslagen informatie. Als je dat account naar deze computer wilt halen, maak je een profiel in een nieuw venster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="4958009531430054995">Alleen opslaan in een map op dit apparaat?</translation>
 <translation id="4958931830785526368">Geluid van site onderaan uitzetten</translation>
 <translation id="4959262764292427323">Wachtwoorden worden in je Google-account opgeslagen, zodat je deze op elk apparaat kunt gebruiken</translation>
@@ -3719,6 +3731,8 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="4992066212339426712">Geluid aanzetten</translation>
 <translation id="4994754230098574403">Instellen</translation>
 <translation id="4995676741161760215">Aan, extensie staat aan</translation>
+<translation id="4996127101220660414">Je telefoon gebruikt een ander account met meer opgeslagen informatie. Je kunt dat account ook op deze computer gebruiken. Je huidige tabbladen blijven geopend.</translation>
+<translation id="4996607983523315798">Teruggaan</translation>
 <translation id="4997086284911172121">Geen internetverbinding.</translation>
 <translation id="4999850761179946438">Vraag het Gemini over deze afbeelding</translation>
 <translation id="5001526427543320409">Cookies van derden</translation>
@@ -3759,11 +3773,13 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5045367873597907704">Over HID-apparaten</translation>
 <translation id="5045550434625856497">Onjuist wachtwoord</translation>
 <translation id="504561833207953641">Wordt geopend in een bestaande browsersessie.</translation>
+<translation id="5050042263972837708">Groepsnaam</translation>
 <translation id="5051461727068120271">Niet-geverifieerd bestand downloaden</translation>
 <translation id="5051836348807686060">De spellingcontrole wordt niet ondersteund voor de talen die je hebt geselecteerd</translation>
 <translation id="5052499409147950210">Site bewerken</translation>
 <translation id="5053233576223592551">Gebruikersnaam toevoegen</translation>
 <translation id="5054634168672649013">{COUNT,plural, =1{Je moet het nu wijzigen}other{Je moet ze nu wijzigen}}</translation>
+<translation id="5055015094595227120">Exacte locatie</translation>
 <translation id="5057110919553308744">Wanneer je op de extensie klikt</translation>
 <translation id="5057480703570202545">Downloadgeschiedenis</translation>
 <translation id="5058771692413403640"><ph name="SITE" /> wil verifiëren dat jij het bent</translation>
@@ -3803,7 +3819,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5091636240353511739">Pincode tonen</translation>
 <translation id="5092567114307895466">Check of je in aanmerking komt en aan de vereisten voldoet</translation>
 <translation id="5093447877601682598">Feedback sturen over de tabbladstrook</translation>
-<translation id="5093569275467863761">Incognitosubframe in Back-Forward Cache: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094176498302660097">Je kunt ondersteunde bestanden openen en bewerken met deze app vanuit de app Bestanden of andere apps. <ph name="BEGIN_LINK" />Bekijk hoe je standaard-apps instelt op je apparaat<ph name="END_LINK" /> om te bepalen welke bestanden standaard worden geopend in deze app.</translation>
 <translation id="5094721898978802975">Communiceren met samenwerkende legitieme apps</translation>
 <translation id="5095252080770652994">Voortgang</translation>
@@ -3813,7 +3828,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5098963855433723436">Wordt geopend in een afzonderlijke app</translation>
 <translation id="5100775515702043594"><ph name="EXTENSION_NAME" /> is vastgezet door je beheerder</translation>
 <translation id="5101683448725092498">Back-up maken</translation>
-<translation id="5105228265654873067">{NUM_GROUPS,plural, =1{Groep verwijderen}other{Groepen verwijderen}}</translation>
 <translation id="5107093668001980925"><ph name="MODULE_NAME" /> nooit tonen</translation>
 <translation id="5109044022078737958">Mia</translation>
 <translation id="5111326646107464148">Groep openen in nieuw venster</translation>
@@ -3865,6 +3879,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5163910114647549394">Tabblad verplaatst naar einde van tabbladstrook</translation>
 <translation id="5166614864040402649">Ga terug naar de weergave Naast elkaar door Instellingen en dan Weergave te openen en Zijvenster te selecteren.</translation>
 <translation id="5170568018924773124">Tonen in map</translation>
+<translation id="5170728736029349208">Maak een profiel voor het account op je tablet</translation>
 <translation id="5171045022955879922">Zoek of typ een URL</translation>
 <translation id="5171343362375269016">Wisselgeheugen</translation>
 <translation id="5173668317844998239">Vingerafdrukken toevoegen en verwijderen die zijn opgeslagen op je beveiligingssleutel</translation>
@@ -3938,6 +3953,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5240247138804326767">Gesplitste weergave rangschikken</translation>
 <translation id="5241361816687301119">Openen in &amp;geïsoleerd venster</translation>
 <translation id="5244474230056479698">Synchroniseren met <ph name="EMAIL" /></translation>
+<translation id="5244640756118398205">Geschiedenissynchronisatie staat uit op <ph name="DEVICE_NAME" /></translation>
 <translation id="5246282308050205996"><ph name="APP_NAME" /> is vastgelopen. Klik op deze ballon om de app opnieuw te starten.</translation>
 <translation id="5247243947166567755"><ph name="BOOKMARK_TITLE" /> selecteren</translation>
 <translation id="524751727772074981">Stel een vraag met Gemini in Chrome, zonder je tabblad te verlaten</translation>
@@ -3958,6 +3974,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="526622169288322445">Meer acties voor <ph name="ADDRESS_SUMMARY" /></translation>
 <translation id="5267544731219369573">Als je Vaardigheden wilt gebruiken, log je in bij Chrome met een Google-account waarvoor Gemini in Chrome aanstaat</translation>
 <translation id="5267572070504076962">Zet Safe Browsing aan om bescherming tegen gevaarlijke sites te krijgen</translation>
+<translation id="5269594127152097328">Niets gesloten de laatste tijd</translation>
 <translation id="5269659747698455324">Je toegangssleutels ontgrendelen</translation>
 <translation id="5269977353971873915">Afdrukken mislukt</translation>
 <translation id="5271124474068841290">Deelt het huidige tabblad met Gemini, zelfs als je van tabblad wisselt. Je gegevens worden niet gebruikt om generatieve AI-modellen te verbeteren.</translation>
@@ -4019,6 +4036,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5340787663756381836">&amp;Zoeken en bewerken</translation>
 <translation id="534449933710420173">Naamloze map</translation>
 <translation id="5345916423802287046">App starten als je inlogt</translation>
+<translation id="5346502268358693029">Als dit aanstaat, worden gegevens opgeslagen in je Google-account, <ph name="EMAIL" />, en kun je ze op al je apparaten gebruiken. Staat dit uit, dan worden gegevens alleen opgeslagen op dit apparaat. Ga naar de <ph name="LINK_BEGIN" />ChromeOS-instellingen<ph name="LINK_END" /> voor de synchronisatieopties van ChromeOS.</translation>
 <translation id="5350116201946341974">Speels</translation>
 <translation id="535123479159372765">Tekst gekopieerd vanaf ander apparaat</translation>
 <translation id="5352257124367865087">Siterechten beheren</translation>
@@ -4026,6 +4044,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5357010010552553606">Geen toestemming om automatisch op volledig scherm te openen</translation>
 <translation id="5359910752122114278">1 resultaat</translation>
 <translation id="5359944933953785675"><ph name="NUM" /> tabblad</translation>
+<translation id="5361178654165527562">Vergaderingen voor de komende 7 dagen worden hier getoond</translation>
 <translation id="5362741141255528695">Selecteer een privésleutelbestand.</translation>
 <translation id="536278396489099088">ChromeOS-systeemstatus en -rapporten</translation>
 <translation id="5362916924854054326">SharePoint- en OneDrive-bestanden niet tonen</translation>
@@ -4191,7 +4210,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5542132724887566711">Profiel</translation>
 <translation id="5543983818738093899">Status controleren…</translation>
 <translation id="5544910982070988770">Je dag in kaarten</translation>
-<translation id="554517701842997186">Weergaveprogramma</translation>
 <translation id="5545335608717746497">{NUM_TABS,plural, =1{Tabblad toevoegen aan groep}other{Tabbladen toevoegen aan groep}}</translation>
 <translation id="554535686826424776">Kortingsbonnen vinden</translation>
 <translation id="5546865291508181392">Zoek</translation>
@@ -4227,7 +4245,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5572166921642484567">Een kleurenschemamodus kiezen</translation>
 <translation id="5572252023412311448">Sitegegevens tonen voor <ph name="SITE_GROUP" /></translation>
 <translation id="557506220935336383">Extensierechten voor andere sites bekijken</translation>
-<translation id="5575473780076478375">Incognito-extensie: <ph name="EXTENSION_NAME" /></translation>
 <translation id="557893471177655572">Regelfocus proberen</translation>
 <translation id="5579039729633239699">{ITEM_COUNT,plural, =1{1 item wordt alleen op dit apparaat opgeslagen. Als je het op je andere apparaten wilt gebruiken, <ph name="BEGIN_LINK" />sla je het op in je Google-account<ph name="END_LINK" />.}other{{ITEM_COUNT} items worden alleen op dit apparaat opgeslagen. Als je ze op je andere apparaten wilt gebruiken, <ph name="BEGIN_LINK" />sla je ze op in je Google-account<ph name="END_LINK" />.}}</translation>
 <translation id="5579225964082017560"><ph name="SITE" /> verwijderen uit de lijst <ph name="SECTION_HEADER" /></translation>
@@ -4243,6 +4260,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5587592231724900065">Een extensie beheert deze instelling</translation>
 <translation id="5588712142463367677">Sites op pagina filteren</translation>
 <translation id="5591465468509111843">Erg wijd</translation>
+<translation id="5592724290430498199"><ph name="FIRST_ITEM" /> · <ph name="SECOND_ITEM" /></translation>
 <translation id="5594371836748657471">Microfoon staat uit in Systeeminstellingen van je Mac</translation>
 <translation id="5594899180331219722">Bestand selecteren</translation>
 <translation id="5595307023264033512">Totale opslagruimte gebruikt door sites: <ph name="TOTAL_USAGE" /></translation>
@@ -4271,7 +4289,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5623842676595125836">Logboek</translation>
 <translation id="5624120631404540903">Wachtwoorden beheren</translation>
 <translation id="5624959475330585145">Vragen voordat niet-beveiligde verbindingen worden gebruikt</translation>
-<translation id="5625225435499354052">Bewerken in Google Pay</translation>
 <translation id="5632059346822207074">Rechten gevraagd, druk op Ctrl + Volgende om te reageren</translation>
 <translation id="5632221585574759616">Meer informatie over extensierechten</translation>
 <translation id="5632300633605675627">Je profiel instellen…</translation>
@@ -4342,6 +4359,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="5719854774000914513">Sites kunnen vragen of ze verbinding mogen maken met HID-apparaten</translation>
 <translation id="5720729194423017301">Snelkoppelingen voor sites en zoekmachines</translation>
 <translation id="5722086096420375088">Groen/wit</translation>
+<translation id="572328651809341494">Recente tabbladen</translation>
 <translation id="5723508132121499792">Geen actieve achtergrondapps</translation>
 <translation id="5724723163580775373">Grote focus</translation>
 <translation id="5725112283692663422">Stuur feedback voor Thema maken met AI</translation>
@@ -4504,6 +4522,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
   Openbare exponent (<ph name="PUBLIC_EXPONENT_NUM_BITS" />-bits):
   <ph name="EXPONENT_HEX_DUMP" /></translation>
 <translation id="5915207966717429886">Toestaan dat gegevens worden opgeslagen</translation>
+<translation id="5915683862610989323">Inplannen voor later</translation>
 <translation id="5916664084637901428">Aan</translation>
 <translation id="59174027418879706">Aangezet</translation>
 <translation id="5922493635960054020">Blokkeer de toegang tot JavaScript-optimalisatie op nieuwe bezochte sites. Vereist Safe Browsing</translation>
@@ -4602,6 +4621,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6022659036123304283">Personaliseer Chrome voor jou</translation>
 <translation id="6024317249717725918">Videoframe &amp;doorzoeken met <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
 <translation id="6025215716629925253">Stack-tracering</translation>
+<translation id="6025847581686394662">Je kunt je tabbladen naar de zijkant verplaatsen door een contextmenu voor tabbladen te openen en Tabbladen verticaal tonen te selecteren.</translation>
 <translation id="6026819612896463875"><ph name="WINDOW_TITLE" />: USB-apparaat verbonden</translation>
 <translation id="6027945736510816438">Bedoelde je <ph name="WEBSITE" />?</translation>
 <translation id="6028117231645531007">Vingerafdruk toevoegen</translation>
@@ -4718,6 +4738,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6155141482566063812">Achtergrondtabblad deelt je scherm</translation>
 <translation id="6156323911414505561">Bookmarkbalk tonen</translation>
 <translation id="6156863943908443225">Script in cachegeheugen</translation>
+<translation id="6157917544115107235">Je moet misschien de tabbladen voor sommige Google-apps vernieuwen, zoals Gmail of YouTube.</translation>
 <translation id="615930144153753547">Sites kunnen afbeeldingen laten zien</translation>
 <translation id="6160625263637492097">Certificaten voor verificatie kiezen</translation>
 <translation id="6160887111111841751">Opgeslagen informatie verschijnt hier</translation>
@@ -4763,6 +4784,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6200780647297916498">Positie van tabblad</translation>
 <translation id="6201345951596836663">Link gekopieerd</translation>
 <translation id="6203247599828309566">Je hebt een notitie voor een wachtwoord op deze site opgeslagen. Klik op het sleutelicoon om de notitie te bekijken.</translation>
+<translation id="6205807433466016885">Je kunt je tabbladen weer naar de zijkant verplaatsen door met de rechtermuisknop op de tabbladstrook te klikken en Tabbladen verticaal tonen te selecteren.</translation>
 <translation id="6205993460077903908"><ph name="WINDOW_TITLE" />: microfoonopname</translation>
 <translation id="6206199626856438589">Je wordt uitgelogd van de getoonde sites, waaronder in geopende tabbladen</translation>
 <translation id="6206311232642889873">A&amp;fbeelding kopiëren</translation>
@@ -4806,7 +4828,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6247557882553405851">Google Wachtwoordmanager</translation>
 <translation id="6248988683584659830">Zoek in de instellingen</translation>
 <translation id="6250186368828697007">Details zijn verborgen terwijl je je scherm deelt</translation>
-<translation id="6250887692313997958">Kies een tabblad om toe te voegen aan de gesplitste weergave</translation>
 <translation id="6251870443722440887">GDI-handles</translation>
 <translation id="6251924700383757765">Privacybeleid</translation>
 <translation id="6253801023880399036">Wachtwoorden worden opgeslagen in <ph name="GOOGLE_PASSWORD_MANAGER" />.</translation>
@@ -4919,7 +4940,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6383382161803538830">De leesmodus is niet beschikbaar op deze pagina</translation>
 <translation id="638418309848716977">Ondersteunde links</translation>
 <translation id="6384275966486438344">Je zoekinstellingen wijzigen in: <ph name="SEARCH_HOST" /></translation>
-<translation id="6384512202164833048">{NUM_GROUPS,plural, =1{Behoud deze groep om later tabbladen toe te voegen of verwijder de groep als je deze niet meer nodig hebt.}other{Behoud deze groepen om later tabbladen toe te voegen of verwijder de groepen als je ze niet meer nodig hebt.}}</translation>
 <translation id="6385382178401976503">Kaart <ph name="CARD" /></translation>
 <translation id="6385994920693662133">Waarschuwing: Gedetailleerde logboekregistratie staat aan. De onderstaande logboeken kunnen URL's of andere gevoelige informatie bevatten. Check de informatie om te zien of je akkoord gaat met het indienen van deze informatie.</translation>
 <translation id="6388152137132427505">Deel de link altijd verstandig. Links verlopen na 48 uur.</translation>
@@ -4928,6 +4948,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6390046581187330789">{COUNT,plural, =0{Geen}=1{Voor <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /> en 1 ander domein}other{Voor <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /> en {COUNT} andere domeinen}}</translation>
 <translation id="6393156038355142111">Sterk wachtwoord voorstellen</translation>
 <translation id="6393550101331051049">Toestemming om onveilige content te bekijken</translation>
+<translation id="6394271730634470150">Selecteren op dit scherm</translation>
 <translation id="6394634179843537518">Bestand toevoegen</translation>
 <translation id="6395423953133416962"><ph name="BEGIN_LINK1" />Systeeminformatie<ph name="END_LINK1" /> en <ph name="BEGIN_LINK2" />statistische gegevens<ph name="END_LINK2" /> verzenden</translation>
 <translation id="6397487714290370018">Herstart om te browsen met Gemini Enterprise in Chrome</translation>
@@ -5012,7 +5033,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6480327114083866287">Beheerd door <ph name="MANAGER" /></translation>
 <translation id="6480532238409319936">Updatebewerking mislukt</translation>
 <translation id="6483485061007832714">Download openen</translation>
-<translation id="6483727753854114405">{NUM_GROUPS,plural, =1{Tabbladgroep behouden?}other{Tabbladgroepen behouden?}}</translation>
 <translation id="6486301003991593638">Gebruik een nieuwere versie van Windows om toegangscodes te beheren</translation>
 <translation id="6488266788670893993"><ph name="BRAND" /> kan je wachtwoorden niet checken op gegevenslekken. Check je internetverbinding.</translation>
 <translation id="6491890991754498129">Openen &amp;met…</translation>
@@ -5028,7 +5048,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6505525633061207363">inloggegevens, inloggen, toegangssleutel, vergrendeling, kluis, sleutels, inloggen, inloggen, inloggen</translation>
 <translation id="6507194767856842483">{NUM_SUB_APP_INSTALLS,plural, =1{<ph name="APP_NAME" /> wil de volgende app installeren op dit apparaat:}other{<ph name="APP_NAME" /> wil de volgende apps installeren op dit apparaat:}}</translation>
 <translation id="6508248480704296122">Gerelateerd aan <ph name="NAME_PH" /></translation>
-<translation id="6508261954199872201">Applicatie: <ph name="APP_NAME" /></translation>
 <translation id="6512759338201777379">Afbeelding <ph name="INDEX" /> van <ph name="SUBJECT" /> gegenereerd, met de stemming <ph name="MOOD" />.</translation>
 <translation id="6516990372629061585">Geïmporteerde certificaten van Linux bekijken</translation>
 <translation id="6517382055541687102">Het geselecteerde apparaat is gewijzigd in <ph name="DEVICE_NAME" /></translation>
@@ -5153,7 +5172,6 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6630117778953264026">Betere beveiliging</translation>
 <translation id="6630211688479622571">Meest recente tonen</translation>
 <translation id="6630452975878488444">Sneltoets voor selectie</translation>
-<translation id="6633847349217844732">{NUM_GROUPS,plural, =1{Groep verlaten}other{Groepen verlaten}}</translation>
 <translation id="663569763553406962">Bekijken welke extensies een site kunnen lezen of wijzigen</translation>
 <translation id="6636258750460740634">Geschiedenis</translation>
 <translation id="6636623428211296678">Bekijk hieronder meer instellingen of rond nu af</translation>
@@ -5212,7 +5230,6 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6691936601825168937">&amp;Vooruit</translation>
 <translation id="6693745645188488741">{COUNT,plural, =1{1 pagina}other{{COUNT} pagina's}}</translation>
 <translation id="6693820805264897502">bestaande wachtwoorden vervangen</translation>
-<translation id="6694634756612002311">Delen beheren</translation>
 <translation id="6697172646384837537">Selecteer waar je je wachtwoorden wilt importeren.</translation>
 <translation id="6698810901424468597">Je gegevens lezen en wijzigen op <ph name="WEBSITE_1" /> en <ph name="WEBSITE_2" /></translation>
 <translation id="6698843902793742388">Wissel op elk moment tussen profielen</translation>
@@ -5257,6 +5274,7 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6738180164164974883">Toestaan dat cookies van derden worden ingesteld</translation>
 <translation id="6739153164244375709">Gemini Host Renderer</translation>
 <translation id="6739923123728562974">Bureaubladsnelkoppeling bekijken</translation>
+<translation id="6740921000592957362">{MINUTES,plural, =1{1 min}other{# min}}</translation>
 <translation id="6744397361782514824">Wisselen met weergave links</translation>
 <translation id="6745569635660688171">Screenshot van regioselectie</translation>
 <translation id="6746124502594467657">Omlaag</translation>
@@ -5269,10 +5287,10 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6756882635793733911">Stel vragen over alles op je scherm</translation>
 <translation id="6757615605516049275">Ontgrendel <ph name="TOKEN_NAME" />.</translation>
 <translation id="6760354150216532978">Waarschuwing: Deze site kan bewerkingen zien die je aanbrengt</translation>
+<translation id="6760445870754327294">Nieuw op je pagina Nieuw tabblad</translation>
 <translation id="676158322851696513"><ph name="EXTENSION_NAME" /></translation>
 <translation id="6761623907967804682">Sitegegevens op het apparaat niet toegestaan</translation>
 <translation id="6762861159308991328">Je kunt in de app-instellingen aanpassen hoe links worden geopend</translation>
-<translation id="676560328519657314">Je betaalmethoden in Google Pay</translation>
 <translation id="6766488013065406604">Naar Google Wachtwoordmanager</translation>
 <translation id="6767566652486411142">Een andere taal kiezen…</translation>
 <translation id="6767985414346720220"><ph name="DISPLAYED_TEXT" />, Gemini in Chrome</translation>
@@ -5319,7 +5337,6 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6802031077390104172"><ph name="USAGE" /> (<ph name="OID" />)</translation>
 <translation id="6803766346203101854">Deze site mag gegevens opslaan op je apparaat.</translation>
 <translation id="6805478749741295868">Dit is een experimentele AI-functie en zit er weleens naast.</translation>
-<translation id="6805817411033102703">Feedback over gedeelde tabbladgroepen</translation>
 <translation id="6807225474325352189">Klik op Mediabediening</translation>
 <translation id="6808039367995747522">Plaats je beveiligingssleutel en tik erop om door te gaan</translation>
 <translation id="6808166974213191158">Chrome OS Flex System Image Writer</translation>
@@ -5333,6 +5350,7 @@ Je hebt nog # gehackte wachtwoorden. Google Wachtwoordmanager raadt je aan deze 
 <translation id="6815787852028615386">Dit bestand is misleidend en kan onverwachte wijzigingen aanbrengen op je apparaat</translation>
 <translation id="6816637904848970547">Gebruik de pijl-omhoog en pijl-omlaag om door de lijst te navigeren.</translation>
 <translation id="6818198425579322765">Paginataal om te vertalen</translation>
+<translation id="6819620738406509436">Als je deze extensie wilt gebruiken, open je het menu Extensies in de werkbalk en klik je op deze extensie</translation>
 <translation id="6820107710950761542">Neem contact op met je beheerder of check <ph name="BEGIN_LINK" /><ph name="LINK_TEXT" /><ph name="END_LINK" /> voor meer informatie</translation>
 <translation id="6821439254917412979"><ph name="EXTENSION_NAME" /> losmaken</translation>
 <translation id="6822549133264420850">Stijl voor kleine focus</translation>
@@ -5366,7 +5384,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6846861364742126526">Gebruik je microfoon om te praten met Gemini. Je gegevens worden niet gebruikt om generatieve AI-modellen te verbeteren.</translation>
 <translation id="6847125920277401289">Maak ruimte vrij om door te gaan</translation>
 <translation id="6850286078059909152">Tekstkleur</translation>
-<translation id="6850925512806464982">Iedereen raakt meteen de toegang tot deze tabbladgroep kwijt en de groep wordt verwijderd van alle apparaten</translation>
 <translation id="6851497530878285708">App staat aan</translation>
 <translation id="6853118789186721762">Herinnering naar je <ph name="DEVICE_TYPE" /> gestuurd</translation>
 <translation id="6853767770825049629">Jaar voor <ph name="DROPDOWN_NAME" /></translation>
@@ -5483,6 +5500,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="6970861306198150268">Zorg dat je je huidige wachtwoord voor deze site opslaat</translation>
 <translation id="6971184043765343932">Je geüploade afbeelding</translation>
 <translation id="6971570759801670426"><ph name="CREDENTIAL_TYPE" /> bewerken voor gebruikersnaam: <ph name="USER_EMAIL" /></translation>
+<translation id="6972562776435626296">Kan een tabblad niet verplaatsen tussen vensters met verschillende profielen of modi.</translation>
 <translation id="697312151395002334">Toestemming om pop-ups te sturen en omleidingen te gebruiken</translation>
 <translation id="69739764870135975">Als Google ook je standaard zoekmachine is, krijg je betere, contextueel relevante suggesties te zien</translation>
 <translation id="6975703659587052829">belangrijke beveiligingsupdate</translation>
@@ -5499,6 +5517,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="698428203349952091">Site toevoegen aan lijst met niet-toegestane sites</translation>
 <translation id="6985235333261347343">Microsoft-sleutelherstelagent</translation>
 <translation id="698524779381350301">Automatisch toegang geven tot de volgende sites</translation>
+<translation id="6985734337846842170">Tabblad kan niet worden verplaatst.</translation>
 <translation id="6986887242592019603">Probeer de tabbladstrook samen te vouwen om meer ruimte te krijgen</translation>
 <translation id="6988403677482707277">Tabblad verplaatst naar begin van tabbladstrook</translation>
 <translation id="6988572888918530647">Google-account beheren</translation>
@@ -5627,12 +5646,14 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="71200494435060621">Deelnemen als <ph name="OWNER_FULL_NAME" /></translation>
 <translation id="7121728544325372695">Slimme streepjes</translation>
 <translation id="7123030151043029868">Toestemming om automatisch meerdere bestanden te downloaden</translation>
+<translation id="7123552243137865079">Vergaderingen voor vandaag en morgen worden hier getoond</translation>
 <translation id="7124712201233930202">Er wordt niet voldaan aan het beleid van je organisatie</translation>
 <translation id="7125576351373654452">Log in om onder andere je extensies op al je apparaten te gebruiken</translation>
 <translation id="7127980134843952133">Downloadgeschiedenis</translation>
 <translation id="7130680050151101667">Deze kaart niet tonen</translation>
 <translation id="7131040479572660648">Je gegevens voor <ph name="WEBSITE_1" />, <ph name="WEBSITE_2" /> en <ph name="WEBSITE_3" /> lezen</translation>
 <translation id="713122686776214250">Pa&amp;gina toevoegen...</translation>
+<translation id="7132242727287316150">{TAB_COUNT,plural, =1{Venster · 1 tabblad}other{Venster · # tabbladen}}</translation>
 <translation id="7133176876277573225">Gemini Enterprise kan je helpen om op sites te navigeren, formulieren in te vullen of andere taken uit te voeren die je het geeft.</translation>
 <translation id="7134227297966612037">Vragen stellen over deze pagina</translation>
 <translation id="7134951043985383439">Gevaarlijk bestand gedownload</translation>
@@ -5656,7 +5677,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7160835047878907171">Gesplitste weergave rangschikken: weergave onderaan actief</translation>
 <translation id="716210145227921528">Toegangssleutel verwijderd</translation>
 <translation id="7165263843655074092">Je krijgt standaardbeveiliging op dit apparaat</translation>
-<translation id="7166017546802325772">Geen updates voor deze groep</translation>
 <translation id="7167486101654761064">&amp;Altijd bestanden van dit type openen</translation>
 <translation id="7167492035723448423">Teruggaan naar <ph name="USER_EMAIL" /></translation>
 <translation id="7168109975831002660">Minimum lettergrootte</translation>
@@ -5731,13 +5751,12 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7227458944009118910">Hieronder vermelde apps kunnen ook protocollinks verwerken. Andere apps vragen om toestemming.</translation>
 <translation id="7232962679391151113">{BOOKMARK_COUNT,plural, =1{1 bookmark en andere items worden alleen op dit apparaat opgeslagen. Als je ze wilt gebruiken op je andere apparaten, sla je ze op in je Google-account.}other{{BOOKMARK_COUNT} bookmarks en andere items worden alleen op dit apparaat opgeslagen. Als je ze wilt gebruiken op je andere apparaten, sla je ze op in je Google-account.}}</translation>
 <translation id="723343421145275488">Afbeeldingen zoeken met <ph name="VISUAL_SEARCH_PROVIDER" /></translation>
-<translation id="7234562059184754703">Overschakelen naar <ph name="USER_EMAIL_ADDRESS" /> in dit venster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="7235716375204803342">Activiteiten ophalen...</translation>
 <translation id="7235737137505019098">Je beveiligingssleutel heeft niet voldoende ruimte voor meer accounts.</translation>
 <translation id="7235873936132740888">Sites kunnen speciale taken uitvoeren als je op bepaalde typen links klikt, zoals een bericht maken in je e-mailclient of nieuwe afspraken toevoegen aan je online agenda</translation>
 <translation id="7237454422623102448">Systeeminstellingen</translation>
 <translation id="7237820815228048635">Voor <ph name="EXAMPLE_DOMAIN_1" />, <ph name="EXAMPLE_DOMAIN_2" /></translation>
-<translation id="7238677216545503547">Je moet misschien de pagina's voor sommige Google-apps vernieuwen, zoals Gmail of YouTube.</translation>
+<translation id="7239335629631933323">Geschiedenis synchroniseren om tabbladen van andere apparaten te bekijken</translation>
 <translation id="7239401402533584029">Helpt je om iets op internet te schrijven door je tekst wat te verbeteren of je creatieve inspiratie te geven.</translation>
 <translation id="7241763419756062043">Kies je zoek- en browsekwaliteit</translation>
 <translation id="7243092385765551741">Toegangssleutel verwijderen?</translation>
@@ -5756,6 +5775,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="725758059478686223">Afdrukservice</translation>
 <translation id="7257666756905341374">Gegevens lezen die je kopieert en plakt</translation>
 <translation id="7258192266780953209">Transformaties</translation>
+<translation id="7258828758145722155">Gisteren bewerkt</translation>
 <translation id="7262162806583378242">Selecteer iets op je scherm terwijl je browst om te winkelen, te vertalen en te zoeken met AI</translation>
 <translation id="7262564444061174264">Meer informatie over de navigatiesnelkoppeling</translation>
 <translation id="7264695323040866038">De <ph name="APP" />-app altijd gebruiken om ondersteunde weblinks te openen?</translation>
@@ -5788,6 +5808,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7289386924227731009"><ph name="WINDOW_TITLE" />: rechten gevraagd, druk op F6 om te reageren</translation>
 <translation id="7290005709287747471">Deactiveren</translation>
 <translation id="7290139233643258082">Thema toepassen</translation>
+<translation id="7290439797519280788">Open Gemini op elk moment opnieuw in Chrome</translation>
 <translation id="7292067737327289208">Je <ph name="BEGIN_LINK" />browser wordt beheerd<ph name="END_LINK" /> door je organisatie en je <ph name="BEGIN_LINK" />profiel wordt beheerd<ph name="END_LINK" /> door <ph name="PROFILE_DOMAIN" /></translation>
 <translation id="7293774463163321848">Zoekgeschiedenis, Gemini-geschiedenis en wachtwoorden kunnen worden verwijderd in de beheerinstellingen</translation>
 <translation id="7296503797589217366">Map <ph name="FOLDER_TITLE" /> selecteren</translation>
@@ -5811,7 +5832,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7314814439604294185">Gemini Enterprise toont de genomen stappen en probeert de belangrijkste stappen te bevestigen voordat ze worden uitgevoerd. Je kunt op elk moment stoppen of zelf de controle overnemen.</translation>
 <translation id="7314989823816739632">Romantisch</translation>
 <translation id="7317342082064136423">Je account laten verifiëren</translation>
-<translation id="731827437403763009">AI-innovaties</translation>
 <translation id="7319983568955948908">Delen stoppen</translation>
 <translation id="7321545336522791733">Server niet bereikbaar</translation>
 <translation id="7321838786611890851">Je interacties met Gemini hebben misschien niet de beveiligingsmaatregelen die zijn ingesteld door <ph name="DOMAIN" /> en er kunnen andere voorwaarden voor privacy van gegevens van toepassing zijn</translation>
@@ -5822,8 +5842,8 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="732845903678043302">{BOOKMARK_COUNT,plural, =1{1 bookmark wordt alleen op dit apparaat opgeslagen. Als je het wilt gebruiken op je andere apparaten, sla je het op in je Google-account.}other{{BOOKMARK_COUNT} bookmarks worden alleen op dit apparaat opgeslagen. Als je ze wilt gebruiken op je andere apparaten, sla je ze op in je Google-account.}}</translation>
 <translation id="7328867076235380839">Ongeldige combinatie</translation>
+<translation id="7329498115253166766">Je andere computer gebruikt een ander account met meer opgeslagen informatie. Je kunt dit account ook op deze computer gebruiken. Je huidige tabbladen blijven geopend.</translation>
 <translation id="733058866272972585">Deze site mag geen ID's gebruiken om beveiligde content af te spelen.</translation>
-<translation id="7332053360324989309">Specifieke worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="7332618715997319332">Gestart</translation>
 <translation id="7335974957018254119">Spellingcontrole gebruiken voor</translation>
 <translation id="7337258336304389677">Je telefoon of tablet gebruiken</translation>
@@ -5861,6 +5881,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7364796246159120393">Bestand kiezen</translation>
 <translation id="7365995455115045224"><ph name="WINDOW_TITLE" /> - Vastgezet</translation>
 <translation id="7366415735885268578">Een site toevoegen</translation>
+<translation id="7368269419268714200">Deel dit scherm om een regio te selecteren</translation>
 <translation id="7368695150573390554">Alle offline gegevens worden verwijderd</translation>
 <translation id="736877393389250337"><ph name="URL" /> kan niet worden geopend in <ph name="ALTERNATIVE_BROWSER_NAME" />. Neem contact op met je systeembeheerder.</translation>
 <translation id="7368927539449986686">Zoekopdrachten op site bewerken</translation>
@@ -5926,7 +5947,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7421925624202799674">Paginabron &amp;weergeven</translation>
 <translation id="7422192691352527311">Voorkeuren...</translation>
 <translation id="7425037327577270384">Help me met schrijven</translation>
-<translation id="7427348830195639090">Achtergrondpagina: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7427729970025360383">Dit profiel wordt beheerd</translation>
 <translation id="7428628421298269695">Gesproken invoer gebruiken</translation>
 <translation id="7429568074268678162"><ph name="FILENAME" /> is misschien gevaarlijk. Voeg een wachtwoord toe als je wilt dat Chrome het verifieert. Je kunt het bestand ook rechtstreeks downloaden.</translation>
@@ -5954,7 +5974,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7461924472993315131">Vastzetten</translation>
 <translation id="7462644385455960321">Sluit het volledige scherm om tabbladen horizontaal te tonen</translation>
 <translation id="7463985990119325874">Je organisatie beheert hoe gegevens die door deze functies worden verzameld, mogen worden gebruikt.</translation>
-<translation id="7464645554245611385">Nieuwste update voor dit tabblad</translation>
 <translation id="7465778193084373987">URL voor intrekken van Netscape-certificaat</translation>
 <translation id="7466431077154602932">Compacte weergave</translation>
 <translation id="7467547999067230412">De zoekfunctionaliteit verbeteren met tabbladen, bestanden of een AI-tool</translation>
@@ -6006,6 +6025,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7508707215237589321"><ph name="CERT_NAME" /> verwijderen?</translation>
 <translation id="7508971277215079477">{MULTI_GROUP_TAB_COUNT,plural, =0{Tabblad sluiten en groep verwijderen?}=1{Tabblad sluiten en groep verwijderen?}other{Tabbladen sluiten en groepen verwijderen?}}</translation>
 <translation id="7509539379068593709">App verwijderen</translation>
+<translation id="7511089201454813690">Mijn pagina ongewijzigd laten</translation>
 <translation id="7513438205469584978">Suggesties op basis van je <ph name="BEGIN_LINK_GOOGLE_ACTIVITY" />Google-activiteit<ph name="END_LINK_GOOGLE_ACTIVITY" /></translation>
 <translation id="7514365320538308">Downloaden</translation>
 <translation id="7515139121338932179">Gebruik de vensterkiezer van je systeem om je venster te delen</translation>
@@ -6013,11 +6033,13 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7517292544534877198">De standaardversleuteling van Google gebruiken voor de wachtwoorden in je Google-account</translation>
 <translation id="7517959947270534934">Je gezinslid kan op dit moment geen wachtwoorden krijgen. Vraag ze Chrome te updaten en hun wachtwoorden te synchroniseren.</translation>
 <translation id="7518079994230200553">Deze optie is op dit moment niet beschikbaar.</translation>
+<translation id="7518369641379048523">Wisselen naar verticale tabbladen</translation>
 <translation id="752021853309481824">Log in als <ph name="EMAIL" /> om onder andere je opgeslagen informatie op al je apparaten te gebruiken</translation>
 <translation id="752098910262610337">Snelkoppelingen tonen</translation>
 <translation id="7521805955117875767">Je bookmarkbalk is verborgen omdat je deze niet recent hebt gebruikt</translation>
 <translation id="7525067979554623046">Maken</translation>
 <translation id="7526083414913154899">Meer informatie over Gemini-taken</translation>
+<translation id="7526139040829362392">Account wijzigen</translation>
 <translation id="7528224636098571080">Niet openen</translation>
 <translation id="7528440855533975803">{GROUP_COUNT,plural, =1{Groepering van tabbladgroep ongedaan maken?}other{Groepering van tabbladgroepen ongedaan maken?}}</translation>
 <translation id="75362970626182391">Nieuwe tabbladgroep</translation>
@@ -6038,6 +6060,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7552196109089297786">Uitloggen bij Microsoft</translation>
 <translation id="7552846755917812628">Probeer de volgende tips:</translation>
 <translation id="7554791636758816595">Nieuw tabblad</translation>
+<translation id="755673540429820145">Voorinstelling <ph name="PRESET_NAME" /> proberen</translation>
 <translation id="7561196759112975576">Altijd</translation>
 <translation id="7563576896417108627"><ph name="APP_NAME" /> aanpassen en beheren. Update is beschikbaar.</translation>
 <translation id="756445078718366910">Browservenster openen</translation>
@@ -6046,6 +6069,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7568014768212280234">Je tabbladgroep is vol, nieuwe leden kunnen niet deelnemen via de link</translation>
 <translation id="756876171895853918">Avatar aanpassen</translation>
 <translation id="7568790562536448087">Bijwerken</translation>
+<translation id="7569074589409043705">Feedback geven</translation>
 <translation id="7569983096843329377">Zwart</translation>
 <translation id="7573594921350120855">Sites gebruiken je videocamera meestal voor communicatiefuncties zoals videochatten</translation>
 <translation id="7576690715254076113">Sorteren</translation>
@@ -6059,6 +6083,8 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7586498138629385861">Chrome blijft actief terwijl er Chrome-apps zijn geopend.</translation>
 <translation id="7587297195142686341">Gemini kan voor je inloggen</translation>
 <translation id="7589448773774086276">Nieuwe gesplitste weergave met huidig tabblad</translation>
+<translation id="7590653189062281777">Als je Gemini in Chrome weer wilt gebruiken, klik je hier of druk je op <ph name="HOTKEY" /></translation>
+<translation id="7592220421768782272">Geen widgets</translation>
 <translation id="7595547011743502844"><ph name="ERROR" /> (foutcode <ph name="ERROR_CODE" />).</translation>
 <translation id="7597816893408026784">Openen vanuit de Mac-menubalk</translation>
 <translation id="7600054753482800821">Zoek&amp;machines en Site Search beheren</translation>
@@ -6086,13 +6112,14 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7620616707541471029">Kies een account om door te gaan</translation>
 <translation id="762200934554267613">Sites kunnen vragen om toegang tot andere apps en services op dit apparaat</translation>
 <translation id="7622768823216805500">Sites installeren betalingshandlers meestal voor winkelfuncties zoals gemakkelijk betalen</translation>
+<translation id="7625223912513642674">{NUM_AUTOFILL_ENTRIES,plural, =1{# item voor automatisch invullen}other{# items voor automatisch invullen}}</translation>
 <translation id="7625568159987162309">Rechten en op sites opgeslagen gegevens bekijken</translation>
 <translation id="7625823789272218216">Nieuw tabblad aan linkerkant</translation>
 <translation id="762730429396410864">Het CPU-prestatieniveau dat aan websites wordt gerapporteerd handmatig instellen</translation>
 <translation id="7627749368210392160">Sites kunnen deze functie gebruiken om toegang te krijgen tot andere apparaten in je lokale netwerk</translation>
 <translation id="7629206210984165492">Ingetogen</translation>
-<translation id="7629827748548208700">Tabblad: <ph name="TAB_NAME" /></translation>
 <translation id="7631887513477658702">&amp;Altijd bestanden van dit type openen</translation>
+<translation id="7634098349019154859">Drive openen</translation>
 <translation id="7635048370253485243">Vastgezet door je beheerder</translation>
 <translation id="7635733478696751470">Klik met de rechtermuisknop om gerelateerde tabbladen te groeperen</translation>
 <translation id="7636175154537919400">Klik met de rechtermuisknop om andere tabbladen tijdelijk te verbergen</translation>
@@ -6126,6 +6153,7 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7664442418269614729">Deze kaart gebruiken op je iPhone</translation>
 <translation id="7665445336029073980">Volledige downloadgeschiedenis</translation>
 <translation id="766635563210446220">Kan wachtwoorden niet importeren. Check of <ph name="FILENAME" /> de juiste indeling heeft. <ph name="BEGIN_LINK" />Meer informatie<ph name="END_LINK" /></translation>
+<translation id="7667327264512903617">Als je Gemini in Chrome weer wilt gebruiken, selecteer je de Gemini-knop bovenaan het venster</translation>
 <translation id="7668423670802040666">In Google Wachtwoordmanager voor <ph name="ACCOUNT" /></translation>
 <translation id="7669825497510425694">{NUM_ATTEMPTS,plural, =1{Onjuiste pincode. Je hebt nog één poging over.}other{Onjuiste pincode. Je hebt nog # pogingen over.}}</translation>
 <translation id="7671130400130574146">Titelbalk en kaders van systeem gebruiken</translation>
@@ -6140,9 +6168,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="7678588695732963732">Rechten voor alle USB-apparaten resetten?</translation>
 <translation id="7681095912841365527">Site kan Bluetooth gebruiken</translation>
 <translation id="7681597159868843240">Sites gebruiken de bewegingssensoren van je apparaat meestal voor functies zoals virtual reality of fitnesstracking</translation>
-<translation id="7681757571815416227">Als je je apparaat wilt gebruiken met je <ph name="DOMAIN" />-profiel, heeft je organisatie informatie over het apparaat nodig.
-
-Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser, het besturingssysteem van het apparaat en IP-adressen.</translation>
 <translation id="7684212569183643648">Geïnstalleerd door je beheerder</translation>
 <translation id="7684547908663093354">Log in om onder andere je wachtwoorden van <ph name="DEVICE" /> te gebruiken</translation>
 <translation id="7684803937028953000">Je organisatie heeft de lokale download van dit bestand geblokkeerd.</translation>
@@ -6172,6 +6197,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7716648931428307506">Selecteer waar je je wachtwoord wilt opslaan</translation>
 <translation id="7716781361494605745">URL voor beleid van certificeringsinstantie voor Netscape-certificaat</translation>
 <translation id="7719367874908701697">Zoomen op pagina</translation>
+<translation id="7719886413539966695">{NUM_READING_LIST_ITEMS,plural, =1{# leeslijstitem}other{# leeslijstitems}}</translation>
 <translation id="7721105961977907890"><ph name="WEBSITE" />, details bekijken</translation>
 <translation id="7721258531237831532">Je organisatie vereist een profiel</translation>
 <translation id="7724603315864178912">Knippen</translation>
@@ -6194,6 +6220,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7744047395460924128">Je afdrukgeschiedenis bekijken</translation>
 <translation id="7744192722284567281">Gevonden in een gegevenslek</translation>
 <translation id="7745554356330788383">Laad deze pagina opnieuw om je geüpdatete instellingen voor <ph name="EXTENSION_NAME" /> toe te passen op deze site</translation>
+<translation id="7746547737780904959">Voorinstellingen</translation>
 <translation id="7750228210027921155">Scherm-in-scherm</translation>
 <translation id="7751260505918304024">Alles bekijken</translation>
 <translation id="7752832973194460442">Informatie over Android-app</translation>
@@ -6252,6 +6279,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7810202088502699111">Er zijn pop-ups op deze pagina geblokkeerd</translation>
 <translation id="7810951505946824824">Chrome wordt mogelijk gemaakt door het opensource-project Chromium en andere <ph name="BEGIN_HIGHLIGHT" />opensource<ph name="END_HIGHLIGHT" />-software.</translation>
 <translation id="7811263553491007091">Probeer het opnieuw of maak een keuze uit een van de eerder gegenereerde thema's hieronder.</translation>
+<translation id="7811562792995120469">Momenteel ingelogd als <ph name="USER_EMAIL" /></translation>
 <translation id="7811926937048662341">Klik hier met de rechtermuisknop en selecteer Tabbladen verticaal tonen</translation>
 <translation id="7811986034759500329">Instellen in systeeminstellingen</translation>
 <translation id="7812170317334653156">Google Agenda verborgen</translation>
@@ -6285,6 +6313,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="784652447248278262">Huidig venster</translation>
 <translation id="7848244988854036372">Alles (<ph name="URL_COUNT" />) openen in nieuwe tabbladgroep</translation>
 <translation id="7848892492535275379"><ph name="CREDENTIAL_TYPE" /> voor <ph name="USER_EMAIL" /></translation>
+<translation id="7848926355794727168">Automatisch browsen</translation>
 <translation id="7849264908733290972">&amp;Afbeelding openen op nieuw tabblad</translation>
 <translation id="784934925303690534">Periode</translation>
 <translation id="7851303446278533774">Maak, plan en vat samen</translation>
@@ -6322,7 +6351,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7900950034255258543">Je organisatie kan informatie bekijken over het besturingssysteem, de browser, de instellingen en de geïnstalleerde software op het apparaat om te zorgen dat dit apparaat op een beveiligde manier kan worden gebruikt.</translation>
 <translation id="7901728443188947649">Afbeeldingen maken</translation>
 <translation id="7903481341948453971">Je schermvergrendeling gebruiken als je wachtwoorden invult</translation>
-<translation id="7903925330883316394">Hulpprogramma: <ph name="UTILITY_TYPE" /></translation>
 <translation id="790436879532554973">Zijbalk sluiten</translation>
 <translation id="7904492297081735975">Bookmarkmanager &amp;openen</translation>
 <translation id="7907312522152480478">Als je de tabbladen van je andere apparaten wilt krijgen, laat je verifiëren dat jij het bent en synchroniseer je je geschiedenis en tabbladen. Je kunt de synchronisatie op elk moment stopzetten via de instellingen. Google kan Zoeken en andere services personaliseren op basis van je geschiedenis.</translation>
@@ -6350,7 +6378,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="79312157130859720"><ph name="APP_NAME" /> deelt je scherm en audio.</translation>
 <translation id="7933314993013528982">{NUM_TABS,plural, =1{Dempen site opheffen}other{Dempen sites opheffen}}</translation>
 <translation id="7933486544522242079">&amp;Opslaan en delen</translation>
-<translation id="7933518760693751884">Klik op het bookmark-icoon om een pagina voor later op te slaan</translation>
 <translation id="7935072572536724392">Automatische wachtwoordwijziging mislukt</translation>
 <translation id="7936195481975600746">Gebruik de schermkiezer van je systeem om je scherm te delen</translation>
 <translation id="7937809006412909895">Diagnostische gegevens verzamelen</translation>
@@ -6368,7 +6395,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7946243258100028201"><ph name="ORIGIN" /> kan bestanden in <ph name="FOLDERNAME" /> bekijken en er eigen kopieën van maken totdat je alle tabbladen voor deze site sluit</translation>
 <translation id="7946586320617670168">Herkomst moet zijn beveiligd</translation>
 <translation id="794676567536738329">Rechten bevestigen</translation>
-<translation id="7947179918742716848">Profiel gemaakt voor <ph name="USER_EMAIL" />. Je kunt teruggaan naar je andere profiel in dit menu.</translation>
 <translation id="7947962633355574091">Videolink kopiëren</translation>
 <translation id="7947964080535614577">Sites kiezen er vaak voor advertenties te laten zien zodat ze hun content en services kosteloos kunnen aanbieden. Het is wel bekend dat bepaalde sites opdringerige of misleidende advertenties tonen.</translation>
 <translation id="7949038991703929816">Kan geschiedenis niet laden. Zorg dat de bestanden geldige updaterlogboeken bevatten.</translation>
@@ -6405,12 +6431,12 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="7980066177668669492">Base64-gecodeerde ASCII, meerdere certificaten</translation>
 <translation id="7981410461060625406">Een opgeslagen toegangssleutel gebruiken voor <ph name="APP_NAME" /></translation>
 <translation id="7981445433812028278">Kan je e-mailadres niet verifiëren</translation>
-<translation id="7982578888426609524">Nieuwste updates voor deze groep</translation>
 <translation id="7982789257301363584">Netwerk</translation>
 <translation id="7986295104073916105">Instellingen voor opgeslagen wachtwoorden lezen en wijzigen</translation>
 <translation id="798779949890829624">Deze instelling wordt beheerd door je beheerder</translation>
 <translation id="7988355189918024273">Toegankelijkheidsfuncties aanzetten</translation>
 <translation id="7992462686695281167">&amp;Incognito</translation>
+<translation id="7995510082635820598">Je kunt je tabbladen naar de zijkant verplaatsen door een contextmenu voor tabbladen te openen en Tabbladen verticaal tonen te selecteren.</translation>
 <translation id="7997826902155442747">Procesprioriteit</translation>
 <translation id="7998701048266085837">URL's</translation>
 <translation id="7999229196265990314">De volgende bestanden zijn gemaakt:
@@ -6426,7 +6452,6 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8001985815636144092">Kies hoe er toegang wordt gekregen tot je gegevens</translation>
 <translation id="8002597610026749658">Chrome kan ondertiteling maken voor de hier getoonde talen</translation>
 <translation id="8004092996156083991">Als je wachtwoorden zijn gehackt, laten we je dat weten.</translation>
-<translation id="8004582292198964060">Browser</translation>
 <translation id="8005600846065423578"><ph name="HOST" /> altijd toestaan om het klembord te bekijken</translation>
 <translation id="8006630792898017994">Spatiebalk of Tab</translation>
 <translation id="8006906484704059308">Blijven voorkomen dat deze site je MIDI-apparaten bedient en herprogrammeert</translation>
@@ -6440,9 +6465,11 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8014154204619229810">De updater wordt momenteel uitgevoerd. Klik op Vernieuwen om opnieuw te controleren.</translation>
 <translation id="8015021949830563076">Deze functie gebruikt AI, is nog in ontwikkeling en zit er weleens naast</translation>
 <translation id="8017679124341497925">Snelkoppeling bewerkt</translation>
+<translation id="8018192911041116887">Tabbladen delen</translation>
 <translation id="8018298733481692628">Dit profiel verwijderen?</translation>
 <translation id="8018313076035239964">Bepaal welke informatie websites kunnen gebruiken en welke content ze aan je kunnen laten zien</translation>
 <translation id="801927266093816478">Beheer hoe sites cookies en je gegevens gebruiken</translation>
+<translation id="8019287756929464919">Sommige van deze functies sturen gegevens naar Google. Check de relevante instellingen voor meer informatie</translation>
 <translation id="802154636333426148">Downloaden mislukt</translation>
 <translation id="8023133589013344428">Talen beheren in de instellingen van Chrome OS Flex</translation>
 <translation id="8023801379949507775">Extensies nu updaten</translation>
@@ -6457,17 +6484,18 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8029492516535178472"><ph name="WINDOW_TITLE" />: rechten gevraagd, druk op ⌘ + Option + pijl-omhoog om te reageren</translation>
 <translation id="8030814978699290230">Inloggen…</translation>
 <translation id="8034697324150621782">Wisselen met weergave bovenaan</translation>
-<translation id="8035059678007243127">Incognitopagina in Back-Forward Cache: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035129145306910594">Ja</translation>
 <translation id="8036143516314698610">Knop Opgeslagen tabbladgroepen tonen</translation>
 <translation id="8036193484521570992">Help Automatisch invullen te verbeteren</translation>
 <translation id="803639495237134713">Sneltoets aanpassen</translation>
 <translation id="8036504271468642248">Vorige zin</translation>
 <translation id="8037117027592400564">Alle tekst lezen die wordt gesproken met gesynthetiseerde spraak</translation>
+<translation id="8037262207035689217">Gewisseld naar het <ph name="PRESET_NAME" /></translation>
 <translation id="8037357227543935929">Vragen (standaard)</translation>
 <translation id="803771048473350947">Archief</translation>
 <translation id="8037801708772278989">Zojuist gecheckt</translation>
 <translation id="8038111231936746805">(standaard)</translation>
+<translation id="8040059848165158050">Tabbladen en vensters die je sluit, worden hier een uur lang getoond.</translation>
 <translation id="804060420274176929">Herinneren op iOS</translation>
 <translation id="8041089156583427627">Feedback sturen</translation>
 <translation id="8041093619605951337">Blij</translation>
@@ -6579,10 +6607,12 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8160775796528709999">Bekijk een ondertiteling voor je audio en video door 'Live ondertiteling' aan te zetten in de instellingen</translation>
 <translation id="816095449251911490"><ph name="SPEED" /> - <ph name="RECEIVED_AMOUNT" />, <ph name="TIME_REMAINING" /></translation>
 <translation id="8161095570253161196">Browsen hervatten</translation>
+<translation id="8162119658466024976">Je volgende vergadering is <ph name="DAY" /> om <ph name="START_TIME" /></translation>
 <translation id="8162984717805647492">{NUM_TABS,plural, =1{Tabblad verplaatsen naar nieuw venster}other{Tabbladen verplaatsen naar nieuw venster}}</translation>
 <translation id="8163152278172770963">Niet toestaan dat sites automatisch scherm-in-scherm openen</translation>
 <translation id="8163708146810922598">oudste</translation>
 <translation id="8164842729077473463">Blijven voorkomen dat deze site ID's gebruikt om beveiligde content af te spelen</translation>
+<translation id="8165789580595874008">Nu proberen</translation>
 <translation id="8168423969194642240">Je kunt nu browsen met Gemini, die is gemaakt voor werk. Deze kan informatie vinden of antwoorden geven op basis van de bestanden en services van je organisatie.</translation>
 <translation id="8168435359814927499">Content</translation>
 <translation id="8169165065843881617">{NUM_TABS,plural, =1{Tabblad toevoegen aan leeslijst}other{Tabbladen toevoegen aan leeslijst}}</translation>
@@ -6674,6 +6704,7 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8260177673299865994">Downloadbeveiliging verbeteren</translation>
 <translation id="8261378640211443080">Deze extensie wordt niet vermeld in de <ph name="IDS_EXTENSION_WEB_STORE_TITLE" /> en is mogelijk zonder je medeweten toegevoegd.</translation>
 <translation id="8261506727792406068">Verwijderen</translation>
+<translation id="8262511836401011407">Meer van je paginatitels bekijken</translation>
 <translation id="8263149565724023141">Gerelateerde apps</translation>
 <translation id="8263228331881858381">Toegangssleutel opgeslagen</translation>
 <translation id="8264024885325823677">Deze instelling wordt beheerd door je beheerder.</translation>
@@ -6720,8 +6751,6 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8315018673856831477">Opties voor geheugenbesparing</translation>
 <translation id="8317291727028594010">Geen toegang tot andere apps en services op dit apparaat</translation>
 <translation id="8317965619823678157">wachtwoorden kopiëren</translation>
-<translation id="8318680582681577962">Incognito-pdf-subframe: <ph name="SUBFRAME_SITE" /></translation>
-<translation id="8320212361750431956">Recente activiteit</translation>
 <translation id="8322000044173139239">Laat verifiëren dat jij het bent om je toegangssleutels op te halen op dit apparaat</translation>
 <translation id="8322814362483282060">Deze pagina heeft geen toegang tot je microfoon.</translation>
 <translation id="8323167517179506834">Typ een URL</translation>
@@ -6786,6 +6815,7 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8387361103813440603">Geen toestemming om je locatie te zien</translation>
 <translation id="8387617938027387193">Verifiëren dat jij het bent</translation>
 <translation id="8389492867173948260">Hiermee kan deze extensie al je gegevens lezen en wijzigen op de websites die je bezoekt:</translation>
+<translation id="8389638407792712197">Nieuw venster openen</translation>
 <translation id="8390449457866780408">Server niet beschikbaar.</translation>
 <translation id="8391172837960094276"><ph name="BEGIN_LINK" />Laat verifiëren dat jij het bent<ph name="END_LINK" /> om je wachtwoorden te bekijken en te beheren.</translation>
 <translation id="8391218455464584335">Lp</translation>
@@ -6797,6 +6827,7 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8398877366907290961">Toch doorgaan</translation>
 <translation id="8399282673057829204">Wachtwoord bekijken</translation>
 <translation id="8399889560226245071">{SELECTED_ITEMS,plural, =0{Bookmarks}=1{Bookmarks ({SELECTED_ITEMS})}other{Bookmarks ({SELECTED_ITEMS})}}</translation>
+<translation id="8401381774125364040">Probeer je tabbladen naar de zijkant te verplaatsen</translation>
 <translation id="8403807918453631441"><ph name="BRAND" /> kan je wachtwoorden checken als je ze opslaat</translation>
 <translation id="8405118833120731611">{0,plural, =1{Dit profiel sluiten}other{Dit profiel sluiten (# vensters)}}</translation>
 <translation id="8407199357649073301">Logniveau:</translation>
@@ -6823,7 +6854,6 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8434837876193928924">Tabbladgroepgegevens</translation>
 <translation id="8435951291982398331">{NUM_TABS,plural, =1{Dit tabblad corrigeren}other{Deze tabbladen corrigeren}}</translation>
 <translation id="8436800506934625875">Stel een alfanumerieke herstelpincode in voor Google Wachtwoordmanager</translation>
-<translation id="8437114898564982762">Je bent op deze computer ingelogd bij andere Google-apps als <ph name="USER_EMAIL" /></translation>
 <translation id="8438518537545182071">De keuzes van je ouder zorgen nu dat je online beter beveiligd bent</translation>
 <translation id="8438566539970814960">Zoekopdrachten en browsefunctionaliteit verbeteren</translation>
 <translation id="8439351243086395033">Berichten sturen naar en ontvangen van bluetooth-apparaten via Low Energy.</translation>
@@ -6989,7 +7019,6 @@ Bewaar je sleutelbestand op een veilige plaats. Je hebt het bestand nodig om nie
 <translation id="8613504115484579584">Inlogmethoden</translation>
 <translation id="8613645710357126807">Geen toestemming om extensies te gebruiken</translation>
 <translation id="8613786722548417558"><ph name="FILE_NAME" /> is te groot voor een beveiligingscontrole. Je kunt bestanden tot 50 MB openen.</translation>
-<translation id="8615618338313291042">Incognitotoepassing: <ph name="APP_NAME" /></translation>
 <translation id="8617601976406256334">Sitegegevens en rechten verwijderen voor <ph name="SITE_NAME" />?</translation>
 <translation id="8618586951885164886">&amp;Contactgegevens</translation>
 <translation id="8619369551122276044">Mag geen web-apps installeren op je apparaat</translation>
@@ -7065,7 +7094,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="8685882652128627032">Klik om het dialoogvenster Zoekopdracht op site toevoegen te openen</translation>
 <translation id="8687103160920393343"><ph name="FILE_NAME" /> annuleren</translation>
 <translation id="8687774873995698516">Altijd voorkomen dat <ph name="HOST" /> ID's gebruikt om beveiligde content af te spelen</translation>
-<translation id="8689811383248488428">Weigeren en profiel sluiten</translation>
 <translation id="8689957514193802371">Sta toe dat Chromium het wachtwoord voor <ph name="WEBSITE" /> automatisch wijzigt</translation>
 <translation id="8690129572193755009">Sites kunnen vragen of ze protocollen mogen verwerken</translation>
 <translation id="869144235543261764">Dit tabblad speelt een video in de scherm-in-scherm-modus af</translation>
@@ -7152,9 +7180,6 @@ Je kunt instellingen beheren via het kaartmenu of meer opties bekijken in het ge
 <translation id="8767621466733104912">Chrome automatisch updaten voor alle gebruikers</translation>
 <translation id="8767731819450513349">Geluid van site rechts uitzetten</translation>
 <translation id="8768559850883798245">Tabbladen automatisch uitvouwen aanzetten</translation>
-<translation id="8769047324653576116">Als je je apparaat wilt gebruiken met je organisatieprofiel, heeft je organisatie informatie over het apparaat nodig.
-
-Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser, het besturingssysteem van het apparaat en IP-adressen.</translation>
 <translation id="8770406935328356739">Hoofddirectory van extensie</translation>
 <translation id="8772460977477465365">Volgende versie: <ph name="VERSION" /></translation>
 <translation id="8773535891252326047">Link gekopieerd naar markering</translation>
@@ -7184,6 +7209,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8805140816472474147">Bevestig de synchronisatie-instellingen om de synchronisatie te starten.</translation>
 <translation id="8805255531353778052">Enorme besparingen</translation>
 <translation id="8805385115381080995">Je kunt sneller browsen omdat een site je minder vaak vraagt te verifiëren dat je een echte persoon bent</translation>
+<translation id="8806541647632154365">Als je deze extensie wilt gebruiken, klik je op het icoon in de werkbalk of selecteer je de extensie in het extensiemenu</translation>
 <translation id="8808478386290700967">Web Store</translation>
 <translation id="8808686172382650546">Kat</translation>
 <translation id="8809147117840417135">Lichtblauwgroen</translation>
@@ -7207,7 +7233,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8831769650322069887"><ph name="FILE_NAME" /> openen</translation>
 <translation id="8834894991122882949">{NUM_SITES,plural, =1{Rechten verwijderd voor 1 site}other{Rechten verwijderd voor {NUM_SITES} sites}}</translation>
 <translation id="8835005853697140186">Toestaan dat DevTools bestanden bewerkt?</translation>
-<translation id="8836553134303716111">{NUM_GROUPS,plural, =1{Groep verlaten}other{Groepen verlaten}}</translation>
 <translation id="8837072669197607689">Toestaan in geïsoleerde modus</translation>
 <translation id="8837573527470979311">Wisselen met weergave onderaan</translation>
 <translation id="8838601485495657486">Ondoorzichtig</translation>
@@ -7228,7 +7253,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8855242995793521265">Je browser of apparaat wordt hier niet merkbaar langzamer van.</translation>
 <translation id="8858010757866773958">{NUM_SUB_APP_INSTALLS,plural, =1{App installeren?}other{Apps installeren?}}</translation>
 <translation id="8858449624332155432">Beleid ingesteld met conflicterende waarden uit meerdere bronnen.</translation>
-<translation id="8859174528519900719">Subframe: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8859662783913000679">Ouderaccount</translation>
 <translation id="8860973272057162405">{COUNT,plural, =1{{COUNT} account}other{{COUNT} accounts}}</translation>
 <translation id="8862171793076850931">Rechten om te casten zijn geweigerd. Open een Helpcentrum-artikel in een nieuw tabblad voor meer informatie.</translation>
@@ -7243,6 +7267,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8871043459130124414">Wordt pas uitgevoerd nadat je op de extensie hebt geklikt</translation>
 <translation id="8871696467337989339">Je gebruikt een niet-ondersteunde opdrachtregelflag: <ph name="BAD_FLAG" />. De stabiliteit en beveiliging zullen hieronder lijden.</translation>
 <translation id="8871974300055371298">Instellingen voor content</translation>
+<translation id="8872391180696784709">Een ander apparaat gebruikt een ander account met meer opgeslagen informatie. Je kunt dat account ook op deze computer gebruiken. Je huidige tabbladen blijven geopend.</translation>
 <translation id="8872506776304248286">Openen in app</translation>
 <translation id="887292602123626481">Meer informatie over standaard zoekmachines</translation>
 <translation id="8873075098103007382">Blijf geordend met tabbladgroepen</translation>
@@ -7269,6 +7294,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8904787158537906492">Link naar klembord gekopieerd</translation>
 <translation id="890518297681039136">De bewerking is mislukt om een onbekende reden.</translation>
 <translation id="8905253417215700291"><ph name="GOOGLE_PASSWORD_MANAGER" /> heeft een sterk wachtwoord gemaakt voor deze website</translation>
+<translation id="8905373190779815968">Stuur feedback voor AI op het apparaat</translation>
 <translation id="890616557918890486">Bron wijzigen</translation>
 <translation id="8909833622202089127">Site houdt je locatie bij</translation>
 <translation id="8911478306361447917">Je snelkoppelingen voor functies en extensies</translation>
@@ -7278,7 +7304,6 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8914504000324227558">Chrome opnieuw starten</translation>
 <translation id="8915307125957890427">Klik met de rechtermuisknop op een tabblad, selecteer Tabblad toevoegen aan groep en dan Nieuwe groep</translation>
 <translation id="8915370057835397490">Suggestie wordt geladen</translation>
-<translation id="8916476537757519021">Incognito-subframe: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8919468987486771003">Kan niet uploaden. De bestandsupload heeft de validatiecontroles niet doorstaan.</translation>
 <translation id="8920133120839850939">Selecteer het tabblad Meer gebaren en zet Swipen tussen pagina's aan om terug en vooruit te navigeren</translation>
 <translation id="8923880975836399332">Donkerblauwgroen</translation>
@@ -7322,6 +7347,7 @@ Dit kan informatie zijn over de geïnstalleerde software, bestanden, je browser,
 <translation id="8970887620466824814">Er is iets misgegaan.</translation>
 <translation id="8972513834460200407">Neem contact op met je netwerkbeheerder om ervoor te zorgen dat downloads van Google-servers niet door de firewall worden geblokkeerd.</translation>
 <translation id="8973263196882835828">Liv&amp;e ondertiteling aanzetten</translation>
+<translation id="8973364424200579960">Maak een profiel voor het account op je telefoon</translation>
 <translation id="8973557916016709913">Zoomniveau verwijderen</translation>
 <translation id="897414447285476047">Bestemmingsbestand is onvolledig vanwege een verbindingsprobleem.</translation>
 <translation id="8974261761101622391">Alternatief zoeken voor <ph name="EXTENSION_NAME" /></translation>
@@ -7447,6 +7473,7 @@ Op <ph name="BEGIN_LINK2" />policies.google.com<ph name="END_LINK2" /> vind je m
 <translation id="909554839118732438">Incognitovenster sluiten</translation>
 <translation id="9095819602391364796">Niet toestaan dat sites je MIDI-apparaten bedienen en herprogrammeren</translation>
 <translation id="9096776523567481218">niet lokaal geïnstalleerd</translation>
+<translation id="9097305144250507866">Maximumaantal gedeelde tabbladen bereikt</translation>
 <translation id="9099383880226822604">Regenwoud</translation>
 <translation id="9100765901046053179">Geavanceerde instellingen</translation>
 <translation id="9100928301185810363">Focus geplaatst op naamloze groep - <ph name="GROUP_CONTENTS" /></translation>
@@ -7465,7 +7492,6 @@ Op <ph name="BEGIN_LINK2" />policies.google.com<ph name="END_LINK2" /> vind je m
 <translation id="9113240369465613386">Alleen oneven pagina's</translation>
 <translation id="9113469270512809735">Schakelen tussen recent gesloten items</translation>
 <translation id="9113529408970052045">Help me met schrijven kan automatisch worden geopend als een tekstvak op een site kan worden gevuld met korte content</translation>
-<translation id="9114210796909453187">Je gesplitste weergave afronden</translation>
 <translation id="9114663181201435112">Gemakkelijk inloggen</translation>
 <translation id="9115675100829699941">&amp;Bladwijzers</translation>
 <translation id="9116366756388192417">Kies een onderwerp</translation>
@@ -7483,6 +7509,7 @@ Op <ph name="BEGIN_LINK2" />policies.google.com<ph name="END_LINK2" /> vind je m
 <translation id="9133568201369135151">Verzameling van diagnostische gegevens is afgerond. Sommige van je persoonlijke informatie is opgenomen in deze gegevens.</translation>
 <translation id="9133985615769429248">Als je dit apparaat met anderen deelt, kun je je schermvergrendeling gebruiken om te bevestigen dat jij het bent als je een opgeslagen wachtwoord gebruikt</translation>
 <translation id="9134066738478820307">Sites kunnen ID's gebruiken om beveiligde content af te spelen</translation>
+<translation id="9137727811098628699">Een ander apparaat gebruikt een ander account met meer opgeslagen informatie. Als je dat account naar deze computer wilt overzetten, maak je een profiel in een nieuw venster. Je huidige tabbladen blijven geopend.</translation>
 <translation id="9137916601698928395">Link openen als <ph name="USER" /></translation>
 <translation id="9138978632494473300">Snelle links toevoegen op de volgende locaties:</translation>
 <translation id="9140050311673642960">Duik diep in iets nieuws</translation>
@@ -7529,6 +7556,7 @@ Op <ph name="BEGIN_LINK2" />policies.google.com<ph name="END_LINK2" /> vind je m
 <translation id="9207434080086272167">Zonnig</translation>
 <translation id="9207990187617864000">artificial, intelligence, schrijven, hulp, helper, zoeken, assistent, chat, query, prompt, Gemini, AI</translation>
 <translation id="9212565256020141627">Kan de afbeelding niet delen met Gemini. Probeer het opnieuw of probeer een andere afbeelding.</translation>
+<translation id="9213433120051936369">Weergave aanpassen</translation>
 <translation id="9215293857209265904">'<ph name="EXTENSION_NAME" />' toegevoegd</translation>
 <translation id="9218430445555521422">Instellen als standaard</translation>
 <translation id="9218842937876577955"><ph name="APP_NAME" /> (niet-ondersteunde app)</translation>

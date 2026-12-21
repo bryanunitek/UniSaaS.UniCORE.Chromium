@@ -7,30 +7,28 @@
 
 #include <stdint.h>
 
-namespace zucchini {
-
 // Structures and constants taken from linux/elf.h and following identical
 // layout. This is used for parsing of Executable and Linkable Format (ELF).
-namespace elf {
+namespace zucchini::elf {
 // Supported by MSVC, g++, and clang++. Ensures no gaps in packing.
 #pragma pack(push, 1)
 
 // This header defines various types from the ELF file spec, but no code
 // related to using them.
 
-typedef uint32_t Elf32_Addr;  // Unsigned program address.
-typedef uint16_t Elf32_Half;  // Unsigned medium integer.
-typedef uint32_t Elf32_Off;   // Unsigned file offset.
-typedef int32_t Elf32_Sword;  // Signed large integer.
-typedef uint32_t Elf32_Word;  // Unsigned large integer.
+using Elf32_Addr = uint32_t;  // Unsigned program address.
+using Elf32_Half = uint16_t;  // Unsigned medium integer.
+using Elf32_Off = uint32_t;   // Unsigned file offset.
+using Elf32_Sword = int32_t;  // Signed large integer.
+using Elf32_Word = uint32_t;  // Unsigned large integer.
 
-typedef uint64_t Elf64_Addr;   // Unsigned program address.
-typedef uint16_t Elf64_Half;   // Unsigned medium integer.
-typedef uint64_t Elf64_Off;    // Unsigned file offset.
-typedef int32_t Elf64_Sword;   // Signed large integer.
-typedef uint32_t Elf64_Word;   // Unsigned large integer.
-typedef int64_t Elf64_Sxword;  // Signed extra large integer.
-typedef uint64_t Elf64_Xword;  // Unsigned extra large integer.
+using Elf64_Addr = uint64_t;   // Unsigned program address.
+using Elf64_Half = uint16_t;   // Unsigned medium integer.
+using Elf64_Off = uint64_t;    // Unsigned file offset.
+using Elf64_Sword = int32_t;   // Signed large integer.
+using Elf64_Word = uint32_t;   // Unsigned large integer.
+using Elf64_Sxword = int64_t;  // Signed extra large integer.
+using Elf64_Xword = uint64_t;  // Unsigned extra large integer.
 
 // The header at the top of the file.
 struct Elf32_Ehdr {
@@ -138,7 +136,7 @@ struct Elf64_Shdr {
 };
 
 // Values for the section type field in a section header.
-enum sh_type_values {
+enum SectionHeaderType {
   SHT_NULL = 0,
   SHT_PROGBITS = 1,
   SHT_SYMTAB = 2,
@@ -159,7 +157,7 @@ enum sh_type_values {
   SHT_HIUSER = 0xFFFFFFFF
 };
 
-enum sh_flag_masks {
+enum SectionHeaderFlag {
   SHF_WRITE = 1 << 0,
   SHF_ALLOC = 1 << 1,
   SHF_EXECINSTR = 1 << 2,
@@ -197,7 +195,7 @@ struct Elf64_Phdr {
 };
 
 // Values for the segment type field in a program segment header.
-enum ph_type_values {
+enum ProgramHeaderType {
   PT_NULL = 0,
   PT_LOAD = 1,
   PT_DYNAMIC = 2,
@@ -231,7 +229,7 @@ struct Elf64_Rela {
   Elf64_Sxword r_addend;
 };
 
-enum elf32_rel_386_type_values {
+enum Elf32Rel386Type {
   R_386_NONE = 0,
   R_386_32 = 1,
   R_386_PC32 = 2,
@@ -246,7 +244,7 @@ enum elf32_rel_386_type_values {
   R_386_TLS_TPOFF = 14,
 };
 
-enum elf32_rel_x86_64_type_values {
+enum Elf64RelX64Type {
   R_X86_64_NONE = 0,
   R_X86_64_64 = 1,
   R_X86_64_PC32 = 2,
@@ -265,11 +263,11 @@ enum elf32_rel_x86_64_type_values {
   R_X86_64_PC8 = 15,
 };
 
-enum elf32_rel_arm_type_values {
+enum Elf32RelArmType {
   R_ARM_RELATIVE = 23,
 };
 
-enum elf64_rel_aarch64_type_values {
+enum Elf64RelAArch64Type {
   R_AARCH64_GLOB_DAT = 0x401,
   R_AARCH64_JUMP_SLOT = 0x402,
   R_AARCH64_RELATIVE = 0x403,
@@ -277,7 +275,6 @@ enum elf64_rel_aarch64_type_values {
 
 #pragma pack(pop)
 
-}  // namespace elf
-}  // namespace zucchini
+}  // namespace zucchini::elf
 
 #endif  // COMPONENTS_ZUCCHINI_TYPE_ELF_H_

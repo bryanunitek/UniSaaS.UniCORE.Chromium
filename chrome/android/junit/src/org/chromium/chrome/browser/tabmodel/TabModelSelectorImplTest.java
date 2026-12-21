@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.tabmodel;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -15,6 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -26,10 +28,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.app.Activity;
 import android.content.Context;
 
 import androidx.annotation.IntDef;
 
+import org.jni_zero.JniUniquePtr;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -39,6 +43,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.robolectric.Robolectric;
 
 import org.chromium.base.Callback;
 import org.chromium.base.Token;
@@ -48,11 +53,16 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestrator;
+import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedBridge;
+import org.chromium.chrome.browser.recent_tabs.RecentlyClosedBridgeJni;
 import org.chromium.chrome.browser.tab.MockTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
@@ -67,6 +77,7 @@ import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tabmodel.NextTabPolicy.NextTabPolicySupplier;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorImplTest.TestTabModelObserver.ActiveStateChangeEvent;
 import org.chromium.chrome.browser.tabmodel.undo.UndoClosureSnapshot.ClosedTab;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.test.util.browser.tabmodel.MockTabCreatorManager;
 import org.chromium.chrome.test.util.browser.tabmodel.MockTabModel;
 import org.chromium.components.split_tabs.SplitTabId;
@@ -81,6 +92,7 @@ import org.chromium.url.GURL;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -91,6 +103,8 @@ public class TabModelSelectorImplTest {
     // Any type other than ActivityType.TABBED works.
     private static final @ActivityType int NO_RESTORE_TYPE = ActivityType.CUSTOM_TAB;
     private static final @TabRestoreEntryId int ENTRY_ID = 42;
+    private static final int SOURCE_WINDOW_ID = 1;
+    private static final int DEST_WINDOW_ID = 2;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -112,10 +126,22 @@ public class TabModelSelectorImplTest {
     @Mock private ProfileProvider mProfileProvider;
     @Mock private Profile mProfile;
     @Mock private Profile mIncognitoProfile;
+    @Mock private Profile mOtherProfile;
     @Mock private Context mContext;
     @Mock private TabGroupSyncService mTabGroupSyncService;
     @Mock private RecentlyClosedBridge mRecentlyClosedBridge;
+    @Mock private RecentlyClosedBridge.Natives mRecentlyClosedBridgeJni;
 
+    @Mock
+    private JniUniquePtr<RecentlyClosedBridge.NativeRecentlyClosedTabsBridge>
+            mNativeRecentlyClosedBridge;
+
+    @Mock private TabWindowManager mTabWindowManager;
+    @Mock private MultiInstanceOrchestrator mMultiInstanceOrchestrator;
+    @Mock private TabModelSelector mDestSelector;
+
+    private Activity mSourceActivity;
+    private Activity mDestActivity;
     private TabModelSelectorImpl mTabModelSelector;
     private MockTabCreatorManager mTabCreatorManager;
     private MockTabModel mRegularTabModel;
@@ -124,6 +150,8 @@ public class TabModelSelectorImplTest {
 
     @Before
     public void setUp() {
+        mSourceActivity = Robolectric.buildActivity(Activity.class).get();
+        mDestActivity = Robolectric.buildActivity(Activity.class).get();
         doReturn(true).when(mIncognitoProfile).isOffTheRecord();
         doReturn(true).when(mIncognitoProfile).isIncognitoBranded();
         mTabCreatorManager = new MockTabCreatorManager();
@@ -866,6 +894,57 @@ public class TabModelSelectorImplTest {
     }
 
     @Test
+    public void testRecentlyClosedBridge_destroyedOnProfileDestroyed() {
+        RecentlyClosedBridgeJni.setInstanceForTesting(mRecentlyClosedBridgeJni);
+        when(mRecentlyClosedBridgeJni.init(any(), eq(mProfile)))
+                .thenReturn(mNativeRecentlyClosedBridge);
+
+        mTabModelSelector.initRecentlyClosedBridge(mProfile);
+        assertNotNull(mTabModelSelector.mRecentlyClosedBridge);
+
+        // Unrelated profile destruction must leave the bridge intact.
+        ProfileManager.onProfileDestroyed(mOtherProfile);
+        verify(mNativeRecentlyClosedBridge, never()).destroy();
+        assertNotNull(mTabModelSelector.mRecentlyClosedBridge);
+        assertEquals(TabModel.INVALID_TIMESTAMP, mTabModelSelector.getMostRecentClosureTime());
+        verify(mRecentlyClosedBridgeJni, times(1)).getRecentlyClosedEntries(any(), any(), eq(1));
+
+        // Destroying the bridge's profile tears down the bridge and guards subsequent calls.
+        ProfileManager.onProfileDestroyed(mProfile);
+        verify(mNativeRecentlyClosedBridge).destroy();
+        assertNull(mTabModelSelector.mRecentlyClosedBridge);
+
+        mTabModelSelector.openMostRecentlyClosedEntry(mRegularTabModel);
+        assertEquals(TabModel.INVALID_TIMESTAMP, mTabModelSelector.getMostRecentClosureTime());
+        assertArrayEquals(
+                new int[] {Tab.INVALID_TAB_ID, Tab.INVALID_TAB_ID},
+                mTabModelSelector.restoreForUndo(mRegularTabModel, ENTRY_ID, createClosedTabs()));
+        verify(mRecentlyClosedBridgeJni, never()).openMostRecentlyClosedEntry(any(), any());
+        verify(mRecentlyClosedBridgeJni, times(1)).getRecentlyClosedEntries(any(), any(), eq(1));
+        verify(mRecentlyClosedBridgeJni, never())
+                .restoreForUndo(any(), any(), anyInt(), any(), any(), any());
+
+        // Subsequent selector destroy() must remain safe and idempotent.
+        mTabModelSelector.destroy();
+    }
+
+    @Test
+    public void testRecentlyClosedBridge_skippedWhenProfileShutdownStarted() {
+        RecentlyClosedBridgeJni.setInstanceForTesting(mRecentlyClosedBridgeJni);
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        mTabModelSelector.initRecentlyClosedBridge(mProfile);
+        assertNull(mTabModelSelector.mRecentlyClosedBridge);
+        verify(mRecentlyClosedBridgeJni, never()).init(any(), any());
+
+        mTabModelSelector.openMostRecentlyClosedEntry(mRegularTabModel);
+        assertEquals(TabModel.INVALID_TIMESTAMP, mTabModelSelector.getMostRecentClosureTime());
+        assertArrayEquals(
+                new int[] {Tab.INVALID_TAB_ID, Tab.INVALID_TAB_ID},
+                mTabModelSelector.restoreForUndo(mRegularTabModel, ENTRY_ID, createClosedTabs()));
+    }
+
+    @Test
     public void testRequestToShowTab_defersThumbnailCaptureOnlyForForegroundSwitch() {
         Tab tab1 = createAttachedTab();
         Tab tab2 = createAttachedTab();
@@ -892,6 +971,18 @@ public class TabModelSelectorImplTest {
     }
 
     @Test
+    public void testRequestToShowTab_skipsThumbnailCaptureForAlreadyHiddenTab() {
+        Tab tab1 = createAttachedTab();
+        Tab tab2 = createAttachedTab();
+
+        mTabModelSelector.requestToShowTab(tab1, TabSelectionType.FROM_USER);
+        when(tab1.isHidden()).thenReturn(true);
+
+        mTabModelSelector.requestToShowTab(tab2, TabSelectionType.FROM_USER);
+        verify(mMockTabContentManager, never()).cacheTabThumbnail(eq(tab1), anyBoolean());
+    }
+
+    @Test
     public void testRequestToShowTab_skipsDetachedSplitViewPartner() {
         Tab attachedTab = createAttachedTab();
         Tab detachedPartnerTab = mock(Tab.class);
@@ -912,6 +1003,211 @@ public class TabModelSelectorImplTest {
 
         verify(attachedTab).show(TabSelectionType.FROM_USER);
         verify(detachedPartnerTab, never()).show(anyInt());
+    }
+
+    @Test
+    public void testMoveTabToWindow_matchingProfile() {
+        MockTab regularTab = new MockTab(1, mProfile);
+        mRegularTabModel.addTab(
+                regularTab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        setUpCrossWindowMove(/* isOffTheRecord= */ false, mProfile, mock(TabModel.class));
+
+        assertTrue(mTabModelSelector.moveTabToWindow(regularTab, mDestActivity, /* newIndex= */ 0));
+
+        verify(mMultiInstanceOrchestrator)
+                .moveTabsToWindowByIdChecked(
+                        DEST_WINDOW_ID,
+                        Collections.singletonList(regularTab),
+                        /* destTabIndex= */ 0,
+                        Tab.INVALID_TAB_ID,
+                        /* bringToFront= */ false);
+
+        // Destination mixed window with an empty (0-tab) IncognitoTabModel should still accept
+        // an OTR tab of the same profile.
+        MockTab incognitoTab = new MockTab(2, mIncognitoProfile);
+        mIncognitoTabModel.addTab(
+                incognitoTab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        setUpCrossWindowMove(
+                /* isOffTheRecord= */ true, mIncognitoProfile, mock(IncognitoTabModel.class));
+
+        assertTrue(
+                mTabModelSelector.moveTabToWindow(incognitoTab, mDestActivity, /* newIndex= */ 0));
+
+        verify(mMultiInstanceOrchestrator)
+                .moveTabsToWindowByIdChecked(
+                        DEST_WINDOW_ID,
+                        Collections.singletonList(incognitoTab),
+                        /* destTabIndex= */ 0,
+                        Tab.INVALID_TAB_ID,
+                        /* bringToFront= */ false);
+    }
+
+    @Test
+    public void testMoveTabToWindow_rejected() {
+        MockTab tab = new MockTab(1, mProfile);
+        mRegularTabModel.addTab(
+                tab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        MultiInstanceOrchestratorFactory.setInstanceForTesting(mMultiInstanceOrchestrator);
+
+        // Missing destination selector.
+        when(mTabWindowManager.getIdForWindow(mDestActivity))
+                .thenReturn(TabWindowManager.INVALID_WINDOW_ID);
+        assertFalse(mTabModelSelector.moveTabToWindow(tab, mDestActivity, /* newIndex= */ 0));
+
+        // Cross-profile destination.
+        setUpCrossWindowMove(
+                /* isOffTheRecord= */ false, mock(Profile.class), mock(TabModel.class));
+        assertFalse(mTabModelSelector.moveTabToWindow(tab, mDestActivity, /* newIndex= */ 0));
+
+        // StubTabModel (extends EmptyTabModel) destination, even with matching profile.
+        setUpCrossWindowMove(
+                /* isOffTheRecord= */ false,
+                mProfile,
+                new StubTabModel(/* isIncognito= */ false, mProfile));
+        assertFalse(mTabModelSelector.moveTabToWindow(tab, mDestActivity, /* newIndex= */ 0));
+
+        // Source profile shutting down, even when destination selector would otherwise match.
+        setUpCrossWindowMove(/* isOffTheRecord= */ false, mProfile, mock(TabModel.class));
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        assertFalse(mTabModelSelector.moveTabToWindow(tab, mDestActivity, /* newIndex= */ 0));
+
+        verify(mMultiInstanceOrchestrator, never())
+                .moveTabsToWindowByIdChecked(anyInt(), any(), anyInt(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testMoveTabToWindow_supportedProfileType_withoutStubTabModel() {
+        MockTab regularTab = new MockTab(1, mProfile);
+        mRegularTabModel.addTab(
+                regularTab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        MockTab incognitoTab = new MockTab(2, mIncognitoProfile);
+        mIncognitoTabModel.addTab(
+                incognitoTab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        MultiInstanceOrchestratorFactory.setInstanceForTesting(mMultiInstanceOrchestrator);
+        when(mTabWindowManager.getIdForWindow(mDestActivity)).thenReturn(DEST_WINDOW_ID);
+
+        // Non-stub mock models simulate sEnforceIncognitoIsolation being disabled.
+        // REGULAR window rejects OTR tab even without StubTabModel.
+        TabModelSelectorImpl regularOnlySelector =
+                createDestSelector(SupportedProfileType.REGULAR, /* startIncognito= */ false);
+        when(mTabWindowManager.getTabModelSelectorById(DEST_WINDOW_ID))
+                .thenReturn(regularOnlySelector);
+        assertFalse(
+                mTabModelSelector.moveTabToWindow(incognitoTab, mDestActivity, /* newIndex= */ 0));
+        regularOnlySelector.destroy();
+
+        // OFF_THE_RECORD window rejects regular tab even without StubTabModel.
+        TabModelSelectorImpl otrOnlySelector =
+                createDestSelector(SupportedProfileType.OFF_THE_RECORD, /* startIncognito= */ true);
+        when(mTabWindowManager.getTabModelSelectorById(DEST_WINDOW_ID)).thenReturn(otrOnlySelector);
+        assertFalse(
+                mTabModelSelector.moveTabToWindow(regularTab, mDestActivity, /* newIndex= */ 0));
+        otrOnlySelector.destroy();
+
+        verify(mMultiInstanceOrchestrator, never())
+                .moveTabsToWindowByIdChecked(anyInt(), any(), anyInt(), anyInt(), anyBoolean());
+
+        // MIXED window allows matching profile move.
+        TabModelSelectorImpl mixedSelector =
+                createDestSelector(SupportedProfileType.MIXED, /* startIncognito= */ false);
+        when(mTabWindowManager.getTabModelSelectorById(DEST_WINDOW_ID)).thenReturn(mixedSelector);
+        assertTrue(mTabModelSelector.moveTabToWindow(regularTab, mDestActivity, /* newIndex= */ 0));
+        verify(mMultiInstanceOrchestrator)
+                .moveTabsToWindowByIdChecked(
+                        DEST_WINDOW_ID,
+                        Collections.singletonList(regularTab),
+                        /* destTabIndex= */ 0,
+                        Tab.INVALID_TAB_ID,
+                        /* bringToFront= */ false);
+        mixedSelector.destroy();
+    }
+
+    @Test
+    public void testMoveTabGroupToWindow_matchingProfile() {
+        TabGroupId tabGroupId = TabGroupId.generateNew();
+        Tab groupedTab = mock(Tab.class);
+        when(groupedTab.getId()).thenReturn(1);
+        when(groupedTab.getTabGroupId()).thenReturn(tabGroupId);
+        when(groupedTab.getUrl()).thenReturn(new GURL("https://example.com"));
+        when(groupedTab.getContext()).thenReturn(mSourceActivity);
+        mRegularTabModel.addTab(
+                groupedTab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
+        mRegularTabModel.setIndex(0, TabSelectionType.FROM_USER);
+        doReturn(true).when(mRegularTabModel).containsTabGroup(tabGroupId);
+        doReturn(List.of(groupedTab)).when(mRegularTabModel).getTabsInGroup(tabGroupId);
+        setUpCrossWindowMove(/* isOffTheRecord= */ false, mProfile, mock(TabModel.class));
+        when(mTabWindowManager.getIdForWindow(mSourceActivity)).thenReturn(SOURCE_WINDOW_ID);
+
+        boolean moved =
+                mTabModelSelector.moveTabGroupToWindow(
+                        tabGroupId, mDestActivity, /* newIndex= */ 0, /* isIncognito= */ false);
+
+        assertTrue(moved);
+        verify(mMultiInstanceOrchestrator)
+                .moveTabGroupToWindowByIdChecked(eq(DEST_WINDOW_ID), any(), eq(0), eq(false));
+    }
+
+    @Test
+    public void testMoveTabGroupToWindow_rejected() {
+        TabGroupId tabGroupId = TabGroupId.generateNew();
+        doReturn(true).when(mRegularTabModel).containsTabGroup(tabGroupId);
+
+        // Cross-profile destination.
+        setUpCrossWindowMove(
+                /* isOffTheRecord= */ false, mock(Profile.class), mock(TabModel.class));
+        assertFalse(
+                mTabModelSelector.moveTabGroupToWindow(
+                        tabGroupId, mDestActivity, /* newIndex= */ 0, /* isIncognito= */ false));
+
+        // Null source profile must not match via Objects.equals(null, null) and must short-circuit
+        // before looking up the destination selector.
+        clearInvocations(mTabWindowManager);
+        doReturn(null).when(mRegularTabModel).getProfile();
+        when(mDestSelector.getProfile(false)).thenReturn(null);
+        assertFalse(
+                mTabModelSelector.moveTabGroupToWindow(
+                        tabGroupId, mDestActivity, /* newIndex= */ 0, /* isIncognito= */ false));
+        verify(mTabWindowManager, never()).getTabModelSelectorById(anyInt());
+
+        verify(mMultiInstanceOrchestrator, never())
+                .moveTabGroupToWindowByIdChecked(anyInt(), any(), anyInt(), anyBoolean());
+    }
+
+    private TabModelSelectorImpl createDestSelector(
+            @SupportedProfileType int supportedProfileType, boolean startIncognito) {
+        when(mProfileProvider.getOriginalProfile()).thenReturn(mProfile);
+        when(mProfileProvider.getOffTheRecordProfile()).thenReturn(mIncognitoProfile);
+        TabModelSelectorImpl selector =
+                new TabModelSelectorImpl(
+                        mContext,
+                        mModalDialogManager,
+                        mProfileProviderSupplier,
+                        new MockTabCreatorManager(),
+                        mNextTabPolicySupplier,
+                        mAsyncTabParamsManager,
+                        /* supportUndo= */ false,
+                        NO_RESTORE_TYPE,
+                        /* customTabProfileType= */ null,
+                        TabModelType.STANDARD,
+                        startIncognito,
+                        supportedProfileType);
+        TabModelInternal normalModel = mock(TabModelInternal.class);
+        IncognitoTabModelInternal incognitoModel = mock(IncognitoTabModelInternal.class);
+        when(incognitoModel.isIncognito()).thenReturn(true);
+        selector.initializeForTesting(normalModel, incognitoModel);
+        return selector;
+    }
+
+    private void setUpCrossWindowMove(
+            boolean isOffTheRecord, Profile destProfile, TabModel destModel) {
+        TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        MultiInstanceOrchestratorFactory.setInstanceForTesting(mMultiInstanceOrchestrator);
+        when(mTabWindowManager.getIdForWindow(mDestActivity)).thenReturn(DEST_WINDOW_ID);
+        when(mTabWindowManager.getTabModelSelectorById(DEST_WINDOW_ID)).thenReturn(mDestSelector);
+        when(mDestSelector.getModel(isOffTheRecord)).thenReturn(destModel);
+        when(mDestSelector.getProfile(isOffTheRecord)).thenReturn(destProfile);
     }
 
     private static Tab createAttachedTab() {

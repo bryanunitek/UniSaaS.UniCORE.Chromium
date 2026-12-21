@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "base/containers/fixed_flat_set.h"
@@ -350,7 +351,7 @@ void RecentTabsSubMenuModel::ExecuteCommand(int command_id, int event_flags) {
   ui::mojom::WindowOpenDisposition disposition = ui::DispositionFromEventFlags(
       event_flags, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
 
-  std::optional<std::vector<sessions::LiveTab*>> restored_tabs;
+  sessions::TabRestoreService::RestoreResult result;
   if (IsCommandType(CommandType::Tab, command_id)) {
     const TabItems& tab_items = *GetTabVectorForCommandId(command_id);
     const TabItem& item = tab_items.at(command_id);
@@ -361,8 +362,7 @@ void RecentTabsSubMenuModel::ExecuteCommand(int command_id, int event_flags) {
     if (item.session_tag.empty()) {  // Restore tab of local session.
       base::RecordAction(
           base::UserMetricsAction("WrenchMenu_OpenRecentTabFromLocal"));
-      restored_tabs =
-          service->RestoreEntryById(context, item.tab_id, disposition);
+      result = service->RestoreEntryById(context, item.tab_id, disposition);
     } else {  // Restore tab of session from other devices.
       if (!remote_tabs_menu_util::OpenForeignSessionTab(
               browser_, GetOpenTabsUIDelegate(), item.session_tag, item.tab_id,
@@ -373,15 +373,15 @@ void RecentTabsSubMenuModel::ExecuteCommand(int command_id, int event_flags) {
     }
   } else if (IsCommandType(CommandType::Window, command_id)) {
     base::RecordAction(base::UserMetricsAction("WrenchMenu_OpenRecentWindow"));
-    restored_tabs = service->RestoreEntryById(
+    result = service->RestoreEntryById(
         context, local_window_items_.at(command_id), disposition);
   } else if (IsCommandType(CommandType::Group, command_id)) {
     base::RecordAction(base::UserMetricsAction("WrenchMenu_OpenRecentGroup"));
-    restored_tabs = service->RestoreEntryById(
+    result = service->RestoreEntryById(
         context, local_group_items_.at(command_id), disposition);
   } else if (IsCommandType(CommandType::Split, command_id)) {
     base::RecordAction(base::UserMetricsAction("WrenchMenu_OpenRecentSplit"));
-    restored_tabs = service->RestoreEntryById(
+    result = service->RestoreEntryById(
         context, local_split_items_.at(command_id), disposition);
   } else {
     CHECK(IsCommandType(CommandType::Submenu, command_id) ||
@@ -389,10 +389,8 @@ void RecentTabsSubMenuModel::ExecuteCommand(int command_id, int event_flags) {
     return;
   }
 
-  if (restored_tabs) {
-    chrome::NotifyRestoredPickUpRevisit(
-        PickUpCujController::EntryPoint::kRecentTabs, *restored_tabs);
-  }
+  chrome::NotifyRestoredPickUpRevisit(
+      PickUpCujController::EntryPoint::kRecentTabs, std::move(result));
 
   if (log_menu_metrics_callback_) {
     log_menu_metrics_callback_.Run(IDC_OPEN_RECENT_TAB);
@@ -542,10 +540,12 @@ void RecentTabsSubMenuModel::BuildTabsFromOtherDevices() {
   AddTitleWithStringId(IDS_YOUR_DEVICES);
 
   sync_sessions::OpenTabsUIDelegate* open_tabs = GetOpenTabsUIDelegate();
-  std::vector<const sync_sessions::SyncedSession*> sessions;
-  if (!open_tabs || !open_tabs->GetAllForeignSessions(
-                        &sessions, sync_sessions::OpenTabsUIDelegate::
-                                       ForeignSessionFilter::kPresentable)) {
+  std::vector<const sync_sessions::SyncedSession*> sessions =
+      open_tabs ? open_tabs->GetAllForeignSessions(
+                      sync_sessions::OpenTabsUIDelegate::ForeignSessionFilter::
+                          kPresentable)
+                : std::vector<const sync_sessions::SyncedSession*>();
+  if (sessions.empty()) {
     if (open_tabs) {
       AddItemWithStringId(IDC_RECENT_TABS_NO_DEVICE_TABS,
                           IDS_RECENT_TABS_NO_DEVICE_TABS);
@@ -571,9 +571,9 @@ void RecentTabsSubMenuModel::BuildTabsFromOtherDevices() {
     const std::string& session_tag = session->GetSessionTag();
 
     // Collect tabs from all windows of the session, ordered by recency.
-    std::vector<const sessions::SessionTab*> tabs_in_session;
-    if (!open_tabs->GetForeignSessionTabs(session_tag, &tabs_in_session) ||
-        tabs_in_session.empty()) {
+    std::vector<const sessions::SessionTab*> tabs_in_session =
+        open_tabs->GetForeignSessionTabs(session_tag);
+    if (tabs_in_session.empty()) {
       continue;
     }
 

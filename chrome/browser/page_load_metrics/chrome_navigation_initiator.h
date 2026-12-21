@@ -77,6 +77,35 @@ enum class Id : int {
   // initiated from the NTP Realbox (via `OnAutocompleteAccept()` or
   // `OpenUrl()`).
   kNewTabPageRealbox = 200,
+
+  // Navigation triggered from an external-app Android Chrome Custom Tab (CCT).
+  //
+  // Attached upfront on `LoadUrlParams` via `ChromeNavigationUiData` for
+  // non-Chrome-opened (`!isOpenedByChrome()`) `ActivityType.CUSTOM_TAB` and
+  // `ActivityType.AUTH_TAB` launches, as well as non-TWA, non-Chrome-opened
+  // early-navigation loads.
+  //
+  // Note that `mayLaunchUrl()` speculative hidden-tab loads commit their
+  // primary main frame before a launch `Intent` exists, so unshown hidden-tab
+  // speculations and TWA launches that consume a matching hidden tab also
+  // record `kChromeCustomTabs`.
+  kChromeCustomTabs = 203,
+
+  // Navigation triggered from the omnibox in AI Mode (or non-conventional
+  // tool modes routed through AI Mode URL adjustment or the AI Mode chip).
+  //
+  // - Android: Omnibox AI Mode text queries, attachment-only queries, and
+  //   AI Mode activation-chip direct loads.
+  // - Desktop: Omnibox AI Mode Popup and Omnibox Everywhere AI Mode
+  //   navigations.
+  kOmniboxAiMode = 204,
+
+  // Navigation triggered from an AI Mode entry point on the New Tab Page (NTP).
+  //
+  // - Android: NTP Composeplate AI Mode button (direct SRP load) and Desktop
+  //   Android NTP search-box AI chip.
+  // - Desktop: NTP Action Chips and NTP Composebox.
+  kNewTabPageAiMode = 205,
 };
 
 inline constexpr page_load_metrics::NavigationInitiator kBookmarkBar{
@@ -95,6 +124,12 @@ inline constexpr page_load_metrics::NavigationInitiator kContextMenuOpenLink{
     static_cast<int>(Id::kContextMenuOpenLink), "ContextMenuOpenLink"};
 inline constexpr page_load_metrics::NavigationInitiator kNewTabPageRealbox{
     static_cast<int>(Id::kNewTabPageRealbox), "NewTabPageRealbox"};
+inline constexpr page_load_metrics::NavigationInitiator kChromeCustomTabs{
+    static_cast<int>(Id::kChromeCustomTabs), "ChromeCustomTabs"};
+inline constexpr page_load_metrics::NavigationInitiator kOmniboxAiMode{
+    static_cast<int>(Id::kOmniboxAiMode), "OmniboxAiMode"};
+inline constexpr page_load_metrics::NavigationInitiator kNewTabPageAiMode{
+    static_cast<int>(Id::kNewTabPageAiMode), "NewTabPageAiMode"};
 // LINT.ThenChange(
 //     //tools/metrics/histograms/metadata/navigation/enums.xml:NavigationInitiatorType,
 //     //tools/metrics/histograms/metadata/preloading/histograms.xml:NavigationInitiator
@@ -120,6 +155,12 @@ inline constexpr std::optional<page_load_metrics::NavigationInitiator> FromId(
       return kContextMenuOpenLink;
     case Id::kNewTabPageRealbox:
       return kNewTabPageRealbox;
+    case Id::kChromeCustomTabs:
+      return kChromeCustomTabs;
+    case Id::kOmniboxAiMode:
+      return kOmniboxAiMode;
+    case Id::kNewTabPageAiMode:
+      return kNewTabPageAiMode;
   }
   return std::nullopt;
 }

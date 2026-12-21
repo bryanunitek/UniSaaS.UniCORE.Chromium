@@ -10,7 +10,7 @@
 #include <memory>
 #include <string_view>
 
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class TabModel;
 
@@ -38,7 +38,9 @@ class AutofillSaveIbanBottomSheetBridge {
 
   virtual ~AutofillSaveIbanBottomSheetBridge();
 
-  // Requests to show the save IBAN bottom sheet.
+  // Requests to show the save IBAN bottom sheet. If a previous prompt is still
+  // pending, the new request is dropped and `delegate` is destroyed without
+  // running its callback.
   void RequestShowContent(const AutofillSaveIbanUiInfo& ui_info,
                           std::unique_ptr<AutofillSaveIbanDelegate> delegate);
 
@@ -49,16 +51,19 @@ class AutofillSaveIbanBottomSheetBridge {
   void OnUiCanceled(JNIEnv* env);
   void OnUiIgnored(JNIEnv* env);
 
+  void SetSaveIbanDelegateForTesting(
+      std::unique_ptr<AutofillSaveIbanDelegate> delegate);
+
  protected:
   // Used in tests to inject dependencies.
   explicit AutofillSaveIbanBottomSheetBridge(
-      base::android::ScopedJavaGlobalRef<jobject>
+      jni_zero::ScopedJavaGlobalRef<jobject>
           java_autofill_save_iban_bottom_sheet_bridge);
 
  private:
   void ResetSaveIbanDelegate();
 
-  base::android::ScopedJavaGlobalRef<jobject>
+  jni_zero::ScopedJavaGlobalRef<jobject>
       java_autofill_save_iban_bottom_sheet_bridge_;
   std::unique_ptr<AutofillSaveIbanDelegate> save_iban_delegate_;
 };

@@ -31,7 +31,7 @@ enum class PinExtensionJourneySteps {
   // kExtensionsMenuButtonClicked = 1,  // Obsolete.
   kPinExtensionsViaMenuItem = 2,
   kPinExtensionsViaSidePanelPinButton = 3,
-  // Value 4 is reserved for an in-flight dismissal step (crrev.com/c/8665332).
+  kDismissExtensionsMenu = 4,
   kExtensionsMenuShown = 5,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:PinExtensionJourneySteps)
@@ -68,6 +68,7 @@ enum class ViewDownloadedFileFromAppMenuJourneySteps {
   // kAppMenuButtonClicked = 2,  // Obsolete.
   kDownloadsMenuItemClicked = 3,
   kDownloadedFileClicked = 4,
+  kCloseDownloadsPageWithoutOpen = 5,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:ViewDownloadedFileFromAppMenuJourneySteps)
 
@@ -92,6 +93,19 @@ enum class CustomizeChromeJourneySteps {
   kCustomizationApplied = 4,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:CustomizeChromeJourneySteps)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(EditPdfJourneySteps)
+enum class EditPdfJourneySteps {
+  kEnteredDrawMode = 1,
+  kEnteredTextMode = 2,
+  kSaved = 3,
+  kPrinted = 4,
+  kExitedDirty = 5,
+  kExitedClean = 6,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:EditPdfJourneySteps)
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
@@ -134,6 +148,8 @@ enum class SplitViewJourneySteps {
 enum class TabSearchJourneySteps {
   // kOpenTabSearch = 1,  // Obsolete.
   kTabSearchBubbleShown = 2,
+  kTabSearchActionTaken = 3,
+  kDismissTabSearchNoAction = 4,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:TabSearchJourneySteps)
 
@@ -168,6 +184,16 @@ enum class PickUpJourneySteps {
   kExitedQuickBounce = 10,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:PickUpJourneySteps)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(SearchJourneySteps)
+enum class SearchJourneySteps {
+  kInitiatedFromOmnibox = 1,
+  kInitiatedFromNtpSearchbox = 2,
+  kResultsLoaded = 3,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:SearchJourneySteps)
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
@@ -242,9 +268,6 @@ class CriticalUserJourneyRegistry {
   // Adds a journey to the registry.
   void AddJourney(std::unique_ptr<CriticalUserJourney> journey);
 
-  // Populates the registry with all defined journeys.
-  void AddJourneys();
-
   // Returns all registered journeys.
   const std::vector<std::unique_ptr<CriticalUserJourney>>& journeys() const {
     return journeys_;
@@ -253,6 +276,12 @@ class CriticalUserJourneyRegistry {
  private:
   std::vector<std::unique_ptr<CriticalUserJourney>> journeys_;
 };
+
+// Registers platform-specific Critical User Journeys with `registry`.
+// Implemented per platform in `critical_user_journey_registry_android.cc` and
+// `critical_user_journey_registry_desktop.cc`.
+void RegisterPlatformCriticalUserJourneys(
+    CriticalUserJourneyRegistry& registry);
 
 }  // namespace metrics
 

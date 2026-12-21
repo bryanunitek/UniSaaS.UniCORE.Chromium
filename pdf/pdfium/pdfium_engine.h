@@ -702,12 +702,12 @@ class PDFiumEngine : public DocumentLoader::Client,
     return searchifier_.get();
   }
 
-  // Tells if the page is in `progressive_paints_`
-  bool IsPageScheduledForPaint(uint32_t page_index) const;
-
   // Unloads the page if it is not visible or prevented from unloading.
   void MaybeUnloadPage(int page_index);
 #endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+
+  // Tells if the page is in `progressive_paints_`
+  bool IsPageScheduledForPaint(uint32_t page_index) const;
 
   void UnsupportedFeature(const std::string& feature);
 
@@ -859,6 +859,42 @@ class PDFiumEngine : public DocumentLoader::Client,
     int form_type = FPDF_FORMFIELD_UNKNOWN;
     PDFiumPage::LinkTarget target;
     gfx::PointF pdf_point;
+  };
+
+  // Pending progressive paints.
+  class ProgressivePaint {
+   public:
+    ProgressivePaint(uint32_t page_index, const gfx::Rect& rect);
+    ~ProgressivePaint();
+
+    uint32_t page_index() const { return page_index_; }
+    const gfx::Rect& rect() const { return rect_; }
+    FPDF_BITMAP bitmap() const { return bitmap_.get(); }
+    bool painted() const { return painted_; }
+
+    void set_painted(bool enable) { painted_ = enable; }
+    void SetBitmapAndImageData(ScopedFPDFBitmap bitmap, SkBitmap image_data);
+
+    base::WeakPtr<ProgressivePaint> GetWeakPtr() {
+      return weak_factory_.GetWeakPtr();
+    }
+
+   private:
+    uint32_t page_index_;
+    gfx::Rect rect_;           // In screen coordinates.
+    SkBitmap image_data_;      // Maintains reference while |bitmap_| exists.
+    ScopedFPDFBitmap bitmap_;  // Must come after |image_data_|.
+    // Temporary used to figure out if in a series of Paint() calls whether this
+    // pending paint was updated or not.
+    bool painted_ = false;
+    base::WeakPtrFactory<ProgressivePaint> weak_factory_{this};
+  };
+
+  // A word on a page, or what is between two words, such as spaces and
+  // punctuation.
+  struct WordSegment {
+    PDFiumRange range;
+    bool is_word = false;
   };
 
   friend class FormFillerTest;
@@ -1058,11 +1094,21 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   void OnSingleClick(int page_index, int char_index);
   void OnMultipleClick(int click_count, int page_index, int char_index);
-  // Returns what OnMultipleClick() selects: the word around the character for
-  // a double click, and its line for more clicks.
-  PDFiumRange GetMultipleClickRange(int click_count,
-                                    int page_index,
-                                    int char_index);
+
+  // Returns the part of a line of text that ICU's word break iterator has a
+  // character in.
+  // Without `features::kPdfIcuWordBreak`, returns the characters around it up
+  // to the next word boundaries by IsWordBoundary(), which are not a word if
+  // the character is such a boundary.
+  WordSegment GetWordSegment(int page_index, int char_index);
+
+  // Returns the characters around a character up to the next IsWordBoundary()
+  // character on each side if `is_double_click`, else up to the next line
+  // feed.
+  PDFiumRange GetRangeBetweenBoundaries(bool is_double_click,
+                                        int page_index,
+                                        int char_index);
+
   // Internal version of `OnTextOrLinkAreaClick()` that takes a PointData
   // instead of a point.
   void OnTextOrLinkAreaClickInternal(const PointData& point_data,
@@ -1073,16 +1119,20 @@ class PDFiumEngine : public DocumentLoader::Client,
   bool OnRightMouseDown(const blink::WebMouseEvent& event);
 
   // Starts a progressive paint operation given a rectangle in screen
-  // coordinates. Returns the index in `progressive_paints_`.
-  size_t StartPaint(uint32_t page_index, const gfx::Rect& dirty);
+  // coordinates. Returns a WeakPtr to the new ProgressivePaint.
+  base::WeakPtr<ProgressivePaint> StartPaint(uint32_t page_index,
+                                             const gfx::Rect& dirty);
 
-  // Continues a paint operation that was started earlier.  Returns true if the
-  // paint is done, or false if it needs to be continued.
-  bool ContinuePaint(size_t progressive_index, SkBitmap& image_data);
+  // Continues a paint operation that was started earlier. Returns true if the
+  // paint is done or was cancelled, or false if it needs to be continued. If
+  // the `paint` was cancelled the WeakPtr will be invalidated.
+  bool ContinuePaint(base::WeakPtr<ProgressivePaint> paint,
+                     SkBitmap& image_data);
 
   // Called once PDFium is finished rendering a page so that we draw our
-  // borders, highlighting etc.
-  void FinishPaint(size_t progressive_index, SkBitmap& image_data);
+  // borders, highlighting etc. Returns false if the paint was cancelled during
+  // the operation, true if painting was successfully finished.
+  bool FinishPaint(base::WeakPtr<ProgressivePaint> paint, SkBitmap& image_data);
 
   // Stops any paints that are in progress.
   // Returns the rectangles, in screen coordinates, that had painting canceled.
@@ -1094,24 +1144,24 @@ class PDFiumEngine : public DocumentLoader::Client,
 
   // If the page is narrower than the document size, paint the extra space
   // with the page background.
-  void FillPageSides(int progressive_index);
+  void FillPageSides(ProgressivePaint* paint);
 
-  void PaintPageShadow(size_t progressive_index, SkBitmap& image_data);
+  void PaintPageShadow(ProgressivePaint* paint, SkBitmap& image_data);
 
   // Draw the text caret. No-op if `caret_` is nullptr.
-  void DrawCaret(size_t progressive_index, SkBitmap& image_data) const;
+  void DrawCaret(ProgressivePaint* paint, SkBitmap& image_data) const;
 
   // Highlight visible find results and selections.
-  void DrawSelections(size_t progressive_index, SkBitmap& image_data) const;
+  void DrawSelections(ProgressivePaint* paint, SkBitmap& image_data) const;
 
   // Paints an page that hasn't finished downloading.
   void PaintUnavailablePage(int page_index,
                             const gfx::Rect& dirty,
                             SkBitmap& image_data);
 
-  // Given a page index, returns the corresponding index in
-  // `progressive_paints_`, or nullopt if it does not exist.
-  std::optional<size_t> GetProgressiveIndex(uint32_t page_index) const;
+  // Given a page index, returns a weak pointer to the corresponding item in
+  // `progressive_paints_`, or nullptr if it does not exist.
+  base::WeakPtr<ProgressivePaint> GetProgressiveForPage(uint32_t page_index);
 
   // Creates a FPDF_BITMAP from a rectangle in screen coordinates.
   ScopedFPDFBitmap CreateBitmap(const gfx::Rect& rect,
@@ -1493,31 +1543,7 @@ class PDFiumEngine : public DocumentLoader::Client,
   bool render_annots_ = true;
 
   // Pending progressive paints.
-  class ProgressivePaint {
-   public:
-    ProgressivePaint(uint32_t page_index, const gfx::Rect& rect);
-    ProgressivePaint(ProgressivePaint&& that) noexcept;
-    ProgressivePaint& operator=(ProgressivePaint&& that) noexcept;
-    ~ProgressivePaint();
-
-    uint32_t page_index() const { return page_index_; }
-    const gfx::Rect& rect() const { return rect_; }
-    FPDF_BITMAP bitmap() const { return bitmap_.get(); }
-    bool painted() const { return painted_; }
-
-    void set_painted(bool enable) { painted_ = enable; }
-    void SetBitmapAndImageData(ScopedFPDFBitmap bitmap, SkBitmap image_data);
-
-   private:
-    uint32_t page_index_;
-    gfx::Rect rect_;           // In screen coordinates.
-    SkBitmap image_data_;      // Maintains reference while |bitmap_| exists.
-    ScopedFPDFBitmap bitmap_;  // Must come after |image_data_|.
-    // Temporary used to figure out if in a series of Paint() calls whether this
-    // pending paint was updated or not.
-    bool painted_ = false;
-  };
-  std::vector<ProgressivePaint> progressive_paints_;
+  std::vector<std::unique_ptr<ProgressivePaint>> progressive_paints_;
 
   // Keeps track of when we started the last progressive paint, so that in our
   // callback we can determine if we need to pause.

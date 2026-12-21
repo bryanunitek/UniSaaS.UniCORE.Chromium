@@ -77,8 +77,7 @@ public abstract class TabModelJniBridge implements TabModelInternal {
     /** Native TabModelJniBridge pointer, which will be set by {@link #initializeNative()}. */
     private @Nullable JniUniquePtr<NativeTabModelJniBridge> mNativeTabModelJniBridge;
 
-    /** Native AndroidBrowserWindow pointer. */
-    private long mNativeAndroidBrowserWindow;
+    private boolean mIsAssociatedWithBrowserWindow;
 
     /**
      * @param profile The profile this TabModel belongs to.
@@ -169,18 +168,23 @@ public abstract class TabModelJniBridge implements TabModelInternal {
         return getTabById(tab.getId()) == tab;
     }
 
+    @CalledByNative
+    private boolean hasForegroundTab(@JniType("TabAndroid*") Tab tab) {
+        return getForegroundTabsSupplier().get().contains(tab);
+    }
+
     @Override
     public Profile getProfile() {
         return mProfile;
     }
 
     @Override
-    public void associateWithBrowserWindow(long nativeAndroidBrowserWindow) {
+    public void associateWithBrowserWindow(
+            JniPtr<NativeBrowserWindowInterface> nativeAndroidBrowserWindow) {
         // Ensure this isn't set multiple times.
-        assert mNativeAndroidBrowserWindow == 0;
-        assert nativeAndroidBrowserWindow != 0;
+        assert !mIsAssociatedWithBrowserWindow;
 
-        mNativeAndroidBrowserWindow = nativeAndroidBrowserWindow;
+        mIsAssociatedWithBrowserWindow = true;
         TabModelJniBridgeJni.get()
                 .associateWithBrowserWindow(
                         assertNonNull(mNativeTabModelJniBridge), nativeAndroidBrowserWindow);
@@ -188,11 +192,11 @@ public abstract class TabModelJniBridge implements TabModelInternal {
 
     @Override
     public void dissociateWithBrowserWindow() {
-        assert mNativeAndroidBrowserWindow != 0;
+        assert mIsAssociatedWithBrowserWindow;
 
         TabModelJniBridgeJni.get()
                 .dissociateWithBrowserWindow(assertNonNull(mNativeTabModelJniBridge));
-        mNativeAndroidBrowserWindow = 0;
+        mIsAssociatedWithBrowserWindow = false;
     }
 
     @CalledByNative
@@ -384,7 +388,7 @@ public abstract class TabModelJniBridge implements TabModelInternal {
             @TabLaunchType int type,
             boolean shouldPin) {
         assert getTabModelType() == TabModelType.ARCHIVED;
-        assert !isIncognito();
+        assert !isOffTheRecord();
 
         TabState state = new TabState();
         state.contentsState = new WebContentsState(buffer, stateVersion);
@@ -444,7 +448,7 @@ public abstract class TabModelJniBridge implements TabModelInternal {
             return;
         }
 
-        boolean incognito = parent.isIncognito();
+        boolean isOffTheRecord = parent.isOffTheRecord();
         @TabLaunchType int tabLaunchType = TabLaunchType.FROM_LONGPRESS_FOREGROUND;
 
         switch (disposition) {
@@ -465,7 +469,7 @@ public abstract class TabModelJniBridge implements TabModelInternal {
                                 : TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP;
                 break;
             case WindowOpenDisposition.OFF_THE_RECORD:
-                incognito = true;
+                isOffTheRecord = true;
                 break;
             default:
                 assert false;
@@ -478,13 +482,13 @@ public abstract class TabModelJniBridge implements TabModelInternal {
         loadUrlParams.setIsRendererInitiated(isRendererInitiated);
         loadUrlParams.setHasUserGesture(hasUserGesture);
         if (additionalNavigationParams != null) {
-            if (incognito != parent.isIncognito()) {
+            if (isOffTheRecord != parent.isOffTheRecord()) {
                 additionalNavigationParams.destroy();
             } else {
                 loadUrlParams.setAdditionalNavigationParams(additionalNavigationParams);
             }
         }
-        getTabCreator(incognito)
+        getTabCreator(isOffTheRecord)
                 .createNewTab(loadUrlParams, tabLaunchType, persistParentage ? parent : null);
     }
 
@@ -579,6 +583,8 @@ public abstract class TabModelJniBridge implements TabModelInternal {
 
         getTabRemover().closeTabs(params, /* allowDialog= */ false);
 
+        if (TabModel.isDormantTabModel(getTabModelType())) return;
+
         // Open a new tab if all tabs are closed.
         for (Tab tab : this) {
             if (!tab.isCustomTab()) {
@@ -611,7 +617,7 @@ public abstract class TabModelJniBridge implements TabModelInternal {
             url = UrlConstantResolverFactory.getForProfile(mProfile).getNtpGurl();
         }
         LoadUrlParams loadParams = new LoadUrlParams(url);
-        return getTabCreator(isIncognitoBranded())
+        return getTabCreator(isOffTheRecord())
                 .createNewTab(loadParams, launchType, /* parent= */ null, index);
     }
 
@@ -824,10 +830,10 @@ public abstract class TabModelJniBridge implements TabModelInternal {
     @CalledByNative
     private static boolean isTabLaunchedInForeground(
             @TabLaunchType int type,
-            boolean isNewTabIncognitoBranded,
-            boolean isCurrentModelIncognitoBranded) {
+            boolean isNewTabOffTheRecord,
+            boolean isCurrentModelOffTheRecord) {
         return TabModelOrderControllerImpl.willOpenInForeground(
-                type, isNewTabIncognitoBranded, isCurrentModelIncognitoBranded);
+                type, isNewTabOffTheRecord, isCurrentModelOffTheRecord);
     }
 
     /** Returns whether the model is currently in the process of closing all of its tabs. */
@@ -844,6 +850,12 @@ public abstract class TabModelJniBridge implements TabModelInternal {
     @Override
     @CalledByNative
     public abstract void unsplit(@JniType("split_tabs::SplitTabId") SplitTabId splitTabId);
+
+    // TODO(crbug.com/585322789): Remove if TabListInterface::ReverseSplit() is added.
+    @CalledByNativeForTesting
+    private void reverseSplitForTesting(@JniType("split_tabs::SplitTabId") SplitTabId splitTabId) {
+        reverseSplit(splitTabId);
+    }
 
     // TODO(crbug.com/585322789): Remove once TabListInterface::SetSplitTabVisualData() is added.
     @CalledByNativeForTesting
@@ -880,7 +892,8 @@ public abstract class TabModelJniBridge implements TabModelInternal {
         void tabAddedToModel(JniPtr<NativeTabModelJniBridge> self, @JniType("TabAndroid*") Tab tab);
 
         void associateWithBrowserWindow(
-                JniPtr<NativeTabModelJniBridge> self, long nativeAndroidBrowserWindow);
+                JniPtr<NativeTabModelJniBridge> self,
+                JniPtr<NativeBrowserWindowInterface> browserWindow);
 
         void dissociateWithBrowserWindow(JniPtr<NativeTabModelJniBridge> self);
 

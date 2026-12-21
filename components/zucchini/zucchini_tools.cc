@@ -9,9 +9,9 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "base/check_op.h"
@@ -19,6 +19,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/stringprintf.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/disassembler.h"
 #include "components/zucchini/element_detection.h"
 #include "components/zucchini/ensemble_matcher.h"
@@ -56,6 +57,10 @@ void PrintInfo(std::ostream& out) {
 status::Code ReadReferences(ConstBufferView image,
                             bool do_dump,
                             std::ostream& out) {
+  if (!IsImageSizeValid(image.size(), "image")) {
+    return status::kStatusInvalidOldImage;
+  }
+
   std::unique_ptr<Disassembler> disasm = MakeDisassemblerWithoutFallback(image);
   if (!disasm) {
     out << "Input file not recognized as executable." << std::endl;
@@ -71,12 +76,12 @@ status::Code ReadReferences(ConstBufferView image,
     }
 
     size_t num_locations = targets.size();
-    std::sort(targets.begin(), targets.end());
-    targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+    std::ranges::sort(targets);
+    targets.erase(std::ranges::unique(targets).begin(), targets.end());
     size_t num_targets = targets.size();
 
-    out << "Type " << int(group.type_tag().value())
-        << ": Pool=" << static_cast<uint32_t>(group.pool_tag().value())
+    out << "Type " << int{group.type_tag().value()}
+        << ": Pool=" << uint32_t{group.pool_tag().value()}
         << ", width=" << group.width() << ", #locations=" << num_locations
         << ", #targets=" << num_targets;
     if (num_targets > 0) {
@@ -102,8 +107,11 @@ status::Code DetectAll(ConstBufferView image,
                        const GenerateOptions& options,
                        std::ostream& out,
                        std::vector<ConstBufferView>* sub_image_list) {
-  DCHECK_NE(sub_image_list, nullptr);
+  CHECK_NE(sub_image_list, nullptr);
   sub_image_list->clear();
+  if (!IsImageSizeValid(image.size(), "image")) {
+    return status::kStatusInvalidOldImage;
+  }
 
   const size_t size = image.size();
   size_t last_out_pos = 0;
@@ -149,6 +157,13 @@ status::Code MatchAll(ConstBufferView old_image,
                       ConstBufferView new_image,
                       const GenerateOptions& options,
                       std::ostream& out) {
+  if (!IsImageSizeValid(old_image.size(), "old_image")) {
+    return status::kStatusInvalidOldImage;
+  }
+  if (!IsImageSizeValid(new_image.size(), "new_image")) {
+    return status::kStatusInvalidNewImage;
+  }
+
   std::unique_ptr<EnsembleMatcher> matcher;
   if (options.imposed_matches.empty()) {
     matcher =

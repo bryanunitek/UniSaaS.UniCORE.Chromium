@@ -247,6 +247,13 @@ class MockTabListInterfaceObserver : public TabListInterfaceObserver {
                const std::vector<tabs::TabInterface*>& tabs),
               (override));
   MOCK_METHOD(void,
+              OnSplitTabContentsChanged,
+              (TabListInterface & tab_list,
+               split_tabs::SplitTabId split_id,
+               const std::vector<tabs::TabInterface*>& prev_tabs,
+               const std::vector<tabs::TabInterface*>& new_tabs),
+              (override));
+  MOCK_METHOD(void,
               OnSplitTabVisualsChanged,
               (TabListInterface & tab_list,
                split_tabs::SplitTabId split_id,
@@ -1057,6 +1064,52 @@ IN_PROC_BROWSER_TEST_F(TabModelJniBridgeTest,
 }
 
 IN_PROC_BROWSER_TEST_F(TabModelJniBridgeTest,
+                       ObserverOnSplitTabContentsChanged) {
+  chrome::android::ScopedJavaDrivenFeatureForTesting enable_split_view(
+      chrome::android::kEnableAndroidSplitView, true);
+
+  // Arrange:
+  TabListInterface* tab_list = GetTabListInterface();
+  ASSERT_TRUE(tab_list);
+
+  tabs::TabInterface* tab_a = tab_list->GetTab(/*index=*/0);
+  tabs::TabInterface* tab_b =
+      tab_list->OpenTab(GURL("about:blank"), /*index=*/-1);
+  ASSERT_TRUE(tab_a);
+  ASSERT_TRUE(tab_b);
+
+  const split_tabs::SplitTabVisualData visual_data(
+      split_tabs::SplitTabLayout::kSideBySide, /*split_ratio=*/0.4);
+  std::optional<split_tabs::SplitTabId> split_id = tab_list->CreateSplit(
+      {tab_a->GetHandle(), tab_b->GetHandle()}, visual_data);
+  ASSERT_TRUE(split_id.has_value());
+
+  testing::StrictMock<MockTabListInterfaceObserver> observer;
+  base::ScopedObservation<TabListInterface, TabListInterfaceObserver>
+      observation(&observer);
+  observation.Observe(tab_list);
+
+  {
+    testing::InSequence sequence;
+    EXPECT_CALL(observer,
+                OnTabMoved(testing::Ref(*tab_list), tab_a, /*from_index=*/0,
+                           /*to_index=*/1));
+    EXPECT_CALL(observer,
+                OnSplitTabContentsChanged(testing::Ref(*tab_list), *split_id,
+                                          testing::ElementsAre(tab_a, tab_b),
+                                          testing::ElementsAre(tab_b, tab_a)))
+        .WillOnce([&] {
+          EXPECT_EQ(tab_list->GetTab(/*index=*/0), tab_b);
+          EXPECT_EQ(tab_list->GetTab(/*index=*/1), tab_a);
+          EXPECT_EQ(tab_list->GetSplitTabVisualData(*split_id), visual_data);
+        });
+  }
+
+  // Act:
+  bridge()->ReverseSplitForTesting(*split_id);
+}
+
+IN_PROC_BROWSER_TEST_F(TabModelJniBridgeTest,
                        ObserverOnSplitTabVisualsChanged) {
   chrome::android::ScopedJavaDrivenFeatureForTesting enable_split_view(
       chrome::android::kEnableAndroidSplitView, true);
@@ -1097,6 +1150,90 @@ IN_PROC_BROWSER_TEST_F(TabModelJniBridgeTest,
 
   // Assert:
   EXPECT_EQ(tab_list->GetSplitTabVisualData(*split_id), updated_visual_data);
+}
+
+IN_PROC_BROWSER_TEST_F(TabModelJniBridgeTest,
+                       DiscardTab_SkipsForegroundSplitViewPanes) {
+  chrome::android::ScopedJavaDrivenFeatureForTesting enable_split_view(
+      chrome::android::kEnableAndroidSplitView, true);
+
+  // Arrange: Open 4 tabs with HTTP URLs, activate tab_a, pair (tab_a, tab_b)
+  // into a foreground Split View, and pair (tab_c, tab_d) into a background
+  // Split View.
+  ASSERT_TRUE(embedded_test_server()->Start());
+  TabListInterface* tab_list = GetTabListInterface();
+  ASSERT_TRUE(tab_list);
+
+  tabs::TabInterface* tab_a =
+      NavigateTab(tab_list->GetTab(/*index=*/0),
+                  embedded_test_server()->GetURL("/title1.html"));
+  tabs::TabInterface* tab_b =
+      OpenAndNavigateTab(embedded_test_server()->GetURL("/title2.html"));
+  tabs::TabInterface* tab_c =
+      OpenAndNavigateTab(embedded_test_server()->GetURL("/title3.html"));
+  tabs::TabInterface* tab_d =
+      OpenAndNavigateTab(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(tab_a);
+  ASSERT_TRUE(tab_b);
+  ASSERT_TRUE(tab_c);
+  ASSERT_TRUE(tab_d);
+  ASSERT_TRUE(tab_a->GetContents());
+  ASSERT_TRUE(tab_b->GetContents());
+  ASSERT_TRUE(tab_c->GetContents());
+  ASSERT_TRUE(tab_d->GetContents());
+
+  tab_list->ActivateTab(tab_a->GetHandle());
+  const split_tabs::SplitTabVisualData visual_data(
+      split_tabs::SplitTabLayout::kSideBySide, /*split_ratio=*/0.5);
+  std::optional<split_tabs::SplitTabId> fg_split_id = tab_list->CreateSplit(
+      {tab_a->GetHandle(), tab_b->GetHandle()}, visual_data);
+  ASSERT_TRUE(fg_split_id.has_value());
+  std::optional<split_tabs::SplitTabId> bg_split_id = tab_list->CreateSplit(
+      {tab_c->GetHandle(), tab_d->GetHandle()}, visual_data);
+  ASSERT_TRUE(bg_split_id.has_value());
+
+  ASSERT_TRUE(tab_a->IsActivated());
+  ASSERT_FALSE(tab_b->IsActivated());
+  ASSERT_FALSE(tab_c->IsActivated());
+  ASSERT_FALSE(tab_d->IsActivated());
+
+  // Act 1 & Assert 1: Both foreground Split View panes (active tab_a and
+  // unfocused partner tab_b) are exempt from DiscardTab(), including after
+  // swapping focus within the Split View, while background Split View panes
+  // (tab_c, tab_d) are discarded.
+  EXPECT_EQ(tab_list->DiscardTab(tab_a->GetHandle()), nullptr);
+  EXPECT_FALSE(tab_a->GetContents()->WasDiscarded());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_b->GetHandle()), nullptr);
+  EXPECT_FALSE(tab_b->GetContents()->WasDiscarded());
+
+  tab_list->ActivateTab(tab_b->GetHandle());
+  ASSERT_FALSE(tab_a->IsActivated());
+  ASSERT_TRUE(tab_b->IsActivated());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_a->GetHandle()), nullptr);
+  EXPECT_FALSE(tab_a->GetContents()->WasDiscarded());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_b->GetHandle()), nullptr);
+  EXPECT_FALSE(tab_b->GetContents()->WasDiscarded());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_c->GetHandle()), tab_c->GetContents());
+  EXPECT_TRUE(tab_c->GetContents()->WasDiscarded());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_d->GetHandle()), tab_d->GetContents());
+  EXPECT_TRUE(tab_d->GetContents()->WasDiscarded());
+
+  // Act 2 & Assert 2: After unsplitting while tab_a is active, ex-partner tab_b
+  // leaves the foreground set and can be discarded, while active tab_a remains
+  // protected.
+  tab_list->ActivateTab(tab_a->GetHandle());
+  tab_list->Unsplit(*fg_split_id);
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_a->GetHandle()), nullptr);
+  EXPECT_FALSE(tab_a->GetContents()->WasDiscarded());
+
+  EXPECT_EQ(tab_list->DiscardTab(tab_b->GetHandle()), tab_b->GetContents());
+  EXPECT_TRUE(tab_b->GetContents()->WasDiscarded());
 }
 
 }  // namespace

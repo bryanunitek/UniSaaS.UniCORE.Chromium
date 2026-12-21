@@ -8,6 +8,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -33,6 +34,9 @@ import org.junit.runner.RunWith;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.supplier.NonNullObservableSupplier;
+import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.test.transit.ViewFinder;
 import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CriteriaHelper;
@@ -62,6 +66,8 @@ import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.widget.RecyclerViewTestUtils;
+import org.chromium.components.browser_ui.widget.gesture.BackPressHandler;
+import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
 import org.chromium.content_public.browser.test.util.TouchCommon;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.ViewUtils;
@@ -160,7 +166,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         assertNotEquals(contentView1, contentView2);
 
         // Act: Switch back to the first tab.
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         waitForContainerViewOpen(coordinator);
 
         // Assert.
@@ -206,7 +212,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
                 () -> ViewCompat.setAccessibilityPaneTitle(containerView, "Test Custom Title"));
 
         // Act: Switch back to the first tab, natively replacing the panel content.
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         waitForContainerViewOpen(coordinator);
 
         // Assert: The accessibility title matches the native testing feature's title.
@@ -526,7 +532,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var coordinator = getSidePanelContainerCoordinator();
         showDevPanel(tab2);
         waitForContainerViewOpen(coordinator);
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         showDevPanel(tab1);
         waitForContainerViewOpen(coordinator);
 
@@ -586,7 +592,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var coordinator = getSidePanelContainerCoordinator();
         showDevPanel(tab2);
         waitForContainerViewOpen(coordinator);
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         showDevPanel(tab1);
         waitForContainerViewOpen(coordinator);
 
@@ -617,7 +623,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         waitForContainerViewOpen(coordinator);
 
         // Act: Select the restored tab 2.
-        mResponsivePageStation.selectTabFast(tab2, RegularNewTabPageStation::newBuilder);
+        mResponsivePageStation.selectTabFast(tab2, RegularNewTabPageStation.newBuilder());
 
         // Assert: The side panel for tab 2 is automatically restored and reopened.
         waitForContainerViewOpen(coordinator);
@@ -713,7 +719,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         Tab tab2 = newTabPageStation.getTab();
 
         SidePanelContainerCoordinatorImpl coordinator = getSidePanelContainerCoordinator();
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         showDevPanel(tab1);
         waitForContainerViewOpen(coordinator);
 
@@ -722,13 +728,13 @@ public class SidePanelContainerCoordinatorIntegrationTest {
 
         // Switch to tab2 mid-animation.
         newTabPageStation =
-                mResponsivePageStation.selectTabFast(tab2, RegularNewTabPageStation::newBuilder);
+                mResponsivePageStation.selectTabFast(tab2, RegularNewTabPageStation.newBuilder());
 
         // Wait for the closing animation to complete.
         waitForContainerViewClose(coordinator);
 
         // Act 3: Switch back to tab1.
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
 
         // Assert: The panel remains closed on tab1 and does not reopen.
         waitForContainerViewClose(coordinator);
@@ -808,7 +814,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         waitForContainerViewOpen(coordinator);
 
         // Act: Switch back to the regular pane.
-        incognitoTabPageStation.selectTabFast(regularTab, WebPageStation::newBuilder);
+        incognitoTabPageStation.selectTabFast(regularTab, WebPageStation.newBuilder());
 
         // Assert:
         waitForContainerViewClose(coordinator);
@@ -831,7 +837,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
 
         // Act: Switch back to the regular pane.
         mResponsivePageStation =
-                incognitoTabPageStation.selectTabFast(regularTab, WebPageStation::newBuilder);
+                incognitoTabPageStation.selectTabFast(regularTab, WebPageStation.newBuilder());
 
         // Assert: The side panel is restored.
         waitForContainerViewOpen(coordinator);
@@ -855,7 +861,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         waitForContainerViewClose(coordinator);
 
         // Act: Switch back to the incognito pane.
-        regularTabStation.selectTabFast(incognitoTab, WebPageStation::newBuilder);
+        regularTabStation.selectTabFast(incognitoTab, WebPageStation.newBuilder());
 
         // Assert: The side panel is restored.
         waitForContainerViewOpen(coordinator);
@@ -871,7 +877,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var tab1 = mResponsivePageStation.getTab();
         var newTabPageStation = mResponsivePageStation.openNewTabFast();
         var tab2 = newTabPageStation.getTab();
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         showDevPanel(tab1);
         waitForContainerViewOpen(coordinator);
 
@@ -880,7 +886,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         waitForContainerViewClose(coordinator);
 
         // Act: Switch back to the regular pane, selecting tab2.
-        incognitoTabPageStation.selectTabFast(tab2, RegularNewTabPageStation::newBuilder);
+        incognitoTabPageStation.selectTabFast(tab2, RegularNewTabPageStation.newBuilder());
 
         // Assert: The side panel is not restored.
         waitForContainerViewClose(coordinator);
@@ -898,7 +904,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var incognitoPageStation2 = incognitoPageStation1.openNewIncognitoTabFast();
         var incognitoTab2 = incognitoPageStation2.getTab();
         incognitoPageStation1 =
-                incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation::newBuilder);
+                incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation.newBuilder());
         var coordinator = getSidePanelContainerCoordinator();
         showDevPanel(incognitoTab1);
         waitForContainerViewOpen(coordinator);
@@ -908,7 +914,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         waitForContainerViewClose(coordinator);
 
         // Act: Switch back to the incognito pane, selecting tab2.
-        regularTabStation.selectTabFast(incognitoTab2, IncognitoNewTabPageStation::newBuilder);
+        regularTabStation.selectTabFast(incognitoTab2, IncognitoNewTabPageStation.newBuilder());
 
         // Assert: The side panel is not restored.
         waitForContainerViewClose(coordinator);
@@ -924,7 +930,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var tab1 = mResponsivePageStation.getTab();
         var newTabPageStation = mResponsivePageStation.openNewTabFast();
         var tab2 = newTabPageStation.getTab();
-        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+        mResponsivePageStation = newTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
         showDevPanel(tab1);
         waitForContainerViewOpen(coordinator);
 
@@ -934,12 +940,12 @@ public class SidePanelContainerCoordinatorIntegrationTest {
 
         // Act: Switch back to the regular pane, selecting tab2.
         var regularNewTabPageStation =
-                incognitoTabPageStation.selectTabFast(tab2, RegularNewTabPageStation::newBuilder);
+                incognitoTabPageStation.selectTabFast(tab2, RegularNewTabPageStation.newBuilder());
         waitForContainerViewClose(coordinator);
 
         // Act: Switch back to tab1.
         mResponsivePageStation =
-                regularNewTabPageStation.selectTabFast(tab1, WebPageStation::newBuilder);
+                regularNewTabPageStation.selectTabFast(tab1, WebPageStation.newBuilder());
 
         // Assert: The side panel is restored.
         waitForContainerViewOpen(coordinator);
@@ -957,7 +963,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         var incognitoPageStation2 = incognitoPageStation1.openNewIncognitoTabFast();
         var incognitoTab2 = incognitoPageStation2.getTab();
         incognitoPageStation1 =
-                incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation::newBuilder);
+                incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation.newBuilder());
         var coordinator = getSidePanelContainerCoordinator();
         showDevPanel(incognitoTab1);
         waitForContainerViewOpen(coordinator);
@@ -969,11 +975,11 @@ public class SidePanelContainerCoordinatorIntegrationTest {
         // Act: Switch back to the incognito pane, selecting tab2.
         incognitoPageStation2 =
                 regularTabStation.selectTabFast(
-                        incognitoTab2, IncognitoNewTabPageStation::newBuilder);
+                        incognitoTab2, IncognitoNewTabPageStation.newBuilder());
         waitForContainerViewClose(coordinator);
 
         // Act: Switch back to tab1.
-        incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation::newBuilder);
+        incognitoPageStation2.selectTabFast(incognitoTab1, WebPageStation.newBuilder());
 
         // Assert: The side panel is restored.
         waitForContainerViewOpen(coordinator);
@@ -1001,14 +1007,14 @@ public class SidePanelContainerCoordinatorIntegrationTest {
 
         // Act: Switch to the regular pane.
         mResponsivePageStation =
-                incognitoTabPageStation.selectTabFast(regularTab, WebPageStation::newBuilder);
+                incognitoTabPageStation.selectTabFast(regularTab, WebPageStation.newBuilder());
 
         // Assert: The side panel remains open.
         waitForContainerViewOpen(coordinator);
         assertEquals(regularPanelTitle, getTabTitleInContentView(coordinator));
 
         // Act: Switch back to the incognito pane.
-        mResponsivePageStation.selectTabFast(incognitoTab, IncognitoNewTabPageStation::newBuilder);
+        mResponsivePageStation.selectTabFast(incognitoTab, IncognitoNewTabPageStation.newBuilder());
 
         // Assert: The side panel remains open.
         waitForContainerViewOpen(coordinator);
@@ -1090,6 +1096,103 @@ public class SidePanelContainerCoordinatorIntegrationTest {
 
         // Assert: The side panel ignores the persisted width, and uses its automatic width.
         waitForContainerWidth(coordinator, automaticWidthDp);
+    }
+
+    @Test
+    @MediumTest
+    public void backPress_routesToContentThatHandlesBack() {
+        // Arrange.
+        var coordinator = getSidePanelContainerCoordinator();
+        ChromeTabbedActivity activity = mFreshCtaTransitTestRule.getActivity();
+        Tab tab = mResponsivePageStation.getTab();
+        // Suppliers can't be created on the instrumentation thread.
+        SettableNonNullObservableSupplier<Boolean> backPressStateSupplier =
+                ThreadUtils.runOnUiThreadBlocking(() -> ObservableSuppliers.createNonNull(false));
+        TestBackPressDelegate delegate = new TestBackPressDelegate(backPressStateSupplier);
+        SidePanelContainerCoordinatorIntegrationTestSupport.setTestEntryBackPressDelegate(delegate);
+        try {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        assertTrue(
+                                activity.getBackPressManagerForTesting()
+                                        .has(BackPressHandler.Type.SIDE_PANEL));
+                        // No content yet.
+                        assertFalse(coordinator.getHandleBackPressChangedSupplier().get());
+                        assertEquals(BackPressResult.FAILURE, coordinator.handleBackPress());
+                    });
+
+            // Act: Show content that handles back.
+            showTestEntryPanel(tab);
+            waitForContainerViewOpen(coordinator);
+
+            // Assert: The container follows the content and BackPressManager dispatches to it.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        assertFalse(coordinator.getHandleBackPressChangedSupplier().get());
+                        backPressStateSupplier.set(true);
+                        assertTrue(coordinator.getHandleBackPressChangedSupplier().get());
+                        activity.getOnBackPressedDispatcher().onBackPressed();
+                        assertEquals(1, delegate.mBackPressCount);
+
+                        // If the content turns out not to handle back, the rest of the browser
+                        // handles it.
+                        delegate.mHandlesBack = false;
+                        assertEquals(BackPressResult.FAILURE, coordinator.handleBackPress());
+                        assertEquals(2, delegate.mBackPressCount);
+                    });
+
+            // Replacing the content with content that doesn't handle back stops following it.
+            showDevPanel(tab);
+            CriteriaHelper.pollUiThread(
+                    () -> !coordinator.getHandleBackPressChangedSupplier().get(),
+                    "The container should stop following the replaced content.");
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        backPressStateSupplier.set(false);
+                        backPressStateSupplier.set(true);
+                        assertFalse(coordinator.getHandleBackPressChangedSupplier().get());
+                    });
+
+            // Re-showing the test entry while its supplier is true, then closing the panel,
+            // stops intercepting back and detaches the observer.
+            showTestEntryPanel(tab);
+            CriteriaHelper.pollUiThread(
+                    () -> coordinator.getHandleBackPressChangedSupplier().get(),
+                    "The container should follow the re-shown content.");
+            closePanel(tab);
+            waitForContainerViewClose(coordinator);
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        assertFalse(coordinator.getHandleBackPressChangedSupplier().get());
+                        backPressStateSupplier.set(false);
+                        backPressStateSupplier.set(true);
+                        assertFalse(coordinator.getHandleBackPressChangedSupplier().get());
+                    });
+        } finally {
+            SidePanelContainerCoordinatorIntegrationTestSupport.setTestEntryBackPressDelegate(null);
+        }
+    }
+
+    /** Side panel content back handling for tests. Only used on the UI thread. */
+    private static class TestBackPressDelegate implements SidePanelContent.BackPressDelegate {
+        private final NonNullObservableSupplier<Boolean> mBackPressStateSupplier;
+        private boolean mHandlesBack = true;
+        private int mBackPressCount;
+
+        TestBackPressDelegate(NonNullObservableSupplier<Boolean> backPressStateSupplier) {
+            mBackPressStateSupplier = backPressStateSupplier;
+        }
+
+        @Override
+        public NonNullObservableSupplier<Boolean> getBackPressStateSupplier() {
+            return mBackPressStateSupplier;
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            mBackPressCount++;
+            return mHandlesBack;
+        }
     }
 
     private SidePanelContainerCoordinatorImpl getSidePanelContainerCoordinator() {

@@ -102,6 +102,19 @@ constexpr std::array kSupportedVideoCodecs{
     media::VideoCodec::kH264, media::VideoCodec::kVP8,
 };
 
+OpenscreenSessionHost::DscpOutcome GetDscpOutcome(
+    const openscreen::cast::SenderSession::ConfiguredSenders& senders) {
+  if (!base::FeatureList::IsEnabled(features::kCastStreamingDscp)) {
+    return OpenscreenSessionHost::DscpOutcome::kDisabled;
+  }
+  if (!senders.dscp_mode) {
+    return OpenscreenSessionHost::DscpOutcome::kNotMarked;
+  }
+  return senders.receiver_supports_dscp
+             ? OpenscreenSessionHost::DscpOutcome::kMarkedWithReceiverSupport
+             : OpenscreenSessionHost::DscpOutcome::kMarkedSansReceiverSupport;
+}
+
 int NumberOfEncodeThreads() {
   // Do not saturate CPU utilization just for encoding. On a lower-end system
   // with only 1 or 2 cores, use only one thread for encoding. On systems with
@@ -286,7 +299,11 @@ OpenscreenSessionHost::OpenscreenSessionHost(
           .message_source_id = session_params_.source_id,
           .message_destination_id = session_params_.destination_id,
           .enable_dscp =
-              base::FeatureList::IsEnabled(features::kCastStreamingDscp)});
+              base::FeatureList::IsEnabled(features::kCastStreamingDscp),
+          // The receiver's confirmation only covers its own RTCP packets, and
+          // most receivers never send it, so mark our packets regardless.
+          .dscp_marking =
+              openscreen::cast::SenderSession::DscpMarking::kAlways});
 
   if (session_params_.enable_rtcp_reporting) {
     stats_client_ = std::make_unique<OpenscreenStatsClient>();
@@ -359,6 +376,9 @@ void OpenscreenSessionHost::OnNegotiated(
     NegotiateMirroring();
     return;
   }
+
+  base::UmaHistogramEnumeration("CastStreaming.Sender.Dscp.Outcome",
+                                GetDscpOutcome(senders));
 
   const media::AudioCodec audio_codec =
       media::cast::ToAudioCodec(senders.audio_config.codec);
@@ -841,6 +861,27 @@ void OpenscreenSessionHost::ReportAndLogError(SessionError error,
   StopSession();
 }
 
+void OpenscreenSessionHost::OnAudioCaptureError(
+    media::AudioCapturerSource::ErrorCode code,
+    std::string message) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (code == media::AudioCapturerSource::ErrorCode::kSystemPermissions &&
+      session_params_.type == SessionType::AUDIO_AND_VIDEO &&
+      state_ == State::kMirroring) {
+    logger_.LogError(SessionError::AUDIO_CAPTURE_ERROR,
+                     base::StrCat({"Audio capture permission denied; "
+                                   "renegotiating as video-only. ",
+                                   message}));
+    session_params_.type = SessionType::VIDEO_ONLY;
+    StopStreaming();
+    if (pending_offer_mode_ == PendingOfferMode::kNone) {
+      NegotiateMirroring();
+    }
+    return;
+  }
+  ReportAndLogError(SessionError::AUDIO_CAPTURE_ERROR, std::move(message));
+}
+
 void OpenscreenSessionHost::StopStreaming() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   logger_.LogInfo(
@@ -892,6 +933,7 @@ void OpenscreenSessionHost::StopSession() {
   session_.reset();
 
   weak_factory_.InvalidateWeakPtrs();
+  audio_capture_weak_factory_.InvalidateWeakPtrs();
 
   if (observer_) {
     observer_->DidStop();
@@ -1454,9 +1496,8 @@ void OpenscreenSessionHost::StartCapturingAudio() {
   audio_capturing_callback_ = std::make_unique<AudioCapturingCallback>(
       std::move(encode_callback),
       base::BindPostTaskToCurrentDefault(
-          base::BindOnce(&OpenscreenSessionHost::ReportAndLogError,
-                         audio_capture_weak_factory_.GetWeakPtr(),
-                         SessionError::AUDIO_CAPTURE_ERROR)),
+          base::BindOnce(&OpenscreenSessionHost::OnAudioCaptureError,
+                         audio_capture_weak_factory_.GetWeakPtr())),
       observer_);
 
   audio_input_device_ = base::MakeRefCounted<media::AudioInputDevice>(

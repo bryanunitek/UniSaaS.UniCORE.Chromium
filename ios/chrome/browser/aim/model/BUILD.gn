@@ -26,9 +26,9 @@ source_set("aim_button_service") {
     "//ios/chrome/browser/content_suggestions/most_visited_tiles/public",
     "//ios/chrome/browser/favicon/model",
     "//ios/chrome/browser/image_fetcher/model",
-    "//ios/chrome/browser/ntp/ui_bundled:constants",
-    "//ios/chrome/browser/ntp/ui_bundled:feature_flags",
-    "//ios/chrome/browser/ntp/ui_bundled:utils",
+    "//ios/chrome/browser/ntp/public:constants",
+    "//ios/chrome/browser/ntp/public:feature_flags",
+    "//ios/chrome/browser/ntp/ui:utils",
     "//ios/chrome/browser/search_engines/model:template_url_service_factory",
     "//ios/chrome/browser/shared/model/profile",
     "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
@@ -52,6 +52,7 @@ source_set("aim_availability") {
   ]
   deps = [
     "//base",
+    "//base/i18n:language_tag",
     "//build:branding_buildflags",
     "//components/contextual_tasks/public:feature_list",
     "//components/omnibox/browser",
@@ -124,6 +125,7 @@ source_set("unit_tests") {
     "ai_mode_button_service_ios_unittest.mm",
     "aim_tab_helper_unittest.mm",
     "ios_chrome_aim_eligibility_service_factory_unittest.mm",
+    "ios_chrome_aim_eligibility_service_unittest.mm",
   ]
   deps = [
     ":aim_availability",
@@ -131,6 +133,7 @@ source_set("unit_tests") {
     ":tab_helper",
     ":test_support",
     "//base",
+    "//base/i18n:language_tag",
     "//base/test:test_support",
     "//build:branding_buildflags",
     "//components/contextual_tasks/public:feature_list",

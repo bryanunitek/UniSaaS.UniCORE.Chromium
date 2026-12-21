@@ -6,6 +6,7 @@
 #define CONTENT_BROWSER_WEBID_REQUEST_HANDLER_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,7 +21,6 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "content/browser/webid/accounts_fetcher.h"
-#include "content/browser/webid/delegation/federated_sd_jwt_handler.h"
 #include "content/browser/webid/identity_provider_info.h"
 #include "content/browser/webid/identity_registry.h"
 #include "content/browser/webid/identity_registry_delegate.h"
@@ -33,9 +33,10 @@
 #include "content/public/browser/navigation_ui_data.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/webid/autofill_source.h"
+#include "content/public/browser/webid/dialog_controller.h"
 #include "content/public/browser/webid/federated_identity_api_permission_context_delegate.h"
 #include "content/public/browser/webid/federated_identity_permission_context_delegate.h"
-#include "content/public/browser/webid/identity_request_dialog_controller.h"
+#include "crypto/keypair.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "third_party/blink/public/mojom/credentialmanagement/credential_manager.mojom.h"
 #include "third_party/blink/public/mojom/webid/federated_request.mojom-shared.h"
@@ -130,7 +131,7 @@ class CONTENT_EXPORT RequestHandler
   GetApiPermissionStatus();
 
   // For use by the devtools protocol for browser automation.
-  IdentityRequestDialogController* GetDialogController();
+  DialogController* GetDialogController();
 
   const std::vector<scoped_refptr<IdentityProviderData>>& GetSortedIdpData()
       const {
@@ -168,10 +169,9 @@ class CONTENT_EXPORT RequestHandler
 
   // LINT.ThenChange(//tools/metrics/histograms/metadata/blink/enums.xml:FedCmDialogType)
 
-  void OnNativeAppResult(
-      DialogType dialog_type,
-      const GURL& idp_config_url,
-      IdentityRequestDialogController::NativeAppResult result);
+  void OnNativeAppResult(DialogType dialog_type,
+                         const GURL& idp_config_url,
+                         DialogController::NativeAppResult result);
   void OnNativeAppLoginFinished(const GURL& idp_config_url);
 
   DialogType GetDialogType() const { return dialog_type_; }
@@ -232,9 +232,8 @@ class CONTENT_EXPORT RequestHandler
   void MaybeShowActiveModeModalDialog(const GURL& idp_config_url,
                                       const GURL& idp_login_url);
   void MaybeShowNativeAppUi(std::unique_ptr<IdentityProviderInfo> idp_info);
-  void OnNativeAppUiResult(
-      const GURL& idp_config_url,
-      IdentityRequestDialogController::NativeAppResult result);
+  void OnNativeAppUiResult(const GURL& idp_config_url,
+                           DialogController::NativeAppResult result);
 
   void SetAccountsFetchedTime(base::TimeTicks time) {
     accounts_fetched_time_ = time;
@@ -317,7 +316,7 @@ class CONTENT_EXPORT RequestHandler
   void MaybeShowAccountsDialog();
   void OnGetPassiveDialogVolume(
       const std::set<GURL>& unique_idps,
-      IdentityRequestDialogController::PassiveDialogVolume dialog_volume);
+      DialogController::PassiveDialogVolume dialog_volume);
   // To be called immediately after ShowAccountsDialog for correct devtools
   // integration and metrics reporting.
   // `did_succeed_for_at_least_one_idp` needs to be passed as a parameter
@@ -337,14 +336,11 @@ class CONTENT_EXPORT RequestHandler
   void OnAccountSelected(const GURL& idp_config_url,
                          const std::string& account_id,
                          bool is_sign_in);
-  void OnDismissFailureDialog(
-      IdentityRequestDialogController::DismissReason dismiss_reason);
-  void OnDismissErrorDialog(
-      const GURL& idp_config_url,
-      FetchStatus status,
-      IdentityRequestDialogController::DismissReason dismiss_reason);
-  void OnDialogDismissed(
-      IdentityRequestDialogController::DismissReason dismiss_reason);
+  void OnDismissFailureDialog(DialogController::DismissReason dismiss_reason);
+  void OnDismissErrorDialog(const GURL& idp_config_url,
+                            FetchStatus status,
+                            DialogController::DismissReason dismiss_reason);
+  void OnDialogDismissed(DialogController::DismissReason dismiss_reason);
   void CompleteTokenRequest(
       const GURL& idp_config_url,
       FetchStatus status,
@@ -353,10 +349,12 @@ class CONTENT_EXPORT RequestHandler
       bool should_delay_callback);
   void OnTokenResponseReceived(
       blink::mojom::IdentityProviderRequestOptionsPtr idp,
+      std::optional<crypto::keypair::PrivateKey> holder_key,
       FetchStatus status,
       IdpNetworkRequestManager::TokenResult&& result);
   void OnContinueOnResponseReceived(
       blink::mojom::IdentityProviderRequestOptionsPtr idp,
+      bool is_delegated,
       FetchStatus status,
       const GURL& url);
 
@@ -529,7 +527,6 @@ class CONTENT_EXPORT RequestHandler
 
   std::unique_ptr<AccountsFetcher> fedcm_accounts_fetcher_;
 
-  std::unique_ptr<FederatedSdJwtHandler> federated_sdjwt_handler_;
 
   // TODO(crbug.com/40238075): Refactor these member variables introduced
   // through the multi IDP prototype implementation to make them less confusing.
@@ -562,8 +559,8 @@ class CONTENT_EXPORT RequestHandler
 
   DialogType dialog_type_ = DialogType::kNone;
   IdentitySelectionType identity_selection_type_ = kExplicit;
-  IdentityRequestDialogController::PassiveDialogVolume passive_dialog_volume_ =
-      IdentityRequestDialogController::PassiveDialogVolume::kDefault;
+  DialogController::PassiveDialogVolume passive_dialog_volume_ =
+      DialogController::PassiveDialogVolume::kDefault;
 
   // Time when the accounts dialog is last shown for metrics purposes.
   std::optional<base::TimeTicks> accounts_dialog_shown_time_;

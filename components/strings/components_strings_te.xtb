@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">పేజీని తర్వాత లోడ్ చేయి</translation>
 <translation id="1010225406377140704">కొత్త లింక్ కోసం అడగడానికి పంపినవారిని సంప్రదించండి</translation>
 <translation id="1011206368273183593">ఫైల్స్‌ను సిద్ధం చేస్తోంది</translation>
+<translation id="1014131330798096362">ఈ ప్యాటర్న్ చెల్లుబాటు అయ్యే ఈమెయిల్ అడ్రస్ డొమైన్‌తో మ్యాచ్ అవుతున్నట్లు కనిపించడం లేదు. యూజర్‌లు సైన్ ఇన్ చేయలేకపోవచ్చు లేదా సైన్ అవుట్ అయ్యే అవకాశం ఉంది.</translation>
 <translation id="1014509239502131234">ఫలితాన్ని చర్య రద్దు చేస్తోంది</translation>
 <translation id="1015730422737071372">అదనపు వివరాలను అందించండి</translation>
 <translation id="1016671033299705843">డ్రైవింగ్ లైసెన్స్‌ను సురక్షితంగా జోడించండి</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504"><ph name="PERMISSION_NAME" /> కోసం అనుమతిని ఎంచుకోండి</translation>
 <translation id="1113000785583998331">IBANను సేవ్ చేయాలా?</translation>
 <translation id="1113869188872983271">&amp;మళ్లీ క్రమం చేయడాన్ని రద్దు చేయండి</translation>
+<translation id="1118223006730336949">చర్యలు ఏవీ లాగ్ అవ్వలేదు</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, మీ Google ఖాతాలో మీరు సేవ్ చేసే Chrome సమాచారాన్ని మేనేజ్ చేయడానికి Tabను నొక్కి, ఆపై Enterను నొక్కండి</translation>
 <translation id="1121990216147052230">నా కోసం చేయాల్సిన పనుల లిస్ట్‌ను రూపొందించు</translation>
 <translation id="1123753900084781868">ప్రస్తుతానికి లైవ్ క్యాప్షన్ అందుబాటులో లేదు</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">పేపర్ టైప్</translation>
 <translation id="1142965388643537393">ప్రయాణ సమాచారం</translation>
 <translation id="1143142264369994168">సర్టిఫికెట్ సంతకందారు</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – ఎగ్జిట్ అయ్యి, డౌన్‌లోడ్‌ను చూడటానికి, |<ph name="ACCELERATOR" />|ను నొక్కి, పట్టుకోండి</translation>
 <translation id="1149617035358809955">ఇది మీరేనని వెరిఫై చేయడం ద్వారా దీనిని మీ పేమెంట్ సమాచారంలో ఫిల్ చేయవచ్చు</translation>
 <translation id="1150979032973867961">ఈ సర్వర్ <ph name="DOMAIN" /> అని నిరూపించుకోలేకపోయింది; దీని భద్రతా ప్రమాణపత్రాన్ని మీ కంప్యూటర్ ఆపరేటింగ్ సిస్టమ్ విశ్వసించలేదు. ఇది తప్పుగా కాన్ఫిగర్ చేయడం వలన లేదా దాడిచేసే వ్యక్తి మీ కనెక్షన్‌కు అంతరాయం కలిగించడం వలన జరిగి ఉండవచ్చు.</translation>
 <translation id="1151858212483238980">మీరు Google Walletలో సేవ్ చేసి ఉన్న కార్డ్‌లను ఆటోఫిల్ చేయవచ్చు</translation>
@@ -121,6 +124,7 @@
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" />, “<ph name="WEBSITE_TITLE" />” ట్యాబ్‌ను తీసివేశారు</translation>
 <translation id="1201402288615127009">తర్వాత</translation>
 <translation id="1201895884277373915">ఈ సైట్ నుండి మరికొన్ని</translation>
+<translation id="1203942045716040624">షేర్ చేయబడిన వర్కర్: <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{కాపీ అవ్వకుండా ఫైల్ బ్లాక్ చేయబడింది}other{కాపీ అవ్వకుండా <ph name="FILE_COUNT" /> ఫైల్స్ బ్లాక్ చేయబడ్డాయి}}</translation>
 <translation id="1205344127823614428">మీరు Google Walletలో సేవ్ చేసిన కార్డ్‌లను ఆటోఫిల్ చేయవచ్చు.</translation>
 <translation id="1206967143813997005">తప్పు ప్రారంభ సంతకం</translation>
@@ -239,7 +243,6 @@
 <translation id="1406812885827747674">ఈ సారికి అనుమతించండి</translation>
 <translation id="14070772729708640"><ph name="CLOUD_PROVIDER" />‌లోని <ph name="FOLDER_NAME" />‌కి ఫైల్‌లు విజయవంతంగా అప్‌లోడ్ చేయబడ్డాయి</translation>
 <translation id="1407135791313364759">అన్నీ తెరువు</translation>
-<translation id="1408696301184924537">తర్వాతి సారి ఈ IBANను ఆటోఫిల్ చేయడానికి, దాన్ని మీ Google ఖాతాలో సేవ్ చేయండి</translation>
 <translation id="1408787208417187241">ఎగువ భాగంలో ట్రిపుల్ స్టేపుల్</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" />. <ph name="MATCH_POSITION" />, <ph name="NUM_MATCHES_IN_GROUP" />, గ్రూప్‌లో లో <ph name="GROUP_HEADER" />వది.</translation>
 <translation id="1410365862999780287">ఈ డివైజ్‌ను వాడే ఇతరులెవ్వరూ మీ యాక్టివిటీని చూడలేరు. కాబట్టి మీరు మరింత ప్రైవేట్‌గా బ్రౌజింగ్ చేయవచ్చు. Googleతో సహా మీరు చూసే వెబ్‌సైట్లు, అవి ఉపయోగించే సర్వీస్‌లు, డేటాను ఏ విధంగా కలెక్ట్ చేస్తాయి అన్న అంశాన్ని అజ్ఞాత (ఇన్‌కాగ్నిటో) మోడ్ ప్రభావితం చేయదు. డౌన్‌లోడ్‌లు, బుక్‌మార్క్‌లు, రీడింగ్ లిస్ట్‌లు యథావిధిగా సేవ్ అవుతాయి.</translation>
@@ -279,7 +282,6 @@
 <translation id="1461041542809785877">పనితీరు</translation>
 <translation id="1462245070427461050">JIS B9</translation>
 <translation id="1462951478840426066">మీ కంప్యూటర్‌లోని ఫాంట్‌లను ఉపయోగించండి, తద్వారా మీరు అధిక క్వాలిటీ గల కంటెంట్‌ను క్రియేట్ చేయవచ్చు</translation>
-<translation id="1465457928007067810">IBAN మీ Google ఖాతాలో సేవ్ అయింది</translation>
 <translation id="1467432559032391204">ఎడమ</translation>
 <translation id="1468664791493211953">ఆఫర్‌లు</translation>
 <translation id="1472675084647422956">మరిన్ని చూపించు</translation>
@@ -338,6 +340,7 @@
 <translation id="1569487616857761740">గడువు ముగింపు తేదీని నమోదు చేయండి</translation>
 <translation id="1569694109004336106">పాస్‌వర్డ్‌లను పూరించడం కోసం Windows Helloను ఆన్ చేయడానికి Google Chrome ట్రై చేస్తోంది.</translation>
 <translation id="1569905000953679183">ఎక్స్‌టెన్షన్ ఇన్‌స్టాల్ పాలసీని పొందండి</translation>
+<translation id="1571727024875938018">మీరు చూడటానికి ట్రై చేసిన సైట్‌లో అటాకర్‌లు మీరు బ్రౌజ్ చేసే విధానాన్ని ప్రభావితం చేసే హానికరమైన సాఫ్ట్‌వేర్‌ను ఇన్‌స్టాల్ చేసేలా మిమ్మల్ని మోసగించవచ్చు — ఉదాహరణకు, మీ హోమ్ పేజీని మార్చడం ద్వారా లేదా మీరు చూసే సైట్‌లలో అదనపు యాడ్‌లను చూపడం ద్వారా మిమ్మల్ని మోసగించవచ్చు. మీ డివైజ్‌కు హాని కలగకుండా నివారించడానికి, ఆ సైట్ నుండి నిష్క్రమించాల్సిందిగా మిమ్మల్ని Android సూచిస్తోంది. <ph name="BEGIN_LEARN_MORE_LINK" />ఈ హెచ్చరిక గురించి మరింత తెలుసుకోండి<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">KTNను సురక్షితంగా అప్‌డేట్ చేయండి</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" /> x <ph name="HEIGHT" /> అంగుళాలు</translation>
 <translation id="1574714699824202614">పేమెంట్ ఆప్షన్‌ను వెరిఫై చేస్తోంది</translation>
@@ -402,12 +405,14 @@
 <translation id="1664389769577564606">ఫ్లెక్సో ఫోటోపాలిమర్</translation>
 <translation id="1667730174533834274">మీరు సెట్టింగ్‌లను మార్చే ముందు ఇది మీరేనని వెరిఫై చేయండి</translation>
 <translation id="1668071460721346172">ఈమెయిల్‌ను పొందండి</translation>
+<translation id="1670070366970670971">PDF సబ్‌ఫ్రేమ్: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">వెహికిల్ సమాచారాన్ని సేవ్ చేయండి</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> నుండి <ph name="TARGET_LANGUAGE" />లోకి</translation>
 <translation id="1682696192498422849">పేజీని అడ్డంగా తిప్పి ప్రింట్ చేయి</translation>
 <translation id="1683083957814090281">వెహికల్ సమాచారాన్ని సురక్షితంగా అప్‌డేట్ చేయండి</translation>
 <translation id="168693727862418163">ఈ పాలసీ విలువ దాని స్కీమాకు వ్యతిరేకంగా వాలిడేట్ చేయడంలో విఫలమైంది, కాబట్టి విస్మరించబడుతుంది.</translation>
 <translation id="168841957122794586">సర్వర్ ప్రమాణపత్రం బలహీన క్రిప్టోగ్రాఫిక్ కీని కలిగి ఉంది.</translation>
+<translation id="1688473540025662423"><ph name="ATTACHMENT_TITLE" />ను తీసివేయండి</translation>
 <translation id="1688718429648938412">లాయల్టీ కార్డ్‌ను Walletకు సేవ్ చేయండి</translation>
 <translation id="1689333818294560261">మారుపేరు</translation>
 <translation id="1699651774646344471">మీరు ఇప్పుడు మీ Google ఖాతా నుండి అడ్రస్‌లను ఉపయోగించుకోవచ్చు</translation>
@@ -432,7 +437,6 @@
 <translation id="1723636263173393300">ఈ పాలసీలో <ph name="MAX_ITEMS_LIMIT" /> కంటే ఎక్కువ షార్ట్‌కట్‌లు ఉండకూడదు.</translation>
 <translation id="1725591448053514783">ఎన్వలప్ యూ 6</translation>
 <translation id="172754119609519423"><ph name="FIELD_1" />, <ph name="FIELD_2" /> లేదా <ph name="FIELD_3" /> అవసరం</translation>
-<translation id="1727613060316725209">సర్టిఫికెట్ చెల్లుబాటు అవుతుంది</translation>
 <translation id="1728677426644403582">మీరు వెబ్ పేజీ యొక్క మూలాధారాన్ని వీక్షిస్తున్నారు</translation>
 <translation id="173080396488393970">ఈ రకమైన కార్డ్‌కి మద్దతు లేదు</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -682,6 +686,7 @@
 <translation id="2154144347038514978">మీ పరికరంలో ఆటోమేటిక్‌గా ఆన్ అయ్యే ఫీచర్</translation>
 <translation id="2154484045852737596">కార్డ్‌ను ఎడిట్ చేయండి</translation>
 <translation id="2155260325161282517">5 x 7 అంగుళాలు</translation>
+<translation id="2156294658807918600">సర్వీస్ వర్కర్: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">మీరు Google ప్రోడక్ట్‌లలో సేవ్ చేసిన అడ్రస్‌లను ఉపయోగించవచ్చు. ఇది మీ ప్రస్తుత వర్క్ ప్లేస్ అడ్రస్ మార్చదు. ఇది మీ Google ఖాతా, <ph name="ACCOUNT" />లో సేవ్ చేయబడుతుంది.</translation>
 <translation id="2157640075051554492">ధర ట్రాకింగ్ నోటిఫికేషన్‌లు</translation>
 <translation id="2161656808144014275">వచనం</translation>
@@ -698,6 +703,7 @@
 <translation id="2174875517416416684">మీ లావాదేవీ జరగలేదు. మీ ఖాతా నుండి ఎలాంటి నిధులు తీసుకోబడలేదు.</translation>
 <translation id="2175630235841878061">100MB కంటే ఎక్కువ ఉన్న ఫైళ్లు డౌన్‌లోడ్ చేసుకోవడానికి అందుబాటులో లేవు</translation>
 <translation id="217631816678106981">పేస్ట్ చేయవద్దు</translation>
+<translation id="2177950615300672361">అజ్ఞాత ట్యాబ్: <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">'Chromeను అప్‌డేట్ చేయండి' బటన్, మీ Chrome సెట్టింగ్‌ల నుండి Chromeను అప్‌డేట్ చేయడానికి దీన్ని యాక్టివేట్ చేయండి</translation>
 <translation id="2178904466768126352">మీరు చూడటానికి ట్రై చేసిన సైట్‌లో అటాకర్‌లు మీ పాస్‌వర్డ్‌లు, ఫోటోలు, మెసేజ్‌లు, లేదా క్రెడిట్ కార్డ్ నంబర్‌లు వంటి వాటిని దొంగిలించే లేదా తొలగించే హానికరమైన సాఫ్ట్‌వేర్‌ను ఇన్‌స్టాల్ చేయవచ్చు.</translation>
 <translation id="2179003720612888584"><ph name="SITE_DOMAIN_NAME" />‌లో <ph name="SITE_TITLE" /></translation>
@@ -765,6 +771,7 @@
 <translation id="2277949605527755300"><ph name="URL" /> మీ చేతి కదలికలను ట్రాక్ చేయాలనుకుంటుంది</translation>
 <translation id="22792995594807632">డౌన్‌లోడ్ చేసే ముందు, రివ్యూ చేయడం ముఖ్యం</translation>
 <translation id="2279607542590042584">పాస్-కీ • Apple పాస్‌వర్డ్‌లు</translation>
+<translation id="2282146716419988068">GPU ప్రాసెస్</translation>
 <translation id="2283340219607151381">అడ్రస్‌లను సేవ్ చేసి, పూరించండి</translation>
 <translation id="2283447177162560884">'<ph name="PAGE_TITLE" />' తొలగించబడింది</translation>
 <translation id="2283599456633275070">ప్రయాణం</translation>
@@ -791,7 +798,6 @@
 <translation id="2318594867107319532">చివరి పాలసీ టైమ్ స్టాంప్:</translation>
 <translation id="2321291402658100099">సమాచారాన్ని మేనేజ్ చేయండి</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{1 విండో}other{# విండోలు}}</translation>
-<translation id="232390861414237658">ఈ కార్డ్‌ను Google Payతో ఉపయోగించడానికి సేవ్ చేసినప్పుడు, Chromeలో చేసే కొనుగోళ్ల విషయంలో దీన్ని ఆటోఫిల్ చేయండి</translation>
 <translation id="2325722389016720813">ఆటోమేటిక్‌గా పూర్తి చేయడం కోసం, పై వైపు బాణాన్ని లేదా కింది వైపు బాణాన్ని నొక్కండి. ఆటో-కంప్లీట్ కోసం టైప్ చేయండి.</translation>
 <translation id="2326283484705860548">ఇప్పుడు మీరు Google Wallet నుండి మరింత సమాచారాన్ని ఆటోఫిల్ చేయవచ్చు</translation>
 <translation id="2326747055382936979">మెరుగైన ఆటోఫిల్‌ను మేనేజ్ చేయండి</translation>
@@ -840,7 +846,6 @@
 <translation id="2392959068659972793">విలువ సెట్ చేయని విధానాలను చూపు</translation>
 <translation id="239429038616798445">ఈ రవాణా పద్ధతి అందుబాటులో లేదు. వేరే పద్ధతిని ప్రయత్నించండి.</translation>
 <translation id="2396249848217231973">&amp;తొలగించడాన్ని రద్దు చేయండి</translation>
-<translation id="2399344929880464793">ఈ IBAN మీ Google ఖాతాలో సేవ్ అవుతుంది, కాబట్టి మీరు దీన్ని Google సర్వీస్‌ల అంతటా ఉపయోగించవచ్చు.</translation>
 <translation id="2399868464369312507">పేమెంట్ ఆప్షన్‌లను ఎడిట్ చేయడానికి Google Chrome ట్రై చేస్తోంది.</translation>
 <translation id="2400263725572336749">పాస్‌పోర్ట్‌ను జోడించండి</translation>
 <translation id="2400271059665846158">Google Walletలో మీ లాయల్టీ కార్డ్‌లను మేనేజ్ చేయండి</translation>
@@ -857,7 +862,6 @@
 <translation id="2429702686644080813">మీ వీడియోను సేవ్ చేయడానికి సైన్ ఇన్ చేయండి</translation>
 <translation id="2429716554270894715">ఫ్యాబ్రిక్ (వాటర్‌ప్రూఫ్)</translation>
 <translation id="2436186046335138073">అన్ని <ph name="PROTOCOL" /> లింక్‌లను తెరవడానికి <ph name="HANDLER_HOSTNAME" />ను అనుమతించాలా?</translation>
-<translation id="243815215670139125">ఈ కార్డ్‌ను మీ Google ఖాతాలో సేవ్ చేయడం సాధ్యం కాలేదు. బదులుగా ఇది ఈ డివైజ్‌లోని Chromeలో సేవ్ అయింది.</translation>
 <translation id="2438874542388153331">కుడివైపు నాలుగు రంధ్రాలు</translation>
 <translation id="2442033148418774391">స్మార్ట్ ఆటోఫిల్, ప్రైవేట్‌గా ఉంచిన నోటీసు క్లోజ్ అయింది</translation>
 <translation id="2442865686365739754">Chrome ఈ కింది సమాచారాన్ని <ph name="BEGIN_EMPHASIS" />సేవ్ చేయదు<ph name="END_EMPHASIS" />:
@@ -896,6 +900,7 @@
 <translation id="2482878487686419369">నోటిఫికేషన్‌లు</translation>
 <translation id="248348093745724435">మెషీన్ విధానాలు</translation>
 <translation id="248395913932153421">రోజు</translation>
+<translation id="2484466472376869486">మీ హిస్టరీ ఇక్కడ కనిపిస్తుంది</translation>
 <translation id="2491120439723279231">సర్వర్ యొక్క ప్రమాణపత్రంలో లోపాలు ఉన్నాయి.</translation>
 <translation id="2491414235131909199">ఒక ఎక్స్‌టెన్షన్ ద్వారా ఈ పేజీ బ్లాక్ చేయబడింది</translation>
 <translation id="2493122313108999546">సైజ్ మారింది</translation>
@@ -969,14 +974,12 @@
 <translation id="2595719060046994702">ఈ పరికరం మరియు ఖాతా రెండూ కూడా కంపెనీ లేదా ఇతర సంస్థ నిర్వహణలో లేవు.</translation>
 <translation id="2596415276201385844">సురక్షిత కనెక్షన్‌ను ఏర్పాటు చేయడానికి, మీ గడియారాన్ని సరైన సమయానికి సెట్ చేయాలి. ఎందుకంటే వెబ్‌సైట్‌లు వాటిని గుర్తించడానికి ఉపయోగించే ప్రమాణపత్రాలు నిర్దిష్ట కాలవ్యవధుల్లో మాత్రమే చెల్లుబాటు అవుతాయి. మీ పరికరం గడియారం సమయం తప్పుగా ఉన్నందున, Chrome ఈ ప్రమాణపత్రాలను ధృవీకరించడానికి వీలుపడలేదు.</translation>
 <translation id="2597378329261239068">ఈ డాక్యుమెంట్‌ అనుమతి పదంచే రక్షించబడింది. దయచేసి అనుమతి పదాన్ని నమోదు చేయండి.</translation>
-<translation id="2600083925285092409">ఈ కార్డ్‌ను Google Payతో ఉపయోగించడానికి సేవ్ చేసినప్పుడు, Chromiumలో చేసే కొనుగోళ్ల విషయంలో దీన్ని ఆటోఫిల్ చేయండి</translation>
 <translation id="2602283642570832995">ఈ చర్య <ph name="DOMAIN" /> పాలసీలను ఉల్లంఘించే అవకాశముంది</translation>
 <translation id="2605979593348332811">ఫొనెటిక్ పేరు</translation>
 <translation id="2606760465469169465">ఆటోమేటిక్‌గా వెరిఫై చేయండి</translation>
 <translation id="2607101320794533334">విషయం పబ్లిక్ కీ సమాచారం</translation>
 <translation id="2610561535971892504">కాపీ చేయడానికి క్లిక్ చేయండి</translation>
 <translation id="2612676031748830579">కార్డ్ నంబర్</translation>
-<translation id="2612993535136743634">మీ పరికరంలో, Google ఖాతాలో సేవ్ అయ్యి ఉన్న సెక్యూరిటీ కోడ్‌లన్నీ తొలగించబడతాయి</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{1 నిమిషం క్రితం యాక్టివ్‌గా ఉంది}other{# నిమిషాల క్రితం యాక్టివ్‌గా ఉంది}}</translation>
 <translation id="2614835674900828050">ఈ కొనుగోలు కోసం అందుబాటులో లేదు</translation>
 <translation id="2619052155095999743">చొప్పించండి</translation>
@@ -1003,6 +1006,7 @@
 <translation id="2656194288057285221">'Chrome చిట్కా' బటన్‌ను విస్మరించి, విస్మరించడానికి Enter కీని నొక్కండి</translation>
 <translation id="2657637947725373811">{0,plural, =1{గోప్యమైన ఫైల్‌ను బదిలీ చేయాలా?}other{గోప్యమైన ఫైల్స్‌ను బదిలీ చేయాలా?}}</translation>
 <translation id="2660779039299703961">ఈవెంట్</translation>
+<translation id="2661315027005813059">వెనుకకు-ముందుకు కాష్ పేజీ: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{ఏవీ లేవు}=1{1 పాస్‌వర్డ్ (<ph name="DOMAIN_LIST" /> కోసం)}=2{2 పాస్‌వర్డ్‌లు (<ph name="DOMAIN_LIST" /> కోసం)}other{# పాస్‌వర్డ్‌లు (<ph name="DOMAIN_LIST" /> కోసం)}}</translation>
 <translation id="2666092431469916601">పైన</translation>
 <translation id="2666117266261740852">ఇతర ట్యాబ్‌లు లేదా యాప్‌లను మూసివేయండి</translation>
@@ -1014,6 +1018,7 @@
 <translation id="26774279487328902"><ph name="GROUP_COUNT" /> ట్యాబ్ గ్రూప్‌లు ఇకపై అందుబాటులో ఉండవు</translation>
 <translation id="2677748264148917807">నిష్క్రమించండి</translation>
 <translation id="2679216653373462289">మీ మోషన్, లైట్ సెన్సార్‌లను ఉపయోగించండి</translation>
+<translation id="2679292132982805454">మీరు బ్రౌజ్ చేస్తున్నప్పుడు మిమ్మల్ని రక్షించడానికి Androidలో బిల్ట్-ఇన్ సేఫ్టీ ఫీచర్‌లు ఉంటాయి — ఉదాహరణకు, Google సురక్షిత బ్రౌజింగ్ ఫీచర్, ఇది ఇటీవల మీరు బ్రౌజ్ చేయడానికి ట్రై చేసిన వెబ్‌సైట్‌లో <ph name="BEGIN_LINK" />మాల్‌వేర్‌ను కనుగొంది<ph name="END_LINK" />.</translation>
 <translation id="2679659833697380">మీ సమాచారాన్ని మీ డివైజ్‌లో సేవ్ చేశారు</translation>
 <translation id="2683195745483370038">ఇతర ఫలితాలు కనుగొనబడ్డాయి</translation>
 <translation id="2686919536310834199">ఫీడ్‌బ్యాక్‌ను పంపండి, రాయడంలో అది నాకు సహాయపడగలదు.</translation>
@@ -1147,7 +1152,6 @@
 <translation id="2931453528659195355">షాపింగ్ సమాచారాన్ని మేనేజ్ చేయండి</translation>
 <translation id="2933624813161016821">ఎంబాసింగ్ ఫాయిల్</translation>
 <translation id="2935726091208500473">మీ ట్యాబ్‌లను షేర్ చేస్తోంది</translation>
-<translation id="293796669683825859">కామెంట్‌లు</translation>
 <translation id="2938225289965773019"><ph name="PROTOCOL" /> లింక్‌లను తెరవండి</translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" /> – మీ కర్సర్ చూడడానికి, యాప్‌ల మధ్య మారండి, పేజీని రీలోడ్ చేయండి లేదా వెనుకకు వెళ్లండి</translation>
 <translation id="2940418897281183211">PNG ఇమేజ్</translation>
@@ -1170,15 +1174,14 @@
 <translation id="2967098518029543669">దీనిని మీ Google ఖాతాలో సేవ్ చేయండి</translation>
 <translation id="2970246374182665350">మీరు సైన్ ఇన్ చేసి ఉన్నప్పుడు, సపోర్ట్ ఉన్న సైట్‌లలో <ph name="DOMAIN" /> మీ <ph name="EMAIL" />‌ను నిర్ధారించగలదు, దీనివల్ల మీరు ఇన్‌బాక్స్‌ను చెక్ చేయాల్సిన అవసరం ఉండదు. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;పునరావృతం</translation>
-<translation id="2974468223369775963">ఈ IBANను మీ Google ఖాతాలో సేవ్ చేయడం సాధ్యం కాలేదు. బదులుగా, ఈ పరికరంలోని Chromeలో సేవ్ అయింది. తర్వాతిసారి మీరు IBANను ఉపయోగించేటప్పుడు Chrome మళ్లీ మిమ్మల్ని అడుగుతుంది.</translation>
 <translation id="297667759942911166">ట్యాబ్ గ్రూప్‌లలో సహకరించండి</translation>
 <translation id="2977665033722899841"><ph name="ROW_NAME" />, ప్రస్తుతం ఎంచుకోబడింది. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">వేగవంతమైన చెక్అవుట్ కోసం ఈ కార్డ్ CVC ఎన్‌క్రిప్ట్ చేయబడుతుంది, మీ Google ఖాతాలో సేవ్ చేయబడుతుంది</translation>
 <translation id="2983666748527428214">అజ్ఞాత ట్యాబ్‌ను తెరవండి</translation>
 <translation id="2985398929374701810">చెల్లుబాటు అయ్యే అడ్రస్‌ను నమోదు చేయండి</translation>
 <translation id="2985848978986605722">సోర్స్ లింక్‌లను నావిగేట్ చేయడానికి ఎడమ లేదా కుడి వైపు బాణం కీలను ఉపయోగించండి.</translation>
 <translation id="2986485254770343131">కెమెరా ఫైల్స్‌ను సేవ్ చేస్తోంది</translation>
 <translation id="2987034854559945715">మ్యాచ్ అయ్యే ఫీచర్‌లు లేవు</translation>
+<translation id="2988018669686457659">స్పేర్ రెండరర్</translation>
 <translation id="2989742184762224133">ఎగువ భాగంలో డ్యుయల్ స్టేపుల్</translation>
 <translation id="2991174974383378012">వెబ్‌సైట్‌లతో భాగస్వామ్యం</translation>
 <translation id="299122504639061328">మీ ఆటోమేటిక్ సెర్చ్ ఇంజిన్‌ను, అలాగే సైట్ సెర్చ్‌ను మేనేజ్ చేయండి</translation>
@@ -1323,6 +1326,7 @@
 <translation id="3218181027817787318">సంబంధిత</translation>
 <translation id="3218388919950135939">ప్రమాదాల గురించి మీకు పూర్తిగా తెలిసి ఉంటే మాత్రమే <ph name="BEGIN_LINK" />ఈ అసురక్షిత సైట్<ph name="END_LINK" />‌కు వెళ్లండి.</translation>
 <translation id="3219056262712778751">తెలియని ఎర్రర్ కారణంగా వీడియో పోయింది</translation>
+<translation id="3222066309010235055">ప్రిరెండర్: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">యాప్ ప్రారంభాన్ని సూచించే చిహ్నాన్ని లోడ్ చేస్తోంది</translation>
 <translation id="3223425961342298674">లొకేషన్ అనుమతించబడలేదు</translation>
 <translation id="3225277284238802910"><ph name="FIELD_1" /> లేదా <ph name="FIELD_2" /> అవసరం</translation>
@@ -1386,7 +1390,6 @@
 <translation id="3308006649705061278">ఆర్గనైజేషనల్ యూనిట్ (OU)</translation>
 <translation id="3310946375819654151"><ph name="APP_NAME" />‌లో మీ గోప్యమైన సమాచారాన్ని పూరించడానికి Google Chrome ట్రై చేస్తోంది.</translation>
 <translation id="3312952471765023168">అప్‌లోడ్ విజయవంతమైంది</translation>
-<translation id="3323135197619890621">షాపింగ్‌ను సులభతరం చేయడానికి ఆటోఫిల్‌ను ఆన్ చేయండి</translation>
 <translation id="3324687287337751929">4 x6 అంగుళాలు</translation>
 <translation id="3325568918769906282">అవరోహణ క్రమంలో</translation>
 <translation id="3325662270238538525">ఫైల్ పేర్లు, ఫైల్ కంటెంట్‌కు సంబంధించిన డిజిటల్ వేలిముద్రలు, డౌన్‌లోడ్ సోర్స్, మెటాడేటాతో సహా ఇటీవలి ఫైల్ యాక్సెస్, దానికి జరిగిన మార్పులు</translation>
@@ -1597,6 +1600,7 @@
 <translation id="3676592649209844519">పరికర ID:</translation>
 <translation id="3677008721441257057">మీరు &lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt; గురించి అభ్యర్థిస్తున్నారా?</translation>
 <translation id="3678029195006412963">రిక్వెస్ట్‌కు సంతకం అందించడం సాధ్యపడలేదు</translation>
+<translation id="3678156199662914018">ఎక్స్‌టెన్షన్‌: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">కొత్త అజ్ఞాత విండోలో పేజీని తెరవండి (Ctrl-Shift-N)</translation>
 <translation id="3678914302246317895"><ph name="OTP_LENGTH" />-డిజిట్ వెరిఫికేషన్ కోడ్‌ను ఎంటర్ చేయండి</translation>
 <translation id="3681007416295224113">సర్టిఫికెట్ సమాచారం</translation>
@@ -1633,6 +1637,7 @@
 <translation id="372429172604983730">ఈ ఎర్రర్‌కు దారితీసే అప్లికేషన్‌లలో యాంటీవైరస్, ఫైర్‌వాల్ మరియు వెబ్ ఫిల్టరింగ్ లేదా ప్రాక్సీ సాఫ్ట్‌వేర్ ఉండవచ్చు.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, కొత్త Google ప్రెజెంటేషన్‌ను Slidesలో త్వరగా క్రియేట్ చేయడానికి Tabను నొక్కి, ఆపై Enterను నొక్కండి</translation>
 <translation id="3727309136762649052">నేమ్‌స్పేస్</translation>
+<translation id="3727473233247516571">వెనుకకు-ముందుకు కాష్ సబ్‌ఫ్రేమ్: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">MacOS కీచెయిన్‌తో Google Password Managerను ఉపయోగించడానికి, Chromeను రీ-లాంచ్ చేసి, కీచెయిన్ యాక్సెస్‌ను అనుమతించండి. మీ ట్యాబ్‌లు రీ-లాంచ్ చేసిన తర్వాత మళ్లీ తెరవబడతాయి.</translation>
 <translation id="3728173127485570463">Chrome బ్రౌజర్‌లో పాస్‌వర్డ్‌లను ఆటోఫిల్ చేయడానికి ఇకపై మీ వేలిముద్ర అవసరం ఉండదు</translation>
 <translation id="3729811201279509483">ట్యాబ్‌లను మాన్యువల్‌గా యాడ్ చేయండి</translation>
@@ -1730,6 +1735,7 @@
 <translation id="388632593194507180">పర్యవేక్షణ గుర్తించబడింది</translation>
 <translation id="3886948180919384617">స్టాకర్ 3</translation>
 <translation id="3890664840433101773">ఈమెయిల్‌ను జోడించండి</translation>
+<translation id="3892361780508447729">మీరు బ్రౌజ్ చేస్తున్నప్పుడు మిమ్మల్ని రక్షించడానికి Androidలో బిల్ట్-ఇన్ సేఫ్టీ ఫీచర్‌లు ఉంటాయి — ఉదాహరణకు, Google సురక్షిత బ్రౌజింగ్ ఫీచర్, ఇది ఇటీవల మీరు బ్రౌజ్ చేయడానికి ట్రై చేసిన వెబ్‌సైట్‌లో <ph name="BEGIN_LINK" />ఫిషింగ్‌ను కనుగొంది<ph name="END_LINK" />. ఫిషింగ్ సైట్‌లు వేరే వెబ్‌సైట్‌ల లాగా కనిపించడం ద్వారా మిమ్మల్ని మాయ చేయవచ్చు.<ph name="NEW_LINE" />సాధారణంగా సురక్షితంగా భావించే సైట్‌లు కూడా కొన్నిసార్లు అటాకర్‌ల బారిన పడతాయి. ఇక్కడ ఏదో పొరపాటు జరిగిందని, ఈ సైట్ హానికరమైనది కాదని మీరు భావిస్తుంటే, <ph name="BEGIN_ERROR_LINK" />మాకు తెలియజేయండి<ph name="END_ERROR_LINK" />.</translation>
 <translation id="3892626428170730309">పాస్‌పోర్ట్‌ను సురక్షితంగా సేవ్ చేయండి</translation>
 <translation id="3897092660631435901">మెనూ</translation>
 <translation id="3901925938762663762">కార్డ్ గడువు సమయం ముగిసింది</translation>
@@ -1747,7 +1753,6 @@
 <translation id="3928806096717999469">ఎడిట్, కొత్త విండో తెరుచుకుంటుంది</translation>
 <translation id="393417216277380082">మోషన్, లైట్ సెన్సార్‌లు</translation>
 <translation id="3937640725563832867">సర్టిఫికెట్ జారీ చేసినవారి ప్రత్యామ్నాయ పేరు</translation>
-<translation id="3938243129430544357">ఆటోఫిల్‌తో సురక్షితంగా చెక్ అవుట్ చేయండి</translation>
 <translation id="3939773374150895049">CVCకి బదులుగా WebAuthnను ఉపయోగించాలా?</translation>
 <translation id="3941630233824954464">తప్పనిసరి మళ్లీ ఆథెంటికేషన్ చేయడాన్ని ఎనేబుల్ చేయండి</translation>
 <translation id="3942048175062210325">మీ ఫైళ్లను మళ్లీ తెరవడానికి ట్రై చేయండి</translation>
@@ -1810,7 +1815,6 @@
 <translation id="4042611013811262481">రెసిపీ లేదా మీల్ ప్లాన్ ఆధారంగా నాకు గ్రాసరీ లిస్ట్‌ను తయారు చేసి ఇవ్వు</translation>
 <translation id="4045070493270310437">ట్యాబ్‌లను మళ్లీ తెరవండి</translation>
 <translation id="4045226534284799755">మళ్లీ ట్రై చేయడానికి ముందు మీ Microsoft ఖాతాకు సైన్ ఇన్ చేయండి</translation>
-<translation id="4045441967987592849">మళ్లీ తెరవండి</translation>
 <translation id="4047351652147966654">18 x 24 అంగుళాలు</translation>
 <translation id="404831776305217138">ID "<ph name="EXTENSION_ID" />" ఉన్న ఎక్స్‌టెన్షన్ కోసం అప్‌డేట్ URL చెల్లదు, లేదా సపోర్ట్ చేయని స్కీమ్‌ను ఉపయోగిస్తోంది. సపోర్ట్ ఉన్న స్కీమ్‌లు: <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" /> ఇంకా <ph name="FILE_SCHEME" />.</translation>
 <translation id="4050392779074832022">మీరు దానిని Google ప్రోడక్ట్‌లన్నింటిలో ఉపయోగించగలరు</translation>
@@ -1838,7 +1842,6 @@
 <translation id="4084219288110917128">ఎన్వలప్ C1</translation>
 <translation id="4085326869263783566">రాయడంలో సహాయం పొందండి. తెరవడానికి, Tabతో పాటు, Enter కీని నొక్కండి</translation>
 <translation id="4085778582400064057">నీలం రంగు 2</translation>
-<translation id="4085859451613666999">మీ కార్డ్ మీ Google ఖాతాకు సేవ్ అవుతుంది, కాబట్టి మీరు దీన్ని భవిష్యత్తులో చేసే కొనుగోళ్ల కోసం ఉపయోగించవచ్చు</translation>
 <translation id="4088981014127559358">1 వైపు ప్రింట్‌లో చిత్రాన్ని Y అక్షంలో జరపు</translation>
 <translation id="4089152113577680600">ట్రే 14</translation>
 <translation id="4092349052316400070">అడ్రస్‌ను పూరించండి</translation>
@@ -1899,6 +1902,7 @@
 <translation id="4176463684765177261">డిజేబుల్ చేయబడింది</translation>
 <translation id="4178863275556660738">కార్డ్ పేమెంట్ ఆప్షన్‌లను లోడ్ చేయడం సాధ్యపడదు</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">మీరు చూడటానికి ట్రై చేసిన సైట్‌లో అటాకర్‌లు సాఫ్ట్‌వేర్‌ను ఇన్‌స్టాల్ చేసేలా లేదా మీ పాస్‌వర్డ్‌లు, ఫోన్ లేదా క్రెడిట్ కార్డ్ నంబర్‌లు వంటి వివరాలను బహిర్గతం చేసేలా మిమ్మల్ని మోసగించవచ్చు. ఆ సైట్ నుండి నిష్క్రమించాల్సిందిగా మిమ్మల్ని Android సూచిస్తోంది. <ph name="BEGIN_LEARN_MORE_LINK" />ఈ హెచ్చరిక గురించి మరింత తెలుసుకోండి<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">రెడ్రెస్ నంబర్‌ను సురక్షితంగా అప్‌డేట్ చేయండి</translation>
 <translation id="4186035307311647330">ధరను అన్‌ట్రాక్ చేయండి</translation>
 <translation id="4191334393248735295">పొడవు</translation>
@@ -2134,7 +2138,6 @@
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{1 సంవత్సరం క్రితం క్రియేట్ చేయడం జరిగింది}other{{NUM_YEARS} సంవత్సరాల క్రితం క్రియేట్ చేయడం జరిగింది}}</translation>
 <translation id="4541810033354695636">అగ్‌మెంటెడ్ రియాలిటీ</translation>
 <translation id="4542971377163063093">ట్రే 6</translation>
-<translation id="4543072026714825470">తర్వాతిసారి మరింత వేగంగా పేమెంట్ చేయడానికి, మీ కార్డ్, బిల్లింగ్ అడ్రస్‌ను మీ Google ఖాతాకు సేవ్ చేయండి</translation>
 <translation id="4546730006268514143">బదిలీ చేయడానికి సమయం ముగిసింది</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{1 రోజు క్రితం క్రియేట్ చేయడం జరిగింది}other{{NUM_DAYS} రోజుల క్రితం క్రియేట్ చేయడం జరిగింది}}</translation>
 <translation id="4550087677305533997">ప్యాసింజర్</translation>
@@ -2153,6 +2156,7 @@
 <translation id="459089498662672729"><ph name="ORIGIN_NAME" /> నుండి ఈ లొకేషన్‌కు పేస్ట్ చేయడం అడ్మినిస్ట్రేటర్ పాలసీ ద్వారా సిఫార్సు చేయబడదు</translation>
 <translation id="4592951414987517459"><ph name="DOMAIN" />కు గల మీ కనెక్షన్ ఆధునిక సైఫర్ సూట్ ఉపయోగించి ఎన్‌క్రిప్ట్ చేయ‌బ‌డింది.</translation>
 <translation id="4594403342090139922">&amp;తొలగించడాన్ని రద్దు చేయండి</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – ఎగ్జిట్ అయ్యి, డౌన్‌లోడ్‌ను చూడటానికి, |<ph name="ACCELERATOR" />|ను నొక్కండి</translation>
 <translation id="4598556348158889687">స్టోరేజ్‌ నిర్వహణ</translation>
 <translation id="4599572944836204718">మీ కార్డ్ సేవ్ అయి ఉన్నప్పుడు Google Payతో మరింత వేగంగా పేమెంట్ చేయవచ్చు. కార్డ్ వివరాలు Google Walletలో ఎన్‌క్రిప్ట్ అవుతాయి.</translation>
 <translation id="4603727370377253901">విమానం రిజర్వేషన్‌లు</translation>
@@ -2191,6 +2195,7 @@
 <translation id="4668929960204016307">,</translation>
 <translation id="4670064810192446073">వర్చువల్ రియాలిటీ</translation>
 <translation id="4671339777629075741">ఎన్వలప్ DL</translation>
+<translation id="4673368870541813206">వెబ్ పేజీ నుండి డేటా పంపడం జరిగింది</translation>
 <translation id="4675391562155186035">పాస్-కీ • మీ Chrome ప్రొఫైల్</translation>
 <translation id="467662567472608290">ఈ సర్వర్ <ph name="DOMAIN" /> అని నిరూపించుకోలేకపోయింది; దీని భద్రతా ప్రమాణపత్రంలో లోపాలు ఉన్నాయి. ఇది తప్పుగా కాన్ఫిగర్ చేయడం వలన లేదా దాడిచేసే వ్యక్తి మీ కనెక్షన్‌కు అంతరాయం కలిగించడం వలన జరిగి ఉండవచ్చు.</translation>
 <translation id="4677585247300749148">యాక్సెసిబిలిటీ ఈవెంట్‌లకు <ph name="URL" /> ప్రతిస్పందించాలని అనుకుంటోంది</translation>
@@ -2212,7 +2217,6 @@
 <translation id="4704745399240123930">ఈ వ్యాపారి అంగీకరించని కార్డ్‌లు డిజేబుల్ చేయబడ్డాయి, ఉదా., వర్చువల్ కార్డ్‌లు.</translation>
 <translation id="4705573018059932476"><ph name="PROVIDER_ORIGIN" />‌ను ఉపయోగించే సైట్‌లలో <ph name="AUTHENTICATOR" />‌తో వెరిఫై చేయాలని మీరు ఎంచుకున్నారు. ఈ ప్రొవైడర్ మీరు ఎలా పేమెంట్ చేస్తారనే దాని గురించి సమాచారాన్ని స్టోర్ చేసి ఉండవచ్చు, దీనిని మీరు <ph name="LINK_TEXT" />.</translation>
 <translation id="4708268264240856090">మీ కనెక్షన్‌కు అంతరాయం ఏర్పడింది</translation>
-<translation id="4710249055485272920">ఈ సమాచారాన్ని కనుగొనడం సాధ్యపడలేదు</translation>
 <translation id="4711628883879888561">ట్యాబ్ గ్రూప్‌లో సహకరించండి</translation>
 <translation id="4712404868219726379">Windows Hell</translation>
 <translation id="4714279348049646935">క్రెడిట్ అవర్స్, కోర్సు స్థాయిలు, గ్రేడ్-మార్కులకు ప్రాధాన్యతనిస్తూ నా GPAను లెక్కించు</translation>
@@ -2426,7 +2430,6 @@
 <translation id="5021557570875267742">Chromeతో ధరలు ట్రాక్ చేయండి</translation>
 <translation id="502229363433123770">రెడ్రెస్ నంబర్‌ను సురక్షితంగా సేవ్ చేయండి</translation>
 <translation id="5023310440958281426">మీ నిర్వాహకుని విధానాలను చూడండి</translation>
-<translation id="5024171724744627792">మీ కార్డ్ సేవ్ అయినప్పుడు వేగంగా పేమెంట్ చేయండి. కార్డ్ వివరాలు మీ Google ఖాతాలో ఎన్‌క్రిప్ట్ చేసి ఉంటాయి.</translation>
 <translation id="5026121202864677765">నా కోసం ఒక కవర్ లెటర్‌ను రాయి</translation>
 <translation id="5030338702439866405">వీరిచే జారీచేయబడింది</translation>
 <translation id="503069730517007720">"<ph name="SOFTWARE_NAME" />" యొక్క రూట్ సర్టిఫికేట్ అవసరం, కానీ అది ఇన్‌స్టాల్ చేయబడలేదు. ఈ సమస్యను పరిష్కరించాలంటే, మీ IT నిర్వాహకులు "<ph name="SOFTWARE_NAME" />" యొక్క కాన్ఫిగరేషన్ సూచనలను పరిశీలించాలి. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2464,6 +2467,7 @@
 <translation id="5089810972385038852">రాష్ట్రం</translation>
 <translation id="5093232627742069661">Z-ఫోల్డ్</translation>
 <translation id="5093417502834168387">సైన్ ఇన్ చేయడంలో సమస్య ఉందా? మరొక మార్గాన్ని ట్రై చేయండి</translation>
+<translation id="5093569275467863761">అజ్ఞాత వెనుకకు-ముందుకు కాష్ సబ్‌ఫ్రేమ్: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">ఈ సర్వర్ <ph name="DOMAIN" /> అని నిరూపించుకోలేకపోయింది; దీని భద్రతా ప్రమాణపత్రాన్ని Chromium విశ్వసించలేదు. ఇది తప్పుగా కాన్ఫిగర్ చేయడం వలన లేదా దాడిచేసే వ్యక్తి మీ కనెక్షన్‌కు అంతరాయం కలిగించడం వలన జరిగి ఉండవచ్చు.</translation>
 <translation id="5096066272198024688">మీ సమాచారం సేవ్ అవుతోంది</translation>
 <translation id="5097099694988056070">CPU/RAM వినియోగం లాంటి పరికర గణాంకాలు</translation>
@@ -2588,6 +2592,7 @@
 <translation id="5286195392366054103">ఈ పాలసీలో <ph name="MAX_URL_PATTERNS_LIMIT" /> కంటే ఎక్కువ URL ప్యాటర్న్‌లు ఉన్నాయి. కేవలం మొదటి <ph name="MAX_URL_PATTERNS_LIMIT" /> URL ప్యాటర్న్‌లు మాత్రమే పరిగణనలోకి తీసుకోబడతాయి.</translation>
 <translation id="5288108484102287882">విధాన విలువల క్రమబద్ధీకరణ హెచ్చరికలను జారీ చేసింది</translation>
 <translation id="5289384342738547352">అనేక డాక్యుమెంట్‌లను హ్యాండిల్ చేయడం</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – డౌన్‌లోడ్ ప్రారంభమైంది. దీన్ని చూడటానికి, |<ph name="ACCELERATOR" />|‌ను నొక్కండి.</translation>
 <translation id="5293160437421672778">రిజర్వేషన్ సౌకర్యం ఉన్న ఫ్యామిలీ-ఫ్రెండ్లీ రెస్టారెంట్‌లను కనుగొను. పిల్లల కోసం ప్రత్యేక మెనూ, ప్రశాంతమైన వాతావరణం తప్పనిసరిగా ఉండాలి</translation>
 <translation id="5298618990685278995">మొదటి డ్రాఫ్ట్</translation>
 <translation id="5299298092464848405">విధానాన్ని అన్వయించడంలో ఎర్రర్</translation>
@@ -2722,6 +2727,7 @@
 <translation id="5512381366239323820">కెమెరా ఫైల్స్</translation>
 <translation id="5513528801833998679">పరికర సైన్ ఇన్‌ను ఉపయోగించండి</translation>
 <translation id="5515388687005870733">55 x 85 మి.మీ.</translation>
+<translation id="5517076320656040650">మీరు బ్రౌజ్ చేస్తున్నప్పుడు మిమ్మల్ని రక్షించడానికి Androidలో బిల్ట్-ఇన్ సేఫ్టీ ఫీచర్‌లు ఉంటాయి — ఉదాహరణకు, Google సురక్షిత బ్రౌజింగ్ ఫీచర్, ఇది ఇటీవల మీరు బ్రౌజ్ చేయడానికి ట్రై చేసిన వెబ్‌సైట్‌లో <ph name="BEGIN_LINK" />హానికరమైన సాఫ్ట్‌వేర్‌ను కనుగొంది<ph name="END_LINK" />.</translation>
 <translation id="5519516356611866228">మీరు చేసిన మార్పులతో డౌన్‌లోడ్ చేసుకోండి</translation>
 <translation id="5519696598216267194">పేపర్ (ప్రీపంచ్డ్)</translation>
 <translation id="5520105693415771152">మీ ప్రస్తుత సమాచారం కనిపించడం లేదా? దాన్ని అప్‌డేట్ చేయడం కోసం మీ ప్రొవైడర్‌ను సంప్రదించండి.</translation>
@@ -2742,6 +2748,7 @@
 <translation id="5541546772353173584">ఈమెయిల్‌ను జోడించండి</translation>
 <translation id="5543452229212526547">మీ టెక్స్ట్‌ను, మీరు ఏ పేజీలో అయితే రాస్తున్నారో, ఆ పేజీలోని కంటెంట్‌ను, దాని URLను Googleకు పంపిస్తాము. AIని మెరుగుపరచడానికి మీ కంటెంట్‌ను రివ్యూవర్‌లు ఉపయోగించరు. మీ సంస్థ ఈ సెట్టింగ్‌లను ఏ సమయంలోనైనా మార్చవచ్చు.</translation>
 <translation id="5543722831081909240">180 డిగ్రీలు</translation>
+<translation id="554517701842997186">రెండరర్</translation>
 <translation id="5546252337258681768">డివైజ్ అన్‌లాక్ అయి ఉంది</translation>
 <translation id="5548606607480005320">భద్రతా చెక్-అప్</translation>
 <translation id="554868699913876106">5k కోసం 8 వారాల శిక్షణ షెడ్యూల్‌ను డ్రాఫ్ట్ చేయి</translation>
@@ -2762,6 +2769,7 @@
 <translation id="5572434905385510939">22 x 28 అంగుళాలు</translation>
 <translation id="5573090972398558474">మీ సంస్థ, అజ్ఞాత మోడ్‌లో ఈ పేజీని బ్లాక్ చేసింది.</translation>
 <translation id="5573641252776268565">పాస్‌పోర్ట్‌ను ఎడిట్ చేయండి</translation>
+<translation id="5575473780076478375">అజ్ఞాత ఎక్స్‌టెన్‌షన్: <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">మీ గడువు ముగింపు నెలను చెక్ చేసి, మళ్లీ ట్రై చేయండి</translation>
 <translation id="5582453333200265572">ID కార్డ్‌ను అప్‌డేట్ చేయండి</translation>
 <translation id="5583442610070676234">కంపారిజన్ టేబుల్ <ph name="COMPARE_SET_NAME" />‌కు సంబంధించిన మరిన్ని ఆప్షన్‌లు</translation>
@@ -2833,7 +2841,6 @@
 <translation id="5701381305118179107">మధ్యకు</translation>
 <translation id="57094364128775171">శక్తివంతమైన పాస్‌వర్డ్‌ సూచన</translation>
 <translation id="570953204696852961">ఎరుపు రంగు 3</translation>
-<translation id="5710907191777451677">బదులుగా Chromeలో Geminiని అడగండి</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">సేవ్ అయ్యి ఉన్న సెక్యూరిటీ కోడ్‌లను తొలగించాలా?</translation>
 <translation id="5715918316982363436">ఈ పరికరంలో <ph name="WINDOW_COUNT" /> నుండి <ph name="TAB_COUNT" />‌కు సంబంధించిన డేటాను క్లియర్ చేయండి</translation>
@@ -2850,7 +2857,6 @@
 <translation id="5725797473946373607">తర్వాతిసారి ఈ డైలాగ్‌ను చూపవద్దు</translation>
 <translation id="5728246486828755318">అధునాతన ప్రింటర్ ఫీచర్‌లను ఉపయోగించమని అడగవచ్చు</translation>
 <translation id="5730040223043577876">మీరు మీ పాస్‌వర్డ్‌ని ఇతర సైట్‌లలో తిరిగి ఉపయోగించినట్లయితే దీనిని రీసెట్ చేయాల్సిందిగా Chrome సిఫార్సు చేస్తోంది.</translation>
-<translation id="5731983613206445054">మెరుగైన ఆటోఫిల్‌ను మరింత మెరుగుపరచడంలో మీరు సాయం చేస్తున్నారు</translation>
 <translation id="5735174108294025227">వెరిఫై చేసిన ఈమెయిల్ అడ్రస్‌లు ఇక్కడ కనిపిస్తాయి</translation>
 <translation id="573555826359077410">'ఫారమ్‌ను క్రియేట్ చేయండి' బటన్, Google Formsలో క్విక్‌గా కొత్త ఫారమ్‌ను క్రియేట్ చేయడానికి దీన్ని యాక్టివేట్ చేయండి</translation>
 <translation id="5738385766833540397">మీరు ట్రాక్ చేసే ప్రోడక్ట్‌లకు సంబంధించి మీరు ధర తగ్గుదల అలర్ట్‌లను స్వీకరించే విధానాన్ని మేనేజ్ చేయండి</translation>
@@ -3006,6 +3012,7 @@
 <translation id="6008122969617370890">N-నుండి-1 వరకు ఉన్న క్రమం</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Google ఎన్‌క్రిప్షన్, మీ సమాచారాన్ని సురక్షితంగా ఉంచుతుంది</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – డౌన్‌లోడ్ ప్రారంభమైంది. దాన్ని చూడటానికి, పైనుండి లాగి, వెనుక బటన్‌ను తాకండి</translation>
 <translation id="6014801569448771146">మీ పాస్‌వర్డ్‌లను చెక్ చేయండి</translation>
 <translation id="6014851866995737824">"ఎనేబుల్" లేదా "డిజేబుల్" లిస్ట్‌లో లేని కారణంగా ఇది విస్మరించబడింది.</translation>
 <translation id="6015796118275082299">సంవత్సరం</translation>
@@ -3047,6 +3054,7 @@
 <translation id="6060009363608157444">చెల్లని DnsOverHttps మోడ్.</translation>
 <translation id="6062405040252994646">టూల్</translation>
 <translation id="6062937464449575061">ధరను అన్‌ట్రాక్ చేయండి</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">AI మోడ్‌తో ఈ ట్యాబ్ గురించి ప్రశ్నలు అడగండి</translation>
 <translation id="6070432475334343308"><ph name="CLOUD_PROVIDER" />‌లోని <ph name="FOLDER_NAME" />‌కి ఒకటి లేదా అంతకంటే ఎక్కువ ఫైళ్లు అప్‌లోడ్ చేయబడలేదు</translation>
 <translation id="6071503852498277813">కంటెంట్ బుక్‌మార్క్ పార్సర్ సర్వీస్</translation>
@@ -3151,7 +3159,6 @@
 <translation id="6246382863801034910">వెహికిల్</translation>
 <translation id="6246868321321344665">మీ సంస్థ, వర్క్, వ్యక్తిగత ప్రొఫైళ్లలో పాస్‌వర్డ్‌లు, హిస్టరీ వంటి బ్రౌజింగ్ డేటాను చూడగలదు</translation>
 <translation id="6247135136978128662">డివైజ్ చేరింది</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" /> ఈ ట్యాబ్‌ను మార్చారు, <ph name="TAB_TITLE" /></translation>
 <translation id="6248988683584659830">సెర్చ్ సెట్టింగ్‌లు</translation>
 <translation id="6251906504834538140">{0,plural, =1{తరలించకుండా ఫైల్ బ్లాక్ చేయబడింది}other{తరలించకుండా <ph name="FILE_COUNT" /> ఫైల్స్ బ్లాక్ చేయబడ్డాయి}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, Chromeలో మీరు డౌన్‌లోడ్ చేసిన ఫైల్‌లను మేనేజ్ చేయడానికి Tabను నొక్కి, ఆపై Enterను నొక్కండి</translation>
@@ -3178,6 +3185,7 @@
 <translation id="6287497864845330943">విండో <ph name="WINDOW_NUMBER" /> · <ph name="NUM_TABS" /> ట్యాబ్‌లు</translation>
 <translation id="628877850550444614">డిస్కౌంట్ కనుగొనబడింది</translation>
 <translation id="6289939620939689042">పేజీ రంగు</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – డౌన్‌లోడ్ ప్రారంభమైంది. దీన్ని చూడటానికి, |<ph name="ACCELERATOR" />|ను నొక్కి, పట్టుకోండి.</translation>
 <translation id="6292819926564202163">Chromeలో మీ సెర్చ్ ఇంజిన్</translation>
 <translation id="6293309776179964942">JIS B5</translation>
 <translation id="6295618774959045776">CVC:</translation>
@@ -3188,6 +3196,7 @@
 <translation id="6305205051461490394"><ph name="URL" />ని చేరుకోలేకపోయాము.</translation>
 <translation id="6306713302480826305">ఈ అడ్రస్ దీని నుండి, అలాగే సైన్ ఇన్ చేసిన మీ ఇతర పరికరాల నుండి తొలగించబడుతుంది</translation>
 <translation id="6307968763353904914">ఈ పేమెంట్ ఆప్షన్‌కు మీ బ్యాంక్ ప్రస్తుతం వర్చువల్ కార్డ్‌లను అందించలేదు, కానీ ఆన్‌లైన్ పేమెంట్ కోసం మీరు ఇప్పటికీ మీ <ph name="CARD_LABEL" />‌ను ఉపయోగించవచ్చు.</translation>
+<translation id="6308458746221711905">మీరు చూడటానికి ట్రై చేసిన సైట్‌లో అటాకర్‌లు మీ పాస్‌వర్డ్‌లు, ఫోటోలు, మెసేజ్‌లు, లేదా క్రెడిట్ కార్డ్ నంబర్‌లు వంటి వాటిని దొంగిలించే లేదా తొలగించే హానికరమైన సాఫ్ట్‌వేర్‌ను ఇన్‌స్టాల్ చేయవచ్చు. ఆ సైట్ నుండి నిష్క్రమించాల్సిందిగా మిమ్మల్ని Android సూచిస్తోంది. <ph name="BEGIN_LEARN_MORE_LINK" />ఈ హెచ్చరిక గురించి మరింత తెలుసుకోండి<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">టాపిక్‌పై నాకు క్విజ్ పెట్టు</translation>
 <translation id="6311410654831092784">కార్డ్ స్టాక్</translation>
 <translation id="6311642842034740437">పేరు గల లొకేషన్</translation>
@@ -3234,7 +3243,6 @@
 <translation id="6366710531182496394">ఎడమవైపు డ్యుయల్ స్టేపుల్</translation>
 <translation id="6367196786591004737">ఎంట్రీని తొలగించండి</translation>
 <translation id="6370022303958842211">లాగిన్‌లు (విఫలమైన లాగిన్ కారణాలతో సహా), లాగ్‌అవుట్‌లు, లాక్‌లు, ఇంకా అన్‌లాక్‌లు వంటి పరికర యాక్సెస్ చర్యలు</translation>
-<translation id="6374469231428023295">మళ్లీ ట్రై చేయండి</translation>
 <translation id="6374865374745447009">విండో మేనేజ్‌మెంట్</translation>
 <translation id="6376881782310775282">ఈ అప్లికేషన్ కోసం డెవలప్‌మెంట్ సర్వర్‌ను రీచ్ అవడం సాధ్యం కాదు</translation>
 <translation id="6377268785556383139">'<ph name="SEARCH_TEXT" />' అనే దానికి 1 ఫలితం మాత్రమే లభించింది</translation>
@@ -3284,6 +3292,7 @@
 <translation id="6446608382365791566">మరింత సమాచారాన్ని జోడించండి</translation>
 <translation id="6447842834002726250">కుక్కీలు</translation>
 <translation id="6448371595882710519">డేటా కంట్రోల్స్ గురించి మరింత తెలుసుకోండి</translation>
+<translation id="6449111415641327648">మీ స్వంత ప్రశ్నను అడగండి</translation>
 <translation id="6450077999570164268">క్వార్టో</translation>
 <translation id="6450212216969386944">ఎన్వలప్ చౌ 40</translation>
 <translation id="6451458296329894277">ఫారమ్ పునఃసమర్పణను నిర్థారించండి</translation>
@@ -3316,6 +3325,7 @@
 <translation id="6506936645890046535">కుక్కీలను యాక్సెస్ చేయడానికి అనుమతి అడగవచ్చు</translation>
 <translation id="6506959208958864820">ఎన్వలప్</translation>
 <translation id="6507117483253822672">వెబ్‌లో ఎక్కడైనా మరింత విశ్వాసంతో రాయండి</translation>
+<translation id="6508261954199872201">యాప్: <ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Chromeను పునఃప్రారంభించండి</translation>
 <translation id="6513005815064132016">మీ కెమెరా పొజిషన్‌ను ట్రాక్ చేయడానికి సైట్ అనుమతి అడగవచ్చు</translation>
 <translation id="6516242269547757923">మీ బ్యాంక్ యాప్‌ను ఉపయోగించకుండానే Chromeలో పేమెంట్ చేయండి</translation>
@@ -3363,7 +3373,6 @@
 <translation id="6595495738567740002">ఈ డివైజ్ నుండి Google కుక్కీలను తొలగించడానికి, <ph name="BEGIN_LINK" />Chrome నుండి సైన్ అవుట్ అవ్వండి<ph name="END_LINK" />.</translation>
 <translation id="6596816719288285829">IP అడ్రస్‌</translation>
 <translation id="6597665340361269064">90 డిగ్రీలు</translation>
-<translation id="6599642189720630047">ట్రాక్ చేసిన ప్రోడక్ట్‌లు</translation>
 <translation id="6613742613135780554">చేతి కదలికల ట్రాకింగ్</translation>
 <translation id="6613866251791999074">Chromeలో మీ సెర్చ్ ఇంజిన్ గురించి మరింత తెలుసుకోండి</translation>
 <translation id="6615297766614333076">స్టాకర్ 2</translation>
@@ -3425,7 +3434,6 @@
 <translation id="6704458454638854812">ప్రాపర్టీ "custom_size" సెట్ చేయబడింది, పేరు "అనుకూలం" అవ్వవచ్చని ఊహించాము.</translation>
 <translation id="670477556876354552">రీస్టార్ట్ చేయాలి</translation>
 <translation id="6706210727756204531">పరిధి</translation>
-<translation id="6706678697074905703">ఈ IBANను మీ Google ఖాతాలో సేవ్ చేయడం సాధ్యం కాలేదు. బదులుగా, ఈ పరికరంలోని Chromeలో సేవ్ అయింది.</translation>
 <translation id="6707388108229299854">మీ పరికరాలన్నింటిలో ఈ అడ్రస్‌ను పొందడానికి, మీ గుర్తింపును వెరిఫై చేయండి</translation>
 <translation id="6710213216561001401">మునుపటి</translation>
 <translation id="6710594484020273272">&lt;శోధన పదాన్ని టైప్ చేయండి&gt;</translation>
@@ -3478,7 +3486,6 @@
 <translation id="6798066466127540426">ఈ లిస్ట్‌లో చెల్లుబాటు అయ్యే సెర్చ్ ప్రొవైడర్ లేదు.</translation>
 <translation id="6798460514924505775">ఎన్వలప్ చౌ 3</translation>
 <translation id="6799145206637008376">ఈ వర్చువల్ కార్డ్‌కు CVCని పూరించండి</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" /> ఈ ట్యాబ్‌ను జోడించారు, <ph name="TAB_TITLE" /></translation>
 <translation id="6801920212017470190">ప్రయాణంలో ఉన్నప్పుడు మీ అన్ని ధర తగ్గింపులను ఎప్పటికప్పుడు తెలుసుకోండి</translation>
 <translation id="6805030849054648206">ఎన్వలప్ B6/C4</translation>
 <translation id="6808579246645021886">షేర్ చేసిన ట్యాబ్‌లు, ఫైల్స్</translation>
@@ -3505,7 +3512,6 @@
 <translation id="6849023911358004088">'సెక్యూరిటీ సెట్టింగ్‌లను మేనేజ్ చేయండి' బటన్, Chrome సెట్టింగ్‌లలో మీ సురక్షిత బ్రౌజింగ్‌ను, ఇంకా మరిన్నింటిని మేనేజ్ చేయడానికి దీన్ని యాక్టివేట్ చేయండి</translation>
 <translation id="6850286078059909152">వచన రంగు</translation>
 <translation id="6852204201400771460">యాప్‌ను మళ్లీ లోడ్ చేయాలా?</translation>
-<translation id="6854691830678097752">వేగంగా చెక్ అవుట్ చేయడం కోసం, ఈ CVCని మీ <ph name="ACCOUNT_EMAIL" /> ఖాతాలో సేవ్ చేయండి</translation>
 <translation id="6858034839887287663">A2x4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" /> (ఈ బ్రౌజర్)</translation>
 <translation id="6860888819347870819">పిక్చర్-ఇన్-పిక్చర్ మోడ్‌కు వెళ్లడానికి అనుమతిని అడగవచ్చు</translation>
@@ -3556,7 +3562,6 @@
 <translation id="6935077351544118151">ఇప్పుడు మీరు Google Wallet నుండి లాయల్టీ కార్డ్‌లను ఆటోఫిల్ చేయవచ్చు</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />. మీరు తర్వాతిసారి ఉపయోగించినప్పుడు కొన్ని సైట్‌లు మరింత నిదానంగా లోడ్ కావచ్చు.</translation>
 <translation id="6936976777388162184">ఇది బండిల్ చేయబడిన పరికరం, కియోస్క్, సంకేత చిహ్నాల అప్‌గ్రేడ్‌తో దీనిని ఎన్‌రోల్ చేయడం సాధ్యం కాదు.</translation>
-<translation id="6942444979237658241">కామెంట్‌లు - <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304"><ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> నిర్వహించని ఒక సైట్‌లో మీరు మీ పాస్‌వర్డ్‌ని నమోదు చేశారు. మీ ఖాతాని రక్షించడం కోసం, మీ పాస్‌వర్డ్‌ని ఇతర యాప్‌లు మరియు సైట్‌లలో తిరిగి ఉపయోగించవద్దు.</translation>
 <translation id="6945116087771548601">డౌన్‌లోడ్‌లకు వెళ్లండి</translation>
 <translation id="6948051842255602737">గేమ్ పూర్తయింది, మీ స్కోర్ <ph name="SCORE" />.</translation>
@@ -3607,7 +3612,6 @@
 <translation id="7011763495818914549">గుర్తింపు కార్డ్</translation>
 <translation id="7012363358306927923">చైనా యూనియన్ పే</translation>
 <translation id="7013835112918108252">లాక్ చేసి, మీ మౌస్‌ను ఉపయోగించమని అడగవచ్చు</translation>
-<translation id="7013844825046560088">మీరు ఈ ఫీచర్‌ను ఉపయోగించే తీరును Chrome లాగ్ చేస్తుంది. ఇందులో మీ రిక్వెస్ట్‌లు, అలాగే సూచనలను అంగీకరించినప్పుడు లేదా విస్మరించినప్పుడు మీ ప్రవర్తన వంటి వివరాలు ఉంటాయి</translation>
 <translation id="7014741021609395734">జూమ్ స్థాయి</translation>
 <translation id="7016016144157344115">విండో <ph name="WINDOW_NUMBER" /> · 1 ట్యాబ్</translation>
 <translation id="7016992613359344582">ఈ ఛార్జ్‌లు ఒకే సారి చెల్లించేవి లేదా పునరావృతంగా చెల్లించాల్సినవి కావచ్చు మరియు స్పష్టంగా పేర్కొనబడకపోవచ్చు.</translation>
@@ -3721,7 +3725,6 @@
 <translation id="721197778055552897">ఈ సమస్య గురించి <ph name="BEGIN_LINK" />మరింత తెలుసుకోండి <ph name="END_LINK" />.</translation>
 <translation id="7213191991901907140">మీ అనుభూతి గురించి మాకు తెలియజేయండి</translation>
 <translation id="7219179957768738017">కనెక్షన్ <ph name="SSL_VERSION" />ని ఉపయోగిస్తుంది.</translation>
-<translation id="7219197639442810756">Gemini ద్వారా సూచించినది</translation>
 <translation id="7220786058474068424">ప్రాసెస్ చేస్తోంది</translation>
 <translation id="7221855153210829124">నోటిఫికేషన్‌లను చూపాలనుకుంటోంది</translation>
 <translation id="7222232353993864120">ఈమెయిల్‌ అడ్రస్‌</translation>
@@ -3781,6 +3784,7 @@
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">కనెక్షన్ సహాయం</translation>
 <translation id="7328315434053660512">ఐసోలేటెడ్ విండోను తెరవండి</translation>
+<translation id="7332053360324989309">డెడికేటెడ్ వర్కర్: <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">పరికర స్థానిక ఖాతా భర్తీ</translation>
 <translation id="7334320624316649418">&amp;మళ్లీ క్రమం చేయడాన్ని రిపీట్‌ చేయి</translation>
 <translation id="7335157162773372339">మీ కెమెరాను ఉపయోగించడానికి సైట్ అనుమతి అడగవచ్చు</translation>
@@ -3854,6 +3858,7 @@
 <translation id="742435751935045381">మీ వర్క్ ప్రొఫైల్‌లో యాప్‌లు &amp; ఎక్స్‌టెన్షన్‌లు ఇన్‌స్టాల్ చేయబడ్డాయి</translation>
 <translation id="7425037327577270384">రాయడంలో నాకు సహాయపడండి</translation>
 <translation id="7426745633088095666">షేర్ చేసిన ట్యాబ్‌లు</translation>
+<translation id="7427348830195639090">నేపథ్య పేజీ: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">ఎగ్జిక్యూటివ్</translation>
 <translation id="7430649113830485349">ముఖ్యమైన చర్యలను రివ్యూ చేయండి</translation>
 <translation id="7432774160230062882">ఇది మీరేనని వెరిఫై చేయండి, తద్వారా Chromium మీ పేమెంట్ సమాచారాన్ని ఫిల్ చేయగలదు.</translation>
@@ -3978,6 +3983,7 @@
 <translation id="7627785503571172573">ఫోటో (ఫిల్మ్)</translation>
 <translation id="762844065391966283">ఒకసారికి ఒకటి</translation>
 <translation id="7629058630148860366">వర్క్ ప్లేస్ అడ్రస్</translation>
+<translation id="7629827748548208700">ట్యాబ్: <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">URL తప్పనిసరిగా httpsతో మొదలవ్వాలి.</translation>
 <translation id="7633909222644580952">పనితీరు డేటా, క్రాష్ రిపోర్ట్‌లు</translation>
 <translation id="7634963626477752453">మీ <ph name="FOLDER_NAME" /> ఫోల్డర్‌లో సేవ్ చేశారు</translation>
@@ -4145,6 +4151,7 @@
 <translation id="7892865709991296481">పేమెంట్ సెట్టింగ్‌లు</translation>
 <translation id="7894280532028510793">స్పెల్లింగ్ సరైనది అయితే, <ph name="BEGIN_LINK" />నెట్‌వర్క్ సమస్య విశ్లేషణలను రన్ చేయడానికి ట్రై చేయండి<ph name="END_LINK" />.</translation>
 <translation id="7901831439558593470">7 x 9 అంగుళాల ఎన్వలప్</translation>
+<translation id="7903925330883316394">యుటిలిటీ: <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">మీరు పాస్‌వర్డ్‌ను ఉపయోగించినప్పుడు, అది ఆన్‌లైన్‌లో పబ్లిష్ చేయబడితే Chromium మిమ్మల్ని హెచ్చరిస్తుంది. Chrome ఈ ప్రాసెస్‌ను చేస్తున్నప్పుడు, మీ పాస్‌వర్డ్‌లు, యూజర్‌నేమ్‌లు ఎన్‌క్రిప్ట్ చేయబడతాయి, కాబట్టి వాటిని Googleతో సహా ఎవరు చదవలేరు.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{1 గంట క్రితం క్రియేట్ చేయడం జరిగింది}other{{NUM_HOURS} గంటల క్రితం క్రియేట్ చేయడం జరిగింది}}</translation>
 <translation id="7908648876066812348">వర్చువల్ కార్డ్ ఆన్ అవుతోంది</translation>
@@ -4194,7 +4201,6 @@
 <translation id="7968982339740310781">వివరాలను చూడండి</translation>
 <translation id="7972714317346275248">RSA ఎన్‌క్రిప్షన్‌తో PKCS #1 SHA-384</translation>
 <translation id="7976214039405368314">చాలా ఎక్కువ రిక్వెస్ట్‌లు</translation>
-<translation id="7977029776654598145">దీన్ని ఉపయోగించడం ద్వారా</translation>
 <translation id="7977538094055660992">అవుట్‌పుట్ పరికరం</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{<ph name="TIME_COUNT" />ని క్రితం}=1{<ph name="TIME_COUNT" />గం క్రితం}other{<ph name="TIME_COUNT" />రో క్రితం}}</translation>
 <translation id="798134797138789862">వర్చువల్ రియాలిటీ పరికరాలు, డేటాను ఉపయోగించడానికి సైట్ అనుమతి అడగవచ్చు</translation>
@@ -4225,6 +4231,7 @@
 <translation id="8028993641010258682">సైజ్‌</translation>
 <translation id="8029829038322015001">ఎరుపు రంగు 1</translation>
 <translation id="8032546467100845887">ట్రాన్స్‌పరెన్సీ</translation>
+<translation id="8035059678007243127">అజ్ఞాత వెనుకకు-ముందుకు కాష్ పేజీ: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">పెన్</translation>
 <translation id="803703704549420287">ఫిల్టర్‌లను క్లియర్ చేయండి</translation>
 <translation id="8037117624646282037">డివైజ్‌ను ఇటీవల ఎవరెవరు ఉపయోగించారు</translation>
@@ -4243,6 +4250,7 @@
 <translation id="8075588646978457437">సెల్ఫ్-యాడ్హెసివ్ పేపర్</translation>
 <translation id="8075736640322370409">కొత్త Google షీట్‌ను త్వరగా క్రియేట్ చేయండి</translation>
 <translation id="8075898834294118863">సైట్ సెట్టింగ్‌లను మేనేజ్ చేయండి</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" /> ఫుల్ స్క్రీన్‌లో ఉంది – ఎగ్జిట్ అయి, డౌన్‌లోడ్‌ను చూడటానికి, పైనుండి లాగి, వెనుక బటన్‌ను తాకండి</translation>
 <translation id="8076492880354921740">ట్యాబ్‌లు</translation>
 <translation id="8077465698530018904">ఎంచుకున్న ప్రాంతాన్ని తీసివేయండి</translation>
 <translation id="8077669823243888800">ఎన్వలప్ చైనీస్ #8</translation>
@@ -4390,6 +4398,7 @@
 <translation id="8312841338723044391">లైవ్‌లో అందుబాటులో ఉంది</translation>
 <translation id="8314036873065514376">వ్యాపారి పేరు</translation>
 <translation id="8316555157357957253">ఇప్పుడు ఉపయోగిస్తోంది</translation>
+<translation id="8318680582681577962">అజ్ఞాత PDF సబ్‌ఫ్రేమ్: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">విస్తరించిన కీ ఉపయోగం</translation>
 <translation id="831997045666694187">సాయంత్రం</translation>
 <translation id="8321448084834652864">మీ సెర్చ్ ఇంజిన్‌ను మీరు Chromium సెట్టింగ్‌లలో ఎప్పుడైనా సరే మార్చవచ్చు.</translation>
@@ -4448,6 +4457,7 @@
 <translation id="8406071103346257942">పాస్‌వర్డ్‌లను పూరించడానికి మీ స్క్రీన్ లాక్‌ను ఉపయోగించడాన్ని ఆపివేయండి</translation>
 <translation id="8407618705357144341">Microsoft Entra జాయిన్:</translation>
 <translation id="8409413588194360210">పేమెంట్ హ్యాండ్లర్‌లు</translation>
+<translation id="8410622133567216434">మీరు నిర్దిష్ట వెబ్‌సైట్‌లలో సందర్శించే పేజీల ద్వారా పంపే కంటెంట్, ఉదాహరణకు బ్యాక్‌గ్రౌండ్ రిక్వెస్ట్‌లు, ఫారమ్ ఎంట్రీలు, లేదా ప్రాంప్ట్‌లు వంటివి విశ్లేషణ కోసం Google Cloudకు లేదా థర్డ్-పార్టీలకు వెళ్తుంది. మీ సంస్థ పాలసీల ప్రకారం, సున్నితమైన సమాచారం కోసం డేటాను స్కాన్ చేయవచ్చు లేదా అడ్మినిస్ట్రేటర్ రివ్యూ కోసం స్టోర్ చేయవచ్చు.</translation>
 <translation id="8410956920192583322">నెలవారీ లేదా 4 వాయిదాలు</translation>
 <translation id="8412145213513410671">క్రాష్‌లు (<ph name="CRASH_COUNT" />)</translation>
 <translation id="8412392972487953978">అదే రహస్య పదబంధాన్ని రెండుసార్లు ఖచ్చితంగా మీరు నమోదు చేయాలి.</translation>
@@ -4530,6 +4540,7 @@
 <translation id="854892890027593466">ఎన్వలప్ C6/C5</translation>
 <translation id="8554010658308662631">మరిన్ని లోడ్ చేయండి</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{అనుమతిని రీసెట్ చేయండి}other{అనుమతులను రీసెట్ చేయండి}}</translation>
+<translation id="8556453936280060080"><ph name="SITE" /> సర్టిఫికెట్ బలహీనమైన కీని ఉపయోగిస్తున్నందున మీరు ప్రస్తుతం దాన్ని సందర్శించలేరు. నెట్‌వర్క్ ఎర్రర్‌లు, అటాక్‌లు సాధారణంగా తాత్కాలికంగా ఉంటాయి, కాబట్టి ఈ పేజీ బహుశా తర్వాత పని చేస్తుంది.</translation>
 <translation id="8557066899867184262">మీ కార్డు వెనుకవైపు CVC ఉంటుంది.</translation>
 <translation id="8558347880669160417">ఈసారి కెమెరాకు, అలాగే మైక్రోఫోన్‌కు అనుమతి ఉంది</translation>
 <translation id="8559762987265718583">మీ పరికరం తేదీ మరియు సమయం <ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" /> తప్పుగా ఉన్నందున (<ph name="DATE_AND_TIME" />)కు ప్రైవేట్ కనెక్షన్ ఏర్పాటు చేయబడదు.</translation>
@@ -4555,6 +4566,7 @@
 <translation id="8601206103050338563">TLS WWW క్లయింట్ ప్రామాణీకరణ</translation>
 <translation id="8604103095921958091">'ఇప్పుడు కొనండి, పేమెంట్ తర్వాత చేయండి' సర్వీస్ నియమాల స్క్రీన్ పూర్తి ఎత్తులో తెరవబడింది.</translation>
 <translation id="8605014984308506350">ఈ సైట్ HTTPSను సపోర్ట్ చేయదు, అలాగే మీరు ఐసోలేటెడ్ మోడ్‌లో ఉన్నారు, కాబట్టి మీకు ఈ హెచ్చరిక కనిపిస్తోంది. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">అజ్ఞాత యాప్: <ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">మీ పరికర వినియోగం</translation>
 <translation id="8619130384334725124">ప్రస్తుతం ఆటోమేటిక్ సెట్టింగ్‌గా ఉంది</translation>
 <translation id="8620276786115098679">ఎన్వలప్ కాకు 7</translation>
@@ -4612,7 +4624,6 @@
 <translation id="8719528812645237045">ఎగువ భాగంలో అనేక రంధ్రాలు</translation>
 <translation id="8722929331701811374">స్టేషనరీ (లెటర్‌హెడ్)</translation>
 <translation id="8724824364712796726">ఎన్వలప్ B6</translation>
-<translation id="8725066075913043281">మళ్ళీ ప్రయత్నించండి</translation>
 <translation id="8726549941689275341">పేజీ సైజ్:</translation>
 <translation id="8730621377337864115">పూర్తయింది</translation>
 <translation id="8731268612289859741">సెక్యూరిటీ కోడ్</translation>
@@ -4695,6 +4706,7 @@
 <translation id="885730110891505394">Googleతో భాగస్వామ్యం</translation>
 <translation id="8858065207712248076">మీరు మీ <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> పాస్‌వర్డ్‌ని ఇతర సైట్‌లలో తిరిగి ఉపయోగించినట్లయితే దీనిని రీసెట్ చేయాల్సిందిగా Chrome సిఫార్సు చేస్తోంది.</translation>
 <translation id="885906927438988819">స్పెల్లింగ్ సరైనది అయితే, <ph name="BEGIN_LINK" />విండోల సమస్య విశ్లేషణలను రన్ చేయడానికి ట్రై చేయండి<ph name="END_LINK" />.</translation>
+<translation id="8859174528519900719">సబ్‌ఫ్రేమ్: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">ఈ సమాచారాన్ని మీ Google Walletలో సేవ్ చేయడం సాధ్యపడలేదు. బదులుగా అది, ఈ డివైజ్‌లోని Chromeలో సేవ్ అయింది. తర్వాతిసారి మీరు దీన్ని ఉపయోగించినప్పుడు, Chrome దీన్ని Walletలో సేవ్ చేసే ఆప్షన్‌ను అందిస్తుంది.</translation>
 <translation id="8863218129525348270">తర్వాతిసారి వేగంగా పేమెంట్ చేయడానికి, మీ కార్డ్‌ను మీ పరికరంలో సేవ్ చేయండి</translation>
 <translation id="8866481888320382733">విధాన సెట్టింగ్‌లను అన్వయించడంలో ఎర్రర్</translation>
@@ -4728,6 +4740,7 @@
 <translation id="8910898109640902752">8 x 10 అం.</translation>
 <translation id="8912362522468806198">Google ఖాతా</translation>
 <translation id="8914504000324227558">Chromeను పునఃప్రారంభించు</translation>
+<translation id="8916476537757519021">అజ్ఞాత సబ్‌ఫ్రేమ్: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">వర్చువల్ కార్డ్ కోసం CVC</translation>
 <translation id="8919895429178014996">ఐటెమ్‌లన్నింటిని దాచండి</translation>
 <translation id="8919989290032064330">పేమెంట్ ఆప్షన్‌లను ఆటోఫిల్ చేయడానికి ఇది మీరేనని వెరిఫై చేయాలా?</translation>

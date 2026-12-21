@@ -62,6 +62,7 @@ import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.signin.services.SigninFlowTimestampsLogger.FlowVariant;
 import org.chromium.chrome.browser.signin.services.SigninManager;
+import org.chromium.chrome.browser.signin.services.SigninPreferencesManager;
 import org.chromium.chrome.browser.ui.signin.R;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
@@ -115,6 +116,7 @@ public class AccountPickerModalDialogTest {
 
     @Mock private AccountPickerDelegate mAccountPickerDelegateMock;
     @Mock private SigninManager mSigninManagerMock;
+    @Mock private SigninPreferencesManager mSigninPreferencesManagerMock;
 
     private AccountPickerBottomSheetCoordinator mCoordinator;
     private SigninTestUtil.CustomDeviceLockActivityLauncher mDeviceLockActivityLauncher;
@@ -134,7 +136,6 @@ public class AccountPickerModalDialogTest {
                 .when(mSigninManagerMock)
                 .isAccountManaged(any(), any());
         when(mSigninManagerMock.isSigninAllowed()).thenReturn(true);
-        when(mSigninManagerMock.canAddAccount()).thenReturn(true);
         when(mAccountPickerDelegateMock.getSigninFlowVariant()).thenReturn(FlowVariant.OTHER);
 
         mDeviceLockActivityLauncher = new SigninTestUtil.CustomDeviceLockActivityLauncher();
@@ -161,6 +162,7 @@ public class AccountPickerModalDialogTest {
                                     activity.getWindowAndroid(),
                                     mAccountManagerTestRule.getIdentityManager(),
                                     mSigninManagerMock,
+                                    mSigninPreferencesManagerMock,
                                     /* accountPreviewDataService= */ null,
                                     activity.getModalDialogManager(),
                                     BottomSheetControllerProvider.from(activity.getWindowAndroid()),

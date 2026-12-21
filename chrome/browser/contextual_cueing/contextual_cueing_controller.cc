@@ -15,6 +15,7 @@
 #include "base/metrics/histogram_macros_local.h"
 #include "base/metrics/metrics_hashes.h"
 #include "base/notimplemented.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -34,6 +35,7 @@
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
+#include "chrome/browser/page_content_annotations/page_content_extraction_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
@@ -47,7 +49,6 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_cueing/contextual_cueing_enums.h"
-#include "components/contextual_cueing/contextual_cueing_utils.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/google/core/common/google_util.h"
 #include "components/history/core/browser/history_service.h"
@@ -60,6 +61,8 @@
 #include "components/optimization_guide/core/optimization_guide_logger.h"
 #include "components/optimization_guide/core/optimization_guide_util.h"
 #include "components/optimization_guide/proto/features/contextual_cueing.pb.h"
+#include "components/page_content_annotations/content/page_content_extraction_service.h"
+#include "components/page_content_annotations/core/page_content_extraction_types.h"
 #include "components/pdf/common/constants.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -193,6 +196,9 @@ ContextualCueingController::ContextualCueingController(tabs::TabInterface* tab)
       history_service_(HistoryServiceFactory::GetForProfile(
           tab_->GetProfile(),
           ServiceAccessType::EXPLICIT_ACCESS)),
+      page_content_extraction_service_(
+          page_content_annotations::PageContentExtractionServiceFactory::
+              GetForProfile(tab_->GetProfile())),
       scoped_unowned_user_data_(tab_->GetUnownedUserDataHost(), *this) {
 #if !BUILDFLAG(IS_ANDROID)
   page_action_observer_ = std::make_unique<ContextualCueingPageActionObserver>(
@@ -613,8 +619,14 @@ void ContextualCueingController::OnAllEligibilityChecksComplete(
     CHECK_EQ(intrusiveness, CueIntrusiveness::kLoud);
     const bool matched_multiple_ucb_keys =
         results[winner.result_index].result.ucb_keys.size() > 1;
+    const bool include_active_tab_script_tools =
+        results[winner.result_index].result.include_active_tab_script_tools;
+    const bool supports_personal_context =
+        results[winner.result_index].result.supports_personal_context;
     InitiateModelExecutionRequest(winner.type, winner.ucb_key,
-                                  matched_multiple_ucb_keys);
+                                  matched_multiple_ucb_keys,
+                                  include_active_tab_script_tools,
+                                  supports_personal_context);
   }
 }
 
@@ -642,7 +654,9 @@ void ContextualCueingController::OnContentGenerated(
 void ContextualCueingController::InitiateModelExecutionRequest(
     CueTargetType winning_target_type,
     UcbTargetKey winning_ucb_key,
-    bool matched_multiple_ucb_keys) {
+    bool matched_multiple_ucb_keys,
+    bool include_active_tab_script_tools,
+    bool supports_personal_context) {
   content::WebContents* active_web_contents = tab_->GetContents();
   CHECK(active_web_contents);
 
@@ -681,6 +695,48 @@ void ContextualCueingController::InitiateModelExecutionRequest(
       winner->GetSurface() !=
           optimization_guide::proto::CONTEXTUAL_CUEING_SURFACE_UNSPECIFIED) {
     request.add_supported_surfaces(winner->GetSurface());
+  }
+
+  if (supports_personal_context) {
+    request.mutable_client_capabilities()->set_supports_personal_context(true);
+  }
+
+  if (include_active_tab_script_tools && page_content_extraction_service_) {
+    std::optional<page_content_annotations::ExtractedPageContentResult>
+        extracted_result =
+            page_content_extraction_service_
+                ->GetExtractedPageContentAndEligibilityForPage(
+                    active_web_contents->GetPrimaryPage());
+    if (extracted_result && extracted_result->is_eligible_for_server_upload &&
+        extracted_result->page_content) {
+      const int max_tools = std::max(0, kMaxNumScriptTools.Get());
+      const int max_name_len = std::max(0, kMaxScriptToolNameLength.Get());
+      const int max_desc_len =
+          std::max(0, kMaxScriptToolDescriptionLength.Get());
+      if (max_tools > 0 && max_name_len > 0) {
+        for (const auto& tool : extracted_result->page_content->data
+                                    .main_frame_data()
+                                    .script_tools()) {
+          if (request.active_tab_script_tools_size() >= max_tools) {
+            break;
+          }
+          std::string_view truncated_name =
+              base::TruncateUTF8ToByteSize(tool.name(), max_name_len);
+          if (truncated_name.empty()) {
+            continue;
+          }
+          auto* out_tool = request.add_active_tab_script_tools();
+          out_tool->set_name(truncated_name);
+          if (max_desc_len > 0) {
+            std::string_view truncated_desc =
+                base::TruncateUTF8ToByteSize(tool.description(), max_desc_len);
+            if (!truncated_desc.empty()) {
+              out_tool->set_description(truncated_desc);
+            }
+          }
+        }
+      }
+    }
   }
 
   optimization_guide::proto::Tab active_tab =
@@ -981,9 +1037,6 @@ bool ContextualCueingController::IsUrlEligibleForCue(const GURL& url) {
   }
   if (template_url_service_ &&
       template_url_service_->ExtractSearchMetadata(url)) {
-    return false;
-  }
-  if (IsHomepageUrl(url)) {
     return false;
   }
   return true;

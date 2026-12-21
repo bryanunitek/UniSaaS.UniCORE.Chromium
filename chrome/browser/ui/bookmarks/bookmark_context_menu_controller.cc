@@ -14,6 +14,7 @@
 #include "base/compiler_specific.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/user_metrics.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -155,10 +156,13 @@ const UserMetricsAction* GetActionForLocationAndDisposition(
   }
 }
 
+std::vector<const BookmarkNode*> ToRawNodePointers(
+    const std::vector<raw_ptr<const BookmarkNode>>& selection) {
+  return std::vector<const BookmarkNode*>(selection.begin(), selection.end());
+}
+
 // Check selection is not empty, nodes are not null nor repeated.
-void CheckSelectionIsValid(
-    const std::vector<raw_ptr<const BookmarkNode, DanglingUntriaged>>&
-        selection) {
+void CheckSelectionIsValid(const std::vector<const BookmarkNode*>& selection) {
   CHECK(!selection.empty());
   // Nodes must be not null.
   CHECK(std::ranges::all_of(selection,
@@ -177,15 +181,14 @@ BookmarkContextMenuController::BookmarkContextMenuController(
     BrowserWindowInterface* browser,
     Profile* profile,
     BookmarkLaunchLocation opened_from,
-    const std::vector<raw_ptr<const BookmarkNode, DanglingUntriaged>>&
-        selection,
+    const std::vector<const BookmarkNode*>& selection,
     bool can_paste)
     : parent_window_(parent_window),
       delegate_(delegate),
       browser_(browser),
       profile_(profile),
       opened_from_(opened_from),
-      selection_(selection),
+      selection_(selection.begin(), selection.end()),
       bookmark_service_(
           BookmarkMergedSurfaceServiceFactory::GetForProfile(profile)),
       new_nodes_parent_(GetParentForNewNodes(selection)),
@@ -208,8 +211,7 @@ BookmarkContextMenuController::~BookmarkContextMenuController() {
 // static
 std::unique_ptr<BookmarkParentFolder>
 BookmarkContextMenuController::GetParentForNewNodes(
-    const std::vector<raw_ptr<const BookmarkNode, DanglingUntriaged>>&
-        selection) {
+    const std::vector<const BookmarkNode*>& selection) {
   if (selection.empty()) {
     return nullptr;
   }
@@ -263,7 +265,7 @@ void BookmarkContextMenuController::BuildMenu() {
               IDS_BOOKMARK_BAR_OPEN_ISOLATED);
     }
   } else {
-    int count = bookmarks::OpenCount(selection_);
+    int count = bookmarks::OpenCount(ToRawNodePointers(selection_));
     AddItem(IDC_BOOKMARK_BAR_OPEN_ALL,
             l10n_util::GetPluralStringFUTF16(IDS_BOOKMARK_BAR_OPEN_ALL_COUNT,
                                              count));
@@ -276,7 +278,8 @@ void BookmarkContextMenuController::BuildMenu() {
               l10n_util::GetPluralStringFUTF16(
                   IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_NEW_TAB_GROUP, count));
 
-      int incognito_count = bookmarks::OpenCount(selection_, profile_);
+      int incognito_count =
+          bookmarks::OpenCount(ToRawNodePointers(selection_), profile_);
       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
               l10n_util::GetPluralStringFUTF16(
                   IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO, incognito_count));
@@ -286,7 +289,8 @@ void BookmarkContextMenuController::BuildMenu() {
                     IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_ISOLATED, incognito_count));
       }
     } else {
-      int incognito_count = bookmarks::OpenCount(selection_, profile_);
+      int incognito_count =
+          bookmarks::OpenCount(ToRawNodePointers(selection_), profile_);
       AddItem(IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO,
               l10n_util::GetPluralStringFUTF16(
                   IDS_BOOKMARK_BAR_OPEN_ALL_COUNT_INCOGNITO, incognito_count));
@@ -306,7 +310,7 @@ void BookmarkContextMenuController::BuildMenu() {
   // Permanent folders representation should show the `Rename` option, that will
   // be disabled.
   if ((selection_.size() == 1 && selection_[0]->is_folder()) ||
-      IsSelectionPermanentBookmarkFolder(selection_)) {
+      IsSelectionPermanentBookmarkFolder(ToRawNodePointers(selection_))) {
     AddItem(IDC_BOOKMARK_BAR_RENAME_FOLDER, IDS_BOOKMARK_BAR_RENAME_FOLDER);
   } else {
     AddItem(IDC_BOOKMARK_BAR_EDIT, IDS_BOOKMARK_BAR_EDIT);
@@ -374,7 +378,7 @@ void BookmarkContextMenuController::AddCheckboxItem(int id,
 
 void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
   if (delegate_) {
-    delegate_->WillExecuteCommand(id, selection_);
+    delegate_->WillExecuteCommand(id, ToRawNodePointers(selection_));
   }
 
   base::WeakPtr<BookmarkContextMenuController> ref(weak_factory_.GetWeakPtr());
@@ -411,8 +415,8 @@ void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
       } else if (id == IDC_BOOKMARK_BAR_OPEN_SPLIT_VIEW) {
         context = bookmarks::OpenAllBookmarksContext::kInSplit;
       }
-      bookmarks::OpenAllIfAllowed(browser_, selection_, initial_disposition,
-                                  context);
+      bookmarks::OpenAllIfAllowed(browser_, ToRawNodePointers(selection_),
+                                  initial_disposition, context);
       break;
     }
 
@@ -436,7 +440,8 @@ void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
 
       BookmarkEditor::Show(parent_window_, profile_,
                            BookmarkEditor::EditDetails::MoveNodes(
-                               bookmark_service_->bookmark_model(), selection_),
+                               bookmark_service_->bookmark_model(),
+                               ToRawNodePointers(selection_)),
                            BookmarkEditor::SHOW_TREE);
       break;
 
@@ -484,18 +489,32 @@ void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
       base::RecordAction(UserMetricsAction("BookmarkBar_ContextMenu_Remove"));
       RecordBookmarkRemoved(opened_from_);
 
-      bookmarks::ScopedGroupBookmarkActions group_remove(
-          bookmark_service_->bookmark_model());
+      // Resolve by ID so removing a parent folder before a selected descendant
+      // (or any re-entrant model mutation) cannot dereference a freed node.
+      std::vector<int64_t> node_ids;
+      node_ids.reserve(selection_.size());
       for (const bookmarks::BookmarkNode* node : selection_) {
-        bookmark_service_->bookmark_model()->Remove(
-            node, bookmarks::metrics::BookmarkEditSource::kUser, FROM_HERE);
+        node_ids.push_back(node->id());
       }
       selection_.clear();
+
+      bookmarks::BookmarkModel* model = bookmark_service_->bookmark_model();
+      bookmarks::ScopedGroupBookmarkActions group_remove(model);
+      for (int64_t node_id : node_ids) {
+        if (const bookmarks::BookmarkNode* node = model->GetNodeById(node_id)) {
+          model->Remove(node, bookmarks::metrics::BookmarkEditSource::kUser,
+                        FROM_HERE);
+        }
+      }
       break;
     }
 
     case IDC_BOOKMARK_BAR_ADD_NEW_BOOKMARK: {
       base::RecordAction(UserMetricsAction("BookmarkBar_ContextMenu_Add"));
+
+      if (!new_nodes_parent_) {
+        break;
+      }
 
       GURL url;
       std::u16string title;
@@ -517,6 +536,10 @@ void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
     case IDC_BOOKMARK_BAR_NEW_FOLDER: {
       base::RecordAction(
           UserMetricsAction("BookmarkBar_ContextMenu_NewFolder"));
+
+      if (!new_nodes_parent_) {
+        break;
+      }
 
       BookmarkEditor::Show(parent_window_, profile_,
                            BookmarkEditor::EditDetails::AddFolder(
@@ -567,21 +590,28 @@ void BookmarkContextMenuController::ExecuteCommand(int id, int event_flags) {
       break;
     }
 
-    case IDC_CUT:
+    case IDC_CUT: {
+      std::vector<const bookmarks::BookmarkNode*> nodes_to_cut =
+          ToRawNodePointers(selection_);
+      selection_.clear();
       BookmarkUIOperationsHelperMergedSurfaces::CutToClipboard(
-          bookmark_service_->bookmark_model(), selection_,
+          bookmark_service_->bookmark_model(), nodes_to_cut,
           bookmarks::metrics::BookmarkEditSource::kUser,
           profile_->IsOffTheRecord());
       break;
+    }
 
     case IDC_COPY:
       BookmarkUIOperationsHelperMergedSurfaces::CopyToClipboard(
-          bookmark_service_->bookmark_model(), selection_,
+          bookmark_service_->bookmark_model(), ToRawNodePointers(selection_),
           bookmarks::metrics::BookmarkEditSource::kUser,
           profile_->IsOffTheRecord());
       break;
 
     case IDC_PASTE: {
+      if (!new_nodes_parent_) {
+        break;
+      }
       auto paste_helper =
           std::make_unique<BookmarkUIOperationsHelperMergedSurfaces>(
               bookmark_service_, new_nodes_parent_.get());
@@ -717,26 +747,28 @@ bool BookmarkContextMenuController::IsCommandIdEnabled(int command_id) const {
                  IncognitoModePrefs::IncognitoModeType::kStandard;
 
     case IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO:
-      return bookmarks::IsOpenInIncognitoAllowed(selection_, profile_) &&
+      return bookmarks::IsOpenInIncognitoAllowed(ToRawNodePointers(selection_),
+                                                 profile_) &&
              IncognitoModePrefs::GetIncognitoModeType(profile_) ==
                  IncognitoModePrefs::IncognitoModeType::kStandard;
 
     case IDC_BOOKMARK_BAR_OPEN_ALL_ISOLATED:
-      return bookmarks::IsOpenInIncognitoAllowed(selection_, profile_) &&
+      return bookmarks::IsOpenInIncognitoAllowed(ToRawNodePointers(selection_),
+                                                 profile_) &&
              IncognitoModePrefs::GetIncognitoModeType(profile_) ==
                  IncognitoModePrefs::IncognitoModeType::kEnterprise;
 
     case IDC_BOOKMARK_BAR_OPEN_ALL:
     case IDC_BOOKMARK_BAR_OPEN_ALL_NEW_TAB_GROUP:
-      return bookmarks::HasBookmarkURLs(selection_);
+      return bookmarks::HasBookmarkURLs(ToRawNodePointers(selection_));
     case IDC_BOOKMARK_BAR_OPEN_SPLIT_VIEW: {
       tabs::TabInterface* active_tab =
           browser_ ? browser_->GetActiveTabInterface() : nullptr;
-      return bookmarks::HasBookmarkURLs(selection_) &&
+      return bookmarks::HasBookmarkURLs(ToRawNodePointers(selection_)) &&
              active_tab && !active_tab->IsSplit();
     }
     case IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW:
-      return bookmarks::HasBookmarkURLs(selection_) &&
+      return bookmarks::HasBookmarkURLs(ToRawNodePointers(selection_)) &&
              incognito_avail != policy::IncognitoModeAvailability::kForced;
 
     case IDC_BOOKMARK_BAR_RENAME_FOLDER:
@@ -778,7 +810,7 @@ bool BookmarkContextMenuController::IsCommandIdEnabled(int command_id) const {
 
     case IDC_BOOKMARK_BAR_NEW_FOLDER:
     case IDC_BOOKMARK_BAR_ADD_NEW_BOOKMARK:
-      return can_edit;
+      return can_edit && new_nodes_parent_ != nullptr;
 
     case IDC_BOOKMARK_BAR_ALWAYS_SHOW:
       return !prefs->IsManagedPreference(bookmarks::prefs::kShowBookmarkBar);
@@ -804,7 +836,7 @@ bool BookmarkContextMenuController::IsCommandIdEnabled(int command_id) const {
              (command_id == IDC_COPY || can_edit);
 
     case IDC_PASTE:
-      return can_edit && can_paste_;
+      return can_edit && can_paste_ && new_nodes_parent_ != nullptr;
   }
   return true;
 }
@@ -820,6 +852,30 @@ bool BookmarkContextMenuController::IsCommandIdVisible(int command_id) const {
   return true;
 }
 
+void BookmarkContextMenuController::OnWillRemoveBookmarks(
+    const bookmarks::BookmarkNode* parent,
+    size_t old_index,
+    const bookmarks::BookmarkNode* node,
+    const base::Location& location) {
+  std::erase_if(selection_, [node](const BookmarkNode* selected) {
+    return selected->HasAncestor(node);
+  });
+  if (new_nodes_parent_ && new_nodes_parent_->HoldsNonPermanentFolder() &&
+      new_nodes_parent_->as_non_permanent_folder()->HasAncestor(node)) {
+    new_nodes_parent_.reset();
+  }
+}
+
+void BookmarkContextMenuController::OnWillRemoveAllUserBookmarks(
+    const base::Location& location) {
+  std::erase_if(selection_, [](const BookmarkNode* selected) {
+    return !selected->is_permanent_node();
+  });
+  if (new_nodes_parent_ && new_nodes_parent_->HoldsNonPermanentFolder()) {
+    new_nodes_parent_.reset();
+  }
+}
+
 void BookmarkContextMenuController::BookmarkModelChanged() {
   if (delegate_) {
     delegate_->CloseMenu();
@@ -828,10 +884,13 @@ void BookmarkContextMenuController::BookmarkModelChanged() {
 
 const bookmarks::BookmarkNode*
 BookmarkContextMenuController::ComputeNodeToFocusForBookmarkManager() const {
+  if (!new_nodes_parent_) {
+    return nullptr;
+  }
+
   // If the selection is a permanent folder then query the merged service to
   // deduce which type of permanent node should be focused.
-  if (IsSelectionPermanentBookmarkFolder(selection_)) {
-    CHECK(new_nodes_parent_);
+  if (IsSelectionPermanentBookmarkFolder(ToRawNodePointers(selection_))) {
     return BookmarkUIOperationsHelperMergedSurfaces(bookmark_service_,
                                                     new_nodes_parent_.get())
         .GetDefaultParentForNonMergedSurfaces();
@@ -845,7 +904,6 @@ BookmarkContextMenuController::ComputeNodeToFocusForBookmarkManager() const {
 
   // If the previously computed parent is a non permanent folder we can return
   // it directly.
-  CHECK(new_nodes_parent_);
   if (new_nodes_parent_->HoldsNonPermanentFolder()) {
     return new_nodes_parent_->as_non_permanent_folder();
   }
@@ -889,8 +947,7 @@ void BookmarkContextMenuController::AddSubmenuItems() {
 }
 
 bool IsSelectionPermanentBookmarkFolder(
-    const std::vector<raw_ptr<const BookmarkNode, DanglingUntriaged>>&
-        selection) {
+    const std::vector<const BookmarkNode*>& selection) {
   if (selection.size() == 1) {
     return selection[0]->is_permanent_node();
   }

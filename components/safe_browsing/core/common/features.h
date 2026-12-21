@@ -202,10 +202,17 @@ BASE_DECLARE_FEATURE(kClientSideDetectionScamDetectionRequestWithUrl);
 // Controls whether the scam score is included in IntelligentScanInfo.
 BASE_DECLARE_FEATURE(kClientSideDetectionScamScore);
 
+// TODO(crbug.com/595941785): Support delayed second FORCE_REQUEST pings on iOS.
+#if !BUILDFLAG(IS_IOS)
 // Sends a second delayed FORCE_REQUEST ping if the first FORCE_REQUEST
 // verdict is safe.
 BASE_DECLARE_FEATURE(kClientSideDetectionSecondForceRequestWithDelay);
 extern const base::FeatureParam<int> kCsdForceRequestDelayMs;
+// When true, skips the delayed second FORCE_REQUEST ping if the page's inner
+// text is identical to the first FORCE_REQUEST ping's inner text.
+extern const base::FeatureParam<bool>
+    kCsdForceRequestSkipSecondPingIfInnerTextUnchanged;
+#endif
 
 #if BUILDFLAG(IS_IOS)
 // Controls whether scam detection via the server-side model is enabled on iOS.
@@ -531,6 +538,16 @@ BASE_DECLARE_FEATURE(kSafeBrowsingNoProtectionTemporary);
 extern const base::FeatureParam<int>
     kSafeBrowsingNoProtectionTemporaryDurationInSeconds;
 
+// Retains in-flight asynchronous Safe Browsing checkers for committed primary
+// main-frame navigations across renderer-initiated, same-origin cross-document
+// navigations so late unsafe verdicts still show a warning.
+BASE_DECLARE_FEATURE(kSafeBrowsingRetainSameOriginAsyncCheck);
+
+// Retains incomplete asynchronous main-frame Safe Browsing queries on iOS from
+// a superseded committed document across renderer-initiated, same-origin
+// cross-document navigations so late verdicts continue to be processed.
+BASE_DECLARE_FEATURE(kSafeBrowsingRetainSameOriginAsyncQueries);
+
 // Uses the Rust implementation of the macOS DMG (UDIF/HFS+) parser in place of
 // the C++ implementation.
 BASE_DECLARE_FEATURE(kSafeBrowsingRustDmgParser);
@@ -577,6 +594,10 @@ BASE_DECLARE_FEATURE(kSkipImageClassificationScoringForNonPageLoadTriggers);
 
 // Controls the daily quota for the suspicious site trigger.
 BASE_DECLARE_FEATURE(kSuspiciousSiteTriggerQuotaFeature);
+
+// Preserves active suspicious site warnings across same-origin non-HTTP(S)
+// navigations. Acts as a kill switch.
+BASE_DECLARE_FEATURE(kSuspiciousSiteWarningPersistOnNonHttpNavigation);
 
 // Enables HaTS surveys for users encountering suspicious site warnings.
 BASE_DECLARE_FEATURE(kSuspiciousSiteWarningSurvey);

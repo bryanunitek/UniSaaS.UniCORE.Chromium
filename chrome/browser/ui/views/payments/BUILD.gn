@@ -151,7 +151,8 @@ source_set("unit_tests") {
   deps = [
     ":payments",
     "//base/i18n:language_tag",
-    "//chrome/test:test_support",
+    "//base/test:test_support",
+    "//chrome/test/views",
     "//testing/gtest",
     "//ui/gfx:test_support",
   ]
@@ -163,7 +164,6 @@ source_set("browser_tests") {
 
   sources = [
     "contact_info_editor_view_controller_browsertest.cc",
-    "credit_card_editor_view_controller_browsertest.cc",
     "empty_update_browsertest.cc",
     "error_message_view_controller_browsertest.cc",
     "modifiers_browsertest.cc",

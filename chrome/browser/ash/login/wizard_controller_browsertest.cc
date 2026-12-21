@@ -95,6 +95,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
 #include "chrome/browser/ui/ash/login/webui_login_view.h"
+#include "chrome/browser/ui/webui/ash/login/add_child_screen_handler.h"
 #include "chrome/browser/ui/webui/ash/login/app_launch_splash_screen_handler.h"
 #include "chrome/browser/ui/webui/ash/login/consolidated_consent_screen_handler.h"
 #include "chrome/browser/ui/webui/ash/login/display_size_screen_handler.h"
@@ -549,8 +550,8 @@ class WizardControllerFlowTest : public WizardControllerTest {
             g_browser_process->local_state(),
             g_browser_process->GetFeatures()->application_locale_storage(),
             GetOobeUI()->GetView<WelcomeScreenHandler>()->AsWeakPtr(),
-            base::BindRepeating(&WizardController::OnWelcomeScreenExit,
-                                base::Unretained(wizard_controller))));
+            wizard_controller->GetScreen<WelcomeScreen>()
+                ->exit_callback_for_testing()));
 
     mock_demo_preferences_screen_view_ =
         std::make_unique<MockDemoPreferencesScreenView>();
@@ -558,8 +559,10 @@ class WizardControllerFlowTest : public WizardControllerTest {
         MockScreenExpectLifecycle(std::make_unique<MockDemoPreferencesScreen>(
             g_browser_process->local_state(),
             mock_demo_preferences_screen_view_->AsWeakPtr(),
-            base::BindRepeating(&WizardController::OnDemoPreferencesScreenExit,
-                                base::Unretained(wizard_controller))));
+            static_cast<DemoPreferencesScreen*>(
+                wizard_controller->GetScreen(
+                    DemoPreferencesScreenView::kScreenId))
+                ->exit_callback_for_testing()));
 
     device_disabled_screen_view_ =
         std::make_unique<MockDeviceDisabledScreenView>();
@@ -581,8 +584,8 @@ class WizardControllerFlowTest : public WizardControllerTest {
         MockScreenExpectLifecycle(std::make_unique<MockUpdateScreen>(
             g_browser_process->local_state(),
             mock_update_view_.get()->AsWeakPtr(), GetErrorScreen(),
-            base::BindRepeating(&WizardController::OnUpdateScreenExit,
-                                base::Unretained(wizard_controller))));
+            wizard_controller->GetScreen<UpdateScreen>()
+                ->exit_callback_for_testing()));
 
     mock_enrollment_screen_view_ = std::make_unique<MockEnrollmentScreenView>();
     mock_enrollment_screen_ =
@@ -601,9 +604,8 @@ class WizardControllerFlowTest : public WizardControllerTest {
             g_browser_process->local_state(),
             mock_auto_enrollment_check_screen_view_.get()->AsWeakPtr(),
             GetErrorScreen(),
-            base::BindRepeating(
-                &WizardController::OnAutoEnrollmentCheckScreenExit,
-                base::Unretained(wizard_controller))));
+            wizard_controller->GetScreen<AutoEnrollmentCheckScreen>()
+                ->exit_callback_for_testing()));
 
     mock_wrong_hwid_screen_view_ = std::make_unique<MockWrongHWIDScreenView>();
 
@@ -636,8 +638,9 @@ class WizardControllerFlowTest : public WizardControllerTest {
     mock_demo_setup_screen_ =
         MockScreenExpectLifecycle(std::make_unique<MockDemoSetupScreen>(
             mock_demo_setup_screen_view_->AsWeakPtr(),
-            base::BindRepeating(&WizardController::OnDemoSetupScreenExit,
-                                base::Unretained(wizard_controller))));
+            static_cast<DemoSetupScreen*>(
+                wizard_controller->GetScreen(DemoSetupScreenView::kScreenId))
+                ->exit_callback_for_testing()));
 
     mock_demo_preferences_screen_view_ =
         std::make_unique<MockDemoPreferencesScreenView>();
@@ -645,8 +648,10 @@ class WizardControllerFlowTest : public WizardControllerTest {
         MockScreenExpectLifecycle(std::make_unique<MockDemoPreferencesScreen>(
             g_browser_process->local_state(),
             mock_demo_preferences_screen_view_->AsWeakPtr(),
-            base::BindRepeating(&WizardController::OnDemoPreferencesScreenExit,
-                                base::Unretained(wizard_controller))));
+            static_cast<DemoPreferencesScreen*>(
+                wizard_controller->GetScreen(
+                    DemoPreferencesScreenView::kScreenId))
+                ->exit_callback_for_testing()));
 
     mock_consolidated_consent_screen_view_ =
         std::make_unique<MockConsolidatedConsentScreenView>();
@@ -656,9 +661,8 @@ class WizardControllerFlowTest : public WizardControllerTest {
             g_browser_process->GetFeatures()->application_locale_storage(),
             g_browser_process->metrics_service(),
             mock_consolidated_consent_screen_view_.get()->AsWeakPtr(),
-            base::BindRepeating(
-                &WizardController::OnConsolidatedConsentScreenExit,
-                base::Unretained(wizard_controller))));
+            wizard_controller->GetScreen<ConsolidatedConsentScreen>()
+                ->get_exit_callback_for_testing()));
 
     // Switch to the initial screen.
     EXPECT_EQ(nullptr, wizard_controller->current_screen());
@@ -2210,9 +2214,8 @@ class WizardControllerOobeResumeTest : public WizardControllerTest {
             g_browser_process->local_state(),
             mock_auto_enrollment_check_screen_view_.get()->AsWeakPtr(),
             GetErrorScreen(),
-            base::BindRepeating(
-                &WizardController::OnAutoEnrollmentCheckScreenExit,
-                base::Unretained(wizard_controller))));
+            wizard_controller->GetScreen<AutoEnrollmentCheckScreen>()
+                ->exit_callback_for_testing()));
     LoginDisplayHost::default_host()->GetWizardContext()->is_branded_build =
         true;
   }

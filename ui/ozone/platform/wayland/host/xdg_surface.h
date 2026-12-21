@@ -6,6 +6,7 @@
 #define UI_OZONE_PLATFORM_WAYLAND_HOST_XDG_SURFACE_H_
 
 #include <cstdint>
+#include <optional>
 
 #include "base/memory/raw_ptr.h"
 #include "ui/ozone/platform/wayland/common/wayland_object.h"
@@ -37,6 +38,7 @@ class XdgSurface {
   void SetWindowGeometry(const gfx::Rect& bounds);
 
  private:
+  friend class XdgPip;
   friend class XdgPopup;
   friend class XdgToplevel;
 
@@ -52,7 +54,7 @@ class XdgSurface {
   const raw_ptr<WaylandConnection> connection_;
 
   bool is_configured_ = false;
-  int64_t last_acked_serial_ = -1;
+  std::optional<uint32_t> last_acked_serial_;
 
   wl::Object<struct xdg_surface> xdg_surface_;
 };

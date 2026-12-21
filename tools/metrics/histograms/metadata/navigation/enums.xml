@@ -181,6 +181,11 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="NetworkExceedsBufferLimit"/>
 </enum>
 
+<enum name="BooleanForeground">
+  <int value="0" label="Background"/>
+  <int value="1" label="Foreground"/>
+</enum>
+
 <enum name="BooleanHttpBasedOrOtherScheme">
   <int value="0" label="Non-http/https scheme"/>
   <int value="1" label="Http(s) scheme"/>
@@ -330,11 +335,6 @@ chromium-metrics-reviews@google.com.
   <int value="1755985492" label="content.mojom.RenderAccessibilityHost"/>
 </enum>
 
-<enum name="NavigationBrowserMappedUrnUuidInIframeOrFencedFrame">
-  <int value="0" label="Browser mapped urn::uuid is rendered in fenced frame"/>
-  <int value="1" label="Browser mapped urn::uuid is rendered in iframe"/>
-</enum>
-
 <!-- LINT.IfChange(NavigationInitiatorType) -->
 
 <enum name="NavigationInitiatorType">
@@ -353,6 +353,9 @@ chromium-metrics-reviews@google.com.
   <int value="200" label="New Tab Page Realbox"/>
   <int value="201" label="WebView.loadUrl()"/>
   <int value="202" label="WebViewCompat.navigate()"/>
+  <int value="203" label="Chrome Custom Tabs"/>
+  <int value="204" label="Omnibox AI Mode"/>
+  <int value="205" label="New Tab Page AI Mode"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/page_load_metrics/browser/navigation_initiator.h:PageLoadMetricsNavigationInitiator|//chrome/browser/page_load_metrics/chrome_navigation_initiator.h:ChromeNavigationInitiator|//android_webview/browser/page_load_metrics/aw_navigation_initiator.h:AwNavigationInitiator) -->
@@ -1866,7 +1869,7 @@ chromium-metrics-reviews@google.com.
   <int value="49" label="COOKIE_CONFLICT (Obsolete)"/>
   <int value="50" label="NON_EMPTY_BROWSING_INSTANCE (Obsolete)"/>
   <int value="51" label="NAVIGATION_INTERCEPTED"/>
-  <int value="52" label="PRERENDERING_DISABLED"/>
+  <int value="52" label="PRERENDERING_DISABLED (Obsolete)"/>
   <int value="53" label="CELLULAR_NETWORK"/>
   <int value="54" label="BLOCK_THIRD_PARTY_COOKIES"/>
   <int value="55" label="CREDENTIAL_MANAGER_API (Obsolete)"/>
@@ -1877,7 +1880,7 @@ chromium-metrics-reviews@google.com.
   <int value="60" label="FINAL_STATUS_UNKNOWN"/>
   <int value="61" label="FINAL_STATUS_NAVIGATION_PREDICTOR_HOLDBACK"/>
   <int value="62" label="SINGLE PROCESS"/>
-  <int value="63" label="LINK REL NEXT NOT ALLOWED"/>
+  <int value="63" label="LINK REL NEXT NOT ALLOWED (Obsolete)"/>
 </enum>
 
 <enum name="PrerenderPredictionStatus">

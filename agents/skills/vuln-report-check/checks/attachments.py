@@ -5,7 +5,7 @@
 
 Ensure no file is too big, no file is an archive such as `.zip`, and the
 file to run has an allowed name: `poc.html`, `index.html`, `poc.js`, or
-`server.py`.
+`server.py`, or `poc-asan.html` / `poc-mte.html` in a VRP flag report.
 """
 
 from collections.abc import Sequence
@@ -110,21 +110,26 @@ def _manual_route(layout_message: str, reason: str) -> list[common.Check]:
     ]
 
 
-def _entry_checks(entry: str) -> list[common.Check]:
+def _entry_checks(
+    entry: str, vrp_entries: tuple[str, ...] = ()
+) -> list[common.Check]:
     """Checks that the file to run has a name automated reproduction accepts.
 
     The automated reproduction system only runs files with fixed names:
     `poc.html` or `index.html` in Chrome, `poc.js` in d8 (V8's command-line
-    JavaScript shell), or `server.py` for PoCs that need a web server.
+    JavaScript shell), or `server.py` for PoCs that need a web server. A VRP
+    flag report runs its crash PoC, which has a fixed name of its own.
 
     Args:
         entry: Name of the file that would be run.
+        vrp_entries: The extra names allowed in a VRP flag report.
 
     Returns:
         Passing results if the name is allowed, otherwise failures on both
         axes with a rename hint.
     """
     safe_entry = common.excerpt(entry)
+    allowed_names = CANONICAL_ENTRIES + vrp_entries
     if entry == CANONICAL_SERVER:
         return [
             common.Check(
@@ -140,7 +145,7 @@ def _entry_checks(entry: str) -> list[common.Check]:
                 axis=common.AXIS_REPRO,
             ),
         ]
-    if entry not in CANONICAL_ENTRIES and not entry.lower().endswith('.py'):
+    if entry not in allowed_names and not entry.lower().endswith('.py'):
         # `.htm` looks like HTML but is not one of the names that is run.
         htm_note = (
             ' (.htm is not supported for standalone HTML reproduction)'
@@ -226,6 +231,11 @@ def _run_check(submission: common.Submission) -> list[common.Check]:
     config = common.load_repro_config(submission)
     env = common.config_value(submission, 'environment')
     safe_env = common.excerpt(str(env)) if env else ''
+    vrp_entries = (
+        tuple(common.VRP_CRASH_POC_NAMES.values())
+        if common.load_vrp_flag(submission) is not None
+        else ()
+    )
     # `repro.json` and similar files describe the bug; they are not part of
     # the PoC, so they are left out.
     names = [
@@ -271,7 +281,7 @@ def _run_check(submission: common.Submission) -> list[common.Check]:
                     axis=common.AXIS_QUALITY,
                 )
             ]
-        return _entry_checks(entry)
+        return _entry_checks(entry, vrp_entries)
 
     # Without a valid config `config.present` / `config.valid` already fail, so
     # only name a clear entry here and never report competing candidates.
@@ -296,7 +306,7 @@ def _run_check(submission: common.Submission) -> list[common.Check]:
                 f'Standalone Python script `{safe_entry}` accepted.',
                 f'Standalone Python script `{safe_entry}`',
             )
-        return _entry_checks(sole_entry)
+        return _entry_checks(sole_entry, vrp_entries)
     return [
         common.Check(
             id='attachments.layout',

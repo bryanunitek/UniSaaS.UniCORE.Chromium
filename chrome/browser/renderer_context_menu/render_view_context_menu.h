@@ -96,6 +96,10 @@ namespace ui {
 class DataTransferEndpoint;
 }
 
+namespace url {
+class Origin;
+}  // namespace url
+
 #if BUILDFLAG(IS_CHROMEOS)
 namespace ash {
 class SystemWebAppDelegate;
@@ -164,6 +168,7 @@ class RenderViewContextMenu
   ui::ImageModel GetIconForCommandId(int command_id) const override;
   void AddSpellCheckServiceItem(bool is_checked) override;
   void AddAccessibilityLabelsServiceItem(bool is_checked) override;
+  bool CanSendEditCommandToSourceFrame() const override;
 
   // Registers a one-time callback that will be called the next time a context
   // menu is shown.
@@ -436,11 +441,8 @@ class RenderViewContextMenu
   bool IsAddANoteEnabled() const;
   bool IsVideoFrameItemEnabled(int id) const;
 
-  // Whether this menu can send a paste command. This will return false if the
-  // document it was opened on is no longer the focused frame, true otherwise.
-  bool CanPasteIntoSourceFrame() const;
-
   // Command execution functions.
+  void ExecReloadFrame();
   void ExecOpenWebApp();
   void ExecProtocolHandler(int event_flags, int handler_index);
   void ExecOpenLinkInProfile(int profile_index);
@@ -499,6 +501,10 @@ class RenderViewContextMenu
   // the original page being distilled.
   content::WebContents* GetWebContentsForDataControls() const;
 
+  // Returns the initiator origin for navigations opened from this menu,
+  // sanitizing extension precursor origins when the menu was opened inside a
+  // dedicated PDF process.
+  url::Origin GetInitiatorOrigin() const;
 
   // Returns a list of registered ProtocolHandlers that can handle the clicked
   // on URL.
@@ -566,8 +572,8 @@ class RenderViewContextMenu
 
   // Returns a check that Ash runs right before it delivers a clipboard history
   // paste from this menu, so that the paste is dropped unless
-  // CanPasteIntoSourceFrame() still holds and the source frame's view has
-  // focus.
+  // CanSendEditCommandToSourceFrame() still holds and the source frame's view
+  // has focus.
   base::RepeatingCallback<bool()> CreateCanPasteCallback();
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -693,6 +699,13 @@ class RenderViewContextMenu
 
   // The document the menu was opened on. It can go away while the menu is open.
   const content::WeakDocumentPtr source_document_at_menu_open_;
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // Whether the context menu was opened on a document hosted in a dedicated PDF
+  // process, captured at construction in case the process exits while the menu
+  // is open.
+  const bool is_source_pdf_process_;
+#endif
 
   base::WeakPtrFactory<RenderViewContextMenu> weak_pointer_factory_{this};
 };

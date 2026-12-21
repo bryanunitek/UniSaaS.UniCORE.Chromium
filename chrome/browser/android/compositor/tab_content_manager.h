@@ -7,18 +7,17 @@
 
 #include <jni.h>
 
-#include "base/android/jni_android.h"
-#include "base/android/jni_weak_ref.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/tab_ui/android/jni_headers/TabContentManager_shared_jni.h"
 #include "chrome/browser/thumbnail/cc/thumbnail_cache.h"
 #include "components/sessions/core/session_id.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 
 class TabAndroid;
@@ -46,11 +45,10 @@ class TabContentManager : public thumbnail::ThumbnailCacheObserver {
  public:
   using BitmapCallback = base::OnceCallback<void(SkBitmap)>;
 
-  static TabContentManager* FromJavaObject(
-      const base::android::JavaRef<jobject>& jobj);
+  static TabContentManager* FromJavaObject(jni_zero::JavaRef<jobject> jobj);
 
   TabContentManager(JNIEnv* env,
-                    const jni_zero::JavaRef<jobject>& obj,
+                    jni_zero::JavaRef<jobject> obj,
                     int32_t default_cache_size,
                     int32_t compression_queue_max_size,
                     int32_t write_queue_max_size,
@@ -165,7 +163,7 @@ class TabContentManager : public thumbnail::ThumbnailCacheObserver {
   TabReadbackRequestMap pending_tab_readbacks_;
   CopyFromSurfaceCallback copy_from_surface_for_testing_;
 
-  JavaObjectWeakGlobalRef weak_java_tab_content_manager_;
+  jni_zero::ScopedJavaGlobalWeakRef weak_java_tab_content_manager_;
   base::WeakPtrFactory<TabContentManager> weak_factory_{this};
 };
 
@@ -173,11 +171,12 @@ class TabContentManager : public thumbnail::ThumbnailCacheObserver {
 
 namespace jni_zero {
 template <>
-inline android::TabContentManager* FromJniType<android::TabContentManager*>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_obj) {
-  return android::TabContentManager::FromJavaObject(j_obj);
-}
+struct FromJniTrait<android::TabContentManager*, JTabContentManager> {
+  static android::TabContentManager* Convert(
+      JavaRef<JTabContentManager> j_obj) {
+    return android::TabContentManager::FromJavaObject(j_obj);
+  }
+};
 }  // namespace jni_zero
 
 #endif  // CHROME_BROWSER_ANDROID_COMPOSITOR_TAB_CONTENT_MANAGER_H_

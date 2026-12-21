@@ -116,6 +116,7 @@
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/composebox_features.h"
+#include "components/omnibox/common/omnibox_features.h"
 #include "components/page_info/page_info.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -1129,6 +1130,11 @@ class ContextualTasksInteractiveUiTest
   bool use_real_lens_query_flow_router_ = false;
 };
 
+using ContextualTasksNonIncognitoInteractiveUiTest =
+    ContextualTasksInteractiveUiTest;
+using ContextualTasksSignedInInteractiveUiTest =
+    ContextualTasksInteractiveUiTest;
+
 class ContextualTasksPinnedToolbarInteractiveUiTest
     : public ContextualTasksInteractiveUiTest {
  public:
@@ -1218,8 +1224,6 @@ class ZeroStateOpenProbeInstaller {
 //      never scrolls its toolbar out of view.
 IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                        OpensInZeroStateWithoutComposeboxFlashOrScroll) {
-  SkipIfIncognito("Toolbar pinning is not supported in Incognito");
-
   // Enough frames in the zero state for its entrance animations to finish.
   constexpr int kZeroStateFramesToWatch = 90;
 
@@ -1269,8 +1273,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
 //  (8) Contextual Tasks side panel closes.
 IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                        PinnedToolbarButtonClick) {
-  SkipIfIncognito("Toolbar pinning is not supported in Incognito");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kCustomizeChromeWebContentsId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
 
@@ -1278,8 +1280,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
       "customize-chrome-app",
       "#toolbarPage",
       base::StrCat({"cr-toggle[aria-label=\"",
-                    l10n_util::GetStringUTF8(
-                        IDS_CONTEXTUAL_TASKS_CUSTOMIZE_CHROME_LABEL),
+                    l10n_util::GetStringUTF8(GetContextualTasksPinningStringId(
+                        IDS_CONTEXTUAL_TASKS_CUSTOMIZE_CHROME_LABEL)),
                     "\"]"}),
   };
 
@@ -1363,8 +1365,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
 //  (7) The unsubmitted draft query is still in the composebox.
 IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                        SwitchTabsPreservesComposeboxDraft) {
-  SkipIfIncognito("Toolbar pinning is not supported in Incognito");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kReopenedSidePanelId);
 
@@ -1462,12 +1462,10 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
 //      the original window closes and does not open in the new window.
 //  (6) User clicks the pinned Contextual Tasks toolbar button in the new
 //      window.
-//  (7) Contextual Tasks side panel opens in the new window with a new
-//      zero-state task for the moved tab.
+//  (7) Contextual Tasks side panel opens in the new window and continues the
+//      moved tab's task.
 IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                        MoveTabToNewWindowAndReopenPanel) {
-  SkipIfIncognito("Toolbar pinning is not supported in Incognito");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kMovedTabId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kNewWindowSidePanelId);
@@ -1606,7 +1604,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
               kPinnedToolbarActionShowSidePanelContextualTasksElementId),
 
           // (7) The side panel opens in the new window. The pinned button
-          // starts a new zero-state task for the active tab.
+          // continues the active tab's existing task.
           WaitForShow(kContextualTasksSidePanelWebViewElementId),
           NameViewRelative(
               kContextualTasksSidePanelWebViewElementId,
@@ -1623,14 +1621,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                 ->IsPanelOpenForContextualTask();
           },
           "Side panel is open in the new window"),
-      // The original task is not restored in the new window
-      // (crbug.com/534437253).
-      Check(
-          [&]() {
-            std::optional<base::Uuid> current_task_id = get_task_id();
-            return current_task_id.has_value() && current_task_id != task_id;
-          },
-          "Pinned button starts a new zero-state task for the moved tab"),
+      Check([&]() { return get_task_id() == task_id; },
+            "Pinned button continues the moved tab's task"),
       Check(
           [&]() {
             std::optional<base::Uuid> current_task_id = get_task_id();
@@ -1657,10 +1649,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
 //      restored tab.
 IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
                        RestoreClosedTabAndReopenPanel) {
-  // Incognito profiles have no TabRestoreService, so the restore tab command
-  // is disabled.
-  SkipIfIncognito("Reopening closed tabs is not available in Incognito");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRestoredTabId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRestoredTabSidePanelId);
@@ -1954,10 +1942,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
 //  (4) The tab favicon chip appears in the composebox.
 //  (5) User reopens the context menu and deselects the tab.
 //  (6) The tab favicon chip is removed and no attachments remain.
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        AddAndRemoveTabFromComposebox) {
-  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
@@ -1989,10 +1975,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
       WaitForComposeboxFilesCount(kSidePanelId, 0));
 }
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        AddAndSubmitTabFromComposebox) {
-  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
@@ -2101,10 +2085,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
           lens::LensOverlayRequestId::MEDIA_TYPE_DEFAULT_IMAGE));
 }
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        AddAndSubmitMultipleContextsFromComposebox) {
-  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl1 = embedded_test_server()->GetURL("/title1.html");
   const GURL kGenericPageUrl2 = embedded_test_server()->GetURL("/title2.html");
 
@@ -2227,10 +2209,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
   AddAndSubmitMultipleContextsWithTextFromComposebox
 #endif
 IN_PROC_BROWSER_TEST_P(
-    ContextualTasksInteractiveUiTest,
+    ContextualTasksNonIncognitoInteractiveUiTest,
     MAYBE_AddAndSubmitMultipleContextsWithTextFromComposebox) {
-  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl1 = embedded_test_server()->GetURL("/title1.html");
   const GURL kGenericPageUrl2 = embedded_test_server()->GetURL("/title2.html");
 
@@ -2312,11 +2292,8 @@ IN_PROC_BROWSER_TEST_P(
                                        std::vector<std::string>{}));
 }
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        AutoSuggestedTabChipAppearsAndCanBeSubmitted) {
-  SkipIfIncognito(
-      "Auto-suggested tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -2373,11 +2350,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
               CONTEXTUAL_INPUT_UPLOAD_TYPE_AUTO_TAB_CHIP));
 }
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        AutoSuggestedTabChipCanBeDismissed) {
-  SkipIfIncognito(
-      "Auto-suggested tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -2498,9 +2472,6 @@ class ContextualTasksInteractiveUiTestWithChips
 
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestWithChips,
                        AutoSuggestedTabChipAppearsAndCanBeSubmitted) {
-  SkipIfIncognito(
-      "Auto-suggested tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -2570,9 +2541,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestWithChips,
 
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestWithChips,
                        AutoSuggestedTabChipCanBeDismissed) {
-  SkipIfIncognito(
-      "Auto-suggested tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -2787,11 +2755,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenCUJ) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kTargetUrl("https://a.google.com/title1.html");
 
@@ -2875,11 +2838,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenBlank) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kTargetUrl("https://a.google.com/title1.html");
 
@@ -2919,11 +2877,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenSelf) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   if (!GetAimTriggeredThreadLinksParam()) {
     GTEST_SKIP() << "WindowOpenSelf target=_self tab navigation requires "
                     "kAimTriggeredThreadLinks";
@@ -2964,11 +2917,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        PostMessageToDummyOpenerRoutedToWebview) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   const GURL kActiveTabUrl =
       https_server_.GetURL("myaccount.google.com", "/title1.html");
   const GURL clicked_url =
@@ -3115,11 +3063,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        PopupPostMessageToOpenerRoutedToWebview) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   const GURL kActiveTabUrl =
       https_server_.GetURL("myaccount.google.com", "/title1.html");
   const GURL clicked_url =
@@ -3270,9 +3213,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 INSTANTIATE_TEST_SUITE_P(
     All,
     ContextualTasksInteractiveUiTestParameterized,
-    testing::Combine(testing::Values(UserVariation::kSignedIn,
-                                     UserVariation::kSignedOut,
-                                     UserVariation::kIncognito),
+    testing::Combine(testing::Values(UserVariation::kSignedIn),
                      testing::Bool()),
     [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
       return base::StrCat(
@@ -3374,11 +3315,8 @@ INSTANTIATE_TEST_SUITE_P(
                     UserVariation::kIncognito),
     &UserVariationToString);
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        RecontextualizationViewportChangeOnly) {
-  SkipIfIncognito(
-      "Auto-suggested tab sharing is not supported in Incognito mode.");
-
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -3500,8 +3438,6 @@ class ContextualTasksRecontextUiTest
 
 IN_PROC_BROWSER_TEST_P(ContextualTasksRecontextUiTest,
                        RecontextualizationAfterContextualSearchboxQuery) {
-  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
 
@@ -3666,8 +3602,7 @@ INSTANTIATE_TEST_SUITE_P(
     All,
     ContextualTasksRecontextUiTest,
     testing::Combine(testing::Values(UserVariation::kSignedIn,
-                                     UserVariation::kSignedOut,
-                                     UserVariation::kIncognito),
+                                     UserVariation::kSignedOut),
                      testing::Bool()),
     [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
       return base::StrCat(
@@ -3738,10 +3673,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                                        /*expected_added_input_names=*/{}));
 }
 
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksNonIncognitoInteractiveUiTest,
                        ClickSuggestionSubmitsQuery) {
-  SkipIfIncognito("Search suggestions are disabled in Incognito mode.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   // In the side panel, typed matches render in
   // #contextualTasksSuggestionsContainer, not the composebox's internal
@@ -3773,14 +3706,10 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
 // 1) User navigates to google search contextual tasks trigger URL (udm=50)
 // 2) The tab should navigate to chrome://contextual-tasks
 // 3) The composebox becomes visible and the input field is focused
-IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksSignedInInteractiveUiTest,
                        FocusComposeboxOnInitialLoad) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Top-level Contextual Tasks tab navigation interception requires a "
-      "signed-in browser session.");
-
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
 
   StateChange composebox_focused;
@@ -3871,11 +3800,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        LocationHrefRedirectedToOpenedTab) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Webview window.open and tab-strip opener routing tests require "
-      "Contextual Tasks in a top-level browser tab, which requires a "
-      "signed-in session.");
-
   if (!GetAimTriggeredThreadLinksParam()) {
     GTEST_SKIP()
         << "Requires AimTriggeredThreadLinks (window tracking) enabled";
@@ -4049,10 +3973,6 @@ class ContextualTasksCopyUrlTest
 IN_PROC_BROWSER_TEST_P(ContextualTasksCopyUrlTest, CopyUrl) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Testing LocationBar URL swapping requires Contextual Tasks in a "
-      "top-level browser tab, which requires a signed-in session.");
-
   content::BrowserTestClipboardScope test_clipboard_scope;
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50&q=test");
 
@@ -4094,10 +4014,6 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksCopyUrlTest, CopyUrl) {
 IN_PROC_BROWSER_TEST_P(ContextualTasksCopyUrlTest, FocusAndBlur) {
   // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
   // logic is cleaned up.
-  SkipIfNotSignedIn(
-      "Testing LocationBar omnibox focus/blur requires Contextual Tasks in a "
-      "top-level browser tab, which requires a signed-in session.");
-
   const bool is_webui = IsWebUI();
 
 #if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
@@ -4875,8 +4791,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksEphemeralToolbarInteractiveUiTest,
                          return web_view->content_web_view();
                        }),
       InstrumentNonTabWebView(kSidePanelId, "EphemeralReopenSidePanelContents"),
-      WaitForElementVisible(kSidePanelId, kCloseButton),
-      Do([&]() {
+      WaitForElementVisible(kSidePanelId, kCloseButton), Do([&]() {
         task_id_before_close = GetTaskIdForActiveTab();
         content::WebContents* const contents = GetActiveSidePanelWebContents();
         if (contents) {
@@ -4892,17 +4807,19 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksEphemeralToolbarInteractiveUiTest,
       // WebUI hides in response, so do not wait for a JS round trip.
       ClickElement(kSidePanelId, kCloseButton, ExecuteJsMode::kFireAndForget),
 
-      // (4) The side panel closes. In Incognito, the ephemeral button does not
-      // appear and the active tab is disassociated from the task.
+      // (4) The side panel closes. In Incognito, the toolbar button is only
+      // shown while the side panel is open, so it hides and the active tab is
+      // disassociated from the task.
       WaitForHide(kContextualTasksSidePanelWebViewElementId),
       UninstrumentWebContents(kSidePanelId,
                               /*fail_if_not_instrumented=*/false),
       GetParam() == UserVariation::kIncognito
-          ? Steps(EnsureNotPresent(
-                      kPinnedToolbarActionShowSidePanelContextualTasksElementId),
-                  Check([&]() { return !GetTaskIdForActiveTab().has_value(); },
-                        "Active tab is disassociated from the task after "
-                        "closing in Incognito"))
+          ? Steps(
+                WaitForHide(
+                    kPinnedToolbarActionShowSidePanelContextualTasksElementId),
+                Check([&]() { return !GetTaskIdForActiveTab().has_value(); },
+                      "Active tab is disassociated from the task after "
+                      "closing in Incognito"))
           : Steps(
                 WaitForShow(
                     kPinnedToolbarActionShowSidePanelContextualTasksElementId),
@@ -4956,9 +4873,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksEphemeralToolbarInteractiveUiTest,
 INSTANTIATE_TEST_SUITE_P(
     All,
     ContextualTasksCopyUrlTest,
-    testing::Combine(testing::Values(UserVariation::kSignedIn,
-                                     UserVariation::kSignedOut,
-                                     UserVariation::kIncognito),
+    testing::Combine(testing::Values(UserVariation::kSignedIn),
                      testing::Bool()),
     [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
       return base::StrCat(
@@ -4975,17 +4890,26 @@ INSTANTIATE_TEST_SUITE_P(All,
                          &UserVariationToString);
 
 INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksNonIncognitoInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut),
+                         &UserVariationToString);
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksSignedInInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn),
+                         &UserVariationToString);
+
+INSTANTIATE_TEST_SUITE_P(All,
                          ContextualTasksPinnedToolbarInteractiveUiTest,
                          testing::Values(UserVariation::kSignedIn,
-                                         UserVariation::kSignedOut,
-                                         UserVariation::kIncognito),
+                                         UserVariation::kSignedOut),
                          &UserVariationToString);
 
 INSTANTIATE_TEST_SUITE_P(All,
                          ContextualTasksInteractiveUiTestWithChips,
                          testing::Values(UserVariation::kSignedIn,
-                                         UserVariation::kSignedOut,
-                                         UserVariation::kIncognito),
+                                         UserVariation::kSignedOut),
                          &UserVariationToString);
 
 class ContextualTasksExtensionLensButtonInteractiveUiTest
@@ -5172,9 +5096,6 @@ class ContextualTasksSidePanelRearchToolbarInteractiveUiTest
 //    and clicks the Lens button; the Lens overlay opens.
 IN_PROC_BROWSER_TEST_P(ContextualTasksExtensionLensButtonInteractiveUiTest,
                        LensButtonClickOnlyWorksInSidePanel) {
-  SkipIfIncognito(
-      "Contextual Tasks component extension is not enabled in Incognito.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
   const GURL kRegularTabUrl("https://www.google.com/search?q=regular_tab");
   const GURL kAimUrl("https://www.google.com/search?udm=50");
@@ -5277,8 +5198,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksExtensionLensButtonInteractiveUiTest,
 INSTANTIATE_TEST_SUITE_P(All,
                          ContextualTasksExtensionLensButtonInteractiveUiTest,
                          testing::Values(UserVariation::kSignedIn,
-                                         UserVariation::kSignedOut,
-                                         UserVariation::kIncognito),
+                                         UserVariation::kSignedOut),
                          &UserVariationToString);
 
 class ContextualTasksExtensionTabPickerInteractiveUiTest
@@ -5297,6 +5217,8 @@ class ContextualTasksExtensionTabPickerInteractiveUiTest
     enabled.push_back({kEnableContextualTasksPinButtonInToolbar, {}});
     enabled.push_back({kContextualTasksForceEntryPointEligibility, {}});
     enabled.push_back({extensions_features::kApiContextualTasksPrivate, {}});
+    enabled.push_back({omnibox::kWebUIOmniboxAskGAboutThisPage,
+                       {{"Omnibox_AskGCoBrowse", "true"}}});
     std::vector<base::test::FeatureRef> disabled = GetDefaultDisabledFeatures();
     std::erase(disabled, kContextualTasksRearchitecture);
     std::erase(disabled, kContextualTasksSidePanelRearchitecture);
@@ -5490,9 +5412,6 @@ class ContextualTasksExtensionTabPickerInteractiveUiTest
 IN_PROC_BROWSER_TEST_P(
     ContextualTasksExtensionTabPickerInteractiveUiTest,
     TabPickerSelectAndUnselectTabEmitsOnSuggestInputsChanged) {
-  SkipIfIncognito(
-      "Contextual Tasks component extension is not enabled in Incognito.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
   const GURL kArticleUrl = embedded_test_server()->GetURL("/title1.html");
   content::RenderFrameHost* tab_picker_rfh = nullptr;
@@ -5626,11 +5545,184 @@ IN_PROC_BROWSER_TEST_P(
       }));
 }
 
+// This tests the following CUJ:
+//  (1) User navigates a browser tab to an eligible webpage.
+//  (2) User invokes the Omnibox "Ask Google about this page" entry point,
+//      opening the Contextual Tasks side panel in zero state.
+//  (3) The AI Mode page connects the extension search channel, completes the
+//      handshake, and sends an initial zero-state OnPageChanged(true) message.
+//  (4) Without opening or clicking the tab picker, the active tab context is
+//      immediately uploaded as an explicit attachment, survives OnPageChanged,
+//      and delivers an OnSuggestInputsChanged message with the uploaded tab's
+//      AddedContext to the AI Mode page.
+IN_PROC_BROWSER_TEST_P(
+    ContextualTasksExtensionTabPickerInteractiveUiTest,
+    OmniboxAskGoogleImmediatelyUploadsAndEmitsOnSuggestInputsChanged) {
+  SkipIfIncognito(
+      "Contextual Tasks component extension is not enabled in Incognito.");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  const GURL article_url = embedded_test_server()->GetURL("/title1.html");
+
+  RunTestSequence(
+      // (1) Navigate the primary tab to an eligible webpage.
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      NavigateWebContents(kPrimaryTab, article_url),
+      WaitForWebContentsPainted(kPrimaryTab),
+      WaitForWebContentsReady(kPrimaryTab, article_url),
+
+      // (2) Invoke the Omnibox "Ask Google about this page" entry point to open
+      // the Contextual Tasks side panel in zero state.
+      Do([&]() {
+        content::WebContents* active_contents =
+            browser()->tab_strip_model()->GetActiveWebContents();
+        ASSERT_NE(active_contents, nullptr);
+        LensSearchController* lens_controller =
+            LensSearchController::FromTabWebContents(active_contents);
+        ASSERT_NE(lens_controller, nullptr);
+        lens_controller->StartZeroStateSessionInSidePanel(
+            omnibox::ChromeAimEntryPoint::
+                DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION,
+            lens::LensOverlayInvocationSource::kOmniboxPageAction,
+            LensSearchController::ZeroStateSidePanelOptions{
+                .upload_active_tab_context_immediately = true,
+            });
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "AskGoogleSidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "AskGoogleSidePanelContentWebViewName"),
+      WaitForWebContentsReady(kSidePanelWebContentsId),
+
+      // (3)-(4) Connect the search channel, verify the active tab is
+      // immediately uploaded and emitted via OnSuggestInputsChanged without
+      // touching the tab picker, and verify AIM's initial OnPageChanged(true)
+      // preserves the pre-staged upload and re-emits context state.
+      Do([&]() {
+        content::WebContents* side_panel_contents =
+            ContextualTasksPanelController::From(browser())
+                ->GetActiveWebContents();
+        ASSERT_NE(side_panel_contents, nullptr);
+        content::RenderFrameHost* tab_picker_rfh =
+            MountAndWaitForTabPickerFrame(side_panel_contents);
+        ASSERT_NE(tab_picker_rfh, nullptr);
+
+        lens::ClientToSearchMessage add_message;
+        ASSERT_TRUE(WaitForOnSuggestInputsChanged(
+            side_panel_contents, /*expected_contexts_count=*/1, &add_message));
+        ASSERT_EQ(add_message.on_suggest_inputs_changed().added_contexts_size(),
+                  1);
+        const auto& added =
+            add_message.on_suggest_inputs_changed().added_contexts(0);
+        EXPECT_EQ(added.search_session_id(), "test_search_session_id");
+        EXPECT_GT(added.request_id().uuid(), 0u);
+        EXPECT_EQ(added.request_id().media_type(),
+                  lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE);
+        EXPECT_EQ(added.contextual_input_upload_type(),
+                  lens::LensOverlayContextualInputUploadType::
+                      CONTEXTUAL_INPUT_UPLOAD_TYPE_EXPLICIT);
+
+        // Send AIM's initial zero-state `OnPageChanged(true)` over the
+        // extension search channel and wait via JS (which pumps nested tasks)
+        // for the re-emitted context state messages.
+        EXPECT_TRUE(content::ExecJs(side_panel_contents,
+                                    "window.receivedSearchMessages = [];"));
+        lens::SearchToClientMessage page_changed_msg;
+        page_changed_msg.mutable_on_page_changed()->set_is_zero_state(true);
+        std::string serialized;
+        ASSERT_TRUE(page_changed_msg.SerializeToString(&serialized));
+        base::ListValue payload;
+        for (unsigned char byte : serialized) {
+          payload.Append(int{byte});
+        }
+        auto messages_after_page_change =
+            content::EvalJs(side_panel_contents, content::JsReplace(
+                                                     R"(
+              new Promise((resolve) => {
+                window.__aimSearchPort.postMessage(
+                    {type: 'chrome-search-channel', payload: $1});
+                const check = () => {
+                  if (window.receivedSearchMessages.length >= 3) {
+                    resolve(window.receivedSearchMessages.slice());
+                    return;
+                  }
+                  window.searchMessageWaiters.push(check);
+                };
+                check();
+              })
+            )",
+                                                     std::move(payload)));
+        ASSERT_TRUE(messages_after_page_change.is_ok());
+
+        bool saw_preserved_tab_count = false;
+        bool saw_preserved_explicit_context_state = false;
+        bool saw_preserved_suggest_inputs = false;
+        for (const auto& entry : messages_after_page_change.ExtractList()) {
+          std::string decoded;
+          ASSERT_TRUE(base::Base64Decode(entry.GetString(), &decoded));
+          lens::ClientToSearchMessage message;
+          ASSERT_TRUE(message.ParseFromString(decoded));
+          if (message.has_on_suggest_inputs_changed()) {
+            const auto& suggest_inputs = message.on_suggest_inputs_changed();
+            ASSERT_EQ(suggest_inputs.added_contexts_size(), 1);
+            const auto& reemitted = suggest_inputs.added_contexts(0);
+            EXPECT_EQ(reemitted.search_session_id(), added.search_session_id());
+            EXPECT_EQ(reemitted.request_id().uuid(), added.request_id().uuid());
+            EXPECT_EQ(reemitted.request_id().media_type(),
+                      added.request_id().media_type());
+            EXPECT_EQ(reemitted.contextual_input_upload_type(),
+                      added.contextual_input_upload_type());
+            saw_preserved_suggest_inputs = true;
+          }
+          if (message.has_on_context_library_state_changed() &&
+              message.on_context_library_state_changed().tab_count() == 1) {
+            saw_preserved_tab_count = true;
+          }
+          if (message.has_on_context_state_changed() &&
+              message.on_context_state_changed().context_state() ==
+                  lens::ClientToSearchMessage::OnContextStateChanged::
+                      CONTEXT_STATE_READY &&
+              message.on_context_state_changed().has_explicit_context()) {
+            saw_preserved_explicit_context_state = true;
+          }
+        }
+        EXPECT_TRUE(saw_preserved_tab_count);
+        EXPECT_TRUE(saw_preserved_explicit_context_state);
+        EXPECT_TRUE(saw_preserved_suggest_inputs);
+
+        auto* user_data = ContextualTasksWebContentsUserData::FromWebContents(
+            side_panel_contents);
+        ASSERT_NE(user_data, nullptr);
+        EXPECT_EQ(user_data->GetPageState(),
+                  ContextualTasksWebContentsUserData::PageState::kZeroState);
+
+        EXPECT_EQ(true, content::EvalJs(tab_picker_rfh, R"(
+          new Promise((resolve) => {
+            const check = () => {
+              const app = document.querySelector('tab-picker-app');
+              const item = app?.shadowRoot?.querySelector(
+                  'button.dropdown-item[data-index="0"]');
+              if (app?.selectedTabs.length === 1 &&
+                  item?.querySelector('.share-tabs-check')) {
+                resolve(true);
+                return;
+              }
+              setTimeout(check, 10);
+            };
+            check();
+          })
+        )"));
+      }));
+}
+
 INSTANTIATE_TEST_SUITE_P(All,
                          ContextualTasksExtensionTabPickerInteractiveUiTest,
                          testing::Values(UserVariation::kSignedIn,
-                                         UserVariation::kSignedOut,
-                                         UserVariation::kIncognito),
+                                         UserVariation::kSignedOut),
                          &UserVariationToString);
 
 // This tests the following CUJ:
@@ -6380,14 +6472,6 @@ class ContextualTasksSidePanelRearchToolbarProfileIndicatorInteractiveUiTest
 IN_PROC_BROWSER_TEST_P(
     ContextualTasksSidePanelRearchToolbarProfileIndicatorInteractiveUiTest,
     ToolbarProfileIndicatorTooltipAndAccountMenu) {
-  SkipIfSignedIn(
-      "The profile indicator only shows when the user is signed in to Google "
-      "on the web but not to Chrome.");
-  SkipIfIncognito(
-      "The Incognito profile indicator reads Gaia cookies from the "
-      "off-the-record network context and needs a separate fake "
-      "ListAccounts setup, which this test does not cover.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelToolbarWebContentsId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kManageAccountTab);
@@ -6494,14 +6578,6 @@ IN_PROC_BROWSER_TEST_P(
 IN_PROC_BROWSER_TEST_P(
     ContextualTasksSidePanelRearchToolbarProfileIndicatorInteractiveUiTest,
     ToolbarProfileIndicatorAccountMenuSignOut) {
-  SkipIfSignedIn(
-      "The profile indicator only shows when the user is signed in to Google "
-      "on the web but not to Chrome.");
-  SkipIfIncognito(
-      "The Incognito profile indicator reads Gaia cookies from the "
-      "off-the-record network context and needs a separate fake "
-      "ListAccounts setup, which this test does not cover.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelToolbarWebContentsId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSignOutTab);
@@ -6584,9 +6660,7 @@ IN_PROC_BROWSER_TEST_P(
 INSTANTIATE_TEST_SUITE_P(
     All,
     ContextualTasksSidePanelRearchToolbarProfileIndicatorInteractiveUiTest,
-    testing::Values(UserVariation::kSignedIn,
-                    UserVariation::kSignedOut,
-                    UserVariation::kIncognito),
+    testing::Values(UserVariation::kSignedOut),
     &UserVariationToString);
 
 // Enables the Pin / Unpin item in the rearchitecture side panel toolbar's
@@ -6643,8 +6717,6 @@ class ContextualTasksSidePanelRearchToolbarPinInteractiveUiTest
 IN_PROC_BROWSER_TEST_P(
     ContextualTasksSidePanelRearchToolbarPinInteractiveUiTest,
     OverflowMenuPinAndUnpinSidePanel) {
-  SkipIfIncognito("Toolbar pinning is not eligible in Incognito.");
-
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelToolbarWebContentsId);
   DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
@@ -6714,8 +6786,7 @@ INSTANTIATE_TEST_SUITE_P(
     All,
     ContextualTasksSidePanelRearchToolbarPinInteractiveUiTest,
     testing::Values(UserVariation::kSignedIn,
-                    UserVariation::kSignedOut,
-                    UserVariation::kIncognito),
+                    UserVariation::kSignedOut),
     &UserVariationToString);
 
 INSTANTIATE_TEST_SUITE_P(All,
@@ -6957,6 +7028,9 @@ class ContextualTasksSidePanelTabStateInteractiveUiTest
     } else {
       disabled.push_back(kContextualTasksSidePanelTabState);
     }
+    if (!pinning_v2_enabled_) {
+      disabled.push_back(kContextualTasksPinningV2);
+    }
     if (IsRearchitectureEnabled()) {
       std::erase(disabled, kContextualTasksRearchitecture);
       std::erase(disabled, kContextualTasksSidePanelRearchitecture);
@@ -7151,6 +7225,7 @@ class ContextualTasksSidePanelTabStateInteractiveUiTest
 
   std::string entry_point_ = "toolbar-ephemeral-branded";
   bool tab_state_enabled_ = true;
+  bool pinning_v2_enabled_ = true;
   bool notify_zero_state_rendered_ = false;
   base::Uuid shared_task_id_;
 };
@@ -7366,6 +7441,8 @@ class ContextualTasksSidePanelTabStateNoEntryPointInteractiveUiTest
  public:
   ContextualTasksSidePanelTabStateNoEntryPointInteractiveUiTest() {
     entry_point_ = "no-entry-point";
+    // Pinning V2 also provides an ephemeral entry point.
+    pinning_v2_enabled_ = false;
   }
 };
 

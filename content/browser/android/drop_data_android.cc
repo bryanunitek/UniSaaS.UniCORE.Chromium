@@ -4,7 +4,6 @@
 
 #include "content/browser/android/drop_data_android.h"
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
@@ -15,6 +14,8 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "content/browser/web_contents/web_contents_view_drag_security_info.h"
+#include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/clipboard/file_info.h"
 #include "ui/events/android/drag_event_android.h"
 #include "url/android/gurl_android.h"
@@ -23,12 +24,11 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "ui/android/ui_android_jni_headers/DropDataAndroid_jni.h"
 
-using base::android::AttachCurrentThread;
 using base::android::ConvertUTF16ToJavaString;
 using base::android::ConvertUTF8ToJavaString;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 using base::android::ToJavaByteArray;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace content {
 
@@ -75,17 +75,19 @@ ScopedJavaLocalRef<jobject> ToJavaDropData(const DropData& drop_data) {
     }
   }
 
-  base::DictValue custom_data_dict;
-  for (const auto& pair : drop_data.custom_data) {
-    // Key must be converted to UTF-8 as base::Value only supports UTF-8 keys.
-    // Value can remain UTF-16 as there is a specific overload for it.
-    custom_data_dict.Set(base::UTF16ToUTF8(pair.first), pair.second);
-  }
-  std::optional<std::string> custom_data_json =
-      base::WriteJson(base::Value(std::move(custom_data_dict)));
   ScopedJavaLocalRef<jstring> jcustom_data;
-  if (custom_data_json) {
-    jcustom_data = ConvertUTF8ToJavaString(env, *custom_data_json);
+  if (!drop_data.custom_data.empty()) {
+    base::DictValue custom_data_dict;
+    for (const auto& pair : drop_data.custom_data) {
+      // Key must be converted to UTF-8 as base::Value only supports UTF-8 keys.
+      // Value can remain UTF-16 as there is a specific overload for it.
+      custom_data_dict.Set(base::UTF16ToUTF8(pair.first), pair.second);
+    }
+    std::optional<std::string> custom_data_json =
+        base::WriteJson(base::Value(std::move(custom_data_dict)));
+    if (custom_data_json) {
+      jcustom_data = ConvertUTF8ToJavaString(env, *custom_data_json);
+    }
   }
 
   ScopedJavaLocalRef<jstring> jeffect_allowed;
@@ -106,8 +108,7 @@ ScopedJavaLocalRef<jobject> ToJavaDropData(const DropData& drop_data) {
 
 std::optional<base::Value> ParseCustomDataFromEvent(
     const ui::DragEventAndroid& event) {
-  base::android::ScopedJavaLocalRef<jstring> j_custom_data =
-      event.GetJavaCustomData();
+  ScopedJavaLocalRef<jstring> j_custom_data = event.GetJavaCustomData();
   if (j_custom_data.is_null()) {
     return std::nullopt;
   }
@@ -127,7 +128,7 @@ std::optional<base::Value> ParseCustomDataFromEvent(
 
 std::optional<base::UnguessableToken> ParseDragIdFromEvent(
     const ui::DragEventAndroid& event) {
-  base::android::ScopedJavaLocalRef<jstring> j_drag_id = event.GetJavaDragId();
+  ScopedJavaLocalRef<jstring> j_drag_id = event.GetJavaDragId();
   if (j_drag_id.is_null()) {
     return std::nullopt;
   }
@@ -163,11 +164,9 @@ void PopulateDropDataFromEvent(
   // from leaking to the renderer, we must not populate `filenames` or any
   // future file-related fields.
   if (drag_security_info.IsImageAccessibleFromFrame()) {
-    std::vector<std::vector<std::string>> filenames;
-    if (!event.GetJavaFilenames().is_null()) {
-      base::android::Java2dStringArrayTo2dStringVector(
-          env, event.GetJavaFilenames(), &filenames);
-    }
+    std::vector<std::vector<std::string>> filenames =
+        jni_zero::FromJniType<std::vector<std::vector<std::string>>>(
+            event.GetJavaFilenames().As<JArray<JArray<jstring>>>());
     for (const auto& info : filenames) {
       CHECK_EQ(info.size(), 2u);
       drop_data->filenames.emplace_back(base::FilePath(info[0]),

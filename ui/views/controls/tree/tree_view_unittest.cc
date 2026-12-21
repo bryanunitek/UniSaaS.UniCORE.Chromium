@@ -4,6 +4,7 @@
 
 #include "ui/views/controls/tree/tree_view.h"
 
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "ui/views/controls/prefix_selector.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/tree/tree_view_controller.h"
+#include "ui/views/metadata/view_factory.h"
 #include "ui/views/test/view_metadata_test_utils.h"
 #include "ui/views/test/views_test_base.h"
 #include "ui/views/widget/unique_widget_ptr.h"
@@ -850,6 +852,24 @@ class TestController : public TreeViewController {
  private:
   int call_count_ = 0;
 };
+
+// Verifies that the properties set through Builder<TreeView> are applied.
+TEST_F(TreeViewTest, Builder) {
+  TestController controller;
+
+  std::unique_ptr<TreeView> tree_view = Builder<TreeView>()
+                                            .SetController(&controller)
+                                            .SetRootShown(false)
+                                            .SetEditable(false)
+                                            .SetModel(&model_)
+                                            .Build();
+
+  EXPECT_EQ(&model_, tree_view->model());
+  // The root is hidden, so only its three children are shown.
+  EXPECT_EQ(3u, tree_view->GetRowCount());
+  // Setting the model selects the first node, which notifies the controller.
+  EXPECT_EQ(1, controller.selection_change_count());
+}
 
 TEST_F(TreeViewTest, RemovingLastNodeNotifiesSelectionChanged) {
   TestController controller;

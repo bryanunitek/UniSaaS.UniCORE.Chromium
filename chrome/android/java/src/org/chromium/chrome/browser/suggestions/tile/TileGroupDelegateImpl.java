@@ -19,11 +19,12 @@ import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.ntp.NewTabPageUma;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.omnibox.SearchEngineService;
 import org.chromium.chrome.browser.omnibox.status.StatusProperties.StatusIconResource;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.preloading.AndroidPrerenderManager;
@@ -160,14 +161,15 @@ public class TileGroupDelegateImpl implements TileGroup.Delegate {
             recordOpenedTile(item);
         }
 
-        if (ChromeFeatureList.sMostVisitedTilesReselect.isEnabled() && tileIsReselectable(item)) {
+        if (ChromeFeatures.MostVisitedTilesReselect.isEnabled() && tileIsReselectable(item)) {
             if (mNavigationDelegate.maybeSelectTabWithUrl(url)) {
                 return;
             }
             // Failed to select existing tab with the same URL, so just navigate.
         }
 
-        mNavigationDelegate.navigateToSuggestionUrl(windowDisposition, url.getSpec(), false);
+        mNavigationDelegate.navigateToSuggestionUrl(
+                windowDisposition, url.getSpec(), false, getNavigationInitiatorForTile(item));
     }
 
     @Override
@@ -180,7 +182,14 @@ public class TileGroupDelegateImpl implements TileGroup.Delegate {
 
         recordOpenedTile(item);
 
-        mNavigationDelegate.navigateToSuggestionUrl(windowDisposition, url, true);
+        mNavigationDelegate.navigateToSuggestionUrl(
+                windowDisposition, url, true, getNavigationInitiatorForTile(item));
+    }
+
+    private static @ChromeNavigationInitiator int getNavigationInitiatorForTile(Tile item) {
+        return item.isAiMode()
+                ? ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE
+                : ChromeNavigationInitiator.NEW_TAB_PAGE;
     }
 
     @Override

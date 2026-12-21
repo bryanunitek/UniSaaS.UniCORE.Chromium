@@ -4,15 +4,24 @@
 
 #include "chrome/browser/new_tab_page/modules/file_suggestion/drive_service.h"
 
+#include <optional>
+#include <string_view>
+
 #include "base/barrier_closure.h"
 #include "base/hash/hash.h"
+#include "base/i18n/icubridge/date_time_formatter.h"
+#include "base/i18n/icubridge/icu_bridge.h"
 #include "base/i18n/language_tag.h"
+#include "base/i18n/time_formatting.h"
 #include "base/json/json_reader.h"
+#include "base/strings/strcat.h"
+#include "base/strings/stringprintf.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/new_tab_page/modules/modules_constants.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/search/ntp_features.h"
 #include "components/segmentation_platform/public/result.h"
@@ -21,11 +30,18 @@
 #include "content/public/test/browser_task_environment.h"
 #include "google_apis/gaia/google_service_auth_error.h"
 #include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_request_headers.h"
+#include "net/http/http_status_code.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
 #include "services/network/test/test_url_loader_factory.h"
+#include "ui/base/l10n/l10n_util.h"
 
 namespace {
+
+constexpr char kConsumerDriveFilesEndpointPrefix[] =
+    "https://www.googleapis.com/drive/v3/files";
 
 const char kSpreadsheetFileIconUrl[] =
     "https://drive-thirdparty.googleusercontent.com/32/type/application/"
@@ -633,4 +649,687 @@ TEST_F(DriveServiceFakeDataTest, ReturnsFakeData) {
   task_environment_.RunUntilIdle();
 
   EXPECT_FALSE(fake_documents.empty());
+}
+
+TEST_F(DriveServiceTest, WidgetPlatformRequests20FilesAndParsesMetadata) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(ntp_features::kNtpWidgetPlatform);
+
+  const base::Time now = base::Time::Now();
+  const std::string recent_time =
+      base::TimeFormatAsIso8601(now - base::Days(2));
+  const std::string last_week_time =
+      base::TimeFormatAsIso8601(now - base::Days(9));
+  const std::string earlier_time =
+      base::TimeFormatAsIso8601(now - base::Days(20));
+
+  std::vector<file_suggestion::mojom::FilePtr> actual_documents;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .Times(1)
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> documents) {
+        actual_documents = std::move(documents);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get());
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "foo", base::Time());
+
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  std::string request_body(test_url_loader_factory_.pending_requests()
+                               ->at(0)
+                               .request.request_body->elements()
+                               ->at(0)
+                               .As<network::DataElementBytes>()
+                               .AsStringPiece());
+  auto body_value = base::JSONReader::Read(
+      request_body, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  ASSERT_TRUE(body_value.has_value());
+  EXPECT_EQ(20, body_value->GetDict().FindInt("max_suggestions"));
+  std::optional<std::string_view> fields =
+      body_value->GetDict().FindStr("type_detail_fields");
+  ASSERT_TRUE(fields.has_value());
+  EXPECT_NE(std::string_view::npos, fields->find("drive_item.lastModified"));
+  EXPECT_NE(std::string_view::npos, fields->find("drive_item.lastViewedByMe"));
+  EXPECT_NE(std::string_view::npos, fields->find("drive_item.sharedWithMe"));
+  EXPECT_NE(std::string_view::npos, fields->find("drive_item.actionItem"));
+
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://appsitemsuggest-pa.googleapis.com/v1/items",
+      base::StringPrintf(
+          R"(
+            {
+              "item": [
+                {
+                  "itemId": "recent_mention",
+                  "url": "https://google.com/1",
+                  "driveItem": {
+                    "title": "Recent Mention",
+                    "mimeType": "application/vnd.google-apps.presentation",
+                    "actionItem": [
+                      {"id": "a1", "type": "MENTION"}
+                    ]
+                  },
+                  "justification": {
+                    "eventTime": "%s",
+                    "unstructuredJustificationDescription": {
+                      "textSegment": [{"text": "Lynn mentioned you"}]
+                    }
+                  }
+                },
+                {
+                  "itemId": "last_week_fallback",
+                  "url": "https://google.com/2",
+                  "driveItem": {
+                    "title": "Last Week Doc",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "lastModified": "%s",
+                    "actionItem": [
+                      {"id": "a2", "type": "SUGGESTION"}
+                    ]
+                  },
+                  "justification": {
+                    "unstructuredJustificationDescription": {
+                      "textSegment": [{"text": "You edited"}]
+                    }
+                  }
+                },
+                {
+                  "itemId": "earlier_this_month",
+                  "url": "https://google.com/3",
+                  "driveItem": {
+                    "title": "Earlier Sheet",
+                    "mimeType": "application/vnd.google-apps.spreadsheet"
+                  },
+                  "justification": {
+                    "eventTime": "%s",
+                    "unstructuredJustificationDescription": {
+                      "textSegment": [{"text": "Ana commented"}]
+                    }
+                  }
+                },
+                {
+                  "itemId": "no_timestamp",
+                  "url": "https://google.com/4",
+                  "driveItem": {
+                    "title": "No Timestamp",
+                    "mimeType": "application/vnd.google-apps.document"
+                  },
+                  "justification": {
+                    "unstructuredJustificationDescription": {
+                      "textSegment": [{"text": "You opened"}]
+                    }
+                  }
+                }
+              ]
+            }
+          )",
+          recent_time.c_str(), last_week_time.c_str(), earlier_time.c_str()),
+      net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  ASSERT_EQ(4u, actual_documents.size());
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_documents[0]->time_bucket);
+  EXPECT_TRUE(actual_documents[0]->has_mention);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kLastWeek,
+            actual_documents[1]->time_bucket);
+  EXPECT_FALSE(actual_documents[1]->has_mention);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kEarlierThisMonth,
+            actual_documents[2]->time_bucket);
+  EXPECT_FALSE(actual_documents[2]->has_mention);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_documents[3]->time_bucket);
+  EXPECT_FALSE(actual_documents[3]->has_mention);
+}
+
+TEST_F(DriveServiceTest, WidgetPlatformCapsResultsAt20Files) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(ntp_features::kNtpWidgetPlatform);
+
+  std::vector<file_suggestion::mojom::FilePtr> actual_documents;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .Times(1)
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> documents) {
+        actual_documents = std::move(documents);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get());
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "foo", base::Time());
+
+  std::string items_json;
+  for (int i = 0; i < 25; ++i) {
+    if (i > 0) {
+      items_json += ",";
+    }
+    items_json += base::StringPrintf(
+        R"({
+          "itemId": "id_%d",
+          "url": "https://google.com/%d",
+          "driveItem": {
+            "title": "File %d",
+            "mimeType": "application/vnd.google-apps.document"
+          },
+          "justification": {
+            "unstructuredJustificationDescription": {
+              "textSegment": [{"text": "You opened"}]
+            }
+          }
+        })",
+        i, i, i);
+  }
+
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://appsitemsuggest-pa.googleapis.com/v1/items",
+      base::StrCat({"{\"item\": [", items_json, "]}"}), net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  EXPECT_EQ(20u, actual_documents.size());
+}
+
+TEST_F(DriveServiceTest, ConsumerDrivePassesDataAndRecencySubtitlesOnSuccess) {
+  const base::Time now = base::Time::Now();
+  const base::Time midnight_today = now.LocalMidnight();
+  const base::Time yesterday =
+      midnight_today.LocalMidnightWithOffset(-1) + base::Hours(12);
+  const base::Time three_days_ago =
+      midnight_today.LocalMidnightWithOffset(-3) + base::Hours(12);
+  const base::Time ten_days_ago =
+      midnight_today.LocalMidnightWithOffset(-10) + base::Hours(12);
+  const base::Time last_year = now - base::Days(400);
+  const auto& date_formatter =
+      base::i18n::IcuBridge::GetInstance().date_time_formatter();
+  auto format_expected_date = [&](base::Time t) {
+    base::Time::Exploded t_exploded;
+    base::Time::Exploded now_exploded;
+    t.LocalExplode(&t_exploded);
+    now.LocalExplode(&now_exploded);
+    return t_exploded.year == now_exploded.year
+               ? date_formatter.Format(
+                     t, base::i18n::datetime_options::MD::Medium())
+               : date_formatter.Format(
+                     t, base::i18n::datetime_options::YMD::Medium());
+  };
+
+  std::vector<file_suggestion::mojom::FilePtr> actual_files;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        actual_files = std::move(files);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "test_token", base::Time());
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+  EXPECT_EQ(net::HttpRequestHeaders::kGetMethod, request.method);
+  EXPECT_EQ(network::mojom::CredentialsMode::kOmit, request.credentials_mode);
+  EXPECT_EQ("Bearer test_token",
+            request.headers.GetHeader(net::HttpRequestHeaders::kAuthorization));
+  EXPECT_TRUE(
+      request.url.spec().starts_with(kConsumerDriveFilesEndpointPrefix));
+  EXPECT_EQ(std::string::npos, request.url.spec().find("sharedWithMeTime"));
+
+  std::string response = base::StringPrintf(
+      R"({
+        "files": [
+          {
+            "id": "1",
+            "name": "Today Opened Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/1",
+            "viewedByMeTime": "%s",
+            "modifiedTime": "%s"
+          },
+          {
+            "id": "2",
+            "name": "Yesterday Edited Sheet",
+            "mimeType": "application/vnd.google-apps.spreadsheet",
+            "webViewLink": "https://docs.google.com/spreadsheets/d/2",
+            "viewedByMeTime": "%s",
+            "modifiedTime": "%s"
+          },
+          {
+            "id": "3",
+            "name": "Past Week Opened Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/3",
+            "viewedByMeTime": "%s"
+          },
+          {
+            "id": "4",
+            "name": "Last Week Edited Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/4",
+            "modifiedTime": "%s",
+            "sharedWithMeTime": "%s"
+          },
+          {
+            "id": "5",
+            "name": "Previous Year Opened Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/5",
+            "viewedByMeTime": "%s"
+          },
+          {
+            "id": "6",
+            "name": "No Timestamp Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/6"
+          }
+        ]
+      })",
+      base::TimeFormatAsIso8601(now).c_str(),
+      base::TimeFormatAsIso8601(yesterday).c_str(),
+      base::TimeFormatAsIso8601(three_days_ago).c_str(),
+      base::TimeFormatAsIso8601(yesterday).c_str(),
+      base::TimeFormatAsIso8601(three_days_ago).c_str(),
+      base::TimeFormatAsIso8601(ten_days_ago).c_str(),
+      base::TimeFormatAsIso8601(now).c_str(),
+      base::TimeFormatAsIso8601(last_year).c_str());
+
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      kConsumerDriveFilesEndpointPrefix, response, net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  ASSERT_EQ(6u, actual_files.size());
+
+  // Viewed more recently than edited -> "Opened today".
+  EXPECT_EQ("1", actual_files[0]->id);
+  EXPECT_EQ("Today Opened Doc", actual_files[0]->title);
+  EXPECT_EQ(kDocFileIconUrl, actual_files[0]->icon_url.spec());
+  EXPECT_EQ("https://docs.google.com/document/d/1",
+            actual_files[0]->item_url.spec());
+  EXPECT_EQ(
+      l10n_util::GetStringUTF8(IDS_NTP_MODULES_CONSUMER_DRIVE_OPENED_TODAY),
+      actual_files[0]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_files[0]->time_bucket);
+  EXPECT_FALSE(actual_files[0]->has_mention);
+
+  // Edited more recently than viewed -> "Edited yesterday".
+  EXPECT_EQ("2", actual_files[1]->id);
+  EXPECT_EQ(kSpreadsheetFileIconUrl, actual_files[1]->icon_url.spec());
+  EXPECT_EQ(
+      l10n_util::GetStringUTF8(IDS_NTP_MODULES_CONSUMER_DRIVE_EDITED_YESTERDAY),
+      actual_files[1]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_files[1]->time_bucket);
+
+  // Opened earlier in the current year -> "Opened <Month Day>" (no year).
+  EXPECT_EQ("3", actual_files[2]->id);
+  EXPECT_EQ(
+      l10n_util::GetStringFUTF8(IDS_NTP_MODULES_CONSUMER_DRIVE_OPENED_DATE,
+                                format_expected_date(three_days_ago)),
+      actual_files[2]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_files[2]->time_bucket);
+
+  // Edited earlier -> "Edited <date>".
+  EXPECT_EQ("4", actual_files[3]->id);
+  EXPECT_EQ(
+      l10n_util::GetStringFUTF8(IDS_NTP_MODULES_CONSUMER_DRIVE_EDITED_DATE,
+                                format_expected_date(ten_days_ago)),
+      actual_files[3]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kLastWeek,
+            actual_files[3]->time_bucket);
+
+  // Previous year -> includes year.
+  EXPECT_EQ("5", actual_files[4]->id);
+  EXPECT_EQ(l10n_util::GetStringFUTF8(
+                IDS_NTP_MODULES_CONSUMER_DRIVE_OPENED_DATE,
+                date_formatter.Format(
+                    last_year, base::i18n::datetime_options::YMD::Medium())),
+            actual_files[4]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kEarlierThisMonth,
+            actual_files[4]->time_bucket);
+
+  EXPECT_EQ("6", actual_files[5]->id);
+  EXPECT_EQ(
+      l10n_util::GetStringUTF8(IDS_NTP_MODULES_CONSUMER_DRIVE_RECENTLY_USED),
+      actual_files[5]->justification_text);
+  EXPECT_EQ(file_suggestion::mojom::TimeBucket::kRecent,
+            actual_files[5]->time_bucket);
+
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.Modules.DataRequest",
+                   base::PersistentHash(ntp_modules::kDriveModuleId)));
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kSuccess));
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.FileCount", 6));
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveSkipsMalformedItemsAndNonHttpUrls) {
+  std::vector<file_suggestion::mojom::FilePtr> actual_files;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        actual_files = std::move(files);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "test_token", base::Time());
+
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      kConsumerDriveFilesEndpointPrefix,
+      R"json({
+        "files": [
+          {
+            "id": "valid",
+            "name": "Valid Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/valid"
+          },
+          {
+            "id": "bad_scheme",
+            "name": "Bad Scheme",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "javascript:alert(1)"
+          },
+          {
+            "id": "missing_fields"
+          }
+        ]
+      })json",
+      net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  ASSERT_EQ(1u, actual_files.size());
+  EXPECT_EQ("valid", actual_files[0]->id);
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kContentError));
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.FileCount", 1));
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveReturnsEmptyOnAuthError) {
+  std::vector<file_suggestion::mojom::FilePtr> actual_files;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        actual_files = std::move(files);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithError(
+      GoogleServiceAuthError::FromConnectionError(net::ERR_FAILED));
+  task_environment_.RunUntilQuit();
+
+  EXPECT_TRUE(actual_files.empty());
+  EXPECT_EQ(0, test_url_loader_factory_.NumPending());
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveReturnsEmptyOnNetworkError) {
+  std::vector<file_suggestion::mojom::FilePtr> actual_files;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        actual_files = std::move(files);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "test_token", base::Time());
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      kConsumerDriveFilesEndpointPrefix, "", net::HTTP_INTERNAL_SERVER_ERROR,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  EXPECT_TRUE(actual_files.empty());
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kNetworkError));
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveReturnsEmptyOnInvalidJson) {
+  std::vector<file_suggestion::mojom::FilePtr> actual_files;
+  auto quit_closure = task_environment_.QuitClosure();
+  base::MockCallback<DriveService::GetFilesCallback> callback;
+  EXPECT_CALL(callback, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        actual_files = std::move(files);
+        quit_closure.Run();
+      });
+
+  service_->GetDriveFiles(callback.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "test_token", base::Time());
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      kConsumerDriveFilesEndpointPrefix, "not valid json", net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  EXPECT_TRUE(actual_files.empty());
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kJsonParseError));
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveCoalescesConcurrentRequests) {
+  std::vector<file_suggestion::mojom::FilePtr> files1;
+  std::vector<file_suggestion::mojom::FilePtr> files2;
+  base::RepeatingClosure barrier =
+      base::BarrierClosure(2, task_environment_.QuitClosure());
+  base::MockCallback<DriveService::GetFilesCallback> callback1;
+  base::MockCallback<DriveService::GetFilesCallback> callback2;
+
+  EXPECT_CALL(callback1, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        files1 = std::move(files);
+        barrier.Run();
+      });
+  EXPECT_CALL(callback2, Run(testing::_))
+      .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> files) {
+        files2 = std::move(files);
+        barrier.Run();
+      });
+
+  service_->GetDriveFiles(callback1.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+  service_->GetDriveFiles(callback2.Get(),
+                          DriveService::Backend::kConsumerDriveApi);
+
+  identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "test_token", base::Time());
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  test_url_loader_factory_.SimulateResponseForPendingRequest(
+      kConsumerDriveFilesEndpointPrefix,
+      R"({
+        "files": [
+          {
+            "id": "1",
+            "name": "Shared Doc",
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://docs.google.com/document/d/1"
+          }
+        ]
+      })",
+      net::HTTP_OK,
+      network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+  task_environment_.RunUntilQuit();
+
+  ASSERT_EQ(1u, files1.size());
+  ASSERT_EQ(1u, files2.size());
+  EXPECT_EQ("1", files1[0]->id);
+  EXPECT_EQ("1", files2[0]->id);
+}
+
+TEST_F(DriveServiceTest,
+       ConsumerDriveUsesCacheWithinMaxAgeAndRefetchesAfterExpiry) {
+  constexpr char kResponse[] = R"({
+    "files": [
+      {
+        "id": "cached",
+        "name": "Cached Doc",
+        "mimeType": "application/vnd.google-apps.document",
+        "webViewLink": "https://docs.google.com/document/d/cached"
+      }
+    ]
+  })";
+
+  // First fetch populates cache.
+  {
+    std::vector<file_suggestion::mojom::FilePtr> files;
+    auto quit_closure = task_environment_.QuitClosure();
+    base::MockCallback<DriveService::GetFilesCallback> callback;
+    EXPECT_CALL(callback, Run(testing::_))
+        .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> result) {
+          files = std::move(result);
+          quit_closure.Run();
+        });
+    service_->GetDriveFiles(callback.Get(),
+                            DriveService::Backend::kConsumerDriveApi);
+    identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+        "test_token", base::Time());
+    ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+    test_url_loader_factory_.SimulateResponseForPendingRequest(
+        kConsumerDriveFilesEndpointPrefix, kResponse, net::HTTP_OK,
+        network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+    task_environment_.RunUntilQuit();
+    ASSERT_EQ(1u, files.size());
+    EXPECT_EQ("cached", files[0]->id);
+  }
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kSuccess));
+
+  // Second fetch within 5 minutes serves from cache without a network request.
+  task_environment_.FastForwardBy(base::Minutes(2));
+  {
+    std::vector<file_suggestion::mojom::FilePtr> files;
+    auto quit_closure = task_environment_.QuitClosure();
+    base::MockCallback<DriveService::GetFilesCallback> callback;
+    EXPECT_CALL(callback, Run(testing::_))
+        .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> result) {
+          files = std::move(result);
+          quit_closure.Run();
+        });
+    service_->GetDriveFiles(callback.Get(),
+                            DriveService::Backend::kConsumerDriveApi);
+    identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+        "test_token", base::Time());
+    EXPECT_EQ(0, test_url_loader_factory_.NumPending());
+    task_environment_.RunUntilQuit();
+    ASSERT_EQ(1u, files.size());
+    EXPECT_EQ("cached", files[0]->id);
+  }
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kSuccess));
+
+  // After cache expiry, a fresh network request is issued.
+  task_environment_.FastForwardBy(base::Minutes(4));
+  {
+    std::vector<file_suggestion::mojom::FilePtr> files;
+    auto quit_closure = task_environment_.QuitClosure();
+    base::MockCallback<DriveService::GetFilesCallback> callback;
+    EXPECT_CALL(callback, Run(testing::_))
+        .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> result) {
+          files = std::move(result);
+          quit_closure.Run();
+        });
+    service_->GetDriveFiles(callback.Get(),
+                            DriveService::Backend::kConsumerDriveApi);
+    identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+        "test_token", base::Time());
+    ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+    test_url_loader_factory_.SimulateResponseForPendingRequest(
+        kConsumerDriveFilesEndpointPrefix, kResponse, net::HTTP_OK,
+        network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+    task_environment_.RunUntilQuit();
+    ASSERT_EQ(1u, files.size());
+  }
+
+  EXPECT_EQ(2, histogram_tester_.GetBucketCount(
+                   "NewTabPage.Modules.DataRequest",
+                   base::PersistentHash(ntp_modules::kDriveModuleId)));
+  EXPECT_EQ(2, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kSuccess));
+}
+
+TEST_F(DriveServiceTest, ConsumerDriveDoesNotCacheInvalidResponses) {
+  constexpr char kValidResponse[] = R"({
+    "files": [
+      {
+        "id": "recovered",
+        "name": "Recovered Doc",
+        "mimeType": "application/vnd.google-apps.document",
+        "webViewLink": "https://docs.google.com/document/d/recovered"
+      }
+    ]
+  })";
+
+  auto fetch_once = [&](const std::string& response_body) {
+    std::vector<file_suggestion::mojom::FilePtr> files;
+    auto quit_closure = task_environment_.QuitClosure();
+    base::MockCallback<DriveService::GetFilesCallback> callback;
+    EXPECT_CALL(callback, Run(testing::_))
+        .WillOnce([&](std::vector<file_suggestion::mojom::FilePtr> result) {
+          files = std::move(result);
+          quit_closure.Run();
+        });
+    service_->GetDriveFiles(callback.Get(),
+                            DriveService::Backend::kConsumerDriveApi);
+    identity_test_env.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+        "test_token", base::Time());
+    EXPECT_EQ(1, test_url_loader_factory_.NumPending());
+    test_url_loader_factory_.SimulateResponseForPendingRequest(
+        kConsumerDriveFilesEndpointPrefix, response_body, net::HTTP_OK,
+        network::TestURLLoaderFactory::ResponseMatchFlags::kUrlMatchPrefix);
+    task_environment_.RunUntilQuit();
+    return files;
+  };
+
+  // Malformed JSON should not be cached.
+  EXPECT_TRUE(fetch_once("not valid json").empty());
+  // Valid JSON missing "files" should not be cached either.
+  task_environment_.FastForwardBy(base::Minutes(1));
+  EXPECT_TRUE(fetch_once("{}").empty());
+  // Subsequent request within the 5-minute TTL still hits the network and
+  // recovers.
+  task_environment_.FastForwardBy(base::Minutes(1));
+  std::vector<file_suggestion::mojom::FilePtr> files =
+      fetch_once(kValidResponse);
+  ASSERT_EQ(1u, files.size());
+  EXPECT_EQ("recovered", files[0]->id);
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kJsonParseError));
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kContentError));
+  EXPECT_EQ(1, histogram_tester_.GetBucketCount(
+                   "NewTabPage.ConsumerDrive.RequestResult",
+                   ItemSuggestRequestResult::kSuccess));
 }

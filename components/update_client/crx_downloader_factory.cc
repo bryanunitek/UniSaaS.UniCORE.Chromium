@@ -34,27 +34,31 @@ class CrxDownloaderFactoryChromium : public CrxDownloaderFactory {
   explicit CrxDownloaderFactoryChromium(
       scoped_refptr<NetworkFetcherFactory> network_fetcher_factory,
       std::optional<base::FilePath> download_cache_root)
-      : network_fetcher_factory_(std::move(network_fetcher_factory)) {
+      : network_fetcher_factory_(std::move(network_fetcher_factory)),
+        download_cache_root_(std::move(download_cache_root)) {
 #if BUILDFLAG(IS_MAC)
-    if (download_cache_root) {
+    if (download_cache_root_) {
       background_sequence_ = base::ThreadPool::CreateSequencedTaskRunner(
           kTaskTraitsBackgroundDownloader);
       background_downloader_shared_session_ =
           MakeBackgroundDownloaderSharedSession(background_sequence_,
-                                                *download_cache_root);
+                                                *download_cache_root_);
     }
 #endif
   }
 
   // Overrides for CrxDownloaderFactory.
   scoped_refptr<CrxDownloader> MakeCrxDownloader(
+      const std::string& app_id,
       const std::string& prod_id,
-      bool background_download_enabled) const override;
+      bool background_download_enabled,
+      bool allow_updates_on_metered_connection) const override;
 
  private:
   ~CrxDownloaderFactoryChromium() override = default;
 
   scoped_refptr<NetworkFetcherFactory> network_fetcher_factory_;
+  std::optional<base::FilePath> download_cache_root_;
 #if BUILDFLAG(IS_MAC)
   scoped_refptr<base::SequencedTaskRunner> background_sequence_;
   scoped_refptr<BackgroundDownloaderSharedSession>
@@ -63,11 +67,14 @@ class CrxDownloaderFactoryChromium : public CrxDownloaderFactory {
 };
 
 scoped_refptr<CrxDownloader> CrxDownloaderFactoryChromium::MakeCrxDownloader(
+    const std::string& app_id,
     const std::string& prod_id,
-    bool background_download_enabled) const {
+    bool background_download_enabled,
+    [[maybe_unused]] bool allow_updates_on_metered_connection) const {
   scoped_refptr<CrxDownloader> url_fetcher_downloader =
       base::MakeRefCounted<UrlFetcherDownloader>(
-          nullptr, network_fetcher_factory_, prod_id);
+          nullptr, network_fetcher_factory_, app_id, prod_id,
+          download_cache_root_);
   if (background_download_enabled) {
 #if BUILDFLAG(IS_MAC)
     return base::MakeRefCounted<BackgroundDownloader>(
@@ -75,14 +82,15 @@ scoped_refptr<CrxDownloader> CrxDownloaderFactoryChromium::MakeCrxDownloader(
         background_sequence_);
 #elif BUILDFLAG(IS_WIN)
     scoped_refptr<CrxDownloader> bits_downloader =
-        base::MakeRefCounted<BackgroundDownloader>(url_fetcher_downloader,
-                                                   prod_id);
+        base::MakeRefCounted<BackgroundDownloader>(
+            url_fetcher_downloader, prod_id,
+            allow_updates_on_metered_connection);
     if (base::FeatureList::IsEnabled(kDeliveryOptimizationDownloader)) {
       // Delivery Optimization -> BITS -> URL fetcher. If DO is unavailable
       // on the host, the DO downloader fails fast and the download falls
       // through to BITS.
       return base::MakeRefCounted<DeliveryOptimizationDownloader>(
-          bits_downloader, prod_id);
+          bits_downloader, prod_id, allow_updates_on_metered_connection);
     }
     return bits_downloader;
 #endif

@@ -19,6 +19,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_metrics.h"
+#include "chrome/browser/signin/account_switching_manager.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "components/profile_metrics/counts.h"
 #include "components/signin/public/base/consent_level.h"
@@ -125,7 +126,95 @@ void MaybeRecordTagEnumeration(std::string_view histogram, Profile* profile) {
   }
 }
 
+// 1..20 impressions + overflow bucket at 21+.
+constexpr int kPromoShownCountExclusiveMax = 21;
+
+// 1..20 switch-backs + overflow bucket at 21+.
+constexpr int kSwitchBackCountExclusiveMax = 21;
+
+// LINT.IfChange(AccountSwitchingPromoAction)
+std::string_view GetPromoActionName(AccountSwitchingPromoResult result) {
+  switch (result) {
+    case AccountSwitchingPromoResult::kAccepted:
+      return "Accepted";
+    case AccountSwitchingPromoResult::kDeclined:
+      return "Declined";
+    case AccountSwitchingPromoResult::kDismissed:
+      return "Dismissed";
+    case AccountSwitchingPromoResult::kIgnored:
+    case AccountSwitchingPromoResult::kNotDisplayedOther:
+    case AccountSwitchingPromoResult::kNotDisplayedNoAvatarButton:
+    case AccountSwitchingPromoResult::kNotDisplayedNoBrowserWindow:
+    case AccountSwitchingPromoResult::kNotDisplayedCompetingUi:
+    case AccountSwitchingPromoResult::kNotDisplayedPreviewDataFetchFailed:
+    case AccountSwitchingPromoResult::kNotDisplayedPreviewDataFetchTimeout:
+    case AccountSwitchingPromoResult::kNotDisplayedEligibilityChanged:
+    case AccountSwitchingPromoResult::kNotDisplayedShutdown:
+      NOTREACHED();
+  }
+}
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/histograms.xml:AccountSwitchingPromoAction)
+
 }  // namespace
+
+void RecordAccountSwitchingPromoShouldShowResult(
+    AccountSwitchingPromoShouldShowResult result) {
+  base::UmaHistogramEnumeration("Signin.AccountSwitchingPromo.ShouldShowResult",
+                                result);
+}
+
+void RecordAccountSwitchingPromoResult(AccountSwitchingPromoResult result) {
+  base::UmaHistogramEnumeration("Signin.AccountSwitchingPromo.Result", result);
+}
+
+void RecordAccountSwitchingPromoBubbleDismissReason(
+    AccountSwitchingPromoBubbleDismissReason reason) {
+  base::UmaHistogramEnumeration(
+      "Signin.AccountSwitchingPromo.BubbleDismissReason", reason);
+}
+
+void RecordAccountSwitchingPromoShownCount(int shown_count) {
+  base::UmaHistogramExactLinear("Signin.AccountSwitchingPromo.ShownCount",
+                                shown_count, kPromoShownCountExclusiveMax);
+}
+
+void RecordAccountSwitchingPromoActionAtShownCount(
+    AccountSwitchingPromoResult result,
+    int shown_count) {
+  base::UmaHistogramExactLinear(
+      base::StrCat({"Signin.AccountSwitchingPromo.", GetPromoActionName(result),
+                    "AtShownCount"}),
+      shown_count, kPromoShownCountExclusiveMax);
+}
+
+void RecordAccountSwitchingPromoSwitchSucceeded(bool success) {
+  base::UmaHistogramBoolean("Signin.AccountSwitchingPromo.SwitchSucceeded",
+                            success);
+}
+
+void RecordAccountSwitchingConfirmationBubbleEvent(
+    AccountSwitchingConfirmationBubbleEvent event) {
+  base::UmaHistogramEnumeration(
+      "Signin.AccountSwitchingPromo.ConfirmationBubble.Event", event);
+}
+
+void RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+    AccountSwitchingSwitchBackConfirmationDialogEvent event) {
+  base::UmaHistogramEnumeration(
+      "Signin.AccountSwitching.SwitchBack.ConfirmationDialog.Event", event);
+}
+
+void RecordAccountSwitchingSwitchBackEvent(
+    AccountSwitchingSwitchBackEvent event) {
+  base::UmaHistogramEnumeration("Signin.AccountSwitching.SwitchBack.Event",
+                                event);
+}
+
+void RecordAccountSwitchingSwitchBackCount(int switch_back_count) {
+  base::UmaHistogramExactLinear("Signin.AccountSwitching.SwitchBack.Count",
+                                switch_back_count,
+                                kSwitchBackCountExclusiveMax);
+}
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 void MaybeRecordAccountSwitchingActiveProfiles(

@@ -106,11 +106,9 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
 #include "chrome/grit/contextual_tasks_extension_resources.h"
 #include "chrome/grit/contextual_tasks_extension_resources_map.h"
-#if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
-#endif
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -818,6 +816,9 @@ base::DictValue ContextualTasksUIBase::GetContextualTasksLoadTimeData(
 #endif
   dict.Set("contextualTasksUnboundedMenuEnabled",
            contextual_tasks::IsContextualTasksUnboundedMenuEnabled());
+  dict.Set("debugUiBordersEnabled",
+           contextual_tasks::ContextualTasksUiService::
+               IsDebugUiBordersEnabledForProfile(profile));
   dict.Merge(GetDogfoodFeedbackLoadTimeData());
 
   const bool use_google_com_sign_out_label = base::FeatureList::IsEnabled(
@@ -1028,7 +1029,7 @@ void ContextualTasksUIBase::MoveTaskUiToNewTab() {
 }
 
 void ContextualTasksUIBase::ShowThreadHistory() {
-#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   lens::ClientToSearchMessage message;
   message.mutable_open_threads_view();
 
@@ -1418,12 +1419,17 @@ void ContextualTasksUIBase::NotifyPermissionDashboardStateChanged(
 void ContextualTasksUIBase::SetIsAiPage(bool is_ai_page) {
   is_ai_page_ = is_ai_page;
   NotifyAiPageStatusChanged(is_ai_page);
-  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
-    if (ContextualTasksPanelController* panel_controller =
-            GetPanelController()) {
-      panel_controller->NotifyExpandToFullTabStateChanged();
-    }
+  ContextualTasksPanelController* panel_controller = GetPanelController();
+  if (!panel_controller) {
+    return;
   }
+  if (contextual_tasks::IsContextualTasksSidePanelRearchitectureEnabled()) {
+    panel_controller->NotifyExpandToFullTabStateChanged();
+  }
+  // This runs on every committed navigation of the results page, in both the
+  // inner-frame and rearchitected panel layouts, so it doubles as the
+  // results-page-changed signal.
+  panel_controller->NotifyResultsPageChanged();
 }
 
 bool ContextualTasksUIBase::CanExpandToFullTab() const {
@@ -1433,12 +1439,10 @@ bool ContextualTasksUIBase::CanExpandToFullTab() const {
 }
 
 void ContextualTasksUIBase::UpdateExpandButtonEnabled(bool enabled) {
-#if !BUILDFLAG(IS_ANDROID)
   if (contextual_tasks_toolbar::mojom::Page* toolbar_page =
           GetToolbarPageRemote()) {
     toolbar_page->SetExpandButtonEnabled(enabled);
   }
-#endif
 }
 
 const std::optional<std::string>& ContextualTasksUIBase::GetThreadTitle() {

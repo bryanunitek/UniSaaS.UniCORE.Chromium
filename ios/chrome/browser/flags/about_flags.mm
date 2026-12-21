@@ -71,7 +71,6 @@
 #import "components/segmentation_platform/embedder/home_modules/constants.h"
 #import "components/segmentation_platform/public/features.h"
 #import "components/send_tab_to_self/features.h"
-#import "components/shared_highlighting/core/common/shared_highlighting_features.h"
 #import "components/sharing_message/features.h"
 #import "components/signin/core/browser/account_reconcilor.h"
 #import "components/signin/ios/browser/features.h"
@@ -118,11 +117,10 @@
 #import "ios/chrome/browser/intelligence/page_classification/features.h"
 #import "ios/chrome/browser/lens/ui_bundled/features.h"
 #import "ios/chrome/browser/live_activity/public/features.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/omnibox/public/omnibox_ui_features.h"
 #import "ios/chrome/browser/policy/model/policy_util.h"
 #import "ios/chrome/browser/policy/model/reporting/features.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/settings/password/public/password_manager_ui_features.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
@@ -242,27 +240,6 @@ constexpr FeatureEntry::FeatureVariation
         {"Variant 2 (Securely only)", kAutofillAiWalletPassBranding2026Variant2,
          nullptr},
 };
-
-constexpr FeatureEntry::FeatureParam
-    kDisableKeyboardAccessoryOnlySymbolsParam[] = {
-        {kDisableKeyboardAccessoryParam, kDisableKeyboardAccessoryOnlySymbols}};
-
-constexpr FeatureEntry::FeatureParam
-    kDisableKeyboardAccessoryOnlyFeaturesParam[] = {
-        {kDisableKeyboardAccessoryParam,
-         kDisableKeyboardAccessoryOnlyFeatures}};
-
-constexpr FeatureEntry::FeatureParam
-    kDisableKeyboardAccessoryCompletelyParam[] = {
-        {kDisableKeyboardAccessoryParam, kDisableKeyboardAccessoryCompletely}};
-
-constexpr FeatureEntry::FeatureVariation kDisableKeyboardAccessoryVariations[] =
-    {{"A) only show symbols", kDisableKeyboardAccessoryOnlySymbolsParam,
-      nullptr},
-     {"B) only show lens and voice search",
-      kDisableKeyboardAccessoryOnlyFeaturesParam, nullptr},
-     {"C) disable completely", kDisableKeyboardAccessoryCompletelyParam,
-      nullptr}};
 
 constexpr FeatureEntry::FeatureParam
     kEnableFuseboxKeyboardAccessoryOnlySymbolsParam[] = {
@@ -524,10 +501,13 @@ constexpr FeatureEntry::FeatureParam kDefaultBrowserPromoDestinationParam[] = {
     {kDefaultBrowserPromoOverflowMenuTypeParam, "0"}};
 constexpr FeatureEntry::FeatureParam kDefaultBrowserPromoShortcutsParam[] = {
     {kDefaultBrowserPromoOverflowMenuTypeParam, "1"}};
+constexpr FeatureEntry::FeatureParam kDefaultBrowserPromoBothParam[] = {
+    {kDefaultBrowserPromoOverflowMenuTypeParam, "2"}};
 constexpr FeatureEntry::FeatureVariation
     kDefaultBrowserPromoOverflowMenuVariations[] = {
         {"Destination", kDefaultBrowserPromoDestinationParam, nullptr},
         {"Shortcuts", kDefaultBrowserPromoShortcutsParam, nullptr},
+        {"Both", kDefaultBrowserPromoBothParam, nullptr},
 };
 
 constexpr FeatureEntry::FeatureParam
@@ -686,33 +666,6 @@ constexpr flags_ui::FeatureEntry::FeatureVariation
          nullptr},
         {"Long period", kAutofillThrottleFilteredDocFormScanLongPeriodParam,
          nullptr}};
-
-constexpr FeatureEntry::FeatureParam kSlowFullscreenTransitionSpeed[] = {
-    {kFullscreenTransitionSpeedParam, "0"}};
-constexpr FeatureEntry::FeatureParam kDefaultFullscreenTransitionSpeed[] = {
-    {kFullscreenTransitionSpeedParam, "1"}};
-constexpr FeatureEntry::FeatureParam kFastFullscreenTransitionSpeed[] = {
-    {kFullscreenTransitionSpeedParam, "2"}};
-
-constexpr FeatureEntry::FeatureVariation kFullscreenTransitionVariations[] = {
-    {"Slow speed", kSlowFullscreenTransitionSpeed, nullptr},
-    {"Default speed", kDefaultFullscreenTransitionSpeed, nullptr},
-    {"Fast speed", kFastFullscreenTransitionSpeed, nullptr}};
-
-constexpr FeatureEntry::FeatureParam kFullscreenScrollThreshold1[] = {
-    {web::features::kFullscreenScrollThresholdAmount, "1"}};
-constexpr FeatureEntry::FeatureParam kFullscreenScrollThreshold5[] = {
-    {web::features::kFullscreenScrollThresholdAmount, "5"}};
-constexpr FeatureEntry::FeatureParam kFullscreenScrollThreshold10[] = {
-    {web::features::kFullscreenScrollThresholdAmount, "10"}};
-constexpr FeatureEntry::FeatureParam kFullscreenScrollThreshold20[] = {
-    {web::features::kFullscreenScrollThresholdAmount, "20"}};
-constexpr FeatureEntry::FeatureVariation
-    kFullscreenScrollThresholdVariations[] = {
-        {"1px", kFullscreenScrollThreshold1, nullptr},
-        {"5px", kFullscreenScrollThreshold5, nullptr},
-        {"10px", kFullscreenScrollThreshold10, nullptr},
-        {"20px", kFullscreenScrollThreshold20, nullptr}};
 
 constexpr FeatureEntry::FeatureParam kAnimatedDBPInFREWithActionButtons[] = {
     {first_run::kAnimatedDefaultBrowserPromoInFREExperimentType, "0"}};
@@ -899,6 +852,28 @@ constexpr FeatureEntry::FeatureVariation
         {"Force Guided Onboarding", kGeminiExperimentalGuidedOnboardingForce,
          nullptr}};
 
+constexpr FeatureEntry::FeatureParam
+    kIOSGeminiBottomSheetMigrationFocusInputPlateAlways[] = {
+        {kIOSGeminiBottomSheetMigrationInitialInputPlateFocusParam,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusAlways}};
+constexpr FeatureEntry::FeatureParam
+    kIOSGeminiBottomSheetMigrationFocusInputPlateWithConversation[] = {
+        {kIOSGeminiBottomSheetMigrationInitialInputPlateFocusParam,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusWithConversation}};
+constexpr FeatureEntry::FeatureParam
+    kIOSGeminiBottomSheetMigrationFocusInputPlateZeroStateOnly[] = {
+        {kIOSGeminiBottomSheetMigrationInitialInputPlateFocusParam,
+         kIOSGeminiBottomSheetMigrationInitialInputPlateFocusZeroStateOnly}};
+constexpr FeatureEntry::FeatureVariation
+    kIOSGeminiBottomSheetMigrationVariations[] = {
+        {"Focus input plate always",
+         kIOSGeminiBottomSheetMigrationFocusInputPlateAlways, nullptr},
+        {"Focus input plate with conversation ID",
+         kIOSGeminiBottomSheetMigrationFocusInputPlateWithConversation,
+         nullptr},
+        {"Focus input plate in zero state only",
+         kIOSGeminiBottomSheetMigrationFocusInputPlateZeroStateOnly, nullptr}};
+
 constexpr FeatureEntry::FeatureParam kPageActionMenuDirectEntryPoint[] = {
     {kPageActionMenuDirectEntryPointParam, "true"},
 };
@@ -1074,33 +1049,6 @@ constexpr FeatureEntry::FeatureVariation kPersistTabContextVariations[] = {
      kPersistTabContextSqlite_WasHiddenPageLoad_FullContext, nullptr},
     {"SQLite, On Tab Hide, Inner Text",
      kPersistTabContextSqlite_WasHidden_InnerTextOnly, nullptr}};
-
-constexpr FeatureEntry::FeatureParam kIOSExpandedSetupListSafariImport[] = {
-    {kIOSExpandedSetupListVariationParam,
-     kIOSExpandedSetupListVariationParamSafariImport}};
-
-constexpr FeatureEntry::FeatureParam
-    kIOSExpandedSetupListBackgroundCustomization[] = {
-        {kIOSExpandedSetupListVariationParam,
-         kIOSExpandedSetupListVariationParamBackgroundCustomization}};
-
-constexpr FeatureEntry::FeatureParam
-    IOSExpandedSetupListVariationParamAllExceptCPE[] = {
-        {kIOSExpandedSetupListVariationParam,
-         kIOSExpandedSetupListVariationParamAllExceptCPE}};
-
-constexpr FeatureEntry::FeatureParam kIOSExpandedSetupListAll[] = {
-    {kIOSExpandedSetupListVariationParam,
-     kIOSExpandedSetupListVariationParamAll}};
-
-constexpr FeatureEntry::FeatureVariation kIOSExpandedSetupListVariations[] = {
-    {"Safari Data Import", kIOSExpandedSetupListSafariImport, nullptr},
-    {"Home Background Customization",
-     kIOSExpandedSetupListBackgroundCustomization, nullptr},
-    {"Safari Data Import & Home Background Customization (without CPE)",
-     IOSExpandedSetupListVariationParamAllExceptCPE, nullptr},
-    {"Safari Data Import, Home Background Customization, CPE",
-     kIOSExpandedSetupListAll, nullptr}};
 
 constexpr FeatureEntry::FeatureParam kAfterEditForExplainGeminiEditMenu[] = {
     {kExplainGeminiEditMenuParams, "1"}};
@@ -1566,6 +1514,21 @@ constexpr FeatureEntry::FeatureVariation
         {"(Skip Cooldown)",
          kEnableAccountPreviewSwitchingAccountSkipCooldownParams, nullptr}};
 
+constexpr FeatureEntry::FeatureParam
+    kConsistencySigninFormSheetDisableSwipeToDismissParams[] = {
+        {kConsistencySigninFormSheetAllowSwipeToDismissParam, "false"}};
+
+constexpr FeatureEntry::FeatureParam
+    kConsistencySigninFormSheetAllowSwipeToDismissParams[] = {
+        {kConsistencySigninFormSheetAllowSwipeToDismissParam, "true"}};
+
+constexpr FeatureEntry::FeatureVariation
+    kConsistencySigninFormSheetVariations[] = {
+        {"Swipe to dismiss disabled",
+         kConsistencySigninFormSheetDisableSwipeToDismissParams, nullptr},
+        {"Swipe to dismiss allowed",
+         kConsistencySigninFormSheetAllowSwipeToDismissParams, nullptr}};
+
 // To add a new entry, add to the end of kFeatureEntries. There are four
 // distinct types of entries:
 // . ENABLE_DISABLE_VALUE: entry is either enabled, disabled, or uses the
@@ -1672,12 +1635,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kFullscreenSmoothScrollingName,
      flag_descriptions::kFullscreenSmoothScrollingDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(web::features::kSmoothScrollingDefault)},
-    {"fullscreen-scroll-threshold",
-     flag_descriptions::kFullscreenScrollThresholdName,
-     flag_descriptions::kFullscreenScrollThresholdDescription, flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(web::features::kFullscreenScrollThreshold,
-                                    kFullscreenScrollThresholdVariations,
-                                    "FullscreenScrollThreshold")},
     {"webframe-alternative-javascript-evaluation",
      flag_descriptions::kWebFrameAlternativeJavaScriptEvaluationName,
      flag_descriptions::kWebFrameAlternativeJavaScriptEvaluationDescription,
@@ -1718,9 +1675,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kForceStartupSigninPromoName,
      flag_descriptions::kForceStartupSigninPromoDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(switches::kForceStartupSigninPromo)},
-    {"shared-highlighting-ios", flag_descriptions::kSharedHighlightingIOSName,
-     flag_descriptions::kSharedHighlightingIOSDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kSharedHighlightingIOS)},
     {"snapshot-background-decode",
      flag_descriptions::kSnapshotBackgroundDecodeName,
      flag_descriptions::kSnapshotBackgroundDecodeDescription, flags_ui::kOsIos,
@@ -1737,11 +1691,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kSnapshotDownsampleImageName,
      flag_descriptions::kSnapshotDownsampleImageDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kSnapshotDownsampleImage)},
-    {"ios-expanded-setup-list", flag_descriptions::kIOSExpandedSetupListName,
-     flag_descriptions::kIOSExpandedSetupListDescription, flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(kIOSExpandedSetupList,
-                                    kIOSExpandedSetupListVariations,
-                                    "IOSExpandedSetupList")},
     {"ios-provides-app-notification-settings",
      flag_descriptions::kIOSProvidesAppNotificationSettingsName,
      flag_descriptions::kIOSProvidesAppNotificationSettingsDescription,
@@ -1821,13 +1770,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kDefaultBrowserOffCyclePromoName,
      flag_descriptions::kDefaultBrowserOffCyclePromoDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kIOSDefaultBrowserOffCyclePromo)},
-    {"use-scene-view-controller",
-     flag_descriptions::kUseSceneViewControllerName,
-     flag_descriptions::kUseSceneViewControllerDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kUseSceneViewController)},
-    {"display-tracing", flag_descriptions::kDisplayTracingName,
-     flag_descriptions::kDisplayTracingDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kDisplayTracing)},
     {"default-browser-non-modal-promo-strings",
      flag_descriptions::kDefaultBrowserNonModalPromoStringsName,
      flag_descriptions::kDefaultBrowserNonModalPromoStringsDescription,
@@ -1864,7 +1806,10 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
     {"ios-gemini-bottom-sheet-migration",
      flag_descriptions::kIOSGeminiBottomSheetMigrationName,
      flag_descriptions::kIOSGeminiBottomSheetMigrationDescription,
-     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kIOSGeminiBottomSheetMigration)},
+     flags_ui::kOsIos,
+     FEATURE_WITH_PARAMS_VALUE_TYPE(kIOSGeminiBottomSheetMigration,
+                                    kIOSGeminiBottomSheetMigrationVariations,
+                                    "IOSGeminiBottomSheetMigration")},
     {"ios-browser-edit-menu-metrics",
      flag_descriptions::kIOSBrowserEditMenuMetricsName,
      flag_descriptions::kIOSBrowserEditMenuMetricsDescription, flags_ui::kOsIos,
@@ -1877,9 +1822,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
     {"bwg-precise-location", flag_descriptions::kGeminiPreciseLocationName,
      flag_descriptions::kGeminiPreciseLocationDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kGeminiPreciseLocation)},
-    {"ai-hub-new-badge", flag_descriptions::kAIHubNewBadgeName,
-     flag_descriptions::kAIHubNewBadgeDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kAIHubNewBadge)},
     {"autofill-payments-field-swapping",
      flag_descriptions::kAutofillPaymentsFieldSwappingName,
      flag_descriptions::kAutofillPaymentsFieldSwappingDescription,
@@ -2017,15 +1959,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      FEATURE_WITH_PARAMS_VALUE_TYPE(first_run::kFREAblation,
                                     kFREAblationVariations,
                                     "FREAblation")},
-    {"fullscreen-transition-speed",
-     flag_descriptions::kFullscreenTransitionSpeedName,
-     flag_descriptions::kFullscreenTransitionSpeedDescription, flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(kFullscreenTransitionSpeed,
-                                    kFullscreenTransitionVariations,
-                                    "IOSFullscreenTransitionSpeed")},
-    {"refactor-toolbars-size", flag_descriptions::kRefactorToolbarsSizeName,
-     flag_descriptions::kRefactorToolbarsSizeDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kRefactorToolbarsSize)},
     {"ios-best-features-screen",
      flag_descriptions::kBestFeaturesScreenInFirstRunName,
      flag_descriptions::kBestFeaturesScreenInFirstRunDescription,
@@ -2049,10 +1982,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      FEATURE_WITH_PARAMS_VALUE_TYPE(kFeedSwipeInProductHelp,
                                     kFeedSwipeInProductHelpVariations,
                                     "FeedSwipeInProductHelp")},
-    {"notification-collision-management",
-     flag_descriptions::kNotificationCollisionManagementName,
-     flag_descriptions::kNotificationCollisionManagementDescription,
-     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kNotificationCollisionManagement)},
     {"lens-overlay-navigation-history",
      flag_descriptions::kLensOverlayNavigationHistoryName,
      flag_descriptions::kLensOverlayNavigationHistoryDescription,
@@ -2279,12 +2208,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kZeroStateSuggestionsCentralizationName,
      flag_descriptions::kZeroStateSuggestionsCentralizationDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kZeroStateSuggestionsCentralization)},
-    {"disable-keyboard-accessory",
-     flag_descriptions::kDisableKeyboardAccessoryName,
-     flag_descriptions::kDisableKeyboardAccessoryDescription, flags_ui::kOsIos,
-     FEATURE_WITH_PARAMS_VALUE_TYPE(kDisableKeyboardAccessory,
-                                    kDisableKeyboardAccessoryVariations,
-                                    "DisableKeyboardAccessoryVariations")},
     {"ai-omnibox-ask-placeholder",
      flag_descriptions::kAIOmniboxAskPlaceholderName,
      flag_descriptions::kAIOmniboxAskPlaceholderDescription, flags_ui::kOsIos,
@@ -2306,10 +2229,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kLocationBarBadgeMigrationName,
      flag_descriptions::kLocationBarBadgeMigrationDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kLocationBarBadgeMigration)},
-    {"composebox-close-button-top-align",
-     flag_descriptions::kComposeboxCloseButtonTopAlignName,
-     flag_descriptions::kComposeboxCloseButtonTopAlignDescription,
-     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kComposeboxCloseButtonTopAlign)},
     {"composebox-aim-nudge", flag_descriptions::kComposeboxAIMNudgeName,
      flag_descriptions::kComposeboxAIMNudgeDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kComposeboxAIMNudge)},
@@ -2341,11 +2260,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kComposeboxAttachmentsTypedStateDescription,
      flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(omnibox::kComposeboxAttachmentsTypedState)},
-    {"autofill-enable-wallet-branding",
-     flag_descriptions::kAutofillEnableWalletBrandingName,
-     flag_descriptions::kAutofillEnableWalletBrandingDescription,
-     flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(autofill::features::kAutofillEnableWalletBranding)},
     {"assistant-container", flag_descriptions::kAssistantContainerName,
      flag_descriptions::kAssistantContainerDescription, flags_ui::kOsIos,
      FEATURE_WITH_PARAMS_VALUE_TYPE(kAssistantContainer,
@@ -2359,9 +2273,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kComposeboxPlusButtonLargeCarouselName,
      flag_descriptions::kComposeboxPlusButtonLargeCarouselDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kComposeboxPlusButtonLargeCarousel)},
-    {"chrome-next-ia", flag_descriptions::kChromeNextIaName,
-     flag_descriptions::kChromeNextIaDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kChromeNextIa)},
     {"enable-new-startup-flow", flag_descriptions::kEnableNewStartupFlowName,
      flag_descriptions::kEnableNewStartupFlowDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kEnableNewStartupFlow)},
@@ -2483,9 +2394,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kIncludeSystemLogInFeedbackName,
      flag_descriptions::kIncludeSystemLogInFeedbackDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kIncludeSystemLogInFeedback)},
-    {"fullscreen-refactoring", flag_descriptions::kFullscreenRefactoringName,
-     flag_descriptions::kFullscreenRefactoringDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kFullscreenRefactoring)},
     {"fullscreen-eased-transitions",
      flag_descriptions::kFullscreenEasedTransitionsName,
      flag_descriptions::kFullscreenEasedTransitionsDescription,
@@ -2598,12 +2506,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kIOSCobaltDeveloperModeName,
      flag_descriptions::kIOSCobaltDeveloperModeDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(web::features::kIOSCobaltDeveloperMode)},
-    {"autofill-upstream-enforce-strike-delay",
-     flag_descriptions::kAutofillUpstreamEnforceStrikeDelayName,
-     flag_descriptions::kAutofillUpstreamEnforceStrikeDelayDescription,
-     flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(
-         autofill::features::kAutofillUpstreamEnforceStrikeDelay)},
     {"assistant-aim-minimized-state",
      flag_descriptions::kAssistantAimMinimizedStateName,
      flag_descriptions::kAssistantAimMinimizedStateDescription,
@@ -2708,10 +2610,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
     {"infobar-banner-revamp", flag_descriptions::kInfobarBannerRevampName,
      flag_descriptions::kInfobarBannerRevampDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kInfobarBannerRevamp)},
-    {"overflow-menu-ntp-refactor",
-     flag_descriptions::kOverflowMenuNTPRefactorName,
-     flag_descriptions::kOverflowMenuNTPRefactorDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kOverflowMenuNTPRefactor)},
     {"enable-discover-background-refresh",
      flag_descriptions::kEnableDiscoverBackgroundRefreshName,
      flag_descriptions::kEnableDiscoverBackgroundRefreshDescription,
@@ -2751,9 +2649,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      FEATURE_WITH_PARAMS_VALUE_TYPE(omnibox::kDynamicAimFulfillment,
                                     kDynamicAimFulfillmentVariations,
                                     "DynamicAimFulfillment")},
-    {"next-old-design", flag_descriptions::kNextOldDesignName,
-     flag_descriptions::kNextOldDesignDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kNextOldDesign)},
     {"new-tab-page-ephemeral-theme",
      flag_descriptions::kNewTabPageEphemeralThemeName,
      flag_descriptions::kNewTabPageEphemeralThemeDescription, flags_ui::kOsIos,
@@ -2870,6 +2765,16 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kBrowsingHistoryFilterByDeviceDescription,
      flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(history::kBrowsingHistoryFilterByDevice)},
+    {"browsing-history-filter-by-time",
+     flag_descriptions::kBrowsingHistoryFilterByTimeName,
+     flag_descriptions::kBrowsingHistoryFilterByTimeDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(history::kBrowsingHistoryFilterByTime)},
+    {"browsing-history-filter-by-actor",
+     flag_descriptions::kBrowsingHistoryFilterByActorName,
+     flag_descriptions::kBrowsingHistoryFilterByActorDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(history::kBrowsingHistoryFilterByActor)},
     {"ttc-enabled", flag_descriptions::kTTCEnabledName,
      flag_descriptions::kTTCEnabledDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kTTCEnabled)},
@@ -2937,10 +2842,6 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kEnableAccountPreviewPreferredAccountFREDescription,
      flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(switches::kEnableAccountPreviewPreferredAccountFRE)},
-    {"five-button-app-bar-layout",
-     flag_descriptions::kFiveButtonAppBarLayoutName,
-     flag_descriptions::kFiveButtonAppBarLayoutDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kFiveButtonAppBarLayout)},
     {"migrate-to-signin-reauth-coordinator",
      flag_descriptions::kMigrateToSigninReauthCoordinatorName,
      flag_descriptions::kMigrateToSigninReauthCoordinatorDescription,
@@ -3016,6 +2917,11 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
      flag_descriptions::kAutofillReshowSavePromptOnTabReturnDescription,
      flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kAutofillReshowSavePromptOnTabReturn)},
+    {"autofill-reshow-scan-card-prompt-on-tab-return",
+     flag_descriptions::kAutofillReshowScanCardPromptOnTabReturnName,
+     flag_descriptions::kAutofillReshowScanCardPromptOnTabReturnDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(kAutofillReshowScanCardPromptOnTabReturn)},
     {"ephemeral-bottom-sheet", flag_descriptions::kEphemeralBottomSheetName,
      flag_descriptions::kEphemeralBottomSheetDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kEphemeralBottomSheet)},
@@ -3145,13 +3051,47 @@ constexpr auto kFeatureEntries = std::to_array<flags_ui::FeatureEntry>({
     {"back-to-opener", flag_descriptions::kBackToOpenerName,
      flag_descriptions::kBackToOpenerDescription, flags_ui::kOsIos,
      FEATURE_VALUE_TYPE(kBackToOpener)},
-    {"gemini-actor-fre", flag_descriptions::kGeminiActorFREName,
-     flag_descriptions::kGeminiActorFREDescription, flags_ui::kOsIos,
-     FEATURE_VALUE_TYPE(kGeminiActorFRE)},
+    {"force-gemini-actor-fre", flag_descriptions::kForceGeminiActorFREName,
+     flag_descriptions::kForceGeminiActorFREDescription, flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(kForceGeminiActorFRE)},
     {"voice-search-server-side-endpointing",
      flag_descriptions::kVoiceSearchServerSideEndpointingName,
      flag_descriptions::kVoiceSearchServerSideEndpointingDescription,
      flags_ui::kOsIos, FEATURE_VALUE_TYPE(kVoiceSearchServerSideEndpointing)},
+    {"consistency-signin-form-sheet",
+     flag_descriptions::kConsistencySigninFormSheetName,
+     flag_descriptions::kConsistencySigninFormSheetDescription,
+     flags_ui::kOsIos,
+     FEATURE_WITH_PARAMS_VALUE_TYPE(kConsistencySigninFormSheet,
+                                    kConsistencySigninFormSheetVariations,
+                                    "ConsistencySigninFormSheet")},
+    {"autofill-enable-prioritize-cvc-save-over-vcn",
+     flag_descriptions::kAutofillEnablePrioritizeCvcSaveOverVcnName,
+     flag_descriptions::kAutofillEnablePrioritizeCvcSaveOverVcnDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(
+         autofill::features::kAutofillEnablePrioritizeCvcSaveOverVcn)},
+    {"blocked-permissions-badge",
+     flag_descriptions::kBlockedPermissionsBadgeName,
+     flag_descriptions::kBlockedPermissionsBadgeDescription, flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(kBlockedPermissionsBadge)},
+    {"gemini-actor-all-form-factors",
+     flag_descriptions::kGeminiActorAllFormFactorsName,
+     flag_descriptions::kGeminiActorAllFormFactorsDescription, flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(kGeminiActorAllFormFactors)},
+    {"gemini-hide-container-on-dismiss",
+     flag_descriptions::kGeminiHideContainerOnDismissName,
+     flag_descriptions::kGeminiHideContainerOnDismissDescription,
+     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kGeminiHideContainerOnDismiss)},
+    {"autofill-process-frames-while-loading",
+     flag_descriptions::kAutofillProcessFramesWhileLoadingName,
+     flag_descriptions::kAutofillProcessFramesWhileLoadingDescription,
+     flags_ui::kOsIos,
+     FEATURE_VALUE_TYPE(kAutofillProcessFramesWhileLoadingIos)},
+    {"duo-vertical-sidebar-page-color",
+     flag_descriptions::kDuoVerticalSidebarPageColorName,
+     flag_descriptions::kDuoVerticalSidebarPageColorDescription,
+     flags_ui::kOsIos, FEATURE_VALUE_TYPE(kDuoVerticalSidebarPageColor)},
 });
 
 bool SkipConditionalFeatureEntry(const flags_ui::FeatureEntry& entry) {

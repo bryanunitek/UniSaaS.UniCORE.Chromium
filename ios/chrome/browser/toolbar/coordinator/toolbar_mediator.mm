@@ -6,17 +6,17 @@
 
 #import "ios/chrome/browser/banner_promo/model/default_browser_banner_promo_app_agent.h"
 #import "ios/chrome/browser/default_browser/model/promo_source.h"
+#import "ios/chrome/browser/find_in_page/model/find_in_page_util.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
 #import "ios/chrome/browser/shared/model/web_state_list/active_web_state_observation_forwarder.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list_observer_bridge.h"
+#import "ios/chrome/browser/shared/public/commands/find_in_page_commands.h"
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_consumer.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_height_delegate.h"
@@ -39,8 +39,6 @@
   std::unique_ptr<web::WebStateObserverBridge> _activeWebStateObserver;
   // Whether this mediator is tracking a toolbar at the top position.
   BOOL _topPosition;
-  // The fullscreen controller.
-  raw_ptr<FullscreenController> _fullscreenController;
   // The fullscreen browser agent.
   raw_ptr<FullscreenBrowserAgent> _fullscreenBrowserAgent;
   // Whether the location bar indicator is active.
@@ -50,7 +48,6 @@
 }
 
 - (instancetype)initWithWebStateList:(WebStateList*)webStateList
-                fullscreenController:(FullscreenController*)fullscreenController
               fullscreenBrowserAgent:
                   (FullscreenBrowserAgent*)fullscreenBrowserAgent
                          topPosition:(BOOL)topPosition
@@ -68,10 +65,7 @@
         std::make_unique<ActiveWebStateObservationForwarder>(
             webStateList, _activeWebStateObserver.get());
 
-    _fullscreenController = fullscreenController;
-    if (IsFullscreenRefactoringEnabled()) {
-      _fullscreenBrowserAgent = fullscreenBrowserAgent;
-    }
+    _fullscreenBrowserAgent = fullscreenBrowserAgent;
     _topPosition = topPosition;
     _locationBarIndicatorActive = NO;
 
@@ -119,7 +113,6 @@
   _webStateList->RemoveObserver(_webStateListObserver.get());
   _webStateListObserver.reset();
   _webStateList = nullptr;
-  _fullscreenController = nullptr;
   _fullscreenBrowserAgent = nullptr;
   _delegate = nil;
 }
@@ -157,21 +150,16 @@
 #pragma mark - ToolbarMutator
 
 - (void)exitFullscreen {
-  FullscreenModeTransitionTrigger trigger =
-      FullscreenModeTransitionTrigger::kForcedByUser;
-
-  if (IsFullscreenRefactoringEnabled()) {
-    [self.fullscreenCommands exitForceFullscreenWithTrigger:trigger];
-    return;
+  // Close Find in Page first so it releases its forced fullscreen, then still
+  // exit fullscreen in case other features (e.g. Hide Toolbars) keep it forced.
+  if (_webStateList &&
+      IsFindNavigatorVisibleInTab(_webStateList->GetActiveWebState())) {
+    [self.findInPageHandler closeFindInPage];
   }
 
-  if (_fullscreenController) {
-    if (_fullscreenController->IsForceFullscreenMode()) {
-      _fullscreenController->ExitForceFullscreenMode(trigger);
-    } else {
-      _fullscreenController->ExitFullscreen(trigger);
-    }
-  }
+  [self.fullscreenCommands
+      exitForceFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                         kUserTappedCollapsedToolbar];
 }
 
 - (void)tabGroupIndicatorVisibilityUpdated:(BOOL)visible {
@@ -334,20 +322,8 @@
   // changing. This prevents continuous frame updates from looping the
   // animation.
   if (stateChanged) {
-    if (IsFullscreenRefactoringEnabled()) {
-      [self.fullscreenCommands
-          forceFullscreen:targetIndicatorActive
-                  feature:ForceFullscreenFeature::kKeyboard];
-    } else if (_fullscreenController) {
-      FullscreenModeTransitionTrigger trigger =
-          FullscreenModeTransitionTrigger::kForcedByCode;
-      if (targetIndicatorActive) {
-        _fullscreenController->EnterForceFullscreenMode(
-            /* insets_update_enabled= */ false, trigger);
-      } else {
-        _fullscreenController->ExitForceFullscreenMode(trigger);
-      }
-    }
+    [self.fullscreenCommands forceFullscreen:targetIndicatorActive
+                                     feature:ForceFullscreenFeature::kKeyboard];
   }
 
   [self.consumer setLocationIndicatorVisible:targetIndicatorActive

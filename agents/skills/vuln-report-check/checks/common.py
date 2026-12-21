@@ -83,6 +83,10 @@ FIELD_STATES = (VALUE, NONE, MISSING, INVALID, CONFLICT)
 # `vrp-flag.json` marks a VRP flag report; it needs no config key.
 CONFIG_FILE_NAME = 'repro.json'
 VRP_FLAG_FILE_NAME = 'vrp-flag.json'
+# A VRP flag report has two pages. The one that only crashes has a fixed name
+# that says which build shows the crash. The names are keyed here by the
+# `build` value that `repro.json` must then have.
+VRP_CRASH_POC_NAMES = {'asan': 'poc-asan.html', 'mte': 'poc-mte.html'}
 CONFIG_VERSION = 1
 # Every key is defined in `references/repro_config.md`. The order here is also
 # the order of the suggested template.
@@ -613,6 +617,25 @@ def config_value(submission: Submission, key: str) -> Any:
     return config.values.get(key)
 
 
+def load_vrp_flag(
+    submission: Submission,
+) -> tuple[dict[str, Any] | None, str | None] | None:
+    """Reads the attached `vrp-flag.json`, if there is one.
+
+    The file claims a controlled read or write, and several checks treat such
+    a report differently. They all ask here, so they agree on whether the file
+    is attached and what it says.
+
+    Returns:
+      None when the file is not attached. Otherwise `(object, None)`, or
+      `(None, reason)` when the file is not a JSON object.
+    """
+    item = next(
+        (f for f in submission.files if f.name == VRP_FLAG_FILE_NAME), None
+    )
+    return None if item is None else parse_json_object(item.content)
+
+
 def is_metadata_file(name: str) -> bool:
     """Returns whether a file is checker metadata rather than part of the PoC.
 
@@ -692,7 +715,6 @@ def compute_verdict(
     `NEEDS_JUDGMENT` or `READY`. The order of the tests below sets which
     answer wins when several apply.
     """
-    del submission  # Reserved for submission-level overrides while keeping API.
     has_quality_fail = any(
         c.axis == AXIS_QUALITY and c.status == FAIL for c in checks
     )
@@ -715,7 +737,10 @@ def compute_verdict(
         c.axis == AXIS_REPRO and c.status == UNKNOWN for c in checks
     )
 
-    if has_manual or not has_repro_checks:
+    # A VRP flag report with a failed auto-repro check is not ready for the
+    # human either, so the failure must not hide behind `MANUAL`.
+    vrp_flag_failed = has_repro_fail and load_vrp_flag(submission) is not None
+    if (has_manual and not vrp_flag_failed) or not has_repro_checks:
         auto_repro = REPRO_MANUAL
     elif has_repro_fail:
         auto_repro = REPRO_NOT_READY

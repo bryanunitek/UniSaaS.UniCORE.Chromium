@@ -299,6 +299,11 @@ WebUIToolbarUI::WebUIToolbarUI(content::WebUI* web_ui)
 
   webui::SetupWebUIDataSource(source, kWebuiToolbarResources,
                               IDR_WEBUI_TOOLBAR_WEBUI_TOOLBAR_HTML);
+  source->EnableStaticResourceCaching();
+  // Default empty fallback when `colors.css` is unversioned (flag disabled,
+  // unbound spare, or non-InitialWebUI); overwritten in
+  // `PopulateLocalResourceLoaderConfig()` when versioned.
+  source->AddString(ThemeColorsSourceManager::kColorsCssVersionParamKey, "");
 
   WebUIToolbarLayoutCssHelper::SetAsRequestFilter(source);
 
@@ -766,14 +771,17 @@ void WebUIToolbarUI::PopulateLocalResourceLoaderConfig(
     blink::mojom::LocalResourceLoaderConfig* config,
     const url::Origin& requesting_origin) {
   content::WebContents* web_contents = web_ui()->GetWebContents();
-  // This serves only the initial `colors.css` load. Later reloads add a
+  // This serves only the initial `colors.css` load. Later reloads update the
   // `version` parameter and go through `ThemeSource` for every toolbar.
   if (Profile* user_profile = webui::GetUserProfile(web_contents)) {
     auto* theme_colors_manager =
         ThemeColorsSourceManagerFactory::GetForProfile(user_profile);
     CHECK(theme_colors_manager);
+    const bool use_versioned_url =
+        base::FeatureList::IsEnabled(features::kWebUIVersionedColorsCss) &&
+        web_contents->IsForInitialWebUI();
     theme_colors_manager->PopulateLocalResourceLoaderConfig(
-        config, requesting_origin, web_contents);
+        config, requesting_origin, web_contents, use_versioned_url);
   } else {
     // An unbound spare has no user profile to get a `ThemeColorsSourceManager`
     // from, so generate `colors.css` from its color provider, which is seeded
@@ -826,9 +834,7 @@ WebUIToolbarUI::GetKnownElementIdentifiers() {
             kToolbarBackButtonElementId,
             kToolbarForwardButtonElementId,
             kToolbarOverflowButtonElementId,
-            kSharedTabGroupFeedbackElementId,
             kToolbarAppMenuButtonElementId,
-            kSharedTabGroupCommentsActionElementId,
             kPinnedToolbarActionShowSidePanelLensOverlayResultsElementId,
             kPinnedToolbarActionShowSidePanelBookmarksElementId,
             kPinnedToolbarActionShowSidePanelContextualTasksElementId,

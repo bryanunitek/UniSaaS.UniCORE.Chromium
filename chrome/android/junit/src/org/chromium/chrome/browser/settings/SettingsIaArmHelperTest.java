@@ -55,8 +55,8 @@ public class SettingsIaArmHelperTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)
-    public void testGetArm_defaultsToDirection1() {
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_1")
+    public void testGetArm_direction1() {
         assertEquals(SettingsIaArmHelper.Arm.DIRECTION_1, SettingsIaArmHelper.getArm());
     }
 
@@ -149,8 +149,8 @@ public class SettingsIaArmHelperTest {
                 groups.get(0).keys);
         assertEquals(
                 List.of(
-                        MainSettings.PREF_AUTOFILL_AND_PASSWORDS,
                         MainSettings.PREF_PRIVACY,
+                        MainSettings.PREF_AUTOFILL_AND_PASSWORDS,
                         MainSettings.PREF_CONTENT_SETTINGS,
                         MainSettings.PREF_SAFETY_HUB),
                 groups.get(1).keys);
@@ -305,7 +305,7 @@ public class SettingsIaArmHelperTest {
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_1")
     public void testUpdateSearchIndex_skipsMissingAndUngroupedRows() {
         addEntry(MainSettings.PREF_SETTINGS_PROMO_CARD, null);
 

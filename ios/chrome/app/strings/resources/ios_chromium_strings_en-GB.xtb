@@ -93,6 +93,7 @@ New bookmarks can't be saved in your account until you delete some. If you sign 
 <translation id="2640367368802736659">Chromium tip: Search what you see with Google Lens</translation>
 <translation id="2650312721222849884">To see your tabs from wherever you use Chromium, turn on sync</translation>
 <translation id="2684230048001240293">Set Chromium as default to sync your tabs, passwords and payment info on all your devices</translation>
+<translation id="2718579559592158649">Get things done with Chromium auto browse</translation>
 <translation id="2730884209570016437">Chromium can't use your camera because it's in use by another application</translation>
 <translation id="2798503587425057129">Opens the Chromium reading list.</translation>
 <translation id="28276745681323897">You can <ph name="BEGIN_LINK" />manage what Chromium data is saved<ph name="END_LINK" /> in your Google Account.
@@ -121,6 +122,7 @@ For more settings that use data to improve your Chromium experience, go to <ph n
 Try waiting a few minutes before switching accounts. If you switch accounts now, this data will be deleted.</translation>
 <translation id="3440830787838130530">Easily and securely share a copy of a password with your family group in Google Password Manager</translation>
 <translation id="3445351634096573377">Open links from messages and documents directly in Chromium.</translation>
+<translation id="3452692166512968448">Gemini in Chromium uses auto browse to work in your tabs and complete tasks that you give it. <ph name="BEGIN_LINK" />Learn more<ph name="END_LINK" /></translation>
 <translation id="3472200483164753384">Not supported on Chromium Canary</translation>
 <translation id="347967311580159871">For more settings that use data to improve your Chromium experience, go to <ph name="BEGIN_LINK" />Google services<ph name="END_LINK" />.</translation>
 <translation id="3512168799938877162">Your password wasn't shared. Check your Internet connection and make sure that you're signed in to Chromium. Then try again.</translation>
@@ -290,6 +292,7 @@ Things to consider:
 <translation id="6820823224820483452">Chromium couldn't check all passwords. Try again tomorrow.</translation>
 <translation id="6830782797004194206">Sign in faster with Chromium autofill</translation>
 <translation id="6831043979455480757">Translate</translation>
+<translation id="6832746847700888936">Try Gemini in Chromium</translation>
 <translation id="6852419005633611413">Access Chromium faster from your Home Screen Dock</translation>
 <translation id="6852799557929001644">Access your Chrome passwords and more across other apps on this device.</translation>
 <translation id="6911341667534646387">Keep using the Chromium data in your Google Account</translation>
@@ -320,6 +323,7 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="7531461704633548377">From Chromium</translation>
 <translation id="7554983317097061001">Chromium tip: Move Chromium to the dock</translation>
 <translation id="7576863740961052505">Manage Chromium settings</translation>
+<translation id="7656340475565475526">Let Chromium browse for you</translation>
 <translation id="7674213385180944843">Open Settings &gt; Privacy &gt; Camera &gt; Chromium and turn on the camera.</translation>
 <translation id="7733418656985455268">Chromium tip: Search with Lens</translation>
 <translation id="7747820849741499258">Search in Chromium</translation>
@@ -363,6 +367,7 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="8663480472502753423">Keep Chromium up to date</translation>
 <translation id="8671588626059602995">Ensure that all links always open in Chromium.</translation>
 <translation id="8685813584220679697">Sign in to this site and Chromium.</translation>
+<translation id="86879825373524322">Gemini in Chromium uses auto browse to work in your tabs and help you get things done, like booking appointments, creating shopping baskets and more. It shows its steps and tries to confirm before taking sensitive ones. You can stop or take over at any time.</translation>
 <translation id="8697693743327341604">If you select or ignore a suggestion, Chromium will adapt to help show you more relevant suggestions in the future.</translation>
 <translation id="869832267508702259">Make Chromium your default to get Gemini insights anywhere that you browse</translation>
 <translation id="8698780336333802489">Import to Chromium</translation>

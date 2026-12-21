@@ -136,13 +136,20 @@
                        message:confirmationMessage
                 preferredStyle:UIAlertControllerStyleActionSheet];
 
-  closeAllConfirmation.popoverPresentationController.sourceView =
-      self.gridViewController.view;
-  closeAllConfirmation.popoverPresentationController.sourceRect =
-      [sourceView convertRect:sourceView.bounds
-                       toView:self.gridViewController.view];
-  closeAllConfirmation.popoverPresentationController.permittedArrowDirections =
-      UIPopoverArrowDirectionUp;
+  UIPopoverPresentationController* popover =
+      closeAllConfirmation.popoverPresentationController;
+  UIView* baseView = self.baseViewController.view;
+  UIWindow* sourceWindow = sourceView.window;
+  if (sourceWindow && sourceWindow == baseView.window) {
+    popover.sourceItem = sourceView;
+    // Allow pointing down when the overflow button sits near the bottom (e.g.
+    // in the folded iPhone Duo vertical sidebar).
+    popover.permittedArrowDirections =
+        UIPopoverArrowDirectionUp | UIPopoverArrowDirectionDown;
+  } else {
+    popover.sourceView = baseView;
+    popover.permittedArrowDirections = 0;
+  }
 
   __weak BaseGridCoordinator* weakSelf = self;
 

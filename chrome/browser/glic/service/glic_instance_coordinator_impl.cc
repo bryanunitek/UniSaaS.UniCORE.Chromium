@@ -16,7 +16,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory_coordinator/memory_coordinator_features.h"
-#include "base/memory_coordinator/utils.h"
+#include "base/memory_coordinator/memory_limit.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/rand_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -229,6 +229,9 @@ void GlicInstanceCoordinatorImpl::OnInstanceVisibilityChanged(
     } else if (last_active_floaty_instance_ == instance) {
       last_active_floaty_instance_ = nullptr;
     }
+    if (wayfinding_controller_) {
+      wayfinding_controller_->OnPanelShown();
+    }
   }
   global_show_hide_callback_list_.Notify();
   if (instance == active_instance_) {
@@ -288,12 +291,13 @@ GlicInstanceCoordinatorImpl::TakeInvokeHandlers(GlicInstance* instance) {
 
 void GlicInstanceCoordinatorImpl::OnInvoked(mojom::InvocationSource source) {
   if (wayfinding_controller_) {
-    wayfinding_controller_->OnInvoke(source);
+    wayfinding_controller_->OnInvoke(GlicMetricReporter(profile_), source);
   }
 }
 
 void GlicInstanceCoordinatorImpl::OnUserLeftPanel(
-    BrowserWindowInterface& window) {
+    BrowserWindowInterface& window,
+    bool closed_by_user) {
   if (!wayfinding_controller_) {
     return;
   }
@@ -302,11 +306,13 @@ void GlicInstanceCoordinatorImpl::OnUserLeftPanel(
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&GlicInstanceCoordinatorImpl::MaybeReportUserLeftPanel,
-                     weak_ptr_factory_.GetWeakPtr(), window.GetWeakPtr()));
+                     weak_ptr_factory_.GetWeakPtr(), window.GetWeakPtr(),
+                     closed_by_user));
 }
 
 void GlicInstanceCoordinatorImpl::MaybeReportUserLeftPanel(
-    base::WeakPtr<BrowserWindowInterface> window) {
+    base::WeakPtr<BrowserWindowInterface> window,
+    bool closed_by_user) {
   // Only posted when the controller exists, which is for the whole lifetime of
   // `this`.
   CHECK(wayfinding_controller_);
@@ -319,8 +325,8 @@ void GlicInstanceCoordinatorImpl::MaybeReportUserLeftPanel(
     return;
   }
   // Resolved now, not at construction, so the provider is known.
-  wayfinding_controller_->OnUserLeftPanel(GlicMetricReporter(profile_),
-                                          *window);
+  wayfinding_controller_->OnUserLeftPanel(GlicMetricReporter(profile_), *window,
+                                          closed_by_user);
 }
 
 void GlicInstanceCoordinatorImpl::OnProfileReadyStateChanged() {
@@ -467,17 +473,6 @@ bool GlicInstanceCoordinatorImpl::IsConversationPresent(
 bool GlicInstanceCoordinatorImpl::HasActiveActuationTab(
     const std::string& conversation_id) const {
   return FindActiveGeminiActuationTab(profile_, conversation_id) != nullptr;
-}
-
-bool GlicInstanceCoordinatorImpl::IsConversationPanelShowingForTab(
-    const std::string& conversation_id,
-    const tabs::TabInterface* tab) const {
-  if (const GlicInstanceImpl* instance =
-          GetInstanceImplForConversationId(conversation_id)) {
-    return instance->IsActiveEmbedder(FloatingEmbedderKey{}) ||
-           (tab && instance->IsShowingInSidePanel(*tab));
-  }
-  return false;
 }
 
 GlicInstanceCoordinator::ActivateTabResult
@@ -808,7 +803,7 @@ void GlicInstanceCoordinatorImpl::CloseAllForLockedFullscreen() {
     CancelInvoke(instance.get(), GlicInvokeError::kCancelled);
     instance->CancelTask();
     instance->CloseAllEmbedders({.suppress_animations = true});
-    instance->Hibernate();
+    instance->Hibernate(GlicHibernationReason::kLockedFullscreen);
   }
 }
 
@@ -964,7 +959,7 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
               return static_cast<GlicInstanceImpl*>(nullptr);
             }
             return GetOrCreateInstanceImplForConversationId(
-                conv_id.conversation_id, conv_id.turn_id);
+                conv_id.conversation_id);
           },
           [&](NewConversation) { return CreateGlicInstance(); },
           [&](const InstanceId& id) {
@@ -1035,17 +1030,25 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
       std::holds_alternative<LastActiveOrNew>(options.target.surface);
   if (auto* last_active_or_new =
           std::get_if<LastActiveOrNew>(&options.target.surface)) {
+    const bool activate_surface = last_active_or_new->activate_surface;
+    const bool open_in_foreground = last_active_or_new->open_in_foreground;
     std::optional<Target::Surface> last_active =
         instance->GetLastActiveSurface();
     if (last_active) {
       options.target.surface = *last_active;
     } else {
-      options.target.surface = NewTab{last_active_or_new->window,
-                                      last_active_or_new->open_in_foreground};
+      options.target.surface =
+          NewTab{last_active_or_new->window, open_in_foreground};
     }
 
     if (!resolve_surface()) {
       return nullptr;
+    }
+
+    if (auto* tab_surface =
+            std::get_if<GlicInvokeHandler::TabSurface>(&resolved_target)) {
+      tab_surface->activate =
+          activate_surface && (last_active.has_value() || open_in_foreground);
     }
   }
 
@@ -1078,15 +1081,6 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
         return nullptr;
       }
     }
-  }
-
-  // Route eligible profiles to Android native FRE. Keep after the rejections
-  // above: this logs, and can activate the Finch study.
-  const NativeFreSelectionOutcome fre_selection =
-      GetNativeFreSelectionOutcome(options, profile_);
-  metrics_.RecordNativeFreSelectionOutcome(fre_selection);
-  if (fre_selection == NativeFreSelectionOutcome::kNative) {
-    options.fre_override = mojom::FreOverride::kNativeFre;
   }
 
   auto handler = std::make_unique<GlicInvokeHandler>(
@@ -1246,25 +1240,14 @@ GlicInstanceImpl* GlicInstanceCoordinatorImpl::GetInstanceImplForConversationId(
 
 GlicInstanceImpl*
 GlicInstanceCoordinatorImpl::GetOrCreateInstanceImplForConversationId(
-    const std::string& conversation_id,
-    const std::optional<std::string>& turn_id) {
+    const std::string& conversation_id) {
   GlicInstanceImpl* instance =
       GetInstanceImplForConversationId(conversation_id);
   if (!instance) {
     instance = CreateGlicInstance();
     auto info = mojom::ConversationInfo::New();
     info->conversation_id = conversation_id;
-    if (turn_id.has_value()) {
-      info->turn_id = turn_id.value();
-    }
     instance->RegisterConversation(std::move(info), base::DoNothing());
-  } else if (turn_id.has_value()) {
-    // Instance exists, update turn_id if provided.
-    auto info = instance->GetConversationInfo();
-    if (info && info->turn_id != turn_id.value()) {
-      info->turn_id = turn_id.value();
-      instance->RegisterConversation(std::move(info), base::DoNothing());
-    }
   }
   return instance;
 }
@@ -1353,8 +1336,7 @@ void GlicInstanceCoordinatorImpl::RegisterWebHost(
   if (conversation_id.has_value() && !conversation_id->empty()) {
     instance = GetInstanceImplForConversationId(*conversation_id);
     if (!instance) {
-      instance = GetOrCreateInstanceImplForConversationId(*conversation_id,
-                                                          std::nullopt);
+      instance = GetOrCreateInstanceImplForConversationId(*conversation_id);
       created_instance = true;
     }
   } else {
@@ -1531,7 +1513,8 @@ size_t GlicInstanceCoordinatorImpl::GetCurrentMaxAwakeInstancesLimit() const {
 }
 
 void GlicInstanceCoordinatorImpl::TrimAwakeInstancesTo(
-    size_t target_total_awake_count) {
+    size_t target_total_awake_count,
+    GlicHibernationReason reason) {
   size_t total_awake_count = 0;
   std::vector<GlicInstanceImpl*> hibernatable_instances;
   for (const auto& [id, instance] : instances_) {
@@ -1568,7 +1551,7 @@ void GlicInstanceCoordinatorImpl::TrimAwakeInstancesTo(
   }
 
   for (size_t i = 0; i < excess_count; ++i) {
-    hibernatable_instances[i]->Hibernate();
+    hibernatable_instances[i]->Hibernate(reason);
   }
 }
 
@@ -1580,7 +1563,7 @@ void GlicInstanceCoordinatorImpl::ApplyMaxAwakeInstancesLimit() {
   // Subtract 1 from the limit to make room for the instance that is about to
   // awaken. The limit must be at least 1 to avoid an underflow.
   const size_t limit = std::max<size_t>(1, GetCurrentMaxAwakeInstancesLimit());
-  TrimAwakeInstancesTo(limit - 1);
+  TrimAwakeInstancesTo(limit - 1, GlicHibernationReason::kAwakeLimit);
 }
 
 GlicInstanceImpl* GlicInstanceCoordinatorImpl::CreateGlicInstance(
@@ -2025,8 +2008,8 @@ void GlicInstanceCoordinatorImpl::OnReleaseMemory() {
 
   if (!base::FeatureList::IsEnabled(kGlicMaxAwakeInstances) ||
       !base::ShouldUseStatefulMemoryPressure(kMemoryConsumerName)) {
-    if (memory_limit() <= base::kCriticalMemoryPressureThreshold) {
-      TrimAwakeInstancesTo(0u);
+    if (memory_limit() <= base::MemoryLimit::CriticalPressureThreshold()) {
+      TrimAwakeInstancesTo(0u, GlicHibernationReason::kCriticalPressure);
     }
     return;
   }
@@ -2034,7 +2017,15 @@ void GlicInstanceCoordinatorImpl::OnReleaseMemory() {
   // Both features are enabled; dynamically trim awake instances to the limit
   // configured for the current memory pressure level.
   current_max_awake_limit_ = ComputeTargetMaxAwakeInstancesLimit();
-  TrimAwakeInstancesTo(GetCurrentMaxAwakeInstancesLimit());
+  GlicHibernationReason reason = GlicHibernationReason::kAwakeLimit;
+  if (memory_limit() <= base::MemoryLimit::CriticalPressureThreshold()) {
+    reason = GlicHibernationReason::kCriticalPressure;
+  } else if (memory_limit() < base::MemoryLimit::NoPressureThreshold()) {
+    // Any memory limit below normal lowers the awake limit (see
+    // `CalculateAwakeInstancesLimit()`).
+    reason = GlicHibernationReason::kModeratePressure;
+  }
+  TrimAwakeInstancesTo(GetCurrentMaxAwakeInstancesLimit(), reason);
 }
 
 GlicInstanceImpl* GlicInstanceCoordinatorImpl::GetOrRestoreInstanceImpl(

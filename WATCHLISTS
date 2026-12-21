@@ -366,8 +366,7 @@
                   '|chrome/browser/ui/webui/settings/ash/ambient_mode_handler'\
     },
     'attribution_reporting': {
-      'filepath': 'components/attribution_reporting/'\
-                  '|content/browser/attribution_reporting/'\
+      'filepath': 'content/browser/attribution_reporting/'
     },
     'audio_service': {
       'filepath': 'services/audio/'
@@ -757,7 +756,8 @@
                   '|third_party/blink/tools/blinkpy/w3c/'
     },
     'blink_webmcp': {
-      'filepath': 'third_party/blink/public/mojom/content_extraction/script_tools.mojom' \
+      'filepath': 'third_party/blink/public/mojom/content_extraction/model_context.mojom' \
+                  '|third_party/blink/public/mojom/content_extraction/script_tools.mojom' \
                   '|third_party/blink/public/web/.*script_tool' \
                   '|third_party/blink/renderer/core/events/web_mcp' \
                   '|third_party/blink/renderer/core/html/forms/.*_mcp_' \
@@ -2663,7 +2663,8 @@
         'filepath': 'chrome/browser/actor/tools/.*script_tool' \
                     '|chrome/browser/glic/host/.*script_tool' \
                     '|chrome/renderer/actor/.*script_tool' \
-                    '|chrome/test/data/actor/.*script_tool',
+                    '|chrome/test/data/actor/.*script_tool' \
+                    '|content/browser/renderer_host/script_tools/',
     },
     'webnn': {
         'filepath': 'third_party/blink/renderer/modules/ml/webnn/'\

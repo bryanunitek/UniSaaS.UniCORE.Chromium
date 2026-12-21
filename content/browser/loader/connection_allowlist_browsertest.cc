@@ -40,7 +40,7 @@
 #include "content/browser/service_worker/service_worker_context_wrapper.h"
 #include "content/browser/service_worker/service_worker_version.h"
 #include "content/browser/storage_partition_impl.h"
-#include "content/browser/webid/fake_identity_request_dialog_controller.h"
+#include "content/browser/webid/fake_dialog_controller.h"
 #include "content/browser/webid/request_service.h"
 #include "content/browser/webid/test/webid_test_content_browser_client.h"
 #include "content/browser/webid/webid_utils.h"
@@ -1870,11 +1870,13 @@ IN_PROC_BROWSER_TEST_F(ConnectionAllowlistTest,
       target_url.spec() + "\r\n\r\n");
   controllable_response.Done();
 
-  // The redirect is blocked by the network service, so the prefetch fails with
-  // a net error.
+  // For an ineligible redirect, the prefetch status is set to
+  // `PrefetchStatus::kPrefetchFailedIneligibleRedirect` ignoring the specific
+  // `PreloadingEligibility` reason.
   EXPECT_TRUE(WaitForSpeculationRulesPrefetch(
-      redirect_url, PrefetchContainer::LoadState::kFailed,
-      PrefetchStatus::kPrefetchFailedNetError));
+      redirect_url, PrefetchContainer::LoadState::kFailedDeterminedHead,
+      PrefetchStatus::kPrefetchFailedIneligibleRedirect));
+  EXPECT_EQ(prerender_helper().GetRequestCount(target_url), 0);
 }
 
 // Verifies that if a document is controlled by a Service Worker, and the
@@ -3229,8 +3231,8 @@ IN_PROC_BROWSER_TEST_F(ConnectionAllowlistTest,
   // because redirect is not allowed.
   if (IsPrerender2FallbackPrefetchSpecRulesEnabled()) {
     EXPECT_TRUE(WaitForSpeculationRulesPrefetch(
-        redirect_url, PrefetchContainer::LoadState::kFailed,
-        PrefetchStatus::kPrefetchFailedNetError));
+        redirect_url, PrefetchContainer::LoadState::kFailedDeterminedHead,
+        PrefetchStatus::kPrefetchFailedIneligibleRedirect));
   }
 
   // If feature `Prerender2FallbackPrefetchSpecRules` is enabled, the prefetch
@@ -3948,7 +3950,7 @@ class ConnectionAllowlistFedCmTest : public ConnectionAllowlistDevToolsTest {
   void SetTestIdentityRequestDialogController(
       std::optional<std::string> dialog_selected_account,
       WebContents* web_contents = nullptr) {
-    auto controller = std::make_unique<FakeIdentityRequestDialogController>(
+    auto controller = std::make_unique<webid::FakeDialogController>(
         std::move(dialog_selected_account), web_contents);
     test_browser_client_->SetIdentityRequestDialogController(
         std::move(controller));
@@ -5754,7 +5756,9 @@ class ConnectionAllowlistEmailVerificationTest
         future;
     webid::EmailVerifier::GetOrCreateForFrame(
         shell()->web_contents()->GetPrimaryMainFrame())
-        ->CheckIfVerifiable(email, base::DoNothing(), future.GetCallback());
+        ->CheckIfVerifiable(email, /*relying_party_accepted_algs=*/std::nullopt,
+                            webid::EmailVerifier::BrandIconSize{40, 20},
+                            base::DoNothing(), future.GetCallback());
     return future.Get<0>();
   }
 
@@ -5922,8 +5926,10 @@ IN_PROC_BROWSER_TEST_F(ConnectionAllowlistEmailVerificationTest,
       future;
   webid::EmailVerifier::GetOrCreateForFrame(
       shell()->web_contents()->GetPrimaryMainFrame())
-      ->CheckIfVerifiable("jane@example.com", base::DoNothing(),
-                          future.GetCallback());
+      ->CheckIfVerifiable("jane@example.com",
+                          /*relying_party_accepted_algs=*/std::nullopt,
+                          webid::EmailVerifier::BrandIconSize{40, 20},
+                          base::DoNothing(), future.GetCallback());
 
   // Redirect the request from `kDnsPath` to "/another/dns".
   controllable_response.WaitForRequest();
@@ -5989,8 +5995,10 @@ IN_PROC_BROWSER_TEST_F(ConnectionAllowlistEmailVerificationTest,
   base::HistogramTester histogram_tester;
   webid::EmailVerifier::GetOrCreateForFrame(
       shell()->web_contents()->GetPrimaryMainFrame())
-      ->CheckIfVerifiable("jane@example.com", base::DoNothing(),
-                          future.GetCallback());
+      ->CheckIfVerifiable("jane@example.com",
+                          /*relying_party_accepted_algs=*/std::nullopt,
+                          webid::EmailVerifier::BrandIconSize{40, 20},
+                          base::DoNothing(), future.GetCallback());
 
   // Redirect the request from `kDnsPath` to "/another/dns".
   controllable_response.WaitForRequest();

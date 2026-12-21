@@ -4,19 +4,21 @@
 
 #include "base/android/device_info.h"
 
+#include <atomic>
+#include <cstdint>
 #include <optional>
 #include <string>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/synchronization/lock.h"
 #include "base/types/pass_key.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "base/build_info_jni/DeviceInfo_jni.h"
@@ -29,6 +31,9 @@ using aidl::org::chromium::base::IDeviceInfo;
 #endif
 
 namespace base::android::device_info {
+
+using jni_zero::AttachCurrentThread;
+
 #if __ANDROID_API__ < 29
 struct IDeviceInfo {
   std::string gmsVersionCode;
@@ -54,6 +59,14 @@ static base::Lock& get_device_info_lock() {
   static base::NoDestructor<base::Lock> lock;
   return *lock;
 }
+
+// Read lazily on first use because the Java side does a Binder call to
+// system_server, and cached here so later reads skip JNI. Atomic rather than
+// guarded by get_device_info_lock() so that reads never wait on
+// gms_version_code(), which holds that lock across its own Binder call.
+enum class RetailDemoModeState : uint8_t { kUnknown, kDisabled, kEnabled };
+std::atomic<RetailDemoModeState> g_retail_demo_mode_state{
+    RetailDemoModeState::kUnknown};
 
 IDeviceInfo& get_device_info() {
   std::optional<IDeviceInfo>& holder = get_holder();
@@ -96,7 +109,7 @@ const std::string& gms_version_code() {
   base::AutoLock lock(get_device_info_lock());
   if (info.gmsVersionCode.empty()) {
     info.gmsVersionCode =
-        IsJavaAvailable()
+        jni_zero::GetVM() != nullptr
             ? Java_DeviceInfo_getGmsVersionCodeForNative(AttachCurrentThread())
             : "gms versionCode not available.";
   }
@@ -108,6 +121,11 @@ static void JNI_DeviceInfo_SetGmsVersionCode(
   IDeviceInfo& info = get_device_info();
   base::AutoLock lock(get_device_info_lock());
   info.gmsVersionCode = gms_version_code;
+}
+
+static bool JNI_DeviceInfo_IsFoldable() {
+  CHECK(get_holder().has_value());
+  return is_foldable();
 }
 
 void set_gms_version_code_for_test(const std::string& gms_version_code) {
@@ -161,7 +179,33 @@ std::string device_name() {
 }
 
 bool is_retail_demo_mode() {
-  return Java_DeviceInfo_isRetailDemoMode(AttachCurrentThread());
+  RetailDemoModeState state =
+      g_retail_demo_mode_state.load(std::memory_order_relaxed);
+  if (state == RetailDemoModeState::kUnknown) {
+    // Threads racing on the first read all get the same value from Java.
+    state = Java_DeviceInfo_isRetailDemoModeForNative(AttachCurrentThread())
+                ? RetailDemoModeState::kEnabled
+                : RetailDemoModeState::kDisabled;
+    g_retail_demo_mode_state.store(state, std::memory_order_relaxed);
+  }
+  return state == RetailDemoModeState::kEnabled;
+}
+
+static void JNI_DeviceInfo_ClearRetailDemoModeCacheForTesting() {
+  g_retail_demo_mode_state.store(RetailDemoModeState::kUnknown,
+                                 std::memory_order_relaxed);
+}
+
+void set_is_retail_demo_mode_for_testing(bool is_retail_demo_mode) {
+  // The Java setter clears the native cache.
+  Java_DeviceInfo_setIsRetailDemoModeForTesting(  // IN-TEST
+      AttachCurrentThread(), is_retail_demo_mode);
+}
+
+void reset_is_retail_demo_mode_for_testing() {
+  // The Java reset clears the native cache.
+  Java_DeviceInfo_resetIsRetailDemoModeForTesting(  // IN-TEST
+      AttachCurrentThread());
 }
 
 void set_is_xr_for_testing() {

@@ -19,7 +19,6 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.chromium.base.ResettersForTesting;
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
@@ -670,8 +669,10 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
 
         if (willMergingCreateNewGroup) {
             RecordUserAction.record("TabGroup.Created.DropToMergeV2");
-            mTabGroupCreationDialogManager.showDialog(
-                    TabGroupId.toOptionalToken(hoveredCard.getTabGroupId()), tabModel);
+            TabGroupId tabGroupId = hoveredCard.getTabGroupId();
+            if (tabGroupId != null) {
+                mTabGroupCreationDialogManager.showDialog(tabGroupId, tabModel);
+            }
         } else {
             RecordUserAction.record("TabGrid.Drag.DropToMergeV2");
         }
@@ -687,9 +688,9 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
 
     private List<Tab> getTabsForCardIndex(TabModel tabModel, int cardIndex) {
         if (!mModel.isValidIndex(cardIndex)) return List.of();
-        Token tabGroupId = mModel.getTabGroupIdForIndex(cardIndex);
+        TabGroupId tabGroupId = mModel.getTabGroupIdForIndex(cardIndex);
         if (tabGroupId != null) {
-            return tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+            return tabModel.getTabsInGroup(tabGroupId);
         }
         PropertyModel model = mModel.get(cardIndex).model;
         @TabId int tabId = TabProperties.getTabId(model);

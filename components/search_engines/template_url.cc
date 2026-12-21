@@ -331,9 +331,37 @@ std::string TruncateEncodedQuery(std::string_view encoded_query,
   return truncated;
 }
 
-bool IsCryptographicOrLocalhost(const GURL& url) {
+bool IsHttpsOrLocalhost(const GURL& url) {
   return url.is_valid() &&
-         (url.SchemeIsCryptographic() || net::IsLocalhost(url));
+         (url.SchemeIs(url::kHttpsScheme) ||
+          (url.SchemeIs(url::kHttpScheme) && net::IsLocalhost(url)));
+}
+
+GURL GenerateImageURL(const TemplateURL& template_url,
+                      const SearchTermsData& search_terms_data) {
+  if (!template_url.image_url_ref().IsValid(search_terms_data)) {
+    return GURL();
+  }
+  // Populate non-empty placeholders so an attacker cannot hide a host-prefix
+  // placeholder (e.g. `{google:imageURL}https://lens.google.com/upload`).
+  TemplateURLRef::SearchTermsArgs args(u"placeholder");
+  args.image_url = GURL("https://placeholder.invalid/?");
+  args.image_thumbnail_content = "x";
+  args.image_original_size = gfx::Size(1, 1);
+  args.processed_image_dimensions = "1,1";
+  return GURL(template_url.image_url_ref().ReplaceSearchTerms(
+      args, search_terms_data, nullptr));
+}
+
+bool IsTrustedGoogleEndpoint(const GURL& url) {
+  return IsHttpsOrLocalhost(url) &&
+         search_engine_utils::GetEngineType(url) == SEARCH_ENGINE_GOOGLE;
+}
+
+bool IsTrustedGoogleImageEndpoint(const GURL& url) {
+  return IsHttpsOrLocalhost(url) &&
+         (search_engine_utils::GetEngineType(url) == SEARCH_ENGINE_GOOGLE ||
+          url.GetHost() == "lens.google.com");
 }
 
 // Computes the result for TemplateURL::IsTrustedGoogleEngine().
@@ -343,26 +371,29 @@ bool ComputeIsTrustedGoogleEngine(const TemplateURL& template_url,
     return false;
   }
 
-  // Prepopulated engines are built into Chromium and cannot be hijacked or
-  // spoofed by OpenSearch auto-discovery.
-  if (template_url.prepopulate_id() != 0) {
+  // Prepopulated Google is built into Chromium and cannot be hijacked or
+  // spoofed by OpenSearch auto-discovery or Sync.
+  if (template_url.prepopulate_id() == TemplateURLPrepopulateData::google.id) {
     return true;
   }
 
-  if (!IsCryptographicOrLocalhost(
-          template_url.GenerateSearchURL(search_terms_data))) {
+  if (!IsHttpsOrLocalhost(template_url.GenerateSearchURL(search_terms_data))) {
     return false;
   }
 
-  if (template_url.suggestions_url().empty()) {
-    return true;
+  if (!template_url.suggestions_url().empty() &&
+      !IsTrustedGoogleEndpoint(
+          template_url.GenerateSuggestionURL(search_terms_data))) {
+    return false;
   }
 
-  const GURL suggest_url =
-      template_url.GenerateSuggestionURL(search_terms_data);
-  return IsCryptographicOrLocalhost(suggest_url) &&
-         search_engine_utils::GetEngineType(suggest_url) ==
-             SEARCH_ENGINE_GOOGLE;
+  if (!template_url.image_url().empty() &&
+      !IsTrustedGoogleImageEndpoint(
+          GenerateImageURL(template_url, search_terms_data))) {
+    return false;
+  }
+
+  return true;
 }
 
 std::string GetBuiltinImageResourceIdForBaseId(
@@ -942,10 +973,12 @@ bool TemplateURLRef::ParseParameter(size_t start,
   } else if (parameter == "google:iOSSearchLanguage") {
     // TODO(b/343792225): Do not remove this.
     // The google:iOSSearchLanguage parameter does not appear in any template
-    // URL in components/search_engines/prepopulated_engines.json. However,
-    // template URLs may be served from other sources so even though the value
-    // is no longer required, the parameter still needs to be handled. Doing
-    // nothing here will result in simply removing the parameter from the URL.
+    // URL in
+    // third_party/search_engines_data/resources/definitions/prepopulated_engines.json.
+    // However, template URLs may be served from other sources so even though
+    // the value is no longer required, the parameter still needs to be
+    // handled. Doing nothing here will result in simply removing the
+    // parameter from the URL.
   } else if (parameter == "google:contextualSearchVersion") {
     replacements->push_back(
         Replacement(GOOGLE_CONTEXTUAL_SEARCH_VERSION, start));
@@ -1015,8 +1048,9 @@ bool TemplateURLRef::ParseParameter(size_t start,
       url->insert(start, "1");
     }
   } else {
-    // Despite Chrome normally relying on prepopulated_engines.json file, there
-    // are other mechanisms that can supply overrides - see:
+    // Despite Chrome normally relying on
+    // third_party/search_engines_data/resources/definitions/prepopulated_engines.json,
+    // there are other mechanisms that can supply overrides - see:
     // http://cs/search?q=google:acceptedSuggestion
     // The use of these parameters - and Template URLs - was further confirmed
     // by collecting additional data with the help of the crash/ service.
@@ -1840,10 +1874,12 @@ std::string TemplateURLRef::HandleReplacements(
 TemplateURL::AssociatedExtensionInfo::AssociatedExtensionInfo(
     const std::string& extension_id,
     base::Time install_time,
-    bool wants_to_be_default_engine)
+    bool wants_to_be_default_engine,
+    bool is_agent_extension)
     : extension_id(extension_id),
       install_time(install_time),
-      wants_to_be_default_engine(wants_to_be_default_engine) {}
+      wants_to_be_default_engine(wants_to_be_default_engine),
+      is_agent_extension(is_agent_extension) {}
 
 TemplateURL::AssociatedExtensionInfo::~AssociatedExtensionInfo() = default;
 
@@ -1875,7 +1911,8 @@ TemplateURL::TemplateURL(const TemplateURLData& data,
                          Type type,
                          std::string extension_id,
                          base::Time install_time,
-                         bool wants_to_be_default_engine)
+                         bool wants_to_be_default_engine,
+                         bool is_agent_extension)
     : TemplateURL(data, type) {
   DCHECK(type == NORMAL_CONTROLLED_BY_EXTENSION ||
          type == OMNIBOX_API_EXTENSION);
@@ -1883,7 +1920,8 @@ TemplateURL::TemplateURL(const TemplateURLData& data,
   DCHECK(!wants_to_be_default_engine || type != OMNIBOX_API_EXTENSION) << type;
   DCHECK_EQ(kInvalidTemplateURLID, data.id);
   extension_info_ = std::make_unique<AssociatedExtensionInfo>(
-      extension_id, install_time, wants_to_be_default_engine);
+      extension_id, install_time, wants_to_be_default_engine,
+      is_agent_extension);
 }
 
 TemplateURL::TemplateURL(TemplateURL&& other) = default;
@@ -2255,6 +2293,16 @@ bool TemplateURL::IsTrustedGoogleEngine(
         ComputeIsTrustedGoogleEngine(*this, search_terms_data);
   }
   return *is_trusted_google_engine_;
+}
+
+bool TemplateURL::IsImageURLValid(
+    const SearchTermsData& search_terms_data) const {
+  if (image_url().empty() || !image_url_ref().IsValid(search_terms_data)) {
+    return false;
+  }
+
+  return GetEngineType(search_terms_data) != SEARCH_ENGINE_GOOGLE ||
+         IsTrustedGoogleEngine(search_terms_data);
 }
 
 BuiltinEngineType TemplateURL::GetBuiltinEngineType() const {

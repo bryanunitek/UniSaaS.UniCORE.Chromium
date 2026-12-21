@@ -473,15 +473,16 @@ public class TabGroupUiMediator implements BackPressHandler {
     }
 
     private void showTabStrip(Tab tab) {
-        if (Objects.equals(mCurrentTabGroupId, tab.getTabGroupId())) return;
+        TabGroupId tabGroupId = tab.getTabGroupId();
+        if (Objects.equals(mCurrentTabGroupId, tabGroupId)) return;
 
         boolean wasHidden = mCurrentTabGroupId == null;
         hideTabGridDialog();
         updateTabGroupIdForShareByTab(tab);
-        assert tab.getTabGroupId() != null;
+        assert tabGroupId != null;
         List<Tab> listOfTabs = getTabsInGroup(tab);
         mResetHandler.resetStripWithListOfTabs(listOfTabs);
-        mCurrentTabGroupId = tab.getTabGroupId();
+        mCurrentTabGroupId = tabGroupId;
 
         postUpdateInitialScrollIndex(
                 () -> {
@@ -524,13 +525,12 @@ public class TabGroupUiMediator implements BackPressHandler {
     private void updateTabGroupIdForShareByTab(@Nullable Tab tab) {
         if (mTransitiveSharedGroupObserver == null) return;
 
-        if (tab == null || tab.isIncognitoBranded()) {
+        if (tab == null || tab.isOffTheRecord()) {
             mTransitiveSharedGroupObserver.setTabGroupId(/* tabGroupId= */ null);
             return;
         }
 
-        mTransitiveSharedGroupObserver.setTabGroupId(
-                TabGroupId.toOptionalToken(tab.getTabGroupId()));
+        mTransitiveSharedGroupObserver.setTabGroupId(tab.getTabGroupId());
     }
 
     private void onGroupMembersChanged(@Nullable List<GroupMember> members) {

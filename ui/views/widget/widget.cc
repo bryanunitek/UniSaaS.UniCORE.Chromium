@@ -45,6 +45,8 @@
 #include "ui/events/event_utils.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/geometry/size_f.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/accessibility/tree/widget_ax_manager.h"
@@ -1052,7 +1054,11 @@ void Widget::CloseWithReason(ClosedReason closed_reason) {
     return;
   }
 
-  // This logic intentionally exists before the 4 early returns below. If a
+  if (block_close_) {
+    return;
+  }
+
+  // This logic intentionally exists before the 3 early returns below. If a
   // client does not want a Widget to Close(), the client should not call
   // Close(). Each of the cases below is to handle client-specific cases that
   // added logic into this class, rather than modifying the client to not call
@@ -1072,9 +1078,6 @@ void Widget::CloseWithReason(ClosedReason closed_reason) {
       }
       return;
     }
-  }
-  if (block_close_) {
-    return;
   }
   if (non_client_view_ && non_client_view_->OnWindowCloseRequested() ==
                               CloseRequestResult::kCannotClose) {
@@ -1415,6 +1418,14 @@ void Widget::SetOpacity(float opacity) {
 
 void Widget::SetAspectRatio(const gfx::SizeF& aspect_ratio) {
   if (!native_widget_) {
+    return;
+  }
+
+  if (aspect_ratio.IsEmpty()) {
+    native_widget_->SetAspectRatio(aspect_ratio, gfx::Size());
+    return;
+  }
+  if (!IsValidAspectRatio(aspect_ratio)) {
     return;
   }
 

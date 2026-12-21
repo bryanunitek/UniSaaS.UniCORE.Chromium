@@ -80,6 +80,7 @@
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_drive_result.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_image_result.h"
 #import "ios/chrome/browser/composebox/shared/metrics/composebox_metrics_recorder.h"
+#import "ios/chrome/browser/composebox/shared/metrics/voice_search_manual_handoff_tracker.h"
 #import "ios/chrome/browser/composebox/ui/composebox_input_item.h"
 #import "ios/chrome/browser/composebox/ui/composebox_input_item_collection.h"
 #import "ios/chrome/browser/composebox/ui/composebox_model_item.h"
@@ -112,6 +113,7 @@
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_utils.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_util.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/browser/voice/model/voice_search_navigations_tab_helper.h"
 #import "ios/chrome/browser/voice/model/voice_search_url_rewriter.h"
 #import "ios/chrome/common/NSString+Chromium.h"
@@ -137,6 +139,15 @@
 #import "url/gurl.h"
 
 namespace {
+
+using HandoffDestination = VoiceSearchManualHandoffTracker::Destination;
+
+// Returns the Voice Search manual handoff destination of a search fulfilled in
+// AI Mode if `fulfills_in_aim`, or on the Search results page otherwise.
+constexpr HandoffDestination SearchDestination(bool fulfills_in_aim) {
+  return fulfills_in_aim ? HandoffDestination::kAIMode
+                         : HandoffDestination::kSearchResultsPage;
+}
 
 // The timeout for Page Context execution.
 constexpr base::TimeDelta kPageContextTimeout = base::Seconds(10);
@@ -346,6 +357,9 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   BOOL _inNavigation;
   // Whether session end metrics have already been recorded.
   BOOL _sessionEndMetricsRecorded;
+  // Records the outcome of a Voice Plate Stop-to-Edit or manual idle-timeout
+  // handoff into this Composebox.
+  VoiceSearchManualHandoffTracker _manualHandoffTracker;
   // Whether the omnibox is focused.
   BOOL _omniboxFocused;
   // Used to count the number of images added in the session.
@@ -486,6 +500,9 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 - (void)disconnect {
   DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
   [self recordSessionEndMetrics];
+  if (IsVoiceSearchEvolutionPhase1Enabled()) {
+    _manualHandoffTracker.RecordAbandoned();
+  }
   _uiInputState = nil;
   _faviconLoader = nullptr;
   _webStateDeferredExecutor = nil;
@@ -530,6 +547,29 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 }
 
 #pragma mark - Public
+
+- (void)notifyVoiceSearchTranscriptForEditingInserted:(NSString*)transcript {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  if (!IsVoiceSearchEvolutionPhase1Enabled()) {
+    return;
+  }
+  std::set<base::UnguessableToken> attachmentIDs;
+  for (ComposeboxInputItem* item in _items.containedItems) {
+    attachmentIDs.insert(item.identifier);
+  }
+  _manualHandoffTracker.StartHandoff(base::SysNSStringToUTF16(transcript),
+                                     std::move(attachmentIDs),
+                                     _stateManager.activeToolMode);
+}
+
+- (void)notifyVoiceSearchStarting {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  if (!IsVoiceSearchEvolutionPhase1Enabled()) {
+    return;
+  }
+  // Restarting Voice Search discards the transcript handed off to Composebox.
+  _manualHandoffTracker.RecordAbandoned();
+}
 
 - (void)setConsumer:(id<ComposeboxInputPlateConsumer>)consumer {
   DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
@@ -876,6 +916,21 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   [self sendText:query additionalParams:{} fromVoiceSearch:YES];
 }
 
+- (VoiceSearchEntryPoint)voiceSearchEntryPoint {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  return [self isRegularSearchWithoutContext]
+             ? VoiceSearchEntryPoint::kComposebox
+             : VoiceSearchEntryPoint::kComposeboxWithContext;
+}
+
+// Returns whether a query would be a regular search, without an attachment,
+// AI Mode or another tool.
+- (BOOL)isRegularSearchWithoutContext {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  return _uiInputState.activeTool == ComposeboxMode::kRegularSearch &&
+         (!_items || _items.empty);
+}
+
 // Sends `text` with `additionalParams`. `fromVoiceSearch` indicates whether
 // `text` was recognized by Voice Search.
 - (void)sendText:(NSString*)text
@@ -884,10 +939,7 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
   // If the session is null, or if this is a regular search with no attachments,
   // the contextual session is bypassed and a standard search URL is generated.
-  BOOL isRegularSearchWithoutContext =
-      _uiInputState.activeTool == ComposeboxMode::kRegularSearch &&
-      (!_items || _items.empty);
-  if (!_contextualSearchSession || isRegularSearchWithoutContext) {
+  if (!_contextualSearchSession || [self isRegularSearchWithoutContext]) {
     if (_templateURLService) {
       [self recordFulfillmentDestinationIsAIM:NO];
       GURL URL = GetDefaultSearchURLForSearchTerms(_templateURLService,
@@ -1166,15 +1218,17 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
                 visibleInternalButtons
                                           uiInputState:
                                               (ComposeboxUIInputState*)state {
-  [self.metricsRecorder
+  ComposeboxMetricsRecorder* metricsRecorder = self.metricsRecorder;
+  [metricsRecorder recordAttachmentsMenuShown:YES];
+  [metricsRecorder
       recordAttachmentsMenuOpenedWithVisibleButtons:visibleInternalButtons];
 
   for (const auto& tool : state.allowedTools) {
-    [self.metricsRecorder recordToolModeShown:tool];
+    [metricsRecorder recordToolModeShown:tool];
   }
 
   for (ComposeboxModelItem* modelItem in state.modelItems) {
-    [self.metricsRecorder recordModelModeShown:modelItem.modelMode];
+    [metricsRecorder recordModelModeShown:modelItem.modelMode];
   }
 }
 
@@ -2740,6 +2794,18 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   BOOL isAimFollowup = IsAimCobrowseEligible(_profile) &&
                        (_entrypoint == ComposeboxEntrypoint::kCobrowse);
 
+  if (IsVoiceSearchEvolutionPhase1Enabled() &&
+      _manualHandoffTracker.IsActive()) {
+    if (std::optional<HandoffDestination> destination =
+            [self manualHandoffDestinationForURL:destinationURL
+                                    isSearchType:isSearchType
+                                        isAimURL:IsAimURL(destinationURL)
+                                   isAimFollowup:isAimFollowup]) {
+      [self recordManualHandoffSubmissionWithText:text
+                                      destination:*destination];
+    }
+  }
+
   if (isAimFollowup) {
     [self sendAIMFollowup:[NSString cr_fromString16:text]];
     return;
@@ -2805,6 +2871,66 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 }
 
 #pragma mark - Private helpers
+
+// Returns the Voice Search manual handoff destination for an omnibox accept, or
+// `std::nullopt` if the accept does not perform a search or navigation (e.g.
+// pressing Return with empty text in regular search).
+- (std::optional<HandoffDestination>)
+    manualHandoffDestinationForURL:(const GURL&)destinationURL
+                      isSearchType:(BOOL)isSearchType
+                          isAimURL:(BOOL)isAimURL
+                     isAimFollowup:(BOOL)isAimFollowup {
+  if (isAimFollowup) {
+    return HandoffDestination::kAIMode;
+  }
+  switch (_uiInputState.activeTool) {
+    case ComposeboxMode::kRegularSearch: {
+      if ([self isDynamicAIMFulfillmentEnabled] &&
+          (isSearchType || destinationURL.is_empty()) && !_items.empty) {
+        return SearchDestination([self willFulfillInAIM] || isAimURL);
+      }
+      if (!destinationURL.is_valid()) {
+        return std::nullopt;
+      }
+      if (!isSearchType) {
+        return HandoffDestination::kURL;
+      }
+      return SearchDestination(isAimURL);
+    }
+    case ComposeboxMode::kAIM:
+      return HandoffDestination::kAIMode;
+    case ComposeboxMode::kImageGeneration:
+    case ComposeboxMode::kCanvas:
+    case ComposeboxMode::kDeepSearch:
+    case ComposeboxMode::kPTM:
+      return SearchDestination([self willFulfillInAIM]);
+  }
+  NOTREACHED();
+}
+
+// Records the outcome of an active Voice Search manual handoff for the
+// submission of `text` to `destination`.
+- (void)recordManualHandoffSubmissionWithText:(const std::u16string&)text
+                                  destination:(HandoffDestination)destination {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  if (!_manualHandoffTracker.IsActive()) {
+    return;
+  }
+  // Auto-added items (e.g. the current tab) aren't added by the user, so they
+  // aren't counted as added context.
+  std::vector<base::UnguessableToken> attachmentIDs;
+  for (ComposeboxInputItem* item in _items.containedItems) {
+    if (!item.isAutoAdded) {
+      attachmentIDs.push_back(item.identifier);
+    }
+  }
+  _manualHandoffTracker.RecordSubmission({
+      .text = text,
+      .attachment_ids = std::move(attachmentIDs),
+      .tool_mode = _stateManager.activeToolMode,
+      .destination = destination,
+  });
+}
 
 // Whether dynamic AIM fulfillment is enabled for this composebox.
 - (BOOL)isDynamicAIMFulfillmentEnabled {
@@ -2877,19 +3003,20 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 - (void)updateButtonsVisibility {
   using enum ComposeboxInputPlateControls;
   BOOL compactMode = [self compactModeRequired];
+  BOOL isCobrowse = self.isCobrowse;
   BOOL hasAttachments = !_items.empty;
   BOOL hasContent = hasAttachments || _hasText;
   BOOL dseGoogle = [_stateManager isDSEGoogle];
   BOOL eligibleToAIM = [_stateManager isEligibleToAIM];
   BOOL lensAvailable = lens_availability::IsLensAvailable(dseGoogle);
-  BOOL compactInCobrowse = compactMode && self.isCobrowse;
+  BOOL compactInCobrowse = compactMode && isCobrowse;
   BOOL allowsMultimodalActions =
       dseGoogle && eligibleToAIM && !compactInCobrowse;
   BOOL canSend = hasContent && !compactMode && allowsMultimodalActions;
   BOOL hasVisibleContent = compactMode ? _hasText : hasContent;
   // Note: Temporarily disable shortcuts for cobrowse.
   // See http://crbug.com/539904096 for more details.
-  BOOL showShortcuts = !hasVisibleContent && !canSend && !self.isCobrowse;
+  BOOL showShortcuts = !hasVisibleContent && !canSend && !isCobrowse;
   // Hide the plus button is different from !allowsMultimodalActions. When the
   // plus button is hidden, the user can still use multimodal actions from other
   // sources such as drag and drop.
@@ -2897,10 +3024,10 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
       _uiInputState.activeTool == ComposeboxMode::kRegularSearch;
   BOOL isURLQuery = _userInputInProgress && _hasText && !_isSearchQuery;
   BOOL hidePlusButton =
-      !self.isCobrowse && isRegularSearch && compactMode && isURLQuery;
+      !isCobrowse && isRegularSearch && compactMode && isURLQuery;
 
   BOOL showLeadingImage =
-      !self.isCobrowse &&
+      !isCobrowse &&
       (!compactMode || !allowsMultimodalActions || hidePlusButton);
   BOOL allowsAIMControl = _entrypoint != ComposeboxEntrypoint::kCobrowse;
   BOOL shouldPersistAIMButton = allowsAIMControl &&
@@ -2947,6 +3074,9 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   ComposeboxInputPlateControls trailingAction = kNone;
   if (canSend) {
     trailingAction = kSend;
+    if (IsVoiceSearchEvolutionPhase1Enabled() && !_hasText && !isCobrowse) {
+      trailingAction |= kVoice;
+    }
   } else if (showShortcuts) {
     trailingAction |= kVoice;
     trailingAction |= lensAvailable ? kLens : kQRScanner;
@@ -3088,7 +3218,7 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 #pragma mark - VoiceSearchDelegate
 
 - (void)voiceSearchDidReceiveSearchQuery:(NSString*)query {
-  [self sendText:query];
+  [self sendVoiceSearchQuery:query];
 }
 
 #pragma mark - ComposeboxQueryContextualizerDelegate

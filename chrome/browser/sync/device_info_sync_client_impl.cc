@@ -57,7 +57,7 @@ DeviceInfoSyncClientImpl::GetSendTabToSelfReceivingType() const {
 }
 
 // syncer::DeviceInfoSyncClient:
-std::optional<syncer::DeviceInfo::SharingInfo>
+syncer::DeviceInfo::SharingInfo::StatusOrInfo
 DeviceInfoSyncClientImpl::GetLocalSharingInfo() const {
   return SharingSyncPreference::GetLocalSharingInfoForSync(
       profile_->GetPrefs());
@@ -107,31 +107,16 @@ DeviceInfoSyncClientImpl::GetDesktopToIOSPromoReceivingTypes() const {
   return {};
 }
 
-syncer::DeviceInfo::GlicExperimentalTriggeringState
-DeviceInfoSyncClientImpl::GetGlicExperimentalTriggeringState() const {
+syncer::DeviceInfo::GlicExperimentalTriggeringInfo::StatusOrInfo
+DeviceInfoSyncClientImpl::GetGlicExperimentalTriggeringInfo() const {
   auto* service = glic::GlicKeyedService::Get(profile_);
   if (!service) {
-    return syncer::DeviceInfo::GlicExperimentalTriggeringState::kUnavailable;
+    return syncer::DeviceInfo::GlicExperimentalTriggeringInfo();
   }
-  return service->enabling().GetExperimentalTriggeringState();
-}
-
-std::optional<int>
-DeviceInfoSyncClientImpl::GetGlicExperimentalTriggeringVersion() const {
-  auto* service = glic::GlicKeyedService::Get(profile_);
-  if (!service) {
-    return std::nullopt;
-  }
-  return service->enabling().GetExperimentalTriggeringVersion();
-}
-
-base::flat_set<std::string>
-DeviceInfoSyncClientImpl::GetGlicExperimentalTriggeringCapabilities() const {
-  auto* service = glic::GlicKeyedService::Get(profile_);
-  if (!service) {
-    return {};
-  }
-  return service->enabling().GetExperimentalTriggeringCapabilities();
+  return syncer::DeviceInfo::GlicExperimentalTriggeringInfo(
+      service->enabling().GetExperimentalTriggeringState(),
+      service->enabling().GetExperimentalTriggeringVersion(),
+      service->enabling().GetExperimentalTriggeringCapabilities());
 }
 
 syncer::DeviceInfo::PersonalContextInfo::StatusOrInfo

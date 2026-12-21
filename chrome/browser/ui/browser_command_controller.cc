@@ -812,7 +812,6 @@ void BrowserCommandController::InitCommandState() {
       IDC_SHOW_TABS_FROM_OTHER_DEVICES_SIDE_PANEL,
       TabsFromOtherDevicesSidePanelCoordinator::IsSupported(profile()));
   command_updater_->UpdateCommandEnabled(IDC_SHOW_DOWNLOADS, true);
-  command_updater_->UpdateCommandEnabled(IDC_SHOW_COMMENTS_SIDE_PANEL, true);
   command_updater_->UpdateCommandEnabled(IDC_FIND_AND_EDIT_MENU, true);
   command_updater_->UpdateCommandEnabled(IDC_SAVE_AND_SHARE_MENU, true);
   command_updater_->UpdateCommandEnabled(IDC_SHOW_READING_MODE, true);
@@ -1820,14 +1819,15 @@ void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
     return;
   }
 
-  int tab_index = browser_->tab_strip_model()->active_index();
+  const tabs::TabInterface* const active_tab =
+      browser_->tab_strip_model()->GetActiveTab();
   // No commands are updated if there is not yet any selected tab.
-  if (tab_index == TabStripModel::kNoTab) {
+  if (!active_tab) {
     return;
   }
   command_updater_->UpdateCommandEnabled(
       IDC_CLOSE_TAB,
-      web_app::IsTabClosable(browser_->tab_strip_model(), tab_index));
+      web_app::IsTabClosable(browser_->tab_strip_model(), active_tab));
   command_updater_->UpdateCommandEnabled(IDC_WINDOW_CLOSE_TABS_TO_RIGHT,
                                          CanCloseTabsToRight(browser_));
   command_updater_->UpdateCommandEnabled(IDC_WINDOW_CLOSE_OTHER_TABS,

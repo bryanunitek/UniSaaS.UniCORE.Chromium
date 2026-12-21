@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_UI_VIEWS_TABS_TAB_STRIP_ACTION_CONTAINER_H_
 
 #include "base/auto_reset.h"
+#include "base/callback_list.h"
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/glic/browser_ui/glic_split_button_delegate.h"
@@ -18,6 +20,9 @@
 #include "ui/views/mouse_watcher.h"
 #include "ui/views/view.h"
 
+namespace agents {
+class AgentToolbarButtonsContainer;
+}  // namespace agents
 namespace gfx {
 class Insets;
 }
@@ -50,6 +55,9 @@ class TabStripActionContainer : public views::View,
 
   views::LabelButton* GetGlicButtonForTesting() { return glic_button_; }
   views::Separator* GetSeparatorForTesting() { return separator_; }
+  agents::AgentToolbarButtonsContainer* agent_buttons_container() {
+    return agent_buttons_container_;
+  }
 
   // Disables mouse-hover expansion locking for testing while the returned
   // object is alive.
@@ -61,6 +69,10 @@ class TabStripActionContainer : public views::View,
 
   // views::View:
   void AddedToWidget() override;
+  void ChildVisibilityChanged(views::View* child) override;
+  void OnThemeChanged() override;
+  void OnDeviceScaleFactorChanged(float old_device_scale_factor,
+                                  float new_device_scale_factor) override;
 
   // views::MouseWatcherListener:
   void MouseMovedOutOfHost() override;
@@ -92,6 +104,15 @@ class TabStripActionContainer : public views::View,
 
   void UpdateButtonBorders(gfx::Insets button_insets);
 
+  // Returns the width to reserve in the horizontal tab strip's right grab
+  // handle when `kGlicHorizontalTabToolbarButtonWhitespace` is enabled with
+  // `reserve_space=true` and the Gemini button would otherwise be shown in the
+  // tab strip.
+  int reserved_glic_width() const { return reserved_glic_width_; }
+
+  base::CallbackListSubscription RegisterReservedGlicWidthChangedCallback(
+      base::RepeatingCallback<void(int)> callback);
+
  private:
   friend class TabStripActionContainerBrowserTest;
 
@@ -122,6 +143,10 @@ class TabStripActionContainer : public views::View,
   // Update the Glic and GlicActor button borders when showing or hiding the
   // task icon container.
   void UpdateGlicActorButtonContainerBorders();
+
+  // Updates borders and outer margins of the agent buttons container to match
+  // `glic_button_` spacing whether or not `glic_button_` is visible.
+  void UpdateAgentButtonsContainerBorders();
 
   // View where, if the mouse is currently over its bounds, the expansion state
   // will not change. Changes will be staged until after the mouse exits the
@@ -159,13 +184,20 @@ class TabStripActionContainer : public views::View,
   // Update visibility of separator.
   void UpdateSeparatorVisibility();
 
+  int CalculateReservedGlicWidth() const;
+  void UpdateReservedGlicWidth();
+
   bool should_show_glic_button_ = false;
+  int reserved_glic_width_ = 0;
+  base::RepeatingCallbackList<void(int)> reserved_glic_width_changed_callbacks_;
 
   // The button currently holding the lock to be shown/hidden.
   raw_ptr<TabStripNudgeButton> locked_expansion_button_ = nullptr;
 
   raw_ptr<views::Separator> separator_ = nullptr;
 
+  raw_ptr<agents::AgentToolbarButtonsContainer> agent_buttons_container_ =
+      nullptr;
   raw_ptr<GlicAndActorButtonsContainer> glic_actor_button_container_ = nullptr;
   raw_ptr<glic::TabStripGlicButton> glic_button_ = nullptr;
   raw_ptr<glic::TabStripGlicActorTaskIcon> glic_secondary_button_ = nullptr;

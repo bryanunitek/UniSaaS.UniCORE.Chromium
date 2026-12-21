@@ -32,14 +32,19 @@
 #include "base/json/json_string_value_serializer.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/syslog_logging.h"
 #include "base/system/sys_info.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "base/values.h"
 #include "chrome/browser/ash/accessibility/accessibility_manager.h"
 #include "chrome/browser/ash/app_mode/kiosk_app_types.h"
 #include "chrome/browser/ash/app_mode/kiosk_controller.h"
@@ -59,6 +64,7 @@
 #include "chrome/browser/ash/login/fjord_oobe/proto/fjord_oobe_state.pb.h"
 #include "chrome/browser/ash/login/hwid_checker.h"
 #include "chrome/browser/ash/login/login_wizard.h"
+#include "chrome/browser/ash/login/oobe_metrics_helper.h"
 #include "chrome/browser/ash/login/oobe_screen.h"
 #include "chrome/browser/ash/login/quick_unlock/quick_unlock_utils.h"
 #include "chrome/browser/ash/login/quickstart_controller.h"
@@ -94,6 +100,7 @@
 #include "chrome/browser/ash/login/screens/gaia_screen.h"
 #include "chrome/browser/ash/login/screens/gemini_intro_screen.h"
 #include "chrome/browser/ash/login/screens/gesture_navigation_screen.h"
+#include "chrome/browser/ash/login/screens/guest_tos_screen.h"
 #include "chrome/browser/ash/login/screens/hardware_data_collection_screen.h"
 #include "chrome/browser/ash/login/screens/hid_detection_screen.h"
 #include "chrome/browser/ash/login/screens/install_attributes_error_screen.h"
@@ -106,6 +113,8 @@
 #include "chrome/browser/ash/login/screens/network_screen.h"
 #include "chrome/browser/ash/login/screens/offline_login_screen.h"
 #include "chrome/browser/ash/login/screens/online_authentication_screen.h"
+#include "chrome/browser/ash/login/screens/os_install_screen.h"
+#include "chrome/browser/ash/login/screens/os_trial_screen.h"
 #include "chrome/browser/ash/login/screens/osauth/apply_online_password_screen.h"
 #include "chrome/browser/ash/login/screens/osauth/cryptohome_recovery_screen.h"
 #include "chrome/browser/ash/login/screens/osauth/cryptohome_recovery_setup_screen.h"
@@ -118,6 +127,7 @@
 #include "chrome/browser/ash/login/screens/osauth/recovery_eligibility_screen.h"
 #include "chrome/browser/ash/login/screens/osauth/remove_local_auth_factors_screen.h"
 #include "chrome/browser/ash/login/screens/packaged_license_screen.h"
+#include "chrome/browser/ash/login/screens/parental_handoff_screen.h"
 #include "chrome/browser/ash/login/screens/perks_discovery_screen.h"
 #include "chrome/browser/ash/login/screens/personalized_recommend_apps_screen.h"
 #include "chrome/browser/ash/login/screens/pin_setup_screen.h"
@@ -130,6 +140,7 @@
 #include "chrome/browser/ash/login/screens/smart_privacy_protection_screen.h"
 #include "chrome/browser/ash/login/screens/split_modifier_keyboard_info_screen.h"
 #include "chrome/browser/ash/login/screens/sync_consent_screen.h"
+#include "chrome/browser/ash/login/screens/terms_of_service_screen.h"
 #include "chrome/browser/ash/login/screens/theme_selection_screen.h"
 #include "chrome/browser/ash/login/screens/touchpad_scroll_screen.h"
 #include "chrome/browser/ash/login/screens/tpm_error_screen.h"
@@ -152,8 +163,9 @@
 #include "chrome/browser/ash/policy/core/device_cloud_policy_manager_ash.h"
 #include "chrome/browser/ash/policy/enrollment/auto_enrollment_controller.h"
 #include "chrome/browser/ash/policy/enrollment/enrollment_requisition_manager.h"
+#include "chrome/browser/ash/settings/device_settings_service.h"
 #include "chrome/browser/ash/settings/stats_reporting_controller.h"
-#include "chrome/browser/ash/system/device_disabling_manager.h"
+#include "chrome/browser/ash/system/device_disabled_state_tracker.h"
 #include "chrome/browser/ash/system/timezone_resolver_manager.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_process_platform_part.h"
@@ -267,7 +279,9 @@
 #include "chromeos/ash/experiences/arc/session/arc_bridge_service.h"
 #include "chromeos/ash/services/cros_healthd/private/cpp/dlc_utils.h"
 #include "chromeos/ash/services/rollback_network_config/public/mojom/rollback_network_config.mojom.h"
+#include "components/account_id/account_id.h"
 #include "components/application_locale_storage/application_locale_storage.h"
+#include "components/component_updater/ash/component_manager_ash.h"
 #include "components/language/core/browser/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
@@ -459,6 +473,1386 @@ WizardController* WizardController::default_controller() {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// WizardController::Impl:
+
+class WizardController::Impl : public OobeUI::Observer {
+ public:
+  // `controller` must be non-null and must outlive `this`.
+  explicit Impl(WizardController* controller)
+      : controller_(CHECK_DEREF(controller)) {}
+  Impl(const Impl&) = delete;
+  Impl& operator=(const Impl&) = delete;
+  ~Impl() override = default;
+
+  void ObserveOobeUI(OobeUI* oobe_ui) { oobe_ui_observation_.Observe(oobe_ui); }
+  OobeUI* GetObservedOobeUI() { return oobe_ui_observation_.GetSource(); }
+
+  // OobeUI::Observer:
+  void OnCurrentScreenChanged(OobeScreenId, OobeScreenId) override {}
+  void OnDestroyingOobeUI() override;
+
+  void OnDrivePinningScreenExit(DrivePinningScreen::Result result);
+  void OnFingerprintSetupScreenExit(FingerprintSetupScreen::Result result);
+  void OnGaiaScreenExit(GaiaScreen::Result result);
+  void OnSyncConsentScreenExit(SyncConsentScreen::Result result);
+  void OnHidDetectionScreenExit(HIDDetectionScreen::Result result);
+  void OnWelcomeScreenExit(WelcomeScreen::Result result);
+  void OnQuickStartScreenExit(QuickStartScreen::Result result);
+  void OnUpdateScreenExit(UpdateScreen::Result result);
+  void OnAutoEnrollmentCheckScreenExit(
+      AutoEnrollmentCheckScreen::Result result);
+  void OnDemoPreferencesScreenExit(DemoPreferencesScreen::Result result);
+  void OnDemoSetupScreenExit(DemoSetupScreen::Result result);
+  void OnUserCreationScreenExit(UserCreationScreen::Result result);
+  void OnSamlConfirmPasswordScreenExit(
+      SamlConfirmPasswordScreen::Result result);
+  void OnLocaleSwitchScreenExit(LocaleSwitchScreen::Result result);
+  void OnRecoveryEligibilityScreenExit(
+      RecoveryEligibilityScreen::Result result);
+  void OnTermsOfServiceScreenExit(TermsOfServiceScreen::Result result);
+  void OnEnterOldPasswordScreenExit(EnterOldPasswordScreen::Result result);
+  void OnLocalDataLossWarningScreenExit(
+      LocalDataLossWarningScreen::Result result);
+  void OnCryptohomeRecoverySetupScreenExit(
+      CryptohomeRecoverySetupScreen::Result result);
+  void OnPasswordSelectionScreenExit(PasswordSelectionScreen::Result result);
+  void OnPinSetupScreenExit(PinSetupScreen::Result result);
+  void OnRecommendAppsScreenExit(RecommendAppsScreen::Result result);
+  void OnAiIntroScreenExit(AiIntroScreen::Result result);
+  void OnGeminiIntroScreenExit(GeminiIntroScreen::Result result);
+  void OnMultiDeviceSetupScreenExit(MultiDeviceSetupScreen::Result result);
+  void OnGestureNavigationScreenExit(GestureNavigationScreen::Result result);
+  void OnMarketingOptInScreenExit(MarketingOptInScreen::Result result);
+  void OnPackagedLicenseScreenExit(PackagedLicenseScreen::Result result);
+  void OnFamilyLinkNoticeScreenExit(FamilyLinkNoticeScreen::Result result);
+  void OnOnlineAuthenticationScreenExit(OnlineAuthenticationScreen::Result);
+  void OnUserAllowlistCheckScreenExit(UserAllowlistCheckScreen::Result);
+  void OnParentalHandoffScreenExit(ParentalHandoffScreen::Result result);
+  void OnOfflineLoginScreenExit(OfflineLoginScreen::Result result);
+  void OnOsTrialScreenExit(OsTrialScreen::Result result);
+  void OnConsolidatedConsentScreenExit(
+      ConsolidatedConsentScreen::Result result);
+  void OnGuestTosScreenExit(GuestTosScreen::Result result);
+  void OnHWDataCollectionScreenExit(HWDataCollectionScreen::Result result);
+  void OnSmartPrivacyProtectionScreenExit(
+      SmartPrivacyProtectionScreen::Result result);
+  void OnThemeSelectionScreenExit(ThemeSelectionScreen::Result result);
+  void OnChoobeScreenExit(ChoobeScreen::Result result);
+  void OnTouchpadScreenExit(TouchpadScrollScreen::Result result);
+  void OnDisplaySizeScreenExit(DisplaySizeScreen::Result result);
+  void OnGaiaInfoScreenExit(GaiaInfoScreen::Result result);
+  void OnAddChildScreenExit(AddChildScreen::Result result);
+  void OnConsumerUpdateScreenExit(ConsumerUpdateScreen::Result result);
+  void OnLocalPasswordSetupScreenExit(LocalPasswordSetupScreen::Result result);
+  void OnApplyOnlinePasswordScreenExit(
+      ApplyOnlinePasswordScreen::Result result);
+  void OnOSAuthErrorScreenExit(OSAuthErrorScreen::Result result);
+  void OnFactorSetupSuccessScreenExit(FactorSetupSuccessScreen::Result result);
+  void OnCategoriesSelectionScreenExit(
+      CategoriesSelectionScreen::Result result);
+  void OnPersonalizedRecomendAppsScreenExit(
+      PersonalizedRecommendAppsScreen::Result result);
+  void OnPerksDiscoveryScreenExit(PerksDiscoveryScreen::Result result);
+  void OnFjordImageSelectionScreenExit(
+      FjordImageSelectionScreen::Result result);
+  void OnRemoveLocalAuthFactorsScreenExit(
+      RemoveLocalAuthFactorsScreen::Result result);
+  void OnSplitModifierKeyboardInfoScreenExit(
+      SplitModifierKeyboardInfoScreen::Result result);
+
+  // Shows default screen depending on device ownership.
+  void OnOwnershipStatusCheckDone(
+      DeviceSettingsService::OwnershipStatus status);
+
+  // Aborts Quick Start if the flow is ongoing.
+  void MaybeAbortQuickStartFlow(
+      quick_start::QuickStartController::AbortFlowReason reason);
+
+  base::WeakPtr<Impl> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+
+ private:
+  const raw_ref<WizardController> controller_;
+  base::ScopedObservation<OobeUI, OobeUI::Observer> oobe_ui_observation_{this};
+  base::WeakPtrFactory<Impl> weak_factory_{this};
+};
+
+void WizardController::Impl::OnDestroyingOobeUI() {
+  controller_->previous_screens_.clear();
+
+  // Reset `current_screen_` to prevent its usage after OobeUI is gone.
+  controller_->ResetCurrentScreen();
+
+  // Reset screens, they should not access handlers anymore.
+  // TODO(https://crbug.com/1309022): This should probably be removed when all
+  // the screen/handlers migrated to the new patterns.
+  controller_->screen_manager_->Shutdown();
+  oobe_ui_observation_.Reset();
+}
+
+void WizardController::Impl::OnDrivePinningScreenExit(
+    DrivePinningScreen::Result result) {
+  controller_->OnScreenExit(DrivePinningScreenView::kScreenId,
+                            DrivePinningScreen::GetResultString(result));
+  if (features::IsOobeDisplaySizeEnabled()) {
+    controller_->ShowDisplaySizeScreen();
+  } else {
+    OnDisplaySizeScreenExit(DisplaySizeScreen::Result::kNotApplicable);
+  }
+}
+
+// After FingerprintSetup, PIN is offered as an additional factor, unless:
+// - The user has already set a PIN as their main factor.
+// - The user chose 'Use Password instead' when offered a PIN.
+void WizardController::Impl::OnFingerprintSetupScreenExit(
+    FingerprintSetupScreen::Result result) {
+  controller_->OnScreenExit(FingerprintSetupScreenView::kScreenId,
+                            FingerprintSetupScreen::GetResultString(result));
+  const bool pin_was_already_set =
+      controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode ==
+      WizardContext::PinSetupMode::kAlreadyPerformed;
+  const bool user_chose_password_instead =
+      controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode ==
+      WizardContext::PinSetupMode::kUserChosePasswordInstead;
+
+  if (pin_was_already_set || user_chose_password_instead) {
+    controller_->FinishAuthFactorsSetup();
+  } else {
+    controller_->ShowPinSetupScreenAsSecondaryFactor();
+  }
+}
+
+void WizardController::Impl::OnGaiaScreenExit(GaiaScreen::Result result) {
+  controller_->OnScreenExit(GaiaView::kScreenId,
+                            GaiaScreen::GetResultString(result));
+  switch (result) {
+    case GaiaScreen::Result::BACK_CHILD:
+      controller_->ShowAddChildScreen();
+      break;
+    case GaiaScreen::Result::BACK:
+    case GaiaScreen::Result::CANCEL: {
+      if (features::IsOobeSoftwareUpdateEnabled()) {
+        // When `OobeSoftwareUpdate` is enabled, clicking the back button should
+        // return the user to the user creation screen if it is enabled or the
+        // user is still in the oobe flow.
+        if ((controller_->wizard_context_->is_user_creation_enabled ||
+             !controller_->wizard_context_->is_add_person_flow) &&
+            result == GaiaScreen::Result::BACK) {
+          controller_->AdvanceToScreen(UserCreationView::kScreenId);
+          break;
+        }
+      }
+      if (controller_->wizard_context_->is_user_creation_enabled) {
+        // `Result::BACK` and `Result::BACK_CHILD` are only triggered when
+        // pressing back button. It goes back to GaiaInfoScreenView if user
+        // creation is enabled; otherwise, it behaves the same as
+        // `Result::CANCEL` which is triggered by pressing ESC key.
+        if (result == GaiaScreen::Result::BACK) {
+          if (controller_->wizard_context_->is_add_person_flow) {
+            controller_->AdvanceToScreen(UserCreationView::kScreenId);
+          } else {
+            controller_->AdvanceToScreen(GaiaInfoScreenView::kScreenId);
+          }
+          break;
+        }
+      }
+
+      controller_->GetScreen<GaiaScreen>()->Reset();
+      // If a default redirection to third party IdP is set we can hide the
+      // dialog.
+      const bool gaia_page_defaults_to_saml = IsGaiaPageDefaultsToSAML();
+      const bool no_previous_screen =
+          LoginDisplayHost::default_host()->HasUserPods() &&
+          !controller_->wizard_context_->is_user_creation_enabled;
+      const bool new_user_saml_redirect =
+          !LoginDisplayHost::default_host()->HasUserPods() &&
+          gaia_page_defaults_to_saml;
+      if (no_previous_screen || new_user_saml_redirect) {
+        LoginDisplayHost::default_host()->HideOobeDialog(
+            gaia_page_defaults_to_saml);
+      } else {
+        controller_->GetScreen<GaiaScreen>()->LoadOnlineGaia();
+      }
+      break;
+    }
+    case GaiaScreen::Result::ENTERPRISE_ENROLL:
+      controller_->ShowEnrollmentScreenIfEligible();
+      break;
+    case GaiaScreen::Result::ENTER_QUICK_START:
+      [[fallthrough]];
+    case GaiaScreen::Result::QUICK_START_ONGOING:
+      controller_->ShowQuickStartScreen();
+      break;
+    case GaiaScreen::Result::ERROR_OOBE_NOT_COMPLETED:
+      GetLoginDisplayHost()
+          ->GetOobeMetricsHelper()
+          ->RecordOobeNotCompletedErrorTrigger(
+              OobeMetricsHelper::OobeNotCompletedTrigger::kGaiaScreen);
+      controller_->ShowSignInFatalErrorScreen(
+          SignInFatalErrorScreen::Error::kOobeCompletionSkipped,
+          base::DictValue());
+      break;
+  }
+}
+
+void WizardController::Impl::OnSyncConsentScreenExit(
+    SyncConsentScreen::Result result) {
+  controller_->OnScreenExit(SyncConsentScreenView::kScreenId,
+                            SyncConsentScreen::GetResultString(result));
+  if (switches::IsRevenBranding()) {
+    controller_->AdvanceToScreen(HWDataCollectionView::kScreenId);
+    return;
+  }
+
+  controller_->StartAuthFactorsSetup();
+}
+
+void WizardController::Impl::OnHidDetectionScreenExit(
+    HIDDetectionScreen::Result result) {
+  controller_->OnScreenExit(HIDDetectionView::kScreenId,
+                            HIDDetectionScreen::GetResultString(result));
+
+  if (result == HIDDetectionScreen::Result::SKIPPED_FOR_TESTS &&
+      controller_->current_screen_) {
+    return;
+  }
+
+  controller_->AdvanceToScreenAfterHIDDetection(ash::OOBE_SCREEN_UNKNOWN);
+}
+
+void WizardController::Impl::OnWelcomeScreenExit(WelcomeScreen::Result result) {
+  controller_->OnScreenExit(WelcomeView::kScreenId,
+                            WelcomeScreen::GetResultString(result));
+
+  switch (result) {
+    case WelcomeScreen::Result::kSetupDemo:
+      controller_->StartDemoModeSetup();
+      return;
+    case WelcomeScreen::Result::kEnableDebugging:
+      controller_->ShowEnableDebuggingScreen();
+      return;
+    case WelcomeScreen::Result::kNextOSInstall:
+      controller_->ShowOsTrialScreen();
+      return;
+    case WelcomeScreen::Result::kNext:
+      controller_->ShowNetworkScreen();
+      return;
+    case WelcomeScreen::Result::kQuickStart:
+      controller_->ShowQuickStartScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnQuickStartScreenExit(
+    QuickStartScreen::Result result) {
+  controller_->OnScreenExit(QuickStartView::kScreenId,
+                            QuickStartScreen::GetResultString(result));
+  switch (result) {
+    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_WELCOME:
+      controller_->ShowWelcomeScreen();
+      return;
+    case QuickStartScreen::Result::WIFI_CREDENTIALS_RECEIVED:
+    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_NETWORK:
+      controller_->ShowNetworkScreen();
+      return;
+    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_GAIA_INFO:
+      CHECK(StartupUtils::IsOobeCompleted(controller_->local_state_.get()));
+      controller_->AdvanceToScreen(GaiaInfoScreenView::kScreenId);
+      return;
+    case ash::QuickStartScreen::Result::FALLBACK_URL_ON_GAIA:
+      CHECK(StartupUtils::IsOobeCompleted(controller_->local_state_.get()));
+      controller_->wizard_context_->gaia_config.gaia_path =
+          WizardContext::GaiaPath::kQuickStartFallback;
+      controller_->wizard_context_->gaia_config
+          .quick_start_fallback_path_contents =
+          controller_->quickstart_controller_->GetFallbackUrl();
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      return;
+    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_SIGNIN:
+      CHECK(StartupUtils::IsOobeCompleted(controller_->local_state_.get()));
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      return;
+    // Last step of the QuickStart flow. This is triggered immediately
+    // after the 'RecoveryEligibility' screen and continues OOBE into
+    // the TermsOfServiceScreen
+    case QuickStartScreen::Result::SETUP_COMPLETE_NEXT_BUTTON:
+      CHECK(StartupUtils::IsOobeCompleted(controller_->local_state_.get()));
+      controller_->quickstart_controller_->RecordFlowFinished();
+      controller_->AdvanceToScreen(TermsOfServiceScreenView::kScreenId);
+  }
+}
+
+void WizardController::Impl::OnUpdateScreenExit(UpdateScreen::Result result) {
+  controller_->OnScreenExit(UpdateView::kScreenId,
+                            UpdateScreen::GetResultString(result));
+
+  switch (result) {
+    case UpdateScreen::Result::UPDATE_NOT_REQUIRED:
+    case UpdateScreen::Result::UPDATE_CHECK_TIMEOUT:
+    case UpdateScreen::Result::UPDATE_SKIPPED:
+    case UpdateScreen::Result::UPDATE_OPT_OUT_INFO_SHOWN:
+      controller_->OnUpdateCompleted();
+      break;
+    case UpdateScreen::Result::UPDATE_ERROR:
+      // Ignore update errors if the OOBE flow has already completed - this
+      // prevents the user getting blocked from getting to the login screen.
+      if (controller_->is_out_of_box_) {
+        controller_->ShowNetworkScreen();
+      } else {
+        controller_->OnUpdateCompleted();
+      }
+      break;
+  }
+}
+
+void WizardController::Impl::OnAutoEnrollmentCheckScreenExit(
+    AutoEnrollmentCheckScreen::Result result) {
+  controller_->OnScreenExit(AutoEnrollmentCheckScreenView::kScreenId,
+                            AutoEnrollmentCheckScreen::GetResultString(result));
+  VLOG(1) << "WizardController::OnAutoEnrollmentCheckScreenExit()";
+  // Check whether the device is disabled. OnDeviceDisabledChecked() will be
+  // invoked when the result of this check is known. Until then, the current
+  // screen will remain visible and will continue showing a spinner.
+  auto* device_disabled_state_tracker =
+      g_browser_process->platform_part()->device_disabled_state_tracker();
+  CHECK(device_disabled_state_tracker);
+  device_disabled_state_tracker->CheckWhetherDeviceDisabledDuringOOBE(
+      base::BindRepeating(&WizardController::OnDeviceDisabledChecked,
+                          controller_->weak_factory_.GetWeakPtr()));
+}
+
+void WizardController::Impl::OnDemoPreferencesScreenExit(
+    DemoPreferencesScreen::Result result) {
+  controller_->OnScreenExit(DemoPreferencesScreenView::kScreenId,
+                            DemoPreferencesScreen::GetResultString(result));
+
+  CHECK(controller_->demo_setup_controller_, base::NotFatalUntil::M160);
+
+  switch (result) {
+    case DemoPreferencesScreen::Result::COMPLETED:
+      controller_->demo_setup_controller_->set_demo_config(
+          DemoSession::DemoModeConfig::kOnline);
+      controller_->MaybeTakeTPMOwnership();
+      controller_->PerformPostNetworkScreenActions();
+      controller_->InitiateOOBEUpdate();
+      break;
+    case DemoPreferencesScreen::Result::CANCELED:
+      controller_->ShowNetworkScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnDemoSetupScreenExit(
+    DemoSetupScreen::Result result) {
+  controller_->OnScreenExit(DemoSetupScreenView::kScreenId,
+                            DemoSetupScreen::GetResultString(result));
+
+  CHECK(controller_->demo_setup_controller_, base::NotFatalUntil::M160);
+  controller_->demo_setup_controller_.reset();
+
+  switch (result) {
+    case DemoSetupScreen::Result::kCompleted:
+      controller_->PerformOOBECompletedActions(
+          OobeMetricsHelper::CompletedPreLoginOobeFlowType::kDemo);
+      CHECK(controller_->metrics_service_);
+      CHECK(controller_->device_restriction_schedule_controller_);
+      SwitchWebUItoMojo(
+          &controller_->local_state_.get(), controller_->metrics_service_.get(),
+          &controller_->application_locale_storage_.get(),
+          controller_->shared_url_loader_factory_,
+          &controller_->browser_policy_connector_ash_.get(),
+          controller_->component_manager_ash_,
+          controller_->device_restriction_schedule_controller_.get(),
+          &controller_->multi_user_sign_in_policy_controller_.get(),
+          &controller_->system_clock_.get(),
+          &controller_->timezone_resolver_manager_.get());
+      break;
+    case DemoSetupScreen::Result::kCanceled:
+      controller_->ShowWelcomeScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnUserCreationScreenExit(
+    UserCreationScreen::Result result) {
+  controller_->OnScreenExit(UserCreationView::kScreenId,
+                            UserCreationScreen::GetResultString(result));
+  switch (result) {
+    case UserCreationScreen::Result::SIGNIN_SCHOOL:
+      MaybeAbortQuickStartFlow(
+          quick_start::QuickStartController::AbortFlowReason::SIGNIN_SCHOOL);
+      [[fallthrough]];
+    case UserCreationScreen::Result::SIGNIN_TRIAGE:
+      controller_->GetLocalState()->SetBoolean(prefs::kOobeIsConsumerSegment,
+                                               true);
+      StartupUtils::SaveScreenAfterConsumerUpdate(
+          controller_->local_state_.get(), GaiaView::kScreenId.name);
+      controller_->ShowConsumerUpdateScreen();
+      break;
+    case UserCreationScreen::Result::SIGNIN:
+      if (features::IsOobeSoftwareUpdateEnabled()) {
+        controller_->GetLocalState()->SetBoolean(prefs::kOobeIsConsumerSegment,
+                                                 true);
+        StartupUtils::SaveScreenAfterConsumerUpdate(
+            controller_->local_state_.get(),
+            GaiaInfoScreenView::kScreenId.name);
+        controller_->ShowConsumerUpdateScreen();
+      } else {
+        controller_->ShowGaiaInfoScreen();
+      }
+      break;
+    case UserCreationScreen::Result::SKIPPED:
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+    case UserCreationScreen::Result::ADD_CHILD:
+      MaybeAbortQuickStartFlow(
+          quick_start::QuickStartController::AbortFlowReason::ADD_CHILD);
+      if (features::IsOobeSoftwareUpdateEnabled()) {
+        StartupUtils::SaveScreenAfterConsumerUpdate(
+            controller_->local_state_.get(),
+            AddChildScreenView::kScreenId.name);
+        controller_->ShowConsumerUpdateScreen();
+      } else {
+        controller_->ShowAddChildScreen();
+      }
+      break;
+    case UserCreationScreen::Result::ENTERPRISE_ENROLL_TRIAGE:
+    case UserCreationScreen::Result::ENTERPRISE_ENROLL_SHORTCUT:
+      controller_->wizard_context_->enrollment_preference_ =
+          WizardContext::EnrollmentPreference::kEnterprise;
+      controller_->ShowEnrollmentScreenIfEligible();
+      break;
+    case UserCreationScreen::Result::KIOSK_ENTERPRISE_ENROLL:
+      controller_->wizard_context_->enrollment_preference_ =
+          WizardContext::EnrollmentPreference::kKiosk;
+      controller_->ShowEnrollmentScreenIfEligible();
+      break;
+    case UserCreationScreen::Result::CANCEL:
+      LoginDisplayHost::default_host()->HideOobeDialog();
+      break;
+  }
+}
+
+void WizardController::Impl::OnSamlConfirmPasswordScreenExit(
+    SamlConfirmPasswordScreen::Result result) {
+  controller_->OnScreenExit(SamlConfirmPasswordView::kScreenId,
+                            SamlConfirmPasswordScreen::GetResultString(result));
+  switch (result) {
+    case SamlConfirmPasswordScreen::Result::kSuccess:
+    case SamlConfirmPasswordScreen::Result::kNotApplicable:
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          // `user_context` is only set on the wizard context for pre-cryptohome
+          // SAML confirm password screen exit. This can happen when the user is
+          // ephemeral as we always show the confirm password screen for
+          // ephemeral users before cryptohome mount.
+          if (controller_->wizard_context_->user_context != nullptr) {
+            controller_->CompleteLogin();
+          } else {
+            // Continue initial setup by showing other auth factors flows.
+            controller_->ShowPinSetupScreenAsMainFactor();
+          }
+          break;
+        case WizardContext::AuthChangeFlow::kRecovery:
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          // During reauthentication/recovery the SAML confirm password screen
+          // is only shown before Cryptohome is mounted.
+          controller_->CompleteLogin();
+          break;
+      }
+      break;
+    case SamlConfirmPasswordScreen::Result::kCancel:
+      if (features::IsManagedLocalPinAndPasswordEnabled() &&
+          IsInitialSetup(*controller_->wizard_context_)) {
+        // In case of an InitialSetup and user clicking cancel we should
+        // invalidate the token and logout out to the main screen, to make sure
+        // that there is no left over user state.
+        InvalidateTokenAndRequestSignout(*controller_->wizard_context_);
+      } else {
+        LoginDisplayHost::default_host()->StartSignInScreen();
+      }
+      return;
+    case SamlConfirmPasswordScreen::Result::kTooManyAttempts:
+      controller_->wizard_context_->is_scraped_password_verification_failure =
+          true;
+      controller_->ShowSignInFatalErrorScreen(
+          SignInFatalErrorScreen::Error::kScrapedPasswordVerificationFailure,
+          base::DictValue());
+      break;
+  }
+}
+
+void WizardController::Impl::OnLocaleSwitchScreenExit(
+    LocaleSwitchScreen::Result result) {
+  controller_->OnScreenExit(LocaleSwitchView::kScreenId,
+                            LocaleSwitchScreen::GetResultString(result));
+  controller_->AdvanceToScreen(RecoveryEligibilityView::kScreenId);
+}
+
+void WizardController::Impl::OnRecoveryEligibilityScreenExit(
+    RecoveryEligibilityScreen::Result result) {
+  controller_->OnScreenExit(RecoveryEligibilityView::kScreenId,
+                            RecoveryEligibilityScreen::GetResultString(result));
+  // QuickStart's 'Setup Complete' screen step is the first screen
+  // that a user sees after logging in. It just shows a 'Next' button
+  // which exits the screen into the TermsOfServiceScreen
+  if (controller_->wizard_context_->quick_start_enabled &&
+      controller_->wizard_context_->quick_start_setup_ongoing) {
+    controller_->AdvanceToScreen(QuickStartView::kScreenId);
+  } else {
+    controller_->AdvanceToScreen(TermsOfServiceScreenView::kScreenId);
+  }
+}
+
+void WizardController::Impl::OnTermsOfServiceScreenExit(
+    TermsOfServiceScreen::Result result) {
+  controller_->OnScreenExit(TermsOfServiceScreenView::kScreenId,
+                            TermsOfServiceScreen::GetResultString(result));
+
+  switch (result) {
+    case TermsOfServiceScreen::Result::ACCEPTED:
+    case TermsOfServiceScreen::Result::NOT_APPLICABLE:
+      if (controller_->wizard_context_->screen_after_managed_tos ==
+          ash::OOBE_SCREEN_UNKNOWN) {
+        controller_->OnOobeFlowFinished();
+        return;
+      }
+      controller_->AdvanceToScreen(
+          controller_->wizard_context_->screen_after_managed_tos);
+      break;
+    case TermsOfServiceScreen::Result::DECLINED:
+      // End the session and return to the login screen.
+      SessionManagerClient::Get()->StopSession(
+          login_manager::SessionStopReason::TERMS_DECLINED);
+      break;
+  }
+}
+
+void WizardController::Impl::OnEnterOldPasswordScreenExit(
+    EnterOldPasswordScreen::Result result) {
+  controller_->OnScreenExit(EnterOldPasswordScreenView::kScreenId,
+                            EnterOldPasswordScreen::GetResultString(result));
+  switch (result) {
+    case EnterOldPasswordScreen::Result::kForgotOldPassword:
+      controller_->wizard_context_->knowledge_factor_setup
+          .data_loss_back_option =
+          WizardContext::DataLossBackOptions::kBackToOnlineAuth;
+      controller_->ShowLocalDataLossWarningScreen();
+      break;
+    case EnterOldPasswordScreen::Result::kCryptohomeError:
+      controller_->ShowOSAuthErrorScreen();
+      break;
+    case EnterOldPasswordScreen::Result::kAuthenticated: {
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          NOTREACHED() << "Old password is not used during initial setup";
+        case WizardContext::AuthChangeFlow::kRecovery:
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          controller_->ShowApplyOnlinePasswordScreen();
+          return;
+      }
+      break;
+    }
+  }
+}
+
+void WizardController::Impl::OnLocalDataLossWarningScreenExit(
+    LocalDataLossWarningScreen::Result result) {
+  controller_->OnScreenExit(
+      LocalDataLossWarningScreenView::kScreenId,
+      LocalDataLossWarningScreen::GetResultString(result));
+  switch (result) {
+    case LocalDataLossWarningScreen::Result::kRemoveUser:
+    case LocalDataLossWarningScreen::Result::kAutoWipe: {
+      std::unique_ptr<UserContext> context =
+          std::move(controller_->wizard_context_->user_context);
+      ash::LoginDisplayHost::default_host()->CompleteLogin(*context);
+      break;
+    }
+    case LocalDataLossWarningScreen::Result::kCryptohomeError:
+      controller_->ShowOSAuthErrorScreen();
+      break;
+    case LocalDataLossWarningScreen::Result::kCancel:
+      LoginDisplayHost::default_host()->CancelPasswordChangedFlow();
+      break;
+    case LocalDataLossWarningScreen::Result::kBackToOnlineAuth:
+      controller_->ShowEnterOldPasswordScreen();
+      break;
+    case LocalDataLossWarningScreen::Result::kBackToLocalAuth:
+      controller_->AttemptLocalAuthenticationWithContext(
+          std::move(controller_->wizard_context_->user_context));
+      break;
+  }
+}
+
+void WizardController::Impl::OnCryptohomeRecoverySetupScreenExit(
+    CryptohomeRecoverySetupScreen::Result result) {
+  controller_->OnScreenExit(
+      CryptohomeRecoverySetupScreenView::kScreenId,
+      CryptohomeRecoverySetupScreen::GetResultString(result));
+  bool might_require_saml_password_confirmation =
+      AuthSessionStorage::Get() &&
+      controller_->wizard_context_->extra_factors_token.has_value() &&
+      AuthSessionStorage::Get()
+          ->Peek(controller_->wizard_context_->extra_factors_token.value())
+          ->GetRequiresPasswordConfirmation();
+
+  if (features::IsManagedLocalPinAndPasswordEnabled() &&
+      might_require_saml_password_confirmation) {
+    // Show the SamlConfirmPassword screen if the requirements for
+    // SamlConfirmPasswordScreen are met (no scraped password, more than 2
+    // scrapped password).
+    // Note: When the AllowedLocalAuthFactors policy is set,
+    // the SamlConfirmPassword screen will be skipped due to being NotApplicable
+    // and we will continue with the `ShowPinSetupScreenAsMainFactor` inside the
+    // `OnSamlConfirmPasswordScreenExit`.
+    controller_->ShowSamlConfirmPasswordScreen();
+  } else {
+    // First step of the AuthFactor setup flow. Offer PIN as a main factor. If
+    // there isn't hardware support, the screen exits gracefully.
+    controller_->ShowPinSetupScreenAsMainFactor();
+  }
+}
+
+void WizardController::Impl::OnPasswordSelectionScreenExit(
+    PasswordSelectionScreen::Result result) {
+  controller_->OnScreenExit(PasswordSelectionScreenView::kScreenId,
+                            PasswordSelectionScreen::GetResultString(result));
+
+  switch (result) {
+    // TODO(b/291808449): add an edge case for Enterprise users
+    // without GAIA/SAML password.
+    case PasswordSelectionScreen::Result::NOT_APPLICABLE:
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          controller_->ShowFingerprintSetupScreen();
+          return;
+        case WizardContext::AuthChangeFlow::kRecovery:
+          if (ash::features::IsRecoveryFlowReorderEnabled()) {
+            controller_->ObtainContextAndFinalizeAuth();
+            return;
+          }
+          controller_->ObtainContextAndLoginAuthenticated();
+          return;
+      }
+    case PasswordSelectionScreen::Result::BACK: {
+      // The back button is only shown for going back to main PIN setup.
+      CHECK_EQ(
+          controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode,
+          WizardContext::PinSetupMode::kUserChosePasswordInstead);
+      controller_->ShowPinSetupScreenAsMainFactor();
+      return;
+    }
+    case PasswordSelectionScreen::Result::PIN_RESET: {
+      // User has PIN-only. This can only happen during the recovery path.
+      CHECK_EQ(
+          controller_->wizard_context_->knowledge_factor_setup.auth_setup_flow,
+          WizardContext::AuthChangeFlow::kRecovery)
+          << "PasswordSelection exited with PIN_RESET result outside recovery.";
+      controller_->ShowPinSetupScreenForRecovery();
+      return;
+    }
+    case PasswordSelectionScreen::Result::LOCAL_PASSWORD_CHOICE:
+    case PasswordSelectionScreen::Result::LOCAL_PASSWORD_FORCED:
+      controller_->ShowLocalPasswordSetupScreen();
+      return;
+    case PasswordSelectionScreen::Result::GAIA_PASSWORD_CHOICE:
+    case PasswordSelectionScreen::Result::GAIA_PASSWORD_FALLBACK:
+    case PasswordSelectionScreen::Result::GAIA_PASSWORD_ENTERPRISE:
+      controller_->ShowApplyOnlinePasswordScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnPinSetupScreenExit(
+    PinSetupScreen::Result result) {
+  controller_->OnScreenExit(PinSetupScreenView::kScreenId,
+                            PinSetupScreen::GetResultString(result));
+  switch (result) {
+    // PIN as a main factor is not supported or not wanted. In both cases,
+    // proceed to the PasswordSelectionScreen.
+    case PinSetupScreen::Result::kUserChosePassword:
+      // The user does not wish to have a PIN as their main authentication
+      // factor. Setting this setup mode ensures that the screen is not
+      // resurfaced later in the flow a second time, and that a back button
+      // will be shown on PasswordSelectionScreen for the user to go back.
+      controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode =
+          WizardContext::PinSetupMode::kUserChosePasswordInstead;
+      [[fallthrough]];
+    case PinSetupScreen::Result::kNotApplicableAsPrimaryFactor:
+      controller_->ShowPasswordSelectionScreen();
+      return;
+    case PinSetupScreen::Result::kDoneAsMainFactor:
+      controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode =
+          WizardContext::PinSetupMode::kAlreadyPerformed;
+      controller_->ShowFingerprintSetupScreen();
+      return;
+    // These are emitted when the screen is surfaced at the end of the flow,
+    // offering PIN as an additional factor.
+    case PinSetupScreen::Result::kDoneAsSecondaryFactor:
+    case PinSetupScreen::Result::kUserSkip:
+    case PinSetupScreen::Result::kNotApplicable:
+    case PinSetupScreen::Result::kTimedOut:
+      controller_->FinishAuthFactorsSetup();
+      return;
+    // Proceed into session when PIN is reset via recovery.
+    case PinSetupScreen::Result::kDoneRecoveryReset:
+      CHECK_EQ(
+          controller_->wizard_context_->knowledge_factor_setup.auth_setup_flow,
+          WizardContext::AuthChangeFlow::kRecovery);
+
+      if (features::IsRecoveryFlowReorderEnabled()) {
+        controller_->ObtainContextAndFinalizeAuth();
+        return;
+      }
+      controller_->ObtainContextAndLoginAuthenticated();
+      return;
+  }
+}
+
+void WizardController::Impl::OnRecommendAppsScreenExit(
+    RecommendAppsScreen::Result result) {
+  controller_->OnScreenExit(RecommendAppsScreenView::kScreenId,
+                            RecommendAppsScreen::GetResultString(result));
+
+  switch (result) {
+    case RecommendAppsScreen::Result::kSelected:
+      controller_->ShowAppDownloadingScreen();
+      break;
+    case RecommendAppsScreen::Result::kSkipped:
+    case RecommendAppsScreen::Result::kNotApplicable:
+    case RecommendAppsScreen::Result::kLoadError:
+      controller_->ShowPerksDiscoveryScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnAiIntroScreenExit(AiIntroScreen::Result result) {
+  controller_->OnScreenExit(AiIntroScreenView::kScreenId,
+                            AiIntroScreen::GetResultString(result));
+  controller_->ShowGeminiIntroScreen();
+}
+
+void WizardController::Impl::OnGeminiIntroScreenExit(
+    GeminiIntroScreen::Result result) {
+  controller_->OnScreenExit(GeminiIntroScreenView::kScreenId,
+                            GeminiIntroScreen::GetResultString(result));
+
+  if (result == GeminiIntroScreen::Result::kBack) {
+    CHECK(!AiIntroScreen::ShouldBeSkipped(
+        controller_->wizard_context_->onboarding_user));
+    controller_->ShowAiIntroScreen();
+    return;
+  }
+
+  controller_->AdvanceToScreen(SmartPrivacyProtectionView::kScreenId);
+}
+
+void WizardController::Impl::OnMultiDeviceSetupScreenExit(
+    MultiDeviceSetupScreen::Result result) {
+  controller_->OnScreenExit(MultiDeviceSetupScreenView::kScreenId,
+                            MultiDeviceSetupScreen::GetResultString(result));
+
+  controller_->ShowSplitModifierKeyboardInfoScreen();
+}
+
+void WizardController::Impl::OnGestureNavigationScreenExit(
+    GestureNavigationScreen::Result result) {
+  controller_->OnScreenExit(GestureNavigationScreenView::kScreenId,
+                            GestureNavigationScreen::GetResultString(result));
+  if (features::IsOobeChoobeEnabled()) {
+    controller_->ShowChoobeScreen();
+  } else {
+    controller_->ShowThemeSelectionScreen();
+  }
+}
+
+void WizardController::Impl::OnMarketingOptInScreenExit(
+    MarketingOptInScreen::Result result) {
+  controller_->OnScreenExit(MarketingOptInScreenView::kScreenId,
+                            MarketingOptInScreen::GetResultString(result));
+
+  controller_->OnOobeFlowFinished();
+}
+
+void WizardController::Impl::OnPackagedLicenseScreenExit(
+    PackagedLicenseScreen::Result result) {
+  controller_->OnScreenExit(PackagedLicenseView::kScreenId,
+                            PackagedLicenseScreen::GetResultString(result));
+  switch (result) {
+    case PackagedLicenseScreen::Result::DONT_ENROLL:
+    case PackagedLicenseScreen::Result::NOT_APPLICABLE:
+      controller_->ShowLoginScreen();
+      break;
+    case PackagedLicenseScreen::Result::ENROLL:
+    case PackagedLicenseScreen::Result::NOT_APPLICABLE_SKIP_TO_ENROLL:
+      controller_->ShowEnrollmentScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnFamilyLinkNoticeScreenExit(
+    FamilyLinkNoticeScreen::Result result) {
+  controller_->OnScreenExit(FamilyLinkNoticeView::kScreenId,
+                            FamilyLinkNoticeScreen::GetResultString(result));
+
+  controller_->ShowEduCoexistenceLoginScreen();
+}
+
+void WizardController::Impl::OnOnlineAuthenticationScreenExit(
+    OnlineAuthenticationScreen::Result result) {}
+
+void WizardController::Impl::OnUserAllowlistCheckScreenExit(
+    UserAllowlistCheckScreen::Result result) {
+  CHECK(result == UserAllowlistCheckScreen::Result::RETRY);
+  controller_->OnScreenExit(UserAllowlistCheckScreenView::kScreenId,
+                            UserAllowlistCheckScreen::GetResultString(result));
+  controller_->GetScreen<GaiaScreen>()->Reset();
+  controller_->AdvanceToScreen(GaiaView::kScreenId);
+}
+
+void WizardController::Impl::OnParentalHandoffScreenExit(
+    ParentalHandoffScreen::Result result) {
+  controller_->OnScreenExit(ParentalHandoffScreenView::kScreenId,
+                            ParentalHandoffScreen::GetResultString(result));
+  controller_->ShowMultiDeviceSetupScreen();
+}
+
+void WizardController::Impl::OnOfflineLoginScreenExit(
+    OfflineLoginScreen::Result result) {
+  controller_->OnScreenExit(OfflineLoginView::kScreenId,
+                            OfflineLoginScreen::GetResultString(result));
+  switch (result) {
+    case OfflineLoginScreen::Result::BACK:
+      // Go back to online login, if still no connection it will trigger
+      // ErrorScreen with fix options. If UserCreationScreen isn't available
+      // it will exit with Result::SKIPPED and open GaiaScreen instead.
+      controller_->AdvanceToScreen(UserCreationView::kScreenId);
+      break;
+    case OfflineLoginScreen::Result::RELOAD_ONLINE_LOGIN:
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+  }
+}
+
+void WizardController::Impl::OnOsTrialScreenExit(OsTrialScreen::Result result) {
+  controller_->OnScreenExit(OsTrialScreenView::kScreenId,
+                            OsTrialScreen::GetResultString(result));
+  switch (result) {
+    case OsTrialScreen::Result::kBack:
+      // The OS Trial screen is only shown when OS Installation is started from
+      // the welcome screen, so if the back button was clicked we go back to
+      // the welcome screen.
+      controller_->ShowWelcomeScreen();
+      break;
+    case OsTrialScreen::Result::kNextTry:
+      controller_->ShowNetworkScreen();
+      break;
+    case OsTrialScreen::Result::kNextInstall:
+      controller_->ShowOsInstallScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnConsolidatedConsentScreenExit(
+    ConsolidatedConsentScreen::Result result) {
+  controller_->OnScreenExit(ConsolidatedConsentScreenView::kScreenId,
+                            ConsolidatedConsentScreen::GetResultString(result));
+
+  if (drive::util::IsOobeDrivePinningAvailable()) {
+    controller_->GetScreen<DrivePinningScreen>()
+        ->StartCalculatingRequiredSpace();
+  }
+
+  if (controller_->wizard_context_->is_cloud_ready_update_flow) {
+    controller_->AdvanceToScreen(HWDataCollectionView::kScreenId);
+    return;
+  }
+  switch (result) {
+    case ConsolidatedConsentScreen::Result::ACCEPTED:
+    case ConsolidatedConsentScreen::Result::NOT_APPLICABLE:
+      controller_->ShowSyncConsentScreen();
+      break;
+    case ConsolidatedConsentScreen::Result::ACCEPTED_DEMO_ONLINE:
+      CHECK(controller_->demo_setup_controller_, base::NotFatalUntil::M160);
+      controller_->ShowAutoEnrollmentCheckScreen();
+      break;
+    case ConsolidatedConsentScreen::Result::BACK_DEMO:
+      CHECK(controller_->demo_setup_controller_, base::NotFatalUntil::M160);
+      controller_->ShowDemoModePreferencesScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnGuestTosScreenExit(
+    GuestTosScreen::Result result) {
+  controller_->OnScreenExit(GuestTosScreenView::kScreenId,
+                            GuestTosScreen::GetResultString(result));
+  switch (result) {
+    case GuestTosScreen::Result::ACCEPT:
+      ash::LoginDisplayHost::default_host()->GetExistingUserController()->Login(
+          UserContext(user_manager::UserType::kGuest,
+                      user_manager::GuestAccountId()),
+          SigninSpecifics());
+      break;
+    case GuestTosScreen::Result::BACK:
+      if (controller_->MaybeSetToPreviousScreen()) {
+        break;
+      }
+      if (LoginDisplayHost::default_host()->HasUserPods()) {
+        LoginDisplayHost::default_host()->HideOobeDialog();
+      }
+      break;
+    case GuestTosScreen::Result::CANCEL:
+      if (LoginDisplayHost::default_host()->HasUserPods()) {
+        LoginDisplayHost::default_host()->HideOobeDialog();
+      }
+  }
+}
+
+void WizardController::Impl::OnHWDataCollectionScreenExit(
+    HWDataCollectionScreen::Result result) {
+  controller_->OnScreenExit(HWDataCollectionView::kScreenId,
+                            HWDataCollectionScreen::GetResultString(result));
+  if (controller_->wizard_context_->is_cloud_ready_update_flow) {
+    controller_->OnOobeFlowFinished();
+    return;
+  }
+  controller_->StartAuthFactorsSetup();
+}
+
+void WizardController::Impl::OnSmartPrivacyProtectionScreenExit(
+    SmartPrivacyProtectionScreen::Result result) {
+  controller_->OnScreenExit(
+      SmartPrivacyProtectionView::kScreenId,
+      SmartPrivacyProtectionScreen::GetResultString(result));
+  controller_->ShowParentalHandoffScreen();
+}
+
+void WizardController::Impl::OnThemeSelectionScreenExit(
+    ThemeSelectionScreen::Result result) {
+  controller_->OnScreenExit(ThemeSelectionScreenView::kScreenId,
+                            ThemeSelectionScreen::GetResultString(result));
+
+  switch (result) {
+    case ThemeSelectionScreen::Result::kProceed:
+    case ThemeSelectionScreen::Result::kNotApplicable:
+      if (controller_->wizard_context_->return_to_choobe_screen) {
+        controller_->wizard_context_->return_to_choobe_screen = false;
+        controller_->ShowChoobeScreen();
+      } else {
+        if (controller_->choobe_flow_controller_) {
+          controller_->choobe_flow_controller_->OnChoobeFlowExit();
+          controller_->choobe_flow_controller_.reset();
+        }
+        controller_->ShowMarketingOptInScreen();
+      }
+      break;
+  }
+}
+
+void WizardController::Impl::OnChoobeScreenExit(ChoobeScreen::Result result) {
+  controller_->OnScreenExit(ChoobeScreenView::kScreenId,
+                            ChoobeScreen::GetResultString(result));
+
+  switch (result) {
+    case ChoobeScreen::Result::SELECTED:
+    case ChoobeScreen::Result::NOT_APPLICABLE:
+      controller_->ShowTouchpadScrollScreen();
+      break;
+    case ChoobeScreen::Result::SKIPPED:
+      controller_->choobe_flow_controller_->OnChoobeFlowExit();
+      controller_->choobe_flow_controller_.reset();
+      controller_->ShowMarketingOptInScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnTouchpadScreenExit(
+    TouchpadScrollScreen::Result result) {
+  controller_->OnScreenExit(TouchpadScrollScreenView::kScreenId,
+                            TouchpadScrollScreen::GetResultString(result));
+
+  controller_->ShowDrivePinningScreen();
+}
+
+void WizardController::Impl::OnDisplaySizeScreenExit(
+    DisplaySizeScreen::Result result) {
+  controller_->OnScreenExit(DisplaySizeScreenView::kScreenId,
+                            DisplaySizeScreen::GetResultString(result));
+
+  switch (result) {
+    case DisplaySizeScreen::Result::kNotApplicable:
+    case DisplaySizeScreen::Result::kNext:
+      controller_->ShowThemeSelectionScreen();
+  }
+}
+
+void WizardController::Impl::OnGaiaInfoScreenExit(
+    GaiaInfoScreen::Result result) {
+  controller_->OnScreenExit(GaiaInfoScreenView::kScreenId,
+                            GaiaInfoScreen::GetResultString(result));
+  switch (result) {
+    case GaiaInfoScreen::Result::kBack:
+      controller_->AdvanceToScreen(UserCreationView::kScreenId);
+      break;
+    case GaiaInfoScreen::Result::kManual:
+      [[fallthrough]];
+    case GaiaInfoScreen::Result::kNotApplicable:
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+    case GaiaInfoScreen::Result::kEnterQuickStart:
+      [[fallthrough]];
+    case GaiaInfoScreen::Result::kQuickStartOngoing:
+      controller_->ShowQuickStartScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnAddChildScreenExit(
+    AddChildScreen::Result result) {
+  controller_->OnScreenExit(AddChildScreenView::kScreenId,
+                            AddChildScreen::GetResultString(result));
+  switch (result) {
+    case AddChildScreen::Result::CHILD_SIGNIN:
+      controller_->wizard_context_->gaia_config.gaia_path =
+          WizardContext::GaiaPath::kChildSignin;
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+    case AddChildScreen::Result::CHILD_ACCOUNT_CREATE:
+      controller_->wizard_context_->gaia_config.gaia_path =
+          WizardContext::GaiaPath::kChildSignup;
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+    case AddChildScreen::Result::ENTERPRISE_ENROLL:
+      controller_->ShowEnrollmentScreenIfEligible();
+      break;
+    case AddChildScreen::Result::KIOSK_ENTERPRISE_ENROLL:
+      controller_->wizard_context_->enrollment_preference_ =
+          WizardContext::EnrollmentPreference::kKiosk;
+      controller_->ShowEnrollmentScreenIfEligible();
+      break;
+    case AddChildScreen::Result::SKIPPED:
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+      break;
+    case AddChildScreen::Result::BACK:
+      controller_->AdvanceToScreen(UserCreationView::kScreenId);
+      if (features::IsOobeSoftwareUpdateEnabled()) {
+        controller_->GetScreen<UserCreationScreen>()->SetChildSetupStep();
+      }
+      break;
+  }
+}
+
+void WizardController::Impl::OnConsumerUpdateScreenExit(
+    ConsumerUpdateScreen::Result result) {
+  controller_->OnScreenExit(ConsumerUpdateScreenView::kScreenId,
+                            ConsumerUpdateScreen::GetResultString(result));
+
+  if (result == ConsumerUpdateScreen::Result::BACK) {
+    controller_->AdvanceToScreen(UserCreationView::kScreenId);
+    return;
+  }
+
+  const std::string screen_name = controller_->GetLocalState()->GetString(
+      prefs::kOobeScreenAfterConsumerUpdate);
+  if (screen_name == GaiaInfoScreenView::kScreenId.name) {
+    if (controller_->HasScreen(PrefToScreenId(screen_name))) {
+      controller_->AdvanceToScreen(PrefToScreenId(screen_name));
+    } else {
+      controller_->AdvanceToScreen(GaiaView::kScreenId);
+    }
+  } else if (controller_->HasScreen(PrefToScreenId(screen_name))) {
+    controller_->AdvanceToScreen(PrefToScreenId(screen_name));
+  } else {
+    // Fallback for resuming consumer update screen from local state. This
+    // handles cases where screen names/structure changed between versions.
+    // 'OnUserCreationScreenExit' would update the state for compatibility.
+    controller_->AdvanceToScreen(UserCreationView::kScreenId);
+  }
+}
+
+void WizardController::Impl::OnLocalPasswordSetupScreenExit(
+    LocalPasswordSetupScreen::Result result) {
+  controller_->OnScreenExit(LocalPasswordSetupView::kScreenId,
+                            LocalPasswordSetupScreen::GetResultString(result));
+  switch (result) {
+    case LocalPasswordSetupScreen::Result::kBack:
+      // Go back to the PasswordSelectionScreen if the user had a choice between
+      // local vs. online password.
+      if (!controller_->wizard_context_->knowledge_factor_setup
+               .local_password_forced) {
+        controller_->ShowPasswordSelectionScreen();
+        return;
+      }
+
+      // The user could not choose between an online vs. local password because
+      // they went through a passwordless signin. In that case, going back is
+      // only possible for returning to the PinSetupScreen as a main factor.
+      CHECK_EQ(
+          controller_->wizard_context_->knowledge_factor_setup.pin_setup_mode,
+          WizardContext::PinSetupMode::kUserChosePasswordInstead);
+      controller_->ShowPinSetupScreenAsMainFactor();
+      return;
+    case LocalPasswordSetupScreen::Result::kDone:
+    case LocalPasswordSetupScreen::Result::kNotApplicable:
+      controller_->ShowFactorSetupSuccessScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnApplyOnlinePasswordScreenExit(
+    ApplyOnlinePasswordScreen::Result result) {
+  controller_->OnScreenExit(ApplyOnlinePasswordScreenView::kScreenId,
+                            ApplyOnlinePasswordScreen::GetResultString(result));
+  switch (result) {
+    case ApplyOnlinePasswordScreen::Result::kError:
+      controller_->ShowOSAuthErrorScreen();
+      return;
+    case ApplyOnlinePasswordScreen::Result::kSuccess:
+    case ApplyOnlinePasswordScreen::Result::kNotApplicable: {
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          controller_->ShowFingerprintSetupScreen();
+          return;
+        case WizardContext::AuthChangeFlow::kRecovery:
+          controller_->ShowFactorSetupSuccessScreen();
+          return;
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          NOTREACHED() << "Reauthentication should have been switched to "
+                          "Recovery if there was password update";
+      }
+    }
+      return;
+  }
+}
+
+void WizardController::Impl::OnOSAuthErrorScreenExit(
+    OSAuthErrorScreen::Result result) {
+  controller_->OnScreenExit(OSAuthErrorScreenView::kScreenId,
+                            OSAuthErrorScreen::GetResultString(result));
+  switch (result) {
+    case OSAuthErrorScreen::Result::kFallbackOnline:
+      controller_->ShowEnterOldPasswordScreen();
+      break;
+    case OSAuthErrorScreen::Result::kFallbackLocal: {
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          NOTREACHED() << "Recovery is not used during initial setup";
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          controller_->AttemptLocalAuthenticationWithContext(
+              std::move(controller_->wizard_context_->user_context));
+          return;
+        case WizardContext::AuthChangeFlow::kRecovery:
+          // Recovery flow means that the user forgot their
+          // local password. It does not make sense to ask for it.
+          controller_->ShowLocalDataLossWarningScreen();
+          return;
+      }
+    }
+
+    case OSAuthErrorScreen::Result::kProceedAuthenticated: {
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          controller_->ShowPasswordSelectionScreen();
+          return;
+
+        case WizardContext::AuthChangeFlow::kRecovery:
+          if (ash::features::IsRecoveryFlowReorderEnabled()) {
+            controller_->wizard_context_->allow_factor_change_during_recovery =
+                true;
+            controller_->ObtainContextAndLoginAuthenticated();
+            return;
+          }
+          controller_->ShowPasswordSelectionScreen();
+          return;
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          // Proceed with login
+          controller_->ObtainContextAndLoginAuthenticated();
+          return;
+      }
+    }
+      return;
+    case OSAuthErrorScreen::Result::kAbortSignin:
+      controller_->ShowLoginScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnFactorSetupSuccessScreenExit(
+    FactorSetupSuccessScreen::Result result) {
+  controller_->OnScreenExit(FactorSetupSuccessScreenView::kScreenId,
+                            FactorSetupSuccessScreen::GetResultString(result));
+  switch (result) {
+    case FactorSetupSuccessScreen::Result::kNotApplicable:
+    case FactorSetupSuccessScreen::Result::kProceed: {
+      switch (controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow) {
+        case WizardContext::AuthChangeFlow::kInitialSetup:
+          controller_->ShowFingerprintSetupScreen();
+          return;
+        case WizardContext::AuthChangeFlow::kReauthentication:
+          // Proceed with login
+          controller_->ObtainContextAndLoginAuthenticated();
+          return;
+        case WizardContext::AuthChangeFlow::kRecovery:
+          if (ash::features::IsRecoveryFlowReorderEnabled()) {
+            controller_->ObtainContextAndFinalizeAuth();
+            return;
+          }
+          controller_->ObtainContextAndLoginAuthenticated();
+          return;
+      }
+    }
+    case FactorSetupSuccessScreen::Result::kTimedOut:
+      // After the recovery re-order changes there is a strong invariant that
+      // auth factors are only reset in the recovery flow after a cryptohome
+      // mount. In that case the safest way to logout is to restart the chrome
+      // process.
+      if (ash::features::IsRecoveryFlowReorderEnabled() &&
+          controller_->wizard_context_->knowledge_factor_setup
+                  .auth_setup_flow ==
+              WizardContext::AuthChangeFlow::kRecovery) {
+        session_manager::SessionManager::Get()->RequestSignOut();
+        return;
+      }
+
+      controller_->ShowLoginScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnCategoriesSelectionScreenExit(
+    CategoriesSelectionScreen::Result result) {
+  controller_->OnScreenExit(CategoriesSelectionScreenView::kScreenId,
+                            CategoriesSelectionScreen::GetResultString(result));
+  switch (result) {
+    case CategoriesSelectionScreen::Result::kError:
+    case CategoriesSelectionScreen::Result::kNotApplicable:
+    case CategoriesSelectionScreen::Result::kDataMalformed:
+    case CategoriesSelectionScreen::Result::kTimeout:
+      controller_->ShowRecommendAppsScreen();
+      break;
+    case CategoriesSelectionScreen::Result::kNext:
+    case CategoriesSelectionScreen::Result::kSkip:
+      controller_->ShowPersonalizedRecomendAppsScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnPersonalizedRecomendAppsScreenExit(
+    PersonalizedRecommendAppsScreen::Result result) {
+  controller_->OnScreenExit(
+      PersonalizedRecommendAppsScreenView::kScreenId,
+      PersonalizedRecommendAppsScreen::GetResultString(result));
+
+  switch (result) {
+    case PersonalizedRecommendAppsScreen::Result::kBack:
+      controller_->ShowCategoriesSelectionScreen();
+      break;
+    case PersonalizedRecommendAppsScreen::Result::kNext:
+    case PersonalizedRecommendAppsScreen::Result::kNotApplicable:
+    case PersonalizedRecommendAppsScreen::Result::kSkip:
+    case PersonalizedRecommendAppsScreen::Result::kDataMalformed:
+    case PersonalizedRecommendAppsScreen::Result::kError:
+    case PersonalizedRecommendAppsScreen::Result::kTimeout:
+      controller_->ShowPerksDiscoveryScreen();
+      break;
+  }
+}
+
+void WizardController::Impl::OnPerksDiscoveryScreenExit(
+    PerksDiscoveryScreen::Result result) {
+  controller_->OnScreenExit(PerksDiscoveryScreenView::kScreenId,
+                            PerksDiscoveryScreen::GetResultString(result));
+  if (features::IsOobeAiIntroEnabled()) {
+    controller_->ShowAiIntroScreen();
+  } else {
+    controller_->ShowGeminiIntroScreen();
+  }
+}
+
+void WizardController::Impl::OnFjordImageSelectionScreenExit(
+    FjordImageSelectionScreen::Result result) {
+  controller_->OnScreenExit(FjordImageSelectionScreenView::kScreenId,
+                            FjordImageSelectionScreen::GetResultString(result));
+  // Continue to enrollment if the chosen image type matches the current image
+  // type.
+  if ((result == FjordImageSelectionScreen::Result::kCuttlefish &&
+       policy::EnrollmentRequisitionManager::IsCuttlefishDevice()) ||
+      (result == FjordImageSelectionScreen::Result::kSquid &&
+       policy::EnrollmentRequisitionManager::IsSquidDevice())) {
+    controller_->ShowAutoEnrollmentCheckScreen();
+  } else {
+    controller_->ShowFjordImageDownloadScreen();
+    // Map the selection result to the dissidia image type and start download.
+    FjordImageDownloader::ImageType image_type =
+        FjordImageDownloader::ImageType::kUnknown;
+    switch (result) {
+      case FjordImageSelectionScreen::Result::kCuttlefish:
+        image_type = FjordImageDownloader::ImageType::kNoctis;
+        break;
+      case FjordImageSelectionScreen::Result::kSquid:
+        image_type = FjordImageDownloader::ImageType::kSelphie;
+        break;
+      default:
+        NOTREACHED();
+    }
+    controller_->fjord_image_downloader_->RunDissidia(
+        image_type,
+        base::BindOnce(&WizardController::OnFjordImageDownloadCompleted,
+                       controller_->weak_factory_.GetWeakPtr()));
+  }
+}
+
+void WizardController::Impl::OnRemoveLocalAuthFactorsScreenExit(
+    RemoveLocalAuthFactorsScreen::Result result) {
+  controller_->OnScreenExit(
+      RemoveLocalAuthFactorsScreenView::kScreenId,
+      RemoveLocalAuthFactorsScreen::GetResultString(result));
+
+  switch (result) {
+    case RemoveLocalAuthFactorsScreen::Result::kSuccess:
+      controller_->ObtainContextAndFinalizeAuth();
+      break;
+    case RemoveLocalAuthFactorsScreen::Result::kError:
+      controller_->ShowOSAuthErrorScreen();
+      return;
+  }
+}
+
+void WizardController::Impl::OnSplitModifierKeyboardInfoScreenExit(
+    SplitModifierKeyboardInfoScreen::Result result) {
+  controller_->OnScreenExit(
+      SplitModifierKeyboardInfoScreenView::kScreenId,
+      SplitModifierKeyboardInfoScreen::GetResultString(result));
+
+  controller_->ShowGestureNavigationScreen();
+}
+
+void WizardController::Impl::OnOwnershipStatusCheckDone(
+    DeviceSettingsService::OwnershipStatus status) {
+  if (status == DeviceSettingsService::OwnershipStatus::kOwnershipNone) {
+    controller_->ContinueOobeFlow();
+  } else {
+    controller_->ShowLoginScreen();
+  }
+}
+
+void WizardController::Impl::MaybeAbortQuickStartFlow(
+    quick_start::QuickStartController::AbortFlowReason reason) {
+  if (controller_->wizard_context_->quick_start_setup_ongoing) {
+    controller_->quickstart_controller_->AbortFlow(reason);
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // WizardController, public:
 
 PrefService* WizardController::local_state_for_testing_ = nullptr;
@@ -493,7 +1887,8 @@ WizardController::WizardController(
           std::make_unique<quick_start::QuickStartController>(
               &local_state_.get())),
       screen_manager_(std::make_unique<ScreenManager>()),
-      wizard_context_(wizard_context) {
+      wizard_context_(wizard_context),
+      impl_(std::make_unique<Impl>(this)) {
   if (!metrics_service_) {
     CHECK_IS_TEST();
   }
@@ -524,7 +1919,7 @@ WizardController::WizardController(
     // OOBE UI can be recreated in case of CrossOriginOpenerPolicyByDefault.
     // TODO(crbug.com/40138102): Remove this logic after WebUI split is done,
     // as screens should work with late binding/early unbinding in that case.
-    oobe_ui_observation_.Observe(GetOobeUI());
+    impl_->ObserveOobeUI(GetOobeUI());
 
     MaybeEnablePreChoiceMetrics();
   }
@@ -535,18 +1930,27 @@ WizardController::~WizardController() {
     obs.OnShutdown();
   }
 
-  // Use `OobeUI` reference in `oobe_ui_observation_` because the destructor
-  // could be called after `LoginDisplayHost` resets its reference to OobeUI.
-  // As a result,`GetOobeUI()` would return nullptr but the actual OobeUI
-  // instance might still be alive and could call us.
+  // Use `OobeUI` reference from `impl_->GetObservedOobeUI()` because the
+  // destructor could be called after `LoginDisplayHost` resets its reference to
+  // OobeUI. As a result, `GetOobeUI()` would return nullptr but the actual
+  // OobeUI instance might still be alive and could call us.
   // See http://crbug.com/384745864.
-  OobeUI* oobe_ui = oobe_ui_observation_.GetSource();
+  OobeUI* oobe_ui = impl_->GetObservedOobeUI();
   if (oobe_ui && oobe_ui->GetOobeScreensHandlerFactory()) {
     oobe_ui->GetOobeScreensHandlerFactory()->UnbindScreensHandlerFactory();
   }
 
   previous_screens_.clear();
   screen_manager_.reset();
+}
+
+bool WizardController::skip_post_login_screens() const {
+  return wizard_context_->skip_post_login_screens_for_tests;
+}
+
+OobeScreenId WizardController::get_screen_after_managed_tos_for_testing()
+    const {
+  return wizard_context_->screen_after_managed_tos;
 }
 
 void WizardController::Init(OobeScreenId first_screen) {
@@ -621,19 +2025,6 @@ void WizardController::Init(OobeScreenId first_screen) {
   AdvanceToScreenAfterHIDDetection(first_screen);
 }
 
-void WizardController::OnDestroyingOobeUI() {
-  previous_screens_.clear();
-
-  // Reset `current_screen_` to prevent its usage after OobeUI is gone.
-  ResetCurrentScreen();
-
-  // Reset screens, they should not access handlers anymore.
-  // TODO(https://crbug.com/1309022): This should probably be removed when all
-  // the screen/handlers migrated to the new patterns.
-  screen_manager_->Shutdown();
-  oobe_ui_observation_.Reset();
-}
-
 void WizardController::HideCurrentScreen() {
   SetCurrentScreen(nullptr);
 }
@@ -658,9 +2049,8 @@ void WizardController::AdvanceToScreenAfterHIDDetection(
   OobeScreenId actual_first_screen = first_screen;
   if (actual_first_screen == ash::OOBE_SCREEN_UNKNOWN) {
     if (!is_out_of_box_) {
-      DeviceSettingsService::Get()->GetOwnershipStatusAsync(
-          base::BindOnce(&WizardController::OnOwnershipStatusCheckDone,
-                         weak_factory_.GetWeakPtr()));
+      DeviceSettingsService::Get()->GetOwnershipStatusAsync(base::BindOnce(
+          &Impl::OnOwnershipStatusCheckDone, impl_->GetWeakPtr()));
       return;
     }
 
@@ -740,21 +2130,19 @@ WizardController::CreateScreens() {
     append(std::make_unique<WelcomeScreen>(
         &local_state_.get(), &application_locale_storage_.get(),
         oobe_ui->GetView<WelcomeScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnWelcomeScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnWelcomeScreenExit, impl_->GetWeakPtr())));
 
     append(std::make_unique<DemoPreferencesScreen>(
         &local_state_.get(),
         oobe_ui->GetView<DemoPreferencesScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnDemoPreferencesScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnDemoPreferencesScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   append(std::make_unique<QuickStartScreen>(
       oobe_ui->GetView<QuickStartScreenHandler>()->AsWeakPtr(),
       quick_start_controller(),
-      base::BindRepeating(&WizardController::OnQuickStartScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnQuickStartScreenExit, impl_->GetWeakPtr())));
 
   append(std::make_unique<NetworkScreen>(
       oobe_ui->GetView<NetworkScreenHandler>()->AsWeakPtr(),
@@ -763,8 +2151,7 @@ WizardController::CreateScreens() {
   append(std::make_unique<UpdateScreen>(
       &local_state_.get(), oobe_ui->GetView<UpdateScreenHandler>()->AsWeakPtr(),
       oobe_ui->GetErrorScreen(),
-      base::BindRepeating(&WizardController::OnUpdateScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnUpdateScreenExit, impl_->GetWeakPtr())));
   append(std::make_unique<EnrollmentScreen>(
       &local_state_.get(), shared_url_loader_factory_,
       &browser_policy_connector_ash_.get(),
@@ -778,8 +2165,7 @@ WizardController::CreateScreens() {
                           weak_factory_.GetWeakPtr())));
   append(std::make_unique<DemoSetupScreen>(
       oobe_ui->GetView<DemoSetupScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnDemoSetupScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnDemoSetupScreenExit, impl_->GetWeakPtr())));
   append(std::make_unique<EnableAdbSideloadingScreen>(
       &local_state_.get(),
       oobe_ui->GetView<EnableAdbSideloadingScreenHandler>()->AsWeakPtr(),
@@ -793,30 +2179,28 @@ WizardController::CreateScreens() {
   append(std::make_unique<LocaleSwitchScreen>(
       &local_state_.get(), &application_locale_storage_.get(),
       oobe_ui->GetView<LocaleSwitchScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnLocaleSwitchScreenExit,
-                          weak_factory_.GetWeakPtr())));
-  append(std::make_unique<RecoveryEligibilityScreen>(
-      base::BindRepeating(&WizardController::OnRecoveryEligibilityScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnLocaleSwitchScreenExit,
+                          impl_->GetWeakPtr())));
+  append(std::make_unique<RecoveryEligibilityScreen>(base::BindRepeating(
+      &Impl::OnRecoveryEligibilityScreenExit, impl_->GetWeakPtr())));
   append(std::make_unique<CryptohomeRecoverySetupScreen>(
       &local_state_.get(),
       oobe_ui->GetView<CryptohomeRecoverySetupScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(
-          &WizardController::OnCryptohomeRecoverySetupScreenExit,
-          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnCryptohomeRecoverySetupScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<TermsOfServiceScreen>(
       shared_url_loader_factory_, &browser_policy_connector_ash_.get(),
       oobe_ui->GetView<TermsOfServiceScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnTermsOfServiceScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnTermsOfServiceScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<SyncConsentScreen>(
       oobe_ui->GetView<SyncConsentScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnSyncConsentScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&WizardController::Impl::OnSyncConsentScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<RecommendAppsScreen>(
       oobe_ui->GetView<RecommendAppsScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnRecommendAppsScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnRecommendAppsScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<AppDownloadingScreen>(
       oobe_ui->GetView<AppDownloadingScreenHandler>()->AsWeakPtr(),
       base::BindRepeating(&WizardController::OnAppDownloadingScreenExit,
@@ -825,14 +2209,13 @@ WizardController::CreateScreens() {
   if (features::IsOobeAiIntroEnabled()) {
     append(std::make_unique<AiIntroScreen>(
         oobe_ui->GetView<AiIntroScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnAiIntroScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnAiIntroScreenExit, impl_->GetWeakPtr())));
   }
 
   append(std::make_unique<GeminiIntroScreen>(
       oobe_ui->GetView<GeminiIntroScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnGeminiIntroScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnGeminiIntroScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<WrongHWIDScreen>(
       oobe_ui->GetView<WrongHWIDScreenHandler>()->AsWeakPtr(),
@@ -845,16 +2228,16 @@ WizardController::CreateScreens() {
     append(std::make_unique<HIDDetectionScreen>(
         &local_state_.get(),
         oobe_ui->GetView<HIDDetectionScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnHidDetectionScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnHidDetectionScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   append(std::make_unique<AutoEnrollmentCheckScreen>(
       &local_state_.get(),
       oobe_ui->GetView<AutoEnrollmentCheckScreenHandler>()->AsWeakPtr(),
       oobe_ui->GetErrorScreen(),
-      base::BindRepeating(&WizardController::OnAutoEnrollmentCheckScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnAutoEnrollmentCheckScreenExit,
+                          impl_->GetWeakPtr())));
   CHECK(device_restriction_schedule_controller_);
   append(std::make_unique<DeviceDisabledScreen>(
       device_restriction_schedule_controller_,
@@ -874,63 +2257,61 @@ WizardController::CreateScreens() {
 
   append(std::make_unique<MultiDeviceSetupScreen>(
       oobe_ui->GetView<MultiDeviceSetupScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnMultiDeviceSetupScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnMultiDeviceSetupScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<PinSetupScreen>(
       &local_state_.get(),
       oobe_ui->GetView<PinSetupScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnPinSetupScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnPinSetupScreenExit, impl_->GetWeakPtr())));
   append(std::make_unique<FingerprintSetupScreen>(
       oobe_ui->GetView<FingerprintSetupScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnFingerprintSetupScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&WizardController::Impl::OnFingerprintSetupScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<GestureNavigationScreen>(
       oobe_ui->GetView<GestureNavigationScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnGestureNavigationScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnGestureNavigationScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<MarketingOptInScreen>(
       &local_state_.get(),
       oobe_ui->GetView<MarketingOptInScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnMarketingOptInScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnMarketingOptInScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<PackagedLicenseScreen>(
       &local_state_.get(),
       oobe_ui->GetView<PackagedLicenseScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnPackagedLicenseScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnPackagedLicenseScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<GaiaInfoScreen>(
       oobe_ui->GetView<GaiaInfoScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnGaiaInfoScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnGaiaInfoScreenExit, impl_->GetWeakPtr())));
 
   append(std::make_unique<GaiaScreen>(
       &local_state_.get(), shared_url_loader_factory_,
       browser_policy_connector_ash_->device_management_service(),
       oobe_ui->GetView<GaiaScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnGaiaScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&WizardController::Impl::OnGaiaScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<OnlineAuthenticationScreen>(
       oobe_ui->GetView<OnlineAuthenticationScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnOnlineAuthenticationScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnOnlineAuthenticationScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<UserAllowlistCheckScreen>(
       oobe_ui->GetView<UserAllowlistCheckScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnUserAllowlistCheckScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnUserAllowlistCheckScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<SamlConfirmPasswordScreen>(
       oobe_ui->GetView<SamlConfirmPasswordHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnSamlConfirmPasswordScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnSamlConfirmPasswordScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<OfflineLoginScreen>(
       &local_state_.get(), &browser_policy_connector_ash_.get(),
       oobe_ui->GetView<OfflineLoginScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnOfflineLoginScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnOfflineLoginScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<TpmErrorScreen>(
       &local_state_.get(),
@@ -941,20 +2322,19 @@ WizardController::CreateScreens() {
 
   append(std::make_unique<FamilyLinkNoticeScreen>(
       oobe_ui->GetView<FamilyLinkNoticeScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnFamilyLinkNoticeScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnFamilyLinkNoticeScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<UserCreationScreen>(
       oobe_ui->GetView<UserCreationScreenHandler>()->AsWeakPtr(),
       oobe_ui->GetErrorScreen(),
-      base::BindRepeating(&WizardController::OnUserCreationScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnUserCreationScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<AddChildScreen>(
       oobe_ui->GetView<AddChildScreenHandler>()->AsWeakPtr(),
       oobe_ui->GetErrorScreen(),
-      base::BindRepeating(&WizardController::OnAddChildScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnAddChildScreenExit, impl_->GetWeakPtr())));
 
   append(std::make_unique<EduCoexistenceLoginScreen>(
       base::BindRepeating(&WizardController::OnEduCoexistenceLoginScreenExit,
@@ -967,21 +2347,20 @@ WizardController::CreateScreens() {
 
   append(std::make_unique<ParentalHandoffScreen>(
       oobe_ui->GetView<ParentalHandoffScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnParentalHandoffScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnParentalHandoffScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<ConsolidatedConsentScreen>(
       &local_state_.get(), &application_locale_storage_.get(),
       metrics_service_.get(),
       oobe_ui->GetView<ConsolidatedConsentScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnConsolidatedConsentScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnConsolidatedConsentScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<GuestTosScreen>(
       &local_state_.get(), &application_locale_storage_.get(),
       oobe_ui->GetView<GuestTosScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnGuestTosScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnGuestTosScreenExit, impl_->GetWeakPtr())));
 
   if (switches::IsOsInstallAllowed()) {
     append(std::make_unique<OsInstallScreen>(
@@ -990,26 +2369,25 @@ WizardController::CreateScreens() {
                             weak_factory_.GetWeakPtr())));
     append(std::make_unique<OsTrialScreen>(
         oobe_ui->GetView<OsTrialScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnOsTrialScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnOsTrialScreenExit, impl_->GetWeakPtr())));
   }
 
   if (switches::IsRevenBranding()) {
     append(std::make_unique<HWDataCollectionScreen>(
         oobe_ui->GetView<HWDataCollectionScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnHWDataCollectionScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnHWDataCollectionScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   append(std::make_unique<SmartPrivacyProtectionScreen>(
       oobe_ui->GetView<SmartPrivacyProtectionScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnSmartPrivacyProtectionScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnSmartPrivacyProtectionScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<ThemeSelectionScreen>(
       oobe_ui->GetView<ThemeSelectionScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnThemeSelectionScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnThemeSelectionScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<RemoteActivityNotificationScreen>(
       oobe_ui->GetView<RemoteActivityNotificationScreenHandler>()->AsWeakPtr(),
@@ -1026,28 +2404,26 @@ WizardController::CreateScreens() {
   if (features::IsOobeChoobeEnabled()) {
     append(std::make_unique<ChoobeScreen>(
         oobe_ui->GetView<ChoobeScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnChoobeScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnChoobeScreenExit, impl_->GetWeakPtr())));
   }
 
   if (features::IsOobeTouchpadScrollEnabled()) {
     append(std::make_unique<TouchpadScrollScreen>(
         oobe_ui->GetView<TouchpadScrollScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnTouchpadScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnTouchpadScreenExit, impl_->GetWeakPtr())));
   }
   if (features::IsOobeDisplaySizeEnabled()) {
     append(std::make_unique<DisplaySizeScreen>(
         oobe_ui->GetView<DisplaySizeScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnDisplaySizeScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnDisplaySizeScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   if (drive::util::IsOobeDrivePinningScreenEnabled()) {
     append(std::make_unique<DrivePinningScreen>(
         oobe_ui->GetView<DrivePinningScreenHandler>()->AsWeakPtr(),
-        base::BindRepeating(&WizardController::OnDrivePinningScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&WizardController::Impl::OnDrivePinningScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   if (features::IsOobeSoftwareUpdateEnabled()) {
@@ -1055,8 +2431,8 @@ WizardController::CreateScreens() {
         &local_state_.get(),
         oobe_ui->GetView<ConsumerUpdateScreenHandler>()->AsWeakPtr(),
         oobe_ui->GetErrorScreen(),
-        base::BindRepeating(&WizardController::OnConsumerUpdateScreenExit,
-                            weak_factory_.GetWeakPtr())));
+        base::BindRepeating(&Impl::OnConsumerUpdateScreenExit,
+                            impl_->GetWeakPtr())));
   }
 
   // We don't guard creation of those screens via feature flag to prevent cases
@@ -1066,63 +2442,61 @@ WizardController::CreateScreens() {
   // Instead, we will check for feature flag inside each screen's `MaybeSkip()`.
   append(std::make_unique<CategoriesSelectionScreen>(
       oobe_ui->GetView<CategoriesSelectionScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnCategoriesSelectionScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnCategoriesSelectionScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<PersonalizedRecommendAppsScreen>(
       oobe_ui->GetView<PersonalizedRecommendAppsScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(
-          &WizardController::OnPersonalizedRecomendAppsScreenExit,
-          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnPersonalizedRecomendAppsScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<SplitModifierKeyboardInfoScreen>(
       oobe_ui->GetView<SplitModifierKeyboardInfoScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(
-          &WizardController::OnSplitModifierKeyboardInfoScreenExit,
-          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnSplitModifierKeyboardInfoScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<PasswordSelectionScreen>(
       oobe_ui->GetView<PasswordSelectionScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnPasswordSelectionScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnPasswordSelectionScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<ApplyOnlinePasswordScreen>(
       &local_state_.get(),
       oobe_ui->GetView<ApplyOnlinePasswordScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnApplyOnlinePasswordScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnApplyOnlinePasswordScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<LocalPasswordSetupScreen>(
       &local_state_.get(),
       oobe_ui->GetView<LocalPasswordSetupHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnLocalPasswordSetupScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnLocalPasswordSetupScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<LocalDataLossWarningScreen>(
       local_state_.get(),
       oobe_ui->GetView<LocalDataLossWarningScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnLocalDataLossWarningScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnLocalDataLossWarningScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<EnterOldPasswordScreen>(
       local_state_.get(),
       oobe_ui->GetView<EnterOldPasswordScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnEnterOldPasswordScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnEnterOldPasswordScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<PerksDiscoveryScreen>(
       oobe_ui->GetView<PerksDiscoveryScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnPerksDiscoveryScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnPerksDiscoveryScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<OSAuthErrorScreen>(
       oobe_ui->GetView<OSAuthErrorScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnOSAuthErrorScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnOSAuthErrorScreenExit,
+                          impl_->GetWeakPtr())));
   append(std::make_unique<FactorSetupSuccessScreen>(
       oobe_ui->GetView<FactorSetupSuccessScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnFactorSetupSuccessScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnFactorSetupSuccessScreenExit,
+                          impl_->GetWeakPtr())));
 
   append(std::make_unique<AppLaunchSplashScreen>(
       oobe_ui->GetView<AppLaunchSplashScreenHandler>()->AsWeakPtr(),
@@ -1146,9 +2520,8 @@ WizardController::CreateScreens() {
     if (fjord_util::ShouldShowFjordOobeImageSwitch()) {
       append(std::make_unique<FjordImageSelectionScreen>(
           oobe_ui->GetView<FjordImageSelectionScreenHandler>()->AsWeakPtr(),
-          base::BindRepeating(
-              &WizardController::OnFjordImageSelectionScreenExit,
-              weak_factory_.GetWeakPtr())));
+          base::BindRepeating(&Impl::OnFjordImageSelectionScreenExit,
+                              impl_->GetWeakPtr())));
       append(std::make_unique<FjordImageDownloadScreen>(
           oobe_ui->GetView<FjordImageDownloadScreenHandler>()->AsWeakPtr(),
           base::BindRepeating(&WizardController::OnFjordImageDownloadScreenExit,
@@ -1158,8 +2531,8 @@ WizardController::CreateScreens() {
   append(std::make_unique<RemoveLocalAuthFactorsScreen>(
       &local_state_.get(),
       oobe_ui->GetView<RemoveLocalAuthFactorsScreenHandler>()->AsWeakPtr(),
-      base::BindRepeating(&WizardController::OnRemoveLocalAuthFactorsScreenExit,
-                          weak_factory_.GetWeakPtr())));
+      base::BindRepeating(&Impl::OnRemoveLocalAuthFactorsScreenExit,
+                          impl_->GetWeakPtr())));
 
   return result;
 }
@@ -1182,18 +2555,8 @@ void WizardController::ShowNetworkScreen() {
   SetCurrentScreen(GetScreen(NetworkScreenView::kScreenId));
 }
 
-void WizardController::OnOwnershipStatusCheckDone(
-    DeviceSettingsService::OwnershipStatus status) {
-  if (status == DeviceSettingsService::OwnershipStatus::kOwnershipNone) {
-    ContinueOobeFlow();
-  } else {
-    ShowLoginScreen();
-  }
-}
-
-void WizardController::ShowSignInFatalErrorScreen(
-    SignInFatalErrorScreen::Error error,
-    base::DictValue params) {
+void WizardController::ShowSignInFatalErrorScreen(SignInFatalError error,
+                                                  base::DictValue params) {
   GetScreen<SignInFatalErrorScreen>()->SetErrorState(error, std::move(params));
   AdvanceToScreen(SignInFatalErrorView::kScreenId);
 }
@@ -1217,12 +2580,12 @@ void WizardController::OnSignInFatalErrorScreenExit() {
 
   if (previous_screens_.contains(current_screen_) &&
       IsContextNeededForScreen(
-          previous_screens_[current_screen_]->screen_id())) {
+          previous_screens_[current_screen_.get()]->screen_id())) {
     // If the last screen user have visited before reaching SignInFatalError
     // screen was a screen that needs user context, we should not go back there
     // because the context is lost at this point. We should go to the Gaia
     // screen instead.
-    previous_screens_[current_screen_] = GetScreen(GaiaView::kScreenId);
+    previous_screens_[current_screen_.get()] = GetScreen(GaiaView::kScreenId);
   }
 
   // It's possible to get on the SignInFatalError screen both from the user pods
@@ -1270,8 +2633,8 @@ void WizardController::ShowEnterOldPasswordScreen() {
 }
 
 void WizardController::ShowEnrollmentScreen() {
-  MaybeAbortQuickStartFlow(quick_start::QuickStartController::AbortFlowReason::
-                               ENTERPRISE_ENROLLMENT);
+  impl_->MaybeAbortQuickStartFlow(quick_start::QuickStartController::
+                                      AbortFlowReason::ENTERPRISE_ENROLLMENT);
 
   // Update the enrollment configuration and start the screen.
   GetLoginDisplayHost()->GetOobeMetricsHelper()->RecordEnrollingUserType();
@@ -1293,7 +2656,7 @@ void WizardController::ShowDrivePinningScreen() {
   if (drive::util::IsOobeDrivePinningAvailable()) {
     SetCurrentScreen(GetScreen(DrivePinningScreenView::kScreenId));
   } else {
-    OnDrivePinningScreenExit(DrivePinningScreen::Result::NOT_APPLICABLE);
+    impl_->OnDrivePinningScreenExit(DrivePinningScreen::Result::NOT_APPLICABLE);
   }
 }
 
@@ -1404,7 +2767,7 @@ void WizardController::ShowWrongHWIDScreen() {
 void WizardController::ShowAutoEnrollmentCheckScreen() {
   if (features::IsOobeAutoEnrollmentCheckForcedEnabled() &&
       wizard_context_->skip_auto_enrollment_check_for_tests) {
-    OnAutoEnrollmentCheckScreenExit(
+    impl_->OnAutoEnrollmentCheckScreenExit(
         AutoEnrollmentCheckScreen::Result::NOT_APPLICABLE);
     return;
   }
@@ -1502,7 +2865,7 @@ void WizardController::ShowTouchpadScrollScreen() {
   if (features::IsOobeTouchpadScrollEnabled()) {
     SetCurrentScreen(GetScreen(TouchpadScrollScreenView::kScreenId));
   } else {
-    OnTouchpadScreenExit(TouchpadScrollScreen::Result::kNotApplicable);
+    impl_->OnTouchpadScreenExit(TouchpadScrollScreen::Result::kNotApplicable);
   }
 }
 
@@ -1510,7 +2873,7 @@ void WizardController::ShowDisplaySizeScreen() {
   if (features::IsOobeDisplaySizeEnabled()) {
     SetCurrentScreen(GetScreen(DisplaySizeScreenView::kScreenId));
   } else {
-    OnDisplaySizeScreenExit(DisplaySizeScreen::Result::kNotApplicable);
+    impl_->OnDisplaySizeScreenExit(DisplaySizeScreen::Result::kNotApplicable);
   }
 }
 
@@ -1550,334 +2913,11 @@ void WizardController::ShowFjordImageDownloadScreen() {
   SetCurrentScreen(GetScreen(FjordImageDownloadScreenView::kScreenId));
 }
 
-void WizardController::OnUserCreationScreenExit(
-    UserCreationScreen::Result result) {
-  OnScreenExit(UserCreationView::kScreenId,
-               UserCreationScreen::GetResultString(result));
-  switch (result) {
-    case UserCreationScreen::Result::SIGNIN_SCHOOL:
-      MaybeAbortQuickStartFlow(
-          quick_start::QuickStartController::AbortFlowReason::SIGNIN_SCHOOL);
-      [[fallthrough]];
-    case UserCreationScreen::Result::SIGNIN_TRIAGE:
-      GetLocalState()->SetBoolean(prefs::kOobeIsConsumerSegment, true);
-      StartupUtils::SaveScreenAfterConsumerUpdate(local_state_.get(),
-                                                  GaiaView::kScreenId.name);
-      ShowConsumerUpdateScreen();
-      break;
-    case UserCreationScreen::Result::SIGNIN:
-      if (features::IsOobeSoftwareUpdateEnabled()) {
-        GetLocalState()->SetBoolean(prefs::kOobeIsConsumerSegment, true);
-        StartupUtils::SaveScreenAfterConsumerUpdate(
-            local_state_.get(), GaiaInfoScreenView::kScreenId.name);
-        ShowConsumerUpdateScreen();
-      } else {
-        ShowGaiaInfoScreen();
-      }
-      break;
-    case UserCreationScreen::Result::SKIPPED:
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-    case UserCreationScreen::Result::ADD_CHILD:
-      MaybeAbortQuickStartFlow(
-          quick_start::QuickStartController::AbortFlowReason::ADD_CHILD);
-      if (features::IsOobeSoftwareUpdateEnabled()) {
-        StartupUtils::SaveScreenAfterConsumerUpdate(
-            local_state_.get(), AddChildScreenView::kScreenId.name);
-        ShowConsumerUpdateScreen();
-      } else {
-        ShowAddChildScreen();
-      }
-      break;
-    case UserCreationScreen::Result::ENTERPRISE_ENROLL_TRIAGE:
-    case UserCreationScreen::Result::ENTERPRISE_ENROLL_SHORTCUT:
-      wizard_context_->enrollment_preference_ =
-          WizardContext::EnrollmentPreference::kEnterprise;
-      ShowEnrollmentScreenIfEligible();
-      break;
-    case UserCreationScreen::Result::KIOSK_ENTERPRISE_ENROLL:
-      wizard_context_->enrollment_preference_ =
-          WizardContext::EnrollmentPreference::kKiosk;
-      ShowEnrollmentScreenIfEligible();
-      break;
-    case UserCreationScreen::Result::CANCEL:
-      LoginDisplayHost::default_host()->HideOobeDialog();
-      break;
-  }
-}
-
-void WizardController::OnConsumerUpdateScreenExit(
-    ConsumerUpdateScreen::Result result) {
-  OnScreenExit(ConsumerUpdateScreenView::kScreenId,
-               ConsumerUpdateScreen::GetResultString(result));
-
-  if (result == ConsumerUpdateScreen::Result::BACK) {
-    AdvanceToScreen(UserCreationView::kScreenId);
-    return;
-  }
-
-  const std::string screen_name =
-      GetLocalState()->GetString(prefs::kOobeScreenAfterConsumerUpdate);
-  if (screen_name == GaiaInfoScreenView::kScreenId.name) {
-    if (HasScreen(PrefToScreenId(screen_name))) {
-      AdvanceToScreen(PrefToScreenId(screen_name));
-    } else {
-      AdvanceToScreen(GaiaView::kScreenId);
-    }
-  } else if (HasScreen(PrefToScreenId(screen_name))) {
-    AdvanceToScreen(PrefToScreenId(screen_name));
-  } else {
-    // Fallback for resuming consumer update screen from local state. This
-    // handles cases where screen names/structure changed between versions.
-    // 'OnUserCreationScreenExit' would update the state for compatibility.
-    AdvanceToScreen(UserCreationView::kScreenId);
-  }
-}
-
-void WizardController::OnGaiaScreenExit(GaiaScreen::Result result) {
-  OnScreenExit(GaiaView::kScreenId, GaiaScreen::GetResultString(result));
-  switch (result) {
-    case GaiaScreen::Result::BACK_CHILD:
-      ShowAddChildScreen();
-      break;
-    case GaiaScreen::Result::BACK:
-    case GaiaScreen::Result::CANCEL: {
-      if (features::IsOobeSoftwareUpdateEnabled()) {
-        // When `OobeSoftwareUpdate` is enabled, clicking the back button should
-        // return the user to the user creation screen if it is enabled or the
-        // user is still in the oobe flow.
-        if ((wizard_context_->is_user_creation_enabled ||
-             !wizard_context_->is_add_person_flow) &&
-            result == GaiaScreen::Result::BACK) {
-          AdvanceToScreen(UserCreationView::kScreenId);
-          break;
-        }
-      }
-      if (wizard_context_->is_user_creation_enabled) {
-        // `Result::BACK` and `Result::BACK_CHILD` are only triggered when
-        // pressing back button. It goes back to GaiaInfoScreenView if user
-        // creation is enabled; otherwise, it behaves the same as
-        // `Result::CANCEL` which is triggered by pressing ESC key.
-        if (result == GaiaScreen::Result::BACK) {
-          if (wizard_context_->is_add_person_flow) {
-            AdvanceToScreen(UserCreationView::kScreenId);
-          } else {
-            AdvanceToScreen(GaiaInfoScreenView::kScreenId);
-          }
-          break;
-        }
-      }
-
-      GetScreen<GaiaScreen>()->Reset();
-      // If a default redirection to third party IdP is set we can hide the
-      // dialog.
-      const bool gaia_page_defaults_to_saml = IsGaiaPageDefaultsToSAML();
-      const bool no_previous_screen =
-          LoginDisplayHost::default_host()->HasUserPods() &&
-          !wizard_context_->is_user_creation_enabled;
-      const bool new_user_saml_redirect =
-          !LoginDisplayHost::default_host()->HasUserPods() &&
-          gaia_page_defaults_to_saml;
-      if (no_previous_screen || new_user_saml_redirect) {
-        LoginDisplayHost::default_host()->HideOobeDialog(
-            gaia_page_defaults_to_saml);
-      } else {
-        GetScreen<GaiaScreen>()->LoadOnlineGaia();
-      }
-      break;
-    }
-    case GaiaScreen::Result::ENTERPRISE_ENROLL:
-      ShowEnrollmentScreenIfEligible();
-      break;
-    case GaiaScreen::Result::ENTER_QUICK_START:
-      [[fallthrough]];
-    case GaiaScreen::Result::QUICK_START_ONGOING:
-      ShowQuickStartScreen();
-      break;
-    case GaiaScreen::Result::ERROR_OOBE_NOT_COMPLETED:
-      GetLoginDisplayHost()
-          ->GetOobeMetricsHelper()
-          ->RecordOobeNotCompletedErrorTrigger(
-              OobeMetricsHelper::OobeNotCompletedTrigger::kGaiaScreen);
-      ShowSignInFatalErrorScreen(
-          SignInFatalErrorScreen::Error::kOobeCompletionSkipped,
-          base::DictValue());
-      break;
-  }
-}
-
-void WizardController::OnUserAllowlistCheckScreenExit(
-    UserAllowlistCheckScreen::Result result) {
-  CHECK(result == UserAllowlistCheckScreen::Result::RETRY);
-  OnScreenExit(UserAllowlistCheckScreenView::kScreenId,
-               UserAllowlistCheckScreen::GetResultString(result));
-  GetScreen<GaiaScreen>()->Reset();
-  AdvanceToScreen(GaiaView::kScreenId);
-}
-
-void WizardController::OnOnlineAuthenticationScreenExit(
-    OnlineAuthenticationScreen::Result result) {}
-
-void WizardController::OnGaiaInfoScreenExit(GaiaInfoScreen::Result result) {
-  OnScreenExit(GaiaInfoScreenView::kScreenId,
-               GaiaInfoScreen::GetResultString(result));
-  switch (result) {
-    case GaiaInfoScreen::Result::kBack:
-      AdvanceToScreen(UserCreationView::kScreenId);
-      break;
-    case GaiaInfoScreen::Result::kManual:
-      [[fallthrough]];
-    case GaiaInfoScreen::Result::kNotApplicable:
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-    case GaiaInfoScreen::Result::kEnterQuickStart:
-      [[fallthrough]];
-    case GaiaInfoScreen::Result::kQuickStartOngoing:
-      ShowQuickStartScreen();
-      break;
-  }
-}
-
-void WizardController::OnAddChildScreenExit(AddChildScreen::Result result) {
-  OnScreenExit(AddChildScreenView::kScreenId,
-               AddChildScreen::GetResultString(result));
-  switch (result) {
-    case AddChildScreen::Result::CHILD_SIGNIN:
-      wizard_context_->gaia_config.gaia_path =
-          WizardContext::GaiaPath::kChildSignin;
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-    case AddChildScreen::Result::CHILD_ACCOUNT_CREATE:
-      wizard_context_->gaia_config.gaia_path =
-          WizardContext::GaiaPath::kChildSignup;
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-    case AddChildScreen::Result::ENTERPRISE_ENROLL:
-      ShowEnrollmentScreenIfEligible();
-      break;
-    case AddChildScreen::Result::KIOSK_ENTERPRISE_ENROLL:
-      wizard_context_->enrollment_preference_ =
-          WizardContext::EnrollmentPreference::kKiosk;
-      ShowEnrollmentScreenIfEligible();
-      break;
-    case AddChildScreen::Result::SKIPPED:
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-    case AddChildScreen::Result::BACK:
-      AdvanceToScreen(UserCreationView::kScreenId);
-      if (features::IsOobeSoftwareUpdateEnabled()) {
-        GetScreen<UserCreationScreen>()->SetChildSetupStep();
-      }
-      break;
-  }
-}
-
-void WizardController::OnSamlConfirmPasswordScreenExit(
-    SamlConfirmPasswordScreen::Result result) {
-  OnScreenExit(SamlConfirmPasswordView::kScreenId,
-               SamlConfirmPasswordScreen::GetResultString(result));
-  switch (result) {
-    case SamlConfirmPasswordScreen::Result::kSuccess:
-    case SamlConfirmPasswordScreen::Result::kNotApplicable:
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          // `user_context` is only set on the wizard context for pre-cryptohome
-          // SAML confirm password screen exit. This can happen when the user is
-          // ephemeral as we always show the confirm password screen for
-          // ephemeral users before cryptohome mount.
-          if (wizard_context_->user_context != nullptr) {
-            CompleteLogin();
-          } else {
-            // Continue initial setup by showing other auth factors flows.
-            ShowPinSetupScreenAsMainFactor();
-          }
-          break;
-        case WizardContext::AuthChangeFlow::kRecovery:
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          // During reauthentication/recovery the SAML confirm password screen
-          // is only shown before Cryptohome is mounted.
-          CompleteLogin();
-          break;
-      }
-      break;
-    case SamlConfirmPasswordScreen::Result::kCancel:
-      if (features::IsManagedLocalPinAndPasswordEnabled() &&
-          IsInitialSetup(*wizard_context_)) {
-        // In case of an InitialSetup and user clicking cancel we should
-        // invalidate the token and logout out to the main screen, to make sure
-        // that there is no left over user state.
-        InvalidateTokenAndRequestSignout(*wizard_context_);
-      } else {
-        LoginDisplayHost::default_host()->StartSignInScreen();
-      }
-      return;
-    case SamlConfirmPasswordScreen::Result::kTooManyAttempts:
-      wizard_context_->is_scraped_password_verification_failure = true;
-      ShowSignInFatalErrorScreen(
-          SignInFatalErrorScreen::Error::kScrapedPasswordVerificationFailure,
-          base::DictValue());
-      break;
-  }
-}
-
 void WizardController::OnEduCoexistenceLoginScreenExit(
     EduCoexistenceLoginScreen::Result result) {
   OnScreenExit(EduCoexistenceLoginScreen::kScreenId,
                EduCoexistenceLoginScreen::GetResultString(result));
   ShowConsolidatedConsentScreen();
-}
-
-void WizardController::OnParentalHandoffScreenExit(
-    ParentalHandoffScreen::Result result) {
-  OnScreenExit(ParentalHandoffScreenView::kScreenId,
-               ParentalHandoffScreen::GetResultString(result));
-  ShowMultiDeviceSetupScreen();
-}
-
-void WizardController::OnConsolidatedConsentScreenExit(
-    ConsolidatedConsentScreen::Result result) {
-  OnScreenExit(ConsolidatedConsentScreenView::kScreenId,
-               ConsolidatedConsentScreen::GetResultString(result));
-
-  if (drive::util::IsOobeDrivePinningAvailable()) {
-    GetScreen<DrivePinningScreen>()->StartCalculatingRequiredSpace();
-  }
-
-  if (wizard_context_->is_cloud_ready_update_flow) {
-    AdvanceToScreen(HWDataCollectionView::kScreenId);
-    return;
-  }
-  switch (result) {
-    case ConsolidatedConsentScreen::Result::ACCEPTED:
-    case ConsolidatedConsentScreen::Result::NOT_APPLICABLE:
-      ShowSyncConsentScreen();
-      break;
-    case ConsolidatedConsentScreen::Result::ACCEPTED_DEMO_ONLINE:
-      CHECK(demo_setup_controller_, base::NotFatalUntil::M160);
-      ShowAutoEnrollmentCheckScreen();
-      break;
-    case ConsolidatedConsentScreen::Result::BACK_DEMO:
-      CHECK(demo_setup_controller_, base::NotFatalUntil::M160);
-      ShowDemoModePreferencesScreen();
-      break;
-  }
-}
-
-void WizardController::OnOfflineLoginScreenExit(
-    OfflineLoginScreen::Result result) {
-  OnScreenExit(OfflineLoginView::kScreenId,
-               OfflineLoginScreen::GetResultString(result));
-  switch (result) {
-    case OfflineLoginScreen::Result::BACK:
-      // Go back to online login, if still no connection it will trigger
-      // ErrorScreen with fix options. If UserCreationScreen isn't available
-      // it will exit with Result::SKIPPED and open GaiaScreen instead.
-      AdvanceToScreen(UserCreationView::kScreenId);
-      break;
-    case OfflineLoginScreen::Result::RELOAD_ONLINE_LOGIN:
-      AdvanceToScreen(GaiaView::kScreenId);
-      break;
-  }
 }
 
 void WizardController::OnOsInstallScreenExit() {
@@ -1891,90 +2931,6 @@ void WizardController::OnOsInstallScreenExit() {
   }
   const bool did_advance = MaybeSetToPreviousScreen();
   CHECK(did_advance, base::NotFatalUntil::M160);
-}
-
-void WizardController::OnOsTrialScreenExit(OsTrialScreen::Result result) {
-  OnScreenExit(OsTrialScreenView::kScreenId,
-               OsTrialScreen::GetResultString(result));
-  switch (result) {
-    case OsTrialScreen::Result::kBack:
-      // The OS Trial screen is only shown when OS Installation is started from
-      // the welcome screen, so if the back button was clicked we go back to
-      // the welcome screen.
-      ShowWelcomeScreen();
-      break;
-    case OsTrialScreen::Result::kNextTry:
-      ShowNetworkScreen();
-      break;
-    case OsTrialScreen::Result::kNextInstall:
-      ShowOsInstallScreen();
-      break;
-  }
-}
-
-void WizardController::OnHWDataCollectionScreenExit(
-    HWDataCollectionScreen::Result result) {
-  OnScreenExit(HWDataCollectionView::kScreenId,
-               HWDataCollectionScreen::GetResultString(result));
-  if (wizard_context_->is_cloud_ready_update_flow) {
-    OnOobeFlowFinished();
-    return;
-  }
-  StartAuthFactorsSetup();
-}
-
-void WizardController::OnSmartPrivacyProtectionScreenExit(
-    SmartPrivacyProtectionScreen::Result result) {
-  OnScreenExit(SmartPrivacyProtectionView::kScreenId,
-               SmartPrivacyProtectionScreen::GetResultString(result));
-  ShowParentalHandoffScreen();
-}
-
-void WizardController::OnGuestTosScreenExit(GuestTosScreen::Result result) {
-  OnScreenExit(GuestTosScreenView::kScreenId,
-               GuestTosScreen::GetResultString(result));
-  switch (result) {
-    case GuestTosScreen::Result::ACCEPT:
-      ash::LoginDisplayHost::default_host()->GetExistingUserController()->Login(
-          UserContext(user_manager::UserType::kGuest,
-                      user_manager::GuestAccountId()),
-          SigninSpecifics());
-      break;
-    case GuestTosScreen::Result::BACK:
-      if (MaybeSetToPreviousScreen()) {
-        break;
-      }
-      if (LoginDisplayHost::default_host()->HasUserPods()) {
-        LoginDisplayHost::default_host()->HideOobeDialog();
-      }
-      break;
-    case GuestTosScreen::Result::CANCEL:
-      if (LoginDisplayHost::default_host()->HasUserPods()) {
-        LoginDisplayHost::default_host()->HideOobeDialog();
-      }
-  }
-}
-
-void WizardController::OnThemeSelectionScreenExit(
-    ThemeSelectionScreen::Result result) {
-  OnScreenExit(ThemeSelectionScreenView::kScreenId,
-               ThemeSelectionScreen::GetResultString(result));
-
-  switch (result) {
-    case ThemeSelectionScreen::Result::kProceed:
-    case ThemeSelectionScreen::Result::kNotApplicable:
-      if (wizard_context_->return_to_choobe_screen) {
-        wizard_context_->return_to_choobe_screen = false;
-        ShowChoobeScreen();
-      } else {
-        if (choobe_flow_controller_) {
-          choobe_flow_controller_->OnChoobeFlowExit();
-          choobe_flow_controller_.reset();
-        }
-        ShowMarketingOptInScreen();
-      }
-      break;
-  }
 }
 
 void WizardController::OnCryptohomeRecoveryScreenExit(
@@ -2033,166 +2989,6 @@ void WizardController::OnCryptohomeRecoveryScreenExit(
   }
 }
 
-void WizardController::OnLocalDataLossWarningScreenExit(
-    LocalDataLossWarningScreen::Result result) {
-  OnScreenExit(LocalDataLossWarningScreenView::kScreenId,
-               LocalDataLossWarningScreen::GetResultString(result));
-  switch (result) {
-    case LocalDataLossWarningScreen::Result::kRemoveUser:
-    case LocalDataLossWarningScreen::Result::kAutoWipe: {
-      std::unique_ptr<UserContext> context =
-          std::move(wizard_context_->user_context);
-      ash::LoginDisplayHost::default_host()->CompleteLogin(*context);
-      break;
-    }
-    case LocalDataLossWarningScreen::Result::kCryptohomeError:
-      ShowOSAuthErrorScreen();
-      break;
-    case LocalDataLossWarningScreen::Result::kCancel:
-      LoginDisplayHost::default_host()->CancelPasswordChangedFlow();
-      break;
-    case LocalDataLossWarningScreen::Result::kBackToOnlineAuth:
-      ShowEnterOldPasswordScreen();
-      break;
-    case LocalDataLossWarningScreen::Result::kBackToLocalAuth:
-      AttemptLocalAuthenticationWithContext(
-          std::move(wizard_context_->user_context));
-      break;
-  }
-}
-
-void WizardController::OnEnterOldPasswordScreenExit(
-    EnterOldPasswordScreen::Result result) {
-  OnScreenExit(EnterOldPasswordScreenView::kScreenId,
-               EnterOldPasswordScreen::GetResultString(result));
-  switch (result) {
-    case EnterOldPasswordScreen::Result::kForgotOldPassword:
-      wizard_context_->knowledge_factor_setup.data_loss_back_option =
-          WizardContext::DataLossBackOptions::kBackToOnlineAuth;
-      ShowLocalDataLossWarningScreen();
-      break;
-    case EnterOldPasswordScreen::Result::kCryptohomeError:
-      ShowOSAuthErrorScreen();
-      break;
-    case EnterOldPasswordScreen::Result::kAuthenticated: {
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          NOTREACHED() << "Old password is not used during initial setup";
-        case WizardContext::AuthChangeFlow::kRecovery:
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          ShowApplyOnlinePasswordScreen();
-          return;
-      }
-      break;
-    }
-  }
-}
-
-void WizardController::OnChoobeScreenExit(ChoobeScreen::Result result) {
-  OnScreenExit(ChoobeScreenView::kScreenId,
-               ChoobeScreen::GetResultString(result));
-
-  switch (result) {
-    case ChoobeScreen::Result::SELECTED:
-    case ChoobeScreen::Result::NOT_APPLICABLE:
-      ShowTouchpadScrollScreen();
-      break;
-    case ChoobeScreen::Result::SKIPPED:
-      choobe_flow_controller_->OnChoobeFlowExit();
-      choobe_flow_controller_.reset();
-      ShowMarketingOptInScreen();
-      break;
-  }
-}
-
-void WizardController::OnTouchpadScreenExit(
-    TouchpadScrollScreen::Result result) {
-  OnScreenExit(TouchpadScrollScreenView::kScreenId,
-               TouchpadScrollScreen::GetResultString(result));
-
-  ShowDrivePinningScreen();
-}
-
-void WizardController::OnCategoriesSelectionScreenExit(
-    CategoriesSelectionScreen::Result result) {
-  OnScreenExit(CategoriesSelectionScreenView::kScreenId,
-               CategoriesSelectionScreen::GetResultString(result));
-  switch (result) {
-    case CategoriesSelectionScreen::Result::kError:
-    case CategoriesSelectionScreen::Result::kNotApplicable:
-    case CategoriesSelectionScreen::Result::kDataMalformed:
-    case CategoriesSelectionScreen::Result::kTimeout:
-      ShowRecommendAppsScreen();
-      break;
-    case CategoriesSelectionScreen::Result::kNext:
-    case CategoriesSelectionScreen::Result::kSkip:
-      ShowPersonalizedRecomendAppsScreen();
-      break;
-  }
-}
-
-void WizardController::OnPerksDiscoveryScreenExit(
-    PerksDiscoveryScreen::Result result) {
-  OnScreenExit(PerksDiscoveryScreenView::kScreenId,
-               PerksDiscoveryScreen::GetResultString(result));
-  if (features::IsOobeAiIntroEnabled()) {
-    ShowAiIntroScreen();
-  } else {
-    ShowGeminiIntroScreen();
-  }
-}
-
-void WizardController::OnPersonalizedRecomendAppsScreenExit(
-    PersonalizedRecommendAppsScreen::Result result) {
-  OnScreenExit(PersonalizedRecommendAppsScreenView::kScreenId,
-               PersonalizedRecommendAppsScreen::GetResultString(result));
-
-  switch (result) {
-    case PersonalizedRecommendAppsScreen::Result::kBack:
-      ShowCategoriesSelectionScreen();
-      break;
-    case PersonalizedRecommendAppsScreen::Result::kNext:
-    case PersonalizedRecommendAppsScreen::Result::kNotApplicable:
-    case PersonalizedRecommendAppsScreen::Result::kSkip:
-    case PersonalizedRecommendAppsScreen::Result::kDataMalformed:
-    case PersonalizedRecommendAppsScreen::Result::kError:
-    case PersonalizedRecommendAppsScreen::Result::kTimeout:
-      ShowPerksDiscoveryScreen();
-      break;
-  }
-}
-
-void WizardController::OnSplitModifierKeyboardInfoScreenExit(
-    SplitModifierKeyboardInfoScreen::Result result) {
-  OnScreenExit(SplitModifierKeyboardInfoScreenView::kScreenId,
-               SplitModifierKeyboardInfoScreen::GetResultString(result));
-
-  ShowGestureNavigationScreen();
-}
-
-void WizardController::OnDrivePinningScreenExit(
-    DrivePinningScreen::Result result) {
-  OnScreenExit(DrivePinningScreenView::kScreenId,
-               DrivePinningScreen::GetResultString(result));
-  if (features::IsOobeDisplaySizeEnabled()) {
-    ShowDisplaySizeScreen();
-  } else {
-    OnDisplaySizeScreenExit(DisplaySizeScreen::Result::kNotApplicable);
-  }
-}
-
-void WizardController::OnDisplaySizeScreenExit(
-    DisplaySizeScreen::Result result) {
-  OnScreenExit(DisplaySizeScreenView::kScreenId,
-               DisplaySizeScreen::GetResultString(result));
-
-  switch (result) {
-    case DisplaySizeScreen::Result::kNotApplicable:
-    case DisplaySizeScreen::Result::kNext:
-      ShowThemeSelectionScreen();
-  }
-}
-
 void WizardController::SkipToLoginForTesting() {
   VLOG(1) << "WizardController::SkipToLoginForTesting()";
 
@@ -2237,78 +3033,6 @@ void WizardController::OnScreenExit(OobeScreenId screen,
 void WizardController::OnWrongHWIDScreenExit() {
   OnScreenExit(WrongHWIDScreenView::kScreenId, kDefaultExitReason);
   OnDeviceModificationCanceled();
-}
-
-void WizardController::OnHidDetectionScreenExit(
-    HIDDetectionScreen::Result result) {
-  OnScreenExit(HIDDetectionView::kScreenId,
-               HIDDetectionScreen::GetResultString(result));
-
-  if (result == HIDDetectionScreen::Result::SKIPPED_FOR_TESTS &&
-      current_screen_) {
-    return;
-  }
-
-  AdvanceToScreenAfterHIDDetection(ash::OOBE_SCREEN_UNKNOWN);
-}
-
-void WizardController::OnWelcomeScreenExit(WelcomeScreen::Result result) {
-  OnScreenExit(WelcomeView::kScreenId, WelcomeScreen::GetResultString(result));
-
-  switch (result) {
-    case WelcomeScreen::Result::kSetupDemo:
-      StartDemoModeSetup();
-      return;
-    case WelcomeScreen::Result::kEnableDebugging:
-      ShowEnableDebuggingScreen();
-      return;
-    case WelcomeScreen::Result::kNextOSInstall:
-      ShowOsTrialScreen();
-      return;
-    case WelcomeScreen::Result::kNext:
-      ShowNetworkScreen();
-      return;
-    case WelcomeScreen::Result::kQuickStart:
-      ShowQuickStartScreen();
-      return;
-  }
-}
-
-void WizardController::OnQuickStartScreenExit(QuickStartScreen::Result result) {
-  OnScreenExit(QuickStartView::kScreenId,
-               QuickStartScreen::GetResultString(result));
-  switch (result) {
-    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_WELCOME:
-      ShowWelcomeScreen();
-      return;
-    case QuickStartScreen::Result::WIFI_CREDENTIALS_RECEIVED:
-    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_NETWORK:
-      ShowNetworkScreen();
-      return;
-    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_GAIA_INFO:
-      CHECK(StartupUtils::IsOobeCompleted(local_state_.get()));
-      AdvanceToScreen(GaiaInfoScreenView::kScreenId);
-      return;
-    case ash::QuickStartScreen::Result::FALLBACK_URL_ON_GAIA:
-      CHECK(StartupUtils::IsOobeCompleted(local_state_.get()));
-      wizard_context_->gaia_config.gaia_path =
-          WizardContext::GaiaPath::kQuickStartFallback;
-      wizard_context_->gaia_config.quick_start_fallback_path_contents =
-          quickstart_controller_->GetFallbackUrl();
-      AdvanceToScreen(GaiaView::kScreenId);
-      return;
-    case QuickStartScreen::Result::CANCEL_AND_RETURN_TO_SIGNIN:
-      CHECK(StartupUtils::IsOobeCompleted(local_state_.get()));
-      AdvanceToScreen(GaiaView::kScreenId);
-      return;
-    // Last step of the QuickStart flow. This is triggered immediately
-    // after the 'RecoveryEligibility' screen and continues OOBE into
-    // the TermsOfServiceScreen
-    case QuickStartScreen::Result::SETUP_COMPLETE_NEXT_BUTTON:
-      CHECK(StartupUtils::IsOobeCompleted(local_state_.get()));
-      quickstart_controller_->RecordFlowFinished();
-      AdvanceToScreen(TermsOfServiceScreenView::kScreenId);
-  }
 }
 
 // The network screen is part of 3 different flows:
@@ -2373,28 +3097,6 @@ void WizardController::OnNetworkScreenExit(NetworkScreen::Result result) {
   }
 }
 
-void WizardController::OnUpdateScreenExit(UpdateScreen::Result result) {
-  OnScreenExit(UpdateView::kScreenId, UpdateScreen::GetResultString(result));
-
-  switch (result) {
-    case UpdateScreen::Result::UPDATE_NOT_REQUIRED:
-    case UpdateScreen::Result::UPDATE_CHECK_TIMEOUT:
-    case UpdateScreen::Result::UPDATE_SKIPPED:
-    case UpdateScreen::Result::UPDATE_OPT_OUT_INFO_SHOWN:
-      OnUpdateCompleted();
-      break;
-    case UpdateScreen::Result::UPDATE_ERROR:
-      // Ignore update errors if the OOBE flow has already completed - this
-      // prevents the user getting blocked from getting to the login screen.
-      if (is_out_of_box_) {
-        ShowNetworkScreen();
-      } else {
-        OnUpdateCompleted();
-      }
-      break;
-  }
-}
-
 void WizardController::OnUpdateCompleted() {
   // Install language packs based on the user selected language.
   // Prefer `kApplicationLocale` from `Local State` so regional locales whose
@@ -2418,22 +3120,6 @@ void WizardController::OnUpdateCompleted() {
     return;
   }
   ShowAutoEnrollmentCheckScreen();
-}
-
-void WizardController::OnAutoEnrollmentCheckScreenExit(
-    AutoEnrollmentCheckScreen::Result result) {
-  OnScreenExit(AutoEnrollmentCheckScreenView::kScreenId,
-               AutoEnrollmentCheckScreen::GetResultString(result));
-  VLOG(1) << "WizardController::OnAutoEnrollmentCheckScreenExit()";
-  // Check whether the device is disabled. OnDeviceDisabledChecked() will be
-  // invoked when the result of this check is known. Until then, the current
-  // screen will remain visible and will continue showing a spinner.
-  auto* device_disabling_manager =
-      g_browser_process->platform_part()->device_disabling_manager();
-  CHECK(device_disabling_manager);
-  device_disabling_manager->CheckWhetherDeviceDisabledDuringOOBE(
-      base::BindRepeating(&WizardController::OnDeviceDisabledChecked,
-                          weak_factory_.GetWeakPtr()));
 }
 
 void WizardController::OnEnrollmentScreenExit(EnrollmentScreen::Result result) {
@@ -2536,423 +3222,6 @@ void WizardController::OnEnableDebuggingScreenExit() {
   OnDeviceModificationCanceled();
 }
 
-void WizardController::OnDemoPreferencesScreenExit(
-    DemoPreferencesScreen::Result result) {
-  OnScreenExit(DemoPreferencesScreenView::kScreenId,
-               DemoPreferencesScreen::GetResultString(result));
-
-  CHECK(demo_setup_controller_, base::NotFatalUntil::M160);
-
-  switch (result) {
-    case DemoPreferencesScreen::Result::COMPLETED:
-      demo_setup_controller_->set_demo_config(
-          DemoSession::DemoModeConfig::kOnline);
-      MaybeTakeTPMOwnership();
-      PerformPostNetworkScreenActions();
-      InitiateOOBEUpdate();
-      break;
-    case DemoPreferencesScreen::Result::CANCELED:
-      ShowNetworkScreen();
-      break;
-  }
-}
-
-void WizardController::OnDemoSetupScreenExit(DemoSetupScreen::Result result) {
-  OnScreenExit(DemoSetupScreenView::kScreenId,
-               DemoSetupScreen::GetResultString(result));
-
-  CHECK(demo_setup_controller_, base::NotFatalUntil::M160);
-  demo_setup_controller_.reset();
-
-  switch (result) {
-    case DemoSetupScreen::Result::kCompleted:
-      PerformOOBECompletedActions(
-          OobeMetricsHelper::CompletedPreLoginOobeFlowType::kDemo);
-      CHECK(metrics_service_);
-      CHECK(device_restriction_schedule_controller_);
-      SwitchWebUItoMojo(
-          &local_state_.get(), metrics_service_.get(),
-          &application_locale_storage_.get(), shared_url_loader_factory_,
-          &browser_policy_connector_ash_.get(), component_manager_ash_,
-          device_restriction_schedule_controller_.get(),
-          &multi_user_sign_in_policy_controller_.get(), &system_clock_.get(),
-          &timezone_resolver_manager_.get());
-      break;
-    case DemoSetupScreen::Result::kCanceled:
-      ShowWelcomeScreen();
-      break;
-  }
-}
-
-void WizardController::OnLocaleSwitchScreenExit(
-    LocaleSwitchScreen::Result result) {
-  OnScreenExit(LocaleSwitchView::kScreenId,
-               LocaleSwitchScreen::GetResultString(result));
-  AdvanceToScreen(RecoveryEligibilityView::kScreenId);
-}
-
-void WizardController::OnRecoveryEligibilityScreenExit(
-    RecoveryEligibilityScreen::Result result) {
-  OnScreenExit(RecoveryEligibilityView::kScreenId,
-               RecoveryEligibilityScreen::GetResultString(result));
-  // QuickStart's 'Setup Complete' screen step is the first screen
-  // that a user sees after logging in. It just shows a 'Next' button
-  // which exits the screen into the TermsOfServiceScreen
-  if (wizard_context_->quick_start_enabled &&
-      wizard_context_->quick_start_setup_ongoing) {
-    AdvanceToScreen(QuickStartView::kScreenId);
-  } else {
-    AdvanceToScreen(TermsOfServiceScreenView::kScreenId);
-  }
-}
-
-void WizardController::OnTermsOfServiceScreenExit(
-    TermsOfServiceScreen::Result result) {
-  OnScreenExit(TermsOfServiceScreenView::kScreenId,
-               TermsOfServiceScreen::GetResultString(result));
-
-  switch (result) {
-    case TermsOfServiceScreen::Result::ACCEPTED:
-    case TermsOfServiceScreen::Result::NOT_APPLICABLE:
-      if (wizard_context_->screen_after_managed_tos ==
-          ash::OOBE_SCREEN_UNKNOWN) {
-        OnOobeFlowFinished();
-        return;
-      }
-      AdvanceToScreen(wizard_context_->screen_after_managed_tos);
-      break;
-    case TermsOfServiceScreen::Result::DECLINED:
-      // End the session and return to the login screen.
-      SessionManagerClient::Get()->StopSession(
-          login_manager::SessionStopReason::TERMS_DECLINED);
-      break;
-  }
-}
-
-void WizardController::OnFamilyLinkNoticeScreenExit(
-    FamilyLinkNoticeScreen::Result result) {
-  OnScreenExit(FamilyLinkNoticeView::kScreenId,
-               FamilyLinkNoticeScreen::GetResultString(result));
-
-  ShowEduCoexistenceLoginScreen();
-}
-
-void WizardController::OnSyncConsentScreenExit(
-    SyncConsentScreen::Result result) {
-  OnScreenExit(SyncConsentScreenView::kScreenId,
-               SyncConsentScreen::GetResultString(result));
-  if (switches::IsRevenBranding()) {
-    AdvanceToScreen(HWDataCollectionView::kScreenId);
-    return;
-  }
-
-  StartAuthFactorsSetup();
-}
-
-// Start of local authentication setup screen exit handlers.
-
-void WizardController::OnCryptohomeRecoverySetupScreenExit(
-    CryptohomeRecoverySetupScreen::Result result) {
-  OnScreenExit(CryptohomeRecoverySetupScreenView::kScreenId,
-               CryptohomeRecoverySetupScreen::GetResultString(result));
-  bool might_require_saml_password_confirmation =
-      AuthSessionStorage::Get() &&
-      wizard_context_->extra_factors_token.has_value() &&
-      AuthSessionStorage::Get()
-          ->Peek(wizard_context_->extra_factors_token.value())
-          ->GetRequiresPasswordConfirmation();
-
-  if (features::IsManagedLocalPinAndPasswordEnabled() &&
-      might_require_saml_password_confirmation) {
-    // Show the SamlConfirmPassword screen if the requirements for
-    // SamlConfirmPasswordScreen are met (no scraped password, more than 2
-    // scrapped password).
-    // Note: When the AllowedLocalAuthFactors policy is set,
-    // the SamlConfirmPassword screen will be skipped due to being NotApplicable
-    // and we will continue with the `ShowPinSetupScreenAsMainFactor` inside the
-    // `OnSamlConfirmPasswordScreenExit`.
-    ShowSamlConfirmPasswordScreen();
-  } else {
-    // First step of the AuthFactor setup flow. Offer PIN as a main factor. If
-    // there isn't hardware support, the screen exits gracefully.
-    ShowPinSetupScreenAsMainFactor();
-  }
-}
-
-void WizardController::OnPasswordSelectionScreenExit(
-    PasswordSelectionScreen::Result result) {
-  OnScreenExit(PasswordSelectionScreenView::kScreenId,
-               PasswordSelectionScreen::GetResultString(result));
-
-  switch (result) {
-    // TODO(b/291808449): add an edge case for Enterprise users
-    // without GAIA/SAML password.
-    case PasswordSelectionScreen::Result::NOT_APPLICABLE:
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          ShowFingerprintSetupScreen();
-          return;
-        case WizardContext::AuthChangeFlow::kRecovery:
-          if (ash::features::IsRecoveryFlowReorderEnabled()) {
-            ObtainContextAndFinalizeAuth();
-            return;
-          }
-          ObtainContextAndLoginAuthenticated();
-          return;
-      }
-    case PasswordSelectionScreen::Result::BACK: {
-      // The back button is only shown for going back to main PIN setup.
-      CHECK_EQ(wizard_context_->knowledge_factor_setup.pin_setup_mode,
-               WizardContext::PinSetupMode::kUserChosePasswordInstead);
-      ShowPinSetupScreenAsMainFactor();
-      return;
-    }
-    case PasswordSelectionScreen::Result::PIN_RESET: {
-      // User has PIN-only. This can only happen during the recovery path.
-      CHECK_EQ(wizard_context_->knowledge_factor_setup.auth_setup_flow,
-               WizardContext::AuthChangeFlow::kRecovery)
-          << "PasswordSelection exited with PIN_RESET result outside recovery.";
-      ShowPinSetupScreenForRecovery();
-      return;
-    }
-    case PasswordSelectionScreen::Result::LOCAL_PASSWORD_CHOICE:
-    case PasswordSelectionScreen::Result::LOCAL_PASSWORD_FORCED:
-      ShowLocalPasswordSetupScreen();
-      return;
-    case PasswordSelectionScreen::Result::GAIA_PASSWORD_CHOICE:
-    case PasswordSelectionScreen::Result::GAIA_PASSWORD_FALLBACK:
-    case PasswordSelectionScreen::Result::GAIA_PASSWORD_ENTERPRISE:
-      ShowApplyOnlinePasswordScreen();
-      return;
-  }
-}
-
-void WizardController::OnLocalPasswordSetupScreenExit(
-    LocalPasswordSetupScreen::Result result) {
-  OnScreenExit(LocalPasswordSetupView::kScreenId,
-               LocalPasswordSetupScreen::GetResultString(result));
-  switch (result) {
-    case LocalPasswordSetupScreen::Result::kBack:
-      // Go back to the PasswordSelectionScreen if the user had a choice between
-      // local vs. online password.
-      if (!wizard_context_->knowledge_factor_setup.local_password_forced) {
-        ShowPasswordSelectionScreen();
-        return;
-      }
-
-      // The user could not choose between an online vs. local password because
-      // they went through a passwordless signin. In that case, going back is
-      // only possible for returning to the PinSetupScreen as a main factor.
-      CHECK_EQ(wizard_context_->knowledge_factor_setup.pin_setup_mode,
-               WizardContext::PinSetupMode::kUserChosePasswordInstead);
-      ShowPinSetupScreenAsMainFactor();
-      return;
-    case LocalPasswordSetupScreen::Result::kDone:
-    case LocalPasswordSetupScreen::Result::kNotApplicable:
-      ShowFactorSetupSuccessScreen();
-      return;
-  }
-}
-
-void WizardController::OnApplyOnlinePasswordScreenExit(
-    ApplyOnlinePasswordScreen::Result result) {
-  OnScreenExit(ApplyOnlinePasswordScreenView::kScreenId,
-               ApplyOnlinePasswordScreen::GetResultString(result));
-  switch (result) {
-    case ApplyOnlinePasswordScreen::Result::kError:
-      ShowOSAuthErrorScreen();
-      return;
-    case ApplyOnlinePasswordScreen::Result::kSuccess:
-    case ApplyOnlinePasswordScreen::Result::kNotApplicable: {
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          ShowFingerprintSetupScreen();
-          return;
-        case WizardContext::AuthChangeFlow::kRecovery:
-          ShowFactorSetupSuccessScreen();
-          return;
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          NOTREACHED() << "Reauthentication should have been switched to "
-                          "Recovery if there was password update";
-      }
-    }
-      return;
-  }
-}
-
-void WizardController::OnOSAuthErrorScreenExit(
-    OSAuthErrorScreen::Result result) {
-  OnScreenExit(OSAuthErrorScreenView::kScreenId,
-               OSAuthErrorScreen::GetResultString(result));
-  switch (result) {
-    case OSAuthErrorScreen::Result::kFallbackOnline:
-      ShowEnterOldPasswordScreen();
-      break;
-    case OSAuthErrorScreen::Result::kFallbackLocal: {
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          NOTREACHED() << "Recovery is not used during initial setup";
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          AttemptLocalAuthenticationWithContext(
-              std::move(wizard_context_->user_context));
-          return;
-        case WizardContext::AuthChangeFlow::kRecovery:
-          // Recovery flow means that the user forgot their
-          // local password. It does not make sense to ask for it.
-          ShowLocalDataLossWarningScreen();
-          return;
-      }
-    }
-
-    case OSAuthErrorScreen::Result::kProceedAuthenticated: {
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          ShowPasswordSelectionScreen();
-          return;
-
-        case WizardContext::AuthChangeFlow::kRecovery:
-          if (ash::features::IsRecoveryFlowReorderEnabled()) {
-            wizard_context_->allow_factor_change_during_recovery = true;
-            ObtainContextAndLoginAuthenticated();
-            return;
-          }
-          ShowPasswordSelectionScreen();
-          return;
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          // Proceed with login
-          ObtainContextAndLoginAuthenticated();
-          return;
-      }
-    }
-      return;
-    case OSAuthErrorScreen::Result::kAbortSignin:
-      ShowLoginScreen();
-      return;
-  }
-}
-
-void WizardController::OnFactorSetupSuccessScreenExit(
-    FactorSetupSuccessScreen::Result result) {
-  OnScreenExit(FactorSetupSuccessScreenView::kScreenId,
-               FactorSetupSuccessScreen::GetResultString(result));
-  switch (result) {
-    case FactorSetupSuccessScreen::Result::kNotApplicable:
-    case FactorSetupSuccessScreen::Result::kProceed: {
-      switch (wizard_context_->knowledge_factor_setup.auth_setup_flow) {
-        case WizardContext::AuthChangeFlow::kInitialSetup:
-          ShowFingerprintSetupScreen();
-          return;
-        case WizardContext::AuthChangeFlow::kReauthentication:
-          // Proceed with login
-          ObtainContextAndLoginAuthenticated();
-          return;
-        case WizardContext::AuthChangeFlow::kRecovery:
-          if (ash::features::IsRecoveryFlowReorderEnabled()) {
-            ObtainContextAndFinalizeAuth();
-            return;
-          }
-          ObtainContextAndLoginAuthenticated();
-          return;
-      }
-    }
-    case FactorSetupSuccessScreen::Result::kTimedOut:
-      // After the recovery re-order changes there is a strong invariant that
-      // auth factors are only reset in the recovery flow after a cryptohome
-      // mount. In that case the safest way to logout is to restart the chrome
-      // process.
-      if (ash::features::IsRecoveryFlowReorderEnabled() &&
-          wizard_context_->knowledge_factor_setup.auth_setup_flow ==
-              WizardContext::AuthChangeFlow::kRecovery) {
-        session_manager::SessionManager::Get()->RequestSignOut();
-        return;
-      }
-
-      ShowLoginScreen();
-      return;
-  }
-}
-
-// After FingerprintSetup, PIN is offered as an additional factor, unless:
-// - The user has already set a PIN as their main factor.
-// - The user chose 'Use Password instead' when offered a PIN.
-void WizardController::OnFingerprintSetupScreenExit(
-    FingerprintSetupScreen::Result result) {
-  OnScreenExit(FingerprintSetupScreenView::kScreenId,
-               FingerprintSetupScreen::GetResultString(result));
-  const bool pin_was_already_set =
-      wizard_context_->knowledge_factor_setup.pin_setup_mode ==
-      WizardContext::PinSetupMode::kAlreadyPerformed;
-  const bool user_chose_password_instead =
-      wizard_context_->knowledge_factor_setup.pin_setup_mode ==
-      WizardContext::PinSetupMode::kUserChosePasswordInstead;
-
-  if (pin_was_already_set || user_chose_password_instead) {
-    FinishAuthFactorsSetup();
-  } else {
-    ShowPinSetupScreenAsSecondaryFactor();
-  }
-}
-
-void WizardController::OnPinSetupScreenExit(PinSetupScreen::Result result) {
-  OnScreenExit(PinSetupScreenView::kScreenId,
-               PinSetupScreen::GetResultString(result));
-  switch (result) {
-    // PIN as a main factor is not supported or not wanted. In both cases,
-    // proceed to the PasswordSelectionScreen.
-    case PinSetupScreen::Result::kUserChosePassword:
-      // The user does not wish to have a PIN as their main authentication
-      // factor. Setting this setup mode ensures that the screen is not
-      // resurfaced later in the flow a second time, and that a back button
-      // will be shown on PasswordSelectionScreen for the user to go back.
-      wizard_context_->knowledge_factor_setup.pin_setup_mode =
-          WizardContext::PinSetupMode::kUserChosePasswordInstead;
-      [[fallthrough]];
-    case PinSetupScreen::Result::kNotApplicableAsPrimaryFactor:
-      ShowPasswordSelectionScreen();
-      return;
-    case PinSetupScreen::Result::kDoneAsMainFactor:
-      wizard_context_->knowledge_factor_setup.pin_setup_mode =
-          WizardContext::PinSetupMode::kAlreadyPerformed;
-      ShowFingerprintSetupScreen();
-      return;
-    // These are emitted when the screen is surfaced at the end of the flow,
-    // offering PIN as an additional factor.
-    case PinSetupScreen::Result::kDoneAsSecondaryFactor:
-    case PinSetupScreen::Result::kUserSkip:
-    case PinSetupScreen::Result::kNotApplicable:
-    case PinSetupScreen::Result::kTimedOut:
-      FinishAuthFactorsSetup();
-      return;
-    // Proceed into session when PIN is reset via recovery.
-    case PinSetupScreen::Result::kDoneRecoveryReset:
-      CHECK_EQ(wizard_context_->knowledge_factor_setup.auth_setup_flow,
-               WizardContext::AuthChangeFlow::kRecovery);
-
-      if (features::IsRecoveryFlowReorderEnabled()) {
-        ObtainContextAndFinalizeAuth();
-        return;
-      }
-      ObtainContextAndLoginAuthenticated();
-      return;
-  }
-}
-
-void WizardController::OnRemoveLocalAuthFactorsScreenExit(
-    RemoveLocalAuthFactorsScreen::Result result) {
-  OnScreenExit(RemoveLocalAuthFactorsScreenView::kScreenId,
-               RemoveLocalAuthFactorsScreen::GetResultString(result));
-
-  switch (result) {
-    case RemoveLocalAuthFactorsScreen::Result::kSuccess:
-      ObtainContextAndFinalizeAuth();
-      break;
-    case RemoveLocalAuthFactorsScreen::Result::kError:
-      ShowOSAuthErrorScreen();
-      return;
-  }
-}
-
 void WizardController::ObtainContextAndFinalizeAuth() {
   CHECK(wizard_context_->extra_factors_token);
   auto token = std::move(wizard_context_->extra_factors_token);
@@ -3052,25 +3321,6 @@ void WizardController::FinishAuthFactorsSetup() {
   }
 }
 
-// End of local authentication setup screen exit handlers.
-
-void WizardController::OnRecommendAppsScreenExit(
-    RecommendAppsScreen::Result result) {
-  OnScreenExit(RecommendAppsScreenView::kScreenId,
-               RecommendAppsScreen::GetResultString(result));
-
-  switch (result) {
-    case RecommendAppsScreen::Result::kSelected:
-      ShowAppDownloadingScreen();
-      break;
-    case RecommendAppsScreen::Result::kSkipped:
-    case RecommendAppsScreen::Result::kNotApplicable:
-    case RecommendAppsScreen::Result::kLoadError:
-      ShowPerksDiscoveryScreen();
-      break;
-  }
-}
-
 void WizardController::OnRemoteActivityNotificationScreenExit() {
   // Remember the user acknowledged the message.
   GetLocalState()->SetBoolean(ash::prefs::kRemoteAdminWasPresent, false);
@@ -3093,53 +3343,6 @@ void WizardController::OnAppDownloadingScreenExit() {
   ShowPerksDiscoveryScreen();
 }
 
-void WizardController::OnAiIntroScreenExit(AiIntroScreen::Result result) {
-  OnScreenExit(AiIntroScreenView::kScreenId,
-               AiIntroScreen::GetResultString(result));
-  ShowGeminiIntroScreen();
-}
-
-void WizardController::OnGeminiIntroScreenExit(
-    GeminiIntroScreen::Result result) {
-  OnScreenExit(GeminiIntroScreenView::kScreenId,
-               GeminiIntroScreen::GetResultString(result));
-
-  if (result == GeminiIntroScreen::Result::kBack) {
-    CHECK(!AiIntroScreen::ShouldBeSkipped(wizard_context_->onboarding_user));
-    ShowAiIntroScreen();
-    return;
-  }
-
-  AdvanceToScreen(SmartPrivacyProtectionView::kScreenId);
-}
-
-void WizardController::OnMultiDeviceSetupScreenExit(
-    MultiDeviceSetupScreen::Result result) {
-  OnScreenExit(MultiDeviceSetupScreenView::kScreenId,
-               MultiDeviceSetupScreen::GetResultString(result));
-
-  ShowSplitModifierKeyboardInfoScreen();
-}
-
-void WizardController::OnGestureNavigationScreenExit(
-    GestureNavigationScreen::Result result) {
-  OnScreenExit(GestureNavigationScreenView::kScreenId,
-               GestureNavigationScreen::GetResultString(result));
-  if (features::IsOobeChoobeEnabled()) {
-    ShowChoobeScreen();
-  } else {
-    ShowThemeSelectionScreen();
-  }
-}
-
-void WizardController::OnMarketingOptInScreenExit(
-    MarketingOptInScreen::Result result) {
-  OnScreenExit(MarketingOptInScreenView::kScreenId,
-               MarketingOptInScreen::GetResultString(result));
-
-  OnOobeFlowFinished();
-}
-
 void WizardController::OnResetScreenExit() {
   OnScreenExit(ResetView::kScreenId, kResetScreenExitReason);
   OnDeviceModificationCanceled();
@@ -3148,7 +3351,7 @@ void WizardController::OnResetScreenExit() {
 void WizardController::OnDeviceModificationCanceled() {
   BaseScreen* previous_screen = nullptr;
   if (previous_screens_.contains(current_screen_)) {
-    previous_screen = previous_screens_[current_screen_];
+    previous_screen = previous_screens_[current_screen_.get()];
   }
 
   ResetCurrentScreen();
@@ -3190,22 +3393,6 @@ void WizardController::OnUpdateRequiredScreenExit() {
   ShowLoginScreen();
 }
 
-void WizardController::OnPackagedLicenseScreenExit(
-    PackagedLicenseScreen::Result result) {
-  OnScreenExit(PackagedLicenseView::kScreenId,
-               PackagedLicenseScreen::GetResultString(result));
-  switch (result) {
-    case PackagedLicenseScreen::Result::DONT_ENROLL:
-    case PackagedLicenseScreen::Result::NOT_APPLICABLE:
-      ShowLoginScreen();
-      break;
-    case PackagedLicenseScreen::Result::ENROLL:
-    case PackagedLicenseScreen::Result::NOT_APPLICABLE_SKIP_TO_ENROLL:
-      ShowEnrollmentScreen();
-      break;
-  }
-}
-
 void WizardController::OnAppLaunchSplashScreenExit() {
   // TODO(b/343483938): Exit AppLaunchSplashScreen before launching the app.
   NOTIMPLEMENTED();
@@ -3234,39 +3421,6 @@ void WizardController::OnFjordFwUpdateScreenExit() {
                                        FJORD_OOBE_STATE_READY_FOR_CALIBRATION);
   OnScreenExit(FjordFwUpdateScreenView::kScreenId, kDefaultExitReason);
   ShowFjordStationSetupScreen();
-}
-
-void WizardController::OnFjordImageSelectionScreenExit(
-    FjordImageSelectionScreen::Result result) {
-  OnScreenExit(FjordImageSelectionScreenView::kScreenId,
-               FjordImageSelectionScreen::GetResultString(result));
-  // Continue to enrollment if the chosen image type matches the current image
-  // type.
-  if ((result == FjordImageSelectionScreen::Result::kCuttlefish &&
-       policy::EnrollmentRequisitionManager::IsCuttlefishDevice()) ||
-      (result == FjordImageSelectionScreen::Result::kSquid &&
-       policy::EnrollmentRequisitionManager::IsSquidDevice())) {
-    ShowAutoEnrollmentCheckScreen();
-  } else {
-    ShowFjordImageDownloadScreen();
-    // Map the selection result to the dissidia image type and start download.
-    FjordImageDownloader::ImageType image_type =
-        FjordImageDownloader::ImageType::kUnknown;
-    switch (result) {
-      case FjordImageSelectionScreen::Result::kCuttlefish:
-        image_type = FjordImageDownloader::ImageType::kNoctis;
-        break;
-      case FjordImageSelectionScreen::Result::kSquid:
-        image_type = FjordImageDownloader::ImageType::kSelphie;
-        break;
-      default:
-        NOTREACHED();
-    }
-    fjord_image_downloader_->RunDissidia(
-        image_type,
-        base::BindOnce(&WizardController::OnFjordImageDownloadCompleted,
-                       weak_factory_.GetWeakPtr()));
-  }
 }
 
 void WizardController::OnFjordImageDownloadScreenExit() {
@@ -3514,7 +3668,7 @@ void WizardController::SetCurrentScreen(BaseScreen* new_current) {
   // Check if we didn't come here via the previous screen logic.
   if (current_screen_ && new_current &&
       (!previous_screens_.contains(current_screen_) ||
-       previous_screens_[current_screen_] != new_current)) {
+       previous_screens_[current_screen_.get()] != new_current)) {
     previous_screens_[new_current] = current_screen_;
   }
 
@@ -3807,7 +3961,7 @@ void WizardController::CreateChoobeFlowController() {
 }
 
 void WizardController::SimulateDemoModeSetupForTesting(
-    std::optional<DemoSession::DemoModeConfig> demo_config) {
+    std::optional<DemoModeConfig> demo_config) {
   if (!demo_setup_controller_) {
     demo_setup_controller_ = std::make_unique<DemoSetupController>(
         &local_state_.get(), shared_url_loader_factory_,
@@ -3855,9 +4009,10 @@ void WizardController::AutoLaunchKioskApp(const KioskApp& app) {
     return;
   }
 
-  if (system::DeviceDisablingManager::IsDeviceDisabledDuringNormalOperation()) {
+  if (system::DeviceDisabledStateTracker::
+          IsDeviceDisabledDuringNormalOperation()) {
     // If the device is disabled, bail out. A device disabled screen will be
-    // shown by the DeviceDisablingManager.
+    // shown by DeviceDisablingEnforcer.
     return;
   }
 
@@ -4059,7 +4214,7 @@ bool WizardController::MaybeSetToPreviousScreen() {
     return false;
   }
   auto* old_current_screen = current_screen_.get();
-  auto* previous_screen = previous_screens_[current_screen_].get();
+  auto* previous_screen = previous_screens_[current_screen_.get()].get();
 
   if (previous_screen->screen_id() == GaiaView::kScreenId) {
     wizard_context_->gaia_config.gaia_path =
@@ -4101,13 +4256,6 @@ void WizardController::ResetCurrentScreen() {
   if (current_screen_) {
     current_screen_->Hide();
     current_screen_ = nullptr;
-  }
-}
-
-void WizardController::MaybeAbortQuickStartFlow(
-    quick_start::QuickStartController::AbortFlowReason reason) {
-  if (wizard_context_->quick_start_setup_ongoing) {
-    quickstart_controller_->AbortFlow(reason);
   }
 }
 

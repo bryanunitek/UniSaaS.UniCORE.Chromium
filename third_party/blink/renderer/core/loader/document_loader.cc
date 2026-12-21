@@ -91,6 +91,7 @@
 #include "third_party/blink/public/web/blink.h"
 #include "third_party/blink/public/web/web_navigation_type.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
+#include "third_party/blink/renderer/bindings/core/v8/serialization/serialized_script_value.h"
 #include "third_party/blink/renderer/core/ad_tracker/ad_tracker.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/dom/document.h"
@@ -157,9 +158,8 @@
 #include "third_party/blink/renderer/core/speculation_rules/speculation_rule_set.h"
 #include "third_party/blink/renderer/core/speculation_rules/speculation_rules_header.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/performance.h"
-#include "third_party/blink/renderer/core/timing/profiler_group.h"
+#include "third_party/blink/renderer/core/timing/profiler/profiler_group.h"
 #include "third_party/blink/renderer/core/timing/soft_navigation_heuristics.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_supplement.h"
@@ -3311,17 +3311,6 @@ void DocumentLoader::CommitNavigation() {
     storage_access_api_status_ = net::StorageAccessApiStatus::kNone;
   }
   frame_->DomWindow()->SetStorageAccessApiStatus(storage_access_api_status_);
-  bool inherited_has_storage_access = false;
-  switch (storage_access_api_status_) {
-    case net::StorageAccessApiStatus::kNone:
-      inherited_has_storage_access = false;
-      break;
-    case net::StorageAccessApiStatus::kAccessViaAPI:
-      inherited_has_storage_access = true;
-      break;
-  }
-  base::UmaHistogramBoolean("API.StorageAccess.DocumentInheritedStorageAccess",
-                            inherited_has_storage_access);
 
   navigation_scroll_allowed_ = !frame_->DomWindow()->IsFeatureEnabled(
       mojom::blink::DocumentPolicyFeature::kForceLoadAtTop);

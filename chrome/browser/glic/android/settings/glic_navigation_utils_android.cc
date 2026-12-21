@@ -7,10 +7,11 @@
 #include <string>
 #include <string_view>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
+#include "base/check.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after headers that provide symbols used by @JniType.
 #include "chrome/browser/glic/android/jni_headers/GlicNavigationUtils_jni.h"
@@ -25,9 +26,9 @@ void ShowGlicSettings(GlicSettingsPage settings_page,
 }
 
 void ShowSignIn(Profile* profile, content::WebContents* web_contents) {
-  Java_GlicNavigationUtils_showSignIn(
-      jni_zero::AttachCurrentThread(), profile->GetJavaObject(),
-      web_contents ? web_contents->GetJavaWebContents() : nullptr);
+  CHECK(profile);
+  Java_GlicNavigationUtils_showSignIn(jni_zero::AttachCurrentThread(), profile,
+                                      web_contents);
 }
 
 }  // namespace glic

@@ -15,6 +15,7 @@ import android.graphics.Rect;
 import android.view.DragEvent;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -29,7 +30,6 @@ import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -63,6 +63,7 @@ import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabFavicon;
+import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab_ui.MultiThumbnailCardProvider;
@@ -104,7 +105,6 @@ import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherBackPressHand
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherDragHandler;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherDragHandler.DragHandlerDelegate;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiFeatureUtilities;
-import org.chromium.chrome.browser.tasks.tab_management.TabUiUtils;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.GroupedTabListDataProvider;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataProvider;
 import org.chromium.chrome.browser.tasks.tab_management.pinned_tabs.PinnedTabGridMediator;
@@ -296,13 +296,11 @@ public class VerticalTabListCoordinator {
 
     private class VerticalTabListClickHandler implements TabListItemOnClickListenerProvider {
         @Override
-        public @Nullable TabActionListener onTabGroupClicked(Tab tab) {
-            TabGroupId tabGroupId = tab.getTabGroupId();
-            if (tabGroupId == null) return null;
+        public @Nullable TabActionListener onTabGroupClicked(TabGroupId tabGroupId) {
             return new TabActionListener() {
                 @Override
                 public void run(View view, int tabId, @Nullable MotionEventInfo triggeringMotion) {
-                    mMediator.toggleTabGroupExpansion(tabGroupId.getToken());
+                    mMediator.toggleTabGroupExpansion(tabGroupId);
                 }
 
                 @Override
@@ -337,7 +335,7 @@ public class VerticalTabListCoordinator {
                 Tab tab,
                 PropertyModel model,
                 Supplier<TabActionListener> defaultOverflowListenerSupplier) {
-            Token tabGroupId = TabGroupId.toOptionalToken(tab.getTabGroupId());
+            TabGroupId tabGroupId = tab.getTabGroupId();
             if (tabGroupId == null) {
                 return null;
             }
@@ -462,7 +460,8 @@ public class VerticalTabListCoordinator {
                         mContainerView,
                         mCollapseController,
                         mWindowAndroid,
-                        this::isAnyContextMenuShowing);
+                        this::isAnyContextMenuShowing,
+                        mOriginalProfile);
 
         mTabItemHoverController =
                 new VerticalTabItemHoverController(
@@ -492,17 +491,10 @@ public class VerticalTabListCoordinator {
                 };
         recyclerView.addOnScrollListener(mOnScrollListener);
 
-        // Create the gesture detector to catch long-presses on VT empty space for the tab list
-        // recycler view.
-        GestureDetector gestureDetector =
-                new GestureDetector(
-                        activity,
-                        createEmptySpaceGestureListener(activity, recyclerView, recyclerView));
-
         // Item Touch Listeners intercept all incoming window events before they are sent down to
         // the child views.
         recyclerView.addOnItemTouchListener(
-                createRecyclerViewItemTouchListener(activity, gestureDetector));
+                createRecyclerViewItemTouchListener(activity, recyclerView));
 
         // Handles right-click for empty space context menu on tab_list_recycler_view.
         recyclerView.setOnContextClickListener(
@@ -728,16 +720,8 @@ public class VerticalTabListCoordinator {
                 };
         pinnedTabsRecyclerView.addOnLayoutChangeListener(mPinnedTabsLayoutChangeListener);
 
-        // Create a gesture detector to catch long-presses on the pinned tabs rv empty background
-        // area.
-        GestureDetector pinnedSpaceGestureDetector =
-                new GestureDetector(
-                        activity,
-                        createEmptySpaceGestureListener(
-                                activity, pinnedTabsRecyclerView, pinnedTabsRecyclerView));
-
         pinnedTabsRecyclerView.addOnItemTouchListener(
-                createRecyclerViewItemTouchListener(activity, pinnedSpaceGestureDetector));
+                createRecyclerViewItemTouchListener(activity, pinnedTabsRecyclerView));
 
         // While it is possible to handle recycler view right-clicks using
         // ItemTouchListener#onInterceptTouch, onContextClickListeners are needed to avoid the
@@ -795,7 +779,8 @@ public class VerticalTabListCoordinator {
                         pinnedTabsModelList,
                         mRecyclerView,
                         pinnedTabsRecyclerView,
-                        mTabItemHoverController);
+                        mTabItemHoverController,
+                        mDataProvider);
         mContainerView.setKeyEventListener(mKeyboardHandler);
 
         mTabModelSelectorObserver =
@@ -848,9 +833,11 @@ public class VerticalTabListCoordinator {
                     @Override
                     public void didChangePinState(Tab tab) {
                         // Scroll the newly unpinned active tab into view.
-                        if (!tab.getIsPinned()
-                                && tab.getId() == mTabModelSelector.getCurrentTabId()) {
-                            mRecyclerView.post(() -> scrollActiveTabIntoView());
+                        if (!tab.getIsPinned()) {
+                            Tab selectedTab = getSelectedTab();
+                            if (selectedTab != null && tab.getId() == selectedTab.getId()) {
+                                mRecyclerView.post(() -> scrollActiveTabIntoView());
+                            }
                         }
                         updatePinnedTabsSeparatorVisibility();
                     }
@@ -970,33 +957,18 @@ public class VerticalTabListCoordinator {
         mRecyclerView.setAdapter(null);
         mModelList.clear();
         mSpineDecoration.destroy();
+        clearTabModelContextMenuCoordinators();
+        if (mCollapseButtonContextMenuCoordinator != null) {
+            mCollapseButtonContextMenuCoordinator.destroy();
+            mCollapseButtonContextMenuCoordinator = null;
+        }
         if (mDataProvider != null) mDataProvider.destroy();
         mTabModelSelector.removeObserver(mTabModelSelectorObserver);
         mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
         mTabListFaviconProvider.destroy();
 
-        if (mTabStripContextMenuCoordinator != null) {
-            mTabStripContextMenuCoordinator.destroy();
-            mTabStripContextMenuCoordinator = null;
-        }
-
-        if (mCollapseButtonContextMenuCoordinator != null) {
-            mCollapseButtonContextMenuCoordinator.destroy();
-            mCollapseButtonContextMenuCoordinator = null;
-        }
-
         if (mDesktopWindowStateManager != null && mAppHeaderObserver != null) {
             mDesktopWindowStateManager.removeObserver(mAppHeaderObserver);
-        }
-
-        if (mTabContextMenuCoordinator != null) {
-            mTabContextMenuCoordinator.dismiss();
-            mTabContextMenuCoordinator = null;
-        }
-
-        if (mTabGroupContextMenuCoordinator != null) {
-            mTabGroupContextMenuCoordinator.destroy();
-            mTabGroupContextMenuCoordinator = null;
         }
 
         mTabModelSelectorTabModelObserver.destroy();
@@ -1158,15 +1130,10 @@ public class VerticalTabListCoordinator {
     }
 
     private void scrollActiveTabIntoView() {
-        int activeTabId = mTabModelSelector.getCurrentTabId();
-        if (activeTabId == Tab.INVALID_TAB_ID) return;
-
-        TabModel tabModel = mTabModelSelector.getCurrentModel();
-        if (tabModel == null) return;
-        Tab activeTab = tabModel.getTabById(activeTabId);
+        Tab activeTab = getSelectedTab();
         if (activeTab == null || activeTab.getIsPinned()) return;
 
-        int uiIndex = getIndexForTabScroll(activeTabId);
+        int uiIndex = getIndexForTabScroll(activeTab.getId());
 
         if (uiIndex != TabModel.INVALID_TAB_INDEX) {
             mRecyclerView.scrollToPositionIfNotCompletelyVisible(uiIndex);
@@ -1180,7 +1147,7 @@ public class VerticalTabListCoordinator {
      * @param tabId The ID of the tab to find.
      * @return The UI index in mModelList, or {@link TabModel#INVALID_TAB_INDEX} if not found.
      */
-    private int getIndexForTabScroll(int tabId) {
+    private int getIndexForTabScroll(@TabId int tabId) {
         int uiIndex = mModelList.indexFromTabId(tabId);
 
         // If the tab is hidden inside a collapsed group, find the group header's index instead.
@@ -1214,6 +1181,7 @@ public class VerticalTabListCoordinator {
     }
 
     private void onCurrentTabModelChanged(TabModel tabModel) {
+        clearTabModelContextMenuCoordinators();
         if (mTabModelSelector.isTabStateInitialized()) {
             resetWithListOfTabs(tabModel);
         }
@@ -1232,7 +1200,10 @@ public class VerticalTabListCoordinator {
                 /* quickMode */ false);
         mPinnedTabsMediator.updateTabModel(tabModel);
         boolean isIncognito =
-                !IncognitoUtils.shouldOpenIncognitoAsWindow() && tabModel.isIncognitoBranded();
+                !IncognitoUtils.shouldOpenIncognitoAsWindow()
+                        && (mDataProvider != null
+                                ? mDataProvider.isIncognitoBranded()
+                                : tabModel.isIncognitoBranded());
         mContainerModel.set(VerticalTabListProperties.IS_INCOGNITO, isIncognito);
         updateIncognitoButtonVisibility();
         updatePinnedTabsSeparatorVisibility();
@@ -1241,7 +1212,7 @@ public class VerticalTabListCoordinator {
     private void handleNewTabButtonClick() {
         TabModel model = mTabModelSelector.getCurrentModel();
 
-        if (!model.isIncognitoBranded()) model.commitAllTabClosures();
+        if (!model.isOffTheRecord()) model.commitAllTabClosures();
         TabCreatorUtil.launchNtp(model.getTabCreator());
         RecordUserAction.record("MobileNewTabOpened.VerticalTabs");
     }
@@ -1293,7 +1264,8 @@ public class VerticalTabListCoordinator {
                         activity,
                         modelList,
                         tabModelSelector.getCurrentTabModelSupplier().asNonNull(),
-                        mUndoBarThrottle);
+                        mUndoBarThrottle,
+                        mDataProvider);
 
         // Handles long-presses for tab item/group context menus. Long-presses for empty space
         // context menus are handled by the gesture detector.
@@ -1352,31 +1324,24 @@ public class VerticalTabListCoordinator {
                     PropertyModel model = simpleViewHolder.model;
                     if (model == null) return;
 
-                    TabModel tabModel = tabModelSelector.getCurrentModel();
-                    if (tabModel == null) return;
-
                     boolean isGroupHeader = TabProperties.isTabGroupHeader(model);
-                    @Nullable Tab tab = null;
-                    @Nullable Token tabGroupId = null;
-                    @Nullable Tab firstGroupTab = null;
+                    @Nullable TabGroupId tabGroupId = null;
+                    List<Tab> draggedTabs;
                     if (isGroupHeader) {
                         tabGroupId = assumeNonNull(model.get(TabProperties.TAB_GROUP_HEADER_ID));
-                        List<Tab> groupTabs =
-                                tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
-                        if (groupTabs.isEmpty()) return;
-                        firstGroupTab = groupTabs.get(0);
+                        draggedTabs = getTabsInGroup(tabGroupId);
+                        if (draggedTabs.isEmpty()) return;
                     } else {
                         int tabId = model.get(TabProperties.TAB_ID);
                         if (tabId == Tab.INVALID_TAB_ID) return;
 
-                        tab = tabModel.getTabById(tabId);
+                        Tab tab = getTabById(tabId);
                         if (tab == null) return;
 
                         // Do not allow dragging out the last tab in a group.
-                        // (To be handled when dragging out tab groups is enabled).
-                        if (tabModel.getTabCountForGroup(tab.getTabGroupId()) == 1) {
-                            return;
-                        }
+                        TabGroupId groupId = tab.getTabGroupId();
+                        if (groupId != null && getTabCountForGroup(groupId) == 1) return;
+                        draggedTabs = List.of(tab);
                     }
 
                     PointF startPoint = new PointF(mLastTouchPoint.x + dX, mLastTouchPoint.y + dY);
@@ -1390,15 +1355,17 @@ public class VerticalTabListCoordinator {
                                     mTabSwitcherDragHandler,
                                     mNonOriginatingDragHandlerDelegate,
                                     viewHolder,
-                                    model));
+                                    model,
+                                    draggedTabs));
 
                     initDragShadowView(viewHolder.itemView.getContext());
 
+                    Tab firstDraggedTab = draggedTabs.get(0);
                     boolean dragStarted;
                     if (isGroupHeader) {
                         if (mDragShadowView != null) {
                             mDragShadowView.prepareForGroupDrag(
-                                    assumeNonNull(firstGroupTab), viewHolder.itemView.getWidth());
+                                    firstDraggedTab, viewHolder.itemView.getWidth());
                         }
 
                         dragStarted =
@@ -1410,12 +1377,12 @@ public class VerticalTabListCoordinator {
                     } else {
                         if (mDragShadowView != null) {
                             mDragShadowView.prepareForTabDrag(
-                                    assumeNonNull(tab), viewHolder.itemView.getWidth());
+                                    firstDraggedTab, viewHolder.itemView.getWidth());
                         }
                         dragStarted =
                                 mTabSwitcherDragHandler.startTabDragAction(
                                         viewHolder.itemView,
-                                        assumeNonNull(tab),
+                                        firstDraggedTab,
                                         startPoint,
                                         mDragShadowView);
                     }
@@ -1597,6 +1564,16 @@ public class VerticalTabListCoordinator {
 
             @Override
             public boolean handleDragStart(float xPx, float yPx) {
+                if (!dragHandler.isDragSourceInstance()
+                        && NestedTabReorderUtils.hasAnySplitTab(
+                                mTabModelSelector.getCurrentModel())) {
+                    // Rejecting the drag here suppresses rail drop indicators while reordering is
+                    // temporarily gated for Split View (crbug.com/590252449). Releasing a dragged
+                    // tab over the rail falls through to ChromeTabbedOnDragListener in browsing
+                    // mode, or triggers an OS new-window drop when unhandled (e.g. Hub or profile
+                    // mismatch).
+                    return false;
+                }
                 mTabItemHoverController.resetHoverState();
                 return true;
             }
@@ -1659,7 +1636,7 @@ public class VerticalTabListCoordinator {
                 }
 
                 TabModel tabModel = mTabModelSelector.getCurrentModel();
-                if (tabModel == null) {
+                if (tabModel == null || NestedTabReorderUtils.hasAnySplitTab(tabModel)) {
                     return false;
                 }
 
@@ -1709,13 +1686,12 @@ public class VerticalTabListCoordinator {
 
                     maybeUngroupTab(tab, (ChromeTabDropDataAndroid) globalState.getData());
 
-                    Token destGroupId = dropTarget.destGroupId;
+                    TabGroupId destGroupId = dropTarget.destGroupId;
                     int destTabIndex = dropTarget.destTabIndex;
                     int indexInGroup = 0;
 
                     if (destGroupId != null) {
-                        List<Tab> groupTabs =
-                                tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(destGroupId));
+                        List<Tab> groupTabs = tabModel.getTabsInGroup(destGroupId);
                         if (groupTabs.isEmpty()) {
                             destGroupId = null;
                         } else {
@@ -1739,7 +1715,7 @@ public class VerticalTabListCoordinator {
                     if (destGroupId != null) {
                         tabModel.mergeListOfTabsToExistingGroup(
                                 Collections.singletonList(tab),
-                                TabGroupId.fromRawToken(destGroupId),
+                                destGroupId,
                                 indexInGroup,
                                 TabGroupMergeNotificationType.DONT_NOTIFY);
                     }
@@ -1764,7 +1740,7 @@ public class VerticalTabListCoordinator {
                     TabModelSelector sourceSelector =
                             tabWindowManager.getTabModelSelectorById(dropData.windowId);
                     if (sourceSelector != null) {
-                        sourceTabModel = sourceSelector.getModel(tab.isIncognitoBranded());
+                        sourceTabModel = sourceSelector.getModel(tab.isOffTheRecord());
                     }
                 }
                 if (sourceTabModel == null) {
@@ -1793,30 +1769,16 @@ public class VerticalTabListCoordinator {
             TabSwitcherDragHandler dragHandler,
             DragHandlerDelegate nonOriginatingDelegate,
             RecyclerView.ViewHolder viewHolder,
-            @Nullable PropertyModel model) {
-        TabModel tabModel = mTabModelSelector.getCurrentModel();
-        List<Tab> draggedTabs = new ArrayList<>();
-        int originallySelectedTabId = Tab.INVALID_TAB_ID;
-        if (tabModel != null && model != null) {
-            if (TabProperties.isTabGroupHeader(model)) {
-                Token groupId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
-                if (groupId != null) {
-                    draggedTabs.addAll(
-                            tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)));
-                }
-            } else {
-                int tabId = model.get(TabProperties.TAB_ID);
-                Tab tab = tabModel.getTabById(tabId);
-                if (tab != null) {
-                    draggedTabs.add(tab);
-                }
-            }
-            Tab currentSelectedTab = TabModelUtils.getCurrentTab(tabModel);
-            if (currentSelectedTab != null && draggedTabs.contains(currentSelectedTab)) {
-                originallySelectedTabId = currentSelectedTab.getId();
-            }
-        }
-        final int selectedDraggedTabId = originallySelectedTabId;
+            PropertyModel model,
+            List<Tab> draggedTabs) {
+        assert !draggedTabs.isEmpty();
+        final Tab firstDraggedTab = draggedTabs.get(0);
+        final @Nullable TabModel tabModel = getTabModelForTabId(firstDraggedTab.getId());
+        Tab currentSelectedTab = getSelectedTab();
+        final int selectedDraggedTabId =
+                currentSelectedTab != null && draggedTabs.contains(currentSelectedTab)
+                        ? currentSelectedTab.getId()
+                        : Tab.INVALID_TAB_ID;
 
         // The list this drag did not come from. The region predicate is expressed relative to the
         // origin, because what it selects is where this delegate's ItemTouchHelper2 is the
@@ -1845,35 +1807,31 @@ public class VerticalTabListCoordinator {
              */
             private boolean mDragStartHandled;
 
+            private void selectTabIfNeeded(@Nullable Tab tab) {
+                if (tabModel == null || tab == null) return;
+                int index = tabModel.indexOf(tab);
+                if (index != TabModel.INVALID_TAB_INDEX && index != tabModel.index()) {
+                    tabModel.setIndex(index, TabSelectionType.FROM_DRAG);
+                }
+            }
+
             private void deselectDraggedTabIfNeeded() {
                 if (tabModel == null || selectedDraggedTabId == Tab.INVALID_TAB_ID) return;
                 if (tabModel.getCurrentTabSupplier() == null
                         || tabModel.getNextTabPolicySupplier() == null) {
                     return;
                 }
-                Tab nextTab =
+                selectTabIfNeeded(
                         NextTabSelectionUtil.getNextTabIfClosed(
                                 tabModel,
                                 /* modelDelegate= */ null,
                                 draggedTabs,
-                                /* uponExit= */ false);
-                if (nextTab != null) {
-                    int nextIndex = tabModel.indexOf(nextTab);
-                    if (nextIndex != TabModel.INVALID_TAB_INDEX && nextIndex != tabModel.index()) {
-                        tabModel.setIndex(nextIndex, TabSelectionType.FROM_DRAG);
-                    }
-                }
+                                /* uponExit= */ false));
             }
 
             private void reselectDraggedTabIfNeeded() {
                 if (tabModel == null || selectedDraggedTabId == Tab.INVALID_TAB_ID) return;
-                Tab tab = tabModel.getTabById(selectedDraggedTabId);
-                if (tab != null) {
-                    int index = tabModel.indexOf(tab);
-                    if (index != TabModel.INVALID_TAB_INDEX && index != tabModel.index()) {
-                        tabModel.setIndex(index, TabSelectionType.FROM_DRAG);
-                    }
-                }
+                selectTabIfNeeded(tabModel.getTabById(selectedDraggedTabId));
             }
 
             private boolean computeIsInsideOriginatingRegion(View view, float xPx, float yPx) {
@@ -1949,7 +1907,7 @@ public class VerticalTabListCoordinator {
             private void onExitOriginatingList() {
                 dragHandler.showDragShadow(recyclerView, true);
                 deselectDraggedTabIfNeeded();
-                moveDraggedPinnedTabToEndIfNeeded(model);
+                moveDraggedPinnedTabToEndIfNeeded(tabModel, model, firstDraggedTab);
                 // Keep a minimum height during external drag so a single-item list does not
                 // collapse to 0px.
                 updateSingleTabListMinHeight(model, /* useMinHeight= */ true);
@@ -1994,9 +1952,7 @@ public class VerticalTabListCoordinator {
         };
     }
 
-    private void updateSingleTabListMinHeight(@Nullable PropertyModel model, boolean useMinHeight) {
-        if (model == null) return;
-
+    private void updateSingleTabListMinHeight(PropertyModel model, boolean useMinHeight) {
         boolean isSinglePinned =
                 TabProperties.isPinnedTab(model) && mPinnedTabsModelList.size() <= 1;
         boolean isSingleRegular = !TabProperties.isPinnedTab(model) && mModelList.size() <= 1;
@@ -2012,25 +1968,67 @@ public class VerticalTabListCoordinator {
         recyclerView.setMinimumHeight(minHeight);
     }
 
-    private void moveDraggedPinnedTabToEndIfNeeded(@Nullable PropertyModel model) {
-        if (model == null || !TabProperties.isPinnedTab(model)) return;
-
-        int draggedTabId = model.get(TabProperties.TAB_ID);
-        if (draggedTabId == Tab.INVALID_TAB_ID) return;
-        TabModel tabModel = mTabModelSelector.getCurrentModel();
-        if (tabModel == null) return;
-
-        Tab tab = tabModel.getTabById(draggedTabId);
-        if (tab == null) return;
+    private void moveDraggedPinnedTabToEndIfNeeded(
+            @Nullable TabModel tabModel, PropertyModel model, Tab draggedTab) {
+        if (tabModel == null || !TabProperties.isPinnedTab(model)) return;
 
         int numPinned = tabModel.getPinnedTabsCount();
         if (numPinned <= 1) return;
 
-        int currentIndex = tabModel.indexOf(tab);
+        int currentIndex = tabModel.indexOf(draggedTab);
         int lastPinnedIndex = numPinned - 1;
         if (currentIndex != TabModel.INVALID_TAB_INDEX && currentIndex < lastPinnedIndex) {
-            tabModel.moveTab(draggedTabId, lastPinnedIndex);
+            tabModel.moveTab(draggedTab.getId(), lastPinnedIndex);
         }
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private List<Tab> getTabsInGroup(TabGroupId groupId) {
+        return mDataProvider != null
+                ? mDataProvider.getTabsInGroup(groupId)
+                : mTabModelSelector.getCurrentModel().getTabsInGroup(groupId);
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private @Nullable Tab getTabById(@TabId int tabId) {
+        return mDataProvider != null
+                ? mDataProvider.getTabById(tabId)
+                : mTabModelSelector.getCurrentModel().getTabById(tabId);
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private int getTabCountForGroup(TabGroupId groupId) {
+        return mDataProvider != null
+                ? mDataProvider.getTabCountForGroup(groupId)
+                : mTabModelSelector.getCurrentModel().getTabCountForGroup(groupId);
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private @Nullable TabModel getTabModelForTabId(@TabId int tabId) {
+        return mDataProvider != null
+                ? mDataProvider.getTabModelForTabId(tabId)
+                : mTabModelSelector.getCurrentModel();
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private @Nullable TabModel getTabModelForTabGroupId(TabGroupId groupId) {
+        return mDataProvider != null
+                ? mDataProvider.getTabModelForTabGroupId(groupId)
+                : mTabModelSelector.getCurrentModel();
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private @Nullable Tab getSelectedTab() {
+        return mDataProvider != null
+                ? mDataProvider.getSelectedTab()
+                : TabModelUtils.getCurrentTab(mTabModelSelector.getCurrentModel());
+    }
+
+    // TODO(crbug.com/562590772): Inline once all surfaces use TabListDataProvider.
+    private boolean isIncognitoBranded() {
+        return mDataProvider != null
+                ? mDataProvider.isIncognitoBranded()
+                : mTabModelSelector.getCurrentModel().isIncognitoBranded();
     }
 
     private @RailCollapseState int getRailCollapseState() {
@@ -2106,7 +2104,7 @@ public class VerticalTabListCoordinator {
             int tabId = TabProperties.getTabId(item.model);
             return showTabItemContextMenu(rectProvider, activity, tabId);
         } else if (resolvedItemViewType == UiType.TAB_GROUP) {
-            Token tabGroupId = item.model.get(TabProperties.TAB_GROUP_HEADER_ID);
+            TabGroupId tabGroupId = item.model.get(TabProperties.TAB_GROUP_HEADER_ID);
             if (tabGroupId != null) {
                 return showTabGroupHeaderContextMenu(rectProvider, tabGroupId);
             }
@@ -2119,16 +2117,9 @@ public class VerticalTabListCoordinator {
      * from the recycler view. This avoids capturing a stale tab item view across the asynchronous
      * group creation callback.
      */
-    private void showTabGroupHeaderContextMenuForGroupId(Token tabGroupId) {
+    private void showTabGroupHeaderContextMenuForGroupId(TabGroupId tabGroupId) {
         mRecyclerView.post(
                 () -> {
-                    TabModel currentModel = mTabModelSelector.getCurrentModel();
-                    if (currentModel == null
-                            || !currentModel.containsTabGroup(
-                                    TabGroupId.fromOptionalToken(tabGroupId))) {
-                        return;
-                    }
-
                     int index = mModelList.indexFromTabGroupId(tabGroupId);
                     if (index == TabModel.INVALID_TAB_INDEX) return;
 
@@ -2141,16 +2132,9 @@ public class VerticalTabListCoordinator {
                 });
     }
 
-    private boolean showTabGroupHeaderContextMenu(RectProvider rectProvider, Token tabGroupId) {
-        if (tabGroupId == null) return false;
-
-        TabModel currentModel = mTabModelSelector.getCurrentModel();
-        if (currentModel == null
-                || !currentModel.containsTabGroup(TabGroupId.fromOptionalToken(tabGroupId))) {
-            return false;
-        }
-        List<Tab> tabsInGroup =
-                currentModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+    private boolean showTabGroupHeaderContextMenu(
+            RectProvider rectProvider, TabGroupId tabGroupId) {
+        List<Tab> tabsInGroup = getTabsInGroup(tabGroupId);
         if (tabsInGroup.isEmpty()) {
             return false;
         }
@@ -2173,25 +2157,24 @@ public class VerticalTabListCoordinator {
                             mWindowAndroid,
                             mDataSharingTabManager,
                             /* reorderFunction= */ (groupId, toPrevious) ->
-                                    TabUiUtils.reorderTabGroup(
-                                            mTabModelSelector.getCurrentModel(),
-                                            groupId.getToken(),
-                                            toPrevious),
+                                    NestedTabReorderUtils.reorderTabGroup(
+                                            getTabModelForTabGroupId(groupId), groupId, toPrevious),
                             TabClosingSource.VERTICAL_TAB_STRIP,
                             TabStripLayoutType.VERTICAL,
-                            this::onContextMenuDismissed);
+                            this::onContextMenuDismissed,
+                            mDataProvider);
         }
         mTabItemHoverController.hideHoverCard();
         dismissActiveContextMenus();
-        mTabGroupContextMenuCoordinator.showMenu(rectProvider, TabGroupId.fromRawToken(tabGroupId));
+        mTabGroupContextMenuCoordinator.showMenu(rectProvider, tabGroupId);
         return true;
     }
 
     private boolean showTabItemContextMenu(
-            RectProvider rectProvider, Activity activity, int tabId) {
+            RectProvider rectProvider, Activity activity, @TabId int tabId) {
         if (tabId == Tab.INVALID_TAB_ID) return false;
 
-        TabModel tabModel = mTabModelSelector.getCurrentModel();
+        TabModel tabModel = getTabModelForTabId(tabId);
         if (tabModel == null) return false;
 
         Tab tab = tabModel.getTabById(tabId);
@@ -2227,7 +2210,7 @@ public class VerticalTabListCoordinator {
                             /* tabBookmarkerSupplier= */ null,
                             /* reorderFunction= */ (info, toPrevious) ->
                                     NestedTabReorderUtils.reorderTabById(
-                                            mTabModelSelector.getCurrentModel(),
+                                            getTabModelForTabId(info.getAnchorTabId()),
                                             mPinnedTabsModelList,
                                             mModelList,
                                             info.getAnchorTabId(),
@@ -2239,7 +2222,8 @@ public class VerticalTabListCoordinator {
                             mCanActivateTabLayoutToggleMenuSupplier,
                             TabStripLayoutType.VERTICAL,
                             mDataSharingTabManager.getTabGroupUiActionHandler(),
-                            this::onContextMenuDismissed);
+                            this::onContextMenuDismissed,
+                            mDataProvider);
         }
         mTabItemHoverController.hideHoverCard();
         dismissActiveContextMenus();
@@ -2261,7 +2245,7 @@ public class VerticalTabListCoordinator {
                             this::onContextMenuDismissed);
         }
 
-        boolean isIncognito = mTabModelSelector.getCurrentModel().isIncognitoBranded();
+        boolean isIncognito = isIncognitoBranded();
         mTabItemHoverController.hideHoverCard();
         dismissActiveContextMenus();
         mTabStripContextMenuCoordinator.showMenu(rectProvider, isIncognito, activity);
@@ -2271,10 +2255,10 @@ public class VerticalTabListCoordinator {
         if (mCollapseButtonContextMenuCoordinator == null) {
             mCollapseButtonContextMenuCoordinator =
                     new VerticalTabCollapseButtonContextMenuCoordinator(
-                            activity, this::onContextMenuDismissed);
+                            activity, mOriginalProfile, this::onContextMenuDismissed);
         }
 
-        boolean isIncognito = mTabModelSelector.getCurrentModel().isIncognitoBranded();
+        boolean isIncognito = isIncognitoBranded();
         mTabItemHoverController.hideHoverCard();
         dismissActiveContextMenus();
         mCollapseButtonContextMenuCoordinator.showMenu(rectProvider, isIncognito);
@@ -2322,17 +2306,40 @@ public class VerticalTabListCoordinator {
      * touch coordinates, capture tab item right-clicks, and delegate empty space long-presses.
      *
      * @param activity The active context.
-     * @param gestureDetector The companion GestureDetector built for this specific list surface.
+     * @param recyclerView The list surface this listener is attached to.
      */
     private RecyclerView.OnItemTouchListener createRecyclerViewItemTouchListener(
-            Activity activity, GestureDetector gestureDetector) {
+            Activity activity, RecyclerView recyclerView) {
         return new RecyclerView.SimpleOnItemTouchListener() {
+            // TODO(crbug.com/590252449): Only needed for the touch long-press context menu fallback
+            // while reorder is disabled for Split Views. Remove along with the fallback once atomic
+            // Split View reorder is supported in the TabModel (crbug.com/585322223).
+            private boolean mConsumeNextLongPressUp;
+            private final GestureDetector mGestureDetector =
+                    new GestureDetector(
+                            activity,
+                            createEmptySpaceGestureListener(
+                                    activity,
+                                    recyclerView,
+                                    recyclerView,
+                                    () -> mConsumeNextLongPressUp = true));
+
             @Override
             public boolean onInterceptTouchEvent(RecyclerView rv, MotionEvent e) {
+                int action = e.getActionMasked();
                 // Save the coordinates in mLastTouchPoint the moment a finger or mouse
                 // pointer hits the view surface.
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    mConsumeNextLongPressUp = false;
                     mLastTouchPoint.set((int) e.getX(), (int) e.getY());
+                } else if (mConsumeNextLongPressUp
+                        && (action == MotionEvent.ACTION_UP
+                                || action == MotionEvent.ACTION_POINTER_UP)) {
+                    mConsumeNextLongPressUp = false;
+                    mGestureDetector.onTouchEvent(e);
+                    return true;
+                } else if (action == MotionEvent.ACTION_CANCEL) {
+                    mConsumeNextLongPressUp = false;
                 }
 
                 // Intercept mouse right-clicks directly on child tab items before interactive
@@ -2352,7 +2359,7 @@ public class VerticalTabListCoordinator {
                 // timeout (~500ms). Trailing events (ACTION_MOVE, ACTION_UP) are processed
                 // to either cancel the timeout if the finger drags too far, or reset the
                 // tracking state engine when lifted.
-                gestureDetector.onTouchEvent(e);
+                mGestureDetector.onTouchEvent(e);
 
                 // Return false to keep our tracking passive. If we return true, subsequent
                 // events (ACTION_UP, ACTION_MOVE, etc.) bypass this intercept method.
@@ -2371,6 +2378,15 @@ public class VerticalTabListCoordinator {
      */
     private GestureDetector.SimpleOnGestureListener createEmptySpaceGestureListener(
             Activity activity, View targetView, RecyclerView targetRecyclerView) {
+        return createEmptySpaceGestureListener(
+                activity, targetView, targetRecyclerView, /* onItemLongPressMenuShown= */ null);
+    }
+
+    private GestureDetector.SimpleOnGestureListener createEmptySpaceGestureListener(
+            Activity activity,
+            View targetView,
+            RecyclerView targetRecyclerView,
+            @Nullable Runnable onItemLongPressMenuShown) {
         return new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onDown(MotionEvent e) {
@@ -2394,6 +2410,18 @@ public class VerticalTabListCoordinator {
                 if (targetView instanceof RecyclerView rv) {
                     View childView = rv.findChildViewUnder(e.getX(), e.getY());
                     if (childView != null) {
+                        // TODO(crbug.com/590252449): Remove this fallback once Split View reorder
+                        // is re-enabled and ItemTouchHelper2 drag flags are non-zero again.
+                        if (NestedTabReorderUtils.hasAnySplitTab(
+                                        mTabModelSelector.getCurrentModel())
+                                && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                            if (handleContextMenuInteraction(
+                                            activity, targetRecyclerView, e.getX(), e.getY())
+                                    && onItemLongPressMenuShown != null) {
+                                onItemLongPressMenuShown.run();
+                            }
+                            return;
+                        }
                         // Allow ItemTouchHelper2 + Orchestrator to manage it instead.
                         return;
                     }
@@ -2446,6 +2474,23 @@ public class VerticalTabListCoordinator {
             }
             return false;
         };
+    }
+
+    private void clearTabModelContextMenuCoordinators() {
+        if (mTabStripContextMenuCoordinator != null) {
+            mTabStripContextMenuCoordinator.dismiss();
+            mTabStripContextMenuCoordinator.destroy();
+            mTabStripContextMenuCoordinator = null;
+        }
+        if (mTabContextMenuCoordinator != null) {
+            mTabContextMenuCoordinator.dismiss();
+            mTabContextMenuCoordinator = null;
+        }
+        if (mTabGroupContextMenuCoordinator != null) {
+            mTabGroupContextMenuCoordinator.dismiss();
+            mTabGroupContextMenuCoordinator.destroy();
+            mTabGroupContextMenuCoordinator = null;
+        }
     }
 
     private void dismissActiveContextMenus() {
@@ -2537,7 +2582,7 @@ public class VerticalTabListCoordinator {
         return handleContextMenuInteraction(activity, recyclerView, localX, localY);
     }
 
-    void showTabGroupHeaderContextMenuForGroupIdForTesting(Token tabGroupId) {
+    void showTabGroupHeaderContextMenuForGroupIdForTesting(TabGroupId tabGroupId) {
         showTabGroupHeaderContextMenuForGroupId(tabGroupId);
     }
 

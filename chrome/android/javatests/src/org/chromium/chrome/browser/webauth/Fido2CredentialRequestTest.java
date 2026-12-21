@@ -82,6 +82,7 @@ import org.chromium.components.webauthn.Fido2Api;
 import org.chromium.components.webauthn.Fido2ApiCallHelper;
 import org.chromium.components.webauthn.Fido2ApiTestHelper;
 import org.chromium.components.webauthn.Fido2CredentialRequest;
+import org.chromium.components.webauthn.Fido2CredentialRequestJni;
 import org.chromium.components.webauthn.FidoIntentSender;
 import org.chromium.components.webauthn.GetAssertionOutcome;
 import org.chromium.components.webauthn.GmsCoreUtils;
@@ -500,26 +501,6 @@ public class Fido2CredentialRequestTest {
         Assert.assertEquals(
                 mCallback.getStatus(), Integer.valueOf(AuthenticatorStatus.UNKNOWN_ERROR));
         Fido2ApiTestHelper.verifyRespondedBeforeTimeout(mStartTimeMs);
-    }
-
-    @Test
-    @SmallTest
-    public void testMakeCredential_noEligibleParameters() {
-        PublicKeyCredentialCreationOptions customOptions = mCreationOptions;
-        PublicKeyCredentialParameters parameters = new PublicKeyCredentialParameters();
-        parameters.algorithmIdentifier = 1; // Not a valid algorithm identifier.
-        parameters.type = PublicKeyCredentialType.PUBLIC_KEY;
-        customOptions.publicKeyParameters = new PublicKeyCredentialParameters[] {parameters};
-
-        handleMakeCredentialRequestTestHelper(
-                customOptions, mBrowserOptions, mOrigin, mOrigin, /* paymentOptions= */ null);
-        mCallback.blockUntilCalled();
-        Assert.assertEquals(
-                mCallback.getStatus(), Integer.valueOf(AuthenticatorStatus.ALGORITHM_UNSUPPORTED));
-        Fido2ApiTestHelper.verifyRespondedBeforeTimeout(mStartTimeMs);
-        Assert.assertEquals(
-                mCallback.getOutcome(),
-                Integer.valueOf(MakeCredentialOutcome.ALGORITHM_NOT_SUPPORTED));
     }
 
     @Test
@@ -1910,5 +1891,17 @@ public class Fido2CredentialRequestTest {
                         mCallback.getGetAssertionResponse().info.clientDataJson,
                         StandardCharsets.UTF_8),
                 clientDataJson);
+    }
+
+    @Test
+    @SmallTest
+    public void testInferCoseAlgorithmFromSignatureJni() {
+        Assert.assertEquals(
+                -7, Fido2CredentialRequestJni.get().inferCoseAlgorithmFromSignature(new byte[70]));
+        Assert.assertEquals(
+                -48,
+                Fido2CredentialRequestJni.get().inferCoseAlgorithmFromSignature(new byte[2420]));
+        Assert.assertEquals(
+                0, Fido2CredentialRequestJni.get().inferCoseAlgorithmFromSignature(new byte[0]));
     }
 }

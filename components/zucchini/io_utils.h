@@ -5,15 +5,17 @@
 #ifndef COMPONENTS_ZUCCHINI_IO_UTILS_H_
 #define COMPONENTS_ZUCCHINI_IO_UTILS_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <array>
-#include <cstdint>
+#include <ios>
 #include <istream>
 #include <ostream>
 #include <sstream>
 #include <string>
 #include <string_view>
 
-#include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/memory/raw_ref.h"
 #include "base/strings/string_util.h"
@@ -31,6 +33,12 @@ namespace zucchini {
 //     los << std::endl;  // Important!
 //   }
 class LimitedOutputStream : public std::ostream {
+ public:
+  LimitedOutputStream(std::ostream& os, int limit);
+  LimitedOutputStream(const LimitedOutputStream&) = delete;
+  LimitedOutputStream& operator=(const LimitedOutputStream&) = delete;
+  bool full() const { return buf_.full(); }
+
  private:
   class StreamBuf : public std::stringbuf {
    public:
@@ -39,7 +47,9 @@ class LimitedOutputStream : public std::ostream {
     StreamBuf& operator=(const StreamBuf&) = delete;
     ~StreamBuf() override;
 
+    // std::stringbuf:
     int sync() override;
+
     bool full() const { return counter_ >= limit_; }
 
    private:
@@ -48,13 +58,6 @@ class LimitedOutputStream : public std::ostream {
     int counter_ = 0;
   };
 
- public:
-  LimitedOutputStream(std::ostream& os, int limit);
-  LimitedOutputStream(const LimitedOutputStream&) = delete;
-  LimitedOutputStream& operator=(const LimitedOutputStream&) = delete;
-  bool full() const { return buf_.full(); }
-
- private:
   StreamBuf buf_;
 };
 

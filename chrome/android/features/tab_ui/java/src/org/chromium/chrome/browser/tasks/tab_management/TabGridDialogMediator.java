@@ -27,7 +27,6 @@ import androidx.core.content.ContextCompat;
 
 import org.chromium.base.Callback;
 import org.chromium.base.ResettersForTesting;
-import org.chromium.base.Token;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
@@ -242,7 +241,7 @@ public class TabGridDialogMediator
          * @param tabGroupId The id of the tab group whose position is requested.
          * @return The source {@link View} used to setup the animation or null.
          */
-        @Nullable View getAnimationSourceViewForTabGroup(Token tabGroupId);
+        @Nullable View getAnimationSourceViewForTabGroup(TabGroupId tabGroupId);
     }
 
     /**
@@ -305,7 +304,7 @@ public class TabGridDialogMediator
     // Insertion-ordered so bars resolved together are dismissed in the order they were shown.
     private final Set<LegacyUndoEntry> mShownLegacyBars = new LinkedHashSet<>();
 
-    private @Nullable Token mCurrentTabGroupId;
+    private @Nullable TabGroupId mCurrentTabGroupId;
     private TabGridDialogMenuCoordinator mTabGridDialogMenuCoordinator;
     private LazyOneshotSupplier<TabListEditorController> mTabListEditorControllerSupplier;
     private @Nullable TabGridContextMenuCoordinator mTabGridContextMenuCoordinator;
@@ -754,10 +753,7 @@ public class TabGridDialogMediator
      * show.
      */
     boolean onReset(@Nullable List<Tab> tabs) {
-        mCurrentTabGroupId =
-                tabs == null || tabs.isEmpty()
-                        ? null
-                        : TabGroupId.toOptionalToken(tabs.get(0).getTabGroupId());
+        mCurrentTabGroupId = tabs == null || tabs.isEmpty() ? null : tabs.get(0).getTabGroupId();
 
         updateTabGroupId();
         if (mCurrentTabGroupId != null) {
@@ -821,9 +817,8 @@ public class TabGridDialogMediator
         if (mCurrentTabGroupId != null) {
             TabModel tabModel = mCurrentTabModelSupplier.get();
             assumeNonNull(tabModel);
-            if (tabModel.containsTabGroup(TabGroupId.fromOptionalToken(mCurrentTabGroupId))) {
-                tabModel.setTabGroupColor(
-                        TabGroupId.fromRawToken(mCurrentTabGroupId), selectedColor);
+            if (tabModel.containsTabGroup(mCurrentTabGroupId)) {
+                tabModel.setTabGroupColor(mCurrentTabGroupId, selectedColor);
             }
         }
     }
@@ -858,9 +853,7 @@ public class TabGridDialogMediator
         assumeNonNull(tabModel);
         @TabGroupColorId int color = TabGroupColorId.GREY;
         if (mCurrentTabGroupId != null) {
-            color =
-                    tabModel.getTabGroupColorWithFallback(
-                            TabGroupId.fromRawToken(mCurrentTabGroupId));
+            color = tabModel.getTabGroupColorWithFallback(mCurrentTabGroupId);
         }
         mModel.set(TabGridDialogProperties.TAB_GROUP_COLOR_ID, color);
         updateTitle(tabCount);
@@ -873,7 +866,7 @@ public class TabGridDialogMediator
         assumeNonNull(tabModel);
         String storedTitle =
                 mCurrentTabGroupId != null
-                        ? tabModel.getTabGroupTitle(TabGroupId.fromRawToken(mCurrentTabGroupId))
+                        ? tabModel.getTabGroupTitle(mCurrentTabGroupId)
                         : UNSET_TAB_GROUP_TITLE;
         if (!isTitleUnset(storedTitle)) {
             mModel.set(
@@ -1081,7 +1074,7 @@ public class TabGridDialogMediator
     private View.OnClickListener getAddButtonClickListener() {
         return _ -> {
             // Cache the group ID before hideDialog clears mCurrentTabGroupId.
-            Token tabGroupId = mCurrentTabGroupId;
+            TabGroupId tabGroupId = mCurrentTabGroupId;
             List<Tab> tabsInGroup = getTabsInGroup(tabGroupId);
             hideDialog(false);
 
@@ -1090,18 +1083,17 @@ public class TabGridDialogMediator
 
             if (tabsInGroup.isEmpty()) {
                 TabCreatorUtil.launchNtp(tabModel.getTabCreator());
-                return;
+            } else {
+                Profile profile = tabModel.getProfile();
+                UrlConstantResolver urlConstantResolver =
+                        UrlConstantResolverFactory.getForProfile(profile);
+
+                TabGroupUtils.openUrlInGroup(
+                        tabModel,
+                        urlConstantResolver.getNtpUrl(),
+                        tabGroupId,
+                        TabLaunchType.FROM_TAB_GROUP_UI);
             }
-
-            Profile profile = tabModel.getProfile();
-            UrlConstantResolver urlConstantResolver =
-                    UrlConstantResolverFactory.getForProfile(profile);
-
-            TabGroupUtils.openUrlInGroup(
-                    tabModel,
-                    urlConstantResolver.getNtpUrl(),
-                    TabGroupId.fromOptionalToken(tabGroupId),
-                    TabLaunchType.FROM_TAB_GROUP_UI);
             RecordUserAction.record(
                     "MobileNewTabOpened."
                             + TabUiMetricsHelper.getComponentNameForMetrics(mComponentId));
@@ -1111,7 +1103,7 @@ public class TabGridDialogMediator
     @VisibleForTesting
     public void onToolbarMenuItemClick(
             int menuId,
-            Token tabGroupId,
+            TabGroupId tabGroupId,
             @Nullable String collaborationId,
             @Nullable ListViewTouchTracker listViewTouchTracker) {
         // Collaboration IDs will not change without the menu somehow being dismissed. This assert
@@ -1121,9 +1113,8 @@ public class TabGridDialogMediator
                         collaborationId,
                         mTransitiveSharedGroupObserver.getCollaborationIdSupplier().get());
 
-        TabGroupId groupId = TabGroupId.fromRawToken(tabGroupId);
-        if (!currentTabGroupIdMatches(groupId)) return;
-        EitherGroupId eitherId = EitherGroupId.createLocalId(new LocalTabGroupId(groupId));
+        if (!currentTabGroupIdMatches(tabGroupId)) return;
+        EitherGroupId eitherId = EitherGroupId.createLocalId(new LocalTabGroupId(tabGroupId));
 
         if (menuId == R.id.ungroup_tab || menuId == R.id.select_tabs) {
             RecordUserAction.record("TabGridDialogMenu.SelectTabs");
@@ -1188,7 +1179,7 @@ public class TabGridDialogMediator
         assert mTabListEditorControllerSupplier != null;
 
         if (mTabGridDialogMenuCoordinator == null) {
-            Supplier<@Nullable Token> tabGroupIdSupplier = () -> mCurrentTabGroupId;
+            Supplier<@Nullable TabGroupId> tabGroupIdSupplier = () -> mCurrentTabGroupId;
             mTabGridDialogMenuCoordinator =
                     new TabGridDialogMenuCoordinator(
                             this::onToolbarMenuItemClick,
@@ -1236,8 +1227,7 @@ public class TabGridDialogMediator
 
         TabModel tabModel = mCurrentTabModelSupplier.get();
         assumeNonNull(tabModel);
-        boolean isIncognitoBranded = tabModel.isIncognitoBranded();
-        if (isIncognitoBranded
+        if (tabModel.isOffTheRecord()
                 || !mCollaborationService.getServiceStatus().isAllowedToJoin()
                 || mCurrentTabGroupId == null) {
             mTransitiveSharedGroupObserver.setTabGroupId(/* tabGroupId= */ null);
@@ -1258,7 +1248,7 @@ public class TabGridDialogMediator
     }
 
     private boolean shouldShowShareButton() {
-        return !assumeNonNull(mCurrentTabModelSupplier.get()).isIncognitoBranded()
+        return !assumeNonNull(mCurrentTabModelSupplier.get()).isOffTheRecord()
                 && mCollaborationService.getServiceStatus().isAllowedToCreate();
     }
 
@@ -1297,14 +1287,12 @@ public class TabGridDialogMediator
         }
     }
 
-    private List<Tab> getTabsInGroup(@Nullable Token tabGroupId) {
-        return assumeNonNull(mCurrentTabModelSupplier.get())
-                .getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+    private List<Tab> getTabsInGroup(@Nullable TabGroupId tabGroupId) {
+        return assumeNonNull(mCurrentTabModelSupplier.get()).getTabsInGroup(tabGroupId);
     }
 
-    private int getTabCountForGroup(@Nullable Token tabGroupId) {
-        return assumeNonNull(mCurrentTabModelSupplier.get())
-                .getTabCountForGroup(TabGroupId.fromOptionalToken(tabGroupId));
+    private int getTabCountForGroup(@Nullable TabGroupId tabGroupId) {
+        return assumeNonNull(mCurrentTabModelSupplier.get()).getTabCountForGroup(tabGroupId);
     }
 
     private void saveCurrentGroupModifiedTitle() {
@@ -1312,7 +1300,7 @@ public class TabGridDialogMediator
 
         TabModel tabModel = mCurrentTabModelSupplier.get();
         assumeNonNull(tabModel);
-        if (!tabModel.containsTabGroup(TabGroupId.fromOptionalToken(mCurrentTabGroupId))) return;
+        if (!tabModel.containsTabGroup(mCurrentTabGroupId)) return;
         assumeNonNull(mCurrentTabGroupId);
 
         int tabsCount = getTabCountForGroup(mCurrentTabGroupId);
@@ -1321,7 +1309,7 @@ public class TabGridDialogMediator
                         mActivity, mCurrentGroupModifiedTitle, tabsCount)) {
             // When dialog title is unset or was unchanged, delete previously stored title and
             // restore default title.
-            tabModel.deleteTabGroupTitle(TabGroupId.fromRawToken(mCurrentTabGroupId));
+            tabModel.deleteTabGroupTitle(mCurrentTabGroupId);
 
             String originalTitle = TabGroupTitleUtils.getDefaultTitle(mActivity, tabsCount);
             mModel.set(
@@ -1335,14 +1323,12 @@ public class TabGridDialogMediator
             mModel.set(TabGridDialogProperties.HEADER_TITLE, originalTitle);
             // Setting the tab group title to unset ensures the default title isn't saved, but
             // observers downstream will update to the correct default title.
-            tabModel.setTabGroupTitle(
-                    TabGroupId.fromRawToken(mCurrentTabGroupId), UNSET_TAB_GROUP_TITLE);
+            tabModel.setTabGroupTitle(mCurrentTabGroupId, UNSET_TAB_GROUP_TITLE);
             mCurrentGroupModifiedTitle = null;
             RecordUserAction.record("TabGridDialog.ResetTabGroupName");
             return;
         }
-        tabModel.setTabGroupTitle(
-                TabGroupId.fromRawToken(mCurrentTabGroupId), mCurrentGroupModifiedTitle);
+        tabModel.setTabGroupTitle(mCurrentTabGroupId, mCurrentGroupModifiedTitle);
         mModel.set(
                 TabGridDialogProperties.COLLAPSE_BUTTON_CONTENT_DESCRIPTION,
                 mActivity
@@ -1367,8 +1353,7 @@ public class TabGridDialogMediator
                 || snapshot.tabs.isEmpty()) {
             return false;
         }
-        if (mCurrentTabGroupId == null
-                || !snapshot.groups.containsKey(TabGroupId.fromRawToken(mCurrentTabGroupId))) {
+        if (mCurrentTabGroupId == null || !snapshot.groups.containsKey(mCurrentTabGroupId)) {
             return false;
         }
 
@@ -1441,7 +1426,7 @@ public class TabGridDialogMediator
                     "Tab.CloseUndoBar.Undone", getUndoBarUmaType(snapshot));
             // Reference equality is intentional: each closure creates a distinct snapshot
             // instance, and only the most recently queued closure may reselect a tab.
-            boolean reselect = !model.isIncognitoBranded() && snapshot == mReselectableSnapshot;
+            boolean reselect = !model.isOffTheRecord() && snapshot == mReselectableSnapshot;
             mReselectableSnapshot = null;
             UndoClosureRestorer.restoreClosure(
                     model,
@@ -1521,7 +1506,7 @@ public class TabGridDialogMediator
         mModel.set(TabGridDialogProperties.UNGROUP_BAR_STATUS, status);
     }
 
-    private boolean setupAndShowTabListEditor(@Nullable Token currentTabGroupId) {
+    private boolean setupAndShowTabListEditor(@Nullable TabGroupId currentTabGroupId) {
         if (mTabListEditorControllerSupplier == null) return false;
 
         List<Tab> tabs = getTabsInGroup(currentTabGroupId);
@@ -1562,16 +1547,14 @@ public class TabGridDialogMediator
     }
 
     private boolean currentTabGroupIdMatches(@Nullable TabGroupId otherTabGroupId) {
-        return mCurrentTabGroupId != null
-                && otherTabGroupId != null
-                && mCurrentTabGroupId.equals(otherTabGroupId.getToken());
+        return mCurrentTabGroupId != null && mCurrentTabGroupId.equals(otherTabGroupId);
     }
 
-    @Nullable Token getCurrentTabGroupIdForTesting() {
+    @Nullable TabGroupId getCurrentTabGroupIdForTesting() {
         return mCurrentTabGroupId;
     }
 
-    void setCurrentTabGroupIdForTesting(@Nullable Token tabGroupId) {
+    void setCurrentTabGroupIdForTesting(@Nullable TabGroupId tabGroupId) {
         var oldValue = mCurrentTabGroupId;
         mCurrentTabGroupId = tabGroupId;
         ResettersForTesting.register(() -> mCurrentTabGroupId = oldValue);
@@ -1609,7 +1592,7 @@ public class TabGridDialogMediator
                 || message.attribution.tabGroupMetadata.localTabGroupId == null) return;
         if (Objects.equals(
                 mCurrentTabGroupId,
-                message.attribution.tabGroupMetadata.localTabGroupId.tabGroupId.getToken())) {
+                message.attribution.tabGroupMetadata.localTabGroupId.tabGroupId)) {
             showOrUpdateCollaborationActivityMessageCard();
         }
     }
@@ -1629,8 +1612,7 @@ public class TabGridDialogMediator
         }
 
         EitherGroupId eitherGroupId =
-                EitherGroupId.createLocalId(
-                        new LocalTabGroupId(TabGroupId.fromRawToken(mCurrentTabGroupId)));
+                EitherGroupId.createLocalId(new LocalTabGroupId(mCurrentTabGroupId));
         assumeNonNull(mMessagingBackendService);
         List<PersistentMessage> messages =
                 mMessagingBackendService.getMessagesForGroup(
@@ -1650,8 +1632,7 @@ public class TabGridDialogMediator
         int tabsClosed = 0;
         for (PersistentMessage message : tombstonedMessages) {
             if (message.collaborationEvent != CollaborationEvent.TAB_REMOVED) continue;
-            if (!mCurrentTabGroupId.equals(
-                    TabGroupId.toOptionalToken(MessageUtils.extractTabGroupId(message)))) {
+            if (!mCurrentTabGroupId.equals(MessageUtils.extractTabGroupId(message))) {
                 continue;
             }
             tabsClosed++;

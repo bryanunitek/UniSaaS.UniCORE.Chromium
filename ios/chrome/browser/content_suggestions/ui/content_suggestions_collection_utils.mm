@@ -12,11 +12,11 @@
 #import "ios/chrome/browser/content_suggestions/most_visited_tiles/public/most_visited_tiles_constants.h"
 #import "ios/chrome/browser/content_suggestions/public/ntp_home_constants.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_constants.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_constants.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_header_constants.h"
 #import "ios/chrome/browser/ntp/search_engine_logo/ui/search_engine_logo_state.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_constants.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_header_constants.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_utils.h"
+#import "ios/chrome/browser/ntp/ui/new_tab_page_utils.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/new_feature_badge_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -254,9 +254,6 @@ CGFloat DoodleTopMargin(SearchEngineLogoState logo_state,
 }
 
 CGFloat HeaderSeparatorHeight() {
-  if (!IsChromeNextIaEnabled() && IsNewTabPageUICleanupEnabled()) {
-    return 0;
-  }
   return AlignValueToUpperPixel(kToolbarSeparatorHeight);
 }
 

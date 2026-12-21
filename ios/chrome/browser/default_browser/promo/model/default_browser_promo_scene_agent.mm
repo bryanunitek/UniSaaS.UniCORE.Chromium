@@ -4,6 +4,7 @@
 
 #import "ios/chrome/browser/default_browser/promo/model/default_browser_promo_scene_agent.h"
 
+#import "base/memory/raw_ptr.h"
 #import "base/metrics/histogram_functions.h"
 #import "components/feature_engagement/public/event_constants.h"
 #import "components/feature_engagement/public/feature_constants.h"
@@ -18,7 +19,6 @@
 #import "ios/chrome/app/profile/profile_init_stage.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_observer.h"
-#import "ios/chrome/browser/default_browser/model/features.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/default_browser/promo/post_default_abandonment/public/features.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
@@ -50,6 +50,15 @@
   // Prevents multiple calls to promo registration logic in the same session
   // when the scene transitions to the foreground active state.
   BOOL _foregroundPromoHandled;
+  raw_ptr<PromosManager> _promosManager;
+}
+
+- (PromosManager*)promosManager {
+  return _promosManager.get();
+}
+
+- (void)setPromosManager:(PromosManager*)promosManager {
+  _promosManager = promosManager;
 }
 
 #pragma mark - Private
@@ -371,10 +380,6 @@
 // Shares the status of whether Chrome is likely the default browser
 // with 1P apps.
 - (void)shareLikelyDefaultBrowserStatus {
-  if (!IsShareDefaultBrowserStatusEnabled()) {
-    return;
-  }
-
   if (self.sceneState.activationLevel != SceneActivationLevelBackground) {
     return;
   }

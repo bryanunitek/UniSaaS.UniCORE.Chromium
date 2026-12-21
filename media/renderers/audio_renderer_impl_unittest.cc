@@ -15,6 +15,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/run_until.h"
@@ -318,6 +319,12 @@ class AudioRendererImplTest : public ::testing::Test,
     Initialize();
   }
 
+  void SetAudioDecoderConfig(AudioCodec codec, ChannelLayoutConfig layout) {
+    demuxer_stream_.set_audio_decoder_config(
+        AudioDecoderConfig(codec, kSampleFormat, layout, kInputSamplesPerSecond,
+                           EmptyExtraData(), EncryptionScheme::kUnencrypted));
+  }
+
   void InitializeWithStatus(PipelineStatus expected) {
     SCOPED_TRACE(
         base::StringPrintf("InitializeWithStatus(%d)", expected.code()));
@@ -452,8 +459,11 @@ class AudioRendererImplTest : public ::testing::Test,
         base::BindOnce(std::move(decode_cb_), DecoderStatus::Codes::kOk));
 
     base::RunLoop().RunUntilIdle();
-    EXPECT_EQ(last_statistics_.audio_memory_usage,
-              renderer_->algorithm_->GetMemoryUsage());
+    {
+      base::AutoLock auto_lock(renderer_->lock_);
+      EXPECT_EQ(last_statistics_.audio_memory_usage,
+                renderer_->algorithm_->GetMemoryUsage());
+    }
   }
 
   // Delivers frames until |renderer_|'s internal buffer is full and no longer
@@ -534,14 +544,17 @@ class AudioRendererImplTest : public ::testing::Test,
   }
 
   OutputFrames frames_buffered() {
+    base::AutoLock auto_lock(renderer_->lock_);
     return OutputFrames(renderer_->algorithm_->BufferedFrames());
   }
 
   OutputFrames buffer_playback_threshold() {
+    base::AutoLock auto_lock(renderer_->lock_);
     return OutputFrames(renderer_->algorithm_->QueuePlaybackThreshold());
   }
 
   OutputFrames buffer_capacity() {
+    base::AutoLock auto_lock(renderer_->lock_);
     return OutputFrames(renderer_->algorithm_->QueueCapacity());
   }
 
@@ -554,7 +567,10 @@ class AudioRendererImplTest : public ::testing::Test,
     return OutputFrames(buffer_capacity().value - frames_buffered().value);
   }
 
-  bool is_buffer_full() { return renderer_->algorithm_->IsQueueFull(); }
+  bool is_buffer_full() {
+    base::AutoLock auto_lock(renderer_->lock_);
+    return renderer_->algorithm_->IsQueueFull();
+  }
 
   void force_config_change(const AudioDecoderConfig& config) {
     renderer_->OnConfigChange(config);
@@ -568,6 +584,7 @@ class AudioRendererImplTest : public ::testing::Test,
   base::TimeDelta CurrentMediaTime() { return renderer_->CurrentMediaTime(); }
 
   std::vector<bool> channel_mask() const {
+    base::AutoLock auto_lock(renderer_->lock_);
     CHECK(renderer_->algorithm_);
     return renderer_->algorithm_->channel_mask_for_testing();
   }
@@ -622,6 +639,7 @@ class AudioRendererImplTest : public ::testing::Test,
   }
 
   base::TimeDelta CalculateClockAndAlgorithmDrift() {
+    base::AutoLock auto_lock(renderer_->lock_);
     return renderer_->CalculateClockAndAlgorithmDrift();
   }
 
@@ -1201,6 +1219,98 @@ TEST_F(AudioRendererImplTest, IamfStreamParamsWithoutDecoderTarget) {
   EXPECT_EQ(ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_NONE>(),
             decoder_config_.target_output_channel_layout());
   EXPECT_EQ(kLayout714, audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest, IamfWebAudioSinkTargetsStreamLayout) {
+  sink_->SetIsOptimizedForHardwareParameters(false);
+  sink_->SetPrefersStreamChannelLayout(true);
+  const ChannelLayoutConfig kLayout714 =
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_7_1_4>();
+  SetAudioDecoderConfig(AudioCodec::kIAMF, kLayout714);
+
+  Initialize();
+
+  EXPECT_TRUE(audio_parameters().IsValid());
+  EXPECT_EQ(kLayout714, decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(kLayout714, audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest,
+       IamfWebAudioSinkWithUnavailableDeviceTargetsStreamLayout) {
+  const AudioParameters unavailable_params =
+      AudioParameters::UnavailableDeviceParams();
+  ConfigureConfigChangeRenderer(unavailable_params, unavailable_params);
+  sink_->SetIsOptimizedForHardwareParameters(false);
+  sink_->SetPrefersStreamChannelLayout(true);
+  const ChannelLayoutConfig kLayout714 =
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_7_1_4>();
+  SetAudioDecoderConfig(AudioCodec::kIAMF, kLayout714);
+
+  Initialize();
+
+  EXPECT_TRUE(audio_parameters().IsValid());
+  EXPECT_EQ(kLayout714, decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(kLayout714, audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest, IamfHardwareSinkKeepsHardwareTarget) {
+  SetAudioDecoderConfig(
+      AudioCodec::kIAMF,
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_7_1_4>());
+
+  Initialize();
+
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest,
+       IamfNonWebAudioUnoptimizedSinkKeepsHardwareTarget) {
+  sink_->SetIsOptimizedForHardwareParameters(false);
+  SetAudioDecoderConfig(
+      AudioCodec::kIAMF,
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_7_1_4>());
+
+  Initialize();
+
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest, NonIamfWebAudioSinkKeepsHardwareTarget) {
+  SetAudioDecoderConfig(AudioCodec::kOpus,
+                        ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_5_1>());
+  sink_->SetIsOptimizedForHardwareParameters(false);
+  sink_->SetPrefersStreamChannelLayout(true);
+
+  Initialize();
+
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_5_1>(),
+            audio_parameters().channel_layout_config());
+}
+
+TEST_F(AudioRendererImplTest,
+       IamfWebAudioSinkKillswitchFallsBackToHardwareTarget) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kIamfWebAudioStreamLayout);
+  SetAudioDecoderConfig(
+      AudioCodec::kIAMF,
+      ChannelLayoutConfig::FromLayout<CHANNEL_LAYOUT_7_1_4>());
+  sink_->SetIsOptimizedForHardwareParameters(false);
+  sink_->SetPrefersStreamChannelLayout(true);
+
+  Initialize();
+
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            decoder_config_.target_output_channel_layout());
+  EXPECT_EQ(ChannelLayoutConfig::FromLayout<kChannelLayout>(),
+            audio_parameters().channel_layout_config());
 }
 
 TEST_F(AudioRendererImplTest, Underflow_Flush) {

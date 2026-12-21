@@ -101,10 +101,7 @@ struct LayoutSelectionStatus {
 
   bool HasValidRange() const { return start < end; }
 
-  bool operator==(const LayoutSelectionStatus& other) const {
-    return start == other.start && end == other.end &&
-           line_break == other.line_break;
-  }
+  bool operator==(const LayoutSelectionStatus& other) const = default;
 
   wtf_size_t start;
   wtf_size_t end;
@@ -123,10 +120,7 @@ struct LayoutTextSelectionStatus {
       : start(passed_start), end(passed_end), include_end(passed_include_end) {
     DCHECK_LE(start, end);
   }
-  bool operator==(const LayoutTextSelectionStatus& other) const {
-    return start == other.start && end == other.end &&
-           include_end == other.include_end;
-  }
+  bool operator==(const LayoutTextSelectionStatus& other) const = default;
   bool IsEmpty() const { return start == 0 && end == 0; }
 
   wtf_size_t start;
@@ -170,6 +164,16 @@ class CORE_EXPORT FrameSelection final
   void SelectSubString(const Element&, int offset, int count);
   void Clear();
   bool IsHidden() const;
+
+  // Whether the last selection operation ran while script was running, e.g.
+  // `select()` or `setSelectionRange()`. `SetSelectionBy` can't be used for
+  // this because user selections from `SelectionController` and `SelectAll()`
+  // pass `SetSelectionBy::kSystem`.
+  bool IsSetByScript() const { return is_set_by_script_; }
+  // Updates `IsSetByScript()` for a selection operation. If the operation
+  // left the selection unchanged, a script selection that the user selected
+  // again is synced to the browser.
+  void UpdateIsSetByScript(bool selection_unchanged);
 
   // TODO(tkent): These two functions were added to fix crbug.com/695211 without
   // changing focus behavior. Once we fix crbug.com/690272, we can remove these
@@ -418,6 +422,8 @@ class CORE_EXPORT FrameSelection final
 
   // The selection is currently being modified via the "Modify" method.
   bool is_being_modified_ = false;
+
+  bool is_set_by_script_ = false;
 
   bool is_handle_visible_ = false;
   // TODO(editing-dev): We should change is_directional_ type to enum.

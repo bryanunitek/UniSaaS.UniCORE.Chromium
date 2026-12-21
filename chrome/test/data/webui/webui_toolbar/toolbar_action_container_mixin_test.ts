@@ -244,6 +244,73 @@ suite('ToolbarActionContainerMixinTest', function() {
     assertTrue(element.allExiting());
   });
 
+  // Items that start exiting start width transitions without changing the set
+  // of children, so should request a layout. Changes that don't involve exiting
+  // items should not.
+  //
+  // The test only sets `states`, the list of items that should be displayed.
+  // The mixin derives `keyedStates`, the list of items that are rendered, from
+  // it, setting `exiting` on removed items that are animating out, and
+  // `animateIn` on new items that are animating in.
+  test('RequestsLayoutWhenItemsExit', async function() {
+    element.states = [
+      {id: 'a', name: 'Item A'},
+      {id: 'b', name: 'Item B'},
+    ];
+    await microtasksFinished();
+
+    let requestLayoutCount = 0;
+    element.addEventListener('request-layout', () => ++requestLayoutCount);
+
+    // An update removes item A. The mixin keeps it in `keyedStates`, at its
+    // old index, so it can animate out.
+    element.states = [{id: 'b', name: 'Item B'}];
+    await microtasksFinished();
+    assertEquals('a', element.keyedStates[0]!.key);
+    assertEquals(true, element.keyedStates[0]!.exiting);
+    assertEquals(1, requestLayoutCount);
+
+    // An update renames item B. Item A is still exiting, so is re-inserted as
+    // an exiting item, which requests another layout.
+    element.states = [{id: 'b', name: 'Renamed Item B'}];
+    await microtasksFinished();
+    assertEquals(true, element.keyedStates[0]!.exiting);
+    assertEquals(2, requestLayoutCount);
+
+    // An update adds item A back while it's still animating out. The mixin
+    // clears `exiting`, reversing its running transition, which doesn't
+    // request a layout.
+    element.states = [
+      {id: 'a', name: 'Item A'},
+      {id: 'b', name: 'Item B'},
+    ];
+    await microtasksFinished();
+    assertEquals('a', element.keyedStates[0]!.key);
+    assertEquals(undefined, element.keyedStates[0]!.exiting);
+    assertEquals(2, requestLayoutCount);
+
+    // An update adds a new item, C, which the mixin marks as animating in. This
+    // adds a child, so OverflowableToolbarActionContainerMixin, which the test
+    // container doesn't use, would request a layout, rather than this mixin.
+    element.states = [
+      {id: 'a', name: 'Item A'},
+      {id: 'b', name: 'Item B'},
+      {id: 'c', name: 'Item C'},
+    ];
+    await microtasksFinished();
+    assertEquals('c', element.keyedStates[2]!.key);
+    assertEquals(true, element.keyedStates[2]!.animateIn);
+    assertEquals(2, requestLayoutCount);
+
+    // An update removes items A and C. Both start exiting, which requests one
+    // more layout.
+    element.states = [{id: 'b', name: 'Item B'}];
+    await microtasksFinished();
+    assertEquals(true, element.keyedStates[0]!.exiting);
+    assertEquals(true, element.keyedStates[2]!.exiting);
+    assertEquals(3, requestLayoutCount);
+  });
+
   test('ExitingItemsRemovedWhenAnimationsDisabled', async function() {
     AnimationTracker.showAnimations = false;
     element.states = [
@@ -612,7 +679,6 @@ suite('ToolbarActionContainerMixinTest', function() {
 
     // Verify element 'a' has dragPlaceholder.
     assertTrue(element.keyedStates[0]!.dragPlaceholder === true);
-    assertEquals('a', (element as any).draggedItemId_);
 
     // Change states (swap order in Mojo).
     element.states = [
@@ -621,11 +687,9 @@ suite('ToolbarActionContainerMixinTest', function() {
     ];
     await microtasksFinished();
 
-    // Drag should NOT be aborted.
-    assertEquals('a', (element as any).draggedItemId_);
-
-    // Layout should NOT update to Mojo order immediately, preserve local
-    // placeholder. So order is still 'a*' then 'b'.
+    // Drag should NOT be aborted: layout should NOT update to Mojo order
+    // immediately, preserving local placeholder. So order is still 'a*' then
+    // 'b'.
     assertEquals('a', element.keyedStates[0]!.key);
     assertTrue(element.keyedStates[0]!.dragPlaceholder === true);
     assertEquals('b', element.keyedStates[1]!.key);
@@ -635,7 +699,6 @@ suite('ToolbarActionContainerMixinTest', function() {
     await microtasksFinished();
 
     // Verify drag is ended and layout updated to Mojo order (b then a).
-    assertEquals(null, (element as any).draggedItemId_);
     assertEquals('b', element.keyedStates[0]!.key);
     assertEquals('a', element.keyedStates[1]!.key);
     assertFalse(element.keyedStates[1]!.dragPlaceholder === true);
@@ -660,14 +723,13 @@ suite('ToolbarActionContainerMixinTest', function() {
     ];
     await microtasksFinished();
 
-    // Drag should be aborted immediately
-    assertEquals(null, (element as any).draggedItemId_);
-
-    // Layout updated immediately: dragged item 'a' is removed completely from
-    // keyedStates rather than retained as an exiting state.
+    // Drag should be aborted immediately and layout updated: dragged item 'a'
+    // is removed completely from keyedStates rather than retained as an exiting
+    // state.
     assertEquals(1, element.keyedStates.length);
     assertEquals('b', element.keyedStates[0]!.key);
     assertFalse(element.keyedStates.some(s => s.key === 'a'));
+    assertFalse(element.keyedStates.some(s => !!s.dragPlaceholder));
     assertFalse(!!element.shadowRoot.querySelector('[data-key="a"]'));
   });
 
@@ -705,7 +767,7 @@ suite('ToolbarActionContainerMixinTest', function() {
       pinnedActions.states = [
         {
           action: PinnedToolbarAction.kNewIncognitoWindow,
-          highlighted: false,
+          isActive: false,
           enabled: true,
           reorderable: true,
           activated: false,
@@ -726,7 +788,7 @@ suite('ToolbarActionContainerMixinTest', function() {
         ...pinnedActions.states,
         {
           action: PinnedToolbarAction.kDivider,
-          highlighted: false,
+          isActive: false,
           enabled: false,
           reorderable: false,
           activated: false,

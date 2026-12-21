@@ -123,9 +123,12 @@ class ChromeDownloadManagerDelegate
       download::DownloadItem* item,
       download::DownloadTargetCallback* callback) override;
   bool ShouldAutomaticallyOpenFile(const GURL& url,
-                                   const base::FilePath& path) override;
-  bool ShouldAutomaticallyOpenFileByPolicy(const GURL& url,
-                                           const base::FilePath& path) override;
+                                   const base::FilePath& path,
+                                   const std::string& mime_type) override;
+  bool ShouldAutomaticallyOpenFileByPolicy(
+      const GURL& url,
+      const base::FilePath& path,
+      const std::string& mime_type) override;
   bool ShouldCompleteDownload(download::DownloadItem* item,
                               base::OnceClosure complete_callback) override;
   bool ShouldOpenDownload(
@@ -179,9 +182,8 @@ class ChromeDownloadManagerDelegate
   bool IsFromExternalApp(download::DownloadItem* item) override;
   bool ShouldOpenPdfInline() override;
   bool IsDownloadRestrictedByPolicy() override;
-#else
-  void AttachExtraInfo(download::DownloadItem* item) override;
 #endif  // BUILDFLAG(IS_ANDROID)
+  void AttachExtraInfo(download::DownloadItem* item) override;
   bool SupportsHistoryLoading() override;
 
   // Opens a download using the platform handler. DownloadItem::OpenDownload,

@@ -34,6 +34,18 @@ enum class Error {
   kJavaScriptUnsupported,
   // Error when DevTools usage is disabled.
   kDevToolsUnsupported,
+  // Error when moving a tab across incompatible profiles or normal/incognito
+  // modes.
+  kMoveTabIncompatibleProfile,
+  // Error when a tab cannot be moved (e.g. non-normal window or non-editable
+  // tab strip).
+  kMoveTabNotAllowed,
+  // Error when duplicating a tab across incompatible profiles or
+  // normal/incognito modes.
+  kDuplicateTabIncompatibleProfile,
+  // Error when a tab cannot be duplicated (e.g. non-normal window or
+  // non-editable tab strip).
+  kDuplicateTabNotAllowed,
 };
 
 // This function sets an error message to the currently executing command.

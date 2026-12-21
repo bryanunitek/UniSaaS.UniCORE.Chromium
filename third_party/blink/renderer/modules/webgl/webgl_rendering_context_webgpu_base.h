@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
@@ -26,9 +27,13 @@
 
 namespace blink {
 
+enum class ExternalImageError;
+
+struct ExternalImageSource;
+
+class CanvasToneMapping;
 class ExceptionState;
 class HTMLCanvasElement;
-class CanvasToneMapping;
 class HTMLImageElement;
 class HTMLVideoElement;
 class ImageBitmap;
@@ -40,10 +45,10 @@ class V8UnionElementOrElementImage;
 class V8UnionHTMLCanvasElementOrOffscreenCanvas;
 class VideoFrame;
 class WebGLActiveInfo;
-class WebGLObject;
 class WebGLBuffer;
 class WebGLCopyElementImageConfig;
 class WebGLFramebuffer;
+class WebGLObject;
 class WebGLProgram;
 class WebGLQuery;
 class WebGLRenderbuffer;
@@ -1338,6 +1343,37 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   void UpdateDynamicBindings();
   void Destroy();
 
+  struct TexImageSourceParams;
+
+  template <typename Source>
+  void TexImageFromSource(const TexImageSourceParams& params,
+                          Source* source,
+                          ExceptionState& exception_state);
+  void HandleExternalImageError(const char* function_name,
+                                ExternalImageError error,
+                                bool report_unexpected_error,
+                                ExceptionState& exception_state);
+
+  // Returns the bound texture, or null after generating an error.
+  WebGLTexture* ValidateTexImageSourceParams(
+      const TexImageSourceParams& params);
+
+  // Returns true if parameter validation succeeds, false after generating a GL
+  // error.
+  bool TexImageFromExternalImage(const TexImageSourceParams& params,
+                                 const ExternalImageSource& source,
+                                 bool flip_y,
+                                 bool premultiply_alpha);
+  void CopyExternalImageToTexture(const TexImageSourceParams& params,
+                                  WebGLTexture* texture,
+                                  const ExternalImageSource& source,
+                                  GLint skip_pixels,
+                                  GLint skip_rows,
+                                  GLsizei width,
+                                  GLsizei height,
+                                  bool flip_y,
+                                  bool premultiply_alpha);
+
   // Validates that the value fits in the positive value of a int32_t to ensure
   // that no clamping occurs when narrowing to GL integer parameters that may be
   // 32 bit integers.
@@ -1387,6 +1423,11 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   bool ValidateProgramOrShader(const char* function_name,
                                const WebGLObject* object);
 
+  // Returns the WebGLTexture bound to `target` (TEXTURE_2D or a cube map face);
+  // otherwise generates INVALID_ENUM or INVALID_OPERATION and returns nullptr.
+  WebGLTexture* ValidateTexImage2DBinding(const char* function_name,
+                                          GLenum target);
+
   // Helper function for delete* (deleteBuffer, deleteProgram, etc) functions.
   // Return false if caller should return without further processing.
   bool DeleteObject(WebGLObject* object);
@@ -1410,6 +1451,27 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   void PrintWarningToConsole(const String& message);
 
   WebGLFramebuffer* GetBoundFramebuffer(GLenum target) const;
+
+  // Removes non-null `attachment` from any currently bound framebuffers.
+  void RemoveAttachmentFromBoundFramebuffers(WebGLObject* attachment);
+
+  void RenderbufferStorage(GLenum target,
+                           GLenum internalformat,
+                           GLsizei width,
+                           GLsizei height,
+                           std::optional<GLsizei> samples = std::nullopt);
+
+  enum class VertexAttribValueType : uint8_t {
+    kFloat32,
+    kInt32,
+    kUint32,
+  };
+  void SetVertexAttribType(GLuint index, VertexAttribValueType type);
+  ScriptValue GetDefaultFramebufferAttachmentParameter(
+      ScriptState* script_state,
+      GLenum target,
+      GLenum attachment,
+      GLenum pname);
 
   String GetGLString(GLenum name) const;
   // Helpers for getParameter.
@@ -1482,6 +1544,7 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   Member<WebGLBuffer> uniform_buffer_binding_;
 
   Member<WebGLProgram> program_binding_;
+  Member<WebGLRenderbuffer> renderbuffer_binding_;
 
   // WebGL-specific pixel store parameters, set with pixelStorei. The standard
   // pixel store parameters are kept by ANGLE.
@@ -1490,6 +1553,7 @@ class MODULES_EXPORT WebGLRenderingContextWebGPUBase
   GLenum unpack_colorspace_conversion_ = GC3D_BROWSER_DEFAULT_WEBGL;
 
   GLint max_vertex_attribs_ = 0;
+  Vector<VertexAttribValueType> vertex_attrib_type_;
   Member<WebGLVertexArrayObject> default_vertex_array_object_;
   Member<WebGLVertexArrayObject> bound_vertex_array_object_;
 };

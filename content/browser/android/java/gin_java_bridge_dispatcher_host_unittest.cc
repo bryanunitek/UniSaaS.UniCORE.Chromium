@@ -11,9 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -50,6 +48,7 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -233,13 +232,31 @@ origin_matcher::OriginMatcher CreateMatcher(
   return matcher;
 }
 
-base::android::ScopedJavaLocalRef<jobject> CreateJavaHashSet(JNIEnv* env) {
-  base::android::ScopedJavaLocalRef<jclass> clazz =
-      base::android::GetClass(env, "java/util/HashSet");
-  jmethodID ctor =
-      base::android::MethodID::Get<base::android::MethodID::TYPE_INSTANCE>(
-          env, clazz.obj(), "<init>", "()V");
+jni_zero::ScopedJavaLocalRef<jobject> CreateJavaHashSet(JNIEnv* env) {
+  jni_zero::ScopedJavaLocalRef<jclass> clazz =
+      jni_zero::GetClass(env, "java/util/HashSet");
+  jmethodID ctor = jni_zero::MethodID::Get<jni_zero::MethodID::TYPE_INSTANCE>(
+      env, clazz.obj(), "<init>", "()V");
   return jni_zero::AdoptRef(env, env->NewObject(clazz.obj(), ctor));
+}
+
+jni_zero::ScopedJavaLocalRef<jobject> CreateJavaArrayListWithString(
+    JNIEnv* env,
+    const std::string& content) {
+  jni_zero::ScopedJavaLocalRef<jclass> list_clazz =
+      jni_zero::GetClass(env, "java/util/ArrayList");
+  jmethodID list_ctor =
+      jni_zero::MethodID::Get<jni_zero::MethodID::TYPE_INSTANCE>(
+          env, list_clazz.obj(), "<init>", "()V");
+  jni_zero::ScopedJavaLocalRef<jobject> list =
+      jni_zero::AdoptRef(env, env->NewObject(list_clazz.obj(), list_ctor));
+
+  auto java_str = base::android::ConvertUTF8ToJavaString(env, content);
+  jmethodID add_method =
+      jni_zero::MethodID::Get<jni_zero::MethodID::TYPE_INSTANCE>(
+          env, list_clazz.obj(), "add", "(Ljava/lang/Object;)Z");
+  env->CallBooleanMethod(list.obj(), add_method, java_str.obj());
+  return list;
 }
 
 // Helper function for tests that ensure that the Java bridge is torn down
@@ -276,7 +293,7 @@ class GinJavaBridgeDispatcherHostTest : public RenderViewHostImplTestHarness {
   }
 
   GinJavaBridgeDispatcherHost* CreateDispatcherHost() {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     retained_set_.Reset(CreateJavaHashSet(env));
     host_ = base::MakeRefCounted<GinJavaBridgeDispatcherHost>(contents(),
                                                               retained_set_);
@@ -284,7 +301,7 @@ class GinJavaBridgeDispatcherHostTest : public RenderViewHostImplTestHarness {
   }
 
  private:
-  base::android::ScopedJavaGlobalRef<jobject> retained_set_;
+  jni_zero::ScopedJavaGlobalRef<jobject> retained_set_;
   scoped_refptr<GinJavaBridgeDispatcherHost> host_;
   std::vector<std::unique_ptr<FakeGinJavaBridge>> bridges_;
 };
@@ -296,10 +313,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   bridge->Flush();
 
@@ -347,10 +364,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(initial_rfh);
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   bridge->Flush();
 
@@ -391,10 +408,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto first_object = base::android::ConvertUTF8ToJavaString(env, "first");
   host->AddNamedObject("AuthBridge", first_object,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   bridge->Flush();
 
@@ -405,7 +422,7 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
 
   auto second_object = base::android::ConvertUTF8ToJavaString(env, "second");
   host->AddNamedObject("AuthBridge", second_object,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   bridge->Flush();
 
@@ -418,10 +435,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest, SameDocumentNavigationDoesNotPushHost) {
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   bridge->Flush();
 
@@ -451,10 +468,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
                       base::Unretained(this)));
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   initial_bridge->Flush();
 
@@ -513,10 +530,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest, DisallowedOriginDoesNotReceiveHost) {
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   bridge->Flush();
 
@@ -530,14 +547,14 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto restricted_str = base::android::ConvertUTF8ToJavaString(env, "secret");
   auto public_str = base::android::ConvertUTF8ToJavaString(env, "public");
   host->AddNamedObject("Restricted", restricted_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   host->AddNamedObject("Public", public_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   bridge->Flush();
 
@@ -568,7 +585,7 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   CreateBridgeForFrame(initial_rfh);
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
 
   TestRenderFrameHost* child_rfh = initial_rfh->AppendChild("subframe");
@@ -576,7 +593,7 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   // Trigger bridge creation on child_rfh while it inherits
   // trusted.example.test.
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   child_bridge->Flush();
   std::optional<int32_t> object_id = child_bridge->GetObjectId("AuthBridge");
@@ -617,13 +634,13 @@ TEST_F(
   CreateBridgeForFrame(main_test_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
 
   TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
   FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   child_bridge->Flush();
   int32_t object_id = *child_bridge->GetObjectId("AuthBridge");
@@ -714,14 +731,14 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* main_bridge = CreateBridgeForFrame(main_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto public_str = base::android::ConvertUTF8ToJavaString(env, "public_val");
   auto restricted_str = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("Public", public_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   host->AddNamedObject("Restricted", restricted_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   main_bridge->Flush();
   int32_t public_id = *main_bridge->GetObjectId("Public");
@@ -776,12 +793,397 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
             to_string_future.Get<0>());
   EXPECT_EQ("public", to_string_future.Get<1>()[0].GetString());
 
+  // Re-binding and passing the pre-navigation transient object as an argument
+  // must also continue to work after the document origin migrates.
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> rebound_transient_remote;
+  main_host->GetObject(transient_id,
+                       rebound_transient_remote.BindNewPipeAndPassReceiver());
+  base::ListValue equals_args;
+  equals_args.Append(base::Value::FromUniquePtrValue(
+      GinJavaBridgeValue::CreateObjectIDValue(transient_id)));
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      equals_future;
+  rebound_transient_remote->InvokeMethod("equals", std::move(equals_args),
+                                         equals_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            equals_future.Get<0>());
+  EXPECT_TRUE(equals_future.Get<1>()[0].GetBool());
+
   ThreadSafeBadMessageObserver bad_message_observer;
   mojo::Remote<mojom::GinJavaBridgeRemoteObject> restricted_remote;
   main_host->GetObject(restricted_id,
                        restricted_remote.BindNewPipeAndPassReceiver());
   EXPECT_EQ("GinJavaBridge: origin is not allowed to access object",
             bad_message_observer.WaitForBadMessage());
+}
+
+TEST_F(GinJavaBridgeDispatcherHostTest,
+       TransientReturnedObjectInheritsOriginRestriction) {
+  NavigateAndCommit(GURL("https://trusted.example/index.html"));
+  TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
+  auto child_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("https://attacker.example/sub.html"), child_rfh);
+  child_nav->Commit();
+  child_rfh =
+      static_cast<TestRenderFrameHost*>(child_nav->GetFinalRenderFrameHost());
+
+  FakeGinJavaBridge* main_bridge = CreateBridgeForFrame(main_rfh());
+  FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
+
+  GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
+  auto public_str = base::android::ConvertUTF8ToJavaString(env, "public");
+  host->AddNamedObject("AuthBridge", java_string,
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
+                       CreateMatcher({"https://trusted.example"}));
+  host->AddNamedObject("Public", public_str,
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
+                       CreateMatcher({"*"}));
+  main_bridge->Flush();
+  child_bridge->Flush();
+
+  std::optional<int32_t> object_id = main_bridge->GetObjectId("AuthBridge");
+  ASSERT_TRUE(object_id.has_value());
+
+  mojo::Remote<mojom::GinJavaBridgeHost> main_host =
+      main_bridge->TakeHost(main_rfh()->GetDocumentToken());
+  ASSERT_TRUE(main_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> main_remote_object;
+  main_host->GetObject(*object_id,
+                       main_remote_object.BindNewPipeAndPassReceiver());
+
+  // java.lang.String.subSequence(int, int) returns java.lang.CharSequence
+  // (JavaType::TypeObject), which creates a transient GinJavaBoundObject.
+  base::ListValue args;
+  args.Append(0);
+  args.Append(3);
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      subseq_future;
+  main_remote_object->InvokeMethod("subSequence", std::move(args),
+                                   subseq_future.GetCallback());
+  ASSERT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            subseq_future.Get<0>());
+  ASSERT_EQ(1u, subseq_future.Get<1>().size());
+  std::unique_ptr<const GinJavaBridgeValue> gin_val =
+      GinJavaBridgeValue::FromValue(&subseq_future.Get<1>()[0]);
+  ASSERT_TRUE(gin_val);
+  ASSERT_TRUE(gin_val->IsType(GinJavaBridgeValue::TYPE_OBJECT_ID));
+  int32_t transient_id = 0;
+  ASSERT_TRUE(gin_val->GetAsObjectID(&transient_id));
+
+  // Allowed origin can bind and invoke methods on the transient object.
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> transient_remote;
+  main_host->GetObject(transient_id,
+                       transient_remote.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      to_string_future;
+  transient_remote->InvokeMethod("toString", base::ListValue(),
+                                 to_string_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            to_string_future.Get<0>());
+  ASSERT_EQ(1u, to_string_future.Get<1>().size());
+  EXPECT_EQ("sec", to_string_future.Get<1>()[0].GetString());
+
+  // Disallowed cross-origin frame (which receives GinJavaBridgeHost via
+  // "Public") cannot bind the transient object by ID.
+  mojo::Remote<mojom::GinJavaBridgeHost> child_host =
+      child_bridge->TakeHost(child_rfh->GetDocumentToken());
+  ASSERT_TRUE(child_host.is_bound());
+  ASSERT_TRUE(child_host.is_connected());
+
+  ThreadSafeBadMessageObserver bad_message_observer;
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> attacker_transient_remote;
+  child_host->GetObject(transient_id,
+                        attacker_transient_remote.BindNewPipeAndPassReceiver());
+  EXPECT_EQ("GinJavaBridge: origin is not allowed to access object",
+            bad_message_observer.WaitForBadMessage());
+}
+
+TEST_F(GinJavaBridgeDispatcherHostTest,
+       TransientReturnedObjectScopedToInvokingOrigin) {
+  NavigateAndCommit(GURL("https://trusted.example/index.html"));
+  TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
+  auto child_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("https://other.example/sub.html"), child_rfh);
+  child_nav->Commit();
+  child_rfh =
+      static_cast<TestRenderFrameHost*>(child_nav->GetFinalRenderFrameHost());
+
+  FakeGinJavaBridge* main_bridge = CreateBridgeForFrame(main_rfh());
+  FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
+
+  GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  auto shared_str = base::android::ConvertUTF8ToJavaString(env, "secret");
+  host->AddNamedObject(
+      "SharedBridge", shared_str, jni_zero::ScopedJavaLocalRef<jclass>(),
+      CreateMatcher({"https://trusted.example", "https://other.example"}));
+  main_bridge->Flush();
+  child_bridge->Flush();
+
+  int32_t shared_id = *main_bridge->GetObjectId("SharedBridge");
+
+  mojo::Remote<mojom::GinJavaBridgeHost> main_host =
+      main_bridge->TakeHost(main_rfh()->GetDocumentToken());
+  ASSERT_TRUE(main_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> main_shared_remote;
+  main_host->GetObject(shared_id,
+                       main_shared_remote.BindNewPipeAndPassReceiver());
+
+  // Invoke subSequence from trusted.example to obtain a transient object.
+  base::ListValue args;
+  args.Append(0);
+  args.Append(3);
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      subseq_future;
+  main_shared_remote->InvokeMethod("subSequence", std::move(args),
+                                   subseq_future.GetCallback());
+  ASSERT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            subseq_future.Get<0>());
+  int32_t transient_id = 0;
+  ASSERT_TRUE(GinJavaBridgeValue::FromValue(&subseq_future.Get<1>()[0])
+                  ->GetAsObjectID(&transient_id));
+
+  // trusted.example can bind and invoke methods on the transient object.
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> transient_remote;
+  main_host->GetObject(transient_id,
+                       transient_remote.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      to_string_future;
+  transient_remote->InvokeMethod("toString", base::ListValue(),
+                                 to_string_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            to_string_future.Get<0>());
+  EXPECT_EQ("sec", to_string_future.Get<1>()[0].GetString());
+
+  // Even though other.example is also allowed to access SharedBridge, it was
+  // not returned this transient object and must neither pass it as an argument
+  // nor bind it via GetObject.
+  mojo::Remote<mojom::GinJavaBridgeHost> child_host =
+      child_bridge->TakeHost(child_rfh->GetDocumentToken());
+  ASSERT_TRUE(child_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> child_shared_remote;
+  child_host->GetObject(shared_id,
+                        child_shared_remote.BindNewPipeAndPassReceiver());
+  {
+    base::ListValue equals_args;
+    equals_args.Append(base::Value::FromUniquePtrValue(
+        GinJavaBridgeValue::CreateObjectIDValue(transient_id)));
+    ThreadSafeBadMessageObserver bad_message_observer;
+    child_shared_remote->InvokeMethod(
+        "equals", std::move(equals_args),
+        base::BindOnce([](mojom::GinJavaBridgeError, base::ListValue) {
+          FAIL() << "InvokeMethod with unauthorized transient arg should fail";
+        }));
+    EXPECT_EQ("GinJavaBridge: origin is not allowed to pass object",
+              bad_message_observer.WaitForBadMessage());
+    child_shared_remote.FlushForTesting();
+    EXPECT_FALSE(child_shared_remote.is_connected());
+  }
+  {
+    ThreadSafeBadMessageObserver bad_message_observer;
+    mojo::Remote<mojom::GinJavaBridgeRemoteObject> other_transient_remote;
+    child_host->GetObject(transient_id,
+                          other_transient_remote.BindNewPipeAndPassReceiver());
+    EXPECT_EQ("GinJavaBridge: origin is not allowed to access object",
+              bad_message_observer.WaitForBadMessage());
+    other_transient_remote.FlushForTesting();
+    EXPECT_FALSE(other_transient_remote.is_connected());
+  }
+}
+
+TEST_F(GinJavaBridgeDispatcherHostTest,
+       SameTransientObjectReturnedToMultipleOriginsAccumulatesAccess) {
+  NavigateAndCommit(GURL("https://trusted.example/index.html"));
+  TestRenderFrameHost* other_rfh = main_test_rfh()->AppendChild("other");
+  auto other_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("https://other.example/sub.html"), other_rfh);
+  other_nav->Commit();
+  other_rfh =
+      static_cast<TestRenderFrameHost*>(other_nav->GetFinalRenderFrameHost());
+
+  TestRenderFrameHost* attacker_rfh = main_test_rfh()->AppendChild("attacker");
+  auto attacker_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("https://attacker.example/sub.html"), attacker_rfh);
+  attacker_nav->Commit();
+  attacker_rfh = static_cast<TestRenderFrameHost*>(
+      attacker_nav->GetFinalRenderFrameHost());
+
+  FakeGinJavaBridge* main_bridge = CreateBridgeForFrame(main_rfh());
+  FakeGinJavaBridge* other_bridge = CreateBridgeForFrame(other_rfh);
+  FakeGinJavaBridge* attacker_bridge = CreateBridgeForFrame(attacker_rfh);
+
+  GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  auto shared_list = CreateJavaArrayListWithString(env, "shared");
+  auto public_str = base::android::ConvertUTF8ToJavaString(env, "public");
+  host->AddNamedObject(
+      "SharedList", shared_list, jni_zero::ScopedJavaLocalRef<jclass>(),
+      CreateMatcher({"https://trusted.example", "https://other.example"}));
+  host->AddNamedObject("Public", public_str,
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
+                       CreateMatcher({"*"}));
+  main_bridge->Flush();
+  other_bridge->Flush();
+  attacker_bridge->Flush();
+
+  int32_t list_id = *main_bridge->GetObjectId("SharedList");
+
+  // trusted.example retrieves the transient String from SharedList.
+  mojo::Remote<mojom::GinJavaBridgeHost> main_host =
+      main_bridge->TakeHost(main_rfh()->GetDocumentToken());
+  ASSERT_TRUE(main_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> main_list_remote;
+  main_host->GetObject(list_id, main_list_remote.BindNewPipeAndPassReceiver());
+  base::ListValue main_get_args;
+  main_get_args.Append(0);
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      main_get_future;
+  main_list_remote->InvokeMethod("get", std::move(main_get_args),
+                                 main_get_future.GetCallback());
+  ASSERT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            main_get_future.Get<0>());
+  int32_t transient_id = 0;
+  ASSERT_TRUE(GinJavaBridgeValue::FromValue(&main_get_future.Get<1>()[0])
+                  ->GetAsObjectID(&transient_id));
+
+  // other.example also retrieves the same Java instance, accumulating access.
+  mojo::Remote<mojom::GinJavaBridgeHost> other_host =
+      other_bridge->TakeHost(other_rfh->GetDocumentToken());
+  ASSERT_TRUE(other_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> other_list_remote;
+  other_host->GetObject(list_id,
+                        other_list_remote.BindNewPipeAndPassReceiver());
+  base::ListValue other_get_args;
+  other_get_args.Append(0);
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      other_get_future;
+  other_list_remote->InvokeMethod("get", std::move(other_get_args),
+                                  other_get_future.GetCallback());
+  ASSERT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            other_get_future.Get<0>());
+  int32_t other_transient_id = 0;
+  ASSERT_TRUE(GinJavaBridgeValue::FromValue(&other_get_future.Get<1>()[0])
+                  ->GetAsObjectID(&other_transient_id));
+  EXPECT_EQ(transient_id, other_transient_id);
+
+  // Both trusted.example and other.example can bind and use the shared
+  // transient object (including passing it as an argument).
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> main_transient_remote;
+  main_host->GetObject(transient_id,
+                       main_transient_remote.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      main_to_str_future;
+  main_transient_remote->InvokeMethod("toString", base::ListValue(),
+                                      main_to_str_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            main_to_str_future.Get<0>());
+  EXPECT_EQ("shared", main_to_str_future.Get<1>()[0].GetString());
+
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> other_transient_remote;
+  other_host->GetObject(transient_id,
+                        other_transient_remote.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      other_to_str_future;
+  other_transient_remote->InvokeMethod("toString", base::ListValue(),
+                                       other_to_str_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            other_to_str_future.Get<0>());
+  EXPECT_EQ("shared", other_to_str_future.Get<1>()[0].GetString());
+
+  base::ListValue contains_args;
+  contains_args.Append(base::Value::FromUniquePtrValue(
+      GinJavaBridgeValue::CreateObjectIDValue(transient_id)));
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      contains_future;
+  other_list_remote->InvokeMethod("contains", std::move(contains_args),
+                                  contains_future.GetCallback());
+  EXPECT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            contains_future.Get<0>());
+  EXPECT_TRUE(contains_future.Get<1>()[0].GetBool());
+
+  // An unrelated origin with a wildcard bridge still cannot access it.
+  mojo::Remote<mojom::GinJavaBridgeHost> attacker_host =
+      attacker_bridge->TakeHost(attacker_rfh->GetDocumentToken());
+  ASSERT_TRUE(attacker_host.is_bound());
+  ThreadSafeBadMessageObserver bad_message_observer;
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> attacker_transient_remote;
+  attacker_host->GetObject(
+      transient_id, attacker_transient_remote.BindNewPipeAndPassReceiver());
+  EXPECT_EQ("GinJavaBridge: origin is not allowed to access object",
+            bad_message_observer.WaitForBadMessage());
+}
+
+TEST_F(GinJavaBridgeDispatcherHostTest,
+       RestrictedObjectIdAsArgumentBlockedForDisallowedOrigin) {
+  NavigateAndCommit(GURL("https://trusted.example/index.html"));
+  TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
+  auto child_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("https://attacker.example/sub.html"), child_rfh);
+  child_nav->Commit();
+  child_rfh =
+      static_cast<TestRenderFrameHost*>(child_nav->GetFinalRenderFrameHost());
+
+  FakeGinJavaBridge* main_bridge = CreateBridgeForFrame(main_rfh());
+  FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
+
+  GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  auto restricted_str = base::android::ConvertUTF8ToJavaString(env, "secret");
+  auto public_str = base::android::ConvertUTF8ToJavaString(env, "secret");
+  host->AddNamedObject("Restricted", restricted_str,
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
+                       CreateMatcher({"https://trusted.example"}));
+  host->AddNamedObject("Public", public_str,
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
+                       CreateMatcher({"*"}));
+  main_bridge->Flush();
+  child_bridge->Flush();
+
+  int32_t restricted_id = *main_bridge->GetObjectId("Restricted");
+  int32_t public_id = *main_bridge->GetObjectId("Public");
+
+  // From trusted.example, passing Restricted's object_id to Public.equals()
+  // resolves Restricted ("secret".equals("secret") == true).
+  mojo::Remote<mojom::GinJavaBridgeHost> main_host =
+      main_bridge->TakeHost(main_rfh()->GetDocumentToken());
+  ASSERT_TRUE(main_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> main_public_remote;
+  main_host->GetObject(public_id,
+                       main_public_remote.BindNewPipeAndPassReceiver());
+  base::ListValue main_args;
+  main_args.Append(base::Value::FromUniquePtrValue(
+      GinJavaBridgeValue::CreateObjectIDValue(restricted_id)));
+  base::test::TestFuture<mojom::GinJavaBridgeError, base::ListValue>
+      main_equals_future;
+  main_public_remote->InvokeMethod("equals", std::move(main_args),
+                                   main_equals_future.GetCallback());
+  ASSERT_EQ(mojom::GinJavaBridgeError::kGinJavaBridgeNoError,
+            main_equals_future.Get<0>());
+  EXPECT_TRUE(main_equals_future.Get<1>()[0].GetBool());
+
+  // From attacker.example, passing Restricted's object_id to Public.equals()
+  // must be rejected as a bad message without invoking the Java method.
+  mojo::Remote<mojom::GinJavaBridgeHost> child_host =
+      child_bridge->TakeHost(child_rfh->GetDocumentToken());
+  ASSERT_TRUE(child_host.is_bound());
+  mojo::Remote<mojom::GinJavaBridgeRemoteObject> child_public_remote;
+  child_host->GetObject(public_id,
+                        child_public_remote.BindNewPipeAndPassReceiver());
+  base::ListValue child_args;
+  child_args.Append(base::Value::FromUniquePtrValue(
+      GinJavaBridgeValue::CreateObjectIDValue(restricted_id)));
+  ThreadSafeBadMessageObserver bad_message_observer;
+  child_public_remote->InvokeMethod(
+      "equals", std::move(child_args),
+      base::BindOnce([](mojom::GinJavaBridgeError, base::ListValue) {
+        FAIL() << "InvokeMethod with unauthorized object arg should fail";
+      }));
+  EXPECT_EQ("GinJavaBridge: origin is not allowed to pass object",
+            bad_message_observer.WaitForBadMessage());
+  child_public_remote.FlushForTesting();
+  EXPECT_FALSE(child_public_remote.is_connected());
 }
 
 TEST_F(GinJavaBridgeDispatcherHostTest,
@@ -798,18 +1200,18 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   auto late_string = base::android::ConvertUTF8ToJavaString(env, "late_secret");
   auto public_string = base::android::ConvertUTF8ToJavaString(env, "public");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   host->AddNamedObject("LateBridge", late_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   host->AddNamedObject("Public", public_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   main_bridge->Flush();
   child_bridge->Flush();
@@ -874,7 +1276,7 @@ TEST_F(
   CreateBridgeForFrame(main_test_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto first_str = base::android::ConvertUTF8ToJavaString(env, "first");
 
   TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
@@ -882,7 +1284,7 @@ TEST_F(
   const blink::DocumentToken token0 = child_rfh->GetDocumentToken();
 
   host->AddNamedObject("First", first_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   child_bridge->Flush();
   int32_t first_id = *child_bridge->GetObjectId("First");
@@ -912,7 +1314,7 @@ TEST_F(
 
   auto second_str = base::android::ConvertUTF8ToJavaString(env, "second");
   host->AddNamedObject("Second", second_str,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   child_bridge->Flush();
 
@@ -957,10 +1359,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   FakeGinJavaBridge* bridge = CreateBridgeForFrame(main_rfh());
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   bridge->Flush();
 
@@ -1006,7 +1408,7 @@ TEST_F(
   CreateBridgeForFrame(main_test_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "public");
 
   TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
@@ -1015,7 +1417,7 @@ TEST_F(
   const blink::DocumentToken initial_token = child_rfh->GetDocumentToken();
 
   host->AddNamedObject("Public", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   child_bridge->Flush();
 
@@ -1060,10 +1462,10 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
                       base::Unretained(this)));
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"*"}));
   initial_bridge->Flush();
 
@@ -1100,13 +1502,13 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   CreateBridgeForFrame(main_test_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
 
   TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
   FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example.test"}));
   child_bridge->Flush();
 
@@ -1146,13 +1548,13 @@ TEST_F(GinJavaBridgeDispatcherHostTest,
   CreateBridgeForFrame(main_test_rfh());
 
   GinJavaBridgeDispatcherHost* host = CreateDispatcherHost();
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_string = base::android::ConvertUTF8ToJavaString(env, "secret");
 
   TestRenderFrameHost* child_rfh = main_test_rfh()->AppendChild("subframe");
   FakeGinJavaBridge* child_bridge = CreateBridgeForFrame(child_rfh);
   host->AddNamedObject("AuthBridge", java_string,
-                       base::android::ScopedJavaLocalRef<jclass>(),
+                       jni_zero::ScopedJavaLocalRef<jclass>(),
                        CreateMatcher({"https://trusted.example"}));
   child_bridge->Flush();
 

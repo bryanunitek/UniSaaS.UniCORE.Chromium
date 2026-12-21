@@ -4,10 +4,12 @@
 
 #include "headless/lib/browser/protocol/target_handler.h"
 
+#include <optional>
 #include <ranges>
 #include <string_view>
 
 #include "build/build_config.h"
+#include "components/devtools/protocol_helpers/bounds_validation.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
@@ -59,12 +61,13 @@ Response TargetHandler::CreateTarget(
     std::optional<bool> hidden,
     std::optional<bool> focus,
     std::string* out_target_id) {
-#if BUILDFLAG(IS_MAC)
-  if (enable_begin_frame_control.value_or(false)) {
-    return Response::ServerError(
-        "BeginFrameControl is not supported on MacOS yet");
+  if (Response response = devtools::protocol_helpers::ValidateWindowBounds(
+          left, top, width, height, /*min_dimension=*/0, "Window",
+          browser_->options()->window_size.width(),
+          browser_->options()->window_size.height());
+      !response.IsSuccess()) {
+    return response;
   }
-#endif
 
   std::optional<HeadlessWindowState> headless_window_state;
   if (window_state) {
@@ -108,10 +111,18 @@ Response TargetHandler::CreateTarget(
       return protocol::Response::InvalidParams(
           "Hidden target can be created only in background");
     }
+    if (enable_begin_frame_control.value_or(false)) {
+      return protocol::Response::InvalidParams(
+          "Hidden target cannot be created with BeginFrameControl");
+    }
 
-    // Create a hidden target.
-    HeadlessWebContentsImpl* web_contents_impl =
-        HeadlessWebContentsImpl::From(context->CreateWebContents(gurl));
+    // Create a hidden target. Skip GPU, compositor, and platform window
+    // resources while keeping visibility active for foreground priority and
+    // unthrottled timers (mirroring `content::protocol::HiddenTargetManager`).
+    HeadlessWebContents::CreateParams create_params(context, gurl);
+    create_params.is_never_composited = true;
+    HeadlessWebContentsImpl* web_contents_impl = HeadlessWebContentsImpl::From(
+        context->CreateWebContents(create_params));
     if (!web_contents_impl) {
       return Response::ServerError("Failed to create web contents");
     }
@@ -133,6 +144,13 @@ Response TargetHandler::CreateTarget(
     hidden_web_contents_.insert(*out_target_id);
     return Response::Success();
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (enable_begin_frame_control.value_or(false)) {
+    return Response::ServerError(
+        "BeginFrameControl is not supported on MacOS yet");
+  }
+#endif
 
   const gfx::Rect target_window_bounds(
       left.value_or(0), top.value_or(0),

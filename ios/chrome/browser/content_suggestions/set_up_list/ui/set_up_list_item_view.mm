@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/content_suggestions/set_up_list/ui/set_up_list_item_view.h"
 
 #import "base/feature_list.h"
+#import "base/ios/block_types.h"
 #import "base/notreached.h"
 #import "base/task/sequenced_task_runner.h"
 #import "base/time/time.h"
@@ -16,9 +17,9 @@
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_view_controller_audience.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_item.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_item_type.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_palette.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_trait.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_color_palette.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_trait.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/crossfade_label.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -150,8 +151,37 @@ struct ViewConfig {
       stringWithFormat:@"%@, %@", [self titleText], [self descriptionText]];
 }
 
-#pragma mark - Public methods
+#pragma mark - SetUpListConsumer
 
+- (void)setUpListItemDidComplete:(SetUpListItem*)item
+               allItemsCompleted:(BOOL)completed
+                      completion:(ProceduralBlock)completion {
+  if (item.type == _type) {
+    [self markCompleteWithCompletion:completion];
+  }
+}
+
+#pragma mark - NewTabPageColorUpdating
+
+- (void)applyBackgroundColors {
+  NewTabPageColorPalette* colorPalette =
+      [self.traitCollection objectForNewTabPageTrait];
+  if (colorPalette) {
+    _iconContainerView.backgroundColor = IsNewTabPageUICleanupEnabled()
+                                             ? colorPalette.primaryColor
+                                             : colorPalette.tertiaryColor;
+  } else {
+    _iconContainerView.backgroundColor =
+        [UIColor colorNamed:IsNewTabPageUICleanupEnabled()
+                                ? kNTPRedesignTileBackgroundColor
+                                : kGrey100Color];
+  }
+}
+
+#pragma mark - Private methods
+
+// Marks this item as complete with an animation. When the animation is done,
+// `completion` will be called.
 - (void)markCompleteWithCompletion:(ProceduralBlock)completion {
   if (_complete) {
     return;
@@ -191,35 +221,6 @@ struct ViewConfig {
         [weakSelf animationCompletion:finished];
       }];
 }
-
-#pragma mark - SetUpListConsumer
-
-- (void)setUpListItemDidComplete:(SetUpListItem*)item
-               allItemsCompleted:(BOOL)completed
-                      completion:(ProceduralBlock)completion {
-  if (item.type == _type) {
-    [self markCompleteWithCompletion:completion];
-  }
-}
-
-#pragma mark - NewTabPageColorUpdating
-
-- (void)applyBackgroundColors {
-  NewTabPageColorPalette* colorPalette =
-      [self.traitCollection objectForNewTabPageTrait];
-  if (colorPalette) {
-    _iconContainerView.backgroundColor = IsNewTabPageUICleanupEnabled()
-                                             ? colorPalette.primaryColor
-                                             : colorPalette.tertiaryColor;
-  } else {
-    _iconContainerView.backgroundColor =
-        [UIColor colorNamed:IsNewTabPageUICleanupEnabled()
-                                ? kNTPRedesignTileBackgroundColor
-                                : kGrey100Color];
-  }
-}
-
-#pragma mark - Private methods
 
 - (void)handleTap:(UITapGestureRecognizer*)sender {
   if (sender.state == UIGestureRecognizerStateEnded && !self.complete) {
@@ -360,11 +361,6 @@ struct ViewConfig {
       return l10n_util::GetNSString(IDS_IOS_SET_UP_LIST_NOTIFICATIONS_TITLE);
     case SetUpListItemType::kAllSet:
       return l10n_util::GetNSString(IDS_IOS_SET_UP_LIST_ALL_SET_TITLE);
-    case SetUpListItemType::kSafariImport:
-      return l10n_util::GetNSString(IDS_IOS_SET_UP_LIST_SAFARI_IMPORT_TITLE);
-    case SetUpListItemType::kBackgroundCustomization:
-      return l10n_util::GetNSString(
-          IDS_IOS_SET_UP_LIST_BACKGROUND_CUSTOMIZATION_TITLE);
   }
 }
 
@@ -379,12 +375,6 @@ struct ViewConfig {
       return l10n_util::GetNSString(_config.notifications_description);
     case SetUpListItemType::kAllSet:
       return l10n_util::GetNSString(IDS_IOS_SET_UP_LIST_ALL_SET_DESCRIPTION);
-    case SetUpListItemType::kSafariImport:
-      return l10n_util::GetNSString(
-          IDS_IOS_SET_UP_LIST_SAFARI_IMPORT_DESCRIPTION);
-    case SetUpListItemType::kBackgroundCustomization:
-      return l10n_util::GetNSString(
-          IDS_IOS_SET_UP_LIST_BACKGROUND_CUSTOMIZATION_DESCRIPTION);
   }
 }
 
@@ -398,10 +388,6 @@ struct ViewConfig {
       return set_up_list::kContentNotificationItemID;
     case SetUpListItemType::kAllSet:
       return set_up_list::kAllSetItemID;
-    case SetUpListItemType::kSafariImport:
-      return set_up_list::kSafariImportItemID;
-    case SetUpListItemType::kBackgroundCustomization:
-      return set_up_list::kBackgroundCustomizationItemID;
   }
 }
 

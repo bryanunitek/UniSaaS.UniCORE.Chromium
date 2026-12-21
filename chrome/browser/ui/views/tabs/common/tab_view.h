@@ -22,7 +22,6 @@
 #include "chrome/browser/ui/views/tabs/tab/alert_indicator_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
 #include "chrome/common/buildflags.h"
-#include "components/performance_manager/public/freezing/freezing.h"
 #include "components/tabs/public/tab_interface.h"
 #include "third_party/skia/include/core/SkScalar.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -33,8 +32,10 @@
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 
+class AgentTabIndicatorView;
 class GlowHoverController;
 class SplitTabView;
+class TabAgentActivityPainter;
 class TabCloseButton;
 class TabCollectionNode;
 class TabIcon;
@@ -75,7 +76,6 @@ class TabView : public views::View,
   class LayoutManager : public views::LayoutManagerBase {
    public:
     virtual void OnTabClosing() {}
-    virtual void OnShouldDisplayFaviconChanged() {}
 
    protected:
     // views::LayoutManagerBase:
@@ -88,12 +88,6 @@ class TabView : public views::View,
   };
 
   void StepLoadingAnimation(const base::TimeDelta& elapsed_time);
-
-  void CreateFreezingVote(FreezingVoteReason reason);
-  void ReleaseFreezingVote(FreezingVoteReason reason);
-  bool HasFreezingVote(FreezingVoteReason reason) const;
-  bool HasFreezingVote() const;
-  void UpdateFocusFreezing();
 
   void UpdateHovered(bool hovered);
   void ShowHover(TabStyle::ShowHoverStyle style);
@@ -114,6 +108,7 @@ class TabView : public views::View,
   bool IsClosing() const { return !collection_node_; }
   bool split() const { return split_; }
   bool pinned() const { return pinned_; }
+  bool HasAgentActivityEffect() const;
   tabs::TabInterface* GetTabInterface();
   const tabs::TabInterface* GetTabInterface() const;
 
@@ -124,6 +119,12 @@ class TabView : public views::View,
   TabTitle* title_for_testing() { return title_; }
   TabCloseButton* close_button_for_testing() { return close_button_; }
   TabIcon* GetTabIconForTesting() { return icon_; }
+  AgentTabIndicatorView* agent_indicator_for_testing() {
+    return agent_indicator_;
+  }
+  AlertIndicatorButton* alert_indicator_for_testing() {
+    return alert_indicator_;
+  }
   void SetDataForTesting(const tabs::TabData& data);
 
   // HoverCardAnchorTarget:
@@ -135,6 +136,8 @@ class TabView : public views::View,
  private:
   friend class TabViewVerticalLayout;
   friend class TabViewHorizontalLayout;
+
+  class ChildMouseEventHandler;
 
   // views::View
   gfx::Size GetMinimumSize() const override;
@@ -196,6 +199,8 @@ class TabView : public views::View,
 
   void CloseButtonPressed(const ui::Event& event);
   void RecordMousePressedInTab();
+  void OnChildMouseEvent(views::View* source, const ui::MouseEvent& event);
+  void MaybeUpdateHoverStatus(const ui::MouseEvent& event);
 
   void UpdateHoverCard(HoverCardAnchorTarget* target,
                        HoverCardUpdateType hover_card_update_type);
@@ -223,6 +228,9 @@ class TabView : public views::View,
   void UpdateLayerRoundedCorners();
 
   void UpdateZOrder();
+  void UpdateAgentActivityEffect();
+  void OnAgentActivityFadeOutComplete();
+  void PaintAgentActivityEffect(gfx::Canvas* canvas) const;
 
   TabView::LayoutManager* layout_manager();
 
@@ -232,10 +240,12 @@ class TabView : public views::View,
   std::unique_ptr<TabStyleViews> tab_styling_;
 
   const raw_ptr<TabTitle> title_;
+  const raw_ptr<AgentTabIndicatorView> agent_indicator_;
   const raw_ptr<TabIcon> icon_;
   const raw_ptr<AlertIndicatorButton> alert_indicator_;
   const raw_ptr<TabCloseButton> close_button_;
   raw_ptr<glic::TabUnderlineView> glic_tab_underline_view_ = nullptr;
+  std::unique_ptr<TabAgentActivityPainter> agent_activity_painter_;
 
   base::CallbackListSubscription node_destroyed_subscription_;
   base::CallbackListSubscription tab_state_changed_subscription_;
@@ -247,7 +257,14 @@ class TabView : public views::View,
   tabs::TabData tab_data_;
   bool active_ = false;
   bool selected_ = false;
+  // Visual hover state for non-split tabs (split tabs delegate to
+  // `SplitTabView`).
   bool hovered_ = false;
+  // Whether this tab has processed an accepted mouse enter/move since the last
+  // exit or hide. Tracked separately from `hovered_` because split siblings
+  // share `SplitTabView::IsHovering()` yet each tab must independently trigger
+  // its hover card once per mouse entry.
+  bool mouse_hovered_ = false;
   bool split_ = false;
   bool collapsed_ = false;
   bool pinned_ = false;
@@ -259,20 +276,11 @@ class TabView : public views::View,
   float hover_opacity_max_;
   float radial_highlight_opacity_;
 
-  std::optional<performance_manager::freezing::FreezingVote>& GetFreezingVote(
-      FreezingVoteReason reason);
-
-  // Freezing vote held while the tab's group is collapsed.
-  std::optional<performance_manager::freezing::FreezingVote>
-      collapsed_freezing_vote_;
-  // Freezing vote held while another group is focused in focus mode.
-  std::optional<performance_manager::freezing::FreezingVote>
-      focus_mode_freezing_vote_;
-
   std::unique_ptr<tabs::TabDataObserver> tab_data_observer_;
 
   base::ScopedObservation<views::View, views::ViewObserver>
       close_button_observation_{this};
+  const std::unique_ptr<ChildMouseEventHandler> child_mouse_event_handler_;
 
   base::WeakPtrFactory<TabView> weak_ptr_factory_{this};
 };

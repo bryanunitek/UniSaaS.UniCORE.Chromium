@@ -15,7 +15,6 @@ import static org.mockito.Mockito.when;
 import android.app.Activity;
 import android.graphics.Rect;
 import android.view.View;
-import android.view.View.MeasureSpec;
 import android.view.ViewGroup;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -31,6 +30,7 @@ import org.robolectric.Robolectric;
 
 import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.chrome.browser.dragdrop.ChromeTabDropDataAndroid;
 import org.chromium.chrome.browser.dragdrop.ChromeTabGroupDropDataAndroid;
 import org.chromium.chrome.browser.tab.Tab;
@@ -160,15 +160,8 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
         recyclerView.setItemAnimator(null);
         recyclerView.setLayoutManager(new FixedBoundsLayoutManager(adapter));
         recyclerView.setAdapter(adapter);
-        layoutRecyclerView(recyclerView, width, height);
+        RobolectricUtil.measureAndLayout(recyclerView, width, height);
         return recyclerView;
-    }
-
-    private static void layoutRecyclerView(RecyclerView recyclerView, int width, int height) {
-        recyclerView.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
-        recyclerView.layout(0, 0, width, height);
     }
 
     private void addItem(
@@ -180,7 +173,8 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
         adapter.mViewHolders.add(vh);
         adapter.mBounds.add(bounds);
         adapter.notifyItemInserted(adapter.getItemCount() - 1);
-        layoutRecyclerView(recyclerView, recyclerView.getWidth(), recyclerView.getHeight());
+        RobolectricUtil.measureAndLayout(
+                recyclerView, recyclerView.getWidth(), recyclerView.getHeight());
     }
 
     private void stubLocationOnScreen(View view, int screenX, int screenY) {
@@ -296,11 +290,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverExpandedGroup_Header_TopHalf_SnapsAboveGroupAsStandaloneTab() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -358,11 +351,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverExpandedGroup_Header_BottomHalf_InsertsAsFirstChild() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -420,11 +412,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverExpandedGroup_ChildTab_TopHalf_InsertsBeforeChild() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -480,11 +471,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
     @Test
     public void
             testSingleTab_OverExpandedGroup_LastChild_UpperBottomHalf_InsertsAfterChildInGroup() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -541,11 +531,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
     @Test
     public void
             testSingleTab_OverExpandedGroup_LastChild_LowerBottomHalf_SnapsBelowGroupAsStandaloneTab() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -601,11 +590,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverExpandedGroup_BelowLastChild_SnapsBelowGroupAsStandaloneTab() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -660,12 +648,11 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverExpandedGroup_IntermediateChildTab_DropTargetPositions() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
         Tab tab22 = createMockTab(22, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21, tab22));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21, tab22));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.indexOf(tab22)).thenReturn(2);
@@ -746,11 +733,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverCollapsedGroup_TopHalf_SnapsAbove_NoMerge() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -786,11 +772,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverCollapsedGroup_BottomHalf_SnapsBelow_NoMerge() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -830,11 +815,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testTabGroup_OverTabGroup_CloserToTop_SnapsBeforeGroupHeader() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -892,11 +876,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testTabGroup_OverTabGroup_CloserToBottom_SnapsAfterLastChild() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab20 = createMockTab(20, /* isPinned= */ false);
         Tab tab21 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(tab20, tab21));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(tab20, tab21));
         when(mTabModel.indexOf(tab20)).thenReturn(0);
         when(mTabModel.indexOf(tab21)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);
@@ -1319,7 +1302,7 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
         when(mTabModel.getPinnedTabsCount()).thenReturn(2);
         when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(2);
         // An empty pinned grid collapses to zero height.
-        layoutRecyclerView(mPinnedTabsRecyclerView, 0, 0);
+        RobolectricUtil.measureAndLayout(mPinnedTabsRecyclerView, 0, 0);
 
         DropTargetResult result =
                 mStrategy.calculateDropTarget(
@@ -1493,7 +1476,7 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testCalculateDropTarget_WithChromeTabGroupDropData() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab tab = createMockTab(5, /* isPinned= */ false);
         TabGroupMetadata metadata =
                 new TabGroupMetadata(
@@ -1831,11 +1814,10 @@ public class VerticalExternalViewDragDropReorderStrategyUnitTest {
 
     @Test
     public void testSingleTab_OverStandaloneTab_UnresolvableTab_FallbackScansPrecedingGroup() {
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab groupTab0 = createMockTab(20, /* isPinned= */ false);
         Tab groupTab1 = createMockTab(21, /* isPinned= */ false);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(groupTab0, groupTab1));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(groupTab0, groupTab1));
         when(mTabModel.indexOf(groupTab0)).thenReturn(0);
         when(mTabModel.indexOf(groupTab1)).thenReturn(1);
         when(mTabModel.getPinnedTabsCount()).thenReturn(0);

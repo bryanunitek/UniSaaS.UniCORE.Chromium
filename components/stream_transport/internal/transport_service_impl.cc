@@ -5,6 +5,7 @@
 #include "components/stream_transport/internal/transport_service_impl.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,7 @@
 #include "components/signin/public/base/oauth_consumer_id.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/primary_account_change_event.h"
+#include "components/stream_transport/internal/client_session_start_recorder.h"
 #include "components/stream_transport/internal/client_session_starter.h"
 #include "components/stream_transport/internal/features.h"
 #include "components/stream_transport/internal/proto/transport_messages.pb.h"
@@ -102,8 +104,7 @@ net::NetworkTrafficAnnotationTag GetTrafficAnnotation() {
 
 std::unique_ptr<MessageStreamClient> CreateStreamClient(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    signin::IdentityManager* identity_manager,
-    GURL endpoint,
+    signin::IdentityManager* identity_manager, GURL endpoint,
     std::unique_ptr<StreamConnectionDelegate> resume_delegate) {
   ProtoStreamClientConfig stream_config;
   stream_config.base_reconnection_time = kProtoStreamBaseReconnectionTime.Get();
@@ -122,8 +123,7 @@ std::unique_ptr<MessageStreamClient> CreateStreamClient(
 
 TransportServiceImpl::TransportServiceImpl(
     scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
-    signin::IdentityManager* identity_manager,
-    TransportServiceConfig config) {
+    signin::IdentityManager* identity_manager, TransportServiceConfig config) {
   if (base::FeatureList::IsEnabled(kBrowserActuatorChannelEnabled)) {
     channel_ = std::make_unique<TransportChannelImpl>(
         std::make_unique<UpstreamMessageClient>(
@@ -143,20 +143,32 @@ TransportServiceImpl::TransportServiceImpl(
   // so the embedder only asks for recording while that page is enabled. This
   // keeps the memory cost at zero for regular users.
   if (config.record_sessions) {
+    const TransportHandlerFactoryRegistry* handler_registry =
+        channel_ ? channel_->GetHandlerFactoryRegistry() : nullptr;
     session_stream_recorder_factory_ =
-        std::make_unique<SessionStreamRecorderFactory>(
-            channel_ ? channel_->GetHandlerFactoryRegistry() : nullptr);
+        std::make_unique<SessionStreamRecorderFactory>(handler_registry);
+    client_session_start_recorder_ =
+        std::make_unique<ClientSessionStartRecorder>(handler_registry);
   }
 
   // The channel is only created when the channel feature is on. When it is off
-  // the recorder factory is still owned here, but there is nothing to observe.
-  // The recorder observes the session registry so it starts recording as soon
-  // as a session exists.
-  if (session_stream_recorder_factory_ && channel_) {
-    if (TransportSessionRegistry* registry = channel_->GetSessionRegistry()) {
-      registry->AddObserver(session_stream_recorder_factory_.get());
+  // the recorders are still owned here, but there is nothing to observe.
+  // The recorders observe the session registry and channel so stream sessions
+  // and pre-graduation client-initiated starts are recorded independently.
+  if (channel_) {
+    TransportSessionRegistry* registry = channel_->GetSessionRegistry();
+    if (session_stream_recorder_factory_) {
+      if (registry) {
+        registry->AddObserver(session_stream_recorder_factory_.get());
+      }
+      channel_->AddObserver(session_stream_recorder_factory_.get());
     }
-    channel_->AddObserver(session_stream_recorder_factory_.get());
+    if (client_session_start_recorder_) {
+      if (registry) {
+        registry->AddObserver(client_session_start_recorder_.get());
+      }
+      channel_->AddObserver(client_session_start_recorder_.get());
+    }
   }
 
   if (identity_manager) {
@@ -175,6 +187,9 @@ void TransportServiceImpl::Shutdown() {
   TearDownChannel();
   if (session_stream_recorder_factory_) {
     session_stream_recorder_factory_->Clear();
+  }
+  if (client_session_start_recorder_) {
+    client_session_start_recorder_->Clear();
   }
 }
 
@@ -204,6 +219,9 @@ void TransportServiceImpl::ResetForAccountChange() {
   if (session_stream_recorder_factory_) {
     session_stream_recorder_factory_->Clear();
   }
+  if (client_session_start_recorder_) {
+    client_session_start_recorder_->Clear();
+  }
 }
 
 void TransportServiceImpl::TearDownChannel() {
@@ -216,17 +234,25 @@ void TransportServiceImpl::TearDownChannel() {
     return;
   }
   // Stop observing before anything is destroyed. The registry and channel
-  // store raw pointers and do not own the recorder factory, and the recorder
-  // factory holds a non-owning pointer to the channel's handler factory
-  // registry. Note: `channel_` is created once in the constructor; if it is
-  // ever recreated after teardown, `session_stream_recorder_factory_` must be
-  // updated with the new handler factory registry.
+  // store raw pointers and do not own the recorders, and the recorders hold
+  // non-owning pointers to the channel's handler factory registry. Note:
+  // `channel_` is created once in the constructor; if it is ever recreated
+  // after teardown, the recorders must be updated with the new handler factory
+  // registry.
+  TransportSessionRegistry* registry = channel_->GetSessionRegistry();
   if (session_stream_recorder_factory_) {
     session_stream_recorder_factory_->SetHandlerFactoryRegistry(nullptr);
-    if (TransportSessionRegistry* registry = channel_->GetSessionRegistry()) {
+    if (registry) {
       registry->RemoveObserver(session_stream_recorder_factory_.get());
     }
     channel_->RemoveObserver(session_stream_recorder_factory_.get());
+  }
+  if (client_session_start_recorder_) {
+    client_session_start_recorder_->SetHandlerFactoryRegistry(nullptr);
+    if (registry) {
+      registry->RemoveObserver(client_session_start_recorder_.get());
+    }
+    channel_->RemoveObserver(client_session_start_recorder_.get());
   }
   channel_.reset();
 }
@@ -241,9 +267,14 @@ SessionStreamRecorderFactory* TransportServiceImpl::GetStreamRecorderFactory() {
   return session_stream_recorder_factory_.get();
 }
 
+ClientSessionStartRecorder*
+TransportServiceImpl::GetClientSessionStartRecorder() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return client_session_start_recorder_.get();
+}
+
 TransportSession* TransportServiceImpl::CreateSession(
-    std::string_view session_id,
-    InitIngressSource ingress_source) {
+    std::string_view session_id, InitIngressSource ingress_source) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   TransportChannel* channel = GetChannel();
   if (channel && channel->GetSessionRegistry()) {
@@ -263,34 +294,48 @@ TransportSession* TransportServiceImpl::GetSession(
   return nullptr;
 }
 
+std::optional<std::string> TransportServiceImpl::ValidateSessionAndEvictIdle(
+    std::string_view session_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!IsValidSessionId(session_id)) {
+    return std::nullopt;
+  }
+  // Copy `session_id` before `EvictIdleSessions()` so callers aliasing an
+  // existing `TransportSession::GetSessionId()` view stay valid across
+  // eviction.
+  std::string owned_session_id(session_id);
+  if (!HasReadyChannelAndAccount()) {
+    return std::nullopt;
+  }
+  channel_->session_registry()->EvictIdleSessions();
+  if (!HasReadyChannelAndAccount()) {
+    return std::nullopt;
+  }
+  return owned_session_id;
+}
+
+bool TransportServiceImpl::HasReadyChannelAndAccount() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!channel_) {
+    return false;
+  }
+  const signin::IdentityManager* identity_manager =
+      identity_manager_observation_.GetSource();
+  return identity_manager &&
+         identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin);
+}
+
 TransportSession* TransportServiceImpl::WakeSession(
     std::string_view session_id,
     InitIngressSource ingress_source) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   CHECK_NE(ingress_source, InitIngressSource::kLocalChromeIngest);
-  if (!IsValidSessionId(session_id)) {
+  std::optional<std::string> maybe_session_id =
+      ValidateSessionAndEvictIdle(session_id);
+  if (!maybe_session_id) {
     return nullptr;
   }
-  // Copy `session_id` before `EvictIdleSessions()` so callers aliasing an
-  // existing `TransportSession::GetSessionId()` view stay valid across
-  // eviction.
-  const std::string owned_session_id(session_id);
-  auto has_ready_channel_and_account = [this]() {
-    if (!channel_) {
-      return false;
-    }
-    const signin::IdentityManager* identity_manager =
-        identity_manager_observation_.GetSource();
-    return identity_manager &&
-           identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin);
-  };
-  if (!has_ready_channel_and_account()) {
-    return nullptr;
-  }
-  channel_->session_registry()->EvictIdleSessions();
-  if (!has_ready_channel_and_account()) {
-    return nullptr;
-  }
+  const std::string& owned_session_id = *maybe_session_id;
   auto is_session_registered =
       [this, &owned_session_id](const TransportSessionImpl* session) {
         return session && channel_ &&
@@ -315,9 +360,35 @@ TransportSession* TransportServiceImpl::WakeSession(
                                                    : nullptr;
 }
 
+void TransportServiceImpl::ReconnectSession(std::string_view session_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::optional<std::string> maybe_session_id =
+      ValidateSessionAndEvictIdle(session_id);
+  if (!maybe_session_id) {
+    return;
+  }
+  const std::string& owned_session_id = *maybe_session_id;
+  if (TransportSessionImpl* existing_session =
+          channel_->session_registry()->GetSessionImpl(owned_session_id)) {
+    base::WeakPtr<TransportSessionImpl> weak_session =
+        existing_session->GetWeakPtr();
+    weak_session->OnReconnectWake();
+    if (weak_session && HasReadyChannelAndAccount() &&
+        channel_->session_registry()->GetSessionImpl(owned_session_id) ==
+            weak_session.get()) {
+      channel_->ReconnectStream();
+    }
+    return;
+  }
+  browser_actuator::ControlCommand close_command;
+  close_command.mutable_close_session();
+  channel_->SendUnregisteredUpstreamMessage(
+      owned_session_id, /*client_sequence_number=*/0, PayloadType::kControl,
+      close_command);
+}
+
 TransportSession* TransportServiceImpl::StartClientSession(
-    std::string_view session_id,
-    PayloadType payload_type,
+    std::string_view session_id, PayloadType payload_type,
     const google::protobuf::MessageLite& message,
     StartClientSessionCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);

@@ -4,6 +4,7 @@
 
 import("//build/config/ui.gni")
 import("//chrome/common/features.gni")
+import("//extensions/buildflags/buildflags.gni")
 
 source_set("common") {
   sources = [
@@ -41,7 +42,6 @@ source_set("common") {
     "//chrome/browser/ui/views/tabs/dragging:tab_drag_target",
     "//chrome/browser/ui/views/tabs/groups",
     "//chrome/browser/ui/views/tabs/shared",
-    "//components/performance_manager",
     "//components/tabs:impl",
     "//ui/base/metadata",
     "//ui/gfx/geometry",
@@ -62,6 +62,10 @@ source_set("impl") {
     "pinned_tab_container_view_vertical_layout.h",
     "root_tab_collection_node.cc",
     "split_tab_view.cc",
+    "tab_agent_activity_painter.cc",
+    "tab_agent_activity_painter.h",
+    "tab_agent_activity_shader.cc",
+    "tab_agent_activity_shader.h",
     "tab_collection_animating_layout_manager.cc",
     "tab_collection_node.cc",
     "tab_collection_z_order_manager.cc",
@@ -154,10 +158,10 @@ source_set("impl") {
     "//chrome/browser/ui/web_applications",
     "//chrome/browser/ui/window_metadata",
     "//components/contextual_tasks/public:feature_list",
-    "//components/performance_manager",
     "//components/tab_groups",
     "//components/tabs:impl",
     "//content/public/browser",
+    "//extensions/buildflags",
     "//skia",
     "//third_party/abseil-cpp:absl",
     "//ui/accessibility:ax_base",
@@ -176,6 +180,10 @@ source_set("impl") {
     "//ui/gfx/geometry",
     "//ui/views",
   ]
+
+  if (enable_extensions_core) {
+    deps += [ "//chrome/browser/agents" ]
+  }
 
   if (is_chromeos) {
     deps += [
@@ -223,6 +231,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/animation",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui/tabs:tab_menu",
     "//chrome/browser/ui/tabs/saved_tab_groups:test_support",
     "//chrome/browser/ui/tabs/tab_strip_api",
@@ -247,11 +256,21 @@ source_set("browser_tests") {
     "//chrome/test/base:ui_test_utils",
     "//components/ukm:test_support",
     "//content/test:test_support",
+    "//extensions/buildflags",
     "//net:test_support",
     "//testing/gmock",
     "//ui/events:test_support",
+    "//ui/gfx:test_support",
     "//ui/views:test_support",
   ]
+
+  if (enable_extensions_core) {
+    deps += [
+      "//chrome/browser/agents",
+      "//chrome/browser/agents:prefs",
+      "//components/prefs",
+    ]
+  }
 
   if (use_ozone) {
     deps += [ "//ui/ozone" ]
@@ -261,6 +280,8 @@ source_set("browser_tests") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "tab_agent_activity_painter_unittest.cc",
+    "tab_agent_activity_shader_unittest.cc",
     "tab_collection_animating_layout_manager_unittest.cc",
     "tab_collection_z_order_manager_unittest.cc",
     "tab_group_header_view_unittest.cc",
@@ -274,6 +295,7 @@ source_set("unit_tests") {
     "//base/i18n:language_tag",
     "//base/i18n:test_support",
     "//base/test:test_support",
+    "//cc/paint",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/tabs",
     "//chrome/browser/ui/tabs:features",
@@ -285,16 +307,27 @@ source_set("unit_tests") {
     "//components/split_tabs",
     "//components/tab_groups",
     "//components/tabs:test_support",
+    "//skia",
     "//testing/gtest",
     "//ui/base:features",
     "//ui/base/l10n/test:test_support",
     "//ui/base/mojom:ui_base_types",
+    "//ui/color",
+    "//ui/compositor",
     "//ui/events:test_support",
     "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
+    "//ui/gfx/geometry:geometry_skia",
     "//ui/views",
     "//ui/views:test_support",
     "//url",
   ]
+  if (use_aura) {
+    deps += [
+      "//ui/aura",
+      "//ui/aura:test_support",
+    ]
+  }
 }
 
 source_set("interactive_ui_tests") {

@@ -27,6 +27,7 @@ import android.util.AttributeSet;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.ContextMenu;
+import android.view.DragEvent;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -71,6 +72,9 @@ import org.chromium.components.omnibox.TextSelection;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.KeyNavigationUtil;
+import org.chromium.ui.base.MimeTypeUtils;
+import org.chromium.ui.base.UiAndroidFeatureMap;
+import org.chromium.ui.base.UiAndroidFeatures;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.display.DisplayUtil;
 
@@ -159,6 +163,7 @@ public class UrlBar extends AutocompleteEditText {
     private boolean mAllowFocus = true;
     private boolean mAllowMultilineInput;
     private boolean mCurrentInputCanBeWrapped;
+    private boolean mUseNaturalTextDirection;
     private boolean mUseNaturalTextIme;
 
     /** Tracks whether a long-press was performed during the current touch gesture. */
@@ -328,15 +333,13 @@ public class UrlBar extends AutocompleteEditText {
         setHorizontalFadingEdgeEnabled(true);
         setVerticalScrollBarEnabled(false);
         setElegantTextHeight(true);
-        if (OmniboxFeatures.sUrlBarWithoutLigatures.isEnabled()) {
-            // Explanation of Settings applied below:
-            // - liga=0 - disable conventional, standard ligatures (fi -> ﬀ ,fi -> ﬁ, ...)
-            // - clig=0 - disable contextual ligatures (st->ﬆ, ft -> ﬅ, ...)
-            // - calt=0 - disable contextual alternates (th, oo, tt, ...) - glyphs that may
-            //            look differently at the beginning / middle / end of a word
-            // - dlig=0 - disable decorative ligatures (sp, Th, ...)
-            setFontFeatureSettings("liga=0, clig=0, calt=0, dlig=0");
-        }
+        // Explanation of Settings applied below:
+        // - liga=0 - disable conventional, standard ligatures (fi -> ﬀ ,fi -> ﬁ, ...)
+        // - clig=0 - disable contextual ligatures (st->ﬆ, ft -> ﬅ, ...)
+        // - calt=0 - disable contextual alternates (th, oo, tt, ...) - glyphs that may
+        //            look differently at the beginning / middle / end of a word
+        // - dlig=0 - disable decorative ligatures (sp, Th, ...)
+        setFontFeatureSettings("liga=0, clig=0, calt=0, dlig=0");
 
         // Use a global draw instead of View#onDraw in case this View is not visible.
         FirstDrawDetector.waitForFirstDraw(
@@ -371,18 +374,16 @@ public class UrlBar extends AutocompleteEditText {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             setIsHandwritingDelegate(true);
             mDefaultHandwritingBoundsOffsetVertical = getHandwritingBoundsOffsetBottom();
-            if (OmniboxFeatures.sUrlBarNoHandwritingBoundsAbove.isEnabled()) {
-                // The platform extends the handwriting initiation area 40dp above an editable
-                // TextView. On tablets this overlaps the tab strip, so a stylus drag on a tab
-                // sitting above the omnibox starts handwriting instead of reaching the strip
-                // (b/514550853). Nothing editable or handwriting-worthy lives above the URL
-                // bar, so drop the top offset entirely.
-                setHandwritingBoundsOffsets(
-                        getHandwritingBoundsOffsetLeft(),
-                        0,
-                        getHandwritingBoundsOffsetRight(),
-                        getHandwritingBoundsOffsetBottom());
-            }
+            // The platform extends the handwriting initiation area 40dp above an editable
+            // TextView. On tablets this overlaps the tab strip, so a stylus drag on a tab
+            // sitting above the omnibox starts handwriting instead of reaching the strip
+            // (b/514550853). Nothing editable or handwriting-worthy lives above the URL
+            // bar, so drop the top offset entirely.
+            setHandwritingBoundsOffsets(
+                    getHandwritingBoundsOffsetLeft(),
+                    0,
+                    getHandwritingBoundsOffsetRight(),
+                    getHandwritingBoundsOffsetBottom());
         }
     }
 
@@ -767,21 +768,35 @@ public class UrlBar extends AutocompleteEditText {
     }
 
     /**
-     * Sets the {@link UrlBar}'s text direction based on focus and contents.
+     * Controls whether unfocused non-empty text should follow natural text direction instead of
+     * forcing LTR for committed URLs.
+     */
+    void setUseNaturalTextDirection(boolean useNaturalTextDirection) {
+        if (mUseNaturalTextDirection == useNaturalTextDirection) return;
+        mUseNaturalTextDirection = useNaturalTextDirection;
+        fixupTextDirection();
+    }
+
+    boolean getUseNaturalTextDirectionForTesting() {
+        return mUseNaturalTextDirection;
+    }
+
+    /**
+     * Sets the {@link UrlBar}'s text direction based on focus, input state, and contents.
      *
-     * <p>Should be called whenever focus or text contents change.
+     * <p>Should be called whenever focus, natural text direction mode, or text contents change.
      */
     private void fixupTextDirection() {
-        // 4 states to cover, depending on focus state and text presence:
-        // - focus with text      -> follow the natural text direction
-        // - no focus with text   -> always LTR (this is 100% the URL)
-        // - focus with no text   -> follow the locale (Focused state hint text)
-        // - no focus and no text -> follow the locale (NTP hint text)
+        // 4 states to cover, depending on input state and text presence:
+        // - focused or natural text direction with text -> follow the natural text direction
+        // - unfocused committed URL with text           -> always LTR
+        // - focus with no text                          -> follow the locale (Focused state hint)
+        // - no focus and no text                        -> follow the locale (NTP hint text)
         if (length() == 0) {
             // Always language specific text direction to show hint text.
             setTextDirection(TEXT_DIRECTION_INHERIT);
             setTextAlignment(TEXT_ALIGNMENT_VIEW_START);
-        } else if (mFocused) {
+        } else if (mFocused || mUseNaturalTextDirection) {
             // Always input-specific text direction
             setTextDirection(TEXT_DIRECTION_INHERIT);
             setTextAlignment(TEXT_ALIGNMENT_TEXT_START);
@@ -902,6 +917,20 @@ public class UrlBar extends AutocompleteEditText {
         } finally {
             mIsPerformingLongClick = wasPerformingLongClick;
         }
+    }
+
+    @Override
+    public boolean onDragEvent(DragEvent event) {
+        // Ignore any bookmark drags unless the feature flag is enabled. LocationBarDragDropHandler
+        // declining isn't enough here: when this view is focused, TextView's default handling
+        // would still accept the drag and handle the drop.
+        // TODO(crbug.com/596994760): Handle bookmark drags when the feature flag is enabled.
+        if (MimeTypeUtils.clipDescriptionHasBookmarkContent(event.getClipDescription())
+                && !UiAndroidFeatureMap.isEnabled(
+                        UiAndroidFeatures.ANDROID_BOOKMARK_DRAG_EXTERNAL_TARGETS)) {
+            return false;
+        }
+        return super.onDragEvent(event);
     }
 
     @Override

@@ -110,6 +110,8 @@ TEST(NewTabPageColorMixer, LightAndDarkThemeColors) {
     if (toolbar_color == SK_ColorWHITE) {
       EXPECT_EQ(provider.GetColor(kColorNewTabPageModuleBackground),
                 gfx::kGoogleGrey100);
+      const SkColor state_bg =
+          SkColorSetA(gfx::kGoogleGrey900, static_cast<SkAlpha>(0.1 * 255));
       ExpectThreadsRailColors(
           provider,
           {
@@ -121,17 +123,21 @@ TEST(NewTabPageColorMixer, LightAndDarkThemeColors) {
               .surface_container_high = gfx::kGoogleGrey050,
               .primary = provider.GetColor(ui::kColorButtonBackgroundProminent),
               .tooltip_bg = provider.GetColor(ui::kColorPrimaryBackground),
-              .state_bg = SkColorSetA(gfx::kGoogleGrey900,
-                                      static_cast<SkAlpha>(0.1 * 255)),
+              .state_bg = state_bg,
               .divider = gfx::kGoogleGrey300,
-              .loader_base = gfx::kGoogleGrey200,
-              .loader_highlight = gfx::kGoogleGrey050,
+              .loader_base = color_utils::GetResultingPaintColor(
+                  state_bg, gfx::kGoogleGrey100),
+              .loader_highlight = color_utils::AlphaBlend(
+                  SK_ColorWHITE, gfx::kGoogleGrey100,
+                  static_cast<SkAlpha>(0.16f * SK_AlphaOPAQUE)),
               .scrollbar_thumb =
                   provider.GetColor(ui::kColorOverlayScrollbarFill),
           });
     } else {
       EXPECT_EQ(provider.GetColor(kColorNewTabPageModuleBackground),
                 gfx::kGoogleGrey800);
+      const SkColor state_bg =
+          SkColorSetA(gfx::kGoogleGrey200, static_cast<SkAlpha>(0.1 * 255));
       ExpectThreadsRailColors(
           provider,
           {
@@ -147,11 +153,13 @@ TEST(NewTabPageColorMixer, LightAndDarkThemeColors) {
                   static_cast<SkAlpha>(0.04f * SK_AlphaOPAQUE)),
               .primary = provider.GetColor(ui::kColorButtonBackgroundProminent),
               .tooltip_bg = provider.GetColor(ui::kColorPrimaryBackground),
-              .state_bg = SkColorSetA(gfx::kGoogleGrey200,
-                                      static_cast<SkAlpha>(0.1 * 255)),
+              .state_bg = state_bg,
               .divider = gfx::kGoogleGrey700,
-              .loader_base = gfx::kGoogleGrey700,
-              .loader_highlight = gfx::kGoogleGrey600,
+              .loader_base = color_utils::GetResultingPaintColor(
+                  state_bg, gfx::kGoogleGrey800),
+              .loader_highlight = color_utils::AlphaBlend(
+                  gfx::kGoogleGrey900, gfx::kGoogleGrey800,
+                  static_cast<SkAlpha>(0.12f * SK_AlphaOPAQUE)),
               .scrollbar_thumb =
                   provider.GetColor(ui::kColorOverlayScrollbarFill),
           });
@@ -199,6 +207,8 @@ TEST(NewTabPageColorMixer, CustomColorComprehensiveThemeColors) {
   const SkColor expected_primary = color_utils::PickGoogleColor(
       provider.GetColor(ui::kColorButtonBackgroundProminent), contrasting_color,
       color_utils::kMinimumVisibleContrastRatio);
+  const SkColor expected_state_bg =
+      SkColorSetA(gfx::kGoogleGrey900, static_cast<SkAlpha>(0.1f * 255));
   ExpectThreadsRailColors(
       provider,
       {
@@ -210,11 +220,13 @@ TEST(NewTabPageColorMixer, CustomColorComprehensiveThemeColors) {
           .surface_container_high = gfx::kGoogleGrey050,
           .primary = expected_primary,
           .tooltip_bg = SK_ColorWHITE,
-          .state_bg = SkColorSetA(gfx::kGoogleGrey900,
-                                  static_cast<SkAlpha>(0.1f * 255)),
+          .state_bg = expected_state_bg,
           .divider = gfx::kGoogleGrey300,
-          .loader_base = gfx::kGoogleGrey200,
-          .loader_highlight = gfx::kGoogleGrey050,
+          .loader_base = color_utils::GetResultingPaintColor(expected_state_bg,
+                                                             contrasting_color),
+          .loader_highlight = color_utils::AlphaBlend(
+              SK_ColorWHITE, contrasting_color,
+              static_cast<SkAlpha>(0.16f * SK_AlphaOPAQUE)),
           .scrollbar_thumb = SkColorSetA(expected_primary_font,
                                          static_cast<SkAlpha>(0.6f * 255)),
       });
@@ -247,6 +259,8 @@ TEST(NewTabPageColorMixer, CustomExtensionThemeThreadsRailColors) {
   const SkColor expected_surface_container_high =
       color_utils::AlphaBlend(SK_ColorWHITE, contrasting_color,
                               static_cast<SkAlpha>(0.04f * SK_AlphaOPAQUE));
+  const SkColor expected_state_bg =
+      SkColorSetA(SK_ColorWHITE, static_cast<SkAlpha>(0.1f * 255));
   ExpectThreadsRailColors(
       provider,
       {
@@ -258,11 +272,13 @@ TEST(NewTabPageColorMixer, CustomExtensionThemeThreadsRailColors) {
           .surface_container_high = expected_surface_container_high,
           .primary = expected_primary,
           .tooltip_bg = expected_elevated_surface,
-          .state_bg =
-              SkColorSetA(SK_ColorWHITE, static_cast<SkAlpha>(0.1f * 255)),
+          .state_bg = expected_state_bg,
           .divider = gfx::kGoogleGrey700,
-          .loader_base = gfx::kGoogleGrey700,
-          .loader_highlight = gfx::kGoogleGrey600,
+          .loader_base = color_utils::GetResultingPaintColor(expected_state_bg,
+                                                             contrasting_color),
+          .loader_highlight = color_utils::AlphaBlend(
+              gfx::kGoogleGrey900, contrasting_color,
+              static_cast<SkAlpha>(0.12f * SK_AlphaOPAQUE)),
           .scrollbar_thumb = SkColorSetA(expected_primary_font,
                                          static_cast<SkAlpha>(0.6f * 255)),
       });
@@ -296,70 +312,6 @@ TEST(NewTabPageColorMixer, DefaultColorComprehensiveThemeColor) {
             SK_ColorWHITE);
   EXPECT_EQ(provider.GetColor(kColorNewTabPageThreadsRailContainerBackground),
             SK_ColorWHITE);
-}
-
-TEST(NewTabPageColorMixer, LaunchpadSuccessColors) {
-  constexpr SkColor kToolbarColors[2] = {SK_ColorWHITE, gfx::kGoogleGrey900};
-  for (const SkColor& toolbar_color : kToolbarColors) {
-    ui::ColorProvider provider;
-    ui::ColorProviderKey key;
-    if (color_utils::IsDark(toolbar_color)) {
-      key.color_mode = ui::ColorProviderKey::ColorMode::kDark;
-    }
-    ui::AddColorMixers(&provider, key);
-    ui::ColorMixer& mixer = provider.AddMixer();
-    mixer[kColorToolbar] = {toolbar_color};
-    AddNewTabPageColorMixer(&provider, key);
-
-    const SkColor module_bg =
-        provider.GetColor(kColorNewTabPageModuleBackground);
-    const SkColor item_bg =
-        provider.GetColor(kColorNewTabPageModuleItemBackground);
-    const SkColor success_bg =
-        provider.GetColor(kColorNewTabPageModuleLaunchpadSuccessBackground);
-    const SkColor success_fg =
-        provider.GetColor(kColorNewTabPageModuleLaunchpadSuccessForeground);
-
-    if (color_utils::IsDark(item_bg)) {
-      EXPECT_EQ(success_bg,
-                color_utils::AlphaBlend(gfx::kGoogleGreen300, item_bg,
-                                        static_cast<SkAlpha>(0.16f * 255)));
-    } else {
-      EXPECT_EQ(success_bg, gfx::kGoogleGreen050);
-    }
-    EXPECT_GE(color_utils::GetContrastRatio(success_fg, module_bg),
-              color_utils::kMinimumReadableContrastRatio);
-    EXPECT_GE(color_utils::GetContrastRatio(success_fg, success_bg),
-              color_utils::kMinimumReadableContrastRatio);
-  }
-
-  // Verify contrast adapts to a dark custom theme even when OS color_mode is
-  // light.
-  ui::ColorProvider custom_provider;
-  ui::ColorProviderKey custom_key;
-  custom_key.custom_theme =
-      base::MakeRefCounted<CustomThemeSupplier>(ThemeType::kAutogenerated);
-  ui::AddColorMixers(&custom_provider, custom_key);
-  ui::ColorMixer& custom_mixer = custom_provider.AddMixer();
-  custom_mixer[kColorToolbar] = {gfx::kGoogleGrey900};
-  AddNewTabPageColorMixer(&custom_provider, custom_key);
-
-  const SkColor custom_module_bg =
-      custom_provider.GetColor(kColorNewTabPageModuleBackground);
-  const SkColor custom_item_bg =
-      custom_provider.GetColor(kColorNewTabPageModuleItemBackground);
-  const SkColor custom_success_bg = custom_provider.GetColor(
-      kColorNewTabPageModuleLaunchpadSuccessBackground);
-  const SkColor custom_success_fg = custom_provider.GetColor(
-      kColorNewTabPageModuleLaunchpadSuccessForeground);
-
-  EXPECT_EQ(custom_success_bg,
-            color_utils::AlphaBlend(gfx::kGoogleGreen300, custom_item_bg,
-                                    static_cast<SkAlpha>(0.16f * 255)));
-  EXPECT_GE(color_utils::GetContrastRatio(custom_success_fg, custom_module_bg),
-            color_utils::kMinimumReadableContrastRatio);
-  EXPECT_GE(color_utils::GetContrastRatio(custom_success_fg, custom_success_bg),
-            color_utils::kMinimumReadableContrastRatio);
 }
 
 void ExpectOnboardingBannerContrast(const ui::ColorProvider& provider) {
@@ -527,6 +479,87 @@ TEST(NewTabPageColorMixer, LaunchpadErrorColors) {
         provider.GetColor(kColorNewTabPageModuleLaunchpadErrorForeground);
     EXPECT_GE(color_utils::GetContrastRatio(error_fg, module_bg),
               color_utils::kMinimumReadableContrastRatio);
+  }
+}
+
+void ExpectDriveHeroColorsContrast(const ui::ColorProvider& provider) {
+  constexpr struct {
+    ui::ColorId bg;
+    ui::ColorId fg;
+  } kPairs[] = {
+      {kColorNewTabPageModuleDriveHeroSheetBackground,
+       kColorNewTabPageModuleDriveHeroSheetForeground},
+      {kColorNewTabPageModuleDriveHeroDocBackground,
+       kColorNewTabPageModuleDriveHeroDocForeground},
+      {kColorNewTabPageModuleDriveHeroSlideBackground,
+       kColorNewTabPageModuleDriveHeroSlideForeground},
+      {kColorNewTabPageModuleDriveHeroPdfBackground,
+       kColorNewTabPageModuleDriveHeroPdfForeground},
+      {kColorNewTabPageModuleDriveHeroOtherBackground,
+       kColorNewTabPageModuleDriveHeroOtherForeground},
+  };
+  for (const auto& pair : kPairs) {
+    EXPECT_GE(color_utils::GetContrastRatio(provider.GetColor(pair.fg),
+                                            provider.GetColor(pair.bg)),
+              color_utils::kMinimumReadableContrastRatio);
+  }
+}
+
+TEST(NewTabPageColorMixer, DriveHeroColors) {
+  // Default light & dark GM2 themes.
+  constexpr SkColor kToolbarColors[2] = {SK_ColorWHITE, gfx::kGoogleGrey900};
+  for (const SkColor& toolbar_color : kToolbarColors) {
+    ui::ColorProvider provider;
+    ui::ColorProviderKey key;
+    if (color_utils::IsDark(toolbar_color)) {
+      key.color_mode = ui::ColorProviderKey::ColorMode::kDark;
+    }
+    ui::AddColorMixers(&provider, key);
+    ui::ColorMixer& mixer = provider.AddMixer();
+    mixer[kColorToolbar] = {toolbar_color};
+    AddNewTabPageColorMixer(&provider, key);
+
+    const SkColor item_bg =
+        provider.GetColor(kColorNewTabPageModuleItemBackground);
+    const bool dark_item = color_utils::IsDark(item_bg);
+    EXPECT_EQ(
+        provider.GetColor(kColorNewTabPageModuleDriveHeroSheetBackground),
+        dark_item ? SkColorSetRGB(0x18, 0x4A, 0x27) : gfx::kGoogleGreen100);
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageModuleDriveHeroOtherBackground),
+              provider.GetColor(kColorNewTabPageModuleDriveHeroDocBackground));
+    ExpectDriveHeroColorsContrast(provider);
+  }
+
+  // Autogenerated dark/light custom themes and extension themes.
+  struct CustomThemeCase {
+    ThemeType theme_type;
+    SkColor toolbar_color;
+    bool os_dark_mode;
+    bool expect_dark_hero;
+  };
+  const CustomThemeCase cases[] = {
+      {ThemeType::kAutogenerated, gfx::kGoogleGrey900, false, true},
+      {ThemeType::kAutogenerated, gfx::kGoogleGreen300, true, false},
+      {ThemeType::kExtension, gfx::kGoogleBlue900, false, false},
+      {ThemeType::kExtension, SK_ColorWHITE, true, true},
+  };
+  for (const auto& test_case : cases) {
+    ui::ColorProvider provider;
+    ui::ColorProviderKey key;
+    if (test_case.os_dark_mode) {
+      key.color_mode = ui::ColorProviderKey::ColorMode::kDark;
+    }
+    key.custom_theme =
+        base::MakeRefCounted<CustomThemeSupplier>(test_case.theme_type);
+    ui::AddColorMixers(&provider, key);
+    ui::ColorMixer& mixer = provider.AddMixer();
+    mixer[kColorToolbar] = {test_case.toolbar_color};
+    AddNewTabPageColorMixer(&provider, key);
+
+    EXPECT_EQ(provider.GetColor(kColorNewTabPageModuleDriveHeroSheetBackground),
+              test_case.expect_dark_hero ? SkColorSetRGB(0x18, 0x4A, 0x27)
+                                         : gfx::kGoogleGreen100);
+    ExpectDriveHeroColorsContrast(provider);
   }
 }
 }  // namespace

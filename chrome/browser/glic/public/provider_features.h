@@ -10,16 +10,19 @@
 #include "pdf/buildflags.h"
 
 // Feature flags and parameters whose availability depends on the Glic provider.
-// Production code must query GlicProviderSpec instead; only the spec, tests,
-// and flag registration may include this file.
+// Production code must query `GlicProviderSpec` instead; only the spec,
+// `public_feature_access.cc`, tests, and flag registration may include this
+// file.
 
 namespace glic {
+struct GlicContextMenuFeatureParams;
 struct GlicExperimentalTriggeringFeatureParams;
 struct GlicIndigoFeatureParams;
 struct GlicMarketingAutoOpenFeatureParams;
 struct GlicNetworkWarmupFeatureParams;
 struct GlicPdfSummarizeFeatureParams;
 struct GlicSelectionInlineCueFeatureParams;
+struct GlicSelectionSmallChipFeatureParams;
 struct GlicTextSelectionContextMenuFeatureParams;
 }  // namespace glic
 
@@ -60,6 +63,13 @@ inline constexpr char kGlicSelectionDefaultBlockedSitesParam[] =
 glic::GlicSelectionInlineCueFeatureParams
 PopulateSelectionInlineCueFeatureParams(const base::Feature& feature);
 
+// The small-chip text selection inline cue. See
+// `GlicFeature::kSelectionSmallChip`.
+BASE_DECLARE_FEATURE(kGlicSelectionSmallChip);
+inline constexpr char kGlicSelectionSmallChipOnTopParam[] = "on_top";
+glic::GlicSelectionSmallChipFeatureParams
+PopulateSelectionSmallChipFeatureParams(const base::Feature& feature);
+
 // The contextual menu entry shown for text selections. See
 // GlicFeature::kTextSelectionContextMenu.
 BASE_DECLARE_FEATURE(kGlicTextSelectionContextMenu);
@@ -69,6 +79,13 @@ inline constexpr char kGlicTextSelectionContextMenuAutoSubmitParam[] =
     "auto_submit";
 glic::GlicTextSelectionContextMenuFeatureParams
 PopulateTextSelectionContextMenuFeatureParams(const base::Feature& feature);
+
+// The "Ask Gemini" item in the page context menu. External code reaches the
+// flag only through `public_feature_access.h`. See `GlicFeature::kContextMenu`.
+BASE_DECLARE_FEATURE(kGlicContextMenu);
+inline constexpr char kGlicContextMenuVariantParam[] = "variant";
+glic::GlicContextMenuFeatureParams PopulateContextMenuFeatureParams(
+    const base::Feature& feature);
 
 // Capturing a page region via the region selection overlay. See
 // GlicFeature::kCaptureRegion.
@@ -137,10 +154,16 @@ BASE_DECLARE_FEATURE(kGlicNetworkWarmup);
 inline constexpr char kGlicNetworkWarmupIntervalParam[] = "interval";
 inline constexpr char kGlicNetworkWarmupStartupDelayParam[] = "startup_delay";
 inline constexpr char kGlicNetworkWarmupAllowCellularParam[] = "allow_cellular";
+inline constexpr char kGlicNetworkWarmupAllowWithoutFreParam[] =
+    "allow_without_fre";
 inline constexpr char kGlicNetworkWarmupUsePerformanceManagerParam[] =
     "use_performance_manager";
 glic::GlicNetworkWarmupFeatureParams PopulateNetworkWarmupFeatureParams(
     const base::Feature& feature);
+
+// Waking `stream_transport` sessions from the Glic web client. See
+// GlicFeature::kWakeTransportSession.
+BASE_DECLARE_FEATURE(kGlicWakeTransportSession);
 }  // namespace features
 
 #endif  // CHROME_BROWSER_GLIC_PUBLIC_PROVIDER_FEATURES_H_

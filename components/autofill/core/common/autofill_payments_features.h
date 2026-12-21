@@ -78,6 +78,8 @@ COMPONENT_EXPORT(AUTOFILL)
 BASE_DECLARE_FEATURE(kAutofillEnableOmniboxAutofill);
 COMPONENT_EXPORT(AUTOFILL)
 BASE_DECLARE_FEATURE(kAutofillEnablePayNowPayLaterTabs);
+COMPONENT_EXPORT(AUTOFILL)
+BASE_DECLARE_FEATURE(kAutofillEnablePrioritizeCvcSaveOverVcn);
 
 COMPONENT_EXPORT(AUTOFILL)
 BASE_DECLARE_FEATURE(kAutofillEnableResurrectingPaymentsUsers);
@@ -93,8 +95,6 @@ BASE_DECLARE_FEATURE(
     kAutofillEnableTravelCategoryAndMerchantBenefitsFromCurinos);
 COMPONENT_EXPORT(AUTOFILL)
 BASE_DECLARE_FEATURE(kAutofillEnableVcn3dsAuthentication);
-COMPONENT_EXPORT(AUTOFILL)
-BASE_DECLARE_FEATURE(kAutofillEnableWalletBranding);
 COMPONENT_EXPORT(AUTOFILL)
 BASE_DECLARE_FEATURE(kAutofillEnableWalletBrandingV2);
 COMPONENT_EXPORT(AUTOFILL)
@@ -136,9 +136,7 @@ BASE_DECLARE_FEATURE(kAutofillTouchToFillPaymentsBindTargetFieldIds);
 #endif
 COMPONENT_EXPORT(AUTOFILL) BASE_DECLARE_FEATURE(kAutofillUpstream);
 COMPONENT_EXPORT(AUTOFILL)
-BASE_DECLARE_FEATURE(kAutofillUpstreamEnforceStrikeDelay);
-COMPONENT_EXPORT(AUTOFILL)
-extern const base::FeatureParam<int> kAutofillUpstreamEnforceStrikeDelayDays;
+BASE_DECLARE_FEATURE(kAutofillUsePrimaryMainFrameOriginForUnmask);
 
 }  // namespace autofill::features
 

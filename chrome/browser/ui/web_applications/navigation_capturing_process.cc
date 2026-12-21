@@ -18,7 +18,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
-#include "base/strings/string_split.h"
 #include "base/strings/to_string.h"
 #include "base/time/clock.h"
 #include "base/time/time.h"
@@ -61,7 +60,6 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_features.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom-shared.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
@@ -70,6 +68,7 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h"
+#include "chrome/browser/ui/navigator/browser_navigator.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 namespace web_app {
@@ -149,7 +148,7 @@ BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
   BrowserWindowCreateParams app_browser_params = CreateParamsForApp(
       app_id, /*is_popup=*/false,
       /*trusted_source=*/true, navigate_params.window_features.bounds,
-      navigate_params.initiating_profile, navigate_params.user_gesture);
+      navigate_params.initiating_profile, navigate_params.IsFromUserGesture());
   BrowserWindowInterface* created_browser =
       CreateWebAppWindowMaybeWithHomeTab(app_id, std::move(app_browser_params));
   return created_browser;
@@ -158,7 +157,8 @@ BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
 bool ReparentToAppBrowser(content::WebContents* old_web_contents,
                           const webapps::AppId& app_id,
                           blink::mojom::DisplayMode target_display_mode,
-                          const GURL& target_url) {
+                          const GURL& target_url,
+                          bool from_user_gesture) {
   // Isolated Web Apps do not support browser or tabbed mode.
   WebAppProvider& provider =
       CHECK_DEREF(WebAppProvider::GetForWebContents(old_web_contents));
@@ -188,7 +188,7 @@ bool ReparentToAppBrowser(content::WebContents* old_web_contents,
         app_id,
         CreateParamsForApp(app_id, /*is_popup=*/false, /*trusted_source=*/true,
                            gfx::Rect(), main_browser->GetProfile(),
-                           /*user_gesture=*/true));
+                           from_user_gesture));
   }
   if (!target_browser) {
     return false;
@@ -220,7 +220,8 @@ BrowserWindowInterface* FindNormalBrowser(const Profile& profile) {
 bool ReparentWebContentsToTabbedBrowser(
     content::WebContents* old_web_contents,
     ui::mojom::WindowOpenDisposition disposition,
-    BrowserWindowInterface* navigate_params_browser) {
+    BrowserWindowInterface* navigate_params_browser,
+    bool from_user_gesture) {
   tabs::TabInterface* tab =
       tabs::TabInterface::GetFromContents(old_web_contents);
   BrowserWindowInterface* source_browser = tab->GetBrowserWindowInterface();
@@ -246,7 +247,7 @@ bool ReparentWebContentsToTabbedBrowser(
       (disposition == ui::mojom::WindowOpenDisposition::kNewWindow ||
        !existing_browser_window)
           ? CreateNormalBrowserWindow(source_browser->GetProfile(),
-                                      /*user_gesture=*/true)
+                                      from_user_gesture)
           : existing_browser_window;
 
   if (!target_browser_window) {
@@ -270,7 +271,8 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
     content::WebContents* old_web_contents,
     const webapps::AppId& app_id,
     blink::mojom::DisplayMode target_display_mode,
-    const GURL& target_url) {
+    const GURL& target_url,
+    bool from_user_gesture) {
   CHECK(old_web_contents);
   WebAppProvider& provider =
       CHECK_DEREF(WebAppProvider::GetForWebContents(old_web_contents));
@@ -292,13 +294,18 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
           }
         },
         old_web_contents->GetWeakPtr());
-    provider.scheduler().LaunchApp(
-        app_id, target_url, std::move(callback),
+    apps::AppLaunchParams app_launch_params(
+        app_id, apps::LaunchContainer::kLaunchContainerWindow,
+        ui::mojom::WindowOpenDisposition::kUnknown,
         apps::LaunchSource::kFromNavigationCapturing);
+    app_launch_params.override_url = target_url;
+    app_launch_params.from_user_gesture = from_user_gesture;
+    provider.scheduler().LaunchAppWithCustomParams(std::move(app_launch_params),
+                                                   std::move(callback));
     return content::NavigationThrottle::CANCEL;
   }
   if (!ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
-                            target_url)) {
+                            target_url, from_user_gesture)) {
     return std::nullopt;
   }
   return content::NavigationThrottle::PROCEED;
@@ -306,12 +313,14 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
 
 void LaunchIsolatedWebAppInNewWindow(web_app::WebAppProvider* provider,
                                      const webapps::AppId& app_id,
-                                     const GURL& target_url) {
+                                     const GURL& target_url,
+                                     bool from_user_gesture) {
   apps::AppLaunchParams app_launch_params(
       app_id, apps::LaunchContainer::kLaunchContainerWindow,
       ui::mojom::WindowOpenDisposition::kNewWindow,
       apps::LaunchSource::kFromNavigationCapturing);
   app_launch_params.override_url = target_url;
+  app_launch_params.from_user_gesture = from_user_gesture;
 
   provider->scheduler().LaunchAppWithCustomParams(std::move(app_launch_params),
                                                   base::DoNothing());
@@ -470,7 +479,7 @@ NavigationCapturingProcess::MaybeHandleAppNavigation(
 
   auto result = base::WrapUnique(new NavigationCapturingProcess(params));
   const bool should_handle_navigations_in_app =
-      result->IsNavigationCapturingReimplExperimentEnabled() ||
+      result->IsNavigationCapturingEnabledForDisplayMode() ||
       params.is_service_worker_open_window ||
       content::SiteIsolationPolicy::ShouldUrlUseApplicationIsolationLevel(
           profile, params.url);
@@ -504,7 +513,8 @@ NavigationCapturingProcess::NavigationCapturingProcess(
       disposition_(params.disposition),
       navigation_params_browser_(params.browser ? params.browser->GetWeakPtr()
                                                 : nullptr),
-      is_user_initiated_(params.original_user_gesture) {
+      is_user_initiated_(params.original_user_gesture),
+      from_user_gesture_(params.IsFromUserGesture()) {
   CHECK(AreWebAppsUserInstallable(&*profile_));
   CHECK(params.url.is_valid());
 
@@ -661,14 +671,21 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
   // the redirection info has to store the result of this check, so that the
   // logic in `OnWebAppNavigationAfterWebContentsCreation()` is skipped when not
   // needed.
-  navigation_capturing_enabled_ =
-      IsNavigationCapturingReimplExperimentEnabled();
+  navigation_capturing_enabled_ = IsNavigationCapturingEnabledForDisplayMode();
   debug_data_.Set("is_service_worker_clients_open_window",
                   params.is_service_worker_open_window);
 
   if (isolated_web_app_navigation_) {
     return HandleIsolatedWebAppNavigation(params);
   }
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // Do not capture navigations into new or existing app windows while any
+  // browser is blocked by locked state.
+  if (IsAnyBrowserNavigationBlockedByLockedState()) {
+    return CapturingDisabled();
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
   CHECK(!isolated_web_app_navigation_);
   // Handle service worker related navigations if any here.
@@ -834,10 +851,11 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
       BrowserWindowInterface* app_host_window;
       if (app_display_mode == DisplayMode::kBrowser) {
         app_host_window =
-            CreateNormalBrowserWindow(&*profile_, params.user_gesture);
+            CreateNormalBrowserWindow(&*profile_, params.IsFromUserGesture());
       } else {
         if (is_target_iwa_with_https_url) {
-          LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url);
+          LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url,
+                                          params.IsFromUserGesture());
           return ForcedNewIwaAppContextWithScopeExtendedUrl(app_display_mode);
         }
         app_host_window =
@@ -888,11 +906,12 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
           app_host_window = normal_browser;
         } else {
           app_host_window =
-              CreateNormalBrowserWindow(&*profile_, params.user_gesture);
+              CreateNormalBrowserWindow(&*profile_, params.IsFromUserGesture());
         }
       } else {
         if (is_target_iwa_with_https_url) {
-          LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url);
+          LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url,
+                                          params.IsFromUserGesture());
           return ForcedNewIwaAppContextWithScopeExtendedUrl(app_display_mode);
         }
 
@@ -950,7 +969,8 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
   CHECK(client_mode == LaunchHandler::ClientMode::kNavigateNew);
 
   if (is_target_iwa_with_https_url) {
-    LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url);
+    LaunchIsolatedWebAppInNewWindow(provider, app_id, params.url,
+                                    params.IsFromUserGesture());
     return CapturedNewIwaClientWithScopeExtendedUrl(app_display_mode);
   }
 
@@ -961,7 +981,7 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
         host_window = client_mode_and_browser->browser;
       } else {
         host_window =
-            CreateNormalBrowserWindow(&*profile_, params.user_gesture);
+            CreateNormalBrowserWindow(&*profile_, params.IsFromUserGesture());
       }
       break;
     case blink::mojom::DisplayMode::kMinimalUi:
@@ -1060,6 +1080,16 @@ NavigationCapturingProcess::HandleIsolatedWebAppNavigation(
   if (capturing_disabled) {
     return CapturingDisabled();
   }
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // Cancel IWA capturing while any browser is blocked by locked state so
+  // navigations cannot open or focus another IWA window, while still allowing
+  // `kCurrentTab` and first-tab loads in an existing IWA browser above.
+  if (IsAnyBrowserNavigationBlockedByLockedState()) {
+    return CancelInitialNavigation(
+        NavigationCapturingInitialResult::kNavigationCanceled);
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
   // Cancel the navigation if the new contents inherit sandbox flags:
   // - These contents can never load the app. Isolated Web Apps always send
@@ -1336,6 +1366,17 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     return {content::NavigationThrottle::PROCEED, launched_app_id_};
   }
 
+#if BUILDFLAG(IS_CHROMEOS)
+  // Do not reparent or focus another window on redirect if a browser entered
+  // locked state after the navigation started; clear launch params since the
+  // redirect left `first_navigation_app_id_`'s scope.
+  if (IsAnyBrowserNavigationBlockedByLockedState()) {
+    debug_data_.Set("!redirection_result", "locked_state");
+    redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+    return {content::NavigationThrottle::PROCEED, std::nullopt};
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
   // After this point:
   // - The browsing context is a top-level browsing context.
   // - The initial navigation capturing app_id does not match the final
@@ -1353,7 +1394,7 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     auto self = weak_ptr_factory_.GetWeakPtr();
     const bool reparented = ReparentWebContentsToTabbedBrowser(
         web_contents_for_navigation, disposition_,
-        navigation_params_browser_.get());
+        navigation_params_browser_.get(), from_user_gesture_);
     if (self && reparented) {
       debug_data_.Set("!redirection_result", debug_label);
       redirection_result_ = result;
@@ -1393,7 +1434,7 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     auto self = weak_ptr_factory_.GetWeakPtr();
     auto action = ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
         web_contents_for_navigation, *target_app_id, target_display_mode,
-        final_url);
+        final_url, from_user_gesture_);
     if (self && action) {
       debug_data_.Set("!redirection_result", debug_label);
       redirection_result_ = result;
@@ -1658,29 +1699,10 @@ void NavigationCapturingProcess::OnAttachedToNavigationHandle() {
   navigation_handle_user_data->set_is_navigation_capturing(true);
 }
 
-bool NavigationCapturingProcess::
-    IsNavigationCapturingReimplExperimentEnabled() {
-  if (first_navigation_app_display_mode_ &&
-      !WebAppRegistrar::IsSupportedDisplayModeForNavigationCapture(
-          *first_navigation_app_display_mode_)) {
-    return false;
-  }
-  if (!base::FeatureList::IsEnabled(features::kPwaNavigationCapturing)) {
-    return false;
-  }
-  if (!features::kForcedOffCapturingAppsOnFirstNavigation.Get().empty() &&
-      first_navigation_app_id_.has_value()) {
-    std::vector<std::string> forced_capturing_off_app_ids = base::SplitString(
-        features::kForcedOffCapturingAppsOnFirstNavigation.Get(), ",",
-        base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-    for (const std::string& forced_capturing_off_app_id :
-         forced_capturing_off_app_ids) {
-      if (first_navigation_app_id_ == forced_capturing_off_app_id) {
-        return false;
-      }
-    }
-  }
-  return true;
+bool NavigationCapturingProcess::IsNavigationCapturingEnabledForDisplayMode() {
+  return !first_navigation_app_display_mode_ ||
+         WebAppRegistrar::IsSupportedDisplayModeForNavigationCapture(
+             *first_navigation_app_display_mode_);
 }
 
 NavigationCapturingProcess::ClientModeAndBrowser

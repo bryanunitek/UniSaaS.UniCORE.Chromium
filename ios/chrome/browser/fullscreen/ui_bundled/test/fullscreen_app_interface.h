@@ -21,8 +21,9 @@ typedef NS_ENUM(NSInteger, GREYDirection);
 // Returns the safe area insets of the key window.
 + (UIEdgeInsets)currentWindowSafeArea;
 
-// Returns whether FullscreenRefactoring is enabled.
-+ (BOOL)isFullscreenRefactoringEnabled;
+// Returns the height of the key window in its current interface orientation, or
+// 0 if unavailable.
++ (CGFloat)currentWindowHeight;
 
 // Returns whether the active web view is scrolled to the bottom.
 + (BOOL)isScrolledToBottom;

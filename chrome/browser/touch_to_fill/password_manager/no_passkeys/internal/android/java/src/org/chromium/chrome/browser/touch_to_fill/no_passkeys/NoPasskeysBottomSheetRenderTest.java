@@ -212,7 +212,12 @@ public class NoPasskeysBottomSheetRenderTest {
         assertNotNull(dialog.getWindow());
         View dialogView = dialog.getWindow().getDecorView();
         if (mUseRtlLayout) {
-            runOnUiThreadBlocking(() -> dialogView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL));
+            // The window's first traversal resets the decor view's layout direction, so set it on
+            // the content view to keep the RTL render deterministic.
+            runOnUiThreadBlocking(
+                    () ->
+                            dialog.findViewById(android.R.id.content)
+                                    .setLayoutDirection(View.LAYOUT_DIRECTION_RTL));
         }
         mRenderTestRule.render(dialogView, "touch_to_fill_no_passkeys_adaptive_dialog");
     }

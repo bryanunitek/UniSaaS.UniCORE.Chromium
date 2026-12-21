@@ -10,19 +10,9 @@
 
 namespace metrics::structured {
 
-void LogEventRecordingState(EventRecordingState state) {
-  base::UmaHistogramEnumeration("UMA.StructuredMetrics.EventRecordingState2",
-                                state);
-}
-
 void LogNumEventsInUpload(const int num_events) {
   UMA_HISTOGRAM_COUNTS_1000("UMA.StructuredMetrics.NumEventsInUpload",
                             num_events);
-}
-
-void LogNumEventsRecordedBeforeInit(int num_events) {
-  UMA_HISTOGRAM_COUNTS_100("UMA.StructuredMetrics.EventsRecordedBeforeInit",
-                           num_events);
 }
 
 void LogNumFilesPerExternalMetricsScan(int num_files) {
@@ -73,11 +63,6 @@ void LogStorageManagerFlushStatus(StorageManagerFlushStatus status) {
                                 status);
 }
 
-void LogDeletedBuffersWhenOverQuota(int count) {
-  base::UmaHistogramCounts100(
-      "StructuredMetrics.StorageManager.DeletedBuffersWhenOverQuota", count);
-}
-
 void LogDiskQuotaExceededDelta(int delta_kb) {
   base::UmaHistogramCounts100(
       "StructuredMetrics.StorageManager.DiskQuotaExceededDelta", delta_kb);
@@ -86,11 +71,6 @@ void LogDiskQuotaExceededDelta(int delta_kb) {
 void LogFlushedBuffersAtUpload(int count) {
   base::UmaHistogramCounts100(
       "StructuredMetrics.StorageManager.FlushedBuffersAtUpload", count);
-}
-
-void LogInMemoryEventsAtUpload(int count) {
-  base::UmaHistogramCounts100(
-      "StructuredMetrics.StorageManager.InMemoryEventsAtUpload", count);
 }
 
 void LogMaxDiskSizeKb(int size_kb) {

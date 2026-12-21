@@ -172,8 +172,10 @@ suite('NewTabPageModulesCalendarTest', () => {
       await microtasksFinished();
 
       // Assert.
-      assertTrue(isVisible(element.$.seeMore));
-      const anchor = element.$.seeMore.querySelector<HTMLAnchorElement>('a');
+      const seeMore = element.shadowRoot.querySelector<HTMLElement>('#seeMore');
+      assertTrue(!!seeMore);
+      assertTrue(isVisible(seeMore));
+      const anchor = seeMore.querySelector<HTMLAnchorElement>('a');
       assertTrue(!!anchor);
       assertEquals('https://foo.com/', anchor.href);
       assertEquals('See more', anchor.innerText);
@@ -255,7 +257,7 @@ suite('NewTabPageModulesCalendarTest', () => {
       assertTrue(eventElements[0]!.expanded);
 
       const footerLink =
-          element.$.seeMore.querySelector<HTMLAnchorElement>('a');
+          element.shadowRoot.querySelector<HTMLAnchorElement>('#seeMore a');
       assertTrue(!!footerLink);
       assertEquals('Open Calendar', footerLink.innerText.trim());
     });
@@ -288,9 +290,305 @@ suite('NewTabPageModulesCalendarTest', () => {
       assertTrue(!!timeline);
       assertEquals(2, timeline.events.length);
       assertEquals(-1, timeline.expandedEventIndex);
-      assertTrue(isVisible(element.$.seeMore));
-      assertEquals('Open Calendar', element.$.seeMore.innerText.trim());
+      const seeMore = element.shadowRoot.querySelector<HTMLElement>('#seeMore');
+      assertTrue(!!seeMore);
+      assertTrue(isVisible(seeMore));
+      assertEquals('Open Calendar', seeMore.innerText.trim());
     });
+
+    test(
+        'shows double-booked hero partner and collapses upcoming overlaps',
+        async () => {
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            modulesCalendarAlsoAt: 'Also at $1',
+            modulesCalendarMoreAtTime: '+$1 more at $2',
+          });
+          windowProxy.setResultFor(
+              'currentTimeMs', (new Date('2024-07-01T10:15:00')).valueOf());
+
+          element = document.createElement('ntp-calendar');
+          document.body.append(element);
+          element.events = [
+            createEvent(0, {
+              startTime: toTime(new Date('2024-07-01T10:30:00')),
+              endTime: toTime(new Date('2024-07-01T11:00:00')),
+            }),
+            createEvent(1, {
+              startTime: toTime(new Date('2024-07-01T10:30:00')),
+              endTime: toTime(new Date('2024-07-01T11:00:00')),
+            }),
+            createEvent(2, {
+              startTime: toTime(new Date('2024-07-01T13:30:00')),
+              endTime: toTime(new Date('2024-07-01T14:00:00')),
+            }),
+            createEvent(3, {
+              startTime: toTime(new Date('2024-07-01T13:30:00')),
+              endTime: toTime(new Date('2024-07-01T14:00:00')),
+            }),
+            createEvent(4, {
+              startTime: toTime(new Date('2024-07-01T13:30:00')),
+              endTime: toTime(new Date('2024-07-01T14:00:00')),
+            }),
+            createEvent(5, {
+              startTime: toTime(new Date('2024-07-01T15:00:00')),
+              endTime: toTime(new Date('2024-07-01T15:30:00')),
+            }),
+          ];
+          await microtasksFinished();
+
+          const timeline =
+              element.shadowRoot.querySelector<CalendarTimelineElement>(
+                  'ntp-calendar-timeline');
+          assertTrue(!!timeline);
+          assertEquals(6, timeline.events.length);
+          assertEquals(0, timeline.expandedEventIndex);
+          assertEquals(1, timeline.doubleBookedIndices.length);
+          assertEquals(1, timeline.doubleBookedIndices[0]);
+
+          const eventElements =
+              element.shadowRoot.querySelectorAll('ntp-calendar-event');
+          assertEquals(4, eventElements.length);
+
+          assertTrue(eventElements[0]!.expanded);
+          assertFalse(eventElements[0]!.doubleBooked);
+          assertEquals(0, eventElements[0]!.additionalEventsCount);
+
+          assertFalse(eventElements[1]!.expanded);
+          assertTrue(eventElements[1]!.doubleBooked);
+          assertEquals(0, eventElements[1]!.additionalEventsCount);
+
+          assertFalse(eventElements[2]!.expanded);
+          assertFalse(eventElements[2]!.doubleBooked);
+          assertEquals(2, eventElements[2]!.additionalEventsCount);
+
+          assertFalse(eventElements[3]!.expanded);
+          assertFalse(eventElements[3]!.doubleBooked);
+          assertEquals(0, eventElements[3]!.additionalEventsCount);
+        });
+
+    test(
+        'hides overflowing rows and pins footer in constrained widget height',
+        async () => {
+          document.body.innerHTML = window.trustedTypes!.emptyHTML;
+          loadTimeData.overrideValues({widgetPlatformEnabled: true});
+          windowProxy.setResultFor(
+              'currentTimeMs', (new Date('2024-07-01T10:15:00')).valueOf());
+
+          const host = document.createElement('div');
+          host.setAttribute('widget-platform-enabled', '');
+          host.style.display = 'flex';
+          host.style.flexDirection = 'column';
+          host.style.width = '280px';
+          host.style.height = '296px';
+
+          element = document.createElement('ntp-calendar');
+          host.append(element);
+          document.body.append(host);
+          element.events = [
+            createEvent(0, {
+              startTime: toTime(new Date('2024-07-01T10:30:00')),
+              endTime: toTime(new Date('2024-07-01T11:00:00')),
+            }),
+            createEvent(1, {
+              startTime: toTime(new Date('2024-07-01T11:30:00')),
+              endTime: toTime(new Date('2024-07-01T12:00:00')),
+            }),
+            createEvent(2, {
+              startTime: toTime(new Date('2024-07-01T12:30:00')),
+              endTime: toTime(new Date('2024-07-01T13:00:00')),
+            }),
+            createEvent(3, {
+              startTime: toTime(new Date('2024-07-01T13:30:00')),
+              endTime: toTime(new Date('2024-07-01T14:00:00')),
+            }),
+            createEvent(4, {
+              startTime: toTime(new Date('2024-07-01T14:30:00')),
+              endTime: toTime(new Date('2024-07-01T15:00:00')),
+            }),
+          ];
+          await microtasksFinished();
+          await new Promise(resolve => requestAnimationFrame(resolve));
+
+          const hostRect = host.getBoundingClientRect();
+          const seeMore =
+              element.shadowRoot.querySelector<HTMLElement>('#seeMore');
+          assertTrue(!!seeMore);
+          const seeMoreRect = seeMore.getBoundingClientRect();
+          assertTrue(Math.abs(seeMoreRect.height - 32) <= 1);
+          assertTrue(Math.abs(seeMoreRect.bottom - hostRect.bottom) <= 1);
+
+          const footerLink = seeMore.querySelector<HTMLAnchorElement>('a');
+          assertTrue(!!footerLink);
+          const footerLinkStyle = getComputedStyle(footerLink);
+          assertEquals('12px', footerLinkStyle.fontSize);
+          assertEquals('18px', footerLinkStyle.lineHeight);
+          assertEquals('0px', footerLinkStyle.paddingLeft);
+          const footerLinkRect = footerLink.getBoundingClientRect();
+          assertTrue(Math.abs(footerLinkRect.height - 18) <= 1);
+          assertTrue(Math.abs(footerLinkRect.left - hostRect.left) <= 1);
+          assertEquals(null, footerLink.querySelector('#hoverContainer'));
+
+          const rows = Array.from(
+              element.shadowRoot.querySelectorAll<HTMLElement>(
+                  '#eventsList > .row'));
+          assertEquals(5, rows.length);
+          const listRect =
+              element.shadowRoot.querySelector('#eventsList')!
+                  .getBoundingClientRect();
+          const visibleRows = rows.filter(row => !row.hidden);
+          const hiddenRows = rows.filter(row => row.hidden);
+          assertTrue(visibleRows.length >= 1);
+          assertTrue(hiddenRows.length >= 1);
+          for (const row of visibleRows) {
+            assertTrue(row.getBoundingClientRect().bottom <=
+                       listRect.bottom + 0.5);
+          }
+
+          // Growing the widget reveals previously hidden rows and keeps the
+          // footer pinned at the bottom even for a single expanded event.
+          host.style.height = '500px';
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          await microtasksFinished();
+          assertEquals(5, rows.filter(row => !row.hidden).length);
+
+          element.events = [element.events[0]!];
+          await microtasksFinished();
+          assertTrue(
+              Math.abs(
+                  seeMore.getBoundingClientRect().bottom -
+                  host.getBoundingClientRect().bottom) <= 1);
+        });
+  });
+
+  suite('zero state', () => {
+    const mockTime = (new Date('2024-07-01T10:00:00')).valueOf();
+
+    setup(async () => {
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      loadTimeData.overrideValues({
+        widgetPlatformEnabled: true,
+        modulesCalendarZeroStateTitle:
+            'Meetings for today and tomorrow show up here',
+        modulesCalendarZeroStateText:
+            'Meetings for the next 7 days show up here',
+        modulesCalendarZeroStateTodayTitle: 'No meetings today',
+        modulesCalendarZeroStateNextTomorrowText:
+            'Your next meeting is tomorrow at $1',
+        modulesCalendarZeroStateNextDayText: 'Your next meeting is $1 at $2',
+      });
+      windowProxy.setResultFor('currentTimeMs', mockTime);
+      element = document.createElement('ntp-calendar');
+      element.moduleName = 'GoogleCalendar';
+      document.body.append(element);
+      await microtasksFinished();
+    });
+
+    test('hidden when widget platform disabled', async () => {
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      loadTimeData.overrideValues({widgetPlatformEnabled: false});
+      element = document.createElement('ntp-calendar');
+      element.events = [];
+      document.body.append(element);
+      await microtasksFinished();
+
+      assertEquals(null, element.shadowRoot.querySelector('#zeroState'));
+    });
+
+    test('renders empty schedule state and hides when today has an event',
+         async () => {
+           const metrics = fakeMetricsPrivate();
+           element.events = [];
+           await microtasksFinished();
+           assertEquals(
+               0, metrics.count('NewTabPage.GoogleCalendar.ShownEvents'));
+           const zeroState =
+               element.shadowRoot.querySelector<HTMLElement>('#zeroState');
+           assertTrue(!!zeroState);
+           assertTrue(isVisible(zeroState));
+           assertTrue(isVisible(
+               element.shadowRoot.querySelector('ntp-calendar-timeline')));
+           assertEquals(
+               'Meetings for today and tomorrow show up here',
+               zeroState.querySelector('#zeroStateTitle')!.textContent.trim());
+           assertEquals(
+               'Meetings for the next 7 days show up here',
+               zeroState.querySelector('#zeroStateDescription')!
+                   .textContent.trim());
+
+           let usageFired = false;
+           element.addEventListener('usage', () => {
+             usageFired = true;
+           });
+           zeroState.click();
+           await microtasksFinished();
+           assertFalse(usageFired);
+           assertEquals(
+               0, metrics.count('NewTabPage.GoogleCalendar.UserAction'));
+
+           element.events = [
+             createEvent(0, {
+               startTime: toTime(new Date('2024-07-01T13:00:00')),
+               endTime: toTime(new Date('2024-07-01T14:00:00')),
+             }),
+           ];
+           await microtasksFinished();
+           assertEquals(null, element.shadowRoot.querySelector('#zeroState'));
+           assertEquals(
+               1, metrics.count('NewTabPage.GoogleCalendar.ShownEvents'));
+         });
+
+    test('renders tomorrow meeting time when free today', async () => {
+      element.events = [
+        createEvent(0, {
+          startTime: toTime(new Date('2024-07-02T13:00:00')),
+          endTime: toTime(new Date('2024-07-02T14:00:00')),
+        }),
+        createEvent(1, {
+          startTime: toTime(new Date('2024-07-02T09:00:00')),
+          endTime: toTime(new Date('2024-07-02T09:30:00')),
+        }),
+      ];
+      await microtasksFinished();
+
+      const zeroState =
+          element.shadowRoot.querySelector<HTMLElement>('#zeroState');
+      assertTrue(!!zeroState);
+      assertTrue(isVisible(zeroState));
+      assertEquals(
+          'No meetings today',
+          zeroState.querySelector('#zeroStateTitle')!.textContent.trim());
+      assertEquals(
+          'Your next meeting is tomorrow at 9:00',
+          zeroState.querySelector('#zeroStateDescription')!.textContent.trim());
+      assertEquals(
+          0, element.shadowRoot.querySelectorAll('ntp-calendar-event').length);
+      assertTrue(isVisible(element.shadowRoot.querySelector('#seeMore')));
+    });
+
+    test('renders weekday and time when next meeting is after tomorrow',
+         async () => {
+           element.events = [
+             createEvent(0, {
+               startTime: toTime(new Date('2024-07-03T09:00:00')),
+               endTime: toTime(new Date('2024-07-03T09:30:00')),
+             }),
+           ];
+           await microtasksFinished();
+
+           const zeroState =
+               element.shadowRoot.querySelector<HTMLElement>('#zeroState');
+           assertTrue(!!zeroState);
+           assertEquals(
+               'No meetings today',
+               zeroState.querySelector('#zeroStateTitle')!.textContent.trim());
+           assertEquals(
+               'Your next meeting is Wednesday at 9:00',
+               zeroState.querySelector('#zeroStateDescription')!
+                   .textContent.trim());
+         });
   });
 
   suite('metrics', () => {
@@ -310,7 +608,8 @@ suite('NewTabPageModulesCalendarTest', () => {
 
       // Act.
       // Prevent navigating to href.
-      const seeMoreLink = element.$.seeMore.querySelector('a')!;
+      const seeMoreLink =
+          element.shadowRoot.querySelector<HTMLAnchorElement>('#seeMore a')!;
       seeMoreLink.addEventListener('click', (e) => e.preventDefault());
       seeMoreLink.click();
 

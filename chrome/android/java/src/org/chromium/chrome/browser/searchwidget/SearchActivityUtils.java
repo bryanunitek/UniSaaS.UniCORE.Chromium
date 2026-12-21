@@ -29,6 +29,8 @@ import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabwindow.TabWindowInfo;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+import org.chromium.chrome.browser.tabwindow.WindowId;
 import org.chromium.chrome.browser.ui.searchactivityutils.SearchActivityExtras;
 import org.chromium.chrome.browser.ui.searchactivityutils.SearchActivityExtras.IntentOrigin;
 import org.chromium.chrome.browser.ui.searchactivityutils.SearchActivityExtras.ResolutionType;
@@ -119,6 +121,18 @@ public class SearchActivityUtils {
                         intent, SearchActivityExtras.EXTRA_IS_INCOGNITO, false);
     }
 
+    /** Returns the ID of the Chrome window that launched the activity, if any. */
+    /* package */ static @WindowId int getIntentOriginWindow(Intent intent) {
+        if (IntentUtils.isTrustedIntentFromSelf(intent)) {
+            return IntentUtils.safeGetIntExtra(
+                    intent,
+                    SearchActivityExtras.EXTRA_ORIGINATING_WINDOW_ID,
+                    TabWindowManager.INVALID_WINDOW_ID);
+        }
+
+        return TabWindowManager.INVALID_WINDOW_ID;
+    }
+
     /** Returns the caller-supplied initial search query. */
     /* package */ static @Nullable String getIntentQuery(Intent intent) {
         if (getIntentOrigin(intent) == IntentOrigin.WEB_SEARCH) {
@@ -167,7 +181,8 @@ public class SearchActivityUtils {
                 getIntentOrigin(intent),
                 getIntentSearchType(intent),
                 getIntentRequestType(intent),
-                getIntentQuery(intent));
+                getIntentQuery(intent),
+                getIntentUrl(intent));
     }
 
     /**

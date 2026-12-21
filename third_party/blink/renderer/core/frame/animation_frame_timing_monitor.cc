@@ -4,8 +4,11 @@
 
 #include "third_party/blink/renderer/core/frame/animation_frame_timing_monitor.h"
 
+#include <algorithm>
+
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "base/tracing/protos/chrome_track_event.pbzero.h"
 #include "components/viz/common/frame_timing_details.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
@@ -14,11 +17,13 @@
 #include "third_party/blink/renderer/bindings/core/v8/js_based_event_listener.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/core/core_probe_sink.h"
+#include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/script/script.h"
 #include "third_party/blink/renderer/core/timing/animation_frame_timing_info.h"
+#include "third_party/blink/renderer/core/timing/coarsened_interval_helpers.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/third_party_script_detector.h"
 #include "third_party/blink/renderer/core/timing/timing_utils.h"
@@ -43,7 +48,7 @@ constexpr base::TimeDelta kLongTaskDuration = base::Milliseconds(50);
 constexpr base::TimeDelta kLongScriptDuration = base::Milliseconds(5);
 // TODO(crbug.com/383157188): Define this at
 // https://w3c.github.io/timing-entrytypes-registry/.
-constexpr size_t kConditionalUserTimingBufferSize = 200;
+constexpr size_t kAnnotationUserTimingBufferSize = 200;
 
 // A congested moment is a span during which the thread stays backlogged
 // (tasks pending but not yet handled). kCongestionThreshold is the minimum
@@ -87,6 +92,10 @@ void AnimationFrameTimingMonitor::Shutdown() {
   pending_script_context_ = nullptr;
   frame_handling_input_ = nullptr;
   task_attributed_window_ = nullptr;
+  render_style_intervals_.clear();
+  render_layout_intervals_.clear();
+  render_style_during_layout_intervals_.clear();
+  render_layout_depth_ = 0;
   if (probe_sink_) {
     probe_sink_->RemoveAnimationFrameTimingMonitor(this);
     probe_sink_ = nullptr;
@@ -107,37 +116,37 @@ void AnimationFrameTimingMonitor::WillHandleInput(LocalFrame* frame) {
   frame_handling_input_ = frame;
 }
 
-void AnimationFrameTimingMonitor::MarkConditional(const AtomicString& name,
-                                                  base::TimeTicks start_time,
-                                                  LocalDOMWindow* window) {
+void AnimationFrameTimingMonitor::MarkAnnotation(const AtomicString& name,
+                                                 base::TimeTicks start_time,
+                                                 LocalDOMWindow* window) {
   CHECK(window);
-  if (conditional_marks_.size() + conditional_measures_.size() >=
-      kConditionalUserTimingBufferSize) {
+  if (annotation_marks_.size() + annotation_measures_.size() >=
+      kAnnotationUserTimingBufferSize) {
     return;
   }
-  conditional_marks_.push_back(
-      MakeGarbageCollected<ConditionalMarkInfo>(window, name, start_time));
-  window_to_conditional_mark_timestamps_
-      .insert(window, ConditionalMarkNameToTimestampMap())
+  annotation_marks_.push_back(
+      MakeGarbageCollected<AnnotationMarkInfo>(window, name, start_time));
+  window_to_annotation_mark_timestamps_
+      .insert(window, AnnotationMarkNameToTimestampMap())
       .stored_value->value.Set(name, start_time);
 }
 
-void AnimationFrameTimingMonitor::MeasureConditional(
+void AnimationFrameTimingMonitor::MeasureAnnotation(
     const AtomicString& name,
     const AtomicString& start_mark,
     const AtomicString& end_mark,
     base::TimeTicks end_time,
     LocalDOMWindow* window) {
   CHECK(window);
-  if (conditional_marks_.size() + conditional_measures_.size() >=
-      kConditionalUserTimingBufferSize) {
+  if (annotation_marks_.size() + annotation_measures_.size() >=
+      kAnnotationUserTimingBufferSize) {
     return;
   }
 
-  // Only resolve conditional marks within the caller's own window.
-  auto own_marks_it = window_to_conditional_mark_timestamps_.find(window);
-  const ConditionalMarkNameToTimestampMap* own_marks =
-      own_marks_it == window_to_conditional_mark_timestamps_.end()
+  // Only resolve annotation marks within the caller's own window.
+  auto own_marks_it = window_to_annotation_mark_timestamps_.find(window);
+  const AnnotationMarkNameToTimestampMap* own_marks =
+      own_marks_it == window_to_annotation_mark_timestamps_.end()
           ? nullptr
           : &own_marks_it->value;
 
@@ -161,33 +170,42 @@ void AnimationFrameTimingMonitor::MeasureConditional(
     }
   }
 
-  conditional_measures_.push_back(MakeGarbageCollected<ConditionalMeasureInfo>(
+  annotation_measures_.push_back(MakeGarbageCollected<AnnotationMeasureInfo>(
       window, name, resolved_start_time, resolved_end_time));
 }
 
 void AnimationFrameTimingMonitor::BeginMainFrame(
     LocalDOMWindow& local_root_window,
-    viz::BeginFrameId frame_id) {
+    viz::BeginFrameId frame_id,
+    base::TimeTicks render_start_time) {
   current_begin_frame_id_ = frame_id;
-  DOMWindowPerformance::performance(local_root_window)
-      ->OnBeginMainFrame(frame_id);
 
-  base::TimeTicks now = base::TimeTicks::Now();
   if (!current_frame_timing_info_) {
     current_frame_timing_info_ =
-        MakeGarbageCollected<AnimationFrameTimingInfo>(now);
+        MakeGarbageCollected<AnimationFrameTimingInfo>(render_start_time);
   }
 
-  current_frame_timing_info_->SetRenderStartTime(now);
+  current_frame_timing_info_->SetRenderStartTime(render_start_time);
   current_frame_timing_info_->SetBeginFrameId(frame_id);
+  render_style_intervals_.clear();
+  render_layout_intervals_.clear();
+  render_style_during_layout_intervals_.clear();
+  render_layout_depth_ = 0;
   state_ = State::kRenderingFrame;
-  task_intervals_.push_back(TimingInterval(current_task_start_, now));
-
-  WindowPerformance* performance = DOMWindowPerformance::performance(
-      *local_root_window.GetFrame()->DomWindow());
-  performance->SetRenderStartTimeForPendingEvents(now);
+  task_intervals_.push_back(
+      TimingInterval(current_task_start_, render_start_time));
 
   RequestPresentationTimeForTracing(*local_root_window.GetFrame());
+}
+
+void AnimationFrameTimingMonitor::DidBeginMainFrame() {
+  // If BeginMainFrame completed without reaching paint (e.g., throttled,
+  // printing, or aborted), transition out of kRenderingFrame into kPendingFrame
+  // (or kIdle if no frame timing info is active) so that subsequent synchronous
+  // non-BeginMainFrame paints are ignored.
+  if (state_ == State::kRenderingFrame) {
+    state_ = current_frame_timing_info_ ? State::kPendingFrame : State::kIdle;
+  }
 }
 
 void AnimationFrameTimingMonitor::WillPerformStyleAndLayoutCalculation() {
@@ -223,27 +241,21 @@ AnimationFrameTimingMonitor::RecordRenderingUpdateEndTime(
     script_counts_.clear();
   }
 
-  if (!conditional_marks_.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    current_frame_timing_info_->SetConditionalMarks(
-        std::move(conditional_marks_));
-    conditional_marks_.clear();
-    window_to_conditional_mark_timestamps_.clear();
+  if (!annotation_marks_.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    current_frame_timing_info_->SetAnnotationMarks(
+        std::move(annotation_marks_));
+    annotation_marks_.clear();
+    window_to_annotation_mark_timestamps_.clear();
   }
 
-  if (!conditional_measures_.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    current_frame_timing_info_->SetConditionalMeasures(
-        std::move(conditional_measures_));
-    conditional_measures_.clear();
+  if (!annotation_measures_.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    current_frame_timing_info_->SetAnnotationMeasures(
+        std::move(annotation_measures_));
+    annotation_measures_.clear();
   }
 
-  current_frame_timing_info_->SetStyleIntervals(
-      std::move(render_style_intervals_));
-  current_frame_timing_info_->SetLayoutIntervals(
-      std::move(render_layout_intervals_));
-  current_frame_timing_info_->SetStyleDuringLayoutIntervals(
-      std::move(render_style_during_layout_intervals_));
   current_frame_timing_info_->SetTaskIntervals(std::move(task_intervals_));
 
   AnimationFrameTimingInfo* long_animation_frame = nullptr;
@@ -253,12 +265,23 @@ AnimationFrameTimingMonitor::RecordRenderingUpdateEndTime(
       current_frame_timing_info_->SetFirstUIEventTime(
           first_ui_event_timestamp_, std::move(first_ui_event_origin_));
     }
+    bool cross_origin_isolated =
+        local_root_window.CrossOriginIsolatedCapability();
+    base::TimeDelta style_duration = CoarsenedIntervalsDuration(
+        render_style_intervals_, cross_origin_isolated);
+    base::TimeDelta layout_duration =
+        CoarsenedIntervalsDuration(render_layout_intervals_,
+                                   cross_origin_isolated) -
+        CoarsenedIntervalsDuration(render_style_during_layout_intervals_,
+                                   cross_origin_isolated);
+    current_frame_timing_info_->SetRenderStyleAndLayoutDurations(
+        style_duration, std::max(base::TimeDelta(), layout_duration));
   }
   RecordLongAnimationFrameUKMAndTrace(*current_frame_timing_info_,
                                       local_root_window);
 
   first_ui_event_timestamp_ = base::TimeTicks();
-  first_ui_event_origin_.reset();
+  first_ui_event_origin_ = nullptr;
   current_frame_timing_info_.Clear();
   current_scripts_.clear();
   script_counts_.clear();
@@ -517,17 +540,17 @@ void AnimationFrameTimingMonitor::OnMainThreadTaskCompleted(
     std::swap(script_counts, script_counts_);
   }
 
-  HeapVector<Member<ConditionalMarkInfo>> conditional_marks;
-  if (!conditional_marks_.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    std::swap(conditional_marks, conditional_marks_);
-    window_to_conditional_mark_timestamps_.clear();
+  HeapVector<Member<AnnotationMarkInfo>> annotation_marks;
+  if (!annotation_marks_.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    std::swap(annotation_marks, annotation_marks_);
+    window_to_annotation_mark_timestamps_.clear();
   }
 
-  HeapVector<Member<ConditionalMeasureInfo>> conditional_measures;
-  if (!conditional_measures_.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    std::swap(conditional_measures, conditional_measures_);
+  HeapVector<Member<AnnotationMeasureInfo>> annotation_measures;
+  if (!annotation_measures_.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    std::swap(annotation_measures, annotation_measures_);
   }
 
   task_intervals_.clear();
@@ -553,21 +576,21 @@ void AnimationFrameTimingMonitor::OnMainThreadTaskCompleted(
   timing_info->SetTaskIntervals({TimingInterval(start_time, end_time)});
   timing_info->SetBeginFrameId(current_begin_frame_id_);
 
-  // No render-phase style/layout since there was no rendering;
-  // interval vectors are empty by default.
+  // No render-phase style/layout since there was no rendering; durations are
+  // zero by default.
 
   if (did_pause) {
     timing_info->SetDidPause();
   }
 
-  if (!conditional_marks.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    timing_info->SetConditionalMarks(std::move(conditional_marks));
+  if (!annotation_marks.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    timing_info->SetAnnotationMarks(std::move(annotation_marks));
   }
 
-  if (!conditional_measures.empty()) {
-    CHECK(RuntimeEnabledFeatures::ConditionalTracingLoAFEnabled());
-    timing_info->SetConditionalMeasures(std::move(conditional_measures));
+  if (!annotation_measures.empty()) {
+    CHECK(RuntimeEnabledFeatures::AnnotationTracingLoAFEnabled());
+    timing_info->SetAnnotationMeasures(std::move(annotation_measures));
   }
 
   DOMWindowPerformance::performance(*frame->DomWindow())
@@ -648,10 +671,12 @@ void AnimationFrameTimingMonitor::RecordLongAnimationFrameTrace(
   uint64_t trace_id = info.GetTraceId();
   auto track_id = perfetto::Track::ThreadScoped(this);
   auto flow_id = perfetto::Flow::ProcessScoped(trace_id);
-  if (!info.FirstUIEventTime().is_null()) {
+  if (base::TimeTicks first_ui_event_time = info.UnsafeFirstUIEventTime();
+      !first_ui_event_time.is_null()) {
     TRACE_EVENT_INSTANT("devtools.timeline", "AnimationFrame::FirstUIEvent",
-                        track_id, info.FirstUIEventTime(), flow_id);
+                        track_id, first_ui_event_time, flow_id);
   }
+  const auto& scripts = info.UnsafeScripts();
   TRACE_EVENT_BEGIN(
       "devtools.timeline", "AnimationFrame", track_id, info.FrameStartTime(),
       flow_id, "id", Format("{:016x}", trace_id),
@@ -661,14 +686,14 @@ void AnimationFrameTimingMonitor::RecordLongAnimationFrameTrace(
         data->set_blocking_duration_ms(
             info.UnsafeTotalBlockingDuration().InMilliseconds());
         data->set_duration_ms(info.Duration().InMilliseconds());
-        data->set_num_scripts(info.Scripts().size());
+        data->set_num_scripts(scripts.size());
 
         auto* begin_frame_id = data->set_begin_frame_id();
         begin_frame_id->set_source_id(info.BeginFrameId().source_id);
         begin_frame_id->set_sequence_number(
             info.BeginFrameId().sequence_number);
       });
-  for (ScriptTimingInfo* script : info.Scripts()) {
+  for (ScriptTimingInfo* script : scripts) {
     if (script->StartTime() < script->ExecutionStartTime()) {
       TRACE_EVENT_BEGIN("devtools.timeline", "AnimationFrame::Script::Compile",
                         track_id, script->StartTime());
@@ -745,7 +770,7 @@ void AnimationFrameTimingMonitor::RecordLongAnimationFrameUKMAndTrace(
   base::TimeDelta script_type_duration_script_block;
   uint64_t third_party_script_callback_contributors = 0;
   uint64_t third_party_script_execution_contributors = 0;
-  for (const Member<ScriptTimingInfo>& script : info.Scripts()) {
+  for (const Member<ScriptTimingInfo>& script : info.UnsafeScripts()) {
     total_compilation_duration +=
         (script->ExecutionStartTime() - script->StartTime());
     base::TimeDelta execution_duration =
@@ -805,9 +830,9 @@ void AnimationFrameTimingMonitor::RecordLongAnimationFrameUKMAndTrace(
 void AnimationFrameTimingMonitor::Trace(Visitor* visitor) const {
   visitor->Trace(current_frame_timing_info_);
   visitor->Trace(current_scripts_);
-  visitor->Trace(conditional_marks_);
-  visitor->Trace(conditional_measures_);
-  visitor->Trace(window_to_conditional_mark_timestamps_);
+  visitor->Trace(annotation_marks_);
+  visitor->Trace(annotation_measures_);
+  visitor->Trace(window_to_annotation_mark_timestamps_);
   visitor->Trace(pending_script_context_);
   visitor->Trace(frame_handling_input_);
   visitor->Trace(task_attributed_window_);

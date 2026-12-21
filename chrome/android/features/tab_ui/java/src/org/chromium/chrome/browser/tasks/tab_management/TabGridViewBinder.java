@@ -33,7 +33,6 @@ import org.chromium.base.Callback;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab.state.ShoppingPersistedTabData.PriceDrop;
 import org.chromium.chrome.browser.tab_ui.TabCardThemeUtil;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.TabFavicon;
@@ -288,18 +287,14 @@ public class TabGridViewBinder {
     private static void bindSelectableTabProperties(
             PropertyModel model, ViewLookupCachingFrameLayout view, PropertyKey propertyKey) {
         if (TabProperties.TAB_SELECTION_DELEGATE == propertyKey) {
-            TabListEditorItemSelectionId itemId;
-            if (model.containsKey(TabProperties.TAB_GROUP_SYNC_ID)) {
-                String syncId = model.get(TabProperties.TAB_GROUP_SYNC_ID);
-                itemId = TabListEditorItemSelectionId.createTabGroupSyncId(syncId);
-            } else {
-                int tabId = model.get(TabProperties.TAB_ID);
-                itemId = TabListEditorItemSelectionId.createTabId(tabId);
-            }
-
             ((TabGridView) view)
                     .setSelectionDelegate(model.get(TabProperties.TAB_SELECTION_DELEGATE));
-            ((TabGridView) view).setItem(itemId);
+            ((TabGridView) view).setItem(TabProperties.getSelectionId(model));
+        } else if (TabProperties.TAB_GROUP_HEADER_ID == propertyKey) {
+            if (model.containsKey(TabProperties.TAB_SELECTION_DELEGATE)
+                    && model.get(TabProperties.TAB_SELECTION_DELEGATE) != null) {
+                ((TabGridView) view).setItem(TabProperties.getSelectionId(model));
+            }
         } else if (TabProperties.IS_SELECTED == propertyKey
                 || TabProperties.TAB_ACTION_BUTTON_DATA == propertyKey) {
             updateColorForSelectionToggleButton(
@@ -405,7 +400,8 @@ public class TabGridViewBinder {
 
         // TODO(crbug.com/40882123): Consider unsetting the bitmap early to allow memory reuse if
         // needed.
-        final Size thumbnailSize = TabUtils.deriveThumbnailSize(cardSize, view.getContext());
+        final Size thumbnailSize =
+                TabGridCardUtils.deriveThumbnailSize(cardSize, view.getContext());
         // This callback will be made cancelable inside ThumbnailFetcher so only the latest fetch
         // request will return. When the fetcher is replaced any outbound requests are first
         // canceled inside TabListMediator so it is not necessary to do any sort of validation that
@@ -416,7 +412,8 @@ public class TabGridViewBinder {
 
                     if (result != null) {
                         thumbnail.setThumbnailViewState(ThumbnailViewState.THUMBNAIL_LOADED);
-                        TabUtils.setDrawableAndUpdateImageMatrix(thumbnail, result, thumbnailSize);
+                        TabGridCardUtils.setDrawableAndUpdateImageMatrix(
+                                thumbnail, result, thumbnailSize);
                     } else {
                         thumbnail.setThumbnailViewState(ThumbnailViewState.PLACEHOLDER_LOADED);
                         thumbnail.setImageDrawable(null);
@@ -508,7 +505,7 @@ public class TabGridViewBinder {
                         context, isIncognito, isSelected));
 
         // The check should be invisible if not selected.
-        Drawable drawable = actionButton.getDrawable();
+        Drawable drawable = actionButton.getDrawable().mutate();
         drawable.setAlpha(isSelected ? 255 : 0);
         ImageViewCompat.setImageTintList(
                 actionButton,

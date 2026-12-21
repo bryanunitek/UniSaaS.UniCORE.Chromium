@@ -429,8 +429,7 @@ bool ShouldRestoreLocationBarFocusForTarget(
     case toolbar_ui_api::mojom::FocusRequestTarget::kAppMenu:
     // The chips are in `<location-bar>`, but aren't the omnibox, so wait for
     // the renderer to report DOM focus once a chip has it.
-    case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionRequestChip:
-    case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionIndicatorChip:
+    case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionChips:
       return false;
   }
   NOTREACHED();
@@ -530,11 +529,11 @@ WebUIToolbarWebView::WebUIToolbarWebView(
       std::make_unique<WebUIToolbarInternalWebView>(&contents_profile, this);
   std::unique_ptr<content::WebContents> toolbar_contents;
 
-  if (auto* manager = InitialWebUIManager::From(browser)) {
+  auto* manager = InitialWebUIManager::From(browser);
+  if (manager) {
     toolbar_contents = manager->TakeToolbarContents();
   }
   if (toolbar_contents) {
-    is_preloaded_ = true;
     const bool pre_navigate =
         features::kWebUIReloadButtonPrewarmWebUIPreNavigate.Get();
     if (pre_navigate) {
@@ -564,8 +563,16 @@ WebUIToolbarWebView::WebUIToolbarWebView(
         waap::PrewarmHelper::CreateWebUIContents(contents_profile, url);
     InitialWebUIManager::ConfigureToolbarWebContents(toolbar_contents.get(),
                                                      browser);
+    if (manager) {
+      manager->ObserveToolbarForRefill(toolbar_contents.get());
+    }
   }
   Observe(toolbar_contents.get());
+  // A preloaded WebContents may have completed its one-shot first paint before
+  // this view began observing it; seed the flag so AddedToWidget() does not
+  // install a SurfaceSync deadline or visibility lock that would never clear.
+  has_finished_first_non_empty_paint_ =
+      toolbar_contents->CompletedFirstVisuallyNonEmptyPaint();
   web_view->SetOwnedWebContents(std::move(toolbar_contents));
 
   content::WebContents* web_contents = web_view->GetWebContents();
@@ -653,22 +660,19 @@ void WebUIToolbarWebView::AddedToWidget() {
   }
 
   if (initialization_state_ == InitializationState::kUninitialized) {
-    // If the WebUI is in uninitialized state, it must be from the non-preloaded
-    // path, we move to the pending state and then load the initial URL.
+    // Move to pending and load the initial URL for non-preloaded or
+    // renderer-only preloaded toolbars.
     SetInitializationState(InitializationState::kPending);
     web_view_->LoadInitialURL(GURL(chrome::kChromeUIWebUIToolbarURL));
-    ApplyInitialSurfaceSyncDeadline();
-    // Acquire after attaching to a widget (so unbound prewarmed spares stay
-    // unaffected) and before BrowserView::Show() can deliver pre-commit native
-    // occlusion.
-    MaybeKeepPageVisibleUntilFirstPaint();
-  } else if (is_preloaded_ &&
-             initialization_state_ == InitializationState::kPending) {
-    // For preloaded path, apply sync deadline and keep-visible when added to
-    // the widget, before BrowserView::Show() can deliver native occlusion.
-    ApplyInitialSurfaceSyncDeadline();
-    MaybeKeepPageVisibleUntilFirstPaint();
   }
+
+  // Apply the SurfaceSync deadline and keep-visible lock after attaching to a
+  // widget (so unbound prewarmed spares stay unaffected) and before
+  // BrowserView::Show() can deliver pre-commit native occlusion. Both helpers
+  // skip installation once first visually non-empty paint has completed, since
+  // DidFirstVisuallyNonEmptyPaint() is one-shot and would never clear them.
+  ApplyInitialSurfaceSyncDeadline();
+  MaybeKeepPageVisibleUntilFirstPaint();
 
   // Initialize sub-controls exactly once when the view is first added to a
   // widget. Note that this may or may not be called after `OnPageInitialized()`
@@ -707,7 +711,10 @@ void WebUIToolbarWebView::AddedToWidget() {
         glic_actor_task_icon_control_.Init();
       }
     }
-    if (features::IsWebUIExtensionsContainerEnabled()) {
+    // Do not initialize the extensions container in guest profiles (only
+    // regular and incognito profiles host extensions), matching ToolbarView.
+    if (features::IsWebUIExtensionsContainerEnabled() &&
+        !browser_->GetProfile()->IsGuestSession()) {
       extensions_container_.Init(web_contents());
     }
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -911,10 +918,6 @@ void WebUIToolbarWebView::HandleContextMenu(
         kPinnedActionSidePanelShowShoppingInsights:
     case toolbar_ui_api::mojom::ContextMenuType::
         kPinnedActionSidePanelShowMerchantTrust:
-    case toolbar_ui_api::mojom::ContextMenuType::
-        kPinnedActionSendSharedTabGroupFeedback:
-    case toolbar_ui_api::mojom::ContextMenuType::
-        kPinnedActionSidePanelShowComments:
     case toolbar_ui_api::mojom::ContextMenuType::
         kPinnedActionShowAiOverlayDialog:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionTtcToolbar:
@@ -1127,6 +1130,12 @@ void WebUIToolbarWebView::ShowExtensionContextMenu(
   extensions_container_.ShowContextMenu(source, std::move(id));
 }
 
+void WebUIToolbarWebView::UpdateExtensionHoverCard(
+    const std::optional<std::string>& extension_id,
+    toolbar_ui_api::mojom::ExtensionHoverCardUpdateType update_type) {
+  extensions_container_.UpdateHoverCard(extension_id, update_type);
+}
+
 base::expected<toolbar_ui_api::mojom::AdjustOmniboxTextForCopyResultPtr,
                mojo_base::mojom::ErrorPtr>
 WebUIToolbarWebView::AdjustOmniboxTextForCopy(const std::u16string& text,
@@ -1288,7 +1297,8 @@ void WebUIToolbarWebView::DidStartNavigation(
     return;
   }
   if (!navigation_handle->IsSameDocument() && location_bar_) {
-    location_bar_->SetDomFocusWithin(false);
+    location_bar_->SetDomFocusWithin(
+        toolbar_ui_api::mojom::LocationBarFocusWithin::kNone);
   }
   if (page_init_hold_for_testing_ == PageInitHoldState::kPageInitHeld) {
     page_init_hold_for_testing_ = PageInitHoldState::kAwaitingPageInit;
@@ -1389,7 +1399,8 @@ void WebUIToolbarWebView::PrimaryMainFrameRenderProcessGone(
   // is gone; they are reported again once the WebUI is reloaded.
   draggable_region_.reset();
   if (location_bar_) {
-    location_bar_->SetDomFocusWithin(false);
+    location_bar_->SetDomFocusWithin(
+        toolbar_ui_api::mojom::LocationBarFocusWithin::kNone);
   }
   if (page_init_hold_for_testing_ == PageInitHoldState::kPageInitHeld) {
     page_init_hold_for_testing_ = PageInitHoldState::kAwaitingPageInit;
@@ -1657,7 +1668,8 @@ void WebUIToolbarWebView::SetSurfaceSyncDeadline(
 }
 
 void WebUIToolbarWebView::ApplyInitialSurfaceSyncDeadline() {
-  if (base::FeatureList::IsEnabled(blink::features::kInitialWebUISurfaceSync)) {
+  if (base::FeatureList::IsEnabled(blink::features::kInitialWebUISurfaceSync) &&
+      !has_finished_first_non_empty_paint_) {
     size_t frames_param =
         blink::features::kInitialWebUISurfaceSyncDeadlineInFrames.Get();
     uint32_t frames = frames_param == std::numeric_limits<size_t>::max()
@@ -1884,9 +1896,10 @@ void WebUIToolbarWebView::OnLhsChipsStateChanged(
   }
 }
 
-void WebUIToolbarWebView::OnLocationBarFocusWithinChanged(bool focused) {
+void WebUIToolbarWebView::OnLocationBarFocusWithinChanged(
+    toolbar_ui_api::mojom::LocationBarFocusWithin focus_within) {
   if (location_bar_) {
-    location_bar_->SetDomFocusWithin(focused);
+    location_bar_->SetDomFocusWithin(focus_within);
   }
 }
 
@@ -1919,14 +1932,6 @@ void WebUIToolbarWebView::OnLhsChipPointerExited(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
   if (location_bar_) {
     location_bar_->OnLhsChipPointerExited(identifier);
-  }
-}
-
-void WebUIToolbarWebView::OnLhsChipFocusChanged(
-    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-    bool focused) {
-  if (location_bar_) {
-    location_bar_->OnLhsChipFocusChanged(identifier, focused);
   }
 }
 

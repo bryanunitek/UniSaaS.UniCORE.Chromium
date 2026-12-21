@@ -19,7 +19,6 @@ source_set("page_action") {
     "page_action_view.h",
     "page_action_view_interface.h",
     "page_action_view_params.h",
-    "page_action_view_util.h",
     "webui_page_action_control.h",
     "webui_page_action_view.h",
   ]
@@ -31,7 +30,6 @@ source_set("page_action") {
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/page_action",
     "//chrome/browser/ui/page_action:icon_type",
-    "//chrome/browser/ui/side_panel",
     "//chrome/browser/ui/tabs",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
@@ -59,7 +57,6 @@ source_set("impl") {
     "multi_icon_button.h",
     "page_action_container_view.cc",
     "page_action_view.cc",
-    "page_action_view_util.cc",
     "webui_page_action_control.cc",
     "webui_page_action_view.cc",
   ]
@@ -181,7 +178,6 @@ source_set("test_support") {
   ]
 
   deps = [
-    "//chrome/test:test_support",
     "//components/tabs:test_support",
     "//testing/gmock",
     "//ui/actions:actions_headers",
@@ -201,16 +197,20 @@ source_set("unit_tests") {
   deps = [
     ":page_action",
     ":test_support",
+    "//base/test:test_support",
     "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window/test:test_support",
     "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/interaction",
     "//chrome/browser/ui/page_action:unit_tests",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
     "//chrome/browser/ui/views/location_bar",
     "//chrome/browser/ui/views/toolbar",
     "//chrome/browser/ui/views/toolbar:test_support",
     "//chrome/common:chrome_features",
-    "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:testing_profile",
+    "//chrome/test/views",
     "//components/tabs:test_support",
     "//content/test:test_support",
     "//ui/color",
@@ -218,6 +218,8 @@ source_set("unit_tests") {
     "//ui/gfx",
     "//ui/gfx:test_support",
     "//ui/views",
+    "//ui/views:test_support",
+    "//ui/views/interaction:test_support",
   ]
 
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and
@@ -230,10 +232,7 @@ source_set("interactive_ui_tests") {
 
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
-  sources = [
-    "collaboration_messaging_page_action_icon_view_interactive_uitest.cc",
-    "page_action_interactive_uitest.cc",
-  ]
+  sources = [ "page_action_interactive_uitest.cc" ]
 
   deps = [
     ":interactive_test_support",
@@ -243,10 +242,14 @@ source_set("interactive_ui_tests") {
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/views/toolbar",
-    "//chrome/test:test_support",
+    "//chrome/test/base:in_process_browser_test",
+    "//chrome/test/base:interactive_test_utils",
+    "//chrome/test/base:ui_test_utils",
+    "//chrome/test/interaction",
     "//content/public/browser",
     "//content/test:test_support",
     "//ui/base:test_support",
+    "//ui/native_theme:test_support",
     "//ui/views:test_support",
   ]
 }
@@ -260,9 +263,13 @@ source_set("browser_tests") {
   deps = [
     ":page_action",
     ":page_action_test_support",
+    "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui/views/frame:browser_view_header",
-    "//chrome/test:test_support",
+    "//chrome/browser/ui/views/frame:toolbar_button_provider",
+    "//chrome/browser/ui/views/location_bar",
+    "//chrome/test/base:in_process_browser_test",
     "//content/test:test_support",
     "//testing/gtest",
+    "//ui/views:test_support",
   ]
 }

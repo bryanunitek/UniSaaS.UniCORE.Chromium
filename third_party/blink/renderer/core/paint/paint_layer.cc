@@ -2125,10 +2125,20 @@ gfx::RectF PaintLayer::BackdropFilterReferenceBox() const {
 }
 
 SkPath PaintLayer::BackdropFilterBounds() const {
-  return ContouredBorderGeometry::PixelSnappedContouredBorder(
-             GetLayoutObject().Style(),
-             PhysicalRect::EnclosingRect(BackdropFilterReferenceBox()))
-      .GetPath()
+  const ComputedStyle& style = GetLayoutObject().Style();
+  if (!RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled() ||
+      !style.HasBorderShape()) {
+    return ContouredBorderGeometry::PixelSnappedContouredBorder(
+               style, PhysicalRect::EnclosingRect(BackdropFilterReferenceBox()))
+        .GetPath()
+        .GetSkPath();
+  }
+  const auto* layout_inline = DynamicTo<LayoutInline>(GetLayoutObject());
+  const PhysicalRect reference_rect =
+      layout_inline ? layout_inline->PhysicalLinesBoundingBox()
+                    : GetLayoutBox()->PhysicalBorderBoxRect();
+  return ComputeBorderShapeOuterPath(style, reference_rect,
+                                     &GetLayoutObject())
       .GetSkPath();
 }
 
@@ -2690,9 +2700,19 @@ gfx::RectF PaintLayer::MapRectForFilter(const gfx::RectF& rect) const {
   if (!HasFilterThatMovesPixels())
     return rect;
   // Reference filters are mapped through the filters built for this layer.
+  // Avoid FilterOperationsIncludingReflection() so we don't paint the
+  // -webkit-box-reflect mask image during geometry mapping; BoxReflection's
+  // MapRect() only uses direction and offset.
   const PaintLayerResourceInfo* resource_info = ResourceInfo();
-  return FilterOperationsIncludingReflection().MapRect(
+  const ComputedStyle& style = GetLayoutObject().Style();
+  gfx::RectF mapped_rect = style.Filter().MapRect(
       rect, resource_info ? &resource_info->ReferenceFilters() : nullptr);
+  if (GetLayoutObject().HasReflection() && GetLayoutObject().IsBox()) {
+    mapped_rect =
+        BoxReflectionForPaintLayer(*this, style, /*include_mask=*/false)
+            .MapRect(mapped_rect);
+  }
+  return mapped_rect;
 }
 
 PhysicalRect PaintLayer::MapRectForFilter(const PhysicalRect& rect) const {
@@ -2948,12 +2968,12 @@ void ShowLayerTree(const blink::PaintLayer* layer) {
   if (blink::LocalFrame* frame = layer->GetLayoutObject().GetFrame()) {
     blink::String output =
         ExternalRepresentation(frame,
-                               blink::kLayoutAsTextShowLayerNesting |
-                                   blink::kLayoutAsTextShowAddresses |
-                                   blink::kLayoutAsTextShowIDAndClass |
-                                   blink::kLayoutAsTextDontUpdateLayout |
-                                   blink::kLayoutAsTextShowLayoutState |
-                                   blink::kLayoutAsTextShowPaintProperties,
+                               {blink::LayoutAsText::kShowLayerNesting,
+                                blink::LayoutAsText::kShowAddresses,
+                                blink::LayoutAsText::kShowIDAndClass,
+                                blink::LayoutAsText::kDontUpdateLayout,
+                                blink::LayoutAsText::kShowLayoutState,
+                                blink::LayoutAsText::kShowPaintProperties},
                                layer);
     LOG(INFO) << output.Utf8();
   }

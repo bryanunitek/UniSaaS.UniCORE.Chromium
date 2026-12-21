@@ -10,11 +10,9 @@
 #include <string_view>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/android/token_android.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback_forward.h"
-#include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
@@ -33,6 +31,7 @@
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_interface.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace tabs {
 
@@ -76,17 +75,17 @@ class TabStateStorageService : public KeyedService,
 
    private:
     friend class TabStateStorageService;
-    explicit ScopedBatch(base::ScopedClosureRunner runner,
-                         TabStateStorageUpdaterBuilder* builder);
+    explicit ScopedBatch(base::WeakPtr<TabStateStorageService> service);
 
-    base::ScopedClosureRunner runner_;
-    raw_ptr<TabStateStorageUpdaterBuilder> builder_;
+    base::WeakPtr<TabStateStorageService> service_;
   };
 
-  TabStateStorageService(const base::FilePath& profile_path,
-                         bool support_off_the_record_data,
-                         std::unique_ptr<TabStoragePackager> packager,
-                         RestoreEntityTrackerFactory builder_factory);
+  TabStateStorageService(
+      const base::FilePath& profile_path,
+      bool support_off_the_record_data,
+      std::unique_ptr<TabStoragePackager> packager,
+      RestoreEntityTrackerFactory builder_factory,
+      std::optional<int> expected_client_version = std::nullopt);
   ~TabStateStorageService() override;
 
   // KeyedService:
@@ -184,7 +183,7 @@ class TabStateStorageService : public KeyedService,
 
   // Returns a Java object of the type TabStateStorageService. This is
   // implemented in tab_state_storage_service_android.cc
-  static base::android::ScopedJavaLocalRef<jobject> GetJavaObject(
+  static jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(
       TabStateStorageService* tab_state_storage_service);
 
  private:

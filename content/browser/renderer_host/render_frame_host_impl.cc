@@ -217,7 +217,6 @@
 #include "content/public/browser/global_dom_node_id.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/media_device_id.h"
-#include "content/public/browser/network_service_util.h"
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -319,6 +318,7 @@
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
 #include "third_party/blink/public/mojom/frame/media_player_action.mojom.h"
+#include "third_party/blink/public/mojom/frame/triggering_event_info.mojom-shared.h"
 #include "third_party/blink/public/mojom/loader/local_resource_loader_config.mojom.h"
 #include "third_party/blink/public/mojom/loader/resource_load_info.mojom.h"
 #include "third_party/blink/public/mojom/loader/transferrable_url_loader.mojom.h"
@@ -344,6 +344,7 @@
 #include "ui/base/ime/mojom/text_input_state.mojom.h"
 #include "ui/base/ime/text_input_client.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
+#include "ui/base/scoped_time.h"
 #include "ui/display/screen.h"
 #include "ui/events/event_constants.h"
 #include "ui/gfx/geometry/point_conversions.h"
@@ -489,58 +490,6 @@ bool IsOpaqueOriginPotentiallyTrustworthyLegacy(const url::Origin& origin) {
 // speculative or pending commit RenderFrameHost.
 BASE_FEATURE(kDisallowActivationForSpeculativeAndPendingCommitRFH,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Ensures that `rfh`'s outermost primary `FrameTree` is no longer treated as an
-// unmodified blank tab. Call this from handlers of IPCs that an honest renderer
-// should not send without first modifying the initial empty document (and
-// therefore sending `DidAccessInitialMainDocument()`).
-//
-// This prevents Omnibox spoofs when:
-//
-// * A newly opened window/tab shows an initial empty document (in the same
-//   process / with the same origin as the opener).
-// * The Omnibox shows a renderer-initiated pending URL (possibly cross-origin
-//   from the opener).
-// * A compromised renderer suppresses `DidAccessInitialMainDocument()` and
-//   tries to display content (e.g., via a popup widget or external popup menu)
-//   under that pending URL.
-//
-// Note: This marks the initial document as accessed (clearing the pending
-// Omnibox URL) without rejecting the IPC or terminating the renderer, because
-// there are known non-malicious cases where `DidAccessInitialMainDocument()` is
-// not sent before content is modified or painted (see
-// https://crbug.com/594465366).
-//
-// See also https://crbug.com/40055319 and https://crbug.com/590266577.
-void EnsureNotUnmodifiedBlankTab(RenderFrameHostImpl* rfh) {
-  // Walk up to the outermost main frame or embedder (escaping subframes, fenced
-  // frames, MPArch guests, and inner `WebContents`) because only the outermost
-  // tab can own an Omnibox whose pending URL might be spoofed. Checking the
-  // outermost `FrameTree` both covers IPCs sent from an uncommitted subframe
-  // inside an unmodified blank tab and avoids affecting an embedded `FrameTree`
-  // of a committed tab.
-  FrameTree* outermost_frame_tree =
-      rfh->GetOutermostMainFrameOrEmbedder()->frame_tree();
-
-  // Only a primary `FrameTree` owns an Omnibox. Ignore non-primary outermost
-  // `FrameTree`s (e.g., an unattached guest page, or a prerendered page if a
-  // caller did not already reject via an `!IsActive()` check).
-  if (!outermost_frame_tree->is_primary()) {
-    return;
-  }
-
-  // Ignore normal committed pages, as well as initial empty documents where an
-  // honest renderer already sent `DidAccessInitialMainDocument()` (in both
-  // cases the Omnibox no longer shows a renderer-initiated pending URL above
-  // an unmodified blank tab).
-  if (!outermost_frame_tree->controller().IsUnmodifiedBlankTab()) {
-    return;
-  }
-
-  // Mark the initial document as accessed so any pending Omnibox URL is
-  // cleared.
-  outermost_frame_tree->DidAccessInitialMainDocument();
-}
 
 // Maximum amount of time to wait for beforeunload/unload handlers to be
 // processed by the renderer process.
@@ -1056,89 +1005,6 @@ CreateJavaScriptExecuteRequestForTestsCallback(
         }
       },
       std::move(callback));
-}
-
-bool ValidateUnfencedTopNavigation(
-    RenderFrameHostImpl* render_frame_host,
-    GURL& url,
-    int initiator_process_id,
-    const scoped_refptr<network::ResourceRequestBody>& post_body,
-    bool user_gesture) {
-  // Validate and modify `url` as needed.
-  render_frame_host->GetSiteInstance()->GetProcess()->FilterURL(
-      /*empty_allowed=*/false, &url);
-
-  if (!render_frame_host->IsNestedWithinFencedFrame() ||
-      render_frame_host->IsSandboxed(
-          network::mojom::WebSandboxFlags::kTopNavigationByUserActivation)) {
-    // If either of these conditions are true, then assume a compromised
-    // renderer.
-    bad_message::ReceivedBadMessage(
-        initiator_process_id,
-        bad_message::RFHI_UNFENCED_TOP_IPC_OUTSIDE_FENCED_FRAME);
-    return false;
-  }
-
-  // Perform checks that normally would be performed in
-  // `blink::CanNavigate` but that we skipped because the target
-  // frame wasn't available in the renderer.
-  // TODO(crbug.com/40053214): Change these checks to send a BadMessage
-  // when the renderer-side refactor is complete.
-
-  // Javascript URLs are not allowed, because they can be used to
-  // communicate from the fenced frame to the embedder.
-  // TODO(crbug.com/40221940): It does not seem possible to reach this code
-  // with an uncompromised renderer, because javascript URLs don't reach
-  // the same IPC; instead they run inside the fenced frame as _self.
-  // It also seems that Javascript URLs would be caught earlier in this
-  // particular code path by VerifyOpenURLParams().
-  // In this code's final IPC resting place after the factor, make sure
-  // to check whether this code is redundant.
-  if (url.SchemeIs(url::kJavaScriptScheme)) {
-    render_frame_host->AddMessageToConsole(
-        blink::mojom::ConsoleMessageLevel::kError,
-        "The frame attempting navigation must be in the same fenced "
-        "frame tree as the target if navigating to a javascript: url");
-    return false;
-  }
-
-  // Blob URLs are not allowed, because you should not be able to exfiltrate
-  // arbitrary amounts of information from a fenced frame.
-  if (url.SchemeIs(url::kBlobScheme)) {
-    render_frame_host->AddMessageToConsole(
-        blink::mojom::ConsoleMessageLevel::kError,
-        "_unfencedTop may not be used with a blob: url");
-    return false;
-  }
-
-  // POST requests are not allowed, because they are asynchronous and more
-  // difficult to account for in privacy budgets.
-  if (post_body) {
-    render_frame_host->AddMessageToConsole(
-        blink::mojom::ConsoleMessageLevel::kError,
-        "_unfencedTop may not be used to send POST requests");
-    return false;
-  }
-
-  // User activation is required, because fenced frames use the sandbox
-  // flag `allow-top-navigation-by-user-activation`.
-  // It would be better to instead check
-  // `render_frame_host->HasTransientUserActivation()`,
-  // but it has already been consumed at this point.
-  // TODO(crbug.com/40091540): use the browser's source of truth for user
-  // activation here (and elsewhere in this file) rather than trust the
-  // renderer.
-  if (!user_gesture) {
-    render_frame_host->AddMessageToConsole(
-        blink::mojom::ConsoleMessageLevel::kError,
-        "The frame attempting navigation of the top-level window is "
-        "sandboxed with the 'allow-top-navigation-by-user-activation' "
-        "flag, but has no user activation (aka gesture). See "
-        "https://www.chromestatus.com/feature/5629582019395584.");
-    return false;
-  }
-
-  return true;
 }
 
 bool IsOpenerSameOriginFrame(const RenderFrameHostImpl* opener) {
@@ -2090,7 +1956,7 @@ bool DoesParentAllowUnboundedElementEscape(RenderFrameHostImpl* child) {
 // Intersecting with ancestor clip rects would partially fix this; ancestor
 // content painted over the iframe can't be accounted for this way. The
 // renderer has the same issue in
-// LayoutObject::AbsoluteBoundingBoxRectForUnboundedElement().
+// blink::ComputeUnboundedElementBounds().
 gfx::Rect GetFrameBoundsInScreen(RenderFrameHostImpl* rfh,
                                  RenderWidgetHostViewBase* root_view) {
   auto* view = static_cast<RenderWidgetHostViewBase*>(
@@ -2150,25 +2016,7 @@ class RenderFrameHostImpl::SubresourceLoaderFactoriesConfig {
         frame.document_associated_data_->NetworkRestrictionsId();
 
     result.cookie_setting_overrides_ =
-        frame.document_associated_data_->cookie_setting_overrides();
-
-    // Determine if the frame's sandboxing policy contains the
-    // `allow-same-site-none-cookies` value and a CookieSettingOverride should
-    // be applied so SameSite=None cookies are included in requests from this
-    // context. See
-    // https://github.com/explainers-by-googlers/csp-sandbox-allow-same-site-none-cookies
-    if (frame.HasPolicyContainerHost() &&
-        IsOriginSandboxedWithAllowSameSiteNoneCookiesValue(
-            frame.active_sandbox_flags()) &&
-        frame.AncestorsAllowSameSiteNoneCookiesOverride(result.origin())) {
-      result.cookie_setting_overrides_.Put(
-          net::CookieSettingOverride::kAllowSameSiteNoneCookiesInSandbox);
-    }
-
-    if (frame.GetSiteInstance()->IsPrivileged()) {
-      result.cookie_setting_overrides_.Put(
-          net::CookieSettingOverride::kForceAllowCookies);
-    }
+        CookieSettingOverridesForLastCommittedNavigation(frame);
 
     result.renderer_accessible_http_cache_write_enabled_ =
         frame.document_associated_data_
@@ -2237,25 +2085,11 @@ class RenderFrameHostImpl::SubresourceLoaderFactoriesConfig {
             permissions_policy,
             network::mojom::TrustTokenOperationType::kIssuance, is_pdf);
 
-    // Determine if the frame's sandboxing policy contains the
-    // `allow-same-site-none-cookies` value and a CookieSettingOverride should
-    // be applied so SameSite=None cookies are included in requests from this
-    // context. See
-    // https://github.com/explainers-by-googlers/csp-sandbox-allow-same-site-none-cookies
-    if (!navigation_request.IsSameDocument() &&
-        IsOriginSandboxedWithAllowSameSiteNoneCookiesValue(
-            navigation_request.SandboxFlagsToCommit()) &&
-        frame->AncestorsAllowSameSiteNoneCookiesOverride(result.origin())) {
-      result.cookie_setting_overrides_.Put(
-          net::CookieSettingOverride::kAllowSameSiteNoneCookiesInSandbox);
-    }
-
-    if (navigation_request.GetRenderFrameHost()
-            ->GetSiteInstance()
-            ->IsPrivileged()) {
-      result.cookie_setting_overrides_.Put(
-          net::CookieSettingOverride::kForceAllowCookies);
-    }
+    result.cookie_setting_overrides_ = ComputeCookieSettingOverrides(
+        *frame, net::CookieSettingOverrides(), result.origin_,
+        navigation_request.IsSameDocument()
+            ? network::mojom::WebSandboxFlags::kNone
+            : navigation_request.SandboxFlagsToCommit());
 
     result.renderer_accessible_http_cache_write_enabled_ =
         !!navigation_request
@@ -2291,6 +2125,16 @@ class RenderFrameHostImpl::SubresourceLoaderFactoriesConfig {
         frame.FindLatestNavigationRequestThatIsStillCommitting();
     return navigation_request ? ForPendingNavigation(*navigation_request)
                               : ForLastCommittedNavigation(frame);
+  }
+
+  static net::CookieSettingOverrides
+  CookieSettingOverridesForLastCommittedNavigation(RenderFrameHostImpl& frame) {
+    return ComputeCookieSettingOverrides(
+        frame, frame.document_associated_data_->cookie_setting_overrides(),
+        frame.GetLastCommittedOrigin(),
+        frame.HasPolicyContainerHost()
+            ? frame.active_sandbox_flags()
+            : network::mojom::WebSandboxFlags::kNone);
   }
 
   ~SubresourceLoaderFactoriesConfig() = default;
@@ -2359,6 +2203,29 @@ class RenderFrameHostImpl::SubresourceLoaderFactoriesConfig {
   }
 
  private:
+  static net::CookieSettingOverrides ComputeCookieSettingOverrides(
+      RenderFrameHostImpl& frame,
+      net::CookieSettingOverrides overrides,
+      const url::Origin& origin,
+      network::mojom::WebSandboxFlags sandbox_flags) {
+    // Determine if the frame's sandboxing policy contains the
+    // `allow-same-site-none-cookies` value and a CookieSettingOverride should
+    // be applied so SameSite=None cookies are included in requests from this
+    // context. See
+    // https://github.com/explainers-by-googlers/csp-sandbox-allow-same-site-none-cookies
+    if (IsOriginSandboxedWithAllowSameSiteNoneCookiesValue(sandbox_flags) &&
+        frame.AncestorsAllowSameSiteNoneCookiesOverride(origin)) {
+      overrides.Put(
+          net::CookieSettingOverride::kAllowSameSiteNoneCookiesInSandbox);
+    }
+
+    if (frame.GetSiteInstance()->IsPrivileged()) {
+      overrides.Put(net::CookieSettingOverride::kForceAllowCookies);
+    }
+
+    return overrides;
+  }
+
   // Private constructor - please go through the static For... methods.
   SubresourceLoaderFactoriesConfig() = default;
 
@@ -2567,6 +2434,30 @@ RenderFrameHostImpl* RenderFrameHostImpl::FromOverlayRoutingToken(
 }
 
 // static
+bool RenderFrameHostImpl::IsDevToolsFrameTokenAllocated(
+    const base::UnguessableToken& devtools_frame_token) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  // All RenderFrameHostImpls are in this map, also the speculative ones, the
+  // ones in the back/forward cache or in a prerendered page, and the ones
+  // that wait for deletion.
+  for (const auto& [id, frame] : g_routing_id_frame_map.Get()) {
+    if (frame->devtools_frame_token() == devtools_frame_token) {
+      return true;
+    }
+  }
+  for (auto it = RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
+       it.Advance()) {
+    RenderProcessHost* host = it.GetCurrentValue();
+    if (!host->IsMock() &&
+        To<RenderProcessHostImpl>(host)->HasStoredDevToolsFrameToken(
+            devtools_frame_token)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// static
 void RenderFrameHostImpl::ClearAllPrefetchedSignedExchangeCache() {
   CHECK_CURRENTLY_ON(BrowserThread::UI);
   RoutingIDFrameMap* frames = g_routing_id_frame_map.Pointer();
@@ -2643,8 +2534,7 @@ RenderFrameHostImpl::RenderFrameHostImpl(
     LifecycleStateImpl lifecycle_state,
     scoped_refptr<BrowsingContextState> browsing_context_state,
     blink::FrameOwnerElementType frame_owner_element_type,
-    RenderFrameHostImpl* parent,
-    FencedFrameStatus fenced_frame_status)
+    RenderFrameHostImpl* parent)
     : render_view_host_(std::move(render_view_host)),
       delegate_(delegate),
       site_instance_(static_cast<SiteInstanceImpl*>(site_instance)),
@@ -2680,7 +2570,6 @@ RenderFrameHostImpl::RenderFrameHostImpl(
       current_initiator_state_token_(initiator_state_token),
       code_cache_host_receivers_(
           GetProcess()->GetStoragePartition()->GetGeneratedCodeCacheContext()),
-      fenced_frame_status_(fenced_frame_status),
       devtools_frame_token_(devtools_frame_token),
       tracing_track_(GetLocalFrameTracingTrack(
           frame_token_,
@@ -3679,14 +3568,16 @@ WebExposedIsolationLevel RenderFrameHostImpl::GetWebExposedIsolationLevel() {
     }
   }
 
-  // On Android WebView where SiteInstance switching is not possible, DIP
-  // information is stored in the PolicyContainer. Check this instead.
+  // When global SiteInstance switching is not enabled (such as on Android
+  // WebView), DIP information is stored in the PolicyContainer. Check this
+  // instead. Note this only checks global site isolation for now, see the TODO
+  // in SiteInfo::RequiresDedicatedProcessInternal().
   const auto& override_key =
       policy_container_host()->policies().cross_origin_isolation_key_override;
   if (override_key && override_key->cross_origin_isolation_mode ==
                           blink::mojom::CrossOriginIsolationMode::kConcrete) {
     CHECK(!SiteIsolationPolicy::UseDedicatedProcessesForAllSites() &&
-          !SiteIsolationPolicy::AreDynamicIsolatedOriginsEnabled() &&
+          !SiteIsolationPolicy::IsPartialSiteIsolationEnabledGlobally() &&
           !ShouldUseDefaultSiteInstanceGroup());
     if (level == WebExposedIsolationLevel::kNotIsolated) {
       level = WebExposedIsolationLevel::kIsolated;
@@ -3984,7 +3875,7 @@ bool RenderFrameHostImpl::IsSandboxed(network::mojom::WebSandboxFlags flags) {
   return static_cast<int>(active_sandbox_flags()) & static_cast<int>(flags);
 }
 
-blink::web_pref::WebPreferences
+const blink::web_pref::WebPreferences&
 RenderFrameHostImpl::GetOrCreateWebPreferences() {
   return delegate()->GetOrCreateWebPreferences();
 }
@@ -5181,11 +5072,34 @@ bool RenderFrameHostImpl::CreateRenderFrame(
     auto* previous_rfh = lifecycle_state_ == LifecycleStateImpl::kSpeculative
                              ? frame_tree_node_->current_frame_host()
                              : nullptr;
-    if (previous_rfh) {
-      // When migrating a frame to a new/different render process, use the frame
-      // size we already have from the existing RenderFrameHost.
-      if (params->widget_params->visual_properties.new_size_device_px
-              .IsZero()) {
+    if (previous_rfh &&
+        params->widget_params->visual_properties.new_size_device_px.IsZero()) {
+      const bool is_embedded_frame =
+          rwh->GetView()->IsRenderWidgetHostViewChildFrame() ||
+          GetParentOrOuterDocumentOrEmbedder();
+      if (is_embedded_frame &&
+          base::FeatureList::IsEnabled(
+              features::kSeedChildFrameSizeFromEmbedderOnly)) {
+        // Prefer the parent-reported size from CrossProcessFrameConnector so an
+        // outgoing OOPIF or inner frame tree cannot inject a forged
+        // FrameSizeChanged size into the incoming renderer. Fall back to
+        // `previous_rfh->GetFrameSize()` only when `previous_rfh` lived in the
+        // parent's SiteInstanceGroup.
+        if (RenderFrameProxyHost* proxy =
+                frame_tree_node_->render_manager()
+                    ->GetProxyToParentOrOuterDelegate()) {
+          if (CrossProcessFrameConnector* connector =
+                  proxy->cross_process_frame_connector();
+              connector && connector->HasSize()) {
+            params->widget_params->visual_properties.new_size_device_px =
+                connector->GetLocalFrameSizeInPixels();
+          }
+        } else if (parent_ && previous_rfh->GetSiteInstance()->group() ==
+                                  parent_->GetSiteInstance()->group()) {
+          params->widget_params->visual_properties.new_size_device_px =
+              previous_rfh->GetFrameSize().value_or(gfx::Size());
+        }
+      } else {
         params->widget_params->visual_properties.new_size_device_px =
             previous_rfh->GetFrameSize().value_or(gfx::Size());
       }
@@ -5525,6 +5439,8 @@ void RenderFrameHostImpl::OnMediaStreamAdded(MediaStreamType type) {
   // Only notify on the first media stream, as the delegate only care about the
   // existence of at least 1 stream, but not the exact count.
   if (media_stream_count == 1) {
+    // Playing or capturing media is not possible from an unmodified blank tab.
+    EnsureNotUnmodifiedBlankTab();
     switch (type) {
       case MediaStreamType::kCapturingMediaStream:
         GetProcess()->OnMediaStreamAdded();
@@ -6979,7 +6895,7 @@ void RenderFrameHostImpl::DidCommitProvisionalLoad(
   DidCommitNavigation(nullptr, std::move(params), std::move(interface_params));
 }
 
-void RenderFrameHostImpl::DidCommitPageActivation(
+bool RenderFrameHostImpl::DidCommitPageActivation(
     NavigationRequest* committing_navigation_request,
     mojom::DidCommitProvisionalLoadParamsPtr params) {
   TRACE_EVENT("navigation", "RenderFrameHostImpl::DidCommitPageActivation",
@@ -7009,7 +6925,7 @@ void RenderFrameHostImpl::DidCommitPageActivation(
   std::string prerender_histogram_suffix;
   if (is_prerender_page_activation) {
     prerender_main_frame_replication_state =
-        owned_request->prerender_main_frame_replication_state();
+        owned_request->activation_main_frame_replication_state();
     prerender_trigger_type = owned_request->GetPrerenderTriggerType();
     prerender_histogram_suffix = owned_request->GetPrerenderHistogramSuffix();
   }
@@ -7043,14 +6959,19 @@ void RenderFrameHostImpl::DidCommitPageActivation(
 #endif
 
   base::WeakPtr<RenderFrameHostImpl> weak_ptr = GetWeakPtr();
-  DidCommitNavigationInternal(
+  bool committed = DidCommitNavigationInternal(
       std::move(owned_request), std::move(params),
       /*same_document_params=*/nullptr,
       /*did_commit_ipc_received_time=*/base::TimeTicks());
   if (!weak_ptr) {
     // This RFH may be deleted after DidCommitNavigationInternal due to a nested
     // message loop. All callers should handle this.
-    return;
+    return false;
+  }
+
+  if (!committed) {
+    // The commit was rejected. The caller discards the page.
+    return false;
   }
 
   // NOTE: Navigation metrics assume that not much work is done between
@@ -7111,6 +7032,7 @@ void RenderFrameHostImpl::DidCommitPageActivation(
   } else if (auto* view = GetView()) {
     view->ActivatedOrEvictedFromBackForwardCache();
   }
+  return true;
 }
 
 void RenderFrameHostImpl::StartLoadingForAsyncNavigationApiCommit() {
@@ -7221,6 +7143,11 @@ void RenderFrameHostImpl::DidOpenDocumentInputStream(const GURL& url) {
   // renderer in pending deletion state.
   if (owner_) {
     owner_->DidOpenDocumentInputStream();
+    if (IsActive()) {
+      // Opening a document input stream (`document.open()`) is not possible
+      // from an unmodified blank tab.
+      EnsureNotUnmodifiedBlankTab();
+    }
   }
 }
 
@@ -7945,15 +7872,18 @@ void RenderFrameHostImpl::RunJavaScriptDialog(
     return;
   }
 
+  // Showing a JavaScript dialog is not possible from an unmodified blank tab.
+  EnsureNotUnmodifiedBlankTab();
+
   // While a JS message dialog is showing, tabs in the same process shouldn't
   // process input events.
-  GetProcess()->SetBlocked(true);
+  base::ScopedClosureRunner process_block = GetProcess()->CreateBlockedHandle();
 
   delegate_->RunJavaScriptDialog(
       this, message, default_prompt, dialog_type,
       disable_third_party_subframe_suppresion,
       base::BindOnce(&RenderFrameHostImpl::JavaScriptDialogClosed,
-                     weak_ptr_factory_.GetWeakPtr(),
+                     weak_ptr_factory_.GetWeakPtr(), std::move(process_block),
                      std::move(ipc_response_callback)));
 }
 
@@ -7962,6 +7892,10 @@ void RenderFrameHostImpl::RunBeforeUnloadConfirm(
     RunBeforeUnloadConfirmCallback ipc_response_callback) {
   TRACE_EVENT1("navigation", "RenderFrameHostImpl::OnRunBeforeUnloadConfirm",
                "render_frame_host", this);
+
+  // Showing a `beforeunload` dialog is not possible from an unmodified blank
+  // tab.
+  EnsureNotUnmodifiedBlankTab();
 
   // Don't show the dialog if it's triggered on a non-active RenderFrameHost
   // or is contained in a Fenced Frame.
@@ -8023,7 +7957,7 @@ void RenderFrameHostImpl::RunBeforeUnloadConfirm(
 
   // While a JS beforeunload dialog is showing, tabs in the same process
   // shouldn't process input events.
-  GetProcess()->SetBlocked(true);
+  base::ScopedClosureRunner process_block = GetProcess()->CreateBlockedHandle();
 
   // The beforeunload dialog for this frame may have been triggered by a
   // browser-side request to this frame or a frame up in the frame hierarchy.
@@ -8058,9 +7992,10 @@ void RenderFrameHostImpl::RunBeforeUnloadConfirm(
       },
       weak_ptr_factory_.GetWeakPtr(), form_edit_scope, user_edit_scope,
       std::move(ipc_response_callback));
-  auto dialog_closed_callback = base::BindOnce(
-      &RenderFrameHostImpl::JavaScriptDialogClosed,
-      weak_ptr_factory_.GetWeakPtr(), std::move(ipc_callback_wrapper));
+  auto dialog_closed_callback =
+      base::BindOnce(&RenderFrameHostImpl::JavaScriptDialogClosed,
+                     weak_ptr_factory_.GetWeakPtr(), std::move(process_block),
+                     std::move(ipc_callback_wrapper));
 
   delegate_->RunBeforeUnloadConfirm(this, is_reload,
                                     std::move(dialog_closed_callback));
@@ -9004,7 +8939,7 @@ void RenderFrameHostImpl::UpdateSubresourceLoaderFactories() {
   mojo::PendingRemote<network::mojom::URLLoaderFactory> default_factory_remote;
   bool bypass_redirect_checks = false;
   if (recreate_default_url_loader_factory_after_network_service_crash_) {
-    CHECK(!IsOutOfProcessNetworkService() ||
+    CHECK(!url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect() ||
           network_service_disconnect_handler_holder_.is_bound());
     bypass_redirect_checks = CreateNetworkServiceDefaultFactoryAndObserve(
         CreateURLLoaderFactoryParamsForMainWorld(
@@ -9073,6 +9008,36 @@ void RenderFrameHostImpl::NotifyUserActivation(
 
 void RenderFrameHostImpl::DidAccessInitialMainDocument() {
   frame_tree_->DidAccessInitialMainDocument();
+}
+
+void RenderFrameHostImpl::EnsureNotUnmodifiedBlankTab() {
+  // Walk up to the outermost main frame or embedder (escaping subframes, fenced
+  // frames, MPArch guests, and inner `WebContents`) because only the outermost
+  // tab can own an Omnibox whose pending URL might be spoofed. Checking the
+  // outermost `FrameTree` both covers requests from an uncommitted subframe
+  // inside an unmodified blank tab and avoids affecting an embedded `FrameTree`
+  // of a committed tab.
+  FrameTree* outermost_frame_tree =
+      GetOutermostMainFrameOrEmbedder()->frame_tree();
+
+  // Only a primary `FrameTree` owns an Omnibox. Ignore non-primary outermost
+  // `FrameTree`s (e.g., an unattached guest page, or a prerendered page if a
+  // caller did not already reject via an `!IsActive()` check).
+  if (!outermost_frame_tree->is_primary()) {
+    return;
+  }
+
+  // Ignore normal committed pages, as well as initial empty documents where an
+  // honest renderer already sent `DidAccessInitialMainDocument()` (in both
+  // cases the Omnibox no longer shows a renderer-initiated pending URL above
+  // an unmodified blank tab).
+  if (!outermost_frame_tree->controller().IsUnmodifiedBlankTab()) {
+    return;
+  }
+
+  // Mark the initial document as accessed so any pending Omnibox URL is
+  // cleared.
+  outermost_frame_tree->DidAccessInitialMainDocument();
 }
 
 void RenderFrameHostImpl::DidChangeThemeColor(
@@ -10370,9 +10335,16 @@ void RenderFrameHostImpl::FocusedElementChanged(
 void RenderFrameHostImpl::TextSelectionChanged(const std::u16string& text,
                                                uint32_t offset,
                                                const gfx::Range& range,
-                                               bool has_selection) {
+                                               bool has_selection,
+                                               bool set_by_script) {
+  // `has_selection_` is updated even when inactive because the renderer
+  // doesn't resend the selection on activation. Selections in prerendered or
+  // bfcached pages aren't visible to the user though, so don't forward them.
   has_selection_ = has_selection;
-  GetRenderWidgetHost()->SelectionChanged(text, offset, range);
+  if (!IsActive()) {
+    return;
+  }
+  GetRenderWidgetHost()->SelectionChanged(text, offset, range, set_by_script);
 
   // The `text` parameter contains the surrounding text of the selection, and
   // `offset` is the offset of the surrounding text in the full text.
@@ -10534,20 +10506,9 @@ void RenderFrameHostImpl::ScrollRectToVisibleInParentFrame(
     return;
   }
 
-  // The rect is expressed in the sending frame's local coordinate space and
-  // is consumed by the embedder relative to the frame's content area. Clamp
-  // it to the frame's extent (as last reported by the embedder) so that the
-  // request only ever targets a region inside the frame.
-  gfx::RectF clamped_rect = rect_to_scroll;
-  if (CrossProcessFrameConnector* connector =
-          proxy->cross_process_frame_connector()) {
-    gfx::RectF frame_bounds(gfx::SizeF(connector->GetLocalFrameSizeInPixels()));
-    if (!frame_bounds.IsEmpty()) {
-      clamped_rect.Intersect(frame_bounds);
-    }
-  }
-
-  proxy->ScrollRectToVisible(clamped_rect, std::move(params));
+  // Clamping to the child frame's live bounds is enforced in the embedder's
+  // RemoteFrame::ScrollRectToVisible().
+  proxy->ScrollRectToVisible(rect_to_scroll, std::move(params));
 }
 
 void RenderFrameHostImpl::BubbleLogicalScrollInParentFrame(
@@ -10616,9 +10577,8 @@ void RenderFrameHostImpl::ShowPopupMenu(
     return;
   }
 
-  // Ensure that showing a popup menu clears any pending Omnibox URL on an
-  // unmodified initial empty document.
-  EnsureNotUnmodifiedBlankTab(this);
+  // Showing a popup menu is not possible from an unmodified blank tab.
+  EnsureNotUnmodifiedBlankTab();
 
   // The `!IsActive()` and unmodified-blank-tab checks above intentionally run
   // on all platforms (even ones that don't support external popup menus) so
@@ -10984,80 +10944,6 @@ void RenderFrameHostImpl::OpenURL(blink::mojom::OpenURLParamsPtr params) {
     }
   }
 
-  // If the flag `is_unfenced_top_navigation` is set, this is a special code
-  // path for MPArch fenced frames. The target frame doesn't have a handle
-  // inside the MPArch renderer process, so we need to set it here.
-  // TODO(crbug.com/40221940): Refactor _unfencedTop handling.
-  if (params->is_unfenced_top_navigation) {
-    GURL validated_params_url = params->url;
-
-    // Check that the IPC parameters are valid and that the navigation
-    // is allowed.
-    // TODO(crbug.com/40221940): When this handling is refactored into a
-    // separate IPC, make sure that the checks from VerifyOpenURLParams above
-    // are not unintentionally weakened.
-    if (!ValidateUnfencedTopNavigation(
-            this, validated_params_url, GetProcess()->GetDeprecatedID(),
-            params->post_body, params->user_gesture)) {
-      return;
-    }
-
-    TRACE_EVENT1("navigation", "RenderFrameHostImpl::OpenURL(_unfencedTop)",
-                 "url", validated_params_url.possibly_invalid_spec());
-
-    // There are some relevant parameter changes to note:
-    // Change the navigation target to the outermost frame.
-    // This does not escape GuestViews.
-    // - We don't want _unfencedTop navigations to escape a GuestView
-    //   (<webview>) and affect their embedder.
-    RenderFrameHostImpl* target_frame = GetOutermostMainFrame();
-
-    // Change `should_replace_current_entry` to false.
-    // Fenced frames are enforced to have a history of length 1. Because the
-    // renderer thinks this navigation is to the fenced frame root, it sets
-    // `should_replace_current_entry` to true, but we do not want this
-    // restriction for navigations outside the fenced frame.
-    // TODO(crbug.com/40221940): Make sure that the browser doesn't rely on
-    // whether the renderer says we should replace the current entry, i.e.
-    // make sure there are no situations where we should actually replace the
-    // current entry but don't, due to this line.
-    bool should_replace_current_entry = false;
-
-    // Use an opaque initiator_origin to prevent the fenced frame's
-    // origin from leaking to the destination of the _unfencedTop
-    // navigation via Sec-Fetch-Site and related request headers.
-    // The fenced frame privacy model requires that the embedder
-    // cannot identify the content of the fenced frame; passing the
-    // renderer-supplied params->initiator_origin would violate this.
-    // See crbug.com/40221940.
-    url::Origin initiator_origin;
-
-    // TODO(crbug.com/40193166): Resolve the discussion of download policy.
-    blink::NavigationDownloadPolicy download_policy;
-
-    MaybeRecordAdClickMainFrameNavigationMetrics(
-        /*initiator_frame=*/this, params->user_gesture, params->started_by_ad);
-
-    target_frame->frame_tree_node()->navigator().NavigateFromFrameProxy(
-        target_frame, validated_params_url,
-        base::OptionalToPtr(params->initiator_frame_token),
-        GetProcess()->GetID(), initiator_origin, params->initiator_base_url,
-        initiator_navigation_state, content::Referrer(),
-        ui::PAGE_TRANSITION_LINK, should_replace_current_entry, download_policy,
-        "GET",
-        /*post_body=*/nullptr, params->extra_headers,
-        /*blob_url_loader_factory=*/nullptr,
-        network::mojom::SourceLocation::New(), params->user_gesture,
-        params->is_form_submission, params->started_by_ad,
-        params->actual_navigation_start,
-        /*navigation_start_time=*/base::TimeTicks::Now(),
-        /*is_embedder_initiated_fenced_frame_navigation=*/false,
-        /*is_unfenced_top_navigation=*/true,
-        /*force_new_browsing_instance=*/true, /*is_container_initiated=*/false,
-        params->has_rel_opener);
-    return;
-  }
-
   TRACE_EVENT1("navigation", "RenderFrameHostImpl::OpenURL", "url",
                validated_url.possibly_invalid_spec());
 
@@ -11077,9 +10963,21 @@ void RenderFrameHostImpl::OpenURL(blink::mojom::OpenURLParamsPtr params) {
     }
   }
 
+  // `params->input_start` comes from an untrusted renderer; only accept
+  // positive, non-future trusted user-gesture timestamps and drop others.
+  base::TimeTicks validated_input_start;
+  if (params->user_gesture &&
+      params->triggering_event_info ==
+          blink::mojom::TriggeringEventInfo::kFromTrustedEvent &&
+      params->input_start > base::TimeTicks() &&
+      params->input_start <= base::TimeTicks::Now()) {
+    validated_input_start = params->input_start;
+  }
+
   // TODO(crbug.com/385170155): Consider whether to pass actual_navigation_start
   // through this path as well, which may involve a lot of plumbing.
   CHECK(owner_);
+  ui::ScopedTime scoped_event_time(ui::kInputEventTime, validated_input_start);
   owner_->GetCurrentNavigator().RequestOpenURL(
       this, validated_url, base::OptionalToPtr(params->initiator_frame_token),
       GetProcess()->GetDeprecatedID(), params->initiator_origin,
@@ -11887,7 +11785,7 @@ UnboundedSurfaceWindow* RenderFrameHostImpl::GetUnboundedSurfaceWindow() {
   UnboundedSurfaceWindow* window = nullptr;
   if (RenderWidgetHostViewBase* view = GetUnboundedSurfaceRootView()) {
     CHECK(base::FeatureList::IsEnabled(blink::features::kUnboundedElement));
-    window = view->GetUnboundedSurfaceWindow();
+    window = view->unbounded_surface_controller().GetWindow();
   }
   return window;
 }
@@ -11910,9 +11808,8 @@ void RenderFrameHostImpl::CreateNewPopupWidget(
     return;
   }
 
-  // Ensure that creating a popup widget clears any pending Omnibox URL on an
-  // unmodified initial empty document.
-  EnsureNotUnmodifiedBlankTab(this);
+  // Creating a popup widget is not possible from an unmodified blank tab.
+  EnsureNotUnmodifiedBlankTab();
 
   // Form-control popups require and consume transient user activation, which
   // we enforce on the browser side to guard against compromised renderers.
@@ -12729,39 +12626,36 @@ bool RenderFrameHostImpl::CanSubframeCommitOriginAndUrl(
     return true;
   }
 
-  const int last_nav_entry_index = navigation_request->frame_tree_node()
-                                       ->navigator()
-                                       .controller()
-                                       .GetLastCommittedEntryIndex();
-  const int dest_nav_entry_index = navigation_request->frame_tree_node()
-                                       ->navigator()
-                                       .controller()
-                                       .GetEntryIndexWithUniqueID(nav_entry_id);
-  if (dest_nav_entry_index <= 0 ||
+  NavigationControllerImpl& controller =
+      navigation_request->frame_tree_node()->navigator().controller();
+  const int last_nav_entry_index = controller.GetLastCommittedEntryIndex();
+  const int dest_nav_entry_index =
+      controller.GetEntryIndexWithUniqueID(nav_entry_id);
+  // Skip validation if the commit won't change the last committed entry: the
+  // destination entry either no longer exists (index -1, e.g., it was pruned)
+  // or is already the last committed entry. Note that index 0 is a valid entry
+  // and must be validated.
+  if (dest_nav_entry_index < 0 ||
       dest_nav_entry_index == last_nav_entry_index) {
     return true;
   }
 
+  NavigationEntryImpl* last_nav_entry = controller.GetLastCommittedEntry();
   NavigationEntryImpl* dest_nav_entry =
-      navigation_request->frame_tree_node()
-          ->navigator()
-          .controller()
-          .GetEntryAtIndex(dest_nav_entry_index);
+      controller.GetEntryAtIndex(dest_nav_entry_index);
   auto dest_main_frame_fne = dest_nav_entry->root_node()->frame_entry;
 
   // A subframe navigation should never lead to a NavigationEntry that looks
   // like a cross-document navigation in the main frame, since cross-document
   // navigations destroy all subframes.
   int64_t dest_main_frame_dsn = dest_main_frame_fne->document_sequence_number();
-  int64_t actual_main_frame_dsn = navigation_request->frame_tree_node()
-                                      ->navigator()
-                                      .controller()
-                                      .GetLastCommittedEntry()
-                                      ->root_node()
-                                      ->frame_entry->document_sequence_number();
+  int64_t actual_main_frame_dsn =
+      last_nav_entry->root_node()->frame_entry->document_sequence_number();
   if (dest_main_frame_dsn != actual_main_frame_dsn) {
     return false;
   }
+
+  RenderFrameHostImpl* main_frame = GetMainFrame();
 
   // At this point in request handling RenderFrameHostImpl may not have enough
   // information to derive an accurate value for what would be the new main
@@ -12771,24 +12665,87 @@ bool RenderFrameHostImpl::CanSubframeCommitOriginAndUrl(
   // by assigning a known good value - i.e. the current main frame origin - then
   // continue so at least CanCommitOriginAndUrl can perform its checks using
   // dest_top_url.
+  const std::optional<url::Origin>& dest_main_frame_origin =
+      dest_main_frame_fne->committed_origin();
   url::Origin dest_top_origin =
-      dest_main_frame_fne->committed_origin().value_or(
-          GetMainFrame()->GetLastCommittedOrigin());
+      dest_main_frame_origin.value_or(main_frame->GetLastCommittedOrigin());
 
   const GURL& dest_top_url = dest_nav_entry->GetURL();
+
+  // CanCommitOriginAndUrl() expects callers to handle modes like
+  // --disable-web-security, isolated error-pages, etc. For now, mirror these
+  // bypasses from ValidateURLAndOrigin() and ValidateDidCommitParams().
+  // TODO(crbug.com/590196180): Share the bypass logic in helper functions.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kDisableWebSecurity)) {
+    return true;
+  }
+
+  // A subframe history navigation cannot change the main frame's document, so
+  // it must not change the main frame's origin even under the remaining
+  // exempted modes.
+  if (dest_top_origin != main_frame->GetLastCommittedOrigin()) {
+    return false;
+  }
+
+  // Reject mismatches that CanCommitOriginAndUrl() would not catch when
+  // `dest_main_frame_origin` is unset (e.g., restored or failed
+  // LoadDataWithBaseURL entries whose data: URL is web-safe). Entries sharing
+  // a main-frame document always keep the same base_url_for_data_url (and
+  // non-data: virtual URL) across CloneAndReplace(), and a non-error main
+  // frame can never legitimately switch to a PAGE_TYPE_ERROR entry.
+  if (dest_nav_entry->GetBaseURLForDataURL() !=
+          last_nav_entry->GetBaseURLForDataURL() ||
+      (!dest_nav_entry->GetBaseURLForDataURL().is_empty() &&
+       !dest_nav_entry->GetVirtualURL().SchemeIs(url::kDataScheme) &&
+       dest_nav_entry->GetVirtualURL() != last_nav_entry->GetVirtualURL()) ||
+      (!main_frame->IsErrorDocument() &&
+       dest_nav_entry->GetPageType() == PAGE_TYPE_ERROR)) {
+    return false;
+  }
+
+  // Isolated error pages only run trustworthy code, and their entries may have
+  // an unset committed_origin() or a PAGE_TYPE_NORMAL page type after
+  // same-document updates. Mirror ValidateDidCommitParams() for same-document
+  // navigations by requiring an error document with an opaque origin.
+  // Non-isolated error pages intentionally fall through to
+  // CanCommitOriginAndUrl().
+  if (main_frame->ShouldBypassSecurityChecksForErrorPage(
+          /*navigation_request=*/nullptr)) {
+    return main_frame->IsErrorDocument() && dest_top_origin.opaque();
+  }
+  if (dest_main_frame_origin.has_value() &&
+      dest_top_origin.scheme() == url::kFileScheme &&
+      main_frame->GetOrCreateWebPreferences()
+          .allow_universal_access_from_file_urls) {
+    return true;
+  }
+  if (RenderProcessHost* main_frame_process = main_frame->GetProcess();
+      !main_frame_process->GetProcessLock().IsLockedToSite()) {
+    if (main_frame->was_loaded_from_load_data_with_base_url() &&
+        dest_main_frame_origin.has_value() &&
+        dest_nav_entry->GetPageType() == PAGE_TYPE_NORMAL &&
+        dest_nav_entry->GetBaseURLForDataURL().is_valid() &&
+        dest_top_url.SchemeIs(url::kDataScheme)) {
+      return true;
+    }
+    if (dest_main_frame_origin.has_value() && dest_top_origin.opaque() &&
+        ChildProcessSecurityPolicyImpl::GetInstance()
+            ->HasOriginCheckExemptionForWebView(main_frame_process->GetID(),
+                                                dest_top_origin)) {
+      return true;
+    }
+  }
 
   // Assume the change in main frame FrameNavigationEntry won't affect the
   // main frame's embedder-imposed isolation or sandbox status, since we
   // don't track those in FrameNavigationEntry.
   const EmbedderIsolationInfo& top_embedder_isolation_info =
-      GetMainFrame()
-          ->GetSiteInstance()
-          ->GetSiteInfo()
-          .embedder_isolation_info();
+      main_frame->GetSiteInstance()->GetSiteInfo().embedder_isolation_info();
   const bool is_top_sandboxed =
-      GetMainFrame()->GetSiteInstance()->GetSecurityPrincipal().IsSandboxed();
+      main_frame->GetSiteInstance()->GetSecurityPrincipal().IsSandboxed();
 
-  return GetMainFrame()->CanCommitOriginAndUrl(
+  return main_frame->CanCommitOriginAndUrl(
              dest_top_origin, dest_top_url,
              true /* is_same_document_navigation */,
              top_embedder_isolation_info,
@@ -13336,10 +13293,11 @@ void RenderFrameHostImpl::AdvanceFocus(blink::mojom::FocusType type,
 }
 
 void RenderFrameHostImpl::JavaScriptDialogClosed(
+    base::ScopedClosureRunner process_block,
     JavaScriptDialogCallback dialog_closed_callback,
     bool success,
     const std::u16string& user_input) {
-  GetProcess()->SetBlocked(false);
+  process_block.RunAndReset();
   std::move(dialog_closed_callback).Run(success, user_input);
   // If executing as part of beforeunload event handling, there may have been
   // timers stopped in this frame or a frame up in the frame hierarchy. Restart
@@ -13550,6 +13508,16 @@ void RenderFrameHostImpl::CommitNavigation(
 
   const bool is_first_navigation = !has_committed_any_navigation_;
   has_committed_any_navigation_ = true;
+  if (!is_same_document) {
+    if (navigation_request->IsInitialWebUINavigation()) {
+      is_initial_webui_ = true;
+    } else {
+      // Once an initial WebUI is committed in a RenderFrameHost, it must not
+      // be reused to commit a non-initial-WebUI document (mirroring the CHECK
+      // in `RenderFrameImpl::CommitNavigation()`).
+      CHECK(!is_initial_webui_);
+    }
+  }
 
   UpdatePermissionsForNavigation(navigation_request);
 
@@ -13925,7 +13893,8 @@ void RenderFrameHostImpl::CommitNavigation(
                   fetch_later_loader_factory
                       .InitWithNewEndpointAndPassReceiver(),
                   subresource_proxying_factory_bundle,
-                  navigation_request->GetPolicyContainerHost());
+                  navigation_request->GetPolicyContainerHost(),
+                  WebContents::FromRenderFrameHost(this));
       navigation_request->set_fetch_later_loader_factory_context(context);
     }
 
@@ -15027,20 +14996,25 @@ void RenderFrameHostImpl::UpdatePermissionsForNavigation(
   // citadel process lock checks, so this origin should to be safe to add.
   url::Origin origin_to_commit = request->GetOriginToCommit().value();
 
-  // Navigations that leave the SiteInstance unassigned (e.g., about:blank with
-  // no initiator, or other empty document schemes) commit in a process that
-  // isn't locked to a site. Such navigations must commit an opaque origin with
-  // no precursor (i.e., not inherited from the initiator), so that adding it
-  // below doesn't let the unlocked process claim to host origins derived from
-  // another site.
-  CHECK(GetSiteInstance()->HasSite() ||
-            !origin_to_commit.GetTupleOrPrecursorTupleIfOpaque().IsValid(),
+  // Unassigned SiteInstance navigations (e.g., about:blank with no initiator,
+  // or empty document schemes) and navigations in unused processes (including
+  // empty guest SiteInstances) must commit an opaque origin with no precursor.
+  // Skip AddCommittedOrigin() for unused processes: such origins aren't needed
+  // for access checks, and unused processes should have no committed origins.
+  const bool has_precursor =
+      origin_to_commit.GetTupleOrPrecursorTupleIfOpaque().IsValid();
+  CHECK(GetSiteInstance()->HasSite() || !has_precursor,
         base::NotFatalUntil::M162)
       << "Unexpected origin with precursor in an unassigned SiteInstance: "
       << origin_to_commit;
+  CHECK(!GetProcess()->IsUnused() || !has_precursor, base::NotFatalUntil::M162)
+      << "Unexpected origin with precursor in an unused process: "
+      << origin_to_commit;
 
-  ChildProcessSecurityPolicyImpl::GetInstance()->AddCommittedOrigin(
-      GetProcess()->GetDeprecatedID(), origin_to_commit);
+  if (!GetProcess()->IsUnused()) {
+    ChildProcessSecurityPolicyImpl::GetInstance()->AddCommittedOrigin(
+        GetProcess()->GetDeprecatedID(), origin_to_commit);
+  }
 }
 
 mojo::AssociatedRemote<mojom::NavigationClient>
@@ -15112,9 +15086,7 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryAndObserve(
       std::move(params), ukm_source_id, std::move(default_factory_receiver),
       committing_navigation_request);
 
-  // Add a disconnect handler when Network Service is running
-  // out-of-process.
-  if (IsOutOfProcessNetworkService() &&
+  if (url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect() &&
       (!network_service_disconnect_handler_holder_ ||
        !network_service_disconnect_handler_holder_.is_connected())) {
     network_service_disconnect_handler_holder_.reset();
@@ -15128,8 +15100,11 @@ bool RenderFrameHostImpl::CreateNetworkServiceDefaultFactoryAndObserve(
     monitoring_factory_params->debug_tag = "RFHI - monitoring_factory_params";
 
     // This factory should never be used to issue actual requests (i.e. it
-    // should only be used to monitor for Network Service crashes).  Below is an
-    // attempt to enforce that the factory cannot be used in practice.
+    // should only be used to monitor for Network Service crashes or in-process
+    // URLLoaderFactory resets when
+    // `url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect()` is true).
+    // Below is an attempt to enforce that the factory cannot be used in
+    // practice.
     monitoring_factory_params->request_initiator_origin_lock =
         url::Origin::Create(
             GURL("https://monitoring.url.loader.factory.invalid"));
@@ -16368,7 +16343,7 @@ void RenderFrameHostImpl::SetLastCommittedSiteInfo(const UrlInfo& url_info) {
 }
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<jobject>
 RenderFrameHostImpl::GetJavaRenderFrameHost() {
   RenderFrameHostAndroid* render_frame_host_android =
       static_cast<RenderFrameHostAndroid*>(
@@ -16517,6 +16492,34 @@ RenderFrameHostImpl::BuildClientSecurityStateForWorkers() const {
   return client_security_state;
 }
 
+network::mojom::ClientSecurityStatePtr
+RenderFrameHostImpl::BuildClientSecurityStateForNavigationalPreloading() const {
+  // Navigational preloading is only started by documents, which always have a
+  // policy container.
+  CHECK(policy_container_host_);
+
+  // Build the state like for a navigation initiated by this document, which
+  // leaves COEP and DocumentIsolationPolicy at their default values.
+  auto client_security_state =
+      DeriveClientSecurityStateForRendererInitiatedNavigation(
+          policy_container_host_->policies(),
+          LocalNetworkAccessRequestContext::kNavigationalPreloading);
+
+  // Apply the embedder overrides that also apply to this document's own
+  // requests, e.g. enterprise opt-outs.
+  // TODO(crbug.com/452389539): Centralize these policy overrides.
+  client_security_state->local_network_access_request_policy =
+      OverrideLocalNetworkAccessPolicy(
+          client_security_state->local_network_access_request_policy,
+          GetContentClient()
+              ->browser()
+              ->ShouldOverrideLocalNetworkAccessRequestPolicy(
+                  GetSiteInstance()->GetBrowserContext(),
+                  GetLastCommittedOrigin()));
+
+  return client_security_state;
+}
+
 bool RenderFrameHostImpl::IsNavigationSameSite(
     const UrlInfo& dest_url_info) const {
   if (!WebExposedIsolationInfo::AreCompatible(
@@ -16548,6 +16551,8 @@ bool RenderFrameHostImpl::ValidateDidCommitParams(
   // Error pages may sometimes commit a URL in the wrong process, which requires
   // an exception for the CanCommitOriginAndUrl() checks.  This is ok as long
   // as the origin is opaque.
+  // TODO(crbug.com/590196180): Share the isolated error page bypass logic with
+  // CanSubframeCommitOriginAndUrl() in a helper function.
   bool should_commit_error_page = false;
   bool bypass_checks_for_error_page = ShouldBypassSecurityChecksForErrorPage(
       navigation_request, &should_commit_error_page);
@@ -16822,6 +16827,9 @@ bool RenderFrameHostImpl::ValidateURLAndOrigin(
     const url::Origin& origin,
     bool is_same_document_navigation,
     NavigationRequest* navigation_request) {
+  // TODO(crbug.com/590196180): Share the bypass logic with
+  // CanSubframeCommitOriginAndUrl() in a helper function.
+
   // WebView's allow_universal_access_from_file_urls setting allows file origins
   // to access any other origin and bypass normal commit checks. If new
   // documents in the same process and origin may also bypass these checks after
@@ -16838,7 +16846,7 @@ bool RenderFrameHostImpl::ValidateURLAndOrigin(
   // still pass this check.
   if (origin.scheme() == url::kFileScheme &&
       last_committed_origin_.scheme() == url::kFileScheme) {
-    auto prefs = GetOrCreateWebPreferences();
+    const auto& prefs = GetOrCreateWebPreferences();
     if (prefs.allow_universal_access_from_file_urls) {
       return true;
     }
@@ -17020,12 +17028,13 @@ void RenderFrameHost::LogSandboxedIframesIsolationMetrics() {
         static_cast<SiteInstanceImpl*>(rfhi->GetSiteInstance());
     CHECK(site_instance->HasProcess());
     if (site_instance->GetSecurityPrincipal().IsSandboxed()) {
+      // There should be no sandboxed RPHs if the feature isn't enabled for
+      // this BrowserContext.
+      CHECK(SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled(
+          *site_instance->GetBrowserContext()));
       sandboxed_rphs.insert(site_instance->GetProcess());
     }
   }
-  // There should be no sandboxed RPHs if the feature isn't enabled.
-  CHECK(SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled() ||
-        sandboxed_rphs.size() == 0);
   base::UmaHistogramCounts1000(
       "Memory.RenderProcessHost.Count2.SandboxedIframeOverhead",
       sandboxed_rphs.size());
@@ -17412,20 +17421,25 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
     // Note that `params.origin` is safe to add since it's already been
     // validated in ValidateDidCommitParams() above prior to getting here.
     if (is_synchronous_about_blank_commit) {
-      // Navigations that leave the SiteInstance unassigned (e.g., about:blank
-      // with no initiator, or other empty document schemes) commit in a process
-      // that isn't locked to a site. Such navigations must commit an opaque
-      // origin with no precursor (i.e., not inherited from the initiator), so
-      // that adding it below doesn't let the unlocked process claim to host
-      // origins derived from another site.
-      CHECK(GetSiteInstance()->HasSite() ||
-                !params->origin.GetTupleOrPrecursorTupleIfOpaque().IsValid(),
+      // As in UpdatePermissionsForNavigation(), unassigned SiteInstances and
+      // unused processes (including empty guest SiteInstances) must commit an
+      // opaque origin with no precursor, and unused processes skip
+      // AddCommittedOrigin().
+      const bool has_precursor =
+          params->origin.GetTupleOrPrecursorTupleIfOpaque().IsValid();
+      CHECK(GetSiteInstance()->HasSite() || !has_precursor,
             base::NotFatalUntil::M162)
           << "Unexpected origin with precursor in an unassigned SiteInstance: "
           << params->origin;
+      CHECK(!GetProcess()->IsUnused() || !has_precursor,
+            base::NotFatalUntil::M162)
+          << "Unexpected origin with precursor in an unused process: "
+          << params->origin;
 
-      ChildProcessSecurityPolicyImpl::GetInstance()->AddCommittedOrigin(
-          GetProcess()->GetDeprecatedID(), params->origin);
+      if (!GetProcess()->IsUnused()) {
+        ChildProcessSecurityPolicyImpl::GetInstance()->AddCommittedOrigin(
+            GetProcess()->GetDeprecatedID(), params->origin);
+      }
     }
   }
 
@@ -21022,9 +21036,8 @@ net::CookieSettingOverrides RenderFrameHostImpl::GetCookieSettingOverrides() {
   // TODO(https://crbug.com/526542615): CHECK-exclusion: Convert to CHECK once
   // we are sure this isn't hit.
   DCHECK_NE(lifecycle_state(), LifecycleStateImpl::kPendingCommit);
-  auto subresource_loader_factories_config =
-      SubresourceLoaderFactoriesConfig::ForLastCommittedNavigation(*this);
-  return subresource_loader_factories_config.cookie_setting_overrides();
+  return SubresourceLoaderFactoriesConfig::
+      CookieSettingOverridesForLastCommittedNavigation(*this);
 }
 
 RenderFrameHostImpl::CookieChangeListener::CookieChangeListener(
@@ -21266,8 +21279,7 @@ void RenderFrameHostImpl::IsClipboardOwner(
 void RenderFrameHostImpl::OnReadClipboardData(
     base::OnceCallback<void(bool)> callback,
     std::string result) const {
-  auto rfh_token = GlobalRenderFrameHostToken::FromPickle(
-      base::Pickle::WithData(base::as_byte_span(result)));
+  auto rfh_token = ReadSourceClipboardTokenData(result).rfh_token;
 
   std::move(callback).Run(rfh_token &&
                           RenderFrameHost::FromFrameToken(*rfh_token) == this);

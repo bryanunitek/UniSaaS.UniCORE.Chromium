@@ -22,14 +22,12 @@ android_library("java") {
     ":java_resources",
     "//base:base_java",
     "//build/android:build_java",
-    "//chrome/browser/flags:java",
     "//chrome/browser/notifications:java",
     "//chrome/browser/preferences:java",
     "//chrome/browser/preferences:pref_service_java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/settings:java",
     "//chrome/browser/signin/services/android:java",
-    "//chrome/browser/sync/android:java",
     "//components/browser_ui/bottomsheet/android:java",
     "//components/browser_ui/notifications/android:java",
     "//components/browser_ui/notifications/android:utils_java",
@@ -73,6 +71,16 @@ android_library("commerce_bottom_sheet_content_java") {
   ]
 }
 
+# Separate from :java_resources so modular features can use shared commerce
+# resources without depending on chrome_app_java_resources.
+android_resources("shared_java_resources") {
+  sources = [
+    "java/res_shared/drawable/price_tracking_disabled.xml",
+    "java/res_shared/values/styles.xml",
+  ]
+  deps = [ "//components/browser_ui/styles/android:java_resources" ]
+}
+
 android_resources("java_resources") {
   sources = [
     "java/res/drawable/commerce_content_item_container_background.xml",
@@ -105,7 +113,7 @@ android_library("javatests") {
     "//base:base_java",
     "//base:base_java_test_support",
     "//chrome/android:chrome_java",
-    "//chrome/browser/flags:java",
+    "//chrome/browser/android/activity:java",
     "//chrome/browser/notifications:java",
     "//chrome/browser/preferences:java",
     "//chrome/browser/profiles/android:java",
@@ -120,7 +128,6 @@ android_library("javatests") {
     "//components/browser_ui/settings/android:java",
     "//components/browser_ui/widget/android:java",
     "//components/browser_ui/widget/android:test_support_java",
-    "//components/payments/content/android:java",
     "//components/prefs/android:java",
     "//components/signin/public/android:java",
     "//content/public/android:content_full_java",
@@ -134,7 +141,6 @@ android_library("javatests") {
     "//third_party/mockito:mockito_java",
     "//ui/android:ui_java_test_support",
     "//ui/android:ui_no_recycler_view_java",
-    "//ui/android:ui_recycler_view_java",
   ]
 }
 

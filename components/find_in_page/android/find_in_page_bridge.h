@@ -5,29 +5,30 @@
 #ifndef COMPONENTS_FIND_IN_PAGE_ANDROID_FIND_IN_PAGE_BRIDGE_H_
 #define COMPONENTS_FIND_IN_PAGE_ANDROID_FIND_IN_PAGE_BRIDGE_H_
 
-#include "base/android/jni_weak_ref.h"
+#include <jni.h>
+
 #include "base/memory/raw_ptr.h"
+#include "components/find_in_page/find_types.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace find_in_page {
 
 class FindInPageBridge {
  public:
-  FindInPageBridge(JNIEnv* env,
-                   const base::android::JavaRef<jobject>& obj,
-                   const base::android::JavaRef<jobject>& j_web_contents);
+  explicit FindInPageBridge(jni_zero::JavaRef<jobject> j_web_contents);
 
   FindInPageBridge(const FindInPageBridge&) = delete;
   FindInPageBridge& operator=(const FindInPageBridge&) = delete;
 
   void StartFinding(JNIEnv* env,
-                    const base::android::JavaRef<jstring>& search_string,
+                    jni_zero::JavaRef<jstring> search_string,
                     bool forward_direction,
                     bool case_sensitive);
 
-  void StopFinding(JNIEnv* env, bool clearSelection);
+  void StopFinding(JNIEnv* env, SelectionAction selection_action);
 
-  base::android::ScopedJavaLocalRef<jstring> GetPreviousFindText(JNIEnv* env);
+  jni_zero::ScopedJavaLocalRef<jstring> GetPreviousFindText(JNIEnv* env);
 
   void RequestFindMatchRects(JNIEnv* env, int32_t current_version);
 
@@ -37,7 +38,6 @@ class FindInPageBridge {
 
  private:
   raw_ptr<content::WebContents> web_contents_;
-  JavaObjectWeakGlobalRef weak_java_ref_;
 };
 
 }  // namespace find_in_page

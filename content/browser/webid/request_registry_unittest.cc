@@ -17,8 +17,8 @@
 #include "content/browser/webid/test/delegated_idp_network_request_manager.h"
 #include "content/browser/webid/test/mock_api_permission_delegate.h"
 #include "content/browser/webid/test/mock_auto_reauthn_permission_delegate.h"
+#include "content/browser/webid/test/mock_dialog_controller.h"
 #include "content/browser/webid/test/mock_identity_registry.h"
-#include "content/browser/webid/test/mock_identity_request_dialog_controller.h"
 #include "content/browser/webid/test/mock_idp_network_request_manager.h"
 #include "content/browser/webid/test/mock_modal_dialog_view_delegate.h"
 #include "content/browser/webid/test/mock_permission_delegate.h"
@@ -66,6 +66,8 @@ class TestApiPermissionDelegate : public MockApiPermissionDelegate {
 class TestIdpNetworkRequestManager : public MockIdpNetworkRequestManager {
  public:
   void FetchWellKnown(const GURL& provider,
+                      int brand_icon_ideal_size,
+                      int brand_icon_minimum_size,
                       FetchWellKnownCallback callback) override {
     // Assume that the well-known file is not found for a registered IDP.
     IdpNetworkRequestManager::WellKnown well_known;
@@ -86,7 +88,7 @@ class TestIdpNetworkRequestManager : public MockIdpNetworkRequestManager {
     IdentityProviderMetadata idp_metadata;
     idp_metadata.config_url = provider;
     idp_metadata.idp_login_url = GURL("https://idp.example/login");
-    idp_metadata.types = {"idp-type"};
+    idp_metadata.federations = {GURL("https://federation.example")};
     FetchStatus fetch_status = {ParseStatus::kSuccess, 200};
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), fetch_status, endpoints,
@@ -116,6 +118,8 @@ class NeverCompositedTestNetworkManager
     : public NiceMock<MockIdpNetworkRequestManager> {
  public:
   void FetchWellKnown(const GURL& provider,
+                      int brand_icon_ideal_size,
+                      int brand_icon_minimum_size,
                       FetchWellKnownCallback callback) override {
     IdpNetworkRequestManager::WellKnown well_known;
     well_known.provider_urls = {provider};
@@ -137,7 +141,7 @@ class NeverCompositedTestNetworkManager
     IdentityProviderMetadata idp_metadata;
     idp_metadata.config_url = provider;
     idp_metadata.idp_login_url = GURL("https://idp.example/login");
-    idp_metadata.types = {"idp-type"};
+    idp_metadata.federations = {GURL("https://federation.example")};
     FetchStatus fetch_status = {ParseStatus::kSuccess, 200};
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), fetch_status, endpoints,
@@ -210,7 +214,7 @@ class RequestRegistryTest : public RenderViewHostImplTestHarness {
     request_handler_ = service->GetOrCreateActiveRequestHandler()->GetWeakPtr();
 
     auto mock_dialog_controller =
-        std::make_unique<NiceMock<MockIdentityRequestDialogController>>();
+        std::make_unique<NiceMock<MockDialogController>>();
     service->SetDialogControllerForTests(std::move(mock_dialog_controller));
     std::unique_ptr<TestIdpNetworkRequestManager> network_request_manager =
         std::make_unique<TestIdpNetworkRequestManager>();
@@ -230,7 +234,7 @@ class RequestRegistryTest : public RenderViewHostImplTestHarness {
         mock_auto_reauthn_permission_delegate_.get(),
         mock_permission_delegate_.get(), mock_identity_registry_.get());
     service->SetDialogControllerForTests(
-        std::make_unique<NiceMock<MockIdentityRequestDialogController>>());
+        std::make_unique<NiceMock<MockDialogController>>());
     service->SetNetworkManagerForTests(
         std::make_unique<NeverCompositedTestNetworkManager>());
   }

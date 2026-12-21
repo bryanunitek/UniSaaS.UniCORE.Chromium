@@ -18,12 +18,14 @@
 #include "base/strings/stringprintf.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
+#include "base/version_info/channel.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/extensions/extension_management_internal.h"
 #include "chrome/browser/extensions/extension_management_test_util.h"
 #include "chrome/browser/extensions/external_policy_loader.h"
 #include "chrome/browser/extensions/low_trust_policy_install_block_manager.h"
 #include "chrome/browser/extensions/standard_management_policy_provider.h"
+#include "chrome/common/extensions/api/agent/agent_info.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/enterprise/browser/reporting/common_pref_names.h"
@@ -37,7 +39,9 @@
 #include "extensions/browser/pref_names.h"
 #include "extensions/browser/pref_types.h"
 #include "extensions/buildflags/buildflags.h"
+#include "extensions/common/extension_features.h"
 #include "extensions/common/extension_urls.h"
+#include "extensions/common/features/feature_channel.h"
 #include "extensions/common/manifest.h"
 #include "extensions/common/manifest_constants.h"
 #include "extensions/common/permissions/api_permission_set.h"
@@ -1986,7 +1990,7 @@ TEST_F(ExtensionManagementServiceTest, IsForcedOrRecommendedInstallConfigured) {
   EXPECT_FALSE(extension_management_->IsPolicyInstalled(*CreateExtension(
       ManifestLocation::kInternal, "0.1", forced_id, update_url)));
 
-  // 2. Test best-effort lookup by extension ID.
+  // 2. Test lookup by extension ID.
   EXPECT_TRUE(
       extension_management_->IsForcedOrRecommendedInstallConfigured(forced_id));
   EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
@@ -1994,15 +1998,24 @@ TEST_F(ExtensionManagementServiceTest, IsForcedOrRecommendedInstallConfigured) {
   EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
       allowed_id));
 
-  // 3. Test lookup by extension ID and update URL.
-  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
-      forced_id, update_url));
-  EXPECT_TRUE(extension_management_->IsForcedOrRecommendedInstallConfigured(
-      recommended_id, update_url));
-  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
-      allowed_id, update_url));
+  // `IsPolicyDownload()` excludes local CRX installs (`kExternalPolicy`) and
+  // requires policy config for shared `kExternalPrefDownload`.
+  EXPECT_TRUE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPolicyDownload, forced_id));
+  EXPECT_TRUE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPrefDownload, recommended_id));
+  // A forced extension also listed by a shared external provider (such as the
+  // Windows registry) downloads to `kExternalPrefDownload`.
+  EXPECT_TRUE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPrefDownload, forced_id));
+  EXPECT_FALSE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPrefDownload, allowed_id));
+  EXPECT_FALSE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPolicy, forced_id));
+  EXPECT_FALSE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kInternal, forced_id));
 
-  // 4. Update URL policies apply to all extensions sharing an update URL.
+  // 3. Update URL policies apply to all extensions sharing an update URL.
   // They can be configured with 'blocked' or 'allowed' modes, but not
   // 'force_installed' or 'normal_installed' (which require individual
   // extension IDs).
@@ -2023,11 +2036,127 @@ TEST_F(ExtensionManagementServiceTest, IsForcedOrRecommendedInstallConfigured) {
                       update_url_id, other_update_url);
 
   // Since it is configured as blocked (not forced or recommended),
-  // IsForcedOrRecommendedInstallConfigured returns false.
+  // `IsForcedOrRecommendedInstallConfigured()` returns false.
   EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
       *extension_with_update_url));
-  EXPECT_FALSE(extension_management_->IsForcedOrRecommendedInstallConfigured(
-      update_url_id, other_update_url));
+}
+
+// Verifies that `IsPolicyDownload()` and
+// `IsForcedOrRecommendedInstallConfigured()` read `settings_by_id_` directly
+// without loading `deferred_ids_` or notifying observers, preventing reentrant
+// policy reloads during provider scans.
+TEST_F(ExtensionManagementServiceTest,
+       IsPolicyDownloadDoesNotLoadDeferredSettings) {
+  constexpr char kId0[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  constexpr char kId1[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  constexpr char kId2[] = "cccccccccccccccccccccccccccccccc";
+  constexpr char kUpdateUrl[] =
+      "https://clients2.google.com/service/update2/crx";
+
+  // A multi-ID entry sorting before `kId1` without `installation_mode` puts
+  // `kId1` in `deferred_ids_`, while the later `normal_installed` entry adds
+  // `kId1` to `settings_by_id_` without removing it from `deferred_ids_`.
+  // `kId2` has only a deferred non-install entry.
+  const std::string policy_json = base::StringPrintf(
+      R"({
+        "%s,%s": { "toolbar_pin": "default_unpinned" },
+        "%s": {
+          "installation_mode": "normal_installed",
+          "update_url": "%s"
+        },
+        "%s": { "toolbar_pin": "default_unpinned" }
+      })",
+      kId0, kId1, kId1, kUpdateUrl, kId2);
+  SetExampleDictPref(policy_json);
+
+  class CountingObserver : public ExtensionManagement::Observer {
+   public:
+    void OnExtensionManagementSettingsChanged() override { ++count_; }
+    int count() const { return count_; }
+
+   private:
+    int count_ = 0;
+  };
+  CountingObserver observer;
+  extension_management_->AddObserver(&observer);
+
+  EXPECT_TRUE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPrefDownload, kId1));
+  EXPECT_FALSE(extension_management_->IsPolicyDownload(
+      ManifestLocation::kExternalPrefDownload, kId2));
+  EXPECT_TRUE(
+      extension_management_->IsForcedOrRecommendedInstallConfigured(kId1));
+  EXPECT_FALSE(
+      extension_management_->IsForcedOrRecommendedInstallConfigured(kId2));
+  EXPECT_EQ(0, observer.count());
+
+  // Querying a setting backed by `GetSettingsForId()` flushes each deferred
+  // entry and notifies observers, confirming both IDs were still deferred.
+  EXPECT_EQ(ManagedToolbarPinMode::kDefaultUnpinned,
+            extension_management_->GetToolbarPinMode(kId1));
+  EXPECT_EQ(ManagedToolbarPinMode::kDefaultUnpinned,
+            extension_management_->GetToolbarPinMode(kId2));
+  EXPECT_EQ(2, observer.count());
+
+  extension_management_->RemoveObserver(&observer);
+}
+
+class ExtensionManagementAgentTest : public ExtensionManagementServiceTest {
+ protected:
+  scoped_refptr<const Extension> CreateAgentExtension(
+      const std::string& id,
+      const std::string& version = "1.0",
+      const std::string& update_url = kNonExistingUpdateUrl) {
+    base::DictValue manifest_dict;
+    manifest_dict.Set(manifest_keys::kName, "test agent");
+    manifest_dict.Set(manifest_keys::kVersion, version);
+    manifest_dict.Set(manifest_keys::kManifestVersion, 3);
+    manifest_dict.Set(manifest_keys::kUpdateURL, update_url);
+    manifest_dict.Set(manifest_keys::kAgent, base::DictValue());
+    std::u16string error;
+    scoped_refptr<const Extension> extension = Extension::Create(
+        base::FilePath(), ManifestLocation::kUnpacked, std::move(manifest_dict),
+        Extension::NO_FLAGS, id, &error);
+    CHECK(extension.get()) << error;
+    CHECK(AgentInfo::IsAgent(*extension));
+    return extension;
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_{extensions_features::kApiAgent};
+  ScopedCurrentChannel canary_channel_{version_info::Channel::CANARY};
+};
+
+TEST_F(ExtensionManagementAgentTest, AgentsDisabledBlocksOnlyAgents) {
+  scoped_refptr<const Extension> agent = CreateAgentExtension(kTargetExtension);
+  scoped_refptr<const Extension> extension = CreateExtension(
+      ManifestLocation::kUnpacked, "1.0", kTargetExtension2, kExampleUpdateUrl);
+  ASSERT_FALSE(AgentInfo::IsAgent(*extension));
+
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetInstallationMode(agent.get()));
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetInstallationMode(extension.get()));
+
+  // Unmanaged user pref must be ignored.
+  SetPref(false, pref_names::kThirdPartyAgentsEnabled, base::Value(false));
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetInstallationMode(agent.get()));
+
+  // Managed pref disables agents without affecting regular extensions.
+  SetPref(true, pref_names::kThirdPartyAgentsEnabled, base::Value(false));
+  EXPECT_EQ(ManagedInstallationMode::kBlocked,
+            extension_management_->GetInstallationMode(agent.get()));
+  EXPECT_EQ(ManagedInstallationMode::kBlocked,
+            extension_management_->GetConfiguredInstallationMode(*agent));
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetInstallationMode(extension.get()));
+  EXPECT_EQ(ManagedInstallationMode::kAllowed,
+            extension_management_->GetConfiguredInstallationMode(*extension));
+
+  // TODO(crbug.com/593554366): Also test the extension_id overloads of
+  // GetInstallationMode() & GetConfiguredInstallationMode() once they're
+  // agent-aware.
 }
 
 }  // namespace extensions

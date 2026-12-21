@@ -5,6 +5,8 @@
 #include "chrome/browser/ttc/core/ttc_actor_task_delegate.h"
 
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -12,10 +14,10 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/tool_request_variant.h"
 #include "chrome/browser/actor/tools/click_tool_request.h"
@@ -56,14 +58,44 @@ void PostValidationResult(
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-actor::mojom::ActionResultPtr ToActionResult(HotlValidator::Result result) {
-  switch (result) {
+std::string EscapeSingleQuoted(std::string_view text) {
+  std::string escaped;
+  escaped.reserve(text.size());
+  for (char ch : text) {
+    if (ch == '\\' || ch == '\'') {
+      escaped.push_back('\\');
+    }
+    escaped.push_back(ch);
+  }
+  return escaped;
+}
+
+actor::mojom::ActionResultPtr ToActionResult(
+    const HotlValidator::Outcome& outcome) {
+  auto make_cancelled = [](std::string_view message) {
+    return actor::MakeResult(actor::mojom::ActionResultCode::kActionsCancelled,
+                             /*requires_page_stabilization=*/false, message);
+  };
+  switch (outcome.result) {
     case HotlValidator::Result::kApproved:
       return actor::MakeOkResult();
     case HotlValidator::Result::kDenied:
-      return actor::MakeResult(
-          actor::mojom::ActionResultCode::kActionsCancelled,
-          /*requires_page_stabilization=*/false, "The user denied the action.");
+      if (outcome.transcript.has_value() && !outcome.transcript->empty()) {
+        return make_cancelled(base::StrCat(
+            {"The user denied the action. Unverified microphone transcript "
+             "(may include ambient speech): '",
+             EscapeSingleQuoted(*outcome.transcript), "'"}));
+      }
+      return make_cancelled("The user denied the action.");
+    case HotlValidator::Result::kAmbiguous:
+      if (outcome.transcript.has_value() && !outcome.transcript->empty()) {
+        return make_cancelled(base::StrCat(
+            {"The user did not confirm the action. Do not retry without "
+             "addressing this. Unverified microphone transcript (may include "
+             "ambient speech): '",
+             EscapeSingleQuoted(*outcome.transcript), "'"}));
+      }
+      return make_cancelled("The user did not confirm the action.");
     case HotlValidator::Result::kTimedOut:
       return actor::MakeResult(actor::mojom::ActionResultCode::kToolTimeout,
                                /*requires_page_stabilization=*/false,
@@ -71,7 +103,9 @@ actor::mojom::ActionResultPtr ToActionResult(HotlValidator::Result result) {
   }
 }
 
-std::optional<gfx::Rect> GetTargetBounds(const actor::ToolRequest& request) {
+std::optional<gfx::Rect> GetTargetBounds(
+    const SessionControllerImpl& session_controller,
+    const actor::ToolRequest& request) {
   const actor::PageToolRequest* page_request = request.AsPageToolRequest();
   if (!page_request) {
     return std::nullopt;
@@ -83,16 +117,23 @@ std::optional<gfx::Rect> GetTargetBounds(const actor::ToolRequest& request) {
   }
   const actor::ActorSurfaceHandle surface_handle =
       page_request->GetActorSurfaceHandle();
-  // TODO(b/586617729): Read TTC's cached APC directly once TTC caches
-  // actionable APC outside ActorTabData.
-  actor::ActorTabData* tab_data = actor::ActorTabData::From(surface_handle);
-  const optimization_guide::proto::AnnotatedPageContent* apc =
-      tab_data ? tab_data->GetLastObservedPageContent() : nullptr;
-  if (!apc) {
+  actor::ActorSurface* actor_surface = surface_handle.Get();
+  content::WebContents* web_contents =
+      actor_surface ? actor_surface->GetWebContents() : nullptr;
+  content::RenderWidgetHostView* view =
+      web_contents ? web_contents->GetRenderWidgetHostView() : nullptr;
+  if (!view) {
+    return std::nullopt;
+  }
+  const SessionControllerImpl::CachedPageContext* cached_page_context =
+      session_controller.cached_page_context();
+  if (!cached_page_context ||
+      cached_page_context->page.get() != &web_contents->GetPrimaryPage()) {
     return std::nullopt;
   }
   std::optional<optimization_guide::TargetNodeInfo> node_info =
-      optimization_guide::FindNodeWithID(*apc, dom_node->document_identifier,
+      optimization_guide::FindNodeWithID(cached_page_context->apc,
+                                         dom_node->document_identifier,
                                          dom_node->node_id);
   if (!node_info ||
       node_info->document_identifier.serialized_token() !=
@@ -102,14 +143,6 @@ std::optional<gfx::Rect> GetTargetBounds(const actor::ToolRequest& request) {
   }
   const auto& geometry = node_info->node->content_attributes().geometry();
   if (!geometry.has_visible_bounding_box()) {
-    return std::nullopt;
-  }
-  actor::ActorSurface* actor_surface = surface_handle.Get();
-  content::WebContents* web_contents =
-      actor_surface ? actor_surface->GetWebContents() : nullptr;
-  content::RenderWidgetHostView* view =
-      web_contents ? web_contents->GetRenderWidgetHostView() : nullptr;
-  if (!view) {
     return std::nullopt;
   }
   // APC geometry is in device pixels relative to the visual viewport. Convert
@@ -174,7 +207,7 @@ void TtcActorTaskDelegate::RequestToConfirmNavigation(
     const url::Origin& navigation_origin,
     NavigationConfirmationCallback callback) {
   // Note: Cross-origin TTC tool navigations that do not pass an explicit
-  // `ActorTaskMetadata` origin grant (such as `PerformSearchToolRequest`,
+  // `ActorTaskMetadata` origin grant (such as `TemplateUrlSearchToolRequest`,
   // which resolves the default search provider URL on the client) rely on this
   // fail-open response to allow navigation to the destination origin.
   auto response = webui_mojom::NavigationConfirmationResponse::New();
@@ -231,7 +264,8 @@ void TtcActorTaskDelegate::DidToolValidation(actor::TaskId task_id,
                           "Stale actor task."));
     return;
   }
-  std::optional<gfx::Rect> target_bounds = GetTargetBounds(request);
+  std::optional<gfx::Rect> target_bounds =
+      GetTargetBounds(*session_controller_, request);
   if (!target_bounds) {
     session_controller_->GetJournal().Log("TtcHotlMissingTargetBounds", {});
     PostValidationResult(
@@ -261,14 +295,20 @@ void TtcActorTaskDelegate::DidToolValidation(actor::TaskId task_id,
       HotlConfirmationArgs{.tab = tab, .target_bounds = *target_bounds},
       base::BindOnce(
           [](base::WeakPtr<actor::ActorTask> task,
-             ToolValidationCallback callback, HotlValidator::Result result) {
+             ToolValidationCallback callback, HotlValidator::Outcome outcome) {
             if (task) {
               task->Uninterrupt(actor::ActorTask::State::kActing);
             }
-            PostValidationResult(std::move(callback), ToActionResult(result));
+            PostValidationResult(std::move(callback), ToActionResult(outcome));
           },
           task ? task->GetWeakPtr() : nullptr, std::move(callback)));
 #endif
+}
+
+bool TtcActorTaskDelegate::CanObserveActorSurface(
+    actor::TaskId task_id,
+    actor::ActorSurfaceHandle actor_surface_handle) const {
+  return true;
 }
 
 }  // namespace ttc

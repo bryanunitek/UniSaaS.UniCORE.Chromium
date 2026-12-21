@@ -107,6 +107,7 @@ source_set("internal") {
       "android/download_collection_bridge.h",
       "android/download_document_uri_bridge.cc",
       "android/download_document_uri_bridge.h",
+      "download_utils_internal.h",
       "in_memory_download_file.cc",
       "in_memory_download_file.h",
     ]
@@ -154,7 +155,10 @@ if (is_android) {
   robolectric_library("junit") {
     testonly = true
 
-    sources = [ "android/junit/src/org/chromium/components/download/DownloadDocumentUriBridgeTest.java" ]
+    sources = [
+      "android/junit/src/org/chromium/components/download/DownloadDocumentUriBridgeTest.java",
+      "android/junit/src/org/chromium/components/download/InMemoryDownloadFileTest.java",
+    ]
 
     deps = [
       ":internal_java",

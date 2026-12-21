@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import '/strings.m.js';
-import './commerce/shopping_list.js';
 import './icons.html.js';
 import './power_bookmarks_context_menu.js';
 import './power_bookmarks_labels.js';
@@ -11,7 +10,6 @@ import './power_bookmarks_list.js';
 import '//bookmarks-side-panel.top-chrome/shared/sp_empty_state.js';
 import '//bookmarks-side-panel.top-chrome/shared/sp_footer.js';
 import '//bookmarks-side-panel.top-chrome/shared/sp_icons.html.js';
-import '//bookmarks-side-panel.top-chrome/shared/sp_list_item_badge.js';
 import '//resources/cr_elements/cr_button/cr_button.js';
 import '//resources/cr_elements/cr_dialog/cr_dialog.js';
 import '//resources/cr_elements/cr_icon/cr_icon.js';
@@ -36,7 +34,6 @@ import {PluralStringProxyImpl} from '//resources/js/plural_string_proxy.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 
-import {ActionSource} from './bookmarks.mojom-webui.js';
 import type {BookmarksTreeNode} from './bookmarks.mojom-webui.js';
 import type {BookmarksApiProxy} from './bookmarks_api_proxy.js';
 import {BookmarksApiProxyImpl} from './bookmarks_api_proxy.js';
@@ -528,10 +525,10 @@ export class PowerBookmarksAppElement extends CrLitElement implements
   private showEditDialog_(bookmarks: BookmarksTreeNode[], moveOnly: boolean) {
     if (moveOnly) {
       this.bookmarksApi_.contextMenuMove(
-          bookmarks.map(bookmark => bookmark.id), ActionSource.kBookmark);
+          bookmarks.map(bookmark => bookmark.id));
     } else {
       this.bookmarksApi_.contextMenuEdit(
-          bookmarks.map(bookmark => bookmark.id), ActionSource.kBookmark);
+          bookmarks.map(bookmark => bookmark.id));
     }
   }
 

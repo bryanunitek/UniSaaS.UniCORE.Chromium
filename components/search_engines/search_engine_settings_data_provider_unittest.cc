@@ -32,10 +32,10 @@
 #include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "components/omnibox/common/omnibox_feature_configs.h"
 #include "components/omnibox/common/omnibox_features.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace search_engines {
@@ -132,7 +132,7 @@ class SearchEngineSettingsDataProviderTestBase : public testing::Test {
 
     return template_url_service().Add(std::make_unique<TemplateURL>(
         data, TemplateURL::OMNIBOX_API_EXTENSION, base::UTF16ToASCII(keyword),
-        base::Time::Now(), false));
+        base::Time::Now(), false, /*is_agent_extension=*/false));
   }
 
   TemplateURL* AddRecommendedPolicyDefaultEngine(
@@ -1215,8 +1215,8 @@ TEST_F(SearchEngineSettingsDataProviderSplitRegionTest,
     ids.push_back(turl->id().value());
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
-  base::android::ScopedJavaLocalRef<jlongArray> j_ids =
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  jni_zero::ScopedJavaLocalRef<jlongArray> j_ids =
       base::android::ToJavaLongArray(env, ids);
 
   provider->MaybeRecordSettingsPageLoadMetrics(env, j_ids);

@@ -28,6 +28,7 @@
 #include "base/types/expected.h"
 #include "base/types/expected_macros.h"
 #include "base/unguessable_token.h"
+#include "chrome/browser/actor/actor_enterprise_policy_checker.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -849,11 +850,22 @@ std::unique_ptr<ToolRequest> CreateScriptToolRequest(
 
 base::expected<std::unique_ptr<ToolRequest>, mojom::ActionResultCode>
 CreateExecuteJsRequest(const ExecuteJsAction& action) {
+  const ActorSurfaceHandle actor_surface_handle = GetActorSurfaceHandle(action);
+  // Check enterprise eligibility before querying `kActorExecuteJsTool` when the
+  // target surface is live, so unsolicited requests on blocked clients neither
+  // activate the field trial nor attach the surface before failing.
+  if (ActorSurface* actor_surface = actor_surface_handle.Get();
+      actor_surface && actor_surface->GetWebContents() &&
+      !ActorEnterprisePolicyChecker::IsExecuteJsAllowed(
+          Profile::FromBrowserContext(
+              actor_surface->GetWebContents()->GetBrowserContext()))) {
+    return base::unexpected(mojom::ActionResultCode::kToolUnknown);
+  }
+
   if (!base::FeatureList::IsEnabled(actor::kActorExecuteJsTool)) {
     return base::unexpected(mojom::ActionResultCode::kToolUnknown);
   }
 
-  const ActorSurfaceHandle actor_surface_handle = GetActorSurfaceHandle(action);
   if (actor_surface_handle.is_null()) {
     return base::unexpected(mojom::ActionResultCode::kTabWentAway);
   }
@@ -1178,7 +1190,6 @@ constexpr absl::Overload kGetCapabilityFn{
     ToUnknown<GetScreenshotToolRequest>,
     ToUnknown<OpenKnownPageToolRequest>,
     ToUnknown<OpenUrlToolRequest>,
-    ToUnknown<PerformSearchToolRequest>,
     ToUnknown<PromptGeminiPanelToolRequest>,
     ToUnknown<ReloadPageToolRequest>,
     ToUnknown<RemoveBookmarkToolRequest>,
@@ -1186,6 +1197,7 @@ constexpr absl::Overload kGetCapabilityFn{
     ToUnknown<SiteBasedSearchToolRequest>,
     ToUnknown<SwitchTabToolRequest>,
     ToUnknown<UndoCloseTabToolRequest>,
+    ToUnknown<TemplateUrlSearchToolRequest>,
 };
 
 }  // namespace

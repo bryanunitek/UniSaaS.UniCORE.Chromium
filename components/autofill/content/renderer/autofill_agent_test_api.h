@@ -17,6 +17,8 @@
 
 namespace autofill {
 
+class FrameBoundOneShotTimer;
+
 class AutofillAgentTestApi {
  public:
   explicit AutofillAgentTestApi(AutofillAgent* agent) : agent_(*agent) {}
@@ -52,7 +54,7 @@ class AutofillAgentTestApi {
   }
 
   bool is_popup_possibly_visible() const {
-    return agent_->is_popup_possibly_visible_;
+    return agent_->popup_state_.is_maybe_visible();
   }
 
   void TextFieldValueChanged(const blink::WebFormControlElement& element) {
@@ -101,7 +103,7 @@ class AutofillAgentTestApi {
     return agent_->password_autofill_agent_.get();
   }
 
-  const base::OneShotTimer& process_forms_after_dynamic_change_timer() {
+  const FrameBoundOneShotTimer& process_forms_after_dynamic_change_timer() {
     return agent_->process_forms_after_dynamic_change_timer_;
   }
 

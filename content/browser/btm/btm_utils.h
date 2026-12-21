@@ -77,8 +77,15 @@ std::string_view GetHistogramSuffix(BtmCookieMode mode);
 std::ostream& operator<<(std::ostream& os, BtmCookieMode mode);
 
 // BtmEventRemovalType:
-// NOTE: We use this type as a bitfield don't change existing values other than
-// kAll, which should be updated to include any new fields.
+// This type is a bitfield, and users of this type should consider `kAll` when
+// checking values of this type. Strict equality checks won't match on `kAll`,
+// so `type == kStorage` means "a storage-only removal". To check if a value
+// includes one type of data, regardless of whether others are included, use the
+// `BtmRemovalIncludes*` convenience methods (e.g.,
+// `BtmRemovalIncludesStorage(type)`).
+//
+// NOTE: Don't change existing values other than `kAll`, which should be updated
+// to include any new fields.
 enum class BtmEventRemovalType {
   kNone = 0,
   kHistory = 1 << 0,
@@ -109,6 +116,16 @@ constexpr BtmEventRemovalType& operator&=(BtmEventRemovalType& lhs,
   return lhs = lhs & rhs;
 }
 
+constexpr bool BtmRemovalIncludesStorage(BtmEventRemovalType type) {
+  return (type & BtmEventRemovalType::kStorage) ==
+         BtmEventRemovalType::kStorage;
+}
+
+constexpr bool BtmRemovalIncludesHistory(BtmEventRemovalType type) {
+  return (type & BtmEventRemovalType::kHistory) ==
+         BtmEventRemovalType::kHistory;
+}
+
 std::string_view GetHistogramPiece(BtmRedirectType type);
 CONTENT_EXPORT std::ostream& operator<<(std::ostream& os, BtmRedirectType type);
 
@@ -128,14 +145,9 @@ struct StateValue {
   TimestampRange user_activation_times;
   TimestampRange bounce_times;
   TimestampRange web_authn_assertion_times;
-};
 
-inline bool operator==(const StateValue& lhs, const StateValue& rhs) {
-  return std::tie(lhs.user_activation_times, lhs.bounce_times,
-                  lhs.web_authn_assertion_times) ==
-         std::tie(rhs.user_activation_times, rhs.bounce_times,
-                  rhs.web_authn_assertion_times);
-}
+  friend bool operator==(const StateValue&, const StateValue&) = default;
+};
 
 // Return the number of seconds in `delta`, clamped to [0, 10].
 // i.e. 11 linearly-sized buckets.

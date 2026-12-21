@@ -71,6 +71,7 @@ const CGFloat kButtonSpacing = 8;
     _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _titleLabel.textColor = [UIColor colorNamed:kTextPrimaryColor];
     _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _titleLabel.adjustsFontForContentSizeCategory = YES;
     _titleLabel.numberOfLines = 0;
 
     // The text field should neither shrink or grow if possible
@@ -85,6 +86,7 @@ const CGFloat kButtonSpacing = 8;
     _textField.translatesAutoresizingMaskIntoConstraints = NO;
     _textField.hidden = YES;
     _textField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _textField.adjustsFontForContentSizeCategory = YES;
     _textField.textColor = [UIColor colorNamed:kTextPrimaryColor];
     _textField.delegate = self;
     [_textField addTarget:self
@@ -135,8 +137,10 @@ const CGFloat kButtonSpacing = 8;
           constraintEqualToAnchor:self.contentView.centerYAnchor],
     ]];
 
-    [self updateViewsForContentSizeCategory:self.traitCollection
-                                                .preferredContentSizeCategory];
+    [self updateViewsForContentSizeCategory];
+    [self
+        registerForTraitChanges:@[ [UITraitPreferredContentSizeCategory class] ]
+                     withAction:@selector(updateViewsForContentSizeCategory)];
   }
   return self;
 }
@@ -155,16 +159,10 @@ const CGFloat kButtonSpacing = 8;
   self.passwordHidden = NO;
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection*)previousTraitCollection {
-  [self updateViewsForContentSizeCategory:self.traitCollection
-                                              .preferredContentSizeCategory];
-}
-
-// Updates the values that change based on the given `contentSizeCategory`.
-- (void)updateViewsForContentSizeCategory:
-    (UIContentSizeCategory)contentSizeCategory {
-  BOOL sizeCategoryIsLarge =
-      contentSizeCategory >= UIContentSizeCategoryAccessibilityMedium;
+// Updates the values that change based on the current content size category.
+- (void)updateViewsForContentSizeCategory {
+  BOOL sizeCategoryIsLarge = UIContentSizeCategoryIsAccessibilityCategory(
+      self.traitCollection.preferredContentSizeCategory);
 
   self.textStackView.axis = (sizeCategoryIsLarge)
                                 ? UILayoutConstraintAxisVertical
@@ -174,8 +172,8 @@ const CGFloat kButtonSpacing = 8;
       (sizeCategoryIsLarge) ? NSTextAlignmentLeft : NSTextAlignmentRight;
 
   // The actual UITableViewCell uses a scaling vertical margin based on the
-  // `contentSizeCategory`. This is close enough and doesn't require unique
-  // margins for each different size.
+  // `preferredContentSizeCategory`. This is close enough and doesn't require
+  // unique margins for each different size.
   self.contentVerticalMarginConstraint.constant =
       (sizeCategoryIsLarge) ? kVerticalMarginLarge : kVerticalMarginSmall;
 }

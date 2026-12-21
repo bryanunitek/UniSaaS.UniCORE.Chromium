@@ -161,11 +161,7 @@ ntp-module-header {
 }
 
 #todoCount {
-  color: var(--color-new-tab-page-link);
-}
-
-#caughtUpText {
-  color: var(--color-new-tab-page-module-launchpad-success-foreground);
+  color: var(--color-new-tab-page-primary-foreground);
 }
 
 #generatingCard {
@@ -229,23 +225,27 @@ ntp-module-header {
  * prefers-reduced-motion: reduce, so animate only when animations are
  * enabled. */
 @container not style(--cr-animations-disabled: 1) {
-  #greetingRow:not([hidden]),
-  #emptyStateCard:not([hidden]),
-  #taskList:not([hidden]) {
+  :host(:not([suppress-entry-animation])) #greetingRow:not([hidden]),
+  :host(:not([suppress-entry-animation])) #emptyStateCard:not([hidden]),
+  :host(:not([suppress-entry-animation])) #taskList:not([hidden]) {
     animation: launchpad-card-in 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .shimmer-bar {
+    animation: launchpad-loader-colors 1.2s linear infinite;
+  }
+
+  :host(:not([suppress-entry-animation])) .shimmer-bar {
     animation:
         launchpad-bar-grow 800ms cubic-bezier(0.22, 1, 0.36, 1) both,
         launchpad-loader-colors 1.2s linear infinite;
   }
 
-  .shimmer-bar:nth-child(2) {
+  :host(:not([suppress-entry-animation])) .shimmer-bar:nth-child(2) {
     animation-delay: 150ms, 0ms;
   }
 
-  .shimmer-bar:nth-child(3) {
+  :host(:not([suppress-entry-animation])) .shimmer-bar:nth-child(3) {
     animation-delay: 300ms, 0ms;
   }
 }
@@ -299,20 +299,26 @@ ntp-module-header {
 
 #emptyStateIconContainer {
   align-items: center;
-  background-color:
-      var(--color-new-tab-page-module-launchpad-success-background);
-  border-radius: 50%;
-  color: var(--color-new-tab-page-module-launchpad-success-foreground);
   display: flex;
   flex-shrink: 0;
-  height: 40px;
+  height: 44px;
   justify-content: center;
-  width: 40px;
+  position: relative;
+  width: 44px;
+}
+
+#emptyStateIconBackground {
+  color: var(--color-new-tab-page-module-background);
+  height: 100%;
+  position: absolute;
+  width: 100%;
 }
 
 #emptyStateIcon {
-  --iron-icon-height: 24px;
-  --iron-icon-width: 24px;
+  --iron-icon-height: 20px;
+  --iron-icon-width: 20px;
+  color: var(--color-new-tab-page-primary-foreground);
+  position: relative;
 }
 
 #emptyStateTitle {
@@ -357,6 +363,12 @@ ntp-module-header {
 /* 1-column widget widths (< 460px, e.g. NTP narrow 312px and medium 360px):
  * compact greeting typography, stack feedback link below greeting, and hide
  * header status text. */
+@container (min-width: 460px) {
+  #greeting[hidden] + #feedbackLink {
+    margin-inline-start: auto;
+  }
+}
+
 @container (max-width: 459px) {
   #greetingRow {
     align-items: flex-start;
@@ -381,7 +393,7 @@ ntp-module-header {
 }
 
 /* Single-row multi-column widget-platform spans (2+ cols x 1 row: >= 460px
- * width, 276px cell / 250px inner height): tighten vertical rhythm so all 3
+ * width, 276px cell / 244px inner height): tighten vertical rhythm so all 3
  * horizontal tasks + "See more", as well as generating and empty states, fit
  * without clipping or scrolling. Only matches under widget-platform-enabled
  * where :host enables block-size containment. */
@@ -399,8 +411,7 @@ ntp-module-header {
   }
 
   #taskList {
-    --launchpad-see-more-padding-block: 6px;
-    --launchpad-task-card-padding-block: 7px;
+    --launchpad-task-card-padding-block: 6px;
   }
 }
 
@@ -425,9 +436,16 @@ ntp-module-header {
     outline-offset: -2px;
   }
 
-  #emptyStateIconContainer,
   .shimmer-bar {
     border: 1px solid CanvasText;
+  }
+
+  #emptyStateIconBackground {
+    display: none;
+  }
+
+  #emptyStateIcon {
+    color: CanvasText;
   }
 }
 

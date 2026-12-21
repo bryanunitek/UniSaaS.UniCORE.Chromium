@@ -46,6 +46,7 @@
 #include "third_party/blink/public/common/service_worker/service_worker_status_code.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/background_sync/background_sync.mojom-forward.h"
 #include "third_party/blink/public/mojom/blob/blob_url_store.mojom-forward.h"
 #include "third_party/blink/public/mojom/broadcastchannel/broadcast_channel.mojom.h"
 #include "third_party/blink/public/mojom/browser_interface_broker.mojom.h"
@@ -203,6 +204,12 @@ class CONTENT_EXPORT DedicatedWorkerHost final
 #endif
   void CreateWebUsbService(
       mojo::PendingReceiver<blink::mojom::WebUsbService> receiver);
+  void CreateOneShotSyncService(
+      mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
+          receiver);
+  void CreatePeriodicSyncService(
+      mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
+          receiver);
   void CreateWebSocketConnector(
       mojo::PendingReceiver<blink::mojom::WebSocketConnector> receiver);
   void CreateWebTransportConnector(
@@ -326,9 +333,14 @@ class CONTENT_EXPORT DedicatedWorkerHost final
   const BackForwardCacheBlockingDetails& GetBackForwardCacheBlockingDetails()
       const;
 
-  // This is called when out-of-process Network Service crashes,
-  // or when DevTools updates its network interception.
+  // This is called when out-of-process Network Service crashes, when an
+  // in-process URLLoaderFactory disconnect is observed (see
+  // `url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect()`), or when
+  // DevTools updates its network interception.
   void UpdateSubresourceLoaderFactories();
+
+  void FlushNetworkAndSubresourceLoaderInterfacesForTesting(
+      bool do_nothing_if_no_network_service_connection);
 
   base::WeakPtr<ServiceWorkerClient> GetServiceWorkerClient();
 
@@ -551,6 +563,13 @@ class CONTENT_EXPORT DedicatedWorkerHost final
   // CodeCacheHost processes requests to fetch / write generated code for
   // JavaScript / WebAssembly resources.
   CodeCacheHostImpl::ReceiverSet code_cache_host_receivers_;
+
+  // Background Sync services bound by this worker. Owned here so pipes are
+  // closed when this DedicatedWorkerHost is destroyed.
+  mojo::UniqueReceiverSet<blink::mojom::OneShotBackgroundSyncService>
+      one_shot_background_sync_services_;
+  mojo::UniqueReceiverSet<blink::mojom::PeriodicBackgroundSyncService>
+      periodic_background_sync_services_;
 
   BackForwardCacheBlockingDetails bfcache_blocking_details_;
 

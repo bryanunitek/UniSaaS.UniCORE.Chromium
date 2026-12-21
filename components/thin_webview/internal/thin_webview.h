@@ -7,12 +7,11 @@
 
 #include <jni.h>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "components/thin_webview/internal/compositor_view_impl.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 
 namespace web_contents_delegate_android {
@@ -24,9 +23,7 @@ namespace thin_webview::android {
 // Native counterpart of ThinWebViewImpl.java.
 class ThinWebView : public content::WebContentsObserver {
  public:
-  ThinWebView(JNIEnv* env,
-              const base::android::JavaRef<jobject>& obj,
-              CompositorView* compositor_view,
+  ThinWebView(CompositorView* compositor_view,
               ui::WindowAndroid* window_android);
 
   ThinWebView(const ThinWebView&) = delete;
@@ -34,17 +31,16 @@ class ThinWebView : public content::WebContentsObserver {
 
   ~ThinWebView() override;
 
-  void SetWebContents(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jweb_contents,
-      const base::android::JavaRef<jobject>& jweb_contents_delegate,
-      bool enable_permission_requests,
-      bool support_theming,
-      bool enable_browser_autofill);
+  void SetWebContents(JNIEnv* env,
+                      jni_zero::JavaRef<jobject> jweb_contents,
+                      jni_zero::JavaRef<jobject> jweb_contents_delegate,
+                      bool enable_permission_requests,
+                      bool support_theming,
+                      bool enable_browser_autofill);
 
   void SetContextMenuPopulatorFactory(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& jpopulator_factory);
+      jni_zero::JavaRef<jobject> jpopulator_factory);
 
   void SizeChanged(JNIEnv* env, int32_t width, int32_t height);
 
@@ -63,7 +59,6 @@ class ThinWebView : public content::WebContentsObserver {
   void ResizeWebContents(const gfx::Size& size);
   void ResetColorProviderSourceIfStillHosted();
 
-  base::android::ScopedJavaGlobalRef<jobject> obj_;
   raw_ptr<CompositorView, DanglingUntriaged> compositor_view_;
   raw_ptr<ui::WindowAndroid> window_android_;
   std::unique_ptr<web_contents_delegate_android::WebContentsDelegateAndroid>

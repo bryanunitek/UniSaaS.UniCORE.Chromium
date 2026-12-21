@@ -11,6 +11,10 @@
 #include "build/build_config.h"
 #include "ui/base/buildflags.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/auto_reset.h"
+#endif
+
 namespace features {
 
 COMPONENT_EXPORT(UI_BASE_FEATURES)
@@ -89,6 +93,17 @@ BASE_DECLARE_FEATURE(kAlphaInsteadOfCATransaction);
 
 COMPONENT_EXPORT(UI_BASE_FEATURES)
 BASE_DECLARE_FEATURE(kDetectSpaceChangeViaOcclusion);
+
+COMPONENT_EXPORT(UI_BASE_FEATURES)
+BASE_DECLARE_FEATURE(kMacDirectTouchEvents);
+
+// Returns true if kMacDirectTouchEvents is enabled on macOS 27 or later.
+COMPONENT_EXPORT(UI_BASE_FEATURES) bool IsMacDirectTouchEventsEnabled();
+
+// Makes IsMacDirectTouchEventsEnabled() ignore the macOS version, so tests can
+// run on bots with older macOS versions.
+COMPONENT_EXPORT(UI_BASE_FEATURES)
+base::AutoReset<bool> IgnoreMacOSVersionForMacDirectTouchEventsForTesting();
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -232,16 +247,6 @@ COMPONENT_EXPORT(UI_BASE_FEATURES) BASE_DECLARE_FEATURE(kUIDebugTools);
 
 COMPONENT_EXPORT(UI_BASE_FEATURES) bool IsSwipeToMoveCursorEnabled();
 
-// This feature indicates that this device should have variable refresh rates
-// enabled by default if available. This overrides the default value of
-// |kEnableVariableRefreshRate|. This flag is added by cros-config and not
-// exposed in the chrome://flags UI.
-COMPONENT_EXPORT(UI_BASE_FEATURES)
-BASE_DECLARE_FEATURE(kVariableRefreshRateAvailable);
-// Enables the variable refresh rate feature for Borealis gaming only.
-COMPONENT_EXPORT(UI_BASE_FEATURES)
-BASE_DECLARE_FEATURE(kEnableVariableRefreshRate);
-COMPONENT_EXPORT(UI_BASE_FEATURES) bool IsVariableRefreshRateEnabled();
 // Enables the variable refresh rate feature at all times.
 COMPONENT_EXPORT(UI_BASE_FEATURES)
 BASE_DECLARE_FEATURE(kEnableVariableRefreshRateAlwaysOn);
@@ -383,6 +388,13 @@ BASE_DECLARE_FEATURE(kColorIdCssStyleSheetOptimization);
 // repeated requests for the same ColorProvider do not regenerate them.
 COMPONENT_EXPORT(UI_BASE_FEATURES)
 BASE_DECLARE_FEATURE(kColorIdCssStyleSheetCache);
+
+// Versions `chrome://theme/colors.css` URLs by `ColorProvider::unique_id()`
+// for opted-in InitialWebUIs and passes the provider version through
+// `ColorChangeHandler` so `ColorChangeUpdater` skips redundant reloads and
+// reuses Blink's `MemoryCache` across windows.
+COMPONENT_EXPORT(UI_BASE_FEATURES)
+BASE_DECLARE_FEATURE(kWebUIVersionedColorsCss);
 
 COMPONENT_EXPORT(UI_BASE_FEATURES)
 BASE_DECLARE_FEATURE(kOmitNativeFrameOnShadowlessMenus);

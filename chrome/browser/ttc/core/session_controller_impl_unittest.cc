@@ -52,6 +52,7 @@
 #include "chrome/browser/ttc/core/test_utils.h"
 #include "chrome/browser/ttc/core/ttc_keyed_service.h"
 #include "chrome/browser/ttc/core/ttc_keyed_service_factory.h"
+#include "chrome/browser/ttc/core/warning_codes.h"
 #if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
 #include "chrome/browser/ttc/debug/ttc_debug_session.h"
 #include "chrome/browser/ttc/debug/ttc_debug_tools_service.h"
@@ -73,12 +74,15 @@
 #include "ui/gfx/geometry/rect.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "third_party/jni_zero/jni_zero.h"
+
+// Must come after headers that provide symbols used by @JniType.
 #include "chrome/browser/ui/browser_window/test/native_unit_test_support_jni/BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_jni.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
+#include "ash/constants/ash_features.h"
 #include "base/test/run_until.h"
 #include "components/account_id/account_id_literal.h"
 #include "components/session_manager/core/session_manager.h"
@@ -95,6 +99,7 @@ class MockSessionControllerObserver : public SessionController::Observer {
   MOCK_METHOD(void, OnModelTurnComplete, (), (override));
   MOCK_METHOD(void, OnModelInterrupted, (), (override));
   MOCK_METHOD(void, OnError, (ErrorCode), (override));
+  MOCK_METHOD(void, OnWarning, (WarningCode), (override));
   MOCK_METHOD(void,
               OnToolExecutionCompleted,
               (const std::string&, const base::DictValue&, const ToolResponse&),
@@ -113,8 +118,6 @@ class MockSessionControllerObserver : public SessionController::Observer {
   MOCK_METHOD(void, OnSpeakerChanged, (Speaker), (override));
   MOCK_METHOD(void, OnVoiceFocusChanged, (), (override));
   MOCK_METHOD(void, OnMicCaptureChanged, (bool), (override));
-  MOCK_METHOD(void, OnSystemMicMuteChanged, (bool, bool), (override));
-  MOCK_METHOD(void, OnSpeakerVolumeWarning, (SpeakerVolumeWarning), (override));
   MOCK_METHOD(void,
               OnPointerLocationsReported,
               (base::span<const gfx::Point>),
@@ -263,6 +266,16 @@ TEST_F(TtcSessionControllerImplTest, DebugSinkWhenDebugToolsEnabled) {
   // The pipeline reports straight into the record.
   DebugSink* debug_sink = controller->GetDebugSink();
   ASSERT_EQ(debug_sink, session);
+
+  // Warnings reach the record.
+  controller->OnSystemMicMuteChanged(/*muted=*/true, /*at_stream_start=*/false);
+  EXPECT_THAT(session->events(),
+              testing::Contains(testing::AllOf(
+                  testing::Field(&TtcDebugSession::TimelineEvent::kind,
+                                 TtcDebugSession::EventKind::kSessionWarning),
+                  testing::Field(
+                      &TtcDebugSession::TimelineEvent::label,
+                      base::ToString(WarningCode::kSystemMicrophoneMuted)))));
 
   // Session errors reach the record.
   controller->OnError(ErrorCode::kInternalBackendError);
@@ -841,8 +854,7 @@ TEST_F(TtcSessionControllerImplTest, MicSignalsReachObserversUntilFinished) {
 
   EXPECT_CALL(observer, OnMicCaptureChanged(true));
   controller.OnMicCaptureChanged(true);
-  EXPECT_CALL(observer,
-              OnSystemMicMuteChanged(true, /*at_stream_start=*/false));
+  EXPECT_CALL(observer, OnWarning(WarningCode::kSystemMicrophoneMuted));
   controller.OnSystemMicMuteChanged(true, /*at_stream_start=*/false);
   testing::Mock::VerifyAndClearExpectations(&observer);
 
@@ -851,12 +863,60 @@ TEST_F(TtcSessionControllerImplTest, MicSignalsReachObserversUntilFinished) {
   ASSERT_EQ(controller.GetSessionLifecycle(), SessionLifecycle::kFinished);
 
   EXPECT_CALL(observer, OnMicCaptureChanged).Times(0);
-  EXPECT_CALL(observer, OnSystemMicMuteChanged).Times(0);
+  EXPECT_CALL(observer, OnWarning).Times(0);
   controller.OnMicCaptureChanged(false);
+  controller.OnSystemMicMuteChanged(true, /*at_stream_start=*/false);
+
+  controller.RemoveObserver(&observer);
+}
+
+TEST_F(TtcSessionControllerImplTest, SystemMicUnmuteDoesNotWarn) {
+  SessionControllerImpl controller(*service_);
+  testing::NiceMock<MockSessionControllerObserver> observer;
+  controller.AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnWarning).Times(0);
+  controller.OnSystemMicMuteChanged(false, /*at_stream_start=*/true);
   controller.OnSystemMicMuteChanged(false, /*at_stream_start=*/false);
 
   controller.RemoveObserver(&observer);
 }
+
+TEST_F(TtcSessionControllerImplTest, SystemMicMutedAtStreamStartWarns) {
+#if BUILDFLAG(IS_CHROMEOS)
+  base::test::ScopedFeatureList video_conference_tray(
+      ash::features::kFeatureManagementVideoConference);
+#endif  // BUILDFLAG(IS_CHROMEOS)
+  SessionControllerImpl controller(*service_);
+  testing::NiceMock<MockSessionControllerObserver> observer;
+  controller.AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnWarning(WarningCode::kSystemMicrophoneMuted));
+  controller.OnSystemMicMuteChanged(true, /*at_stream_start=*/true);
+
+  controller.RemoveObserver(&observer);
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+TEST_F(TtcSessionControllerImplTest,
+       SystemMicMutedAtStreamStartWithoutVideoConferenceTray) {
+  base::test::ScopedFeatureList video_conference_tray;
+  video_conference_tray.InitAndDisableFeature(
+      ash::features::kFeatureManagementVideoConference);
+  SessionControllerImpl controller(*service_);
+  testing::NiceMock<MockSessionControllerObserver> observer;
+  controller.AddObserver(&observer);
+
+  EXPECT_CALL(observer, OnWarning).Times(0);
+  controller.OnSystemMicMuteChanged(true, /*at_stream_start=*/true);
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  EXPECT_CALL(observer, OnWarning(WarningCode::kSystemMicrophoneMuted));
+  controller.OnSystemMicMuteChanged(true, /*at_stream_start=*/false);
+
+  controller.RemoveObserver(&observer);
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 class MockCriticalActionService
     : public critical_actions::CriticalActionService {
@@ -876,7 +936,7 @@ class MockCriticalActionService
 };
 
 TEST_F(TtcSessionControllerImplTest,
-       SetSessionIdUpdatesTaskAndPreservesAcrossReplacement) {
+       SetSessionIdAssociatesCriticalActionsAcrossReplacement) {
   auto* mock_critical_action_service = static_cast<MockCriticalActionService*>(
       critical_actions::CriticalActionFactory::GetInstance()
           ->SetTestingFactoryAndUse(
@@ -901,7 +961,6 @@ TEST_F(TtcSessionControllerImplTest,
   ASSERT_NE(first_task, nullptr);
   EXPECT_EQ(first_task->source_info().type,
             actor::TaskSourceInfo::Client::kTtc);
-  EXPECT_EQ(first_task->source_info().id, std::nullopt);
   EXPECT_FALSE(first_task->ui_options().show_browser_ui);
 
   // Empty session ID is ignored.
@@ -909,10 +968,9 @@ TEST_F(TtcSessionControllerImplTest,
               SetCriticalActionsConversationId(testing::_, testing::_))
       .Times(0);
   controller.SetSessionId("");
-  EXPECT_EQ(first_task->source_info().id, std::nullopt);
 
-  // Setting a non-empty session ID updates the active ActorTask's source ID
-  // and associates the task ID in CriticalActionService.
+  // Setting a non-empty session ID associates the task ID in
+  // CriticalActionService.
   EXPECT_CALL(
       *mock_critical_action_service,
       SetCriticalActionsConversationId(
@@ -920,10 +978,9 @@ TEST_F(TtcSessionControllerImplTest,
           std::string_view("server-session-456")))
       .Times(1);
   controller.SetSessionId("server-session-456");
-  EXPECT_EQ(first_task->source_info().id, "server-session-456");
 
   // If the task is stopped externally and replaced, the replacement task
-  // inherits the session ID and registers with CriticalActionService.
+  // registers the session ID with CriticalActionService.
   actor_service->StopTask(first_task_id,
                           actor::ActorTask::StoppedReason::kStoppedByUser);
   EXPECT_CALL(*mock_critical_action_service,
@@ -937,7 +994,6 @@ TEST_F(TtcSessionControllerImplTest,
   ASSERT_NE(second_task, nullptr);
   EXPECT_EQ(second_task->source_info().type,
             actor::TaskSourceInfo::Client::kTtc);
-  EXPECT_EQ(second_task->source_info().id, "server-session-456");
   EXPECT_FALSE(second_task->ui_options().show_browser_ui);
 }
 
@@ -953,19 +1009,18 @@ class ScopedAndroidBrowserWindows {
       delete;
   ~ScopedAndroidBrowserWindows() {
     Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_destroyAllBrowserWindows(
-        base::android::AttachCurrentThread());
+        jni_zero::AttachCurrentThread());
   }
 
   BrowserWindowInterface* Create(Profile& profile, int task_id) {
     return reinterpret_cast<BrowserWindowInterface*>(
         Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_createBrowserWindow(
-            base::android::AttachCurrentThread(), task_id,
-            profile.GetJavaObject()));
+            jni_zero::AttachCurrentThread(), task_id, profile.GetJavaObject()));
   }
 
   void Destroy(int task_id) {
     Java_BrowserWindowInterfaceIteratorAndroidNativeUnitTestSupport_destroyBrowserWindow(
-        base::android::AttachCurrentThread(), task_id);
+        jni_zero::AttachCurrentThread(), task_id);
   }
 };
 
@@ -1131,20 +1186,36 @@ TEST_F(TtcSessionControllerImplSpeakerVolumeTest,
   testing::NiceMock<MockSessionControllerObserver> observer;
   controller.AddObserver(&observer);
 
-  EXPECT_TRUE(recorder.GetEntries("TtcSpeakerVolumeWarning").empty());
-  EXPECT_CALL(observer, OnSpeakerVolumeWarning(SpeakerVolumeWarning::kMuted));
+  EXPECT_TRUE(recorder.GetEntries("TtcWarning").empty());
+  EXPECT_CALL(observer, OnWarning(WarningCode::kSpeakerMuted));
   controller.SetSessionLifecycle(SessionLifecycle::kLive);
 
-  EXPECT_CALL(observer, OnSpeakerVolumeWarning(SpeakerVolumeWarning::kLow));
+  EXPECT_CALL(observer, OnWarning(WarningCode::kSpeakerVolumeLow));
   SetVolume({.muted = false, .level = 0.05f});
 
   const std::vector<actor::ActorJournalRecorder::Entry> entries =
-      recorder.GetEntries("TtcSpeakerVolumeWarning");
+      recorder.GetEntries("TtcWarning");
   ASSERT_EQ(entries.size(), 2u);
   EXPECT_THAT(entries[0].details,
-              testing::Contains(testing::Pair("warning", "muted")));
+              testing::Contains(testing::Pair("warning", "SpeakerMuted")));
   EXPECT_THAT(entries[1].details,
-              testing::Contains(testing::Pair("warning", "low")));
+              testing::Contains(testing::Pair("warning", "SpeakerVolumeLow")));
+
+  controller.RemoveObserver(&observer);
+}
+
+TEST_F(TtcSessionControllerImplSpeakerVolumeTest, FinishedSessionDoesNotWarn) {
+  actor::ActorJournalRecorder recorder(
+      actor::ActorKeyedService::Get(&profile_)->GetJournal());
+  SessionControllerImpl controller(*service_);
+  testing::NiceMock<MockSessionControllerObserver> observer;
+  controller.AddObserver(&observer);
+  controller.SetSessionLifecycle(SessionLifecycle::kLive);
+  controller.SetSessionLifecycle(SessionLifecycle::kFinished);
+
+  EXPECT_CALL(observer, OnWarning).Times(0);
+  SetVolume({.muted = true, .level = 0.5f});
+  EXPECT_TRUE(recorder.GetEntries("TtcWarning").empty());
 
   controller.RemoveObserver(&observer);
 }
@@ -1177,25 +1248,10 @@ TEST_F(TtcSessionControllerImplTest,
     EXPECT_FALSE(source);
   }
 
-  // Feature enabled with speech_capture left at its default (false): does not
-  // create cache or start speech monitoring.
+  // Feature enabled: creates cache, starts on kLive, and stops on kFinished.
   {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitAndEnableFeature(actor::kActorGetPointerTool);
-    SessionControllerImpl controller(*service_);
-    EXPECT_FALSE(controller.pointer_snapshot_cache());
-    raw_ptr<FakeSpeechSource> source = nullptr;
-    controller.SetSpeechSourceFactoryForTesting(make_factory(&source));
-    controller.SetSessionLifecycle(SessionLifecycle::kLive);
-    EXPECT_FALSE(source);
-  }
-
-  // Feature enabled with speech_capture=true: creates cache, starts on kLive,
-  // and stops on kFinished.
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
     SessionControllerImpl controller(*service_);
     EXPECT_TRUE(controller.pointer_snapshot_cache());
     raw_ptr<FakeSpeechSource> source = nullptr;
@@ -1214,8 +1270,7 @@ TEST_F(TtcSessionControllerImplTest,
   // platform's source is not used in its place.
   {
     base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
+    feature_list.InitAndEnableFeature(actor::kActorGetPointerTool);
     SessionControllerImpl controller(*service_);
     EXPECT_CALL(*mock_conversation_, SetAudioCaptureTap).Times(0);
     int factory_calls = 0;
@@ -1236,8 +1291,7 @@ TEST_F(TtcSessionControllerImplTest,
       TestingBrowserProcess::GetGlobal()->SetApplicationLocale("en-US");
     }));
     base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        actor::kActorGetPointerTool, {{"speech_capture", "true"}});
+    feature_list.InitAndEnableFeature(actor::kActorGetPointerTool);
     SessionControllerImpl controller(*service_);
     EXPECT_TRUE(controller.pointer_snapshot_cache());
     EXPECT_CALL(*mock_conversation_, SetAudioCaptureTap).Times(0);

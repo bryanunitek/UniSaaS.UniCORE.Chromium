@@ -4,8 +4,6 @@
 
 #import "ios/chrome/browser/lens_overlay/coordinator/lens_overlay_coordinator.h"
 
-#import <vector>
-
 #import "base/apple/foundation_util.h"
 #import "base/functional/callback_helpers.h"
 #import "base/memory/raw_ptr.h"
@@ -13,7 +11,6 @@
 #import "base/test/ios/wait_util.h"
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/metrics/user_action_tester.h"
-#import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
 #import "components/lens/lens_overlay_permission_utils.h"
 #import "components/sync/test/test_sync_service.h"
@@ -21,7 +18,7 @@
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/browser/autocomplete/model/autocomplete_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
+#import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
 #import "ios/chrome/browser/lens_overlay/model/lens_overlay_tab_helper.h"
 #import "ios/chrome/browser/lens_overlay/ui/lens_overlay_consent_view_controller.h"
 #import "ios/chrome/browser/lens_overlay/ui/lens_overlay_container_view_controller.h"
@@ -53,7 +50,6 @@
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
@@ -66,7 +62,6 @@
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/tab_insertion/model/tab_insertion_browser_agent.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/fullscreen/toolbars_size_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_state_delegate_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_view_proxy/web_view_proxy_tab_helper.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -165,10 +160,6 @@ class LensOverlayCoordinatorTest : public PlatformTest {
     TabInsertionBrowserAgent::CreateForBrowser(browser);
     WebStateDelegateBrowserAgent::CreateForBrowser(browser);
     OmniboxFocusBrowserAgent::CreateForBrowser(browser);
-    // FullscreenController depends on ToolbarsSizeBrowserAgent, so the agent
-    // must be created first. Please maintain this order.
-    ToolbarsSizeBrowserAgent::CreateForBrowser(browser);
-    FullscreenController::CreateForBrowser(browser);
     FullscreenBrowserAgent::CreateForBrowser(browser);
 
     // LensOverlayCoordinator
@@ -263,11 +254,6 @@ class LensOverlayCoordinatorTest : public PlatformTest {
     browser->GetWebStateList()->InsertWebState(std::move(web_state));
     browser->GetWebStateList()->ActivateWebStateAt(0);
 
-    // Increment the fullscreen disabled counter.
-    FullscreenController* fullscreen_controller =
-        FullscreenController::FromBrowser(browser);
-    fullscreen_controller->IncrementDisabledCounter();
-
     // Log in with a fake identity.
     id<SystemIdentity> identity = [FakeSystemIdentity fakeIdentity1];
     FakeSystemIdentityManager* fake_system_identity_manager =
@@ -320,12 +306,6 @@ class LensOverlayCoordinatorTest : public PlatformTest {
  protected:
   LensOverlayCoordinatorTest() = default;
 
-  // Initializes `feature_list_` before `task_environment_` starts its threads.
-  explicit LensOverlayCoordinatorTest(
-      const std::vector<base::test::FeatureRef>& enabled_features)
-      : feature_list_(enabled_features, {}) {}
-
-  base::test::ScopedFeatureList feature_list_;
   web::WebTaskEnvironment task_environment_{
       web::WebTaskEnvironment::IOThreadType::REAL_THREAD};
   variations::test::ScopedVariationsIdsProvider scoped_variations_ids_provider_{
@@ -402,6 +382,34 @@ TEST_F(LensOverlayCoordinatorTest, ShouldDestroyTheUIUponRequest) {
 
   // Then the UI should not appear shown anymore.
   EXPECT_FALSE(tab_helper_->IsLensOverlayUIAttachedAndAlive());
+}
+
+// Tests that destroying the Lens Overlay UI exits fullscreen with
+// `kLensOverlay`.
+TEST_F(LensOverlayCoordinatorTest,
+       ShouldExitFullscreenWithLensOverlayTriggerOnDestroy) {
+  [coordinator_ start];
+  [HandlerForProtocol(dispatcher_, LensOverlayCommands)
+      createAndShowLensUI:NO
+               entrypoint:LensOverlayEntrypoint::kLocationBar
+               completion:nil];
+  ASSERT_TRUE(
+      WaitUntilConditionOrTimeout(kWaitForUIElementTimeout, true, ^bool {
+        return coordinator_.isLensOverlayVisible;
+      }));
+
+  OCMExpect([fullscreen_handler_
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kLensOverlay
+                       animated:NO]);
+  [HandlerForProtocol(dispatcher_, LensOverlayCommands)
+      destroyLensUI:NO
+             reason:lens::LensOverlayDismissalSource::kOverlayCloseButton];
+
+  EXPECT_TRUE(
+      WaitUntilConditionOrTimeout(kWaitForUIElementTimeout, true, ^bool {
+        return !tab_helper_->IsLensOverlayUIAttachedAndAlive();
+      }));
+  EXPECT_OCMOCK_VERIFY((id)fullscreen_handler_);
 }
 
 // When the UI is not created the `show` command should do nothing.
@@ -821,12 +829,8 @@ TEST_F(LensOverlayCoordinatorTest,
   detached_web_state.reset();
 }
 
-class LensOverlayCoordinatorChromeNextIATest
-    : public LensOverlayCoordinatorTest {
+class LensOverlayCoordinatorAppBarTest : public LensOverlayCoordinatorTest {
  public:
-  LensOverlayCoordinatorChromeNextIATest()
-      : LensOverlayCoordinatorTest({kChromeNextIa, kFullscreenRefactoring}) {}
-
   void TearDown() override {
     [app_bar_view_ removeFromSuperview];
     app_bar_view_ = nil;
@@ -924,7 +928,7 @@ class LensOverlayCoordinatorChromeNextIATest
 
 // Tests that `visibleAreaLayoutGuide` snaps above the bottom App Bar, updates
 // when the App Bar moves, and re-attaches after hide/show.
-TEST_F(LensOverlayCoordinatorChromeNextIATest,
+TEST_F(LensOverlayCoordinatorAppBarTest,
        VisibleAreaLayoutGuideTracksBottomAppBar) {
   UIView* app_bar_view = CreateBottomAppBarViewInWindow();
   SetAppBarPosition(AppBarPosition::kBottom);

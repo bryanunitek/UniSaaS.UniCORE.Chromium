@@ -33,6 +33,7 @@
 #include "extensions/buildflags/buildflags.h"  // nogncheck
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/agents/agent_prefs.h"              // nogncheck
 #include "chrome/common/extensions/api/agent/agent_info.h"  // nogncheck
 #include "extensions/browser/extension_registry.h"          // nogncheck
 #include "extensions/common/extension.h"                    // nogncheck
@@ -164,6 +165,9 @@ bool IsSidePanelRightAligned(
     return pref_service.GetBoolean(prefs::kSidePanelHorizontalAlignment);
   }
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  if (entry_key->id() == SidePanelEntryId::kAgentPane) {
+    return agents::prefs::IsSidePanelRightAligned(&pref_service);
+  }
   if (entry_key->id() == SidePanelEntryId::kExtension &&
       entry_key->extension_id().has_value() && profile.IsRegularProfile() &&
       base::FeatureList::IsEnabled(features::kAgents)) {
@@ -173,9 +177,7 @@ bool IsSidePanelRightAligned(
             ? registry->enabled_extensions().GetByID(*entry_key->extension_id())
             : nullptr;
     if (extension && extensions::AgentInfo::IsAgent(*extension)) {
-      // Agent extension side panels open on the leading edge (left in LTR,
-      // right in RTL).
-      return base::i18n::IsRTL();
+      return agents::prefs::IsSidePanelRightAligned(&pref_service);
     }
   }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)

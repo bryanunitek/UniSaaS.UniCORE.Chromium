@@ -11,7 +11,7 @@ import type {LensSidePanelAppElement} from 'chrome-untrusted://lens/side_panel/s
 import {assertFalse, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 import {isVisible} from 'chrome-untrusted://webui-test/test_util.js';
 
-import {waitAfterNextRender} from '../utils/polymer_test_util.js';
+import {waitAfterNextRender} from '../utils/render_utils.js';
 
 import {TestLensSidePanelPageHandler} from './test_side_panel_browser_proxy.js';
 
@@ -37,22 +37,22 @@ suite('SearchboxBackButton', () => {
 
   test('verify clicking back button calls browser proxy', async () => {
     lensSidePanelElement.isBackArrowVisible = true;
-    await waitAfterNextRender(lensSidePanelElement);
-    lensSidePanelElement.shadowRoot!.querySelector<HTMLElement>(
-                                        '#backButton')!.click();
+    await waitAfterNextRender();
+    lensSidePanelElement.shadowRoot.querySelector<HTMLElement>(
+                                       '#backButton')!.click();
     return handler.whenCalled('popAndLoadQueryFromHistory');
   });
 
   test('set searchbox back button visible', async () => {
     pageRemote.setBackArrowVisible(true);
-    await waitAfterNextRender(lensSidePanelElement);
+    await waitAfterNextRender();
     assertTrue(
-        isVisible(lensSidePanelElement.shadowRoot!.querySelector<HTMLElement>(
+        isVisible(lensSidePanelElement.shadowRoot.querySelector<HTMLElement>(
             '#backButton')));
     pageRemote.setBackArrowVisible(false);
-    await waitAfterNextRender(lensSidePanelElement);
+    await waitAfterNextRender();
     assertFalse(
-        isVisible(lensSidePanelElement.shadowRoot!.querySelector<HTMLElement>(
+        isVisible(lensSidePanelElement.shadowRoot.querySelector<HTMLElement>(
             '#backButton')));
   });
 });

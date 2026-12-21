@@ -38,6 +38,7 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/mojom/declarative_performance_observer.mojom-forward.h"
 #include "services/network/public/mojom/device_bound_sessions.mojom-forward.h"
+#include "services/network/public/mojom/source_location.mojom-forward.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-forward.h"
 #include "third_party/blink/public/common/runtime_feature_state/runtime_feature_state_context.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
@@ -49,7 +50,7 @@
 #include "ui/base/page_transition_types.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 class GURL;
@@ -377,6 +378,13 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
   // Whether the (renderer initiated) navigation was started by an ad.
   virtual bool StartedByAd() = 0;
+
+  // The source location in the script that initiated this navigation, if
+  // available. Only populated prior to `ReadyToCommitNavigation()` (cleared
+  // before commit to avoid leaking cross-origin data). This is untrusted
+  // renderer-supplied data and may be cross-origin to the navigating frame, so
+  // callers must not expose it to cross-origin renderers without sanitization.
+  virtual const network::mojom::SourceLocation& GetSourceLocation() const = 0;
 
   // Returns the page transition type.
   virtual ui::PageTransition GetPageTransition() = 0;
@@ -889,7 +897,7 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
 #if BUILDFLAG(IS_ANDROID)
   // Returns a reference to NavigationHandle Java counterpart.
-  virtual const base::android::JavaRef<jobject>& GetJavaNavigationHandle() = 0;
+  virtual const jni_zero::JavaRef<jobject>& GetJavaNavigationHandle() = 0;
 #endif
 
   // Returns the CommitDeferringCondition that is currently preventing this
@@ -980,18 +988,19 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
   // Marks that for the navigation identified by `navigation_id` (if it exists
   // and is in progress) in the given `frame_tree_node_id`, redirect checks
-  // should be bypassed for the next redirect. Called by browser-process
-  // proxying loaders when the embedder authorizes a redirect.
+  // should be bypassed for the next redirect from `from_url` to `target_url`.
+  // Must be called on the UI thread by browser-process proxying loaders. Calls
+  // where either URL is invalid or where
+  // `IsSafeRedirectTarget(from_url, target_url)` is already true are ignored so
+  // they cannot overwrite a pending authorization. Only a single pending
+  // authorization is stored per navigation (overwriting any prior entry);
+  // matching also allows preserving `from_url`'s non-empty fragment onto a
+  // fragment-less `target_url`.
   static void SetBypassRedirectChecksForNextRedirect(
       FrameTreeNodeId frame_tree_node_id,
-      int64_t navigation_id);
-
-  // Sets whether the next redirect should bypass redirect checks.
-  virtual void SetBypassRedirectChecksForNextRedirect(bool bypass) = 0;
-
-  // Returns true if the next redirect should bypass redirect checks, and resets
-  // the flag to false.
-  virtual bool ConsumeBypassRedirectChecksForNextRedirect() = 0;
+      int64_t navigation_id,
+      const GURL& from_url,
+      const GURL& target_url);
 };
 
 }  // namespace content

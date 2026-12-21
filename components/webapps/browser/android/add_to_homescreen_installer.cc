@@ -6,8 +6,10 @@
 
 #include <utility>
 
+#include "base/check.h"
 #include "base/functional/callback.h"
 #include "base/notreached.h"
+#include "components/webapps/browser/android/shortcut_info.h"
 #include "components/webapps/browser/webapps_client.h"
 #include "content/public/browser/web_contents.h"
 
@@ -32,6 +34,9 @@ void AddToHomescreenInstaller::Install(
       InstallOrOpenNativeApp(web_contents, params, event_callback);
       break;
     case AddToHomescreenParams::AppType::WEBAPK:
+      CHECK(params.shortcut_info);
+      params.shortcut_info->RecordWebApkInstallManifestFeatures();
+      [[fallthrough]];
     case AddToHomescreenParams::AppType::WEBAPK_DIY:
       WebappsClient::Get()->InstallWebApk(web_contents, params);
       break;
@@ -51,7 +56,7 @@ void AddToHomescreenInstaller::InstallOrOpenNativeApp(
     content::WebContents* web_contents,
     const AddToHomescreenParams& params,
     const AddToHomescreenEventCallback& event_callback) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   bool was_successful = Java_AddToHomescreenInstaller_installOrOpenNativeApp(
       env, web_contents->GetJavaWebContents(), params.native_app_data);

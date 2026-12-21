@@ -130,7 +130,7 @@ void RenderWidgetHostViewChildFrame::SetFrameConnector(
     return;
 
   if (frame_connector_) {
-    DestroyUnboundedSurfaceForThisView();
+    unbounded_surface_controller().DestroyForThisView();
     SetParentFrameSinkId(viz::FrameSinkId());
 
     // Unlocks the mouse if this RenderWidgetHostView holds the lock.
@@ -766,8 +766,7 @@ void RenderWidgetHostViewChildFrame::UpdateViewportIntersection(
     CHECK(!visual_properties.has_value() || !host()->owner_delegate(),
           base::NotFatalUntil::M152);
 
-    bool is_fenced_frame = host()->frame_tree()->is_fenced_frame();
-    if (!host()->owner_delegate() || is_fenced_frame) {
+    if (!host()->owner_delegate()) {
       host()->GetAssociatedFrameWidget()->SetViewportIntersection(
           intersection_state.Clone(), visual_properties);
     }
@@ -793,9 +792,8 @@ void RenderWidgetHostViewChildFrame::UpdateInheritedEffectiveTouchAction() {
 }
 
 void RenderWidgetHostViewChildFrame::UpdateRenderThrottlingStatus() {
-  // Send throttling status to subframes and embedded main frames except fenced
-  // frames.
-  if (host() && frame_connector_ && !host()->frame_tree()->is_fenced_frame()) {
+  // Send throttling status to subframes and embedded main frames.
+  if (host() && frame_connector_) {
     host()->GetAssociatedFrameWidget()->UpdateRenderThrottlingStatusForSubFrame(
         frame_connector_->IsThrottled(), frame_connector_->IsSubtreeThrottled(),
         frame_connector_->IsDisplayLocked());
@@ -969,7 +967,8 @@ void RenderWidgetHostViewChildFrame::NotifyHitTestRegionUpdated(
   // Unbounded surfaces requested from this view are positioned with this
   // view's transform to the root view, which comes from the hit test data.
   if (RenderWidgetHostViewBase* root_view = GetRootView()) {
-    if (UnboundedSurfaceWindow* window = root_view->GetUnboundedSurfaceWindow();
+    if (UnboundedSurfaceWindow* window =
+            root_view->unbounded_surface_controller().GetWindow();
         window && window->GetTargetView() == this) {
       window->NotifyTargetViewMoved();
     }

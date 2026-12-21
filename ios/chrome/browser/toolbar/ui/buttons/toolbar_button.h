@@ -8,7 +8,6 @@
 #import <UIKit/UIKit.h>
 
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_button_visibility.h"
-#import "ios/chrome/browser/toolbar/ui/buttons/toolbar_element_with_background.h"
 #import "ios/chrome/common/ui/elements/highlight_button.h"
 
 @protocol GeminiCommands;
@@ -16,7 +15,7 @@
 using ToolbarButtonImageLoader = UIImage* (^)(void);
 
 // Button displayed in the toolbar.
-@interface ToolbarButton : HighlightButton <ToolbarElementWithBackground>
+@interface ToolbarButton : HighlightButton
 
 // Handler for Gemini commands.
 @property(nonatomic, weak) id<GeminiCommands> geminiHandler;
@@ -39,6 +38,19 @@ using ToolbarButtonImageLoader = UIImage* (^)(void);
 // When true, shadow and background are removed from this button. Default NO.
 @property(nonatomic, assign) BOOL shadowAndBackgroundRemoved;
 
+// The color of the button's symbol while enabled. Defaults to nil, for the
+// toolbar's color.
+@property(nonatomic, strong) UIColor* symbolColor;
+
+// The color of the button's symbol while disabled. Defaults to nil, for a
+// translucent `symbolColor` (or toolbar's color).
+@property(nonatomic, strong) UIColor* disabledSymbolColor;
+
+// When true, the button doesn't change its look while pressed, for an owner
+// that shows its own press feedback. Default NO.
+@property(nonatomic, assign, getter=isPressFeedbackDisabled)
+    BOOL pressFeedbackDisabled;
+
 // The string to be used for the accessibility label when the blue dot is
 // visible.
 @property(nonatomic, copy) NSString* blueDotAccessibilityLabel;
@@ -46,6 +58,9 @@ using ToolbarButtonImageLoader = UIImage* (^)(void);
 // Initializer for this button in `incognito` with an `imageLoader`.
 - (instancetype)initWithImageLoader:(ToolbarButtonImageLoader)imageLoader
                           incognito:(BOOL)incognito;
+
+// Sets the alpha for the background color.
+- (void)setBackgroundAlpha:(CGFloat)backgroundAlpha;
 
 @end
 

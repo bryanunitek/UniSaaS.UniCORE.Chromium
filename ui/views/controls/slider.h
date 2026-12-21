@@ -13,6 +13,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/animation/animation_delegate.h"
 #include "ui/gfx/animation/slide_animation.h"
+#include "ui/views/metadata/view_factory.h"
 #include "ui/views/view.h"
 #include "ui/views/views_export.h"
 #include "ui/views/widget/widget_observer.h"
@@ -36,11 +37,6 @@ class VIEWS_EXPORT SliderListener {
                                   float value,
                                   float old_value,
                                   SliderChangeReason reason) = 0;
-
-  // Invoked when a drag starts or ends (more specifically, when the mouse
-  // button is pressed or released).
-  virtual void SliderDragStarted(Slider* sender) {}
-  virtual void SliderDragEnded(Slider* sender) {}
 
  protected:
   virtual ~SliderListener() = default;
@@ -127,12 +123,6 @@ class VIEWS_EXPORT Slider : public View,
   // Moves the button to the specified point and updates the value accordingly.
   void MoveButtonTo(const gfx::Point& point);
 
-  // Notify the listener_, if not NULL, that dragging started.
-  void OnSliderDragStarted();
-
-  // Notify the listener_, if not NULL, that dragging ended.
-  void OnSliderDragEnded();
-
   // views::View:
   gfx::Size CalculatePreferredSize(
       const SizeBounds& available_size) const override;
@@ -192,6 +182,15 @@ class VIEWS_EXPORT Slider : public View,
   bool pending_accessibility_value_change_ = false;
 };
 
+BEGIN_VIEW_BUILDER(VIEWS_EXPORT, Slider, View)
+VIEW_BUILDER_PROPERTY(float, Value)
+VIEW_BUILDER_PROPERTY(float, ValueIndicatorRadius)
+VIEW_BUILDER_PROPERTY(bool, EnableAccessibilityEvents)
+VIEW_BUILDER_PROPERTY(Slider::RenderingStyle, RenderingStyle)
+END_VIEW_BUILDER
+
 }  // namespace views
+
+DEFINE_VIEW_BUILDER(VIEWS_EXPORT, Slider)
 
 #endif  // UI_VIEWS_CONTROLS_SLIDER_H_

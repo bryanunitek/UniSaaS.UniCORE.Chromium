@@ -164,6 +164,7 @@ class CONTENT_EXPORT RenderWidgetHostViewMac
   input::CursorManager* GetCursorManager() override;
   void OnOldViewDidNavigatePreCommit() override;
   void OnNewViewDidNavigatePostCommit() override;
+  void ResetGestureDetection() override;
   void DidEnterBackForwardCache() override;
   void ActivatedOrEvictedFromBackForwardCache() override;
   void SetIsLoading(bool is_loading) override;
@@ -206,7 +207,7 @@ class CONTENT_EXPORT RenderWidgetHostViewMac
       const cc::RenderFrameMetadata& metadata) override;
   void DidNavigate() override;
 
-  void CreateUnboundedSurface(
+  std::unique_ptr<UnboundedSurfaceWindow> CreateUnboundedSurfaceWindow(
       const gfx::Rect& bounds_in_screen,
       base::WeakPtr<RenderWidgetHostViewBase> subframe_view) override;
 
@@ -224,6 +225,8 @@ class CONTENT_EXPORT RenderWidgetHostViewMac
   void UnlockKeyboard() override;
   bool IsKeyboardLocked() override;
   base::flat_map<std::string, std::string> GetKeyboardLayoutMap() override;
+  blink::mojom::InputEventResultState FilterInputEvent(
+      const blink::WebInputEvent& input_event) override;
   void GestureEventAck(const blink::WebGestureEvent& event,
                        blink::mojom::InputEventResultSource ack_source,
                        blink::mojom::InputEventResultState ack_result) override;

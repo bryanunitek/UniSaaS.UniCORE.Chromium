@@ -5,10 +5,11 @@
 #include "android_webview/browser/aw_contents_client_bridge.h"
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
@@ -22,12 +23,12 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/boringssl/src/include/openssl/ssl.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "android_webview/test/android_webview_unittests_jni/MockAwContentsClientBridge_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
 using net::SSLCertRequestInfo;
 using net::SSLPrivateKey;
 using net::X509Certificate;
@@ -53,7 +54,7 @@ class AwContentsClientBridgeTest : public Test {
                                const std::vector<std::string>& expected_names);
   // Create the TestBrowserThreads. Just instantiate the member variable.
   content::BrowserTaskEnvironment task_environment_;
-  base::android::ScopedJavaGlobalRef<jobject> jbridge_;
+  jni_zero::ScopedJavaGlobalRef<jobject> jbridge_;
   std::unique_ptr<AwContentsClientBridge> bridge_;
   scoped_refptr<SSLCertRequestInfo> cert_request_info_;
   scoped_refptr<X509Certificate> selected_cert_;
@@ -141,8 +142,7 @@ TEST_F(AwContentsClientBridgeTest,
       base::WrapUnique(new TestClientCertificateDelegate(this)));
   bridge_->ProvideClientCertificateResponse(
       env_, Java_MockAwContentsClientBridge_getRequestId(env_, jbridge_),
-      Java_MockAwContentsClientBridge_createTestCertChain(env_, jbridge_),
-      nullptr);
+      std::vector<std::string>{"\x01"}, nullptr);
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(nullptr, selected_cert_.get());
   EXPECT_EQ(nullptr, selected_key_.get());
@@ -159,7 +159,8 @@ TEST_F(AwContentsClientBridgeTest,
       cert_request_info_.get(),
       base::WrapUnique(new TestClientCertificateDelegate(this)));
   int requestId = Java_MockAwContentsClientBridge_getRequestId(env_, jbridge_);
-  bridge_->ProvideClientCertificateResponse(env_, requestId, nullptr, nullptr);
+  bridge_->ProvideClientCertificateResponse(env_, requestId, std::nullopt,
+                                            nullptr);
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(nullptr, selected_cert_.get());
   EXPECT_EQ(nullptr, selected_key_.get());

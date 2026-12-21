@@ -54,6 +54,7 @@ import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.init.ActivityProfileProvider;
 import org.chromium.chrome.browser.init.AsyncInitializationActivity;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
@@ -75,6 +76,8 @@ import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabwindow.TabWindowInfo;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+import org.chromium.chrome.browser.tabwindow.WindowId;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarManageable;
 import org.chromium.chrome.browser.ui.native_page.NativePage;
@@ -233,8 +236,9 @@ public class SearchActivity extends AsyncInitializationActivity
     /** Notified about events happening for the SearchActivity. */
     private static @Nullable SearchActivityDelegate sDelegate;
 
-    // The search session currently served by this activity. Replaced on every new intent.
-    SearchActivitySession mCurrentSession;
+    // The search session currently served by this activity. Null until the first handleNewIntent(),
+    // then replaced on every new intent.
+    @Nullable SearchActivitySession mCurrentSession;
 
     private final StartupMetricsTracker mStartupMetricsTracker;
     private final SearchUiCoordinator mSearchUiCoordinator;
@@ -260,6 +264,11 @@ public class SearchActivity extends AsyncInitializationActivity
     @Override
     protected boolean shouldDelayBrowserStartup() {
         return true;
+    }
+
+    @Override
+    protected boolean shouldClearIntentWhenRecreated() {
+        return false;
     }
 
     @Override
@@ -296,7 +305,11 @@ public class SearchActivity extends AsyncInitializationActivity
     @VisibleForTesting
     /* package */ @Nullable IntentCallback bindCallbackToCurrentSession(
             @Nullable IntentCallback callback) {
-        if (callback == null || !ChromeFeatureList.sOneStepAimAccess.isEnabled()) return callback;
+        if (callback == null
+                || mCurrentSession == null
+                || !ChromeFeatureList.sOneStepAimAccess.isEnabled()) {
+            return callback;
+        }
 
         SearchActivitySession launchingSession = mCurrentSession;
         return (resultCode, data) -> {
@@ -315,7 +328,8 @@ public class SearchActivity extends AsyncInitializationActivity
     protected void triggerLayoutInflation() {
         enableHardwareAcceleration();
         boolean isIncognito = SearchActivityUtils.getIntentIncognitoStatus(getIntent());
-        mSearchBoxDataProvider.initialize(this, isIncognito);
+        mSearchBoxDataProvider.initialize(
+                this, /* isIncognitoBranded= */ isIncognito, /* isOffTheRecord= */ isIncognito);
 
         ViewGroup rootView = (ViewGroup) getWindow().getDecorView().getRootView();
         // Setting fitsSystemWindows to false ensures that the root view doesn't consume the
@@ -375,9 +389,9 @@ public class SearchActivity extends AsyncInitializationActivity
     @VisibleForTesting
     /* package */ void handleNewIntent(Intent intent, boolean activityPresent) {
         setIntent(intent);
-        beginSession(intent);
-        @IntentOrigin int intentOrigin = mCurrentSession.intentOrigin;
-        @SearchType int searchType = mCurrentSession.searchType;
+        SearchActivitySession session = beginSession(intent);
+        @IntentOrigin int intentOrigin = session.intentOrigin;
+        @SearchType int searchType = session.searchType;
 
         if (mUmaActivityObserver != null) mUmaActivityObserver.endUmaSession();
         mUmaActivityObserver =
@@ -393,8 +407,6 @@ public class SearchActivity extends AsyncInitializationActivity
 
         LocationBarEmbedderUiOverrides locationBarUiOverrides =
                 mSearchUiCoordinator.getLocationBarUiOverrides();
-
-        mSearchBoxDataProvider.setCurrentUrl(SearchActivityUtils.getIntentUrl(intent));
 
         switch (intentOrigin) {
             case IntentOrigin.QUICK_ACTION_SEARCH_WIDGET:
@@ -427,8 +439,7 @@ public class SearchActivity extends AsyncInitializationActivity
                 break;
         }
 
-        maybeAcquireArchivedTabsLease();
-        beginQuery();
+        beginQuery(session);
     }
 
     /**
@@ -436,27 +447,26 @@ public class SearchActivity extends AsyncInitializationActivity
      *
      * @param intent The incoming search intent.
      */
-    private void beginSession(Intent intent) {
+    private SearchActivitySession beginSession(Intent intent) {
         endSession();
-        mCurrentSession = SearchActivityUtils.getIntentSession(intent);
+        SearchActivitySession session = SearchActivityUtils.getIntentSession(intent);
+        mCurrentSession = session;
+        mSearchBoxDataProvider.setCurrentUrl(session.currentUrl);
+        maybeAcquireArchivedTabsLease();
+        return session;
     }
 
     /**
      * Ends the current session, if any.
      *
-     * <p>The draft is kept across focus loss, so it must be discarded here: otherwise it would leak
-     * into the next session, and the Omnibox would keep the active input and ignore the new
-     * session's request type.
+     * <p>Clears the active Omnibox input and Fusebox session state so drafts and prior-session
+     * controllers are torn down before the next session starts.
      */
     private void endSession() {
         releaseArchivedTabsLease();
         if (mCurrentSession == null) return;
-        // With the feature off, focus is still cleared on top-resumed loss, so there is no draft
-        // to discard here; keep legacy behavior unchanged.
-        if (ChromeFeatureList.sOneStepAimAccess.isEnabled()) {
-            // End the Omnibox input.
-            mSearchUiCoordinator.getLocationBarCoordinator().setUrlBarFocus(null);
-        }
+        mSearchUiCoordinator.getLocationBarCoordinator().setUrlBarFocus(null);
+        mCurrentSession = null;
     }
 
     @Override
@@ -467,6 +477,12 @@ public class SearchActivity extends AsyncInitializationActivity
                         getLifecycleDispatcher(), ProfileTokenUtils.getProfileToken(getIntent()));
         profileProvider.runSyncOrOnAvailable(
                 (provider) -> {
+                    if (isActivityFinishingOrDestroyed()) return;
+                    if (provider.getOriginalProfile().shutdownStarted()) {
+                        // Close the activity if its profile is already being destroyed.
+                        finish();
+                        return;
+                    }
                     mProfileSupplier.set(ProfileProvider.getOrCreateProfile(provider, isIncognito));
                 });
         return profileProvider;
@@ -490,6 +506,7 @@ public class SearchActivity extends AsyncInitializationActivity
     }
 
     private void finishNativeInitializationWithProfile(Profile profile) {
+        assumeNonNull(mCurrentSession);
         if (mCurrentSession.intentOrigin == IntentOrigin.HUB) {
             setHubSearchBoxUrlBarElements();
             maybeAcquireArchivedTabsLease();
@@ -522,7 +539,7 @@ public class SearchActivity extends AsyncInitializationActivity
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (!ChromeFeatureList.sKeyboardEscBackNavigation.isEnabled()
+        if (!ChromeFeatures.KeyboardEscBackNavigation.isEnabled()
                 || !KeyNavigationUtil.isEscape(event)) {
             return super.dispatchKeyEvent(event);
         }
@@ -540,6 +557,7 @@ public class SearchActivity extends AsyncInitializationActivity
     @VisibleForTesting
     void finishDeferredInitialization() {
         DeferredStartupHandler.getInstance().queueDeferredTasksOnIdleHandler();
+        assumeNonNull(mCurrentSession);
         mSearchUiCoordinator
                 .getSearchBox()
                 .onDeferredStartup(mCurrentSession.searchType, assertNonNull(getWindowAndroid()));
@@ -554,7 +572,21 @@ public class SearchActivity extends AsyncInitializationActivity
     @Override
     public void onNewIntent(Intent newIntent, Intent oldIntent) {
         super.onNewIntent(newIntent, oldIntent);
+        if (shouldRecreateForIntent(oldIntent, newIntent)) {
+            recreate();
+            return;
+        }
         handleNewIntent(newIntent, true);
+    }
+
+    private static boolean shouldRecreateForIntent(Intent oldIntent, Intent newIntent) {
+        if (!TextUtils.equals(
+                ProfileTokenUtils.getProfileToken(oldIntent),
+                ProfileTokenUtils.getProfileToken(newIntent))) {
+            return true;
+        }
+        return SearchActivityUtils.getIntentIncognitoStatus(oldIntent)
+                != SearchActivityUtils.getIntentIncognitoStatus(newIntent);
     }
 
     @Override
@@ -600,11 +632,11 @@ public class SearchActivity extends AsyncInitializationActivity
         return mSnackbarManager;
     }
 
-    private void beginQuery() {
+    private void beginQuery(SearchActivitySession session) {
         RecordHistogram.recordBooleanHistogram(
-                HISTOGRAM_LAUNCHED_WITH_QUERY, !TextUtils.isEmpty(mCurrentSession.query));
+                HISTOGRAM_LAUNCHED_WITH_QUERY, !TextUtils.isEmpty(session.query));
 
-        mSearchUiCoordinator.beginQuery(mCurrentSession, getWindowAndroid());
+        mSearchUiCoordinator.beginQuery(session, getWindowAndroid());
         updateSystemBarColors();
     }
 
@@ -632,23 +664,22 @@ public class SearchActivity extends AsyncInitializationActivity
     @SuppressWarnings("NullAway")
     @Override
     protected void onDestroy() {
-        if (mSearchUiCoordinator != null) {
-            endSession();
-            mSearchUiCoordinator.removeUrlFocusChangeListener(this);
-            mSearchUiCoordinator.destroy();
-        }
+        endSession();
+        mSearchUiCoordinator.removeUrlFocusChangeListener(this);
+        mSearchUiCoordinator.destroy();
         mSearchBoxDataProvider.destroy();
         mHandler.removeCallbacksAndMessages(null);
         if (mSnackbarManager != null) {
             mSnackbarManager.destroy();
             mSnackbarManager = null;
         }
-        releaseArchivedTabsLease();
         super.onDestroy();
     }
 
     private void maybeAcquireArchivedTabsLease() {
-        if (isActivityFinishingOrDestroyed() || mCurrentSession.intentOrigin != IntentOrigin.HUB) {
+        if (isActivityFinishingOrDestroyed()
+                || mCurrentSession == null
+                || mCurrentSession.intentOrigin != IntentOrigin.HUB) {
             return;
         }
         Profile profile = mProfileSupplier.get();
@@ -720,7 +751,7 @@ public class SearchActivity extends AsyncInitializationActivity
         Intent intent = SearchActivityUtils.createIntentForStartActivity(params);
         if (intent == null) return;
 
-        if (mCurrentSession.intentOrigin == IntentOrigin.SEARCH_WIDGET) {
+        if (mCurrentSession != null && mCurrentSession.intentOrigin == IntentOrigin.SEARCH_WIDGET) {
             intent.putExtra(SearchWidgetProvider.EXTRA_FROM_SEARCH_WIDGET, true);
         }
 
@@ -728,6 +759,12 @@ public class SearchActivity extends AsyncInitializationActivity
             intent.putExtra(Browser.EXTRA_APPLICATION_ID, getApplicationContext().getPackageName());
             intent.putExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true);
             IntentUtils.addTrustedIntentExtras(intent);
+        }
+
+        // Tell Chrome which window started the search, so it can open the result there.
+        @WindowId int windowId = SearchActivityUtils.getIntentOriginWindow(getIntent());
+        if (windowId != TabWindowManager.INVALID_WINDOW_ID) {
+            intent.putExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, windowId);
         }
 
         IntentUtils.safeStartActivity(
@@ -924,8 +961,7 @@ public class SearchActivity extends AsyncInitializationActivity
                 () ->
                         PasswordManagerLauncher.showPasswordSettings(
                                 this,
-                                assumeNonNull(getProfileProviderSupplier().get())
-                                        .getOriginalProfile(),
+                                assumeNonNull(mProfileSupplier.get()).getOriginalProfile(),
                                 ManagePasswordsReferrer.CHROME_SETTINGS,
                                 getModalDialogManagerSupplier().asNonNull().get(),
                                 /* managePasskeys= */ false),
@@ -997,7 +1033,9 @@ public class SearchActivity extends AsyncInitializationActivity
         // For hub search use in split screen and multi window mode, search activity should be
         // dismissed when focus is lost to prevent focus from causing the suggestion list to flicker
         // on window toggling.
-        if (!isTopResumedActivity && mCurrentSession.intentOrigin == IntentOrigin.HUB) {
+        if (!isTopResumedActivity
+                && mCurrentSession != null
+                && mCurrentSession.intentOrigin == IntentOrigin.HUB) {
             finish(TerminationReason.ACTIVITY_FOCUS_LOST, null);
             return;
         }

@@ -20,12 +20,14 @@ import type Protocol from 'devtools-protocol';
 import {
   type Browser,
   type EmptyResult,
+  type GoogBrowser,
   InvalidArgumentException,
   NoSuchUserContextException,
   type Session,
   UnknownErrorException,
   UnsupportedOperationException,
 } from '../../../protocol/protocol.js';
+import {Mutex} from '../../../utils/Mutex.js';
 import type {CdpClient} from '../../BidiMapper.js';
 import type {BrowsingContextStorage} from '../context/BrowsingContextStorage.js';
 
@@ -37,6 +39,7 @@ export class BrowserProcessor {
   readonly #browsingContextStorage: BrowsingContextStorage;
   readonly #configStorage: ContextConfigStorage;
   readonly #userContextStorage: UserContextStorage;
+  readonly #fileDialogBehaviorMutex = new Mutex();
 
   constructor(
     browserCdpClient: CdpClient,
@@ -66,19 +69,16 @@ export class BrowserProcessor {
   }
 
   async createUserContext(
-    params: Record<string, any>,
+    params: GoogBrowser.CreateUserContextParameters,
   ): Promise<Browser.CreateUserContextResult> {
-    // `params` is a record to provide legacy `goog:` parameters. Now as the `proxy`
+    // `params` includes the legacy `goog:` proxy parameters. Now as the `proxy`
     // parameter is specified, we should get rid of `goog:proxyServer` and
-    // `goog:proxyBypassList` and make the params of type
-    // `Browser.CreateUserContextParameters`.
-
-    const w3cParams = params as Browser.CreateUserContextParameters;
+    // `goog:proxyBypassList`.
 
     const globalConfig = this.#configStorage.getGlobalConfig();
-    if (w3cParams.acceptInsecureCerts !== undefined) {
+    if (params.acceptInsecureCerts !== undefined) {
       if (
-        w3cParams.acceptInsecureCerts === false &&
+        params.acceptInsecureCerts === false &&
         globalConfig.acceptInsecureCerts === true
       )
         // TODO: https://github.com/GoogleChromeLabs/chromium-bidi/issues/3398
@@ -89,23 +89,21 @@ export class BrowserProcessor {
 
     const request: Protocol.Target.CreateBrowserContextRequest = {};
 
-    if (w3cParams.proxy) {
-      const proxyStr = getProxyStr(w3cParams.proxy);
+    if (params.proxy) {
+      const proxyStr = getProxyStr(params.proxy);
       if (proxyStr) {
         request.proxyServer = proxyStr;
       }
-      if (w3cParams.proxy.noProxy) {
-        request.proxyBypassList = w3cParams.proxy.noProxy.join(',');
+      if (params.proxy.noProxy) {
+        request.proxyBypassList = params.proxy.noProxy.join(',');
       }
     } else {
       // TODO: remove after Puppeteer stops using it.
       if (params['goog:proxyServer'] !== undefined) {
         request.proxyServer = params['goog:proxyServer'];
       }
-      const proxyBypassList: string[] | undefined =
-        params['goog:proxyBypassList'] ?? undefined;
-      if (proxyBypassList) {
-        request.proxyBypassList = proxyBypassList.join(',');
+      if (params['goog:proxyBypassList']) {
+        request.proxyBypassList = params['goog:proxyBypassList'].join(',');
       }
     }
 
@@ -368,6 +366,39 @@ export class BrowserProcessor {
     );
 
     return {};
+  }
+
+  async setFileDialogBehavior(
+    params: Browser.SetFileDialogBehaviorParameters,
+  ): Promise<EmptyResult> {
+    return await this.#fileDialogBehaviorMutex.run(async () => {
+      const {relatedBrowsingContexts, rollback} =
+        await this.#configStorage.updateConfigWithRollback(
+          {
+            fileDialogBehavior: params.fileDialogBehavior,
+          },
+          undefined,
+          params.userContexts,
+        );
+
+      try {
+        await Promise.all(
+          relatedBrowsingContexts.map(
+            async (context) => await context.updateFileDialogInterception(),
+          ),
+        );
+      } catch (err) {
+        const contextsToResync = rollback();
+        await Promise.allSettled(
+          contextsToResync.map(
+            async (context) => await context.updateFileDialogInterception(),
+          ),
+        );
+        throw err;
+      }
+
+      return {};
+    });
   }
 }
 

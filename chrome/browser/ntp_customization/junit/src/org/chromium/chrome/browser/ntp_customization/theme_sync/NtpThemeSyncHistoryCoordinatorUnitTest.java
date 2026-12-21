@@ -69,6 +69,7 @@ import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgrou
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataThemeCollection;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.components.image_fetcher.ImageFetcher;
 import org.chromium.components.image_fetcher.ImageFetcher.Params;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -102,7 +103,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
     @Mock private NtpCustomizationConfigManager mNtpCustomizationConfigManager;
     @Mock private NtpThemeCollectionManager mThemeCollectionManager;
     @Mock private Profile mProfile;
-    @Mock private CrossDeviceThemeTracker.Natives mCrossDeviceThemeTrackerJni;
     @Mock private ImageFetcher mMockImageFetcher;
     @Mock private ImageFetcher mMockNetworkImageFetcher;
     @Captor private ArgumentCaptor<Callback<List<BackgroundCollection>>> mCollectionsCallbackCaptor;
@@ -118,16 +118,16 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
 
     @Before
     public void setUp() {
-        CrossDeviceThemeTracker.setInstanceForTesting(mCrossDeviceThemeTrackerJni);
         mContext =
                 new ContextThemeWrapper(
                         ApplicationProvider.getApplicationContext(),
                         R.style.Theme_BrowserUI_DayNight);
+        when(mProfile.getBaseName()).thenReturn(ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         NtpCustomizationConfigManager.setInstanceForTesting(mNtpCustomizationConfigManager);
         doAnswer(
                         invocation -> {
-                            NtpBackgroundDataBase data = invocation.getArgument(1);
+                            NtpBackgroundDataBase data = invocation.getArgument(0);
                             if (data instanceof NtpBackgroundDataThemeCollection themeData) {
                                 if (!themeData.isBitmapSaved()) {
                                     Bitmap bitmap = themeData.getBitmap();
@@ -150,9 +150,10 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
                             return null;
                         })
                 .when(mNtpCustomizationConfigManager)
-                .onBackgroundDataChanged(eq(mContext), any());
+                .onBackgroundDataChanged(any());
 
-        mNtpBackgroundDataManager = new NtpBackgroundDataManager(mContext);
+        mNtpBackgroundDataManager =
+                new NtpBackgroundDataManager(ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         NtpBackgroundDataManager.resetSharedPreference();
 
         mParentView =
@@ -247,7 +248,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Save some local history.
         NtpBackgroundDataColor localColor =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -281,7 +281,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Save some local history.
         NtpBackgroundDataColor localColor =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -305,7 +304,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Save some local history.
         NtpBackgroundDataColor localColor =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -370,7 +368,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Setup data: Default and one remote history (no local history)
         NtpBackgroundDataCustomizedColor remoteColor =
                 new NtpBackgroundDataCustomizedColor(
-                        mContext,
                         PlatformType.IOS,
                         /* primaryColorLight= */ Color.BLUE,
                         /* primaryColorDark= */ Color.BLUE,
@@ -403,7 +400,7 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         adapter.setSelectedPosition(position, /* isFromClick= */ true);
 
         // Verify delegate isn't notified.
-        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any(), any());
+        verify(mNtpCustomizationConfigManager, never()).onBackgroundDataChanged(any());
     }
 
     @Test
@@ -411,7 +408,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Setup data: Default and one local history.
         NtpBackgroundDataColor localColor =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -427,7 +423,7 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         int position = 0;
         adapter.setSelectedPosition(position, /* isFromClick= */ true);
 
-        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(eq(mContext), any());
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(any());
         verify(mBottomSheetDelegate).onNewColorSelected(eq(true));
 
         clearInvocations(mNtpCustomizationConfigManager, mBottomSheetDelegate);
@@ -459,7 +455,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // 1. Initial Setup: one local (BLUE), one remote (CYAN).
         NtpBackgroundDataColor localColor1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -467,7 +462,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
 
         NtpBackgroundDataCustomizedColor remoteColor1 =
                 new NtpBackgroundDataCustomizedColor(
-                        mContext,
                         PlatformType.IOS,
                         /* primaryColorLight= */ Color.CYAN,
                         /* primaryColorDark= */ Color.CYAN,
@@ -501,7 +495,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // 2. Update Setup: add new local (VIRIDIAN), add new remote (GREEN).
         NtpBackgroundDataColor localColor2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_VIRIDIAN,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -509,7 +502,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
 
         NtpBackgroundDataCustomizedColor remoteColor2 =
                 new NtpBackgroundDataCustomizedColor(
-                        mContext,
                         PlatformType.IOS,
                         /* primaryColorLight= */ Color.GREEN,
                         /* primaryColorDark= */ Color.GREEN,
@@ -553,7 +545,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Save ORANGE (one of the extra default options) as local history.
         NtpBackgroundDataColor localColor =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_ORANGE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -584,21 +575,18 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
         // Save 3 local history items (reaches MAXIMUM_LOCAL_HISTORY).
         NtpBackgroundDataColor localColor1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         mNtpBackgroundDataManager.saveUserSelectedBackgroundTypeToSharedPreference(localColor1);
         NtpBackgroundDataColor localColor2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_AQUA,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         mNtpBackgroundDataManager.saveUserSelectedBackgroundTypeToSharedPreference(localColor2);
         NtpBackgroundDataColor localColor3 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_GREEN,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -733,7 +721,8 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
                 new NtpBackgroundDataThemeCollection(
                         PlatformType.ANDROID,
                         info,
-                        Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888));
+                        Bitmap.createBitmap(BITMAP_SIZE, BITMAP_SIZE, Bitmap.Config.ARGB_8888),
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mNtpBackgroundDataManager.saveUserSelectedBackgroundTypeToSharedPreference(localTheme);
         when(mNtpCustomizationConfigManager.getNtpBackgroundData()).thenReturn(localTheme);
 
@@ -1032,7 +1021,8 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         /* primaryColor= */ null,
-                        fileIdHash);
+                        fileIdHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         mNtpBackgroundDataManager.saveUserSelectedBackgroundTypeToSharedPreference(localTheme);
 
@@ -1097,8 +1087,7 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
 
     private void assertBackgroundDataChangedImpl(
             NtpBackgroundDataBase expectedData, boolean expectedRecreate) {
-        verify(mNtpCustomizationConfigManager)
-                .onBackgroundDataChanged(eq(mContext), eq(expectedData));
+        verify(mNtpCustomizationConfigManager).onBackgroundDataChanged(eq(expectedData));
         verify(mBottomSheetDelegate).onNewColorSelected(eq(expectedRecreate));
     }
 
@@ -1343,7 +1332,8 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         /* primaryColor= */ isBitmapSaved ? Color.BLUE : null,
-                        "remote_theme_hash");
+                        "remote_theme_hash",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         remoteTheme.setIsBitmapSaved(isBitmapSaved);
         return remoteTheme;
     }
@@ -1367,7 +1357,8 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         primaryColor,
-                        TEST_FILE_ID_HASH);
+                        TEST_FILE_ID_HASH,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         theme.setIsBitmapSaved(/* isBitmapSaved= */ true);
         return theme;
     }
@@ -1386,7 +1377,6 @@ public class NtpThemeSyncHistoryCoordinatorUnitTest {
     private NtpBackgroundDataCustomizedColor createCustomizedColorImpl(
             @PlatformType int platformType, int primaryColor) {
         return new NtpBackgroundDataCustomizedColor(
-                mContext,
                 platformType,
                 /* primaryColorLight= */ primaryColor,
                 /* primaryColorDark= */ primaryColor,

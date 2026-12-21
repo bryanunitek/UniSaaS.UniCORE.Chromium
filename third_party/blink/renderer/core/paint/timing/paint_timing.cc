@@ -39,6 +39,7 @@
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/timing/animation_frame_timing_info.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/performance_entry.h"
 #include "third_party/blink/renderer/core/timing/performance_timing_for_reporting.h"
 #include "third_party/blink/renderer/core/timing/soft_navigation_heuristics.h"
@@ -997,8 +998,16 @@ void PaintTiming::OnRestoredFromBackForwardCache() {
 }
 
 void PaintTiming::NotifyPaintFinished() {
-  DOMWindowPerformance::performance(CHECK_DEREF(GetDocument()->domWindow()))
-      ->OnPaintFinished();
+  LocalDOMWindow& window = CHECK_DEREF(GetDocument()->domWindow());
+  // TODO(crbug.com/567919259): Move the paused-context and real BeginMainFrame
+  // guards upstream for all PaintTiming clients.
+  if (FrameWidget* widget = GetFrame()->GetWidgetForLocalRoot()) {
+    if (base::TimeTicks render_start_time = widget->CurrentRenderStartTime();
+        !render_start_time.is_null()) {
+      EventTiming::From(window).OnPaintFinished(
+          render_start_time, last_rendering_update_end_time_);
+    }
+  }
   paint_timing_detector_->NotifyPaintFinished();
 
   MarkPaintTimingInternal();

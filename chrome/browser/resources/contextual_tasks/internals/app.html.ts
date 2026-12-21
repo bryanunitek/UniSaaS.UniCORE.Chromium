@@ -120,6 +120,24 @@ export function getHtml(this: ContextualTasksInternalsAppElement) {
       ${this.forcedHostError_ ? html`
         <div class="override-error">${this.forcedHostError_}</div>
       ` : ''}
+      <div class="host-presets-row" role="group"
+          aria-labelledby="hostPresetsLabel">
+        <span id="hostPresetsLabel" class="host-presets-label">
+          Quick toggles:
+        </span>
+        ${this.getForcedHostPresets_().map(item => html`
+          <cr-chip id="${item.id}"
+              ?selected="${this.isForcedHostPresetActive_(item.host)}"
+              chip-aria-label="${item.label} (${item.host})"
+              title="${item.host}" data-host="${item.host}"
+              @click="${this.onForcedHostPresetClick_}">
+            ${this.isForcedHostPresetActive_(item.host) ? html`
+              <cr-icon icon="cr:check" aria-hidden="true"></cr-icon>
+            ` : ''}
+            ${item.label}
+          </cr-chip>
+        `)}
+      </div>
       <div class="debug-row">
         <span class="debug-label">Forced Params:</span>
         <div class="param-inputs">
@@ -179,6 +197,32 @@ export function getHtml(this: ContextualTasksInternalsAppElement) {
         --></div>
       </div>
     </div>
+<if expr="not is_android">
+    ${this.eligibilityState_?.isRearchitectureEnabled ? html`
+      <div class="card debug-section">
+        <h2>Visual Debugging</h2>
+        <div class="debug-toggle-row">
+          <div class="debug-toggle-text">
+            <span id="debugUiBordersLabel" class="debug-toggle-title">
+              Highlight Chrome-rendered UI
+            </span>
+            <span id="debugUiBordersDescription"
+                class="debug-toggle-description">
+              Show a dashed red border around Chrome-rendered Contextual Tasks
+              surfaces on new side panel opens (extension iframes and top
+              toolbar).
+            </span>
+          </div>
+          <cr-toggle id="debugUiBordersToggle"
+              aria-labelledby="debugUiBordersLabel"
+              aria-describedby="debugUiBordersDescription"
+              ?checked="${this.debugUiBordersEnabled_}"
+              @change="${this.onDebugUiBordersChange_}">
+          </cr-toggle>
+        </div>
+      </div>
+    ` : ''}
+</if>
   </div>
   <div slot="tab">Eligibility</div>
   <div slot="panel">

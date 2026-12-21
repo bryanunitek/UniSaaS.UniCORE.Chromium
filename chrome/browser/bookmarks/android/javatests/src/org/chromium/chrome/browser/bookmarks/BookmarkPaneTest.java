@@ -23,7 +23,6 @@ import static org.chromium.chrome.browser.tasks.tab_management.TabUiTestHelper.e
 import android.view.View;
 
 import androidx.test.filters.MediumTest;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.hamcrest.Matcher;
 import org.junit.After;
@@ -34,19 +33,19 @@ import org.junit.runner.RunWith;
 
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.Features.DisableFeatures;
+import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.BookmarkTestUtil;
-import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.DeviceRestriction;
 
@@ -54,9 +53,6 @@ import org.chromium.ui.test.util.DeviceRestriction;
 @RunWith(ChromeJUnit4ClassRunner.class)
 @Batch(Batch.PER_CLASS)
 @EnableFeatures(ChromeFeatureList.BOOKMARK_PANE_ANDROID)
-// The desktop bookmark popup is a focusable window that takes focus away from the activity
-// window, which blocks the Hub navigation these tests exercise.
-@DisableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_POPUP)
 public class BookmarkPaneTest {
     @Rule
     public AutoResetCtaTransitTestRule mCtaTestRule =
@@ -89,6 +85,8 @@ public class BookmarkPaneTest {
     @Test
     @MediumTest
     @Restriction({DeviceRestriction.RESTRICTION_TYPE_NON_AUTO})
+    // https://crbug.com/598155212
+    @DisableIf.Device(DeviceFormFactor.ONLY_TABLET)
     public void testBookmarkSearchMatch() {
         bookmarkPageOneAndEnterPane();
 
@@ -125,11 +123,15 @@ public class BookmarkPaneTest {
 
     private WebPageStation bookmarkPage(String url) {
         WebPageStation page = mStartingPage.loadWebPageProgrammatically(url);
-        BookmarkTestUtil.waitForBookmarkModelLoaded();
-        MenuUtils.invokeCustomMenuActionSync(
-                InstrumentationRegistry.getInstrumentation(),
-                mCtaTestRule.getActivity(),
-                R.id.bookmark_this_page_id);
+        BookmarkTestUtil.waitForBookmarkModelLoaded(
+                mCtaTestRule.getProfile(/* incognito= */ false));
+        Tab tab = page.getTab();
+        runOnUiThreadBlocking(
+                () -> {
+                    BookmarkModel model = BookmarkModel.getForProfile(tab.getProfile());
+                    model.addBookmark(
+                            model.getDefaultBookmarkFolder(), 0, tab.getTitle(), tab.getUrl());
+                });
         return page;
     }
 
@@ -146,7 +148,8 @@ public class BookmarkPaneTest {
                                 isDescendantOfA(withId(R.id.pane_switcher)),
                                 withContentDescription(containsString("Bookmarks"))))
                 .perform(click());
-        BookmarkTestUtil.waitForBookmarkModelLoaded();
+        BookmarkTestUtil.waitForBookmarkModelLoaded(
+                mCtaTestRule.getProfile(/* incognito= */ false));
     }
 
     // The search box is in the bookmark toolbar on phones and tablets and in a separate row with

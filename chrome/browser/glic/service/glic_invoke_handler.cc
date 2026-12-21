@@ -5,6 +5,7 @@
 #include "chrome/browser/glic/service/glic_invoke_handler.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,12 +21,14 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
+#include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
 #include "chrome/browser/glic/service/glic_instance_helper.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
+#include "chrome/browser/glic/service/glic_invoke_preparation.h"
 #include "chrome/browser/glic/service/glic_invoke_task.h"
 #include "chrome/browser/glic/service/metrics/glic_invoke_metrics.h"
 #include "chrome/browser/profiles/profile.h"
@@ -45,6 +48,16 @@ namespace glic {
 
 namespace {
 constexpr base::TimeDelta kDefaultTimeout = base::Minutes(1);
+
+std::optional<std::string> GetRequestedTurnId(
+    const GlicInvokeOptions& options) {
+  const auto* conv_id =
+      std::get_if<ConversationId>(&options.target.conversation);
+  if (!conv_id || !conv_id->turn_id || conv_id->turn_id->empty()) {
+    return std::nullopt;
+  }
+  return *conv_id->turn_id;
+}
 
 ShowOptions CreateShowOptions(
     const GlicInvokeHandler::ResolvedTarget& resolved_target,
@@ -75,6 +88,7 @@ ShowOptions CreateShowOptions(
       resolved_target);
   show_options.invocation_source = options.GetInvocationSource();
   show_options.focus_on_show = options.focus_on_show;
+  show_options.turn_id = GetRequestedTurnId(options);
   return show_options;
 }
 
@@ -398,7 +412,10 @@ bool GlicInvokeHandler::RequiresClientInvoke(const GlicInvokeOptions& options,
   // Note: these conditions mirror the options populated by
   // CreateMojoOptions(). `actuation_tab_id` is intentionally not checked, as
   // it is only populated when `actuation_target` is `kTargetSurface`, which is
-  // already covered below.
+  // already covered below. `ConversationId::turn_id` is also intentionally
+  // excluded: when the panel is already open, turn navigation is sent via
+  // `InvokeOptions::navigate_to_turn` without conflicting with or superseding
+  // an in-progress client invoke (such as an active actuation).
   const auto* payload =
       std::get_if<mojom::InvocationPayloadPtr>(&options.source_or_payload);
   const mojom::ActuationTarget actuation_target =
@@ -422,6 +439,15 @@ void GlicInvokeHandler::Invoke() {
   // properly logged to the corresponding source.
   instance_->instance_metrics().MaybeSetInitialInvocationSource(
       options_.GetInvocationSource());
+
+  // Route eligible profiles to Android native FRE. Keep here (after all
+  // coordinator rejections): this logs, and can activate the Finch study.
+  const NativeFreSelectionOutcome fre_selection =
+      GetNativeFreSelectionOutcome(options_, instance_->profile());
+  instance_->instance_metrics().RecordNativeFreSelectionOutcome(fre_selection);
+  if (fre_selection == NativeFreSelectionOutcome::kNative) {
+    options_.fre_override = mojom::FreOverride::kNativeFre;
+  }
 
   timeout_timer_.Start(FROM_HERE, options_.timeout.value_or(kDefaultTimeout),
                        base::BindOnce(&GlicInvokeHandler::OnTimeout,
@@ -491,6 +517,9 @@ void GlicInvokeHandler::Invoke() {
   if (options_.fre_override != mojom::FreOverride::kUnspecified) {
     show_options.fre_override = options_.fre_override;
   }
+  show_options.defer_native_fre_until_ready =
+      fre_selection == NativeFreSelectionOutcome::kWebSignedOut ||
+      fre_selection == NativeFreSelectionOutcome::kWebSignInError;
 
   if (!options_.tab_sharing.tabs_to_pin.empty()) {
     CHECK(options_.tab_sharing.pin_trigger != GlicPinTrigger::kUnknown);
@@ -531,10 +560,17 @@ void GlicInvokeHandler::Invoke() {
             weak_ptr_factory_.GetWeakPtr())));
   };
 
+  const std::optional<std::string> requested_turn_id =
+      GetRequestedTurnId(options_);
+
   if (should_show_panel) {
+    const auto* tab_surface = std::get_if<TabSurface>(&resolved_target_);
+    const bool activate_surface = tab_surface && tab_surface->activate;
     tasks.push_back(std::make_unique<ShowInstanceTask>(
-        *instance_, show_options,
+        *instance_, show_options, activate_surface,
         base::BindOnce(&GlicInvokeHandler::OnShowInstanceCompleted,
+                       weak_ptr_factory_.GetWeakPtr()),
+        base::BindOnce(&GlicInvokeHandler::OnError,
                        weak_ptr_factory_.GetWeakPtr())));
     if (!wait_for_panel_stabilization) {
       maybe_enqueue_on_panel_opened();
@@ -544,7 +580,10 @@ void GlicInvokeHandler::Invoke() {
         *instance_, GetTab().GetHandle()));
   }
   tasks.push_back(std::make_unique<MaybeInitializeHiddenClientTask>(
-      &*instance_, options_.GetInvocationSource(), options_.fre_override));
+      &*instance_, options_.GetInvocationSource(), options_.fre_override,
+      requested_turn_id,
+      base::BindOnce(&GlicInvokeHandler::OnHiddenClientTurnIdDelivered,
+                     weak_ptr_factory_.GetWeakPtr())));
   // Waiting for the client to be ready subsumes waiting for it to connect:
   // `client_load_state()` is `kReady` exactly while the client is connected and
   // responsive. Unlike a bare connection wait, this fails the invocation if the
@@ -598,9 +637,15 @@ void GlicInvokeHandler::Invoke() {
         std::make_unique<WaitForFreCompletionTask>(instance_->profile()));
   }
 
-  if (requires_client_invoke_) {
+  if (requires_client_invoke_ || requested_turn_id.has_value()) {
+    // base::Unretained(this) is safe because `SendToClientTask` is owned by
+    // `main_task_` on `this`.
     tasks.push_back(std::make_unique<SendToClientTask>(
-        &*instance_, std::move(mojo_options), auto_submit_passkey_));
+        &*instance_, std::move(mojo_options), auto_submit_passkey_,
+        base::BindRepeating(&GlicInvokeHandler::ShouldSendClientInvoke,
+                            base::Unretained(this)),
+        base::BindOnce(&GlicInvokeHandler::PrepareClientInvokeOptions,
+                       base::Unretained(this))));
   }
 
   if (IsActuatingFeatureMode()) {
@@ -688,8 +733,30 @@ void GlicInvokeHandler::OnConversationInfoChanged(
   conversation_subscription_ = {};
 }
 
-void GlicInvokeHandler::OnShowInstanceCompleted(bool panel_opened) {
-  panel_opened_by_show_ = panel_opened;
+void GlicInvokeHandler::OnShowInstanceCompleted(ShowInstanceResult result) {
+  panel_opened_by_show_ = result.panel_opened;
+  turn_id_delivered_via_panel_open_ |= result.turn_id_delivered;
+}
+
+void GlicInvokeHandler::OnHiddenClientTurnIdDelivered() {
+  turn_id_delivered_via_panel_open_ = true;
+}
+
+bool GlicInvokeHandler::ShouldSendClientInvoke() const {
+  return requires_client_invoke_ || (GetRequestedTurnId(options_).has_value() &&
+                                     !turn_id_delivered_via_panel_open_ &&
+                                     instance_->host().IsWebClientConnected());
+}
+
+mojom::InvokeOptionsPtr GlicInvokeHandler::PrepareClientInvokeOptions(
+    mojom::InvokeOptionsPtr mojo_options) {
+  if (std::optional<std::string> requested_turn_id =
+          GetRequestedTurnId(options_);
+      requested_turn_id && !turn_id_delivered_via_panel_open_) {
+    mojo_options->navigate_to_turn =
+        mojom::NavigateToTurnRequest::New(std::move(*requested_turn_id));
+  }
+  return mojo_options;
 }
 
 bool GlicInvokeHandler::WasPanelOpened() const {

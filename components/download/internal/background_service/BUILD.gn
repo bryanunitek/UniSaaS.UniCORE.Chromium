@@ -49,6 +49,7 @@ if (use_blink) {
       "//base",
       "//components/download/network",
       "//components/download/public/background_service:public",
+      "//components/download/public/common:public",
       "//net",
       "//services/network/public/cpp",
       "//url",
@@ -78,7 +79,6 @@ if (is_android) {
 
     deps = [
       "//base:base_java",
-      "//net/android:net_java",
       "//third_party/jni_zero:jni_zero_java",
     ]
   }

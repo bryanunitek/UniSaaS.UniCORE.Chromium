@@ -3,7 +3,7 @@ Short Name: Vulkan Loader
 Version: N/A
 URL: https://github.com/KhronosGroup/Vulkan-Loader
 SOURCE CODE: git clone https://github.com/KhronosGroup/Vulkan-Loader.git
-Revision: bf7b4584ba10b662d1e45640313412a7dda7240e
+Revision: 90d565276cbc7d7b50cebe24882ca7ee6515f009
 Update Mechanism: Autoroll
 Security Critical: no
 Shipped: yes

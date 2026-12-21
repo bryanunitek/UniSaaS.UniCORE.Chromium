@@ -6,7 +6,6 @@
 
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/tab_list/tab_removed_reason.h"
@@ -24,12 +23,12 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/android/chrome_jni_headers/TabModelObserverJniBridge_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
 
 TabModelObserverJniBridge::TabModelObserverJniBridge(
     JNIEnv* env,
-    const JavaRef<jobject>& java_tab_model,
+    JavaRef<jobject> java_tab_model,
     TabModel& tab_model)
     : tab_model_(tab_model) {
   // Create the Java object. This immediately adds it as an observer on the
@@ -43,10 +42,11 @@ TabModelObserverJniBridge::~TabModelObserverJniBridge() {
   Java_TabModelObserverJniBridge_detachFromTabModel(env, java_object_);
 }
 
-void TabModelObserverJniBridge::DidSelectTab(TabAndroid* tab) {
+void TabModelObserverJniBridge::DidSelectTab(TabAndroid* tab, int type) {
   CHECK(tab);
+  auto selection_type = static_cast<TabModel::TabSelectionType>(type);
   for (auto& observer : model_observers_) {
-    observer.DidSelectTab(tab);
+    observer.DidSelectTab(tab, selection_type);
   }
   for (auto& observer : interface_observers_) {
     observer.OnActiveTabChanged(*tab_model_, tab);
@@ -254,6 +254,16 @@ void TabModelObserverJniBridge::OnSplitTabRemoved(
     const std::vector<tabs::TabInterface*>& tabs) {
   for (auto& observer : interface_observers_) {
     observer.OnSplitTabRemoved(*tab_model_, split_id, tabs);
+  }
+}
+
+void TabModelObserverJniBridge::OnSplitTabContentsChanged(
+    const split_tabs::SplitTabId& split_id,
+    const std::vector<tabs::TabInterface*>& prev_tabs,
+    const std::vector<tabs::TabInterface*>& new_tabs) {
+  for (auto& observer : interface_observers_) {
+    observer.OnSplitTabContentsChanged(*tab_model_, split_id, prev_tabs,
+                                       new_tabs);
   }
 }
 

@@ -1760,6 +1760,50 @@ TEST_F(DataTypeWorkerTest, ShouldCleanUpPendingUpdatesOnGcDirective) {
   EXPECT_TRUE(processor()->GetNthGcDirective(0).has_version_watermark());
 }
 
+TEST_F(DataTypeWorkerTest, ShouldIgnoreCollaborationGcForNonSharedTypes) {
+  NormalInitialize();
+
+  SyncEntity entity = server()->UpdateFromServer(
+      /*version_offset=*/10, kHash1, GenerateSpecifics(kTag1, kValue1));
+  sync_pb::DataTypeProgressMarker progress_marker = server()->GetProgress();
+  progress_marker.mutable_gc_directive()
+      ->mutable_collaboration_gc()
+      ->add_active_collaboration_ids("active_collaboration");
+
+  worker()->ProcessGetUpdatesResponse(progress_marker, server()->GetContext(),
+                                      {&entity}, status_controller());
+  worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
+
+  ASSERT_EQ(processor()->GetNumUpdateResponses(), 1u);
+  EXPECT_THAT(processor()->GetNthUpdateResponse(0),
+              ElementsAre(HasPreferenceClientTag(kTag1)));
+  EXPECT_FALSE(processor()->GetNthGcDirective(0).has_collaboration_gc());
+  EXPECT_FALSE(processor()->GetNthGcDirective(0).has_version_watermark());
+
+  // When a non-shared type receives both `version_watermark` and
+  // `collaboration_gc`, only `collaboration_gc` should be dropped.
+  SyncEntity entity2 = server()->UpdateFromServer(
+      /*version_offset=*/10, kHash2, GenerateSpecifics(kTag2, kValue2));
+  sync_pb::DataTypeProgressMarker progress_marker_with_watermark =
+      server()->GetProgress();
+  progress_marker_with_watermark.mutable_gc_directive()->set_version_watermark(
+      123);
+  progress_marker_with_watermark.mutable_gc_directive()
+      ->mutable_collaboration_gc()
+      ->add_active_collaboration_ids("active_collaboration");
+
+  worker()->ProcessGetUpdatesResponse(progress_marker_with_watermark,
+                                      server()->GetContext(), {&entity2},
+                                      status_controller());
+  worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
+
+  ASSERT_EQ(processor()->GetNumUpdateResponses(), 2u);
+  EXPECT_THAT(processor()->GetNthUpdateResponse(1),
+              ElementsAre(HasPreferenceClientTag(kTag2)));
+  EXPECT_TRUE(processor()->GetNthGcDirective(1).has_version_watermark());
+  EXPECT_FALSE(processor()->GetNthGcDirective(1).has_collaboration_gc());
+}
+
 TEST(DataTypeWorkerPopulateUpdateResponseDataTest,
      NonBookmarkNorWalletSucceeds) {
   sync_pb::SyncEntity entity;
@@ -2993,7 +3037,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
                                           .note(0)
                                           .value());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetInSpecificsData, 1);
 }
 
@@ -3038,8 +3082,83 @@ TEST_F(DataTypeWorkerPasswordsTest,
                                      .note(0)
                                      .value());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
-      syncer::PasswordNotesStateForUMA::kSetOnlyInBackup, 1);
+      "Sync.PasswordNotesStateInUpdate2",
+      syncer::PasswordNotesStateForUMA::kSetOnlyInBackupNonEmpty, 1);
+}
+
+TEST_F(DataTypeWorkerPasswordsTest,
+       ShouldEmitEmptyNotesBackupWhenBackupHasNoNotes) {
+  base::HistogramTester histogram_tester;
+  NormalInitialize();
+
+  AddPendingKey();
+  DecryptPendingKey();
+
+  sync_pb::PasswordSpecificsData unencrypted_password;
+  unencrypted_password.set_password_value(kPassword);
+  sync_pb::EntitySpecifics encrypted_specifics =
+      EncryptPasswordSpecificsWithNthKey(1, unencrypted_password);
+
+  sync_pb::PasswordSpecificsData_Notes empty_notes_backup;
+  FakeCryptographer::FromSinglePrimaryKey(GetNthKeyName(1))
+      ->EncryptString(empty_notes_backup.SerializeAsString(),
+                      encrypted_specifics.mutable_password()
+                          ->mutable_encrypted_notes_backup());
+
+  SyncEntity entity = server()->UpdateFromServer(
+      /*version_offset=*/10, kHash1, encrypted_specifics);
+  worker()->ProcessGetUpdatesResponse(server()->GetProgress(),
+                                      server()->GetContext(), {&entity},
+                                      status_controller());
+  worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
+
+  ASSERT_TRUE(processor()->HasUpdateResponse(kHash1));
+  const UpdateResponseData& update = processor()->GetUpdateResponse(kHash1);
+  ASSERT_TRUE(
+      update.entity.specifics.password().has_client_only_encrypted_data());
+  EXPECT_TRUE(update.entity.specifics.password()
+                  .client_only_encrypted_data()
+                  .has_notes());
+  EXPECT_EQ(0, update.entity.specifics.password()
+                   .client_only_encrypted_data()
+                   .notes()
+                   .note_size());
+  histogram_tester.ExpectUniqueSample(
+      "Sync.PasswordNotesStateInUpdate2",
+      syncer::PasswordNotesStateForUMA::kSetOnlyInBackupEmpty, 1);
+}
+
+TEST_F(DataTypeWorkerPasswordsTest,
+       ShouldEmitEmptyNotesBackupWhenBackupContainsOnlyEmptyNoteValues) {
+  base::HistogramTester histogram_tester;
+  NormalInitialize();
+
+  AddPendingKey();
+  DecryptPendingKey();
+
+  sync_pb::PasswordSpecificsData unencrypted_password;
+  unencrypted_password.set_password_value(kPassword);
+  sync_pb::EntitySpecifics encrypted_specifics =
+      EncryptPasswordSpecificsWithNthKey(1, unencrypted_password);
+
+  sync_pb::PasswordSpecificsData_Notes empty_value_notes_backup;
+  empty_value_notes_backup.add_note()->set_value("");
+  FakeCryptographer::FromSinglePrimaryKey(GetNthKeyName(1))
+      ->EncryptString(empty_value_notes_backup.SerializeAsString(),
+                      encrypted_specifics.mutable_password()
+                          ->mutable_encrypted_notes_backup());
+
+  SyncEntity entity = server()->UpdateFromServer(
+      /*version_offset=*/10, kHash1, encrypted_specifics);
+  worker()->ProcessGetUpdatesResponse(server()->GetProgress(),
+                                      server()->GetContext(), {&entity},
+                                      status_controller());
+  worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
+
+  ASSERT_TRUE(processor()->HasUpdateResponse(kHash1));
+  histogram_tester.ExpectUniqueSample(
+      "Sync.PasswordNotesStateInUpdate2",
+      syncer::PasswordNotesStateForUMA::kSetOnlyInBackupEmpty, 1);
 }
 
 TEST_F(DataTypeWorkerPasswordsTest, ShouldEmitUnsetWhenNoNotesInUpdate) {
@@ -3064,7 +3183,7 @@ TEST_F(DataTypeWorkerPasswordsTest, ShouldEmitUnsetWhenNoNotesInUpdate) {
   worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
 
   ASSERT_TRUE(processor()->HasUpdateResponse(kHash1));
-  histogram_tester.ExpectUniqueSample("Sync.PasswordNotesStateInUpdate",
+  histogram_tester.ExpectUniqueSample("Sync.PasswordNotesStateInUpdate2",
                                       syncer::PasswordNotesStateForUMA::kUnset,
                                       1);
 }
@@ -3106,7 +3225,7 @@ TEST_F(DataTypeWorkerPasswordsTest, ShouldEmitNotesBackupCorrupted) {
   worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
 
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupButCorrupted, 1);
 }
 
@@ -3209,7 +3328,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
                    .client_only_encrypted_data()
                    .has_notes());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupWithDifferentKey, 1);
   histogram_tester.ExpectTotalCount("Sync.DataTypeUpdateDrop.FailedToDecrypt",
                                     0);
@@ -3252,7 +3371,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
                    .client_only_encrypted_data()
                    .has_notes());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupWithDifferentKey, 1);
   histogram_tester.ExpectTotalCount("Sync.DataTypeUpdateDrop.FailedToDecrypt",
                                     0);
@@ -3292,7 +3411,7 @@ TEST_F(DataTypeWorkerPasswordsTest, ShouldIgnoreNotesBackupWithEmptyKeyName) {
                    .client_only_encrypted_data()
                    .has_notes());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupWithDifferentKey, 1);
 }
 
@@ -3338,7 +3457,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
                                           .note(0)
                                           .value());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetInSpecificsData, 1);
 }
 
@@ -3388,7 +3507,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
                    .client_only_encrypted_data()
                    .has_notes());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupWithDifferentKey, 1);
 }
 
@@ -3424,7 +3543,7 @@ TEST_F(DataTypeWorkerPasswordsTest,
   EXPECT_FALSE(processor()->HasUpdateResponse(kHash1));
   EXPECT_FALSE(worker()->BlockForEncryption());
   histogram_tester.ExpectUniqueSample(
-      "Sync.PasswordNotesStateInUpdate",
+      "Sync.PasswordNotesStateInUpdate2",
       syncer::PasswordNotesStateForUMA::kSetOnlyInBackupButCorrupted, 1);
   histogram_tester.ExpectUniqueSample("Sync.DataTypeUpdateDrop.FailedToDecrypt",
                                       DataTypeHistogramValue(PASSWORDS), 1);
@@ -4423,6 +4542,74 @@ TEST_F(DataTypeWorkerSharedTabGroupDataTest,
             CollaborationId("active_collaboration"));
 
   // Verify also that the last GC directive is propagated to the processor.
+  EXPECT_THAT(processor()
+                  ->GetNthGcDirective(0)
+                  .collaboration_gc()
+                  .active_collaboration_ids(),
+              ElementsAre("active_collaboration"));
+}
+
+TEST_F(DataTypeWorkerSharedTabGroupDataTest,
+       ShouldDropInactiveCollaborationUpdatesInSameOrSubsequentResponse) {
+  NormalInitialize();
+
+  server()->AddCollaboration("active_collaboration");
+
+  EntitySpecifics specifics_inactive;
+  specifics_inactive.mutable_shared_tab_group_data()->set_guid("guid_inactive");
+  SyncEntity entity_inactive = server()->UpdateFromServer(
+      /*version_offset=*/10,
+      ClientTagHash::FromUnhashed(SHARED_TAB_GROUP_DATA, "client_tag_inactive"),
+      specifics_inactive,
+      CollaborationMetadata::ForLocalChange(
+          /*changed_by=*/GaiaId(), CollaborationId("inactive_collaboration")));
+  EntitySpecifics specifics_active;
+  specifics_active.mutable_shared_tab_group_data()->set_guid("guid_active");
+  SyncEntity entity_active = server()->UpdateFromServer(
+      /*version_offset=*/10,
+      ClientTagHash::FromUnhashed(SHARED_TAB_GROUP_DATA, "client_tag_active"),
+      specifics_active,
+      CollaborationMetadata::ForLocalChange(
+          /*changed_by=*/GaiaId(), CollaborationId("active_collaboration")));
+
+  // Send both entities in the same GetUpdatesResponse whose collaboration_gc
+  // only lists `active_collaboration`.
+  worker()->ProcessGetUpdatesResponse(
+      server()->GetProgress(), server()->GetContext(),
+      {&entity_inactive, &entity_active}, status_controller());
+
+  // A subsequent GetUpdatesResponse in the same sync cycle without a
+  // gc_directive should still filter out inactive-collaboration updates using
+  // `pending_gc_directive_`.
+  EntitySpecifics specifics_inactive_2;
+  specifics_inactive_2.mutable_shared_tab_group_data()->set_guid(
+      "guid_inactive_2");
+  SyncEntity entity_inactive_2 = server()->UpdateFromServer(
+      /*version_offset=*/10,
+      ClientTagHash::FromUnhashed(SHARED_TAB_GROUP_DATA,
+                                  "client_tag_inactive_2"),
+      specifics_inactive_2,
+      CollaborationMetadata::ForLocalChange(
+          /*changed_by=*/GaiaId(), CollaborationId("inactive_collaboration")));
+  sync_pb::DataTypeProgressMarker progress_marker_without_gc =
+      server()->GetProgress();
+  progress_marker_without_gc.clear_gc_directive();
+  worker()->ProcessGetUpdatesResponse(
+      progress_marker_without_gc, server()->GetContext(), {&entity_inactive_2},
+      status_controller());
+
+  worker()->ApplyUpdates(status_controller(), /*cycle_done=*/true);
+
+  ASSERT_EQ(processor()->GetNumUpdateResponses(), 1u);
+  ASSERT_THAT(processor()->GetNthUpdateResponse(0), SizeIs(1));
+
+  const EntityData& received_entity =
+      processor()->GetNthUpdateResponse(0).front()->entity;
+  EXPECT_EQ(received_entity.specifics.shared_tab_group_data().guid(),
+            "guid_active");
+  ASSERT_TRUE(received_entity.collaboration_metadata.has_value());
+  EXPECT_EQ(received_entity.collaboration_metadata->collaboration_id(),
+            CollaborationId("active_collaboration"));
   EXPECT_THAT(processor()
                   ->GetNthGcDirective(0)
                   .collaboration_gc()

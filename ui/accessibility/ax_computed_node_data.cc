@@ -4,20 +4,28 @@
 
 #include "ui/accessibility/ax_computed_node_data.h"
 
+#include <iterator>
+#include <map>
+#include <string_view>
+
+#include "base/check.h"
 #include "base/check_op.h"
 #include "base/i18n/break_iterator.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
-#include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/accessibility/ax_hypertext.h"
 #include "ui/accessibility/ax_node.h"
 #include "ui/accessibility/ax_node_position.h"
 #include "ui/accessibility/ax_position.h"
 #include "ui/accessibility/ax_range.h"
+#include "ui/accessibility/ax_text_utils.h"
+#include "ui/accessibility/ax_tree.h"
 #include "ui/accessibility/ax_tree_manager.h"
 #include "ui/accessibility/ax_tree_manager_map.h"
+#include "ui/accessibility/ax_word_boundary_cache.h"
 
 namespace ui {
 
@@ -154,12 +162,10 @@ const std::vector<int32_t>& AXComputedNodeData::ComputeAttribute(
       return *sentence_ends_;
 
     case ax::mojom::IntListAttribute::kWordStarts:
-      ComputeWordOffsetsIfNeeded();
-      return *word_starts_;
+      return GetOrComputeWordOffsets().starts;
 
     case ax::mojom::IntListAttribute::kWordEnds:
-      ComputeWordOffsetsIfNeeded();
-      return *word_ends_;
+      return GetOrComputeWordOffsets().ends;
 
     default:
       NOTREACHED();
@@ -172,8 +178,7 @@ AXComputedNodeData::GetOrComputeTextContentWithParagraphBreaksUTF8() const {
     VLOG_IF(1, text_content_with_paragraph_breaks_utf16_)
         << "Only a single encoding of text content with paragraph breaks "
            "should be cached.";
-    auto range =
-        AXRange<AXPosition<AXNodePosition, AXNode>>::RangeOfContents(*owner_);
+    auto range = AXRange::RangeOfContents(*owner_);
     text_content_with_paragraph_breaks_utf8_ = base::UTF16ToUTF8(
         range.GetText(AXTextConcatenationBehavior::kWithParagraphBreaks,
                       AXEmbeddedObjectBehavior::kSuppressCharacter));
@@ -187,8 +192,7 @@ AXComputedNodeData::GetOrComputeTextContentWithParagraphBreaksUTF16() const {
     VLOG_IF(1, text_content_with_paragraph_breaks_utf8_)
         << "Only a single encoding of text content with paragraph breaks "
            "should be cached.";
-    auto range =
-        AXRange<AXPosition<AXNodePosition, AXNode>>::RangeOfContents(*owner_);
+    auto range = AXRange::RangeOfContents(*owner_);
     text_content_with_paragraph_breaks_utf16_ =
         range.GetText(AXTextConcatenationBehavior::kWithParagraphBreaks,
                       AXEmbeddedObjectBehavior::kSuppressCharacter);
@@ -230,6 +234,43 @@ int AXComputedNodeData::GetOrComputeTextContentLengthUTF16() const {
     utf16_length_ = ComputeTextContentUTF16().length();
   }
   return utf16_length_.value();
+}
+
+const AXHypertext& AXComputedNodeData::ComputeHypertext() const {
+  CHECK(!owner_->IsLeaf() && !owner_->IsChildOfLeaf());
+  // TODO(nektar): Introduce proper caching of hypertext. Caching is
+  // intentionally left for a follow-up; recompute on every call for now.
+  AXHypertext& hypertext = hypertext_.emplace();
+
+  // Construct the hypertext for this node, which contains the concatenation
+  // of the text content of this node's textual children, and an "object
+  // replacement character" for all the other children.
+  //
+  // Note that the word "hypertext" comes from the IAccessible2 Standard and
+  // has nothing to do with HTML.
+  static constexpr std::u16string_view kEmbeddedObjectCharacterStr(
+      AXNode::kEmbeddedObjectCharacterUTF16);
+  auto first = owner_->UnignoredChildrenCrossingTreeBoundaryBegin();
+  for (auto iter = first,
+            end = owner_->UnignoredChildrenCrossingTreeBoundaryEnd();
+       iter != end; ++iter) {
+    // Similar to Firefox, we don't expose text nodes in IAccessible2 and ATK
+    // hypertext with the embedded object character. We copy all of their text
+    // instead.
+    if (iter->IsText()) {
+      hypertext.hypertext += iter->GetTextContentUTF16();
+    } else {
+      int character_offset = static_cast<int>(hypertext.hypertext.size());
+      const auto [_, inserted] =
+          hypertext.hypertext_offset_to_hyperlink_child_index.emplace(
+              character_offset, static_cast<int>(std::distance(first, iter)));
+      CHECK(inserted) << "An embedded object at " << character_offset
+                      << " has already been encountered.";
+      hypertext.hypertext.append(kEmbeddedObjectCharacterStr);
+    }
+  }
+
+  return hypertext;
 }
 
 bool AXComputedNodeData::CanInferNameAttribute() const {
@@ -385,40 +426,42 @@ void AXComputedNodeData::ComputeSentenceOffsetsIfNeeded() const {
   }
 }
 
-void AXComputedNodeData::ComputeWordOffsetsIfNeeded() const {
-  CHECK_EQ(word_starts_.has_value(), word_ends_.has_value(),
-           base::NotFatalUntil::M163);
-  if (word_starts_) {
-    CHECK_EQ(word_starts_->size(), word_ends_->size(),
+const AXWordOffsets& AXComputedNodeData::GetOrComputeWordOffsets() const {
+  if (const auto* offsets = GetBrowserComputedWordOffsets()) {
+    return *offsets;
+  }
+
+  if (!icu_word_offsets_) {
+    auto& offsets = icu_word_offsets_.emplace();
+    ComputeIcuWordBoundaries(GetOrComputeTextContentUTF16(), offsets.starts,
+                             offsets.ends);
+    CHECK_EQ(offsets.starts.size(), offsets.ends.size(),
              base::NotFatalUntil::M163);
-    return;  // Already cached.
+  }
+  return *icu_word_offsets_;
+}
+
+const AXWordOffsets* AXComputedNodeData::GetBrowserComputedWordOffsets() const {
+  if (owner_->GetRole() != ax::mojom::Role::kInlineTextBox) {
+    return nullptr;
+  }
+  const auto generation = owner_->tree()->GetWordBoundaryCacheGeneration();
+  if (!generation) {
+    return nullptr;
+  }
+  DCHECK(!owner_->tree()->GetTreeUpdateInProgressState());
+  const auto scope = AXWordBoundaryCache::FindScope(*owner_);
+  if (!scope.root) {
+    return nullptr;
   }
 
-  word_starts_ = std::vector<int32_t>();
-  word_ends_ = std::vector<int32_t>();
-  const std::u16string& text_content = GetOrComputeTextContentUTF16();
-  if (text_content.empty())
-    return;
-
-  // Unlike in ICU, a word boundary is valid in Blink only if it is before, or
-  // immediately preceded by, an alphanumeric character, a series of punctuation
-  // marks, an underscore or a line break. We therefore need to filter the
-  // boundaries returned by ICU and return a subset of them. For example we
-  // should exclude a word boundary that is between two space characters, "Hello
-  // | there".
-  // TODO(nektar): Fix the fact that the `base::i18n::BreakIterator` class does
-  // not take into account underscores as word separators.
-  base::i18n::BreakIterator iter(text_content,
-                                 base::i18n::BreakIterator::BREAK_WORD);
-  if (!iter.Init())
-    return;
-
-  while (iter.Advance()) {
-    if (iter.IsWord()) {
-      word_starts_->push_back(base::checked_cast<int>(iter.prev()));
-      word_ends_->push_back(base::checked_cast<int>(iter.pos()));
-    }
+  // Changes such as a focus-only update can leave the scope root untouched.
+  // Replace its stale runs on demand rather than walking every scope.
+  auto& cache = scope.root->GetComputedNodeData().word_boundary_cache_;
+  if (!cache || cache->generation() != *generation) {
+    cache = std::make_unique<AXWordBoundaryCache>(*generation);
   }
+  return &cache->Get(*owner_, scope);
 }
 
 std::string AXComputedNodeData::ComputeTextContentUTF8() const {

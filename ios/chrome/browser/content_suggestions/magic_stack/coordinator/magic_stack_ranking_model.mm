@@ -105,7 +105,7 @@
 #import "ios/chrome/browser/lens/ui_bundled/lens_availability.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_entrypoint.h"
 #import "ios/chrome/browser/level_up/model/level_up_service.h"
-#import "ios/chrome/browser/ntp/ui_bundled/home_start_data_source.h"
+#import "ios/chrome/browser/ntp/public/home_start_data_source.h"
 #import "ios/chrome/browser/ntp_tiles/model/tab_resumption/tab_resumption_prefs.h"
 #import "ios/chrome/browser/push_notification/model/push_notification_client_id.h"
 #import "ios/chrome/browser/push_notification/model/push_notification_settings_util.h"
@@ -628,25 +628,6 @@ MagicStackCardIntent CardIntentForModuleType(
 }
 
 #pragma mark - Private
-
-// Adds the correct Set Up List module type to the Magic Stack `order`.
-- (void)addSetUpListToMagicStackOrder:(NSMutableArray*)order {
-  if ([_setUpListMediator allItemsComplete]) {
-    [order addObject:@(int(ContentSuggestionsModuleType::kSetUpListAllSet))];
-  } else if (set_up_list_utils::ShouldShowCompactedSetUpListModule()) {
-    [order addObject:@(int(ContentSuggestionsModuleType::kCompactedSetUpList))];
-  } else {
-    for (SetUpListItemViewData* model in _setUpListMediator.setUpListItems) {
-      [order addObject:@(int(SetUpListModuleTypeForSetUpListType(model.type)))];
-    }
-  }
-}
-
-// Adds the Safety Check module to `order` based on the current Safety Check
-// state.
-- (void)addSafetyCheckToMagicStackOrder:(NSMutableArray*)order {
-  [order addObject:@(int(ContentSuggestionsModuleType::kSafetyCheck))];
-}
 
 // Starts a fetch of the ephemeral card to show from Segmentation.
 - (void)fetchEphemeralCardFromSegmentationPlatform {

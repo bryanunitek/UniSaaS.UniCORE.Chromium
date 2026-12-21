@@ -2,27 +2,27 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {html} from '//resources/lit/v3_0/lit.rollup.js';
+import {html} from '//resources/cr_elements/i18n_html.js';
 
 import type {HistorySyncedDeviceCardElement} from './synced_device_card.js';
 
 export function getHtml(this: HistorySyncedDeviceCardElement) {
-  // clang-format off
-  return html`<!--_html_template_start_-->
+  return html`
 <div id="history-item-container">
-  <div class="card-title" id="cardHeading" aria-expanded="${this.opened}"
-      aria-controls="collapse" @click="${this.onCardHeadingClick_}">
+  <div class="card-title" id="cardHeading" @click="${this.onCardHeadingClick_}">
     <div id="title-left-content">
-      <div id="device-name">${this.device}</div>
+      <div id="device-name" role="heading" aria-level="2">${this.device}</div>
       <span id="last-update-time">${this.lastUpdateTime}</span>
     </div>
     <div id="right-buttons">
       <cr-icon-button id="menuButton" iron-icon="cr:more-vert"
           @click="${this.onMenuButtonClick_}"
-          title="$i18n{actionMenuDescription}">
+          title="$i18n{actionMenuDescription}" aria-haspopup="menu"
+          aria-describedby="device-name">
       </cr-icon-button>
       <cr-icon-button id="collapseButton" iron-icon="${this.getCollapseIcon_()}"
-          title="${this.getCollapseTitle_()}">
+          title="${this.getCollapseTitle_()}" aria-expanded="${this.opened}"
+          aria-controls="collapse" aria-describedby="device-name">
       </cr-icon-button>
     </div>
   </div>
@@ -61,7 +61,5 @@ export function getHtml(this: HistorySyncedDeviceCardElement) {
       `)}
     </div>
   </cr-collapse>
-</div>
-<!--_html_template_end_-->`;
-  // clang-format on
+</div>`;
 }

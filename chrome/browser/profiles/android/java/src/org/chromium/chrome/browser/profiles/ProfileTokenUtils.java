@@ -15,6 +15,7 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 
 import java.util.Base64;
@@ -121,6 +122,46 @@ public final class ProfileTokenUtils {
         putProfileToken(intent, encodeToken(profile));
     }
 
+    /**
+     * Adds the owning regular {@link Profile} ({@link Profile#getOriginalProfile()}) of {@code
+     * profile} to {@code intent} via {@link #addProfileToIntent} when {@link
+     * ChromeFeatureList#sAndroidMultiprofile} is enabled.
+     *
+     * <p>No-op if the feature is disabled. Asserts that neither {@code profile} nor its original
+     * profile has started shutting down, and preserves {@link #addProfileToIntent}'s assertion that
+     * {@code intent} does not already have an identifier.
+     *
+     * @param profile The {@link Profile} whose original regular Profile should be attached.
+     * @param intent The fresh intent that will store the original {@link Profile}.
+     */
+    public static void maybeAddOriginalProfileToIntent(Profile profile, Intent intent) {
+        if (!ChromeFeatureList.sAndroidMultiprofile.isEnabled()) return;
+        assert !profile.shutdownStarted();
+        Profile originalProfile = profile.getOriginalProfile();
+        assert !originalProfile.shutdownStarted();
+        addProfileToIntent(originalProfile, intent);
+    }
+
+    /**
+     * Adds the owning regular {@link Profile} of {@code profile} to {@code intent} via {@link
+     * #maybeAddOriginalProfileToIntent} when {@link ChromeFeatureList#sAndroidMultiprofile} is
+     * enabled and {@code intent} does not already carry a trusted Profile token ({@link
+     * #hasProfileToken(Intent)}).
+     *
+     * <p>Preserves any existing trusted current or legacy Profile token on {@code intent}. When
+     * absent, delegates to {@link #maybeAddOriginalProfileToIntent}, asserting that neither {@code
+     * profile} nor its original profile has started shutting down and that {@code intent} does not
+     * already have an {@link Intent#getIdentifier() identifier}.
+     *
+     * @param profile The {@link Profile} whose original regular Profile should be attached.
+     * @param intent The intent that may already carry a Profile token.
+     */
+    public static void maybeAddOriginalProfileToIntentIfAbsent(Profile profile, Intent intent) {
+        if (!ChromeFeatureList.sAndroidMultiprofile.isEnabled()) return;
+        if (hasProfileToken(intent)) return;
+        maybeAddOriginalProfileToIntent(profile, intent);
+    }
+
     private static void putProfileToken(Intent intent, String encodedToken) {
         intent.putExtra(Constants.PROFILE_TOKEN_EXTRA, encodedToken);
         intent.setIdentifier(encodedToken);
@@ -214,6 +255,54 @@ public final class ProfileTokenUtils {
             return null;
         }
         return proto;
+    }
+
+    /**
+     * Returns the owning regular profile's directory base name parsed from {@code encodedToken}
+     * without requiring native initialization, or null if {@code encodedToken} is null, empty,
+     * malformed, or lacks a {@code relative_path}.
+     *
+     * @param encodedToken The encoded Profile token, or null.
+     * @return The owning regular profile directory base name, or null if {@code encodedToken}
+     *     cannot be parsed into a valid {@link ProfileToken}.
+     */
+    public static @Nullable String getOriginalProfileBaseName(@Nullable String encodedToken) {
+        ProfileToken parsedToken = parseProfileToken(encodedToken);
+        return parsedToken == null ? null : parsedToken.getRelativePath();
+    }
+
+    /**
+     * Validates that {@code profileToken} represents a regular (non-OTR) profile with a safe
+     * directory base name (not empty, {@code "."}, {@code ".."}, or containing {@code '/'}).
+     *
+     * @param profileToken The {@link ProfileToken} to validate.
+     * @throws IllegalArgumentException if {@code profileToken} is off-the-record or has an invalid
+     *     {@code relative_path}.
+     */
+    public static void checkRegularProfileToken(ProfileToken profileToken) {
+        if (!profileToken.getOtrProfileId().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Invalid token: requires a regular profile token; clear otr_profile_id if"
+                            + " parent-profile persistence is intended.");
+        }
+        checkProfileDirName(profileToken.getRelativePath());
+    }
+
+    /**
+     * Validates that {@code profileDirName} is a non-empty single directory segment without path
+     * separators or traversal segments.
+     *
+     * @param profileDirName The profile directory base name to validate.
+     * @throws IllegalArgumentException if {@code profileDirName} is invalid.
+     */
+    /* package */ static void checkProfileDirName(String profileDirName) {
+        if (profileDirName.isEmpty()
+                || profileDirName.equals(".")
+                || profileDirName.equals("..")
+                || profileDirName.indexOf('/') >= 0) {
+            throw new IllegalArgumentException(
+                    "\"" + profileDirName + "\" is not a profile directory name.");
+        }
     }
 
     private static String buildNotificationTag(String tagPrefix, String encodedToken) {

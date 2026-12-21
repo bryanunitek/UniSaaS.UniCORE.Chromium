@@ -6,7 +6,9 @@
 
 #import <WebKit/WebKit.h>
 
+#import <cmath>
 #import <memory>
+#import <optional>
 #import <string_view>
 #import <utility>
 
@@ -14,6 +16,8 @@
 #import "base/apple/bundle_locations.h"
 #import "base/apple/foundation_util.h"
 #import "base/apple/scoped_cftyperef.h"
+#import "base/functional/bind.h"
+#import "base/functional/callback_helpers.h"
 #import "base/scoped_observation.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/strings/utf_string_conversions.h"
@@ -31,6 +35,7 @@
 #import "ios/web/navigation/crw_web_view_navigation_observer.h"
 #import "ios/web/navigation/crw_wk_navigation_handler.h"
 #import "ios/web/navigation/crw_wk_navigation_states.h"
+#import "ios/web/navigation/navigation_context_impl.h"
 #import "ios/web/navigation/navigation_item_impl.h"
 #import "ios/web/navigation/navigation_manager_impl.h"
 #import "ios/web/navigation/wk_navigation_action_policy_util.h"
@@ -38,6 +43,8 @@
 #import "ios/web/public/download/download_controller.h"
 #import "ios/web/public/download/download_task.h"
 #import "ios/web/public/navigation/referrer.h"
+#import "ios/web/public/navigation/web_state_policy_decider_bridge.h"
+#import "ios/web/public/test/fakes/crw_fake_web_state_policy_decider.h"
 #import "ios/web/public/test/fakes/fake_browser_state.h"
 #import "ios/web/public/test/fakes/fake_download_controller_delegate.h"
 #import "ios/web/public/test/fakes/fake_web_client.h"
@@ -99,6 +106,7 @@
 @interface FakeWKFrameInfo : NSObject <NSCopying>
 @property(nonatomic, assign, getter=isMainFrame) BOOL mainFrame;
 @property(nonatomic, weak) WKWebView* webView;
+@property(nonatomic, strong) WKSecurityOrigin* securityOrigin;
 @end
 
 @implementation FakeWKFrameInfo
@@ -108,6 +116,7 @@
   FakeWKFrameInfo* copy = [[[self class] allocWithZone:zone] init];
   copy.mainFrame = self.mainFrame;
   copy.webView = self.webView;
+  copy.securityOrigin = self.securityOrigin;
   return copy;
 }
 @end
@@ -174,6 +183,59 @@ const char kTestMimeType[] = "application/vnd.test";
 enum PageScalabilityType {
   PAGE_SCALABILITY_DISABLED = 0,
   PAGE_SCALABILITY_ENABLED,
+};
+
+// Tolerance for comparing sRGB color components read back from WebKit.
+constexpr CGFloat kColorComponentTolerance = 0.01;
+
+// Returns whether `color` is an opaque sRGB color matching `expected_red`,
+// `expected_green`, and `expected_blue` within `kColorComponentTolerance`.
+bool IsOpaqueColor(UIColor* color,
+                   CGFloat expected_red,
+                   CGFloat expected_green,
+                   CGFloat expected_blue) {
+  CGFloat red = 0;
+  CGFloat green = 0;
+  CGFloat blue = 0;
+  CGFloat alpha = 0;
+  if (![color getRed:&red green:&green blue:&blue alpha:&alpha]) {
+    return false;
+  }
+  return std::abs(red - expected_red) < kColorComponentTolerance &&
+         std::abs(green - expected_green) < kColorComponentTolerance &&
+         std::abs(blue - expected_blue) < kColorComponentTolerance &&
+         std::abs(alpha - 1) < kColorComponentTolerance;
+}
+
+// Records `UnderPageBackgroundColorChanged()` notifications and the color
+// observed when each notification fires.
+class UnderPageBackgroundColorObserver : public WebStateObserver {
+ public:
+  UnderPageBackgroundColorObserver() = default;
+
+  UnderPageBackgroundColorObserver(const UnderPageBackgroundColorObserver&) =
+      delete;
+  UnderPageBackgroundColorObserver& operator=(
+      const UnderPageBackgroundColorObserver&) = delete;
+
+  int color_change_count() const { return color_change_count_; }
+  UIColor* notified_color() const { return notified_color_; }
+
+  void Reset() {
+    color_change_count_ = 0;
+    notified_color_ = nil;
+  }
+
+  // WebStateObserver overrides:
+  void UnderPageBackgroundColorChanged(WebState* web_state) override {
+    color_change_count_++;
+    notified_color_ = web_state->GetUnderPageBackgroundColor();
+  }
+  void WebStateDestroyed(WebState* web_state) override { NOTREACHED(); }
+
+ private:
+  int color_change_count_ = 0;
+  UIColor* notified_color_ = nil;
 };
 
 }  // namespace
@@ -304,6 +366,11 @@ class CRWWebControllerTest : public WebTestWithWebController {
                         options:0
                         context:nullptr]);
     OCMStub([result removeObserver:OCMOCK_ANY forKeyPath:OCMOCK_ANY]);
+    if (@available(iOS 17.0, *)) {
+      OCMStub([result registerForTraitChanges:OCMOCK_ANY
+                                   withTarget:OCMOCK_ANY
+                                       action:[OCMArg anySelector]]);
+    }
     OCMStub([result evaluateJavaScript:OCMOCK_ANY
                      completionHandler:OCMOCK_ANY]);
     OCMStub([result evaluateJavaScript:OCMOCK_ANY
@@ -332,6 +399,40 @@ class CRWWebControllerTest : public WebTestWithWebController {
     return result;
   }
 
+  using SnapshotCompletionHandler = void (^)(UIImage*, NSError*);
+
+  // Starts a snapshot on `web_controller()`, forwarding the result to
+  // `completion`, and returns the handler captured from `mock_web_view_`.
+  SnapshotCompletionHandler StartSnapshotAndCaptureHandler(
+      void (^completion)(UIImage*)) {
+    const CGRect snapshot_rect = CGRectMake(0, 0, 10, 10);
+    OCMStub([mock_web_view_ convertRect:snapshot_rect fromView:OCMOCK_ANY])
+        .andReturn(snapshot_rect);
+    __block SnapshotCompletionHandler captured_completion = nil;
+    OCMStub([static_cast<WKWebView*>(mock_web_view_)
+        takeSnapshotWithConfiguration:OCMOCK_ANY
+                    completionHandler:[OCMArg checkWithBlock:^BOOL(
+                                                  SnapshotCompletionHandler
+                                                      handler) {
+                      captured_completion = [handler copy];
+                      return YES;
+                    }]]);
+    [web_controller() takeSnapshotWithRect:snapshot_rect completion:completion];
+
+    return captured_completion;
+  }
+
+  // Installs a fresh mock web view on `web_controller()`.
+  void ReplaceWebView() {
+    CRWFakeBackForwardList* replacement_list =
+        [[CRWFakeBackForwardList alloc] init];
+    replacement_web_view_ = CreateMockWebView(replacement_list);
+    UIScrollView* replacement_scroll_view = [[UIScrollView alloc] init];
+    OCMStub([replacement_web_view_ scrollView])
+        .andReturn(replacement_scroll_view);
+    [web_controller() setWebView:replacement_web_view_];
+  }
+
   __weak id<WKNavigationDelegate> navigation_delegate_;
   __weak id<WKUIDelegate> ui_delegate_;
   base::apple::ScopedCFTypeRef<SecTrustRef> server_trust_;
@@ -339,6 +440,7 @@ class CRWWebControllerTest : public WebTestWithWebController {
   UIEdgeInsets mock_web_view_obscured_content_insets_ = UIEdgeInsetsZero;
   UIScrollView* scroll_view_;
   id mock_web_view_;
+  id replacement_web_view_;
   CRWFakeBackForwardList* fake_wk_list_;
   NSURL* test_url_;
 };
@@ -755,6 +857,103 @@ TEST_F(CRWWebControllerTest, CurrentUrl) {
   [navigation_delegate_ webView:mock_web_view_ didCommitNavigation:nil];
 
   EXPECT_EQ(url, [web_controller() currentURL]);
+}
+
+// Tests that `takeSnapshotWithRect:completion:` delivers the snapshot when the
+// web view is unchanged and no error occurred.
+TEST_F(CRWWebControllerTest, TakeSnapshotReturnsImageWhenWebViewUnchanged) {
+  __block UIImage* result = nil;
+  __block bool completion_called = false;
+  SnapshotCompletionHandler captured_completion =
+      StartSnapshotAndCaptureHandler(^(UIImage* image) {
+        result = image;
+        completion_called = true;
+      });
+  ASSERT_TRUE(captured_completion);
+
+  UIImage* expected_image = [[UIImage alloc] init];
+  captured_completion(expected_image, nil);
+  EXPECT_TRUE(completion_called);
+  EXPECT_EQ(result, expected_image);
+}
+
+// Tests that `takeSnapshotWithRect:completion:` completes with `nil` when
+// WebKit reports an error.
+TEST_F(CRWWebControllerTest, TakeSnapshotReturnsNilOnError) {
+  __block UIImage* result = nil;
+  __block bool completion_called = false;
+  SnapshotCompletionHandler captured_completion =
+      StartSnapshotAndCaptureHandler(^(UIImage* image) {
+        result = image;
+        completion_called = true;
+      });
+  ASSERT_TRUE(captured_completion);
+
+  NSError* error = [NSError errorWithDomain:NSURLErrorDomain
+                                       code:NSURLErrorUnknown
+                                   userInfo:nil];
+  captured_completion([[UIImage alloc] init], error);
+  EXPECT_TRUE(completion_called);
+  EXPECT_EQ(result, nil);
+}
+
+// Tests that `takeSnapshotWithRect:completion:` completes with `nil` when the
+// web view is removed before the snapshot callback runs.
+TEST_F(CRWWebControllerTest, TakeSnapshotReturnsNilWhenWebViewRemoved) {
+  __block UIImage* result = nil;
+  __block bool completion_called = false;
+  SnapshotCompletionHandler captured_completion =
+      StartSnapshotAndCaptureHandler(^(UIImage* image) {
+        result = image;
+        completion_called = true;
+      });
+  ASSERT_TRUE(captured_completion);
+
+  [web_controller() removeWebView];
+  captured_completion([[UIImage alloc] init], nil);
+  EXPECT_TRUE(completion_called);
+  EXPECT_EQ(result, nil);
+
+  // Destroy the `WebState` so `TearDown()` skips
+  // `resetInjectedWebViewContentView` after `removeWebView` already cleared
+  // `_webView`.
+  DestroyWebState();
+}
+
+// Tests that `takeSnapshotWithRect:completion:` completes with `nil` when the
+// web view is replaced before the snapshot callback runs.
+TEST_F(CRWWebControllerTest, TakeSnapshotReturnsNilWhenWebViewReplaced) {
+  __block UIImage* result = nil;
+  __block bool completion_called = false;
+  SnapshotCompletionHandler captured_completion =
+      StartSnapshotAndCaptureHandler(^(UIImage* image) {
+        result = image;
+        completion_called = true;
+      });
+  ASSERT_TRUE(captured_completion);
+
+  ReplaceWebView();
+  captured_completion([[UIImage alloc] init], nil);
+  EXPECT_TRUE(completion_called);
+  EXPECT_EQ(result, nil);
+}
+
+// Tests that `takeSnapshotWithRect:completion:` completes with `nil` when the
+// web controller is torn down before the snapshot callback runs.
+TEST_F(CRWWebControllerTest, TakeSnapshotReturnsNilWhenControllerDestroyed) {
+  __block UIImage* result = nil;
+  __block bool completion_called = false;
+  SnapshotCompletionHandler captured_completion =
+      StartSnapshotAndCaptureHandler(^(UIImage* image) {
+        result = image;
+        completion_called = true;
+      });
+  ASSERT_TRUE(captured_completion);
+
+  DestroyWebState();
+  captured_completion([[UIImage alloc] init], nil);
+  EXPECT_TRUE(completion_called);
+  EXPECT_EQ(result, nil);
 }
 
 // Test fixture to test JavaScriptDialogPresenter.
@@ -1517,7 +1716,17 @@ class CRWWebControllerPolicyDeciderTest : public CRWWebControllerTest {
     frame_info.mainFrame = target_frame_is_main_frame;
     frame_info.webView = mock_web_view_;
     navigation_action.targetFrame = (WKFrameInfo*)frame_info;
+    return VerifyDecidePolicyForNavigationAction(navigation_action,
+                                                 expected_policy);
+  }
 
+  // Calls webView:decidePolicyForNavigationAction:preferences:decisionHandler:
+  // with `navigation_action` and waits for the decision handler call. Returns
+  // false if the policy didn't match `expected_policy` or if the call timed
+  // out.
+  [[nodiscard]] bool VerifyDecidePolicyForNavigationAction(
+      WKNavigationAction* navigation_action,
+      WKNavigationActionPolicy expected_policy) {
     WKWebpagePreferences* preferences = [[WKWebpagePreferences alloc] init];
 
     // Call webView:decidePolicyForNavigationAction:preferences:decisionHandler:
@@ -1537,6 +1746,112 @@ class CRWWebControllerPolicyDeciderTest : public CRWWebControllerTest {
     });
 
     return policy_match;
+  }
+
+  // Evaluates `decidePolicyForNavigationAction:` for `target_url` with the
+  // given `nav_type` and `main_frame`, returning the resulting policy.
+  WKNavigationActionPolicy DecidePolicyForNavigationAction(
+      NSURL* target_url,
+      WKNavigationType nav_type,
+      bool main_frame) {
+    NSMutableURLRequest* request =
+        [NSMutableURLRequest requestWithURL:target_url];
+    request.mainDocumentURL = target_url;
+    FakeWKFrameInfo* fake_frame = [[FakeWKFrameInfo alloc] init];
+    fake_frame.mainFrame = main_frame ? YES : NO;
+    CRWFakeWKNavigationAction* action =
+        [[CRWFakeWKNavigationAction alloc] init];
+    action.request = request;
+    action.targetFrame = static_cast<WKFrameInfo*>(static_cast<id>(fake_frame));
+    action.navigationType = nav_type;
+
+    __block WKNavigationActionPolicy result = WKNavigationActionPolicyCancel;
+    __block bool done = false;
+    [navigation_delegate_ webView:mock_web_view_
+        decidePolicyForNavigationAction:action
+                            preferences:[[WKWebpagePreferences alloc] init]
+                        decisionHandler:^(WKNavigationActionPolicy policy,
+                                          WKWebpagePreferences* ignored) {
+                          result = policy;
+                          done = true;
+                        }];
+    EXPECT_TRUE(WaitUntilConditionOrTimeout(kWaitForPageLoadTimeout, ^{
+      return done;
+    }));
+    return result;
+  }
+
+  // Simulates start, commit, and finish delegate callbacks for `url_string`
+  // using `navigation` (or a newly allocated `WKNavigation` if `navigation` is
+  // nil).
+  void SimulateCommittedNavigation(NSString* url_string,
+                                   WKNavigation* navigation = nil) {
+    WKNavigation* nav =
+        navigation ?: static_cast<WKNavigation*>([[NSObject alloc] init]);
+    SetWebViewURL(url_string);
+    [navigation_delegate_ webView:mock_web_view_
+        didStartProvisionalNavigation:nav];
+    [navigation_delegate_ webView:mock_web_view_ didCommitNavigation:nav];
+    [navigation_delegate_ webView:mock_web_view_ didFinishNavigation:nav];
+  }
+
+  // Commits `kTestURLString` on a fresh `WKBackForwardListItem` with a
+  // matching `NavigationItemImpl` so `currentItem.URL` holds the web URL.
+  void CommitInitialWebPage() {
+    NSString* web_url_string = @(kTestURLString);
+    GURL web_url(kTestURLString);
+    [fake_wk_list_ setCurrentURL:web_url_string];
+    auto initial_item = std::make_unique<NavigationItemImpl>();
+    initial_item->SetURL(web_url);
+    initial_item->SetVirtualURL(web_url);
+    [[CRWNavigationItemHolder
+        holderForBackForwardListItem:fake_wk_list_.currentItem]
+        setNavigationItem:std::move(initial_item)];
+    SimulateCommittedNavigation(web_url_string);
+  }
+
+  // Fails a reload of `kTestURLString` and commits the resulting
+  // `loadHTMLString:baseURL:` error page while `currentItem.URL` stays at the
+  // web URL. Returns the committed error page URL, or `nil` if the error page
+  // token was not set.
+  NSURL* CommitLoadHTMLStringErrorPage() {
+    NSString* web_url_string = @(kTestURLString);
+    NSError* error = [NSError errorWithDomain:NSURLErrorDomain
+                                         code:NSURLErrorNetworkConnectionLost
+                                     userInfo:@{
+                                       NSURLErrorFailingURLErrorKey :
+                                           [NSURL URLWithString:web_url_string],
+                                     }];
+    WKNavigation* error_nav =
+        static_cast<WKNavigation*>([[NSObject alloc] init]);
+    OCMExpect([static_cast<WKWebView*>(mock_web_view_)
+                  loadHTMLString:@""
+                         baseURL:OCMOCK_ANY])
+        .andReturn(error_nav);
+
+    SetWebViewURL(web_url_string);
+    WKNavigation* failed_nav =
+        static_cast<WKNavigation*>([[NSObject alloc] init]);
+    [navigation_delegate_ webView:mock_web_view_
+        didStartProvisionalNavigation:failed_nav];
+    [navigation_delegate_ webView:mock_web_view_
+        didFailProvisionalNavigation:failed_nav
+                           withError:error];
+
+    CRWWKNavigationHandler* navigation_handler =
+        web_controller().navigationHandler;
+    NSURL* url = navigation_handler.allowedErrorPageFileURL;
+    EXPECT_TRUE(url);
+    if (!url) {
+      return nil;
+    }
+    EXPECT_EQ(WKNavigationActionPolicyAllow,
+              DecidePolicyForNavigationAction(url, WKNavigationTypeOther,
+                                              /*main_frame=*/true));
+    EXPECT_FALSE(navigation_handler.allowedErrorPageFileURL);
+
+    SimulateCommittedNavigation(url.absoluteString, error_nav);
+    return url;
   }
 
   std::unique_ptr<BrowserState> CreateBrowserState() override {
@@ -1757,6 +2072,50 @@ TEST_F(CRWWebControllerPolicyDeciderTest, AllowRequest) {
   NSMutableURLRequest* url_request = [NSMutableURLRequest requestWithURL:url];
   EXPECT_TRUE(VerifyDecidePolicyForNavigationAction(
       url_request, WKNavigationActionPolicyAllow));
+}
+
+// Tests that a `WKNavigationAction` with a nil `sourceFrame` leaves
+// `RequestInfo::source_frame_origin` as `std::nullopt`.
+TEST_F(CRWWebControllerPolicyDeciderTest,
+       NilSourceFrameSetsNulloptSourceFrameOrigin) {
+  CRWFakeWebStatePolicyDecider* decider =
+      [[CRWFakeWebStatePolicyDecider alloc] init];
+  WebStatePolicyDeciderBridge decider_bridge(web_state(), decider);
+
+  NSURL* url = [NSURL URLWithString:@(kTestURLString)];
+  NSMutableURLRequest* url_request = [NSMutableURLRequest requestWithURL:url];
+  ASSERT_TRUE(VerifyDecidePolicyForNavigationAction(
+      url_request, WKNavigationActionPolicyAllow));
+  const FakeShouldAllowRequestInfo* should_allow_request_info =
+      decider.shouldAllowRequestInfo;
+  ASSERT_TRUE(should_allow_request_info);
+  EXPECT_EQ(should_allow_request_info->request_info.source_frame_origin,
+            std::nullopt);
+}
+
+// Tests that a `WKNavigationAction` with a non-nil `sourceFrame` and a nil
+// `securityOrigin` sets `RequestInfo::source_frame_origin` to an engaged opaque
+// `url::Origin` rather than `std::nullopt`.
+TEST_F(CRWWebControllerPolicyDeciderTest,
+       NilSourceSecurityOriginSetsOpaqueSourceFrameOrigin) {
+  CRWFakeWebStatePolicyDecider* decider =
+      [[CRWFakeWebStatePolicyDecider alloc] init];
+  WebStatePolicyDeciderBridge decider_bridge(web_state(), decider);
+
+  CRWFakeWKNavigationAction* action = [[CRWFakeWKNavigationAction alloc] init];
+  action.request =
+      [NSURLRequest requestWithURL:[NSURL URLWithString:@(kTestURLString)]];
+  action.sourceFrame = (WKFrameInfo*)[[FakeWKFrameInfo alloc] init];
+  ASSERT_TRUE(VerifyDecidePolicyForNavigationAction(
+      action, WKNavigationActionPolicyAllow));
+
+  const FakeShouldAllowRequestInfo* should_allow_request_info =
+      decider.shouldAllowRequestInfo;
+  ASSERT_TRUE(should_allow_request_info);
+  const std::optional<url::Origin>& source_frame_origin =
+      should_allow_request_info->request_info.source_frame_origin;
+  ASSERT_TRUE(source_frame_origin.has_value());
+  EXPECT_TRUE(source_frame_origin->opaque());
 }
 
 // Tests that navigations are cancelled if `ShouldAllowRequest` returns a
@@ -2176,6 +2535,212 @@ TEST_F(CRWWebControllerPolicyDeciderTest,
   EXPECT_TRUE(WaitUntilConditionOrTimeout(kWaitForPageLoadTimeout, ^{
     return callback_called;
   }));
+}
+
+// Tests that reloading an error page committed via `loadHTMLString:baseURL:`
+// over an existing web history item is allowed even though `currentItem.URL`
+// remains the web URL, preserves the failed URL as the virtual URL on
+// renderer-initiated reload, and clears reload authorization across item
+// switches, non-error commits, BFCache restores, WebContent crashes, and
+// WebView removal.
+TEST_F(CRWWebControllerPolicyDeciderTest,
+       AllowReloadForCommittedLoadHTMLStringErrorPageOverWebItem) {
+  NSString* web_url_string = @(kTestURLString);
+  GURL web_url(kTestURLString);
+  CRWWKNavigationHandler* navigation_handler =
+      web_controller().navigationHandler;
+
+  CommitInitialWebPage();
+
+  NSURL* error_url = CommitLoadHTMLStringErrorPage();
+  ASSERT_TRUE(error_url);
+
+  // Browser reload delegates directly to `[WKWebView reload]` when enabled.
+  WKNavigation* browser_reload_nav =
+      static_cast<WKNavigation*>([[NSObject alloc] init]);
+  OCMExpect([static_cast<WKWebView*>(mock_web_view_) reload])
+      .andReturn(browser_reload_nav);
+  [web_controller() reloadWithRendererInitiatedNavigation:NO];
+
+  // Reloading the committed `loadHTMLString:` error page in the main frame
+  // must be allowed.
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Renderer-initiated reload of the error page over a web item must preserve
+  // `web_url` as the virtual URL rather than exposing the `file:` URL.
+  SimulateCommittedNavigation(error_url.absoluteString);
+  NavigationItem* committed_item =
+      web_state()->GetNavigationManager()->GetLastCommittedItem();
+  ASSERT_TRUE(committed_item);
+  EXPECT_EQ(web_url, committed_item->GetVirtualURL());
+  // Reload authorization remains intact on the same item if the redirect is
+  // cancelled before committing.
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Subframe reload and forged error URL reload must still be cancelled.
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/false));
+  NSURL* forged_error_url =
+      [NSURL URLWithString:[NSString stringWithFormat:@"file://%@?url=%@",
+                                                      error_url.path,
+                                                      @(kTestAppSpecificURL)]];
+  EXPECT_EQ(
+      WKNavigationActionPolicyCancel,
+      DecidePolicyForNavigationAction(forged_error_url, WKNavigationTypeReload,
+                                      /*main_frame=*/true));
+
+  // Back/forward to `error_url` while `currentItem.URL` is the web URL must
+  // still be cancelled.
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(
+                error_url, WKNavigationTypeBackForward, /*main_frame=*/true));
+
+  // Switching to a different `WKBackForwardListItem` with the same web URL
+  // (e.g. a BFCache restore of an earlier live visit) must not reuse reload
+  // authorization from the error page item, and committing the same error URL
+  // on that other item must clear the prior item's reload binding.
+  WKBackForwardListItem* original_item = fake_wk_list_.currentItem;
+  [fake_wk_list_ setCurrentURL:web_url_string];
+  ASSERT_NE(original_item, fake_wk_list_.currentItem);
+  auto bf_live_item = std::make_unique<NavigationItemImpl>();
+  bf_live_item->SetURL(web_url);
+  bf_live_item->SetVirtualURL(web_url);
+  [[CRWNavigationItemHolder
+      holderForBackForwardListItem:fake_wk_list_.currentItem]
+      setNavigationItem:std::move(bf_live_item)];
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  SimulateCommittedNavigation(error_url.absoluteString);
+  // Restore `original_item` as `currentItem` to prove that committing the
+  // error URL on the other item actually cleared `_committedErrorPageItem`.
+  WKBackForwardListItem* second_item = fake_wk_list_.currentItem;
+  fake_wk_list_.currentItem = original_item;
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  fake_wk_list_.currentItem = second_item;
+
+  // Re-commit the error page on the new item, then verify that committing a
+  // subsequent non-error page clears reload authorization (even if
+  // `webView.URL` were later set back to `error_url`).
+  ASSERT_TRUE(CommitLoadHTMLStringErrorPage());
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  SimulateCommittedNavigation(web_url_string);
+  SetWebViewURL(error_url.absoluteString);
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Re-commit the error page, then verify that a quiet `webView.URL` change to
+  // a non-error URL (e.g. a KVO-only BFCache restore that skips both
+  // `didCommitNavigation:` and `webPageChangedWithContext:`) immediately blocks
+  // reload authorization even when `currentItem` is unchanged.
+  ASSERT_TRUE(CommitLoadHTMLStringErrorPage());
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  SetWebViewURL(web_url_string);
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Verify that a non-error fast page change
+  // (`webPageChangedWithContext:webView:`) also clears tracked reload
+  // authorization even when `currentItem` is unchanged.
+  std::unique_ptr<NavigationContextImpl> bf_context =
+      NavigationContextImpl::CreateNavigationContext(
+          web_state(), web_url, /*has_user_gesture=*/true,
+          ui::PAGE_TRANSITION_FORWARD_BACK, /*is_renderer_initiated=*/false);
+  [navigation_handler webPageChangedWithContext:bf_context.get()
+                                        webView:mock_web_view_];
+  SetWebViewURL(error_url.absoluteString);
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Re-commit the error page, verify reload is allowed, then arm a pending
+  // `allowedErrorPageFileURL` and verify WebContent termination clears both.
+  ASSERT_TRUE(CommitLoadHTMLStringErrorPage());
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  navigation_handler.allowedErrorPageFileURL = error_url;
+  ASSERT_TRUE(navigation_handler.allowedErrorPageFileURL);
+  StopObservingWebStatesForRenderProcessGone();
+  [navigation_delegate_ webViewWebContentProcessDidTerminate:mock_web_view_];
+  EXPECT_FALSE(navigation_handler.allowedErrorPageFileURL);
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+
+  // Re-commit the error page, verify reload is allowed, then arm a pending
+  // `allowedErrorPageFileURL` and verify `removeWebView` (via
+  // `setWebView:nil`) clears both.
+  ASSERT_TRUE(CommitLoadHTMLStringErrorPage());
+  EXPECT_EQ(WKNavigationActionPolicyAllow,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+  navigation_handler.allowedErrorPageFileURL = error_url;
+  ASSERT_TRUE(navigation_handler.allowedErrorPageFileURL);
+  [web_controller() removeWebView];
+  EXPECT_FALSE(navigation_handler.allowedErrorPageFileURL);
+  // Re-inject the mock web view so `navigation_delegate_` is restored for the
+  // policy check and `TearDown()`.
+  CRWFakeWebViewContentView* reinjected_content_view =
+      [[CRWFakeWebViewContentView alloc] initWithMockWebView:mock_web_view_
+                                                  scrollView:scroll_view_];
+  [web_controller() injectWebViewContentView:reinjected_content_view];
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
+}
+
+// Helper base class that disables `kUseWebViewReloadForErrorPages` before
+// `WebTest` constructs `WebTaskEnvironment`, avoiding FeatureList data races.
+class ScopedDisableUseWebViewReloadForErrorPages {
+ protected:
+  ScopedDisableUseWebViewReloadForErrorPages() {
+    scoped_feature_list_.InitAndDisableFeature(
+        web::features::kUseWebViewReloadForErrorPages);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+class CRWWebControllerPolicyDeciderErrorReloadDisabledTest
+    : private ScopedDisableUseWebViewReloadForErrorPages,
+      public CRWWebControllerPolicyDeciderTest {};
+
+// Tests that disabling `kUseWebViewReloadForErrorPages` restores pre-fix
+// behavior: `reloadWithRendererInitiatedNavigation:` falls back to
+// `loadCurrentURLWithRendererInitiatedNavigation:` instead of calling
+// `[WKWebView reload]`, and reloads of `loadHTMLString:baseURL:` error pages
+// over web history items are not authorized.
+TEST_F(CRWWebControllerPolicyDeciderErrorReloadDisabledTest,
+       FallbackAndCancelReloadWhenFeatureDisabled) {
+  CommitInitialWebPage();
+  NSURL* error_url = CommitLoadHTMLStringErrorPage();
+  ASSERT_TRUE(error_url);
+
+  // When disabled, reloading an error page must bypass `[WKWebView reload]`
+  // and navigate to the current back/forward item instead.
+  OCMReject([static_cast<WKWebView*>(mock_web_view_) reload]);
+  OCMExpect([static_cast<WKWebView*>(mock_web_view_)
+      goToBackForwardListItem:fake_wk_list_.currentItem]);
+  [web_controller() reloadWithRendererInitiatedNavigation:NO];
+
+  EXPECT_EQ(WKNavigationActionPolicyCancel,
+            DecidePolicyForNavigationAction(error_url, WKNavigationTypeReload,
+                                            /*main_frame=*/true));
 }
 
 // Tests that when a provisional navigation fails with an NSError reporting a
@@ -2806,6 +3371,104 @@ TEST_F(CRWWebControllerObscuredInsetsTest, PreservedAcrossNavigation) {
 
   LoadHtml(@"<p>Page2</p>", GURL("https://chromium.test/2"));
   EXPECT_EQ(obscured_insets.top, scroll_view_proxy.contentInset.top);
+}
+
+// Tests page under-page background color changes.
+typedef WebTestWithWebState CRWWebControllerUnderPageBackgroundColorTest;
+
+// Tests that observers are notified when the page's background color changes.
+TEST_F(CRWWebControllerUnderPageBackgroundColorTest,
+       NotifiesObserversOnColorChange) {
+  UnderPageBackgroundColorObserver observer;
+  base::ScopedObservation<WebState, WebStateObserver> scoped_observer(
+      &observer);
+  scoped_observer.Observe(web_state());
+  // Blocks can't copy `observer`, so they capture a pointer.
+  UnderPageBackgroundColorObserver* observer_ptr = &observer;
+
+  LoadHtml(@"<html><body style='background-color:rgb(255, 0, 0)'></body>"
+           @"</html>");
+  ASSERT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+    return observer_ptr->color_change_count() > 0 &&
+           IsOpaqueColor(observer_ptr->notified_color(), 1, 0, 0);
+  }));
+
+  const int count_after_load = observer.color_change_count();
+  ExecuteJavaScript(@"document.body.style.backgroundColor = 'rgb(0, 0, 255)';");
+  EXPECT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+    return observer_ptr->color_change_count() > count_after_load &&
+           IsOpaqueColor(observer_ptr->notified_color(), 0, 0, 1);
+  }));
+}
+
+// Tests that observers are notified, and see the current color, when the user
+// interface style may change the under-page background color, e.g. when an
+// ancestor view or window's overridden dark style is lifted.
+TEST_F(CRWWebControllerUnderPageBackgroundColorTest,
+       NotifiesObserversOnUserInterfaceStyleChange) {
+  if (!@available(iOS 17.0, *)) {
+    GTEST_SKIP() << "Trait change registration requires iOS 17+";
+  }
+
+  // The web view only inherits its ancestors' style while the web state's view
+  // is in a window. Otherwise, it's stashed elsewhere.
+  UIView* view = web_state()->GetView();
+  [GetAnyKeyWindow() addSubview:view];
+  base::ScopedClosureRunner remove_view(base::BindOnce(
+      [](UIView* view_to_remove) { [view_to_remove removeFromSuperview]; },
+      view));
+  view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+  LoadHtml(@"<html><body style='background-color:white'></body></html>");
+  // The page's color arrives after the load.
+  ASSERT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+    return IsOpaqueColor(web_state()->GetUnderPageBackgroundColor(), 1, 1, 1);
+  }));
+  UIColor* light_color = web_state()->GetUnderPageBackgroundColor();
+
+  UnderPageBackgroundColorObserver observer;
+  base::ScopedObservation<WebState, WebStateObserver> scoped_observer(
+      &observer);
+  scoped_observer.Observe(web_state());
+
+  view.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  if (@available(iOS 17.0, *)) {
+    [view updateTraitsIfNeeded];
+  }
+  // Whether WebKit resolves the page's color differently in the dark style
+  // depends on the iOS version, so only the notification is checked.
+  UIColor* dark_color = web_state()->GetUnderPageBackgroundColor();
+  EXPECT_GT(observer.color_change_count(), 0);
+  EXPECT_NSEQ(dark_color, observer.notified_color());
+
+  observer.Reset();
+  view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+  if (@available(iOS 17.0, *)) {
+    [view updateTraitsIfNeeded];
+  }
+  EXPECT_GT(observer.color_change_count(), 0);
+  EXPECT_NSEQ(light_color, web_state()->GetUnderPageBackgroundColor());
+  EXPECT_NSEQ(light_color, observer.notified_color());
+}
+
+// Tests that tearing down the web view (e.g. disabling web usage) notifies
+// observers that the under-page background color became nil.
+TEST_F(CRWWebControllerUnderPageBackgroundColorTest,
+       NotifiesObserversOnWebViewTeardown) {
+  LoadHtml(@"<html><body style='background-color:rgb(255, 0, 0)'></body>"
+           @"</html>");
+  ASSERT_TRUE(WaitUntilConditionOrTimeout(kWaitForJSCompletionTimeout, ^{
+    return IsOpaqueColor(web_state()->GetUnderPageBackgroundColor(), 1, 0, 0);
+  }));
+
+  UnderPageBackgroundColorObserver observer;
+  base::ScopedObservation<WebState, WebStateObserver> scoped_observer(
+      &observer);
+  scoped_observer.Observe(web_state());
+
+  web_state()->SetWebUsageEnabled(false);
+  EXPECT_EQ(1, observer.color_change_count());
+  EXPECT_EQ(nil, observer.notified_color());
+  EXPECT_EQ(nil, web_state()->GetUnderPageBackgroundColor());
 }
 
 // Test fixture for JavaScript execution.

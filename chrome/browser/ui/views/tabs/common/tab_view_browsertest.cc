@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
+#include <algorithm>
 #include <string_view>
 
 #include "base/functional/bind.h"
@@ -13,23 +14,25 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
-#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/themes/custom_theme_supplier.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
+#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -45,50 +48,70 @@
 #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+#include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
 #include "chrome/browser/ui/views/tabs/hovercard/fade_footer_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/fade_label_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
+#include "chrome/browser/ui/views/tabs/tab/agent_tab_indicator_view.h"
 #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/views/test/tab_strip_browser_test_mixin.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
-#include "components/data_sharing/public/features.h"
-#include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/tabs/public/tab_alert.h"
+#include "components/tabs/public/tab_network_state.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "extensions/buildflags/buildflags.h"
 #include "media/base/media_switches.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/pointer/touch_ui_controller.h"
+#include "ui/compositor/canvas_painter.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/layer_test_api.h"
 #include "ui/events/base_event_utils.h"
+#include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/favicon_size.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/image/image_unittest_util.h"
+#include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button_controller.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/paint_info.h"
 #include "ui/views/test/mock_activation_controller.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget_utils.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/agents/agent.h"
+#include "chrome/browser/agents/agent_prefs.h"
+#include "chrome/browser/agents/agent_service.h"
+#include "chrome/browser/agents/agent_service_factory.h"
+#include "components/prefs/pref_service.h"
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 class TestWebContentsObserver : public content::WebContentsObserver {
  public:
@@ -1022,6 +1045,288 @@ IN_PROC_BROWSER_TEST_P(TabViewTest, HoverCardRefreshesOnDocumentTitleUpdate) {
   EXPECT_EQ(bubble->GetTitleViewForTesting()->GetText(), u"Dynamic Title");
 }
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+// Verifies that horizontal tabs ignore mouse enter/move in the bottom 6px
+// hover-card overlap deadzone on Linux/ChromeOS and activate hover once the
+// cursor crosses above it, while vertical tabs have no bottom deadzone.
+IN_PROC_BROWSER_TEST_P(TabViewTest, BottomHoverCardOverlapDeadzone) {
+  constexpr int kHoverCardOverlap = 6;
+  TabHoverCardController::set_disable_animations_for_testing(true);
+  base::ScopedClosureRunner reset_animations(base::BindOnce(
+      &TabHoverCardController::set_disable_animations_for_testing, false));
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  ResetTabHoverStates();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+
+  TabView* const tab0 = GetTabView(0);
+  ASSERT_NE(tab0, nullptr);
+  ASSERT_GT(tab0->height(), kHoverCardOverlap);
+  ASSERT_FALSE(tab0->IsHovering());
+  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  views::View* const tab0_view = tab0;
+  const int mid_x = tab0->width() / 2;
+
+  const gfx::Point bottom_edge(mid_x, tab0->height() - 1);
+  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered,
+                                           bottom_edge, bottom_edge,
+                                           ui::EventTimeForNow(), 0, 0));
+
+  // Vertical tabs have no bottom overlap deadzone, so entering the bottom edge
+  // hovers immediately.
+  if (GetParam() == TabStripOrientation::kVertical) {
+    EXPECT_TRUE(tab0->IsHovering());
+    EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+    EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+    return;
+  }
+
+  EXPECT_FALSE(tab0->IsHovering());
+  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
+
+  // The top boundary of the 6px deadzone (`height - 6`) is still ignored.
+  const gfx::Point deadzone_top(mid_x, tab0->height() - kHoverCardOverlap);
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
+                                         deadzone_top, deadzone_top,
+                                         ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_FALSE(tab0->IsHovering());
+  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
+
+  // Crossing above the deadzone triggers hover and shows the hover card.
+  const gfx::Point above_deadzone(mid_x,
+                                  tab0->height() - kHoverCardOverlap - 1);
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
+                                         above_deadzone, above_deadzone,
+                                         ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+}
+
+// Verifies that RootView-dispatched mouse moves onto a tab's close button (both
+// directly and when crossing upward from the horizontal bottom deadzone) hover
+// the tab and show its hover card.
+IN_PROC_BROWSER_TEST_P(TabViewTest,
+                       RootViewCloseButtonEnterAndDeadzoneTransitionHoverTab) {
+  TabHoverCardController::set_disable_animations_for_testing(true);
+  base::ScopedClosureRunner reset_animations(base::BindOnce(
+      &TabHoverCardController::set_disable_animations_for_testing, false));
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  ResetTabHoverStates();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+
+  TabView* const tab0 = GetTabView(0);
+  ASSERT_NE(tab0, nullptr);
+  TabCloseButton* const close_button = tab0->close_button_for_testing();
+  ASSERT_NE(close_button, nullptr);
+  ASSERT_TRUE(close_button->GetVisible());
+  views::View* const root_view = tab0->GetWidget()->GetRootView();
+  ASSERT_NE(root_view, nullptr);
+
+  auto move_in_root = [root_view](const gfx::Point& point) {
+    root_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, point,
+                                           point, ui::EventTimeForNow(), 0, 0));
+  };
+  const gfx::Point close_center_in_root = views::View::ConvertPointToTarget(
+      close_button, root_view, close_button->GetLocalBounds().CenterPoint());
+  const gfx::Point below_tab_in_root = views::View::ConvertPointToTarget(
+      tab0, root_view,
+      gfx::Point(close_button->bounds().CenterPoint().x(),
+                 tab0->height() + 20));
+  const gfx::Point deadzone_in_root = views::View::ConvertPointToTarget(
+      tab0, root_view,
+      gfx::Point(close_button->bounds().CenterPoint().x(), tab0->height() - 2));
+
+  move_in_root(below_tab_in_root);
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+  ASSERT_FALSE(tab0->IsHovering());
+  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
+
+  // Direct entry onto the close button via RootView verifies that child-to-tab
+  // coordinate conversion avoids RootView's unconverted enter coordinates.
+  move_in_root(close_center_in_root);
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+
+  move_in_root(below_tab_in_root);
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+  ASSERT_FALSE(tab0->IsHovering());
+  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
+
+  // Entering the deadzone first and then moving onto the close button does not
+  // trigger a second `TabView` enter, so `ChildMouseEventHandler` must recover
+  // hover on child `kMouseEntered`.
+  move_in_root(deadzone_in_root);
+  if (GetParam() == TabStripOrientation::kHorizontal) {
+    EXPECT_FALSE(tab0->IsHovering());
+    EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  }
+
+  move_in_root(close_center_in_root);
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+}
+#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+
+// Verifies that dismissing an open hover card suppresses re-opening on
+// subsequent `OnMouseMoved()` events until the cursor exits and re-enters the
+// tab.
+IN_PROC_BROWSER_TEST_P(TabViewTest,
+                       DismissedHoverCardDoesNotReopenOnMouseMoveUntilExit) {
+  TabHoverCardController::set_disable_animations_for_testing(true);
+  base::ScopedClosureRunner reset_animations(base::BindOnce(
+      &TabHoverCardController::set_disable_animations_for_testing, false));
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  ResetTabHoverStates();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+
+  TabView* const tab0 = GetTabView(0);
+  ASSERT_NE(tab0, nullptr);
+  views::View* const tab0_view = tab0;
+  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
+
+  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
+                                           center, ui::EventTimeForNow(), 0,
+                                           0));
+  ASSERT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
+
+  // Mouse movement while still inside the tab must not reopen a dismissed card.
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
+                                         center, ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
+
+  // Exiting clears `mouse_hovered_`, allowing the next entry to show the card
+  // again.
+  tab0_view->OnMouseExited(ui::MouseEvent(ui::EventType::kMouseExited, center,
+                                          center, ui::EventTimeForNow(), 0, 0));
+  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
+                                           center, ui::EventTimeForNow(), 0,
+                                           0));
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewTest,
+                       HideHoverAndReparentingResetMouseHoverState) {
+  TabHoverCardController::set_disable_animations_for_testing(true);
+  base::ScopedClosureRunner reset_animations(base::BindOnce(
+      &TabHoverCardController::set_disable_animations_for_testing, false));
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  ResetTabHoverStates();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+
+  TabView* const tab0 = GetTabView(0);
+  ASSERT_NE(tab0, nullptr);
+  views::View* const tab0_view = tab0;
+  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
+
+  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
+                                           center, ui::EventTimeForNow(), 0,
+                                           0));
+  ASSERT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+  tab0->HideHover(TabStyle::HideHoverStyle::kImmediate);
+
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
+                                         center, ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+
+  // Grouping reparents `tab0` across containers (triggering `RemovedFromWidget`
+  // without `OnMouseExited`), which must also reset `mouse_hovered_`.
+  tab_strip_model()->AddToNewGroup({0});
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+  ASSERT_EQ(GetTabView(0), tab0);
+  ASSERT_FALSE(tab0->IsHovering());
+
+  const gfx::Point grouped_center(tab0->width() / 2, tab0->height() / 2);
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved,
+                                         grouped_center, grouped_center,
+                                         ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewTest,
+                       TouchSynthesizedMouseEventsDoNotShowHoverCard) {
+  TabHoverCardController::set_disable_animations_for_testing(true);
+  base::ScopedClosureRunner reset_animations(base::BindOnce(
+      &TabHoverCardController::set_disable_animations_for_testing, false));
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  ResetTabHoverStates();
+  hover_card_controller()->UpdateHoverCard(nullptr,
+                                           HoverCardUpdateType::kEvent);
+
+  TabView* const tab0 = GetTabView(0);
+  ASSERT_NE(tab0, nullptr);
+  ASSERT_FALSE(tab0->IsHovering());
+  ASSERT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  views::View* const tab0_view = tab0;
+  const gfx::Point center(tab0->width() / 2, tab0->height() / 2);
+
+  tab0_view->OnMouseEntered(ui::MouseEvent(ui::EventType::kMouseEntered, center,
+                                           center, ui::EventTimeForNow(),
+                                           ui::EF_FROM_TOUCH, 0));
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
+                                         center, ui::EventTimeForNow(),
+                                         ui::EF_FROM_TOUCH, 0));
+
+  EXPECT_FALSE(tab0->IsHovering());
+  EXPECT_FALSE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), nullptr);
+
+  tab0_view->OnMouseMoved(ui::MouseEvent(ui::EventType::kMouseMoved, center,
+                                         center, ui::EventTimeForNow(), 0, 0));
+
+  EXPECT_TRUE(tab0->IsHovering());
+  EXPECT_TRUE(hover_card_controller()->IsHoverCardVisible());
+  EXPECT_EQ(hover_card_controller()->target_tab(), tab0);
+}
+
 IN_PROC_BROWSER_TEST_P(TabViewTest, MultiSelectUserActions) {
   base::UserActionTester user_action_tester;
   AppendTab();
@@ -1448,40 +1753,13 @@ IN_PROC_BROWSER_TEST_P(TabViewTest, ContextMenuFromControlReturnMac) {
 }
 #endif
 
-class TabViewDataSharingEnabledTest : public TabViewTest {
- public:
-  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
-      override {
-    auto enabled = TabViewTest::GetEnabledFeatures();
-    enabled.push_back({data_sharing::features::kDataSharingFeature, {}});
-    return enabled;
-  }
-
-  void SetUpOnMainThread() override {
-    TabViewTest::SetUpOnMainThread();
-    if (tab_groups::TabGroupSyncService* service =
-            tab_groups::TabGroupSyncServiceFactory::GetForProfile(
-                browser()->GetProfile())) {
-      tab_groups::TabGroupSyncServiceInitializedObserver observer(service);
-      ASSERT_TRUE(observer.Wait());
-    }
-  }
-
- private:
+IN_PROC_BROWSER_TEST_P(TabViewTest, LogsTabSwitchMetrics) {
   // Disable animations so that tabs can be immediately clicked after being
   // added to a group.
-  const gfx::AnimationTestApi::RenderModeResetter disable_rich_animations_ =
+  const gfx::AnimationTestApi::RenderModeResetter disable_rich_animations =
       gfx::AnimationTestApi::SetRichAnimationRenderMode(
           gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
-};
 
-INSTANTIATE_TEST_SUITE_P(All,
-                         TabViewDataSharingEnabledTest,
-                         testing::Values(TabStripOrientation::kVertical,
-                                         TabStripOrientation::kHorizontal),
-                         &TabStripOrientationToString);
-
-IN_PROC_BROWSER_TEST_P(TabViewDataSharingEnabledTest, LogsTabSwitchMetrics) {
   base::UserActionTester user_action_tester;
   base::HistogramTester histogram_tester;
 
@@ -1495,19 +1773,11 @@ IN_PROC_BROWSER_TEST_P(TabViewDataSharingEnabledTest, LogsTabSwitchMetrics) {
   views::View* tab_view = tab_node->view();
   ASSERT_TRUE(views::IsViewClass<TabView>(tab_view));
 
-  // Ensure that the group is a saved tab group.
-  tab_groups::TabGroupSyncService* tab_group_service =
-      tab_groups::TabGroupSyncServiceFactory::GetForProfile(GetProfile());
-  tab_group_service->MakeTabGroupSharedForTesting(
-      tab->GetGroup().value(), syncer::CollaborationId("collaboration_id"));
-
   ASSERT_EQ(1, tab_strip_model()->active_index());
   ASSERT_EQ(
       0, histogram_tester.GetBucketCount("TabStrip.Tab.Views.ActivationAction",
                                          TabActivationTypes::kTab));
   ASSERT_EQ(0, user_action_tester.GetActionCount("TabGroups_SwitchGroupedTab"));
-  ASSERT_EQ(0, user_action_tester.GetActionCount(
-                   "TabGroups.Shared.SwitchGroupedTab"));
   ASSERT_EQ(0, user_action_tester.GetActionCount("SwitchTab_Click"));
 
   ui::MouseEvent press_event(ui::EventType::kMousePressed, gfx::Point(0, 0),
@@ -1525,8 +1795,6 @@ IN_PROC_BROWSER_TEST_P(TabViewDataSharingEnabledTest, LogsTabSwitchMetrics) {
   histogram_tester.ExpectBucketCount("TabStrip.Tab.Views.ActivationAction",
                                      TabActivationTypes::kTab, 1);
   EXPECT_EQ(1, user_action_tester.GetActionCount("TabGroups_SwitchGroupedTab"));
-  EXPECT_EQ(1, user_action_tester.GetActionCount(
-                   "TabGroups.Shared.SwitchGroupedTab"));
   EXPECT_EQ(1, user_action_tester.GetActionCount("SwitchTab_Click"));
 }
 
@@ -2131,6 +2399,246 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, TitleAnimation) {
   EXPECT_TRUE(icon->GetVisible());
 }
 
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
+                       TitleAnimationOnAlertFaviconSwap) {
+  const gfx::AnimationTestApi::RenderModeResetter enable_rich_animations =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  const gfx::ScopedAnimationDurationScaleMode normal_duration(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !static_cast<TabCollectionAnimatingLayoutManager*>(
+                unpinned_collection_node()->view()->GetLayoutManager())
+                ->is_animating();
+  }));
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  EXPECT_TRUE(tab_view->IsActive());
+  auto* layout =
+      static_cast<TabViewHorizontalLayout*>(tab_view->GetLayoutManager());
+  const views::View* icon = tab_view->GetTabIconForTesting();
+  const views::View* alert = GetAlertIndicator(tab_view);
+  const views::View* title = tab_view->title_for_testing();
+  const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
+  const int close_button_width =
+      GetLayoutConstant(LayoutConstant::kTabCloseButtonSize) +
+      GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
+  const int alert_icon_width = alert->GetPreferredSize().width();
+  const int width = tab_view->tab_styling()->GetContentsInsets().width() +
+                    close_button_width + alert_icon_width + gfx::kFaviconSize -
+                    1;
+  tab_view->SetBounds(0, 0, width, height);
+  LayoutTab(tab_view);
+  ASSERT_TRUE(icon->GetVisible());
+  ASSERT_TRUE(title->GetVisible());
+  ASSERT_FALSE(layout->is_title_animating_for_testing());
+  const int title_x_with_favicon = title->x();
+
+  tabs::TabData data = tab_view->data();
+  data.alert_state = tabs::TabAlert::kAudioPlaying;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(icon->GetVisible());
+  EXPECT_TRUE(alert->GetVisible());
+  EXPECT_TRUE(title->GetVisible());
+  EXPECT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+
+  const int title_x_no_favicon =
+      tab_view->tab_styling()->GetContentsInsets().left();
+  const base::TimeTicks start_time = base::TimeTicks::Now();
+  gfx::AnimationTestApi test_api(&layout->title_animation_for_testing());
+  test_api.SetStartTime(start_time);
+  test_api.Step(start_time + base::Milliseconds(50));
+  EXPECT_LT(title->x(), title_x_with_favicon);
+  EXPECT_GT(title->x(), title_x_no_favicon);
+
+  test_api.Step(start_time + base::Milliseconds(100));
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_no_favicon);
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
+                       TitleAnimationSkippedWhenIconVisibilityUnchanged) {
+  const gfx::AnimationTestApi::RenderModeResetter enable_rich_animations =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  const gfx::ScopedAnimationDurationScaleMode normal_duration(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !static_cast<TabCollectionAnimatingLayoutManager*>(
+                unpinned_collection_node()->view()->GetLayoutManager())
+                ->is_animating();
+  }));
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  auto* layout =
+      static_cast<TabViewHorizontalLayout*>(tab_view->GetLayoutManager());
+  const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
+  const int close_button_width =
+      GetLayoutConstant(LayoutConstant::kTabCloseButtonSize) +
+      GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
+  const int narrow_width =
+      tab_view->tab_styling()->GetContentsInsets().width() +
+      close_button_width + gfx::kFaviconSize - 1;
+  tab_view->SetBounds(0, 0, narrow_width, height);
+  LayoutTab(tab_view);
+  ASSERT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
+  ASSERT_TRUE(tab_view->title_for_testing()->GetVisible());
+  ASSERT_TRUE(layout->is_title_animating_for_testing());
+  const base::TimeTicks start_time = base::TimeTicks::Now();
+  gfx::AnimationTestApi test_api(&layout->title_animation_for_testing());
+  test_api.SetStartTime(start_time);
+  test_api.Step(start_time + base::Milliseconds(100));
+  ASSERT_FALSE(layout->is_title_animating_for_testing());
+
+  tabs::TabData data = tab_view->data();
+  data.should_display_favicon = false;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(tab_view->GetTabIconForTesting()->GetVisible());
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+
+  tab_view->SetBounds(0, 0, narrow_width - 1, height);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
+                       TitleAnimationMidAnimationTransitions) {
+  const gfx::AnimationTestApi::RenderModeResetter enable_rich_animations =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  const gfx::ScopedAnimationDurationScaleMode normal_duration(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !static_cast<TabCollectionAnimatingLayoutManager*>(
+                unpinned_collection_node()->view()->GetLayoutManager())
+                ->is_animating();
+  }));
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  auto* layout =
+      static_cast<TabViewHorizontalLayout*>(tab_view->GetLayoutManager());
+  const views::View* title = tab_view->title_for_testing();
+  const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
+  tab_view->SetBounds(0, 0, 200, height);
+  LayoutTab(tab_view);
+  ASSERT_TRUE(tab_view->GetTabIconForTesting()->GetVisible());
+  ASSERT_TRUE(title->GetVisible());
+  const int title_x_with_favicon = title->x();
+  const int title_x_no_favicon =
+      tab_view->tab_styling()->GetContentsInsets().left();
+
+  tabs::TabData data = tab_view->data();
+  data.should_display_favicon = false;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+  ASSERT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+
+  data.should_display_favicon = true;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+
+  data.should_display_favicon = false;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+  ASSERT_TRUE(layout->is_title_animating_for_testing());
+
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  gfx::AnimationTestApi test_api(&layout->title_animation_for_testing());
+  test_api.SetStartTime(t0);
+  test_api.Step(t0 + base::Milliseconds(50));
+  const int midpoint_x = title->x();
+  ASSERT_LT(midpoint_x, title_x_with_favicon);
+  ASSERT_GT(midpoint_x, title_x_no_favicon);
+
+  LayoutTab(tab_view);
+
+  EXPECT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), midpoint_x);
+
+  data.should_display_favicon = true;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+
+  EXPECT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), midpoint_x);
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  test_api.SetStartTime(t1);
+  test_api.Step(t1 + base::Milliseconds(50));
+  EXPECT_GT(title->x(), midpoint_x);
+  EXPECT_LT(title->x(), title_x_with_favicon);
+
+  tab_view->SetBounds(0, 0, 180, height);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
+                       TitleAnimationSkippedWhenHiddenOrReducedMotion) {
+  gfx::AnimationTestApi::RenderModeResetter rich_animation_mode =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  const gfx::ScopedAnimationDurationScaleMode normal_duration(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !static_cast<TabCollectionAnimatingLayoutManager*>(
+                unpinned_collection_node()->view()->GetLayoutManager())
+                ->is_animating();
+  }));
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  auto* layout =
+      static_cast<TabViewHorizontalLayout*>(tab_view->GetLayoutManager());
+  const views::View* title = tab_view->title_for_testing();
+  const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
+  const int title_x_no_favicon =
+      tab_view->tab_styling()->GetContentsInsets().left();
+  tab_view->SetBounds(0, 0, 200, height);
+  LayoutTab(tab_view);
+  ASSERT_TRUE(title->GetVisible());
+
+  tab_view->SetBounds(0, 0, TabStyle::Get()->GetMinimumActiveWidth(false),
+                      height);
+  LayoutTab(tab_view);
+  ASSERT_FALSE(title->GetVisible());
+
+  tabs::TabData data = tab_view->data();
+  data.should_display_favicon = false;
+  tab_view->SetDataForTesting(data);
+  tab_view->SetBounds(0, 0, 200, height);
+  LayoutTab(tab_view);
+
+  EXPECT_TRUE(title->GetVisible());
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_no_favicon);
+
+  rich_animation_mode.reset();
+  rich_animation_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
+  ASSERT_FALSE(gfx::Animation::ShouldRenderRichAnimation());
+  data.should_display_favicon = true;
+  tab_view->SetDataForTesting(data);
+  LayoutTab(tab_view);
+
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_GT(title->x(), title_x_no_favicon);
+}
+
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, HorizontalSeparators) {
   AppendTab();
   AppendTab();
@@ -2515,6 +3023,33 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, SmallTabsHideCloseButton) {
   tab_view->SetBounds(0, 0, width - 1, height);
   LayoutTab(tab_view);
   EXPECT_FALSE(close->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, TitleToCloseButtonPadding) {
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  EXPECT_TRUE(tab_view->IsActive());
+  const views::View* close = tab_view->close_button_for_testing();
+  const views::View* title = tab_view->title_for_testing();
+  const int height = GetLayoutConstant(LayoutConstant::kTabHeight);
+
+  for (bool touch_ui : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "touch_ui=" << touch_ui);
+    ui::TouchUiController::TouchUiScoperForTesting touch_scoper(touch_ui);
+
+    tab_view->SetBounds(0, 0, 200, height);
+    LayoutTab(tab_view);
+
+    ASSERT_TRUE(close->GetVisible());
+    ASSERT_TRUE(title->GetVisible());
+    const int close_button_visible_size =
+        GetLayoutConstant(LayoutConstant::kTabCloseButtonSize);
+    const int non_visible_left_padding =
+        (close->width() - close_button_visible_size) / 2;
+    const int close_button_visible_left = close->x() + non_visible_left_padding;
+    EXPECT_EQ(close_button_visible_left - title->bounds().right(),
+              2 * GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding));
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest,
@@ -3047,6 +3582,81 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewDeclutterTest,
 }
 
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewDeclutterTest,
+                       TitleAnimationOnHoverFaviconSwap) {
+  const gfx::AnimationTestApi::RenderModeResetter enable_rich_animations =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  const gfx::ScopedAnimationDurationScaleMode normal_duration(
+      gfx::ScopedAnimationDurationScaleMode::NORMAL_DURATION);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !static_cast<TabCollectionAnimatingLayoutManager*>(
+                unpinned_collection_node()->view()->GetLayoutManager())
+                ->is_animating();
+  }));
+  TabView* active_tab = GetTabView(0);
+  ASSERT_TRUE(active_tab);
+  EXPECT_TRUE(active_tab->IsActive());
+  auto* layout =
+      static_cast<TabViewHorizontalLayout*>(active_tab->GetLayoutManager());
+  const views::View* icon = active_tab->GetTabIconForTesting();
+  const views::View* title = active_tab->title_for_testing();
+  const int close_button_width =
+      GetLayoutConstant(LayoutConstant::kTabCloseButtonSize) +
+      GetLayoutConstant(LayoutConstant::kTabAfterTitlePadding);
+  const int total_width =
+      active_tab->tab_styling()->GetContentsInsets().width() +
+      gfx::kFaviconSize + close_button_width - 1;
+  active_tab->SetBounds(0, 0, total_width,
+                        GetLayoutConstant(LayoutConstant::kTabHeight));
+  LayoutTab(active_tab);
+  ASSERT_TRUE(icon->GetVisible());
+  ASSERT_TRUE(title->GetVisible());
+  ASSERT_FALSE(layout->is_title_animating_for_testing());
+  const int title_x_with_favicon = title->x();
+
+  active_tab->UpdateHovered(true);
+  LayoutTab(active_tab);
+
+  EXPECT_FALSE(icon->GetVisible());
+  EXPECT_TRUE(active_tab->close_button_for_testing()->GetVisible());
+  EXPECT_TRUE(title->GetVisible());
+  EXPECT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+
+  const int title_x_no_favicon =
+      active_tab->tab_styling()->GetContentsInsets().left();
+  const base::TimeTicks hover_start_time = base::TimeTicks::Now();
+  gfx::AnimationTestApi test_api(&layout->title_animation_for_testing());
+  test_api.SetStartTime(hover_start_time);
+  test_api.Step(hover_start_time + base::Milliseconds(50));
+  EXPECT_LT(title->x(), title_x_with_favicon);
+  EXPECT_GT(title->x(), title_x_no_favicon);
+
+  test_api.Step(hover_start_time + base::Milliseconds(100));
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_no_favicon);
+
+  active_tab->UpdateHovered(false);
+  LayoutTab(active_tab);
+
+  EXPECT_TRUE(icon->GetVisible());
+  EXPECT_FALSE(active_tab->close_button_for_testing()->GetVisible());
+  EXPECT_TRUE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_no_favicon);
+
+  const base::TimeTicks unhover_start_time = base::TimeTicks::Now();
+  test_api.SetStartTime(unhover_start_time);
+  test_api.Step(unhover_start_time + base::Milliseconds(50));
+  EXPECT_GT(title->x(), title_x_no_favicon);
+  EXPECT_LT(title->x(), title_x_with_favicon);
+
+  test_api.Step(unhover_start_time + base::Milliseconds(100));
+  EXPECT_FALSE(layout->is_title_animating_for_testing());
+  EXPECT_EQ(title->x(), title_x_with_favicon);
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewDeclutterTest,
                        CloseButtonOnlyIconShowingOnHoverAndCentered) {
   TabView* active_tab = GetTabView(0);
   ASSERT_TRUE(active_tab);
@@ -3291,5 +3901,630 @@ IN_PROC_BROWSER_TEST_P(TabViewTest,
   if (base::TimeTicks::IsHighResolution()) {
     histogram_tester.ExpectTotalCount("Tab.Icon.UpdateThrobber.Time.NotCached",
                                       2);
+  }
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewTest, FocusRingColorsUpdateWithTabState) {
+  AppendTab();
+  TabView* tab0 = GetTabView(0);
+  TabView* tab1 = GetTabView(1);
+  ASSERT_TRUE(tab0);
+  ASSERT_TRUE(tab1);
+  ASSERT_FALSE(tab0->IsActive());
+  ASSERT_TRUE(tab1->IsActive());
+  views::FocusRing* focus_ring0 = views::FocusRing::Get(tab0);
+  views::FocusRing* focus_ring1 = views::FocusRing::Get(tab1);
+  ASSERT_TRUE(focus_ring0);
+  ASSERT_TRUE(focus_ring1);
+
+  EXPECT_EQ(focus_ring0->GetColorId(), kColorTabFocusRingInactive);
+  EXPECT_EQ(focus_ring1->GetColorId(), kColorTabFocusRingActive);
+
+  tab_strip_model()->ActivateTabAt(0);
+
+  EXPECT_EQ(focus_ring0->GetColorId(), kColorTabFocusRingActive);
+  EXPECT_EQ(focus_ring1->GetColorId(), kColorTabFocusRingInactive);
+
+  tab_strip_model()->SelectTabAt(1);
+
+  ASSERT_FALSE(tab0->IsActive());
+  ASSERT_TRUE(tab1->IsActive());
+  EXPECT_EQ(focus_ring0->GetColorId(), kColorTabFocusRingActive);
+  EXPECT_EQ(focus_ring1->GetColorId(), kColorTabFocusRingActive);
+
+  tab_strip_model()->DeselectTabAt(0);
+
+  EXPECT_FALSE(tab0->IsActive());
+  EXPECT_TRUE(tab1->IsActive());
+  EXPECT_EQ(focus_ring0->GetColorId(), kColorTabFocusRingInactive);
+  EXPECT_EQ(focus_ring1->GetColorId(), kColorTabFocusRingActive);
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewTest, ClosingLoadingTabDestroysThrobberLayer) {
+  const auto enable_rich_animations =
+      gfx::AnimationTestApi::SetRichAnimationRenderMode(
+          gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  AppendTab();
+  tab_strip_collection_controller()
+      ->animation_coordinator()
+      .StopAllAnimationsForTesting();
+  RunScheduledLayouts();
+  TabView* closing_tab = GetTabView(1);
+  ASSERT_TRUE(closing_tab);
+  TabIcon* icon = closing_tab->GetTabIconForTesting();
+  ASSERT_TRUE(icon);
+  ASSERT_FALSE(icon->GetContentsBounds().IsEmpty());
+  views::ViewTracker closing_tab_tracker(closing_tab);
+  views::ViewTracker icon_tracker(icon);
+  tabs::TabData loading_data = closing_tab->data();
+  loading_data.network_state = tabs::TabNetworkState::kWaiting;
+  closing_tab->SetDataForTesting(loading_data);
+  ASSERT_NE(icon->layer(), nullptr);
+
+  tab_strip_model()->CloseWebContentsAt(1, TabCloseTypes::CLOSE_USER_GESTURE);
+
+  ASSERT_EQ(closing_tab_tracker.view(), closing_tab);
+  ASSERT_EQ(icon_tracker.view(), icon);
+  EXPECT_TRUE(closing_tab->IsClosing());
+  EXPECT_TRUE(
+      tab_strip_collection_controller()->animation_coordinator().IsAnimating());
+  EXPECT_EQ(icon->layer(), nullptr);
+
+  icon->SetBounds(icon->x(), icon->y(), icon->width() + 1, icon->height());
+
+  EXPECT_EQ(icon->layer(), nullptr);
+}
+
+class TabViewAgentActivityTest : public TabViewTest {
+ public:
+  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      override {
+    std::vector<base::test::FeatureRefAndParams> enabled =
+        TabViewTest::GetEnabledFeatures();
+    enabled.emplace_back(features::kAgents, base::FieldTrialParams{});
+    return enabled;
+  }
+
+ protected:
+  void SetAgentActivityState(TabView* tab, tabs::AgentActivityState state) {
+    tabs::TabData data = tab->data();
+    data.agent_activity_state = state;
+    data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kAroundTab;
+    tab->SetDataForTesting(data);
+  }
+
+  float TrailingSeparatorOpacity(TabView* tab) {
+    return tab->tab_styling()->GetSeparatorOpacitiesForTesting().right;
+  }
+
+  void WaitForContainerAnimations(TabCollectionNode* container) {
+    RunScheduledLayouts();
+    auto* layout_manager = static_cast<TabCollectionAnimatingLayoutManager*>(
+        container->view()->GetLayoutManager());
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return !layout_manager->is_animating(); }));
+  }
+
+  SkBitmap PaintTab(TabView* tab) {
+    // `View::Paint()` offsets by `tab->bounds().origin()`, so size the root
+    // paint canvas to encompass `tab->bounds()` even for non-zero origins
+    // (such as the right half of a vertical SplitTabView).
+    const gfx::Size canvas_size(
+        std::max(tab->width(), tab->bounds().right()),
+        std::max(tab->height(), tab->bounds().bottom()));
+    SkBitmap bitmap;
+    ui::CanvasPainter painter(&bitmap, canvas_size, 1.0f, SK_ColorTRANSPARENT,
+                              /*is_pixel_canvas=*/true);
+    tab->Paint(
+        views::PaintInfo::CreateRootPaintInfo(painter.context(), canvas_size));
+    return bitmap;
+  }
+
+  void ExpectAgentActivityPaintsDelta(TabView* tab,
+                                      tabs::AgentActivityState state) {
+    SetAgentActivityState(tab, tabs::AgentActivityState::kNone);
+    SkBitmap idle = PaintTab(tab);
+    SetAgentActivityState(tab, state);
+    EXPECT_FALSE(gfx::test::AreBitmapsEqual(idle, PaintTab(tab)));
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         TabViewAgentActivityTest,
+                         testing::Values(TabStripOrientation::kVertical,
+                                         TabStripOrientation::kHorizontal),
+                         &TabStripOrientationToString);
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityTest,
+                       ZOrderPrecedenceSeparatorsAndFadeOutLifecycle) {
+  AppendTab();
+  AppendTab();
+  AppendTab();
+  tab_strip_model()->ActivateTabAt(0);
+  WaitForContainerAnimations(unpinned_collection_node());
+  ResetTabHoverStates();
+
+  TabView* leading_idle_tab = GetTabView(1);
+  TabView* target_tab = GetTabView(2);
+  ASSERT_TRUE(leading_idle_tab);
+  ASSERT_TRUE(target_tab);
+  target_tab->GetFocusManager()->ClearFocus();
+
+  // Idle tab has default z-order and visible horizontal separators.
+  EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+            TabCollectionZOrderManager::ZOrderLevel::kDefault);
+  if (GetParam() == TabStripOrientation::kHorizontal) {
+    EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(leading_idle_tab), 1.0f);
+    EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(target_tab), 1.0f);
+  }
+
+  // Active agent activity elevates to kAgentActivity and hides adjacent
+  // horizontal separators; snap opacity to 1.0f via reduced motion so fade-out
+  // runs from full opacity once reduced motion is released.
+  {
+    const gfx::AnimationTestApi::PrefersReducedMotionResetter
+        reduced_motion_on =
+            gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+    SetAgentActivityState(target_tab, tabs::AgentActivityState::kWorking);
+  }
+  EXPECT_TRUE(target_tab->HasAgentActivityEffect());
+  EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+            TabCollectionZOrderManager::ZOrderLevel::kAgentActivity);
+  if (GetParam() == TabStripOrientation::kHorizontal) {
+    EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(leading_idle_tab), 0.0f);
+    EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(target_tab), 0.0f);
+  }
+
+  // Hovered outranks kAgentActivity, and unhovering falls back to it.
+  target_tab->UpdateHovered(true);
+  EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+            TabCollectionZOrderManager::ZOrderLevel::kHovered);
+  target_tab->UpdateHovered(false);
+  EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+            TabCollectionZOrderManager::ZOrderLevel::kAgentActivity);
+
+  // Mid-fade-out keeps kAgentActivity z-order and hidden separators until
+  // OnAgentActivityFadeOutComplete() fires; finalize deterministically via a
+  // visibility toggle to avoid wall-clock compositor waits.
+  {
+    const gfx::AnimationTestApi::PrefersReducedMotionResetter
+        reduced_motion_off =
+            gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(false);
+    SetAgentActivityState(target_tab, tabs::AgentActivityState::kNone);
+    EXPECT_TRUE(target_tab->HasAgentActivityEffect());
+    EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+              TabCollectionZOrderManager::ZOrderLevel::kAgentActivity);
+    if (GetParam() == TabStripOrientation::kHorizontal) {
+      EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(leading_idle_tab), 0.0f);
+    }
+
+    target_tab->SetVisible(false);
+    target_tab->SetVisible(true);
+    EXPECT_FALSE(target_tab->HasAgentActivityEffect());
+    EXPECT_EQ(target_tab->GetProperty(kTabZOrderKey),
+              TabCollectionZOrderManager::ZOrderLevel::kDefault);
+    if (GetParam() == TabStripOrientation::kHorizontal) {
+      EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(leading_idle_tab), 1.0f);
+      EXPECT_FLOAT_EQ(TrailingSeparatorOpacity(target_tab), 1.0f);
+    }
+  }
+
+  // Closing a tab with an active effect tears down cleanly via
+  // ResetCollectionNode().
+  SetAgentActivityState(target_tab, tabs::AgentActivityState::kWorking);
+  EXPECT_TRUE(target_tab->HasAgentActivityEffect());
+  tab_strip_model()->CloseWebContentsAt(2, TabCloseTypes::CLOSE_NONE);
+  RunScheduledLayouts();
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityTest,
+                       CloseButtonVisibilityAndActiveViewingSuppression) {
+  AppendTab();
+  AppendTab();
+  tab_strip_model()->ActivateTabAt(0);
+  WaitForContainerAnimations(unpinned_collection_node());
+  ResetTabHoverStates();
+
+  TabView* active_tab = GetTabView(0);
+  TabView* target_tab = GetTabView(1);
+  ASSERT_TRUE(active_tab);
+  ASSERT_TRUE(target_tab);
+  target_tab->GetFocusManager()->ClearFocus();
+
+  if (GetParam() == TabStripOrientation::kVertical) {
+    target_tab->UpdateHovered(true);
+  }
+  RunScheduledLayouts();
+
+  // Viewing does not invalidate layout and keeps the close button visible.
+  SetAgentActivityState(target_tab, tabs::AgentActivityState::kViewing);
+  EXPECT_FALSE(target_tab->needs_layout());
+  EXPECT_TRUE(target_tab->close_button_for_testing()->GetVisible());
+
+  // Working invalidates layout and hides the close button on inactive tabs
+  // (even when hovered on vertical tabs).
+  SetAgentActivityState(target_tab, tabs::AgentActivityState::kWorking);
+  EXPECT_TRUE(target_tab->needs_layout());
+  RunScheduledLayouts();
+  EXPECT_FALSE(target_tab->close_button_for_testing()->GetVisible());
+
+  // Paused invalidates layout and restores the close button.
+  SetAgentActivityState(target_tab, tabs::AgentActivityState::kPaused);
+  EXPECT_TRUE(target_tab->needs_layout());
+  RunScheduledLayouts();
+  EXPECT_TRUE(target_tab->close_button_for_testing()->GetVisible());
+
+  // Active tab suppresses Viewing on horizontal (bottom outer glow is clipped
+  // by the toolbar) while keeping it showing on vertical (inner rim), and
+  // toggles cleanly across active <-> inactive transitions.
+  const gfx::AnimationTestApi::PrefersReducedMotionResetter reduced_motion_on =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  agents::AgentService* service =
+      agents::AgentServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_NE(nullptr, service);
+  constexpr char kExtensionId[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  agents::Agent agent(kExtensionId);
+  agents::Agent::Conversation conversation;
+  conversation.id = "c1";
+  agent.conversations.push_back(std::move(conversation));
+  service->SetAgentsForTesting({std::move(agent)});
+
+  const tabs::TabHandle target_handle =
+      tab_strip_model()->GetTabAtIndex(1)->GetHandle();
+  browser()->GetProfile()->GetPrefs()->SetInteger(
+      agents::prefs::kAgentsTabIndicatorStyle,
+      static_cast<int>(agents::prefs::TabIndicatorStyle::kAroundTab));
+  agents::Agent::Conversation::Task task;
+  task.title = u"Task";
+  task.permissions.allowed_read_tabs = {target_handle};
+  ASSERT_TRUE(service->StartTask(kExtensionId, "c1", std::move(task)));
+  ASSERT_TRUE(service->SetTabStates(
+      kExtensionId, "c1",
+      {{target_handle,
+        agents::Agent::Conversation::Task::TabState::kReading}}));
+  EXPECT_TRUE(target_tab->HasAgentActivityEffect());
+
+  tab_strip_model()->ActivateTabAt(1);
+  EXPECT_EQ(target_tab->HasAgentActivityEffect(),
+            GetParam() == TabStripOrientation::kVertical);
+
+  tab_strip_model()->ActivateTabAt(0);
+  EXPECT_TRUE(target_tab->HasAgentActivityEffect());
+  ASSERT_TRUE(service->StopTask(kExtensionId, "c1"));
+#else
+  SetAgentActivityState(active_tab, tabs::AgentActivityState::kViewing);
+  EXPECT_EQ(active_tab->HasAgentActivityEffect(),
+            GetParam() == TabStripOrientation::kVertical);
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
+  // Active tab in Working keeps kActive z-order and its close button.
+  SetAgentActivityState(active_tab, tabs::AgentActivityState::kWorking);
+  LayoutTab(active_tab);
+  EXPECT_EQ(active_tab->GetProperty(kTabZOrderKey),
+            TabCollectionZOrderManager::ZOrderLevel::kActive);
+  EXPECT_TRUE(active_tab->close_button_for_testing()->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityTest,
+                       PaintsVisibleAgentActivityAcrossStandardNarrowAndSplit) {
+  const gfx::AnimationTestApi::PrefersReducedMotionResetter reduced_motion_on =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+
+  AppendTab();
+  AppendTab();
+  tab_strip_model()->ActivateTabAt(0);
+  WaitForContainerAnimations(unpinned_collection_node());
+  ResetTabHoverStates();
+
+  TabView* target_tab = GetTabView(1);
+  ASSERT_TRUE(target_tab);
+  ExpectAgentActivityPaintsDelta(target_tab,
+                                 tabs::AgentActivityState::kWorking);
+
+  // Narrow (`limited_tab_space`) horizontal tab paints visibly while clipping
+  // horizontally at the pill seams so glow does not bleed across neighbors.
+  if (GetParam() == TabStripOrientation::kHorizontal) {
+    constexpr int kNarrowWidth = 34;
+    target_tab->SetBounds(0, 0, kNarrowWidth,
+                          GetLayoutConstant(LayoutConstant::kTabStripHeight));
+    SetAgentActivityState(target_tab, tabs::AgentActivityState::kNone);
+    SkBitmap narrow_idle = PaintTab(target_tab);
+    SetAgentActivityState(target_tab, tabs::AgentActivityState::kPaused);
+    SkBitmap narrow_active = PaintTab(target_tab);
+    EXPECT_FALSE(gfx::test::AreBitmapsEqual(narrow_idle, narrow_active));
+
+    const TabStyle* style = target_tab->tab_styling()->tab_style();
+    const int extension = style->GetBottomCornerRadius();
+    const int separator_overlap = style->GetSeparatorMargins().width() +
+                                  style->GetSeparatorSize().width();
+    const int seam_left = extension - separator_overlap / 2;
+    const int seam_right = kNarrowWidth - seam_left;
+    // Pixels outside `[seam_left, seam_right)` must remain fully transparent
+    // (zero horizontal glow bleed, and trailing separator hidden).
+    int bleed_pixels = 0;
+    for (int y = 0; y < narrow_active.height(); ++y) {
+      for (int x = 0; x < seam_left; ++x) {
+        if (SkColorGetA(narrow_active.getColor(x, y)) != 0u) {
+          ++bleed_pixels;
+        }
+      }
+      for (int x = seam_right; x < kNarrowWidth; ++x) {
+        if (SkColorGetA(narrow_active.getColor(x, y)) != 0u) {
+          ++bleed_pixels;
+        }
+      }
+    }
+    EXPECT_EQ(bleed_pixels, 0);
+  }
+
+  // Split tabs paint visible agent activity deltas when both active and
+  // inactive.
+  tab_strip_model()->ActivateTabAt(1);
+  tab_strip_model()->AddToNewSplit(
+      {2}, {}, split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  WaitForContainerAnimations(unpinned_collection_node());
+  for (int active_index : {1, 0}) {
+    tab_strip_model()->ActivateTabAt(active_index);
+    RunScheduledLayouts();
+    for (int index : {1, 2}) {
+      TabView* split_tab = GetTabView(index);
+      ASSERT_TRUE(split_tab);
+      ASSERT_FALSE(split_tab->size().IsEmpty());
+      ExpectAgentActivityPaintsDelta(split_tab,
+                                     tabs::AgentActivityState::kPaused);
+    }
+  }
+
+  // Vertical pinned split tabs paint their inner rim over SplitTabView's
+  // merged background.
+  if (GetParam() == TabStripOrientation::kVertical) {
+    AppendPinnedTab();
+    AppendPinnedTab();
+    tab_strip_model()->ActivateTabAt(0);
+    tab_strip_model()->AddToNewSplit(
+        {1}, {}, split_tabs::SplitTabCreatedSource::kTabContextMenu);
+    WaitForContainerAnimations(pinned_collection_node());
+    TabView* pinned_split_tab = GetTabView(0);
+    ASSERT_TRUE(pinned_split_tab);
+    ASSERT_FALSE(pinned_split_tab->size().IsEmpty());
+    ExpectAgentActivityPaintsDelta(pinned_split_tab,
+                                   tabs::AgentActivityState::kWorking);
+  }
+}
+
+class TabViewAgentActivityNewPinnedPillTest : public TabViewAgentActivityTest {
+ public:
+  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      override {
+    std::vector<base::test::FeatureRefAndParams> enabled =
+        TabViewAgentActivityTest::GetEnabledFeatures();
+    enabled.emplace_back(tabs::kNewHorizontalPinnedTabStyling,
+                         base::FieldTrialParams{});
+    return enabled;
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         TabViewAgentActivityNewPinnedPillTest,
+                         testing::Values(TabStripOrientation::kHorizontal),
+                         &TabStripOrientationToString);
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityNewPinnedPillTest,
+                       PaintsVisibleAgentActivityOnInactivePinnedAndSplitPill) {
+  const gfx::AnimationTestApi::PrefersReducedMotionResetter reduced_motion_on =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+
+  AppendPinnedTab();
+  AppendPinnedTab();
+  AppendTab();
+  // Activate the unpinned tab so both pinned tabs hit the inactive pinned-pill
+  // branch in `TabAgentActivityPainter::BuildPaintParams()`.
+  tab_strip_model()->ActivateTabAt(2);
+  WaitForContainerAnimations(pinned_collection_node());
+
+  TabView* pinned_tab = GetTabView(0);
+  ASSERT_TRUE(pinned_tab);
+  ASSERT_FALSE(pinned_tab->size().IsEmpty());
+  ExpectAgentActivityPaintsDelta(pinned_tab,
+                                 tabs::AgentActivityState::kWorking);
+
+  tab_strip_model()->ActivateTabAt(0);
+  tab_strip_model()->AddToNewSplit(
+      {1}, {}, split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  tab_strip_model()->ActivateTabAt(2);
+  WaitForContainerAnimations(pinned_collection_node());
+  for (int index : {0, 1}) {
+    TabView* pinned_split_tab = GetTabView(index);
+    ASSERT_TRUE(pinned_split_tab);
+    ASSERT_FALSE(pinned_split_tab->size().IsEmpty());
+    ExpectAgentActivityPaintsDelta(pinned_split_tab,
+                                   tabs::AgentActivityState::kPaused);
+  }
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityTest,
+                       LeadingAndFaviconAgentIndicatorLayoutAndPriority) {
+  AppendTab();
+  WaitForContainerAnimations(unpinned_collection_node());
+
+  TabView* tab = GetTabView(1);
+  ASSERT_TRUE(tab);
+  AgentTabIndicatorView* agent_indicator = tab->agent_indicator_for_testing();
+  TabIcon* icon = tab->GetTabIconForTesting();
+  TabTitle* title = tab->title_for_testing();
+  AlertIndicatorButton* alert_indicator = tab->alert_indicator_for_testing();
+  ASSERT_TRUE(agent_indicator);
+  ASSERT_TRUE(icon);
+  ASSERT_TRUE(title);
+  ASSERT_TRUE(alert_indicator);
+
+  // kLeftOfFavicon: renders leading agent badge to the left of the favicon,
+  // shifts favicon and title right, suppresses the tab outline, and coexists
+  // with kAudioPlaying.
+  tabs::TabData data = tab->data();
+  data.title = u"Agent Tab";
+  data.should_display_favicon = true;
+  data.agent_activity_state = tabs::AgentActivityState::kWorking;
+  data.agent_indicator_state = tabs::AgentIndicatorState::kWorking;
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kLeftOfFavicon;
+  data.alert_state = tabs::TabAlert::kAudioPlaying;
+  tab->SetDataForTesting(data);
+  RunScheduledLayouts();
+
+  EXPECT_TRUE(agent_indicator->GetVisible());
+  EXPECT_TRUE(icon->GetVisible());
+  EXPECT_TRUE(alert_indicator->GetVisible());
+  EXPECT_FALSE(tab->HasAgentActivityEffect());
+  EXPECT_EQ(tabs::AgentIndicatorState::kNone,
+            icon->GetAgentIndicatorStateForTesting());
+  EXPECT_LT(agent_indicator->bounds().right(),
+            icon->bounds().x() + icon->GetInsets().left());
+  EXPECT_LT(icon->bounds().right(), title->bounds().x());
+
+  // kAroundFavicon: hides leading badge, routes badge styling to TabIcon, and
+  // keeps the tab outline suppressed.
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kAroundFavicon;
+  tab->SetDataForTesting(data);
+  RunScheduledLayouts();
+
+  EXPECT_FALSE(agent_indicator->GetVisible());
+  EXPECT_TRUE(icon->GetVisible());
+  EXPECT_TRUE(alert_indicator->GetVisible());
+  EXPECT_FALSE(tab->HasAgentActivityEffect());
+  EXPECT_EQ(tabs::AgentIndicatorState::kWorking,
+            icon->GetAgentIndicatorStateForTesting());
+
+  // kRightOfTab: neither leading badge, TabIcon badge, nor tab outline is
+  // active.
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kRightOfTab;
+  tab->SetDataForTesting(data);
+  RunScheduledLayouts();
+
+  EXPECT_FALSE(agent_indicator->GetVisible());
+  EXPECT_FALSE(tab->HasAgentActivityEffect());
+  EXPECT_EQ(tabs::AgentIndicatorState::kNone,
+            icon->GetAgentIndicatorStateForTesting());
+
+  // kAroundTab: shows the glowing tab outline while suppressing both leading
+  // and favicon badge indicators.
+  {
+    const gfx::AnimationTestApi::PrefersReducedMotionResetter
+        reduced_motion_on =
+            gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(true);
+    data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kAroundTab;
+    tab->SetDataForTesting(data);
+    RunScheduledLayouts();
+
+    EXPECT_FALSE(agent_indicator->GetVisible());
+    EXPECT_EQ(tabs::AgentIndicatorState::kNone,
+              icon->GetAgentIndicatorStateForTesting());
+    EXPECT_TRUE(tab->HasAgentActivityEffect());
+
+    // Switching back away from kAroundTab clears the tab outline immediately
+    // under reduced motion.
+    data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kRightOfTab;
+    tab->SetDataForTesting(data);
+    RunScheduledLayouts();
+    EXPECT_FALSE(tab->HasAgentActivityEffect());
+  }
+
+  // Pinned tabs under kLeftOfFavicon: favicon takes priority over leading
+  // badge.
+  AppendPinnedTab();
+  WaitForContainerAnimations(pinned_collection_node());
+  TabView* pinned_tab = GetTabView(0);
+  ASSERT_TRUE(pinned_tab);
+  tabs::TabData pinned_data = pinned_tab->data();
+  pinned_data.should_display_favicon = true;
+  pinned_data.alert_state = std::nullopt;
+  pinned_data.agent_indicator_state =
+      tabs::AgentIndicatorState::kNeedsAttention;
+  pinned_data.agent_tab_indicator_style =
+      tabs::AgentTabIndicatorStyle::kLeftOfFavicon;
+  pinned_tab->SetDataForTesting(pinned_data);
+  RunScheduledLayouts();
+
+  EXPECT_TRUE(pinned_tab->GetTabIconForTesting()->GetVisible());
+  EXPECT_FALSE(pinned_tab->agent_indicator_for_testing()->GetVisible());
+
+  // Toggling `should_display_favicon` off on a pinned tab immediately reveals
+  // the leading agent badge without needing an unrelated layout pass.
+  pinned_data.should_display_favicon = false;
+  pinned_tab->SetDataForTesting(pinned_data);
+  RunScheduledLayouts();
+
+  EXPECT_TRUE(pinned_tab->agent_indicator_for_testing()->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_P(TabViewAgentActivityTest,
+                       LeadingAgentIndicatorAvoidsOverlapAtNarrowWidths) {
+  AppendTab();
+  WaitForContainerAnimations(unpinned_collection_node());
+
+  TabView* tab = GetTabView(1);
+  ASSERT_TRUE(tab);
+  AgentTabIndicatorView* agent_indicator = tab->agent_indicator_for_testing();
+  TabIcon* icon = tab->GetTabIconForTesting();
+  AlertIndicatorButton* alert_indicator = tab->alert_indicator_for_testing();
+  ASSERT_TRUE(agent_indicator);
+  ASSERT_TRUE(icon);
+  ASSERT_TRUE(alert_indicator);
+
+  tabs::TabData data = tab->data();
+  data.title = u"Agent Tab";
+  data.should_display_favicon = true;
+  data.agent_activity_state = tabs::AgentActivityState::kPaused;
+  data.agent_indicator_state = tabs::AgentIndicatorState::kNeedsAttention;
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kLeftOfFavicon;
+  data.alert_state = tabs::TabAlert::kAudioPlaying;
+  tab->SetDataForTesting(data);
+  RunScheduledLayouts();
+
+  if (GetParam() == TabStripOrientation::kHorizontal) {
+    // At contents_width 76px (active tab) and 70px (inactive tab with close
+    // button), all four icons cannot fit with extra alert padding; the leading
+    // agent indicator yields so alert_indicator_ never overlaps the favicon.
+    const int insets_width = tab->GetInsets().width();
+    const int height = tab->height();
+
+    // Active hovered tab at 76px contents width (close button forced visible):
+    // extra_alert_indicator_padding makes all four icons exceed 76px, so
+    // agent_indicator_ yields and alert_indicator_ never overlaps the favicon.
+    tab_strip_model()->ActivateTabAt(1);
+    tab->UpdateHovered(true);
+    RunScheduledLayouts();
+    tab->SetBounds(0, 0, 76 + insets_width, height);
+    LayoutTab(tab);
+    EXPECT_FALSE(agent_indicator->GetVisible());
+    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_TRUE(alert_indicator->GetVisible());
+    EXPECT_LE(icon->bounds().right() - icon->GetInsets().right(),
+              alert_indicator->bounds().x());
+
+    // Inactive tab at 70px contents width.
+    tab->UpdateHovered(false);
+    tab_strip_model()->ActivateTabAt(0);
+    RunScheduledLayouts();
+    tab->SetBounds(0, 0, 70 + insets_width, height);
+    LayoutTab(tab);
+    EXPECT_FALSE(agent_indicator->GetVisible());
+    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_TRUE(alert_indicator->GetVisible());
+    EXPECT_LE(icon->bounds().right() - icon->GetInsets().right(),
+              alert_indicator->bounds().x());
+  } else {
+    // Vertical tab with close button + audio indicator at 80px contents width:
+    // agent_indicator_ yields so icon_ keeps non-empty bounds instead of being
+    // evicted by the trailing children.
+    tab_strip_model()->ActivateTabAt(1);
+    RunScheduledLayouts();
+    const int contents_insets_width =
+        tab->tab_styling()->GetContentsInsets().width();
+    tab->SetBounds(0, 0, 80 + contents_insets_width, tab->height());
+    LayoutTab(tab);
+    EXPECT_FALSE(agent_indicator->GetVisible());
+    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_FALSE(icon->bounds().IsEmpty());
   }
 }

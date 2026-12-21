@@ -108,9 +108,6 @@ class ConvertToVariantFn : public ToolRequestVisitorFunctor {
   void Apply(const PauseMediaToolRequest& tr) override {
     var_ = ToolRequestVariant(tr);
   }
-  void Apply(const PerformSearchToolRequest& tr) override {
-    var_ = ToolRequestVariant(tr);
-  }
   void Apply(const PlayMediaToolRequest& tr) override {
     var_ = ToolRequestVariant(tr);
   }
@@ -145,6 +142,9 @@ class ConvertToVariantFn : public ToolRequestVisitorFunctor {
     var_ = ToolRequestVariant(tr);
   }
   void Apply(const SwitchTabToolRequest& tr) override {
+    var_ = ToolRequestVariant(tr);
+  }
+  void Apply(const TemplateUrlSearchToolRequest& tr) override {
     var_ = ToolRequestVariant(tr);
   }
   void Apply(const TranslatePageToolRequest& tr) override {

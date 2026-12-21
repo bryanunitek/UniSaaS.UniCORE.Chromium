@@ -588,6 +588,65 @@ TEST_P(EGLImageBackingFactoryThreadSafeTest, UploadReadbackCrossThreadWithTLS) {
   EXPECT_EQ(src_pixels, dst_pixels);
 }
 
+TEST_P(EGLImageBackingFactoryThreadSafeTest,
+       ReadbackWithStaleNativeEGLContext) {
+  const auto mailbox = Mailbox::Generate();
+  const auto format = get_format();
+  const gfx::Size size(4, 4);
+  const auto color_space = gfx::ColorSpace::CreateSRGB();
+  const gpu::SurfaceHandle surface_handle = gpu::kNullSurfaceHandle;
+  const gpu::SharedImageUsageSet usage =
+      SHARED_IMAGE_USAGE_GLES2_READ | SHARED_IMAGE_USAGE_GLES2_WRITE;
+
+  auto backing = backing_factory_->CreateSharedImage(
+      mailbox,
+      {format, size, color_space, kTopLeft_GrSurfaceOrigin, kPremul_SkAlphaType,
+       usage, "TestLabel"},
+      surface_handle, /*is_thread_safe=*/true);
+  ASSERT_NE(backing, nullptr);
+
+  std::vector<uint8_t> src_pixels(size.width() * size.height() * 4, 0xFF);
+  for (size_t i = 0; i < src_pixels.size(); ++i) {
+    src_pixels[i] = static_cast<uint8_t>(i % 256);
+  }
+
+  SkImageInfo info = SkImageInfo::Make(
+      size.width(), size.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+  SkPixmap pixmap(info, src_pixels.data(), info.minRowBytes());
+
+  std::vector<uint8_t> dst_pixels(src_pixels.size(), 0);
+  SkPixmap dst_pixmap(info, dst_pixels.data(), info.minRowBytes());
+
+  EXPECT_TRUE(backing->UploadFromMemory({pixmap}));
+
+  // Simulate third-party code (such as Dawn's OpenGL ES backend) changing the
+  // native EGL context without updating gl::GLContext::GetCurrent().
+  SharedContextState::SetForCurrentThread(context_state_.get());
+  base::ScopedClosureRunner cleanup(base::BindOnce(
+      [](scoped_refptr<SharedContextState> state,
+         scoped_refptr<gl::GLSurface> surface) {
+        SharedContextState::ClearForCurrentThread();
+        state->MakeCurrent(surface.get(), /*needs_gl=*/true);
+      },
+      context_state_, gl_surface_));
+
+  ASSERT_EQ(gl::GLContext::GetCurrent(), gl_context_.get());
+  ASSERT_TRUE(gl_context_->IsCurrent(nullptr));
+
+  // Unbind the native EGL context directly so gl::GLContext::GetCurrent()
+  // stays non-null while the native EGL context no longer matches it.
+  EGLDisplay display = eglGetCurrentDisplay();
+  ASSERT_NE(display, EGL_NO_DISPLAY);
+  ASSERT_TRUE(
+      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+  ASSERT_EQ(gl::GLContext::GetCurrent(), gl_context_.get());
+  ASSERT_FALSE(gl_context_->IsCurrent(nullptr));
+
+  EXPECT_TRUE(backing->ReadbackToMemory({dst_pixmap}));
+  EXPECT_TRUE(gl::GLContext::GetCurrent()->IsCurrent(nullptr));
+  EXPECT_EQ(src_pixels, dst_pixels);
+}
+
 #if BUILDFLAG(USE_DAWN) && BUILDFLAG(DAWN_ENABLE_BACKEND_OPENGLES)
 
 // TODO(crbug.com/332947916): fix these tests to run on Android/GLES
@@ -863,6 +922,91 @@ TEST_P(EGLImageBackingFactoryThreadSafeTest,
 
   EXPECT_FALSE(factory_ref->IsCleared());
   ExpectSkiaReadRejected(factory_ref->mailbox());
+}
+
+// Regression test for crbug.com/593855095: EGLImageBacking::ProduceDawn() must
+// reject formats whose GL storage does not match Dawn's OpenGL format mapping
+// (e.g. kRGBX_8888 / kBGRX_8888).
+TEST_P(EGLImageBackingFactoryThreadSafeTest, DawnRejectsUnsupportedFormats) {
+  wgpu::Device device = CreateDawnOpenGLESDevice();
+  if (!device) {
+    GTEST_SKIP() << "Failed to create Dawn Device";
+  }
+
+  const gfx::Size size(4, 4);
+  const SharedImageUsageSet usage =
+      SHARED_IMAGE_USAGE_WEBGPU_READ | SHARED_IMAGE_USAGE_WEBGPU_WRITE;
+
+  // Supported format succeeds as a positive control.
+  std::unique_ptr<SharedImageRepresentationFactoryRef> rgba_image =
+      CreateSharedImage(usage, size, viz::SinglePlaneFormat::kRGBA_8888);
+  ASSERT_TRUE(rgba_image);
+  EXPECT_TRUE(shared_image_representation_factory_.ProduceDawn(
+      rgba_image->mailbox(), device, wgpu::BackendType::OpenGLES, {},
+      context_state_));
+
+  // Unsupported formats that GL can allocate must still be rejected by
+  // EGLImageBacking::ProduceDawn().
+  bool tested_rgbx = false;
+  for (auto format :
+       {viz::SinglePlaneFormat::kRGBX_8888, viz::SinglePlaneFormat::kBGRX_8888,
+        viz::SinglePlaneFormat::kRGBA_4444}) {
+    if (!backing_factory_->CanCreateSharedImage(
+            SHARED_IMAGE_USAGE_GLES2_READ, format, size, /*thread_safe=*/true,
+            gfx::EMPTY_BUFFER, GrContextType::kGL, {})) {
+      continue;
+    }
+    if (format == viz::SinglePlaneFormat::kRGBX_8888) {
+      tested_rgbx = true;
+    }
+    std::unique_ptr<SharedImageRepresentationFactoryRef> factory_ref =
+        CreateSharedImage(usage, size, format);
+    ASSERT_TRUE(factory_ref) << format.ToString();
+    EXPECT_FALSE(shared_image_representation_factory_.ProduceDawn(
+        factory_ref->mailbox(), device, wgpu::BackendType::OpenGLES, {},
+        context_state_))
+        << format.ToString();
+  }
+  EXPECT_TRUE(tested_rgbx);
+}
+
+// Verify that if WrapExternalEGLImage() fails in
+// DawnEGLImageRepresentation::BeginAccess(), the inner GL access is ended
+// immediately instead of leaving the backing write-locked.
+TEST_P(EGLImageBackingFactoryThreadSafeTest, DawnWrapFailureReleasesGLAccess) {
+  wgpu::Device device = CreateDawnOpenGLESDevice();
+  if (!device) {
+    GTEST_SKIP() << "Failed to create Dawn Device";
+  }
+
+  std::unique_ptr<SharedImageRepresentationFactoryRef> factory_ref =
+      CreateSharedImage(SHARED_IMAGE_USAGE_WEBGPU_READ |
+                        SHARED_IMAGE_USAGE_WEBGPU_WRITE |
+                        SHARED_IMAGE_USAGE_GLES2_READ);
+  ASSERT_TRUE(factory_ref);
+
+  // Pass an incompatible view format so Dawn's WrapExternalEGLImage() fails
+  // validation and returns nullptr.
+  auto dawn_representation = shared_image_representation_factory_.ProduceDawn(
+      factory_ref->mailbox(), device, wgpu::BackendType::OpenGLES,
+      {wgpu::TextureFormat::R8Unorm}, context_state_);
+  ASSERT_TRUE(dawn_representation);
+
+  auto dawn_access = dawn_representation->BeginScopedAccess(
+      wgpu::TextureUsage::CopyDst,
+      SharedImageRepresentation::AllowUnclearedAccess::kYes);
+  EXPECT_FALSE(dawn_access);
+
+  // While `dawn_representation` is still alive, a GL reader must succeed
+  // because the failed Dawn BeginAccess() ended its inner GL write access.
+  auto gl_reader =
+      shared_image_representation_factory_.ProduceGLTexturePassthrough(
+          factory_ref->mailbox());
+  ASSERT_TRUE(gl_reader);
+  auto reader_access = gl_reader->BeginScopedAccess(
+      GL_SHARED_IMAGE_ACCESS_MODE_READ_CHROMIUM,
+      SharedImageRepresentation::AllowUnclearedAccess::kYes);
+  EXPECT_TRUE(reader_access);
 }
 #endif  // BUILDFLAG(USE_DAWN) && BUILDFLAG(DAWN_ENABLE_BACKEND_OPENGLES)
 

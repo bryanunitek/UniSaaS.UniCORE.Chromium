@@ -62,6 +62,10 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
     {APIPermissionID::kAccessibilityFeaturesRead, "accessibilityFeatures.read"},
     {APIPermissionID::kAccessibilityServicePrivate,
      "accessibilityServicePrivate", APIPermissionInfo::kFlagCannotBeOptional},
+    {APIPermissionID::kAgentProvider, "agentProvider",
+     APIPermissionInfo::kFlagCannotBeOptional},
+    {APIPermissionID::kApcPrivate, "apcPrivate",
+     APIPermissionInfo::kFlagCannotBeOptional},
     {APIPermissionID::kBookmark, "bookmarks"},
     {APIPermissionID::kBrailleDisplayPrivate, "brailleDisplayPrivate",
      APIPermissionInfo::kFlagCannotBeOptional},
@@ -107,8 +111,6 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
     {APIPermissionID::kPlatformKeys, "platformKeys",
      APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
     {APIPermissionID::kPrivacy, "privacy"},
-    {APIPermissionID::kProcesses, "processes",
-     APIPermissionInfo::kFlagRequiresManagementUIWarning},
     {APIPermissionID::kReadingList, "readingList"},
     {APIPermissionID::kScripting, "scripting",
      APIPermissionInfo::kFlagRequiresManagementUIWarning},
@@ -193,8 +195,6 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
      APIPermissionInfo::kFlagImpliesFullURLAccess |
          APIPermissionInfo::kFlagCannotBeOptional |
          APIPermissionInfo::kFlagRequiresManagementUIWarning},
-    {APIPermissionID::kPageCapture, "pageCapture",
-     APIPermissionInfo::kFlagImpliesFullURLAccess},
     {APIPermissionID::kTabCapture, "tabCapture",
      APIPermissionInfo::kFlagImpliesFullURLAccess},
     {APIPermissionID::kTabCaptureForTab, "tabCaptureForTab",

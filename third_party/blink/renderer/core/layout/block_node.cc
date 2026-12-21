@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "base/check_deref.h"
+#include "base/check_op.h"
 #include "base/not_fatal_until.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/dom/column_pseudo_element.h"
@@ -433,10 +434,14 @@ void AttachScrollMarkers(LayoutObject& parent,
   if (parent_box && parent_box->IsFragmentationContextRoot()) {
     if (const ColumnPseudoElementsVector* column_pseudos =
             To<Element>(parent.EnclosingNode())->GetColumnPseudoElements()) {
+      const auto* initial_data = column_pseudos->data();
+      const wtf_size_t initial_size = column_pseudos->size();
       for (const auto& column_pseudo : *column_pseudos) {
         if (PseudoElement* scroll_marker =
                 column_pseudo->GetPseudoElement(kPseudoIdScrollMarker)) {
           scroll_marker->AttachLayoutTree(context);
+          CHECK_EQ(column_pseudos->data(), initial_data);
+          CHECK_EQ(column_pseudos->size(), initial_size);
         }
       }
     }
@@ -500,7 +505,6 @@ const LayoutResult* BlockNode::Layout(
     bool clear_trailing_results =
         new_fragment.GetBreakToken() && new_fragment.HasItems();
     StoreResultInLayoutBox(layout_result, break_token, clear_trailing_results);
-    box_->ClearHasBrokenSpine();
   }
 
   if (cache_status == LayoutCacheStatus::kHit) {
@@ -849,24 +853,6 @@ void BlockNode::FinishRepeatableRoot() const {
   FragmentRepeater::DeepCloneRepeatableRoot(*box_);
 }
 
-void BlockNode::SealScrollMarkerGroupForLayout() const {
-  DCHECK(box_->IsScrollMarkerGroup());
-  DCHECK(!DisableLayoutSideEffectsScope::IsDisabled());
-
-  // A scroll-marker-group is usually a box sibling of its originating scroller
-  // element (except if this is the root node, in which case it's a child of its
-  // originating element).
-  //
-  // If it is a sibling, it may still not be a true sibling of its originating
-  // element in the box fragment tree, if one of them is out-of-flow positioned,
-  // and the other one is not. Make sure that detaching/attaching doesn't mark
-  // outside the scroll-marker-group (and thus parts of the document tree that
-  // we may already be done with).
-  box_->SetNeedsLayout(layout_invalidation_reason::kScrollMarkersChanged,
-                       kMarkOnlyThis);
-  box_->SetChildNeedsLayout(kMarkOnlyThis);
-}
-
 void BlockNode::PrepareForLayout() const {
   // TODO(layout-dev) Can UpdateMarkerTextIfNeeded call be moved
   // somewhere else? List items need up-to-date markers before layout.
@@ -890,7 +876,7 @@ void BlockNode::PrepareForLayout() const {
       // pseudo-elements during layout of the scrollable originating element
       // (this element). This should not mark anything for layout on the outside
       // of the group.
-      group_node.SealScrollMarkerGroupForLayout();
+      group_node.GetLayoutBox()->SealScrollMarkerGroupForLayout();
     }
   }
 
@@ -1485,7 +1471,7 @@ void BlockNode::PopulateScrollMarkerGroup(const BlockNode& scroller) const {
   // middle of layout, but not necessarily in the container of the
   // scroll-marker-group, seal the node for layout escapement, so that any
   // marking for layout stays on the inside.
-  SealScrollMarkerGroupForLayout();
+  box_->SealScrollMarkerGroupForLayout();
 
   // Detach all markers.
   while (LayoutObject* child = GetLayoutBox()->SlowFirstChild()) {
@@ -1522,12 +1508,23 @@ void BlockNode::HandleScrollMarkerGroup() const {
 
   const LayoutResult* result =
       group_node.GetLayoutBox()->GetCachedLayoutResult(nullptr);
-  if (!result) {
-    // This may happen e.g. if the ::scroll-marker-group is out-of-flow
-    // positioned, and hasn't been laid out yet (which is great, because then we
-    // won't have to do the innards-replacement).
+  if (group_node.GetLayoutBox()->NeedsLayout() &&
+      !group_node.GetLayoutBox()->IsScrollMarkerGroupSealedForLayout()) {
+    // This happens if the ::scroll-marker-group is to be laid out after the
+    // originating element (the scroller), and the scroll marker group is marked
+    // for layout.
+    //
+    // This is the case for an in-flow `scroll-marker-group: after`, and also if
+    // the scroll marker group is out-of-flow and the originating element is
+    // in-flow (or vice-versa). Since the scroll marker group needs layout, and
+    // we know that is going to take place later, bail now. This is great,
+    // because then we won't have to do the innards-replacement, and
+    // furthermore, we couldn't safely have re-used the ConstraintSpace from the
+    // cached LayoutResult (if any), since it's potentially stale.
     return;
   }
+
+  group_node.GetLayoutBox()->ClearIsScrollMarkerGroupSealedForLayout();
 
   // The ::scroll-marker-group has been populated with scroll markers. There's
   // no easy way of telling whether the group comes before or after the

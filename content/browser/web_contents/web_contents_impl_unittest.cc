@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -38,6 +39,7 @@
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
 #include "content/browser/renderer_host/render_view_host_impl.h"
+#include "content/browser/renderer_host/render_widget_host_factory.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/site_instance_impl.h"
 #include "content/browser/storage_partition_impl.h"
@@ -45,9 +47,13 @@
 #include "content/common/features.h"
 #include "content/common/frame.mojom.h"
 #include "content/public/browser/browser_plugin_guest_manager.h"
+#include "content/public/browser/browser_task_traits.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/devtools_agent_host.h"
+#include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/global_request_id.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/javascript_dialog_manager.h"
@@ -114,6 +120,7 @@
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/display/screen.h"
+#include "ui/display/types/display_constants.h"
 #include "ui/gfx/font_render_params.h"
 #include "ui/gfx/geometry/cubic_bezier.h"
 #include "ui/gfx/geometry/rect.h"
@@ -126,6 +133,12 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "ui/android/view_android.h"
+#endif
+
+#if BUILDFLAG(IS_WIN)
+#include "ui/display/display.h"
+#include "ui/display/screen_base.h"
+#include "ui/gfx/native_ui_types.h"
 #endif
 
 namespace content {
@@ -2044,6 +2057,113 @@ TEST_F(WebContentsImplTest, EnterFullscreenDestroyedDuringActivate) {
   EXPECT_FALSE(fake_delegate.enter_fullscreen_called());
 }
 
+class DestroyingKeyboardLockDelegate : public FakeFullscreenDelegate {
+ public:
+  void set_on_request_keyboard_lock(base::OnceClosure callback) {
+    on_request_keyboard_lock_ = std::move(callback);
+  }
+  void set_on_cancel_keyboard_lock(base::OnceClosure callback) {
+    on_cancel_keyboard_lock_ = std::move(callback);
+  }
+
+  void RequestKeyboardLock(WebContents* web_contents,
+                           bool esc_key_locked) override {
+    if (on_request_keyboard_lock_) {
+      ExitFullscreenModeForTab(web_contents);
+      std::move(on_request_keyboard_lock_).Run();
+    }
+  }
+
+  void CancelKeyboardLockRequest(WebContents* web_contents) override {
+    if (on_cancel_keyboard_lock_) {
+      std::move(on_cancel_keyboard_lock_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure on_request_keyboard_lock_;
+  base::OnceClosure on_cancel_keyboard_lock_;
+};
+
+void SetupKeyboardLockDestroyTest(TestWebContents* contents,
+                                  TestRenderFrameHost* main_rfh,
+                                  DestroyingKeyboardLockDelegate* delegate,
+                                  bool enter_fullscreen) {
+  contents->SetDelegate(delegate);
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents, GURL("https://www.google.com"));
+  EXPECT_TRUE(contents->RequestKeyboardLock(main_rfh->GetRenderWidgetHost(),
+                                            /*esc_key_locked=*/true));
+  if (enter_fullscreen) {
+    EXPECT_TRUE(main_rfh->frame_tree_node()->UpdateUserActivationState(
+        blink::mojom::UserActivationUpdateType::kNotifyActivation,
+        blink::mojom::UserActivationNotificationType::kTest));
+    main_rfh->EnterFullscreen(blink::mojom::FullscreenOptions::New(),
+                              base::BindOnce(&ExpectTrue));
+    ASSERT_TRUE(contents->IsFullscreen());
+  }
+}
+
+TEST_F(WebContentsImplTest, EnterFullscreenModeDestroyedInRequestKeyboardLock) {
+  DestroyingKeyboardLockDelegate fake_delegate;
+  SetupKeyboardLockDestroyTest(contents(), main_test_rfh(), &fake_delegate,
+                               /*enter_fullscreen=*/false);
+
+  fake_delegate.set_on_request_keyboard_lock(
+      base::BindLambdaForTesting([this]() { DeleteContents(); }));
+
+  EXPECT_TRUE(main_test_rfh()->frame_tree_node()->UpdateUserActivationState(
+      blink::mojom::UserActivationUpdateType::kNotifyActivation,
+      blink::mojom::UserActivationNotificationType::kTest));
+  main_test_rfh()->EnterFullscreen(blink::mojom::FullscreenOptions::New(),
+                                   base::BindOnce(&ExpectTrue));
+  EXPECT_EQ(nullptr, contents());
+
+  // Verify the destroyed WebContents was not inserted into
+  // FullscreenContentsSet after destruction.
+  std::unique_ptr<WebContents> other = CreateTestWebContents();
+  EXPECT_TRUE(
+      other->ForSecurityDropFullscreen(display::kInvalidDisplayId).has_value());
+}
+
+TEST_F(WebContentsImplTest,
+       ExitFullscreenModeDestroyedInCancelKeyboardLockRequest) {
+  DestroyingKeyboardLockDelegate fake_delegate;
+  SetupKeyboardLockDestroyTest(contents(), main_test_rfh(), &fake_delegate,
+                               /*enter_fullscreen=*/true);
+
+  fake_delegate.set_on_cancel_keyboard_lock(
+      base::BindLambdaForTesting([this]() { DeleteContents(); }));
+
+  contents()->ExitFullscreenMode(/*will_cause_resize=*/false);
+  EXPECT_EQ(nullptr, contents());
+}
+
+TEST_F(WebContentsImplTest,
+       PrimaryMainFrameRenderProcessGoneDestroyedInExitFullscreenMode) {
+  DestroyingKeyboardLockDelegate fake_delegate;
+  SetupKeyboardLockDestroyTest(contents(), main_test_rfh(), &fake_delegate,
+                               /*enter_fullscreen=*/true);
+
+  fake_delegate.set_on_cancel_keyboard_lock(
+      base::BindLambdaForTesting([this]() { DeleteContents(); }));
+
+  main_test_rfh()->GetProcess()->SimulateCrash();
+  EXPECT_EQ(nullptr, contents());
+}
+
+TEST_F(WebContentsImplTest, CancelKeyboardLockDestroyedInDelegate) {
+  DestroyingKeyboardLockDelegate fake_delegate;
+  SetupKeyboardLockDestroyTest(contents(), main_test_rfh(), &fake_delegate,
+                               /*enter_fullscreen=*/false);
+
+  fake_delegate.set_on_cancel_keyboard_lock(
+      base::BindLambdaForTesting([this]() { DeleteContents(); }));
+
+  main_test_rfh()->GetRenderWidgetHost()->CancelKeyboardLock();
+  EXPECT_EQ(nullptr, contents());
+}
+
 // Regression test for http://crbug.com/168611 - the URLs passed by the
 // DidFinishLoad and DidFailLoadWithError IPCs should get filtered.
 TEST_F(WebContentsImplTest, FilterURLs) {
@@ -3511,6 +3631,350 @@ TEST_F(WebContentsImplTest,
   contents()->SetDelegate(nullptr);
 }
 
+TEST_F(WebContentsImplTest, DevToolsOnlyDialogCanceledOnNavigationStart) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("http://a.test/"));
+  contents()->SetDelegate(nullptr);
+
+  class MinimalDevToolsClient : public DevToolsAgentHostClient {
+   public:
+    void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+                                 base::span<const uint8_t> message) override {}
+    void AgentHostClosed(DevToolsAgentHost* agent_host) override {}
+  };
+
+  MinimalDevToolsClient client;
+  scoped_refptr<DevToolsAgentHost> agent_host =
+      DevToolsAgentHost::GetOrCreateFor(contents());
+  agent_host->AttachClient(&client);
+  agent_host->DispatchProtocolMessage(
+      &client, base::as_byte_span(
+                   std::string_view(R"({"id":1,"method":"Page.enable"})")));
+
+  // Add a subframe so we can verify subframe DidStartNavigation does not
+  // cancel a primary main frame dialog (mirroring TabModalDialogManager).
+  TestRenderFrameHost* subframe = main_test_rfh()->AppendChild("child");
+  NavigationSimulator::NavigateAndCommitFromDocument(GURL("http://a.test/sub"),
+                                                     subframe);
+
+  // Open a DevTools-only alert() dialog.
+  base::test::TestFuture<bool, const std::u16string&> dialog1;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg1", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false, dialog1.GetCallback());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog1.IsReady());
+
+  // Starting a subframe navigation must not cancel the dialog.
+  auto subframe_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("http://a.test/sub2"), subframe);
+  subframe_nav->Start();
+  EXPECT_FALSE(dialog1.IsReady());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  subframe_nav->Fail(net::ERR_ABORTED);
+
+  // Starting a primary main frame cross-document navigation cancels it.
+  auto main_nav = NavigationSimulator::CreateBrowserInitiated(
+      GURL("http://b.test/"), contents());
+  main_nav->Start();
+  ASSERT_TRUE(dialog1.IsReady());
+  EXPECT_FALSE(dialog1.Get<0>());
+  EXPECT_FALSE(contents()->IsJavaScriptDialogShowing());
+  main_nav->Commit();
+
+  // Starting a primary main frame same-document navigation also cancels it.
+  base::test::TestFuture<bool, const std::u16string&> dialog2;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg2", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false, dialog2.GetCallback());
+  EXPECT_FALSE(dialog2.IsReady());
+  auto same_doc_nav = NavigationSimulator::CreateBrowserInitiated(
+      GURL("http://b.test/#section"), contents());
+  same_doc_nav->CommitSameDocument();
+  ASSERT_TRUE(dialog2.IsReady());
+  EXPECT_FALSE(dialog2.Get<0>());
+
+  // Detaching the client cancels an open DevTools-only dialog.
+  base::test::TestFuture<bool, const std::u16string&> dialog3;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg3", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false, dialog3.GetCallback());
+  EXPECT_FALSE(dialog3.IsReady());
+
+  agent_host->DetachClient(&client);
+  ASSERT_TRUE(dialog3.IsReady());
+  EXPECT_FALSE(dialog3.Get<0>());
+}
+
+TEST_F(WebContentsImplTest, DevToolsOnlyBeforeUnloadDialogLifecycle) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("http://a.test/"));
+  contents()->SetDelegate(nullptr);
+
+  class MinimalDevToolsClient : public DevToolsAgentHostClient {
+   public:
+    void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+                                 base::span<const uint8_t> message) override {}
+    void AgentHostClosed(DevToolsAgentHost* agent_host) override {}
+  };
+
+  MinimalDevToolsClient client;
+  scoped_refptr<DevToolsAgentHost> agent_host =
+      DevToolsAgentHost::GetOrCreateFor(contents());
+  agent_host->AttachClient(&client);
+  agent_host->DispatchProtocolMessage(
+      &client, base::as_byte_span(
+                   std::string_view(R"({"id":1,"method":"Page.enable"})")));
+
+  // Beforeunload dialogs are not canceled by DidStartNavigation (matching
+  // TabModalDialogManager, which delegates them to AppModalDialogManager), but
+  // are canceled by CancelActiveAndPendingDialogs(), CommitPending(), and
+  // WebContents destruction.
+  base::test::TestFuture<bool, const std::u16string&> beforeunload1;
+  contents()->RunBeforeUnloadConfirm(main_test_rfh(), /*is_reload=*/false,
+                                     beforeunload1.GetCallback());
+  EXPECT_FALSE(beforeunload1.IsReady());
+
+  auto same_doc_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("http://a.test/#hash"), main_test_rfh());
+  same_doc_nav->SetHasUserGesture(false);
+  same_doc_nav->CommitSameDocument();
+  EXPECT_FALSE(beforeunload1.IsReady());
+
+  auto cross_doc_nav = NavigationSimulator::CreateRendererInitiated(
+      GURL("http://b.test/"), main_test_rfh());
+  cross_doc_nav->SetHasUserGesture(false);
+  cross_doc_nav->Start();
+  EXPECT_FALSE(beforeunload1.IsReady());
+  cross_doc_nav->Fail(net::ERR_ABORTED);
+
+  contents()->CancelActiveAndPendingDialogs();
+  ASSERT_TRUE(beforeunload1.IsReady());
+  EXPECT_FALSE(beforeunload1.Get<0>());
+
+  // Committing a cross-document navigation cancels a pending beforeunload
+  // dialog (via CancelModalDialogsForRenderManager /
+  // DidNavigateAnyFramePostCommit).
+  base::test::TestFuture<bool, const std::u16string&> beforeunload2;
+  contents()->RunBeforeUnloadConfirm(main_test_rfh(), /*is_reload=*/false,
+                                     beforeunload2.GetCallback());
+  EXPECT_FALSE(beforeunload2.IsReady());
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("http://c.test/"));
+  ASSERT_TRUE(beforeunload2.IsReady());
+  EXPECT_FALSE(beforeunload2.Get<0>());
+
+  // Beforeunload dialog is also cleanly canceled during WebContents
+  // destruction.
+  base::test::TestFuture<bool, const std::u16string&> beforeunload3;
+  contents()->RunBeforeUnloadConfirm(main_test_rfh(), /*is_reload=*/false,
+                                     beforeunload3.GetCallback());
+  EXPECT_FALSE(beforeunload3.IsReady());
+  DeleteContents();
+  ASSERT_TRUE(beforeunload3.IsReady());
+  EXPECT_FALSE(beforeunload3.Get<0>());
+}
+
+TEST_F(WebContentsImplTest, DevToolsOnlyDialogMultipleSessions) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("http://a.test/"));
+  contents()->SetDelegate(nullptr);
+
+  class MinimalDevToolsClient : public DevToolsAgentHostClient {
+   public:
+    void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+                                 base::span<const uint8_t> message) override {}
+    void AgentHostClosed(DevToolsAgentHost* agent_host) override {}
+  };
+
+  MinimalDevToolsClient client1;
+  MinimalDevToolsClient client2;
+  scoped_refptr<DevToolsAgentHost> agent_host =
+      DevToolsAgentHost::GetOrCreateFor(contents());
+  agent_host->AttachClient(&client1);
+  agent_host->AttachClient(&client2);
+  agent_host->DispatchProtocolMessage(
+      &client1, base::as_byte_span(
+                    std::string_view(R"({"id":1,"method":"Page.enable"})")));
+  agent_host->DispatchProtocolMessage(
+      &client2, base::as_byte_span(
+                    std::string_view(R"({"id":1,"method":"Page.enable"})")));
+
+  // Disabling Page on one session leaves the dialog open for the remaining
+  // enabled session to handle.
+  base::test::TestFuture<bool, const std::u16string&> dialog1;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg1", u"", JAVASCRIPT_DIALOG_TYPE_CONFIRM,
+      /*disable_third_party_subframe_suppresion=*/false, dialog1.GetCallback());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog1.IsReady());
+
+  agent_host->DispatchProtocolMessage(
+      &client1, base::as_byte_span(
+                    std::string_view(R"({"id":2,"method":"Page.disable"})")));
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog1.IsReady());
+
+  agent_host->DispatchProtocolMessage(
+      &client2, base::as_byte_span(std::string_view(
+                    R"({"id":2,"method":"Page.handleJavaScriptDialog",)"
+                    R"("params":{"accept":true}})")));
+  ASSERT_TRUE(dialog1.IsReady());
+  EXPECT_TRUE(dialog1.Get<0>());
+  EXPECT_FALSE(contents()->IsJavaScriptDialogShowing());
+
+  // Re-enable client1 and verify the dialog is only canceled once the last
+  // enabled session detaches.
+  agent_host->DispatchProtocolMessage(
+      &client1, base::as_byte_span(
+                    std::string_view(R"({"id":3,"method":"Page.enable"})")));
+  base::test::TestFuture<bool, const std::u16string&> dialog2;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg2", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false, dialog2.GetCallback());
+  EXPECT_FALSE(dialog2.IsReady());
+
+  agent_host->DetachClient(&client1);
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog2.IsReady());
+
+  agent_host->DetachClient(&client2);
+  ASSERT_TRUE(dialog2.IsReady());
+  EXPECT_FALSE(dialog2.Get<0>());
+}
+
+TEST_F(WebContentsImplTest, DevToolsDialogOnDisconnectWebContents) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(contents(),
+                                                    GURL("http://a.test/"));
+  contents()->SetDelegate(nullptr);
+
+  class MinimalDevToolsClient : public DevToolsAgentHostClient {
+   public:
+    void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+                                 base::span<const uint8_t> message) override {}
+    void AgentHostClosed(DevToolsAgentHost* agent_host) override {}
+  };
+
+  MinimalDevToolsClient client;
+  scoped_refptr<DevToolsAgentHost> agent_host =
+      DevToolsAgentHost::GetOrCreateFor(contents());
+  agent_host->AttachClient(&client);
+  agent_host->DispatchProtocolMessage(
+      &client, base::as_byte_span(
+                   std::string_view(R"({"id":1,"method":"Page.enable"})")));
+
+  // Disconnecting from WebContents posts an asynchronous cancellation for a
+  // DevTools-only dialog (avoiding synchronous observer notifications during
+  // PrerenderHost::Activate()) so the disconnected WebContents is not left
+  // blocked.
+  base::test::TestFuture<bool, const std::u16string&> dialog1;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg1", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false, dialog1.GetCallback());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog1.IsReady());
+
+  agent_host->DisconnectWebContents();
+  EXPECT_FALSE(dialog1.IsReady());
+  ASSERT_TRUE(dialog1.Wait());
+  EXPECT_FALSE(dialog1.Get<0>());
+  EXPECT_FALSE(contents()->IsJavaScriptDialogShowing());
+
+  // Reconnecting to a WebContents still works and handles subsequent dialogs.
+  agent_host->ConnectWebContents(contents());
+
+  // If the dialog is canceled via CancelActiveAndPendingDialogs() before the
+  // deferred disconnect task runs (as happens on prerender activation commit),
+  // a new dialog opened afterward is not canceled by the stale task.
+  base::test::TestFuture<bool, const std::u16string&> dialog1b;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg1b", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false,
+      dialog1b.GetCallback());
+  agent_host->DisconnectWebContents();
+  contents()->CancelActiveAndPendingDialogs();
+  ASSERT_TRUE(dialog1b.IsReady());
+  EXPECT_FALSE(dialog1b.Get<0>());
+
+  auto flush_ui_tasks = [] {
+    base::RunLoop run_loop;
+    GetUIThreadTaskRunner({})->PostTask(FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  };
+
+  agent_host->ConnectWebContents(contents());
+  base::test::TestFuture<bool, const std::u16string&> dialog1c;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg1c", u"", JAVASCRIPT_DIALOG_TYPE_ALERT,
+      /*disable_third_party_subframe_suppresion=*/false,
+      dialog1c.GetCallback());
+  flush_ui_tasks();
+  EXPECT_FALSE(dialog1c.IsReady());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  agent_host->DispatchProtocolMessage(
+      &client, base::as_byte_span(std::string_view(
+                   R"({"id":2,"method":"Page.handleJavaScriptDialog",)"
+                   R"("params":{"accept":true}})")));
+  ASSERT_TRUE(dialog1c.IsReady());
+  EXPECT_TRUE(dialog1c.Get<0>());
+
+  // With a non-DevTools dialog manager, DisconnectWebContents leaves the
+  // browser-handled dialog open and drops DevTools' pending callback once the
+  // deferred task runs without affecting a reconnected WebContents.
+  class HoldingDialogManager : public TestJavaScriptDialogManager {
+   public:
+    void RunJavaScriptDialog(WebContents* web_contents,
+                             RenderFrameHost* render_frame_host,
+                             JavaScriptDialogType dialog_type,
+                             const std::u16string& message_text,
+                             const std::u16string& default_prompt_text,
+                             DialogClosedCallback callback,
+                             bool* did_suppress_message) override {
+      *did_suppress_message = false;
+      held_callback_ = std::move(callback);
+    }
+
+    DialogClosedCallback held_callback_;
+  };
+
+  HoldingDialogManager dialog_manager;
+  contents()->SetDelegate(&dialog_manager);
+
+  base::test::TestFuture<bool, const std::u16string&> dialog2;
+  contents()->RunJavaScriptDialog(
+      main_test_rfh(), u"msg2", u"", JAVASCRIPT_DIALOG_TYPE_CONFIRM,
+      /*disable_third_party_subframe_suppresion=*/false, dialog2.GetCallback());
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog2.IsReady());
+
+  std::unique_ptr<WebContents> second_contents = CreateTestWebContents();
+  NavigationSimulator::NavigateAndCommitFromBrowser(second_contents.get(),
+                                                    GURL("http://b.test/"));
+
+  agent_host->DisconnectWebContents();
+  agent_host->ConnectWebContents(second_contents.get());
+  flush_ui_tasks();
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog2.IsReady());
+
+  // Page.handleJavaScriptDialog on the reconnected WebContents must not close
+  // the pre-disconnect dialog on the original WebContents.
+  agent_host->DispatchProtocolMessage(
+      &client, base::as_byte_span(std::string_view(
+                   R"({"id":3,"method":"Page.handleJavaScriptDialog",)"
+                   R"("params":{"accept":true}})")));
+  EXPECT_TRUE(contents()->IsJavaScriptDialogShowing());
+  EXPECT_FALSE(dialog2.IsReady());
+
+  std::move(dialog_manager.held_callback_).Run(true, std::u16string());
+  ASSERT_TRUE(dialog2.IsReady());
+  EXPECT_TRUE(dialog2.Get<0>());
+  EXPECT_FALSE(contents()->IsJavaScriptDialogShowing());
+
+  contents()->SetDelegate(nullptr);
+  agent_host->DetachClient(&client);
+}
+
 TEST_F(WebContentsImplTest, StartingSandboxFlags) {
   WebContents::CreateParams params(browser_context());
   network::mojom::WebSandboxFlags expected_flags =
@@ -3595,21 +4059,47 @@ class TestContextMenuClient : public blink::mojom::ContextMenuClient {
   BindNewEndpointAndPassDedicatedRemote() {
     receiver_.reset();
     closed_ = false;
+    actions_.clear();
+    closed_links_.clear();
     return receiver_.BindNewEndpointAndPassDedicatedRemote();
   }
 
   // blink::mojom::ContextMenuClient:
-  void CustomContextMenuAction(uint32_t action) override {}
+  void CustomContextMenuAction(uint32_t action) override {
+    actions_.push_back(action);
+  }
 
-  void ContextMenuClosed(const GURL& link_followed) override { closed_ = true; }
+  void ContextMenuClosed(const GURL& link_followed) override {
+    closed_ = true;
+    closed_links_.push_back(link_followed);
+  }
 
   void FlushForTesting() { receiver_.FlushForTesting(); }
 
   bool closed() const { return closed_; }
+  const std::vector<uint32_t>& actions() const { return actions_; }
+  const std::vector<GURL>& closed_links() const { return closed_links_; }
 
  private:
   mojo::AssociatedReceiver<blink::mojom::ContextMenuClient> receiver_{this};
   bool closed_ = false;
+  std::vector<uint32_t> actions_;
+  std::vector<GURL> closed_links_;
+};
+
+class CapturingContextMenuDelegate : public WebContentsDelegate {
+ public:
+  // WebContentsDelegate:
+  bool HandleContextMenu(RenderFrameHost& render_frame_host,
+                         const ContextMenuParams& params) override {
+    last_params_ = params;
+    return true;
+  }
+
+  const ContextMenuParams& last_params() const { return last_params_; }
+
+ private:
+  ContextMenuParams last_params_;
 };
 
 }  // namespace
@@ -3731,6 +4221,228 @@ TEST_F(WebContentsImplTest, ShowContextMenuPermissionExclusionArea) {
       /*coords_transformed_to_root=*/true);
 
   permission_controller->set_exclusion_area_bounds_for_tests(std::nullopt);
+  contents()->SetDelegate(nullptr);
+}
+
+TEST_F(WebContentsImplTest, ContextMenuClientScopedToOriginatingDocument) {
+  CapturingContextMenuDelegate delegate;
+  contents()->SetDelegate(&delegate);
+
+  contents()->NavigateAndCommit(GURL("https://main.test/page.html"));
+  TestRenderFrameHost* main_rfh = main_test_rfh();
+  TestRenderFrameHost* subframe_rfh = main_rfh->AppendChild("subframe");
+  subframe_rfh = static_cast<TestRenderFrameHost*>(
+      NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://b.test/subframe.html"), subframe_rfh));
+  ASSERT_TRUE(subframe_rfh);
+  ASSERT_NE(main_rfh->GetLastCommittedOrigin(),
+            subframe_rfh->GetLastCommittedOrigin());
+
+  TestContextMenuClient main_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_rfh, main_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams main_params = delegate.last_params();
+
+  // Another frame sending ShowContextMenu before the first menu opens or closes
+  // must not overwrite the first frame's ContextMenuClient.
+  TestContextMenuClient subframe_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *subframe_rfh, subframe_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams subframe_params = delegate.last_params();
+
+  // Focus the subframe to verify callbacks route by originating document rather
+  // than current focus.
+  contents()->SetAsFocusedWebContentsIfNecessary();
+  contents()->GetPrimaryFrameTree().SetFocusedFrame(
+      subframe_rfh->frame_tree_node(),
+      subframe_rfh->GetSiteInstance()->group());
+
+  // Negative custom action IDs are ignored.
+  contents()->ExecuteCustomContextMenuCommand(-1, main_params);
+
+  const GURL followed_url("https://a.test/destination?item=1");
+  main_params.link_followed = followed_url;
+  contents()->ExecuteCustomContextMenuCommand(7, main_params);
+  contents()->NotifyContextMenuClosed(main_params);
+  main_client.FlushForTesting();
+  subframe_client.FlushForTesting();
+
+  EXPECT_THAT(main_client.actions(), ::testing::ElementsAre(7u));
+  EXPECT_THAT(main_client.closed_links(), ::testing::ElementsAre(followed_url));
+  EXPECT_TRUE(subframe_client.actions().empty());
+  EXPECT_TRUE(subframe_client.closed_links().empty());
+
+  // Subsequent callbacks with already-closed params are ignored.
+  contents()->ExecuteCustomContextMenuCommand(8, main_params);
+  contents()->NotifyContextMenuClosed(main_params);
+  main_client.FlushForTesting();
+  EXPECT_THAT(main_client.actions(), ::testing::ElementsAre(7u));
+  EXPECT_THAT(main_client.closed_links(), ::testing::ElementsAre(followed_url));
+
+  // Closing the subframe's menu delivers only to the subframe's client.
+  const GURL subframe_followed("https://b.test/sub_dest");
+  subframe_params.link_followed = subframe_followed;
+  contents()->ExecuteCustomContextMenuCommand(11, subframe_params);
+  contents()->NotifyContextMenuClosed(subframe_params);
+  subframe_client.FlushForTesting();
+
+  EXPECT_THAT(main_client.actions(), ::testing::ElementsAre(7u));
+  EXPECT_THAT(main_client.closed_links(), ::testing::ElementsAre(followed_url));
+  EXPECT_THAT(subframe_client.actions(), ::testing::ElementsAre(11u));
+  EXPECT_THAT(subframe_client.closed_links(),
+              ::testing::ElementsAre(subframe_followed));
+
+  contents()->SetDelegate(nullptr);
+}
+
+TEST_F(WebContentsImplTest,
+       ContextMenuClientSupersededAndInvalidatedOnLifecycleChange) {
+  CapturingContextMenuDelegate delegate;
+  contents()->SetDelegate(&delegate);
+
+  contents()->NavigateAndCommit(GURL("https://a.test/first.html"));
+  TestRenderFrameHost* main_rfh = main_test_rfh();
+
+  // A second ShowContextMenu on the same document supersedes the first request
+  // ID so stale params cannot invoke either client.
+  TestContextMenuClient first_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_rfh, first_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams first_params = delegate.last_params();
+
+  TestContextMenuClient second_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_rfh, second_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams second_params = delegate.last_params();
+
+  first_params.link_followed = GURL("https://a.test/stale");
+  contents()->ExecuteCustomContextMenuCommand(3, first_params);
+  contents()->NotifyContextMenuClosed(first_params);
+  first_client.FlushForTesting();
+  second_client.FlushForTesting();
+
+  EXPECT_TRUE(first_client.actions().empty());
+  EXPECT_TRUE(first_client.closed_links().empty());
+  EXPECT_TRUE(second_client.actions().empty());
+  EXPECT_TRUE(second_client.closed_links().empty());
+
+  // A synthetic clientless ShowContextMenu must not clobber the active client.
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_rfh, mojo::NullAssociatedRemote(), ContextMenuParams(),
+      /*coords_transformed_to_root=*/true));
+  ContextMenuParams null_client_params = delegate.last_params();
+  contents()->NotifyContextMenuClosed(null_client_params);
+
+  const GURL active_url("https://a.test/active");
+  second_params.link_followed = active_url;
+  contents()->ExecuteCustomContextMenuCommand(4, second_params);
+  contents()->NotifyContextMenuClosed(second_params);
+  second_client.FlushForTesting();
+
+  EXPECT_THAT(second_client.actions(), ::testing::ElementsAre(4u));
+  EXPECT_THAT(second_client.closed_links(), ::testing::ElementsAre(active_url));
+
+  // Cross-WebContents and cross-document navigation checks.
+  TestContextMenuClient pre_nav_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_test_rfh(), pre_nav_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams pre_nav_params = delegate.last_params();
+
+  std::unique_ptr<WebContents> other_contents = CreateTestWebContents();
+  other_contents->ExecuteCustomContextMenuCommand(5, pre_nav_params);
+  other_contents->NotifyContextMenuClosed(pre_nav_params);
+  pre_nav_client.FlushForTesting();
+  EXPECT_TRUE(pre_nav_client.actions().empty());
+  EXPECT_TRUE(pre_nav_client.closed_links().empty());
+
+  contents()->NavigateAndCommit(GURL("https://b.test/second.html"));
+  TestContextMenuClient post_nav_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_test_rfh(), post_nav_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+
+  pre_nav_params.link_followed = GURL("https://a.test/after_nav");
+  contents()->ExecuteCustomContextMenuCommand(9, pre_nav_params);
+  contents()->NotifyContextMenuClosed(pre_nav_params);
+  pre_nav_client.FlushForTesting();
+  post_nav_client.FlushForTesting();
+
+  EXPECT_TRUE(pre_nav_client.actions().empty());
+  EXPECT_TRUE(pre_nav_client.closed_links().empty());
+  EXPECT_TRUE(post_nav_client.actions().empty());
+  EXPECT_TRUE(post_nav_client.closed_links().empty());
+
+  // Leaving LifecycleState::kActive (e.g. entering BackForwardCache) resets
+  // the client so stale params cannot fire even after restoration to kActive.
+  TestContextMenuClient bfcache_client;
+  TestRenderFrameHost* bfcache_rfh = main_test_rfh();
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *bfcache_rfh, bfcache_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams bfcache_params = delegate.last_params();
+
+  contents()->RenderFrameHostStateChanged(
+      bfcache_rfh, RenderFrameHost::LifecycleState::kActive,
+      RenderFrameHost::LifecycleState::kInBackForwardCache);
+  contents()->RenderFrameHostStateChanged(
+      bfcache_rfh, RenderFrameHost::LifecycleState::kInBackForwardCache,
+      RenderFrameHost::LifecycleState::kActive);
+  ASSERT_TRUE(bfcache_rfh->IsActive());
+  ASSERT_TRUE(bfcache_rfh->IsRenderFrameLive());
+
+  bfcache_params.link_followed = GURL("https://b.test/bfcache_stale");
+  contents()->ExecuteCustomContextMenuCommand(12, bfcache_params);
+  contents()->NotifyContextMenuClosed(bfcache_params);
+  bfcache_client.FlushForTesting();
+
+  EXPECT_TRUE(bfcache_client.actions().empty());
+  EXPECT_TRUE(bfcache_client.closed_links().empty());
+
+  // Detaching a subframe triggers RenderFrameDeleted and invalidates its
+  // ContextMenuClient.
+  TestContextMenuClient deleted_client;
+  TestRenderFrameHost* deleted_rfh = main_test_rfh()->AppendChild("child");
+  deleted_rfh = static_cast<TestRenderFrameHost*>(
+      NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://b.test/child.html"), deleted_rfh));
+  ASSERT_TRUE(deleted_rfh);
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *deleted_rfh, deleted_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams deleted_params = delegate.last_params();
+
+  deleted_rfh->Detach();
+  deleted_params.link_followed = GURL("https://b.test/deleted");
+  contents()->ExecuteCustomContextMenuCommand(13, deleted_params);
+  contents()->NotifyContextMenuClosed(deleted_params);
+  deleted_client.FlushForTesting();
+
+  EXPECT_TRUE(deleted_client.actions().empty());
+  EXPECT_TRUE(deleted_client.closed_links().empty());
+
+  // Renderer crash invalidates any pending ContextMenuClient on that frame.
+  TestContextMenuClient crash_client;
+  ASSERT_TRUE(contents()->ShowContextMenu(
+      *main_test_rfh(), crash_client.BindNewEndpointAndPassDedicatedRemote(),
+      ContextMenuParams(), /*coords_transformed_to_root=*/true));
+  ContextMenuParams crash_params = delegate.last_params();
+
+  main_test_rfh()->GetProcess()->SimulateCrash();
+  ASSERT_FALSE(main_test_rfh()->IsRenderFrameLive());
+
+  crash_params.link_followed = GURL("https://b.test/crashed");
+  contents()->ExecuteCustomContextMenuCommand(6, crash_params);
+  contents()->NotifyContextMenuClosed(crash_params);
+  crash_client.FlushForTesting();
+
+  EXPECT_TRUE(crash_client.actions().empty());
+  EXPECT_TRUE(crash_client.closed_links().empty());
+
   contents()->SetDelegate(nullptr);
 }
 
@@ -5398,6 +6110,247 @@ TEST_F(WebContentsImplTest, ConstrainPopupBoundsWithAnchor) {
   EXPECT_EQ(
       contents()->ConstrainPopupBoundsInternal(completely_above, bottom_anchor),
       gfx::Rect(100, kLineOfDeath, 200, 50));
+}
+
+#if BUILDFLAG(IS_WIN)
+TEST_F(WebContentsImplTest, ConstrainPopupBoundsToDisplayWorkArea) {
+  TestRenderWidgetHostView* view = static_cast<TestRenderWidgetHostView*>(
+      contents()->GetRenderWidgetHostView());
+  const gfx::Rect work_area =
+      display::Screen::Get()->GetPrimaryDisplay().work_area();
+  ASSERT_FALSE(work_area.IsEmpty());
+  ASSERT_GE(work_area.width(), 300);
+  const int kLineOfDeath = work_area.y() + 150;
+  ASSERT_GT(work_area.bottom(), kLineOfDeath + 150);
+  view->SetBounds(gfx::Rect(work_area.x() + 50, kLineOfDeath,
+                            work_area.width() - 50, work_area.height() - 150));
+
+  // A popup extending past the right edge of the display is shifted left to fit
+  // within the display's work area.
+  const gfx::Rect overhangs_right(work_area.right() - 50, kLineOfDeath, 200,
+                                  100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(overhangs_right),
+            gfx::Rect(work_area.right() - 200, kLineOfDeath, 200, 100));
+
+  // A popup wider than the display's work area is clamped to the work area
+  // width and origin.
+  const gfx::Rect wider_than_display(work_area.x() - 100, kLineOfDeath,
+                                     work_area.width() + 500, 80);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(wider_than_display),
+            gfx::Rect(work_area.x(), kLineOfDeath, work_area.width(), 80));
+
+  // A popup positioned completely outside the display's work area is moved
+  // inside it.
+  const gfx::Rect outside_right(work_area.right() + 100, kLineOfDeath, 200,
+                                100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(outside_right),
+            gfx::Rect(work_area.right() - 200, kLineOfDeath, 200, 100));
+
+  // A popup taller than the remaining space below the view top is clamped
+  // vertically without moving above the view top.
+  const gfx::Rect taller_than_display(work_area.x() + 100, kLineOfDeath, 200,
+                                      work_area.height() + 500);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(taller_than_display),
+            gfx::Rect(work_area.x() + 100, kLineOfDeath, 200,
+                      work_area.bottom() - kLineOfDeath));
+
+  // A popup extending past the bottom edge is shifted up to fit within the work
+  // area when there is room below the view top.
+  const gfx::Rect overhangs_bottom(work_area.x() + 100, work_area.bottom() - 50,
+                                   200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(overhangs_bottom),
+            gfx::Rect(work_area.x() + 100, work_area.bottom() - 100, 200, 100));
+
+  // Extreme origin coordinates are clamped safely within the display work area.
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  constexpr int kMinInt = std::numeric_limits<int>::min();
+  const gfx::Rect extreme_max_near_edge(kMaxInt - 10, kMaxInt - 10, 100, 100);
+  EXPECT_EQ(
+      contents()->ConstrainPopupBounds(extreme_max_near_edge),
+      gfx::Rect(work_area.right() - extreme_max_near_edge.width(),
+                work_area.bottom() - extreme_max_near_edge.height(),
+                extreme_max_near_edge.width(), extreme_max_near_edge.height()));
+  const gfx::Rect extreme_max_exact(kMaxInt - 200, kLineOfDeath, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(extreme_max_exact),
+            gfx::Rect(work_area.right() - 200, kLineOfDeath, 200, 100));
+  const gfx::Rect extreme_min(kMinInt, kMinInt, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(extreme_min),
+            gfx::Rect(work_area.x(), kLineOfDeath, 200, 100));
+
+  // A zero-sized popup outside the work area has its origin clamped while
+  // preserving its zero dimensions.
+  const gfx::Rect zero_size_outside(work_area.right() + 50, kLineOfDeath, 0, 0);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(zero_size_outside),
+            gfx::Rect(work_area.right(), kLineOfDeath, 0, 0));
+
+  // When the view top is close to the bottom of the work area, fitting within
+  // the work area does not move the popup above the view top.
+  const int kNearBottom = work_area.bottom() - 60;
+  view->SetBounds(gfx::Rect(work_area.x() + 50, kNearBottom, 400, 200));
+  const gfx::Rect near_bottom_popup(work_area.x() + 100, kNearBottom + 20, 200,
+                                    100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(near_bottom_popup),
+            gfx::Rect(work_area.x() + 100, kNearBottom, 200, 60));
+
+  // When the view top is below the work area, the constrained popup height is
+  // reduced to zero.
+  const int kBelowWorkArea = work_area.bottom() + 20;
+  view->SetBounds(gfx::Rect(work_area.x() + 50, kBelowWorkArea, 400, 200));
+  const gfx::Rect below_work_area_popup(work_area.x() + 100, kBelowWorkArea,
+                                        200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(below_work_area_popup),
+            gfx::Rect(work_area.x() + 100, kBelowWorkArea, 200, 0));
+}
+
+TEST_F(WebContentsImplTest, ConstrainPopupBoundsToSecondaryDisplayWorkArea) {
+  class ScopedMultiDisplayScreen : public display::ScreenBase {
+   public:
+    ScopedMultiDisplayScreen() : original_screen_(display::Screen::Get()) {
+      display::Screen::SetScreenInstance(nullptr);
+      display::Screen::SetScreenInstance(this);
+    }
+    ~ScopedMultiDisplayScreen() override {
+      display::Screen::SetScreenInstance(nullptr);
+      display::Screen::SetScreenInstance(original_screen_);
+    }
+
+    void AddDisplay(const display::Display& display, bool is_primary) {
+      ProcessDisplayChanged(display, is_primary);
+    }
+
+    void set_view_display(const display::Display& display) {
+      view_display_ = display;
+    }
+
+    display::Display GetDisplayNearestWindow(
+        gfx::NativeWindow window) const override {
+      return view_display_.is_valid() ? view_display_ : GetPrimaryDisplay();
+    }
+
+   private:
+    raw_ptr<display::Screen> original_screen_;
+    display::Display view_display_;
+  };
+
+  ScopedMultiDisplayScreen screen;
+  display::Display primary_display(1, gfx::Rect(0, 0, 1920, 1080));
+  primary_display.set_work_area(gfx::Rect(0, 0, 1920, 1040));
+  primary_display.set_device_scale_factor(1.0f);
+  screen.AddDisplay(primary_display, /*is_primary=*/true);
+
+  const gfx::Rect secondary_work_area(1920, 140, 1280, 640);
+  display::Display secondary_display(2, gfx::Rect(1920, 100, 1280, 720));
+  secondary_display.set_work_area(secondary_work_area);
+  secondary_display.set_device_scale_factor(1.5f);
+  screen.AddDisplay(secondary_display, /*is_primary=*/false);
+  screen.set_view_display(secondary_display);
+
+  TestRenderWidgetHostView* view = static_cast<TestRenderWidgetHostView*>(
+      contents()->GetRenderWidgetHostView());
+  const int kLineOfDeath = secondary_work_area.y() + 60;
+  view->SetBounds(
+      gfx::Rect(secondary_work_area.x() + 50, kLineOfDeath, 800, 500));
+
+  // A popup overhanging left onto the primary display is shifted right into the
+  // hosting secondary display's work area.
+  const gfx::Rect spills_onto_primary(secondary_work_area.x() - 70,
+                                      kLineOfDeath + 20, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(spills_onto_primary),
+            gfx::Rect(secondary_work_area.x(), kLineOfDeath + 20, 200, 100));
+
+  // A popup overhanging past the secondary display's right edge is shifted
+  // left to fit within the secondary display's work area.
+  const gfx::Rect overhangs_right(secondary_work_area.right() - 100,
+                                  kLineOfDeath + 20, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(overhangs_right),
+            gfx::Rect(secondary_work_area.right() - 200, kLineOfDeath + 20, 200,
+                      100));
+
+  // A popup positioned completely on the primary display is constrained into
+  // the hosting secondary display's work area at or below the view top.
+  const gfx::Rect on_primary_display(100, 100, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(on_primary_display),
+            gfx::Rect(secondary_work_area.x(), kLineOfDeath, 200, 100));
+
+  // When the view top is above the secondary display's work area top, the
+  // popup is clamped down to `secondary_work_area.y()`.
+  view->SetBounds(gfx::Rect(secondary_work_area.x() + 50,
+                            secondary_work_area.y() - 20, 800, 500));
+  const gfx::Rect above_work_area_top(secondary_work_area.x() + 80,
+                                      secondary_work_area.y() - 20, 200, 100);
+  EXPECT_EQ(contents()->ConstrainPopupBounds(above_work_area_top),
+            gfx::Rect(secondary_work_area.x() + 80, secondary_work_area.y(),
+                      200, 100));
+}
+#endif  // BUILDFLAG(IS_WIN)
+
+TEST_F(WebContentsImplTest, SetPopupWidgetBoundsPermissionExclusionArea) {
+  TestRenderWidgetHostView* view = static_cast<TestRenderWidgetHostView*>(
+      contents()->GetRenderWidgetHostView());
+  constexpr int kLineOfDeath = 150;
+  view->SetBounds(gfx::Rect(50, kLineOfDeath, 800, 600));
+
+  RenderFrameHostImpl* main_rfh = contents()->GetPrimaryMainFrame();
+  const int32_t process_id = main_rfh->GetProcess()->GetDeprecatedID();
+  auto create_self_owned_popup = [&]() -> RenderWidgetHostImpl* {
+    const int32_t routing_id = main_rfh->GetProcess()->GetNextRoutingID();
+    RenderWidgetHostImpl* popup_host = RenderWidgetHostFactory::CreateSelfOwned(
+        &contents()->GetPrimaryFrameTree(), contents(),
+        main_rfh->GetSiteInstance()->group()->GetSafeRef(), routing_id,
+        /*hidden=*/false, main_rfh->GetGlobalId());
+    // Self-deleting view owned by `popup_host`.
+    new TestRenderWidgetHostView(popup_host);
+    return popup_host;
+  };
+
+  auto* permission_controller = static_cast<PermissionControllerImpl*>(
+      browser_context()->GetPermissionController());
+  const gfx::Rect exclusion_area(100, kLineOfDeath, 200, 100);
+  permission_controller->set_exclusion_area_bounds_for_tests(exclusion_area);
+
+  // Bounds outside the permission exclusion area update the popup view and keep
+  // the popup widget alive.
+  RenderWidgetHostImpl* popup_host = create_self_owned_popup();
+  const int32_t routing_id_1 = popup_host->GetRoutingID();
+  const gfx::Rect safe_bounds(400, 300, 200, 100);
+  contents()->SetPopupWidgetBounds(popup_host, safe_bounds);
+  ASSERT_EQ(RenderWidgetHost::FromID(process_id, routing_id_1), popup_host);
+  EXPECT_EQ(popup_host->GetView()->GetViewBounds(), safe_bounds);
+
+  // Bounds above the line of death that clamp onto the permission exclusion
+  // area close and destroy the self-owned popup widget.
+  const gfx::Rect clamped_onto_exclusion_area(150, 50, 200, 80);
+  contents()->SetPopupWidgetBounds(popup_host, clamped_onto_exclusion_area);
+  EXPECT_FALSE(RenderWidgetHost::FromID(process_id, routing_id_1));
+
+#if defined(USE_AURA)
+  // On Aura, if the stored anchor's vertically flipped placement intersects the
+  // exclusion area, SetPopupWidgetBounds closes and destroys the popup widget
+  // even when direct bounds do not intersect.
+  RenderWidgetHostImpl* anchored_popup = create_self_owned_popup();
+  const int32_t routing_id_2 = anchored_popup->GetRoutingID();
+  anchored_popup->set_popup_anchor_rect(gfx::Rect(100, 300, 100, 20));
+
+  const gfx::Rect safe_short_bounds(400, 300, 200, 40);
+  contents()->SetPopupWidgetBounds(anchored_popup, safe_short_bounds);
+  ASSERT_EQ(RenderWidgetHost::FromID(process_id, routing_id_2), anchored_popup);
+  EXPECT_EQ(anchored_popup->GetView()->GetViewBounds(), safe_short_bounds);
+
+  const gfx::Rect tall_flipped_intersecting_bounds(400, 300, 200, 100);
+  contents()->SetPopupWidgetBounds(anchored_popup,
+                                   tall_flipped_intersecting_bounds);
+  EXPECT_FALSE(RenderWidgetHost::FromID(process_id, routing_id_2));
+#endif  // defined(USE_AURA)
+
+  // A non-self-owned RenderWidgetHostImpl must not crash on an intersecting
+  // bounds update and must not apply the new bounds.
+  RenderWidgetHostImpl* main_rwh = main_rfh->GetRenderWidgetHost();
+  ASSERT_FALSE(main_rwh->is_self_owned());
+  const gfx::Rect main_initial_bounds = main_rwh->GetView()->GetViewBounds();
+  contents()->SetPopupWidgetBounds(main_rwh, clamped_onto_exclusion_area);
+  EXPECT_EQ(main_rwh->GetView()->GetViewBounds(), main_initial_bounds);
+
+  permission_controller->set_exclusion_area_bounds_for_tests(std::nullopt);
 }
 
 TEST_F(WebContentsImplTest, DestroyWebContentsWithFrameSinkIdOwnerView) {

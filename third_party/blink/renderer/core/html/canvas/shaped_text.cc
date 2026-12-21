@@ -233,16 +233,12 @@ void ShapedText::Update(const Font* font,
   text_align_dx_ = 0.0f;
   if (align == V8CanvasTextAlign::Enum::kCenter) {
     text_align_dx_ = real_width / 2.0f;
-    ctx_text_align_ = V8CanvasTextAlign::Enum::kCenter;
   } else if (align == V8CanvasTextAlign::Enum::kRight ||
              (align == V8CanvasTextAlign::Enum::kStart &&
               direction == TextDirection::kRtl) ||
              (align == V8CanvasTextAlign::Enum::kEnd &&
               direction != TextDirection::kRtl)) {
     text_align_dx_ = real_width;
-    ctx_text_align_ = V8CanvasTextAlign::Enum::kRight;
-  } else {
-    ctx_text_align_ = V8CanvasTextAlign::Enum::kLeft;
   }
   ctx_text_baseline_ = baseline;
 
@@ -402,7 +398,7 @@ const HeapVector<Member<DOMRectReadOnly>> ShapedText::selectionRects(
   // detail and should be hidden from the web API.
   //
   // Test:
-  // external/wpt/html/canvas/element/text/2d.text.measure.selection-rects.tentative.html
+  // external/wpt/html/canvas/element/text/2d.text.shape.selection-rects.tentative.html
   if (selection_rects.size() >= 2) {
     DCHECK_EQ(selection_rects.size(), direction_list.size());
     auto approximately_equal = [](double v1, double v2) {

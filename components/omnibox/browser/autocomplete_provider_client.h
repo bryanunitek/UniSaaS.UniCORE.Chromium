@@ -6,6 +6,7 @@
 #define COMPONENTS_OMNIBOX_BROWSER_AUTOCOMPLETE_PROVIDER_CLIENT_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -112,6 +113,23 @@ class AutocompleteProviderClient : public OmniboxAction::Client {
   virtual scoped_refptr<ShortcutsBackend> GetShortcutsBackendIfExists() = 0;
   virtual std::unique_ptr<KeywordExtensionsDelegate>
   GetKeywordExtensionsDelegate(KeywordProvider* keyword_provider) = 0;
+  // Returns whether `extension_id` refers to an enabled extension declaring
+  // the "agent" manifest key that is allowed in the current profile (regular
+  // profiles only, when `features::kAgents` is enabled). Returns false on
+  // platforms where omnibox agent extension keywords are unsupported (e.g.,
+  // iOS and Android).
+  virtual bool IsAgentExtensionEnabled(const std::string& extension_id) const;
+
+  // Returns true if `turl` is an `OMNIBOX_API_EXTENSION` TemplateURL backed by
+  // an enabled agent extension.
+  bool IsEnabledAgentExtension(const TemplateURL* turl) const;
+
+  // Returns true if `turl` is a non-featured "@keyword" engine (excluding
+  // "@@...", active starter packs, active policy-featured enterprise engines,
+  // and winning enabled agent extensions) that is superseded by an enabled
+  // agent extension owning "keyword" when `kFeaturedAgentExtensionSearch` is
+  // enabled.
+  bool IsSupersededByAgentExtension(const TemplateURL& turl) const;
   virtual std::unique_ptr<UnscopedExtensionProviderDelegate>
   GetUnscopedExtensionProviderDelegate(UnscopedExtensionProvider* provider) = 0;
   virtual OmniboxTriggeredFeatureService* GetOmniboxTriggeredFeatureService()
@@ -290,6 +308,18 @@ class AutocompleteProviderClient : public OmniboxAction::Client {
   // Returns whether the Web UI NTP is enabled for Desktop Android. In all other
   // cases and platforms, it returns false.
   virtual bool IsWebUiNtpEnabledForDesktopAndroid() const;
+
+  // Query parameters and optional recent-tab URL to attach to an NTP
+  // zero-prefix suggest prefetch request when it opts into action chips.
+  struct ActionChipsPrefetchParams {
+    std::string additional_query_params;
+    std::string most_recent_tab_url;
+  };
+
+  // Returns action chips prefetch parameters if the NTP zero-prefix suggest
+  // prefetch can carry action chips, or std::nullopt otherwise.
+  virtual std::optional<ActionChipsPrefetchParams>
+  GetActionChipsPrefetchParams() const;
 
   // OmniboxAction::Client overrides:
   bool ShouldOpenCoBrowsePanel() const override;

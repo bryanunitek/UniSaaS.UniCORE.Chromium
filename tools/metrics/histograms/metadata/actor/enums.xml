@@ -80,6 +80,7 @@ chromium-metrics-reviews@google.com.
   <int value="201" label="ClickMissingTarget"/>
   <int value="202" label="ClickMissingType"/>
   <int value="203" label="ClickInvalidCount"/>
+  <int value="204" label="ClickTargetIsFrameOwner"/>
   <int value="300" label="DragAndReleaseFromOffscreen"/>
   <int value="301" label="DragAndReleaseToOffscreen"/>
   <int value="302" label="DragAndReleaseFromMoveSuppressed"/>
@@ -294,6 +295,16 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/actor/ActorForegroundServiceUmaHelper.java:StopReason) -->
 
+<!-- LINT.IfChange(ActorJavaScriptDialogType) -->
+
+<enum name="ActorJavaScriptDialogType">
+  <int value="0" label="Alert"/>
+  <int value="1" label="Confirm"/>
+  <int value="2" label="Prompt"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/tools/tool_result.h:ActorJavaScriptDialogType) -->
+
 <!-- LINT.IfChange(ActorLoginAccountTypes) -->
 
 <enum name="ActorLoginAccountTypes">
@@ -352,6 +363,22 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/actor/site_policy.h:MayActOnUrlBlockReason) -->
+
+<!-- LINT.IfChange(ActorNotificationOptInEligibility) -->
+
+<enum name="ActorNotificationOptInEligibility">
+  <int value="0" label="Eligible"/>
+  <int value="1" label="AlreadyGranted"/>
+  <int value="2" label="CannotRequestPermission"/>
+  <int value="3" label="ImpressionCapReached"/>
+  <int value="4" label="CooldownActive"/>
+  <int value="5" label="StartupPromptCooldown"/>
+  <int value="6" label="AlreadyShowing"/>
+  <int value="7" label="ContextIneligible"/>
+  <int value="8" label="FeatureDisabled"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorNotificationOptInEligibility) -->
 
 <!-- LINT.IfChange(ActorNotificationPermissionState) -->
 
@@ -492,6 +519,61 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/actor/actor_task.h:State, histograms.xml:ActorTaskState) -->
 
+<!-- LINT.IfChange(ActorTaskUiClient) -->
+
+<enum name="ActorTaskUiClient">
+  <int value="0" label="Unknown"/>
+  <int value="1" label="Gemini"/>
+  <int value="2" label="PasswordChange"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/task_ui/actor_task_client_ui_config.h:ActorTaskUiClient) -->
+
+<!-- LINT.IfChange(ActorTaskUiControl) -->
+
+<enum name="ActorTaskUiControl">
+  <int value="0" label="Stop"/>
+  <int value="1" label="Pause"/>
+  <int value="2" label="TakeOver"/>
+  <int value="3" label="Resume"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/task_ui/actor_task_ui_metrics.h:ActorTaskUiControl) -->
+
+<!-- LINT.IfChange(ActorTaskUiOutcome) -->
+
+<enum name="ActorTaskUiOutcome">
+  <int value="0" label="Succeeded"/>
+  <int value="1" label="Failed"/>
+  <int value="2" label="Cancelled"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/task_ui/actor_task_ui_metrics.h:ActorTaskUiOutcome) -->
+
+<!-- LINT.IfChange(ActorTaskUiUserRequestKind) -->
+
+<enum name="ActorTaskUiUserRequestKind">
+  <int value="0" label="Confirmation"/>
+  <int value="1" label="Reply"/>
+  <int value="2" label="ActOnPage"/>
+  <int value="3" label="SignIn"/>
+  <int value="4" label="Other"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/task_ui/actor_task_ui_metrics.h:ActorTaskUiUserRequestKind) -->
+
+<!-- LINT.IfChange(ActorTransportUnsupportedDialogRequest) -->
+
+<enum name="ActorTransportUnsupportedDialogRequest">
+  <int value="0" label="CredentialSelection"/>
+  <int value="1" label="UserConfirmation"/>
+  <int value="2" label="AutofillSuggestions"/>
+  <int value="3" label="GmailOtpOptIn"/>
+  <int value="4" label="GmailOtpConfirmation"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/transport/browser_actuator_actor_task_delegate.h:ActorTransportUnsupportedDialogRequest) -->
+
 <!-- LINT.IfChange(ActorUiTabControllerError) -->
 
 <enum name="ActorUiTabControllerError">
@@ -509,6 +591,20 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/actor/ui/actor_ui_metrics_types.h:ActorUiTaskIconError) -->
+
+<!-- LINT.IfChange(ActorYieldScreenshotStatus) -->
+
+<enum name="ActorYieldScreenshotStatus">
+  <int value="0" label="Unspecified"/>
+  <int value="1" label="OK"/>
+  <int value="2" label="Disabled"/>
+  <int value="3" label="Capture failed"/>
+  <int value="4" label="Upload failed"/>
+  <int value="5" label="Timeout"/>
+  <int value="6" label="Not eligible"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/transport/yield_screenshot_capturer.h:ActorYieldScreenshotStatus) -->
 
 <!-- LINT.IfChange(ComputedTargetResult) -->
 

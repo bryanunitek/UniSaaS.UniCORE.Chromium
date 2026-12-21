@@ -6,7 +6,12 @@ package org.chromium.chrome.browser.download;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -25,7 +30,9 @@ import org.chromium.base.Callback;
 import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.chrome.browser.download.items.OfflineContentAggregatorFactory;
 import org.chromium.chrome.browser.profiles.OtrProfileId;
+import org.chromium.components.download.DownloadDangerType;
 import org.chromium.components.offline_items_collection.ContentId;
 import org.chromium.components.offline_items_collection.LegacyHelpers;
 import org.chromium.components.offline_items_collection.OfflineContentProvider;
@@ -148,20 +155,33 @@ public class DownloadStateModelTest {
         mModel.onItemsAdded(List.of(transientItem, suggestedItem, noIdItem));
         onAllItemsRetrieved(transientItem, suggestedItem, noIdItem);
         assertTrue(activeItems().isEmpty());
-        verifyNoInteractions(mObserver);
+        verify(mObserver).onSnapshotLoaded();
+        verifyNoMoreInteractions(mObserver);
     }
 
     @Test
     public void testSnapshot_seedsActiveItemsAsNewAndEndedOnesSilently() {
         OfflineItem active = createItem("active", OfflineItemState.IN_PROGRESS);
         OfflineItem done = createCompletedItem("done", /* startedAgoMs= */ 0);
+        OfflineItem doneNoTime = createCompletedItem("doneNoTime", /* startedAgoMs= */ 1);
+        doneNoTime.completionTimeMs = 0;
+        // Advance so interrupted has a newer completionTimeMs than done while still starting
+        // earlier, verifying getLastEndedTimeMs() ignores non-COMPLETE snapshot items.
+        mFakeTime.advanceMillis(1);
         OfflineItem interrupted =
-                createEndedItem("interrupted", OfflineItemState.INTERRUPTED, /* startedAgoMs= */ 1);
+                createEndedItem("interrupted", OfflineItemState.INTERRUPTED, /* startedAgoMs= */ 3);
         onAllItemsRetrieved(
-                done, active, interrupted, createItem("cancelled", OfflineItemState.CANCELLED));
+                done,
+                active,
+                doneNoTime,
+                interrupted,
+                createItem("cancelled", OfflineItemState.CANCELLED));
         assertEquals(List.of(active), activeItems());
-        assertEquals(List.of(done, interrupted), recentItems());
+        assertEquals(List.of(done, doneNoTime, interrupted), recentItems());
+        assertEquals(done.completionTimeMs, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
         verify(mObserver).onItemChanged(active, null);
+        verify(mObserver).onSnapshotLoaded();
         verifyNoMoreInteractions(mObserver);
     }
 
@@ -214,9 +234,12 @@ public class DownloadStateModelTest {
                 createCompletedItem("middle", TimeUnit.HOURS.toMillis(1)));
         assertEquals(List.of(id("newest"), id("middle"), id("older")), ids(recentItems()));
 
-        // Items age out as time passes.
+        // Items age out of the recent list as time passes, and linger timestamps expire too.
         mFakeTime.advanceMillis(DownloadStateModel.RECENT_WINDOW_MS - TimeUnit.HOURS.toMillis(2));
         assertEquals(List.of(id("newest"), id("middle")), ids(recentItems()));
+        mFakeTime.advanceMillis(TimeUnit.HOURS.toMillis(2));
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
     }
 
     @Test
@@ -316,6 +339,234 @@ public class DownloadStateModelTest {
         assertFalse(
                 DownloadStateModel.isVisibleInWindow(
                         unknownProfile, /* isIncognitoSelected= */ true));
+    }
+
+    @Test
+    public void testMarkAllCompletionsActioned_respectsWindowProfileAndNotifiesObservers() {
+        onAllItemsRetrieved();
+        OtrProfileId primary = OtrProfileId.getPrimaryOtrProfileId();
+
+        OfflineItem regActive = createItem("reg", OfflineItemState.IN_PROGRESS);
+        OfflineItem incogActive = createItem("incog", OfflineItemState.IN_PROGRESS);
+        incogActive.isOffTheRecord = true;
+        incogActive.otrProfileId = OtrProfileId.serialize(primary);
+        mModel.onItemsAdded(List.of(regActive, incogActive));
+
+        OfflineItem regDone = createCompletedItem("reg", /* startedAgoMs= */ 0);
+        mModel.onItemUpdated(regDone, /* updateDelta= */ null);
+        mFakeTime.advanceMillis(1000);
+        OfflineItem incogDone = createCompletedItem("incog", /* startedAgoMs= */ 0);
+        incogDone.isOffTheRecord = true;
+        incogDone.otrProfileId = OtrProfileId.serialize(primary);
+        mModel.onItemUpdated(incogDone, /* updateDelta= */ null);
+
+        assertEquals(regDone.completionTimeMs, mModel.getLastUnactionedCompletionTimeMs(false));
+        assertEquals(incogDone.completionTimeMs, mModel.getLastUnactionedCompletionTimeMs(true));
+
+        // Actioning in a regular window clears only regular completions; incognito stays pending.
+        clearInvocations(mObserver);
+        mModel.markAllCompletionsActioned(/* isIncognitoSelected= */ false);
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+        assertEquals(incogDone.completionTimeMs, mModel.getLastUnactionedCompletionTimeMs(true));
+        verify(mObserver).onCompletionsActioned();
+
+        // Actioning again with nothing visible left is a no-op and does not notify observers.
+        mModel.markAllCompletionsActioned(/* isIncognitoSelected= */ false);
+        verifyNoMoreInteractions(mObserver);
+
+        mModel.markAllCompletionsActioned(/* isIncognitoSelected= */ true);
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(true));
+        verify(mObserver, times(2)).onCompletionsActioned();
+    }
+
+    @Test
+    public void testIsCompletionUnactioned_andPerIdMarkActioned() {
+        onAllItemsRetrieved(createCompletedItem("snapshot", /* startedAgoMs= */ 0));
+        assertFalse(mModel.isCompletionUnactioned(id("snapshot")));
+        assertFalse(mModel.isCompletionUnactioned(id("missing")));
+
+        mModel.onItemsAdded(
+                List.of(
+                        createItem("a", OfflineItemState.IN_PROGRESS),
+                        createItem("b", OfflineItemState.IN_PROGRESS)));
+        mModel.onItemUpdated(
+                createCompletedItem("a", /* startedAgoMs= */ 0), /* updateDelta= */ null);
+        mModel.onItemUpdated(
+                createCompletedItem("b", /* startedAgoMs= */ 0), /* updateDelta= */ null);
+        assertTrue(mModel.isCompletionUnactioned(id("a")));
+        assertTrue(mModel.isCompletionUnactioned(id("b")));
+
+        // Single-id action clears only that id and notifies observers once.
+        clearInvocations(mObserver);
+        mModel.markCompletionActioned(id("a"));
+        assertFalse(mModel.isCompletionUnactioned(id("a")));
+        assertTrue(mModel.isCompletionUnactioned(id("b")));
+        verify(mObserver).onCompletionsActioned();
+
+        // Re-actioning an already-actioned id is a no-op.
+        mModel.markCompletionActioned(id("a"));
+        verifyNoMoreInteractions(mObserver);
+
+        // Unactioned status expires after RECENT_WINDOW_MS.
+        mFakeTime.advanceMillis(DownloadStateModel.RECENT_WINDOW_MS);
+        assertFalse(mModel.isCompletionUnactioned(id("b")));
+    }
+
+    @Test
+    public void testLingerTracking_excludesOldOrZeroCreationTime() {
+        // Snapshot item created >24h ago with a recent completion time is excluded from both the
+        // tray's recent list and linger tracking.
+        OfflineItem oldSnapshot =
+                createCompletedItem("oldSnapshot", DownloadStateModel.RECENT_WINDOW_MS + 1);
+        onAllItemsRetrieved(oldSnapshot);
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+
+        // An in-session completion or interruption started >24h ago neither enters the tray list
+        // nor lingers or records an unactioned completion.
+        mModel.onItemsAdded(List.of(createItem("oldActive", OfflineItemState.IN_PROGRESS)));
+        OfflineItem oldDone =
+                createCompletedItem("oldActive", DownloadStateModel.RECENT_WINDOW_MS + 1);
+        mModel.onItemUpdated(oldDone, /* updateDelta= */ null);
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+
+        mModel.onItemsAdded(List.of(createItem("oldInterrupted", OfflineItemState.IN_PROGRESS)));
+        OfflineItem oldInterrupted =
+                createEndedItem(
+                        "oldInterrupted",
+                        OfflineItemState.INTERRUPTED,
+                        DownloadStateModel.RECENT_WINDOW_MS + 1);
+        mModel.onItemUpdated(oldInterrupted, /* updateDelta= */ null);
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+
+        // A missing creation time (0) is also excluded, matching desktop's DownloadUIModelIsRecent.
+        mModel.onItemsAdded(List.of(createItem("noCreationTime", OfflineItemState.IN_PROGRESS)));
+        OfflineItem zeroCreation = createItem("noCreationTime", OfflineItemState.COMPLETE);
+        zeroCreation.completionTimeMs = TimeUtils.currentTimeMillis();
+        mModel.onItemUpdated(zeroCreation, /* updateDelta= */ null);
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+    }
+
+    @Test
+    public void testLingerTracking_expiresWithCreationTimeCutoff() {
+        onAllItemsRetrieved();
+        long oneHourMs = TimeUnit.HOURS.toMillis(1);
+        mModel.onItemsAdded(List.of(createItem("fresh", OfflineItemState.IN_PROGRESS)));
+        OfflineItem freshDone = createCompletedItem("fresh", /* startedAgoMs= */ oneHourMs);
+        mModel.onItemUpdated(freshDone, /* updateDelta= */ null);
+
+        // At exactly 24h from creation, the item is still in both the tray list and linger state.
+        mFakeTime.advanceMillis(DownloadStateModel.RECENT_WINDOW_MS - oneHourMs);
+        assertEquals(List.of(id("fresh")), ids(recentItems()));
+        assertEquals(freshDone.completionTimeMs, mModel.getLastEndedTimeMs(false));
+        assertEquals(freshDone.completionTimeMs, mModel.getLastUnactionedCompletionTimeMs(false));
+
+        // 1ms past 24h from creation (even while still within 24h of completion), both tray and
+        // linger/unactioned state drop the item together.
+        mFakeTime.advanceMillis(1);
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+        assertTrue(recentItems().isEmpty());
+
+        // Calling markAllCompletionsActioned() on a newly expired item before any getter must
+        // prune silently without notifying observers.
+        mModel.onItemsAdded(List.of(createItem("fresh2", OfflineItemState.IN_PROGRESS)));
+        OfflineItem fresh2Done = createCompletedItem("fresh2", DownloadStateModel.RECENT_WINDOW_MS);
+        mModel.onItemUpdated(fresh2Done, /* updateDelta= */ null);
+        mFakeTime.advanceMillis(1);
+        clearInvocations(mObserver);
+        mModel.markAllCompletionsActioned(/* isIncognitoSelected= */ false);
+        verifyNoInteractions(mObserver);
+    }
+
+    @Test
+    public void testGetInstance_returnsSharedInstanceAndResetsForTesting() {
+        OfflineContentProvider provider = mock(OfflineContentProvider.class);
+        OfflineContentAggregatorFactory.setOfflineContentProviderForTests(provider);
+        DownloadStateModel.setInstanceForTesting(null);
+
+        DownloadStateModel first = DownloadStateModel.getInstance();
+        assertSame(first, DownloadStateModel.getInstance());
+
+        // Resetting clears the cached singleton so the next call creates a fresh instance;
+        // destroying it directly also clears sInstance without double-destroying on teardown.
+        DownloadStateModel.setInstanceForTesting(null);
+        DownloadStateModel second = DownloadStateModel.getInstance();
+        assertNotSame(first, second);
+        second.destroy();
+    }
+
+    @Test
+    public void testDangerousItems_excludedFromSnapshot() {
+        OfflineItem snapDangerousActive = createItem("snapActive", OfflineItemState.IN_PROGRESS);
+        snapDangerousActive.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        OfflineItem snapDangerousDone = createCompletedItem("snapDone", /* startedAgoMs= */ 0);
+        snapDangerousDone.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        OfflineItem snapDangerousInterrupted =
+                createEndedItem(
+                        "snapInterrupted", OfflineItemState.INTERRUPTED, /* startedAgoMs= */ 0);
+        snapDangerousInterrupted.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        onAllItemsRetrieved(snapDangerousActive, snapDangerousDone, snapDangerousInterrupted);
+        assertTrue(activeItems().isEmpty());
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+        verify(mObserver).onSnapshotLoaded();
+        verifyNoMoreInteractions(mObserver);
+    }
+
+    @Test
+    public void testItemFlaggedDangerous_leavesActiveAndRecent() {
+        onAllItemsRetrieved();
+        // An active item flagged dangerous mid-download leaves activeItems() and reports previous.
+        OfflineItem started = createItem("a", OfflineItemState.IN_PROGRESS);
+        mModel.onItemsAdded(List.of(started));
+        OfflineItem flagged = createItem("a", OfflineItemState.IN_PROGRESS);
+        flagged.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        mModel.onItemUpdated(flagged, /* updateDelta= */ null);
+        assertTrue(activeItems().isEmpty());
+        verify(mObserver).onItemChanged(flagged, started);
+
+        // A completed item later flagged dangerous leaves recentItems() and linger tracking.
+        mModel.onItemsAdded(List.of(createItem("b", OfflineItemState.IN_PROGRESS)));
+        mModel.onItemUpdated(
+                createCompletedItem("b", /* startedAgoMs= */ 0), /* updateDelta= */ null);
+        assertEquals(List.of(id("b")), ids(recentItems()));
+        OfflineItem dangerousDone = createCompletedItem("b", /* startedAgoMs= */ 0);
+        dangerousDone.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        mModel.onItemUpdated(dangerousDone, /* updateDelta= */ null);
+        assertTrue(recentItems().isEmpty());
+        assertEquals(0, mModel.getLastEndedTimeMs(false));
+        assertEquals(0, mModel.getLastUnactionedCompletionTimeMs(false));
+    }
+
+    @Test
+    public void testValidatedDangerousItem_reentersActiveAndLingers() {
+        onAllItemsRetrieved();
+        mModel.onItemsAdded(List.of(createItem("a", OfflineItemState.IN_PROGRESS)));
+        OfflineItem flagged = createItem("a", OfflineItemState.IN_PROGRESS);
+        flagged.dangerType = DownloadDangerType.DANGEROUS_CONTENT;
+        mModel.onItemUpdated(flagged, /* updateDelta= */ null);
+        assertTrue(activeItems().isEmpty());
+
+        // Validating a dangerous download re-enters active, then completes into recent and linger.
+        OfflineItem validatedActive = createItem("a", OfflineItemState.IN_PROGRESS);
+        validatedActive.dangerType = DownloadDangerType.USER_VALIDATED;
+        mModel.onItemUpdated(validatedActive, /* updateDelta= */ null);
+        assertEquals(List.of(validatedActive), activeItems());
+        OfflineItem validatedDone = createCompletedItem("a", /* startedAgoMs= */ 0);
+        validatedDone.dangerType = DownloadDangerType.USER_VALIDATED;
+        mModel.onItemUpdated(validatedDone, /* updateDelta= */ null);
+        assertTrue(activeItems().isEmpty());
+        assertEquals(List.of(id("a")), ids(recentItems()));
+        assertEquals(validatedDone.completionTimeMs, mModel.getLastEndedTimeMs(false));
+        assertEquals(
+                validatedDone.completionTimeMs, mModel.getLastUnactionedCompletionTimeMs(false));
     }
 
     @Test

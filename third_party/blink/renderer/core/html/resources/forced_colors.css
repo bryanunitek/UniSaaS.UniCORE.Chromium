@@ -180,10 +180,25 @@
     -internal-forced-border-color: Highlight;
   }
 
+  button:enabled:active,
+  input[type="button"]:enabled:active,
+  input[type="submit"]:enabled:active,
+  input[type="reset"]:enabled:active,
+  input[type="file"]:enabled::-webkit-file-upload-button:active,
+  input[type="file"]:enabled:active::-webkit-file-upload-button {
+    /* Override semi-transparent appearance: base :active background so the
+     * forced background stays opaque ButtonFace. */
+    background-color: ButtonFace;
+  }
+
   button:disabled,
   input[type="button"]:disabled,
   input[type="submit"]:disabled,
-  input[type="reset"]:disabled {
+  input[type="reset"]:disabled,
+  input[type="file"]:disabled::-webkit-file-upload-button {
+    /* Override semi-transparent appearance: base :disabled background so the
+     * forced background stays opaque ButtonFace. */
+    background-color: ButtonFace;
     -internal-forced-border-color: GrayText;
     -internal-forced-color: GrayText;
   }
@@ -319,5 +334,55 @@
   /* Undoes opacity: -internal-auto-base(0.7, unset) from html.css */
   select:not(:-internal-list-box):not([multiple]):not(:-internal-list-box):not([multiple]):disabled {
     opacity: 1;
+  }
+
+  @supports blink-feature(MenuElements) {
+    menubar,
+    menulist {
+      background-color: Canvas;
+      border-color: CanvasText;
+      color: CanvasText;
+      -internal-forced-background-color: Canvas;
+      -internal-forced-border-color: CanvasText;
+      -internal-forced-color: CanvasText;
+    }
+
+    menulist {
+      box-shadow: none;
+    }
+
+    menulist hr {
+      border-block-start-color: CanvasText;
+      -internal-forced-border-color: CanvasText;
+    }
+
+    menulist > fieldset > legend {
+      color: GrayText;
+      -internal-forced-color: GrayText;
+    }
+
+    menubar, menulist {
+      menuitem:enabled:hover,
+      menuitemcheckbox:enabled:hover,
+      menuitemradio:enabled:hover,
+      menuitem:enabled:focus,
+      menuitemcheckbox:enabled:focus,
+      menuitemradio:enabled:focus,
+      menuitem:enabled:active,
+      menuitemcheckbox:enabled:active,
+      menuitemradio:enabled:active {
+        background-color: SelectedItem;
+        color: SelectedItemText;
+        -internal-forced-background-color: SelectedItem;
+        -internal-forced-color: SelectedItemText;
+      }
+    }
+
+    menuitem:disabled,
+    menuitemcheckbox:disabled,
+    menuitemradio:disabled {
+      color: GrayText;
+      -internal-forced-color: GrayText;
+    }
   }
 }

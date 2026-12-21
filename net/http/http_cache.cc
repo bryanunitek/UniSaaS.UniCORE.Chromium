@@ -22,6 +22,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -1322,7 +1323,7 @@ void HttpCache::DoneWithEntry(scoped_refptr<ActiveEntry>& entry,
     // Restart other transactions if this transaction could have written
     // response body.
     if (!entry_is_complete && !is_mode_read_only) {
-      ProcessEntryFailure(entry.get());
+      ProcessEntryFailure(entry);
     }
     return;
   }
@@ -1336,7 +1337,7 @@ void HttpCache::DoneWithEntry(scoped_refptr<ActiveEntry>& entry,
     } else {
       // Restart other transactions if this transaction could have written
       // response body.
-      ProcessEntryFailure(entry.get());
+      ProcessEntryFailure(entry);
     }
     return;
   }
@@ -1357,7 +1358,7 @@ void HttpCache::DoneWithEntry(scoped_refptr<ActiveEntry>& entry,
 
 void HttpCache::WritersDoomEntryRestartTransactions(ActiveEntry* entry) {
   DCHECK(!entry->writers()->IsEmpty());
-  ProcessEntryFailure(entry);
+  ProcessEntryFailure(base::WrapRefCounted(entry));
 }
 
 void HttpCache::WritersDoneWritingToEntry(scoped_refptr<ActiveEntry> entry,
@@ -1396,7 +1397,7 @@ void HttpCache::WritersDoneWritingToEntry(scoped_refptr<ActiveEntry> entry,
     ProcessQueuedTransactions(std::move(entry));
   } else {
     entry->ReleaseWriters();
-    ProcessEntryFailure(entry.get());
+    ProcessEntryFailure(std::move(entry));
   }
 }
 
@@ -1429,7 +1430,7 @@ void HttpCache::DoomEntryValidationNoMatch(scoped_refptr<ActiveEntry> entry) {
   entry->add_to_entry_queue().clear();
 }
 
-void HttpCache::ProcessEntryFailure(ActiveEntry* entry) {
+void HttpCache::ProcessEntryFailure(scoped_refptr<ActiveEntry> entry) {
   // The writer failed to completely write the response to
   // the cache.
 
@@ -1439,7 +1440,9 @@ void HttpCache::ProcessEntryFailure(ActiveEntry* entry) {
 
   TransactionList list = entry->TakeAllQueuedTransactions();
 
-  DoomActiveEntry(entry->GetEntry()->GetKey());
+  if (!entry->IsDoomed()) {
+    DoomActiveEntry(entry->GetEntry()->GetKey());
+  }
 
   // ERR_CACHE_RACE causes the transaction to restart the whole process.
   for (Transaction* queued_transaction : list) {

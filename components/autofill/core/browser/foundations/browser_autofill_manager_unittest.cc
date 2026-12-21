@@ -3548,9 +3548,9 @@ TEST_F(BrowserAutofillManagerWithLogEventsTest,
   // Simulate having seen this form on page load.
   auto form_structure_instance = std::make_unique<FormStructure>(form);
   FormStructure* form_structure = form_structure_instance.get();
-  const RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  const RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -3592,9 +3592,9 @@ TEST_F(BrowserAutofillManagerWithLogEventsTest,
   // Simulate having seen this form on page load.
   auto form_structure_instance = std::make_unique<FormStructure>(form);
   FormStructure* form_structure = form_structure_instance.get();
-  const RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  const RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -3695,9 +3695,9 @@ TEST_F(BrowserAutofillManagerWithLogEventsTest,
   // Simulate having seen this form on page load.
   auto form_structure_instance = std::make_unique<FormStructure>(form);
   FormStructure* form_structure = form_structure_instance.get();
-  const RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  const RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -4186,9 +4186,9 @@ TEST_F(BrowserAutofillManagerTest, OnLoadedServerPredictionsFromApi) {
   // Simulate having seen this form on page load.
   auto form_structure_instance = std::make_unique<FormStructure>(form);
   FormStructure* form_structure = form_structure_instance.get();
-  RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -4202,9 +4202,9 @@ TEST_F(BrowserAutofillManagerTest, OnLoadedServerPredictionsFromApi) {
   auto form_structure_instance2 = std::make_unique<FormStructure>(form2);
   // This pointer is valid as long as autofill manager lives.
   FormStructure* form_structure2 = form_structure_instance2.get();
-  regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure2->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure2->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure2->fields());
   form_structure2->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                 LanguageCode(""), nullptr);
@@ -4275,9 +4275,9 @@ TEST_F(BrowserAutofillManagerTest, DetermineHeuristicsWithOverallPrediction) {
   FormStructure* form_structure = [&] {
     auto form_structure = std::make_unique<FormStructure>(form);
     FormStructure* ptr = form_structure.get();
-    const RegexPredictions regex_predictions = DetermineRegexTypes(
-        GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-        nullptr, /*ignore_small_forms=*/true);
+    const RegexPredictions regex_predictions =
+        DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                            form_structure->ToFormData(), nullptr);
     regex_predictions.ApplyTo(form_structure->fields());
     form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                  LanguageCode(""), nullptr);
@@ -4846,9 +4846,9 @@ TEST_F(BrowserAutofillManagerTest,
                                     {.label = u"Field 3", .name = u"field3"}}});
 
   auto form_structure = std::make_unique<FormStructure>(form);
-  const RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  const RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -4895,25 +4895,16 @@ TEST_F(BrowserAutofillManagerTest,
 }
 TEST_F(BrowserAutofillManagerTest,
        IbanFormProcessed_AutofillOptimizationGuideDeciderPresent) {
-  FormData form_data = CreateTestIbanFormData();
-  FormStructure form_structure{form_data};
-  test_api(form_structure).SetFieldTypes({IBAN_VALUE}, {IBAN_VALUE});
-
   EXPECT_CALL(*autofill_client().GetAutofillOptimizationGuideDecider(),
               OnDidParseForm);
-
-  test_api(autofill_manager()).OnFormProcessed(form_structure);
+  autofill_manager().AddSeenForm(CreateTestIbanFormData(), {IBAN_VALUE});
 }
 
 TEST_F(BrowserAutofillManagerTest,
        IbanFormProcessed_AutofillOptimizationGuideDeciderNotPresent) {
-  FormData form_data = CreateTestIbanFormData();
-  FormStructure form_structure{form_data};
-  test_api(form_structure).SetFieldTypes({IBAN_VALUE}, {IBAN_VALUE});
-
   // Test that form processing doesn't crash when we have an IBAN form but no
   // AutofillOptimizationGuideDecider present.
-  test_api(autofill_manager()).OnFormProcessed(form_structure);
+  autofill_manager().AddSeenForm(CreateTestIbanFormData(), {IBAN_VALUE});
 }
 
 TEST_F(BrowserAutofillManagerTest,
@@ -5733,9 +5724,9 @@ TEST_F(BrowserAutofillManagerTest, AutocompleteMetrics) {
   }
   // Override the types and simulate seeing the form on page load.
   auto form_structure = std::make_unique<FormStructure>(form);
-  const RegexPredictions regex_predictions = DetermineRegexTypes(
-      GeoIpCountryCode(""), LanguageCode(""), form_structure->ToFormData(),
-      nullptr, /*ignore_small_forms=*/true);
+  const RegexPredictions regex_predictions =
+      DetermineRegexTypes(GeoIpCountryCode(""), LanguageCode(""),
+                          form_structure->ToFormData(), nullptr);
   regex_predictions.ApplyTo(form_structure->fields());
   form_structure->RationalizeAndAssignSections(GeoIpCountryCode(""),
                                                LanguageCode(""), nullptr);
@@ -6430,8 +6421,7 @@ class BrowserAutofillManagerTest_MockAutofillAi
       auto fs = std::make_unique<FormStructure>(form);
       form_structure = fs.get();
       const RegexPredictions regex_predictions = DetermineRegexTypes(
-          GeoIpCountryCode(""), LanguageCode(""), fs->ToFormData(), nullptr,
-          /*ignore_small_forms=*/true);
+          GeoIpCountryCode(""), LanguageCode(""), fs->ToFormData(), nullptr);
       regex_predictions.ApplyTo(fs->fields());
       fs->RationalizeAndAssignSections(GeoIpCountryCode(""), LanguageCode(""),
                                        nullptr);
@@ -6549,9 +6539,59 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
               Contains(EqualsSuggestion(SuggestionType::kAddressEntry)));
 }
 
+// Tests that on an insecure context, Autofill AI suggestions are suppressed
+// while shared fields still fall back to regular Address suggestions.
+TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
+       NoAutofillAiSuggestionsOnInsecureContext_FallsBackToAddress) {
+  autofill_client().set_last_committed_primary_main_frame_url(
+      GURL("http://insecure.test"));
+  ASSERT_FALSE(autofill_client().IsContextSecure());
+  SeeForm(/*may_run_model=*/false);
+
+  // Autofill AI-only field produces no suggestions.
+  OnAskForValuesToFill(
+      passport_form(), passport_form().fields()[2],
+      AutofillSuggestionTriggerSource::kFormControlElementClicked);
+  external_delegate()->CheckNoSuggestions(
+      passport_form().fields()[2].global_id());
+
+  // Shared name field falls back to Address Autofill.
+  OnAskForValuesToFill(
+      passport_form(), passport_form().fields()[0],
+      AutofillSuggestionTriggerSource::kFormControlElementClicked);
+  EXPECT_THAT(
+      external_delegate()->suggestions(),
+      AllOf(Contains(EqualsSuggestion(SuggestionType::kAddressEntry)),
+            Not(Contains(EqualsSuggestion(SuggestionType::kFillAutofillAi)))));
+}
+
+class BrowserAutofillManagerTest_MockAutofillAi_ImportPriority
+    : public BrowserAutofillManagerTest_MockAutofillAi,
+      public testing::WithParamInterface<bool> {
+ public:
+  BrowserAutofillManagerTest_MockAutofillAi_ImportPriority() {
+    feature_list_.InitWithFeatureState(
+        features::kAutofillPrioritizePaymentsSaveOverAutofillAi,
+        prioritize_payments_over_autofill_ai());
+  }
+
+  bool prioritize_payments_over_autofill_ai() const { return GetParam(); }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
+    testing::Bool(),
+    [](const testing::TestParamInfo<bool>& info) {
+      return info.param ? "PrioritizePayments" : "Default";
+    });
+
 // Tests that an Autofill profile is not imported into the address data manager
 // when the submitted form was imported by AutofillAI.
-TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
+TEST_P(BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
        ProfileNotImportedOnSuccessfulAutofillAiImport) {
   TestAddressDataManager& adm = personal_data().test_address_data_manager();
   FormData form = CreateTestAddressFormData();
@@ -6569,7 +6609,8 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
   // prediction improvements.
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted).WillOnce(Return(true));
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
+      .WillOnce(Return(true));
   EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice).Times(0);
   FormSubmitted(response_data);
   EXPECT_TRUE(adm.GetProfiles().empty());
@@ -6577,7 +6618,7 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
 
 // Tests that an Autofill profile is imported into the address data manager when
 // the submitted form was not imported by AutofillAI.
-TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
+TEST_P(BrowserAutofillManagerTest_MockAutofillAi_ImportPriority,
        ProfileImportedOnFailedAutofillAiImport) {
   TestAddressDataManager& adm = personal_data().test_address_data_manager();
   FormData form = CreateTestAddressFormData();
@@ -6594,9 +6635,18 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
   // that the profile is imported again.
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted).WillOnce(Return(false));
-  EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice)
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
       .WillOnce(Return(false));
+  if (prioritize_payments_over_autofill_ai()) {
+    // With the flag on, the address prompt suppresses Autofill AI's Wallet
+    // reminder notice.
+    EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice).Times(0);
+  } else {
+    // With the flag off, Autofill AI's Wallet reminder notice is checked before
+    // `FormDataImporter` runs.
+    EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice)
+        .WillOnce(Return(false));
+  }
   FormSubmitted(response_data);
   EXPECT_FALSE(adm.GetProfiles().empty());
 }
@@ -6606,6 +6656,9 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
 // notice.
 TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
        ProfileNotImportedWhenAutofillAiShowsWalletReminderNotice) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kAutofillPrioritizePaymentsSaveOverAutofillAi);
   TestAddressDataManager& adm = personal_data().test_address_data_manager();
   FormData form = CreateTestAddressFormData();
   FormsSeen({form});
@@ -6616,7 +6669,8 @@ TEST_F(BrowserAutofillManagerTest_MockAutofillAi,
 
   adm.ClearProfiles();
   ASSERT_TRUE(adm.GetProfiles().empty());
-  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted).WillOnce(Return(false));
+  EXPECT_CALL(mock_ai_manager(), OnFormSubmitted(_, _, /*allow_prompt=*/true))
+      .WillOnce(Return(false));
   EXPECT_CALL(mock_ai_manager(), MaybeShowWalletReminderNotice)
       .WillOnce(Return(true));
   FormSubmitted(response_data);

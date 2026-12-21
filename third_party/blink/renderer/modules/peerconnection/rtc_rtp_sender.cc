@@ -88,6 +88,7 @@
 #include "third_party/blink/renderer/platform/peerconnection/rtc_rtp_sender_platform.h"
 #include "third_party/blink/renderer/platform/peerconnection/rtc_stats.h"
 #include "third_party/blink/renderer/platform/peerconnection/rtc_void_request.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
@@ -278,12 +279,31 @@ class ReplaceTrackRequest : public RTCVoidRequest {
 
   void RequestSucceeded() override {
     pc_->NoteChainedOperationSettled();
-    sender_->SetTrack(with_track_);
+    if (!pc_->ShouldFireDefaultCallbacks() &&
+        RuntimeEnabledFeatures::WebRtcDeferReplaceTrackTaskEnabled()) {
+      // Leave the promise pending when the peer connection was closed while
+      // replaceTrack() was in flight, matching RTCVoidRequestPromiseImpl.
+      resolver_->Detach();
+      return;
+    }
+    // Only update the track if the platform sender's track was not superseded
+    // by a newer blocking operation (e.g. addTrack or removeTrack) while this
+    // replaceTrack callback was in flight.
+    MediaStreamComponent* expected_component =
+        with_track_ ? with_track_->Component() : nullptr;
+    if (sender_->web_sender()->Track() == expected_component) {
+      sender_->SetTrack(with_track_);
+    }
     resolver_->Resolve();
   }
 
   void RequestFailed(const webrtc::RTCError& error) override {
     pc_->NoteChainedOperationSettled();
+    if (!pc_->ShouldFireDefaultCallbacks() &&
+        RuntimeEnabledFeatures::WebRtcDeferReplaceTrackTaskEnabled()) {
+      resolver_->Detach();
+      return;
+    }
     RejectPromiseFromRTCError(error, resolver_);
   }
 

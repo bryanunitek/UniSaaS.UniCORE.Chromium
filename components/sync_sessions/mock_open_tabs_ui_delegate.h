@@ -32,32 +32,28 @@ class MockOpenTabsUIDelegate : public OpenTabsUIDelegate {
 
   ~MockOpenTabsUIDelegate() override;
 
-  MOCK_METHOD(bool,
+  MOCK_METHOD(std::vector<const SyncedSession*>,
               GetAllForeignSessions,
-              (std::vector<const SyncedSession*> * sessions,
-               ForeignSessionFilter filter),
+              (ForeignSessionFilter filter),
               (override));
   MOCK_METHOD((base::flat_map<std::string, base::Time>),
               GetAllForeignSessionLastModifiedTimes,
               (),
               (const, override));
-  MOCK_METHOD(bool,
+  MOCK_METHOD(const sessions::SessionTab*,
               GetForeignTab,
-              (const std::string& tag,
-               SessionID tab_id,
-               const sessions::SessionTab** tab),
+              (const std::string& tag, SessionID tab_id),
               (override));
   MOCK_METHOD(void, DeleteForeignSession, (const std::string& tag), (override));
   MOCK_METHOD(std::vector<const sessions::SessionWindow*>,
               GetForeignSession,
               (const std::string& tag),
               (override));
-  MOCK_METHOD(bool,
+  MOCK_METHOD(std::vector<const sessions::SessionTab*>,
               GetForeignSessionTabs,
-              (const std::string& tag,
-               std::vector<const sessions::SessionTab*>* tabs),
+              (const std::string& tag),
               (override));
-  MOCK_METHOD(bool, GetLocalSession, (const SyncedSession** local), (override));
+  MOCK_METHOD(const SyncedSession*, GetLocalSession, (), (override));
 };
 
 }  // namespace sync_sessions

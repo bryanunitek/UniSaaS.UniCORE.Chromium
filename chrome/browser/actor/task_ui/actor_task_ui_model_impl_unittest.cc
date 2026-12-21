@@ -20,9 +20,11 @@
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "chrome/browser/actor/actor_flow_delegate.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/actor/actor_keyed_service_fake.h"
@@ -30,7 +32,10 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_options.h"
 #include "chrome/browser/actor/actor_test_util.h"
+#include "chrome/browser/actor/actor_util.h"
 #include "chrome/browser/actor/execution_engine.h"
+#include "chrome/browser/actor/task_ui/actor_task_client_ui_config.h"
+#include "chrome/browser/actor/task_ui/actor_task_ui_metrics.h"
 #include "chrome/browser/actor/tools/fake_tool_request.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
 #include "chrome/browser/actor/tools/tool_request.h"
@@ -70,11 +75,46 @@ using UserRequest = ActorTaskUiModel::UserRequest;
 
 class RecordingObserver : public ActorTaskUiModel::Observer {
  public:
-  void OnTaskUpdated(const TaskView& task) override { updated.push_back(task); }
+  void OnTaskUpdated(const TaskView& task) override {
+    updated.push_back(task);
+    updated_surface_alive.push_back(task.actor_surface_handle.Get() != nullptr);
+  }
   void OnTaskRemoved(TaskUiId id) override { removed.push_back(id); }
 
   std::vector<TaskView> updated;
+  std::vector<bool> updated_surface_alive;
   std::vector<TaskUiId> removed;
+};
+
+class MockActorFlowDelegate : public ActorFlowDelegate {
+ public:
+  // ActorFlowDelegate:
+  MOCK_METHOD(void,
+              OnTaskTakenOver,
+              (TaskId task_id, tabs::TabHandle tab_handle),
+              (override));
+
+  base::WeakPtr<ActorFlowDelegate> GetWeakPtr() override {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
+
+ private:
+  base::WeakPtrFactory<MockActorFlowDelegate> weak_ptr_factory_{this};
+};
+
+// Wires a mock browser window, tab list, and base window to `tab`.
+struct MockTabWindow {
+  explicit MockTabWindow(tabs::MockTabInterface& tab)
+      : tab_list_registration(window.GetUnownedUserDataHost(), tab_list) {
+    ON_CALL(tab, GetBrowserWindowInterface())
+        .WillByDefault(testing::Return(&window));
+    ON_CALL(window, GetWindow()).WillByDefault(testing::Return(&base_window));
+  }
+
+  MockBrowserWindowInterface window;
+  testing::NiceMock<MockTabListInterface> tab_list;
+  ::ui::ScopedUnownedUserData<TabListInterface> tab_list_registration;
+  testing::NiceMock<::ui::MockBaseWindow> base_window;
 };
 
 class ActorTaskUiModelImplTest : public testing::Test {
@@ -99,12 +139,22 @@ class ActorTaskUiModelImplTest : public testing::Test {
   }
   ActorTaskUiModel& model() { return *service().GetActorTaskUiModel(); }
 
+  // The Gemini conversation that a test task starts from.
+  static TaskSourceInfo::Conversation GeminiConversation() {
+    return {.provider = TaskSourceInfo::Conversation::Provider::kGemini,
+            .id = "conversation"};
+  }
+
   // Creates a task from `client`. The model lists only browser actuation tasks.
+  // By default the task starts from a Gemini conversation, so its client allows
+  // every control.
   ActorTask& CreateTask(
       TaskSourceInfo::Client client = TaskSourceInfo::Client::kBrowserActuator,
-      std::optional<ActorTaskOptions> options = std::nullopt) {
+      std::optional<ActorTaskOptions> options = std::nullopt,
+      std::optional<TaskSourceInfo::Conversation> conversation =
+          GeminiConversation()) {
     return *service().GetTask(service().CreateTaskForTesting(
-        TaskSourceInfo(client, /*id=*/std::nullopt), std::move(options)));
+        TaskSourceInfo(client, std::move(conversation)), std::move(options)));
   }
 
   // Creates a task that has started acting, so that it can be interrupted.
@@ -112,6 +162,15 @@ class ActorTaskUiModelImplTest : public testing::Test {
     ActorTask& task = CreateTask();
     task.SetState(State::kReflecting);
     return task;
+  }
+
+  // Creates a browser actuation task bound to `handle`.
+  ActorTask& CreateTaskWithSurface(ActorSurfaceHandle handle) {
+    ActorTaskOptions options;
+    options.webui_task_options = webui::mojom::TaskOptions::New();
+    options.webui_task_options->actuation_tab_id = handle.raw_value();
+    return CreateTask(TaskSourceInfo::Client::kBrowserActuator,
+                      std::move(options));
   }
 
   // Gives `task` a tab, so that it can be taken over.
@@ -176,6 +235,38 @@ TEST_F(ActorTaskUiModelImplTest, IgnoresTasksFromOtherClients) {
   EXPECT_TRUE(observer_.updated.empty());
 }
 
+TEST_F(ActorTaskUiModelImplTest, TaskFromGeminiConversationHasGeminiClient) {
+  const TaskId id = CreateTask().id();
+
+  EXPECT_EQ(TaskViewOf(id).caller_id, kGeminiClientId);
+}
+
+TEST_F(ActorTaskUiModelImplTest, TaskWithoutConversationHasNoClient) {
+  const TaskId id = CreateTask(TaskSourceInfo::Client::kBrowserActuator,
+                               /*options=*/std::nullopt,
+                               /*conversation=*/std::nullopt)
+                        .id();
+
+  EXPECT_EQ(TaskViewOf(id).caller_id, "");
+}
+
+// A task with no client gets the default client's controls: Stop only.
+TEST_F(ActorTaskUiModelImplTest, TaskWithoutClientOffersOnlyStop) {
+  ActorTask& task = CreateTask(TaskSourceInfo::Client::kBrowserActuator,
+                               /*options=*/std::nullopt,
+                               /*conversation=*/std::nullopt);
+  AddTab(task);
+  task.SetState(State::kReflecting);
+  const TaskView task_view = TaskViewOf(task.id());
+  ASSERT_EQ(task_view.lifecycle, Lifecycle::kRunning);
+  EXPECT_EQ(task_view.allowed_controls, Controls({Control::kStop}));
+
+  // Controls the client doesn't allow do nothing.
+  model().Pause(task_view.id);
+  RunPostedTasks();
+  EXPECT_EQ(task.GetState(), State::kReflecting);
+}
+
 TEST_F(ActorTaskUiModelImplTest, GetTaskReturnsNulloptForUnknownId) {
   CreateTask();
   EXPECT_FALSE(model().GetTask(TaskUiId(1000)).has_value());
@@ -234,6 +325,7 @@ TEST_F(ActorTaskUiModelImplTest, InterruptReasonBecomesUserRequest) {
     UserRequest::Kind kind;
   } kCases[] = {
       {kWaitingUserConfirmation, UserRequest::Kind::kConfirmation},
+      {kWaitingUserNavigationConfirmation, UserRequest::Kind::kConfirmation},
       {kWaitingUserInput, UserRequest::Kind::kReply},
       {kWaitingUserClarification, UserRequest::Kind::kReply},
       {kWaitingUserTakeOver, UserRequest::Kind::kActOnPage},
@@ -263,12 +355,12 @@ TEST_F(ActorTaskUiModelImplTest, PausedByActorAsksUserToActOnPage) {
   EXPECT_FALSE(TaskViewOf(task.id()).user_request);
 }
 
-TEST_F(ActorTaskUiModelImplTest, PausedByActorIgnoresEarlierInterruptReason) {
+TEST_F(ActorTaskUiModelImplTest, PausedByActorReplacesEarlierInterruptReason) {
   ActorTask& task = CreateRunningTask();
   task.Interrupt(/*retain_user_control=*/false,
                  ActorTask::InterruptReason::kWaitingUserConfirmation);
-  // The interrupt reason stays set after the actor pauses the task.
   task.Pause(/*from_actor=*/true);
+  EXPECT_EQ(task.GetInterruptReason(), std::nullopt);
 
   const TaskView task_view = TaskViewOf(task.id());
   ASSERT_TRUE(task_view.user_request);
@@ -326,6 +418,7 @@ class ServiceListsTaskObserver : public ActorTaskUiModel::Observer {
 };
 
 TEST_F(ActorTaskUiModelImplTest, ListsTaskWithInitialSurfaceOnceServiceDoes) {
+  auto allow_headless = SetSupportsHeadlessSurfaceCreationForTesting(true);
   ServiceListsTaskObserver observer(service());
   base::ScopedObservation<ActorTaskUiModel, ActorTaskUiModel::Observer>
       observation(&observer);
@@ -410,6 +503,156 @@ TEST_F(ActorTaskUiModelImplTest, KeepsLastSurfaceAfterTaskEnds) {
   EXPECT_EQ(TaskViewOf(id).actor_surface_handle, handle);
 }
 
+TEST_F(ActorTaskUiModelImplTest,
+       NotifiesAfterServiceOwnedHeadlessSurfaceIsDestroyedOnStop) {
+  auto allow_headless = SetSupportsHeadlessSurfaceCreationForTesting(true);
+
+  ActorTaskOptions options;
+  options.execution_mode = proto::TargetSurface::HEADLESS;
+  const ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  const TaskId id = task.id();
+  const ActorSurfaceHandle handle = task.GetLastActuatedActorSurface();
+  ASSERT_FALSE(handle.is_null());
+
+  ASSERT_FALSE(observer_.updated.empty());
+  EXPECT_TRUE(observer_.updated_surface_alive.back());
+
+  const size_t count_before = observer_.updated.size();
+  service().StopTask(id, ActorTask::StoppedReason::kTaskComplete);
+
+  ASSERT_GT(observer_.updated.size(), count_before);
+  EXPECT_EQ(observer_.updated.back().actor_task_id, id);
+  EXPECT_EQ(observer_.updated.back().lifecycle, Lifecycle::kSucceeded);
+  EXPECT_EQ(observer_.updated.back().actor_surface_handle, handle);
+  EXPECT_FALSE(observer_.updated_surface_alive.back());
+  EXPECT_EQ(TaskViewOf(id).actor_surface_handle, handle);
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       NotifiesAfterCallerOwnedHeadlessSurfaceIsDestroyed) {
+  std::optional<ScopedHeadlessActorSurface> surface =
+      service().CreateHeadlessActorSurface();
+  const ActorSurfaceHandle handle = surface->actor_surface_handle();
+  const TaskId id = CreateTaskWithSurface(handle).id();
+
+  ASSERT_EQ(TaskViewOf(id).actor_surface_handle, handle);
+  ASSERT_NE(handle.Get(), nullptr);
+
+  const size_t count_before = observer_.updated.size();
+  surface.reset();
+
+  ASSERT_GT(observer_.updated.size(), count_before);
+  EXPECT_EQ(observer_.updated.back().actor_task_id, id);
+  EXPECT_EQ(observer_.updated.back().lifecycle, Lifecycle::kCancelled);
+  EXPECT_EQ(observer_.updated.back().actor_surface_handle, handle);
+  EXPECT_FALSE(observer_.updated_surface_alive.back());
+  EXPECT_EQ(TaskViewOf(id).actor_surface_handle, handle);
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       NotifiesAfterCallerOwnedHeadlessSurfaceDestroyedPostCompletion) {
+  std::optional<ScopedHeadlessActorSurface> surface =
+      service().CreateHeadlessActorSurface();
+  const ActorSurfaceHandle handle = surface->actor_surface_handle();
+  const TaskId id = CreateTaskWithSurface(handle).id();
+
+  service().StopTask(id, ActorTask::StoppedReason::kTaskComplete);
+  RunPostedTasks();
+  ASSERT_NE(handle.Get(), nullptr);
+  const TaskView before = TaskViewOf(id);
+  ASSERT_EQ(before.lifecycle, Lifecycle::kSucceeded);
+  ASSERT_EQ(before.actor_surface_handle, handle);
+
+  const size_t count_before = observer_.updated.size();
+  surface.reset();
+
+  // The view is unchanged; only the surface behind its handle is gone.
+  ASSERT_EQ(observer_.updated.size(), count_before + 1);
+  EXPECT_EQ(observer_.updated.back(), before);
+  EXPECT_FALSE(observer_.updated_surface_alive.back());
+  EXPECT_EQ(TaskViewOf(id), before);
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       DoesNotNotifyUnrelatedOrNullHandleTasksOnHeadlessDestroy) {
+  CreateTask();
+
+  ActorTask& tab_task = CreateRunningTask();
+  AddTab(tab_task);
+
+  std::optional<ScopedHeadlessActorSurface> other_surface =
+      service().CreateHeadlessActorSurface();
+  const ActorSurfaceHandle other_handle = other_surface->actor_surface_handle();
+  CreateTaskWithSurface(other_handle);
+
+  std::optional<ScopedHeadlessActorSurface> surface =
+      service().CreateHeadlessActorSurface();
+  const ActorSurfaceHandle handle = surface->actor_surface_handle();
+  const TaskId matching_id = CreateTaskWithSurface(handle).id();
+  service().StopTask(matching_id, ActorTask::StoppedReason::kTaskComplete);
+  RunPostedTasks();
+  ASSERT_NE(handle.Get(), nullptr);
+  ASSERT_NE(other_handle.Get(), nullptr);
+
+  const size_t update_count_before = observer_.updated.size();
+  surface.reset();
+
+  EXPECT_NE(other_handle.Get(), nullptr);
+  ASSERT_EQ(observer_.updated.size(), update_count_before + 1);
+  EXPECT_EQ(observer_.updated.back().actor_task_id, matching_id);
+  EXPECT_EQ(observer_.updated.back().actor_surface_handle, handle);
+  EXPECT_FALSE(observer_.updated_surface_alive.back());
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       NotifiesAllMatchingTasksWhenSharedHeadlessSurfaceIsDestroyed) {
+  std::optional<ScopedHeadlessActorSurface> surface =
+      service().CreateHeadlessActorSurface();
+  const ActorSurfaceHandle handle = surface->actor_surface_handle();
+
+  const TaskId first_id = CreateTaskWithSurface(handle).id();
+  service().StopTask(first_id, ActorTask::StoppedReason::kTaskComplete);
+  const TaskId second_id = CreateTaskWithSurface(handle).id();
+  service().StopTask(second_id, ActorTask::StoppedReason::kTaskComplete);
+  RunPostedTasks();
+  ASSERT_NE(handle.Get(), nullptr);
+
+  const size_t count_before = observer_.updated.size();
+  surface.reset();
+
+  ASSERT_EQ(observer_.updated.size(), count_before + 2);
+  EXPECT_EQ(observer_.updated[count_before].actor_task_id, first_id);
+  EXPECT_EQ(observer_.updated[count_before].lifecycle, Lifecycle::kSucceeded);
+  EXPECT_EQ(observer_.updated[count_before].actor_surface_handle, handle);
+  EXPECT_FALSE(observer_.updated_surface_alive[count_before]);
+  EXPECT_EQ(observer_.updated[count_before + 1].actor_task_id, second_id);
+  EXPECT_EQ(observer_.updated[count_before + 1].lifecycle,
+            Lifecycle::kSucceeded);
+  EXPECT_EQ(observer_.updated[count_before + 1].actor_surface_handle, handle);
+  EXPECT_FALSE(observer_.updated_surface_alive[count_before + 1]);
+}
+
+TEST_F(ActorTaskUiModelImplTest, NotifiesWhenTabClosesAfterTaskEnds) {
+  ActorTask& task = CreateTask();
+  const TaskId id = task.id();
+  tabs::MockTabInterface& tab = AddTab(task);
+  service().StopTask(id, ActorTask::StoppedReason::kTaskComplete);
+  RunPostedTasks();
+  const TaskView before = TaskViewOf(id);
+  ASSERT_EQ(before.actor_surface_handle,
+            ActorSurfaceHandle::From(tab.GetHandle()));
+
+  const size_t count_before = observer_.updated.size();
+  // `ActorSurfaceTabHelper` calls this when the tab is destroyed.
+  service().GetSurfaceRegistry().OnTabWillBeDestroyed(tab.GetHandle());
+
+  // The view is unchanged; only the tab behind its handle is gone.
+  ASSERT_EQ(observer_.updated.size(), count_before + 1);
+  EXPECT_EQ(observer_.updated.back(), before);
+  EXPECT_FALSE(observer_.updated_surface_alive.back());
+}
+
 TEST_F(ActorTaskUiModelImplTest, KeepsFinishedTaskAfterServiceDropsIt) {
   ActorTask& task = CreateRunningTask();
   const TaskId id = task.id();
@@ -479,7 +722,7 @@ INSTANTIATE_TEST_SUITE_P(
         AllowedControlsCase{"TakenOver",
                             [](ActorKeyedService&, ActorTask& task) {
                               task.SetState(State::kReflecting);
-                              task.TakeOver();
+                              task.TakeOver(tabs::TabHandle());
                             },
                             Controls({Control::kStop, Control::kResume})},
         // Resuming or taking over would skip the answer the caller collects.
@@ -648,7 +891,7 @@ INSTANTIATE_TEST_SUITE_P(
         ControlCase{"ResumeTakenOverTask",
                     [](ActorKeyedService&, ActorTask& task) {
                       task.Pause(/*from_actor=*/true);
-                      task.TakeOver();
+                      task.TakeOver(tabs::TabHandle());
                     },
                     Control::kResume, Lifecycle::kRunning, State::kReflecting},
         ControlCase{"ResumeInterruptedTaskThatGaveUserControl",
@@ -663,7 +906,7 @@ INSTANTIATE_TEST_SUITE_P(
                       task.Interrupt(
                           /*retain_user_control=*/true,
                           ActorTask::InterruptReason::kWaitingUserTakeOver);
-                      task.TakeOver();
+                      task.TakeOver(tabs::TabHandle());
                     },
                     Control::kResume, Lifecycle::kRunning, State::kReflecting},
         ControlCase{"StopRunningTask", [](ActorKeyedService&, ActorTask&) {},
@@ -707,39 +950,124 @@ TEST_F(ActorTaskUiModelImplTest, ControlChecksTaskAgainWhenItRuns) {
 TEST_F(ActorTaskUiModelImplTest, TakeOverBringsTaskTabToFront) {
   ActorTask& task = CreateRunningTask();
   tabs::MockTabInterface& tab = AddTab(task);
-  MockBrowserWindowInterface window;
-  testing::NiceMock<MockTabListInterface> tab_list;
-  ::ui::ScopedUnownedUserData<TabListInterface> tab_list_registration(
-      window.GetUnownedUserDataHost(), tab_list);
-  ON_CALL(tab, GetBrowserWindowInterface())
-      .WillByDefault(testing::Return(&window));
-  testing::NiceMock<::ui::MockBaseWindow> base_window;
-  ON_CALL(window, GetWindow()).WillByDefault(testing::Return(&base_window));
+  MockTabWindow mock_window(tab);
 
-  EXPECT_CALL(tab_list, ActivateTab(tab.GetHandle()));
-  EXPECT_CALL(base_window, Activate());
+  EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()));
+  EXPECT_CALL(mock_window.base_window, Activate());
   model().TakeOver(TaskViewOf(task.id()).id);
   RunPostedTasks();
   ASSERT_EQ(task.GetState(), State::kPausedByUser);
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       TakeOverActivatesTabBeforeNotifyingFlowDelegate) {
+  MockActorFlowDelegate flow_delegate;
+  ActorTaskOptions options;
+  options.flow_delegate = flow_delegate.GetWeakPtr();
+  ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  task.SetState(State::kReflecting);
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+
+  {
+    testing::InSequence seq;
+    EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()));
+    EXPECT_CALL(mock_window.base_window, Activate());
+    EXPECT_CALL(flow_delegate, OnTaskTakenOver(task.id(), tab.GetHandle()));
+  }
+
+  model().TakeOver(TaskViewOf(task.id()).id);
+  RunPostedTasks();
+  EXPECT_TRUE(task.IsTakenOver());
+}
+
+TEST_F(ActorTaskUiModelImplTest, TakeOverSkipsTaskIfActivationStopsTask) {
+  MockActorFlowDelegate flow_delegate;
+  ActorTaskOptions options;
+  options.flow_delegate = flow_delegate.GetWeakPtr();
+  ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  task.SetState(State::kReflecting);
+  const TaskId task_id = task.id();
+  const TaskUiId ui_id = TaskViewOf(task_id).id;
+  base::WeakPtr<ActorTask> weak_task = task.GetWeakPtr();
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+
+  EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()))
+      .WillOnce([&]() {
+        service().StopTask(task_id, ActorTask::StoppedReason::kStoppedByUser);
+      });
+  EXPECT_CALL(flow_delegate, OnTaskTakenOver).Times(0);
+
+  model().TakeOver(ui_id);
+  RunPostedTasks();
+  EXPECT_FALSE(weak_task);
+  EXPECT_EQ(model().GetTask(ui_id)->lifecycle, Lifecycle::kCancelled);
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       TakeOverSkipsIfActivationInterruptsTaskWithoutUserControl) {
+  MockActorFlowDelegate flow_delegate;
+  ActorTaskOptions options;
+  options.flow_delegate = flow_delegate.GetWeakPtr();
+  ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  task.SetState(State::kReflecting);
+  const TaskUiId ui_id = TaskViewOf(task.id()).id;
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+
+  EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()))
+      .WillOnce([&]() {
+        task.Interrupt(/*retain_user_control=*/false,
+                       ActorTask::InterruptReason::kWaitingUserConfirmation);
+      });
+  EXPECT_CALL(flow_delegate, OnTaskTakenOver).Times(0);
+
+  model().TakeOver(ui_id);
+  RunPostedTasks();
+  EXPECT_FALSE(task.IsTakenOver());
+  EXPECT_FALSE(
+      model().GetTask(ui_id)->allowed_controls.Has(Control::kTakeOver));
+}
+
+TEST_F(ActorTaskUiModelImplTest, TakeOverRefreshesViewIfActivationClosesTab) {
+  MockActorFlowDelegate flow_delegate;
+  ActorTaskOptions options;
+  options.flow_delegate = flow_delegate.GetWeakPtr();
+  ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  task.SetState(State::kReflecting);
+  const TaskUiId ui_id = TaskViewOf(task.id()).id;
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+
+  const size_t update_count = observer_.updated.size();
+  EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()))
+      .WillOnce([&]() { tabs_.clear(); });
+  EXPECT_CALL(mock_window.base_window, Activate()).Times(0);
+  EXPECT_CALL(flow_delegate, OnTaskTakenOver).Times(0);
+
+  model().TakeOver(ui_id);
+  RunPostedTasks();
+  EXPECT_FALSE(task.IsTakenOver());
+  EXPECT_EQ(observer_.updated.size(), update_count + 1);
+  EXPECT_FALSE(
+      model().GetTask(ui_id)->allowed_controls.Has(Control::kTakeOver));
 }
 
 // For example, the tab is moving to another window.
 TEST_F(ActorTaskUiModelImplTest, TakeOverSkipsTabMissingFromTabList) {
   ActorTask& task = CreateRunningTask();
   tabs::MockTabInterface& tab = AddTab(task);
-  MockBrowserWindowInterface window;
-  testing::NiceMock<MockTabListInterface> tab_list;
-  ::ui::ScopedUnownedUserData<TabListInterface> tab_list_registration(
-      window.GetUnownedUserDataHost(), tab_list);
-  ON_CALL(tab, GetBrowserWindowInterface())
-      .WillByDefault(testing::Return(&window));
-  testing::NiceMock<::ui::MockBaseWindow> base_window;
-  ON_CALL(window, GetWindow()).WillByDefault(testing::Return(&base_window));
-  ON_CALL(tab_list, GetIndexOfTab(tab.GetHandle()))
+  MockTabWindow mock_window(tab);
+  ON_CALL(mock_window.tab_list, GetIndexOfTab(tab.GetHandle()))
       .WillByDefault(testing::Return(tab_list::kNoTabIndex));
 
-  EXPECT_CALL(tab_list, ActivateTab).Times(0);
-  EXPECT_CALL(base_window, Activate()).Times(0);
+  EXPECT_CALL(mock_window.tab_list, ActivateTab).Times(0);
+  EXPECT_CALL(mock_window.base_window, Activate()).Times(0);
   model().TakeOver(TaskViewOf(task.id()).id);
   RunPostedTasks();
   EXPECT_TRUE(task.IsTakenOver());
@@ -857,6 +1185,273 @@ TEST_F(ActorTaskUiModelImplTest, ResumeInterruptedActingTaskReturnsToActing) {
 
   std::move(on_invoke_future.Take()).Run(MakeOkResult());
   ASSERT_TRUE(act_future.Wait());
+}
+
+TEST_F(ActorTaskUiModelImplTest, RecordsTaskStartedByClient) {
+  base::HistogramTester histograms;
+
+  CreateTask(TaskSourceInfo::Client::kGlic);
+  CreateTask(TaskSourceInfo::Client::kBrowserActuator,
+             /*options=*/std::nullopt, /*conversation=*/std::nullopt);
+  service().CreateTaskForTesting(TaskSourceInfo(
+      TaskSourceInfo::Client::kBrowserActuator,
+      TaskSourceInfo::Conversation{
+          .provider = TaskSourceInfo::Conversation::Provider::kGemini,
+          .id = "conv-1"}));
+
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskStarted",
+                               ActorTaskClientUiConfig::MetricId::kUnknown, 1);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskStarted",
+                               ActorTaskClientUiConfig::MetricId::kGemini, 1);
+  histograms.ExpectTotalCount("Actor.TaskUi.TaskStarted", 2);
+}
+
+TEST_F(ActorTaskUiModelImplTest, RecordsTimeToFirstStatusOnce) {
+  base::HistogramTester histograms;
+  ActorTask& task = CreateRunningTask();
+
+  task_environment_.FastForwardBy(base::Milliseconds(250));
+  // Empty progress is ignored and does not count as status.
+  task.SetStepProgress("");
+  histograms.ExpectTotalCount("Actor.TaskUi.TimeToFirstStatus", 0);
+  EXPECT_TRUE(TaskViewOf(task.id()).worklog.empty());
+
+  task_environment_.FastForwardBy(base::Milliseconds(500));
+  task.SetStepProgress("Searching for flights");
+  histograms.ExpectUniqueTimeSample("Actor.TaskUi.TimeToFirstStatus",
+                                    base::Milliseconds(750), 1);
+
+  task_environment_.FastForwardBy(base::Seconds(2));
+  task.SetStepProgress("Comparing prices");
+  histograms.ExpectTotalCount("Actor.TaskUi.TimeToFirstStatus", 1);
+}
+
+TEST_F(ActorTaskUiModelImplTest, RecordsUserRequestShownAndAnswered) {
+  base::HistogramTester histograms;
+  ActorTask& task = CreateRunningTask();
+  AddTab(task);
+  const TaskUiId id = TaskViewOf(task.id()).id;
+
+  task.Interrupt(/*retain_user_control=*/false,
+                 ActorTask::InterruptReason::kWaitingUserConfirmation);
+  histograms.ExpectUniqueSample("Actor.TaskUi.UserRequest.Shown",
+                                ActorTaskUiUserRequestKind::kConfirmation, 1);
+  histograms.ExpectTotalCount("Actor.TaskUi.UserRequest.Answered", 0);
+
+  // Surface updates while still waiting must not double-count Shown.
+  AddTab(task);
+  histograms.ExpectTotalCount("Actor.TaskUi.UserRequest.Shown", 1);
+
+  task.Uninterrupt(State::kReflecting);
+  histograms.ExpectUniqueSample("Actor.TaskUi.UserRequest.Answered",
+                                ActorTaskUiUserRequestKind::kConfirmation, 1);
+
+  // Pausing while waiting on the user does not count as answered.
+  task.Interrupt(/*retain_user_control=*/false,
+                 ActorTask::InterruptReason::kWaitingUserInput);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Shown",
+                               ActorTaskUiUserRequestKind::kReply, 1);
+  task.Pause(/*from_actor=*/false);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kReply, 0);
+  task.Resume();
+
+  // Kind-to-kind transition while in kNeedsUser records Shown for the new kind
+  // without counting the superseded request as answered.
+  task.Interrupt(/*retain_user_control=*/false,
+                 ActorTask::InterruptReason::kWaitingUserConfirmation);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Shown",
+                               ActorTaskUiUserRequestKind::kConfirmation, 2);
+  task.Pause(/*from_actor=*/true);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Shown",
+                               ActorTaskUiUserRequestKind::kActOnPage, 1);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kConfirmation, 1);
+
+  // Taking over from kNeedsUser counts as answered.
+  model().TakeOver(id);
+  RunPostedTasks();
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kActOnPage, 1);
+  model().Resume(id);
+  RunPostedTasks();
+
+  // Stopping while waiting on the user does not count as answered.
+  task.Interrupt(/*retain_user_control=*/true,
+                 ActorTask::InterruptReason::kWaitingUserTakeOver);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Shown",
+                               ActorTaskUiUserRequestKind::kActOnPage, 2);
+  model().Stop(id);
+  RunPostedTasks();
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kActOnPage, 1);
+  histograms.ExpectTotalCount("Actor.TaskUi.UserRequest.Answered", 2);
+
+  // Completing directly from kNeedsUser counts as answered; failing does not.
+  ActorTask& succeeded_task = CreateRunningTask();
+  succeeded_task.Interrupt(/*retain_user_control=*/false,
+                           ActorTask::InterruptReason::kWaitingUserInput);
+  service().StopTask(succeeded_task.id(),
+                     ActorTask::StoppedReason::kTaskComplete);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kReply, 1);
+
+  ActorTask& failed_task = CreateRunningTask();
+  failed_task.Interrupt(/*retain_user_control=*/false,
+                        ActorTask::InterruptReason::kWaitingUserInput);
+  service().StopTask(failed_task.id(), ActorTask::StoppedReason::kModelError);
+  histograms.ExpectBucketCount("Actor.TaskUi.UserRequest.Answered",
+                               ActorTaskUiUserRequestKind::kReply, 1);
+}
+
+TEST_F(ActorTaskUiModelImplTest, RecordsControlsAndTaskOutcomes) {
+  base::HistogramTester histograms;
+  ActorTask& task1 = CreateRunningTask();
+  AddTab(task1);
+  const TaskUiId id1 = TaskViewOf(task1.id()).id;
+
+  // Disallowed control is not recorded.
+  model().Resume(id1);
+  RunPostedTasks();
+  histograms.ExpectTotalCount("Actor.TaskUi.Control", 0);
+
+  // A control that becomes disallowed before RunControl() executes is not
+  // recorded and does not set had_take_over.
+  ActorTask& stale_task = CreateRunningTask();
+  AddTab(stale_task);
+  const TaskUiId stale_id = TaskViewOf(stale_task.id()).id;
+  model().TakeOver(stale_id);
+  service().StopTask(stale_task.id(), ActorTask::StoppedReason::kTaskComplete);
+  RunPostedTasks();
+  histograms.ExpectTotalCount("Actor.TaskUi.Control", 0);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskHadTakeOver", true, 0);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskHadTakeOver", false, 1);
+
+  model().Pause(id1);
+  RunPostedTasks();
+  model().Resume(id1);
+  RunPostedTasks();
+  model().TakeOver(id1);
+  RunPostedTasks();
+  // Repeat TakeOver on the same task records two Control events but only one
+  // TaskHadTakeOver=true sample at completion.
+  model().Resume(id1);
+  RunPostedTasks();
+  model().TakeOver(id1);
+  RunPostedTasks();
+  model().Stop(id1);
+  RunPostedTasks();
+
+  histograms.ExpectBucketCount("Actor.TaskUi.Control",
+                               ActorTaskUiControl::kPause, 1);
+  histograms.ExpectBucketCount("Actor.TaskUi.Control",
+                               ActorTaskUiControl::kResume, 2);
+  histograms.ExpectBucketCount("Actor.TaskUi.Control",
+                               ActorTaskUiControl::kTakeOver, 2);
+  histograms.ExpectBucketCount("Actor.TaskUi.Control",
+                               ActorTaskUiControl::kStop, 1);
+  histograms.ExpectTotalCount("Actor.TaskUi.Control", 6);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskOutcome",
+                               ActorTaskUiOutcome::kCancelled, 1);
+
+  ActorTask& task2 = CreateRunningTask();
+  service().StopTask(task2.id(), ActorTask::StoppedReason::kTaskComplete);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskOutcome",
+                               ActorTaskUiOutcome::kSucceeded, 2);
+
+  ActorTask& task3 = CreateRunningTask();
+  service().StopTask(task3.id(), ActorTask::StoppedReason::kModelError);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskOutcome",
+                               ActorTaskUiOutcome::kFailed, 1);
+
+  // A task cancelled outside ActorTaskUiModel increments kCancelled but not
+  // TaskWasStopped=true.
+  ActorTask& task4 = CreateRunningTask();
+  service().StopTask(task4.id(), ActorTask::StoppedReason::kTabDetached);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskOutcome",
+                               ActorTaskUiOutcome::kCancelled, 2);
+
+  // A task taken over directly on ActorTask (e.g., via the in-tab handoff
+  // button) counts toward TaskHadTakeOver=true without recording a model
+  // Control::kTakeOver event.
+  ActorTask& task5 = CreateRunningTask();
+  tabs::MockTabInterface& task5_tab = AddTab(task5);
+  task5.TakeOver(task5_tab.GetHandle());
+  service().StopTask(task5.id(), ActorTask::StoppedReason::kTaskComplete);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskOutcome",
+                               ActorTaskUiOutcome::kSucceeded, 3);
+  histograms.ExpectBucketCount("Actor.TaskUi.Control",
+                               ActorTaskUiControl::kTakeOver, 2);
+  histograms.ExpectTotalCount("Actor.TaskUi.TaskOutcome", 6);
+
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskHadTakeOver", true, 2);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskHadTakeOver", false, 4);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskWasStopped", true, 1);
+  histograms.ExpectBucketCount("Actor.TaskUi.TaskWasStopped", false, 5);
+}
+
+TEST_F(ActorTaskUiModelImplTest, FocusTabActivatesTabAndRaisesWindow) {
+  ActorTask& task = CreateRunningTask();
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+  const TaskUiId id = TaskViewOf(task.id()).id;
+
+  {
+    testing::InSequence seq;
+    EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()));
+    EXPECT_CALL(mock_window.base_window, Activate());
+  }
+  model().FocusTab(id);
+  RunPostedTasks();
+  EXPECT_EQ(task.GetState(), State::kReflecting);
+  EXPECT_FALSE(task.IsTakenOver());
+
+  // Still focuses the last-acted tab after the task finishes.
+  service().StopTask(task.id(), ActorTask::StoppedReason::kTaskComplete);
+  ASSERT_EQ(model().GetTask(id)->lifecycle, Lifecycle::kSucceeded);
+  {
+    testing::InSequence seq;
+    EXPECT_CALL(mock_window.tab_list, ActivateTab(tab.GetHandle()));
+    EXPECT_CALL(mock_window.base_window, Activate());
+  }
+  model().FocusTab(id);
+  RunPostedTasks();
+}
+
+TEST_F(ActorTaskUiModelImplTest, FocusTabNoOpForHeadlessAndUnknownTask) {
+  auto allow_headless = SetSupportsHeadlessSurfaceCreationForTesting(true);
+  ActorTaskOptions options;
+  options.execution_mode = proto::TargetSurface::HEADLESS;
+  ActorTask& task =
+      CreateTask(TaskSourceInfo::Client::kBrowserActuator, std::move(options));
+  task.SetState(State::kReflecting);
+  const TaskUiId id = TaskViewOf(task.id()).id;
+  ASSERT_EQ(TaskViewOf(task.id()).actor_surface_handle.GetTabHandle().Get(),
+            nullptr);
+
+  model().FocusTab(id);
+  model().FocusTab(TaskUiId(99999));
+  RunPostedTasks();
+  EXPECT_EQ(task.GetState(), State::kReflecting);
+  EXPECT_FALSE(task.IsTakenOver());
+}
+
+TEST_F(ActorTaskUiModelImplTest,
+       FocusTabRefreshesViewWhenTabClosesBeforeRunning) {
+  ActorTask& task = CreateRunningTask();
+  tabs::MockTabInterface& tab = AddTab(task);
+  MockTabWindow mock_window(tab);
+  const TaskUiId id = TaskViewOf(task.id()).id;
+
+  EXPECT_CALL(mock_window.tab_list, ActivateTab).Times(0);
+  EXPECT_CALL(mock_window.base_window, Activate()).Times(0);
+
+  const size_t update_count = observer_.updated.size();
+  model().FocusTab(id);
+  tabs_.clear();
+  RunPostedTasks();
+  EXPECT_EQ(observer_.updated.size(), update_count + 1);
+  EXPECT_FALSE(model().GetTask(id)->allowed_controls.Has(Control::kTakeOver));
 }
 
 }  // namespace

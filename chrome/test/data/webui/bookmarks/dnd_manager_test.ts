@@ -170,6 +170,15 @@ suite('drag and drop', function() {
         ])
         .then(() => {
           return microtasksFinished();
+        })
+        .then(() => {
+          // Wait two animation frames so the rendering lifecycle unlocks
+          // cr-lazy-list's content-visibility: auto chunk before
+          // document.elementFromPoint() hit-testing runs (see
+          // history_list_test.ts).
+          return new Promise<void>(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
         });
   });
 
@@ -643,15 +652,18 @@ suite('drag and drop', function() {
       type: string, target: HTMLElement, points: Array<{x: number, y: number}>,
       changedPoints?: Array<{x: number, y: number}>,
       cancelable: boolean = true): TouchEvent {
-    const makeTouches = (coords: Array<{x: number, y: number}>) =>
-        coords.map((pt, i) => new Touch({
-                     identifier: i + 1,
-                     target: target,
-                     clientX: pt.x,
-                     clientY: pt.y,
-                     pageX: pt.x,
-                     pageY: pt.y,
-                   }));
+    const makeTouches = (coords: Array<{x: number, y: number}>) => {
+      return coords.map((pt, i) => {
+        return new Touch({
+          identifier: i + 1,
+          target: target,
+          clientX: pt.x,
+          clientY: pt.y,
+          pageX: pt.x,
+          pageY: pt.y,
+        });
+      });
+    };
     const touches = makeTouches(points);
     const changedTouches = makeTouches(changedPoints || points);
     const event = new TouchEvent(type, {

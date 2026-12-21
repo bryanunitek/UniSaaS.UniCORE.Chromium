@@ -27,7 +27,7 @@ limitations under the License.
 #include "mediapipe/tasks/cc/core/host_environment.h"
 #include "mediapipe/tasks/cc/core/mediapipe_builtin_op_resolver.h"
 #include "mediapipe/tasks/cc/core/proto/base_options.pb.h"
-#include "tensorflow/lite/core/api/op_resolver.h"  // from @litert
+#include "tflite/core/api/op_resolver.h"  // from @litert
 
 namespace mediapipe {
 namespace tasks {
@@ -56,7 +56,15 @@ struct BaseOptions {
   Delegate delegate = CPU;
 
   // Options for CPU.
-  struct CpuOptions {};
+  struct CpuOptions {
+    // The number of threads to be used. If -1, by default, it tries to choose
+    // optimal number of threads depending on the device. Only used if
+    // use_xnnpack is true.
+    int num_threads = -1;
+
+    // Whether to use xnnpack as the backend.
+    bool use_xnnpack = false;
+  };
 
   // Options for GPU.
   struct GpuOptions {

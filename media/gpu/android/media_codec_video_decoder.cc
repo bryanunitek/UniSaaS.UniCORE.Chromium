@@ -8,6 +8,7 @@
 
 #include <ios>
 #include <memory>
+#include <optional>
 #include <variant>
 
 #include "base/android/android_info.h"
@@ -484,7 +485,7 @@ void MediaCodecVideoDecoder::SetCdm(CdmContext* cdm_context, InitCB init_cb) {
 
 void MediaCodecVideoDecoder::OnMediaCryptoReady(
     InitCB init_cb,
-    base::android::ScopedJavaGlobalRef<jobject> media_crypto,
+    jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
     bool requires_secure_video_codec) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DVLOG(1) << __func__
@@ -588,6 +589,16 @@ void MediaCodecVideoDecoder::OnVideoFrameFactoryInitialized(
   // (http://crbug.com/582170).
   if (enable_threaded_texture_mailboxes_) {
     OnSurfaceChosen(nullptr);
+    return;
+  }
+
+  // With SurfaceControl, `surface_chooser_helper_` always selects TextureOwner
+  // (standard or secure ImageReader for L1), so skip requesting OverlayInfo
+  // and choose immediately.
+  if (is_surface_control_enabled_) {
+    if (state_ == State::kInitializing) {
+      surface_chooser_helper_.UpdateChooserState(std::nullopt);
+    }
     return;
   }
 
@@ -739,7 +750,7 @@ void MediaCodecVideoDecoder::OnCodecConfiguredInternal(
     base::WeakPtr<MediaCodecVideoDecoder> weak_this,
     CodecAllocator* codec_allocator,
     scoped_refptr<CodecSurfaceBundle> surface_bundle,
-    base::android::ScopedJavaGlobalRef<jobject> media_crypto,
+    jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
     scoped_refptr<CdmContextRefHolder> cdm_context_ref,
     std::unique_ptr<MediaCodecBridge> codec) {
   if (!weak_this) {
@@ -749,7 +760,7 @@ void MediaCodecVideoDecoder::OnCodecConfiguredInternal(
           base::BindOnce(
               [](scoped_refptr<base::SequencedTaskRunner> task_runner,
                  scoped_refptr<CodecSurfaceBundle> surface_bundle,
-                 base::android::ScopedJavaGlobalRef<jobject> media_crypto,
+                 jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
                  scoped_refptr<CdmContextRefHolder> cdm_context_ref) {
                 task_runner->ReleaseSoon(FROM_HERE, std::move(surface_bundle));
                 task_runner->ReleaseSoon(FROM_HERE, std::move(cdm_context_ref));
@@ -1516,7 +1527,7 @@ void MediaCodecVideoDecoder::ReleaseCodec() {
       base::BindOnce(
           [](scoped_refptr<base::SequencedTaskRunner> task_runner,
              scoped_refptr<CodecSurfaceBundle> surface_bundle,
-             base::android::ScopedJavaGlobalRef<jobject> media_crypto,
+             jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
              scoped_refptr<CdmContextRefHolder> cdm_context_ref) {
             task_runner->ReleaseSoon(FROM_HERE, std::move(surface_bundle));
             task_runner->ReleaseSoon(FROM_HERE, std::move(cdm_context_ref));

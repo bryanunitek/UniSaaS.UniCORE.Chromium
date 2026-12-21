@@ -9,13 +9,13 @@
 #include <string>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/android/usage_stats/usage_stats_database.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/history_service_observer.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace history {
 class HistoryService;
@@ -27,8 +27,8 @@ class PrefRegistrySyncable;
 
 namespace usage_stats {
 
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaGlobalRef;
 
 /* Native counterpart of UsageStatsBridge.java. Holds non-owning pointers to
  * native implementation to which operations are delegated. This bridge is
@@ -55,8 +55,7 @@ class UsageStatsBridge : public history::HistoryServiceObserver {
                           const int64_t j_end,
                           JavaRef<jobject> j_callback);
 
-  void AddEvents(JNIEnv* j_env,
-                 JavaRef<jobjectArray> j_events,
+  void AddEvents(const std::vector<std::string>& serialized_events,
                  JavaRef<jobject> j_callback);
 
   void DeleteAllEvents(JNIEnv* j_env, JavaRef<jobject> j_callback);
@@ -111,7 +110,7 @@ class UsageStatsBridge : public history::HistoryServiceObserver {
 
   raw_ptr<Profile> profile_;
 
-  base::android::ScopedJavaGlobalRef<jobject> j_this_;
+  ScopedJavaGlobalRef<jobject> j_this_;
 
   base::ScopedObservation<history::HistoryService,
                           history::HistoryServiceObserver>

@@ -144,11 +144,8 @@ void StructuredMetricsRecorder::OnEventRecord(const Event& event) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(base::CurrentUIThread::IsSet());
 
-  // One more state for the EventRecordingState exists: kMetricsProviderMissing.
-  // This is recorded in Recorder::Record.
   if (!recording_enabled_ && !CanForceRecord(event)) {
     // Events should be ignored if recording is disabled.
-    LogEventRecordingState(EventRecordingState::kRecordingDisabled);
     return;
   }
 
@@ -218,11 +215,8 @@ void StructuredMetricsRecorder::RecordEvent(const Event& event) {
   const auto* event_validator = validators->second;
 
   if (!CanUploadProject(project_validator->project_hash())) {
-    LogEventRecordingState(EventRecordingState::kProjectDisallowed);
     return;
   }
-
-  LogEventRecordingState(EventRecordingState::kRecorded);
 
   // Events associated with UMA are deprecated.
   if (project_validator->id_type() == IdType::kUmaId) {
@@ -360,14 +354,12 @@ void StructuredMetricsRecorder::AddMetricsToProto(
 void StructuredMetricsRecorder::HashUnhashedEventsAndPersist() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (IsInitialized()) {
-    LogNumEventsRecordedBeforeInit(unhashed_events_.size());
     while (!unhashed_events_.empty()) {
       OnEventRecord(unhashed_events_.front());
       unhashed_events_.pop_front();
     }
   }
   if (IsProfileInitialized()) {
-    LogNumEventsRecordedBeforeInit(unhashed_profile_events_.size());
     while (!unhashed_profile_events_.empty()) {
       OnEventRecord(unhashed_profile_events_.front());
       unhashed_profile_events_.pop_front();

@@ -7,8 +7,9 @@
 
 #include <jni.h>
 
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/events/events_export.h"
+#include "ui/events/keyevent_jni_headers/KeyEvent_shared_jni.h"
 
 namespace ui {
 
@@ -16,7 +17,7 @@ namespace ui {
 // This is used mainly as a conveyor of Java event object.
 class EVENTS_EXPORT KeyEventAndroid {
  public:
-  explicit KeyEventAndroid(const jni_zero::JavaRef<jobject>& obj);
+  explicit KeyEventAndroid(jni_zero::JavaRef<jobject> obj);
   // Synthesize android key event from given android action, key code, etc.
   KeyEventAndroid(int action, int key_code, int meta_state);
 
@@ -25,7 +26,7 @@ class EVENTS_EXPORT KeyEventAndroid {
 
   ~KeyEventAndroid();
 
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject() const;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() const;
   int key_code() const { return key_code_; }
 
   int MetaState() const;
@@ -33,7 +34,7 @@ class EVENTS_EXPORT KeyEventAndroid {
 
  private:
   // The Java reference to the key event.
-  base::android::ScopedJavaGlobalRef<jobject> event_;
+  jni_zero::ScopedJavaGlobalRef<jobject> event_;
   int key_code_;
 };
 
@@ -41,19 +42,20 @@ class EVENTS_EXPORT KeyEventAndroid {
 
 namespace jni_zero {
 
-// @JniType conversion function.
+// @JniType conversion traits.
 template <>
-inline ui::KeyEventAndroid FromJniType<ui::KeyEventAndroid>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_obj) {
-  return ui::KeyEventAndroid(j_obj);
-}
+struct FromJniTrait<ui::KeyEventAndroid, JKeyEvent> {
+  static ui::KeyEventAndroid Convert(JavaRef<JKeyEvent> j_obj) {
+    return ui::KeyEventAndroid(j_obj);
+  }
+};
+
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<ui::KeyEventAndroid>(
-    JNIEnv* env,
-    const ui::KeyEventAndroid& obj) {
-  return obj.GetJavaObject();
-}
+struct ToJniTrait<JKeyEvent, ui::KeyEventAndroid> {
+  static ScopedJavaLocalRef<JKeyEvent> Convert(const ui::KeyEventAndroid& obj) {
+    return obj.GetJavaObject();
+  }
+};
 
 }  // namespace jni_zero
 

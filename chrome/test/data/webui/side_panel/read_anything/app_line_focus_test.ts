@@ -10,12 +10,14 @@ import {assertEquals, assertFalse, assertLT, assertTrue} from 'chrome-untrusted:
 import {eventToPromise, microtasksFinished, whenCheck} from 'chrome-untrusted://webui-test/test_util.js';
 
 import {applyContainerStyles, createWordSegment, emitEvent, getLineFocusPadding, setupAppTestEnvironment} from './common.js';
+import type {TestVisualBrowserProxy} from './test_visual_browser_proxy.js';
 
 suite('AppLineFocus', () => {
   let app: AppElement;
   let contentController: ContentController;
   let selectionController: SelectionController;
   let speechController: SpeechController;
+  let visualBrowserProxy: TestVisualBrowserProxy;
 
   setup(async () => {
     const result = await setupAppTestEnvironment();
@@ -23,6 +25,7 @@ suite('AppLineFocus', () => {
     contentController = result.contentController;
     selectionController = result.selectionController;
     speechController = result.speechController;
+    visualBrowserProxy = result.visualBrowserProxy;
   });
 
   teardown(() => {
@@ -49,6 +52,16 @@ suite('AppLineFocus', () => {
         app, ToolbarEvent.LINE_FOCUS_MOVEMENT,
         {detail: {data: LineFocusMovement.STATIC}});
     emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
+    await microtasksFinished();
+    return paragraph;
+  }
+
+  // Shows a paragraph of content to put the text cursor in.
+  async function setUpCaretParagraph(): Promise<HTMLParagraphElement> {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = 'Hakuna matata';
+    app.$.container.replaceChildren(paragraph);
+    contentController.setState(ContentType.HAS_CONTENT);
     await microtasksFinished();
     return paragraph;
   }
@@ -89,7 +102,7 @@ suite('AppLineFocus', () => {
     assertEquals(0, getLineFocusPadding(app));
 
     app.updateContent();
-    await whenCheck(app, () => getLineFocusPadding(app) !== 0);
+    await whenCheck(app.$.container, () => getLineFocusPadding(app) !== 0);
 
     assertLT(0, getLineFocusPadding(app));
   });
@@ -235,6 +248,54 @@ suite('AppLineFocus', () => {
     assertFalse(textLocationsChanged);
   });
 
+  test('selection change notifies line focus of the text cursor', async () => {
+    const paragraph = await setUpCaretParagraph();
+    emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
+    visualBrowserProxy.caretBrowsingEnabled = true;
+    let caretRect: DOMRect|null = null;
+    LineFocusController.getInstance().onCaretChange = (rect: DOMRect|null) => {
+      caretRect = rect;
+    };
+
+    document.getSelection()!.collapse(paragraph.firstChild, 2);
+    document.dispatchEvent(new Event('selectionchange'));
+
+    assertTrue(!!caretRect);
+  });
+
+  test(
+      'selection change ignores text cursor when line focus is off',
+      async () => {
+        const paragraph = await setUpCaretParagraph();
+        visualBrowserProxy.caretBrowsingEnabled = true;
+        let called = false;
+        LineFocusController.getInstance().onCaretChange = () => {
+          called = true;
+        };
+
+        document.getSelection()!.collapse(paragraph.firstChild, 2);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        assertFalse(called);
+      });
+
+  test(
+      'selection change ignores text cursor when caret browsing is off',
+      async () => {
+        const paragraph = await setUpCaretParagraph();
+        emitEvent(app, ToolbarEvent.LINE_FOCUS_TOGGLE, {detail: {data: true}});
+        visualBrowserProxy.caretBrowsingEnabled = false;
+        let called = false;
+        LineFocusController.getInstance().onCaretChange = () => {
+          called = true;
+        };
+
+        document.getSelection()!.collapse(paragraph.firstChild, 2);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        assertFalse(called);
+      });
+
   test('onNeedScrollForLineFocus scrolls', () => {
     const startingScrollTop = app.$.containerScroller.scrollTop;
     let scrollTo = 0;
@@ -262,8 +323,8 @@ suite('AppLineFocus', () => {
         }
 
         assertLT(0, getLineFocusPadding(app));
-        const staticY =
-            Number.parseFloat(app.style.getPropertyValue('--line-focus-y'));
+        const staticY = Number.parseFloat(
+            app.$.lineFocus.style.getPropertyValue('--line-focus-y'));
 
         const cursorScrollEnd =
             eventToPromise('scrollend', app.$.containerScroller);
@@ -277,8 +338,8 @@ suite('AppLineFocus', () => {
         await microtasksFinished();
 
         assertEquals(0, getLineFocusPadding(app));
-        const cursorY =
-            Number.parseFloat(app.style.getPropertyValue('--line-focus-y'));
+        const cursorY = Number.parseFloat(
+            app.$.lineFocus.style.getPropertyValue('--line-focus-y'));
         const firstLineTop =
             calculateTextBounds(
                 app.$.container, app.$.appFlexParent.clientHeight)
@@ -333,9 +394,11 @@ suite('AppLineFocus', () => {
 
           app.onLineFocusContentPositionChange(10, 20, 50);
 
-          assertEquals('10px', app.style.getPropertyValue('--line-focus-y'));
           assertEquals(
-              '20px', app.style.getPropertyValue('--line-focus-height'));
+              '10px', app.$.lineFocus.style.getPropertyValue('--line-focus-y'));
+          assertEquals(
+              '20px',
+              app.$.lineFocus.style.getPropertyValue('--line-focus-height'));
           assertEquals(0, caretCalls);
           assertEquals(0, onLineFocusChangeCalls);
 
@@ -388,12 +451,14 @@ suite('AppLineFocus', () => {
 
           // Simulate a non-empty selection change.
           selectionController.hasSelection = () => true;
-          selectionController.getCurrentSelectionStart = (): ContentPosition =>
-              ({
-                node: document.body,
-                offset: 2,
-                source: ContentPositionSource.SELECTION,
-              });
+          selectionController.getCurrentSelectionStart =
+              (): ContentPosition => {
+                return {
+                  node: document.body,
+                  offset: 2,
+                  source: ContentPositionSource.SELECTION,
+                };
+              };
 
           document.dispatchEvent(new Event('selectionchange'));
           await microtasksFinished();
@@ -433,11 +498,13 @@ suite('AppLineFocus', () => {
       await microtasksFinished();
 
       selectionController.hasSelection = () => true;
-      selectionController.getCurrentSelectionStart = (): ContentPosition => ({
-        node: document.body,
-        offset: 2,
-        source: ContentPositionSource.SELECTION,
-      });
+      selectionController.getCurrentSelectionStart = (): ContentPosition => {
+        return {
+          node: document.body,
+          offset: 2,
+          source: ContentPositionSource.SELECTION,
+        };
+      };
       document.dispatchEvent(new Event('selectionchange'));
       await microtasksFinished();
 
@@ -570,8 +637,8 @@ suite('AppLineFocus', () => {
         await microtasksFinished();
 
         assertEquals(0, getLineFocusPadding(app));
-        const cursorY =
-            Number.parseFloat(app.style.getPropertyValue('--line-focus-y'));
+        const cursorY = Number.parseFloat(
+            app.$.lineFocus.style.getPropertyValue('--line-focus-y'));
         const titleBottom =
             calculateTextBounds(
                 app.$.container, app.$.appFlexParent.clientHeight)

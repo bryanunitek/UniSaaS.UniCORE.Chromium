@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 
+#import <optional>
 #import <string>
 
 // Configuration for the PageContextWrapper.
@@ -26,13 +27,18 @@ class PageContextWrapperConfig {
     kBypassCache,
   };
 
+  // Image format used to encode the tab screenshot. The encoded bytes are
+  // stored in `PageContext.tab_screenshot` for every format, even though that
+  // field's proto comment only mentions PNG.
+  enum class ScreenshotFormat {
+    kPng,
+    kJpeg,
+  };
+
   // TODO(crbug.com/581395018): Make PageContextWrapperConfig movable.
   PageContextWrapperConfig(const PageContextWrapperConfig&);
   PageContextWrapperConfig& operator=(const PageContextWrapperConfig&);
   ~PageContextWrapperConfig();
-
-  // True to use the refactored PageContextExtractor.
-  bool use_refactored_extractor() const;
 
   // True to graft cross-origin frames. When true, the extractor will return
   // remote frame tokens for cross-origin frames instead of skipping them. These
@@ -88,12 +94,21 @@ class PageContextWrapperConfig {
   // retrieved from cache.
   SnapshotCachePolicy snapshot_cache_policy() const;
 
+  // Returns the image format used to encode the tab screenshot.
+  ScreenshotFormat screenshot_format() const;
+
+  // Returns the compression quality (0.0 to 1.0) for the tab screenshot, or
+  // nullopt if unset. Only used when `screenshot_format()` is `kJpeg`.
+  std::optional<float> screenshot_quality() const;
+
+  // Returns the MIME type matching `screenshot_format()`.
+  std::string screenshot_mime_type() const;
+
  private:
   friend class PageContextWrapperConfigBuilder;
 
   // Private constructor forces usage of the Builder.
   explicit PageContextWrapperConfig(
-      bool use_refactored_extractor,
       bool graft_cross_origin_frame_content,
       bool use_rich_extraction,
       bool use_rich_extraction_with_actionable,
@@ -106,10 +121,9 @@ class PageContextWrapperConfig {
       bool extract_password_screenshot_redactions,
       bool block_unsafe_pages,
       bool include_same_site_only,
-      SnapshotCachePolicy snapshot_cache_policy);
-
-  // Bit to use the refactored PageContextExtractor.
-  bool use_refactored_extractor_;
+      SnapshotCachePolicy snapshot_cache_policy,
+      ScreenshotFormat screenshot_format,
+      std::optional<float> screenshot_quality);
 
   // Bit to graft cross-origin frames.
   bool graft_cross_origin_frame_content_;
@@ -150,6 +164,12 @@ class PageContextWrapperConfig {
   // Policy controlling when a live snapshot is captured vs. retrieved from
   // cache.
   SnapshotCachePolicy snapshot_cache_policy_;
+
+  // Image format used to encode the tab screenshot.
+  ScreenshotFormat screenshot_format_;
+
+  // Compression quality for the tab screenshot.
+  std::optional<float> screenshot_quality_;
 };
 
 // Builder for PageContextWrapperConfig.
@@ -157,10 +177,6 @@ class PageContextWrapperConfigBuilder {
  public:
   PageContextWrapperConfigBuilder();
   ~PageContextWrapperConfigBuilder();
-
-  // Sets whether to use the refactored content extractor.
-  PageContextWrapperConfigBuilder& SetUseRefactoredExtractor(
-      bool use_refactored_extractor);
 
   // Sets whether to graft cross-origin frames.
   PageContextWrapperConfigBuilder& SetGraftCrossOriginFrameContent(
@@ -234,11 +250,19 @@ class PageContextWrapperConfigBuilder {
   PageContextWrapperConfigBuilder& SetSnapshotCachePolicy(
       PageContextWrapperConfig::SnapshotCachePolicy snapshot_cache_policy);
 
+  // Sets the image format used to encode the tab screenshot. Defaults to
+  // `ScreenshotFormat::kPng`.
+  PageContextWrapperConfigBuilder& SetScreenshotFormat(
+      PageContextWrapperConfig::ScreenshotFormat screenshot_format);
+
+  // Sets the compression quality (0.0 to 1.0) for the tab screenshot. Only used
+  // for `ScreenshotFormat::kJpeg`, which uses 1.0 if unset.
+  PageContextWrapperConfigBuilder& SetScreenshotQuality(float quality);
+
   // Returns the PageContextWrapperConfig.
   PageContextWrapperConfig Build() const;
 
  private:
-  bool use_refactored_extractor_;
   bool graft_cross_origin_frame_content_;
   bool use_rich_extraction_;
   bool use_rich_extraction_with_actionable_;
@@ -252,6 +276,8 @@ class PageContextWrapperConfigBuilder {
   bool block_unsafe_pages_;
   bool include_same_site_only_;
   PageContextWrapperConfig::SnapshotCachePolicy snapshot_cache_policy_;
+  PageContextWrapperConfig::ScreenshotFormat screenshot_format_;
+  std::optional<float> screenshot_quality_;
 };
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_PROTO_WRAPPERS_PAGE_CONTEXT_WRAPPER_CONFIG_H_

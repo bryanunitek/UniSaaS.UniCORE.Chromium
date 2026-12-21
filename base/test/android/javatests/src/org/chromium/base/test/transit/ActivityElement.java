@@ -5,6 +5,7 @@
 package org.chromium.base.test.transit;
 
 import android.app.Activity;
+import android.view.Display;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApiCompatibilityUtils;
@@ -12,6 +13,7 @@ import org.chromium.base.ApplicationStatus;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 
 /**
@@ -33,6 +35,9 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
      * extends Transitions that actually wait for a new task.
      */
     public static final int NEW_TASK_TIMEOUT_MS = 10000;
+
+    /** Timeout to wait for an Activity to be recreated in the same task. */
+    public static final int RECREATE_TIMEOUT_MS = 10000;
 
     private final Class<ActivityT> mActivityClass;
     private boolean mAllowSubclasses;
@@ -65,6 +70,10 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
 
     void requireToBeInSameTask(Activity activity) {
         replaceEnterCondition(new ActivityExistsInSameTaskCondition(activity));
+    }
+
+    void requireToBeRecreatedInSameTask(Activity originActivity) {
+        replaceEnterCondition(new ActivityRecreatedInSameTaskCondition(originActivity));
     }
 
     void requireToBeInNewTask() {
@@ -110,9 +119,46 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
         replaceExitCondition(new ActivityDestroyedCondition());
     }
 
+    /**
+     * Creates a Condition fulfilled when |activity| is DESTROYED.
+     *
+     * <p>Unlike {@link #expectActivityDestroyed()}, this checks a specific instance and is not tied
+     * to an Element, so it is not filtered out when the destination declares an ActivityElement of
+     * the same class (e.g. for Activity recreation). |activity| is held weakly.
+     */
+    static Condition createDestroyedCondition(Activity activity) {
+        return new ActivityInstanceDestroyedCondition(activity);
+    }
+
     /** Returns the Activity class expected. */
     public Class<ActivityT> getActivityClass() {
         return mActivityClass;
+    }
+
+    /** Creates a Condition fulfilled when the Activity is on the display with |displayId|. */
+    Condition onDisplay(int displayId) {
+        return SimpleConditions.instrumentationThreadCondition(
+                "Activity is on display " + displayId,
+                this,
+                activity -> {
+                    assert activity != null;
+                    Display display = getDisplayOf(activity);
+                    if (display == null) {
+                        return Condition.awaiting("Activity has no Display yet");
+                    }
+                    int actualDisplayId = display.getDisplayId();
+                    return Condition.whether(
+                            actualDisplayId == displayId,
+                            "Expected displayId=%d; Actual=%d",
+                            displayId,
+                            actualDisplayId);
+                });
+    }
+
+    // Activity#getDisplay() would avoid the deprecation, but throws under Robolectric.
+    @SuppressWarnings("deprecation")
+    private static @Nullable Display getDisplayOf(Activity activity) {
+        return activity.getWindowManager().getDefaultDisplay();
     }
 
     private abstract class ActivityExistsCondition extends ConditionWithResult<ActivityT> {
@@ -124,9 +170,15 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
         protected ConditionStatusWithResult<ActivityT> resolveWithSuppliers() {
             ActivityT candidateMatchingClass = null;
             ActivityT candidateMatchingClassAndTask = null;
+            String reasonToExclude = null;
             String reasonForTaskIdDifference = "";
             List<Activity> allActivities = ApplicationStatus.getRunningActivities();
             for (Activity activity : allActivities) {
+                String reasonToExcludeActivity = getReasonToExclude(activity);
+                if (reasonToExcludeActivity != null) {
+                    reasonToExclude = reasonToExcludeActivity;
+                    continue;
+                }
                 boolean matches;
                 if (mRequiredInstance != null) {
                     // An explicitly named Activity is matched by identity, so neither the number
@@ -153,14 +205,17 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
                     candidateMatchingClassAndTask = matched;
                 }
             }
-            if (candidateMatchingClass == null) {
-                if (mRequiredInstance != null) {
-                    return awaiting("Required instance not running: " + mRequiredInstance)
-                            .withoutResult();
-                }
-                return awaiting("No Activity with expected class").withoutResult();
-            }
             if (candidateMatchingClassAndTask == null) {
+                if (reasonToExclude != null) {
+                    return awaiting(reasonToExclude).withoutResult();
+                }
+                if (candidateMatchingClass == null) {
+                    if (mRequiredInstance != null) {
+                        return awaiting("Required instance not running: " + mRequiredInstance)
+                                .withoutResult();
+                    }
+                    return awaiting("No Activity with expected class").withoutResult();
+                }
                 return awaiting("Activity not in expected task: " + reasonForTaskIdDifference)
                         .withoutResult();
             }
@@ -176,6 +231,11 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
             } else {
                 return awaiting(statusString).withoutResult();
             }
+        }
+
+        /** Returns null if |activity| may be matched, or the reason it must be skipped. */
+        protected @Nullable String getReasonToExclude(Activity activity) {
+            return null;
         }
 
         /**
@@ -243,6 +303,30 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
         }
     }
 
+    private class ActivityRecreatedInSameTaskCondition extends ActivityExistsInSameTaskCondition {
+        private final WeakReference<Activity> mOriginActivity;
+        private final String mOriginActivityName;
+
+        private ActivityRecreatedInSameTaskCondition(Activity originActivity) {
+            super(originActivity);
+            mOriginActivity = new WeakReference<>(originActivity);
+            mOriginActivityName = originActivity.toString();
+            withTimeout(RECREATE_TIMEOUT_MS);
+        }
+
+        @Override
+        protected @Nullable String getReasonToExclude(Activity activity) {
+            return activity == mOriginActivity.get()
+                    ? "Origin Activity not yet replaced: " + mOriginActivityName
+                    : null;
+        }
+
+        @Override
+        public String buildDescription() {
+            return super.buildDescription() + ", recreated (not " + mOriginActivityName + ")";
+        }
+    }
+
     /**
      * Matches an Activity in a task that no other active Station's Activity is in.
      *
@@ -294,6 +378,29 @@ public class ActivityElement<ActivityT extends Activity> extends Element<Activit
             case ActivityState.DESTROYED -> "DESTROYED";
             default -> throw new IllegalStateException("Unexpected value: " + state);
         };
+    }
+
+    private static class ActivityInstanceDestroyedCondition extends InstrumentationThreadCondition {
+        private final WeakReference<Activity> mActivity;
+        private final String mActivityName;
+
+        private ActivityInstanceDestroyedCondition(Activity activity) {
+            mActivity = new WeakReference<>(activity);
+            mActivityName = activity.toString();
+        }
+
+        @Override
+        protected ConditionStatus checkWithSuppliers() {
+            // A garbage-collected Activity is reported as DESTROYED.
+            int status = ApplicationStatus.getStateForActivity(mActivity.get());
+            return whetherEquals(
+                    ActivityState.DESTROYED, status, ActivityElement::activityStateDescription);
+        }
+
+        @Override
+        public String buildDescription() {
+            return "Activity is DESTROYED: " + mActivityName;
+        }
     }
 
     private class ActivityDestroyedCondition extends InstrumentationThreadCondition {

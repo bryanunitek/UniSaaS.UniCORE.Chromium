@@ -23,15 +23,17 @@
 #include "chrome/browser/ui/views/bookmarks/bookmark_account_storage_move_dialog.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/browser/bookmark_node.h"
-#include "components/bookmarks/browser/bookmark_utils.h"
 #include "components/bookmarks/managed/managed_bookmark_service.h"
 #include "components/signin/public/base/signin_buildflags.h"
-#include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_utils.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/tabs/public/tab_interface.h"
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "components/signin/public/base/signin_pref_names.h"
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 BookmarksMessageHandlerDesktop::BookmarksMessageHandlerDesktop() = default;
 
@@ -73,12 +75,14 @@ void BookmarksMessageHandlerDesktop::OnJavascriptAllowed() {
   Profile* profile = Profile::FromWebUI(web_ui());
   EnsurePromoDelegatesInitialized();
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
   promo_pref_change_registrar_.Init(profile->GetPrefs());
   promo_pref_change_registrar_.Add(
       prefs::kAccountPreviewPreference,
       base::BindRepeating(
           &BookmarksMessageHandlerDesktop::RequestPromoDataUpdate,
           base::Unretained(this)));
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
   // Identity manager is null in incognito mode.
   if (auto* identity_manager = IdentityManagerFactory::GetForProfile(profile)) {
@@ -93,7 +97,9 @@ void BookmarksMessageHandlerDesktop::OnJavascriptAllowed() {
 }
 
 void BookmarksMessageHandlerDesktop::OnJavascriptDisallowed() {
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
   promo_pref_change_registrar_.RemoveAll();
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
   identity_manager_observation_.Reset();
   sync_service_observation_.Reset();
   bookmark_model_observation_.Reset();
@@ -139,8 +145,8 @@ void BookmarksMessageHandlerDesktop::OpenBookmarks(
     return;
   }
 
-  std::vector<raw_ptr<const bookmarks::BookmarkNode, DanglingUntriaged>>
-      open_nodes(nodes.begin(), nodes.end());
+  std::vector<const bookmarks::BookmarkNode*> open_nodes(nodes.begin(),
+                                                         nodes.end());
   bookmarks::OpenAllIfAllowed(browser_window, open_nodes, disposition,
                               open_context);
 }
@@ -217,8 +223,7 @@ bool BookmarksMessageHandlerDesktop::CanUploadBookmarkToAccountStorage(
 
   bookmarks::BookmarkModel* model =
       BookmarkModelFactory::GetForBrowserContext(profile);
-  const bookmarks::BookmarkNode* node =
-      bookmarks::GetBookmarkNodeByID(model, id);
+  const bookmarks::BookmarkNode* node = model->GetNodeById(id);
 
   // Do not proceed if the bookmark does not exist.
   if (!node) {
@@ -289,8 +294,7 @@ void BookmarksMessageHandlerDesktop::HandleSingleUploadClicked(
   // bookmark.
   BrowserWindowInterface* const browser =
       ProfileBrowserCollection::GetForProfile(profile)->GetLastActiveBrowser();
-  ShowBookmarkAccountStorageUploadDialog(
-      browser, bookmarks::GetBookmarkNodeByID(model, id));
+  ShowBookmarkAccountStorageUploadDialog(browser, model->GetNodeById(id));
 }
 
 void BookmarksMessageHandlerDesktop::HandleGetPromoData(

@@ -120,6 +120,7 @@ source_set("feature_flags") {
     "feature_flags.mm",
   ]
   deps = [
+    "//base",
     "//ios/chrome/common/app_group",
     "//ios/chrome/common/credential_provider",
   ]
@@ -185,7 +186,9 @@ source_set("unit_tests") {
     "multi_profile_passkey_creation_view_controller_unittest.mm",
     "new_password_coordinator_unittest.mm",
     "new_password_mediator_unittest.mm",
+    "new_password_table_cell_unittest.mm",
     "passkey_error_alert_view_controller_unittest.mm",
+    "password_note_cell_unittest.mm",
   ]
   deps = [
     ":credential_list_ui_handler",

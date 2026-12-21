@@ -44,12 +44,10 @@ build_webui("build") {
     "//ui/webui/resources/mojo:build_ts",
   ]
   ts_path_mappings =
-      [ "chrome://read-later.top-chrome/shared/*|" +
-        rebase_path(
+      [ "/shared/*|" + rebase_path(
             "$root_gen_dir/chrome/browser/resources/side_panel/shared/tsc/*",
             target_gen_dir) ]
-  ts_definitions = [ "//tools/typescript/definitions/metrics_private.d.ts" ]
 
-  webui_context_type = "trusted"
+  import_urls_type = "trusted"
   generate_code_cache = enable_webui_generate_code_cache
 }

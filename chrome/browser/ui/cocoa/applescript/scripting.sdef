@@ -133,16 +133,22 @@
     </command>
 
     <command name="duplicate" code="coreclon" description="Copy object(s) and put the copies at a new location.">
-      <cocoa class="NSCloneCommand"/>
+      <cocoa class="ChromeCloneCommand"/>
       <access-group identifier="*"/>
-      <direct-parameter description="the object(s) to duplicate" type="specifier"/>
+      <direct-parameter description="the object(s) to duplicate">
+        <type type="specifier"/>
+        <type type="specifier" list="yes"/>
+      </direct-parameter>
       <parameter name="to" code="insh" description="The location for the new object(s)." type="location specifier" optional="yes">
         <cocoa key="ToLocation"/>
       </parameter>
-      <parameter name="with properties" code="prdt" description="Properties to be set in the new duplicated object(s)." type="record" optional="yes">
+      <parameter name="with properties" code="prdt" description="Properties to be set in the new duplicated object(s)." type="any" optional="yes">
         <cocoa key="WithProperties"/>
       </parameter>
-      <result description="the duplicated object(s)" type="specifier"/>
+      <result description="the duplicated object(s)">
+        <type type="specifier"/>
+        <type type="specifier" list="yes"/>
+      </result>
     </command>
 
     <command name="exists" code="coredoex" description="Verify if an object exists.">
@@ -171,13 +177,19 @@
     </command>
 
     <command name="move" code="coremove" description="Move object(s) to a new location.">
-      <cocoa class="NSMoveCommand"/>
+      <cocoa class="ChromeMoveCommand"/>
       <access-group identifier="*"/>
-      <direct-parameter description="the object(s) to move" type="specifier"/>
+      <direct-parameter description="the object(s) to move">
+        <type type="specifier"/>
+        <type type="specifier" list="yes"/>
+      </direct-parameter>
       <parameter name="to" code="insh" description="The new location for the object(s)." type="location specifier">
         <cocoa key="ToLocation"/>
       </parameter>
-      <result description="the moved object(s)" type="specifier"/>
+      <result description="the moved object(s)">
+        <type type="specifier"/>
+        <type type="specifier" list="yes"/>
+      </result>
     </command>
 
     <command name="print" code="aevtpdoc" description="Print an object.">
@@ -236,6 +248,30 @@
       </property>
       <property name="URL" code="URL " description="The url visible to the user." type="text"/>
       <property name="loading" code="ldng" description="Is loading?" type="boolean" access="r"/>
+      <property name="playing audio" code="CrAu" description="Whether the tab is currently playing audio (even if muted)." type="boolean" access="r">
+        <cocoa key="playingAudio"/>
+      </property>
+      <property name="muted" code="CrMu" description="Whether the tab&apos;s audio is muted." type="boolean">
+        <cocoa key="muted"/>
+      </property>
+      <property name="pinned" code="CrPn" description="Whether the tab is pinned." type="boolean">
+        <cocoa key="pinned"/>
+      </property>
+      <property name="sharing audio" code="CrSA" description="Whether the tab is currently sharing microphone audio." type="boolean" access="r">
+        <cocoa key="sharingAudio"/>
+      </property>
+      <property name="sharing video" code="CrSV" description="Whether the tab is currently sharing camera video." type="boolean" access="r">
+        <cocoa key="sharingVideo"/>
+      </property>
+      <property name="sharing screen" code="CrSS" description="Whether the tab is currently sharing a screen, window, or tab." type="boolean" access="r">
+        <cocoa key="sharingScreen"/>
+      </property>
+      <property name="index" code="pidx" description="The index of the tab within its window." type="integer" access="r">
+        <cocoa key="index"/>
+      </property>
+      <property name="window" code="cwin" description="The window containing the tab." type="window" access="r">
+        <cocoa key="window"/>
+      </property>
       <responds-to command="undo">
         <cocoa method="handlesUndoScriptCommand:"/>
       </responds-to>
@@ -322,6 +358,9 @@
 
     <command name="reload" code="CrSuRlod" description="Reload a tab.">
       <direct-parameter description="The tab to execute the command in." type="specifier"/>
+      <parameter name="ignoring cache" code="IgCa" description="Whether to bypass the cache when reloading; default is false." type="boolean" optional="yes">
+        <cocoa key="ignoringCache"/>
+      </parameter>
     </command>
 
     <command name="go back" code="CrSuBack" description="Go Back (If Possible).">

@@ -24,6 +24,7 @@ source_set("new_tab_page") {
     "modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler.h",
     "modules/v2/most_relevant_tab_resumption/url_visit_types_mojom_traits.h",
     "modules/widget_platform/widget_platform_page_handler.h",
+    "modules/widget_platform/widgets/open_windows/open_windows_page_handler.h",
     "modules/widget_platform/widgets/recently_closed/recently_closed_page_handler.h",
     "new_tab_page_util.h",
     "one_google_bar/one_google_bar_data.h",
@@ -36,14 +37,17 @@ source_set("new_tab_page") {
   public_deps = [
     "//base",
     "//base/i18n:language_tag",
+    "//chrome/browser/new_tab_page/modules/chrome_shortcuts:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/file_suggestion:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/calendar:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/v2/tab_groups:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/widget_platform:mojo_bindings",
+    "//chrome/browser/new_tab_page/modules/widget_platform/widgets/open_windows:mojo_bindings",
     "//chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed:mojo_bindings",
     "//chrome/browser/new_tab_page/prefs",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/webui/ntp_microsoft_auth:untrusted",
     "//chrome/common:constants",
     "//components/ntp_tiles",
@@ -68,6 +72,7 @@ source_set("new_tab_page") {
       # The Microsoft Files and Outlook Calendar modules are not available on
       # Android (their mojo interfaces are only registered in
       # chrome_browser_interface_binders_webui_parts_desktop.cc).
+      "modules/chrome_shortcuts/chrome_shortcuts_page_handler.h",
       "modules/file_suggestion/microsoft_files_page_handler.h",
       "modules/microsoft_modules_helper.h",
       "modules/v2/calendar/outlook_calendar_page_handler.h",
@@ -87,6 +92,8 @@ source_set("impl") {
     "feature_promo_helper/new_tab_page_feature_promo_helper.cc",
     "microsoft_auth/microsoft_auth_service.cc",
     "microsoft_auth/microsoft_auth_service_factory.cc",
+    "modules/file_suggestion/consumer_drive_helper.cc",
+    "modules/file_suggestion/consumer_drive_helper.h",
     "modules/file_suggestion/drive_service.cc",
     "modules/file_suggestion/drive_service_factory.cc",
     "modules/file_suggestion/drive_suggestion_handler.cc",
@@ -96,6 +103,7 @@ source_set("impl") {
     "modules/v2/calendar/google_calendar_page_handler.cc",
     "modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler.cc",
     "modules/widget_platform/widget_platform_page_handler.cc",
+    "modules/widget_platform/widgets/open_windows/open_windows_page_handler.cc",
     "modules/widget_platform/widgets/recently_closed/recently_closed_page_handler.cc",
     "new_tab_page_util.cc",
     "one_google_bar/one_google_bar_data.cc",
@@ -107,6 +115,7 @@ source_set("impl") {
 
   deps = [
     "//base",
+    "//base:i18n",
     "//base/i18n:language_tag",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
@@ -122,6 +131,7 @@ source_set("impl") {
     "//chrome/browser/segmentation_platform",
     "//chrome/browser/signin",
     "//chrome/browser/sync",
+    "//chrome/browser/tab_list",
     "//chrome/browser/themes",
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/browser_window",
@@ -143,32 +153,49 @@ source_set("impl") {
     "//components/signin/core/browser",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
+    "//components/tabs:public",
     "//components/variations/service",
     "//content/public/browser",
     "//ui/base",
+    "//ui/base/mojom",
     "//ui/webui/resources/js/browser_command:mojo_bindings",
     "//url",
   ]
 
-  if (!is_android) {
+  if (is_android) {
+    deps += [ "//chrome/browser/ui/browser_window:create_browser_window" ]
+  } else {
     sources += [
       "chrome_colors/chrome_colors_factory.cc",
       "chrome_colors/chrome_colors_service.cc",
+      "modules/chrome_shortcuts/chrome_shortcuts_page_handler.cc",
       "modules/file_suggestion/microsoft_files_page_handler.cc",
       "modules/microsoft_modules_helper.cc",
       "modules/v2/calendar/outlook_calendar_page_handler.cc",
       "modules/v2/tab_groups/tab_groups_page_handler.cc",
     ]
     deps += [
+      "//chrome/browser/bookmarks",
+      "//chrome/browser/collaboration",
+      "//chrome/browser/reading_list",
+      "//chrome/browser/sessions",
       "//chrome/browser/ui:browser_command_controller",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:chrome_pages",
       "//chrome/browser/ui/signin",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/tabs/saved_tab_groups",
       "//chrome/browser/ui/user_education",
+      "//chrome/browser/ui/views/data_sharing",
+      "//chrome/browser/ui/window_metadata",
       "//chrome/browser/user_education",
+      "//components/bookmarks/browser",
+      "//components/collaboration/public",
+      "//components/data_sharing/public:group_data",
+      "//components/download/public/common:public",
+      "//components/reading_list/core",
       "//components/tab_groups",
-      "//ui/base/mojom",
     ]
   }
 }
@@ -192,11 +219,14 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "modules/file_suggestion/drive_service_unittest.cc",
+    "modules/file_suggestion/drive_suggestion_handler_unittest.cc",
     "modules/new_tab_page_modules_unittest.cc",
     "modules/v2/calendar/google_calendar_page_handler_unittest.cc",
     "modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler_unittest.cc",
     "modules/widget_platform/widget_platform_page_handler_unittest.cc",
+    "modules/widget_platform/widgets/open_windows/open_windows_page_handler_unittest.cc",
     "modules/widget_platform/widgets/recently_closed/recently_closed_page_handler_unittest.cc",
+    "new_tab_page_util_modules_unittest.cc",
     "new_tab_page_util_unittest.cc",
     "one_google_bar/one_google_bar_loader_impl_unittest.cc",
     "one_google_bar/one_google_bar_service_unittest.cc",
@@ -208,8 +238,10 @@ source_set("unit_tests") {
     "//base",
     "//base/i18n:language_tag",
     "//base/test:test_support",
+    "//chrome/app:generated_resources",
     "//chrome/browser/launchpad",
     "//chrome/browser/new_tab_page/prefs",
+    "//chrome/browser/optimization_guide",
     "//chrome/browser/personal_context",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/new_tab_page:resources",
@@ -217,13 +249,26 @@ source_set("unit_tests") {
     "//chrome/browser/signin:identity_test_support",
     "//chrome/browser/signin:test_support",
     "//chrome/browser/sync",
+    "//chrome/browser/tab_list",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window/test:test_support",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/visited_url_ranking",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//chrome/test/base:chrome_test_scoped_utils",
+    "//chrome/test/base:testing_browser_process",
     "//components/feature_engagement/public",
     "//components/feature_engagement/test:test_support",
     "//components/keyed_service/core",
+    "//components/metrics",
+    "//components/metrics:test_support",
+    "//components/ntp_tiles",
+    "//components/ntp_tiles:test_support",
+    "//components/optimization_guide/core",
+    "//components/personal_context/core",
+    "//components/policy:generated",
+    "//components/policy/core/common",
     "//components/prefs",
     "//components/prefs:test_support",
     "//components/search",
@@ -235,6 +280,8 @@ source_set("unit_tests") {
     "//components/signin/public/identity_manager:test_support",
     "//components/sync:test_support",
     "//components/sync_device_info:test_support",
+    "//components/tab_groups",
+    "//components/variations:test_support",
     "//components/visited_url_ranking/public:test_support",
     "//content/test:test_support",
     "//google_apis/common:test_support",
@@ -243,31 +290,56 @@ source_set("unit_tests") {
     "//testing/gmock",
     "//testing/gtest",
     "//ui/base",
+    "//ui/base/unowned_user_data",
     "//url",
   ]
 
-  # The Microsoft modules are not available on Android, and the tab groups
-  # module is not built for Android (see :impl above).
-  if (!is_android) {
+  if (is_android) {
+    deps += [
+      "//chrome/browser/tab_list:test_support",
+      "//components/tabs:test_support",
+    ]
+  } else {
+    # The Microsoft modules are not available on Android, and the tab groups
+    # module is not built for Android (see :impl above).
     sources += [
       "feature_promo_helper/new_tab_page_feature_promo_helper_unittest.cc",
       "microsoft_auth/microsoft_auth_service_unittest.cc",
+      "modules/chrome_shortcuts/chrome_shortcuts_page_handler_unittest.cc",
       "modules/file_suggestion/microsoft_files_page_handler_unittest.cc",
       "modules/v2/calendar/outlook_calendar_page_handler_unittest.cc",
       "modules/v2/tab_groups/tab_groups_page_handler_unittest.cc",
     ]
     deps += [
+      "//chrome/browser/bookmarks",
+      "//chrome/browser/collaboration",
+      "//chrome/browser/reading_list",
+      "//chrome/browser/sessions",
       "//chrome/browser/tab_group_sync:factories",
       "//chrome/browser/ui/actions:actions_headers",
-      "//chrome/browser/ui/browser_window",
-      "//chrome/browser/ui/browser_window/test:test_support",
       "//chrome/browser/ui/side_panel:test_support",
+      "//chrome/browser/ui/tabs:tab_list_bridge",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/tabs:test_support",
+      "//chrome/browser/ui/views/data_sharing",
       "//chrome/browser/ui/views/user_education",
+      "//chrome/browser/ui/window_metadata",
       "//chrome/browser/user_education",
       "//chrome/test/user_education:impl",
+      "//components/bookmarks/browser",
+      "//components/bookmarks/test",
+      "//components/collaboration:test_support",
+      "//components/data_sharing/public:features",
+      "//components/data_sharing/public:group_data",
+      "//components/download/public/common:public",
+      "//components/download/public/common:test_support",
+      "//components/reading_list/core",
+      "//components/reading_list/core:test_support",
+      "//components/sessions",
+      "//components/sync",
+      "//components/tabs:public",
       "//mojo/public/cpp/bindings",
+      "//ui/base:test_support",
     ]
   }
 }
@@ -276,19 +348,21 @@ source_set("browser_tests") {
   testonly = true
   visibility = [ "//chrome/test:*" ]
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
-  sources = [ "new_tab_page_util_browsertest.cc" ]
+  sources = [ "modules/widget_platform/widgets/open_windows/open_windows_page_handler_browsertest.cc" ]
   deps = [
     ":impl",
     ":new_tab_page",
+    "//base/test:test_support",
     "//chrome/browser",
     "//chrome/browser/launchpad",
     "//chrome/browser/optimization_guide",
-    "//chrome/browser/signin:signin_browser_test_base",
     "//chrome/browser/sync",
+    "//chrome/browser/ui/browser_window",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_test_scoped_utils",
-    "//components/variations/service",
+    "//chrome/test/base:platform_browser_test",
     "//content/test:test_support",
+    "//mojo/public/cpp/bindings",
     "//testing/gtest",
   ]
 

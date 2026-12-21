@@ -7,22 +7,30 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/metrics/field_trial.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/strings/string_util.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_mock_time_task_runner.h"
 #include "base/test/test_simple_task_runner.h"
+#include "base/time/time.h"
+#include "base/time/time_override.h"
 #include "base/uuid.h"
 #include "components/download/internal/background_service/client_set.h"
 #include "components/download/internal/background_service/config.h"
@@ -46,6 +54,7 @@
 #include "net/base/isolation_info.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
 #include "net/http/http_version.h"
 #include "net/traffic_annotation/network_traffic_annotation_test_helper.h"
 #include "services/network/public/cpp/resource_request_body.h"
@@ -73,12 +82,20 @@ constexpr char kRetryUrl[] = "https://retry.example/secret";
 constexpr char kRedirectedUrl[] = "https://initial.example/redirected";
 constexpr char kExampleOriginUrl[] = "https://example.com";
 constexpr char kExampleFileUrl[] = "https://example.com/file";
+constexpr char kAccessControlAllowOriginHeader[] =
+    "Access-Control-Allow-Origin";
+constexpr char kInitialMarkerHeader[] = "X-Initial";
+constexpr char kContentRangeHeader[] = "Content-Range";
+constexpr char kContinuationContentRange[] = "bytes 10-19/20";
+constexpr char kFullRestartContentRange[] = "bytes 0-19/20";
+constexpr char kRestart206Header[] = "X-Restart-206";
 
 bool GuidInEntryList(const std::vector<Entry>& entries,
                      const std::string& guid) {
   for (const auto& entry : entries) {
-    if (entry.guid == guid)
+    if (entry.guid == guid) {
       return true;
+    }
   }
   return false;
 }
@@ -117,8 +134,15 @@ class UploadClient : public test::MockClient {
       std::optional<net::IsolationInfo> isolation_info) {
     custom_isolation_info_ = std::move(isolation_info);
   }
+  // Runs synchronously at the start of GetUploadData(), before the response
+  // is posted.
+  void set_on_get_upload_data(
+      base::RepeatingCallback<void(const std::string&)> callback) {
+    on_get_upload_data_ = std::move(callback);
+  }
 
  private:
+  base::RepeatingCallback<void(const std::string&)> on_get_upload_data_;
   std::map<std::string, unsigned int> upload_response_delay_;
   bool requires_custom_request_parameters_ = false;
   bool include_post_body_ = true;
@@ -128,6 +152,9 @@ class UploadClient : public test::MockClient {
 
 void UploadClient::GetUploadData(const std::string& guid,
                                  GetUploadDataCallback callback) {
+  if (on_get_upload_data_) {
+    on_get_upload_data_.Run(guid);
+  }
   DownloadRequestParameters params;
   if (include_post_body_) {
     params.post_body = base::MakeRefCounted<network::ResourceRequestBody>();
@@ -163,6 +190,56 @@ class MockScheduler : public Scheduler {
 
   MOCK_METHOD1(Reschedule, void(const Model::EntryList&));
   MOCK_METHOD2(Next, Entry*(const Model::EntryList&, const DeviceStatus&));
+};
+
+class DelayedStartTestDownloadDriver : public test::TestDownloadDriver {
+ public:
+  // test::TestDownloadDriver:
+  void Initialize(DownloadDriver::Client* client) override {
+    driver_client_ = client;
+    TestDownloadDriver::Initialize(client);
+  }
+
+  void Start(
+      const RequestParams& params,
+      const std::string& guid,
+      const base::FilePath& file_path,
+      scoped_refptr<network::ResourceRequestBody> post_body,
+      const net::NetworkTrafficAnnotationTag& traffic_annotation) override {
+    ++start_counts_[guid];
+    DriverEntry entry;
+    entry.guid = guid;
+    entry.current_file_path = file_path;
+    entry.state = DriverEntry::State::IN_PROGRESS;
+    entry.paused = false;
+    entry.url_chain = {params.url};
+    entry.response_headers =
+        base::MakeRefCounted<net::HttpResponseHeaders>("HTTP/1.1 200");
+    pending_entries_[guid] = entry;
+  }
+
+  void CompletePendingStart(
+      const std::string& guid,
+      DriverEntry::State live_state = DriverEntry::State::IN_PROGRESS) {
+    auto it = pending_entries_.find(guid);
+    ASSERT_NE(it, pending_entries_.end());
+    DriverEntry created_entry = std::move(it->second);
+    pending_entries_.erase(it);
+    DriverEntry live_entry = created_entry;
+    live_entry.state = live_state;
+    AddTestData({live_entry});
+    driver_client_->OnDownloadCreated(created_entry);
+  }
+
+  int GetStartCount(const std::string& guid) const {
+    auto it = start_counts_.find(guid);
+    return it == start_counts_.end() ? 0 : it->second;
+  }
+
+ private:
+  raw_ptr<DownloadDriver::Client> driver_client_ = nullptr;
+  std::map<std::string, DriverEntry> pending_entries_;
+  std::map<std::string, int> start_counts_;
 };
 
 class ScopedPauseModelTrial {
@@ -211,9 +288,12 @@ class DownloadServiceControllerImplTest : public testing::Test {
   ~DownloadServiceControllerImplTest() override = default;
 
   void SetUp() override {
+    RebuildController(std::make_unique<test::TestDownloadDriver>());
+  }
+
+  void RebuildController(std::unique_ptr<test::TestDownloadDriver> driver) {
     auto client = std::make_unique<NiceMock<test::MockClient>>();
     auto client3 = std::make_unique<NiceMock<UploadClient>>();
-    auto driver = std::make_unique<test::TestDownloadDriver>();
     auto store = std::make_unique<test::TestStore>();
     auto config = std::make_unique<Configuration>();
     config_ = config.get();
@@ -293,6 +373,45 @@ class DownloadServiceControllerImplTest : public testing::Test {
     entry.scheduling_params.priority = priority;
     entry.scheduling_params.pause_on_navigation = pause_on_navigation;
     return entry;
+  }
+
+  void StubSchedulerNext() {
+    ON_CALL(*scheduler_, Next(_, _))
+        .WillByDefault([this](const Model::EntryList& entries,
+                              const DeviceStatus& status) -> Entry* {
+          for (Entry* entry : entries) {
+            if (entry->state == Entry::State::AVAILABLE &&
+                status
+                    .MeetsCondition(entry->scheduling_params,
+                                    config_->download_battery_percentage)
+                    .MeetsRequirements()) {
+              return entry;
+            }
+          }
+          return nullptr;
+        });
+  }
+
+  std::string StartFreshDownload(
+      SchedulingParams::Priority priority,
+      bool pause_on_navigation,
+      SchedulingParams::NetworkRequirements network_requirements =
+          SchedulingParams::NetworkRequirements::NONE,
+      DownloadClient client = DownloadClient::TEST) {
+    DownloadParams params = MakeDownloadParams();
+    params.client = client;
+    params.traffic_annotation =
+        net::MutableNetworkTrafficAnnotationTag(TRAFFIC_ANNOTATION_FOR_TESTS);
+    params.scheduling_params.priority = priority;
+    params.scheduling_params.pause_on_navigation = pause_on_navigation;
+    params.scheduling_params.network_requirements = network_requirements;
+    const std::string guid = params.guid;
+    EXPECT_CALL(*this,
+                StartCallback(guid, DownloadParams::StartResult::ACCEPTED))
+        .Times(1);
+    controller_->StartDownload(std::move(params));
+    task_runner_->RunUntilIdle();
+    return guid;
   }
 
   void InitReadyController(std::vector<Entry> entries,
@@ -1735,12 +1854,14 @@ TEST_F(DownloadServiceControllerImplTest, StartupRecoveryForUploadEntries) {
                        std::optional<DriverEntry::State> driver_state) {
     Entry entry = test::BuildBasicEntry(state);
     entry.has_upload_data = true;
-    if (state == Entry::State::COMPLETE)
+    if (state == Entry::State::COMPLETE) {
       entry.completion_time = base::Time::Now();
+    }
 
     entries.push_back(entry);
-    if (driver_state.has_value())
+    if (driver_state.has_value()) {
       driver_entries.push_back(BuildDriverEntry(entry, driver_state.value()));
+    }
   };
 
   add_entry(Entry::State::ACTIVE, DriverEntry::State::IN_PROGRESS);
@@ -1780,8 +1901,9 @@ TEST_F(DownloadServiceControllerImplTest, StartupRecoveryForUploadEntries) {
     EXPECT_EQ(state, model_->Get(guid)->state);
     auto driver_entry = driver_->Find(guid);
     EXPECT_EQ(driver_state.has_value(), driver_entry.has_value());
-    if (driver_entry.has_value())
+    if (driver_entry.has_value()) {
       EXPECT_EQ(driver_state, driver_entry->state);
+    }
   };
 
   // Validate Model and DownloadDriver states. Any IN_PROGRESS or INTERRUPTED
@@ -2266,27 +2388,62 @@ TEST_F(DownloadServiceControllerImplTest,
        PauseNewHighPriorityDownloadDuringNavigation) {
   ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
                               "PauseModelTrial");
-  Entry entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
-                       /*pause_on_navigation=*/true);
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
   navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
 
-  InitReadyController(
-      {entry}, {},
-      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
 
   EXPECT_TRUE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
-  EXPECT_FALSE(driver_->Find(entry.guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid).has_value());
 
   navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
-  task_runner_->FastForwardBy(config_->navigation_completion_delay);
+  task_runner_->FastForwardBy(resume_delay / 2);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
 
-  ASSERT_TRUE(driver_->Find(entry.guid).has_value());
-  EXPECT_FALSE(driver_->Find(entry.guid)->paused);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  task_runner_->FastForwardBy(resume_delay);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  task_runner_->FastForwardBy(resume_delay);
+
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid)->paused);
 }
 
 TEST_F(DownloadServiceControllerImplTest,
-       PauseResumableHighPriorityDownloadDuringNavigation) {
+       DeviceStatusChangeDuringSettleWindowDoesNotStartEarly) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  const base::TimeDelta half_resume_delay = resume_delay / 2;
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  task_runner_->FastForwardBy(half_resume_delay);
+  device_status_listener_->NotifyObserver(
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->FastForwardBy(base::TimeDelta());
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(resume_delay - half_resume_delay);
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid)->paused);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       InFlightResumableHighPriorityDownloadNotPausedDuringNavigation) {
   ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
                               "PauseModelTrial");
   Entry entry =
@@ -2300,22 +2457,183 @@ TEST_F(DownloadServiceControllerImplTest,
   EXPECT_FALSE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
 
   navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
-  task_runner_->RunUntilIdle();
+  task_runner_->FastForwardBy(base::TimeDelta());
 
-  EXPECT_TRUE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
-  ASSERT_TRUE(driver_->Find(entry.guid).has_value());
-  EXPECT_TRUE(driver_->Find(entry.guid)->paused);
-
-  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
-  task_runner_->FastForwardBy(config_->navigation_completion_delay);
-
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
   ASSERT_TRUE(driver_->Find(entry.guid).has_value());
   EXPECT_FALSE(driver_->Find(entry.guid)->paused);
 }
 
 TEST_F(DownloadServiceControllerImplTest,
+       PostponedHighPriorityDownloadStartsAfterMaxDelayCap) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  base::subtle::ScopedTimeClockOverrides time_override(
+      []() { return base::Time::FromSecondsSinceUnixEpoch(1'700'000'000); },
+      nullptr, nullptr);
+  const base::TimeDelta max_delay = kMaxNavigationPostponeDelay.Get();
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  const base::TimeDelta half_resume_delay = resume_delay / 2;
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  const base::TimeDelta initial_nav_step = base::Seconds(2);
+  task_runner_->FastForwardBy(initial_nav_step);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  task_runner_->FastForwardBy(half_resume_delay);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  const base::TimeDelta final_margin = base::Milliseconds(100);
+  task_runner_->FastForwardBy(max_delay - initial_nav_step - half_resume_delay -
+                              final_margin);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(final_margin);
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid)->paused);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       PostponedHighPriorityResumeDoesNotUnpauseNormalDownloadEarly) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  Entry normal_entry =
+      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::NORMAL,
+                       /*pause_on_navigation=*/false);
+  DriverEntry normal_dentry =
+      BuildDriverEntry(normal_entry, DriverEntry::State::IN_PROGRESS);
+  normal_dentry.can_resume = true;
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  InitReadyController(
+      {normal_entry}, {normal_dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+  const std::string high_guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true);
+  EXPECT_FALSE(driver_->Find(high_guid).has_value());
+  ASSERT_TRUE(driver_->Find(normal_entry.guid).has_value());
+  EXPECT_TRUE(driver_->Find(normal_entry.guid)->paused);
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  task_runner_->FastForwardBy(resume_delay);
+
+  ASSERT_TRUE(driver_->Find(high_guid).has_value());
+  EXPECT_FALSE(driver_->Find(high_guid)->paused);
+  EXPECT_TRUE(driver_->Find(normal_entry.guid)->paused);
+
+  task_runner_->FastForwardBy(config_->navigation_completion_delay -
+                              resume_delay);
+  EXPECT_FALSE(driver_->Find(normal_entry.guid)->paused);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RepeatedNavigationDoesNotRelogSuspendForAlreadyPausedDownload) {
+  Entry entry =
+      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::NORMAL,
+                       /*pause_on_navigation=*/false);
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.can_resume = true;
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  base::HistogramTester histogram_tester;
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  task_runner_->FastForwardBy(base::TimeDelta());
+
+  ASSERT_TRUE(driver_->Find(entry.guid).has_value());
+  EXPECT_TRUE(driver_->Find(entry.guid)->paused);
+  histogram_tester.ExpectBucketCount("Download.Service.Entry.Event",
+                                     stats::DownloadEvent::SUSPEND, 1);
+  // One ANY and one EXTERNAL_NAVIGATION sample from the initial pause.
+  histogram_tester.ExpectTotalCount("Download.Service.PauseReason", 2);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
        HighPriorityDownloadNotPausedWhenFeatureDisabled) {
   ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_DISABLE_FEATURE,
+                              "PauseModelTrial");
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+
+  EXPECT_TRUE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid)->paused);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       PauseOnNavigationFeatureNotQueriedOutsideCollision) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  Entry non_resumable_entry =
+      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
+                       /*pause_on_navigation=*/true);
+  DriverEntry non_resumable_dentry =
+      BuildDriverEntry(non_resumable_entry, DriverEntry::State::IN_PROGRESS);
+  non_resumable_dentry.can_resume = false;
+  InitReadyController(
+      {non_resumable_entry}, {non_resumable_dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+  const std::string paused_guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::UNMETERED);
+  controller_->PauseDownload(paused_guid);
+
+  // Move an UNMETERED upload download to ACTIVE, then flip to METERED before
+  // `OnDownloadReadyToStart()` so it stays `new_download && already_blocked`
+  // when navigation starts.
+  client3_->set_include_post_body(false);
+  std::string blocked_guid;
+  client3_->set_on_get_upload_data(
+      base::BindLambdaForTesting([&](const std::string& requested_guid) {
+        blocked_guid = requested_guid;
+        device_status_listener_->NotifyObserver(
+            DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::METERED));
+      }));
+  EXPECT_EQ(blocked_guid,
+            StartFreshDownload(SchedulingParams::Priority::HIGH,
+                               /*pause_on_navigation=*/true,
+                               SchedulingParams::NetworkRequirements::UNMETERED,
+                               DownloadClient::TEST_3));
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  task_runner_->RunUntilIdle();
+
+  const std::string opt_out_guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/false);
+  const std::string ui_priority_guid = StartFreshDownload(
+      SchedulingParams::Priority::UI, /*pause_on_navigation=*/true);
+
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
+  ASSERT_TRUE(driver_->Find(opt_out_guid).has_value());
+  EXPECT_FALSE(driver_->Find(opt_out_guid)->paused);
+  ASSERT_TRUE(driver_->Find(ui_priority_guid).has_value());
+  EXPECT_FALSE(driver_->Find(ui_priority_guid)->paused);
+  ASSERT_TRUE(driver_->Find(non_resumable_entry.guid).has_value());
+  EXPECT_FALSE(driver_->Find(non_resumable_entry.guid)->paused);
+  EXPECT_EQ(Entry::State::PAUSED, model_->Get(paused_guid)->state);
+  EXPECT_EQ(Entry::State::ACTIVE, model_->Get(blocked_guid)->state);
+  EXPECT_FALSE(driver_->Find(blocked_guid).has_value());
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RestoredHighPriorityEntryIsNotPostponedOrEnrolled) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
                               "PauseModelTrial");
   Entry entry =
       BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
@@ -2326,52 +2644,329 @@ TEST_F(DownloadServiceControllerImplTest,
       {entry}, {},
       DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
 
-  EXPECT_TRUE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
   ASSERT_TRUE(driver_->Find(entry.guid).has_value());
   EXPECT_FALSE(driver_->Find(entry.guid)->paused);
 }
 
+// Verifies that an entry's postpone cap is measured from `Entry::create_time`,
+// not reset when it waits behind an earlier wave on a metered network.
 TEST_F(DownloadServiceControllerImplTest,
-       PauseOnNavigationFeatureNotQueriedOutsideCollision) {
+       PostponeCapUsesRemainingAgeFromCreateTime) {
   ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
                               "PauseModelTrial");
-  Entry opt_out_entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
-                       /*pause_on_navigation=*/false);
-  Entry ui_priority_entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::UI,
-                       /*pause_on_navigation=*/true);
-  Entry non_resumable_entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
-                       /*pause_on_navigation=*/true);
-  DriverEntry non_resumable_dentry =
-      BuildDriverEntry(non_resumable_entry, DriverEntry::State::IN_PROGRESS);
-  non_resumable_dentry.can_resume = false;
-  Entry unmetered_entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
-                       /*pause_on_navigation=*/true);
-  unmetered_entry.scheduling_params.network_requirements =
-      SchedulingParams::NetworkRequirements::UNMETERED;
-  Entry paused_entry =
-      BuildActiveEntry(DownloadClient::TEST, SchedulingParams::Priority::HIGH,
-                       /*pause_on_navigation=*/true);
-  paused_entry.state = Entry::State::PAUSED;
+  const base::TimeDelta max_delay = kMaxNavigationPostponeDelay.Get();
+  static base::Time now;
+  now = base::Time::FromSecondsSinceUnixEpoch(1'700'000'000);
+  base::subtle::ScopedTimeClockOverrides time_override([]() { return now; },
+                                                       nullptr, nullptr);
+  config_->max_running_downloads = 1u;
   InitReadyController(
-      {opt_out_entry, ui_priority_entry, non_resumable_entry, unmetered_entry,
-       paused_entry},
-      {non_resumable_dentry},
-      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::METERED));
-
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::METERED));
   navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  // Queue two waves while metered so both sit AVAILABLE and accumulate age.
+  const std::string wave1_guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::UNMETERED);
+  const std::string wave2_guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::UNMETERED);
+  ON_CALL(*scheduler_, Next(_, _))
+      .WillByDefault(
+          [this, wave1_guid, wave2_guid](const Model::EntryList&,
+                                         const DeviceStatus& status) -> Entry* {
+            for (const std::string& guid : {wave1_guid, wave2_guid}) {
+              Entry* entry = model_->Get(guid);
+              if (entry && entry->state == Entry::State::AVAILABLE &&
+                  status
+                      .MeetsCondition(entry->scheduling_params,
+                                      config_->download_battery_percentage)
+                      .MeetsRequirements()) {
+                return entry;
+              }
+            }
+            return nullptr;
+          });
+  EXPECT_FALSE(driver_->Find(wave1_guid).has_value());
+  EXPECT_FALSE(driver_->Find(wave2_guid).has_value());
+
+  // Advance wall clock and task runner by `age`, then unblock on unmetered
+  // network so only the remaining `(max_delay - age)` budget is scheduled.
+  const base::TimeDelta age = base::Seconds(2);
+  now += age;
+  task_runner_->FastForwardBy(age);
+  device_status_listener_->NotifyObserver(
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->RunUntilIdle();
+  EXPECT_FALSE(driver_->Find(wave1_guid).has_value());
+
+  task_runner_->FastForwardBy(max_delay - age - base::Milliseconds(100));
+  EXPECT_FALSE(driver_->Find(wave1_guid).has_value());
+
+  // Wave 1 starts once its remaining cap expires; wave 2 stays queued behind
+  // `max_running_downloads = 1u`.
+  task_runner_->FastForwardBy(base::Milliseconds(100));
+  ASSERT_TRUE(driver_->Find(wave1_guid).has_value());
+  EXPECT_FALSE(driver_->Find(wave2_guid).has_value());
+
+  // Complete wave 1 after `max_delay` has elapsed since creation; wave 2 must
+  // start immediately with no fresh postpone window.
+  now += max_delay - age;
+  driver_->NotifyDownloadSucceeded(
+      BuildDriverEntry(*model_->Get(wave1_guid), DriverEntry::State::COMPLETE));
+  task_runner_->RunUntilIdle();
+
+  ASSERT_TRUE(driver_->Find(wave2_guid).has_value());
+  EXPECT_FALSE(driver_->Find(wave2_guid)->paused);
+}
+
+// Verifies that backward clock skew (`create_time` in the future) clamps the
+// navigation postpone cap at `max_delay`.
+TEST_F(DownloadServiceControllerImplTest,
+       PostponeCapClampedOnBackwardClockSkew) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  const base::TimeDelta max_delay = kMaxNavigationPostponeDelay.Get();
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  const std::string guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::NONE);
+  model_->Get(guid)->create_time = base::Time::Now() + base::Minutes(5);
+  ON_CALL(*scheduler_, Next(_, _))
+      .WillByDefault(
+          [this, guid](const Model::EntryList&, const DeviceStatus&) -> Entry* {
+            Entry* entry = model_->Get(guid);
+            return (entry && entry->state == Entry::State::AVAILABLE) ? entry
+                                                                      : nullptr;
+          });
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  device_status_listener_->NotifyObserver(
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->RunUntilIdle();
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(max_delay - base::Milliseconds(100));
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(base::Milliseconds(100));
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+}
+
+// Verifies that when a new navigation starts during an async `GetUploadData()`
+// callback after settle resume, the entry keeps its original cap deadline
+// rather than resetting to a fresh `max_delay`.
+TEST_F(DownloadServiceControllerImplTest,
+       OnNavigationPostponeResumePreservesRemainingCapAcrossAsyncGap) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  base::subtle::ScopedTimeClockOverrides time_override(
+      []() { return base::Time::FromSecondsSinceUnixEpoch(1'700'000'000); },
+      nullptr, nullptr);
+  const base::TimeDelta max_delay = kMaxNavigationPostponeDelay.Get();
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  config_->max_retry_count = 3u;
+  client3_->set_include_post_body(false);
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  // Start an upload-backed download that delays responding to
+  // `GetUploadData()`, and inject a re-entrant `START_NAVIGATION` before it
+  // finishes preparing.
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::NONE, DownloadClient::TEST_3);
+  client3_->SetUploadResponseDelayForGuid(guid, 1);
+  bool saw_upload_request = false;
+  client3_->set_on_get_upload_data(
+      base::BindLambdaForTesting([&](const std::string& requested_guid) {
+        if (requested_guid != guid) {
+          return;
+        }
+        client3_->SetUploadResponseDelayForGuid(guid, 0);
+        if (!saw_upload_request) {
+          saw_upload_request = true;
+          navigation_monitor.OnNavigationEvent(
+              NavigationEvent::START_NAVIGATION);
+        }
+      }));
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  // Complete navigation and fire settle resume (`resume_delay`); the upload
+  // delay triggers the re-entrant navigation and blocks activation again.
+  task_runner_->FastForwardBy(base::Seconds(1));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  task_runner_->FastForwardBy(resume_delay + base::Seconds(1));
+  EXPECT_TRUE(saw_upload_request);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  // Verify activation occurs at the original deadline (`max_delay` total),
+  // not `max_delay` from the second navigation.
+  const base::TimeDelta remaining =
+      max_delay - base::Seconds(1) - resume_delay - base::Seconds(1);
+  task_runner_->FastForwardBy(remaining - base::Milliseconds(100));
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(base::Milliseconds(100));
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+}
+
+// Verifies that when device criteria block a postponed entry at settle resume
+// and a new navigation starts before criteria recover, the original cap
+// deadline is preserved.
+TEST_F(DownloadServiceControllerImplTest,
+       OnNavigationPostponeResumePreservesRemainingCapAcrossCriteriaBlock) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  base::subtle::ScopedTimeClockOverrides time_override(
+      []() { return base::Time::FromSecondsSinceUnixEpoch(1'700'000'000); },
+      nullptr, nullptr);
+  const base::TimeDelta max_delay = kMaxNavigationPostponeDelay.Get();
+  const base::TimeDelta resume_delay = kNavigationPostponeResumeDelay.Get();
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(
+      SchedulingParams::Priority::HIGH, /*pause_on_navigation=*/true,
+      SchedulingParams::NetworkRequirements::UNMETERED);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  // Complete navigation while metered so settle resume cannot start the entry.
+  task_runner_->FastForwardBy(base::Seconds(1));
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  device_status_listener_->NotifyObserver(
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::METERED));
+  task_runner_->FastForwardBy(resume_delay);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  // Start another navigation before restoring unmetered network so it stays
+  // postponed only for the remaining cap budget.
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  device_status_listener_->NotifyObserver(
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->RunUntilIdle();
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  // Verify activation occurs at the original `max_delay` deadline.
+  const base::TimeDelta remaining = max_delay - base::Seconds(1) - resume_delay;
+  task_runner_->FastForwardBy(remaining - base::Milliseconds(100));
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  task_runner_->FastForwardBy(base::Milliseconds(100));
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+}
+
+// Verifies that a new navigation arriving between `driver_->Start()` and
+// `OnDownloadCreated()` does not postpone, retry, or re-start the download.
+TEST_F(DownloadServiceControllerImplTest,
+       NavigationDuringAsyncDriverStartDoesNotPostpone) {
+  ScopedPauseModelTrial trial(base::FeatureList::OVERRIDE_ENABLE_FEATURE,
+                              "PauseModelTrial");
+  auto delayed_driver = std::make_unique<DelayedStartTestDownloadDriver>();
+  DelayedStartTestDownloadDriver* delayed_driver_ptr = delayed_driver.get();
+  RebuildController(std::move(delayed_driver));
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  EXPECT_CALL(*client_, OnDownloadFailed(_, _, _)).Times(0);
+  navigation_monitor.OnNavigationEvent(NavigationEvent::START_NAVIGATION);
+  controller_->PauseDownload(guid);
+  controller_->ResumeDownload(guid);
   task_runner_->RunUntilIdle();
 
   EXPECT_FALSE(base::FieldTrialList::IsTrialActive("PauseModelTrial"));
-  ASSERT_TRUE(driver_->Find(opt_out_entry.guid).has_value());
-  EXPECT_FALSE(driver_->Find(opt_out_entry.guid)->paused);
-  ASSERT_TRUE(driver_->Find(ui_priority_entry.guid).has_value());
-  EXPECT_FALSE(driver_->Find(ui_priority_entry.guid)->paused);
-  ASSERT_TRUE(driver_->Find(non_resumable_entry.guid).has_value());
-  EXPECT_FALSE(driver_->Find(non_resumable_entry.guid)->paused);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+  EXPECT_CALL(*client_, OnDownloadStarted(guid, _, _));
+  delayed_driver_ptr->CompletePendingStart(guid);
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_FALSE(driver_->Find(guid)->paused);
+
+  navigation_monitor.OnNavigationEvent(NavigationEvent::NAVIGATION_COMPLETE);
+  task_runner_->FastForwardBy(kNavigationPostponeResumeDelay.Get());
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+}
+
+// Verifies that pausing a download while `driver_->Start()` is awaiting
+// `OnDownloadCreated()` applies the pause as soon as `OnDownloadCreated()`
+// arrives without triggering a duplicate start.
+TEST_F(DownloadServiceControllerImplTest,
+       PauseDuringAsyncDriverStartPausesOnDownloadCreated) {
+  auto delayed_driver = std::make_unique<DelayedStartTestDownloadDriver>();
+  DelayedStartTestDownloadDriver* delayed_driver_ptr = delayed_driver.get();
+  RebuildController(std::move(delayed_driver));
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+  EXPECT_FALSE(driver_->Find(guid).has_value());
+
+  controller_->PauseDownload(guid);
+  task_runner_->RunUntilIdle();
+  EXPECT_EQ(Entry::State::PAUSED, model_->Get(guid)->state);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+
+  EXPECT_CALL(*client_, OnDownloadStarted(guid, _, _));
+  delayed_driver_ptr->CompletePendingStart(guid);
+  ASSERT_TRUE(driver_->Find(guid).has_value());
+  EXPECT_TRUE(driver_->Find(guid)->paused);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+
+  controller_->ResumeDownload(guid);
+  task_runner_->RunUntilIdle();
+  EXPECT_FALSE(driver_->Find(guid)->paused);
+}
+
+// Verifies that `OnDownloadCreated()` does not prematurely retry or remove an
+// entry whose live driver state already transitioned to `INTERRUPTED` before
+// the queued creation callback ran.
+TEST_F(DownloadServiceControllerImplTest,
+       OnDownloadCreatedDoesNotRetryAlreadyInterruptedEntry) {
+  auto delayed_driver = std::make_unique<DelayedStartTestDownloadDriver>();
+  DelayedStartTestDownloadDriver* delayed_driver_ptr = delayed_driver.get();
+  RebuildController(std::move(delayed_driver));
+  InitReadyController(
+      {}, {}, DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  StubSchedulerNext();
+  const std::string guid = StartFreshDownload(SchedulingParams::Priority::HIGH,
+                                              /*pause_on_navigation=*/true);
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+  ASSERT_NE(nullptr, model_->Get(guid));
+  const uint32_t initial_attempt_count = model_->Get(guid)->attempt_count;
+  EXPECT_EQ(initial_attempt_count, 1u);
+
+  EXPECT_CALL(*client_, OnDownloadStarted(guid, _, _));
+  delayed_driver_ptr->CompletePendingStart(guid,
+                                           DriverEntry::State::INTERRUPTED);
+
+  EXPECT_EQ(delayed_driver_ptr->GetStartCount(guid), 1);
+  ASSERT_NE(nullptr, model_->Get(guid));
+  EXPECT_EQ(model_->Get(guid)->attempt_count, initial_attempt_count);
+  EXPECT_EQ(model_->Get(guid)->resumption_count, 0u);
+  std::optional<DriverEntry> dentry = driver_->Find(guid);
+  ASSERT_TRUE(dentry.has_value());
+  EXPECT_EQ(dentry->state, DriverEntry::State::INTERRUPTED);
+
+  EXPECT_CALL(*client_,
+              OnDownloadFailed(guid, _, Client::FailureReason::NETWORK))
+      .Times(1);
+  driver_->NotifyDownloadFailed(*dentry, FailureType::NOT_RECOVERABLE);
+  task_runner_->RunUntilIdle();
 }
 
 TEST_F(DownloadServiceControllerImplTest,
@@ -3085,19 +3680,20 @@ TEST_F(DownloadServiceControllerImplTest,
 
 TEST_F(DownloadServiceControllerImplTest,
        RefreshesHeadersAndUrlChainOnNonPartialSuccess) {
+  static constexpr char kRetryHeader[] = "X-Retry";
   Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
   entry.request_params.url = GURL(kInitialUrl);
   entry.url_chain = {GURL(kInitialUrl)};
   entry.response_headers =
       net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
-          .AddHeader("Access-Control-Allow-Origin", "*")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
           .Build();
 
   DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
   dentry.url_chain = {GURL(kRetryUrl)};
   dentry.response_headers =
       net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
-          .AddHeader("X-Retry", "1")
+          .AddHeader(kRetryHeader, "1")
           .Build();
 
   CompletionInfo completion_info;
@@ -3117,9 +3713,10 @@ TEST_F(DownloadServiceControllerImplTest,
 
   EXPECT_EQ(completion_info.url_chain, std::vector<GURL>({GURL(kRetryUrl)}));
   ASSERT_TRUE(completion_info.response_headers);
-  EXPECT_TRUE(completion_info.response_headers->HasHeaderValue("X-Retry", "1"));
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRetryHeader, "1"));
   EXPECT_FALSE(completion_info.response_headers->HasHeader(
-      "Access-Control-Allow-Origin"));
+      kAccessControlAllowOriginHeader));
 }
 
 TEST_F(DownloadServiceControllerImplTest,
@@ -3129,15 +3726,17 @@ TEST_F(DownloadServiceControllerImplTest,
   entry.url_chain = {GURL(kInitialUrl)};
   entry.response_headers =
       net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
-          .AddHeader("Access-Control-Allow-Origin", "*")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
           .Build();
 
   DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
   dentry.url_chain = {GURL(kInitialUrl)};
-  dentry.response_headers = net::HttpResponseHeaders::Builder(
-                                net::HttpVersion(1, 1), "206 Partial Content")
-                                .AddHeader("Content-Range", "bytes 10-19/20")
-                                .Build();
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
 
   CompletionInfo completion_info;
   EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
@@ -3155,9 +3754,9 @@ TEST_F(DownloadServiceControllerImplTest,
   task_runner_->RunUntilIdle();
 
   ASSERT_TRUE(completion_info.response_headers);
-  EXPECT_EQ(completion_info.response_headers->response_code(), 200);
+  EXPECT_EQ(completion_info.response_headers->response_code(), net::HTTP_OK);
   EXPECT_TRUE(completion_info.response_headers->HasHeaderValue(
-      "Access-Control-Allow-Origin", "*"));
+      kAccessControlAllowOriginHeader, "*"));
 }
 
 TEST_F(DownloadServiceControllerImplTest,
@@ -3167,15 +3766,202 @@ TEST_F(DownloadServiceControllerImplTest,
   entry.url_chain = {GURL(kInitialUrl)};
   entry.response_headers =
       net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
-          .AddHeader("Access-Control-Allow-Origin", "*")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
           .Build();
 
   DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
   dentry.url_chain = {GURL(kInitialUrl), GURL(kRedirectedUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, dentry.url_chain);
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnPartialContentWhenEntryUrlChainEmpty) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain.clear();
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, dentry.url_chain);
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnSameUrlPartialRestartFromZero) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kFullRestartContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, dentry.url_chain);
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnSameUrlPartialContentAfterErrorStatus) {
+  static constexpr char kPartialAfterErrorHeader[] = "X-Partial-After-Error";
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "404 Not Found")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kPartialAfterErrorHeader, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, dentry.url_chain);
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(completion_info.response_headers->HasHeaderValue(
+      kPartialAfterErrorHeader, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnSameUrlPartialContentWithoutContentRange) {
+  static constexpr char kNoRange206Header[] = "X-No-Range-206";
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
   dentry.response_headers = net::HttpResponseHeaders::Builder(
                                 net::HttpVersion(1, 1), "206 Partial Content")
-                                .AddHeader("Content-Range", "bytes 0-19/20")
-                                .AddHeader("X-Restart-206", "1")
+                                .AddHeader(kAccessControlAllowOriginHeader, "*")
+                                .AddHeader(kNoRange206Header, "1")
                                 .Build();
 
   CompletionInfo completion_info;
@@ -3191,15 +3977,103 @@ TEST_F(DownloadServiceControllerImplTest,
       DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
 
   driver_->NotifyDownloadSucceeded(dentry);
-  task_runner_->RunUntilIdle();
+  task_runner_->FastForwardUntilNoTasksRemain();
 
   EXPECT_EQ(completion_info.url_chain, dentry.url_chain);
   ASSERT_TRUE(completion_info.response_headers);
-  EXPECT_EQ(completion_info.response_headers->response_code(), 206);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
   EXPECT_TRUE(
-      completion_info.response_headers->HasHeaderValue("X-Restart-206", "1"));
-  EXPECT_FALSE(completion_info.response_headers->HasHeader(
-      "Access-Control-Allow-Origin"));
+      completion_info.response_headers->HasHeaderValue(kNoRange206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       FailedDownloadPreservesInitialHeadersOnPartialContinuation) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_,
+              OnDownloadFailed(entry.guid, _, Client::FailureReason::NETWORK))
+      .WillOnce(SaveArg<1>(&completion_info));
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  dentry.state = DriverEntry::State::INTERRUPTED;
+  dentry.done = true;
+  driver_->NotifyDownloadFailed(dentry, FailureType::NOT_RECOVERABLE);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(), net::HTTP_OK);
+  EXPECT_TRUE(completion_info.response_headers->HasHeaderValue(
+      kAccessControlAllowOriginHeader, "*"));
+  EXPECT_FALSE(completion_info.response_headers->HasHeader(kRestart206Header));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       FailedDownloadRefreshesHeadersOnPartialRestartFromZero) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kFullRestartContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_,
+              OnDownloadFailed(entry.guid, _, Client::FailureReason::NETWORK))
+      .WillOnce(SaveArg<1>(&completion_info));
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  dentry.state = DriverEntry::State::INTERRUPTED;
+  dentry.done = true;
+  driver_->NotifyDownloadFailed(dentry, FailureType::NOT_RECOVERABLE);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
 }
 
 TEST_F(DownloadServiceControllerImplTest,
@@ -3439,6 +4313,410 @@ TEST_F(DownloadServiceControllerImplTest,
   std::optional<DriverEntry> started_entry = driver_->Find(entry.guid);
   ASSERT_TRUE(started_entry.has_value());
   EXPECT_EQ(started_entry->state, DriverEntry::State::IN_PROGRESS);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       MultiResumeViaOnDownloadUpdatedPersistsAndPreservesV2Headers) {
+  static constexpr char kVersionHeader[] = "X-Version";
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kVersionHeader, "v1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers = entry.response_headers;
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  const size_t initial_updates = store_->updated_entries().size();
+
+  // First update carries a restarted 200 (v2) response, which refreshes the
+  // persisted entry metadata.
+  auto v2_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kVersionHeader, "v2")
+          .Build();
+  dentry.response_headers = v2_headers;
+  driver_->NotifyDownloadUpdate(dentry);
+  EXPECT_EQ(store_->updated_entries().size(), initial_updates + 1);
+  ASSERT_TRUE(model_->Get(entry.guid)->response_headers);
+  EXPECT_TRUE(model_->Get(entry.guid)
+                  ->response_headers->HasHeaderValue(kVersionHeader, "v2"));
+
+  // Second update with identical v2 headers (different object, same raw
+  // headers) must not trigger a redundant store write.
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kVersionHeader, "v2")
+          .Build();
+  dentry.bytes_downloaded = 512;
+  driver_->NotifyDownloadUpdate(dentry);
+  EXPECT_EQ(store_->updated_entries().size(), initial_updates + 1);
+
+  // Subsequent compatible 206 continuation completes with v2 headers.
+  dentry.state = DriverEntry::State::COMPLETE;
+  dentry.done = true;
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(), net::HTTP_OK);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kVersionHeader, "v2"));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       MultiResumeViaRecoverableOnDownloadFailedPersistsAndPreservesV2Headers) {
+  static constexpr char kVersionHeader[] = "X-Version";
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kVersionHeader, "v1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers = entry.response_headers;
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  const size_t initial_updates = store_->updated_entries().size();
+
+  DriverEntry dentry_v2_restart = dentry;
+  dentry_v2_restart.state = DriverEntry::State::INTERRUPTED;
+  dentry_v2_restart.done = false;
+  dentry_v2_restart.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kVersionHeader, "v2")
+          .Build();
+  driver_->NotifyDownloadFailed(dentry_v2_restart, FailureType::RECOVERABLE);
+  EXPECT_EQ(store_->updated_entries().size(), initial_updates + 1);
+  ASSERT_TRUE(store_->LastUpdatedEntry()->response_headers);
+  EXPECT_TRUE(store_->LastUpdatedEntry()->response_headers->HasHeaderValue(
+      kVersionHeader, "v2"));
+
+  // Compatible 206 continuation after recovery preserves v2 headers.
+  DriverEntry dentry_done = dentry_v2_restart;
+  dentry_done.state = DriverEntry::State::COMPLETE;
+  dentry_done.done = true;
+  dentry_done.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
+  driver_->NotifyDownloadSucceeded(dentry_done);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(), net::HTTP_OK);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kVersionHeader, "v2"));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnPartialContentWhenDriverUrlChainEmpty) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kInitialMarkerHeader, "1")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain.clear();
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, std::vector<GURL>({GURL(kInitialUrl)}));
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_FALSE(
+      completion_info.response_headers->HasHeader(kInitialMarkerHeader));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       ClearsStaleHeadersWhenUrlChainChangesWithNullResponseHeaders) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kRetryUrl)};
+  dentry.response_headers = nullptr;
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(completion_info.url_chain, std::vector<GURL>({GURL(kRetryUrl)}));
+  EXPECT_FALSE(completion_info.response_headers);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnSameUrlPartialContinuationDroppingAcao) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_FALSE(completion_info.response_headers->HasHeader(
+      kAccessControlAllowOriginHeader));
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       RefreshesHeadersOnSameUrlPartialContinuationWithConflictingETag) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kInitialUrl);
+  entry.url_chain = {GURL(kInitialUrl)};
+  entry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader("ETag", "\"v1\"")
+          .Build();
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::IN_PROGRESS);
+  dentry.url_chain = {GURL(kInitialUrl)};
+  dentry.response_headers =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1),
+                                        "206 Partial Content")
+          .AddHeader(kContentRangeHeader, kContinuationContentRange)
+          .AddHeader(kAccessControlAllowOriginHeader, "*")
+          .AddHeader("ETag", "\"v2\"")
+          .AddHeader(kRestart206Header, "1")
+          .Build();
+
+  CompletionInfo completion_info;
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client_, OnDownloadSucceeded(entry.guid, _))
+      .WillOnce(SaveArg<1>(&completion_info));
+  EXPECT_CALL(*task_scheduler_,
+              ScheduleTask(DownloadTaskType::CLEANUP_TASK, _, _, _, _, _))
+      .Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+
+  driver_->NotifyDownloadSucceeded(dentry);
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  ASSERT_TRUE(completion_info.response_headers);
+  EXPECT_EQ(completion_info.response_headers->response_code(),
+            net::HTTP_PARTIAL_CONTENT);
+  EXPECT_TRUE(
+      completion_info.response_headers->HasHeaderValue(kRestart206Header, "1"));
+  EXPECT_EQ(completion_info.response_headers->GetNormalizedHeader("ETag"),
+            "\"v2\"");
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       ResumeWithFactoryPropagatesFetchRequestMode) {
+  const url::Origin origin = url::Origin::Create(GURL(kExampleOriginUrl));
+  const net::IsolationInfo isolation_info =
+      net::IsolationInfo::CreateForInternalRequest(origin);
+  client3_->set_requires_custom_request_parameters(true);
+  client3_->set_include_post_body(false);
+  client3_->set_custom_initiator(origin);
+  client3_->set_custom_isolation_info(isolation_info);
+
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.client = DownloadClient::TEST_3;
+  entry.request_params.url = GURL(kExampleFileUrl);
+  entry.request_params.fetch_request_mode = network::mojom::RequestMode::kCors;
+  entry.request_params.initiator = std::nullopt;
+  entry.request_params.isolation_info = std::nullopt;
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::INTERRUPTED);
+  dentry.can_resume = true;
+  dentry.paused = true;
+
+  EXPECT_CALL(*client3_, OnServiceInitialized(false, _)).Times(1);
+  EXPECT_CALL(*client3_, OnDownloadFailed(_, _, _)).Times(0);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(driver_->last_resume_fetch_request_mode(),
+            network::mojom::RequestMode::kCors);
+}
+
+TEST_F(DownloadServiceControllerImplTest,
+       DirectResumeViaUpdateDriverStatePropagatesFetchRequestMode) {
+  Entry entry = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry.request_params.url = GURL(kExampleFileUrl);
+  entry.request_params.fetch_request_mode = network::mojom::RequestMode::kCors;
+
+  DriverEntry dentry = BuildDriverEntry(entry, DriverEntry::State::INTERRUPTED);
+  dentry.can_resume = true;
+  dentry.paused = true;
+
+  EXPECT_CALL(*client_, OnServiceInitialized(false, _)).Times(1);
+
+  InitReadyController(
+      {entry}, {dentry},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->FastForwardUntilNoTasksRemain();
+
+  EXPECT_EQ(driver_->last_resume_fetch_request_mode(),
+            network::mojom::RequestMode::kCors);
+}
+
+// A client can cancel downloads synchronously from GetUploadData(), e.g.
+// Background Fetch aborting a job whose service worker is gone. The cancelled
+// entries are freed, and the controller must not touch them afterwards.
+TEST_F(DownloadServiceControllerImplTest,
+       ClientCancelsDownloadsFromGetUploadData) {
+  Entry entry1 = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry1.client = DownloadClient::TEST_3;
+  Entry entry2 = test::BuildBasicEntry(Entry::State::ACTIVE);
+  entry2.client = DownloadClient::TEST_3;
+  config_->max_concurrent_downloads = 8u;
+  config_->max_running_downloads = 8u;
+
+  // Like aborting a Background Fetch job, cancel every download of the client
+  // the first time it is asked for upload data.
+  bool cancelled = false;
+  client3_->set_on_get_upload_data(
+      base::BindLambdaForTesting([&](const std::string& guid) {
+        if (cancelled) {
+          return;
+        }
+        cancelled = true;
+        controller_->CancelDownload(entry1.guid);
+        controller_->CancelDownload(entry2.guid);
+      }));
+
+  EXPECT_CALL(*client3_, OnDownloadFailed(entry1.guid, _,
+                                          Client::FailureReason::CANCELLED))
+      .Times(1);
+  EXPECT_CALL(*client3_, OnDownloadFailed(entry2.guid, _,
+                                          Client::FailureReason::CANCELLED))
+      .Times(1);
+
+  // No driver entries: on start-up both ACTIVE entries go through
+  // PrepareToStartDownload(), which asks the client for upload data.
+  InitReadyController(
+      {entry1, entry2}, {},
+      DeviceStatus(BatteryStatus::CHARGING, NetworkStatus::UNMETERED));
+  task_runner_->FastForwardBy(base::Seconds(10));
+
+  EXPECT_TRUE(cancelled);
+  EXPECT_EQ(nullptr, model_->Get(entry1.guid));
+  EXPECT_EQ(nullptr, model_->Get(entry2.guid));
+  EXPECT_FALSE(driver_->Find(entry1.guid).has_value());
+  EXPECT_FALSE(driver_->Find(entry2.guid).has_value());
 }
 
 }  // namespace download

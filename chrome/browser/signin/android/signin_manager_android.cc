@@ -9,6 +9,7 @@
 
 #include "base/android/callback_android.h"
 #include "base/android/jni_string.h"
+#include "base/check_deref.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -24,14 +25,19 @@
 #include "components/google/core/common/google_util.h"
 #include "components/policy/core/common/cloud/user_cloud_policy_manager.h"
 #include "components/prefs/android/pref_service_android.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_switches.h"
+#include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/account_managed_status_finder.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+#include "components/signin/public/identity_manager/identity_utils.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/storage_partition.h"
 #include "extensions/buildflags/buildflags.h"
+#include "google_apis/gaia/core_account_id.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
@@ -114,9 +120,11 @@ bool ShouldLoadPolicyForUser(const std::string& username) {
 
 SigninManagerAndroid::SigninManagerAndroid(
     Profile* profile,
-    signin::IdentityManager* identity_manager)
+    signin::IdentityManager* identity_manager,
+    PrefService* local_state)
     : profile_(profile),
       identity_manager_(identity_manager),
+      local_state_(CHECK_DEREF(local_state)),
       user_cloud_policy_manager_(profile_->GetUserCloudPolicyManager()),
       user_policy_signin_service_(
           policy::UserPolicySigninServiceFactory::GetForProfile(profile_)),
@@ -127,20 +135,29 @@ SigninManagerAndroid::SigninManagerAndroid(
   CHECK(user_policy_signin_service_, base::NotFatalUntil::M162);
 
   java_signin_manager_ = Java_SigninManagerImpl_create(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       profile_->GetPrefs(), identity_manager_,
       identity_manager_->GetIdentityMutatorJavaObject());
+
+  if (base::FeatureList::IsEnabled(
+          switches::kSupportRestrictSigninToPatternPolicy)) {
+    local_state_pref_change_registrar_.Init(&local_state_.get());
+    local_state_pref_change_registrar_.Add(
+        prefs::kGoogleServicesUsernamePattern,
+        base::BindRepeating(&SigninManagerAndroid::OnUsernamePatternChanged,
+                            base::Unretained(this)));
+  }
 }
 
-base::android::ScopedJavaLocalRef<jobject>
-SigninManagerAndroid::GetJavaObject() {
-  return base::android::ScopedJavaLocalRef<jobject>(java_signin_manager_);
+jni_zero::ScopedJavaLocalRef<jobject> SigninManagerAndroid::GetJavaObject() {
+  return jni_zero::ScopedJavaLocalRef<jobject>(java_signin_manager_);
 }
 
 SigninManagerAndroid::~SigninManagerAndroid() = default;
 
 void SigninManagerAndroid::Shutdown() {
-  Java_SigninManagerImpl_destroy(base::android::AttachCurrentThread(),
+  local_state_pref_change_registrar_.Reset();
+  Java_SigninManagerImpl_destroy(jni_zero::AttachCurrentThread(),
                                  java_signin_manager_);
 }
 
@@ -299,6 +316,30 @@ void SigninManagerAndroid::SetUserAcceptedAccountManagement(
 
 bool SigninManagerAndroid::GetUserAcceptedAccountManagement(JNIEnv* env) {
   return enterprise_util::UserAcceptedAccountManagement(profile_);
+}
+
+signin::PrimaryAccountEligibility
+SigninManagerAndroid::GetPrimaryAccountEligibility(
+    const CoreAccountId& account_id) const {
+  if (!signin::IsPrimaryAccountEligibilityRestrictedByPolicy(
+          &local_state_.get())) {
+    return signin::PrimaryAccountEligibility::kEligible;
+  }
+  const AccountInfo account_info =
+      identity_manager_->FindExtendedAccountInfoByAccountId(account_id);
+  return signin::GetPrimaryAccountEligibility(&local_state_.get(),
+                                              account_info.GetEmail());
+}
+
+bool SigninManagerAndroid::IsPrimaryAccountEligibilityRestrictedByPolicy()
+    const {
+  return signin::IsPrimaryAccountEligibilityRestrictedByPolicy(
+      &local_state_.get());
+}
+
+void SigninManagerAndroid::OnUsernamePatternChanged() {
+  Java_SigninManagerImpl_onPrimaryAccountEligibilityChanged(
+      jni_zero::AttachCurrentThread(), java_signin_manager_);
 }
 
 DEFINE_JNI(SigninManagerImpl)

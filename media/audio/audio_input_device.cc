@@ -27,6 +27,7 @@
 #include "media/audio/audio_manager_base.h"
 #include "media/audio/audio_trace_utils.h"
 #include "media/base/audio_bus.h"
+#include "media/base/audio_processing_metadata.h"
 #include "media/base/media_switches.h"
 
 namespace media {
@@ -102,7 +103,7 @@ class AudioInputDevice::AudioThreadCallback
   raw_ptr<CaptureCallback> capture_callback_;
 
   // Base of the trace flow IDs shared with the audio service. See
-  // `GetAudioTraceFlowBaseId()`.
+  // `GetAudioSharedMemoryTraceId()`.
   uint64_t trace_flow_base_id_ = 0;
 
   // Used for informing AudioInputDevice that we have gotten data, i.e. the
@@ -240,7 +241,6 @@ void AudioInputDevice::OnStreamCreated(
     base::SyncSocket::ScopedHandle socket_handle,
     bool initially_muted) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  TRACE_EVENT0("audio", "AudioInputDevice::OnStreamCreated");
   DCHECK(shared_memory_region.IsValid());
 #if BUILDFLAG(IS_WIN)
   DCHECK(socket_handle.is_valid());
@@ -248,6 +248,9 @@ void AudioInputDevice::OnStreamCreated(
   DCHECK(socket_handle.is_valid());
 #endif
   DCHECK_GT(shared_memory_region.GetSize(), 0u);
+
+  TRACE_EVENT("audio", "AudioInputDevice::OnStreamCreated", "shm_id",
+              GetAudioSharedMemoryTraceId(shared_memory_region.GetGUID()));
 
   if (state_ != CREATING_STREAM)
     return;
@@ -407,7 +410,7 @@ AudioInputDevice::AudioThreadCallback::AudioThreadCallback(
   CHECK_LE(memory_length_, shared_memory_region_.GetSize());
 
   trace_flow_base_id_ =
-      GetAudioTraceFlowBaseId(shared_memory_region_.GetGUID());
+      GetAudioSharedMemoryTraceId(shared_memory_region_.GetGUID());
 }
 
 AudioInputDevice::AudioThreadCallback::~AudioThreadCallback() {
@@ -508,13 +511,15 @@ void AudioInputDevice::AudioThreadCallback::Process(uint32_t pending_data) {
   base::TimeDelta delay = now_time - capture_time;
   stats_reporter_.ReportCallback(delay, glitch_info);
 
-  capture_callback_->Capture(audio_bus, capture_time, glitch_info,
-                             buffer->params.volume);
+  capture_callback_->CaptureWithMetadata(
+      audio_bus, capture_time, glitch_info,
+      AudioProcessingMetadata::FromAudioInputBufferParameters(buffer->params),
+      buffer->params.volume);
 
   // Use memory_order_release to create a memory barrier that ensures that
-  // callback_capture_->Capture() doesn't get moved to after has_unread_data
+  // `capture_callback_` delivery doesn't get moved to after has_unread_data
   // has been changed, which would risk that the other side overwrites the
-  // memory while being used in Capture().
+  // memory while being used by the callback.
   std::atomic_ref<uint32_t> has_unread_data(buffer->params.has_unread_data);
   has_unread_data.store(0, std::memory_order_release);
 

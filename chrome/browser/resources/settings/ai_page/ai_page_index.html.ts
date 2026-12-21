@@ -14,7 +14,7 @@ export function getHtml(this: SettingsAiPageIndexElement) {
     ?show-all="${this.shouldShowAll}">
   <settings-ai-info-card slot="view" id="aiInfoCard"></settings-ai-info-card>
 
-  ${this.enableAiModeSearchSetting_ ? html`
+  ${this.shouldShowAiModeSearch_() ? html`
     <settings-ai-mode-search-page slot="view" id="aiModeSearch">
     </settings-ai-mode-search-page>
   ` : ''}
@@ -63,7 +63,7 @@ export function getHtml(this: SettingsAiPageIndexElement) {
 
   ${this.showInlineCueMenuControl_ ? html`
     <settings-inline-cue-menu-page slot="view" id="inlineCueMenu"
-        data-parent-view-id="parent"
+        data-parent-view-id="${this.getInlineCueMenuParentViewId_()}"
         route-path="${this.routes_.INLINE_CUE_MENU.path}">
     </settings-inline-cue-menu-page>
   ` : ''}
@@ -74,7 +74,7 @@ export function getHtml(this: SettingsAiPageIndexElement) {
     </settings-skills-page>
   ` : ''}
 
-  ${this.showDictationControl_ ? html`
+  ${this.showDictationPage_ ? html`
     <settings-dictation-page slot="view" id="dictation"
         data-parent-view-id="parent"
         route-path="${this.routes_.DICTATION.path}">
@@ -85,6 +85,13 @@ export function getHtml(this: SettingsAiPageIndexElement) {
     <settings-agents-page slot="view" id="agents" data-parent-view-id="parent"
         route-path="${this.routes_.AI_AGENTS.path}">
     </settings-agents-page>
+  ` : ''}
+
+  ${this.showVoiceFeaturesPage_ ? html`
+    <settings-voice-features-page slot="view" id="voiceFeatures"
+        data-parent-view-id="parent"
+        route-path="${this.routes_.VOICE_FEATURES.path}">
+    </settings-voice-features-page>
   ` : ''}
 
 <if expr="_google_chrome">

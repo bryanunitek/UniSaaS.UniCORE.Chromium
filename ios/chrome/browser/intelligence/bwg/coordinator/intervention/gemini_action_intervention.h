@@ -16,7 +16,8 @@ enum class InterventionActionIdentifier : NSInteger;
 // Receives the identifier of the action resolving an intervention.
 using GeminiInterventionActionHandler = void (^)(InterventionActionIdentifier);
 
-// Intervention resolved by any of its actions, without changes while pending.
+// Intervention resolved by any of its actions, except `kEndTask` which keeps it
+// pending, without changes while pending.
 @interface GeminiActionIntervention : GeminiIntervention
 
 // Designated initializer. `handler` is called with the identifier of the action
@@ -27,17 +28,13 @@ using GeminiInterventionActionHandler = void (^)(InterventionActionIdentifier);
                      handler:(GeminiInterventionActionHandler)handler
     NS_DESIGNATED_INITIALIZER;
 
-// Card showing `title` and `subtitle`, with a button labeled `buttonText` that
-// calls `completion`.
-- (instancetype)initCardWithTitle:(NSString*)title
-                         subtitle:(NSString*)subtitle
-                       buttonText:(NSString*)buttonText
-                       completion:(ProceduralBlock)completion;
-
-// Card of the task titled `taskTitle` paused by the user, with a button calling
-// `resumeHandler`.
-- (instancetype)initTaskPausedCardWithTaskTitle:(NSString*)taskTitle
-                                  resumeHandler:(ProceduralBlock)resumeHandler;
+// Row of buttons for the task paused by the user: one calling `resumeHandler`,
+// also offered by the minimized header, and one calling `endHandler`. The
+// worklog shows that the task is paused, then that it continues once resumed.
+// Ending keeps the intervention pending until the task stops, like the close
+// button.
+- (instancetype)initTaskPausedWithResumeHandler:(ProceduralBlock)resumeHandler
+                                     endHandler:(ProceduralBlock)endHandler;
 
 // Prompt asking to confirm navigating to `domain`, sending the user's decision
 // to `callback`.

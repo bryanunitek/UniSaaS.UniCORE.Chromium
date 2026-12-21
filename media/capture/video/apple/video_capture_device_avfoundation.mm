@@ -46,9 +46,6 @@
 #import <UIKit/UIKit.h>
 #endif
 
-BASE_FEATURE(kAVFoundationCaptureForwardSampleTimestamps,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kAVFoundationCaptureSonomaRestartStalledCamera,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -105,14 +102,6 @@ constexpr size_t kPixelBufferPoolSize = 10;
 }  // anonymous namespace
 
 namespace media {
-
-// Uses the most recent advice from Apple for configuring and starting.
-BASE_FEATURE(kConfigureCaptureBeforeStart, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Allow disabling optimizations (https://crbug.com/1143477,
-// https://crbug.com/959962) because of flickering (https://crbug.com/1515598).
-BASE_FEATURE(kOverrideCameraIOSurfaceColorSpace,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 AVCaptureDeviceFormat* FindBestCaptureFormat(
     NSArray<AVCaptureDeviceFormat*>* formats,
@@ -578,24 +567,16 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
              name:AVCaptureSessionRuntimeErrorNotification
            object:_captureSession];
 
-  if (base::FeatureList::IsEnabled(media::kConfigureCaptureBeforeStart)) {
-    if (_bestCaptureFormat) {
-      [_captureSession beginConfiguration];
-      if ([_captureDevice lockForConfiguration:nil]) {
-        [_captureDevice setActiveFormat:_bestCaptureFormat];
-        [_captureDevice unlockForConfiguration];
-      }
-      [_captureSession commitConfiguration];
-    }
-
-    [_captureSession startRunning];
-  } else {
-    [_captureSession startRunning];
-    if (_bestCaptureFormat && [_captureDevice lockForConfiguration:nil]) {
+  if (_bestCaptureFormat) {
+    [_captureSession beginConfiguration];
+    if ([_captureDevice lockForConfiguration:nil]) {
       [_captureDevice setActiveFormat:_bestCaptureFormat];
       [_captureDevice unlockForConfiguration];
     }
+    [_captureSession commitConfiguration];
   }
+
+  [_captureSession startRunning];
 
   {
     base::AutoLock lock(_lock);
@@ -989,24 +970,8 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
   gfx::GpuMemoryBufferHandle handle(
       gfx::ScopedIOSurface(ioSurface, base::scoped_policy::RETAIN));
 
-  // The BT709_APPLE color space is stored as an ICC profile, which is parsed
-  // every frame in the GPU process. For this particularly common case, go back
-  // to ignoring the color profile, because doing so avoids doing an ICC profile
-  // parse.
-  // https://crbug.com/1143477 (CPU usage parsing ICC profile)
-  // https://crbug.com/959962 (ignoring color space)
-  gfx::ColorSpace overriddenColorSpace = colorSpace;
-  if (colorSpace == kColorSpaceRec709Apple &&
-      base::FeatureList::IsEnabled(media::kOverrideCameraIOSurfaceColorSpace)) {
-    overriddenColorSpace = gfx::ColorSpace(
-        gfx::ColorSpace::PrimaryID::BT709, gfx::ColorSpace::TransferID::SRGB,
-        gfx::ColorSpace::MatrixID::BT709, gfx::ColorSpace::RangeID::LIMITED);
-    IOSurfaceSetValue(ioSurface, CFSTR("IOSurfaceColorSpace"),
-                      kCGColorSpaceSRGB);
-  }
-
   return media::CapturedExternalVideoBuffer(std::move(handle), captureFormat,
-                                            overriddenColorSpace);
+                                            colorSpace);
 }
 
 // Sometimes (especially when the camera is accessed by another process, e.g,
@@ -1082,9 +1047,8 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
     VLOG(1) << "dropping frame due to no receiver";
     return;
   }
-  auto capture_begin_time = GetCMSampleBufferTimestamp(sampleBuffer);
   const base::TimeTicks pres_timestamp =
-      capture_begin_time.value_or(base::TimeTicks());
+      GetCMSampleBufferTimestamp(sampleBuffer).value_or(base::TimeTicks());
   if (_startTimestamp.is_null()) {
     _startTimestamp = pres_timestamp;
   }
@@ -1094,11 +1058,6 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
     [self logMessageLocked:"First frame received for this capturer instance"];
   }
 #endif
-  // Forget the sample timestamp if we're out of the experiment.
-  if (!base::FeatureList::IsEnabled(
-          kAVFoundationCaptureForwardSampleTimestamps)) {
-    capture_begin_time = std::nullopt;
-  }
 
   // The SampleBufferTransformer CHECK-crashes if the sample buffer is not MJPEG
   // and does not have a pixel buffer (https://crbug.com/1160647) so we fall
@@ -1177,7 +1136,7 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
                             captureFormat:captureFormat
                                colorSpace:*_colorSpaceAfterTransform
                                 timestamp:timestamp
-                       capture_begin_time:capture_begin_time];
+                       capture_begin_time:std::nullopt];
     return;
   }
 
@@ -1217,7 +1176,7 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
                                 captureFormat:captureFormat
                                    colorSpace:colorSpace
                                     timestamp:timestamp
-                           capture_begin_time:capture_begin_time];
+                           capture_begin_time:std::nullopt];
         return;
       }
     }
@@ -1226,7 +1185,7 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
                          captureFormat:captureFormat
                             colorSpace:colorSpace
                              timestamp:timestamp
-                    capture_begin_time:capture_begin_time]) {
+                    capture_begin_time:std::nullopt]) {
       return;
     }
   }
@@ -1238,7 +1197,7 @@ AVCaptureDeviceFormat* FindBestCaptureFormat(
            captureFormat:captureFormat
               colorSpace:colorSpace
                timestamp:timestamp
-      capture_begin_time:capture_begin_time];
+      capture_begin_time:std::nullopt];
 }
 
 - (void)setIsPortraitEffectSupportedForTesting:

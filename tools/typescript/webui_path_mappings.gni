@@ -11,16 +11,24 @@ template("webui_path_mappings") {
   assert(defined(invoker.manifest_files) == defined(invoker.manifest_deps),
          "manifest_files and manifest_deps must always be specified together.")
 
+  assert(
+      !defined(invoker.import_urls_type) ||
+          !defined(invoker.webui_context_type),
+      "Specify only 'import_urls_type', not both 'import_urls_type' and deprecated 'webui_context_type'.")
+
   node(target_name) {
     script = "//tools/typescript/path_mappings.py"
 
     forward_variables_from(invoker,
                            [
-                             "webui_context_type",
+                             "import_urls_type",
                              "ts_deps",
                              "testonly",
                              "visibility",
                            ])
+    if (!defined(import_urls_type) && defined(invoker.webui_context_type)) {
+      import_urls_type = invoker.webui_context_type
+    }
 
     deps = []
     if (defined(invoker.manifest_deps)) {
@@ -61,12 +69,11 @@ template("webui_path_mappings") {
     }
 
     manifest_files = []
-    if (has_shared_mojo_dep) {
-      # Shared Mojo files are mapped twice: once via the `//resources/mojo/*`
-      # wildcard in `path_mappings.py` for UIs importing them from
-      # `//resources/mojo/` (or `chrome://resources/mojo/`), and once via their
-      # repository-relative paths from `mojo_manifest.json` for UIs and Mojo
-      # targets using `REPO_PATHS`.
+    if (has_shared_mojo_dep &&
+        ((defined(import_urls_type) && import_urls_type == "repo_paths") ||
+         defined(invoker.manifest_files))) {
+      # Shared Mojo files are mapped via `mojo_manifest.json` for targets using
+      # `repo_paths` or manifest-based Mojo bindings (`mojo_deps`).
       deps += [ "//ui/webui/resources/mojo:mojo_manifest" ]
       manifest_files +=
           [ "$root_gen_dir/ui/webui/resources/mojo/mojo_manifest.json" ]
@@ -98,10 +105,10 @@ template("webui_path_mappings") {
       ]
     }
 
-    if (defined(webui_context_type)) {
+    if (defined(import_urls_type)) {
       args += [
-        "--webui_context_type",
-        webui_context_type,
+        "--import_urls_type",
+        import_urls_type,
       ]
     }
   }

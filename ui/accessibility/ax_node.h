@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -23,7 +24,6 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/accessibility/ax_common.h"
 #include "ui/accessibility/ax_export.h"
-#include "ui/accessibility/ax_hypertext.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/accessibility/ax_states.h"
 #include "ui/accessibility/ax_text_attributes.h"
@@ -265,6 +265,7 @@ class AX_EXPORT AXNode final {
   // Set the node's accessibility data. This may be done during initialization
   // or later when the node data changes.
   void SetData(const AXNodeData& src);
+  void SetData(AXNodeData&& src);
 
   // Update this node's location. This is separate from |SetData| just because
   // changing only the location is common and should be more efficient than
@@ -853,10 +854,6 @@ class AX_EXPORT AXNode final {
   // Stores information about this node that is immutable and which has been
   // computed by the tree's source, such as `content::BlinkAXTreeSource`.
   AXNodeData data_;
-
-  // See the class comment in "ax_hypertext.h" for an explanation of this
-  // member.
-  mutable AXHypertext hypertext_;
 
   // Stores information about this node that can be computed on demand and
   // cached.

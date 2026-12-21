@@ -65,6 +65,8 @@ source_set("signin") {
       "dice_tab_helper.h",
       "dice_web_signin_interceptor.h",
       "dice_web_signin_interceptor_factory.h",
+      "google_web_account_alignment_service.h",
+      "google_web_account_alignment_service_factory.h",
       "logout_tab_helper.h",
       "process_dice_header_delegate_impl.h",
       "signin_ui_delegate_impl_dice.h",
@@ -72,6 +74,7 @@ source_set("signin") {
     ]
     public_deps += [
       "//chrome/browser:browser_process",
+      "//chrome/browser/metrics:tab_stats_observer",
       "//chrome/browser/search_engine_choice",
       "//chrome/browser/signin:signin_promo",
       "//chrome/browser/ui/webui/signin:signin_utils",
@@ -291,6 +294,8 @@ source_set("impl") {
       "dice_tab_helper.cc",
       "dice_web_signin_interceptor.cc",
       "dice_web_signin_interceptor_factory.cc",
+      "google_web_account_alignment_service.cc",
+      "google_web_account_alignment_service_factory.cc",
       "logout_tab_helper.cc",
       "process_dice_header_delegate_impl.cc",
       "signin_ui_delegate_impl_dice.cc",
@@ -362,6 +367,7 @@ source_set("impl") {
     ]
     deps += [
       "//chrome/android:jni_headers",
+      "//chrome/browser:browser_process",
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/bookmarks/android",
       "//chrome/browser/browsing_data:constants",
@@ -693,8 +699,11 @@ source_set("unit_tests") {
       "//chrome/browser/reading_list",
       "//chrome/browser/ui/android/tab_model:test_support",
       "//components/contextual_tasks/public:feature_list",
+      "//components/policy/core/common:test_support",
+      "//components/prefs:test_support",
       "//components/reading_list/core",
       "//components/reading_list/core:test_support",
+      "//services/network:test_support",
       "//services/tracing/public/cpp/background_tracing",
     ]
   }
@@ -748,12 +757,14 @@ source_set("unit_tests") {
       "dice_signed_in_profile_creator_unittest.cc",
       "dice_tab_helper_unittest.cc",
       "dice_web_signin_interceptor_unittest.cc",
+      "google_web_account_alignment_service_unittest.cc",
       "logout_tab_helper_unittest.cc",
       "process_dice_header_delegate_impl_unittest.cc",
     ]
     deps += [
       ":signin",
       ":test_support",
+      "//chrome/browser/metrics",
       "//chrome/browser/profiles:profile_util",
       "//chrome/browser/search_engines",
       "//chrome/browser/sync",
@@ -761,6 +772,7 @@ source_set("unit_tests") {
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/browser_window/test:test_support",
       "//chrome/browser/ui/signin",
+      "//chrome/browser/ui/tabs:test_support",
       "//chrome/browser/ui/webui/signin:signin_ui_error",
       "//chrome/test:test_support",
       "//chrome/test/base:browser_with_test_window_test",
@@ -850,6 +862,7 @@ if (!is_android) {
     deps = [
       ":signin",
       ":test_support",
+      "//chrome/browser:chrome_content_browser_client",
       "//chrome/browser/signin:signin_browser_test_base",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/test:test_support",
@@ -871,7 +884,6 @@ if (!is_android) {
 
     if (enable_dice_support) {
       sources += [
-        "account_metrics_id_allocator_browsertest.cc",
         "account_preview_data_service_browsertest.cc",
         "account_switching_manager_browsertest.cc",
         "account_switching_profile_creator_browsertest.cc",
@@ -944,7 +956,6 @@ if (!is_android) {
       sources += [ "mirror_browsertest.cc" ]
       deps += [
         "//chrome/browser:browser_process",
-        "//chrome/browser:chrome_content_browser_client",
         "//chrome/common",
         "//components/google/core/common",
         "//components/prefs",

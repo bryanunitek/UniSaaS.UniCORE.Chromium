@@ -44,10 +44,9 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
     : public AXPlatformNodeDelegate {
  public:
   // Creates a platform specific BrowserAccessibility. Ownership passes to the
-  // caller.
-  static std::unique_ptr<BrowserAccessibility> Create(
-      BrowserAccessibilityManager* manager,
-      AXNode* node);
+  // caller. `node` must be non-null and belong to a tree owned by a
+  // `BrowserAccessibilityManager`.
+  static std::unique_ptr<BrowserAccessibility> Create(AXNode* node);
 
   // Returns |delegate| as a BrowserAccessibility object, if |delegate| is
   // non-null and an object in the BrowserAccessibility class hierarchy.
@@ -72,10 +71,6 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
 
   // Return true if this object is equal to or a descendant of |ancestor|.
   bool IsDescendantOf(const BrowserAccessibility* ancestor) const;
-
-  bool IsIgnoredForTextNavigation() const;
-
-  bool IsLineBreakObject() const;
 
   // Returns true if `node` has a default action that can be triggered by
   // DoDefaultAction().
@@ -325,7 +320,8 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
   // Accessors and simple setters.
   //
 
-  BrowserAccessibilityManager* manager() const { return manager_; }
+  // Returns the owning manager. `node()` must be non-null.
+  BrowserAccessibilityManager* manager() const;
 
   // These access the internal unignored accessibility tree, which doesn't
   // necessarily reflect the accessibility tree that should be exposed on each
@@ -446,6 +442,7 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
   bool ShouldIgnoreHoveredStateForTesting() override;
   bool IsOffscreen() const override;
   bool IsWebContent() const override;
+  bool IsNativeAdaptedWebContents() const override;
   bool IsTopLevelWebContentRoot() const override;
   bool HasVisibleCaretOrSelection() const override;
   std::vector<AXPlatformNode*> GetSourceNodesForReverseRelations(
@@ -454,10 +451,6 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
       ax::mojom::IntListAttribute attr) override;
   std::optional<int> GetPosInSet() const override;
   std::optional<int> GetSetSize() const override;
-
-  // Returns true if this node is a list marker or if it's a descendant
-  // of a list marker node. Returns false otherwise.
-  bool IsInListMarker() const;
 
   // Returns the popup button ancestor of this current node if any. The popup
   // button needs to be the parent of a menu list popup and needs to be
@@ -476,16 +469,10 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibility
   // 2. This node has a list ancestor or a list descendant.
   bool IsHierarchicalList() const;
 
-  // Returns a string representation of this object for debugging purposes.
-  std::string ToString() const;
-
  protected:
-  BrowserAccessibility(BrowserAccessibilityManager* manager, AXNode* node);
+  explicit BrowserAccessibility(AXNode* node);
 
   virtual TextAttributeList ComputeTextAttributes() const;
-
-  // The manager of this tree of accessibility objects. Weak, owns us.
-  const raw_ptr<BrowserAccessibilityManager> manager_;
 
   // A unique ID, needed by some platform APIs, since node IDs are frame-local.
   // Protected so that it can't be called directly on a BrowserAccessibility

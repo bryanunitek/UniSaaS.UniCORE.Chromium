@@ -15,6 +15,7 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -54,6 +55,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
@@ -81,10 +83,13 @@ import org.chromium.chrome.browser.app.metrics.LaunchCauseMetrics;
 import org.chromium.chrome.browser.app.tab_activity_glue.TabReparentingController;
 import org.chromium.chrome.browser.app.tabmodel.TabModelOrchestrator;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
+import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.media.FullscreenVideoPictureInPictureController;
+import org.chromium.chrome.browser.night_mode.WebContentsDarkModeController;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileManagerJni;
@@ -110,18 +115,19 @@ import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.view.ContentView;
+import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.policy.EnterpriseInfo;
 import org.chromium.components.ukm.UkmRecorder;
 import org.chromium.components.ukm.UkmRecorderJni;
 import org.chromium.components.web_distiller.core.WebDistillerUrlUtilsJni;
 import org.chromium.content_public.browser.LoadUrlParams;
-import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.common.ContentSwitches;
 import org.chromium.ui.base.KeyEventPreHandleResult;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.base.UiAndroidFeatures;
 import org.chromium.ui.display.DisplayUtil;
+import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.theme.ThemeResourceWrapper;
 import org.chromium.ui.theme.ThemeResourceWrapperProvider;
 import org.chromium.ui.util.KeyEventUtils;
@@ -135,7 +141,9 @@ public class ChromeActivityUnitTest {
     private static final int INITIAL_SMALLEST_SCREEN_WIDTH_DP = 700;
     private static final int PHONE_SMALLEST_SCREEN_WIDTH_DP = 500;
 
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
     Activity mActivity;
 
     @Mock RootUiCoordinator mRootUiCoordinatorMock;
@@ -150,6 +158,7 @@ public class ChromeActivityUnitTest {
     @Mock FullscreenVideoPictureInPictureController mFullscreenVideoPictureInPictureController;
     @Mock PictureInPictureUiState mPictureInPictureUiState;
     @Mock ExclusiveAccessManager mExclusiveAccessManager;
+    @Mock FullscreenManager mFullscreenManager;
     @Mock EnterpriseInfo mEnterpriseInfo;
     @Mock UkmRecorder.Natives mUkmRecorderJniMock;
     @Mock WebDistillerUrlUtilsJni mWebDistillerUrlUtilsJni;
@@ -158,6 +167,10 @@ public class ChromeActivityUnitTest {
     @Mock private TabStateThemeResourceProvider mThemeResourceProvider;
     @Mock LayoutManagerImpl mLayoutManagerMock;
     @Mock TabReparentingController mTabReparentingController;
+    @Mock WebContentsDarkModeController.Impl mDarkModeImpl;
+    @Mock Tracker mTracker;
+    @Mock ModalDialogManager mModalDialogManagerMock;
+    @Mock WebContents mWebContents;
     @Captor ArgumentCaptor<LoadUrlParams> mLoadUrlParamsCaptor;
 
     private final SettableMonotonicObservableSupplier<ReadAloudController>
@@ -178,6 +191,7 @@ public class ChromeActivityUnitTest {
         private @Nullable Resources mResources;
         private boolean mIsFinishingOrDestroyed;
         private int mRecreateCount;
+        private @Nullable ModalDialogManager mModalDialogManager;
 
         public TestChromeActivity() {
             mRootUiCoordinator = mRootUiCoordinatorMock;
@@ -379,10 +393,26 @@ public class ChromeActivityUnitTest {
         }
 
         @Override
+        public FullscreenManager getFullscreenManager() {
+            return mFullscreenManager;
+        }
+
+        @Override
         @SuppressWarnings("MissingSuperCall")
         public void recreate() {
             // Skip super.recreate() since TestChromeActivity is not attached to an ActivityThread.
             mRecreateCount++;
+        }
+
+        public void setModalDialogManagerForTesting(ModalDialogManager modalDialogManager) {
+            mModalDialogManager = modalDialogManager;
+        }
+
+        @Override
+        public @Nullable ModalDialogManager getModalDialogManager() {
+            return mModalDialogManager != null
+                    ? mModalDialogManager
+                    : super.getModalDialogManager();
         }
     }
 
@@ -523,7 +553,6 @@ public class ChromeActivityUnitTest {
         chromeActivity.getActivityTabProvider().setForTesting(mActivityTab);
         when(mActivityTab.getUrl()).thenReturn(JUnitTestGURLs.GOOGLE_URL);
         WebContents webContents = mock(WebContents.class);
-        when(webContents.getMainFrame()).thenReturn(mock(RenderFrameHost.class));
         when(mActivityTab.getWebContents()).thenReturn(webContents);
         UkmRecorderJni.setInstanceForTesting(mUkmRecorderJniMock);
 
@@ -534,9 +563,11 @@ public class ChromeActivityUnitTest {
                         /* isDeviceOwned= */ true, /* isProfileOwned= */ true);
         when(mEnterpriseInfo.getDeviceEnterpriseInfoSync()).thenReturn(enterpriseInfoState);
 
-        AssistContent result = new AssistContent();
-        chromeActivity.onProvideAssistContent(result);
+        AssistContent result =
+                ActivityAssistContentUnitTest.assertOnProvideAssistContentSanitizesIntent(
+                        chromeActivity);
 
+        assertEquals(Uri.parse(JUnitTestGURLs.GOOGLE_URL.getSpec()), result.getWebUri());
         assertNotNull(result.getStructuredData());
 
         JSONObject jsonObject =
@@ -546,6 +577,22 @@ public class ChromeActivityUnitTest {
         var contentUri = pageMetadata.getString("content_uri");
         assertTrue(isWorkProfile);
         assertEquals("content", Uri.parse(contentUri).getScheme());
+    }
+
+    @Test
+    public void testOnProvideAssistContent_clearsIntentExtrasWithoutTab() {
+        mActivityTab = null;
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        AssistContent result =
+                ActivityAssistContentUnitTest.assertOnProvideAssistContentSanitizesIntent(
+                        chromeActivity);
+        assertNull(result.getWebUri());
+        assertNull(result.getIntent().getData());
+        assertNull(result.getIntent().getType());
+
+        result.setWebUri(Uri.parse("https://example.com"));
+        chromeActivity.onProvideAssistContent(result);
+        assertNull(result.getWebUri());
     }
 
     @Test
@@ -559,7 +606,6 @@ public class ChromeActivityUnitTest {
         when(mTabModel.getProfile()).thenReturn(mProfile);
         when(mActivityTab.getUserDataHost()).thenReturn(userDataHost);
         when(mActivityTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
-        when(mWebDistillerUrlUtilsJni.isDistilledPage(any())).thenReturn(false);
 
         assertTrue(
                 chromeActivity.onMenuOrKeyboardAction(
@@ -684,7 +730,6 @@ public class ChromeActivityUnitTest {
         chromeActivity.mAreTabModelsInitialized = true;
 
         when(mTabModel.getProfile()).thenReturn(mProfile);
-        when(mProfile.isOffTheRecord()).thenReturn(false);
 
         when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
         when(mTabModel.getCount()).thenReturn(0);
@@ -708,7 +753,6 @@ public class ChromeActivityUnitTest {
         chromeActivity.mAreTabModelsInitialized = true;
 
         when(mTabModel.getProfile()).thenReturn(mProfile);
-        when(mProfile.isOffTheRecord()).thenReturn(false);
 
         when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
 
@@ -731,7 +775,6 @@ public class ChromeActivityUnitTest {
         TestChromeActivity chromeActivity = new TestChromeActivity();
 
         when(mTabModel.getProfile()).thenReturn(mProfile);
-        when(mProfile.isOffTheRecord()).thenReturn(false);
 
         assertTrue(
                 chromeActivity.onMenuOrKeyboardAction(R.id.preferences_id, /* fromMenu= */ true));
@@ -748,7 +791,6 @@ public class ChromeActivityUnitTest {
         chromeActivity.mIsTablet = false;
 
         when(mTabModel.getProfile()).thenReturn(mProfile);
-        when(mProfile.isOffTheRecord()).thenReturn(false);
 
         assertTrue(
                 chromeActivity.onMenuOrKeyboardAction(R.id.preferences_id, /* fromMenu= */ true));
@@ -767,7 +809,6 @@ public class ChromeActivityUnitTest {
         chromeActivity.mIsTablet = true;
 
         when(mTabModel.getProfile()).thenReturn(mProfile);
-        when(mProfile.isOffTheRecord()).thenReturn(false);
 
         assertTrue(
                 chromeActivity.onMenuOrKeyboardAction(R.id.preferences_id, /* fromMenu= */ true));
@@ -846,7 +887,6 @@ public class ChromeActivityUnitTest {
 
         int tabId = 123;
         Tab targetTab = mock(Tab.class);
-        when(targetTab.getId()).thenReturn(tabId);
 
         when(mTabModelSelector.getModelForTabId(tabId)).thenReturn(mTabModel);
         when(mTabModel.getTabById(tabId)).thenReturn(targetTab);
@@ -930,8 +970,6 @@ public class ChromeActivityUnitTest {
         TestChromeActivity chromeActivity = new TestChromeActivity();
         chromeActivity.mCurrentFocus =
                 ContentView.createContentView(mActivity, /* webContents= */ null);
-        when(mRootUiCoordinatorMock.getExclusiveAccessManager())
-                .thenReturn(mExclusiveAccessManager);
         KeyEvent escDown = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE);
 
         chromeActivity.dispatchKeyEvent(escDown);
@@ -943,8 +981,6 @@ public class ChromeActivityUnitTest {
     public void testDispatchKeyEvent_EscapeNotForwardedWhenFeatureDisabled() {
         TestChromeActivity chromeActivity = new TestChromeActivity();
         chromeActivity.mCurrentFocus = null;
-        when(mRootUiCoordinatorMock.getExclusiveAccessManager())
-                .thenReturn(mExclusiveAccessManager);
         KeyEvent escDown = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE);
 
         chromeActivity.dispatchKeyEvent(escDown);
@@ -1009,7 +1045,6 @@ public class ChromeActivityUnitTest {
                 ArgumentCaptor.forClass(TabModelSelectorObserver.class);
         verify(mTabModelSelector).addObserver(observerCaptor.capture());
         TabModelSelectorObserver observer = observerCaptor.getValue();
-        when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
         observer.onTabStateInitialized();
         ShadowLooper.idleMainLooper();
         assertEquals(1, chromeActivity.mRecreateCount);
@@ -1070,7 +1105,6 @@ public class ChromeActivityUnitTest {
 
         // Verify that the bounce-back cleared mHasDeferredConfigChange so the deferred check does
         // not schedule an observer or recreate.
-        setActivityResourcesConfiguration(chromeActivity, initialConfig);
         chromeActivity.setTabReparentingControllerForTesting(mReparentingController);
         chromeActivity.maybeRecreateForDeferredConfigChangeForTesting();
         ShadowLooper.idleMainLooper();
@@ -1088,7 +1122,6 @@ public class ChromeActivityUnitTest {
         Configuration movedConfig = new Configuration(initialConfig);
         movedConfig.densityDpi = MOVED_DENSITY_DPI;
         chromeActivity.performOnConfigurationChanged(movedConfig);
-        setActivityResourcesConfiguration(chromeActivity, movedConfig);
         chromeActivity.setTabReparentingControllerForTesting(mReparentingController);
         when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
         chromeActivity.maybeRecreateForDeferredConfigChangeForTesting();
@@ -1201,10 +1234,16 @@ public class ChromeActivityUnitTest {
         assertFalse(
                 chromeActivity.dispatchKeyEvent(
                         new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F1)));
+        assertFalse(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F11)));
         KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
         assertTrue(
                 chromeActivity.dispatchKeyEvent(
                         new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F1)));
+        assertTrue(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F11)));
 
         chromeActivity.mConsumeOnKeyDown = false;
         assertFalse(
@@ -1273,5 +1312,90 @@ public class ChromeActivityUnitTest {
         assertEquals(
                 KeyEventPreHandleResult.NOT_HANDLED,
                 chromeActivity.preHandleKeyboardEvent(searchDown));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.UNIVERSAL_KEYBOARD_HANDLING)
+    @DisableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testHandleKeyboardEvent_LegacyIgnoresNonAlphabeticF11() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        chromeActivity.mNativeInitialized = true;
+        chromeActivity.mConsumeOnKeyDown = true;
+
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(false);
+        assertFalse(
+                chromeActivity.handleKeyboardEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F11)));
+
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
+        assertTrue(
+                chromeActivity.handleKeyboardEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F11)));
+    }
+
+    @Test
+    public void testManagedByMenuAction() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        UserActionTester userActionTester = new UserActionTester();
+
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+
+        assertTrue(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.managed_by_menu_id, /* fromMenu= */ false));
+        assertEquals(0, userActionTester.getActionCount("MobileMenuManagedBy"));
+
+        assertTrue(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.managed_by_menu_id, /* fromMenu= */ true));
+        verify(mTabCreator, times(2))
+                .createNewTab(
+                        mLoadUrlParamsCaptor.capture(),
+                        eq(TabLaunchType.FROM_CHROME_UI),
+                        eq(mActivityTab));
+        assertEquals(UrlConstants.MANAGEMENT_URL, mLoadUrlParamsCaptor.getValue().getUrl());
+        assertEquals(1, userActionTester.getActionCount("MobileMenuManagedBy"));
+    }
+
+    @Test
+    public void testAutoDarkWebContentsMenuAction() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        UserActionTester userActionTester = new UserActionTester();
+
+        WebContentsDarkModeController.setInstanceForTesting(mDarkModeImpl);
+        TrackerFactory.setTrackerForTests(mTracker);
+        chromeActivity.setModalDialogManagerForTesting(mModalDialogManagerMock);
+
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+        when(mActivityTab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+
+        // Unhandled early-return when WebContents is null does not record the user action.
+        when(mActivityTab.getWebContents()).thenReturn(null);
+        assertFalse(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.auto_dark_web_contents_id, /* fromMenu= */ true));
+        assertEquals(0, userActionTester.getActionCount("MobileMenuAutoDark"));
+
+        when(mActivityTab.getWebContents()).thenReturn(mWebContents);
+        when(mDarkModeImpl.isEnabledForUrl(mProfile, JUnitTestGURLs.EXAMPLE_URL)).thenReturn(false);
+
+        assertTrue(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.auto_dark_web_contents_id, /* fromMenu= */ false));
+        assertEquals(0, userActionTester.getActionCount("MobileMenuAutoDark"));
+
+        assertTrue(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.auto_dark_web_contents_id, /* fromMenu= */ true));
+        verify(mDarkModeImpl, times(2))
+                .setEnabledForUrl(mProfile, JUnitTestGURLs.EXAMPLE_URL, true);
+        assertEquals(1, userActionTester.getActionCount("MobileMenuAutoDark"));
+
+        when(mDarkModeImpl.isEnabledForUrl(mProfile, JUnitTestGURLs.EXAMPLE_URL)).thenReturn(true);
+        assertTrue(
+                chromeActivity.onMenuOrKeyboardAction(
+                        R.id.auto_dark_web_contents_check_id, /* fromMenu= */ true));
+        verify(mDarkModeImpl).setEnabledForUrl(mProfile, JUnitTestGURLs.EXAMPLE_URL, false);
+        assertEquals(2, userActionTester.getActionCount("MobileMenuAutoDark"));
     }
 }

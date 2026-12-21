@@ -38,6 +38,7 @@
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
 #include "third_party/omnibox_proto/chrome_searchbox_stats.pb.h"
+#include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
 #include "ui/base/device_form_factor.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -151,6 +152,11 @@ TEST_F(TemplateURLTest, IsTrustedGoogleEngineInvalidatedByCopyFrom) {
 
   turl.CopyFrom(TemplateURL(google_data));
   EXPECT_TRUE(turl.IsTrustedGoogleEngine(search_terms_data_));
+
+  TemplateURLData spoofed_image_data(google_data);
+  spoofed_image_data.image_url = "https://attacker.com/exfil";
+  turl.CopyFrom(TemplateURL(spoofed_image_data));
+  EXPECT_FALSE(turl.IsTrustedGoogleEngine(search_terms_data_));
 }
 
 TEST_F(TemplateURLTest, IsTrustedGoogleEngineInvalidatedBySetURL) {
@@ -161,6 +167,74 @@ TEST_F(TemplateURLTest, IsTrustedGoogleEngineInvalidatedBySetURL) {
 
   turl.SetURL("http://www.google.com/search?q={searchTerms}");
   EXPECT_FALSE(turl.IsTrustedGoogleEngine(search_terms_data_));
+}
+
+TEST_F(TemplateURLTest, IsImageURLValid) {
+  // Empty image_url is invalid.
+  TemplateURLData empty_data;
+  empty_data.SetURL("https://www.google.com/search?q={searchTerms}");
+  EXPECT_FALSE(TemplateURL(empty_data).IsImageURLValid(search_terms_data_));
+
+  // Google engine with valid Google/Lens image_url is allowed.
+  TemplateURLData google_data;
+  google_data.SetURL("https://www.google.com/search?q={searchTerms}");
+  google_data.image_url = "{google:baseSearchByImageURL}upload";
+  EXPECT_TRUE(TemplateURL(google_data).IsImageURLValid(search_terms_data_));
+
+  google_data.image_url = "https://www.google.com/searchbyimage/upload";
+  EXPECT_TRUE(TemplateURL(google_data).IsImageURLValid(search_terms_data_));
+
+  google_data.image_url = "https://lens.google.com/v3/upload";
+  EXPECT_TRUE(TemplateURL(google_data).IsImageURLValid(search_terms_data_));
+
+  // Prepopulated Google engine is allowed.
+  TemplateURLData prepopulated_google_data(google_data);
+  prepopulated_google_data.prepopulate_id =
+      TemplateURLPrepopulateData::google.id;
+  EXPECT_TRUE(TemplateURL(prepopulated_google_data)
+                  .IsImageURLValid(search_terms_data_));
+
+  // Google engine with attacker, subdomain, HTTP, or invalid post params is
+  // rejected.
+  TemplateURLData spoofed_google_data;
+  spoofed_google_data.SetURL("https://www.google.com/search?q={searchTerms}");
+  spoofed_google_data.image_url = "https://attacker.com/exfil";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  spoofed_google_data.image_url = "https://attacker.google.com/exfil";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  spoofed_google_data.image_url = "http://www.google.com/searchbyimage/upload";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  spoofed_google_data.image_url = "http://lens.google.com/v3/upload";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  spoofed_google_data.image_url = "wss://lens.google.com/v3/upload";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  spoofed_google_data.image_url =
+      "{google:imageURL}https://lens.google.com/upload";
+  EXPECT_FALSE(
+      TemplateURL(spoofed_google_data).IsImageURLValid(search_terms_data_));
+
+  TemplateURLData invalid_post_params_data(google_data);
+  invalid_post_params_data.image_url_post_params = "bad_post_params";
+  EXPECT_FALSE(TemplateURL(invalid_post_params_data)
+                   .IsImageURLValid(search_terms_data_));
+
+  // Non-Google engine (e.g. Bing) with its own image_url remains allowed.
+  TemplateURLData bing_data;
+  bing_data.SetURL("https://www.bing.com/search?q={searchTerms}");
+  bing_data.image_url =
+      "https://www.bing.com/images/detail/search?iss=sbiupload";
+  bing_data.prepopulate_id = TemplateURLPrepopulateData::bing.id;
+  EXPECT_TRUE(TemplateURL(bing_data).IsImageURLValid(search_terms_data_));
 }
 
 TEST_F(TemplateURLTest, URLRefTestSearchTerms) {
@@ -4466,4 +4540,22 @@ TEST_F(TemplateURLTest, CanBeUsedForKeywordMatching) {
   // eligible.
   EXPECT_FALSE(create_turl(TemplateURLData::ActiveStatus::kFalse)
                    .CanBeUsedForKeywordMatching());
+}
+
+TEST_F(TemplateURLTest, ExtensionAskType) {
+  TemplateURLData data;
+  data.SetShortName(u"Agent");
+  data.SetKeyword(u"agent");
+  data.SetURL("chrome-extension://ext_id/?q={searchTerms}");
+
+  const base::Time install_time = base::Time::FromSecondsSinceUnixEpoch(100);
+  TemplateURL non_ask_turl(data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_id",
+                           install_time, false, /*is_agent_extension=*/false);
+  EXPECT_FALSE(non_ask_turl.is_ask_type());
+  EXPECT_EQ(non_ask_turl.GetFullName(), u"Agent");
+
+  TemplateURL ask_turl(data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_id",
+                       install_time, false, /*is_agent_extension=*/true);
+  EXPECT_TRUE(ask_turl.is_ask_type());
+  EXPECT_EQ(ask_turl.GetFullName(), u"Ask Agent");
 }

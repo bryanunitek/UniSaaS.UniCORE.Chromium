@@ -40,11 +40,13 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_extension_handler.h"
 #endif
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_panel_thread_observer.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_delegate.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_window_tracker.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_window_tracker_manager.h"
 #include "chrome/browser/contextual_tasks/entry_point_eligibility_manager.h"
@@ -146,9 +148,11 @@ class ForcedEmbeddedPageParamsUserData : public base::SupportsUserData::Data {
   base::flat_map<std::string, std::string> params_;
 };
 
-bool CanUseForcedEmbeddedPageParamsOverride(const Profile* profile) {
+bool CanUseProfileDebugOverride(const Profile* profile) {
   return profile && !profile->IsOffTheRecord() && !profile->IsGuestSession();
 }
+
+const void* const kDebugUiBordersUserDataKey = &kDebugUiBordersUserDataKey;
 
 // Checks whether `url` already contains `key` with `value`, matching either the
 // GURL-canonicalized raw query value (needed for code points that
@@ -398,6 +402,15 @@ bool IsActiveTabInContext(content::WebContents* web_contents) {
     }
   }
   return false;
+}
+
+// Returns true if the navigation was initiated by the browser or by a renderer
+// with a user gesture. Renderer-initiated navigations without a user gesture
+// must not trigger citation or thread-link handling, as a compromised side
+// panel renderer could otherwise probe cross-origin tabs via text fragment
+// lookups and tab-focus side-channels.
+bool CanHandleAsUserLinkClick(const content::OpenURLParams& url_params) {
+  return !url_params.is_renderer_initiated || url_params.user_gesture;
 }
 
 }  // namespace
@@ -1642,7 +1655,7 @@ bool ContextualTasksUiService::HandleNavigationImplPostRearchitecture(
         !url_params.user_gesture) {
       return true;
     }
-    if (!ShouldHandleCitationClick(url_params.url, source_contents)) {
+    if (!ShouldHandleCitationClick(url_params, source_contents)) {
       return false;
     }
   }
@@ -1692,7 +1705,7 @@ bool ContextualTasksUiService::HandleNavigationImplPostRearchitecture(
   }
 
   // Check if the navigation is a citation link or scroll-to-text link.
-  if (ShouldHandleCitationClick(url_params.url, source_contents)) {
+  if (ShouldHandleCitationClick(url_params, source_contents)) {
     return HandleCitationClick(std::move(url_params), source_contents, tab,
                                window_features);
   }
@@ -1895,7 +1908,7 @@ GURL ContextualTasksUiService::AddRequiredSidePanelUrlChanges(
 base::flat_map<std::string, std::string>
 ContextualTasksUiService::GetForcedEmbeddedPageParamsForProfile(
     const Profile* profile) {
-  if (CanUseForcedEmbeddedPageParamsOverride(profile)) {
+  if (CanUseProfileDebugOverride(profile)) {
     if (auto* user_data = static_cast<ForcedEmbeddedPageParamsUserData*>(
             profile->GetUserData(kForcedEmbeddedPageParamsUserDataKey))) {
       return user_data->params();
@@ -1908,7 +1921,7 @@ ContextualTasksUiService::GetForcedEmbeddedPageParamsForProfile(
 void ContextualTasksUiService::SetForcedEmbeddedPageParamsOverrideForProfile(
     Profile* profile,
     std::optional<base::flat_map<std::string, std::string>> params) {
-  if (!CanUseForcedEmbeddedPageParamsOverride(profile)) {
+  if (!CanUseProfileDebugOverride(profile)) {
     return;
   }
   if (!params.has_value()) {
@@ -1926,6 +1939,28 @@ void ContextualTasksUiService::SetForcedEmbeddedPageParamsOverrideForProfile(
       std::make_unique<ForcedEmbeddedPageParamsUserData>(std::move(sanitized)));
 }
 
+// static
+bool ContextualTasksUiService::IsDebugUiBordersEnabledForProfile(
+    const Profile* profile) {
+  return CanUseProfileDebugOverride(profile) &&
+         profile->GetUserData(kDebugUiBordersUserDataKey) != nullptr;
+}
+
+// static
+void ContextualTasksUiService::SetDebugUiBordersEnabledForProfile(
+    Profile* profile,
+    bool enabled) {
+  if (!CanUseProfileDebugOverride(profile)) {
+    return;
+  }
+  if (enabled) {
+    profile->SetUserData(kDebugUiBordersUserDataKey,
+                         std::make_unique<base::SupportsUserData::Data>());
+  } else {
+    profile->RemoveUserData(kDebugUiBordersUserDataKey);
+  }
+}
+
 bool ContextualTasksUiService::IsWebContentsInSidePanel(
     content::WebContents* web_contents) const {
   return ContextualTasksPanelController::IsWebContentsInPanel(web_contents);
@@ -1940,12 +1975,14 @@ bool ContextualTasksUiService::IsAllowedSidePanelUrl(const GURL& url) {
 }
 
 bool ContextualTasksUiService::ShouldHandleCitationClick(
-    const GURL& url,
+    const content::OpenURLParams& url_params,
     content::WebContents* source_contents) {
-  if (!IsWebContentsInSidePanel(source_contents)) {
+  if (!CanHandleAsUserLinkClick(url_params) ||
+      !IsWebContentsInSidePanel(source_contents)) {
     return false;
   }
 
+  const GURL& url = url_params.url;
   if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
     return false;
   }
@@ -2008,6 +2045,17 @@ bool ContextualTasksUiService::HandleCitationClick(
     content::WebContents* source_contents,
     tabs::TabInterface* tab,
     const blink::mojom::WindowFeatures& window_features) {
+  // TODO(crbug.com/533072235): Clean up this fallback once HandleCitationClick
+  // is only called after ShouldHandleCitationClick has already been checked.
+  // Renderer-initiated navigations without a user gesture must not be treated
+  // as citation clicks, as focusing existing tabs or running text-fragment
+  // lookups would expose a cross-origin side-channel to a compromised
+  // side-panel renderer. Route them as standard external navigations instead.
+  if (!CanHandleAsUserLinkClick(url_params)) {
+    return HandleSidePanelExternalNavigation(
+        std::move(url_params), source_contents, tab, window_features);
+  }
+
   const GURL url = url_params.url;
   OMNIBOX_LOG("nav_trace") << "ContextualTasks HandleCitationClick: "
                            << url.spec();
@@ -2248,6 +2296,17 @@ bool ContextualTasksUiService::HandleSidePanelExternalNavigation(
     content::WebContents* source_contents,
     tabs::TabInterface* tab,
     const blink::mojom::WindowFeatures& window_features) {
+  // Block renderer-initiated external navigations without a verified user
+  // gesture so a compromised side panel renderer cannot bypass the popup
+  // blocker and spawn tabs programmatically.
+  if (!CanHandleAsUserLinkClick(url_params)) {
+    OMNIBOX_LOG("nav_trace")
+        << "ContextualTasks HandleSidePanelExternalNavigation: blocking "
+           "renderer-initiated external navigation without user gesture: "
+        << url_params.url.spec();
+    return true;
+  }
+
   BrowserWindowInterface* browser_window =
       webui::GetBrowserWindowInterface(source_contents);
   if (!browser_window && tab) {
@@ -2440,7 +2499,8 @@ void ContextualTasksUiService::OpenUrl(
     nav_params.initiator_origin = url::Origin();
   }
 
-  if (contextual_tasks::IsContextualTasksClobberActiveTabEnabled() &&
+  if (CanHandleAsUserLinkClick(url_params) &&
+      contextual_tasks::IsContextualTasksClobberActiveTabEnabled() &&
       (url_params.disposition ==
            ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
        url_params.disposition ==
@@ -2613,8 +2673,7 @@ bool ContextualTasksUiService::HandleNavigationImpl(
     // pre-rearchitecture logic is cleaned up.
     if (!is_mobile_ua && !is_exempt &&
         !base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks) &&
-        base::FeatureList::IsEnabled(
-            contextual_tasks::kContextualTasksSidePanel)) {
+        contextual_tasks::IsContextualTasksUIEnabled()) {
       ScheduleRedirectWebUIUrlToAim(
           std::move(url_params),
           source_contents ? source_contents->GetWeakPtr() : nullptr, tab);
@@ -3128,10 +3187,14 @@ bool ContextualTasksUiService::HandleNavigationImpl(
     // A message about how to treat links is only received from aim pages. In
     // lens flows, link behavior is still treated as best-guess since the SRP
     // doesn't message the browser when a link is clicked - search results
-    // links still need to be opened as a thread link.
-    if (base::FeatureList::IsEnabled(kAimTriggeredThreadLinks) &&
-        !is_nav_from_embedded_non_ai_page) {
-      if (is_forward_link_navigation) {
+    // links still need to be opened as a thread link. Renderer-initiated
+    // navigations without a user gesture must also enter this non-thread
+    // branch (and not be treated as thread links) to avoid exposing tab-focus
+    // and text-fragment lookup side-channels to a compromised renderer.
+    if ((base::FeatureList::IsEnabled(kAimTriggeredThreadLinks) &&
+         !is_nav_from_embedded_non_ai_page) ||
+        !CanHandleAsUserLinkClick(url_params)) {
+      if (is_forward_link_navigation && CanHandleAsUserLinkClick(url_params)) {
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE,
             base::BindOnce(
@@ -4064,6 +4127,36 @@ void ContextualTasksUiService::StartTaskUiInSidePanelImpl(
   // load the URL into the already loaded contextual tasks UI.
   auto* helper = ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
       panel_contents);
+  const bool is_waiting_for_url =
+      helper->task_id().has_value() &&
+      IsTaskWaitingForUrl(helper->task_id().value());
+  if (IsContextualTasksSidePanelRearchitectureEnabled() &&
+      !is_waiting_for_url &&
+      ShouldResetZeroStateForAskGoogleEntryPoint(url, this,
+                                                 options.entry_point)) {
+    auto* thread_observer =
+        ContextualTasksPanelThreadObserver::FromWebContents(panel_contents);
+    if (!thread_observer || !thread_observer->MoveToNewTask().has_value()) {
+      ContextualTasksWebContentsUserData::GetOrCreateForWebContents(
+          panel_contents)
+          ->ClearInputPlateState();
+    }
+    if (session_handle && helper->task_id().has_value()) {
+      AssociateSessionTabsToTask(session_handle.get(),
+                                 helper->task_id().value());
+      helper->SetTaskSession(helper->task_id().value(),
+                             std::move(session_handle),
+                             /*input_state_model=*/nullptr);
+    }
+    if (helper->task_id().has_value()) {
+      SetInitialEntryPointForTask(helper->task_id().value(),
+                                  options.entry_point);
+    }
+    LoadUrlInSidePanel(panel_contents,
+                       AppendAimEntryPointParams(url, options.entry_point));
+    return;
+  }
+
   if (session_handle && helper->task_id().has_value()) {
     AssociateSessionTabsToTask(session_handle.get(), helper->task_id().value());
     helper->SetTaskSession(helper->task_id().value(), std::move(session_handle),
@@ -4072,8 +4165,7 @@ void ContextualTasksUiService::StartTaskUiInSidePanelImpl(
   // If the task was waiting for a URL to be generated (e.g. opened early
   // with ghost loader but no URL), provide the URL now to unblock the WebUI's
   // initial pull request via GetUrlForTask.
-  if (helper->task_id().has_value() &&
-      IsTaskWaitingForUrl(helper->task_id().value())) {
+  if (is_waiting_for_url) {
     OnInitialThreadUrlAvailable(helper->task_id().value(), url);
     if (IsContextualTasksSidePanelRearchitectureEnabled()) {
       LoadUrlInSidePanel(
@@ -4084,11 +4176,6 @@ void ContextualTasksUiService::StartTaskUiInSidePanelImpl(
   }
 
   if (IsContextualTasksSidePanelRearchitectureEnabled()) {
-    if (ShouldResetZeroStateForAskGoogleEntryPoint(url, this,
-                                                   options.entry_point)) {
-      // TODO(crbug.com/537842795): Understand if this flow is possible in the
-      // rearchitecture and handle accordingly. For now, just load the URL.
-    }
     LoadUrlInSidePanel(panel_contents, url);
     return;
   }

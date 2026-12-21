@@ -1362,6 +1362,7 @@ Called by update_protocol_commands_enum.py.-->
   <int value="120"
       label="ElementAccessibilityIssue::InteractiveContentMenuDescendant"/>
   <int value="121" label="ElementAccessibilityIssue::TextMenuDescendant"/>
+  <int value="122" label="GenericIssue::InterestForOnPopoverInvoker"/>
 </enum>
 
 <enum name="DevToolsIssuesPanelIssueExpanded">
@@ -1655,6 +1656,16 @@ Called by update_protocol_commands_enum.py.-->
   <int value="36" label="text/javascript+snippet"/>
   <int value="37" label="text/javascript+eval"/>
 </enum>
+
+<!-- LINT.IfChange(DevToolsNetworkEventsInBrowserResponseRecordLookup) -->
+
+<enum name="DevToolsNetworkEventsInBrowserResponseRecordLookup">
+  <int value="0" label="Hit"/>
+  <int value="1" label="Miss"/>
+  <int value="2" label="LateRecordArrived"/>
+</enum>
+
+<!-- LINT.ThenChange(//content/browser/devtools/protocol/network_event_builders.h:DevToolsNetworkEventsInBrowserResponseRecordLookup) -->
 
 <enum name="DevToolsOpenedByAction">
   <int value="1" label="Main menu or main shortcut"/>

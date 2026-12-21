@@ -9,11 +9,14 @@
 #include <variant>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/check.h"
 #include "base/check_op.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notimplemented.h"
+#include "base/task/sequenced_task_runner.h"
 #include "components/sync/service/sync_service_utils.h"
 #include "components/trusted_vault/trusted_vault_key_and_version.h"
 #include "content/public/browser/browser_thread.h"
@@ -27,14 +30,16 @@
 namespace jni_zero {
 
 template <>
-inline trusted_vault::TrustedVaultKeyAndVersion
-FromJniType<trusted_vault::TrustedVaultKeyAndVersion>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_object) {
-  return trusted_vault::TrustedVaultKeyAndVersion(
-      Java_TrustedVaultKeyAndVersion_getKey(env, j_object),
-      Java_TrustedVaultKeyAndVersion_getVersion(env, j_object));
-}
+struct FromJniTrait<trusted_vault::TrustedVaultKeyAndVersion,
+                    JTrustedVaultKeyAndVersion> {
+  static trusted_vault::TrustedVaultKeyAndVersion Convert(
+      JNIEnv* env,
+      JavaRef<JTrustedVaultKeyAndVersion> j_object) {
+    return trusted_vault::TrustedVaultKeyAndVersion(
+        Java_TrustedVaultKeyAndVersion_getKey(env, j_object),
+        Java_TrustedVaultKeyAndVersion_getVersion(env, j_object));
+  }
+};
 
 }  // namespace jni_zero
 
@@ -109,14 +114,14 @@ TrustedVaultClientAndroid::TrustedVaultClientAndroid(
     const GetAccountInfoByGaiaIdCallback& gaia_account_info_by_gaia_id_cb)
     : security_domain_id_(security_domain_id),
       gaia_account_info_by_gaia_id_cb_(gaia_account_info_by_gaia_id_cb) {
-  JNIEnv* const env = base::android::AttachCurrentThread();
+  JNIEnv* const env = jni_zero::AttachCurrentThread();
   Java_TrustedVaultClient_registerNative(
       env, reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_));
 }
 
 TrustedVaultClientAndroid::~TrustedVaultClientAndroid() {
-  JNIEnv* const env = base::android::AttachCurrentThread();
+  JNIEnv* const env = jni_zero::AttachCurrentThread();
   Java_TrustedVaultClient_unregisterNative(
       env, reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_));
@@ -191,7 +196,7 @@ void TrustedVaultClientAndroid::CanEnrollCompleted(JNIEnv* env,
 void TrustedVaultClientAndroid::EnrollCompleted(
     JNIEnv* env,
     int32_t request_id,
-    const base::android::JavaRef<jbyteArray>& key,
+    jni_zero::JavaRef<jbyteArray> key,
     int32_t key_version) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
 
@@ -242,7 +247,7 @@ void TrustedVaultClientAndroid::FetchKeys(
   // Trigger the fetching keys from the implementation in Java, which will
   // eventually call FetchKeysCompleted().
   Java_TrustedVaultClient_fetchKeys(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_), request_id, account_info);
 }
 
@@ -252,12 +257,10 @@ void TrustedVaultClientAndroid::StoreKeys(
     int last_key_version,
     std::optional<TrustedVaultUserActionTriggerForUMA> trigger) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  JNIEnv* const env = base::android::AttachCurrentThread();
-  const base::android::ScopedJavaLocalRef<jobjectArray> java_keys =
-      base::android::ToJavaArrayOfByteArray(env, keys);
+  JNIEnv* const env = jni_zero::AttachCurrentThread();
   Java_TrustedVaultClient_storeKeys(env, reinterpret_cast<intptr_t>(this),
                                     static_cast<int32_t>(security_domain_id_),
-                                    gaia_id, java_keys, last_key_version);
+                                    gaia_id, keys, last_key_version);
 }
 
 void TrustedVaultClientAndroid::MarkLocalKeysAsStale(
@@ -274,7 +277,7 @@ void TrustedVaultClientAndroid::MarkLocalKeysAsStale(
   // The Java implementation will eventually call
   // MarkLocalKeysAsStaleCompleted().
   Java_TrustedVaultClient_markLocalKeysAsStale(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_), request_id, account_info);
 }
 
@@ -292,7 +295,7 @@ void TrustedVaultClientAndroid::GetIsRecoverabilityDegraded(
   // The Java implementation will eventually call
   // MarkLocalKeysAsStaleCompleted().
   Java_TrustedVaultClient_getIsRecoverabilityDegraded(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_), request_id, account_info);
 }
 
@@ -325,8 +328,8 @@ void TrustedVaultClientAndroid::AddTrustedRecoveryMethod(
   const RequestId request_id =
       RegisterNewOngoingRequest(OngoingAddTrustedRecoveryMethod(std::move(cb)));
 
-  JNIEnv* const env = base::android::AttachCurrentThread();
-  const base::android::ScopedJavaLocalRef<jbyteArray> java_public_key =
+  JNIEnv* const env = jni_zero::AttachCurrentThread();
+  const jni_zero::ScopedJavaLocalRef<jbyteArray> java_public_key =
       base::android::ToJavaByteArray(env, public_key);
 
   // The Java implementation will eventually call
@@ -342,6 +345,18 @@ void TrustedVaultClientAndroid::ClearLocalDataForAccount(
   // Not relevant for Android implementation.
 }
 
+void TrustedVaultClientAndroid::IsEnrolled(
+    const CoreAccountInfo& account_info,
+    base::OnceCallback<void(bool, Staleness)> cb) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  CHECK(cb);
+  // TODO(crbug.com/597660361): Implement for Android and migrate
+  // `PasskeySecurityDomainChecker` to use `TrustedVaultClient`.
+  NOTIMPLEMENTED();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(std::move(cb), false, Staleness::kUnknown));
+}
+
 void TrustedVaultClientAndroid::CanEnroll(const CoreAccountInfo& account_info,
                                           base::OnceCallback<void(bool)> cb) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
@@ -353,7 +368,7 @@ void TrustedVaultClientAndroid::CanEnroll(const CoreAccountInfo& account_info,
 
   // The Java implementation will eventually call CanEnrollCompleted().
   Java_TrustedVaultClient_canEnroll(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_), request_id, account_info);
 }
 
@@ -369,7 +384,7 @@ void TrustedVaultClientAndroid::Enroll(
 
   // The Java implementation will eventually call EnrollCompleted().
   Java_TrustedVaultClient_enroll(
-      base::android::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
+      jni_zero::AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
       static_cast<int32_t>(security_domain_id_), request_id, account_info);
 }
 

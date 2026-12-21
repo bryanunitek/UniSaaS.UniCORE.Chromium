@@ -4,11 +4,13 @@
 
 #include "media/gpu/mac/vt_video_encode_accelerator_mac.h"
 
+#include <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -17,6 +19,7 @@
 #include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
 #include "base/apple/osstatus_logging.h"
+#include "base/check.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
@@ -37,7 +40,10 @@
 #include "base/trace_event/trace_event.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
+#include "gpu/command_buffer/common/scheduling_priority.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
+#include "gpu/command_buffer/common/sync_token.h"
+#include "gpu/command_buffer/service/scheduler.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_manager.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
 #include "media/base/bitrate.h"
@@ -479,6 +485,57 @@ base::apple::ScopedCFTypeRef<CFDictionaryRef> CreateSourceImageBufferAttributes(
       NSToCFOwnershipCast(attrs));
 }
 
+void* ZeroingCFAllocate(CFIndex alloc_size,
+                        CFOptionFlags /*hint*/,
+                        void* /*info*/) {
+  if (alloc_size < 0) {
+    return nullptr;
+  }
+  return std::calloc(1, alloc_size == 0 ? 1 : static_cast<size_t>(alloc_size));
+}
+
+void* ZeroingCFReallocate(void* ptr,
+                          CFIndex new_size,
+                          CFOptionFlags hint,
+                          void* info) {
+  if (new_size <= 0) {
+    std::free(ptr);
+    return nullptr;
+  }
+  if (!ptr) {
+    return ZeroingCFAllocate(new_size, hint, info);
+  }
+  return std::realloc(ptr, static_cast<size_t>(new_size));
+}
+
+void ZeroingCFDeallocate(void* ptr, void* /*info*/) {
+  std::free(ptr);
+}
+
+// Returns a process-global CFAllocator backed by calloc() for
+// VTCompressionSessionCreate().
+// TODO(crbug.com/597012836): Remove once fixed in macOS VideoToolbox
+// (see also crbug.com/594747437).
+CFAllocatorRef GetZeroingCFAllocator() {
+  static const CFAllocatorRef kAllocator = [] {
+    CFAllocatorContext context = {
+        .version = 0,
+        .info = nullptr,
+        .retain = nullptr,
+        .release = nullptr,
+        .copyDescription = nullptr,
+        .allocate = &ZeroingCFAllocate,
+        .reallocate = &ZeroingCFReallocate,
+        .deallocate = &ZeroingCFDeallocate,
+        .preferredSize = nullptr,
+    };
+    CFAllocatorRef allocator = CFAllocatorCreate(kCFAllocatorDefault, &context);
+    CHECK(allocator);
+    return allocator;
+  }();
+  return kAllocator;
+}
+
 base::expected<video_toolbox::ScopedVTCompressionSessionRef, OSStatus>
 CreateCompressionSession(
     VideoCodecProfile profile,
@@ -555,7 +612,7 @@ CreateCompressionSession(
     // pool when Scheduler-Loop Quarantine is enabled (crbug.com/584749151).
     base::ScopedSafetyChecksExclusion excluded;
     return VTCompressionSessionCreate(
-        kCFAllocatorDefault, input_size.width(), input_size.height(),
+        GetZeroingCFAllocator(), input_size.width(), input_size.height(),
         VideoCodecToCMVideoCodec(VideoCodecProfileToVideoCodec(profile)),
         NSToCFPtrCast(encoder_spec), source_image_buffer_attributes,
         /*compressedDataAllocator=*/nullptr, output_callback,
@@ -736,14 +793,17 @@ using PixelBufferResolvedCB =
 using CommandBufferHelperResolvedCB =
     base::OnceCallback<void(scoped_refptr<CommandBufferHelper>)>;
 
-// Called after the acquire sync token is released.
+// Called on the GPU thread after the acquire sync tokens are released.
 void CreatePixelBufferFromSharedImage(scoped_refptr<CommandBufferHelper> helper,
                                       scoped_refptr<VideoFrame> frame,
-                                      PixelBufferResolvedCB done_cb) {
+                                      PixelBufferResolvedCB done_cb,
+                                      base::ScopedClosureRunner done_guard) {
   TRACE_EVENT0("media",
                "VTVideoEncodeAccelerator::CreatePixelBufferFromSharedImage");
+  done_guard.ReplaceClosure(base::OnceClosure());
   DCHECK(helper);
   DCHECK(frame);
+  DCHECK(frame->HasSharedImage());
 
   gpu::SharedImageManager* shared_image_manager =
       helper->GetSharedImageManager();
@@ -805,31 +865,6 @@ void CreatePixelBufferFromSharedImage(scoped_refptr<CommandBufferHelper> helper,
 
   std::move(done_cb).Run(std::move(pixel_buffer), std::move(access),
                          EncoderStatus::Codes::kOk);
-}
-
-// Waits for |frame|'s acquire sync token, then creates a CVPixelBuffer.
-void ResolveSharedImageOnGpuThread(scoped_refptr<CommandBufferHelper> helper,
-                                   scoped_refptr<VideoFrame> frame,
-                                   PixelBufferResolvedCB done_cb,
-                                   base::ScopedClosureRunner done_guard) {
-  DCHECK(helper);
-  DCHECK(frame);
-  DCHECK(frame->HasSharedImage());
-
-  std::vector<gpu::SyncToken> sync_tokens =
-      frame->shared_image()->GetSyncTokensForVideoFrame(
-          frame->acquire_sync_token());
-  helper->WaitForSyncTokens(
-      std::move(sync_tokens),
-      base::BindOnce(
-          [](scoped_refptr<CommandBufferHelper> helper,
-             scoped_refptr<VideoFrame> frame, PixelBufferResolvedCB callback,
-             base::ScopedClosureRunner callback_guard) {
-            callback_guard.ReplaceClosure(base::OnceClosure());
-            CreatePixelBufferFromSharedImage(
-                std::move(helper), std::move(frame), std::move(callback));
-          },
-          helper, std::move(frame), std::move(done_cb), std::move(done_guard)));
 }
 
 }  // namespace
@@ -903,14 +938,17 @@ struct VTVideoEncodeAccelerator::BitstreamBufferRef {
   const size_t size;
 };
 
-VTVideoEncodeAccelerator::VTVideoEncodeAccelerator()
-    : task_runner_(base::SequencedTaskRunner::GetCurrentDefault()) {
+VTVideoEncodeAccelerator::VTVideoEncodeAccelerator(
+    gpu::Scheduler* gpu_scheduler)
+    : task_runner_(base::SequencedTaskRunner::GetCurrentDefault()),
+      gpu_scheduler_(gpu_scheduler) {
   encoder_weak_ptr_ = encoder_weak_factory_.GetWeakPtr();
 }
 
 VTVideoEncodeAccelerator::~VTVideoEncodeAccelerator() {
   DVLOG(3) << __func__;
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  DCHECK(wait_sequence_id_.is_null());
 
   // Flush the compression session and make it join its internal threads. After
   // this, no callbacks will be issued by the session and we can proceed with
@@ -1161,12 +1199,35 @@ void VTVideoEncodeAccelerator::Encode(
     return;
   }
 
-  if (frame->HasSharedImage() && !frame->HasMappableSharedImage() &&
-      !CanEncodeOpaqueSharedImage(*frame)) {
-    NotifyErrorStatus(
-        {EncoderStatus::Codes::kEncoderFailedEncode,
-         "Unsupported opaque SharedImage for VideoToolbox encode"});
-    return;
+  const bool is_opaque_shared_image =
+      frame->HasSharedImage() && !frame->HasMappableSharedImage();
+  if (is_opaque_shared_image) {
+    if (!CanEncodeOpaqueSharedImage(*frame)) {
+      NotifyErrorStatus(
+          {EncoderStatus::Codes::kEncoderFailedEncode,
+           "Unsupported opaque SharedImage for VideoToolbox encode"});
+      return;
+    }
+  } else {
+    if (!IsInputFrameFormatSupported(*frame)) {
+      FailPendingEncodes({EncoderStatus::Codes::kInvalidInputFrame,
+                          "Unsupported input frame format " +
+                              VideoPixelFormatToString(frame->format()) +
+                              " for session format " +
+                              VideoPixelFormatToString(input_format_)});
+      return;
+    }
+    if (!frame->HasMappableSharedImage() &&
+        (frame->coded_size() != input_visible_size_ ||
+         frame->visible_rect() != gfx::Rect(input_visible_size_))) {
+      FailPendingEncodes(
+          {EncoderStatus::Codes::kInvalidInputFrame,
+           "Invalid CPU frame geometry: coded_size=" +
+               frame->coded_size().ToString() +
+               ", visible_rect=" + frame->visible_rect().ToString() +
+               ", expected=" + input_visible_size_.ToString()});
+      return;
+    }
   }
 
   pending_encode_queue_.push_back(
@@ -1194,6 +1255,12 @@ void VTVideoEncodeAccelerator::ProcessPendingEncodes() {
         return;
       }
 
+      CHECK(gpu_scheduler_);
+      if (wait_sequence_id_.is_null()) {
+        wait_sequence_id_ = gpu_scheduler_->CreateSequence(
+            gpu::SchedulingPriority::kNormal, gpu_task_runner_);
+      }
+
       pending->resolve_requested = true;
       auto resolve_cb = base::BindPostTaskToCurrentDefault(base::BindOnce(
           &VTVideoEncodeAccelerator::OnSharedImageResolved, encoder_weak_ptr_));
@@ -1208,17 +1275,23 @@ void VTVideoEncodeAccelerator::ProcessPendingEncodes() {
                  "SharedImage sync token wait was cancelled"});
           },
           std::move(resolve_cancelled_cb)));
-      gpu_task_runner_->PostTask(
-          FROM_HERE,
-          base::BindOnce(&ResolveSharedImageOnGpuThread, command_buffer_helper_,
-                         pending->frame, std::move(resolve_success_cb),
-                         std::move(resolve_guard)));
+      std::vector<gpu::SyncToken> sync_tokens =
+          pending->frame->shared_image()->GetSyncTokensForVideoFrame(
+              pending->frame->acquire_sync_token());
+      gpu_scheduler_->ScheduleTask(gpu::Scheduler::Task(
+          wait_sequence_id_,
+          base::BindOnce(&CreatePixelBufferFromSharedImage,
+                         command_buffer_helper_, pending->frame,
+                         std::move(resolve_success_cb),
+                         std::move(resolve_guard)),
+          std::move(sync_tokens)));
       return;
     }
 
     auto encode = std::move(pending_encode_queue_.front());
     pending_encode_queue_.pop_front();
-    auto pixel_buffer = WrapVideoFrameInCVPixelBuffer(encode->frame);
+    auto pixel_buffer =
+        WrapVideoFrameInCVPixelBuffer(encode->frame, &copy_pixel_buffer_pool_);
     if (!pixel_buffer) {
       FailPendingEncodes({EncoderStatus::Codes::kEncoderFailedEncode,
                           "WrapVideoFrameInCVPixelBuffer failed"});
@@ -1536,6 +1609,15 @@ void VTVideoEncodeAccelerator::Destroy() {
   DVLOG(3) << __func__;
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   pending_encode_queue_.clear();
+  if (!wait_sequence_id_.is_null()) {
+    gpu_scheduler_->DestroySequence(wait_sequence_id_);
+    wait_sequence_id_ = gpu::SequenceId();
+  }
+  if (copy_pixel_buffer_pool_) {
+    CVPixelBufferPoolFlush(copy_pixel_buffer_pool_.get(),
+                           kCVPixelBufferPoolFlushExcessBuffers);
+    copy_pixel_buffer_pool_.reset();
+  }
   delete this;
 }
 
@@ -2111,6 +2193,27 @@ bool VTVideoEncodeAccelerator::CanEncodeOpaqueSharedImage(
              gpu::SHARED_IMAGE_USAGE_VIDEO_DECODE |
              gpu::SHARED_IMAGE_USAGE_VIDEO_ENCODE_ACCELERATOR) &&
          std::ranges::contains(gpu_supported_pixel_formats_, frame.format());
+}
+
+bool VTVideoEncodeAccelerator::IsInputFrameFormatSupported(
+    const VideoFrame& frame) const {
+  DCHECK(!frame.HasSharedImage() || frame.HasMappableSharedImage());
+  const VideoPixelFormat format = frame.format();
+  if (format == input_format_) {
+    return true;
+  }
+  if (frame.HasMappableSharedImage()) {
+    // 8-bit 4:2:0 sessions initialized with I420 (e.g. RTCVideoEncoder
+    // screenshare) may switch to NV12 mappable SharedImages.
+    if (input_format_ == PIXEL_FORMAT_I420 && format == PIXEL_FORMAT_NV12) {
+      return true;
+    }
+    return std::ranges::contains(gpu_supported_pixel_formats_, format);
+  }
+  // 8-bit 4:2:0 sessions initialized with NV12 also accept I420 CPU/SHMEM
+  // frames (e.g. VideoEncodeAcceleratorAdapter::PrepareCpuFrame and
+  // RTCVideoEncoder software fallback).
+  return input_format_ == PIXEL_FORMAT_NV12 && format == PIXEL_FORMAT_I420;
 }
 
 base::TimeDelta VTVideoEncodeAccelerator::AssignMonotonicTimestamp() {

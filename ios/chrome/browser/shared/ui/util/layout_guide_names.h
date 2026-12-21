@@ -27,12 +27,11 @@ extern GuideName* const kSecondaryToolbarGuide;
 // A guide that is constrained to match the frame of the omnibox when it's in
 // the primary toolbar.
 extern GuideName* const kTopOmniboxGuide;
-// A guide that is constrained to match the frame of the leading image view in
-// the omnibox.
-extern GuideName* const kOmniboxLeadingImageGuide;
-// A guide that is constrained to match the frame of the text field in the
-// omnibox.
-extern GuideName* const kOmniboxTextFieldGuide;
+// A guide that is constrained to match the frame of the active location bar
+// steady view, whether it is in the primary or secondary toolbar. Note that
+// the referenced view may be hidden (e.g. during Glass Toolbar fullscreen or
+// when the location bar is hidden on the NTP).
+extern GuideName* const kLocationBarSteadyViewGuide;
 // A guide that is constrained to match the frame of the back button's image.
 extern GuideName* const kBackButtonGuide;
 // A guide that is constrained to match the frame of the forward button's image.
@@ -65,8 +64,6 @@ extern GuideName* const kAutofillFirstSuggestionGuide;
 // A guide that is constrained to match the frame of the Lens button in the
 // omnibox keyboard accessory view.
 extern GuideName* const kLensKeyboardButtonGuide;
-// A guide that is constrained to match the frame of the Magic Stack on the NTP.
-extern GuideName* const kMagicStackGuide;
 // A guide that is constrained to match the frame of the Contextual Panel's
 // entrypoint when it is large, otherwise this stays nil.
 extern GuideName* const kContextualPanelLargeEntrypointGuide;
@@ -79,9 +76,6 @@ extern GuideName* const kFakeboxLensIconGuide;
 // A guide that is constrained to match the frame of the lens overlay
 // entrypoint.
 extern GuideName* const kLensOverlayEntrypointGuide;
-// A guide that is constrained to match the frame of the PageActionMenu
-// entrypoint.
-extern GuideName* const kPageActionMenuEntrypointGuide;
 // A guide that is constrained to match the frame of the Reader Mode options.
 extern GuideName* const kReaderModeOptionsEntrypointGuide;
 // A guide that is constrained to match the frame of the identity disc button on

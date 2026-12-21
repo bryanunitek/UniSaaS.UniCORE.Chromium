@@ -20,7 +20,6 @@
 #import "base/test/run_until.h"
 #import "base/test/test_future.h"
 #import "base/time/time.h"
-#import "base/timer/timer.h"
 #import "components/infobars/core/confirm_infobar_delegate.h"
 #import "components/infobars/core/infobar.h"
 #import "components/keyed_service/core/service_access_type.h"
@@ -37,6 +36,7 @@
 #import "ios/chrome/app/application_delegate/app_state.h"
 #import "ios/chrome/app/application_delegate/fake_startup_information.h"
 #import "ios/chrome/app/profile/profile_state.h"
+#import "ios/chrome/browser/credential_provider/model/credential_provider_migrator.h"
 #import "ios/chrome/browser/credential_provider/model/fake_credential_provider_settings_handler.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_account_password_store_factory.h"
@@ -54,6 +54,7 @@
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
+#import "ios/chrome/browser/signin/model/signin_test_util.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/webauthn/model/ios_passkey_model_factory.h"
@@ -85,7 +86,13 @@ class CredentialProviderMigratorAppAgentTest : public PlatformTest {
     PlatformTest::SetUp();
     ClearAppGroupUserDefaults();
 
-    profile_ = profile_manager_.AddProfileWithBuilder(CreateProfileBuilder());
+    TestProfileIOS::Builder builder = CreateProfileBuilder();
+    builder.AddTestingFactory(
+        AuthenticationServiceFactory::GetInstance(),
+        AuthenticationServiceFactory::GetDefaultFactory());
+    builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
+                              base::BindOnce(&CreateTestSyncService));
+    profile_ = profile_manager_.AddProfileWithBuilder(std::move(builder));
     passkey_model_ = static_cast<webauthn::TestPasskeyModel*>(
         IOSPasskeyModelFactory::GetForProfile(profile_));
 
@@ -140,15 +147,11 @@ class CredentialProviderMigratorAppAgentTest : public PlatformTest {
     PlatformTest::TearDown();
   }
 
-  // Returns a `TestProfileIOS::Builder` configured with the factories required
-  // by `CredentialProviderMigratorAppAgent`.
+  // Returns a `TestProfileIOS::Builder` configured with the password store and
+  // passkey model testing factories required by
+  // `CredentialProviderMigratorAppAgent`.
   TestProfileIOS::Builder CreateProfileBuilder() {
     TestProfileIOS::Builder builder;
-    builder.AddTestingFactory(
-        AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetDefaultFactory());
-    builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
-                              base::BindOnce(&CreateTestSyncService));
     builder.AddTestingFactory(
         IOSChromeProfilePasswordStoreFactory::GetInstance(),
         base::BindOnce(&password_manager::BuildPasswordStore<
@@ -239,7 +242,7 @@ class CredentialProviderMigratorAppAgentTest : public PlatformTest {
       return testing::AssertionFailure() << "store is nil";
     }
     for (ArchivableCredential* credential in credentials) {
-      [store addCredential:credential];
+      [store addOrUpdateCredential:credential];
     }
     base::test::TestFuture<NSError*> save_future;
     [store saveDataWithCompletion:base::CallbackToBlock(
@@ -268,6 +271,19 @@ class CredentialProviderMigratorAppAgentTest : public PlatformTest {
           base::Time::Now().InMillisecondsSinceUnixEpoch();
     }
     return TestPasskeyCredential(overrides);
+  }
+
+  // Connects a new background `SceneState` to `profile_state` and returns it.
+  SceneState* ConnectScene(ProfileState* profile_state) {
+    SceneState* scene = [[SceneState alloc] init];
+    scene.activationLevel = SceneActivationLevelBackground;
+    [profile_state sceneStateConnected:scene];
+    return scene;
+  }
+
+  BOOL IsMultiProfileSettingEnabled() const {
+    return [app_group::GetGroupUserDefaults()
+        boolForKey:AppGroupUserDefaultsCredentialProviderMultiProfileSetting()];
   }
 
   void ClearAppGroupUserDefaults() {
@@ -506,11 +522,6 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
 
   FakeSystemIdentity* managed_identity =
       [FakeSystemIdentity fakeManagedIdentity];
-  FakeSystemIdentityManager* system_identity_manager =
-      FakeSystemIdentityManager::FromSystemIdentityManager(
-          GetApplicationContext()->GetSystemIdentityManager());
-  system_identity_manager->AddIdentity(managed_identity);
-  system_identity_manager->WaitForServiceCallbacksToComplete();
 
   ArchivableCredential* managed_new_credential = FreshPasskeyCredential({
       .gaia = managed_identity.gaiaId.ToNSString(),
@@ -527,11 +538,8 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return CreateTemporalStore().credentials.count == 1u; }));
 
-  TestProfileIOS* managed_profile =
-      profile_manager_.AddManagedProfileForGaiaIDWithBuilder(
-          managed_identity.gaiaId, CreateProfileBuilder());
-  AuthenticationServiceFactory::GetForProfile(managed_profile)
-      ->SignIn(managed_identity, signin_metrics::AccessPoint::kStartPage);
+  TestProfileIOS* managed_profile = AddManagedProfileWithBuilder(
+      profile_manager_, managed_identity, CreateProfileBuilder());
 
   ProfileState* managed_profile_state =
       [[ProfileState alloc] initWithAppState:app_state_];
@@ -648,11 +656,6 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
 
   FakeSystemIdentity* managed_identity =
       [FakeSystemIdentity fakeManagedIdentity];
-  FakeSystemIdentityManager* system_identity_manager =
-      FakeSystemIdentityManager::FromSystemIdentityManager(
-          GetApplicationContext()->GetSystemIdentityManager());
-  system_identity_manager->AddIdentity(managed_identity);
-  system_identity_manager->WaitForServiceCallbacksToComplete();
 
   ArchivableCredential* personal_credential =
       FreshPasskeyCredential({.gaia = identity_.gaiaId.ToNSString()});
@@ -674,11 +677,8 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
   AuthenticationServiceFactory::GetForProfile(profile_)->SignOut(
       signin_metrics::ProfileSignout::kTest);
 
-  TestProfileIOS* managed_profile =
-      profile_manager_.AddManagedProfileForGaiaIDWithBuilder(
-          managed_identity.gaiaId, CreateProfileBuilder());
-  AuthenticationServiceFactory::GetForProfile(managed_profile)
-      ->SignIn(managed_identity, signin_metrics::AccessPoint::kStartPage);
+  TestProfileIOS* managed_profile = AddManagedProfileWithBuilder(
+      profile_manager_, managed_identity, CreateProfileBuilder());
 
   ProfileState* managed_profile_state =
       [[ProfileState alloc] initWithAppState:app_state_];
@@ -720,11 +720,6 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
 
   FakeSystemIdentity* managed_identity =
       [FakeSystemIdentity fakeManagedIdentity];
-  FakeSystemIdentityManager* system_identity_manager =
-      FakeSystemIdentityManager::FromSystemIdentityManager(
-          GetApplicationContext()->GetSystemIdentityManager());
-  system_identity_manager->AddIdentity(managed_identity);
-  system_identity_manager->WaitForServiceCallbacksToComplete();
 
   ArchivableCredential* stale_credential = TestPasskeyCredential({
       .gaia = identity_.gaiaId.ToNSString(),
@@ -745,11 +740,8 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return CreateTemporalStore().credentials.count == 1u; }));
 
-  TestProfileIOS* managed_profile =
-      profile_manager_.AddManagedProfileForGaiaIDWithBuilder(
-          managed_identity.gaiaId, CreateProfileBuilder());
-  AuthenticationServiceFactory::GetForProfile(managed_profile)
-      ->SignIn(managed_identity, signin_metrics::AccessPoint::kStartPage);
+  TestProfileIOS* managed_profile = AddManagedProfileWithBuilder(
+      profile_manager_, managed_identity, CreateProfileBuilder());
 
   ProfileState* managed_profile_state =
       [[ProfileState alloc] initWithAppState:app_state_];
@@ -794,17 +786,8 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
 
   FakeSystemIdentity* managed_identity =
       [FakeSystemIdentity fakeManagedIdentity];
-  FakeSystemIdentityManager* system_identity_manager =
-      FakeSystemIdentityManager::FromSystemIdentityManager(
-          GetApplicationContext()->GetSystemIdentityManager());
-  system_identity_manager->AddIdentity(managed_identity);
-  system_identity_manager->WaitForServiceCallbacksToComplete();
-
-  TestProfileIOS* managed_profile =
-      profile_manager_.AddManagedProfileForGaiaIDWithBuilder(
-          managed_identity.gaiaId, CreateProfileBuilder());
-  AuthenticationServiceFactory::GetForProfile(managed_profile)
-      ->SignIn(managed_identity, signin_metrics::AccessPoint::kStartPage);
+  TestProfileIOS* managed_profile = AddManagedProfileWithBuilder(
+      profile_manager_, managed_identity, CreateProfileBuilder());
 
   ProfileState* managed_profile_state =
       [[ProfileState alloc] initWithAppState:app_state_];
@@ -908,32 +891,38 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
   ASSERT_EQ(2u, stored_logins.begin()->second.size());
 
   // Signal `PasskeyModel` initialization failure on `profile_`; `profile_`
-  // unwinds cleanly while preserving `personal_passkey` in `NSUserDefaults`, so
-  // a subsequent foreground pass after `passkey_model_` becomes ready imports
-  // `personal_passkey` and displays the infobar.
+  // unwinds cleanly while preserving `personal_passkey` in `NSUserDefaults`.
+  // Initialization failure is permanent in production, so the test does not
+  // simulate a later recovery.
   passkey_model_->SetReady(false);
+
+  // Drain any in-flight `saveDataWithCompletion:` pass on `profile_` via a
+  // read-only barrier on `TemporalStoreSerializer` so `profile_`'s failure
+  // unwind finishes before the final assertions and `TearDown()`.
+  NSString* new_credentials_key =
+      AppGroupUserDefaultsCredentialProviderNewCredentials();
+  CredentialProviderMigrator* barrier_migrator =
+      [[CredentialProviderMigrator alloc]
+          initWithUserDefaults:app_group::GetGroupUserDefaults()
+                           key:new_credentials_key
+                          gaia:nil
+                 passwordStore:nullptr
+                  passkeyStore:nullptr];
+  base::test::TestFuture<CredentialMigrationResult> barrier_future;
+  [barrier_migrator startMigrationWithCompletion:barrier_future.GetCallback()];
+  ASSERT_TRUE(barrier_future.Get().has_value());
+
+  EXPECT_TRUE(
+      passkey_model_
+          ->GetPasskeys(webauthn::PasskeyModel::AnyRp(),
+                        webauthn::PasskeyModel::ShadowedCredentials::kInclude)
+          .empty());
   EXPECT_TRUE(infobar_manager->infobars().empty());
 
   id<MutableCredentialStore> remaining_store = CreateTemporalStore();
   ASSERT_EQ(1u, remaining_store.credentials.count);
   EXPECT_NSEQ(@"personal_passkey_record",
               remaining_store.credentials[0].recordIdentifier);
-
-  passkey_model_->SetReady(true);
-  [app_agent_ appDidEnterForeground];
-  // If `profile_`'s main-queue GCD save completion from the previous pass had
-  // not yet run when `appDidEnterForeground` fired, retry at a spaced interval
-  // rather than on every RunLoop spin so `saveDataWithCompletion:` is not
-  // continuously re-triggered.
-  base::RepeatingTimer retry_timer;
-  retry_timer.Start(FROM_HERE, base::Milliseconds(20),
-                    base::BindRepeating(
-                        [](CredentialProviderMigratorAppAgent* agent) {
-                          [agent appDidEnterForeground];
-                        },
-                        app_agent_));
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return infobar_manager->infobars().size() == 1u; }));
 }
 
 // Tests that entering the background cancels any deferred `PasskeyModel` wait
@@ -1088,6 +1077,142 @@ TEST_F(CredentialProviderMigratorAppAgentTest,
                         webauthn::PasskeyModel::AnyRp(),
                         webauthn::PasskeyModel::ShadowedCredentials::kInclude)
                     .size());
+}
+
+// Tests that `MultiProfileSetting` tracks scene connections, disconnections,
+// and profile teardown across pre-existing and newly created profiles.
+TEST_F(CredentialProviderMigratorAppAgentTest,
+       UpdatesMultiProfileSettingOnSceneConnectAndDisconnect) {
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+
+  // Multiple scenes on the single pre-existing profile are not multi-profile.
+  SceneState* first_scene = ConnectScene(profile_state_);
+  SceneState* first_profile_extra_scene = ConnectScene(profile_state_);
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+
+  // A second profile starts with zero connected scenes (as in
+  // `ProfileController`); connecting a scene enables `MultiProfileSetting`.
+  ProfileState* second_profile_state =
+      [[ProfileState alloc] initWithAppState:app_state_];
+  [app_state_ profileStateCreated:second_profile_state];
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+
+  SceneState* second_scene = ConnectScene(second_profile_state);
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  // Dropping one scene on the first profile keeps two active profiles;
+  // dropping the second profile's sole scene clears the setting immediately.
+  first_profile_extra_scene.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+  second_scene.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+
+  // Reconnect and destroy the second profile: setting clears, the destroyed
+  // profile is no longer observed, and the pre-existing profile remains active.
+  SceneState* second_scene_reconnected = ConnectScene(second_profile_state);
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+  [app_state_ profileStateDestroyed:second_profile_state];
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+
+  [app_group::GetGroupUserDefaults()
+      setObject:@YES
+         forKey:AppGroupUserDefaultsCredentialProviderMultiProfileSetting()];
+  second_scene_reconnected.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  first_scene.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+}
+
+// Tests that attaching the agent to an `AppState` with already-connected
+// profiles immediately enables `MultiProfileSetting` and observes disconnects.
+TEST_F(CredentialProviderMigratorAppAgentTest,
+       SetAppStateInitializesMultiProfileSettingForConnectedProfiles) {
+  FakeStartupInformation* startup_information =
+      [[FakeStartupInformation alloc] init];
+  AppState* local_app_state =
+      [[AppState alloc] initWithStartupInformation:startup_information];
+  [local_app_state updateInitStage:AppInitStage::kFinal];
+
+  ProfileState* first_profile_state =
+      [[ProfileState alloc] initWithAppState:local_app_state];
+  ConnectScene(first_profile_state);
+  [local_app_state profileStateCreated:first_profile_state];
+
+  ProfileState* second_profile_state =
+      [[ProfileState alloc] initWithAppState:local_app_state];
+  SceneState* second_scene = ConnectScene(second_profile_state);
+  [local_app_state profileStateCreated:second_profile_state];
+
+  ClearAppGroupUserDefaults();
+  CredentialProviderMigratorAppAgent* local_agent =
+      [[CredentialProviderMigratorAppAgent alloc] init];
+  [local_app_state addAgent:local_agent];
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  second_scene.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_FALSE(IsMultiProfileSettingEnabled());
+}
+
+// Tests that `MultiProfileSetting` is preserved during startup before
+// `AppInitStage::kFinal` (including Safe Mode attachment and 0-scene background
+// launches) and during app termination when profiles shut down sequentially.
+TEST_F(CredentialProviderMigratorAppAgentTest,
+       PreservesMultiProfileSettingBeforeFinalInitAndDuringTermination) {
+  [app_group::GetGroupUserDefaults()
+      setObject:@YES
+         forKey:AppGroupUserDefaultsCredentialProviderMultiProfileSetting()];
+
+  FakeStartupInformation* startup_information =
+      [[FakeStartupInformation alloc] init];
+  AppState* local_app_state =
+      [[AppState alloc] initWithStartupInformation:startup_information];
+  [local_app_state updateInitStage:AppInitStage::kSafeMode];
+
+  // Attaching the agent at `kSafeMode` with no profiles must not clear `@YES`.
+  CredentialProviderMigratorAppAgent* local_agent =
+      [[CredentialProviderMigratorAppAgent alloc] init];
+  [local_app_state addAgent:local_agent];
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  // Creating a profile and connecting/disconnecting a scene before `kFinal`
+  // exercises `-updateMultiProfileSetting`'s pre-`kFinal` guard and must not
+  // clear `@YES`.
+  [local_app_state
+      updateInitStage:AppInitStage::kBrowserObjectsForBackgroundHandlers];
+  ProfileState* first_profile_state =
+      [[ProfileState alloc] initWithAppState:local_app_state];
+  [local_app_state profileStateCreated:first_profile_state];
+  SceneState* startup_scene = ConnectScene(first_profile_state);
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+  startup_scene.activationLevel = SceneActivationLevelDisconnected;
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  // Transitioning to `kFinal` with zero connected scenes (such as a background
+  // launch) notifies observers and exercises the zero-scene guard, preserving
+  // `@YES`.
+  [local_app_state updateInitStage:AppInitStage::kEnterprise];
+  [local_app_state queueTransitionToNextInitStage];
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  // Connect two profiles' scenes, then simulate clean app termination:
+  // disconnecting scenes and destroying profiles sequentially must preserve
+  // `@YES`.
+  SceneState* first_scene = ConnectScene(first_profile_state);
+  ProfileState* second_profile_state =
+      [[ProfileState alloc] initWithAppState:local_app_state];
+  [local_app_state profileStateCreated:second_profile_state];
+  SceneState* second_scene = ConnectScene(second_profile_state);
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  startup_information.isTerminating = YES;
+  first_scene.activationLevel = SceneActivationLevelDisconnected;
+  [local_app_state profileStateDestroyed:first_profile_state];
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
+
+  second_scene.activationLevel = SceneActivationLevelDisconnected;
+  [local_app_state profileStateDestroyed:second_profile_state];
+  EXPECT_TRUE(IsMultiProfileSettingEnabled());
 }
 
 }  // namespace

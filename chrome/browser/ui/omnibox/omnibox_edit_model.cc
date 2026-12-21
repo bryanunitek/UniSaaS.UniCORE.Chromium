@@ -65,6 +65,7 @@
 #include "components/omnibox/browser/autocomplete_provider.h"
 #include "components/omnibox/browser/autocomplete_provider_client.h"
 #include "components/omnibox/browser/contextual_search_provider.h"
+#include "components/omnibox/browser/featured_search_provider.h"
 #include "components/omnibox/browser/geolocation_header_service.h"
 #include "components/omnibox/browser/history_url_provider.h"
 #include "components/omnibox/browser/keyword_provider.h"
@@ -241,23 +242,21 @@ class OmniboxEditModelActionClient : public OmniboxActionClientDelegator {
 
 OmniboxEditModel::State::State(
     bool user_input_in_progress,
-    const std::u16string& user_text,
-    const std::u16string& keyword,
-    const std::u16string& keyword_placeholder,
+    std::u16string user_text,
+    std::u16string keyword,
+    std::u16string keyword_placeholder,
     KeywordState keyword_state,
     OmniboxEventProto::KeywordModeEntryMethod keyword_mode_entry_method,
     OmniboxFocusState focus_state,
-    const AutocompleteInput& autocomplete_input)
+    AutocompleteInput autocomplete_input)
     : user_input_in_progress(user_input_in_progress),
-      user_text(user_text),
-      keyword(keyword),
-      keyword_placeholder(keyword_placeholder),
+      user_text(std::move(user_text)),
+      keyword(std::move(keyword)),
+      keyword_placeholder(std::move(keyword_placeholder)),
       keyword_state(keyword_state),
       keyword_mode_entry_method(keyword_mode_entry_method),
       focus_state(focus_state),
-      autocomplete_input(autocomplete_input) {}
-
-OmniboxEditModel::State::State(const State& other) = default;
+      autocomplete_input(std::move(autocomplete_input)) {}
 
 OmniboxEditModel::State::~State() = default;
 
@@ -303,7 +302,8 @@ OmniboxEditModel::GetPageClassification() const {
   return controller_->client()->GetPageClassification(/*is_prefetch=*/false);
 }
 
-OmniboxEditModel::State OmniboxEditModel::GetStateForTabSwitch() const {
+scoped_refptr<OmniboxEditModel::State> OmniboxEditModel::GetStateForTabSwitch()
+    const {
   // NOTE: it's important this doesn't attempt to access any state that
   // may come from the active WebContents. At the time this is called, the
   // active WebContents has already changed.
@@ -327,12 +327,16 @@ OmniboxEditModel::State OmniboxEditModel::GetStateForTabSwitch() const {
   } else {
     user_text = user_text_;
   }
-  return State(user_input_in_progress_, user_text, keyword_,
-               keyword_placeholder_, keyword_state_, keyword_mode_entry_method_,
-               focus_state_, input_);
+  return base::MakeRefCounted<State>(
+      user_input_in_progress_, std::move(user_text), keyword_,
+      keyword_placeholder_, keyword_state_, keyword_mode_entry_method_,
+      focus_state_, input_);
 }
 
-void OmniboxEditModel::RestoreState(const State* state) {
+void OmniboxEditModel::RestoreState(scoped_refptr<const State> state) {
+  // Holding `state` by `scoped_refptr` keeps it alive without copying across
+  // `RevertAll()`, `SetFocusState()`, and `SetUserText()`, whose observer
+  // notifications may re-entrantly replace or destroy the tab's saved state.
   TRACE_EVENT2("omnibox", "OmniboxEditModel::RestoreState",
                "user_input_in_progress",
                state ? state->user_input_in_progress : false, "is_focused",
@@ -443,7 +447,12 @@ std::u16string OmniboxEditModel::GetPermanentDisplayText() const {
 }
 
 void OmniboxEditModel::SetUserText(const std::u16string& text) {
-  SetInputInProgress(true);
+  // Defer observer notification until `user_text_` and the rest of the model
+  // state are updated, both so observers see consistent state and so a
+  // re-entrant observer cannot invalidate `text` before it is copied into
+  // `user_text_`.
+  const bool changed_to_user_input_in_progress =
+      SetInputInProgressNoNotify(true);
   SetKeywordInfo(KeywordState::kNone, u"", u"", OmniboxEventProto::INVALID);
   if (view_) {
     view_->OnKeywordPlaceholderTextChange();
@@ -452,6 +461,10 @@ void OmniboxEditModel::SetUserText(const std::u16string& text) {
   GetInfoForCurrentText(&current_match_, nullptr);
   paste_state_ = PasteState::kNone;
   has_temporary_text_ = false;
+  suppress_default_match_autocompletion_ = false;
+  if (changed_to_user_input_in_progress) {
+    NotifyObserversInputInProgress(true);
+  }
 }
 
 bool OmniboxEditModel::Unelide() {
@@ -681,6 +694,7 @@ void OmniboxEditModel::Revert() {
     view_->OnKeywordPlaceholderTextChange();
   }
   has_temporary_text_ = false;
+  suppress_default_match_autocompletion_ = false;
   gfx::Range selection;
   if (view_) {
     selection = view_->GetSelectionBounds();
@@ -723,6 +737,7 @@ void OmniboxEditModel::RevertUneditedText() {
 }
 
 void OmniboxEditModel::StartAutocomplete(bool prevent_inline_autocomplete) {
+  suppress_default_match_autocompletion_ = false;
   const std::u16string input_text = MaybePrependKeyword(user_text_);
 
   size_t cursor_position =
@@ -1039,6 +1054,9 @@ void OmniboxEditModel::OpenSelection(
   // navigating to the suggestion.
   if (selection.state == OmniboxPopupSelection::LineState::kNormal &&
       AutocompleteMatch::IsFeaturedSearchType(match.type)) {
+    if (IsStaleFeaturedAgentExtensionMatch(match)) {
+      return;
+    }
     ClearKeyword();
     SetPopupSelection(OmniboxPopupSelection(
         selection.line, OmniboxPopupSelection::LineState::kKeywordMode));
@@ -1084,9 +1102,29 @@ void OmniboxEditModel::OpenCurrentSelection(
   OpenSelection(popup_selection_, timestamp, disposition, via_keyboard);
 }
 
+bool OmniboxEditModel::IsStaleFeaturedAgentExtensionMatch(
+    const AutocompleteMatch& match) const {
+  return AutocompleteMatch::IsFeaturedAgentExtensionSearchType(match.type) &&
+         !FeaturedSearchProvider::GetFeaturedAgentExtensionTemplateURL(
+             match, controller_->client()->GetTemplateURLService(),
+             autocomplete_controller()->autocomplete_provider_client());
+}
+
 void OmniboxEditModel::AcceptKeyword(
     OmniboxEventProto::KeywordModeEntryMethod entry_method) {
   TRACE_EVENT0("omnibox", "OmniboxEditModel::AcceptKeyword");
+
+  const AutocompleteMatch* accepted_match = nullptr;
+  if (controller_->IsPopupOpen()) {
+    const AutocompleteResult& result = autocomplete_controller()->result();
+    const size_t line = GetPopupSelection().line;
+    if (line < result.size()) {
+      accepted_match = &result.match_at(line);
+      if (IsStaleFeaturedAgentExtensionMatch(*accepted_match)) {
+        return;
+      }
+    }
+  }
 
   DCHECK(!keyword_.empty());
 
@@ -1097,6 +1135,11 @@ void OmniboxEditModel::AcceptKeyword(
   if (original_user_text_with_keyword_.empty()) {
     original_user_text_with_keyword_ = user_text_;
   }
+  entered_keyword_with_at_prefix_ =
+      accepted_match &&
+      AutocompleteMatch::IsFeaturedSearchType(accepted_match->type) &&
+      accepted_match->fill_into_edit.starts_with(u'@') &&
+      !keyword_.starts_with(u'@');
   user_text_ = MaybeStripKeyword(user_text_);
 
   if (controller_->IsPopupOpen()) {
@@ -1248,6 +1291,10 @@ void OmniboxEditModel::ClearKeyword() {
   // autocomplete to "xyz.com", hitting space will toggle into keyword mode, but
   // then hitting backspace could wind up with the default match as the "x y"
   // search, which feels bizarre.
+  const std::u16string display_keyword =
+      (entered_keyword_with_at_prefix_ && !keyword_.starts_with(u'@'))
+          ? u"@" + keyword_
+          : keyword_;
   if (was_toggled_into_keyword_mode && entry_by_tab) {
     // State 4 above.
     SetKeywordInfo(KeywordState::kHint, keyword_, keyword_placeholder_,
@@ -1255,7 +1302,7 @@ void OmniboxEditModel::ClearKeyword() {
     // Restore `user_text_` too since, unlike states 1-3, this path doesn't go
     // through `OnAfterPossibleChange()`.
     const std::u16string prefix =
-        keyword_ + (view_->GetText().empty() ? u"" : u" ");
+        display_keyword + (view_->GetText().empty() ? u"" : u" ");
     const std::u16string window_text = prefix + view_->GetText();
     const size_t caret_pos =
         std::min(window_text.length(),
@@ -1292,7 +1339,7 @@ void OmniboxEditModel::ClearKeyword() {
       prefix = u"?";
     } else if (keyword_mode_entry_method_ !=
                OmniboxEventProto::KEYBOARD_SHORTCUT) {
-      prefix = keyword_ + u" ";
+      prefix = display_keyword + u" ";
     }
 
     SetKeywordInfo(KeywordState::kNone, u"", u"", OmniboxEventProto::INVALID);
@@ -1320,6 +1367,9 @@ void OmniboxEditModel::SetKeywordInfo(
   // `keyword` should be populated iff in keyword or hint mode.
   CHECK_EQ(keyword_state == KeywordState::kNone, keyword.empty());
 
+  if (keyword_state != KeywordState::kKeyword || keyword != keyword_) {
+    entered_keyword_with_at_prefix_ = false;
+  }
   keyword_state_ = keyword_state;
   keyword_ = keyword;
   keyword_placeholder_ = keyword_placeholder;
@@ -1341,8 +1391,9 @@ bool OmniboxEditModel::AcceptAdditionalText() {
   // If moving the cursor within the text or accepting inline autocompletion,
   // then don't also accept additional text.
   const gfx::Range selection = view_->GetSelectionBounds();
-  if (has_temporary_text_ || !inline_autocompletion_.empty() ||
-      !selection.is_empty() || selection.end() != user_text_.size() ||
+  if (has_temporary_text_ || suppress_default_match_autocompletion_ ||
+      !inline_autocompletion_.empty() || !selection.is_empty() ||
+      selection.end() != user_text_.size() ||
       current_match_.additional_text.empty() ||
       current_match_.fill_into_edit.empty()) {
     return false;
@@ -1363,6 +1414,7 @@ void OmniboxEditModel::SetUserTextKeepingMatches(const std::u16string& text) {
   // it, so the matches don't change.
   controller_->StopAutocomplete(/*clear_result=*/false);
   InternalSetUserText(text);
+  suppress_default_match_autocompletion_ = true;
 }
 
 void OmniboxEditModel::OnSetFocus(bool control_down) {
@@ -1619,11 +1671,26 @@ bool OmniboxEditModel::OnSpacePressed() {
     // Keywords can now be accessed anywhere in the match list. If one is
     // found on an instant keyword match, select and accept it.
     const AutocompleteResult& result = autocomplete_controller()->result();
+    const TemplateURLService* template_url_service =
+        controller_->client()->GetTemplateURLService();
+    const AutocompleteProviderClient* provider_client =
+        autocomplete_controller()->autocomplete_provider_client();
     for (size_t i = 0; i < result.size(); i++) {
       const AutocompleteMatch& match = result.match_at(i);
-      if (input_.text() == match.keyword &&
-          match.HasInstantKeyword(
-              controller_->client()->GetTemplateURLService())) {
+      const TemplateURL* associated_turl =
+          match.associated_keyword.empty()
+              ? nullptr
+              : AutocompleteMatch::GetTemplateURLWithKeyword(
+                    template_url_service, match.associated_keyword, "");
+      const bool is_extension_keyword =
+          associated_turl &&
+          associated_turl->type() == TemplateURL::OMNIBOX_API_EXTENSION;
+      const bool matches_keyword =
+          is_extension_keyword
+              ? FeaturedSearchProvider::MatchesFeaturedAgentExtensionKeyword(
+                    match, input_.text(), template_url_service, provider_client)
+              : input_.text() == match.keyword;
+      if (matches_keyword && match.HasInstantKeyword(template_url_service)) {
         SetPopupSelection(OmniboxPopupSelection(i));
         AcceptKeyword(metrics::OmniboxEventProto::SPACE_AT_END);
         return true;
@@ -1945,10 +2012,15 @@ void OmniboxEditModel::OnCurrentMatchChanged() {
   // OnPopupDataChanged() resets OmniboxController's |current_match_| early
   // on.  Therefore, copy match.inline_autocompletion to a temp to preserve
   // its value across the entire call.
-  OnPopupDataChanged(std::u16string(),
-                     /*is_temporary_text=*/false, match.inline_autocompletion,
-                     keyword, keyword_placeholder, keyword_state,
-                     match.additional_text, match);
+  OnPopupDataChanged(
+      std::u16string(),
+      /*is_temporary_text=*/false,
+      suppress_default_match_autocompletion_ ? std::u16string()
+                                             : match.inline_autocompletion,
+      keyword, keyword_placeholder, keyword_state,
+      suppress_default_match_autocompletion_ ? std::u16string()
+                                             : match.additional_text,
+      match);
 
   // Notify observers after the match has been safely copied to |current_match_|
   // in OnPopupDataChanged(). This prevents use-after-free if observers
@@ -1966,8 +2038,8 @@ void OmniboxEditModel::SetAccessibilityLabel(const AutocompleteMatch& match) {
   }
 }
 
-void OmniboxEditModel::InternalSetUserText(const std::u16string& text) {
-  user_text_ = text;
+void OmniboxEditModel::InternalSetUserText(std::u16string text) {
+  user_text_ = std::move(text);
   original_user_text_with_keyword_.clear();
   just_deleted_text_ = false;
   inline_autocompletion_.clear();
@@ -2123,7 +2195,9 @@ gfx::Image OmniboxEditModel::GetMatchIcon(const AutocompleteMatch& match,
              match.type != omnibox::AutocompleteMatchType::kHistoryCluster &&
              match.type !=
                  omnibox::AutocompleteMatchType::kHistoryEmbeddingsAnswer &&
-             !AutocompleteMatch::IsStarterPackType(match.type)) {
+             !AutocompleteMatch::IsStarterPackType(match.type) &&
+             !AutocompleteMatch::IsFeaturedAgentExtensionSearchType(
+                 match.type)) {
     // Because the Views UI code calls GetMatchIcon in both the layout and
     // painting code, we may generate multiple `OnFaviconFetched` callbacks,
     // all run one after another. This seems to be harmless as the callback
@@ -2280,8 +2354,13 @@ void OmniboxEditModel::SetPopupSelection(OmniboxPopupSelection new_selection,
     if (reset_to_default) {
       OnPopupDataChanged(
           std::u16string(),
-          /*is_temporary_text=*/false, match.inline_autocompletion, keyword,
-          keyword_placeholder, keyword_state, match.additional_text, match);
+          /*is_temporary_text=*/false,
+          suppress_default_match_autocompletion_ ? std::u16string()
+                                                 : match.inline_autocompletion,
+          keyword, keyword_placeholder, keyword_state,
+          suppress_default_match_autocompletion_ ? std::u16string()
+                                                 : match.additional_text,
+          match);
     } else {
       OnPopupDataChanged(match.fill_into_edit,
                          /*is_temporary_text=*/true, std::u16string(), keyword,
@@ -2534,6 +2613,12 @@ void OmniboxEditModel::StepPopupSelection(
     SetPopupSelection(new_selection);
   } else if (new_selection.state ==
              OmniboxPopupSelection::LineState::kKeywordMode) {
+    const AutocompleteResult& result = autocomplete_controller()->result();
+    if (new_selection.line < result.size() &&
+        IsStaleFeaturedAgentExtensionMatch(
+            result.match_at(new_selection.line))) {
+      return;
+    }
     // Prepare for keyword mode before accepting it.
     SetPopupSelection(OmniboxPopupSelection(
         new_selection.line, OmniboxPopupSelection::LineState::kNormal));
@@ -2765,6 +2850,11 @@ void OmniboxEditModel::OpenMatch(
   omnibox::RecordActionShownForAllActions(result, selection);
 
   const AutocompleteInput& input = snapshot ? snapshot->input : input_;
+  // Save the flags needed by `OnAutocompleteAccept()` before observers or
+  // `end_edit_session()` can mutate `input_` or invalidate `snapshot`.
+  const bool added_default_scheme_to_typed_url =
+      input.added_default_scheme_to_typed_url();
+  const bool typed_url_had_http_scheme = input.typed_url_had_http_scheme();
 
   std::u16string input_text(pasted_text);
   if (input_text.empty()) {
@@ -2982,8 +3072,8 @@ void OmniboxEditModel::OpenMatch(
           ui::PageTransitionFromInt(match.transition |
                                     ui::PAGE_TRANSITION_FROM_ADDRESS_BAR),
           match.type, match_selection_timestamp,
-          input.added_default_scheme_to_typed_url(),
-          input.typed_url_had_http_scheme() &&
+          added_default_scheme_to_typed_url,
+          typed_url_had_http_scheme &&
               match.type == omnibox::AutocompleteMatchType::kUrlWhatYouTyped,
           input_text, match,
           autocomplete_controller()->ComputeAlternativeNavMatch(

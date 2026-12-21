@@ -25,7 +25,10 @@ class TtcSessionProperties {
     /** The user's microphone level in [0, 1], used to animate the microphone icon. */
     static final WritableFloatPropertyKey AUDIO_LEVEL = new WritableFloatPropertyKey();
 
-    /** Click listener for the pill, set by the mediator. Tapping the pill ends the session. */
+    /**
+     * Click listener that ends the session, set by the mediator: for tapping the pill, or the voice
+     * plate's menu item.
+     */
     static final WritableObjectPropertyKey<View.OnClickListener> ON_CLICK_LISTENER =
             new WritableObjectPropertyKey<>();
 
@@ -54,10 +57,44 @@ class TtcSessionProperties {
             new WritableObjectPropertyKey<>();
 
     /**
+     * Click listener for the voice plate's "Pin to toolbar" menu item, set by the mediator. It
+     * opens the toolbar shortcut settings, where TTC can be chosen as the shortcut.
+     */
+    static final WritableObjectPropertyKey<View.OnClickListener> ON_PIN_TO_TOOLBAR_CLICK_LISTENER =
+            new WritableObjectPropertyKey<>();
+
+    /**
+     * Click listener for the voice plate's "Settings" menu item, set by the mediator. It opens the
+     * TTC settings.
+     */
+    static final WritableObjectPropertyKey<View.OnClickListener> ON_SETTINGS_CLICK_LISTENER =
+            new WritableObjectPropertyKey<>();
+
+    /**
+     * Whether TTC is pinned to the toolbar, i.e. chosen as the toolbar shortcut, which the voice
+     * plate's menu item offers to change.
+     */
+    static final WritableBooleanPropertyKey PINNED_TO_TOOLBAR = new WritableBooleanPropertyKey();
+
+    /**
      * The {@link TtcWaveformView.Mode} of the voice plate's waveform: bars following {@link
      * #AUDIO_LEVEL} while the session is listening, resting dots otherwise.
      */
     static final WritableIntPropertyKey WAVEFORM_MODE = new WritableIntPropertyKey();
+
+    /**
+     * Whether captions are turned on, which the TTC settings choose. The large-screen captions show
+     * the transcripts while the session UI shows.
+     */
+    static final WritableBooleanPropertyKey CAPTIONS_ENABLED = new WritableBooleanPropertyKey();
+
+    /** What the user said in the current exchange, or empty. */
+    static final WritableObjectPropertyKey<String> USER_TRANSCRIPT =
+            new WritableObjectPropertyKey<>();
+
+    /** The model's reply in the current exchange so far, or empty. */
+    static final WritableObjectPropertyKey<String> MODEL_TRANSCRIPT =
+            new WritableObjectPropertyKey<>();
 
     static final PropertyKey[] ALL_KEYS = {
         VISIBLE,
@@ -68,6 +105,12 @@ class TtcSessionProperties {
         ON_PAUSE_CLICK_LISTENER,
         PAUSE_ENABLED,
         ON_SAVE_TRACE_CLICK_LISTENER,
-        WAVEFORM_MODE
+        ON_PIN_TO_TOOLBAR_CLICK_LISTENER,
+        PINNED_TO_TOOLBAR,
+        ON_SETTINGS_CLICK_LISTENER,
+        WAVEFORM_MODE,
+        CAPTIONS_ENABLED,
+        USER_TRANSCRIPT,
+        MODEL_TRANSCRIPT
     };
 }

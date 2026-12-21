@@ -20,7 +20,8 @@
 #include "net/base/net_errors.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "google_apis/gaia/android/jni_headers/GoogleServiceAuthError_shared_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 class COMPONENT_EXPORT(GOOGLE_APIS) GoogleServiceAuthError {
@@ -257,7 +258,7 @@ class COMPONENT_EXPORT(GOOGLE_APIS) GoogleServiceAuthError {
 #if BUILDFLAG(IS_ANDROID)
   static GoogleServiceAuthError FromJavaObject(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& j_auth_error);
+      jni_zero::JavaRef<jobject> j_auth_error);
 
   jni_zero::ScopedJavaLocalRef<jobject> ToJavaObject(JNIEnv* env) const;
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -345,18 +346,22 @@ class COMPONENT_EXPORT(GOOGLE_APIS) GoogleServiceAuthError {
 namespace jni_zero {
 
 template <>
-inline GoogleServiceAuthError FromJniType<GoogleServiceAuthError>(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& j_auth_error) {
-  return GoogleServiceAuthError::FromJavaObject(env, j_auth_error);
-}
+struct FromJniTrait<GoogleServiceAuthError, JGoogleServiceAuthError> {
+  static GoogleServiceAuthError Convert(
+      JNIEnv* env,
+      JavaRef<JGoogleServiceAuthError> j_auth_error) {
+    return GoogleServiceAuthError::FromJavaObject(env, j_auth_error);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    const GoogleServiceAuthError& auth_error) {
-  return auth_error.ToJavaObject(env);
-}
+struct ToJniTrait<JGoogleServiceAuthError, GoogleServiceAuthError> {
+  static ScopedJavaLocalRef<JGoogleServiceAuthError> Convert(
+      JNIEnv* env,
+      const GoogleServiceAuthError& auth_error) {
+    return auth_error.ToJavaObject(env);
+  }
+};
 
 }  // namespace jni_zero
 #endif  // BUILDFLAG(IS_ANDROID)

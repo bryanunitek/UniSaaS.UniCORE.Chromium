@@ -8,7 +8,7 @@ import './left_hand_side.js';
 import '/strings.m.js';
 
 import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
-import {GlifAnimationState, VoiceSearchAction as ComposeVoiceSearchAction} from 'chrome://resources/cr_components/composebox/common.js';
+import {GlifAnimationState} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxState} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxVoiceSearchElement, VoicePermissionPromptState} from 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
 import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin_lit.js';
@@ -136,6 +136,8 @@ export const CUSTOMIZE_CHROME_BUTTON_ELEMENT_ID =
     'CustomizeButtonsHandler::kCustomizeChromeButtonElementId';
 export const CONTEXTUAL_ENTRYPOINT_ELEMENT_ID =
     'NewTabPageUI::kRealboxContextualEntrypointElementId';
+export const WIDGET_PRESETS_CHIP_ELEMENT_ID =
+    'NewTabPageUI::kWidgetPresetsChipElementId';
 
 // The minimum width for the realbox to show its secondary side.
 // 900px ~= 561px (max value for --ntp-search-box-width) * 1.5 + some margin.
@@ -885,6 +887,19 @@ export class AppElement extends AppElementBase {
       this.maybeRegisterCustomizeButtonHelpBubble_();
     }
 
+    // Unregister while the searchbox scrim is shown so `#scrim` does not cover
+    // the help bubble when `#presetChip` drops to `z-index: 0`.
+    if (this.lazyRender_ && this.widgetPlatformEnabled_ &&
+        (changedPrivateProperties.has('lazyRender_') ||
+         changedPrivateProperties.has('showScrim_'))) {
+      if (this.showScrim_) {
+        this.unregisterHelpBubble(WIDGET_PRESETS_CHIP_ELEMENT_ID);
+      } else {
+        this.registerHelpBubble(
+            WIDGET_PRESETS_CHIP_ELEMENT_ID, ['#presetChip', '#presetButton']);
+      }
+    }
+
     if (changedPrivateProperties.has('logoColor_')) {
       this.style.setProperty(
           '--ntp-logo-color', this.rgbaOrInherit_(this.logoColor_));
@@ -1250,21 +1265,11 @@ export class AppElement extends AppElementBase {
     this.showVoiceSearchOverlay_ = true;
   }
 
-  protected onComposeVoiceSearchAction_(
-      e: CustomEvent<{value: ComposeVoiceSearchAction}>) {
+  protected onComposeVoiceSearchAction_(e: CustomEvent<{value: VoiceAction}>) {
     if (this.voiceSearchCoherenceAnySearchboxExperimentEnabled_) {
       return;
     }
-    switch (e.detail.value) {
-      case ComposeVoiceSearchAction.ACTIVATE:
-        recordVoiceAction(VoiceAction.ACTIVATE);
-        break;
-      case ComposeVoiceSearchAction.QUERY_SUBMITTED:
-        recordVoiceAction(VoiceAction.QUERY_SUBMITTED);
-        break;
-      default:
-        assertNotReachedCase(e.detail.value);
-    }
+    recordVoiceAction(e.detail.value);
   }
 
   protected async onOpenLensSearch_() {
@@ -1719,6 +1724,12 @@ export class AppElement extends AppElementBase {
     this.selectedCustomizeDialogPage_ = CustomizeDialogPage.MODULES;
     recordCustomizeChromeOpen(NtpCustomizeChromeEntryPoint.MODULE);
     this.setCustomizeChromeSidePanelVisible_(this.showCustomize_);
+  }
+
+  protected onManagePresetsClick_() {
+    this.customizeButtonsHandler_.setCustomizeChromeSidePanelVisible(
+        /*visible=*/ true, CustomizeChromeSection.kPresets,
+        SidePanelOpenTrigger.kNewTabPage);
   }
 
   private setCustomizeChromeSidePanelVisible_(visible: boolean) {

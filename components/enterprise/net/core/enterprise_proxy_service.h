@@ -5,13 +5,17 @@
 #ifndef COMPONENTS_ENTERPRISE_NET_CORE_ENTERPRISE_PROXY_SERVICE_H_
 #define COMPONENTS_ENTERPRISE_NET_CORE_ENTERPRISE_PROXY_SERVICE_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
@@ -28,7 +32,9 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/proxy_config/dynamic_routing_overlay_provider.h"
 #include "net/base/auth.h"
+#include "net/base/host_port_pair.h"
 #include "net/base/network_change_notifier.h"
+#include "net/base/proxy_chain.h"
 #include "net/http/http_response_headers.h"
 #include "net/log/net_log_with_source.h"
 #include "url/gurl.h"
@@ -42,6 +48,10 @@ class NetLog;
 namespace network {
 class SharedURLLoaderFactory;
 }  // namespace network
+
+namespace url {
+class Origin;
+}  // namespace url
 
 namespace enterprise_net {
 
@@ -70,6 +80,23 @@ class EnterpriseProxyService
 
   using GetURLLoaderFactoryCallback =
       base::RepeatingCallback<scoped_refptr<network::SharedURLLoaderFactory>()>;
+
+  // Callback invoked to clear cached proxy HTTP authentication credentials for
+  // `proxy_origins` (when non-empty) and close active/idle connections in the
+  // profile's NetworkContext(s). Implementations MUST always invoke
+  // `done_callback` (including on early-return or disconnect paths, e.g. via
+  // `mojo::WrapCallbackWithDefaultInvokeIfNotRun`); dropping `done_callback`
+  // would leave network traffic paused indefinitely for tracked flushes.
+  using FlushProxyStateCallback =
+      base::RepeatingCallback<void(const std::vector<url::Origin>&,
+                                   base::OnceClosure)>;
+
+  // Minimum interval between consecutive OAuth access-token cache invalidations
+  // for the same proxy endpoint and scope after a 407 rejection. Prevents
+  // looping retries when the proxy continues rejecting freshly minted tokens,
+  // while still allowing later revocations to trigger a fresh retry.
+  static constexpr base::TimeDelta kProxyAuthTokenInvalidationCooldown =
+      base::Seconds(30);
 
   // Outcome of the asynchronous credential fetch. Exists only for a
   // `kNeedsCredentials` match; every other decision is terminal on its own and
@@ -134,6 +161,12 @@ class EnterpriseProxyService
     // `FetchProxyAuthCredentials()` so that the RECEIVED and RESOLVED events
     // share a source ID.
     net::NetLogWithSource net_log;
+
+    // False if this request already surfaced an auth challenge (typically
+    // because the proxy rejected the credentials we supplied; note that
+    // `URLLoader::first_auth_attempt_` also flips to false after an earlier
+    // server 401 or a 407 from another proxy on a redirect hop).
+    bool first_auth_attempt = true;
   };
 
   // Pass `user_agent` only if the network stack sends no User-Agent header on
@@ -143,7 +176,9 @@ class EnterpriseProxyService
       EnterpriseNetworkAuthService* auth_service,
       GetURLLoaderFactoryCallback url_loader_factory_callback,
       net::NetLog* net_log = nullptr,
-      std::optional<std::string> user_agent = std::nullopt);
+      std::optional<std::string> user_agent = std::nullopt,
+      FlushProxyStateCallback flush_proxy_state_callback =
+          base::NullCallback());
 
   EnterpriseProxyService(const EnterpriseProxyService&) = delete;
   EnterpriseProxyService& operator=(const EnterpriseProxyService&) = delete;
@@ -157,7 +192,8 @@ class EnterpriseProxyService
   std::vector<ProvisioningDomainProxyConfig> GetProvisioningDomainConfigs()
       const;
 
-  // Returns true if there is at least one background refresh currently running.
+  // Returns true if a background refresh, post-refresh flush, or upfront
+  // account-change flush is currently in progress.
   virtual bool IsRefreshInProgress() const;
 
   // Returns true if any managed Provisioning Domain has no routing rules yet
@@ -193,7 +229,8 @@ class EnterpriseProxyService
   [[nodiscard]] virtual ProxyAuthChallengeMatch ClassifyProxyAuthChallenge(
       const net::AuthChallengeInfo& auth_info,
       const GURL& destination_url,
-      const scoped_refptr<net::HttpResponseHeaders>& response_headers);
+      const scoped_refptr<net::HttpResponseHeaders>& response_headers,
+      bool first_auth_attempt);
 
   // Fetches credentials for a `kNeedsCredentials` `match`. Takes ownership of
   // `callback` and guarantees it runs exactly once, including if this service
@@ -230,7 +267,8 @@ class EnterpriseProxyService
       net::NetworkChangeNotifier::ConnectionType type) override;
 
   // EnterpriseNetworkAuthService::Observer:
-  void OnAccountStateChanged() override;
+  void OnAccountStateChanged(
+      EnterpriseNetworkAuthService::AccountStateChangeReason reason) override;
 
  protected:
   // Protected constructor and helper for test doubles (e.g.
@@ -241,8 +279,101 @@ class EnterpriseProxyService
  private:
   friend class EnterpriseProxyServiceTest;
 
+  // Snapshot of the resolved auth config and extra headers for an active proxy
+  // endpoint, used to detect auth or resolved-header changes across refreshes.
+  struct EndpointAuthSnapshot;
+
+  using ActiveProxyEndpointsMap =
+      base::flat_map<net::ProxyChain, std::vector<EndpointAuthSnapshot>>;
+
+  // Represents an in-flight OAuth token fetch for a proxy authentication
+  // challenge, grouping callbacks for duplicate requests to the same proxy.
+  struct PendingAuthRequest;
+
+  // Identifies a `(scope, proxy)` endpoint in `proxy_auth_retry_states_` and
+  // when coalescing in-flight requests.
+  struct ProxyAuthEndpointKey {
+    AuthScope scope = AuthScope::kNone;
+    net::HostPortPair proxy_host_port;
+
+    friend bool operator==(const ProxyAuthEndpointKey&,
+                           const ProxyAuthEndpointKey&) = default;
+  };
+
+  // Strict weak ordering for storing `ProxyAuthEndpointKey` in
+  // `base::flat_map`.
+  struct ProxyAuthEndpointKeyLess {
+    bool operator()(const ProxyAuthEndpointKey& lhs,
+                    const ProxyAuthEndpointKey& rhs) const {
+      return std::tie(lhs.scope, lhs.proxy_host_port) <
+             std::tie(rhs.scope, rhs.proxy_host_port);
+    }
+  };
+
+  // Tracks the last bearer token delivered to a proxy endpoint, when it was
+  // last invalidated, and a monotonic invalidation generation so rejected-token
+  // 407 retries can evict stale tokens once without looping or racing with
+  // earlier in-flight fetches.
+  struct ProxyAuthRetryState {
+    std::string last_delivered_token;
+    std::optional<base::TimeTicks> last_invalidation_time;
+    uint64_t invalidation_generation = 0;
+  };
+
+  // Identifies why proxy state (`HttpAuthCache` / open tunnels) is being
+  // flushed so `FlushProxyState()` and `OnFlushComplete()` can apply the
+  // appropriate pause, snapshot, and follow-up refresh rules.
+  enum class FlushReason {
+    // Diffs active endpoints against `active_proxy_endpoints_` and dispatches a
+    // fire-and-forget flush without pausing traffic. No-op while a refresh or
+    // tracked flush is already in progress (the active cycle will re-diff
+    // before unpausing).
+    kEndpointChanged,
+    // Diffs active endpoints at the end of a paused refresh cycle, keeping
+    // network traffic paused until the flush completes and replaying any
+    // deferred policy/refresh/diff work before unpausing.
+    kPostRefresh,
+    // Upfront flush on primary-account change or persistent credential
+    // invalidation. Takes over any in-flight flush, cancels active refreshes,
+    // clears `active_proxy_endpoints_`, ensures traffic is paused, flushes
+    // active authenticated proxy chains, and starts a `kAccountChange` refresh
+    // on completion.
+    kAccountChange,
+  };
+
   void OnPolicyPrefChanged();
 
+  // Endpoint snapshot collection helpers:
+  // Collects snapshots of all currently active proxy endpoints keyed by
+  // `net::ProxyChain` across non-permanently-failed domain managers.
+  ActiveProxyEndpointsMap CollectActiveProxyEndpoints() const;
+  // Merges active proxy endpoint snapshots from `config` into `endpoints`
+  // without clearing existing entries.
+  void CollectConfigProxyEndpoints(const ProvisioningDomainProxyConfig& config,
+                                   ActiveProxyEndpointsMap& endpoints) const;
+  // Diffs the current active proxy endpoints against `active_proxy_endpoints_`,
+  // updates `active_proxy_endpoints_` to the new snapshot, and returns any
+  // previously active chains that were removed or whose auth/headers changed.
+  base::flat_set<net::ProxyChain> ConsumeChangedProxyEndpoints();
+  // Returns the union of active proxy chains with OAuth authentication
+  // (`AuthType::kProfileBearerToken`) across `active_proxy_endpoints_` and any
+  // live manager configs.
+  base::flat_set<net::ProxyChain> CollectActiveAuthenticatedProxyChains() const;
+
+  // Centralized proxy state flush state machine:
+  // Computes affected proxy chains, updates snapshots/pause/refresh state
+  // according to `reason`, and dispatches `flush_proxy_state_callback_` if
+  // needed. Returns true if a flush was dispatched (for `kPostRefresh` and
+  // `kAccountChange`, `OnFlushComplete()` drives the next transition).
+  bool FlushProxyState(FlushReason reason);
+  // Completes a tracked (`kPostRefresh` or `kAccountChange`) flush by applying
+  // any deferred policy update, starting any follow-up refresh or diff flush,
+  // and ending the network pause once idle.
+  void OnFlushComplete(FlushReason completed_reason);
+  // Invalidates pending flush callbacks and clears deferred flush/policy flags.
+  void ResetPendingFlushState();
+
+  // Provisioning domain lifecycle and refresh coordination:
   // Recreates the managed `ProxyProvisioningDomainManager` instances from the
   // "ProxyProvisioningDomains" policy list. Clears all current managers and
   // creates new ones for each policy entry.
@@ -252,7 +383,6 @@ class EnterpriseProxyService
   // changes).
   void RecreateProvisioningDomainManagers(
       const base::ListValue& policy_domains);
-
   // Updates `refreshing_managers_` for `domain_manager` based on
   // `is_refresh_in_progress()`, and persists `domain_manager`'s configuration
   // to the `kProvisioningDomainProxyConfigs` pref cache when it is in a
@@ -260,16 +390,62 @@ class EnterpriseProxyService
   // or notify observers so callers can batch updates across multiple managers.
   void UpdateManagerRefreshStateAndCache(
       ProxyProvisioningDomainManager* domain_manager);
-
   void ForceRefreshAllConfigsWithTrigger(
       ProvisioningDomainRefreshTrigger trigger);
+  // Applies network-pause, post-refresh flush, and observer notifications after
+  // a manager state change or a batch refresh loop completes.
+  void HandleRefreshStateTransition(bool was_paused,
+                                    bool pending_initial_rules_changed,
+                                    bool routing_config_changed);
 
   void BeginNetworkPause();
   void EndNetworkPause();
+  // Logs refresh completion, closes the network pause, and notifies observers.
+  void FinishNetworkPauseAndNotify();
 
-  // Represents an in-flight OAuth token fetch for a proxy authentication
-  // challenge, grouping callbacks for duplicate requests to the same proxy.
-  struct PendingAuthRequest;
+  static ProxyAuthEndpointKey MakeAuthEndpointKey(
+      const ProvisioningDomainProxyConfig::ProxyEndpoint& endpoint);
+
+  // Returns an in-flight request for `key` that a new challenge can attach to.
+  // Retries (`is_retry`) only coalesce onto an in-flight invalidation-retry
+  // fetch; normal challenges also prefer an invalidation-retry fetch if one
+  // exists.
+  PendingAuthRequest* FindCoalesceableAuthRequest(
+      const ProxyAuthEndpointKey& key,
+      bool is_retry);
+
+  // Returns true if an invalidation retry for `key` already occurred within
+  // `kProxyAuthTokenInvalidationCooldown`.
+  bool IsInvalidationCooldownActive(const ProxyAuthEndpointKey& key,
+                                    base::TimeTicks now) const;
+
+  // Returns true if a non-empty delivered token is currently recorded for
+  // `key`.
+  bool HasRecordedProxyAuthToken(const ProxyAuthEndpointKey& key) const;
+
+  // Returns the current monotonic invalidation generation for `key` (0 if no
+  // invalidation has occurred yet).
+  uint64_t GetInvalidationGeneration(const ProxyAuthEndpointKey& key) const;
+
+  // Evicts any previously delivered token for `key` from `auth_service_`, bumps
+  // `invalidation_generation`, arms the invalidation cooldown, and returns the
+  // evicted token. Returns an empty string without modifying state if no token
+  // is recorded.
+  std::string InvalidateLastDeliveredToken(const ProxyAuthEndpointKey& key,
+                                           base::TimeTicks now);
+
+  // Clears the recorded token and cooldown for `key` if no newer invalidation
+  // superseded `expected_invalidation_generation`, preserving
+  // `invalidation_generation` so earlier in-flight fetches remain superseded.
+  void ClearInvalidationStateIfUnchanged(
+      const ProxyAuthEndpointKey& key,
+      uint64_t expected_invalidation_generation);
+
+  // Updates `proxy_auth_retry_states_` after delivering `access_token`,
+  // ignoring fetches superseded by a newer invalidation generation.
+  void RecordDeliveredProxyAuthToken(const ProxyAuthEndpointKey& key,
+                                     const PendingAuthRequest& request,
+                                     const std::string& access_token);
 
   // Resolves variable placeholders (e.g. `${profile_id}`, `${accept_language}`,
   // `${is_isolated_mode}`) in the proxy endpoint extra headers and formats them
@@ -295,6 +471,8 @@ class EnterpriseProxyService
 
   // User agent embedded in proxy credentials. A valid header value when set.
   const std::optional<std::string> user_agent_;
+
+  FlushProxyStateCallback flush_proxy_state_callback_;
 
   PrefChangeRegistrar pref_change_registrar_;
   base::ObserverList<Observer> observers_;
@@ -322,14 +500,45 @@ class EnterpriseProxyService
   // notified when it changes, even while other domains still refresh.
   bool has_domains_pending_initial_rules_ = false;
 
+  // Snapshot of actively routed proxy endpoints keyed by `net::ProxyChain`,
+  // used to detect endpoint removals or auth/header changes across refreshes.
+  ActiveProxyEndpointsMap active_proxy_endpoints_;
+
+  // Active tracked flush reason (`kPostRefresh` or `kAccountChange`) while
+  // waiting for `FlushProxyStateCallback` to complete, or `std::nullopt` when
+  // no tracked flush is in flight.
+  std::optional<FlushReason> active_flush_reason_;
+
+  // Trigger of a refresh requested while `active_flush_reason_` was
+  // `kPostRefresh`, deferred until `CloseAllConnections()` completes.
+  std::optional<ProvisioningDomainRefreshTrigger> pending_refresh_trigger_;
+
+  // True while `ForceRefreshAllConfigsWithTrigger()` is iterating through
+  // `provisioning_domain_managers_`, deferring pause/flush finalization until
+  // every manager in the batch has started so synchronous failures on earlier
+  // domains cannot prematurely unpause traffic or snapshot unupdated siblings.
+  bool is_batch_refresh_starting_ = false;
+
+  // True if `kProxyProvisioningDomains` changed while a tracked flush was in
+  // flight, deferred until `CloseAllConnections()` completes.
+  bool pending_policy_recreate_ = false;
+
   // Timestamp when the current network pause started, if one is active.
   std::optional<base::TimeTicks> network_pause_start_time_;
 
   // List of pending proxy auth requests.
   std::vector<std::unique_ptr<PendingAuthRequest>> pending_auth_requests_;
 
+  // Per-(scope, proxy) state tracking the last delivered bearer token and
+  // invalidation retry cooldown to break 407 rejection loops.
+  base::flat_map<ProxyAuthEndpointKey,
+                 ProxyAuthRetryState,
+                 ProxyAuthEndpointKeyLess>
+      proxy_auth_retry_states_;
+
   net::NetLogWithSource net_log_;
 
+  base::WeakPtrFactory<EnterpriseProxyService> flush_weak_factory_{this};
   base::WeakPtrFactory<EnterpriseProxyService> weak_ptr_factory_{this};
 };
 

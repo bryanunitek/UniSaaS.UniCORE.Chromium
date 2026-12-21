@@ -558,6 +558,17 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/cast_receiver/browser/bindings_message_port_connector.h:CastReceiverBindingsConnectTrigger) -->
 
+<!-- LINT.IfChange(CastStreamingDscpOutcome) -->
+
+<enum name="CastStreamingDscpOutcome">
+  <int value="0" label="Disabled"/>
+  <int value="1" label="Offered, not marked"/>
+  <int value="2" label="Marked, receiver did not confirm"/>
+  <int value="3" label="Marked, receiver confirmed"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/mirroring/service/openscreen_session_host.h:CastStreamingDscpOutcome) -->
+
 <!-- LINT.IfChange(CastStreamingFrameDropReason) -->
 
 <enum name="CastStreamingFrameDropReason">
@@ -2123,6 +2134,29 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="Ping Timeout"/>
 </enum>
 
+<!-- LINT.IfChange(MediaRouterCastDiscoveryType) -->
+
+<enum name="MediaRouterCastDiscoveryType">
+  <int value="0" label="mDNS"/>
+  <int value="1" label="DIAL"/>
+  <int value="2" label="Access Code Manual Entry"/>
+  <int value="3" label="Access Code Remembered Device"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/media_router/common/discovery/media_sink_internal.h:MediaRouterCastDiscoveryType) -->
+
+<!-- LINT.IfChange(MediaRouterCastMirroringToFlingingAutoJoinAttempt) -->
+
+<enum name="MediaRouterCastMirroringToFlingingAutoJoinAttempt">
+  <int value="0" label="Allowed"/>
+  <int value="1" label="Blocked: Invalid source"/>
+  <int value="2" label="Blocked: Default presentation request mismatch"/>
+  <int value="3" label="Blocked: defaultActionPolicy is cast_this_tab"/>
+  <int value="4" label="Mirroring stopped before check completed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/media/router/providers/cast/cast_media_route_provider_metrics.h:MirroringToFlingingAutoJoinAttempt) -->
+
 <enum name="MediaRouterCastSinkSource">
   <int value="0" label="NetworkCache"/>
   <int value="1" label="mDNS"/>
@@ -2738,6 +2772,22 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Primary App Removed"/>
   <int value="3" label="Application Audio Requested"/>
 </enum>
+
+<!-- LINT.IfChange(ScreenCaptureKitSessionCacheEndReason) -->
+
+<enum name="ScreenCaptureKitSessionCacheEndReason">
+  <int value="0" label="Idle timeout"/>
+  <int value="1" label="Failed capture"/>
+  <int value="2" label="Screen lock"/>
+  <int value="3" label="Superseded by picker selection"/>
+  <int value="4" label="Display changed"/>
+  <int value="5" label="System sleep"/>
+  <int value="6" label="Released"/>
+  <int value="7" label="Closed"/>
+  <int value="8" label="Picker destroyed"/>
+</enum>
+
+<!-- LINT.ThenChange(//content/browser/media/capture/native_screen_capture_picker_mac.h:ScreenCaptureKitSessionCacheEndReason) -->
 
 <!-- LINT.IfChange(ScreenCaptureKitStartCaptureResult) -->
 

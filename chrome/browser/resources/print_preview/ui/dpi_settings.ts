@@ -2,19 +2,17 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import './settings_section.js';
+import 'chrome/browser/resources/print_preview/ui/settings_section.js';
+import 'chrome/browser/resources/print_preview/ui/settings_select.js';
 import '/strings.m.js';
-import './settings_select.js';
 
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-
-import type {DpiCapability, DpiOption, SelectOption} from '../data/cdd.js';
-
-import {getCss} from './dpi_settings.css.js';
-import {getHtml} from './dpi_settings.html.js';
-import {SettingsMixin} from './settings_mixin.js';
+import type {DpiCapability, DpiOption, SelectOption} from 'chrome/browser/resources/print_preview/data/cdd.js';
+import {getCss} from 'chrome/browser/resources/print_preview/ui/dpi_settings.css.js';
+import {getHtml} from 'chrome/browser/resources/print_preview/ui/dpi_settings.html.js';
+import {SettingsMixin} from 'chrome/browser/resources/print_preview/ui/settings_mixin.js';
+import type {PropertyValues} from 'third_party/lit/v3_0/lit.rollup.js';
+import {CrLitElement} from 'third_party/lit/v3_0/lit.rollup.js';
+import {loadTimeData} from 'ui/webui/resources/js/load_time_data.js';
 
 type LabelledDpiOption = DpiOption&SelectOption;
 export interface LabelledDpiCapability {
@@ -105,7 +103,7 @@ export class PrintPreviewDpiSettingsElement extends
       return;
     }
 
-    const dpiValue = this.getSettingValue('dpi') as DpiOption;
+    const dpiValue = this.getSettingValue('dpi');
     for (const option of this.capabilityWithLabels_.option) {
       const dpiOption = option as LabelledDpiOption;
       if (dpiValue.horizontal_dpi === dpiOption.horizontal_dpi &&
@@ -113,7 +111,7 @@ export class PrintPreviewDpiSettingsElement extends
           dpiValue.vendor_id === dpiOption.vendor_id) {
         this.shadowRoot.querySelector('print-preview-settings-select')!
             .selectValue(JSON.stringify(option));
-        this.lastSelectedValue_ = dpiValue;
+        this.lastSelectedValue_ = dpiValue as DpiOption;
         return;
       }
     }
@@ -126,7 +124,7 @@ export class PrintPreviewDpiSettingsElement extends
     if (dpiValue !== this.lastSelectedValue_) {
       const defaultOption =
           this.capabilityWithLabels_.option.find(o => !!o.is_default) ||
-          this.capabilityWithLabels_.option[0];
+          this.capabilityWithLabels_.option[0]!;
       this.setSetting('dpi', defaultOption, /*noSticky=*/ true);
     }
   }

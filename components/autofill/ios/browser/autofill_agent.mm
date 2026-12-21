@@ -188,6 +188,17 @@ bool ShouldReportInputEvents(
   NOTREACHED();
 }
 
+// Returns whether `params` is the user picking a <select> option.
+bool ShouldReportSelectionChange(const autofill::FormActivityParams& params) {
+  // 'input' and 'change' fire in the same task, and only the last is sent.
+  // Untrusted events come from scripts, e.g. Autofill filling the field.
+  return params.type == ActivityType::kChange &&
+         params.field_type ==
+             autofill::FormActivityParams::FieldType::kSelectOne &&
+         params.has_user_gesture &&
+         base::FeatureList::IsEnabled(kAutofillSubmissionDetectionIframesIos);
+}
+
 autofill::AutofillSuggestionTriggerSource GetSuggestionTriggerSource(
     ActivityType type,
     const FormFieldData& field) {
@@ -338,6 +349,13 @@ bool HasGuid(const Suggestion::Payload& payload) {
   }
 }
 
+#pragma mark - Public
+
+- (void)setPendingSuggestionHandledCompletion:
+    (SuggestionHandledCompletion)completion {
+  _suggestionHandledCompletion = [completion copy];
+}
+
 #pragma mark - FormSuggestionProvider
 
 - (void)checkIfSuggestionsAvailableForForm:
@@ -359,8 +377,7 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
 
-  // kContentEditable is added for AtMemory. Suggestions are not available.
-  // A user uses AtMemory UI to run a search and then fill data manually to it.
+  // Autofill suggestions are not shown for contenteditable fields.
   if (formQuery.fieldType ==
           autofill::FormActivityParams::FieldType::kContentEditable &&
       base::FeatureList::IsEnabled(kAutofillSupportContentEditableIos)) {
@@ -446,7 +463,6 @@ bool HasGuid(const Suggestion::Payload& payload) {
       suggestion.type == SuggestionType::kVirtualCreditCardEntry ||
       suggestion.type == SuggestionType::kAddressFieldByFieldFilling ||
       suggestion.type == SuggestionType::kFillAutofillAi ||
-      suggestion.type == SuggestionType::kAtMemorySearchAffordance ||
       suggestion.type == SuggestionType::kUndo ||
       (base::FeatureList::IsEnabled(
            autofill::features::kAutofillEnableBottomSheetScanCardAndFill) &&
@@ -741,8 +757,11 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
 
+  AutofillData pendingFormData = std::move(*_pendingFormData);
+  _pendingFormData.reset();
+
   // The frameID cannot be empty.
-  const std::string& frameID = _pendingFormData->frameID;
+  const std::string& frameID = pendingFormData.frameID;
   CHECK(!frameID.empty());
   web::WebFramesManager* frames_manager =
       AutofillJavaScriptFeature::GetInstance()->GetWebFramesManager(_webState);
@@ -750,9 +769,13 @@ bool HasGuid(const Suggestion::Payload& payload) {
   // Skip filling if the frame or its driver was deleted while hidden.
   if (frame &&
       autofill::AutofillDriverIOS::FromWebStateAndWebFrame(_webState, frame)) {
-    [self sendData:std::move(*_pendingFormData) toFrame:frame];
+    [self sendData:std::move(pendingFormData) toFrame:frame];
+  } else if (IsAutofillBAMSuggestionFlowEnabled()) {
+    if (SuggestionHandledCompletion completion =
+            std::exchange(_suggestionHandledCompletion, nil)) {
+      completion();
+    }
   }
-  _pendingFormData.reset();
 }
 
 - (void)webState:(web::WebState*)webState didLoadPageWithSuccess:(BOOL)success {
@@ -783,6 +806,11 @@ bool HasGuid(const Suggestion::Payload& payload) {
   _pendingFormData.reset();
   // Do not wait for deallocation. Remove all observers here.
   _prefChangeRegistrar.RemoveAll();
+  SuggestionHandledCompletion completion =
+      std::exchange(_suggestionHandledCompletion, nil);
+  if (completion && IsAutofillBAMSuggestionFlowEnabled()) {
+    completion();
+  }
 }
 
 #pragma mark - CRWWebFramesManagerObserver
@@ -791,49 +819,64 @@ bool HasGuid(const Suggestion::Payload& payload) {
     frameBecameAvailable:(web::WebFrame*)webFrame {
   DCHECK(_webState);
   DCHECK(webFrame);
-  if (![self isAutofillEnabled] || _webState->IsLoading()) {
+  if (![self isAutofillEnabled]) {
+    return;
+  }
+  if (!webFrame->IsMainFrame()) {
+    // Check that the main frame has already been processed.
+    if (!webFramesManager->GetMainWebFrame()) {
+      return;
+    }
+    auto* main_driver = autofill::AutofillDriverIOS::FromWebStateAndWebFrame(
+        _webState, webFramesManager->GetMainWebFrame());
+    DLOG_IF(WARNING, !main_driver) << "No AutofillDriverIOS found for WebFrame";
+    if (!main_driver || !main_driver->is_processed()) {
+      return;
+    }
+  }
+  // Frames register once their document is parsed, so with the flag on there
+  // is no need to wait for the page's subresources to load.
+  if (_webState->IsLoading() &&
+      !base::FeatureList::IsEnabled(kAutofillProcessFramesWhileLoadingIos)) {
     return;
   }
   if (webFrame->IsMainFrame()) {
     [self processPage:_webState];
-    return;
+  } else {
+    [self processFrame:webFrame inWebState:_webState];
   }
-  // Check that the main frame has already been processed.
-  if (!webFramesManager->GetMainWebFrame()) {
-    return;
-  }
-  auto* main_driver = autofill::AutofillDriverIOS::FromWebStateAndWebFrame(
-      _webState, webFramesManager->GetMainWebFrame());
-  DLOG_IF(WARNING, !main_driver) << "No AutofillDriverIOS found for WebFrame";
-  if (!main_driver || !main_driver->is_processed()) {
-    return;
-  }
-  [self processFrame:webFrame inWebState:_webState];
 }
 
 - (void)webFramesManager:(web::WebFramesManager*)webFramesManager
     frameBecameUnavailable:(const std::string&)frameId {
+  SuggestionHandledCompletion pendingFillCompletion = nil;
   if (_pendingFormData.has_value() &&
       base::EqualsCaseInsensitiveASCII(_pendingFormData->frameID, frameId)) {
     _pendingFormData.reset();
-  }
-  std::optional<base::UnguessableToken> token =
-      autofill::DeserializeJavaScriptFrameId(frameId);
-  if (!token) {
-    return;
-  }
-  const autofill::LocalFrameToken frameToken(*token);
-  if (_lastReceivedFieldId.frame_token == frameToken ||
-      _lastReceivedFormId.frame_token == frameToken) {
-    [self resetLastReceivedSuggestionState];
-    _mostRecentSuggestions = @[];
-  }
-  if (_lastQueriedFieldID.frame_token == frameToken) {
-    _lastQueriedFieldID = {};
-    if (SuggestionsAvailableCompletion completion =
-            std::exchange(_suggestionsAvailableCompletion, nil)) {
-      completion(/*suggestionsAvailable=*/NO);
+    if (IsAutofillBAMSuggestionFlowEnabled()) {
+      pendingFillCompletion = std::exchange(_suggestionHandledCompletion, nil);
     }
+  }
+  SuggestionsAvailableCompletion pendingQueryCompletion = nil;
+  if (std::optional<base::UnguessableToken> token =
+          autofill::DeserializeJavaScriptFrameId(frameId)) {
+    const autofill::LocalFrameToken frameToken(*token);
+    if (_lastReceivedFieldId.frame_token == frameToken ||
+        _lastReceivedFormId.frame_token == frameToken) {
+      [self resetLastReceivedSuggestionState];
+      _mostRecentSuggestions = @[];
+    }
+    if (_lastQueriedFieldID.frame_token == frameToken) {
+      _lastQueriedFieldID = {};
+      pendingQueryCompletion =
+          std::exchange(_suggestionsAvailableCompletion, nil);
+    }
+  }
+  if (pendingFillCompletion) {
+    pendingFillCompletion();
+  }
+  if (pendingQueryCompletion) {
+    pendingQueryCompletion(/*suggestionsAvailable=*/NO);
   }
 }
 
@@ -872,11 +915,10 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
 
-  // Only 'input' events in some field types are reported, for metrics and to
-  // track the last form that the user edited, which form submission detection
-  // relies on.
-  if (params.type != ActivityType::kInput ||
-      !ShouldReportInputEvents(params.field_type)) {
+  // Only text field input and <select> changes update the last edited form.
+  const bool isTextFieldInput = params.type == ActivityType::kInput &&
+                                ShouldReportInputEvents(params.field_type);
+  if (!isTextFieldInput && !ShouldReportSelectionChange(params)) {
     return;
   }
 
@@ -928,7 +970,9 @@ bool HasGuid(const Suggestion::Payload& payload) {
     didRegisterFormRemoval:(const autofill::FormRemovalParams&)params
                    inFrame:(web::WebFrame*)frame {
   CHECK_EQ(_webState, webState);
-  CHECK(!params.removed_forms.empty() || !params.removed_unowned_fields.empty())
+  CHECK(!params.removed_forms.empty() ||
+        !params.removed_unowned_fields.empty() ||
+        !params.hidden_forms.empty() || !params.hidden_unowned_fields.empty())
       << "Invalid params. Form removal events with missing input should have "
          "been filtered out by FormActivityTabHelper.";
 
@@ -938,8 +982,9 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
 
-  autofillDriver->FormsRemoved(params.removed_forms,
-                               params.removed_unowned_fields);
+  autofillDriver->FormsRemoved(
+      params.removed_forms, params.removed_unowned_fields, params.hidden_forms,
+      params.hidden_unowned_fields);
 }
 
 #pragma mark - PrefObserverDelegate
@@ -1108,6 +1153,10 @@ bool HasGuid(const Suggestion::Payload& payload) {
   // `frame` may come from a frame ID that was previously cached; the frame
   // could have been destroyed since then. See crbug.com/425991572.
   if (!frame) {
+    if (SuggestionHandledCompletion completion =
+            std::exchange(_suggestionHandledCompletion, nil)) {
+      completion();
+    }
     return;
   }
 
@@ -1154,11 +1203,18 @@ bool HasGuid(const Suggestion::Payload& payload) {
     return;
   }
   const FormData& form = forms[0];
-  if (!FindFocusableField(form, fieldIdentifier)) {
+  // The field may have been removed or hidden during extraction.
+  const FormFieldData* field = FindFocusableField(form, fieldIdentifier);
+  if (!field) {
     return;
   }
-  driver->TextFieldValueChanged(form, {form.host_frame(), fieldIdentifier},
-                                base::TimeTicks::Now());
+  // The extracted field type tells text input and <select> changes apart.
+  const FieldGlobalId fieldId = {form.host_frame(), fieldIdentifier};
+  if (field->IsSelectElement()) {
+    driver->SelectControlSelectionChanged(form, fieldId);
+  } else {
+    driver->TextFieldValueChanged(form, fieldId, base::TimeTicks::Now());
+  }
 }
 
 // Returns the autofill manager associated with a web::WebState instance.
@@ -1330,6 +1386,7 @@ bool HasGuid(const Suggestion::Payload& payload) {
 
   if (frame->IsMainFrame()) {
     [self resetLastReceivedSuggestionState];
+    _pendingFormData.reset();
     _suggestionsAvailableCompletion = nil;
     _suggestionHandledCompletion = nil;
     _mostRecentSuggestions = nil;

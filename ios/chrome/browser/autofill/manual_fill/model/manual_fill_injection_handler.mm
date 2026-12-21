@@ -7,6 +7,7 @@
 #import <memory>
 #import <optional>
 #import <string>
+#import <utility>
 #import <vector>
 
 #import "base/apple/foundation_util.h"
@@ -50,9 +51,11 @@
 #import "ios/web/public/web_state.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 #import "url/gurl.h"
+#import "url/origin.h"
 
 using base::UmaHistogramEnumeration;
 using password_manager::FillData;
+using url::Origin;
 
 namespace {
 
@@ -60,10 +63,12 @@ namespace {
 // announcements have already started and thus won't be interrupted.
 constexpr base::TimeDelta kA11yAnnouncementQueueDelay = base::Seconds(1);
 
-// Autofill context object used to track the targeted field for asynchronous
-// actions.
-struct AutofillTargetContext {
+// Context capturing the focused web state, frame, origin, and field/form IDs
+// for asynchronous injection actions.
+struct InjectionTargetContext {
+  base::WeakPtr<web::WebState> web_state;
   std::string frame_id;
+  Origin frame_origin;
   autofill::FieldRendererId field_id;
   autofill::FormRendererId form_id;
 };
@@ -93,6 +98,13 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 
 }  // namespace
 
+bool IsWebStateAndOriginSecure(const web::WebState* web_state,
+                               const url::Origin& origin) {
+  return web_state && !web_state->IsBeingDestroyed() &&
+         autofill::IsContextSecureForWebState(web_state) && !origin.opaque() &&
+         GURL::SchemeIsCryptographic(origin.scheme());
+}
+
 @interface ManualFillInjectionHandler () <FormActivityObserver>
 
 // The object in charge of listening to form events and reporting back.
@@ -118,9 +130,6 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 // Used to present alerts.
 @property(nonatomic, weak) id<SecurityAlertCommands> securityAlertHandler;
 
-// Used to entirely fill the current form with a suggestion.
-@property(nonatomic, weak) id<FormSuggestionClient> formSuggestionClient;
-
 @end
 
 @implementation ManualFillInjectionHandler {
@@ -135,6 +144,15 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 
   // The WebStateList with the relevant active web state for the injection.
   base::WeakPtr<WebStateList> _webStateList;
+
+  // The frame that was focused when the user opened manual fill.
+  std::string _recordedFrameID;
+
+  // The security origin of the last user-focused frame.
+  Origin _lastFocusedElementOrigin;
+
+  // The web state in which the last user-gesture focus occurred.
+  base::WeakPtr<web::WebState> _lastFocusedWebState;
 }
 
 - (instancetype)
@@ -155,6 +173,28 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
     _autofillProviderGetter = autofillProviderGetter;
   }
   return self;
+}
+
+- (void)recordFocusedFrame {
+  _recordedFrameID = self.lastFocusedElementFrameIdentifier;
+}
+
+- (BOOL)isFocusInRecordedFrame {
+  return !_recordedFrameID.empty() &&
+         _recordedFrameID == self.lastFocusedElementFrameIdentifier;
+}
+
+#pragma mark - Properties
+
+- (std::optional<AutofillTargetContext>)currentTargetContext {
+  std::string frameID = self.lastFocusedElementFrameIdentifier;
+  if (!_lastFocusedElementParams.has_value() || frameID.empty()) {
+    return std::nullopt;
+  }
+  return AutofillTargetContext{
+      .frame_id = std::move(frameID),
+      .field_id = _lastFocusedElementParams->field_renderer_id,
+      .form_id = _lastFocusedElementParams->form_renderer_id};
 }
 
 #pragma mark - ManualFillContentInjector
@@ -179,7 +219,11 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 - (void)userDidPickContent:(NSString*)content
              passwordField:(BOOL)passwordField
              requiresHTTPS:(BOOL)requiresHTTPS
-           jumpToNextField:(BOOL)jumpToNextField {
+           jumpToNextField:(BOOL)jumpToNextField
+         requiresSameFrame:(BOOL)requiresSameFrame {
+  if (requiresSameFrame && ![self isFocusInRecordedFrame]) {
+    return;
+  }
   if (passwordField) {
     UmaHistogramEnumeration("IOS.Reauth.Password.ManualFallback",
                             ReauthenticationEvent::kAttempt);
@@ -189,10 +233,12 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
                            requiresHTTPS:requiresHTTPS]) {
     // Store the current context to make sure it isn't modified during the
     // reauthentication process.
-    const AutofillTargetContext context = {
-        .frame_id = self.lastFocusedElementFrameIdentifier,
-        .field_id = [self lastFocusedElementUniqueID],
-        .form_id = [self lastFocusedElementFormIdentifier]};
+    std::optional<InjectionTargetContext> targetContext =
+        [self currentInjectionTargetContext];
+    if (!targetContext) {
+      return;
+    }
+    const InjectionTargetContext context = std::move(*targetContext);
     if (!passwordField) {
       [self fillLastSelectedFieldWithString:content
                                     context:context
@@ -231,16 +277,20 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 }
 
 - (void)autofillFormWithCredential:(ManualFillCredential*)credential
-                      shouldReauth:(BOOL)shouldReauth {
-  if (![self canUserInjectInPasswordField:NO requiresHTTPS:YES]) {
+                      shouldReauth:(BOOL)shouldReauth
+                 requiresSameFrame:(BOOL)requiresSameFrame {
+  if ((requiresSameFrame && ![self isFocusInRecordedFrame]) ||
+      ![self canUserInjectInPasswordField:NO requiresHTTPS:YES]) {
     return;
   }
 
   // Store the context to make sure it isn't modified during the reauth process.
-  const AutofillTargetContext context = {
-      .frame_id = self.lastFocusedElementFrameIdentifier,
-      .field_id = [self lastFocusedElementUniqueID],
-      .form_id = [self lastFocusedElementFormIdentifier]};
+  std::optional<InjectionTargetContext> targetContext =
+      [self currentInjectionTargetContext];
+  if (!targetContext) {
+    return;
+  }
+  const InjectionTargetContext context = std::move(*targetContext);
 
   __weak __typeof(self) weakSelf = self;
   auto actionBlock = ^(BOOL wasReauthenticated) {
@@ -276,6 +326,9 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
   // It is really odd to not have params here as getting a suggestion for the
   // manual fallback should correlate with a form activity.
   CHECK(_lastFocusedElementParams);
+  if (![self isFocusInRecordedFrame]) {
+    return;
+  }
 
   // Do not pass the params yet as the client will wrap its own params around
   // the suggestion. This is to keep the status quo of how params are handled
@@ -311,17 +364,13 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 }
 
 - (url::Origin)activeWebFrameOrigin {
-  if (!_webStateList) {
-    return url::Origin();
-  }
-  web::WebState* activeWebState = _webStateList->GetActiveWebState();
-  if (!activeWebState) {
-    return url::Origin();
-  }
-  web::WebFrame* frame =
-      [self activeWebFrameFromWebState:activeWebState
-                               frameId:self.lastFocusedElementFrameIdentifier];
+  web::WebFrame* frame = [self activeWebFrame];
   return frame ? frame->GetSecurityOrigin() : url::Origin();
+}
+
+- (std::string)activeWebFrameID {
+  web::WebFrame* frame = [self activeWebFrame];
+  return frame ? frame->GetFrameId() : std::string();
 }
 
 #pragma mark - FormActivityObserver
@@ -342,26 +391,86 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
       params.field_type == autofill::FormActivityParams::FieldType::kObfuscated;
   DCHECK(frame);
   self.lastFocusedElementFrameIdentifier = frame->GetFrameId();
-  if (!GURL::SchemeIsCryptographic(frame->GetSecurityOrigin().scheme())) {
+  _lastFocusedElementOrigin = frame->GetSecurityOrigin();
+  _lastFocusedWebState = webState ? webState->GetWeakPtr() : nullptr;
+  if (!GURL::SchemeIsCryptographic(_lastFocusedElementOrigin.scheme())) {
     self.lastFocusedElementSecure = NO;
   }
 }
 
 #pragma mark - Private
 
+// Returns the currently focused web frame in the active web state if it still
+// belongs to the focused web state and retains `_lastFocusedElementOrigin`.
+- (web::WebFrame*)activeWebFrame {
+  if (!_webStateList) {
+    return nullptr;
+  }
+  web::WebState* activeWebState = _webStateList->GetActiveWebState();
+  if (!activeWebState || activeWebState != _lastFocusedWebState.get()) {
+    return nullptr;
+  }
+  web::WebFrame* frame =
+      [self activeWebFrameFromWebState:activeWebState
+                               frameId:self.lastFocusedElementFrameIdentifier];
+  if (!frame ||
+      !frame->GetSecurityOrigin().IsSameOriginWith(_lastFocusedElementOrigin)) {
+    return nullptr;
+  }
+  return frame;
+}
+
+// Captures the target web state, frame, origin, and field/form IDs for the
+// currently focused frame, or returns `std::nullopt` if no valid focused frame
+// is active.
+- (std::optional<InjectionTargetContext>)currentInjectionTargetContext {
+  web::WebFrame* frame = [self activeWebFrame];
+  if (!frame) {
+    return std::nullopt;
+  }
+  web::WebState* activeWebState = _webStateList->GetActiveWebState();
+  return InjectionTargetContext{
+      .web_state = activeWebState->GetWeakPtr(),
+      .frame_id = frame->GetFrameId(),
+      .frame_origin = frame->GetSecurityOrigin(),
+      .field_id = [self lastFocusedElementUniqueID],
+      .form_id = [self lastFocusedElementFormIdentifier]};
+}
+
 // Returns the web frame with `frameId` associated with the given `webState`.
 - (web::WebFrame*)activeWebFrameFromWebState:(web::WebState*)webState
                                      frameId:(const std::string&)frameId {
+  if (!webState || webState->IsBeingDestroyed()) {
+    return nullptr;
+  }
   autofill::AutofillJavaScriptFeature* feature =
       autofill::AutofillJavaScriptFeature::GetInstance();
+  web::WebFramesManager* framesManager = feature->GetWebFramesManager(webState);
+  return framesManager ? framesManager->GetFrameWithId(frameId) : nullptr;
+}
 
-  return feature->GetWebFramesManager(webState)->GetFrameWithId(frameId);
+// Returns the web frame matching `context` if it still belongs to the same
+// `WebState` and retains the same security origin as when `context` was
+// captured.
+- (web::WebFrame*)activeWebFrameFromWebState:(web::WebState*)webState
+                                     context:(const InjectionTargetContext&)
+                                                 context {
+  if (!webState || !context.web_state || webState != context.web_state.get()) {
+    return nullptr;
+  }
+  web::WebFrame* frame = [self activeWebFrameFromWebState:webState
+                                                  frameId:context.frame_id];
+  if (!frame ||
+      !frame->GetSecurityOrigin().IsSameOriginWith(context.frame_origin)) {
+    return nullptr;
+  }
+  return frame;
 }
 
 // Injects the passed `string` to the active field and optionally jumps to the
 // next field.
 - (void)fillLastSelectedFieldWithString:(NSString*)string
-                                context:(const AutofillTargetContext&)context
+                                context:(const InjectionTargetContext&)context
                         jumpToNextField:(BOOL)jumpToNextField {
   if (!_webStateList) {
     return;
@@ -372,7 +481,7 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
   }
 
   web::WebFrame* activeWebFrame =
-      [self activeWebFrameFromWebState:activeWebState frameId:context.frame_id];
+      [self activeWebFrameFromWebState:activeWebState context:context];
   if (!activeWebFrame) {
     return;
   }
@@ -408,7 +517,7 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 // Fills the current form with the given `credential`. Only works if the current
 // form is a password form, otherwise it's a no-op.
 - (void)fillFormWithPasswordCredential:(ManualFillCredential*)credential
-                               context:(const AutofillTargetContext&)context {
+                               context:(const InjectionTargetContext&)context {
   if (!_webStateList) {
     return;
   }
@@ -448,25 +557,26 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 - (const password_manager::PasswordForm*)
     currentPasswordFormFromWebState:(web::WebState*)webState
                           tabHelper:(PasswordTabHelper*)tabHelper {
-  const AutofillTargetContext context = {
-      .frame_id = self.lastFocusedElementFrameIdentifier,
-      .field_id = [self lastFocusedElementUniqueID],
-      .form_id = [self lastFocusedElementFormIdentifier]};
+  std::optional<InjectionTargetContext> context =
+      [self currentInjectionTargetContext];
+  if (!context) {
+    return nullptr;
+  }
   return [self currentPasswordFormFromWebState:webState
                                      tabHelper:tabHelper
-                                       context:context];
+                                       context:*context];
 }
 
 - (const password_manager::PasswordForm*)
     currentPasswordFormFromWebState:(web::WebState*)webState
                           tabHelper:(PasswordTabHelper*)tabHelper
-                            context:(const AutofillTargetContext&)context {
+                            context:(const InjectionTargetContext&)context {
   password_manager::PasswordManager* passwordManager =
       tabHelper->GetPasswordManager();
   CHECK(passwordManager);
 
   web::WebFrame* frame = [self activeWebFrameFromWebState:webState
-                                                  frameId:context.frame_id];
+                                                  context:context];
   if (!frame) {
     return nil;
   }
@@ -484,7 +594,7 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 - (FillData)makeFillDataForCredential:(ManualFillCredential*)credential
                           currentForm:
                               (const password_manager::PasswordForm&)currentForm
-                              context:(const AutofillTargetContext&)context {
+                              context:(const InjectionTargetContext&)context {
   FillData fillData;
   fillData.origin = credential.URL;
   fillData.form_id = context.form_id;
@@ -500,9 +610,9 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 - (void)fillFormWithFillData:(FillData)fillData
                     webState:(web::WebState*)webState
                   formHelper:(PasswordFormHelper*)formHelper
-                     context:(const AutofillTargetContext&)context {
-  web::WebFrame* activeWebFrame =
-      [self activeWebFrameFromWebState:webState frameId:context.frame_id];
+                     context:(const InjectionTargetContext&)context {
+  web::WebFrame* activeWebFrame = [self activeWebFrameFromWebState:webState
+                                                           context:context];
   if (!activeWebFrame) {
     return;
   }
@@ -587,8 +697,15 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
 
 // Selects the passkey associated with the credential.
 - (void)selectPasskeyWithCredential:(ManualFillCredential*)credential
-                            context:(const AutofillTargetContext&)context
+                            context:(const InjectionTargetContext&)context
                    markUserVerified:(BOOL)markUserVerified {
+  web::WebState* activeWebState =
+      _webStateList ? _webStateList->GetActiveWebState() : nullptr;
+  if (!activeWebState || ![self activeWebFrameFromWebState:activeWebState
+                                                   context:context]) {
+    return;
+  }
+
   webauthn::IOSWebAuthnCredentialsDelegate* delegate =
       [self webAuthnCredentialsDelegateForFrameID:context.frame_id];
   if (!delegate) {
@@ -617,14 +734,14 @@ void RecordPasswordAutofilledStat(web::WebState* webState) {
     webAuthnCredentialsDelegateForFrameID:(const std::string&)frameID {
   web::WebState* activeWebState =
       _webStateList ? _webStateList->GetActiveWebState() : nullptr;
-  if (!activeWebState) {
+  if (!activeWebState || activeWebState->IsBeingDestroyed()) {
     return nullptr;
   }
 
   webauthn::IOSWebAuthnCredentialsDelegateFactory* factory =
-      webauthn::IOSWebAuthnCredentialsDelegateFactory::GetFactory(
+      webauthn::IOSWebAuthnCredentialsDelegateFactory::FromWebState(
           activeWebState);
-  return factory->GetDelegateForFrameId(frameID);
+  return factory ? factory->GetDelegateForFrameId(frameID) : nullptr;
 }
 
 @end

@@ -6,6 +6,7 @@
 
 #import <cstdint>
 #import <optional>
+#import <string>
 #import <utility>
 
 #import "base/barrier_callback.h"
@@ -32,6 +33,15 @@
 #import "url/gurl.h"
 
 namespace actor {
+
+namespace {
+
+// JPEG quality of tab observation screenshots. Desktop encodes actor
+// screenshots as libjpeg quality 40 by default. UIKit's quality scale differs,
+// so 0.4 gives somewhat larger, higher-quality images than desktop.
+constexpr float kScreenshotJpegQuality = 0.4f;
+
+}  // namespace
 
 TabObservationController::PendingObservation::PendingObservation(
     PageContextWrapper* wrapper,
@@ -145,19 +155,24 @@ void TabObservationController::StartTabObservation(
           last_committed_url, task_id_, MakeBrowserTrackUUID(task_id_),
           "RequestTabObservation", /*details=*/{});
 
-  // Includes Autofill annotations and paid content markers, like desktop.
-  // Cross-site frames stay excluded: they are redacted in the APC and
-  // recorded in `ScreenshotInfo.iframe_info` for server-side blackout.
-  // TODO(crbug.com/590593880): Include cross-site frames, like desktop, once
-  // `ScreenshotInfo.iframe_info` covers all grafted iframes, so the server can
-  // still black out cross-site frames in the screenshot.
+  // Includes Autofill annotations and paid content markers. Cross-site frames
+  // are grafted only when
+  // `IsActorTabObservationIncludeCrossSiteFramesEnabled()`; the server then
+  // blacks them out in the screenshot via `ScreenshotInfo.iframe_info`.
+  // Otherwise they stay redacted in the APC.
   PageContextWrapperConfigBuilder builder;
   builder.SetDefaultRichExtraction(true);
   builder.SetUseRichExtractionWithActionable(true);
-  builder.SetIncludeSameSiteOnly(true);
+  builder.SetIncludeSameSiteOnly(
+      !IsActorTabObservationIncludeCrossSiteFramesEnabled());
   builder.SetExtractAutofill(true);
   builder.SetSnapshotCachePolicy(
       PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache);
+  if (IsActorTabObservationScreenshotJpegEnabled()) {
+    builder.SetScreenshotFormat(
+        PageContextWrapperConfig::ScreenshotFormat::kJpeg);
+    builder.SetScreenshotQuality(kScreenshotJpegQuality);
+  }
   PageContextWrapperConfig config = builder.Build();
 
   PageContextWrapper* page_context_wrapper = nil;
@@ -190,6 +205,8 @@ void TabObservationController::OnPageContextExtractionComplete(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto it = pending_observations_.find(web_state_id);
   CHECK(it != pending_observations_.end());
+  std::string screenshot_mime_type =
+      it->second.wrapper.config.screenshot_mime_type();
   std::unique_ptr<AggregatedJournal::PendingAsyncEntry> pending_journal_entry =
       std::move(it->second.journal_entry);
   pending_observations_.erase(it);
@@ -209,8 +226,8 @@ void TabObservationController::OnPageContextExtractionComplete(
       std::optional<std::vector<uint8_t>> decoded_screenshot =
           base::Base64Decode(page_context.tab_screenshot());
       if (decoded_screenshot.has_value()) {
-        journal_->LogScreenshot(last_committed_url, task_id_, "image/png",
-                                *decoded_screenshot,
+        journal_->LogScreenshot(last_committed_url, task_id_,
+                                screenshot_mime_type, *decoded_screenshot,
                                 /*iframe_data=*/std::nullopt);
       }
     }
@@ -222,18 +239,16 @@ void TabObservationController::OnPageContextExtractionComplete(
             .Build());
   }
 
-  // TODO(crbug.com/578549018): Reply a dedicated error, matching Desktop's
-  // `kWebContentsWentAway`, when the WebState is destroyed during the
-  // extraction.
+  auto observation = std::make_unique<TabObservationResponse>(
+      web_state_id, std::move(response), /*web_state_exists=*/true);
+  observation->screenshot_mime_type = std::move(screenshot_mime_type);
+
   // Posted because `PageContextWrapper` may complete synchronously (e.g. for
   // pages that cannot be extracted), so the caller is never re-entered.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&TabObservationController::DeliverObservation,
-                     weak_ptr_factory_.GetWeakPtr(), std::move(callback),
-                     std::make_unique<TabObservationResponse>(
-                         web_state_id, std::move(response),
-                         /*web_state_exists=*/true)));
+      FROM_HERE, base::BindOnce(&TabObservationController::DeliverObservation,
+                                weak_ptr_factory_.GetWeakPtr(),
+                                std::move(callback), std::move(observation)));
 }
 
 void TabObservationController::DeliverObservation(

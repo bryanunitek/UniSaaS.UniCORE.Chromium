@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.bookmarks;
 
 import android.content.Context;
 import android.graphics.drawable.Drawable;
+import android.text.TextUtils;
 import android.widget.CompoundButton;
 
 import androidx.annotation.StringRes;
@@ -40,8 +41,20 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
     private final CallbackController mCallbackController = new CallbackController();
     private final PriceDropNotificationManager mPriceDropNotificationManager;
     private final @Nullable ShoppingService mShoppingService;
+    private final BookmarkModelObserver mBookmarkModelObserver =
+            new BookmarkModelObserver() {
+                @Override
+                public void bookmarkModelChanged() {
+                    if (mBookmarkId != null
+                            && mBookmarkModel.isBookmarkModelLoaded()
+                            && !mBookmarkModel.doesBookmarkExist(mBookmarkId)) {
+                        mDismissRunnable.run();
+                    }
+                }
+            };
     private @Nullable BookmarkId mBookmarkId;
     private @Nullable CommerceSubscription mSubscription;
+    private @Nullable String mInitialTitle;
     private String mCurrentTitle = "";
     private boolean mIsNewBookmark;
     private boolean mOutcomeRecorded;
@@ -87,6 +100,7 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
 
         mShoppingService = shoppingService;
         mPriceDropNotificationManager = priceDropNotificationManager;
+        mBookmarkModel.addObserver(mBookmarkModelObserver);
         if (mShoppingService != null) {
             mShoppingService.addSubscriptionsObserver(this);
         }
@@ -106,6 +120,7 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
 
         mCallbackController.destroy();
         mBookmarkImageFetcher.destroy();
+        mBookmarkModel.removeObserver(mBookmarkModelObserver);
 
         if (mShoppingService != null) {
             mShoppingService.removeSubscriptionsObserver(this);
@@ -128,6 +143,8 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
         // Price tracking needs the shopping service; without it this is a plain bookmark popup.
         mLaunchType = mShoppingService == null ? BookmarkPopupLaunchType.BOOKMARK : launchType;
         mBookmarkId = bookmarkId;
+        mInitialTitle = null;
+        mCurrentTitle = "";
         // Price tracking launches optimistically show the switch and header in the tracking state.
         setPriceTrackingSwitchAndHeader(isPriceTrackingLaunch());
         // Request the subscribe before finishLoadingBookmarkModel so dismissing the popup before
@@ -139,33 +156,35 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
                 mCallbackController.makeCancelable(
                         () -> {
                             BookmarkItem item = mBookmarkModel.getBookmarkById(bookmarkId);
-                            if (item != null) {
-                                mCurrentTitle = item.getTitle();
-                                mPropertyModel.set(BookmarkPopupProperties.TITLE, mCurrentTitle);
-                                BookmarkItem parent =
-                                        mBookmarkModel.getBookmarkById(item.getParentId());
-                                if (parent != null) {
-                                    mPropertyModel.set(
-                                            BookmarkPopupProperties.FOLDER_NAME, parent.getTitle());
-                                }
-
-                                PowerBookmarkMeta meta =
-                                        mBookmarkModel.getPowerBookmarkMeta(bookmarkId);
-                                bindPowerBookmarkProperties(meta);
-
-                                // Pass 0 as the imageSize to fetch the original image/favicon size
-                                // without any downscaling constraints, allowing the ImageView to
-                                // scale it automatically using its layout bounds.
-                                mBookmarkImageFetcher.fetchImageForBookmarkWithFaviconFallback(
-                                        item,
-                                        /* imageSize= */ 0,
-                                        mCallbackController.makeCancelable(
-                                                (Drawable drawable) ->
-                                                        mPropertyModel.set(
-                                                                BookmarkPopupProperties
-                                                                        .IMAGE_DRAWABLE,
-                                                                drawable)));
+                            if (item == null) {
+                                mDismissRunnable.run();
+                                return;
                             }
+                            mInitialTitle = item.getTitle();
+                            mCurrentTitle = mInitialTitle;
+                            mPropertyModel.set(BookmarkPopupProperties.TITLE, mCurrentTitle);
+                            BookmarkItem parent =
+                                    mBookmarkModel.getBookmarkById(item.getParentId());
+                            if (parent != null) {
+                                mPropertyModel.set(
+                                        BookmarkPopupProperties.FOLDER_NAME, parent.getTitle());
+                            }
+
+                            PowerBookmarkMeta meta =
+                                    mBookmarkModel.getPowerBookmarkMeta(bookmarkId);
+                            bindPowerBookmarkProperties(meta);
+
+                            // Pass 0 as the imageSize to fetch the original image/favicon size
+                            // without any downscaling constraints, allowing the ImageView to
+                            // scale it automatically using its layout bounds.
+                            mBookmarkImageFetcher.fetchImageForBookmarkWithFaviconFallback(
+                                    item,
+                                    /* imageSize= */ 0,
+                                    mCallbackController.makeCancelable(
+                                            (Drawable drawable) ->
+                                                    mPropertyModel.set(
+                                                            BookmarkPopupProperties.IMAGE_DRAWABLE,
+                                                            drawable)));
                         }));
     }
 
@@ -315,27 +334,39 @@ public class BookmarkPopupMediator implements SubscriptionsObserver {
     }
 
     private void onRemoveClicked() {
-        recordOutcome(BookmarkDesktopPopupOutcome.REMOVED);
-        if (mBookmarkId != null) {
+        if (mBookmarkId != null && bookmarkExists(mBookmarkId)) {
+            recordOutcome(BookmarkDesktopPopupOutcome.REMOVED);
             mBookmarkModel.deleteBookmark(mBookmarkId);
         }
         mDismissRunnable.run();
     }
 
     private void onFolderRowClicked() {
-        recordOutcome(BookmarkDesktopPopupOutcome.EDIT_DIALOG_OPENED);
-        if (mBookmarkId != null) {
+        if (mBookmarkId != null && bookmarkExists(mBookmarkId)) {
+            recordOutcome(BookmarkDesktopPopupOutcome.EDIT_DIALOG_OPENED);
+            if (hasEditedTitle()) {
+                mBookmarkModel.setBookmarkTitle(mBookmarkId, mCurrentTitle);
+            }
             mBookmarkManagerOpener.startEditActivity(mContext, mProfile, mBookmarkId);
         }
         mDismissRunnable.run();
     }
 
     private void onDoneClicked() {
-        recordOutcome(BookmarkDesktopPopupOutcome.SAVED);
-        if (mBookmarkId != null && mCurrentTitle != null) {
+        if (mBookmarkId != null && mCurrentTitle != null && bookmarkExists(mBookmarkId)) {
+            recordOutcome(BookmarkDesktopPopupOutcome.SAVED);
             mBookmarkModel.setBookmarkTitle(mBookmarkId, mCurrentTitle);
         }
         mDismissRunnable.run();
+    }
+
+    private boolean bookmarkExists(BookmarkId bookmarkId) {
+        return mBookmarkModel.isBookmarkModelLoaded()
+                && mBookmarkModel.doesBookmarkExist(bookmarkId);
+    }
+
+    private boolean hasEditedTitle() {
+        return mInitialTitle != null && !TextUtils.equals(mCurrentTitle, mInitialTitle);
     }
 
     private void recordOutcome(@BookmarkDesktopPopupOutcome int outcome) {

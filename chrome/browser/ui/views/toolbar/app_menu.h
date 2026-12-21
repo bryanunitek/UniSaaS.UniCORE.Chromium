@@ -141,9 +141,9 @@ class AppMenu final : public views::MenuDelegate,
   void OnGlobalErrorsChanged() override;
 
   static views::View* GetZoomAppMenuViewForTest(views::MenuItemView* root);
+  bool HasCommandIdForTesting(int command_id) const;
 
  private:
-  class CutCopyPasteView;
   class RecentTabsMenuModelDelegate;
   class ZoomView;
 
@@ -169,17 +169,13 @@ class AppMenu final : public views::MenuDelegate,
                                    size_t model_index,
                                    ui::MenuModel::ItemType menu_type);
 
-  // Invoked from the cut/copy/paste menus. Cancels the current active menu and
+  // Invoked from button menu items. Cancels the current active menu and
   // activates the menu item in |model| at |index|.
   void CancelAndEvaluate(ui::ButtonMenuItemModel* model, size_t index);
 
   // Creates the bookmark menu if necessary. Does nothing if already created or
   // the bookmark model isn't loaded.
   void CreateBookmarkMenu();
-
-  // Returns the index of the MenuModel/index pair representing the |command_id|
-  // in |command_id_to_entry_|.
-  size_t ModelIndexFromCommandId(int command_id) const;
 
   std::unique_ptr<views::MenuRunner> menu_runner_;
 
@@ -191,7 +187,7 @@ class AppMenu final : public views::MenuDelegate,
   CommandIDToEntry command_id_to_entry_;
 
   // Browser the menu is being shown for.
-  const raw_ptr<BrowserWindowInterface, DanglingUntriaged> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
 
   const raw_ptr<ui::MenuModel> model_;
 
@@ -209,7 +205,7 @@ class AppMenu final : public views::MenuDelegate,
   std::unique_ptr<AppMenuBookmarkDelegate> bookmark_menu_delegate_;
 
   // Menu corresponding to IDC_BOOKMARKS_MENU.
-  raw_ptr<views::MenuItemView, DanglingUntriaged> bookmark_menu_ = nullptr;
+  raw_ptr<views::MenuItemView> bookmark_menu_ = nullptr;
 
   // Used for managing the tab group menu items.
   std::unique_ptr<tab_groups::STGEverythingMenu> stg_everything_menu_;
@@ -218,11 +214,10 @@ class AppMenu final : public views::MenuDelegate,
   raw_ptr<views::MenuItemView> saved_tab_groups_menu_ = nullptr;
 
   // Menu corresponding to IDC_FEEDBACK.
-  raw_ptr<views::MenuItemView, DanglingUntriaged> feedback_menu_item_ = nullptr;
+  raw_ptr<views::MenuItemView> feedback_menu_item_ = nullptr;
 
   // Menu corresponding to IDC_TAKE_SCREENSHOT.
-  raw_ptr<views::MenuItemView, DanglingUntriaged> screenshot_menu_item_ =
-      nullptr;
+  raw_ptr<views::MenuItemView> screenshot_menu_item_ = nullptr;
 
   // Used for managing "Recent tabs" menu items.
   std::unique_ptr<RecentTabsMenuModelDelegate> recent_tabs_menu_model_delegate_;

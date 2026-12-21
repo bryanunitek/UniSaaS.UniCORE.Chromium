@@ -7,7 +7,6 @@
 
 #import "base/ios/ios_util.h"
 #import "base/strings/sys_string_conversions.h"
-#import "build/branding_buildflags.h"
 #import "components/policy/core/common/policy_loader_ios_constants.h"
 #import "components/policy/policy_constants.h"
 #import "components/signin/public/base/signin_metrics.h"
@@ -658,15 +657,7 @@ TAG_SMOKE_TEST(RecentTabsTestCase, testOpenCloseTabFromRegularWithHistory);
 
 // Tests no tab sync promo is shown to a signed-in user if the kSyncDisabled
 // policy is present.
-// TODO(crbug.com/40073777): Test fails on official builds.
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
-#define MAYBE_testNoPromoIfSignedInAndSyncDisabledByPolicy \
-  DISABLED_testNoPromoIfSignedInAndSyncDisabledByPolicy
-#else
-#define MAYBE_testNoPromoIfSignedInAndSyncDisabledByPolicy \
-  testNoPromoIfSignedInAndSyncDisabledByPolicy
-#endif
-- (void)MAYBE_testNoPromoIfSignedInAndSyncDisabledByPolicy {
+- (void)testNoPromoIfSignedInAndSyncDisabledByPolicy {
   // Set the policy and dismiss the bottom sheet that it causes.
   policy_test_utils::SetPolicy(true, policy::key::kSyncDisabled);
   [[EarlGrey
@@ -685,6 +676,12 @@ TAG_SMOKE_TEST(RecentTabsTestCase, testOpenCloseTabFromRegularWithHistory);
       performAction:grey_scrollToContentEdge(kGREYContentEdgeBottom)];
 
   [SigninEarlGreyUI verifySigninPromoNotVisible];
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_allOf(grey_accessibilityID(
+                         kRecentTabsTabSyncOffButtonAccessibilityIdentifier),
+                     grey_accessibilityTrait(UIAccessibilityTraitButton), nil)]
+      assertWithMatcher:grey_nil()];
 }
 
 // Tests that the sign-in promo can be reloaded correctly.
@@ -934,7 +931,7 @@ TAG_SMOKE_TEST(RecentTabsTestCase, testOpenCloseTabFromRegularWithHistory);
 // Tests the Open in New Window action on a recent tab's context menu.
 - (void)testContextMenuOpenInNewWindow {
   if (![ChromeEarlGrey areMultipleWindowsSupported]) {
-    EARL_GREY_TEST_DISABLED(@"Multiple windows can't be opened.");
+    EARL_GREY_TEST_SKIPPED(@"Multiple windows can't be opened.");
   }
 
   [self loadTestURL];

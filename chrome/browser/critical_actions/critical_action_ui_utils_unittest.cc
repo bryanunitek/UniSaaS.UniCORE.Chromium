@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "base/functional/callback_helpers.h"
@@ -51,88 +52,95 @@ namespace {
 using ::testing::_;
 using ::testing::Return;
 
-// Android settings has no /contactInfo route, so it links to /addresses.
+// Android settings has no /contactInfo route and does not nest /siteDetails
+// under /content.
 #if BUILDFLAG(IS_ANDROID)
 constexpr std::string_view kExpectedContactInfoSubPage =
     chrome::kAddressesSubPage;
+constexpr std::string_view kExpectedSiteDetailsSubpage =
+    chrome::kAndroidSiteDetailsSubpage;
 #else
 constexpr std::string_view kExpectedContactInfoSubPage =
     chrome::kContactInfoSubPage;
+constexpr std::string_view kExpectedSiteDetailsSubpage =
+    chrome::kSiteDetailsSubpage;
 #endif
 
 TEST(CriticalActionUiUtilsTest, PasswordManagerLinkoutDomainExtraction) {
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kCredentialAccess,
-                                  GURL("https://www.example.com/login")),
+      GetCriticalActionServiceLinkoutUrl(ActionType::kCredentialAccess,
+                                         GURL("https://www.example.com/login")),
       base::StrCat({GetGooglePasswordManagerSubPageURLStr(), "/example.com"}));
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
                 ActionType::kCredentialAccess,
                 GURL("https://login.example.co.uk/auth")),
             base::StrCat(
                 {GetGooglePasswordManagerSubPageURLStr(), "/example.co.uk"}));
 
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kCredentialAccess,
-                                  GURL("http://localhost:8080/login")),
+      GetCriticalActionServiceLinkoutUrl(ActionType::kCredentialAccess,
+                                         GURL("http://localhost:8080/login")),
       base::StrCat({GetGooglePasswordManagerSubPageURLStr(), "/localhost"}));
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(ActionType::kCredentialAccess, GURL()),
-            chrome::kChromeUIPasswordManagerURL);
+  EXPECT_EQ(
+      GetCriticalActionServiceLinkoutUrl(ActionType::kCredentialAccess, GURL()),
+      chrome::kChromeUIPasswordManagerURL);
 }
 
 TEST(CriticalActionUiUtilsTest, LinkoutsForActionTypes) {
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kFormFill,
-                                  GURL("https://www.example.com/checkout")),
+      GetCriticalActionServiceLinkoutUrl(
+          ActionType::kFormFill, GURL("https://www.example.com/checkout")),
       base::StrCat(
           {chrome::kChromeUISettingsURL, kExpectedContactInfoSubPage}));
 
-  EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kFormFillContactInfo,
-                                  GURL("https://www.example.com/checkout")),
-      base::StrCat(
-          {chrome::kChromeUISettingsURL, kExpectedContactInfoSubPage}));
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
+                ActionType::kFormFillContactInfo,
+                GURL("https://www.example.com/checkout")),
+            base::StrCat(
+                {chrome::kChromeUISettingsURL, kExpectedContactInfoSubPage}));
 
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kFormFillPayments,
-                                  GURL("https://www.example.com/checkout")),
+      GetCriticalActionServiceLinkoutUrl(
+          ActionType::kFormFillPayments,
+          GURL("https://www.example.com/checkout")),
       base::StrCat({chrome::kChromeUISettingsURL, chrome::kPaymentsSubPage}));
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(ActionType::kDownload,
-                                        GURL("https://www.example.com/file")),
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
+                ActionType::kDownload, GURL("https://www.example.com/file")),
             chrome::kChromeUIDownloadsURL);
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
                 ActionType::kSettingChange,
                 GURL("https://docs.google.com/document/d/123")),
             net::AppendQueryParameter(
                 GURL(base::StrCat({chrome::kChromeUISettingsURL,
-                                   chrome::kSiteDetailsSubpage})),
+                                   kExpectedSiteDetailsSubpage})),
                 "site", "https://docs.google.com")
                 .spec());
 
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kGooglePasswordManager,
-                                  GURL("https://www.example.com/login")),
+      GetCriticalActionServiceLinkoutUrl(ActionType::kGooglePasswordManager,
+                                         GURL("https://www.example.com/login")),
       base::StrCat({GetGooglePasswordManagerSubPageURLStr(), "/example.com"}));
 
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kFederatedLogin,
-                                  GURL("https://www.example.com/auth")),
+      GetCriticalActionServiceLinkoutUrl(ActionType::kFederatedLogin,
+                                         GURL("https://www.example.com/auth")),
       base::StrCat({GetGooglePasswordManagerSubPageURLStr(), "/example.com"}));
 
   EXPECT_EQ(
-      GetCriticalActionLinkoutUrl(ActionType::kCredentialsOtp,
-                                  GURL("https://www.example.com/otp")),
+      GetCriticalActionServiceLinkoutUrl(ActionType::kCredentialsOtp,
+                                         GURL("https://www.example.com/otp")),
       base::StrCat({GetGooglePasswordManagerSubPageURLStr(), "/example.com"}));
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(ActionType::kWebMcpTool,
-                                        GURL("https://www.example.com/tool")),
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
+                ActionType::kWebMcpTool, GURL("https://www.example.com/tool")),
             std::nullopt);
 
-  EXPECT_EQ(GetCriticalActionLinkoutUrl(ActionType::kUnknown,
-                                        GURL("https://www.example.com/")),
+  EXPECT_EQ(GetCriticalActionServiceLinkoutUrl(
+                ActionType::kUnknown, GURL("https://www.example.com/")),
             chrome::kChromeUISettingsURL);
 }
 
@@ -141,15 +149,14 @@ TEST(CriticalActionUiUtilsTest, LinkoutsForActionTypes) {
 // for a site that does not exist.
 TEST(CriticalActionUiUtilsTest, SettingChangeWithEmptyUrlDoesNotLinkToNull) {
   const std::optional<std::string> linkout =
-      GetCriticalActionLinkoutUrl(ActionType::kSettingChange, GURL());
+      GetCriticalActionServiceLinkoutUrl(ActionType::kSettingChange, GURL());
 
   EXPECT_EQ(linkout, chrome::kChromeUISettingsURL);
-  EXPECT_NE(linkout,
-            net::AppendQueryParameter(
-                GURL(base::StrCat({chrome::kChromeUISettingsURL,
-                                   chrome::kSiteDetailsSubpage})),
-                "site", "null")
-                .spec());
+  EXPECT_NE(linkout, net::AppendQueryParameter(
+                         GURL(base::StrCat({chrome::kChromeUISettingsURL,
+                                            kExpectedSiteDetailsSubpage})),
+                         "site", "null")
+                         .spec());
 }
 
 class OpenCriticalActionConversationTest : public testing::Test {
@@ -467,6 +474,9 @@ TEST_F(OpenCriticalActionConversationForTabGlicTest, ForTabInvokesGlicOnTab) {
   EXPECT_CALL(*mock_glic_service(), Invoke(_))
       .WillOnce([&surface](glic::GlicInvokeOptions options) {
         surface = options.target.surface;
+        if (options.on_panel_opened) {
+          std::move(options.on_panel_opened).Run();
+        }
         return nullptr;
       });
 

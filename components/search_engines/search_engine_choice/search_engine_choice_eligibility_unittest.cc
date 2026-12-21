@@ -3,7 +3,9 @@
 // found in the LICENSE file.
 
 #include <algorithm>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/containers/fixed_flat_map.h"
@@ -1062,11 +1064,15 @@ class SearchEngineChoiceEligibilityOnRestoreTest
         latest_restore_time_ = base::Time::Now() - base::Minutes(1);
         search_engines::ChoiceCompletionMetadataStore metadata_store(
             pref_service_);
-        if (search_engines::ChoiceCompletionMetadataOrError metadata =
-                metadata_store.GetMetadata();
-            metadata.has_value()) {
-          metadata->timestamp = latest_restore_time_.value() - base::Minutes(1);
-          metadata_store.SetMetadata(*metadata);
+        if (search_engines::ChoiceCompletionMetadataSetOrError all_metadata =
+                metadata_store.GetAllMetadata();
+            all_metadata.has_value()) {
+          search_engines::ChoiceCompletionMetadataSet updated_metadata;
+          for (search_engines::ChoiceCompletionMetadata entry : *all_metadata) {
+            entry.timestamp = latest_restore_time_.value() - base::Minutes(1);
+            updated_metadata.insert(std::move(entry));
+          }
+          metadata_store.SetAllMetadata(updated_metadata);
         }
       }
 

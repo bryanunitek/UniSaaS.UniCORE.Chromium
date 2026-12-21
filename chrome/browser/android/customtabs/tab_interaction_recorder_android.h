@@ -5,8 +5,6 @@
 #ifndef CHROME_BROWSER_ANDROID_CUSTOMTABS_TAB_INTERACTION_RECORDER_ANDROID_H_
 #define CHROME_BROWSER_ANDROID_CUSTOMTABS_TAB_INTERACTION_RECORDER_ANDROID_H_
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_forward.h"
@@ -16,6 +14,7 @@
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace customtabs {
 
@@ -43,9 +42,6 @@ class AutofillObserverImpl : public autofill::AutofillManager::Observer {
   void OnAfterTextFieldValueChanged(autofill::AutofillManager&,
                                     autofill::FormGlobalId,
                                     autofill::FieldGlobalId) override;
-  void OnAfterTextFieldDidScroll(autofill::AutofillManager&,
-                                 autofill::FormGlobalId,
-                                 autofill::FieldGlobalId) override;
   void OnAfterFormsSeen(autofill::AutofillManager&,
                         base::span<const autofill::FormGlobalId>,
                         base::span<const autofill::FormGlobalId>) override;
@@ -121,7 +117,7 @@ class TabInteractionRecorderAndroid
   void DidGetUserInteraction(const blink::WebInputEvent& event) override;
 
   // JNI methods
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
   bool DidGetUserInteraction(JNIEnv* env) const;
   bool HadFormInteractionInSession(JNIEnv* env) const;
   bool HadFormInteractionInActivePage(JNIEnv* env) const;
@@ -152,7 +148,7 @@ class TabInteractionRecorderAndroid
       rfh_observer_map_;
   raw_ptr<autofill::AutofillManager> test_autofill_manager_ = nullptr;
 
-  base::android::ScopedJavaGlobalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_obj_;
 
   // content::WebContentsUserData<TabInteractionRecorderAndroid>
   friend class content::WebContentsUserData<TabInteractionRecorderAndroid>;

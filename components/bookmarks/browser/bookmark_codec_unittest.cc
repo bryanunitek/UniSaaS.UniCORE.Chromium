@@ -9,8 +9,10 @@
 
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -22,6 +24,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/gmock_expected_support.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -31,6 +34,7 @@
 #include "components/bookmarks/test/test_bookmark_client.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 
 namespace bookmarks {
 namespace {
@@ -171,14 +175,14 @@ class BookmarkCodecTest : public testing::Test {
 
   bool Decode(BookmarkCodec* codec,
               const base::DictValue& value,
-              std::set<int64_t> already_assigned_ids,
+              absl::flat_hash_set<int64_t> already_assigned_ids,
               BookmarkModel* model,
               std::string* sync_metadata_str) {
     int64_t max_id;
     bool result = codec->Decode(
-        value, already_assigned_ids, AsMutable(model->bookmark_bar_node()),
-        AsMutable(model->other_node()), AsMutable(model->mobile_node()),
-        &max_id, sync_metadata_str);
+        value, std::move(already_assigned_ids),
+        AsMutable(model->bookmark_bar_node()), AsMutable(model->other_node()),
+        AsMutable(model->mobile_node()), &max_id, sync_metadata_str);
     model->set_next_node_id(max_id);
 
     // Because the model is created by `TestBookmarkClient::CreateModel()`, the
@@ -307,7 +311,7 @@ TEST_F(BookmarkCodecTest, DecodeModel) {
   EXPECT_FALSE(decoder.ids_reassigned());
   EXPECT_FALSE(decoder.required_recovery());
   EXPECT_EQ(decoder.release_assigned_ids(),
-            std::set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10}));
+            absl::flat_hash_set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10}));
   EXPECT_EQ(11, decoded_model->next_node_id());
 
   // Compare with the content of model_with_sync_metadata_1.json.
@@ -382,6 +386,45 @@ TEST_F(BookmarkCodecTest, DecodeModel) {
         base::Uuid::ParseLowercase("acd44d5d-2f17-4c6f-b443-fa2721178e52"),
         actual_folder_c1->children()[0]->uuid());
   }
+}
+
+TEST_F(BookmarkCodecTest, EncodeChecksumsMatchGoldenFixture) {
+  base::FilePath test_file =
+      GetTestDataDir().AppendASCII("bookmarks/model_with_sync_metadata_1.json");
+  ASSERT_TRUE(base::PathExists(test_file));
+
+  JSONFileValueDeserializer deserializer(test_file);
+  std::unique_ptr<base::Value> root =
+      deserializer.Deserialize(nullptr, nullptr);
+  ASSERT_TRUE(root && root->is_dict());
+  const base::DictValue& fixture_dict = root->GetDict();
+
+  std::unique_ptr<BookmarkModel> model(TestBookmarkClient::CreateModel());
+  BookmarkCodec decoder;
+  std::string sync_metadata_str;
+  ASSERT_TRUE(Decode(&decoder, fixture_dict, /*already_assigned_ids=*/{},
+                     model.get(), &sync_metadata_str));
+
+  // Restore the fixture's permanent folder titles, which `Decode()` replaces
+  // with localized strings, so re-encoding hashes the exact same inputs.
+  AsMutable(model->bookmark_bar_node())->SetTitle(u"Bookmarks Bar");
+  AsMutable(model->other_node())->SetTitle(u"Other Bookmarks");
+  AsMutable(model->mobile_node())->SetTitle(u"Mobile bookmarks");
+
+  base::test::ScopedFeatureList features(kEnableBookmarkCodecSHA256);
+  BookmarkCodec encoder;
+  base::DictValue encoded =
+      encoder.Encode(model->bookmark_bar_node(), model->other_node(),
+                     model->mobile_node(), sync_metadata_str);
+
+  EXPECT_EQ(encoded.FindStr(BookmarkCodec::kChecksumKey),
+            fixture_dict.FindStr(BookmarkCodec::kChecksumKey));
+  EXPECT_EQ(encoded.FindStr(BookmarkCodec::kChecksumSHA256Key),
+            fixture_dict.FindStr(BookmarkCodec::kChecksumSHA256Key));
+  EXPECT_EQ(encoder.ComputedChecksumForTest(),
+            "6c2a9ad06ac72e4c0858441e5e988553");
+  EXPECT_EQ(encoder.ComputedSha256ChecksumForTest(),
+            "f85737c3a975cdfe1da661f8f4218c7654088316acab379a5b5c2825c70f2e17");
 }
 
 TEST_F(BookmarkCodecTest, CannotDecodeModelWithoutMobileBookmarks) {
@@ -487,7 +530,7 @@ TEST_F(BookmarkCodecTest, DecodeWithDuplicateIds) {
               ElementsAre(Pair(4, 11)));
 
   EXPECT_EQ(decoder.release_assigned_ids(),
-            std::set<int64_t>({1, 3, 4, 5, 6, 7, 9, 10, 11}));
+            absl::flat_hash_set<int64_t>({1, 3, 4, 5, 6, 7, 9, 10, 11}));
   EXPECT_EQ(12, decoded_model->next_node_id());
 }
 
@@ -510,8 +553,9 @@ TEST_F(BookmarkCodecTest, DecodeWithAlreadyAssignedIds) {
   EXPECT_TRUE(decoder.ids_reassigned());
   EXPECT_TRUE(decoder.required_recovery());
 
-  EXPECT_EQ(decoder.release_assigned_ids(),
-            std::set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13}));
+  EXPECT_EQ(
+      decoder.release_assigned_ids(),
+      absl::flat_hash_set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13}));
   EXPECT_EQ(14, decoded_model->next_node_id());
 }
 
@@ -534,9 +578,36 @@ TEST_F(BookmarkCodecTest, DecodeWithDuplicateIdsAndAlreadyAssignedIds) {
   EXPECT_TRUE(decoder.ids_reassigned());
   EXPECT_TRUE(decoder.required_recovery());
 
-  EXPECT_EQ(decoder.release_assigned_ids(),
-            std::set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13}));
+  EXPECT_EQ(
+      decoder.release_assigned_ids(),
+      absl::flat_hash_set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13}));
   EXPECT_EQ(14, decoded_model->next_node_id());
+}
+
+TEST_F(BookmarkCodecTest, DecodeWithAlreadyAssignedIdsExceedingFileMaxId) {
+  base::FilePath test_file =
+      GetTestDataDir().AppendASCII("bookmarks/model_with_sync_metadata_1.json");
+  ASSERT_TRUE(base::PathExists(test_file));
+
+  JSONFileValueDeserializer deserializer(test_file);
+  std::unique_ptr<base::Value> root =
+      deserializer.Deserialize(nullptr, nullptr);
+
+  std::unique_ptr<BookmarkModel> decoded_model(
+      TestBookmarkClient::CreateModel());
+  BookmarkCodec decoder;
+  EXPECT_TRUE(Decode(&decoder, *(root->GetIfDict()),
+                     /*already_assigned_ids=*/{1, 50, 2}, decoded_model.get(),
+                     /*sync_metadata_str=*/nullptr));
+
+  EXPECT_TRUE(decoder.ids_reassigned());
+  EXPECT_TRUE(decoder.required_recovery());
+
+  EXPECT_EQ(
+      decoder.release_assigned_ids(),
+      absl::flat_hash_set<int64_t>({1, 2, 3, 4, 5, 6, 7, 9, 10, 50, 51, 52}));
+  EXPECT_TRUE(decoder.release_assigned_ids().empty());
+  EXPECT_EQ(53, decoded_model->next_node_id());
 }
 
 TEST_F(BookmarkCodecTest, EncodeAndDecodeMetaInfo) {
@@ -557,6 +628,36 @@ TEST_F(BookmarkCodecTest, EncodeAndDecodeMetaInfo) {
   EXPECT_TRUE(child->GetMetaInfo("node_info", &meta_value));
   EXPECT_EQ("value1", meta_value);
   EXPECT_FALSE(child->GetMetaInfo("other_key", &meta_value));
+}
+
+TEST_F(BookmarkCodecTest, EncodeAndDecodeMultiKeyMetaInfo) {
+  std::unique_ptr<BookmarkModel> model(CreateTestModel3());
+  const BookmarkNode* bookmark_bar = model->bookmark_bar_node();
+  const BookmarkNode* url1 = bookmark_bar->children()[0];
+  const BookmarkNode* folder1 = bookmark_bar->children()[1];
+  model->SetNodeMetaInfo(url1, "z_key", "url_z");
+  model->SetNodeMetaInfo(url1, "a_key", "url_a");
+  model->SetNodeMetaInfo(folder1, "b_key", "folder_b");
+  model->SetNodeMetaInfo(folder1, "a_key", "folder_a");
+
+  base::DictValue encoded = EncodeModel(model.get());
+  std::unique_ptr<BookmarkModel> decoded =
+      CreateModelAndDecode(encoded, /*sync_metadata_str=*/nullptr);
+  ASSERT_NO_FATAL_FAILURE(AssertModelsEqual(model.get(), decoded.get()));
+
+  std::string meta_value;
+  EXPECT_TRUE(decoded->bookmark_bar_node()->children()[0]->GetMetaInfo(
+      "a_key", &meta_value));
+  EXPECT_EQ(meta_value, "url_a");
+  EXPECT_TRUE(decoded->bookmark_bar_node()->children()[0]->GetMetaInfo(
+      "z_key", &meta_value));
+  EXPECT_EQ(meta_value, "url_z");
+  EXPECT_TRUE(decoded->bookmark_bar_node()->children()[1]->GetMetaInfo(
+      "a_key", &meta_value));
+  EXPECT_EQ(meta_value, "folder_a");
+  EXPECT_TRUE(decoded->bookmark_bar_node()->children()[1]->GetMetaInfo(
+      "b_key", &meta_value));
+  EXPECT_EQ(meta_value, "folder_b");
 }
 
 // Verifies that we can still decode the old codec format after changing the

@@ -15,7 +15,6 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/sanitized_object.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/threading/thread_checker.h"
@@ -45,9 +44,6 @@ class DownloadItemImplDelegate;
 class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
     : public DownloadItem,
       public DownloadDestinationObserver {
-  // TODO(crbug.com/422045023): Remove this macro once the bug gets fixed.
-  SANITIZED_OBJECT();
-
  public:
   // Information about the initial request that triggers the download. Most of
   // the fields are immutable after the DownloadItem is successfully
@@ -288,6 +284,7 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
   void SetDownloadUrlForTesting(const GURL& url) override;
   DownloadInterruptReason GetLastReason() const override;
   bool IsPaused() const override;
+  bool IsResuming() const override;
   bool AllowMetered() const override;
   bool IsTemporary() const override;
   bool CanResume() const override;
@@ -326,6 +323,7 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
   const base::FilePath& GetForcedFilePath() const override;
   base::FilePath GetTemporaryFilePath() const override;
   base::FilePath GetFileNameToReportUser() const override;
+  base::FilePath GetDisplayName() const override;
   TargetDisposition GetTargetDisposition() const override;
   const std::string& GetHash() const override;
   bool GetFileExternallyRemoved() const override;
@@ -366,6 +364,8 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
   DownloadCreationType GetDownloadCreationType() const override;
   ::network::mojom::CredentialsMode GetCredentialsMode() const override;
   ::network::mojom::RequestMode GetFetchRequestMode() const override;
+  void SetFetchRequestMode(
+      ::network::mojom::RequestMode fetch_request_mode) override;
   const std::optional<net::IsolationInfo>& GetIsolationInfo() const override;
   void SetIsolationInfo(
       const std::optional<net::IsolationInfo>& isolation_info) override;
@@ -420,6 +420,11 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
   // Called by SavePackage to display progress when the DownloadItem
   // should be considered complete.
   virtual void MarkAsComplete();
+
+  // Called by SavePackage before `Cancel()` when the save failed before
+  // writing or renaming the main output file, so cancellation does not delete
+  // any pre-existing file at `saved_main_file_path_`.
+  virtual void ClearCurrentPathForSavePackage();
 
   // DownloadDestinationObserver
   void DestinationUpdate(
@@ -754,6 +759,11 @@ class COMPONENTS_DOWNLOAD_EXPORT DownloadItemImpl
                                      DownloadInternalState to);
 
   void UpdateRenameProgress(int64_t bytes_so_far, int64_t bytes_per_sec);
+
+  // Returns the path whose extension is checked for auto-open eligibility. On
+  // Android, `content://` target URIs lack extensions, so `display_name_` is
+  // returned directly and fails closed when empty.
+  base::FilePath GetPathForAutoOpenCheck() const;
 
   RequestInfo request_info_;
 

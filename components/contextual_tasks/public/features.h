@@ -29,6 +29,7 @@ BASE_DECLARE_FEATURE(kContextualTasksDriveOAuthScope);
 BASE_DECLARE_FEATURE(kEnableContextualTasksPinButtonInToolbar);
 BASE_DECLARE_FEATURE(kEnableContextualTasksPinButtonOnSrp);
 BASE_DECLARE_FEATURE(kContextualTasksPinningV2);
+BASE_DECLARE_FEATURE(kContextualTasksPinningV2LensToolbarButton);
 BASE_DECLARE_FEATURE(kContextualTasksEphemeralPinButtonRefactor);
 BASE_DECLARE_FEATURE(kContextualTasksPinnedButtonActiveIndicator);
 BASE_DECLARE_FEATURE(kContextualTasksUnifyPinButtonLogos);
@@ -306,11 +307,13 @@ bool IsContextualTasksFormFactorSupported();
 
 // Returns whether the Contextual Tasks side panel container, coordinator,
 // and supporting response services should be initialized.
-// Returns true if full Contextual Tasks (`kContextualTasks`),
-// infrastructure-only mode (`kContextualTasksSidePanel`), or the Contextual
-// Tasks rearchitecture (`kContextualTasksRearchitecture` /
-// `kContextualTasksSidePanelRearchitecture`) is enabled. Always returns false
-// when `IsContextualTasksFormFactorSupported()` is false.
+// Always returns true on desktop platforms (where side panel unification is
+// launched). On Android, returns true only when
+// `IsContextualTasksFormFactorSupported()` is true and full Contextual Tasks
+// (`kContextualTasks`), infrastructure-only mode
+// (`kContextualTasksSidePanel`), or the Contextual Tasks rearchitecture
+// (`kContextualTasksRearchitecture` /
+// `kContextualTasksSidePanelRearchitecture`) is enabled.
 bool IsContextualTasksUIEnabled();
 
 bool IsStickyConversationEnabled();
@@ -320,12 +323,6 @@ class ScopedStickyConversationEnabledForTesting {
  public:
   explicit ScopedStickyConversationEnabledForTesting(bool enabled);
   ~ScopedStickyConversationEnabledForTesting();
-};
-
-// Enum denoting which entry point can show when enabled.
-enum class EntryPointOption {
-  kNoEntryPoint,
-  kToolbarEphemeralBranded,
 };
 
 // Enum of expand button UI option
@@ -408,9 +405,6 @@ extern const base::FeatureParam<double>
 // The minimum number of words required in a query for contextual tasks context
 // tab relevancy selection.
 extern const base::FeatureParam<int> kMinQueryWords;
-
-// Controls whether the contextual task page action should show
-extern const base::FeatureParam<EntryPointOption, true> kShowEntryPoint;
 
 // Returns whether the right hand contextual tasks ephemeral button is enabled
 // when the side panel is right-aligned.
@@ -710,6 +704,14 @@ extern bool IsContextualTasksPinButtonInToolbarEnabled();
 // toolbar buttons for the right-hand Search in Chrome side panel) is enabled.
 extern bool IsContextualTasksPinningV2Enabled();
 
+// Returns whether, under Pinning V2, the Lens toolbar button should be shown
+// ephemerally while the Lens overlay is showing on the active tab or the side
+// panel is open on the Lens results page, and highlighted while the overlay is
+// showing. The Contextual Tasks
+// toolbar button gives way to it in those cases. Always false unless Pinning V2
+// is enabled.
+extern bool IsContextualTasksPinningV2LensToolbarButtonEnabled();
+
 // Returns whether the ephemeral pin button refactor is enabled under Pinning
 // V2, routing the unpinned ephemeral toolbar button through
 // PinnedToolbarActions::ShowActionEphemerallyInToolbar.
@@ -723,11 +725,18 @@ extern bool IsContextualTasksEphemeralPinButtonRefactorEnabled();
 // is unsupported.
 extern bool IsEphemeralPinningVisibleWhenPermanentlyPinnedEnabled();
 
+// Returns whether the legacy `toolbar-ephemeral-branded` entry point is active:
+// `kContextualTasksEphemeralBrandedEntryPoint` is enabled and its
+// `ContextualTasksEntryPoint` param selects the branded toolbar button.
+// Disabling the feature turns the entry point off regardless of the param's
+// default.
+extern bool IsContextualTasksEphemeralBrandedEntryPointEnabled();
+
 // Returns whether an ephemeral toolbar entry point for Contextual Tasks is
 // active, either the legacy `toolbar-ephemeral-branded` entry point param or
-// the ephemeral pin button refactor. Use this instead of comparing
-// `kShowEntryPoint` directly so behavior does not silently depend on the
-// legacy param once the refactor is the only ephemeral entry point.
+// the ephemeral pin button refactor. Use this rather than checking only the
+// legacy entry point so behavior does not silently depend on the legacy param
+// once the refactor is the only ephemeral entry point.
 extern bool IsContextualTasksEphemeralEntryPointEnabled();
 
 // Returns whether the permanent pinned contextual tasks toolbar button should

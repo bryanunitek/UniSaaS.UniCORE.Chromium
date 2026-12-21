@@ -39,6 +39,7 @@
 <translation id="1330562121671411446">Detetar idioma</translation>
 <translation id="1344429655882689538">{COUNT,plural, =1{A Proteção Avançada requer que reinicie o Chromium para aplicar uma atualização. Existe uma janela de navegação anónima ou isolada aberta. Não é possível reabri-la após o reinício.}other{A Proteção Avançada requer que reinicie o Chromium para aplicar uma atualização. Existem # janelas de navegação anónima e isoladas abertas em vários perfis. Não é possível reabri-las após o reinício.}}</translation>
 <translation id="1345251407431278948">Fixado! Pode aceder novamente à Pesquisa de imagens através do novo botão na barra de ferramentas</translation>
+<translation id="1371721670344140302">Se deixar de usar <ph name="USER_EMAIL" /> como a sua conta no Chromium, não vai poder retomar a partir do ponto onde ficou no telemóvel.</translation>
 <translation id="1383876407941801731">Pesquisar</translation>
 <translation id="141901961143729572">Partilhe a sua opinião</translation>
 <translation id="1465192221147974788">Para partilhar a sua janela, permita a gravação de ecrã para o Chromium nas Definições do sistema.</translation>
@@ -117,7 +118,6 @@
 <translation id="2174917724755363426">Instalação não concluída. Quer mesmo cancelar?</translation>
 <translation id="2185166961232948079">Chromium – Início de sessão na rede – <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Erro na verificação de atualizações: <ph name="UPDATE_CHECK_ERROR" />.</translation>
-<translation id="2197044454642338662">Quando usa a mesma conta no Chromium em todos os seus dispositivos, pode obter mais dos seus dados e retomar a partir do ponto onde ficou.</translation>
 <translation id="2199210295479376551">Remover conta do Chromium</translation>
 <translation id="2199625713624030299">Fechar Pesquisa no Chrome</translation>
 <translation id="2209877494277346829">Isolar o Chromium de outras apps</translation>
@@ -164,6 +164,7 @@
 <translation id="2635452620547538388">Valide a sua identidade para usar e guardar dados do Chromium na sua conta, <ph name="ACCOUNT_EMAIL" /></translation>
 <translation id="2637732208198500597">{COUNT,plural, =0{A Proteção avançada requer que reinicie o Chromium para aplicar uma atualização}=1{A Proteção avançada requer que reinicie o Chromium para aplicar uma atualização. A janela de navegação anónima não vai ser reaberta.}other{A Proteção avançada requer que reinicie o Chromium para aplicar uma atualização. As # janelas de navegação anónima não vão ser reabertas.}}</translation>
 <translation id="263863604136125912">Iniciar o Chromium</translation>
+<translation id="2640178793698001348">Se deixar de usar <ph name="USER_EMAIL" /> como a sua conta no Chromium, não vai poder retomar a partir do ponto onde ficou no seu outro dispositivo.</translation>
 <translation id="2648074677641340862">Ocorreu um erro no sistema operativo durante a instalação. Descarregue novamente o Chromium.</translation>
 <translation id="2676569452213089702">Acesso fácil para usar o Gemini no Chromium no seu dispositivo, mesmo que o Chromium esteja minimizado.</translation>
 <translation id="2711502716910134313">Separador do Chromium</translation>
@@ -257,6 +258,7 @@
 <translation id="3728124580182886854">Associe o Chromium e outros serviços Google para personalização e outras finalidades</translation>
 <translation id="3729187154190517324">Aprofunde a sua pesquisa adicionando vários separadores, ficheiros e ferramentas com o botão "Adicionar separador e muito mais".</translation>
 <translation id="3751920144677881410">A partir do botão "Painel lateral da Pesquisa" na barra de ferramentas, pode reabrir o painel lateral da Pesquisa para fazer perguntas enquanto navega</translation>
+<translation id="3752825155028161026">Controle a forma como o histórico de navegação é usado com os seus outros dados nos serviços Google. Para ter experiências mais personalizadas, ative a Atividade da Web e de apps e inclua o histórico e a atividade do Chromium.</translation>
 <translation id="3788675262216168505">Gerir perfis do Chromium</translation>
 <translation id="3790262771324122253">Saiba por que motivo o Chromium bloqueia algumas transferências</translation>
 <translation id="3793196697433239004">Usa o armazenamento do dispositivo. O Chromium remove os modelos de IA não usados após 45 dias ou quando o armazenamento é reduzido</translation>
@@ -335,6 +337,7 @@
 <translation id="4549180975214802957">Melhore a segurança online para todos quando denuncia um site que considera prejudicial.</translation>
 <translation id="4570813286784708942">O Chromium bloqueou esta transferência porque desativou a Navegação Segura e não é possível validar o ficheiro</translation>
 <translation id="4583692638088316420">Experimente o Google Lens com o Chromium no telemóvel</translation>
+<translation id="4585792140112663256">Para usar ambas as contas no Chromium, crie um novo perfil.</translation>
 <translation id="4594305310729380060">No Gestor de Palavras-passe neste dispositivo</translation>
 <translation id="459535195905078186">Apps do Chromium</translation>
 <translation id="4598116752460667024">Pesquise qualquer processo na lista.</translation>
@@ -348,6 +351,7 @@
 <translation id="4673151026126227699">Se também partilhar relatórios de utilização do Chromium, esses relatórios incluem os URLs que visita</translation>
 <translation id="4673710618874938871">Sessão iniciada como <ph name="USER_NAME" />, subscrição. Abrir menu da conta</translation>
 <translation id="4677944499843243528">O perfil parece estar a ser utilizado por outro processo do Chromium (<ph name="PROCESS_ID" />) noutro computador (<ph name="HOST_NAME" />). O Chromium bloqueou o perfil para que não seja danificado. Se tiver a certeza de que não existem outros processos a utilizar este perfil, pode desbloqueá-lo e reiniciar o Chromium.</translation>
+<translation id="4678301364380025386">Se deixar de usar <ph name="USER_EMAIL" /> como a sua conta no Chromium, não vai poder retomar a partir do ponto onde ficou no seu tablet.</translation>
 <translation id="4680828127924988555">Cancelar instalação</translation>
 <translation id="4708193446201257833">Enquanto tiver sessão iniciada, pode usar as palavras-passe e muito mais da sua Conta Google no Chromium. <ph name="SHORTCUT" /> pode alterar as suas definições dos serviços Google.</translation>
 <translation id="4708774505295300557">Alguém iniciou sessão no Chromium neste computador anteriormente com a conta <ph name="ACCOUNT_EMAIL_LAST" />. Crie um novo utilizador do Chromium para manter as informações em separado.</translation>
@@ -355,7 +359,6 @@
 <translation id="4746050847053251315">Quer fechar o Chromium mesmo assim?</translation>
 <translation id="4748217263233248895">Acabou de ser instalada uma atualização de segurança especial para o Chromium. Reinicie agora e iremos restaurar os seus separadores.</translation>
 <translation id="4771701986670315895">Não visitou o site recentemente. O Chromium removeu <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> e mais <ph name="COUNT" />.</translation>
-<translation id="4780594963498128279">Obtenha mais das suas informações guardadas do Chromium</translation>
 <translation id="4786083865378785874">Se o Gemini no Chromium estiver aberto, o painel lateral permanece aberto quando cria novos separadores</translation>
 <translation id="479167709087336770">Utiliza o mesmo corretor ortográfico utilizado na Pesquisa Google. O texto que introduzir no navegador é enviado à Google. Pode alterar este comportamento nas definições.</translation>
 <translation id="4814736265800133385">Usar o Chromium sem uma conta</translation>
@@ -371,6 +374,7 @@
 <translation id="5088350632679445418">Iniciar nova discussão com a Pesquisa</translation>
 <translation id="5123973130450702873">O Chromium precisa de autorização para monitorizar as suas mãos</translation>
 <translation id="5141988424377517949">Não visitou o site recentemente. O Chromium removeu <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> e <ph name="PERMISSION_3" />.</translation>
+<translation id="5168954962162525521">Fazer perguntas acerca desta página</translation>
 <translation id="5171868502429358653">Inicie sessão no Chromium</translation>
 <translation id="5174969993834422967">Normalmente, bloqueia as notificações. Para permitir que este site lhe apresente notificações, clique no ícone de notificação no canto direito da barra de localização.</translation>
 <translation id="5174983315706567306">Não existe espaço suficiente em disco.</translation>
@@ -386,6 +390,7 @@
 <translation id="5289287148052354622">Transfira a app Chromium</translation>
 <translation id="5294316920224716406">Ao navegar no Modo de navegação anónima, o Chromium envia-lhe um aviso antes de carregar um site através de uma ligação insegura</translation>
 <translation id="5296581118566748922">Pesquise com o Chromium</translation>
+<translation id="5296599232588824197">Se deixar de usar <ph name="USER_EMAIL" /> como a sua conta no Chromium, não vai poder retomar a partir do ponto onde ficou no seu outro computador.</translation>
 <translation id="5313228254328109263">Serviço interno do atualizador do Chromium</translation>
 <translation id="5324450571874973775">Use-as juntamente com outras funcionalidades do Gemini no Chromium</translation>
 <translation id="5346389065299425353">Aprofunde a sua pesquisa adicionando vários separadores, ficheiros e ferramentas</translation>
@@ -537,6 +542,7 @@ Se esta página não estiver a funcionar conforme esperado, experimente permitir
 <translation id="6637855549677695722">Da próxima vez que abrir o Chromium no seu <ph name="DEVICE_TYPE" />, é apresentada uma indicação para aceder às melhores funcionalidades de segurança do Chromium.</translation>
 <translation id="6637908313088374648">O Chromium agora é iniciado quando o Windows arranca para poder começar a navegar instantaneamente. Pode desativar esta opção nas definições.</translation>
 <translation id="6644846457769259194">A atualizar o dispositivo (<ph name="PROGRESS_PERCENT" />)…</translation>
+<translation id="6651251230970242022">Alterar a sua conta no Chromium novamente para <ph name="USER_EMAIL" />?</translation>
 <translation id="665732753414869868">O Chromium necessita da autorização da câmara para criar um mapa 3D do ambiente à sua volta</translation>
 <translation id="6669284030132180248">Se também guardar os marcadores na sua Conta Google, pode monitorizar os preços dos produtos no Chromium e receber uma notificação quando o preço descer.</translation>
 <translation id="6676384891291319759">Aceder à Internet</translation>
@@ -607,6 +613,7 @@ Não é possível guardar novos marcadores na sua conta até eliminar alguns. Se
 <translation id="7252276985725323153">Comece a navegar instantaneamente: agora pode iniciar o Chromium quando o Windows arranca.</translation>
 <translation id="7274695763216404502">Fixado! Use novamente a pesquisa de imagens a partir da barra de ferramentas</translation>
 <translation id="7288567540154601580">Separadores e extensões</translation>
+<translation id="7292471077214270524">Se deixar de usar <ph name="USER_EMAIL" /> como a sua conta no Chromium, não vai poder retomar a partir do ponto onde ficou nos seus outros dispositivos.</translation>
 <translation id="7295544978856094497">{NUM_EXTENSIONS,plural, =1{O Chromium recomenda que a remova}other{O Chromium recomenda que as remova}}</translation>
 <translation id="7296334833518879294">Para partilhar o áudio do sistema, abra as Definições do sistema e permita a opção "Apenas gravação de áudio do sistema" para o Chromium. Em seguida, tem de reiniciar o Chromium.</translation>
 <translation id="7299899569525778554">Pesquisa a partir do computador</translation>
@@ -705,6 +712,7 @@ O Chromium não consegue recuperar as suas definições.</translation>
 <translation id="81770708095080097">Este ficheiro é perigoso. Como tal, o Chromium bloqueou-o.</translation>
 <translation id="8177354974561647890">Para usar este perfil com a Pesquisa com o Chromium, abra o Chromium e inicie sessão</translation>
 <translation id="8177472873527554730">Não é possível encontrar conteúdo na página</translation>
+<translation id="8177569936387833594">Fechar pesquisa de imagens</translation>
 <translation id="8200109504272824693">Introduza a sua frase de acesso para usar e guardar dados do Chromium na sua conta, <ph name="USER_EMAIL" /></translation>
 <translation id="820759916613250543">Pesquisar esta imagem com a pesquisa de imagens</translation>
 <translation id="8221491193165283816">Normalmente, bloqueia as notificações. Para permitir que este site lhe apresente notificações, clique aqui.</translation>
@@ -741,6 +749,7 @@ O Chromium não consegue recuperar as suas definições.</translation>
 <translation id="850264194101621529">Obrigado por escolher o Chromium como o navegador predefinido!</translation>
 <translation id="8522801943730206384">O Chromium consegue verificar as suas palavras-passe quando as guarda</translation>
 <translation id="8525579356836940628">Instalação interrompida</translation>
+<translation id="8531279116333753983">Use a IA no Chromium</translation>
 <translation id="8555465886620020932">Erro no serviço: <ph name="SERVICE_ERROR" />.</translation>
 <translation id="8556055872671007529">Algumas funcionalidades e extensões do Chromium incluem atalhos. Pode optar por voltar a ativá-las.</translation>
 <translation id="8556420416730706394">Pode fixar a pesquisa de imagens para acesso fácil. Clique no botão Fixar na parte superior do painel lateral</translation>

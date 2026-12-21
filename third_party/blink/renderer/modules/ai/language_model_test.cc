@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/functional/callback_helpers.h"
 #include "base/notreached.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
@@ -19,6 +20,7 @@
 #include "third_party/blink/public/mojom/ai/ai_language_model.mojom-blink.h"
 #include "third_party/blink/public/mojom/ai/ai_manager.mojom-blink-test-utils.h"
 #include "third_party/blink/public/mojom/ai/model_streaming_responder.mojom-blink.h"
+#include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/web_v8_value_converter.h"
 #include "third_party/blink/renderer/bindings/core/v8/native_value_traits_impl.h"
@@ -49,6 +51,7 @@
 #include "third_party/blink/renderer/core/dom/abort_controller.h"
 #include "third_party/blink/renderer/core/dom/abort_signal.h"
 #include "third_party/blink/renderer/core/dom/document.h"
+#include "third_party/blink/renderer/core/dom/dom_exception.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/html/html_image_element.h"
@@ -57,6 +60,7 @@
 #include "third_party/blink/renderer/core/inspector/console_message_storage.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/streams/readable_stream.h"
+#include "third_party/blink/renderer/modules/ai/exception_helpers.h"
 #include "third_party/blink/renderer/modules/ai/language_model_tool_call.h"
 #include "third_party/blink/renderer/modules/ai/language_model_tool_success.h"
 #include "third_party/blink/renderer/platform/bindings/exception_code.h"
@@ -168,8 +172,7 @@ class MockAIManager : public mojom::blink::AIManagerInterceptorForTesting {
       mojom::blink::AILanguageModelCreateOptionsPtr options,
       CanCreateLanguageModelCallback callback) override {
     last_can_create_options_ = std::move(options);
-    std::move(callback).Run(
-        mojom::blink::ModelAvailabilityCheckResult::kAvailable);
+    std::move(callback).Run(can_create_result_);
   }
 
   void CreateLanguageModel(
@@ -190,6 +193,8 @@ class MockAIManager : public mojom::blink::AIManagerInterceptorForTesting {
         ->OnResult(std::move(pending_remote), std::move(info));
   }
 
+  mojom::blink::ModelAvailabilityCheckResult can_create_result_ =
+      mojom::blink::ModelAvailabilityCheckResult::kAvailable;
   mojom::blink::AILanguageModelCreateOptionsPtr last_can_create_options_;
   mojom::blink::AILanguageModelCreateOptionsPtr last_create_options_;
   std::unique_ptr<MockAILanguageModel> mock_language_model_;
@@ -491,20 +496,96 @@ class LanguageModelTest : public testing::Test {
     return promise;
   }
 
+  LanguageModel* CreateThinkingLanguageModel(
+      ExecutionContext* context,
+      mojom::blink::AILanguageModelThinkingEffort effort) {
+    auto info = mojom::blink::AILanguageModelInstanceInfo::New();
+    info->thinking_effort = effort;
+    return CreateLanguageModel(context, std::move(info));
+  }
+
+  LanguageModelPromptOptions* CreatePromptOptions(
+      V8LanguageModelThinkingEffort::Enum effort,
+      AbortSignal* signal = nullptr) {
+    auto* options = LanguageModelPromptOptions::Create();
+    options->setThinkingEffort(V8LanguageModelThinkingEffort(effort));
+    if (signal) {
+      options->setSignal(signal);
+    }
+    return options;
+  }
+
+  void ExpectPromptAndStreamingThrow(ScriptState* script_state,
+                                     LanguageModel* session,
+                                     LanguageModelPromptOptions* options,
+                                     DOMExceptionCode expected_code) {
+    {
+      DummyExceptionStateForTesting exception_state;
+      EXPECT_TRUE(session
+                      ->prompt(script_state, CreateStringPrompt("hi"), options,
+                               exception_state)
+                      .IsEmpty());
+      EXPECT_EQ(exception_state.CodeAs<DOMExceptionCode>(), expected_code);
+    }
+    {
+      DummyExceptionStateForTesting exception_state;
+      EXPECT_EQ(session->promptStreaming(script_state, CreateStringPrompt("hi"),
+                                         options, exception_state),
+                nullptr);
+      EXPECT_EQ(exception_state.CodeAs<DOMExceptionCode>(), expected_code);
+    }
+  }
+
+  [[nodiscard]] static base::ScopedClosureRunner BindMockAIManager(
+      V8TestingScope& scope,
+      MockAIManager& mock_ai_manager) {
+    const BrowserInterfaceBrokerProxy& broker =
+        scope.GetExecutionContext()->GetBrowserInterfaceBroker();
+    broker.SetBinderForTesting(
+        mojom::blink::AIManager::Name_,
+        BindRepeating(&MockAIManager::Bind, Unretained(&mock_ai_manager)));
+    return base::ScopedClosureRunner(BindOnce(
+        [](const BrowserInterfaceBrokerProxy* broker) {
+          broker->SetBinderForTesting(mojom::blink::AIManager::Name_, {});
+        },
+        Unretained(&broker)));
+  }
+
+  static Vector<String> GetConsoleWarnings(V8TestingScope& scope) {
+    Vector<String> warnings;
+    const ConsoleMessageStorage& storage =
+        scope.GetPage().GetConsoleMessageStorage();
+    for (wtf_size_t i = 0; i < storage.size(); ++i) {
+      const ConsoleMessage* message = storage.at(i);
+      if (message->GetLevel() == mojom::blink::ConsoleMessageLevel::kWarning) {
+        warnings.push_back(message->Message());
+      }
+    }
+    return warnings;
+  }
+
  protected:
   test::TaskEnvironment task_environment_;
   std::unique_ptr<MockAILanguageModel> mock_remote_;
 };
 
 template <typename IDLType>
-DOMExceptionCode GetRejectedExceptionCode(ScriptState* script_state,
-                                          ScriptPromise<IDLType> promise) {
+DOMException* GetRejectedDOMException(ScriptState* script_state,
+                                      ScriptPromise<IDLType> promise) {
   ScriptPromiseTester tester(script_state, promise);
   tester.WaitUntilSettled();
   EXPECT_TRUE(tester.IsRejected());
   auto* dom_exception = V8DOMException::ToWrappable(script_state->GetIsolate(),
                                                     tester.Value().V8Value());
   EXPECT_TRUE(dom_exception);
+  return dom_exception;
+}
+
+template <typename IDLType>
+DOMExceptionCode GetRejectedExceptionCode(ScriptState* script_state,
+                                          ScriptPromise<IDLType> promise) {
+  DOMException* dom_exception =
+      GetRejectedDOMException(script_state, std::move(promise));
   return static_cast<DOMExceptionCode>(dom_exception->code());
 }
 
@@ -1717,6 +1798,94 @@ TEST_F(LanguageModelTest, PromptAndStreamingSendThinkingEffortOverride) {
   EXPECT_FALSE(mock_remote_->last_thinking_effort_.has_value());
 }
 
+TEST_F(LanguageModelTest, NonThinkingSessionRejectsEnablingThinking) {
+  V8TestingScope scope;
+  ScopedAIPromptAPIThinkingModeForTest scoped_thinking(true);
+  LanguageModel* session = CreateLanguageModel(scope.GetExecutionContext());
+  ASSERT_FALSE(session->has_context());
+
+  auto* low_options =
+      CreatePromptOptions(V8LanguageModelThinkingEffort::Enum::kLow);
+  ExpectPromptAndStreamingThrow(scope.GetScriptState(), session, low_options,
+                                DOMExceptionCode::kNotSupportedError);
+  EXPECT_FALSE(session->has_context());
+  EXPECT_EQ(mock_remote_->call_count_, 0);
+
+  // Aborted signal takes precedence over NotSupportedError.
+  auto* abort_controller = AbortController::Create(scope.GetScriptState());
+  abort_controller->abort(scope.GetScriptState());
+  auto* aborted_low_options = CreatePromptOptions(
+      V8LanguageModelThinkingEffort::Enum::kLow, abort_controller->signal());
+  auto expect_aborted = [&](auto&& invoke) {
+    v8::TryCatch try_catch(scope.GetIsolate());
+    DummyExceptionStateForTesting exception_state;
+    invoke(exception_state);
+    ASSERT_TRUE(try_catch.HasCaught());
+    EXPECT_FALSE(exception_state.HadException());
+    auto* dom_exception =
+        V8DOMException::ToWrappable(scope.GetIsolate(), try_catch.Exception());
+    ASSERT_TRUE(dom_exception);
+    EXPECT_EQ(static_cast<DOMExceptionCode>(dom_exception->code()),
+              DOMExceptionCode::kAbortError);
+  };
+  expect_aborted([&](ExceptionState& state) {
+    EXPECT_TRUE(session
+                    ->prompt(scope.GetScriptState(), CreateStringPrompt("hi"),
+                             aborted_low_options, state)
+                    .IsEmpty());
+  });
+  expect_aborted([&](ExceptionState& state) {
+    EXPECT_EQ(session->promptStreaming(scope.GetScriptState(),
+                                       CreateStringPrompt("hi"),
+                                       aborted_low_options, state),
+              nullptr);
+  });
+
+  // Explicit "none" matches the session and succeeds.
+  ScriptPromiseTester none_tester(
+      scope.GetScriptState(),
+      session->prompt(
+          scope.GetScriptState(), CreateStringPrompt("hi"),
+          CreatePromptOptions(V8LanguageModelThinkingEffort::Enum::kNone),
+          ASSERT_NO_EXCEPTION));
+  none_tester.WaitUntilSettled();
+  EXPECT_TRUE(none_tester.IsFulfilled());
+  EXPECT_EQ(mock_remote_->call_count_, 1);
+  EXPECT_EQ(mock_remote_->last_thinking_effort_,
+            mojom::blink::AILanguageModelThinkingEffort::kNone);
+  EXPECT_TRUE(session->has_context());
+
+  // Destroyed session takes precedence over NotSupportedError.
+  session->destroy(scope.GetScriptState(), ASSERT_NO_EXCEPTION);
+  ExpectPromptAndStreamingThrow(scope.GetScriptState(), session, low_options,
+                                DOMExceptionCode::kInvalidStateError);
+}
+
+TEST_F(LanguageModelTest, ThinkingSessionRejectsDisablingThinking) {
+  V8TestingScope scope;
+  ScopedAIPromptAPIThinkingModeForTest scoped_thinking(true);
+  LanguageModel* session = CreateThinkingLanguageModel(
+      scope.GetExecutionContext(),
+      mojom::blink::AILanguageModelThinkingEffort::kMedium);
+
+  auto* none_options =
+      CreatePromptOptions(V8LanguageModelThinkingEffort::Enum::kNone);
+  ExpectPromptAndStreamingThrow(scope.GetScriptState(), session, none_options,
+                                DOMExceptionCode::kNotSupportedError);
+  EXPECT_FALSE(session->has_context());
+  EXPECT_EQ(mock_remote_->call_count_, 0);
+
+  // measureContextUsage() ignores thinkingEffort.
+  ScriptPromiseTester usage_tester(
+      scope.GetScriptState(),
+      session->measureContextUsage(scope.GetScriptState(),
+                                   CreateStringPrompt("hi"), none_options,
+                                   ASSERT_NO_EXCEPTION));
+  usage_tester.WaitUntilSettled();
+  EXPECT_TRUE(usage_tester.IsFulfilled());
+  EXPECT_EQ(mock_remote_->call_count_, 1);
+}
+
 TEST_F(LanguageModelTest, CreateAvailabilityAndClonePreserveThinkingEffort) {
   ScopedAIPromptAPIForTest scoped_prompt_api(true);
   ScopedAIPromptAPIThinkingModeForTest scoped_thinking(true);
@@ -1773,6 +1942,10 @@ TEST_F(LanguageModelTest, CreateAvailabilityAndClonePreserveThinkingEffort) {
   ASSERT_TRUE(clone);
   EXPECT_EQ(clone->thinkingEffort(),
             V8LanguageModelThinkingEffort::Enum::kHigh);
+  ExpectPromptAndStreamingThrow(
+      script_state, clone,
+      CreatePromptOptions(V8LanguageModelThinkingEffort::Enum::kNone),
+      DOMExceptionCode::kNotSupportedError);
 
   scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
       mojom::blink::AIManager::Name_, {});
@@ -1870,8 +2043,8 @@ TEST_F(LanguageModelTest, WarnsOnceWhenThinkingUsesNonBalancedSampling) {
     EXPECT_EQ(count_thinking_warnings(), 1u);
   }
 
-  // Creating with thinking off on a non `"balanced"` session warns only on the
-  // first prompt that enables thinking.
+  // Creating with thinking off on a non `"balanced"` session does not warn,
+  // and prompts cannot enable thinking mid session.
   {
     auto* options = LanguageModelCreateOptions::Create();
     options->setSamplingMode(V8LanguageModelSamplingMode::Enum::kPredictable);
@@ -1879,33 +2052,19 @@ TEST_F(LanguageModelTest, WarnsOnceWhenThinkingUsesNonBalancedSampling) {
     ASSERT_TRUE(session);
     EXPECT_EQ(count_thinking_warnings(), 1u);
 
-    DummyExceptionStateForTesting exception_state;
     ScriptPromiseTester none_tester(
-        script_state,
-        session->prompt(script_state, CreateStringPrompt("hi"),
-                        LanguageModelPromptOptions::Create(), exception_state));
+        script_state, session->prompt(script_state, CreateStringPrompt("hi"),
+                                      LanguageModelPromptOptions::Create(),
+                                      ASSERT_NO_EXCEPTION));
     none_tester.WaitUntilSettled();
+    EXPECT_TRUE(none_tester.IsFulfilled());
     EXPECT_EQ(count_thinking_warnings(), 1u);
 
-    auto* low_options = LanguageModelPromptOptions::Create();
-    low_options->setThinkingEffort(V8LanguageModelThinkingEffort(
-        V8LanguageModelThinkingEffort::Enum::kLow));
-    ScriptPromiseTester low_tester(
-        script_state, session->prompt(script_state, CreateStringPrompt("hi"),
-                                      low_options, exception_state));
-    low_tester.WaitUntilSettled();
-    EXPECT_EQ(count_thinking_warnings(), 2u);
-
-    auto* high_options = LanguageModelPromptOptions::Create();
-    high_options->setThinkingEffort(V8LanguageModelThinkingEffort(
-        V8LanguageModelThinkingEffort::Enum::kHigh));
-    ReadableStream* stream = session->promptStreaming(
-        script_state, CreateStringPrompt("hi"), high_options, exception_state);
-    ASSERT_TRUE(stream);
-    EXPECT_TRUE(base::test::RunUntil([&]() {
-      return mock_ai_manager.mock_language_model_->call_count_ == 3;
-    }));
-    EXPECT_EQ(count_thinking_warnings(), 2u);
+    ExpectPromptAndStreamingThrow(
+        script_state, session,
+        CreatePromptOptions(V8LanguageModelThinkingEffort::Enum::kLow),
+        DOMExceptionCode::kNotSupportedError);
+    EXPECT_EQ(count_thinking_warnings(), 1u);
   }
 
   // Legacy `temperature` / `topK` with `AIPromptAPIParams` disabled (e.g.
@@ -1920,7 +2079,7 @@ TEST_F(LanguageModelTest, WarnsOnceWhenThinkingUsesNonBalancedSampling) {
         V8LanguageModelThinkingEffort::Enum::kLow));
     LanguageModel* session = create_session(options);
     ASSERT_TRUE(session);
-    EXPECT_EQ(count_thinking_warnings(), 3u);
+    EXPECT_EQ(count_thinking_warnings(), 2u);
   }
 
   scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
@@ -1998,7 +2157,9 @@ TEST_F(LanguageModelTest, ThinkingEffortUseCounterAndMetrics) {
 
   // `prompt()` and `promptStreaming()` count only the prompt UseCounter when
   // `thinkingEffort` is set.
-  LanguageModel* session = CreateLanguageModel(scope.GetExecutionContext());
+  LanguageModel* session = CreateThinkingLanguageModel(
+      scope.GetExecutionContext(),
+      mojom::blink::AILanguageModelThinkingEffort::kHigh);
   AwaitFulfilled(session->prompt(script_state, CreateStringPrompt("hi"),
                                  LanguageModelPromptOptions::Create(),
                                  ASSERT_NO_EXCEPTION));
@@ -2235,6 +2396,59 @@ TEST_F(LanguageModelTest, CreateValidatesToolDeclarations) {
 
   scope.GetExecutionContext()->GetBrowserInterfaceBroker().SetBinderForTesting(
       mojom::blink::AIManager::Name_, {});
+}
+
+TEST_F(LanguageModelTest, MeteredNetworkAvailabilityAndCreateRejection) {
+  ScopedAIPromptAPIForTest scoped_prompt_api(true);
+  V8TestingScope scope;
+  ScriptState* script_state = scope.GetScriptState();
+
+  MockAIManager mock_ai_manager;
+  mock_ai_manager.can_create_result_ =
+      mojom::blink::ModelAvailabilityCheckResult::kUnavailableMeteredNetwork;
+  base::ScopedClosureRunner unbind_ai_manager =
+      BindMockAIManager(scope, mock_ai_manager);
+
+  // 1. `LanguageModel.availability()` resolves to "unavailable" and logs a
+  // DevTools console warning explaining the metered network block.
+  {
+    auto promise = LanguageModel::availability(
+        script_state, LanguageModelCreateCoreOptions::Create(),
+        ASSERT_NO_EXCEPTION);
+
+    ScriptPromiseTester tester(script_state, promise);
+    tester.WaitUntilSettled();
+    ASSERT_TRUE(tester.IsFulfilled());
+    EXPECT_EQ(tester.ValueAsString(), "unavailable");
+
+    Vector<String> warnings = GetConsoleWarnings(scope);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0],
+              "The on-device model is not available because the device is on a "
+              "metered network connection.");
+  }
+
+  // 2. `LanguageModel.create()` rejects with `NotSupportedError` and
+  // `kExceptionMessageModelNotAvailable` while logging the detailed metered
+  // network diagnostic as a DevTools console warning.
+  {
+    auto promise = LanguageModel::create(script_state,
+                                         LanguageModelCreateOptions::Create(),
+                                         ASSERT_NO_EXCEPTION);
+
+    DOMException* dom_exception =
+        GetRejectedDOMException(script_state, std::move(promise));
+    ASSERT_TRUE(dom_exception);
+    EXPECT_EQ(static_cast<DOMExceptionCode>(dom_exception->code()),
+              DOMExceptionCode::kNotSupportedError);
+    EXPECT_EQ(dom_exception->message(), kExceptionMessageModelNotAvailable);
+
+    Vector<String> warnings = GetConsoleWarnings(scope);
+    ASSERT_EQ(warnings.size(), 2u);
+    EXPECT_EQ(warnings[1],
+              "The on-device model is not available because the device is on a "
+              "metered network connection.");
+  }
 }
 
 }  // namespace blink

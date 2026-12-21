@@ -13,7 +13,6 @@ import android.graphics.drawable.Drawable;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.content.res.AppCompatResources;
 
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -26,7 +25,6 @@ import org.chromium.chrome.browser.tabmodel.TabGroupUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupUtils.TabGroupCreationCallback;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
-import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListLayoutType;
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
@@ -36,7 +34,6 @@ import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.components.tab_groups.TabGroupId;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -128,19 +125,17 @@ public class TabListEditorAddToGroupAction extends TabListEditorAction {
 
     @Override
     public void onSelectionStateChange(List<TabListEditorItemSelectionId> itemIds) {
-        TabModel tabModel = getTabModel();
-        List<Integer> tabIds = new ArrayList<>();
         for (TabListEditorItemSelectionId itemId : itemIds) {
             assert !itemId.isTabGroupSyncId();
-            if (itemId.isTabId()) {
-                tabIds.add(itemId.getTabId());
-            }
         }
-        List<Tab> tabs = TabModelUtils.getTabsById(tabIds, tabModel, false);
-        int numTabs = getSelectedTabCount(itemIds);
+        List<Tab> tabs = getTabsFromSelection();
+        int numTabs = tabs.size();
+        tabs.removeIf(Tab::isClosing);
 
         setEnabledAndItemCount(
-                !areAnyTabsPartOfSharedGroup(tabModel, tabs, null) && !itemIds.isEmpty(), numTabs);
+                !areAnyTabsPartOfSharedGroup(getTabModel(), tabs, /* destGroupId= */ null)
+                        && !tabs.isEmpty(),
+                numTabs);
         updateText(tabs);
     }
 
@@ -216,8 +211,7 @@ public class TabListEditorAddToGroupAction extends TabListEditorAction {
                     /* notify= */ TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP);
         }
         mTabGroupCreationDialogManager.showDialog(
-                assumeNonNull(TabGroupId.toOptionalToken(destinationTab.getTabGroupId())),
-                tabModel);
+                assumeNonNull(destinationTab.getTabGroupId()), tabModel);
     }
 
     private void destroy() {
@@ -234,12 +228,12 @@ public class TabListEditorAddToGroupAction extends TabListEditorAction {
                         ? TabGroupSyncServiceFactory.getForProfile(profile)
                         : null;
         GroupWindowChecker checker = new GroupWindowChecker(mActivity, syncService, tabModel);
-        Token commonGroupId = TabGroupUtils.findSingleTabGroupIfPresent(tabs);
+        TabGroupId commonGroupId = TabGroupUtils.findSingleTabGroupIfPresent(tabs);
         return checker.hasOtherGroups(commonGroupId);
     }
 
     private void updateText() {
-        updateText(getTabsOrTabsAndRelatedTabsFromSelection());
+        updateText(getTabsFromSelection());
     }
 
     private void updateText(List<Tab> tabs) {

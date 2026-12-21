@@ -4,10 +4,10 @@
 
 #include "components/page_info/android/connection_security_controller_android.h"
 
-#include "base/android/jni_android.h"
-#include "base/android/jni_array.h"
+#include <string>
+#include <vector>
+
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/strings/utf_string_conversions.h"
 #include "components/page_info/page_info_ui.h"
 #include "components/strings/grit/components_strings.h"
@@ -24,16 +24,15 @@
 #include "ui/base/l10n/l10n_util.h"
 
 using base::android::ConvertUTF16ToJavaString;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::JavaRef;
 using net::x509_util::CryptoBufferAsStringPiece;
 
 // static
 static jni_zero::JniUniquePtr<ConnectionSecurityControllerAndroid>
 JNI_PageInfoConnectionSecurityController_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& obj,
-    const JavaRef<jobject>& java_web_contents) {
+    JavaRef<jobject> obj,
+    JavaRef<jobject> java_web_contents) {
   content::WebContents* web_contents =
       content::WebContents::FromJavaWebContents(java_web_contents);
   return jni_zero::MakeUnique<ConnectionSecurityControllerAndroid>(
@@ -42,7 +41,7 @@ JNI_PageInfoConnectionSecurityController_Init(
 
 ConnectionSecurityControllerAndroid::ConnectionSecurityControllerAndroid(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& java_controller_obj,
+    JavaRef<jobject> java_controller_obj,
     content::WebContents* web_contents) {
   page_info_client_ = page_info::GetPageInfoClient();
   DCHECK(page_info_client_);
@@ -70,8 +69,7 @@ void ConnectionSecurityControllerAndroid::LoadIdentityInfo(JNIEnv* env) {
   presenter_->InitializeUiState(this, base::DoNothing());
 }
 
-ScopedJavaLocalRef<jobjectArray> CertToJavaArray(
-    JNIEnv* env,
+std::vector<std::string> CertToChain(
     const scoped_refptr<net::X509Certificate>& cert) {
   std::vector<std::string> cert_chain;
   if (cert) {
@@ -80,12 +78,12 @@ ScopedJavaLocalRef<jobjectArray> CertToJavaArray(
       cert_chain.emplace_back(CryptoBufferAsStringPiece(handle.get()));
     }
   }
-  return base::android::ToJavaArrayOfByteArray(env, cert_chain);
+  return cert_chain;
 }
 
 void ConnectionSecurityControllerAndroid::SetIdentityInfo(
     const IdentityInfo& identity_info) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   std::unique_ptr<PageInfoUI::SecurityDescription> security_description =
       GetSecurityDescription(identity_info);
@@ -96,7 +94,7 @@ void ConnectionSecurityControllerAndroid::SetIdentityInfo(
       PageInfoUI::GetIdentityIconColorID(identity_info.identity_status));
 
   scoped_refptr<net::X509Certificate> cert = identity_info.certificate;
-  auto cert_chain = CertToJavaArray(env, cert);
+  std::vector<std::string> cert_chain = CertToChain(cert);
 
   std::u16string qwac_identity;
   // This matches the same check performed in
@@ -105,7 +103,7 @@ void ConnectionSecurityControllerAndroid::SetIdentityInfo(
                       PageInfo::SITE_IDENTITY_STATUS_1QWAC_CERT &&
                   identity_info.connection_status ==
                       PageInfo::SITE_CONNECTION_STATUS_ENCRYPTED;
-  auto two_qwac_chain = CertToJavaArray(env, identity_info.two_qwac);
+  std::vector<std::string> two_qwac_chain = CertToChain(identity_info.two_qwac);
   scoped_refptr<net::X509Certificate> qwac_cert;
   if (is_1qwac) {
     qwac_cert = cert;

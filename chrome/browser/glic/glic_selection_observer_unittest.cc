@@ -10,6 +10,7 @@
 #include "base/memory/raw_ref.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/gmock_move_support.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -29,6 +30,7 @@
 #include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/glic/selection/quick_answers_tool.h"
 #include "chrome/browser/glic/selection/selection_context_sender.h"
+#include "chrome/browser/glic/selection/wiggle_detector_factory.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_service_factory.h"
 #include "chrome/browser/glic/test_support/fake_glic_side_panel_coordinator.h"
 #include "chrome/browser/glic/test_support/mock_glic_instance.h"
@@ -82,8 +84,8 @@ using ::testing::ReturnRef;
 
 class TestGlicSelectionObserver : public GlicSelectionObserver {
  public:
-  explicit TestGlicSelectionObserver(content::WebContents* web_contents)
-      : GlicSelectionObserver(web_contents) {}
+  explicit TestGlicSelectionObserver(tabs::TabInterface& tab)
+      : GlicSelectionObserver(tab) {}
 
   using GlicSelectionObserver::PrimaryMainFrameWasResized;
 
@@ -201,30 +203,14 @@ class FakePageContextEligibilityHelper
 // and records the text pushed via SendAdditionalContext.
 class ScopedTestSender {
  public:
-  // Creates its own mock tab for `web_contents`.
-  ScopedTestSender(content::WebContents* web_contents,
+  ScopedTestSender(tabs::MockTabInterface& tab,
+                   MockBrowserWindowInterface& bwi,
                    MockGlicKeyedService* service,
                    bool panel_showing,
                    BrowserWindowInterface::Type bwi_type =
                        BrowserWindowInterface::TYPE_NORMAL)
-      : tab_(owned_tab_), bwi_(owned_bwi_), service_(service) {
-    ON_CALL(owned_tab_, GetContents()).WillByDefault(Return(web_contents));
-    ON_CALL(owned_tab_, GetBrowserWindowInterface())
-        .WillByDefault(Return(&owned_bwi_));
-    ON_CALL(owned_tab_, GetUnownedUserDataHost())
-        .WillByDefault(ReturnRef(user_data_host_));
-    ON_CALL(owned_bwi_, GetType()).WillByDefault(Return(bwi_type));
-    tabs::TabLookupFromWebContents::CreateForWebContents(web_contents,
-                                                         &owned_tab_);
-    Init(panel_showing);
-  }
-
-  // Uses a mock tab and window the test already set up.
-  ScopedTestSender(tabs::MockTabInterface& tab,
-                   MockBrowserWindowInterface& bwi,
-                   MockGlicKeyedService* service,
-                   bool panel_showing)
       : tab_(tab), bwi_(bwi), service_(service) {
+    ON_CALL(*bwi_, GetType()).WillByDefault(Return(bwi_type));
     Init(panel_showing);
   }
 
@@ -266,10 +252,6 @@ class ScopedTestSender {
     sender_ = std::make_unique<SelectionContextSender>(*tab_);
   }
 
-  ui::UnownedUserDataHost user_data_host_;
-  // Used by the first constructor only.
-  tabs::MockTabInterface owned_tab_;
-  NiceMock<MockBrowserWindowInterface> owned_bwi_;
   raw_ref<tabs::MockTabInterface> tab_;
   raw_ref<MockBrowserWindowInterface> bwi_;
   raw_ptr<MockGlicKeyedService> service_;
@@ -313,8 +295,24 @@ class GlicSelectionObserverTest : public ChromeRenderViewHostTestHarness {
         std::make_unique<IdentityTestEnvironmentProfileAdaptor>(
             Profile::FromBrowserContext(web_contents()->GetBrowserContext()));
 
+    ON_CALL(mock_tab_, GetContents()).WillByDefault(Return(web_contents()));
+    ON_CALL(mock_tab_, GetProfile()).WillByDefault(Return(profile()));
+    ON_CALL(mock_tab_, GetUnownedUserDataHost())
+        .WillByDefault(ReturnRef(user_data_host_));
+    ON_CALL(mock_tab_, GetBrowserWindowInterface())
+        .WillByDefault(Return(&mock_bwi_));
+    ON_CALL(mock_tab_, RegisterWillDiscardContents(_))
+        .WillByDefault(
+            [this](tabs::TabInterface::WillDiscardContentsCallback cb) {
+              return will_discard_contents_callbacks_.Add(std::move(cb));
+            });
+    ON_CALL(mock_bwi_, GetType())
+        .WillByDefault(Return(BrowserWindowInterface::TYPE_NORMAL));
+    tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
+                                                         &mock_tab_);
+
     // Create our test observer.
-    observer_ = std::make_unique<TestGlicSelectionObserver>(web_contents());
+    observer_ = std::make_unique<TestGlicSelectionObserver>(mock_tab_);
     task_environment()->RunUntilIdle();
   }
 
@@ -331,10 +329,14 @@ class GlicSelectionObserverTest : public ChromeRenderViewHostTestHarness {
   }
 
   MockGlicKeyedService* mock_glic_service() { return mock_service_; }
+  tabs::MockTabInterface& mock_tab() { return mock_tab_; }
+  MockBrowserWindowInterface& mock_bwi() { return mock_bwi_; }
 
   // To simulate creating the observer AFTER mock identity state is set.
   void RecreateObserver() {
-    observer_ = std::make_unique<TestGlicSelectionObserver>(web_contents());
+    // Destroy first so `ScopedUnownedUserData` unregisters before re-adding.
+    observer_.reset();
+    observer_ = std::make_unique<TestGlicSelectionObserver>(mock_tab_);
     task_environment()->RunUntilIdle();
   }
 
@@ -373,7 +375,8 @@ class GlicSelectionObserverTest : public ChromeRenderViewHostTestHarness {
 
   // Processes `text` again, like a widget bounds retry does.
   void ReprocessPendingSelection(const std::u16string& text) {
-    observer_->pending_selection_text_ = text;
+    observer_->pending_selection_ = GlicSelectionObserver::SelectionState{
+        .text = text, .frame_token = observer_->last_selection_.frame_token};
     observer_->ProcessPendingSelection();
   }
 
@@ -392,7 +395,12 @@ class GlicSelectionObserverTest : public ChromeRenderViewHostTestHarness {
   void EnableWiggleCounting(base::test::ScopedFeatureList& feature_list) {
     feature_list.InitAndEnableFeatureWithParameters(
         features::kGlicShakeTrigger,
-        {{"should_trigger", "false"}, {"should_count", "true"}});
+        {{"should_trigger", "false"},
+         {"should_count", "true"},
+         // Pin the timing so the tests don't depend on the defaults.
+         {"cooldown", "0s"},
+         {"ignore_after_click", "0s"},
+         {"ignore_after_pause", "0s"}});
     RecreateObserver();
     NavigateAndCommit(GURL("https://example.com/"));
   }
@@ -422,6 +430,12 @@ class GlicSelectionObserverTest : public ChromeRenderViewHostTestHarness {
   GlicProfileManager glic_profile_manager_;
   raw_ptr<MockGlicKeyedService> mock_service_ = nullptr;
   base::RepeatingClosureList global_show_hide_callbacks_;
+  base::RepeatingCallbackList<
+      void(tabs::TabInterface*, content::WebContents*, content::WebContents*)>
+      will_discard_contents_callbacks_;
+  ui::UnownedUserDataHost user_data_host_;
+  tabs::MockTabInterface mock_tab_;
+  NiceMock<MockBrowserWindowInterface> mock_bwi_;
   std::unique_ptr<TestGlicSelectionObserver> observer_;
   std::unique_ptr<IdentityTestEnvironmentProfileAdaptor>
       identity_test_env_adaptor_;
@@ -743,12 +757,8 @@ TEST_F(GlicSelectionObserverTest, InputEventsDismissUI) {
   content::RenderWidgetHost* rwh = GetRenderWidgetHost();
   ASSERT_TRUE(rwh);
 
-  tabs::MockTabInterface mock_tab;
-  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
-                                                       &mock_tab);
-
   // Keyboard events should dismiss UI with DismissReason::kExternal.
-  EXPECT_CALL(mock_tab, GetBrowserWindowInterface())
+  EXPECT_CALL(mock_tab(), GetBrowserWindowInterface())
       .WillRepeatedly(Return(nullptr));
   blink::WebKeyboardEvent key_event(
       blink::WebInputEvent::Type::kKeyDown, blink::WebInputEvent::kNoModifiers,
@@ -760,11 +770,11 @@ TEST_F(GlicSelectionObserverTest, InputEventsDismissUI) {
   EXPECT_TRUE(observer->dismiss_ui_called());
   EXPECT_EQ(observer->dismiss_ui_reason(),
             GlicSelectionObserver::DismissReason::kExternal);
-  Mock::VerifyAndClearExpectations(&mock_tab);
+  Mock::VerifyAndClearExpectations(&mock_tab());
   observer->Reset();
 
   // Mouse clicks should dismiss UI with DismissReason::kExternal.
-  EXPECT_CALL(mock_tab, GetBrowserWindowInterface())
+  EXPECT_CALL(mock_tab(), GetBrowserWindowInterface())
       .WillRepeatedly(Return(nullptr));
   blink::WebMouseEvent mouse_event(
       blink::WebInputEvent::Type::kMouseDown,
@@ -778,11 +788,11 @@ TEST_F(GlicSelectionObserverTest, InputEventsDismissUI) {
   EXPECT_TRUE(observer->dismiss_ui_called());
   EXPECT_EQ(observer->dismiss_ui_reason(),
             GlicSelectionObserver::DismissReason::kExternal);
-  Mock::VerifyAndClearExpectations(&mock_tab);
+  Mock::VerifyAndClearExpectations(&mock_tab());
   observer->Reset();
 
   // Scroll events should dismiss UI with DismissReason::kExternal.
-  EXPECT_CALL(mock_tab, GetBrowserWindowInterface()).Times(0);
+  EXPECT_CALL(mock_tab(), GetBrowserWindowInterface()).Times(0);
   blink::WebMouseWheelEvent scroll_event(
       blink::WebInputEvent::Type::kMouseWheel,
       blink::WebInputEvent::kNoModifiers,
@@ -794,7 +804,7 @@ TEST_F(GlicSelectionObserverTest, InputEventsDismissUI) {
   EXPECT_TRUE(observer->dismiss_ui_called());
   EXPECT_EQ(observer->dismiss_ui_reason(),
             GlicSelectionObserver::DismissReason::kExternal);
-  Mock::VerifyAndClearExpectations(&mock_tab);
+  Mock::VerifyAndClearExpectations(&mock_tab());
   observer->Reset();
 }
 
@@ -1033,7 +1043,7 @@ TEST_F(GlicSelectionObserverTest, UpdateSelectionStatePanelShowing) {
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1056,7 +1066,7 @@ TEST_F(GlicSelectionObserverTest, UpdateSelectionStateNoWidgetInPopup) {
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true,
                           BrowserWindowInterface::TYPE_POPUP);
 
@@ -1081,7 +1091,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1099,7 +1109,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/false);
 
   observer->set_call_base_update_selection_state(true);
@@ -1119,7 +1129,7 @@ TEST_F(GlicSelectionObserverTest, GlobalShowHideClosesCueWhenPanelShows) {
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   NotifyGlobalShowHide();
@@ -1131,7 +1141,7 @@ TEST_F(GlicSelectionObserverTest, GlobalShowHideKeepsCueWhenPanelHidden) {
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/false);
 
   NotifyGlobalShowHide();
@@ -1142,13 +1152,7 @@ TEST_F(GlicSelectionObserverTest, GlobalShowHideKeepsCueWhenPanelHidden) {
 // The global show/hide hook fires before the side panel is shown, so showing
 // this tab's side panel closes the cue too, even when wiggles aren't counted.
 TEST_F(GlicSelectionObserverTest, ShowingThisTabsSidePanelClosesCue) {
-  tabs::MockTabInterface mock_tab;
-  ui::UnownedUserDataHost user_data_host;
-  EXPECT_CALL(mock_tab, GetUnownedUserDataHost())
-      .WillRepeatedly(ReturnRef(user_data_host));
-  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
-                                                       &mock_tab);
-  FakeGlicSidePanelCoordinator side_panel_coordinator(&mock_tab);
+  FakeGlicSidePanelCoordinator side_panel_coordinator(&mock_tab());
   RecreateObserver();
   auto* observer = GetObserver();
 
@@ -1157,9 +1161,6 @@ TEST_F(GlicSelectionObserverTest, ShowingThisTabsSidePanelClosesCue) {
 
   side_panel_coordinator.SetState(GlicSidePanelCoordinator::State::kShown);
   EXPECT_EQ(observer->close_selection_affordance_count(), 1);
-
-  // The observer registers on `user_data_host`, which goes away first.
-  observer_.reset();
 }
 
 TEST_F(GlicSelectionObserverTest, WiggleFollowedUpBySelection) {
@@ -1168,7 +1169,9 @@ TEST_F(GlicSelectionObserverTest, WiggleFollowedUpBySelection) {
   base::HistogramTester histogram_tester;
 
   SimulateMouseShake();
-  histogram_tester.ExpectTotalCount("Glic.Wiggle.Detected", 1);
+  // The levels also run, so only check the legacy shake.
+  histogram_tester.ExpectBucketCount("Glic.Wiggle.Detected",
+                                     WiggleDetectorType::kLegacyShake, 1);
 
   // Too short to count.
   GetObserver()->OnTextSelectionChanged(nullptr, u"ab");
@@ -1259,13 +1262,7 @@ TEST_F(GlicSelectionObserverTest, WiggleFollowedUpByOpeningThisTabsPanel) {
   base::test::ScopedFeatureList feature_list;
   EnableWiggleCounting(feature_list);
 
-  tabs::MockTabInterface mock_tab;
-  ui::UnownedUserDataHost user_data_host;
-  EXPECT_CALL(mock_tab, GetUnownedUserDataHost())
-      .WillRepeatedly(ReturnRef(user_data_host));
-  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
-                                                       &mock_tab);
-  FakeGlicSidePanelCoordinator side_panel_coordinator(&mock_tab);
+  FakeGlicSidePanelCoordinator side_panel_coordinator(&mock_tab());
   base::HistogramTester histogram_tester;
 
   SimulateMouseShake();
@@ -1289,7 +1286,8 @@ TEST_F(GlicSelectionObserverTest, WiggleFollowedUpByOpeningThisTabsPanel) {
                                      false, 1);
 }
 
-TEST_F(GlicSelectionObserverTest, BaseIsSidePanelOpenReturnsFalseWithoutTab) {
+TEST_F(GlicSelectionObserverTest,
+       BaseIsSidePanelOpenReturnsFalseWithoutCoordinator) {
   EXPECT_FALSE(observer_->BaseIsSidePanelOpen());
 }
 
@@ -1298,11 +1296,6 @@ TEST_F(GlicSelectionObserverTest, ShakeInvokesRegionCapture) {
   feature_list.InitAndEnableFeature(features::kGlicShakeTrigger);
   profile()->GetPrefs()->SetBoolean(prefs::kGlicShakeTriggerEnabled, true);
   NavigateAndCommit(GURL("https://example.com/"));
-
-  tabs::MockTabInterface mock_tab;
-  EXPECT_CALL(mock_tab, GetContents()).WillRepeatedly(Return(web_contents()));
-  tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
-                                                       &mock_tab);
 
   EXPECT_CALL(
       *mock_glic_service(),
@@ -1315,11 +1308,60 @@ TEST_F(GlicSelectionObserverTest, ShakeInvokesRegionCapture) {
 }
 
 TEST_F(GlicSelectionObserverTest,
+       WillDiscardContentsRebindsWebContentsAndStaysRegistered) {
+  auto* observer = GetObserver();
+  ASSERT_EQ(GlicSelectionObserver::From(&mock_tab()), observer);
+
+  observer->set_call_base_update_selection_state(true);
+  observer->OnTextSelectionChanged(main_rfh(), u"Before discard");
+  EXPECT_EQ(observer->GetSelectedFrame(), main_rfh());
+  EXPECT_EQ(observer->GetSelectedText(), u"Before discard");
+
+  // Queue an input event before discard to verify stale tasks are cancelled.
+  blink::WebMouseEvent mouse_down(
+      blink::WebInputEvent::Type::kMouseDown,
+      blink::WebInputEvent::kNoModifiers,
+      blink::WebInputEvent::GetStaticTimeStampForTests());
+  mouse_down.button = blink::WebPointerProperties::Button::kLeft;
+  observer->OnInputEvent(*GetRenderWidgetHost(), mouse_down,
+                         content::RenderWidgetHost::InputEventObserver::
+                             InputEventSource::kUnknown);
+
+  std::unique_ptr<content::WebContents> new_contents = CreateTestWebContents();
+  content::WebContents* old_contents = web_contents();
+  // Match `TabModel::DiscardContents()`: notify while `tab->GetContents()`
+  // still returns `old_contents`, then swap `GetContents()`.
+  will_discard_contents_callbacks_.Notify(&mock_tab(), old_contents,
+                                          new_contents.get());
+  ON_CALL(mock_tab(), GetContents()).WillByDefault(Return(new_contents.get()));
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+
+  EXPECT_EQ(GlicSelectionObserver::From(&mock_tab()), observer);
+  EXPECT_EQ(observer->web_contents(), new_contents.get());
+  EXPECT_EQ(observer->GetSelectedFrame(), nullptr);
+  EXPECT_TRUE(observer->GetSelectedText().empty());
+  EXPECT_FALSE(IsSelecting());
+
+  observer->OnTextSelectionChanged(new_contents->GetPrimaryMainFrame(),
+                                   u"After discard");
+  EXPECT_EQ(observer->GetSelectedFrame(), new_contents->GetPrimaryMainFrame());
+  EXPECT_EQ(observer->GetSelectedText(), u"After discard");
+
+  // Rebind back before `new_contents` is destroyed.
+  will_discard_contents_callbacks_.Notify(&mock_tab(), new_contents.get(),
+                                          old_contents);
+  ON_CALL(mock_tab(), GetContents()).WillByDefault(Return(old_contents));
+}
+
+TEST_F(GlicSelectionObserverTest,
        SetHasSentSelectionContextClearedOnClickAway) {
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1359,7 +1401,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1383,7 +1425,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1409,7 +1451,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1435,7 +1477,7 @@ TEST_F(GlicSelectionObserverTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(web_contents(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
   observer->set_call_base_update_selection_state(true);
 
@@ -1486,8 +1528,9 @@ TEST_F(GlicSelectionObserverTest, DismissUIClearsPendingSelection) {
   ASSERT_TRUE(base::test::RunUntil([&]() { return IsSelecting(); }));
 
   // Selection changes during drag.
-  observer->OnTextSelectionChanged(nullptr, u"Drag Selection");
+  observer->OnTextSelectionChanged(main_rfh(), u"Drag Selection");
   EXPECT_EQ(0, observer->update_count());
+  EXPECT_EQ(nullptr, observer->GetSelectedFrame());
 
   // Dismiss UI (e.g. when a context menu opens).
   observer->DismissUI(GlicSelectionObserver::DismissReason::kExternal);
@@ -1503,6 +1546,7 @@ TEST_F(GlicSelectionObserverTest, DismissUIClearsPendingSelection) {
   ASSERT_TRUE(base::test::RunUntil([&]() { return !IsSelecting(); }));
 
   EXPECT_EQ(0, observer->update_count());
+  EXPECT_EQ(nullptr, observer->GetSelectedFrame());
 }
 
 namespace {
@@ -1568,16 +1612,8 @@ class GlicSelectionObserverQuickAnswersTest : public GlicSelectionObserverTest {
   void SetUp() override {
     GlicSelectionObserverTest::SetUp();
 
-    ON_CALL(mock_tab_, GetContents()).WillByDefault(Return(web_contents()));
-    ON_CALL(mock_tab_, GetProfile()).WillByDefault(Return(profile()));
-    ON_CALL(mock_tab_, GetUnownedUserDataHost())
-        .WillByDefault(ReturnRef(user_data_host_));
-    ON_CALL(mock_tab_, GetBrowserWindowInterface())
-        .WillByDefault(Return(&mock_bwi_));
-    tabs::TabLookupFromWebContents::CreateForWebContents(web_contents(),
-                                                         &mock_tab_);
     if (enable_quick_answers_feature_) {
-      quick_answers_tool_ = std::make_unique<QuickAnswersTool>(mock_tab_);
+      quick_answers_tool_ = std::make_unique<QuickAnswersTool>(mock_tab());
     }
     RecreateObserver();
 
@@ -1601,14 +1637,11 @@ class GlicSelectionObserverQuickAnswersTest : public GlicSelectionObserverTest {
         OptimizationGuideKeyedServiceFactory::GetForProfile(profile()));
   }
 
-  tabs::MockTabInterface* mock_tab() { return &mock_tab_; }
-  MockBrowserWindowInterface* mock_bwi() { return &mock_bwi_; }
-
   void RecreateQuickAnswersToolAndObserver() {
     observer_.reset();
     quick_answers_tool_.reset();
     if (enable_quick_answers_feature_) {
-      quick_answers_tool_ = std::make_unique<QuickAnswersTool>(mock_tab_);
+      quick_answers_tool_ = std::make_unique<QuickAnswersTool>(mock_tab());
     }
     RecreateObserver();
   }
@@ -1617,9 +1650,6 @@ class GlicSelectionObserverQuickAnswersTest : public GlicSelectionObserverTest {
   bool enable_quick_answers_feature_;
   bool create_optimization_guide_service_;
   base::test::ScopedFeatureList quick_answers_feature_list_;
-  ui::UnownedUserDataHost user_data_host_;
-  tabs::MockTabInterface mock_tab_;
-  MockBrowserWindowInterface mock_bwi_;
   std::unique_ptr<QuickAnswersTool> quick_answers_tool_;
 };
 
@@ -1693,7 +1723,7 @@ TEST_F(GlicSelectionObserverQuickAnswersTest,
   auto* observer = GetObserver();
   ASSERT_TRUE(observer);
 
-  ScopedTestSender sender(*mock_tab(), *mock_bwi(), mock_glic_service(),
+  ScopedTestSender sender(mock_tab(), mock_bwi(), mock_glic_service(),
                           /*panel_showing=*/true);
 
   observer->set_call_base_update_selection_state(true);
@@ -1982,7 +2012,7 @@ TEST_F(GlicSelectionObserverQuickAnswersTest,
           optimization_guide::OptimizationMetadata()));
 
   NavigateAndCommit(url);
-  ASSERT_FALSE(QuickAnswersTool::From(mock_tab())->IsEligible());
+  ASSERT_FALSE(QuickAnswersTool::From(&mock_tab())->IsEligible());
 
   observer->OnTextSelectionChanged(nullptr, u"Selected Text");
 

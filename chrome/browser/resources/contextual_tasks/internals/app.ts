@@ -3,15 +3,26 @@
 // found in the LICENSE file.
 
 import '//resources/cr_elements/cr_button/cr_button.js';
+import '//resources/cr_elements/cr_chip/cr_chip.js';
+import '//resources/cr_elements/cr_icon/cr_icon.js';
 import '//resources/cr_elements/cr_input/cr_input.js';
 import '//resources/cr_elements/cr_slider/cr_slider.js';
 import '//resources/cr_elements/cr_tab_box/cr_tab_box.js';
 import '//resources/cr_elements/cr_textarea/cr_textarea.js';
+// clang-format off
+// <if expr="not is_android">
+import '//resources/cr_elements/cr_toggle/cr_toggle.js';
+// </if>
+// clang-format on
+import '//resources/cr_elements/icons.html.js';
 import '/strings.m.js';
 import './session_state_tab.js';
 
 import type {CrInputElement} from '//resources/cr_elements/cr_input/cr_input.js';
 import type {CrSliderElement} from '//resources/cr_elements/cr_slider/cr_slider.js';
+// <if expr="not is_android">
+import type {CrToggleElement} from '//resources/cr_elements/cr_toggle/cr_toggle.js';
+// </if>
 import {isMac} from '//resources/js/platform.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {Time} from '//resources/mojo/mojo/public/mojom/base/time.mojom-webui.js';
@@ -139,6 +150,25 @@ function isValidForcedParam(key: string, value: string): boolean {
 }
 // LINT.ThenChange(//components/contextual_tasks/public/features.cc:ForcedParamValidation)
 
+export interface HostPreset {
+  id: string;
+  label: string;
+  host: string;
+}
+
+const FORCED_HOST_PRESETS: readonly HostPreset[] = [
+  {
+    id: 'gwsProdToggle',
+    label: 'gws-prod',
+    host: 'gws-prod.corp.google.com',
+  },
+  {
+    id: 'searchLatestToggle',
+    label: 'search-latest',
+    host: 'search-latest.corp.google.com',
+  },
+];
+
 export interface ContextualTasksInternalsAppElement {
   $: {
     tabSelectionModeSelect: HTMLSelectElement,
@@ -183,6 +213,9 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
       paramValue_: {type: String},
       currentParams_: {type: Object},
       forcedParamsError_: {type: String},
+      // <if expr="not is_android">
+      debugUiBordersEnabled_: {type: Boolean},
+      // </if>
       eligibilityState_: {type: Object},
     };
   }
@@ -200,9 +233,16 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
   protected accessor paramValue_: string = '';
   private accessor currentParams_: Map<string, string> = new Map();
   protected accessor forcedParamsError_: string = '';
+  // <if expr="not is_android">
+  protected accessor debugUiBordersEnabled_: boolean = false;
+  // </if>
   protected accessor eligibilityState_: EligibilityState|null = null;
 
   private proxy_: BrowserProxy = browserProxyFactory.getInstance();
+  private forcedHostRequestId_: number = 0;
+  // <if expr="not is_android">
+  private debugUiBordersRequestId_: number = 0;
+  // </if>
   private keydownListener_:
       (e: KeyboardEvent) => void = this.onKeydown_.bind(this);
 
@@ -213,18 +253,28 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
     document.addEventListener('keydown', this.keydownListener_);
     this.refreshCurrentHost_();
     this.refreshCurrentParams_();
+    // <if expr="not is_android">
+    this.refreshDebugUiBorders_();
+    // </if>
     this.refreshEligibility_();
     this.syncTabsWithUrlHash_();
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    ++this.forcedHostRequestId_;
+    // <if expr="not is_android">
+    ++this.debugUiBordersRequestId_;
+    // </if>
     document.removeEventListener('keydown', this.keydownListener_);
   }
 
   private refreshAll_() {
     this.refreshCurrentHost_();
     this.refreshCurrentParams_();
+    // <if expr="not is_android">
+    this.refreshDebugUiBorders_();
+    // </if>
     this.refreshEligibility_();
     this.$.sessionStateTab.refresh();
   }
@@ -276,7 +326,11 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
   }
 
   private async refreshCurrentHost_() {
+    const requestId = ++this.forcedHostRequestId_;
     const response = await this.proxy_.handler.getForcedEmbeddedPageHost();
+    if (!this.isConnected || requestId !== this.forcedHostRequestId_) {
+      return;
+    }
     const fullUrl = response.host;
     if (fullUrl) {
       // Create a URL object to extract just the host part for display.
@@ -302,6 +356,30 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
       nextParams.set(key, value);
     }
     this.currentParams_ = nextParams;
+  }
+
+  // <if expr="not is_android">
+  private async refreshDebugUiBorders_() {
+    const requestId = ++this.debugUiBordersRequestId_;
+    const response = await this.proxy_.handler.getDebugUiBordersEnabled();
+    if (!this.isConnected || requestId !== this.debugUiBordersRequestId_) {
+      return;
+    }
+    this.debugUiBordersEnabled_ = response.enabled;
+    const toggle =
+        this.shadowRoot.querySelector<CrToggleElement>('#debugUiBordersToggle');
+    if (toggle) {
+      toggle.checked = response.enabled;
+    }
+  }
+  // </if>
+
+  protected getForcedHostPresets_(): readonly HostPreset[] {
+    return FORCED_HOST_PRESETS;
+  }
+
+  protected isForcedHostPresetActive_(host: string): boolean {
+    return this.currentHost_.toLowerCase() === host.toLowerCase();
   }
 
   protected getForcedParamEntries_(): Array<[string, string]> {
@@ -400,6 +478,24 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
     this.forcedHost_ = '';
     this.forcedHostError_ = '';
     await this.proxy_.handler.setForcedEmbeddedPageHost('');
+    await this.refreshCurrentHost_();
+  }
+
+  // Toggles a preset host override on, or clears the runtime override when
+  // clicking the currently active preset.
+  protected async onForcedHostPresetClick_(e: Event) {
+    const target = e.currentTarget as HTMLElement;
+    const host = target.dataset['host'];
+    if (!host) {
+      return;
+    }
+
+    const isActive = this.isForcedHostPresetActive_(host);
+    this.forcedHost_ = '';
+    this.forcedHostError_ = '';
+    this.currentHost_ = isActive ? '' : host;
+    this.proxy_.handler.setForcedEmbeddedPageHost(
+        isActive ? '' : `https://${host}/`);
     await this.refreshCurrentHost_();
   }
 
@@ -569,6 +665,14 @@ export class ContextualTasksInternalsAppElement extends CrLitElement {
     await this.proxy_.handler.setForcedEmbeddedPageParams(serialized);
     await this.refreshCurrentParams_();
   }
+
+  // <if expr="not is_android">
+  protected async onDebugUiBordersChange_(e: CustomEvent<boolean>) {
+    this.debugUiBordersEnabled_ = e.detail;
+    this.proxy_.handler.setDebugUiBordersEnabled(e.detail);
+    await this.refreshDebugUiBorders_();
+  }
+  // </if>
 
   protected async onSubmitClick_() {
     this.eventLogMessages_ = [];

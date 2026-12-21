@@ -252,6 +252,9 @@ describe('AclManager', () => {
         'browsingContext.getTree',
         'browsingContext.locateNodes',
         'goog:browsingContext.getAccessibilityTree',
+        'goog:webmcp.getTools',
+        'script.callFunction',
+        'script.evaluate',
       ];
       for (const command of SUPPORTED_ACL_COMMANDS) {
         // `browsingContext.create` takes no navigable, so it has no level.
@@ -789,6 +792,9 @@ describe('AclManager', () => {
       'browsingContext.reload',
       'browsingContext.traverseHistory',
       'goog:browsingContext.getAccessibilityTree',
+      'goog:webmcp.cancelInvocation',
+      'goog:webmcp.getTools',
+      'goog:webmcp.invokeTool',
       'input.performActions',
       'input.releaseActions',
     ];
@@ -986,43 +992,48 @@ describe('AclManager', () => {
         }
       });
 
-      it(`requires a browsing context target with a non-empty sandbox for \`${command}\``, async () => {
+      it(`tracks write access separately from read-level \`${command}\` grants`, async () => {
+        const requestAccess = sinon.stub().resolves({approved: true});
+        let onAccessChanged:
+          | ((navigables: Record<string, 'none' | 'read' | 'write'>) => void)
+          | undefined;
+        aclManager = new AclManager(browsingContextStorage, emitEvent, {
+          requestAccess,
+          setOnAccessChanged: (listener) => {
+            onAccessChanged = listener;
+          },
+        });
         aclManager.enable();
+
         await aclManager.requestAccess({
           grants: [
             {commands: [command], events: [], context: TOP_LEVEL_CONTEXT_1},
           ],
         });
+        sinon.assert.calledOnceWithExactly(requestAccess, {
+          [TOP_LEVEL_CONTEXT_1]: 'read',
+        });
+        assert.isFalse(aclManager.hasWriteAccess(TOP_LEVEL_CONTEXT_1));
+        assert.isFalse(aclManager.hasWriteAccess(CHILD_CONTEXT));
 
-        assert.doesNotThrow(() =>
-          aclManager.assertCommandAllowed(command, {
-            target: {context: TOP_LEVEL_CONTEXT_1, sandbox: SANDBOX},
-          }),
-        );
-        // `CommandProcessor` strips `realm` when `context` is present.
-        assert.doesNotThrow(() =>
-          aclManager.assertCommandAllowed(command, {
-            target: {
+        await aclManager.requestAccess({
+          grants: [
+            {
+              commands: ['browsingContext.navigate'],
+              events: [],
               context: TOP_LEVEL_CONTEXT_1,
-              sandbox: SANDBOX,
-              realm: 'ignored-realm',
             },
-          }),
-        );
+          ],
+        });
+        assert.isTrue(aclManager.hasWriteAccess(TOP_LEVEL_CONTEXT_1));
+        assert.isTrue(aclManager.hasWriteAccess(CHILD_CONTEXT));
 
-        for (const params of [
-          // Omitted or empty `sandbox` runs in the page's main world.
-          {target: {context: TOP_LEVEL_CONTEXT_1}},
-          {target: {context: TOP_LEVEL_CONTEXT_1, sandbox: undefined}},
-          {target: {context: TOP_LEVEL_CONTEXT_1, sandbox: ''}},
-          {target: {context: TOP_LEVEL_CONTEXT_1, sandbox: 42}},
-        ]) {
-          assert.throws(
-            () => aclManager.assertCommandAllowed(command, params),
-            UnsupportedOperationException,
-            "Restricted sessions require a browsing context target with a non-empty 'sandbox'.",
-          );
-        }
+        // Downgrading to `read` removes the write grant while keeping the script grant.
+        onAccessChanged?.({[TOP_LEVEL_CONTEXT_1]: 'read'});
+        assert.isFalse(aclManager.hasWriteAccess(TOP_LEVEL_CONTEXT_1));
+        assert.isTrue(
+          aclManager.isCommandAllowed(command, TOP_LEVEL_CONTEXT_1),
+        );
       });
     }
   });
@@ -1060,6 +1071,10 @@ describe('AclManager', () => {
           ChromiumBidi.BrowsingContext.EventNames.NavigationCommitted,
           ChromiumBidi.BrowsingContext.EventNames.UserPromptClosed,
           ChromiumBidi.BrowsingContext.EventNames.UserPromptOpened,
+          ChromiumBidi.GoogWebmcp.EventNames.ToolInvoked,
+          ChromiumBidi.GoogWebmcp.EventNames.ToolResponded,
+          ChromiumBidi.GoogWebmcp.EventNames.ToolsAdded,
+          ChromiumBidi.GoogWebmcp.EventNames.ToolsRemoved,
           ChromiumBidi.Log.EventNames.LogEntryAdded,
         ],
       );

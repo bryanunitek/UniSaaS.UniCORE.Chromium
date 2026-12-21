@@ -23,7 +23,6 @@
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/public/overflow_menu_action_provider.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/public/overflow_menu_constants.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/ui_swift.h"
@@ -42,10 +41,7 @@
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
-#import "ios/chrome/browser/shared/ui/util/omnibox_util.h"
-#import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
-#import "ios/chrome/browser/shared/ui/util/vertical_bar_util.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/grit/ios_branded_strings.h"
 #import "ios/chrome/grit/ios_strings.h"
@@ -1001,12 +997,10 @@ BubbleAlignment OverflowMenuBubbleAlignment(CGFloat anchor_x,
 // Customization IPH can be displayed. If this returns YES, the IPH MUST be
 // shown and dismissed.
 - (BOOL)canShowOverflowMenuCustomizationIPH {
-  if (IsOverflowMenuNTPRefactorEnabled()) {
-    // Edit button is not available on the NTP.
-    if (IsVisibleURLNewTabPage(
-            self.browser->GetWebStateList()->GetActiveWebState())) {
-      return NO;
-    }
+  // Edit button is not available on the NTP.
+  if (IsVisibleURLNewTabPage(
+          self.browser->GetWebStateList()->GetActiveWebState())) {
+    return NO;
   }
   feature_engagement::Tracker* tracker = self.featureEngagementTracker;
   const base::Feature& feature =
@@ -1046,34 +1040,15 @@ BubbleAlignment OverflowMenuBubbleAlignment(CGFloat anchor_x,
   return bubbleViewControllerPresenter;
 }
 
-// Returns whether the system vertical bar column is active (iPhone Duo
-// folded), where the tools menu button can be in the vertical sidebar over it
-// rather than in a toolbar. Tests replace it, since the column only exists on
-// an iPhone Duo with the iOS 27.1 SDK.
-- (BOOL)isVerticalBarColumnActive {
-  return !CGRectIsNull(VerticalBarColumnFrame(self.baseViewController.view));
-}
-
-// Returns whether the tools menu button is displayed at the bottom of the
-// screen.
+// Returns whether the tools menu button is displayed in the bottom half of the
+// base view, or `NO` if its frame is empty.
 - (BOOL)isToolsMenuAtBottom {
-  // The sidebar's tools menu button is at its bottom whatever the omnibox
-  // position, so use where the button is.
-  if ([self isVerticalBarColumnActive]) {
-    return CGRectGetMidY([self toolsMenuFrameInBaseView]) >
-           CGRectGetHeight(self.baseViewController.view.bounds) / 2.0;
+  const CGRect frame = [self toolsMenuFrameInBaseView];
+  if (CGRectIsEmpty(frame)) {
+    return NO;
   }
-  if (IsChromeNextIaEnabled()) {
-    // In split toolbar mode, on the NTP, the tools menu is at the top of the
-    // NTP, not in the toolbar.
-    if (IsSplitToolbarMode(self.baseViewController) &&
-        IsVisibleURLNewTabPage(
-            self.browser->GetWebStateList()->GetActiveWebState())) {
-      return NO;
-    }
-    return IsCurrentLayoutBottomOmnibox(self.browser);
-  }
-  return IsSplitToolbarMode(self.baseViewController);
+  return CGRectGetMidY(frame) >
+         CGRectGetHeight(self.baseViewController.view.bounds) / 2.0;
 }
 
 // Returns the frame of the tools menu button in the base view's coordinates.
@@ -1084,23 +1059,17 @@ BubbleAlignment OverflowMenuBubbleAlignment(CGFloat anchor_x,
 }
 
 // Returns whether the tools menu button is displayed at the leading edge of the
-// screen
+// screen.
 - (BOOL)isToolsMenuAtLeading {
-  // While the vertical bar column is active, the sidebar's tools menu button
-  // follows the device's geometry rather than the layout direction, so it can
-  // be on either edge in either direction.
-  if ([self isVerticalBarColumnActive] || IsChromeNextIaEnabled()) {
-    return bubble_util::IsInLeadingHalf(
-        CGRectGetMidX([self toolsMenuFrameInBaseView]),
-        CGRectGetWidth(self.baseViewController.view.bounds));
-  }
-  return NO;
+  return bubble_util::IsInLeadingHalf(
+      CGRectGetMidX([self toolsMenuFrameInBaseView]),
+      CGRectGetWidth(self.baseViewController.view.bounds));
 }
 
 // Returns the point of `toolsMenuFrame`, the tools menu button's frame in the
 // base view's coordinates, that a bubble with `arrowDirection` pointing at the
 // button is anchored at. It's kept far enough from both edges for the bubble to
-// fit, as the button can be at either edge (e.g. the vertical sidebar's).
+// fit.
 - (CGPoint)bubbleAnchorPointForToolsMenuFrame:(CGRect)toolsMenuFrame
                                arrowDirection:
                                    (BubbleArrowDirection)arrowDirection {

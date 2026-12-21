@@ -65,11 +65,14 @@ class FakeDownloadItem : public download::DownloadItem {
   DownloadCreationType GetDownloadCreationType() const override;
   ::network::mojom::CredentialsMode GetCredentialsMode() const override;
   ::network::mojom::RequestMode GetFetchRequestMode() const override;
+  void SetFetchRequestMode(
+      ::network::mojom::RequestMode fetch_request_mode) override;
   const std::optional<net::IsolationInfo>& GetIsolationInfo() const override;
   bool IsDone() const override;
   const std::string& GetETag() const override;
   const std::string& GetLastModifiedTime() const override;
   bool IsPaused() const override;
+  bool IsResuming() const override;
   bool AllowMetered() const override;
   bool IsTemporary() const override;
   bool RequireSafetyChecks() const override;
@@ -93,6 +96,7 @@ class FakeDownloadItem : public download::DownloadItem {
   const base::FilePath& GetForcedFilePath() const override;
   base::FilePath GetTemporaryFilePath() const override;
   base::FilePath GetFileNameToReportUser() const override;
+  base::FilePath GetDisplayName() const override;
   TargetDisposition GetTargetDisposition() const override;
   const std::string& GetHash() const override;
   void DeleteFile(base::OnceCallback<void(bool)> callback) override;
@@ -178,7 +182,6 @@ class FakeDownloadItem : public download::DownloadItem {
   void SetDangerType(download::DownloadDangerType danger_type);
   void SetInsecureDownloadStatus(
       download::DownloadItem::InsecureDownloadStatus insecure_download_status);
-  void SetFetchRequestMode(::network::mojom::RequestMode fetch_request_mode);
 
  private:
   base::ObserverList<Observer> observers_;

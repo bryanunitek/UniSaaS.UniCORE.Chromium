@@ -921,12 +921,6 @@ For more settings that use data to improve your Chrome experience, go to <ph nam
       <message name="IDS_GPM_STOPPED_WORKING_SUBTITLE" desc="Subtitle shown under the Google Password Manager entry point, when the password manager is not available for the user. Among other reasons, this can happen when Google Play services is not updated.">
         Stopped working on this device
       </message>
-      <message name="IDS_PWD_ACCESS_LOSS_WARNING_CONTENT_DESCRIPTION" desc="Accessibility string read when the password access loss warning sheet opens.">
-        Google Password Manager update opened
-      </message>
-      <message name="IDS_PWD_ACCESS_LOSS_WARNING_CLOSED" desc="Accessibility string read when the password access loss warning sheet closes.">
-        Google Password Manager update closed
-      </message>
       <message name="IDS_PWM_DISABLED_NO_GMS_DIALOG_TITLE" desc="Title for the dialog shown to users without saved passwords for whom the password manager is unavailble because they don't have Google Play services.">
         Google Password Manager stopped working
       </message>
@@ -1970,12 +1964,6 @@ Your Google account may have other forms of browsing history like searches and a
       <!-- Safe Browsing standard protection preferences -->
       <message name="IDS_SAFE_BROWSING_STANDARD_PROTECTION_SUBTITLE" desc="Subtitle for Safe Browsing standard protection mode.">
         Standard protection
-      </message>
-      <message name="IDS_SAFE_BROWSING_STANDARD_PROTECTION_EXTENDED_REPORTING_TITLE" desc="Title for Safe Browsing extended reporting.">
-        Help improve security on the web for everyone
-      </message>
-      <message name="IDS_SAFE_BROWSING_STANDARD_PROTECTION_EXTENDED_REPORTING_SUMMARY" desc="Summary for Safe Browsing extended reporting.">
-        Sends URLs of some pages you visit, limited system information, and some page content to Google, to help discover new threats and protect everyone on the web.
       </message>
 
       <!-- Safe Browsing no protection confirmation dialog -->
@@ -3225,13 +3213,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_LIGHT_MODE" desc="Title of button that will change theme of distilled pages to light mode.">
         Light
       </message>
-      <message name="IDS_SEPIA_MODE" desc="Title of button that will change theme of distilled pages to sepia mode.">
-        Sepia
-      </message>
-      <message name="IDS_SANS_SERIF" desc="Title of the selector button that will change the typeface of distilled pages to use a Sans Serif font.">
-        Sans Serif
-      </message>
-      <message name="IDS_SANS_SERIF_LOWERCASE" desc="Title of the font style selection button in reader mode preferences. Differs in capitalization from IDS_SANS_SERIF. No translation needed since this is a proper noun.">
+      <message name="IDS_SANS_SERIF_LOWERCASE" desc="Title of the font style selection button in reader mode preferences. No translation needed since this is a proper noun.">
         Sans serif
       </message>
       <message name="IDS_LEXEND" desc="Title of the selector button that will change the typeface of distilled pages to use a Lexend font.">
@@ -3240,10 +3222,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_SERIF" desc="Title of the selector button that will change the typeface of distilled pages to use a Serif font.">
         Serif
       </message>
-      <message name="IDS_MONOSPACE" desc="Title of the selector button that will change the typeface of distilled pages to use a Monospace font.">
-        Monospace
-      </message>
-      <message name="IDS_MONOSPACE_SHORTENED" desc="A shortened version of IDS_MONOSPACE, for use in UI buttons where space is limited. No translation needed since this is a proper noun.">
+      <message name="IDS_MONOSPACE_SHORTENED" desc="A shortened version of the word 'Monospace', for use in UI buttons where space is limited. No translation needed since this is a proper noun.">
         Mono
       </message>
       <message name="IDS_TEXT_SIZE_SIGNIFIER" desc="A typical letter of the alphabet.  This is drawn on either end of a slider bar that allows the user to change the font size.  On one end, it is drawn smaller and on the other end larger.">
@@ -3845,22 +3824,16 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
         Sign in to get your bookmarks, passwords, and more on all your devices
       </message>
       <message name="IDS_SIGNIN_FRE_PERSONALIZED_TITLE" desc="This string is the title of a promotion about signing in to Chrome with the user's Google Account, emphasizing personalization and taking Chrome across devices. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
-        Take Chrome with you
-      </message>
-      <message name="IDS_SIGNIN_FRE_PERSONALIZED_SUBTITLE" desc="This string is the body of a promotion about signing in to Chrome with the user's Google Account, explaining that signing in provides access to bookmarks, passwords, and more on all devices. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
-        Sign in to get your bookmarks, passwords, and more on all your devices.
+        Make Chrome yours and take it with you
       </message>
       <message name="IDS_SIGNIN_FRE_SAFETY_TITLE" desc="This string is the title of a promotion about signing in to Chrome with the user's Google Account, highlighting Chrome's safety so users can browse confidently. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
         Built for safety so you can browse confidently
       </message>
-      <message name="IDS_SIGNIN_FRE_SAFETY_SUBTITLE" desc="This string is the body of a promotion about signing in to Chrome with the user's Google Account, explaining that signing in provides access to data across devices and personalizes the experience. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
-        Sign in to get your data across your devices and personalize your experience.
-      </message>
       <message name="IDS_SIGNIN_FRE_SEAMLESSNESS_TITLE" desc="This string is the title of a promotion about signing in to Chrome with the user's Google Account, emphasizing seamless continuity across devices. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
         Pick up where you left off
       </message>
-      <message name="IDS_SIGNIN_FRE_SEAMLESSNESS_SUBTITLE" desc="This string is the body of a promotion about signing in to Chrome with the user's Google Account, explaining that signing in provides access to bookmarks, passwords, Autofill information, and more across all devices. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
-        Sign in to get your bookmarks, passwords, Autofill information, and more across all your devices.
+      <message name="IDS_SIGNIN_FRE_EXPERIMENT_SUBTITLE" desc="This string is the body of a promotion about signing in to Chrome with the user's Google Account. It is shown on the very first screen of Chrome below one of several possible titles, and explains that signing in to Chrome provides access to bookmarks, passwords, and more on all devices. We want users to understand why signing in is beneficial, and click 'Continue as name' to sign in to their Google Account. The tone should be informative and lightweight.">
+        Sign in to Chrome to get your bookmarks, passwords, and more on all your devices
       </message>
       <message name="IDS_SIGNED_IN_FRE_TITLE" desc="Title welcoming signed-in user to Chrome.">
         Welcome back, <ph name="USER_NAME">%s<ex>Alice</ex></ph>!
@@ -3905,10 +3878,7 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_SIGNIN_ADD_ACCOUNT_TO_DEVICE" desc="Text for adding another Google Account to device in the web sign-in flow and account picker dialog, users will be asked to add an account to his device when this text is tapped">
         Add account to device
       </message>
-      <message name="IDS_SIGNIN_ADD_ACCOUNT_TO_DEVICE_DISABLED_BY_ADMINISTRATOR" desc="Second line of the 'Add account to device' row in the list of accounts that Chrome shows when a user signs in (in the sign-in bottom sheet and in the 'Choose an account' dialog). It is shown only when the row is disabled because the device doesn't allow adding accounts (the device's administrator has blocked it), and it tells the user why the row can't be used.">
-        Turned off by your administrator
-      </message>
-      <message name="IDS_SIGNIN_CANT_ADD_ACCOUNT_TOAST_MESSAGE" desc="Text of the toast shown when a user tries to sign in to Chrome but sign-in can't start, because the device doesn't allow adding accounts (the user's organization has blocked it). It can be shown on top of different screens, for example Settings (as in the screenshot) or the New Tab Page.">
+      <message name="IDS_SIGNIN_CANT_ADD_ACCOUNT_TOAST_MESSAGE" desc="Text of the toast shown when a user tries to sign in to Chrome but sign-in can't start, or taps 'Add account to device' in the list of accounts while signing in, because the device doesn't allow adding accounts (the user's organization has blocked it). It can be shown on top of different screens, for example Settings (as in the screenshot) or the New Tab Page.">
         Your organization doesn’t allow additional accounts
       </message>
 
@@ -4830,9 +4800,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
           =1 {<ph name="BOOKMARKS_COUNT_ONE">%1$d<ex>1</ex></ph> bookmark}
           other {<ph name="BOOKMARKS_COUNT_MANY">%1$d<ex>8</ex></ph> bookmarks}}
       </message>
-      <message name="IDS_BOOKMARK_PAGE_SAVED" desc="App-based message shown after user adds a new bookmark. [CHAR_LIMIT=32]">
-        Bookmarked in <ph name="PRODUCT_NAME">%1$s<ex>Chrome</ex></ph>
-      </message>
       <message name="IDS_BOOKMARK_PAGE_SAVED_DEFAULT" desc="Default message shown after user adds a new bookmark. [CHAR_LIMIT=32]">
         Bookmarked
       </message>
@@ -5366,8 +5333,11 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       <message name="IDS_PDF_FIND_IN_PAGE_DISABLED_UNSAVED_CHANGES" desc="Toast message shown when find in page is disabled because there are unsaved changes.">
         Find in page disabled while there are unsaved changes.
       </message>
-      <message name="IDS_PDF_DRAW" is_accessibility_with_no_ui="true" desc="Accessibility label and content description for the draw button to annotate a PDF.">
+      <message name="IDS_PDF_DRAW" desc="Accessibility label and content description for the draw button to annotate a PDF.">
         Draw
+      </message>
+      <message name="IDS_PDF_PRINT" desc="Accessibility label and tooltip for the print button in the PDF toolbar.">
+        Print
       </message>
       <message name="IDS_PDF_PAGE_NUMBER" is_accessibility_with_no_ui="true" desc="Accessibility label and content description for the current page in the PDF toolbar.">
         Page <ph name="CURRENT_PAGE">%1$d<ex>1</ex></ph> of <ph name="TOTAL_PAGE_COUNT">%2$d<ex>10</ex></ph>
@@ -5792,21 +5762,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </message>
       <message name="IDS_ACCESSIBILITY_OMNIBOX_RESET_MODE" desc="Accessibility announcement when the 'Reset mode' button in the omnibox is highlighted.">
         Reset current mode <ph name="MODE_NAME">%1$s<ex>AI Mode</ex></ph> to Search
-      </message>
-      <message name="IDS_ACCESSIBILITY_OMNIBOX_ADD_FILES" desc="Accessibility announcement when the 'Files' option in the Omnibox 'Add context' popup is highlighted.">
-        Attach files
-      </message>
-      <message name="IDS_ACCESSIBILITY_OMNIBOX_ADD_IMAGES" desc="Accessibility announcement when the 'Gallery' option in the Omnibox 'Add context' popup is highlighted.">
-        Attach images from gallery
-      </message>
-      <message name="IDS_ACCESSIBILITY_OMNIBOX_ADD_CAMERA_PICTURE" desc="Accessibility announcement when the 'Camera' option in the Omnibox 'Add context' popup is highlighted.">
-        Attach camera picture
-      </message>
-      <message name="IDS_ACCESSIBILITY_OMNIBOX_ADD_TABS" desc="Accessibility announcement when the 'Tabs' option in the Omnibox 'Add context' popup is highlighted.">
-        Attach tabs
-      </message>
-      <message name="IDS_ACCESSIBILITY_OMNIBOX_ADD_FROM_DRIVE" desc="Accessibility announcement when the 'Drive' option in the Omnibox 'Add context' popup is highlighted.">
-        Attach files from Drive
       </message>
       <message name="IDS_ACCESSIBILITY_OMNIBOX_DRIVE_CONSENT_DIALOG" is_accessibility_with_no_ui="true" desc="Accessibility description for the modal dialog that prompts the user for permission to connect Google Drive when attaching files in the Omnibox.">
         Consent to connect Google Workspace to Search services
@@ -6417,15 +6372,6 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </if>
 
       <!-- Dynamic feature modules -->
-      <message name="IDS_MODULE_INSTALL_START_TEXT" desc="Text shown on a toast when Chrome starts to download a dynamic feature module.">
-        Installing <ph name="module">%1$s<ex>augmented reality</ex></ph> for Chrome…
-      </message>
-      <message name="IDS_MODULE_INSTALL_SUCCESS_TEXT" desc="Text shown on a toast when Chrome successfully installed a dynamic feature module.">
-        Installed
-      </message>
-      <message name="IDS_MODULE_INSTALL_FAILURE_TEXT" desc="Text shown on an infobar when Chrome failed to install a dynamic feature module.">
-        Unable to install <ph name="module">%1$s<ex>augmented reality</ex></ph> for Chrome
-      </message>
       <message name="IDS_XR_MODULE_TITLE" desc="Text shown when the XR module is referenced in install start, success, failure UI (e.g. in IDS_MODULE_INSTALL_START_TEXT, which will expand to 'Installing XR for Chrome…').">
         XR
       </message>
@@ -8332,6 +8278,27 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
       </message>
       <message name="IDS_TTC_VOICE_PLATE_SAVE_TRACE" desc="Accessibility label and tooltip of a debug-only button, shown to developers and dogfooders, that saves a trace of the session to a file, on the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice." translateable="false">
         Save trace
+      </message>
+      <message name="IDS_TTC_CAPTIONS_USER" desc="Line of the captions shown at the bottom of the page on large screens while the user talks to Chrome by voice, with what the user said." translateable="false">
+        You: <ph name="TRANSCRIPT">%1$s<ex>Hello!</ex></ph>
+      </message>
+      <message name="IDS_TTC_CAPTIONS_MODEL" desc="Line of the captions shown at the bottom of the page on large screens while the user talks to Chrome by voice, with Chrome's spoken reply. TTC is a placeholder name for the feature." translateable="false">
+        TTC: <ph name="TRANSCRIPT">%1$s<ex>Hey there! What can I help you with today?</ex></ph>
+      </message>
+      <message name="IDS_TTC_VOICE_PLATE_MORE_OPTIONS" desc="Accessibility label and tooltip of the button that opens a menu of more options, on the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice." translateable="false">
+        More options
+      </message>
+      <message name="IDS_TTC_OVERFLOW_MENU_PIN" desc="Menu item, in the menu of the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice, that opens the settings where the user can add the button for talking to Chrome to the toolbar." translateable="false">
+        Pin to toolbar
+      </message>
+      <message name="IDS_TTC_OVERFLOW_MENU_UNPIN" desc="Menu item, in the menu of the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice, shown while the button for talking to Chrome is in the toolbar. Opens the settings where the user can remove it." translateable="false">
+        Unpin from toolbar
+      </message>
+      <message name="IDS_TTC_OVERFLOW_MENU_SETTINGS" desc="Menu item, in the menu of the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice, that opens the settings for talking to Chrome." translateable="false">
+        Settings
+      </message>
+      <message name="IDS_TTC_OVERFLOW_MENU_CLOSE" desc="Menu item, in the menu of the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice, that stops talking to Chrome. TTC is a placeholder name for the feature." translateable="false">
+        Close TTC
       </message>
       <message name="IDS_TTC_VOICE_PLATE_TITLE" desc="Placeholder accessibility pane title and label of the floating bar shown below the toolbar on large screens while the user talks to Chrome by voice." translateable="false">
         TTC

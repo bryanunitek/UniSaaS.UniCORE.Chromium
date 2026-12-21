@@ -10,22 +10,19 @@ import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
-import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
-import org.chromium.chrome.browser.profiles.PreNativeProfileKeyedMap;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileKeyedMap;
+import org.chromium.components.user_prefs.UserPrefs;
 
 /**
  * Provides information regarding chrome home modules enabled states.
  *
  * <p>This class serves as a single chrome home modules setting logic gateway. There is one instance
- * per regular profile, shared with its off-the-record profiles. When AndroidMultiprofile is
- * disabled, all profiles share a single instance.
+ * per regular profile, shared with its off-the-record profiles.
  */
 @NullMarked
 public class HomeModulesConfigManager {
@@ -38,61 +35,30 @@ public class HomeModulesConfigManager {
         default void allCardsConfigChanged(boolean isEnabled) {}
     }
 
-    private static PreNativeProfileKeyedMap<HomeModulesConfigManager> sProfileMap =
-            createProfileMap();
+    private static final ProfileKeyedMap<HomeModulesConfigManager> sProfileMap =
+            new ProfileKeyedMap<>(
+                    ProfileKeyedMap.ProfileSelection.REDIRECTED_TO_ORIGINAL,
+                    ProfileKeyedMap.noRequiredCleanupAction());
 
     private static @Nullable HomeModulesConfigManager sInstanceForTesting;
 
-    // TODO(crbug.com/579838538): Make the preference keys profile-scoped. Until then, all
-    // profiles share the same values, but a change only notifies the listeners of the instance
-    // that made it. The pre-native instance only gets its profile in initForProfile() once native
-    // has added that profile, so until then it will need to know the profile whose keys it reads,
-    // e.g. from ProfileManager#getLastUsedProfileBaseName().
-    private final SharedPreferencesManager mSharedPreferencesManager;
     private final ObserverList<HomeModulesStateListener> mHomepageStateListeners;
+    // The original profile.
+    private final Profile mProfile;
 
-    // The original profile. Null for the pre-native instance until it is moved to its profile, and
-    // always null when AndroidMultiprofile is disabled.
-    private @Nullable Profile mProfile;
-
-    /**
-     * Returns the HomeModulesConfigManager of a profile.
-     *
-     * @param profile The profile, or null before native is initialized for the profile that Chrome
-     *     is expected to start with, see {@link PreNativeProfileKeyedMap}.
-     */
-    public static HomeModulesConfigManager getForProfile(@Nullable Profile profile) {
+    /** Returns the HomeModulesConfigManager of a profile. */
+    public static HomeModulesConfigManager getForProfile(Profile profile) {
         if (sInstanceForTesting != null) return sInstanceForTesting;
 
-        return sProfileMap.getForProfile(profile);
-    }
-
-    private static PreNativeProfileKeyedMap<HomeModulesConfigManager> createProfileMap() {
-        return new PreNativeProfileKeyedMap<>(
-                ProfileKeyedMap.ProfileSelection.REDIRECTED_TO_ORIGINAL,
-                HomeModulesConfigManager::new,
-                HomeModulesConfigManager::initForProfile,
-                ProfileKeyedMap.noRequiredCleanupAction());
+        return sProfileMap.getForProfile(profile, HomeModulesConfigManager::new);
     }
 
     /**
-     * @param profile The original profile of this instance, or null for the pre-native instance, or
-     *     for the single instance when AndroidMultiprofile is disabled, see {@link
-     *     PreNativeProfileKeyedMap}.
+     * @param profile The original profile of this instance.
      */
     @VisibleForTesting
-    HomeModulesConfigManager(@Nullable Profile profile) {
-        mSharedPreferencesManager = ChromeSharedPreferences.getInstance();
+    HomeModulesConfigManager(Profile profile) {
         mHomepageStateListeners = new ObserverList<>();
-        if (profile != null) initForProfile(profile);
-    }
-
-    /**
-     * Does the profile-dependent setup, from the constructor, or when the pre-native instance is
-     * moved to its profile.
-     */
-    private void initForProfile(Profile profile) {
-        assert mProfile == null;
         mProfile = profile;
     }
 
@@ -126,39 +92,43 @@ public class HomeModulesConfigManager {
     }
 
     /**
-     * Returns the user preference for whether the given module type is enabled.
+     * Returns the user preference for whether the given module type is enabled. Off-the-record
+     * profiles share the value of the original profile.
      *
      * @param moduleType {@link ModuleType} needed to be notified to the listeners.
      */
     public boolean getPrefModuleTypeEnabled(@ModuleType int moduleType) {
-        return mSharedPreferencesManager.readBoolean(getSettingsPreferenceKey(moduleType), true);
+        return UserPrefs.get(mProfile).getBoolean(getSettingsPreferenceKey(moduleType));
     }
 
     /**
-     * Sets the user preference for whether the given module type is enabled.
+     * Sets the user preference for whether the given module type is enabled. Off-the-record
+     * profiles share the value of the original profile.
      *
      * @param moduleType {@link ModuleType} needed to be notified to the listeners.
      * @param enabled True is the module type is enabled.
      */
     public void setPrefModuleTypeEnabled(@ModuleType int moduleType, boolean enabled) {
-        mSharedPreferencesManager.writeBoolean(getSettingsPreferenceKey(moduleType), enabled);
+        UserPrefs.get(mProfile).setBoolean(getSettingsPreferenceKey(moduleType), enabled);
         notifyModuleTypeUpdated(moduleType, enabled);
     }
 
-    /** Returns the user preference for whether all cards in the magic stack are enabled. */
+    /**
+     * Returns the user preference for whether all cards in the magic stack are enabled.
+     * Off-the-record profiles share the value of the original profile.
+     */
     public boolean getPrefAllCardsEnabled() {
-        return mSharedPreferencesManager.readBoolean(
-                ChromePreferenceKeys.HOME_MODULE_CARDS_ENABLED, true);
+        return UserPrefs.get(mProfile).getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED);
     }
 
     /**
-     * Sets the user preference for whether all cards in the magic stack are enabled.
+     * Sets the user preference for whether all cards in the magic stack are enabled. Off-the-record
+     * profiles share the value of the original profile.
      *
      * @param enabled True is all cards are enabled.
      */
     public void setPrefAllCardsEnabled(boolean enabled) {
-        mSharedPreferencesManager.writeBoolean(
-                ChromePreferenceKeys.HOME_MODULE_CARDS_ENABLED, enabled);
+        UserPrefs.get(mProfile).setBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, enabled);
         for (HomeModulesStateListener listener : mHomepageStateListeners) {
             listener.allCardsConfigChanged(enabled);
         }
@@ -172,14 +142,10 @@ public class HomeModulesConfigManager {
 
     /** Clears the instances of all profiles after the test, for tests that use real instances. */
     public static void resetProfileMapAfterTestForTesting() {
-        ResettersForTesting.register(
-                () -> {
-                    sProfileMap.destroy();
-                    sProfileMap = createProfileMap();
-                });
+        ResettersForTesting.register(sProfileMap::destroy);
     }
 
-    @Nullable Profile getProfileForTesting() {
+    Profile getProfileForTesting() {
         return mProfile;
     }
 }

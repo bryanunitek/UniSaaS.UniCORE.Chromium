@@ -17,7 +17,6 @@
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "chrome/browser/glic/public/glic_api_metrics.h"
-#include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -82,10 +81,11 @@ GetVerifiedAnnotationTargetFrameForPDF(const mojom::ScrollToParams& params,
   // Verifies that the `url` parameter is set and that it matches the
   // currently focused tab's url.
   const bool fail_without_url = features::kGlicScrollToEnforceURLForPDF.Get();
-  if (fail_without_url && !params.url) {
+  const bool has_valid_url = params.url && params.url->is_valid();
+  if (fail_without_url && !has_valid_url) {
     return base::unexpected(mojom::ScrollToErrorReason::kNotSupported);
   }
-  if (params.url && params.url != focused_contents->GetLastCommittedURL()) {
+  if (has_valid_url && params.url != focused_contents->GetLastCommittedURL()) {
     return base::unexpected(mojom::ScrollToErrorReason::kNoMatchingDocument);
   }
 
@@ -511,13 +511,9 @@ void GlicAnnotationManager::AnnotationTask::DidFinishAttachment(
       // and not if the currently focused tab changes. We cannot rely on
       // FocusedTabManager to observe this, and observe
       // `WebContentsObserver::PrimaryPageChanged` from this point instead.
-      // TODO(crbug.com/40268279): This and other similar uses of
-      // GetOutermostMainFrameOrEmbedder() in this file can be replaced with
-      // GetMainFrame() once PDFs stop using GuestView.
       tab_change_subscription_ = base::CallbackListSubscription();
       content::WebContentsObserver::Observe(
-          content::WebContents::FromRenderFrameHost(
-              rfh->GetOutermostMainFrameOrEmbedder()));
+          content::WebContents::FromRenderFrameHost(rfh->GetMainFrame()));
       break;
   }
   base::UmaHistogramTimes(
@@ -579,12 +575,10 @@ void GlicAnnotationManager::AnnotationTask::OnFocusedTabChanged(
   content::WebContents* new_focused_wc =
       focused_tab_data.focus() ? focused_tab_data.focus()->GetContents()
                                : nullptr;
-  content::RenderFrameHost* outermost_rfh =
-      rfh->GetOutermostMainFrameOrEmbedder();
+  content::RenderFrameHost* main_rfh = rfh->GetMainFrame();
 
   // If the focused tab has changed, we should fail the task.
-  if (content::WebContents::FromRenderFrameHost(outermost_rfh) !=
-      new_focused_wc) {
+  if (content::WebContents::FromRenderFrameHost(main_rfh) != new_focused_wc) {
     FailTask(mojom::ScrollToErrorReason::kFocusedTabChangedOrNavigated);
     return;
   }
@@ -592,7 +586,7 @@ void GlicAnnotationManager::AnnotationTask::OnFocusedTabChanged(
   // The document this task is running in is no longer in (or embedded within)
   // its tab's primary main frame. It is likely in the back-forward cache or
   // pending deletion.
-  if (!outermost_rfh->GetPage().IsPrimary()) {
+  if (!main_rfh->GetPage().IsPrimary()) {
     FailTask(mojom::ScrollToErrorReason::kFocusedTabChangedOrNavigated);
     return;
   }

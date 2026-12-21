@@ -42,12 +42,6 @@ bool ShouldForceUploadFailure() {
   return kForceUploadFailure.Get();
 }
 
-BASE_FEATURE(kComposeboxCloseButtonTopAlign, base::FEATURE_DISABLED_BY_DEFAULT);
-
-bool AlignComposeboxCloseButtonToInputPlateTop() {
-  return base::FeatureList::IsEnabled(kComposeboxCloseButtonTopAlign);
-}
-
 bool IsComposeboxVerbatimSuggestionInAIMEnabled() {
   return base::FeatureList::IsEnabled(kComposeboxVerbatimSuggestionInAIM);
 }
@@ -67,8 +61,7 @@ bool IsComposeboxDriveOptionEnabled() {
       omnibox::kComposeboxDriveContextMenuOption);
 }
 
-BASE_FEATURE(kComposeboxConnectedAppsSetting,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kComposeboxConnectedAppsSetting, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsComposeboxConnectedAppsSettingEnabled() {
   return base::FeatureList::IsEnabled(kComposeboxConnectedAppsSetting);

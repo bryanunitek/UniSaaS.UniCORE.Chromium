@@ -19,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/token.h"
 #include "base/trace_event/trace_event.h"
+#include "base/tracing/perfetto_platform.h"
 #include "base/tracing/trace_time.h"
 #include "build/blink_buildflags.h"
 #include "build/build_config.h"
@@ -173,7 +174,6 @@ bool NestedTracingScenario::OnStartTrigger(
   if (current_state() != State::kEnabled) {
     return false;
   }
-  TriggersDataSource::EmitTrigger(triggered_rule);
   base::UmaHistogramSparse("Tracing.Background.Scenario.Trigger.Start",
                            TriggerNameHash(triggered_rule));
   for (auto& rule : start_rules_) {
@@ -187,7 +187,7 @@ bool NestedTracingScenario::OnStartTrigger(
     rule->Install(base::BindRepeating(&NestedTracingScenario::OnUploadTrigger,
                                       base::Unretained(this)));
   }
-  scenario_delegate_->OnNestedScenarioStart(this);
+  scenario_delegate_->OnNestedScenarioStart(this, triggered_rule);
   SetState(State::kActive);
   return true;
 }
@@ -363,22 +363,24 @@ void TracingScenario::GenerateMetadataProto(
   }
 }
 
+perfetto::BackendType TracingScenario::GetBackendType() const {
+#if BUILDFLAG(USE_BLINK)
+  if (PerfettoTracedProcess::HasInstance()) {
+    return (use_system_backend_ && tracing::SystemBackgroundTracingEnabled())
+               ? perfetto::BackendType::kSystemBackend
+               : perfetto::BackendType::kCustomBackend;
+  }
+#endif
+  return perfetto::BackendType::kInProcessBackend;
+}
+
 std::unique_ptr<perfetto::TracingSession>
 TracingScenario::CreateTracingSession() {
   // If the scenario is configured to use the system backend, the platform
   // should support it (see OnSetupTrigger()). Otherwise this is a configuration
   // error.
   DCHECK(!use_system_backend_ || tracing::SystemBackgroundTracingEnabled());
-  auto backend_type = perfetto::BackendType::kInProcessBackend;
-#if BUILDFLAG(USE_BLINK)
-  if (PerfettoTracedProcess::HasInstance()) {
-    backend_type =
-        (use_system_backend_ && tracing::SystemBackgroundTracingEnabled())
-            ? perfetto::BackendType::kSystemBackend
-            : perfetto::BackendType::kCustomBackend;
-  }
-#endif
-  return perfetto::Tracing::NewTrace(backend_type);
+  return perfetto::Tracing::NewTrace(GetBackendType());
 }
 
 void TracingScenario::SetupTracingSession() {
@@ -405,8 +407,10 @@ void TracingScenario::SetupTracingSession() {
 }
 
 void TracingScenario::OnNestedScenarioStart(
-    NestedTracingScenario* active_scenario) {
+    NestedTracingScenario* active_scenario,
+    const BackgroundTracingRule* triggered_rule) {
   CHECK_EQ(active_scenario_, nullptr);
+  const base::TimeTicks trigger_time = TRACE_TIME_TICKS_NOW();
   active_scenario_ = active_scenario;
   // Other nested scenarios are disabled.
   for (auto& scenario : nested_scenarios_) {
@@ -418,6 +422,14 @@ void TracingScenario::OnNestedScenarioStart(
   // If in `kSetup`, the tracing session is started.
   if (current_state() == State::kSetup) {
     OnStartTrigger(nullptr);
+  }
+  if (current_state() == State::kRecording) {
+    TriggersDataSource::EmitTrigger(triggered_rule, trigger_time);
+  } else {
+    pending_start_triggers_.push_back(PendingTrigger{
+        .rule = triggered_rule,
+        .timestamp = trigger_time,
+    });
   }
 }
 
@@ -541,7 +553,19 @@ bool TracingScenario::OnStartTrigger(
 
   SetState(State::kStarting);
 
-  if (request_startup_tracing_) {
+  if (triggered_rule) {
+    // Defer emitting the start trigger until OnTracingStart() so the trigger
+    // packet is not dropped when tracing starts asynchronously.
+    pending_start_triggers_.push_back(PendingTrigger{
+        .rule = triggered_rule,
+        .timestamp = TRACE_TIME_TICKS_NOW(),
+    });
+  }
+
+  const perfetto::BackendType backend_type = GetBackendType();
+
+  if (request_startup_tracing_ &&
+      backend_type == perfetto::BackendType::kCustomBackend) {
     perfetto::Tracing::SetupStartupTracingOpts opts;
     opts.timeout_ms = kStartupTracingTimeoutMs;
     opts.backend = perfetto::kCustomBackend;
@@ -553,9 +577,31 @@ bool TracingScenario::OnStartTrigger(
     task_runner->PostTask(
         FROM_HERE, base::BindOnce(&TracingScenario::OnTracingStop, weak_ptr));
   });
-  tracing_session_->Start();
-  if (triggered_rule) {
-    TriggersDataSource::EmitTrigger(triggered_rule);
+
+  bool start_blocking = false;
+  // Avoid StartBlocking() when a server-supplied config requests deferred or
+  // trigger-started tracing, or when already on Perfetto's sequence, as any of
+  // those would deadlock waiting for StartBlocking() to complete.
+  if (request_startup_tracing_ &&
+      backend_type == perfetto::BackendType::kInProcessBackend &&
+      triggered_rule && triggered_rule->is_startup() &&
+      !trace_config_.deferred_start() &&
+      (!trace_config_.has_trigger_config() ||
+       trace_config_.trigger_config().trigger_mode() !=
+           perfetto::protos::gen::TraceConfig::TriggerConfig::START_TRACING)) {
+    scoped_refptr<base::SequencedTaskRunner> perfetto_task_runner =
+        base::tracing::PerfettoPlatform::Get().task_runner();
+    start_blocking = perfetto_task_runner &&
+                     !perfetto_task_runner->RunsTasksInCurrentSequence();
+  }
+  if (start_blocking) {
+    // Perfetto's in-process backend does not support
+    // SetupStartupTracingBlocking(). For early startup triggers, start
+    // synchronously so immediate startup slices are not dropped while
+    // Setup()/Start() finish.
+    tracing_session_->StartBlocking();
+  } else {
+    tracing_session_->Start();
   }
   return true;
 }
@@ -667,6 +713,10 @@ void TracingScenario::OnTracingError(perfetto::TracingError error) {
 void TracingScenario::OnTracingStart() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   SetState(State::kRecording);
+  for (const auto& trigger : pending_start_triggers_) {
+    TriggersDataSource::EmitTrigger(trigger.rule, trigger.timestamp);
+  }
+  pending_start_triggers_.clear();
   scenario_delegate_->OnScenarioRecording(this);
 }
 
@@ -766,6 +816,9 @@ void TracingScenario::SetState(State new_state) {
       CHECK_EQ(NestedTracingScenario::State::kDisabled,
                scenario->current_state());
     }
+  }
+  if (new_state == State::kDisabled || new_state == State::kStopping) {
+    pending_start_triggers_.clear();
   }
   current_state_ = new_state;
 }

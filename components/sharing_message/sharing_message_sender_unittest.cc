@@ -566,6 +566,7 @@ TEST_F(SharingMessageSenderTest,
   base::MockCallback<SharingMessageSender::ResponseCallback> mock_callback;
   EXPECT_CALL(mock_callback, Run).Times(0);
   EXPECT_CALL(*mock_sharing_channel_sender_, SendMessageToFcmTarget).Times(0);
+  EXPECT_CALL(mock_sync_flare_, Run).Times(0);
 
   sharing_message_sender_->SendMessageToDevice(
       device_info, kTimeToLive, components_sharing_message::SharingMessage(),
@@ -840,15 +841,74 @@ TEST_F(SharingMessageSenderTest,
       device_info, kTimeToLive, components_sharing_message::SharingMessage(),
       device_callback.Get());
 
-  EXPECT_CALL(device_callback, Run(SharingSendMessageResult::kAckTimeout,
+  EXPECT_CALL(device_callback, Run(SharingSendMessageResult::kCommitTimeout,
                                    /*response=*/IsNull()));
   task_environment_.FastForwardBy(kTimeToLive);
   testing::Mock::VerifyAndClearExpectations(&device_callback);
 
   // Activating Sync afterwards should skip the already-timed-out message.
+  EXPECT_CALL(device_callback, Run).Times(0);
   test_sync_service_.SetMaxTransportState(
       syncer::SyncService::TransportState::ACTIVE);
   test_sync_service_.FireStateChanged();
+}
+
+// Tests that a device message that times out while queued waiting for
+// `LocalDeviceInfo` reports `kCommitTimeout` and is not sent once ready.
+TEST_F(SharingMessageSenderTest,
+       SendMessageToDevice_TimedOutWhileWaitingForLocalDeviceInfo) {
+  fake_device_info_sync_service_.GetLocalDeviceInfoProvider()->SetReady(false);
+  SharingTargetDeviceInfo device_info = SetupReceiverDevice();
+
+  base::MockCallback<SharingMessageSender::ResponseCallback> device_callback;
+  EXPECT_CALL(device_callback, Run).Times(0);
+  EXPECT_CALL(*mock_sharing_channel_sender_, SendMessageToFcmTarget).Times(0);
+
+  sharing_message_sender_->SendMessageToDevice(
+      device_info, kTimeToLive, components_sharing_message::SharingMessage(),
+      device_callback.Get());
+  testing::Mock::VerifyAndClearExpectations(&device_callback);
+
+  EXPECT_CALL(device_callback, Run(SharingSendMessageResult::kCommitTimeout,
+                                   /*response=*/IsNull()));
+  task_environment_.FastForwardBy(kTimeToLive);
+  testing::Mock::VerifyAndClearExpectations(&device_callback);
+
+  // Initializing `LocalDeviceInfo` afterwards should skip the timed-out
+  // message.
+  EXPECT_CALL(device_callback, Run).Times(0);
+  fake_device_info_sync_service_.GetLocalDeviceInfoProvider()->SetReady(true);
+}
+
+// Tests that a message that times out after dispatch before commit finishes
+// reports `kCommitTimeout` instead of `kAckTimeout`.
+TEST_F(SharingMessageSenderTest, SendMessageToDevice_TimedOutBeforeCommit) {
+  SharingTargetDeviceInfo device_info = SetupReceiverDevice();
+
+  SharingChannelSender::SendMessageCallback send_callback;
+  EXPECT_CALL(*mock_sharing_channel_sender_, SendMessageToFcmTarget)
+      .WillOnce(MoveArg<3>(&send_callback));
+
+  base::MockCallback<SharingMessageSender::ResponseCallback> device_callback;
+  EXPECT_CALL(device_callback, Run).Times(0);
+  sharing_message_sender_->SendMessageToDevice(
+      device_info, kTimeToLive, components_sharing_message::SharingMessage(),
+      device_callback.Get());
+  testing::Mock::VerifyAndClearExpectations(&device_callback);
+  ASSERT_FALSE(send_callback.is_null());
+
+  EXPECT_CALL(device_callback, Run(SharingSendMessageResult::kCommitTimeout,
+                                   /*response=*/IsNull()));
+  task_environment_.FastForwardBy(kTimeToLive);
+  testing::Mock::VerifyAndClearExpectations(&device_callback);
+
+  // Late commit completion and ack should not re-invoke the callback.
+  EXPECT_CALL(device_callback, Run).Times(0);
+  std::move(send_callback)
+      .Run(SharingSendMessageResult::kSuccessful, kSenderMessageID,
+           SharingChannelType::kFcmSenderId);
+  sharing_message_sender_->OnAckReceived(kSenderMessageID,
+                                         /*response=*/nullptr);
 }
 
 // Tests that a server message that times out while queued waiting for
@@ -866,12 +926,13 @@ TEST_F(SharingMessageSenderTest,
       CreateTestServerChannel(), kTimeToLive,
       components_sharing_message::SharingMessage(), server_callback.Get());
 
-  EXPECT_CALL(server_callback, Run(SharingSendMessageResult::kAckTimeout,
+  EXPECT_CALL(server_callback, Run(SharingSendMessageResult::kCommitTimeout,
                                    /*response=*/IsNull()));
   task_environment_.FastForwardBy(kTimeToLive);
   testing::Mock::VerifyAndClearExpectations(&server_callback);
 
   // Activating Sync afterwards should skip the already-timed-out message.
+  EXPECT_CALL(server_callback, Run).Times(0);
   test_sync_service_.SetMaxTransportState(
       syncer::SyncService::TransportState::ACTIVE);
   test_sync_service_.FireStateChanged();
@@ -946,6 +1007,49 @@ TEST_F(SharingMessageSenderTest,
       kSenderMessageID,
       std::make_unique<components_sharing_message::ResponseMessage>(
           expected_response));
+}
+
+// Tests that a solo `SendAckMessageToFcmTarget()` call queued while both
+// `LocalDeviceInfo` and Sync are uninitialized triggers `start_sync_flare_` and
+// flushes as soon as `SHARING_MESSAGE` becomes active, without waiting for
+// `LocalDeviceInfo`.
+TEST_F(SharingMessageSenderTest,
+       SendAckMessageToFcmTarget_PostponedUntilSharingMessageSyncActive) {
+  fake_device_info_sync_service_.GetLocalDeviceInfoProvider()->SetReady(false);
+  test_sync_service_.SetMaxTransportState(
+      syncer::SyncService::TransportState::START_DEFERRED);
+
+  base::MockCallback<SharingMessageSender::SendAckCallback> ack_callback;
+  EXPECT_CALL(ack_callback, Run).Times(0);
+  EXPECT_CALL(*mock_sharing_channel_sender_, SendMessageToFcmTarget).Times(0);
+  EXPECT_CALL(mock_sync_flare_, Run(syncer::SHARING_MESSAGE));
+
+  sharing_message_sender_->SendAckMessageToFcmTarget(
+      CreateTestFcmChannel(), "original_message_id", /*response=*/nullptr,
+      ack_callback.Get());
+  testing::Mock::VerifyAndClearExpectations(&ack_callback);
+  testing::Mock::VerifyAndClearExpectations(mock_sharing_channel_sender_);
+  testing::Mock::VerifyAndClearExpectations(&mock_sync_flare_);
+
+  EXPECT_CALL(mock_sync_flare_, Run).Times(0);
+  components_sharing_message::SharingMessage actual_sent_message;
+  EXPECT_CALL(*mock_sharing_channel_sender_,
+              SendMessageToFcmTarget(testing::_, kSharingAckMessageTTL,
+                                     testing::_, testing::_))
+      .WillOnce(testing::DoAll(
+          MoveArg<2>(&actual_sent_message),
+          base::test::RunOnceCallback<3>(SharingSendMessageResult::kSuccessful,
+                                         kSenderMessageID,
+                                         SharingChannelType::kFcmSenderId)));
+  EXPECT_CALL(ack_callback, Run(SharingSendMessageResult::kSuccessful));
+
+  test_sync_service_.SetMaxTransportState(
+      syncer::SyncService::TransportState::ACTIVE);
+  test_sync_service_.FireStateChanged();
+
+  ASSERT_TRUE(actual_sent_message.has_ack_message());
+  EXPECT_EQ("original_message_id",
+            actual_sent_message.ack_message().original_message_id());
 }
 
 // Tests that `FailPendingMessages()` fails queued device and ack messages
@@ -1370,12 +1474,17 @@ TEST_F(SharingMessageSenderTest,
   testing::Mock::VerifyAndClearExpectations(&mock_callback);
   testing::Mock::VerifyAndClearExpectations(mock_sharing_channel_sender_);
 
-  // Promo pushes are not blocked by an explicit passphrase and should be
-  // dispatched once Sync becomes active without failing `mock_callback`.
+  // Promo pushes are not blocked by an explicit passphrase and should succeed
+  // once Sync becomes active without waiting for an ack.
   sync_pb::UnencryptedSharingMessage actual_sent_message;
-  EXPECT_CALL(mock_callback, Run).Times(0);
+  EXPECT_CALL(mock_callback, Run(SharingSendMessageResult::kSuccessful,
+                                 /*response=*/IsNull()));
   EXPECT_CALL(*mock_sharing_channel_sender_, SendIosPushMessageToDevice)
-      .WillOnce(MoveArg<1>(&actual_sent_message));
+      .WillOnce(testing::DoAll(
+          MoveArg<1>(&actual_sent_message),
+          base::test::RunOnceCallback<2>(SharingSendMessageResult::kSuccessful,
+                                         kSenderMessageID,
+                                         SharingChannelType::kIosPush)));
   test_sync_service_.SetIsUsingExplicitPassphrase(true);
   test_sync_service_.SetMaxTransportState(
       syncer::SyncService::TransportState::ACTIVE);
@@ -1384,4 +1493,32 @@ TEST_F(SharingMessageSenderTest,
   ASSERT_TRUE(actual_sent_message.has_desktop_to_mobile_promo_message());
   EXPECT_EQ(1,
             actual_sent_message.desktop_to_mobile_promo_message().promo_type());
+}
+
+// Tests that desktop-to-mobile promo push notifications complete immediately on
+// send without waiting for an ack and record the success histogram.
+TEST_F(SharingMessageSenderTest,
+       SendIosPushMessageToDevice_DesktopToMobilePromoSuccess) {
+  base::HistogramTester histogram_tester;
+  SharingTargetDeviceInfo device_info = SetupReceiverDevice();
+
+  sync_pb::UnencryptedSharingMessage message;
+  message.mutable_desktop_to_mobile_promo_message();
+
+  base::MockCallback<SharingMessageSender::ResponseCallback> mock_callback;
+  EXPECT_CALL(mock_callback, Run(SharingSendMessageResult::kSuccessful,
+                                 /*response=*/IsNull()));
+  EXPECT_CALL(*mock_sharing_channel_sender_, SendIosPushMessageToDevice)
+      .WillOnce(base::test::RunOnceCallback<2>(
+          SharingSendMessageResult::kSuccessful, kSenderMessageID,
+          SharingChannelType::kIosPush));
+
+  sharing_message_sender_->SendIosPushMessageToDevice(
+      device_info, std::move(message), mock_callback.Get());
+
+  histogram_tester.ExpectUniqueSample("Sharing.SendMessageResult.IosPush",
+                                      SharingSendMessageResult::kSuccessful, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Sharing.SendMessageResult.DESKTOP_TO_MOBILE_PROMO_PUSH_NOTIFICATION",
+      SharingSendMessageResult::kSuccessful, 1);
 }

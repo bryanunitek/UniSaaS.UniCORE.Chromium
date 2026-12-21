@@ -4,13 +4,21 @@
 
 #include "content/browser/webauth/virtual_authenticator.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/check_op.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/numerics/clamped_math.h"
 #include "base/uuid.h"
 #include "crypto/hash.h"
 #include "device/fido/large_blob_compression.h"
@@ -19,6 +27,7 @@
 #include "device/fido/public/public_key_credential_rp_entity.h"
 #include "device/fido/public/public_key_credential_user_entity.h"
 #include "device/fido/virtual_ctap2_device.h"
+#include "device/fido/virtual_fido_device.h"
 #include "device/fido/virtual_u2f_device.h"
 
 namespace content {
@@ -39,8 +48,11 @@ VirtualAuthenticator::VirtualAuthenticator(const Options& options)
       has_hmac_secret_(options.has_hmac_secret),
       has_hmac_secret_mc_(options.has_hmac_secret_mc),
       has_cmtg_key_(options.has_cmtg_key),
+      maximum_credential_count_per_rp_and_user_(
+          options.maximum_credential_count_per_rp_and_user),
       unique_id_(base::Uuid::GenerateRandomV4().AsLowercaseString()),
       state_(base::MakeRefCounted<device::VirtualFidoDevice::State>()) {
+  CHECK_GE(maximum_credential_count_per_rp_and_user_, 1u);
   state_->transport = options.transport;
   // If the authenticator has user verification, simulate having set it up
   // already.
@@ -129,6 +141,102 @@ bool VirtualAuthenticator::RemoveRegistration(
   return removed;
 }
 
+void VirtualAuthenticator::SignalUnknownCredential(
+    std::string_view relying_party_id,
+    base::span<const uint8_t> credential_id) {
+  if (auto it = state_->non_resident_registrations.find(credential_id);
+      it != state_->non_resident_registrations.end() && it->second.rp &&
+      it->second.rp->id == relying_party_id) {
+    std::vector<uint8_t> erased_id = it->first;
+    state_->non_resident_registrations.erase(it);
+    state_->NotifyCredentialDeleted(erased_id);
+    return;
+  }
+
+  for (auto it = state_->resident_registrations.begin();
+       it != state_->resident_registrations.end(); ++it) {
+    auto& entries = it->second;
+    if (entries.empty()) {
+      continue;
+    }
+    const auto& [most_recent_id, most_recent_data] = entries.back();
+    if (most_recent_data.rp && most_recent_data.rp->id == relying_party_id &&
+        std::ranges::equal(most_recent_id, credential_id)) {
+      std::vector<std::vector<uint8_t>> erased_ids;
+      erased_ids.reserve(entries.size());
+      for (auto& [id, data] : entries) {
+        erased_ids.push_back(std::move(id));
+      }
+      state_->resident_registrations.erase(it);
+      for (const auto& id : erased_ids) {
+        state_->NotifyCredentialDeleted(id);
+      }
+      return;
+    }
+  }
+}
+
+void VirtualAuthenticator::SignalAllAcceptedCredentials(
+    std::string_view relying_party_id,
+    base::span<const uint8_t> user_id,
+    base::span<const std::vector<uint8_t>> all_accepted_credential_ids) {
+  auto is_accepted = [&](base::span<const uint8_t> cred_id) {
+    return std::ranges::any_of(
+        all_accepted_credential_ids,
+        [cred_id](const std::vector<uint8_t>& accepted_id) {
+          return std::ranges::equal(accepted_id, cred_id);
+        });
+  };
+
+  std::vector<std::vector<uint8_t>> erased_ids;
+  for (auto it = state_->non_resident_registrations.begin();
+       it != state_->non_resident_registrations.end();) {
+    const auto& [cred_id, registration] = *it;
+    if (registration.user && registration.rp &&
+        registration.rp->id == relying_party_id &&
+        std::ranges::equal(registration.user->id, user_id) &&
+        !is_accepted(cred_id)) {
+      erased_ids.push_back(cred_id);
+      it = state_->non_resident_registrations.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  if (auto it = state_->resident_registrations.find(
+          {crypto::hash::Sha256(relying_party_id), base::ToVector(user_id)});
+      it != state_->resident_registrations.end()) {
+    auto& entries = it->second;
+    std::optional<size_t> matched_index;
+    for (size_t i = entries.size(); i > 0; --i) {
+      if (is_accepted(entries[i - 1].first)) {
+        matched_index = i - 1;
+        break;
+      }
+    }
+    if (matched_index.has_value()) {
+      for (size_t i = 0; i < entries.size(); ++i) {
+        if (i != *matched_index) {
+          erased_ids.push_back(std::move(entries[i].first));
+        }
+      }
+      device::VirtualFidoDevice::State::ResidentCredentialEntry matched =
+          std::move(entries[*matched_index]);
+      entries.clear();
+      entries.push_back(std::move(matched));
+    } else {
+      for (auto& [cred_id, registration] : entries) {
+        erased_ids.push_back(std::move(cred_id));
+      }
+      state_->resident_registrations.erase(it);
+    }
+  }
+
+  for (const auto& id : erased_ids) {
+    state_->NotifyCredentialDeleted(id);
+  }
+}
+
 void VirtualAuthenticator::UpdateUserDetails(std::string_view relying_party_id,
                                              base::span<const uint8_t> user_id,
                                              std::string_view name,
@@ -184,6 +292,10 @@ VirtualAuthenticator::ConstructDevice() {
           break;
       }
       config.resident_key_support = has_resident_key_;
+      config.maximum_credential_count_per_rp_and_user =
+          maximum_credential_count_per_rp_and_user_;
+      config.resident_credential_storage = std::max<size_t>(
+          10, base::ClampMul(maximum_credential_count_per_rp_and_user_, 3u));
       config.large_blob_support = has_large_blob_;
       config.cred_protect_support = config.cred_blob_support = has_cred_blob_;
       config.min_pin_length_extension_support = has_min_pin_length_;

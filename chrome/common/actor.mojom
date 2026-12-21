@@ -51,6 +51,8 @@ enum ClickType {
   // a coordinate target. The action fails if the target is not actually
   // occluded by an eligible modeless panel at execution time.
   kLeftOnOccludedTarget = 3,
+
+  kMiddle = 4,
 };
 
 // Corresponds to ClickAction.ClickCount
@@ -99,10 +101,10 @@ struct TypeAction {
 union ScrollAmount {
   // Scroll distance in DIPs. Must be positive.
   float distance;
-  // Scroll by a page, or to the start/end, of the scroller. Only
-  // kScrollByPage and kScrollByDocument are supported. For granularity-based
-  // scrolls, the scroll is animated and execution of the action waits for the
-  // animation to complete before returning.
+  // Scroll by a line, by a page, or to the start/end, of the scroller. Only
+  // kScrollByLine, kScrollByPage and kScrollByDocument are supported. For
+  // granularity-based scrolls, the scroll is animated and execution of the
+  // action waits for the animation to complete before returning.
   ui.mojom.ScrollGranularity granularity;
 };
 

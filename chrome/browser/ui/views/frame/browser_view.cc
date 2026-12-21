@@ -124,7 +124,7 @@
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
+#include "chrome/browser/ui/tabs/tab_accessibility.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_api/tab_strip_service_feature.h"
@@ -214,7 +214,6 @@
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_combo_button.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
 #include "chrome/browser/ui/views/theme_copying_widget.h"
@@ -235,6 +234,7 @@
 #include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_manager.h"
+#include "chrome/browser/ui/window_close/tab_close_policy.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/browser/ui/window_sizer/window_sizer.h"
@@ -250,7 +250,6 @@
 #include "chrome/grit/theme_resources.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/browser_apis/ui_controllers/bookmark_bar/bookmark_bar_ui_controller.h"
-#include "components/collaboration/public/messaging/message.h"
 #include "components/enterprise/buildflags/buildflags.h"
 #include "components/feature_engagement/public/event_constants.h"
 #include "components/feature_engagement/public/feature_constants.h"
@@ -1099,7 +1098,7 @@ ContentsContainerView* BrowserView::GetContentsContainerViewFor(
   return multi_contents_view_->GetContentsContainerViewFor(web_contents);
 }
 
-std::vector<raw_ptr<ContentsContainerView, DanglingUntriaged>>
+std::vector<raw_ptr<ContentsContainerView>>
 BrowserView::GetContentsContainerViews() {
   return multi_contents_view_->contents_container_views();
 }
@@ -1132,11 +1131,21 @@ ContentsWebView* BrowserView::contents_web_view_for_testing() {
   return static_cast<ContentsWebView*>(GetContentsView());
 }
 
+agents::AgentToolbarButtonsContainer*
+BrowserView::GetTabStripAgentToolbarButtonsContainer() {
+  return horizontal_tab_strip_region_view_
+             ? horizontal_tab_strip_region_view_
+                   ->GetAgentToolbarButtonsContainer()
+             : nullptr;
+}
+
 views::LabelButton* BrowserView::GetGlicButton() {
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   if ((vertical_tab_strip_region_view_ && controller &&
        controller->ShouldDisplayVerticalTabs()) ||
-      base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton)) {
+      base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton) ||
+      base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace)) {
     return toolbar()->GetGlicButton();
   }
 
@@ -1148,7 +1157,9 @@ bool BrowserView::IsGlicButtonVisible() {
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   if ((vertical_tab_strip_region_view_ && controller &&
        controller->ShouldDisplayVerticalTabs()) ||
-      base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton)) {
+      base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton) ||
+      base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace)) {
     glic::ToolbarGlicButtonInterface* glic_button =
         toolbar() ? toolbar()->glic_button() : nullptr;
     return glic_button && glic_button->IsVisible();
@@ -2453,7 +2464,7 @@ bool BrowserView::IsExtensionLockedFullscreen() const {
 #if BUILDFLAG(IS_CHROMEOS)
   if (features::IsUseUnifiedLockedStateControllerEnabled()) {
     return chromeos::LockedStateController::From(browser_)
-        ->IsLockedFullscreen();
+        ->IsExtensionLockedFullscreen();
   }
   return platform_util::IsBrowserLockedFullscreen(browser_) &&
          !ash::boca::OnTaskLockedController::From(browser_)
@@ -3001,6 +3012,10 @@ bool BrowserView::IsBookmarkBarAnimating() const {
 
 bool BrowserView::IsTabStripEditable() const {
   return tab_strip_view()->IsTabStripEditable();
+}
+
+bool BrowserView::IsTabStripCloseable() const {
+  return !tab_strip_view() || tab_strip_view()->IsTabStripCloseable();
 }
 
 void BrowserView::DisableTabStripEditingForTesting() {
@@ -4623,7 +4638,9 @@ bool BrowserView::RotatePaneFocusFromView(views::View* focused_view,
 views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
   // You cannot close a frame for which there is an active originating drag
   // session.
-  if (tab_strip_view() && !tab_strip_view()->IsTabStripCloseable()) {
+  if (TabClosePolicy::IsBlockedByTabDrag(browser_)) {
+    UnloadController::From(browser_)->NotifyWindowCloseCancelled(
+        BrowserWindowInterface::ClosingStatus::kDeniedByUser);
     return views::CloseRequestResult::kCannotClose;
   }
 

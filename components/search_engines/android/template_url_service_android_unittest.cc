@@ -4,10 +4,10 @@
 
 #include "components/search_engines/android/template_url_service_android.h"
 
+#include <optional>
 #include <string_view>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/command_line.h"
 #include "base/strings/utf_string_conversions.h"
@@ -24,8 +24,10 @@
 #include "components/search_engines/template_url_service.h"
 #include "components/search_engines/template_url_service_client.h"
 #include "components/search_engines/template_url_service_test_util.h"
+#include "components/search_engines/template_url_starter_pack_data.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -41,18 +43,18 @@ class TemplateUrlServiceAndroidUnitTest
 
     LoadedTemplateURLServiceUnitTestBase::SetUp();
 
-    env_ = base::android::AttachCurrentThread();
+    env_ = jni_zero::AttachCurrentThread();
 
     template_url_service_android_ =
         std::make_unique<TemplateUrlServiceAndroid>(&template_url_service());
   }
 
-  base::android::ScopedJavaLocalRef<jstring> ToLocalJavaString(
+  jni_zero::ScopedJavaLocalRef<jstring> ToLocalJavaString(
       std::string_view str) {
     return base::android::ConvertUTF8ToJavaString(env_, str);
   }
 
-  base::android::ScopedJavaLocalRef<jstring> ToLocalJavaString(
+  jni_zero::ScopedJavaLocalRef<jstring> ToLocalJavaString(
       std::u16string_view str) {
     return base::android::ConvertUTF16ToJavaString(env_, str);
   }
@@ -82,19 +84,14 @@ TEST_F(TemplateUrlServiceAndroidUnitTest, SetPlayAPISearchEngine) {
   auto new_tab_url = ToLocalJavaString("https://chromium.org/search/newtab");
   auto image_url = ToLocalJavaString("https://chromium.org/search/img");
   auto image_url_post_params = ToLocalJavaString("param");
-  auto image_translate_url =
-      ToLocalJavaString("https://chromium.org/search/transl");
-  auto image_translate_source_language_param_key = ToLocalJavaString("s");
-  auto image_translate_target_language_param_key = ToLocalJavaString("t");
 
   ASSERT_NE(template_url_service().GetDefaultSearchProvider()->keyword(),
             keyword);
 
   template_url_service_android().SetPlayAPISearchEngine(
       env(), short_name, jkeyword, search_url, suggest_url, favicon_url,
-      new_tab_url, image_url, image_url_post_params, image_translate_url,
-      image_translate_source_language_param_key,
-      image_translate_target_language_param_key);
+      new_tab_url, image_url, image_url_post_params,
+      /*prepopulated_id=*/std::nullopt);
 
   TemplateURL* t_url = template_url_service().GetTemplateURLForKeyword(keyword);
   EXPECT_TRUE(t_url);
@@ -263,8 +260,8 @@ TEST_F(TemplateUrlServiceAndroidUnitTest, FilterUserSelectableTemplateUrls) {
       input_data.push_back(turls.back().get());
     }
 
-    auto result =
-        TemplateUrlServiceAndroid::FilterUserSelectableTemplateUrls(input_data);
+    auto result = TemplateUrlServiceAndroid::FilterUserSelectableTemplateUrls(
+        input_data, /*default_search_provider=*/nullptr);
     // input_data is no longer needed; values retained in turls vector.
     input_data.clear();
 
@@ -278,6 +275,56 @@ TEST_F(TemplateUrlServiceAndroidUnitTest, FilterUserSelectableTemplateUrls) {
   for (const auto& test_case : test_cases) {
     run_test(test_case);
   }
+}
+
+TEST_F(TemplateUrlServiceAndroidUnitTest,
+       FilterUserSelectableTemplateUrlsKeepsDefaultSearchProvider) {
+  TemplateURLData play_api_data =
+      TemplateURLService::CreatePlayAPITemplateURLData(
+          u"google.com", u"Google Play",
+          "https://google.com/search?q={searchTerms}");
+  auto play_api_turl = std::make_unique<TemplateURL>(play_api_data);
+
+  TemplateURLData prepop_data;
+  prepop_data.SetShortName(u"Google");
+  prepop_data.SetKeyword(u"google.com");
+  prepop_data.SetURL("https://google.com/?q={searchTerms}");
+  prepop_data.prepopulate_id = 1;
+  prepop_data.safe_for_autoreplace = true;
+  auto prepop_turl = std::make_unique<TemplateURL>(prepop_data);
+
+  TemplateURLData non_dse_data;
+  non_dse_data.SetShortName(u"Google Other");
+  non_dse_data.SetKeyword(u"google.com");
+  non_dse_data.SetURL("https://google.com/other?q={searchTerms}");
+  non_dse_data.safe_for_autoreplace = true;
+  auto non_dse_turl = std::make_unique<TemplateURL>(non_dse_data);
+
+  std::vector<raw_ptr<TemplateURL, DanglingUntriaged>> conflicting_urls = {
+      play_api_turl.get(), prepop_turl.get(), non_dse_turl.get()};
+  EXPECT_THAT(TemplateUrlServiceAndroid::FilterUserSelectableTemplateUrls(
+                  conflicting_urls, prepop_turl.get()),
+              testing::ElementsAre(play_api_turl.get(), prepop_turl.get()));
+  EXPECT_THAT(TemplateUrlServiceAndroid::FilterUserSelectableTemplateUrls(
+                  conflicting_urls, /*default_search_provider=*/nullptr),
+              testing::ElementsAre(play_api_turl.get()));
+
+  TemplateURLData starter_pack_1_data;
+  starter_pack_1_data.SetKeyword(u"@aimode");
+  starter_pack_1_data.starter_pack_id =
+      static_cast<int>(template_url_starter_pack_data::StarterPackId::kAiMode);
+  auto starter_pack_1 = std::make_unique<TemplateURL>(starter_pack_1_data);
+
+  TemplateURLData starter_pack_2_data;
+  starter_pack_2_data.SetKeyword(u"@bookmarks");
+  starter_pack_2_data.starter_pack_id = static_cast<int>(
+      template_url_starter_pack_data::StarterPackId::kBookmarks);
+  auto starter_pack_2 = std::make_unique<TemplateURL>(starter_pack_2_data);
+
+  EXPECT_THAT(
+      TemplateUrlServiceAndroid::FilterUserSelectableTemplateUrls(
+          {starter_pack_1.get(), starter_pack_2.get()}, starter_pack_1.get()),
+      testing::ElementsAre(starter_pack_1.get()));
 }
 
 TEST_F(TemplateUrlServiceAndroidUnitTest, CreateSettingsDataProvider) {

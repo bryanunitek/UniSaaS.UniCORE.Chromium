@@ -24,7 +24,6 @@ import static org.mockito.Mockito.when;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.CHROME_COLOR;
 import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType.THEME_COLLECTION;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 
@@ -41,7 +40,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.Callback;
-import org.chromium.base.ContextUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.build.annotations.Nullable;
@@ -82,15 +80,13 @@ public class NtpSyncedThemeManagerUnitTest {
 
     private NtpSyncedThemeManager mNtpSyncedThemeManager;
     private NtpCustomizationConfigManager mConfigManagerSpy;
-    private Context mContext;
     // The bridges native hands out for mProfile and mOtherProfile.
     private NtpSyncedThemeBridge mBridge;
     private NtpSyncedThemeBridge mOtherBridge;
 
     @Before
     public void setUp() {
-        // The manager uses ContextUtils.getApplicationContext(), which Robolectric wraps.
-        mContext = ContextUtils.getApplicationContext();
+        when(mProfile.getBaseName()).thenReturn(ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         NtpCustomizationUtils.setNetworkImageFetcherForTesting(mImageFetcher);
         NtpSyncedThemeBridgeJni.setInstanceForTesting(mNatives);
         CrossDeviceThemeTracker.setInstanceForTesting(mCrossDeviceThemeTrackerNatives);
@@ -231,7 +227,10 @@ public class NtpSyncedThemeManagerUnitTest {
         RobolectricUtil.runAllBackgroundAndUi();
 
         // 6. Verify daily refresh info is saved.
-        assertTrue(NtpCustomizationUtils.createDailyRefreshBackgroundImageFile().exists());
+        assertTrue(
+                NtpCustomizationUtils.createDailyRefreshBackgroundImageFile(
+                                ProfileManager.DEFAULT_PROFILE_BASE_NAME)
+                        .exists());
         assertNotNull(
                 NtpCustomizationUtils.getDailyRefreshCustomBackgroundInfoFromSharedPreference());
         assertNotNull(NtpCustomizationUtils.readDailyRefreshNtpBackgroundImageInfo());
@@ -247,7 +246,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         // The bridge outlives the manager's attachment and stops delivering to it.
         mBridge.onDefaultThemeSynced();
-        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset(any());
+        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset();
     }
 
     @Test
@@ -259,7 +258,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         verify(mImageFetcher).destroy();
         mBridge.onDefaultThemeSynced();
-        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset(any());
+        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset();
         clearInvocations(mNatives);
         mNtpSyncedThemeManager.onThemeCommitted(/* data= */ null);
         verify(mNatives, never()).resetCustomBackgroundInfo(any());
@@ -312,14 +311,12 @@ public class NtpSyncedThemeManagerUnitTest {
 
         // The previous profile's bridge no longer reaches the manager.
         mBridge.onDefaultThemeSynced();
-        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset(any());
+        verify(mConfigManagerSpy, never()).onSyncedDefaultThemeReset();
 
         // Theme commits reach the new profile's bridge.
         NtpCustomizationConfigManager.getInstance()
                 .onBackgroundDataChanged(
-                        mContext,
-                        /* backgroundData= */ null,
-                        /* shouldNotifySyncedThemeManager= */ true);
+                        /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ true);
         verify(mNatives).resetCustomBackgroundInfo(mOtherProfile);
     }
 
@@ -355,13 +352,13 @@ public class NtpSyncedThemeManagerUnitTest {
         mNtpSyncedThemeManager = createInitializedManager();
 
         configManager.onBackgroundDataChanged(
-                mContext, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ true);
+                /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ true);
         verify(mNatives).resetCustomBackgroundInfo(any());
 
         mNtpSyncedThemeManager.destroy();
         clearInvocations(mNatives);
         configManager.onBackgroundDataChanged(
-                mContext, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ true);
+                /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ true);
         verify(mNatives, never()).resetCustomBackgroundInfo(any());
     }
 
@@ -420,7 +417,7 @@ public class NtpSyncedThemeManagerUnitTest {
         ArgumentCaptor<NtpBackgroundDataThemeCollection> themeCollectionCaptor =
                 ArgumentCaptor.forClass(NtpBackgroundDataThemeCollection.class);
         verify(mConfigManagerSpy)
-                .onSyncedThemeCollectionImageChanged(eq(mContext), themeCollectionCaptor.capture());
+                .onSyncedThemeCollectionImageChanged(themeCollectionCaptor.capture());
         NtpBackgroundDataThemeCollection themeCollectionData = themeCollectionCaptor.getValue();
         assertNotNull(themeCollectionData);
         return themeCollectionData;
@@ -478,7 +475,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         bridge.onChromeColorSynced(NtpThemeColorId.NTP_COLORS_BLUE, isDailyRefreshEnabled);
 
-        verify(mConfigManagerSpy).onSyncedChromeColorChanged(eq(mContext), any());
+        verify(mConfigManagerSpy).onSyncedChromeColorChanged(any());
         verify(mNatives, never()).setChromeColor(any(), anyInt(), anyBoolean());
         assertChromeColorPersisted(NtpThemeColorId.NTP_COLORS_BLUE, isDailyRefreshEnabled);
     }
@@ -528,6 +525,19 @@ public class NtpSyncedThemeManagerUnitTest {
     }
 
     @Test
+    public void testOnCustomColorSynced() {
+        NtpSyncedThemeBridge bridge = initSyncedThemeManagerAndGetBridge();
+
+        bridge.onCustomColorSynced(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW);
+
+        // The four colors are handed to the config manager.
+        assertEquals(
+                new NtpBackgroundDataCustomizedColor(
+                        PlatformType.ANDROID, Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW),
+                mConfigManagerSpy.getSyncedNtpBackgroundData());
+    }
+
+    @Test
     public void testOnDefaultThemeSynced() {
         NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(CHROME_COLOR);
         NtpSyncedThemeBridge bridge = initSyncedThemeManagerAndGetBridge();
@@ -549,7 +559,7 @@ public class NtpSyncedThemeManagerUnitTest {
         mBitmapCallbackCaptor.getValue().onResult(null);
 
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
-        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any(), any());
+        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any());
         verify(readinessCallback).run();
     }
 
@@ -594,7 +604,6 @@ public class NtpSyncedThemeManagerUnitTest {
         mNtpSyncedThemeManager = createInitializedManager();
         NtpBackgroundDataColor colorData =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.DEFAULT,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -625,7 +634,6 @@ public class NtpSyncedThemeManagerUnitTest {
         mNtpSyncedThemeManager = createInitializedManager();
         NtpBackgroundDataColor colorData =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.ANDROID,
                         NtpThemeColorId.NTP_COLORS_GREEN,
                         isDailyRefreshEnabled);
@@ -644,7 +652,8 @@ public class NtpSyncedThemeManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         /* primaryColor= */ null,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mNtpSyncedThemeManager.onThemeCommitted(uploadData);
         verify(mNatives).selectLocalTheme(any());
     }
@@ -655,7 +664,7 @@ public class NtpSyncedThemeManagerUnitTest {
         NtpBackgroundDataCustomizedColor customizedColorData =
                 new NtpBackgroundDataCustomizedColor(
                         PlatformType.ANDROID,
-                        new NtpThemeColorFromHexInfo(mContext, Color.YELLOW, Color.GREEN));
+                        new NtpThemeColorFromHexInfo(Color.YELLOW, Color.GREEN));
         mNtpSyncedThemeManager.onThemeCommitted(customizedColorData);
         verify(mNatives).selectLocalTheme(any());
     }
@@ -682,7 +691,8 @@ public class NtpSyncedThemeManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         primaryColor,
-                        TEST_HASH);
+                        TEST_HASH,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mNtpSyncedThemeManager.onThemeCommitted(themeData);
         verify(mNatives)
                 .updateCustomBackgroundPrefsWithColor(
@@ -719,7 +729,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         verify(mImageFetcher, never()).fetchImage(any(), any());
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
-        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any(), any());
+        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any());
     }
 
     @Test
@@ -734,7 +744,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         verify(mImageFetcher, never()).fetchImage(any(), any());
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
-        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any(), any());
+        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any());
     }
 
     @Test
@@ -756,7 +766,7 @@ public class NtpSyncedThemeManagerUnitTest {
         verify(mImageFetcher).fetchImage(any(), mBitmapCallbackCaptor.capture());
         completeDownload(mBitmapCallbackCaptor.getValue());
 
-        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(eq(mContext), any());
+        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(any());
         assertEquals(
                 syncedInfo, NtpCustomizationUtils.getCustomBackgroundInfoFromSharedPreference());
     }
@@ -805,14 +815,24 @@ public class NtpSyncedThemeManagerUnitTest {
                                 NtpThemeColorId.NTP_COLORS_BLUE,
                                 /* isDailyRefreshEnabled= */ false));
 
-        verify(mConfigManagerSpy).onSyncedChromeColorChanged(eq(mContext), any());
+        verify(mConfigManagerSpy).onSyncedChromeColorChanged(any());
+    }
+
+    @Test
+    public void testSyncDownload_supersededBySyncedCustomColor() {
+        verifySyncDownloadSuperseded(
+                bridge ->
+                        bridge.onCustomColorSynced(
+                                Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW));
+
+        verify(mConfigManagerSpy).onSyncedCustomizedColorChanged(any());
     }
 
     @Test
     public void testSyncDownload_supersededBySyncedDefaultTheme() {
         verifySyncDownloadSuperseded(NtpSyncedThemeBridge::onDefaultThemeSynced);
 
-        verify(mConfigManagerSpy).onSyncedDefaultThemeReset(mContext);
+        verify(mConfigManagerSpy).onSyncedDefaultThemeReset();
     }
 
     @Test
@@ -839,14 +859,13 @@ public class NtpSyncedThemeManagerUnitTest {
 
         // The first result is dropped despite matching the URL, and the second one is applied.
         completeDownload(firstCallback);
-        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any(), any());
+        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any());
         assertTrue(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
 
         completeDownload(secondCallback);
         ArgumentCaptor<NtpBackgroundDataThemeCollection> dataCaptor =
                 ArgumentCaptor.forClass(NtpBackgroundDataThemeCollection.class);
-        verify(mConfigManagerSpy)
-                .onSyncedThemeCollectionImageChanged(eq(mContext), dataCaptor.capture());
+        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(dataCaptor.capture());
         assertEquals(newerInfo, dataCaptor.getValue().getCustomBackgroundInfo());
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
     }
@@ -863,7 +882,10 @@ public class NtpSyncedThemeManagerUnitTest {
         // the invalidation prevents the stale image from being saved.
         completeDownload(mBitmapCallbackCaptor.getValue());
         assertNull(NtpCustomizationUtils.getDailyRefreshCustomBackgroundInfoFromSharedPreference());
-        assertFalse(NtpCustomizationUtils.createDailyRefreshBackgroundImageFile().exists());
+        assertFalse(
+                NtpCustomizationUtils.createDailyRefreshBackgroundImageFile(
+                                ProfileManager.DEFAULT_PROFILE_BASE_NAME)
+                        .exists());
     }
 
     @Test
@@ -890,8 +912,7 @@ public class NtpSyncedThemeManagerUnitTest {
         completeDownload(syncCallback);
         ArgumentCaptor<NtpBackgroundDataThemeCollection> dataCaptor =
                 ArgumentCaptor.forClass(NtpBackgroundDataThemeCollection.class);
-        verify(mConfigManagerSpy)
-                .onSyncedThemeCollectionImageChanged(eq(mContext), dataCaptor.capture());
+        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(dataCaptor.capture());
         assertEquals(syncedInfo, dataCaptor.getValue().getCustomBackgroundInfo());
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
     }
@@ -910,7 +931,7 @@ public class NtpSyncedThemeManagerUnitTest {
 
         // The synced image is still applied.
         completeDownload(mBitmapCallbackCaptor.getValue());
-        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(eq(mContext), any());
+        verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(any());
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
     }
 
@@ -949,8 +970,7 @@ public class NtpSyncedThemeManagerUnitTest {
                         invocation -> {
                             // When the readiness callback runs, the theme must already be staged in
                             // NtpCustomizationConfigManager.
-                            verify(mConfigManagerSpy)
-                                    .onSyncedThemeCollectionImageChanged(eq(mContext), any());
+                            verify(mConfigManagerSpy).onSyncedThemeCollectionImageChanged(any());
                             return null;
                         });
         mNtpSyncedThemeManager.addOneShotReadinessCallback(readinessCallback);
@@ -994,7 +1014,7 @@ public class NtpSyncedThemeManagerUnitTest {
         assertFalse(mNtpSyncedThemeManager.isContinuousSyncedImageDownloading());
 
         completeDownload(mBitmapCallbackCaptor.getValue());
-        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any(), any());
+        verify(mConfigManagerSpy, never()).onSyncedThemeCollectionImageChanged(any());
     }
 
     /** Makes native report the given image of {@link #TEST_COLLECTION_ID} as the background. */

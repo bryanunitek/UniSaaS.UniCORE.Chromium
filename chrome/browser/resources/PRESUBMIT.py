@@ -124,7 +124,6 @@ def CheckWebUI(input_api, output_api):
           'incognito_navigation_blocked_page/'
         ),
         'chrome/browser/resources/gaia_auth_host/',
-        'chrome/browser/resources/hangout_services/',
         'chrome/browser/resources/inspect/',
         'chrome/browser/resources/net_internals/',
         'chrome/browser/resources/network_speech_synthesis/',
@@ -134,8 +133,6 @@ def CheckWebUI(input_api, output_api):
       polymer_excluded_paths=[
         'chrome/browser/resources/ash/',
         'chrome/browser/resources/chromeos/',
-        # TODO(crbug.com/40943652): Remove in follow-up CL.
-        'chrome/browser/resources/lens/overlay/i18n_mixin.ts',
       ],
     )
   finally:

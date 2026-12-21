@@ -10,9 +10,7 @@
 #import "ios/chrome/browser/location_bar/ui_bundled/highlight_utils.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_content_size_delegate.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_metrics.h"
-#import "ios/chrome/browser/location_bar/ui_bundled/location_bar_placeholder_type.h"
 #import "ios/chrome/browser/shared/public/commands/page_action_menu_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -71,14 +69,28 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
   BOOL _incognitoBadgeViewShouldBeVisible;
   /// Whether the badge view should be visible.
   BOOL _badgeViewShouldBeVisible;
+  /// Whether the badge view requires a highlighted pill when visible. Defaults
+  /// to YES so the container preserves existing behavior unless a badge
+  /// explicitly opts into a neutral pill.
+  BOOL _badgeViewRequiresHighlightedPill;
+  /// Observer notified when the shared pill switches between neutral and
+  /// highlighted.
+  __weak id<BadgePillBackgroundObserving> _pillBackgroundObserver;
+  /// Last pill highlight state delivered to `_pillBackgroundObserver`.
+  BOOL _lastNotifiedPillHighlighted;
+  /// Whether the contextual panel entrypoint is in the `kAvailable` state.
+  BOOL _contextualPanelEntrypointAvailable;
   /// Whether the reader mode chip should be visible.
   BOOL _readerModeChipShouldBeVisible;
 }
+
+@synthesize pillBackgroundObserver = _pillBackgroundObserver;
 
 - (instancetype)init {
   self = [super initWithFrame:CGRectZero];
 
   if (self) {
+    _badgeViewRequiresHighlightedPill = YES;
     _outerStackView = [[UIStackView alloc] init];
     _outerStackView.isAccessibilityElement = NO;
     _outerStackView.axis = UILayoutConstraintAxisHorizontal;
@@ -138,10 +150,6 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
 - (NSArray*)accessibilityElements {
   NSMutableArray* accessibleElements = [[NSMutableArray alloc] init];
 
-  if (self.incognitoBadgeView && !self.incognitoBadgeView.hidden) {
-    [accessibleElements addObject:self.incognitoBadgeView];
-  }
-
   if (_tapOverlayButton && !_tapOverlayButton.hidden &&
       IsPageActionMenuEnabled()) {
     if (_tapOverlayButton.alpha > 0) {
@@ -179,9 +187,28 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
 
 #pragma mark - BadgeViewVisibilityDelegate
 
+- (void)setPillBackgroundObserver:
+    (id<BadgePillBackgroundObserving>)pillBackgroundObserver {
+  if (_pillBackgroundObserver == pillBackgroundObserver) {
+    return;
+  }
+  _pillBackgroundObserver = pillBackgroundObserver;
+  if (_availableStateOverlay) {
+    _lastNotifiedPillHighlighted = [self isPillHighlighted];
+    [pillBackgroundObserver
+        badgePillBackgroundDidChangeHighlighted:_lastNotifiedPillHighlighted];
+  }
+}
+
 - (void)setBadgeViewHidden:(BOOL)hidden {
   _badgeViewShouldBeVisible = !hidden;
   [self updateViewsVisibility];
+}
+
+- (void)setBadgeViewHidden:(BOOL)hidden
+    requiresHighlightedPill:(BOOL)requiresHighlightedPill {
+  _badgeViewRequiresHighlightedPill = requiresHighlightedPill;
+  [self setBadgeViewHidden:hidden];
 }
 
 #pragma mark - ContextualPanelEntrypointVisibilityDelegate
@@ -218,8 +245,12 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
 
 - (void)setContextualPanelEntrypointState:
     (ContextualPanelEntrypointState)state {
-  _availableStateOverlay.hidden =
-      (state != ContextualPanelEntrypointState::kAvailable);
+  BOOL available = (state == ContextualPanelEntrypointState::kAvailable);
+  if (_contextualPanelEntrypointAvailable == available) {
+    return;
+  }
+  _contextualPanelEntrypointAvailable = available;
+  [self updateAvailableStateOverlayVisibility];
 }
 
 - (void)layoutSubviews {
@@ -228,23 +259,6 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
     _badgeBackgroundView.layer.cornerRadius =
         _badgeBackgroundView.bounds.size.height / 2.0;
   }
-}
-
-- (void)setIncognitoBadgeView:(UIView*)incognitoBadgeView {
-  if (_incognitoBadgeView) {
-    return;
-  }
-  CHECK(!IsChromeNextIaEnabled());
-  _incognitoBadgeView = incognitoBadgeView;
-  _incognitoBadgeView.translatesAutoresizingMaskIntoConstraints = NO;
-  _incognitoBadgeView.isAccessibilityElement = NO;
-  [_outerStackView insertArrangedSubview:_incognitoBadgeView atIndex:0];
-  SetViewHiddenIfNecessary(_incognitoBadgeView, YES);
-
-  [NSLayoutConstraint activateConstraints:@[
-    [_incognitoBadgeView.heightAnchor
-        constraintEqualToAnchor:_outerStackView.heightAnchor],
-  ]];
 }
 
 - (void)setBadgeView:(UIView*)badgeView {
@@ -349,14 +363,10 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
   // This is the location where the visibility of badges is decided, as a
   // function of whether each badge wants to be visible, and their types.
   BOOL contextualPanelEntrypointShouldBeVisibleFinal = NO;
-  BOOL incognitoBadgeViewShouldBeVisibleFinal = NO;
   BOOL badgeViewShouldBeVisibleFinal = NO;
   BOOL readerModeChipShouldBeVisibleFinal = NO;
   BOOL placeholderViewShouldBeVisibleFinal = NO;
 
-  // The Incognito badge should decide its visibility independently of the
-  // visibility of other badges.
-  incognitoBadgeViewShouldBeVisibleFinal = _incognitoBadgeViewShouldBeVisible;
   if (IsPageActionMenuEnabled()) {
     // When the Page Action Menu is enabled, Reader mode uses the badge view
     // instead of the standalone Reader mode chip.
@@ -387,19 +397,9 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
         IsPageActionMenuEnabled();
   } else {
     // `_readerModeChipShouldBeVisible` is false when Reader mode is inactive.
-    // The contextual panel entrypoint can only be visible if it wants to be
-    // visible and if one of these conditions is verified:
-    // 1. The contextual panel has a loud moment (animating to large entrypoint)
-    // OR
-    // 2. The badge view (e.g. Translate) is already visible OR
-    // 3. The contextual panel item is NOT the Reader Mode availability
-    // contextual chip OR
-    // 4. The placeholder type is NOT the page action menu placeholder.
+    // The contextual panel entrypoint is visible if it wants to be visible.
     contextualPanelEntrypointShouldBeVisibleFinal =
-        _contextualPanelEntrypointShouldBeVisible &&
-        (_contextualPanelCurrentlyAnimating || badgeViewShouldBeVisibleFinal ||
-         _contextualPanelItemType != ContextualPanelItemType::ReaderModeItem ||
-         _placeholderType != LocationBarPlaceholderType::kPageActionMenu);
+        _contextualPanelEntrypointShouldBeVisible;
   }
 
   // Finally the placeholder is visible if the badge view, and contextual panel
@@ -412,8 +412,6 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
   BOOL visibilityChanged = NO;
   visibilityChanged |= SetViewHiddenIfNecessary(
       self.readerModeChipView, !readerModeChipShouldBeVisibleFinal);
-  visibilityChanged |= SetViewHiddenIfNecessary(
-      self.incognitoBadgeView, !incognitoBadgeViewShouldBeVisibleFinal);
   visibilityChanged |=
       SetViewHiddenIfNecessary(self.badgeView, !badgeViewShouldBeVisibleFinal);
   visibilityChanged |=
@@ -509,13 +507,7 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
 
 // Creates blue background container for unified badge state.
 - (void)setupUnifiedBadgeBackground {
-  if (IsChromeNextIaEnabled()) {
-    _badgeBackgroundView = CreateIPHGradientView();
-  } else {
-    _badgeBackgroundView = [[UIView alloc] init];
-    _badgeBackgroundView.backgroundColor = [UIColor colorNamed:kBlue600Color];
-    _badgeBackgroundView.translatesAutoresizingMaskIntoConstraints = NO;
-  }
+  _badgeBackgroundView = CreateIPHGradientView();
   _badgeBackgroundView.clipsToBounds = YES;
   _badgeBackgroundView.userInteractionEnabled = NO;
   _badgeBackgroundView.hidden = YES;
@@ -556,20 +548,48 @@ const CGFloat kSeparatorVerticalPadding = 12.0;
 
   _badgeBackgroundView.hidden = !hasVisibleBadges;
 
-  if (IsChromeNextIaEnabled()) {
-    if (hasVisibleBadges) {
-      _badgeBackgroundView.layer.cornerRadius =
-          _badgeBackgroundView.bounds.size.height / 2.0;
-    }
-  } else {
-    if (hasVisibleBadges) {
-      _containerStackView.tintColor = [UIColor colorNamed:kSolidWhiteColor];
+  if (hasVisibleBadges) {
+    _badgeBackgroundView.layer.cornerRadius =
+        _badgeBackgroundView.bounds.size.height / 2.0;
+  }
+  [self updateAvailableStateOverlayVisibility];
+}
 
-      _badgeBackgroundView.layer.cornerRadius =
-          _badgeBackgroundView.bounds.size.height / 2.0;
-    } else {
-      _containerStackView.tintColor = nil;
-    }
+// Returns YES when the shared pill background is currently visible and
+// highlighted (not neutral and not hidden).
+- (BOOL)isPillHighlighted {
+  return _badgeBackgroundView && !_badgeBackgroundView.hidden &&
+         _availableStateOverlay && _availableStateOverlay.hidden;
+}
+
+// Updates `_availableStateOverlay` and notifies `_pillBackgroundObserver` on
+// highlight transitions. Returns early when `_availableStateOverlay` is nil
+// (Page Action Menu disabled). Preserves `!_contextualPanelEntrypointAvailable`
+// unless `badgeView` is visible and explicitly opts into a neutral pill
+// (`!_badgeViewRequiresHighlightedPill`), in which case the pill stays
+// highlighted only while an active contextual panel entrypoint is visible.
+- (void)updateAvailableStateOverlayVisibility {
+  if (!_availableStateOverlay) {
+    return;
+  }
+  UIView* badgeView = self.badgeView;
+  UIView* contextualPanelView = self.contextualPanelEntrypointView;
+  BOOL badgeViewVisible = badgeView && !badgeView.hidden;
+  BOOL contextualPanelVisible =
+      contextualPanelView && !contextualPanelView.hidden;
+  BOOL hasHighlightedContent = !_contextualPanelEntrypointAvailable;
+  if (badgeViewVisible && !_badgeViewRequiresHighlightedPill) {
+    hasHighlightedContent =
+        contextualPanelVisible && !_contextualPanelEntrypointAvailable;
+  }
+  if (_availableStateOverlay.hidden != hasHighlightedContent) {
+    _availableStateOverlay.hidden = hasHighlightedContent;
+  }
+  BOOL pillHighlighted = [self isPillHighlighted];
+  if (pillHighlighted != _lastNotifiedPillHighlighted) {
+    _lastNotifiedPillHighlighted = pillHighlighted;
+    [_pillBackgroundObserver
+        badgePillBackgroundDidChangeHighlighted:pillHighlighted];
   }
 }
 

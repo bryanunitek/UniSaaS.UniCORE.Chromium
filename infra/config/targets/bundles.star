@@ -134,9 +134,23 @@ targets.bundle(
 targets.bundle(
     name = "android_14_automotive_landscape_emulator_gtests",
     targets = [
-        "android_smoke_tests",
         "android_emulator_specific_chrome_public_tests",
+        "android_smoke_tests",
+        "android_specific_chromium_gtests",  # Already includes gl_gtests.
         "chrome_public_bundle_smoke_test",
+        "chromium_gtests",
+        "chromium_gtests_for_devices_with_graphical_output",
+        "linux_flavor_specific_chromium_gtests",
+    ],
+    mixins = [
+        "force-main-user",
+    ],
+)
+
+targets.bundle(
+    name = "android_14_automotive_rel_cq_gtests",
+    targets = [
+        "chrome_public_test_apk_automotive",
     ],
     mixins = [
         "force-main-user",
@@ -356,6 +370,7 @@ targets.bundle(
     name = "android_desktop_gtests",
     targets = [
         "android_browsertests",
+        "blink_platform_unittests",
         "chrome_public_test_apk",
         "chrome_public_test_apk_desktop",
         "chrome_public_unit_test_apk",
@@ -370,6 +385,11 @@ targets.bundle(
         "x86-64",
     ],
     per_test_modifications = {
+        "blink_platform_unittests": targets.mixin(
+            ci_only = True,
+            # TODO(thiabaud): Promote out of experimental once stable.
+            experiment_percentage = 100,
+        ),
         "chrome_public_test_apk": targets.mixin(
             args = [
                 # Tests on devices with large form factor are typically slower.
@@ -2358,8 +2378,8 @@ targets.bundle(
 
 # This compiles tests which are run on Dawn standalone builders, which allows
 # us to keep compile coverage of all tests in gpu_dawn_integration_gtests_passthrough
-# and gpu_dawn_isolated_scripts even if we use gpu_common_gtests_passthrough
-# and gpu_dawn_telemetry_tests for testing.
+# and gpu_dawn_isolated_scripts even if we use gl_tests_passthrough,
+# gl_unittests, and gpu_dawn_telemetry_tests for testing.
 targets.bundle(
     name = "dawn_standalone_tests_compile_only",
     additional_compile_targets = [
@@ -2899,7 +2919,12 @@ targets.bundle(
 targets.bundle(
     name = "fuchsia_standard_passthrough_tests",
     targets = [
-        "gpu_passthrough_telemetry_tests",
+        "context_lost_passthrough_tests",
+        "expected_color_pixel_passthrough_test",
+        "gpu_process_launch_tests",
+        "hardware_accelerated_feature_tests",
+        "pixel_skia_gold_passthrough_test",
+        "screenshot_sync_passthrough_tests",
         "fuchsia_gtests",
         targets.bundle(
             targets = "fuchsia_isolated_scripts",
@@ -3040,10 +3065,24 @@ targets.bundle(
         "gl_unittests",
     ],
     per_test_modifications = {
-        "gl_tests_passthrough": targets.mixin(
-            linux_args = [
-                "--no-xvfb",
-            ],
+        "gl_tests_passthrough": targets.per_test_modification(
+            mixins = targets.mixin(
+                linux_args = [
+                    "--no-xvfb",
+                ],
+            ),
+            replacements = targets.replacements(
+                args = {
+                    "--use-gpu-in-tests": None,
+                },
+            ),
+        ),
+        "gl_unittests": targets.per_test_modification(
+            replacements = targets.replacements(
+                args = {
+                    "--use-gpu-in-tests": None,
+                },
+            ),
         ),
     },
 )
@@ -3325,27 +3364,19 @@ targets.bundle(
 targets.bundle(
     name = "gpu_angle_mac_telemetry_tests",
     targets = [
-        "gpu_webgl2_conformance_metal_passthrough_graphite_telemetry_tests",
-        "gpu_webgl_conformance_metal_passthrough_graphite_telemetry_tests",
-        "gpu_webgl_conformance_swangle_passthrough_representative_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "info_collection_tests",
+        "webgl_conformance_metal_passthrough_graphite_tests",
+        "webgl_conformance_swangle_passthrough_representative_tests",
+        "webgl2_conformance_metal_passthrough_graphite_tests",
     ],
 )
 
 targets.bundle(
     name = "gpu_angle_win_intel_nvidia_telemetry_tests",
     targets = [
-        "gpu_webgl2_conformance_d3d11_passthrough_telemetry_tests",
-        "gpu_webgl_conformance_d3d11_passthrough_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "info_collection_tests",
+        "webgl_conformance_d3d11_passthrough_tests",
+        "webgl2_conformance_d3d11_passthrough_tests",
     ],
 )
 
@@ -3383,47 +3414,6 @@ targets.bundle(
     },
 )
 
-# GPU gtests which run on both the main and FYI waterfalls.
-targets.bundle(
-    name = "gpu_common_gtests_passthrough",
-    targets = [
-        "gl_tests_passthrough",
-        "gl_unittests",
-    ],
-    per_test_modifications = {
-        "gl_tests_passthrough": targets.mixin(
-            args = [
-                "--use-gl=angle",
-            ],
-            chromeos_args = [
-                "--stop-ui",
-                targets.magic_args.CROS_GTEST_FILTER_FILE,
-            ],
-            desktop_args = [
-                "--use-gpu-in-tests",
-            ],
-            linux_args = [
-                "--no-xvfb",
-            ],
-        ),
-        "gl_unittests": [
-            targets.mixin(
-                chromeos_args = [
-                    "--stop-ui",
-                    "--test-launcher-filter-file=../../testing/buildbot/filters/chromeos.gl_unittests.filter",
-                ],
-                desktop_args = [
-                    "--use-gpu-in-tests",
-                ],
-                linux_args = [
-                    "--no-xvfb",
-                ],
-            ),
-            "skia_gold_test",
-        ],
-    },
-)
-
 targets.bundle(
     name = "gpu_common_gtests_passthrough_swiftshader",
     targets = [
@@ -3431,65 +3421,35 @@ targets.bundle(
         "gl_unittests",
     ],
     per_test_modifications = {
-        "gl_tests_passthrough": targets.mixin(
-            args = [
-                "--use-gl=angle",
-            ],
-        ),
-        "gl_unittests": [
-            "skia_gold_test",
-        ],
-    },
-)
-
-targets.bundle(
-    name = "gpu_common_gtests_validating",
-    targets = [
-        "gl_tests_validating",
-        "gl_unittests",
-    ],
-    per_test_modifications = {
-        "gl_tests_validating": targets.mixin(
-            chromeos_args = [
-                "--stop-ui",
-                targets.magic_args.CROS_GTEST_FILTER_FILE,
-            ],
-            desktop_args = [
-                "--use-gpu-in-tests",
-            ],
-            linux_args = [
-                "--no-xvfb",
-            ],
-        ),
-        "gl_unittests": [
-            targets.mixin(
-                chromeos_args = [
-                    "--stop-ui",
-                    "--test-launcher-filter-file=../../testing/buildbot/filters/chromeos.gl_unittests.filter",
-                ],
-                desktop_args = [
-                    "--use-gpu-in-tests",
-                ],
-                linux_args = [
-                    "--no-xvfb",
-                ],
+        "gl_tests_passthrough": targets.per_test_modification(
+            replacements = targets.replacements(
+                args = {
+                    "--use-gpu-in-tests": None,
+                },
             ),
-            "skia_gold_test",
-        ],
+        ),
+        "gl_unittests": targets.per_test_modification(
+            replacements = targets.replacements(
+                args = {
+                    "--use-gpu-in-tests": None,
+                },
+            ),
+        ),
     },
 )
 
 targets.bundle(
     name = "gpu_common_metal_passthrough_graphite_telemetry_tests",
     targets = [
-        "gpu_metal_passthrough_graphite_telemetry_tests",
-        "gpu_webgl_conformance_metal_passthrough_graphite_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
+        "context_lost_metal_passthrough_graphite_tests",
+        "expected_color_pixel_metal_passthrough_graphite_test",
+        "gpu_process_launch_tests",
+        "hardware_accelerated_feature_tests",
         "info_collection_tests",
+        "pixel_skia_gold_metal_passthrough_graphite_test",
+        "screenshot_sync_metal_passthrough_graphite_tests",
         "trace_test",
+        "webgl_conformance_metal_passthrough_graphite_tests",
     ],
 )
 
@@ -3685,9 +3645,14 @@ targets.bundle(
 targets.bundle(
     name = "gpu_dawn_integration_asan_gtests_passthrough",
     targets = [
-        "gpu_common_gtests_passthrough",
         "gpu_dawn_gtests",
         "gpu_dawn_gtests_no_dxc",
+
+        # Migrated individual tests below.
+        # TODO(crbug.com/541312843): Remove this comment once all tests are
+        # directly included.
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
 )
 
@@ -3696,20 +3661,30 @@ targets.bundle(
 targets.bundle(
     name = "gpu_dawn_integration_gtests_passthrough",
     targets = [
-        "gpu_common_gtests_passthrough",
         "gpu_dawn_gtests",
         "gpu_dawn_gtests_with_validation",
+
+        # Migrated individual tests below.
+        # TODO(crbug.com/541312843): Remove this comment once all tests are
+        # directly included.
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
 )
 
 targets.bundle(
     name = "gpu_dawn_integration_gtests_passthrough_win_x64",
     targets = [
-        "gpu_common_gtests_passthrough",
         "gpu_dawn_gtests",
         "gpu_dawn_gtests_no_dxc",
         "gpu_dawn_gtests_no_dxc_with_validation",
         "gpu_dawn_gtests_with_validation",
+
+        # Migrated individual tests below.
+        # TODO(crbug.com/541312843): Remove this comment once all tests are
+        # directly included.
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
 )
 
@@ -4214,38 +4189,10 @@ targets.bundle(
 targets.bundle(
     name = "gpu_desktop_passthrough_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "angle_unittests",
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
-)
-
-targets.bundle(
-    name = "gpu_fyi_and_optional_non_linux_gtests",
-    targets = [
-        # gpu_unittests is killing the Swarmed Linux GPU bots similarly to
-        # how content_unittests was: http://crbug.com/763498 .
-        "gpu_unittests",
-    ],
-)
-
-targets.bundle(
-    name = "gpu_fyi_and_optional_win_specific_gtests",
-    targets = [
-        # WebNN DirectML backend unit tests, which currently only run on
-        # Windows OS, and require physical hardware.
-        "services_webnn_unittests",
-    ],
-    per_test_modifications = {
-        "services_webnn_unittests": targets.mixin(
-            args = [
-                "--use-gpu-in-tests",
-            ],
-        ),
-    },
 )
 
 targets.bundle(
@@ -4275,14 +4222,11 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_android_arm_release_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
-        "gpu_common_gtests_validating",
-        "gpu_fyi_and_optional_non_linux_gtests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "angle_unittests",
+        "gl_tests_passthrough",
+        "gl_tests_validating",
+        "gl_unittests",
+        "gpu_unittests",
     ],
 )
 
@@ -4308,28 +4252,22 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_android_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
-        "gpu_common_gtests_validating",
-        "gpu_fyi_and_optional_non_linux_gtests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "angle_unittests",
+        "gl_tests_passthrough",
+        "gl_tests_validating",
+        "gl_unittests",
+        "gpu_unittests",
     ],
 )
 
 targets.bundle(
     name = "gpu_fyi_android_release_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
-        "gpu_common_gtests_validating",
-        "gpu_fyi_and_optional_non_linux_gtests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "angle_unittests",
+        "gl_tests_passthrough",
+        "gl_tests_validating",
+        "gl_unittests",
+        "gpu_unittests",
     ],
 )
 
@@ -4338,7 +4276,8 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_chromeos_release_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
 )
 
@@ -4410,10 +4349,6 @@ targets.bundle(
     name = "gpu_fyi_linux_wayland_release_telemetry_tests",
     targets = [
         "gpu_fyi_linux_release_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "webgl2_conformance_gles_passthrough_tests",
         "webgl_conformance_gles_passthrough_tests",
     ],
@@ -4457,37 +4392,22 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_mac_release_gtests",
     targets = [
-        "gpu_fyi_and_optional_non_linux_gtests",
-        "gpu_fyi_mac_specific_gtests",
+        "gpu_unittests",
+        "screen_capture_kit_mac_tests",
+        # Face and barcode detection unit tests, which currently only run on
+        # Mac OS, and require physical hardware.
+        "services_detection_unittests",
     ],
 )
 
 targets.bundle(
     name = "gpu_fyi_mac_release_telemetry_tests",
     targets = [
-        "gpu_webrtc_metal_passthrough_graphite_telemetry_test",
-        "gpu_webcodecs_metal_passthrough_graphite_telemetry_test",
-        "gpu_webgl2_conformance_metal_passthrough_graphite_telemetry_tests",
-        "gpu_webgl_conformance_swangle_passthrough_representative_telemetry_tests",
+        "webcodecs_metal_passthrough_graphite_tests",
+        "webgl_conformance_swangle_passthrough_representative_tests",
+        "webgl2_conformance_metal_passthrough_graphite_tests",
+        "webrtc_metal_passthrough_graphite_tests",
     ],
-)
-
-targets.bundle(
-    name = "gpu_fyi_mac_specific_gtests",
-    targets = [
-        "screen_capture_kit_mac_tests",
-        # Face and barcode detection unit tests, which currently only run on
-        # Mac OS, and require physical hardware.
-        "services_unittests",
-    ],
-    per_test_modifications = {
-        "services_unittests": targets.mixin(
-            args = [
-                "--gtest_filter=*Detection*",
-                "--use-gpu-in-tests",
-            ],
-        ),
-    },
 )
 
 targets.bundle(
@@ -4536,8 +4456,14 @@ targets.bundle(
     targets = [
         "gpu_default_and_optional_win_media_foundation_specific_gtests",
         "gpu_default_and_optional_win_specific_gtests",
-        "gpu_fyi_and_optional_non_linux_gtests",
-        "gpu_fyi_and_optional_win_specific_gtests",
+
+        # Migrated individual tests below.
+        # TODO(crbug.com/541312843): Remove this comment once all tests are
+        # directly included.
+        "gpu_unittests",
+        # WebNN DirectML backend unit tests, which currently only run on
+        # Windows OS, and require physical hardware.
+        "services_webnn_unittests",
     ],
 )
 
@@ -4551,17 +4477,13 @@ targets.bundle(
 targets.bundle(
     name = "gpu_fyi_win_release_telemetry_tests",
     targets = [
-        "gpu_webgl2_conformance_d3d11_passthrough_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "context_lost_passthrough_graphite_tests",
         "expected_color_pixel_passthrough_graphite_test",
         "pixel_skia_gold_passthrough_graphite_test",
         "trace_test",
         "screenshot_sync_passthrough_graphite_tests",
         "webcodecs_tests",
+        "webgl2_conformance_d3d11_passthrough_tests",
         "webrtc_tests",
     ],
 )
@@ -4576,12 +4498,13 @@ targets.bundle(
 targets.bundle(
     name = "gpu_linux_debug_telemetry_tests",
     targets = [
-        "gpu_passthrough_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
+        "context_lost_passthrough_tests",
+        "expected_color_pixel_passthrough_test",
+        "gpu_process_launch_tests",
+        "hardware_accelerated_feature_tests",
         "info_collection_tests",
+        "pixel_skia_gold_passthrough_test",
+        "screenshot_sync_passthrough_tests",
         "trace_test",
         "webgl_conformance_tests",
     ],
@@ -4646,14 +4569,15 @@ targets.bundle(
 targets.bundle(
     name = "gpu_mac_release_telemetry_tests",
     targets = [
-        "gpu_metal_passthrough_graphite_telemetry_tests",
-        "gpu_webgl_conformance_metal_passthrough_graphite_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
+        "context_lost_metal_passthrough_graphite_tests",
+        "expected_color_pixel_metal_passthrough_graphite_test",
+        "gpu_process_launch_tests",
+        "hardware_accelerated_feature_tests",
         "info_collection_tests",
+        "pixel_skia_gold_metal_passthrough_graphite_test",
+        "screenshot_sync_metal_passthrough_graphite_tests",
         "trace_test",
+        "webgl_conformance_metal_passthrough_graphite_tests",
     ],
 )
 
@@ -4718,12 +4642,9 @@ targets.bundle(
 targets.bundle(
     name = "gpu_win_release_gtests",
     targets = [
-        "gpu_common_gtests_passthrough",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "angle_unittests",
+        "gl_tests_passthrough",
+        "gl_unittests",
     ],
 )
 
@@ -4737,11 +4658,6 @@ targets.bundle(
 targets.bundle(
     name = "gpu_win_release_telemetry_tests",
     targets = [
-        "gpu_webgl_conformance_d3d11_passthrough_telemetry_tests",
-
-        # Migrated individual tests below.
-        # TODO(crbug.com/541312843): Remove this comment once all tests are
-        # directly included.
         "context_lost_passthrough_tests",
         "expected_color_pixel_passthrough_test",
         "gpu_process_launch_tests",
@@ -4749,6 +4665,7 @@ targets.bundle(
         "info_collection_tests",
         "pixel_skia_gold_passthrough_test",
         "screenshot_sync_passthrough_tests",
+        "webgl_conformance_d3d11_passthrough_tests",
     ],
 )
 

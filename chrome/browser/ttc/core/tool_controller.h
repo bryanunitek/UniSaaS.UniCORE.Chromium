@@ -17,22 +17,31 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
-#include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/tools/get_pointer/pointer_snapshot.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/shared_types.h"
 #include "components/actor/public/mojom/actor_types.mojom-forward.h"
-#include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/ttc/app/public/tool_types.h"
+#include "extensions/buildflags/buildflags.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "base/timer/timer.h"
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 class Profile;
 
 namespace actor {
 class ToolRequest;
 }  // namespace actor
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+namespace agent_provider {
+struct TaskRecord;
+}  // namespace agent_provider
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 namespace base {
 class ElapsedTimer;
@@ -46,6 +55,7 @@ namespace ttc {
 
 struct OpenUrlPolicyDecision;
 enum class OpenUrlPolicyReason;
+enum class PageRestrictionReason;
 class SessionControllerImpl;
 
 // Executes the session's tool calls in an actor task.
@@ -93,19 +103,24 @@ class ToolController {
   // Tool implementations. Please keep sorted, with a tool's completion
   // callbacks directly after it.
   void Click(const base::DictValue& arguments, ToolResponseCallback callback);
-#if !BUILDFLAG(IS_ANDROID)
-  void OnClickPageContentFetched(
-      actor::ActorSurfaceHandle surface_handle,
-      actor::PageTarget page_target,
-      ToolResponseCallback callback,
-      optimization_guide::AIPageContentResultOrError result);
-#endif
+  void OnClickDestinationUrlChecked(
+      actor::DomNode dom_node,
+      GURL destination_url,
+      std::optional<PageRestrictionReason> restriction);
   void CloseCurrentTab(ToolResponseCallback callback);
   void CloseCurrentWindow(ToolResponseCallback callback);
   void CloseGeminiPanel(ToolResponseCallback callback);
   void CloseVoiceInterface(ToolResponseCallback callback);
   void CreateNewTab(ToolResponseCallback callback);
   void CreateNewWindow(ToolResponseCallback callback);
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  // Unused unless `extensions_features::kApiAgentProvider` is enabled.
+  void DelegateTask(const base::DictValue& arguments,
+                    ToolResponseCallback callback);
+  void OnDelegateTaskSettled(uint64_t seq,
+                             const agent_provider::TaskRecord& record);
+  void OnDelegateTaskTimeout(uint64_t seq);
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
   void FindAndHighlight(const base::DictValue& arguments,
                         ToolResponseCallback callback);
   // Only called if the get_pointer tool is enabled.
@@ -151,13 +166,13 @@ class ToolController {
   void SelectOption(const base::DictValue& arguments,
                     ToolResponseCallback callback);
   void SetFullscreen(bool fullscreen, ToolResponseCallback callback);
-  void SetText(const base::DictValue& arguments, ToolResponseCallback callback);
   void SiteBasedSearch(const base::DictValue& arguments,
                        ToolResponseCallback callback);
   void SwitchTab(const base::DictValue& arguments,
                  ToolResponseCallback callback);
   void TranslatePage(const base::DictValue& arguments,
                      ToolResponseCallback callback);
+  void Type(const base::DictValue& arguments, ToolResponseCallback callback);
   void UndoCloseTab(ToolResponseCallback callback);
 
   // Runs the tool request returned by `create_action` against the contents
@@ -201,6 +216,23 @@ class ToolController {
   // Whether any tool call in `current_turn_` has failed. Remaining or
   // subsequent calls from a failed turn are cancelled without running.
   bool current_turn_failed_ = false;
+
+  // Held while an async `GetPageRestrictionForNavigation()` check for
+  // `Click(new_tab=true)` is in flight so the callback's `PendingAsyncEvent`
+  // is destroyed with `ToolController` before `AggregatedJournal` shuts down.
+  ToolResponseCallback pending_click_callback_;
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  // Unused unless `extensions_features::kApiAgentProvider` is enabled.
+  // TODO(b/594010661): Temporarily owns the delegation timeout and sequence
+  // counter until AgentProviderService supports task timeouts and cancellation.
+  uint64_t delegate_task_seq_ = 0;
+  ToolResponseCallback delegate_task_callback_;
+  base::OneShotTimer delegate_task_timeout_;
+  // Maps 1-based model-facing `agent_id` handles (`index + 1`) to extension
+  // IDs for this session. Handles never shift if extensions load or unload.
+  std::vector<std::string> delegate_task_agent_ids_;
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
   base::WeakPtrFactory<ToolController> weak_factory_{this};
 };

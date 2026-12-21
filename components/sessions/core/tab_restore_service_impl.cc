@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -594,7 +595,7 @@ class TabRestoreServiceImpl::PersistenceDelegate
   void OnNavigationEntriesDeleted() override;
   void OnEntriesModified() override;
   void OnRestoreEntryById(SessionID id,
-                          Entries::const_iterator entry_iterator) override;
+                          Entries::const_iterator removed_entry) override;
   void OnAddEntry() override;
 
   void set_tab_restore_service_helper(
@@ -859,13 +860,10 @@ void TabRestoreServiceImpl::PersistenceDelegate::ScheduleFullRewrite() {
 
 void TabRestoreServiceImpl::PersistenceDelegate::OnRestoreEntryById(
     SessionID id,
-    Entries::const_iterator entry_iterator) {
-  size_t index = 0;
+    Entries::const_iterator removed_entry) {
   const Entries& entries = tab_restore_service_helper_->entries();
-  for (auto j = entries.begin(); j != entry_iterator && j != entries.end();
-       ++j, ++index) {
-  }
-  if (static_cast<int>(index) < entries_to_write_) {
+  if (removed_entry != entries.end() &&
+      std::distance(entries.begin(), removed_entry) < entries_to_write_) {
     entries_to_write_--;
   }
   command_storage_manager_->ScheduleCommand(CreateRestoredEntryCommand(id));
@@ -1920,9 +1918,8 @@ const TabRestoreService::Entries& TabRestoreServiceImpl::entries() const {
   return helper_.entries();
 }
 
-std::vector<LiveTab*> TabRestoreServiceImpl::RestoreMostRecentEntry(
-    LiveTabContext* context) {
-  return helper_.RestoreMostRecentEntry(context);
+void TabRestoreServiceImpl::RestoreMostRecentEntry(LiveTabContext* context) {
+  helper_.RestoreMostRecentEntry(context);
 }
 
 void TabRestoreServiceImpl::RemoveEntryById(SessionID id) {
@@ -1933,7 +1930,7 @@ void TabRestoreServiceImpl::RemoveLeastRecentlyUsedEntries(int num_to_remove) {
   helper_.RemoveLeastRecentlyUsedEntries(num_to_remove);
 }
 
-std::optional<std::vector<LiveTab*>> TabRestoreServiceImpl::RestoreEntryById(
+TabRestoreService::RestoreResult TabRestoreServiceImpl::RestoreEntryById(
     LiveTabContext* context,
     SessionID id,
     ui::mojom::WindowOpenDisposition disposition) {

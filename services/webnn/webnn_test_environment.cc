@@ -27,7 +27,7 @@
 
 #if BUILDFLAG(WEBNN_USE_TFLITE) || BUILDFLAG(WEBNN_USE_LITERT)
 #include "services/webnn/host/weights_file_creator_impl.h"
-#include "services/webnn/public/cpp/in_process_context_provider.h"  // nogncheck
+#include "services/webnn/in_process_context_provider.h"
 #endif
 
 #if BUILDFLAG(WEBNN_USE_LITERT)
@@ -277,17 +277,14 @@ class InProcessFallbackContextProvider : public mojom::WebNNContextProvider {
     WeightsFileCreatorImpl::Create(
         weights_file_creator.InitWithNewPipeAndPassReceiver(), url::Origin(),
         is_incognito_);
-    mojo::ScopedMessagePipeHandle in_process_pipe =
-        webnn::CreateInProcessContextProvider(
-            weights_file_creator.PassPipe(), task_runner_,
+    WebGPUContextHelperCallback webgpu_context_helper;
 #if BUILDFLAG(WEBNN_USE_LITERT)
-            base::BindRepeating(&CreateTestWebGpuContext)
-#else
-            WebGPUContextHelperCallback()
+    webgpu_context_helper = base::BindRepeating(&CreateTestWebGpuContext);
 #endif
-        );
-    in_process_remote_.Bind(mojo::PendingRemote<mojom::WebNNContextProvider>(
-        std::move(in_process_pipe), 0u));
+    BindInProcessContextProvider(
+        in_process_remote_.BindNewPipeAndPassReceiver(),
+        std::move(weights_file_creator), task_runner_,
+        std::move(webgpu_context_helper));
   }
 #endif  // BUILDFLAG(WEBNN_USE_TFLITE) || BUILDFLAG(WEBNN_USE_LITERT)
 
@@ -358,7 +355,8 @@ void FakeWebNNBrowserHostForTesting::RequestCompilerContext(
         compiler_host_receiver,
     RequestCompilerContextCallback callback) {
 #if BUILDFLAG(IS_APPLE)
-  if (!base::FeatureList::IsEnabled(mojom::features::kWebNNCompilerProcess) ||
+  if (context_options->device == mojom::Device::kCpu ||
+      !base::FeatureList::IsEnabled(mojom::features::kWebNNCompilerProcess) ||
       !base::FeatureList::IsEnabled(mojom::features::kWebNNCoreML)) {
     std::move(callback).Run(false);
     return;
@@ -499,6 +497,22 @@ void WebNNTestEnvironment::BindWebNNContextProvider(
           std::move(gpu_process_remote), is_incognito,
           task_environment_->GetMainThreadTaskRunner()),
       std::move(pending_receiver));
+  pending_receiver_count_++;
+}
+
+void WebNNTestEnvironment::BindGpuProcessWebNNContextProvider(
+    mojo::PendingReceiver<mojom::WebNNContextProvider> pending_receiver,
+    bool is_incognito,
+    bool are_third_party_cookies_blocked) {
+  constexpr int32_t kFakeClientIdForTesting = 0;
+  constexpr uint64_t kFakeClientTracingIdForTesting = 0;
+
+  context_provider_->BindWebNNContextProvider(
+      std::move(pending_receiver),
+      {.is_incognito = is_incognito,
+       .are_third_party_cookies_blocked = are_third_party_cookies_blocked,
+       .client_id = kFakeClientIdForTesting,
+       .client_tracing_id = kFakeClientTracingIdForTesting});
   pending_receiver_count_++;
 }
 

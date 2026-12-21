@@ -11,6 +11,7 @@
 #import <set>
 
 #import "base/check.h"
+#import "base/check_is_test.h"
 #import "base/memory/raw_ptr.h"
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/contextual_search/contextual_search_service.h"
@@ -27,6 +28,7 @@
 #import "ios/chrome/browser/cobrowse/model/cobrowse_browser_agent.h"
 #import "ios/chrome/browser/cobrowse/model/cobrowse_context.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_cobrowse_omnibox_client.h"
+#import "ios/chrome/browser/composebox/coordinator/composebox_input_plate_coordinator+testing.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_input_plate_mediator.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_omnibox_client.h"
 #import "ios/chrome/browser/composebox/debugger/composebox_debugger_logger.h"
@@ -55,11 +57,11 @@
 #import "ios/chrome/browser/location_bar/model/web_location_bar_delegate.h"
 #import "ios/chrome/browser/location_bar/model/web_location_bar_impl.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_model_delegate_ios.h"
-#import "ios/chrome/browser/location_bar/ui_bundled/location_bar_url_loader.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/omnibox/coordinator/omnibox_coordinator.h"
 #import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_focus_delegate.h"
+#import "ios/chrome/browser/omnibox/ui/text_field_view_containing.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
@@ -79,12 +81,9 @@
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_utils.h"
-#import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
-#import "ios/chrome/browser/url_loading/model/url_loading_params.h"
-#import "ios/chrome/browser/url_loading/model/url_loading_util.h"
 #import "ios/chrome/browser/variations/model/client/variations_client_service.h"
 #import "ios/chrome/browser/variations/model/client/variations_client_service_factory.h"
-#import "ios/chrome/browser/web/model/web_navigation_util.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/common/channel_info.h"
 #import "ios/public/provider/chrome/browser/voice_search/voice_search_api.h"
 #import "ios/public/provider/chrome/browser/voice_search/voice_search_coordinator_delegate.h"
@@ -93,7 +92,6 @@
 #import "services/network/public/cpp/shared_url_loader_factory.h"
 #import "third_party/omnibox_proto/searchbox_config.pb.h"
 #import "third_party/omnibox_proto/tool_mode.pb.h"
-#import "ui/base/mojom/window_open_disposition.mojom-shared.h"
 
 namespace {
 const size_t kMaxURLDisplayChars = 32 * 1024;
@@ -113,6 +111,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
     case ComposeboxEntrypoint::kNTPPlusButton:
       return contextual_search::ContextualSearchSource::kNewTabPage;
     case ComposeboxEntrypoint::kNTPFakebox:
+    case ComposeboxEntrypoint::kVoiceSearch:
     case ComposeboxEntrypoint::kOther:
       return contextual_search::ContextualSearchSource::kOmnibox;
     case ComposeboxEntrypoint::kCobrowse:
@@ -148,7 +147,6 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
     ComposeboxPickerPresenterDataSource,
     ComposeboxPickerPresenterDelegate,
     LocationBarModelDelegateWebStateProvider,
-    LocationBarURLLoader,
     OmniboxFocusDelegate,
     UINavigationControllerDelegate,
     UIViewControllerTransitioningDelegate,
@@ -168,8 +166,11 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   ChromeCoordinator* _voiceSearchCoordinator;
   /// The entrypoing from which the coordinator was invoked.
   ComposeboxEntrypoint _entrypoint;
-  /// Optional query inserted into the omnibox at start.
+  /// Pending query applied to the omnibox on focus.
   NSString* _query;
+  /// Whether `_query` should be applied via `-refineWithText:` instead of
+  /// `-insertTextToOmnibox:`.
+  BOOL _refinePendingQueryOnFocus;
   /// The URLLoader to pass to the mediator.
   __weak id<ComposeboxURLLoader> _URLLoader;
   /// Coordinator of the omnibox.
@@ -201,7 +202,9 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   self = [super initWithBaseViewController:baseViewController browser:browser];
   if (self) {
     _entrypoint = focusParams.entrypoint;
-    _query = focusParams.query;
+    _query = [focusParams.query copy];
+    _refinePendingQueryOnFocus =
+        (_entrypoint == ComposeboxEntrypoint::kVoiceSearch);
     _URLLoader = URLLoader;
     _theme = theme;
     // If there a shared metrics recorder, reuse it to maintain the same
@@ -213,6 +216,53 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   }
   return self;
 }
+
+#pragma mark - Public
+
+- (void)showOmniboxDebugUI {
+  [_omniboxCoordinator toggleOmniboxDebuggerView];
+}
+
+- (void)endEditing {
+  [_omniboxCoordinator endEditing];
+}
+
+- (void)hideComposeboxMenu {
+  if (IsComposeboxPlusButtonBottomSheet()) {
+    [_menuCoordinator dismissMenu];
+  } else {
+    [_viewController dismissContextMenu];
+  }
+}
+
+- (void)focusComposebox {
+  if (_entrypoint == ComposeboxEntrypoint::kCobrowse &&
+      _viewController.view.hidden) {
+    return;
+  }
+  [_omniboxCoordinator focusOmnibox];
+}
+
+- (void)updateTheme:(ComposeboxTheme*)theme {
+  _theme = theme;
+  [_viewController updateTheme:theme];
+}
+
+- (void)setToolMode:(omnibox::ToolMode)toolMode {
+  [_mediator setToolMode:toolMode];
+}
+
+- (void)stopVoiceSearch {
+  [self stopVoiceSearchCoordinator];
+}
+
+#pragma mark - Properties
+
+- (UIViewController*)inputViewController {
+  return _viewController;
+}
+
+#pragma mark - ChromeCoordinator
 
 - (void)start {
   _viewController =
@@ -228,10 +278,7 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   _pickerPresenter.dataSource = self;
   _pickerPresenter.metricsRecorder = _metricsRecorder;
 
-  if (_entrypoint == ComposeboxEntrypoint::kNTPAIMButton) {
-    [_metricsRecorder
-        recordAiModeActivationSource:AiModeActivationSource::kNTPButton];
-  }
+  [_metricsRecorder recordAiModeActivation];
 
   if (!IsVoiceSearchEvolutionPhase1Enabled()) {
     _voiceSearchController =
@@ -308,7 +355,6 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   }
 
   _locationBar = std::make_unique<WebLocationBarImpl>(self);
-  _locationBar->SetURLLoader(self);
   _locationBarModelDelegate.reset(
       new LocationBarModelDelegateIOS(self, self.profile));
   _locationBarModel = std::make_unique<LocationBarModelImpl>(
@@ -369,6 +415,8 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
 
   _metricsRecorder.contextualSearchMetricsRecorder = nullptr;
 
+  _query = nil;
+  _refinePendingQueryOnFocus = NO;
   [self stopVoiceSearchCoordinator];
   _viewController.mutator = nil;
   _viewController = nil;
@@ -391,53 +439,19 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   _focusParams = nullptr;
 }
 
-- (UIViewController*)inputViewController {
-  return _viewController;
-}
-
-/// Shows the debug UI.
-- (void)showOmniboxDebugUI {
-  [_omniboxCoordinator toggleOmniboxDebuggerView];
-}
-
-- (void)endEditing {
-  [_omniboxCoordinator endEditing];
-}
-
-- (void)hideComposeboxMenu {
-  if (IsComposeboxPlusButtonBottomSheet()) {
-    [_menuCoordinator dismissMenu];
-  } else {
-    [_viewController dismissContextMenu];
-  }
-}
-
-- (void)focusComposebox {
-  if (_entrypoint == ComposeboxEntrypoint::kCobrowse &&
-      _viewController.view.hidden) {
-    return;
-  }
-  [_omniboxCoordinator focusOmnibox];
-}
-
-- (void)updateTheme:(ComposeboxTheme*)theme {
-  _theme = theme;
-  [_viewController updateTheme:theme];
-}
-
-- (void)setToolMode:(omnibox::ToolMode)toolMode {
-  [_mediator setToolMode:toolMode];
-}
-
 #pragma mark - ComposeboxInputPlateViewControllerDelegate
 
 - (void)composeboxViewController:
             (ComposeboxInputPlateViewController*)composeboxViewController
                  didTapMicButton:(UIButton*)micButton {
+  if (!_mediator || !_viewController || _voiceSearchCoordinator) {
+    return;
+  }
   [_metricsRecorder recordVoiceSearchButtonUsed];
+  VoiceSearchEntryPoint entryPoint = _mediator.voiceSearchEntryPoint;
 
   if (IsVoiceSearchEvolutionPhase1Enabled()) {
-    [self startVoiceSearchCoordinator];
+    [self startVoiceSearchCoordinatorFromEntryPoint:entryPoint];
     return;
   }
 
@@ -455,7 +469,8 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   [layoutGuideCenter referenceView:micButton underName:kVoiceSearchButtonGuide];
 
   [_voiceSearchController startRecognitionOnViewController:_viewController
-                                                  webState:webState];
+                                                  webState:webState
+                                                entryPoint:entryPoint];
 }
 
 - (void)composeboxViewController:
@@ -639,44 +654,6 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   [self createMenuCoordinatorForInputState:state];
 }
 
-#pragma mark - LocationBarURLLoader
-
-- (void)loadGURLFromLocationBar:(const GURL&)url
-                               postContent:
-                                   (TemplateURLRef::PostContent*)postContent
-                                transition:(ui::PageTransition)transition
-                               disposition:
-                                   (ui::mojom::WindowOpenDisposition)disposition
-    destination_url_entered_without_scheme:
-        (bool)destination_url_entered_without_scheme {
-  if (url.SchemeIs(url::kJavaScriptScheme)) {
-    // Not managed in the proto.
-    return;
-  } else {
-    web::NavigationManager::WebLoadParams web_params =
-        web_navigation_util::CreateWebLoadParams(url, transition, postContent);
-    if (destination_url_entered_without_scheme) {
-      web_params.https_upgrade_type = web::HttpsUpgradeType::kOmnibox;
-    }
-    bool isIncognito = self.profile->IsOffTheRecord();
-
-    NSMutableDictionary<NSString*, NSString*>* combinedExtraHeaders =
-        [web_navigation_util::VariationHeadersForURL(url, isIncognito)
-            mutableCopy];
-    [combinedExtraHeaders addEntriesFromDictionary:web_params.extra_headers];
-    web_params.extra_headers = [combinedExtraHeaders copy];
-    UrlLoadParams params = UrlLoadParams::InNewTab(web_params);
-    params.disposition = disposition;
-    params.in_incognito = isIncognito;
-    if (params.disposition == ui::mojom::WindowOpenDisposition::kCurrentTab) {
-      params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
-    }
-    UrlLoadingBrowserAgent::FromBrowser(self.browser)->Load(params);
-  }
-
-  [self dismissComposebox];
-}
-
 #pragma mark - LocationBarModelDelegateWebStateProvider
 
 - (web::WebState*)webStateForLocationBarModelDelegate:
@@ -697,13 +674,9 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
 #pragma mark - OmniboxFocusDelegate
 
 - (void)omniboxDidBecomeFirstResponder {
-  // When the omnibox is focused the first time, set the initial `_query` if
-  // there is one. This can be used by features like QR code scanner to write
-  // URLs in the omnibox.
-  if (_query) {
-    [_omniboxCoordinator insertTextToOmnibox:_query];
-    _query = nil;
-  }
+  // Apply any pending `_query` when the omnibox gains focus (for example, from
+  // QR code scanner or Voice Search Stop-to-Edit).
+  [self applyPendingQuery];
   [_mediator setOmniboxFocused:YES];
 }
 
@@ -719,6 +692,8 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
 - (void)voiceSearchCoordinator:(ChromeCoordinator*)coordinator
              didRecognizeQuery:(NSString*)query {
   CHECK_EQ(coordinator, _voiceSearchCoordinator);
+  _query = nil;
+  _refinePendingQueryOnFocus = NO;
   [self stopVoiceSearchCoordinator];
   [_mediator sendVoiceSearchQuery:query];
 }
@@ -727,102 +702,38 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
         didRequestEditingQuery:(NSString*)query {
   CHECK_EQ(coordinator, _voiceSearchCoordinator);
   [self stopVoiceSearchCoordinator];
+  if (!query.length) {
+    _query = nil;
+    _refinePendingQueryOnFocus = NO;
+    [self focusComposebox];
+    return;
+  }
+  // Assign `_query` before focusing so synchronous
+  // `-omniboxDidBecomeFirstResponder` callbacks cannot consume a stale query.
+  _query = [query copy];
+  _refinePendingQueryOnFocus = YES;
   [self focusComposebox];
-  if ([_omniboxCoordinator isOmniboxFirstResponder]) {
-    [_omniboxCoordinator insertTextToOmnibox:query];
+  if (_query && [_omniboxCoordinator isOmniboxFirstResponder]) {
+    [self applyPendingQuery];
   }
 }
 
 - (void)voiceSearchCoordinatorDidFinish:(ChromeCoordinator*)coordinator {
   CHECK_EQ(coordinator, _voiceSearchCoordinator);
+  _query = nil;
+  _refinePendingQueryOnFocus = NO;
   [self stopVoiceSearchCoordinator];
 }
 
 - (void)voiceSearchCoordinatorDidRequestRetry:(ChromeCoordinator*)coordinator {
+  _query = nil;
+  _refinePendingQueryOnFocus = NO;
   if (!_viewController) {
     return;
   }
   // Keeps this composebox and its state.
-  [self startVoiceSearchCoordinator];
-}
-
-#pragma mark - Private helpers
-
-// Starts a new Voice Search coordinator over the composebox.
-- (void)startVoiceSearchCoordinator {
-  [self stopVoiceSearchCoordinator];
-  _voiceSearchCoordinator = ios::provider::CreateVoiceSearchCoordinator(
-      _viewController, self.browser, self);
-  [_voiceSearchCoordinator start];
-}
-
-// Stops the Voice Search coordinator, if any.
-- (void)stopVoiceSearchCoordinator {
-  [_voiceSearchCoordinator stop];
-  _voiceSearchCoordinator = nil;
-}
-
-/// Updates the active tool mode in the composebox, toggling it off if it's
-/// already active, and records associated metrics.
-- (void)selectTool:(ComposeboxMode)toolMode
-    activationSource:(AiModeActivationSource)activationSource {
-  [_mediator toggleToolMode:ToolModeForComposeboxMode(toolMode)
-           activationSource:activationSource];
-}
-
-/// Dismisses the composebox via a command to the browser coordinator.
-- (void)dismissComposebox {
-  id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
-      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
-  [browserCoordinatorHandler hideComposebox];
-}
-
-/// Displays a snackbar error indicating the maximum number of attachments has
-/// been reached.
-- (void)showMaxAttachmentSnackbarError {
-  [self createSnackbarPresenterIfNeeded];
-  CGFloat offset = _viewController.keyboardHeight;
-  if (_theme.isBottomInputPlate) {
-    offset += _viewController.inputHeight + kSnackbarBottomMargin;
-  }
-  [_snackbarPresenter
-      showSnackbarForAttachmentLimit:[_mediator remainingAttachmentCapacity]
-                        bottomOffset:offset];
-}
-
-/// Displays a snackbar error indicating that attachment failed to be added.
-- (void)showUnableToAddAttachmentSnackbarError {
-  [self createSnackbarPresenterIfNeeded];
-  CGFloat offset = _viewController.keyboardHeight;
-  if (_theme.isBottomInputPlate) {
-    offset += _viewController.inputHeight + kSnackbarBottomMargin;
-  }
-  [_snackbarPresenter showUnableToAddAttachmentSnackbarWithBottomOffset:offset];
-}
-
-- (void)createSnackbarPresenterIfNeeded {
-  if (_snackbarPresenter) {
-    return;
-  }
-  _snackbarPresenter =
-      [[ComposeboxSnackbarPresenter alloc] initWithBrowser:self.browser];
-}
-
-// Creates a new menu coordinator for the given input state.
-- (void)createMenuCoordinatorForInputState:(ComposeboxUIInputState*)state {
-  if (_menuCoordinator) {
-    [_menuCoordinator stop];
-  }
-  _menuCoordinator = [[ComposeboxMenuCoordinator alloc]
-      initWithBaseViewController:_viewController
-                         browser:self.browser
-          preselectedAttachments:_mediator.currentAttachmentSelection
-                      inputState:state
-                 metricsRecorder:_metricsRecorder
-                      entrypoint:_entrypoint];
-  _menuCoordinator.inputPlateDelegate = self;
-  _menuCoordinator.delegate = self;
-  [_menuCoordinator start];
+  [self startVoiceSearchCoordinatorFromEntryPoint:VoiceSearchEntryPoint::
+                                                      kRetrySnackbar];
 }
 
 #pragma mark - ComposeboxPickerPresenterDelegate
@@ -1030,6 +941,132 @@ omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
   if (_entrypoint == ComposeboxEntrypoint::kCobrowse) {
     _viewController.view.hidden = NO;
   }
+}
+
+#pragma mark - Private
+
+// Applies and clears any pending `_query` on the omnibox. Voice Search
+// Stop-to-Edit queries replace omnibox text via `-refineWithText:` and notify
+// VoiceOver; other callers (such as QR scanner) preserve the non-autocomplete
+// `-insertTextToOmnibox:` path.
+- (void)applyPendingQuery {
+  NSString* query = _query;
+  BOOL shouldRefine = _refinePendingQueryOnFocus;
+  _query = nil;
+  _refinePendingQueryOnFocus = NO;
+  if (!query.length) {
+    return;
+  }
+  if (shouldRefine) {
+    [_omniboxCoordinator refineWithText:query];
+    [_mediator notifyVoiceSearchTranscriptForEditingInserted:query];
+    UIView<TextFieldViewContaining>* editView = _omniboxCoordinator.editView;
+    UIView* accessibilityTarget = editView.textFieldView ?: editView;
+    if (accessibilityTarget) {
+      UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,
+                                      accessibilityTarget);
+    }
+    return;
+  }
+  [_omniboxCoordinator insertTextToOmnibox:query];
+}
+
+// Starts a new Voice Search coordinator over the composebox, attributed to
+// `entryPoint`.
+- (void)startVoiceSearchCoordinatorFromEntryPoint:
+    (VoiceSearchEntryPoint)entryPoint {
+  [self stopVoiceSearchCoordinator];
+  [_mediator notifyVoiceSearchStarting];
+  _voiceSearchCoordinator = ios::provider::CreateVoiceSearchCoordinator(
+      _viewController, self.browser, self, entryPoint);
+  [_voiceSearchCoordinator start];
+}
+
+// Stops the Voice Search coordinator, if any.
+- (void)stopVoiceSearchCoordinator {
+  [_voiceSearchCoordinator stop];
+  _voiceSearchCoordinator = nil;
+}
+
+// Updates the active tool mode in the composebox, toggling it off if it is
+// already active, and records associated metrics.
+- (void)selectTool:(ComposeboxMode)toolMode
+    activationSource:(AiModeActivationSource)activationSource {
+  [_mediator toggleToolMode:ToolModeForComposeboxMode(toolMode)
+           activationSource:activationSource];
+}
+
+// Dismisses the composebox via a command to the browser coordinator.
+- (void)dismissComposebox {
+  id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
+  [browserCoordinatorHandler hideComposebox];
+}
+
+// Displays a snackbar error indicating the maximum number of attachments has
+// been reached.
+- (void)showMaxAttachmentSnackbarError {
+  [self createSnackbarPresenterIfNeeded];
+  CGFloat offset = _viewController.keyboardHeight;
+  if (_theme.isBottomInputPlate) {
+    offset += _viewController.inputHeight + kSnackbarBottomMargin;
+  }
+  [_snackbarPresenter
+      showSnackbarForAttachmentLimit:[_mediator remainingAttachmentCapacity]
+                        bottomOffset:offset];
+}
+
+// Displays a snackbar error indicating that attachment failed to be added.
+- (void)showUnableToAddAttachmentSnackbarError {
+  [self createSnackbarPresenterIfNeeded];
+  CGFloat offset = _viewController.keyboardHeight;
+  if (_theme.isBottomInputPlate) {
+    offset += _viewController.inputHeight + kSnackbarBottomMargin;
+  }
+  [_snackbarPresenter showUnableToAddAttachmentSnackbarWithBottomOffset:offset];
+}
+
+// Lazily creates the snackbar presenter if it has not been initialized yet.
+- (void)createSnackbarPresenterIfNeeded {
+  if (_snackbarPresenter) {
+    return;
+  }
+  _snackbarPresenter =
+      [[ComposeboxSnackbarPresenter alloc] initWithBrowser:self.browser];
+}
+
+// Creates a new menu coordinator for the given input state.
+- (void)createMenuCoordinatorForInputState:(ComposeboxUIInputState*)state {
+  [_menuCoordinator stop];
+  _menuCoordinator = [[ComposeboxMenuCoordinator alloc]
+      initWithBaseViewController:_viewController
+                         browser:self.browser
+          preselectedAttachments:_mediator.currentAttachmentSelection
+                      inputState:state
+                 metricsRecorder:_metricsRecorder
+                      entrypoint:_entrypoint];
+  _menuCoordinator.inputPlateDelegate = self;
+  _menuCoordinator.delegate = self;
+  [_menuCoordinator start];
+}
+
+#pragma mark - Testing
+
+- (void)setOmniboxCoordinatorForTesting:
+    (OmniboxCoordinator*)omniboxCoordinator {
+  CHECK_IS_TEST();
+  _omniboxCoordinator = omniboxCoordinator;
+}
+
+- (void)setMediatorForTesting:(ComposeboxInputPlateMediator*)mediator {
+  CHECK_IS_TEST();
+  _mediator = mediator;
+}
+
+- (void)setVoiceSearchCoordinatorForTesting:
+    (ChromeCoordinator*)voiceSearchCoordinator {
+  CHECK_IS_TEST();
+  _voiceSearchCoordinator = voiceSearchCoordinator;
 }
 
 @end

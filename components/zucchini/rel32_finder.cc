@@ -4,10 +4,20 @@
 
 #include "components/zucchini/rel32_finder.h"
 
-#include <algorithm>
+#include <stddef.h>
+#include <stdint.h>
 
+#include <algorithm>
+#include <deque>
+
+#include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/numerics/safe_conversions.h"
+#include "components/zucchini/address_translator.h"
+#include "components/zucchini/algorithm.h"
+#include "components/zucchini/arm_utils.h"
+#include "components/zucchini/buffer_view.h"
+#include "components/zucchini/image_utils.h"
 
 namespace zucchini {
 
@@ -21,15 +31,14 @@ Abs32GapFinder::Abs32GapFinder(ConstBufferView image,
       region_end_(region.end()),
       abs32_end_(abs32_locations.end()),
       abs32_width_(abs32_width) {
-  DCHECK_GT(abs32_width, size_t(0));
+  DCHECK_GT(abs32_width, 0U);
   DCHECK_GE(region.begin(), image.begin());
   DCHECK_LE(region.end(), image.end());
 
   const offset_t begin_offset =
       base::checked_cast<offset_t>(region.begin() - image.begin());
   // Find the first |abs32_cur_| with |*abs32_cur_ >= begin_offset|.
-  abs32_cur_ = std::lower_bound(abs32_locations.begin(), abs32_locations.end(),
-                                begin_offset);
+  abs32_cur_ = std::ranges::lower_bound(abs32_locations, begin_offset);
 
   // Find lower boundary, accounting for the possibility that |abs32_cur_[-1]|
   // may straddle across |region.begin()|.
@@ -100,10 +109,10 @@ Rel32Finder::NextIterators Rel32FinderIntel::SetResult(
     uint32_t opcode_size,
     bool can_point_outside_section) {
   offset_t location = base::checked_cast<offset_t>(
-      (UNSAFE_TODO(cursor + opcode_size)) - image_.begin());
-  rva_t location_rva = offset_to_rva_.Convert(location);
+      (UNSAFE_TODO(cursor + opcode_size)) - image().begin());
+  rva_t location_rva = offset_to_rva().Convert(location);
   DCHECK_NE(location_rva, kInvalidRva);
-  rva_t target_rva = location_rva + 4 + image_.read<uint32_t>(location);
+  rva_t target_rva = location_rva + 4 + image().read<uint32_t>(location);
   rel32_ = {location, target_rva, can_point_outside_section};
   return {UNSAFE_TODO(cursor + 1), UNSAFE_TODO(cursor + (opcode_size + 4))};
 }
@@ -174,16 +183,16 @@ Rel32Finder::NextIterators Rel32FinderX64::Scan(ConstBufferView region) {
 
 /******** Rel32FinderArm ********/
 
-template <typename ADDR_TYPE>
-Rel32FinderArm<ADDR_TYPE>::Rel32FinderArm(ConstBufferView image,
-                                          const AddressTranslator& translator)
+template <typename AddrType>
+Rel32FinderArm<AddrType>::Rel32FinderArm(ConstBufferView image,
+                                         const AddressTranslator& translator)
     : Rel32Finder(image, translator) {}
 
-template <typename ADDR_TYPE>
-Rel32FinderArm<ADDR_TYPE>::~Rel32FinderArm() = default;
+template <typename AddrType>
+Rel32FinderArm<AddrType>::~Rel32FinderArm() = default;
 
-template <typename ADDR_TYPE>
-Rel32Finder::NextIterators Rel32FinderArm<ADDR_TYPE>::SetResult(
+template <typename AddrType>
+Rel32Finder::NextIterators Rel32FinderArm<AddrType>::SetResult(
     Result result,
     ConstBufferView::const_iterator cursor,
     int instr_size) {
@@ -192,9 +201,9 @@ Rel32Finder::NextIterators Rel32FinderArm<ADDR_TYPE>::SetResult(
 }
 
 // SetResult() for end of scan.
-template <typename ADDR_TYPE>
-Rel32Finder::NextIterators Rel32FinderArm<ADDR_TYPE>::SetEmptyResult() {
-  rel32_ = {kInvalidOffset, kInvalidOffset, ADDR_TYPE::ADDR_NONE};
+template <typename AddrType>
+Rel32Finder::NextIterators Rel32FinderArm<AddrType>::SetEmptyResult() {
+  rel32_ = {kInvalidOffset, kInvalidOffset, AddrType::kAddrNone};
   return {nullptr, nullptr};
 }
 
@@ -213,15 +222,15 @@ Rel32Finder::NextIterators Rel32FinderAArch32::ScanA32(ConstBufferView region) {
     return SetEmptyResult();
   }
   ConstBufferView::const_iterator cursor = region.begin();
-  UNSAFE_TODO(cursor += IncrementForAlignCeil4(cursor - image_.begin()));
+  UNSAFE_TODO(cursor += IncrementForAlignCeil4(cursor - image().begin()));
   for (; region.end() - cursor >= 4; UNSAFE_TODO(cursor += 4)) {
-    offset_t offset = base::checked_cast<offset_t>(cursor - image_.begin());
+    offset_t offset = base::checked_cast<offset_t>(cursor - image().begin());
     AArch32Rel32Translator translator;
-    rva_t instr_rva = offset_to_rva_.Convert(offset);
-    uint32_t code32 = translator.FetchArmCode32(image_, offset);
+    rva_t instr_rva = offset_to_rva().Convert(offset);
+    uint32_t code32 = translator.FetchArmCode32(image(), offset);
     rva_t target_rva = kInvalidRva;
     if (translator.ReadA24(instr_rva, code32, &target_rva)) {
-      return SetResult({offset, target_rva, AArch32Rel32Translator::ADDR_A24},
+      return SetResult({offset, target_rva, AArch32Rel32Translator::kAddrA24},
                        cursor, 4);
     }
   }
@@ -234,32 +243,32 @@ Rel32Finder::NextIterators Rel32FinderAArch32::ScanT32(ConstBufferView region) {
     return SetEmptyResult();
   }
   ConstBufferView::const_iterator cursor = region.begin();
-  UNSAFE_TODO(cursor += IncrementForAlignCeil2(cursor - image_.begin()));
+  UNSAFE_TODO(cursor += IncrementForAlignCeil2(cursor - image().begin()));
   while (region.end() - cursor >= 2) {
-    offset_t offset = base::checked_cast<offset_t>(cursor - image_.begin());
+    offset_t offset = base::checked_cast<offset_t>(cursor - image().begin());
     AArch32Rel32Translator translator;
-    AArch32Rel32Translator::AddrType type = AArch32Rel32Translator::ADDR_NONE;
-    rva_t instr_rva = offset_to_rva_.Convert(offset);
-    uint16_t code16 = translator.FetchThumb2Code16(image_, offset);
+    AArch32Rel32Translator::AddrType type = AArch32Rel32Translator::kAddrNone;
+    rva_t instr_rva = offset_to_rva().Convert(offset);
+    uint16_t code16 = translator.FetchThumb2Code16(image(), offset);
     int instr_size = GetThumb2InstructionSize(code16);
     rva_t target_rva = kInvalidRva;
     if (instr_size == 2) {  // 16-bit THUMB2 instruction.
       if (translator.ReadT8(instr_rva, code16, &target_rva)) {
-        type = AArch32Rel32Translator::ADDR_T8;
+        type = AArch32Rel32Translator::kAddrT8;
       } else if (translator.ReadT11(instr_rva, code16, &target_rva)) {
-        type = AArch32Rel32Translator::ADDR_T11;
+        type = AArch32Rel32Translator::kAddrT11;
       }
     } else {  // |instr_size == 4|: 32-bit THUMB2 instruction.
       if (region.end() - cursor >= 4) {
-        uint32_t code32 = translator.FetchThumb2Code32(image_, offset);
+        uint32_t code32 = translator.FetchThumb2Code32(image(), offset);
         if (translator.ReadT20(instr_rva, code32, &target_rva)) {
-          type = AArch32Rel32Translator::ADDR_T20;
+          type = AArch32Rel32Translator::kAddrT20;
         } else if (translator.ReadT24(instr_rva, code32, &target_rva)) {
-          type = AArch32Rel32Translator::ADDR_T24;
+          type = AArch32Rel32Translator::kAddrT24;
         }
       }
     }
-    if (type != AArch32Rel32Translator::ADDR_NONE) {
+    if (type != AArch32Rel32Translator::kAddrNone) {
       return SetResult({offset, target_rva, type}, cursor, instr_size);
     }
     UNSAFE_TODO(cursor += instr_size);
@@ -285,23 +294,23 @@ Rel32Finder::NextIterators Rel32FinderAArch64::Scan(ConstBufferView region) {
     return SetEmptyResult();
   }
   ConstBufferView::const_iterator cursor = region.begin();
-  UNSAFE_TODO(cursor += IncrementForAlignCeil4(cursor - image_.begin()));
+  UNSAFE_TODO(cursor += IncrementForAlignCeil4(cursor - image().begin()));
   for (; region.end() - cursor >= 4; UNSAFE_TODO(cursor += 4)) {
-    offset_t offset = base::checked_cast<offset_t>(cursor - image_.begin());
+    offset_t offset = base::checked_cast<offset_t>(cursor - image().begin());
     // For simplicity we assume RVA fits within 32-bits.
     AArch64Rel32Translator translator;
-    AArch64Rel32Translator::AddrType type = AArch64Rel32Translator::ADDR_NONE;
-    rva_t instr_rva = offset_to_rva_.Convert(offset);
-    uint32_t code32 = translator.FetchCode32(image_, offset);
+    AArch64Rel32Translator::AddrType type = AArch64Rel32Translator::kAddrNone;
+    rva_t instr_rva = offset_to_rva().Convert(offset);
+    uint32_t code32 = translator.FetchCode32(image(), offset);
     rva_t target_rva = kInvalidRva;
     if (translator.ReadImmd14(instr_rva, code32, &target_rva)) {
-      type = AArch64Rel32Translator::ADDR_IMMD14;
+      type = AArch64Rel32Translator::kAddrImmd14;
     } else if (translator.ReadImmd19(instr_rva, code32, &target_rva)) {
-      type = AArch64Rel32Translator::ADDR_IMMD19;
+      type = AArch64Rel32Translator::kAddrImmd19;
     } else if (translator.ReadImmd26(instr_rva, code32, &target_rva)) {
-      type = AArch64Rel32Translator::ADDR_IMMD26;
+      type = AArch64Rel32Translator::kAddrImmd26;
     }
-    if (type != AArch64Rel32Translator::ADDR_NONE) {
+    if (type != AArch64Rel32Translator::kAddrNone) {
       return SetResult({offset, target_rva, type}, cursor, 4);
     }
   }

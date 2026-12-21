@@ -14,6 +14,7 @@
 
 #include "base/byte_size.h"
 #include "base/cancelable_callback.h"
+#include "base/feature_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
@@ -84,8 +85,6 @@ class GlyphRun;
 class ImageData;
 class ImageDataSettings;
 class ShapedText;
-class TextCluster;
-class TextClusterOptions;
 class TextMetrics;
 class V8CanvasFontStretch;
 class V8CanvasTextRendering;
@@ -97,6 +96,8 @@ class V8CanvasFontVariantCaps;
 class V8UnionElementOrElementImage;
 enum class PredefinedColorSpace;
 enum class RasterMode;
+
+MODULES_EXPORT BASE_DECLARE_FEATURE(kReleaseDrawlessCanvasRecordingAtLimit);
 
 class MODULES_EXPORT BaseRenderingContext2D
     : public CanvasRenderingContext,
@@ -258,20 +259,6 @@ class MODULES_EXPORT BaseRenderingContext2D
   void strokeText(const String& text, double x, double y, double max_width);
   TextMetrics* measureText(const String& text);
   ShapedText* shapeText(const String& text);
-  // Renders a TextCluster returned by TextMetrics::getTextClusters(). If
-  // possible, the align, baseline, and font from the TextCluster will be used.
-  // The x and y parameters are added to the values from the TextCluster to
-  // position the cluster.
-  void fillTextCluster(const TextCluster* text_cluster, double x, double y);
-  void fillTextCluster(const TextCluster* text_cluster,
-                       double x,
-                       double y,
-                       const TextClusterOptions* cluster_options);
-  void strokeTextCluster(const TextCluster* text_cluster, double x, double y);
-  void strokeTextCluster(const TextCluster* text_cluster,
-                         double x,
-                         double y,
-                         const TextClusterOptions* cluster_options);
   void fillGlyphRun(const GlyphRun* glyph_run, double x, double y);
   void strokeGlyphRun(const GlyphRun* glyph_run, double x, double y);
   void fillGlyphRuns(const HeapVector<Member<GlyphRun>>& glyph_runs,
@@ -350,6 +337,7 @@ class MODULES_EXPORT BaseRenderingContext2D
   void LoseContext(LostContextMode lost_mode) final;
   void PageVisibilityChanged() override {}
 
+  // Guaranteed non-null outside Dispose(); see CanvasRenderingContext::Host().
   CanvasRenderingContextHost* GetCanvasRenderingContextHost() const override;
   ExecutionContext* GetTopExecutionContext() const final;
 
@@ -451,18 +439,17 @@ class MODULES_EXPORT BaseRenderingContext2D
   // Schedules dispatching the contextlost event (or defers it until the
   // context is visible). Called at the end of `LoseContext()`.
   virtual void ScheduleContextLostEvent() = 0;
-  // When glyph_run is non-null, draws its slice directly from the
-  // PlainTextNode and direction captured by shapeText() instead of reshaping
+  // Draws `text` with the current font. When `glyph_run` is non-null, `text`
+  // must be its ShapedText's text, and only the glyph run's [start, end) slice
+  // is drawn, directly from the PlainTextNode, font and direction captured by
+  // shapeText() instead of reshaping.
   void DrawTextInternal(const String& text,
                         double x,
                         double y,
                         CanvasRenderingContext2DState::PaintType paint_type,
                         V8CanvasTextAlign::Enum align,
                         V8CanvasTextBaseline::Enum baseline,
-                        unsigned run_start,
-                        unsigned run_end,
                         double* max_width = nullptr,
-                        const Font* cluster_font = nullptr,
                         const GlyphRun* glyph_run = nullptr);
 
   void PutByteArray(const SkPixmap& source,
@@ -525,18 +512,6 @@ class MODULES_EXPORT BaseRenderingContext2D
   // Initialized on GPU-composited SharedImage backing creation and checked to
   // determine whether that backing's GPU context is still live.
   base::WeakPtr<WebGraphicsContext3DProviderWrapper> context_provider_wrapper_;
-  // Lazily initialized when creating a software `canvas_image_provider_` while
-  // `context_provider_wrapper_` is null (either because the backing is not a
-  // GPU-composited SharedImage, or in the gap between GPU context destruction
-  // clearing `context_provider_wrapper_` and `ResetBacking()` tearing down a
-  // CPU-raster GPU-composited SharedImage backing), so that `this` can
-  // observe wrapper destruction (to reset `canvas_image_provider_`) and
-  // unregister itself on backing reset/destruction. Kept separate from
-  // `context_provider_wrapper_` so that acquiring a new wrapper for software
-  // `CanvasImageProvider` does not make a dead GPU-composited SharedImage
-  // backing appear valid.
-  base::WeakPtr<WebGraphicsContext3DProviderWrapper>
-      sw_image_provider_context_provider_wrapper_;
   base::WeakPtr<WebGraphicsSharedImageInterfaceProvider>
       shared_image_interface_provider_;
   // `raster_context_provider_` holds a reference on the shared

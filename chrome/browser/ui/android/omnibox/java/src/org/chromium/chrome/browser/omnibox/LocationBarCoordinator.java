@@ -84,6 +84,7 @@ import org.chromium.chrome.browser.toolbar.optional_button.ButtonData;
 import org.chromium.chrome.browser.toolbar.optional_button.OptionalButtonCoordinator;
 import org.chromium.chrome.browser.ui.edge_to_edge.EdgeToEdgeController;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
+import org.chromium.chrome.browser.ui.interaction.ElementIdentifiers;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.browser_ui.accessibility.PageZoomIndicatorCoordinator;
@@ -100,6 +101,7 @@ import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.interaction.TrackedElementViews;
 import org.chromium.ui.interpolators.Interpolators;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.widget.ViewRectProvider;
@@ -125,7 +127,6 @@ import java.util.function.Supplier;
 @NullMarked
 public class LocationBarCoordinator
         implements LocationBar, NativeInitObserver, AutocompleteDelegate {
-
     private static final int COMPACT_MODE_FADE_START_DELAY_MS = 100;
     private static final int COMPACT_MODE_ANIMATION_DURATION_MS = 150;
     private final DeferredIMEWindowInsetApplicationCallback
@@ -299,6 +300,9 @@ public class LocationBarCoordinator
         mActivityLifecycleDispatcher.register(this);
         Context context = mLocationBarLayout.getContext();
         mResourceProvider = resourceProvider;
+
+        TrackedElementViews.setTrackedElementIdentifier(
+                mLocationBarLayout, ElementIdentifiers.LOCATION_BAR_ELEMENT_ID);
 
         OneshotSupplierImpl<TemplateUrlService> templateUrlServiceSupplier =
                 new OneshotSupplierImpl<>();
@@ -672,6 +676,8 @@ public class LocationBarCoordinator
             mFuseboxCoordinator.destroy();
             mFuseboxCoordinator = null;
         }
+
+        TrackedElementViews.setTrackedElementIdentifier(mLocationBarLayout, null);
 
         mLocationBarLayout.destroy();
         mLocationBarLayout = null;

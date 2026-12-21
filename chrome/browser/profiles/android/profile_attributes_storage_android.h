@@ -7,9 +7,9 @@
 
 #include <string>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/profiles/profile_attributes_storage_observer.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class ProfileAttributesStorage;
 
@@ -37,10 +37,13 @@ class ProfileAttributesStorageAndroid
   void OnProfileAuthInfoChanged(const base::FilePath& profile_path) override;
   void OnProfileNameChanged(const base::FilePath& profile_path,
                             const std::u16string& old_profile_name) override;
+  void OnProfileAvatarChanged(const base::FilePath& profile_path) override;
+  void OnProfileHighResAvatarLoaded(
+      const base::FilePath& profile_path) override;
   void OnProfileIsOmittedChanged(const base::FilePath& profile_path) override;
 
  private:
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
   base::ScopedObservation<ProfileAttributesStorage,
                           ProfileAttributesStorageObserver>
       storage_observation_{this};

@@ -7,6 +7,7 @@
 #include <atomic>
 
 #include "base/debug/stack_trace.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/message_loop/message_pump_wakeup_counter.h"
 #include "base/strings/utf_string_conversions.h"
@@ -165,10 +166,10 @@ BASE_FEATURE(kPartialLowEndModeOnMidRangeDevices,
 // Enable not perceptible binding without cpu priority boosting.
 BASE_FEATURE(kBackgroundNotPerceptibleBinding, FEATURE_ENABLED_BY_DEFAULT);
 
-// If enabled, post registering PowerMonitor broadcast receiver to a background
-// thread,
-BASE_FEATURE(kPostPowerMonitorBroadcastReceiverInitToBackground,
-             FEATURE_ENABLED_BY_DEFAULT);
+// Keep an already-bound not-perceptible binding across upgrades to VISIBLE or
+// STRONG in LegacyChildServiceConnectionController to avoid unbind/rebind churn
+// on warm tab switches.
+BASE_FEATURE(kKeepNotPerceptibleBinding, FEATURE_DISABLED_BY_DEFAULT);
 
 // Use a single connection and rebindService() to manage the binding to a child
 // process service.

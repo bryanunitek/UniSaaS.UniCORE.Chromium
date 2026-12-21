@@ -57,6 +57,7 @@
 #include "third_party/blink/renderer/core/layout/table/layout_table_row.h"
 #include "third_party/blink/renderer/core/layout/table/layout_table_section.h"
 #include "third_party/blink/renderer/core/layout/transform_utils.h"
+#include "third_party/blink/renderer/core/layout/unbounded_element_bounds_utils.h"
 #include "third_party/blink/renderer/core/overscroll/overscroll_utils.h"
 #include "third_party/blink/renderer/core/page/link_highlight.h"
 #include "third_party/blink/renderer/core/page/page.h"
@@ -384,6 +385,7 @@ class FragmentPaintPropertyTreeBuilder {
   TransformAndOriginForSVGChild() const;
   ALWAYS_INLINE void UpdateLayoutShiftRootChanged(bool is_layout_shift_root);
 
+  ALWAYS_INLINE bool IsOriginTaintedFilterDisallowed() const;
   ALWAYS_INLINE void PopulateBackdropFilterIfNeeded(
       EffectPaintPropertyNode::State& state,
       CompositorElementId mask_compositor_element_id) const;
@@ -1654,7 +1656,8 @@ void FragmentPaintPropertyTreeBuilder::UpdateIndividualTransform(
         // that's interesting, not the total LayoutBox size.
         state.animation_is_axis_aligned =
             UpdateBoxSizeAndCheckActiveAnimationAxisAlignment(
-                box, full_context_.direct_compositing_reasons);
+                box, full_context_.direct_compositing_reasons) &&
+            !style.HasCurrentNonAxisAlignedTransformAnimation();
       }
 
       state.direct_compositing_reasons =
@@ -2216,7 +2219,10 @@ void FragmentPaintPropertyTreeBuilder::UpdateUnboundedWrapperNodes(
   // relative to that window. The wrapper effect escapes all ancestor clips and
   // forces a separate compositor render surface for the window's content.
   gfx::Rect absolute_bounds =
-      object_.AbsoluteBoundingBoxRectForUnboundedElement();
+      ComputeUnboundedElementBounds(object_,
+                                    /*include_bounds_without_ink_overflow=*/
+                                    false)
+          .visual_bounds;
   if (auto* frame = object_.GetFrame()) {
     if (auto* view = frame->View()) {
       absolute_bounds = view->FrameToViewport(absolute_bounds);
@@ -2308,7 +2314,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
       }
 
       EffectPaintPropertyNode::State state;
-      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
       state.is_in_drawable_canvas_subtree =
           context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
@@ -2422,7 +2427,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
 
       if (mask_clip) {
         EffectPaintPropertyNode::State mask_state;
-        mask_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
         mask_state.is_in_drawable_canvas_subtree =
             context_.is_in_drawable_canvas_subtree;
         mask_state.local_transform_space = context_.current.transform;
@@ -2448,7 +2452,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateEffect() {
 
       if (needs_mask_based_clip_path_) {
         EffectPaintPropertyNode::State clip_path_state;
-        clip_path_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
         clip_path_state.is_in_drawable_canvas_subtree =
             context_.is_in_drawable_canvas_subtree;
         clip_path_state.local_transform_space = context_.current.transform;
@@ -2521,7 +2524,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateElementCaptureEffect() {
   CHECK(context_.current.clip);
   CHECK(context_.current.transform);
   EffectPaintPropertyNode::State state;
-  state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
   state.is_in_drawable_canvas_subtree = context_.is_in_drawable_canvas_subtree;
   state.direct_compositing_reasons = {CompositingReason::kElementCapture};
   state.local_transform_space = context_.current.transform;
@@ -2542,7 +2544,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionScopeRootEffect() {
 
     if (transition) {
       EffectPaintPropertyNode::State state;
-      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
       state.is_in_drawable_canvas_subtree =
           context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
@@ -2601,7 +2602,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateViewTransitionEffect() {
       DCHECK(transition);
 
       EffectPaintPropertyNode::State state;
-      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
       state.is_in_drawable_canvas_subtree =
           context_.is_in_drawable_canvas_subtree;
       state.direct_compositing_reasons = {
@@ -2703,6 +2703,12 @@ static bool IsClipPathDescendant(const LayoutObject& object) {
 
 static bool NeedsFilter(const LayoutObject& object,
                         const PaintPropertyTreeBuilderContext& full_context) {
+  // Filters don't apply to elements that are descendants of a <clipPath>.
+  if (full_context.has_svg_hidden_container_ancestor && object.IsSVGChild() &&
+      IsClipPathDescendant(object)) {
+    return false;
+  }
+
   if (full_context.direct_compositing_reasons.HasAny(
           CompositingReasonCombos::kDirectReasonsForFilterProperty)) {
     return true;
@@ -2716,10 +2722,7 @@ static bool NeedsFilter(const LayoutObject& object,
   } else if (object.IsSVGChild() && !object.IsText() &&
              SVGElementResourceClient::From(object)) {
     if (object.Style().HasFilter()) {
-      // Filters don't apply to elements that are descendants of a <clipPath>.
-      if (!full_context.has_svg_hidden_container_ancestor ||
-          !IsClipPathDescendant(object))
-        return true;
+      return true;
     }
   }
   return false;
@@ -2767,25 +2770,20 @@ static void UpdateFilterEffect(
 
 void FragmentPaintPropertyTreeBuilder::UpdateFilter() {
   DCHECK(properties_);
-  bool was_tainted = properties_->Filter() && properties_->Filter()->Filter() &&
-                     properties_->Filter()->Filter()->OriginTainted();
   if (NeedsPaintPropertyUpdate()) {
     if (NeedsFilter(object_, full_context_)) {
       EffectPaintPropertyNode::State state;
-      state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
       state.is_in_drawable_canvas_subtree =
           context_.is_in_drawable_canvas_subtree;
       state.local_transform_space = context_.current.transform;
       EffectPaintPropertyNode::FilterInfo filter_info;
       UpdateFilterEffect(object_, properties_->Filter(), filter_info);
-      bool is_filter_tainted = filter_info.operations.OriginTainted();
-      bool is_filter_disallowed =
-          state.is_in_drawable_canvas_subtree && is_filter_tainted;
+      bool is_filter_disallowed = filter_info.operations.OriginTainted() &&
+                                  IsOriginTaintedFilterDisallowed();
       if (!(filter_info.operations.IsEmpty() || is_filter_disallowed)) {
         state.filter_info =
             std::make_unique<EffectPaintPropertyNode::FilterInfo>(
                 std::move(filter_info));
-        state.is_in_tainted_subtree |= is_filter_tainted;
       }
 
       // The CSS filter spec didn't specify how filters interact with overflow
@@ -2846,24 +2844,13 @@ void FragmentPaintPropertyTreeBuilder::UpdateFilter() {
     }
   }
 
-  bool is_tainted = false;
   if (properties_->Filter()) {
     context_.current_effect = properties_->Filter();
     if (const auto* input_clip = properties_->PixelMovingFilterClipExpander()) {
       context_.current.clip = input_clip;
     }
-    if (auto* filter_ops = properties_->Filter()->Filter()) {
-      if (filter_ops->OriginTainted()) {
-        is_tainted = true;
-        context_.is_in_tainted_subtree = true;
-      }
-    }
   } else {
     DCHECK(!properties_->PixelMovingFilterClipExpander());
-  }
-  if (was_tainted != is_tainted) {
-    full_context_.force_subtree_update_reasons |=
-        PaintPropertyTreeBuilderContext::kSubtreeUpdateIsolationPiercing;
   }
 }
 
@@ -3880,7 +3867,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowControlEffects() {
 
     if (needs_effect_node) {
       EffectPaintPropertyNode::State effect_state;
-      effect_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
       effect_state.is_in_drawable_canvas_subtree =
           context_.is_in_drawable_canvas_subtree;
       effect_state.local_transform_space = context_.current.transform;
@@ -3927,7 +3913,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowControlEffects() {
     // transition, for the same reason as explained above. Scroll corners
     // are only painted for non-overlay scrollbars.
     EffectPaintPropertyNode::State effect_state;
-    effect_state.is_in_tainted_subtree = context_.is_in_tainted_subtree;
     effect_state.is_in_drawable_canvas_subtree =
         context_.is_in_drawable_canvas_subtree;
     effect_state.local_transform_space = context_.current.transform;
@@ -4667,6 +4652,12 @@ void FragmentPaintPropertyTreeBuilder::UpdateLayoutShiftRootChanged(
   }
 }
 
+bool FragmentPaintPropertyTreeBuilder::IsOriginTaintedFilterDisallowed() const {
+  return context_.is_in_drawable_canvas_subtree ||
+         (full_context_.has_svg_hidden_container_ancestor &&
+          object_.IsInCanvasSubtree());
+}
+
 void FragmentPaintPropertyTreeBuilder::PopulateBackdropFilterIfNeeded(
     EffectPaintPropertyNode::State& state,
     CompositorElementId mask_compositor_element_id) const {
@@ -4684,7 +4675,7 @@ void FragmentPaintPropertyTreeBuilder::PopulateBackdropFilterIfNeeded(
   }
   if (!operations.IsEmpty()) {
     bool is_filter_disallowed =
-        state.is_in_drawable_canvas_subtree && operations.OriginTainted();
+        operations.OriginTainted() && IsOriginTaintedFilterDisallowed();
     if (!is_filter_disallowed) {
       state.backdrop_filter_info =
           base::WrapUnique(new EffectPaintPropertyNode::BackdropFilterInfo{
@@ -4770,8 +4761,6 @@ void PaintPropertyTreeBuilder::InitPaintProperties() {
     if (properties->HasNode<EffectPaintPropertyNodeOrAlias>()) {
       if ((properties->Effect() &&
            properties->Effect()->HasCanvasDrawableState()) ||
-          (properties->Filter() && properties->Filter()->Filter() &&
-           properties->Filter()->Filter()->OriginTainted()) ||
           (properties->ViewTransitionEffect() &&
            properties->ViewTransitionEffect()
                ->SelfOrAncestorParticipatesInViewTransition()) ||
@@ -4793,11 +4782,7 @@ void PaintPropertyTreeBuilder::InitPaintProperties() {
     // SVG resources are painted within one or more other locations in the
     // SVG during paint, and hence have their own independent paint property
     // trees, paint offset, etc.
-    bool is_in_drawable_canvas_subtree =
-        context_.fragment_context.is_in_drawable_canvas_subtree;
     context_.fragment_context = PaintPropertyTreeBuilderFragmentContext();
-    context_.fragment_context.is_in_drawable_canvas_subtree =
-        is_in_drawable_canvas_subtree;
     context_.has_svg_hidden_container_ancestor = true;
 
     PaintPropertyTreeBuilderFragmentContext& fragment_context =

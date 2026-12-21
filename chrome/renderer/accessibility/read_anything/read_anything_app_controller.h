@@ -15,7 +15,6 @@
 #include "base/functional/callback.h"
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
-#include "base/values.h"
 #include "chrome/common/read_anything/read_anything.mojom.h"
 #include "chrome/renderer/accessibility/read_anything/read_aloud_app_model.h"
 #include "chrome/renderer/accessibility/read_anything/read_anything_app_model.h"
@@ -29,7 +28,6 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/accessibility/ax_location_and_scroll_updates.h"
 #include "ui/accessibility/ax_node_id_forward.h"
-#include "ui/accessibility/ax_position.h"
 #include "ui/accessibility/ax_tree_observer.h"
 #include "ui/accessibility/ax_tree_update_forward.h"
 #include "v8/include/cppgc/persistent.h"
@@ -138,19 +136,7 @@ class ReadAnythingAppController
                              ui::AXNodeID node_id,
                              const SkBitmap& image) override;
   void OnSettingsRestoredFromPrefs(
-      read_anything::mojom::LineSpacing line_spacing,
-      read_anything::mojom::LetterSpacing letter_spacing,
-      const std::string& font,
-      double font_size,
-      bool links_enabled,
-      bool images_enabled,
-      read_anything::mojom::Colors color,
-      double speech_rate,
-      base::DictValue voices,
-      base::ListValue languages_enabled_in_pref,
-      read_anything::mojom::HighlightGranularity granularity,
-      read_anything::mojom::LineFocus last_non_disabled_line_focus,
-      bool line_focus_enabled) override;
+      read_anything::mojom::ReadAnythingSettingsPtr settings) override;
   void SetLanguageCode(const std::string& code) override;
   void SetDefaultLanguageCode(const std::string& code) override;
   void ScreenAIServiceReady() override;
@@ -212,6 +198,7 @@ class ReadAnythingAppController
   void OnFontSizeReset();
   void OnLinksEnabledToggled();
   void OnTranslationRequested();
+  void RequestCanTranslate();
   void OnSendFeedback();
   void OnImagesEnabledToggled();
   int LetterSpacing() const;
@@ -220,6 +207,7 @@ class ReadAnythingAppController
   int HighlightGranularity() const;
   int LastNonDisabledLineFocus() const;
   bool IsLineFocusOn() const;
+  bool IsCaretBrowsingEnabled() const;
   bool IsHighlightOn();
   int PauseButtonStopSource() const;
   int KeyboardShortcutStopSource() const;
@@ -233,7 +221,7 @@ class ReadAnythingAppController
   int DistillationTypeReadability() const;
   bool IsInSelectionMode() const;
   std::string GetStoredVoice() const;
-  std::vector<std::string> GetLanguagesEnabledInPref() const;
+  const std::vector<std::string>& GetLanguagesEnabledInPref() const;
   std::vector<ui::AXNodeID> GetChildren(ui::AXNodeID ax_node_id) const;
   std::string GetHtmlTag(ui::AXNodeID ax_node_id) const;
   std::string GetLanguage(ui::AXNodeID ax_node_id) const;
@@ -309,7 +297,8 @@ class ReadAnythingAppController
   void OnIsAudioCurrentlyPlayingChanged(bool is_audio_currently_playing);
   void OnAiPlaybackStateChanged(bool enabled);
   void SendAiPlaybackFeedback(bool is_positive,
-                              const std::vector<std::string>& reasons);
+                              const std::vector<std::string>& reasons,
+                              const std::u16string& other_text);
   std::string GetValidatedFontName(const std::string& font) const;
   std::vector<std::string> GetAllFonts() const;
   void OnNoTextContent();
@@ -432,6 +421,9 @@ class ReadAnythingAppController
   // changed.
   void SetTranslationState(ReadAnythingAppModel::TranslationState state);
 
+  // Handles the browser's reply to a CanManuallyTranslate() query.
+  void OnCanTranslateReceived(bool can_translate);
+
   // Returns true if a draw occurred.
   bool PostProcessSelection();
 
@@ -467,6 +459,9 @@ class ReadAnythingAppController
   // Applies the WebUI owner that a lifecycle message carries.
   void ApplyWebUiOwner(
       read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner);
+
+  // Updates whether Reading Mode is shown and notifies the WebUI.
+  void SetAndSendIsShown(bool is_shown);
 
   // Applies what the entry point that opened Reading Mode asks for, both when
   // it's shown and when it moves to the other presentation.

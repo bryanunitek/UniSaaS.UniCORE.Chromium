@@ -14,20 +14,17 @@
 #include "components/find_in_page/android/jni_headers/FindInPageBridge_jni.h"
 
 using base::android::ConvertUTF16ToJavaString;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace find_in_page {
 
-FindInPageBridge::FindInPageBridge(JNIEnv* env,
-                                   const JavaRef<jobject>& obj,
-                                   const JavaRef<jobject>& j_web_contents)
-    : weak_java_ref_(env, obj) {
+FindInPageBridge::FindInPageBridge(JavaRef<jobject> j_web_contents) {
   web_contents_ = content::WebContents::FromJavaWebContents(j_web_contents);
 }
 
 void FindInPageBridge::StartFinding(JNIEnv* env,
-                                    const JavaRef<jstring>& search_string,
+                                    JavaRef<jstring> search_string,
                                     bool forward_direction,
                                     bool case_sensitive) {
   find_in_page::FindTabHelper::FromWebContents(web_contents_)
@@ -37,10 +34,10 @@ void FindInPageBridge::StartFinding(JNIEnv* env,
           true /* find_match */);
 }
 
-void FindInPageBridge::StopFinding(JNIEnv* env, bool clearSelection) {
+void FindInPageBridge::StopFinding(JNIEnv* env,
+                                   SelectionAction selection_action) {
   find_in_page::FindTabHelper::FromWebContents(web_contents_)
-      ->StopFinding(clearSelection ? find_in_page::SelectionAction::kClear
-                                   : find_in_page::SelectionAction::kKeep);
+      ->StopFinding(selection_action);
 }
 
 ScopedJavaLocalRef<jstring> FindInPageBridge::GetPreviousFindText(JNIEnv* env) {
@@ -70,9 +67,8 @@ void FindInPageBridge::ActivateFindInPageResultForAccessibility(JNIEnv* env) {
 // static
 static jni_zero::JniUniquePtr<FindInPageBridge> JNI_FindInPageBridge_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& self,
-    const JavaRef<jobject>& j_web_contents) {
-  return jni_zero::MakeUnique<FindInPageBridge>(env, self, j_web_contents);
+    JavaRef<jobject> j_web_contents) {
+  return jni_zero::MakeUnique<FindInPageBridge>(j_web_contents);
 }
 
 }  // namespace find_in_page

@@ -235,6 +235,15 @@ void SourceUrlRecorderWebContentsObserver::HandleDifferentDocumentNavigation(
     last_committed_full_navigation_or_same_document_source_id_ =
         last_committed_full_navigation_source_id_;
     num_same_document_sources_for_full_navigation_source_ = 0;
+  } else if (ukm_recorder && ShouldRecordURLs()) {
+    // The source of a navigation that did not commit (e.g., an aborted
+    // navigation or a 204 response) is never tracked as a last committed
+    // source, so it would otherwise never be marked. Events already recorded
+    // for it are still reported, since deletion only takes effect once the
+    // current recordings have been stored in a report.
+    ukm_recorder->MarkSourceForDeletion(
+        ukm::ConvertToSourceId(navigation_handle->GetNavigationId(),
+                               ukm::SourceIdType::NAVIGATION_ID));
   }
 
   // Reset the opener source id. Only the first source in a tab should have an
@@ -260,13 +269,14 @@ void SourceUrlRecorderWebContentsObserver::DidOpenRequestedURL(
 }
 
 void SourceUrlRecorderWebContentsObserver::WebContentsDestroyed() {
-  // Inform the UKM recorder that the previous source is no longer needed to
-  // be kept alive in memory since the tab has been closed or discarded. In case
-  // of same-document navigation, a new source id would have been created
-  // similarly to full-navigation, thus we are marking the last committed source
-  // id regardless of which case it came from.
+  // Inform the UKM recorder that the sources of this tab are no longer needed
+  // to be kept alive in memory since the tab has been closed or discarded.
+  // If the last committed navigation was a same-document navigation, the
+  // source of the full navigation it belongs to has not been marked yet (see
+  // HandleSameDocumentNavigation()), so both source ids need to be marked.
   ukm::DelegatingUkmRecorder* ukm_recorder = ukm::DelegatingUkmRecorder::Get();
   if (ukm_recorder) {
+    ukm_recorder->MarkSourceForDeletion(GetLastCommittedSourceId());
     ukm_recorder->MarkSourceForDeletion(
         GetLastCommittedFullNavigationOrSameDocumentSourceId());
   }

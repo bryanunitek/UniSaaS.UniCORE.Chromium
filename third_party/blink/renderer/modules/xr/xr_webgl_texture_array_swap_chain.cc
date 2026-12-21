@@ -4,6 +4,7 @@
 
 #include "third_party/blink/renderer/modules/xr/xr_webgl_texture_array_swap_chain.h"
 
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_framebuffer.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"
 #include "third_party/blink/renderer/modules/webgl/webgl_texture.h"
@@ -43,7 +44,22 @@ XRWebGLTextureArraySwapChain::XRWebGLTextureArraySwapChain(
   CHECK(webgl2());  // Texture arrays are only available in WebGL 2
 }
 
+void XRWebGLTextureArraySwapChain::OnContextGenerationChanged() {
+  owned_texture_ = 0;
+  copy_program_ = 0;
+  texture_uniform_ = -1;
+  layer_count_uniform_ = -1;
+  vao_ = 0;
+  wrapped_swap_chain_->SyncContextGeneration();
+}
+
 void XRWebGLTextureArraySwapChain::Dispose() {
+  if (!IsContextGenerationValid()) {
+    SyncContextGeneration();
+    return;
+  }
+  InvalidateCurrentTexture();
+
   gpu::gles2::GLES2Interface* gl = context()->ContextGL();
   if (!gl) {
     return;
@@ -51,10 +67,17 @@ void XRWebGLTextureArraySwapChain::Dispose() {
 
   if (vao_) {
     gl->DeleteVertexArraysOES(1, &vao_);
+    vao_ = 0;
   }
 
   if (owned_texture_) {
     gl->DeleteTextures(1, &owned_texture_);
+    owned_texture_ = 0;
+  }
+
+  if (copy_program_) {
+    gl->DeleteProgram(copy_program_);
+    copy_program_ = 0;
   }
 }
 
@@ -64,8 +87,12 @@ WebGLUnownedTexture* XRWebGLTextureArraySwapChain::ProduceTexture() {
     return nullptr;
   }
 
-  gl->GenTextures(1, &owned_texture_);
-  gl->BindTexture(GL_TEXTURE_2D_ARRAY, owned_texture_);
+  GLuint texture = 0;
+  gl->GenTextures(1, &texture);
+  if (!texture) {
+    return nullptr;
+  }
+  gl->BindTexture(GL_TEXTURE_2D_ARRAY, texture);
   gl->TexStorage3D(GL_TEXTURE_2D_ARRAY, 1, descriptor().internal_format,
                    descriptor().width, descriptor().height,
                    descriptor().layers);
@@ -78,6 +105,7 @@ WebGLUnownedTexture* XRWebGLTextureArraySwapChain::ProduceTexture() {
       static_cast<DrawingBuffer::Client*>(context());
   client->DrawingBufferClientRestoreTexture2DArrayBinding();
 
+  owned_texture_ = texture;
   return MakeGarbageCollected<WebGLUnownedTexture>(context(), owned_texture_,
                                                    GL_TEXTURE_2D_ARRAY);
 }
@@ -93,21 +121,19 @@ void XRWebGLTextureArraySwapChain::OnFrameStart() {
 }
 
 void XRWebGLTextureArraySwapChain::OnFrameEnd() {
-  if (!texture_was_queried()) {
+  SyncContextGeneration();
+  absl::Cleanup end_wrapped_frame = [this] {
     wrapped_swap_chain_->OnFrameEnd();
+  };
+  if (!texture_was_queried()) {
     return;
   }
 
   gpu::gles2::GLES2Interface* gl = context()->ContextGL();
-  if (!gl) {
-    wrapped_swap_chain_->OnFrameEnd();
+  WebGLFramebuffer* framebuffer = gl ? GetFramebuffer() : nullptr;
+  if (!framebuffer) {
+    ResetTextureQueried();
     return;
-  }
-
-  // Generate an internal VAO if one hasn't been already to more easily handle
-  // the default vertex state needed for this copy.
-  if (!vao_) {
-    gl->GenVertexArraysOES(1, &vao_);
   }
 
   // Copy from the layers texture to the side-by-side wrapped texture.
@@ -115,22 +141,45 @@ void XRWebGLTextureArraySwapChain::OnFrameEnd() {
   // devices prevents copying from non-zero layers of an array textures.
   // See crbug.com/391919452
   WebGLUnownedTexture* source_texture = GetCurrentTexture();
+  GLuint copy_program = GetCopyProgram();
+  if (!source_texture || !source_texture->Validate(context()) ||
+      !source_texture->HasObject() || !copy_program || texture_uniform_ < 0 ||
+      layer_count_uniform_ < 0) {
+    ResetTextureQueried();
+    return;
+  }
+
+  // Generate an internal VAO if one hasn't been already to more easily handle
+  // the default vertex state needed for this copy.
+  if (!vao_) {
+    gl->GenVertexArraysOES(1, &vao_);
+    if (!vao_) {
+      ResetTextureQueried();
+      return;
+    }
+  }
+
   WebGLUnownedTexture* wrapped_texture =
       wrapped_swap_chain_->GetCurrentTexture();
-
-  gl->BindFramebuffer(GL_FRAMEBUFFER, GetFramebuffer()->Object());
-  gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           wrapped_texture->Object(), 0);
+  if (!wrapped_texture || !wrapped_texture->Validate(context()) ||
+      !wrapped_texture->HasObject()) {
+    ResetTextureQueried();
+    return;
+  }
 
   {
     ScopedXRWebGLStateRestorer restorer(context(), GL_TEXTURE_2D_ARRAY);
+
+    gl->BindFramebuffer(GL_FRAMEBUFFER, framebuffer->Object());
+    gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, wrapped_texture->Object(), 0);
 
     gl->Viewport(0, 0, wrapped_swap_chain_->descriptor().width,
                  wrapped_swap_chain_->descriptor().height);
 
     gl->BindVertexArrayOES(vao_);
 
-    gl->UseProgram(GetCopyProgram());
+    gl->UseProgram(copy_program);
     gl->Uniform1i(texture_uniform_, 0);
     gl->Uniform1f(layer_count_uniform_, descriptor().layers);
 
@@ -139,9 +188,10 @@ void XRWebGLTextureArraySwapChain::OnFrameEnd() {
 
     // Draw one quad for each layer.
     gl->DrawArraysInstancedANGLE(GL_TRIANGLES, 0, 6, descriptor().layers);
-  }
 
-  wrapped_swap_chain_->OnFrameEnd();
+    gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, 0, 0);
+  }
 
   // Intentionally not calling ResetCurrentTexture() here to keep the previously
   // produced texture for the next frame.
@@ -159,7 +209,10 @@ GLuint XRWebGLTextureArraySwapChain::GetCopyProgram() {
     }
 
     // Internal shader used to copy between two textures
-    copy_program_ = gl->CreateProgram();
+    GLuint program = gl->CreateProgram();
+    if (!program) {
+      return 0;
+    }
     std::string vert_source = R"(#version 300 es
       out vec3 v_texcoord;
       uniform float u_layer_count;
@@ -187,9 +240,13 @@ GLuint XRWebGLTextureArraySwapChain::GetCopyProgram() {
     const GLint vert_shader_length = static_cast<GLint>(vert_source.length());
 
     GLuint vs = gl->CreateShader(GL_VERTEX_SHADER);
+    if (!vs) {
+      gl->DeleteProgram(program);
+      return 0;
+    }
     gl->ShaderSource(vs, 1, &vert_shader_data, &vert_shader_length);
     gl->CompileShader(vs);
-    gl->AttachShader(copy_program_, vs);
+    gl->AttachShader(program, vs);
     gl->DeleteShader(vs);
 
     std::string frag_source = R"(#version 300 es
@@ -209,16 +266,32 @@ GLuint XRWebGLTextureArraySwapChain::GetCopyProgram() {
     const GLint frag_shader_length = static_cast<GLint>(frag_source.length());
 
     GLuint fs = gl->CreateShader(GL_FRAGMENT_SHADER);
+    if (!fs) {
+      gl->DeleteProgram(program);
+      return 0;
+    }
     gl->ShaderSource(fs, 1, &frag_shader_data, &frag_shader_length);
     gl->CompileShader(fs);
-    gl->AttachShader(copy_program_, fs);
+    gl->AttachShader(program, fs);
     gl->DeleteShader(fs);
 
-    gl->LinkProgram(copy_program_);
-    texture_uniform_ =
-        gl->GetUniformLocation(copy_program_, "u_source_texture");
-    layer_count_uniform_ =
-        gl->GetUniformLocation(copy_program_, "u_layer_count");
+    gl->LinkProgram(program);
+    GLint link_status = 0;
+    gl->GetProgramiv(program, GL_LINK_STATUS, &link_status);
+    if (link_status == GL_FALSE) {
+      gl->DeleteProgram(program);
+      return 0;
+    }
+    GLint texture_uniform = gl->GetUniformLocation(program, "u_source_texture");
+    GLint layer_count_uniform =
+        gl->GetUniformLocation(program, "u_layer_count");
+    if (texture_uniform == -1 || layer_count_uniform == -1) {
+      gl->DeleteProgram(program);
+      return 0;
+    }
+    copy_program_ = program;
+    texture_uniform_ = texture_uniform;
+    layer_count_uniform_ = layer_count_uniform;
   }
 
   return copy_program_;
@@ -226,12 +299,18 @@ GLuint XRWebGLTextureArraySwapChain::GetCopyProgram() {
 
 std::unique_ptr<SharedImageHolder>
 XRWebGLTextureArraySwapChain::TransferToSharedImageHolder() {
+  SyncContextGeneration();
   return wrapped_swap_chain_->TransferToSharedImageHolder();
 }
 
 std::unique_ptr<SharedImageHolder>
 XRWebGLTextureArraySwapChain::DoneWithSharedBuffer() {
+  SyncContextGeneration();
   return wrapped_swap_chain_->DoneWithSharedBuffer();
+}
+
+gpu::SyncToken XRWebGLTextureArraySwapChain::GetSyncToken() const {
+  return wrapped_swap_chain_->GetSyncToken();
 }
 
 void XRWebGLTextureArraySwapChain::Trace(Visitor* visitor) const {

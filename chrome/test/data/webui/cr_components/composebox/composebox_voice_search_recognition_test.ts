@@ -66,11 +66,11 @@ suite('ComposeboxVoiceSearchRecognition', () => {
   setup(async () => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     metrics = fakeMetricsPrivate();
-    handler = installMock(
-        PageHandlerRemote,
-        mock => ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
-            mock, new SearchboxPageHandlerRemote(),
-            new SearchboxPageCallbackRouter())));
+    handler = installMock(PageHandlerRemote, mock => {
+      ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
+          mock, new SearchboxPageHandlerRemote(),
+          new SearchboxPageCallbackRouter()));
+    });
     assertTrue(!!handler);
     searchboxHandler = installMock(
         SearchboxPageHandlerRemote,
@@ -287,10 +287,10 @@ suite('ComposeboxVoiceSearchRecognition', () => {
 
         const originalAbort = mockSpeechRecognition.abort;
         let onEndCalled = false;
-        let triggerOnEnd: any = null;
+        const deferredOnEnd: {trigger: (() => void)|null} = {trigger: null};
         mockSpeechRecognition.abort = function() {
           this.voiceSearchInProgress = false;
-          triggerOnEnd = () => {
+          deferredOnEnd.trigger = () => {
             onEndCalled = true;
             this.onend!();
           };
@@ -307,8 +307,8 @@ suite('ComposeboxVoiceSearchRecognition', () => {
         assertEquals(mockSpeechRecognition.startCount, 1);
 
         // Manually trigger the deferred onend.
-        assertTrue(!!triggerOnEnd);
-        triggerOnEnd!();
+        assertTrue(!!deferredOnEnd.trigger);
+        deferredOnEnd.trigger();
         await microtasksFinished();
 
         // After onend fires, the queued start should execute, bringing
@@ -425,11 +425,12 @@ suite('ComposeboxVoiceSearchRecognition', () => {
 
         // Act.
         mockSpeechRecognition.onresult!(result);
-        const voiceSearchElement =
-            getVoiceSearchElement(composeboxElement) as any;
-        assertEquals(voiceSearchElement.interimResult_, 'hello');
-        assertEquals(voiceSearchElement.finalResult_, 'world');
-        assertEquals(voiceSearchElement.transcript_, 'helloworld');
+        const voiceSearchElement = getVoiceSearchElement(composeboxElement);
+        await microtasksFinished();
+        const transcriptText =
+            voiceSearchElement.shadowRoot.querySelector('#transcript-text');
+        assertTrue(!!transcriptText);
+        assertEquals('helloworld', transcriptText.textContent.trim());
 
         const [callback] = await windowProxy.whenCalled('setTimeout');
         callback();
@@ -440,6 +441,8 @@ suite('ComposeboxVoiceSearchRecognition', () => {
 
         // Assert.
         assertEquals(searchboxHandler.getCallCount('submitQuery'), 1);
+        const submitArgs = await searchboxHandler.whenCalled('submitQuery');
+        assertEquals('helloworld', submitArgs[0]);
 
         assertStyle(composeboxElement.$.composebox, 'display', 'flex');
         assertStyle(voiceSearchElement, 'display', 'none');
@@ -473,9 +476,12 @@ suite('ComposeboxVoiceSearchRecognition', () => {
 
     // Act.
     mockSpeechRecognition.onresult!(result);
-    const voiceSearchElement = getVoiceSearchElement(composeboxElement) as any;
-    assertEquals(voiceSearchElement.finalResult_, 'helloworld');
-    assertEquals(voiceSearchElement.transcript_, 'helloworld');
+    const voiceSearchElement = getVoiceSearchElement(composeboxElement);
+    await microtasksFinished();
+    const transcriptText =
+        voiceSearchElement.shadowRoot.querySelector('#transcript-text');
+    assertTrue(!!transcriptText);
+    assertEquals('helloworld', transcriptText.textContent.trim());
 
     const [callback] = await windowProxy.whenCalled('setTimeout');
     callback();
@@ -483,6 +489,8 @@ suite('ComposeboxVoiceSearchRecognition', () => {
     await showPromise;
     // Assert.
     assertEquals(searchboxHandler.getCallCount('submitQuery'), 1);
+    const submitArgs = await searchboxHandler.whenCalled('submitQuery');
+    assertEquals('helloworld', submitArgs[0]);
 
     const metricName =
         'ContextualSearch.UserAction.SubmitVoiceQuery.NewTabPage';
@@ -524,9 +532,12 @@ suite('ComposeboxVoiceSearchRecognition', () => {
         assertStyle(voiceSearchElement, 'display', 'block');
 
         // Assert: The error message is populated directly from loadTimeData.
+        const errorMessage =
+            voiceSearchElement.shadowRoot.querySelector('#error-message');
+        assertTrue(!!errorMessage);
         assertEquals(
             loadTimeData.getString('networkError'),
-            (voiceSearchElement as any).errorMessage_);
+            errorMessage.textContent.trim());
       });
 
   test('onEnd_ triggers AUDIO_CAPTURE error if state is STARTED', async () => {
@@ -540,7 +551,7 @@ suite('ComposeboxVoiceSearchRecognition', () => {
     mockSpeechRecognition.onend!();
     await microtasksFinished();
 
-    const voiceSearchElement = getVoiceSearchElement(composeboxElement) as any;
+    const voiceSearchElement = getVoiceSearchElement(composeboxElement);
     // Assert: The onEnd_ fallback routing works.
     assertEquals(
         VoiceSearchError.AUDIO_CAPTURE, voiceSearchElement.detailedError);
@@ -557,7 +568,7 @@ suite('ComposeboxVoiceSearchRecognition', () => {
         'error', {message: '', error: 'network'}));
     await microtasksFinished();
 
-    const voiceSearchElement = getVoiceSearchElement(composeboxElement) as any;
+    const voiceSearchElement = getVoiceSearchElement(composeboxElement);
     // Assert: The component should guard against ABORTED and not record it.
     assertNotEquals(
         VoiceSearchError.ABORTED, voiceSearchElement.detailedError);

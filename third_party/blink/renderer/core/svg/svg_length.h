@@ -64,7 +64,7 @@ class CORE_EXPORT SVGLength final : public SVGListablePropertyBase {
   SVGLength(Initial, SVGLengthMode);
   SVGLength(const CSSValue&, SVGLengthMode);
 
-  void SetInitial(unsigned);
+  void SetInitial(uint32_t);
 
   void Trace(Visitor*) const override;
 
@@ -130,7 +130,7 @@ class CORE_EXPORT SVGLength final : public SVGListablePropertyBase {
   void CalculateAnimatedValue(
       const SMILAnimationEffectParameters&,
       float percentage,
-      unsigned repeat_count,
+      wtf_size_t repeat_count,
       const SVGPropertyBase* from,
       const SVGPropertyBase* to,
       const SVGPropertyBase* to_at_end_of_duration_value,
@@ -143,7 +143,7 @@ class CORE_EXPORT SVGLength final : public SVGListablePropertyBase {
 
  private:
   Member<const CSSValue> value_;
-  unsigned unit_mode_ : 2;
+  uint32_t unit_mode_ : 2;
 };
 
 template <>

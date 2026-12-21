@@ -8,9 +8,6 @@ import("//third_party/jni_zero/jni_zero.gni")
 
 android_library_factory("factory_java") {
   deps = [
-    ":settings_in_tab_java",
-    "//base:tasks_java",
-    "//chrome/browser/flags:java",
     "//components/browser_ui/settings/android:java",
     "//ui/android:ui_no_recycler_view_java",
   ]
@@ -100,7 +97,6 @@ android_library("java") {
     "//chrome/android:chrome_app_java_resources",
     "//chrome/browser/feedback/android:factory_java",
     "//chrome/browser/feedback/android:java",
-    "//chrome/browser/flags:java",
     "//chrome/browser/preferences:java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/ui/android/favicon:java",
@@ -119,7 +115,6 @@ android_library("java") {
     "//third_party/androidx:androidx_constraintlayout_constraintlayout_java",
     "//third_party/androidx:androidx_fragment_fragment_java",
     "//third_party/androidx:androidx_preference_preference_java",
-    "//ui/android:ui_no_recycler_view_java",
     "//ui/edge_to_edge:java",
     "//url:gurl_java",
   ]
@@ -141,6 +136,7 @@ android_library("test_support_java") {
     "//base:base_java",
     "//base:base_java_test_support",
     "//chrome/android:chrome_java",
+    "//chrome/browser/android/activity:java",
     "//chrome/browser/android/lifecycle:java",
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/settings:java",

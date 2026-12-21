@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <optional>
-#include <string>
 
 #include "services/network/public/mojom/blocked_by_response_reason.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-blink-forward.h"
@@ -60,6 +59,14 @@ enum class MixedContentResolutionStatus {
 enum class ClientHintIssueReason {
   kMetaTagAllowListInvalidOrigin,
   kMetaTagModifiedHTML,
+};
+
+// Blink-side rejection reasons reported via Audits.HapticsIssue.
+enum class HapticsIssueReason {
+  // The frame's Permissions Policy disallows haptics.
+  kPermissionsPolicyBlocked,
+  // The frame has not received sticky user activation.
+  kUserActivationRequired,
 };
 
 enum class ElementAccessibilityIssueReason {
@@ -131,7 +138,12 @@ enum class BuiltInAIIssueReason {
   // binary or version, missing ABI symbols, initialization failure, session or
   // translator creation failure, and service crashes).
   kInitializationFailed,
-  kMaxValue = kInitializationFailed,
+  // The user turned off on-device AI in browser settings.
+  kDisabledByUserSetting,
+  // A required model, model configuration, or safety model is not available
+  // on this device.
+  kModelNotAvailable,
+  kMaxValue = kModelNotAvailable,
 };
 
 // |AuditsIssue| is a thin wrapper around the Audits::InspectorIssue
@@ -192,6 +204,9 @@ class CORE_EXPORT AuditsIssue {
 
   static void ReportClientHintIssue(LocalDOMWindow* local_dom_window,
                                     ClientHintIssueReason reason);
+
+  static void ReportHapticsIssue(LocalDOMWindow& window,
+                                 HapticsIssueReason reason);
 
   static AuditsIssue CreateBlockedByResponseIssue(
       network::mojom::BlockedByResponseReason reason,
@@ -259,15 +274,6 @@ class CORE_EXPORT AuditsIssue {
       DOMNodeId node_id,
       ElementAccessibilityIssueReason issue_reason,
       bool has_disallowed_attributes);
-
-  static void ReportUserReidentificationResourceBlockedIssue(
-      LocalFrame* frame,
-      std::optional<std::string> devtools_request_id,
-      const KURL& affected_request_url);
-
-  static void ReportUserReidentificationCanvasNoisedIssue(
-      SourceLocation* source_location,
-      ExecutionContext* execution_context);
 
   static void ReportPermissionElementIssue(
       ExecutionContext* execution_context,

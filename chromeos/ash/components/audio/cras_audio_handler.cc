@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -30,12 +32,19 @@
 #include "chromeos/ash/components/audio/audio_device.h"
 #include "chromeos/ash/components/audio/audio_device_encoding.h"
 #include "chromeos/ash/components/audio/audio_device_id.h"
+#include "chromeos/ash/components/audio/audio_devices_pref_handler.h"
 #include "chromeos/ash/components/audio/audio_devices_pref_handler_stub.h"
+#include "chromeos/ash/components/audio/audio_selection_notification_handler.h"
+#include "chromeos/ash/components/audio/public/mojom/cros_audio_config.mojom-shared.h"
 #include "chromeos/ash/components/dbus/audio/cras_audio_client.h"
 #include "chromeos/ash/components/dbus/audio/fake_cras_audio_client.h"
 #include "chromeos/ash/components/dbus/audio/floss_media_client.h"
 #include "chromeos/ash/components/dbus/audio/voice_isolation_ui_appearance.h"
 #include "device/bluetooth/floss/floss_features.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "services/media_session/public/mojom/media_controller.mojom.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/cros_system_api/dbus/audio/dbus-constants.h"
 #include "third_party/cros_system_api/dbus/service_constants.h"
 
@@ -122,6 +131,152 @@ CrasAudioHandler::AudioSurvey::AudioSurvey() : type_(SurveyType::kGeneral) {}
 
 CrasAudioHandler::AudioSurvey::~AudioSurvey() = default;
 
+class CrasAudioHandler::MediaControllerObserverImpl
+    : public media_session::mojom::MediaControllerObserver {
+ public:
+  explicit MediaControllerObserverImpl(
+      mojo::PendingRemote<media_session::mojom::MediaControllerManager>
+          media_controller_manager)
+      : media_controller_manager_(std::move(media_controller_manager)) {}
+  MediaControllerObserverImpl(const MediaControllerObserverImpl&) = delete;
+  MediaControllerObserverImpl& operator=(const MediaControllerObserverImpl&) =
+      delete;
+  ~MediaControllerObserverImpl() override = default;
+
+  void Bind() {
+    if (!media_controller_manager_) {
+      return;
+    }
+    media_controller_manager_->CreateActiveMediaController(
+        media_session_controller_remote_.BindNewPipeAndPassReceiver());
+    media_session_controller_remote_->AddObserver(
+        media_controller_observer_receiver_.BindNewPipeAndPassRemote());
+  }
+
+  void SuspendAllSessions() {
+    if (media_controller_manager_) {
+      media_controller_manager_->SuspendAllSessions();
+    }
+  }
+
+  // media_session::mojom::MediaControllerObserver:
+  void MediaSessionInfoChanged(
+      media_session::mojom::MediaSessionInfoPtr session_info) override {
+    if (!session_info) {
+      return;
+    }
+
+    std::string state =
+        session_info->playback_state ==
+                media_session::mojom::MediaPlaybackState::kPlaying
+            ? "playing"
+            : "paused";
+
+    // TODO(crbug.com/228608730): Remove this after Floss bypasses CRAS to
+    // receive media information directly from the provider.
+    if (floss::features::IsFlossEnabled()) {
+      FlossMediaClient::Get()->SetPlayerPlaybackStatus(state);
+    } else {
+      CrasAudioClient::Get()->SetPlayerPlaybackStatus(state);
+    }
+  }
+
+  void MediaSessionMetadataChanged(
+      const std::optional<media_session::MediaMetadata>& metadata) override {
+    if (!metadata || metadata->IsEmpty()) {
+      HandleMediaSessionMetadataReset();
+      return;
+    }
+
+    const std::map<std::string, std::string> metadata_map = {
+        {"title", base::UTF16ToUTF8(metadata->title)},
+        {"artist", base::UTF16ToUTF8(metadata->artist)},
+        {"album", base::UTF16ToUTF8(metadata->album)}};
+    const std::string source_title = base::UTF16ToUTF8(metadata->source_title);
+
+    // Assume media duration/length should always change with new metadata.
+    fetch_media_session_duration_ = true;
+
+    // TODO(crbug.com/228608730): Remove this after Floss bypasses CRAS to
+    // receive media information directly from the provider.
+    if (floss::features::IsFlossEnabled()) {
+      FlossMediaClient::Get()->SetPlayerMetadata(metadata_map);
+      FlossMediaClient::Get()->SetPlayerIdentity(source_title);
+    } else {
+      CrasAudioClient::Get()->SetPlayerMetadata(metadata_map);
+      CrasAudioClient::Get()->SetPlayerIdentity(source_title);
+    }
+  }
+
+  void MediaSessionActionsChanged(
+      const std::vector<media_session::mojom::MediaSessionAction>& actions)
+      override {}
+
+  void MediaSessionChanged(
+      const std::optional<base::UnguessableToken>& request_id) override {}
+
+  void MediaSessionPositionChanged(
+      const std::optional<media_session::MediaPosition>& position) override {
+    if (!position) {
+      return;
+    }
+
+    int64_t duration = 0;
+    if (fetch_media_session_duration_) {
+      duration = position->duration().InMicroseconds();
+      if (duration > 0) {
+        // TODO(crbug.com/228608730): Remove this after Floss bypasses the media
+        // information from CRAS.
+        if (floss::features::IsFlossEnabled()) {
+          FlossMediaClient::Get()->SetPlayerDuration(duration);
+        } else {
+          CrasAudioClient::Get()->SetPlayerDuration(duration);
+        }
+        fetch_media_session_duration_ = false;
+      }
+    }
+
+    int64_t current_position = position->GetPosition().InMicroseconds();
+    if (current_position < 0 || (duration > 0 && current_position > duration)) {
+      return;
+    }
+
+    // TODO(crbug.com/228608730): Remove this after Floss bypasses CRAS to
+    // receive media information directly from the provider.
+    if (floss::features::IsFlossEnabled()) {
+      FlossMediaClient::Get()->SetPlayerPosition(current_position);
+    } else {
+      CrasAudioClient::Get()->SetPlayerPosition(current_position);
+    }
+  }
+
+ private:
+  void HandleMediaSessionMetadataReset() {
+    const std::map<std::string, std::string> empty_metadata_map = {
+        {"title", ""}, {"artist", ""}, {"album", ""}};
+
+    // TODO(crbug.com/228608730): Remove this after Floss bypasses CRAS to
+    // receive media information directly from the provider.
+    if (floss::features::IsFlossEnabled()) {
+      FlossMediaClient::Get()->SetPlayerMetadata(empty_metadata_map);
+      FlossMediaClient::Get()->SetPlayerIdentity("");
+      FlossMediaClient::Get()->SetPlayerPlaybackStatus("stopped");
+    } else {
+      CrasAudioClient::Get()->SetPlayerMetadata(empty_metadata_map);
+      CrasAudioClient::Get()->SetPlayerIdentity("");
+      CrasAudioClient::Get()->SetPlayerPlaybackStatus("stopped");
+    }
+  }
+
+  bool fetch_media_session_duration_ = false;
+  mojo::Remote<media_session::mojom::MediaControllerManager>
+      media_controller_manager_;
+  mojo::Remote<media_session::mojom::MediaController>
+      media_session_controller_remote_;
+  mojo::Receiver<media_session::mojom::MediaControllerObserver>
+      media_controller_observer_receiver_{this};
+};
+
 void CrasAudioHandler::NumberOfNonChromeOutputStreamsChanged() {
   GetNumberOfNonChromeOutputStreams();
 }
@@ -155,8 +310,8 @@ void CrasAudioHandler::InitializeForTesting() {
   CHECK(CrasAudioClient::Get()) << "CrasAudioClient must be initialized.";
 
   // Make sure FlossMediaClient has been initialized.
-  // TODO(b/228608730): Remove this after Floss bypasses CRAS to receive media
-  // information directly from the provider.
+  // TODO(crbug.com/228608730): Remove this after Floss bypasses CRAS to receive
+  // media information directly from the provider.
   if (floss::features::IsFlossEnabled() && !FlossMediaClient::Get()) {
     FlossMediaClient::InitializeFake();
   }
@@ -262,105 +417,6 @@ void CrasAudioHandler::OnVideoCaptureStoppedOnMainThread(
                               : DeviceActivateType::kActivateByPriority;
   SwitchToDevice(*GetDeviceByType(AudioDeviceType::kFrontMic), true,
                  activated_by);
-}
-
-void CrasAudioHandler::HandleMediaSessionMetadataReset() {
-  const std::map<std::string, std::string> empty_metadata_map = {
-      {"title", ""}, {"artist", ""}, {"album", ""}};
-
-  // TODO(b/228608730): Remove this after Floss bypasses CRAS to receive media
-  // information directly from the provider.
-  if (floss::features::IsFlossEnabled()) {
-    FlossMediaClient::Get()->SetPlayerMetadata(empty_metadata_map);
-    FlossMediaClient::Get()->SetPlayerIdentity("");
-    FlossMediaClient::Get()->SetPlayerPlaybackStatus("stopped");
-  } else {
-    CrasAudioClient::Get()->SetPlayerMetadata(empty_metadata_map);
-    CrasAudioClient::Get()->SetPlayerIdentity("");
-    CrasAudioClient::Get()->SetPlayerPlaybackStatus("stopped");
-  }
-}
-
-void CrasAudioHandler::MediaSessionInfoChanged(
-    media_session::mojom::MediaSessionInfoPtr session_info) {
-  if (!session_info) {
-    return;
-  }
-
-  std::string state = session_info->playback_state ==
-                              media_session::mojom::MediaPlaybackState::kPlaying
-                          ? "playing"
-                          : "paused";
-
-  // TODO(b/228608730): Remove this after Floss bypasses CRAS to receive media
-  // information directly from the provider.
-  if (floss::features::IsFlossEnabled()) {
-    FlossMediaClient::Get()->SetPlayerPlaybackStatus(state);
-  } else {
-    CrasAudioClient::Get()->SetPlayerPlaybackStatus(state);
-  }
-}
-
-void CrasAudioHandler::MediaSessionMetadataChanged(
-    const std::optional<media_session::MediaMetadata>& metadata) {
-  if (!metadata || metadata->IsEmpty()) {
-    HandleMediaSessionMetadataReset();
-    return;
-  }
-
-  const std::map<std::string, std::string> metadata_map = {
-      {"title", base::UTF16ToUTF8(metadata->title)},
-      {"artist", base::UTF16ToUTF8(metadata->artist)},
-      {"album", base::UTF16ToUTF8(metadata->album)}};
-  const std::string source_title = base::UTF16ToUTF8(metadata->source_title);
-
-  // Assume media duration/length should always change with new metadata.
-  fetch_media_session_duration_ = true;
-
-  // TODO(b/228608730): Remove this after Floss bypasses CRAS to receive media
-  // information directly from the provider.
-  if (floss::features::IsFlossEnabled()) {
-    FlossMediaClient::Get()->SetPlayerMetadata(metadata_map);
-    FlossMediaClient::Get()->SetPlayerIdentity(source_title);
-  } else {
-    CrasAudioClient::Get()->SetPlayerMetadata(metadata_map);
-    CrasAudioClient::Get()->SetPlayerIdentity(source_title);
-  }
-}
-
-void CrasAudioHandler::MediaSessionPositionChanged(
-    const std::optional<media_session::MediaPosition>& position) {
-  if (!position) {
-    return;
-  }
-
-  int64_t duration = 0;
-  if (fetch_media_session_duration_) {
-    duration = position->duration().InMicroseconds();
-    if (duration > 0) {
-      // TODO(b/228608730): Remove this after Floss bypasses the media
-      // information from CRAS.
-      if (floss::features::IsFlossEnabled()) {
-        FlossMediaClient::Get()->SetPlayerDuration(duration);
-      } else {
-        CrasAudioClient::Get()->SetPlayerDuration(duration);
-      }
-      fetch_media_session_duration_ = false;
-    }
-  }
-
-  int64_t current_position = position->GetPosition().InMicroseconds();
-  if (current_position < 0 || (duration > 0 && current_position > duration)) {
-    return;
-  }
-
-  // TODO(b/228608730): Remove this after Floss bypasses CRAS to receive media
-  // information directly from the provider.
-  if (floss::features::IsFlossEnabled()) {
-    FlossMediaClient::Get()->SetPlayerPosition(current_position);
-  } else {
-    CrasAudioClient::Get()->SetPlayerPosition(current_position);
-  }
 }
 
 void CrasAudioHandler::OnMicrophoneMuteSwitchValueChanged(bool muted) {
@@ -1209,14 +1265,13 @@ void CrasAudioHandler::SetOutputMuteLockedBySecurityCurtain(bool mute_on) {
 
 void CrasAudioHandler::SetInputMute(bool mute_on,
                                     InputMuteChangeMethod method) {
-  const bool old_mute_on = input_mute_on_;
-  SetInputMuteInternal(mute_on);
-
-  if (old_mute_on != input_mute_on_) {
-    for (auto& observer : observers_) {
-      observer.OnInputMuteChanged(input_mute_on_, method);
-    }
+  // Record mute requests made while the security curtain holds input mute so
+  // exiting the curtain stays muted instead of briefly unmuting.
+  if (mute_on && input_mute_forced_by_security_curtain_) {
+    input_mute_on_security_curtain_exit_ = true;
   }
+
+  ApplyInputMute(mute_on, method);
 }
 
 void CrasAudioHandler::SetInputMute(
@@ -1233,8 +1288,13 @@ void CrasAudioHandler::SetInputMuteLockedBySecurityCurtain(bool mute_on) {
     return;
   }
 
+  if (mute_on) {
+    input_mute_on_security_curtain_exit_ = input_mute_on_;
+  }
+
   input_mute_forced_by_security_curtain_ = mute_on;
-  SetInputMute(mute_on, InputMuteChangeMethod::kOther);
+  ApplyInputMute(mute_on ? true : input_mute_on_security_curtain_exit_,
+                 InputMuteChangeMethod::kOther);
 
   for (auto& observer : observers_) {
     observer.OnInputMutedBySecurityCurtainChanged(mute_on);
@@ -1286,7 +1346,7 @@ void CrasAudioHandler::SetActiveDevice(const AudioDevice& active_device,
       // notification has already been activated by user via settings or quick
       // settings.
       audio_selection_notification_handler_
-          .RemoveNotificationIfHotpluggedDeviceActivated({active_device});
+          ->RemoveNotificationIfHotpluggedDeviceActivated({active_device});
     }
   }
 
@@ -1400,8 +1460,11 @@ CrasAudioHandler::CrasAudioHandler(
         media_controller_manager,
     scoped_refptr<AudioDevicesPrefHandler> audio_pref_handler,
     std::unique_ptr<Delegate> delegate)
-    : media_controller_manager_(std::move(media_controller_manager)),
+    : media_controller_observer_(std::make_unique<MediaControllerObserverImpl>(
+          std::move(media_controller_manager))),
       audio_pref_handler_(audio_pref_handler),
+      audio_selection_notification_handler_(
+          std::make_unique<AudioSelectionNotificationHandler>()),
       delegate_(std::move(delegate)) {
   SetupCrasAudioHandler(audio_pref_handler);
 }
@@ -1410,8 +1473,11 @@ CrasAudioHandler::CrasAudioHandler(
     mojo::PendingRemote<media_session::mojom::MediaControllerManager>
         media_controller_manager,
     scoped_refptr<AudioDevicesPrefHandler> audio_pref_handler)
-    : media_controller_manager_(std::move(media_controller_manager)),
-      audio_pref_handler_(audio_pref_handler) {
+    : media_controller_observer_(std::make_unique<MediaControllerObserverImpl>(
+          std::move(media_controller_manager))),
+      audio_pref_handler_(audio_pref_handler),
+      audio_selection_notification_handler_(
+          std::make_unique<AudioSelectionNotificationHandler>()) {
   SetupCrasAudioHandler(audio_pref_handler);
 }
 
@@ -1423,7 +1489,7 @@ void CrasAudioHandler::SetupCrasAudioHandler(
   audio_pref_handler_->AddAudioPrefObserver(this);
   ui::MicrophoneMuteSwitchMonitor::Get()->AddObserver(this);
 
-  BindMediaControllerObserver();
+  media_controller_observer_->Bind();
   InitializeAudioState();
   // Unittest may not have the task runner for the current thread.
   if (base::SingleThreadTaskRunner::HasCurrentDefault()) {
@@ -1453,16 +1519,6 @@ CrasAudioHandler::~CrasAudioHandler() {
 
   DCHECK(g_cras_audio_handler);
   g_cras_audio_handler = nullptr;
-}
-
-void CrasAudioHandler::BindMediaControllerObserver() {
-  if (!media_controller_manager_) {
-    return;
-  }
-  media_controller_manager_->CreateActiveMediaController(
-      media_session_controller_remote_.BindNewPipeAndPassReceiver());
-  media_session_controller_remote_->AddObserver(
-      media_controller_observer_receiver_.BindNewPipeAndPassRemote());
 }
 
 void CrasAudioHandler::AudioClientRestarted() {
@@ -1939,6 +1995,18 @@ void CrasAudioHandler::SetInputMuteInternal(bool mute_on) {
   CrasAudioClient::Get()->SetInputMute(mute_on);
 }
 
+void CrasAudioHandler::ApplyInputMute(bool mute_on,
+                                      InputMuteChangeMethod method) {
+  const bool old_mute_on = input_mute_on_;
+  SetInputMuteInternal(mute_on);
+
+  if (old_mute_on != input_mute_on_) {
+    for (auto& observer : observers_) {
+      observer.OnInputMuteChanged(input_mute_on_, method);
+    }
+  }
+}
+
 void CrasAudioHandler::GetNodes() {
   CrasAudioClient::Get()->GetNodes(base::BindOnce(
       &CrasAudioHandler::HandleGetNodes, weak_ptr_factory_.GetWeakPtr()));
@@ -2182,9 +2250,7 @@ bool CrasAudioHandler::GetActiveDeviceFromUserPref(bool is_input,
 }
 
 void CrasAudioHandler::PauseAllStreams() {
-  if (media_controller_manager_) {
-    media_controller_manager_->SuspendAllSessions();
-  }
+  media_controller_observer_->SuspendAllSessions();
 }
 
 void CrasAudioHandler::HandleNonHotplugNodesChange(
@@ -2501,7 +2567,7 @@ void CrasAudioHandler::SwitchToPreviousActiveDeviceIfAvailable(
 
 void CrasAudioHandler::HandleRemoveNotification(bool is_input) {
   audio_selection_notification_handler_
-      .RemoveNotificationIfHotpluggedDeviceDisconnected(
+      ->RemoveNotificationIfHotpluggedDeviceDisconnected(
           is_input, GetSimpleUsageAudioDevices(audio_devices_, is_input));
 }
 
@@ -2672,7 +2738,7 @@ void CrasAudioHandler::UpdateDevicesAndSwitchActive(
         GetDeviceFromId(active_input_node_id_);
     const AudioDevice* active_output_device =
         GetDeviceFromId(active_output_node_id_);
-    audio_selection_notification_handler_.ShowAudioSelectionNotification(
+    audio_selection_notification_handler_->ShowAudioSelectionNotification(
         hotplug_input_devices, hotplug_output_devices,
         active_input_device
             ? std::make_optional(active_input_device->display_name)

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {DisableModuleEvent, GoogleCalendarModuleElement} from 'chrome://new-tab-page/lazy_load.js';
+import type {DisableModuleEvent, GoogleCalendarModuleElement, WidgetSignInPromptElement} from 'chrome://new-tab-page/lazy_load.js';
 import {googleCalendarDescriptor, GoogleCalendarProxyImpl} from 'chrome://new-tab-page/lazy_load.js';
 import {$$, GoogleCalendarPageHandlerRemote} from 'chrome://new-tab-page/new_tab_page.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
@@ -31,14 +31,15 @@ suite('NewTabPageModulesGoogleCalendarModuleTest', () => {
 
   setup(() => {
     loadTimeData.overrideValues({
+      isSignedIn: true,
+      widgetPlatformEnabled: false,
       modulesGoogleCalendarTitle: title,
       modulesGoogleCalendarDisableToastMessage: disableToast,
     });
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    handler = installMock(
-        GoogleCalendarPageHandlerRemote,
-        mock => GoogleCalendarProxyImpl.setInstance(
-            new GoogleCalendarProxyImpl(mock)));
+    handler = installMock(GoogleCalendarPageHandlerRemote, mock => {
+      GoogleCalendarProxyImpl.setInstance(new GoogleCalendarProxyImpl(mock));
+    });
   });
 
   test('creates module', async () => {
@@ -56,6 +57,25 @@ suite('NewTabPageModulesGoogleCalendarModuleTest', () => {
     // Assert.
     assertEquals(module, null);
   });
+
+  test(
+      'creates module with zero state if no data when widget platform enabled',
+      async () => {
+        loadTimeData.overrideValues({
+          widgetPlatformEnabled: true,
+          modulesCalendarZeroStateTitle:
+              'Meetings for today and tomorrow show up here',
+          modulesCalendarZeroStateText:
+              'Meetings for the next 7 days show up here',
+        });
+        await initializeModule(0);
+        await microtasksFinished();
+
+        assertTrue(!!module);
+        assertEquals(0, module.$.calendar.events.length);
+        assertTrue(isVisible(
+            module.$.calendar.shadowRoot.querySelector('#zeroState')));
+      });
 
   test(
       'clicking the disable button sets the correct toast message',
@@ -97,4 +117,37 @@ suite('NewTabPageModulesGoogleCalendarModuleTest', () => {
     // Assert.
     assertTrue(!!$$(module, 'ntp-info-dialog'));
   });
+
+  test(
+      'shows sign-in prompt when signed out under widget platform',
+      async () => {
+        loadTimeData.overrideValues({
+          isSignedIn: false,
+          widgetPlatformEnabled: true,
+          widgetSignInButton: 'Sign in',
+          modulesCalendarSignInHeading: 'Sign in to see your meetings',
+          modulesCalendarSignInDescription:
+              'Today\'s meetings and what\'s next show up here.',
+        });
+
+        module = await googleCalendarDescriptor.initialize(0) as
+            GoogleCalendarModuleElement;
+        assertTrue(!!module);
+        document.body.append(module);
+        await microtasksFinished();
+
+        assertEquals(0, handler.getCallCount('getEvents'));
+        const calendarShadow = module.$.calendar.shadowRoot;
+        const prompt = calendarShadow.querySelector<WidgetSignInPromptElement>(
+            '#signInPrompt');
+        assertTrue(isVisible(prompt));
+        assertEquals('modules:calendar', prompt!.icon);
+        assertEquals('Sign in to see your meetings', prompt!.heading);
+        assertEquals(
+            'Today\'s meetings and what\'s next show up here.',
+            prompt!.description);
+        assertFalse(!!calendarShadow.querySelector('#timeline'));
+        assertFalse(!!calendarShadow.querySelector('#zeroState'));
+        assertFalse(!!calendarShadow.querySelector('#seeMore'));
+      });
 });

@@ -312,7 +312,7 @@ void SoftwareRenderer::BeginDrawingRenderPass(
     current_canvas_ = root_canvas_;
     current_framebuffer_canvas_.reset();
   } else {
-    auto it = render_pass_bitmaps_.find(render_pass->id);
+    auto it = render_pass_bitmaps_.find(GetRenderPassBackingId(render_pass));
     CHECK(it != render_pass_bitmaps_.end());
     SkBitmap& bitmap = it->second.bitmap;
 
@@ -1250,12 +1250,6 @@ bool SoftwareRenderer::IsRenderPassResourceAllocated(
     const AggregatedRenderPassId& render_pass_id) const {
   auto it = render_pass_bitmaps_.find(render_pass_id);
   return it != render_pass_bitmaps_.end();
-}
-
-gfx::Size SoftwareRenderer::GetRenderPassBackingPixelSize(
-    const AggregatedRenderPassId& render_pass_id) {
-  SkBitmap& bitmap = render_pass_bitmaps_.at(render_pass_id).bitmap;
-  return gfx::Size(bitmap.width(), bitmap.height());
 }
 
 void SoftwareRenderer::SetRenderPassBackingDrawnRect(

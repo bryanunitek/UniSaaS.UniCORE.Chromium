@@ -496,7 +496,8 @@ class CORE_EXPORT LocalFrame final
   void TextSelectionChanged(const String& selection_text,
                             uint32_t offset,
                             const gfx::Range& range,
-                            bool has_selection) const;
+                            bool has_selection,
+                            bool set_by_script) const;
 
   PositionWithAffinityTemplate<EditingAlgorithm<NodeTraversal>>
   PositionForPoint(const PhysicalOffset& frame_point);
@@ -1242,9 +1243,6 @@ class CORE_EXPORT LocalFrame final
   // Variable to control burst of download requests.
   int num_burst_download_requests_ = 0;
   base::TimeTicks burst_download_start_time_;
-
-  // Access to the global sanitized system clipboard.
-  Member<SystemClipboard> system_clipboard_;
 
   // Access to background-color paint image generator. Initialized per local
   // root and reused among sub frames.

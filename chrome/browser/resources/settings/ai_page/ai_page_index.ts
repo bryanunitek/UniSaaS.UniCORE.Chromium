@@ -64,12 +64,17 @@ export class SettingsAiPageIndexElement extends SettingsAiPageIndexElementBase
   protected accessor routes_: SettingsRoutes = routes;
   protected accessor aiSettingsSection_: AiSettingsSection =
       loadTimeData.getString('aiSettingsSection') as AiSettingsSection;
+
+  private readonly settingsRefresh2026Enabled_: boolean =
+      loadTimeData.getString('settingsRefresh2026') !== '';
   protected readonly showAiPageAiFeatureSection_: boolean =
       loadTimeData.getBoolean('showAiPageAiFeatureSection');
   protected readonly showComposeControl_: boolean =
       loadTimeData.getBoolean('showComposeControl');
-  protected readonly enableAiModeSearchSetting_: boolean =
+  private readonly enableAiModeSearchSetting_: boolean =
       loadTimeData.getBoolean('enableAiModeSearchSetting');
+  private readonly showGoogleSearchAiModeWorkspaceControl_: boolean =
+      loadTimeData.getBoolean('showGoogleSearchAiModeWorkspaceControl');
   private readonly actorLoginFederatedLoginSupportEnabled_: boolean =
       loadTimeData.getBoolean('actorLoginFederatedLoginSupportEnabled');
   protected readonly showAiSuggestionsControl_: boolean =
@@ -78,14 +83,29 @@ export class SettingsAiPageIndexElement extends SettingsAiPageIndexElementBase
       loadTimeData.getBoolean('showInlineCueMenuControl');
   protected readonly showSkillsSettingPage_: boolean =
       loadTimeData.getBoolean('showSkillsSettingPage');
-  protected readonly showDictationControl_: boolean =
-      loadTimeData.getBoolean('showDictationControl');
+  protected readonly showDictationPage_: boolean =
+      loadTimeData.getBoolean('showDictationPage');
+  protected readonly showVoiceFeaturesPage_: boolean =
+      loadTimeData.getBoolean('showVoiceFeaturesPage');
   protected readonly showAgentsSettings_: boolean =
       loadTimeData.getBoolean('showAgentsSettings');
   // <if expr="_google_chrome">
   protected readonly showOnDeviceAiAdvancedSettings_: boolean =
       loadTimeData.getBoolean('showOnDeviceAiAdvancedSettings');
   // </if>
+
+  protected shouldShowAiModeSearch_(): boolean {
+    return this.enableAiModeSearchSetting_ ||
+        (this.settingsRefresh2026Enabled_ &&
+         this.showGoogleSearchAiModeWorkspaceControl_);
+  }
+
+  protected getInlineCueMenuParentViewId_(): string {
+    return this.settingsRefresh2026Enabled_ &&
+            this.aiSettingsSection_ === AiSettingsSection.GEMINI ?
+        'glic' :
+        'parent';
+  }
 
   private showDefaultViews_() {
     const defaultViews: string[] = ['aiInfoCard'];
@@ -94,7 +114,7 @@ export class SettingsAiPageIndexElement extends SettingsAiPageIndexElementBase
       defaultViews.push('parent');
     }
 
-    if (this.enableAiModeSearchSetting_) {
+    if (this.shouldShowAiModeSearch_()) {
       defaultViews.push('aiModeSearch');
     }
 
@@ -173,7 +193,7 @@ export class SettingsAiPageIndexElement extends SettingsAiPageIndexElementBase
               'skills', 'no-animation', 'no-animation');
           break;
         case routes.DICTATION:
-          assert(this.showDictationControl_);
+          assert(this.showDictationPage_);
           this.$.viewManager.switchView(
               'dictation', 'no-animation', 'no-animation');
           break;
@@ -181,6 +201,11 @@ export class SettingsAiPageIndexElement extends SettingsAiPageIndexElementBase
           assert(this.showAgentsSettings_);
           this.$.viewManager.switchView(
               'agents', 'no-animation', 'no-animation');
+          break;
+        case routes.VOICE_FEATURES:
+          assert(this.showVoiceFeaturesPage_);
+          this.$.viewManager.switchView(
+              'voiceFeatures', 'no-animation', 'no-animation');
           break;
         // <if expr="_google_chrome">
         case routes.ON_DEVICE_AI:

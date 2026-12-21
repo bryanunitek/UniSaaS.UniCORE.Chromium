@@ -90,14 +90,6 @@ found in the LICENSE file.
   <variant name="SyncEsbOnWithoutActionButton"
       summary="ESB synced to on without action button"/>
   <variant name="TabGroupFocusExited" summary="tab group focus mode exited"/>
-  <variant name="TabGroupSharingVersionUpToDate"
-      summary="shared tab groups version up to date"/>
-  <variant name="TabGroupSyncRemovedFromGroup"
-      summary="removed from shared tab group"/>
-  <variant name="TabGroupSyncTabRemoved"
-      summary="tab removed from shared tab group"/>
-  <variant name="TabGroupSyncUserJoined"
-      summary="user joined shared tab group"/>
   <variant name="TabStripSwitchDelayedHorizontal"
       summary="tab strip switch to horizontal delayed"/>
   <variant name="TabStripSwitchDelayedVertical"
@@ -141,7 +133,7 @@ found in the LICENSE file.
 </histogram>
 
 <histogram name="Toast.TriggeredToShow" enum="ToastId"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>agale@chromium.org</owner>
   <owner>stluong@chromium.org</owner>
   <owner>chrome-performance-ui-sea@google.com</owner>
@@ -153,7 +145,7 @@ found in the LICENSE file.
 </histogram>
 
 <histogram name="Toast.{ToastName}.Dismissed" enum="ToastCloseReason"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>agale@chromium.org</owner>
   <owner>stluong@chromium.org</owner>
   <owner>chrome-performance-ui-sea@google.com</owner>

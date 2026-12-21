@@ -2,14 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://print/print_preview.js';
+import 'chrome/browser/resources/print_preview/print_preview.js';
 
-import type {Cdd, DuplexOption, MediaSizeOption, PrintPreviewModelElement} from 'chrome://print/print_preview.js';
-import {Destination, DestinationOrigin, DuplexType, Margins, MarginsType, Size} from 'chrome://print/print_preview.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {createDocumentSettings, getCddTemplate, getSaveAsPdfDestination} from './print_preview_test_utils.js';
+import type {Cdd, DuplexOption, MediaSizeOption, PrintPreviewModelElement} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {Destination, DestinationOrigin, DuplexType, Margins, MarginsType, Size} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {createDocumentSettings, getCddTemplate, getSaveAsPdfDestination} from 'chrome/test/data/webui/print_preview/print_preview_test_utils.js';
+import {microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 suite('ModelSettingsAvailabilityTest', function() {
   let model: PrintPreviewModelElement;
@@ -457,13 +456,13 @@ suite('ModelSettingsAvailabilityTest', function() {
     // default margins.
     assertTrue(model.getSetting('headerFooter').available);
 
-    model.setSetting('mediaSize', capabilities.printer.media_size.option[0]);
+    model.setSetting('mediaSize', capabilities.printer.media_size.option[0]!);
 
     // Header/footer should not be available for small label
     assertFalse(model.getSetting('headerFooter').available);
 
     // Reset to big label.
-    model.setSetting('mediaSize', capabilities.printer.media_size.option[1]);
+    model.setSetting('mediaSize', capabilities.printer.media_size.option[1]!);
     assertTrue(model.getSetting('headerFooter').available);
 
     // Header/footer is never available for PDFs.

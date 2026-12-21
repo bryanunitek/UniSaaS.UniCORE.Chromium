@@ -27,9 +27,11 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as ec
 
 import common
+import cros_setup
 import cros_updater
 import perf_config
 import remote_transport
+import senders
 import test_results
 
 # Must follow common, which puts these modules on sys.path.
@@ -189,7 +191,10 @@ class SenderSession(NamedTuple):
     # The SSH tunnel process; on ChromeOS, the Crossbench platform instead.
     tunnel_proc: object
     chrome_version: str
+    # Remote startup trace file. None on ChromeOS, which uses devtools_trace.
     trace_file_path: str
+    # ChromeOS only: the running cros_setup.DevToolsTrace, or None.
+    devtools_trace: object = None
 
 
 def _sender_log_dir(sender):
@@ -228,23 +233,25 @@ def setup_test_environment(
     if args.sender_os == 'cros':
         chrome_options_list = list(chrome_options_list)
         video_key = f"{codec_name}_{video_name}" if video_name else codec_name
-        trace_file_path = f'{log_dir}/{video_key}_sender.perfetto-trace'
         log_file_path = f'{log_dir}/chrome_debug_{video_key}.log'
-        chrome_options_list.extend(
-            [
-                f'--trace-startup={SENDER_TRACE_CATEGORIES}',
-                f'--trace-startup-file={trace_file_path}',
-                '--trace-startup-record-mode=record-continuously',
-                '--trace-startup-duration=55',
-                f'--log-file={log_file_path}',
-            ]
-        )
+        # No --trace-startup flags: autologin.py forces
+        # --trace-startup-owner=devtools, so Chrome would never write the
+        # file. The trace is recorded over DevTools instead.
+        chrome_options_list.append(f'--log-file={log_file_path}')
         driver, cb_platform, actual_version = common.setup_cros_environment(
             args, chrome_version, chrome_options_list
         )
-        enable_tab_mirroring(driver)
+        devtools_trace = _start_cros_trace(cb_platform)
+        try:
+            enable_tab_mirroring(driver)
+        except BaseException:
+            # No session is returned, so nothing else would release the
+            # trace's websocket and port forward.
+            if devtools_trace:
+                devtools_trace.close()
+            raise
         return SenderSession(
-            driver, cb_platform, actual_version, trace_file_path
+            driver, cb_platform, actual_version, None, devtools_trace
         )
 
     sender.terminate_chromedriver()
@@ -741,6 +748,9 @@ def run_video_case(args, session, codec_name, video_name, case):
         finally:
             common.teardown_recording_process(rec_proc)
     finally:
+        # Before teardown, which stops Chrome on the DUT.
+        if session.devtools_trace:
+            save_cros_trace(session.devtools_trace, codec_name, video_name)
         if session.driver or session.tunnel_proc:
             common.teardown_test_environment(
                 session.driver, session.tunnel_proc, args
@@ -749,6 +759,33 @@ def run_video_case(args, session, codec_name, video_name, case):
             collect_sender_trace(
                 args, codec_name, video_name, session.trace_file_path
             )
+
+
+def _start_cros_trace(cb_platform):
+    """Starts a DevTools trace on the DUT. Returns None if it fails."""
+    trace = cros_setup.DevToolsTrace(
+        cb_platform, SENDER_TRACE_CATEGORIES.split(',')
+    )
+    try:
+        trace.start()
+    # The trace is diagnostic, so never fail the test over it. Errors come
+    # from Crossbench, urllib, and websocket-client, which share no base.
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logging.warning('Could not start the ChromeOS sender trace: %s', e)
+        return None
+    return trace
+
+
+def save_cros_trace(devtools_trace, codec_name, video_name):
+    """Ends the DevTools trace and saves it next to the receiver trace."""
+    local_path = os.path.join(
+        common.TRACES_DIR, f'{codec_name}_{video_name}_sender.perfetto-trace'
+    )
+    try:
+        devtools_trace.stop(local_path)
+    # See _start_cros_trace.
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logging.error('Failed to save the ChromeOS sender trace: %s', e)
 
 
 def collect_sender_trace(args, codec_name, video_name, trace_file_path):
@@ -813,6 +850,48 @@ def _case_name(codec_name, video):
     return f"{codec_name}/{video['name']}"
 
 
+def pick_chrome_channel(requested, environ=None):
+    """Returns the Chrome channel this run tests.
+
+    For 'auto', each Swarming shard takes the next channel in
+    perf_config.CHROME_CHANNELS, so one build with N shards per rig repeats
+    every channel N / 4 times. An unsharded run tests Canary.
+    """
+    if requested != 'auto':
+        return requested
+    environ = os.environ if environ is None else environ
+    try:
+        shard_index = int(environ.get('GTEST_SHARD_INDEX', '0'))
+    except ValueError:
+        shard_index = 0
+    channels = perf_config.CHROME_CHANNELS
+    return channels[shard_index % len(channels)]
+
+
+def resolve_chrome_build(args, environ=None):
+    """Returns (Chrome version or None, channel or None) for this run.
+
+    An explicit --chrome-version is tested as is, with no channel. ChromeOS
+    senders test the Chrome in their Canary image, and their version string
+    already names the image's channel, so they get no channel either.
+    """
+    if args.chrome_version:
+        return args.chrome_version, None
+    if args.sender_os == 'cros':
+        return None, None
+    channel = pick_chrome_channel(args.chrome_channel, environ)
+    version = senders.cft_channel_version(channel)
+    logging.info("Testing Chrome %s %s.", channel, version)
+    return version, channel
+
+
+def result_tag(chrome_version, channel):
+    """Returns the results tag: the version, then the channel if known."""
+    if chrome_version and channel:
+        return f"{chrome_version} {channel}"
+    return chrome_version
+
+
 def _run_tests(reporter):
     """Runs every codec/video case, reporting each one to `reporter`."""
     parser = argparse.ArgumentParser(
@@ -824,8 +903,15 @@ def _run_tests(reporter):
     parser.add_argument(
         '--chrome-version',
         default=None,
-        help='Chrome for Testing version to use. Defaults to the latest '
-        'known good version.',
+        help='Chrome for Testing version to use. Overrides --chrome-channel.',
+    )
+    parser.add_argument(
+        '--chrome-channel',
+        choices=('auto',) + perf_config.CHROME_CHANNELS,
+        default='auto',
+        help='Chrome channel to test. "auto" rotates through the channels '
+        'across Swarming shards and tests Canary when unsharded. ChromeOS '
+        'senders always test the Chrome in their Canary image.',
     )
     parser.add_argument(
         '--sender-os',
@@ -838,7 +924,7 @@ def _run_tests(reporter):
         help='Skip auto-updating a ChromeOS sender DUT to LATEST-main.',
     )
     args, _ = parser.parse_known_args()
-    cv = args.chrome_version
+    cv, channel = resolve_chrome_build(args)
     run_vp9_tests = should_run_vp9_tests(args)
     logging.info("Should run VP9 tests: %s", run_vp9_tests)
 
@@ -1077,12 +1163,24 @@ def _run_tests(reporter):
                         reporter.fail(case_id, display_error)
             raise display_error
         _run_configurations(
-            args, cv, reporter, CONFIGURATIONS, skip_reasons, skipped_cases
+            args,
+            cv,
+            reporter,
+            CONFIGURATIONS,
+            skip_reasons,
+            skipped_cases,
+            channel=channel,
         )
 
 
 def _run_configurations(
-    args, cv, reporter, configurations, skip_reasons, skipped_cases
+    args,
+    cv,
+    reporter,
+    configurations,
+    skip_reasons,
+    skipped_cases,
+    channel=None,
 ):
     """Runs every planned codec/video case and cleans up the sender."""
     actual_version = None
@@ -1194,7 +1292,7 @@ def _run_configurations(
         final_version = actual_version or last_version
         common.cleanup_binaries(args, final_version)
         # Last, since it raises if the upload fails.
-        common.finalize_results(final_version)
+        common.finalize_results(result_tag(final_version, channel))
 
 
 if __name__ == '__main__':

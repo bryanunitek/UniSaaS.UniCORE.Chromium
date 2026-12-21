@@ -11,8 +11,9 @@
 #include <utility>
 #include <vector>
 
-#include "base/android/jni_android.h"
+#include "base/android/jni_string.h"
 #include "base/barrier_closure.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -29,8 +30,14 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/unguessable_token.h"
+#include "base/version.h"
+#include "media/base/android/media_drm_bridge_delegate.h"
 #include "media/base/android/media_drm_bridge_factory.h"
+#include "media/base/android/media_drm_storage_bridge.h"
+#include "media/base/cdm_callback_promise.h"
 #include "media/base/cdm_config.h"
+#include "media/base/cdm_context.h"
+#include "media/base/cdm_promise.h"
 #include "media/base/media_drm_storage.h"
 #include "media/base/media_switches.h"
 #include "media/base/mock_filters.h"
@@ -39,6 +46,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest-spi.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/widevine/cdm/widevine_cdm_common.h"
 
 using ::testing::_;
@@ -102,6 +110,46 @@ class ProvisionFetcherWrapper : public ProvisionFetcher {
 
  private:
   raw_ptr<ProvisionFetcher> provision_fetcher_;
+};
+
+class TestRawCencInitDataDelegate : public MediaDrmBridgeDelegate {
+ public:
+  const UUID GetUUID() const override {
+    return UUID(std::begin(kClearKeyUuid), std::end(kClearKeyUuid));
+  }
+
+  bool SupportsRawCencInitData(
+      const base::Version& cdm_version) const override {
+    ++call_count_;
+    last_cdm_version_ = cdm_version;
+    return true;
+  }
+
+  bool ShouldUseGetKeyRequestForUpdate(
+      base::span<const uint8_t> response) const override {
+    return use_get_key_request_for_update_;
+  }
+
+  void set_use_get_key_request_for_update(bool value) {
+    use_get_key_request_for_update_ = value;
+  }
+
+  int call_count() const { return call_count_; }
+  const std::optional<base::Version>& last_cdm_version() const {
+    return last_cdm_version_;
+  }
+
+ private:
+  bool use_get_key_request_for_update_ = false;
+  mutable int call_count_ = 0;
+  mutable std::optional<base::Version> last_cdm_version_;
+};
+
+class DefaultMediaDrmBridgeDelegate : public MediaDrmBridgeDelegate {
+ public:
+  const UUID GetUUID() const override {
+    return UUID(std::begin(kClearKeyUuid), std::end(kClearKeyUuid));
+  }
 };
 
 }  // namespace
@@ -518,6 +566,9 @@ TEST_F(MediaDrmBridgeTest, MaybeParseCdmVersion) {
   base::Version invalid_version =
       MediaDrmBridge::MaybeParseCdmVersion("invalid_version");
   EXPECT_FALSE(invalid_version.IsValid());
+
+  // ClearKey AIDL HAL on Android 13 returns "aidl-1".
+  EXPECT_FALSE(MediaDrmBridge::MaybeParseCdmVersion("aidl-1").IsValid());
 }
 
 namespace {
@@ -576,7 +627,7 @@ class MediaDrmBridgeFactoryTest : public testing::Test {
     bridge->SetMediaCryptoReadyCB(
         base::BindOnce(&MediaDrmBridgeFactory::OnMediaCryptoReady,
                        factory->weak_factory_.GetWeakPtr()));
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     if (error.has_value()) {
       bridge->OnCreateError(env, static_cast<int32_t>(*error));
     }
@@ -619,10 +670,10 @@ TEST_F(MediaDrmBridgeFactoryTest, NotifyMediaCryptoReady_NoDoubleCallback) {
   scoped_refptr<MediaDrmBridge> bridge = CreateL3Bridge();
   ASSERT_TRUE(bridge);
 
-  base::test::TestFuture<base::android::ScopedJavaGlobalRef<jobject>, bool>
+  base::test::TestFuture<jni_zero::ScopedJavaGlobalRef<jobject>, bool>
       first_ready;
   bridge->SetMediaCryptoReadyCB(first_ready.GetCallback());
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   bridge->OnCreateError(
       env,
       static_cast<int32_t>(
@@ -635,7 +686,7 @@ TEST_F(MediaDrmBridgeFactoryTest, NotifyMediaCryptoReady_NoDoubleCallback) {
   histogram_tester.ExpectUniqueSample("Media.EME.MediaCryptoAvailable", false,
                                       1);
 
-  base::test::TestFuture<base::android::ScopedJavaGlobalRef<jobject>, bool>
+  base::test::TestFuture<jni_zero::ScopedJavaGlobalRef<jobject>, bool>
       second_ready;
   bridge->SetMediaCryptoReadyCB(second_ready.GetCallback());
   EXPECT_TRUE(second_ready.IsReady());
@@ -835,6 +886,275 @@ TEST_F(MediaDrmBridgeTest,
   EXPECT_CALL(client, OnSessionClosed(session_id, _));
   bridge->CloseSession(session_id, std::move(close_promise));
   close_loop.Run();
+}
+
+TEST_F(MediaDrmBridgeTest, SupportsRawCencInitData_CachesPerInstance) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kMediaDrmRawCencInitData);
+
+  auto create_bridge = []() {
+    return MediaDrmBridge::CreateInternal(
+        base::ToVector(kClearKeyUuid), kEmptyOrigin, kDefault, "Test",
+        /*requires_media_crypto=*/false,
+        std::make_unique<MediaDrmStorageBridge>(), base::NullCallback(),
+        base::DoNothing(), base::DoNothing(), base::DoNothing(),
+        base::DoNothing());
+  };
+
+  auto creation_result = create_bridge();
+  if (!creation_result.has_value() &&
+      creation_result.error() == CreateCdmStatus::kUnsupportedKeySystem) {
+    GTEST_SKIP() << "ClearKey not supported on device.";
+  }
+  ASSERT_TRUE(creation_result.has_value());
+  scoped_refptr<MediaDrmBridge> bridge = std::move(creation_result).value();
+
+  const std::string version_str = bridge->GetVersionInternal();
+  const base::Version cdm_version =
+      MediaDrmBridge::MaybeParseCdmVersion(version_str);
+
+  EXPECT_FALSE(bridge->SupportsRawCencInitData(/*delegate=*/nullptr));
+
+  TestRawCencInitDataDelegate delegate;
+  EXPECT_TRUE(bridge->SupportsRawCencInitData(&delegate));
+  EXPECT_EQ(delegate.call_count(), 1);
+  ASSERT_TRUE(delegate.last_cdm_version().has_value());
+  // ClearKey on some Android versions returns non-numeric strings (e.g.
+  // "aidl-1"); base::Version::operator== DCHECKs IsValid().
+  EXPECT_EQ(delegate.last_cdm_version()->IsValid(), cdm_version.IsValid());
+  if (cdm_version.IsValid()) {
+    EXPECT_EQ(*delegate.last_cdm_version(), cdm_version);
+  }
+
+  // Subsequent calls on the same MediaDrmBridge instance must use the cached
+  // result without re-querying JNI.
+  EXPECT_TRUE(bridge->SupportsRawCencInitData(&delegate));
+  EXPECT_EQ(delegate.call_count(), 1);
+
+  // A separate MediaDrmBridge instance must evaluate its own capability
+  // independently.
+  auto second_result = create_bridge();
+  ASSERT_TRUE(second_result.has_value());
+  EXPECT_TRUE(second_result.value()->SupportsRawCencInitData(&delegate));
+  EXPECT_EQ(delegate.call_count(), 2);
+}
+
+TEST_F(MediaDrmBridgeTest,
+       PsshUpdate_NotifiesAdditionalUsableKeyOnlyOnResolve) {
+  auto creation_result = MediaDrmBridge::CreateInternal(
+      base::ToVector(kClearKeyUuid), kEmptyOrigin, kDefault, "Test",
+      /*requires_media_crypto=*/false,
+      std::make_unique<MediaDrmStorageBridge>(), base::NullCallback(),
+      base::DoNothing(), base::DoNothing(), base::DoNothing(),
+      base::DoNothing());
+  if (!creation_result.has_value() &&
+      creation_result.error() == CreateCdmStatus::kUnsupportedKeySystem) {
+    GTEST_SKIP() << "ClearKey not supported on device.";
+  }
+  ASSERT_TRUE(creation_result.has_value());
+  scoped_refptr<MediaDrmBridge> bridge = std::move(creation_result).value();
+
+  int usable_key_events = 0;
+  base::RunLoop usable_key_loop;
+  auto event_cb_reg = bridge->RegisterEventCB(base::BindRepeating(
+      [](int* count, base::RepeatingClosure quit_cb, CdmContext::Event event) {
+        if (event == CdmContext::Event::kHasAdditionalUsableKey) {
+          ++(*count);
+          quit_cb.Run();
+        }
+      },
+      &usable_key_events, usable_key_loop.QuitClosure()));
+
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+
+  // Resolving a PSSH update promise must resolve the caller's promise and post
+  // kHasAdditionalUsableKey so waiting MediaCodec decoders wake up.
+  base::test::TestFuture<void> resolved;
+  uint32_t resolve_promise_id = bridge->cdm_promise_adapter_.SavePromise(
+      std::make_unique<CdmCallbackPromise<>>(
+          resolved.GetCallback(),
+          base::BindOnce(
+              [](CdmPromise::Exception, uint32_t, const std::string&) {
+                ADD_FAILURE() << "Expected resolution";
+              })),
+      __func__);
+  bridge->pending_pssh_update_promises_.insert(resolve_promise_id);
+  bridge->OnPromiseResolved(env, resolve_promise_id);
+  EXPECT_TRUE(resolved.Wait());
+  usable_key_loop.Run();
+  EXPECT_EQ(usable_key_events, 1);
+  EXPECT_TRUE(bridge->pending_pssh_update_promises_.empty());
+
+  // Rejecting a PSSH update promise must reject the caller's promise without
+  // firing kHasAdditionalUsableKey.
+  base::test::TestFuture<CdmPromise::Exception, uint32_t, std::string> rejected;
+  uint32_t reject_promise_id = bridge->cdm_promise_adapter_.SavePromise(
+      std::make_unique<CdmCallbackPromise<>>(
+          base::BindOnce([] { ADD_FAILURE() << "Expected rejection"; }),
+          rejected.GetCallback<CdmPromise::Exception, uint32_t,
+                               const std::string&>()),
+      __func__);
+  bridge->pending_pssh_update_promises_.insert(reject_promise_id);
+  auto j_error = base::android::ConvertUTF8ToJavaString(env, "test error");
+  bridge->OnPromiseRejected(
+      env, reject_promise_id,
+      static_cast<int32_t>(
+          MediaDrmBridge::MediaDrmSystemCode::GET_KEY_REQUEST_FAILED),
+      j_error);
+  EXPECT_EQ(rejected.Get<0>(), CdmPromise::Exception::NOT_SUPPORTED_ERROR);
+  base::RunLoop flush_loop;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, flush_loop.QuitClosure());
+  flush_loop.Run();
+  EXPECT_EQ(usable_key_events, 1);
+  EXPECT_TRUE(bridge->pending_pssh_update_promises_.empty());
+}
+
+TEST_F(MediaDrmBridgeTest,
+       SupportsRawCencInitData_FeatureFlagDisabledAndDefaultDelegate) {
+  auto creation_result = MediaDrmBridge::CreateInternal(
+      base::ToVector(kClearKeyUuid), kEmptyOrigin, kDefault, "Test",
+      /*requires_media_crypto=*/false,
+      std::make_unique<MediaDrmStorageBridge>(), base::NullCallback(),
+      base::DoNothing(), base::DoNothing(), base::DoNothing(),
+      base::DoNothing());
+  if (!creation_result.has_value() &&
+      creation_result.error() == CreateCdmStatus::kUnsupportedKeySystem) {
+    GTEST_SKIP() << "ClearKey not supported on device.";
+  }
+  ASSERT_TRUE(creation_result.has_value());
+  scoped_refptr<MediaDrmBridge> bridge = std::move(creation_result).value();
+
+  TestRawCencInitDataDelegate delegate;
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(kMediaDrmRawCencInitData);
+    EXPECT_FALSE(bridge->SupportsRawCencInitData(&delegate));
+    EXPECT_EQ(delegate.call_count(), 0);
+  }
+
+  DefaultMediaDrmBridgeDelegate default_delegate;
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(kMediaDrmRawCencInitData);
+    EXPECT_FALSE(bridge->SupportsRawCencInitData(&default_delegate));
+  }
+}
+
+TEST_F(MediaDrmBridgeTest, PsshUpdate_RejectedBeforeKeysLoaded) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kMediaDrmRawCencInitData);
+
+  MockCdmClient client;
+  auto creation_result = MediaDrmBridge::CreateInternal(
+      base::ToVector(kClearKeyUuid), kEmptyOrigin, kDefault, "Test",
+      /*requires_media_crypto=*/true, std::make_unique<MediaDrmStorageBridge>(),
+      base::NullCallback(),
+      base::BindRepeating(&MockCdmClient::OnSessionMessage,
+                          base::Unretained(&client)),
+      base::BindRepeating(&MockCdmClient::OnSessionClosed,
+                          base::Unretained(&client)),
+      base::BindRepeating(&MockCdmClient::OnSessionKeysChange,
+                          base::Unretained(&client)),
+      base::BindRepeating(&MockCdmClient::OnSessionExpirationUpdate,
+                          base::Unretained(&client)));
+  if (!creation_result.has_value() &&
+      creation_result.error() == CreateCdmStatus::kUnsupportedKeySystem) {
+    GTEST_SKIP() << "ClearKey not supported on device.";
+  }
+  ASSERT_TRUE(creation_result.has_value());
+  scoped_refptr<MediaDrmBridge> bridge = std::move(creation_result).value();
+
+  std::string session_id;
+  base::RunLoop create_loop;
+  EXPECT_CALL(client, OnSessionMessage(_, _, _))
+      .WillOnce([&] { create_loop.Quit(); })
+      .WillRepeatedly(Return());
+  bridge->CreateSessionAndGenerateRequest(
+      CdmSessionType::kTemporary, EmeInitDataType::WEBM,
+      std::vector<uint8_t>(16, 0x01),
+      std::make_unique<MockCdmSessionPromise>(/*expect_success=*/true,
+                                              &session_id));
+  create_loop.Run();
+  ASSERT_FALSE(session_id.empty());
+
+  const std::vector<uint8_t> kPssh = {0x00, 0x00, 0x00, 0x20,
+                                      'p',  's',  's',  'h'};
+  TestRawCencInitDataDelegate delegate;
+
+  // PSSH updates before the session's initial license loads are rejected with
+  // INVALID_STATE_ERROR without tracking unknown sessions.
+  delegate.set_use_get_key_request_for_update(true);
+  for (const std::string& target_session :
+       {session_id, std::string("unknown")}) {
+    base::test::TestFuture<CdmPromise::Exception, uint32_t, std::string>
+        rejected;
+    bridge->UpdateSessionInternal(
+        &delegate, target_session, kPssh,
+        std::make_unique<CdmCallbackPromise<>>(
+            base::BindOnce([] { ADD_FAILURE() << "Expected rejection"; }),
+            rejected.GetCallback<CdmPromise::Exception, uint32_t,
+                                 const std::string&>()));
+    EXPECT_EQ(rejected.Get<0>(), CdmPromise::Exception::INVALID_STATE_ERROR);
+    EXPECT_EQ(rejected.Get<1>(),
+              static_cast<uint32_t>(
+                  MediaDrmBridge::MediaDrmSystemCode::ILLEGAL_STATE));
+  }
+  EXPECT_TRUE(bridge->sessions_with_keys_.empty());
+
+  // Non-PSSH updates fall through to normal provideKeyResponse() and record
+  // the session once usable keys are reported.
+  delegate.set_use_get_key_request_for_update(false);
+  base::RunLoop keys_loop;
+  base::RepeatingClosure update_done =
+      base::BarrierClosure(2, keys_loop.QuitClosure());
+  auto update_promise =
+      std::make_unique<MockCdmPromise>(/*expect_success=*/true);
+  ON_CALL(*update_promise, resolve()).WillByDefault([&] { update_done.Run(); });
+  EXPECT_CALL(client, OnSessionKeysChangeCalled(session_id, true))
+      .WillOnce([&] { update_done.Run(); });
+  EXPECT_CALL(client, OnSessionExpirationUpdate(session_id, _))
+      .WillRepeatedly(Return());
+  constexpr std::string_view kClearKeyJwkSet =
+      R"({"keys":[{"kty":"oct","kid":"AQEBAQEBAQEBAQEBAQEBAQ",)"
+      R"("k":"AQEBAQEBAQEBAQEBAQEBAQ"}]})";
+  bridge->UpdateSessionInternal(&delegate, session_id,
+                                base::ToVector<uint8_t>(kClearKeyJwkSet),
+                                std::move(update_promise));
+  keys_loop.Run();
+  EXPECT_TRUE(bridge->sessions_with_keys_.contains(session_id));
+
+  // Once keys are loaded, routing a PSSH update to Java on a non-CENC (WEBM)
+  // session rejects via MediaDrmBridge.updateSession with ILLEGAL_STATE.
+  delegate.set_use_get_key_request_for_update(true);
+  base::test::TestFuture<CdmPromise::Exception, uint32_t, std::string>
+      non_cenc_rejected;
+  bridge->UpdateSessionInternal(
+      &delegate, session_id, kPssh,
+      std::make_unique<CdmCallbackPromise<>>(
+          base::BindOnce([] { ADD_FAILURE() << "Expected rejection"; }),
+          non_cenc_rejected.GetCallback<CdmPromise::Exception, uint32_t,
+                                        const std::string&>()));
+  EXPECT_EQ(non_cenc_rejected.Get<0>(),
+            CdmPromise::Exception::NOT_SUPPORTED_ERROR);
+  EXPECT_EQ(
+      non_cenc_rejected.Get<1>(),
+      static_cast<uint32_t>(MediaDrmBridge::MediaDrmSystemCode::ILLEGAL_STATE));
+
+  // Closing the session clears its tracked state so later PSSH updates are
+  // rejected again.
+  base::RunLoop close_loop;
+  base::RepeatingClosure close_done =
+      base::BarrierClosure(2, close_loop.QuitClosure());
+  auto close_promise =
+      std::make_unique<MockCdmPromise>(/*expect_success=*/true);
+  ON_CALL(*close_promise, resolve()).WillByDefault([&] { close_done.Run(); });
+  EXPECT_CALL(client, OnSessionClosed(session_id, _)).WillOnce([&] {
+    close_done.Run();
+  });
+  bridge->CloseSession(session_id, std::move(close_promise));
+  close_loop.Run();
+  EXPECT_FALSE(bridge->sessions_with_keys_.contains(session_id));
 }
 
 }  // namespace media

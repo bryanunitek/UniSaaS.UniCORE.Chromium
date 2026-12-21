@@ -90,6 +90,7 @@
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/confidence_level.mojom.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom-forward.h"
+#include "third_party/blink/public/mojom/frame/frame_replication_state.mojom-forward.h"
 #include "third_party/blink/public/mojom/lcp_critical_path_predictor/lcp_critical_path_predictor.mojom.h"
 #include "third_party/blink/public/mojom/loader/mixed_content.mojom-forward.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
@@ -99,8 +100,8 @@
 #include "url/origin_debug.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
 #include "content/browser/android/navigation_handle_proxy.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace base {
@@ -459,6 +460,7 @@ class CONTENT_EXPORT NavigationRequest
   bool HasUserGesture() override;
   bool StartedWithTransientActivation() override;
   bool StartedByAd() override;
+  const network::mojom::SourceLocation& GetSourceLocation() const override;
   ui::PageTransition GetPageTransition() override;
   NavigationUIData* GetNavigationUIData() override;
   bool IsExternalProtocol() override;
@@ -552,7 +554,7 @@ class CONTENT_EXPORT NavigationRequest
   std::string GetPrerenderHistogramSuffix() override;
   bool IsPrerenderHostReused() override;
 #if BUILDFLAG(IS_ANDROID)
-  const base::android::JavaRef<jobject>& GetJavaNavigationHandle() override;
+  const jni_zero::JavaRef<jobject>& GetJavaNavigationHandle() override;
 #endif
   base::SafeRef<NavigationHandle> GetSafeRef() override;
   bool ExistingDocumentWasDiscarded() const override;
@@ -570,13 +572,28 @@ class CONTENT_EXPORT NavigationRequest
   std::optional<url::Origin> GetOriginToCommit() override;
   bool NeedsUrlLoader() override;
   bool IsInitialWebUINavigation() override;
-  void SetBypassRedirectChecksForNextRedirect(bool bypass) override;
-  bool ConsumeBypassRedirectChecksForNextRedirect() override;
   bool IsPageActivation() const override;
   bool IsNavigatingFromInitialEmptyDocument() const override;
   bool IsBlockedByConnectionAllowlist() const override;
   bool IsAdTaggedByHostFilter() const override;
   // End of NavigationHandle implementation.
+
+  // Records `(from_url, target_url)` as authorized to bypass
+  // `IsSafeRedirectTarget()` on the next redirect of this navigation. Both URLs
+  // must be valid.
+  void SetBypassRedirectChecksForNextRedirect(const GURL& from_url,
+                                              const GURL& target_url);
+
+  // Consumes and clears any pending redirect-check bypass authorization.
+  // Returns true if an authorization was present, matches `from_url`, and
+  // matches `target_url` (including when `target_url` differs only by
+  // preserving `from_url`'s non-empty fragment onto a fragment-less authorized
+  // target).
+  bool ConsumeBypassRedirectChecksForNextRedirect(const GURL& from_url,
+                                                  const GURL& target_url);
+
+  // Clears any pending redirect-check bypass authorization.
+  void ClearBypassRedirectChecksForNextRedirect();
 
   // Returns a perfetto Track that represents this navigation, nested under the
   // frame track.
@@ -1221,10 +1238,11 @@ class CONTENT_EXPORT NavigationRequest
 
   std::unique_ptr<NavigationEntryImpl> TakePrerenderNavigationEntry();
 
-  // Returns value that is only valid for prerender activation navigations.
+  // Returns the snapshot used to synthesize page activation commit parameters.
   const blink::mojom::FrameReplicationState&
-  prerender_main_frame_replication_state() {
-    return prerender_navigation_state_->prerender_main_frame_replication_state;
+  activation_main_frame_replication_state() const {
+    CHECK(activation_main_frame_replication_state_);
+    return *activation_main_frame_replication_state_;
   }
 
   // Origin-keyed Agent Cluster (OAC) state needs to be tracked for origins that
@@ -2045,6 +2063,10 @@ class CONTENT_EXPORT NavigationRequest
   friend class NavigationRequestTest;
   FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest, SanitizeRedirectsForCommit);
   FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest,
+                           SanitizeRedirectsForCommitUsesAllowlist);
+  FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest,
+                           SanitizeRedirectsForCommitKillSwitchDisabled);
+  FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest,
                            SanitizeRedirectsForCommitRelativeLocation);
   FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest,
                            SanitizeRedirectsForCommitNonStandardRelative);
@@ -2439,12 +2461,14 @@ class CONTENT_EXPORT NavigationRequest
   // renderer process.
   void UpdateHistoryParamsInCommitNavigationParams();
 
-  // Helper method to sanitize URLs for redirects before the commit IPC is sent
-  // to the renderer process. Must be called right before sending the IPC.
-  // `common_params` is needed for determining if it's an error page that
-  // requires sanitizing the final URL.
-  // TODO(crbug.com/40134629): Remove `common_params` once Subframe Error
-  // Pages are isolated.
+  // Reduces `commit_params->redirects` to origins and rebuilds
+  // `commit_params->redirect_params` from an allowlist (falling back to URL and
+  // cross-origin Location sanitization when
+  // `kSanitizeRedirectParamsDuringNavigation` is disabled). Must be called
+  // right before sending the commit IPC. Also syncs `common_params->referrer`
+  // to the sanitized final redirect referrer and reduces `common_params->url`
+  // and the final referrer when committing a cross-origin error page in the
+  // current process.
   void SanitizeRedirectsForCommit(
       blink::mojom::CommonNavigationParamsPtr& common_params,
       blink::mojom::CommitNavigationParamsPtr& commit_params);
@@ -3560,6 +3584,12 @@ class CONTENT_EXPORT NavigationRequest
   // `reserved_prerender_host_info_` is complete.
   std::optional<PrerenderHostId> activating_prerender_host_id_;
 
+  // Snapshot from StoredPage used to refresh activation commit parameters.
+  // For prerender, includes the user-gesture adjustment and is also used to
+  // validate that activation preserves the replication state.
+  blink::mojom::FrameReplicationStatePtr
+      activation_main_frame_replication_state_;
+
   // Contains state pertaining to a prerender activation. This is only used if
   // this navigation is a prerender activation.
   struct PrerenderActivationNavigationState {
@@ -3571,12 +3601,6 @@ class CONTENT_EXPORT NavigationRequest
     // when the prerendered page is transferred to the target FrameTree and is
     // consumed when NavigationController needs a new entry to commit.
     std::unique_ptr<NavigationEntryImpl> prerender_navigation_entry;
-
-    // Used to store the FrameReplicationState for the prerendered page prior to
-    // activation. Value is to be used to populate
-    // DidCommitProvisionalLoadParams values and to verify the replication state
-    // after activation.
-    blink::mojom::FrameReplicationState prerender_main_frame_replication_state;
   };
 
   std::optional<PrerenderActivationNavigationState> prerender_navigation_state_;
@@ -3729,9 +3753,15 @@ class CONTENT_EXPORT NavigationRequest
   // the network service.
   bool allow_cookies_from_browser_ = false;
 
-  // Whether the next redirect should bypass redirect checks (authorized by a
-  // proxying URLLoaderFactory).
-  bool bypass_redirect_checks_for_next_redirect_ = false;
+  struct BypassRedirectChecksAuthorization {
+    GURL from_url;
+    GURL target_url;
+  };
+  // The specific `(from_url, target_url)` pair for which the next redirect may
+  // bypass `IsSafeRedirectTarget()` (authorized by a proxying
+  // URLLoaderFactory), if any.
+  std::optional<BypassRedirectChecksAuthorization>
+      bypass_redirect_checks_authorization_;
 
   // If the browser has asked the renderer to commit the navigation in a
   // speculative RenderFrameHost, but the renderer has not yet responded, a
@@ -4036,10 +4066,11 @@ class CONTENT_EXPORT NavigationRequest
   // be alive during the callback to work.
   bool is_destructing_ = false;
 
-  // Set to true if this navigation is trying to navigate away from an initial
-  // WebUI page (and is not itself a valid initial WebUI navigation). Such
-  // navigations are invalid and should be cancelled in BeginNavigation().
-  bool should_cancel_on_leaving_initial_webui_ = false;
+  // Set to true if this navigation is disallowed in an initial WebUI
+  // `WebContents` (trying to navigate away from an initial WebUI page, or
+  // navigating a subframe since subframes are not supported yet). Such
+  // navigations are cancelled in `BeginNavigation()`.
+  bool should_cancel_disallowed_initial_webui_navigation_ = false;
 
   // The resolved and validated full URL for the activation beacon.
   GURL activation_beacon_url_;

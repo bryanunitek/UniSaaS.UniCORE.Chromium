@@ -55,7 +55,7 @@
 #include "chrome/browser/search/search.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_ui_util.h"
-#include "chrome/browser/ssl/stateful_ssl_host_state_delegate_factory.h"
+#include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/ui/hats/hats_service.h"
@@ -131,7 +131,6 @@
 #include "components/prefs/pref_service.h"
 #include "components/profile_metrics/browser_profile_type.h"
 #include "components/safe_browsing/buildflags.h"
-#include "components/security_interstitials/content/stateful_ssl_host_state_delegate.h"
 #include "components/sessions/content/content_record_password_state.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
@@ -265,43 +264,21 @@ namespace {
 constexpr char kPasswordBreachEntryTrigger[] = "PASSWORD_ENTRY";
 #endif
 
-// Returns true if `origin` is cryptographic and its host either had a TLS
-// certificate error allow exception granted or honored in this session, or
-// currently has an active certificate allow exception in `storage_partition`.
-bool HasCertErrorForOrigin(StatefulSSLHostStateDelegate& ssl_delegate,
-                           content::StoragePartition* storage_partition,
-                           const url::Origin& origin) {
-  return GURL::SchemeIsCryptographic(origin.scheme()) &&
-         (ssl_delegate.HadCertAllowExceptionInSession(origin.host(),
-                                                      storage_partition) ||
-          ssl_delegate.HasCertAllowException(origin.host(), storage_partition));
-}
-
 // Returns true if either the primary main frame's origin or the target `origin`
-// is cryptographic and is associated with a TLS certificate error allow
-// exception (active, or granted/honored earlier in this session). This covers
-// documents such as same-origin `blob:` or `about:blank` that inherit an HTTPS
-// origin without carrying the original `NavigationEntry`'s
-// `SSLStatus::cert_status`, as well as subframes and same-session popups whose
-// host had a certificate error exception.
+// is associated with a TLS certificate error allow exception (active, or
+// granted/honored earlier in this session). See
+// `chrome_security_state::HasCertErrorAllowException()`.
 bool HasHostCertErrorState(content::WebContents& web_contents,
-                           Profile& profile,
                            const url::Origin& origin) {
   if (!base::FeatureList::IsEnabled(
           password_manager::features::kPasswordBlockCertErrorExceptions)) {
     return false;
   }
-  StatefulSSLHostStateDelegate* ssl_delegate =
-      StatefulSSLHostStateDelegateFactory::GetForProfile(&profile);
-  if (!ssl_delegate) {
-    return false;
-  }
-  content::RenderFrameHost* main_frame = web_contents.GetPrimaryMainFrame();
-  content::StoragePartition* storage_partition =
-      main_frame->GetStoragePartition();
-  return HasCertErrorForOrigin(*ssl_delegate, storage_partition,
-                               main_frame->GetLastCommittedOrigin()) ||
-         HasCertErrorForOrigin(*ssl_delegate, storage_partition, origin);
+  return chrome_security_state::HasCertErrorAllowException(
+             &web_contents,
+             web_contents.GetPrimaryMainFrame()->GetLastCommittedOrigin()) ||
+         chrome_security_state::HasCertErrorAllowException(&web_contents,
+                                                           origin);
 }
 
 // Returns true if the last committed primary main-frame page ran active
@@ -442,9 +419,8 @@ bool ChromePasswordManagerClient::IsFillingEnabled(
     return false;
   }
 
-  const bool ssl_errors =
-      net::IsCertStatusError(GetMainFrameCertStatus()) ||
-      HasHostCertErrorState(*web_contents(), *profile, origin);
+  const bool ssl_errors = net::IsCertStatusError(GetMainFrameCertStatus()) ||
+                          HasHostCertErrorState(*web_contents(), origin);
   // Evaluated before `IsPasswordManagementEnabledForCurrentPage()`, which must
   // stay last in the `return` expressions below due to its Safe Browsing
   // delayed-warning observer side effect.
@@ -1548,7 +1524,7 @@ bool ChromePasswordManagerClient::IsIsolationForPasswordSitesEnabled() const {
   // the password component. Then remove IsIsolationForPasswordsSitesEnabled()
   // from the PasswordManagerClient interface.
   return site_isolation::SiteIsolationPolicy::
-      IsIsolationForPasswordSitesEnabled();
+      IsIsolationForPasswordSitesEnabled(*web_contents()->GetBrowserContext());
 }
 
 bool ChromePasswordManagerClient::IsNewTabPage() const {
@@ -1800,13 +1776,24 @@ void ChromePasswordManagerClient::PresaveGeneratedPassword(
   if (!CheckFrameActiveAndNotPrerendering(&rfh)) {
     return;
   }
+  if (!password_manager::bad_message::CheckGeneratedPassword(
+          &rfh, password_value,
+          BadMessageReason::CPMD_BAD_ORIGIN_NO_GENERATED_PASSWORD_TO_PRESAVE)) {
+    return;
+  }
 
   PasswordManagerDriver* driver =
       password_manager::ContentPasswordManagerDriver::GetForRenderFrameHost(
           &rfh);
+  // This method is called over Mojo via a RenderFrameHostReceiverSet; the
+  // current target frame must be live.
+  CHECK(driver);
 
 #if !BUILDFLAG(IS_ANDROID)
-  if (popup_controller_ && popup_controller_->driver().get() == driver) {
+  if (PasswordGenerationPopupController* controller = popup_controller_.get();
+      controller && popup_controller_->driver().get() == driver &&
+      controller->state() ==
+          PasswordGenerationPopupController::kEditGeneratedPassword) {
     // Mojo boundary: `password_value` arrived as plaintext from the renderer.
     // Protect the popup's copy before retaining it.
     popup_controller_->UpdateGeneratedPassword(
@@ -1814,10 +1801,6 @@ void ChromePasswordManagerClient::PresaveGeneratedPassword(
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-  // This method is called over Mojo via a RenderFrameHostReceiverSet; the
-  // current target frame must be live and have a driver (verified in
-  // `BindPasswordGenerationDriver()`).
-  CHECK(driver);
   password_manager_.OnPresaveGeneratedPassword(
       driver,
       password_manager::GetFormWithFrameAndFormMetaData(&rfh, form_data),
@@ -1868,8 +1851,9 @@ void ChromePasswordManagerClient::ShowPasswordEditingPopup(
   if (!CheckFrameActiveAndNotPrerendering(&rfh)) {
     return;
   }
-  if (!password_manager::bad_message::CheckGeneratedPassword(&rfh,
-                                                             password_value)) {
+  if (!password_manager::bad_message::CheckGeneratedPassword(
+          &rfh, password_value,
+          BadMessageReason::CPMD_BAD_ORIGIN_NO_GENERATED_PASSWORD_TO_EDIT)) {
     return;
   }
   if (web_contents()->GetFocusedFrame() != &rfh) {
@@ -2254,8 +2238,7 @@ void ChromePasswordManagerClient::OnNonPasswordLoginDetected() {
 void ChromePasswordManagerClient::OnFieldTypesDetermined(
     autofill::AutofillManager& manager,
     autofill::FormGlobalId form_id,
-    FieldTypeSource source,
-    bool small_forms_were_parsed) {
+    FieldTypeSource source) {
   PropagatePredictionsToPasswordManager(manager, form_id, source);
 }
 
@@ -2383,13 +2366,9 @@ void ChromePasswordManagerClient::HideFillingUI() {
 
 bool ChromePasswordManagerClient::IsPasswordManagementEnabledForCurrentPage(
     const GURL& url) const {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
   if (IsPasswordManagerForUrlDisallowedByPolicy(url)) {
     return false;
   }
-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) ||
-        // BUILDFLAG(IS_CHROMEOS)
 
   bool is_enabled = CanShowBubbleOnURL(url);
 
@@ -2410,8 +2389,6 @@ bool ChromePasswordManagerClient::IsPasswordManagementEnabledForCurrentPage(
   return is_enabled;
 }
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
 bool ChromePasswordManagerClient::IsPasswordManagerForUrlDisallowedByPolicy(
     const GURL& url) const {
   if (!GetPrefs() || !GetPrefs()->HasPrefPath(
@@ -2430,8 +2407,6 @@ bool ChromePasswordManagerClient::IsPasswordManagerForUrlDisallowedByPolicy(
 
   return false;
 }
-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) ||
-        // BUILDFLAG(IS_CHROMEOS)
 
 void ChromePasswordManagerClient::GenerationResultAvailable(
     PasswordGenerationType type,

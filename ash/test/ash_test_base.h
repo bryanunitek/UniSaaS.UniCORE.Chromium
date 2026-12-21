@@ -300,21 +300,40 @@ class AshTestBase : public testing::Test {
 
   AmbientAshTestHelper* GetAmbientAshTestHelper();
 
+  // Logs in the registered user specified by `account_id`.
+  // Please see `AshTestHelper::LogIn` for more details.
+  void LogIn(const AccountId& account_id);
+
+  // Adds a new user, then logs in the user as a new user.
+  // Please see `AshTestHelper::AddNewUserThenLogIn` for more details.
+  void AddNewUserThenLogIn(const LoginInfo& login_info);
+
   // Simulates a user sign-in, and returns an AccountId used to sign in.
   // Please see `AshTestHelper::SimulateUserLogin` for more details.
+  // Deprecated: use `LogIn()` or `AddNewUserThenLogIn()` instead.
   AccountId SimulateUserLogin(const LoginInfo& login_info,
                               bool activate_session = true);
 
   // Similar to above, but it uses AccountId with default values.
+  // Deprecated: use `LogIn()` instead.
   void SimulateUserLogin(const AccountId& account_id);
 
-  // Simular to SimulateUserLogin but for a newly created user first ever login.
+  // Similar to `SimulateUserLogin()`, but the user is logged in as a new user,
+  // i.e., the first login of the user on the device. The first overload uses
+  // the AccountId of `user_email` with default values.
+  // Please see `AshTestHelper::SimulateNewUserFirstLogin` for more details.
+  // Deprecated: use `AddNewUserThenLogIn()` instead.
   AccountId SimulateNewUserFirstLogin(const std::string& user_email);
+  AccountId SimulateNewUserFirstLogin(const LoginInfo& login_info,
+                                      bool activate_session = true);
 
   // Similar to SimulateUserLogin but for a guest user.
+  // Deprecated: use `LogIn(user_manager::GuestAccountId())` instead.
   AccountId SimulateGuestLogin();
 
   // Simulates kiosk mode. |user_type| must correlate to a kiosk type user.
+  // Deprecated: register a kiosk user via `AshTestHelper::InitParams::users`
+  // and use `LogIn()` instead.
   AccountId SimulateKioskMode(user_manager::UserType user_type);
 
   // Switches the active user to `account_id`;
@@ -328,6 +347,10 @@ class AshTestBase : public testing::Test {
   void SetAccessibilityPanelHeight(int panel_height);
 
   // Clears all user sessions and resets to the primary login screen state.
+  // This is supported only for the legacy login (i.e. users logged in via
+  // `SimulateUserLogin()`), and CHECK-fails if a user has been logged in via
+  // `LogIn()` or `AddNewUserThenLogIn()`, as logging out is not supported
+  // in production.
   void ClearLogin();
 
   // Emulates whether the active user can lock screen.
@@ -360,8 +383,8 @@ class AshTestBase : public testing::Test {
   void CreateWindowTreeIfNecessary();
 
   // Prepares for pixel tests by enabling related flags and building
-  // `ash_test_helper_`.
-  void PrepareForPixelDiffTest();
+  // `pixel_differ_`.
+  void PrepareForPixelDiffTest(const pixel_test::InitParams& init_params);
 
   bool setup_called_ = false;
   bool teardown_called_ = false;

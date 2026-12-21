@@ -23,6 +23,8 @@
 #include "components/viz/host/gpu_client.h"
 #include "components/vrp_flags/buildflags.h"
 #include "content/browser/background_fetch/background_fetch_service_impl.h"
+#include "content/browser/background_sync/one_shot_background_sync_service_impl.h"
+#include "content/browser/background_sync/periodic_background_sync_service_impl.h"
 #include "content/browser/bad_message.h"
 #include "content/browser/bluetooth/web_bluetooth_service_impl.h"
 #include "content/browser/browser_context_impl.h"
@@ -132,6 +134,7 @@
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom.h"
 #include "services/network/public/mojom/restricted_cookie_manager.mojom.h"
 #include "services/network/public/mojom/restricted_device_bound_sessions.mojom.h"
+#include "services/screen_ai/buildflags/buildflags.h"
 #include "services/shape_detection/public/mojom/barcodedetection_provider.mojom.h"
 #include "services/shape_detection/public/mojom/facedetection_provider.mojom.h"
 #include "services/shape_detection/public/mojom/shape_detection_service.mojom.h"
@@ -284,6 +287,10 @@
 #include "content/browser/vrp_flags/vrp_flags_factory_impl.h"
 #endif
 
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+#include "services/screen_ai/public/mojom/screen_ai_service.mojom.h"
+#endif
+
 namespace blink {
 class StorageKey;
 }  // namespace blink
@@ -307,6 +314,13 @@ void BindFaceDetectionProvider(
 
 void BindTextDetection(
     mojo::PendingReceiver<shape_detection::mojom::TextDetection> receiver) {
+  // `TextDetector` is an experimental web platform feature. Drop the receiver
+  // when it is disabled instead of trusting the renderer-side check.
+  if (!base::FeatureList::IsEnabled(blink::features::kTextDetector) &&
+      !base::CommandLine::ForCurrentProcess()->HasSwitch(
+          switches::kEnableExperimentalWebPlatformFeatures)) {
+    return;
+  }
   GetShapeDetectionService()->BindTextDetection(std::move(receiver));
 }
 
@@ -944,17 +958,31 @@ void BindCrossOriginStorageManager(
 void BindCrossOriginStorageManagerForDedicatedWorker(
     DedicatedWorkerHost* host,
     mojo::PendingReceiver<blink::mojom::CrossOriginStorageManager> receiver) {
-  // TODO(crbug.com/562705553): Check the Permissions Policy on
-  // `DedicatedWorkerHost` itself once it tracks its own Permissions Policy,
-  // instead of checking the ancestor `RenderFrameHost`.
-  auto* ancestor_render_frame_host = host->GetAncestorRenderFrameHost();
-  if (!ancestor_render_frame_host ||
-      !ancestor_render_frame_host->IsFeatureEnabled(
-          network::mojom::PermissionsPolicyFeature::kCrossOriginStorage)) {
-    // Drop cleanly rather than reporting a bad message: the ancestor frame may
-    // be detached, or a synchronous `about:blank` commit may have downgraded
-    // its Permissions Policy without terminating this live `DedicatedWorker`.
-    return;
+  if (base::FeatureList::IsEnabled(
+          blink::features::kPermissionsPolicyForDedicatedWorkers)) {
+    if (!host->IsFeatureEnabled(
+            network::mojom::PermissionsPolicyFeature::kCrossOriginStorage)) {
+      // Drop cleanly rather than reporting a bad message:
+      // `creator_permissions_policy_` is snapshotted at worker creation over an
+      // unassociated pipe, so an initial-empty-document or synchronous
+      // `about:blank` commit can legitimately leave it stricter than Blink's
+      // policy.
+      return;
+    }
+  } else {
+    // TODO(crbug.com/547302825): Remove this fallback once
+    // `PermissionsPolicyForDedicatedWorkers` is enabled by default.
+    RenderFrameHostImpl* ancestor_render_frame_host =
+        host->GetAncestorRenderFrameHost();
+    if (!ancestor_render_frame_host ||
+        !ancestor_render_frame_host->IsFeatureEnabled(
+            network::mojom::PermissionsPolicyFeature::kCrossOriginStorage)) {
+      // Drop cleanly rather than reporting a bad message: the ancestor frame
+      // may be detached, or a synchronous `about:blank` commit may have
+      // downgraded its Permissions Policy without terminating this live
+      // `DedicatedWorker`.
+      return;
+    }
   }
   CrossOriginStorageManagerImpl::BindForWorker(
       host, host->GetProcessHost(), host->GetWorkerStorageKey(),
@@ -1147,14 +1175,18 @@ void PopulateBinderMapWithContext(
   map->Add<media::mojom::SpeechRecognitionClientBrowserInterface>(
       &EmptyBinderForFrame<
           media::mojom::SpeechRecognitionClientBrowserInterface>);
-  map->Add<media::mojom::MediaFoundationRendererNotifier>(
-      &EmptyBinderForFrame<media::mojom::MediaFoundationRendererNotifier>);
+  map->Add<media::mojom::ExternalAudioRendererNotifier>(
+      &EmptyBinderForFrame<media::mojom::ExternalAudioRendererNotifier>);
   map->Add<media::mojom::MediaPlayerObserverClient>(
       &EmptyBinderForFrame<media::mojom::MediaPlayerObserverClient>);
 #endif
 #if BUILDFLAG(ENABLE_UNHANDLED_TAP)
   map->Add<blink::mojom::UnhandledTapNotifier>(
       &EmptyBinderForFrame<blink::mojom::UnhandledTapNotifier>);
+#endif
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+  map->Add<screen_ai::mojom::ScreenAIAnnotator>(
+      &EmptyBinderForFrame<screen_ai::mojom::ScreenAIAnnotator>);
 #endif
 
   map->Add<blink::mojom::AudioContextManager>(
@@ -1443,21 +1475,11 @@ void PopulateBinderMapWithContext(
           &RenderFrameHostImpl::BindMediaRemoterFactoryReceiver>);
 #endif
 
-  map->Add<blink::mojom::OneShotBackgroundSyncService>(base::BindRepeating(
-      [](RenderFrameHost* host,
-         mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
-             receiver) {
-        host->GetProcess()->CreateOneShotSyncService(host->GetStorageKey(),
-                                                     std::move(receiver));
-      }));
+  map->Add<blink::mojom::OneShotBackgroundSyncService>(
+      &OneShotBackgroundSyncServiceImpl::CreateForFrame);
 
-  map->Add<blink::mojom::PeriodicBackgroundSyncService>(base::BindRepeating(
-      [](RenderFrameHost* host,
-         mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
-             receiver) {
-        host->GetProcess()->CreatePeriodicSyncService(host->GetStorageKey(),
-                                                      std::move(receiver));
-      }));
+  map->Add<blink::mojom::PeriodicBackgroundSyncService>(
+      &PeriodicBackgroundSyncServiceImpl::CreateForFrame);
 
   map->Add<media::mojom::VideoDecodePerfHistory>(base::BindRepeating(
       [](RenderFrameHost* host,
@@ -1799,11 +1821,11 @@ void PopulateDedicatedWorkerBinders(DedicatedWorkerHost* host,
       base::FeatureList::IsEnabled(
           blink::features::kServiceWorkerBackgroundSyncInDedicatedWorker)) {
     map->Add<blink::mojom::OneShotBackgroundSyncService>(
-        BindWorkerReceiverForStorageKey(
-            &RenderProcessHostImpl::CreateOneShotSyncService, host));
+        base::BindRepeating(&DedicatedWorkerHost::CreateOneShotSyncService,
+                            base::Unretained(host)));
     map->Add<blink::mojom::PeriodicBackgroundSyncService>(
-        BindWorkerReceiverForStorageKey(
-            &RenderProcessHostImpl::CreatePeriodicSyncService, host));
+        base::BindRepeating(&DedicatedWorkerHost::CreatePeriodicSyncService,
+                            base::Unretained(host)));
   }
   map->Add<blink::mojom::NotificationService>(BindNotificationService(
       host->GetAncestorRenderFrameHostId(),
@@ -2066,6 +2088,12 @@ void PopulateServiceWorkerBinders(ServiceWorkerHost* host,
       &ServiceWorkerHost::BindClipboardHost, base::Unretained(host)));
   map->Add<network::mojom::RestrictedCookieManager>(base::BindRepeating(
       &ServiceWorkerHost::BindRestrictedCookieManager, base::Unretained(host)));
+  map->Add<blink::mojom::OneShotBackgroundSyncService>(
+      base::BindRepeating(&ServiceWorkerHost::BindOneShotBackgroundSyncService,
+                          base::Unretained(host)));
+  map->Add<blink::mojom::PeriodicBackgroundSyncService>(
+      base::BindRepeating(&ServiceWorkerHost::BindPeriodicBackgroundSyncService,
+                          base::Unretained(host)));
 
   // RenderProcessHost binders
   map->Add<media::mojom::VideoDecodePerfHistory>(BindServiceWorkerReceiver(
@@ -2097,12 +2125,6 @@ void PopulateBinderMapWithContext(
       &RenderProcessHostImpl::CreatePermissionService, host));
 
   // RenderProcessHost binders taking a storage key
-  map->Add<blink::mojom::OneShotBackgroundSyncService>(
-      BindServiceWorkerReceiverForStorageKey(
-          &RenderProcessHostImpl::CreateOneShotSyncService, host));
-  map->Add<blink::mojom::PeriodicBackgroundSyncService>(
-      BindServiceWorkerReceiverForStorageKey(
-          &RenderProcessHostImpl::CreatePeriodicSyncService, host));
   map->Add<blink::mojom::PushMessaging>(BindServiceWorkerReceiverForStorageKey(
       &RenderProcessHostImpl::BindPushMessaging, host));
   map->Add<blink::mojom::IDBFactory>(

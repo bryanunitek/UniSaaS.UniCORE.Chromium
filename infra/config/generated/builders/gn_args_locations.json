@@ -42,6 +42,7 @@
     "android-13-x64-rel": "ci/android-13-x64-rel/gn-args.json",
     "android-14-arm64-rel": "ci/android-14-arm64-rel/gn-args.json",
     "android-14-automotive-landscape-x64-rel": "ci/android-14-automotive-landscape-x64-rel/gn-args.json",
+    "android-14-automotive-landscape-x64-rel-cq": "ci/android-14-automotive-landscape-x64-rel-cq/gn-args.json",
     "android-14-tablet-landscape-arm64-rel": "ci/android-14-tablet-landscape-arm64-rel/gn-args.json",
     "android-14-x64-rel": "ci/android-14-x64-rel/gn-args.json",
     "android-15-tablet-landscape-x64-rel": "ci/android-15-tablet-landscape-x64-rel/gn-args.json",
@@ -167,6 +168,7 @@
     "ToTLinux (dbg)": "ci/ToTLinux (dbg)/gn-args.json",
     "ToTLinuxASan": "ci/ToTLinuxASan/gn-args.json",
     "ToTLinuxASanLibfuzzer": "ci/ToTLinuxASanLibfuzzer/gn-args.json",
+    "ToTLinuxArm64": "ci/ToTLinuxArm64/gn-args.json",
     "ToTLinuxCoverage": "ci/ToTLinuxCoverage/gn-args.json",
     "ToTLinuxMSan": "ci/ToTLinuxMSan/gn-args.json",
     "ToTLinuxPGO": "ci/ToTLinuxPGO/gn-args.json",
@@ -559,6 +561,7 @@
     "android-13-x64-rel": "try/android-13-x64-rel/gn-args.json",
     "android-14-arm64-rel": "try/android-14-arm64-rel/gn-args.json",
     "android-14-automotive-landscape-x64-rel": "try/android-14-automotive-landscape-x64-rel/gn-args.json",
+    "android-14-automotive-landscape-x64-rel-cq": "try/android-14-automotive-landscape-x64-rel-cq/gn-args.json",
     "android-14-tablet-landscape-arm64-rel": "try/android-14-tablet-landscape-arm64-rel/gn-args.json",
     "android-14-x64-rel": "try/android-14-x64-rel/gn-args.json",
     "android-15-chrome-wpt-fyi-rel": "try/android-15-chrome-wpt-fyi-rel/gn-args.json",
@@ -707,6 +710,7 @@
     "dawn-mac-arm64-deps-rel": "try/dawn-mac-arm64-deps-rel/gn-args.json",
     "dawn-mac-x64-deps-rel": "try/dawn-mac-x64-deps-rel/gn-args.json",
     "dawn-try-linux-x64-intel-uhd770-rel": "try/dawn-try-linux-x64-intel-uhd770-rel/gn-args.json",
+    "dawn-try-linux-x64-sw-deps-rel": "try/dawn-try-linux-x64-sw-deps-rel/gn-args.json",
     "dawn-try-mac-amd-555x-rel": "try/dawn-try-mac-amd-555x-rel/gn-args.json",
     "dawn-try-mac-amd-exp": "try/dawn-try-mac-amd-exp/gn-args.json",
     "dawn-try-mac-arm64-deps-rel": "try/dawn-try-mac-arm64-deps-rel/gn-args.json",
@@ -716,6 +720,7 @@
     "dawn-try-win-x64-intel-exp": "try/dawn-try-win-x64-intel-exp/gn-args.json",
     "dawn-try-win-x64-intel-uhd770-rel": "try/dawn-try-win-x64-intel-uhd770-rel/gn-args.json",
     "dawn-try-win-x64-nvidia-exp": "try/dawn-try-win-x64-nvidia-exp/gn-args.json",
+    "dawn-try-win-x64-sw-deps-rel": "try/dawn-try-win-x64-sw-deps-rel/gn-args.json",
     "dawn-try-win-x86-intel-exp": "try/dawn-try-win-x86-intel-exp/gn-args.json",
     "dawn-try-win-x86-nvidia-exp": "try/dawn-try-win-x86-nvidia-exp/gn-args.json",
     "dawn-try-win10-x64-intel-asan": "try/dawn-try-win10-x64-intel-asan/gn-args.json",
@@ -956,7 +961,7 @@
     "linux-chromeos-clang-tidy-rel": "try/linux-chromeos-clang-tidy-rel/gn-args.json",
     "linux-clang-tidy-rel": "try/linux-clang-tidy-rel/gn-args.json",
     "mac-clang-tidy-rel": "try/mac-clang-tidy-rel/gn-args.json",
-    "win10-clang-tidy-rel": "try/win10-clang-tidy-rel/gn-args.json"
+    "win-clang-tidy-rel": "try/win-clang-tidy-rel/gn-args.json"
   },
   "tryserver.chromium.updater": {
     "linux-updater-try-builder-dbg": "try/linux-updater-try-builder-dbg/gn-args.json",

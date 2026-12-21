@@ -48,6 +48,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.OnDragListener;
+import android.view.ViewGroup;
 import android.view.ViewGroup.MarginLayoutParams;
 import android.widget.FrameLayout;
 
@@ -68,6 +69,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.DragEventBuilder;
@@ -76,7 +78,6 @@ import org.chromium.base.BaseFeatures;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.InputHintChecker;
 import org.chromium.base.InputHintCheckerJni;
-import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -231,6 +232,34 @@ public class CompositorViewHolderUnitTest {
         }
     }
 
+    // Subclass needed to provide default view/interactable state without Mockito stubs.
+    private static class TestTab extends MockTab {
+        private @Nullable ContentView mContentView;
+
+        TestTab(int id, Profile profile) {
+            super(id, profile);
+        }
+
+        void setContentViewForTesting(@Nullable ContentView contentView) {
+            mContentView = contentView;
+        }
+
+        @Override
+        public boolean isUserInteractable() {
+            return true;
+        }
+
+        @Override
+        public @Nullable ContentView getContentView() {
+            return mContentView;
+        }
+
+        @Override
+        public @Nullable View getView() {
+            return mContentView;
+        }
+    }
+
     // Since these tests don't depend on the heights being pixels, we can use these as dpi directly.
     private static final int TOOLBAR_HEIGHT = 56;
     private static final int KEYBOARD_HEIGHT = 741;
@@ -284,7 +313,9 @@ public class CompositorViewHolderUnitTest {
                         0);
     }
 
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
     @Mock private Profile mProfile;
     @Mock private Profile mIncognitoProfile;
     @Mock private ControlContainer mControlContainer;
@@ -321,14 +352,13 @@ public class CompositorViewHolderUnitTest {
     private ContentView mContentView;
     private TestCompositorView mCompositorView;
     private MockTabModelSelector mTabModelSelector;
-    private Tab mTab;
+    private TestTab mTab;
     private TestCompositorViewHolder mCompositorViewHolder;
     private BrowserControlsManager mBrowserControlsManager;
     private ApplicationViewportInsetTracker mViewportInsets;
     private SettableNonNullObservableSupplier<Integer> mKeyboardInsetSupplier;
     private SettableNonNullObservableSupplier<Integer> mKeyboardAccessoryInsetSupplier;
     private OneshotSupplierImpl<SideUiStateProvider> mSideUiStateProviderSupplier;
-    private final UserDataHost mUserDataHost = new UserDataHost();
 
     @Before
     public void setUp() {
@@ -357,8 +387,6 @@ public class CompositorViewHolderUnitTest {
         mViewportInsets.setKeyboardAccessoryInsetSupplier(mKeyboardAccessoryInsetSupplier);
         mSideUiStateProviderSupplier = new OneshotSupplierImpl<>();
 
-        when(mIncognitoProfile.isOffTheRecord()).thenReturn(true);
-
         // Setup the TabModelSelector.
         mTabModelSelector =
                 new MockTabModelSelector(
@@ -366,13 +394,9 @@ public class CompositorViewHolderUnitTest {
                         mIncognitoProfile,
                         0,
                         0,
-                        (id, incognito) -> {
-                            MockTab tab =
-                                    spy(new MockTab(id, incognito ? mIncognitoProfile : mProfile));
-                            when(tab.isDetachedFromActivity()).thenReturn(false);
-                            return tab;
-                        });
-        mTab = mTabModelSelector.addMockTab();
+                        (id, incognito) ->
+                                spy(new TestTab(id, incognito ? mIncognitoProfile : mProfile)));
+        mTab = (TestTab) mTabModelSelector.addMockTab();
         mTabModelSelector.getModel(false).setIndex(0, TabSelectionType.FROM_NEW);
 
         // Setup for BrowserControlsManager which initiates content/control offset changes
@@ -382,20 +406,18 @@ public class CompositorViewHolderUnitTest {
         mActivity.setContentView(mContentView);
 
         when(mControlContainer.getView()).thenReturn(containerView);
-        when(mTab.isUserInteractable()).thenReturn(true);
 
-        BrowserControlsManager browserControlsManager =
+        mBrowserControlsManager =
                 new BrowserControlsManager(
                         mActivity,
                         BrowserControlsStateProvider.ControlsPosition.TOP,
                         mMultiWindowModeStateDispatcher);
-        mBrowserControlsManager = spy(browserControlsManager);
         mBrowserControlsManager.initialize(
                 mControlContainer,
                 mActivityTabProvider,
                 mTabModelSelector,
                 R.dimen.control_container_height);
-        when(mBrowserControlsManager.getTab()).thenReturn(mTab);
+        mActivityTabProvider.setForTesting(mTab);
 
         mContext =
                 new ContextThemeWrapper(
@@ -419,16 +441,8 @@ public class CompositorViewHolderUnitTest {
         mCompositorViewHolder.onFinishNativeInitialization(
                 mTabModelSelector, null, ObservableSuppliers.alwaysZero());
         mCompositorViewHolder.setSideUiStateProviderSupplier(mSideUiStateProviderSupplier);
-        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
-        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(any()))
-                .thenReturn(EMPTY_SIDE_UI_SPECS);
-        when(mTab.getWebContents()).thenReturn(mWebContents);
-        when(mTab.getContentView()).thenReturn(mContentView);
-        when(mTab.getView()).thenReturn(mContentView);
-        when(mTab.getUserDataHost()).thenReturn(mUserDataHost);
-
-        ViewAndroidDelegate viewDelegate = ViewAndroidDelegate.createBasicDelegate(mContentView);
-        when(mWebContents.getViewAndroidDelegate()).thenReturn(viewDelegate);
+        mTab.setWebContentsOverrideForTesting(mWebContents);
+        mTab.setContentViewForTesting(mContentView);
         runCurrentTasks();
         clearInvocations(mCompositorViewJni);
     }
@@ -838,7 +852,6 @@ public class CompositorViewHolderUnitTest {
         // taking up the bottom space.
         int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(adjustedHeight);
@@ -861,7 +874,6 @@ public class CompositorViewHolderUnitTest {
         clearInvocations(mCompositorViewJni);
 
         // Hide the keyboard.
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
@@ -929,7 +941,6 @@ public class CompositorViewHolderUnitTest {
 
         // Establish the baseline viewport size before keyboard insets change.
         when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
         reset(mWebContents);
@@ -937,7 +948,6 @@ public class CompositorViewHolderUnitTest {
         // Keyboard show: browser controls hide (simulating transient height increase) before
         // layout applies the reduced view height.
         when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
         mKeyboardInsetSupplier.set(0);
         mCompositorViewHolder.updateWebContentsSize(mTab);
@@ -956,7 +966,6 @@ public class CompositorViewHolderUnitTest {
         // Keyboard hide: browser controls show (simulating transient height decrease) before
         // layout applies the restored view height.
         when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
         mCompositorViewHolder.setHeightForTesting(adjustedHeight - 100);
         mKeyboardInsetSupplier.set(0);
         mCompositorViewHolder.updateWebContentsSize(mTab);
@@ -990,7 +999,6 @@ public class CompositorViewHolderUnitTest {
         reset(mWebContents);
 
         startKeyboardAnimation();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
 
         // Small keyboard inset step arrives before the view height update.
@@ -1061,7 +1069,6 @@ public class CompositorViewHolderUnitTest {
 
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
@@ -1136,7 +1143,6 @@ public class CompositorViewHolderUnitTest {
         // The chin hides while the keyboard is showing, and the focus lock brings the top controls
         // back.
         startKeyboardAnimation();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mBrowserControlsManager.setBottomControlsHeight(0, /* bottomControlsMinHeight= */ 0);
         showKeyboard(NAVIGATION_BAR_HEIGHT);
         setBrowserControlsShown(true);
@@ -1164,7 +1170,6 @@ public class CompositorViewHolderUnitTest {
 
         // The bottom controls hide while the keyboard is showing.
         startKeyboardAnimation();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mBrowserControlsManager.setBottomControlsHeight(0, /* bottomControlsMinHeight= */ 0);
         showKeyboard(NAVIGATION_BAR_HEIGHT);
         clearInvocations(mWebContents);
@@ -1203,7 +1208,6 @@ public class CompositorViewHolderUnitTest {
 
         // The keyboard inset arrives, but the keyboard doesn't shrink the view.
         startKeyboardAnimation();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
         endKeyboardAnimation();
@@ -1224,7 +1228,6 @@ public class CompositorViewHolderUnitTest {
         // Android layout shrinks the view before the keyboard inset arrives, so the inset is
         // deferred, waiting for a resize that already happened.
         startKeyboardAnimation();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT - KEYBOARD_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
@@ -1249,7 +1252,6 @@ public class CompositorViewHolderUnitTest {
         mCompositorViewHolder.mWindowVisibleDisplayFrame =
                 new Rect(17, 23, 17 + VIEWPORT_WIDTH, 23 + VIEWPORT_HEIGHT);
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(adjustedHeight);
@@ -1278,7 +1280,6 @@ public class CompositorViewHolderUnitTest {
         // taking up the bottom space.
         int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         // The CompositorViewHolder does not account for the keyboard since the keyboard inset has
@@ -1304,7 +1305,6 @@ public class CompositorViewHolderUnitTest {
         clearInvocations(mCompositorViewJni);
 
         // Hide the keyboard.
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
@@ -1339,6 +1339,62 @@ public class CompositorViewHolderUnitTest {
     }
 
     @Test
+    public void testOverlayGeometry_keyboardStaysShown_pageToldOnEveryUpdate() {
+        // Arrange: the page asked for the keyboard to overlay content, and the keyboard is shown.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        clearInvocations(mCompositorViewJni);
+
+        // Act: update the WebContents size twice while the keyboard stays shown.
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+
+        // Assert: the page is told the keyboard geometry both times.
+        verify(mCompositorViewJni, times(2))
+                .notifyVirtualKeyboardOverlayRect(
+                        eq(mNativeCompositorView),
+                        eq(mWebContents),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        eq(KEYBOARD_HEIGHT));
+    }
+
+    @Test
+    public void testOverlayGeometry_keyboardStaysHidden_pageToldOnce() {
+        // Arrange: the page asked for the keyboard to overlay content. The keyboard is shown, so
+        // the page is told the keyboard geometry.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        verify(mCompositorViewJni)
+                .notifyVirtualKeyboardOverlayRect(
+                        eq(mNativeCompositorView),
+                        eq(mWebContents),
+                        anyInt(),
+                        anyInt(),
+                        anyInt(),
+                        eq(KEYBOARD_HEIGHT));
+        clearInvocations(mCompositorViewJni);
+
+        // Act: the keyboard hides. Update the WebContents size twice while it stays hidden.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+
+        // Assert: the page is told only once that the keyboard is hidden.
+        verify(mCompositorViewJni, times(1))
+                .notifyVirtualKeyboardOverlayRect(mNativeCompositorView, mWebContents, 0, 0, 0, 0);
+    }
+
+    @Test
     public void testWebContentResizeWhenInOSKResizesVisualMode() {
         mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
         reset(mWebContents);
@@ -1347,8 +1403,6 @@ public class CompositorViewHolderUnitTest {
         // simulates a reduced layout height from the keyboard taking up the bottom space.
         int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(adjustedHeight);
@@ -1372,7 +1426,6 @@ public class CompositorViewHolderUnitTest {
         int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
 
         when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
-        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(adjustedHeight);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
@@ -1414,7 +1467,6 @@ public class CompositorViewHolderUnitTest {
         // simulates a reduced layout height from the keyboard taking up the bottom space.
         int adjustedHeight = VIEWPORT_HEIGHT - KEYBOARD_HEIGHT;
 
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
@@ -1471,7 +1523,6 @@ public class CompositorViewHolderUnitTest {
 
     @Test
     public void testOnInterceptHoverEvent() {
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         when(mLayoutManager.onInterceptMotionEvent(
                         MOTION_ACTION_HOVER_ENTER, false, EventType.HOVER))
                 .thenReturn(true);
@@ -1513,25 +1564,21 @@ public class CompositorViewHolderUnitTest {
     @Test
     public void testInterceptTouchDown_noTabShown_doesNotSetTouchOffsets() {
         // Arrange: show the current tab, then detach it the way Actor PiP does.
-        when(mWebContents.getEventForwarder()).thenReturn(mEventForwarder);
         showCurrentTab();
-        setLayoutViewportOrigin(5f, 30f);
         mCompositorViewHolder.overrideTab(null);
 
         // Act: a touch starts.
         mCompositorViewHolder.onInterceptTouchEvent(MOTION_EVENT_DOWN);
 
         // Assert: the detached tab gets no touch offsets.
-        verify(mEventForwarder, never()).setCurrentTouchOffsetX(anyFloat());
-        verify(mEventForwarder, never()).setCurrentTouchOffsetY(anyFloat());
+        verify(mWebContents, never()).getEventForwarder();
     }
 
     @Test
     public void testTouchUp_clearsTouchOffsets() {
-        // Arrange: show the current tab. The layout viewport starts at (5, 30).
+        // Arrange: show the current tab.
         when(mWebContents.getEventForwarder()).thenReturn(mEventForwarder);
         showCurrentTab();
-        setLayoutViewportOrigin(5f, 30f);
 
         // Act: a touch ends.
         mCompositorViewHolder.onTouchEvent(MOTION_EVENT_UP);
@@ -1885,6 +1932,9 @@ public class CompositorViewHolderUnitTest {
     @Test
     @EnableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
     public void testSetSideUiStateProviderSupplier() {
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
+                .thenReturn(EMPTY_SIDE_UI_SPECS);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
 
@@ -1904,6 +1954,7 @@ public class CompositorViewHolderUnitTest {
         int startContainerWidth = 100;
         int endContainerWidth = 200;
         SideUiSpecs currentSideUiSpecs = new SideUiSpecs(startContainerWidth, endContainerWidth);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
                 .thenReturn(currentSideUiSpecs);
 
@@ -1922,6 +1973,46 @@ public class CompositorViewHolderUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
+    public void testUpdateWebContentsSize_defersAlreadySizedTabUntilSideUiAvailable() {
+        reset(mWebContents);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+
+        int endContainerWidth = 200;
+        when(mWebContents.getWidth()).thenReturn(VIEWPORT_WIDTH - endContainerWidth);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
+                .thenReturn(new SideUiSpecs(/* leftContainerWidth= */ 0, endContainerWidth));
+
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        verify(mWebContents, never()).setSize(anyInt(), anyInt());
+
+        mSideUiStateProviderSupplier.set(mSideUiStateProvider);
+        runCurrentTasks();
+        verify(mWebContents).setSize(VIEWPORT_WIDTH - endContainerWidth, VIEWPORT_HEIGHT);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
+    public void testUpdateWebContentsSize_sizesZeroWidthOrCapturedTabBeforeSideUiAvailable() {
+        reset(mWebContents);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        when(mWebContents.getWidth()).thenReturn(0);
+
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+
+        reset(mWebContents);
+        when(mWebContents.getWidth()).thenReturn(VIEWPORT_WIDTH - 200);
+        when(mWebContents.isBeingCaptured()).thenReturn(true);
+
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    }
+
+    @Test
     @DisableFeatures(ChromeFeatureList.ENABLE_ANDROID_SIDE_PANEL)
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     @Config(qualifiers = "sw600dp")
@@ -1937,6 +2028,7 @@ public class CompositorViewHolderUnitTest {
         int startContainerWidth = 100;
         int endContainerWidth = 200;
         SideUiSpecs currentSideUiSpecs = new SideUiSpecs(startContainerWidth, endContainerWidth);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
                 .thenReturn(currentSideUiSpecs);
 
@@ -1967,8 +2059,6 @@ public class CompositorViewHolderUnitTest {
         // Setup.
         LocalizationUtils.setRtlForTesting(shouldBeRtl);
         reset(mWebContents);
-        ViewAndroidDelegate viewDelegate = ViewAndroidDelegate.createBasicDelegate(mContentView);
-        when(mWebContents.getViewAndroidDelegate()).thenReturn(viewDelegate);
 
         // Arbitrary Side UI width.
         int leftContainerWidth = 50;
@@ -1995,11 +2085,12 @@ public class CompositorViewHolderUnitTest {
     public void testOnSideUiSpecsChangeCompleted_manualResize() {
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
+                .thenReturn(EMPTY_SIDE_UI_SPECS);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
         reset(mWebContents);
-        when(mWebContents.getViewAndroidDelegate())
-                .thenReturn(ViewAndroidDelegate.createBasicDelegate(mContentView));
 
         SideUiSpecs specs = new SideUiSpecs(SIDE_UI_START_WIDTH, /* rightContainerWidth= */ 0);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab)).thenReturn(specs);
@@ -2126,6 +2217,7 @@ public class CompositorViewHolderUnitTest {
 
         // Make SideUiStateProvider available with expected specs.
         SideUiSpecs expectedSideUiSpecs = new SideUiSpecs(SIDE_UI_START_WIDTH, SIDE_UI_END_WIDTH);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
                 .thenReturn(expectedSideUiSpecs);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
@@ -2152,6 +2244,9 @@ public class CompositorViewHolderUnitTest {
                 mWindowAndroid, /* tabContentManager= */ null, mPrefService);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
+                .thenReturn(EMPTY_SIDE_UI_SPECS);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
         mCompositorViewHolder.onContentChanged();
@@ -2193,9 +2288,10 @@ public class CompositorViewHolderUnitTest {
         mTabModelSelector
                 .getModel(false)
                 .setIndex(TabModel.INVALID_TAB_INDEX, TabSelectionType.FROM_USER);
-        mCompositorViewHolder.mForegroundTabHolder.setTab(null);
+        mCompositorViewHolder.mForegroundTabHolders[0].setTab(null);
 
         clearInvocations(mSideUiStateProvider);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
 
         // Make SideUiStateProvider available.
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
@@ -2213,6 +2309,9 @@ public class CompositorViewHolderUnitTest {
                 mWindowAndroid, /* tabContentManager= */ null, mPrefService);
 
         // Make SideUiStateProvider available.
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab))
+                .thenReturn(EMPTY_SIDE_UI_SPECS);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         runCurrentTasks();
 
@@ -2220,7 +2319,7 @@ public class CompositorViewHolderUnitTest {
         mTabModelSelector
                 .getModel(false)
                 .setIndex(TabModel.INVALID_TAB_INDEX, TabSelectionType.FROM_USER);
-        mCompositorViewHolder.mForegroundTabHolder.setTab(null);
+        mCompositorViewHolder.mForegroundTabHolders[0].setTab(null);
 
         // Clear invocations from initial provider availability.
         clearInvocations(mSideUiStateProvider);
@@ -2261,10 +2360,6 @@ public class CompositorViewHolderUnitTest {
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         mCompositorViewHolder.onNativeLibraryReady(
                 mWindowAndroid, /* tabContentManager= */ null, mPrefService);
-        when(mPrefService.getBoolean(any())).thenReturn(false);
-
-        // Active foreground tab
-        when(mWebContents.isBeingCaptured()).thenReturn(false);
 
         // Add a background captured tab
         MockTab bgTab = mTabModelSelector.addMockTab();
@@ -2292,10 +2387,6 @@ public class CompositorViewHolderUnitTest {
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         mCompositorViewHolder.onNativeLibraryReady(
                 mWindowAndroid, /* tabContentManager= */ null, mPrefService);
-        when(mPrefService.getBoolean(any())).thenReturn(false);
-
-        // Active foreground tab
-        when(mWebContents.isBeingCaptured()).thenReturn(false);
 
         // Add a background non-captured tab
         MockTab bgTab = mTabModelSelector.addMockTab();
@@ -2331,6 +2422,9 @@ public class CompositorViewHolderUnitTest {
 
         SideUiSpecs activeTabSpecs =
                 new SideUiSpecs(SIDE_UI_START_WIDTH, /* rightContainerWidth= */ 0);
+        when(mSideUiStateProvider.getCurrentSideUiSpecs()).thenReturn(EMPTY_SIDE_UI_SPECS);
+        when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(any()))
+                .thenReturn(EMPTY_SIDE_UI_SPECS);
         when(mSideUiStateProvider.getExpectedSideUiSpecsForTab(mTab)).thenReturn(activeTabSpecs);
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         mCompositorViewHolder.onContentChanged();
@@ -2539,6 +2633,14 @@ public class CompositorViewHolderUnitTest {
     @Test
     public void testDragEnd_forwardedToSourceThatMissedIt() {
         setUpDragStateTracker(mWebContents, mContentView, /* isDragStarted= */ true);
+        when(mWebContents.getTopLevelNativeWindow()).thenReturn(mWindowAndroid);
+        when(mWebContents.getOrSetUserData(eq(ViewFocusChangeSuppression.class), any()))
+                .thenAnswer(
+                        inv -> {
+                            WebContents.UserDataFactory<ViewFocusChangeSuppression> factory =
+                                    inv.getArgument(1);
+                            return factory.create(mWebContents);
+                        });
         mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_STARTED));
 
         // The source's drag state stays started, as if it was detached and missed the drag end.
@@ -2576,9 +2678,10 @@ public class CompositorViewHolderUnitTest {
         DragStateTracker tracker =
                 setUpDragStateTracker(mWebContents, mContentView, /* isDragStarted= */ false);
         mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_STARTED));
-        when(tracker.isDragStarted()).thenReturn(true);
+        clearInvocations(tracker);
 
         mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_ENDED));
+        verify(tracker, never()).isDragStarted();
         verifyDragEndNotForwarded(mContentView);
     }
 
@@ -2611,12 +2714,11 @@ public class CompositorViewHolderUnitTest {
 
         // Loading other URLs and switching tabs keeps permissions.
         tabObserver.onPageLoadStarted(mTab, new GURL("https://www.example.com/"));
-        Tab newTab = mTabModelSelector.addMockTab();
+        TestTab newTab = (TestTab) mTabModelSelector.addMockTab();
         ContentView newContentView =
                 ContentView.createContentView(mActivity, /* webContents= */ null);
-        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
-        when(newTab.getContentView()).thenReturn(newContentView);
-        when(newTab.getView()).thenReturn(newContentView);
+        newTab.setWebContentsOverrideForTesting(mock(WebContents.class));
+        newTab.setContentViewForTesting(newContentView);
         mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
         mCompositorViewHolder.onContentChanged();
         for (DragAndDropPermissions permissions : activity.mPermissions) {
@@ -2682,12 +2784,11 @@ public class CompositorViewHolderUnitTest {
         mCompositorViewHolder.onContentChanged();
         assertEquals(mCompositorViewHolder, mContentView.getParent());
         assertEquals(View.VISIBLE, mContentView.getVisibility());
-        Tab newTab = mTabModelSelector.addMockTab();
+        TestTab newTab = (TestTab) mTabModelSelector.addMockTab();
         ContentView newContentView =
                 ContentView.createContentView(mActivity, /* webContents= */ null);
-        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
-        when(newTab.getContentView()).thenReturn(newContentView);
-        when(newTab.getView()).thenReturn(newContentView);
+        newTab.setWebContentsOverrideForTesting(mock(WebContents.class));
+        newTab.setContentViewForTesting(newContentView);
 
         // Act: switch to the second tab.
         mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
@@ -2757,12 +2858,11 @@ public class CompositorViewHolderUnitTest {
         mCompositorViewHolder.onContentChanged();
         verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
         TabObserver tabObserver = mTabObserverCaptor.getValue();
-        Tab newTab = mTabModelSelector.addMockTab();
+        TestTab newTab = (TestTab) mTabModelSelector.addMockTab();
         ContentView newContentView =
                 ContentView.createContentView(mActivity, /* webContents= */ null);
-        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
-        when(newTab.getContentView()).thenReturn(newContentView);
-        when(newTab.getView()).thenReturn(newContentView);
+        newTab.setWebContentsOverrideForTesting(mock(WebContents.class));
+        newTab.setContentViewForTesting(newContentView);
 
         // Act: switch to the second tab.
         mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
@@ -2912,16 +3012,16 @@ public class CompositorViewHolderUnitTest {
 
     @Test
     public void testTabNavigationSameDocument_keepsVirtualKeyboardMode() {
-        // Arrange: show the current tab. Its WebContents then gets a new virtual keyboard mode.
+        // Arrange: show the current tab.
         TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
-        when(mWebContents.getVirtualKeyboardMode())
-                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        clearInvocations(mWebContents);
 
         // Act: a navigation within the same document commits in the tab.
         tabObserver.onDidFinishNavigationInPrimaryMainFrame(
                 mTab, createNavigation(/* isSameDocument= */ true, /* hasCommitted= */ true));
 
-        // Assert: the mode of the WebContents is not used.
+        // Assert: the mode of the WebContents is not queried or changed.
+        verify(mWebContents, never()).getVirtualKeyboardMode();
         assertNotEquals(
                 VirtualKeyboardMode.OVERLAYS_CONTENT,
                 mCompositorViewHolder.getVirtualKeyboardModeForTesting());
@@ -2929,16 +3029,16 @@ public class CompositorViewHolderUnitTest {
 
     @Test
     public void testTabNavigationNotCommitted_keepsVirtualKeyboardMode() {
-        // Arrange: show the current tab. Its WebContents then gets a new virtual keyboard mode.
+        // Arrange: show the current tab.
         TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
-        when(mWebContents.getVirtualKeyboardMode())
-                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        clearInvocations(mWebContents);
 
         // Act: a navigation to a new document finishes in the tab without committing.
         tabObserver.onDidFinishNavigationInPrimaryMainFrame(
                 mTab, createNavigation(/* isSameDocument= */ false, /* hasCommitted= */ false));
 
-        // Assert: the mode of the WebContents is not used.
+        // Assert: the mode of the WebContents is not queried or changed.
+        verify(mWebContents, never()).getVirtualKeyboardMode();
         assertNotEquals(
                 VirtualKeyboardMode.OVERLAYS_CONTENT,
                 mCompositorViewHolder.getVirtualKeyboardModeForTesting());
@@ -3045,6 +3145,97 @@ public class CompositorViewHolderUnitTest {
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testUpdateVirtualKeyboardMode_newMode_clearsStableHeights() {
+        // Arrange: the keyboard resizes only the visual viewport. Size the WebContents while the
+        // keyboard is hidden, so that this height is the stable height. Then the keyboard shows.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        clearInvocations(mWebContents);
+
+        // Act: the mode changes to another mode in which the keyboard does not resize the
+        // WebContents. Then the view is taller for a moment.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+
+        // Assert: the WebContents gets the taller height. The stable height from the old mode
+        // does not clamp it.
+        verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + 100);
+        verify(mWebContents, never()).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testUpdateVirtualKeyboardMode_sameMode_keepsStableHeights() {
+        // Arrange: the keyboard resizes only the visual viewport. Size the WebContents while the
+        // keyboard is hidden, so that this height is the stable height. Then the keyboard shows.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        clearInvocations(mWebContents);
+
+        // Act: the mode is set to the mode that is already in use. Then the view is taller for
+        // a moment.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+
+        // Assert: the stable height still clamps the taller height.
+        verify(mWebContents).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        verify(mWebContents, never()).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + 100);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testUpdateVirtualKeyboardMode_newMode_clearsStableHeightsOfSecondHolder() {
+        // Arrange: the virtual keyboard state of the second ForegroundTabHolder has a stable
+        // height of 900.
+        VirtualKeyboardState secondState =
+                mCompositorViewHolder.mForegroundTabHolders[1].getVirtualKeyboardState();
+        VirtualKeyboardState.KeyboardStateProvider keyboardStateProvider =
+                mock(VirtualKeyboardState.KeyboardStateProvider.class);
+        secondState.clampWebContentsHeight(
+                VirtualKeyboardMode.RESIZES_VISUAL, 900, keyboardStateProvider);
+
+        // Act: the mode changes.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Assert: the stable height is cleared. A height is not clamped to it while the keyboard
+        // is visible.
+        when(keyboardStateProvider.isKeyboardVisible()).thenReturn(true);
+        assertEquals(
+                950,
+                secondState.clampWebContentsHeight(
+                        VirtualKeyboardMode.OVERLAYS_CONTENT, 950, keyboardStateProvider));
+    }
+
+    @Test
+    public void testSetApplicationViewportInsetSupplier_tellsTrackerTheVirtualKeyboardMode() {
+        // Arrange: a CompositorViewHolder that has no inset tracker yet. Its virtual keyboard
+        // mode is not the default.
+        CompositorViewHolder compositorViewHolder = new TestCompositorViewHolder(mContext);
+        compositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        ApplicationViewportInsetTracker insetTracker =
+                ApplicationViewportInsetTracker.createForTests();
+        assertFalse(insetTracker.insetsAffectWebContentsSize());
+
+        // Act: set the inset tracker.
+        compositorViewHolder.setApplicationViewportInsetSupplier(insetTracker);
+
+        // Assert: the tracker got the mode. Only in RESIZES_CONTENT mode do its insets affect
+        // the WebContents size.
+        assertTrue(insetTracker.insetsAffectWebContentsSize());
+    }
+
+    @Test
     public void testSwitchTab_afterKeyboardGeometryChange_incomingTabGetsNoKeyboardHidden() {
         // Arrange: show the current tab. Its page asked for the keyboard to overlay content. The
         // keyboard shows, so the page is told the keyboard geometry. Add another tab whose page
@@ -3073,7 +3264,6 @@ public class CompositorViewHolderUnitTest {
         // Act: switch to the other tab, then hide the keyboard.
         mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
         mCompositorViewHolder.onContentChanged();
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
         mKeyboardInsetSupplier.set(0);
 
@@ -3146,14 +3336,12 @@ public class CompositorViewHolderUnitTest {
         // Arrange: the keyboard overlays content. Size the WebContents while the keyboard is
         // hidden.
         mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
         clearInvocations(mWebContents);
 
         // Act: the keyboard shows. The keyboard inset arrives before the view shrinks.
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
 
@@ -3168,7 +3356,6 @@ public class CompositorViewHolderUnitTest {
         // Arrange: the keyboard resizes content. Size the WebContents while the keyboard is
         // hidden.
         mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
         mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
         mCompositorViewHolder.updateWebContentsSize(mTab);
@@ -3176,7 +3363,6 @@ public class CompositorViewHolderUnitTest {
 
         // Act: the keyboard shows. The view is taller for a moment, before it shrinks for the
         // keyboard.
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
         mCompositorViewHolder.updateWebContentsSize(mTab);
 
@@ -3444,12 +3630,11 @@ public class CompositorViewHolderUnitTest {
         assertEquals(mCompositorViewHolder, mContentView.getParent());
         mCompositorViewHolder.shutDown();
         assertNull(mContentView.getParent());
-        Tab newTab = mTabModelSelector.addMockTab();
+        TestTab newTab = (TestTab) mTabModelSelector.addMockTab();
         ContentView newContentView =
                 ContentView.createContentView(mActivity, /* webContents= */ null);
-        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
-        when(newTab.getContentView()).thenReturn(newContentView);
-        when(newTab.getView()).thenReturn(newContentView);
+        newTab.setWebContentsOverrideForTesting(mock(WebContents.class));
+        newTab.setContentViewForTesting(newContentView);
 
         // Act: make the second tab the current tab.
         mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
@@ -3457,6 +3642,581 @@ public class CompositorViewHolderUnitTest {
         // Assert: the second tab is the current tab, and it is not shown.
         assertEquals(newTab, mTabModelSelector.getCurrentTab());
         assertNull(newContentView.getParent());
+    }
+
+    @Test
+    public void testSwitchTab_usesFirstForegroundTabHolderOnly() {
+        // Arrange: show the current tab, then add another tab with its own ContentView.
+        showCurrentTab();
+        Tab newTab = mTabModelSelector.addMockTab();
+        ContentView newContentView =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
+        when(newTab.getContentView()).thenReturn(newContentView);
+        when(newTab.getView()).thenReturn(newContentView);
+
+        // Act: switch to the other tab.
+        mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
+        mCompositorViewHolder.onContentChanged();
+
+        // Assert: the first ForegroundTabHolder has the other tab, and the second one has no tab.
+        assertEquals(newTab, mCompositorViewHolder.mForegroundTabHolders[0].getTab());
+        assertNull(mCompositorViewHolder.mForegroundTabHolders[1].getTab());
+    }
+
+    @Test
+    public void testInterceptTouchDown_secondForegroundTab_getsTouchOffsets() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+
+        // Act: a touch starts.
+        mCompositorViewHolder.onInterceptTouchEvent(MOTION_EVENT_DOWN);
+
+        // Assert: the touch offsets are set for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(anyFloat());
+        verify(secondEventForwarder).setCurrentTouchOffsetY(anyFloat());
+    }
+
+    @Test
+    public void testTouchUp_secondForegroundTab_clearsTouchOffsets() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+
+        // Act: a touch ends.
+        mCompositorViewHolder.onTouchEvent(MOTION_EVENT_UP);
+
+        // Assert: the touch offsets are cleared for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(0f);
+        verify(secondEventForwarder).setCurrentTouchOffsetY(0f);
+    }
+
+    @Test
+    public void testInterceptHoverEnter_secondForegroundTab_getsTouchOffsets() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+
+        // Act: the pointer starts to hover.
+        mCompositorViewHolder.onInterceptHoverEvent(MOTION_ACTION_HOVER_ENTER);
+
+        // Assert: the touch offsets are set for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(anyFloat());
+        verify(secondEventForwarder).setCurrentTouchOffsetY(anyFloat());
+    }
+
+    @Test
+    public void testHoverEnter_secondForegroundTab_getsTouchOffsets() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+
+        // Act: the pointer starts to hover.
+        mCompositorViewHolder.onHoverEvent(MOTION_ACTION_HOVER_ENTER);
+
+        // Assert: the touch offsets are set for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(anyFloat());
+        verify(secondEventForwarder).setCurrentTouchOffsetY(anyFloat());
+    }
+
+    @Test
+    public void testDispatchDragStarted_secondForegroundTab_getsDragOffsets() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+
+        // Act: a drag starts.
+        mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_STARTED));
+
+        // Assert: the offsets for drag events are set for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(anyFloat());
+        verify(secondEventForwarder).setCurrentTouchOffsetY(anyFloat());
+        verify(secondEventForwarder).setDragDispatchingOffset(0f, 0f);
+    }
+
+    @Test
+    public void testDispatchDragEnded_secondForegroundTab_clearsOffsetsAfterDispatch() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab. The layout
+        // viewport starts at (5, 30), so that the offsets for the event are not zero.
+        showCurrentTab();
+        EventForwarder secondEventForwarder = getEventForwarder(addSecondForegroundTab());
+        setLayoutViewportOrigin(5f, 30f);
+
+        // Act: a drag ends.
+        mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_ENDED));
+
+        // Assert: after the dispatch, the offsets are cleared for the second tab too.
+        verify(secondEventForwarder).setCurrentTouchOffsetX(0f);
+        verify(secondEventForwarder).setCurrentTouchOffsetY(0f);
+    }
+
+    @Test
+    public void testSecondForegroundTabScrolling_isInMotion() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        TabObserver secondTabObserver = getLastAddedTabObserver(addSecondForegroundTab());
+        assertFalse(mCompositorViewHolder.getInMotionSupplier().get());
+
+        // Act: the content of the second tab starts to scroll.
+        secondTabObserver.onContentViewScrollingStateChanged(true);
+
+        // Assert: the content is in motion.
+        assertTrue(mCompositorViewHolder.getInMotionSupplier().get());
+    }
+
+    @Test
+    public void testCurrentTabTouchUp_secondForegroundTabScrolling_staysInMotion() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab. The content
+        // of the second tab scrolls, and a touch on the current tab is in progress.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        TabObserver secondTabObserver = getLastAddedTabObserver(addSecondForegroundTab());
+        secondTabObserver.onContentViewScrollingStateChanged(true);
+        tabObserver.onTouchDown();
+
+        // Act: the touch on the current tab ends.
+        tabObserver.onTouchUp();
+
+        // Assert: the content is still in motion, because the second tab still scrolls.
+        assertTrue(mCompositorViewHolder.getInMotionSupplier().get());
+    }
+
+    @Test
+    public void testCurrentTabTouch_defersKeepScreenOnOfSecondForegroundTab() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        ContentView secondContentView = addSecondForegroundTab().getContentView();
+
+        // Act: a touch on the current tab starts. Then the ContentView of the second tab is asked
+        // to keep the screen on.
+        tabObserver.onTouchDown();
+        secondContentView.setKeepScreenOn(true);
+
+        // Assert: the ContentView of the second tab defers the change until the touch ends.
+        assertFalse(secondContentView.getKeepScreenOn());
+        tabObserver.onTouchUp();
+        assertTrue(secondContentView.getKeepScreenOn());
+    }
+
+    @Test
+    public void testOnControlsOffsetChanged_secondForegroundTabScrolling_noRequestRender() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab. The content
+        // of the second tab scrolls.
+        showCurrentTab();
+        TabObserver secondTabObserver = getLastAddedTabObserver(addSecondForegroundTab());
+        secondTabObserver.onContentViewScrollingStateChanged(true);
+        clearInvocations(mCompositorViewJni);
+
+        // Act: the browser controls move and ask for a new frame.
+        mCompositorViewHolder.onControlsOffsetChanged(0, 0, false, 0, 0, false, true, false);
+
+        // Assert: no frame is requested during the scroll.
+        verify(mCompositorViewJni, never()).setNeedsComposite(any());
+    }
+
+    @Test
+    public void testSecondForegroundTabScrollingStopped_updatesControlsResizeView() {
+        // Arrange: show the current tab with browser controls that resize the view, and give the
+        // second ForegroundTabHolder a tab. Start a scroll on the content of the second tab, then
+        // hide the controls. During the scroll, the controls keep resizing the view.
+        showCurrentTab();
+        TabObserver secondTabObserver = getLastAddedTabObserver(addSecondForegroundTab());
+        int topHeight = 100;
+        mBrowserControlsManager.setTopControlsHeight(topHeight, /* topControlsMinHeight= */ 0);
+        secondTabObserver.onContentViewScrollingStateChanged(true);
+        hideTopControls(topHeight);
+        assertTrue(mCompositorViewHolder.controlsResizeView());
+
+        // Act: the scroll stops.
+        secondTabObserver.onContentViewScrollingStateChanged(false);
+
+        // Assert: the hidden controls no longer resize the view.
+        assertFalse(mCompositorViewHolder.controlsResizeView());
+    }
+
+    @Test
+    public void testDragEnd_forwardedToSecondForegroundTabThatMissedIt() {
+        // Arrange: give the second ForegroundTabHolder a tab. A drag starts from its ContentView.
+        Tab secondTab = addSecondForegroundTab();
+        ContentView secondContentView = secondTab.getContentView();
+        WebContents secondWebContents = secondTab.getWebContents();
+        setUpDragStateTracker(secondWebContents, secondContentView, /* isDragStarted= */ true);
+        when(secondWebContents.getTopLevelNativeWindow()).thenReturn(mWindowAndroid);
+        when(secondWebContents.getOrSetUserData(eq(ViewFocusChangeSuppression.class), any()))
+                .thenAnswer(
+                        inv -> {
+                            WebContents.UserDataFactory<ViewFocusChangeSuppression> factory =
+                                    inv.getArgument(1);
+                            return factory.create(secondWebContents);
+                        });
+        mCompositorViewHolder.dispatchDragEvent(createDragEvent(DragEvent.ACTION_DRAG_STARTED));
+
+        // Act: the drag ends. The drag state of the source stays started, as if it was detached
+        // and missed the drag end.
+        DragEvent dragEndEvent = createDragEvent(DragEvent.ACTION_DRAG_ENDED);
+        mCompositorViewHolder.dispatchDragEvent(dragEndEvent);
+
+        // Assert: the drag end is forwarded to the ContentView of the second tab.
+        verify(mOnDragListener).onDrag(secondContentView, dragEndEvent);
+        verify(mEventForwarder).onDragEvent(dragEndEvent, secondContentView);
+    }
+
+    @Test
+    public void testShutDown_clearsSecondForegroundTab() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab. The content
+        // of the second tab scrolls.
+        showCurrentTab();
+        Tab secondTab = addSecondForegroundTab();
+        TabObserver secondTabObserver = getLastAddedTabObserver(secondTab);
+        secondTabObserver.onContentViewScrollingStateChanged(true);
+        assertTrue(mCompositorViewHolder.getInMotionSupplier().get());
+
+        // Act: shut down.
+        mCompositorViewHolder.shutDown();
+
+        // Assert: the second ForegroundTabHolder has no tab and no longer observes it, and the
+        // content is not in motion.
+        assertNull(mCompositorViewHolder.mForegroundTabHolders[1].getTab());
+        verify(secondTab).removeObserver(secondTabObserver);
+        assertFalse(mCompositorViewHolder.getInMotionSupplier().get());
+        // ContentView asserts that no drag-drop handler is set before accepting a new one, so this
+        // verifies that shutDown() cleared it.
+        secondTab.getContentView().setEventOffsetHandlerForDragDrop(mock(EventOffsetHandler.class));
+    }
+
+    @Test
+    public void testUpdateWebContentsSize_tabWithoutForegroundTabHolder_usesFirstStableHeights() {
+        // Arrange: the keyboard resizes content. Size the WebContents of the current tab while the
+        // keyboard is hidden, so that this height is the stable height for the closed keyboard of
+        // the first ForegroundTabHolder. Add a tab that no ForegroundTabHolder shows.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        Tab otherTab = addTabWithContent();
+
+        // Act: the keyboard shows, and the view is taller for a moment. Size the other tab.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
+        mCompositorViewHolder.updateWebContentsSize(otherTab);
+
+        // Assert: the stable height of the first ForegroundTabHolder clamps the height of the
+        // other tab.
+        verify(otherTab.getWebContents()).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - TOOLBAR_HEIGHT);
+    }
+
+    @Test
+    public void testUpdateWebContentsSize_secondForegroundTab_usesItsOwnStableHeights() {
+        // Arrange: the keyboard resizes content. Size the WebContents of the current tab while the
+        // keyboard is hidden, so that this height is the stable height for the closed keyboard of
+        // the first ForegroundTabHolder. Give the second ForegroundTabHolder a tab.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        Tab secondTab = addSecondForegroundTab();
+
+        // Act: the keyboard shows, and the view is taller for a moment. Size the second tab.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the second tab gets the new height. The stable height of the first
+        // ForegroundTabHolder does not clamp it.
+        verify(secondTab.getWebContents())
+                .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + 100 - TOOLBAR_HEIGHT);
+    }
+
+    @Test
+    public void testOverlayGeometry_keyboardHides_secondForegroundTabThatWasNotTold_isNotTold() {
+        // Arrange: the keyboard overlays content. Give the second ForegroundTabHolder a tab whose
+        // ContentView is attached to the window. The keyboard is shown, and only the WebContents
+        // of the current tab is sized, so only it is told the keyboard geometry.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        Tab secondTab = addSecondForegroundTab();
+        WebContents secondWebContents = secondTab.getWebContents();
+        mActivity.addContentView(
+                secondTab.getContentView(),
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        clearInvocations(mCompositorViewJni);
+
+        // Act: the keyboard hides. Size the second tab, then the current tab.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+
+        // Assert: the WebContents of the second tab was never told that the keyboard shows, so it
+        // is not told that the keyboard hid. The WebContents of the current tab is told.
+        verify(mCompositorViewJni, never())
+                .notifyVirtualKeyboardOverlayRect(
+                        any(), eq(secondWebContents), anyInt(), anyInt(), anyInt(), anyInt());
+        verify(mCompositorViewJni)
+                .notifyVirtualKeyboardOverlayRect(mNativeCompositorView, mWebContents, 0, 0, 0, 0);
+    }
+
+    @Test
+    public void testOverlayGeometry_keyboardHides_onlySecondForegroundTabWasTold_onlyItIsTold() {
+        // Arrange: the keyboard overlays content. Give the second ForegroundTabHolder a tab whose
+        // ContentView is attached to the window. The keyboard is shown, and only the WebContents
+        // of the second tab is sized, so only it is told the keyboard geometry.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        Tab secondTab = addSecondForegroundTab();
+        WebContents secondWebContents = secondTab.getWebContents();
+        mActivity.addContentView(
+                secondTab.getContentView(),
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(KEYBOARD_HEIGHT);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        clearInvocations(mCompositorViewJni);
+
+        // Act: the keyboard hides. Size the current tab, then the second tab.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        when(mMockKeyboard.calculateTotalKeyboardHeight(any())).thenReturn(0);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the WebContents of the current tab was never told that the keyboard shows, so it
+        // is not told that the keyboard hid. The WebContents of the second tab is told.
+        verify(mCompositorViewJni, never())
+                .notifyVirtualKeyboardOverlayRect(
+                        any(), eq(mWebContents), anyInt(), anyInt(), anyInt(), anyInt());
+        verify(mCompositorViewJni)
+                .notifyVirtualKeyboardOverlayRect(
+                        mNativeCompositorView, secondWebContents, 0, 0, 0, 0);
+    }
+
+    @Test
+    public void testUpdateVirtualKeyboardMode_clearsStableHeightsOfSecondForegroundTab() {
+        // Arrange: the keyboard resizes content. Give the second ForegroundTabHolder a tab, and
+        // size its WebContents while the keyboard is hidden, so that this height is its stable
+        // height for the closed keyboard.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        Tab secondTab = addSecondForegroundTab();
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Act: the keyboard shows, and the view is taller for a moment. The mode changes and
+        // changes back. Size the second tab.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT + 100);
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        clearInvocations(secondTab.getWebContents());
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the second tab gets the new height. Its stable height from before the mode
+        // changes does not clamp it.
+        verify(secondTab.getWebContents())
+                .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT + 100 - TOOLBAR_HEIGHT);
+    }
+
+    @Test
+    public void testVirtualKeyboardModeChanged_fromSecondForegroundTab_isIgnored() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab.
+        showCurrentTab();
+        Tab secondTab = addSecondForegroundTab();
+        TabObserver secondTabObserver = getLastAddedTabObserver(secondTab);
+
+        // Act: the page of the second tab asks for another virtual keyboard mode.
+        secondTabObserver.onVirtualKeyboardModeChanged(
+                secondTab, VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Assert: the mode in use stays. Only the tab of the first ForegroundTabHolder sets it.
+        assertEquals(
+                VirtualKeyboardMode.RESIZES_VISUAL,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+    }
+
+    @Test
+    public void
+            testOnSizeChanged_heightChangedWithoutKeyboard_clearsHeightsOfSecondForegroundTab() {
+        // Arrange: the keyboard resizes content. Give the second ForegroundTabHolder a tab. Size
+        // its WebContents while the keyboard is hidden, and again while a keyboard of 300 is
+        // shown, so that both heights are its stable heights.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_CONTENT);
+        Tab secondTab = addSecondForegroundTab();
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT - 300);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        clearInvocations(secondTab.getWebContents());
+
+        // Act: the keyboard hides. The view keeps its width, and gets a height that is less
+        // than its height while the keyboard was shown. Size the second tab.
+        int newHeight = 500;
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(
+                VIEWPORT_WIDTH, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT - 300);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the second tab gets the new height. Its stable height for the open keyboard
+        // does not clamp it.
+        verify(secondTab.getWebContents(), atLeast(1))
+                .setSize(VIEWPORT_WIDTH, newHeight - TOOLBAR_HEIGHT);
+        verify(secondTab.getWebContents(), never())
+                .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - 300 - TOOLBAR_HEIGHT);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testOnSizeChanged_withoutKeyboard_clearsStableHeightOfHolderWithoutTab() {
+        // Arrange: the keyboard resizes only the visual viewport. Give the second
+        // ForegroundTabHolder a tab, and size its WebContents while the keyboard is hidden, so
+        // that this height is its stable height. Then the second ForegroundTabHolder loses its
+        // tab.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        Tab secondTab = addSecondForegroundTab();
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        mCompositorViewHolder.mForegroundTabHolders[1].setTab(null);
+
+        // Act: the view gets a smaller height while the keyboard is hidden. Then the second
+        // ForegroundTabHolder gets the tab again, the keyboard shows, and the tab is sized.
+        int newHeight = VIEWPORT_HEIGHT - 200;
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(
+                VIEWPORT_WIDTH, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        mCompositorViewHolder.mForegroundTabHolders[1].setTab(secondTab);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        clearInvocations(secondTab.getWebContents());
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the tab gets the height for the new size. The stable height from the old size
+        // does not clamp it.
+        verify(secondTab.getWebContents()).setSize(VIEWPORT_WIDTH, newHeight);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testOnSizeChanged_withoutKeyboard_noForegroundTab_currentTabGetsNewHeight() {
+        // Arrange: the keyboard resizes only the visual viewport. Size the WebContents of the
+        // current tab while the keyboard is hidden, so that this height is the stable height of
+        // the first ForegroundTabHolder. Then detach the current tab the way Actor PiP does, so
+        // that no ForegroundTabHolder has a tab. The keyboard shows.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(mTab);
+        mCompositorViewHolder.overrideTab(null);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        clearInvocations(mWebContents);
+
+        // Act: the view gets a new width and a smaller height. The width changed, so the keyboard
+        // is not the reason.
+        int newWidth = VIEWPORT_WIDTH - 100;
+        int newHeight = VIEWPORT_HEIGHT - 200;
+        mCompositorViewHolder.setWidthForTesting(newWidth);
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(newWidth, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+
+        // Assert: onSizeChanged() sizes the current tab with the virtual keyboard state of the
+        // first ForegroundTabHolder. The tab gets the height for the new size. The stable height
+        // from the old size does not clamp it.
+        verify(mWebContents).setSize(newWidth, newHeight);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testOnSizeChanged_byKeyboard_keepsStableHeightOfHolderWithoutTab() {
+        // Arrange: the keyboard resizes only the visual viewport. Give the second
+        // ForegroundTabHolder a tab, and size its WebContents while the keyboard is hidden, so
+        // that this height is its stable height. Then the second ForegroundTabHolder loses its
+        // tab.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        Tab secondTab = addSecondForegroundTab();
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        mCompositorViewHolder.mForegroundTabHolders[1].setTab(null);
+
+        // Act: the keyboard shows. The view keeps its width and gets a smaller height. Then the
+        // second ForegroundTabHolder gets the tab again, and the tab is sized.
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+        int newHeight = VIEWPORT_HEIGHT - 200;
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(
+                VIEWPORT_WIDTH, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        mCompositorViewHolder.mForegroundTabHolders[1].setTab(secondTab);
+        clearInvocations(secondTab.getWebContents());
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the stable height from before the keyboard showed still clamps the height.
+        verify(secondTab.getWebContents()).setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
+    public void testOnSizeChanged_withoutKeyboard_keepsStableHeightOfHolderWithTab() {
+        // Arrange: the keyboard resizes only the visual viewport. Give the second
+        // ForegroundTabHolder a tab, and size its WebContents while the keyboard is hidden, so
+        // that this height is its stable height. Then the keyboard shows.
+        mCompositorViewHolder.updateVirtualKeyboardMode(VirtualKeyboardMode.RESIZES_VISUAL);
+        Tab secondTab = addSecondForegroundTab();
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(false);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
+
+        // Act: the view gets a new width and a smaller height. The width changed, so the keyboard
+        // is not the reason. Size the second tab.
+        int newWidth = VIEWPORT_WIDTH - 100;
+        int newHeight = VIEWPORT_HEIGHT - 200;
+        mCompositorViewHolder.setWidthForTesting(newWidth);
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(newWidth, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        clearInvocations(secondTab.getWebContents());
+        mCompositorViewHolder.updateWebContentsSize(secondTab);
+
+        // Assert: the second ForegroundTabHolder has a tab, so its stable height is kept. It still
+        // clamps the height while the keyboard is shown.
+        verify(secondTab.getWebContents()).setSize(newWidth, VIEWPORT_HEIGHT);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.SKIP_DETACHED_TAB_RESIZE_ON_SIZE_CHANGED)
+    public void testOnSizeChanged_secondForegroundTabNotAttached_isResized() {
+        // Arrange: show the current tab and give the second ForegroundTabHolder a tab. The
+        // ContentView of the second tab is not attached to the window.
+        showCurrentTab();
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        Tab secondTab = addSecondForegroundTab();
+        assertNull(secondTab.getContentView().getWindowToken());
+        clearInvocations(secondTab.getWebContents());
+
+        // Act: the view gets a new size.
+        int newWidth = 1200;
+        int newHeight = 800;
+        mCompositorViewHolder.setWidthForTesting(newWidth);
+        mCompositorViewHolder.setHeightForTesting(newHeight);
+        mCompositorViewHolder.onSizeChanged(newWidth, newHeight, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+
+        // Assert: the WebContents of the second tab gets the new size.
+        verify(secondTab.getWebContents()).setSize(newWidth, newHeight - TOOLBAR_HEIGHT);
     }
 
     /** Shows {@link #mTab}, the current tab. */
@@ -3476,6 +4236,45 @@ public class CompositorViewHolderUnitTest {
         showCurrentTab();
         verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
         return mTabObserverCaptor.getValue();
+    }
+
+    /**
+     * Gives the second ForegroundTabHolder a new tab that has its own ContentView and WebContents.
+     *
+     * @return The tab.
+     */
+    private TestTab addSecondForegroundTab() {
+        TestTab tab = addTabWithContent();
+        mCompositorViewHolder.mForegroundTabHolders[1].setTab(tab);
+        return tab;
+    }
+
+    /**
+     * Adds a new tab that has its own ContentView and WebContents. No ForegroundTabHolder shows it.
+     *
+     * @return The tab.
+     */
+    private TestTab addTabWithContent() {
+        TestTab tab = (TestTab) mTabModelSelector.addMockTab();
+        ContentView contentView = ContentView.createContentView(mActivity, /* webContents= */ null);
+        WebContents webContents = mock(WebContents.class);
+        tab.setWebContentsOverrideForTesting(webContents);
+        tab.setContentViewForTesting(contentView);
+        return tab;
+    }
+
+    /** Stubs and returns a mock EventForwarder for the WebContents of {@code tab}. */
+    private static EventForwarder getEventForwarder(Tab tab) {
+        EventForwarder eventForwarder = mock(EventForwarder.class);
+        when(tab.getWebContents().getEventForwarder()).thenReturn(eventForwarder);
+        return eventForwarder;
+    }
+
+    /** Returns the observer that was added to {@code tab} last. */
+    private static TabObserver getLastAddedTabObserver(Tab tab) {
+        ArgumentCaptor<TabObserver> captor = ArgumentCaptor.forClass(TabObserver.class);
+        verify(tab, atLeast(1)).addObserver(captor.capture());
+        return captor.getValue();
     }
 
     /** Makes the layout viewport start at ({@code left}, {@code top}). */
@@ -3506,7 +4305,9 @@ public class CompositorViewHolderUnitTest {
     private static NavigationHandle createNavigation(boolean isSameDocument, boolean hasCommitted) {
         NavigationHandle navigation = mock(NavigationHandle.class);
         when(navigation.isSameDocument()).thenReturn(isSameDocument);
-        when(navigation.hasCommitted()).thenReturn(hasCommitted);
+        if (!isSameDocument) {
+            when(navigation.hasCommitted()).thenReturn(hasCommitted);
+        }
         return navigation;
     }
 
@@ -3529,15 +4330,7 @@ public class CompositorViewHolderUnitTest {
         ViewAndroidDelegate delegate = mock(ViewAndroidDelegate.class);
         when(delegate.getDragStateTracker()).thenReturn(tracker);
         when(webContents.getViewAndroidDelegate()).thenReturn(delegate);
-        when(webContents.getTopLevelNativeWindow()).thenReturn(mWindowAndroid);
         when(webContents.getEventForwarder()).thenReturn(mEventForwarder);
-        when(webContents.getOrSetUserData(eq(ViewFocusChangeSuppression.class), any()))
-                .thenAnswer(
-                        inv -> {
-                            WebContents.UserDataFactory<ViewFocusChangeSuppression> factory =
-                                    inv.getArgument(1);
-                            return factory.create(webContents);
-                        });
         UiUtils.removeViewFromParent(contentView);
         contentView.setWebContents(webContents);
         contentView.addOnDragListener(mOnDragListener);
@@ -3613,7 +4406,6 @@ public class CompositorViewHolderUnitTest {
      * navigation bar, while the keyboard inset doesn't include it.
      */
     private void showKeyboard(int navigationBarHeight) {
-        when(mMockKeyboard.isKeyboardObscuring(any())).thenReturn(true);
         mKeyboardInsetSupplier.set(KEYBOARD_HEIGHT);
         mCompositorViewHolder.setHeightForTesting(
                 VIEWPORT_HEIGHT - KEYBOARD_HEIGHT - navigationBarHeight);

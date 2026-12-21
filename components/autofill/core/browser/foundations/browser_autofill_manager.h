@@ -368,7 +368,6 @@ class BrowserAutofillManager : public AutofillManager {
 
   // AutofillManager:
   bool ShouldParseForms() override;
-  void OnFormProcessed(const FormStructure& form) override;
 
  private:
   friend class BrowserAutofillManagerTestApi;
@@ -394,7 +393,8 @@ class BrowserAutofillManager : public AutofillManager {
       const FieldGlobalId& field_id,
       const std::u16string& old_value) override;
   void OnFieldTypesDeterminedImpl(base::span<const FormGlobalId> forms,
-                                  FieldTypeSource source) override;
+                                  FieldTypeSource source,
+                                  bool triggered_by_forms_seen) override;
   void HandleLoadedServerPredictionsForAutofillAi(
       base::span<const raw_ref<FormStructure>> forms) override;
   void OnDidDetectJavaScriptAutofillImpl(
@@ -413,8 +413,6 @@ class BrowserAutofillManager : public AutofillManager {
   void OnTextFieldValueChangedImpl(const FormData& form,
                                    const FieldGlobalId& field_id,
                                    const base::TimeTicks timestamp) override;
-  void OnTextFieldDidScrollImpl(const FormData& form,
-                                const FieldGlobalId& field_id) override {}
   void OnAskForValuesToFillImpl(
       const FormData& form,
       const FieldGlobalId& field_id,
@@ -676,12 +674,10 @@ class BrowserAutofillManager : public AutofillManager {
                                AutofillTriggerSource trigger_source,
                                bool is_refill);
 
-  // Calls `OnDidIdentifyForms()` on all appropriate form event loggers,
+  // Calls `OnDidIdentifyForm()` on all appropriate form event loggers,
   // depending on the form types of the `form_structure`.
-  void OnDidIdentifyFormForMetrics(
-      const FormStructure& form_structure,
-      autofill_metrics::FormEventLoggerBase::FormIdentificationTime
-          identification_time);
+  void OnDidIdentifyFormForMetrics(const FormStructure& form_structure,
+                                   FieldTypeSource source);
 
   // Populates `suggestion_generators_` with those capable of producing
   // suggestions for field.

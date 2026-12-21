@@ -10,6 +10,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.view.View;
@@ -27,6 +28,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
+import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
 import org.chromium.chrome.browser.compositor.layouts.components.LayoutTab;
 import org.chromium.chrome.browser.compositor.layouts.eventfilter.BlackHoleEventFilter;
@@ -92,6 +94,7 @@ public class ToolbarSwipeLayout extends Layout {
 
     private final ViewGroup mContentContainer;
     private final @Nullable View mControlView;
+    private final @Nullable ControlContainer mControlContainer;
 
     // Whether or not to show the toolbar.
     private final boolean mMoveToolbar;
@@ -141,6 +144,7 @@ public class ToolbarSwipeLayout extends Layout {
             Runnable forceLayoutUpdateAndCaptureRunnable) {
         super(context, updateHost, renderHost);
         mControlView = (controlContainer instanceof View view) ? view : null;
+        mControlContainer = controlContainer;
         mBlackHoleEventFilter = new BlackHoleEventFilter(context);
         mBrowserControlsVisibilityManager = browserControlsVisibilityManager;
         Resources res = context.getResources();
@@ -215,7 +219,7 @@ public class ToolbarSwipeLayout extends Layout {
 
     @Override
     public boolean forceHideBrowserControlsAndroidView() {
-        if (ChromeFeatureList.sControlsInBrowserToolbarSwipeMock.isEnabled()) {
+        if (BrowserControlsUtils.isBrowserPositioningControls()) {
             return false;
         }
         return super.forceHideBrowserControlsAndroidView() || mMoveToolbar;
@@ -223,8 +227,7 @@ public class ToolbarSwipeLayout extends Layout {
 
     @Override
     public void doneHiding() {
-        if (ChromeFeatureList.sControlsInBrowserToolbarSwipeMock.isEnabled()
-                && mControlView != null) {
+        if (BrowserControlsUtils.isBrowserPositioningControls() && mControlView != null) {
             mControlView.setTranslationX(0f);
         }
         // Native pages already had thumbnails captured in `show()` so repeat work can be bypassed
@@ -247,6 +250,7 @@ public class ToolbarSwipeLayout extends Layout {
     public void show(long time, boolean animate) {
         super.show(time, animate);
         init();
+        updateNeighborToolbarsDrawWithoutCapture();
         mNextTabId = Tab.INVALID_TAB_ID;
         if (mTabModelSelector == null) return;
         Tab tab = mTabModelSelector.getCurrentTab();
@@ -287,6 +291,27 @@ public class ToolbarSwipeLayout extends Layout {
             mIsSwitchToStaticTab = false;
             mToTabId = TabModel.INVALID_TAB_INDEX;
             mFromTabId = TabModel.INVALID_TAB_INDEX;
+        }
+    }
+
+    /**
+     * When the browser positions the controls (Controls-in-Browser), the current tab's toolbar is
+     * the Android view, so the left/right toolbar overlays only ever draw the neighboring tabs.
+     * Draw those without the toolbar capture: just their background color and location bar
+     * background, laid out with rects taken from the Android views.
+     */
+    private void updateNeighborToolbarsDrawWithoutCapture() {
+        if (!BrowserControlsUtils.isBrowserPositioningControls()) return;
+        if (mControlContainer == null) return;
+
+        Rect toolbarRect = new Rect();
+        Rect locationBarRect = new Rect();
+        boolean hasRects = mControlContainer.getToolbarDrawingRects(toolbarRect, locationBarRect);
+        if (mLeftToolbarOverlay != null) {
+            mLeftToolbarOverlay.setDrawWithoutCapture(hasRects, toolbarRect, locationBarRect);
+        }
+        if (mRightToolbarOverlay != null) {
+            mRightToolbarOverlay.setDrawWithoutCapture(hasRects, toolbarRect, locationBarRect);
         }
     }
 
@@ -528,7 +553,7 @@ public class ToolbarSwipeLayout extends Layout {
         //                that's what all layouts expect as input.
         final float dpToPx = getContext().getResources().getDisplayMetrics().density;
 
-        if (ChromeFeatureList.sControlsInBrowserToolbarSwipeMock.isEnabled()
+        if (BrowserControlsUtils.isBrowserPositioningControls()
                 && mControlView != null
                 && mFromTab != null) {
             float fromX = (mFromTab == mLeftTab) ? leftX : rightX;
@@ -582,8 +607,7 @@ public class ToolbarSwipeLayout extends Layout {
     }
 
     private void init() {
-        if (ChromeFeatureList.sControlsInBrowserToolbarSwipeMock.isEnabled()
-                && mControlView != null) {
+        if (BrowserControlsUtils.isBrowserPositioningControls() && mControlView != null) {
             mControlView.setTranslationX(0f);
         }
         mLayoutTabs = null;
@@ -598,8 +622,7 @@ public class ToolbarSwipeLayout extends Layout {
 
     @Override
     public void destroy() {
-        if (ChromeFeatureList.sControlsInBrowserToolbarSwipeMock.isEnabled()
-                && mControlView != null) {
+        if (BrowserControlsUtils.isBrowserPositioningControls() && mControlView != null) {
             mControlView.setTranslationX(0f);
         }
         if (mLeftToolbarOverlay != null) {

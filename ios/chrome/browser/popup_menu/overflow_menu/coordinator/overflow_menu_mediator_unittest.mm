@@ -61,6 +61,7 @@
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_availability.h"
+#import "ios/chrome/browser/level_up/public/level_up_entry_point.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_request.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_request_queue.h"
@@ -70,7 +71,6 @@
 #import "ios/chrome/browser/policy/model/cloud/user_policy_constants.h"
 #import "ios/chrome/browser/policy/model/enterprise_policy_test_helper.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/coordinator/overflow_menu_orderer.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/public/overflow_menu_constants.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/ui_swift.h"
 #import "ios/chrome/browser/popup_menu/public/popup_menu_constants.h"
@@ -90,6 +90,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list_observer_bridge.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_opener.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
+#import "ios/chrome/browser/shared/public/commands/level_up_commands.h"
 #import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
@@ -134,6 +135,7 @@
 #import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
 #import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
 #import "ui/base/l10n/l10n_util_mac.h"
@@ -326,8 +328,6 @@ class OverflowMenuMediatorTest : public PlatformTest {
 
   void CreateLocalStatePrefs() {
     localStatePrefs_ = std::make_unique<TestingPrefServiceSimple>();
-    localStatePrefs_->registry()->RegisterListPref(
-        prefs::kOverflowMenuNewDestinations, PrefRegistry::LOSSY_PREF);
     localStatePrefs_->registry()->RegisterDictionaryPref(
         prefs::kOverflowMenuDestinationUsageHistory, PrefRegistry::LOSSY_PREF);
     localStatePrefs_->registry()->RegisterListPref(
@@ -594,14 +594,8 @@ TEST_F(OverflowMenuMediatorTest, TestMenuItemsCount) {
   }
   // New Tab, New Incognito Tab.
   NSUInteger number_of_tab_actions = 2;
-  BOOL showReloadStopAction;
-  if (IsChromeNextIaEnabled()) {
-    showReloadStopAction = !CanShowTabStrip(mediator_.baseViewController);
-  } else {
-    // Stop/Reload only shows in split toolbar mode.
-    showReloadStopAction = IsSplitToolbarMode(mediator_.baseViewController);
-  }
-  if (showReloadStopAction) {
+  // Stop/Reload only shows when the tab strip can't be shown.
+  if (!CanShowTabStrip(mediator_.baseViewController)) {
     number_of_tab_actions++;
   }
   if (scene_state_.multipleScenesAvailable) {
@@ -1339,6 +1333,35 @@ TEST_F(OverflowMenuMediatorTest, HasSettingsLevelUpDestination) {
   EXPECT_NE(GetDestination(kToolsMenuSettingsId), nil);
 }
 
+// Tests that tapping the Level Up destination dismisses the menu and opens
+// Level Up with `LevelUpEntryPoint::kOverflowMenu`.
+TEST_F(OverflowMenuMediatorTest, TestOpenLevelUpUsesOverflowMenuEntryPoint) {
+  base::test::ScopedFeatureList scoped_feature_list(kIOSLevelUp);
+  CreateMediator(/*incognito=*/NO);
+
+  id<PopupMenuCommands> mock_popup_menu_handler =
+      OCMStrictProtocolMock(@protocol(PopupMenuCommands));
+  id<LevelUpCommands> mock_level_up_handler =
+      OCMStrictProtocolMock(@protocol(LevelUpCommands));
+  mediator_.popupMenuHandler = mock_popup_menu_handler;
+  mediator_.levelUpHandler = mock_level_up_handler;
+  mediator_.model = model_;
+
+  OverflowMenuDestination* level_up_destination =
+      GetDestination(kToolsMenuLevelUpId);
+  ASSERT_NE(nil, level_up_destination);
+
+  OCMExpect([mock_popup_menu_handler dismissPopupMenuAnimated:YES
+                                                   completion:nil]);
+  OCMExpect([mock_level_up_handler
+      showLevelUpFromEntryPoint:LevelUpEntryPoint::kOverflowMenu]);
+
+  level_up_destination.handler();
+
+  EXPECT_OCMOCK_VERIFY((id)mock_popup_menu_handler);
+  EXPECT_OCMOCK_VERIFY((id)mock_level_up_handler);
+}
+
 // Tests that there is an error badge on the Settings destination when there is
 // an account error that will be indicated in the Settings menu. The account is
 // signed.
@@ -1476,6 +1499,98 @@ TEST_F(OverflowMenuMediatorTest, TestSettingsBlueDotBadge) {
   EXPECT_NSEQ(kToolsMenuSettingsId,
               promotedDestination.accessibilityIdentifier);
   EXPECT_EQ(BadgeTypePromo, promotedDestination.badge);
+}
+
+// Tests that tapping the Settings destination forwards
+// `hasDefaultBrowserBlueDot:YES` when the Settings destination has the default
+// browser promo badge.
+TEST_F(OverflowMenuMediatorTest,
+       TestOpenSettingsForwardsDefaultBrowserBlueDot) {
+  CreateMediator(/*incognito=*/NO);
+
+  id mock_scene_handler = OCMStrictProtocolMock(@protocol(SceneCommands));
+  mediator_.sceneHandler = mock_scene_handler;
+
+  ON_CALL(sync_service_, GetUserActionableError())
+      .WillByDefault(Return(syncer::SyncService::UserActionableError::kNone));
+  mediator_.syncService = &sync_service_;
+  mediator_.hasSettingsBlueDot = true;
+  mediator_.model = model_;
+
+  OverflowMenuDestination* settings_destination =
+      GetDestination(kToolsMenuSettingsId);
+  ASSERT_NE(nil, settings_destination);
+  ASSERT_EQ(BadgeTypePromo, settings_destination.badge);
+
+  OCMExpect([mock_scene_handler
+       showSettingsFromViewController:baseViewController_
+             hasDefaultBrowserBlueDot:YES
+      shouldShowLevelUpWalkthroughIPH:NO]);
+
+  settings_destination.handler();
+
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
+}
+
+// Tests that tapping the Settings destination forwards
+// `hasDefaultBrowserBlueDot:NO` when the Settings destination has no badge.
+TEST_F(OverflowMenuMediatorTest, TestOpenSettingsWithoutDefaultBrowserBlueDot) {
+  CreateMediator(/*incognito=*/NO);
+
+  id mock_scene_handler = OCMStrictProtocolMock(@protocol(SceneCommands));
+  mediator_.sceneHandler = mock_scene_handler;
+
+  ON_CALL(sync_service_, GetUserActionableError())
+      .WillByDefault(Return(syncer::SyncService::UserActionableError::kNone));
+  mediator_.syncService = &sync_service_;
+  mediator_.hasSettingsBlueDot = false;
+  mediator_.model = model_;
+
+  OverflowMenuDestination* settings_destination =
+      GetDestination(kToolsMenuSettingsId);
+  ASSERT_NE(nil, settings_destination);
+  ASSERT_EQ(BadgeTypeNone, settings_destination.badge);
+
+  OCMExpect([mock_scene_handler
+       showSettingsFromViewController:baseViewController_
+             hasDefaultBrowserBlueDot:NO
+      shouldShowLevelUpWalkthroughIPH:NO]);
+
+  settings_destination.handler();
+
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
+}
+
+// Tests that tapping the Settings destination forwards
+// `hasDefaultBrowserBlueDot:NO` when an identity error badge overrides the
+// default browser blue dot.
+TEST_F(OverflowMenuMediatorTest,
+       TestOpenSettingsDoesNotForwardBlueDotWhenOverriddenByIdentityError) {
+  CreateMediator(/*incognito=*/NO);
+
+  id mock_scene_handler = OCMStrictProtocolMock(@protocol(SceneCommands));
+  mediator_.sceneHandler = mock_scene_handler;
+
+  ON_CALL(sync_service_, GetUserActionableError())
+      .WillByDefault(
+          Return(syncer::SyncService::UserActionableError::kNeedsPassphrase));
+  mediator_.syncService = &sync_service_;
+  mediator_.hasSettingsBlueDot = true;
+  mediator_.model = model_;
+
+  OverflowMenuDestination* settings_destination =
+      GetDestination(kToolsMenuSettingsId);
+  ASSERT_NE(nil, settings_destination);
+  ASSERT_EQ(BadgeTypeError, settings_destination.badge);
+
+  OCMExpect([mock_scene_handler
+       showSettingsFromViewController:baseViewController_
+             hasDefaultBrowserBlueDot:NO
+      shouldShowLevelUpWalkthroughIPH:NO]);
+
+  settings_destination.handler();
+
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
 }
 
 // Tests that the destinations are still promoted when there is no usage
@@ -1703,8 +1818,8 @@ TEST_F(OverflowMenuMediatorTest,
 
   [mediator_ startAskGemini];
 
-  [mockPopupMenuHandler verify];
-  [mockGeminiHandler verify];
+  EXPECT_OCMOCK_VERIFY(mockPopupMenuHandler);
+  EXPECT_OCMOCK_VERIFY(mockGeminiHandler);
 }
 
 // Test that the identity action displays the AI tier ring and Google
@@ -1923,8 +2038,8 @@ TEST_F(OverflowMenuMediatorTest, TestEnterpriseFooterDisconnectAndDealloc) {
   EXPECT_EQ(nil, weak_mediator);
 
   footer.handler();
-  [mock_scene_handler verify];
-  [mock_popup_menu_handler verify];
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
+  EXPECT_OCMOCK_VERIFY(mock_popup_menu_handler);
 }
 
 // Tests that the Family Link managed footer does not retain the mediator and
@@ -1957,8 +2072,8 @@ TEST_F(OverflowMenuMediatorTest, TestFamilyLinkFooterDisconnectAndDealloc) {
   EXPECT_EQ(nil, weak_mediator);
 
   footer.handler();
-  [mock_scene_handler verify];
-  [mock_popup_menu_handler verify];
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler);
+  EXPECT_OCMOCK_VERIFY(mock_popup_menu_handler);
 }
 
 // Tests that invoking the Reload action handler after `-disconnect` is a no-op
@@ -1989,17 +2104,12 @@ TEST_F(OverflowMenuMediatorTest, TestReloadHandlerAfterDisconnectDoesNotCrash) {
   [mediator_ disconnect];
 
   reload_action.handler();
-  [mock_popup_menu_handler verify];
+  EXPECT_OCMOCK_VERIFY(mock_popup_menu_handler);
 }
 
 // Tests that `-disconnect` clears C++ service pointers while preserving
 // `baseViewController` and command handlers read after `-dismissMenu`.
 TEST_F(OverflowMenuMediatorTest, TestDisconnectCleanup) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      /*enabled_features=*/{kChromeNextIa, kOverflowMenuNTPRefactor},
-      /*disabled_features=*/{});
-
   UIViewController* base_view_controller = [[UIViewController alloc] init];
   id mock_scene_handler = OCMProtocolMock(@protocol(SceneCommands));
 
@@ -2066,6 +2176,98 @@ TEST_F(OverflowMenuMediatorTest, DefaultBrowserPromoShowsOnlyShortcut) {
 
   EXPECT_NE(nil, GetAction(kToolsMenuDefaultBrowserId));
   EXPECT_EQ(nil, GetDestination(kToolsMenuDefaultBrowserId));
+
+  // Disconnects while `kDefaultBrowserPromoOverflowMenu` is still enabled, as
+  // dismissing the promo requires the feature.
+  [mediator_ disconnect];
+}
+
+// Tests that both the destination and shortcut default browser promos are shown
+// when the `kBoth` promo type is enabled, and that each FET feature is
+// triggered and dismissed once.
+TEST_F(OverflowMenuMediatorTest, DefaultBrowserPromoShowsBoth) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      kDefaultBrowserPromoOverflowMenu,
+      {{kDefaultBrowserPromoOverflowMenuTypeParam, "2"}});
+  ClearDefaultBrowserPromoData();
+  EXPECT_CALL(tracker_, ShouldTriggerHelpUI(_)).WillRepeatedly(Return(true));
+  EXPECT_CALL(
+      tracker_,
+      ShouldTriggerHelpUI(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .WillOnce(Return(true));
+  EXPECT_CALL(tracker_,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .WillOnce(Return(true));
+  EXPECT_CALL(tracker_, Dismissed(_)).Times(testing::AnyNumber());
+  EXPECT_CALL(
+      tracker_,
+      Dismissed(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .Times(1);
+  EXPECT_CALL(tracker_,
+              Dismissed(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .Times(1);
+
+  CreateMediator(/*incognito=*/NO);
+  mediator_.engagementTracker = &tracker_;
+  mediator_.model = model_;
+
+  EXPECT_NE(nil, GetDestination(kToolsMenuDefaultBrowserId));
+  EXPECT_NE(nil, GetAction(kToolsMenuDefaultBrowserId));
+
+  // Disconnects while `kDefaultBrowserPromoOverflowMenu` is still enabled, as
+  // dismissing the promo requires the feature.
+  [mediator_ disconnect];
+}
+
+// Tests that when the `kBoth` promo type is enabled, each placement's FET
+// eligibility is evaluated and dismissed independently.
+TEST_F(OverflowMenuMediatorTest,
+       DefaultBrowserPromoBothUsesIndependentEligibility) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      kDefaultBrowserPromoOverflowMenu,
+      {{kDefaultBrowserPromoOverflowMenuTypeParam, "2"}});
+  ClearDefaultBrowserPromoData();
+  EXPECT_CALL(tracker_, ShouldTriggerHelpUI(_)).WillRepeatedly(Return(true));
+  EXPECT_CALL(
+      tracker_,
+      ShouldTriggerHelpUI(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .WillOnce(Return(false));
+  EXPECT_CALL(tracker_,
+              ShouldTriggerHelpUI(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .WillOnce(Return(true));
+  EXPECT_CALL(tracker_, Dismissed(_)).Times(testing::AnyNumber());
+  EXPECT_CALL(
+      tracker_,
+      Dismissed(testing::Ref(
+          feature_engagement::
+              kIPHiOSPromoOverflowMenuDestinationDefaultBrowserFeature)))
+      .Times(0);
+  EXPECT_CALL(tracker_,
+              Dismissed(testing::Ref(
+                  feature_engagement::
+                      kIPHiOSPromoOverflowMenuShortcutsDefaultBrowserFeature)))
+      .Times(1);
+
+  CreateMediator(/*incognito=*/NO);
+  mediator_.engagementTracker = &tracker_;
+  mediator_.model = model_;
+
+  EXPECT_EQ(nil, GetDestination(kToolsMenuDefaultBrowserId));
+  EXPECT_NE(nil, GetAction(kToolsMenuDefaultBrowserId));
 
   // Disconnects while `kDefaultBrowserPromoOverflowMenu` is still enabled, as
   // dismissing the promo requires the feature.

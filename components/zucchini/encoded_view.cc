@@ -4,6 +4,7 @@
 
 #include "components/zucchini/encoded_view.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <algorithm>
@@ -11,6 +12,9 @@
 #include <vector>
 
 #include "base/check_op.h"
+#include "components/zucchini/image_index.h"
+#include "components/zucchini/image_utils.h"
+#include "components/zucchini/reference_set.h"
 
 namespace zucchini {
 
@@ -70,14 +74,15 @@ void EncodedView::SetLabels(PoolTag pool,
                             std::vector<uint32_t> labels,
                             size_t bound) {
   DCHECK_EQ(labels.size(), image_index_->pool(pool).size());
-  DCHECK(labels.empty() || *max_element(labels.begin(), labels.end()) < bound);
+  DCHECK(labels.empty() || *std::ranges::max_element(labels) < bound);
   pool_infos_[pool.value()].labels = std::move(labels);
   pool_infos_[pool.value()].bound = bound;
 }
 
 EncodedView::PoolInfo::PoolInfo() = default;
-EncodedView::PoolInfo::PoolInfo(PoolInfo&&) = default;
-EncodedView::PoolInfo& EncodedView::PoolInfo::operator=(PoolInfo&&) = default;
+EncodedView::PoolInfo::PoolInfo(PoolInfo&&) noexcept = default;
+EncodedView::PoolInfo& EncodedView::PoolInfo::operator=(PoolInfo&&) noexcept =
+    default;
 EncodedView::PoolInfo::~PoolInfo() = default;
 
 }  // namespace zucchini

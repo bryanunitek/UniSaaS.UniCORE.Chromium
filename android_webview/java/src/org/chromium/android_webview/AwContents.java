@@ -550,6 +550,7 @@ public class AwContents implements SmartClipProvider {
     private AwViewMethods mCurrentAwViewMethods;
     private final AwViewMethods mPrimaryAwViewMethods;
     @Nullable private FullScreenState mFullScreenState;
+    @Nullable private Callback<Boolean> mFullscreenListener;
 
     // True when this AwContents has been destroyed.
     // Do not use directly, call isDestroyed() instead.
@@ -574,6 +575,7 @@ public class AwContents implements SmartClipProvider {
 
     private final AwDisplayCutoutController mDisplayCutoutController;
     private final AwDisplayModeController mDisplayModeController;
+    private final AwTopInsetsController mTopInsetsController;
     private final Rect mCachedSafeAreaRect = new Rect();
     private AwDarkMode mAwDarkMode;
 
@@ -1124,6 +1126,34 @@ public class AwContents implements SmartClipProvider {
             // TODO (crbug.com/363939616) Clean this up once prefetch infra supports bg thread.
             mBrowserContext.getPrefetchManager().executeQueuedPrefetchRequests();
 
+            mTopInsetsController =
+                    new AwTopInsetsController(
+                            new AwTopInsetsController.Delegate() {
+                                @Override
+                                public void onTopInsetsLayoutChanged() {
+                                    if (isDestroyed(NO_WARN)) return;
+                                    AwContentsJni.get()
+                                            .onTopControlsLayoutChanged(mNativeAwContents);
+                                }
+
+                                @Override
+                                public void setTopVisualInset(int visualInset) {
+                                    if (isDestroyed(NO_WARN)) return;
+                                    AwContentsJni.get()
+                                            .setTopControlsVisibleHeight(
+                                                    mNativeAwContents, visualInset);
+                                    // Draw in the frame that the app moves its bar in.
+                                    postInvalidate(/* insideVSync= */ true);
+                                }
+
+                                @Override
+                                public void setTouchOffsetY(int offsetY) {
+                                    if (isDestroyed(NO_WARN)) return;
+                                    mWebContents
+                                            .getEventForwarder()
+                                            .setCurrentTouchOffsetY(offsetY);
+                                }
+                            });
             mDisplayModeController =
                     new AwDisplayModeController(
                             new AwDisplayModeController.Delegate() {
@@ -1464,6 +1494,8 @@ public class AwContents implements SmartClipProvider {
 
         mFullScreenState = new FullScreenState();
         mFullScreenState.enterFullScreen();
+        mTopInsetsController.setInFullscreen(true);
+        if (mFullscreenListener != null) mFullscreenListener.onResult(true);
 
         return mFullScreenState.getFullScreenView();
     }
@@ -1485,8 +1517,37 @@ public class AwContents implements SmartClipProvider {
             return;
         }
 
+        FullScreenView fullScreenView = mFullScreenState.mFullScreenView;
         mFullScreenState.exitFullScreen();
         mFullScreenState = null;
+        mTopInsetsController.setInFullscreen(false);
+        fullScreenView.runPendingAdopt();
+        if (mFullscreenListener != null) mFullscreenListener.onResult(false);
+    }
+
+    public void setFullscreenListener(@Nullable Callback<Boolean> listener) {
+        mFullscreenListener = listener;
+    }
+
+    public boolean hasFullscreenListener() {
+        return mFullscreenListener != null;
+    }
+
+    /**
+     * Sets how much of the bar that the app draws over the top of the WebView is visible right now,
+     * and the bar height that the page is laid out for. See {@link AwTopInsetsController}.
+     */
+    public void setTopInsets(int visualInset, int layoutInset) {
+        if (isDestroyed(WARN)) return;
+        mTopInsetsController.setInsets(visualInset, layoutInset);
+    }
+
+    AwTopInsetsController getTopInsetsController() {
+        return mTopInsetsController;
+    }
+
+    public ObserverList<PopupTouchHandleDrawable> getTouchHandleDrawablesForTesting() {
+        return mTouchHandleDrawables;
     }
 
     private void setInternalAccessAdapter(InternalAccessDelegate internalAccessAdapter) {
@@ -1500,12 +1561,30 @@ public class AwContents implements SmartClipProvider {
             recordAdoptResult(AdoptResult.DESTROYED);
             throw new IllegalStateException("AwContents is destroyed.");
         }
-        // The FullScreenView replaces the container view being swapped out, so exit it first.
-        if (isFullScreen()) requestExitFullscreen();
-        if (mContainerView != null && mContainerView.isAttachedToWindow()) {
+        if (mPrimaryContainerView.isAttachedToWindow()) {
             recordAdoptResult(AdoptResult.OLD_CONTAINER_ATTACHED);
             throw new IllegalStateException(
                     "AwContents must be detached from the window before adopting.");
+        }
+        if (isFullScreen()) {
+            FullScreenView fullScreenView = mFullScreenState.mFullScreenView;
+            // If we are already showing the full screen view, we rather wait for the
+            // app developer to finish up before moving away.
+            // We can only do this when the listener is also attached because WebContent
+            // needs to delay some state changes in the API layer as well.
+            if (fullScreenView.isAttachedToWindow() && mFullscreenListener != null) {
+                fullScreenView.setPendingAdopt(
+                        () -> {
+                            if (!isDestroyed(NO_WARN)) {
+                                adopt(newContainerView, internalAccessAdapter);
+                            }
+                        });
+                return;
+            }
+
+            // Otherwise we can't handle this gracefully and should just exit.
+            fullScreenView.setPendingAdopt(null);
+            requestExitFullscreen();
         }
         recordAdoptResult(AdoptResult.SUCCESS);
         // Clear mOnscreenContentProvider so the old provider's ContentCaptureSession doesn't keep
@@ -1916,6 +1995,7 @@ public class AwContents implements SmartClipProvider {
         }
 
         mStylusWritingController.onWebContentsChanged(mWebContents);
+        mTopInsetsController.onWebContentsChanged();
     }
 
     private void installWebContentsObservers() {
@@ -2635,10 +2715,6 @@ public class AwContents implements SmartClipProvider {
         loadUrl(url, null);
     }
 
-    public AwNavigation navigate(String url) {
-        return navigate(new AwNavigationParams(url));
-    }
-
     public AwNavigation navigate(AwNavigationParams params) {
         if (!AwFeatureMap.isEnabled(AwFeatures.WEBVIEW_NAVIGATE)) {
             throw new IllegalStateException("Navigate is disabled");
@@ -2646,10 +2722,6 @@ public class AwContents implements SmartClipProvider {
 
         if (isDestroyed(NO_WARN)) {
             throw new IllegalStateException("Called navigate on a destroyed WebView.");
-        }
-
-        if (params.url == null) {
-            throw new IllegalArgumentException("Navigate called with null URL.");
         }
 
         final String javaScriptScheme = "javascript:";
@@ -4157,6 +4229,11 @@ public class AwContents implements SmartClipProvider {
         return AwContentsJni.get().isDisplayingInterstitialForTesting(mNativeAwContents);
     }
 
+    /** Returns the last compositor scroll velocity in pixels/s. Only for tests. */
+    public float getVelocityInPixelsPerSecondForTesting() {
+        return AwContentsJni.get().getVelocityInPixelsPerSecond(mNativeAwContents);
+    }
+
     /** Key for opaque state in bundle. Note this is only public for tests. */
     public static final String SAVE_RESTORE_STATE_KEY = "WEBVIEW_CHROMIUM_STATE";
 
@@ -4515,7 +4592,8 @@ public class AwContents implements SmartClipProvider {
 
     @CalledByNative
     private PopupTouchHandleDrawable onCreateTouchHandle() {
-        return PopupTouchHandleDrawable.create(mTouchHandleDrawables, mWebContents, mContainerView);
+        return PopupTouchHandleDrawable.create(
+                mTouchHandleDrawables, mWebContents, mContainerView, mTopInsetsController);
     }
 
     /** Callback for generateMHTML. */
@@ -4699,6 +4777,11 @@ public class AwContents implements SmartClipProvider {
         mWebSurface = webSurface;
     }
 
+    public void setAsyncScrollingEnabled(boolean enabled) {
+        if (isDestroyed(NO_WARN)) return;
+        AwContentsJni.get().setAsyncScrollingEnabled(mNativeAwContents, enabled);
+    }
+
     public int getScrollX() {
         return mContainerView.getScrollX();
     }
@@ -4709,7 +4792,8 @@ public class AwContents implements SmartClipProvider {
 
     @CalledByNative
     private void postInvalidate(boolean insideVSync) {
-        if (mInvalidateListener != null) {
+        // While fullscreen, the FullScreenView draws the page rather than the AwWebSurface.
+        if (mInvalidateListener != null && !isFullScreen()) {
             mInvalidateListener.onInvalidate(insideVSync);
             return;
         }
@@ -5200,6 +5284,7 @@ public class AwContents implements SmartClipProvider {
                         .getEventForwarder()
                         .setDropUriPermissionsGranted(mDragAndDropPermissions != null);
             }
+            mTopInsetsController.onDragEvent();
             return mWebContents.getEventForwarder().onDragEvent(event, mContainerView);
         }
 
@@ -5229,7 +5314,9 @@ public class AwContents implements SmartClipProvider {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            if (TouchEventFilter.hasInvalidToolType(event)) return false;
+            if (TouchEventFilter.hasInvalidToolType(event)) {
+                return false;
+            }
             if (isDestroyed(NO_WARN)) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 mSettings.setSpatialNavigationEnabled(false);
@@ -5237,6 +5324,7 @@ public class AwContents implements SmartClipProvider {
 
             AwContentsJni.get().onInputEvent(mNativeAwContents);
 
+            mTopInsetsController.onMotionEvent(event);
             mScrollOffsetManager.setProcessingTouchEvent(true);
             boolean rv = mWebContents.getEventForwarder().onTouchEvent(event);
             mScrollOffsetManager.setProcessingTouchEvent(false);
@@ -5259,16 +5347,16 @@ public class AwContents implements SmartClipProvider {
 
         @Override
         public boolean onHoverEvent(MotionEvent event) {
-            return isDestroyed(NO_WARN)
-                    ? false
-                    : mWebContents.getEventForwarder().onHoverEvent(event);
+            if (isDestroyed(NO_WARN)) return false;
+            mTopInsetsController.onMotionEvent(event);
+            return mWebContents.getEventForwarder().onHoverEvent(event);
         }
 
         @Override
         public boolean onGenericMotionEvent(MotionEvent event) {
-            return isDestroyed(NO_WARN)
-                    ? false
-                    : mWebContents.getEventForwarder().onGenericMotionEvent(event);
+            if (isDestroyed(NO_WARN)) return false;
+            mTopInsetsController.onMotionEvent(event);
+            return mWebContents.getEventForwarder().onGenericMotionEvent(event);
         }
 
         @Override
@@ -5626,6 +5714,10 @@ public class AwContents implements SmartClipProvider {
 
         void onSizeChanged(JniPtr<NativeAwContents> self, int w, int h, int ow, int oh);
 
+        void onTopControlsLayoutChanged(JniPtr<NativeAwContents> self);
+
+        void setTopControlsVisibleHeight(JniPtr<NativeAwContents> self, int visibleHeight);
+
         void scrollTo(JniPtr<NativeAwContents> self, int x, int y);
 
         void restoreScrollAfterTransition(JniPtr<NativeAwContents> self, int x, int y);
@@ -5637,6 +5729,8 @@ public class AwContents implements SmartClipProvider {
         void setWindowVisibility(JniPtr<NativeAwContents> self, boolean visible);
 
         void setIsPaused(JniPtr<NativeAwContents> self, boolean paused);
+
+        void setAsyncScrollingEnabled(JniPtr<NativeAwContents> self, boolean enabled);
 
         void onAttachedToWindow(JniPtr<NativeAwContents> self, int w, int h);
 

@@ -3450,7 +3450,7 @@ void WebGL2RenderingContextBase::clearBufferiv(GLenum buffer,
     return;
   }
 
-  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_.data(),
+  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_,
                                                    drawing_buffer_.get());
 
   // Flush any pending implicit clears. This cannot be done after the
@@ -3470,7 +3470,7 @@ void WebGL2RenderingContextBase::clearBufferuiv(GLenum buffer,
     return;
   }
 
-  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_.data(),
+  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_,
                                                    drawing_buffer_.get());
 
   // This call is not applicable to the default framebuffer attachments
@@ -3495,20 +3495,23 @@ void WebGL2RenderingContextBase::clearBufferfv(GLenum buffer,
   // needed here. However, as support for extended color spaces is
   // added, the type of the back buffer might change, so do the
   // emulation for all clearBuffer entry points instead of just here.
-  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_.data(),
+  ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_,
                                                    drawing_buffer_.get());
 
   // Flush any pending implicit clears. This cannot be done after the
   // user-requested clearBuffer call because of scissor test side effects.
-  ClearIfComposited(kClearCallerDrawOrClear);
+  HowToClear how_to_clear = ClearIfComposited(kClearCallerDrawOrClear);
 
   ContextGL()->ClearBufferfv(buffer, drawbuffer,
                              value.subspan(src_offset).data());
 
   // This might have been used to clear the color buffer of the default back
-  // buffer. Notification is required to update the canvas.
-  MarkContextChanged(kCanvasChanged,
-                     CanvasPerformanceMonitor::DrawType::kOther);
+  // buffer. Notification is required to update the canvas unless the owed
+  // clear was discarded.
+  if (how_to_clear != kClearNeededButDiscarded) {
+    MarkContextChanged(kCanvasChanged,
+                       CanvasPerformanceMonitor::DrawType::kOther);
+  }
 }
 
 void WebGL2RenderingContextBase::clearBufferfi(GLenum buffer,

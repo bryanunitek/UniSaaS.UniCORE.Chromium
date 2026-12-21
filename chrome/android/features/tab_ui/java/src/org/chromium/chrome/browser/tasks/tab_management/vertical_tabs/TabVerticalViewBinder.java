@@ -25,15 +25,14 @@ import androidx.core.view.ViewCompat;
 import androidx.core.widget.ImageViewCompat;
 
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_ui.TabCardThemeUtil;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionButtonData;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionButtonData.TabActionButtonType;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionListener;
+import org.chromium.chrome.browser.tasks.tab_management.TabAlertUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabListViewBinderUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
@@ -46,6 +45,7 @@ import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.browser_ui.util.TextResolver;
 import org.chromium.components.browser_ui.util.motion.MotionEventInfo;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -424,7 +424,7 @@ class TabVerticalViewBinder {
                             ? model.get(TabProperties.ALERT_STATE)
                             : TabAlert.NONE;
             if (alertState != TabAlert.NONE) {
-                alertIndicator.setImageResource(TabUtils.getTabAlertDrawable(alertState));
+                alertIndicator.setImageResource(TabAlertUtils.getTabAlertDrawable(alertState));
             }
             boolean isDynamicActorAlert = alertState == TabAlert.ACTOR_ACCESSING;
             Resources res = view.getResources();
@@ -469,7 +469,8 @@ class TabVerticalViewBinder {
             ImageViewCompat.setImageTintList(
                     alertIndicator,
                     ColorStateList.valueOf(
-                            TabUtils.getTabAlertTintColor(context, alertState, defaultIconColor)));
+                            TabAlertUtils.getTabAlertTintColor(
+                                    context, alertState, defaultIconColor)));
         }
     }
 
@@ -1012,7 +1013,7 @@ class TabVerticalViewBinder {
      */
     private static void setupTabGroupHeaderHoverListener(PropertyModel model, ViewGroup view) {
         @Nullable View menuButton = view.findViewById(R.id.menu_button);
-        @Nullable Token tabGroupId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
+        @Nullable TabGroupId tabGroupId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
         @Nullable TabHoverListener listener = model.get(TabProperties.TAB_HOVER_LISTENER);
 
         VerticalTabItemHoverController.setupTabGroupHeaderHover(

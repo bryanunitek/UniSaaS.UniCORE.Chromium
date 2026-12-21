@@ -96,7 +96,9 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/background_thread_pool_field_trial.h"
+#include "base/android/library_loader/library_loader_hooks.h"
 #include "base/system/sys_info.h"
+#include "partition_alloc/partition_alloc.h"
 #endif
 
 #if BUILDFLAG(IS_IOS)
@@ -143,8 +145,6 @@ BootloaderOverride GetBootloaderOverride() {
 // first attempt. This is based on the insight that processes often don't live
 // paste this minute.
 constexpr base::TimeDelta kFirstPAPurgeOrReclaimDelay = base::Minutes(1);
-
-DEFINE_LOCK_METRIC_TAG(kPartitionAllocLockMetricTag, "PartitionAllocLock");
 
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 // Only tolerate up to |total_size_of_committed_pages >>
@@ -213,7 +213,7 @@ class LockMetricsRecorderSupport
       recorder->RecordLockAcquisitionTime(
           base::LockMetricsRecorder::LockMetricSample{
               Microseconds(sample.InMicroseconds()),
-              GetPartitionAllocLockMetricTagList()});
+              &kPartitionAllocLockMetricTag});
     }
   }
 };
@@ -244,11 +244,6 @@ MemoryReclaimerSupport::~MemoryReclaimerSupport() = default;
 MemoryReclaimerSupport::MemoryReclaimerSupport() = default;
 
 void MemoryReclaimerSupport::Start(scoped_refptr<TaskRunner> task_runner) {
-  if (!base::FeatureList::IsEnabled(
-          base::features::kPartitionAllocMemoryReclaimer)) {
-    return;
-  }
-
   // Can be called several times.
   if (has_pending_task_) {
     return;
@@ -297,11 +292,6 @@ void MemoryReclaimerSupport::Run() {
 
 // static
 TimeDelta MemoryReclaimerSupport::GetInterval() {
-  TimeDelta delay = features::kPartitionAllocMemoryReclaimerInterval.Get();
-  if (delay.is_positive()) {
-    return delay;
-  }
-
   return Microseconds(::partition_alloc::MemoryReclaimer::Instance()
                           ->GetRecommendedReclaimIntervalInMicroseconds());
 }
@@ -316,11 +306,6 @@ void MemoryReclaimerSupport::MaybeScheduleTask(TimeDelta delay) {
   task_runner_->PostDelayedTask(
       FROM_HERE, BindOnce(&MemoryReclaimerSupport::Run, base::Unretained(this)),
       actual_delay);
-}
-
-const LockMetricTagList& GetPartitionAllocLockMetricTagList() {
-  static constexpr LockMetricTagList tags{kPartitionAllocLockMetricTag};
-  return tags;
 }
 
 void StartThreadCachePeriodicPurge() {
@@ -1087,8 +1072,6 @@ PartitionAllocSupport::GetBrpConfiguration(std::string_view process_type) {
     return {
         .enable_brp = false,
         .extra_extras_size = 0,
-        .suppress_double_free_detected_crash = false,
-        .suppress_corruption_detected_crash = false,
     };
   }
 #endif  // BUILDFLAG(IS_IOS)
@@ -1104,10 +1087,6 @@ PartitionAllocSupport::GetBrpConfiguration(std::string_view process_type) {
         .enable_brp = true,
         .extra_extras_size = static_cast<size_t>(
             base::features::kBackupRefPtrExtraExtrasSizeParam.Get()),
-        .suppress_double_free_detected_crash = static_cast<bool>(
-            base::features::kBackupRefPtrSuppressDoubleFreeDetectedCrash.Get()),
-        .suppress_corruption_detected_crash = static_cast<bool>(
-            base::features::kBackupRefPtrSuppressCorruptionDetectedCrash.Get()),
     };
   }
 #endif
@@ -1115,8 +1094,6 @@ PartitionAllocSupport::GetBrpConfiguration(std::string_view process_type) {
   return {
       .enable_brp = false,
       .extra_extras_size = 0,
-      .suppress_double_free_detected_crash = false,
-      .suppress_corruption_detected_crash = false,
   };
 }
 
@@ -1248,14 +1225,6 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
   DCHECK_NE(process_type, switches::kZygoteProcess);
   [[maybe_unused]] BrpConfiguration brp_config =
       GetBrpConfiguration(process_type);
-#if PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
-  if (brp_config.suppress_double_free_detected_crash) {
-    partition_alloc::internal::SuppressDoubleFreeDetectedCrash();
-  }
-  if (brp_config.suppress_corruption_detected_crash) {
-    partition_alloc::internal::SuppressCorruptionDetectedCrash();
-  }
-#endif  // PA_BUILDFLAG(IS_IOS) && PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SUPPORT)
   ConfigureHighBrpRefCountDump(brp_config.enable_brp);
 
   // Configure ASAN hooks to report the `MiraclePtr status`. This is enabled
@@ -1288,6 +1257,28 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
   }
 #endif  // PA_BUILDFLAG(USE_ASAN_BACKUP_REF_PTR_V2)
 #endif  // PA_BUILDFLAG(USE_ASAN_BACKUP_REF_PTR)
+
+#if BUILDFLAG(IS_ANDROID)
+  // Bionic's TLS_SLOT_APP is a process-wide resource. A WebView host process
+  // belongs to the embedding app, whose other native code may use the slot
+  // (the Go runtime does); only opt in for process types Chrome owns, and guard
+  // behind a feature flag as a killswitch in case external native code loaded
+  // in Chrome-owned processes claims the slot.
+  switch (base::android::GetLibraryProcessType()) {
+    case base::android::PROCESS_BROWSER:
+    case base::android::PROCESS_CHILD:
+    case base::android::PROCESS_WEBVIEW_CHILD:
+    case base::android::PROCESS_WEBVIEW_NONEMBEDDED:
+      if (base::FeatureList::IsEnabled(
+              base::features::kPartitionAllocAndroidFastTls)) {
+        partition_alloc::EnableAndroidFastTls();
+      }
+      break;
+    case base::android::PROCESS_WEBVIEW:
+    case base::android::PROCESS_UNINITIALIZED:
+      break;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
 
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
   auto bucket_distribution = allocator_shim::BucketDistribution::kNeutral;
@@ -1624,8 +1615,7 @@ void PartitionAllocSupport::OnForegrounded() {
 #if PA_CONFIG(THREAD_CACHE_SUPPORTED)
   ::partition_alloc::ThreadCache::SetLargestCachedSize(largest_cached_size_);
 #endif  // PA_CONFIG(THREAD_CACHE_SUPPORTED)
-  if (base::FeatureList::IsEnabled(
-          features::kPartitionAllocAdjustSizeWhenInForeground)) {
+  if (features::ShouldAdjustPartitionAllocSizeWhenInForeground()) {
     int16_t size = static_cast<int16_t>(
         features::kPartitionAllocForegroundEmptySlotSpanRingSize.Get());
     for (size_t partition_index = 0;
@@ -1670,8 +1660,7 @@ void PartitionAllocSupport::OnBackgrounded() {
       base::Seconds(10));
 
 #endif  // PA_CONFIG(THREAD_CACHE_SUPPORTED)
-  if (base::FeatureList::IsEnabled(
-          features::kPartitionAllocAdjustSizeWhenInForeground)) {
+  if (features::ShouldAdjustPartitionAllocSizeWhenInForeground()) {
     int16_t size = static_cast<int16_t>(
         features::kPartitionAllocBackgroundEmptySlotSpanRingSize.Get());
     for (size_t partition_index = 0;

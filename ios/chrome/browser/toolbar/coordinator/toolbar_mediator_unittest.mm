@@ -5,7 +5,6 @@
 #import "ios/chrome/browser/toolbar/coordinator/toolbar_mediator.h"
 
 #import "base/i18n/language_tag.h"
-#import "base/test/scoped_feature_list.h"
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/testing_pref_service.h"
@@ -13,8 +12,9 @@
 #import "ios/chrome/browser/banner_promo/model/fake_default_browser_banner_promo_app_agent.h"
 #import "ios/chrome/browser/default_browser/model/promo_source.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
+#import "ios/chrome/browser/find_in_page/model/find_tab_helper.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
+#import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_capabilities_manager_factory.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
@@ -29,12 +29,12 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/commands/find_in_page_commands.h"
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/page_side_swipe_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
@@ -43,6 +43,8 @@
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/toolbar/coordinator/buttons/toolbar_buttons_mediator.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_consumer.h"
+#import "ios/chrome/browser/url_loading/model/fake_url_loading_browser_agent.h"
+#import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_navigation_browser_agent.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_variations_service.h"
@@ -87,7 +89,6 @@ class ToolbarMediatorTest : public PlatformTest,
                             public testing::WithParamInterface<BOOL> {
  protected:
   ToolbarMediatorTest() {
-    scoped_feature_list_.InitAndEnableFeature(kChromeNextIa);
     mock_app_agent_ = OCMClassMock([DefaultBrowserBannerPromoAppAgent class]);
     settings_handler_ = OCMProtocolMock(@protocol(SettingsCommands));
 
@@ -115,7 +116,6 @@ class ToolbarMediatorTest : public PlatformTest,
 
     browser_ = std::make_unique<TestBrowser>(profile_.get());
     WebNavigationBrowserAgent::CreateForBrowser(browser_.get());
-    TestFullscreenController::CreateForBrowser(browser_.get());
 
     scene_handler_ = OCMProtocolMock(@protocol(SceneCommands));
     [browser_->GetCommandDispatcher()
@@ -144,6 +144,8 @@ class ToolbarMediatorTest : public PlatformTest,
                                              scenario:kTestMenuScenario];
 
     FullscreenBrowserAgent::CreateForBrowser(browser_.get());
+    UrlLoadingNotifierBrowserAgent::CreateForBrowser(browser_.get());
+    FakeUrlLoadingBrowserAgent::InjectForBrowser(browser_.get());
     GeminiBrowserAgent::CreateForBrowser(
         browser_.get(), IdentityManagerFactory::GetForProfile(profile_.get()),
         AuthenticationServiceFactory::GetForProfile(profile_.get()),
@@ -170,8 +172,6 @@ class ToolbarMediatorTest : public PlatformTest,
 
     mediator_ = [[ToolbarMediator alloc]
                 initWithWebStateList:browser_->GetWebStateList()
-                fullscreenController:TestFullscreenController::FromBrowser(
-                                         browser_.get())
               fullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                          browser_.get())
                          topPosition:GetParam()
@@ -229,7 +229,6 @@ class ToolbarMediatorTest : public PlatformTest,
   }
 
   web::WebTaskEnvironment task_environment_;
-  base::test::ScopedFeatureList scoped_feature_list_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   IOSChromeScopedTestingVariationsService scoped_variations_service_;
   std::unique_ptr<TestProfileIOS> profile_;
@@ -381,8 +380,6 @@ TEST_P(ToolbarMediatorTest, TestDisplayPromo) {
 
   ToolbarMediator* local_mediator = [[ToolbarMediator alloc]
               initWithWebStateList:browser_->GetWebStateList()
-              fullscreenController:TestFullscreenController::FromBrowser(
-                                       browser_.get())
             fullscreenBrowserAgent:nil
                        topPosition:GetParam()
       defaultBrowserBannerAppAgent:fake_app_agent];
@@ -409,8 +406,6 @@ TEST_P(ToolbarMediatorTest, TestHidePromo) {
 
   ToolbarMediator* local_mediator = [[ToolbarMediator alloc]
               initWithWebStateList:browser_->GetWebStateList()
-              fullscreenController:TestFullscreenController::FromBrowser(
-                                       browser_.get())
             fullscreenBrowserAgent:nil
                        topPosition:GetParam()
       defaultBrowserBannerAppAgent:fake_app_agent];
@@ -474,16 +469,13 @@ TEST_P(ToolbarMediatorTest, TestTabGroupIndicatorVisibilityUpdated) {
 }
 
 // Tests that keyboard notifications force fullscreen mode for the bottom
-// toolbar when `kFullscreenRefactoring` is enabled.
-TEST_P(ToolbarMediatorTest, TestKeyboardForcesFullscreenWhenRefactored) {
+// toolbar.
+TEST_P(ToolbarMediatorTest, TestKeyboardForcesFullscreen) {
   if (GetParam() || !IsBottomOmniboxAvailable()) {
     // Only the bottom toolbar pins above the keyboard, and bottom omnibox is
     // not available on iPad.
     return;
   }
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(kFullscreenRefactoring);
-
   BrowserLayoutState* layout_state = browser_->GetBrowserLayoutState();
   [layout_state setToolbarPosition:ToolbarPosition::kBottom
                            passKey:layout_state::LayoutStateTestPassKeyFactory::
@@ -547,6 +539,47 @@ TEST_P(ToolbarMediatorTest, TestKeyboardForcesFullscreenWhenRefactored) {
                                        CreateToolbarKey()];
   EXPECT_OCMOCK_VERIFY(mock_fullscreen_commands);
   EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that tapping the collapsed toolbar to exit fullscreen closes Find in
+// Page when the Find navigator is active, and always exits forced fullscreen
+// (in case other features keep it forced).
+TEST_P(ToolbarMediatorTest, TestExitFullscreenClosesFindInPage) {
+  auto web_state = std::make_unique<web::FakeWebState>();
+  FindTabHelper::CreateForWebState(web_state.get());
+  FindTabHelper* find_tab_helper = FindTabHelper::FromWebState(web_state.get());
+  id mock_find_fullscreen_handler =
+      OCMProtocolMock(@protocol(FullscreenCommands));
+  find_tab_helper->SetFullscreenHandler(mock_find_fullscreen_handler);
+  browser_->GetWebStateList()->InsertWebState(
+      std::move(web_state),
+      WebStateList::InsertionParams::Automatic().Activate());
+
+  id mock_find_in_page_handler =
+      OCMStrictProtocolMock(@protocol(FindInPageCommands));
+  mediator_.findInPageHandler = mock_find_in_page_handler;
+  id mock_fullscreen_handler =
+      OCMStrictProtocolMock(@protocol(FullscreenCommands));
+  mediator_.fullscreenCommands = mock_fullscreen_handler;
+
+  // Find active: Find in Page is closed and forced fullscreen is exited.
+  find_tab_helper->SetFindUIActive(true);
+  OCMExpect([mock_find_in_page_handler closeFindInPage]);
+  OCMExpect([mock_fullscreen_handler
+      exitForceFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                         kUserTappedCollapsedToolbar]);
+  [mediator_ exitFullscreen];
+  EXPECT_OCMOCK_VERIFY(mock_find_in_page_handler);
+  EXPECT_OCMOCK_VERIFY(mock_fullscreen_handler);
+
+  // Find inactive: only forced fullscreen is exited.
+  find_tab_helper->SetFindUIActive(false);
+  OCMExpect([mock_fullscreen_handler
+      exitForceFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                         kUserTappedCollapsedToolbar]);
+  [mediator_ exitFullscreen];
+  EXPECT_OCMOCK_VERIFY(mock_fullscreen_handler);
+  EXPECT_OCMOCK_VERIFY(mock_find_in_page_handler);
 }
 
 INSTANTIATE_TEST_SUITE_P(ToolbarMediatorTest,

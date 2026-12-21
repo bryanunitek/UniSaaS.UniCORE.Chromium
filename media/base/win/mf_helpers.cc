@@ -27,7 +27,8 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "base/win/scoped_co_mem.h"
-#include "base/win/windows_version.h"
+#include "gpu/command_buffer/common/sync_token.h"
+#include "gpu/command_buffer/service/scheduler.h"
 #include "gpu/command_buffer/service/shared_context_state.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_manager.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
@@ -667,24 +668,8 @@ GUID VideoPixelFormatToMFSubtype(VideoPixelFormat video_pixel_format) {
     case VideoPixelFormat::PIXEL_FORMAT_XRGB:
       return MFVideoFormat_RGB32;
     case VideoPixelFormat::PIXEL_FORMAT_ABGR:
-      if (base::win::GetVersion() < base::win::Version::WIN10_RS5) {
-        // For a long time, there was no MFVideoFormat specific to BGR
-        // in Media Foundation.  BGR formats were only handled as
-        // textures, and both the DirectX Video Processor and pixel
-        // shaders handled these fine because they operate off of the
-        // texture format and not the MF media type. Use of the
-        // MFVideoFormat_ABGR32 type only becomes important if the
-        // video processor should output a BGR texture.
-        return MFVideoFormat_ARGB32;
-      } else {
-        return MFVideoFormat_ABGR32;
-      }
     case VideoPixelFormat::PIXEL_FORMAT_XBGR:
-      if (base::win::GetVersion() < base::win::Version::WIN10_RS5) {
-        return MFVideoFormat_RGB32;
-      } else {
-        return MFVideoFormat_ABGR32;
-      }
+      return MFVideoFormat_ABGR32;
     case VideoPixelFormat::PIXEL_FORMAT_RGB24:
       return MFVideoFormat_RGB24;
     default:
@@ -1339,16 +1324,21 @@ void GenerateResourceFromSharedImageVideoFrame(
     scoped_refptr<VideoFrame> frame,
     Microsoft::WRL::ComPtr<ID3D11Device> encoder_device,
     scoped_refptr<CommandBufferHelper> command_buffer_helper,
+    gpu::Scheduler* gpu_scheduler,
+    gpu::SequenceId wait_sequence_id,
     ResourceAvailableCB sample_available_cb) {
+  CHECK(gpu_scheduler);
+  CHECK(!wait_sequence_id.is_null());
   std::vector<gpu::SyncToken> acquire_sync_tokens =
       frame->shared_image()->GetSyncTokensForVideoFrame(
           frame->acquire_sync_token());
-  command_buffer_helper->WaitForSyncTokens(
-      std::move(acquire_sync_tokens),
+  gpu_scheduler->ScheduleTask(gpu::Scheduler::Task(
+      wait_sequence_id,
       base::BindOnce(&GenerateResourceOnSyncTokenReleased, std::move(frame),
                      std::move(encoder_device),
                      std::move(command_buffer_helper),
-                     std::move(sample_available_cb)));
+                     std::move(sample_available_cb)),
+      std::move(acquire_sync_tokens)));
 }
 
 }  // namespace media

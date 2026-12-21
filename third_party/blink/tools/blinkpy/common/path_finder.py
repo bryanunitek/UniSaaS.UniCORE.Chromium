@@ -177,13 +177,23 @@ RELATIVE_WEB_TESTS = 'third_party/blink/web_tests/'
 RELATIVE_WPT_TESTS = 'third_party/blink/web_tests/external/wpt/'
 WEB_TESTS_LAST_COMPONENT = 'web_tests'
 
+# Legacy web tests load these WPT scripts from `web_tests/resources/`, but
+# Chromium only checks in the canonical copies at these paths (relative to the
+# repository root). Apache aliases the legacy URLs to the canonical copies, and
+# content shell redirects `file:` URLs the same way.
+# LINT.IfChange(WPTResourceScripts)
+WPT_RESOURCE_SCRIPTS = {
+    'check-layout-th.js': f'{RELATIVE_WPT_TESTS}resources/check-layout-th.js',
+    'testdriver-actions.js': 'third_party/wpt_tools/src/resources/testdriver-actions.js',
+    'testdriver.js': 'third_party/wpt_tools/src/resources/testdriver.js',
+    'testharness.js': f'{RELATIVE_WPT_TESTS}resources/testharness.js',
+}
+# LINT.ThenChange(//content/web_test/renderer/test_runner_utils.cc:WPTResourceScripts)
+
 
 class PathFinder(object):
-    def __init__(self, filesystem, sys_path=None, env_path=None):
+    def __init__(self, filesystem):
         self._filesystem = filesystem
-        self._dirsep = filesystem.sep
-        self._sys_path = sys_path or sys.path
-        self._env_path = env_path or os.environ['PATH'].split(os.pathsep)
 
     @memoized
     def chromium_base(self):

@@ -6,6 +6,7 @@
 #define COMPONENTS_AUTOFILL_CORE_BROWSER_FOUNDATIONS_AUTOFILL_MANAGER_TEST_API_H_
 
 #include "base/containers/flat_map.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/memory/raw_ref.h"
 #include "components/autofill/core/browser/foundations/autofill_driver_test_api.h"
@@ -57,13 +58,12 @@ class AutofillManagerTestApi {
                                         std::move(response));
   }
 
-  // TODO(crbug.com/40232021): Rename to OnFieldTypesDeterminedImpl() once
-  // AutofillManager::OnFormsParsed() is removed.
-  void OnFormsParsed(const std::vector<FormData>& forms) {
-    manager_->OnFieldTypesDeterminedImpl(
-        base::ToVector(forms, &FormData::global_id),
-        FieldTypeSource::kHeuristicsOrAutocomplete);
-    manager_->OnFormsParsed(forms);
+  void OnFieldTypesDeterminedImpl(
+      base::span<const FormGlobalId> forms,
+      FieldTypeSource source = FieldTypeSource::kHeuristicsOrAutocomplete,
+      bool triggered_by_forms_seen = true) {
+    manager_->OnFieldTypesDeterminedImpl(forms, source,
+                                         triggered_by_forms_seen);
   }
 
   void QueryServerPredictions(const std::vector<FormData>& forms) {
@@ -77,7 +77,10 @@ class AutofillManagerTestApi {
     return manager_->form_structures_[id].get();
   }
 
-  void ClearFormStructures() { manager_->form_structures_.clear(); }
+  void ClearFormStructures() {
+    manager_->form_structures_.clear();
+    manager_->field_type_metrics_state_.clear();
+  }
 
   void Reset() { manager_->Reset(); }
 

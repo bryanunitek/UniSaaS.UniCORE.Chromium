@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="is">
+<translation id="1074351264807130949">Gemini í Chrome notar sjálfvirka skoðun til að vinna í flipunum þínum og hjálpa þér að koma hlutum í verk, til dæmis bóka fundi, búa til innkaupakörfur og fleira. Gemini sýnir aðgerðir sínar skref fyrir skref og reynir að fá staðfestingu áður en viðkvæm skref eru tekin. Þú getur hætt eða tekið við stjórninni hvenær sem er.</translation>
 <translation id="1076643793026027628">Chrome opnar YouTube-huliðstengla sjálfkrafa í huliðsstillingu.</translation>
 <translation id="1081114897601629648">Eftirfarandi aðgangsorð voru ekki flutt inn í Google-aðgangsorðastjórnun því þau uppfylla ekki skilyrðin.</translation>
 <translation id="1086486568852410168">Leita með Google linsu</translation>
@@ -138,9 +139,11 @@ Ekki er hægt að vista ný bókamerki á reikningnum þínum fyrr en þú eyði
 <translation id="384394811301901750">Google Chrome getur ekki notað myndavélina að svo stöddu</translation>
 <translation id="3863841106411295595">Bætir innfærðum vefslóðum við leslistann þinn í Chrome.</translation>
 <translation id="3878515067127964393">Forðastu að afrita. Veldu Chrome sem sjálfgefinn iOS-vafra.</translation>
+<translation id="3894841891831283994">Prófaðu Gemini í Chrome</translation>
 <translation id="3901001113120561395">Fáðu sem mest út úr Chrome.</translation>
 <translation id="3913386780052199712">Skráð(ur) inn á Chrome</translation>
 <translation id="3913747277937572860">Veldu Chrome sem sjálfgefinn vafra og opnaðu vefefni sjálfkrafa.</translation>
+<translation id="3921132130819999051">Láttu Chrome skoða fyrir þig</translation>
 <translation id="3984746313391923992">Fyrirtækið þitt krefst þess að þú skráir þig ekki inn í Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome hefur ekki aðgang að myndunum þínum eða myndskeiðum. Veittu aðgang í iOS Settings &gt; Privacy &gt; Photos.</translation>
 <translation id="4064699917955374540">Staðfestu að þetta sért þú til að nota og vista Chrome-gögn á Google-reikningnum þínum.</translation>
@@ -162,6 +165,7 @@ Ekki er hægt að vista ný bókamerki á reikningnum þínum fyrr en þú eyði
 <translation id="4647910807533196601">Opna síðasta flipa í Chrome.</translation>
 <translation id="4693084815234024320">Þú ert að nota Chrome í huliðsstillingu</translation>
 <translation id="4713740144985377441">Farðu aftur í Chrome til að hlaða skránni upp</translation>
+<translation id="472030797110265740">Gemini í Chrome notar sjálfvirka skoðun til að vinna á flipunum þínum og ljúka verkefnum sem þú gefur því. <ph name="BEGIN_LINK" />Nánar<ph name="END_LINK" /></translation>
 <translation id="4724297637870447613">Notaðu Chrome hvar sem er</translation>
 <translation id="4733290155432110050">Stökktu beint í Chrome</translation>
 <translation id="4738647308035481133">Google Chrome-síða</translation>
@@ -243,6 +247,7 @@ Prófaðu að bíða í nokkrar mínútur áður en þú skiptir um reikning. Ef
 <translation id="6373751563207403289">Öryggisathugun veitir þér vernd gegn öryggisbrotum, hættulegum vefsvæðum og fleira. Fáðu viðvaranir varðandi öll persónuverndar- eða öryggismál sem Chrome greinir fyrir þig.</translation>
 <translation id="6389317667633680932">Kannaðu nýja eiginleika sem hjálpa þér að fá sem mest út úr Chrome.</translation>
 <translation id="6427126399757991875">Fyrirtækið þitt er að setja upp Chrome...</translation>
+<translation id="6453685805545451386">Komdu hlutunum í verk með sjálfvirkri vöfrun í Chrome</translation>
 <translation id="6481963882741794338">Tengdu Chrome við aðrar Google-þjónustur til að sérsníða upplifun þína og fleira</translation>
 <translation id="6484712497741564393">Skráð(ur) inn sem <ph name="EMAIL" />.
 

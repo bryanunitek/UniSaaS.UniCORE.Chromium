@@ -26,8 +26,10 @@
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
+#include "components/sync/base/data_type.h"
 #include "components/sync/protocol/sync_enums.pb.h"
 #include "content/public/test/browser_test.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/image/image_unittest_util.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
@@ -42,7 +44,7 @@ constexpr char kBubbleWidgetName[] = "AccountSwitchingBubbleViews";
 struct AccountSwitchingBubblePixelTestParam {
   PixelTestParam pixel_test_param;
   bool use_new_profile_arm = false;
-  bool long_email_and_missing_name = false;
+  bool long_email_and_no_counts = false;
 };
 
 std::string ParamToTestSuffix(
@@ -83,20 +85,21 @@ class AccountSwitchingBubbleUIPixelTest
 
     AccountInfo primary_account =
         identity_test_env()->MakePrimaryAccountAvailable(
-            "camille.c.walsh@gmail.com", signin::ConsentLevel::kSignin);
+            GetParam().long_email_and_no_counts
+                ? "camille.c.walsh.very.long.primary.email@gmail.com"
+                : "camille.c.walsh@gmail.com",
+            signin::ConsentLevel::kSignin);
     AccountInfo target_account = identity_test_env()->MakeAccountAvailable(
-        GetParam().long_email_and_missing_name
+        GetParam().long_email_and_no_counts
             ? "camille.c.walsh.very.long.email.address@gmail.com"
             : "camille.c.walsh2@gmail.com");
 
-    if (!GetParam().long_email_and_missing_name) {
-      primary_account =
-          AccountInfo::Builder(primary_account)
-              .SetFullName("Camille Walsh")
-              .SetGivenName("Camille")
-              .SetAvatarImage(gfx::test::CreateImage(64, 64, SK_ColorCYAN))
-              .Build();
-    }
+    primary_account =
+        AccountInfo::Builder(primary_account)
+            .SetFullName("Camille Walsh")
+            .SetGivenName("Camille")
+            .SetAvatarImage(gfx::test::CreateImage(64, 64, SK_ColorCYAN))
+            .Build();
     target_account =
         AccountInfo::Builder(target_account)
             .SetFullName("Camille Walsh")
@@ -118,26 +121,23 @@ class AccountSwitchingBubbleUIPixelTest
         avatar_accessor.WaitForState(AvatarToolbarButtonState::kNormal));
 
     AccountSwitchingBubbleData bubble_data;
-    bubble_data.primary.account_info = primary_account;
-    bubble_data.target.account_info = target_account;
-    if (GetParam().long_email_and_missing_name) {
-      bubble_data.primary.passwords_count = 0;
-      bubble_data.primary.bookmarks_count = 0;
-      bubble_data.primary.autofill_count = 0;
-      bubble_data.target.passwords_count = 1234;
-      bubble_data.target.bookmarks_count = 56;
-      bubble_data.target.autofill_count = 0;
-      bubble_data.target_preference.gaia_id = target_account.GetGaiaId();
+    bubble_data.primary_account = primary_account;
+    bubble_data.target_account = target_account;
+    bubble_data.target_preference.gaia_id = target_account.GetGaiaId();
+    if (GetParam().long_email_and_no_counts) {
       bubble_data.target_preference.other_device_info.form_factor =
-          sync_pb::SyncEnums_DeviceFormFactor_DEVICE_FORM_FACTOR_TABLET;
+          sync_pb::SyncEnums_DeviceFormFactor_DEVICE_FORM_FACTOR_UNSPECIFIED;
     } else {
-      bubble_data.primary.passwords_count = 1;
-      bubble_data.primary.bookmarks_count = 5;
-      bubble_data.primary.autofill_count = 2;
-      bubble_data.target.passwords_count = 36;
-      bubble_data.target.bookmarks_count = 124;
-      bubble_data.target.autofill_count = 15;
-      bubble_data.target_preference.gaia_id = target_account.GetGaiaId();
+      bubble_data.target_counts = {
+          {syncer::PASSWORDS, 36},
+          {syncer::BOOKMARKS, 124},
+      };
+      bubble_data.target_preference.preferred_data_types = {
+          {.data_type = syncer::PASSWORDS,
+           .quartile = signin::SyncDataQuartile::kAboveQ3},
+          {.data_type = syncer::BOOKMARKS,
+           .quartile = signin::SyncDataQuartile::kMedianToQ3},
+      };
       bubble_data.target_preference.other_device_info.form_factor =
           sync_pb::SyncEnums_DeviceFormFactor_DEVICE_FORM_FACTOR_PHONE;
     }
@@ -176,8 +176,8 @@ INSTANTIATE_TEST_SUITE_P(
                               .use_right_to_left_language = true}},
         {.pixel_test_param = {.test_suffix = "NewProfileArm"},
          .use_new_profile_arm = true},
-        {.pixel_test_param = {.test_suffix = "LongEmailAndMissingName"},
-         .long_email_and_missing_name = true},
+        {.pixel_test_param = {.test_suffix = "LongEmailAndNoCounts"},
+         .long_email_and_no_counts = true},
     }),
     &ParamToTestSuffix);
 

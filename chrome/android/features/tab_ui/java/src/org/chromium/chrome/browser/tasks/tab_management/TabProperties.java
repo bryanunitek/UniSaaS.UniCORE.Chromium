@@ -4,6 +4,7 @@
 
 package org.chromium.chrome.browser.tasks.tab_management;
 
+import static org.chromium.build.NullUtil.assumeNonNull;
 import static org.chromium.chrome.browser.tasks.tab_management.TabListModel.CardProperties.CARD_ALPHA;
 import static org.chromium.chrome.browser.tasks.tab_management.TabListModel.CardProperties.CARD_ANIMATION_STATUS;
 import static org.chromium.chrome.browser.tasks.tab_management.TabListModel.CardProperties.CARD_TYPE;
@@ -16,9 +17,9 @@ import android.view.View.AccessibilityDelegate;
 
 import androidx.annotation.IntDef;
 
-import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.actor.ui.ActorUiTabController.UiTabState;
+import org.chromium.chrome.browser.tab.SplitViewPosition;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider;
 import org.chromium.chrome.browser.tab_ui.ThumbnailFetcher;
@@ -28,7 +29,9 @@ import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelData;
 import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabItemHoverController.TabHoverListener;
 import org.chromium.components.browser_ui.util.TextResolver;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
+import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -117,7 +120,7 @@ public class TabProperties {
             new WritableIntDefPropertyKey<>(TabActionState.UNSET);
 
     // TODO(crbug.com/415829966): Combine TAB_ID and TAB_GROUP_SYNC_ID among other identifiers like
-    // tab group Token into a single value-type object that can be consolidated into one key.
+    // TabGroupId into a single value-type object that can be consolidated into one key.
     public static final WritableIntPropertyKey TAB_ID = new WritableIntPropertyKey();
 
     public static final ReadableBooleanPropertyKey IS_INCOGNITO = new ReadableBooleanPropertyKey();
@@ -142,10 +145,10 @@ public class TabProperties {
     public static final WritableObjectPropertyKey<Float> DRAGGING_Y =
             new WritableObjectPropertyKey<>();
 
-    public static final WritableObjectPropertyKey<Token> TAB_GROUP_ID =
+    public static final WritableObjectPropertyKey<TabGroupId> TAB_GROUP_ID =
             new WritableObjectPropertyKey<>();
 
-    public static final WritableObjectPropertyKey<Token> TAB_GROUP_HEADER_ID =
+    public static final WritableObjectPropertyKey<TabGroupId> TAB_GROUP_HEADER_ID =
             new WritableObjectPropertyKey<>();
 
     public static final WritableObjectPropertyKey<TabActionButtonData> TAB_ACTION_BUTTON_DATA =
@@ -230,9 +233,9 @@ public class TabProperties {
             new WritableObjectPropertyKey<>(/* skipEquality= */ true);
 
     // TODO(crbug.com/410841414): Consider updating the property to use a syncId (current
-    // implementation) and/or tab group Tokens.
+    // implementation) and/or TabGroupIds.
     // TODO(crbug.com/415829966): Combine TAB_ID and TAB_GROUP_SYNC_ID among other identifiers like
-    // tab group Token into a single value-type object that can be consolidated into one key.
+    // TabGroupId into a single value-type object that can be consolidated into one key.
     /** The {@link SavedTabGroup} syncId associated with tab groups shown on the Tab Grid. */
     public static final WritableObjectPropertyKey<String> TAB_GROUP_SYNC_ID =
             new WritableObjectPropertyKey<>();
@@ -251,6 +254,30 @@ public class TabProperties {
 
     /** Listener for hover state changes on tabs and tab group headers. */
     public static final WritableObjectPropertyKey<TabHoverListener> TAB_HOVER_LISTENER =
+            new WritableObjectPropertyKey<>();
+
+    /**
+     * Whether this tab is currently visible in the foreground (including both panes of an active
+     * Split View).
+     */
+    public static final WritableBooleanPropertyKey IS_IN_FOREGROUND =
+            new WritableBooleanPropertyKey();
+
+    /** Position of this tab within a Split View bonded card pair. */
+    public static final WritableIntDefPropertyKey<SplitViewPosition> SPLIT_POSITION =
+            new WritableIntDefPropertyKey<>(SplitViewPosition.NONE);
+
+    /**
+     * The {@link SplitTabId} identifying the Split View this tab belongs to, or null if not split.
+     */
+    public static final WritableObjectPropertyKey<SplitTabId> SPLIT_TAB_ID =
+            new WritableObjectPropertyKey<>();
+
+    /**
+     * For the first tab in a Split View, holds the {@link PropertyModel} of its partner (second)
+     * tab so a single Split View card can bind both tabs.
+     */
+    public static final WritableObjectPropertyKey<PropertyModel> SPLIT_PARTNER_MODEL =
             new WritableObjectPropertyKey<>();
 
     private static final PropertyKey[] COMMON_KEYS_TAB_AND_GROUP_GRID =
@@ -305,7 +332,11 @@ public class TabProperties {
                         TAB_GROUP_ID,
                         TAB_GROUP_HEADER_ID,
                         IS_LOADING,
-                        TAB_HOVER_LISTENER
+                        TAB_HOVER_LISTENER,
+                        IS_IN_FOREGROUND,
+                        SPLIT_PARTNER_MODEL,
+                        SPLIT_POSITION,
+                        SPLIT_TAB_ID
                     },
                     COMMON_KEYS_TAB_AND_GROUP_GRID);
 
@@ -353,11 +384,15 @@ public class TabProperties {
                 IS_COLLAPSED,
                 IS_GLIC_ACTIVE,
                 IS_INCOGNITO,
+                IS_IN_FOREGROUND,
                 IS_LOADING,
                 IS_MULTI_SELECTED,
                 IS_PINNED,
                 IS_SELECTED,
                 RAIL_COLLAPSE_STATE,
+                SPLIT_PARTNER_MODEL,
+                SPLIT_POSITION,
+                SPLIT_TAB_ID,
                 TAB_ACTION_BUTTON_DATA,
                 TAB_ACTION_STATE,
                 TAB_CLICK_LISTENER,
@@ -410,5 +445,18 @@ public class TabProperties {
         return isTabOrTabGroup(model) && model.containsKey(TAB_ID)
                 ? model.get(TAB_ID)
                 : Tab.INVALID_TAB_ID;
+    }
+
+    /** Returns the selection ID associated with the given card model. */
+    static TabListEditorItemSelectionId getSelectionId(PropertyModel model) {
+        String syncId = model.containsKey(TAB_GROUP_SYNC_ID) ? model.get(TAB_GROUP_SYNC_ID) : null;
+        if (syncId != null) {
+            return TabListEditorItemSelectionId.createTabGroupSyncId(syncId);
+        }
+        if (isTabGroupHeader(model)) {
+            return TabListEditorItemSelectionId.createTabGroupId(
+                    assumeNonNull(model.get(TAB_GROUP_HEADER_ID)));
+        }
+        return TabListEditorItemSelectionId.createTabId(model.get(TAB_ID));
     }
 }

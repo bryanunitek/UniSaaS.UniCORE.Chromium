@@ -10,7 +10,10 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
+#include "base/check_is_test.h"
 #include "base/files/file_path.h"
+#include "base/notreached.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -46,7 +49,9 @@
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/actor/android/jni_headers/ActorUtils_jni.h"
 #include "chrome/browser/android/tab_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace actor {
@@ -119,12 +124,7 @@ glic::GlicInstance* GetGlicInstanceForTask(const ActorTask& task) {
         return coordinator.GetInstanceForConversationId(
             source_info.conversation->id);
     }
-  }
-  // TODO(crbug.com/589839707): Remove once tasks are created via the actuation
-  // transport and set `conversation` instead.
-  if (source_info.type == TaskSourceInfo::Client::kGlic && source_info.id &&
-      !source_info.id->empty()) {
-    return coordinator.GetInstanceForConversationId(*source_info.id);
+    NOTREACHED();
   }
   return nullptr;
 }
@@ -161,7 +161,10 @@ bool IsRunningBackgroundActorTask(content::WebContents& source_contents) {
   }
 
   tabs::TabInterface* task_tab =
-      tabs::TabInterface::GetFromContents(&source_contents);
+      tabs::TabInterface::MaybeGetFromContents(&source_contents);
+  if (!task_tab) {
+    return true;
+  }
   if (task_tab->IsActivated()) {
     // The tab in which the task is running is active, so the task isn't in the
     // background.
@@ -431,6 +434,38 @@ bool IsWebContentsBlockedByEnterprisePolicy(
       OriginOrPrecursorIfOpaque(main_frame->GetLastCommittedOrigin());
   return IsUrlWithOriginBlockedByEnterprisePolicy(
       policy_checker, last_committed_url, effective_origin);
+}
+
+namespace {
+std::optional<bool> g_supports_headless_surface_creation_for_testing;
+}  // namespace
+
+bool IsBackgroundActuationEnabled() {
+#if BUILDFLAG(IS_ANDROID)
+  return Java_ActorUtils_isBackgroundActuationEnabled(
+      jni_zero::AttachCurrentThread());
+#else
+  return false;
+#endif
+}
+
+bool SupportsHeadlessSurfaceCreation() {
+  if (g_supports_headless_surface_creation_for_testing.has_value()) {
+    CHECK_IS_TEST();
+    return *g_supports_headless_surface_creation_for_testing;
+  }
+#if BUILDFLAG(IS_ANDROID)
+  return IsBackgroundActuationEnabled();
+#else
+  return true;
+#endif
+}
+
+base::AutoReset<std::optional<bool>>
+SetSupportsHeadlessSurfaceCreationForTesting(bool supported) {
+  CHECK_IS_TEST();
+  return base::AutoReset<std::optional<bool>>(
+      &g_supports_headless_surface_creation_for_testing, supported);
 }
 
 }  // namespace actor

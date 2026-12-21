@@ -422,7 +422,6 @@
       "chrome://password-manager/*",
       "chrome://personalization/*",
       "chrome://profile-picker/*",
-      "chrome://read-later.top-chrome/*",
       "chrome://settings/*",
       "chrome://tab-search.top-chrome/*",
       "chrome://tab-strip.top-chrome/*",
@@ -602,6 +601,10 @@
     "dependencies": ["permission:offscreen"],
     "contexts": ["privileged_extension"]
   },
+  "pageCapture": {
+    "dependencies": ["permission:pageCapture"],
+    "contexts": ["privileged_extension"]
+  },
   "permissions": {
     "channel": "stable",
     "extension_types": [
@@ -632,6 +635,10 @@
   "printerProviderInternal": {
     "internal": true,
     "dependencies": ["permission:printerProvider"],
+    "contexts": ["privileged_extension"]
+  },
+  "processes": {
+    "dependencies": ["permission:processes"],
     "contexts": ["privileged_extension"]
   },
   "proxy": {

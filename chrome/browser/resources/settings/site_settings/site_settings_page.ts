@@ -271,8 +271,10 @@ function getCategoryItemMap(): Map<ContentSettingsTypes, CategoryListItem> {
       route: routes.OFFER_WRITING_HELP,
       id: Id.OFFER_WRITING_HELP,
       label: 'siteSettingsOfferWritingHelp',
-      shouldShow: () => !!routes.OFFER_WRITING_HELP &&
-          loadTimeData.getBoolean('enableComposeProactiveNudge'),
+      shouldShow: () => {
+        return !!routes.OFFER_WRITING_HELP &&
+            loadTimeData.getBoolean('enableComposeProactiveNudge');
+      },
     },
     {
       route: routes.SITE_SETTINGS_PAYMENT_HANDLER,
@@ -546,6 +548,10 @@ export class SettingsSiteSettingsPageElement extends
   override connectedCallback() {
     super.connectedCallback();
 
+    if (loadTimeData.getBoolean('isGuest')) {
+      return;
+    }
+
     this.addWebUiListener(
         SafetyHubEvent.UNUSED_PERMISSIONS_MAYBE_CHANGED,
         (sites: UnusedSitePermissions[]) =>
@@ -595,8 +601,7 @@ export class SettingsSiteSettingsPageElement extends
       return;
     }
 
-    this.showUnusedSitePermissions_ =
-        permissions.length > 0 && !loadTimeData.getBoolean('isGuest');
+    this.showUnusedSitePermissions_ = permissions.length > 0;
     this.unusedSitePermissionsHeader_ =
         await PluralStringProxyImpl.getInstance().getPluralString(
             'safetyHubUnusedSitePermissionsPrimaryLabel', permissions.length);

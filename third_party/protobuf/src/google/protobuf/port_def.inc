@@ -169,8 +169,8 @@
 // This is useful for lambdas where it is not easy to specify ALWAYS_INLINE.
 // Use like:
 //   PROTOBUF_ALWAYS_INLINE_CALL res = SomeFunc(args...);
-#if defined(__clang__) && !defined(PROTOBUF_NO_INLINE_CALL) && \
-    ABSL_HAVE_CPP_ATTRIBUTE(clang::always_inline)
+#if ABSL_HAVE_CPP_ATTRIBUTE(clang::always_inline) && defined(__clang__) && \
+    !defined(PROTOBUF_NO_INLINE_CALL)
 #define PROTOBUF_ALWAYS_INLINE_CALL [[clang::always_inline]]
 #else
 #define PROTOBUF_ALWAYS_INLINE_CALL
@@ -573,11 +573,6 @@
 
 
 
-// TODO: Enable the feature by default and remove this flag.
-#ifdef PROTOBUF_PREFETCH_PARSE_TABLE
-#error PROTOBUF_PREFETCH_PARSE_TABLE was previously defined
-#endif
-
 #ifdef PROTOBUF_PREFETCH_WITH_OFFSET
 #error PROTOBUF_PREFETCH_WITH_OFFSET was previously defined
 #endif
@@ -815,15 +810,34 @@ namespace internal {
 #ifdef PROTOBUF_MESSAGE_GLOBALS
 #error PROTOBUF_MESSAGE_GLOBALS was previously defined
 #endif
-#if !defined(PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT) && \
-    defined(ABSL_HAVE_ADDRESS_SANITIZER)
+// TODO: Clean up these macros
 #define PROTOBUF_MESSAGE_GLOBALS
-#define PROTOBUF_MESSAGE_GLOBALS_CONST const
-#endif  // PROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT
 
-#if !defined(PROTOBUF_MESSAGE_GLOBALS_CONST)
-#define PROTOBUF_MESSAGE_GLOBALS_CONST
+#if defined(__clang__) && defined(PROTOBUF_CONSTINIT_DEFAULT_INSTANCES) && \
+    ABSL_HAVE_ATTRIBUTE(section)
+// Message globals contain a mutable CachedSize, so Clang otherwise emits them
+// into writable data. Place them in read-only (post-relocation) sections while
+// keeping unused messages eligible for linker dead-stripping.
+#if defined(__ELF__) && !defined(__powerpc__)
+// Use per-line <x>.<line> input sections (e.g. .data.rel.ro.<line>) so the
+// linker merges them into PT_GNU_RELRO while --gc-sections can still discard
+// unused messages in a multi-message .pb.cc. PowerPC tools and GCC complain
+// about section type mismatches.
+#define PROTOBUF_MESSAGE_GLOBALS_SECTION_STR_IMPL(x) #x
+#define PROTOBUF_MESSAGE_GLOBALS_SECTION_STR(x) \
+  PROTOBUF_MESSAGE_GLOBALS_SECTION_STR_IMPL(x)
+#define PROTOBUF_MESSAGE_GLOBALS_SECTION(x) \
+  __attribute__((                           \
+      section(#x "." PROTOBUF_MESSAGE_GLOBALS_SECTION_STR(__LINE__))))
+#elif defined(__APPLE__) && defined(__MACH__)
+// Match normal const globals with relocations; the linker promotes
+// __DATA,__const to __DATA_CONST,__const (SG_READ_ONLY) and -dead_strip drops
+// unused messages via .subsections_via_symbols.
+#define PROTOBUF_MESSAGE_GLOBALS_SECTION(x) \
+  __attribute__((section("__DATA,__const")))
 #endif
+#endif
+
 #if !defined(PROTOBUF_MESSAGE_GLOBALS_SECTION)
 #define PROTOBUF_MESSAGE_GLOBALS_SECTION(x)
 #endif

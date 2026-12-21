@@ -35,6 +35,7 @@
 #import "ios/web/public/ui/crw_web_view_scroll_view_proxy.h"
 #import "ios/web/public/web_state.h"
 #import "ios/web/public/web_state_observer_bridge.h"
+#import "ui/base/page_transition_types.h"
 
 // C++ factory class that generates the PassKey required to mutate
 // the FullscreenBrowserAgent.
@@ -114,8 +115,9 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   // Whether the current drag gesture started while scrolled to the bottom of
   // the page.
   BOOL _startedDragAtBottom;
-  // Cached result of `-canCollapseToolbar`, updated when dragging starts or
-  // when content height or inset ranges change.
+  // Cached result of `-canCollapseToolbar`, updated when dragging starts, when
+  // scroll baselines sync during/after zooming, or when content height or inset
+  // ranges change.
   BOOL _canCollapseToolbar;
   // Last recorded content height to detect programmatic scroll clamping during
   // contentSize updates.
@@ -124,6 +126,12 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   CGFloat _lastPanTranslationY;
   // Last scroll delta driven by the user's touch while tracking.
   CGFloat _lastTrackingScrollDelta;
+  // Whether a zoom gesture is active between
+  // `webViewScrollViewWillBeginZooming:` and
+  // `webViewScrollViewDidEndZooming:atScale:`. Keeps fullscreen locked across
+  // pinch-to-bounce handoff frames or programmatic/double-tap zooms where
+  // `zooming` and `zoomBouncing` can briefly both be `NO`.
+  BOOL _inZoomGesture;
   // Number of unexpected programmatic scroll offset jumps intercepted and
   // restored during the current navigation session.
   int _unexpectedScrollJumpRestoredCount;
@@ -255,6 +263,7 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   _scrollViewProxy = scrollViewProxy;
   [_scrollViewProxy addObserver:self];
   _canCollapseToolbar = NO;
+  _inZoomGesture = NO;
 }
 
 #pragma mark - WebStateListObserving
@@ -305,11 +314,19 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
     didFinishNavigation:(web::NavigationContext*)navigationContext {
   if (!navigationContext->IsSameDocument()) {
     [self resetScrollTrackingState];
+    const ui::PageTransition transition =
+        navigationContext->GetPageTransition();
+    // Exclude back/forward navigations to a previously reloaded history entry,
+    // which preserve `PAGE_TRANSITION_RELOAD` as their core type.
+    const BOOL isReload =
+        !(transition & ui::PAGE_TRANSITION_FORWARD_BACK) &&
+        ui::PageTransitionCoreTypeIs(transition, ui::PAGE_TRANSITION_RELOAD);
+    const FullscreenModeTransitionTrigger trigger =
+        isReload ? FullscreenModeTransitionTrigger::kPageReload
+                 : FullscreenModeTransitionTrigger::kNavigation;
     _browserAgent->ClearForceFullscreen(PassKey(),
                                         ForceFullscreenFeature::kHideToolbars);
-    _browserAgent->ExitFullscreen(
-        PassKey(), FullscreenModeTransitionTrigger::kForcedByCode,
-        /*animated=*/true);
+    _browserAgent->ExitFullscreen(PassKey(), trigger, /*animated=*/true);
     if (!IsAnimatingViewportInsets(_browserAgent)) {
       [self updateViewportInsets];
     }
@@ -338,9 +355,9 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   // Exit fullscreen when the status bar is tapped, but don't allow the scroll-
   // to-top animation to occur if the toolbars are fully collapsed.
   BOOL scrollToTop = _browserAgent->State() != FullscreenState::kUICollapsed;
-  _browserAgent->ExitFullscreen(PassKey(),
-                                FullscreenModeTransitionTrigger::kForcedByUser,
-                                /*animated=*/true);
+  _browserAgent->ExitFullscreen(
+      PassKey(), FullscreenModeTransitionTrigger::kUserTappedStatusBar,
+      /*animated=*/true);
   return scrollToTop;
 }
 
@@ -351,6 +368,14 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   _lastContentOffset = contentOffset;
 
   if (_handlingScroll || _updatingInsets) {
+    return;
+  }
+
+  // Ignore scroll updates while zooming or bouncing back from a zoom limit so
+  // pinch-driven offset and `contentSize` changes neither toggle toolbars nor
+  // trigger programmatic offset restoration (crbug.com/597792244).
+  if ([self isZoomingOrBouncing]) {
+    [self syncScrollTrackingBaseline:scrollView];
     return;
   }
 
@@ -499,6 +524,14 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
 
 - (void)webViewScrollViewWillBeginDragging:
     (CRWWebViewScrollViewProxy*)webViewScrollViewProxy {
+  // Skip normal drag setup while zooming so pinch-out rubber-banding cannot
+  // trigger `-exitFullscreenIfContentFitsCollapsedViewport` and the synced
+  // `_lastPanTranslationY` is preserved instead of reset to 0.
+  if ([self isZoomingOrBouncing]) {
+    [self syncScrollTrackingBaseline:webViewScrollViewProxy];
+    _startedDragAtBottom = NO;
+    return;
+  }
   _lastContentOffset = webViewScrollViewProxy.contentOffset.y;
   _lastContentHeight = webViewScrollViewProxy.contentSize.height;
   // Reset to 0 rather than reading `translationInView:` because UIKit has
@@ -526,6 +559,9 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
             (CRWWebViewScrollViewProxy*)webViewScrollViewProxy
                             withVelocity:(CGPoint)velocity
                      targetContentOffset:(inout CGPoint*)targetContentOffset {
+  if ([self isZoomingOrBouncing]) {
+    return;
+  }
   if (velocity.y != 0) {
     _lastTrackingScrollDelta = velocity.y;
   }
@@ -550,13 +586,27 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
 
 - (void)webViewScrollViewWillBeginZooming:
     (CRWWebViewScrollViewProxy*)webViewScrollViewProxy {
-  // TODO(crbug.com/491845727): Implement zoom lock logic.
+  _inZoomGesture = YES;
+  _startedDragAtBottom = NO;
+  [self syncScrollTrackingBaseline:webViewScrollViewProxy];
 }
 
 - (void)webViewScrollViewDidEndZooming:
             (CRWWebViewScrollViewProxy*)webViewScrollViewProxy
                                atScale:(CGFloat)scale {
-  // TODO(crbug.com/491845727): Implement zoom lock logic.
+  _inZoomGesture = NO;
+  [self syncScrollTrackingBaseline:webViewScrollViewProxy];
+  // UIKit invokes `scrollViewDidEndZooming:withView:atScale:` once any zoom
+  // bounce completes, so snap any toolbar caught mid-transition if idle.
+  if (!webViewScrollViewProxy.dragging &&
+      !webViewScrollViewProxy.decelerating) {
+    [self snap];
+  }
+}
+
+- (void)webViewScrollViewProxyDidSetScrollView:
+    (CRWWebViewScrollViewProxy*)webViewScrollViewProxy {
+  _inZoomGesture = NO;
 }
 
 #pragma mark - FullscreenCommands
@@ -571,8 +621,9 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   _browserAgent->ExitFullscreen(PassKey(), trigger, animated);
 }
 
-- (void)disableFullscreenAnimated:(BOOL)animated {
-  _browserAgent->IncrementDisabledCounter(PassKey(), animated);
+- (void)disableFullscreenWithTrigger:(FullscreenModeTransitionTrigger)trigger
+                            animated:(BOOL)animated {
+  _browserAgent->IncrementDisabledCounter(PassKey(), trigger, animated);
 }
 
 - (void)reenableFullscreen {
@@ -599,12 +650,14 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
 - (void)applicationDidEnterBackground {
   _browserAgent->ClearForceFullscreen(PassKey(),
                                       ForceFullscreenFeature::kHideToolbars);
-  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                      kAppBackgrounded
                          animated:NO];
 }
 
 - (void)applicationWillEnterForeground {
-  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                      kAppForegrounded
                          animated:NO];
 }
 
@@ -757,6 +810,10 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
     UIEdgeInsets updatedContentInset = scrollView.contentInset;
     updatedContentInset.bottom = bottomContentInset;
     scrollView.contentInset = updatedContentInset;
+    if (!scrollView.automaticallyAdjustsScrollIndicatorInsets) {
+      scrollView.verticalScrollIndicatorInsets = updatedContentInset;
+      scrollView.horizontalScrollIndicatorInsets = updatedContentInset;
+    }
   }
 }
 
@@ -784,7 +841,8 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
 
 // Snaps the fullscreen progress to 0.0 or 1.0.
 - (void)snap {
-  if (!_browserAgent->IsEnabled() || _browserAgent->IsForceFullscreen()) {
+  if (!_browserAgent->IsEnabled() || _browserAgent->IsForceFullscreen() ||
+      [self isZoomingOrBouncing]) {
     return;
   }
 
@@ -924,6 +982,31 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
          contentHeight - 1.0;
 }
 
+// Returns whether the scroll view is actively zooming or bouncing back from a
+// zoom limit.
+- (BOOL)isZoomingOrBouncing {
+  if (_inZoomGesture) {
+    return YES;
+  }
+  CRWWebViewScrollViewProxy* scrollViewProxy = self.scrollViewProxy;
+  return scrollViewProxy.zooming || scrollViewProxy.zoomBouncing;
+}
+
+// Syncs tracked scroll baselines and `_canCollapseToolbar` to `scrollView`'s
+// current state so the next scroll event does not treat zoom-driven changes as
+// a scroll delta or programmatic jump.
+- (void)syncScrollTrackingBaseline:(CRWWebViewScrollViewProxy*)scrollView {
+  _lastContentOffset = scrollView.contentOffset.y;
+  _lastContentHeight = scrollView.contentSize.height;
+  UIPanGestureRecognizer* panGestureRecognizer =
+      scrollView.panGestureRecognizer;
+  _lastPanTranslationY =
+      [panGestureRecognizer translationInView:panGestureRecognizer.view].y;
+  _lastTrackingScrollDelta = 0;
+  _scrollTotal = 0;
+  _canCollapseToolbar = [self canCollapseToolbar];
+}
+
 // Resets per-page and per-gesture scroll tracking state.
 - (void)resetScrollTrackingState {
   RecordFullscreenUnexpectedScrollOffsetJumpRestoredCount(
@@ -933,6 +1016,7 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
   _isScrollingTimeRecorded = NO;
   _startedDragAtBottom = NO;
   _canCollapseToolbar = NO;
+  _inZoomGesture = NO;
   _lastContentOffset = 0;
   _lastContentHeight = 0;
   _lastPanTranslationY = 0;
@@ -942,6 +1026,11 @@ bool IsAnimatingViewportInsets(const FullscreenBrowserAgent* browser_agent) {
 
 // Records the time spent scrolling to the bottom if applicable.
 - (void)recordScrollToBottomMetricIfApplicable {
+  // Pinch-out rubber-banding can temporarily shrink `contentSize` below the
+  // viewport and make `-isScrolledToBottom` report `YES`.
+  if ([self isZoomingOrBouncing]) {
+    return;
+  }
   if (!_isScrollingTimeRecorded && _startScrollingTime.has_value() &&
       [self isScrolledToBottom]) {
     base::UmaHistogramLongTimes(

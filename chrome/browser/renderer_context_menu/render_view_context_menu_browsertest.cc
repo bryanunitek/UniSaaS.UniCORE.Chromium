@@ -18,24 +18,31 @@
 #include "base/base64.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/i18n/rtl.h"
 #include "base/i18n/test/scoped_rtl_for_testing.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
+#include "base/metrics/statistics_recorder.h"
+#include "base/notreached.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/metrics/user_action_tester.h"
 #include "base/test/repeating_test_future.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "base/version_info/version_info.h"
 #include "build/build_config.h"
@@ -52,8 +59,8 @@
 #include "chrome/browser/download/download_stats.h"
 #include "chrome/browser/download/download_test_file_activity_observer.h"
 #include "chrome/browser/enterprise/data_controls/desktop_data_controls_dialog_test_helper.h"
-#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/lens/region_search/lens_region_search_controller.h"
 #include "chrome/browser/pdf/pdf_extension_test_base.h"
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
@@ -94,6 +101,9 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+#include "chrome/browser/ui/waap/waap_ui_metrics_service.h"
+#include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/browser/web_applications/os_integration/os_integration_manager.h"
@@ -126,6 +136,7 @@
 #include "components/lens/lens_testing_utils.h"
 #include "components/lens/lens_url_utils.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
+#include "components/omnibox/browser/location_bar_model.h"
 #include "components/pdf/browser/pdf_frame_util.h"
 #include "components/policy/core/browser/url_list/url_list_policy_pref_names.h"
 #include "components/policy/core/common/policy_pref_names.h"
@@ -150,6 +161,7 @@
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
@@ -157,6 +169,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -164,11 +177,18 @@
 #include "content/public/test/hit_test_region_observer.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
+#include "extensions/buildflags/buildflags.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "extensions/common/extension.h"
+#include "extensions/test/test_extension_dir.h"
+#endif
 #include "media/base/media_switches.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/base/load_flags.h"
+#include "net/base/net_errors.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/http/http_util.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
@@ -195,9 +215,11 @@
 #include "ui/base/models/menu_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
+#include "ui/base/scoped_time.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "url/gurl.h"
@@ -234,7 +256,11 @@
 #endif
 
 #if defined(USE_AURA)
+#include "content/public/test/context_menu_interceptor.h"
+#include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "ui/aura/window.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/test/test_clipboard.h"
 #endif
 
 #if BUILDFLAG(ENABLE_LENS_DESKTOP_GOOGLE_BRANDED_FEATURES)
@@ -903,9 +929,9 @@ IN_PROC_BROWSER_TEST_F(GlicContextMenuStaleDocumentBrowserTest,
   histogram_tester.ExpectUniqueSample(kTextSelectionHistogram, 1, 1);
 }
 
-// Loads a page with a cross-site subframe, for tests of which frame a paste
-// from the context menu lands in.
-class ContextMenuPasteTargetBrowserTestBase
+// Loads a page with a cross-site subframe, for tests of which frame an editing
+// command from the context menu lands in.
+class ContextMenuCommandTargetBrowserTestBase
     : public ContextMenuBrowserTestBase {
  protected:
   // The id of the iframe that holds the cross-site subframe.
@@ -985,20 +1011,20 @@ class ContextMenuPasteTargetBrowserTestBase
 // The context menu must drop its paste commands unless the document it was
 // opened on is still the focused frame. Parameterized on the paste command.
 class ContextMenuPasteTargetBrowserTest
-    : public ContextMenuPasteTargetBrowserTestBase,
+    : public ContextMenuCommandTargetBrowserTestBase,
       public testing::WithParamInterface<int> {
  protected:
   static constexpr char kClipboardText[] = "text copied from another app";
 
   void SetUpOnMainThread() override {
-    ContextMenuPasteTargetBrowserTestBase::SetUpOnMainThread();
+    ContextMenuCommandTargetBrowserTestBase::SetUpOnMainThread();
     clipboard_.emplace();
     clipboard_->SetText(kClipboardText);
   }
 
   void TearDownOnMainThread() override {
     clipboard_.reset();
-    ContextMenuPasteTargetBrowserTestBase::TearDownOnMainThread();
+    ContextMenuCommandTargetBrowserTestBase::TearDownOnMainThread();
   }
 
   int command_id() const { return GetParam(); }
@@ -1121,6 +1147,299 @@ IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
   EXPECT_EQ(kClipboardText, GetPastedText(subframe()));
 }
 
+// Editing commands and "Reload frame" must only act on the frame the context
+// menu was opened on.
+class ContextMenuEditCommandTargetBrowserTest
+    : public ContextMenuCommandTargetBrowserTestBase {
+ protected:
+  static constexpr char kClipboardText[] = "text copied from another app";
+  static constexpr char kMainFrameText[] = "text in the main frame";
+  static constexpr char kSubframeText[] = "text in the subframe";
+
+  // Keeps Cut and Copy away from the system clipboard.
+  void SetUpOnMainThread() override {
+    ContextMenuCommandTargetBrowserTestBase::SetUpOnMainThread();
+    clipboard_.emplace();
+    clipboard_->SetText(kClipboardText);
+  }
+
+  void TearDownOnMainThread() override {
+    clipboard_.reset();
+    ContextMenuCommandTargetBrowserTestBase::TearDownOnMainThread();
+  }
+
+  std::string GetClipboardText() {
+    std::string text;
+    clipboard_->GetText(&text);
+    return text;
+  }
+
+  // Waits for `text` to reach the clipboard.
+  [[nodiscard]] bool WaitForClipboardText(std::string_view text) {
+    return base::test::RunUntil([&] { return GetClipboardText() == text; });
+  }
+
+  // Returns the text selected in `frame` once it has handled pending input.
+  content::EvalJsResult GetSelectedText(content::RenderFrameHost* frame) {
+    content::RunUntilInputProcessed(frame->GetRenderWidgetHost());
+    return content::EvalJs(frame, "getSelection().toString()",
+                           content::EXECUTE_SCRIPT_NO_USER_GESTURE);
+  }
+
+  // Adds selected text that fills `frame`.
+  void AddSelectedText(content::RenderFrameHost* frame, std::string_view text) {
+    ASSERT_TRUE(content::ExecJs(frame,
+                                content::JsReplace(R"(
+      {
+        const div = document.createElement('div');
+        div.textContent = $1;
+        div.style.cssText = 'position:fixed;inset:0';
+        document.body.appendChild(div);
+        getSelection().selectAllChildren(div);
+      }
+    )",
+                                                   text),
+                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  }
+
+  // Creates the menu for a misspelled word in `frame`.
+  std::unique_ptr<TestRenderViewContextMenu> CreateMenuForMisspelledWord(
+      content::RenderFrameHost* frame) {
+    content::ContextMenuParams params;
+    params.is_editable = true;
+    params.misspelled_word = u"teh";
+    params.dictionary_suggestions = {u"the"};
+    auto menu = std::make_unique<TestRenderViewContextMenu>(*frame, params);
+    menu->Init();
+    return menu;
+  }
+
+  // Right-clicks `point` and executes `command_id` on the menu that opens.
+  // Returns the frame that was focused when the command was executed.
+  content::RenderFrameHost* RightClickAndExecute(const gfx::Point& point,
+                                                 int command_id) {
+    content::RenderFrameHost* focused_frame = nullptr;
+    ContextMenuWaiter menu_waiter(command_id, base::BindLambdaForTesting([&] {
+                                    focused_frame =
+                                        web_contents()->GetFocusedFrame();
+                                  }));
+    content::SimulateMouseClickAt(web_contents(), /*modifiers=*/0,
+                                  blink::WebMouseEvent::Button::kRight, point);
+    menu_waiter.WaitForMenuOpenAndClose();
+    EXPECT_THAT(menu_waiter.GetCapturedEnabledCommandIds(),
+                testing::Contains(command_id));
+    return focused_frame;
+  }
+
+ private:
+  std::optional<content::BrowserTestClipboardScope> clipboard_;
+};
+
+// A page can focus a cross-site subframe from its contextmenu event. Select
+// All and Copy from that menu must not reach the subframe.
+IN_PROC_BROWSER_TEST_F(
+    ContextMenuEditCommandTargetBrowserTest,
+    SelectAllAndCopyDroppedWhenContextMenuEventFocusesCrossSiteSubframe) {
+  ASSERT_TRUE(content::ExecJs(
+      subframe(),
+      content::JsReplace("document.body.innerText = $1;", kSubframeText),
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  // The editor covers the subframe. Its text and selection enable Select All
+  // and Copy.
+  ASSERT_TRUE(content::ExecJs(main_frame(), R"(
+      const editor = document.createElement('div');
+      editor.contentEditable = 'true';
+      editor.textContent = 'text in the main frame';
+      editor.style.cssText = 'position:fixed;inset:0';
+      document.body.appendChild(editor);
+      editor.addEventListener('contextmenu', () => {
+        getSelection().selectAllChildren(editor);
+        document.querySelector('iframe').contentWindow.focus();
+      });
+    )",
+                              content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  base::UserActionTester user_actions;
+  ASSERT_EQ(subframe(), RightClickAndExecute(gfx::Point(5, 5),
+                                             IDC_CONTENT_CONTEXT_SELECTALL));
+  EXPECT_EQ(0, user_actions.GetActionCount("SelectAll"));
+  EXPECT_EQ("", GetSelectedText(subframe()));
+
+  // Lets a Copy that reaches the subframe change the clipboard.
+  ASSERT_TRUE(content::ExecJs(
+      subframe(), "getSelection().selectAllChildren(document.body);",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_EQ(kSubframeText, GetSelectedText(subframe()));
+
+  ASSERT_EQ(subframe(),
+            RightClickAndExecute(gfx::Point(5, 5), IDC_CONTENT_CONTEXT_COPY));
+  EXPECT_EQ(0, user_actions.GetActionCount("Copy"));
+  // Flushes the subframe's input before the clipboard is read.
+  EXPECT_EQ(kSubframeText, GetSelectedText(subframe()));
+  EXPECT_EQ(kClipboardText, GetClipboardText());
+}
+
+// A right click focuses the clicked frame, so Copy is sent.
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       CopiesSelectionAfterRightClickInMainFrame) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  ASSERT_NO_FATAL_FAILURE(AddSelectedText(main_frame(), kMainFrameText));
+
+  // The main frame's text covers the subframe.
+  EXPECT_EQ(main_frame(),
+            RightClickAndExecute(gfx::Point(5, 5), IDC_CONTENT_CONTEXT_COPY));
+  EXPECT_TRUE(WaitForClipboardText(kMainFrameText));
+}
+
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       CopiesSelectionAfterRightClickInCrossSiteSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddSelectedText(subframe(), kSubframeText));
+  content::WaitForHitTestData(subframe());
+  ASSERT_NE(subframe(), web_contents()->GetFocusedFrame());
+
+  // The text fills the subframe, so the center of the iframe is over it.
+  EXPECT_EQ(
+      subframe(),
+      RightClickAndExecute(
+          gfx::ToFlooredPoint(content::GetCenterCoordinatesOfElementWithId(
+              main_frame(), kSubframeId)),
+          IDC_CONTENT_CONTEXT_COPY));
+  EXPECT_TRUE(WaitForClipboardText(kSubframeText));
+}
+
+// "Reload frame" reloads the menu's frame, not the focused one.
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       ReloadFrameReloadsSourceSubframeWhenParentTakesFocus) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+
+  content::TestNavigationObserver reload_observer(web_contents());
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_RELOADFRAME, /*event_flags=*/0);
+  reload_observer.Wait();
+  // A reload removes the frame's textarea.
+  EXPECT_EQ(true, content::EvalJs(main_frame(), "!!window.textarea",
+                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  EXPECT_EQ(false, content::EvalJs(subframe(), "!!window.textarea",
+                                   content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+}
+
+// The frame's new document is not the one the menu was opened on.
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       ReloadFrameDroppedWhenSourceSubframeNavigates) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  ASSERT_TRUE(content::NavigateIframeToURL(
+      web_contents(), kSubframeId,
+      embedded_test_server()->GetURL("c.com", "/title1.html")));
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+
+  ASSERT_FALSE(web_contents()->IsLoading());
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_RELOADFRAME, /*event_flags=*/0);
+  // A reload would have started a navigation.
+  EXPECT_FALSE(web_contents()->IsLoading());
+}
+
+// A password is suggested for whichever frame is focused.
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       SuggestPasswordDroppedWhenCrossSiteSubframeTakesFocus) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(main_frame());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+
+  base::HistogramTester histograms;
+  menu->ExecuteCommand(
+      IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS_SUGGEST_PASSWORD,
+      /*event_flags=*/0);
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_GENERATEPASSWORD, /*event_flags=*/0);
+  // Recorded when a password is requested.
+  histograms.ExpectTotalCount("PasswordGeneration.Event", 0);
+}
+
+IN_PROC_BROWSER_TEST_F(ContextMenuEditCommandTargetBrowserTest,
+                       SuggestPasswordSentToFocusedCrossSiteSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForTextarea(subframe());
+
+  base::HistogramTester histograms;
+  menu->ExecuteCommand(
+      IDC_CONTENT_CONTEXT_AUTOFILL_FALLBACK_PASSWORDS_SUGGEST_PASSWORD,
+      /*event_flags=*/0);
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_GENERATEPASSWORD, /*event_flags=*/0);
+  histograms.ExpectTotalCount("PasswordGeneration.Event", 2);
+}
+
+// Parameterized on the editing command. Executing a command doesn't require
+// the menu to show it, so every test uses the menu for a misspelled word.
+class ContextMenuEditCommandTargetParamBrowserTest
+    : public ContextMenuEditCommandTargetBrowserTest,
+      public testing::WithParamInterface<int> {
+ protected:
+  int command_id() const { return GetParam(); }
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextMenuEditCommandTargetParamBrowserTest,
+                         testing::Values(IDC_CONTENT_CONTEXT_UNDO,
+                                         IDC_CONTENT_CONTEXT_REDO,
+                                         IDC_CONTENT_CONTEXT_CUT,
+                                         IDC_CONTENT_CONTEXT_COPY,
+                                         IDC_CONTENT_CONTEXT_DELETE,
+                                         IDC_CONTENT_CONTEXT_SELECTALL,
+                                         IDC_SPELLCHECK_SUGGESTION_0),
+                         [](const testing::TestParamInfo<int>& info)
+                             -> std::string {
+                           switch (info.param) {
+                             case IDC_CONTENT_CONTEXT_UNDO:
+                               return "Undo";
+                             case IDC_CONTENT_CONTEXT_REDO:
+                               return "Redo";
+                             case IDC_CONTENT_CONTEXT_CUT:
+                               return "Cut";
+                             case IDC_CONTENT_CONTEXT_COPY:
+                               return "Copy";
+                             case IDC_CONTENT_CONTEXT_DELETE:
+                               return "Delete";
+                             case IDC_CONTENT_CONTEXT_SELECTALL:
+                               return "SelectAll";
+                             case IDC_SPELLCHECK_SUGGESTION_0:
+                               return "SpellingSuggestion";
+                           }
+                           NOTREACHED();
+                         });
+
+IN_PROC_BROWSER_TEST_P(ContextMenuEditCommandTargetParamBrowserTest,
+                       DroppedWhenCrossSiteSubframeTakesFocusFromMainFrame) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(main_frame()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForMisspelledWord(main_frame());
+
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+
+  ASSERT_FALSE(web_contents()->HasRecentInteraction());
+  menu->ExecuteCommand(command_id(), /*event_flags=*/0);
+  // WebContents records an interaction for each editing command it sends.
+  EXPECT_FALSE(web_contents()->HasRecentInteraction());
+}
+
+IN_PROC_BROWSER_TEST_P(ContextMenuEditCommandTargetParamBrowserTest,
+                       SentToFocusedCrossSiteSubframe) {
+  ASSERT_NO_FATAL_FAILURE(AddFocusedTextarea(subframe()));
+  std::unique_ptr<TestRenderViewContextMenu> menu =
+      CreateMenuForMisspelledWord(subframe());
+
+  ASSERT_FALSE(web_contents()->HasRecentInteraction());
+  menu->ExecuteCommand(command_id(), /*event_flags=*/0);
+  EXPECT_TRUE(web_contents()->HasRecentInteraction());
+}
+
 #if BUILDFLAG(IS_CHROMEOS)
 // On ChromeOS the context menu can also paste an item from clipboard history,
 // either from its "Paste from clipboard" submenu or from the standalone
@@ -1128,14 +1447,14 @@ IN_PROC_BROWSER_TEST_P(ContextMenuPasteTargetBrowserTest,
 // from a posted task, so they must be dropped unless the document the menu was
 // opened on is still the focused frame when the paste is delivered.
 class ContextMenuClipboardHistoryPasteTargetBrowserTest
-    : public ContextMenuPasteTargetBrowserTestBase {
+    : public ContextMenuCommandTargetBrowserTestBase {
  protected:
   static constexpr std::string_view kClipboardText =
       "text copied from another app";
 
   // Adds `kClipboardText` to clipboard history.
   void SetUpOnMainThread() override {
-    ContextMenuPasteTargetBrowserTestBase::SetUpOnMainThread();
+    ContextMenuCommandTargetBrowserTestBase::SetUpOnMainThread();
     ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
         .WriteText(base::ASCIIToUTF16(kClipboardText));
     ASSERT_TRUE(base::test::RunUntil([] {
@@ -2911,6 +3230,48 @@ IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenIncognitoNoneReferrer) {
   ASSERT_EQ("", content::EvalJs(tab, "window.document.referrer;"));
 }
 
+IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest,
+                       OpenLinkInNewWindowRecordsFromTriggerMetric) {
+  constexpr char kFromTrigger[] =
+      "InitialWebUI.NewWindow.Navigation.WithExistingWindow."
+      "BrowserWindow.FirstPaint.FromTrigger3";
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL target_url = embedded_test_server()->GetURL("/title1.html");
+  GURL page("data:text/html,<a href='" + target_url.spec() + "'>link</a>");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
+
+  base::HistogramTester histogram_tester;
+  base::StatisticsRecorder::HistogramWaiter waiter(kFromTrigger);
+  WaapUIMetricsService::SkipStartupForTesting();
+
+  content::ContextMenuParams params;
+  params.page_url = page;
+  params.link_url = target_url;
+  auto menu = CreateContextMenuFromParams(params);
+
+  ui_test_utils::BrowserCreatedObserver browser_created_observer;
+  const base::TimeTicks trigger_time =
+      base::TimeTicks::Now() - base::Milliseconds(25);
+  {
+    ui::ScopedTime scoped_event_time(ui::kInputEventTime, trigger_time);
+    menu->ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW, 0);
+  }
+
+  BrowserWindowInterface* new_browser = browser_created_observer.Wait();
+  ASSERT_TRUE(new_browser);
+  auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
+  ASSERT_TRUE(manager);
+  EXPECT_EQ(waap::NewWindowCreationSource::kNavigation,
+            manager->GetCreationSourceForTesting());
+  EXPECT_EQ(trigger_time, manager->GetTriggerTimeForTesting());
+
+  waiter.Wait();
+  const auto samples = histogram_tester.GetAllSamples(kFromTrigger);
+  ASSERT_EQ(1u, samples.size());
+  EXPECT_EQ(1, samples[0].count);
+  EXPECT_GE(samples[0].min, 25);
+}
+
 // Check filename on clicking "Save Link As" via a "real" context menu.
 IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, SuggestedFileName) {
   // Register observer.
@@ -4142,6 +4503,174 @@ IN_PROC_BROWSER_TEST_F(PdfPluginContextMenuBrowserTest, RotateInEmbeddedPdf) {
   TestRotate(std::move(menu), target_rfh);
 }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+namespace {
+
+void WriteExtensionWithPdfAndScopedResource(
+    extensions::TestExtensionDir& dir,
+    const base::FilePath& test_resources_dir) {
+  dir.WriteManifest(R"({
+    "name": "PDF Context Menu Isolation Test",
+    "version": "1.0",
+    "manifest_version": 3,
+    "web_accessible_resources": [
+      {
+        "resources": ["test.pdf"],
+        "matches": ["<all_urls>"]
+      },
+      {
+        "resources": ["scoped.txt"],
+        "extension_ids": ["*"]
+      }
+    ]
+  })");
+  dir.WriteFile(FILE_PATH_LITERAL("scoped.txt"), "ext-only");
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  std::string pdf_contents;
+  ASSERT_TRUE(base::ReadFileToString(
+      test_resources_dir.AppendASCII("pdf").AppendASCII("test.pdf"),
+      &pdf_contents));
+  dir.WriteFile(FILE_PATH_LITERAL("test.pdf"), pdf_contents);
+}
+
+}  // namespace
+
+IN_PROC_BROWSER_TEST_F(
+    PdfPluginContextMenuBrowserTest,
+    ExtensionPdfOpenLinkInExistingSplitTabBlocksPrivateResource) {
+  extensions::TestExtensionDir dir;
+  WriteExtensionWithPdfAndScopedResource(dir, GetTestResourcesParentDir());
+
+  const extensions::Extension* extension = LoadExtension(dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  ASSERT_TRUE(LoadPdf(extension->GetResourceURL("test.pdf")));
+  WebContents* pdf_contents = GetActiveWebContents();
+  content::RenderFrameHost* content_frame =
+      pdf_extension_test_util::GetOnlyPdfPluginFrame(pdf_contents);
+  ASSERT_TRUE(content_frame);
+  ASSERT_TRUE(content_frame->GetProcess()->IsPdf());
+
+  const GURL partner_url = embedded_test_server()->GetURL("/empty.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), partner_url,
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  TabStripModel* const tab_strip_model = browser()->GetTabStripModel();
+  ASSERT_EQ(2, tab_strip_model->count());
+  tab_strip_model->ActivateTabAt(0);
+  tab_strip_model->AddToNewSplit(
+      {1}, split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kToolbarButton);
+
+  WebContents* partner_contents = tab_strip_model->GetWebContentsAt(1);
+  ASSERT_EQ(partner_url, partner_contents->GetLastCommittedURL());
+
+  const GURL target_url = extension->GetResourceURL("scoped.txt");
+  content::ContextMenuParams params;
+  params.page_url = pdf_contents->GetLastCommittedURL();
+  params.frame_url = content_frame->GetLastCommittedURL();
+  params.frame_origin = content_frame->GetLastCommittedOrigin();
+  params.link_url = target_url;
+  params.unfiltered_link_url = target_url;
+  params.media_type = blink::mojom::ContextMenuDataMediaType::kPlugin;
+  TestRenderViewContextMenu menu(*content_frame, params);
+  menu.Init();
+
+  content::TestNavigationObserver nav_observer(partner_contents);
+  menu.ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, 0);
+  nav_observer.Wait();
+
+  EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(net::ERR_BLOCKED_BY_CLIENT, nav_observer.last_net_error_code());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    PdfPluginContextMenuBrowserTest,
+    ExtensionPdfIframeRemovedWhileMenuOpenBlocksPrivateResource) {
+  extensions::TestExtensionDir dir;
+  WriteExtensionWithPdfAndScopedResource(dir, GetTestResourcesParentDir());
+
+  const extensions::Extension* extension = LoadExtension(dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  net::test_server::EmbeddedTestServer host_server;
+  host_server.RegisterRequestHandler(base::BindLambdaForTesting(
+      [&](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_code(net::HTTP_OK);
+        response->set_content_type("text/html");
+        response->set_content(base::StringPrintf(
+            "<!doctype html><html><body><iframe "
+            "src='%s'></iframe></body></html>",
+            extension->GetResourceURL("test.pdf").spec().c_str()));
+        return response;
+      }));
+  ASSERT_TRUE(host_server.Start());
+
+  WebContents* web_contents = GetActiveWebContents();
+  CreateTestMimeHandlerStreamManager(web_contents);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           host_server.GetURL("/host.html")));
+  ASSERT_TRUE(GetTestMimeHandlerStreamManager(web_contents)
+                  ->WaitUntilPdfLoadedInFirstChild());
+
+  content::RenderFrameHost* content_frame =
+      pdf_extension_test_util::GetOnlyPdfPluginFrame(web_contents);
+  ASSERT_TRUE(content_frame);
+  ASSERT_TRUE(content_frame->GetProcess()->IsPdf());
+  ASSERT_EQ(extension->origin().GetTupleOrPrecursorTupleIfOpaque(),
+            content_frame->GetLastCommittedOrigin()
+                .GetTupleOrPrecursorTupleIfOpaque());
+  scoped_refptr<content::SiteInstance> pdf_site_instance =
+      content_frame->GetSiteInstance();
+
+  const GURL partner_url = embedded_test_server()->GetURL("/empty.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), partner_url,
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  TabStripModel* const tab_strip_model = browser()->GetTabStripModel();
+  ASSERT_EQ(2, tab_strip_model->count());
+  tab_strip_model->ActivateTabAt(0);
+  tab_strip_model->AddToNewSplit(
+      {1}, split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kToolbarButton);
+
+  WebContents* partner_contents = tab_strip_model->GetWebContentsAt(1);
+  ASSERT_EQ(partner_url, partner_contents->GetLastCommittedURL());
+
+  const GURL target_url = extension->GetResourceURL("scoped.txt");
+  content::ContextMenuParams params;
+  params.page_url = web_contents->GetLastCommittedURL();
+  params.frame_url = content_frame->GetLastCommittedURL();
+  params.frame_origin = content_frame->GetLastCommittedOrigin();
+  params.link_url = target_url;
+  params.unfiltered_link_url = target_url;
+  params.is_subframe = true;
+  params.media_type = blink::mojom::ContextMenuDataMediaType::kPlugin;
+  TestRenderViewContextMenu menu(*content_frame, params);
+  menu.Init();
+
+  content::RenderProcessHostWatcher pdf_process_exit(
+      content_frame->GetProcess(),
+      content::RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+  ASSERT_TRUE(content::ExecJs(web_contents,
+                              "document.querySelector('iframe').remove();"));
+  pdf_process_exit.Wait();
+  EXPECT_FALSE(pdf_site_instance->HasProcess());
+
+  content::TestNavigationObserver nav_observer(partner_contents);
+  menu.ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, 0);
+  nav_observer.Wait();
+
+  EXPECT_EQ(target_url, nav_observer.last_navigation_url());
+  EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(net::ERR_BLOCKED_BY_CLIENT, nav_observer.last_net_error_code());
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
 #endif  // BUILDFLAG(ENABLE_PDF)
 
 class LoadImageRequestObserver : public content::WebContentsObserver {
@@ -5012,7 +5541,8 @@ IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenLinkInNewPinnedSplitTab) {
 }
 
 IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenLinkInExistingSplitTab) {
-  const GURL test_url("http://www.example.com/");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL test_url = embedded_test_server()->GetURL("/empty.html");
   TabStripModel* const tab_strip_model = browser()->GetTabStripModel();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), test_url));
   chrome::NewSplitTab(browser(), split_tabs::SplitTabLayout::kSideBySide,
@@ -5035,7 +5565,109 @@ IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenLinkInExistingSplitTab) {
   menu->ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, 0);
   ASSERT_EQ(tab_strip_model->count(), 2);
   EXPECT_TRUE(tab_strip_model->GetTabAtIndex(0)->IsSplit());
+  EXPECT_TRUE(content::WaitForLoadStop(tab_strip_model->GetWebContentsAt(1)));
   EXPECT_EQ(tab_strip_model->GetWebContentsAt(1)->GetURL(), test_url);
+}
+
+// Regression test for crbug.com/596489066: opening a link in an already-split
+// partner tab must not expose the pending URL before commit and must preserve
+// source frame attribution.
+IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest,
+                       OpenLinkInExistingSplitTabDoesNotSpoofPendingURL) {
+  net::test_server::ControllableHttpResponse hung_response(
+      embedded_test_server(), "/hung");
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  const GURL source_url =
+      embedded_test_server()->GetURL("127.0.0.1", "/title1.html");
+  const GURL partner_url =
+      embedded_test_server()->GetURL("127.0.0.1", "/title2.html");
+  const GURL target_url = embedded_test_server()->GetURL("localhost", "/hung");
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), source_url));
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), partner_url,
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+
+  TabStripModel* const tab_strip_model = browser()->GetTabStripModel();
+  ASSERT_EQ(2, tab_strip_model->count());
+  tab_strip_model->ActivateTabAt(0);
+  tab_strip_model->AddToNewSplit(
+      {1}, split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kToolbarButton);
+
+  WebContents* source_contents = tab_strip_model->GetWebContentsAt(0);
+  WebContents* partner_contents = tab_strip_model->GetWebContentsAt(1);
+  ASSERT_EQ(partner_url, partner_contents->GetLastCommittedURL());
+
+  class SplitNavigationObserver : public content::WebContentsObserver {
+   public:
+    explicit SplitNavigationObserver(content::WebContents* web_contents)
+        : content::WebContentsObserver(web_contents) {}
+
+    void DidStartNavigation(content::NavigationHandle* handle) override {
+      is_renderer_initiated = handle->IsRendererInitiated();
+      has_user_gesture = handle->HasUserGesture();
+      started_from_context_menu = handle->WasStartedFromContextMenu();
+      initiator_origin = handle->GetInitiatorOrigin();
+      source_site_instance = handle->GetSourceSiteInstance();
+      initiator_frame_token = handle->GetInitiatorFrameToken();
+      initiator_process_id = handle->GetInitiatorProcessId();
+    }
+
+    std::optional<bool> is_renderer_initiated;
+    std::optional<bool> has_user_gesture;
+    std::optional<bool> started_from_context_menu;
+    std::optional<url::Origin> initiator_origin;
+    raw_ptr<content::SiteInstance> source_site_instance = nullptr;
+    std::optional<blink::LocalFrameToken> initiator_frame_token;
+    content::ChildProcessId initiator_process_id;
+  };
+  SplitNavigationObserver nav_observer(partner_contents);
+
+  content::RenderFrameHost* source_rfh = source_contents->GetPrimaryMainFrame();
+  content::ContextMenuParams params;
+  params.media_type = blink::mojom::ContextMenuDataMediaType::kNone;
+  params.link_url = target_url;
+  params.unfiltered_link_url = target_url;
+  params.page_url = source_url;
+  params.frame_url = source_url;
+  params.frame_origin = source_rfh->GetLastCommittedOrigin();
+  TestRenderViewContextMenu menu(*source_rfh, params);
+  menu.Init();
+
+  menu.ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, 0);
+  hung_response.WaitForRequest();
+
+  content::NavigationEntry* pending_entry =
+      partner_contents->GetController().GetPendingEntry();
+  ASSERT_TRUE(pending_entry);
+  EXPECT_EQ(target_url, pending_entry->GetURL());
+
+  // The existing partner tab is not an unmodified blank tab, so its visible
+  // URL and the omnibox must keep showing `partner_url` until commit.
+  EXPECT_EQ(partner_url, partner_contents->GetVisibleURL());
+  tab_strip_model->ActivateTabAt(1);
+  EXPECT_EQ(partner_url, LocationBarModel::From(browser())->GetURL());
+
+  EXPECT_EQ(true, nav_observer.is_renderer_initiated);
+  EXPECT_EQ(true, nav_observer.has_user_gesture);
+  EXPECT_EQ(true, nav_observer.started_from_context_menu);
+  EXPECT_EQ(source_rfh->GetLastCommittedOrigin(),
+            nav_observer.initiator_origin);
+  EXPECT_EQ(source_rfh->GetSiteInstance(), nav_observer.source_site_instance);
+  EXPECT_EQ(source_rfh->GetFrameToken(), nav_observer.initiator_frame_token);
+  EXPECT_EQ(source_rfh->GetProcess()->GetID(),
+            nav_observer.initiator_process_id);
+
+  hung_response.Send(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<p>loaded</p>");
+  hung_response.Done();
+  ASSERT_TRUE(content::WaitForLoadStop(partner_contents));
+
+  EXPECT_EQ(target_url, partner_contents->GetVisibleURL());
+  EXPECT_EQ(target_url, LocationBarModel::From(browser())->GetURL());
 }
 
 IN_PROC_BROWSER_TEST_F(ContextMenuBrowserTest, OpenLinkInExistingSplitTabRTL) {
@@ -5815,5 +6447,194 @@ IN_PROC_BROWSER_TEST_F(ContextMenuTopChromeWebUIBrowserTest,
   EXPECT_TRUE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_PASTE));
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if defined(USE_AURA)
+// Thread-unsafe: must only be used on the UI thread where the clipboard is
+// installed; `const` overrides mutate `mutable` callback fields without
+// synchronization.
+class DelayedMenuClipboard : public ui::TestClipboard {
+ public:
+  explicit DelayedMenuClipboard(base::OnceClosure on_read_types)
+      : on_read_types_(std::move(on_read_types)) {}
+
+  // ui::TestClipboard:
+  void ReadAvailableTypes(
+      ui::ClipboardBuffer buffer,
+      const std::optional<ui::DataTransferEndpoint>& data_dst,
+      ReadAvailableTypesCallback callback) const override {
+    types_callbacks.push_back(std::move(callback));
+    if (on_read_types_) {
+      std::move(on_read_types_).Run();
+    }
+  }
+
+  void GetAllAvailableFormats(
+      ui::ClipboardBuffer buffer,
+      const std::optional<ui::DataTransferEndpoint>& data_dst,
+      base::OnceCallback<void(base::flat_set<ui::ClipboardFormatType>)>
+          callback) const override {
+    formats_callbacks.push_back(std::move(callback));
+  }
+
+  mutable base::OnceClosure on_read_types_;
+  mutable std::vector<ReadAvailableTypesCallback> types_callbacks;
+  mutable std::vector<
+      base::OnceCallback<void(base::flat_set<ui::ClipboardFormatType>)>>
+      formats_callbacks;
+};
+
+class RecordingContextMenuClient : public blink::mojom::ContextMenuClient {
+ public:
+  mojo::PendingAssociatedRemote<blink::mojom::ContextMenuClient> Bind() {
+    return receiver_.BindNewEndpointAndPassDedicatedRemote();
+  }
+
+  void FlushForTesting() { receiver_.FlushForTesting(); }
+  const std::vector<uint32_t>& custom_actions() const {
+    return custom_actions_;
+  }
+  const std::vector<GURL>& closed_links() const { return closed_links_; }
+
+  // blink::mojom::ContextMenuClient:
+  void CustomContextMenuAction(uint32_t action) override {
+    custom_actions_.push_back(action);
+  }
+  void ContextMenuClosed(const GURL& link_followed) override {
+    closed_links_.push_back(link_followed);
+  }
+
+ private:
+  mojo::AssociatedReceiver<blink::mojom::ContextMenuClient> receiver_{this};
+  std::vector<uint32_t> custom_actions_;
+  std::vector<GURL> closed_links_;
+};
+
+class CrossSiteContextMenuBrowserTest : public ContextMenuBrowserTest {
+ protected:
+  // ContextMenuBrowserTest:
+  void SetUpOnMainThread() override {
+    ContextMenuBrowserTest::SetUpOnMainThread();
+    host_resolver()->AddRule("*", "127.0.0.1");
+  }
+};
+
+// Regression test for crbug.com/586512178: a cross-site subframe's
+// ShowContextMenu IPC during an async menu build must not hijack the main
+// frame's ContextMenuClosed callback (which carries `link_followed`).
+IN_PROC_BROWSER_TEST_F(
+    CrossSiteContextMenuBrowserTest,
+    ContextMenuClosedScopedToOriginatingFrameDuringAsyncBuild) {
+  base::test::TestFuture<void> ping_received;
+  auto notify_ping =
+      base::BindPostTaskToCurrentDefault(ping_received.GetCallback());
+
+  embedded_test_server()->RegisterRequestHandler(base::BindLambdaForTesting(
+      [&](const net::test_server::HttpRequest& req)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_code(net::HTTP_OK);
+        if (req.relative_url == "/ping") {
+          if (notify_ping) {
+            std::move(notify_ping).Run();
+          }
+          return response;
+        }
+        response->set_content_type("text/html");
+        if (req.relative_url == "/target?id=42" ||
+            req.relative_url == "/subframe.html") {
+          response->set_content("<!doctype html><p>sample_data</p>");
+          return response;
+        }
+        if (req.relative_url == "/main.html") {
+          response->set_content(base::ReplaceStringPlaceholders(
+              R"(<!doctype html>
+                 <style>
+                   html, body { margin: 0; padding: 0; }
+                   #editor, #target_link {
+                     display: block; width: 200px; height: 80px;
+                   }
+                 </style>
+                 <div id="editor" contenteditable="true">
+                   <a id="target_link" href="/target?id=42" ping="/ping">
+                     Open
+                   </a>
+                 </div>
+                 <iframe src="$1"></iframe>)",
+              {embedded_test_server()
+                   ->GetURL("b.com", "/subframe.html")
+                   .spec()},
+              nullptr));
+          return response;
+        }
+        return nullptr;
+      }));
+
+  auto server_handle = embedded_test_server()->StartAndReturnHandle();
+  ASSERT_TRUE(server_handle);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("a.com", "/main.html")));
+
+  WebContents* web_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  content::RenderFrameHost* main_rfh = web_contents->GetPrimaryMainFrame();
+  content::RenderFrameHost* child_rfh = content::ChildFrameAt(main_rfh, 0);
+  ASSERT_TRUE(child_rfh);
+  ASSERT_NE(main_rfh->GetProcess(), child_rfh->GetProcess());
+  ASSERT_TRUE(
+      content::ExecJs(main_rfh, "document.getElementById('editor').focus();"));
+
+  base::RunLoop read_types_loop;
+  auto delayed_clipboard =
+      std::make_unique<DelayedMenuClipboard>(read_types_loop.QuitClosure());
+  DelayedMenuClipboard* clipboard_ptr = delayed_clipboard.get();
+  std::unique_ptr<ui::Clipboard> previous_clipboard =
+      ui::Clipboard::TakeForCurrentThread();
+  ui::Clipboard::SetClipboardForCurrentThread(std::move(delayed_clipboard));
+  base::ScopedClosureRunner restore_clipboard(base::BindLambdaForTesting([&] {
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    if (previous_clipboard) {
+      ui::Clipboard::SetClipboardForCurrentThread(
+          std::move(previous_clipboard));
+    }
+  }));
+
+  ContextMenuWaiter menu_observer(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB);
+  ui_test_utils::AllBrowserTabAddedWaiter add_tab;
+
+  content::SimulateMouseClickAt(web_contents, 0,
+                                blink::WebMouseEvent::Button::kRight,
+                                gfx::Point(20, 20));
+  read_types_loop.Run();
+  ASSERT_EQ(1u, clipboard_ptr->types_callbacks.size());
+
+  // While the main frame's menu build awaits clipboard reads, send a forged
+  // touch ShowContextMenu IPC from the cross-site subframe.
+  RecordingContextMenuClient subframe_client;
+  blink::UntrustworthyContextMenuParams child_params;
+  child_params.source_type = ui::mojom::MenuSourceType::kLongPress;
+  child_params.selection_text = u"sample_data";
+  {
+    content::ContextMenuInterceptor child_interceptor(child_rfh);
+    child_interceptor.GetForwardingInterface()->ShowContextMenu(
+        subframe_client.Bind(), child_params);
+  }
+
+  std::move(clipboard_ptr->types_callbacks[0]).Run({u"text/plain"});
+  ASSERT_EQ(1u, clipboard_ptr->formats_callbacks.size());
+  std::move(clipboard_ptr->formats_callbacks[0])
+      .Run({ui::ClipboardFormatType::PlainTextType()});
+
+  menu_observer.WaitForMenuOpenAndClose();
+  WebContents* new_tab = add_tab.Wait();
+  EXPECT_TRUE(content::WaitForLoadStop(new_tab));
+  EXPECT_EQ(embedded_test_server()->GetURL("a.com", "/target?id=42"),
+            new_tab->GetLastCommittedURL());
+
+  EXPECT_TRUE(ping_received.Wait());
+  subframe_client.FlushForTesting();
+  EXPECT_TRUE(subframe_client.custom_actions().empty());
+  EXPECT_TRUE(subframe_client.closed_links().empty());
+}
+#endif  // defined(USE_AURA)
 
 }  // namespace

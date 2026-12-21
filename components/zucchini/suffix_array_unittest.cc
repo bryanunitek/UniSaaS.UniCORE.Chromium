@@ -8,8 +8,11 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
+#include <numeric>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
@@ -26,7 +29,7 @@ using ustring = std::vector<unsigned char>;
 
 constexpr uint16_t kNumChar = 256;
 
-ustring MakeUnsignedString(const std::string& str) {
+ustring MakeUnsignedString(std::string_view str) {
   return {str.begin(), str.end()};
 }
 
@@ -55,61 +58,61 @@ TEST(InducedSuffixSortTest, BuildSLPartition) {
   TestSlPartition({}, {}, "");
   TestSlPartition(
       {
-          SLType::LType,
+          SLType::kLType,
       },
       {}, "a");
   TestSlPartition(
       {
-          SLType::LType,
-          SLType::LType,
+          SLType::kLType,
+          SLType::kLType,
       },
       {}, "ba");
   TestSlPartition(
       {
-          SLType::SType,
-          SLType::LType,
+          SLType::kSType,
+          SLType::kLType,
       },
       {}, "ab");
   TestSlPartition(
       {
-          SLType::SType,
-          SLType::SType,
-          SLType::LType,
+          SLType::kSType,
+          SLType::kSType,
+          SLType::kLType,
       },
       {}, "aab");
   TestSlPartition(
       {
-          SLType::LType,
-          SLType::LType,
-          SLType::LType,
+          SLType::kLType,
+          SLType::kLType,
+          SLType::kLType,
       },
       {}, "bba");
   TestSlPartition(
       {
-          SLType::LType,
-          SLType::SType,
-          SLType::LType,
+          SLType::kLType,
+          SLType::kSType,
+          SLType::kLType,
       },
       {1}, "bab");
   TestSlPartition(
       {
-          SLType::LType,
-          SLType::SType,
-          SLType::SType,
-          SLType::LType,
+          SLType::kLType,
+          SLType::kSType,
+          SLType::kSType,
+          SLType::kLType,
       },
       {1}, "baab");
 
   TestSlPartition(
       {
-          SLType::LType,  // zucchini
-          SLType::LType,  // ucchini
-          SLType::SType,  // cchini
-          SLType::SType,  // chini
-          SLType::SType,  // hini
-          SLType::SType,  // ini
-          SLType::LType,  // ni
-          SLType::LType,  // i
+          SLType::kLType,  // zucchini
+          SLType::kLType,  // ucchini
+          SLType::kSType,  // cchini
+          SLType::kSType,  // chini
+          SLType::kSType,  // hini
+          SLType::kSType,  // ini
+          SLType::kLType,  // ni
+          SLType::kLType,  // i
       },
       {2}, "zucchini");
 }
@@ -179,7 +182,7 @@ void TestSuffixSort(ustring test_str) {
 
   // Expect that I[] is a permutation of [0, len].
   std::vector<size_t> sorted_suffix(suffix_array.begin(), suffix_array.end());
-  std::sort(sorted_suffix.begin(), sorted_suffix.end());
+  std::ranges::sort(sorted_suffix);
   for (size_t i = 0; i < test_str.size(); ++i) {
     EXPECT_EQ(i, sorted_suffix[i]);
   }
@@ -194,7 +197,9 @@ void TestSuffixSort(ustring test_str) {
   }
 }
 
-constexpr const char* test_strs[] = {
+namespace {
+
+constexpr auto kTestStrs = std::to_array<std::string_view>({
     "",
     "a",
     "aa",
@@ -215,16 +220,18 @@ constexpr const char* test_strs[] = {
     "9876543210123456789",
     "aababcabcdabcdeabcdefabcdefg",
     "asdhklgalksdjghalksdjghalksdjgh",
-};
+});
+
+}  // namespace
 
 TEST(SuffixSortTest, NaiveSuffixSort) {
-  for (const std::string& test_str : test_strs) {
+  for (std::string_view test_str : kTestStrs) {
     TestSuffixSort<NaiveSuffixSort>(MakeUnsignedString(test_str));
   }
 }
 
 TEST(SuffixSortTest, InducedSuffixSortSort) {
-  for (const std::string& test_str : test_strs) {
+  for (std::string_view test_str : kTestStrs) {
     TestSuffixSort<InducedSuffixSort>(MakeUnsignedString(test_str));
   }
 }
@@ -232,7 +239,7 @@ TEST(SuffixSortTest, InducedSuffixSortSort) {
 // Test with sequence that has every character.
 TEST(SuffixSortTest, AllChar) {
   std::vector<unsigned char> all_char(kNumChar);
-  std::iota(all_char.begin(), all_char.end(), 0);
+  std::ranges::iota(all_char, 0);
 
   {
     std::vector<size_t> suffix_array =
@@ -323,7 +330,7 @@ TEST(SuffixArrayTest, LowerBound) {
 }
 
 TEST(SuffixArrayTest, LowerBoundExact) {
-  for (const std::string& test_str : test_strs) {
+  for (std::string_view test_str : kTestStrs) {
     ustring test_ustr = MakeUnsignedString(test_str);
 
     std::vector<size_t> suffix_array =

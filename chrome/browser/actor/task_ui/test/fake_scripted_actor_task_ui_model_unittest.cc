@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
+#include "chrome/browser/actor/task_ui/actor_task_client_ui_config.h"
 #include "chrome/browser/actor/task_ui/test/fake_actor_task_ui_model.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -456,6 +457,8 @@ TEST_F(FakeScriptedActorTaskUiModelTest, AllNamedScenariosRunToTerminalStates) {
       task_environment_.FastForwardBy(base::Seconds(10));
       for (const TaskView& task : model.GetTasks()) {
         if (task.allowed_controls.Has(Control::kResume)) {
+          EXPECT_TRUE(ActorTaskClientUiConfig::ForClient(task.caller_id)
+                          .allowed_controls.Has(Control::kResume));
           model.Resume(task.id);
         }
       }
@@ -476,6 +479,19 @@ TEST_F(FakeScriptedActorTaskUiModelTest, AllNamedScenariosRunToTerminalStates) {
     }
     EXPECT_THAT(actual, testing::UnorderedElementsAreArray(want));
   }
+}
+
+TEST_F(FakeScriptedActorTaskUiModelTest, FocusTabDoesNotSuspendScriptPlayback) {
+  FakeScriptedActorTaskUiModel model;
+  ASSERT_TRUE(model.StartNamedScenario("success"));
+  ASSERT_EQ(model.GetTasks().size(), 1u);
+  const TaskUiId id = model.GetTasks()[0].id;
+
+  model.FocusTab(id);
+  task_environment_.FastForwardBy(base::Seconds(10));
+
+  ASSERT_TRUE(model.GetTask(id).has_value());
+  EXPECT_EQ(model.GetTask(id)->lifecycle, Lifecycle::kSucceeded);
 }
 
 }  // namespace

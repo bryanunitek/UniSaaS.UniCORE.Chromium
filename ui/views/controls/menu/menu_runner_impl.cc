@@ -12,14 +12,13 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
-#include "ui/accessibility/platform/ax_platform_node_base.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/menu_button_controller.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_delegate.h"
 #include "ui/views/controls/menu/menu_item_view.h"
-#include "ui/views/controls/menu/menu_runner_impl_adapter.h"
+#include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -70,8 +69,7 @@ MenuRunnerImplInterface* MenuRunnerImplInterface::Create(
     ui::MenuModel* menu_model,
     int32_t run_types,
     base::RepeatingClosure on_menu_closed_callback) {
-  return new MenuRunnerImplAdapter(menu_model,
-                                   std::move(on_menu_closed_callback));
+  return MenuRunnerImpl::Create(menu_model, std::move(on_menu_closed_callback));
 }
 #endif
 
@@ -97,8 +95,22 @@ class MenuRunnerImpl::ScopedDeletionGuard {
   raw_ptr<MenuRunnerImpl> runner_;
 };
 
-MenuRunnerImpl::MenuRunnerImpl(std::unique_ptr<MenuItemView> menu)
-    : menu_(std::move(menu)) {}
+// static
+MenuRunnerImpl* MenuRunnerImpl::Create(
+    std::unique_ptr<MenuItemView> menu,
+    std::unique_ptr<MenuDelegate> owned_delegate) {
+  return new MenuRunnerImpl(std::move(menu), std::move(owned_delegate));
+}
+
+// static
+MenuRunnerImpl* MenuRunnerImpl::Create(
+    ui::MenuModel* menu_model,
+    base::RepeatingClosure on_menu_closed_callback) {
+  auto adapter = std::make_unique<MenuModelAdapter>(
+      menu_model, std::move(on_menu_closed_callback));
+  std::unique_ptr<MenuItemView> menu = adapter->CreateMenu();
+  return new MenuRunnerImpl(std::move(menu), std::move(adapter));
+}
 
 bool MenuRunnerImpl::IsRunning() const {
   return running_;
@@ -118,6 +130,9 @@ void MenuRunnerImpl::Release() {
   menu_->set_delegate(empty_delegate_.get());
   for (MenuItemView* sibling_menu : sibling_menus_) {
     sibling_menu->set_delegate(empty_delegate_.get());
+  }
+  if (owned_delegate_) {
+    owned_delegate_->OnMenuReleased();
   }
 
   if (running_) {
@@ -258,12 +273,6 @@ base::TimeTicks MenuRunnerImpl::GetClosingEventTime() const {
   return closing_event_time_;
 }
 
-void MenuRunnerImpl::TakeOwnershipOfDelegate(
-    std::unique_ptr<MenuDelegate> delegate) {
-  CHECK(!owned_delegate_);
-  owned_delegate_ = std::move(delegate);
-}
-
 void MenuRunnerImpl::OnMenuClosed(NotifyType type,
                                   MenuItemView* menu,
                                   int mouse_event_flags) {
@@ -315,6 +324,13 @@ void MenuRunnerImpl::SiblingMenuCreated(MenuItemView* menu) {
   if (menu != menu_.get() && sibling_menus_.count(menu) == 0) {
     sibling_menus_.insert(menu);
   }
+}
+
+MenuRunnerImpl::MenuRunnerImpl(std::unique_ptr<MenuItemView> menu,
+                               std::unique_ptr<MenuDelegate> owned_delegate)
+    : owned_delegate_(std::move(owned_delegate)), menu_(std::move(menu)) {
+  CHECK(menu_);
+  CHECK(!owned_delegate_ || menu_->GetDelegate() == owned_delegate_.get());
 }
 
 MenuRunnerImpl::~MenuRunnerImpl() {

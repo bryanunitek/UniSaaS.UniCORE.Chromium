@@ -13,9 +13,8 @@
 #include "base/synchronization/lock.h"
 #include "build/chromecast_buildflags.h"
 #include "components/media_control/renderer/media_playback_options.h"
-#include "components/memory_pressure/multi_source_memory_pressure_monitor.h"
 #include "components/on_load_script_injector/renderer/on_load_script_injector.h"
-#include "content/public/common/content_switches.h"
+#include "content/public/renderer/key_system_support_client.h"
 #include "content/public/renderer/render_frame.h"
 #include "fuchsia_web/webengine/features.h"
 #include "fuchsia_web/webengine/renderer/web_engine_media_renderer_factory.h"
@@ -23,6 +22,7 @@
 #include "fuchsia_web/webengine/switches.h"
 #include "media/base/content_decryption_module.h"
 #include "media/base/eme_constants.h"
+#include "media/base/encryption_scheme.h"
 #include "media/base/media_switches.h"
 #include "media/base/video_codecs.h"
 #include "services/network/public/cpp/features.h"
@@ -159,18 +159,6 @@ void WebEngineContentRendererClient::OnRenderFrameDeleted(
   DCHECK_EQ(count, 1u);
 }
 
-void WebEngineContentRendererClient::RenderThreadStarted() {
-  if (base::FeatureList::IsEnabled(features::kHandleMemoryPressureInRenderer) &&
-      // Behavior of browser tests should not depend on things outside of their
-      // control (like the amount of memory on the system running the tests).
-      !base::CommandLine::ForCurrentProcess()->HasSwitch(
-          switches::kBrowserTest)) {
-    memory_pressure_monitor_ =
-        std::make_unique<memory_pressure::MultiSourceMemoryPressureMonitor>();
-    memory_pressure_monitor_->MaybeStartPlatformVoter();
-  }
-}
-
 void WebEngineContentRendererClient::RenderFrameCreated(
     content::RenderFrame* render_frame) {
   // Add WebEngine services to the new RenderFrame.
@@ -200,7 +188,7 @@ WebEngineContentRendererClient::CreateURLLoaderThrottleProvider(
   return std::make_unique<WebEngineURLLoaderThrottleProvider>(this);
 }
 
-std::unique_ptr<media::KeySystemSupportRegistration>
+std::unique_ptr<content::KeySystemSupportClient>
 WebEngineContentRendererClient::GetSupportedKeySystems(
     content::RenderFrame* render_frame,
     media::GetSupportedKeySystemsCB cb) {
@@ -235,7 +223,7 @@ WebEngineContentRendererClient::GetSupportedKeySystems(
 #if BUILDFLAG(ENABLE_WIDEVINE)
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kEnableWidevine)) {
-    const base::flat_set<media::EncryptionScheme> kSupportedEncryptionSchemes{
+    constexpr media::EncryptionSchemeSet kSupportedEncryptionSchemes = {
         media::EncryptionScheme::kCenc, media::EncryptionScheme::kCbcs};
 
     const base::flat_set<media::CdmSessionType> kSupportedSessionTypes = {

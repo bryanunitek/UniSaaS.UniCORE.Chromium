@@ -102,6 +102,7 @@
 <translation id="1896602904211344018">Baixar o Chrome</translation>
 <translation id="1919130412786645364">Permitir login no Chrome</translation>
 <translation id="1925069572871307609">Para receber as futuras atualizações do Google Chrome, você precisará do Windows 10 versão 1809 ou mais recente. Este computador está usando uma versão mais antiga do Windows 10.</translation>
+<translation id="196082935038228643">Voltar a usar a conta <ph name="USER_EMAIL" /> no Chrome?</translation>
 <translation id="1975069140856174874">Você verá um aviso para ativar os melhores recursos de segurança do Google na próxima vez que abrir o Chrome no seu <ph name="DEVICE_TYPE" />.</translation>
 <translation id="1975400514743766362">Leve a segurança do Google com você usando o Chrome no seu <ph name="DEVICE_TYPE" /></translation>
 <translation id="1979600810166324878">Tenha mais segurança em qualquer lugar com a Navegação Segura com Maior Proteção no Chrome para iOS</translation>
@@ -128,6 +129,7 @@
 <translation id="2139300032719313227">Reiniciar o ChromeOS</translation>
 <translation id="2147218225094845757">Ocultar painel lateral</translation>
 <translation id="2151406531797534936">Reinicie o Chrome agora</translation>
+<translation id="2156074900444679177">Pesquisar com o Chrome (Canary)</translation>
 <translation id="2163089732491971196">Digite sua senha longa para usar e salvar dados do Chrome na Conta do Google</translation>
 <translation id="2170098639895543546">Selecione o que quiser na página</translation>
 <translation id="2174917724755363426">A instalação não foi concluída. Tem certeza de que quer cancelar?</translation>
@@ -184,6 +186,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="2747021967398957654">{count,plural, =1{Alguns dos seus dados do Chrome ainda não foram salvos na sua Conta do Google. Aguarde alguns minutos antes de sair. Se você sair agora, esses dados (1 item) serão excluídos.}one{Alguns dos seus dados do Chrome ainda não foram salvos na sua Conta do Google. Aguarde alguns minutos antes de sair. Se você sair agora, esses dados ({count} item) serão excluídos.}other{Alguns dos seus dados do Chrome ainda não foram salvos na sua Conta do Google. Aguarde alguns minutos antes de sair. Se você sair agora, esses dados ({count} itens) serão excluídos.}}</translation>
 <translation id="2753623023919742414">Clique para pesquisar</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita}=1{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. Sua janela anônima não será reaberta.}one{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. # janela anônima não será reaberta.}other{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. # janelas anônimas não serão reabertas.}}</translation>
+<translation id="2774258043933839337">Se você deixar de usar <ph name="USER_EMAIL" /> como sua conta no Chrome, não será possível continuar de onde parou no tablet.</translation>
 <translation id="2797864378188255696">Ao fazer login nos Serviços do Google (como o Gmail ou o YouTube) com <ph name="USER_EMAIL" />, você pode se conectar automaticamente ao Chrome com a mesma conta</translation>
 <translation id="2799162042226656283">Seu Chrome</translation>
 <translation id="2799223571221894425">Reiniciar</translation>
@@ -218,6 +221,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="304285957253771186">Aviso: o Google Chrome não pode impedir que as extensões registrem seu histórico de navegação. Para desativar a extensão no modo Isolado, desmarque esta opção.</translation>
 <translation id="3045032126857188731">Idioma traduzido: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Fechar caixa de diálogo de feedback</translation>
+<translation id="3053451595142418545">Para usar as duas contas no Chrome, crie um novo perfil.</translation>
 <translation id="306179102415443347">Use seu atalho para acessar rapidamente o Gerenciador de senhas do Google. Você pode mover o atalho para a tela inicial ou para o Acesso rápido aos apps do seu computador.</translation>
 <translation id="3065168410429928842">Guia do Chrome</translation>
 <translation id="3080151273017101988">Executar aplicativos em segundo plano quando o Google Chrome estiver fechado</translation>
@@ -321,6 +325,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="4103543596018881622">A Pesquisa Google no Chrome foi fixada na barra de ferramentas.</translation>
 <translation id="4110895483821904099">Configure seu novo perfil do Chrome</translation>
 <translation id="4111566860456076004">O Chrome não pode conferir a origem dessa extensão, e talvez ela não seja segura. Remova do Chrome para que ela não apareça mais e mude seus dados nos sites que você visitar, incluindo suas informações pessoais.</translation>
+<translation id="4148337376737923185">Controle como o histórico de navegação é usado com seus outros dados nos Serviços do Google Para ter experiências mais personalizadas, ative a Atividade na Web e de Apps e inclua o histórico e a atividade do Chrome.</translation>
 <translation id="4148957013307229264">Instalando...</translation>
 <translation id="4149882025268051530">Houve uma falha no instalador ao descompactar o arquivo. Baixe o Google Chrome novamente.</translation>
 <translation id="415112847282352845">Para acessar seus endereços e muito mais em todos os seus dispositivos, faça login no Chrome. O endereço será salvo na sua Conta do Google depois que você fizer login.</translation>
@@ -356,6 +361,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="4440999670272408191">Você pode remover esses dados quando quiser. O Chrome pode fazer o download deles de novo automaticamente quando um site ou recurso precisar.</translation>
 <translation id="4450664632294415862">Chrome - Login na rede - <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">Outra operação está em andamento no Google Chrome. Tente novamente mais tarde.</translation>
+<translation id="4486932506039159635">Se você deixar de usar <ph name="USER_EMAIL" /> como sua conta no Chrome, não será possível continuar de onde parou nos outros dispositivos.</translation>
 <translation id="4493028449971051158">Erro de inicialização: execute o instalador como admin.</translation>
 <translation id="4501471624619070934">A instalação falhou porque o acesso está restrito neste país.</translation>
 <translation id="4501839397124711198">Você pode fixar a Pesquisa Google no painel lateral para fazer perguntas enquanto navega</translation>
@@ -368,6 +374,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="4608435347866444037">Pesquise esta imagem com o Google Lens</translation>
 <translation id="4624065194742029982">Navegação anônima do Chrome</translation>
 <translation id="4680828127924988555">Cancelar instalação</translation>
+<translation id="4708752532105362423">Se você deixar de usar <ph name="USER_EMAIL" /> como sua conta no Chrome, não será possível continuar de onde parou no smartphone.</translation>
 <translation id="4720851490453439956">Google Updater Internal Service</translation>
 <translation id="4724676981607797757">A instalação falhou devido a um erro de protocolo sem suporte.</translation>
 <translation id="4728575227883772061">Houve uma falha na instalação devido a um erro não-especificado. Se o Google Chrome estiver em execução no momento, feche-o e tente novamente.</translation>
@@ -401,6 +408,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="5003967926796347400">Clique em "Gerenciador de senhas do Google"</translation>
 <translation id="5043786843026425788">Saiba mais sobre como pesquisar com o Google Lens no Chrome</translation>
 <translation id="504867494566807945">Abra links no Chrome a partir de qualquer app. E para facilitar o acesso, ele fica fixado na barra de tarefas.</translation>
+<translation id="5063105938851626283">Se você deixar de usar <ph name="USER_EMAIL" /> como sua conta no Chrome, não será possível continuar de onde parou no outro computador.</translation>
 <translation id="507983337152787026">Iniciar nova conversa com a Pesquisa Google</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. Há uma janela isolada ou de navegação anônima aberta. Ela não será reaberta após a reinicialização.}one{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. Há # janela isolada ou de navegação anônima aberta em todos os perfis. Ela não será reaberta após a reinicialização.}other{A Proteção Avançada precisa que você reinicialize o Chrome para que uma atualização seja feita. Há # janelas isoladas e de navegação anônima abertas em todos os perfis. Elas não serão reabertas após a reinicialização.}}</translation>
 <translation id="5105120510934353742">Para receber as próximas atualizações do Google Chrome, você vai precisar do macOS 13 ou versão mais recente. Este computador está usando o macOS 12.</translation>
@@ -413,6 +421,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="5152381187352661267">Habilidades no Chrome</translation>
 <translation id="5163087008893166964">Conheça o Chrome. Nova janela do navegador aberta</translation>
 <translation id="5166439563123238795">O Chrome precisa de permissão para rastrear suas mãos</translation>
+<translation id="5168954962162525521">Perguntar sobre esta página</translation>
 <translation id="5169778651486082413">Use suas senhas com o Chrome no seu celular</translation>
 <translation id="5170938038195470297">Seu perfil não pode ser utilizado pois foi criado em uma versão mais recente do Google Chrome. Alguns recursos podem não estar disponíveis. Especifique um diretório de perfil diferente ou utilize uma versão mais recente do Google Chrome.</translation>
 <translation id="5174969993834422967">Você geralmente bloqueia notificações. Para permitir que este site envie notificações, clique no ícone de notificação no canto direito da barra de local.</translation>
@@ -566,6 +575,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="6532945796722480006">Abrir o Gemini no Chrome Canary</translation>
 <translation id="6539493053177300926">Acesse o Gemini no Chrome com facilidade no dispositivo, mesmo se o Chrome estiver minimizado.</translation>
 <translation id="6556755379298048869">Pesquise usando um atalho do teclado.</translation>
+<translation id="6568596721337235845">Se você deixar de usar <ph name="USER_EMAIL" /> como sua conta no Chrome, não será possível continuar de onde parou no outro dispositivo.</translation>
 <translation id="6585124893636629274">Fechar o Gemini no Chrome</translation>
 <translation id="659498884637196217">No Gerenciador de senhas do Google deste dispositivo</translation>
 <translation id="6612152958212564387">Você não está enviando estatísticas de uso e relatórios de erros ao Google. <ph name="BEGIN_LINK" />Gerenciar<ph name="END_LINK" /></translation>
@@ -634,7 +644,6 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="7140653346177713799">{COUNT,plural, =0{Uma nova atualização está disponível para o Chrome e será feita assim que você reiniciá-lo.}=1{Uma nova atualização está disponível para o Chrome e será feita assim que você reiniciá-lo. Sua janela anônima não será aberta novamente.}one{Uma nova atualização está disponível para o Chrome e será feita assim que você reiniciá-lo. Sua janela anônima não será aberta novamente.}other{Uma nova atualização está disponível para o Chrome e será feita assim que você reiniciá-lo. Suas # janelas anônimas não serão abertas novamente.}}</translation>
 <translation id="7161904924553537242">Que bom te ver no Google Chrome!</translation>
 <translation id="7193885263065350793">Sua organização vai fechar o Chrome se ele não for usado por <ph name="TIMEOUT_DURATION" />.</translation>
-<translation id="7194833607346290233">Aproveite melhor as informações salvas no Chrome</translation>
 <translation id="7274402351400635015">Você pode usar o Chrome sempre que clicar em links contidos em mensagens, documentos e outros apps. Ele também será fixado na barra de tarefas.</translation>
 <translation id="7285616922384953075"><ph name="MANAGER" /> gerencia o Chrome</translation>
 <translation id="7285990705317078173">Baixe o Chrome no seu celular para monitorar preços e receber alertas quando houver uma redução em algum site</translation>
@@ -652,6 +661,7 @@ Se esta página não funcionar como o esperado, ative a otimização.</translati
 <translation id="7419819959108735624">Selecione o que você quer pesquisar com o Google Lens</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{unused plural form}=1{Uma ou mais extensões do Chrome estão acessando 1 dispositivo USB}one{Uma ou mais extensões do Chrome estão acessando # dispositivo USB}other{Uma ou mais extensões do Chrome estão acessando # dispositivos USB}}</translation>
 <translation id="7426611252293106642">É possível que o Google Chrome não funcione corretamente, porque esta distribuição do Linux não tem mais suporte a ele</translation>
+<translation id="7428739545490884944">Pesquisar com o Chrome (Beta)</translation>
 <translation id="7437998757836447326">Sair do Google Chrome</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{A organização vai fechar o Chrome automaticamente se ele não for usado por 1 minuto.}one{A organização vai fechar o Chrome automaticamente se ele não for usado por # minuto.}other{A organização vai fechar o Chrome automaticamente se ele não for usado por # minutos.}}</translation>
 <translation id="7450541714075000668">Texto copiado</translation>
@@ -778,6 +788,7 @@ Exclua alguns dos favoritos da sua conta para poder salvar novos. Se você sair 
 <translation id="8496177819998570653">Gerenciador de senhas do Google</translation>
 <translation id="8498858610309223613">Uma atualização especial de segurança para o Google Chrome acabou de ser aplicada. Reinicie agora, e suas guias serão restauradas.</translation>
 <translation id="8502181052659370">Pesquisar Esta Guia com o Google Lens</translation>
+<translation id="8510716236965023037">Pesquisar com o Chrome (Dev)</translation>
 <translation id="8520489851087523435">Reabrir painel lateral da Pesquisa Google</translation>
 <translation id="8521348052903287641">Regra interna do Google Chrome Dev que permite o tráfego mDNS.</translation>
 <translation id="852529348814672339">Mostrar o Chrome neste idioma</translation>
@@ -785,7 +796,6 @@ Exclua alguns dos favoritos da sua conta para poder salvar novos. Se você sair 
 <translation id="8533056045953418157">Defina o Google Chrome como seu leitor de PDF padrão</translation>
 <translation id="854593887324189900">Pesquisar Esta Imagem com o Google Lens</translation>
 <translation id="8555465886620020932">Erro de serviço: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8563392812123748563">Quando você usa a mesma conta do Chrome em todos os seus dispositivos, pode aproveitar mais seus dados e continuar de onde parou.</translation>
 <translation id="8564408666201523086">Pronto! Agora você pode fazer perguntas com facilidade enquanto navega com a Pesquisa Google no painel lateral</translation>
 <translation id="856656450041460113">Pesquisar na lista de idiomas</translation>
 <translation id="8568499811906962479">Você pode fixar o painel da Pesquisa Google para fazer perguntas enquanto navega</translation>
@@ -861,6 +871,7 @@ Exclua alguns dos favoritos da sua conta para poder salvar novos. Se você sair 
 <translation id="93760716455950538">Reiniciar o ChromeOS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{Cancelar o compartilhamento da guia com a Pesquisa Google}one{Cancelar o compartilhamento de # guia com a Pesquisa Google}other{Cancelar o compartilhamento de # guias com a Pesquisa Google}}</translation>
 <translation id="945522503751344254">Enviar comentários</translation>
+<translation id="977913350136942227">Fechar o Google Lens</translation>
 <translation id="983803489796659991">A instalação falhou porque o servidor de atualização não tem o hash dos dados para o aplicativo.</translation>
 <translation id="989816563149873169">O atalho <ph name="SHORTCUT" /> permite alternar entre os perfis do Chrome</translation>
 </translationbundle>

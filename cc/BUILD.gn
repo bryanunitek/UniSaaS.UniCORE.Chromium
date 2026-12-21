@@ -564,7 +564,7 @@ cc_component("cc") {
       "input/android/offset_tag_android.h",
     ]
 
-    deps += [ ":cc_jni_headers" ]
+    public_deps += [ ":cc_jni_headers" ]
   }
 
   defines = [ "CC_IMPLEMENTATION=1" ]
@@ -665,8 +665,6 @@ cc_test_static_library("test_support") {
     "test/paint_op_matchers.h",
     "test/pixel_comparator.cc",
     "test/pixel_comparator.h",
-    "test/pixel_test.cc",
-    "test/pixel_test.h",
     "test/pixel_test_output_surface.cc",
     "test/pixel_test_output_surface.h",
     "test/pixel_test_utils.cc",

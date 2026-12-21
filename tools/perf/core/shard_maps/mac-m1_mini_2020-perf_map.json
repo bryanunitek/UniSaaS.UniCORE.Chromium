@@ -110,8 +110,8 @@
                     "--enable-field-trials=benchmarking"
                 ]
             },
-            "blink-ai-v4.crossbench": {
-                "crossbench_name": "blink-ai",
+            "chiaperf-v4.crossbench": {
+                "crossbench_name": "chiaperf",
                 "arguments": [
                     "--model=v4"
                 ]
@@ -168,8 +168,8 @@
                     "--enable-field-trials=benchmarking"
                 ]
             },
-            "blink-ai.crossbench": {
-                "crossbench_name": "blink-ai",
+            "chiaperf.crossbench": {
+                "crossbench_name": "chiaperf",
                 "arguments": []
             }
         }
@@ -643,13 +643,6 @@
                 "arguments": [
                     "--enable-field-trials=benchmarking"
                 ]
-            },
-            "jetstream3-turbolev.crossbench": {
-                "crossbench_name": "jetstream_3",
-                "arguments": [
-                    "--js-flags=--turbolev",
-                    "--enable-field-trials=benchmarking"
-                ]
             }
         }
     },
@@ -981,14 +974,6 @@
                 "arguments": [
                     "--enable-features=V8VmFuture",
                     "--network=live",
-                    "--enable-field-trials=benchmarking"
-                ]
-            },
-            "speedometer3-turbolev.crossbench": {
-                "crossbench_name": "speedometer_3",
-                "arguments": [
-                    "--network=live",
-                    "--js-flags=--turbolev",
                     "--enable-field-trials=benchmarking"
                 ]
             },

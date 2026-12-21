@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/feature_list.h"
+#include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/user_metrics.h"
 #include "base/time/time.h"
@@ -14,7 +15,9 @@
 #include "chrome/browser/actor/resources/grit/actor_browser_resources.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_icon.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
+#include "chrome/browser/ui/views/tabs/tab/agent_tab_badge_painter.h"
 #include "chrome/browser/ui/views/tabs/tab_slot_controller.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/generated_resources.h"
@@ -23,11 +26,15 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/animation/multi_animation.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/scoped_canvas.h"
 #include "ui/lottie/animation.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/animation_delegate_views.h"
@@ -56,6 +63,25 @@ constexpr float kActorAccessingSpinnerScaleFactor = 0.7f;
 constexpr float kActorAccessingSpinnerTotalFrames = 2007.0;
 constexpr float kActorAccessingSpinnerStartFrame = 0.0;
 constexpr float kActorAccessingSpinnerEndFrame = 180.0;
+
+bool IsAgentAlert(std::optional<tabs::TabAlert> state) {
+  return state == tabs::TabAlert::kAgentWorking ||
+         state == tabs::TabAlert::kAgentNeedsAttention ||
+         state == tabs::TabAlert::kAgentDone;
+}
+
+tabs::AgentIndicatorState ToAgentIndicatorState(tabs::TabAlert alert_state) {
+  switch (alert_state) {
+    case tabs::TabAlert::kAgentWorking:
+      return tabs::AgentIndicatorState::kWorking;
+    case tabs::TabAlert::kAgentNeedsAttention:
+      return tabs::AgentIndicatorState::kNeedsAttention;
+    case tabs::TabAlert::kAgentDone:
+      return tabs::AgentIndicatorState::kDone;
+    default:
+      return tabs::AgentIndicatorState::kNone;
+  }
+}
 
 std::unique_ptr<gfx::MultiAnimation> CreateTabRecordingIndicatorAnimation() {
   // Number of times the throbber fades in and out. After these cycles a final
@@ -129,6 +155,12 @@ class AlertIndicatorButton::FadeAnimationDelegate
 
   void AnimationEnded(const gfx::Animation* animation) override {
     button_->showing_alert_state_ = button_->alert_state_;
+    if (!IsAgentAlert(button_->showing_alert_state_) &&
+        button_->showing_agent_icon_ != button_->agent_icon_) {
+      button_->showing_agent_icon_ = button_->agent_icon_;
+      button_->cached_agent_icon_skia_ = gfx::ImageSkia();
+      button_->cached_agent_icon_fallback_state_.reset();
+    }
     button_->SchedulePaint();
     button_->delegate_->AlertStateChanged();
   }
@@ -231,10 +263,12 @@ void AlertIndicatorButton::TransitionToAlertState(
   if ((alert_state_ == tabs::TabAlert::kAudioPlaying &&
        next_state == tabs::TabAlert::kAudioMuting) ||
       (alert_state_ == tabs::TabAlert::kAudioMuting &&
-       next_state == tabs::TabAlert::kAudioPlaying)) {
+       next_state == tabs::TabAlert::kAudioPlaying) ||
+      (IsAgentAlert(alert_state_) && IsAgentAlert(next_state))) {
     // Instant user feedback: No fade animation.
     showing_alert_state_ = next_state;
     fade_animation_.reset();
+    SchedulePaint();
   } else {
     if (!next_state) {
       showing_alert_state_ = alert_state_;  // Fading-out indicator.
@@ -247,6 +281,14 @@ void AlertIndicatorButton::TransitionToAlertState(
     }
     fade_animation_->set_delegate(fade_animation_delegate_.get());
     fade_animation_->Start();
+  }
+
+  if (IsAgentAlert(next_state) || !IsAgentAlert(showing_alert_state_)) {
+    if (showing_agent_icon_ != agent_icon_) {
+      showing_agent_icon_ = agent_icon_;
+      cached_agent_icon_skia_ = gfx::ImageSkia();
+      cached_agent_icon_fallback_state_.reset();
+    }
   }
 
   alert_state_ = next_state;
@@ -353,6 +395,8 @@ void AlertIndicatorButton::UpdateSpinnerTheme() {
 
 void AlertIndicatorButton::OnThemeChanged() {
   ImageButton::OnThemeChanged();
+  cached_agent_icon_skia_ = gfx::ImageSkia();
+  cached_agent_icon_fallback_state_.reset();
 
   if (!actor_indicator_spinner_ ||
       !base::FeatureList::IsEnabled(features::kActorUiThemed)) {
@@ -418,6 +462,37 @@ bool AlertIndicatorButton::IsTriggerableEvent(const ui::Event& event) {
   return views::ImageButton::IsTriggerableEvent(event);
 }
 
+void AlertIndicatorButton::SetAgentIcon(const ui::ImageModel& icon) {
+  if (agent_icon_ == icon) {
+    return;
+  }
+  agent_icon_ = icon;
+  // Keep the last non-empty icon only while fading out an agent alert
+  // (`!IsAgentAlert(alert_state_) && IsAgentAlert(showing_alert_state_)`) so
+  // the badge does not snap to the generic fallback icon mid-animation, while
+  // still updating when handing off to an agent with an empty icon in the same
+  // alert state.
+  if (!icon.IsEmpty() || IsAgentAlert(alert_state_) ||
+      !IsAgentAlert(showing_alert_state_)) {
+    if (showing_agent_icon_ != icon) {
+      showing_agent_icon_ = icon;
+      cached_agent_icon_skia_ = gfx::ImageSkia();
+      cached_agent_icon_fallback_state_.reset();
+    }
+  }
+  if (IsAgentAlert(showing_alert_state_) || IsAgentAlert(alert_state_)) {
+    SchedulePaint();
+  }
+}
+
+gfx::Size AlertIndicatorButton::CalculatePreferredSize(
+    const views::SizeBounds& available_size) const {
+  if (IsAgentAlert(showing_alert_state_) || IsAgentAlert(alert_state_)) {
+    return gfx::Size(kAgentTabBadgeContainerSize, kAgentTabBadgeContainerSize);
+  }
+  return views::ImageButton::CalculatePreferredSize(available_size);
+}
+
 void AlertIndicatorButton::PaintButtonContents(gfx::Canvas* canvas) {
   double opaqueness = 1.0;
   if (fade_animation_) {
@@ -429,10 +504,56 @@ void AlertIndicatorButton::PaintButtonContents(gfx::Canvas* canvas) {
   if (opaqueness < 1.0) {
     canvas->SaveLayerAlpha(opaqueness * SK_AlphaOPAQUE);
   }
-  ImageButton::PaintButtonContents(canvas);
+  if (IsAgentAlert(showing_alert_state_)) {
+    PaintAgentIndicator(canvas, showing_alert_state_.value());
+  } else {
+    ImageButton::PaintButtonContents(canvas);
+  }
   if (opaqueness < 1.0) {
     canvas->Restore();
   }
+}
+
+void AlertIndicatorButton::PaintAgentIndicator(gfx::Canvas* canvas,
+                                               tabs::TabAlert alert_state) {
+  const ui::ColorProvider* color_provider = GetColorProvider();
+  if (!color_provider) {
+    return;
+  }
+
+  const tabs::AgentIndicatorState indicator_state =
+      ToAgentIndicatorState(alert_state);
+  const bool using_fallback = showing_agent_icon_.IsEmpty();
+  if (cached_agent_icon_skia_.isNull() ||
+      (using_fallback && cached_agent_icon_fallback_state_ != alert_state)) {
+    cached_agent_icon_skia_ = RasterizeAgentTabBadgeIcon(
+        showing_agent_icon_, indicator_state, color_provider);
+    cached_agent_icon_fallback_state_ =
+        using_fallback ? std::make_optional(alert_state) : std::nullopt;
+  }
+
+  gfx::ScopedCanvas scoped_canvas(canvas);
+  const bool is_rtl = base::i18n::IsRTL();
+  gfx::Rect contents = GetContentsBounds();
+  if (GetFlipCanvasOnPaintForRTLUI()) {
+    // Counter-flip ImageButton's RTL canvas transform so the agent icon renders
+    // upright while the corner status dot mirrors via `mirror_dot_for_rtl`.
+    scoped_canvas.FlipIfRTL(width());
+    contents = GetMirroredRect(contents);
+  }
+  const float origin_x =
+      contents.x() + (contents.width() - kAgentTabBadgeContainerSize) * 0.5f;
+  const float origin_y =
+      contents.y() + (contents.height() - kAgentTabBadgeContainerSize) * 0.5f;
+  const float badge_x =
+      is_rtl
+          ? origin_x + (kAgentTabBadgeContainerSize - kAgentTabBadgeSize) - 0.5f
+          : origin_x + 0.5f;
+  const gfx::RectF badge_rect(badge_x, origin_y + 0.5f, kAgentTabBadgeSize,
+                              kAgentTabBadgeSize);
+  PaintAgentTabBadge(canvas, color_provider, badge_rect,
+                     cached_agent_icon_skia_, indicator_state,
+                     /*mirror_dot_for_rtl=*/is_rtl);
 }
 
 gfx::ImageSkia AlertIndicatorButton::GetImageToPaint() {

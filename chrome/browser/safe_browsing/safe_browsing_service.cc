@@ -89,6 +89,10 @@
 #include "chrome/browser/safe_browsing/android/safe_browsing_referring_app_bridge_android.h"
 #endif
 
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
+#endif
+
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "components/safe_browsing/content/browser/password_protection/password_protection_service.h"
 #endif
@@ -464,6 +468,16 @@ void SafeBrowsingServiceImpl::OnProfileAdded(Profile* profile) {
     return;
   }
 
+#if BUILDFLAG(IS_CHROMEOS)
+  // Skip ChromeOS internal profiles (sign-in, lock screen, shimless RMA).
+  // OnProfileAdded receives each profile's backing original profile, which is
+  // not associated with a user session and should not start SafeBrowsingService
+  // or record SafeBrowsing.Pref.* metrics.
+  if (!ash::IsUserBrowserContext(profile)) {
+    return;
+  }
+#endif
+
   // Start following the safe browsing preference on |pref_service|.
   PrefService* pref_service = profile->GetPrefs();
   ProfileState& profile_state = profile_states_[profile];
@@ -538,22 +552,11 @@ void SafeBrowsingServiceImpl::OnProfileAdded(Profile* profile) {
         site_protection::ComputeDefaultJavascriptOptimizerSetting(profile));
   }
 
-  // Extended Reporting metrics are handled together elsewhere.
-  RecordExtendedReportingMetrics(*pref_service);
-
-  // TODO(crbug.com/339468572): Set the new pref value in iOS and WebView
-  // For users in the extended reporting deprecation experiment group, save the
-  // extended reporting preference value.
-  if (base::FeatureList::IsEnabled(kExtendedReportingRemovePrefDependency)) {
-    pref_service->SetBoolean(
-        prefs::kSafeBrowsingScoutReportingEnabledWhenDeprecated,
-        pref_service->GetBoolean(prefs::kSafeBrowsingScoutReportingEnabled));
-  } else {
-    // Set the pref value to false as this feature is not deprecated when the
-    // feature flag is off.
-    pref_service->SetBoolean(
-        prefs::kSafeBrowsingScoutReportingEnabledWhenDeprecated, false);
-  }
+  // TODO(crbug.com/339468572): Set the new pref value in WebView.
+  // Save the extended reporting preference value before deprecation.
+  pref_service->SetBoolean(
+      prefs::kSafeBrowsingScoutReportingEnabledWhenDeprecated,
+      pref_service->GetBoolean(prefs::kSafeBrowsingScoutReportingEnabled));
 
   // Create pref change handler for each profile.
   profile_state.pref_change_handler =
@@ -563,7 +566,7 @@ void SafeBrowsingServiceImpl::OnProfileAdded(Profile* profile) {
 
   SafeBrowsingMetricsCollectorFactory::GetForProfile(profile)->StartLogging();
 
-  CreateServicesForProfile(profile);
+  observed_profiles_.AddObservation(profile);
 
   // If the user was migrated to the enhanced security bundle, show the toast.
   content::BrowserThread::GetTaskRunnerForThread(content::BrowserThread::UI)
@@ -591,21 +594,15 @@ void SafeBrowsingServiceImpl::OnProfileAdded(Profile* profile) {
 
 void SafeBrowsingServiceImpl::OnOffTheRecordProfileCreated(
     Profile* off_the_record) {
-  CreateServicesForProfile(off_the_record);
+  observed_profiles_.AddObservation(off_the_record);
 }
 
 void SafeBrowsingServiceImpl::OnProfileWillBeDestroyed(Profile* profile) {
   observed_profiles_.RemoveObservation(profile);
-  services_delegate_->RemoveTelemetryService(profile);
   services_delegate_->OnProfileWillBeDestroyed(profile);
 
   CHECK(profile->GetPrefs(), base::NotFatalUntil::M162);
   profile_states_.erase(profile);
-}
-
-void SafeBrowsingServiceImpl::CreateServicesForProfile(Profile* profile) {
-  services_delegate_->CreateTelemetryService(profile);
-  observed_profiles_.AddObservation(profile);
 }
 
 base::CallbackListSubscription SafeBrowsingServiceImpl::RegisterStateCallback(

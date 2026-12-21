@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">페이지 나중에 로드하기</translation>
 <translation id="1010225406377140704">발신자에게 새 링크를 요청하세요.</translation>
 <translation id="1011206368273183593">파일 준비 중</translation>
+<translation id="1014131330798096362">이 패턴은 유효한 이메일 주소 도메인과 일치하지 않는 것으로 보입니다. 사용자가 로그인할 수 없거나 로그아웃될 수 있습니다.</translation>
 <translation id="1014509239502131234">결과 실행취소</translation>
 <translation id="1015730422737071372">추가 세부정보 제공</translation>
 <translation id="1016671033299705843">안전하게 운전면허증 추가</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504"><ph name="PERMISSION_NAME" /> 권한을 선택합니다</translation>
 <translation id="1113000785583998331">IBAN을 저장하시겠습니까?</translation>
 <translation id="1113869188872983271">재정렬 실행 취소(&amp;U)</translation>
+<translation id="1118223006730336949">기록된 작업 없음</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, Tab과 Enter를 차례로 눌러 Google 계정에 저장할 Chrome 정보 관리</translation>
 <translation id="1121990216147052230">할 일 목록 만들어 줘</translation>
 <translation id="1123753900084781868">현재 실시간 자막을 사용할 수 없습니다.</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">용지 종류</translation>
 <translation id="1142965388643537393">여행 정보</translation>
 <translation id="1143142264369994168">인증서 서명자</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 종료하고 다운로드를 보려면 |<ph name="ACCELERATOR" />| 키를 길게 누르세요.</translation>
 <translation id="1149617035358809955">결제 정보를 입력하기 위해 본인 인증을 시도 중입니다.</translation>
 <translation id="1150979032973867961">이 서버가 <ph name="DOMAIN" />임을 입증할 수 없으며 컴퓨터의 운영체제에서 신뢰하는 보안 인증서가 아닙니다. 서버를 잘못 설정했거나 불법 사용자가 연결을 가로채고 있기 때문일 수 있습니다.</translation>
 <translation id="1151858212483238980">Google 월렛에 저장된 카드를 자동 입력할 수 있습니다</translation>
@@ -121,6 +124,7 @@
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" />님이 “<ph name="WEBSITE_TITLE" />” 탭을 삭제했습니다.</translation>
 <translation id="1201402288615127009">다음</translation>
 <translation id="1201895884277373915">이 사이트에서 더보기</translation>
+<translation id="1203942045716040624">공유한 작업자: <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{파일 복사 차단됨}other{파일 <ph name="FILE_COUNT" />개 복사 차단됨}}</translation>
 <translation id="1205344127823614428">Google 월렛에 저장된 카드를 자동 입력할 수 있습니다.</translation>
 <translation id="1206967143813997005">잘못된 초기 서명</translation>
@@ -244,7 +248,6 @@
 <translation id="1406812885827747674">이번에만 허용</translation>
 <translation id="14070772729708640"><ph name="CLOUD_PROVIDER" />에 <ph name="FOLDER_NAME" />에 파일이 업로드되었습니다</translation>
 <translation id="1407135791313364759">모두 열기</translation>
-<translation id="1408696301184924537">다음번에 이 IBAN을 자동 완성하려면 Google 계정에 저장하세요.</translation>
 <translation id="1408787208417187241">상단 트리플 스테이플</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" /> <ph name="GROUP_HEADER" /> 그룹의 <ph name="NUM_MATCHES_IN_GROUP" />개 중 <ph name="MATCH_POSITION" />번째 항목입니다.</translation>
 <translation id="1410365862999780287">이 기기를 사용하는 다른 사용자가 내 활동을 볼 수 없으므로 비공개로 탐색할 수 있습니다. 방문하는 웹사이트와 Google을 비롯하여 해당 웹사이트에서 사용하는 서비스에서 데이터를 수집하는 방식은 변경되지 않습니다. 다운로드, 북마크, 읽기 목록 항목은 계속해서 저장됩니다</translation>
@@ -284,7 +287,6 @@
 <translation id="1461041542809785877">성능</translation>
 <translation id="1462245070427461050">JIS B9</translation>
 <translation id="1462951478840426066">고품질 콘텐츠를 만들기 위해 컴퓨터에 설치된 글꼴을 사용합니다.</translation>
-<translation id="1465457928007067810">IBAN이 Google 계정에 저장되었습니다.</translation>
 <translation id="1467432559032391204">왼쪽</translation>
 <translation id="1468664791493211953">혜택</translation>
 <translation id="1472675084647422956">자세히 보기</translation>
@@ -343,6 +345,7 @@
 <translation id="1569487616857761740">만료일 입력</translation>
 <translation id="1569694109004336106">Chrome에서 비밀번호 입력에 Windows Hello를 사용하려고 합니다.</translation>
 <translation id="1569905000953679183">확장 프로그램 설치 정책 가져오기</translation>
+<translation id="1571727024875938018">방문하려고 한 사이트의 공격자가 홈페이지를 변경하거나 방문하는 사이트에서 추가 광고를 표시하는 등 탐색 방식에 영향을 주는 유해한 소프트웨어를 설치하도록 유도할 수 있습니다. Android에서는 피해 방지를 위해 안전한 위치로 돌아갈 것을 적극 권장합니다. <ph name="BEGIN_LEARN_MORE_LINK" />이 경고에 대해 자세히 알아보기<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">안전하게 KTN 업데이트하기</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" />x<ph name="HEIGHT" />인치</translation>
 <translation id="1574714699824202614">결제 수단 확인 중</translation>
@@ -407,12 +410,14 @@
 <translation id="1664389769577564606">Flexo 포토폴리머</translation>
 <translation id="1667730174533834274">설정을 변경하기 전에 본인 인증</translation>
 <translation id="1668071460721346172">이메일 받기</translation>
+<translation id="1670070366970670971">PDF 서브프레임: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">차량 저장</translation>
 <translation id="1674504678466460478">출발어: <ph name="SOURCE_LANGUAGE" />, 도착어: <ph name="TARGET_LANGUAGE" /></translation>
 <translation id="1682696192498422849">짧은 쪽 먼저</translation>
 <translation id="1683083957814090281">안전하게 차량 업데이트하기</translation>
 <translation id="168693727862418163">이 정책 값은 스키마에 대해 유효성이 확인되지 않았으므로 무시됩니다.</translation>
 <translation id="168841957122794586">서버 인증서에 안전성이 낮은 암호화 키가 포함되어 있습니다.</translation>
+<translation id="1688473540025662423"><ph name="ATTACHMENT_TITLE" /> 삭제</translation>
 <translation id="1688718429648938412">월렛에 포인트 카드를 저장하세요</translation>
 <translation id="1689333818294560261">닉네임</translation>
 <translation id="1699651774646344471">이제 Google 계정의 주소를 사용할 수 있습니다</translation>
@@ -437,7 +442,6 @@
 <translation id="1723636263173393300">정책의 바로가기는 <ph name="MAX_ITEMS_LIMIT" />개를 넘으면 안 됩니다.</translation>
 <translation id="1725591448053514783">봉투 You 6</translation>
 <translation id="172754119609519423"><ph name="FIELD_1" />, <ph name="FIELD_2" /> 또는 <ph name="FIELD_3" /> 입력란은 필수 항목입니다.</translation>
-<translation id="1727613060316725209">인증서가 유효함</translation>
 <translation id="1728677426644403582">웹페이지 소스를 보는 중</translation>
 <translation id="173080396488393970">이 유형의 카드는 지원되지 않습니다.</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -687,6 +691,7 @@
 <translation id="2154144347038514978">기기에서 자동으로 시작하기</translation>
 <translation id="2154484045852737596">카드 수정</translation>
 <translation id="2155260325161282517">5x7인치</translation>
+<translation id="2156294658807918600">서비스 워커: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">Google 제품 전반에서 저장된 주소를 사용할 수 있습니다. 기존 직장 주소는 변경되지 않으며, 이러한 주소는 Google 계정(<ph name="ACCOUNT" />)에 저장됩니다.</translation>
 <translation id="2157640075051554492">가격 추적 알림</translation>
 <translation id="2161656808144014275">텍스트</translation>
@@ -703,6 +708,7 @@
 <translation id="2174875517416416684">트랜잭션이 완료되지 않았습니다. 계좌에서 금액이 인출되지 않았습니다.</translation>
 <translation id="2175630235841878061">100MB를 초과하는 파일은 다운로드할 수 없습니다.</translation>
 <translation id="217631816678106981">붙여넣지 않음</translation>
+<translation id="2177950615300672361">시크릿 탭: <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">Chrome 업데이트 버튼, Chrome 설정에서 Chrome을 업데이트하려면 활성화하세요.</translation>
 <translation id="2178904466768126352">방문하려고 한 사이트의 공격자가 비밀번호, 사진, 메시지, 신용카드 번호 등을 도용하거나 삭제하는 유해한 소프트웨어를 설치할 수도 있습니다.</translation>
 <translation id="2179003720612888584"><ph name="SITE_TITLE" />(<ph name="SITE_DOMAIN_NAME" />)</translation>
@@ -770,6 +776,7 @@
 <translation id="2277949605527755300"><ph name="URL" />에서 손을 추적하려고 합니다.</translation>
 <translation id="22792995594807632">다운로드하기 전에 검토 필요</translation>
 <translation id="2279607542590042584">패스키 • Apple 비밀번호</translation>
+<translation id="2282146716419988068">GPU 프로세스</translation>
 <translation id="2283340219607151381">주소 저장 및 자동 완성</translation>
 <translation id="2283447177162560884">'<ph name="PAGE_TITLE" />' 삭제됨</translation>
 <translation id="2283599456633275070">여행</translation>
@@ -796,7 +803,6 @@
 <translation id="2318594867107319532">마지막 정책 타임스탬프:</translation>
 <translation id="2321291402658100099">정보 관리</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{창 1개}other{창 #개}}</translation>
-<translation id="232390861414237658">Google Pay에서 사용하도록 저장하면 Chrome에서 구매 시 이 카드를 자동 완성합니다.</translation>
 <translation id="2325722389016720813">자동 완성을 사용하려면 위쪽 또는 아래쪽 화살표를 누르세요. 자동 완성하려면 입력하세요.</translation>
 <translation id="2326283484705860548">이제 Google 월렛에서 더 많은 정보를 자동 완성할 수 있습니다</translation>
 <translation id="2326747055382936979">향상된 자동 완성 관리</translation>
@@ -845,7 +851,6 @@
 <translation id="2392959068659972793">값이 설정되지 않은 정책 표시</translation>
 <translation id="239429038616798445">사용할 수 없는 배송 방법입니다. 다른 방법을 선택하세요.</translation>
 <translation id="2396249848217231973">삭제 실행 취소(&amp;U)</translation>
-<translation id="2399344929880464793">이 IBAN은 Google 계정에 저장되므로 다양한 Google 서비스에서 사용할 수 있습니다.</translation>
 <translation id="2399868464369312507">Chrome에서 결제 수단을 수정하려고 합니다.</translation>
 <translation id="2400263725572336749">여권 추가</translation>
 <translation id="2400271059665846158">Google 월렛에서 포인트 카드 관리</translation>
@@ -862,7 +867,6 @@
 <translation id="2429702686644080813">동영상을 저장하려면 로그인하세요</translation>
 <translation id="2429716554270894715">패브릭(방수)</translation>
 <translation id="2436186046335138073"><ph name="HANDLER_HOSTNAME" />에서 모든 <ph name="PROTOCOL" /> 링크를 열도록 허용하시겠습니까?</translation>
-<translation id="243815215670139125">이 카드는 Google 계정에 저장할 수 없습니다. 대신 이 기기의 Chrome에 저장됩니다.</translation>
 <translation id="2438874542388153331">오른쪽 4공 펀칭</translation>
 <translation id="2442033148418774391">더욱 스마트한 자동 완성, 비공개로 보호되는 개인 정보 알림 닫힘</translation>
 <translation id="2442865686365739754">Chrome에 <ph name="BEGIN_EMPHASIS" />저장되지 않는 항목<ph name="END_EMPHASIS" />:
@@ -901,6 +905,7 @@
 <translation id="2482878487686419369">알림</translation>
 <translation id="248348093745724435">컴퓨터 정책</translation>
 <translation id="248395913932153421">일</translation>
+<translation id="2484466472376869486">기록이 여기에 표시됩니다.</translation>
 <translation id="2491120439723279231">서버 인증서에 오류가 있습니다.</translation>
 <translation id="2491414235131909199">확장 프로그램에서 차단한 페이지입니다.</translation>
 <translation id="2493122313108999546">크기를 조절했습니다</translation>
@@ -974,14 +979,12 @@
 <translation id="2595719060046994702">회사 또는 다른 조직에서 관리하지 않는 기기 및 계정입니다.</translation>
 <translation id="2596415276201385844">보안 연결을 설정하려면 시계가 올바로 설정되어 있어야 합니다. 웹사이트가 자신을 식별하는 데 사용하는 인증서는 특정 기간에만 유효하기 때문입니다. 기기의 시계가 잘못 설정되어 Chrome에서 이 인증서를 확인할 수 없습니다.</translation>
 <translation id="2597378329261239068">문서가 비밀번호로 보호되고 있습니다. 비밀번호를 입력하세요.</translation>
-<translation id="2600083925285092409">Google Pay에서 사용하도록 저장하면 Chromium에서 구매 시 이 카드를 자동 완성합니다.</translation>
 <translation id="2602283642570832995">이 작업은 <ph name="DOMAIN" />의 정책을 위반할 수 있습니다.</translation>
 <translation id="2605979593348332811">이름(소리나는 대로)</translation>
 <translation id="2606760465469169465">자동 인증</translation>
 <translation id="2607101320794533334">대상 공개 키 정보</translation>
 <translation id="2610561535971892504">클릭하여 복사</translation>
 <translation id="2612676031748830579">카드 번호</translation>
-<translation id="2612993535136743634">기기 및 Google 계정에 저장된 모든 보안 코드가 삭제됩니다.</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{마지막 사용 시간: 1분 전}other{마지막 사용 시간: #분 전}}</translation>
 <translation id="2614835674900828050">이 구매에 사용할 수 없음</translation>
 <translation id="2619052155095999743">삽입</translation>
@@ -1008,6 +1011,7 @@
 <translation id="2656194288057285221">Chrome 도움말 닫기 버튼, Enter 키를 눌러 닫기</translation>
 <translation id="2657637947725373811">{0,plural, =1{기밀 파일을 전송하시겠습니까?}other{기밀 파일을 전송하시겠습니까?}}</translation>
 <translation id="2660779039299703961">이벤트</translation>
+<translation id="2661315027005813059">뒤로-앞으로 캐시 페이지: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{없음}=1{비밀번호 1개(도메인: <ph name="DOMAIN_LIST" />)}=2{비밀번호 2개(도메인: <ph name="DOMAIN_LIST" />)}other{비밀번호 #개(도메인: <ph name="DOMAIN_LIST" />)}}</translation>
 <translation id="2666092431469916601">상단</translation>
 <translation id="2666117266261740852">다른 탭 또는 앱 닫기</translation>
@@ -1019,6 +1023,7 @@
 <translation id="26774279487328902">탭 그룹 <ph name="GROUP_COUNT" />개를 더 이상 사용할 수 없음</translation>
 <translation id="2677748264148917807">나가기</translation>
 <translation id="2679216653373462289">움직임 감지 센서 및 조도 센서 사용</translation>
+<translation id="2679292132982805454">Android에는 Google 세이프 브라우징과 같이 인터넷을 사용하는 동안 사용자를 보호해 주는 안전 기능이 내장되어 있으며, 사용자님이 방문하려고 한 사이트에서 <ph name="BEGIN_LINK" />최근에 멀웨어를 발견<ph name="END_LINK" />했습니다.</translation>
 <translation id="2679659833697380">정보가 기기에 저장됩니다.</translation>
 <translation id="2683195745483370038">다른 검색 결과가 표시됨</translation>
 <translation id="2686919536310834199">작성 지원 기능에 관한 의견을 보냅니다.</translation>
@@ -1152,7 +1157,6 @@
 <translation id="2931453528659195355">쇼핑 정보 관리</translation>
 <translation id="2933624813161016821">엠보싱 호일</translation>
 <translation id="2935726091208500473">탭 공유</translation>
-<translation id="293796669683825859">댓글</translation>
 <translation id="2938225289965773019"><ph name="PROTOCOL" /> 링크 열기</translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" />: 커서를 표시하려면 앱을 전환하거나, 페이지를 새로고침하거나, 뒤로 돌아가세요.</translation>
 <translation id="2940418897281183211">PNG 이미지</translation>
@@ -1175,15 +1179,14 @@
 <translation id="2967098518029543669">Google 계정에 저장</translation>
 <translation id="2970246374182665350">로그인되어 있는 동안에는 사용자가 받은편지함을 확인할 필요가 없도록 <ph name="DOMAIN" /> 도메인이 지원되는 사이트에서 <ph name="EMAIL" /> 주소를 확인할 수 있습니다. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">다시 실행(&amp;R)</translation>
-<translation id="2974468223369775963">이 IBAN은 Google 계정에 저장할 수 없습니다. 대신 이 기기의 Chrome에 저장됩니다. 다음에 이 IBAN을 사용할 때 Chrome에서 다시 확인합니다.</translation>
 <translation id="297667759942911166">탭 그룹에서 공동작업하세요</translation>
 <translation id="2977665033722899841"><ph name="ROW_NAME" />이(가) 현재 선택되어 있습니다. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">더 빠른 결제를 위해 이 카드의 CVC가 암호화되고 Google 계정에 저장됩니다.</translation>
 <translation id="2983666748527428214">시크릿 탭 열기</translation>
 <translation id="2985398929374701810">올바른 주소를 입력하세요.</translation>
 <translation id="2985848978986605722">왼쪽 또는 오른쪽 화살표 키를 사용하여 소스 링크를 탐색하세요.</translation>
 <translation id="2986485254770343131">카메라 파일 저장 중</translation>
 <translation id="2987034854559945715">일치하는 기능 없음</translation>
+<translation id="2988018669686457659">예비 렌더러</translation>
 <translation id="2989742184762224133">상단 듀얼 스테이플</translation>
 <translation id="2991174974383378012">웹사이트와 공유</translation>
 <translation id="299122504639061328">기본 검색엔진 및 사이트 검색 관리</translation>
@@ -1328,6 +1331,7 @@
 <translation id="3218181027817787318">상대</translation>
 <translation id="3218388919950135939">이러한 위험에 대해 제대로 알고 있다고 생각하는 경우에만 <ph name="BEGIN_LINK" />안전하지 않은 사이트<ph name="END_LINK" />를 방문하세요.</translation>
 <translation id="3219056262712778751">알 수 없는 오류로 인해 동영상이 손실되었습니다.</translation>
+<translation id="3222066309010235055">사전 렌더링: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">앱 실행용 트로버</translation>
 <translation id="3223425961342298674">위치가 허용되지 않음</translation>
 <translation id="3225277284238802910"><ph name="FIELD_1" /> 또는 <ph name="FIELD_2" /> 입력란은 필수 항목입니다.</translation>
@@ -1391,7 +1395,6 @@
 <translation id="3308006649705061278">조직 구성 단위(OU)</translation>
 <translation id="3310946375819654151">Chrome이 <ph name="APP_NAME" />에서 민감한 정보를 입력하려고 합니다.</translation>
 <translation id="3312952471765023168">업로드 완료</translation>
-<translation id="3323135197619890621">자동 완성을 사용 설정하여 더 쉽게 쇼핑하세요</translation>
 <translation id="3324687287337751929">4x6인치</translation>
 <translation id="3325568918769906282">내림차순</translation>
 <translation id="3325662270238538525">파일 이름, 파일 콘텐츠의 디지털 지문, 다운로드 소스, 메타데이터 등 최근 파일 액세스 및 수정 내역</translation>
@@ -1602,6 +1605,7 @@
 <translation id="3676592649209844519">기기 ID:</translation>
 <translation id="3677008721441257057">&lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt;을(를) 찾으셨나요?</translation>
 <translation id="3678029195006412963">요청을 서명할 수 없음</translation>
+<translation id="3678156199662914018">확장 프로그램: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">새 시크릿 창에서 페이지 열기(Ctrl-Shift-N)</translation>
 <translation id="3678914302246317895"><ph name="OTP_LENGTH" />자리 인증 코드 입력</translation>
 <translation id="3681007416295224113">인증서 정보</translation>
@@ -1638,6 +1642,7 @@
 <translation id="372429172604983730">이 오류를 일으키는 애플리케이션에는 바이러스 백신, 방화벽, 웹 필터링 또는 프록시 소프트웨어 등이 있습니다.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Tab을 누른 다음 Enter를 눌러 Slides에서 빠르게 새 Google 프레젠테이션 만들기</translation>
 <translation id="3727309136762649052">네임스페이스</translation>
+<translation id="3727473233247516571">뒤로-앞으로 캐시 서브프레임: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">Google 비밀번호 관리자를 MacOS 키체인과 함께 사용하려면 Chrome을 다시 실행한 다음 키체인 액세스를 허용하세요. 탭을 다시 실행하면 탭이 다시 열립니다.</translation>
 <translation id="3728173127485570463">Chrome 브라우저에서 비밀번호를 자동 완성하기 위해 더 이상 지문이 필요하지 않습니다.</translation>
 <translation id="3729811201279509483">수동으로 탭 추가</translation>
@@ -1735,6 +1740,7 @@
 <translation id="388632593194507180">모니터링 감지됨</translation>
 <translation id="3886948180919384617">스태커 3</translation>
 <translation id="3890664840433101773">이메일 추가</translation>
+<translation id="3892361780508447729">Android에는 Google 세이프 브라우징과 같이 인터넷을 사용하는 동안 사용자를 보호해 주는 안전 기능이 내장되어 있으며, 사용자님이 방문하려고 한 사이트에서 <ph name="BEGIN_LINK" />최근에 피싱을 발견<ph name="END_LINK" />했습니다. 피싱 사이트는 사용자를 속이기 위해 다른 사이트인 것처럼 가장합니다.<ph name="NEW_LINE" />평소에 안전한 사이트도 가끔은 공격자에 의해 해킹당할 수 있습니다. 세이프 브라우징 기능의 오류이며 이 사이트가 위험을 초래하고 있지 않다고 생각되면 <ph name="BEGIN_ERROR_LINK" />Google에 알려주시기 바랍니다<ph name="END_ERROR_LINK" />.</translation>
 <translation id="3892626428170730309">안전하게 여권 저장하기</translation>
 <translation id="3897092660631435901">메뉴</translation>
 <translation id="3901925938762663762">만료된 카드입니다.</translation>
@@ -1752,7 +1758,6 @@
 <translation id="3928806096717999469">수정, 새 창에서 열림</translation>
 <translation id="393417216277380082">움직임 감지 센서 및 조도 센서</translation>
 <translation id="3937640725563832867">인증서 발행기관 대체 이름</translation>
-<translation id="3938243129430544357">자동 완성으로 안전하게 결제하기</translation>
 <translation id="3939773374150895049">CVC 대신 WebAuthn을 사용하시겠습니까?</translation>
 <translation id="3941630233824954464">필수 재인증 사용 설정</translation>
 <translation id="3942048175062210325">파일을 다시 열어보세요.</translation>
@@ -1815,7 +1820,6 @@
 <translation id="4042611013811262481">레시피 또는 식단에 맞춰 식료품 목록을 만들어 줘.</translation>
 <translation id="4045070493270310437">탭 다시 열기</translation>
 <translation id="4045226534284799755">Microsoft 계정에 로그인한 후 다시 시도해 주세요.</translation>
-<translation id="4045441967987592849">다시 열기</translation>
 <translation id="4047351652147966654">18x24인치</translation>
 <translation id="404831776305217138">ID가 "<ph name="EXTENSION_ID" />"인 확장 프로그램의 업데이트 URL이 잘못되었거나 지원되지 않는 스키마를 사용합니다. 지원되는 스키마는 <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" />, <ph name="FILE_SCHEME" />입니다.</translation>
 <translation id="4050392779074832022">Google 제품에서 사용할 수 있습니다.</translation>
@@ -1843,7 +1847,6 @@
 <translation id="4084219288110917128">봉투 C1</translation>
 <translation id="4085326869263783566">글쓰기 도우미. 탭하고 Enter를 눌러 여세요</translation>
 <translation id="4085778582400064057">파란색 2</translation>
-<translation id="4085859451613666999">카드가 Google 계정에 저장되므로 향후 구매 시 자동 완성할 수 있습니다.</translation>
 <translation id="4088981014127559358">첫 번째 면 이미지 Y 시프트</translation>
 <translation id="4089152113577680600">트레이 14</translation>
 <translation id="4092349052316400070">주소 입력</translation>
@@ -1904,6 +1907,7 @@
 <translation id="4176463684765177261">사용 중지됨</translation>
 <translation id="4178863275556660738">카드 이외의 결제 수단으로 결제</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">방문하려고 한 사이트의 공격자가 속임수를 써서 소프트웨어를 설치하거나 비밀번호, 전화번호, 신용카드 번호 등을 공개하도록 유도할 수 있습니다. Android에서는 안전한 위치로 돌아갈 것을 적극 권장합니다. <ph name="BEGIN_LEARN_MORE_LINK" />이 경고에 대해 자세히 알아보기<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">안전하게 리드레스 번호 업데이트하기</translation>
 <translation id="4186035307311647330">가격 추적 취소</translation>
 <translation id="4191334393248735295">길이</translation>
@@ -2139,7 +2143,6 @@
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{1년 전 생성됨}other{{NUM_YEARS}년 전 생성됨}}</translation>
 <translation id="4541810033354695636">증강 현실</translation>
 <translation id="4542971377163063093">트레이 6</translation>
-<translation id="4543072026714825470">다음번에 더 빠르게 결제할 수 있도록 Google 계정에 카드 및 청구서 수신 주소를 저장하세요.</translation>
 <translation id="4546730006268514143">전송 시간 초과</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{1일 전 생성됨}other{{NUM_DAYS}일 전 생성됨}}</translation>
 <translation id="4550087677305533997">승객</translation>
@@ -2158,6 +2161,7 @@
 <translation id="459089498662672729"><ph name="ORIGIN_NAME" />에서 이 위치로 붙여넣기는 관리자 정책에 따라 권장되지 않습니다.</translation>
 <translation id="4592951414987517459"><ph name="DOMAIN" />에 대한 연결은 최신 암호화 기술을 사용하여 암호화됩니다.</translation>
 <translation id="4594403342090139922">삭제 실행 취소(&amp;U)</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 종료하고 다운로드를 보려면 |<ph name="ACCELERATOR" />| 키를 누르세요.</translation>
 <translation id="4598556348158889687">저장용량 관리</translation>
 <translation id="4599572944836204718">카드를 저장하면 Google Pay로 더 빠르게 결제할 수 있습니다. 카드 세부정보는 Google 월렛에 암호화되어 저장됩니다.</translation>
 <translation id="4603727370377253901">항공편 예약</translation>
@@ -2196,6 +2200,7 @@
 <translation id="4668929960204016307">,</translation>
 <translation id="4670064810192446073">가상 현실</translation>
 <translation id="4671339777629075741">봉투 DL</translation>
+<translation id="4673368870541813206">웹페이지에서 데이터를 전송함</translation>
 <translation id="4675391562155186035">패스키 • 내 Chrome 프로필</translation>
 <translation id="467662567472608290">이 서버가 <ph name="DOMAIN" />임을 입증할 수 없으며 서버의 보안 인증서에 오류가 있습니다. 서버를 잘못 설정했거나 불법 사용자가 연결을 가로채고 있기 때문일 수 있습니다.</translation>
 <translation id="4677585247300749148"><ph name="URL" />에서 접근성 이벤트에 응답하려고 합니다</translation>
@@ -2217,7 +2222,6 @@
 <translation id="4704745399240123930">이 판매자가 허용하지 않는 카드(예: 가상 카드)는 사용 중지됩니다.</translation>
 <translation id="4705573018059932476"><ph name="PROVIDER_ORIGIN" />을(를) 사용하는 사이트에서 <ph name="AUTHENTICATOR" />로 인증하도록 선택했습니다. 이 제공업체에서 결제 방식에 관한 정보를 저장했을 수 있으며 직접 <ph name="LINK_TEXT" />할 수 있습니다.</translation>
 <translation id="4708268264240856090">연결이 끊김</translation>
-<translation id="4710249055485272920">이 정보를 찾을 수 없습니다</translation>
 <translation id="4711628883879888561">탭 그룹에서 공동작업하기</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
 <translation id="4714279348049646935">학점 시간, 과정 수준, 학점 가중치를 적용해서 내 GPA를 계산해 줘.</translation>
@@ -2431,7 +2435,6 @@
 <translation id="5021557570875267742">Chrome으로 가격 추적</translation>
 <translation id="502229363433123770">안전하게 리드레스 넘버 저장하기</translation>
 <translation id="5023310440958281426">관리자 정책을 확인하세요.</translation>
-<translation id="5024171724744627792">카드를 저장하면 더 빠르게 결제할 수 있습니다. 카드 세부정보는 Google 계정에 암호화되어 저장됩니다.</translation>
 <translation id="5026121202864677765">자기소개서 작성해 줘</translation>
 <translation id="5030338702439866405">발급 기관</translation>
 <translation id="503069730517007720">'<ph name="SOFTWARE_NAME" />'의 루트 인증서가 필요하지만 설치되어 있지 않습니다. IT 관리자가 '<ph name="SOFTWARE_NAME" />'의 설정 안내에 따라 이 문제를 해결해야 합니다. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2469,6 +2472,7 @@
 <translation id="5089810972385038852">시/도</translation>
 <translation id="5093232627742069661">Z 폴드</translation>
 <translation id="5093417502834168387">로그인하는 데 문제가 있나요? 다른 방법 시도</translation>
+<translation id="5093569275467863761">시크릿 모드 뒤로-앞으로 캐시 서브프레임: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">이 서버가 <ph name="DOMAIN" />임을 입증할 수 없으며 Chromium에서 신뢰하는 보안 인증서가 아닙니다. 서버를 잘못 설정했거나 불법 사용자가 연결을 가로채고 있기 때문일 수 있습니다.</translation>
 <translation id="5096066272198024688">정보 저장 중...</translation>
 <translation id="5097099694988056070">CPU/RAM 사용 등의 기기 통계</translation>
@@ -2593,6 +2597,7 @@
 <translation id="5286195392366054103">이 정책에는 <ph name="MAX_URL_PATTERNS_LIMIT" />개가 넘는 URL 패턴이 있습니다. URL 패턴 중 첫 <ph name="MAX_URL_PATTERNS_LIMIT" />개만 사용됩니다.</translation>
 <translation id="5288108484102287882">정책 값 유효성 검사 결과 경고가 발생했습니다.</translation>
 <translation id="5289384342738547352">여러 문서 처리</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 다운로드가 시작되었습니다. 확인하려면 |<ph name="ACCELERATOR" />| 키를 누르세요.</translation>
 <translation id="5293160437421672778">가족이 방문하기에 적합하고 예약도 가능한 식당을 찾아 줘. 어린이 메뉴가 있고 캐주얼한 분위기여야 해.</translation>
 <translation id="5298618990685278995">최초 초안</translation>
 <translation id="5299298092464848405">정책을 파싱하는 중 오류 발생</translation>
@@ -2727,6 +2732,7 @@
 <translation id="5512381366239323820">카메라 파일</translation>
 <translation id="5513528801833998679">기기 로그인 사용</translation>
 <translation id="5515388687005870733">55x85mm</translation>
+<translation id="5517076320656040650">Android에는 Google 세이프 브라우징과 같이 인터넷을 사용하는 동안 사용자를 보호해 주는 안전 기능이 내장되어 있으며, 세이프 브라우징에서는 사용자님이 방문하려고 한 사이트에서 최근에 <ph name="BEGIN_LINK" />위험한 소프트웨어를 발견<ph name="END_LINK" />했습니다.</translation>
 <translation id="5519516356611866228">변경사항 포함</translation>
 <translation id="5519696598216267194">용지(천공)</translation>
 <translation id="5520105693415771152">최신 정보가 표시되지 않나요? 제공업체에 문의하여 업데이트하세요.</translation>
@@ -2747,6 +2753,7 @@
 <translation id="5541546772353173584">이메일 추가</translation>
 <translation id="5543452229212526547">텍스트와 작성 중인 페이지의 콘텐츠 및 URL이 Google로 전송됩니다. 인적 검토자가 AI를 개선하기 위해 내 콘텐츠를 사용하지 않습니다. 조직에서 언제든지 이 설정을 변경할 수 있습니다.</translation>
 <translation id="5543722831081909240">180도</translation>
+<translation id="554517701842997186">렌더러</translation>
 <translation id="5546252337258681768">기기가 잠금 해제됨</translation>
 <translation id="5548606607480005320">안전 확인</translation>
 <translation id="554868699913876106">5km 달리기를 위한 8주 훈련 일정을 작성해 줘</translation>
@@ -2767,6 +2774,7 @@
 <translation id="5572434905385510939">22x28인치</translation>
 <translation id="5573090972398558474">조직에서 시크릿 모드의 이 페이지를 차단했습니다.</translation>
 <translation id="5573641252776268565">여권 수정</translation>
+<translation id="5575473780076478375">시크릿 모드 확장 프로그램: <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">유효기간 월을 확인한 후 다시 시도해 주세요.</translation>
 <translation id="5582453333200265572">신분증을 업데이트하시겠습니까?</translation>
 <translation id="5583442610070676234">비교 테이블 <ph name="COMPARE_SET_NAME" />에 관한 추가 작업</translation>
@@ -2838,7 +2846,6 @@
 <translation id="5701381305118179107">가운데</translation>
 <translation id="57094364128775171">강력한 비밀번호 추천...</translation>
 <translation id="570953204696852961">빨간색 3</translation>
-<translation id="5710907191777451677">대신 Chrome의 Gemini에게 물어보세요</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">저장된 보안 코드를 삭제하시겠습니까?</translation>
 <translation id="5715918316982363436">이 기기의 창 <ph name="WINDOW_COUNT" />개에 탭 <ph name="TAB_COUNT" />개</translation>
@@ -2855,7 +2862,6 @@
 <translation id="5725797473946373607">다음에 이 대화상자를 표시하지 않음</translation>
 <translation id="5728246486828755318">고급 프린터 기능 사용을 요청할 수 있음</translation>
 <translation id="5730040223043577876">다른 사이트에서 비밀번호를 재사용했다면 비밀번호를 재설정하는 것이 좋습니다.</translation>
-<translation id="5731983613206445054">향상된 자동 완성 기능을 개선하는 데 참여하고 있습니다</translation>
 <translation id="5735174108294025227">여기에 인증된 이메일 주소가 표시됩니다</translation>
 <translation id="573555826359077410">양식 만들기 버튼, Google Forms에서 새 양식을 빠르게 만들려면 활성화하세요.</translation>
 <translation id="5738385766833540397">추적 중인 제품의 가격 인하 알림을 받을 방법 관리</translation>
@@ -3011,6 +3017,7 @@
 <translation id="6008122969617370890">N-to-1 순서</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Google 암호화로 정보를 보호할 수 있습니다.</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 다운로드가 시작되었습니다. 확인하려면 상단에서 드래그한 후 뒤로 버튼을 터치하세요.</translation>
 <translation id="6014801569448771146">비밀번호 확인</translation>
 <translation id="6014851866995737824">'사용' 또는 '사용 안함' 목록이 없으므로 무시되었습니다.</translation>
 <translation id="6015796118275082299">연도</translation>
@@ -3052,6 +3059,7 @@
 <translation id="6060009363608157444">잘못된 DnsOverHttps 모드입니다.</translation>
 <translation id="6062405040252994646">도구</translation>
 <translation id="6062937464449575061">가격 추적 취소</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">AI 모드로 이 탭에 관해 질문하기</translation>
 <translation id="6070432475334343308"><ph name="CLOUD_PROVIDER" />의 <ph name="FOLDER_NAME" />에 하나 이상의 파일이 업로드되지 않았습니다.</translation>
 <translation id="6071503852498277813">콘텐츠 북마크 파서 서비스</translation>
@@ -3156,7 +3164,6 @@
 <translation id="6246382863801034910">차량</translation>
 <translation id="6246868321321344665">조직에서 직장 프로필과 개인 프로필 모두의 비밀번호, 방문 기록과 같은 인터넷 사용 기록을 볼 수 있습니다.</translation>
 <translation id="6247135136978128662">기기 가입됨</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" /> 님이 <ph name="TAB_TITLE" /> 탭을 변경했습니다.</translation>
 <translation id="6248988683584659830">설정 검색</translation>
 <translation id="6251906504834538140">{0,plural, =1{파일 이동 차단됨}other{파일 <ph name="FILE_COUNT" />개의 이동 차단됨}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, Tab을 누른 다음 Enter를 눌러 Chrome에서 다운로드한 파일 관리</translation>
@@ -3183,6 +3190,7 @@
 <translation id="6287497864845330943">창 <ph name="WINDOW_NUMBER" /> · 탭 <ph name="NUM_TABS" />개</translation>
 <translation id="628877850550444614">할인 제품 찾음</translation>
 <translation id="6289939620939689042">페이지 색상</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 다운로드가 시작되었습니다. 확인하려면 |<ph name="ACCELERATOR" />| 키를 길게 누르세요.</translation>
 <translation id="6292819926564202163">Chrome의 검색엔진</translation>
 <translation id="6293309776179964942">JIS B5</translation>
 <translation id="6295618774959045776">CVC:</translation>
@@ -3193,6 +3201,7 @@
 <translation id="6305205051461490394"><ph name="URL" />에 연결할 수 없습니다.</translation>
 <translation id="6306713302480826305">이 기기와 다른 로그인된 기기에서 주소가 삭제됩니다.</translation>
 <translation id="6307968763353904914">지금은 은행에서 이 결제 수단을 위한 가상 카드를 제공할 수 없지만 <ph name="CARD_LABEL" /> 카드를 사용하여 온라인에서 결제할 수는 있습니다.</translation>
+<translation id="6308458746221711905">방문하려고 한 사이트의 공격자가 비밀번호, 사진, 메시지, 신용카드 번호 등을 도용하거나 삭제하는 유해한 소프트웨어를 설치할 수도 있습니다. Android에서는 안전한 위치로 돌아갈 것을 적극 권장합니다. <ph name="BEGIN_LEARN_MORE_LINK" />이 경고에 대해 자세히 알아보기<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">주제에 대한 퀴즈를 내줘</translation>
 <translation id="6311410654831092784">카드 용지</translation>
 <translation id="6311642842034740437">이름이 지정된 위치</translation>
@@ -3239,7 +3248,6 @@
 <translation id="6366710531182496394">왼쪽 듀얼 스테이플</translation>
 <translation id="6367196786591004737">항목 삭제</translation>
 <translation id="6370022303958842211">로그인(로그인 실패 이유 포함), 로그아웃, 잠금, 잠금 해제와 같은 기기 액세스 작업</translation>
-<translation id="6374469231428023295">다시 시도</translation>
 <translation id="6374865374745447009">창 관리</translation>
 <translation id="6376881782310775282">이 애플리케이션의 개발 서버에 연결할 수 없습니다.</translation>
 <translation id="6377268785556383139">'<ph name="SEARCH_TEXT" />' 검색결과 1개</translation>
@@ -3289,6 +3297,7 @@
 <translation id="6446608382365791566">자세한 정보 추가</translation>
 <translation id="6447842834002726250">쿠키</translation>
 <translation id="6448371595882710519">데이터 컨트롤에 관해 자세히 알아보기</translation>
+<translation id="6449111415641327648">직접 질문하기</translation>
 <translation id="6450077999570164268">Quarto</translation>
 <translation id="6450212216969386944">봉투 Chou 40</translation>
 <translation id="6451458296329894277">양식 다시 제출 확인</translation>
@@ -3321,6 +3330,7 @@
 <translation id="6506936645890046535">쿠키 액세스를 요청할 수 있음</translation>
 <translation id="6506959208958864820">봉투</translation>
 <translation id="6507117483253822672">웹 어디에서나 더욱 자신 있게 작성하세요</translation>
+<translation id="6508261954199872201">애플리케이션:<ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Chrome 다시 시작하기</translation>
 <translation id="6513005815064132016">카메라 위치 추적을 요청할 수 있음</translation>
 <translation id="6516242269547757923">은행 앱 없이 Chrome에서 결제하세요.</translation>
@@ -3368,7 +3378,6 @@
 <translation id="6595495738567740002">이 기기에서 Google 쿠키를 삭제하려면 <ph name="BEGIN_LINK" />Chrome에서 로그아웃<ph name="END_LINK" />하세요.</translation>
 <translation id="6596816719288285829">IP 주소</translation>
 <translation id="6597665340361269064">90도</translation>
-<translation id="6599642189720630047">추적 중인 제품</translation>
 <translation id="6613742613135780554">손 추적</translation>
 <translation id="6613866251791999074">Chrome의 검색엔진에 관해 자세히 알아보기</translation>
 <translation id="6615297766614333076">스태커 2</translation>
@@ -3430,7 +3439,6 @@
 <translation id="6704458454638854812">'custom_size' 속성이 설정되어 있으므로 속성 이름이 'custom'이어야 합니다.</translation>
 <translation id="670477556876354552">다시 시작해야 함</translation>
 <translation id="6706210727756204531">범위</translation>
-<translation id="6706678697074905703">이 IBAN은 Google 계정에 저장할 수 없습니다. 대신 이 기기의 Chrome에 저장됩니다.</translation>
 <translation id="6707388108229299854">모든 기기에서 이 주소를 가져오려면 본인 인증을 진행하세요</translation>
 <translation id="6710213216561001401">이전</translation>
 <translation id="6710594484020273272">&lt;검색어 입력&gt;</translation>
@@ -3483,7 +3491,6 @@
 <translation id="6798066466127540426">목록에 유효한 검색 공급자가 없습니다.</translation>
 <translation id="6798460514924505775">봉투 Chou 3</translation>
 <translation id="6799145206637008376">이 가상 카드의 CVC 입력</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" />님이 <ph name="TAB_TITLE" /> 탭을 추가했습니다.</translation>
 <translation id="6801920212017470190">이동 중에도 모든 가격 인하 소식을 받으세요.</translation>
 <translation id="6805030849054648206">봉투 B6/C4</translation>
 <translation id="6808579246645021886">공유된 탭 및 파일</translation>
@@ -3510,7 +3517,6 @@
 <translation id="6849023911358004088">보안 설정 관리 버튼, Chrome 설정에서 세이프 브라우징 등을 관리하려면 활성화하세요.</translation>
 <translation id="6850286078059909152">텍스트 색상</translation>
 <translation id="6852204201400771460">앱을 새로고침하시겠습니까?</translation>
-<translation id="6854691830678097752">더 빠르게 결제하려면 계정(<ph name="ACCOUNT_EMAIL" />)에 이 CVC를 저장하세요.</translation>
 <translation id="6858034839887287663">A2x4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" />(이 브라우저)</translation>
 <translation id="6860888819347870819">PIP 모드 입력을 요청할 수 있습니다</translation>
@@ -3561,7 +3567,6 @@
 <translation id="6935077351544118151">이제 Google 월렛에서 포인트 카드를 자동 완성할 수 있습니다</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />입니다. 일부 사이트는 다음 방문 시 로드 속도가 느려질 수 있습니다.</translation>
 <translation id="6936976777388162184">번들 기기이므로 Kiosk &amp; Signage 업그레이드에 등록할 수 없습니다.</translation>
-<translation id="6942444979237658241">댓글 - <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304"><ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" />에서 관리하지 않는 사이트에 비밀번호를 입력했습니다. 계정을 안전하게 보호하려면 다른 앱과 사이트에서 동일한 비밀번호를 재사용하지 마세요.</translation>
 <translation id="6945116087771548601">다운로드로 이동</translation>
 <translation id="6948051842255602737">게임 종료, 점수는 <ph name="SCORE" />점입니다.</translation>
@@ -3612,7 +3617,6 @@
 <translation id="7011763495818914549">신분증</translation>
 <translation id="7012363358306927923">China UnionPay</translation>
 <translation id="7013835112918108252">마우스 잠금 및 사용을 요청할 수 있음</translation>
-<translation id="7013844825046560088">Chrome에서 사용자가 기능을 사용하는 방식(예: 사용자의 요청 및 추천을 수락하거나 무시할 때의 동작)을 기록합니다.</translation>
 <translation id="7014741021609395734">확대/축소 수준</translation>
 <translation id="7016016144157344115">창 <ph name="WINDOW_NUMBER" /> · 탭 1개</translation>
 <translation id="7016992613359344582">이러한 금액 청구는 일회성이거나 반복적일 수 있으며 불분명한 방식으로 이루어질 수도 있습니다.</translation>
@@ -3726,7 +3730,6 @@
 <translation id="721197778055552897">이 문제에 대해 <ph name="BEGIN_LINK" />자세히 알아보기<ph name="END_LINK" /></translation>
 <translation id="7213191991901907140">경험을 공유해 주세요</translation>
 <translation id="7219179957768738017"><ph name="SSL_VERSION" /> 연결입니다.</translation>
-<translation id="7219197639442810756">Gemini 추천</translation>
 <translation id="7220786058474068424">처리 중</translation>
 <translation id="7221855153210829124">알림 표시</translation>
 <translation id="7222232353993864120">이메일 주소</translation>
@@ -3786,6 +3789,7 @@
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">연결 도움말</translation>
 <translation id="7328315434053660512">보안 시크릿 창 열기</translation>
+<translation id="7332053360324989309">전용 작업자: <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">기기 로컬 계정 재정의</translation>
 <translation id="7334320624316649418">재정렬 다시 실행(&amp;R)</translation>
 <translation id="7335157162773372339">카메라 사용을 요청할 수 있음</translation>
@@ -3858,6 +3862,7 @@
 <translation id="742435751935045381">직장 프로필에 설치된 앱 및 확장 프로그램</translation>
 <translation id="7425037327577270384">글쓰기 도우미</translation>
 <translation id="7426745633088095666">공유된 탭</translation>
+<translation id="7427348830195639090">백그라운드 페이지: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">Executive</translation>
 <translation id="7430649113830485349">주요 작업 검토</translation>
 <translation id="7432774160230062882">Chromium에서 결제 정보를 입력할 수 있도록 본인임을 인증하세요.</translation>
@@ -3982,6 +3987,7 @@
 <translation id="7627785503571172573">사진(필름)</translation>
 <translation id="762844065391966283">한 번에 하나씩</translation>
 <translation id="7629058630148860366">직장 주소</translation>
+<translation id="7629827748548208700">탭: <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">URL은 https여야 합니다.</translation>
 <translation id="7633909222644580952">성능 데이터 및 비정상 종료 보고서</translation>
 <translation id="7634963626477752453"><ph name="FOLDER_NAME" /> 폴더에 저장되었습니다.</translation>
@@ -4149,6 +4155,7 @@
 <translation id="7892865709991296481">결제 설정</translation>
 <translation id="7894280532028510793">철자가 올바르다면 <ph name="BEGIN_LINK" />네트워크 진단을 실행<ph name="END_LINK" />해 보세요.</translation>
 <translation id="7901831439558593470">봉투 7 x 9 in</translation>
+<translation id="7903925330883316394">유틸리티: <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">비밀번호를 사용하면 온라인에 비밀번호가 게시된 경우 Chromium에서 경고를 표시합니다. 이렇게 하면 비밀번호 및 사용자 이름이 암호화되어 Google을 포함해 누구도 읽을 수 없습니다.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{1시간 전 생성됨}other{{NUM_HOURS}시간 전 생성됨}}</translation>
 <translation id="7908648876066812348">가상 카드 사용 설정 중</translation>
@@ -4198,7 +4205,6 @@
 <translation id="7968982339740310781">세부정보 보기</translation>
 <translation id="7972714317346275248">PKCS #1 SHA-384(RSA 암호화 사용)</translation>
 <translation id="7976214039405368314">요청 횟수가 너무 많음</translation>
-<translation id="7977029776654598145">사용 시</translation>
 <translation id="7977538094055660992">출력 기기</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{<ph name="TIME_COUNT" />분 전}=1{<ph name="TIME_COUNT" />시간 전}other{<ph name="TIME_COUNT" />일 전}}</translation>
 <translation id="798134797138789862">가상 현실 기기 및 데이터의 사용을 요청할 수 있음</translation>
@@ -4229,6 +4235,7 @@
 <translation id="8028993641010258682">크기</translation>
 <translation id="8029829038322015001">빨간색 1</translation>
 <translation id="8032546467100845887">투명</translation>
+<translation id="8035059678007243127">시크릿 모드 뒤로-앞으로 캐시 페이지: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">펜</translation>
 <translation id="803703704549420287">필터 지우기</translation>
 <translation id="8037117624646282037">최근에 기기를 사용한 사용자</translation>
@@ -4247,6 +4254,7 @@
 <translation id="8075588646978457437">접착지</translation>
 <translation id="8075736640322370409">빠르게 새 Google 시트 만들기</translation>
 <translation id="8075898834294118863">사이트 설정 관리</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" />이(가) 전체 화면 모드입니다. 종료하고 다운로드를 확인하려면 상단에서 드래그한 후 뒤로 버튼을 터치하세요.</translation>
 <translation id="8076492880354921740">탭</translation>
 <translation id="8077465698530018904">선택한 영역 삭제</translation>
 <translation id="8077669823243888800">봉투 Chinese #8</translation>
@@ -4394,6 +4402,7 @@
 <translation id="8312841338723044391">라이브</translation>
 <translation id="8314036873065514376">판매자 이름</translation>
 <translation id="8316555157357957253">지금 사용 중</translation>
+<translation id="8318680582681577962">시크릿 모드 PDF 서브프레임: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">확장된 키 사용</translation>
 <translation id="831997045666694187">저녁</translation>
 <translation id="8321448084834652864">언제든지 Chromium 설정에서 검색엔진을 변경할 수 있습니다.</translation>
@@ -4452,6 +4461,7 @@
 <translation id="8406071103346257942">비밀번호 입력 시 화면 잠금 사용 중지</translation>
 <translation id="8407618705357144341">Microsoft Entra 가입:</translation>
 <translation id="8409413588194360210">결제 핸들러</translation>
+<translation id="8410622133567216434">특정 웹사이트에서 방문한 페이지에서 전송한 콘텐츠(예: 백그라운드 요청, 양식 항목, 프롬프트)가 분석을 위해 Google Cloud 또는 서드 파티로 전송됩니다. 조직의 정책에 따라 데이터에서 민감한 콘텐츠를 검사하거나 관리자가 검토할 수 있도록 데이터를 저장할 수 있습니다.</translation>
 <translation id="8410956920192583322">월별 또는 4회 할부</translation>
 <translation id="8412145213513410671">비정상 종료(<ph name="CRASH_COUNT" />회)</translation>
 <translation id="8412392972487953978">동일한 암호를 두 번 입력해야 합니다.</translation>
@@ -4534,6 +4544,7 @@
 <translation id="854892890027593466">봉투 C6/C5</translation>
 <translation id="8554010658308662631">더보기</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{권한 재설정}other{권한 재설정}}</translation>
+<translation id="8556453936280060080">인증서가 취약한 키를 사용하므로 지금은 <ph name="SITE" />에 방문할 수 없습니다. 네트워크 오류 및 공격은 대개 일시적이므로, 잠시 후 이 페이지가 정상적으로 작동할 수 있습니다.</translation>
 <translation id="8557066899867184262">CVC는 카드 뒷면에 있습니다.</translation>
 <translation id="8558347880669160417">현재 카메라 및 마이크 허용됨</translation>
 <translation id="8559762987265718583">기기의 날짜와 시간(<ph name="DATE_AND_TIME" />)이 잘못되어 <ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" />에 대한 비공개 연결을 설정할 수 없습니다.</translation>
@@ -4559,6 +4570,7 @@
 <translation id="8601206103050338563">TLS WWW 클라이언트 인증</translation>
 <translation id="8604103095921958091">선구매 후지불 서비스 약관 화면이 전체 높이로 열렸습니다.</translation>
 <translation id="8605014984308506350">HTTPS를 지원하지 않는 사이트이며 현재 격리 모드를 사용하고 있기 때문에 이 경고가 표시되었습니다. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">시크릿 모드 애플리케이션:<ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">기기 사용 여부</translation>
 <translation id="8619130384334725124">현재 기본값</translation>
 <translation id="8620276786115098679">봉투 Kaku 7</translation>
@@ -4616,7 +4628,6 @@
 <translation id="8719528812645237045">상단 다공 펀칭</translation>
 <translation id="8722929331701811374">편지지(레터헤드)</translation>
 <translation id="8724824364712796726">봉투 B6</translation>
-<translation id="8725066075913043281">다시 시도하기</translation>
 <translation id="8726549941689275341">페이지 크기:</translation>
 <translation id="8730621377337864115">완료</translation>
 <translation id="8731268612289859741">보안 코드</translation>
@@ -4699,6 +4710,7 @@
 <translation id="885730110891505394">Google과 공유</translation>
 <translation id="8858065207712248076">다른 사이트에서 비밀번호를 재사용했다면 <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> 비밀번호를 재설정하는 것이 좋습니다.</translation>
 <translation id="885906927438988819">철자가 올바르다면 <ph name="BEGIN_LINK" />Windows 네트워크 진단을 실행<ph name="END_LINK" />해 보세요.</translation>
+<translation id="8859174528519900719">서브프레임: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">이 정보를 Google 월렛에 저장할 수 없습니다. 대신 이 기기의 Chrome에 저장됩니다. 다음에 사용할 때 Chrome에서 월렛에 저장할지 묻습니다.</translation>
 <translation id="8863218129525348270">다음번에 더 빠르게 결제할 수 있도록 기기에 카드를 저장하세요</translation>
 <translation id="8866481888320382733">정책 설정을 파싱하는 중 오류 발생</translation>
@@ -4732,6 +4744,7 @@
 <translation id="8910898109640902752">8x10인치</translation>
 <translation id="8912362522468806198">Google 계정</translation>
 <translation id="8914504000324227558">Chrome 다시 시작</translation>
+<translation id="8916476537757519021">시크릿 모드 서브프레임: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">가상 카드용 CVC</translation>
 <translation id="8919895429178014996">모든 항목 숨기기</translation>
 <translation id="8919989290032064330">결제 수단 자동 완성을 위해 본인 인증을 하시겠습니까?</translation>

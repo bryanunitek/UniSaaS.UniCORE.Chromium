@@ -44,6 +44,7 @@
 #include "third_party/blink/renderer/core/svg/svg_svg_element.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+#include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 
 namespace blink {
 
@@ -168,12 +169,7 @@ void SMILTimeContainer::TimingUpdate::HandleEvents(
 }
 
 SMILTimeContainer::SMILTimeContainer(SVGSVGElement& owner)
-    : frame_scheduling_state_(kIdle),
-      started_(false),
-      paused_(false),
-      should_dispatch_events_(!SVGImage::IsInSVGImage(&owner)),
-      document_order_indexes_dirty_(false),
-      is_updating_intervals_(false),
+    : should_dispatch_events_(!SVGImage::IsInSVGImage(&owner)),
       wakeup_timer_(
           owner.GetDocument().GetTaskRunner(TaskType::kInternalDefault),
           this,
@@ -469,7 +465,7 @@ bool SMILTimeContainer::AnimationsDisabled() const {
 }
 
 void SMILTimeContainer::UpdateDocumentOrderIndexes() {
-  unsigned timing_element_count = 0;
+  wtf_size_t timing_element_count = 0;
   for (SVGSMILElement& element :
        Traversal<SVGSMILElement>::DescendantsOf(OwnerSVGElement()))
     element.SetDocumentOrderIndex(timing_element_count++);

@@ -13,37 +13,31 @@
 #include <vector>
 
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/strings/strcat.h"
 #include "base/values.h"
 #include "build/branding_buildflags.h"
 #include "build/build_config.h"
+#include "chrome/browser/autofill/autofill_client_util.h"
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/commerce/shopping_service_factory.h"
-#include "chrome/browser/compose/compose_enabling.h"
 #include "chrome/browser/contextual_cueing/features.h"
-#include "chrome/browser/contextual_tasks/contextual_tasks_context_service.h"
-#include "chrome/browser/dictation/dictation_keyed_service.h"
-#include "chrome/browser/dictation/features.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
-#include "chrome/browser/password_manager/chrome_password_change_service.h"
-#include "chrome/browser/password_manager/password_change_service_factory.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
-#include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
 #include "chrome/browser/preloading/preloading_features.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ssl/https_upgrades_util.h"
-#include "chrome/browser/subscription_eligibility/subscription_eligibility_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/hats/hats_service.h"
@@ -62,6 +56,7 @@
 #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
 #include "chrome/browser/ui/webui/settings/about_handler.h"
 #include "chrome/browser/ui/webui/settings/accessibility_main_handler.h"
+#include "chrome/browser/ui/webui/settings/agents_handler.h"
 #include "chrome/browser/ui/webui/settings/appearance_handler.h"
 #include "chrome/browser/ui/webui/settings/browser_lifetime_handler.h"
 #include "chrome/browser/ui/webui/settings/device_tab_visibility_handler.h"
@@ -111,7 +106,6 @@
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
-#include "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
 #include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
 #include "components/autofill/core/browser/permissions/device_reauth_util.h"
 #include "components/autofill/core/browser/studies/autofill_experiments.h"
@@ -121,18 +115,13 @@
 #include "components/commerce/core/commerce_feature_list.h"
 #include "components/commerce/core/feature_utils.h"
 #include "components/commerce/core/shopping_service.h"
-#include "components/compose/core/browser/compose_features.h"
 #include "components/content_settings/core/common/features.h"
-#include "components/contextual_tasks/public/features.h"
 #include "components/contextual_tasks/public/prefs.h"
 #include "components/favicon_base/favicon_url_parser.h"
 #include "components/history/core/browser/features.h"
 #include "components/metrics/metrics_reporting_choice_service.h"
-#include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/password_manager/core/common/password_manager_features.h"
 #include "components/performance_manager/public/features.h"
-#include "components/personal_context/core/personal_context_eligibility_service.h"
-#include "components/personal_context/core/personal_context_types.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
@@ -143,9 +132,7 @@
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/strings/grit/components_strings.h"
-#include "components/subscription_eligibility/subscription_eligibility_service.h"
 #include "components/sync/base/features.h"
-#include "components/wallet/core/browser/walletable_permission_utils.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -210,28 +197,7 @@
 #include "chrome/browser/ui/webui/settings/mac_system_settings_handler.h"
 #endif
 
-#if BUILDFLAG(IS_WIN)
-#include "chrome/install_static/install_util.h"
-#endif  // BUILDFLAG(IS_WIN)
-
 namespace settings {
-
-namespace {
-
-std::string_view GetAiSettingsSection(
-    Profile* profile,
-    const glic::GlicEnabling::ProfileEnablement& enablement) {
-  // Profiles without a GlicKeyedService (shown via
-  // kAiSettingsPageForceAvailable) get the Gemini section from
-  // GetGlicProviderSpec()'s fallback.
-  return enablement.ShouldShowSettingsPage()
-             ? glic::GetGlicProviderSpec(profile).GetSettingsSectionId()
-             : "";
-}
-
-}  // namespace
-
-using optimization_guide::UserVisibleFeatureKey;
 
 // static
 void SettingsUI::RegisterProfilePrefs(
@@ -264,7 +230,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   AddSettingsPageUIHandler(std::make_unique<BrowserLifetimeHandler>());
   AddSettingsPageUIHandler(
       std::make_unique<ClearBrowsingDataHandler>(web_ui, profile));
-  AddSettingsPageUIHandler(std::make_unique<SafetyHubHandler>(profile));
+  if (!settings_utils::IsGuest(profile)) {
+    AddSettingsPageUIHandler(std::make_unique<SafetyHubHandler>(profile));
+  }
   if (base::FeatureList::IsEnabled(syncer::kDeviceTabVisibilitySettings)) {
     AddSettingsPageUIHandler(
         std::make_unique<DeviceTabVisibilityHandler>(profile));
@@ -408,35 +376,12 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
       "enableKeyboardLockPrompt",
       settings_utils::IsKeyboardLockContentSettingEnabled());
 
-#if BUILDFLAG(ENABLE_COMPOSE)
-  const bool compose_enabled = ComposeEnabling::IsEnabledForProfile(profile);
-  const bool compose_visible = ComposeEnabling::IsSettingVisible(profile);
-#else
-  const bool compose_enabled = false;
-  const bool compose_visible = false;
-#endif  // BUILDFLAG(ENABLE_COMPOSE)
-
-  html_source->AddBoolean(
-      "enableComposeProactiveNudge",
-      compose_enabled && base::FeatureList::IsEnabled(
-                             compose::features::kEnableComposeProactiveNudge));
-
-  auto* subscription_service = subscription_eligibility::
-      SubscriptionEligibilityServiceFactory::GetForProfile(profile);
-
-  const bool use_paid_tier =
-      subscription_service && subscription_service->GetAiSubscriptionTier() > 0;
-
   html_source->AddBoolean(
       "showGeminiPersonalContextLink",
-      base::FeatureList::IsEnabled(features::kGlicPersonalContext) &&
-          use_paid_tier);
+      settings_utils::ShouldShowGeminiPersonalContextLink(profile));
   html_source->AddBoolean(
       "showInstructionLink",
-      (base::FeatureList::IsEnabled(features::kGlicPersonalContext) &&
-       !use_paid_tier) ||
-          (base::FeatureList::IsEnabled(features::kGlicGeminiInstructions) &&
-           !base::FeatureList::IsEnabled(features::kGlicPersonalContext)));
+      settings_utils::ShouldShowGeminiInstructionsLink(profile));
 
 #if BUILDFLAG(IS_CHROMEOS)
   const bool download_bubble_controlled_by_pref = false;
@@ -523,12 +468,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 #endif  // BUILDFLAG(IS_WIN) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
 #if BUILDFLAG(IS_WIN)
-  html_source->AddBoolean(
-      "showProcessIsolationSetting",
-      install_static::IsSystemInstall() &&
-          (base::FeatureList::IsEnabled(features::kProcessIsolationSettings) ||
-           g_browser_process->local_state()->GetBoolean(
-               prefs::kProcessIsolationEnabled)));
+  html_source->AddBoolean("showProcessIsolationSetting",
+                          settings_utils::ShouldShowProcessIsolationSetting());
 #endif  // BUILDFLAG(IS_WIN)
 
   html_source->AddBoolean(
@@ -629,21 +570,15 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
           autofill::features::kAutofillEnableAutofillSettingsEnterprisePolicy));
   html_source->AddBoolean(
       "isUserEligibleForWalletablePassDetection",
-      wallet::IsEligibleForWalletablePassDetection(
-          autofill_client.GetIdentityManager(),
-          wallet::GeoIpCountryCode(
-              autofill_client.GetVariationConfigCountryCode().value())));
+      settings_utils::IsUserEligibleForWalletablePassDetection(profile));
   html_source->AddBoolean("autofillAiReauthOnViewingSensitiveDataEnabled",
                           base::FeatureList::IsEnabled(
                               autofill::features::kAutofillAiReauthRequired));
-  html_source->AddBoolean("shouldShowPayOverTimeSettings",
-                          payments_data.ShouldShowBnplSettings());
   html_source->AddBoolean(
-      "shoppingIntegrationEnabled",
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillAmbientAutofill) ||
-          base::FeatureList::IsEnabled(
-              autofill::features::kAutofillAiWalletShopping));
+      "shouldShowPayOverTimeSettings",
+      settings_utils::ShouldShowPayOverTimeSettings(profile));
+  html_source->AddBoolean("shoppingIntegrationEnabled",
+                          settings_utils::IsShoppingIntegrationEnabled());
   html_source->AddBoolean(
       "offersAndLoyaltyCardsSettingsEnabled",
       base::FeatureList::IsEnabled(
@@ -661,8 +596,9 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 
   // AI
   auto glic_enablement = glic::GlicEnabling::EnablementForProfile(profile);
-  std::string_view ai_settings_section =
-      GetAiSettingsSection(profile, glic_enablement);
+  const settings_utils::AiPageVisibility ai_visibility =
+      settings_utils::GetAiPageVisibility(
+          profile, glic_enablement.ShouldShowSettingsPage());
   bool glic_disallowed_by_admin = glic_enablement.DisallowedByAdmin();
 
   if (glic_enablement.IsProfileEligible()) {
@@ -679,7 +615,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
                                 base::Unretained(this)));
   }
 
-  html_source->AddString("aiSettingsSection", ai_settings_section);
+  html_source->AddString("aiSettingsSection",
+                         ai_visibility.ai_settings_section);
   html_source->AddBoolean("glicDisallowedByAdmin", glic_disallowed_by_admin);
 
   html_source->AddBoolean(
@@ -687,83 +624,55 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
       autofill::MayPerformAutofillAiAction(
           autofill_client,
           autofill::AutofillAiAction::kListEntityInstancesInSettings));
-  auto* dictation_keyed_service =
-      dictation::DictationKeyedService::Get(profile);
-  bool show_dictation_control =
-      dictation_keyed_service &&
-      dictation_keyed_service->ShouldShowSettingsPage();
+  html_source->AddBoolean("enableComposeProactiveNudge",
+                          ai_visibility.enable_compose_proactive_nudge);
+  html_source->AddBoolean("showDictationOnDeviceSetting",
+                          ai_visibility.show_dictation_on_device_setting);
+  html_source->AddBoolean("showComposeControl",
+                          ai_visibility.show_compose_control);
+  html_source->AddBoolean("showPasswordChangeControl",
+                          ai_visibility.show_password_change_control);
+  html_source->AddBoolean("showAiSuggestionsControl",
+                          ai_visibility.show_ai_suggestions_control);
+  html_source->AddBoolean("showInlineCueMenuControl",
+                          ai_visibility.show_inline_cue_menu_control);
+  html_source->AddBoolean("showSkillsSettingPage",
+                          ai_visibility.show_skills_setting_page);
+  html_source->AddBoolean("showIndigoControl",
+                          ai_visibility.show_indigo_control);
   html_source->AddBoolean(
-      "showDictationOnDeviceSetting",
-      show_dictation_control &&
-          base::FeatureList::IsEnabled(dictation::kDictationOnDeviceSetting));
-
-  std::pair<const std::string_view, bool> optimization_guide_features[] = {
-      {"showComposeControl", compose_visible},
-      {"showPasswordChangeControl",
-       PasswordChangeServiceFactory::GetForProfile(profile) &&
-           PasswordChangeServiceFactory::GetForProfile(profile)
-               ->UserIsActivePasswordChangeUser()},
-      {"showAiSuggestionsControl",
-       base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2)},
-      {"showInlineCueMenuControl",
-       glic::GetGlicProviderSpec(profile).SupportsFeature(
-           glic::GlicFeature::kSelectionInlineCue) &&
-           glic_enablement.ShouldShowSettingsPage()},
-      {"showSkillsSettingPage",
-       glic::GetGlicProviderSpec(profile).SupportsFeature(
-           glic::GlicFeature::kSkills)},
-      {"showIndigoControl", base::FeatureList::IsEnabled(features::kIndigo)},
-      {"showGoogleSearchAiModeWorkspaceControl",
-       base::FeatureList::IsEnabled(features::kGoogleSearchAiModeWorkspace)},
-      {"showDictationControl", show_dictation_control},
-  };
+      "showGoogleSearchAiModeWorkspaceControl",
+      ai_visibility.show_google_search_ai_mode_workspace_control);
+  html_source->AddBoolean("showDictationControl",
+                          ai_visibility.show_dictation_control);
+  html_source->AddBoolean("showDictationPage",
+                          ai_visibility.show_dictation_page);
+  html_source->AddBoolean("showVoiceFeaturesPage",
+                          ai_visibility.show_voice_features_page);
+  html_source->AddBoolean("showTtcControl", ai_visibility.show_ttc_control);
 
   html_source->AddString("aiSuggestionsHelpCenterArticleLink",
                          contextual_cueing::kHelpCenterArticleLink.Get());
 
-  const bool enable_ai_mode_search =
-      contextual_tasks::ContextualTasksContextService::
-          GetIsSmartTabSharingEnabled(profile) &&
-      base::FeatureList::IsEnabled(
-          contextual_tasks::
-              kContextualTasksContextSmartTabSharingDefaultOnAvailability);
-  html_source->AddBoolean("enableAiModeSearchSetting", enable_ai_mode_search);
-
-  const bool show_ai_settings_for_testing = base::FeatureList::IsEnabled(
-      optimization_guide::features::kAiSettingsPageForceAvailable);
-
-  // Show the AI features section in the AI page if any of the AI features are
-  // enabled.
-  bool show_ai_features_section = show_ai_settings_for_testing;
-  for (auto [name, visible] : optimization_guide_features) {
-    html_source->AddBoolean(name, visible || show_ai_settings_for_testing);
-    show_ai_features_section |= visible;
-  }
+  html_source->AddBoolean("enableAiModeSearchSetting",
+                          ai_visibility.enable_ai_mode_search_setting);
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
-  // The On Device AI setting is always shown on branded builds.
   // TODO(crbug.com/466442880): Grey out toggle based on device capability and
   // enterprise policy.
-  html_source->AddBoolean(
-      "showOnDeviceAiAdvancedSettings",
-      base::FeatureList::IsEnabled(features::kOnDeviceModelAdvancedSettings));
-  show_ai_features_section = true;
+  html_source->AddBoolean("showOnDeviceAiAdvancedSettings",
+                          ai_visibility.show_on_device_ai_advanced_settings);
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
-  const bool show_agents_settings =
-      base::FeatureList::IsEnabled(features::kAgents) &&
-      profile->IsRegularProfile();
-  html_source->AddBoolean("showAgentsSettings", show_agents_settings);
-  show_ai_features_section |= show_agents_settings;
+  html_source->AddBoolean("showAgentsSettings",
+                          ai_visibility.show_agents_settings);
 
   // Within the AI subpage are separate sections for Glic, for GEIC, and for all
   // other AI features. The visibility of these is separately controlled, but
   // we want to show the subpage if any of them are enabled.
-  html_source->AddBoolean("showAiPage", !ai_settings_section.empty() ||
-                                            show_ai_features_section ||
-                                            enable_ai_mode_search);
+  html_source->AddBoolean("showAiPage", ai_visibility.show_ai_page);
   html_source->AddBoolean("showAiPageAiFeatureSection",
-                          show_ai_features_section);
+                          ai_visibility.show_ai_features_section);
 
   html_source->AddBoolean(
       "showBatchUploadPromo",
@@ -785,15 +694,10 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean("enableSettingsSearch2026",
                           features::IsSettingsSearch2026Enabled());
 
-  personal_context::PersonalContextEligibilityService* eligibility_service =
-      PersonalContextEligibilityServiceFactory::GetForProfile(profile);
-  html_source->AddBoolean("showSuggestionsFromGeminiSettings",
-                          autofill::ShouldShowPersonalContextAutofillSetting(
-                              autofill_client, eligibility_service));
+  html_source->AddBoolean(
+      "showSuggestionsFromGeminiSettings",
+      autofill::ShouldShowPersonalContextAutofillSetting(profile));
 
-  html_source->AddString(
-      "webuiRefresh2026",
-      features::IsWebuiRefresh2026Enabled() ? "webui-refresh-2026" : "");
   html_source->AddString(
       "webuiRefresh2027",
       features::IsSettingsRefresh2026Enabled() ? "webui-refresh-2027" : "");
@@ -992,6 +896,42 @@ void SettingsUI::BindInterface(
 }
 
 void SettingsUI::BindInterface(
+    mojo::PendingReceiver<settings_agents::mojom::AgentsHandlerFactory>
+        pending_receiver) {
+  if (!settings_utils::IsAgentsSettingsEnabled(Profile::FromWebUI(web_ui()))) {
+    return;
+  }
+  agents_handler_.reset();
+  agents_handler_factory_receiver_.reset();
+  agents_handler_factory_receiver_.Bind(std::move(pending_receiver));
+}
+
+void SettingsUI::CreateAgentsHandler(
+    mojo::PendingRemote<settings_agents::mojom::AgentsPage> page,
+    mojo::PendingReceiver<settings_agents::mojom::AgentsHandler> handler) {
+  Profile* profile = Profile::FromWebUI(web_ui());
+  if (!settings_utils::IsAgentsSettingsEnabled(profile)) {
+    return;
+  }
+  if (agents_handler_) {
+    agents_handler_factory_receiver_.ReportBadMessage(
+        "CreateAgentsHandler called more than once.");
+    return;
+  }
+  agents_handler_ = std::make_unique<AgentsHandler>(
+      std::move(handler), std::move(page), profile, web_ui());
+  // `base::Unretained(this)` is safe because `agents_handler_` (and its
+  // `mojo::Receiver`) is owned by `SettingsUI`, so the disconnect callback
+  // cannot run after `this` is destroyed.
+  agents_handler_->SetDisconnectHandler(base::BindOnce(
+      &SettingsUI::OnAgentsHandlerDisconnected, base::Unretained(this)));
+}
+
+void SettingsUI::OnAgentsHandlerDisconnected() {
+  agents_handler_.reset();
+}
+
+void SettingsUI::BindInterface(
     mojo::PendingReceiver<settings_search::mojom::SettingsSearchHandlerFactory>
         pending_receiver) {
   if (!features::IsSettingsSearch2026Enabled()) {
@@ -1028,8 +968,8 @@ void SettingsUI::UpdateAiSettingsSection() {
   Profile* profile = Profile::FromWebUI(web_ui());
   auto enablement = glic::GlicEnabling::EnablementForProfile(profile);
 
-  std::string_view ai_settings_section =
-      GetAiSettingsSection(profile, enablement);
+  std::string_view ai_settings_section = settings_utils::GetAiSettingsSection(
+      profile, enablement.ShouldShowSettingsPage());
 
   base::DictValue update;
   update.Set("aiSettingsSection", ai_settings_section);

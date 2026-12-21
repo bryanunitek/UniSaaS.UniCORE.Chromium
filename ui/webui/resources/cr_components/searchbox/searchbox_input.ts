@@ -19,7 +19,7 @@ import type {Range as MojomRange} from '//resources/mojo/ui/gfx/range/mojom/rang
 import type {SearchboxIconElement} from './searchbox_icon.js';
 import {getCss} from './searchbox_input.css.js';
 import {getHtml} from './searchbox_input.html.js';
-import {afterNextPaint, announce, markOnce} from './utils.js';
+import {afterNextPaint, markOnce} from './utils.js';
 
 // Register --placeholder-opacity as type <number> so that we can animate it.
 CSS.registerProperty({
@@ -159,7 +159,6 @@ export interface SearchboxInputElement {
   $: {
     icon: SearchboxIconElement,
     mirrorContainer: HTMLElement,
-    selectionAnnouncement: HTMLElement,
     selectionListbox: HTMLElement,
   };
 }
@@ -189,6 +188,7 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
       showEllipsis_: {type: Boolean, reflect: true, attribute: 'show-ellipsis'},
       hasInlineSelection_:
           {type: Boolean, reflect: true, attribute: 'has-inline-selection'},
+      isComposing_: {type: Boolean, reflect: true, attribute: 'composing'},
       placeholderText: {type: String},
       searchboxAriaDescription: {type: String},
       searchboxAriaLabel: {type: String},
@@ -224,6 +224,8 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
   accessor forceSingleLine_: boolean = false;
   accessor showEllipsis_: boolean = false;
   accessor hasInlineSelection_: boolean = false;
+  // Whether an IME composition is active in `#input`.
+  accessor isComposing_: boolean = false;
   accessor placeholderText: string|undefined = undefined;
   accessor searchboxAriaDescription: string = '';
   accessor searchboxAriaLabel: string = '';
@@ -239,6 +241,9 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
   accessor textInputType: ''|'url'|'search' = '';
 
   private lastInput_: Input = {text: '', inline: ''};
+  // Computed CSS `direction` of `#input` after the last `updateMirror_()`, or
+  // empty while `#input` has no text (so it re-reads inherited UI direction).
+  private lastInputDirection_: string = '';
   // See `InputUpdate.additionalText`. Rendered by the #mirror.
   private additionalText_: string = '';
   private lastUserInput_: string = '';
@@ -249,9 +254,6 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
   private inputBlurred_: boolean = false;
   private resizeObserver_: ResizeObserver|null = null;
   private onDocumentSelectionChangeBound_ = () => this.updateEllipsisState_();
-  // Bumped by each `setSelectionA11yLabel()` call, so that a deferred
-  // notification can tell whether it has been superseded.
-  private selectionA11yLabelGeneration_: number = 0;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -351,6 +353,26 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     input.setSelectionRange(start, end, direction);
   }
 
+  /**
+   * Scrolls `#input` (and `#mirror`, if enabled) to the end of its text.
+   * Single-line RTL inputs scroll towards their end with negative offsets.
+   */
+  scrollToEnd() {
+    const input = this.inputElement;
+    if (this.multiLineEnabled) {
+      input.scrollTop = input.scrollHeight;
+      return;
+    }
+    const isRtl = getComputedStyle(input).direction === 'rtl';
+    input.scrollLeft = isRtl ? -input.scrollWidth : input.scrollWidth;
+    if (this.urlEmphasisEnabled) {
+      const mirror = this.shadowRoot?.getElementById('mirror');
+      if (mirror) {
+        mirror.scrollLeft = input.scrollLeft;
+      }
+    }
+  }
+
   getInputValue(): string {
     const input =
         this.shadowRoot.querySelector<HTMLInputElement|HTMLTextAreaElement>(
@@ -379,6 +401,11 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     return this.lastInput_;
   }
 
+  /** Returns whether the last input update deleted text. */
+  isDeletingInput(): boolean {
+    return this.isDeletingInput_;
+  }
+
   /** Returns the additional text (see `InputUpdate.additionalText`). */
   additionalText(): string {
     return this.additionalText_;
@@ -399,49 +426,72 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
 
   /**
    * While a selection is active, the input's value previews it. Screen readers
-   * narrate that value change, drowning out the selection's own announcement.
-   * Like the WebUI toolbar's readonly omnibox, this distracts them from the
-   * input by pointing aria-activedescendant at an offscreen element, then
-   * notifies the label, so that is all they narrate. This is the only
-   * narration of selection changes, so callers must not announce the label by
-   * other means too. Pass an empty string to narrate the input itself again,
-   * e.g. when the user edits.
+   * narrate that value change, drowning out the selection's own label. Like the
+   * WebUI toolbar's readonly omnibox, this distracts them from the input by
+   * pointing aria-activedescendant at an offscreen element, here an option
+   * holding the label, so the label is what they narrate, and what braille
+   * displays and VoiceOver's "read current item" present while the selection
+   * lasts. This is the only narration of selection changes, so callers must
+   * not announce the label by other means too. Pass an empty string to narrate
+   * the input itself again, e.g. when the user edits.
    *
-   * Pointing aria-activedescendant at the distraction is reported to screen
-   * readers as a focus change. The distraction is an option of a listbox the
-   * combobox controls (see the template) because, after a key press, VoiceOver
-   * re-anchors keyboard focus on whatever it deems appropriate for the element
-   * it is told has focus: for an option of the combobox's listbox that is the
-   * combobox itself, a no-op; for a plain group it is the web area, which
-   * blurs the input and closes the popup.
+   * Pointing aria-activedescendant at the option is reported to screen readers
+   * as a focus change. It is an option of a listbox the combobox controls (see
+   * the template) because, after a key press, VoiceOver re-anchors keyboard
+   * focus on whatever it deems appropriate for the element it is told has
+   * focus: for an option of the combobox's listbox that is the combobox itself,
+   * a no-op; for a plain group it is the web area, which blurs the input and
+   * closes the popup.
    *
-   * Every label is notified the same way, with the accessibility tree update
-   * that follows the next paint, whether or not screen readers were already
-   * on the distraction. Deferring the notification past the update that
-   * reports the focus change makes the label the last thing they are told,
-   * and doing so always means each selection change is narrated identically
-   * rather than depending on what the user did last. Labels set before the
-   * notification goes out supersede it, so rapid key presses narrate only
-   * where they end up.
+   * Each label gets a new option, so every selection change reaches screen
+   * readers the same way, whatever the user did last: as a focus change onto
+   * an option that already holds its label, which they all narrate once.
+   * Relabeling the focused option instead would be a name change, which
+   * VoiceOver ignores but Orca narrates. Since a new option is never one screen
+   * readers were told about, however accessibility tree updates are batched,
+   * labels set before an update supersede each other, so rapid key presses
+   * narrate only where they end up. Each replaced option is removed after the
+   * paint that follows its replacement, so screen readers normally learn of
+   * the removal in a later update than the focus change and don't see the
+   * option they are on disappear; meanwhile, explicit positions keep each
+   * option "1 of 1". Replaced options are unselected right away, though, so
+   * the new option is the only one screen readers find selected when they
+   * follow the listbox's selection, as Orca does, rather than its focus.
    */
   setSelectionA11yLabel(label: string) {
     const input = this.inputElement;
-    const distraction = this.$.selectionAnnouncement;
-    distraction.textContent = label;
-    // Out of the accessibility tree altogether while there is no selection;
-    // it may enter it in the same update that makes it the active descendant.
-    this.$.selectionListbox.hidden = !label;
-    input.ariaActiveDescendantElement = label ? distraction : null;
-    const generation = ++this.selectionA11yLabelGeneration_;
+    const listbox = this.$.selectionListbox;
     if (!label) {
+      input.ariaActiveDescendantElement = null;
+      // Out of the accessibility tree altogether while there is no selection.
+      listbox.hidden = true;
+      listbox.replaceChildren();
       return;
     }
-    afterNextPaint(() => {
-      if (generation !== this.selectionA11yLabelGeneration_) {
-        return;  // Superseded by a newer label, or cancelled by an edit.
-      }
-      announce(this, label);
-    });
+    const option = document.createElement('div');
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', 'true');
+    option.setAttribute('aria-posinset', '1');
+    option.setAttribute('aria-setsize', '1');
+    option.textContent = label;
+    const replaced = Array.from(listbox.children);
+    for (const old of replaced) {
+      old.setAttribute('aria-selected', 'false');
+    }
+    listbox.append(option);
+    // The listbox may enter the accessibility tree in the same update that
+    // makes the option the active descendant.
+    listbox.hidden = false;
+    input.ariaActiveDescendantElement = option;
+    if (replaced.length) {
+      // Only the options replaced now: any replaced later stay until the paint
+      // that follows their own replacement.
+      afterNextPaint(() => {
+        for (const old of replaced) {
+          old.remove();
+        }
+      });
+    }
   }
 
   isMultiline(): boolean {
@@ -508,7 +558,12 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     this.updateEllipsisState_();
   }
 
+  protected onInputCompositionstart_() {
+    this.isComposing_ = true;
+  }
+
   protected onInputCompositionend_(e: CompositionEvent) {
+    this.isComposing_ = false;
     // A composition that ends because the input loses focus isn't committed by
     // the user.
     if (this.inputBlurred_) {
@@ -520,6 +575,7 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     // none.
     this.fire('searchbox-input-text-updated', {
       value: this.inputElement.value,
+      previousText: this.lastInput_.text,
       isComposing: false,
       event: e,
     });
@@ -547,9 +603,12 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
       e.clipboardData!.setData('text/plain', this.selectedMatch.destinationUrl);
       e.preventDefault();
       if (e.type === 'cut') {
+        // Read before `updateInput_()` overwrites `lastInput_`.
+        const previousText = this.lastInput_.text;
         this.updateInput_({text: '', inline: ''});
         this.fire('searchbox-input-text-updated', {
           value: '',
+          previousText,
           isComposing: false,
           event: e,
         });
@@ -569,6 +628,8 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
 
     // The user is editing, so narrate the input itself.
     this.setSelectionA11yLabel('');
+    // Read before `updateInput_()` overwrites `lastInput_`.
+    const previousText = this.lastInput_.text;
     this.updateInput_({text: inputValue, inline: ''});
     // Record a user timing mark if the input has content.
     if (inputValue.length > 0 &&
@@ -582,6 +643,7 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
 
     this.fire('searchbox-input-text-updated', {
       value: inputValue,
+      previousText,
       isComposing: e.isComposing,
       event: e,
     });
@@ -633,6 +695,8 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
         this.lastInput_.inline[0]!.toLocaleLowerCase() ===
             e.key.toLocaleLowerCase() &&
         !e.ctrlKey && !e.altKey && !e.metaKey) {
+      // Read before `updateInput_()` overwrites `lastInput_`.
+      const previousText = this.lastInput_.text;
       const text = this.lastInput_.text + e.key;
       assert(text);
       this.updateInput_({
@@ -643,6 +707,7 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
       });
       this.fire('searchbox-input-text-updated', {
         value: this.lastInput_.text,
+        previousText,
         isComposing: false,
         event: e,
       });
@@ -743,8 +808,11 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     if (input && newInputValue !== input.value) {
       input.value = newInputValue;
       needsSelectionUpdate = true;  // Setting .value blows away selection.
+      // It also drops any composition, without a 'compositionend' event.
+      this.isComposing_ = false;
     }
 
+    let shouldScrollToEnd = false;
     if (input && newInputValue.trim() && needsSelectionUpdate) {
       // If the cursor is to be moved to the end (implies selection should not
       // be preserved), set the selection start to same as the selection end.
@@ -755,15 +823,16 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
           preserveSelection ? oldSelectionEnd : newInputValue.length;
 
       // Programmatic value and selection updates do not automatically scroll
-      // the input element. Explicitly scroll to the end when the caret is
-      // placed at the end of the input.
-      if (this.multiLineEnabled) {
-        input.scrollTop = input.scrollHeight;
-      } else if (
-          input.selectionStart === newInputValue.length &&
-          input.selectionEnd === newInputValue.length) {
-        input.scrollLeft = input.scrollWidth;
-      }
+      // the input element. Defer scrolling to the end until after
+      // `updateMirror_()` updates `input.dir` so RTL inputs scroll to their
+      // negative end offset. Like `updateMirror_()`, leave an unfocused input
+      // with url emphasis at its start, where the #mirror elides its text (see
+      // searchbox_input.css).
+      shouldScrollToEnd = this.multiLineEnabled ||
+          (input.selectionStart === newInputValue.length &&
+           input.selectionEnd === newInputValue.length &&
+           (!this.urlEmphasisEnabled ||
+            this.shadowRoot?.activeElement === input));
     }
 
     this.isDeletingInput_ = update.isDeletingInput ??
@@ -784,6 +853,9 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     this.additionalText_ = update.additionalText ?? '';
     this.updateEllipsisState_();
     this.updateMirror_();
+    if (shouldScrollToEnd) {
+      this.scrollToEnd();
+    }
   }
 
   private setLastInput_(newInput: Input) {
@@ -817,6 +889,7 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     if (!fullText) {
       mirror.dir = '';
       this.inputElement.dir = '';
+      this.lastInputDirection_ = '';
       return;
     }
 
@@ -835,9 +908,12 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
     // `OmniboxViewViews::EmphasizeURLComponents()`
     // (`DIRECTIONALITY_AS_URL` for URLs, `DIRECTIONALITY_FROM_TEXT` for
     // queries).
+    const input = this.inputElement;
+    const prevDirection =
+        this.lastInputDirection_ || getComputedStyle(input).direction;
     const dir = textIsUrl ? 'ltr' : 'auto';
     mirror.dir = dir;
-    this.inputElement.dir = dir;
+    input.dir = dir;
 
     // While showing additional text (e.g. the URL of a page whose title is
     // inline autocompleted) after the text, as the native omnibox does with a
@@ -932,9 +1008,22 @@ export class SearchboxInputElement extends SearchboxInputElementBase {
       mirror.appendChild(additionalTextSpan);
     }
 
-    // Synchronize horizontal scroll position between <input> and #mirror for
-    // long text.
-    mirror.scrollLeft = this.inputElement.scrollLeft;
+    // When an edit or `dir` change flips the focused input's computed
+    // direction, Blink can leave `scrollLeft` at 0 (the start of the text),
+    // leaving a caret at the end off-screen. Re-scroll while focused; leave
+    // unfocused inputs at 0 for text-overflow ellipsis.
+    const direction = getComputedStyle(input).direction;
+    this.lastInputDirection_ = direction;
+    if (direction !== prevDirection && !this.multiLineEnabled &&
+        this.shadowRoot?.activeElement === input &&
+        input.selectionStart === input.value.length &&
+        input.selectionEnd === input.value.length) {
+      this.scrollToEnd();
+    } else {
+      // Synchronize horizontal scroll position between <input> and #mirror for
+      // long text.
+      mirror.scrollLeft = input.scrollLeft;
+    }
   }
 
   /**

@@ -61,6 +61,11 @@ message ContextualCueingRequest {
 
   // The client capabilities for the request.
   ContextualCueingClientCapabilities client_capabilities = 7 [features = { field_presence: EXPLICIT }];
+
+  // The WebMCP script tools registered on the active tab.
+  //
+  // Only `name` and `description` will be populated.
+  repeated ScriptTool active_tab_script_tools = 8;
 }
 
 message ContextualCueingHistory {
@@ -71,6 +76,10 @@ message ContextualCueingHistory {
 message ContextualCueingClientCapabilities {
   // Whether the client supports multitab cues.
   bool supports_multitab = 1 [features = { field_presence: EXPLICIT }];
+
+  // Whether the user is eligible for personal context cues (i.e., has at least
+  // one Personal Intelligence source connected).
+  bool supports_personal_context = 2 [features = { field_presence: EXPLICIT }];
 }
 
 // Next ID: 5

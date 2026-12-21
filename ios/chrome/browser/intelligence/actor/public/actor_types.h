@@ -64,7 +64,8 @@ enum class ActorTaskStoppedReason {
   kModelError = 2,
   // A browser failure occurred.
   kBrowserFailure = 3,
-  // One of the tabs executing the task was detached or destroyed.
+  // One of the tabs executing the task was detached or destroyed, or the task
+  // was left without any tab to control.
   kTabDetached = 4,
   // System or browser is shutting down (including a cancelled/expired
   // background task).
@@ -143,6 +144,8 @@ struct TabObservationResponse {
   web::WebStateID tab_id;
   PageContextWrapperCallbackResponse page_context_response;
   bool web_state_exists = true;
+  // MIME type of the screenshot in `page_context_response`.
+  std::string screenshot_mime_type;
 };
 
 // Result of a set of actions execution, including relevant PageContext
@@ -169,21 +172,13 @@ PerformActionsResult MakePerformActionsResult(mojom::ActionResultCode code);
 // Callback for when a set of actions finishes execution.
 using PerformActionsCallback = base::OnceCallback<void(PerformActionsResult)>;
 
-// Asks the user to confirm before the task continues.
+// Asks the user to confirm before the task continues and waits for their
+// response.
 struct ConfirmationInterrupt {
-  ConfirmationInterrupt();
-  ConfirmationInterrupt(const ConfirmationInterrupt&);
-  ConfirmationInterrupt& operator=(const ConfirmationInterrupt&);
-  ConfirmationInterrupt(ConfirmationInterrupt&&) noexcept;
-  ConfirmationInterrupt& operator=(ConfirmationInterrupt&&) noexcept;
-  ~ConfirmationInterrupt();
-
-  // Prompt title. Required.
-  std::string title;
-  // Prompt subtitle. Optional; not shown when empty.
-  std::string subtitle;
-  // Label of the confirming button. Required.
-  std::string button_text;
+  // Confirmation question shown to the user. Required.
+  std::string message;
+  // Suggested reply shown as a hint to the user. Optional; empty when unset.
+  std::string suggested_response;
 };
 
 // Asks the user a question and waits for a typed answer.
@@ -205,9 +200,7 @@ using InterruptRequest = std::
 
 // How the user answered an interrupt.
 enum class InterruptResponse {
-  // The user confirmed a `ConfirmationInterrupt`.
-  kConfirmed,
-  // The user answered a `ClarificationInterrupt`.
+  // The user answered a `ConfirmationInterrupt` or `ClarificationInterrupt`.
   kAnswered,
   // The user completed a `TakeoverInterrupt` and gave control back.
   kTakeoverCompleted,
@@ -220,10 +213,8 @@ enum class InterruptResponse {
 // TODO(crbug.com/590286157): Tie interrupt replies to each request kind.
 class InterruptReply {
  public:
-  // Returns a reply for a confirmed `ConfirmationInterrupt`.
-  static InterruptReply Confirmed();
-  // Returns a reply for an answered `ClarificationInterrupt`. `answer` must
-  // be non-empty.
+  // Returns a reply for an answered `ConfirmationInterrupt` or
+  // `ClarificationInterrupt`. `answer` must be non-empty.
   static InterruptReply Answered(std::string answer);
   // Returns a reply for a completed `TakeoverInterrupt`.
   static InterruptReply TakeoverCompleted();
@@ -288,6 +279,30 @@ using UserConfirmationDialogDecisionCallback =
 using UserConfirmationDialogCallback = base::RepeatingCallback<void(
     const url::Origin& navigation_origin,
     UserConfirmationDialogDecisionCallback callback)>;
+
+// Receives the outcome of `ActorService::CreateTask()`. `task_id` is the
+// pre-allocated task ID; `success` is true iff the task was created and stays
+// active until the reply runs.
+using CreateTaskCallback =
+    base::OnceCallback<void(ActorTaskId task_id, bool success)>;
+
+// Options controlling `ActorService::CreateActorWebState()`.
+struct CreateActorWebStateOptions {
+  // Whether the new WebState stays in the background instead of activating.
+  bool in_background = false;
+  // Whether to release `initiator_web_state` from this task once the new
+  // WebState is controlled (no-op if this task does not control it).
+  bool replace_initiator = false;
+};
+
+// Outcome of `ActorService::CreateActorWebState()`: the identifier of the new
+// controlled WebState, or the reason why creation failed or was rejected.
+using CreateActorWebStateResult =
+    base::expected<web::WebStateID, mojom::ActionResultCode>;
+
+// Receives the outcome of `ActorService::CreateActorWebState()`.
+using CreateActorWebStateCallback =
+    base::OnceCallback<void(CreateActorWebStateResult)>;
 
 }  // namespace actor
 

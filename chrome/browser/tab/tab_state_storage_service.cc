@@ -5,10 +5,15 @@
 #include "chrome/browser/tab/tab_state_storage_service.h"
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
+#include "base/memory/weak_ptr.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/token.h"
 #include "chrome/browser/tab/payload.h"
 #include "chrome/browser/tab/payload_util.h"
@@ -19,6 +24,7 @@
 #include "chrome/browser/tab/restore_entity_tracker.h"
 #include "chrome/browser/tab/storage_id.h"
 #include "chrome/browser/tab/storage_package.h"
+#include "chrome/browser/tab/storage_pending_updates.h"
 #include "chrome/browser/tab/tab_group_collection_data.h"
 #include "chrome/browser/tab/tab_state_storage_updater_builder.h"
 #include "chrome/browser/tab/tab_storage_packager.h"
@@ -61,8 +67,11 @@ TabStateStorageService::TabStateStorageService(
     const base::FilePath& profile_path,
     bool support_off_the_record_data,
     std::unique_ptr<TabStoragePackager> packager,
-    RestoreEntityTrackerFactory tracker_factory)
-    : tab_backend_(profile_path, support_off_the_record_data),
+    RestoreEntityTrackerFactory tracker_factory,
+    std::optional<int> expected_client_version)
+    : tab_backend_(profile_path,
+                   support_off_the_record_data,
+                   expected_client_version),
       packager_(std::move(packager)),
       tracker_factory_(tracker_factory) {
   tab_backend_.Initialize(
@@ -72,6 +81,18 @@ TabStateStorageService::TabStateStorageService(
 
 TabStateStorageService::~TabStateStorageService() {
   ClearAllUserData();
+  int lost_operations = 0;
+  if (open_batches_) {
+    std::vector<UnitType> pending_units =
+        open_batches_->builder.GetPendingUnitTypes();
+    lost_operations = static_cast<int>(pending_units.size());
+    for (UnitType type : pending_units) {
+      base::UmaHistogramEnumeration(
+          "Tabs.TabStateStore.OperationsLostOnDestroy.UnitType", type);
+    }
+  }
+  base::UmaHistogramCounts1000(
+      "Tabs.TabStateStore.OperationsLostOnDestroy.PerSession", lost_operations);
 }
 
 void TabStateStorageService::Shutdown() {
@@ -109,19 +130,33 @@ void TabStateStorageService::WaitForAllPendingOperations(
   tab_backend_.WaitForAllPendingOperations(std::move(on_idle));
 }
 
-ScopedBatch::ScopedBatch(base::ScopedClosureRunner runner,
-                         TabStateStorageUpdaterBuilder* builder)
-    : runner_(std::move(runner)), builder_(builder) {}
+ScopedBatch::ScopedBatch(base::WeakPtr<TabStateStorageService> service)
+    : service_(std::move(service)) {}
 
 ScopedBatch::ScopedBatch() = default;
-ScopedBatch::~ScopedBatch() = default;
 
-ScopedBatch::ScopedBatch(ScopedBatch&&) = default;
-ScopedBatch& ScopedBatch::operator=(ScopedBatch&&) = default;
+ScopedBatch::~ScopedBatch() {
+  if (service_) {
+    service_->OnScopedBatchDestroyed();
+  }
+}
+
+ScopedBatch::ScopedBatch(ScopedBatch&& other)
+    : service_(std::exchange(other.service_, nullptr)) {}
+
+ScopedBatch& ScopedBatch::operator=(ScopedBatch&& other) {
+  if (this != &other) {
+    if (base::WeakPtr<TabStateStorageService> old_service =
+            std::exchange(service_, std::exchange(other.service_, nullptr))) {
+      old_service->OnScopedBatchDestroyed();
+    }
+  }
+  return *this;
+}
 
 void ScopedBatch::AddCallback(base::OnceClosure callback) {
-  if (builder_) {
-    builder_->AddCallback(std::move(callback));
+  if (service_ && service_->open_batches_) {
+    service_->open_batches_->builder.AddCallback(std::move(callback));
   }
 }
 
@@ -130,11 +165,7 @@ ScopedBatch TabStateStorageService::CreateScopedBatch() {
     open_batches_.emplace(*this, packager_.get());
   }
   open_batches_->batch_cnt++;
-
-  return ScopedBatch(base::ScopedClosureRunner(base::BindOnce(
-                         &TabStateStorageService::OnScopedBatchDestroyed,
-                         weak_ptr_factory_.GetWeakPtr())),
-                     &open_batches_->builder);
+  return ScopedBatch(weak_ptr_factory_.GetWeakPtr());
 }
 
 void TabStateStorageService::OnScopedBatchDestroyed() {

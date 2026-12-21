@@ -48,7 +48,7 @@ class TabInterface;
 namespace glic {
 class Host;
 class GlicWebContentsManager;
-class GlicWebClientManager;
+class GlicGuestContentsManager;
 
 // Prepares a WebContents to host the Glic guest client by configuring
 // preferences, draggable regions, process markers, and attaching
@@ -59,7 +59,7 @@ void PrepareGlicGuestWebContents(content::WebContents& guest_contents,
 void SetHostForGuest(content::WebContents& guest_contents, Host* host);
 GlicWebContentsManager* GetContentsManagerForWebContents(
     content::WebContents* web_contents);
-GlicWebClientManager* GetWebClientManagerForWebContents(
+GlicGuestContentsManager* GetGuestContentsManagerForWebContents(
     content::WebContents* web_contents);
 
 // Returns the URL/origin from where the guest web client will be loaded from.
@@ -100,7 +100,8 @@ bool IsGeminiOrigin(const url::Origin& origin);
 // timing out.
 base::TimeDelta GetMaxLoadingTime();
 
-// Returns the StoragePartitionConfig for the Glic webview storage partition.
+// Returns the StoragePartitionConfig for the legacy Glic webview storage
+// partition (used for localStorage migration).
 content::StoragePartitionConfig GetGlicStoragePartitionConfig(
     content::BrowserContext* browser_context);
 
@@ -142,8 +143,7 @@ bool IsAnyGlicWebContents(const content::WebContents* web_contents);
 void BindGlicWebClientHandler(
     content::RenderFrameHost* rfh,
     mojo::PendingReceiver<glic::mojom::WebClientHandler> receiver);
-// Returns true if `process_host` is either the Glic FRE WebUI or the Glic
-// main WebUI.
+// Returns true if `process_host` is marked as a Glic process.
 bool IsProcessHostForGlic(content::RenderProcessHost* process_host);
 
 // Returns true if the media request ID belongs to any Glic instance.
@@ -165,6 +165,33 @@ mojom::Platform GetGlicPlatform();
 // Returns the active onboarding arm for the profile, or std::nullopt if the
 // user has already completed onboarding or if `profile` is null.
 std::optional<std::string> GetOnboardingArm(Profile* profile);
+
+// Server-side rendering (SSR) loading behavior for a profile's current consent
+// state and provider.
+enum class SsrMode {
+  // SSR is disabled for this profile's current state; keep showing Chrome's
+  // loading overlay / placeholder until the web client connects, and omit SSR
+  // onboarding headers.
+  kDisabled,
+  // SSR is enabled, and Chrome keeps its loading overlay / placeholder visible
+  // until the guest main page finishes its `window.onload` event.
+  kShowLoaderUntilMainPageOnload,
+  // SSR is enabled, and Chrome skips its loading overlay / placeholder
+  // immediately rather than waiting for `window.onload`.
+  kDisableLoaderImmediately,
+};
+
+// Returns the active SSR mode for `profile`, selecting between consented
+// input-area SSR (`GlicProviderSpec::SupportsSsr()`) and unconsented FRE SSR
+// (`GlicProviderSpec::SupportsFreSsr()`) based on
+// `GlicEnabling::HasConsentedForProfile()`.
+SsrMode GetSsrMode(Profile* profile);
+
+// Returns true if Chrome's loading overlay / native loading placeholder should
+// be suppressed for `profile` given whether the guest main page has completed
+// its `window.onload` event.
+bool ShouldDisableLoadingOverlayForSsr(Profile* profile,
+                                       bool guest_main_page_loaded);
 
 // Populates the WebClientInitialState fields that do not depend on the
 // page handler.

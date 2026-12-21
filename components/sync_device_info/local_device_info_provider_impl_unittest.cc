@@ -53,7 +53,7 @@ class MockDeviceInfoSyncClient : public DeviceInfoSyncClient {
               GetSendTabToSelfReceivingType,
               (),
               (const override));
-  MOCK_METHOD(std::optional<DeviceInfo::SharingInfo>,
+  MOCK_METHOD(DeviceInfo::SharingInfo::StatusOrInfo,
               GetLocalSharingInfo,
               (),
               (const override));
@@ -75,16 +75,8 @@ class MockDeviceInfoSyncClient : public DeviceInfoSyncClient {
               GetDesktopToIOSPromoReceivingTypes,
               (),
               (const override));
-  MOCK_METHOD(DeviceInfo::GlicExperimentalTriggeringState,
-              GetGlicExperimentalTriggeringState,
-              (),
-              (const override));
-  MOCK_METHOD(std::optional<int>,
-              GetGlicExperimentalTriggeringVersion,
-              (),
-              (const override));
-  MOCK_METHOD(base::flat_set<std::string>,
-              GetGlicExperimentalTriggeringCapabilities,
+  MOCK_METHOD(DeviceInfo::GlicExperimentalTriggeringInfo::StatusOrInfo,
+              GetGlicExperimentalTriggeringInfo,
               (),
               (const override));
   MOCK_METHOD(DeviceInfo::PersonalContextInfo::StatusOrInfo,
@@ -255,10 +247,11 @@ TEST_F(LocalDeviceInfoProviderImplTest, DesktopToIOSPromoReceivingEnabled) {
                   .empty());
 }
 
-TEST_F(LocalDeviceInfoProviderImplTest, ExperimentalTriggeringState) {
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringState())
-      .WillByDefault(
-          Return(DeviceInfo::GlicExperimentalTriggeringState::kReady));
+TEST_F(LocalDeviceInfoProviderImplTest, ExperimentalTriggeringInfo) {
+  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillByDefault(Return(DeviceInfo::GlicExperimentalTriggeringInfo(
+          DeviceInfo::GlicExperimentalTriggeringState::kReady, /*version=*/42,
+          /*capabilities=*/{"screenshot"})));
 
   InitializeProvider();
 
@@ -266,63 +259,42 @@ TEST_F(LocalDeviceInfoProviderImplTest, ExperimentalTriggeringState) {
   EXPECT_EQ(
       provider_->GetLocalDeviceInfo()->glic_experimental_triggering_state(),
       DeviceInfo::GlicExperimentalTriggeringState::kReady);
+  EXPECT_EQ(
+      provider_->GetLocalDeviceInfo()->glic_experimental_triggering_version(),
+      std::make_optional(42));
+  EXPECT_EQ(provider_->GetLocalDeviceInfo()
+                ->glic_experimental_triggering_capabilities(),
+            base::flat_set<std::string>{"screenshot"});
 
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringState())
-      .WillByDefault(
-          Return(DeviceInfo::GlicExperimentalTriggeringState::kNeedsOptIn));
+  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillByDefault(Return(DeviceInfo::GlicExperimentalTriggeringInfo(
+          DeviceInfo::GlicExperimentalTriggeringState::kNeedsOptIn,
+          /*version=*/1, /*capabilities=*/{})));
 
   ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
   EXPECT_EQ(
       provider_->GetLocalDeviceInfo()->glic_experimental_triggering_state(),
       DeviceInfo::GlicExperimentalTriggeringState::kNeedsOptIn);
+  EXPECT_EQ(
+      provider_->GetLocalDeviceInfo()->glic_experimental_triggering_version(),
+      std::make_optional(1));
+  EXPECT_TRUE(provider_->GetLocalDeviceInfo()
+                  ->glic_experimental_triggering_capabilities()
+                  .empty());
 
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringState())
-      .WillByDefault(
-          Return(DeviceInfo::GlicExperimentalTriggeringState::kUnavailable));
+  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillByDefault(Return(DeviceInfo::GlicExperimentalTriggeringInfo()));
 
   ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
   EXPECT_EQ(
       provider_->GetLocalDeviceInfo()->glic_experimental_triggering_state(),
       DeviceInfo::GlicExperimentalTriggeringState::kUnavailable);
-}
-TEST_F(LocalDeviceInfoProviderImplTest, ExperimentalTriggeringVersion) {
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringVersion())
-      .WillByDefault(Return(std::nullopt));
-
-  InitializeProvider();
-
-  ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
   EXPECT_EQ(
       provider_->GetLocalDeviceInfo()->glic_experimental_triggering_version(),
       std::nullopt);
-
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringVersion())
-      .WillByDefault(Return(std::optional<int>(42)));
-
-  ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
-  EXPECT_EQ(
-      provider_->GetLocalDeviceInfo()->glic_experimental_triggering_version(),
-      std::optional<int>(42));
-}
-
-TEST_F(LocalDeviceInfoProviderImplTest, ExperimentalTriggeringCapabilities) {
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringCapabilities())
-      .WillByDefault(Return(base::flat_set<std::string>{}));
-
-  InitializeProvider();
-
-  ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
   EXPECT_TRUE(provider_->GetLocalDeviceInfo()
                   ->glic_experimental_triggering_capabilities()
                   .empty());
-
-  ON_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringCapabilities())
-      .WillByDefault(Return(base::flat_set<std::string>{"screenshot"}));
-
-  ASSERT_THAT(provider_->GetLocalDeviceInfo(), NotNull());
-  EXPECT_EQ(provider_->GetLocalDeviceInfo()
-                ->glic_experimental_triggering_capabilities(),
-            base::flat_set<std::string>{"screenshot"});
 }
 
 TEST_F(LocalDeviceInfoProviderImplTest, SharingInfo) {
@@ -436,10 +408,18 @@ TEST_F(LocalDeviceInfoProviderImplTest, ShouldPopulateInterestedDataTypes) {
   EXPECT_EQ(provider_->GetLocalDeviceInfo()->interested_data_types(), kTypes);
 }
 
-TEST_F(LocalDeviceInfoProviderImplTest, ShouldKeepStoredInvalidationFields) {
+TEST_F(LocalDeviceInfoProviderImplTest,
+       ShouldKeepStoredFieldsWhileInitializing) {
   const std::string kFCMRegistrationToken = "fcm_token";
   const DataTypeSet kInterestedDataTypes = {BOOKMARKS};
 
+  DeviceInfo::SharingInfo sharing_info(
+      DeviceInfo::SharingTargetInfo{kSharingSenderIdFCMRegistrationToken,
+                                    kSharingSenderIdP256dh,
+                                    kSharingSenderIdAuthSecret},
+      kSharingChimeRepresentativeTargetId,
+      std::set<DeviceInfo::SharingFeature>(std::begin(kSharingEnabledFeatures),
+                                           std::end(kSharingEnabledFeatures)));
   DeviceInfo::PhoneAsASecurityKeyInfo paask_info =
       SamplePhoneAsASecurityKeyInfo();
   DeviceInfo::PersonalContextInfo personal_context_info{
@@ -451,26 +431,25 @@ TEST_F(LocalDeviceInfoProviderImplTest, ShouldKeepStoredInvalidationFields) {
       /*server_determined_model_name=*/std::nullopt, "full_hardware_class",
       base::Time(), base::Days(1),
       /*send_tab_to_self_receiving_type=*/
-      DeviceInfo::SendTabReceivingType::kChromeOrUnspecified,
-      /*sharing_info=*/std::nullopt, paask_info, kFCMRegistrationToken,
-      kInterestedDataTypes,
+      DeviceInfo::SendTabReceivingType::kChromeOrUnspecified, sharing_info,
+      paask_info, kFCMRegistrationToken, kInterestedDataTypes,
       /*auto_sign_out_last_signin_timestamp=*/std::nullopt,
       /*desktop_to_ios_promo_receiving_enabled=*/false,
       /*desktop_to_ios_promo_receiving_types=*/
       MobilePromoOnDesktopPromoTypeSet{},
       /*glic_experimental_triggering_state=*/
-      DeviceInfo::GlicExperimentalTriggeringState::kUnavailable,
+      DeviceInfo::GlicExperimentalTriggeringState::kReady,
       /*glic_experimental_triggering_version=*/
-      std::nullopt,
-      /*glic_experimental_triggering_capabilities=*/{},
+      std::make_optional(1),
+      /*glic_experimental_triggering_capabilities=*/{"screenshot"},
       /*android_os_build_fingerprint_prefix=*/std::nullopt,
       personal_context_info,
       /*browser_actuator_info=*/std::nullopt);
 
-  // |kFCMRegistrationToken|, |kInterestedDataTypes|, |paask_info|, and
-  // |personal_context_info| should be taken from
-  // |device_info_restored_from_store| when |device_info_sync_client_| is not
-  // ready.
+  // `kFCMRegistrationToken`, `kInterestedDataTypes`, `sharing_info`,
+  // `paask_info`, `personal_context_info`, and Glic experimental triggering
+  // fields should be taken from `device_info_restored_from_store` when
+  // `device_info_sync_client_` is not ready.
   provider_->Initialize(kLocalDeviceGuid, kLocalDeviceClientName,
                         kLocalDeviceManufacturerName, kLocalDeviceModelName,
                         kLocalFullHardwareClass,
@@ -481,28 +460,67 @@ TEST_F(LocalDeviceInfoProviderImplTest, ShouldKeepStoredInvalidationFields) {
       .WillRepeatedly(Return(std::nullopt));
   EXPECT_CALL(device_info_sync_client_, GetInterestedDataTypes())
       .WillRepeatedly(Return(std::nullopt));
+  EXPECT_CALL(device_info_sync_client_, GetLocalSharingInfo())
+      .WillOnce(Return(DeviceInfo::SharingInfo::NotReady()));
   EXPECT_CALL(device_info_sync_client_, GetPhoneAsASecurityKeyInfo())
       .WillOnce(Return(DeviceInfo::PhoneAsASecurityKeyInfo::NotReady()));
   EXPECT_CALL(device_info_sync_client_, GetLocalPersonalContextInfo())
       .WillOnce(Return(DeviceInfo::PersonalContextInfo::NotReady()));
+  EXPECT_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillOnce(Return(DeviceInfo::GlicExperimentalTriggeringInfo::NotReady()));
 
   const DeviceInfo* local_device_info = provider_->GetLocalDeviceInfo();
   EXPECT_EQ(local_device_info->interested_data_types(), kInterestedDataTypes);
   EXPECT_EQ(local_device_info->fcm_registration_token(), kFCMRegistrationToken);
+  EXPECT_EQ(local_device_info->sharing_info(), sharing_info);
   EXPECT_TRUE(
       local_device_info->paask_info()->NonRotatingFieldsEqual(paask_info));
   EXPECT_EQ(local_device_info->personal_context_info(), personal_context_info);
+  EXPECT_EQ(local_device_info->glic_experimental_triggering_state(),
+            DeviceInfo::GlicExperimentalTriggeringState::kReady);
+  EXPECT_EQ(local_device_info->glic_experimental_triggering_version(),
+            std::make_optional(1));
+  EXPECT_EQ(local_device_info->glic_experimental_triggering_capabilities(),
+            base::flat_set<std::string>{"screenshot"});
 
-  // `GetPhoneAsASecurityKeyInfo` and `GetLocalPersonalContextInfo` can erase
-  // the fields too.
+  // `GetLocalSharingInfo` can update the restored `sharing_info` once ready.
+  DeviceInfo::SharingInfo updated_sharing_info(
+      DeviceInfo::SharingTargetInfo(), "updated_chime_representative_target_id",
+      std::set<DeviceInfo::SharingFeature>());
+  EXPECT_CALL(device_info_sync_client_, GetLocalSharingInfo())
+      .WillOnce(Return(updated_sharing_info));
+  EXPECT_CALL(device_info_sync_client_, GetPhoneAsASecurityKeyInfo())
+      .WillOnce(Return(DeviceInfo::PhoneAsASecurityKeyInfo::NotReady()));
+  EXPECT_CALL(device_info_sync_client_, GetLocalPersonalContextInfo())
+      .WillOnce(Return(DeviceInfo::PersonalContextInfo::NotReady()));
+  EXPECT_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillOnce(Return(DeviceInfo::GlicExperimentalTriggeringInfo::NotReady()));
+
+  EXPECT_EQ(provider_->GetLocalDeviceInfo()->sharing_info(),
+            updated_sharing_info);
+
+  // `GetLocalSharingInfo`, `GetPhoneAsASecurityKeyInfo`,
+  // `GetLocalPersonalContextInfo`, and `GetGlicExperimentalTriggeringInfo` can
+  // erase/downgrade the fields too.
+  EXPECT_CALL(device_info_sync_client_, GetLocalSharingInfo())
+      .WillOnce(Return(std::nullopt));
   EXPECT_CALL(device_info_sync_client_, GetPhoneAsASecurityKeyInfo())
       .WillOnce(Return(DeviceInfo::PhoneAsASecurityKeyInfo::NoSupport()));
   EXPECT_CALL(device_info_sync_client_, GetLocalPersonalContextInfo())
       .WillOnce(Return(DeviceInfo::PersonalContextInfo::NotEligible()));
+  EXPECT_CALL(device_info_sync_client_, GetGlicExperimentalTriggeringInfo())
+      .WillOnce(Return(DeviceInfo::GlicExperimentalTriggeringInfo()));
 
   const DeviceInfo* local_device_info2 = provider_->GetLocalDeviceInfo();
+  EXPECT_FALSE(local_device_info2->sharing_info().has_value());
   EXPECT_FALSE(local_device_info2->paask_info().has_value());
   EXPECT_FALSE(local_device_info2->personal_context_info().has_value());
+  EXPECT_EQ(local_device_info2->glic_experimental_triggering_state(),
+            DeviceInfo::GlicExperimentalTriggeringState::kUnavailable);
+  EXPECT_EQ(local_device_info2->glic_experimental_triggering_version(),
+            std::nullopt);
+  EXPECT_TRUE(
+      local_device_info2->glic_experimental_triggering_capabilities().empty());
 }
 
 TEST_F(LocalDeviceInfoProviderImplTest, PhoneAsASecurityKeyInfo) {

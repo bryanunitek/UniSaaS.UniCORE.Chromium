@@ -355,7 +355,8 @@ void MetricsStateManager::InstantiateFieldTrialList() {
     // Create field trials without activating them, so that this behaves in a
     // consistent manner with field trials created from the server.
     bool result = base::FieldTrialList::CreateTrialsFromString(
-        command_line->GetSwitchValueASCII(::switches::kForceFieldTrials));
+        command_line->GetSwitchValueASCII(::switches::kForceFieldTrials),
+        base::FieldTrial::OverrideType::kCommandLine);
     if (!result) {
       ExitWithMessage(base::StringPrintf("Invalid --%s list specified.",
                                          ::switches::kForceFieldTrials));
@@ -376,6 +377,12 @@ void MetricsStateManager::LogHasSessionShutdownCleanly(
 
 void MetricsStateManager::ForceClientIdCreation() {
   ForceClientIdCreationInternal(/*allow_backup_recovery=*/true);
+}
+
+void MetricsStateManager::ClearClientIdIfPrefCleared() {
+  if (ReadClientId(local_state_).empty()) {
+    client_id_.clear();
+  }
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -519,6 +526,10 @@ void MetricsStateManager::CheckForClonedInstall() {
 
 bool MetricsStateManager::ShouldResetClientIdsOnClonedInstall() {
   return cloned_install_detector_.ShouldResetClientIds(local_state_);
+}
+
+bool MetricsStateManager::ShouldResetUkmClientIdOnClonedInstall() {
+  return cloned_install_detector_.ShouldResetUkmClientId(local_state_);
 }
 
 base::CallbackListSubscription

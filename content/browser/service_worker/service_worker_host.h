@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 
+#include "base/feature.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/supports_user_data.h"
@@ -29,6 +30,7 @@
 #include "services/network/public/mojom/restricted_cookie_manager.mojom-forward.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
 #include "third_party/blink/public/mojom/ai/ai_manager.mojom-forward.h"
+#include "third_party/blink/public/mojom/background_sync/background_sync.mojom-forward.h"
 #include "third_party/blink/public/mojom/blob/blob_url_store.mojom-forward.h"
 #include "third_party/blink/public/mojom/broadcastchannel/broadcast_channel.mojom.h"
 #include "third_party/blink/public/mojom/clipboard/clipboard.mojom-forward.h"
@@ -44,6 +46,13 @@
 #include "url/origin.h"
 
 namespace content {
+
+// Kill-switch for suppressing CookieChangeCause::EXPLICIT notifications on a
+// service worker's RestrictedCookieManager change listeners. The suppression
+// lives in the ServiceWorkerHost-scoped RestrictedCookieManager proxy, so it
+// has no effect while kScopeServiceWorkerRestrictedCookieManager is disabled.
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kServiceWorkerIgnoreExplicitCookieDeletions);
 
 class ServiceWorkerContainerHostForServiceWorker;
 class ServiceWorkerContextCore;
@@ -109,6 +118,15 @@ class CONTENT_EXPORT ServiceWorkerHost : public BucketContext,
   // destroyed.
   void BindRestrictedCookieManager(
       mojo::PendingReceiver<network::mojom::RestrictedCookieManager> receiver);
+
+  // Binds worker-scoped Background Sync services whose pipes are closed when
+  // this ServiceWorkerHost is destroyed.
+  void BindOneShotBackgroundSyncService(
+      mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
+          receiver);
+  void BindPeriodicBackgroundSyncService(
+      mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
+          receiver);
 
   ServiceWorkerContainerHostForServiceWorker* container_host() {
     return container_host_.get();
@@ -206,6 +224,13 @@ class CONTENT_EXPORT ServiceWorkerHost : public BucketContext,
   // ServiceWorkerHost is destroyed, or earlier if either endpoint disconnects.
   mojo::UniqueReceiverSet<network::mojom::RestrictedCookieManager>
       restricted_cookie_managers_;
+
+  // Background Sync services bound by this worker. Owned here so pipes are
+  // closed when this ServiceWorkerHost is destroyed.
+  mojo::UniqueReceiverSet<blink::mojom::OneShotBackgroundSyncService>
+      one_shot_background_sync_services_;
+  mojo::UniqueReceiverSet<blink::mojom::PeriodicBackgroundSyncService>
+      periodic_background_sync_services_;
 
   mojo::AssociatedReceiver<blink::mojom::ServiceWorkerContainerHost>
       host_receiver_;

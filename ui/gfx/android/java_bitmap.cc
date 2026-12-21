@@ -6,40 +6,36 @@
 
 #include <android/bitmap.h>
 
-#include "base/android/jni_android.h"
 #include "base/bits.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/debug/crash_logging.h"
 #include "base/notreached.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "ui/gfx/gfx_jni_headers/BitmapHelper_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace jni_zero {
 
-// Converts |bitmap| to an SkBitmap of the same size and format.
-// Note: |j_bitmap| is assumed to be non-null, non-empty and of format
-// RGBA_8888.
-template <>
-SkBitmap FromJniType<SkBitmap>(JNIEnv* env, const JavaRef<jobject>& j_bitmap) {
+// static
+SkBitmap FromJniTrait<SkBitmap, JBitmap>::Convert(JavaRef<JBitmap> j_bitmap) {
   return gfx::CreateSkBitmapFromJavaBitmap(gfx::JavaBitmap(j_bitmap));
 }
 
-// Converts |skbitmap| to a Java-backed bitmap (android.graphics.Bitmap).
-// Note: return nullptr jobject if |skbitmap| is null or empty.
-template <>
-ScopedJavaLocalRef<jobject> ToJniType<SkBitmap>(JNIEnv* env,
-                                                const SkBitmap& skbitmap) {
+// static
+ScopedJavaLocalRef<JBitmap> ToJniTrait<JBitmap, SkBitmap>::Convert(
+    const SkBitmap& skbitmap) {
   if (skbitmap.drawsNothing()) {
-    return {};
+    return nullptr;
   }
   return gfx::ConvertToJavaBitmap(skbitmap, gfx::OomBehavior::kCrashOnOom);
 }
+
 }  // namespace jni_zero
 
 namespace gfx {
@@ -103,7 +99,7 @@ ASSERT_ENUM_EQ(BITMAP_FORMAT_RGB_565, ANDROID_BITMAP_FORMAT_RGB_565);
 
 #undef ASSERT_ENUM_EQ
 
-JavaBitmap::JavaBitmap(const JavaRef<jobject>& bitmap) {
+JavaBitmap::JavaBitmap(JavaRef<jobject> bitmap) {
   JNIEnv* env = AttachCurrentThread();
   bitmap_.Reset(env, bitmap);
   CHECK_EQ(AndroidBitmap_lockPixels(env, bitmap_.obj(),

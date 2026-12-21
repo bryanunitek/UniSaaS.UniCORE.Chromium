@@ -153,6 +153,12 @@ class MetricsStateManager final {
   // before recording.
   void ForceClientIdCreation();
 
+  // Clears the in-memory client ID if the persisted `kMetricsClientID` pref has
+  // already been cleared (e.g. on device-level opt-out). Preserves the device
+  // client ID when `kMetricsClientID` is intentionally kept (such as ChromeOS
+  // per-user opt-out).
+  void ClearClientIdIfPrefCleared();
+
 #if BUILDFLAG(IS_CHROMEOS)
   // Clears the cached and persisted client ID (plus any provisional ID) and
   // generates a brand-new ID without consulting the external backup, then
@@ -168,8 +174,13 @@ class MetricsStateManager final {
   // should not be called more than once.
   void CheckForClonedInstall();
 
-  // Checks if the cloned install detector says that client ids should be reset.
+  // Checks if the cloned install detector says that UMA client ids should be
+  // reset.
   bool ShouldResetClientIdsOnClonedInstall();
+
+  // Checks if the cloned install detector says that the UKM client id should be
+  // reset.
+  bool ShouldResetUkmClientIdOnClonedInstall();
 
   // Wrapper around ClonedInstallDetector::AddOnClonedInstallDetectedCallback().
   base::CallbackListSubscription AddOnClonedInstallDetectedCallback(

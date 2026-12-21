@@ -80,6 +80,9 @@ BASE_FEATURE(kIPHDesktopCustomizeChromeExperimentFeature,
 BASE_FEATURE(kIPHDesktopCustomizeChromeAutoOpenFeature,
              "IPH_DesktopCustomizeChromeAutoOpen",
              base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kIPHDesktopNtpWidgetPresetsFeature,
+             "IPH_DesktopNtpWidgetPresets",
+             base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHDesktopRealboxContextualSearchFeature,
              "IPH_DesktopRealboxContextualSearchFeature",
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -299,6 +302,8 @@ BASE_FEATURE(kIPHSplitViewHorizontalIndirectAccessFeature,
 BASE_FEATURE(kIPHVerticalTabsExpandOnHoverFeature,
              "IPH_VerticalTabsExpandOnHoverFeature",
              base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kIPH_VerticalTabsPostUndoFeature,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kIPH_VerticalTabsTabGroupsInOrganizerFeature,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHVerticalTabstripTutorialFeature,
@@ -355,12 +360,6 @@ BASE_FEATURE(kIPHTabGroupsSaveV2IntroFeature,
 BASE_FEATURE(kIPHTabGroupsSaveV2CloseGroupFeature,
              "IPH_TabGroupsSaveV2CloseGroup",
              base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kIPHTabGroupsSharedTabChangedFeature,
-             "IPH_TabGroupsSharedTabChanged",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kIPHTabGroupsSharedTabFeedbackFeature,
-             "IPH_TabGroupsSharedTabFeedback",
-             base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHTabScrollButtonFeature,
              "IPH_TabScrollButtonFeature",
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -704,6 +703,9 @@ BASE_FEATURE(kIPHTabGroupsSurfaceFeature,
 BASE_FEATURE(kIPHTabGroupsSurfaceOnHideFeature,
              "IPH_TabGroupsSurfaceOnHide",
              base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kIPHTabGroupSyncAppMenuFeature,
+             "IPH_TabGroupSyncAppMenu",
+             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kIPHTabGroupSyncOnStripFeature,
              "IPH_TabGroupSyncOnStrip",
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -999,7 +1001,6 @@ BASE_FEATURE(kIPHiOSFeedSwipeAnimatedFeature,
              "IPH_iOSFeedSwipeAnimatedFeature",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-
 BASE_FEATURE(kIPHIOSPageActionMenu,
              "IPH_iOSPageActionMenu",
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1018,10 +1019,6 @@ BASE_FEATURE(kIPHiOSHomepageCustomizationNewBadge,
 
 BASE_FEATURE(kIPHiOSBackgroundNewBadge,
              "IPH_iOSBackgroundNewBadge",
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kIPHiOSAIHubNewBadge,
-             "IPH_iOSAIHubNewBadge",
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kIPHiOSGeminiLiveNewBadgeFeature,

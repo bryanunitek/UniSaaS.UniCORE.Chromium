@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.tab_bottom_sheet;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -60,6 +61,7 @@ import org.chromium.base.Callback;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.context_sharing.R;
@@ -81,6 +83,7 @@ import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.insets.InsetObserver.WindowInsetObserver;
 import org.chromium.ui.insets.InsetObserver.WindowInsetsAnimationListener;
+import org.chromium.ui.util.TimeoutRunnable;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -321,10 +324,7 @@ public class WebViewResizingHelperUnitTest {
 
         ArgumentCaptor<Runnable> frameCallbackCaptor = ArgumentCaptor.forClass(Runnable.class);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         lock.unlock();
 
@@ -373,18 +373,12 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockThinWebView);
 
         // Case 1: width == 0
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 0, 100);
+        RobolectricUtil.measureAndLayout(container, 0, 100);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
 
         // Case 2: height == 0
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 0);
+        RobolectricUtil.measureAndLayout(container, 100, 0);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
 
@@ -392,19 +386,13 @@ public class WebViewResizingHelperUnitTest {
         // Use ViewUtils.dpToPx for conversion to match the logic in updateBounds
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
 
         // Case 4: mWebContents.isDestroyed() is true
         when(mMockWebContents.isDestroyed()).thenReturn(true);
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(150, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(250, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 150, 250);
+        RobolectricUtil.measureAndLayout(container, 150, 250);
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
     }
 
@@ -419,10 +407,7 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockWebContents);
         clearInvocations(mMockThinWebView);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         verify(mMockThinWebView).resizeWebContents(100, 200);
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
@@ -452,10 +437,7 @@ public class WebViewResizingHelperUnitTest {
 
         clearInvocations(mMockWebContents);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         verify(mMockWebContents).setSize(100, 200);
     }
@@ -482,10 +464,7 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockWebContents);
         clearInvocations(mMockThinWebView);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
@@ -504,10 +483,7 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockWebContents);
         clearInvocations(mMockThinWebView);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         verify(mMockThinWebView).resizeWebContents(100, 200);
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
@@ -520,10 +496,7 @@ public class WebViewResizingHelperUnitTest {
 
         mMockDecorView.layout(0, 0, 1080, 1920);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) mView.getLayoutParams();
         assertEquals(1080, layoutParams.width);
@@ -548,10 +521,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getHeight()).thenReturn(50);
         mMockDecorView.layout(0, 0, 0, 1000);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 0, 0);
+        RobolectricUtil.measureAndLayout(container, 0, 0);
 
         int expectedWidth =
                 ViewUtils.dpToPx(mContext, SidePanelContainerCoordinator.WIDE_SIDE_PANEL_WIDTH_DP);
@@ -579,10 +549,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getHeight()).thenReturn(50);
         mMockDecorView.layout(0, 0, 0, 1000);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 0, 0);
+        RobolectricUtil.measureAndLayout(container, 0, 0);
 
         int expectedWidth =
                 ViewUtils.dpToPx(mContext, SidePanelContainerCoordinator.WIDE_SIDE_PANEL_WIDTH_DP);
@@ -609,10 +576,7 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockWebContents);
         clearInvocations(mMockThinWebView);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 0, 0);
+        RobolectricUtil.measureAndLayout(container, 0, 0);
 
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
@@ -694,10 +658,7 @@ public class WebViewResizingHelperUnitTest {
         View content = placeholder.findViewById(R.id.tab_bottom_sheet_resizing_content);
 
         // Measure content to a known height of 60px.
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(60, View.MeasureSpec.EXACTLY));
-        content.layout(0, 0, 100, 60);
+        RobolectricUtil.measureAndLayout(content, 100, 60);
 
         int minHeight =
                 mContext.getResources()
@@ -730,10 +691,7 @@ public class WebViewResizingHelperUnitTest {
         assertEquals(maxHeight + 50, placeholder.getLayoutParams().height);
 
         // 4. Edge case: maxHeight <= minHeight (e.g. content height is 0)
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY));
-        content.layout(0, 0, 100, 0);
+        RobolectricUtil.measureAndLayout(content, 100, 0);
         // fadeOffset (40dp) <= minHeight (72dp), so maxHeight (40dp) <= minHeight (72dp)
         mHelper.updatePlaceholderHeight(minHeight + 20);
         assertEquals(1.0f, content.getAlpha(), 0.01f);
@@ -757,10 +715,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getHeight()).thenReturn(50);
         clearInvocations(mMockThinWebView);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         // Verify resize is NOT called while inset animation is paused
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
@@ -788,10 +743,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
         clearInvocations(mMockThinWebView);
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         // 2. Simulate activity resuming. Even though dimensions match mWebContents,
@@ -812,10 +764,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         ResizeLock lock = mHelper.requestResize();
         ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
@@ -857,10 +806,7 @@ public class WebViewResizingHelperUnitTest {
         View placeholder = mHelper.getPlaceholderCoordinator().getView();
         assertEquals(View.VISIBLE, placeholder.getVisibility());
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         ArgumentCaptor<Runnable> frameCallbackCaptor = ArgumentCaptor.forClass(Runnable.class);
         lock.unlock();
@@ -909,10 +855,7 @@ public class WebViewResizingHelperUnitTest {
         assertEquals(View.VISIBLE, placeholder.getVisibility());
 
         // Container size changes while resizing mode is active.
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 300, 400);
+        RobolectricUtil.measureAndLayout(container, 300, 400);
 
         ArgumentCaptor<Runnable> frameCallbackCaptor = ArgumentCaptor.forClass(Runnable.class);
         lock1.unlock();
@@ -941,10 +884,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 200);
+        RobolectricUtil.measureAndLayout(container, 100, 200);
 
         ResizeLock lock = mHelper.requestResize();
         assertNotNull(lock);
@@ -977,17 +917,11 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockThinWebView);
 
         // 1. Dimensions within epsilon tolerance (<= 2px): should NOT resize
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(102, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(201, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 102, 201);
+        RobolectricUtil.measureAndLayout(container, 102, 201);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         // 2. Width difference > 2px: SHOULD resize
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(103, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 103, 200);
+        RobolectricUtil.measureAndLayout(container, 103, 200);
         verify(mMockThinWebView).resizeWebContents(103, 200);
 
         // 3. Height difference > 2px: SHOULD resize
@@ -995,10 +929,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(203, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 100, 203);
+        RobolectricUtil.measureAndLayout(container, 100, 203);
         verify(mMockThinWebView).resizeWebContents(100, 203);
     }
 
@@ -1099,10 +1030,7 @@ public class WebViewResizingHelperUnitTest {
 
         // While resizing mode is active (mIsViewportSizeFixed = true), layout changes
         // must not trigger updateBounds.
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 300, 400);
+        RobolectricUtil.measureAndLayout(container, 300, 400);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         // Disable resizing mode (mIsViewportSizeFixed = false).
@@ -1114,10 +1042,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 300));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 400));
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 500, 600);
+        RobolectricUtil.measureAndLayout(container, 500, 600);
         verify(mMockThinWebView).resizeWebContents(500, 600);
     }
 
@@ -1241,30 +1166,96 @@ public class WebViewResizingHelperUnitTest {
 
     @Test
     public void testReset_CancelsPendingTimeoutRunnable() {
-        mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
-        mView.layout(0, 0, 100, 200);
-        FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-
-        doAnswer(invocation -> null).when(mMockThinWebView).runOnNextFrame(any());
-
-        when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
-        when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
-
-        ResizeLock lock = mHelper.requestResize();
-        assertNotNull(lock);
-
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 300, 400);
-
-        lock.unlock();
+        armPendingTimeoutAfterResize(mHelper, 300, 400);
 
         assertNotNull(mHelper.getPendingTimeoutRunnableForTesting());
 
         mHelper.reset();
 
         assertNull(mHelper.getPendingTimeoutRunnableForTesting());
+
+        // Re-attach with alpha 1f and advance past timeout (150ms) + fade delay (250ms) to verify
+        // the cancelled TimeoutRunnable's delayed expiration never starts a fade-in animation.
+        mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
+        mView.setAlpha(1.0f);
+        advancePastTimeoutAndFadeDelay();
+    }
+
+    @Test
+    public void testRearmResizing_CancelsPreviousTimeoutRunnable() {
+        Runnable firstRunnable = armPendingTimeoutAfterResize(mHelper, 300, 400);
+
+        TimeoutRunnable firstTimeout = mHelper.getPendingTimeoutRunnableForTesting();
+        assertNotNull(firstTimeout);
+
+        // Advance 100ms (< 150ms timeout) before re-arming a second resize cycle.
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+
+        Runnable secondRunnable = resizeAndUnlockForPendingTimeout(mHelper, 500, 600);
+
+        TimeoutRunnable secondTimeout = mHelper.getPendingTimeoutRunnableForTesting();
+        assertNotNull(secondTimeout);
+        assertNotSame(firstTimeout, secondTimeout);
+
+        // Advance another 100ms (200ms since lock1.unlock(), 100ms since lock2.unlock()):
+        // firstTimeout's 150ms delayed expiration must have been cancelled, while secondTimeout
+        // remains pending.
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
+        assertSame(secondTimeout, mHelper.getPendingTimeoutRunnableForTesting());
+
+        firstRunnable.run();
+        assertSame(secondTimeout, mHelper.getPendingTimeoutRunnableForTesting());
+
+        secondRunnable.run();
+        assertNull(mHelper.getPendingTimeoutRunnableForTesting());
+    }
+
+    @Test
+    public void testDestroy_CancelsPendingTimeoutRunnable() {
+        Runnable frameRunnable = armPendingTimeoutAfterResize(mHelper, 300, 400);
+        assertNotNull(mHelper.getPendingTimeoutRunnableForTesting());
+
+        mHelper.destroy();
+
+        assertNull(mHelper.getPendingTimeoutRunnableForTesting());
+
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+        frameRunnable.run();
+        assertNull(mHelper.getPendingTimeoutRunnableForTesting());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.TAB_BOTTOM_SHEET,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_SMOOTH_KEYBOARD_RESIZE
+    })
+    public void testDisableResizingMode_SmoothResize_CancelsPendingTimeoutRunnableOnReentry() {
+        attachResizingContainerToParent(1080, 2000);
+        setupSmoothImeEnv(SheetState.FULL, 2000, 0, 80, 0);
+        doAnswer(invocation -> null).when(mMockThinWebView).runOnNextFrame(any());
+
+        ResizeLock lock = mHelper.requestResize();
+        assertNotNull(lock);
+        layoutViewAndAncestors(mHelper.getResizingContainer(), 1080, 1500);
+        clearInvocations(mMockThinWebView);
+        lock.unlock();
+
+        assertNotNull(mHelper.getPendingTimeoutRunnableForTesting());
+        ArgumentCaptor<Runnable> frameCallbackCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(mMockThinWebView).runOnNextFrame(frameCallbackCaptor.capture());
+        Runnable firstRunnable = frameCallbackCaptor.getValue();
+
+        // Hide the sheet so re-entering disableResizingMode() takes the ImeResizePredictor early
+        // return via clearPendingImeTransition() -> restoreVisibilityIfAwaitingFadeIn().
+        mCurrentSheetState = SheetState.HIDDEN;
+        lock.unlock();
+
+        assertNull(mHelper.getPendingTimeoutRunnableForTesting());
+        assertEquals(1.0f, mView.getAlpha(), 0.01f);
+
+        firstRunnable.run();
+        advancePastTimeoutAndFadeDelay();
     }
 
     @Test
@@ -1605,10 +1596,7 @@ public class WebViewResizingHelperUnitTest {
     public void testBottomSheetObserver_SheetContentOrMarginChanged_UpdatesBounds() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
 
         ArgumentCaptor<BottomSheetObserver> observerCaptor =
                 ArgumentCaptor.forClass(BottomSheetObserver.class);
@@ -1628,10 +1616,7 @@ public class WebViewResizingHelperUnitTest {
     public void testImeAnimation_KeyboardOpens_ResizesOnEnd() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 1080));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 2000));
 
@@ -1651,10 +1636,7 @@ public class WebViewResizingHelperUnitTest {
         listener.onStart(animation, bounds);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         listener.onProgress(mock(WindowInsetsCompat.class), List.of(animation));
@@ -1668,10 +1650,7 @@ public class WebViewResizingHelperUnitTest {
     public void testImeAnimation_KeyboardCloses_ResizesOnEnd() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 1080));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 1200));
 
@@ -1689,10 +1668,7 @@ public class WebViewResizingHelperUnitTest {
         listener.onStart(animation, bounds);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         listener.onEnd(animation);
@@ -1703,10 +1679,7 @@ public class WebViewResizingHelperUnitTest {
     public void testImeAnimation_MidSessionHeightChange_ResizesOnEnd() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 1080));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 1200));
 
@@ -1722,10 +1695,7 @@ public class WebViewResizingHelperUnitTest {
         clearInvocations(mMockThinWebView);
         listener.onPrepare(animation);
         listener.onStart(animation, bounds);
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1050, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1050);
+        RobolectricUtil.measureAndLayout(container, 1080, 1050);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         listener.onEnd(animation);
@@ -1736,10 +1706,7 @@ public class WebViewResizingHelperUnitTest {
     public void testImeAnimation_OverlappingAnimations_ResizesOnEnd() {
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
 
         verify(mMockInsetObserver)
                 .addWindowInsetsAnimationListener(mAnimationListenerCaptor.capture());
@@ -1757,10 +1724,7 @@ public class WebViewResizingHelperUnitTest {
         listener.onStart(anim2, bounds);
 
         clearInvocations(mMockThinWebView);
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         listener.onEnd(anim1);
@@ -1810,10 +1774,7 @@ public class WebViewResizingHelperUnitTest {
 
     private void layoutResizingContainer(int width, int height) {
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, width, height);
+        RobolectricUtil.measureAndLayout(container, width, height);
     }
 
     @Test
@@ -2106,10 +2067,7 @@ public class WebViewResizingHelperUnitTest {
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 2000));
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
         doAnswer(
                         invocation -> {
                             int w = invocation.getArgument(0);
@@ -2205,10 +2163,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockThinWebView).resizeWebContents(1080, 1082);
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1082, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1082);
+        RobolectricUtil.measureAndLayout(container, 1080, 1082);
 
         listener.onProgress(mock(WindowInsetsCompat.class), List.of(animation));
         listener.onEnd(animation);
@@ -2236,10 +2191,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockWebContents).setDisplayCutoutSafeArea(eq(new Rect(0, 18, 0, 0)));
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
 
         listener.onEnd(animation);
         verify(mMockThinWebView, times(1)).resizeWebContents(anyInt(), anyInt());
@@ -2276,10 +2228,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockWebContents).setDisplayCutoutSafeArea(new Rect(0, 18, 0, 0));
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 1080));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 1200));
 
@@ -2306,10 +2255,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockThinWebView).resizeWebContents(1080, 2000);
         verify(mMockWebContents).setDisplayCutoutSafeArea(new Rect(0, 18, 0, 80));
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
         listener.onEnd(animationClose);
         verify(mMockThinWebView, times(1)).resizeWebContents(anyInt(), anyInt());
     }
@@ -2445,14 +2391,8 @@ public class WebViewResizingHelperUnitTest {
         parent.addView(container);
         mActivity.setContentView(parent);
         ShadowLooper.runUiThreadTasks();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
-        parent.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        parent.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
+        RobolectricUtil.measureAndLayout(parent, 1080, 1200);
 
         ViewUtils.requestLayout(parent, "WebViewResizingHelperUnitTest");
         listener.onEnd(animation);
@@ -2574,10 +2514,7 @@ public class WebViewResizingHelperUnitTest {
                 setupSmoothImeEnv(SheetState.FULL, 1200, 0, 80, 800);
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 1200));
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
 
         clearInvocations(mMockThinWebView, mMockWebContents);
         var animClose = new WindowInsetsAnimationCompat(WindowInsetsCompat.Type.ime(), null, 160);
@@ -2690,10 +2627,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockThinWebView).resizeWebContents(1080, 1200);
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 1080));
         when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 1200));
 
@@ -2719,10 +2653,7 @@ public class WebViewResizingHelperUnitTest {
         listener.onStart(animationClose, boundsClose);
         verify(mMockThinWebView).resizeWebContents(1080, 1500);
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1500);
+        RobolectricUtil.measureAndLayout(container, 1080, 1500);
         listener.onEnd(animationClose);
         verify(mMockThinWebView, times(1)).resizeWebContents(anyInt(), anyInt());
     }
@@ -2818,10 +2749,7 @@ public class WebViewResizingHelperUnitTest {
         listener.onEnd(animation);
         mHelper.reset();
 
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1100, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1100);
+        RobolectricUtil.measureAndLayout(container, 1080, 1100);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         mHelper.setThinWebView(mMockThinWebView, mMockWebContents);
@@ -2859,10 +2787,7 @@ public class WebViewResizingHelperUnitTest {
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         FrameLayout container = (FrameLayout) mHelper.getResizingContainer();
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 1200);
+        RobolectricUtil.measureAndLayout(container, 1080, 1200);
         verify(mMockThinWebView, never()).resizeWebContents(anyInt(), anyInt());
 
         listener.onEnd(animation);
@@ -2946,14 +2871,8 @@ public class WebViewResizingHelperUnitTest {
         parent.addView(container);
         mActivity.setContentView(parent);
         ShadowLooper.runUiThreadTasks();
-        parent.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        parent.layout(0, 0, 1080, 2000);
-        container.measure(
-                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(2000, View.MeasureSpec.EXACTLY));
-        container.layout(0, 0, 1080, 2000);
+        RobolectricUtil.measureAndLayout(parent, 1080, 2000);
+        RobolectricUtil.measureAndLayout(container, 1080, 2000);
 
         WindowInsetsAnimationListener listener = setupSmoothImeEnv(SheetState.FULL, 2000, 0, 0, 0);
 
@@ -2981,17 +2900,10 @@ public class WebViewResizingHelperUnitTest {
     }
 
     private void layoutViewAndAncestors(View view, int width, int height) {
-        view.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        view.layout(0, 0, width, height);
+        RobolectricUtil.measureAndLayout(view, width, height);
         ViewParent parent = view.getParent();
         while (parent instanceof View) {
-            ((View) parent)
-                    .measure(
-                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            ((View) parent).layout(0, 0, width, height);
+            RobolectricUtil.measureAndLayout((View) parent, width, height);
             parent = parent.getParent();
         }
     }
@@ -3526,5 +3438,41 @@ public class WebViewResizingHelperUnitTest {
 
         verify(newThinWebView).resizeWebContents(1080, 789);
         verify(mMockWebContents, never()).setSize(anyInt(), anyInt());
+    }
+
+    private Runnable armPendingTimeoutAfterResize(
+            WebViewResizingHelper helper, int widthPx, int heightPx) {
+        helper.setThinWebView(mMockThinWebView, mMockWebContents);
+        mView.layout(0, 0, 100, 200);
+        doAnswer(invocation -> null).when(mMockThinWebView).runOnNextFrame(any());
+        when(mMockWebContents.getWidth()).thenReturn(ViewUtils.pxToDp(mContext, 100));
+        when(mMockWebContents.getHeight()).thenReturn(ViewUtils.pxToDp(mContext, 200));
+        return resizeAndUnlockForPendingTimeout(helper, widthPx, heightPx);
+    }
+
+    private Runnable resizeAndUnlockForPendingTimeout(
+            WebViewResizingHelper helper, int widthPx, int heightPx) {
+        ResizeLock lock = helper.requestResize();
+        assertNotNull(lock);
+        clearInvocations(mMockThinWebView);
+        FrameLayout container = (FrameLayout) helper.getResizingContainer();
+        RobolectricUtil.measureAndLayout(container, widthPx, heightPx);
+        lock.unlock();
+        ArgumentCaptor<Runnable> frameCallbackCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(mMockThinWebView).runOnNextFrame(frameCallbackCaptor.capture());
+        return frameCallbackCaptor.getValue();
+    }
+
+    private void advancePastTimeoutAndFadeDelay() {
+        ShadowChoreographer.setPaused(true);
+        try {
+            ShadowLooper.idleMainLooper(150, TimeUnit.MILLISECONDS);
+            ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+            ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS);
+            ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
+            assertEquals(1.0f, mView.getAlpha(), 0.01f);
+        } finally {
+            ShadowChoreographer.setPaused(false);
+        }
     }
 }

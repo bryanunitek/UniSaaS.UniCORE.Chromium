@@ -237,9 +237,6 @@
 	path = third_party/instrumented_libs
 	url = https://chromium.googlesource.com/chromium/third_party/instrumented_libraries
 	gclient-condition = checkout_instrumented_libraries
-[submodule "third_party/emoji-segmenter/upstream"]
-	path = third_party/emoji-segmenter/upstream
-	url = https://chromium.googlesource.com/external/github.com/google/emoji-segmenter
 [submodule "third_party/oak/src"]
 	path = third_party/oak/src
 	url = https://chromium.googlesource.com/external/github.com/project-oak/oak
@@ -389,8 +386,8 @@
 [submodule "third_party/libprotobuf-mutator/src"]
 	path = third_party/libprotobuf-mutator/src
 	url = https://chromium.googlesource.com/external/github.com/google/libprotobuf-mutator
-[submodule "third_party/libsrtp"]
-	path = third_party/libsrtp
+[submodule "third_party/libsrtp/src"]
+	path = third_party/libsrtp/src
 	url = https://chromium.googlesource.com/chromium/deps/libsrtp
 [submodule "third_party/libva-fake-driver/src"]
 	path = third_party/libva-fake-driver/src
@@ -542,9 +539,6 @@
 [submodule "third_party/glslang/src"]
 	path = third_party/glslang/src
 	url = https://chromium.googlesource.com/external/github.com/KhronosGroup/glslang
-[submodule "third_party/spirv-cross/src"]
-	path = third_party/spirv-cross/src
-	url = https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Cross
 [submodule "third_party/spirv-headers/src"]
 	path = third_party/spirv-headers/src
 	url = https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Headers
@@ -747,10 +741,6 @@
 	path = chrome/test/data/firefox3_searchplugins
 	url = https://chrome-internal.googlesource.com/chrome/data/osdd/firefox3_searchplugins
 	gclient-condition = checkout_src_internal
-[submodule "chrome/test/data/gpu/vt"]
-	path = chrome/test/data/gpu/vt
-	url = https://chrome-internal.googlesource.com/chrome/data/vectortown_endurance/vectortownstatic-20121022
-	gclient-condition = checkout_src_internal
 [submodule "chrome/test/data/perf/frame_rate/private"]
 	path = chrome/test/data/perf/frame_rate/private
 	url = https://chrome-internal.googlesource.com/chrome/data/frame_rate_tests
@@ -762,10 +752,6 @@
 [submodule "chrome/test/data/pdf_private"]
 	path = chrome/test/data/pdf_private
 	url = https://chrome-internal.googlesource.com/chrome/data/pdf_private
-	gclient-condition = checkout_src_internal
-[submodule "chrome/test/media_router/internal"]
-	path = chrome/test/media_router/internal
-	url = https://chrome-internal.googlesource.com/chrome/test/media_router/internal
 	gclient-condition = checkout_src_internal
 [submodule "chrome/tools/memory"]
 	path = chrome/tools/memory
@@ -818,10 +804,6 @@
 [submodule "components/personal_context/core/resources/internal"]
 	path = components/personal_context/core/resources/internal
 	url = https://chrome-internal.googlesource.com/chrome/components/personal_context/core/resources/internal
-	gclient-condition = checkout_src_internal
-[submodule "components/record_replay/internal"]
-	path = components/record_replay/internal
-	url = https://chrome-internal.googlesource.com/chrome/components/record_replay
 	gclient-condition = checkout_src_internal
 [submodule "components/resources/default_100_percent/google_chrome"]
 	path = components/resources/default_100_percent/google_chrome
@@ -938,8 +920,4 @@
 [submodule "webkit/data/ico_decoder"]
 	path = webkit/data/ico_decoder
 	url = https://chrome-internal.googlesource.com/chrome/data/ico_decoder
-	gclient-condition = checkout_src_internal
-[submodule "webkit/data/test_shell/plugins"]
-	path = webkit/data/test_shell/plugins
-	url = https://chrome-internal.googlesource.com/chrome/data/webkit_plugin_tests
 	gclient-condition = checkout_src_internal

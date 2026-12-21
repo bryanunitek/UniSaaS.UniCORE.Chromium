@@ -15,10 +15,8 @@
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/util/animation_util.h"
-#import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/rtl_geometry.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
-#import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/common/material_timing.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -183,9 +181,6 @@ UIButton* CreateClearButton(OmniboxPresentationContext presentationContext) {
 
   // The constraint for the textfield's leading anchor.
   NSLayoutConstraint* _textInputViewLeadingConstraint;
-  // The constraint for the textfield's leading anchor when the thumbnail is
-  // hidden.
-  NSLayoutConstraint* _textInputViewLeadingToIconConstraint;
   // Text input height constraint.
   NSLayoutConstraint* _textInputHeightConstraint;
   // The last known width of the text view, used to avoid redundant height
@@ -309,11 +304,6 @@ UIButton* CreateClearButton(OmniboxPresentationContext presentationContext) {
   _leadingImageView.accessibilityIdentifier = accessibilityIdentifier;
 }
 
-- (void)setLeadingImageScale:(CGFloat)scaleValue {
-  _leadingImageView.transform =
-      CGAffineTransformMakeScale(scaleValue, scaleValue);
-}
-
 - (UIButton*)thumbnailButton {
   return _thumbnailButton;
 }
@@ -326,14 +316,6 @@ UIButton* CreateClearButton(OmniboxPresentationContext presentationContext) {
   [_thumbnailButton setThumbnailImage:image];
   [_thumbnailButton setHidden:!image];
   [self updateLeadingConstraint];
-}
-
-- (void)setLayoutGuideCenter:(LayoutGuideCenter*)layoutGuideCenter {
-  _layoutGuideCenter = layoutGuideCenter;
-  [_layoutGuideCenter referenceView:_leadingImageView
-                          underName:kOmniboxLeadingImageGuide];
-  [_layoutGuideCenter referenceView:_textInputView
-                          underName:kOmniboxTextFieldGuide];
 }
 
 - (void)setLeadingImageHidden:(BOOL)leadingImageHidden {
@@ -600,8 +582,7 @@ UIButton* CreateClearButton(OmniboxPresentationContext presentationContext) {
     OmniboxTextFieldIOS* textField =
         [[OmniboxTextFieldIOS alloc] initWithFrame:CGRectZero
                                          textColor:textColor
-                                         tintColor:textInputTint
-                               presentationContext:_presentationContext];
+                                         tintColor:textInputTint];
     // Do not use the system clear button. Use a custom view instead.
     textField.clearButtonMode = UITextFieldViewModeNever;
     textField.translatesAutoresizingMaskIntoConstraints = NO;

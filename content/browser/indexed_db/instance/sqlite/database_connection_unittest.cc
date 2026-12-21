@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
@@ -16,11 +17,12 @@
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "base/test/bind.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
-#include "base/test/test_file_util.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -35,8 +37,10 @@
 #include "content/browser/indexed_db/status.h"
 #include "sql/database.h"
 #include "sql/meta_table.h"
+#include "sql/sqlite_result_code_values.h"
 #include "sql/statement.h"
 #include "sql/test/test_helpers.h"
+#include "sql/test/test_vfs.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/indexeddb/indexeddb.mojom-shared.h"
@@ -119,6 +123,13 @@ class DatabaseConnectionTest : public testing::Test {
   }
 
  protected:
+  using SpecificEvent = DatabaseConnection::SpecificEvent;
+
+  static constexpr std::string_view kIdbNameKey =
+      DatabaseConnection::kIdbNameKey;
+  static constexpr std::string_view kIdbVersionKey =
+      DatabaseConnection::kIdbVersionKey;
+
   BackingStoreImpl* backing_store() {
     return reinterpret_cast<BackingStoreImpl*>(backing_store_.get());
   }
@@ -215,9 +226,8 @@ TEST_F(DatabaseConnectionTest, TooNew) {
       "IndexedDB.SQLite.ConnectionDestructionGracePeriodWasUseful", false, 1);
   const base::FilePath db_path = GetDatabasePath(kDbName);
   ASSERT_TRUE(base::PathExists(db_path));
-  histograms.ExpectUniqueSample(
-      "IndexedDB.SQLite.SpecificEvent.OnDisk",
-      DatabaseConnection::SpecificEvent::kDatabaseOpenAttempt, 1);
+  histograms.ExpectUniqueSample("IndexedDB.SQLite.SpecificEvent.OnDisk",
+                                SpecificEvent::kDatabaseOpenAttempt, 1);
 
   // Simulate a newer version of the browser updating the schema.
   auto sql_db = std::make_unique<sql::Database>(
@@ -250,15 +260,12 @@ TEST_F(DatabaseConnectionTest, TooNew) {
   ASSERT_NO_FATAL_FAILURE(InitializeDbWithOneRecord(*connection));
   DropDbAndDestructDatabaseConnection(std::move(connection));
 
-  histograms.ExpectBucketCount(
-      "IndexedDB.SQLite.SpecificEvent.OnDisk",
-      DatabaseConnection::SpecificEvent::kDatabaseOpenAttempt, 3);
-  histograms.ExpectBucketCount(
-      "IndexedDB.SQLite.SpecificEvent.OnDisk",
-      DatabaseConnection::SpecificEvent::kDatabaseTooNew, 1);
-  histograms.ExpectBucketCount(
-      "IndexedDB.SQLite.SpecificEvent.OnDisk",
-      DatabaseConnection::SpecificEvent::kDatabaseHadSqlError, 0);
+  histograms.ExpectBucketCount("IndexedDB.SQLite.SpecificEvent.OnDisk",
+                               SpecificEvent::kDatabaseOpenAttempt, 3);
+  histograms.ExpectBucketCount("IndexedDB.SQLite.SpecificEvent.OnDisk",
+                               SpecificEvent::kDatabaseTooNew, 1);
+  histograms.ExpectBucketCount("IndexedDB.SQLite.SpecificEvent.OnDisk",
+                               SpecificEvent::kDatabaseHadSqlError, 0);
 
   ASSERT_TRUE(sql_db->Open(db_path));
   ASSERT_TRUE(sql::MetaTable::DoesTableExist(sql_db.get()));
@@ -462,8 +469,6 @@ TEST_F(DatabaseConnectionCorruptionTest, ObjectStoreCursor) {
 
 class DatabaseConnectionOpenCorruptionTest : public DatabaseConnectionTest {
  public:
-  using SpecificEvent = DatabaseConnection::SpecificEvent;
-
   static constexpr char kSpecificEventHistogram[] =
       "IndexedDB.SQLite.SpecificEvent.OnDisk";
   static constexpr char kOpenRetryResultHistogram[] =
@@ -514,7 +519,10 @@ class DatabaseConnectionOpenCorruptionTest : public DatabaseConnectionTest {
 
   static void CorruptEmptyMetadataTable(const base::FilePath& path) {
     MutateRawDb(path, [](sql::Database& db) {
-      CHECK(db.Execute("DELETE FROM indexed_db_metadata"));
+      sql::MetaTable meta_table;
+      CHECK(meta_table.Init(&db, /*version=*/42, /*compatible_version=*/42));
+      CHECK(meta_table.DeleteKey(kIdbNameKey));
+      CHECK(meta_table.DeleteKey(kIdbVersionKey));
     });
   }
 
@@ -536,10 +544,11 @@ class DatabaseConnectionOpenCorruptionTest : public DatabaseConnectionTest {
 
   static void CorruptStoredName(const base::FilePath& path) {
     MutateRawDb(path, [](sql::Database& db) {
-      sql::Statement statement(
-          db.GetUniqueStatement("UPDATE indexed_db_metadata SET name = ?"));
-      statement.BindBlob(0, u"corrupt name");
-      CHECK(statement.Run());
+      sql::MetaTable meta_table;
+      CHECK(meta_table.Init(&db, /*version=*/42, /*compatible_version=*/42));
+      CHECK(meta_table.SetValue(
+          kIdbNameKey, std::string(base::as_string_view(base::as_byte_span(
+                           std::u16string_view(u"corrupt name"))))));
     });
   }
 
@@ -555,10 +564,9 @@ class DatabaseConnectionOpenCorruptionTest : public DatabaseConnectionTest {
   // An odd-length name BLOB can't be decoded as UTF-16.
   static void CorruptUnreadableName(const base::FilePath& path) {
     MutateRawDb(path, [](sql::Database& db) {
-      sql::Statement statement(
-          db.GetUniqueStatement("UPDATE indexed_db_metadata SET name = ?"));
-      statement.BindBlob(0, base::byte_span_from_cstring("odd"));
-      CHECK(statement.Run());
+      sql::MetaTable meta_table;
+      CHECK(meta_table.Init(&db, /*version=*/42, /*compatible_version=*/42));
+      CHECK(meta_table.SetValue(kIdbNameKey, std::string("odd")));
     });
   }
 
@@ -586,10 +594,10 @@ class DatabaseConnectionOpenCorruptionTest : public DatabaseConnectionTest {
 
   static void CorruptToZygotic(const base::FilePath& path) {
     MutateRawDb(path, [](sql::Database& db) {
-      sql::Statement statement(
-          db.GetUniqueStatement("UPDATE indexed_db_metadata SET version = ?"));
-      statement.BindInt64(0, blink::IndexedDBDatabaseMetadata::NO_VERSION);
-      CHECK(statement.Run());
+      sql::MetaTable meta_table;
+      CHECK(meta_table.Init(&db, /*version=*/42, /*compatible_version=*/42));
+      CHECK(meta_table.SetValue(kIdbVersionKey,
+                                blink::IndexedDBDatabaseMetadata::NO_VERSION));
     });
   }
 };
@@ -638,41 +646,82 @@ TEST_F(DatabaseConnectionOpenCorruptionTest, EmptyFile) {
   histograms.ExpectTotalCount(kOpenRetryResultHistogram, 0);
 }
 
-TEST_F(DatabaseConnectionOpenCorruptionTest, UnreadableDatabasePath) {
-  // An unreadable file at the database path prevents initialization. Due to the
-  // retry logic, it should be cleaned up and then opened successfully. Note
-  // that this would not work with `MakeFileUnwritable`, as that registers as
-  // a transient error, which wouldn't trigger cleanup.
-  const base::FilePath db_path = GetDatabasePath(u"db");
-  ASSERT_TRUE(base::WriteFile(db_path, "foobar"));
-  ASSERT_TRUE(base::MakeFileUnreadable(db_path));
-  const base::FilePath wal_path = sql::Database::WriteAheadLogPath(db_path);
-  ASSERT_TRUE(base::WriteFile(wal_path, "deadbeef"));
-  ASSERT_TRUE(base::MakeFileUnreadable(wal_path));
+namespace {
 
+class TransientErrorOnNextOpenVfs : public sql::test::TestVfs {
+ public:
+  explicit TransientErrorOnNextOpenVfs(base::FilePath db_path)
+      : db_path_(std::move(db_path)) {}
+
+  int Open(sqlite3_vfs* vfs,
+           const char* full_path,
+           sqlite3_file* result_file,
+           int requested_flags,
+           int* granted_flags) override {
+    if (!failed_open_ && full_path &&
+        base::FilePath::FromUTF8Unsafe(full_path).BaseName() ==
+            db_path_.BaseName()) {
+      failed_open_ = true;
+      // SQLite requires `pMethods` to be null when `xOpen` fails.
+      result_file->pMethods = nullptr;
+      return static_cast<int>(sql::SqliteResultCode::kCantOpen);
+    }
+    return TestVfs::Open(vfs, full_path, result_file, requested_flags,
+                         granted_flags);
+  }
+
+ private:
+  const base::FilePath db_path_;
+  bool failed_open_ = false;
+};
+
+}  // namespace
+
+TEST_F(DatabaseConnectionOpenCorruptionTest, OpenFailsWithTransientError) {
   std::unique_ptr<BackingStore::Database> db = OpenDb(u"db");
   ASSERT_TRUE(db);
-  EXPECT_TRUE(base::PathExists(db_path));
+  ASSERT_NO_FATAL_FAILURE(InitializeDbWithOneRecord(*db));
+  ASSERT_OK_AND_ASSIGN(base::DictValue contents_before_retry,
+                       SnapshotDatabase(*db));
   DropDbAndDestructDatabaseConnection(std::move(db));
+
+  TransientErrorOnNextOpenVfs test_vfs(GetDatabasePath(u"db"));
+  base::HistogramTester histograms;
+  db = OpenDb(u"db");
+  ASSERT_TRUE(db);
+  ASSERT_OK_AND_ASSIGN(base::DictValue contents_after_retry,
+                       SnapshotDatabase(*db));
+  EXPECT_EQ(contents_after_retry, contents_before_retry);
+  DropDbAndDestructDatabaseConnection(std::move(db));
+
+  histograms.ExpectBucketCount(kSpecificEventHistogram,
+                               SpecificEvent::kDatabaseOpenAttempt, 2);
+  histograms.ExpectBucketCount(kSpecificEventHistogram,
+                               SpecificEvent::kDatabaseHadSqlError, 1);
+  histograms.ExpectUniqueSample(kOpenRetryResultHistogram,
+                                0 /*Status::Type::kOk*/, 1);
 }
 
-TEST_F(DatabaseConnectionOpenCorruptionTest, DirectoryAtDatabasePath) {
-  // A directory at the database path is a special failure case distinct from
-  // an unreadable file at the database path, because SQLite will fail to
-  // delete it during the cleanup/retry phase. That's a quirk of
-  // sqlite_vfs::xDelete, which on Unix, for example, boils down to `unlink`,
-  // and that fails for directories (even empty ones). On Fuchsia, the FDIO shim
-  // version of `unlink` does delete empty directories.
-  const base::FilePath db_path = GetDatabasePath(u"db");
-  ASSERT_TRUE(base::CreateDirectory(db_path));
+TEST_F(DatabaseConnectionOpenCorruptionTest, OpenFailsWithCorruption) {
+  // A non-DB file in the DB's place returns SQLITE_NOTADB which triggers the
+  // non-DB to be razed, and retry logic will succeed in creating it the second
+  // time.
+  ASSERT_TRUE(base::WriteFile(GetDatabasePath(u"db"), std::string(512, 'x')));
 
-#if BUILDFLAG(IS_FUCHSIA)
-  EXPECT_TRUE(backing_store()->CreateOrOpenDatabase(u"db").has_value());
-  EXPECT_FALSE(base::DirectoryExists(db_path));
-#else
-  EXPECT_FALSE(backing_store()->CreateOrOpenDatabase(u"db").has_value());
-  EXPECT_TRUE(base::DirectoryExists(db_path));
-#endif
+  base::HistogramTester histograms;
+  std::unique_ptr<BackingStore::Database> db = OpenDb(u"db");
+  ASSERT_TRUE(db);
+  DropDbAndDestructDatabaseConnection(std::move(db));
+
+  histograms.ExpectUniqueSample(
+      "Sql.Database.Open.FirstAttempt.Error.IndexedDB",
+      static_cast<int>(sql::SqliteResultCode::kNotADatabase), 1);
+  histograms.ExpectBucketCount(kSpecificEventHistogram,
+                               SpecificEvent::kDatabaseOpenAttempt, 2);
+  histograms.ExpectBucketCount(kSpecificEventHistogram,
+                               SpecificEvent::kDatabaseHadSqlError, 1);
+  histograms.ExpectUniqueSample(kOpenRetryResultHistogram,
+                                0 /*Status::Type::kOk*/, 1);
 }
 
 TEST_F(DatabaseConnectionOpenCorruptionTest, DropMetaTable) {

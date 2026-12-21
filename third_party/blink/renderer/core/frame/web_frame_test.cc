@@ -44,12 +44,15 @@
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/unsafe_shared_memory_region.h"
 #include "base/no_destructor.h"
+#include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/unguessable_token.h"
@@ -97,6 +100,7 @@
 #include "third_party/blink/public/mojom/webpreferences/web_preferences.mojom-blink.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+#include "third_party/blink/public/platform/scheduler/test/renderer_scheduler_test_support.h"
 #include "third_party/blink/public/platform/web_cache.h"
 #include "third_party/blink/public/platform/web_runtime_features.h"
 #include "third_party/blink/public/platform/web_security_origin.h"
@@ -138,6 +142,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/serialization/v8_script_value_serializer.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_focus_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_microtasks_scope.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_node.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_pointer_event_init.h"
 #include "third_party/blink/renderer/core/clipboard/data_transfer.h"
@@ -241,6 +246,7 @@
 #include "third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader_client.h"
 #include "third_party/blink/renderer/platform/network/http_names.h"
 #include "third_party/blink/renderer/platform/runtime_feature_state/runtime_feature_state_override_context.h"
+#include "third_party/blink/renderer/platform/scheduler/public/agent_group_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/event_loop.h"
 #include "third_party/blink/renderer/platform/scheduler/public/main_thread_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/thread.h"
@@ -10212,6 +10218,69 @@ TEST_F(WebFrameSwapTest,
             page->GetBrowserControls().BottomHeight());
 }
 
+// The content viewport size of a view whose main frame starts out remote has
+// to leave out browser controls that don't shrink the layout, as it does for a
+// local main frame: the view is not resized again when the main frame becomes
+// local with the same size and controls.
+TEST_F(WebFrameSwapTest,
+       ValidateBrowserControlsLayoutOnRemoteToLocalMainFrameSwap) {
+  WebView()->GetSettings()->SetViewportEnabled(true);
+  WebView()->GetSettings()->SetViewportMetaEnabled(true);
+
+  WebRemoteFrame* remote_frame = frame_test_helpers::CreateRemote();
+  frame_test_helpers::SwapRemoteFrame(MainFrame(), remote_frame);
+
+  // The controls are hidden, and the view has the height that it has without
+  // them.
+  constexpr float top_browser_controls_height = 40;
+  WebViewImpl* web_view = To<WebViewImpl>(remote_frame->View());
+  web_view->ResizeWithBrowserControls(gfx::Size(100, 200),
+                                      top_browser_controls_height, 0,
+                                      /*browser_controls_shrink_layout=*/false);
+
+  WebLocalFrame* local_frame =
+      web_view_helper_.CreateProvisional(*remote_frame);
+  frame_test_helpers::LoadHTMLString(
+      local_frame,
+      "<meta name='viewport' content='width=device-width, minimum-scale=1'>",
+      url_test_helpers::ToKURL("http://internal.test/"));
+  UpdateAllLifecyclePhases(web_view);
+
+  LocalFrameView* frame_view = web_view->MainFrameImpl()->GetFrameView();
+  EXPECT_EQ(gfx::SizeF(100, 160),
+            frame_view->SmallViewportSizeForViewportUnits());
+  EXPECT_EQ(gfx::SizeF(100, 200),
+            frame_view->LargeViewportSizeForViewportUnits());
+}
+
+TEST_F(WebFrameSwapTest,
+       ValidateBrowserControlsLayoutOnRemoteToLocalMainFrameSwapKillSwitch) {
+  ScopedRemoteMainFrameContentViewportSizeForTest scoped_feature(false);
+  WebView()->GetSettings()->SetViewportEnabled(true);
+  WebView()->GetSettings()->SetViewportMetaEnabled(true);
+
+  WebRemoteFrame* remote_frame = frame_test_helpers::CreateRemote();
+  frame_test_helpers::SwapRemoteFrame(MainFrame(), remote_frame);
+
+  constexpr float top_browser_controls_height = 40;
+  WebViewImpl* web_view = To<WebViewImpl>(remote_frame->View());
+  web_view->ResizeWithBrowserControls(gfx::Size(100, 200),
+                                      top_browser_controls_height, 0,
+                                      /*browser_controls_shrink_layout=*/false);
+
+  WebLocalFrame* local_frame =
+      web_view_helper_.CreateProvisional(*remote_frame);
+  frame_test_helpers::LoadHTMLString(
+      local_frame,
+      "<meta name='viewport' content='width=device-width, minimum-scale=1'>",
+      url_test_helpers::ToKURL("http://internal.test/"));
+  UpdateAllLifecyclePhases(web_view);
+
+  LocalFrameView* frame_view = web_view->MainFrameImpl()->GetFrameView();
+  EXPECT_EQ(gfx::SizeF(100, 200),
+            frame_view->SmallViewportSizeForViewportUnits());
+}
+
 namespace {
 
 class SwapMainFrameWhenTitleChangesWebFrameClient
@@ -11331,9 +11400,10 @@ TEST_F(WebFrameTest, PausedPageLoadWithRemoteMainFrame) {
   // Check that ScopedPagePauser properly triggers deferred loading for
   // the current Page.
   Page* page = remote_root->GetFrame()->GetPage();
+  v8::Isolate* isolate = page->GetAgentGroupScheduler().Isolate();
   EXPECT_FALSE(page->Paused());
   {
-    ScopedPagePauser pauser;
+    ScopedPagePauser pauser(isolate);
     EXPECT_TRUE(page->Paused());
   }
   EXPECT_FALSE(page->Paused());
@@ -11348,7 +11418,7 @@ TEST_F(WebFrameTest, PausedPageLoadWithRemoteMainFrame) {
   EXPECT_FALSE(
       local_child->GetDocument()->Fetcher()->GetProperties().IsPaused());
   {
-    ScopedPagePauser pauser;
+    ScopedPagePauser pauser(isolate);
     EXPECT_TRUE(page->Paused());
     EXPECT_TRUE(
         local_child->GetDocument()->Fetcher()->GetProperties().IsPaused());
@@ -16849,6 +16919,132 @@ TEST_F(WebFrameTest, ScriptedPrint) {
   web_view_helper.Reset();
 }
 
+// Regression test for crbug.com/595068125: scripted window.print() holds a
+// ScopedPagePauser while the embedder's ScriptedPrint() runs a nested run loop
+// with the caller's JS frame still on the stack. Microtasks queued on a
+// cross-origin iframe's separate microtask queue (without entering a
+// V8RunMicrotasksScope for that frame) must stay deferred until window.print()
+// returns, so bound built-in callbacks do not inherit the embedder's incumbent
+// context.
+TEST_F(WebFrameTest, ScriptedPrintDefersCrossOriginMicrotasks) {
+  bool child_microtask_ran = false;
+
+  frame_test_helpers::WebViewHelper web_view_helper;
+  web_view_helper.InitializeWithSettings([](WebSettings* settings) {
+    // Default is true in unit tests; disable so cross-origin frames get
+    // distinct WindowAgents and MicrotaskQueues.
+    settings->SetAllowUniversalAccessFromFileURLs(false);
+  });
+
+  WebLocalFrameImpl* main_frame = web_view_helper.LocalMainFrame();
+  testing::StrictMock<MockPrintObserver> observer(main_frame);
+  const KURL main_url = ToKURL("http://example.com/");
+  auto main_params = WebNavigationParams::CreateWithHTMLStringForTesting(
+      base::span_from_cstring(R"HTML(
+        <!doctype html>
+        <script>
+          window.innerOrigin = 'none';
+          window.addEventListener('message', e => {
+            if (e.data === 'from-inner') window.innerOrigin = e.origin;
+          });
+        </script>
+        <iframe></iframe>
+      )HTML"),
+      main_url);
+  // Set explicit AgentClusterKeys (normally supplied by the browser process) so
+  // the two cross-origin frames receive separate WindowAgents/MicrotaskQueues.
+  main_params->agent_cluster_key = WebAgentClusterKey(main_url);
+  main_frame->CommitNavigation(std::move(main_params), /*extra_data=*/nullptr);
+  frame_test_helpers::PumpPendingRequestsForFrameToLoad(main_frame);
+
+  auto* child_frame = To<WebLocalFrameImpl>(main_frame->FirstChild());
+  ASSERT_TRUE(child_frame);
+  const KURL child_url = ToKURL("http://other.example/");
+  auto child_params =
+      WebNavigationParams::CreateWithEmptyHTMLForTesting(child_url);
+  child_params->agent_cluster_key = WebAgentClusterKey(child_url);
+  child_frame->CommitNavigation(std::move(child_params),
+                                /*extra_data=*/nullptr);
+  frame_test_helpers::PumpPendingRequestsForFrameToLoad(child_frame);
+  ASSERT_NE(main_frame->GetFrame()->DomWindow()->GetMicrotaskQueue(),
+            child_frame->GetFrame()->DomWindow()->GetMicrotaskQueue());
+
+  v8::Isolate* isolate = web_view_helper.GetAgentGroupScheduler().Isolate();
+  v8::Global<v8::Promise::Resolver> resolver;
+  {
+    ScriptState* child_script_state =
+        ToScriptStateForMainWorld(child_frame->GetFrame());
+    ScriptState::Scope child_scope(child_script_state);
+    v8::Local<v8::Context> child_context = child_script_state->GetContext();
+    v8::Local<v8::Promise::Resolver> local_resolver =
+        v8::Promise::Resolver::New(child_context).ToLocalChecked();
+    v8::Local<v8::Value> notify = child_frame->ExecuteScriptAndReturnValue(
+        WebScriptSource("Reflect.apply.bind(null, top.postMessage, top, "
+                        "['from-inner', '*'])"));
+    ASSERT_FALSE(notify.IsEmpty());
+    ASSERT_TRUE(notify->IsFunction());
+    ASSERT_FALSE(local_resolver->GetPromise()
+                     ->Then(child_context, notify.As<v8::Function>())
+                     .IsEmpty());
+    resolver.Reset(isolate, local_resolver);
+  }
+
+  auto task_runner = scheduler::GetSingleThreadTaskRunnerForTesting();
+  EXPECT_CALL(observer, ScriptedPrint(false)).WillOnce([&](bool) {
+    // Enqueue a promise reaction (bound built-in, no JS frame) and a sentinel
+    // microtask on the cross-origin child frame's separate MicrotaskQueue
+    // without running a checkpoint, mirroring C++-initiated promise settlement
+    // (e.g., aborting an in-flight load during beforeprint).
+    ScriptState* child_script_state =
+        ToScriptStateForMainWorld(child_frame->GetFrame());
+    {
+      ScriptState::Scope child_scope(child_script_state);
+      V8DoNotRunMicrotasksScope microtasks_scope(child_script_state);
+      ASSERT_TRUE(resolver.Get(isolate)
+                      ->Resolve(child_script_state->GetContext(),
+                                v8::Undefined(isolate))
+                      .FromMaybe(false));
+    }
+    ToEventLoop(child_script_state)
+        .EnqueueMicrotask(
+            base::BindLambdaForTesting([&] { child_microtask_ran = true; }));
+
+    // Mirror PrintRenderFrameHelper::ScriptedPrint()'s nested run loop; the
+    // quit task's end-of-task microtask checkpoint runs before Run() returns.
+    base::RunLoop nested_loop(base::RunLoop::Type::kNestableTasksAllowed);
+    task_runner->PostTask(FROM_HERE, nested_loop.QuitClosure());
+    nested_loop.Run();
+
+    EXPECT_FALSE(child_microtask_ran);
+  });
+
+  // Invoke window.print() from a task so the end-of-task microtask checkpoint
+  // drains the deferred cross-origin microtask once the JS stack is empty.
+  task_runner->PostTask(
+      FROM_HERE, base::BindLambdaForTesting([&] {
+        main_frame->ExecuteScript(WebScriptSource("window.print();"));
+        EXPECT_FALSE(child_microtask_ran);
+      }));
+  RunPendingTasks();
+
+  EXPECT_TRUE(child_microtask_ran);
+
+  // Verify the deferred postMessage ran with the child's origin rather than
+  // inheriting the embedder's "http://example.com" origin.
+  {
+    v8::HandleScope handle_scope(isolate);
+    v8::Local<v8::Value> origin = main_frame->ExecuteScriptAndReturnValue(
+        WebScriptSource("window.innerOrigin"));
+    ASSERT_FALSE(origin.IsEmpty());
+    ASSERT_TRUE(origin->IsString());
+    EXPECT_EQ(ToCoreString(isolate, origin.As<v8::String>()),
+              "http://other.example");
+  }
+
+  resolver.Reset();
+  web_view_helper.Reset();
+}
+
 TEST_F(WebFrameTest, DidFinishLoadForPrinting) {
   RegisterMockedHttpURLLoad("white-1x1.png");
   frame_test_helpers::WebViewHelper web_view_helper;
@@ -17395,13 +17591,16 @@ class TestTextSelectionChangedLocalFrameHost : public FakeLocalFrameHost {
     uint32_t offset;
     gfx::Range range;
     bool has_selection;
+    bool set_by_script;
   };
 
   void TextSelectionChanged(const String& text,
                             uint32_t offset,
                             const gfx::Range& range,
-                            bool has_selection) override {
-    updates_.push_back(SelectionUpdate{text, offset, range, has_selection});
+                            bool has_selection,
+                            bool set_by_script) override {
+    updates_.push_back(
+        SelectionUpdate{text, offset, range, has_selection, set_by_script});
   }
 
   const Vector<SelectionUpdate>& updates() const { return updates_; }
@@ -17464,6 +17663,7 @@ TEST_F(WebFrameSelectionSyncTest, DidChangeSelectionSyncsAndDeduplicates) {
   EXPECT_EQ(frame_host().updates()[0].offset, 0u);
   EXPECT_EQ(frame_host().updates()[0].range, gfx::Range(6, 11));
   EXPECT_TRUE(frame_host().updates()[0].has_selection);
+  EXPECT_TRUE(frame_host().updates()[0].set_by_script);
 
   // Repeated non-forced sync with identical selection is deduplicated.
   frame_host().ClearUpdates();
@@ -17510,6 +17710,54 @@ TEST_F(WebFrameSelectionSyncTest,
   EXPECT_EQ(last.offset, 0u);
   EXPECT_EQ(last.range, gfx::Range(0, 5));
   EXPECT_TRUE(last.has_selection);
+  EXPECT_TRUE(last.set_by_script);
+}
+
+TEST_F(WebFrameSelectionSyncTest,
+       SetByScriptResyncsUnchangedUserSelectionAndEditContext) {
+  InitializeWithHtml(
+      "<input id='target' value='hello'><div id='editor' tabindex='0'></div>");
+  main_frame()->ExecuteScript(
+      WebScriptSource(WebString("document.getElementById('target').focus();")));
+  RunPendingTasks();
+  frame_host().ClearUpdates();
+
+  widget()->SetHandlingInputEvent(true);
+  main_frame()->ExecuteScript(WebScriptSource(
+      WebString("document.getElementById('target').setSelectionRange(0, 5);")));
+  widget()->SetHandlingInputEvent(false);
+  RunPendingTasks();
+
+  ASSERT_EQ(frame_host().updates().size(), 1u);
+  EXPECT_EQ(frame_host().updates()[0].range, gfx::Range(0, 5));
+  EXPECT_TRUE(frame_host().updates()[0].set_by_script);
+
+  // User selecting the exact same range resyncs with set_by_script = false.
+  frame_host().ClearUpdates();
+  widget()->SetHandlingInputEvent(true);
+  main_frame()->ExecuteCommand(WebString("SelectAll"));
+  widget()->SetHandlingInputEvent(false);
+  RunPendingTasks();
+
+  ASSERT_EQ(frame_host().updates().size(), 1u);
+  EXPECT_EQ(frame_host().updates()[0].range, gfx::Range(0, 5));
+  EXPECT_FALSE(frame_host().updates()[0].set_by_script);
+
+  // EditContext updateSelection() while handling input is not set_by_script.
+  frame_host().ClearUpdates();
+  widget()->SetHandlingInputEvent(true);
+  main_frame()->ExecuteScript(WebScriptSource(
+      WebString("const el = document.getElementById('editor');"
+                "const ec = new EditContext({text: 'hello world'});"
+                "el.editContext = ec;"
+                "el.focus();"
+                "ec.updateSelection(0, 5);")));
+  widget()->SetHandlingInputEvent(false);
+  RunPendingTasks();
+
+  ASSERT_FALSE(frame_host().updates().empty());
+  EXPECT_EQ(frame_host().updates().back().range, gfx::Range(0, 5));
+  EXPECT_FALSE(frame_host().updates().back().set_by_script);
 }
 
 TEST_F(WebFrameSelectionSyncTest,

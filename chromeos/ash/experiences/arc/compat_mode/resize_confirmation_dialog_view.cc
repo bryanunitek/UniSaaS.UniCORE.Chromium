@@ -13,7 +13,6 @@
 #include "ash/style/typography.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/scoped_observation.h"
 #include "chromeos/ash/experiences/arc/compat_mode/overlay_dialog.h"
 #include "chromeos/ash/experiences/arc/compat_mode/style/arc_color_provider.h"
 #include "chromeos/constants/chromeos_features.h"
@@ -23,20 +22,20 @@
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
-#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/strings/grit/ui_strings.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/button/checkbox.h"
 #include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/metadata/view_factory.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
-#include "ui/views/widget/widget_observer.h"
 
 namespace arc {
 
@@ -60,6 +59,8 @@ ResizeConfirmationDialogView::ResizeConfirmationDialogView(
   SetAccessibleWindowRole(ax::mojom::Role::kDialog);
   set_adjust_if_offscreen(false);
   set_close_on_deactivate(true);
+  constexpr int kCornerRadius = 20;
+  set_corner_radius(kCornerRadius);
 
   // Setup view.
   auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>());
@@ -109,21 +110,14 @@ gfx::Size ResizeConfirmationDialogView::CalculatePreferredSize(
                    GetLayoutManager()->GetPreferredHeightForWidth(this, width));
 }
 
-void ResizeConfirmationDialogView::AddedToWidget() {
-  const int kCornerRadius = 20;
-  auto* const frame = GetBubbleFrameView();
-  if (frame) {
-    frame->SetRoundedCorners(gfx::RoundedCornersF(kCornerRadius));
+void ResizeConfirmationDialogView::WindowClosing() {
+  // The dialog is closing without a button click, such as via Escape or parent
+  // window destruction. Treat this as a cancellation.
+  if (callback_) {
+    std::move(callback_).Run(/*accept=*/false, /*do_not_ask_again=*/false);
   }
 
-  widget_observation_.Observe(GetWidget());
-}
-
-void ResizeConfirmationDialogView::OnWidgetClosing(views::Widget* widget) {
-  if (!callback_) {
-    return;
-  }
-  std::move(callback_).Run(/*accept=*/false, /*do_not_ask_again=*/false);
+  views::BubbleDialogDelegateView::WindowClosing();
 }
 
 std::unique_ptr<views::View> ResizeConfirmationDialogView::MakeContentsView() {

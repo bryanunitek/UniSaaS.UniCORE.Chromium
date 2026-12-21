@@ -106,6 +106,7 @@
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/actions/actions.h"
@@ -128,6 +129,7 @@
 #include "ui/events/gesture_detection/gesture_configuration.h"
 #include "ui/events/test/event_generator.h"
 #include "ui/gfx/color_palette.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/range/range.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/strings/grit/ax_strings.h"
@@ -157,6 +159,7 @@
 #include "ui/views/test/ax_event_counter.h"
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/menu_test_utils.h"
+#include "ui/views/test/views_test_utils.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_observer.h"
@@ -573,9 +576,10 @@ TEST_F(ActionAppMenuTest, PopulatesSectionCardsWithStyling) {
   EXPECT_EQ(more_tools_item->GetMenuItemBackground()->bottom_padding,
             card_padding);
 
-  // Standard items (30dp row height): (30 - 16) / 2 = 7dp.
+  // Extra-large items (Profile item, 44dp row height, 24dp icon):
+  // (44 - 24) / 2 = 10dp.
 #if !BUILDFLAG(IS_CHROMEOS)
-  EXPECT_EQ(profile_item->GetTopMargin(), 12);
+  EXPECT_EQ(profile_item->GetTopMargin(), 10);
 #endif
   // Standard items (30dp row height): (30 - 16) / 2 = 7dp.
   EXPECT_EQ(password_item->GetTopMargin(), 7);
@@ -583,8 +587,8 @@ TEST_F(ActionAppMenuTest, PopulatesSectionCardsWithStyling) {
   EXPECT_EQ(downloads_item->GetTopMargin(), 7);
   EXPECT_EQ(clear_browsing_item->GetTopMargin(), 7);
 
-  // Extra-large items (Zoom item, 44dp row height): (44 - 16) / 2 = 14dp.
-  EXPECT_EQ(zoom_item->GetTopMargin(), 14);
+  // Large items (Zoom item, 40dp row height): (40 - 16) / 2 = 12dp.
+  EXPECT_EQ(zoom_item->GetTopMargin(), 12);
 
   // Check hover selection color matching subtle state.
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -647,6 +651,38 @@ TEST_F(ActionAppMenuTest, PopulatesSectionCardsWithStyling) {
   ASSERT_TRUE(print_item->GetIcon().IsVectorIcon());
   EXPECT_EQ(print_item->GetIcon().GetVectorIcon().color(),
             ui::ColorVariant(kColorAppMenuToolsAndActionsForeground));
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
+TEST_F(ActionAppMenuTest, ClampsNegativeVerticalPaddingForOversizedIcon) {
+  const int compact_height = ChromeLayoutProvider::Get()->GetDistanceMetric(
+      DISTANCE_ACTION_APP_MENU_FULL_ITEM_HEIGHT);
+  const int oversized_icon_size = compact_height + 2;
+
+  actions::ActionItem* print_action = actions::ActionManager::Get().FindAction(
+      kActionPrint, browser_actions_->root_action_item());
+  ASSERT_NE(print_action, nullptr);
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(oversized_icon_size, oversized_icon_size);
+  bitmap.eraseColor(SK_ColorBLUE);
+  print_action->SetImage(ui::ImageModel::FromImageSkia(
+      gfx::ImageSkia::CreateFrom1xBitmap(bitmap)));
+
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  ASSERT_NE(root, nullptr);
+  views::MenuItemView* print_item = root->GetMenuItemByID(kActionPrint);
+  ASSERT_NE(print_item, nullptr);
+
+  EXPECT_EQ(print_item->GetIconPreferredSize().height(), oversized_icon_size);
+  EXPECT_EQ(print_item->GetTopMargin(), 0);
+  EXPECT_EQ(print_item->GetBottomMargin(), 0);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -1074,16 +1110,6 @@ TEST_F(ActionAppMenuTest, PopulatesTabGroupsSubmenu) {
       /*position=*/std::nullopt, group_guid);
   sync_service->AddGroup(std::move(group));
 
-  base::Uuid shared_group_guid = base::Uuid::GenerateRandomV4();
-  tab_groups::SavedTabGroupTab shared_tab(GURL("https://example.com/3"),
-                                          u"Shared Tab", shared_group_guid,
-                                          /*position=*/0);
-  tab_groups::SavedTabGroup shared_group(
-      u"My Shared Tab Group", tab_groups::TabGroupColorId::kRed, {shared_tab},
-      /*position=*/std::nullopt, shared_group_guid);
-  shared_group.SetCollaborationId(syncer::CollaborationId("collab"));
-  sync_service->AddGroup(std::move(shared_group));
-
   base::test::ScopedFeatureList feature_list(features::kTabCopyLinks);
 
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
@@ -1113,22 +1139,14 @@ TEST_F(ActionAppMenuTest, PopulatesTabGroupsSubmenu) {
   ASSERT_TRUE(tab_groups_submenu);
 
   views::MenuItemView* group_item = nullptr;
-  views::MenuItemView* shared_group_item = nullptr;
   for (views::MenuItemView* item : tab_groups_submenu->GetMenuItems()) {
     if (item->title() == u"My Test Tab Group") {
       group_item = item;
-    } else if (item->title() == u"My Shared Tab Group") {
-      shared_group_item = item;
     }
   }
   ASSERT_NE(group_item, nullptr);
   EXPECT_TRUE(group_item->HasSubmenu());
-  ASSERT_NE(shared_group_item, nullptr);
-  EXPECT_TRUE(shared_group_item->HasSubmenu());
-
-  // Verify minor icon on shared tab group vs regular tab group.
   EXPECT_TRUE(group_item->GetMinorIcon().IsEmpty());
-  EXPECT_FALSE(shared_group_item->GetMinorIcon().IsEmpty());
 
   // Verify group commands inside the group submenu.
   views::SubmenuView* group_submenu = group_item->GetSubmenu();
@@ -2758,7 +2776,7 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   EXPECT_EQ(
       *search_field_margins,
       provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN));
-  EXPECT_EQ(*search_field_margins, gfx::Insets::TLBR(0, 12, 6, 12));
+  EXPECT_EQ(*search_field_margins, gfx::Insets::VH(7, 12));
   EXPECT_EQ(search_field->height(), 28);
 
   // The separator below the search field spans the full width of the menu,
@@ -2784,7 +2802,14 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   EXPECT_EQ(search_field->width(), menu_width - search_field_margins->width());
   EXPECT_EQ(separator->y() - search_field->bounds().bottom(),
             search_field_margins->bottom());
-  EXPECT_EQ(separator->y(), 34);
+  EXPECT_EQ(separator->y(), 42);
+  views::MenuScrollViewContainer* const container =
+      root->GetSubmenu()->GetScrollViewContainer();
+  ASSERT_TRUE(container);
+  EXPECT_EQ(separator->GetBoundsInScreen().y() -
+                (container->GetBoundsInScreen().y() +
+                 container->outside_border_insets().top()),
+            42);
 
   // The block section item follows the search bar and has 0dp top margin. Its
   // block view adds a top margin so that it sits 10dp below the separator.
@@ -2806,10 +2831,18 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
       provider->GetDistanceMetric(
           DISTANCE_ACTION_APP_MENU_SEARCH_BLOCK_MARGIN));
   EXPECT_EQ(*block_margins, expected_block_margins);
-  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(2, 12, 8, 12));
+  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(2, 12, 10, 12));
   EXPECT_EQ(block_view->GetBoundsInScreen().y() -
                 separator->GetBoundsInScreen().bottom(),
             10);
+#if !BUILDFLAG(IS_CHROMEOS)
+  views::MenuItemView* profile_item =
+      root->GetMenuItemByID(kActionProfileSubmenu);
+  ASSERT_TRUE(profile_item);
+  EXPECT_EQ(profile_item->GetBoundsInScreen().y() -
+                block_view->GetBoundsInScreen().bottom(),
+            10);
+#endif
 
   // Check initial empty state.
   views::View* icon = GetSearchIcon(search_bar);
@@ -3016,18 +3049,17 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarSpacingUniformBelowNotification) {
   views::Separator* separator = GetSeparator(search_bar);
   ASSERT_NE(separator, nullptr);
 
-  const gfx::Insets* search_bar_margins =
-      search_bar->GetProperty(views::kMarginsKey);
-  ASSERT_NE(search_bar_margins, nullptr);
-  const gfx::Insets* search_field_margins =
-      search_field->GetProperty(views::kMarginsKey);
-  ASSERT_NE(search_field_margins, nullptr);
-
-  // The search bar's top margin compensates for its internal top margin so
-  // that the gap between the notification row and the search field matches the
-  // gap between the search field and the divider below it.
-  EXPECT_EQ(search_bar_margins->top(),
-            search_field_margins->bottom() - search_field_margins->top());
+  // With symmetric search bar margins
+  // (`INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN`), the gap between the
+  // notification row and the search field matches the gap between the search
+  // field and the divider below it, and the notification row keeps the menu's
+  // top border inset.
+  views::MenuScrollViewContainer* const container =
+      root->GetSubmenu()->GetScrollViewContainer();
+  ASSERT_TRUE(container);
+  EXPECT_GT(upgrade_item->GetBoundsInScreen().y(),
+            container->GetBoundsInScreen().y() +
+                container->outside_border_insets().top());
   const int gap_above_search_field = search_field->GetBoundsInScreen().y() -
                                      upgrade_item->GetBoundsInScreen().bottom();
   const int gap_below_search_field = separator->GetBoundsInScreen().y() -
@@ -3999,6 +4031,8 @@ TEST_F(ActionAppMenuWithSearchTest,
           kActionUpgradeDialog, browser_actions_->root_action_item());
   ASSERT_NE(upgrade_action, nullptr);
   upgrade_action->SetVisible(true);
+  upgrade_action->SetImage(
+      ui::ImageModel::FromVectorIcon(kRocketLaunchIcon, ui::kColorIcon));
   // Give the search result an icon, so the results have an icon column.
   actions::ActionItem* downloads_action =
       actions::ActionManager::Get().FindAction(
@@ -4029,6 +4063,13 @@ TEST_F(ActionAppMenuWithSearchTest,
       header->GetIndexOf(search_row);
   ASSERT_GT(search_row_index_at_open, header->GetIndexOf(upgrade_item));
   const size_t row_count_at_open = submenu->children().size();
+  ASSERT_NE(upgrade_item->icon_view(), nullptr);
+  const int label_start_at_open = submenu->GetLabelStartFor(*upgrade_item);
+  const int upgrade_icon_x_at_open = upgrade_item->icon_view()->x();
+  views::MenuItemView* profile_item =
+      root->GetMenuItemByID(kActionProfileSubmenu);
+  ASSERT_NE(profile_item, nullptr);
+  const int rows_label_start_at_open = submenu->GetLabelStartFor(*profile_item);
 
   views::Separator* separator = GetSeparator(search_bar);
   ASSERT_TRUE(separator);
@@ -4046,13 +4087,17 @@ TEST_F(ActionAppMenuWithSearchTest,
   EXPECT_EQ(upgrade_item->parent(), header);
   EXPECT_EQ(search_row->parent(), header);
   EXPECT_EQ(header->GetIndexOf(search_row), search_row_index_at_open);
-  // The notification's text starts at the menu's shared label start. That
-  // keeps the normal gap after the icon column: the search results' wider gap
-  // applies to the result rows only.
-  ASSERT_GT(submenu->icon_area_width(), 0);
-  EXPECT_EQ(submenu->label_start(),
-            submenu->content_start() + submenu->icon_area_width() +
-                views::MenuConfig::instance().icon_label_spacing);
+  // The results' icon column is narrower than the normal rows' (which has the
+  // profile avatar), but the notification has its own column, so neither its
+  // icon nor its text moves.
+  views::MenuItemView* const result =
+      root->GetMenuItemByID(kActionShowDownloadsPage);
+  ASSERT_NE(result, nullptr);
+  ASSERT_LT(submenu->GetLabelStartFor(*result), rows_label_start_at_open);
+  EXPECT_EQ(submenu->GetLabelStartFor(*upgrade_item), label_start_at_open);
+  upgrade_item->InvalidateLayout();
+  views::test::RunScheduledLayout(upgrade_item);
+  EXPECT_EQ(upgrade_item->icon_view()->x(), upgrade_icon_x_at_open);
 
   views::test::ButtonTestApi(GetClearButton(search_bar))
       .NotifyDefaultMouseClick();
@@ -4064,6 +4109,10 @@ TEST_F(ActionAppMenuWithSearchTest,
   EXPECT_EQ(search_row->parent(), header);
   EXPECT_EQ(header->GetIndexOf(search_row), search_row_index_at_open);
   EXPECT_EQ(submenu->children().size(), row_count_at_open);
+  profile_item = root->GetMenuItemByID(kActionProfileSubmenu);
+  ASSERT_NE(profile_item, nullptr);
+  EXPECT_EQ(submenu->GetLabelStartFor(*profile_item), rows_label_start_at_open);
+  EXPECT_EQ(submenu->GetLabelStartFor(*upgrade_item), label_start_at_open);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4485,8 +4534,16 @@ TEST_F(ActionAppMenuTest, PopupAndComponentLayoutInsets) {
   ASSERT_TRUE(block_margins);
   EXPECT_EQ(*block_margins,
             provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_BLOCK_MARGIN));
-  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(0, 12, 8, 12));
+  EXPECT_EQ(*block_margins, gfx::Insets::TLBR(0, 12, 10, 12));
   EXPECT_EQ(block_view->GetInsideBorderInsets(), gfx::Insets());
+#if !BUILDFLAG(IS_CHROMEOS)
+  views::MenuItemView* profile_item =
+      root->GetMenuItemByID(kActionProfileSubmenu);
+  ASSERT_TRUE(profile_item);
+  EXPECT_EQ(profile_item->GetBoundsInScreen().y() -
+                block_view->GetBoundsInScreen().bottom(),
+            10);
+#endif
 
   // The footer item has 0 vertical margin, 0 insets (border removed).
   views::MenuItemView* footer_item =
@@ -4505,8 +4562,7 @@ TEST_F(ActionAppMenuTest, PopupAndComponentLayoutInsets) {
   ASSERT_TRUE(top_container);
   EXPECT_EQ(top_container->GetInsideBorderInsets(),
             provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_FOOTER_MARGIN));
-  EXPECT_EQ(top_container->GetInsideBorderInsets(),
-            gfx::Insets::TLBR(4, 12, 6, 12));
+  EXPECT_EQ(top_container->GetInsideBorderInsets(), gfx::Insets::VH(6, 12));
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -4579,14 +4635,15 @@ TEST_F(ActionAppMenuTest, HeaderAndMenuItemBorderLayout) {
 
   // Section header ("Tools and actions"):
   // - Starts flush with the card (12dp horizontal insets, content start 12)
-  // - Standard top margin (8dp).
+  // - 9dp top margin, 5dp bottom margin.
   EXPECT_EQ(root_titles[0]->GetParentMenuItem(), root);
   ASSERT_TRUE(root_titles[0]->GetBorder());
   EXPECT_EQ(root_titles[0]->GetInsets(),
             provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_HEADER));
   EXPECT_EQ(root_titles[0]->GetInsets(), gfx::Insets::VH(0, 12));
   EXPECT_EQ(root_titles[0]->GetContentStart(), 12);
-  EXPECT_EQ(root_titles[0]->GetTopMargin(), 8);
+  EXPECT_EQ(root_titles[0]->GetTopMargin(), 9);
+  EXPECT_EQ(root_titles[0]->GetBottomMargin(), 5);
   EXPECT_EQ(root_titles[0]->GetViewAccessibility().GetRoleDescription(),
             l10n_util::GetStringUTF16(IDS_AX_ROLE_HEADING));
   EXPECT_TRUE(root_titles[0]->GetViewAccessibility().GetIsEnabled());
@@ -4623,7 +4680,8 @@ TEST_F(ActionAppMenuTest, HeaderAndMenuItemBorderLayout) {
   // Submenu headers do NOT receive the empty border or doubled top margin.
   EXPECT_EQ(submenu_header->GetBorder(), nullptr);
   EXPECT_NE(submenu_header->GetContentStart(), 0);
-  EXPECT_EQ(submenu_header->GetTopMargin(), 8);
+  EXPECT_EQ(submenu_header->GetTopMargin(), 9);
+  EXPECT_EQ(submenu_header->GetBottomMargin(), 9);
   EXPECT_EQ(submenu_header->GetViewAccessibility().GetRoleDescription(),
             l10n_util::GetStringUTF16(IDS_AX_ROLE_HEADING));
   EXPECT_TRUE(submenu_header->GetViewAccessibility().GetIsEnabled());
@@ -4808,9 +4866,18 @@ TEST_F(ActionAppMenuTest, UpgradeNotificationRowStyling) {
   ASSERT_TRUE(upgrade_item);
   EXPECT_TRUE(upgrade_item->GetVisible());
   EXPECT_EQ(upgrade_item->title(), u"Update Chrome");
-  EXPECT_EQ(upgrade_item->GetIcon().Size(), gfx::Size(18, 18));
-  EXPECT_EQ(upgrade_item->GetTopMargin(), 9);
-  EXPECT_EQ(upgrade_item->GetBottomMargin(), 9);
+  // Notification rows use the default icon size, centered in the medium row.
+  const auto* provider = ChromeLayoutProvider::Get();
+  const int icon_size =
+      provider->GetDistanceMetric(DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE);
+  const int expected_margin =
+      (provider->GetDistanceMetric(
+           DISTANCE_ACTION_APP_MENU_MEDIUM_ITEM_HEIGHT) -
+       icon_size) /
+      2;
+  EXPECT_EQ(upgrade_item->GetIcon().Size(), gfx::Size(icon_size, icon_size));
+  EXPECT_EQ(upgrade_item->GetTopMargin(), expected_margin);
+  EXPECT_EQ(upgrade_item->GetBottomMargin(), expected_margin);
   AppMenuMinorTextView* minor_text_view = nullptr;
   for (views::View* child : upgrade_item->children()) {
     if (auto* candidate = views::AsViewClass<AppMenuMinorTextView>(child)) {
@@ -4845,7 +4912,6 @@ TEST_F(ActionAppMenuTest, UpgradeNotificationRowStyling) {
   const gfx::Insets* block_margins =
       block_view->GetProperty(views::kMarginsKey);
   ASSERT_TRUE(block_margins);
-  const auto* provider = ChromeLayoutProvider::Get();
   gfx::Insets expected_margins =
       provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_BLOCK_MARGIN);
   expected_margins.set_top(expected_margins.top() +
@@ -4978,14 +5044,20 @@ TEST_F(ActionAppMenuTest, MenuItemVerticalMarginExpandedHeight) {
       (provider->GetDistanceMetric(
            DISTANCE_ACTION_APP_MENU_MEDIUM_ITEM_HEIGHT) -
        provider->GetDistanceMetric(
-           DISTANCE_ACTION_APP_MENU_NOTIFICATION_ICON_SIZE)) /
+           DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE)) /
       2;
-  const int expected_extra_large_margin =
-      (provider->GetDistanceMetric(
-           DISTANCE_ACTION_APP_MENU_EXTRA_LARGE_ITEM_HEIGHT) -
+  const int expected_large_margin =
+      (provider->GetDistanceMetric(DISTANCE_ACTION_APP_MENU_LARGE_ITEM_HEIGHT) -
        provider->GetDistanceMetric(
            DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE)) /
       2;
+#if !BUILDFLAG(IS_CHROMEOS)
+  const int expected_profile_margin =
+      (provider->GetDistanceMetric(
+           DISTANCE_ACTION_APP_MENU_EXTRA_LARGE_ITEM_HEIGHT) -
+       GetLayoutConstant(LayoutConstant::kAppMenuProfileRowAvatarIconSize)) /
+      2;
+#endif
 
   views::MenuItemView* global_error_item =
       root->GetMenuItemByID(kActionGlobalError);
@@ -4993,10 +5065,18 @@ TEST_F(ActionAppMenuTest, MenuItemVerticalMarginExpandedHeight) {
   EXPECT_EQ(global_error_item->GetTopMargin(), expected_notification_margin);
   EXPECT_EQ(global_error_item->GetBottomMargin(), expected_notification_margin);
 
+#if !BUILDFLAG(IS_CHROMEOS)
+  views::MenuItemView* profile_item =
+      root->GetMenuItemByID(kActionProfileSubmenu);
+  ASSERT_TRUE(profile_item);
+  EXPECT_EQ(profile_item->GetTopMargin(), expected_profile_margin);
+  EXPECT_EQ(profile_item->GetBottomMargin(), expected_profile_margin);
+#endif
+
   views::MenuItemView* zoom_item = root->GetMenuItemByID(kActionZoomSubmenu);
   ASSERT_TRUE(zoom_item);
-  EXPECT_EQ(zoom_item->GetTopMargin(), expected_extra_large_margin);
-  EXPECT_EQ(zoom_item->GetBottomMargin(), expected_extra_large_margin);
+  EXPECT_EQ(zoom_item->GetTopMargin(), expected_large_margin);
+  EXPECT_EQ(zoom_item->GetBottomMargin(), expected_large_margin);
 
   views::MenuItemView* print_item = root->GetMenuItemByID(kActionPrint);
   ASSERT_TRUE(print_item);

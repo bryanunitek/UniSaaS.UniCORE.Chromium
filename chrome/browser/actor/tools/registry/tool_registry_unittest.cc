@@ -33,7 +33,6 @@
 #include "chrome/browser/actor/tools/open_known_page_tool_request.h"
 #include "chrome/browser/actor/tools/open_url_tool_request.h"
 #include "chrome/browser/actor/tools/password_manager/attempt_login/attempt_login_tool_request.h"
-#include "chrome/browser/actor/tools/perform_search_tool_request.h"
 #include "chrome/browser/actor/tools/registry/tool_definition.h"
 #include "chrome/browser/actor/tools/registry/tool_definition_test_util.h"
 #include "chrome/browser/actor/tools/script_tool_request.h"
@@ -52,7 +51,6 @@
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/testing_profile.h"
-#include "components/actor/core/actor_features.h"
 #include "components/actor/core/tool_declaration.h"
 #include "components/optimization_guide/proto/features/wire/tool_declaration.pb.h"
 #include "content/public/test/browser_task_environment.h"
@@ -254,19 +252,6 @@ TEST(ToolRegistryTest, PlayMediaToolDefinition) {
   EXPECT_THAT(definition->declaration.parameters_json_schema,
               base::test::DictionaryHasValue("properties",
                                              base::Value(base::DictValue())));
-}
-
-TEST(ToolRegistryTest, PerformSearchToolDefinition) {
-  const std::optional<ToolDefinition> definition =
-      PerformSearchToolRequest::GetToolDefinition();
-  ASSERT_TRUE(definition.has_value());
-  EXPECT_EQ(definition->id, ToolId::kPerformSearch);
-  EXPECT_EQ(definition->declaration.name,
-            PerformSearchToolRequest::kModelFacingName);
-  EXPECT_THAT(*definition,
-              HasParamOfType(PerformSearchToolRequest::kQueryParam, "string"));
-  EXPECT_THAT(*definition,
-              RequiresParam(PerformSearchToolRequest::kQueryParam));
 }
 
 TEST(ToolRegistryTest, AttemptFormFillingToolDefinition) {
@@ -661,28 +646,17 @@ TEST(ToolRegistryTest, GetPointerToolDefinition) {
                                              base::Value(base::DictValue())));
 }
 
-// The description tells the model what a result holds, so it follows the
-// params of kActorGetPointerTool.
-TEST(ToolRegistryTest, GetPointerToolDescriptionFollowsParams) {
-  {
-    const std::optional<ToolDefinition> by_default =
-        GetPointerToolRequest::GetToolDefinition();
-    ASSERT_TRUE(by_default.has_value());
-    EXPECT_THAT(by_default->declaration.description,
-                testing::HasSubstr("selection"));
-    EXPECT_THAT(by_default->declaration.description,
-                testing::Not(testing::HasSubstr("numbered word headers")));
-  }
-  {
-    base::test::ScopedFeatureList feature_list;
-    feature_list.InitAndEnableFeatureWithParameters(
-        kActorGetPointerTool, {{"speech_capture", "true"}});
-    const std::optional<ToolDefinition> with_speech_capture =
-        GetPointerToolRequest::GetToolDefinition();
-    ASSERT_TRUE(with_speech_capture.has_value());
-    EXPECT_THAT(with_speech_capture->declaration.description,
-                testing::HasSubstr("numbered word headers"));
-  }
+// The description tells the model what a result holds.
+TEST(ToolRegistryTest, GetPointerToolDescription) {
+  const std::optional<ToolDefinition> definition =
+      GetPointerToolRequest::GetToolDefinition();
+  ASSERT_TRUE(definition.has_value());
+  EXPECT_THAT(definition->declaration.description,
+              testing::HasSubstr("selection"));
+  EXPECT_THAT(definition->declaration.description,
+              testing::HasSubstr("numbered word headers"));
+  EXPECT_THAT(definition->declaration.description,
+              testing::HasSubstr("area_bounds"));
 }
 
 TEST(ToolRegistryTest, GetScreenshotToolDefinition) {
@@ -828,18 +802,6 @@ TEST(ToolRegistryTest, GetAllToolsContainsPlayMediaTool) {
 
   EXPECT_TRUE(std::ranges::contains(service->tool_registry().GetAllTools(),
                                     ToolId::kPlayVideo, &ToolDefinition::id));
-}
-
-TEST(ToolRegistryTest, GetAllToolsContainsPerformSearchTool) {
-  base::test::ScopedFeatureList scoped_feature_list(features::kGlicActor);
-  content::BrowserTaskEnvironment task_environment;
-  TestingProfile profile;
-  ActorKeyedService* service = ActorKeyedService::Get(&profile);
-  CHECK(service);
-
-  EXPECT_TRUE(std::ranges::contains(service->tool_registry().GetAllTools(),
-                                    ToolId::kPerformSearch,
-                                    &ToolDefinition::id));
 }
 
 TEST(ToolRegistryTest, GetAllToolsContainsAttemptFormFillingTool) {

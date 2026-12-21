@@ -128,6 +128,7 @@
 <translation id="1437543266176261764">កំពុងដំណើរការក្នុង <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">ជ្រើសរើសឧបករណ៍</translation>
 <translation id="1455845192930279203">តើអ្នក​នៅតែចង់​ទាញយក "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />) ពី <ph name="DOWNLOAD_DOMAIN" /> ឬ?</translation>
+<translation id="1458392174670503936">ធ្វើឱ្យ Chrome ក្លាយជារបស់អ្នក និង​យកវា​តាមខ្លួន</translation>
 <translation id="1460751212339734034">សន្សំសំចៃ​ពេលវេលា វាយបញ្ចូល​កាន់តែតិច</translation>
 <translation id="146522654774760805">ពាក្យ​សម្ងាត់ និងការបំពេញស្វ័យប្រវត្តិ</translation>
 <translation id="1466383950273130737">ជ្រើសរើស​ភាសារបស់ Chrome</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">បិទផ្ទាំង</translation>
 <translation id="1780023393214832643">បានរក្សាទុក​ពាក្យសម្ងាត់​ទៅ <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">លាក់ជានិច្ច</translation>
-<translation id="1791662854739702043">បាន​ដំឡើង</translation>
 <translation id="1792959175193046959">ប្ដូរ​ទីតាំង​ទាញយក​លំនាំដើម​បាន​គ្រប់ពេល</translation>
 <translation id="1796666869097395659">បង្រួម​ផ្ទាំង ដើម្បី​ត្រឡប់មកផ្ទាំងនេះ​វិញ​នៅពេលក្រោយ</translation>
 <translation id="1799920918471566157">គន្លឹះ Chrome</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">ចម្លងតំណទៅកាន់អត្ថបទ​ដែលបានរំលេច</translation>
 <translation id="2163089732491971196">ដើម្បីប្រើ និងរក្សាទុកទិន្នន័យ Chrome នៅក្នុងគណនី Google របស់អ្នក សូមបញ្ចូលឃ្លាសម្ងាត់របស់អ្នក</translation>
 <translation id="2164015935042801524">ចុចម៉ៅស៍ខាងស្ដាំត្រង់នេះ ដើម្បីបង្ហាញផ្ទាំងបញ្ឈរ</translation>
+<translation id="216428714472334158">សួរ Gemini អ្វីក៏បាន ឥឡូវនេះពីរបារឧបករណ៍</translation>
 <translation id="2166228530126694506">កំណែ <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">ការពណ៌នាអំពីរូបភាព​ត្រូវបានបិទ</translation>
 <translation id="2172905120685242547">បិទវិនដូឬ?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) នឹង​បាត់បង់​សិទ្ធិចូលប្រើ​ក្រុមផ្ទាំង “<ph name="GROUP_NAME" />” ភ្លាមៗ ហើយនឹង​លែងអាច​ធ្វើអន្តរកម្ម​ជាមួយអ្នក​នៅលើ​សេវាកម្ម Google បានទៀត​ហើយ។</translation>
 <translation id="2581165646603367611">វានឹងជម្រះខុកឃី ឃ្លាំងសម្ងាត់ និងទិន្នន័យផ្សេងទៀតនៃគេហទំព័រដែល Chrome គិតថាមិនសំខាន់។</translation>
 <translation id="2587052924345400782">មានផ្តល់ជូនកំណែថ្មី</translation>
-<translation id="2593272815202181319">Monospace</translation>
 <translation id="2604138917550693049">ស្វែងរករូបភាពដោយប្រើ Google Lens</translation>
 <translation id="2604446170045642109">អ្នកអាចបិទ​រចនាប័ទ្ម​ងងឹតសម្រាប់គេហទំព័រនៅក្នុងការកំណត់របស់អ្នក។</translation>
 <translation id="2605017215201958293">ស្ដាប់​ទំព័រនេះ​ដោយប្រើ AI</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">ការកំណត់ការបកប្រែ</translation>
 <translation id="3738139272394829648">ប៉ះដើម្បីស្វែងរក</translation>
 <translation id="3739455665973395693">គ្មាន​ពាក្យសម្ងាត់​ដែល​រងការលុកលុយ​នៅក្នុង​គណនី Google របស់អ្នក​ទេ</translation>
-<translation id="3739899004075612870">បាន​ដាក់​ចំណាំ​នៅ​ក្នុង <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">សូម​ប្រាកដថា អ្នក​ទុកចិត្ត​គេហទំព័រនេះ</translation>
 <translation id="3740525748616366977">មិនអាចប្រើការស្វែងរក​តាម​សំឡេង​នៅ​លើ​ឧបករណ៍​នេះ​បានទេ</translation>
 <translation id="3749289110408117711">ឈ្មោះឯកសារ</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">គ្រប់គ្រង</translation>
 <translation id="3819178904835489326">បានលុបការទាញយក <ph name="NUMBER_OF_DOWNLOADS" /></translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">ភ្ជាប់​ឯកសារ</translation>
 <translation id="38243391581572867">មិនអាច​ប្រើ Lens នៅលើ​គណនីនេះ​បានទេ។</translation>
 <translation id="38258275871320156">អាចប្រើបាន​សម្រាប់តែ​វិនដូតូចៗ​ប៉ុណ្ណោះ</translation>
 <translation id="3826529618131025925">សន្លឹក​ខាងក្រោម​នៃជំនួយ និង​ការណែនាំពី​ការភ្ជាប់​ការជូនដំណឹង​អំពី​គន្លឹះ</translation>
 <translation id="3845098929839618392">បើកនៅក្នុង​ផ្ទាំងឯកជន</translation>
-<translation id="3847319713229060696">ជួយ​ពង្រឹង​សុវត្ថិភាព​នៅលើ​អ៊ីនធឺណិត​សម្រាប់​អ្នករាល់គ្នា</translation>
 <translation id="385051799172605136">ថយក្រោយ</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> បង្កប់​ខ្លឹមសារពី <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">សូមផ្ទៀងផ្ទាត់ថា នេះគឺជាក្រុមហ៊ុនផ្ដល់សេវាត្រឹមត្រូវ ឬព្យាយាមម្ដងទៀតនៅពេលក្រោយ</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, ផ្ទាំង​ដែល​បានបិទ​សំឡេង និងបាន​ជ្រើសរើស</translation>
 <translation id="3911609878849982353">តម្រៀបពីលំដាប់ Z ទៅ A</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> ត្រូវបាន​បើក</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">4 សប្តាហ៍ចុងក្រោយ</translation>
 <translation id="393697183122708255">គ្មានការគាំទ្រការស្វែងរកដោយសម្លេងទេ</translation>
 <translation id="3941718885865495207">សន្លឹក​ខាងក្រោម​នៃការជ្រើសរើស​ប្រើមុខងារ "Chrome រកឃើញ"</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> ផ្ទាំង​ស្តង់ដារ​ដែលមាន​សកម្មភាពថ្មី​នៅក្នុង​ក្រុមផ្ទាំងរួម}other{<ph name="TABS_COUNT_MANY" /> ផ្ទាំង​ស្តង់ដារ​ដែលមាន​សកម្មភាពថ្មី​នៅក្នុង​ក្រុមផ្ទាំងរួម}}</translation>
 <translation id="405365679581583349">ធ្វើ​បច្ចុប្បន្នភាព​សេវាកម្ម Google Play</translation>
 <translation id="405399507749852140">ទទួលបានការជូនដំណឹង ប្រសិនបើមានការធ្លាក់ថ្លៃនៅលើគេហទំព័រណាមួយ</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">ព័ត៌មានផ្លូវច្បាប់</translation>
 <translation id="4072805772816336153">ព្យាយាមម្តង​ទៀតនៅពេល​ក្រោយ</translation>
 <translation id="4084682180776658562">ចំណាំ</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">លុបទិន្នន័យកម្មវិធីឬ?</translation>
 <translation id="4095483462103784441">បង្កើតក្រុមផ្ទាំងថ្មី</translation>
 <translation id="4098552968111329864">ដើម្បី​រក្សាសុវត្ថិភាព​ការងារ​របស់អ្នក​នៅលើ Chrome ស្ថាប័ន​របស់អ្នក​នឹងអាចមើល ឬ​គ្រប់គ្រង​ព័ត៌មាន​ជាក់លាក់ នៅពេល​អ្នកចូល​គណនី Chrome</translation>
-<translation id="4105527135143631701">បានបើកការដំឡើងកំណែកម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់</translation>
 <translation id="4107207375883769436">ស្ថាប័ន​របស់អ្នក​ប្រហែលជា​ត្រូវមើល និង​គ្រប់គ្រង​ទិន្នន័យរុករក​នៅក្នុង​កម្រងព័ត៌មាន​ការងារ​របស់អ្នក ដូចជា​ពាក្យ​សម្ងាត់ និង​ប្រវត្តិ​រុករក​តាមអ៊ីនធឺណិត​របស់អ្នក​ជាដើម</translation>
 <translation id="4112868928070921050">ការយល់ព្រម​ក្នុងការ​ភ្ជាប់ Google Workspace ជាមួយ​សេវាកម្ម​ម៉ាស៊ីនស្វែងរក</translation>
 <translation id="4113030288477039509">បានគ្រប់គ្រងដោយអ្នកគ្រប់គ្រងរបស់អ្នក</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">មើលសាកល្បងនូវ​រូបរាងថ្មី​របស់ Chrome ដែលត្រូវបាន​បង្កើតឡើង​ដើម្បីផ្ដល់​ភាពងាយស្រួល</translation>
 <translation id="4162867837470729563">បញ្ជីជម្រើសចែករំលែកបានបើកពេញអេក្រង់។</translation>
 <translation id="4165077084524712774">ឧបករណ៍​ច្រើនទៀត</translation>
-<translation id="4169156312706405526">ភ្ជាប់​ឯកសារ​ពីថាស</translation>
 <translation id="4170577491341606575">កំពុងយក​អ្វីៗ​របស់អ្នក\u2026</translation>
 <translation id="4172051516777682613">បង្ហាញជានិច្ច</translation>
 <translation id="4176838562184310003">Chrome មិនបានបិទ​ដោយ​ត្រឹមត្រូវទេ និង​អាចព្យាយាម​ស្ដារ​វិនដូ និងផ្ទាំង​ដែលអ្នកបាន​បាត់បង់។ វិនដូ​មួយចំនួន​អាចត្រូវបាន​បង្រួម នៅពេល​ស្ដារ។</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">គ្មានការភ្ជាប់អ៊ីនធឺណិតទេ</translation>
 <translation id="4326079409704643112">ដើម្បីប្រើ និងរក្សាទុកទិន្នន័យ Chrome នៅក្នុងគណនី Google របស់អ្នក សូមផ្ទៀងផ្ទាត់ថាជាអ្នក</translation>
 <translation id="4335835283689002019">ការរុករក​ដោយសុវត្ថិភាព​ត្រូវបានបិទ</translation>
+<translation id="4340891501470176587">ចូលគណនី Chrome ដើម្បី​ទទួលបាន​ចំណាំ ពាក្យ​សម្ងាត់​របស់អ្នក និង​អ្វីៗជា​ច្រើនទៀត​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក</translation>
 <translation id="4343250402091037179">ដើម្បីស្វែងរក​ផ្នែកនៃ Chrome ឬគេហទំព័រ​ជាក់លាក់ សូមវាយបញ្ចូលផ្លូវកាត់របស់វានៅក្នុងរបារអាសយដ្ឋាន ដោយបញ្ចូលផ្លូវកាត់ក្ដារចុចដែលអ្នកចង់ប្រើនៅពីក្រោយ។</translation>
+<translation id="4349691813584114052">មិនអាច​បើក​ផ្ទាំង​ឡើងវិញ​បានទេ</translation>
 <translation id="4351244548802238354">បិទប្រអប់</translation>
 <translation id="4352287748243729941">ប្រើ​ពាក្យសម្ងាត់ <ph name="PROVIDER" /> របស់អ្នក​ឬ?</translation>
 <translation id="4355272626458588338">អ្នកអាច​ត្រឡប់ទៅ​ទំព័រ​ដែលសំខាន់​ចំពោះអ្នក តាមរយៈ​ការបញ្ចូល​ចំណាំ</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{ចំណាំ 1}other{ចំណាំ #}}</translation>
 <translation id="4464892890754749268">លុបប្រវត្តិ​រុករក​តាមអ៊ីនធឺណិតរបស់អ្នកដោយចុចតែម្ដង</translation>
 <translation id="4478161224666880173">អ្នកអាចប្រើគណនី <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> របស់អ្នកនៅលើគេហទំព័រនេះ។ ដើម្បី​បន្ត សូម​ចូល <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />។</translation>
-<translation id="4479972344484327217">កំពុងដំឡើង <ph name="MODULE" /> សម្រាប់ Chrome…</translation>
 <translation id="4487967297491345095">ទិន្នន័យ​កម្មវិធី​របស់ Chrome ទាំងអស់​នឹងត្រូវ​បានលុប​ជា​អចិន្ត្រៃយ៍។ វា​រាប់បញ្ចូល​ទាំង​ឯកសារ ការកំណត់ គណនី មូលដ្ឋាន​ទិន្នន័យ​ទាំងអស់ ។ល។</translation>
 <translation id="4494806687727322324">ការរក្សាទុកពាក្យសម្ងាត់ត្រូវបានបើកដោយអ្នកគ្រប់គ្រងរបស់អ្នក</translation>
 <translation id="4508528996305412043">ម៉ឺនុយ​កាត​ព័ត៌មាន​ត្រូវបានបើក</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">សួរ Google អំពី​រូបភាពនេះ</translation>
 <translation id="4594952190837476234">ទំព័រ​សម្រាប់​ប្រើពេលគ្មានអ៊ីនធឺណិតនេះ​បង្កើតឡើងនៅថ្ងៃទី <ph name="CREATION_TIME" /> ហើយ​វាអាច​ខុស​ពី​កំណែ​សម្រាប់​ប្រើពេលមានអ៊ីនធឺណិត។</translation>
 <translation id="4595237294768457124">បើក​ទំព័រ​ផ្ទាំងថ្មី</translation>
-<translation id="4595276580892809760">ភ្ជាប់​រូបភាព​ពី​សាលរូបភាព</translation>
 <translation id="4595805675102978678">បញ្ហាគណនី Google</translation>
 <translation id="4599585406846903742">ទិដ្ឋភាព​មួយទំព័រ</translation>
 <translation id="4601095002996233687">ការស្កេន​ស៊ីជម្រៅ ដើម្បីរក​មើលការទាញយក​គួរឱ្យសង្ស័យ។</translation>
@@ -1006,7 +999,6 @@
 <translation id="4850886885716139402">មើល</translation>
 <translation id="4860895144060829044">ហៅ</translation>
 <translation id="4864369630010738180">កំពុង​ចូល...</translation>
-<translation id="4866368707455379617">មិនអាចដំឡើង <ph name="MODULE" /> សម្រាប់ Chrome បានទេ</translation>
 <translation id="4875775213178255010">ការណែនាំ​អំពី​ខ្លឹមសារ</translation>
 <translation id="4876880121961092787">លាក់​របារចំណាំ</translation>
 <translation id="4877678010818027629">ចូល​មុខងារ​ឯកជន</translation>
@@ -1261,7 +1253,6 @@
 <translation id="5865733239029070421">ផ្ញើស្ថិតិប្រើប្រាស់ និងរបាយការណ៍អំពីការគាំងទៅ Google ដោយស្វ័យប្រវត្តិ</translation>
 <translation id="5869522115854928033">ពាក្យសម្ងាត់ដែលបានរក្សាទុក</translation>
 <translation id="5870416898561279542">ក្រុមនិង​ផ្ទាំងស្ទួន ឬ​ក្រុមនិង​ផ្ទាំង​ដែលមិន​បានប្រើ​រយៈពេល <ph name="DAYS_INACTIVE" /> ថ្ងៃ​ត្រូវបាន​ផ្លាស់ទី​មកទីនេះ<ph name="AUTODELETE_SECTION" />។ អ្នក​អាច​ផ្លាស់ប្ដូរ​លក្ខណៈនេះ​នៅពេលណាក៏បាននៅ​ក្នុង<ph name="DECLUTTER_SETTINGS_TITLE" />។</translation>
-<translation id="5882488054564514114">ចូលគណនី ដើម្បី​ទទួលបាន​ទិន្នន័យ​របស់អ្នក​នៅលើ​ឧបករណ៍​របស់អ្នក និង​កំណត់​បទពិសោធ​ប្រើប្រាស់​របស់អ្នក​ឱ្យមាន​លក្ខណៈ​ផ្ទាល់ខ្លួន។</translation>
 <translation id="5885378508678660271">ការ​ជូនដំណឹង <ph name="SEPARATOR" /> Chrome បានដក​ការអនុញ្ញាត​ទាំងនេះ​ចេញ ដោយសារ​គេហទំព័រ​នេះមាន​គ្រោះថ្នាក់</translation>
 <translation id="5895138241574237353">ចាប់ផ្តើមឡើងវិញ</translation>
 <translation id="5896944002928653773">សន្លឹក​ខាងក្រោម​នៃ​សេចក្ដីប្រកាសមិនទទួលខុសត្រូវ​ចំពោះ​សញ្ញា​សហគ្រាស​ត្រូវបានបិទ</translation>
@@ -1291,7 +1282,6 @@
 <translation id="6022659036123304283">ធ្វើឱ្យ Chrome ក្លាយជា​របស់អ្នក</translation>
 <translation id="6023820583797130428">បើក​ម៉ឺនុយ ដើម្បី​ត្រឡប់​ក្រោយ</translation>
 <translation id="6026538407078977628">ពង្រីក​ឱ្យ​ពេញ​អេក្រង់</translation>
-<translation id="6027619584715411062">ចូលគណនី ដើម្បី​ទទួលបាន​ចំណាំ ពាក្យសម្ងាត់​របស់អ្នក និងអ្វីៗជាច្រើនទៀត​នៅលើឧបករណ៍​ទាំងអស់​របស់អ្នក។</translation>
 <translation id="6039379616847168523">លោតទៅផ្ទាំងបន្ទាប់</translation>
 <translation id="6040143037577758943">បិទ</translation>
 <translation id="604124094241169006">ស្វ័យប្រវត្តិ</translation>
@@ -1475,7 +1465,6 @@
 <translation id="6636623428211296678">រុករកការកំណត់ច្រើនទៀតខាងក្រោម ឬបញ្ចប់ឥឡូវនេះ</translation>
 <translation id="6637100877383020115">Chrome ផ្ញើទិន្នន័យ​អំពីការគាំង និង​ការប្រើប្រាស់ទៅ Google ដើម្បីជួយកែលម្អ​កម្មវិធីខ្លួន។ <ph name="BEGIN_UMA_LINK" />គ្រប់គ្រង<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">វត្ថុចាំបាច់​របស់អ្នក​ស្ថិតនៅលើ​របារឧបករណ៍​ខាងក្រោម​ដោយផ្ទាល់។ អ្នកអាច​ប្ដូរ​មកវិញ​នៅពេលណាក៏បាន​នៅក្នុង<ph name="BEGIN_LINK" />ការកំណត់<ph name="END_LINK" />។</translation>
-<translation id="6642299196749785472">ភ្ជាប់​ផ្ទាំង</translation>
 <translation id="6647441008198474441">URL ដែលអ្នក​ចូលមើលត្រូវ​បានផ្ញើទៅ Google ដើម្បីព្យាករ​គេហទំព័រដែលអ្នក​ប្រហែលជា​ចូលមើលបន្ទាប់</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 និង <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> ទៀត}other{<ph name="CONTACT_PREVIEW" />\u2026 និង <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> ទៀត}}</translation>
 <translation id="6659594942844771486">ផ្ទាំង</translation>
@@ -1522,7 +1511,6 @@
 <translation id="6815692190508268848">បានប្រើ​ចំណូលចិត្ត​រូបរាង​របស់អ្នក</translation>
 <translation id="6817747507826986771">ចែករំលែកទំព័រនេះបានយ៉ាងរហ័ស។ ដើម្បីកែផ្លូវកាត់នេះ សូមចុចឱ្យជាប់។</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">បានបិទការដំឡើងកំណែកម្មវិធីគ្រប់គ្រងពាក្យសម្ងាត់</translation>
 <translation id="6824933543577433709">បានបិទ​សន្លឹក​ខាងក្រោម​សកម្មភាព​ថ្មីៗ</translation>
 <translation id="6828070228333235514">ឈប់តាមដានតម្លៃ</translation>
 <translation id="6830728435402077660">គ្មានសុវត្ថិភាព</translation>
@@ -1577,6 +1565,7 @@
 <translation id="6965382102122355670">យល់ព្រម</translation>
 <translation id="6965978654500191972">ឧបករណ៍</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{មើល <ph name="TABS_COUNT_ONE" /> ផ្ទាំង​ដែលមាន​សកម្មភាពថ្មី​នៅក្នុង​ក្រុមផ្ទាំងរួម}other{មើល <ph name="TABS_COUNT_MANY" /> ផ្ទាំង​ដែលមាន​សកម្មភាពថ្មី​នៅក្នុង​ក្រុមផ្ទាំងរួម}}</translation>
+<translation id="6970220839340059505">មិនអាច​បើកផ្ទាំង​ឡើងវិញ​បានទេ</translation>
 <translation id="6971555615916967190">បានបើក​ចំណូលចិត្ត​មុខងារអាន​ពាក់កណ្ដាល​អេក្រង់</translation>
 <translation id="6971862865055170158">មិនអនុញ្ញាត</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, ផ្ទាំង​ដែលបាន​ធ្វើបច្ចុប្បន្នភាព ឬ​ថ្មី</translation>
@@ -1928,7 +1917,6 @@
 <translation id="8236917170563564587">ចែករំលែក​ផ្ទាំងនេះ​ជំនួសវិញ</translation>
 <translation id="8243077599929149377">បញ្ចូល​ឈ្មោះអ្នកប្រើប្រាស់​របស់អ្នក</translation>
 <translation id="8244387390464017490">ប្ដូរទំព័រផ្ទាំងថ្មីតាមបំណង</translation>
-<translation id="8244444485683708655">ភ្ជាប់​រូបភាព​ពីកាមេរ៉ា</translation>
 <translation id="8250920743982581267">ឯកសារ</translation>
 <translation id="8254205582828322729">ចុច "រក្សាទុក" ដើម្បីងាយស្រួលប្រើពាក្យ​សម្ងាត់នេះនៅពេលអ្នកចូលគណនីលើកក្រោយ</translation>
 <translation id="8257429805444572809">បានឈប់​ជាវពី <ph name="DOMAIN" /></translation>
@@ -2025,7 +2013,6 @@
 <translation id="8570677896027847510">មិនអាចទាញយកឯកសារដោយសុវត្ថិភាពបានទេ</translation>
 <translation id="8571213806525832805">4 សប្តាហ៍មុន</translation>
 <translation id="8580435650274205305">កាលបរិច្ឆេទ​ផុតកំណត់ (តម្រូវឲ្យមាន)</translation>
-<translation id="8584698523080138290">យក Chrome តាមខ្លួន</translation>
 <translation id="8585103689515290060">សេវាកម្មបំពេញស្វ័យប្រវត្តិ</translation>
 <translation id="8586116786993312006">ចុចដើម្បីលុប​ទិន្នន័យរុករក​នៅក្នុង Chrome</translation>
 <translation id="859046281437143747">តាមដានតម្លៃពីប៊ូតុងជម្រើសច្រើនទៀត</translation>
@@ -2101,12 +2088,10 @@
 <translation id="8866771569205959287">ភាសា​ដែលចង់ប្រើ ការបកប្រែ</translation>
 <translation id="886968456388055613">ត្រង​តាម​អ្នកដែល​បានរុករក</translation>
 <translation id="8872506776304248286">បើកនៅក្នុងកម្មវិធី</translation>
-<translation id="8876112961028111440">ចូលគណនី ដើម្បី​ទទួលបាន​ចំណាំ ពាក្យសម្ងាត់ ព័ត៌មាន​បំពេញស្វ័យប្រវត្តិ​របស់អ្នក និង​អ្វីៗជាច្រើនទៀត​នៅលើ​ឧបករណ៍​ទាំងអស់​របស់អ្នក។</translation>
 <translation id="8880275451109933094">ទិដ្ឋភាព​ពីរទំព័រ</translation>
 <translation id="8890668505403261809">ស្វែងរក​នៅក្នុង​ផ្ទាំងឯកជន​របស់អ្នក</translation>
 <translation id="8892234476517513962">អ្នកបានចូលគណនីរួចហើយ</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, ផ្ទាំងឯកជន​ដែលបាន​ជ្រើសរើស​ដែល​កំពុងថត</translation>
-<translation id="8898822736010347272">បញ្ជូន URL នៃ​គេហទំព័រ​មួយចំនួន​ដែលអ្នក​ចូលមើល ព័ត៌មាន​ប្រព័ន្ធ​មួយចំនួន និង​ខ្លឹមសារ​ទំព័រ​មួយចំនួន​ទៅ Google ដើម្បីជួយ​ស្វែងរក​ការគំរាមកំហែង​ថ្មី និង​ការពារ​អ្នកគ្រប់គ្នា​នៅលើ​អ៊ីនធឺណិត​។</translation>
 <translation id="8903921497873541725">ពង្រីក</translation>
 <translation id="8909135823018751308">ចែករំលែក…</translation>
 <translation id="8918299437379122615">ចែករំលែក​តំណ​ទៅកាន់​ទំព័រ​លទ្ធផល​ស្វែងរក​សម្រាប់៖ <ph name="SEARCH_QUERY" />។ ប្រភព៖ <ph name="PAGE_URL" /></translation>

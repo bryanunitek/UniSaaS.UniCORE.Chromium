@@ -16,7 +16,7 @@
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/layout/layout_provider.h"
 
-class BrowserView;
+class BrowserWindowInterface;
 class Profile;
 
 namespace syncer {
@@ -33,13 +33,17 @@ class IOSPromoBubbleView : public views::BubbleDialogDelegateView,
   using OpenUrlCallback =
       base::RepeatingCallback<void(const content::OpenURLParams&)>;
 
-  // Factory method to create an IOSPromoBubbleView.
+  // Factory method to create an IOSPromoBubbleView. Callers registering a
+  // banner QR promo via `FeaturePromoSpecification::CreateForCustomUi()` must
+  // pass a non-null `callback_for_custom_action` (e.g., `base::DoNothing()`),
+  // because clicking "Learn more" emits
+  // `CustomHelpBubbleUi::UserAction::kAction`.
   static std::unique_ptr<IOSPromoBubbleView> Create(
       desktop_to_mobile_promos::PromoType promo_type,
       const scoped_refptr<user_education::UserEducationContext>& context,
       user_education::FeaturePromoSpecification::BuildHelpBubbleParams params);
 
-  IOSPromoBubbleView(BrowserView* browser_view,
+  IOSPromoBubbleView(BrowserWindowInterface* browser,
                      Profile* profile,
                      desktop_to_mobile_promos::PromoType promo_type,
                      desktop_to_mobile_promos::BubbleType promo_bubble_type,
@@ -50,9 +54,6 @@ class IOSPromoBubbleView : public views::BubbleDialogDelegateView,
   // BubbleDialogDelegate:
   bool Cancel() override;
   bool Accept() override;
-
-  // views::View:
-  void AddedToWidget() override;
   gfx::Rect GetBubbleBounds() override;
 
   // Set the handle to the open url callback for testing.
@@ -64,6 +65,9 @@ class IOSPromoBubbleView : public views::BubbleDialogDelegateView,
 
   // Called when the bubble is dismissed.
   void OnDismissal();
+
+  // Called when the "Learn more" link is activated on a banner QR bubble.
+  void OnLearnMoreClicked();
 
   // Updates the bubble content to show the reminder confirmation message.
   void ShowReminderConfirmation();
@@ -80,7 +84,7 @@ class IOSPromoBubbleView : public views::BubbleDialogDelegateView,
   // shown.
   bool ShouldHighlightAnchorButton() const;
 
-  const raw_ptr<BrowserView> browser_view_;
+  const raw_ptr<BrowserWindowInterface> browser_;
   const raw_ptr<Profile> profile_;
   const desktop_to_mobile_promos::PromoType promo_type_;
   raw_ptr<const syncer::DeviceInfo> ios_device_info_;

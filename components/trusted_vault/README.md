@@ -30,6 +30,15 @@ These types are relevant for all platforms:
     *   `GetIsRecoverabilityDegraded()` / `AddTrustedRecoveryMethod()`: Queries
         whether user action is needed to add a recovery factor, and enrolls new
         recovery factors using locally held domain keys.
+    *   `IsEnrolled()` / `CanEnroll()` / `Enroll()`: `IsEnrolled()` queries
+        whether the account is enrolled in the security domain (returning a
+        `Staleness` value alongside the boolean to distinguish confirmed server
+        responses from stale cached values or unknown results). `CanEnroll()`
+        queries whether the account is eligible for non-interactive enrollment
+        into the security domain (e.g., for `kChromeSync`, via a pre-generated
+        Gaia password public key while still in the pre-enrolled constant-key
+        state), and `Enroll()` performs enrollment by registering the recovery
+        factor and rotating the domain's shared key.
     *   `Observer`: Notifies consumers when keys or degraded recoverability
         state change (`OnTrustedVaultKeysChanged`,
         `OnTrustedVaultRecoverabilityChanged`).
@@ -67,6 +76,8 @@ Background Sequence (MayBlock)                       v
 |   |     +-- PhysicalDeviceRecoveryFactor (shared device key pair)     |
 |   |     +-- ICloudKeychainRecoveryFactor (macOS)                      |
 |   +-- TrustedVaultThrottlingConnectionImpl -> TrustedVaultConnection  |
+|   +-- EnrollmentHandler (per domain)                                  |
+|   |     +-- ChromeSyncEnrollmentHandler (kChromeSync)                 |
 |   +-- TrustedVaultDegradedRecoverabilityHandler (per domain)          |
 +-----------------------------------------------------------------------+
 ```
@@ -99,9 +110,16 @@ Background Sequence (MayBlock)                       v
 
 *   **`StandaloneTrustedVaultBackend`** (`standalone_trusted_vault_backend.h`):
     Single shared state machine handling all security domains on the background
-    sequence. Coordinates key retrieval, factor registration, pending trusted
-    recovery methods, and per-domain
+    sequence. Coordinates key retrieval, factor registration, non-interactive
+    enrollment and key rotation (`CanEnroll()` / `Enroll()`), pending trusted
+    recovery methods, and per-domain `EnrollmentHandler` and
     `TrustedVaultDegradedRecoverabilityHandler` instances.
+*   **`EnrollmentHandler`** (`enrollment_handler.h`) /
+    **`ChromeSyncEnrollmentHandler`** (`chrome_sync_enrollment_handler.h`):
+    Per-domain strategy for checking non-interactive enrollment eligibility
+    (`CanEnroll()`) and performing enrollment (`Enroll()`) into a security
+    domain. `ChromeSyncEnrollmentHandler` enrolls the `kChromeSync` domain using
+    the user's Gaia password public key and rotates the shared key.
 *   **`TrustedVaultDegradedRecoverabilityHandler`**
     (`trusted_vault_degraded_recoverability_handler.h`):
     Periodically polls SDS to check whether the user's security domain
@@ -157,8 +175,15 @@ Background Sequence (MayBlock)                       v
 
 *   **`TrustedVaultConnection`** / **`TrustedVaultConnectionImpl`**
     (`trusted_vault_connection.h`):
-    Stateless HTTP client (`TrustedVaultRequest`) for SDS endpoints (member
-    registration, key downloading, member listing).
+    Domain-level client for SDS operations (member registration, key
+    downloading, Gaia password public key fetching, key rotation, member
+    listing) that handles `SecureBox` wrapping/unwrapping and domain-to-proto
+    mapping while delegating wire RPCs to `SecurityDomainServiceClient`.
+*   **`SecurityDomainServiceClient`** / **`SecurityDomainServiceClientImpl`**
+    (`security_domain_service_client.h`):
+    Low-level 1:1 HTTP/protobuf client (`TrustedVaultRequest`) for SDS
+    endpoints, handling URL construction, OAuth token fetching, pagination, and
+    wire-protobuf serialization/parsing.
 *   **`TrustedVaultThrottlingConnectionImpl`**
     (`trusted_vault_throttling_connection_impl.h`):
     Decorator around `TrustedVaultConnection` that blocks repeated requests
@@ -168,4 +193,5 @@ Background Sequence (MayBlock)                       v
     Client for uploading recovery keys to the Recovery Key Store service.
 *   **`SecureBox`** (`securebox.h`) and `trusted_vault_crypto.h`:
     Cryptographic primitives implementing `SecureBox` v2 (NIST P-256 ECDH +
-    HKDF-SHA256 + AES-128-GCM) and HMAC-SHA256 key rotation proofs.
+    HKDF-SHA256 + AES-128-GCM), HMAC-SHA256 member proofs, and `SecureBox`
+    symmetric key rotation proofs.

@@ -42,7 +42,7 @@ class HTMLElement;
 class HTMLLabelElement;
 class Node;
 
-class MODULES_EXPORT AXNodeObject : public AXObject {
+class MODULES_EXPORT AXNodeObject final : public AXObject {
  public:
   // Note: when constructed with a Node, the LayoutObject will be ignored
   // in property computations.
@@ -61,8 +61,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
 
   // Call to force-load inline text boxes for the current subtree.
   void LoadInlineTextBoxes() override;
-
-  ScrollableArea* GetScrollableAreaIfScrollable() const final;
 
  protected:
 #if DCHECK_IS_ON()
@@ -86,7 +84,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   ax::mojom::blink::Role NativeRoleIgnoringAria() const override;
   void AlterSliderOrSpinButtonValue(bool increase);
   AXObject* ActiveDescendant() const override;
-  String AriaAccessibilityDescription() const;
   String AutoComplete() const override;
 
   // For table objects.
@@ -110,9 +107,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   ax::mojom::blink::Role DetermineTableCellRole() const;
   ax::mojom::blink::Role DetermineTableRowRole() const;
 
-  Element* MenuItemElementForMenu() const;
-  HTMLElement* CorrespondingControlForLabelElement() const;
-
   //
   // Overridden from AXObject.
   //
@@ -126,13 +120,10 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   bool IsDefault() const final;
   bool IsFieldset() const final;
   bool IsHovered() const final;
-  bool IsImageButton() const;
   bool IsInputImage() const final;
   bool IsLineBreakingObject() const override;
   bool IsLoaded() const override;
   bool IsMultiSelectable() const override;
-  bool IsNativeImage() const final;
-  bool IsProgressIndicator() const override;
   bool IsSlider() const override;
   bool IsSpinButton() const override;
   bool IsNativeSlider() const override;
@@ -176,7 +167,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   const AtomicString& EffectiveTarget() const override;
   AccessibilityOrientation Orientation() const override;
 
-  AXObject* GetChildFigcaption() const override;
   bool IsDescendantOfLandmarkDisallowedElement() const override;
 
   // Is a redundant label of a radio button or checkbox.
@@ -252,7 +242,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   bool HasContentEditableAttributeSet() const override;
 
   // Modify or take an action on an object.
-  bool OnNativeSetSelectedAction(bool selected) override;
   bool OnNativeSetValueAction(const String&) override;
 
   // AX name calculation.
@@ -329,11 +318,15 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   LayoutObject* GetLayoutObject() const final { return layout_object_; }
 
   // Modify or take an action on an object.
+  bool InternalSetAccessibilityFocusAction() final;
+  bool InternalClearAccessibilityFocusAction() final;
   bool OnNativeBlurAction() final;
   bool OnNativeFocusAction() final;
   bool OnNativeIncrementAction() final;
   bool OnNativeDecrementAction() final;
   bool OnNativeSetSequentialFocusNavigationStartingPointAction() final;
+
+  ScrollableArea* GetScrollableAreaIfScrollable() const final;
 
   // Notifications that this object may have changed.
   void HandleAriaExpandedChanged() override;
@@ -354,10 +347,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   // Position in set and Size of set
   int PosInSet() const override;
   int SetSize() const override;
-
-  // Aria-owns.
-  void ComputeAriaOwnsChildren(
-      HeapVector<Member<AXObject>>& owned_children) const;
 
   // Helper method for LoadInlineTextBoxes().
   void LoadInlineTextBoxesHelper() override;
@@ -428,13 +417,16 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   String PlaceholderFromNativeAttribute() const;
   String GetValueContributionToName(AXObjectSet& visited) const;
   bool UseNameFromSelectedOption() const;
-  virtual bool IsTabItemSelected() const;
+  bool IsTabItemSelected() const;
+
+  // Returns true for layout-backed native <input type="range"> sliders that are
+  // not media controls.
+  bool IsLayoutBackedNativeSlider() const;
 
   void AddNodeChildImpl(Node*);
   void AddChildrenImpl();
   void AddNodeChildren();
   void AddPseudoElementChildrenFromLayoutTree();
-  bool CanAddLayoutChild(LayoutObject& child);
   void AddInlineTextBoxChildren();
   void AddImageMapChildren();
   void AddPopupChildren();
@@ -442,7 +434,6 @@ class MODULES_EXPORT AXNodeObject : public AXObject {
   void AddTableChildren();
   bool FindAllTableCellsWithRole(ax::mojom::blink::Role, AXObjectVector&) const;
   void AddValidationMessageChild();
-  void AddAccessibleNodeChildren();
   void AddOwnedChildren();
   void AddScrollMarkerGroupChildren();
 #if DCHECK_IS_ON()

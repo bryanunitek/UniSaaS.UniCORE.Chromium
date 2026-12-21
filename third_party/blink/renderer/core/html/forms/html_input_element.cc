@@ -444,7 +444,7 @@ void HTMLInputElement::InitializeTypeInParsing() {
   // recalc calls |TextControlInnerEditorElement::CreateInnerEditorStyle| which
   // needs the primary font.
   if (!is_default_font_prewarmed_ && new_type_name == input_type_names::kText) {
-    FontCache::PrewarmFamily(LayoutThemeFontProvider::SystemFontFamily(
+    FontCache::PrewarmFamily(layout_theme_font_provider::SystemFontFamily(
         CSSValueID::kWebkitSmallControl));
     is_default_font_prewarmed_ = true;
   }
@@ -689,6 +689,7 @@ void HTMLInputElement::UpdateType(const AtomicString& type_attribute_value) {
     FormControlDisabledState::InputRangeGroupMembershipChanged(*this,
                                                                old_range_group);
   }
+  CountSwitchUsageIfNeeded();
 }
 
 void HTMLInputElement::SubtreeHasChanged() {
@@ -707,6 +708,10 @@ FormControlType HTMLInputElement::FormControlType() const {
 
 bool HTMLInputElement::SupportsReadOnly() const {
   return input_type_->SupportsReadOnly();
+}
+
+bool HTMLInputElement::SupportsRequired() const {
+  return input_type_->SupportsRequired();
 }
 
 const AtomicString& HTMLInputElement::FormControlTypeAsString() const {
@@ -988,6 +993,7 @@ void HTMLInputElement::ParseAttribute(
         params.old_value.IsNull() != value.IsNull()) {
       input_type_view_->RebuildShadowSubtree();
     }
+    CountSwitchUsageIfNeeded();
   } else if (name == html_names::kMaxlengthAttr) {
     SetNeedsValidityCheck();
   } else if (name == html_names::kMinlengthAttr) {
@@ -1186,6 +1192,10 @@ bool HTMLInputElement::IsTelephone() const {
 
 bool HTMLInputElement::IsAutoDirectionalityFormAssociated() const {
   return input_type_->IsAutoDirectionalityFormAssociated();
+}
+
+bool HTMLInputElement::SupportsDirname() const {
+  return input_type_->SupportsDirname();
 }
 
 void HTMLInputElement::UpdateHasBeenPasswordField(
@@ -2268,6 +2278,12 @@ bool HTMLInputElement::IsSwitch() const {
   return RuntimeEnabledFeatures::HTMLSwitchAttributeEnabled() &&
          FormControlType() == FormControlType::kInputCheckbox &&
          FastHasAttribute(html_names::kSwitchAttr);
+}
+
+void HTMLInputElement::CountSwitchUsageIfNeeded() {
+  if (IsSwitch()) {
+    UseCounter::CountWebDXFeature(GetDocument(), WebDXFeature::kSwitchControl);
+  }
 }
 
 bool HTMLInputElement::IsButton() const {

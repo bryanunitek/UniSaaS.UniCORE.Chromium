@@ -186,6 +186,7 @@ void TransportChannelImpl::OnSessionRemoved(std::string_view) {
 
 void TransportChannelImpl::ReconnectStream() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  CHECK(!session_registry_->GetAllSessionImpls().empty());
   if (stream_client_) {
     // Unconditionally disconnect before connecting: `IsConnected()` is false
     // while a previous attempt is in flight or waiting on reconnect backoff,
@@ -513,6 +514,20 @@ void TransportChannelImpl::NotifyUpstreamResponse(
   }
   observers_.Notify(&TransportMessageObserver::OnUpstreamMessage, session_id,
                     response_msg, response_code);
+}
+
+void TransportChannelImpl::NotifyClientSessionStartGraduated(
+    std::string_view session_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  observers_.Notify(&TransportMessageObserver::OnClientSessionStartGraduated,
+                    session_id);
+}
+
+void TransportChannelImpl::NotifyClientSessionStartAborted(
+    std::string_view session_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  observers_.Notify(&TransportMessageObserver::OnClientSessionStartAborted,
+                    session_id);
 }
 
 std::string TransportChannelImpl::BuildWatchSessionsRequestBody() {

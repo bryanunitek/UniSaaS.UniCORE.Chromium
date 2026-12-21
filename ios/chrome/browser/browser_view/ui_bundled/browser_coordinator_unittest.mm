@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/browser_view/ui_bundled/browser_coordinator.h"
 
 #import "base/apple/foundation_util.h"
+#import "base/functional/callback_helpers.h"
 #import "base/logging.h"
 #import "base/test/run_until.h"
 #import "base/test/scoped_feature_list.h"
@@ -29,20 +30,23 @@
 #import "ios/chrome/browser/browser_view/ui_bundled/browser_view_controller.h"
 #import "ios/chrome/browser/commerce/model/shopping_service_factory.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_coordinator.h"
+#import "ios/chrome/browser/composebox/public/composebox_entrypoint.h"
+#import "ios/chrome/browser/composebox/public/composebox_focus_params.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_browser_agent.h"
 #import "ios/chrome/browser/favicon/model/favicon_service_factory.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_favicon_loader_factory.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_large_icon_service_factory.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_model.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
 #import "ios/chrome/browser/history/model/history_service_factory.h"
 #import "ios/chrome/browser/incognito_reauth/ui_bundled/incognito_reauth_scene_agent.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
+#import "ios/chrome/browser/intents/model/intent_type.h"
+#import "ios/chrome/browser/intents/model/intents_donation_helper.h"
 #import "ios/chrome/browser/lens/model/lens_browser_agent.h"
 #import "ios/chrome/browser/main/model/browser_web_state_list_delegate.h"
+#import "ios/chrome/browser/ntp/coordinator/new_tab_page_coordinator.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_coordinator.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
 #import "ios/chrome/browser/promos_manager/model/constants.h"
 #import "ios/chrome/browser/promos_manager/model/promos_manager.h"
@@ -70,6 +74,8 @@
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
+#import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
@@ -80,10 +86,10 @@
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/tab_insertion/model/tab_insertion_browser_agent.h"
 #import "ios/chrome/browser/tips_manager/model/tips_manager_ios_factory.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/fullscreen/toolbars_size_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/browser/web/model/web_navigation_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_state_delegate_browser_agent.h"
 #import "ios/chrome/browser/web_state_list/model/web_usage_enabler/web_usage_enabler_browser_agent.h"
@@ -102,7 +108,7 @@
 // Test fixture for BrowserCoordinator testing.
 class BrowserCoordinatorTest : public PlatformTest {
  protected:
-  BrowserCoordinatorTest() {
+  explicit BrowserCoordinatorTest(bool off_the_record = false) {
     base_view_controller_ = [[UIViewController alloc] init];
     scene_state_ = [[SceneState alloc] init];
 
@@ -148,7 +154,8 @@ class BrowserCoordinatorTest : public PlatformTest {
     profile_ =
         profile_manager_.AddProfileWithBuilder(std::move(test_profile_builder));
 
-    ProfileIOS* profile = GetProfile();
+    ProfileIOS* profile =
+        off_the_record ? profile_->GetOffTheRecordProfile() : profile_.get();
     browser_ = std::make_unique<TestBrowser>(
         profile, scene_state_,
         std::make_unique<BrowserWebStateListDelegate>(
@@ -169,9 +176,7 @@ class BrowserCoordinatorTest : public PlatformTest {
     OmniboxFocusBrowserAgent::CreateForBrowser(browser_.get());
     BrowserViewVisibilityNotifierBrowserAgent::CreateForBrowser(browser_.get());
     DiscoverFeedVisibilityBrowserAgent::CreateForBrowser(browser_.get());
-    ToolbarsSizeBrowserAgent::CreateForBrowser(browser_.get());
     FullscreenBrowserAgent::CreateForBrowser(browser_.get());
-    TestFullscreenController::CreateForBrowser(browser_.get());
     AutocompleteBrowserAgent::CreateForBrowser(browser_.get());
 
     WebUsageEnablerBrowserAgent* enabler =
@@ -215,7 +220,7 @@ class BrowserCoordinatorTest : public PlatformTest {
                            browser:browser_.get()];
   }
 
-  ProfileIOS* GetProfile() { return profile_.get(); }
+  ProfileIOS* GetProfile() { return browser_->GetProfile(); }
 
   // Creates and inserts a new WebState.
   int InsertWebState() {
@@ -251,6 +256,29 @@ class BrowserCoordinatorTest : public PlatformTest {
     context.SetIsSameDocument(false);
     ntp_helper->DidStartNavigation(web_state, &context);
     ntp_helper->PageLoaded(web_state, web::PageLoadCompletionStatus::SUCCESS);
+  }
+
+  // Installs a strict `ComposeboxCoordinator` class mock, sets up its
+  // `alloc`/`init`/`start`/`stop` expectations, and presents it via
+  // `BrowserCoordinatorCommands`. Callers must stop mocking the returned mock.
+  ComposeboxCoordinator* PresentMockComposeboxCoordinator(
+      BrowserCoordinator* browser_coordinator) {
+    ComposeboxCoordinator* composebox_mock =
+        OCMStrictClassMock([ComposeboxCoordinator class]);
+    OCMExpect([((id)composebox_mock) alloc]).andReturn(composebox_mock);
+    OCMExpect([composebox_mock
+                  initWithBaseViewController:browser_coordinator.viewController
+                                     browser:browser_.get()
+                                 focusParams:[OCMArg any]
+                     composeboxAnimationBase:[OCMArg any]])
+        .andReturn(composebox_mock);
+    OCMExpect([composebox_mock start]);
+    OCMExpect([composebox_mock stop]);
+    id<BrowserCoordinatorCommands> browser_coordinator_handler =
+        HandlerForProtocol(browser_->GetCommandDispatcher(),
+                           BrowserCoordinatorCommands);
+    [browser_coordinator_handler showComposebox];
+    return composebox_mock;
   }
 
   web::WebTaskEnvironment task_environment_;
@@ -347,6 +375,40 @@ TEST_F(BrowserCoordinatorTest,
 
   [browser_coordinator overscrollActionRefresh:overscroll_actions_controller];
 
+  [browser_coordinator stop];
+}
+
+// Tests that `closeCurrentTab` asks the user to confirm before closing a tab
+// that an actor task is actuating, and closes other tabs right away.
+TEST_F(BrowserCoordinatorTest, CloseCurrentTabConfirmsClosingActuatedTab) {
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+  InsertWebState();
+  WebStateList* web_state_list = browser_->GetWebStateList();
+  ActorTabHelper::CreateForWebState(GetActiveWebState());
+  ActorTabHelper* tab_helper =
+      ActorTabHelper::FromWebState(GetActiveWebState());
+  tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
+  id<BrowserCoordinatorCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), BrowserCoordinatorCommands);
+
+  // The presentation is stubbed, as the view controller is not in a window.
+  id view_controller_mock = OCMPartialMock(browser_coordinator.viewController);
+  OCMExpect([view_controller_mock
+      presentViewController:[OCMArg isKindOfClass:[UIAlertController class]]
+                   animated:YES
+                 completion:nil]);
+  [handler closeCurrentTab];
+
+  EXPECT_OCMOCK_VERIFY(view_controller_mock);
+  EXPECT_EQ(1, web_state_list->count());
+
+  tab_helper->SetControlState(actor::ActorControlState::kInactive);
+  [handler closeCurrentTab];
+
+  EXPECT_EQ(0, web_state_list->count());
+
+  [view_controller_mock stopMocking];
   [browser_coordinator stop];
 }
 
@@ -597,6 +659,7 @@ TEST_F(BrowserCoordinatorTest, TestComposeboxVisibilityTransitions) {
   __block ProceduralBlock stop_completion = nil;
   OCMExpect([composebox_mock
       stopAnimatedWithCompletion:AssignValueToVariable(stop_completion)]);
+  OCMExpect([composebox_mock stop]);
 
   __block bool hide_completion_called = false;
   [handler hideComposeboxWithCompletion:^{
@@ -614,4 +677,267 @@ TEST_F(BrowserCoordinatorTest, TestComposeboxVisibilityTransitions) {
 
   [browser_coordinator stop];
   EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+}
+
+// Tests that `-voiceSearchCoordinator:didRequestEditingQuery:` opens
+// `ComposeboxCoordinator` with `ComposeboxEntrypoint::kVoiceSearch`.
+TEST_F(BrowserCoordinatorTest,
+       TestVoiceSearchDidRequestEditingQueryOpensComposebox) {
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  ComposeboxCoordinator* composebox_mock =
+      OCMStrictClassMock([ComposeboxCoordinator class]);
+  OCMExpect([((id)composebox_mock) alloc]).andReturn(composebox_mock);
+  OCMExpect(
+      [composebox_mock
+          initWithBaseViewController:browser_coordinator.viewController
+                             browser:browser_.get()
+                         focusParams:[OCMArg checkWithBlock:^BOOL(
+                                                 ComposeboxFocusParams*
+                                                     params) {
+                           return params.entrypoint ==
+                                      ComposeboxEntrypoint::kVoiceSearch &&
+                                  [params.query isEqualToString:@"weather"];
+                         }]
+             composeboxAnimationBase:[OCMArg any]])
+      .andReturn(composebox_mock);
+  OCMExpect([composebox_mock start]);
+  OCMExpect([composebox_mock stop]);
+
+  [browser_coordinator voiceSearchCoordinator:nil
+                       didRequestEditingQuery:@"weather"];
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+  [(id)composebox_mock stopMocking];
+}
+
+// Tests that a stale animated dismissal completion from a previously stopped
+// `ComposeboxCoordinator` does not stop or clear a newly created replacement
+// `ComposeboxCoordinator`.
+TEST_F(BrowserCoordinatorTest,
+       StaleComposeboxDismissalCompletionDoesNotStopReplacementComposebox) {
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+  base::ScopedClosureRunner stop_browser_coordinator(base::BindOnce(^{
+    [browser_coordinator stop];
+  }));
+
+  OmniboxFocusBrowserAgent* omnibox_focus_agent =
+      OmniboxFocusBrowserAgent::FromBrowser(browser_.get());
+  id<BrowserCoordinatorCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), BrowserCoordinatorCommands);
+
+  __block ProceduralBlock first_stop_completion = nil;
+  __block ProceduralBlock second_stop_completion = nil;
+  id first_composebox_class_mock =
+      OCMStrictClassMock([ComposeboxCoordinator class]);
+  base::ScopedClosureRunner stop_first_mock(base::BindOnce(^{
+    [first_composebox_class_mock stopMocking];
+  }));
+  ComposeboxCoordinator* first_composebox_mock = first_composebox_class_mock;
+  OCMExpect([first_composebox_class_mock alloc])
+      .andReturn(first_composebox_mock);
+  OCMExpect([first_composebox_mock
+                initWithBaseViewController:browser_coordinator.viewController
+                                   browser:browser_.get()
+                               focusParams:[OCMArg any]
+                   composeboxAnimationBase:[OCMArg any]])
+      .andReturn(first_composebox_mock);
+  OCMExpect([first_composebox_mock start]);
+  OCMStub([first_composebox_mock isOmniboxFocused]).andReturn(YES);
+
+  [handler showComposebox];
+  ASSERT_TRUE(omnibox_focus_agent->IsOmniboxFocused());
+
+  OCMExpect([first_composebox_mock
+      stopAnimatedWithCompletion:AssignValueToVariable(first_stop_completion)]);
+  OCMExpect([first_composebox_mock
+      stopAnimatedWithCompletion:AssignValueToVariable(
+                                     second_stop_completion)]);
+  OCMExpect([first_composebox_mock stop]);
+
+  [handler hideComposebox];
+  [handler hideComposebox];
+  ASSERT_TRUE(base::test::RunUntil(^{
+    return first_stop_completion != nil && second_stop_completion != nil;
+  }));
+
+  // Complete the second dismissal early so `first_composebox_mock` is stopped
+  // while `first_stop_completion` is still pending.
+  second_stop_completion();
+  ASSERT_FALSE(omnibox_focus_agent->IsOmniboxFocused());
+  stop_first_mock.RunAndReset();
+
+  id second_composebox_class_mock =
+      OCMStrictClassMock([ComposeboxCoordinator class]);
+  base::ScopedClosureRunner stop_second_mock(base::BindOnce(^{
+    [second_composebox_class_mock stopMocking];
+  }));
+  ComposeboxCoordinator* second_composebox_mock = second_composebox_class_mock;
+  OCMExpect([second_composebox_class_mock alloc])
+      .andReturn(second_composebox_mock);
+  OCMExpect([second_composebox_mock
+                initWithBaseViewController:browser_coordinator.viewController
+                                   browser:browser_.get()
+                               focusParams:[OCMArg any]
+                   composeboxAnimationBase:[OCMArg any]])
+      .andReturn(second_composebox_mock);
+  OCMExpect([second_composebox_mock start]);
+  OCMStub([second_composebox_mock isOmniboxFocused]).andReturn(YES);
+
+  [handler showComposebox];
+  ASSERT_TRUE(omnibox_focus_agent->IsOmniboxFocused());
+
+  // Invoking the stale completion from the first coordinator must not reset or
+  // stop `second_composebox_mock`.
+  first_stop_completion();
+
+  EXPECT_TRUE(omnibox_focus_agent->IsOmniboxFocused());
+
+  OCMExpect([second_composebox_mock stop]);
+  stop_browser_coordinator.RunAndReset();
+  EXPECT_OCMOCK_VERIFY(first_composebox_class_mock);
+  EXPECT_OCMOCK_VERIFY(second_composebox_class_mock);
+}
+
+// Tests that `-startVoiceSearchFromEntryPoint:` donates `kOpenVoiceSearch` for
+// regular browsers when `kVoiceSearchEvolutionPhase1` is enabled.
+TEST_F(BrowserCoordinatorTest, TestVoiceSearchStartDonatesIntentWhenRegular) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  id intent_donation_mock = OCMStrictClassMock([IntentDonationHelper class]);
+  OCMExpect([intent_donation_mock donateIntent:IntentType::kOpenVoiceSearch]);
+
+  id<VoiceSearchCommands> voice_search_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(), VoiceSearchCommands);
+  [voice_search_handler
+      startVoiceSearchFromEntryPoint:VoiceSearchEntryPoint::kOther];
+
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY(intent_donation_mock);
+  [intent_donation_mock stopMocking];
+}
+
+class OffTheRecordBrowserCoordinatorTest : public BrowserCoordinatorTest {
+ protected:
+  OffTheRecordBrowserCoordinatorTest()
+      : BrowserCoordinatorTest(/*off_the_record=*/true) {}
+};
+
+// Tests that `-startVoiceSearchFromEntryPoint:` does not donate
+// `kOpenVoiceSearch` when the browser is off-the-record.
+TEST_F(OffTheRecordBrowserCoordinatorTest,
+       TestVoiceSearchStartSkipsIntentDonationWhenOffTheRecord) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  id intent_donation_mock = OCMStrictClassMock([IntentDonationHelper class]);
+  OCMReject([intent_donation_mock donateIntent:IntentType::kOpenVoiceSearch]);
+
+  id<VoiceSearchCommands> voice_search_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(), VoiceSearchCommands);
+  [voice_search_handler
+      startVoiceSearchFromEntryPoint:VoiceSearchEntryPoint::kOther];
+
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY(intent_donation_mock);
+  [intent_donation_mock stopMocking];
+}
+
+// Tests that `-stopVoiceSearch` forwards to `_composeboxCoordinator` when
+// `kVoiceSearchEvolutionPhase1` is enabled.
+TEST_F(BrowserCoordinatorTest,
+       TestVoiceSearchStopForwardsToComposeboxWhenPhase1Enabled) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  ComposeboxCoordinator* composebox_mock =
+      PresentMockComposeboxCoordinator(browser_coordinator);
+  OCMExpect([composebox_mock stopVoiceSearch]);
+
+  id<VoiceSearchCommands> voice_search_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(), VoiceSearchCommands);
+  [voice_search_handler stopVoiceSearch];
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+  [(id)composebox_mock stopMocking];
+}
+
+// Tests that `-stopVoiceSearch` does not forward to `_composeboxCoordinator`
+// when `kVoiceSearchEvolutionPhase1` is disabled.
+TEST_F(BrowserCoordinatorTest,
+       TestVoiceSearchStopDoesNotForwardToComposeboxWhenPhase1Disabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  ComposeboxCoordinator* composebox_mock =
+      PresentMockComposeboxCoordinator(browser_coordinator);
+
+  id<VoiceSearchCommands> voice_search_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(), VoiceSearchCommands);
+  [voice_search_handler stopVoiceSearch];
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+  [(id)composebox_mock stopMocking];
+}
+
+// Tests that `-clearPresentedStateWithCompletion:dismissOmnibox:NO` forwards
+// `-stopVoiceSearch` to the composebox when `kVoiceSearchEvolutionPhase1` is
+// enabled.
+TEST_F(BrowserCoordinatorTest,
+       TestClearPresentedStateWithoutDismissingOmniboxStopsComposeboxVoice) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  ComposeboxCoordinator* composebox_mock =
+      PresentMockComposeboxCoordinator(browser_coordinator);
+  OCMStub([composebox_mock hideComposeboxMenu]);
+  OCMExpect([composebox_mock stopVoiceSearch]);
+  OCMStub([composebox_mock isPresented]).andReturn(YES);
+
+  id<BrowserCoordinatorCommands> browser_coordinator_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(),
+                         BrowserCoordinatorCommands);
+  [browser_coordinator_handler clearPresentedStateWithCompletion:nil
+                                                  dismissOmnibox:NO];
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+  [(id)composebox_mock stopMocking];
+}
+
+// Tests that `-clearPresentedStateWithCompletion:dismissOmnibox:NO` does not
+// forward `-stopVoiceSearch` to the composebox when
+// `kVoiceSearchEvolutionPhase1` is disabled.
+TEST_F(BrowserCoordinatorTest,
+       TestClearPresentedStateWithoutDismissingOmniboxSkipsVoiceWhenDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kVoiceSearchEvolutionPhase1);
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  ComposeboxCoordinator* composebox_mock =
+      PresentMockComposeboxCoordinator(browser_coordinator);
+  OCMStub([composebox_mock hideComposeboxMenu]);
+  OCMStub([composebox_mock isPresented]).andReturn(YES);
+
+  id<BrowserCoordinatorCommands> browser_coordinator_handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(),
+                         BrowserCoordinatorCommands);
+  [browser_coordinator_handler clearPresentedStateWithCompletion:nil
+                                                  dismissOmnibox:NO];
+  [browser_coordinator stop];
+  EXPECT_OCMOCK_VERIFY((id)composebox_mock);
+  [(id)composebox_mock stopMocking];
 }

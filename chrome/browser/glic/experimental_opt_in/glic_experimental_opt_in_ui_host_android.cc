@@ -7,7 +7,7 @@
 #include <memory>
 #include <utility>
 
-#include "base/android/jni_android.h"
+#include "base/android/jni_string.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -24,6 +24,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/gfx/geometry/size.h"
@@ -136,7 +137,7 @@ void GlicExperimentalOptInUIHostAndroid::Show(
   }
 
   if (ui::WindowAndroid* window_android = GetWindowAndroid()) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     Java_GlicUiCoordinator_onPendingActorTaskTrigger(env, window_android);
   }
 
@@ -147,7 +148,7 @@ void GlicExperimentalOptInUIHostAndroid::Close(bool accepted) {
   is_accepted_ = accepted;
   if (accepted) {
     if (ui::WindowAndroid* window_android = GetWindowAndroid()) {
-      JNIEnv* env = base::android::AttachCurrentThread();
+      JNIEnv* env = jni_zero::AttachCurrentThread();
       Java_GlicUiCoordinator_onPendingActorTaskTrigger(env, window_android);
     }
   }
@@ -164,7 +165,7 @@ void GlicExperimentalOptInUIHostAndroid::OnModalClosed() {
   const bool accepted = std::exchange(is_accepted_, false);
   if (!accepted) {
     if (ui::WindowAndroid* window_android = GetWindowAndroid()) {
-      JNIEnv* env = base::android::AttachCurrentThread();
+      JNIEnv* env = jni_zero::AttachCurrentThread();
       Java_GlicUiCoordinator_onPendingActorTaskFailed(env, window_android);
     }
   }

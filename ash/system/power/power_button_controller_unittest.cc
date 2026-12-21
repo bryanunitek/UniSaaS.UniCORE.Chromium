@@ -28,6 +28,7 @@
 #include "base/test/simple_test_tick_clock.h"
 #include "chromeos/dbus/power/fake_power_manager_client.h"
 #include "chromeos/dbus/power_manager/suspend.pb.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/display/manager/display_manager.h"
 #include "ui/display/screen.h"
 #include "ui/display/test/display_manager_test_api.h"
@@ -74,6 +75,14 @@ class PowerButtonControllerTest : public PowerButtonTestBase {
       delete;
 
   ~PowerButtonControllerTest() override = default;
+
+  // PowerButtonTestBase:
+  void SetUpInitParams(AshTestHelper::InitParams& init_params) override {
+    PowerButtonTestBase::SetUpInitParams(init_params);
+    // TODO(crbug.com/473653626): Migrate to AshTestHelper::LogIn(). Some
+    // tests use ClearLogin(), which is not supported with LogIn().
+    init_params.use_legacy_login = true;
+  }
 
   void SetUp() override {
     PowerButtonTestBase::SetUp();

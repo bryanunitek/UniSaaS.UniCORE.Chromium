@@ -215,9 +215,10 @@ void ToolbarUIService::InvokePinnedToolbarAction(
   }
 }
 
-void ToolbarUIService::OnLocationBarFocusWithinChanged(bool focused) {
+void ToolbarUIService::OnLocationBarFocusWithinChanged(
+    toolbar_ui_api::mojom::LocationBarFocusWithin focus_within) {
   if (delegate_) {
-    delegate_->OnLocationBarFocusWithinChanged(focused);
+    delegate_->OnLocationBarFocusWithinChanged(focus_within);
   }
 }
 
@@ -279,14 +280,6 @@ void ToolbarUIService::OnLhsChipPointerExited(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
   if (delegate_) {
     delegate_->OnLhsChipPointerExited(identifier);
-  }
-}
-
-void ToolbarUIService::OnLhsChipFocusChanged(
-    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-    bool focused) {
-  if (delegate_) {
-    delegate_->OnLhsChipFocusChanged(identifier, focused);
   }
 }
 
@@ -417,6 +410,22 @@ void ToolbarUIService::ShowExtensionContextMenu(
     ui::mojom::MenuSourceType source) {
   if (delegate_) {
     delegate_->ShowExtensionContextMenu(std::move(id), source);
+  }
+}
+
+void ToolbarUIService::UpdateExtensionHoverCard(
+    const std::optional<std::string>& extension_id,
+    toolbar_ui_api::mojom::ExtensionHoverCardUpdateType update_type) {
+  if (update_type ==
+          toolbar_ui_api::mojom::ExtensionHoverCardUpdateType::kEvent &&
+      extension_id.has_value()) {
+    return;
+  }
+  if (extension_id.has_value() && extension_id->empty()) {
+    return;
+  }
+  if (delegate_) {
+    delegate_->UpdateExtensionHoverCard(extension_id, update_type);
   }
 }
 

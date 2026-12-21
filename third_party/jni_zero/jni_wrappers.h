@@ -561,13 +561,22 @@ template <typename T, typename U>
 static ScopedJavaLocalRef<JArray<T>> NewArray(JNIEnv* env,
                                               std::span<const U> buf,
                                               jclass cls) {
+  internal::AssumeThreadEnv(env);
   int32_t length = static_cast<int32_t>(buf.size());
   JArray<T> ret =
       static_cast<JArray<T>>(env->NewObjectArray(length, cls, nullptr));
   CheckException(env);
-  for (size_t i = 0; i < buf.size(); i++) {
+  if (buf.empty()) {
+    return jni_zero::AdoptRef(env, ret);
+  }
+  // Skip the local frame when elements are already `JavaRef`s, since
+  // `ToJniInFrame` borrows them directly without allocating new local refs.
+  internal::ConditionalLocalFrame<!IsJavaRef<U>> frame(
+      ScopedJavaLocalFrame::kChunkCapacity);
+  for (size_t i = 0; i < buf.size();) {
     env->SetObjectArrayElement(ret, static_cast<int32_t>(i),
-                               ToJniType(env, buf[i]).obj());
+                               internal::ToJniInFrame<T>(buf[i]));
+    frame.MaybeResetChunk(++i);
   }
   return jni_zero::AdoptRef(env, ret);
 }

@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.multiwindow;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.app.tabmodel.PersistentStoreMigrationManagerImpl;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -23,12 +24,14 @@ class MultiInstanceHeadlessTabModelObserver extends TabModelSelectorTabModelObse
 
     private final int mWindowId;
     private final HeadlessTabModelSelectorImpl mSelector;
+    private final ProfileToken mProfileToken;
 
     /* package */ MultiInstanceHeadlessTabModelObserver(
-            HeadlessTabModelSelectorImpl selector, int windowId) {
+            HeadlessTabModelSelectorImpl selector, int windowId, ProfileToken profileToken) {
         super(selector);
         mWindowId = windowId;
         mSelector = selector;
+        mProfileToken = profileToken;
     }
 
     @Override
@@ -59,12 +62,17 @@ class MultiInstanceHeadlessTabModelObserver extends TabModelSelectorTabModelObse
         int incognitoCount = mSelector.getModel(true).getCount();
         int totalCount = normalCount + incognitoCount;
 
-        if (totalCount == 0) {
+        // Headless selectors do not restore incognito tabs, so `incognitoCount` is always 0 here.
+        // Only clear the window if its persisted state shows that it holds no incognito tabs.
+        if (totalCount == 0 && !MultiWindowUtils.mayHaveIncognitoTabs(mWindowId)) {
             MultiWindowUtils.removeInstanceInfo(
                     mWindowId, MultiInstanceManager.CloseWindowAppSource.NO_TABS_IN_WINDOW);
-            new PersistentStoreMigrationManagerImpl(String.valueOf(mWindowId)).onWindowCleared();
+            new PersistentStoreMigrationManagerImpl(mProfileToken, String.valueOf(mWindowId))
+                    .onWindowCleared();
         } else {
-            MultiWindowUtils.writeTabCount(mWindowId, mSelector);
+            // Keep the persisted incognito tab count rather than overwriting it with 0 while the
+            // window may still hold some.
+            ChromeMultiInstancePersistentStore.writeNormalTabCount(mWindowId, normalCount);
             MultiWindowUtils.writeActiveTabInfo(mWindowId, mSelector, mSelector.getCurrentTab());
         }
     }

@@ -52,7 +52,6 @@
 #include "components/signin/public/identity_manager/accounts_in_cookie_jar_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/tribool.h"
-#include "components/supervised_user/core/common/features.h"
 #include "components/sync/base/data_type_histogram.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
@@ -72,9 +71,11 @@
 #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
 #include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/signin/account_switching_manager.h"
+#include "chrome/browser/signin/account_switching_metrics.h"
 #include "chrome/browser/signin/dice_tab_helper.h"
 #include "chrome/browser/signin/logout_tab_helper.h"
 #include "chrome/browser/signin/signin_promo.h"
+#include "chrome/browser/sync/device_info_sync_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -83,6 +84,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/signin/account_switching_bubble.h"
 #include "chrome/browser/ui/signin/account_switching_confirmation_bubble.h"
+#include "chrome/browser/ui/signin/account_switching_switch_back_confirmation_dialog.h"
 #include "chrome/browser/ui/signin/chrome_signout_confirmation_prompt.h"
 #include "chrome/browser/ui/singleton_tabs.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -101,6 +103,9 @@
 #include "components/strings/grit/components_strings.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
+#include "components/sync_device_info/device_info.h"
+#include "components/sync_device_info/device_info_sync_service.h"
+#include "components/sync_device_info/device_info_tracker.h"
 #include "content/public/browser/navigation_handle.h"
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_urls.h"
@@ -424,6 +429,39 @@ CoreAccountInfo GetValidPrimaryAccount(
     return CoreAccountInfo();
   }
   return primary_account;
+}
+
+// Returns the form factor of the most recently updated remote device where the
+// current account is signed in to Chrome, or `std::nullopt` if none is
+// available.
+std::optional<syncer::DeviceInfo::FormFactor>
+GetMostRecentRemoteChromeDeviceFormFactor(Profile* profile) {
+  syncer::DeviceInfoSyncService* device_info_sync_service =
+      DeviceInfoSyncServiceFactory::GetForProfile(profile);
+  const syncer::DeviceInfoTracker* device_info_tracker =
+      device_info_sync_service
+          ? device_info_sync_service->GetDeviceInfoTracker()
+          : nullptr;
+  if (!device_info_tracker) {
+    return std::nullopt;
+  }
+
+  const syncer::DeviceInfo* most_recent_device = nullptr;
+  for (const syncer::DeviceInfo* device_info :
+       device_info_tracker->GetAllChromeDeviceInfo()) {
+    if (device_info_tracker->IsRecentLocalCacheGuid(device_info->guid())) {
+      continue;
+    }
+    if (!most_recent_device ||
+        device_info->last_updated_timestamp() >
+            most_recent_device->last_updated_timestamp()) {
+      most_recent_device = device_info;
+    }
+  }
+  if (!most_recent_device) {
+    return std::nullopt;
+  }
+  return most_recent_device->form_factor();
 }
 
 bool IsVisibleAvatarButtonAnchor(const views::BubbleAnchor& anchor) {
@@ -894,16 +932,25 @@ base::ScopedClosureRunner SigninViewController::ShowAccountSwitchingBubble(
       base::BindOnce(&SigninViewController::CloseBubbleSignin,
                      account_switching_bubble_weak_factory_.GetWeakPtr()));
 
+  // Cancel the pending promo and report `kNotDisplayedOther` if the avatar
+  // button drops the `RunWhenVisible()` callback without running it (e.g.,
+  // WebUI toolbar teardown while `SigninViewController` stays alive).
+  base::ScopedClosureRunner reset_pending(
+      base::BindOnce(&SigninViewController::CloseBubbleSignin,
+                     account_switching_bubble_weak_factory_.GetWeakPtr()));
   avatar_button->RunWhenVisible(base::BindOnce(
       &SigninViewController::OnAccountSwitchingBubbleAnchorResolved,
-      account_switching_bubble_weak_factory_.GetWeakPtr(), bubble_data));
+      account_switching_bubble_weak_factory_.GetWeakPtr(), bubble_data,
+      std::move(reset_pending)));
   return close_handle;
 }
 
 void SigninViewController::OnAccountSwitchingBubbleAnchorResolved(
     const AccountSwitchingBubbleData& bubble_data,
+    base::ScopedClosureRunner reset_pending,
     views::BubbleAnchor anchor,
     base::ScopedClosureRunner keep_visible) {
+  reset_pending.ReplaceClosure(base::NullCallback());
   auto abort_with_result = [&](signin::AccountSwitchingPromoResult result) {
     keep_visible.RunAndReset();
     account_switching_bubble_weak_factory_.InvalidateWeakPtrs();
@@ -936,19 +983,21 @@ void SigninViewController::OnAccountSwitchingBubbleAnchorResolved(
   // button pops out. Re-verify `IdentityManager` state (matching
   // `AccountSwitchingBubbleDelegate`'s `IdentityManager::Observer` checks)
   // before creating the bubble so stale promos are not shown after an account
-  // signs out, loses its refresh token, or enters a persistent auth error.
-  const AccountInfo& primary_account = bubble_data.primary.account_info;
-  const AccountInfo& target_account = bubble_data.target.account_info;
+  // signs out, grants Sync consent, loses its refresh token, or enters a
+  // persistent auth error.
+  const AccountInfo& primary_account = bubble_data.primary_account;
+  const AccountInfo& target_account = bubble_data.target_account;
   signin::IdentityManager* identity_manager =
       IdentityManagerFactory::GetForProfile(GetProfile());
   if (!identity_manager ||
+      identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSync) ||
       identity_manager->GetPrimaryAccountId(signin::ConsentLevel::kSignin) !=
           primary_account.GetAccountId() ||
       !HasValidRefreshToken(identity_manager, primary_account.GetAccountId()) ||
       !HasValidRefreshToken(identity_manager, target_account.GetAccountId())) {
     DVLOG(1) << "Not showing account switching bubble: account state changed "
                 "while anchor was resolving.";
-    abort_with_result(signin::AccountSwitchingPromoResult::kNotDisplayed);
+    abort_with_result(signin::AccountSwitchingPromoResult::kNotDisplayedOther);
     return;
   }
 
@@ -958,6 +1007,7 @@ void SigninViewController::OnAccountSwitchingBubbleAnchorResolved(
       base::BindOnce(&SigninViewController::OnAccountSwitchingBubbleClosed,
                      account_switching_bubble_weak_factory_.GetWeakPtr()));
   bubble_widget_->Show();
+  signin::AccountSwitchingManager::RecordPromoShown(*GetProfile()->GetPrefs());
 }
 
 void SigninViewController::OnAccountSwitchingBubbleClosed(
@@ -974,24 +1024,31 @@ void SigninViewController::ShowAccountSwitchingConfirmationBubble(
       provider ? provider->GetAvatarToolbarButtonInterface() : nullptr;
   if (!avatar_button ||
       !AvatarToolbarButtonInterface::CanShowForProfile(GetProfile())) {
+    signin::RecordAccountSwitchingConfirmationBubbleEvent(
+        signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
     return;
   }
 
   const CoreAccountInfo primary_account = GetValidPrimaryAccount(
       IdentityManagerFactory::GetForProfile(GetProfile()));
   if (primary_account.IsEmpty()) {
+    signin::RecordAccountSwitchingConfirmationBubbleEvent(
+        signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
     return;
   }
 
   CloseActiveBubbles();
   is_pending_account_switching_confirmation_bubble_ = true;
-  // Auto-reset `is_pending_account_switching_confirmation_bubble_` if the
-  // avatar button drops the `RunWhenVisible()` callback without running it
-  // (e.g., WebUI toolbar teardown while `SigninViewController` stays alive).
+  // Auto-reset `is_pending_account_switching_confirmation_bubble_` and record
+  // `kNotDisplayed` if the avatar button drops the `RunWhenVisible()` callback
+  // without running it (e.g., WebUI toolbar teardown while
+  // `SigninViewController` stays alive).
   base::ScopedClosureRunner reset_pending(base::BindOnce(
       [](base::WeakPtr<SigninViewController> controller) {
         if (controller) {
           controller->is_pending_account_switching_confirmation_bubble_ = false;
+          signin::RecordAccountSwitchingConfirmationBubbleEvent(
+              signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
         }
       },
       account_switching_bubble_weak_factory_.GetWeakPtr()));
@@ -1007,7 +1064,8 @@ void SigninViewController::OnAccountSwitchingConfirmationBubbleAnchorResolved(
     base::ScopedClosureRunner reset_pending,
     views::BubbleAnchor anchor,
     base::ScopedClosureRunner keep_visible) {
-  reset_pending.RunAndReset();
+  reset_pending.ReplaceClosure(base::NullCallback());
+  is_pending_account_switching_confirmation_bubble_ = false;
 
   ToolbarButtonProvider* provider =
       ToolbarButtonProvider::From(&browser_.get());
@@ -1017,6 +1075,8 @@ void SigninViewController::OnAccountSwitchingConfirmationBubbleAnchorResolved(
   if (!avatar_button || !IsVisibleAvatarButtonAnchor(anchor)) {
     keep_visible.RunAndReset();
     account_switching_bubble_weak_factory_.InvalidateWeakPtrs();
+    signin::RecordAccountSwitchingConfirmationBubbleEvent(
+        signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
     return;
   }
 
@@ -1028,6 +1088,8 @@ void SigninViewController::OnAccountSwitchingConfirmationBubbleAnchorResolved(
       primary_account.account_id != expected_account_id) {
     keep_visible.RunAndReset();
     account_switching_bubble_weak_factory_.InvalidateWeakPtrs();
+    signin::RecordAccountSwitchingConfirmationBubbleEvent(
+        signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
     return;
   }
 
@@ -1037,6 +1099,37 @@ void SigninViewController::OnAccountSwitchingConfirmationBubbleAnchorResolved(
       base::BindOnce(&SigninViewController::OnAccountSwitchingBubbleClosed,
                      account_switching_bubble_weak_factory_.GetWeakPtr()));
   bubble_widget_->Show();
+}
+
+void SigninViewController::ShowAccountSwitchingSwitchBackConfirmationDialog(
+    const CoreAccountInfo& target_account,
+    base::OnceClosure on_confirm) {
+  if (!browser_->GetWindow()) {
+    signin::RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+        signin::AccountSwitchingSwitchBackConfirmationDialogEvent::
+            kNotDisplayed);
+    return;
+  }
+
+  signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(GetProfile());
+  const CoreAccountInfo primary_account =
+      GetValidPrimaryAccount(identity_manager);
+  if (primary_account.IsEmpty() || target_account.IsEmpty() ||
+      target_account.email.empty() ||
+      target_account.account_id == primary_account.account_id ||
+      !HasValidRefreshToken(identity_manager, target_account.account_id)) {
+    signin::RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+        signin::AccountSwitchingSwitchBackConfirmationDialogEvent::
+            kNotDisplayed);
+    return;
+  }
+
+  CloseModalSignin();
+  dialog_ = ::CreateAccountSwitchingSwitchBackConfirmationDialog(
+      browser_.get(), *identity_manager, primary_account, target_account,
+      GetMostRecentRemoteChromeDeviceFormFactor(GetProfile()),
+      std::move(on_confirm), GetOnModalDialogClosedCallback());
 }
 
 std::unique_ptr<ScopedWebSigninInterceptionBubbleHandle>
@@ -1282,7 +1375,10 @@ void SigninViewController::CloseBubbleSignin() {
     std::move(flush_closing_qr_bubble_anchor_state_).Run();
   }
   account_switching_bubble_weak_factory_.InvalidateWeakPtrs();
-  is_pending_account_switching_confirmation_bubble_ = false;
+  if (std::exchange(is_pending_account_switching_confirmation_bubble_, false)) {
+    signin::RecordAccountSwitchingConfirmationBubbleEvent(
+        signin::AccountSwitchingConfirmationBubbleEvent::kNotDisplayed);
+  }
   base::OnceCallback<void(signin::AccountSwitchingPromoResult)>
       account_switching_callback =
           std::move(pending_account_switching_bubble_callback_);
@@ -1303,7 +1399,7 @@ void SigninViewController::CloseBubbleSignin() {
   }
   if (account_switching_callback) {
     std::move(account_switching_callback)
-        .Run(signin::AccountSwitchingPromoResult::kNotDisplayed);
+        .Run(signin::AccountSwitchingPromoResult::kNotDisplayedOther);
   }
 #endif
 }
@@ -1528,10 +1624,8 @@ void SigninViewController::SignoutOrReauthWithPromptWithUnsyncedDataTypes(
           unsynced_data_count, is_bookmarks_limit_exceeded, needs_reauth);
   auto extended_account_info =
       identity_manager->FindExtendedAccountInfoByAccountId(primary_account_id);
-  if (base::FeatureList::IsEnabled(
-          supervised_user::kEnableSupervisedUserVersionSignOutDialog) &&
-      extended_account_info.GetAccountCapabilities()
-              .is_subject_to_parental_controls() == signin::Tribool::kTrue) {
+  if (extended_account_info.GetAccountCapabilities()
+          .is_subject_to_parental_controls() == signin::Tribool::kTrue) {
     prompt_variant =
         ChromeSignoutConfirmationPromptVariant::kProfileWithParentalControls;
   }

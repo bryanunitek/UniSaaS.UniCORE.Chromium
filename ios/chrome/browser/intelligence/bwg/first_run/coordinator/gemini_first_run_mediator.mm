@@ -24,7 +24,6 @@
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_prefs.h"
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
 #import "url/gurl.h"
@@ -92,22 +91,23 @@
 
 - (void)dealloc {
   // Make sure the completion handler has already been executed.
-  // TODO(crbug.com/595801365): Uncomment the next line once Live FRE teardown
-  // properly disconnects the mediator.
-  // CHECK(!_FRECompletion, base::NotFatalUntil::M166);
+  CHECK(!_FRECompletion, base::NotFatalUntil::M166);
 }
 
 - (void)disconnect {
-  if (_FRECompletion) {
-    void (^completion)(BOOL) = _FRECompletion;
-    _FRECompletion = nil;
-    completion(NO);
-  }
+  // Clear raw_ptr service references before invoking `_FRECompletion` because
+  // the completion block may synchronously stop the coordinator and deallocate
+  // `self`.
   _prefService = nullptr;
   _geminiService = nullptr;
   _tracker = nullptr;
   _variationsService = nullptr;
   _authService = nullptr;
+  if (_FRECompletion) {
+    void (^completion)(BOOL) = _FRECompletion;
+    _FRECompletion = nil;
+    completion(NO);
+  }
 }
 
 - (GeminiConsentConfiguration*)consentConfigurationForFirstRunType:
@@ -155,17 +155,6 @@
 
 #pragma mark - Private
 
-// Returns whether to show AI Hub IPH.
-- (BOOL)shouldShowAIHubIPH {
-  if (IsChromeNextIaEnabled()) {
-    return NO;
-  }
-
-  return _entryPoint != gemini::EntryPoint::AIHub &&
-         _tracker->WouldTriggerHelpUI(
-             feature_engagement::kIPHIOSPageActionMenu);
-}
-
 // Returns whether the UI must enforce strict legal consent requirements.
 - (BOOL)useStrictLegalConsent {
   return !_geminiService->HasModelExecutionCapability();
@@ -180,28 +169,21 @@
                                   _entryPoint);
       gemini::UpdateUserConsentPrefs(YES, _prefService);
       [self handleFRECompletion:YES];
-      break;
-    case GeminiFirstRunType::kLive: {
+      return;
+    case GeminiFirstRunType::kLive:
       gemini::UpdateUserConsentToLivePrefs(YES, _prefService);
-      __weak __typeof(self) weakSelf = self;
-      [_delegate dismissGeminiConsentUIWithCompletion:^{
-        [weakSelf handleFRECompletion:YES];
-      }];
       break;
-    }
-    case GeminiFirstRunType::kActor: {
+    case GeminiFirstRunType::kActor:
+      RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kAccept);
       gemini::UpdateUserConsentToActorPrefs(YES, _prefService);
-      // TODO(crbug.com/532195928): Prompt for OS notification permission
-      // if not yet enabled, without blocking task creation on denial. Also,
-      // show the one-time "You can keep browsing other tabs" message notice
-      // when the first task starts.
-      __weak __typeof(self) weakSelf = self;
-      [_delegate dismissGeminiConsentUIWithCompletion:^{
-        [weakSelf handleFRECompletion:YES];
-      }];
       break;
-    }
   }
+  __weak __typeof(self) weakSelf = self;
+  [self.delegate geminiFirstRunMediator:self
+           dismissFirstRunUIWithConsent:YES
+                             completion:^(BOOL success) {
+                               [weakSelf handleFRECompletion:success];
+                             }];
 }
 
 - (void)didDeclineConsent {
@@ -212,12 +194,16 @@
       gemini::UpdateUserConsentPrefs(NO, _prefService);
       [self handleFRECompletion:NO];
       break;
-    case GeminiFirstRunType::kLive:
-    case GeminiFirstRunType::kActor: {
+    case GeminiFirstRunType::kActor:
+      RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kDismiss);
+      [[fallthrough]];
+    case GeminiFirstRunType::kLive: {
       __weak __typeof(self) weakSelf = self;
-      [_delegate dismissGeminiConsentUIWithCompletion:^{
-        [weakSelf handleFRECompletion:NO];
-      }];
+      [self.delegate geminiFirstRunMediator:self
+               dismissFirstRunUIWithConsent:NO
+                                 completion:^(BOOL success) {
+                                   [weakSelf handleFRECompletion:success];
+                                 }];
       break;
     }
   }
@@ -238,7 +224,7 @@
       RecordLiveFREConsentLinkClick();
       break;
     case GeminiFirstRunType::kActor:
-      // TODO(crbug.com/532195928): Record.
+      RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kLinkClick);
       break;
     case GeminiFirstRunType::kNewUser:
       RecordFirstRunConsentAction(IOSGeminiFirstRunAction::kLinkClick,

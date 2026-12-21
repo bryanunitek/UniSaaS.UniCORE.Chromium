@@ -180,6 +180,8 @@ enum class InterventionActionIdentifier : NSInteger {
   kAnswer,
   // "Take over task" action, unlocking controlled tabs for user takeover.
   kTakeOver,
+  // "End task" action, stopping the current task permanently.
+  kEndTask,
 };
 
 // View data object describing an action of an `ActuationInterventionData`.
@@ -191,13 +193,23 @@ enum class InterventionActionIdentifier : NSInteger {
 // Title of the button triggering the action.
 @property(nonatomic, copy, readonly) NSString* title;
 
+// Shorter `title` for buttons with less room, e.g. in the minimized header.
+// Defaults to `title`.
+@property(nonatomic, copy, readonly) NSString* shortTitle;
+
 // Optional icon leading `title`, only displayed on primary buttons.
 @property(nonatomic, strong, readonly) UIImage* icon;
 
 // Designated initializer.
 - (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
                              title:(NSString*)title
+                        shortTitle:(NSString*)shortTitle
                               icon:(UIImage*)icon NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer for an action without `shortTitle`.
+- (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
+                             title:(NSString*)title
+                              icon:(UIImage*)icon;
 
 // Convenience initializer for an action without icon.
 - (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
@@ -224,6 +236,10 @@ enum class InterventionActionIdentifier : NSInteger {
 @property(nonatomic, copy, readonly)
     NSArray<ActuationInterventionAction*>* actions;
 
+// Optional placeholder text (used if `type == kInput`). Normalizes empty
+// strings to `nil`, in which case the input uses a default placeholder.
+@property(nonatomic, copy, readonly) NSString* placeholder;
+
 - (instancetype)init NS_UNAVAILABLE;
 
 #pragma mark - Factory Constructors
@@ -242,8 +258,13 @@ enum class InterventionActionIdentifier : NSInteger {
 + (instancetype)columnItemWithActions:
     (NSArray<ActuationInterventionAction*>*)actions;
 
-// Creates an intervention with a text input for the user's answer.
+// Creates an intervention with a text input for the user's answer, using the
+// default placeholder.
 + (instancetype)inputItem;
+
+// Creates an intervention with a text input for the user's answer and an
+// optional `placeholder`.
++ (instancetype)inputItemWithPlaceholder:(NSString*)placeholder;
 
 @end
 
@@ -264,12 +285,24 @@ enum class InterventionActionIdentifier : NSInteger {
 @property(nonatomic, copy, readonly)
     NSArray<IntelligenceHeaderItem*>* secondaryItems;
 
+// Action of the pending intervention triggered by the intervention action item
+// of `secondaryItems`, if any.
+@property(nonatomic, strong, readonly)
+    ActuationInterventionAction* interventionAction;
+
 // Designated initializer.
 - (instancetype)initWithTitle:(NSString*)title
                      subtitle:(NSString*)subtitle
                   primaryItem:(IntelligenceHeaderItem*)primaryItem
                secondaryItems:(NSArray<IntelligenceHeaderItem*>*)secondaryItems
+           interventionAction:(ActuationInterventionAction*)interventionAction
     NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer without `interventionAction`.
+- (instancetype)initWithTitle:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                  primaryItem:(IntelligenceHeaderItem*)primaryItem
+               secondaryItems:(NSArray<IntelligenceHeaderItem*>*)secondaryItems;
 
 // Convenience initializer without `secondaryItems`.
 - (instancetype)initWithTitle:(NSString*)title
@@ -326,6 +359,10 @@ enum class InterventionActionIdentifier : NSInteger {
 @property(nonatomic, assign, readonly, getter=isActuationActive)
     BOOL actuationActive;
 
+// Whether the task has reached a terminal state (finished, failed, or
+// cancelled) and will not produce further updates.
+@property(nonatomic, assign, readonly, getter=isTerminal) BOOL terminal;
+
 // Header content to display in each display mode.
 @property(nonatomic, strong, readonly)
     ActuationHeaderContentVariants* headerContent;
@@ -350,11 +387,13 @@ enum class InterventionActionIdentifier : NSInteger {
 @property(nonatomic, strong, readonly) ActuationWorklogEntry* suggestionsEntry;
 
 // Designated initializer. `headerContent` and `entries` must be set.
-// `suggestions` and `suggestionsEntry` must both be `nil` or both be set,
-// `suggestions` must not be empty, and `selectedSuggestionIndex` must be a
-// valid index in `suggestions` when set or `NSNotFound` when `nil`.
+// A terminal state must not have `actuationActive` set. `suggestions` and
+// `suggestionsEntry` must both be `nil` or both be set, `suggestions` must not
+// be empty, and `selectedSuggestionIndex` must be a valid index in
+// `suggestions` when set or `NSNotFound` when `nil`.
 - (instancetype)
     initWithActuationActive:(BOOL)actuationActive
+                   terminal:(BOOL)terminal
               headerContent:(ActuationHeaderContentVariants*)headerContent
                     entries:(NSArray<ActuationWorklogEntry*>*)entries
                intervention:(ActuationInterventionData*)intervention

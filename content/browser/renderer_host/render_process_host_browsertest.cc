@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/process/process_metrics.h"
 #include "base/run_loop.h"
@@ -28,6 +29,7 @@
 #include "base/test/gmock_expected_support.h"
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/hang_watcher.h"
@@ -35,7 +37,10 @@
 #include "build/build_config.h"
 #include "components/services/storage/public/cpp/buckets/bucket_locator.h"
 #include "components/viz/host/gpu_client.h"
+#include "content/browser/renderer_host/frame_tree.h"
+#include "content/browser/renderer_host/frame_tree_node.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/renderer_host/render_frame_host_manager.h"
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
 #include "content/browser/renderer_host/render_process_host_impl.h"
 #include "content/browser/renderer_host/render_process_host_internal_observer.h"
@@ -98,6 +103,10 @@
 #include "third_party/blink/public/common/renderer_process_security_state.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/cache_storage/cache_storage.mojom.h"
+#include "third_party/blink/public/mojom/filesystem/file_system.mojom.h"
+#include "third_party/blink/public/mojom/locks/lock_manager.mojom.h"
+#include "third_party/blink/public/mojom/quota/quota_manager_host.mojom.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -107,7 +116,6 @@
 #include "base/files/file_util.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
-#include "base/test/scoped_feature_list.h"
 #include "components/app_launch_prefetch/app_launch_prefetch.h"
 #include "mojo/public/cpp/platform/platform_handle_security_util_win.h"
 #include "sandbox/policy/switches.h"
@@ -2042,11 +2050,15 @@ IN_PROC_BROWSER_TEST_P(RenderProcessHostTest,
   // Navigate the first frame to a different process. This again replaces
   // new_child_rfh0 with a new RFH, now in a different process.
   GURL url_c(embedded_test_server()->GetURL("c.com", "/title1.html"));
+  RenderProcessHostWatcher exit_observer(
+      child_rfh1->GetProcess(),
+      RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
   RenderFrameDeletedObserver rfh_deleted_observer(new_child_rfh0);
   TestFrameNavigationObserver navigation_observer(root->child_at(0));
   EXPECT_TRUE(NavigateToURLFromRenderer(root->child_at(0), url_c));
   navigation_observer.Wait();
   rfh_deleted_observer.WaitUntilDeleted();
+  exit_observer.Wait();
   EXPECT_NE(child_rfh1->GetProcess(),
             root->child_at(0)->current_frame_host()->GetProcess());
 
@@ -2187,6 +2199,235 @@ IN_PROC_BROWSER_TEST_P(RenderProcessHostTest,
   // was being detached; it should only exit after the detach completes.
   ASSERT_TRUE(nav_observer.released());
   EXPECT_TRUE(nav_observer.process_alive_after_release());
+}
+
+class PostFastShutdownForNonLiveRenderFrameHostsTest
+    : public RenderProcessHostTestBase {
+ public:
+  PostFastShutdownForNonLiveRenderFrameHostsTest() {
+    feature_list_.InitAndEnableFeature(
+        kPostFastShutdownForNonLiveRenderFrameHosts);
+  }
+
+ protected:
+  // Sets up a(b) with a non-live b.com RFH and a live `process_b` kept alive by
+  // a worker refcount.
+  void SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      FrameTreeNode** root,
+      RenderFrameHostImpl** child_rfh,
+      RenderProcessHost** process_b) {
+    ASSERT_TRUE(embedded_test_server()->Start());
+    IsolateAllSitesForTesting(base::CommandLine::ForCurrentProcess());
+
+    GURL initial_url(embedded_test_server()->GetURL(
+        "a.com", "/cross_site_iframe_factory.html?a(b)"));
+    ASSERT_TRUE(NavigateToURL(shell(), initial_url));
+    *root = static_cast<WebContentsImpl*>(shell()->web_contents())
+                ->GetPrimaryFrameTree()
+                .root();
+    *child_rfh = (*root)->child_at(0)->current_frame_host();
+    *process_b = (*child_rfh)->GetProcess();
+    ASSERT_NE((*root)->current_frame_host()->GetProcess(), *process_b);
+
+    {
+      RenderProcessHostWatcher termination_observer(
+          *process_b, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+      (*process_b)->Shutdown(0);
+      termination_observer.Wait();
+    }
+    ASSERT_FALSE((*child_rfh)->IsRenderFrameLive());
+
+    ASSERT_TRUE((*process_b)->Init());
+    (*process_b)->IncrementWorkerRefCount();
+    ASSERT_TRUE((*process_b)->IsInitializedAndNotDead());
+
+    process_exits_ = 0;
+    host_destructions_ = 0;
+    Observe(*process_b);
+  }
+
+  void FlushUIThreadTasks() {
+    base::RunLoop run_loop;
+    GetUIThreadTaskRunner({})->PostTask(FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       DefersFastShutdownUntilPostedTask) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  RenderProcessHostWatcher exit_observer(
+      process_b, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+
+  process_b->DecrementWorkerRefCount();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  EXPECT_FALSE(process_b->FastShutdownStarted());
+  EXPECT_FALSE(process_b->IsDeletingSoon());
+  EXPECT_EQ(0, process_exits_);
+
+  exit_observer.Wait();
+  EXPECT_TRUE(exit_observer.did_exit_normally());
+  EXPECT_FALSE(process_b->IsInitializedAndNotDead());
+  EXPECT_TRUE(process_b->FastShutdownStarted());
+  EXPECT_FALSE(process_b->IsDeletingSoon());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+}
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       ReChecksRefCountBeforeFastShutdown) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  process_b->DecrementWorkerRefCount();
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+  process_b->IncrementWorkerRefCount();
+
+  FlushUIThreadTasks();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  EXPECT_FALSE(process_b->FastShutdownStarted());
+  EXPECT_EQ(0, process_exits_);
+
+  RenderProcessHostWatcher exit_observer(
+      process_b, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  process_b->DecrementWorkerRefCount();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  exit_observer.Wait();
+  EXPECT_TRUE(exit_observer.did_exit_normally());
+  EXPECT_FALSE(process_b->IsInitializedAndNotDead());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+}
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       ReChecksLiveRenderFrameHostBeforeFastShutdown) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  process_b->DecrementWorkerRefCount();
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+
+  std::unique_ptr<WebContents> new_contents = WebContents::Create(
+      WebContents::CreateParams(shell()->web_contents()->GetBrowserContext(),
+                                child_rfh->GetSiteInstance()));
+  auto* new_contents_impl = static_cast<WebContentsImpl*>(new_contents.get());
+  ASSERT_TRUE(new_contents_impl->GetPrimaryFrameTree()
+                  .root()
+                  ->render_manager()
+                  ->InitializeMainRenderFrameForImmediateUse());
+  RenderFrameHostImpl* new_rfh = new_contents_impl->GetPrimaryMainFrame();
+  ASSERT_EQ(new_rfh->GetProcess(), process_b);
+  ASSERT_TRUE(new_rfh->IsRenderFrameLive());
+
+  FlushUIThreadTasks();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  EXPECT_FALSE(process_b->FastShutdownStarted());
+  EXPECT_EQ(0, process_exits_);
+
+  RenderProcessHostWatcher exit_observer(
+      process_b, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  new_contents.reset();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  exit_observer.Wait();
+  EXPECT_TRUE(exit_observer.did_exit_normally());
+  EXPECT_FALSE(process_b->IsInitializedAndNotDead());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+}
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       ResetIPCClearsPendingFlagAcrossRespawn) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  process_b->DecrementWorkerRefCount();
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+  // Trigger `ProcessDied()`/`ResetIPC()` synchronously while the posted task is
+  // still queued, then respawn and verify the stale task is ignored.
+  ASSERT_TRUE(process_b->FastShutdownIfPossible(
+      /*page_count=*/0, /*skip_unload_handlers=*/true));
+  ASSERT_FALSE(process_b->IsInitializedAndNotDead());
+  ASSERT_EQ(1, process_exits_);
+
+  process_exits_ = 0;
+  ASSERT_TRUE(process_b->Init());
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+  FlushUIThreadTasks();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  EXPECT_EQ(0, process_exits_);
+
+  RenderProcessHostWatcher exit_observer(
+      process_b, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+  process_b->IncrementWorkerRefCount();
+  process_b->DecrementWorkerRefCount();
+  EXPECT_TRUE(process_b->IsInitializedAndNotDead());
+  exit_observer.Wait();
+  EXPECT_TRUE(exit_observer.did_exit_normally());
+  EXPECT_FALSE(process_b->IsInitializedAndNotDead());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+}
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       DisableRefCountsRunsFastShutdownSynchronously) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  process_b->DecrementWorkerRefCount();
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+
+  process_b->DisableRefCounts();
+  EXPECT_FALSE(process_b->IsInitializedAndNotDead());
+  EXPECT_TRUE(process_b->FastShutdownStarted());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+
+  FlushUIThreadTasks();
+  EXPECT_EQ(1, process_exits_);
+}
+
+IN_PROC_BROWSER_TEST_F(PostFastShutdownForNonLiveRenderFrameHostsTest,
+                       FullCleanupCancelsQueuedFastShutdown) {
+  FrameTreeNode* root = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+  RenderProcessHost* process_b = nullptr;
+  ASSERT_NO_FATAL_FAILURE(SetUpProcessWithOnlyNonLiveRenderFrameHost(
+      &root, &child_rfh, &process_b));
+
+  process_b->DecrementWorkerRefCount();
+  ASSERT_TRUE(process_b->IsInitializedAndNotDead());
+
+  RenderProcessHostWatcher destroy_observer(
+      process_b, RenderProcessHostWatcher::WATCH_FOR_HOST_DESTRUCTION);
+  root->frame_tree().RemoveFrame(root->child_at(0));
+  EXPECT_TRUE(process_b->IsDeletingSoon());
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(1, host_destructions_);
+
+  destroy_observer.Wait();
+  FlushUIThreadTasks();
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(1, host_destructions_);
 }
 
 // Test that RenderProcessHostImpl::Cleanup can handle nested deletions of
@@ -3284,14 +3525,14 @@ IN_PROC_BROWSER_TEST_P(RenderProcessHostTest,
 }
 
 // Asserts RenderProcessHosts are configured to reflect the embedder's policy
-// defined by `ContentBrowserClient::IsTopChromeWebUIURL()`.
+// defined by `ContentBrowserClient::ShouldUseTopChromeWebUIProcess()`.
 IN_PROC_BROWSER_TEST_P(RenderProcessHostTest, ForTopChromeWebUIAppliedToHosts) {
   class ForTopChromeWebUIContentBrowserClient
       : public ContentBrowserTestContentBrowserClient {
    public:
     // ContentBrowserTestContentBrowserClient:
-    bool IsTopChromeWebUIURL(const GURL& url) override {
-      return url == GURL("chrome://initial-webui-test-scheme");
+    bool ShouldUseTopChromeWebUIProcess(const GURL& site_url) override {
+      return site_url == GURL("chrome://initial-webui-test-scheme");
     }
   };
   ForTopChromeWebUIContentBrowserClient content_browser_client;
@@ -3470,6 +3711,73 @@ IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
                         cache_storage.BindNewPipeAndPassReceiver());
   cache_storage.FlushForTesting();
   EXPECT_FALSE(cache_storage.is_connected());
+}
+
+IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
+                       StorageServicesRejectOpaqueStorageKey) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_test_server()->GetURL("/simple_page.html")));
+
+  RenderProcessHost* rph =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+
+  const blink::StorageKey opaque_key =
+      blink::StorageKey::CreateFirstParty(url::Origin());
+
+  mojo::Remote<blink::mojom::FileSystemManager> fs_manager;
+  rph->BindFileSystemManager(opaque_key,
+                             fs_manager.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<const std::string&, const GURL&, base::File::Error>
+      fs_open_future;
+  fs_manager->Open(blink::mojom::FileSystemType::kTemporary,
+                   fs_open_future.GetCallback());
+  EXPECT_EQ(fs_open_future.Get<2>(), base::File::FILE_ERROR_SECURITY);
+  EXPECT_TRUE(fs_manager.is_connected());
+
+  mojo::Remote<blink::mojom::QuotaManagerHost> quota_manager_host;
+  rph->BindQuotaManagerHost(opaque_key,
+                            quota_manager_host.BindNewPipeAndPassReceiver());
+  quota_manager_host.FlushForTesting();
+  EXPECT_FALSE(quota_manager_host.is_connected());
+
+  mojo::Remote<blink::mojom::LockManager> lock_manager;
+  rph->CreateLockManager(opaque_key, lock_manager.BindNewPipeAndPassReceiver());
+  lock_manager.FlushForTesting();
+  EXPECT_FALSE(lock_manager.is_connected());
+
+  // Verify opaque-origin frames also drop `LockManager` and
+  // `QuotaManagerHost` receivers and fail `FileSystemManager::Open()` without
+  // serializing an opaque `StorageKey` in `QuotaDatabase`.
+  ASSERT_TRUE(NavigateToURL(shell(), GURL("data:text/html,opaque")));
+  auto* rfh = static_cast<RenderFrameHostImpl*>(
+      shell()->web_contents()->GetPrimaryMainFrame());
+  ASSERT_TRUE(rfh->GetStorageKey().origin().opaque());
+  blink::mojom::BrowserInterfaceBroker* broker =
+      rfh->browser_interface_broker_receiver_for_testing()
+          .internal_state()
+          ->impl();
+  ASSERT_TRUE(broker);
+
+  mojo::Remote<blink::mojom::LockManager> frame_lock_manager;
+  broker->GetInterface(frame_lock_manager.BindNewPipeAndPassReceiver());
+  frame_lock_manager.FlushForTesting();
+  EXPECT_FALSE(frame_lock_manager.is_connected());
+
+  mojo::Remote<blink::mojom::FileSystemManager> frame_fs_manager;
+  broker->GetInterface(frame_fs_manager.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<const std::string&, const GURL&, base::File::Error>
+      frame_fs_open_future;
+  frame_fs_manager->Open(blink::mojom::FileSystemType::kTemporary,
+                         frame_fs_open_future.GetCallback());
+  EXPECT_EQ(frame_fs_open_future.Get<2>(), base::File::FILE_ERROR_SECURITY);
+  EXPECT_TRUE(frame_fs_manager.is_connected());
+
+  mojo::Remote<blink::mojom::QuotaManagerHost> frame_quota_manager_host;
+  broker->GetInterface(frame_quota_manager_host.BindNewPipeAndPassReceiver());
+  frame_quota_manager_host.FlushForTesting();
+  EXPECT_FALSE(frame_quota_manager_host.is_connected());
 }
 
 #if BUILDFLAG(IS_WIN)
@@ -3668,6 +3976,71 @@ IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
   EXPECT_TRUE(observer.Wait());
   EXPECT_TRUE(observer.host_destroyed_synchronously());
   EXPECT_TRUE(WaitForLoadStop(popup->web_contents()));
+}
+
+IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
+                       BlockedHandleResetOnProcessDiedAndReuse) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  GURL test_url = embedded_test_server()->GetURL("/simple_page.html");
+  ASSERT_TRUE(NavigateToURL(shell(), test_url));
+  RenderProcessHost* rph =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+
+  host_destructions_ = 0;
+  process_exits_ = 0;
+
+  std::vector<bool> block_states;
+  base::CallbackListSubscription subscription =
+      rph->RegisterBlockStateChangedCallback(
+          base::BindRepeating([](std::vector<bool>* states,
+                                 bool blocked) { states->push_back(blocked); },
+                              &block_states));
+
+  base::ScopedClosureRunner stale_handle = rph->CreateBlockedHandle();
+  EXPECT_TRUE(rph->IsBlocked());
+  EXPECT_EQ(block_states, std::vector<bool>({true}));
+
+  // Crash the renderer process while the blocked handle is still live.
+  mojo::Remote<mojom::TestService> service;
+  rph->BindReceiver(service.BindNewPipeAndPassReceiver());
+  base::RunLoop run_loop;
+  SetProcessExitCallback(rph, run_loop.QuitClosure());
+  {
+    ScopedAllowRendererCrashes scoped_allow_renderer_crashes(rph);
+    service->DoSomething(base::DoNothing());
+    run_loop.Run();
+  }
+
+  EXPECT_EQ(1, process_exits_);
+  EXPECT_EQ(0, host_destructions_);
+  EXPECT_FALSE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false}));
+
+  // Reload to reuse `rph` and drop the pre-crash handle. The process must
+  // remain unblocked and overlapping fresh handles must keep it blocked until
+  // both are released (even out of order).
+  ASSERT_TRUE(NavigateToURL(shell(), test_url));
+  EXPECT_EQ(rph, shell()->web_contents()->GetPrimaryMainFrame()->GetProcess());
+  stale_handle.RunAndReset();
+  EXPECT_FALSE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false}));
+
+  base::ScopedClosureRunner fresh_handle1 = rph->CreateBlockedHandle();
+  EXPECT_TRUE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false, true}));
+
+  base::ScopedClosureRunner fresh_handle2 = rph->CreateBlockedHandle();
+  EXPECT_TRUE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false, true}));
+
+  fresh_handle1.RunAndReset();
+  EXPECT_TRUE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false, true}));
+
+  fresh_handle2.RunAndReset();
+  EXPECT_FALSE(rph->IsBlocked());
+  EXPECT_EQ(block_states, (std::vector<bool>{true, false, true, false}));
 }
 
 }  // namespace content

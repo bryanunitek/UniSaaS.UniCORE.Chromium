@@ -4,12 +4,10 @@
 
 #import "ios/chrome/browser/intelligence/ui/intelligence_header_view.h"
 
-#import <QuartzCore/QuartzCore.h>
-
 #import "base/apple/foundation_util.h"
-#import "ios/chrome/browser/intelligence/ui/gradient_activity_indicator_view.h"
 #import "ios/chrome/browser/intelligence/ui/intelligence_header_configuration.h"
 #import "ios/chrome/browser/intelligence/ui/intelligence_header_item.h"
+#import "ios/chrome/browser/intelligence/ui/intelligence_ui_constants.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
 #import "testing/gtest/include/gtest/gtest.h"
@@ -84,6 +82,53 @@ class IntelligenceHeaderViewTest : public PlatformTest {
     header_view_.delegate = delegate_;
   }
 
+  // Attaches `header_view_` to a fixture-owned window so it stays retained for
+  // the duration of the test under ARC.
+  void AttachHeaderToWindow() {
+    window_ = [[UIWindow alloc]
+        initWithFrame:CGRectMake(0.0, 0.0, kTestWindowDimension,
+                                 kTestWindowDimension)];
+    [window_ addSubview:header_view_];
+  }
+
+  // Returns a configuration titled `kTestTitle` with `primary_item` as its only
+  // accessory.
+  IntelligenceHeaderConfiguration* ConfigurationWithPrimaryItem(
+      IntelligenceHeaderItem* primary_item) {
+    return [[IntelligenceHeaderConfiguration alloc]
+        initWithLeadingIcon:nil
+                      title:kTestTitle
+                   subtitle:nil
+                   activity:IntelligenceHeaderActivity::kIdle
+                    density:IntelligenceHeaderDensity::kRegular
+                primaryItem:primary_item
+             secondaryItems:nil];
+  }
+
+  // Attaches a laid out `header_view_` showing a close button to a window, then
+  // removes the button with an animated update. Returns the button, which is
+  // still sliding out.
+  UIButton* StartSlidingOutCloseButton() {
+    AttachHeaderToWindow();
+    [header_view_
+        applyConfiguration:ConfigurationWithPrimaryItem(CreateIconItem(
+                               SymbolXMark, kCloseTitle, kCloseButtonId))];
+    CGSize fitting_size = [header_view_
+          systemLayoutSizeFittingSize:CGSizeMake(
+                                          kTestWindowDimension,
+                                          UILayoutFittingCompressedSize.height)
+        withHorizontalFittingPriority:UILayoutPriorityRequired
+              verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    header_view_.frame = {CGPointZero, fitting_size};
+    [header_view_ layoutIfNeeded];
+    UIButton* close_button =
+        FindViewById<UIButton>(header_view_, kCloseButtonId);
+    [header_view_ applyConfiguration:ConfigurationWithPrimaryItem(nil)
+                            animated:YES];
+    return close_button;
+  }
+
+  UIWindow* window_;
   IntelligenceHeaderView* header_view_;
   FakeIntelligenceHeaderViewDelegate* delegate_;
 };
@@ -122,10 +167,13 @@ TEST_F(IntelligenceHeaderViewTest,
   EXPECT_NSNE(icon_view.image, custom_icon);
 }
 
-// Tests that `activity` toggles the `GradientActivityIndicatorView` visibility.
+// Tests that `activity` toggles the activity indicator visibility when
+// attached to a window.
 TEST_F(IntelligenceHeaderViewTest, ActivityTogglesActivityIndicator) {
-  GradientActivityIndicatorView* indicator =
-      FindViewByClass<GradientActivityIndicatorView>(header_view_);
+  AttachHeaderToWindow();
+  UIView* indicator =
+      FindViewById(header_view_,
+                   kIntelligenceHeaderActivityIndicatorAccessibilityIdentifier);
   ASSERT_NE(indicator, nil);
   EXPECT_TRUE(indicator.hidden);
 
@@ -138,31 +186,23 @@ TEST_F(IntelligenceHeaderViewTest, ActivityTogglesActivityIndicator) {
   EXPECT_TRUE(indicator.hidden);
 }
 
-// Tests that `GradientActivityIndicatorView` keeps its Core Animation layers
-// animating when detached from and reattached to a `UIWindow`.
+// Tests that the activity indicator stays hidden while offscreen, becomes
+// visible once attached to a window, and hides again when detached.
 TEST_F(IntelligenceHeaderViewTest,
-       ActivityIndicatorAnimationsPersistAcrossWindowDetach) {
-  UIWindow* window =
-      [[UIWindow alloc] initWithFrame:CGRectMake(0.0, 0.0, kTestWindowDimension,
-                                                 kTestWindowDimension)];
-  [window addSubview:header_view_];
-  header_view_.activity = IntelligenceHeaderActivity::kActive;
-
-  GradientActivityIndicatorView* indicator =
-      FindViewByClass<GradientActivityIndicatorView>(header_view_);
+       ActivityIndicatorHiddenOffscreenUntilAddedToWindow) {
+  UIView* indicator =
+      FindViewById(header_view_,
+                   kIntelligenceHeaderActivityIndicatorAccessibilityIdentifier);
   ASSERT_NE(indicator, nil);
-  CALayer* gradient_layer = indicator.layer.sublayers.firstObject;
-  ASSERT_NE(gradient_layer, nil);
-  ASSERT_NE(gradient_layer.mask, nil);
-  EXPECT_GT(gradient_layer.animationKeys.count, 0u);
-  EXPECT_GT(gradient_layer.mask.animationKeys.count, 0u);
 
-  // Detach and reattach `header_view_` while `activity` remains `kActive`.
+  header_view_.activity = IntelligenceHeaderActivity::kActive;
+  EXPECT_TRUE(indicator.hidden);
+
+  AttachHeaderToWindow();
+  EXPECT_FALSE(indicator.hidden);
+
   [header_view_ removeFromSuperview];
-  [window addSubview:header_view_];
-
-  EXPECT_GT(gradient_layer.animationKeys.count, 0u);
-  EXPECT_GT(gradient_layer.mask.animationKeys.count, 0u);
+  EXPECT_TRUE(indicator.hidden);
 }
 
 // Tests that `reset` clears content and accessories while preserving `density`.
@@ -402,6 +442,7 @@ TEST_F(IntelligenceHeaderViewTest, CondensedDensityReducesFittingHeight) {
 // `nil`.
 TEST_F(IntelligenceHeaderViewTest,
        ApplyConfigurationUpdatesFieldsAndReusesButtons) {
+  AttachHeaderToWindow();
   UIImage* custom_icon = SymbolWithPointSize(SymbolPlus, kIconPointSize);
   IntelligenceHeaderItem* primary_v1 =
       [IntelligenceHeaderItem callToActionWithIdentifier:kCallToActionButtonId
@@ -429,8 +470,9 @@ TEST_F(IntelligenceHeaderViewTest,
   EXPECT_EQ(header_view_.primaryItem, primary_v1);
   EXPECT_NSEQ(header_view_.secondaryItems, @[ secondary_v1 ]);
 
-  GradientActivityIndicatorView* indicator =
-      FindViewByClass<GradientActivityIndicatorView>(header_view_);
+  UIView* indicator =
+      FindViewById(header_view_,
+                   kIntelligenceHeaderActivityIndicatorAccessibilityIdentifier);
   ASSERT_NE(indicator, nil);
   EXPECT_FALSE(indicator.hidden);
 
@@ -490,6 +532,42 @@ TEST_F(IntelligenceHeaderViewTest,
   EXPECT_EQ(header_view_.secondaryItems, nil);
   EXPECT_EQ(FindViewById<UIButton>(header_view_, kCallToActionButtonId), nil);
   EXPECT_EQ(FindViewById<UIButton>(header_view_, kHistoryButtonId), nil);
+}
+
+// Tests that an animated update removes accessories still sliding out from a
+// previous animated update, so that none are left behind in the hierarchy.
+TEST_F(IntelligenceHeaderViewTest, AnimatedUpdateRemovesOutgoingAccessories) {
+  UIButton* close_button = StartSlidingOutCloseButton();
+  ASSERT_NE(close_button, nil);
+  // The removed button stays in the header while it slides out.
+  EXPECT_EQ(close_button.superview, header_view_);
+
+  [header_view_ applyConfiguration:ConfigurationWithPrimaryItem(nil)
+                          animated:YES];
+  EXPECT_EQ(close_button.superview, nil);
+}
+
+// Tests that a non-animated update removes accessories still sliding out from a
+// previous animated update.
+TEST_F(IntelligenceHeaderViewTest,
+       NonAnimatedUpdateRemovesOutgoingAccessories) {
+  UIButton* close_button = StartSlidingOutCloseButton();
+  ASSERT_NE(close_button, nil);
+  ASSERT_EQ(close_button.superview, header_view_);
+
+  [header_view_ applyConfiguration:ConfigurationWithPrimaryItem(nil)];
+  EXPECT_EQ(close_button.superview, nil);
+}
+
+// Tests that `reset` removes accessories still sliding out from a previous
+// animated update.
+TEST_F(IntelligenceHeaderViewTest, ResetRemovesOutgoingAccessories) {
+  UIButton* close_button = StartSlidingOutCloseButton();
+  ASSERT_NE(close_button, nil);
+  ASSERT_EQ(close_button.superview, header_view_);
+
+  [header_view_ reset];
+  EXPECT_EQ(close_button.superview, nil);
 }
 
 }  // namespace

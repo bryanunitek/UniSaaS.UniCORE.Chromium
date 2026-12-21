@@ -8,8 +8,8 @@
 #include "base/android/jni_string.h"
 #include "base/byte_size.h"
 #include "chrome/browser/task_manager/android/task_manager_observer_android.h"
-#include "chrome/browser/task_manager/task_manager_interface.h"
-#include "chrome/browser/task_manager/task_manager_observer.h"
+#include "components/task_manager/task_manager_interface.h"
+#include "components/task_manager/task_manager_observer.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/gfx/android/java_bitmap.h"
 #include "ui/gfx/image/image_skia.h"
@@ -21,11 +21,10 @@
 namespace task_manager {
 
 static jni_zero::JniUniquePtr<TaskManagerObserverAndroid>
-JNI_TaskManagerServiceBridge_AddObserver(
-    JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& observer,
-    const int32_t refresh_time_millis,
-    const int32_t resource_flags) {
+JNI_TaskManagerServiceBridge_AddObserver(JNIEnv* env,
+                                         jni_zero::JavaRef<jobject> observer,
+                                         const int32_t refresh_time_millis,
+                                         const int32_t resource_flags) {
   return jni_zero::MakeUnique<TaskManagerObserverAndroid>(
       env, observer, refresh_time_millis,
       static_cast<RefreshType>(resource_flags));

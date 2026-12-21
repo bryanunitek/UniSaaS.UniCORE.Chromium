@@ -36,7 +36,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace autofill {
@@ -142,7 +142,7 @@ struct Suggestion {
     ~AutofillAiPayload();
 
 #if BUILDFLAG(IS_ANDROID)
-    base::android::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
+    jni_zero::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
 #endif  // BUILDFLAG(IS_ANDROID)
 
     friend bool operator==(const AutofillAiPayload&,
@@ -172,7 +172,7 @@ struct Suggestion {
     ~PaymentsPayload();
 
 #if BUILDFLAG(IS_ANDROID)
-    base::android::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
+    jni_zero::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
 #endif  // BUILDFLAG(IS_ANDROID)
 
     friend bool operator==(const PaymentsPayload&,
@@ -204,7 +204,7 @@ struct Suggestion {
     ~AutofillProfilePayload();
 
 #if BUILDFLAG(IS_ANDROID)
-    base::android::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
+    jni_zero::ScopedJavaLocalRef<jobject> CreateJavaObject() const;
 #endif  // BUILDFLAG(IS_ANDROID)
 
     friend bool operator==(const AutofillProfilePayload&,
@@ -413,11 +413,6 @@ struct Suggestion {
     // Payment method icons start
     kCardGeneric,
     kCardGenericSpark,
-    // A vector representation of the generic card icon, which is used when a
-    // vector icon is preferred over a raster image (e.g., in the AtMemory UI
-    // on both Android and Desktop). In contrast, kCardGeneric maps to a raster
-    // image.
-    kCardGenericVector,
     kCardAmericanExpress,
     kCardDiners,
     kCardDiscover,

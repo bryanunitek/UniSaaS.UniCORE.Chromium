@@ -92,6 +92,7 @@
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/browser/voice/model/voice_search_navigations_tab_helper.h"
 #import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
@@ -109,6 +110,7 @@
 #import "third_party/ocmock/gtest_support.h"
 #import "third_party/omnibox_proto/aim_eligibility_response.pb.h"
 #import "third_party/omnibox_proto/searchbox_config.pb.h"
+#import "ui/base/test/ios/ui_image_test_utils.h"
 #import "url/gurl.h"
 
 @interface FakeComposeboxURLLoader : NSObject <ComposeboxURLLoader>
@@ -684,6 +686,25 @@ class ComposeboxInputPlateMediatorTest : public PlatformTest {
     return [NSURL fileURLWithPath:base::SysUTF8ToNSString(file_path.value())];
   }
 
+  // Writes a test PNG image inside `temp_dir` and returns a selection with that
+  // image in `files`.
+  ComposeboxAttachmentSelection* CreateImageFileAttachmentSelection(
+      base::ScopedTempDir& temp_dir) {
+    UIImage* image = ui::test::uiimage_utils::UIImageWithSizeAndSolidColor(
+        CGSizeMake(4, 4), UIColor.whiteColor);
+    NSData* png_data = UIImagePNGRepresentation(image);
+    EXPECT_TRUE(png_data);
+    NSURL* image_url =
+        WriteTempFile(temp_dir, "picked_photo.png",
+                      std::string_view(static_cast<const char*>(png_data.bytes),
+                                       png_data.length));
+    return [[ComposeboxAttachmentSelection alloc]
+        initWithTabSelection:{}
+                      images:@[]
+                       files:@[ image_url ]
+                  driveItems:@[]];
+  }
+
   // Creates a `ComposeboxInputPlateMediator` configured with `session`,
   // `entrypoint`, and `mode`. The caller is responsible for calling
   // `-disconnect` on the returned mediator before teardown.
@@ -846,6 +867,64 @@ TEST_F(ComposeboxInputPlateMediatorTest, ShowsSendButtonWithAttachments) {
                        assetID:@"123"
                         source:ComposeboxInputItemSource::kGalleryPicker];
   EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kSend]);
+}
+
+// Tests that with Voice Plate Phase 1 enabled, the mic stays visible alongside
+// Send when attachments are present and there is no typed text, and hides once
+// the user types.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       ShowsMicAlongsideSendWithAttachmentsWhenVoicePlateEnabled) {
+  scoped_feature_list_.Reset();
+  scoped_feature_list_.InitAndEnableFeature(kVoiceSearchEvolutionPhase1);
+  SetAIMEligible(true);
+  SetDSEGoogle(true);
+  EraseOmniboxText();
+
+  UIImage* image = [[UIImage alloc] init];
+  NSItemProvider* provider = [[NSItemProvider alloc] initWithObject:image];
+  [mediator_
+      processImageItemProvider:provider
+                       assetID:@"123"
+                        source:ComposeboxInputItemSource::kGalleryPicker];
+
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kSend]);
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kVoice]);
+  EXPECT_FALSE([consumer_ showsControls:ComposeboxInputPlateControls::kLens]);
+  EXPECT_FALSE(
+      [consumer_ showsControls:ComposeboxInputPlateControls::kQRScanner]);
+
+  SetOmniboxText(u"some text");
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kSend]);
+  EXPECT_FALSE([consumer_ showsControls:ComposeboxInputPlateControls::kVoice]);
+
+  EraseOmniboxText();
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kSend]);
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kVoice]);
+}
+
+// Tests that in Cobrowse, the mic stays hidden when attachments are added even
+// with Voice Plate Phase 1 enabled.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       HidesMicWithAttachmentsInCobrowseWhenVoicePlateEnabled) {
+  scoped_feature_list_.Reset();
+  scoped_feature_list_.InitAndEnableFeature(kVoiceSearchEvolutionPhase1);
+  [mediator_ disconnect];
+  SetAIMEligible(true);
+  SetDSEGoogle(true);
+  mediator_ =
+      CreateMediator(ComposeboxEntrypoint::kCobrowse, ComposeboxMode::kAIM);
+  mediator_.consumer = consumer_;
+  EraseOmniboxText();
+
+  UIImage* image = [[UIImage alloc] init];
+  NSItemProvider* provider = [[NSItemProvider alloc] initWithObject:image];
+  [mediator_
+      processImageItemProvider:provider
+                       assetID:@"123"
+                        source:ComposeboxInputItemSource::kGalleryPicker];
+
+  EXPECT_TRUE([consumer_ showsControls:ComposeboxInputPlateControls::kSend]);
+  EXPECT_FALSE([consumer_ showsControls:ComposeboxInputPlateControls::kVoice]);
 }
 
 // Tests that, with dynamic AIM fulfillment, an image in regular search keeps
@@ -1152,6 +1231,40 @@ TEST_F(ComposeboxInputPlateMediatorTest, SelectingToolLeavesCompactMode) {
 
   EXPECT_TRUE(
       [consumer_ showsControls:ComposeboxInputPlateControls::kLeadingImage]);
+}
+
+// Tests that the composebox microphone is attributed to `kComposebox` for a
+// regular search without attachments.
+TEST_F(ComposeboxInputPlateMediatorTest, VoiceSearchEntryPointWithoutContext) {
+  EXPECT_EQ(VoiceSearchEntryPoint::kComposebox,
+            mediator_.voiceSearchEntryPoint);
+}
+
+// Tests that the composebox microphone is attributed to
+// `kComposeboxWithContext` while a tool is active.
+TEST_F(ComposeboxInputPlateMediatorTest, VoiceSearchEntryPointWithTool) {
+  SetAIMEligible(true);
+  SetDSEGoogle(true);
+  SetCanvasEligible(true);
+
+  [mediator_ setToolMode:omnibox::ToolMode::TOOL_MODE_CANVAS];
+
+  EXPECT_EQ(VoiceSearchEntryPoint::kComposeboxWithContext,
+            mediator_.voiceSearchEntryPoint);
+}
+
+// Tests that the composebox microphone is attributed to
+// `kComposeboxWithContext` while an attachment is present.
+TEST_F(ComposeboxInputPlateMediatorTest, VoiceSearchEntryPointWithAttachment) {
+  base::ScopedTempDir temp_dir;
+  ComposeboxAttachmentSelection* selection =
+      CreateImageFileAttachmentSelection(temp_dir);
+
+  [mediator_ updateAttachments:selection];
+  ASSERT_EQ(consumer_.items.count, 1U);
+
+  EXPECT_EQ(VoiceSearchEntryPoint::kComposeboxWithContext,
+            mediator_.voiceSearchEntryPoint);
 }
 
 // Tests that toggling a server tool without a dedicated `ComposeboxMode` in
@@ -1561,24 +1674,9 @@ TEST_F(ComposeboxInputPlateMediatorTest, AwaitingSignalsSetOnFocus) {
 // attachment flow with `kFilePicker` source.
 TEST_F(ComposeboxInputPlateMediatorTest,
        UpdateAttachmentsRoutesImageFileToImagePath) {
-  UIGraphicsImageRenderer* renderer =
-      [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4, 4)];
-  UIImage* image =
-      [renderer imageWithActions:^(UIGraphicsImageRendererContext* context){
-      }];
-  NSData* png_data = UIImagePNGRepresentation(image);
-  ASSERT_TRUE(png_data);
-
   base::ScopedTempDir temp_dir;
-  NSURL* image_url =
-      WriteTempFile(temp_dir, "picked_photo.png",
-                    std::string_view(static_cast<const char*>(png_data.bytes),
-                                     png_data.length));
   ComposeboxAttachmentSelection* selection =
-      [[ComposeboxAttachmentSelection alloc] initWithTabSelection:{}
-                                                           images:@[]
-                                                            files:@[ image_url ]
-                                                       driveItems:@[]];
+      CreateImageFileAttachmentSelection(temp_dir);
 
   [mediator_ updateAttachments:selection];
 
@@ -2016,6 +2114,178 @@ TEST_F(ComposeboxInputPlateMediatorTest,
                   ->IsExpectingVoiceSearch());
 }
 
+// Tests that submitting the unchanged transcript of a Voice Search handoff
+// records `kSubmittedUnmodifiedSRP` exactly once.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       ManualHandoffSubmittedUnmodifiedSRPRecordedOnce) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  ComposeboxInputPlateMediator* mediator = CreateMediator(
+      ComposeboxEntrypoint::kVoiceSearch, ComposeboxMode::kRegularSearch);
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+today");
+
+  [mediator notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  [mediator omniboxDidAcceptText:u"weather today"
+                  destinationURL:search_url
+                   URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                    isSearchType:YES];
+  [mediator omniboxDidAcceptText:u"weather today"
+                  destinationURL:search_url
+                   URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                    isSearchType:YES];
+  [mediator disconnect];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kSubmittedUnmodifiedSRP, 1);
+}
+
+// Tests that clearing the transcript is not terminal, and that submitting a
+// retyped query after an in-Composebox Stop-to-Edit records
+// `kEditedAndSubmittedSRP`.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       ManualHandoffEditedAndSubmittedSRPAfterClearingText) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator_.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+tomorrow");
+
+  [mediator_ notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  EraseOmniboxText();
+  histogram_tester.ExpectTotalCount(kVoiceSearchManualHandoffOutcomeHistogram,
+                                    0);
+  SetOmniboxText(u"weather tomorrow");
+  [mediator_ omniboxDidAcceptText:u"weather tomorrow"
+                   destinationURL:search_url
+                    URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                     isSearchType:YES];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kEditedAndSubmittedSRP, 1);
+}
+
+// Tests that adding an image after a handoff records
+// `kAddedContextAndSubmitted`, even when AI Mode is already active (so the
+// outcome comes from the attachment rather than a tool change).
+TEST_F(ComposeboxInputPlateMediatorTest, ManualHandoffAddedAttachment) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  SetAIMEligible(true);
+  SetDSEGoogle(true);
+  ComposeboxInputPlateMediator* mediator =
+      CreateMediator(ComposeboxEntrypoint::kOther, ComposeboxMode::kAIM);
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+today");
+
+  [mediator notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  NSItemProvider* provider =
+      [[NSItemProvider alloc] initWithObject:[[UIImage alloc] init]];
+  [mediator processImageItemProvider:provider
+                             assetID:@"123"
+                              source:ComposeboxInputItemSource::kGalleryPicker];
+  [mediator omniboxDidAcceptText:u"weather today"
+                  destinationURL:search_url
+                   URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                    isSearchType:YES];
+  [mediator disconnect];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kAddedContextAndSubmitted, 1);
+}
+
+// Tests that selecting AI Mode after a handoff records
+// `kAddedContextAndSubmitted` rather than `kSubmittedUnmodifiedAIM`.
+TEST_F(ComposeboxInputPlateMediatorTest, ManualHandoffAddedToolChip) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  SetAIMEligible(true);
+  SetDSEGoogle(true);
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator_.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+today");
+
+  [mediator_ notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  [mediator_ setToolMode:omnibox::ToolMode::TOOL_MODE_AIM];
+  ASSERT_EQ(mediator_.composeboxMode, ComposeboxMode::kAIM);
+  [mediator_ omniboxDidAcceptText:u"weather today"
+                   destinationURL:search_url
+                    URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                     isSearchType:YES];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kAddedContextAndSubmitted, 1);
+}
+
+// Tests that dismissing Composebox without submitting records `kAbandoned`.
+TEST_F(ComposeboxInputPlateMediatorTest, ManualHandoffAbandonedOnDisconnect) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  ComposeboxInputPlateMediator* mediator = CreateMediator(
+      ComposeboxEntrypoint::kVoiceSearch, ComposeboxMode::kRegularSearch);
+
+  [mediator notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  [mediator disconnect];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kAbandoned, 1);
+}
+
+// Tests that restarting Voice Search records `kAbandoned`, and that a later
+// submission records nothing more.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       ManualHandoffAbandonedOnVoiceSearchRestart) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator_.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+today");
+
+  [mediator_ notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  [mediator_ notifyVoiceSearchStarting];
+  [mediator_ omniboxDidAcceptText:u"weather today"
+                   destinationURL:search_url
+                    URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                     isSearchType:YES];
+  [mediator_ disconnect];
+  mediator_ = nil;
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kAbandoned, 1);
+}
+
+// Tests that manual handoff outcomes are not recorded when Voice Search
+// Evolution Phase 1 is disabled.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       ManualHandoffNotRecordedWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  ComposeboxInputPlateMediator* mediator = CreateMediator(
+      ComposeboxEntrypoint::kVoiceSearch, ComposeboxMode::kRegularSearch);
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator.URLLoader = fake_loader;
+  GURL search_url("https://www.google.com/search?q=weather+today");
+
+  [mediator notifyVoiceSearchTranscriptForEditingInserted:@"weather today"];
+  [mediator omniboxDidAcceptText:u"weather today"
+                  destinationURL:search_url
+                   URLLoadParams:UrlLoadParams::InCurrentTab(search_url)
+                    isSearchType:YES];
+  [mediator disconnect];
+
+  histogram_tester.ExpectTotalCount(kVoiceSearchManualHandoffOutcomeHistogram,
+                                    0);
+}
+
 // Tests that `sendVoiceSearchQuery:` appends `inm=vs` (and not `vse=1`) for
 // Google DSE regular search, leaves non-voice `sendText:` untagged, and omits
 // `inm` for non-Google DSEs.
@@ -2049,6 +2319,28 @@ TEST_F(ComposeboxInputPlateMediatorTest,
   EXPECT_EQ("search.yahoo.com", fake_loader.loadedURL.host());
   EXPECT_FALSE(
       net::GetValueForKeyInQuery(fake_loader.loadedURL, "inm", &inm_value));
+}
+
+// Tests that a query received through the legacy `VoiceSearchDelegate` is
+// tagged with `inm=vs` and marks the navigation as a Voice Search result,
+// without relying on Text-To-Speech.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       VoiceSearchDelegateQueryIsTaggedAsVoiceSearch) {
+  web::WebState* web_state = web_state_list_->GetActiveWebState();
+  VoiceSearchNavigationTabHelper::CreateForWebState(web_state);
+  FakeComposeboxURLLoader* fake_loader = [[FakeComposeboxURLLoader alloc] init];
+  mediator_.URLLoader = fake_loader;
+  SetDSEGoogle(true);
+
+  [mediator_ voiceSearchDidReceiveSearchQuery:@"weather today"];
+
+  ASSERT_TRUE(fake_loader.loadedURL.is_valid());
+  std::string inm_value;
+  EXPECT_TRUE(
+      net::GetValueForKeyInQuery(fake_loader.loadedURL, "inm", &inm_value));
+  EXPECT_EQ("vs", inm_value);
+  EXPECT_TRUE(VoiceSearchNavigationTabHelper::FromWebState(web_state)
+                  ->IsExpectingVoiceSearch());
 }
 
 // Tests that `sendVoiceSearchQuery:` in AIM mode appends `inm=vs` to the
@@ -2527,6 +2819,28 @@ TEST_F(ComposeboxInputPlateMediatorDynamicAimFulfillmentSubmitTest,
       "ContextualSearch.DynamicAimFulfillment.Destination.Omnibox",
       contextual_search::ContextualSearchDynamicAimFulfillmentDestination::kAim,
       1);
+}
+
+// Tests that, with dynamic AIM fulfillment and an attachment present before the
+// handoff, accepting an AI Mode suggestion for the unchanged transcript records
+// `kSubmittedUnmodifiedAIM`.
+TEST_F(ComposeboxInputPlateMediatorDynamicAimFulfillmentSubmitTest,
+       ManualHandoffWithExistingAttachmentSubmittedToAIMode) {
+  base::test::ScopedFeatureList feature_list(kVoiceSearchEvolutionPhase1);
+  base::HistogramTester histogram_tester;
+  GURL suggestion_url("https://www.google.com/search?q=test+query&udm=50");
+
+  [submit_mediator_
+      notifyVoiceSearchTranscriptForEditingInserted:@"test query"];
+  [submit_mediator_
+      omniboxDidAcceptText:u"test query"
+            destinationURL:suggestion_url
+             URLLoadParams:UrlLoadParams::InCurrentTab(suggestion_url)
+              isSearchType:YES];
+
+  histogram_tester.ExpectUniqueSample(
+      kVoiceSearchManualHandoffOutcomeHistogram,
+      VoiceSearchManualHandoffOutcome::kSubmittedUnmodifiedAIM, 1);
 }
 
 // Fixture with dynamic AIM fulfillment enabled and a regular search mediator
@@ -5262,6 +5576,23 @@ TEST_F(ComposeboxInputPlateMediatorTest,
 
   EXPECT_FALSE([[mediator currentUIInputState]
       isAttachmentHidden:ComposeboxAttachmentOption::kCurrentTab]);
+}
+
+// Tests that `recordPlusMenuOpenedWithVisibleInternalButtons:uiInputState:`
+// records that the attachments menu was shown.
+TEST_F(ComposeboxInputPlateMediatorTest,
+       RecordPlusMenuOpenedRecordsAttachmentsMenuShown) {
+  mediator_.metricsRecorder = [[ComposeboxMetricsRecorder alloc]
+      initWithEntrypoint:ComposeboxEntrypoint::kOther];
+  ComposeboxUIInputState* input_state = [[ComposeboxUIInputState alloc] init];
+  base::HistogramTester histogram_tester;
+
+  [mediator_ recordPlusMenuOpenedWithVisibleInternalButtons:
+                 {FuseboxAttachmentButtonType::kCamera}
+                                               uiInputState:input_state];
+
+  histogram_tester.ExpectUniqueSample(
+      "Omnibox.MobileFusebox.AttachmentsPopupToggled", true, 1);
 }
 
 }  // namespace

@@ -11,6 +11,7 @@
 #import "components/autofill/ios/form_util/form_activity_params.h"
 
 @protocol AutofillCommands;
+@protocol SettingsCommands;
 
 namespace web {
 class WebState;
@@ -21,9 +22,13 @@ class WebState;
 - (instancetype)initWithWebState:(base::WeakPtr<web::WebState>)webState
                           params:(const autofill::FormActivityParams&)params
                  autofillHandler:(id<AutofillCommands>)autofillHandler
+                 settingsHandler:(id<SettingsCommands>)settingsHandler
     NS_DESIGNATED_INITIALIZER;
 
 - (instancetype)init NS_UNAVAILABLE;
+
+// Records that the Ambient Autofill notice bottom sheet was shown.
+- (void)recordNoticeShown;
 
 // Triggers when user taps the primary "OK" action.
 - (void)didAcknowledgeNotice;
@@ -33,9 +38,6 @@ class WebState;
 
 // Triggers when user swiped down to dismiss the bottom sheet notice manually.
 - (void)didDismissNotice;
-
-// Marks the notice as shown in profile preferences.
-- (void)markNoticeShown;
 
 @end
 

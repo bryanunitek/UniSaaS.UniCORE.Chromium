@@ -16,6 +16,7 @@
 #include "base/functional/function_ref.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
+#include "base/time/time.h"
 #include "base/version.h"
 #include "build/build_config.h"
 #include "chrome/updater/external_constants.h"
@@ -23,6 +24,7 @@
 #include "chrome/updater/test/json_matchers.h"
 #include "chrome/updater/update_service.h"
 #include "chrome/updater/updater_version.h"
+#include "components/update_client/protocol_definition.h"
 #include "components/update_client/update_client_errors.h"
 #include "net/http/http_status_code.h"
 #include "url/gurl.h"
@@ -34,14 +36,16 @@
 
 #include "base/process/process_iterator.h"
 #include "chrome/updater/app/server/win/updater_legacy_idl.h"
+#elif BUILDFLAG(IS_LINUX)
+#include <string_view>
+
+#include "base/process/process_iterator.h"
 #endif
 
 namespace base {
 class CommandLine;
 class DictValue;
 class ListValue;
-class Time;
-class TimeDelta;
 }  // namespace base
 
 namespace updater {
@@ -67,49 +71,36 @@ enum class AppBundleWebCreateMode {
   kCreateInstalledApp = 1,
 };
 
+// Per-app expectation for `ExpectAppsUpdateSequence()`. Requires non-empty
+// `app_id` and `response_status` and a valid `from_version`. Requires a valid
+// `to_version` when `custom_app_response` is empty, `should_update` is true, or
+// `always_serve_crx` is true; and a non-empty `crx_relative_path` when
+// `custom_app_response` is empty or a CRX download is expected
+// (`(should_update || always_serve_crx) && from_version != to_version`). See
+// `ExpectAppsUpdateSequence()` for request and ping matching.
 struct AppUpdateExpectation {
-  AppUpdateExpectation(const std::string& args,
-                       const std::string& app_id,
-                       const base::Version& from_version,
-                       const base::Version& to_version,
-                       bool is_install,
-                       bool should_update,
-                       bool allow_rollback,
-                       const std::string& target_version_prefix,
-                       const std::string& target_channel,
-                       const base::FilePath& crx_relative_path,
-                       bool always_serve_crx = false,
-                       const UpdateService::ErrorCategory error_category =
-                           UpdateService::ErrorCategory::kService,
-                       const int error_code = std::to_underlying(
-                           update_client::ServiceError::UPDATE_DISABLED),
-                       const int event_type = /*EVENT_UPDATE_COMPLETE=*/3,
-                       const std::string& custom_app_response = {},
-                       const std::string& response_status = {},
-                       bool update_disabled = false);
-  AppUpdateExpectation(const AppUpdateExpectation&);
-  ~AppUpdateExpectation();
-
   const std::string args;
   const std::string app_id;
   const base::Version from_version;
   const base::Version to_version;
-  const bool is_install;
-  const bool should_update;
-  const bool allow_rollback;
+  const bool is_install = false;
+  const bool should_update = false;
+  const bool allow_rollback = false;
   const std::string target_version_prefix;
   const std::string target_channel;
   const base::FilePath crx_relative_path;
-  const bool always_serve_crx;
-  const UpdateService::ErrorCategory error_category;
-  const int error_code;
-  const int event_type;
+  const bool always_serve_crx = false;
+  const UpdateService::ErrorCategory error_category =
+      UpdateService::ErrorCategory::kService;
+  const int error_code =
+      std::to_underlying(update_client::ServiceError::UPDATE_DISABLED);
+  const int event_type = update_client::protocol_request::kEventUpdate;
   const std::string custom_app_response;
-  const std::string response_status;
+  const std::string response_status = "ok";
 
   // Whether the update check must set `updatecheck.updatedisabled` for the
   // app. Requires `!should_update`.
-  const bool update_disabled;
+  const bool update_disabled = false;
 };
 
 struct TestUpdaterVersion {
@@ -122,8 +113,8 @@ struct TestUpdaterVersion {
 // the platforms where a setup program is not provided.
 base::FilePath GetSetupExecutablePath();
 
-// Returns the non-duplicate, unique names for processes which may be running
-// during unit tests.
+// Returns the process executable names matched during tests. On Linux, also
+// includes " (deleted)"-suffixed names for unlinked executables.
 std::set<base::FilePath::StringType> GetTestProcessNames();
 
 #if BUILDFLAG(IS_WIN)
@@ -138,7 +129,35 @@ class VersionProcessFilter : public base::ProcessFilter {
  private:
   const std::vector<base::Version> versions_;
 };
-#endif  // BUILDFLAG(IS_WIN)
+#elif BUILDFLAG(IS_LINUX)
+inline constexpr std::string_view kDeletedExeSuffix = " (deleted)";
+
+// Filters Linux processes to test updater and launcher executables across both
+// scopes, ignoring one trailing " (deleted)" suffix. Snapshots allowed paths at
+// construction time. `Includes()` reads live `/proc/<pid>/exe` and returns
+// false if unreadable (e.g., system-scope processes without root) or exited.
+class UpdaterProcessFilter : public base::ProcessFilter {
+ public:
+  UpdaterProcessFilter();
+  UpdaterProcessFilter(const UpdaterProcessFilter&) = delete;
+  UpdaterProcessFilter& operator=(const UpdaterProcessFilter&) = delete;
+  ~UpdaterProcessFilter() override;
+
+  // base::ProcessFilter:
+  bool Includes(const base::ProcessEntry& entry) const override;
+
+  // Returns true if `exe_path` (optionally suffixed with " (deleted)") matches
+  // a snapshotted updater or launcher path verbatim (without canonicalizing
+  // `exe_path`).
+  bool IncludesExecutablePath(const base::FilePath& exe_path) const;
+
+ private:
+  const base::FilePath::StringType updater_name_;
+  const std::set<base::FilePath> launcher_paths_;
+  const std::set<base::FilePath> updater_dirs_;
+  const std::set<base::FilePath> temp_dirs_;
+};
+#endif
 
 // Ensures test processes are not running after the function is called.
 void CleanProcesses();
@@ -181,7 +200,6 @@ void EnterTestMode(const GURL& update_url,
                    const GURL& event_logging_url,
                    base::TimeDelta idle_timeout,
                    base::TimeDelta server_keep_alive_time,
-                   base::TimeDelta ceca_connection_timeout,
                    std::optional<EventLoggingPermissionProvider>
                        event_logging_permission_provider);
 
@@ -306,18 +324,28 @@ void DeleteUpdaterDirectory(UpdaterScope scope);
 // configuration, app registration, etc.
 void DeleteActiveUpdaterExecutable(UpdaterScope scope);
 
+// Terminates a timed-out child process with bounded waits so a hung helper
+// does not stall past the outer test-launcher timeout before assertions and
+// `TearDown()` run. Returns true if the process exited (and was reaped).
+bool TerminateTimedOutProcess(
+    UpdaterScope scope,
+    const base::Process& process,
+    base::TimeDelta sigterm_wait_timeout = base::Seconds(2));
+
 // Runs `command_line`, adding `--system` (and `sudo` on macOS and Linux) for
 // system scope, and fails the test if it cannot be launched. Returns without
 // waiting if `exit_code` is null. Otherwise waits up to
 // 2 * `TestTimeouts::action_max_timeout()` and stores the exit code in
-// `*exit_code`; on timeout, fails the test and leaves `*exit_code` unchanged.
+// `*exit_code`; on timeout, terminates the process, fails the test, and leaves
+// `*exit_code` unchanged.
 void Run(
     UpdaterScope scope,
     base::CommandLine command_line,
     int* exit_code = nullptr,
     base::FunctionRef<base::Process(const base::CommandLine&)> launch_process =
         [](const base::CommandLine& command_line) {
-          return base::LaunchProcess(command_line, {});
+          return base::LaunchProcess(command_line,
+                                     base::LaunchOptionsForTest());
         });
 
 // Similar to `Run`, but runs the command de-elevated on Windows.
@@ -399,7 +427,17 @@ void RegisterApp(UpdaterScope scope, const RegistrationRequest& registration);
 void RegisterAppByValue(UpdaterScope scope,
                         const base::DictValue& registration_data);
 
+// Waits up to `TestTimeouts::action_timeout()` for test updater processes
+// (including unlinked executables on Linux) to exit. Returns false on timeout.
 [[nodiscard]] bool WaitForUpdaterExit();
+
+#if BUILDFLAG(IS_LINUX)
+// Same as `WaitForUpdaterExit()`, calling `matches` synchronously on the
+// calling thread for each `/proc` process entry across polls and periodic
+// diagnostic snapshots instead of using a default `UpdaterProcessFilter`.
+[[nodiscard]] bool WaitForUpdaterExitWithMatcher(
+    base::FunctionRef<bool(const base::ProcessEntry&)> matches);
+#endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_WIN)
 void ExpectInterfacesRegistered(UpdaterScope scope);
@@ -645,6 +683,10 @@ void DMPushEnrollmentToken(const std::string& enrollment_token);
 void DMDeregisterDevice(UpdaterScope scope);
 
 void DMCleanup(UpdaterScope scope);
+
+// Expects device management state (enrollment token, DM token, and policy
+// cache) to be clean when `scope` is a system install.
+void ExpectDMClean(UpdaterScope scope);
 
 // Installs the enterprise companion app from the test's data deps, always at
 // the system scope.

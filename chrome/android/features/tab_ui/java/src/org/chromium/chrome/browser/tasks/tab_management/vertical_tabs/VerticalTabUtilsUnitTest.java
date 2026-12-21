@@ -9,6 +9,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
 import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
@@ -25,28 +26,48 @@ import org.robolectric.annotation.Config;
 
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FeatureOverrides;
+import org.chromium.base.shared_preferences.SharedPreferenceObserver;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
+import org.chromium.chrome.browser.profiles.TestProfile;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils.ExpandOnHoverToggleEntryPoint;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils.LayoutSwitchEntryPoint;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils.LayoutToggleSourceAndDirection;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils.WindowWidthBoundary;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceInput;
 
 /** Unit tests for {@link VerticalTabUtils}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class VerticalTabUtilsUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    private final TestProfile mProfile = TestProfile.createRegular();
 
     @Mock private Context mMockContext;
 
+    private final PrefService mPrefService = createPrefService();
     private Context mContext;
 
     @Before
     public void setUp() {
         mContext = ApplicationProvider.getApplicationContext();
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
+    }
+
+    private static PrefService createPrefService() {
+        PrefService prefs = PrefService.createForTesting();
+        // The registered default.
+        prefs.setBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED, true);
+        return prefs;
     }
 
     @After
@@ -57,34 +78,49 @@ public class VerticalTabUtilsUnitTest {
 
     @Test
     public void testVerticalTabRailCollapsedPreference() {
-        assertFalse(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertFalse(VerticalTabUtils.isRailCollapsed(mProfile));
 
-        VerticalTabUtils.setRailCollapsedInSharedPref(true);
-        assertTrue(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        VerticalTabUtils.setRailCollapsed(mProfile, true);
+        assertTrue(VerticalTabUtils.isRailCollapsed(mProfile));
 
-        VerticalTabUtils.setRailCollapsedInSharedPref(false);
-        assertFalse(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        VerticalTabUtils.setRailCollapsed(mProfile, false);
+        assertFalse(VerticalTabUtils.isRailCollapsed(mProfile));
     }
 
     @Test
     public void testUserResizedWidthPreference() {
-        assertEquals(0, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        assertEquals(0, VerticalTabUtils.getUserResizedWidthDp(mProfile));
 
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(300);
-        assertEquals(300, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 300);
+        assertEquals(300, VerticalTabUtils.getUserResizedWidthDp(mProfile));
     }
 
     @Test
     public void testUserResizedWidthPreference_ClearedByNonPositiveWidth() {
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(300);
-        assertEquals(300, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 300);
+        assertEquals(300, VerticalTabUtils.getUserResizedWidthDp(mProfile));
 
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(0);
-        assertEquals(0, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 0);
+        assertEquals(0, VerticalTabUtils.getUserResizedWidthDp(mProfile));
 
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(300);
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(-1);
-        assertEquals(0, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 300);
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, -1);
+        assertEquals(0, VerticalTabUtils.getUserResizedWidthDp(mProfile));
+    }
+
+    @Test
+    public void testRailCollapsedAndWidth_IsolatedAcrossProfilesAndSharedWithIncognito() {
+        TestProfile otherProfile = TestProfile.createRegular("Profile 1");
+        UserPrefs.setPrefServiceForTesting(otherProfile, createPrefService());
+        TestProfile incognitoProfile = TestProfile.createIncognito(mProfile);
+
+        VerticalTabUtils.setRailCollapsed(mProfile, true);
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 280);
+
+        assertTrue(VerticalTabUtils.isRailCollapsed(incognitoProfile));
+        assertEquals(280, VerticalTabUtils.getUserResizedWidthDp(incognitoProfile));
+        assertFalse(VerticalTabUtils.isRailCollapsed(otherProfile));
+        assertEquals(0, VerticalTabUtils.getUserResizedWidthDp(otherProfile));
     }
 
     @Test
@@ -132,7 +168,7 @@ public class VerticalTabUtilsUnitTest {
     @Config(qualifiers = "sw600dp")
     public void testIsVerticalTabsEnabled_FalseWhenNotEligible() {
         FeatureOverrides.disable(ChromeFeatureList.ANDROID_VERTICAL_TABS);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, true);
         assertFalse(VerticalTabUtils.isVerticalTabsEnabled(mContext));
     }
 
@@ -140,7 +176,7 @@ public class VerticalTabUtilsUnitTest {
     @Config(qualifiers = "sw600dp")
     public void testIsVerticalTabsEnabled_NullContext() {
         FeatureOverrides.enable(ChromeFeatureList.ANDROID_VERTICAL_TABS);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, true);
         assertFalse(VerticalTabUtils.isVerticalTabsEnabled(null));
     }
 
@@ -148,7 +184,7 @@ public class VerticalTabUtilsUnitTest {
     @Config(qualifiers = "sw600dp")
     public void testIsVerticalTabsEnabled_FalseWhenPreferenceDisabled() {
         FeatureOverrides.enable(ChromeFeatureList.ANDROID_VERTICAL_TABS);
-        VerticalTabUtils.setVerticalTabsEnabled(false);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, false);
         assertFalse(VerticalTabUtils.isVerticalTabsEnabled(mContext));
     }
 
@@ -156,7 +192,7 @@ public class VerticalTabUtilsUnitTest {
     @Config(qualifiers = "sw600dp")
     public void testIsVerticalTabsEnabled_Enabled() {
         FeatureOverrides.enable(ChromeFeatureList.ANDROID_VERTICAL_TABS);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, true);
         assertTrue(VerticalTabUtils.isVerticalTabsEnabled(mContext));
     }
 
@@ -166,14 +202,36 @@ public class VerticalTabUtilsUnitTest {
         FeatureOverrides.overrideParam(
                 ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", true);
 
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                false, ExpandOnHoverToggleEntryPoint.SETTINGS);
-        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled());
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, false, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
         assertTrue(VerticalTabUtils.isExpandOnHoverFeatureEnabled());
 
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                true, ExpandOnHoverToggleEntryPoint.SETTINGS);
-        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled());
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, true, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
+    }
+
+    @Test
+    public void testIsExpandOnHoverEnabled_PerProfile() {
+        setDeviceForExpandOnHover(/* isDesktop= */ true, /* hasPrecisionPointer= */ true);
+        FeatureOverrides.overrideParam(
+                ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", true);
+        TestProfile secondProfile = TestProfile.createRegular("Profile 1");
+        TestProfile incognitoProfile = TestProfile.createIncognito(mProfile);
+        UserPrefs.setPrefServiceForTesting(secondProfile, createPrefService());
+
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, false, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
+        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled(secondProfile));
+
+        // Off-the-record profiles read and write the setting of their original profile.
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(incognitoProfile));
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                incognitoProfile, true, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
+        assertTrue(mPrefService.getBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED));
     }
 
     @Test
@@ -181,9 +239,9 @@ public class VerticalTabUtilsUnitTest {
         setDeviceForExpandOnHover(/* isDesktop= */ true, /* hasPrecisionPointer= */ true);
         FeatureOverrides.overrideParam(
                 ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", false);
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                true, ExpandOnHoverToggleEntryPoint.SETTINGS);
-        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled());
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, true, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
     }
 
     @Test
@@ -191,10 +249,10 @@ public class VerticalTabUtilsUnitTest {
         setDeviceForExpandOnHover(/* isDesktop= */ true, /* hasPrecisionPointer= */ false);
         FeatureOverrides.overrideParam(
                 ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", true);
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                true, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, true, ExpandOnHoverToggleEntryPoint.SETTINGS);
         assertFalse(VerticalTabUtils.isExpandOnHoverFeatureEnabled());
-        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled());
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
     }
 
     @Test
@@ -203,10 +261,10 @@ public class VerticalTabUtilsUnitTest {
         setDeviceForExpandOnHover(/* isDesktop= */ false, /* hasPrecisionPointer= */ true);
         FeatureOverrides.overrideParam(
                 ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", true);
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                true, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, true, ExpandOnHoverToggleEntryPoint.SETTINGS);
         assertFalse(VerticalTabUtils.isExpandOnHoverFeatureEnabled());
-        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled());
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
     }
 
     private static void setDeviceForExpandOnHover(boolean isDesktop, boolean hasPrecisionPointer) {
@@ -244,7 +302,7 @@ public class VerticalTabUtilsUnitTest {
                                         ? "Android.VerticalTabs.ExpandOnHoverToggle.Disable"
                                         : "Android.VerticalTabs.ExpandOnHoverToggle.Enable")
                         .build();
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(enabled, entryPoint);
+        VerticalTabUtils.setExpandOnHoverEnabled(mProfile, enabled, entryPoint);
         histogramWatcher.assertExpected();
     }
 
@@ -337,6 +395,87 @@ public class VerticalTabUtilsUnitTest {
                                 null, LayoutSwitchEntryPoint.APP_MENU, /* isEnabling= */ true));
     }
 
+    @Test
+    public void testRecordTabCountOnToggle_Enable() {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabCountOnToggle.Enable", 7)
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Disable")
+                        .build();
+
+        VerticalTabUtils.recordTabCountOnToggle(/* tabCount= */ 7, /* isEnabling= */ true);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRecordTabCountOnToggle_Disable() {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabCountOnToggle.Disable", 12)
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Enable")
+                        .build();
+
+        VerticalTabUtils.recordTabCountOnToggle(/* tabCount= */ 12, /* isEnabling= */ false);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRecordTabCountOnToggle_Overflow() {
+        // Counts of 100 or more land in the overflow bucket. The test recorder stores raw samples
+        // without bucketing, so this only checks that large counts are recorded without crashing.
+        var histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.TabCountOnToggle.Enable", 250);
+
+        VerticalTabUtils.recordTabCountOnToggle(/* tabCount= */ 250, /* isEnabling= */ true);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRecordTabGroupCountOnToggle_Enable() {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabGroupCountOnToggle.Enable", 3)
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Disable")
+                        .build();
+
+        VerticalTabUtils.recordTabGroupCountOnToggle(
+                /* tabGroupCount= */ 3, /* isEnabling= */ true);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRecordTabGroupCountOnToggle_Disable() {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabGroupCountOnToggle.Disable", 0)
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Enable")
+                        .build();
+
+        VerticalTabUtils.recordTabGroupCountOnToggle(
+                /* tabGroupCount= */ 0, /* isEnabling= */ false);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testRecordTabGroupCountOnToggle_Overflow() {
+        // Counts of 50 or more land in the overflow bucket. The test recorder stores raw samples
+        // without bucketing, so this only checks that large counts are recorded without crashing.
+        var histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.TabGroupCountOnToggle.Enable", 75);
+
+        VerticalTabUtils.recordTabGroupCountOnToggle(
+                /* tabGroupCount= */ 75, /* isEnabling= */ true);
+
+        histogramWatcher.assertExpected();
+    }
+
     private void assertLayoutToggleHistogram(
             @LayoutSwitchEntryPoint int entryPoint,
             boolean isEnabling,
@@ -397,13 +536,13 @@ public class VerticalTabUtilsUnitTest {
                 true);
 
         // Explicitly set preference to false.
-        VerticalTabUtils.setVerticalTabsEnabled(false);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, false);
 
         // Should respect preference (false) over default (true).
         assertFalse(VerticalTabUtils.isVerticalTabsEnabled(mContext));
 
         // Explicitly set preference to true.
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(mContext, true);
 
         // Should respect preference (true).
         assertTrue(VerticalTabUtils.isVerticalTabsEnabled(mContext));
@@ -504,5 +643,48 @@ public class VerticalTabUtilsUnitTest {
                 WindowWidthBoundary.FULLY_EXPANDABLE,
                 VerticalTabUtils.getWindowWidthBoundary(
                         /* windowWidthDp= */ 800, /* availableWidthDp= */ 300));
+    }
+
+    private static class TokenActivity extends Activity implements ProfileTokenProvider {
+        private final ProfileToken mToken;
+
+        TokenActivity(Context base, String profileDir) {
+            attachBaseContext(base);
+            mToken = ProfileToken.newBuilder().setRelativePath(profileDir).build();
+        }
+
+        @Override
+        public ProfileToken getProfileToken() {
+            return mToken;
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testVerticalTabsEnabled_PerProfile() {
+        FeatureOverrides.enable(ChromeFeatureList.ANDROID_VERTICAL_TABS);
+        FeatureOverrides.enable(ChromeFeatureList.ANDROID_MULTIPROFILE);
+        Profile defaultProfile = TestProfile.createRegular();
+        Profile secondProfile = TestProfile.createRegular("Profile 1");
+        TokenActivity defaultActivity = new TokenActivity(mContext, "Default");
+        TokenActivity secondActivity = new TokenActivity(mContext, "Profile 1");
+        int[] secondChanges = {0};
+        SharedPreferenceObserver secondObserver =
+                VerticalTabUtils.observeVerticalTabsEnabled(
+                        secondProfile, () -> secondChanges[0]++);
+        try {
+            VerticalTabUtils.setVerticalTabsEnabled(defaultProfile, true);
+            assertTrue(VerticalTabUtils.isVerticalTabsEnabled(defaultActivity));
+            assertFalse(VerticalTabUtils.isVerticalTabsEnabled(secondActivity));
+            assertEquals(0, secondChanges[0]);
+
+            VerticalTabUtils.setVerticalTabsEnabled(secondProfile, true);
+            assertTrue(VerticalTabUtils.isVerticalTabsEnabled(secondActivity));
+            assertEquals(1, secondChanges[0]);
+        } finally {
+            secondObserver.destroy();
+            ProfileSharedPreferences.get(secondProfile)
+                    .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
+        }
     }
 }

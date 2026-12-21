@@ -152,7 +152,7 @@ class PseudoIdFlags {
     }
   }
 
-  bool operator==(const PseudoIdFlags& o) const { return bits_ == o.bits_; }
+  bool operator==(const PseudoIdFlags& o) const = default;
 
   PseudoIdFlags& operator|=(const PseudoIdFlags& o) {
     bits_ |= o.bits_;
@@ -198,6 +198,19 @@ inline bool IsHighlightPseudoElement(PseudoId pseudo_id) {
     case kPseudoIdHighlight:
     case kPseudoIdSpellingError:
     case kPseudoIdGrammarError:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Only certain highlight pseudos are allowed to have animations, to avoid
+// exposing active match state through animation timing or script-visible APIs.
+inline bool IsAnimatableHighlightPseudoElement(PseudoId pseudo_id) {
+  switch (pseudo_id) {
+    case kPseudoIdSelection:
+    case kPseudoIdTargetText:
+    case kPseudoIdHighlight:
       return true;
     default:
       return false;

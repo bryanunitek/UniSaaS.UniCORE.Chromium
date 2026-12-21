@@ -96,7 +96,6 @@ public class StatusMediator
         StatusIconType.AIM_SPARK,
         StatusIconType.FUSEBOX_PLUS_BUTTON,
         StatusIconType.SEARCH_ENGINE,
-        StatusIconType.FOCUSED_NAVIGATION,
         StatusIconType.CLAPPER_QUIET_PERMISSION,
         StatusIconType.SECURITY,
     })
@@ -110,9 +109,8 @@ public class StatusMediator
         int AIM_SPARK = 4;
         int FUSEBOX_PLUS_BUTTON = 5;
         int SEARCH_ENGINE = 6;
-        int FOCUSED_NAVIGATION = 7;
-        int CLAPPER_QUIET_PERMISSION = 8;
-        int SECURITY = 9;
+        int CLAPPER_QUIET_PERMISSION = 7;
+        int SECURITY = 8;
     }
 
     private final PropertyModel mModel;
@@ -143,6 +141,7 @@ public class StatusMediator
             this::onDisplayStateChanged;
     private final Callback<@AutocompleteState Integer> mOnAutocompleteStateChanged =
             this::onAutocompleteStateChanged;
+    private final Callback<String> mOnUserTextChanged = this::onUserTextChanged;
     private final Callback<Profile> mOnProfileChanged = this::onProfileChanged;
 
     private boolean mVerboseStatusSpaceAvailable;
@@ -408,6 +407,7 @@ public class StatusMediator
             input.getPreviewMatchUrlSupplier().removeObserver(mOnPreviewMatchUrlChanged);
             input.getDisplayStateSupplier().removeObserver(mOnDisplayStateChanged);
             input.getAutocompleteStateSupplier().removeObserver(mOnAutocompleteStateChanged);
+            input.getUserTextSupplier().removeObserver(mOnUserTextChanged);
         }
 
         mInputSessionState = sessionState;
@@ -421,6 +421,7 @@ public class StatusMediator
             input.getPreviewMatchUrlSupplier().addSyncObserverAndCall(mOnPreviewMatchUrlChanged);
             input.getDisplayStateSupplier().addSyncObserver(mOnDisplayStateChanged);
             input.getAutocompleteStateSupplier().addSyncObserver(mOnAutocompleteStateChanged);
+            input.getUserTextSupplier().addSyncObserver(mOnUserTextChanged);
         }
     }
 
@@ -598,7 +599,6 @@ public class StatusMediator
         switch (iconType) {
             case StatusIconType.HUB_OR_TAB_SEARCH -> {
                 mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ false);
-                updateStatusViewVisibility(isHubOrTabSearch);
                 boolean hasIconOverride = mStatusIconOverrideResId != Resources.ID_NULL;
                 statusIcon =
                         new StatusIconResource(
@@ -610,7 +610,6 @@ public class StatusMediator
                         hasIconOverride
                                 ? Resources.ID_NULL
                                 : R.string.accessibility_toolbar_exit_hub_search;
-                applyBackgroundAndTooltipProperties(isHubOrTabSearch);
                 clickListener = hasIconOverride ? null : mOnStatusIconNavigateBackButtonPress;
             }
             case StatusIconType.PREVIEW_GLOBE -> {
@@ -645,15 +644,6 @@ public class StatusMediator
                 // No need to proceed further if we've already updated it for the search engine
                 // icon.
                 return;
-            }
-            case StatusIconType.FOCUSED_NAVIGATION -> {
-                mPermissionStatusHandler.reset(/* shouldDismissNativePrompt= */ true);
-                statusIcon =
-                        new StatusIconResource(
-                                isUrlBarTextSearch()
-                                        ? R.drawable.ic_suggestion_magnifier
-                                        : R.drawable.ic_globe_24dp,
-                                mNavigationIconTintRes);
             }
             case StatusIconType.CLAPPER_QUIET_PERMISSION -> {
                 mStatusIconTypeSupplier.set(iconType);
@@ -721,9 +711,10 @@ public class StatusMediator
             displayState = mInputSessionState.getAutocompleteInput().getDisplayState();
         }
         boolean shouldShowFavicon =
-                displayState == DisplayState.SUGGESTIONS
-                        || displayState == DisplayState.DRAFTING
-                        || displayState == DisplayState.DRAFTING_NO_FOCUS;
+                !isInStandbyOnWebpage()
+                        && (displayState == DisplayState.SUGGESTIONS
+                                || displayState == DisplayState.DRAFTING
+                                || displayState == DisplayState.DRAFTING_NO_FOCUS);
 
         if (shouldShowFavicon && mShowPreviewMatchGlobe) {
             return StatusIconType.PREVIEW_GLOBE;
@@ -743,8 +734,6 @@ public class StatusMediator
             return StatusIconType.FUSEBOX_PLUS_BUTTON;
         } else if (shouldDisplaySearchEngineIcon(isHubOrTabSearch, hasPendingNonNtpNavigation)) {
             return StatusIconType.SEARCH_ENGINE;
-        } else if (isInInputSession() && !isInStandbyOnWebpage()) {
-            return StatusIconType.FOCUSED_NAVIGATION;
         } else if (mPermissionStatusHandler.isClapperQuietIconShowing()) {
             return StatusIconType.CLAPPER_QUIET_PERMISSION;
         } else if (mSecurityIconRes != Resources.ID_NULL) {
@@ -787,9 +776,16 @@ public class StatusMediator
         updateLocationBarIcon(IconTransitionType.CROSSFADE);
     }
 
+    private void onUserTextChanged(String text) {
+        if (isInInputSession() && mInputSessionState.getAutocompleteInput().isStandby()) {
+            updateLocationBarIcon(IconTransitionType.CROSSFADE);
+        }
+    }
+
     private boolean isInStandbyOnWebpage() {
         return isInInputSession()
                 && mInputSessionState.getAutocompleteInput().isStandby()
+                && !mInputSessionState.getAutocompleteInput().userInputDiffersFromInitial()
                 && !isNtpVisible()
                 && !isIncognitoNtpVisible();
     }
@@ -810,6 +806,11 @@ public class StatusMediator
     private void applySearchEngineIcon(boolean isHubOrTabSearch) {
         mModel.set(
                 StatusProperties.STATUS_ICON_RESOURCE, getStatusIconResourceForSearchEngineIcon());
+        mModel.set(StatusProperties.STATUS_ICON_DESCRIPTION_RES, Resources.ID_NULL);
+        mModel.set(StatusProperties.STATUS_ACCESSIBILITY_TOAST_RES, Resources.ID_NULL);
+        mModel.set(
+                StatusProperties.STATUS_ACCESSIBILITY_DOUBLE_TAP_DESCRIPTION_RES,
+                Resources.ID_NULL);
         setStatusClickListener(null, isHubOrTabSearch);
         updateStatusViewVisibility(isHubOrTabSearch);
     }
@@ -828,16 +829,13 @@ public class StatusMediator
             return false;
         }
 
+        if (isInInputSession()) {
+            return !isInStandbyOnWebpage();
+        }
+
         // Immediately hide the search engine logo if we have started navigating away from the NTP.
         if (hasPendingNonNtpNavigation) {
             return false;
-        }
-
-        if (isInInputSession()) {
-            if (isInStandbyOnWebpage()) {
-                return false;
-            }
-            return true;
         }
 
         return (isNtpVisible() || isIncognitoNtpVisible()) && mProfileSupplier.get() != null;
@@ -920,7 +918,9 @@ public class StatusMediator
             return R.string.hub_search_status_view_back_button_icon_description;
         }
 
-        if (isInInputSession() && !mLocationBarDataProvider.isIncognitoBranded()) {
+        if (isInInputSession()
+                && !isInStandbyOnWebpage()
+                && !mLocationBarDataProvider.isIncognitoBranded()) {
             return 0;
         }
         if (isPageInfoMovedAndConnectionNotSecure()) {

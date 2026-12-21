@@ -37,12 +37,14 @@
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
@@ -58,6 +60,7 @@
 #include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
+#include "chrome/browser/ui/webui/side_panel/reading_list/reading_list_ui.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_profile.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_prerenderer.h"
@@ -90,6 +93,7 @@
 #include "content/public/browser/site_instance_process_assignment.h"
 #include "content/public/browser/spare_render_process_host_manager.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/result_codes.h"
@@ -108,15 +112,21 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
+#include "ui/base/interaction/element_identifier.h"
+#include "ui/base/interaction/element_tracker.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_utils.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/native_theme/mock_os_settings_provider.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
+#include "ui/webui/tracked_element/tracked_element_handler.h"
+#include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
+#include "ui/webui/tracked_element/tracked_element_web_ui.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -276,7 +286,8 @@ class InitialWebUIBrowserTestBase : public InProcessBrowserTest {
         browser_context,
         content::SiteInstance::CreateForURL(browser_context, url));
     new_contents_params.is_for_initial_webui =
-        waap::IsForInitialWebUI(browser_context, url);
+        content::WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+            browser_context, url) != nullptr;
     std::unique_ptr<content::WebContents> new_web_contents(
         content::WebContents::Create(new_contents_params));
     if (initializer) {
@@ -320,7 +331,9 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   // 1) Navigate to non-TopChrome WebUI in a new WebContents.
   GURL url(chrome::kChromeUIVersionURL);
   EXPECT_FALSE(UsesTopChromeWebUIProcess(url));
-  EXPECT_FALSE(IsForInitialWebUI(browser()->GetProfile(), url));
+  EXPECT_EQ(nullptr,
+            content::WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+                browser()->GetProfile(), url));
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents =
       CreateAndNavigateWebContents(url, nullptr);
   // Ensure that the process doesn't have the TopChrome WebUI flag set.
@@ -331,7 +344,9 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   // 2) Navigate to initial WebUI in a new WebContents.
   GURL url2(chrome::kChromeUIWebUIToolbarURL);
   EXPECT_TRUE(UsesTopChromeWebUIProcess(url2));
-  EXPECT_TRUE(IsForInitialWebUI(browser()->GetProfile(), url2));
+  EXPECT_NE(nullptr,
+            content::WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+                browser()->GetProfile(), url2));
   WebUIToolbarInitializer initializer(browser());
 
   std::unique_ptr<content::WebContents> initial_webui_web_contents =
@@ -359,10 +374,9 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   EXPECT_TRUE(initial_prefs.fantasy_font_family_map.empty());
   EXPECT_TRUE(initial_prefs.math_font_family_map.empty());
 
-  EXPECT_EQ("flex",
-            content::EvalJs(initial_webui_web_contents.get(),
-                            "getComputedStyle(document.querySelector("
-                            "'toolbar-app')).display"));
+  EXPECT_EQ("flex", content::EvalJs(initial_webui_web_contents.get(),
+                                    "getComputedStyle(document.querySelector("
+                                    "'toolbar-app')).display"));
 }
 
 // Initial WebUI shares its process with other TopChrome WebUIs, and all of them
@@ -407,7 +421,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
             initial_webui_web_contents2->GetPrimaryMainFrame()->GetProcess());
 
   // 4) Navigate to another non-Initial TopChrome WebUI in a new WebContents.
-  GURL url3(chrome::kChromeUIReadLaterURL);
+  GURL url3 = ReadingListUIConfig::GetURL();
   EXPECT_TRUE(UsesTopChromeWebUIProcess(url3));
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents2 =
       CreateAndNavigateWebContents(url3, nullptr);
@@ -492,7 +506,8 @@ class InitialWebUINavigationTimelineBrowserTest : public InProcessBrowserTest {
     new_contents_params.desired_renderer_state =
         content::WebContents::CreateParams::kNoRendererProcess;
     new_contents_params.is_for_initial_webui =
-        waap::IsForInitialWebUI(browser_context, url);
+        content::WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+            browser_context, url) != nullptr;
     std::unique_ptr<content::WebContents> new_web_contents(
         content::WebContents::Create(new_contents_params));
     if (initializer) {
@@ -1515,7 +1530,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUISameStartupPopupBrowserTest,
   BrowserWindowCreateParams popup_params(BrowserWindowInterface::TYPE_POPUP,
                                          profile, /*from_user_gesture=*/true);
   BrowserWindowInterface* popup_browser =
-      CreateBrowserWindow(std::move(popup_params));
+      CreateBrowserWindowForTesting(std::move(popup_params));
   ASSERT_TRUE(popup_browser);
 
   // Create normal browser.
@@ -2258,7 +2273,8 @@ using TakeResult = WebUIContentsPrerenderer::TakeResult;
 std::vector<base::test::FeatureRefAndParams> GetRefillFeatures(
     std::vector<base::test::FeatureRefAndParams> additional_features,
     bool unbound = false,
-    bool at_startup = false) {
+    bool at_startup = false,
+    bool single_profile = false) {
   additional_features.emplace_back(
       features::kWebUIReloadButton,
       base::FieldTrialParams{
@@ -2271,6 +2287,9 @@ std::vector<base::test::FeatureRefAndParams> GetRefillFeatures(
       {"TopChromeWebUIPrerenderingAtStartup", at_startup ? "true" : "false"}};
   if (unbound) {
     prerendering_params["TopChromeWebUIPrerenderingUnbound"] = "true";
+  }
+  if (single_profile) {
+    prerendering_params["TopChromeWebUIPrerenderingSingleProfile"] = "true";
   }
   additional_features.emplace_back(features::kTopChromeWebUIPrerendering,
                                    std::move(prerendering_params));
@@ -2293,11 +2312,13 @@ class InitialWebUIProfilePrewarmRefillBrowserTest
       std::vector<base::test::FeatureRefAndParams> additional_features,
       std::vector<base::test::FeatureRef> disabled_features,
       bool unbound = false,
-      bool at_startup = false)
+      bool at_startup = false,
+      bool single_profile = false)
       : InitialWebUIBrowserTestBase(
             GetRefillFeatures(std::move(additional_features),
                               unbound,
-                              at_startup),
+                              at_startup,
+                              single_profile),
             std::move(disabled_features)) {}
 
   InitialWebUIProfileService* GetService() {
@@ -2381,6 +2402,14 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIProfilePrewarmRefillBrowserTest,
   service->toolbar_prerenderer_for_testing()->set_paint_deadline_for_testing(
       base::Days(1));
   ASSERT_TRUE(CreateBrowser(browser()->GetProfile()));
+  EXPECT_TRUE(WaitForPrewarmedToolbar(service));
+
+  // Also verify inline-built toolbar refill when no spare exists.
+  service->toolbar_prerenderer_for_testing()->Reset();
+  base::HistogramTester histogram_tester;
+  ASSERT_TRUE(CreateBrowser(browser()->GetProfile()));
+  histogram_tester.ExpectUniqueSample(kTakeResultHistogram,
+                                      TakeResult::kNoSpare, 1);
   EXPECT_TRUE(WaitForPrewarmedToolbar(service));
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
@@ -2819,6 +2848,106 @@ IN_PROC_BROWSER_TEST_F(
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
+// Parameterized on `TopChromeWebUIPrerenderingAtStartup`.
+class InitialWebUISingleProfilePrerenderBrowserTest
+    : public InitialWebUIProfilePrewarmRefillBrowserTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  InitialWebUISingleProfilePrerenderBrowserTest()
+      : InitialWebUIProfilePrewarmRefillBrowserTest(
+            /*additional_features=*/{},
+            /*disabled_features=*/{features::kTopChromeWebUISharedRenderer},
+            /*unbound=*/false,
+            /*at_startup=*/GetParam(),
+            /*single_profile=*/true) {}
+};
+
+// Verifies that `TopChromeWebUIPrerenderingSingleProfile` prerenders for the
+// first regular profile (with `TopChromeWebUIPrerenderingAtStartup`, its
+// startup window adopts the startup spare), while a second regular profile
+// gets no service or spare, even when it requests a startup spare, and builds
+// its toolbar inline.
+IN_PROC_BROWSER_TEST_P(InitialWebUISingleProfilePrerenderBrowserTest,
+                       PrerendersForFirstProfileOnly) {
+  const bool at_startup = GetParam();
+  if (at_startup) {
+    base::HistogramBase* histogram =
+        base::StatisticsRecorder::FindHistogram(kTakeResultHistogram);
+    ASSERT_TRUE(histogram);
+    std::unique_ptr<base::HistogramSamples> samples =
+        histogram->SnapshotSamples();
+    EXPECT_EQ(1, samples->GetCount(static_cast<base::HistogramBase::Sample32>(
+                     TakeResult::kAdopted)));
+    EXPECT_EQ(0, samples->GetCount(static_cast<base::HistogramBase::Sample32>(
+                     TakeResult::kNoSpare)));
+  }
+
+  InitialWebUIProfileService* service = GetService();
+  ASSERT_TRUE(service);
+  content::WebContents* spare = WaitForPrewarmedToolbar(service);
+  ASSERT_TRUE(spare);
+
+  {
+    base::HistogramTester histogram_tester;
+    BrowserWindowInterface* second_browser =
+        CreateBrowser(browser()->GetProfile());
+    ASSERT_TRUE(second_browser);
+    EXPECT_EQ(spare, GetToolbarContents(second_browser));
+    histogram_tester.ExpectUniqueSample(kTakeResultHistogram,
+                                        TakeResult::kAdopted, 1);
+  }
+  content::WebContents* refilled_spare = WaitForPrewarmedToolbar(service);
+  ASSERT_TRUE(refilled_spare);
+
+// Creating profiles needs a full user session on ChromeOS.
+#if !BUILDFLAG(IS_CHROMEOS)
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  Profile& secondary_profile = profiles::testing::CreateProfileSync(
+      profile_manager, profile_manager->user_data_dir().Append(
+                           FILE_PATH_LITERAL("SecondarySingleProfile")));
+  base::HistogramTester secondary_histograms;
+  if (at_startup) {
+    InitialWebUIProfileService::MaybeBuildStartupSpare(secondary_profile);
+  }
+  EXPECT_FALSE(
+      InitialWebUIProfileServiceFactory::GetForProfile(&secondary_profile));
+
+  BrowserWindowInterface* secondary_browser = CreateBrowser(&secondary_profile);
+  ASSERT_TRUE(secondary_browser);
+  content::WebContents* secondary_toolbar =
+      GetToolbarContents(secondary_browser);
+  ASSERT_TRUE(secondary_toolbar);
+  EXPECT_NE(refilled_spare, secondary_toolbar);
+  EXPECT_EQ(&secondary_profile, secondary_toolbar->GetBrowserContext());
+  // A second window on the secondary profile still builds inline with no spare.
+  BrowserWindowInterface* secondary_browser2 =
+      CreateBrowser(&secondary_profile);
+  ASSERT_TRUE(secondary_browser2);
+  EXPECT_FALSE(
+      InitialWebUIProfileServiceFactory::GetForProfile(&secondary_profile));
+  EXPECT_NE(refilled_spare, GetToolbarContents(secondary_browser2));
+  secondary_histograms.ExpectTotalCount(kTakeResultHistogram, 0);
+  EXPECT_EQ(refilled_spare, service->toolbar_web_contents_for_testing());
+
+  // Opening another window on the first profile still adopts its refilled
+  // spare.
+  base::HistogramTester primary_histograms;
+  BrowserWindowInterface* third_primary =
+      CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(third_primary);
+  EXPECT_EQ(refilled_spare, GetToolbarContents(third_primary));
+  primary_histograms.ExpectUniqueSample(kTakeResultHistogram,
+                                        TakeResult::kAdopted, 1);
+#endif  // !BUILDFLAG(IS_CHROMEOS)
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         InitialWebUISingleProfilePrerenderBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "AtStartup" : "AfterFirstWindow";
+                         });
+
 class InitialWebUIUnboundPrerenderBrowserTest
     : public InitialWebUIProfilePrewarmRefillBrowserTest {
  public:
@@ -3014,6 +3143,127 @@ class InitialWebUIUnboundPrerenderBrowserTest
         .ExtractBool();
   }
 
+  // Verifies that an unbound prewarmed spare (before `WebUIToolbarUI::Init()`
+  // and the first `ToolbarState`) has no `toolbar-app` help-bubble anchors
+  // and no `TrackedElementHandlerDocumentSingleton` config registered yet.
+  void ExpectUnboundSpareHasNoTrackedElements(content::WebContents* spare) {
+    base::Value result = content::EvalJs(spare, R"(
+      (async () => {
+        const app = document.querySelector('toolbar-app');
+        await app.updateComplete;
+        await Promise.all(
+            Array.from(app.shadowRoot.querySelectorAll('*'))
+                .filter(el => el.updateComplete instanceof Promise)
+                .map(el => el.updateComplete));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return {
+          awaitingBind: app.hasAttribute('awaiting-bind'),
+          inert: app.inert,
+          anchorCount: app.getSortedAnchorStatusesForTesting().length,
+        };
+      })()
+    )")
+                             .TakeValue();
+    ASSERT_TRUE(result.is_dict()) << result.DebugString();
+    const base::DictValue& dict = result.GetDict();
+    EXPECT_EQ(true, dict.FindBool("awaitingBind"));
+    EXPECT_EQ(true, dict.FindBool("inert"));
+    EXPECT_EQ(0, dict.FindInt("anchorCount"));
+
+    EXPECT_FALSE(ui::TrackedElementHandlerDocumentSingleton::GetOrCreate(
+        spare->GetPrimaryMainFrame()));
+  }
+
+  // Waits for the adopted toolbar `spare` to register its bound profile's
+  // top-level tracked elements in `adopting_browser`'s `ui::ElementContext`
+  // with non-empty screen bounds, and checks `toolbar-app` anchor eligibility.
+  void ExpectAdoptedToolbarTrackedElements(
+      BrowserWindowInterface* adopting_browser,
+      content::WebContents* spare,
+      bool expect_avatar,
+      bool expect_glic_anchor) {
+    auto* browser_elements = BrowserElements::From(adopting_browser);
+    ASSERT_TRUE(browser_elements);
+    const ui::ElementContext context = browser_elements->GetContext();
+    ASSERT_TRUE(context);
+    auto* initial_browser_elements = BrowserElements::From(browser());
+    ASSERT_TRUE(initial_browser_elements);
+    ASSERT_NE(initial_browser_elements->GetContext(), context);
+
+    std::vector<ui::ElementIdentifier> expected_visible_ids = {
+        kToolbarBackButtonElementId,
+        kReloadButtonElementId,
+        kToolbarAppMenuButtonElementId,
+    };
+    if (expect_avatar) {
+      expected_visible_ids.push_back(kToolbarAvatarButtonElementId);
+    }
+
+    auto* tracker = ui::ElementTracker::GetElementTracker();
+    ASSERT_TRUE(base::test::RunUntil([&]() {
+      for (ui::ElementIdentifier id : expected_visible_ids) {
+        ui::TrackedElement* element =
+            tracker->GetFirstMatchingElement(id, context);
+        auto* web_ui_element =
+            element ? element->AsA<ui::TrackedElementWebUI>() : nullptr;
+        if (!web_ui_element ||
+            web_ui_element->handler()->web_contents() != spare) {
+          return false;
+        }
+      }
+      return true;
+    }));
+
+    for (ui::ElementIdentifier id : expected_visible_ids) {
+      const ui::ElementTracker::ElementList elements =
+          tracker->GetAllMatchingElements(id, context);
+      ASSERT_EQ(1u, elements.size()) << id;
+      auto* web_ui_element = elements[0]->AsA<ui::TrackedElementWebUI>();
+      ASSERT_TRUE(web_ui_element) << id;
+      EXPECT_EQ(spare, web_ui_element->handler()->web_contents()) << id;
+      // `TrackedElementWebUI::GetBoundsInWebContents()` clamps empty bounds to
+      // 1x1, so require strictly larger than 1x1 to verify real layout bounds.
+      const gfx::Rect bounds = elements[0]->GetScreenBounds();
+      EXPECT_GT(bounds.width(), 1) << id;
+      EXPECT_GT(bounds.height(), 1) << id;
+    }
+
+    if (!expect_avatar) {
+      EXPECT_EQ(nullptr, tracker->GetFirstMatchingElement(
+                             kToolbarAvatarButtonElementId, context));
+    }
+    if (!expect_glic_anchor) {
+      EXPECT_EQ(nullptr, tracker->GetFirstMatchingElement(kGlicButtonElementId,
+                                                          context));
+    }
+
+    base::Value anchors = content::EvalJs(spare, R"(
+      (() => {
+        const app = document.querySelector('toolbar-app');
+        return {
+          awaitingBind: app.hasAttribute('awaiting-bind'),
+          inert: app.inert,
+          canShowBack: app.canShowHelpBubble('kToolbarBackButtonElementId'),
+          canShowReload: app.canShowHelpBubble('kReloadButtonElementId'),
+          canShowAppMenu:
+              app.canShowHelpBubble('kToolbarAppMenuButtonElementId'),
+          canShowAvatar: app.canShowHelpBubble('kToolbarAvatarButtonElementId'),
+          canShowGlic: app.canShowHelpBubble('kGlicButtonElementId'),
+        };
+      })()
+    )")
+                              .TakeValue();
+    ASSERT_TRUE(anchors.is_dict()) << anchors.DebugString();
+    const base::DictValue& dict = anchors.GetDict();
+    EXPECT_EQ(false, dict.FindBool("awaitingBind"));
+    EXPECT_EQ(false, dict.FindBool("inert"));
+    EXPECT_EQ(true, dict.FindBool("canShowBack"));
+    EXPECT_EQ(true, dict.FindBool("canShowReload"));
+    EXPECT_EQ(true, dict.FindBool("canShowAppMenu"));
+    EXPECT_EQ(expect_avatar, dict.FindBool("canShowAvatar"));
+    EXPECT_EQ(expect_glic_anchor, dict.FindBool("canShowGlic"));
+  }
+
  private:
   ui::MockOsSettingsProvider os_settings_provider_;  // Forces light mode.
 };
@@ -3108,7 +3358,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIUnboundPrerenderBrowserTest,
 }
 
 // Verifies that closing the last normal window drops the unbound spare, and
-// opening a new window restarts the refill.
+// opening a new window refills once its inline-built toolbar paints.
 IN_PROC_BROWSER_TEST_F(InitialWebUIUnboundPrerenderBrowserTest,
                        DropsUnboundSpareWhenLastWindowCloses) {
   Profile* profile = browser()->GetProfile();
@@ -3121,6 +3371,12 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIUnboundPrerenderBrowserTest,
   CloseBrowserSynchronously(browser());
   EXPECT_FALSE(service()->has_toolbar_contents_for_testing());
 
+#if !BUILDFLAG(IS_CHROMEOS)
+  // Verify the refill advances on inline toolbar paint without waiting for the
+  // paint deadline.
+  service()->toolbar_prerenderer_for_testing()->set_paint_deadline_for_testing(
+      base::Days(1));
+#endif  // !BUILDFLAG(IS_CHROMEOS)
   ASSERT_TRUE(CreateBrowser(profile));
   EXPECT_TRUE(WaitForUnboundSpare());
 }
@@ -3344,6 +3600,58 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIUnboundPrerenderBrowserTest,
   EXPECT_EQ(kRegularHasGlic, probe_dict->FindBool("hasGlicButton"));
   EXPECT_EQ(kRegularHasAvatar, probe_dict->FindBool("hasAvatarButton"));
 }
+
+class InitialWebUIUnboundAdoptionTrackedElementsBrowserTest
+    : public InitialWebUIUnboundPrerenderBrowserTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  bool use_incognito() const { return GetParam(); }
+};
+
+// Verifies that an unbound spare has no registered anchors or handler config
+// before adoption, and that adopting it into an Incognito or same-profile
+// window registers the adopting profile's top-level tracked elements in that
+// window's `ui::ElementContext`.
+// TODO(crbug.com/586164171): Flaky on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_AdoptionRegistersTrackedElementsInAdoptingContext \
+  DISABLED_AdoptionRegistersTrackedElementsInAdoptingContext
+#else
+#define MAYBE_AdoptionRegistersTrackedElementsInAdoptingContext \
+  AdoptionRegistersTrackedElementsInAdoptingContext
+#endif
+IN_PROC_BROWSER_TEST_P(
+    InitialWebUIUnboundAdoptionTrackedElementsBrowserTest,
+    MAYBE_AdoptionRegistersTrackedElementsInAdoptingContext) {
+  content::WebContents* spare = WaitForUnboundSpare();
+  ASSERT_TRUE(spare);
+  ASSERT_TRUE(content::WaitForLoadStop(spare));
+  WaitForUnboundSpareToolbarReady(spare);
+  ASSERT_NO_FATAL_FAILURE(ExpectUnboundSpareHasNoTrackedElements(spare));
+
+  base::HistogramTester histogram_tester;
+  BrowserWindowInterface* adopting_browser =
+      use_incognito() ? CreateIncognitoBrowser()
+                      : CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(adopting_browser);
+  ASSERT_EQ(spare, GetToolbarContents(adopting_browser));
+  histogram_tester.ExpectUniqueSample(kTakeResultHistogram,
+                                      TakeResult::kAdopted, 1);
+
+  ExpectAdoptedToolbarTrackedElements(
+      adopting_browser, spare,
+      /*expect_avatar=*/
+      use_incognito() ? kIncognitoHasAvatar : kRegularHasAvatar,
+      /*expect_glic_anchor=*/
+      use_incognito() ? kIncognitoHasGlic : kRegularHasGlic);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         InitialWebUIUnboundAdoptionTrackedElementsBrowserTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Incognito" : "SameProfile";
+                         });
 
 // Verifies that without `TopChromeWebUIPrerenderingAtStartup`, no spare exists
 // before the startup window, which builds its own toolbar, and the refill

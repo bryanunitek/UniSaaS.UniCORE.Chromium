@@ -78,7 +78,6 @@
 #include "ui/events/base_event_utils.h"
 #include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/button.h"
-#include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/combobox/combobox.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/interaction/element_tracker_views.h"
@@ -87,6 +86,7 @@
 #include "ui/views/test/button_test_api.h"
 #include "ui/views/test/test_widget_observer.h"
 #include "ui/views/test/widget_test.h"
+#include "ui/views/view.h"
 #include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
 
@@ -155,8 +155,6 @@ class SaveCardBubbleViewsFullFormBrowserTest
     std::vector<base::test::FeatureRefAndParams> enabled_features = {};
     std::vector<base::test::FeatureRef> disabled_features = {};
 
-    enabled_features.push_back(
-        {features::kAutofillUpstreamEnforceStrikeDelay, {}});
     if (IsWalletBrandingV2Enabled()) {
       enabled_features.push_back(
           {features::kAutofillEnableWalletBrandingV2, {}});
@@ -1287,14 +1285,11 @@ IN_PROC_BROWSER_TEST_P(
   views::Textfield* cardholder_name_textfield = static_cast<views::Textfield*>(
       FindViewInBubbleById(DialogViewId::CARDHOLDER_NAME_TEXTFIELD));
   cardholder_name_textfield->InsertOrReplaceText(u"");
-  views::LabelButton* save_button = static_cast<views::LabelButton*>(
-      FindViewInBubbleById(DialogViewId::OK_BUTTON));
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  views::View* save_button = FindViewInBubbleById(DialogViewId::OK_BUTTON);
+  EXPECT_FALSE(save_button->GetEnabled());
   // Setting a cardholder name should enable the [Save] button.
   cardholder_name_textfield->InsertOrReplaceText(u"John Smith");
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_NORMAL);
+  EXPECT_TRUE(save_button->GetEnabled());
 }
 
 // Tests the upload save bubble. Ensures that if the cardholder name textfield
@@ -1310,27 +1305,23 @@ IN_PROC_BROWSER_TEST_P(
   views::Textfield* cardholder_name_textfield = static_cast<views::Textfield*>(
       FindViewInBubbleById(DialogViewId::CARDHOLDER_NAME_TEXTFIELD));
   ASSERT_NE(nullptr, cardholder_name_textfield);
-  views::LabelButton* save_button = static_cast<views::LabelButton*>(
-      FindViewInBubbleById(DialogViewId::OK_BUTTON));
+  views::View* save_button = FindViewInBubbleById(DialogViewId::OK_BUTTON);
   ASSERT_NE(nullptr, save_button);
 
   // Name containing digits disables the [Save] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"John 123");
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(save_button->GetEnabled());
 
   // Name containing prohibited special characters disables the [Save] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"John@Smith");
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(save_button->GetEnabled());
 
   // Valid name re-enables the [Save] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"John Smith");
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_NORMAL);
+  EXPECT_TRUE(save_button->GetEnabled());
 }
 
 // Tests the upload save bubble. Ensures that if cardholder name is explicitly
@@ -1730,24 +1721,19 @@ IN_PROC_BROWSER_TEST_P(
 
   // [Save] button is disabled by default when requesting expiration date,
   // because there are no preselected values in the dropdown lists.
-  views::LabelButton* save_button = static_cast<views::LabelButton*>(
-      FindViewInBubbleById(DialogViewId::OK_BUTTON));
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  views::View* save_button = FindViewInBubbleById(DialogViewId::OK_BUTTON);
+  EXPECT_FALSE(save_button->GetEnabled());
   // Selecting only month or year will disable [Save] button.
   year_input()->SetSelectedRow(2);
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(save_button->GetEnabled());
   year_input()->SetSelectedRow(0);
   month_input()->SetSelectedRow(2);
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(save_button->GetEnabled());
 
   // Selecting both month and year will enable [Save] button.
   month_input()->SetSelectedRow(2);
   year_input()->SetSelectedRow(2);
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_NORMAL);
+  EXPECT_TRUE(save_button->GetEnabled());
 }
 
 // Tests the upload save bubble. Ensures that if the user is selecting an
@@ -1760,8 +1746,7 @@ IN_PROC_BROWSER_TEST_P(
   SubmitFormAndWaitForCardUploadSaveBubble();
   VerifyExpirationDateDropdownsAreVisible();
 
-  views::LabelButton* save_button = static_cast<views::LabelButton*>(
-      FindViewInBubbleById(DialogViewId::OK_BUTTON));
+  views::View* save_button = FindViewInBubbleById(DialogViewId::OK_BUTTON);
 
   // Set now to next month. Setting test_clock will not affect the dropdown to
   // be selected, so selecting the current January will always be expired.
@@ -1771,8 +1756,7 @@ IN_PROC_BROWSER_TEST_P(
   // Selecting expired date will disable [Save] button.
   month_input()->SetSelectedRow(1);
   year_input()->SetSelectedRow(1);
-  EXPECT_EQ(save_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(save_button->GetEnabled());
 }
 
 // Tests the upload save bubble. Ensures that the bubble surfaces a pair of
@@ -1965,22 +1949,30 @@ IN_PROC_BROWSER_TEST_P(
 // offer-to-save bubble does not appear on the fourth try. Then, ensures that no
 // strikes are added if the card already has max strikes.
 IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
-                       StrikeDatabase_Local_BlockingBehavior) {
-  // Show and ignore the bubble in order to trigger the required delay.
-  FillForm();
-  SubmitFormAndWaitForCardLocalSaveBubble();
+                       StrikeDatabase_Local_FullFlowTest) {
+  // Show and ignore the bubble enough times in order to accrue maximum strikes.
+  for (int i = 0; i < credit_card_save_manager()
+                          ->GetCreditCardSaveStrikeDatabase()
+                          ->GetMaxStrikesLimit();
+       ++i) {
+    FillForm();
+    SubmitFormAndWaitForCardLocalSaveBubble();
+
+    base::HistogramTester histogram_tester;
+    ResetEventWaiterForSequence({DialogEvent::STRIKE_CHANGE_COMPLETE});
+    ClickOnCancelButton();
+    ASSERT_TRUE(WaitForObservedEvent());
+
+    // Ensure that a strike was added due to the bubble being declined.
+    // The sample logged is the Nth strike added, or (i+1).
+    histogram_tester.ExpectUniqueSample(
+        "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave",
+        /*sample=*/(i + 1), /*expected_bucket_count=*/1);
+  }
 
   base::HistogramTester histogram_tester;
-  ResetEventWaiterForSequence({DialogEvent::STRIKE_CHANGE_COMPLETE});
-  ClickOnCancelButton();
-  ASSERT_TRUE(WaitForObservedEvent());
 
-  // Ensure that a strike was added due to the bubble being declined.
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave",
-      /*sample=*/1, /*expected_bucket_count=*/1);
-
-  // Submit the form again. Since the card has not passed the required delay,
+  // Submit the form a fourth time. Since the card now has maximum strikes (3),
   // the icon should be shown but the bubble should not.
   std::list<DialogEvent> events = {DialogEvent::OFFERED_LOCAL_SAVE};
   ResetEventWaiterForSequence(events);
@@ -1991,6 +1983,10 @@ IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
   EXPECT_FALSE(GetSaveCardPageActionAccessor().GetVisible());
   EXPECT_FALSE(GetSaveCardBubbleViews());
 
+  // Ensure that no strike was added because the card already had max strikes.
+  histogram_tester.ExpectTotalCount(
+      "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave", 0);
+
   // Verify that the correct histogram entry was logged.
   histogram_tester.ExpectBucketCount(
       "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
@@ -2000,14 +1996,14 @@ IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
   // rejection metric.
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Local",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Desktop.Local",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
 
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Local.FirstShow",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
 }
 
 // Tests overall StrikeDatabase interaction with the upload save bubble. Runs an
@@ -2016,25 +2012,34 @@ IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
 // strikes are added if the card already has max strikes.
 IN_PROC_BROWSER_TEST_P(
     SaveCardBubbleViewsFullFormBrowserTestWithAutofillUpstream,
-    StrikeDatabase_Upload_BlockingBehavior) {
+    StrikeDatabase_Upload_FullFlowTest) {
   // Start sync.
   ASSERT_TRUE(SetupSyncAndHideAccountNameEmailProfile());
 
-  // Show and ignore the bubble in order to trigger the required delay.
-  FillForm();
-  SubmitFormAndWaitForCardUploadSaveBubble();
+  // Show and ignore the bubble enough times in order to accrue maximum strikes.
+  for (int i = 0; i < credit_card_save_manager()
+                          ->GetCreditCardSaveStrikeDatabase()
+                          ->GetMaxStrikesLimit();
+       ++i) {
+    FillForm();
+    SubmitFormAndWaitForCardUploadSaveBubble();
+
+    base::HistogramTester histogram_tester;
+
+    ResetEventWaiterForSequence({DialogEvent::STRIKE_CHANGE_COMPLETE});
+    ClickOnCancelButton();
+    ASSERT_TRUE(WaitForObservedEvent());
+
+    // Ensure that a strike was added due to the bubble being declined.
+    // The sample logged is the Nth strike added, or (i+1).
+    histogram_tester.ExpectUniqueSample(
+        "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave",
+        /*sample=*/(i + 1), /*expected_bucket_count=*/1);
+  }
 
   base::HistogramTester histogram_tester;
-  ResetEventWaiterForSequence({DialogEvent::STRIKE_CHANGE_COMPLETE});
-  ClickOnCancelButton();
-  ASSERT_TRUE(WaitForObservedEvent());
 
-  // Ensure that a strike was added due to the bubble being declined.
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave",
-      /*sample=*/1, /*expected_bucket_count=*/1);
-
-  // Submit the form again. Since the card has not passed the required delay,
+  // Submit the form a fourth time. Since the card now has maximum strikes (3),
   // the icon should be shown but the bubble should not.
   std::list<DialogEvent> events = {
       DialogEvent::REQUESTED_UPLOAD_SAVE,
@@ -2051,6 +2056,10 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_FALSE(GetSaveCardPageActionAccessor().GetVisible());
   EXPECT_FALSE(GetSaveCardBubbleViews());
 
+  // Ensure that no strike was added because the card already had max strikes.
+  histogram_tester.ExpectTotalCount(
+      "Autofill.StrikeDatabase.NthStrikeAdded.CreditCardSave", 0);
+
   // Verify that the correct histogram entry was logged.
   histogram_tester.ExpectBucketCount(
       "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
@@ -2060,14 +2069,14 @@ IN_PROC_BROWSER_TEST_P(
   // rejection metric.
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Server",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Desktop.Server",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
 
   histogram_tester.ExpectUniqueSample(
       "Autofill.SaveCreditCardPromptOffer.Upload.FirstShow",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
+      autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
 }
 
 // Tests to ensure the card nickname is shown correctly in the Upstream bubble.
@@ -2369,11 +2378,9 @@ IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
   views::Textfield* cardholder_name_textfield = static_cast<views::Textfield*>(
       FindViewInBubbleById(DialogViewId::CARDHOLDER_NAME_TEXTFIELD));
   ASSERT_NE(nullptr, cardholder_name_textfield);
-  views::LabelButton* confirm_button = static_cast<views::LabelButton*>(
-      FindViewInBubbleById(DialogViewId::OK_BUTTON));
+  views::View* confirm_button = FindViewInBubbleById(DialogViewId::OK_BUTTON);
   ASSERT_NE(nullptr, confirm_button);
-  EXPECT_EQ(confirm_button->GetState(),
-            views::LabelButton::ButtonState::STATE_NORMAL);
+  EXPECT_TRUE(confirm_button->GetEnabled());
 
   // Clear existing text with SetText(u"") before calling InsertOrReplaceText()
   // because InsertOrReplaceText() appends at the cursor when no text is
@@ -2381,27 +2388,23 @@ IN_PROC_BROWSER_TEST_P(SaveCardBubbleViewsFullFormBrowserTest,
   // Empty or whitespace-only name disables the [Confirm] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"   ");
-  EXPECT_EQ(confirm_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(confirm_button->GetEnabled());
 
   // Name containing digits disables the [Confirm] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"Elisa 123");
-  EXPECT_EQ(confirm_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(confirm_button->GetEnabled());
 
   // Name containing prohibited special characters disables the [Confirm]
   // button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"Elisa@Lee");
-  EXPECT_EQ(confirm_button->GetState(),
-            views::LabelButton::ButtonState::STATE_DISABLED);
+  EXPECT_FALSE(confirm_button->GetEnabled());
 
   // Valid name re-enables the [Confirm] button.
   cardholder_name_textfield->SetText(u"");
   cardholder_name_textfield->InsertOrReplaceText(u"Jane Doe");
-  EXPECT_EQ(confirm_button->GetState(),
-            views::LabelButton::ButtonState::STATE_NORMAL);
+  EXPECT_TRUE(confirm_button->GetEnabled());
 }
 
 // Tests that clicking the [Confirm] button in the cardholder name update offer

@@ -30,6 +30,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
@@ -40,6 +41,7 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.browser.ChromeCommandIds;
 import org.chromium.chrome.browser.KeyboardShortcuts;
 import org.chromium.chrome.browser.KeyboardShortcutsJni;
@@ -52,9 +54,11 @@ import org.chromium.chrome.browser.glic.GlicUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.multiwindow.UiUtils.NameWindowDialogSource;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModel.RecentlyClosedEntryType;
@@ -69,7 +73,6 @@ import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.user_prefs.UserPrefs;
-import org.chromium.components.user_prefs.UserPrefsJni;
 import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.listmenu.ListItemType;
@@ -92,7 +95,8 @@ import java.util.Collections;
     ChromeFeatureList.ANDROID_VERTICAL_TABS
 })
 public class TabStripContextMenuCoordinatorUnitTest {
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private TabModel mTabModel;
     @Mock private MultiInstanceManager mMultiInstanceManager;
@@ -102,8 +106,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
     @Mock private RectProvider mRectProvider;
     @Mock private Profile mProfile;
     @Mock private Tracker mTracker;
-    @Mock private PrefService mPrefService;
-    @Mock private UserPrefs.Natives mUserPrefsJniMock;
+    private final PrefService mPrefService = PrefService.createForTesting();
     @Mock private TaskManager mTaskManager;
     @Mock private KeyboardShortcuts.Natives mKeyboardShortcutsJniMock;
 
@@ -112,9 +115,11 @@ public class TabStripContextMenuCoordinatorUnitTest {
     private AnchoredPopupWindow mMenuWindow;
     private View mContentView;
     private ListView mListView;
+    private UserActionTester mUserActionTester;
 
     @Before
     public void setUp() {
+        mUserActionTester = new UserActionTester();
         DeviceInput.setSupportsPrecisionPointerForTesting(true);
         TrackerFactory.setTrackerForTests(mTracker);
         GlicEnabling.setEnabledForTesting(ChromeFeatureList.isEnabled(ChromeFeatureList.GLIC));
@@ -123,16 +128,14 @@ public class TabStripContextMenuCoordinatorUnitTest {
 
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         when(mTabModel.getMostRecentlyClosedEntryType()).thenReturn(RecentlyClosedEntryType.TAB);
-        when(mTabModel.getCount()).thenReturn(2);
         when(mTabModel.getProfile()).thenReturn(mProfile);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
 
-        doAnswer(invocation -> Collections.emptyIterator()).when((TabList) mTabModel).iterator();
-
         initializeCoordinatorForTesting(TabStripLayoutType.HORIZONTAL);
 
-        UserPrefsJni.setInstanceForTesting(mUserPrefsJniMock);
-        when(mUserPrefsJniMock.get(mProfile)).thenReturn(mPrefService);
+        // The registered default.
+        mPrefService.setBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED, true);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         TaskManagerFactory.setInstanceForTesting(mTaskManager);
 
         when(mRectProvider.getRect())
@@ -154,15 +157,15 @@ public class TabStripContextMenuCoordinatorUnitTest {
 
     @After
     public void tearDown() {
-        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED);
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.VERTICAL_TABS_EXPAND_ON_HOVER);
+        mUserActionTester.tearDown();
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
         DeviceInfo.resetIsDesktopForTesting();
     }
 
     private void runToggleLayoutMenuTest(boolean isVerticalTabsEnabled, int expectedTitleRes) {
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
-        VerticalTabUtils.setVerticalTabsEnabled(isVerticalTabsEnabled);
+        VerticalTabUtils.setVerticalTabsEnabled(mActivity, isVerticalTabsEnabled);
         initializeCoordinatorForTesting(
                 isVerticalTabsEnabled
                         ? TabStripLayoutType.VERTICAL
@@ -253,7 +256,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
                 .getListMenuDelegate(mContentView)
                 .onItemSelected(expandOnHoverItemModel, mListView);
 
-        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled());
+        assertFalse(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
         histogramWatcher.assertExpected();
         assertFalse(mMenuWindow.isShowing());
     }
@@ -265,8 +268,8 @@ public class TabStripContextMenuCoordinatorUnitTest {
         DeviceInfo.setIsDesktopForTesting(true);
         FeatureOverrides.overrideParam(
                 ChromeFeatureList.ANDROID_VERTICAL_TABS, "expand_on_hover", true);
-        VerticalTabUtils.setExpandOnHoverEnabledInSharedPref(
-                false, ExpandOnHoverToggleEntryPoint.SETTINGS);
+        VerticalTabUtils.setExpandOnHoverEnabled(
+                mProfile, false, ExpandOnHoverToggleEntryPoint.SETTINGS);
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
         initializeCoordinatorForTesting(TabStripLayoutType.VERTICAL);
 
@@ -286,7 +289,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
                 .getListMenuDelegate(mContentView)
                 .onItemSelected(expandOnHoverItemModel, mListView);
 
-        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled());
+        assertTrue(VerticalTabUtils.isExpandOnHoverEnabled(mProfile));
     }
 
     @Test
@@ -348,7 +351,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
     @Config(qualifiers = "sw600dp")
     public void showMenu_verifyVerticalTabsEntryPoint_showsNewBadge() {
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
-        VerticalTabUtils.setVerticalTabsEnabled(false);
+        VerticalTabUtils.setVerticalTabsEnabled(mActivity, false);
         when(mTracker.shouldTriggerHelpUi(FeatureConstants.ANDROID_VERTICAL_TABS_NEW_LABEL))
                 .thenReturn(true);
 
@@ -376,7 +379,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
     @Config(qualifiers = "sw600dp")
     public void showMenu_suppressesBadgeWhenTrackerReturnsFalse() {
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
-        VerticalTabUtils.setVerticalTabsEnabled(false);
+        VerticalTabUtils.setVerticalTabsEnabled(mActivity, false);
         when(mTracker.shouldTriggerHelpUi(FeatureConstants.ANDROID_VERTICAL_TABS_NEW_LABEL))
                 .thenReturn(false);
 
@@ -399,7 +402,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
     @Config(qualifiers = "sw600dp")
     public void showMenu_desktopDevice_suppressesNewBadge() {
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
-        VerticalTabUtils.setVerticalTabsEnabled(false);
+        VerticalTabUtils.setVerticalTabsEnabled(mActivity, false);
 
         // Mock device form factor as Desktop.
         DeviceInfo.setIsDesktopForTesting(true);
@@ -569,6 +572,8 @@ public class TabStripContextMenuCoordinatorUnitTest {
     public void showMenu_verifyBookmarkAllTabs() {
         // Arrange.
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        when(mTabModel.getCount()).thenReturn(2);
+        doAnswer(invocation -> Collections.emptyIterator()).when((TabList) mTabModel).iterator();
         mCoordinator.showMenu(mRectProvider, false, mActivity);
         verifyMenuState(/* expectedNumItems= */ 4);
         assertEquals(
@@ -628,7 +633,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
         // Arrange.
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
         GlicUtils.setIsSidePanelFormFactorForTesting(true);
-        when(mPrefService.getBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP)).thenReturn(false);
+        mPrefService.setBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP, false);
         mCoordinator.showMenu(mRectProvider, false, mActivity);
         verifyMenuState(/* expectedNumItems= */ 6);
         assertEquals(
@@ -640,7 +645,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
                 .onItemSelected(getItemModelAtPosition(5), mListView);
 
         // Verify.
-        verify(mPrefService).setBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP, true);
+        assertTrue(mPrefService.getBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP));
         assertFalse(mMenuWindow.isShowing());
     }
 
@@ -650,7 +655,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
         // Arrange.
         MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
         GlicUtils.setIsSidePanelFormFactorForTesting(true);
-        when(mPrefService.getBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP)).thenReturn(true);
+        mPrefService.setBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP, true);
         mCoordinator.showMenu(mRectProvider, false, mActivity);
         verifyMenuState(/* expectedNumItems= */ 6);
         assertEquals(
@@ -663,7 +668,7 @@ public class TabStripContextMenuCoordinatorUnitTest {
                 .onItemSelected(getItemModelAtPosition(5), mListView);
 
         // Verify.
-        verify(mPrefService).setBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP, false);
+        assertFalse(mPrefService.getBoolean(GlicPrefNames.GLIC_PINNED_TO_TABSTRIP));
         verify(mSnackbarManager).showSnackbar(any(Snackbar.class));
         assertFalse(mMenuWindow.isShowing());
     }
@@ -789,6 +794,21 @@ public class TabStripContextMenuCoordinatorUnitTest {
                         >= mActivity
                                 .getResources()
                                 .getDimensionPixelSize(R.dimen.tab_strip_context_menu_min_width));
+    }
+
+    @Test
+    public void showMenu_recordsShownUserAction_horizontal() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        mCoordinator.showMenu(mRectProvider, false, mActivity);
+        assertEquals(1, mUserActionTester.getActionCount("Android.TabStripMenu.Shown"));
+    }
+
+    @Test
+    public void showMenu_recordsShownUserAction_vertical() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        initializeCoordinatorForTesting(TabStripLayoutType.VERTICAL);
+        mCoordinator.showMenu(mRectProvider, false, mActivity);
+        assertEquals(1, mUserActionTester.getActionCount("Android.VerticalTabs.StripMenu.Shown"));
     }
 
     private PropertyModel getItemModelAtPosition(int position) {

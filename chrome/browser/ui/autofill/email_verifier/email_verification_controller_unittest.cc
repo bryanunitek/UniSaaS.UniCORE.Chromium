@@ -113,6 +113,12 @@ TEST_F(EmailVerificationControllerTest, InitialState) {
   EXPECT_FALSE(test_api(controller()).is_hide_popup_timer_running());
 }
 
+TEST_F(EmailVerificationControllerTest, DefaultBrandIconSize) {
+  EXPECT_EQ(controller().GetBrandIconSize(),
+            (content::webid::EmailVerifier::BrandIconSize{.ideal_size = 40,
+                                                          .minimum_size = 20}));
+}
+
 // Tests that calling ShowPopup shows the popup view and that confirming the
 // prompt transitions to the loading state and records loading_start_time_.
 TEST_F(EmailVerificationControllerTest, ConfirmPromptTransitionsToLoading) {
@@ -1030,7 +1036,7 @@ TEST_F(EmailVerificationControllerFocusTest,
   controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
                          kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
-  // The popup is activatable, so it takes focus when it's shown.
+  // The popup is activatable and may take focus upon user interaction.
   ON_CALL(*mock_view, IsActive).WillByDefault(Return(true));
 
   const int focus_count_before = focus_count();

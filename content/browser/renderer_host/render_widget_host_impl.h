@@ -77,6 +77,7 @@
 #include "ui/base/ime/text_input_type.h"
 #include "ui/base/mojom/menu_source_type.mojom-forward.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/latency/latency_info.h"
 #include "url/origin.h"
@@ -245,12 +246,23 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   VisibleTimeRequestTrigger& GetVisibleTimeRequestTrigger();
 
   // RenderWidgetHost implementation.
+  void AddExpectedUserActivationNotification() override;
   const viz::FrameSinkId& GetFrameSinkId() override;
   std::optional<GlobalRenderFrameHostId> GetPopupCreatorFrameId()
       const override;
   void set_popup_creator_frame_id_for_testing(
       std::optional<GlobalRenderFrameHostId> id) {
     popup_creator_frame_id_ = id;
+  }
+  const std::optional<gfx::Rect>& popup_anchor_rect() const {
+    return popup_anchor_rect_;
+  }
+  void set_popup_anchor_rect(const gfx::Rect& anchor_rect) {
+    popup_anchor_rect_ = anchor_rect;
+  }
+  bool is_self_owned() const { return self_owned_; }
+  bool is_waiting_for_screen_rects_ack_for_testing() const {
+    return waiting_for_screen_rects_ack_;
   }
   void UpdateTextDirection(base::i18n::TextDirection direction) override;
   void NotifyTextDirection() override;
@@ -839,7 +851,8 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   // Called from a RenderFrameHost when the text selection has changed.
   void SelectionChanged(const std::u16string& text,
                         uint32_t offset,
-                        const gfx::Range& range);
+                        const gfx::Range& range,
+                        bool set_by_script);
 
   bool renderer_initialized() const { return renderer_widget_created_; }
 
@@ -974,13 +987,8 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   // Validates a renderer's attempt to notify user activation in a frame. It
   // removes one expected user activation notification if available and returns
   // true; otherwise, it returns false. See
-  // `AddExpectedUserActivationNotification()`.
+  // `MaybeAddExpectedUserActivationNotification()`.
   bool RemoveExpectedUserActivationNotificationIfAvailable();
-
-  // Adds an expected user activation notification for tests that inject
-  // synthetic input directly into the renderer, bypassing browser-side input
-  // routing (e.g., `EventSender` in web tests).
-  void AddExpectedUserActivationNotificationForTesting();
 
   const mojo::AssociatedRemote<blink::mojom::FrameWidget>&
   GetAssociatedFrameWidget();
@@ -1193,6 +1201,8 @@ class CONTENT_EXPORT RenderWidgetHostImpl
                            VisuallyNonEmptyCompositorFrameAfterCommitIsNoOp);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostTest,
                            DoNotAcceptPopupBoundsUntilScreenRectsAcked);
+  FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostTest,
+                           DoNotAcceptPopupBoundsWhileWaitingForInit);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostTest,
                            DontPostponeInputEventAckTimeout);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostTest, PopupBoundsAreClamped);
@@ -1449,8 +1459,8 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   // tracker into RenderWidgetHostImpl. Not sure why gesture scroll begin events
   // are included there, this is incompatible with the web exposed user
   // activation state here.
-  void AddExpectedUserActivationNotification(const blink::WebInputEvent& event);
-  void AddExpectedUserActivationNotificationInternal();
+  void MaybeAddExpectedUserActivationNotification(
+      const blink::WebInputEvent& event);
 
   // Clears `expected_user_activation_notifications_`. This is called after
   // navigations.
@@ -1655,6 +1665,10 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   // This is true if the renderer is currently unresponsive.
   bool is_unresponsive_ = false;
 
+  // True while an Escape keydown sent with an active unbounded surface waits
+  // for its ack (see `OnKeyboardEventAck()` and `RendererIsUnresponsive()`).
+  bool unbounded_surface_escape_ack_pending_ = false;
+
   // Set when we update the text direction of the selected input element.
   bool text_direction_updated_ = false;
   base::i18n::TextDirection text_direction_ = base::i18n::LEFT_TO_RIGHT;
@@ -1835,6 +1849,9 @@ class CONTENT_EXPORT RenderWidgetHostImpl
   std::optional<InitialFrameSinkPipes> initial_frame_sink_pipes_;
 
   std::optional<GlobalRenderFrameHostId> popup_creator_frame_id_;
+  // Constrained screen-space anchor rect captured in `ShowCreatedWidget()`,
+  // matching `RenderWidgetHostViewAura::popup_anchor_rect_`.
+  std::optional<gfx::Rect> popup_anchor_rect_;
 
   // Queue for expected user activation notification calls. Encapsulates
   // per-entry expiry times and max capacity using a bounded circular queue.

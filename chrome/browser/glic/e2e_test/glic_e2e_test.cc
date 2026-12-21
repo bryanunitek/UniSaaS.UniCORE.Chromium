@@ -151,11 +151,11 @@ void GlicE2ETest::SetUp() {
   // Always disable animation for stability.
   gfx::ScopedAnimationDurationScaleMode disable_animation(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
-  LiveTest::SetUp();
+  InteractiveBrowserTestMixin::SetUp();
 }
 
 void GlicE2ETest::SetUpCommandLine(base::CommandLine* command_line) {
-  LiveTest::SetUpCommandLine(command_line);
+  InteractiveBrowserTestMixin::SetUpCommandLine(command_line);
 
   if (test_mode_ == kRecord || test_mode_ == kReplay) {
     // The following arguments make browser work with WPR proxy.
@@ -172,7 +172,7 @@ void GlicE2ETest::SetUpCommandLine(base::CommandLine* command_line) {
 }
 
 void GlicE2ETest::PreRunTestOnMainThread() {
-  LiveTest::PreRunTestOnMainThread();
+  InteractiveBrowserTestMixin::PreRunTestOnMainThread();
 
   active_instance_subscription_ =
       instance_coordinator()
@@ -244,7 +244,7 @@ void GlicE2ETest::SetUpInProcessBrowserTestFixture() {
   // Allowlists hosts.
   host_resolver()->AllowDirectLookup("*.google.com");
 
-  LiveTest::SetUpInProcessBrowserTestFixture();
+  InteractiveBrowserTestMixin::SetUpInProcessBrowserTestFixture();
 }
 
 void GlicE2ETest::TearDownOnMainThread() {
@@ -290,7 +290,7 @@ void GlicE2ETest::TearDownOnMainThread() {
     EXPECT_TRUE(web_page_replay_server_wrapper_->Stop())
         << "Cannot stop the local Web Page Replay server.";
   }
-  LiveTest::TearDownOnMainThread();
+  InteractiveBrowserTestMixin::TearDownOnMainThread();
 }
 
 bool GlicE2ETest::IsGlicReadyAndShowing() {
@@ -477,40 +477,6 @@ void GlicE2ETest::OnActiveInstanceChanged(GlicInstance* new_instance) {
     // (e.g. errors flushed when the host is attached), so check the current
     // state too.
     ClientLoadStateChanged(host.client_load_state());
-  }
-}
-
-void GlicE2ETest::WebUiStateChanged(glic::mojom::WebUiState state) {
-  if (expects_error_) {
-    return;
-  }
-  switch (state) {
-    // Errors that should cause an early bail.
-    case glic::mojom::WebUiState::kError:
-    case glic::mojom::WebUiState::kUnresponsive:
-    case glic::mojom::WebUiState::kGuestError:
-    case glic::mojom::WebUiState::kDisabledByAdmin:
-    case glic::mojom::WebUiState::kLocationMismatch:
-    case glic::mojom::WebUiState::kIneligibleAccount:
-    case glic::mojom::WebUiState::kOffline:
-    case glic::mojom::WebUiState::kUnavailable:
-    case glic::mojom::WebUiState::kPendingProviderChangeGeminiToGeic:
-    case glic::mojom::WebUiState::kProviderSwitchNoticeGeicToGemini: {
-      FailEarly(base::StringPrintf("Glic WebUI entered error state: %d",
-                                   static_cast<int>(state)));
-      break;
-    }
-    // Valid states for Glic where no early bail is needed.
-    case glic::mojom::WebUiState::kUninitialized:
-    case glic::mojom::WebUiState::kBeginLoad:
-    case glic::mojom::WebUiState::kShowLoading:
-    case glic::mojom::WebUiState::kHoldLoading:
-    case glic::mojom::WebUiState::kFinishLoading:
-    case glic::mojom::WebUiState::kGuestLoaded:
-    case glic::mojom::WebUiState::kReady:
-    case glic::mojom::WebUiState::kWarmed:
-    case glic::mojom::WebUiState::kSignIn:
-      break;
   }
 }
 

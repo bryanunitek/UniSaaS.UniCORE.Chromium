@@ -36,6 +36,7 @@
 
 #include "base/containers/span.h"
 #include "base/containers/span_or_size.h"
+#include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "components/url_pattern/simple_url_pattern_matcher.h"
 #include "third_party/blink/renderer/core/core_export.h"
@@ -67,6 +68,7 @@ class SimpleUrlPatternMatcher;
 
 namespace blink {
 
+class DevToolsSession;
 class Document;
 class DocumentLoader;
 class ExecutionContext;
@@ -96,6 +98,11 @@ class CORE_EXPORT InspectorNetworkAgent final
                         bool client_is_trusted);
   ~InspectorNetworkAgent() override;
   void Trace(Visitor*) const override;
+
+  // Sets the session that owns this agent. With
+  // network::features::kDevToolsNetworkEventsInBrowser, the agent sends the
+  // Network lifecycle events through the session as typed reports.
+  void SetDevToolsSession(DevToolsSession* session) override;
 
   void Init(CoreProbeSink*,
             protocol::UberDispatcher*,
@@ -358,11 +365,13 @@ class CORE_EXPORT InspectorNetworkAgent final
   protocol::Response GetResponseBody(const String& request_id,
                                      String* content,
                                      bool* base64_encoded);
-  bool FetchResourceContent(Document*,
-                            const KURL&,
-                            String* content,
-                            bool* base64_encoded,
-                            bool* loadingFailed);
+  bool FetchResourceContent(
+      Document*,
+      const KURL&,
+      String* content,
+      bool* base64_encoded,
+      bool* loadingFailed,
+      std::optional<ResourceType> expected_type = std::nullopt);
   String NavigationInitiatorInfo(LocalFrame*);
 
   static std::unique_ptr<protocol::Network::Initiator> BuildInitiatorObject(
@@ -389,6 +398,23 @@ class CORE_EXPORT InspectorNetworkAgent final
                            std::unique_ptr<GetResponseBodyCallback>);
   ExecutionContext* GetTargetExecutionContext() const;
 
+  // Returns true when this agent sends each Network lifecycle event to the
+  // browser process as a typed report (see devtools_network_event.mojom) and
+  // the browser process builds the CDP event. Otherwise this agent sends the
+  // CDP event.
+  bool SendsTypedNetworkEvents() const;
+  // The functions below send one lifecycle event, as a typed report or as a
+  // CDP event.
+  void EmitRequestServedFromCache(const String& request_id);
+  void EmitDataReceived(const String& request_id,
+                        int data_length,
+                        int encoded_data_length,
+                        std::optional<base::span<const uint8_t>> data);
+  void EmitLoadingFinished(const String& request_id,
+                           base::TimeTicks timestamp,
+                           int64_t encoded_data_length,
+                           int64_t encoded_body_length);
+
   static bool IsNavigation(DocumentLoader*, uint64_t identifier);
 
   // This is null while inspecting workers.
@@ -396,6 +422,9 @@ class CORE_EXPORT InspectorNetworkAgent final
   // This is null while inspecting frames.
   Member<WorkerOrWorkletGlobalScope> worker_or_worklet_global_scope_;
   Member<NetworkResourcesData> resources_data_;
+  // The session that owns this agent. Null in tests that make the agent
+  // without a session.
+  Member<DevToolsSession> devtools_session_;
   // Token used for throttling in the network service. The token should be
   // the same for all requests in a CDP target.
   const base::UnguessableToken devtools_throttling_token_;

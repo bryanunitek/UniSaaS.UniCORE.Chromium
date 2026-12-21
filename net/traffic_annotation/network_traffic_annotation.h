@@ -15,10 +15,6 @@
 #include "base/notreached.h"
 #include "build/build_config.h"
 
-#if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
-#endif
-
 namespace net::internal {
 
 template <size_t N>
@@ -58,9 +54,7 @@ struct PartialNetworkTrafficAnnotationTag;
 struct NetworkTrafficAnnotationTag {
   const int32_t unique_id_hash_code;
 
-  bool operator==(const NetworkTrafficAnnotationTag& other) const {
-    return unique_id_hash_code == other.unique_id_hash_code;
-  }
+  bool operator==(const NetworkTrafficAnnotationTag& other) const = default;
 
   static NetworkTrafficAnnotationTag NotReached() { NOTREACHED(); }
 
@@ -284,9 +278,8 @@ struct MutableNetworkTrafficAnnotationTag {
 
   int32_t unique_id_hash_code;
 
-  bool operator==(const MutableNetworkTrafficAnnotationTag& other) const {
-    return unique_id_hash_code == other.unique_id_hash_code;
-  }
+  bool operator==(const MutableNetworkTrafficAnnotationTag& other) const =
+      default;
 
   explicit operator NetworkTrafficAnnotationTag() const {
     DCHECK(is_valid());

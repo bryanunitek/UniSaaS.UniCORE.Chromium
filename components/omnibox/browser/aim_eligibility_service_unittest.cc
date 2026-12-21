@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -55,10 +56,6 @@ class AimEligibilityServiceFriend {
         response, AimEligibilityService::EligibilityResponseSource::kUser,
         AimEligibilityService::AuthenticationMethod::kNone);
   }
-
-  static bool IsIetfBcp47(const std::string& locale) {
-    return AimEligibilityService::IsIetfBcp47(locale);
-  }
 };
 
 namespace {
@@ -76,11 +73,15 @@ class MockAimEligibilityServiceForInterception : public AimEligibilityService {
                               template_url_service,
                               std::move(url_loader_factory),
                               identity_manager,
-                              "en-US",
-                              std::move(configuration)) {}
+                              base::i18n::GetKnownLanguageTag("en-US"),
+                              std::move(configuration)) {
+    ON_CALL(*this, GetLocaleImpl())
+        .WillByDefault(
+            testing::Return(base::i18n::GetKnownLanguageTag("en-US")));
+  }
   ~MockAimEligibilityServiceForInterception() override = default;
 
-  MOCK_METHOD(std::string, GetLocaleImpl, (), (const, override));
+  MOCK_METHOD(base::i18n::LanguageTag, GetLocaleImpl, (), (const, override));
 
   variations::VariationsService* GetVariationsService() const override {
     return nullptr;
@@ -418,7 +419,8 @@ TEST_F(AimEligibilityServiceTest, ClientLocaleParam) {
 
   // Set the locale.
   EXPECT_CALL(*aim_eligibility_service_, GetLocaleImpl())
-      .WillRepeatedly(testing::Return("es-419"));
+      .WillRepeatedly(
+          testing::Return(base::i18n::GetKnownLanguageTag("es-419")));
 
   // Trigger the request.
   test_url_loader_factory_.pending_requests()->clear();
@@ -521,7 +523,8 @@ TEST_F(AimEligibilityServiceTest, RequestMode_GetWithLocale) {
       {{"mode", "get_with_locale"}});
 
   EXPECT_CALL(*aim_eligibility_service_, GetLocaleImpl())
-      .WillRepeatedly(testing::Return("es-419"));
+      .WillRepeatedly(
+          testing::Return(base::i18n::GetKnownLanguageTag("es-419")));
 
   EXPECT_EQ(
       AimEligibilityService::GetServerEligibilityRequestMode(),
@@ -547,7 +550,8 @@ TEST_F(AimEligibilityServiceTest, RequestMode_EnabledDefault) {
       omnibox::kAimServerEligibilityIncludeClientLocale);
 
   EXPECT_CALL(*aim_eligibility_service_, GetLocaleImpl())
-      .WillRepeatedly(testing::Return("es-419"));
+      .WillRepeatedly(
+          testing::Return(base::i18n::GetKnownLanguageTag("es-419")));
 
   // Default when enabled without params is now GetWithLocale.
   EXPECT_EQ(
@@ -575,7 +579,8 @@ TEST_F(AimEligibilityServiceTest, RequestMode_PostWithProto) {
       {{"mode", "post_with_proto"}});
 
   EXPECT_CALL(*aim_eligibility_service_, GetLocaleImpl())
-      .WillRepeatedly(testing::Return("es-419"));
+      .WillRepeatedly(
+          testing::Return(base::i18n::GetKnownLanguageTag("es-419")));
 
   EXPECT_EQ(
       AimEligibilityService::GetServerEligibilityRequestMode(),
@@ -981,17 +986,39 @@ TEST_F(AimEligibilityServiceTest, IsCsbEligible) {
   EXPECT_FALSE(aim_eligibility_service_->IsCsbEligible());
 }
 
-TEST_F(AimEligibilityServiceTest, IsIetfBcp47) {
-  // Valid BCP 47 strings (no underscores)
-  EXPECT_TRUE(AimEligibilityServiceFriend::IsIetfBcp47("en"));
-  EXPECT_TRUE(AimEligibilityServiceFriend::IsIetfBcp47("en-US"));
-  EXPECT_TRUE(AimEligibilityServiceFriend::IsIetfBcp47("es-419"));
-  EXPECT_TRUE(AimEligibilityServiceFriend::IsIetfBcp47("sr-Latn-RS"));
+// Tests that tool eligibility reads `tool_key`, which is all the server sends
+// once it clears the deprecated `tool` field.
+TEST_F(AimEligibilityServiceTest, ToolEligibilityReadsToolKey) {
+  omnibox::AimEligibilityResponse response;
+  response.set_is_eligible(true);
+  response.mutable_searchbox_config()->add_tool_configs()->set_tool_key(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response));
 
-  // Invalid strings (contains underscores)
-  EXPECT_FALSE(AimEligibilityServiceFriend::IsIetfBcp47("en_US"));
-  EXPECT_FALSE(AimEligibilityServiceFriend::IsIetfBcp47("fr_CA"));
-  EXPECT_FALSE(AimEligibilityServiceFriend::IsIetfBcp47("sr_Latn_RS"));
+  EXPECT_TRUE(aim_eligibility_service_->IsDeepSearchEligible());
+  EXPECT_FALSE(aim_eligibility_service_->IsCanvasEligible());
+}
+
+// Tests that responses without keys get them from the deprecated fields, also
+// when loaded from prefs.
+TEST_F(AimEligibilityServiceTest, FillsMissingKeys) {
+  omnibox::AimEligibilityResponse response;
+  response.set_is_eligible(true);
+  response.mutable_searchbox_config()->add_tool_configs()->set_tool(
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  aim_eligibility_service_->SetAimEligibilityResponse(std::move(response));
+  const omnibox::SearchboxConfig* config =
+      aim_eligibility_service_->GetSearchboxConfig();
+  ASSERT_EQ(config->tool_configs_size(), 1);
+  EXPECT_EQ(config->tool_configs(0).tool_key(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+
+  // Re-create the service to load the response from prefs.
+  CreateService();
+  config = aim_eligibility_service_->GetSearchboxConfig();
+  ASSERT_EQ(config->tool_configs_size(), 1);
+  EXPECT_EQ(config->tool_configs(0).tool_key(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
 }
 
 TEST_F(AimEligibilityServiceTest, LogsFuseboxEligibilityHistogram) {

@@ -59,6 +59,7 @@ import org.chromium.chrome.browser.browserservices.InstalledWebappDataRegister;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.CustomTabsUiType;
 import org.chromium.chrome.browser.browserservices.intents.CustomTabIntentDataHolder;
+import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
 import org.chromium.chrome.browser.browserservices.intents.WebappExtras;
 import org.chromium.chrome.browser.browserservices.trustedwebactivityui.TwaFinishHandler;
 import org.chromium.chrome.browser.browserservices.trustedwebactivityui.TwaIntentHandlingStrategy;
@@ -405,7 +406,10 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
 
         // Color scheme doesn't matter here: currently we don't support updating UI using Intents.
         BrowserServicesIntentDataProvider dataProvider =
-                assertNonNull(buildIntentDataProvider(newIntent, COLOR_SCHEME_LIGHT));
+                buildIntentDataProvider(newIntent, COLOR_SCHEME_LIGHT);
+        if (dataProvider == null) {
+            return;
+        }
 
         assumeNonNull(mCustomTabIntentHandler);
         mCustomTabIntentHandler.onNewIntent(dataProvider);
@@ -554,8 +558,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                                     "Incognito CCTs should have unique OTR profiles unless"
                                             + " Chrome opened them as a popup window.");
                         }
-                        // Some Activities created by Chrome (e.g. incognito popups) use the same
-                        // primary OTR profile associated with the requester's profile.
+                        // Some Activities created by Chrome (e.g. incognito popups) use the
+                        // same primary OTR profile associated with the requester's profile.
                         if (mIntentDataProvider.usesPrimaryOtrProfile()) return null;
                         mOtrProfileId = OtrProfileId.createUniqueIncognitoCctId();
                         return mOtrProfileId;
@@ -668,9 +672,9 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
      * enable_standalone} parameter, since the experiment targets fullscreen web apps. Other display
      * modes keep the pre-feature behavior.
      *
-     * <p>The coordinated paths withhold system bar and display cutout insets from the edge-to-edge
-     * root layout, so they require an activity that draws edge-to-edge, which excludes pre-Android
-     * 11, blocklisted OEM versions and automotive.
+     * <p>The coordinated paths withhold system bar insets from the edge-to-edge root layout, so
+     * they require an activity that draws edge-to-edge, which excludes pre-Android 11, blocklisted
+     * OEM versions and automotive.
      */
     public static boolean isShortEdgesCutoutModeEnabledForDisplayMode(
             @DisplayMode.EnumType int displayMode) {
@@ -732,14 +736,19 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         }
         mIntentDataProvider = intentDataProvider;
 
+        // Restore encryption keys pre-native so ActiveTabCache preloads and
+        // TabStateStore.onNativeLibraryReady() see restored keys before
+        // CustomTabActivityTabController#finishNativeInitialization() runs.
+        mSessionStateCryptor.restoreFromBundle(savedInstanceState);
+
         InstalledWebappDataRegister.prefetchPreferences();
 
         if (isShortEdgesCutoutModeEnabledForApp(mIntentDataProvider)) {
             // The display cutout controller and immersive mode own the web app's edge-to-edge
-            // state: while either holds a token, system bar and display cutout insets are
-            // withheld from the edge-to-edge root layout so the content draws under zero-height
-            // bars; releasing the last token restores the fitted layout, e.g. with the CCT
-            // toolbar below the status bar after an off-origin navigation.
+            // state: while either holds a token, system bar insets are withheld from the
+            // edge-to-edge root layout so the content draws under zero-height bars; releasing the
+            // last token restores the fitted layout, e.g. with the CCT toolbar below the status
+            // bar after an off-origin navigation.
             mWebappInsetsConsumer = new WebappInsetsConsumer(getInsetObserver());
         }
 
@@ -927,7 +936,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                         mIntentDataProvider,
                         customTabIntentHandlingStrategy,
                         this,
-                        getCustomTabMinimizationManagerHolder());
+                        getCustomTabMinimizationManagerHolder(),
+                        () -> openTabSwitcherForEmbedder(/* moveTaskToBackOnCancel= */ false));
 
         mBackPressManager.setFallbackOnBackPressed(this::handleBackPressed);
         mBackPressManager.addHandler(
@@ -1359,6 +1369,15 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     /** Opens the app tab switcher when Tabbed Custom Tabs is enabled. */
     protected void openTabSwitcher() {}
 
+    /**
+     * Opens the app tab switcher in response to an embedder switcher request.
+     *
+     * @param moveTaskToBackOnCancel Whether canceling the switcher moves this task to the back (for
+     *     cross-task reuse, keeping this Custom Tab alive) instead of finishing this Custom Tab
+     *     (for same-task launches).
+     */
+    public void openTabSwitcherForEmbedder(boolean moveTaskToBackOnCancel) {}
+
     @Override
     protected int getControlContainerLayoutId() {
         return R.layout.custom_tabs_control_container;
@@ -1676,6 +1695,9 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         if (mCustomTabTabPersistencePolicy != null) {
             mCustomTabTabPersistencePolicy.removeSavedActivityId();
         }
+        if (mAppTabModelOrchestrator != null) {
+            mAppTabModelOrchestrator.onActivityResumed(this);
+        }
     }
 
     @Override
@@ -1894,7 +1916,10 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         if (mCustomTabTabPersistencePolicy == null) {
             mCustomTabTabPersistencePolicy =
                     new CustomTabTabPersistencePolicy(
-                            this, getSavedInstanceState(), mIntentDataProvider);
+                            assertNonNull(getProfileToken()),
+                            this,
+                            getSavedInstanceState(),
+                            mIntentDataProvider);
         }
         return mCustomTabTabPersistencePolicy;
     }
@@ -1913,7 +1938,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                             this,
                             persistencePolicy,
                             windowAndroid,
-                            getProfileProviderSupplier(),
+                            (ActivityProfileProvider) getProfileProviderSupplier(),
                             getCustomTabDelegateFactory(),
                             mIntentDataProvider,
                             this,
@@ -1959,6 +1984,43 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
 
     public CustomTabActivityNavigationController getCustomTabActivityNavigationController() {
         return assertNonNull(mNavigationController);
+    }
+
+    /**
+     * Closes this Custom Tab if it is minimized, so that it can be reopened full size (minimized
+     * Custom Tabs can't be brought back to the foreground directly).
+     *
+     * @param incomingSession The {@link SessionHolder} from the incoming launch intent, if any. If
+     *     it matches this activity's session, notifies its engagement signals handler before
+     *     closing so session reuse does not emit a premature {@code onSessionEnded}.
+     * @return Whether this Custom Tab was minimized.
+     */
+    boolean dismissIfMinimized(@Nullable SessionHolder incomingSession) {
+        var minimizationManager =
+                mMinimizationManagerHolder == null
+                        ? null
+                        : mMinimizationManagerHolder.getMinimizationManager();
+        if (minimizationManager == null || !minimizationManager.isMinimized()) return false;
+        if (incomingSession != null
+                && mIntentDataProvider != null
+                && incomingSession.equals(mIntentDataProvider.getSession())) {
+            var handler =
+                    CustomTabsConnection.getInstance().getEngagementSignalsHandler(incomingSession);
+            if (handler != null) {
+                // We're closing the Custom Tab to be reopened. Notify the Engagement Signals, so
+                // that we don't send an onSessionEnded signal while the session is still alive.
+                handler.notifyTabWillCloseAndReopenWithSessionReuse();
+            }
+        }
+        minimizationManager.dismiss();
+        // Synchronously retire tabs and release the orchestrator before the caller launches a
+        // replacement switcher; otherwise onStopWithNative() may run after the new switcher's
+        // createTabModel() has excluded this finishing activity's tabs from mPersistedTabs while
+        // switchToTab() skips finishing activities.
+        if (mAppTabModelOrchestrator != null && mTabController != null && isFinishing()) {
+            mTabController.retainTabsOnFinish();
+        }
+        return true;
     }
 
     private CustomTabMinimizationManagerHolder getCustomTabMinimizationManagerHolder() {

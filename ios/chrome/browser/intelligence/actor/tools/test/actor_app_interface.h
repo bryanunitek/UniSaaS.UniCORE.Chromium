@@ -24,22 +24,38 @@ typedef NS_ENUM(NSInteger, ActorAppInterfaceErrorCode) {
   ActorToolExecutionResultNoMainFrame = 6,
 };
 
+// Called with the decoded screenshot bytes of a tab observation, or nil on
+// failure.
+typedef void (^TabScreenshotCompletion)(NSData* screenshot);
+
 // App interface to interact with the ActorService from integration tests.
 @interface ActorAppInterface : NSObject
 
-// Executes an Action defined by the serialized `actionProto`.
-// The `completion` block is called when the action finishes or fails.
+// Stops any tasks previously created via `ActorAppInterface`, then executes an
+// Action defined by the serialized `actionProto` on a new task. The
+// `completion` block runs when the action finishes or fails, and the task stays
+// active until the next call or `+stopAllTasks`.
 + (void)executeActionWithProto:(NSData*)actionProto
                     completion:(void (^)(NSError* error))completion;
 
-// Executes a list of Actions defined by the serialized `actionsProto`.
-// The `completion` block is called when all actions finish or any action fails.
+// Stops any tasks previously created via `ActorAppInterface`, then executes a
+// list of Actions defined by the serialized `actionsProto` on a new task. The
+// `completion` block runs when all actions finish or any action fails, and the
+// task stays active until the next call or `+stopAllTasks`.
 + (void)executeActionsWithProto:(NSData*)actionsProto
                      completion:(void (^)(NSError* error))completion;
 
-// Fetches the latest Annotated Page Content (APC) via the PageContextWrapper
-// and returns the serialized optimization_guide::proto::PageContext.
-+ (NSData*)fetchLatestAPC;
+// Fetches the latest Annotated Page Content (APC) and a tab screenshot via the
+// PageContextWrapper, then calls `completion` with the serialized
+// optimization_guide::proto::PageContext, or nil on failure.
++ (void)fetchLatestAPCWithCompletion:(void (^)(NSData* apcData))completion;
+
+// Observes the current tab like an actor task does and calls `completion` with
+// the decoded screenshot bytes of the observation, or nil on failure. Only one
+// observation may be in flight at a time; `+stopAllTasks` cancels an in-flight
+// observation without invoking `completion`.
++ (void)observeCurrentTabScreenshotWithCompletion:
+    (TabScreenshotCompletion)completion;
 
 // Waits for page stability in the current main frame and invokes `completion`.
 + (void)waitForPageStabilityWithCompletion:(void (^)(NSError* error))completion;

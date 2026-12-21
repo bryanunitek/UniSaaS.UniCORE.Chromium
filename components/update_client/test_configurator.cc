@@ -232,7 +232,7 @@ scoped_refptr<CrxCache> TestConfigurator::GetCrxCache() const {
 
 std::optional<base::FilePath> TestConfigurator::GetDownloadCacheRoot() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  return std::nullopt;
+  return download_cache_root_;
 }
 
 #if BUILDFLAG(CHROME_FOR_TESTING)
@@ -299,6 +299,12 @@ void TestConfigurator::SetCrxDownloaderFactory(
   crx_downloader_factory_ = crx_downloader_factory;
 }
 
+void TestConfigurator::SetUnzipperFactory(
+    scoped_refptr<UnzipperFactory> unzip_factory) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  unzip_factory_ = std::move(unzip_factory);
+}
+
 void TestConfigurator::SetIsMachineExternallyManaged(
     std::optional<bool> is_machine_externally_managed) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -320,6 +326,12 @@ void TestConfigurator::SetUpdaterStateProvider(
 void TestConfigurator::SetProdId(const std::string& prod_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   prod_id_ = prod_id;
+}
+
+void TestConfigurator::SetDownloadCacheRoot(
+    std::optional<base::FilePath> download_cache_root) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  download_cache_root_ = std::move(download_cache_root);
 }
 
 }  // namespace update_client

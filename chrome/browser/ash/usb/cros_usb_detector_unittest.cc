@@ -26,6 +26,7 @@
 #include "chrome/browser/ash/crostini/crostini_test_helper.h"
 #include "chrome/browser/ash/crostini/fake_crostini_features.h"
 #include "chrome/browser/ash/guest_os/guest_id.h"
+#include "chrome/browser/ash/guest_os/guest_os_pref_names.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "chromeos/ash/components/dbus/chunneld/chunneld_client.h"
@@ -458,6 +459,40 @@ TEST_F(CrosUsbDetectorTest, NotificationNotShownForWacomDevices) {
   base::RunLoop().RunUntilIdle();
   notification = GetNotification(notification_id);
   ASSERT_FALSE(notification);
+}
+
+TEST_F(CrosUsbDetectorTest, NotificationNotShownForVideoInterface) {
+  ConnectToDeviceManager();
+  base::RunLoop().RunUntilIdle();
+
+  // Composite webcam with a vendor-specific interface alongside video/audio/HID
+  // (e.g. Logitech MX Brio) should not trigger a passthrough notification.
+  scoped_refptr<device::FakeUsbDeviceInfo> webcam = CreateTestDeviceFromCodes(
+      USB_CLASS_MISC, {InterfaceCodes(USB_CLASS_VIDEO, 0x01, 0x00),
+                       InterfaceCodes(USB_CLASS_VIDEO, 0x02, 0x00),
+                       InterfaceCodes(USB_CLASS_HID, 0x00, 0x00),
+                       InterfaceCodes(USB_CLASS_VENDOR_SPEC, 0xff, 0x00),
+                       InterfaceCodes(USB_CLASS_AUDIO, 0x01, 0x00),
+                       InterfaceCodes(USB_CLASS_AUDIO, 0x02, 0x00)});
+
+  crostini::FakeCrostiniFeatures crostini_features;
+  crostini_features.set_enabled(true);
+  device_manager_.AddDevice(webcam);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(
+      GetNotification(CrosUsbDetector::MakeNotificationId(webcam->guid())));
+  EXPECT_EQ(1U, cros_usb_detector_->GetShareableDevices().size());
+
+  // Pure video class device should also not trigger a notification.
+  scoped_refptr<device::FakeUsbDeviceInfo> video_only =
+      CreateTestDeviceOfClass(USB_CLASS_VIDEO);
+  device_manager_.AddDevice(video_only);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(
+      GetNotification(CrosUsbDetector::MakeNotificationId(video_only->guid())));
+  EXPECT_EQ(2U, cros_usb_detector_->GetShareableDevices().size());
 }
 
 TEST_F(CrosUsbDetectorTest, NotificationControlledByPolicy) {
@@ -1366,6 +1401,53 @@ TEST_F(CrosUsbDetectorTest, DetachDeviceOnContainerDeleted) {
   EXPECT_FALSE(GetSingleGuestPort().has_value());
   device_info = GetSingleDeviceInfo();
   EXPECT_FALSE(device_info.shared_guest_id.has_value());
+}
+
+TEST_F(CrosUsbDetectorTest,
+       PersistedDeviceNotAutoAttachedWhenPersistentPassthroughDisabled) {
+  ConnectToDeviceManager();
+  base::RunLoop().RunUntilIdle();
+
+  profile()->GetPrefs()->SetBoolean(
+      guest_os::prefs::kGuestOsUSBPersistentPassthroughEnabled, false);
+  base::DictValue persisted;
+  persisted.Set("1:2:002", "UNKNOWN:VM1:");
+  profile()->GetPrefs()->SetDict(
+      guest_os::prefs::kGuestOsUSBPersistentPassthroughDevices,
+      std::move(persisted));
+
+  auto device = base::MakeRefCounted<device::FakeUsbDeviceInfo>(
+      1, 2, kManufacturerName, kProductName_1, "002");
+  device_manager_.AddDevice(device);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(0, fake_concierge_client_->attach_usb_device_call_count());
+  EXPECT_FALSE(GetSingleDeviceInfo().shared_guest_id.has_value());
+  EXPECT_TRUE(
+      GetNotification(CrosUsbDetector::MakeNotificationId(device->guid())));
+
+  // Positive control: enabling persistent passthrough auto-attaches the same
+  // persisted entry and suppresses the notification.
+  device_manager_.RemoveDevice(device);
+  base::RunLoop().RunUntilIdle();
+
+  std::optional<vm_tools::concierge::AttachUsbDeviceResponse> attach_response;
+  attach_response.emplace();
+  attach_response->set_success(true);
+  attach_response->set_guest_port(0);
+  fake_concierge_client_->set_attach_usb_device_response(
+      std::move(attach_response));
+
+  profile()->GetPrefs()->SetBoolean(
+      guest_os::prefs::kGuestOsUSBPersistentPassthroughEnabled, true);
+  device_manager_.AddDevice(device);
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_EQ(1, fake_concierge_client_->attach_usb_device_call_count());
+  ASSERT_TRUE(GetSingleDeviceInfo().shared_guest_id.has_value());
+  EXPECT_EQ("VM1", GetSingleDeviceInfo().shared_guest_id->vm_name);
+  EXPECT_FALSE(
+      GetNotification(CrosUsbDetector::MakeNotificationId(device->guid())));
 }
 
 }  // namespace ash

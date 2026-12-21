@@ -25,13 +25,15 @@ BASE_DECLARE_FEATURE(kGooglePayViaAndroidIntents);
 // omitted from the isReadyToPayRequest. See: https://crbug.com/1406655.
 BASE_DECLARE_FEATURE(kOmitParametersInReadyToPay);
 
-// If enabled, the payment details update service reconnects to the Android
-// payment app when the connection is lost unexpectedly.
-BASE_DECLARE_FEATURE(kReconnectOnLostConnectionToUpdatePaymentDetailsService);
-
 // If enabled, browser bound keys for Secure Payment Confirmation can be stored
-// in a Trusted Execution Environment (TEE) on devices without StrongBox.
+// in a Trusted Execution Environment (TEE) on Android 12+ devices without
+// StrongBox (and on Android 10-11 if the PreS flag below is also enabled).
 BASE_DECLARE_FEATURE(kSecurePaymentConfirmationBbksAllowTeeStorage);
+
+// If enabled alongside kSecurePaymentConfirmationBbksAllowTeeStorage, browser
+// bound keys for Secure Payment Confirmation can also be stored in a Trusted
+// Execution Environment (TEE) on Android 10-11 devices without StrongBox.
+BASE_DECLARE_FEATURE(kSecurePaymentConfirmationBbksAllowTeeStoragePreS);
 
 // If enabled, then Clank displays an alert dialog with the content of the
 // IS_READY_TO_PAY intent, whenever Clank fires this intent.
@@ -40,10 +42,6 @@ BASE_DECLARE_FEATURE(kShowReadyToPayDebugInfo);
 // If enabled, surface the wallet error code from payment app response intents
 // in the payment error message.
 BASE_DECLARE_FEATURE(kSurfaceWalletErrorCodeFromIntent);
-
-// If enabled, PaymentRequest looks up the UPDATE_PAYMENT_DETAILS intent filter
-// in the payment app.
-BASE_DECLARE_FEATURE(kUpdatePaymentDetailsIntentFilterInPaymentApp);
 
 }  // namespace android
 }  // namespace payments

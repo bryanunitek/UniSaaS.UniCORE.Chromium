@@ -135,8 +135,10 @@ id<GREYMatcher> SelectAllButton() {
 
 // Returns a matcher for the scrim view on the tab search.
 id<GREYMatcher> VisibleSearchScrim() {
+  // On folded iPhone Duo, the opaque trailing vertical sidebar
+  // and software keyboard reduce visibility of the scrim to ~49.97%.
   return grey_allOf(grey_accessibilityID(kTabGridScrimIdentifier),
-                    grey_minimumVisiblePercent(0.5), nil);
+                    grey_minimumVisiblePercent(0.35), nil);
 }
 
 // Returns a matcher for the search bar text field containing `searchText`.
@@ -2487,7 +2489,7 @@ TAG_SMOKE_TEST(TabGridTestCase, testCloseAll);
 // in another window currently displaying tab grid, the tab is opened.
 - (void)testOpenSearchedTabFromAnotherWindowWhenTabGridIsVisible {
   if (![ChromeEarlGrey areMultipleWindowsSupported]) {
-    EARL_GREY_TEST_DISABLED(@"Multiple windows can't be opened.");
+    EARL_GREY_TEST_SKIPPED(@"Multiple windows can't be opened.");
   }
 
   // Loads regular tab 1 on the first window.

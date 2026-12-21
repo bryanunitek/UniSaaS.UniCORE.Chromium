@@ -330,12 +330,6 @@ void GlobalFeatures::PreMainMessageLoopRun() {
         GetUserDataFactory().CreateInstance<GlassFrameService>(
             *g_browser_process, *g_browser_process);
   }
-  // This runs after the process singleton is acquired, so a browser process
-  // that hands off to a running one and exits never registers the service.
-  // Unlike the profile registry, the service also starts for a non-default
-  // user data directory, under that directory's own name.
-  local_actuation_service_ =
-      browser_actuator::LocalActuationService::MaybeCreate();
 #endif
 
   if (base::FeatureList::IsEnabled(
@@ -351,6 +345,16 @@ void GlobalFeatures::PreMainMessageLoopRun() {
     account_manager_facade_android_ = CreateAccountManagerFacadeAndroid();
   }
 #endif  // BUILDFLAG(IS_ANDROID)
+}
+
+void GlobalFeatures::PostBrowserStart() {
+#if BUILDFLAG(IS_MAC)
+  // Start after `PreProfileInit()`, startup cloud policy enrollment, and
+  // `ProcessSingleton` unlock so Mach requests cannot observe profiles or
+  // Local State before enterprise policies are applied.
+  local_actuation_service_ =
+      browser_actuator::LocalActuationService::MaybeCreate();
+#endif
 }
 
 void GlobalFeatures::PostMainMessageLoopRun() {
@@ -419,6 +423,16 @@ void GlobalFeatures::PostDestroyThreads() {
   // since its infobar manager observes GlobalBrowserCollection.
   startup_launch_manager_.reset();
 #endif  // BUILDFLAG(IS_WIN)
+#if BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
+  // Shut down the installer before Local State and ComponentUpdateService tear
+  // down so its component manager, pref registrar, and download progress
+  // trackers drop raw_ptrs, while keeping the installer and observer list alive
+  // until `~GlobalFeatures()` so late profile teardown can still call
+  // `RemoveObserver()`.
+  if (on_device_translation_installer_) {
+    on_device_translation_installer_->Shutdown();
+  }
+#endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 }
 
 std::unique_ptr<system_permission_settings::PlatformHandle>

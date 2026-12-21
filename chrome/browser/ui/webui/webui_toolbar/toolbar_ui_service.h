@@ -61,7 +61,8 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
     virtual void OnPageInitialized() = 0;
     virtual void InvokePinnedToolbarAction(
         toolbar_ui_api::mojom::PinnedToolbarAction action_id) = 0;
-    virtual void OnLocationBarFocusWithinChanged(bool focused) = 0;
+    virtual void OnLocationBarFocusWithinChanged(
+        toolbar_ui_api::mojom::LocationBarFocusWithin focus_within) = 0;
     virtual void MovePinnedToolbarAction(
         toolbar_ui_api::mojom::PinnedToolbarAction action_id,
         int32_t target_index) = 0;
@@ -83,9 +84,6 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
         toolbar_ui_api::mojom::LhsChipIdentifier identifier) = 0;
     virtual void OnLhsChipPointerExited(
         toolbar_ui_api::mojom::LhsChipIdentifier identifier) = 0;
-    virtual void OnLhsChipFocusChanged(
-        toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-        bool focused) = 0;
     virtual void OnLhsChipExpandAnimationEnded(
         toolbar_ui_api::mojom::LhsChipIdentifier identifier) = 0;
     virtual void OnLhsChipCollapseAnimationEnded(
@@ -111,6 +109,9 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
     virtual void ShowExtensionContextMenu(
         extensions_bar::mojom::ExtensionActionIdPtr id,
         ui::mojom::MenuSourceType source) = 0;
+    virtual void UpdateExtensionHoverCard(
+        const std::optional<std::string>& extension_id,
+        toolbar_ui_api::mojom::ExtensionHoverCardUpdateType update_type) = 0;
     virtual base::expected<
         toolbar_ui_api::mojom::AdjustOmniboxTextForCopyResultPtr,
         mojo_base::mojom::ErrorPtr>
@@ -174,7 +175,8 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
       OnPageActionChipShowingChangedCallback callback) override;
   void InvokePinnedToolbarAction(
       toolbar_ui_api::mojom::PinnedToolbarAction action_id) override;
-  void OnLocationBarFocusWithinChanged(bool focused) override;
+  void OnLocationBarFocusWithinChanged(
+      toolbar_ui_api::mojom::LocationBarFocusWithin focus_within) override;
   void MovePinnedToolbarAction(
       toolbar_ui_api::mojom::PinnedToolbarAction action_id,
       int32_t target_index) override;
@@ -195,9 +197,6 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
       toolbar_ui_api::mojom::LhsChipIdentifier identifier) override;
   void OnLhsChipPointerExited(
       toolbar_ui_api::mojom::LhsChipIdentifier identifier) override;
-  void OnLhsChipFocusChanged(
-      toolbar_ui_api::mojom::LhsChipIdentifier identifier,
-      bool focused) override;
   void OnLhsChipExpandAnimationEnded(
       toolbar_ui_api::mojom::LhsChipIdentifier identifier) override;
   void OnLhsChipCollapseAnimationEnded(
@@ -223,6 +222,9 @@ class ToolbarUIService : public toolbar_ui_api::mojom::ToolbarUIService {
       extensions_bar::mojom::ExtensionActionIdPtr id) override;
   void ShowExtensionContextMenu(extensions_bar::mojom::ExtensionActionIdPtr id,
                                 ui::mojom::MenuSourceType source) override;
+  void UpdateExtensionHoverCard(
+      const std::optional<std::string>& extension_id,
+      toolbar_ui_api::mojom::ExtensionHoverCardUpdateType update_type) override;
   void AdjustOmniboxTextForCopy(
       const std::u16string& text,
       int32_t selection_start,

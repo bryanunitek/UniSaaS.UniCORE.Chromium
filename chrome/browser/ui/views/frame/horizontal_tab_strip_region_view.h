@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "build/buildflag.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
@@ -26,14 +27,10 @@ class NewTabButton;
 }
 
 namespace views {
-class ActionViewController;
 class Button;
 }
-class NewTabButton;
 class TabStripActionContainer;
 class TabStripComboButton;
-class TabStrip;
-class TabStripScrollContainer;
 
 // Container for the tabstrip and the other views sharing space with it -
 // with the exception of the caption buttons.
@@ -73,6 +70,8 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
   TabStripComboButton* combo_button() { return combo_button_; }
 
   // TabStripRegionView:
+  agents::AgentToolbarButtonsContainer* GetAgentToolbarButtonsContainer()
+      override;
   void InitializeTabStrip() override;
   void ResetTabStrip() override;
   gfx::Size GetMinimumSize() const override;
@@ -103,12 +102,16 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
   void OnDragEntered(const ui::DropTargetEvent& event) override;
   int OnDragUpdated(const ui::DropTargetEvent& event) override;
   void OnDragExited() override;
-  void SetTabStripObserver(TabStripObserver* observer) override;
   views::View* GetTabStripView() override;
   TabHoverCardController* GetHoverCardController() override;
   std::unique_ptr<ExpandOnHoverLock> GetExpandOnHoverLock(
       ExpandOnHoverLockType lock_type) override;
   void OnGlassFrameEligibilityChanged(bool is_eligible) override;
+
+  // TabHoverCardHost:
+  int GetShowDelayWidth(
+      const HoverCardAnchorTarget* anchor_target) const override;
+  bool IsTabStripFocused() const override;
 
   bool HasLeadingButtons() const;
 
@@ -128,19 +131,16 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
 
   raw_ptr<BrowserView> browser_view_ = nullptr;
   raw_ptr<TabStripActionContainer> tab_strip_action_container_ = nullptr;
-  raw_ptr<views::View> tab_strip_container_ = nullptr;
   raw_ptr<views::View> reserved_grab_handle_space_ = nullptr;
   raw_ptr<TabStrip> tab_strip_ = nullptr;
-  raw_ptr<TabStripScrollContainer> tab_strip_scroll_container_ = nullptr;
   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
   raw_ptr<views::Button> new_tab_button_ = nullptr;
-
-  std::unique_ptr<views::ActionViewController> action_view_controller_;
 
   const base::CallbackListSubscription subscription_ =
       ui::TouchUiController::Get()->RegisterCallback(base::BindRepeating(
           &HorizontalTabStripRegionViewOld::UpdateButtonBorders,
           base::Unretained(this)));
+  base::CallbackListSubscription reserved_glic_width_subscription_;
 };
 
 class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
@@ -166,6 +166,8 @@ class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
   views::Button* new_tab_button_for_testing();
 
   // TabStripRegionView:
+  agents::AgentToolbarButtonsContainer* GetAgentToolbarButtonsContainer()
+      override;
   gfx::Size GetMinimumSize() const override;
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override;
@@ -188,10 +190,9 @@ class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
   raw_ptr<shared::NewTabButton> new_tab_button_ = nullptr;
 
-  std::unique_ptr<views::ActionViewController> action_view_controller_;
-
   base::CallbackListSubscription subscription_;
   base::CallbackListSubscription new_tab_button_pressed_subscription_;
+  base::CallbackListSubscription reserved_glic_width_subscription_;
 };
 
 using HorizontalTabStripRegionView = HorizontalTabStripRegionViewOld;

@@ -25,10 +25,15 @@ import static org.mockito.Mockito.when;
 import static org.chromium.chrome.browser.tabwindow.TabWindowManager.INVALID_WINDOW_ID;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.ActivityManager.AppTask;
+import android.app.ActivityManager.RecentTaskInfo;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+
+import androidx.test.core.app.ApplicationProvider;
 
 import org.junit.After;
 import org.junit.Before;
@@ -43,13 +48,17 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowContextImpl;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Callback;
 import org.chromium.base.DeviceInfo;
+import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.IntentUtils;
+import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -58,9 +67,11 @@ import org.chromium.base.test.util.UserActionTester;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.TestChromeTabbedActivity;
 import org.chromium.chrome.browser.app.tab_activity_glue.ReparentingTabsTask;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.incognito.IncognitoUtilsJni;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
@@ -69,9 +80,12 @@ import org.chromium.chrome.browser.multiwindow.MultiWindowMetricsUtils.MoveToWin
 import org.chromium.chrome.browser.multiwindow.TabbedStartupWindowPolicyDelegate.StartupMode;
 import org.chromium.chrome.browser.price_tracking.PriceTrackingFeatures;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.profiles.ProfileResolver;
 import org.chromium.chrome.browser.profiles.ProfileResolverJni;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
+import org.chromium.chrome.browser.profiles.TestProfile;
+import org.chromium.chrome.browser.profiles.TestProfileProvider;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
@@ -90,6 +104,7 @@ import org.chromium.url.JUnitTestGURLs;
 
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
@@ -101,30 +116,6 @@ import java.util.List;
     ChromeFeatureList.INCOGNITO_AS_WINDOW_FULL_SCREEN
 })
 public class MultiInstanceOrchestratorImplUnitTest {
-    // Minimal test subclass to stub ChromeTabbedActivity methods and record onNewIntent without
-    // full native/tab model initialization.
-    private static class TestChromeTabbedActivity extends ChromeTabbedActivity {
-        private boolean mIsIncognitoWindow;
-        private TabModelSelector mTabModelSelector;
-        private Intent mLastNewIntent;
-
-        @Override
-        public boolean isIncognitoWindow() {
-            return mIsIncognitoWindow;
-        }
-
-        @Override
-        public TabModelSelector getTabModelSelector() {
-            return mTabModelSelector;
-        }
-
-        @Override
-        @SuppressWarnings("MissingSuperCall")
-        public void onNewIntent(Intent newIntent, Intent oldIntent) {
-            mLastNewIntent = newIntent;
-        }
-    }
-
     private static final int SOURCE_WINDOW_ID = 0;
     private static final int DEST_WINDOW_ID = 1;
     private static final int NONEXISTENT_INSTANCE_ID = 14;
@@ -133,7 +124,10 @@ public class MultiInstanceOrchestratorImplUnitTest {
             "Android.MultiWindowMode.MoveToWindow.Result";
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule public FakeTimeTestRule mFakeTimeTestRule = new FakeTimeTestRule();
 
+    @Mock private ActivityManager mActivityManager;
+    @Mock private IncognitoUtils.Natives mIncognitoUtilsJniMock;
     @Mock private MultiInstanceManagerApi31 mMultiInstanceManager1;
     @Mock private MultiInstanceManagerApi31 mMultiInstanceManager2;
     @Mock private TabReparentingDelegate mTabReparentingDelegate;
@@ -166,7 +160,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
         mActivity = Robolectric.buildActivity(Activity.class).get();
         mTabbedActivity1 = Robolectric.buildActivity(TestChromeTabbedActivity.class).get();
         mTabbedActivity1.setInitializedForTesting(true);
-        mTabbedActivity1.mTabModelSelector = mTabModelSelector1;
+        mTabbedActivity1.setTabModelSelector(mTabModelSelector1);
         mTabbedActivity2 = Robolectric.buildActivity(TestChromeTabbedActivity.class).get();
         mTabbedActivity2.setInitializedForTesting(true);
         mMultiInstanceOrchestrator = MultiInstanceOrchestratorImpl.getInstance();
@@ -406,6 +400,140 @@ public class MultiInstanceOrchestratorImplUnitTest {
         assertTrue(
                 intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
         assertFalse(ProfileTokenUtils.hasProfileToken(intent));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testFocusExistingWindowOrCreateNewForProfile_focusesExistingRegularWindow() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestProfile profile1 = TestProfile.createRegular("Profile 1");
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+        createProfileWindow(1, 20, SupportedProfileType.REGULAR, profile1);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, profile1, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager).moveTaskToFront(/* taskId= */ 20, /* flags= */ 0);
+        assertNull(Shadows.shadowOf(sourceWindow).getNextStartedActivity());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testFocusExistingWindowOrCreateNewForProfile_picksMostRecentlyAccessedWindow() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestProfile profile1 = TestProfile.createRegular("Profile 1");
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+        createProfileWindow(1, 20, SupportedProfileType.REGULAR, profile1);
+        createProfileWindow(2, 21, SupportedProfileType.REGULAR, profile1);
+
+        mFakeTimeTestRule.advanceMillis(1000);
+        ChromeMultiInstancePersistentStore.writeLastAccessedTime(/* instanceId= */ 1);
+        mFakeTimeTestRule.advanceMillis(1000);
+        ChromeMultiInstancePersistentStore.writeLastAccessedTime(/* instanceId= */ 2);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, profile1, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager).moveTaskToFront(/* taskId= */ 21, /* flags= */ 0);
+        assertNull(Shadows.shadowOf(sourceWindow).getNextStartedActivity());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testFocusExistingWindowOrCreateNewForProfile_noMatchingRegularWindow_createsNew() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestProfile profile1 = TestProfile.createRegular("Profile 1");
+        stubProfileToken(profile1, "profile-1-token");
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+        // Incognito window for profile1 should not be focused when targeting a regular window.
+        createProfileWindow(1, 20, SupportedProfileType.OFF_THE_RECORD, profile1);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, profile1, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager, never()).moveTaskToFront(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(sourceWindow).getNextStartedActivity();
+        assertNotNull(intent);
+        assertFalse(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true));
+        assertTrue(ProfileTokenUtils.hasProfileToken(intent));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testFocusExistingWindowOrCreateNewForProfile_sameActivity_noOp() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, defaultProfile, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager, never()).moveTaskToFront(anyInt(), anyInt());
+        assertNull(Shadows.shadowOf(sourceWindow).getNextStartedActivity());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        ChromeFeatureList.INCOGNITO_MODE_FORCED_ANDROID
+    })
+    public void
+            testFocusExistingWindowOrCreateNewForProfile_forcedIncognito_focusesIncognitoWindow() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        IncognitoUtilsJni.setInstanceForTesting(mIncognitoUtilsJniMock);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestProfile profile1 = TestProfile.createRegular("Profile 1");
+        when(mIncognitoUtilsJniMock.getIncognitoModeForced(profile1)).thenReturn(true);
+
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+        createProfileWindow(1, 20, SupportedProfileType.OFF_THE_RECORD, profile1);
+        createProfileWindow(2, 21, SupportedProfileType.REGULAR, profile1);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, profile1, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager).moveTaskToFront(/* taskId= */ 20, /* flags= */ 0);
+        assertNull(Shadows.shadowOf(sourceWindow).getNextStartedActivity());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        ChromeFeatureList.INCOGNITO_MODE_FORCED_ANDROID
+    })
+    public void
+            testFocusExistingWindowOrCreateNewForProfile_forcedIncognito_createsIncognitoWindow() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        IncognitoUtilsJni.setInstanceForTesting(mIncognitoUtilsJniMock);
+        TestProfile defaultProfile = TestProfile.createRegular("Default");
+        TestProfile profile1 = TestProfile.createRegular("Profile 1");
+        when(mIncognitoUtilsJniMock.getIncognitoModeForced(profile1)).thenReturn(true);
+        stubProfileToken(profile1, "profile-1-token");
+
+        TestChromeTabbedActivity sourceWindow =
+                createProfileWindow(0, 10, SupportedProfileType.REGULAR, defaultProfile);
+        createProfileWindow(1, 20, SupportedProfileType.REGULAR, profile1);
+
+        assertTrue(
+                mMultiInstanceOrchestrator.focusExistingWindowOrCreateNewForProfile(
+                        sourceWindow, profile1, NewWindowAppSource.ACCOUNT_MENU));
+        verify(mActivityManager, never()).moveTaskToFront(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(sourceWindow).getNextStartedActivity();
+        assertNotNull(intent);
+        assertTrue(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+        assertTrue(ProfileTokenUtils.hasProfileToken(intent));
     }
 
     @Test
@@ -1308,11 +1436,9 @@ public class MultiInstanceOrchestratorImplUnitTest {
                 /* isIncognito= */ false);
 
         // Verify.
-        assertNotNull(mTabbedActivity1.mLastNewIntent);
-        assertEquals(
-                "Uri data is incorrect.",
-                mUrlParams.getUrl(),
-                mTabbedActivity1.mLastNewIntent.getData().toString());
+        Intent intent = mTabbedActivity1.getLastNewIntent();
+        assertNotNull(intent);
+        assertEquals("Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
     }
 
     @Test
@@ -1337,7 +1463,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
                 /* openInTabGroup= */ true);
 
         // Verify.
-        Intent intent = mTabbedActivity2.mLastNewIntent;
+        Intent intent = mTabbedActivity2.getLastNewIntent();
         assertNotNull(intent);
         assertEquals("Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
         List<String> extraUrls =
@@ -1375,7 +1501,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
                 /* openInTabGroup= */ false);
 
         // Verify.
-        Intent intent = mTabbedActivity2.mLastNewIntent;
+        Intent intent = mTabbedActivity2.getLastNewIntent();
         assertNotNull(intent);
         assertEquals("Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
         List<String> extraUrls =
@@ -1412,7 +1538,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
                 /* openInTabGroup= */ false);
 
         // Verify.
-        Intent intent = mTabbedActivity2.mLastNewIntent;
+        Intent intent = mTabbedActivity2.getLastNewIntent();
         assertNotNull(intent);
         assertEquals("Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
         assertTrue(
@@ -1728,6 +1854,114 @@ public class MultiInstanceOrchestratorImplUnitTest {
         verify(mTabbedStartupWindowPolicyDelegate, never()).onWindowClosed(anyInt());
     }
 
+    @Test
+    public void
+            testOnActivityStateChange_destroyed_finishingLastTabbedActivityInTask_recordsTask() {
+        mTabbedActivity1.setTaskId(5);
+        mTabbedActivity2.setTaskId(6);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.CREATED);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity2, ActivityState.CREATED);
+        mTabbedActivity1.finish();
+
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.DESTROYED);
+
+        assertTrue(isTabbedTaskClosed(5));
+        assertFalse(isTabbedTaskClosed(6));
+    }
+
+    @Test
+    public void testOnActivityStateChange_destroyed_nonFinishingTabbedActivity_doesNotRecordTask() {
+        mTabbedActivity1.setTaskId(5);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.CREATED);
+
+        // Destroy without finishing (e.g. configuration change recreation).
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.DESTROYED);
+
+        assertFalse(isTabbedTaskClosed(5));
+    }
+
+    @Test
+    public void testOnActivityStateChange_destroyed_otherTabbedActivityInTask_doesNotRecordTask() {
+        mTabbedActivity1.setTaskId(5);
+        mTabbedActivity2.setTaskId(5);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.CREATED);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity2, ActivityState.CREATED);
+        mTabbedActivity1.finish();
+
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.DESTROYED);
+
+        assertFalse(isTabbedTaskClosed(5));
+    }
+
+    @Test
+    public void testOnActivityStateChange_created_clearsClosedTask() {
+        mTabbedActivity1.setTaskId(5);
+        mTabbedActivity2.setTaskId(5);
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.CREATED);
+        mTabbedActivity1.finish();
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity1, ActivityState.DESTROYED);
+        assertTrue(isTabbedTaskClosed(5));
+
+        // A new tabbed activity is launched in the lingering task.
+        ApplicationStatus.onStateChangeForTesting(mTabbedActivity2, ActivityState.CREATED);
+
+        assertFalse(isTabbedTaskClosed(5));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_prunesClosedTasksNotInRecents() {
+        MultiInstanceOrchestratorImpl orchestrator = getOrchestratorImpl();
+        orchestrator.onTabbedTaskClosed(5);
+        orchestrator.onTabbedTaskClosed(6);
+        // Task 6 has already left Recents.
+        setRecentTabbedTasks(5);
+
+        assertFalse(mMultiInstanceOrchestrator.mayHaveUnloadedIncognitoTabs());
+
+        assertTrue(isTabbedTaskClosed(5));
+        assertFalse(isTabbedTaskClosed(6));
+    }
+
+    @Test
+    public void testMayHaveUnloadedIncognitoTabs_excludesClosedTaskLingeringInRecents() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        // A tabbed task with no live activity and no persisted state fails safe as unloaded.
+        setRecentTabbedTasks(42);
+        assertTrue(mMultiInstanceOrchestrator.mayHaveUnloadedIncognitoTabs());
+
+        // Once its last tabbed activity finished in this process, it is no longer unloaded.
+        getOrchestratorImpl().onTabbedTaskClosed(42);
+        assertFalse(mMultiInstanceOrchestrator.mayHaveUnloadedIncognitoTabs());
+    }
+
+    private MultiInstanceOrchestratorImpl getOrchestratorImpl() {
+        return (MultiInstanceOrchestratorImpl) mMultiInstanceOrchestrator;
+    }
+
+    private boolean isTabbedTaskClosed(int taskId) {
+        return getOrchestratorImpl().isTabbedTaskClosedForTesting(taskId);
+    }
+
+    private static void setRecentTabbedTasks(int... taskIds) {
+        Context context = ApplicationProvider.getApplicationContext();
+        List<AppTask> appTasks = new ArrayList<>();
+        for (int taskId : taskIds) {
+            RecentTaskInfo info = new RecentTaskInfo();
+            info.taskId = taskId;
+            info.baseIntent =
+                    new Intent()
+                            .setComponent(
+                                    new ComponentName(
+                                            context, ChromeTabbedActivity.class.getName()));
+            AppTask appTask = mock(AppTask.class);
+            when(appTask.getTaskInfo()).thenReturn(info);
+            appTasks.add(appTask);
+        }
+        ActivityManager activityManager =
+                (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        Shadows.shadowOf(activityManager).setAppTasks(appTasks);
+    }
+
     private void doTestOpenUrlInOtherWindowWithIncognitoWindowingEnabled(
             boolean isIncognito,
             boolean preferNew,
@@ -1756,11 +1990,10 @@ public class MultiInstanceOrchestratorImplUnitTest {
             verifyNewWindowIntentForUrlLaunch(startedIntent, isIncognito);
             verify(navParams, never()).destroy();
         } else if (isIncognito || numOtherEligibleWindows == 1) {
-            assertNotNull(mTabbedActivity2.mLastNewIntent);
+            Intent intent = mTabbedActivity2.getLastNewIntent();
+            assertNotNull(intent);
             assertEquals(
-                    "Uri data is incorrect.",
-                    mUrlParams.getUrl(),
-                    mTabbedActivity2.mLastNewIntent.getData().toString());
+                    "Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
             verify(navParams, never()).destroy();
         } else {
             ArgumentCaptor<Callback<InstanceInfo>> callbackCaptor = MockitoHelper.callbackCaptor();
@@ -1772,11 +2005,10 @@ public class MultiInstanceOrchestratorImplUnitTest {
             callbackCaptor
                     .getValue()
                     .onResult(getTestInstanceInfo(DEST_WINDOW_ID, /* isIncognito= */ false));
-            assertNotNull(mTabbedActivity2.mLastNewIntent);
+            Intent intent = mTabbedActivity2.getLastNewIntent();
+            assertNotNull(intent);
             assertEquals(
-                    "Uri data is incorrect.",
-                    mUrlParams.getUrl(),
-                    mTabbedActivity2.mLastNewIntent.getData().toString());
+                    "Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
             verify(navParams, never()).destroy();
 
             // Also verify dismissal (null result) destroys AdditionalNavigationParams.
@@ -1820,11 +2052,10 @@ public class MultiInstanceOrchestratorImplUnitTest {
             assertNotNull(startedIntent);
             verifyNewWindowIntentForUrlLaunch(startedIntent, /* isIncognitoWindow= */ true);
         } else {
-            assertNotNull(mTabbedActivity2.mLastNewIntent);
+            Intent intent = mTabbedActivity2.getLastNewIntent();
+            assertNotNull(intent);
             assertEquals(
-                    "Uri data is incorrect.",
-                    mUrlParams.getUrl(),
-                    mTabbedActivity2.mLastNewIntent.getData().toString());
+                    "Uri data is incorrect.", mUrlParams.getUrl(), intent.getData().toString());
         }
     }
 
@@ -1926,6 +2157,32 @@ public class MultiInstanceOrchestratorImplUnitTest {
         }
     }
 
+    private TestChromeTabbedActivity createProfileWindow(
+            int windowId,
+            int taskId,
+            @SupportedProfileType int supportedProfileType,
+            Profile regularProfile) {
+        OneshotSupplierImpl<ProfileProvider> supplier = new OneshotSupplierImpl<>();
+        supplier.set(new TestProfileProvider(regularProfile, /* offTheRecordProfile= */ null));
+        TestChromeTabbedActivity activity =
+                Robolectric.buildActivity(TestChromeTabbedActivity.class).get();
+        activity.setWindowId(windowId);
+        activity.setTaskId(taskId);
+        activity.setSupportedProfileType(supportedProfileType);
+        activity.setProfileProviderSupplier(supplier);
+        ShadowContextImpl shadowContext = Shadow.extract(activity.getBaseContext());
+        shadowContext.setSystemService(Context.ACTIVITY_SERVICE, mActivityManager);
+        ApplicationStatus.onStateChangeForTesting(activity, ActivityState.CREATED);
+        return activity;
+    }
+
+    private static void stubProfileToken(Profile regularProfile, String token) {
+        ProfileResolver.Natives resolverNatives = mock(ProfileResolver.Natives.class);
+        ProfileResolverJni.setInstanceForTesting(resolverNatives);
+        when(resolverNatives.tokenizeProfileToBytes(regularProfile))
+                .thenReturn(token.getBytes(StandardCharsets.UTF_8));
+    }
+
     private static void createActiveInstances(
             int count, @SupportedProfileType int profileType, int startId) {
         for (int i = startId; i < startId + count; i++) {
@@ -1946,7 +2203,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
 
     private void configureInstancesForOtherWindowTests(
             boolean isIncognito, boolean atInstanceLimit, int numOtherEligibleWindows) {
-        mTabbedActivity1.mIsIncognitoWindow = isIncognito;
+        mTabbedActivity1.setIsIncognitoWindow(isIncognito);
 
         int numInstances = numOtherEligibleWindows + 1;
         if (atInstanceLimit) {
@@ -1960,7 +2217,7 @@ public class MultiInstanceOrchestratorImplUnitTest {
                             ? SupportedProfileType.REGULAR
                             : SupportedProfileType.OFF_THE_RECORD,
                     /* startId= */ DEST_WINDOW_ID);
-            mTabbedActivity2.mIsIncognitoWindow = !isIncognito;
+            mTabbedActivity2.setIsIncognitoWindow(!isIncognito);
         }
 
         // This will overwrite instance state for mTabbedActivity1 and mTabbedActivity2.

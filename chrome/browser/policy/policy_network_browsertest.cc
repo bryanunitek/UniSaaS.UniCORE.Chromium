@@ -8,6 +8,7 @@
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span_reader.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -95,7 +96,6 @@
 #include <optional>
 
 #include "base/byte_size.h"
-#include "base/files/file_path.h"
 #include "base/numerics/safe_conversions.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/generated_code_cache_settings.h"
@@ -1462,6 +1462,90 @@ IN_PROC_BROWSER_TEST_F(DNSInterceptionChecksEnabledPolicyTest,
       local_state->GetString(prefs::kLastKnownIntranetRedirectOrigin).empty());
 }
 
+class WPADQuickCheckEnabledPolicyTest
+    : public PolicyTest,
+      public ::testing::WithParamInterface<bool> {
+ public:
+  bool quick_check_enabled() const { return GetParam(); }
+
+  void SetUpInProcessBrowserTestFixture() override {
+    PolicyTest::SetUpInProcessBrowserTestFixture();
+    PolicyMap policies;
+    SetPolicy(&policies, key::kWPADQuickCheckEnabled,
+              base::Value(quick_check_enabled()));
+    UpdateProviderPolicy(policies);
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(WPADQuickCheckEnabledPolicyTest,
+                       SetsPacQuickCheckEnabled) {
+  PrefService* local_state = g_browser_process->local_state();
+  EXPECT_TRUE(local_state->IsManagedPreference(prefs::kQuickCheckEnabled));
+  EXPECT_EQ(quick_check_enabled(),
+            local_state->GetBoolean(prefs::kQuickCheckEnabled));
+
+  network::mojom::NetworkContextParamsPtr system_context_params =
+      g_browser_process->system_network_context_manager()
+          ->CreateDefaultNetworkContextParams();
+  EXPECT_EQ(quick_check_enabled(),
+            system_context_params->pac_quick_check_enabled);
+
+  network::mojom::NetworkContextParams profile_context_params;
+  cert_verifier::mojom::CertVerifierCreationParams cert_params;
+  ProfileNetworkContextServiceFactory::GetForContext(
+      chrome_test_utils::GetProfile(this))
+      ->ConfigureNetworkContextParams(/*in_memory=*/false, base::FilePath(),
+                                      &profile_context_params, &cert_params);
+  EXPECT_EQ(quick_check_enabled(),
+            profile_context_params.pac_quick_check_enabled);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         WPADQuickCheckEnabledPolicyTest,
+                         ::testing::Bool());
+
 }  // namespace
+
+class BasicAuthOverHttpPolicyTest : public PolicyTest {
+ protected:
+  void SetUpOnMainThread() override {
+    PolicyTest::SetUpOnMainThread();
+    const base::FilePath data_dir(FILE_PATH_LITERAL("chrome/test/data"));
+    http_server_.AddDefaultHandlers(data_dir);
+    https_server_.AddDefaultHandlers(data_dir);
+    ASSERT_TRUE(http_server_.Start());
+    ASSERT_TRUE(https_server_.Start());
+  }
+
+  void SetBasicAuthOverHttpEnabled(bool enabled) {
+    PolicyMap policies;
+    SetPolicy(&policies, key::kBasicAuthOverHttpEnabled, base::Value(enabled));
+    UpdateProviderPolicy(policies);
+    content::FlushNetworkServiceInstanceForTesting();
+  }
+
+  // Loads a page that sends a Basic auth XHR with valid credentials, and
+  // returns the page title, which holds the XHR status.
+  std::u16string FetchWithBasicAuth(const net::EmbeddedTestServer& server) {
+    EXPECT_TRUE(NavigateToUrl(
+        server.GetURL("/login/xhr_with_credentials.html#secret"), this));
+    return chrome_test_utils::GetActiveWebContents(this)->GetTitle();
+  }
+
+  net::EmbeddedTestServer http_server_;
+  net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
+};
+
+IN_PROC_BROWSER_TEST_F(BasicAuthOverHttpPolicyTest, BlocksBasicAuthOnHttp) {
+  EXPECT_TRUE(GetLocalStateBooleanPref(prefs::kBasicAuthOverHttpEnabled));
+
+  SetBasicAuthOverHttpEnabled(false);
+  EXPECT_FALSE(GetLocalStateBooleanPref(prefs::kBasicAuthOverHttpEnabled));
+  EXPECT_EQ(u"status=401", FetchWithBasicAuth(http_server_));
+  EXPECT_EQ(u"status=200", FetchWithBasicAuth(https_server_));
+
+  SetBasicAuthOverHttpEnabled(true);
+  EXPECT_EQ(u"status=200", FetchWithBasicAuth(http_server_));
+}
 
 }  // namespace policy

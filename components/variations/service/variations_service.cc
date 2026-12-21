@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <string_view>
@@ -27,6 +28,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_functions.h"
@@ -53,6 +55,8 @@
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
+#include "components/variations/client_filterable_state.h"
+#include "components/variations/entropy_provider.h"
 #include "components/variations/experiment_group_ids.h"
 #include "components/variations/field_trial_internals_utils.h"
 #include "components/variations/hashing.h"
@@ -64,6 +68,7 @@
 #include "components/variations/study_filtering.h"
 #include "components/variations/variations_associated_data.h"
 #include "components/variations/variations_crash_keys.h"
+#include "components/variations/variations_features.h"
 #include "components/variations/variations_safe_seed_store.h"
 #include "components/variations/variations_seed_processor.h"
 #include "components/variations/variations_seed_simulator.h"
@@ -102,6 +107,28 @@ bool TrialHasGoogleWebExperimentId(std::string_view trial_name) {
     }
   }
   return false;
+}
+
+// Copies only the subset of `seed` needed by
+// `SimulateAndApplyRuntimeMutableChanges()` so the full seed can be moved to
+// the background simulation without copying non-mutable studies on the UI
+// thread.
+VariationsSeed ExtractRuntimeMutableSeed(const VariationsSeed& seed) {
+  VariationsSeed runtime_mutable_seed;
+  if (!std::ranges::any_of(seed.study(), [](const Study& study) {
+        return study.runtime_mutable();
+      })) {
+    return runtime_mutable_seed;
+  }
+  runtime_mutable_seed.set_serial_number(seed.serial_number());
+  runtime_mutable_seed.set_version(seed.version());
+  *runtime_mutable_seed.mutable_layers() = seed.layers();
+  for (const Study& study : seed.study()) {
+    if (study.runtime_mutable()) {
+      *runtime_mutable_seed.add_study() = study;
+    }
+  }
+  return runtime_mutable_seed;
 }
 
 // Constants used for encrypting the if-none-match header if we are retrieving a
@@ -822,6 +849,7 @@ void VariationsService::DoFetchFromURL(const GURL& url,
             "Requests are made periodically while Google Chrome is running."
           data: "The operating system name."
           destination: GOOGLE_OWNED_SERVICE
+          api_service_name: "clientservices.googleapis.com"
         }
         policy {
           cookies_allowed: NO
@@ -932,16 +960,29 @@ void VariationsService::OnSeedStoreResult(bool is_delta_compressed,
     RecordSuccessfulFetchNewSeed();
 
     // Do a simulation to determine if there are any kill-switches that would be
-    // activated by this seed on the next session.
-    PerformSimulationWithVersion(seed, client_->GetVersionForSimulation());
-
-    // Do a simulation to determine and apply any runtime mutable changes to the
-    // the current session.
+    // activated by this seed on the next session, and if enabled, apply any
+    // runtime mutable changes to the current session.
     // TODO(crbug.com/482450632): See if there is logic that can be consolidated
-    // between this and `PerformSimulationWithVersion()` above (which is used
-    // for badging killswitches).
+    // between `SimulateAndApplyRuntimeMutableChanges()` and
+    // `PerformSimulationWithVersion()` (which is used for badging
+    // killswitches).
+    const bool offload_simulation =
+        base::FeatureList::IsEnabled(kOffThreadVariationsSeedPostProcessing);
     if (base::FeatureList::IsEnabled(kVariationsRuntimeMutability)) {
-      SimulateAndApplyRuntimeMutableChanges(std::move(seed));
+      if (offload_simulation) {
+        VariationsSeed runtime_mutable_seed = ExtractRuntimeMutableSeed(seed);
+        PerformSimulationOffThreadWithVersion(
+            std::move(seed), client_->GetVersionForSimulation());
+        SimulateAndApplyRuntimeMutableChanges(std::move(runtime_mutable_seed));
+      } else {
+        PerformSimulationWithVersion(seed, client_->GetVersionForSimulation());
+        SimulateAndApplyRuntimeMutableChanges(std::move(seed));
+      }
+    } else if (offload_simulation) {
+      PerformSimulationOffThreadWithVersion(std::move(seed),
+                                            client_->GetVersionForSimulation());
+    } else {
+      PerformSimulationWithVersion(seed, client_->GetVersionForSimulation());
     }
 
     NotifySeedFetched();
@@ -1439,6 +1480,37 @@ void VariationsService::PerformSimulationWithVersion(
   NotifyExperimentChangesDetected(result);
 }
 
+void VariationsService::PerformSimulationOffThreadWithVersion(
+    VariationsSeed seed,
+    const base::Version& version) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  simulation_weak_ptr_factory_.InvalidateWeakPtrs();
+
+  if (!version.IsValid()) {
+    return;
+  }
+
+  std::unique_ptr<ClientFilterableState> client_state =
+      field_trial_creator_.GetClientFilterableStateForVersion(version);
+  client_state->EvaluateLazyCallbacks();
+  std::unique_ptr<const EntropyProviders> entropy_providers =
+      state_manager_->CreateEntropyProviders(
+          /*enable_limited_entropy_mode=*/true);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::TaskPriority::BEST_EFFORT},
+      base::BindOnce(
+          [](VariationsSeed seed,
+             std::unique_ptr<ClientFilterableState> client_state,
+             std::unique_ptr<const EntropyProviders> entropy_providers) {
+            return SimulateSeedStudies(seed, *client_state, *entropy_providers);
+          },
+          std::move(seed), std::move(client_state),
+          std::move(entropy_providers)),
+      base::BindOnce(&VariationsService::NotifyExperimentChangesDetected,
+                     simulation_weak_ptr_factory_.GetWeakPtr()));
+}
+
 VariationsService::RuntimeMutableChanges::RuntimeMutableChanges() = default;
 VariationsService::RuntimeMutableChanges::RuntimeMutableChanges(
     RuntimeMutableChanges&&) = default;
@@ -1604,6 +1676,15 @@ VariationsService::PrepareRuntimeMutableChanges(
     }
     controlling_trial_info = *controlling_trial_infos.begin();
   } else {
+    // Feature-less (no-op) runtime mutable studies are intentionally allowed
+    // without checking `EnableRuntimeMutability()` (e.g. for monitoring and
+    // evaluating saturation time). They cannot mutate any `base::Feature` and
+    // cannot override any feature-bearing startup trial because the
+    // `kControllingTrialHasOtherFeatures` check below enforces exact feature
+    // set equality. Non-overridden non-feature startup trials read directly
+    // via `FindFullName()` or `GetFieldTrialParamValue()` rely on seed config
+    // hygiene rather than a client-side opt-in.
+    //
     // For runtime experiments that do not specify any feature, we consider the
     // "controlling trial" (the trial that this experiment will ultimately be
     // overriding) to be the trial with the same name. It's possible there are
@@ -1696,6 +1777,11 @@ VariationsService::PrepareRuntimeMutableChanges(
     }
   } else {
     trial_to_override = nullptr;
+  }
+  // Do not override a trial that was manually forced at startup (e.g. via
+  // chrome://metrics-internals/#field-trials or --force-fieldtrials).
+  if (trial_to_override && trial_to_override->IsOverridden()) {
+    return base::unexpected(kControllingTrialIsOverridden);
   }
   // If there exists a trial with this runtime mutable trial's name, but we're
   // not overriding it, then we have a collision.
@@ -1841,9 +1927,15 @@ void VariationsService::SetSeedFetchingPaused(
   if (seed_fetching_paused_ == paused) {
     return;
   }
+  if (paused &&
+      (!base::FeatureList::IsEnabled(kVariationsRuntimeMutability) ||
+       local_state_->GetInteger(prefs::kVariationsRestrictionsByPolicy) !=
+           static_cast<int>(RestrictionPolicy::NO_RESTRICTIONS))) {
+    return;
+  }
   seed_fetching_paused_ = paused;
   DVLOG(1) << "Variations seed fetching " << (paused ? "paused" : "resumed");
-  if (!seed_fetching_paused_) {
+  if (!seed_fetching_paused_ && IsFetchingEnabled() && request_scheduler_) {
     FetchVariationsSeed();
   }
 }
@@ -1851,6 +1943,23 @@ void VariationsService::SetSeedFetchingPaused(
 bool VariationsService::IsSeedFetchingPaused() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return seed_fetching_paused_;
+}
+
+void VariationsService::SimulateAndApplyUploadedSeed(
+    base::PassKey<metrics::RuntimeMutableFeaturesHandlerBase> pass_key,
+    VariationsSeed seed) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!base::FeatureList::IsEnabled(kVariationsRuntimeMutability)) {
+    return;
+  }
+  // Uploaded seeds are unsigned, so reject them whenever enterprise policy
+  // restricts variations (e.g. CRITICAL_ONLY or ALL); otherwise an unsigned
+  // seed could mark arbitrary studies as Study::CRITICAL.
+  if (local_state_->GetInteger(prefs::kVariationsRestrictionsByPolicy) !=
+      static_cast<int>(RestrictionPolicy::NO_RESTRICTIONS)) {
+    return;
+  }
+  SimulateAndApplyRuntimeMutableChanges(std::move(seed));
 }
 
 VariationsSource VariationsService::GetVariationsSource() const {

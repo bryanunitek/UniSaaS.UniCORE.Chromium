@@ -7,6 +7,7 @@
 #include <utility>
 #include <variant>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/strings/utf_string_conversions.h"
@@ -24,7 +25,6 @@
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/animation/throb_animation.h"
 #include "ui/gfx/color_palette.h"
-#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/animation/ink_drop_highlight.h"
@@ -180,23 +180,6 @@ Button* Button::AsButton(views::View* view) {
   return nullptr;
 }
 
-// static
-Button::ButtonState Button::GetButtonStateFrom(ui::NativeTheme::State state) {
-  switch (state) {
-    case ui::NativeTheme::kDisabled:
-      return Button::STATE_DISABLED;
-    case ui::NativeTheme::kHovered:
-      return Button::STATE_HOVERED;
-    case ui::NativeTheme::kNormal:
-      return Button::STATE_NORMAL;
-    case ui::NativeTheme::kPressed:
-      return Button::STATE_PRESSED;
-    case ui::NativeTheme::kNumStates:
-      NOTREACHED();
-  }
-  return Button::STATE_NORMAL;
-}
-
 Button::~Button() = default;
 
 void Button::OnTooltipTextChanged(const std::u16string& old_tooltip_text) {
@@ -262,8 +245,11 @@ void Button::SetState(ButtonState state) {
   GetViewAccessibility().SetIsEnabled(state_ != STATE_DISABLED);
   GetViewAccessibility().SetIsHovered(state_ == STATE_HOVERED);
   UpdateAccessibleCheckedState();
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
   StateChanged(old_state);
+  CHECK(weak_this);
   OnPropertyChanged(&state_, PropertyEffects::kPaint);
+  CHECK(weak_this);
 }
 
 int Button::GetTag() const {

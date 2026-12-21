@@ -27,6 +27,7 @@
 #include "chromeos/ash/components/audio/audio_devices_pref_handler.h"
 #include "chromeos/ash/components/audio/audio_devices_pref_handler_stub.h"
 #include "chromeos/ash/components/audio/audio_selection_notification_handler.h"
+#include "chromeos/ash/components/audio/public/mojom/cros_audio_config.mojom-shared.h"
 #include "chromeos/ash/components/dbus/audio/audio_node.h"
 #include "chromeos/ash/components/dbus/audio/fake_cras_audio_client.h"
 #include "chromeos/ash/components/dbus/audio/voice_isolation_ui_appearance.h"
@@ -5554,10 +5555,11 @@ TEST_P(CrasAudioHandlerTest,
     EXPECT_TRUE(cras_audio_handler_->IsInputMutedBySecurityCurtain());
     EXPECT_TRUE(cras_audio_handler_->IsInputMuted());
 
-    // Stop force enabling input muting - the device should go to unmuted state.
+    // Stop force enabling input muting - the previous mute state should be
+    // restored.
     cras_audio_handler_->SetInputMuteLockedBySecurityCurtain(false);
     EXPECT_FALSE(cras_audio_handler_->IsInputMutedBySecurityCurtain());
-    EXPECT_FALSE(cras_audio_handler_->IsInputMuted());
+    EXPECT_EQ(cras_audio_handler_->IsInputMuted(), previous_value);
   }
 }
 

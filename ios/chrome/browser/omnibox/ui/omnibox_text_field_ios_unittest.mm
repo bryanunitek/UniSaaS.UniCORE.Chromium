@@ -11,7 +11,6 @@
 #import "base/strings/string_split.h"
 #import "base/test/allow_check_is_test_for_testing.h"
 #import "base/test/task_environment.h"
-#import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_text_field_paste_delegate.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_text_input_delegate.h"
 #import "ios/chrome/browser/shared/model/paths/paths.h"
@@ -27,6 +26,8 @@
 
 namespace {
 
+NSString* const kTestOmniboxText = @"omnibox test string";
+
 class OmniboxTextFieldIOSTest : public PlatformTest {
  protected:
   void SetUp() override {
@@ -35,9 +36,7 @@ class OmniboxTextFieldIOSTest : public PlatformTest {
     // This rect is fairly arbitrary. The text field just needs a non-zero width
     // so that the pre-edit label's text alignment can be tested.
     CGRect rect = CGRectMake(0, 0, 100, 20);
-    textfield_ = [[OmniboxTextFieldIOS alloc]
-              initWithFrame:rect
-        presentationContext:OmniboxPresentationContext::kLocationBar];
+    textfield_ = [[OmniboxTextFieldIOS alloc] initWithFrame:rect];
     root_view_controller_ = GetAnyKeyWindow().rootViewController;
     [root_view_controller_.view addSubview:textfield_];
   }
@@ -172,17 +171,16 @@ TEST_F(OmniboxTextFieldIOSTest, CopyInPreedit) {
 }
 
 TEST_F(OmniboxTextFieldIOSTest, CutInPreedit) {
-  id delegateMock = OCMProtocolMock(@protocol(OmniboxTextInputDelegate));
-  NSString* testString = @"omnibox test string";
-  [textfield_ setText:testString];
-  textfield_.omniboxTextInputDelegate = delegateMock;
+  OCMockObject<OmniboxTextInputDelegate>* mock_delegate =
+      OCMProtocolMock(@protocol(OmniboxTextInputDelegate));
+  textfield_.text = kTestOmniboxText;
+  textfield_.omniboxTextInputDelegate = mock_delegate;
   [textfield_ becomeFirstResponder];
   [textfield_ enterPreEditState];
   EXPECT_TRUE([textfield_ canPerformAction:@selector(cut:) withSender:nil]);
-  [delegateMock textInputDidCopy:textfield_];
+  OCMExpect([mock_delegate textInputDidCut:textfield_]);
   [textfield_ cut:nil];
-  EXPECT_NSEQ(textfield_.text, @"");
-  EXPECT_OCMOCK_VERIFY(delegateMock);
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that the accessibility value is the placeholder text when the text

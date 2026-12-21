@@ -73,7 +73,6 @@ found in the LICENSE file.
     <item type="id" name="switch_keyboard_focus_row" />
     <item type="id" name="switch_keyboard_focus_row_reverse" />
     <item type="id" name="tab_search" />
-    <item type="id" name="tab_search_side_ui" />
     <item type="id" name="task_manager" />
     <item type="id" name="toggle_bookmark_bar" />
     <item type="id" name="toggle_tab_strip_multiselect" />
@@ -285,7 +284,6 @@ found in the LICENSE file.
     <item type="id" name="passwords_and_autofill_parent_menu_id" />
     <item type="id" name="payment_methods_menu_id" />
     <item type="id" name="pin_tab_menu_id" />
-    <item type="id" name="preferences_id" />
     <item type="id" name="qr_code_menu_id" />
     <item type="id" name="quick_delete_divider_line_id" />
     <item type="id" name="quick_delete_menu_id" />

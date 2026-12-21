@@ -6,10 +6,13 @@
 
 #include <tuple>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
+#include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
@@ -29,6 +32,7 @@
 #include "components/enterprise/common/proto/connectors.pb.h"
 #include "components/enterprise/connectors/core/common.h"
 #include "components/enterprise/connectors/core/connectors_prefs.h"
+#include "components/enterprise/connectors/core/features.h"
 #include "components/enterprise/connectors/core/service_provider_config.h"
 #include "components/enterprise/isolated_mode/isolated_mode_features.h"
 #include "components/policy/core/common/policy_types.h"
@@ -38,10 +42,9 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
-#if BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_CHROMEOS)
 #include "base/files/file_path.h"
 #include "base/task/sequenced_task_runner.h"
-#include "components/enterprise/connectors/core/features.h"
 #include "components/policy/core/common/cloud/cloud_external_data_manager.h"
 #include "components/policy/core/common/cloud/cloud_policy_constants.h"
 #include "components/policy/core/common/cloud/machine_level_user_cloud_policy_manager.h"
@@ -51,7 +54,6 @@
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
-#include "base/strings/strcat.h"
 #include "chrome/browser/ash/login/users/fake_chrome_user_manager.h"
 #include "chrome/browser/ash/settings/device_settings_service.h"
 #include "chromeos/ash/components/dbus/session_manager/fake_session_manager_client.h"
@@ -391,15 +393,25 @@ TEST_F(ConnectorsServiceTest, RealtimeURLCheck) {
   EXPECT_TRUE(identifier.empty());
 }
 
-#if BUILDFLAG(IS_ANDROID)
-class ConnectorsServiceDomainAndroidTest
+#if !BUILDFLAG(IS_CHROMEOS)
+struct DomainTestParam {
+  AnalysisConnector connector;
+  raw_ref<const base::Feature> feature;
+  bool enabled;
+  const char* name;
+};
+
+// Feature-gated connectors only contribute the management domain while their
+// feature flag is on. Excluded on ChromeOS because GetDmToken() ignores
+// per-connector scope prefs there and GetManagementDomain() always returns the
+// account manager identity when a device DM token is present.
+class ConnectorsServiceDomainTest
     : public ConnectorsServiceTestBase,
-      public testing::WithParamInterface<bool> {
+      public testing::WithParamInterface<DomainTestParam> {
  public:
-  ConnectorsServiceDomainAndroidTest()
-      : ConnectorsServiceTestBase("test-user") {
-    scoped_feature_list_.InitWithFeatureState(kEnableBulkDataEntryAndroid,
-                                              GetParam());
+  ConnectorsServiceDomainTest() : ConnectorsServiceTestBase("test-user") {
+    scoped_feature_list_.InitWithFeatureState(*GetParam().feature,
+                                              GetParam().enabled);
   }
 
   void SetUp() override {
@@ -442,20 +454,53 @@ class ConnectorsServiceDomainAndroidTest
       machine_policy_manager_;
 };
 
-TEST_P(ConnectorsServiceDomainAndroidTest, BulkDataEntryManagementDomain) {
-  test::SetAnalysisConnector(profile_->GetPrefs(), BULK_DATA_ENTRY,
-                             R"({
-                               "service_provider": "google",
-                               "enable": [{"url_list": ["*"], "tags": ["dlp"]}]
-                             })",
+TEST_P(ConnectorsServiceDomainTest, ManagementDomain) {
+  static constexpr char kNetworkRequestPolicy[] = R"({
+    "audit": {"tab_domain": ["example.com"]},
+    "tags": ["dlp"]
+  })";
+  static constexpr char kAnalysisPolicy[] = R"({
+    "service_provider": "google",
+    "enable": [{"url_list": ["*"], "tags": ["dlp"]}]
+  })";
+  test::SetAnalysisConnector(profile_->GetPrefs(), GetParam().connector,
+                             GetParam().connector == NETWORK_REQUEST
+                                 ? kNetworkRequestPolicy
+                                 : kAnalysisPolicy,
                              /*machine_scope=*/true);
 
   auto* service = ConnectorsServiceFactory::GetForBrowserContext(profile_);
-  EXPECT_EQ(GetParam() ? "example.com" : "", service->GetManagementDomain());
+  EXPECT_EQ(GetParam().enabled ? "example.com" : "",
+            service->GetManagementDomain());
 }
 
-INSTANTIATE_TEST_SUITE_P(, ConnectorsServiceDomainAndroidTest, testing::Bool());
-#endif  // BUILDFLAG(IS_ANDROID)
+INSTANTIATE_TEST_SUITE_P(
+    ,
+    ConnectorsServiceDomainTest,
+    testing::Values(
+#if BUILDFLAG(IS_ANDROID)
+        DomainTestParam{BULK_DATA_ENTRY, raw_ref(kEnableBulkDataEntryAndroid),
+                        false, "BulkDataEntry"},
+        DomainTestParam{BULK_DATA_ENTRY, raw_ref(kEnableBulkDataEntryAndroid),
+                        true, "BulkDataEntry"},
+        DomainTestParam{FILE_ATTACHED,
+                        raw_ref(kEnableFileAttachedEnterpriseScanOnClank),
+                        false, "FileAttached"},
+        DomainTestParam{FILE_ATTACHED,
+                        raw_ref(kEnableFileAttachedEnterpriseScanOnClank), true,
+                        "FileAttached"},
+#endif
+        DomainTestParam{NETWORK_REQUEST,
+                        raw_ref(kEnableAuditOnlyNetworkRequestConnector), false,
+                        "NetworkRequest"},
+        DomainTestParam{NETWORK_REQUEST,
+                        raw_ref(kEnableAuditOnlyNetworkRequestConnector), true,
+                        "NetworkRequest"}),
+    [](const testing::TestParamInfo<DomainTestParam>& info) {
+      return base::StrCat(
+          {info.param.name, info.param.enabled ? "Enabled" : "Disabled"});
+    });
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 class ConnectorsServiceExemptURLsTest

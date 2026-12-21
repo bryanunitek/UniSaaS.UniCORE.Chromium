@@ -52,6 +52,10 @@ suite('HistoryListTest', function() {
     CrRouter.resetForTesting();
     testProxy = new TestHistoryBrowserProxy();
     BrowserProxyImpl.setInstance(testProxy);
+    // Don't depend on the browser-side default; tests that need action-level
+    // chat linkouts opt in via enableActionLevelChatLinkouts().
+    loadTimeData.overrideValues(
+        {isCriticalActionsActionLevelChatLinkoutsEnabled: false});
 
     app = document.createElement('history-app');
   });
@@ -872,7 +876,7 @@ suite('HistoryListTest', function() {
             id: 'action-123',
             label: 'Password filled',
             tooltip: 'Saved passwords',
-            linkoutUrl: 'chrome://password-manager',
+            serviceLinkoutUrl: 'chrome://password-manager',
             actionType: CriticalActionType.kCredentialAccess,
             canOpenChat: false,
             visitTime: new Date('2016-03-16T10:00:00'),
@@ -916,7 +920,7 @@ suite('HistoryListTest', function() {
         id: 'action-123',
         label: 'Downloaded item',
         tooltip: 'Downloads',
-        linkoutUrl: 'chrome://downloads',
+        serviceLinkoutUrl: 'chrome://downloads',
         actionType: CriticalActionType.kDownload,
         canOpenChat: true,
         visitTime: new Date('2016-03-16T10:00:00'),
@@ -972,7 +976,7 @@ suite('HistoryListTest', function() {
         id: 'action-123',
         label: 'Downloaded item',
         tooltip: 'Downloads',
-        linkoutUrl: 'chrome://downloads',
+        serviceLinkoutUrl: 'chrome://downloads',
         actionType: CriticalActionType.kDownload,
         canOpenChat: true,
         visitTime: new Date('2016-03-16T10:00:00'),
@@ -1018,7 +1022,7 @@ suite('HistoryListTest', function() {
         id: 'action-123',
         label: 'Downloaded item',
         tooltip: 'Downloads',
-        linkoutUrl: 'chrome://downloads',
+        serviceLinkoutUrl: 'chrome://downloads',
         actionType: CriticalActionType.kDownload,
         canOpenChat: true,
         visitTime: new Date('2016-03-16T10:00:00'),
@@ -1061,7 +1065,7 @@ suite('HistoryListTest', function() {
         id: 'action-123',
         label: 'Password filled',
         tooltip: 'Saved passwords',
-        linkoutUrl: 'chrome://password-manager',
+        serviceLinkoutUrl: 'chrome://password-manager',
         actionType: CriticalActionType.kCredentialAccess,
         canOpenChat: true,
         visitTime: new Date('2016-03-16T10:00:00'),
@@ -1089,6 +1093,204 @@ suite('HistoryListTest', function() {
     assertEquals('action-123', actionId);
     assertEquals(OpenConversationSource.kEntryMenu, source);
     assertFalse(element.$.errorToast.open);
+  });
+
+  // Enables critical actions with action-level chat linkouts. Returns a
+  // function that restores the overridden loadTimeData values.
+  function enableActionLevelChatLinkouts(): () => void {
+    const previousValues = {
+      isCriticalActionsEnabled:
+          loadTimeData.getBoolean('isCriticalActionsEnabled'),
+      isCriticalActionsChatLinkoutsEnabled:
+          loadTimeData.getBoolean('isCriticalActionsChatLinkoutsEnabled'),
+      isCriticalActionsActionLevelChatLinkoutsEnabled: loadTimeData.getBoolean(
+          'isCriticalActionsActionLevelChatLinkoutsEnabled'),
+    };
+    loadTimeData.overrideValues({
+      isCriticalActionsEnabled: true,
+      isCriticalActionsChatLinkoutsEnabled: true,
+      isCriticalActionsActionLevelChatLinkoutsEnabled: true,
+    });
+    return () => loadTimeData.overrideValues(previousValues);
+  }
+
+  test(
+      'GoToGeminiChatHiddenWhenActionLevelChatLinkoutsEnabled',
+      async function() {
+        const restoreFlags = enableActionLevelChatLinkouts();
+        try {
+          const historyEntry =
+              createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+          historyEntry.isActorVisit = true;
+          historyEntry.criticalActions = [
+            {
+              id: 'action-123',
+              label: 'Downloaded item',
+              tooltip: 'Downloads',
+              serviceLinkoutUrl: 'chrome://downloads',
+              actionType: CriticalActionType.kDownload,
+              canOpenChat: true,
+              visitTime: new Date('2016-03-16T10:00:00'),
+              isFirstInVisit: true,
+            },
+          ];
+          await finishSetup([historyEntry]);
+
+          const item = element.shadowRoot.querySelector('history-item');
+          assertTrue(!!item);
+          item.$.menuButton.click();
+          await microtasksFinished();
+
+          element.$.sharedMenu.get();
+          const goToGeminiChatButton =
+              element.shadowRoot.querySelector<HTMLElement>(
+                  '#menuGoToGeminiChatButton');
+          assertTrue(!!goToGeminiChatButton);
+          assertTrue(goToGeminiChatButton.hidden);
+
+          const reviewButton = element.shadowRoot.querySelector<HTMLElement>(
+              '#menuReviewGeminiActivityButton');
+          assertTrue(!!reviewButton);
+          assertTrue(reviewButton.hidden);
+
+          const hr = element.shadowRoot.querySelector<HTMLElement>('.hr');
+          assertTrue(!!hr);
+          assertTrue(hr.hidden);
+        } finally {
+          restoreFlags();
+        }
+      });
+
+  test('OpenCriticalActionChatFromRow', async function() {
+    const restoreFlags = enableActionLevelChatLinkouts();
+    try {
+      const historyEntry =
+          createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+      historyEntry.isActorVisit = true;
+      historyEntry.criticalActions = [
+        {
+          id: 'action-456',
+          label: 'Contact info filled',
+          tooltip: 'Go to contact info',
+          serviceLinkoutUrl: 'chrome://settings/addresses',
+          actionType: CriticalActionType.kFormFill,
+          canOpenChat: true,
+          visitTime: new Date('2016-03-16T10:00:00'),
+          isFirstInVisit: true,
+        },
+      ];
+      await finishSetup([historyEntry]);
+
+      const item = element.shadowRoot.querySelector('history-item');
+      assertTrue(!!item);
+      const expandButton =
+          item.shadowRoot.querySelector<HTMLElement>('#expand-button');
+      assertTrue(!!expandButton);
+      expandButton.click();
+      await microtasksFinished();
+
+      const openChatButton = item.shadowRoot.querySelector<HTMLElement>(
+          '.critical-action-chat-linkout-button');
+      assertTrue(!!openChatButton);
+      openChatButton.click();
+      await microtasksFinished();
+
+      const [actionId, source] =
+          await testProxy.handler.whenCalled('openCriticalActionConversation');
+      assertEquals('action-456', actionId);
+      assertEquals(OpenConversationSource.kCriticalActionRow, source);
+      assertFalse(element.$.errorToast.open);
+    } finally {
+      restoreFlags();
+    }
+  });
+
+  test('OpenCriticalActionChatShowsErrorToastOnFailure', async function() {
+    const restoreFlags = enableActionLevelChatLinkouts();
+    testProxy.handler.setResultFor(
+        'openCriticalActionConversation', Promise.resolve({
+          result: OpenConversationResult.kErrorInternal,
+        }));
+    try {
+      const historyEntry =
+          createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+      historyEntry.isActorVisit = true;
+      historyEntry.criticalActions = [
+        {
+          id: 'action-789',
+          label: 'Contact info filled',
+          tooltip: 'Go to contact info',
+          serviceLinkoutUrl: 'chrome://settings/addresses',
+          actionType: CriticalActionType.kFormFill,
+          canOpenChat: true,
+          visitTime: new Date('2016-03-16T10:00:00'),
+          isFirstInVisit: true,
+        },
+      ];
+      await finishSetup([historyEntry]);
+
+      const item = element.shadowRoot.querySelector('history-item');
+      assertTrue(!!item);
+      item.shadowRoot.querySelector<HTMLElement>('#expand-button')!.click();
+      await microtasksFinished();
+
+      assertFalse(element.$.errorToast.open);
+      item.shadowRoot
+          .querySelector<HTMLElement>(
+              '.critical-action-chat-linkout-button')!.click();
+      await microtasksFinished();
+
+      const [actionId, source] =
+          await testProxy.handler.whenCalled('openCriticalActionConversation');
+      assertEquals('action-789', actionId);
+      assertEquals(OpenConversationSource.kCriticalActionRow, source);
+      assertTrue(element.$.errorToast.open);
+    } finally {
+      restoreFlags();
+    }
+  });
+
+  test('OpenCriticalActionChatShowsErrorToastOnRejection', async function() {
+    const restoreFlags = enableActionLevelChatLinkouts();
+    // The Mojo call rejects when the page handler is disconnected. Create the
+    // rejection lazily so it isn't reported as unhandled before the call.
+    testProxy.handler.setResultMapperFor(
+        'openCriticalActionConversation',
+        () => Promise.reject(new Error('handler disconnected')));
+    try {
+      const historyEntry =
+          createHistoryEntry('2025-08-26 10:00', 'http://www.google.com');
+      historyEntry.isActorVisit = true;
+      historyEntry.criticalActions = [
+        {
+          id: 'action-790',
+          label: 'Contact info filled',
+          tooltip: 'Go to contact info',
+          serviceLinkoutUrl: 'chrome://settings/addresses',
+          actionType: CriticalActionType.kFormFill,
+          canOpenChat: true,
+          visitTime: new Date('2016-03-16T10:00:00'),
+          isFirstInVisit: true,
+        },
+      ];
+      await finishSetup([historyEntry]);
+
+      const item = element.shadowRoot.querySelector('history-item');
+      assertTrue(!!item);
+      item.shadowRoot.querySelector<HTMLElement>('#expand-button')!.click();
+      await microtasksFinished();
+
+      assertFalse(element.$.errorToast.open);
+      item.shadowRoot
+          .querySelector<HTMLElement>(
+              '.critical-action-chat-linkout-button')!.click();
+      await testProxy.handler.whenCalled('openCriticalActionConversation');
+      await microtasksFinished();
+
+      assertTrue(element.$.errorToast.open);
+    } finally {
+      restoreFlags();
+    }
   });
 
   test('DeleteDisabledWhilePending', async function() {
@@ -1612,6 +1814,116 @@ suite('HistoryListTest', function() {
         element.$.noResults.textContent.trim());
   });
   // </if>
+
+  test('NoEmptyStateFlashWhileClearingFilter', async function() {
+    loadTimeData.overrideValues({
+      isBrowsingHistoryFilterByActorEnabled: false,
+      isBrowsingHistoryFilterByDeviceEnabled: false,
+      isBrowsingHistoryFilterByTimePeriodEnabled: true,
+      isBrowsingHistoryFilterByDomainEnabled: false,
+    });
+    await finishSetup(TEST_HISTORY_RESULTS);
+    assertTrue(element.$.noResults.hidden);
+
+    // Apply a filter that returns no matching results. Wait for the updated
+    // queryState (`incremental: false`) to propagate before resolving, since
+    // `finishSetup()` leaves `queryState.incremental = true`.
+    const filterQuery = new PromiseResolver();
+    testProxy.handler.resetResolver('queryHistory');
+    testProxy.handler.setResultFor('queryHistory', filterQuery.promise);
+    app.fire('change-query', {
+      search: '',
+      timePeriodOptionId: TimePeriodOptionId.kYesterday,
+    });
+    await testProxy.handler.whenCalled('queryHistory');
+    await microtasksFinished();
+    filterQuery.resolve({
+      results: {info: createHistoryInfo(''), value: []},
+    });
+    await microtasksFinished();
+    assertFalse(element.$.noResults.hidden);
+    assertEquals(
+        loadTimeData.getString('noMatchingResults'),
+        element.$.noResults.textContent.trim());
+    // <if expr="not is_android">
+    assertEquals(null, element.$.noResults.querySelector('svg'));
+    // </if>
+
+    // Clear the filter while the new query is still in flight.
+    const pendingQuery = new PromiseResolver();
+    testProxy.handler.resetResolver('queryHistory');
+    testProxy.handler.setResultFor('queryHistory', pendingQuery.promise);
+    app.fire('change-query', {
+      search: '',
+      timePeriodOptionId: TimePeriodOptionId.kAllTime,
+    });
+    await testProxy.handler.whenCalled('queryHistory');
+    await microtasksFinished();
+
+    // While the query is in flight, "No results found" must stay visible and
+    // the empty-history message and illustration must not flash.
+    assertFalse(element.$.noResults.hidden);
+    assertEquals(
+        loadTimeData.getString('noMatchingResults'),
+        element.$.noResults.textContent.trim());
+    // <if expr="not is_android">
+    assertEquals(null, element.$.noResults.querySelector('svg'));
+    // </if>
+
+    // Once the query returns with results, the list replaces the empty state.
+    pendingQuery.resolve({
+      results: {info: createHistoryInfo(''), value: TEST_HISTORY_RESULTS},
+    });
+    await microtasksFinished();
+    assertTrue(element.$.noResults.hidden);
+    assertFalse(element.$.infiniteList.hidden);
+
+    // Repeat when history is genuinely empty: the empty-history message and
+    // illustration should appear only after the cleared-filter query returns.
+    const emptyFilterQuery = new PromiseResolver();
+    testProxy.handler.resetResolver('queryHistory');
+    testProxy.handler.setResultFor('queryHistory', emptyFilterQuery.promise);
+    app.fire('change-query', {
+      search: '',
+      timePeriodOptionId: TimePeriodOptionId.kYesterday,
+    });
+    await testProxy.handler.whenCalled('queryHistory');
+    await microtasksFinished();
+    emptyFilterQuery.resolve({
+      results: {info: createHistoryInfo(''), value: []},
+    });
+    await microtasksFinished();
+    assertFalse(element.$.noResults.hidden);
+    assertEquals(
+        loadTimeData.getString('noMatchingResults'),
+        element.$.noResults.textContent.trim());
+
+    const pendingEmptyQuery = new PromiseResolver();
+    testProxy.handler.resetResolver('queryHistory');
+    testProxy.handler.setResultFor('queryHistory', pendingEmptyQuery.promise);
+    app.fire('change-query', {
+      search: '',
+      timePeriodOptionId: TimePeriodOptionId.kAllTime,
+    });
+    await testProxy.handler.whenCalled('queryHistory');
+    await microtasksFinished();
+    assertFalse(element.$.noResults.hidden);
+    assertEquals(
+        loadTimeData.getString('noMatchingResults'),
+        element.$.noResults.textContent.trim());
+
+    pendingEmptyQuery.resolve({
+      results: {info: createHistoryInfo(''), value: []},
+    });
+    await microtasksFinished();
+    assertFalse(element.$.noResults.hidden);
+    assertEquals(
+        loadTimeData.getString('noResults'),
+        element.$.noResults.textContent.trim());
+    // <if expr="not is_android">
+    assertNotEquals(null, element.$.noResults.querySelector('svg'));
+    // </if>
+  });
 
   teardown(function() {
     app.fire('change-query', {search: ''});

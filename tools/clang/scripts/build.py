@@ -578,10 +578,9 @@ def GetLibXml2Dirs():
 def GetThirdPartyCMakeArgs(cc, cxx, cmake_sysroot, mac_deployment_target):
   """Returns the CMake args for building a third-party static library.
 
-  The library can then be linked into LLVM (see `BuildLibXml2` and
-  `BuildZStd`), or into other toolchain binaries (e.g. see
-  `//tools/rust/build_crubit.py`).  The caller has to add
-  `CMAKE_INSTALL_PREFIX` and the library-specific args.
+  The library can then be linked into LLVM (see `BuildLibXml2`, `BuildZStd`,
+  and `BuildMimalloc`).  The caller has to add `CMAKE_INSTALL_PREFIX` (when
+  installing) and the library-specific args.
   """
   cmake_args = [
     '-DCMAKE_C_COMPILER=' + cc,
@@ -1879,10 +1878,17 @@ def main():
     }
   elif sys.platform == 'win32':
     sysroot = os.path.dirname(os.path.dirname(GetWinSDKDir()))
+    # Pass LLVM_ENABLE_LLD=ON explicitly so HandleLLVMOptions.cmake sets
+    # LINKER_IS_LLD_LINK (and appends /winsysroot: to linker flags) even when
+    # cross-target CMake ABI detection fails before /winsysroot is configured
+    # (crbug.com/598247127).
+    # TODO: Remove once https://github.com/llvm/llvm-project/pull/248417 is
+    # rolled in.
     runtimes_triples_args['i386-pc-windows-msvc'] = {
       "args": [
         'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF',
         'LLVM_WINSYSROOT="%s"' % sysroot,
+        'LLVM_ENABLE_LLD=ON',
       ],
       "profile": True,
       "sanitizers": False,
@@ -1891,6 +1897,7 @@ def main():
       "args": [
         'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF',
         'LLVM_WINSYSROOT="%s"' % sysroot,
+        'LLVM_ENABLE_LLD=ON',
       ],
       "profile": True,
       "sanitizers": True,
@@ -1899,6 +1906,7 @@ def main():
       "args": [
         'LLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF',
         'LLVM_WINSYSROOT="%s"' % sysroot,
+        'LLVM_ENABLE_LLD=ON',
         # Can't run tests on x86 host.
         'LLVM_INCLUDE_TESTS=OFF',
       ],

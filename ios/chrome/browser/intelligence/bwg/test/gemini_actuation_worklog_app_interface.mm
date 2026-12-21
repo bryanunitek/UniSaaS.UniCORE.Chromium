@@ -5,13 +5,13 @@
 #import "ios/chrome/browser/intelligence/bwg/test/gemini_actuation_worklog_app_interface.h"
 
 #import <memory>
+#import <optional>
 #import <vector>
 
 #import "base/functional/bind.h"
 #import "base/memory/weak_ptr.h"
 #import "base/no_destructor.h"
 #import "base/strings/sys_string_conversions.h"
-#import "base/task/sequenced_task_runner.h"
 #import "base/test/ios/wait_util.h"
 #import "components/actor/core/task_source_info.h"
 #import "components/password_manager/core/browser/actor_login/actor_login_types.h"
@@ -29,6 +29,7 @@
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
+#import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/test/app/chrome_test_util.h"
 
 namespace {
@@ -87,9 +88,19 @@ base::WeakPtr<actor::EnterprisePolicyChecker> GetPolicyChecker() {
   [containerViewController
       setWorklogDisplayMode:ActuationWorklogDisplayModeCompact];
   [containerViewController setActuationActive:YES];
-  containerViewController.modalPresentationStyle =
-      UIModalPresentationFullScreen;
-  [coordinator.baseViewController presentViewController:containerViewController
+  // Pin the container to the safe area of a fullscreen host so the worklog does
+  // not sit under the status bar when presented without a header (unlike the
+  // real bottom sheet, which sits below the top safe area).
+  UIViewController* hostViewController = [[UIViewController alloc] init];
+  hostViewController.modalPresentationStyle = UIModalPresentationFullScreen;
+  [hostViewController addChildViewController:containerViewController];
+  UIView* hostView = hostViewController.view;
+  UIView* containerView = containerViewController.view;
+  containerView.translatesAutoresizingMaskIntoConstraints = NO;
+  [hostView addSubview:containerView];
+  AddSameConstraints(containerView, hostView.safeAreaLayoutGuide);
+  [containerViewController didMoveToParentViewController:hostViewController];
+  [coordinator.baseViewController presentViewController:hostViewController
                                                animated:NO
                                              completion:nil];
 }
@@ -153,29 +164,28 @@ base::WeakPtr<actor::EnterprisePolicyChecker> GetPolicyChecker() {
       actor::ActorServiceFactory::GetForProfile(profile);
   CHECK(actorService);
 
-  actor::ActorTaskId taskID = actorService->CreateTask(actor::ActorTaskOptions(
-      "Test Task",
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
-                            /*id=*/std::nullopt),
-      GetPolicyChecker()));
+  NSMutableArray<NSNumber*>* taskCreatedResults = [NSMutableArray array];
+  actor::ActorTaskId taskID = actorService->CreateTask(
+      actor::ActorTaskOptions(
+          "Test Task",
+          actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest),
+          GetPolicyChecker()),
+      base::BindOnce([](NSMutableArray<NSNumber*>* results, actor::ActorTaskId,
+                        bool success) { [results addObject:@(success)]; },
+                     taskCreatedResults));
   GetCreatedTaskIds().push_back(taskID);
 
   GeminiActuationWorklogTestHelper* worklogHelper =
       [GeminiActuationWorklogAppInterface sharedWorklogHelper];
   [worklogHelper startObservingTaskWithID:taskID actorService:actorService];
 
-  // Wait for the asynchronous task observer registration snapshot (which pushes
-  // the initial "Task started" item) to be delivered on this sequence before
-  // requesting the suggestion intervention.
-  __block BOOL snapshotDelivered = NO;
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(^{
-        snapshotDelivered = YES;
-      }));
+  // Wait for task creation to finish; the observer's registration snapshot is
+  // posted before the creation callback, so it has already been delivered.
   CHECK(base::test::ios::WaitUntilConditionOrTimeout(
       base::test::ios::kWaitForActionTimeout, ^bool {
-        return snapshotDelivered;
+        return taskCreatedResults.count > 0;
       }));
+  CHECK(taskCreatedResults.firstObject.boolValue);
 
   NSMutableArray<ActorFormSuggestion*>* suggestions = [NSMutableArray array];
   int64_t IDCounter = 1;

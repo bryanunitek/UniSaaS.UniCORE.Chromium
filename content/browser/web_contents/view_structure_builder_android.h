@@ -5,7 +5,9 @@
 #ifndef CONTENT_BROWSER_WEB_CONTENTS_VIEW_STRUCTURE_BUILDER_ANDROID_H_
 #define CONTENT_BROWSER_WEB_CONTENTS_VIEW_STRUCTURE_BUILDER_ANDROID_H_
 
-#include "base/android/jni_android.h"
+#include <string>
+#include <vector>
+
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -14,9 +16,9 @@ namespace content {
 
 void ViewStructureBuilder_populateViewStructureNode(
     JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node,
-    base::android::JavaRef<jstring> text,
+    jni_zero::JavaRef<jobject> obj,
+    jni_zero::JavaRef<jobject> node,
+    jni_zero::JavaRef<jstring> text,
     bool has_selection,
     JniIntWrapper sel_start,
     JniIntWrapper sel_end,
@@ -27,13 +29,13 @@ void ViewStructureBuilder_populateViewStructureNode(
     bool italic,
     bool underline,
     bool line_through,
-    base::android::JavaRef<jstring> class_name,
+    jni_zero::JavaRef<jstring> class_name,
     JniIntWrapper child_count);
 
 void ViewStructureBuilder_setViewStructureNodeBounds(
     JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node,
+    jni_zero::JavaRef<jobject> obj,
+    jni_zero::JavaRef<jobject> node,
     bool is_root_node,
     JniIntWrapper parent_relative_left,
     JniIntWrapper parent_relative_top,
@@ -50,29 +52,28 @@ void ViewStructureBuilder_setViewStructureNodeBounds(
 
 void ViewStructureBuilder_setViewStructureNodeHtmlInfo(
     JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node,
-    base::android::JavaRef<jstring> html_tag,
-    base::android::JavaRef<jstring> css_display,
-    base::android::JavaRef<jobjectArray> html_attributes);
+    jni_zero::JavaRef<jobject> obj,
+    jni_zero::JavaRef<jobject> node,
+    jni_zero::JavaRef<jstring> html_tag,
+    jni_zero::JavaRef<jstring> css_display,
+    const std::vector<std::vector<std::u16string>>& html_attributes);
 
 void ViewStructureBuilder_setViewStructureNodeHtmlMetadata(
     JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node,
-    base::android::JavaRef<jobjectArray> metadata_strings);
+    jni_zero::JavaRef<jobject> obj,
+    jni_zero::JavaRef<jobject> node,
+    jni_zero::JavaRef<jobjectArray> metadata_strings);
 
 void ViewStructureBuilder_commitViewStructureNode(
     JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node);
+    jni_zero::JavaRef<jobject> obj,
+    jni_zero::JavaRef<jobject> node);
 
-base::android::ScopedJavaLocalRef<jobject>
-ViewStructureBuilder_addViewStructureNodeChild(
-    JNIEnv* env,
-    base::android::JavaRef<jobject> obj,
-    base::android::JavaRef<jobject> node,
-    JniIntWrapper index);
+jni_zero::ScopedJavaLocalRef<jobject>
+ViewStructureBuilder_addViewStructureNodeChild(JNIEnv* env,
+                                               jni_zero::JavaRef<jobject> obj,
+                                               jni_zero::JavaRef<jobject> node,
+                                               JniIntWrapper index);
 
 }  // namespace content
 

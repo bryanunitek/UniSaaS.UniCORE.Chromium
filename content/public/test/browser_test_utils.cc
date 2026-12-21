@@ -57,6 +57,7 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/browser/file_system/file_system_manager_impl.h"
 #include "content/browser/file_system_access/file_system_access_manager_impl.h"
+#include "content/browser/media/media_web_contents_observer.h"
 #include "content/browser/process_lock.h"
 #include "content/browser/renderer_host/cross_process_frame_connector.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
@@ -178,6 +179,10 @@
 #include "base/notreached.h"
 #include "content/browser/browser_main_loop.h"
 #include "content/browser/media/media_keys_listener_manager_impl.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
+#include "content/test/browser_test_utils_internal_mac.h"
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -1290,6 +1295,8 @@ void SimulateMouseEvent(WebContents* web_contents,
           .SetInputStateLookup(std::move(*g_saved_input_state_lookup));
     }
   }
+#elif BUILDFLAG(IS_MAC)
+  UpdateSimulatedMousePressForDragForTesting(web_contents, type, button);
 #endif
 
   web_contents_impl->GetInputEventRouter()->RouteMouseEvent(rwhvb, &mouse_event,
@@ -2476,6 +2483,14 @@ void FetchHistogramsFromChildProcesses() {
       // be prempted by the normal timeout.
       TestTimeouts::action_max_timeout());
   run_loop.Run();
+}
+
+void FlushMediaPlayersForTesting(WebContents* web_contents) {
+  CHECK(web_contents);
+  if (auto* observer = static_cast<WebContentsImpl*>(web_contents)
+                           ->media_web_contents_observer()) {
+    observer->FlushMediaPlayersForTesting();  // IN-TEST
+  }
 }
 
 void SetupCrossSiteRedirector(net::EmbeddedTestServer* embedded_test_server) {

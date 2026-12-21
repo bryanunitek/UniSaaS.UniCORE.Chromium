@@ -13,6 +13,7 @@
 #include <limits>
 #include <optional>
 
+#include "base/check.h"
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
@@ -24,6 +25,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_macros_local.h"
+#include "base/notreached.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_view_util.h"
@@ -31,6 +33,7 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "crypto/hash.h"
+#include "net/base/cache_type.h"
 #include "net/base/hash_value.h"
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
@@ -254,6 +257,59 @@ using simple_util::GetFileIndexFromStreamIndex;
 BASE_FEATURE(kSimpleCachePrefetchExperiment,
              "SimpleCachePrefetchExperiment2",
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, generated code caches stop supporting stream 2 (`_1`) and
+// sparse (`_s`) data, so SimpleCache never opens or deletes those files for
+// them.
+BASE_FEATURE(kSimpleCacheCodeCacheSkipStream2AndSparse,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, shader caches stop supporting stream 2 (`_1`) and sparse
+// (`_s`) data, and app caches stop supporting sparse data. App caches keep
+// stream 2, which CacheStorage and ServiceWorker use.
+BASE_FEATURE(kSimpleCacheAppShaderSkipUnusedStreams,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool SimpleCacheSupportsStream2(net::CacheType cache_type) {
+  switch (cache_type) {
+    case net::GENERATED_BYTE_CODE_CACHE:
+    case net::GENERATED_NATIVE_CODE_CACHE:
+    case net::GENERATED_WEBUI_BYTE_CODE_CACHE:
+      return !base::FeatureList::IsEnabled(
+          kSimpleCacheCodeCacheSkipStream2AndSparse);
+    case net::SHADER_CACHE:
+      return !base::FeatureList::IsEnabled(
+          kSimpleCacheAppShaderSkipUnusedStreams);
+    case net::DISK_CACHE:
+      // HTTP cache no longer uses stream 2 (replaced by generated code caches),
+      // but upgraded profiles may still have leftover `_1` files on disk.
+      return true;
+    case net::MEMORY_CACHE:
+    case net::REMOVED_MEDIA_CACHE:
+    case net::APP_CACHE:
+      return true;
+  }
+  NOTREACHED();
+}
+
+bool SimpleCacheSupportsSparse(net::CacheType cache_type) {
+  switch (cache_type) {
+    case net::GENERATED_BYTE_CODE_CACHE:
+    case net::GENERATED_NATIVE_CODE_CACHE:
+    case net::GENERATED_WEBUI_BYTE_CODE_CACHE:
+      return !base::FeatureList::IsEnabled(
+          kSimpleCacheCodeCacheSkipStream2AndSparse);
+    case net::APP_CACHE:
+    case net::SHADER_CACHE:
+      return !base::FeatureList::IsEnabled(
+          kSimpleCacheAppShaderSkipUnusedStreams);
+    case net::DISK_CACHE:
+    case net::MEMORY_CACHE:
+    case net::REMOVED_MEDIA_CACHE:
+      return true;
+  }
+  NOTREACHED();
+}
 
 const char kSimpleCachePrefetchDiskCacheOnlyParam[] = "PrefetchDiskCacheOnly";
 // If enabled, limits the SimpleCachePrefetchExperiment to the DISK_CACHE cache
@@ -558,7 +614,7 @@ int SimpleSynchronousEntry::DeleteEntryFilesInternal(
     BackendFileOperations* file_operations) {
   base::TimeTicks start = base::TimeTicks::Now();
   const bool deleted_well =
-      DeleteFilesForEntryHash(path, entry_hash, file_operations);
+      DeleteFilesForEntryHash(path, cache_type, entry_hash, file_operations);
   SIMPLE_CACHE_UMA(TIMES, "DiskDoomLatency", cache_type,
                    base::TimeTicks::Now() - start);
   return deleted_well ? net::OK : net::ERR_FAILED;
@@ -601,7 +657,8 @@ int SimpleSynchronousEntry::DoomInternal(BackendFileOperations* file_operations,
       FilePath new_name =
           path_.AppendASCII(GetSparseFilenameFromEntryFileKey(entry_file_key_));
       ok = file_operations->ReplaceFile(old_name, new_name, &out_error) && ok;
-    } else if (sparse_file_may_be_unchecked) {
+    } else if (sparse_file_may_be_unchecked &&
+               SimpleCacheSupportsSparse(cache_type_)) {
       FilePath to_delete =
           path_.AppendASCII(GetSparseFilenameFromEntryFileKey(orig_key));
       ok = file_operations->DeleteFile(to_delete,
@@ -625,12 +682,13 @@ int SimpleSynchronousEntry::DoomInternal(BackendFileOperations* file_operations,
 // static
 int SimpleSynchronousEntry::TruncateEntryFiles(
     const base::FilePath& path,
+    net::CacheType cache_type,
     uint64_t entry_hash,
     std::unique_ptr<UnboundBackendFileOperations> unbound_file_operations) {
   auto file_operations = unbound_file_operations->Bind(
       base::SequencedTaskRunner::GetCurrentDefault());
-  const bool deleted_well =
-      TruncateFilesForEntryHash(path, entry_hash, file_operations.get());
+  const bool deleted_well = TruncateFilesForEntryHash(
+      path, cache_type, entry_hash, file_operations.get());
   return deleted_well ? net::OK : net::ERR_FAILED;
 }
 
@@ -640,6 +698,7 @@ void SimpleSynchronousEntry::ReadData(const ReadRequest& in_entry_op,
                                       ReadResult* out_result) {
   DCHECK(initialized_);
   DCHECK_NE(0, in_entry_op.index);
+  CHECK(in_entry_op.index != 2 || SimpleCacheSupportsStream2(cache_type_));
   BackendFileOperations* file_operations = nullptr;
   ScopedFileOperationsBinding binding(this, &file_operations);
   int file_index = GetFileIndexFromStreamIndex(in_entry_op.index);
@@ -699,6 +758,7 @@ void SimpleSynchronousEntry::WriteData(const WriteRequest& in_entry_op,
   base::ElapsedTimer write_time;
   DCHECK(initialized_);
   DCHECK_NE(0, in_entry_op.index);
+  CHECK(in_entry_op.index != 2 || SimpleCacheSupportsStream2(cache_type_));
   int index = in_entry_op.index;
   int file_index = GetFileIndexFromStreamIndex(index);
   if (header_and_key_check_needed_[file_index] &&
@@ -846,6 +906,7 @@ void SimpleSynchronousEntry::ReadSparseData(const SparseRequest& in_entry_op,
                                             base::Time* out_last_used,
                                             int* out_result) {
   DCHECK(initialized_);
+  CHECK(SimpleCacheSupportsSparse(cache_type_));
   BackendFileOperations* file_operations = nullptr;
   ScopedFileOperationsBinding binding(this, &file_operations);
   uint64_t offset = in_entry_op.sparse_offset;
@@ -928,6 +989,7 @@ void SimpleSynchronousEntry::WriteSparseData(const SparseRequest& in_entry_op,
                                              SimpleEntryStat* out_entry_stat,
                                              int* out_result) {
   DCHECK(initialized_);
+  CHECK(SimpleCacheSupportsSparse(cache_type_));
   BackendFileOperations* file_operations = nullptr;
   ScopedFileOperationsBinding binding(this, &file_operations);
   uint64_t offset = in_entry_op.sparse_offset;
@@ -1051,6 +1113,7 @@ void SimpleSynchronousEntry::WriteSparseData(const SparseRequest& in_entry_op,
 void SimpleSynchronousEntry::GetAvailableRange(const SparseRequest& in_entry_op,
                                                RangeResult* out_result) {
   DCHECK(initialized_);
+  CHECK(SimpleCacheSupportsSparse(cache_type_));
   uint64_t offset = in_entry_op.sparse_offset;
   size_t len = in_entry_op.buf_len;
 
@@ -1395,6 +1458,14 @@ bool SimpleSynchronousEntry::MaybeOpenFile(
     base::File::Error* out_error) {
   DCHECK(out_error);
 
+  // Cache types without stream 2 never have a `_1` file, so skip opening it.
+  if (CanOmitEmptyFile(file_index) &&
+      !SimpleCacheSupportsStream2(cache_type_)) {
+    empty_file_omitted_[file_index] = true;
+    *out_error = base::File::FILE_OK;
+    return true;
+  }
+
   FilePath filename = GetFilenameFromFileIndex(file_index);
   int flags = base::File::FLAG_OPEN | base::File::FLAG_READ |
               base::File::FLAG_WRITE | base::File::FLAG_WIN_SHARE_DELETE;
@@ -1594,8 +1665,24 @@ bool SimpleSynchronousEntry::CheckHeaderAndKey(CacheFile* file,
     return false;
   }
 
-  size_t expected_header_size = GetHeaderSize(header->key_length);
+  if (key_.has_value() && header->key_length != key_->size()) {
+    RecordSyncOpenResult(cache_type_, OPEN_ENTRY_KEY_MISMATCH);
+    return false;
+  }
+
+  size_t expected_header_size = 0;
+  if (!base::CheckAdd(sizeof(SimpleFileHeader), header->key_length)
+           .AssignIfValid(&expected_header_size)) {
+    RecordSyncOpenResult(cache_type_, OPEN_ENTRY_CANT_READ_KEY);
+    return false;
+  }
   if (header_data.size() < expected_header_size) {
+    const int64_t file_length = file->GetLength();
+    if (file_length < 0 ||
+        static_cast<uint64_t>(file_length) < expected_header_size) {
+      RecordSyncOpenResult(cache_type_, OPEN_ENTRY_CANT_READ_KEY);
+      return false;
+    }
     size_t old_size = header_data.size();
     size_t bytes_to_read = expected_header_size - old_size;
     // This resize will invalidate iterators, since it is enlarging header_data.
@@ -2019,39 +2106,55 @@ bool SimpleSynchronousEntry::DeleteFileForEntryHash(
 // static
 bool SimpleSynchronousEntry::DeleteFilesForEntryHash(
     const FilePath& path,
+    net::CacheType cache_type,
     const uint64_t entry_hash,
     BackendFileOperations* file_operations) {
+  const bool supports_stream2 = SimpleCacheSupportsStream2(cache_type);
+  const bool supports_sparse = SimpleCacheSupportsSparse(cache_type);
   bool result = true;
   for (int i = 0; i < kSimpleEntryNormalFileCount; ++i) {
+    if (!supports_stream2 && CanOmitEmptyFile(i)) {
+      continue;
+    }
     if (!DeleteFileForEntryHash(path, entry_hash, i, file_operations) &&
         !CanOmitEmptyFile(i)) {
       result = false;
     }
   }
-  FilePath to_delete = path.AppendASCII(GetSparseFilenameFromEntryFileKey(
-      SimpleFileTracker::EntryFileKey(entry_hash)));
-  file_operations->DeleteFile(
-      to_delete,
-      BackendFileOperations::DeleteFileMode::kEnsureImmediateAvailability);
+  if (supports_sparse) {
+    FilePath to_delete = path.AppendASCII(GetSparseFilenameFromEntryFileKey(
+        SimpleFileTracker::EntryFileKey(entry_hash)));
+    file_operations->DeleteFile(
+        to_delete,
+        BackendFileOperations::DeleteFileMode::kEnsureImmediateAvailability);
+  }
   return result;
 }
 
 // static
 bool SimpleSynchronousEntry::TruncateFilesForEntryHash(
     const FilePath& path,
+    net::CacheType cache_type,
     const uint64_t entry_hash,
     BackendFileOperations* file_operations) {
+  const bool supports_stream2 = SimpleCacheSupportsStream2(cache_type);
+  const bool supports_sparse = SimpleCacheSupportsSparse(cache_type);
   SimpleFileTracker::EntryFileKey file_key(entry_hash);
   bool result = true;
   for (int i = 0; i < kSimpleEntryNormalFileCount; ++i) {
+    if (!supports_stream2 && CanOmitEmptyFile(i)) {
+      continue;
+    }
     FilePath filename_to_truncate =
         path.AppendASCII(GetFilenameFromEntryFileKeyAndFileIndex(file_key, i));
     if (!TruncatePath(filename_to_truncate, file_operations))
       result = false;
   }
-  FilePath to_delete =
-      path.AppendASCII(GetSparseFilenameFromEntryFileKey(file_key));
-  TruncatePath(to_delete, file_operations);
+  if (supports_sparse) {
+    FilePath to_delete =
+        path.AppendASCII(GetSparseFilenameFromEntryFileKey(file_key));
+    TruncatePath(to_delete, file_operations);
+  }
   return result;
 }
 
@@ -2074,6 +2177,12 @@ bool SimpleSynchronousEntry::OpenSparseFileIfExists(
     BackendFileOperations* file_operations,
     uint64_t* out_sparse_data_size) {
   DCHECK(!sparse_file_open());
+
+  // Cache types without sparse data never have a `_s` file.
+  if (!SimpleCacheSupportsSparse(cache_type_)) {
+    *out_sparse_data_size = 0u;
+    return true;
+  }
 
   FilePath filename =
       path_.AppendASCII(GetSparseFilenameFromEntryFileKey(entry_file_key_));
@@ -2185,8 +2294,18 @@ bool SimpleSynchronousEntry::ScanSparseFile(CacheFile* sparse_file,
     return false;
   }
 
-  size_t expected_header_size = GetHeaderSize(header.key_length);
-  if (expected_header_size > static_cast<size_t>(sparse_file->GetLength())) {
+  if (key_.has_value() && header.key_length != key_->size()) {
+    return false;
+  }
+
+  size_t expected_header_size = 0;
+  if (!base::CheckAdd(sizeof(SimpleFileHeader), header.key_length)
+           .AssignIfValid(&expected_header_size)) {
+    return false;
+  }
+  const int64_t file_length = sparse_file->GetLength();
+  if (file_length < 0 ||
+      static_cast<uint64_t>(file_length) < expected_header_size) {
     return false;
   }
 

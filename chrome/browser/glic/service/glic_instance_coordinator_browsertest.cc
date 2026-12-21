@@ -10,8 +10,10 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/callback_list.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
@@ -32,6 +34,7 @@
 #include "chrome/browser/glic/common/instance_independent_hotkey_manager.h"
 #include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_manager.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/glic_pref_names_internal.h"
 #include "chrome/browser/glic/glic_tab_restore_data.h"
 #include "chrome/browser/glic/host/glic.mojom-shared.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
@@ -73,6 +76,7 @@
 #include "components/critical_actions/core/browser/features.h"
 #include "components/enterprise/browser/reporting/common_pref_names.h"
 #include "components/enterprise/browser/reporting/reporting_features.h"
+#include "components/feature_engagement/public/feature_constants.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
@@ -81,6 +85,8 @@
 #include "components/signin/public/identity_manager/identity_test_utils.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/user_education/common/feature_promo/feature_promo_controller.h"
+#include "components/user_education/common/feature_promo/feature_promo_result.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
@@ -112,9 +118,12 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/common/pref_names.h"
+#include "chrome/grit/branded_strings.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/user_education/mock_browser_user_education_interface.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
+#include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/test/widget_activation_waiter.h"
 #include "ui/views/view_guard.h"
 #include "ui/views/view_tracker.h"
@@ -2165,7 +2174,107 @@ IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorBrowserTest,
 
   ASSERT_OK(WaitForSidePanelState(
       tab, GlicSidePanelCoordinator::State::kBackgrounded));
+  EXPECT_EQ(GetTabListInterface()->GetActiveTab(), new_tab);
   EXPECT_FALSE(instance->HasActiveEmbedder());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfaceActivatesBackgroundTab) {
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  auto instance_id = instance->id();
+
+  PreventDeletionOnClose(instance);
+  ASSERT_OK(CloseGlicForTabAndWait(tab));
+
+  tabs::TabInterface* other_tab = CreateAndActivateTab(GURL("about:blank"));
+  ASSERT_NE(tab, other_tab);
+
+  GlicInvokeOptions options(Target(LastActiveOrNew{.activate_surface = true}),
+                            glic::mojom::InvocationSource::kOsButton);
+  options.target.conversation = instance_id;
+
+  coordinator().Invoke(std::move(options));
+
+  ASSERT_OK(WaitForGlicOpen(instance));
+  EXPECT_EQ(GetTabListInterface()->GetActiveTab(), tab);
+  EXPECT_TRUE(tab->IsActivated());
+  ASSERT_OK(
+      WaitForSidePanelState(tab, GlicSidePanelCoordinator::State::kShown));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfaceActivatesOtherBrowserWindow) {
+  SKIP_TEST_FOR_NON_DESKTOP_ANDROID();
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  auto instance_id = instance->id();
+
+  PreventDeletionOnClose(instance);
+  ASSERT_OK(CloseGlicForTabAndWait(tab));
+
+  // Background `tab` inside its own window as well so both tab activation and
+  // cross-window activation are exercised together.
+  tabs::TabInterface* other_tab = CreateAndActivateTab(GURL("about:blank"));
+  ASSERT_NE(tab, other_tab);
+
+  BrowserWindowInterface* other_browser = CreateAdditionalBrowserWindow();
+
+  GlicInvokeOptions options(Target(LastActiveOrNew{.window = other_browser,
+                                                   .activate_surface = true}),
+                            glic::mojom::InvocationSource::kOsButton);
+  options.target.conversation = instance_id;
+
+  coordinator().Invoke(std::move(options));
+
+  ASSERT_OK(WaitForWindowActive(GetBrowser()));
+  ASSERT_OK(WaitForGlicOpen(instance));
+  EXPECT_EQ(TabListInterface::From(GetBrowser())->GetActiveTab(), tab);
+  EXPECT_TRUE(tab->IsActivated());
+  other_browser->GetWindow()->Close();
+}
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfacePreservesOptionsOnBackgroundedSidePanel) {
+  SKIP_TEST_FOR_NON_DESKTOP_ANDROID();
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  auto instance_id = instance->id();
+
+  auto info = mojom::ConversationInfo::New();
+  info->conversation_id = "conv_backgrounded_panel";
+  instance->RegisterConversation(std::move(info), base::DoNothing());
+  PreventDeletionOnClose(instance);
+
+  // Leave the side panel open on `tab` and switch away so it becomes
+  // backgrounded in an inactive window.
+  CreateAndActivateTab(GURL("about:blank"));
+  ASSERT_OK(WaitForSidePanelState(
+      tab, GlicSidePanelCoordinator::State::kBackgrounded));
+
+  BrowserWindowInterface* other_browser = CreateAdditionalBrowserWindow();
+  base::HistogramTester histograms;
+
+  GlicInvokeOptions options(Target(LastActiveOrNew{.window = other_browser,
+                                                   .activate_surface = true}),
+                            glic::mojom::InvocationSource::kActivityListBubble);
+  options.target.conversation = instance_id;
+
+  coordinator().Invoke(std::move(options));
+
+  ASSERT_OK(WaitForWindowActive(GetBrowser()));
+  ASSERT_OK(WaitForGlicOpen(instance));
+  EXPECT_TRUE(tab->IsActivated());
+  // Automatic activation on tab/window switch must be suppressed so the
+  // caller's Show() runs with its own InvocationSource instead of being
+  // hijacked by kReshowInactive.
+  histograms.ExpectUniqueSample("Glic.Instance.ReturnSource",
+                                mojom::InvocationSource::kActivityListBubble,
+                                1);
+  other_browser->GetWindow()->Close();
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -2198,6 +2307,115 @@ IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorBrowserTest,
   ASSERT_OK(WaitForGlicOpen(instance));
   EXPECT_TRUE(instance->HasActiveEmbedder());
   EXPECT_TRUE(instance->GetBoundTabs().empty());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfaceOnFloatingDoesNotSwitchTabs) {
+  tabs::TabInterface* source_tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance,
+                       OpenGlicForActiveTabAndDetach());
+  auto instance_id = instance->id();
+
+  PreventDeletionOnClose(instance);
+
+  tabs::TabInterface* other_tab = CreateAndActivateTab(GURL("about:blank"));
+  ASSERT_NE(source_tab, other_tab);
+
+  // Binding another tab while floaty is active (e.g., via link-click or
+  // pinning) must not cause `LastActiveOrNew` to steal tab focus from floaty.
+  tabs::TabInterface* background_bound_tab =
+      CreateBackgroundTab(GURL("about:blank"));
+  instance->BindTabWithoutShowing(background_bound_tab,
+                                  GlicPinTrigger::kInstanceCreation,
+                                  /*pin_on_bind=*/false);
+
+  // Invoking while floaty is already open must keep `other_tab` active.
+  {
+    base::test::TestFuture<void> success_future;
+    GlicInvokeOptions options(Target(LastActiveOrNew{.window = GetBrowser(),
+                                                     .activate_surface = true}),
+                              glic::mojom::InvocationSource::kOsButton);
+    options.target.conversation = instance_id;
+    options.on_success = success_future.GetCallback();
+    coordinator().Invoke(std::move(options));
+    ASSERT_TRUE(success_future.Wait());
+  }
+  EXPECT_EQ(GetTabListInterface()->GetActiveTab(), other_tab);
+  EXPECT_TRUE(instance->IsDetached());
+
+  // Closing the floaty and invoking again should resurrect floaty without
+  // switching back to `source_tab` or `background_bound_tab`.
+  coordinator().CloseFloatingPanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+
+  {
+    base::test::TestFuture<void> success_future;
+    GlicInvokeOptions options(Target(LastActiveOrNew{.window = GetBrowser(),
+                                                     .activate_surface = true}),
+                              glic::mojom::InvocationSource::kOsButton);
+    options.target.conversation = instance_id;
+    options.on_success = success_future.GetCallback();
+    coordinator().Invoke(std::move(options));
+    ASSERT_TRUE(success_future.Wait());
+  }
+  ASSERT_OK(WaitForGlicOpen(instance));
+  EXPECT_TRUE(instance->IsDetached());
+  EXPECT_EQ(GetTabListInterface()->GetActiveTab(), other_tab);
+}
+
+// TODO(b/565538504): Run on Android once NewTab fallback works on Android.
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfaceRespectsBackgroundNewTabFallback) {
+  tabs::TabInterface* initial_tab = GetTabListInterface()->GetActiveTab();
+  const int initial_tab_count = GetTabListInterface()->GetTabCount();
+
+  base::test::TestFuture<void> success_future;
+  GlicInvokeOptions options(Target(LastActiveOrNew{.window = GetBrowser(),
+                                                   .open_in_foreground = false,
+                                                   .activate_surface = true}),
+                            glic::mojom::InvocationSource::kOsButton);
+  options.target.conversation = NewConversation{};
+  options.on_success = success_future.GetCallback();
+
+  coordinator().Invoke(std::move(options));
+
+  ASSERT_TRUE(success_future.Wait());
+  ASSERT_EQ(GetTabListInterface()->GetTabCount(), initial_tab_count + 1);
+  EXPECT_EQ(GetTabListInterface()->GetActiveTab(), initial_tab);
+  tabs::TabInterface* new_tab =
+      GetTabListInterface()->GetTab(initial_tab_count);
+  ASSERT_NE(new_tab, nullptr);
+  EXPECT_NE(GetInstanceForTab(new_tab), nullptr);
+  ASSERT_OK(WaitForSidePanelState(
+      new_tab, GlicSidePanelCoordinator::State::kBackgrounded));
+}
+
+// TODO(b/565538504): Run on Android once NewTab fallback works on Android.
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorBrowserTest,
+    LastActiveOrNewSurface_ActivateSurfaceActivatesFallbackWindowOnForegroundNewTab) {
+  const int initial_tab_count = GetTabListInterface()->GetTabCount();
+  BrowserWindowInterface* other_browser = CreateAdditionalBrowserWindow();
+
+  base::test::TestFuture<void> success_future;
+  GlicInvokeOptions options(Target(LastActiveOrNew{.window = GetBrowser(),
+                                                   .open_in_foreground = true,
+                                                   .activate_surface = true}),
+                            glic::mojom::InvocationSource::kOsButton);
+  options.target.conversation = NewConversation{};
+  options.on_success = success_future.GetCallback();
+
+  coordinator().Invoke(std::move(options));
+
+  ASSERT_TRUE(success_future.Wait());
+  ASSERT_OK(WaitForWindowActive(GetBrowser()));
+  auto* tab_list = TabListInterface::From(GetBrowser());
+  EXPECT_EQ(tab_list->GetTabCount(), initial_tab_count + 1);
+  tabs::TabInterface* new_tab = tab_list->GetActiveTab();
+  ASSERT_OK(WaitForGlicOpen(new_tab));
+  other_browser->GetWindow()->Close();
 }
 
 IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorBrowserTest,
@@ -2558,6 +2776,70 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(
       instance->GetSharingManagerInternal().IsTabPinned(tab->GetHandle()));
   EXPECT_EQ(coordinator().GetInstances().size(), 1u);
+}
+
+class GlicInstanceCoordinatorEmbedderlessHibernationTest
+    : public GlicInstanceCoordinatorBrowserTest {
+ public:
+  GlicInstanceCoordinatorEmbedderlessHibernationTest() {
+    feature_list_.InitAndEnableFeatureWithParameters(
+        kGlicHibernateEmbedderlessInstances,
+        {{kGlicHibernateEmbedderlessGracePeriod.name, "100ms"}});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(
+    GlicInstanceCoordinatorEmbedderlessHibernationTest,
+    SwitchConversationHibernatesDetachedUsedInstanceAndPreservesResume) {
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * first_instance,
+                       OpenGlicForActiveTab());
+  base::WeakPtr<GlicInstanceImpl> weak_first = first_instance->GetWeakPtr();
+
+  // Simulate a committed conversation turn so `UnbindEmbedder()` keeps the tab
+  // pinned and `CanBeRemoved()` stays false after switching conversations.
+  auto conv_info = mojom::ConversationInfo::New();
+  conv_info->conversation_id = "conv-1";
+  conv_info->conversation_title = "First chat";
+  first_instance->RegisterConversation(std::move(conv_info), base::DoNothing());
+  first_instance->GetSharingManagerInternal().OnConversationTurnSubmitted();
+
+  // Clicking "Start new chat" switches to a new instance and unbinds `tab` from
+  // `first_instance`.
+  base::test::TestFuture<std::optional<mojom::SwitchConversationErrorReason>>
+      new_chat_future;
+  coordinator().SwitchConversation(
+      *first_instance, ShowOptions::ForSidePanel(*tab),
+      mojom::ConversationInfo::New(), new_chat_future.GetCallback());
+  ASSERT_FALSE(new_chat_future.Get().has_value());
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * second_instance,
+                       WaitForGlicOpen(tab));
+  EXPECT_NE(second_instance, first_instance);
+
+  // `first_instance` stays alive (pinned tab + recent-conversation metadata),
+  // but hibernates its `WebContents` after the grace delay.
+  ASSERT_TRUE(weak_first);
+  ASSERT_OK(WaitForGlicHibernated(first_instance));
+  EXPECT_FALSE(first_instance->HasEmbedders());
+  EXPECT_EQ(first_instance->GetSharingManagerInternal().GetNumPinnedTabs(), 1);
+  EXPECT_FALSE(second_instance->IsHibernated());
+
+  // Switching back to the prior conversation re-awakens and re-binds it.
+  auto resume_info = mojom::ConversationInfo::New();
+  resume_info->conversation_id = "conv-1";
+  resume_info->conversation_title = "First chat";
+  base::test::TestFuture<std::optional<mojom::SwitchConversationErrorReason>>
+      resume_future;
+  coordinator().SwitchConversation(
+      *second_instance, ShowOptions::ForSidePanel(*tab), std::move(resume_info),
+      resume_future.GetCallback());
+  ASSERT_FALSE(resume_future.Get().has_value());
+  ASSERT_OK(WaitForGlicOpen(first_instance));
+  EXPECT_FALSE(first_instance->IsHibernated());
+  EXPECT_EQ(GetInstanceForTab(tab), first_instance);
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -3191,10 +3473,35 @@ class GlicInstanceCoordinatorWayfindingBrowserTest
             [&cued](ui::TrackedElement*) { cued = true; }));
   }
 
+  // Opens Glic in `tab` from right-click and closes it, which cues the
+  // profile. The instance is kept alive for later opens.
+  [[nodiscard]] TestResult<> OpenAndCloseToCue(tabs::TabInterface* tab) {
+    base::HistogramTester histograms;
+    coordinator().Show(tab->GetBrowserWindowInterface(),
+                       mojom::InvocationSource::kWebContentsContextMenuPage);
+    ASSIGN_OR_RETURN(GlicInstanceImpl * instance, WaitForGlicOpen(tab));
+    PreventDeletionOnClose(instance);
+    instance->host().ClosePanel();
+    RETURN_IF_ERROR(WaitForGlicClose(instance));
+    base::RunLoop().RunUntilIdle();
+    if (histograms.GetBucketCount("Glic.Wayfinding.CueResult",
+                                  WayfindingCueResult::kWouldCue) != 1) {
+      return base::unexpected("Closing Glic didn't cue");
+    }
+    return base::ok();
+  }
+
  private:
   base::test::ScopedFeatureList feature_list_{
       features::kGlicAskGeminiWayfinding};
 };
+
+namespace {
+
+constexpr char kWayfindingButtonOpen[] =
+    "Glic.Wayfinding.FirstSelfStartedOpen.TimeSinceCue.Button";
+
+}  // namespace
 
 // Only closes the user caused reach the Wayfinding controller.
 IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
@@ -3275,6 +3582,58 @@ IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
 
   histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
                                 WayfindingCueResult::kNotEligible, 1);
+}
+
+// Opening Glic from the button after a cue is recorded.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
+                       ButtonOpenAfterCueIsRecorded) {
+  base::HistogramTester histograms;
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK(OpenAndCloseToCue(tab));
+
+  ToggleGlicForActiveTab();
+  ASSERT_OK(WaitForGlicOpen(tab));
+
+  histograms.ExpectTotalCount(kWayfindingButtonOpen, 1);
+}
+
+// Closing Glic with the button after a cue isn't recorded as an open, and
+// stops a later button open from being recorded.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
+                       ButtonToggleCloseAfterCueIsNotRecorded) {
+  base::HistogramTester histograms;
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK(OpenAndCloseToCue(tab));
+
+  coordinator().Show(tab->GetBrowserWindowInterface(),
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  ToggleGlicForActiveTab();
+  ASSERT_OK(WaitForGlicClose(instance));
+  histograms.ExpectTotalCount(kWayfindingButtonOpen, 0);
+
+  ToggleGlicForActiveTab();
+  ASSERT_OK(WaitForGlicOpen(tab));
+  histograms.ExpectTotalCount(kWayfindingButtonOpen, 0);
+}
+
+// Opening Glic from the hotkey after a cue is recorded.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
+                       HotkeyOpenAfterCueIsRecorded) {
+  base::HistogramTester histograms;
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_OK(OpenAndCloseToCue(tab));
+
+  coordinator().Toggle(tab->GetBrowserWindowInterface(),
+                       /*prevent_close=*/false,
+                       mojom::InvocationSource::kOsHotkey);
+  ASSERT_OK(WaitForGlicOpen(tab));
+
+  static constexpr char kWayfindingHotkeyOpen[] =
+      "Glic.Wayfinding.FirstSelfStartedOpen.TimeSinceCue.Hotkey";
+  histograms.ExpectTotalCount(kWayfindingHotkeyOpen, 1);
+  histograms.ExpectTotalCount(kWayfindingButtonOpen, 0);
 }
 
 IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingBrowserTest,
@@ -3473,12 +3832,30 @@ class GlicInstanceCoordinatorWayfindingPromoBrowserTest
         SetUpInProcessBrowserTestFixture();
     user_education_override_ =
         BrowserWindowFeatures::GetUserDataFactoryForTesting()
-            .AddOverrideForTesting(
-                base::BindRepeating([](BrowserWindowInterface& window) {
+            .AddOverrideForTesting(base::BindRepeating(
+                [](std::vector<base::WeakPtr<BrowserWindowInterface>>* windows,
+                   BrowserWindowInterface& window) {
+                  windows->push_back(window.GetWeakPtr());
                   return std::make_unique<
                       testing::NiceMock<MockBrowserUserEducationInterface>>(
                       &window);
-                }));
+                },
+                base::Unretained(&windows_)));
+  }
+
+  void TearDownOnMainThread() override {
+    // Mocks are owned by their browser windows and outlive the test body; clear
+    // expectations and default actions before teardown drains tasks or closes
+    // windows so callbacks cannot touch destroyed test-body locals.
+    for (const base::WeakPtr<BrowserWindowInterface>& window : windows_) {
+      if (window) {
+        if (MockBrowserUserEducationInterface* mock =
+                user_education(window.get())) {
+          testing::Mock::VerifyAndClear(mock);
+        }
+      }
+    }
+    GlicInstanceCoordinatorWayfindingBrowserTest::TearDownOnMainThread();
   }
 
  protected:
@@ -3489,6 +3866,9 @@ class GlicInstanceCoordinatorWayfindingPromoBrowserTest
   }
 
  private:
+  // Declared before `user_education_override_` so the override unregisters
+  // before this vector is destroyed.
+  std::vector<base::WeakPtr<BrowserWindowInterface>> windows_;
   ui::UserDataFactory::ScopedOverride user_education_override_;
 };
 
@@ -3511,6 +3891,588 @@ IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
   histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
                                 WayfindingCueResult::kPromoShowing, 1);
 }
+
+namespace {
+
+struct TipResultCase {
+  user_education::FeaturePromoResult result;
+  bool cues;
+};
+
+}  // namespace
+
+// The cue plays with the tip, or without it if the tip won't show for this
+// user. Something that only holds the tip back for now holds back the cue too,
+// without counting it.
+class GlicInstanceCoordinatorWayfindingTipResultBrowserTest
+    : public GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+      public testing::WithParamInterface<TipResultCase> {};
+
+IN_PROC_BROWSER_TEST_P(GlicInstanceCoordinatorWayfindingTipResultBrowserTest,
+                       CuesOnlyIfTipResolves) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_callback;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature ==
+            &feature_engagement::kIPHGlicAskGeminiWayfindingFeature) {
+          tip_callback = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  bool cued = false;
+  base::CallbackListSubscription cue_subscription = WatchForCue(window, cued);
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_callback.is_null(); }));
+
+  std::move(tip_callback).Run(GetParam().result);
+  histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
+                                GetParam().cues
+                                    ? WayfindingCueResult::kWouldCue
+                                    : WayfindingCueResult::kTipNotShown,
+                                1);
+  EXPECT_EQ(cued, GetParam().cues);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    GlicInstanceCoordinatorWayfindingTipResultBrowserTest,
+    testing::Values(
+        TipResultCase{user_education::FeaturePromoResult::Success(), true},
+        TipResultCase{user_education::FeaturePromoResult::kFeatureDisabled,
+                      true},
+        TipResultCase{user_education::FeaturePromoResult::kBlockedByConfig,
+                      true},
+        TipResultCase{user_education::FeaturePromoResult::kBlockedByNewProfile,
+                      true},
+        TipResultCase{user_education::FeaturePromoResult::kPermanentlyDismissed,
+                      true},
+        TipResultCase{user_education::FeaturePromoResult::kBlockedByPromo,
+                      false}));
+
+// Closing Glic in a second window while a tip is still pending for the first
+// aborts the first window's tip before requesting the second, so the
+// per-profile promo queue doesn't reject the second request or leave the first
+// tip up without a cue.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       SecondWindowCloseCancelsPendingTipFromFirstWindow) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window1 = tab1->GetBrowserWindowInterface();
+  BrowserWindowInterface* window2 =
+      PlatformBrowserTest::CreateBrowser(GetProfile());
+  tabs::TabInterface* tab2 = TabListInterface::From(window2)->GetActiveTab();
+
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb1;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb2;
+  bool window1_tip_aborted = false;
+  bool window1_aborted_before_window2_requested = false;
+
+  ON_CALL(*user_education(window1), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb1 = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  ON_CALL(*user_education(window1), AbortFeaturePromo(testing::Ref(tip)))
+      .WillByDefault([&](const base::Feature&) {
+        window1_tip_aborted = true;
+        return true;
+      });
+  ON_CALL(*user_education(window2), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          window1_aborted_before_window2_requested = window1_tip_aborted;
+          tip_cb2 = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+
+  bool cued1 = false;
+  bool cued2 = false;
+  base::CallbackListSubscription sub1 = WatchForCue(window1, cued1);
+  base::CallbackListSubscription sub2 = WatchForCue(window2, cued2);
+
+  // Open Glic in both windows first so opening in window2 doesn't cancel
+  // window1's pending tip via OnInvoke()/OnPanelShown().
+  coordinator().Show(window1,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance1, WaitForGlicOpen(tab1));
+  PreventDeletionOnClose(instance1);
+
+  coordinator().Show(window2,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance2, WaitForGlicOpen(tab2));
+  PreventDeletionOnClose(instance2);
+
+  instance1->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance1));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb1.is_null(); }));
+
+  instance2->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance2));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb2.is_null(); }));
+
+  EXPECT_TRUE(window1_tip_aborted);
+  EXPECT_TRUE(window1_aborted_before_window2_requested);
+
+  std::move(tip_cb1).Run(user_education::FeaturePromoResult::kCanceled);
+  histograms.ExpectTotalCount("Glic.Wayfinding.CueResult", 0);
+  EXPECT_FALSE(cued1);
+
+  std::move(tip_cb2).Run(user_education::FeaturePromoResult::Success());
+  histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
+                                WayfindingCueResult::kWouldCue, 1);
+  EXPECT_FALSE(cued1);
+  EXPECT_TRUE(cued2);
+}
+
+// User Education posts the result of a tip dropped by reopening Glic. It must
+// not resolve the tip for the next close.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       DroppedTipResultDoesNotResolveNextTip) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  std::vector<user_education::FeaturePromoController::ShowPromoResultCallback>
+      tip_callbacks;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature ==
+            &feature_engagement::kIPHGlicAskGeminiWayfindingFeature) {
+          tip_callbacks.push_back(std::move(params.show_promo_result_callback));
+        }
+        return true;
+      });
+  bool cued = false;
+  base::CallbackListSubscription cue_subscription = WatchForCue(window, cued);
+
+  for (size_t i = 0; i < 2; ++i) {
+    coordinator().Show(window,
+                       mojom::InvocationSource::kWebContentsContextMenuPage);
+    ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+    PreventDeletionOnClose(instance);
+    instance->host().ClosePanel();
+    ASSERT_OK(WaitForGlicClose(instance));
+    ASSERT_TRUE(
+        base::test::RunUntil([&]() { return tip_callbacks.size() == i + 1; }));
+  }
+
+  std::move(tip_callbacks[0])
+      .Run(user_education::FeaturePromoResult::kCanceled);
+  histograms.ExpectTotalCount("Glic.Wayfinding.CueResult", 0);
+  std::move(tip_callbacks[1])
+      .Run(user_education::FeaturePromoResult::Success());
+  histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
+                                WayfindingCueResult::kWouldCue, 1);
+  EXPECT_TRUE(cued);
+}
+
+// A tip whose window closes while it's pending is dropped without a sample,
+// even though User Education later reports it as not shown.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       WindowCloseDropsPendingTipWithoutRecording) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  BrowserWindowInterface* window =
+      PlatformBrowserTest::CreateBrowser(GetProfile());
+  tabs::TabInterface* tab = TabListInterface::From(window)->GetActiveTab();
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_callback;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature ==
+            &feature_engagement::kIPHGlicAskGeminiWayfindingFeature) {
+          tip_callback = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_callback.is_null(); }));
+
+  CloseBrowserSynchronously(window);
+  std::move(tip_callback)
+      .Run(user_education::FeaturePromoResult::kAnchorNotVisible);
+  histograms.ExpectTotalCount("Glic.Wayfinding.CueResult", 0);
+}
+
+// Toggling Glic closed via the Ask Gemini button in another window ends
+// eligibility and aborts an already-showing tip in the first window.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       ToggleCloseInSecondWindowAbortsShowingTip) {
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window1 = tab1->GetBrowserWindowInterface();
+  BrowserWindowInterface* window2 =
+      PlatformBrowserTest::CreateBrowser(GetProfile());
+  tabs::TabInterface* tab2 = TabListInterface::From(window2)->GetActiveTab();
+
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb;
+  bool tip_aborted = false;
+  ON_CALL(*user_education(window1), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  ON_CALL(*user_education(window1), AbortFeaturePromo(testing::Ref(tip)))
+      .WillByDefault([&](const base::Feature&) {
+        tip_aborted = true;
+        return true;
+      });
+
+  coordinator().Show(window1,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance1, WaitForGlicOpen(tab1));
+  PreventDeletionOnClose(instance1);
+
+  coordinator().Show(window2,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance2, WaitForGlicOpen(tab2));
+  PreventDeletionOnClose(instance2);
+
+  instance1->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance1));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb.is_null(); }));
+  std::move(tip_cb).Run(user_education::FeaturePromoResult::Success());
+  EXPECT_FALSE(tip_aborted);
+
+  coordinator().Toggle(window2, /*prevent_close=*/false,
+                       mojom::InvocationSource::kTopChromeButton);
+  ASSERT_OK(WaitForGlicClose(instance2));
+  EXPECT_TRUE(tip_aborted);
+}
+
+namespace {
+
+// Whether the Ask Gemini button in `window` has its Gemini-open look, whose
+// tooltip offers to close Glic.
+bool HasGeminiOpenLook(BrowserWindowInterface* window) {
+  views::View* button =
+      views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+          kGlicButtonElementId, BrowserElements::From(window)->GetContext());
+  return button &&
+         button->GetTooltipText() ==
+             l10n_util::GetStringUTF16(IDS_GLIC_TAB_STRIP_BUTTON_TOOLTIP_CLOSE);
+}
+
+}  // namespace
+
+// The button keeps its Gemini-open look while the tip is pending, and drops it
+// once User Education holds the tip back.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       HeldBackTipReleasesOpenLook) {
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb.is_null(); }));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(HasGeminiOpenLook(window));
+
+  std::move(tip_cb).Run(user_education::FeaturePromoResult::kBlockedByPromo);
+  ASSERT_TRUE(base::test::RunUntil([&] { return !HasGeminiOpenLook(window); }));
+}
+
+// Opening Glic in another window drops the pending tip and the first window's
+// held Gemini-open look.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       OpeningGlicInSecondWindowReleasesOpenLook) {
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window1 = tab1->GetBrowserWindowInterface();
+  BrowserWindowInterface* window2 =
+      PlatformBrowserTest::CreateBrowser(GetProfile());
+  tabs::TabInterface* tab2 = TabListInterface::From(window2)->GetActiveTab();
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  bool tip_requested = false;
+  ON_CALL(*user_education(window1), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        tip_requested |= &*params.feature == &tip;
+        return true;
+      });
+
+  coordinator().Show(window1,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance1, WaitForGlicOpen(tab1));
+  PreventDeletionOnClose(instance1);
+  instance1->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance1));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return tip_requested; }));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(HasGeminiOpenLook(window1));
+
+  coordinator().Show(window2,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK(WaitForGlicOpen(tab2));
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !HasGeminiOpenLook(window1); }));
+}
+
+// Closing Glic in a second window when that window won't cue (e.g., promotions
+// disabled or another promo active) does not drop a queued tip in the first.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       SkippedCloseInSecondWindowKeepsPendingTipInFirstWindow) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab1 = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window1 = tab1->GetBrowserWindowInterface();
+  BrowserWindowInterface* window2 =
+      PlatformBrowserTest::CreateBrowser(GetProfile());
+  tabs::TabInterface* tab2 = TabListInterface::From(window2)->GetActiveTab();
+
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb1;
+  bool window1_tip_aborted = false;
+  ON_CALL(*user_education(window1), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb1 = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  ON_CALL(*user_education(window1), AbortFeaturePromo(testing::Ref(tip)))
+      .WillByDefault([&](const base::Feature&) {
+        window1_tip_aborted = true;
+        return true;
+      });
+  // Make window2 skip with kPromoShowing.
+  ON_CALL(*user_education(window2), IsAnyFeaturePromoActive())
+      .WillByDefault(testing::Return(true));
+
+  bool cued1 = false;
+  base::CallbackListSubscription sub1 = WatchForCue(window1, cued1);
+
+  coordinator().Show(window1,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance1, WaitForGlicOpen(tab1));
+  PreventDeletionOnClose(instance1);
+
+  coordinator().Show(window2,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance2, WaitForGlicOpen(tab2));
+  PreventDeletionOnClose(instance2);
+
+  instance1->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance1));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb1.is_null(); }));
+
+  instance2->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance2));
+  base::RunLoop().RunUntilIdle();
+
+  EXPECT_FALSE(window1_tip_aborted);
+  histograms.ExpectBucketCount("Glic.Wayfinding.CueResult",
+                               WayfindingCueResult::kPromoShowing, 1);
+
+  std::move(tip_cb1).Run(user_education::FeaturePromoResult::Success());
+  histograms.ExpectBucketCount("Glic.Wayfinding.CueResult",
+                               WayfindingCueResult::kWouldCue, 1);
+  EXPECT_TRUE(cued1);
+}
+
+// If another promo preempts the Wayfinding tip before OnTipResult(Success)
+// runs, the cue does not play over the other promo.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       PreemptedTipDoesNotPlayCueOverOtherPromo) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb;
+  bool other_promo_active = false;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  ON_CALL(*user_education(window), IsAnyFeaturePromoActive())
+      .WillByDefault([&]() { return other_promo_active; });
+  ON_CALL(*user_education(window), IsFeaturePromoActive(testing::Ref(tip)))
+      .WillByDefault(testing::Return(false));
+
+  bool cued = false;
+  base::CallbackListSubscription sub = WatchForCue(window, cued);
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb.is_null(); }));
+
+  other_promo_active = true;
+  std::move(tip_cb).Run(user_education::FeaturePromoResult::Success());
+  histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
+                                WayfindingCueResult::kPromoShowing, 1);
+  EXPECT_FALSE(cued);
+}
+
+// If a skip condition (such as kPromotionsEnabled) turns off while the tip is
+// pending and User Education already showed the tip, OnTipResult aborts it.
+IN_PROC_BROWSER_TEST_F(GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+                       PostSuccessSkipAbortsTip) {
+  base::HistogramTester histograms;
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  user_education::FeaturePromoController::ShowPromoResultCallback tip_cb;
+  bool tip_aborted = false;
+  ON_CALL(*user_education(window), MaybeShowFeaturePromo)
+      .WillByDefault([&](user_education::FeaturePromoParams params) {
+        if (&*params.feature == &tip) {
+          tip_cb = std::move(params.show_promo_result_callback);
+        }
+        return true;
+      });
+  ON_CALL(*user_education(window), AbortFeaturePromo(testing::Ref(tip)))
+      .WillByDefault([&](const base::Feature&) {
+        tip_aborted = true;
+        return true;
+      });
+
+  bool cued = false;
+  base::CallbackListSubscription sub = WatchForCue(window, cued);
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return !tip_cb.is_null(); }));
+
+  g_browser_process->local_state()->SetBoolean(::prefs::kPromotionsEnabled,
+                                               false);
+  std::move(tip_cb).Run(user_education::FeaturePromoResult::Success());
+  EXPECT_TRUE(tip_aborted);
+  histograms.ExpectUniqueSample("Glic.Wayfinding.CueResult",
+                                WayfindingCueResult::kPromotionsDisabled, 1);
+  EXPECT_FALSE(cued);
+}
+
+// Drops a queued tip once another promo shows, or once it has waited too long,
+// so the tip never appears after a different promo or long after the close.
+class GlicInstanceCoordinatorWayfindingQueuedTipBrowserTest
+    : public GlicInstanceCoordinatorWayfindingPromoBrowserTest,
+      public testing::WithParamInterface<bool> {};
+
+IN_PROC_BROWSER_TEST_P(GlicInstanceCoordinatorWayfindingQueuedTipBrowserTest,
+                       DropsQueuedTip) {
+  const bool another_promo_shows = GetParam();
+  GetProfile()->GetPrefs()->SetTime(prefs::kGlicLastPromptTime,
+                                    base::Time::Now());
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  MockBrowserUserEducationInterface* mock = user_education(window);
+  const base::Feature& tip =
+      feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+  bool tip_requested = false;
+  int polls = 0;
+  int polls_when_dropped = 0;
+  // `mock` is owned by `window` and outlives this test body; clear its default
+  // actions before the captured locals above are destroyed.
+  base::ScopedClosureRunner clear_mock(base::BindOnce(
+      [](MockBrowserUserEducationInterface* user_education) {
+        testing::Mock::VerifyAndClear(user_education);
+      },
+      base::Unretained(mock)));
+  ON_CALL(*mock, MaybeShowFeaturePromo)
+      .WillByDefault(
+          [&tip_requested](user_education::FeaturePromoParams params) {
+            tip_requested |=
+                &*params.feature ==
+                &feature_engagement::kIPHGlicAskGeminiWayfindingFeature;
+            return true;
+          });
+  ON_CALL(*mock, IsFeaturePromoQueued(testing::Ref(tip)))
+      .WillByDefault([&polls](const base::Feature&) {
+        ++polls;
+        return true;
+      });
+  ON_CALL(*mock, AbortFeaturePromo(testing::Ref(tip)))
+      .WillByDefault([&polls_when_dropped, &polls](const base::Feature&) {
+        polls_when_dropped = polls;
+        return true;
+      });
+  ON_CALL(*mock, IsAnyFeaturePromoActive())
+      .WillByDefault([&tip_requested, another_promo_shows]() {
+        return tip_requested && another_promo_shows;
+      });
+
+  coordinator().Show(window,
+                     mojom::InvocationSource::kWebContentsContextMenuPage);
+  ASSERT_OK_AND_ASSIGN(auto* instance, WaitForGlicOpen(tab));
+  PreventDeletionOnClose(instance);
+  instance->host().ClosePanel();
+  ASSERT_OK(WaitForGlicClose(instance));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return tip_requested; }));
+
+  ASSERT_TRUE(base::test::RunUntil([&]() { return polls_when_dropped > 0; }));
+  // Another promo drops the tip on the first poll; otherwise it waits all four.
+  EXPECT_EQ(polls_when_dropped, another_promo_shows ? 1 : 4);
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         GlicInstanceCoordinatorWayfindingQueuedTipBrowserTest,
+                         testing::Bool());
 
 class GlicInstanceCoordinatorWayfindingNoUiBrowserTest
     : public GlicInstanceCoordinatorWayfindingBrowserTest {

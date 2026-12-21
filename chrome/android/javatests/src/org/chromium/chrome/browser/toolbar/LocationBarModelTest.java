@@ -125,11 +125,7 @@ public class LocationBarModelTest {
                 getCurrentTabId(mActivityTestRule.getActivity()));
         RegularTabSwitcherStation tabSwitcher =
                 ChromeTriggers.closeCurrentTabTo(mPage, TabClosingSource.GRID_TAB_SWITCHER)
-                        .reach(
-                                RegularTabSwitcherStation.afterClosingTab(
-                                        mPage,
-                                        /* regularTabsExist= */ false,
-                                        /* incognitoTabsExist= */ false));
+                        .reach(RegularTabSwitcherStation.afterClosingTab(mPage));
         assertEquals(
                 "Didn't close all tabs.",
                 0,
@@ -469,7 +465,7 @@ public class LocationBarModelTest {
         Tab tabA = mPage.getTab();
         WebPageStation pageB = mPage.openNewTabFast().loadWebPageProgrammatically(urlB);
         Tab tabB = pageB.getTab();
-        WebPageStation pageA = pageB.selectTabFast(tabA, WebPageStation::newBuilder);
+        WebPageStation pageA = pageB.selectTabFast(tabA, WebPageStation.newBuilder());
 
         assertEquals(
                 urlA,
@@ -486,7 +482,7 @@ public class LocationBarModelTest {
                     locationBarModel.notifySecurityStateChanged();
                 });
 
-        pageA.selectTabFast(tabB, WebPageStation::newBuilder);
+        pageA.selectTabFast(tabB, WebPageStation.newBuilder());
 
         CriteriaHelper.pollUiThread(
                 () -> urlB.equals(locationBarModel.getCurrentGurl().getSpec()),

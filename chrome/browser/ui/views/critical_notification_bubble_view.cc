@@ -26,7 +26,6 @@
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/views/accessibility/view_accessibility.h"
-#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/style/typography.h"
@@ -85,14 +84,14 @@ void CriticalNotificationBubbleView::OnCountdown() {
 
     base::RecordAction(UserMetricsAction("CriticalNotification_AutoRestart"));
     refresh_timer_.Stop();
-    chrome::AttemptRestart();
+    chrome::AttemptRestart(chrome::RestartReason::kCriticalUpdate);
   }
 
   // Update the counter. It may seem counter-intuitive to update the message
   // after we attempt restart, but remember that shutdown may be aborted by
   // an onbeforeunload handler, leaving the bubble up when the browser should
   // have restarted (giving the user another chance).
-  GetBubbleFrameView()->UpdateWindowTitle();
+  GetWidget()->UpdateWindowTitle();
 }
 
 std::u16string CriticalNotificationBubbleView::GetWindowTitle() const {
@@ -126,7 +125,7 @@ void CriticalNotificationBubbleView::OnDialogCancelled() {
 void CriticalNotificationBubbleView::OnDialogAccepted() {
   UpgradeDetector::GetInstance()->acknowledge_critical_update();
   base::RecordAction(UserMetricsAction("CriticalNotification_Restart"));
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kCriticalUpdate);
 }
 
 void CriticalNotificationBubbleView::Init() {

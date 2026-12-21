@@ -184,10 +184,6 @@ COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kAllowSameOriginCredentialsWithDisableWebSecurity);
 
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
-BASE_DECLARE_FEATURE(kBrowsingTopics);
-
-
-COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kIncreaseCookieAccessCacheSize);
 
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
@@ -391,6 +387,11 @@ BASE_DECLARE_FEATURE(kBrowserInitiatedFileUploadValidation);
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kBindURLLoaderFactoryToHighPriorityTaskRunner);
 
+// When enabled, binds RestrictedCookieManager Mojo receivers to a high priority
+// task runner on the NetTaskScheduler thread.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kBindRestrictedCookieManagerToHighPriorityTaskRunner);
+
 // When enabled, validates that ResourceRequest::isolated_world_origin matches
 // URLLoaderFactoryParams::isolated_world_origin_lock when
 // ignore_isolated_world_origin is false.
@@ -501,6 +502,13 @@ BASE_DECLARE_FEATURE_PARAM(int, kMoleMaxPresentationsPerSiteWindow);
 // events. See content/browser/devtools/protocol/network_events_in_browser.md.
 COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
 BASE_DECLARE_FEATURE(kDevToolsNetworkEventsInBrowser);
+
+// When enabled, `network::CookieSettings` skips per-cookie `GURL` and
+// `net::SchemefulSite` construction during legacy cookie access and scope
+// lookups whenever provider indices up to the first non-expired match contain
+// at most one universal wildcard rule, returning the uniform setting directly.
+COMPONENT_EXPORT(NETWORK_CPP_FLAGS_AND_SWITCHES)
+BASE_DECLARE_FEATURE(kFastPathUniformLegacyCookieSettings);
 
 }  // namespace network::features
 

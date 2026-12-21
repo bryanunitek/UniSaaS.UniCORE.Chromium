@@ -81,6 +81,7 @@
 #include "services/network/public/mojom/tcp_socket.mojom.h"
 #include "services/network/public/mojom/udp_socket.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "services/network/public/mojom/url_loader_network_service_observer.mojom.h"
 #include "services/network/public/mojom/websocket.mojom.h"
 #include "services/network/resource_scheduler/resource_scheduler.h"
 #include "services/network/restricted_cookie_manager.h"
@@ -871,7 +872,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
       const std::vector<net::ReportingEndpoint>& endpoints) override;
   void OnReportUpdated(const net::ReportingReport* service_report) override;
   void OnReportingObserverDisconnect(mojo::RemoteSetElementId mojo_id);
-  void AddVariationsHeadersToReportingRequest(net::URLRequest* request);
+  void AddVariationsHeadersToReportingRequest(const GURL& target_url,
+                                              net::URLRequest* request);
 #endif  // BUILDFLAG(ENABLE_REPORTING)
 
   // Checks whether network access for the network restrictions ID
@@ -1206,7 +1208,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) NetworkContext
   mojo::UniqueReceiverSet<mojom::ProxyResolvingSocketFactory>
       proxy_resolving_socket_factories_;
 
-  mojo::ReceiverSet<mojom::SocketFactory> socket_factory_receivers_;
+  // One SocketFactory per CreateSocketFactory() pipe.
+  mojo::UniqueReceiverSet<mojom::SocketFactory> socket_factories_;
 
   // See the comment for |trust_token_store()|.
   std::unique_ptr<PendingTrustTokenStore> trust_token_store_;

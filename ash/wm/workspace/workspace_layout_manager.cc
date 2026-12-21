@@ -87,8 +87,8 @@ void WorkspaceLayoutManager::FloatingWindowObserver::OnWindowVisibilityChanged(
 
 void WorkspaceLayoutManager::FloatingWindowObserver::OnWindowDestroying(
     aura::Window* window) {
-  workspace_layout_manager_->MaybeUpdateA11yFloatingPanelOrPipBounds();
   window_observations_.RemoveObservation(window);
+  workspace_layout_manager_->MaybeUpdateA11yFloatingPanelOrPipBounds();
 }
 
 void WorkspaceLayoutManager::FloatingWindowObserver::OnWindowBoundsChanged(
@@ -148,7 +148,7 @@ void WorkspaceLayoutManager::OnWindowAddedToLayout(aura::Window* child) {
   window_state->AddObserver(this);
   UpdateShelfVisibility();
   UpdateFullscreenState();
-  UpdateWindowWorkspace(child);
+  UpdateWindowWorkspace(child, VisibleOnAllDesksFeedback::kQuiet);
 
   backdrop_controller_->OnWindowAddedToLayout(child);
   window_positioner::RearrangeVisibleWindowOnShow(child);
@@ -258,6 +258,9 @@ void WorkspaceLayoutManager::OnWindowPropertyChanged(aura::Window* window,
         // the pinned window beneath its dimmer when stacking with the pinned
         // window is allowed.
         WindowState::Get(window)->DisableZOrdering(nullptr);
+        // `window` stays in this container without reparenting, so re-evaluate
+        // all-desks tracking quietly now that its z-order is suspended.
+        UpdateWindowWorkspace(window, VisibleOnAllDesksFeedback::kQuiet);
         return;
       }
       aura::Window* container =
@@ -271,7 +274,7 @@ void WorkspaceLayoutManager::OnWindowPropertyChanged(aura::Window* window,
     // kWindowBackdropKey is not supposed to be cleared.
     DCHECK(window->GetProperty(kWindowBackdropKey));
   } else if (key == aura::client::kWindowWorkspaceKey) {
-    UpdateWindowWorkspace(window);
+    UpdateWindowWorkspace(window, VisibleOnAllDesksFeedback::kNotify);
   }
 }
 
@@ -287,7 +290,8 @@ void WorkspaceLayoutManager::OnWindowDestroying(aura::Window* window) {
     root_window_ = nullptr;
   }
 
-  Shell::Get()->desks_controller()->MaybeRemoveVisibleOnAllDesksWindow(window);
+  Shell::Get()->desks_controller()->MaybeRemoveVisibleOnAllDesksWindow(
+      window, VisibleOnAllDesksFeedback::kQuiet);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -532,11 +536,19 @@ void WorkspaceLayoutManager::AdjustAllWindowsBoundsForWorkAreaChange(
   // We also need to do this when the work area insets changes.
   // Update the windows from top-most to bottom-most so when windows get bigger
   // they occlude windows below them first.
+  // Track windows with `aura::WindowTracker` because handling `event` on an
+  // upper window can synchronously destroy a lower sibling window (for example
+  // its backdrop).
   auto ordered_windows = window_util::SortWindowsBottomToTop(windows_);
+  aura::WindowTracker window_tracker;
   for (aura::Window* window : std::views::reverse(ordered_windows)) {
     if (!window->is_destroying()) {
-      WindowState::Get(window)->OnWMEvent(event);
+      window_tracker.Add(window);
     }
+  }
+  while (!window_tracker.windows().empty()) {
+    aura::Window* window = window_tracker.Pop();
+    WindowState::Get(window)->OnWMEvent(event);
   }
 }
 
@@ -585,38 +597,36 @@ void WorkspaceLayoutManager::UpdateAlwaysOnTop(
 }
 
 void WorkspaceLayoutManager::MaybeUpdateA11yFloatingPanelOrPipBounds() const {
+  if (is_shell_destroying_) {
+    return;
+  }
+
   // The PIP avoids the accessibility bubble, so here we update the
   // accessibility bubble position first, so that if the PIP is also being shown
   // the PIPs calculation does not need to take place twice.
-  if (!is_shell_destroying_) {
-    Shell::Get()
-        ->accessibility_controller()
-        ->UpdateFloatingPanelBoundsIfNeeded();
+  Shell::Get()->accessibility_controller()->UpdateFloatingPanelBoundsIfNeeded();
+
+  // `UpdatePipBounds()` only moves `PipController::pip_window()` and can
+  // synchronously reparent or destroy windows, so check that window directly.
+  PipController* pip_controller = Shell::Get()->pip_controller();
+  if (!pip_controller) {
+    return;
   }
-  for (aura::Window* window : windows_) {
-    WindowState* window_state = WindowState::Get(window);
-    if (window_state->IsPip()) {
-      Shell::Get()->pip_controller()->UpdatePipBounds();
-    }
+  aura::Window* pip_window = pip_controller->pip_window();
+  if (pip_window && windows_.contains(pip_window)) {
+    pip_controller->UpdatePipBounds();
   }
 }
 
-void WorkspaceLayoutManager::UpdateWindowWorkspace(aura::Window* window) {
-  if (window->GetType() != aura::client::WindowType::WINDOW_TYPE_NORMAL ||
-      window->GetProperty(aura::client::kZOrderingKey) !=
-          ui::ZOrderLevel::kNormal) {
-    return;
-  }
-  if (const WindowState* window_state = WindowState::Get(window);
-      window_state && window_state->has_cached_z_order()) {
-    return;
-  }
-
+void WorkspaceLayoutManager::UpdateWindowWorkspace(
+    aura::Window* window,
+    VisibleOnAllDesksFeedback feedback) {
   auto* desks_controller = Shell::Get()->desks_controller();
-  if (desks_util::IsWindowVisibleOnAllWorkspaces(window))
-    desks_controller->AddVisibleOnAllDesksWindow(window);
-  else
-    desks_controller->MaybeRemoveVisibleOnAllDesksWindow(window);
+  if (desks_util::IsEligibleForVisibleOnAllDesks(window)) {
+    desks_controller->AddVisibleOnAllDesksWindow(window, feedback);
+  } else {
+    desks_controller->MaybeRemoveVisibleOnAllDesksWindow(window, feedback);
+  }
 }
 
 }  // namespace ash

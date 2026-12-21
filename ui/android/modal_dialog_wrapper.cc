@@ -6,13 +6,13 @@
 
 #include <jni.h>
 
+#include <optional>
+
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
-#include "base/android/jni_array.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "third_party/jni_zero/default_conversions.h"
 #include "third_party/jni_zero/jni_zero.h"
+#include "ui/android/bubble_anchor.h"
 #include "ui/android/modal_dialog_manager_bridge.h"
 #include "ui/android/window_android.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -26,15 +26,13 @@
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event.h"
 #include "ui/gfx/android/java_bitmap.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
 #include "ui/strings/grit/ui_strings.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "ui/android/ui_android_jni_headers/ModalDialogWrapper_jni.h"
-
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 
 namespace ui {
 
@@ -61,6 +59,54 @@ void ModalDialogWrapper::ShowTabModal(
 }
 
 // static:
+void ModalDialogWrapper::ShowBubble(
+    std::unique_ptr<ui::DialogModel> dialog_model,
+    ui::WindowAndroid* window,
+    const BubbleAnchor& anchor,
+    bool dismiss_on_narrow_resize,
+    bool tab_scoped) {
+  if (!window) {
+    return;
+  }
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  if (!Java_ModalDialogWrapper_canShowBubble(env, window->GetJavaObject())) {
+    ShowTabModal(std::move(dialog_model), window);
+    return;
+  }
+
+  ModalDialogWrapper* wrapper =
+      new ModalDialogWrapper(std::move(dialog_model), window);
+  g_dialog_ptr_for_testing = wrapper;
+  wrapper->BuildPropertyModel();
+
+  // Set `is_bubble_` before calling into Java so any synchronous Close() or
+  // Destroy() during showBubble observes the bubble state without UAF.
+  wrapper->is_bubble_ = true;
+  const std::optional<gfx::Rect>& rect_dp = anchor.window_rect_dp();
+  const bool close_on_deactivate = wrapper->dialog_model_->close_on_deactivate(
+      DialogModelHost::GetPassKey());
+  const bool shown_bubble = Java_ModalDialogWrapper_showBubble(
+      env, wrapper->java_obj_, static_cast<int>(anchor.slot()),
+      rect_dp ? rect_dp->x() : 0, rect_dp ? rect_dp->y() : 0,
+      rect_dp ? rect_dp->right() : 0, rect_dp ? rect_dp->bottom() : 0,
+      rect_dp.has_value(), close_on_deactivate, dismiss_on_narrow_resize,
+      tab_scoped);
+  if (shown_bubble) {
+    // `wrapper` will delete itself when the bubble is dismissed.
+    return;
+  }
+
+  wrapper->is_bubble_ = false;
+  auto* dialog_manager = window->GetModalDialogManagerBridge();
+  if (!dialog_manager) {
+    delete wrapper;
+    return;
+  }
+  dialog_manager->ShowDialog(wrapper->java_obj_,
+                             ModalDialogManagerBridge::ModalDialogType::kTab);
+}
+
+// static:
 ModalDialogWrapper* ModalDialogWrapper::GetDialogForTesting() {
   return g_dialog_ptr_for_testing;
 }
@@ -71,14 +117,17 @@ ModalDialogWrapper::ModalDialogWrapper(
     ui::WindowAndroid* window_android)
     : dialog_model_(std::move(dialog_model)), window_android_(window_android) {
   dialog_model_->set_host(DialogModelHost::GetPassKey(), this);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   java_obj_ = Java_ModalDialogWrapper_create(env, jni_zero::MakeRaw(this),
                                              window_android_->GetJavaObject());
 }
 
 ModalDialogWrapper::~ModalDialogWrapper() {
+  if (g_dialog_ptr_for_testing == this) {
+    g_dialog_ptr_for_testing = nullptr;
+  }
   dialog_model_->OnDialogDestroying(DialogModelHost::GetPassKey());
-  Java_ModalDialogWrapper_clearNativePtr(base::android::AttachCurrentThread(),
+  Java_ModalDialogWrapper_clearNativePtr(jni_zero::AttachCurrentThread(),
                                          java_obj_);
 }
 
@@ -236,7 +285,7 @@ float GetScaleFactor(WindowAndroid* window) {
 }
 
 void ModalDialogWrapper::BuildPropertyModel() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   std::optional<std::u16string> ok_button_label = GetButtonLabel(
       dialog_model_->ok_button(DialogModelHost::GetPassKey()), IDS_APP_OK);
@@ -311,44 +360,8 @@ void ModalDialogWrapper::BuildPropertyModel() {
   }
 
   if (!all_paragraph_spans.empty()) {
-    // vector<vector<u16string>> -> String[][]
-    ScopedJavaLocalRef<jobjectArray> first_spans_array = jni_zero::ToJniArray(
-        env, all_paragraph_spans[0], jni_zero::g_string_class);
-    ScopedJavaLocalRef<jclass> string_array_class =
-        ScopedJavaLocalRef<jclass>::Adopt(
-            env, env->GetObjectClass(first_spans_array.obj()));
-    ScopedJavaLocalRef<jobjectArray> java_spans_array =
-        jni_zero::NewArray<jobjectArray>(env, all_paragraph_spans.size(),
-                                         string_array_class.obj());
-    java_spans_array.Set(env, 0, first_spans_array);
-
-    for (size_t i = 1; i < all_paragraph_spans.size(); ++i) {
-      ScopedJavaLocalRef<jobjectArray> spans_array = jni_zero::ToJniArray(
-          env, all_paragraph_spans[i], jni_zero::g_string_class);
-      java_spans_array.Set(env, i, spans_array);
-    }
-
-    jclass jni_callback_class =
-        org_chromium_base_JniRepeatingCallback_clazz(env);
-    ScopedJavaLocalRef<jobjectArray> first_callbacks_array =
-        jni_zero::ToJniArray(env, all_paragraph_closures[0],
-                             jni_callback_class);
-    ScopedJavaLocalRef<jclass> callback_array_class =
-        ScopedJavaLocalRef<jclass>::Adopt(
-            env, env->GetObjectClass(first_callbacks_array.obj()));
-    ScopedJavaLocalRef<jobjectArray> java_callbacks_array =
-        jni_zero::NewArray<jobjectArray>(env, all_paragraph_closures.size(),
-                                         callback_array_class.obj());
-    java_callbacks_array.Set(env, 0, first_callbacks_array);
-
-    for (size_t i = 1; i < all_paragraph_closures.size(); ++i) {
-      ScopedJavaLocalRef<jobjectArray> callbacks_array = jni_zero::ToJniArray(
-          env, all_paragraph_closures[i], jni_callback_class);
-      java_callbacks_array.Set(env, i, callbacks_array);
-    }
-
     Java_ModalDialogWrapper_withMessageParagraphs(
-        env, java_obj_, java_spans_array, java_callbacks_array);
+        env, java_obj_, all_paragraph_spans, all_paragraph_closures);
   }
 
   if (!checkbox_text.empty()) {
@@ -394,6 +407,11 @@ void ModalDialogWrapper::Destroy() {
 }
 
 void ModalDialogWrapper::Close() {
+  if (is_bubble_) {
+    Java_ModalDialogWrapper_dismissBubble(jni_zero::AttachCurrentThread(),
+                                          java_obj_);
+    return;
+  }
   auto* dialog_manager = window_android_->GetModalDialogManagerBridge();
   CHECK(dialog_manager) << "The destruction of the ModalDialogManager.java "
                            "should also destroy this dialog wrapper.";

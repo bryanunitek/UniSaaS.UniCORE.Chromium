@@ -6,6 +6,16 @@ import("//components/metrics/generate_expired_histograms_array.gni")
 import("//extensions/buildflags/buildflags.gni")
 import("//pdf/features.gni")
 
+# Header-only target so downstream targets can include
+# tab_stats/tab_stats_observer.h without depending on all of :metrics.
+source_set("tab_stats_observer") {
+  public = [ "tab_stats/tab_stats_observer.h" ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+}
+
 # TODO(b/504980566): Further modularize //chrome/browser/metrics.
 if (!is_android) {
   # Header-only target so downstream targets can include
@@ -43,7 +53,6 @@ source_set("metrics") {
     "shutdown_watcher_helper.h",
     "tab_footprint_aggregator.h",
     "tab_stats/tab_stats_data_store.h",
-    "tab_stats/tab_stats_observer.h",
     "tab_stats/tab_stats_tracker.h",
     "thread_watcher_report_hang.h",
     "ukm_background_recorder_service.h",
@@ -51,6 +60,7 @@ source_set("metrics") {
     "variations/google_groups_manager_factory.h",
   ]
   public_deps = [
+    ":tab_stats_observer",
     "//base",
     "//chrome/browser:chrome_browser_field_trials",
     "//chrome/browser:main_extra_parts",
@@ -103,7 +113,6 @@ source_set("metrics") {
       "desktop_session_duration/desktop_profile_session_durations_service_factory.h",
       "desktop_session_duration/desktop_session_duration_observer.h",
       "desktop_session_duration/desktop_session_metrics_provider.h",
-      "desktop_session_duration/touch_ui_controller_stats_tracker.h",
       "first_web_contents_profiler.h",
       "first_web_contents_profiler_base.h",
       "power/battery_discharge_reporter.h",
@@ -192,6 +201,7 @@ source_set("metrics") {
   if (is_win) {
     public += [
       "antivirus_metrics_provider_win.h",
+      "desktop_session_duration/touch_ui_controller_stats_tracker.h",
       "google_update_metrics_provider_win.h",
       "key_credential_manager_support_reporter_win.h",
       "oom/commit_limit_oom_recovery_tracker.h",
@@ -295,6 +305,7 @@ source_set("impl") {
     "//chrome/browser/media/webrtc",
     "//chrome/browser/metrics/structured",
     "//chrome/browser/net",
+    "//chrome/browser/optimization_guide",
     "//chrome/browser/page_load_metrics",
     "//chrome/browser/performance_manager",
     "//chrome/browser/policy",
@@ -377,7 +388,6 @@ source_set("impl") {
       "desktop_session_duration/desktop_session_duration_observer.cc",
       "desktop_session_duration/desktop_session_duration_tracker.cc",
       "desktop_session_duration/desktop_session_metrics_provider.cc",
-      "desktop_session_duration/touch_ui_controller_stats_tracker.cc",
       "first_web_contents_profiler.cc",
       "first_web_contents_profiler_base.cc",
       "incognito_observer_desktop.cc",
@@ -480,6 +490,7 @@ source_set("impl") {
   if (is_win) {
     sources += [
       "antivirus_metrics_provider_win.cc",
+      "desktop_session_duration/touch_ui_controller_stats_tracker.cc",
       "google_update_metrics_provider_win.cc",
       "key_credential_manager_support_reporter_win.cc",
       "oom/commit_limit_oom_recovery_tracker.cc",
@@ -586,6 +597,7 @@ source_set("unit_tests") {
     "cpu_performance_metrics_provider_unittest.cc",
     "metrics_provider_process_observer_unittest.cc",
     "process_memory_metrics_emitter_unittest.cc",
+    "server_urls_unittest.cc",
     "tab_footprint_aggregator_unittest.cc",
     "tab_stats/tab_stats_data_store_unittest.cc",
     "tab_stats/tab_stats_tracker_unittest.cc",
@@ -628,6 +640,7 @@ source_set("unit_tests") {
     sources += [
       "accessibility_state_provider_win_unittest.cc",
       "antivirus_metrics_provider_win_unittest.cc",
+      "desktop_session_duration/touch_ui_controller_stats_tracker_unittest.cc",
       "oom/commit_limit_oom_recovery_tracker_unittest.cc",
       "system_memory_list_metrics_provider_win_unittest.cc",
       "system_pdh_metrics_provider_win_unittest.cc",
@@ -670,7 +683,6 @@ source_set("unit_tests") {
     sources += [
       "desktop_platform_features_metrics_provider_unittest.cc",
       "desktop_session_duration/desktop_session_duration_tracker_unittest.cc",
-      "desktop_session_duration/touch_ui_controller_stats_tracker_unittest.cc",
       "power/battery_discharge_reporter_unittest.cc",
       "power/power_metrics_reporter_unittest.cc",
       "power/power_metrics_unittest.cc",
@@ -784,9 +796,7 @@ source_set("platform_browser_tests") {
 
   sources = [
     "cloned_install_client_id_reset_browsertest.cc",
-    "metrics_log_browsertest.cc",
     "sampled_out_client_id_saved_browsertest.cc",
-    "server_urls_browsertest.cc",
     "startup_metrics_browsertest.cc",
     "tab_stats/tab_stats_tracker_browsertest.cc",
     "variations/field_trials_provider_browsertest.cc",
@@ -839,7 +849,6 @@ if (!is_android) {
 
     sources = [
       "chrome_feature_list_creator_browsertest.cc",
-      "dwa_browsertest.cc",
       "metrics_consent_migration_browsertest.cc",
       "metrics_reporting_state_browsertest.cc",
       "metrics_service_browsertest.cc",
@@ -870,17 +879,16 @@ if (!is_android) {
       "//chrome/browser/unified_consent",
       "//chrome/test/base:testing_browser_process",
       "//chrome/test/base:tracing",
+      "//components/metrics/debug",
       "//components/metrics/demographics",
       "//components/metrics/demographics:test_support",
-      "//components/metrics/private_metrics",
-      "//components/metrics/private_metrics:dwa_recorder",
-      "//components/metrics/private_metrics:private_metrics_features",
       "//components/metrics/structured",
       "//components/policy:cloud_policy_proto_generated_compile",
       "//components/policy:generated",
       "//components/policy/core/browser",
       "//components/policy/core/common",
       "//components/policy/core/common:test_support",
+      "//components/ukm/debug:util",
       "//components/variations",
       "//components/webui/chrome_urls",
       "//components/webui/flags",
@@ -890,9 +898,14 @@ if (!is_android) {
       "//extensions/buildflags",
       "//testing/gmock",
       "//testing/gtest",
-      "//third_party/federated_compute:confidential_compute",
-      "//third_party/federated_compute:confidential_compute_crypto_test_util",
     ]
+
+    if (!is_chromeos) {
+      deps += [
+        "//chrome/browser:browser_features",
+        "//chrome/test/base:profile_lifecycle_test_utils",
+      ]
+    }
 
     if (is_chromeos) {
       sources += [
@@ -939,7 +952,6 @@ if (is_android) {
 
     sources = [
       "android/background_upload_task_browsertest.cc",
-      "dwa_browsertest.cc",
       "metrics_service_user_demographics_browsertest.cc",
       "ukm_browsertest.cc",
     ]
@@ -958,9 +970,6 @@ if (is_android) {
       "//components/background_task_scheduler:factory",
       "//components/metrics/demographics",
       "//components/metrics/demographics:test_support",
-      "//components/metrics/private_metrics",
-      "//components/metrics/private_metrics:dwa_recorder",
-      "//components/metrics/private_metrics:private_metrics_features",
       "//components/metrics/structured",
       "//components/policy:generated",
       "//components/policy/core/browser",
@@ -972,8 +981,6 @@ if (is_android) {
       "//extensions/buildflags",
       "//testing/gmock",
       "//testing/gtest",
-      "//third_party/federated_compute:confidential_compute",
-      "//third_party/federated_compute:confidential_compute_crypto_test_util",
     ]
   }
 }

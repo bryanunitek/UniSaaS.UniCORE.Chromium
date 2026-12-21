@@ -24,6 +24,7 @@
 #include "components/update_client/crx_downloader.h"
 #include "components/update_client/crx_downloader_factory.h"
 #include "components/update_client/protocol_definition.h"
+#include "components/update_client/update_client.h"
 #include "components/update_client/update_client_errors.h"
 #include "components/update_client/update_client_metrics.h"
 #include "url/gurl.h"
@@ -150,6 +151,7 @@ CancelCallback DownloadOperation(
     scoped_refptr<Configurator> config,
     const std::string& id,
     bool is_foreground,
+    bool allow_updates_on_metered_connection,
     const std::vector<GURL>& urls,
     int64_t size,
     const std::string& hash,
@@ -164,9 +166,10 @@ CancelCallback DownloadOperation(
   progress_callback.Run(-1, -1);
   scoped_refptr<CrxDownloader> crx_downloader =
       config->GetCrxDownloaderFactory()->MakeCrxDownloader(
-          config->GetProdId(),
+          id, config->GetProdId(),
           CanDoBackgroundDownload(is_foreground,
-                                  config->EnabledBackgroundDownloader(), size));
+                                  config->EnabledBackgroundDownloader(), size),
+          allow_updates_on_metered_connection);
   cancellation->OnCancel(crx_downloader->StartDownload(
       urls, hash,
       base::BindRepeating(
@@ -177,7 +180,8 @@ CancelCallback DownloadOperation(
           },
           progress_callback, size),
       base::BindOnce(&DownloadComplete, id, crx_downloader, cancellation,
-                     event_adder, std::move(callback))));
+                     event_adder, std::move(callback)),
+      size));
   return base::BindOnce(&Cancellation::CancelWithMode, cancellation);
 }
 

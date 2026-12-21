@@ -29,7 +29,6 @@
 #import "ios/chrome/browser/popup_menu/coordinator/popup_menu_help_coordinator.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/coordinator/overflow_menu_mediator.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/coordinator/overflow_menu_orderer.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/overflow_menu_metrics.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/ui_swift.h"
 #import "ios/chrome/browser/popup_menu/public/popup_menu_constants.h"
@@ -60,7 +59,6 @@
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_overlay_commands.h"
 #import "ios/chrome/browser/shared/public/commands/level_up_commands.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/overflow_menu_customization_commands.h"
 #import "ios/chrome/browser/shared/public/commands/page_info_commands.h"
 #import "ios/chrome/browser/shared/public/commands/picture_in_picture_commands.h"
@@ -75,7 +73,6 @@
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/text_zoom_commands.h"
 #import "ios/chrome/browser/shared/public/commands/whats_new_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/shared/ui/elements/invisible_arrow_popover_background_view.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
@@ -305,10 +302,8 @@ NSString* const kPreferredContentSizeKey = @"preferredContentSize";
       HandlerForProtocol(dispatcher, BrowserCoordinatorCommands);
   mediator.findInPageHandler =
       HandlerForProtocol(dispatcher, FindInPageCommands);
-  if (IsFullscreenRefactoringEnabled()) {
-    mediator.fullscreenHandler =
-        HandlerForProtocol(dispatcher, FullscreenCommands);
-  }
+  mediator.fullscreenHandler =
+      HandlerForProtocol(dispatcher, FullscreenCommands);
   mediator.readerModeHandler =
       HandlerForProtocol(dispatcher, ReaderModeCommands);
   mediator.helpHandler = HandlerForProtocol(dispatcher, HelpCommands);
@@ -362,6 +357,11 @@ NSString* const kPreferredContentSizeKey = @"preferredContentSize";
       SubscriptionEligibilityServiceFactory::GetForProfile(profile);
   mediator.tabBasedIPHBrowserAgent =
       TabBasedIPHBrowserAgent::FromBrowser(browser);
+  // Snapshot the blue dot state before presenting the menu and notifying the
+  // FET below: on the last eligible impression, notifying
+  // `kBlueDotPromoOverflowMenuOpened` clears the tools menu blue dot while the
+  // overflow menu is still open, and tapping Settings must still carry the dot
+  // to the Default Browser row.
   mediator.hasSettingsBlueDot =
       [self.popupMenuHelpCoordinator hasBlueDotForOverflowMenu];
   self.contentBlockerMediator.consumer = mediator;
@@ -831,13 +831,11 @@ NSString* const kPreferredContentSizeKey = @"preferredContentSize";
 
   sheetPresentationController.prefersGrabberVisible = YES;
 
-  BOOL isNTPRefactorEnabled =
-      IsOverflowMenuNTPRefactorEnabled() &&
-      IsVisibleURLNewTabPage(
-          self.browser->GetWebStateList()->GetActiveWebState());
+  BOOL isNTP = IsVisibleURLNewTabPage(
+      self.browser->GetWebStateList()->GetActiveWebState());
 
   NSArray<UISheetPresentationControllerDetent*>* regularDetents;
-  if (isNTPRefactorEnabled) {
+  if (isNTP) {
     __weak UIViewController* weakMenu = menu;
     __weak __typeof(self) weakSelf = self;
     UISheetPresentationControllerDetent* customLargeDetent =

@@ -351,8 +351,6 @@ AccessibilityNotificationPoster DefaultAccessibilityNotificationPoster() {
       isSheetPresented ? (_bottomCornerRadius + _bottomMargin) : 0.0;
   [self.sceneLayoutState setAssistantContainerCutoutRadius:targetRadius
                                                    passKey:PassKey()];
-  [self.sceneLayoutState setAssistantContainerInvoked:isSheetPresented
-                                              passKey:PassKey()];
 }
 
 - (void)completePresentationAnimation {
@@ -437,7 +435,6 @@ AccessibilityNotificationPoster DefaultAccessibilityNotificationPoster() {
   if (_presentationContext != AssistantPresentationContext::kSheet) {
     [self.sceneLayoutState setAssistantContainerCutoutRadius:0.0
                                                      passKey:PassKey()];
-    [self.sceneLayoutState setAssistantContainerInvoked:NO passKey:PassKey()];
   }
 
   if ([self.delegate respondsToSelector:@selector(assistantContainer:
@@ -678,15 +675,13 @@ AccessibilityNotificationPoster DefaultAccessibilityNotificationPoster() {
       CalculateMorphingConstraints(height, minimizedHeight, mediumHeight,
                                    largeHeight, largestUndimmedHeight);
 
-  if (IsChromeNextIaEnabled()) {
-    BOOL isAppBarAtBottom =
-        self.sceneLayoutState.appBarPosition == AppBarPosition::kBottom;
-    BOOL isToolbarAtTop =
-        self.browserLayoutState.toolbarPosition == ToolbarPosition::kTop;
-    if (isAppBarAtBottom && isToolbarAtTop) {
-      constraints.bottom_corner_radius =
-          std::max(kAppBarCornerRadius, constraints.bottom_corner_radius);
-    }
+  BOOL isAppBarAtBottom =
+      self.sceneLayoutState.appBarPosition == AppBarPosition::kBottom;
+  BOOL isToolbarAtTop =
+      self.browserLayoutState.toolbarPosition == ToolbarPosition::kTop;
+  if (isAppBarAtBottom && isToolbarAtTop) {
+    constraints.bottom_corner_radius =
+        std::max(kAppBarCornerRadius, constraints.bottom_corner_radius);
   }
 
   if (IsRegularXRegularSizeClass(self.traitCollection)) {

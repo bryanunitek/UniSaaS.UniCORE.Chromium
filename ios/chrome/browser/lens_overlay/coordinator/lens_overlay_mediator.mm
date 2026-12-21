@@ -7,6 +7,7 @@
 #import <memory>
 
 #import "base/apple/foundation_util.h"
+#import "base/auto_reset.h"
 #import "base/base64url.h"
 #import "base/check.h"
 #import "base/memory/weak_ptr.h"
@@ -23,7 +24,6 @@
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_constants.h"
 #import "ios/chrome/browser/lens_overlay/ui/lens_toolbar_consumer.h"
 #import "ios/chrome/browser/omnibox/coordinator/omnibox_coordinator.h"
-#import "ios/chrome/browser/orchestrator/ui_bundled/edit_view_animatee.h"
 #import "ios/chrome/browser/search_engines/model/search_engine_observer_bridge.h"
 #import "ios/chrome/browser/search_engines/model/search_engines_util.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
@@ -80,6 +80,9 @@ typedef NS_ENUM(NSUInteger, LensOverlayFilterState) {
   std::unique_ptr<WebStateListObserverBridge> _webStateListObserverBridge;
   // The web state associated with the Lens Overlay invocation.
   base::WeakPtr<web::WebState> _associatedWebState;
+  // Prevents re-entrant focus/defocus updates when `OmniboxCoordinator`
+  // synchronously notifies `OmniboxFocusDelegate`.
+  BOOL _updatingOmniboxFocus;
 }
 
 - (instancetype)initWithWebStateList:(WebStateList*)webStateList
@@ -190,17 +193,25 @@ typedef NS_ENUM(NSUInteger, LensOverlayFilterState) {
 #pragma mark LensToolbarMutator
 
 - (void)focusOmnibox {
+  if (_updatingOmniboxFocus) {
+    return;
+  }
+  base::AutoReset<BOOL> updatingFocus(&_updatingOmniboxFocus, YES);
   [self.metricsRecorder recordResultsPageOmniboxFocus];
   [self.omniboxCoordinator focusOmnibox];
   [self.toolbarConsumer setOmniboxFocused:YES];
-  [self.omniboxCoordinator.animatee setClearButtonFaded:NO];
+  [self.omniboxCoordinator setClearButtonFaded:NO];
   [self.bottomSheetCommands requestMaximizeBottomSheet];
 }
 
 - (void)defocusOmnibox {
+  if (_updatingOmniboxFocus) {
+    return;
+  }
+  base::AutoReset<BOOL> updatingFocus(&_updatingOmniboxFocus, YES);
   [self.omniboxCoordinator endEditing];
   [self.toolbarConsumer setOmniboxFocused:NO];
-  [self.omniboxCoordinator.animatee setClearButtonFaded:YES];
+  [self.omniboxCoordinator setClearButtonFaded:YES];
 }
 
 - (void)goBack {

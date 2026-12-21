@@ -51,6 +51,8 @@ class ScreenCaptureNotificationUI;
 
 namespace mirroring {
 
+class MirroringServiceProcessWatcher;
+
 // CastMirroringServiceHost starts/stops a mirroring session through Mirroring
 // Service, and provides the resources to the Mirroring Service as requested.
 class CastMirroringServiceHost final : public MirroringServiceHost,
@@ -128,7 +130,9 @@ class CastMirroringServiceHost final : public MirroringServiceHost,
   // content::WebContentsObserver implementation.
   void WebContentsDestroyed() override;
 
-  // Stops the mirroring session and releases its resources.
+  // Stops the mirroring session and releases its resources. Closes the
+  // ResourceProvider connection and every capture connection handed to the
+  // Mirroring Service. Also run on destruction.
   void StopMirroringSession();
 
   // Closes every video and audio capture connection previously handed to the
@@ -198,6 +202,10 @@ class CastMirroringServiceHost final : public MirroringServiceHost,
   // Connection to the remote mojom::MirroringService implementation.
   mojo::Remote<mojom::MirroringService> mirroring_service_;
 
+  // Tracks the process that runs `mirroring_service_`. Handed off when the
+  // session stops, so it can outlive `this`.
+  std::unique_ptr<MirroringServiceProcessWatcher> service_process_watcher_;
+
   // The GpuClient associated with the Mirroring Service's GPU connection, if
   // any.
   std::unique_ptr<viz::GpuClient, base::OnTaskRunnerDeleter> gpu_client_;
@@ -234,11 +242,11 @@ class CastMirroringServiceHost final : public MirroringServiceHost,
   base::UnguessableToken ignored_token_ = base::UnguessableToken::Create();
   const media::VideoCaptureParams ignored_params_;
 
-  // Observers for the tab audio loopback streams handed to the Mirroring
-  // Service. The Audio Service closes a loopback stream when its observer
-  // disconnects, so clearing this set revokes tab audio capture.
+  // Observers for the tab and desktop audio streams handed to the Mirroring
+  // Service. The Audio Service closes a stream when its observer disconnects,
+  // so clearing this set revokes audio capture.
   mojo::UniqueReceiverSet<media::mojom::AudioInputStreamObserver>
-      tab_audio_stream_observers_;
+      audio_stream_observers_;
 
   // Notes on order: `offscreen_tab_` needs to be defined after
   // `video_capture_host_`. This guarantees that during class destruction

@@ -304,16 +304,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Blink.Canvas.2DLayerBridge.Compression.SnapshotSizeKb"
-    units="KB" expires_after="2025-11-16">
-  <owner>lizeb@chromium.org</owner>
-  <owner>jpgravel@chromium.org</owner>
-  <summary>
-    When a hibernated 2D canvas snapshot is compressed, the size before
-    compression. Reported each time a canvas snapshot is compressed.
-  </summary>
-</histogram>
-
 <histogram name="Blink.Canvas.2DLayerBridge.Compression.ThreadTime" units="ms"
     expires_after="2026-03-22">
   <owner>lizeb@chromium.org</owner>
@@ -492,7 +482,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Canvas.WebGLANGLEImplementation2"
-    enum="WebGLANGLEImplementation" expires_after="2027-04-11">
+    enum="WebGLANGLEImplementation" expires_after="2027-06-13">
   <owner>arthursonzogni@chromium.org</owner>
   <owner>cwallez@chromium.org</owner>
   <owner>zmo@chromium.org</owner>
@@ -607,7 +597,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Blink.CapabilityElement.{CapabilityType}.UserInteraction.Accepted"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>ravjit@chromium.org</owner>
   <owner>src/components/permissions/PERMISSIONS_OWNERS</owner>
   <summary>
@@ -622,7 +612,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="Blink.CapabilityElement.{CapabilityType}.UserInteraction.Denied.Reason"
     enum="PermissionElementUserInteractionDeniedReason"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>ravjit@chromium.org</owner>
   <owner>src/components/permissions/PERMISSIONS_OWNERS</owner>
   <summary>
@@ -1223,7 +1213,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.DigitalIdentityRequest.OpenId4VpResponseMode"
-    enum="OpenId4VpResponseMode" expires_after="2027-04-11">
+    enum="OpenId4VpResponseMode" expires_after="2027-06-13">
   <owner>mamir@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -1262,19 +1252,6 @@ chromium-metrics-reviews@google.com.
     105.0.5175.0 were impacted by https://crbug.com/1330675. Be careful when
     aggregating or comparing these histograms across the version.
     {BlinkUpdateTimeSuffixes}
-  </summary>
-</histogram>
-
-<histogram name="Blink.Document.CompleteURLTime" units="microseconds"
-    expires_after="2026-02-01">
-  <owner>nidhijaju@chromium.org</owner>
-  <owner>chrome-loading@google.com</owner>
-  <summary>
-    Time taken to resolve a non-null URL in Document::CompleteURLWithOverride.
-    This is recorded each time a URL is resolved, and can happen multiple times
-    per navigation.
-
-    This histogram only records metrics on machines with high-resolution clocks.
   </summary>
 </histogram>
 
@@ -1321,7 +1298,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Evp.Autofill.FlowResult" enum="EvpAutofillFlowResult"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>yigu@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -1333,7 +1310,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Evp.Autofill.FormSubmitted" enum="BooleanHit"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>yigu@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -1468,7 +1445,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.FedCm.AccountLabel.NumMatchingAccounts"
-    enum="FedCmNumAccounts" expires_after="2027-04-11">
+    enum="FedCmNumAccounts" expires_after="2027-06-13">
   <owner>yigu@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -1516,7 +1493,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.FedCm.Ambient.ClickSource" enum="FedCmAmbientClick"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>goto@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -1528,7 +1505,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.FedCm.Ambient.Impression" enum="FedCmAmbientImpression"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>goto@chromium.org</owner>
   <owner>web-identity-eng@google.com</owner>
   <summary>
@@ -2564,46 +2541,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Blink.FencedFrame.CreationOrNavigationOutcome"
-    enum="FencedFrameCreationOutcome" expires_after="2027-05-02">
-  <owner>shivanisha@chromium.org</owner>
-  <owner>dom@chromium.org</owner>
-  <owner>averge@chromium.org</owner>
-  <summary>
-    Records creation and navigation outcomes for a fenced frame. This is written
-    either when a fenced frame navigates successfully, or when some issue causes
-    either the creation or navigation of a fenced frame to stop.
-  </summary>
-</histogram>
-
-<histogram name="Blink.FencedFrame.FailedSandboxLoadInTopLevelFrame"
-    enum="BooleanYesNo" expires_after="2026-08-04">
-  <owner>shivanisha@chromium.org</owner>
-  <owner>dom@chromium.org</owner>
-  <owner>lbrady@google.com</owner>
-  <summary>
-    If a fenced frame failed to load due to incorrectly set sandbox flags,
-    records whether or not the fenced frame was attempting to be created in a
-    top-level frame. This is written whenever a fenced frame creation fails due
-    to sandbox flags not being permissive enough.
-  </summary>
-</histogram>
-
-<histogram name="Blink.FencedFrame.MandatoryUnsandboxedFlagsSandboxed"
-    enum="WebSandboxFlags" expires_after="2026-08-04">
-  <owner>shivanisha@chromium.org</owner>
-  <owner>dom@chromium.org</owner>
-  <owner>lbrady@google.com</owner>
-  <summary>
-    If a fenced frame failed to load due to incorrectly set sandbox flags,
-    records which sandbox flags that should be unsandboxed ended up being
-    sandboxed, causing the load to fail. This is written whenever a fenced frame
-    creation fails due to sandbox flags not being permissive enough. If multiple
-    sandbox flags are incorrectly set, it will log every sandbox flag that was
-    not set correctly for each failed load.
-  </summary>
-</histogram>
-
 <histogram name="Blink.Fetch.AbortedReason" enum="FetchAbortedReason"
     expires_after="2027-09-15">
   <owner>sisidovski@chromium.org</owner>
@@ -2664,7 +2601,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Fetch.RequestResourceTime2{SchemeOrPreload}"
-    units="microseconds" expires_after="2027-04-11">
+    units="microseconds" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>csharrison@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
@@ -2721,7 +2658,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Fonts.FontServiceThread.OpenStreamTime"
-    units="microseconds" expires_after="2027-04-11">
+    units="microseconds" expires_after="2027-06-13">
   <owner>nidhijaju@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3840,7 +3777,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.LinkHeader.LoadLinksFromHeaderMode"
-    enum="LoadLinksFromHeaderMode" expires_after="2027-04-11">
+    enum="LoadLinksFromHeaderMode" expires_after="2027-06-13">
   <owner>tnak@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3931,7 +3868,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.MemoryCache.RevalidationPolicy2.{ResourceType}"
-    enum="RevalidationPolicy" expires_after="2027-04-11">
+    enum="RevalidationPolicy" expires_after="2027-06-13">
   <owner>hiroshige@chromium.org</owner>
   <owner>gjc@chromium.org</owner>
   <owner>loading-dev@chromium.org</owner>
@@ -3944,7 +3881,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Blink.MemoryCache.TotalTakenTimeForDidLoadResourceFromMemoryCache"
-    units="microseconds" expires_after="2027-04-11">
+    units="microseconds" expires_after="2027-06-13">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -4164,7 +4101,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.ResourceRequest.CompletionDelay3" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>horo@chromium.org</owner>
   <owner>net-dev@chromium.org</owner>
   <summary>
@@ -4204,7 +4141,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.ResourceRequest.RedirectDelay2" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>horo@chromium.org</owner>
   <owner>net-dev@chromium.org</owner>
   <summary>
@@ -4229,7 +4166,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.ResourceRequest.StartDelay2" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>horo@chromium.org</owner>
   <owner>net-dev@chromium.org</owner>
   <summary>
@@ -4578,8 +4515,10 @@ chromium-metrics-reviews@google.com.
     The duration of a single user interaction:
     https://web.dev/better-responsiveness-metric/#group-events-into-interactions
 
-    This metric has several variants, each of which is a subset of the AllTypes
-    superset.
+    This metric is emitted once for every interaction in the web contents
+    {InteractionType}
+
+    Each variant is a subset of the AllTypes superset.
   </summary>
   <token key="InteractionType">
     <variant name="AllTypes"
@@ -4587,9 +4526,6 @@ chromium-metrics-reviews@google.com.
                  maximum event duration for the keydown, keypress, keyup,
                  pointerdown, pointerup, mousedown, mouseup, and click event
                  is reported."/>
-    <variant name="CrossFrameTarget"
-        summary="of interactions where the input handling frame differed from
-                 the hit-test target frame (e.g. a same-process subframe)."/>
     <variant name="Drag"
         summary="of type drag. The maximum event duration for the
                  pointerdown, pointerup, mousedown, mouseup, and click event
@@ -4597,12 +4533,7 @@ chromium-metrics-reviews@google.com.
     <variant name="Keyboard"
         summary="of type keyboard. The maximum event duration for the
                  keydown, keypress, and keyup event is reported."/>
-    <variant name="MainFrame"
-        summary="of interactions targeting the main frame directly (excluding
-                 cross-frame targets)."/>
-    <variant name="MainFrameIncludingCrossFrameTarget"
-        summary="of interactions targeting the main frame or a cross-frame
-                 target handled by the main frame."/>
+    <variant name="MainFrame" summary="targeting the main frame."/>
     <variant name="TapOrClick"
         summary="of type click or tap. The maximum event duration for the
                  pointerdown, pointerup, mousedown, mouseup, and click event
@@ -4677,7 +4608,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Script.InlineScriptCache.FetchResult"
-    enum="InlineScriptCacheFetchResult" expires_after="2027-03-25">
+    enum="InlineScriptCacheFetchResult" expires_after="2027-06-13">
   <owner>tnak@chromium.org</owner>
   <owner>chrome-loading@chromium.org</owner>
   <summary>
@@ -4688,7 +4619,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.Script.InlineScriptCache.FetchTime" units="ms"
-    expires_after="2027-03-25">
+    expires_after="2027-06-13">
   <owner>tnak@chromium.org</owner>
   <owner>chrome-loading@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -5611,7 +5542,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Blink.XMLParsing.NonXsltXmlParsingTime.{Backend}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>drott@chromium.org</owner>
   <owner>dom-dev@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>

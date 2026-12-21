@@ -6,8 +6,13 @@
 
 #import "base/functional/bind.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/test/scoped_feature_list.h"
+#import "components/browser_actuator/public/features.h"
+#import "components/signin/public/base/oauth_consumer.h"
+#import "components/signin/public/base/oauth_consumer_id.h"
 #import "components/signin/public/base/signin_client.h"
 #import "google_apis/gaia/gaia_id.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/model/profile/profile_attributes_ios.h"
 #import "ios/chrome/browser/shared/model/profile/profile_attributes_storage_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
@@ -74,6 +79,35 @@ TEST_F(IOSChromeSigninClientTest, IsAccountSignedInOnOtherProfile) {
       personal_client->IsAccountSignedInOnOtherProfile(gaia_unassigned));
   // Empty GaiaId -> false.
   EXPECT_FALSE(personal_client->IsAccountSignedInOnOtherProfile(GaiaId()));
+}
+
+// Tests that `GetOAuthConsumerFromId()` returns the browser actuator consumer
+// with the scope configured by `kBrowserActuatorOAuth2ScopeParam` when
+// `IsIOSBrowserActuatorEnabled()` is true.
+TEST_F(IOSChromeSigninClientTest, GetOAuthConsumerForBrowserActuator) {
+  base::test::ScopedFeatureList ios_feature_list;
+  ios_feature_list.InitAndEnableFeature(kIOSBrowserActuator);
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      browser_actuator::kBrowserActuator,
+      {{browser_actuator::kBrowserActuatorOAuth2ScopeParam.name,
+        "https://example.com/test_scope"}});
+
+  web::WebTaskEnvironment task_environment;
+  IOSChromeScopedTestingLocalState scoped_testing_local_state;
+  TestProfileManagerIOS profile_manager;
+  TestProfileIOS* profile =
+      profile_manager.AddProfileWithBuilder(TestProfileIOS::Builder());
+
+  SigninClient* client = SigninClientFactory::GetForProfile(profile);
+  ASSERT_TRUE(client);
+
+  signin::OAuthConsumer consumer =
+      client->GetOAuthConsumerFromId(signin::OAuthConsumerId::kBrowserActuator);
+  EXPECT_EQ(consumer.GetName(),
+            signin::oauth_consumer_name::kBrowserActuatorName);
+  EXPECT_EQ(consumer.GetScopes(),
+            signin::ScopeSet{"https://example.com/test_scope"});
 }
 
 }  // namespace

@@ -5,9 +5,11 @@
 #import "components/webauthn/ios/passkey_request_parser.h"
 
 #import "base/base64url.h"
+#import "base/test/scoped_feature_list.h"
 #import "components/autofill/core/common/unique_ids.h"
 #import "components/autofill/ios/browser/autofill_util.h"
 #import "components/webauthn/core/browser/passkey_model_utils.h"
+#import "device/fido/public/features.h"
 #import "device/fido/public/fido_constants.h"
 #import "testing/platform_test.h"
 #import "url/gurl.h"
@@ -42,6 +44,7 @@ constexpr std::string kRpEntity = "rpEntity";
 
 // Parameters exclusive to the "handleCreateRequest" event.
 constexpr std::string kUserEntity = "userEntity";
+constexpr std::string kAlgorithm = "algorithm";
 constexpr std::string kExcludeCredentials = "excludeCredentials";
 
 // Parameter exclusive to the "handleGetRequest" event.
@@ -153,6 +156,10 @@ struct TestRequestParams {
   bool has_user_entity_dict = true;
   std::optional<std::string> user_id = kBase64url;
 
+  // Algorithm parameter (stored as double to mirror WKScriptMessage
+  // conversion).
+  std::optional<double> algorithm = -7.0;
+
   // Credential list (allow or exclude) parameters.
   std::optional<std::string> credential_list_name;
   std::optional<std::string> credential_type = device::kPublicKey;
@@ -211,6 +218,10 @@ struct TestRequestParams {
       }
 
       request_params_dict.Set(kUserEntity, std::move(user_entity_dict));
+    }
+
+    if (algorithm.has_value()) {
+      request_params_dict.Set(kAlgorithm, *algorithm);
     }
 
     if (credential_list_name.has_value()) {
@@ -478,6 +489,30 @@ TEST_F(PasskeyRequestParserTest, MalformedUserId) {
   params.VerifyRegistrationError(PasskeysParsingError::kMalformedUserId);
 }
 
+// Tests that a `user.id` at the 64-byte WebAuthn maximum is accepted, while a
+// `user.id` exceeding 64 bytes returns `kUserIdTooLarge`.
+TEST_F(PasskeyRequestParserTest, UserIdLengthBounds) {
+  {
+    const std::vector<uint8_t> max_user_id(
+        passkey_model_utils::kUserIdMaxLength, 0x01);
+    TestRequestParams params;
+    params.user_id = Base64UrlEncode(max_user_id);
+
+    auto registration_request_params =
+        BuildRegistrationRequestParams(ValidRequestInfo(), params.BuildDict());
+    ASSERT_TRUE(registration_request_params.has_value());
+    EXPECT_EQ(registration_request_params->UserEntity().id, max_user_id);
+  }
+
+  {
+    TestRequestParams params;
+    params.user_id = Base64UrlEncode(
+        std::vector<uint8_t>(passkey_model_utils::kUserIdMaxLength + 1, 0x01));
+
+    params.VerifyRegistrationError(PasskeysParsingError::kUserIdTooLarge);
+  }
+}
+
 // Tests that an error is returned on a missing credential type.
 TEST_F(PasskeyRequestParserTest, MissingCredentialType) {
   TestRequestParams params;
@@ -665,6 +700,108 @@ TEST_F(PasskeyRequestParserTest, NoError) {
   auto registration_request_params =
       BuildRegistrationRequestParams(ValidRequestInfo(), dict);
   ASSERT_TRUE(registration_request_params.has_value());
+  EXPECT_EQ(registration_request_params->Algorithm(),
+            device::CoseAlgorithmIdentifier::kEs256);
+}
+
+TEST_F(PasskeyRequestParserTest, RegistrationAlgorithmParsing) {
+  // Missing algorithm.
+  {
+    TestRequestParams params;
+    params.algorithm = std::nullopt;
+    params.VerifyRegistrationError(PasskeysParsingError::kMissingAlgorithm);
+  }
+  // Unsupported COSE algorithm (RS256).
+  {
+    TestRequestParams params;
+    params.algorithm = -257.0;
+    params.VerifyRegistrationError(PasskeysParsingError::kUnsupportedAlgorithm);
+  }
+  // Non-integer double.
+  {
+    TestRequestParams params;
+    params.algorithm = -7.5;
+    params.VerifyRegistrationError(PasskeysParsingError::kUnsupportedAlgorithm);
+  }
+  // Out-of-int32_t-range integer double (-2^32 - 7 would wrap to -7).
+  {
+    TestRequestParams params;
+    params.algorithm = -4294967303.0;
+    params.VerifyRegistrationError(PasskeysParsingError::kUnsupportedAlgorithm);
+  }
+  // Wrong JSON value type (string instead of number).
+  {
+    TestRequestParams params;
+    params.algorithm = std::nullopt;
+    base::DictValue dict = params.BuildDict();
+    dict.Set(kAlgorithm, "-7");
+    base::expected<RegistrationRequestParams, PasskeysParsingError>
+        registration_request_params =
+            BuildRegistrationRequestParams(ValidRequestInfo(), dict);
+    ASSERT_FALSE(registration_request_params.has_value());
+    EXPECT_EQ(registration_request_params.error(),
+              PasskeysParsingError::kMissingAlgorithm);
+  }
+  // Supported ES256 (-7) as int.
+  {
+    TestRequestParams params;
+    params.algorithm = std::nullopt;
+    base::DictValue dict = params.BuildDict();
+    dict.Set(kAlgorithm, -7);
+    base::expected<RegistrationRequestParams, PasskeysParsingError>
+        registration_request_params =
+            BuildRegistrationRequestParams(ValidRequestInfo(), dict);
+    ASSERT_TRUE(registration_request_params.has_value());
+    EXPECT_EQ(registration_request_params->Algorithm(),
+              device::CoseAlgorithmIdentifier::kEs256);
+  }
+  // ES384 (-35) rejected when `kWebAuthnGpmPasskeysP384Create` is disabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Assert},
+                                  {device::kWebAuthnGpmPasskeysP384Create});
+    TestRequestParams params;
+    params.algorithm = -35.0;
+    params.VerifyRegistrationError(PasskeysParsingError::kUnsupportedAlgorithm);
+  }
+  // ES384 (-35) rejected when `kWebAuthnGpmPasskeysP384Assert` is disabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Create},
+                                  {device::kWebAuthnGpmPasskeysP384Assert});
+    TestRequestParams params;
+    params.algorithm = -35.0;
+    params.VerifyRegistrationError(PasskeysParsingError::kUnsupportedAlgorithm);
+  }
+  // Supported ES384 (-35) as double and int when both flags are enabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({device::kWebAuthnGpmPasskeysP384Create,
+                                   device::kWebAuthnGpmPasskeysP384Assert},
+                                  {});
+    {
+      TestRequestParams params;
+      params.algorithm = -35.0;
+      base::expected<RegistrationRequestParams, PasskeysParsingError>
+          registration_request_params = BuildRegistrationRequestParams(
+              ValidRequestInfo(), params.BuildDict());
+      ASSERT_TRUE(registration_request_params.has_value());
+      EXPECT_EQ(registration_request_params->Algorithm(),
+                device::CoseAlgorithmIdentifier::kEs384);
+    }
+    {
+      TestRequestParams params;
+      params.algorithm = std::nullopt;
+      base::DictValue dict = params.BuildDict();
+      dict.Set(kAlgorithm, -35);
+      base::expected<RegistrationRequestParams, PasskeysParsingError>
+          registration_request_params =
+              BuildRegistrationRequestParams(ValidRequestInfo(), dict);
+      ASSERT_TRUE(registration_request_params.has_value());
+      EXPECT_EQ(registration_request_params->Algorithm(),
+                device::CoseAlgorithmIdentifier::kEs384);
+    }
+  }
 }
 
 TEST_F(PasskeyRequestParserTest, ToAuthenticationExtensionsClientOutputsJSON) {

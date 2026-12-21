@@ -4,12 +4,12 @@
 
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_vertical_sidebar_view_controller.h"
 
+#import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_button_style.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid/grid_constants.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_constants.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_paging.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_new_tab_button.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_toolbars_grid_delegate.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_toolbars_utils.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_vertical_sidebar_configuration.h"
@@ -20,40 +20,12 @@
 
 namespace {
 
-// Point size of the Search and overflow menu symbols, as in the top toolbar.
-constexpr CGFloat kSymbolPointSize = 22;
 // Point size of the tab count symbol shown by Done.
 constexpr CGFloat kTabCountSymbolPointSize = 24;
-// Font size of the tab count shown by Done.
-constexpr CGFloat kTabCountFontSize = 13;
 // Size of the box inside the tab count symbol that the count fits in.
 constexpr CGFloat kTabCountLabelSize = 14;
-// Size of each sidebar button, matching `TabGridNewTabButton` (small) and
-// `VerticalSidebarView`'s item size.
-constexpr CGFloat kButtonSize = 38;
-// Alpha applied to the Done button's glyph and count while highlighted or
-// dimmed.
-constexpr CGFloat kHighlightedAlpha = 0.4;
-
-// Returns a plain button showing `image` with deterministic `kButtonSize`
-// bounds. The sidebar's pill already draws the glass background, so the button
-// only draws its glyph.
-UIButton* CreateSidebarButton(UIImage* image) {
-  UIButtonConfiguration* configuration =
-      [UIButtonConfiguration plainButtonConfiguration];
-  configuration.image = image;
-  configuration.contentInsets = NSDirectionalEdgeInsetsZero;
-  // The tab grid is always dark.
-  configuration.baseForegroundColor = UIColor.whiteColor;
-  UIButton* button = [UIButton buttonWithConfiguration:configuration
-                                         primaryAction:nil];
-  button.translatesAutoresizingMaskIntoConstraints = NO;
-  [NSLayoutConstraint activateConstraints:@[
-    [button.widthAnchor constraintEqualToConstant:kButtonSize],
-    [button.heightAnchor constraintEqualToConstant:kButtonSize],
-  ]];
-  return button;
-}
+// Alpha applied to the Done button's glyph and count while dimmed.
+constexpr CGFloat kDimmedAlpha = 0.4;
 
 // Whether the sidebar shows the overflow menu on `page`, like the top toolbar.
 bool PageHasOverflowMenu(TabGridPage page) {
@@ -70,7 +42,7 @@ bool PageHasOverflowMenu(TabGridPage page) {
 
 // Done for the vertical sidebar, drawn as a tab count glyph: the count over
 // a square symbol. Owns both subviews so `-updateConfiguration` drives
-// enabled, highlight and dimmed styling for both together without fighting
+// enabled and dimmed styling for both together without fighting
 // `UIButtonConfiguration`'s internal image view.
 @interface TabGridVerticalSidebarDoneButton : UIButton
 
@@ -92,8 +64,8 @@ bool PageHasOverflowMenu(TabGridPage page) {
     self.configuration = configuration;
     self.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
-      [self.widthAnchor constraintEqualToConstant:kButtonSize],
-      [self.heightAnchor constraintEqualToConstant:kButtonSize],
+      [self.widthAnchor constraintEqualToConstant:kVerticalSidebarButtonSize],
+      [self.heightAnchor constraintEqualToConstant:kVerticalSidebarButtonSize],
     ]];
 
     _symbolImageView = [[UIImageView alloc]
@@ -154,23 +126,23 @@ bool PageHasOverflowMenu(TabGridPage page) {
 
 // Shows `tabCount`, and sets it as the accessibility value.
 - (void)updateTabCount {
-  _tabCountLabel.attributedText =
-      TextForTabCount(static_cast<int>(self.tabCount), kTabCountFontSize);
+  _tabCountLabel.attributedText = TextForTabCount(
+      static_cast<int>(self.tabCount), kVerticalSidebarTabCountFontSize);
   self.accessibilityValue = [NSNumberFormatter
       localizedStringFromNumber:@(self.tabCount)
                     numberStyle:NSNumberFormatterDecimalStyle];
 }
 
-// Updates the symbol and count color/alpha for enabled, highlighted and dimmed
-// states.
+// Updates the symbol and count color/alpha for enabled and dimmed states.
 - (void)updateAppearance {
-  UIColor* color = self.enabled ? UIColor.whiteColor
-                                : [UIColor colorNamed:kDisabledTintColor];
+  UIColor* color = self.enabled ? VerticalSidebarSymbolColor()
+                                : VerticalSidebarDisabledSymbolColor();
   _symbolImageView.tintColor = color;
   _tabCountLabel.textColor = color;
-  BOOL dimmed = self.highlighted ||
-                self.tintAdjustmentMode == UIViewTintAdjustmentModeDimmed;
-  CGFloat alpha = (self.enabled && dimmed) ? kHighlightedAlpha : 1.0;
+  // The sidebar's interactive glass pill shows the press feedback, so
+  // highlighting doesn't dim.
+  BOOL dimmed = self.tintAdjustmentMode == UIViewTintAdjustmentModeDimmed;
+  CGFloat alpha = (self.enabled && dimmed) ? kDimmedAlpha : 1.0;
   _symbolImageView.alpha = alpha;
   _tabCountLabel.alpha = alpha;
 }
@@ -183,7 +155,7 @@ bool PageHasOverflowMenu(TabGridPage page) {
   TabGridVerticalSidebarConfiguration _configuration;
 
   UIButton* _searchButton;
-  TabGridNewTabButton* _newTabButton;
+  UIButton* _newTabButton;
   TabGridVerticalSidebarDoneButton* _doneButton;
   UIButton* _overflowMenuButton;
 
@@ -205,8 +177,9 @@ bool PageHasOverflowMenu(TabGridPage page) {
 #pragma mark - UIViewController
 
 - (void)loadView {
-  VerticalSidebarView* view =
-      [[VerticalSidebarView alloc] initWithFrame:CGRectZero];
+  VerticalSidebarView* view = [[VerticalSidebarView alloc]
+      initWithFrame:CGRectZero
+          touchMode:VerticalSidebarTouchMode::kPillsOnly];
   view.accessibilityIdentifier = kTabGridVerticalSidebarIdentifier;
   view.backgroundColor = [UIColor colorNamed:kGridBackgroundColor];
   // The tab grid is always dark.
@@ -217,15 +190,14 @@ bool PageHasOverflowMenu(TabGridPage page) {
 - (void)viewDidLoad {
   [super viewDidLoad];
 
-  _searchButton =
-      CreateSidebarButton(SymbolWithPointSize(SymbolSearch, kSymbolPointSize));
+  _searchButton = CreateVerticalSidebarButton(SymbolSearch);
   [_searchButton addTarget:self
                     action:@selector(searchButtonTapped:)
           forControlEvents:UIControlEventTouchUpInside];
   _searchButton.accessibilityIdentifier = kTabGridSearchButtonIdentifier;
 
-  _newTabButton = [[TabGridNewTabButton alloc] initWithLargeSize:NO];
-  _newTabButton.translatesAutoresizingMaskIntoConstraints = NO;
+  _newTabButton = CreateVerticalSidebarButton(SymbolPlus);
+  _newTabButton.accessibilityIdentifier = kTabGridNewTabButtonIdentifier;
   [_newTabButton addTarget:self
                     action:@selector(newTabButtonTapped:)
           forControlEvents:UIControlEventTouchUpInside];
@@ -240,8 +212,7 @@ bool PageHasOverflowMenu(TabGridPage page) {
   _doneButton.accessibilityLabel =
       l10n_util::GetNSString(IDS_IOS_TAB_GRID_DONE_BUTTON);
 
-  _overflowMenuButton =
-      CreateSidebarButton(SymbolWithPointSize(SymbolMenu, kSymbolPointSize));
+  _overflowMenuButton = CreateVerticalSidebarButton(SymbolMenu);
   _overflowMenuButton.showsMenuAsPrimaryAction = YES;
   _overflowMenuButton.accessibilityIdentifier =
       kTabGridOverflowMenuButtonIdentifier;
@@ -304,7 +275,8 @@ bool PageHasOverflowMenu(TabGridPage page) {
 // Applies the current `_configuration` to the loaded buttons.
 - (void)applyButtonState {
   _searchButton.enabled = _configuration.search_button_enabled;
-  _newTabButton.page = _configuration.page;
+  _newTabButton.accessibilityLabel =
+      TabGridNewTabButtonAccessibilityLabel(_configuration.page);
   _newTabButton.enabled = _configuration.new_tab_button_enabled;
   _doneButton.enabled = _configuration.done_button_enabled;
   _doneButton.tabCount = _configuration.tab_count;
@@ -327,7 +299,8 @@ bool PageHasOverflowMenu(TabGridPage page) {
 // Gives the view the buttons available on the current page and mode, like in
 // the toolbars: New Tab, Search and the overflow menu only in normal mode (the
 // toolbars offer none of them in search mode), and no overflow menu on the Tab
-// Groups page. Waits for the view to load.
+// Groups page. Search and the overflow menu are at the top, New Tab and Done at
+// the bottom. Waits for the view to load.
 - (void)updateGroups {
   if (!self.viewLoaded) {
     return;
@@ -338,10 +311,10 @@ bool PageHasOverflowMenu(TabGridPage page) {
     if (!_configuration.search_button_hidden) {
       [topGroups addObject:@[ _searchButton ]];
     }
-    [bottomGroups addObject:@[ _newTabButton, _doneButton ]];
     if (PageHasOverflowMenu(_configuration.page)) {
-      [bottomGroups addObject:@[ _overflowMenuButton ]];
+      [topGroups addObject:@[ _overflowMenuButton ]];
     }
+    [bottomGroups addObject:@[ _newTabButton, _doneButton ]];
   } else {
     [bottomGroups addObject:@[ _doneButton ]];
   }

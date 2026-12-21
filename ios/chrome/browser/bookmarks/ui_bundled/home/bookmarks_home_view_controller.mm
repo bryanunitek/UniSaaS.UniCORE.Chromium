@@ -22,7 +22,6 @@
 #import "base/strings/sys_string_conversions.h"
 #import "components/bookmarks/browser/bookmark_model.h"
 #import "components/bookmarks/browser/bookmark_node.h"
-#import "components/bookmarks/browser/bookmark_utils.h"
 #import "components/bookmarks/common/bookmark_features.h"
 #import "components/bookmarks/common/bookmark_metrics.h"
 #import "components/bookmarks/common/bookmark_pref_names.h"
@@ -82,7 +81,6 @@
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/home_waiting_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/browser/shared/ui/table_view/cells/table_view_url_item.h"
@@ -198,10 +196,6 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
 @property(nonatomic, strong)
     BookmarksFolderEditorCoordinator* folderEditorCoordinator;
 
-// FaviconLoader is a keyed service that uses LargeIconService to retrieve
-// favicon images.
-@property(nonatomic, assign) FaviconLoader* faviconLoader;
-
 // The current state of the context bar UI.
 @property(nonatomic, assign) BookmarksContextBarState contextBarState;
 
@@ -240,8 +234,6 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
 // The action sheet coordinator, if one is currently being shown.
 @property(nonatomic, strong) AlertCoordinator* actionSheetCoordinator;
 
-@property(nonatomic, assign) WebStateList* webStateList;
-
 // Handler for URL drag and drop interactions.
 @property(nonatomic, strong) TableViewURLDragDropHandler* dragDropHandler;
 
@@ -271,6 +263,10 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   BOOL _UIDisabled;
   // The bookmark folder currently being displayed.
   raw_ptr<const bookmarks::BookmarkNode> _displayedFolderNode;
+  // FaviconLoader is a keyed service that uses LargeIconService to retrieve
+  // favicon images.
+  raw_ptr<FaviconLoader> _faviconLoader;
+  raw_ptr<WebStateList> _webStateList;
 }
 
 @synthesize editingFolderCell = _editingFolderCell;
@@ -321,6 +317,8 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   [self dismissActionSheetCoordinator];
   _bookmarkModel = nullptr;
   _bookmarkModelBridge.reset();
+  _faviconLoader = nullptr;
+  _webStateList = nullptr;
   [self stopSharingCoordinator];
 }
 
@@ -707,7 +705,7 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   };
 
   GURL blockURL(node->url());
-  self.faviconLoader->FaviconForPageUrl(
+  _faviconLoader->FaviconForPageUrl(
       blockURL, kDesiredMediumFaviconSizePt, kMinFaviconSizePt,
       /*fallback_to_google_server=*/fallbackToGoogleServer, faviconLoadedBlock);
 }
@@ -1983,8 +1981,8 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
     return;
   }
 
-  bool is_ntp = self.webStateList->GetActiveWebState()->GetVisibleURL() ==
-                kChromeUINewTabURL;
+  bool is_ntp =
+      _webStateList->GetActiveWebState()->GetVisibleURL() == kChromeUINewTabURL;
   new_tab_page_uma::RecordNTPAction(self.profile->IsOffTheRecord(), is_ntp,
                                     new_tab_page_uma::ACTION_OPENED_BOOKMARK);
   base::RecordAction(
@@ -2138,7 +2136,7 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
 
 // Returns YES if the given node can be edited by user.
 - (BOOL)isNodeEditableByUser:(const BookmarkNode*)node {
-  CHECK(node, base::NotFatalUntil::M155);
+  CHECK(node);
   // Note that IsNodeManaged() below returns false for Bookmarks Bar, Mobile
   // Bookmarks, and Other Bookmarks since the user can add, delete, and edit
   // items within those folders. IsNodeManaged() returns true for the
@@ -2291,7 +2289,7 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
 // Returns a bookmark node (URL or folder) with `nodeID`, or nil if no node
 // exists with such ID.
 - (const BookmarkNode*)findNodeByID:(int64_t)nodeID {
-  return bookmarks::GetBookmarkNodeByID(_bookmarkModel.get(), nodeID);
+  return _bookmarkModel->GetNodeById(nodeID);
 }
 
 // Triggers the URL sharing flow for `bookmarkNodeID` node, if it still exists.
@@ -2385,9 +2383,7 @@ BookmarkNodeIDSet GetBookmarkNodeIDSet(
   if (!self.emptyViewBackground) {
     self.emptyViewBackground = [[TableViewIllustratedEmptyView alloc]
         initWithFrame:self.tableView.bounds
-                image:[UIImage imageNamed:IsChromeNextIaEnabled()
-                                              ? @"bookmark_empty"
-                                              : @"bookmark_empty_legacy"]
+                image:[UIImage imageNamed:@"bookmark_empty"]
                 title:GetNSString(IDS_IOS_BOOKMARK_EMPTY_TITLE)
              subtitle:GetNSString(IDS_IOS_BOOKMARK_EMPTY_MESSAGE)];
   }

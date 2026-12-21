@@ -58,6 +58,10 @@ class WKBackForwardListItemHolder;
 - (void)navigationHandlerDisplayWebView:
     (CRWWKNavigationHandler*)navigationHandler;
 
+// Notifies the delegate that a main frame navigation was committed.
+- (void)navigationHandlerDidCommitNavigation:
+    (CRWWKNavigationHandler*)navigationHandler;
+
 // Notifies the delegate that the page has actually started loading.
 - (void)navigationHandlerDidStartLoading:
     (CRWWKNavigationHandler*)navigationHandler;
@@ -116,6 +120,10 @@ class WKBackForwardListItemHolder;
 
 // Instructs this handler to stop loading.
 - (void)stopLoading;
+
+// Clears all tracked state associated with a displayed, committed, or pending
+// error page (e.g. when the underlying WKWebView is removed or terminated).
+- (void)resetErrorPageState;
 
 // Informs this handler that any outstanding load operations are cancelled.
 - (void)loadCancelled;

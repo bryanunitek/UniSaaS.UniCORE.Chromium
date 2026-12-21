@@ -9,17 +9,17 @@
 
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
+#include "chrome/browser/safety_hub/android/jni_headers/PermissionsData_shared_jni.h"
 #include "chrome/browser/ui/safety_hub/revoked_permissions_service.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 class Profile;
 
 // JNI helper methods to enable unit testing.
-PermissionsData FromJavaPermissionsData(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& jobject);
+PermissionsData FromJavaPermissionsData(JNIEnv* env,
+                                        jni_zero::JavaRef<jobject> jobject);
 
-base::android::ScopedJavaLocalRef<jobject> ToJavaPermissionsData(
+jni_zero::ScopedJavaLocalRef<jobject> ToJavaPermissionsData(
     JNIEnv* env,
     const PermissionsData& obj);
 
@@ -39,17 +39,21 @@ void RestoreRevokedPermissionsReviewList(
 namespace jni_zero {
 
 template <>
-inline PermissionsData FromJniType<PermissionsData>(
-    JNIEnv* env,
-    const JavaRef<jobject>& jobject) {
-  return FromJavaPermissionsData(env, jobject);
-}
+struct FromJniTrait<PermissionsData, JPermissionsData> {
+  static PermissionsData Convert(JNIEnv* env,
+                                 JavaRef<JPermissionsData> j_object) {
+    return FromJavaPermissionsData(env, j_object);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(JNIEnv* env,
-                                             const PermissionsData& obj) {
-  return ToJavaPermissionsData(env, obj);
-}
+struct ToJniTrait<JPermissionsData, PermissionsData> {
+  static ScopedJavaLocalRef<JPermissionsData> Convert(
+      JNIEnv* env,
+      const PermissionsData& obj) {
+    return ToJavaPermissionsData(env, obj);
+  }
+};
 
 }  // namespace jni_zero
 

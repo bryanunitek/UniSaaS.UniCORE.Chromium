@@ -165,7 +165,6 @@
 #include "third_party/blink/renderer/core/testing/sim/sim_test.h"
 #include "third_party/blink/renderer/core/testing/web_view_test_helper.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/platform/cursors.h"
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
@@ -175,6 +174,7 @@
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
 #include "third_party/blink/renderer/platform/keyboard_codes.h"
 #include "third_party/blink/renderer/platform/loader/fetch/memory_cache.h"
+#include "third_party/blink/renderer/platform/scheduler/public/agent_group_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/thread.h"
 #include "third_party/blink/renderer/platform/testing/font_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
@@ -306,6 +306,10 @@ class WebViewTest : public testing::Test {
     // Clear lazily loaded style sheets.
     CSSDefaultStyleSheets::Instance().PrepareForLeakDetection();
     ThreadState::Current()->CollectAllGarbageForTesting();
+    // WebView::ApplyWebPreferences() sets process-global runtime features
+    // (e.g. Accelerated2dCanvas). Restore them so they don't leak into later
+    // tests in the same process.
+    runtime_enabled_features_backup_.Restore();
   }
 
  protected:
@@ -385,6 +389,10 @@ class WebViewTest : public testing::Test {
   test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   frame_test_helpers::WebViewHelper web_view_helper_;
+
+ private:
+  // Snapshot of the runtime features when the test started. See TearDown().
+  RuntimeEnabledFeatures::Backup runtime_enabled_features_backup_;
 };
 
 class WebViewTestTouchDragEndContextMenuWithPointerType
@@ -5856,7 +5864,6 @@ TEST_F(MiddleClickWebViewTest,
 
 #if BUILDFLAG(IS_LINUX)
 TEST_F(MiddleClickWebViewTest, MiddleClickAutoscrollFeatureFlagOnLinux) {
-  RuntimeEnabledFeatures::Backup backup;
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndEnableFeature(features::kMiddleClickAutoscroll);
 
@@ -5866,7 +5873,6 @@ TEST_F(MiddleClickWebViewTest, MiddleClickAutoscrollFeatureFlagOnLinux) {
   WebView::ApplyWebPreferences(prefs, web_view);
   EXPECT_TRUE(RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled());
   helper.Reset();
-  backup.Restore();
 }
 #endif  // BUILDFLAG(IS_LINUX)
 
@@ -7326,7 +7332,7 @@ TEST_F(WebViewTest, CreatedDuringPagePause) {
   }
 
   {
-    ScopedPagePauser pauser;
+    ScopedPagePauser pauser(/*isolate=*/nullptr);
     WebViewImpl* web_view = web_view_helper_.Initialize();
     EXPECT_TRUE(web_view->GetPage()->Paused());
   }
@@ -7453,11 +7459,13 @@ TEST_F(WebViewTest, NestedPagePauses) {
   EXPECT_FALSE(web_view->GetPage()->Paused());
 
   {
-    ScopedPagePauser pauser;
+    v8::Isolate* isolate =
+        web_view->GetPage()->GetAgentGroupScheduler().Isolate();
+    ScopedPagePauser pauser(isolate);
     EXPECT_TRUE(web_view->GetPage()->Paused());
 
     {
-      ScopedPagePauser pauser2;
+      ScopedPagePauser pauser2(isolate);
       EXPECT_TRUE(web_view->GetPage()->Paused());
     }
 
@@ -7515,7 +7523,7 @@ TEST_F(WebViewTest, ClosingPageIsPaused) {
   EXPECT_TRUE(main_frame->GetPage());
 
   {
-    ScopedPagePauser pauser;
+    ScopedPagePauser pauser(script_state->GetIsolate());
     EXPECT_TRUE(page->Paused());
   }
 }

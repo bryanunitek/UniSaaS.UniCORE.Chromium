@@ -35,8 +35,6 @@
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_element.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_updater.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
@@ -60,9 +58,7 @@
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state_observer.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/incognito_state.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state_passkey.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/lens_overlay_state_notifier.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
@@ -98,15 +94,6 @@
 
 using base::UmaHistogramEnumeration;
 
-namespace layout_state {
-class AppBarMediatorPassKeyFactory {
- public:
-  static base::PassKey<AppBarMediatorPassKeyFactory> CreateKey() {
-    return base::PassKey<AppBarMediatorPassKeyFactory>();
-  }
-};
-}  // namespace layout_state
-
 namespace {
 
 // Assistant button states by decreasing priority: the button shows the first
@@ -138,10 +125,6 @@ AppBarAssistantButtonPreferredState PreferredStateFromPrefValue(
       return preferred_state;
   }
   return AppBarAssistantButtonPreferredState::kDefault;
-}
-
-inline LayoutStateAssistantPassKey PassKey() {
-  return layout_state::AppBarMediatorPassKeyFactory::CreateKey();
 }
 
 }  // namespace
@@ -179,10 +162,6 @@ inline LayoutStateAssistantPassKey PassKey() {
   std::unique_ptr<WebStateListObserverBridge> _observerBridge;
   raw_ptr<WebStateList> _regularWebStateList;
   raw_ptr<WebStateList> _incognitoWebStateList;
-  raw_ptr<FullscreenController> _regularFullscreenController;
-  std::unique_ptr<FullscreenUIUpdater> _regularFullscreenUIUpdater;
-  raw_ptr<FullscreenController> _incognitoFullscreenController;
-  std::unique_ptr<FullscreenUIUpdater> _incognitoFullscreenUIUpdater;
   raw_ptr<FullscreenBrowserAgent> _regularFullscreenBrowserAgent;
   std::unique_ptr<FullscreenBrowserAgentObserverBridge>
       _regularFullscreenObserver;
@@ -230,10 +209,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 - (instancetype)
            initWithRegularWebStateList:(WebStateList*)regularWebStateList
                  incognitoWebStateList:(WebStateList*)incognitoWebStateList
-           regularFullscreenController:
-               (FullscreenController*)regularFullscreenController
-         incognitoFullscreenController:
-             (FullscreenController*)incognitoFullscreenController
          regularFullscreenBrowserAgent:
              (FullscreenBrowserAgent*)regularFullscreenBrowserAgent
        incognitoFullscreenBrowserAgent:
@@ -271,19 +246,14 @@ inline LayoutStateAssistantPassKey PassKey() {
     _incognitoWebStateList = incognitoWebStateList;
     _observerBridge = std::make_unique<WebStateListObserverBridge>(self);
 
-    _regularFullscreenController = regularFullscreenController;
-    _incognitoFullscreenController = incognitoFullscreenController;
-
     _regularFullscreenBrowserAgent = regularFullscreenBrowserAgent;
     _incognitoFullscreenBrowserAgent = incognitoFullscreenBrowserAgent;
 
-    if (IsFiveButtonAppBarLayoutEnabled()) {
-      _webStateObserver = std::make_unique<web::WebStateObserverBridge>(self);
-      _regularNavigationBrowserAgent = regularNavigationBrowserAgent;
-      _incognitoNavigationBrowserAgent = incognitoNavigationBrowserAgent;
-      _regularTabBasedIPHAgent = regularTabBasedIPHAgent;
-      _incognitoTabBasedIPHAgent = incognitoTabBasedIPHAgent;
-    }
+    _webStateObserver = std::make_unique<web::WebStateObserverBridge>(self);
+    _regularNavigationBrowserAgent = regularNavigationBrowserAgent;
+    _incognitoNavigationBrowserAgent = incognitoNavigationBrowserAgent;
+    _regularTabBasedIPHAgent = regularTabBasedIPHAgent;
+    _incognitoTabBasedIPHAgent = incognitoTabBasedIPHAgent;
 
     _URLLoader = URLLoader;
     _profile = profile;
@@ -381,35 +351,23 @@ inline LayoutStateAssistantPassKey PassKey() {
 }
 
 - (void)setConsumer:
-    (id<AppBarConsumer, FullscreenUIElement, FullscreenBrowserAgentObserving>)
-        consumer {
+    (id<AppBarConsumer, FullscreenBrowserAgentObserving>)consumer {
   if (consumer == _consumer) {
     return;
   }
-  _regularFullscreenUIUpdater.reset();
-  _incognitoFullscreenUIUpdater.reset();
   _regularFullscreenObserver.reset();
   _incognitoFullscreenObserver.reset();
   _consumer = consumer;
   if (!_consumer) {
     return;
   }
-  if (IsFullscreenRefactoringEnabled()) {
-    _regularFullscreenObserver =
+  _regularFullscreenObserver =
+      std::make_unique<FullscreenBrowserAgentObserverBridge>(
+          _consumer, _regularFullscreenBrowserAgent);
+  if (_incognitoFullscreenBrowserAgent) {
+    _incognitoFullscreenObserver =
         std::make_unique<FullscreenBrowserAgentObserverBridge>(
-            _consumer, _regularFullscreenBrowserAgent);
-    if (_incognitoFullscreenBrowserAgent) {
-      _incognitoFullscreenObserver =
-          std::make_unique<FullscreenBrowserAgentObserverBridge>(
-              _consumer, _incognitoFullscreenBrowserAgent);
-    }
-  } else {
-    _regularFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-        _regularFullscreenController, _consumer);
-    if (_incognitoFullscreenController) {
-      _incognitoFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-          _incognitoFullscreenController, _consumer);
-    }
+            _consumer, _incognitoFullscreenBrowserAgent);
   }
   [self updateConsumer];
 }
@@ -422,16 +380,6 @@ inline LayoutStateAssistantPassKey PassKey() {
     self.currentWebStateList = _incognitoWebStateList;
   } else if (_incognitoState.incognitoContentVisible) {
     self.currentWebStateList = _incognitoWebStateList;
-  }
-}
-
-- (void)setIncognitoFullscreenController:
-    (FullscreenController*)fullscreenController {
-  _incognitoFullscreenUIUpdater.reset();
-  _incognitoFullscreenController = fullscreenController;
-  if (_incognitoFullscreenController && _consumer) {
-    _incognitoFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-        _incognitoFullscreenController, _consumer);
   }
 }
 
@@ -448,7 +396,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 
 - (void)setIncognitoNavigationBrowserAgent:
     (WebNavigationBrowserAgent*)navigationBrowserAgent {
-  CHECK(IsFiveButtonAppBarLayoutEnabled(), base::NotFatalUntil::M163);
   if (navigationBrowserAgent == _incognitoNavigationBrowserAgent) {
     return;
   }
@@ -458,7 +405,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 
 - (void)setIncognitoTabBasedIPHBrowserAgent:
     (TabBasedIPHBrowserAgent*)iphBrowserAgent {
-  CHECK(IsFiveButtonAppBarLayoutEnabled(), base::NotFatalUntil::M163);
   _incognitoTabBasedIPHAgent = iphBrowserAgent;
 }
 
@@ -502,25 +448,19 @@ inline LayoutStateAssistantPassKey PassKey() {
     self.currentWebStateList->RemoveObserver(_observerBridge.get());
     self.currentWebStateList = nullptr;
   }
-  _regularFullscreenUIUpdater.reset();
-  _incognitoFullscreenUIUpdater.reset();
   _regularFullscreenObserver.reset();
   _incognitoFullscreenObserver.reset();
-  _regularFullscreenController = nullptr;
-  _incognitoFullscreenController = nullptr;
   _regularFullscreenBrowserAgent = nullptr;
   _incognitoFullscreenBrowserAgent = nullptr;
   _regularFullscreenHandler = nil;
   _incognitoFullscreenHandler = nil;
-  if (IsFiveButtonAppBarLayoutEnabled()) {
-    _activeWebStateControlSubscription = {};
-    _regularNavigationBrowserAgent = nullptr;
-    _incognitoNavigationBrowserAgent = nullptr;
-    _regularTabBasedIPHAgent = nullptr;
-    _incognitoTabBasedIPHAgent = nullptr;
-    _activeWebStateObservationForwarder.reset();
-    _webStateObserver.reset();
-  }
+  _activeWebStateControlSubscription = {};
+  _regularNavigationBrowserAgent = nullptr;
+  _incognitoNavigationBrowserAgent = nullptr;
+  _regularTabBasedIPHAgent = nullptr;
+  _incognitoTabBasedIPHAgent = nullptr;
+  _activeWebStateObservationForwarder.reset();
+  _webStateObserver.reset();
   _lensOverlayHandler = nil;
   [_tabGridState removeObserver:self];
   [_incognitoState removeObserver:self];
@@ -576,34 +516,20 @@ inline LayoutStateAssistantPassKey PassKey() {
 #pragma mark - CRWWebStateObserver
 
 - (void)webState:(web::WebState*)webState didLoadPageWithSuccess:(BOOL)success {
-  if (!IsFiveButtonAppBarLayoutEnabled()) {
-    // Navigation buttons are not in the App Bar.
-    return;
-  }
   [self updateConsumer];
 }
 
 - (void)webStateDidStopLoading:(web::WebState*)webState {
-  if (!IsFiveButtonAppBarLayoutEnabled()) {
-    // Navigation buttons are not in the App Bar.
-    return;
-  }
   [self updateConsumer];
 }
 
 - (void)webStateDidChangeBackForwardState:(web::WebState*)webState {
-  if (!IsFiveButtonAppBarLayoutEnabled()) {
-    // Navigation buttons are not in the App Bar.
-    return;
-  }
   [self updateConsumer];
 }
 
 - (void)webStateRealized:(web::WebState*)webState {
   [self updateActiveWebStateControlObservation];
-  if (IsFiveButtonAppBarLayoutEnabled()) {
-    [self updateConsumer];
-  }
+  [self updateConsumer];
 }
 
 #pragma mark - WebStateListObserving
@@ -681,24 +607,12 @@ inline LayoutStateAssistantPassKey PassKey() {
   [self updateForTabGridPage:_tabGridState.currentPage];
   self.currentTabGroup = _tabGridState.visibleTabGroup;
 
-  if (IsFullscreenRefactoringEnabled()) {
-    id<FullscreenCommands> fullscreenHandler =
-        _incognitoState.incognitoContentVisible
-            ? self.incognitoFullscreenHandler
-            : self.regularFullscreenHandler;
-    [fullscreenHandler
-        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
-                         animated:YES];
-  } else {
-    FullscreenController* fullscreenController =
-        _incognitoState.incognitoContentVisible ? _incognitoFullscreenController
-                                                : _regularFullscreenController;
-
-    if (fullscreenController && fullscreenController->GetProgress() < 1.0) {
-      fullscreenController->ExitFullscreen(
-          FullscreenModeTransitionTrigger::kForcedByCode);
-    }
-  }
+  id<FullscreenCommands> fullscreenHandler =
+      _incognitoState.incognitoContentVisible ? self.incognitoFullscreenHandler
+                                              : self.regularFullscreenHandler;
+  [fullscreenHandler
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kTabGrid
+                       animated:YES];
   [self updateConsumer];
 }
 
@@ -863,7 +777,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 }
 
 - (void)navigateBack {
-  CHECK(IsFiveButtonAppBarLayoutEnabled(), base::NotFatalUntil::M163);
   WebNavigationBrowserAgent* navigationBrowserAgent =
       [self currentNavigationBrowserAgent];
   if (!navigationBrowserAgent || !navigationBrowserAgent->CanGoBack()) {
@@ -881,7 +794,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 }
 
 - (void)navigateForward {
-  CHECK(IsFiveButtonAppBarLayoutEnabled(), base::NotFatalUntil::M163);
   WebNavigationBrowserAgent* navigationBrowserAgent =
       [self currentNavigationBrowserAgent];
   if (!navigationBrowserAgent || !navigationBrowserAgent->CanGoForward()) {
@@ -913,10 +825,6 @@ inline LayoutStateAssistantPassKey PassKey() {
 }
 
 - (void)navigateToPageForItem:(web::NavigationItem*)item {
-  if (!IsFiveButtonAppBarLayoutEnabled()) {
-    // App bar does not have web navigation functionality in its button menus.
-    return;
-  }
   web::WebState* activeWebState = [self activeWebState];
   if (!activeWebState) {
     return;
@@ -942,25 +850,12 @@ inline LayoutStateAssistantPassKey PassKey() {
 
 - (void)geminiFloatyInvokedChanged:(BOOL)isInvoked {
   [self updateAssistantButton];
-  // After migration layout state will be updated from assistant container.
-  if (!IsIOSGeminiBottomSheetMigrationEnabled()) {
-    [self.layoutState setGeminiFloatyInvoked:isInvoked passKey:PassKey()];
-  }
 
-  if (IsFullscreenRefactoringEnabled()) {
-    if (_regularFullscreenBrowserAgent) {
-      _regularFullscreenBrowserAgent->InvalidateInsetRange();
-    }
-    if (_incognitoFullscreenBrowserAgent) {
-      _incognitoFullscreenBrowserAgent->InvalidateInsetRange();
-    }
-  } else {
-    if (_regularFullscreenController) {
-      _regularFullscreenController->ExitFullscreen();
-    }
-    if (_incognitoFullscreenController) {
-      _incognitoFullscreenController->ExitFullscreen();
-    }
+  if (_regularFullscreenBrowserAgent) {
+    _regularFullscreenBrowserAgent->InvalidateInsetRange();
+  }
+  if (_incognitoFullscreenBrowserAgent) {
+    _incognitoFullscreenBrowserAgent->InvalidateInsetRange();
   }
 }
 
@@ -1016,10 +911,8 @@ inline LayoutStateAssistantPassKey PassKey() {
 - (void)setCurrentWebStateList:(WebStateList*)currentWebStateList {
   if (_currentWebStateList) {
     _currentWebStateList->RemoveObserver(_observerBridge.get());
-    if (IsFiveButtonAppBarLayoutEnabled()) {
-      _activeWebStateControlSubscription = {};
-      _activeWebStateObservationForwarder.reset();
-    }
+    _activeWebStateControlSubscription = {};
+    _activeWebStateObservationForwarder.reset();
   }
 
   if (currentWebStateList != _currentWebStateList) {
@@ -1031,12 +924,10 @@ inline LayoutStateAssistantPassKey PassKey() {
 
   if (_currentWebStateList) {
     _currentWebStateList->AddObserver(_observerBridge.get());
-    if (IsFiveButtonAppBarLayoutEnabled()) {
-      _activeWebStateObservationForwarder =
-          std::make_unique<ActiveWebStateObservationForwarder>(
-              _currentWebStateList, _webStateObserver.get());
-      [self updateActiveWebStateControlObservation];
-    }
+    _activeWebStateObservationForwarder =
+        std::make_unique<ActiveWebStateObservationForwarder>(
+            _currentWebStateList, _webStateObserver.get());
+    [self updateActiveWebStateControlObservation];
   }
   [self updateConsumer];
 }
@@ -1104,26 +995,20 @@ inline LayoutStateAssistantPassKey PassKey() {
   BOOL actorControlled = !_tabGridState.tabGridVisible && !incognito &&
                          ActorTabHelper::IsActorControlled(activeWebState);
   [self.consumer setActorControlled:actorControlled];
-  if (IsFiveButtonAppBarLayoutEnabled()) {
-    WebNavigationBrowserAgent* navigationBrowserAgent =
-        [self currentNavigationBrowserAgent];
-    BOOL canNavigateBack = navigationBrowserAgent &&
-                           navigationBrowserAgent->CanGoBack(activeWebState);
-    BOOL canNavigateForward =
-        navigationBrowserAgent &&
-        navigationBrowserAgent->CanGoForward(activeWebState);
-    [self.consumer setCanNavigateBack:canNavigateBack
-                              forward:canNavigateForward];
-  }
+  WebNavigationBrowserAgent* navigationBrowserAgent =
+      [self currentNavigationBrowserAgent];
+  BOOL canNavigateBack = navigationBrowserAgent &&
+                         navigationBrowserAgent->CanGoBack(activeWebState);
+  BOOL canNavigateForward =
+      navigationBrowserAgent &&
+      navigationBrowserAgent->CanGoForward(activeWebState);
+  [self.consumer setCanNavigateBack:canNavigateBack forward:canNavigateForward];
   [self updateAssistantButton];
   [self updateButtonsForCurrentTabGridPage];
 }
 
 // Subscribes to actor control state changes on the active WebState.
 - (void)updateActiveWebStateControlObservation {
-  if (!IsFiveButtonAppBarLayoutEnabled()) {
-    return;
-  }
   __weak __typeof(self) weakSelf = self;
   _activeWebStateControlSubscription = ActorTabHelper::ObserveControlState(
       [self activeWebState], base::BindRepeating(^{
@@ -1148,21 +1033,17 @@ inline LayoutStateAssistantPassKey PassKey() {
     return;
   }
 
-  if (IsFiveButtonAppBarLayoutEnabled()) {
-    if (activeWebState && activeWebState->IsRealized()) {
-      web::NavigationManager* navigationManager =
-          activeWebState->GetNavigationManager();
-      [self.consumer
-                setMenu:[buttonMenuFactory
-                            menuForNavigationButton:navigationManager
-                                                        ->GetBackwardItems()]
-          forButtonType:AppBarButtonTypeBack];
-      [self.consumer
-                setMenu:[buttonMenuFactory
-                            menuForNavigationButton:navigationManager
-                                                        ->GetForwardItems()]
-          forButtonType:AppBarButtonTypeForward];
-    }
+  if (activeWebState && activeWebState->IsRealized()) {
+    web::NavigationManager* navigationManager =
+        activeWebState->GetNavigationManager();
+    [self.consumer setMenu:[buttonMenuFactory
+                               menuForNavigationButton:navigationManager
+                                                           ->GetBackwardItems()]
+             forButtonType:AppBarButtonTypeBack];
+    [self.consumer setMenu:[buttonMenuFactory
+                               menuForNavigationButton:navigationManager
+                                                           ->GetForwardItems()]
+             forButtonType:AppBarButtonTypeForward];
   }
 
   [self.consumer setMenu:[buttonMenuFactory menuForNewTabButton]
@@ -1205,7 +1086,11 @@ inline LayoutStateAssistantPassKey PassKey() {
       (!_tabGridState.tabGridVisible &&
        _incognitoState.incognitoContentVisible) ||
       (_tabGridState.tabGridVisible && isIncognitoPage);
-  if (isIncognitoContentVisible) {
+  // Only disable buttons for Incognito lock while viewing Incognito directly,
+  // not when viewing the Tab Groups page with an Incognito origin page.
+  if (isIncognitoContentVisible &&
+      (!_tabGridState.tabGridVisible ||
+       _tabGridState.currentPage == TabGridPageIncognitoTabs)) {
     enableButtons = enableButtons && !_incognitoState.authenticationRequired;
   }
   [self.consumer setButtonsEnabled:enableButtons];

@@ -21,6 +21,7 @@
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/ttc/app/public/page_context_types.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "third_party/blink/public/mojom/content_extraction/ai_page_content_metadata.mojom-forward.h"
 
 namespace actor {
 class EnterprisePolicyChecker;
@@ -32,23 +33,22 @@ class Page;
 class WebContents;
 }  // namespace content
 
-namespace optimization_guide {
-class PageContextEligibility;
-}  // namespace optimization_guide
-
 namespace ttc {
 
 class SessionControllerImpl;
 class SessionJournalImpl;
 
-// Monitors the primary page of the given `WebContents`, invoking its callbacks
-// when primary main-frame navigations invalidate the page context, when the
-// primary main-frame renderer crashes, and when fresh actionable Annotated
-// Page Content (APC) is extracted after the user starts speaking.
+// Extracts page context from the monitored `WebContents` and dispatches it
+// (via a provided `PageContextFetchedCallback`) when the user starts speaking,
+// or immediately upon construction when the user is already speaking (or a
+// refresh was already pending) and the page is not loading. Invalidates page
+// context (via a provided `PageContextInvalidatedCallback`) when its primary
+// main frame navigates, and reports a restriction when its primary main-frame
+// renderer crashes.
 //
 // Extracted page context is never emitted for a restricted page (see
-// `GetPageRestrictionForUrl()` and server-upload eligibility). Instead,
-// `PageContextError::Restricted(...)` is emitted.
+// `GetPageRestrictionForUrl()`). Instead, `PageContextError::Restricted(...)`
+// is emitted.
 //
 // For an unrestricted PDF, `PageContextError::FetchFailed()` is emitted so the
 // tab metadata and MIME type can still be shared without APC.
@@ -67,16 +67,24 @@ class TtcPageContextMonitor : public content::WebContentsObserver,
   using PageContextFetchedCallback =
       base::RepeatingCallback<void(content::Page& page, PageContextResult)>;
 
+  // If `refresh_immediately` is true (e.g. an outgoing monitor had an in-flight
+  // refresh) or the user is already speaking, triggers an extraction right away
+  // unless `web_contents` is currently loading.
   TtcPageContextMonitor(
       content::WebContents& web_contents,
       SessionControllerImpl& session_controller,
       const actor::EnterprisePolicyChecker* enterprise_policy_checker,
       PageContextInvalidatedCallback on_page_context_invalidated,
-      PageContextFetchedCallback on_page_context_fetched);
+      PageContextFetchedCallback on_page_context_fetched,
+      bool refresh_immediately = false);
   ~TtcPageContextMonitor() override;
 
   TtcPageContextMonitor(const TtcPageContextMonitor&) = delete;
   TtcPageContextMonitor& operator=(const TtcPageContextMonitor&) = delete;
+
+  // Returns true if an APC extraction, asynchronous URL restriction check, or
+  // posted restriction notification is pending.
+  bool HasPendingRefresh() const;
 
   // Returns true if an APC extraction request issued by this monitor is
   // currently in flight.
@@ -94,13 +102,13 @@ class TtcPageContextMonitor : public content::WebContentsObserver,
  private:
   SessionJournalImpl& GetJournal();
 
-  // Triggers a fresh actionable APC extraction for the monitored page when the
-  // user starts speaking. No-ops when the current page was already reported as
-  // restricted since the last navigation.
+  // Triggers a fresh actionable APC extraction for the monitored page. No-ops
+  // when the current page was already reported as restricted since the last
+  // navigation.
   void RefreshPageContext();
 
-  // Cancels any in-flight extraction request or asynchronous URL restriction
-  // check.
+  // Cancels any in-flight extraction request or asynchronous URL restriction /
+  // restriction-delivery task.
   void CancelPendingWork();
 
   // Returns whether `page` is the primary page of the monitored `WebContents`.
@@ -116,19 +124,18 @@ class TtcPageContextMonitor : public content::WebContentsObserver,
   void PostRestrictedPageContext(content::Page& page,
                                  PageRestrictionReason reason);
 
-  // Evaluates `GetPageRestrictionForUrl()` for `page`, then invokes
-  // `NotifyPageContextFetched()`.
-  void MaybeNotifyPageContextFetched(content::Page& page,
-                                     PageContextResult result);
+  // Evaluates `GetPageRestrictionForUrl()` for `page` (including
+  // `PageContextEligibility` using `page_metadata` when available), then
+  // invokes `NotifyPageContextFetched()`.
+  void MaybeNotifyPageContextFetched(
+      content::Page& page,
+      PageContextResult result,
+      blink::mojom::PageMetadataPtr page_metadata);
   void NotifyPageContextFetched(base::WeakPtr<content::Page> weak_page,
                                 PageContextResult result);
   void OnPageContentFetched(
       base::WeakPtr<content::Page> weak_page,
       optimization_guide::AIPageContentResultOrError result);
-  void OnEligibilityResolved(
-      base::WeakPtr<content::Page> weak_page,
-      optimization_guide::AIPageContentResult result,
-      optimization_guide::PageContextEligibility* page_context_eligibility);
 
   const raw_ref<SessionControllerImpl> session_controller_;
   base::ScopedObservation<SessionController, SessionController::Observer>
@@ -155,7 +162,8 @@ class TtcPageContextMonitor : public content::WebContentsObserver,
   // Scopes in-flight extraction requests (`IsFetchingForTesting()`).
   base::WeakPtrFactory<TtcPageContextMonitor> fetch_weak_ptr_factory_{this};
   // Scopes asynchronous URL restriction checks
-  // (`MaybeNotifyPageContextFetched()`).
+  // (`MaybeNotifyPageContextFetched()`) and posted restriction deliveries
+  // (`PostRestrictedPageContext()`).
   base::WeakPtrFactory<TtcPageContextMonitor> weak_ptr_factory_{this};
 };
 

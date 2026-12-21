@@ -18,21 +18,14 @@
 
 namespace extensions {
 
-ExtensionActionsBridge::ExtensionActionsBridge(
-    BrowserWindowInterface* browser,
-    const base::android::JavaRef<jobject>& java_object)
-    : browser_(browser),
-      profile_(browser->GetProfile()),
-      java_object_(java_object) {}
+ExtensionActionsBridge::ExtensionActionsBridge(BrowserWindowInterface* browser)
+    : browser_(browser), profile_(browser->GetProfile()) {}
 
 ExtensionActionsBridge::~ExtensionActionsBridge() = default;
 
 static jni_zero::JniUniquePtr<ExtensionActionsBridge>
-JNI_ExtensionActionsBridge_Init(
-    JNIEnv* env,
-    const base::android::JavaRef<jobject>& java_object,
-    BrowserWindowInterface* browser) {
-  return jni_zero::MakeUnique<ExtensionActionsBridge>(browser, java_object);
+JNI_ExtensionActionsBridge_Init(JNIEnv* env, BrowserWindowInterface* browser) {
+  return jni_zero::MakeUnique<ExtensionActionsBridge>(browser);
 }
 
 }  // namespace extensions

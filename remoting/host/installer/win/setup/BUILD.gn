@@ -4,6 +4,7 @@
 
 import("//build/config/sanitizers/sanitizers.gni")
 import("//remoting/host/installer/win/host_payload_files.gni")
+import("//remoting/host/predefines_win.gni")
 
 _payload_header = "$target_gen_dir/payload_files.h"
 _header_lines = [
@@ -95,16 +96,14 @@ source_set("payload_files_header") {
 
 source_set("setup_lib") {
   sources = [
-    "config_dir_entry_security.cc",
-    "config_dir_entry_security.h",
-    "config_dir_security.cc",
-    "config_dir_security.h",
     "file_util.cc",
     "file_util.h",
     "file_work_items.cc",
     "file_work_items.h",
     "installer_constants.cc",
     "installer_constants.h",
+    "legacy_msi_cleanup.cc",
+    "legacy_msi_cleanup.h",
     "legacy_msi_util.cc",
     "legacy_msi_util.h",
     "legacy_registry_migration.cc",
@@ -113,8 +112,6 @@ source_set("setup_lib") {
     "registry_util.h",
     "registry_work_items.cc",
     "registry_work_items.h",
-    "secure_delete.cc",
-    "secure_delete.h",
     "service_util.cc",
     "service_util.h",
     "service_work_items.cc",
@@ -132,11 +129,11 @@ source_set("setup_lib") {
     "//chrome/installer/util:work_item",
     "//remoting/base",
     "//remoting/base:remoting_base_version",
+    "//remoting/host/win:config_dir_security",
   ]
 
   deps = [
     "//remoting/host/win:core_resource",
-    "//remoting/host/win:file_security_util",
     "//remoting/host/win:remoting_lib_idl",
     "//remoting/host/win:security_descriptor",
   ]
@@ -147,17 +144,24 @@ source_set("setup_lib") {
 executable("remoting_setup") {
   configs += [ "//build/config/win:windowed" ]
 
+  defines = host_predefines + [ "REMOTING_HOST_BINARY=BINARY_REMOTING_SETUP" ]
+
   if (!is_asan && !is_component_build) {
     ldflags = [ "/DEPENDENTLOADFLAG:0x800" ]
   }
 
-  sources = [ "setup_main.cc" ]
+  sources = [
+    "$root_gen_dir/remoting/version.rc",
+    "setup_main.cc",
+  ]
 
   deps = [
     ":setup_lib",
     "//base",
     "//remoting/base:logging",
+    "//remoting/host/installer/win:installer_icon",
     "//remoting/host/win:elevated_exe_manifest",
+    "//remoting/host/win:remoting_windows_resources",
   ]
 }
 
@@ -165,16 +169,14 @@ source_set("unit_tests") {
   testonly = true
 
   sources = [
-    "config_dir_entry_security_unittest.cc",
-    "config_dir_security_unittest.cc",
     "file_util_unittest.cc",
     "file_work_items_unittest.cc",
     "installer_constants_unittest.cc",
+    "legacy_msi_cleanup_unittest.cc",
     "legacy_msi_util_unittest.cc",
     "legacy_registry_migration_unittest.cc",
     "registry_util_unittest.cc",
     "registry_work_items_unittest.cc",
-    "secure_delete_unittest.cc",
     "service_util_unittest.cc",
     "service_work_items_unittest.cc",
     "setup_runner_unittest.cc",
@@ -186,8 +188,8 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//remoting/base:test_support",
+    "//remoting/host/win:config_dir_security",
     "//remoting/host/win:core_resource",
-    "//remoting/host/win:file_security_util",
     "//remoting/host/win:remoting_lib_idl",
     "//remoting/host/win:security_descriptor",
     "//testing/gtest",

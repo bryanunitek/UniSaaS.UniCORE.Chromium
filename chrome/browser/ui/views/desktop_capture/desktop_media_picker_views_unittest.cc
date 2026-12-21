@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
@@ -189,7 +190,8 @@ class DesktopMediaPickerViewsTestBase
           DesktopMediaPicker::Params::RequestSource::kUnknown,
       bool audio_selection_preferred = false,
       bool suppress_local_audio_playback = false,
-      bool restrict_own_audio = false) {
+      bool restrict_own_audio = false,
+      bool force_audio_on = false) {
     if (picker_views_ && GetPickerDialogView()) {
       GetPickerDialogView()->GetWidget()->CloseNow();
       if (widget_destroyed_waiter_) {
@@ -212,6 +214,7 @@ class DesktopMediaPickerViewsTestBase
     picker_params.app_name = kAppName;
     picker_params.target_name = kAppName;
     picker_params.request_audio = request_audio;
+    picker_params.force_audio_on = force_audio_on;
     picker_params.exclude_system_audio = screen_exclude_system_audio;
     picker_params.window_audio_preference = window_audio_preference;
     picker_params.preferred_display_surface = preferred_display_surface;
@@ -523,14 +526,14 @@ TEST_P(DesktopMediaPickerSystemAudioLabelTest, ExtensionAlwaysUsesLegacyLabel) {
 #if BUILDFLAG(IS_WIN)
 constexpr int kLegacyRestrictOwnAudioLabelId =
     IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_ALL_AUDIO_OUTPUT;
+constexpr int kAudioSelectionRestrictOwnAudioLabelId =
+    IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_ALL_AUDIO_OUTPUT;
 #else
 constexpr int kLegacyRestrictOwnAudioLabelId =
     IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_SYSTEM_AUDIO;
-#endif
-// TODO(crbug.com/592266455): On Windows, should be
-// `IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_ALL_AUDIO_OUTPUT`.
 constexpr int kAudioSelectionRestrictOwnAudioLabelId =
     IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_CHECKBOX;
+#endif
 
 INSTANTIATE_TEST_SUITE_P(
     All,
@@ -1189,6 +1192,76 @@ TEST_F(DesktopMediaPickerViewsSystemAudioTest,
                     : IDS_DESKTOP_MEDIA_PICKER_AUDIO_SHARE_HINT_TAB));
 }
 
+TEST_F(DesktopMediaPickerViewsSystemAudioTest,
+       ForceAudioOnHidesAudioControlAndSetsAudioShareWhenSupported) {
+  base::ScopedClosureRunner reset_support(base::BindOnce(
+      &DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting,
+      std::nullopt));
+  DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting(true);
+
+  source_types_ = {DesktopMediaList::Type::kScreen};
+  CreatePickerViews(/*request_audio=*/true,
+                    /*screen_exclude_system_audio=*/false,
+                    blink::mojom::WindowAudioPreference::kExclude,
+                    blink::mojom::PreferredDisplaySurface::NO_PREFERENCE,
+                    DesktopMediaPicker::Params::RequestSource::kCast,
+                    /*audio_selection_preferred=*/false,
+                    /*suppress_local_audio_playback=*/false,
+                    /*restrict_own_audio=*/false,
+                    /*force_audio_on=*/true);
+
+  EXPECT_FALSE(test_api_.HasAudioShareControl());
+  EXPECT_TRUE(test_api_.GetAudioLabelText().empty());
+
+  const content::DesktopMediaID kScreenId(content::DesktopMediaID::TYPE_SCREEN,
+                                          42);
+  media_lists_[DesktopMediaList::Type::kScreen]->AddSourceByFullMediaID(
+      kScreenId);
+  test_api_.FocusSourceAtIndex(0);
+  GetPickerDialogView()->AcceptDialog();
+
+  const PickedIdOrErrorCode result = WaitForPickerResult();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->type, content::DesktopMediaID::TYPE_SCREEN);
+  EXPECT_EQ(result->id, 42);
+  EXPECT_TRUE(result->audio_share);
+}
+
+TEST_F(DesktopMediaPickerViewsSystemAudioTest,
+       ForceAudioOnHidesAudioControlAndDisablesAudioWhenUnsupported) {
+  base::ScopedClosureRunner reset_support(base::BindOnce(
+      &DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting,
+      std::nullopt));
+  DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting(false);
+
+  source_types_ = {DesktopMediaList::Type::kScreen};
+  CreatePickerViews(/*request_audio=*/true,
+                    /*screen_exclude_system_audio=*/false,
+                    blink::mojom::WindowAudioPreference::kExclude,
+                    blink::mojom::PreferredDisplaySurface::NO_PREFERENCE,
+                    DesktopMediaPicker::Params::RequestSource::kCast,
+                    /*audio_selection_preferred=*/false,
+                    /*suppress_local_audio_playback=*/false,
+                    /*restrict_own_audio=*/false,
+                    /*force_audio_on=*/true);
+
+  EXPECT_FALSE(test_api_.HasAudioShareControl());
+  EXPECT_TRUE(test_api_.GetAudioLabelText().empty());
+
+  const content::DesktopMediaID kScreenId(content::DesktopMediaID::TYPE_SCREEN,
+                                          42);
+  media_lists_[DesktopMediaList::Type::kScreen]->AddSourceByFullMediaID(
+      kScreenId);
+  test_api_.FocusSourceAtIndex(0);
+  GetPickerDialogView()->AcceptDialog();
+
+  const PickedIdOrErrorCode result = WaitForPickerResult();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->type, content::DesktopMediaID::TYPE_SCREEN);
+  EXPECT_EQ(result->id, 42);
+  EXPECT_FALSE(result->audio_share);
+}
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
 // Verifies the conditions that make the media picker audio checkbox enabled for
 // each type of pane (Tab, Window, Screen) when application audio capture is
@@ -1608,6 +1681,20 @@ class DelegatedSourceListTest : public DesktopMediaPickerViewsTestBase {
   }
 };
 
+#if !BUILDFLAG(IS_MAC)
+// Covers the legacy preview-and-confirm mode when the
+// kDesktopMediaPickerPortalButton kill switch is disabled.
+class DelegatedSourceListLegacyTest : public DelegatedSourceListTest {
+ public:
+  DelegatedSourceListLegacyTest() {
+    feature_list_.InitAndDisableFeature(kDesktopMediaPickerPortalButton);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+#endif
+
 // Ensures that Focus/Hide View events get plumbed correctly to the source lists
 // upon the view being selected or not.
 TEST_F(DelegatedSourceListTest, EnsureFocus) {
@@ -1660,7 +1747,7 @@ TEST_F(DelegatedSourceListTest, TestSelection) {
 
 // Ensures that the first (only) source from a delegated source list is selected
 // after being notified that it has made a selection.
-TEST_F(DelegatedSourceListTest, TestSelection) {
+TEST_F(DelegatedSourceListLegacyTest, TestSelection) {
   SetSourceTypes(
       {DesktopMediaList::Type::kWebContents},
       {DesktopMediaList::Type::kScreen, DesktopMediaList::Type::kWindow});
@@ -1696,6 +1783,7 @@ TEST_F(DelegatedSourceListTest, SinglePaneReject) {
                     /*screen_exclude_system_audio=*/true,
                     blink::mojom::WindowAudioPreference::kExclude);
 
+  test_api_.PressDelegatedButton();
   media_lists_[DesktopMediaList::Type::kScreen]
       ->OnDelegatedSourceListDismissed();
 
@@ -1716,6 +1804,7 @@ TEST_F(DelegatedSourceListTest, NoFallbackPaneReject) {
                     /*screen_exclude_system_audio=*/true,
                     blink::mojom::WindowAudioPreference::kExclude);
 
+  test_api_.PressDelegatedButton();
   media_lists_[DesktopMediaList::Type::kScreen]
       ->OnDelegatedSourceListDismissed();
   EXPECT_EQ(
@@ -1777,7 +1866,7 @@ TEST_F(DelegatedSourceListTest, ReselectButtonAbsent) {
 // Creates a picker with the default fallback pane and verifies that when it
 // gets notified that the delegated source list is dismissed that it switches
 // to that pane.
-TEST_F(DelegatedSourceListTest, SwitchToWebContents) {
+TEST_F(DelegatedSourceListLegacyTest, SwitchToWebContents) {
   // WebContents is the fallback type, so need to have a picker with it and
   // one other type.
   SetSourceTypes({DesktopMediaList::Type::kWebContents},
@@ -1799,7 +1888,7 @@ TEST_F(DelegatedSourceListTest, SwitchToWebContents) {
 // Creates a picker with the default fallback pane and verifies that when it
 // gets notified that the delegated source list is dismissed that it switches
 // to that pane and clears any previous selection.
-TEST_F(DelegatedSourceListTest, EnsureNoWebContentsSelected) {
+TEST_F(DelegatedSourceListLegacyTest, EnsureNoWebContentsSelected) {
   // Ensure that we have the (Fallback) WebContents type and a different type
   SetSourceTypes({DesktopMediaList::Type::kWebContents},
                  {DesktopMediaList::Type::kScreen});
@@ -1835,7 +1924,7 @@ TEST_F(DelegatedSourceListTest, EnsureNoWebContentsSelected) {
 
 // Verify that the reselect button is only present on the delegated source list
 // type panes.
-TEST_F(DelegatedSourceListTest, ReselectButtonEnabled) {
+TEST_F(DelegatedSourceListLegacyTest, ReselectButtonEnabled) {
   SetSourceTypes(
       {DesktopMediaList::Type::kWebContents},
       {DesktopMediaList::Type::kScreen, DesktopMediaList::Type::kWindow});
@@ -1868,7 +1957,7 @@ TEST_F(DelegatedSourceListTest, ReselectButtonEnabled) {
 // Verifies that the reselect button is disabled until a selection has been
 // made in the delegated source list, and then disables itself again after a
 // click.
-TEST_F(DelegatedSourceListTest, ReselectButtonEnabledState) {
+TEST_F(DelegatedSourceListLegacyTest, ReselectButtonEnabledState) {
   SetSourceTypes(
       {DesktopMediaList::Type::kWebContents},
       {DesktopMediaList::Type::kScreen, DesktopMediaList::Type::kWindow});
@@ -1908,7 +1997,7 @@ TEST_F(DelegatedSourceListTest, ReselectButtonEnabledState) {
 
 // Verifies that clicking the Reselect button will cause the delegated source
 // list to be triggered to show again.
-TEST_F(DelegatedSourceListTest, ReselectTriggersShowDelegatedSourceList) {
+TEST_F(DelegatedSourceListLegacyTest, ReselectTriggersShowDelegatedSourceList) {
   SetSourceTypes(
       {DesktopMediaList::Type::kWebContents},
       {DesktopMediaList::Type::kScreen, DesktopMediaList::Type::kWindow});
@@ -1941,13 +2030,10 @@ TEST_F(DelegatedSourceListTest, ReselectTriggersShowDelegatedSourceList) {
 }
 
 // Delegated source lists (such as the xdg-desktop-portal picker for PipeWire
-// capture) shown as a button that opens the system picker, as on macOS.
+// capture) shown as a button that opens the system picker by default, as on
+// macOS.
 class DelegatedSourceListButtonTest : public DelegatedSourceListTest {
  public:
-  DelegatedSourceListButtonTest() {
-    feature_list_.InitAndEnableFeature(kDesktopMediaPickerPortalButton);
-  }
-
   void SetUp() override {
     DelegatedSourceListTest::SetUp();
     SetSourceTypes(
@@ -1957,9 +2043,6 @@ class DelegatedSourceListButtonTest : public DelegatedSourceListTest {
                       /*screen_exclude_system_audio=*/true,
                       blink::mojom::WindowAudioPreference::kExclude);
   }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
 };
 
 // Selecting a delegated pane shows a button instead of starting the source
@@ -2283,6 +2366,89 @@ TEST_F(DesktopMediaPickerAudioPermissionTest,
   // Call the method under test.
   TriggerOnAudioPermissionUpdate();
 
+  EXPECT_FALSE(pane_->IsAudioWarningVisible());
+}
+
+class DesktopMediaPickerForceAudioOnPermissionTest
+    : public DesktopMediaPickerAudioPermissionTest {
+ public:
+  void MaybeCreatePickerViews() override {
+    CreatePickerViews(/*request_audio=*/true,
+                      /*screen_exclude_system_audio=*/false,
+                      blink::mojom::WindowAudioPreference::kExclude,
+                      blink::mojom::PreferredDisplaySurface::NO_PREFERENCE,
+                      DesktopMediaPicker::Params::RequestSource::kCast,
+                      /*audio_selection_preferred=*/false,
+                      /*suppress_local_audio_playback=*/false,
+                      /*restrict_own_audio=*/false,
+                      /*force_audio_on=*/true);
+  }
+};
+
+TEST_F(DesktopMediaPickerForceAudioOnPermissionTest,
+       RunsAudioPermissionCheckWithoutAudioToggle) {
+  EXPECT_FALSE(test_api_.HasAudioShareControl());
+  EXPECT_EQ(pane_->GetAudioToggleButtonForTesting(), nullptr);
+  EXPECT_TRUE(fake_audio_permission_checker_->run_check_called());
+  EXPECT_FALSE(pane_->IsAudioWarningVisible());
+}
+
+TEST_F(DesktopMediaPickerForceAudioOnPermissionTest,
+       ShowsAndDismissesAudioWarningWhenPermissionDenied) {
+  fake_audio_permission_checker_->SetState(
+      AudioCapturePermissionChecker::State::kDenied);
+
+  TriggerOnAudioPermissionUpdate();
+  EXPECT_TRUE(pane_->IsAudioWarningVisible());
+
+  pane_->CancelAudioSharingForTesting();
+  EXPECT_FALSE(pane_->IsAudioWarningVisible());
+
+  // Subsequent permission updates must not re-show a dismissed warning.
+  TriggerOnAudioPermissionUpdate();
+  EXPECT_FALSE(pane_->IsAudioWarningVisible());
+}
+
+TEST_F(DesktopMediaPickerForceAudioOnPermissionTest,
+       HidesAudioWarningWhenPermissionGranted) {
+  fake_audio_permission_checker_->SetState(
+      AudioCapturePermissionChecker::State::kGranted);
+
+  TriggerOnAudioPermissionUpdate();
+  EXPECT_FALSE(pane_->IsAudioWarningVisible());
+}
+
+class DesktopMediaPickerForceAudioOnUnsupportedAudioPermissionTest
+    : public DesktopMediaPickerAudioPermissionTest {
+ public:
+  void MaybeCreatePickerViews() override {
+    DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting(
+        false);
+    CreatePickerViews(/*request_audio=*/true,
+                      /*screen_exclude_system_audio=*/false,
+                      blink::mojom::WindowAudioPreference::kExclude,
+                      blink::mojom::PreferredDisplaySurface::NO_PREFERENCE,
+                      DesktopMediaPicker::Params::RequestSource::kCast,
+                      /*audio_selection_preferred=*/false,
+                      /*suppress_local_audio_playback=*/false,
+                      /*restrict_own_audio=*/false,
+                      /*force_audio_on=*/true);
+  }
+
+  void TearDown() override {
+    DesktopMediaPickerAudioPermissionTest::TearDown();
+    DesktopMediaPickerController::SetSystemAudioCaptureSupportedForTesting(
+        std::nullopt);
+  }
+};
+
+TEST_F(DesktopMediaPickerForceAudioOnUnsupportedAudioPermissionTest,
+       SkipsAudioPermissionCheckWhenSystemAudioUnsupported) {
+  EXPECT_FALSE(fake_audio_permission_checker_->run_check_called());
+
+  fake_audio_permission_checker_->SetState(
+      AudioCapturePermissionChecker::State::kDenied);
+  TriggerOnAudioPermissionUpdate();
   EXPECT_FALSE(pane_->IsAudioWarningVisible());
 }
 

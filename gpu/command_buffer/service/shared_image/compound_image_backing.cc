@@ -12,6 +12,7 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/stack_allocated.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/strings/stringprintf.h"
 #include "base/trace_event/memory_allocator_dump_guid.h"
@@ -1224,7 +1225,7 @@ bool CompoundImageBacking::NotifyBeginAccess(SharedImageBacking* backing,
 
   // FAST PATH: If this is a permanent element and it already has the latest
   // content, we can skip synchronization for read access.
-  if (access_element && access_element->content_id_ == latest_content_id_) {
+  if (access_element && HasLatestContent(*access_element)) {
     if (mode == RepresentationAccessMode::kWrite) {
       // For write access, this backing will become the new "source of truth".
       ++latest_content_id_;
@@ -1252,27 +1253,26 @@ bool CompoundImageBacking::NotifyBeginAccess(SharedImageBacking* backing,
     return false;
   }
 
+  SharedImageBacking* src_backing = latest_content_element->GetBacking();
+  const gfx::Rect src_cleared_rect = src_backing->ClearedRect();
   bool copy_succeeded = false;
 
   // Skip copying if the source backing has never been cleared, as there is no
   // initialized pixel data to synchronize.
-  if (!latest_content_element->GetBacking()->ClearedRect().IsEmpty()) {
+  if (!src_cleared_rect.IsEmpty()) {
     // Copy data from the latest permanent backing into the current backing
     // (which could be another permanent backing or a transient one).
     copy_succeeded = copy_manager_->CopyImage(
-        /*src_backing=*/latest_content_element->GetBacking(),
+        /*src_backing=*/src_backing,
         /*dst_backing=*/backing);
 
     if (copy_succeeded) {
       // Sync the clear rect from the source backing to the destination backing
       // and the container itself.
-      const gfx::Rect src_cleared_rect =
-          latest_content_element->GetBacking()->ClearedRect();
       SetClearedRectInternal(src_cleared_rect);
       backing->SetClearedRect(src_cleared_rect);
     } else {
-      LOG(ERROR) << "Failed to copy from "
-                 << latest_content_element->GetBacking()->GetName() << " to "
+      LOG(ERROR) << "Failed to copy from " << src_backing->GetName() << " to "
                  << backing->GetName();
     }
 
@@ -1287,8 +1287,7 @@ bool CompoundImageBacking::NotifyBeginAccess(SharedImageBacking* backing,
     //   DD = dst_type (SharedImageBackingType: 00..19)
     //   AA = stream   (SharedImageAccessStream: 00..09)
     const int32_t copy_info =
-        static_cast<int32_t>(latest_content_element->GetBacking()->GetType()) *
-            10000 +
+        static_cast<int32_t>(src_backing->GetType()) * 10000 +
         static_cast<int32_t>(backing->GetType()) * 100 +
         static_cast<int32_t>(stream);
 
@@ -1296,7 +1295,7 @@ bool CompoundImageBacking::NotifyBeginAccess(SharedImageBacking* backing,
                           copy_succeeded);
     UMA_HISTOGRAM_ENUMERATION(
         "GPU.CompoundImageBacking.ContentSync.SourceBackingType",
-        latest_content_element->GetBacking()->GetType());
+        src_backing->GetType());
     UMA_HISTOGRAM_ENUMERATION(
         "GPU.CompoundImageBacking.ContentSync.DestBackingType",
         backing->GetType());
@@ -1379,18 +1378,30 @@ void CompoundImageBacking::NotifyEndAccess(SharedImageBacking* backing,
     // here, even to those that will never be read. This can be a performance
     // bottleneck when there are multiple backings.
     if (is_thread_safe() && is_transient_backing) {
+      if (backing->ClearedRect().IsEmpty()) {
+        // Nothing was initialized by the transient write. Restore the previous
+        // content version if no permanent element holds `latest_content_id_`
+        // so future accesses can still synchronize.
+        if (!GetElementWithLatestContent(/*exclude_element=*/nullptr) &&
+            latest_content_id_ > 1) {
+          --latest_content_id_;
+        }
+        return;
+      }
+
       for (auto& element : elements_) {
         auto* dst_backing = element.GetBacking();
-        if (dst_backing && dst_backing != backing &&
-            element.content_id_ != latest_content_id_) {
-          if (copy_manager_->CopyImage(backing, dst_backing)) {
-            element.content_id_ = latest_content_id_;
-            // Propagate the cleared rect after the copy.
-            dst_backing->SetClearedRect(ClearedRectInternal());
-          } else {
-            LOG(ERROR) << "DCSI: Proactive copy from " << backing->GetName()
-                       << " to " << dst_backing->GetName() << " failed.";
-          }
+        if (!dst_backing || dst_backing == backing ||
+            HasLatestContent(element)) {
+          continue;
+        }
+        if (copy_manager_->CopyImage(backing, dst_backing)) {
+          element.content_id_ = latest_content_id_;
+          // Propagate the cleared rect after the copy.
+          dst_backing->SetClearedRect(ClearedRectInternal());
+        } else {
+          LOG(ERROR) << "DCSI: Proactive copy from " << backing->GetName()
+                     << " to " << dst_backing->GetName() << " failed.";
         }
       }
     }
@@ -1457,30 +1468,77 @@ void CompoundImageBacking::Update(gfx::GpuFenceHandle in_fence) {
   // of truth." Subsequent access to other backings will trigger an
   // efficient copy from this element to ensure consistency.
   external_element->content_id_ = ++latest_content_id_;
+  // Mirror the external backing's cleared state (e.g. restored by
+  // SharedMemoryImageBacking::Update() after an earlier discard).
+  SetClearedRectInternal(external_element->backing->ClearedRect());
+}
+
+// Outcome of PrepareCopyToGpuMemoryBuffer():
+// - `already_current` true: destination already has the latest content.
+// - `dst_element` and `src_element` non-null: copy `src_element` into
+//   `dst_element`.
+// - Otherwise: validation failed; reject the copy.
+// Pointers into `elements_` are only valid while `lock_` is held.
+struct CompoundImageBacking::CopyToGmbPlan {
+  bool already_current = false;
+  ElementHolder* dst_element = nullptr;
+  ElementHolder* src_element = nullptr;
+
+  STACK_ALLOCATED();
+};
+
+CompoundImageBacking::CopyToGmbPlan
+CompoundImageBacking::PrepareCopyToGpuMemoryBuffer(bool is_async) {
+  if (elements_.empty() || !elements_[0].backing ||
+      elements_[0].backing->GetType() !=
+          SharedImageBackingType::kSharedMemory) {
+    DLOG_IF(ERROR, is_async)
+        << "CopyToGpuMemoryBufferAsync called without shared memory backing";
+    return {};
+  }
+  ElementHolder& dst_element = elements_[0];
+  // Copying to a client-mapped GpuMemoryBuffer reads back full planes, so both
+  // the container and source backing must be fully cleared.
+  if (!IsClearedInternal()) {
+    DLOG(ERROR) << "Attempt to copy uninitialized CompoundImageBacking to "
+                   "GpuMemoryBuffer";
+    return {};
+  }
+  if (HasLatestContent(dst_element)) {
+    return {.already_current = true};
+  }
+  if (is_async && pending_copy_to_gmb_callback_) {
+    DLOG(ERROR) << "Existing CopyToGpuMemoryBuffer operation pending";
+    return {};
+  }
+
+  ElementHolder* src_element =
+      GetElementWithLatestContent(/*exclude_element=*/&dst_element);
+  if (!src_element || !src_element->GetBacking()->IsCleared()) {
+    LOG(ERROR) << "Failed to copy to shared memory";
+    return {};
+  }
+  return {.dst_element = &dst_element, .src_element = src_element};
 }
 
 bool CompoundImageBacking::CopyToGpuMemoryBuffer() {
   AutoLock auto_lock(this);
-  if (elements_.empty() || !elements_[0].backing ||
-      elements_[0].backing->GetType() !=
-          SharedImageBackingType::kSharedMemory) {
-    return false;
-  }
-  auto& shm_element = elements_[0];
-  if (HasLatestContent(shm_element)) {
+  CopyToGmbPlan plan = PrepareCopyToGpuMemoryBuffer(/*is_async=*/false);
+  if (plan.already_current) {
     return true;
   }
+  if (!plan.src_element) {
+    return false;
+  }
 
-  ElementHolder* src_element =
-      GetElementWithLatestContent(/*exclude_element=*/&shm_element);
-  if (!src_element || !copy_manager_->CopyImage(src_element->GetBacking(),
-                                                shm_element.backing.get())) {
+  if (!copy_manager_->CopyImage(plan.src_element->GetBacking(),
+                                plan.dst_element->backing.get())) {
     LOG(ERROR) << "Failed to copy to shared memory";
     return false;
   }
 
-  shm_element.content_id_ = latest_content_id_;
-  shm_element.backing->SetClearedRect(ClearedRectInternal());
+  plan.dst_element->content_id_ = latest_content_id_;
+  plan.dst_element->backing->SetClearedRect(ClearedRectInternal());
   return true;
 }
 
@@ -1490,47 +1548,36 @@ void CompoundImageBacking::CopyToGpuMemoryBufferAsync(
     // SharedMemoryImageBacking has no lock of its own, so thread-safe
     // compounds must hold the container lock across the entire readback to
     // avoid racing with cross-thread NotifyBeginAccess()/Update().
-    const bool success = CopyToGpuMemoryBuffer();
-    std::move(callback).Run(success);
+    std::move(callback).Run(CopyToGpuMemoryBuffer());
     return;
   }
 
   SharedImageBacking* src_backing = nullptr;
-  SharedImageBacking* shm_backing = nullptr;
+  SharedImageBacking* dst_backing = nullptr;
   uint64_t src_content_id = 0;
   bool immediate_success = false;
+  base::OnceCallback<void(bool)> immediate_callback;
   {
     AutoLock auto_lock(this);
-    if (elements_.empty() || !elements_[0].backing ||
-        elements_[0].backing->GetType() !=
-            SharedImageBackingType::kSharedMemory) {
-      DLOG(ERROR)
-          << "CopyToGpuMemoryBufferAsync called without shared memory backing";
+    CopyToGmbPlan plan = PrepareCopyToGpuMemoryBuffer(/*is_async=*/true);
+    if (plan.src_element) {
+      src_backing = plan.src_element->GetBacking();
+      dst_backing = plan.dst_element->backing.get();
+      src_content_id = plan.src_element->content_id_;
+      pending_copy_to_gmb_callback_ = std::move(callback);
     } else {
-      auto& shm_element = elements_[0];
-      if (HasLatestContent(shm_element)) {
-        immediate_success = true;
-      } else if (pending_copy_to_gmb_callback_) {
-        DLOG(ERROR) << "Existing CopyToGpuMemoryBuffer operation pending";
-      } else if (ElementHolder* src_element = GetElementWithLatestContent(
-                     /*exclude_element=*/&shm_element)) {
-        src_backing = src_element->GetBacking();
-        shm_backing = shm_element.backing.get();
-        src_content_id = src_element->content_id_;
-        pending_copy_to_gmb_callback_ = std::move(callback);
-      } else {
-        LOG(ERROR) << "Failed to copy to shared memory";
-      }
+      immediate_success = plan.already_current;
+      immediate_callback = std::move(callback);
     }
   }
 
   if (!src_backing) {
-    std::move(callback).Run(immediate_success);
+    std::move(immediate_callback).Run(immediate_success);
     return;
   }
 
   copy_manager_->CopyImageAsync(
-      src_backing, shm_backing,
+      src_backing, dst_backing,
       base::BindOnce(&CompoundImageBacking::OnCopyToGpuMemoryBufferComplete,
                      base::Unretained(this), src_content_id));
 }
@@ -1883,8 +1930,8 @@ CompoundImageBacking::GetElementWithLatestContent(
   // optimize this code by using better algorithm or more suitable data
   // structure later if needed.
   for (auto& element : elements_) {
-    if (&element != exclude_element &&
-        element.content_id_ == latest_content_id_ && element.GetBacking()) {
+    if (&element != exclude_element && HasLatestContent(element) &&
+        element.GetBacking()) {
       return &element;
     }
   }
@@ -1907,7 +1954,7 @@ SharedImageBacking* CompoundImageBacking::GetOrAllocateBacking(
   for (auto& element : elements_) {
     if (element.access_streams.Has(stream) && element.GetBacking()) {
       if (element.GetBacking()->SupportsAccess(stream, params)) {
-        if (element.content_id_ == latest_content_id_) {
+        if (HasLatestContent(element)) {
           best_match = &element;
           break;
         }

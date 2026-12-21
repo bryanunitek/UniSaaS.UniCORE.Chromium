@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
@@ -30,10 +31,6 @@ namespace content {
 class WebContents;
 struct ClipboardPasteData;
 }  // namespace content
-
-namespace safe_browsing {
-class SafeBrowsingNavigationObserverManager;
-}  // namespace safe_browsing
 
 namespace enterprise_connectors {
 
@@ -95,9 +92,20 @@ class ContentAnalysisDelegate : public ContentAnalysisDelegateBase,
     // collection starts from this frame instead of the currently focused frame.
     std::optional<content::GlobalRenderFrameHostId> initiating_frame_id;
 
+    // Files in `paths` that are stored obfuscated on disk with
+    // `enterprise_obfuscation::DownloadObfuscator` (cloud analysis only);
+    // absent entries are plaintext.
+    base::flat_map<base::FilePath, ObfuscatedFileMetadata> obfuscated_files;
+
     // Optional cleanup action run when the scan finishes and this Data is
     // destroyed, e.g. to delete temporary files created for the scan.
     base::ScopedClosureRunner cleanup_closure;
+
+    // If true, input events of the WebContents are only ignored once a dialog
+    // is shown, instead of from the start of the scan. Only for callers where
+    // user input during a pending scan cannot bypass or repeat the scanned
+    // action.
+    bool allow_input_until_dialog_shown = false;
   };
 
   // Result of deep scanning.  Each Result contains the verdicts of deep scans
@@ -396,9 +404,6 @@ class ContentAnalysisDelegate : public ContentAnalysisDelegateBase,
   // Returns the BinaryUploadService used to upload content for deep scanning.
   // Virtual to override in tests.
   virtual BinaryUploadService* GetBinaryUploadService();
-
-  safe_browsing::SafeBrowsingNavigationObserverManager*
-  GetNavigationObserverManager() const;
 
   // Returns the content transfer method for the action. This is only used for
   // reporting and can be empty if the exact transfer method isn't supported in

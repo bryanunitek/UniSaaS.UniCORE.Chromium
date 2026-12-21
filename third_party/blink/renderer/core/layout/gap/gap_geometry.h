@@ -45,14 +45,6 @@ class CORE_EXPORT BlockedStatus {
   }
   inline void SetBlockedStatus(BlockStatusId status) { status_ |= status; }
 
-  inline bool operator&(BlockStatusId status) const {
-    return HasBlockedStatus(status);
-  }
-  inline BlockedStatus& operator|=(BlockStatusId status) {
-    SetBlockedStatus(status);
-    return *this;
-  }
-
  private:
   wtf_size_t status_{kNone};
 };
@@ -76,6 +68,8 @@ class CORE_EXPORT GapGeometry : public GarbageCollected<GapGeometry> {
     kFlex,
     kMultiColumn,
   };
+
+  enum class SegmentEndpoint { kStart, kEnd };
 
   // Describes how gap-decoration placement order differs from geometric
   // paint order. Used by both flex (`flex-wrap: wrap-reverse` /
@@ -492,24 +486,14 @@ class CORE_EXPORT GapGeometry : public GarbageCollected<GapGeometry> {
   // `is_cap_intersection` indicates whether the intersection is a cap (at a
   // container edge or a dangling interior endpoint with no visible crossing
   // decoration; https://github.com/w3c/csswg-drafts/issues/13697).
-  LayoutUnit ComputeInsetEnd(const ComputedStyle& style,
-                             bool is_cap_intersection,
-                             bool is_column_gap,
-                             bool is_main,
-                             bool has_joining_decoration,
-                             LayoutUnit cross_gap_width,
-                             LayoutUnit cross_decoration_width) const;
-
-  // `is_cap_intersection` indicates whether the intersection is a cap (at a
-  // container edge or a dangling interior endpoint with no visible crossing
-  // decoration; https://github.com/w3c/csswg-drafts/issues/13697).
-  LayoutUnit ComputeInsetStart(const ComputedStyle& style,
-                               bool is_cap_intersection,
-                               bool is_column_gap,
-                               bool is_main,
-                               bool has_joining_decoration,
-                               LayoutUnit cross_gap_width,
-                               LayoutUnit cross_decoration_width) const;
+  LayoutUnit ComputeInset(const ComputedStyle& style,
+                          SegmentEndpoint endpoint,
+                          bool is_cap_intersection,
+                          bool is_column_gap,
+                          bool is_main,
+                          bool has_joining_decoration,
+                          LayoutUnit cross_gap_width,
+                          LayoutUnit cross_decoration_width) const;
 
  protected:
   // Only the subclass for each container type can create or copy a
@@ -544,7 +528,6 @@ class CORE_EXPORT GapGeometry : public GarbageCollected<GapGeometry> {
   // Fills `intersections` for a grid or multicol main gap.
   // Kept in the base class because both containers have identical behavior.
   void GenerateMainIntersectionListForGridAndMulticol(
-      GridTrackSizingDirection direction,
       GapSegmentStateCursor& cursor,
       Vector<GapIntersection>& intersections) const;
 

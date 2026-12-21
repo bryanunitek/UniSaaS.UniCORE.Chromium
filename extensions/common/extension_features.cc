@@ -30,6 +30,8 @@ BASE_FEATURE(kApiContextualTasksPrivate, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kApiContextualTasksPrivateAba, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kApiApcPrivateForTesting, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kApiGlicPrivate, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kApiGlicPrivateTabSharing, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -45,6 +47,11 @@ const base::FeatureParam<std::string> kGlicTabSharingUploadScottyUrlParam(
     &kApiGlicPrivateTabSharing,
     /*name=*/"upload_scotty_url",
     /*default_value=*/"https://push.clients6.google.com/upload/");
+
+const base::FeatureParam<bool> kGlicTabSharingSkipProcessFileParam(
+    &kApiGlicPrivateTabSharing,
+    /*name=*/"skip_process_file",
+    /*default_value=*/false);
 
 const base::FeatureParam<std::string>
     kGlicTabSharingDisableContextSharingListParam(
@@ -118,6 +125,8 @@ BASE_FEATURE(kApiSidebar, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kApiAgent, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kApiAgentProvider, base::FEATURE_DISABLED_BY_DEFAULT);
+
 ///////////////////////////////////////////////////////////////////////////////
 // Other Features
 ///////////////////////////////////////////////////////////////////////////////
@@ -146,7 +155,14 @@ BASE_FEATURE(kComponentExtensionAllowWorkerChromeResources,
 BASE_FEATURE(kCrxInstallerVerifyReloadedManifest,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kCWSReviewPromptingNativeUI, base::FEATURE_DISABLED_BY_DEFAULT);
+// Not launched on desktop Android.
+BASE_FEATURE(kCWSReviewPromptingNativeUI,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 BASE_FEATURE(kDeclarativeNetRequestRestrictResponseHeaderValueMatching,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -176,6 +192,8 @@ BASE_FEATURE(kExtensionLocalizationGuid, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kExtensionIconVariants, base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kExtensionIsolatedModeSettings, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kExtensionsBackgroundCompilation,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -201,6 +219,8 @@ BASE_FEATURE(kExtensionOpenTabSetInitiatorOrigin,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kExtensionProtocolHandlers, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kExtensionStorageGetOffThread, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kExtensionTabContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
 

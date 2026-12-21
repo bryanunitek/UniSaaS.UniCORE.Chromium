@@ -18,8 +18,8 @@
 #include "content/browser/webid/request_service.h"
 #include "content/browser/webid/test/mock_api_permission_delegate.h"
 #include "content/browser/webid/test/mock_auto_reauthn_permission_delegate.h"
+#include "content/browser/webid/test/mock_dialog_controller.h"
 #include "content/browser/webid/test/mock_identity_registry.h"
-#include "content/browser/webid/test/mock_identity_request_dialog_controller.h"
 #include "content/browser/webid/test/mock_idp_network_request_manager.h"
 #include "content/browser/webid/test/mock_permission_delegate.h"
 #include "content/public/browser/webid/identity_request_account.h"
@@ -126,8 +126,8 @@ TEST_F(IdentityCredentialSourceImplTest, SuccessfulFetching) {
   // Mock FetchWellKnown
   IdpNetworkRequestManager::WellKnown well_known;
   well_known.provider_urls = std::set<GURL>{config_url};
-  EXPECT_CALL(*network_manager_, FetchWellKnown(config_url, _))
-      .WillOnce(base::test::RunOnceCallback<1>(
+  EXPECT_CALL(*network_manager_, FetchWellKnown(config_url, _, _, _))
+      .WillOnce(base::test::RunOnceCallback<3>(
           FetchStatus{ParseStatus::kSuccess, 200}, well_known));
 
   // Mock FetchConfig
@@ -190,7 +190,7 @@ TEST_F(IdentityCredentialSourceImplTest, UserNotSignedInToIdP) {
       .WillOnce(Return(false));
 
   // Should NOT call FetchWellKnown or anything else.
-  EXPECT_CALL(*network_manager_, FetchWellKnown(_, _)).Times(0);
+  EXPECT_CALL(*network_manager_, FetchWellKnown).Times(0);
   EXPECT_CALL(*network_manager_, SendAccountsRequest(_, _, _)).Times(0);
 
   base::RunLoop run_loop;
@@ -220,8 +220,8 @@ TEST_F(IdentityCredentialSourceImplTest, FilterOutSignupAccount) {
   // Mock FetchWellKnown
   IdpNetworkRequestManager::WellKnown well_known;
   well_known.provider_urls = std::set<GURL>{config_url};
-  EXPECT_CALL(*network_manager_, FetchWellKnown(config_url, _))
-      .WillOnce(base::test::RunOnceCallback<1>(
+  EXPECT_CALL(*network_manager_, FetchWellKnown(config_url, _, _, _))
+      .WillOnce(base::test::RunOnceCallback<3>(
           FetchStatus{ParseStatus::kSuccess, 200}, well_known));
 
   // Mock FetchConfig
@@ -309,7 +309,7 @@ TEST_F(IdentityCredentialSourceImplTest, SelectAccountSameSite) {
       &request_handler,
       std::make_unique<NiceMock<MockIdpNetworkRequestManager>>());
   service->SetDialogControllerForTests(
-      std::make_unique<NiceMock<MockIdentityRequestDialogController>>());
+      std::make_unique<NiceMock<MockDialogController>>());
 
   RequestPageData::GetOrCreateForPage(main_rfh()->GetPage())
       ->SetPendingRequestHandler(&request_handler);
@@ -388,7 +388,7 @@ TEST_F(IdentityCredentialSourceImplTest, SelectAccountCrossSiteFail) {
       &request_handler,
       std::make_unique<NiceMock<MockIdpNetworkRequestManager>>());
   service->SetDialogControllerForTests(
-      std::make_unique<NiceMock<MockIdentityRequestDialogController>>());
+      std::make_unique<NiceMock<MockDialogController>>());
 
   RequestPageData::GetOrCreateForPage(main_rfh()->GetPage())
       ->SetPendingRequestHandler(&request_handler);
@@ -468,7 +468,7 @@ TEST_F(IdentityCredentialSourceImplTest,
       &request_handler,
       std::make_unique<NiceMock<MockIdpNetworkRequestManager>>());
   service->SetDialogControllerForTests(
-      std::make_unique<NiceMock<MockIdentityRequestDialogController>>());
+      std::make_unique<NiceMock<MockDialogController>>());
 
   RequestPageData::GetOrCreateForPage(main_rfh()->GetPage())
       ->SetPendingRequestHandler(&request_handler);
@@ -559,7 +559,7 @@ TEST_F(IdentityCredentialSourceImplTest,
       &request_handler,
       std::make_unique<NiceMock<MockIdpNetworkRequestManager>>());
   service->SetDialogControllerForTests(
-      std::make_unique<NiceMock<MockIdentityRequestDialogController>>());
+      std::make_unique<NiceMock<MockDialogController>>());
 
   RequestPageData::GetOrCreateForPage(subframe->GetPage())
       ->SetPendingRequestHandler(&request_handler);
@@ -612,8 +612,9 @@ TEST_F(IdentityCredentialSourceImplTest,
 
   IdpNetworkRequestManager::WellKnown well_known;
   well_known.provider_urls = std::set<GURL>{config_url};
-  EXPECT_CALL(*subframe_network_manager_ptr, FetchWellKnown(config_url, _))
-      .WillOnce(base::test::RunOnceCallback<1>(
+  EXPECT_CALL(*subframe_network_manager_ptr,
+              FetchWellKnown(config_url, _, _, _))
+      .WillOnce(base::test::RunOnceCallback<3>(
           FetchStatus{ParseStatus::kSuccess, 200}, well_known));
 
   IdpNetworkRequestManager::Endpoints endpoints;

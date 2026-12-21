@@ -145,8 +145,20 @@ class ReportScheduler : public ReportUploader::Listener {
   SecuritySignalsMode GetSecurityMode(ReportType report_type,
                                       ReportTrigger trigger) const;
 
-  // Stops the periodic timer and the update observer.
+  // Stops the periodic timer and the update observer, and abandons the report
+  // in progress, if any.
   void Stop();
+
+  // Stops status reporting while security signals reporting goes on: stops
+  // the periodic timer and the update observer, and drops the status reports,
+  // but lets signals-only reports continue.
+  void StopStatusReports();
+
+  // Stops the periodic timer and the update observer.
+  void StopPeriodicReports();
+
+  // Abandons the report being generated or uploaded, if any.
+  void AbandonActiveReport();
 
   // Stop the timer if there is any and reschedule the next report based on
   // latest report frequency.
@@ -261,6 +273,13 @@ class ReportScheduler : public ReportUploader::Listener {
   std::vector<std::unique_ptr<ReportUploader>> report_uploaders_for_test_;
 
   base::OnceClosure on_manual_report_uploaded_;
+
+  // Vends the weak pointers bound to the callbacks of the challenge fetch and
+  // report generation in progress. They are invalidated when that work is
+  // abandoned by `Stop()` or superseded by a new generation, so that a stale
+  // result is dropped instead of being taken for the result of a later report.
+  base::WeakPtrFactory<ReportScheduler> report_generation_weak_ptr_factory_{
+      this};
 
   base::WeakPtrFactory<ReportScheduler> weak_ptr_factory_{this};
 };

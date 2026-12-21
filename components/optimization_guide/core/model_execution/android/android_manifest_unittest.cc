@@ -4,16 +4,23 @@
 
 #include "components/optimization_guide/core/model_execution/android/android_manifest.h"
 
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
-#include "base/test/metrics/histogram_tester.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
+#include "base/test/task_environment.h"
+#include "base/test/test_future.h"
 #include "base/types/expected.h"
 #include "components/optimization_guide/core/model_execution/configs/summarize_solution_config.h"
 #include "components/optimization_guide/core/model_execution/on_device_features.h"
+#include "components/optimization_guide/core/model_execution/test/fake_android_manifest_asset.h"
 #include "components/optimization_guide/core/model_execution/test/feature_config_builder.h"
 #include "components/optimization_guide/proto/android_solution_config.pb.h"
 #include "components/optimization_guide/proto/manifest.pb.h"
@@ -47,13 +54,29 @@ proto::AndroidSolutionConfig MakeAndroidConfig() {
 }
 
 AndroidManifest MakeManifest(proto::AndroidSolutionConfig config) {
-  AndroidManifest::ConfigMap configs;
-  configs.emplace(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
-                  std::move(config));
-  return AndroidManifest::CreateFromComponent(std::move(configs));
+  FakeAndroidManifestAsset asset;
+  asset.AddAndroidSolutionConfig(
+      ToUseCaseName(mojom::OnDeviceFeature::kSummarize), std::move(config));
+  return asset.CreateManifest();
 }
 
-TEST(AndroidManifestTest, CopiesAndMovesPreserveSnapshotIdentity) {
+class AndroidManifestTest : public testing::Test {
+ protected:
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> LoadManifest(
+      const base::FilePath& directory) {
+    base::test::TestFuture<
+        base::expected<AndroidManifest, AndroidManifest::LoadResult>>
+        future;
+    AndroidManifest::Load(*task_runner_, directory, future.GetCallback());
+    return future.Take();
+  }
+
+  base::test::TaskEnvironment task_environment_;
+  scoped_refptr<base::SequencedTaskRunner> task_runner_ =
+      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()});
+};
+
+TEST_F(AndroidManifestTest, CopiesAndMovesPreserveSnapshotIdentity) {
   auto original = AndroidManifest::CreateFromBuiltin();
   const auto id = original.id();
   auto copy = original;
@@ -69,50 +92,54 @@ TEST(AndroidManifestTest, CopiesAndMovesPreserveSnapshotIdentity) {
   EXPECT_EQ(move_assigned.id(), id);
 }
 
-TEST(AndroidManifestTest, ComponentManifestRetainsBuiltinFallbacks) {
-  AndroidManifest::ConfigMap configs;
+TEST_F(AndroidManifestTest, ComponentManifestRetainsBuiltinFallbacks) {
+  FakeAndroidManifestAsset asset;
   proto::AndroidSolutionConfig config;
   *config.mutable_solution_config() = MakeConfig(mojom::OnDeviceFeature::kTest);
-  configs.emplace(ToUseCaseName(mojom::OnDeviceFeature::kTest),
-                  std::move(config));
-
-  auto manifest = AndroidManifest::CreateFromComponent(std::move(configs));
+  asset.AddAndroidSolutionConfig(ToUseCaseName(mojom::OnDeviceFeature::kTest),
+                                 std::move(config));
+  auto manifest = asset.CreateManifest();
 
   // Summarizer falls back to its built-in config.
-  EXPECT_TRUE(manifest.SelectConfig(
-      ToUseCaseName(mojom::OnDeviceFeature::kSummarize), TestModelSpec()));
+  EXPECT_TRUE(
+      manifest
+          .SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
+                        TestModelSpec())
+          .config);
   // The test feature uses the component config.
-  EXPECT_TRUE(manifest.SelectConfig(
-      ToUseCaseName(mojom::OnDeviceFeature::kTest), TestModelSpec()));
+  EXPECT_TRUE(manifest
+                  .SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kTest),
+                                TestModelSpec())
+                  .config);
   // An unregistered use case returns neither config.
-  EXPECT_FALSE(manifest.SelectConfig("unknown use case", TestModelSpec()));
+  EXPECT_FALSE(
+      manifest.SelectConfig("unknown use case", TestModelSpec()).config);
 }
 
-TEST(AndroidManifestTest, EmptyComponentConfigsUseBuiltinConfig) {
+TEST_F(AndroidManifestTest, EmptyComponentConfigsUseBuiltinConfig) {
   // An empty override map still produces a manifest with built-in configs.
-  auto manifest =
-      AndroidManifest::CreateFromComponent(AndroidManifest::ConfigMap{});
-  const auto* config = manifest.SelectConfig(
+  auto manifest = FakeAndroidManifestAsset().CreateManifest();
+  const auto selected = manifest.SelectConfig(
       ToUseCaseName(mojom::OnDeviceFeature::kSummarize), TestModelSpec());
-  ASSERT_TRUE(config);
-  EXPECT_EQ(config->feature().feature(),
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().feature(),
             proto::MODEL_EXECUTION_FEATURE_SUMMARIZE);
-  EXPECT_EQ(config->feature().input_config().max_execute_tokens(),
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
             kAndroidMaxExecuteTokens);
-  EXPECT_EQ(config->feature().output_config().max_output_tokens(),
+  EXPECT_EQ(selected.config->feature().output_config().max_output_tokens(),
             kAndroidMaxOutputTokens);
 }
 
-TEST(AndroidManifestTest, LoadReportsMissingFileReadError) {
+TEST_F(AndroidManifestTest, LoadReportsMissingFileReadError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
-  base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-      result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kReadFailed);
 }
 
-TEST(AndroidManifestTest, LoadReportsEmptyDirectoryReadError) {
+TEST_F(AndroidManifestTest, LoadReportsEmptyDirectoryReadError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   ASSERT_TRUE(base::WriteFile(
@@ -127,7 +154,8 @@ TEST(AndroidManifestTest, LoadReportsEmptyDirectoryReadError) {
   ASSERT_TRUE(base::SetCurrentDirectory(directory.GetPath()));
   // An empty directory must fail to load even when the working directory has a
   // config.
-  auto result = AndroidManifest::Load(base::FilePath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(base::FilePath());
   // Restore the working directory so it does not affect later tests.
   ASSERT_TRUE(base::SetCurrentDirectory(original_directory));
 
@@ -135,7 +163,7 @@ TEST(AndroidManifestTest, LoadReportsEmptyDirectoryReadError) {
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kReadFailed);
 }
 
-TEST(AndroidManifestTest, LoadReportsOversizedReadError) {
+TEST_F(AndroidManifestTest, LoadReportsOversizedReadError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   const base::FilePath path =
@@ -147,33 +175,33 @@ TEST(AndroidManifestTest, LoadReportsOversizedReadError) {
       ->set_request_base_name(std::string(1024 * 1024, 'x'));
   ASSERT_TRUE(base::WriteFile(path, config.SerializeAsString()));
 
-  base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-      result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kReadFailed);
 }
 
-TEST(AndroidManifestTest, LoadReportsParseError) {
+TEST_F(AndroidManifestTest, LoadReportsParseError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   const auto path =
       directory.GetPath().Append(kAndroidSummarizerConfigFileName);
   ASSERT_TRUE(base::WriteFile(path, "invalid protobuf"));
-  base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-      result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kParseFailed);
 }
 
-TEST(AndroidManifestTest, LoadReportsMissingFeatureError) {
+TEST_F(AndroidManifestTest, LoadReportsMissingFeatureError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   const base::FilePath path =
       directory.GetPath().Append(kAndroidSummarizerConfigFileName);
   // An empty protobuf and a config without a feature are both invalid.
   ASSERT_TRUE(base::WriteFile(path, ""));
-  base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-      result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kMissingFeature);
 
@@ -182,19 +210,19 @@ TEST(AndroidManifestTest, LoadReportsMissingFeatureError) {
       ->mutable_model_versions()
       ->set_text_safety_model_version(1);
   ASSERT_TRUE(base::WriteFile(path, config.SerializeAsString()));
-  result = AndroidManifest::Load(directory.GetPath());
+  result = LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kMissingFeature);
 
   config = MakeAndroidConfig();
   config.mutable_solution_config()->mutable_feature()->clear_feature();
   ASSERT_TRUE(base::WriteFile(path, config.SerializeAsString()));
-  result = AndroidManifest::Load(directory.GetPath());
+  result = LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kMissingFeature);
 }
 
-TEST(AndroidManifestTest, LoadReportsMismatchedFeatureError) {
+TEST_F(AndroidManifestTest, LoadReportsMismatchedFeatureError) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   const base::FilePath path =
@@ -203,13 +231,13 @@ TEST(AndroidManifestTest, LoadReportsMismatchedFeatureError) {
   config.mutable_solution_config()->mutable_feature()->set_feature(
       proto::MODEL_EXECUTION_FEATURE_TEST);
   ASSERT_TRUE(base::WriteFile(path, config.SerializeAsString()));
-  base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-      result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_FALSE(result);
   EXPECT_EQ(result.error(), AndroidManifest::LoadResult::kFeatureMismatch);
 }
 
-TEST(AndroidManifestTest, LoadsAndroidConfigWithModelRequirements) {
+TEST_F(AndroidManifestTest, LoadsAndroidConfigWithModelRequirements) {
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
   auto android_config = MakeAndroidConfig();
@@ -223,16 +251,40 @@ TEST(AndroidManifestTest, LoadsAndroidConfigWithModelRequirements) {
       directory.GetPath().Append(kAndroidSummarizerConfigFileName);
   ASSERT_TRUE(base::WriteFile(path, android_config.SerializeAsString()));
 
-  auto result = AndroidManifest::Load(directory.GetPath());
+  base::expected<AndroidManifest, AndroidManifest::LoadResult> result =
+      LoadManifest(directory.GetPath());
   ASSERT_TRUE(result);
+  const auto selected = result->SelectConfig(
+      ToUseCaseName(mojom::OnDeviceFeature::kSummarize), TestModelSpec());
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
+            456u);
+  EXPECT_EQ(selected.compatibility,
+            AndroidManifest::ConfigCompatibility::kCompatible);
+
+  // Verify `Load()` preserved `model_requirements` by checking name and version
+  // mismatches fall back to the built-in config.
+  const auto name_mismatch =
+      result->SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
+                           {.name = "other", .version = "1"});
+  ASSERT_TRUE(name_mismatch.config);
+  EXPECT_EQ(name_mismatch.config->feature().input_config().max_execute_tokens(),
+            kAndroidMaxExecuteTokens);
+  EXPECT_EQ(name_mismatch.compatibility,
+            AndroidManifest::ConfigCompatibility::kModelNameMismatch);
+
+  const auto version_mismatch =
+      result->SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
+                           {.name = "model", .version = "2"});
+  ASSERT_TRUE(version_mismatch.config);
   EXPECT_EQ(
-      result->solution_config().feature().input_config().max_execute_tokens(),
-      456u);
-  EXPECT_EQ(result->model_requirements().model_name(), "model");
-  EXPECT_EQ(result->model_requirements().model_version(), "1");
+      version_mismatch.config->feature().input_config().max_execute_tokens(),
+      kAndroidMaxExecuteTokens);
+  EXPECT_EQ(version_mismatch.compatibility,
+            AndroidManifest::ConfigCompatibility::kModelVersionMismatch);
 }
 
-TEST(AndroidManifestTest, SelectsConfigBasedOnModelSpec) {
+TEST_F(AndroidManifestTest, SelectsConfigBasedOnModelSpec) {
   auto config = MakeAndroidConfig();
   config.mutable_solution_config()
       ->mutable_feature()
@@ -242,33 +294,35 @@ TEST(AndroidManifestTest, SelectsConfigBasedOnModelSpec) {
   config.mutable_model_requirements()->set_model_version("1");
   auto manifest = MakeManifest(std::move(config));
 
-  const auto* selected =
+  const auto selected =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "model", .version = "1"});
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(selected->feature().input_config().max_execute_tokens(), 1234u);
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
+            1234u);
 
   // A mismatched model name or version selects the built-in config.
-  const auto* fallback_for_name_mismatch =
+  const auto fallback_for_name_mismatch =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "other", .version = "1"});
-  ASSERT_TRUE(fallback_for_name_mismatch);
-  EXPECT_EQ(
-      fallback_for_name_mismatch->feature().input_config().max_execute_tokens(),
-      kAndroidMaxExecuteTokens);
+  ASSERT_TRUE(fallback_for_name_mismatch.config);
+  EXPECT_EQ(fallback_for_name_mismatch.config->feature()
+                .input_config()
+                .max_execute_tokens(),
+            kAndroidMaxExecuteTokens);
 
-  const auto* fallback_for_version_mismatch =
+  const auto fallback_for_version_mismatch =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "model", .version = "2"});
-  ASSERT_TRUE(fallback_for_version_mismatch);
-  EXPECT_EQ(fallback_for_version_mismatch->feature()
+  ASSERT_TRUE(fallback_for_version_mismatch.config);
+  EXPECT_EQ(fallback_for_version_mismatch.config->feature()
                 .input_config()
                 .max_execute_tokens(),
             kAndroidMaxExecuteTokens);
 }
 
-TEST(AndroidManifestTest,
-     RequiredModelVersionFallsBackWhenReportedVersionUnavailable) {
+TEST_F(AndroidManifestTest,
+       RequiredModelVersionFallsBackWhenReportedVersionUnavailable) {
   auto config = MakeAndroidConfig();
   config.mutable_model_requirements()->set_model_name("model");
   config.mutable_model_requirements()->set_model_version("1");
@@ -280,15 +334,15 @@ TEST(AndroidManifestTest,
 
   // Required model version is specified, but the reported version is
   // unavailable. Falls back to the built-in config.
-  const auto* selected =
+  const auto selected =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "model", .version = ""});
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(selected->feature().input_config().max_execute_tokens(),
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
             kAndroidMaxExecuteTokens);
 }
 
-TEST(AndroidManifestTest, NameOnlyRequirementMatchesAnyModelSpecVersion) {
+TEST_F(AndroidManifestTest, NameOnlyRequirementMatchesAnyModelSpecVersion) {
   auto config = MakeAndroidConfig();
   config.mutable_model_requirements()->set_model_name("model");
   config.mutable_solution_config()
@@ -297,70 +351,70 @@ TEST(AndroidManifestTest, NameOnlyRequirementMatchesAnyModelSpecVersion) {
       ->set_max_execute_tokens(1234);
   auto manifest = MakeManifest(std::move(config));
   // Name-only requirement matches empty version.
-  const auto* selected =
+  auto selected =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "model", .version = ""});
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(selected->feature().input_config().max_execute_tokens(), 1234u);
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
+            1234u);
 
   // Name-only requirement matches version "1".
   selected =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "model", .version = "1"});
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(selected->feature().input_config().max_execute_tokens(), 1234u);
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
+            1234u);
 }
 
-TEST(AndroidManifestTest, EmptyRequirementsMatchAnyModel) {
+TEST_F(AndroidManifestTest, EmptyRequirementsMatchAnyModel) {
   auto config = MakeAndroidConfig();
   config.mutable_solution_config()
       ->mutable_feature()
       ->mutable_input_config()
       ->set_max_execute_tokens(1234);
   auto manifest = MakeManifest(std::move(config));
-  const auto* selected =
+  const auto selected =
       manifest.SelectConfig(ToUseCaseName(mojom::OnDeviceFeature::kSummarize),
                             {.name = "another", .version = "2"});
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(selected->feature().input_config().max_execute_tokens(), 1234u);
+  ASSERT_TRUE(selected.config);
+  EXPECT_EQ(selected.config->feature().input_config().max_execute_tokens(),
+            1234u);
 }
 
-TEST(AndroidManifestTest, RecordsComponentConfigCompatibility) {
-  base::HistogramTester histogram_tester;
-  constexpr char kHistogram[] =
-      "OptimizationGuide.ModelExecution.AndroidConfigCompatibility";
+TEST_F(AndroidManifestTest, ReportsComponentConfigCompatibility) {
   const auto use_case = ToUseCaseName(mojom::OnDeviceFeature::kSummarize);
+  using ConfigCompatibility = AndroidManifest::ConfigCompatibility;
 
-  auto builtin = AndroidManifest::CreateFromBuiltin();
-  EXPECT_TRUE(builtin.SelectConfig(use_case, TestModelSpec()));
-  histogram_tester.ExpectTotalCount(kHistogram, 0);
+  auto builtin_manifest = AndroidManifest::CreateFromBuiltin();
+  const auto built_result =
+      builtin_manifest.SelectConfig(use_case, TestModelSpec());
+  EXPECT_TRUE(built_result.config);
+  EXPECT_FALSE(built_result.compatibility);
 
   auto config = MakeAndroidConfig();
   config.mutable_model_requirements()->set_model_name("model");
   config.mutable_model_requirements()->set_model_version("1");
   auto manifest = MakeManifest(std::move(config));
-  EXPECT_TRUE(manifest.SelectConfig(use_case, TestModelSpec()));
-  EXPECT_TRUE(
-      manifest.SelectConfig(use_case, {.name = "other", .version = "1"}));
-  EXPECT_TRUE(
-      manifest.SelectConfig(use_case, {.name = "model", .version = "2"}));
-  EXPECT_TRUE(
-      manifest.SelectConfig(use_case, {.name = "model", .version = ""}));
-
-  histogram_tester.ExpectBucketCount(
-      kHistogram, AndroidManifest::ConfigCompatibility::kCompatible,
-      /*expected_count=*/1);
-  histogram_tester.ExpectBucketCount(
-      kHistogram, AndroidManifest::ConfigCompatibility::kModelNameMismatch,
-      /*expected_count=*/1);
-  histogram_tester.ExpectBucketCount(
-      kHistogram, AndroidManifest::ConfigCompatibility::kModelVersionMismatch,
-      /*expected_count=*/1);
-  histogram_tester.ExpectBucketCount(
-      kHistogram,
-      AndroidManifest::ConfigCompatibility::kModelVersionUnavailable,
-      /*expected_count=*/1);
-  histogram_tester.ExpectTotalCount(kHistogram, 4);
+  const auto compatible_result =
+      manifest.SelectConfig(use_case, TestModelSpec());
+  EXPECT_TRUE(compatible_result.config);
+  EXPECT_EQ(compatible_result.compatibility, ConfigCompatibility::kCompatible);
+  const auto name_mismatch_result =
+      manifest.SelectConfig(use_case, {.name = "other", .version = "1"});
+  EXPECT_TRUE(name_mismatch_result.config);
+  EXPECT_EQ(name_mismatch_result.compatibility,
+            ConfigCompatibility::kModelNameMismatch);
+  const auto version_mismatch_result =
+      manifest.SelectConfig(use_case, {.name = "model", .version = "2"});
+  EXPECT_TRUE(version_mismatch_result.config);
+  EXPECT_EQ(version_mismatch_result.compatibility,
+            ConfigCompatibility::kModelVersionMismatch);
+  const auto version_unavailable_result =
+      manifest.SelectConfig(use_case, {.name = "model", .version = ""});
+  EXPECT_TRUE(version_unavailable_result.config);
+  EXPECT_EQ(version_unavailable_result.compatibility,
+            ConfigCompatibility::kModelVersionUnavailable);
 }
 
 }  // namespace

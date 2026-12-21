@@ -2,16 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#import "chrome/browser/ui/cocoa/applescript/error_applescript.h"
+#include "chrome/browser/ui/cocoa/applescript/error_applescript.h"
 
 #import <Foundation/Foundation.h>
 
 #include <utility>
 
 #include "base/check.h"
-#include "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
+#import "chrome/browser/ui/cocoa/applescript/apple_event_util.h"
 #include "chrome/grit/generated_resources.h"
-#include "ui/base/l10n/l10n_util_mac.h"
+#import "ui/base/l10n/l10n_util_mac.h"
 
 namespace AppleScript {
 
@@ -67,6 +67,22 @@ void SetError(Error error_code) {
     case Error::kDevToolsUnsupported:
       error_string =
           l10n_util::GetNSString(IDS_DEV_TOOLS_NOT_ALLOWED_APPLESCRIPT_MAC);
+      break;
+    case Error::kMoveTabIncompatibleProfile:
+      error_string = l10n_util::GetNSString(
+          IDS_MOVE_TAB_INCOMPATIBLE_PROFILE_ERROR_APPLESCRIPT_MAC);
+      break;
+    case Error::kMoveTabNotAllowed:
+      error_string = l10n_util::GetNSString(
+          IDS_MOVE_TAB_NOT_ALLOWED_ERROR_APPLESCRIPT_MAC);
+      break;
+    case Error::kDuplicateTabIncompatibleProfile:
+      error_string = l10n_util::GetNSString(
+          IDS_DUPLICATE_TAB_INCOMPATIBLE_PROFILE_ERROR_APPLESCRIPT_MAC);
+      break;
+    case Error::kDuplicateTabNotAllowed:
+      error_string = l10n_util::GetNSString(
+          IDS_DUPLICATE_TAB_NOT_ALLOWED_ERROR_APPLESCRIPT_MAC);
       break;
   }
 

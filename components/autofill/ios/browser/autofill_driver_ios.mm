@@ -30,7 +30,9 @@
 #import "components/autofill/core/browser/filling/form_filler.h"
 #import "components/autofill/core/browser/form_structure.h"
 #import "components/autofill/core/browser/foundations/autofill_driver_router.h"
+#import "components/autofill/core/common/autofill_data_validation.h"
 #import "components/autofill/core/common/autofill_debug_features.h"
+#import "components/autofill/core/common/email_verification_params.h"
 #import "components/autofill/core/common/field_data_manager.h"
 #import "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
 #import "components/autofill/core/common/password_form_fill_data.h"
@@ -345,11 +347,13 @@ void AutofillDriverIOS::ApplyFieldAction(
     // For now, only support filling.
     switch (action_persistence) {
       case mojom::ActionPersistence::kFill: {
-        [cast(&driver)->bridge_
-            fillSpecificFormField:field
-                        withValue:value
-                       actionType:action_type
-                          inFrame:cast(&driver)->web_frame()];
+        web::WebFrame* frame = cast(&driver)->web_frame();
+        if (frame) {
+          [cast(&driver)->bridge_ fillSpecificFormField:field
+                                              withValue:value
+                                             actionType:action_type
+                                                inFrame:frame];
+        }
         break;
       }
       case mojom::ActionPersistence::kPreview:
@@ -617,6 +621,11 @@ void AutofillDriverIOS::FormsSeen(
         /*pass_key=*/{});
   };
 
+  // Refresh `last_interacted_form_` before routing, in this frame's driver,
+  // where `TextFieldValueChanged()`, `SelectControlSelectionChanged()` and
+  // `DidAutofillForm()` set it.
+  RefreshLastInteractedForm(updated_forms);
+
   // Any RemoteFrameTokens encountered for the first time should be posted to
   // the registrar, which allows this driver to be established as the parent
   // of the child frame.
@@ -665,7 +674,7 @@ void AutofillDriverIOS::FormsSeen(
 void AutofillDriverIOS::FormSubmitted(
     const FormData& form,
     mojom::SubmissionSource submission_source) {
-  auto callback = [webstate_ptr = web_state_](
+  auto callback = [this, webstate_ptr = web_state_](
                       AutofillDriver& driver, const FormData& form,
                       mojom::SubmissionSource submission_source) {
     CHECK(webstate_ptr);
@@ -674,46 +683,49 @@ void AutofillDriverIOS::FormSubmitted(
     AutofillManager& manager = driver.GetAutofillManager();
     std::optional<FormData> updated_form =
         GetFormWithCachedPasswordFieldTypes(form, manager);
-    manager.OnFormSubmitted(WithNewVersion(updated_form ? *updated_form : form),
-                            submission_source,
-                            /*pass_key=*/{});
-    if (UseXhrFix() && !form.child_frames().empty()) {
-      if (base::FeatureList::IsEnabled(
-              kAutofillClearLastInteractedFormInAllFramesIos)) {
-        // Clear the last interacted form of every frame that has a field in
-        // the submitted form, so that none of these frames submits the form
-        // again, covering frames nested deeper than the child frames of the
-        // root form.
-        const auto frames_in_form = base::MakeFlatSet<LocalFrameToken>(
-            form.fields(), /*comp=*/{}, &FormFieldData::host_frame);
-        for (LocalFrameToken frame_token : frames_in_form) {
-          if (AutofillDriverIOS* frame_driver =
-                  FromWebStateAndLocalFrameToken(webstate_ptr, frame_token)) {
-            frame_driver->ClearLastInteractedForm();
+    // Clear last interacted forms before notifying `OnFormSubmitted()`, so
+    // re-entrant teardown can't submit the same form again and observers
+    // destroying `this` or `driver` can't cause a use-after-free afterwards.
+    if (UseXhrFix()) {
+      ClearLastInteractedForm();
+      if (!form.child_frames().empty()) {
+        if (base::FeatureList::IsEnabled(
+                kAutofillClearLastInteractedFormInAllFramesIos)) {
+          // Clear the last interacted form of every frame that has a field in
+          // the submitted form, so that none of these frames submits the form
+          // again, covering frames nested deeper than the child frames of the
+          // root form.
+          const auto frames_in_form = base::MakeFlatSet<LocalFrameToken>(
+              form.fields(), /*comp=*/{}, &FormFieldData::host_frame);
+          for (LocalFrameToken frame_token : frames_in_form) {
+            if (AutofillDriverIOS* frame_driver =
+                    FromWebStateAndLocalFrameToken(webstate_ptr, frame_token)) {
+              frame_driver->ClearLastInteractedForm();
+            }
           }
-        }
-      } else {
-        // Clear the last interacted form on the child frames to not trigger
-        // XHR again in case there were some interactions with forms in these
-        // frames prior to submission. This is to avoid spamming submits.
-        for (const auto& remote_token : form.child_frames()) {
-          if (std::optional<LocalFrameToken> local_token =
-                  driver.Resolve(remote_token.token)) {
-            if (AutofillDriverIOS* child_driver =
-                    FromWebStateAndLocalFrameToken(webstate_ptr,
-                                                   *local_token)) {
-              child_driver->ClearLastInteractedForm();
+        } else {
+          // Clear the last interacted form on the child frames to not trigger
+          // XHR again in case there were some interactions with forms in these
+          // frames prior to submission. This is to avoid spamming submits.
+          for (const auto& remote_token : form.child_frames()) {
+            if (std::optional<LocalFrameToken> local_token =
+                    driver.Resolve(remote_token.token)) {
+              if (AutofillDriverIOS* child_driver =
+                      FromWebStateAndLocalFrameToken(webstate_ptr,
+                                                     *local_token)) {
+                child_driver->ClearLastInteractedForm();
+              }
             }
           }
         }
       }
     }
     cast(&driver)->ClearLastInteractedForm();
+    manager.OnFormSubmitted(WithNewVersion(updated_form ? *updated_form : form),
+                            submission_source,
+                            /*pass_key=*/{});
   };
   router_->FormSubmitted(callback, *this, form, submission_source);
-  if (UseXhrFix()) {
-    ClearLastInteractedForm();
-  }
 }
 
 void AutofillDriverIOS::CaretMovedInFormField(const FormData& form,
@@ -755,6 +767,23 @@ void AutofillDriverIOS::TextFieldValueChanged(const FormData& form,
   router_->TextFieldValueChanged(callback, *this, form, field_id, timestamp);
 }
 
+void AutofillDriverIOS::SelectControlSelectionChanged(
+    const FormData& form,
+    const FieldGlobalId& field_id) {
+  // Update locally before routing for XHR detection on form removal.
+  UpdateLastInteractedForm(
+      /*form_data=*/form,
+      /*formless_field=*/form.renderer_id() ? FieldRendererId()
+                                            : field_id.renderer_id);
+  auto callback = [](AutofillDriver& driver, const FormData& form,
+                     const FieldGlobalId& field_global_id) {
+    driver.GetAutofillManager().OnSelectControlSelectionChanged(
+        WithNewVersion(form), field_global_id, /*pass_key=*/{});
+  };
+
+  router_->SelectControlSelectionChanged(callback, *this, form, field_id);
+}
+
 void AutofillDriverIOS::SetParent(base::WeakPtr<AutofillDriverIOS> parent) {
   if (unregistered_) {
     // Do not set parent if the driver was unregistered to avoid any risk
@@ -786,6 +815,79 @@ void AutofillDriverIOS::UpdateLastInteractedForm(
 
 void AutofillDriverIOS::ClearLastInteractedForm() {
   last_interacted_form_.reset();
+}
+
+void AutofillDriverIOS::RefreshLastInteractedForm(
+    base::span<const FormData> scanned_forms) {
+  if (!last_interacted_form_) {
+    return;
+  }
+  const FormGlobalId form_id = last_interacted_form_->form_data.global_id();
+  auto it = std::ranges::find(scanned_forms, form_id, &FormData::global_id);
+  // `AutofillManager` drops invalid forms, e.g. with too many <select>
+  // options, so keep the snapshot rather than lose the submission.
+  if (it == scanned_forms.end() || !IsValidFormData(*it)) {
+    return;
+  }
+  const FormData& scanned_form = *it;
+  // `UpdateLastInteractedFormFromFieldDataManager()` only restores the values
+  // of the fields in the snapshot, so keep the snapshot if the scanned form
+  // lacks a field that the user typed in or that Autofill filled, e.g. because
+  // the page removed a step of the form. This includes `formless_field`, whose
+  // removal can be reported after the scan.
+  const FieldRendererId formless_field = last_interacted_form_->formless_field;
+  web::WebFrame* frame = web_frame();
+  const FieldDataManager* field_data_manager =
+      frame ? FieldDataManagerFactoryIOS::FromWebFrame(frame) : nullptr;
+  const bool drops_tracked_field = std::ranges::any_of(
+      last_interacted_form_->form_data.fields(),
+      [&](const FormFieldData& field) {
+        const FieldRendererId id = field.renderer_id();
+        const bool is_tracked =
+            (formless_field && id == formless_field) ||
+            (field_data_manager && field_data_manager->HasFieldData(id));
+        return is_tracked &&
+               !std::ranges::contains(scanned_form.fields(), id,
+                                      &FormFieldData::renderer_id);
+      });
+  if (drops_tracked_field) {
+    return;
+  }
+  // Refresh only if the page added or removed fields or iframes, and check the
+  // feature only then, so that only the affected clients join the experiment.
+  // Values that a script sets in existing fields are therefore not refreshed.
+  const FormData& snapshot = last_interacted_form_->form_data;
+  const bool has_same_fields =
+      std::ranges::equal(scanned_form.fields(), snapshot.fields(), {},
+                         &FormFieldData::global_id,
+                         &FormFieldData::global_id) &&
+      scanned_form.child_frames() == snapshot.child_frames();
+  if (has_same_fields || !base::FeatureList::IsEnabled(
+                             kAutofillSubmissionDetectionFormSnapshotIos)) {
+    return;
+  }
+  // Keep the previous value of a field that the scan has empty, e.g. after the
+  // page reset the form, because `FieldDataManager` can't restore every value
+  // at submission, e.g. <select> picks. A user who clears a field still updates
+  // the snapshot with that edit.
+  FormData refreshed_form = scanned_form;
+  std::vector<FormFieldData> fields = refreshed_form.ExtractFields();
+  for (FormFieldData& field : fields) {
+    if (!field.value().empty()) {
+      continue;
+    }
+    if (const FormFieldData* previous_field =
+            snapshot.FindFieldByGlobalId(field.global_id());
+        previous_field && !previous_field->value().empty()) {
+      field.set_value(previous_field->value());
+    }
+  }
+  refreshed_form.set_fields(std::move(fields));
+  // Unlike `UpdateLastInteractedForm()`, keep `formless_field`, so that
+  // removing that field still detects a submission. The values that the user
+  // typed are applied at submission, see
+  // `UpdateLastInteractedFormFromFieldDataManager()`.
+  last_interacted_form_->form_data = std::move(refreshed_form);
 }
 
 void AutofillDriverIOS::OnAutofillManagerStateChanged(
@@ -826,21 +928,49 @@ void AutofillDriverIOS::OnAfterFormsSeen(
 
 void AutofillDriverIOS::FormsRemoved(
     const std::set<FormRendererId>& removed_forms,
-    const std::set<FieldRendererId>& removed_unowned_fields) {
-  bool submission_detected = DetectFormSubmissionAfterFormRemoval(
-      removed_forms, removed_unowned_fields);
-  RecordFormRemoval(
-      submission_detected, /*removed_forms_count=*/removed_forms.size(),
-      /*removed_unowned_fields_count=*/removed_unowned_fields.size());
-
-  if (submission_detected) {
-    UpdateLastInteractedFormFromFieldDataManager();
-
-    FormSubmitted(WithNewVersion(last_interacted_form_->form_data),
-                  mojom::SubmissionSource::XHR_SUCCEEDED);
+    const std::set<FieldRendererId>& removed_unowned_fields,
+    const std::set<FormRendererId>& hidden_forms,
+    const std::set<FieldRendererId>& hidden_unowned_fields) {
+  const bool submission_detected_after_removal =
+      DetectFormSubmissionAfterFormRemoval(removed_forms,
+                                           removed_unowned_fields);
+  // Only the removals are recorded, so that the reports of hidden forms and
+  // fields don't change the form removal metrics.
+  if (!removed_forms.empty() || !removed_unowned_fields.empty()) {
+    RecordFormRemoval(
+        submission_detected_after_removal,
+        /*removed_forms_count=*/removed_forms.size(),
+        /*removed_unowned_fields_count=*/removed_unowned_fields.size());
   }
 
-  // Report the removed forms so Autofill can be synced with the DOM state.
+  // Many pages hide a form after sending it with XHR instead of removing it, so
+  // hidden forms and fields follow the same rule. The feature is checked last,
+  // so that only the submissions that it adds activate its field trial.
+  const bool submission_detected =
+      submission_detected_after_removal ||
+      (DetectFormSubmissionAfterFormRemoval(hidden_forms,
+                                            hidden_unowned_fields) &&
+       base::FeatureList::IsEnabled(
+           kAutofillSubmissionDetectionHiddenFormsIos));
+
+  if (submission_detected) {
+    // Desktop also uses `SAME_DOCUMENT_NAVIGATION` for forms that disappear
+    // after a same-document navigation, but prefers `XHR_SUCCEEDED` if a
+    // request succeeded too, which iOS can't observe. Checks for the navigation
+    // first, so that only the submissions that the feature changes activate its
+    // field trial.
+    const bool after_same_document_navigation =
+        last_interacted_form_->finished_same_document_navigation &&
+        base::FeatureList::IsEnabled(kAutofillSubmissionDetectionNavigationIos);
+    SubmitLastInteractedForm(
+        after_same_document_navigation
+            ? mojom::SubmissionSource::SAME_DOCUMENT_NAVIGATION
+            : mojom::SubmissionSource::XHR_SUCCEEDED);
+  }
+
+  // Report the removed forms so Autofill can be synced with the DOM state. The
+  // hidden forms and fields are still in the DOM, so they stay known to
+  // Autofill.
 
   std::vector<FormGlobalId> forms_to_report =
       base::ToVector(removed_forms, [&](const auto& renderer_id) {
@@ -876,6 +1006,24 @@ void AutofillDriverIOS::FormsRemoved(
   }
 }
 
+void AutofillDriverIOS::SubmitLastInteractedForm(
+    mojom::SubmissionSource submission_source) {
+  if (!last_interacted_form_) {
+    return;
+  }
+  UpdateLastInteractedFormFromFieldDataManager();
+  // Copy the form so that `FormSubmitted()` doesn't get a reference to
+  // `last_interacted_form_`, which the submission clears.
+  FormData form = last_interacted_form_->form_data;
+  FormSubmitted(WithNewVersion(form), submission_source);
+}
+
+void AutofillDriverIOS::DidFinishSameDocumentNavigation() {
+  if (last_interacted_form_) {
+    last_interacted_form_->finished_same_document_navigation = true;
+  }
+}
+
 bool AutofillDriverIOS::DetectFormSubmissionAfterFormRemoval(
     const std::set<FormRendererId>& removed_forms,
     const std::set<FieldRendererId>& removed_unowned_fields) const {
@@ -895,9 +1043,11 @@ bool AutofillDriverIOS::DetectFormSubmissionAfterFormRemoval(
 
   const auto& last_formless_field_id = last_interacted_form_->formless_field;
 
-  // Check if the last interacted formless field was removed.
-  return removed_unowned_fields.find(last_formless_field_id) !=
-         removed_unowned_fields.end();
+  // Check if the last interacted formless field was removed. A null id, which
+  // means that the last interaction wasn't with a formless field, must not
+  // match the null ids that the renderer may report.
+  return last_formless_field_id &&
+         removed_unowned_fields.contains(last_formless_field_id);
 }
 
 void AutofillDriverIOS::Unregister() {
@@ -931,7 +1081,12 @@ void AutofillDriverIOS::UpdateLastInteractedFormFromFieldDataManager() {
     if (!field_data_manager->HasFieldData(field_id)) {
       continue;
     }
-    field.set_value(field_data_manager->GetUserInput(field_id));
+    // `FieldDataManager` only has Autofill's value for a <select> field, which
+    // is stale once the user picks another option. The snapshot is current.
+    if (!field.IsSelectElement() ||
+        !base::FeatureList::IsEnabled(kAutofillSubmissionDetectionIframesIos)) {
+      field.set_value(field_data_manager->GetUserInput(field_id));
+    }
     field.set_properties_mask(
         field_data_manager->GetFieldPropertiesMask(field_id));
   }
@@ -970,9 +1125,10 @@ void AutofillDriverIOS::RecordTriggeredFormExtractionMetrics() {
       form_extraction_trigger_count_);
 }
 
-void AutofillDriverIOS::GetNonceForEmailVerification(
+void AutofillDriverIOS::GetEmailVerificationParams(
     FieldGlobalId email_field_id,
-    base::OnceCallback<void(const std::optional<std::string>&)> callback) {
+    base::OnceCallback<void(const std::optional<EmailVerificationParams>&)>
+        callback) {
   // TODO(crbug.com/380367784): Implement email verification on iOS.
   NOTIMPLEMENTED();
   std::move(callback).Run(std::nullopt);

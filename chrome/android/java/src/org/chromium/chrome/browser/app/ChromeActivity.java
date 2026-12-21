@@ -256,6 +256,7 @@ import org.chromium.chrome.browser.ui.extensions.browser_window_helper.Extension
 import org.chromium.chrome.browser.ui.extensions.browser_window_helper.ExtensionBrowserWindowHelperBridgeFactory;
 import org.chromium.chrome.browser.ui.extensions.windowing.ExtensionWindowControllerBridge;
 import org.chromium.chrome.browser.ui.extensions.windowing.ExtensionWindowControllerBridgeFactory;
+import org.chromium.chrome.browser.ui.interaction.ElementTrackerProxy;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarManageable;
@@ -297,7 +298,6 @@ import org.chromium.ui.UiUtils;
 import org.chromium.ui.base.AcceleratorManager;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.ApplicationViewportInsetTracker;
-import org.chromium.ui.base.Clipboard;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.KeyEventPreHandleResult;
 import org.chromium.ui.base.PageTransition;
@@ -1322,40 +1322,45 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
     private void onActivityShown() {
         maybeRemoveWindowBackground();
 
-        Tab tab = getActivityTab();
-        if (tab != null && !isIncognitoReauthPending(tab)) {
-            if (tab.isHidden()) {
+        Tab currentTab = getActivityTab();
+        if (currentTab != null && !isIncognitoReauthPending(currentTab)) {
+            var tabModelSelector = getTabModelSelectorSupplier().get();
+            if (currentTab.isHidden()) {
                 if (shouldShowTabOnActivityShown()) {
-                    tab.show(TabSelectionType.FROM_USER);
+                    TabModelUtils.showTabWithForegroundPartners(
+                            currentTab, tabModelSelector, TabSelectionType.FROM_USER);
                 }
             } else {
                 // The visible Tab's renderer process may have died after the activity was
                 // paused. Ensure that it's restored appropriately.
-                tab.loadIfNeeded(/* forceBackingSize= */ false);
+                for (Tab tab :
+                        TabModelUtils.getTabWithForegroundPartners(currentTab, tabModelSelector)) {
+                    tab.loadIfNeeded(/* forceBackingSize= */ false);
+                }
             }
         }
-        MultiWindowUtils.getInstance().recordMultiWindowStateUkm(this, tab);
+        MultiWindowUtils.getInstance().recordMultiWindowStateUkm(this, currentTab);
     }
 
     private void onActivityHidden() {
         Tab tab = getActivityTab();
-        TabModelSelector tabModelSelector = mTabModelOrchestrator.getTabModelSelector();
+        if (tab == null) return;
+
+        var tabModelSelector = getTabModelSelectorSupplier().get();
+
         // If tab reparenting is in progress and the activity Tab isn't being reparented, e.g.
         // because it's an NTP, skip hiding the Tab since it will be destroyed when the Activity is
         // destroyed prior to recreation.
-        if (tab != null
-                && ((tabModelSelector != null && !tabModelSelector.isReparentingInProgress())
-                        || AsyncTabParamsManagerSingleton.getInstance()
-                                .hasParamsForTabId(tab.getId()))) {
-            tab.hide(TabHidingType.ACTIVITY_HIDDEN);
+        if ((tabModelSelector != null && !tabModelSelector.isReparentingInProgress())
+                || AsyncTabParamsManagerSingleton.getInstance().hasParamsForTabId(tab.getId())) {
+            TabModelUtils.hideTabWithForegroundPartners(
+                    tab, tabModelSelector, TabHidingType.ACTIVITY_HIDDEN);
         }
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-
-        Clipboard.getInstance().onWindowFocusChanged(hasFocus);
 
         // If we've lost window focus but we're still top Resumed, then we've probably either
         // entered the app switcher, or opened a dialog. When an app is swiped away from the app
@@ -1995,6 +2000,7 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
             ThreadUtils.runOnUiThreadBlocking(() -> onProvideAssistContent(outContent));
             return;
         }
+        super.onProvideAssistContent(outContent);
         Tab tab = getActivityTab();
         // No information is provided in incognito mode and overview mode.
         if (tab != null && !tab.isOffTheRecord() && !isInOverviewMode()) {
@@ -2034,6 +2040,11 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                 }
             }
         } else {
+            Intent intent = outContent.getIntent();
+            if (intent != null) {
+                intent.setDataAndType(null, null);
+            }
+            outContent.setWebUri(null);
             PageContentProviderMetrics.recordUrlAttachedToAssistContent(false);
         }
     }
@@ -2118,6 +2129,17 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
         if (mTabModelSelectorTabObserver != null) {
             mTabModelSelectorTabObserver.destroy();
             mTabModelSelectorTabObserver = null;
+        }
+
+        // TODO(crbug.com/40743190): Remove this once LayoutManager destruction is moved to
+        // RootUiCoordinator so TopControlsStacker can be destroyed before it there.
+        // Destroy TopControlsStacker before shutting down CompositorViewHolder and LayoutManager so
+        // late browser controls visibility updates during teardown cannot dispatch to layers whose
+        // scene layer holders (e.g. StripLayoutHelperManager) have already been destroyed.
+        var topControlsStacker =
+                mRootUiCoordinator != null ? mRootUiCoordinator.getTopControlsStacker() : null;
+        if (topControlsStacker != null) {
+            topControlsStacker.destroy();
         }
 
         // TODO(crbug.com/40743190): Destruction and detaching of the LayoutManager should be moved
@@ -2469,8 +2491,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                             getFullscreenManager(),
                             /* menuOrKeyboardActionController= */ this,
                             /* context= */ this);
-            if (Boolean.TRUE.equals(dispatchResult)) {
-                return true;
+            // Return early for both handled (true) and explicitly ignored (false) events so
+            // ignored keys (e.g. non-alphabetic F1/F11) do not fall through to onKeyDown().
+            if (dispatchResult != null) {
+                return dispatchResult;
             }
         }
 
@@ -2521,7 +2545,7 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
         return switch (getActivityType()) {
             case ActivityType.TABBED -> true;
             case ActivityType.CUSTOM_TAB, ActivityType.AUTH_TAB ->
-                    ChromeFeatureList.sCctTabModalDialog.isEnabled();
+                    ChromeFeatures.CCTTabModalDialog.isEnabled();
             default -> false;
         };
     }
@@ -2570,6 +2594,8 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
     @Override
     public void finishNativeInitialization() {
         mNativeInitialized = true;
+
+        ElementTrackerProxy.maybeInitialize();
 
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.UMA_SESSION_CORRECTNESS_FIXES)) {
             startUmaSession();
@@ -2868,9 +2894,13 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
     }
 
     /**
-     * Returns the tab being displayed by this ChromeActivity instance. This allows differentiation
-     * between ChromeActivity subclasses that swap between multiple tabs (e.g. ChromeTabbedActivity)
-     * and subclasses that only display one Tab (e.g. DocumentActivity).
+     * Returns the active (focused) tab displayed by this ChromeActivity instance. This allows
+     * differentiation between ChromeActivity subclasses that swap between multiple tabs (e.g.
+     * ChromeTabbedActivity) and subclasses that only display one Tab (e.g. DocumentActivity).
+     *
+     * <p>Note: This returns only the single active tab, not all foreground tabs. When Split View is
+     * active, multiple tabs can be visible in the foreground simultaneously; callers that need all
+     * foreground tabs should observe {@link TabModelSelector#getForegroundTabsSupplier()} instead.
      *
      * <p>The default implementation grabs the tab currently selected by the TabModel, which may be
      * null if the Tab does not exist or the system is not initialized.
@@ -3706,6 +3736,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
 
         if (id == R.id.managed_by_menu_id) {
             openChromeManagementPage();
+            if (fromMenu) {
+                RecordUserAction.record("MobileMenuManagedBy");
+            }
             return true;
         }
 
@@ -3769,6 +3802,9 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                         this, currentProfile, url.getSpec(), modalDialogManager);
             }
 
+            if (fromMenu) {
+                RecordUserAction.record("MobileMenuAutoDark");
+            }
             return true;
         }
 

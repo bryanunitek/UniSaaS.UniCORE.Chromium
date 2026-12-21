@@ -58,6 +58,9 @@ import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.TestProfile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabListCoordinator.ExternalDragObserver;
 import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabListProperties.RailCollapseState;
@@ -72,6 +75,8 @@ import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils.WindowWidthBoundary;
 import org.chromium.chrome.tab_ui.R;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.base.WindowAndroid;
@@ -82,6 +87,7 @@ import java.util.Map;
 @RunWith(BaseRobolectricTestRunner.class)
 public class VerticalTabsSideUiCoordinatorUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    private final Profile mProfile = TestProfile.createRegular();
 
     @Mock private VerticalTabListCoordinator mMockTabListCoordinator;
     @Mock private SideUiCoordinator mMockSideUiCoordinator;
@@ -104,6 +110,10 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
 
     @Before
     public void setUp() {
+        PrefService prefService = PrefService.createForTesting();
+        // The registered default.
+        prefService.setBoolean(Pref.VERTICAL_TABS_EXPAND_ON_HOVER_ENABLED, true);
+        UserPrefs.setPrefServiceForTesting(mProfile, prefService);
         DeviceInput.setSupportsPrecisionPointerForTesting(true);
         mActivityController = Robolectric.buildActivity(Activity.class).setup();
         mActivity = mActivityController.get();
@@ -140,7 +150,8 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
                             assertSame(mCollapseController, collapseController);
                             return mMockTabListCoordinator;
                         },
-                        mIsVerticalTabsActiveSupplier);
+                        mIsVerticalTabsActiveSupplier,
+                        mProfile);
         mCollapseController = mCoordinator.getCollapseControllerForTesting();
     }
 
@@ -939,7 +950,7 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
         mCoordinator.onResizeLive(ViewUtils.dpToPx(mActivity, 40));
         assertEquals(RailCollapseState.COLLAPSED, mCoordinator.getRailCollapseStateForTesting());
         assertShowableWidth(mCollapsedRailWidth, mWideWindowWidth);
-        assertFalse(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertFalse(VerticalTabUtils.isRailCollapsed(mProfile));
 
         // Dragging back out expands the rail again within the same drag.
         mCoordinator.onResizeLive(ViewUtils.dpToPx(mActivity, 200));
@@ -950,15 +961,15 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
     @Test
     public void testOnResizeCommitted_KeepsLiveCollapsedState() {
         enableManualResize();
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(200);
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 200);
 
         mCoordinator.onResizeLive(ViewUtils.dpToPx(mActivity, 40));
         mCoordinator.onResizeCommitted(ViewUtils.dpToPx(mActivity, 40));
 
-        assertTrue(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertTrue(VerticalTabUtils.isRailCollapsed(mProfile));
         assertEquals(RailCollapseState.COLLAPSED, mCoordinator.getRailCollapseStateForTesting());
         // The expanded width is kept for when the rail is expanded again.
-        assertEquals(200, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        assertEquals(200, VerticalTabUtils.getUserResizedWidthDp(mProfile));
     }
 
     @Test
@@ -970,7 +981,7 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
         mCoordinator.onResizeLive(ViewUtils.dpToPx(mActivity, 40));
         mCoordinator.onResizeCommitted(ViewUtils.dpToPx(mActivity, VIEW_WIDTH_DP));
 
-        assertFalse(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertFalse(VerticalTabUtils.isRailCollapsed(mProfile));
         assertEquals(RailCollapseState.EXPANDED, mCoordinator.getRailCollapseStateForTesting());
     }
 
@@ -978,14 +989,14 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
     public void testOnResizeCommitted_PersistsWidthAndExpandsFromCollapsed() {
         enableManualResize();
         mCollapseController.toggleCollapseState();
-        assertTrue(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertTrue(VerticalTabUtils.isRailCollapsed(mProfile));
 
         mCoordinator.onResizeLive(ViewUtils.dpToPx(mActivity, 200));
         mCoordinator.onResizeCommitted(ViewUtils.dpToPx(mActivity, 300));
 
-        assertFalse(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertFalse(VerticalTabUtils.isRailCollapsed(mProfile));
         assertEquals(RailCollapseState.EXPANDED, mCoordinator.getRailCollapseStateForTesting());
-        assertEquals(300, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        assertEquals(300, VerticalTabUtils.getUserResizedWidthDp(mProfile));
         // The persisted width is used once the drag is over.
         assertShowableWidth(ViewUtils.dpToPx(mActivity, 300), mWideWindowWidth);
     }
@@ -996,25 +1007,25 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
         mCoordinator.onResizeCommitted(ViewUtils.dpToPx(mActivity, 300));
 
         // Another window becomes active and persists a different width.
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(350);
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 350);
 
         // This window keeps its own width.
         assertShowableWidth(ViewUtils.dpToPx(mActivity, 300), mWideWindowWidth);
 
         // Losing top resumed does not write.
         mCoordinator.onActivityTopResumedChanged(false);
-        assertEquals(350, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        assertEquals(350, VerticalTabUtils.getUserResizedWidthDp(mProfile));
 
         // Becoming top resumed writes this window's width, so a new window inherits it.
         mCoordinator.onActivityTopResumedChanged(true);
-        assertEquals(300, VerticalTabUtils.getUserResizedWidthDpFromSharedPref());
+        assertEquals(300, VerticalTabUtils.getUserResizedWidthDp(mProfile));
     }
 
     @Test
     public void testUserResizedWidth_RestoredFromSharedPreferences() {
         enableManualResize();
         mCoordinator.destroy();
-        VerticalTabUtils.setUserResizedWidthDpInSharedPref(300);
+        VerticalTabUtils.setUserResizedWidthDp(mProfile, 300);
 
         createCoordinator();
 
@@ -1036,7 +1047,7 @@ public class VerticalTabsSideUiCoordinatorUnitTest {
 
         mCoordinator.onResizeCommitted(ViewUtils.dpToPx(mActivity, 40));
 
-        assertTrue(VerticalTabUtils.isRailCollapsedFromSharedPref());
+        assertTrue(VerticalTabUtils.isRailCollapsed(mProfile));
         assertEquals(RailCollapseState.COLLAPSED, mCoordinator.getRailCollapseStateForTesting());
         assertShowableWidth(mCollapsedRailWidth, mWideWindowWidth);
     }

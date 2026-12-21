@@ -197,9 +197,15 @@ BASE_FEATURE(kNtpOutlookCalendarModule,
 
 // If enabled, scaled merchandising action chips (e.g., dynamic tool
 // suggestions and resource pickers) will be shown on the NTP.
+// Default enablement is gated to `en-US` and `en-GB` locales; check via
+// `action_chips::IsScaledActionChipsEnabled()` instead of
+// `base::FeatureList::IsEnabled()`.
 BASE_FEATURE(kNtpScaledActionChips, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, scaled merchandising action chips will be in a smaller format.
+// Default enablement is gated to `en-US` and `en-GB` locales; check via
+// `action_chips::IsScaledActionChipsSmallEnabled()` instead of
+// `base::FeatureList::IsEnabled()`.
 BASE_FEATURE(kNtpScaledActionChipsSmall, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, small scaled merchandising action chips have no max width.
@@ -290,6 +296,10 @@ BASE_FEATURE(kNtpOneGoogleBarAsyncBarParts, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, a footer will show on the NTP.
 BASE_FEATURE(kNtpFooter, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// If enabled, the 1P NTP footer is rendered inside the NTP WebUI instead of a
+// separate browser view.
+BASE_FEATURE(kNtp1PFooterRedesign, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, tab groups module will be shown.
 BASE_FEATURE(kNtpTabGroupsModule,
@@ -610,6 +620,9 @@ const base::FeatureParam<bool> kNtpWidgetPlatformCalendarParam{
 const base::FeatureParam<bool> kNtpWidgetPlatformDriveParam{
     &ntp_features::kNtpWidgetPlatform, "drive", true};
 
+const base::FeatureParam<bool> kNtpWidgetPlatformConsumerDriveParam{
+    &ntp_features::kNtpWidgetPlatform, "consumer_drive", true};
+
 const base::FeatureParam<bool> kNtpWidgetPlatformLaunchpadParam{
     &ntp_features::kNtpWidgetPlatform, "launchpad", true};
 
@@ -619,12 +632,18 @@ const base::FeatureParam<bool> kNtpWidgetPlatformTabResumptionParam{
 const base::FeatureParam<bool> kNtpWidgetPlatformChromeShortcutsParam{
     &ntp_features::kNtpWidgetPlatform, "chrome_shortcuts", true};
 
+const base::FeatureParam<int> kNtpWidgetPlatformRowHeightParam{
+    &ntp_features::kNtpWidgetPlatform, "row_height", 360};
+
 const base::FeatureParam<bool> kNtpRecentlyClosedWidgetParam{
     &ntp_features::kNtpWidgetPlatform, "NtpRecentlyClosedWidgetParam", true};
 const base::FeatureParam<base::TimeDelta> kNtpRecentlyClosedMaxTimeParam(
     &ntp_features::kNtpWidgetPlatform,
     "NtpRecentlyClosedMaxTimeParam",
     base::Hours(1));
+
+const base::FeatureParam<bool> kNtpWidgetPlatformOpenWindowsParam{
+    &ntp_features::kNtpWidgetPlatform, "open_windows", true};
 
 base::TimeDelta GetModulesLoadTimeout() {
   std::string param_value = base::GetFieldTrialParamValueByFeature(

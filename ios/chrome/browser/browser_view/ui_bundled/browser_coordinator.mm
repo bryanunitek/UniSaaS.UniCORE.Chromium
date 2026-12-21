@@ -102,11 +102,12 @@
 #import "ios/chrome/browser/fullscreen/coordinator/fullscreen_coordinator.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/incognito_reauth/ui_bundled/incognito_reauth_mediator.h"
 #import "ios/chrome/browser/incognito_reauth/ui_bundled/incognito_reauth_scene_agent.h"
 #import "ios/chrome/browser/infobars/model/infobar_ios.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/ui/actor_close_tab_confirmation_alert.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intents/model/intents_donation_helper.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_coordinator.h"
@@ -117,11 +118,11 @@
 #import "ios/chrome/browser/main/coordinator/browser_layout_coordinator.h"
 #import "ios/chrome/browser/main/ui/browser_layout_view_controller.h"
 #import "ios/chrome/browser/metrics/model/tab_usage_recorder_browser_agent.h"
+#import "ios/chrome/browser/ntp/coordinator/new_tab_page_component_factory.h"
+#import "ios/chrome/browser/ntp/coordinator/new_tab_page_coordinator.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_component_factory.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_coordinator.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter.h"
 #import "ios/chrome/browser/overscroll_actions/model/overscroll_actions_tab_helper.h"
@@ -175,7 +176,6 @@
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_overlay_commands.h"
 #import "ios/chrome/browser/shared/public/commands/new_tab_page_commands.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
 #import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
 #import "ios/chrome/browser/shared/public/commands/primary_account_reauth_commands.h"
@@ -236,6 +236,7 @@
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/browser/voice/model/voice_search_navigations_tab_helper.h"
 #import "ios/chrome/browser/voice/ui_bundled/text_to_speech_playback_controller.h"
 #import "ios/chrome/browser/voice/ui_bundled/text_to_speech_playback_controller_factory.h"
@@ -256,7 +257,6 @@
 #import "ios/chrome/common/ui/util/ui_util.h"
 #import "ios/chrome/grit/ios_branded_strings.h"
 #import "ios/chrome/grit/ios_strings.h"
-#import "ios/public/provider/chrome/browser/fullscreen/fullscreen_api.h"
 #import "ios/public/provider/chrome/browser/signin/choice_api.h"
 #import "ios/public/provider/chrome/browser/voice_search/voice_search_api.h"
 #import "ios/public/provider/chrome/browser/voice_search/voice_search_controller.h"
@@ -410,9 +410,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 // The webState of the active tab.
 @property(nonatomic, readonly) web::WebState* activeWebState;
 
-// Coordinator for the composebox.
-@property(nonatomic, strong) ComposeboxCoordinator* composeboxCoordinator;
-
 @end
 
 @implementation BrowserCoordinator {
@@ -431,7 +428,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   MainToolbarCoordinator* _toolbarCoordinator;
   BrowserOmniboxStateProvider* _browserOmniboxStateProvider;
   SideSwipeCoordinator* _sideSwipeCoordinator;
-  raw_ptr<FullscreenController> _fullscreenController;
   BookmarksCoordinator* _bookmarksCoordinator;
   CredentialProviderPromoCoordinator* _credentialProviderPromoCoordinator;
   // Used to display the legacy Voice Search UI.
@@ -442,7 +438,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   // started.
   ChromeCoordinator* _voiceSearchCoordinator;
   raw_ptr<UrlLoadingNotifierBrowserAgent> _urlLoadingNotifierBrowserAgent;
-  id<OmniboxCommands> _omniboxCommandsHandler;
   LayoutGuideCenter* _layoutGuideCenter;
   raw_ptr<WebNavigationBrowserAgent> _webNavigationBrowserAgent;
   raw_ptr<UrlLoadingBrowserAgent> _urlLoadingBrowserAgent;
@@ -470,6 +465,9 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
   // The coordinator for the Search What You See promo.
   SearchWhatYouSeePromoCoordinator* _searchWhatYouSeePromoCoordinator;
+
+  // Coordinator for the composebox.
+  ComposeboxCoordinator* _composeboxCoordinator;
 }
 
 #pragma mark - SnackbarCoordinatorDelegate
@@ -485,25 +483,24 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   }
 
   if (self.sceneState.controller.isTabGridVisible) {
+    // On iPad, or if not in split toolbar mode, return 0 offset to avoid
+    // undefined coordinate conversions.
+    if (!IsSplitToolbarMode(self.viewController)) {
+      return 0;
+    }
     // The tab grid is being shown so use the tab grid bottom bar.
     // kTabGridBottomToolbarGuide is stored in the shared layout guide center.
     UIView* tabGridBottomToolbarView =
         [LayoutGuideCenterForBrowser(self.browser)
             referencedViewUnderName:kTabGridBottomToolbarGuide];
-    if (IsChromeNextIaEnabled()) {
-      // On iPad, or if the bottom toolbar view is not yet installed in the
-      // active window hierarchy, return 0 offset to avoid undefined coordinate
-      // conversions.
-      if (!IsSplitToolbarMode(self.viewController) ||
-          !tabGridBottomToolbarView.window) {
-        return 0;
-      }
-      CGPoint originOfBottomToolbar =
-          [tabGridBottomToolbarView convertPoint:CGPointZero toView:nil];
-      return windowHeight - originOfBottomToolbar.y;
-    } else {
-      return CGRectGetHeight(tabGridBottomToolbarView.bounds);
+    // If the bottom toolbar view is not yet installed in the active window
+    // hierarchy, return 0 offset to avoid undefined coordinate conversions.
+    if (!tabGridBottomToolbarView.window) {
+      return 0;
     }
+    CGPoint originOfBottomToolbar =
+        [tabGridBottomToolbarView convertPoint:CGPointZero toView:nil];
+    return windowHeight - originOfBottomToolbar.y;
   }
 
   if (!forceBrowserToolbar && self.viewController.presentedViewController) {
@@ -532,34 +529,30 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     }
   }
 
+  // On iPad, or if not in split toolbar mode, return 0 offset.
+  if (!IsSplitToolbarMode(self.viewController)) {
+    return 0;
+  }
   // Use the BVC bottom bar as the offset.
   UIView* bottomToolbar = [LayoutGuideCenterForBrowser(self.browser)
       referencedViewUnderName:kSecondaryToolbarGuide];
-  if (IsChromeNextIaEnabled()) {
-    // On iPad, or if not in split toolbar mode, return 0 offset.
-    if (!IsSplitToolbarMode(self.viewController)) {
-      return 0;
-    }
-    if (bottomToolbar.window) {
-      CGPoint originOfBottomToolbar = [bottomToolbar convertPoint:CGPointZero
-                                                           toView:nil];
-      return windowHeight - originOfBottomToolbar.y -
-             window.safeAreaInsets.bottom + kSnackbarFloatingBottomMargin;
-    }
-    if (self.sceneState.layoutState.appBarPosition == AppBarPosition::kBottom) {
-      UIView* appBar = [LayoutGuideCenterForBrowser(self.browser)
-          referencedViewUnderName:kAppBarGuide];
-      if (appBar.window) {
-        CGPoint originOfAppBar = [appBar convertPoint:CGPointZero toView:nil];
-        return windowHeight - originOfAppBar.y - window.safeAreaInsets.bottom +
-               kSnackbarFloatingBottomMargin;
-      }
-      return AppBarHeightPortrait() + kSnackbarFloatingBottomMargin;
-    }
-    return 0;
-  } else {
-    return CGRectGetHeight(bottomToolbar.bounds);
+  if (bottomToolbar.window) {
+    CGPoint originOfBottomToolbar = [bottomToolbar convertPoint:CGPointZero
+                                                         toView:nil];
+    return windowHeight - originOfBottomToolbar.y -
+           window.safeAreaInsets.bottom + kSnackbarFloatingBottomMargin;
   }
+  if (self.sceneState.layoutState.appBarPosition == AppBarPosition::kBottom) {
+    UIView* appBar = [LayoutGuideCenterForBrowser(self.browser)
+        referencedViewUnderName:kAppBarGuide];
+    if (appBar.window) {
+      CGPoint originOfAppBar = [appBar convertPoint:CGPointZero toView:nil];
+      return windowHeight - originOfAppBar.y - window.safeAreaInsets.bottom +
+             kSnackbarFloatingBottomMargin;
+    }
+    return AppBarHeightPortrait() + kSnackbarFloatingBottomMargin;
+  }
+  return 0;
 }
 
 #pragma mark - ChromeCoordinator
@@ -709,16 +702,11 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
 #pragma mark - Private
 
-// Exits fullscreen mode.
-- (void)exitFullscreen {
-  if (IsFullscreenRefactoringEnabled()) {
-    [HandlerForProtocol(_dispatcher, FullscreenCommands)
-        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
-                         animated:YES];
-  } else {
-    _fullscreenController->ExitFullscreen(
-        FullscreenModeTransitionTrigger::kForcedByCode);
-  }
+// Exits fullscreen mode with `trigger`.
+- (void)exitFullscreenWithTrigger:(FullscreenModeTransitionTrigger)trigger {
+  [HandlerForProtocol(_dispatcher, FullscreenCommands)
+      exitFullscreenWithTrigger:trigger
+                       animated:YES];
 }
 
 - (void)signinCoordinatorCompletionWithCoordinator:
@@ -916,7 +904,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     prerenderBrowserAgent->SetDelegate(self);
   }
 
-  _fullscreenController = FullscreenController::FromBrowser(browser);
   _layoutGuideCenter = LayoutGuideCenterForBrowser(browser);
   _webNavigationBrowserAgent = WebNavigationBrowserAgent::FromBrowser(browser);
   _urlLoadingBrowserAgent = UrlLoadingBrowserAgent::FromBrowser(browser);
@@ -926,12 +913,10 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   // The FullscreenCoordinator needs to be started before child coordinators so
   // that the FullscreenCommands dispatcher is correctly registered in time for
   // them to use it (e.g., BubblePresenterCoordinator and SideSwipeCoordinator).
-  if (IsFullscreenRefactoringEnabled()) {
-    _fullscreenCoordinator = [[FullscreenCoordinator alloc]
-        initWithBaseViewController:self.viewController
-                           browser:browser];
-    [_fullscreenCoordinator start];
-  }
+  _fullscreenCoordinator = [[FullscreenCoordinator alloc]
+      initWithBaseViewController:self.viewController
+                         browser:browser];
+  [_fullscreenCoordinator start];
 
   _bubblePresenterCoordinator =
       [[BubblePresenterCoordinator alloc] initWithBrowser:browser];
@@ -941,10 +926,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   _toolbarCoordinator =
       [[MainToolbarCoordinator alloc] initWithBrowser:browser];
 
-  // The location bar is one of the OmniboxStateProvider because omnibox is
-  // used both in browser and lens overlay.
   _browserOmniboxStateProvider = [[BrowserOmniboxStateProvider alloc] init];
-  _browserOmniboxStateProvider.locationBarStateProvider = _toolbarCoordinator;
   OmniboxFocusBrowserAgent* omniboxFocusBrowserAgent =
       OmniboxFocusBrowserAgent::FromBrowser(browser);
   if (omniboxFocusBrowserAgent) {
@@ -1023,11 +1005,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   _viewControllerDependencies.toolbarCoordinator = _toolbarCoordinator;
   _viewControllerDependencies.sideSwipeCoordinator = _sideSwipeCoordinator;
   _viewControllerDependencies.bookmarksCoordinator = _bookmarksCoordinator;
-  if (IsFullscreenRefactoringEnabled()) {
-    _viewControllerDependencies.fullscreenBrowserAgent =
-        FullscreenBrowserAgent::FromBrowser(browser);
-  }
-  _viewControllerDependencies.fullscreenController = _fullscreenController;
+  _viewControllerDependencies.fullscreenBrowserAgent =
+      FullscreenBrowserAgent::FromBrowser(browser);
   _viewControllerDependencies.browserCoordinatorHandler =
       HandlerForProtocol(_dispatcher, BrowserCoordinatorCommands);
   _viewControllerDependencies.textZoomHandler =
@@ -1042,6 +1021,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
       HandlerForProtocol(_dispatcher, ToolbarCommands);
   _viewControllerDependencies.findInPageCommandsHandler =
       HandlerForProtocol(_dispatcher, FindInPageCommands);
+  _viewControllerDependencies.fullscreenHandler =
+      HandlerForProtocol(_dispatcher, FullscreenCommands);
   if (IsPageActionMenuEnabled()) {
     _viewControllerDependencies.geminiHandler =
         HandlerForProtocol(_dispatcher, GeminiCommands);
@@ -1057,6 +1038,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
       browser->GetWebStateList()->AsWeakPtr();
   _viewControllerDependencies.voiceSearchController = _voiceSearchController;
   _viewControllerDependencies.safeAreaProvider = _safeAreaProvider;
+  _viewControllerDependencies.browserLayoutState =
+      browser->GetBrowserLayoutState();
 }
 
 // Setup step executed after the view controller has been created.
@@ -1087,16 +1070,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   }
 
   _toolbarCoordinator.baseViewController = viewController;
-  if (!IsChromeNextIaEnabled()) {
-    _toolbarCoordinator.omniboxFocusDelegate = viewController;
-  }
-  _toolbarCoordinator.popupPresenterDelegate = viewController;
   _toolbarCoordinator.toolbarHeightDelegate = viewController;
   [_toolbarCoordinator start];
-
-  if (!IsChromeNextIaEnabled()) {
-    _omniboxCommandsHandler = HandlerForProtocol(_dispatcher, OmniboxCommands);
-  }
 
   _NTPCoordinator.baseViewController = viewController;
   _bubblePresenterCoordinator.baseViewController = viewController;
@@ -1129,12 +1104,9 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
   [_toolbarCoordinator stop];
   _toolbarCoordinator = nil;
-  _omniboxCommandsHandler = nil;
 
   [_toolbarAccessoryPresenter disconnect];
   _toolbarAccessoryPresenter = nil;
-
-  _fullscreenController = nullptr;
 
   [self.popupMenuCoordinator stop];
   self.popupMenuCoordinator = nil;
@@ -1411,14 +1383,63 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   }
 }
 
-// Resets the composebox state provider and coordinator. The
-// composeboxCoordinator should have been stopped before calling this method.
+// Stops and resets the composebox state provider and coordinator.
 - (void)resetComposebox {
-  BOOL hadComposebox = _composeboxCoordinator != nil;
+  if (!_composeboxCoordinator) {
+    return;
+  }
+  ComposeboxCoordinator* composeboxCoordinator = _composeboxCoordinator;
   _browserOmniboxStateProvider.composeboxStateProvider = nil;
   _composeboxCoordinator = nil;
-  if (hadComposebox) {
+  [composeboxCoordinator stop];
+  // Re-check `_composeboxCoordinator` in case stopping the previous coordinator
+  // synchronously presented a replacement composebox.
+  if (!_composeboxCoordinator) {
     self.viewController.visibilityState = BrowserViewVisibilityState::kVisible;
+  }
+}
+
+// Stops and resets `_composeboxCoordinator` only if it still matches
+// `coordinator`.
+- (void)resetComposeboxIfMatching:(ComposeboxCoordinator*)coordinator {
+  if (!coordinator || _composeboxCoordinator != coordinator) {
+    return;
+  }
+  [self resetComposebox];
+}
+
+// Stops `coordinator` with animation if it is still the active
+// `_composeboxCoordinator`, or invokes `completion` directly if it was already
+// stopped.
+- (void)stopComposeboxCoordinator:(ComposeboxCoordinator*)coordinator
+                       completion:(ProceduralBlock)completion {
+  if (!self.started) {
+    return;
+  }
+  if (!coordinator || _composeboxCoordinator != coordinator) {
+    if (completion) {
+      completion();
+    }
+    return;
+  }
+
+  __weak __typeof(self) weakSelf = self;
+  __weak ComposeboxCoordinator* weakCoordinator = coordinator;
+  [coordinator stopAnimatedWithCompletion:^{
+    [weakSelf didStopComposeboxCoordinator:weakCoordinator
+                                completion:completion];
+  }];
+}
+
+// Handles completion of an animated composebox dismissal for `coordinator`.
+- (void)didStopComposeboxCoordinator:(ComposeboxCoordinator*)coordinator
+                          completion:(ProceduralBlock)completion {
+  if (!self.started) {
+    return;
+  }
+  [self resetComposeboxIfMatching:coordinator];
+  if (completion) {
+    completion();
   }
 }
 
@@ -1427,7 +1448,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 - (void)hideComposeboxImmediately:(BOOL)immediately
                        completion:(ProceduralBlock)completion {
   if (!_composeboxCoordinator || immediately) {
-    [_composeboxCoordinator stop];
     [self resetComposebox];
     if (completion) {
       completion();
@@ -1436,13 +1456,9 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   }
 
   __weak __typeof(self) weakSelf = self;
+  __weak ComposeboxCoordinator* weakCoordinator = _composeboxCoordinator;
   base::OnceClosure animationCompletion = base::BindOnce(^{
-    [weakSelf.composeboxCoordinator stopAnimatedWithCompletion:^{
-      [weakSelf resetComposebox];
-      if (completion) {
-        completion();
-      }
-    }];
+    [weakSelf stopComposeboxCoordinator:weakCoordinator completion:completion];
   });
   // Stop the prototoype on the next run loop as this might be called while
   // the prototype's omnibox is loading a query. TODO(crbug.com/454302076):
@@ -1576,6 +1592,38 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 // observe the active web state closing and push updates into the BVC for UI
 // work.
 - (void)closeCurrentTab {
+  WebStateList* webStateList = self.browser->GetWebStateList();
+  web::WebState* activeWebState = webStateList->GetActiveWebState();
+  if (!activeWebState) {
+    return;
+  }
+  if (!ActorTabHelper::IsActorControlled(activeWebState)) {
+    [self closeActiveTab];
+    return;
+  }
+  // Closing the tab ends the actor task actuating it, so the user confirms
+  // first.
+  __weak __typeof(self) weakSelf = self;
+  const web::WebStateID tabID = activeWebState->GetUniqueIdentifier();
+  UIAlertController* alert = CreateActorCloseTabConfirmationAlert(^{
+    [weakSelf closeActiveTabIfIdentifier:tabID];
+  });
+  [self.viewController presentViewController:alert animated:YES completion:nil];
+}
+
+// Closes the active tab if it is still the one identified by `tabID`: the
+// active tab may have changed while the user was asked to confirm.
+- (void)closeActiveTabIfIdentifier:(web::WebStateID)tabID {
+  web::WebState* activeWebState =
+      self.browser->GetWebStateList()->GetActiveWebState();
+  if (!activeWebState || activeWebState->GetUniqueIdentifier() != tabID) {
+    return;
+  }
+  [self closeActiveTab];
+}
+
+// Closes the active tab, if any, animating it out.
+- (void)closeActiveTab {
   WebStateList* webStateList = self.browser->GetWebStateList();
 
   int active_index = webStateList->active_index();
@@ -1720,11 +1768,10 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
 - (void)dismissMultimodalActionsMenu {
   [_composeboxCoordinator hideComposeboxMenu];
-  [_omniboxCommandsHandler dismissOmniboxMultimodalActionsMenu];
 }
 
 - (void)showComposebox {
-  [self exitFullscreen];
+  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kComposebox];
   [self showComposeboxFromEntrypoint:ComposeboxEntrypoint::kOther
                            withQuery:nil];
 }
@@ -1795,6 +1842,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   // The composebox replaces the omnibox.
   if (dismissOmnibox) {
     [self hideComposebox];
+  } else if (IsVoiceSearchEvolutionPhase1Enabled()) {
+    [_composeboxCoordinator stopVoiceSearch];
   }
 
   BOOL dismissPresentedViewController =
@@ -1817,17 +1866,19 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   [_voiceSearchController prepareToAppear];
 }
 
-- (void)startVoiceSearch {
+- (void)startVoiceSearchFromEntryPoint:(VoiceSearchEntryPoint)entryPoint {
   id<SceneCommands> sceneHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
   [sceneHandler stopAllVoiceSearch];
 
   if (!IsVoiceSearchEvolutionPhase1Enabled()) {
-    [_viewController startVoiceSearch];
+    [_viewController startVoiceSearchFromEntryPoint:entryPoint];
     return;
   }
 
-  [IntentDonationHelper donateIntent:IntentType::kOpenVoiceSearch];
+  if (!self.isOffTheRecord) {
+    [IntentDonationHelper donateIntent:IntentType::kOpenVoiceSearch];
+  }
 
   // Voice Search shouldn't be covered by other UI. The composebox is dismissed
   // asynchronously, so wait for it before presenting Voice Search.
@@ -1835,32 +1886,35 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   __weak __typeof(self) weakSelf = self;
   [self hideComposeboxImmediately:NO
                        completion:^{
-                         [weakSelf startVoiceSearchCoordinator];
+                         [weakSelf startVoiceSearchCoordinatorFromEntryPoint:
+                                       entryPoint];
                        }];
 }
 
 - (void)stopVoiceSearch {
   if (IsVoiceSearchEvolutionPhase1Enabled()) {
-    // TODO(crbug.com/571184218): Stop spoken result playback.
+    // Phase 1 does not play spoken answers; dismiss any Voice Search plate
+    // presented by the browser or composebox.
     [self stopVoiceSearchCoordinator];
+    [_composeboxCoordinator stopVoiceSearch];
     return;
   }
 
-  if (!_voiceSearchController.audioPlaying) {
-    return;
-  }
-
-  // Calling showVoiceSearch stops TTS audio if it is playing.
-  [_viewController startVoiceSearch];
+  [_viewController stopLegacyVoiceSearchAudio];
 }
 
 #pragma mark - Voice Search helpers
 
-// Starts the Voice Search coordinator on the browser view.
-- (void)startVoiceSearchCoordinator {
+// Starts the Voice Search coordinator on the browser view, attributed to
+// `entryPoint`.
+- (void)startVoiceSearchCoordinatorFromEntryPoint:
+    (VoiceSearchEntryPoint)entryPoint {
+  if (!self.started) {
+    return;
+  }
   [self stopVoiceSearchCoordinator];
   _voiceSearchCoordinator = ios::provider::CreateVoiceSearchCoordinator(
-      self.viewController, self.browser, self);
+      self.viewController, self.browser, self, entryPoint);
   [_voiceSearchCoordinator start];
 }
 
@@ -2021,17 +2075,11 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   DCHECK(activeWebState);
   auto* helper = FindTabHelper::FromWebState(activeWebState);
 
-  if (!helper->IsFindUIActive()) {
-    // Hide the Omnibox to avoid user's confusion about which text field is
-    // currently focused. The mode is force to avoid the bottom Omnibox
-    // appearing above the find in page collapsed toolbar when scrolling.
-    if (!IsFullscreenRefactoringEnabled()) {
-      _fullscreenController->EnterForceFullscreenMode(
-          /*insets_update_enabled=*/true,
-          FullscreenModeTransitionTrigger::kForcedByFindInPage);
-    }
-    helper->SetFindUIActive(true);
-  }
+  // Always mark the Find UI active, even if it already is: the navigator may
+  // have been dismissed (e.g. by a cancelled side swipe) while the Find UI
+  // stayed active, releasing forced fullscreen that must be re-acquired. This
+  // is a no-op when forced fullscreen is already held.
+  helper->SetFindUIActive(true);
 
   // If the Native Find in Page variant does not use the Chrome Find bar, it
   // is sufficient to call `StartFinding()` directly on the Find tab helper of
@@ -2470,28 +2518,27 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     return lensOverlayTabHelper->GetSnapshotInsets();
   }
 
-  UIEdgeInsets viewportInsets;
-  if (IsFullscreenRefactoringEnabled()) {
-    viewportInsets =
-        FullscreenBrowserAgent::FromBrowser(self.browser)->insets();
-  } else {
-    viewportInsets = _fullscreenController->GetCurrentViewportInsets();
-  }
+  UIEdgeInsets viewportInsets =
+      FullscreenBrowserAgent::FromBrowser(self.browser)->insets();
 
   // The snapshot should always span the full width of the screen, so do not
-  // crop the side safe areas.
+  // crop the side safe areas. The NTP and the WebState's view span the vertical
+  // sidebar (iPhone Duo folded), but lay their content out beside it, so crop
+  // the sidebar's column.
   viewportInsets.left = 0;
   viewportInsets.right = 0;
+  BrowserViewController* viewController = self.viewController;
+  UIEdgeInsets sidebarInsets = viewController.verticalSidebarInsets;
 
   if (IsVisibleURLNewTabPage(webState)) {
-    const BOOL canShowTabStrip = CanShowTabStrip(self.viewController);
-    const BOOL isSplitToolbarMode = IsSplitToolbarMode(self.viewController);
+    const BOOL canShowTabStrip = CanShowTabStrip(viewController);
+    const BOOL isSplitToolbarMode = IsSplitToolbarMode(viewController);
     // If the NTP is active, then it's used as the base view for snapshotting.
     // When the tab strip is visible, the toolbars are not splitted or for the
     // incognito NTP, the NTP is already laid out between the toolbars, so it
-    // should not be inset while snapshotting.
+    // should not be inset vertically while snapshotting.
     if (canShowTabStrip || !isSplitToolbarMode || self.isOffTheRecord) {
-      return UIEdgeInsetsZero;
+      return UIEdgeInsetsMake(0, sidebarInsets.left, 0, sidebarInsets.right);
     }
 
     // For the regular NTP without tab strip, it sits above the bottom toolbar
@@ -2501,26 +2548,16 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     // In this case as well, the top toolbar is also not showing, so just factor
     // in the top safe area inset.
     viewportInsets.top = _safeAreaProvider.safeArea.top;
+    viewportInsets.left = sidebarInsets.left;
+    viewportInsets.right = sidebarInsets.right;
     return viewportInsets;
   } else {
     // If the NTP is inactive, the WebState's view is used as the base view for
-    // snapshotting.  If fullscreen is implemented by resizing the scroll view,
-    // then the WebState view is already laid out within the visible viewport
-    // and doesn't need to be inset.  If fullscreen uses the content inset, then
-    // the WebState view is laid out fullscreen and should be inset by the
-    // viewport insets.
-    if (IsFullscreenRefactoringEnabled()) {
-      // The WebState's view spans the vertical sidebar (iPhone Duo folded), but
-      // lays its page out beside it, so crop the sidebar's column, unlike the
-      // side safe areas.
-      UIEdgeInsets sidebarInsets = self.viewController.verticalSidebarInsets;
-      viewportInsets.left = sidebarInsets.left;
-      viewportInsets.right = sidebarInsets.right;
-      return viewportInsets;
-    } else {
-      return _fullscreenController->ResizesScrollView() ? UIEdgeInsetsZero
-                                                        : viewportInsets;
-    }
+    // snapshotting. The WebState view is laid out fullscreen and should be
+    // inset by the viewport insets.
+    viewportInsets.left = sidebarInsets.left;
+    viewportInsets.right = sidebarInsets.right;
+    return viewportInsets;
   }
 }
 
@@ -2803,13 +2840,10 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   OverscrollActionsTabHelper* activeTabHelper =
       OverscrollActionsTabHelper::FromWebState(activeWebState);
   if (controller == activeTabHelper->GetOverscrollActionsController()) {
-    if (IsFullscreenRefactoringEnabled()) {
-      id<CRWWebViewProxy> webViewProxy =
-          WebViewProxyTabHelper::FromWebState(activeWebState)
-              ->GetWebViewProxy();
-      if (![webViewProxy shouldUseViewContentInset]) {
-        return 0.0;
-      }
+    id<CRWWebViewProxy> webViewProxy =
+        WebViewProxyTabHelper::FromWebState(activeWebState)->GetWebViewProxy();
+    if (![webViewProxy shouldUseViewContentInset]) {
+      return 0.0;
     }
     return self.viewController.headerHeight;
   } else {
@@ -2824,17 +2858,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
 - (CGFloat)initialContentOffsetForOverscrollActionsController:
     (OverscrollActionsController*)controller {
-  if (IsFullscreenRefactoringEnabled() ||
-      ios::provider::IsFullscreenSmoothScrollingSupported()) {
-    return -[self headerInsetForOverscrollActionsController:controller];
-  } else {
-    return 0.0;
-  }
-}
-
-- (FullscreenController*)fullscreenControllerForOverscrollActionsController:
-    (OverscrollActionsController*)controller {
-  return _fullscreenController;
+  return -[self headerInsetForOverscrollActionsController:controller];
 }
 
 - (id<FullscreenCommands>)fullscreenHandlerForOverscrollActionsController:
@@ -2896,9 +2920,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
         didRequestEditingQuery:(NSString*)query {
   CHECK_EQ(coordinator, _voiceSearchCoordinator);
   [self stopVoiceSearchCoordinator];
-  // TODO(crbug.com/571185104): Consider adding a Voice Search
-  // `ComposeboxEntrypoint` to measure the composebox sessions it starts.
-  [self showComposeboxFromEntrypoint:ComposeboxEntrypoint::kOther
+  [self showComposeboxFromEntrypoint:ComposeboxEntrypoint::kVoiceSearch
                            withQuery:query];
 }
 
@@ -2911,7 +2933,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   if (!self.started) {
     return;
   }
-  [self startVoiceSearch];
+  [self startVoiceSearchFromEntryPoint:VoiceSearchEntryPoint::kRetrySnackbar];
 }
 
 @end

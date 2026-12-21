@@ -10,8 +10,8 @@ import assert from 'node:assert';
 import {dashCaseToCamelCase, isIdentifier, LIT_IMPORT_REGEX} from './query_utils.js';
 
 type Options = [];
-type MessageIds = 'ifStatementFound'|'switchStatementFound'|'forStatementFound'|
-    'variableDeclarationFound'|'functionDefinitionFound'|
+type MessageIds = 'aliasedHtmlImport'|'ifStatementFound'|'switchStatementFound'|
+    'forStatementFound'|'variableDeclarationFound'|'functionDefinitionFound'|
     'incorrectEventListenerNameFound'|'invalidGetHtmlReturn'|
     'invalidTernaryConsequent'|'invalidTernaryAlternate'|
     'invalidArrowFunctionReturn'|'unnecessaryNestedHtml'|
@@ -109,11 +109,6 @@ function isValidAlternate(node: TSESTree.Node): boolean {
   if (node.type === Node.Literal && node.value === '') {
     return true;
   }
-  // Case of returning ``
-  if (node.type === Node.TemplateLiteral && node.quasis.length === 1 &&
-      node.quasis[0]!.value.raw === '') {
-    return true;
-  }
   // Case of returning Lit's nothing identifier.
   if (node.type === Node.Identifier && node.name === 'nothing') {
     return true;
@@ -130,6 +125,10 @@ export const litElementTemplateStructure = ESLintUtils.RuleCreator.withoutDocs<
           'Ensures that HTML templates are not used for a Lit element\'s business logic, which should be contained in the class definition instead',
     },
     messages: {
+      aliasedHtmlImport:
+          'Aliased html import \'{{localName}}\' found in the HTML template ' +
+          'file. Import html without an alias (e.g. \'import {html} ' +
+          'from ...\')',
       ifStatementFound:
           'If statement found in getHtml() method. Use ternary statements for conditional rendering, and delegate more complex logic to the class definition file',
       switchStatementFound:
@@ -208,6 +207,19 @@ export const litElementTemplateStructure = ESLintUtils.RuleCreator.withoutDocs<
       [`ImportDeclaration[source.value=/${LIT_IMPORT_REGEX}/]`](
           _node: TSESTree.ImportDeclaration) {
         hasLitImport = true;
+      },
+      [`ImportDeclaration[source.value=/${LIT_IMPORT_REGEX}/]` +
+          '[importKind=value] > ImportSpecifier[importKind!="type"]' +
+          '[imported.name="html"]'](node: TSESTree.ImportSpecifier) {
+        if (node.local.name !== 'html') {
+          context.report({
+            node,
+            messageId: 'aliasedHtmlImport',
+            data: {
+              localName: node.local.name,
+            },
+          });
+        }
       },
       ['FunctionDeclaration[id.name!="getHtml"]'](
           node: TSESTree.FunctionDeclarationWithName) {

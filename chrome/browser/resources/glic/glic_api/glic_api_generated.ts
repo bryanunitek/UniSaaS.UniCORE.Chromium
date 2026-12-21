@@ -7,9 +7,8 @@
 // chrome/browser/resources/glic/glic_api_impl/generate.py
 
 import type {                                         //
-             AdditionalContextPart,                   //
-             ImageOriginAnnotations,                  //
              LegacyOrigin,                            //
+             NavigationConfirmationResponse,          //
              Point,                                   //
              Rect,                                    //
              ResponseStopCause,                       //
@@ -624,6 +623,8 @@ export enum HostCapability {
   SWITCH_ASSISTANT = 22,
   // Indicates that the host supports the drive picker.
   DRIVE_PICKER = 23,
+  // Indicates that getPinCandidates() supports `excludeNonMatches` filtering.
+  PIN_CANDIDATE_SEARCH_FILTERING = 24,
 }
 
 // Reason why showDrivePicker() failed.
@@ -1133,6 +1134,10 @@ export declare interface GetPinCandidatesOptions {
   maxCandidates: number;
   // An optional query string.
   query?: string;
+  // If true, candidates that do not match a non-empty `query` are omitted
+  // instead of being ranked after matches. Has no effect when `query` is
+  // unset, empty, or whitespace-only. Defaults to false.
+  excludeNonMatches?: boolean;
 }
 
 // Params for scrollTo().
@@ -1506,6 +1511,15 @@ export declare interface CaptureRegionPayload {
   captureRegionHandoff: boolean;
 }
 
+// Request sent from the browser to the web client (via `WebClient.Invoke`) to
+// navigate to a specific turn in the currently open conversation.
+export declare interface NavigateToTurnRequest {
+  // Opaque client-defined identifier of the turn to navigate to. The browser
+  // does not parse this value; it only stores and forwards it back to the web
+  // client.
+  turnId: string;
+}
+
 // Options for invoking Glic.
 export declare interface InvokeOptions {
   // Source that triggered this invocation.
@@ -1534,6 +1548,9 @@ export declare interface InvokeOptions {
   // The ID of the ActorSurface (which can be a tab or a headless surface), to
   // actuate on, if actuation_target == kTargetSurface.
   actuationTabId?: string;
+  // Request to navigate to a specific turn in the currently open conversation
+  // (for example, when a linkout targets an already-open conversation).
+  navigateToTurn?: NavigateToTurnRequest;
 }
 
 // Details for metrics recording purposes.
@@ -1718,6 +1735,19 @@ export declare interface AnnotatedPageData {
   annotatedPageContent?: ReadableStream<Uint8Array>;
   // Metadata about the page content.
   metadata?: PageMetadata;
+}
+
+// Annotates an image, providing security relevant information about the origins
+// from which image is composed.
+//
+// Note: This will be updated in the future when we have a solution worked out
+// for annotating the captured screenshots.
+export declare interface ImageOriginAnnotations {}
+
+// An encoded journal.
+export declare interface Journal {
+  // Encoded journal data.
+  data: ArrayBuffer;
 }
 
 // The captured region with an ID.
@@ -1966,6 +1996,17 @@ export declare interface FormFillingResponse {
   selectedSuggestionId: string;
 }
 
+export declare interface NavigationConfirmationRequest {
+  // ID of the actor's task.
+  taskId: number;
+  // Origin to request the actor navigate to.
+  navigationOrigin: LegacyOrigin;
+  // The WebClient must call this function to respond back to the browser when
+  // the confirmation request has a decision.
+  onConfirmationDecision(result: {response: NavigationConfirmationResponse}):
+      void;
+}
+
 // Request to show a Gmail OTP opt-in dialog.
 export declare interface GmailOtpOptInRequest {
   // ID of the actor's task.
@@ -2039,6 +2080,28 @@ export declare interface InvocationPayload {
   skillsPayload?: SkillsPayload;
   experimentalTriggering?: ExperimentalTriggeringPayload;
   captureRegion?: CaptureRegionPayload;
+}
+
+// Part of an additional context object. Only one field will be present (except
+// `filename`, which may accompany `data`).
+export declare interface AdditionalContextPart {
+  // The context data. The MIME type is available from the `type` property.
+  // Callers can use `arrayBuffer()` to get the data as a buffer, or `stream()`
+  // to read it as a stream if the data is large.
+  data?: Blob;
+  // The following four fields can be contained by `tabContext` and are
+  // deprecated.
+  screenshot?: Screenshot;
+  webPageData?: WebPageData;
+  annotatedPageData?: AnnotatedPageData;
+  pdf?: PdfDocumentData;
+  tabContext?: TabContextResult;
+  // @deprecated Chrome no longer sends `region`. Use `pendingRegion` instead.
+  region?: CapturedRegion;
+  pendingRegion?: PendingCapturedRegion;
+  parentConversationMetadata?: ParentConversationMetadata;
+  // The filename of the data, if available.
+  filename?: string;
 }
 
 // A region captured by the user from a document in a tab.

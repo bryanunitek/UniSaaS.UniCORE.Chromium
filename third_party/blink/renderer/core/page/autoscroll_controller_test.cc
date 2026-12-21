@@ -16,6 +16,7 @@
 #include "third_party/blink/renderer/core/editing/selection_controller.h"
 #include "third_party/blink/renderer/core/editing/selection_template.h"
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
+#include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
@@ -28,7 +29,7 @@
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
 #include "third_party/blink/renderer/core/testing/sim/sim_request.h"
 #include "third_party/blink/renderer/core/testing/sim/sim_test.h"
-#include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 
 namespace blink {
 
@@ -404,16 +405,15 @@ TEST_F(AutoscrollControllerTest, TextSelectionAutoScroll) {
 
   controller.Animate();
   LocalDOMWindow* current_window = GetDocument().GetFrame()->DomWindow();
-  DCHECK(current_window);
-  WindowPerformance* window_performance =
-      DOMWindowPerformance::performance(*current_window);
+  ASSERT_TRUE(current_window);
+  EventTiming& event_timing = EventTiming::From(*current_window);
   EXPECT_TRUE(controller.AutoscrollInProgress());
   EXPECT_GT(scrollable_area->GetScrollOffset().y(), 0);
-  EXPECT_TRUE(window_performance->IsAutoscrollActive());
+  EXPECT_TRUE(event_timing.IsAutoscrollActive());
 
   Compositor().BeginFrame();
   EXPECT_GT(scrollable_area->GetScrollOffset().y(), 0);
-  EXPECT_TRUE(window_performance->IsAutoscrollActive());
+  EXPECT_TRUE(event_timing.IsAutoscrollActive());
 
   mouse_event.SetType(blink::WebInputEvent::Type::kMouseUp);
   GetDocument().GetFrame()->GetEventHandler().HandleMouseReleaseEvent(
@@ -421,7 +421,7 @@ TEST_F(AutoscrollControllerTest, TextSelectionAutoScroll) {
 
   Compositor().BeginFrame();
   EXPECT_FALSE(controller.AutoscrollInProgress());
-  EXPECT_FALSE(window_performance->IsAutoscrollActive());
+  EXPECT_FALSE(event_timing.IsAutoscrollActive());
 
   WebElement element = GetElementById("log");
   EXPECT_EQ("pointerdown scroll", element.InnerHTML().Utf8());

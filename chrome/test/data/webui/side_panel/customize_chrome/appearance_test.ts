@@ -59,6 +59,50 @@ suite('AppearanceTest', () => {
     return $$<HTMLElement>(appearanceElement, '#setClassicChromeButton')!;
   }
 
+  // The test page doesn't load the color tokens, so this sets stand-ins.
+  // Callers remove them with removeSwatchColorTokens().
+  async function showDefaultColorSwatch(): Promise<HTMLElement> {
+    const style = document.documentElement.style;
+    style.setProperty(
+        '--color-theme-color-picker-option-background', 'rgb(4, 5, 6)');
+    style.setProperty('--color-sys-surface-container-highest', 'rgb(1, 2, 3)');
+    style.setProperty('--color-sys-surface-container-lowest', 'rgb(7, 8, 9)');
+    style.setProperty('--cr-focus-outline-color', 'rgb(10, 11, 12)');
+    callbackRouterRemote.setTheme(createTheme());
+    await callbackRouterRemote.$.flushForTesting();
+    await microtasksFinished();
+    assertNotStyle(appearanceElement.$.chromeColors, 'display', 'none');
+    return $$<HTMLElement>(appearanceElement.$.chromeColors, '#defaultColor')!;
+  }
+
+  function removeSwatchColorTokens() {
+    const style = document.documentElement.style;
+    style.removeProperty('--color-theme-color-picker-option-background');
+    style.removeProperty('--color-sys-surface-container-highest');
+    style.removeProperty('--color-sys-surface-container-lowest');
+    style.removeProperty('--cr-focus-outline-color');
+  }
+
+  function getCustomColorSwatch(): SVGElement {
+    const customColor =
+        $$<HTMLElement>(appearanceElement.$.chromeColors, '#customColor')!;
+    return customColor.shadowRoot!.querySelector('svg')!;
+  }
+
+  test('color swatches keep the tile and have no border', async () => {
+    try {
+      const swatch = await showDefaultColorSwatch();
+      assertStyle(swatch, 'background-color', 'rgb(4, 5, 6)');
+      const svg = swatch.shadowRoot!.querySelector('svg')!;
+      assertStyle(svg, 'border-top-style', 'none');
+      assertStyle(svg, '--cr-theme-color-swatch-focus-outline', '');
+      assertStyle(
+          getCustomColorSwatch(), 'background-color', 'rgba(0, 0, 0, 0)');
+    } finally {
+      removeSwatchColorTokens();
+    }
+  });
+
   test('appearance edit button creates event', async () => {
     const eventPromise = eventToPromise('edit-theme-click', appearanceElement);
     appearanceElement.$.editThemeButton.click();
@@ -739,10 +783,11 @@ suite('AppearanceTest', () => {
     ];
 
     const checkIdsVisibility = (sourceTabType: NewTabPageType) => {
-      idsControlledByIsSourceTabFirstPartyNtp.forEach(
-          id => assertEquals(
-              sourceTabType === NewTabPageType.kFirstPartyWebUI,
-              !!appearanceElement.shadowRoot.querySelector(id)));
+      idsControlledByIsSourceTabFirstPartyNtp.forEach(id => {
+        assertEquals(
+            sourceTabType === NewTabPageType.kFirstPartyWebUI,
+            !!appearanceElement.shadowRoot.querySelector(id));
+      });
       idsNotControlledByIsSourceTabFirstPartyNtp.forEach(
           id => assertTrue(!!appearanceElement.shadowRoot.querySelector(id)));
     };
@@ -905,5 +950,36 @@ suite('AppearanceTest', () => {
               'editThemeButton',
               appearanceElement.shadowRoot.activeElement?.id);
         });
+
+    test('color swatches have a border and no tile', async () => {
+      try {
+        const swatch = await showDefaultColorSwatch();
+        assertStyle(swatch, 'background-color', 'rgba(0, 0, 0, 0)');
+        const svg = swatch.shadowRoot!.querySelector('svg')!;
+        assertStyle(svg, 'border-top-style', 'solid');
+        assertStyle(svg, 'border-top-color', 'rgb(1, 2, 3)');
+        assertStyle(svg, 'background-color', 'rgba(0, 0, 0, 0)');
+        // Unminified builds keep the line break of the declaration.
+        const hook =
+            getComputedStyle(svg)
+                .getPropertyValue('--cr-theme-color-swatch-focus-outline')
+                .trim()
+                .replace(/\s+/g, ' ');
+        assertEquals('2px solid rgb(10, 11, 12)', hook);
+      } finally {
+        removeSwatchColorTokens();
+      }
+    });
+
+    test('custom color swatch has a fill and a border', async () => {
+      try {
+        await showDefaultColorSwatch();
+        const svg = getCustomColorSwatch();
+        assertStyle(svg, 'background-color', 'rgb(7, 8, 9)');
+        assertStyle(svg, 'border-top-color', 'rgb(1, 2, 3)');
+      } finally {
+        removeSwatchColorTokens();
+      }
+    });
   });
 });

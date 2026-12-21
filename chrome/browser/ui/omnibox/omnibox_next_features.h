@@ -98,6 +98,9 @@ extern const base::FeatureParam<int>
     kOmniboxEverywhereScreenshotNewWindowVerticalOffsetParam;
 BASE_DECLARE_FEATURE(kWebUIOmniboxPopupDebug);
 BASE_DECLARE_FEATURE(kWebUIOmniboxPopupSelectionControl);
+// Renders the add context ("+") menu of the WebUI omnibox popups
+// in WebUI, reusing the NTP composebox menu, instead of as a native menu.
+BASE_DECLARE_FEATURE(kWebUIOmniboxPopupWebUIContextMenu);
 // Caret animation for omnibox
 BASE_DECLARE_FEATURE(kOmniboxAnimatedCaret);
 // Enables energy effect in the omnibox.
@@ -199,6 +202,11 @@ bool ShouldUseWebUIOmniboxFullHandler();
 // bar is off (only `LocationBarView` can host the omnibox), unless
 // `kWebUIOmniboxFullPopupHostUnboundedInWebUILocationBar` is enabled.
 bool ShouldHostUnboundedOmniboxInLocationBar();
+
+// Returns true if Omnibox Everywhere WebUI menus use unbounded dialogs (both
+// `kOmniboxEverywhereUnboundedParam` and Blink's `kUnboundedElement`
+// kill-switch are enabled).
+bool IsOmniboxEverywhereUnboundedEnabled();
 
 // Returns true if `kWebUIOmniboxDynamicAiModeButton` is enabled and its
 // `kWebUIOmniboxDynamicAnimation` param is true. Use these rather than reading

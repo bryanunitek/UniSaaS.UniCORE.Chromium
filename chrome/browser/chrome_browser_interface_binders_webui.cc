@@ -4,6 +4,7 @@
 
 #include "chrome/browser/chrome_browser_interface_binders_webui.h"
 
+#include "base/feature_list.h"
 #include "build/android_buildflags.h"
 #include "chrome/browser/browser_actuator/internals/browser_actuator_internals.mojom.h"
 #include "chrome/browser/browser_actuator/internals/browser_actuator_internals_ui.h"
@@ -16,6 +17,7 @@
 #include "chrome/browser/media/media_engagement_score_details.mojom.h"
 #include "chrome/browser/optimization_guide/optimization_guide_internals_ui.h"
 #include "chrome/browser/ui/webui/actor_internals/actor_internals_ui.h"
+#include "chrome/browser/ui/webui/actor_task/shared/actor_task.mojom.h"
 #include "chrome/browser/ui/webui/bluetooth_internals/bluetooth_internals.mojom.h"
 #include "chrome/browser/ui/webui/bluetooth_internals/bluetooth_internals_ui.h"
 #include "chrome/browser/ui/webui/chrome_urls/chrome_urls_ui.h"
@@ -39,13 +41,12 @@
 #include "chrome/browser/ui/webui/suggest_internals/suggest_internals_ui.h"
 #include "chrome/browser/ui/webui/usb_internals/usb_internals.mojom.h"
 #include "chrome/browser/ui/webui/usb_internals/usb_internals_ui.h"
-#include "chrome/common/webui_url_constants.h"
+#include "components/actor/core/actor_features.h"
 #include "components/actor/public/mojom/actor_internals.mojom.h"
 #include "components/commerce/content/browser/commerce_internals_ui.h"
 #include "components/commerce/core/internals/mojom/commerce_internals.mojom.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/enterprise/connectors/connectors_internals.mojom.h"
-#include "components/history_clusters/history_clusters_internals/webui/history_clusters_internals_ui.h"
 #include "components/policy/core/common/features.h"
 #include "components/site_engagement/core/mojom/site_engagement_details.mojom.h"
 #include "content/public/browser/navigation_controller.h"
@@ -79,6 +80,11 @@
 #endif
 #endif
 
+#if BUILDFLAG(ENABLE_WEBUI_DOWNLOADS)
+#include "chrome/browser/ui/webui/downloads/downloads.mojom.h"
+#include "chrome/browser/ui/webui/downloads/downloads_ui.h"
+#endif  // BUILDFLAG(ENABLE_WEBUI_DOWNLOADS)
+
 #if BUILDFLAG(ENABLE_WEBUI_HISTORY)
 #include "chrome/browser/ui/webui/history/history_ui.h"
 #endif
@@ -88,6 +94,7 @@
 #include "chrome/browser/new_tab_page/modules/v2/calendar/google_calendar.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption.mojom.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform.mojom.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widgets/open_windows/open_windows.mojom.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed/recently_closed.mojom.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom.h"
@@ -244,10 +251,6 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
                                          UsbInternalsUI>(map);
 
   RegisterWebUIControllerInterfaceBinder<
-      history_clusters_internals::mojom::PageHandlerFactory,
-      HistoryClustersInternalsUI>(map);
-
-  RegisterWebUIControllerInterfaceBinder<
       optimization_guide_internals::mojom::PageHandlerFactory,
       OptimizationGuideInternalsUI>(map);
 
@@ -272,9 +275,6 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
 
   RegisterWebUIControllerInterfaceBinder<::mojom::LocationInternalsHandler,
                                          LocationInternalsUI>(map);
-
-  RegisterWebUIControllerInterfaceBinder<
-      actor_internals::mojom::PageHandlerFactory, ActorInternalsUI>(map);
 
   if (base::FeatureList::IsEnabled(
           policy::features::kPolicyPageMojoMigration)) {
@@ -317,6 +317,11 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
       content_settings_internals::mojom::PageHandlerFactory,
       content_settings_internals::ContentSettingsUI>(map);
 
+#if BUILDFLAG(ENABLE_WEBUI_DOWNLOADS)
+  RegisterWebUIControllerInterfaceBinder<downloads::mojom::PageHandlerFactory,
+                                         DownloadsUI>(map);
+#endif  // BUILDFLAG(ENABLE_WEBUI_DOWNLOADS)
+
 #if BUILDFLAG(ENABLE_WEBUI_NTP)
   content::RegisterWebUIControllerInterfaceBinder<
       new_tab_page::mojom::PageHandlerFactory, NewTabPageUI>(map);
@@ -358,7 +363,13 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
   }
   if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform)) {
     content::RegisterWebUIControllerInterfaceBinder<
-        ntp::widget_platform::mojom::PageHandlerFactory, NewTabPageUI>(map);
+        ntp::widget_platform::mojom::PageHandlerFactory, NewTabPageUI,
+        CustomizeChromeUI>(map);
+  }
+  if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+      ntp_features::kNtpWidgetPlatformOpenWindowsParam.Get()) {
+    content::RegisterWebUIControllerInterfaceBinder<
+        ntp::open_windows::mojom::PageHandlerFactory, NewTabPageUI>(map);
   }
   if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
       ntp_features::kNtpRecentlyClosedWidgetParam.Get()) {
@@ -509,6 +520,12 @@ void PopulateTrustedChromeWebUIFrameInterfaceBrokers(
       .Add<most_visited::mojom::MostVisitedPageHandlerFactory>()
       .Add<new_tab_page_third_party::mojom::PageHandlerFactory>();
 #endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
+
+  auto actor_internals = registry.ForWebUI<ActorInternalsUI>();
+  actor_internals.Add<actor_internals::mojom::PageHandlerFactory>();
+  if (base::FeatureList::IsEnabled(actor::kActorTaskViewerDebugUI)) {
+    actor_internals.Add<actor_task::mojom::TaskListHandlerFactory>();
+  }
 
   registry.AddGlobal<color_change_listener::mojom::PageHandler>(
       base::BindRepeating(&BindColorChangeListener));

@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="th">
+<translation id="1074351264807130949">Gemini ใน Chrome ใช้การท่องเว็บอัตโนมัติเพื่อทำงานในแท็บและช่วยคุณทำสิ่งต่างๆ ให้เสร็จ เช่น จองนัดหมาย สร้างรถเข็นช็อปปิ้ง และอีกมากมาย โดยจะขอการยืนยันก่อนดำเนินการในขั้นตอนที่ละเอียดอ่อน คุณสามารถหยุดหรือเข้าไปควบคุมได้ทุกเมื่อ</translation>
 <translation id="1076643793026027628">Chrome จะเปิดลิงก์ที่ไม่ระบุตัวตนของ YouTube ในโหมดไม่ระบุตัวตนโดยอัตโนมัติ</translation>
 <translation id="1081114897601629648">ระบบไม่ได้นำเข้ารหัสผ่านต่อไปนี้ไปยังเครื่องมือจัดการรหัสผ่านบน Google เนื่องจากไม่ตรงตามข้อกำหนด</translation>
 <translation id="1086486568852410168">ค้นหาด้วย Google Lens</translation>
@@ -142,6 +143,7 @@
 <translation id="3901001113120561395">รับประโยชน์สูงสุดจาก Chrome</translation>
 <translation id="3913386780052199712">ลงชื่อเข้าใช้ Chrome แล้ว</translation>
 <translation id="3913747277937572860">ตั้ง Chrome เป็นเบราว์เซอร์เริ่มต้นและเปิดเนื้อหาเว็บโดยอัตโนมัติ</translation>
+<translation id="3921132130819999051">ให้ Chrome ท่องเว็บแทนคุณ</translation>
 <translation id="3984746313391923992">องค์กรกำหนดให้คุณออกจากระบบ Chrome ต่อไป</translation>
 <translation id="3988789688219830639">Google Chrome ไม่มีสิทธิ์เข้าถึงรูปภาพหรือวิดีโอของคุณ เปิดการเข้าถึงได้ในการตั้งค่า iOS &gt; ความเป็นส่วนตัว &gt; รูปภาพ</translation>
 <translation id="4064699917955374540">โปรดยืนยันว่าเป็นคุณเพื่อใช้และบันทึกข้อมูล Chrome ในบัญชี Google</translation>
@@ -163,6 +165,7 @@
 <translation id="4647910807533196601">เปิดแท็บล่าสุดของฉันใน Chrome</translation>
 <translation id="4693084815234024320">คุณอยู่ในโหมดไม่ระบุตัวตนของ Chrome</translation>
 <translation id="4713740144985377441">กลับไปที่ Chrome เพื่ออัปโหลดไฟล์</translation>
+<translation id="472030797110265740">Gemini ใน Chrome ใช้การท่องเว็บอัตโนมัติเพื่อทำงานในแท็บและดำเนินงานที่คุณมอบหมายให้เสร็จสมบูรณ์ <ph name="BEGIN_LINK" />ดูข้อมูลเพิ่มเติม<ph name="END_LINK" /></translation>
 <translation id="4724297637870447613">ใช้ Chrome ได้ทุกที่</translation>
 <translation id="4733290155432110050">ข้ามไปที่ Chrome เลย</translation>
 <translation id="4738647308035481133">หน้า Google Chrome</translation>
@@ -244,6 +247,7 @@
 <translation id="6373751563207403289">การตรวจสอบความปลอดภัยช่วยให้คุณปลอดภัยจากการละเมิดข้อมูล เว็บไซต์ที่ไม่ปลอดภัย และอื่นๆ รับการแจ้งเตือนเกี่ยวกับปัญหาความเป็นส่วนตัวหรือความปลอดภัยที่ Chrome ตรวจหาให้คุณ</translation>
 <translation id="6389317667633680932">สำรวจฟีเจอร์ใหม่ๆ ที่จะช่วยให้คุณได้รับประโยชน์สูงสุดจาก Chrome</translation>
 <translation id="6427126399757991875">องค์กรของคุณกำลังตั้งค่า Chrome...</translation>
+<translation id="6453685805545451386">ทำสิ่งต่างๆ ให้เสร็จด้วยการท่องเว็บอัตโนมัติใน Chrome</translation>
 <translation id="6481963882741794338">ลิงก์ Chrome กับบริการอื่นๆ ของ Google เพื่อการปรับเปลี่ยนในแบบของคุณและวัตถุประสงค์อื่นๆ</translation>
 <translation id="6484712497741564393">ลงชื่อเข้าใช้ด้วย <ph name="EMAIL" />
 

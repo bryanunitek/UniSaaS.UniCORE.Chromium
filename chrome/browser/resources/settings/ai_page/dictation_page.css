@@ -8,14 +8,8 @@
  * #include=settings-shared-lit
  * #css_wrapper_metadata_end */
 
-.keyboard-shortcut-setting {
-  align-items: center;
-}
-
-.shortcut-input {
-  margin-top: 2px;
-}
-
-.section {
-  padding: 0 var(--cr-section-padding);
+:host-context(html:not([settings-refresh-2026])) {
+  .section {
+    padding: 0 var(--cr-section-padding);
+  }
 }

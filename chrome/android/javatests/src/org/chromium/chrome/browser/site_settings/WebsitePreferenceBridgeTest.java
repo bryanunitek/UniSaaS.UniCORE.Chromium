@@ -246,6 +246,16 @@ public class WebsitePreferenceBridgeTest {
                             WebsitePreferenceBridge.toDomainWildcardPattern(filePattern));
                     assertEquals(
                             filePattern, WebsitePreferenceBridge.toHostOnlyPattern(filePattern));
+
+                    // Input is returned unchanged when it is not a valid
+                    // ContentSettingsPattern.
+                    String invalidPattern = "";
+                    assertEquals(
+                            invalidPattern,
+                            WebsitePreferenceBridge.toDomainWildcardPattern(invalidPattern));
+                    assertEquals(
+                            invalidPattern,
+                            WebsitePreferenceBridge.toHostOnlyPattern(invalidPattern));
                 });
     }
 }

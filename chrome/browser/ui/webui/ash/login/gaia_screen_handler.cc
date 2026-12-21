@@ -47,7 +47,9 @@
 #include "chrome/browser/ash/certificate_provider/pin_dialog_manager.h"
 #include "chrome/browser/ash/login/error_screens_histogram_helper.h"
 #include "chrome/browser/ash/login/helper.h"
+#include "chrome/browser/ash/login/oobe_metrics_helper.h"
 #include "chrome/browser/ash/login/profile_auth_data.h"
+#include "chrome/browser/ash/login/quickstart_controller.h"
 #include "chrome/browser/ash/login/reauth_stats.h"
 #include "chrome/browser/ash/login/saml/public_saml_url_fetcher.h"
 #include "chrome/browser/ash/login/saml/saml_metric_utils.h"
@@ -991,6 +993,9 @@ void GaiaScreenHandler::CompleteAuthentication(
     return;
   }
 
+  const std::string sanitized_email =
+      gaia::SanitizeEmail(signin_artifacts.email);
+
   // In case of QuickStart, notify the controller of a successful attempt.
   const auto* ctx = LoginDisplayHost::default_host()->GetWizardContext();
   if (ctx->quick_start_setup_ongoing &&
@@ -999,13 +1004,11 @@ void GaiaScreenHandler::CompleteAuthentication(
     LoginDisplayHost::default_host()
         ->GetWizardController()
         ->quick_start_controller()
-        ->OnFallbackUrlFlowSuccess();
+        ->OnFallbackUrlFlowSuccess(sanitized_email);
   }
 
   // ------ Set user's email on the UI
   // ---
-  const std::string sanitized_email =
-      gaia::SanitizeEmail(signin_artifacts.email);
   LoginDisplayHost::default_host()->SetDisplayEmail(sanitized_email);
 
   std::unique_ptr<UserContext> user_context =

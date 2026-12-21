@@ -227,6 +227,8 @@ bool SynchronousLayerTreeFrameSink::BindToClient(
       kChildFrameSinkId, child_support_is_root);
 
   viz::RendererSettings software_renderer_settings;
+  // WebView does not own the canvas so should not clear it.
+  software_renderer_settings.should_clear_root_render_pass = false;
 
   auto output_surface = std::make_unique<SoftwareOutputSurface>(
       std::make_unique<SoftwareDevice>(&current_sw_canvas_));
@@ -410,7 +412,7 @@ void SynchronousLayerTreeFrameSink::SubmitCompositorFrame(
 
       // For hardware draws with viz we send frame to compositor_frame_sink_
       compositor_frame_sink_->SubmitCompositorFrame(
-          local_surface_id_, std::move(frame), client_->BuildHitTestData(), 0);
+          local_surface_id_, std::move(frame), client_->BuildHitTestData());
     } else {
       // For hardware draws without viz we send the whole frame to the client so
       // it can draw the content in it.

@@ -1084,6 +1084,13 @@ targets.binaries.generated_script(
 )
 
 targets.binaries.generated_script(
+    name = "devtools_for_agents_tests",
+    label = "//:devtools_for_agents_tests",
+    skip_usage_check = True,
+    module_scheme = "mocha",
+)
+
+targets.binaries.generated_script(
     name = "devtools_node_unit_tests",
     label = "//:devtools_node_unit_tests",
     skip_usage_check = True,
@@ -1682,16 +1689,6 @@ targets.binaries.script(
         "--single-process-tests",
         "--test-launcher-retry-limit=0",
         "--isolated-script-test-filter=*::-*_unoptimized::*_unaligned::*unoptimized_aligned",
-    ],
-)
-
-targets.binaries.script(
-    name = "media_router_e2e_tests",
-    label = "//chrome/test/media_router:media_router_e2e_tests",
-    script = "//chrome/test/media_router/internal/media_router_tests.py",
-    args = [
-        "--test_binary",
-        "./interactive_ui_tests",
     ],
 )
 

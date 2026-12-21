@@ -509,6 +509,8 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="No cached last request form"/>
 </enum>
 
+<!-- LINT.IfChange(GaiaPasswordHashChange) -->
+
 <enum name="GaiaPasswordHashChange">
   <int value="0" label="Saved on Chrome sign-in (syncing)"/>
   <int value="1" label="Saved in the content area"/>
@@ -520,7 +522,10 @@ chromium-metrics-reviews@google.com.
   <int value="5"
       label="Password hash change event where the account is a non-GAIA
              enterprise account"/>
+  <int value="6" label="Saved from Android SharedPreferences on init"/>
 </enum>
+
+<!-- LINT.ThenChange(//components/password_manager/core/browser/password_manager_metrics_util.h:GaiaPasswordHashChange) -->
 
 <enum name="GeneratedPasswordAlteredLengthIncreased">
   <int value="0" label="Length decreased"/>
@@ -1282,6 +1287,19 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Correct"/>
   <int value="2" label="Wrong"/>
 </enum>
+
+<!-- LINT.IfChange(PasswordManagerDriverFillCheckResult) -->
+
+<enum name="PasswordManagerDriverFillCheckResult">
+  <int value="0" label="Allowed"/>
+  <int value="1" label="Frame inactive"/>
+  <int value="2" label="Agent unavailable or disconnected"/>
+  <int value="3" label="Target frame filling disabled"/>
+  <int value="4" label="Main frame filling disabled"/>
+  <int value="5" label="Intermediate cross-origin ancestor filling disabled"/>
+</enum>
+
+<!-- LINT.ThenChange(/components/password_manager/content/browser/content_password_manager_driver.h:PasswordManagerDriverFillCheckResult) -->
 
 <enum name="PasswordManagerEditsInSaveBubbleEnum">
   <int value="0" label="Username unchanged, password unchanged"/>

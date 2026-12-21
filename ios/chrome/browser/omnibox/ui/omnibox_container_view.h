@@ -10,7 +10,6 @@
 #import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
 #import "ios/chrome/browser/omnibox/ui/text_field_view_containing.h"
 
-@class LayoutGuideCenter;
 @protocol OmniboxTextInput;
 @class OmniboxMetricsRecorder;
 
@@ -31,9 +30,6 @@
 /// The contained thumbnail button.
 @property(nonatomic, strong, readonly) UIButton* thumbnailButton;
 
-/// The layout guide center to use to refer to the omnibox leading image.
-@property(nonatomic, strong) LayoutGuideCenter* layoutGuideCenter;
-
 /// Sets the thumbnail image used for image search. Set to`nil` to hide the
 /// thumbnail.
 @property(nonatomic, strong) UIImage* thumbnailImage;
@@ -53,9 +49,6 @@
 /// Sets the leading button's image and sets its accessibility identifier.
 - (void)setLeadingImage:(UIImage*)image
     withAccessibilityIdentifier:(NSString*)accessibilityIdentifier;
-
-/// Sets the scale of the leading image view.
-- (void)setLeadingImageScale:(CGFloat)scaleValue;
 
 /// Hides or shows the clear button.
 - (void)setClearButtonHidden:(BOOL)isHidden;

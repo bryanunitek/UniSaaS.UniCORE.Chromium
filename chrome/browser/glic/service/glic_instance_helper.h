@@ -15,7 +15,7 @@
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace glic {
@@ -65,15 +65,16 @@ class GlicInstanceHelper {
       base::RepeatingCallback<void(tabs::TabInterface*)> callback);
 
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject();
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject();
   void OnInstanceChanged();
+  bool has_java_object_for_testing() const { return has_java_object_; }
 #endif
 
  private:
   void UpdateGlicPinnedToVisibleInstanceProperty();
 
 #if BUILDFLAG(IS_ANDROID)
-  void InitJavaObject();
+  void DestroyJavaObject();
   void NotifyJavaInstanceChanged();
 #endif
 
@@ -86,7 +87,7 @@ class GlicInstanceHelper {
       on_destroy_callback_list_;
 
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaGlobalRef<jobject> java_ref_;
+  bool has_java_object_ = false;
 #endif
 };
 

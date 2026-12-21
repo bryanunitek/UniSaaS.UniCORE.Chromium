@@ -5,7 +5,7 @@
 import type {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxInputElement} from 'chrome://resources/cr_components/composebox/composebox_input.js';
 import type {ComposeboxVoiceSearchElement, VoiceSearchError, VoiceSearchMetricType} from 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
-import type {InputState, ToolConfig} from 'chrome://resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
+import type {InputState, InputTypeConfig, ModelConfig, SectionConfig, ToolConfig} from 'chrome://resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 import {ContextUploadStatus, InputType, ModelMode, ToolMode} from 'chrome://resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 import type {UnguessableToken} from 'chrome://resources/mojo/mojo/public/mojom/base/unguessable_token.mojom-webui.js';
 import {assertEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -40,7 +40,7 @@ export class MockInputState implements InputState {
   allowedTools: number[] = [];
   disabledTools: number[] = [];
   activeTool: number = 0;
-  toolConfigs: any[] = [
+  toolConfigs: ToolConfig[] = [
     {
       tool: ToolMode.kDeepSearch,
       hintText: 'Research anything',
@@ -75,20 +75,19 @@ export class MockInputState implements InputState {
       icon: 0,
     },
   ];
-  toolsSectionConfig: any|null = null;
+  toolsSectionConfig: SectionConfig|null = null;
 
   allowedModels: number[] = [];
   disabledModels: number[] = [];
   activeModel: number = 0;
-  modelConfigs: any[] = [];
-  modelSectionConfig: any|null = null;
+  modelConfigs: ModelConfig[] = [];
+  modelSectionConfig: SectionConfig|null = null;
 
   allowedInputTypes: number[] = [];
   disabledInputTypes: number[] = [];
-  inputTypeConfigs: any[] = [];
+  inputTypeConfigs: InputTypeConfig[] = [];
   maxInputsByType: {[key: number]: number} = {};
   maxTotalInputs: number = 0;
-  isCanvasQuerySubmitted: boolean = false;
   willFulfillInAim: boolean = true;
 
   hintText: string = '';
@@ -116,12 +115,16 @@ import type {WindowProxy} from 'chrome://resources/cr_components/composebox/wind
 export class MockSpeechRecognition {
   voiceSearchInProgress: boolean = false;
   startCount: number = 0;
-  onresult: ((this: MockSpeechRecognition, ev: any) => void)|null = null;
+  onresult:
+      ((this: MockSpeechRecognition,
+        ev: SpeechRecognitionEvent) => void)|null = null;
   onend: (() => void)|null = null;
-  onerror: ((this: MockSpeechRecognition, ev: any) => void)|null = null;
-  onaudiostart: ((this: MockSpeechRecognition, ev: any) => void)|null = null;
-  onspeechstart: ((this: MockSpeechRecognition, ev: any) => void)|null = null;
-  onnomatch: ((this: MockSpeechRecognition, ev: any) => void)|null = null;
+  onerror:
+      ((this: MockSpeechRecognition,
+        ev: SpeechRecognitionErrorEvent) => void)|null = null;
+  onaudiostart: ((this: MockSpeechRecognition, ev: Event) => void)|null = null;
+  onspeechstart: ((this: MockSpeechRecognition, ev: Event) => void)|null = null;
+  onnomatch: ((this: MockSpeechRecognition, ev: Event) => void)|null = null;
   interimResults = true;
   continuous = false;
   constructor() {
@@ -156,13 +159,15 @@ export function installMock<T extends object>(
     windowProxy.setResultMapperFor('createSpeechRecognition', () => {
       return new MockSpeechRecognition() as unknown as SpeechRecognition;
     });
-    windowProxy.setResultMapperFor('matchMedia', () => ({
-      matches: false,
-      addListener() {},
-      addEventListener() {},
-      removeListener() {},
-      removeEventListener() {},
-    }));
+    windowProxy.setResultMapperFor('matchMedia', () => {
+      return {
+        matches: false,
+        addListener() {},
+        addEventListener() {},
+        removeListener() {},
+        removeEventListener() {},
+      };
+    });
   }
 
   installer(mock);

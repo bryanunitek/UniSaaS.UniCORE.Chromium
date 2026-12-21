@@ -28,6 +28,7 @@
 #include <algorithm>
 
 #include "base/compiler_specific.h"
+#include "third_party/blink/renderer/core/svg/animation/smil_animation_update.h"
 #include "third_party/blink/renderer/core/svg/animation/smil_animation_value.h"
 #include "third_party/blink/renderer/core/svg/svg_animation_element.h"
 
@@ -66,8 +67,7 @@ bool SMILAnimationSandwich::Remove(SVGAnimationElement* animation) {
   return false;
 }
 
-void SMILAnimationSandwich::UpdateActiveAnimationStack(
-    SMILTime presentation_time) {
+bool SMILAnimationSandwich::UpdateActive(SMILTime presentation_time) {
   if (!std::ranges::is_sorted(sandwich_, PriorityCompare(presentation_time))) {
     std::ranges::sort(sandwich_, PriorityCompare(presentation_time));
   }
@@ -82,15 +82,21 @@ void SMILAnimationSandwich::UpdateActiveAnimationStack(
     animation->UpdateProgressState(presentation_time);
     active_.push_back(animation);
   }
-  // If the sandwich was previously active but no longer is, clear any animated
-  // value.
-  if (was_active && active_.empty())
-    sandwich_.front()->ClearAnimationValue();
+  // If the sandwich was previously active but no longer is, any animated value
+  // needs to be cleared.
+  return !active_.empty() || was_active;
 }
 
 bool SMILAnimationSandwich::ApplyAnimationValues() {
-  if (active_.empty())
+  // For now we need an element to setup and apply an animation. Any animation
+  // element in the sandwich will do.
+  SVGAnimationElement* animation = sandwich_.front();
+  SmilAnimationUpdate* update = animation->CreateAnimationUpdate();
+
+  if (active_.empty()) {
+    update->Apply(*animation->targetElement());
     return false;
+  }
 
   // Animations have to be applied lowest to highest prio.
   //
@@ -104,10 +110,6 @@ bool SMILAnimationSandwich::ApplyAnimationValues() {
     }
   }
 
-  // For now we need an element to setup and apply an animation. Any animation
-  // element in the sandwich will do.
-  SVGAnimationElement* animation = sandwich_.front();
-
   // Only reset the animated type to the base value once for
   // the lowest priority animation that animates and
   // contributes to a particular element/attribute pair.
@@ -117,7 +119,8 @@ bool SMILAnimationSandwich::ApplyAnimationValues() {
     active_[sandwich_start]->ApplyAnimation(animation_value);
   }
 
-  animation->ApplyResultsToTarget(animation_value);
+  update->SetAnimationValue(animation_value);
+  update->Apply(*animation->targetElement());
   return true;
 }
 

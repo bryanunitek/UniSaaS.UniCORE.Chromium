@@ -249,6 +249,7 @@ source_set("browser_tests") {
     "//chrome/browser/apps/app_service/publishers",
     "//chrome/browser/ash/boca",
     "//chrome/browser/ash/login/test:test_support",
+    "//chrome/browser/ash/os_feedback",
     "//chrome/browser/ash/policy/core",
     "//chrome/browser/ash/system_web_apps",
     "//chrome/browser/ash/system_web_apps/test_support:test_support_ui",
@@ -284,9 +285,11 @@ source_set("browser_tests") {
     "//content/public/browser",
     "//content/test:test_support",
     "//extensions:test_support",
+    "//net",
     "//net:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//ui/aura",
     "//ui/base",
     "//ui/base:features",
     "//ui/base:types",
@@ -295,6 +298,7 @@ source_set("browser_tests") {
     "//ui/events:test_support",
     "//ui/gfx/geometry",
     "//ui/views",
+    "//ui/wm",
     "//url",
 
     # Tests from subdirectories:
@@ -342,6 +346,7 @@ source_set("unit_tests") {
     "//testing/gtest",
 
     # Tests from subdirectories:
+    "//chrome/browser/ash/system_web_apps/apps/camera_app:unit_tests",
     "//chrome/browser/ash/system_web_apps/apps/help_app:unit_tests",
     "//chrome/browser/ash/system_web_apps/apps/personalization_app:unit_tests",
   ]

@@ -100,6 +100,9 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   // (N==rate).
   void SetWebDXFeaturesSamplingForTesting(int rate);
 
+  // Overrides the per-source entry limit.
+  void SetMaxEntriesPerSourceForTesting(size_t max_entries_per_source);
+
   // True if sampling has been configured.
   bool IsSamplingConfigured() const;
 
@@ -170,6 +173,9 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
     return recordings_.entries;
   }
 
+  // Get the UkmConsentType associated for a given SourceIdType.
+  static UkmConsentType GetConsentType(SourceIdType type);
+
  protected:
   // Returns whether kRestructureMetricsConsentSettings feature is enabled.
   // This is a pure virtual method to force subclasses to override this
@@ -225,9 +231,6 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
       const UkmSource::NavigationData& navigation_data) override;
   using UkmRecorder::RecordOtherURL;
 
-  // Get the UkmConsentType associated for a given SourceIdType.
-  static UkmConsentType GetConsentType(SourceIdType type);
-
  private:
   friend ::metrics::UkmBrowserTestBase;
   friend ::ukm::debug::UkmDebugDataExtractor;
@@ -241,6 +244,9 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, AddRemoveObserver);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest,
                            ObserverNotifiedWhenNotRecording);
+  FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, AppSchemesRequireAppsConsent);
+  FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest,
+                           AppSchemesWithConsentRestructure);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesConsent);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesSampling);
   FRIEND_TEST_ALL_PREFIXES(UkmRecorderImplTest, WebDXFeaturesMaxLimit);
@@ -273,9 +279,6 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
     uint64_t dropped_due_to_sampling = 0;
     uint64_t dropped_due_to_unconfigured = 0;
   };
-
-  // Marks for deletion if the |source_id| is of a certain type.
-  void MaybeMarkForDeletion(SourceId source_id);
 
   // Checks if the given `sanitized_extension_url` should be dropped because of
   // invalid scheme, extension URL recording consent, or whether it's a webstore
@@ -380,6 +383,10 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
     // Aggregate information for collected event metrics.
     absl::flat_hash_map<uint64_t, EventAggregate> event_aggregations;
 
+    // Number of entries stored in |entries| per SourceId. Has at most
+    // |max_entries_| keys since only stored entries are counted.
+    absl::flat_hash_map<SourceId, size_t> entry_counts_per_source;
+
     // Aggregated counters about Sources recorded in the current log.
     struct SourceCounts {
       // Count of URLs recorded for all sources.
@@ -411,6 +418,11 @@ class COMPONENT_EXPORT(UKM_RECORDER) UkmRecorderImpl : public UkmRecorder {
   // The maximum number of Entries we'll keep in memory before discarding any
   // new ones being added.
   size_t max_entries_ = 5000;
+
+  // The maximum number of Entries per SourceId that we'll keep in memory during
+  // a reporting cycle, so that a single source cannot exhaust the global entry
+  // budget. This is 20% of |max_entries_|.
+  size_t max_entries_per_source_ = 1000;
 
   using UkmRecorderObserverList =
       base::ObserverListThreadSafe<UkmRecorderObserver>;

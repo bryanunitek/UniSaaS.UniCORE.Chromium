@@ -11,6 +11,7 @@ include_rules = [
   "+components/tracing/common",
   "+components/viz/common",
   "+components/viz/host",
+  "+content/public/android/content_public_browser_jni",
   "+device/vr/buildflags",
   "+device/vr/public/cpp",
   "+device/vr/public/mojom",
@@ -61,6 +62,7 @@ specific_include_rules = {
   ],
 
   ".*unittest\\.cc": [
+    "+content/public/test",
     "+services/network/network_service.h",
   ],
 }

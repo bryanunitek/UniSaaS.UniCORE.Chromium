@@ -44,11 +44,8 @@ enum class OtherDeviceTabsMenuState {
 };
 
 // Returns the state of the "Other device tabs" app menu entry for `profile`.
-// Returns `kHidden` when the feature is disabled, `profile` is null or
-// off-the-record, browser history saving is disabled, the user is signed out,
-// web-only signed in, in sign-in pending state, or sync-paused, sync / tabs /
-// history sync is unavailable or disallowed by policy, or a syncing user has
-// tabs or history sync off.
+// Returns `kHidden` when `profile` is null or the entry cannot be shown (e.g.,
+// feature disabled, signed out, disallowed by policy, or passphrase required).
 OtherDeviceTabsMenuState GetOtherDeviceTabsMenuState(Profile* profile);
 
 // Returns true if the "Other device tabs" app menu entry should be shown for
@@ -74,8 +71,10 @@ void AddRemoteTabFavicon(Profile* profile,
                          const GURL& url);
 
 // Opens the tab identified by `session_tag` and `tab_id` from another device
-// in `browser`. Records `user_action` immediately before restoring the tab.
-// Returns false if the tab is no longer known to `open_tabs`.
+// in `browser`. Records `user_action` for an attempted restore, even if a
+// required window cannot be created.
+// Returns false if the tab is no longer known to `open_tabs`, has no
+// navigations, or cannot be restored.
 bool OpenForeignSessionTab(BrowserWindowInterface* browser,
                            sync_sessions::OpenTabsUIDelegate* open_tabs,
                            const std::string& session_tag,

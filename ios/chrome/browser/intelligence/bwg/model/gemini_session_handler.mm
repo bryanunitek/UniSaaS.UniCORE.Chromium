@@ -107,6 +107,8 @@ IOSGeminiFirstPromptSubmissionMethod ConvertInputTypeToHistogramEnum(
       return IOSGeminiFirstPromptSubmissionMethod::kLivePrompt;
     case gemini::InputType::kContextualCue:
       return IOSGeminiFirstPromptSubmissionMethod::kContextualCue;
+    case gemini::InputType::kActuationConfirmationCard:
+      return IOSGeminiFirstPromptSubmissionMethod::kActuationConfirmationCard;
   }
 }
 
@@ -127,6 +129,41 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
           kCollapsedStateCloseButtonTapped;
     case GeminiCancelTypeLoadingStateCloseButtonTapped:
       return IOSGeminiSessionCancellationReason::kLoadingStateCloseButtonTapped;
+  }
+}
+
+// Returns whether an SDK error represents a client/turn failure that should
+// stop active actuation rather than a Live/voice-only failure.
+bool ShouldNotifyActuationError(NSError* error,
+                                ios::provider::GeminiErrorCode error_code) {
+  switch (error_code) {
+    // Unmapped transport and timeout failures (e.g. WebChannel or
+    // `GTMSessionFetcher`) report `kNone` alongside a non-nil `NSError`.
+    case ios::provider::GeminiErrorCode::kNone:
+      return error != nil;
+    // Non-Live client, transport, server, and eligibility failures stop
+    // actuation.
+    case ios::provider::GeminiErrorCode::kTermsOfServiceNotAccepted:
+    case ios::provider::GeminiErrorCode::kServerTimeout:
+    case ios::provider::GeminiErrorCode::kUnspecified:
+    case ios::provider::GeminiErrorCode::kGenericServerError:
+    case ios::provider::GeminiErrorCode::kNotEligible:
+    case ios::provider::GeminiErrorCode::kQuotaExceeded:
+    case ios::provider::GeminiErrorCode::kNetworkError:
+    case ios::provider::GeminiErrorCode::kNoGeminiModeId:
+    case ios::provider::GeminiErrorCode::kGenericError:
+      return true;
+    // Live audio, camera, and voice-only failures are unrelated to browser
+    // actuation.
+    case ios::provider::GeminiErrorCode::kVolumeIsTooLow:
+    case ios::provider::GeminiErrorCode::kNoMicPermission:
+    case ios::provider::GeminiErrorCode::kNoSpeechDetected:
+    case ios::provider::GeminiErrorCode::kLivePausedDueToExternalAudio:
+    case ios::provider::GeminiErrorCode::kNoCameraPermission:
+    case ios::provider::GeminiErrorCode::kAudioSessionError:
+    case ios::provider::GeminiErrorCode::kEncoderError:
+    case ios::provider::GeminiErrorCode::kAudioRechunkerError:
+      return false;
   }
 }
 
@@ -178,6 +215,8 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
 #pragma mark - Public
 
 - (void)recordSessionDismissed {
+  [self.chatMessageHandler didInvalidatePendingTurn];
+
   // No-op if no session has appeared (e.g. container torn down before
   // `UIDidAppearWithClientID:serverID:`) or if end-of-session metrics were
   // already recorded (e.g. via `didRequestDismissal`).
@@ -216,6 +255,7 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
 - (void)newSessionCreatedWithClientID:(NSString*)clientID
                              serverID:(NSString*)serverID {
   [self updateSessionWithClientID:clientID serverID:serverID];
+  [self.chatMessageHandler didInvalidatePendingTurn];
 }
 
 - (void)didSwitchToViewState:(ios::provider::GeminiViewState)viewState
@@ -256,6 +296,10 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
                         sessionID:(NSString*)sessionID
                    conversationID:(NSString*)conversationID {
   [self handleProcessingStatusUpdate:processStatus];
+  if (processStatus == ios::provider::GeminiClientMode::kDormant &&
+      (error != nil || errorCode != ios::provider::GeminiErrorCode::kNone)) {
+    [self.chatMessageHandler didInvalidatePendingTurn];
+  }
   ios::provider::GeminiDormantReason reason =
       (dormantReason != ios::provider::GeminiDormantReason::kUnknown &&
        IsGeminiLiveDormantReasonsEnabled())
@@ -267,6 +311,19 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
                                                 errorCode:errorCode
                                                 sessionID:sessionID
                                            conversationID:conversationID];
+}
+
+- (void)didReceiveError:(NSError*)error
+              errorCode:(ios::provider::GeminiErrorCode)errorCode
+         grpcStatusCode:(NSInteger)grpcStatusCode
+              sessionID:(NSString*)sessionID
+         conversationID:(NSString*)conversationID {
+  if (IsGeminiActorEnabled() && ShouldNotifyActuationError(error, errorCode)) {
+    // Forward without gating on an active task so `chatMessageHandler` can also
+    // dismiss a pending Actor FRE before any task exists; it is a no-op when
+    // neither an active task nor an Actor FRE is present.
+    [self.chatMessageHandler didReceiveErrorForConversationID:conversationID];
+  }
 }
 
 - (void)UIDidAppearWithClientID:(NSString*)clientID
@@ -333,6 +390,7 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
   RecordGeminiResponseReceived(isImageGenerated);
 
   [self recordNanoBananaQuotaMetricIfReached];
+  [self.chatMessageHandler didInvalidatePendingTurn];
 }
 
 - (void)didTapGeminiSettingsButton {
@@ -378,10 +436,12 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
   _waitingForResponse = YES;
 
   if (_tracker && inputType == gemini::InputType::kWhatCanGeminiDo &&
-      IsZeroStateSuggestionsCentralizationEnabled()) {
+      IsIOSGeminiBottomSheetMigrationEnabled()) {
     _tracker->NotifyEvent(
         feature_engagement::events::kIOSGeminiWhatCanGeminiDoTapped);
   }
+
+  [self.chatMessageHandler didSendChatMessageWithInputType:inputType];
 }
 
 // Called when a new chat button is tapped.
@@ -428,6 +488,7 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
                           sessionID:(NSString*)sessionID
                      conversationID:(NSString*)conversationID {
   RecordGeminiSessionCancellation(HistogramEnumFromGeminiCancelType(reason));
+  [self.chatMessageHandler didInvalidatePendingTurn];
   [self.geminiViewStateDelegate responseCancelledWithReason:reason];
 }
 
@@ -453,6 +514,7 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
                                           sessionID:(NSString*)sessionID
                                      conversationID:(NSString*)conversationID {
   RecordGeminiRegenerateButtonTapped(optionType);
+  [self.chatMessageHandler didInvalidatePendingTurn];
 }
 
 - (void)didRequestToDetachTabWithID:(NSString*)tabID {
@@ -525,6 +587,7 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
 
 - (void)didFinishLoadingConversationWithID:(NSString*)conversationID
                                      error:(NSError*)error {
+  [self.chatMessageHandler didInvalidatePendingTurn];
   [self.geminiViewStateDelegate
       didFinishLoadingConversationWithID:conversationID
                                    error:error];
@@ -613,6 +676,8 @@ IOSGeminiSessionCancellationReason HistogramEnumFromGeminiCancelType(
     }
     RecordPromptSubmissionMethod(
         IOSGeminiFirstPromptSubmissionMethod::kLivePrompt);
+    [self.chatMessageHandler
+        didSendChatMessageWithInputType:gemini::InputType::kLivePrompt];
   }
   _lastProcessingStatus = processStatus;
 }

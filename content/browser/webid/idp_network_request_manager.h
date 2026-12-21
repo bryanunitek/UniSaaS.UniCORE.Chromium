@@ -18,8 +18,8 @@
 #include "content/common/content_export.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/webid/dialog_controller.h"
 #include "content/public/browser/webid/identity_request_account.h"
-#include "content/public/browser/webid/identity_request_dialog_controller.h"
 #include "content/public/browser/webid/native_idp_fetcher.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/client_security_state.mojom-forward.h"
@@ -32,6 +32,7 @@ class Image;
 }
 
 namespace net {
+class HttpRequestHeaders;
 enum class ReferrerPolicy;
 }
 
@@ -121,7 +122,7 @@ class CONTENT_EXPORT IdpNetworkRequestManager : public NetworkRequestManager {
     std::string privacy_policy_url;
     std::string terms_of_service_url;
     // The best matching potentially-trustworthy icon URL from the optional
-    // `branding.icons` list, or empty if absent/invalid.
+    // `branding.icons` list, or empty if not requested, absent, or invalid.
     GURL brand_icon_url;
   };
 
@@ -302,8 +303,12 @@ class CONTENT_EXPORT IdpNetworkRequestManager : public NetworkRequestManager {
   // Fetch the well-known file. This is the /.well-known/web-identity file on
   // the eTLD+1 calculated from the provider URL, used to check that the
   // provider URL is valid for this eTLD+1 and to get the identity provider's
-  // links.
-  virtual void FetchWellKnown(const GURL& provider, FetchWellKnownCallback);
+  // links and optional branding icon URL (when `brand_icon_ideal_size` and
+  // `brand_icon_minimum_size` are positive).
+  virtual void FetchWellKnown(const GURL& provider,
+                              int brand_icon_ideal_size,
+                              int brand_icon_minimum_size,
+                              FetchWellKnownCallback);
 
   // Attempt to fetch the IDP's FedCM parameters from the config file.
   virtual void FetchConfig(const GURL& provider,
@@ -328,11 +333,15 @@ class CONTENT_EXPORT IdpNetworkRequestManager : public NetworkRequestManager {
                                    const GURL& accounts_url,
                                    AccountsRequestCallback callback);
 
-  // Request a new token for this user account and RP from the IDP.
+  // Request a new token for this user account and RP from the IDP, with the
+  // `extra_headers`. With `idp_blindness`, the request is the Delegation API's
+  // issuance request: it doesn't reveal the RP to the IDP, and `post_data` is
+  // JSON. Otherwise, `post_data` is form-encoded.
   virtual void SendTokenRequest(
       const GURL& token_url,
       const std::string& account,
-      const std::string& url_encoded_post_data,
+      const std::string& post_data,
+      const net::HttpRequestHeaders& extra_headers,
       bool idp_blindness,
       TokenRequestCallback callback,
       ContinueOnCallback continue_on,
@@ -404,6 +413,8 @@ class CONTENT_EXPORT IdpNetworkRequestManager : public NetworkRequestManager {
   // enabled. Uses it if valid (success, <= 1 provider URL); otherwise falls
   // back to `apex_well_known_url`.
   void OnSubdomainWellKnownAttempted(const GURL& apex_well_known_url,
+                                     int brand_icon_ideal_size,
+                                     int brand_icon_minimum_size,
                                      FetchWellKnownCallback callback,
                                      FetchStatus fetch_status,
                                      const WellKnown& subdomain_well_known);

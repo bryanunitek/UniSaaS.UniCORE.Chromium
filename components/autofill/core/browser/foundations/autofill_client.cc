@@ -139,23 +139,16 @@ AutofillClient::GetPersonalContextFirstRunService() {
   return nullptr;
 }
 
+PersonalContextNoticeTracker*
+AutofillClient::GetPersonalContextNoticeTracker() {
+  return nullptr;
+}
+
 AutofillComposeDelegate* AutofillClient::GetComposeDelegate() {
   return nullptr;
 }
 const AutofillComposeDelegate* AutofillClient::GetComposeDelegate() const {
   return const_cast<AutofillClient*>(this)->GetComposeDelegate();
-}
-
-AtMemoryQueryService* AutofillClient::GetAtMemoryQueryService() {
-  return nullptr;
-}
-
-AtMemoryManager* AutofillClient::GetAtMemoryManager() {
-  return nullptr;
-}
-
-const AtMemoryManager* AutofillClient::GetAtMemoryManager() const {
-  return const_cast<AutofillClient*>(this)->GetAtMemoryManager();
 }
 
 personal_context::PersonalContextEligibilityState
@@ -324,6 +317,10 @@ void AutofillClient::ShowTapjackingProtector(
 }
 #endif
 
+bool AutofillClient::IsSoftKeyboardVisible() const {
+  return false;
+}
+
 void AutofillClient::TriggerDeclinedSaveAddressReasonSurvey() {
   NOTIMPLEMENTED();
 }
@@ -331,12 +328,6 @@ void AutofillClient::TriggerDeclinedSaveAddressReasonSurvey() {
 void AutofillClient::TriggerPersonalizationAndTrustSurveys(
     FillingProduct filling_product,
     const HatsSurveyStringData& field_filling_stats_data) {
-  NOTIMPLEMENTED();
-}
-
-void AutofillClient::TriggerAtMemoryPersonalizationAndTrustSurvey(
-    bool is_dismissed,
-    const HatsSurveyStringData& product_specific_data) {
   NOTIMPLEMENTED();
 }
 
@@ -559,10 +550,6 @@ OtpPhishGuardDelegate* AutofillClient::GetOtpPhishGuardDelegate() {
 }
 
 void AutofillClient::OpenGmailForOtps() {}
-
-bool AutofillClient::IsGlicEnabled() const {
-  return false;
-}
 
 bool AutofillClient::IsGlicConsented() const {
   return false;

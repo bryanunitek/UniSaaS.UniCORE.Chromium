@@ -19,7 +19,6 @@ import android.view.View.OnLayoutChangeListener;
 import android.view.ViewGroup;
 import android.view.ViewStub;
 
-import androidx.annotation.ColorInt;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.StringRes;
 import androidx.annotation.VisibleForTesting;
@@ -83,7 +82,9 @@ import org.chromium.chrome.browser.omnibox.SearchEngineService.SearchEngineNameO
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridge;
 import org.chromium.chrome.browser.omnibox.fusebox.InputStateUtils;
 import org.chromium.chrome.browser.omnibox.status.StatusProperties.StatusIconResource;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.setup_list.SetupListManager;
 import org.chromium.chrome.browser.signin.SigninAndHistorySyncActivityLauncherImpl;
 import org.chromium.chrome.browser.suggestions.tile.MostVisitedTilesCoordinator;
@@ -144,8 +145,6 @@ import java.util.function.Supplier;
 @NullMarked
 public class NewTabPageCoordinator implements ModuleDelegateHost {
     private static final String TAG = "NewTabPageLayout";
-    // Counts of the number of NTPs have been visible to users.
-    private static int sCount;
 
     private final NewTabPageManager mManager;
     private final Activity mActivity;
@@ -169,7 +168,6 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
     private final SearchEngineService mSearchEngineService;
     private final BackPressManager mBackPressManager;
     private final SearchProviderInfoDelegate mSearchProviderInfoDelegate;
-    private final boolean mIsIncognitoModeEnabled;
 
     /**
      * The predefined baseline vertical scroll distance before the fake search box reaches the top
@@ -343,7 +341,6 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
 
         mIsAim3pEntrypointEnabled = OmniboxFeatures.isAim3pEntrypointEnabled();
         mIsAiModeButtonRedirectEnabled = NewTabPageUtils.isAiModeButtonRedirectEnabled();
-        mIsIncognitoModeEnabled = IncognitoUtils.isIncognitoModeEnabled(mProfile);
         mIsBesideMvtModuleEnabled = NewTabPageUtils.isBesideMvtModuleEnabled();
         mMerchandisingChipsType = NewTabPageUtils.getMerchandisingChipsType();
 
@@ -375,7 +372,7 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
                     }
                 };
         mModel.set(NewTabPageLayoutProperties.DELEGATE, layoutDelegate);
-        sCount++;
+        getNtpCustomizationPromoManager().incrementNtpOpenedCount();
 
         // TODO(crbug.com/517393491): Refactor to a reusable component to apply to other UiConfigs.
         mSideUiObserver =
@@ -404,10 +401,8 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
 
         mSupportsEnableEdgeToEdgeOnTop =
                 NtpCustomizationUtils.supportsEnableEdgeToEdgeOnTop(mWindowAndroid, mIsLff);
-        // Initialize the NTP theme customization listener before setting up top inset observers so
-        // that NtpCustomizationConfigManager is initialized before observers query
-        // supportsEdgeToEdgeOnTop(). The listener to observe custom background changes is added in
-        // all form factors as long as NTP theme customization is enabled by policy.
+        // Add the listener to observe custom background changes in all form factors as long as NTP
+        // theme customization is enabled by policy.
         if (NtpCustomizationUtils.isNtpThemeCustomizationEnabledByPolicy()) {
             initHomepageStateListener();
         }
@@ -651,7 +646,9 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
         // row is hidden when Incognito mode is disabled and the Incognito chip would be part of
         // it. However, in the layout where the AI Mode section is positioned beside the MVT, the
         // AI Mode button must remain visible even if Incognito mode is disabled.
-        if (!mIsBesideMvtModuleEnabled && !mIsIncognitoModeEnabled && shouldShowIncognitoButton()) {
+        if (!mIsBesideMvtModuleEnabled
+                && shouldShowIncognitoButton()
+                && !IncognitoUtils.isIncognitoModeEnabled(mProfile)) {
             return false;
         }
 
@@ -742,7 +739,10 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
         GURL composeplateUrl = mSearchProviderInfoDelegate.getComposeplateUrl();
         if (composeplateUrl == null) return;
 
-        mManager.loadUrl(new LoadUrlParams(composeplateUrl), /* incognito= */ false);
+        LoadUrlParams loadUrlParams = new LoadUrlParams(composeplateUrl);
+        ChromeNavigationUiData.getOrCreate(loadUrlParams)
+                .setNavigationInitiator(ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE);
+        mManager.loadUrl(loadUrlParams, /* incognito= */ false);
     }
 
     private void onCreateButtonClicked(View view) {
@@ -762,7 +762,9 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
     }
 
     private void onIncognitoButtonClicked(View view) {
-        if (!mIsIncognitoModeEnabled) return;
+        // Whether the chip is shown is decided when the composeplate flags are initialized, so
+        // check the current value in case incognito mode was disabled after that.
+        if (!IncognitoUtils.isIncognitoModeEnabled(mProfile)) return;
 
         UrlConstantResolver resolver = UrlConstantResolverFactory.getForProfile(mProfile);
         mManager.loadUrl(new LoadUrlParams(resolver.getNtpUrl()), /* incognito= */ true);
@@ -1338,9 +1340,9 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
      * defers it instead of dropping it.
      */
     void maybeTriggerCustomizationBottomSheet() {
-        if (!BottomBarEducationCoordinator.hasEducationShownThisSession()
+        if (!BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile)
                 && getNtpCustomizationPromoManager()
-                        .canTriggerCustomizationBottomSheet(mWindowAndroid, mIsLff, sCount)) {
+                        .canTriggerCustomizationBottomSheet(mWindowAndroid, mIsLff)) {
             triggerCustomizationBottomSheet();
         }
     }
@@ -2162,7 +2164,6 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
                     @Override
                     public void onBackgroundColorChanged(
                             @Nullable NtpThemeColorInfo ntpThemeColorInfo,
-                            @ColorInt int backgroundColor,
                             boolean fromInitialization,
                             @NtpBackgroundType int oldType,
                             @NtpBackgroundType int newType) {
@@ -2175,7 +2176,7 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
                     }
                 };
         getNtpCustomizationConfigManager()
-                .addListener(mHomepageStateListener, mActivity, /* skipNotify= */ false);
+                .addListener(mHomepageStateListener, /* skipNotify= */ false);
     }
 
     private void onBackgroundChangedImpl(boolean applyWhiteBackgroundOnSearchBox) {
@@ -2236,10 +2237,6 @@ public class NewTabPageCoordinator implements ModuleDelegateHost {
 
     public @Nullable ViewGroup getHomeModulesContainerForTesting() {
         return mHomeModulesContainer;
-    }
-
-    public static void setCountForTesting(int count) {
-        sCount = count;
     }
 
     void setSearchBoxCoordinatorForTesting(SearchBoxCoordinator searchBoxCoordinator) {

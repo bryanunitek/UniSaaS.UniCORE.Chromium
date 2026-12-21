@@ -94,6 +94,7 @@ import org.chromium.chrome.browser.compositor.CompositorViewHolder;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerImpl;
 import org.chromium.chrome.browser.compositor.overlay_panel.OverlayPanelManager;
 import org.chromium.chrome.browser.data_sharing.DataSharingTabManager;
+import org.chromium.chrome.browser.download.DownloadStateModel;
 import org.chromium.chrome.browser.download.items.OfflineContentAggregatorFactory;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
@@ -193,6 +194,7 @@ import org.chromium.chrome.browser.ui.favicon.FaviconHelper;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelperJni;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController;
+import org.chromium.chrome.browser.webapps.WebappRegistryAppInstalledDelegate;
 import org.chromium.chrome.test.util.browser.signin.AccountManagerTestRule;
 import org.chromium.components.browser_ui.accessibility.PageZoomManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
@@ -1851,6 +1853,7 @@ public class ToolbarManagerUnitTest {
     public void testDownloadToolbarButtonSetup_tabletToolbar() {
         OfflineContentProvider provider = mock(OfflineContentProvider.class);
         OfflineContentAggregatorFactory.setOfflineContentProviderForTests(provider);
+        DownloadStateModel.setInstanceForTesting(null);
 
         mToolbarManager.destroy();
         DeviceInfo.setIsDesktopForTesting(true);
@@ -1867,6 +1870,7 @@ public class ToolbarManagerUnitTest {
     public void testDownloadToolbarButtonSetup_nonTabletToolbarSkipped() {
         OfflineContentProvider provider = mock(OfflineContentProvider.class);
         OfflineContentAggregatorFactory.setOfflineContentProviderForTests(provider);
+        DownloadStateModel.setInstanceForTesting(null);
 
         mToolbarManager.destroy();
         DeviceInfo.setIsDesktopForTesting(true);
@@ -2155,5 +2159,15 @@ public class ToolbarManagerUnitTest {
 
         verify(mOpenGridTabSwitcherHandler).onResult(HubShowReason.TOOLBAR_BUTTON);
         assertEquals(1, mUserActionTester.getActionCount("Android.BottomBar.TabSwitcher"));
+    }
+
+    @Test
+    public void testAppInstalledDelegateObservesTopResumedActivity() {
+        // ToolbarManager gives the delegate its dispatcher, and destroys the delegate.
+        ArgumentCaptor<WebappRegistryAppInstalledDelegate> delegateCaptor =
+                ArgumentCaptor.forClass(WebappRegistryAppInstalledDelegate.class);
+        verify(mActivityLifecycleDispatcher).register(delegateCaptor.capture());
+        mToolbarManager.destroy();
+        verify(mActivityLifecycleDispatcher).unregister(delegateCaptor.getValue());
     }
 }

@@ -5,6 +5,7 @@
 import 'chrome://resources/cr_components/composebox/composebox_favicon_group.js';
 
 import type {ComposeboxFaviconGroupElement} from 'chrome://resources/cr_components/composebox/composebox_favicon_group.js';
+import {getUrlForCss} from 'chrome://resources/js/icon.js';
 import type {TabInfo} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 
@@ -34,33 +35,32 @@ suite('ComposeboxFaviconGroupTest', () => {
   });
 
   test(
-    'Render favicon group with counter if more than three tabs added',
-    async () => {
-    const tabs = [
-      {url: 'https://google.com'},
-      {url: 'https://youtube.com'},
-      {url: 'https://gmail.com'},
-      {url: 'https://maps.google.com'},
-    ];
-        // Cast to any to avoid mocking full TabInfo.
-        element.tabs = tabs as any;
-    await element.updateComplete;
+      'Render favicon group with counter if more than three tabs added',
+      async () => {
+        const tabs = [
+          createTab({url: 'https://google.com'}),
+          createTab({url: 'https://youtube.com'}),
+          createTab({url: 'https://gmail.com'}),
+          createTab({url: 'https://maps.google.com'}),
+        ];
+        element.tabs = tabs;
+        await element.updateComplete;
 
-    const items = element.shadowRoot.querySelectorAll('.favicon-item');
+        const items = element.shadowRoot.querySelectorAll('.favicon-item');
         // Should show 3 favicon circles. (The +1 counter is checked separately below).
-    assertEquals(3, items.length);
+        assertEquals(3, items.length);
 
-    const counter = element.shadowRoot.querySelector('#more-items');
-    assertTrue(!!counter);
-    assertEquals('+1', counter.textContent.trim());
-  });
+        const counter = element.shadowRoot.querySelector('#more-items');
+        assertTrue(!!counter);
+        assertEquals('+1', counter.textContent.trim());
+      });
 
   test('Render tab favicons without counter if below the limit', async () => {
     const tabs = [
-      {url: 'https://google.com'},
-      {url: 'https://youtube.com'},
+      createTab({url: 'https://google.com'}),
+      createTab({url: 'https://youtube.com'}),
     ];
-    element.tabs = tabs as any;
+    element.tabs = tabs;
     await element.updateComplete;
 
     const items = element.shadowRoot.querySelectorAll('.favicon-item');
@@ -76,11 +76,11 @@ suite('ComposeboxFaviconGroupTest', () => {
         // Populate with multiple tabs to trigger overlapping coin elements
         // along with the overflow counter badge.
         element.tabs = [
-          {url: 'https://google.com'},
-          {url: 'https://youtube.com'},
-          {url: 'https://gmail.com'},
-          {url: 'https://maps.google.com'},
-        ] as any;
+          createTab({url: 'https://google.com'}),
+          createTab({url: 'https://youtube.com'}),
+          createTab({url: 'https://gmail.com'}),
+          createTab({url: 'https://maps.google.com'}),
+        ];
         await element.updateComplete;
 
         // Position container explicitly at top-left of the viewport with
@@ -140,32 +140,39 @@ suite('ComposeboxFaviconGroupTest', () => {
 
     element.submittedTabIds = new Set([1]);
     element.tabs = [
-      {tabId: 1, url: 'https://google.com'},
-    ] as any;
+      createTab({tabId: 1, url: 'https://google.com'}),
+    ];
     await element.updateComplete;
 
     assertFalse(fired);
   });
 
   test('Retain original favicon for submitted tabs', async () => {
-    element.submittedTabIds = new Set([1]);
+    const callbacks: Array<(url?: string) => void> = [];
+    element.addEventListener('wait-for-tab-load', (e: Event) => {
+      callbacks.push((e as CustomEvent).detail.onTabLoaded);
+    });
+
     element.tabs = [
-      {tabId: 1, url: 'https://google.com'},
-    ] as any;
+      createTab({tabId: 1, url: 'https://google.com'}),
+    ];
     await element.updateComplete;
 
-    const internalElement = element as any;
-    internalElement.loadedFavicons_ = new Map([[
-      1,
-      {
-        url: 'https://google.com',
-        cssUrl: 'url("data:image/png;base64,wikipedia")',
-      },
-    ]]);
+    assertEquals(1, callbacks.length);
+    callbacks[0]!('data:image/png;base64,wikipedia');
+    await element.updateComplete;
 
-    const faviconUrl = internalElement.getFaviconUrl_(element.tabs[0]);
+    const item = element.shadowRoot.querySelector<HTMLElement>('.favicon-item');
+    assertTrue(!!item);
+    assertEquals(
+        getUrlForCss('data:image/png;base64,wikipedia'),
+        item.style.getPropertyValue('--favicon-image').trim());
 
-    assertFalse(faviconUrl.includes('data:image/png;base64,wikipedia'));
+    element.submittedTabIds = new Set([1]);
+    await element.updateComplete;
+
+    const faviconUrl = item.style.getPropertyValue('--favicon-image');
+    assertFalse(faviconUrl.includes('wikipedia'));
     assertTrue(faviconUrl.includes('chrome://favicon2/'));
     assertTrue(faviconUrl.includes('pageUrl=https%3A%2F%2Fgoogle.com'));
   });

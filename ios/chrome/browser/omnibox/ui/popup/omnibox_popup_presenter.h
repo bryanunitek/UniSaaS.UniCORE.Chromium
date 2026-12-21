@@ -8,11 +8,8 @@
 #import <UIKit/UIKit.h>
 
 #import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
-#import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_omnibox_consumer.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_type.h"
 
-@class LayoutGuideCenter;
 @class OmniboxPopupPresenter;
 @class OmniboxPopupViewController;
 
@@ -28,11 +25,6 @@
 /// Returns the background color for the popup to match the style of the
 /// toolbar.
 - (UIColor*)popupBackgroundColorForPresenter:(OmniboxPopupPresenter*)presenter;
-
-/// Returns the layout guide name used to anchor the omnibox popup to the
-/// omnibox textfield. If nil, the popup will be fully expanded inside of the
-/// parent view, from `popupParentViewForPresenter`.
-- (GuideName*)omniboxGuideNameForPresenter:(OmniboxPopupPresenter*)presenter;
 
 /// Alert the delegate that the popup opened.
 - (void)popupDidOpenForPresenter:(OmniboxPopupPresenter*)presenter;
@@ -51,22 +43,17 @@
 /// Positions the `popupViewController` on the screen using the
 /// `presenterDelegate`. Displays the necessary chrome (backgrounds, rounded
 /// corners, ...) The presentation differs between phones and tablets.
-@interface OmniboxPopupPresenter : NSObject <ToolbarOmniboxConsumer>
+@interface OmniboxPopupPresenter : NSObject
 
 /// Whether the popup is open
 @property(nonatomic, assign, getter=isOpen) BOOL open;
-
-/// Stores the height of the bottom omnibox with respect to the keyboard
-/// height.
-@property(nonatomic, assign) CGFloat keyboardAttachedBottomOmniboxHeight;
 
 /// Whether to show the omnibox in the bottom when the popup is open.
 @property(nonatomic, readonly) BOOL useBottomOmniboxInPopup;
 
 /// Uses the popup's intrinsic content size to add or remove the popup view
-/// if necessary. The animation changes depending on:
-/// `isFocusingOmnibox`: Omnibox is being focused.
-- (void)updatePopupOnFocus:(BOOL)isFocusingOmnibox;
+/// if necessary.
+- (void)updatePopup;
 
 /// Tells the presenter to update, following a trait collection change.
 - (void)updatePopupAfterTraitCollectionChange;
@@ -75,11 +62,13 @@
 - (void)setAdditionalVerticalContentInset:
     (UIEdgeInsets)additionalVerticalContentInset;
 
+/// Sets the preferred omnibox position.
+- (void)setPreferredOmniboxPosition:(ToolbarType)preferredOmniboxPosition;
+
 - (instancetype)
     initWithPopupPresenterDelegate:
         (id<OmniboxPopupPresenterDelegate>)presenterDelegate
                popupViewController:(OmniboxPopupViewController*)viewController
-                 layoutGuideCenter:(LayoutGuideCenter*)layoutGuideCenter
                          incognito:(BOOL)incognito
                presentationContext:
                    (OmniboxPresentationContext)presentationContext;

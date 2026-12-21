@@ -48,8 +48,10 @@
 #include "chrome/browser/metrics/metrics_reporting_state.h"
 #include "chrome/browser/metrics/network_quality_estimator_provider_impl.h"
 #include "chrome/browser/metrics/usertype_by_devicetype_metrics_provider.h"
+#include "chrome/browser/optimization_guide/model_execution/on_device_model_metrics_provider.h"
 #include "chrome/browser/performance_manager/metrics/metrics_provider_common.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_selections.h"
 #include "chrome/browser/profiles/profiles_state.h"
@@ -1098,6 +1100,10 @@ void ChromeMetricsServiceClient::RegisterMetricsServiceProviders() {
         std::make_unique<site_token_provider::SiteTokenProviderMetricsProvider>(
             base::BindRepeating(&GetSiteTokenProviderProfilePrefs)));
   }
+
+  metrics_service_->RegisterMetricsProvider(
+      std::make_unique<optimization_guide::OnDeviceModelMetricsProvider>(
+          local_state));
 }
 
 void ChromeMetricsServiceClient::RegisterUKMProviders() {
@@ -1274,6 +1280,12 @@ bool ChromeMetricsServiceClient::RegisterForProfileEvents(Profile* profile) {
   // E.g System Profile consent should be always true.
   if (!profiles::IsRegularUserProfile(profile)) {
     return true;
+  }
+
+  if (!first_regular_profile_path_.has_value()) {
+    first_regular_profile_path_ = profile->GetPath();
+  } else if (*first_regular_profile_path_ != profile->GetPath()) {
+    has_seen_multiple_regular_profiles_ = true;
   }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -1577,8 +1589,8 @@ std::string ChromeMetricsServiceClient::GetUploadSigningKey() {
   return decoded_key;
 }
 
-bool ChromeMetricsServiceClient::ShouldResetClientIdsOnClonedInstall() {
-  return metrics_service_->ShouldResetClientIdsOnClonedInstall();
+bool ChromeMetricsServiceClient::ShouldResetUkmClientIdOnClonedInstall() {
+  return metrics_state_manager_->ShouldResetUkmClientIdOnClonedInstall();
 }
 
 base::CallbackListSubscription
@@ -1588,15 +1600,47 @@ ChromeMetricsServiceClient::AddOnClonedInstallDetectedCallback(
       std::move(callback));
 }
 
-#if BUILDFLAG(IS_CHROMEOS)
-
 bool ChromeMetricsServiceClient::IsMetricsDebugDataAllowed() const {
-  // Do not expose metrics debug data when multiple users are logged in so that
-  // cross-user metrics data cannot be observed across profiles. Fail closed
-  // when `UserManager` is uninitialized.
-  return user_manager::UserManager::IsInitialized() &&
-         user_manager::UserManager::Get()->GetLoggedInUsers().size() <= 1;
+#if BUILDFLAG(IS_CHROMEOS)
+  // Do not expose metrics debug data when multiple users are logged in or in a
+  // Guest session so that cross-user metrics data cannot be observed across
+  // profiles. Fail closed when `UserManager` is uninitialized.
+  if (!user_manager::UserManager::IsInitialized() ||
+      user_manager::UserManager::Get()->GetLoggedInUsers().size() > 1 ||
+      user_manager::UserManager::Get()->IsLoggedInAsGuest()) {
+    return false;
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+  // Covers active Incognito and Guest browser windows (including Desktop
+  // Guest sessions, whose profile stays loaded after Guest windows close).
+  if (ChromeMetricsServicesManagerClient::IsOffTheRecordSessionActiveImpl()) {
+    return false;
+  }
+
+  if (has_seen_multiple_regular_profiles_) {
+    return false;
+  }
+
+  // Ignore non-regular profiles (System / Profile Picker, Ash internals,
+  // and idle retained Desktop Guest profiles).
+  if (ProfileManager* profile_manager = g_browser_process->profile_manager()) {
+    size_t regular_profile_count = 0;
+    for (Profile* profile : profile_manager->GetLoadedProfiles()) {
+      if (!profiles::IsRegularUserProfile(profile)) {
+        continue;
+      }
+      ++regular_profile_count;
+      if (regular_profile_count > 1 || profile->HasPrimaryOTRProfile()) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
+
+#if BUILDFLAG(IS_CHROMEOS)
 
 bool ChromeMetricsServiceClient::ShouldUploadMetricsForUserId(
     const uint64_t user_id) {

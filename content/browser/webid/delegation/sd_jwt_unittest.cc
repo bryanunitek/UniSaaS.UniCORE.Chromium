@@ -20,7 +20,6 @@
 #include "base/values.h"
 #include "content/browser/webid/delegation/jwt_signer.h"
 #include "crypto/keypair.h"
-#include "crypto/random.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -697,6 +696,65 @@ TEST_F(SdJwtTest, SdJwtKb_Bind) {
       base::Base64UrlEncodePolicy::OMIT_PADDING);
 
   EXPECT_STREQ(kb.signature->c_str(), base64.c_str());
+}
+
+// Returns an SD-JWT with a "name" and an "email" disclosure.
+SdJwt CreateTestSdJwt() {
+  Disclosure name;
+  name.salt = Base64String("fake-salt1");
+  name.name = "name";
+  name.value = "Sam";
+
+  Disclosure email;
+  email.salt = Base64String("fake-salt2");
+  email.name = "email";
+  email.value = "goto@email.com";
+
+  SdJwt sd_jwt;
+  sd_jwt.jwt.header = JSONString("header");
+  sd_jwt.jwt.payload = JSONString("payload");
+  sd_jwt.jwt.signature = Base64String("signature");
+  sd_jwt.disclosures = {*name.ToJson(), *email.ToJson()};
+  return sd_jwt;
+}
+
+TEST_F(SdJwtTest, SdJwt_Present) {
+  std::optional<SdJwtKb> sd_jwt_kb = CreateTestSdJwt().Present(
+      {"name"}, "https://verifier.example", "__fake_nonce__",
+      base::Time::FromTimeT(1234), base::BindRepeating(TestSha256),
+      base::BindRepeating(TestSigner));
+  ASSERT_TRUE(sd_jwt_kb);
+
+  // Only the requested disclosure is presented.
+  ASSERT_EQ(1u, sd_jwt_kb->sd_jwt.disclosures.size());
+  std::optional<base::ListValue> disclosure = base::JSONReader::ReadList(
+      sd_jwt_kb->sd_jwt.disclosures[0].value(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(disclosure);
+  EXPECT_EQ("name", Disclosure::From(*disclosure)->name);
+
+  // The key binding is for the verifier and its nonce.
+  std::optional<Payload> payload = Payload::From(*base::JSONReader::ReadDict(
+      sd_jwt_kb->kb_jwt.payload.value(), base::JSON_PARSE_RFC));
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(payload->aud, "https://verifier.example");
+  EXPECT_EQ(payload->nonce, "__fake_nonce__");
+  EXPECT_EQ(payload->iat, base::Time::FromTimeT(1234));
+}
+
+TEST_F(SdJwtTest, SdJwt_PresentWithoutDisclosures) {
+  std::optional<SdJwtKb> sd_jwt_kb = CreateTestSdJwt().Present(
+      /*fields=*/{}, "https://verifier.example", "__fake_nonce__",
+      base::Time::FromTimeT(1234), base::BindRepeating(TestSha256),
+      base::BindRepeating(TestSigner));
+  ASSERT_TRUE(sd_jwt_kb);
+  EXPECT_TRUE(sd_jwt_kb->sd_jwt.disclosures.empty());
+}
+
+TEST_F(SdJwtTest, SdJwt_PresentFailsOnMissingField) {
+  EXPECT_FALSE(CreateTestSdJwt().Present(
+      {"name", "picture"}, "https://verifier.example", "__fake_nonce__",
+      base::Time::FromTimeT(1234), base::BindRepeating(TestSha256),
+      base::BindRepeating(TestSigner)));
 }
 
 }  // namespace content::sdjwt

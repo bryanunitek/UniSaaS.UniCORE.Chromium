@@ -2,19 +2,19 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://print/print_preview.js';
+import 'chrome/browser/resources/print_preview/print_preview.js';
 
-import type {CrCheckboxElement, PrintPreviewModelElement, PrintPreviewOtherOptionsSettingsElement, Settings} from 'chrome://print/print_preview.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import type {CrCheckboxElement, PrintPreviewModelElement, PrintPreviewOtherOptionsSettingsElement} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {eventToPromise, microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 suite('OtherOptionsSettingsTest', function() {
   let otherOptionsSection: PrintPreviewOtherOptionsSettingsElement;
 
   let model: PrintPreviewModelElement;
 
-  const keys: Array<keyof Settings> =
-      ['headerFooter', 'cssBackground', 'rasterize', 'selectionOnly'];
+  const keys =
+      ['headerFooter', 'cssBackground', 'rasterize', 'selectionOnly'] as const;
 
   setup(function() {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
@@ -61,7 +61,7 @@ suite('OtherOptionsSettingsTest', function() {
   });
 
   test('set with checkbox', async () => {
-    async function testOptionCheckbox(settingName: keyof Settings):
+    async function testOptionCheckbox(settingName: (typeof keys)[number]):
         Promise<void> {
       const element =
           otherOptionsSection.shadowRoot.querySelector<CrCheckboxElement>(

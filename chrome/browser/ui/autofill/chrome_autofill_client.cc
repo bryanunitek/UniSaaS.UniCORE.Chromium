@@ -31,7 +31,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
-#include "chrome/browser/account_settings/account_setting_service_factory.h"
 #include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -42,6 +41,7 @@
 #include "chrome/browser/autofill/autofill_ai_model_cache_factory.h"
 #include "chrome/browser/autofill/autofill_ai_model_executor_factory.h"
 #include "chrome/browser/autofill/autofill_ai_personal_context_access_manager_factory.h"
+#include "chrome/browser/autofill/autofill_client_util.h"
 #include "chrome/browser/autofill/autofill_entity_data_manager_factory.h"
 #include "chrome/browser/autofill/autofill_field_classification_model_service_factory.h"
 #include "chrome/browser/autofill/autofill_optimization_guide_decider_factory.h"
@@ -107,7 +107,6 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
-#include "components/account_settings/account_setting_service.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
@@ -190,13 +189,14 @@
 #include "components/translate/core/browser/translate_manager.h"
 #include "components/unified_consent/pref_names.h"
 #include "components/variations/service/google_groups_manager.h"
-#include "components/variations/service/variations_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/page_type.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -237,6 +237,8 @@
 #include "components/messages/android/message_enums.h"
 #include "components/messages/android/messages_feature.h"
 #include "components/strings/grit/components_strings.h"
+#include "ui/android/view_android.h"
+#include "ui/android/window_android.h"
 #else  // !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/autofill/autofill_ai/autofill_ai_import_data_controller.h"
 #include "chrome/browser/ui/autofill/autofill_field_promo_controller_impl.h"
@@ -547,6 +549,11 @@ ChromeAutofillClient::GetPersonalContextFirstRunService() {
   return PersonalContextFirstRunServiceFactory::GetForProfile(profile);
 }
 
+PersonalContextNoticeTracker*
+ChromeAutofillClient::GetPersonalContextNoticeTracker() {
+  return &personal_context_notice_tracker_;
+}
+
 SingleFieldFillRouter& ChromeAutofillClient::GetSingleFieldFillRouter() {
   return single_field_fill_router_;
 }
@@ -780,14 +787,7 @@ translate::TranslateDriver* ChromeAutofillClient::GetTranslateDriver() {
 }
 
 GeoIpCountryCode ChromeAutofillClient::GetVariationConfigCountryCode() const {
-  variations::VariationsService* variation_service =
-      g_browser_process->variations_service();
-  // Retrieves the country code from variation service and converts it to upper
-  // case.
-  return GeoIpCountryCode(
-      variation_service
-          ? base::ToUpperASCII(variation_service->GetLatestCountry())
-          : std::string());
+  return GetCountryCodeFromVariations();
 }
 
 profile_metrics::BrowserProfileType ChromeAutofillClient::GetProfileType()
@@ -1039,7 +1039,6 @@ void ChromeAutofillClient::TriggerPersonalizationAndTrustSurveys(
         return kHatsSurveyTriggerAutofillPersonalizationAndTrustCreditCardFilled;
       case FillingProduct::kOneTimePassword:
         return kHatsSurveyTriggerAutofillPersonalizationAndTrustOneTimePasswordFilled;
-      case FillingProduct::kAtMemory:
       case FillingProduct::kNone:
       case FillingProduct::kMerchantPromoCode:
       case FillingProduct::kPasskey:
@@ -1164,12 +1163,7 @@ bool ChromeAutofillClient::IsAutocompleteEnabled() const {
 }
 
 bool ChromeAutofillClient::IsWalletPublicPassStorageEnabled() const {
-  account_settings::AccountSettingService* setting_service =
-      AccountSettingServiceFactory::GetForBrowserContext(GetProfile());
-  return setting_service &&
-         setting_service
-             ->GetBoolean(account_settings::kWalletPrivacyContextualSurfacing)
-             .value_or(false);
+  return autofill::IsWalletPublicPassStorageEnabled(GetProfile());
 }
 
 bool ChromeAutofillClient::IsPasswordManagerEnabled() const {
@@ -1194,9 +1188,25 @@ bool ChromeAutofillClient::IsContextSecure() const {
   //
   // TODO(crbug.com/41307071): Once passive mixed content and legacy TLS are
   // less common, just use IsSslCertificateValid().
-  return entry && entry->GetPageType() == content::PAGE_TYPE_NORMAL &&
-         entry->GetURL().SchemeIsCryptographic() &&
-         security_level != security_state::DANGEROUS;
+  if (!entry || entry->GetPageType() != content::PAGE_TYPE_NORMAL ||
+      !entry->GetURL().SchemeIsCryptographic() ||
+      security_level == security_state::DANGEROUS) {
+    return false;
+  }
+
+  // Documents that inherit their origin from a page reached by proceeding
+  // through a certificate interstitial (e.g. opener-written `about:blank`
+  // popups) do not inherit its `SSLStatus`, so the security level above does
+  // not reflect the certificate error. Check the host directly.
+  if (base::FeatureList::IsEnabled(
+          features::kAutofillBlockCertErrorExceptions) &&
+      chrome_security_state::HasCertErrorAllowException(
+          web_contents(),
+          web_contents()->GetPrimaryMainFrame()->GetLastCommittedOrigin())) {
+    return false;
+  }
+
+  return true;
 }
 
 LogManager* ChromeAutofillClient::GetCurrentLogManager() {
@@ -1249,6 +1259,18 @@ void ChromeAutofillClient::ShowTapjackingProtector(
   }
   autofill_tapjacking_protector_impl_->Show(authorization_type,
                                             std::move(callback));
+}
+
+bool ChromeAutofillClient::IsSoftKeyboardVisible() const {
+  if (!web_contents()) {
+    return false;
+  }
+  ui::ViewAndroid* view = web_contents()->GetNativeView();
+  if (!view) {
+    return false;
+  }
+  const ui::WindowAndroid* window = view->GetWindowAndroid();
+  return window && window->IsSoftKeyboardVisible(*view);
 }
 
 AutofillDialogController* ChromeAutofillClient::GetAutofillDialogController() {
@@ -1384,10 +1406,10 @@ void ChromeAutofillClient::NotifyIphFeatureUsed(
 
 ChromeAutofillClient::ChromeAutofillClient(content::WebContents* web_contents)
     : ContentAutofillClient(web_contents),
+      personal_context_notice_tracker_(GetProfile()->GetPrefs()),
       ablation_study_(g_browser_process->local_state()),
       identity_credential_delegate_(web_contents),
       otp_field_detector_(std::make_unique<OtpFieldDetector>(this)),
-      email_verifier_delegate_(std::make_unique<EmailVerifierDelegate>(this)),
       otp_phish_guard_delegate_(
           std::make_unique<ChromeOtpPhishGuardDelegate>(web_contents)) {
   // Initialize StrikeDatabase so its cache will be loaded and ready to use
@@ -1428,6 +1450,12 @@ ChromeAutofillClient::ChromeAutofillClient(content::WebContents* web_contents)
       std::make_unique<EmailVerificationControllerDesktop>(
           web_contents, std::move(open_evp_settings));
 #endif
+  // Safe: `email_verification_controller_` is declared before and outlives
+  // `email_verifier_delegate_`.
+  email_verifier_delegate_ = std::make_unique<EmailVerifierDelegate>(
+      this, base::BindRepeating(
+                &EmailVerificationController::GetBrandIconSize,
+                base::Unretained(email_verification_controller_.get())));
 
   if (actor::ActorKeyedService* actor_service =
           base::FeatureList::IsEnabled(features::kAutofillActorMode)
@@ -1611,6 +1639,32 @@ OtpFieldDetector* ChromeAutofillClient::GetOtpFieldDetector() {
 ChromeAutofillClient::OtpTabActivityObserver::OtpTabActivityObserver(
     ChromeAutofillClient* client)
     : content::WebContentsObserver(client->web_contents()), client_(*client) {}
+
+void ChromeAutofillClient::OtpTabActivityObserver::DidFinishNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (!client_->otp_coordinator_ ||
+      !navigation_handle->IsInPrimaryMainFrame() ||
+      !navigation_handle->HasCommitted() ||
+      navigation_handle->IsSameDocument() ||
+      !navigation_handle->IsServedFromBackForwardCache()) {
+    return;
+  }
+  // BFCache restores keep pre-existing cached forms without
+  // `ContentAutofillDriverFactory` resetting the driver; reconcile listening
+  // once the restored page has committed and updated `IsContextSecure()`.
+  client_->otp_coordinator_->ReconcileListeningState();
+}
+
+void ChromeAutofillClient::OtpTabActivityObserver::
+    DidChangeVisibleSecurityState() {
+  // Intentionally drop-only: avoids starting subscriptions for stale forms on
+  // reused frames during commits before driver reset and stays O(1) when idle
+  // (mid-page insecure-to-secure recovery waits for the next form parse or
+  // navigation).
+  if (client_->otp_coordinator_) {
+    client_->otp_coordinator_->StopListeningIfContextInsecure();
+  }
+}
 
 void ChromeAutofillClient::OtpTabActivityObserver::OnVisibilityChanged(
     content::Visibility visibility) {
@@ -1950,11 +2004,20 @@ void ChromeAutofillClient::OnActorTaskStateChange(actor::ActorTask& task) {
     return;
   }
 
+  std::string conversation_id;
+  if (task.source_info().conversation) {
+    switch (task.source_info().conversation->provider) {
+      case actor::TaskSourceInfo::Conversation::Provider::kGemini:
+        conversation_id = task.source_info().conversation->id;
+        break;
+    }
+  }
+
   // TODO(crbug.com/469428128): Evaluate whether
   // `actor::ActorTask::State::kCreated` state should enable the actor mode.
   GetActorAutofillManager()->OnActorTaskStateChanged(
       ActorAutofillManager::ActorTaskInfo{
-          .conversation_id = task.source_info().id.value_or(""),
+          .conversation_id = std::move(conversation_id),
           .task_id = task_id,
           .is_under_user_control = task.IsUnderUserControl(),
           .should_log_critical_actions =
@@ -1981,12 +2044,6 @@ void ChromeAutofillClient::OpenGmailForOtps() {
           GURL(kGmailUrl), ui::mojom::WindowOpenDisposition::kNewForegroundTab,
           ui::PAGE_TRANSITION_LINK),
       /*navigation_handle_callback=*/{});
-}
-
-bool ChromeAutofillClient::IsGlicEnabled() const {
-  return glic::GlicEnabling::IsEnabledForProfile(GetProfile()) &&
-         glic::GetGlicProviderSpec(GetProfile())
-             .SupportsFeature(glic::GlicFeature::kAutofill);
 }
 
 bool ChromeAutofillClient::IsGlicConsented() const {

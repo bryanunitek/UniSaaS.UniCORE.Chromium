@@ -24,7 +24,6 @@
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_aim_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
-#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_window_context.h"
 #include "chrome/browser/ui/webui/searchbox/omnibox_composebox_handler.h"
 #include "chrome/browser/ui/webui/searchbox/webui_omnibox_full_handler.h"
 #include "chrome/browser/ui/webui/searchbox/webui_omnibox_handler.h"
@@ -80,14 +79,14 @@ void OmniboxPopupWindowSession::CreatePopupHandler(
     mojo::PendingRemote<omnibox_popup::mojom::Page> page,
     mojo::PendingReceiver<omnibox_popup::mojom::PageHandler> handler) {
   BindPopupHandler(std::move(page), std::move(handler));
-  NotifyPopupHandlerReady();
+  SetPopupHandlerReady();
 }
 
 void OmniboxPopupWindowSession::CreatePopupAimHandler(
     mojo::PendingRemote<omnibox_popup_aim::mojom::Page> page,
     mojo::PendingReceiver<omnibox_popup_aim::mojom::PageHandler> handler) {
   popup_aim_handler_ = std::make_unique<OmniboxPopupAimHandler>(
-      std::move(handler), std::move(page));
+      std::move(handler), std::move(page), &*web_contents_);
   popup_aim_handler_->set_embedder(owner_->embedder());
 }
 
@@ -95,29 +94,13 @@ void OmniboxPopupWindowSession::CreateComposeboxHandler(
     mojo::PendingReceiver<composebox::mojom::PageHandler> handler,
     mojo::PendingRemote<searchbox::mojom::Page> searchbox_page,
     mojo::PendingReceiver<searchbox::mojom::PageHandler> searchbox_handler) {
-  composebox_handler_ = std::make_unique<OmniboxComposeboxHandler>(
-      std::move(handler), std::move(searchbox_handler),
-      std::move(searchbox_page), &*profile_, &*web_contents_,
-      base::BindRepeating(
-          &OmniboxPopupWindowSession::GetOrCreateContextualSessionHandle,
-          base::Unretained(this)),
-      base::BindRepeating(
-          &OmniboxPopupWindowSession::ClearContextualSessionHandle,
-          base::Unretained(this)));
-  if (omnibox::IsDynamicAimFulfillmentEnabledForOmnibox()) {
-    composebox_handler_->EnableDynamicAimFulfillment();
-  }
-
-  // The composebox page handler receives the embedded permission prompt
-  // calls, so it is the one that tells the window's delegate about them.
-  composebox_handler_->set_delegate(
-      OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(&*web_contents_)
-          ->searchbox_delegate());
+  BindComposeboxHandler(std::move(handler), std::move(searchbox_page),
+                        std::move(searchbox_handler));
+  NotifyComposeboxHandlerReady();
 }
 
 void OmniboxPopupWindowSession::CreateHandlersFor(
-    omnibox_popup::mojom::WindowSessionClient& client,
-    bool notify_popup_handler_ready) {
+    omnibox_popup::mojom::WindowSessionClient& client) {
   mojo::PendingRemote<searchbox::mojom::PageHandler> searchbox_handler;
   mojo::PendingReceiver<searchbox::mojom::Page> searchbox_page;
   CreateOmniboxHandler(searchbox_page.InitWithNewPipeAndPassRemote(),
@@ -132,13 +115,11 @@ void OmniboxPopupWindowSession::CreateHandlersFor(
   mojo::PendingReceiver<omnibox_popup::mojom::Page> popup_page;
   BindPopupHandler(popup_page.InitWithNewPipeAndPassRemote(),
                    popup_handler.InitWithNewPipeAndPassReceiver());
-  client.BindWindowSession(std::move(searchbox_handler),
-                           std::move(searchbox_page), std::move(popup_handler),
-                           std::move(popup_page));
-  if (notify_popup_handler_ready) {
-    // After the page's ends of the pipes are on their way to it.
-    NotifyPopupHandlerReady();
-  }
+  client.BindWindowSession(
+      std::move(searchbox_handler), std::move(searchbox_page),
+      std::move(popup_handler), std::move(popup_page),
+      base::BindOnce(&OmniboxPopupWindowSession::SetPopupHandlerReady,
+                     weak_factory_.GetWeakPtr()));
 }
 
 void OmniboxPopupWindowSession::CreateHandlersFor(
@@ -148,9 +129,9 @@ void OmniboxPopupWindowSession::CreateHandlersFor(
   mojo::PendingRemote<composebox::mojom::PageHandler> composebox_handler;
   mojo::PendingRemote<searchbox::mojom::PageHandler> searchbox_handler;
   mojo::PendingReceiver<searchbox::mojom::Page> searchbox_page;
-  CreateComposeboxHandler(composebox_handler.InitWithNewPipeAndPassReceiver(),
-                          searchbox_page.InitWithNewPipeAndPassRemote(),
-                          searchbox_handler.InitWithNewPipeAndPassReceiver());
+  BindComposeboxHandler(composebox_handler.InitWithNewPipeAndPassReceiver(),
+                        searchbox_page.InitWithNewPipeAndPassRemote(),
+                        searchbox_handler.InitWithNewPipeAndPassReceiver());
   mojo::PendingRemote<omnibox_popup_aim::mojom::PageHandler> aim_handler;
   mojo::PendingReceiver<omnibox_popup_aim::mojom::Page> aim_page;
   CreatePopupAimHandler(aim_page.InitWithNewPipeAndPassRemote(),
@@ -159,51 +140,8 @@ void OmniboxPopupWindowSession::CreateHandlersFor(
                            std::move(composebox_handler),
                            std::move(searchbox_handler),
                            std::move(searchbox_page));
-}
-
-void OmniboxPopupWindowSession::AttachToWindow(
-    const OmniboxPopupWindowContext& context) {
-  OmniboxController* omnibox_controller = context.omnibox_controller;
-  if (omnibox_handler_) {
-    // The full WebUI popup's handler is bound to one window.
-    CHECK(!omnibox::ShouldUseWebUIOmniboxFullHandler());
-    static_cast<WebuiOmniboxHandler*>(omnibox_handler_.get())
-        ->AttachToOmniboxController(omnibox_controller);
-  }
-  if (popup_handler_) {
-    popup_handler_->AttachToOmniboxController(omnibox_controller);
-  }
-  if (composebox_handler_) {
-    static_cast<OmniboxComposeboxHandler*>(composebox_handler_.get())
-        ->AttachToOmniboxController(omnibox_controller);
-    composebox_handler_->set_delegate(context.searchbox_delegate);
-  }
-}
-
-void OmniboxPopupWindowSession::DetachFromWindow() {
-  if (omnibox_handler_) {
-    // The full WebUI popup's handler is bound to one window.
-    CHECK(!omnibox::ShouldUseWebUIOmniboxFullHandler());
-    static_cast<WebuiOmniboxHandler*>(omnibox_handler_.get())
-        ->DetachFromOmniboxController();
-  }
-  if (popup_handler_) {
-    popup_handler_->DetachFromOmniboxController();
-  }
-  if (composebox_handler_) {
-    static_cast<OmniboxComposeboxHandler*>(composebox_handler_.get())
-        ->DetachFromOmniboxController();
-    composebox_handler_->set_delegate(nullptr);
-  }
-  if (popup_aim_handler_) {
-    popup_aim_handler_->clear_cached_draft_text();
-  }
-  // Attachments and tab context in the session come from the old window.
-  ClearContextualSessionHandle();
-}
-
-void OmniboxPopupWindowSession::ResetOmniboxHandler() {
-  omnibox_handler_.reset();
+  // After the page's ends of the pipes are on their way to it.
+  NotifyComposeboxHandlerReady();
 }
 
 bool OmniboxPopupWindowSession::CanMoveToAnotherWindow() const {
@@ -278,18 +216,49 @@ void OmniboxPopupWindowSession::BindPopupHandler(
   popup_handler_->set_embedder(owner_->embedder());
 }
 
-void OmniboxPopupWindowSession::NotifyPopupHandlerReady() {
+void OmniboxPopupWindowSession::SetPopupHandlerReady() {
   CHECK(popup_handler_);
+  is_popup_handler_ready_ = true;
   auto* omnibox_controller =
       OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(&*web_contents_)
           ->get_omnibox_controller();
   CHECK(omnibox_controller);
   if (omnibox_controller->edit_model()) {
     if (auto* popup_view = omnibox_controller->edit_model()->popup_view()) {
-      // Notify the popup view after `popup_handler_` is assigned so
-      // `GetPopupHandler()` is valid during synchronous `OnPopupHandlerReady()`
-      // callbacks.
+      // Notify the popup view after `is_popup_handler_ready_` is set so
+      // `is_popup_handler_ready()` and `popup_handler()` are valid during
+      // synchronous `OnPopupHandlerReady()` callbacks.
       popup_view->OnPopupHandlerReady();
     }
   }
+}
+
+void OmniboxPopupWindowSession::BindComposeboxHandler(
+    mojo::PendingReceiver<composebox::mojom::PageHandler> handler,
+    mojo::PendingRemote<searchbox::mojom::Page> searchbox_page,
+    mojo::PendingReceiver<searchbox::mojom::PageHandler> searchbox_handler) {
+  composebox_handler_ = std::make_unique<OmniboxComposeboxHandler>(
+      std::move(handler), std::move(searchbox_handler),
+      std::move(searchbox_page), &*profile_, &*web_contents_,
+      base::BindRepeating(
+          &OmniboxPopupWindowSession::GetOrCreateContextualSessionHandle,
+          base::Unretained(this)),
+      base::BindRepeating(
+          &OmniboxPopupWindowSession::ClearContextualSessionHandle,
+          base::Unretained(this)));
+  if (omnibox::IsDynamicAimFulfillmentEnabledForOmnibox()) {
+    composebox_handler_->EnableDynamicAimFulfillment();
+  }
+
+  // The composebox page handler receives the embedded permission prompt
+  // calls, so it is the one that tells the window's delegate about them.
+  composebox_handler_->set_delegate(
+      OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(&*web_contents_)
+          ->searchbox_delegate());
+}
+
+void OmniboxPopupWindowSession::NotifyComposeboxHandlerReady() {
+  CHECK(composebox_handler_);
+  OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(&*web_contents_)
+      ->NotifyComposeboxHandlerReady();
 }

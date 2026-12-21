@@ -100,6 +100,7 @@
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/split_tabs/split_update_type.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/pinned_tab_collection.h"
@@ -492,7 +493,6 @@ TabStripModel::TabStripModel(TabStripModelDelegate* delegate,
   if (group_model_factory) {
     group_model_ = group_model_factory->Create();
   }
-  scrubbing_metrics_.Init();
 }
 
 TabStripModel::~TabStripModel() {
@@ -1288,8 +1288,6 @@ void TabStripModel::ActivateTab(tabs::TabInterface* tab,
       << "Tab does not belong to this TabStripModel.";
 
   TRACE_EVENT0("ui", "TabStripModel::ActivateTab");
-
-  scrubbing_metrics_.IncrementPressCount(user_gesture);
 
   tabs::TabStripModelSelectionState new_model = selection_model_;
   SetSelectedTab(new_model, tab);
@@ -2265,7 +2263,7 @@ void TabStripModel::UpdateSplitRatio(split_tabs::SplitTabId split_id,
 
 void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
                                      tabs::TabHandle update_tab,
-                                     SplitUpdateType update_type) {
+                                     split_tabs::SplitUpdateType update_type) {
   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
 
   tabs::TabInterface* split_tab_ptr = split_tab.Get();
@@ -2279,7 +2277,7 @@ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
   // Show the deletion dialog if the group is being deleted. In `kSwap` case the
   // group should be retained for the `update_tab` since the active tab will
   // be swapped with it into the group.
-  if (update_type == SplitUpdateType::kReplace &&
+  if (update_type == split_tabs::SplitUpdateType::kReplace &&
       update_tab_ptr->GetGroup().has_value() &&
       group_model_->GetTabGroup(update_tab_ptr->GetGroup().value())
               ->tab_count() == 1) {
@@ -3039,7 +3037,7 @@ void TabStripModel::NotifyTabGroupClosed(const tab_groups::TabGroupId& group) {
   TabGroupChange change(
       this, group,
       TabGroupChange::CloseChange(
-          TabGroupChange::TabGroupClosureReason::kGroupClosed, nullptr));
+          TabGroupChange::TabGroupClosureReason::kGroupClosed));
   for (auto& observer : observers_) {
     observer.OnTabGroupChanged(change);
   }
@@ -3052,8 +3050,7 @@ void TabStripModel::NotifyTabGroupDetached(
   TabGroupChange change(
       this, group_collection->GetTabGroupId(),
       TabGroupChange::CloseChange(
-          TabGroupChange::TabGroupClosureReason::kDetachedToAnotherTabstrip,
-          group_collection));
+          TabGroupChange::TabGroupClosureReason::kDetachedToAnotherTabstrip));
   for (auto& observer : observers_) {
     observer.OnTabGroupChanged(change);
   }
@@ -3427,13 +3424,18 @@ bool TabStripModel::IsContextMenuCommandEnabled(
 }
 
 bool TabStripModel::IsContextMenuCommandEnabled(
-    int context_index,
+    tabs::TabInterface* context_tab,
     ContextMenuCommand command_id) const {
-  if (!ContainsIndex(context_index)) {
-    return false;
-  }
-  return IsContextMenuCommandEnabled(GetTabAtIndex(context_index)->GetHandle(),
-                                     command_id);
+  return IsContextMenuCommandEnabled(
+      context_tab ? context_tab->GetHandle() : tabs::TabHandle::Null(),
+      command_id);
+}
+
+void TabStripModel::ExecuteContextMenuCommand(tabs::TabInterface* context_tab,
+                                              ContextMenuCommand command_id) {
+  ExecuteContextMenuCommand(
+      context_tab ? context_tab->GetHandle() : tabs::TabHandle::Null(),
+      command_id);
 }
 
 void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
@@ -3948,15 +3950,6 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
   }
 }
 
-void TabStripModel::ExecuteContextMenuCommand(int context_index,
-                                              ContextMenuCommand command_id) {
-  if (!ContainsIndex(context_index)) {
-    return;
-  }
-  ExecuteContextMenuCommand(GetTabAtIndex(context_index)->GetHandle(),
-                            command_id);
-}
-
 void TabStripModel::AddToNewGroupFromTab(tabs::TabHandle context_tab) {
   tabs::TabInterface* context_tab_ptr = context_tab.Get();
   if (!context_tab_ptr ||
@@ -4236,7 +4229,7 @@ void TabStripModel::ExecuteCloseTabsCommand(
 }
 
 bool TabStripModel::WillContextMenuMuteSites(tabs::TabHandle context_tab) {
-  return !AreAllSitesMuted(GetTabsForCommand(context_tab));
+  return !AreAllTabsEffectivelyMuted(GetTabsForCommand(context_tab));
 }
 
 bool TabStripModel::WillContextMenuPin(tabs::TabHandle context_tab) {
@@ -4780,6 +4773,14 @@ tabs::TabInterface* TabStripModel::GetTabForWebContents(
   return GetTabAtIndex(GetIndexOfWebContents(contents));
 }
 
+void TabStripModel::NotifyTabCloseCancelled(
+    tabs::TabHandle tab,
+    TabStripModelObserver::TabCloseCancelReason reason) {
+  for (auto& observer : observers_) {
+    observer.OnTabCloseCancelled(tab, reason);
+  }
+}
+
 void TabStripModel::CloseTabs(base::span<content::WebContents* const> items,
                               uint32_t close_types) {
   std::vector<content::WebContents*> filtered_items;
@@ -4788,9 +4789,9 @@ void TabStripModel::CloseTabs(base::span<content::WebContents* const> items,
     if (IsTabClosable(tab)) {
       filtered_items.push_back(contents);
     } else {
-      for (auto& observer : observers_) {
-        observer.OnTabCloseCancelled(tab->GetHandle());
-      }
+      NotifyTabCloseCancelled(
+          tab->GetHandle(),
+          TabStripModelObserver::TabCloseCancelReason::kDeniedByPolicy);
     }
   }
 
@@ -5434,9 +5435,10 @@ void TabStripModel::RemoveSplitImpl(
   NotifySplitTabRemoved(split_id, tab_handles, reason);
 }
 
-void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
-                                         tabs::TabHandle update_tab,
-                                         SplitUpdateType update_type) {
+void TabStripModel::UpdateTabInSplitImpl(
+    tabs::TabHandle split_tab,
+    tabs::TabHandle update_tab,
+    split_tabs::SplitUpdateType update_type) {
   tabs::TabInterface* split_tab_ptr = split_tab.Get();
   tabs::TabInterface* update_tab_ptr = update_tab.Get();
   CHECK(split_tab_ptr);
@@ -5484,7 +5486,7 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
                   SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated);
 
   const int update_index = GetIndexOfTab(update_tab_ptr);
-  if (update_type == SplitUpdateType::kReplace) {
+  if (update_type == split_tabs::SplitUpdateType::kReplace) {
     const int split_index = GetIndexOfTab(split_tab_ptr);
     MoveTabToIndexImpl(update_index, split_index, split_tab_ptr->GetGroup(),
                        split_tab_ptr->IsPinned(),
@@ -6378,7 +6380,27 @@ void TabStripModel::MoveTabsWithNotifications(
   }
 }
 
-// Sets the sound content setting for each site for `tabs`.
+// Sets the sound content setting for each site for `tabs` and reconciles any
+// per-tab mute overrides (such as those set by extensions via `chrome.tabs`,
+// AppleScript, or the tab-strip audio indicator).
+//
+// Chrome's default desktop UI only exposes site-level "Mute site" / "Unmute
+// site" actions, while per-tab mute states override site rules in
+// `SoundContentSettingObserver`. `WillContextMenuMuteSites()` therefore
+// reflects a tab's per-tab state when one is set, flipping the menu action so
+// users can always recover from a per-tab mute or unmute:
+//
+//   * If the site already matches `mute` (for example, a tab was muted by an
+//     extension or AppleScript while its site is unmuted and the user picks
+//     "Unmute site", or a tab was unmuted while its site is muted and the user
+//     picks "Mute site"), leave `HostContentSettingsMap` untouched and only
+//     clear that tab's per-tab override so it follows the site rule again.
+//   * If the site does not match `mute` (normal site muting/unmuting, or when
+//     a tab has a per-tab override that already agrees with the site setting),
+//     update `HostContentSettingsMap` first and then clear any remaining
+//     per-tab override on that tab so `SoundContentSettingObserver` cannot
+//     ignore the user's action (as it otherwise would for extension,
+//     AppleScript, or audio-indicator mutes).
 void TabStripModel::SetSitesMuted(const std::vector<tabs::TabHandle>& tabs,
                                   bool mute) const {
   for (tabs::TabHandle handle : tabs) {
@@ -6398,10 +6420,14 @@ void TabStripModel::SetSitesMuted(const std::vector<tabs::TabHandle>& tabs,
 
     if (url.SchemeIs(content::kChromeUIScheme)) {
       // chrome:// URLs don't have content settings but can be muted, so just
-      // mute the WebContents.
+      // mute the WebContents. This also clears any per-tab override (e.g.
+      // from an extension or AppleScript).
       SetTabAudioMuted(web_contents, mute,
                        TabMutedReason::kContentSettingChrome, std::string());
-    } else {
+      continue;
+    }
+
+    if (IsSiteMuted(handle) != mute) {
       Profile* profile =
           Profile::FromBrowserContext(web_contents->GetBrowserContext());
       HostContentSettingsMap* map =
@@ -6412,6 +6438,7 @@ void TabStripModel::SetSitesMuted(const std::vector<tabs::TabHandle>& tabs,
       // The goal is to only add the site URL to the exception list if
       // the request behavior differs from the default value or if there is an
       // existing less specific rule (i.e. wildcards) in the exception list.
+      bool needs_explicit_setting = true;
       if (!profile->IsPrimaryOTRProfileWithRegularParent()) {
         // Using default setting value below clears the setting from the
         // exception list for the site URL if it exists.
@@ -6419,16 +6446,38 @@ void TabStripModel::SetSitesMuted(const std::vector<tabs::TabHandle>& tabs,
                                            CONTENT_SETTING_DEFAULT);
 
         // If the current setting matches the desired setting after clearing the
-        // site URL from the exception list we can simply skip otherwise we
+        // site URL from the exception list we can simply skip; otherwise we
         // will add the site URL to the exception list.
         if (setting ==
             map->GetContentSetting(url, url, ContentSettingsType::SOUND)) {
-          continue;
+          needs_explicit_setting = false;
         }
       }
-      // Adds the site URL to the exception list for the setting.
-      map->SetContentSettingDefaultScope(url, url, ContentSettingsType::SOUND,
-                                         setting);
+      if (needs_explicit_setting) {
+        // Adds the site URL to the exception list for the setting.
+        map->SetContentSettingDefaultScope(url, url, ContentSettingsType::SOUND,
+                                           setting);
+      }
+    }
+
+    // Clear any per-tab mute override on this tab, resetting it to follow site
+    // rules via `TabMutedReason::kContentSetting`. Done after updating
+    // `HostContentSettingsMap` so clearing an exception to
+    // `CONTENT_SETTING_DEFAULT` above cannot transiently flip the tab's mute
+    // state before the final setting is written, and so we skip a redundant
+    // call when `SoundContentSettingObserver` already updated the tab.
+    //
+    // Pass `IsSiteMuted(handle)` rather than `mute` so the tab's audio state
+    // always matches the effective site content setting even when
+    // `HostContentSettingsMap::SetContentSettingDefaultScope()` could not apply
+    // `mute` (for example, on `about:blank` or `data:` URLs without valid
+    // content-setting patterns, or when a higher-precedence provider such as
+    // `chrome.contentSettings.sound` shadows user prefs).
+    tab = handle.Get();
+    if (tab && static_cast<tabs::TabModel*>(tab)->owning_model() == this &&
+        HasTabMuteOverride(handle)) {
+      SetTabAudioMuted(tab->GetContents(), IsSiteMuted(handle),
+                       TabMutedReason::kContentSetting, std::string());
     }
   }
 }

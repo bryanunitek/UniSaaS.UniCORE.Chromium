@@ -74,12 +74,9 @@
 #if BUILDFLAG(ENABLE_PDF)
 // GN doesn't understand buildflags, erroring on Android builds
 #include "components/pdf/browser/pdf_document_helper.h"  // nogncheck
-#include "components/pdf/common/constants.h"             // nogncheck
 #endif  // BUILDFLAG(ENABLE_PDF)
 
 namespace {
-
-constexpr char kApcDebuggingExtensionId[] = "bbnmkciocedkjdlapchelmdflhahacpa";
 
 #if BUILDFLAG(ENABLE_PDF)
 constexpr size_t kBytesPerMegabyte = 1'000'000;
@@ -223,19 +220,6 @@ void RequestAxTreeSnapshotForModelPrototyping(
 }
 
 #if BUILDFLAG(ENABLE_PDF)
-// Returns the PDFHelper associated with the given web contents. Returns nullptr
-// if one does not exist.
-pdf::PDFDocumentHelper* MaybeGetFullPagePdfHelper(
-    content::WebContents* contents) {
-  // MIME type associated with `contents` must be `application/pdf` for a
-  // full-page PDF.
-  if (contents->GetContentsMimeType() != pdf::kPDFMimeType) {
-    return nullptr;
-  }
-
-  return pdf::PDFDocumentHelper::MaybeGetForWebContents(*contents);
-}
-
 void OnRequestPdfBytesForModelPrototyping(
     AiDataKeyedService::AiDataCallback continue_callback,
     pdf::mojom::PdfListener::GetPdfBytesStatus status,
@@ -260,7 +244,8 @@ void RequestPdfBytesForModelPrototyping(
   TRACE_EVENT0("browser", "RequestPdfBytesForModelPrototyping");
   CHECK(web_contents, base::NotFatalUntil::M161);
 
-  pdf::PDFDocumentHelper* pdf_helper = MaybeGetFullPagePdfHelper(web_contents);
+  pdf::PDFDocumentHelper* pdf_helper =
+      pdf::PDFDocumentHelper::MaybeGetForFullPagePdf(*web_contents);
   if (!pdf_helper) {
     std::move(continue_callback)
         .Run(std::make_optional<AiDataKeyedService::BrowserData>());
@@ -707,9 +692,6 @@ bool AiDataKeyedService::IsExtensionAllowlistedForData(
            "fiamdfnbelfkjlacoaeiclobkdmckaoa",
            // https://issues.chromium.org/427296150
            "mofldjifenhadohlkkngamgbifiofbnd",
-           // APC Debugging Extension.
-           // https://issues.chromium.org/555303047
-           kApcDebuggingExtensionId,
            // https://issues.chromium.org/566080608
            "akhddpkcbapcpnggmmkmgncjndcfjnko"});
   if (kHardcodedAllowlistedExtensions.contains(extension_id)) {
@@ -757,12 +739,6 @@ bool AiDataKeyedService::IsExtensionAllowlistedForActions(
 
 bool AiDataKeyedService::IsExtensionAllowlistedForStable(
     const std::string& extension_id) {
-  // APC debugging must work on the same Stable pages that users encounter.
-  if (extension_id == kApcDebuggingExtensionId) {
-    return true;
-  }
-
-  // Other extensions still require --experimental-ai-stable-channel.
   auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch(::switches::kExperimentalAiStableChannel)) {
     return false;

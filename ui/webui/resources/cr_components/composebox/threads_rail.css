@@ -4,10 +4,7 @@
 
 /* #css_wrapper_metadata_start
  * #type=style-lit
- * #import=//resources/cr_elements/cr_shared_style_lit.css.js
- * #import=//resources/cr_elements/cr_icons_lit.css.js
  * #scheme=relative
- * #include=cr-shared-style-lit cr-icons-lit
  * #css_wrapper_metadata_end */
 
 :host {
@@ -60,6 +57,13 @@ cr-icon-button {
   pointer-events: var(--lhs-folded-pointer-events, auto);
 }
 
+cr-icon-button[data-multicolor] {
+  --cr-icon-button-fill-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: var(--threads-rail-icon-size) var(--threads-rail-icon-size);
+}
+
 #logoButton {
   --cr-icon-button-fill-color: transparent;
   --cr-icon-button-icon-size: 26px;
@@ -77,5 +81,11 @@ cr-icon-button {
   #logoButton {
     --cr-icon-image:
         url(chrome://resources/cr_components/searchbox/icons/google_g_gradient.svg);
+  }
+
+  /* Suppress cr-icon-button's ButtonText #maskedImage overlay so the
+   * full-color multicolor background-image remains visible. */
+  cr-icon-button[data-multicolor] {
+    --cr-icon-image: linear-gradient(transparent, transparent);
   }
 }

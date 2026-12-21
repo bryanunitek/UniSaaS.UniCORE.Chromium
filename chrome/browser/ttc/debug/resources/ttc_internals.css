@@ -277,13 +277,123 @@ button:hover {
   min-height: var(--control-height);
 }
 
+.card-description {
+  color: var(--idle);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: -4px 0 12px;
+}
+
 .empty-message {
   color: var(--idle);
   padding: 8px 0 4px;
 }
 
+/* Wide tables scroll inside their card instead of spilling out of it. The
+ * tables adapt their columns to the width of this container. */
+.table-scroll {
+  container: table-scroll / inline-size;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Scrollbar under the plot. The thumb is the visible window; its width shows
+ * how much of the session is in view. */
+.timeline-scrollbar {
+  background: var(--idle-bg);
+  border-radius: 6px;
+  cursor: pointer;
+  height: 12px;
+  margin-top: 6px;
+  position: relative;
+  touch-action: none;
+}
+
+.timeline-scrollbar:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 2px;
+}
+
+.timeline-scrollbar .thumb {
+  background: #9aa0a6;
+  border-radius: 6px;
+  bottom: 0;
+  cursor: grab;
+  position: absolute;
+  top: 0;
+}
+
+.timeline-scrollbar .thumb:hover,
+.timeline-scrollbar .thumb.dragging {
+  background: #5f6368;
+}
+
+.timeline-scrollbar .thumb.dragging {
+  cursor: grabbing;
+}
+
+.timeline-scrollbar.full .thumb {
+  background: #dadce0;
+  cursor: default;
+}
+
+.timeline-controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.timeline-controls button {
+  min-width: var(--control-height);
+  padding: 0 10px;
+}
+
+.timeline-controls .icon {
+  font-size: 12px;
+}
+
+#zoom-label {
+  line-height: var(--control-height);
+  min-width: 56px;
+  text-align: center;
+}
+
 .card-header h2 {
   margin: 0;
+}
+
+#timeline {
+  cursor: grab;
+  display: block;
+  height: 320px;
+  /* Vertical touch scrolling still scrolls the page; horizontal drags pan. */
+  touch-action: pan-y;
+  width: 100%;
+}
+
+.tooltip {
+  background: #202124;
+  border-radius: 4px;
+  color: white;
+  font-size: 12px;
+  max-width: 360px;
+  padding: 4px 8px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+}
+
+.columns {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.columns .card {
+  margin-top: 0;
+  min-width: 0;
 }
 
 #session-id {
@@ -303,6 +413,245 @@ td {
   vertical-align: top;
 }
 
+th {
+  border-bottom-color: var(--border);
+  color: var(--idle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+td.status-ok {
+  color: var(--ok);
+}
+
+td.status-no_response,
+td.status-no_audio {
+  color: var(--err);
+}
+
+td.status-interrupted,
+td.status-open {
+  color: var(--warn);
+}
+
+td.status-error,
+td.status-rejected,
+td.effect-no_effect {
+  color: var(--err);
+  font-weight: 500;
+}
+
+td.effect-verified {
+  color: var(--ok);
+}
+
+td.status-running,
+td.status-pending,
+td.effect-checking {
+  color: var(--warn);
+}
+
+td button {
+  margin: 0 4px 0 0;
+  min-height: 26px;
+  padding: 0 8px;
+}
+
+/* Data tables: fixed column widths, one line per cell. Long values are
+ * truncated (full text in the tooltip or the expanded row) and narrow pages
+ * scroll the table sideways rather than squeezing columns. */
+#turns,
+#tool-calls {
+  table-layout: fixed;
+}
+
+/* Column widths below include the cell padding, and the flexible column
+ * (audio, arguments or target) gets whatever the fixed columns leave. */
+#turns th,
+#tool-calls th {
+  box-sizing: border-box;
+}
+
+/* The audio column takes the space left by the fixed columns (696px), and at
+ * least 128px for its buttons. */
+#turns {
+  min-width: 824px;
+}
+
+/* The arguments column takes the space left by the fixed columns (804px), and
+ * at least 166px. */
+#tool-calls {
+  min-width: 970px;
+}
+
+#turns th,
+#turns td,
+#tool-calls th,
+#tool-calls tr.summary td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#turns th:nth-child(1) { width: 40px; }
+
+#turns th:nth-child(2) { width: 96px; }
+
+#turns th:nth-child(3) { width: 96px; }
+
+#turns th:nth-child(4) { width: 120px; }
+
+#turns th:nth-child(5) { width: 100px; }
+
+#turns th:nth-child(6) { width: 92px; }
+
+#turns th:nth-child(7) { width: 64px; }
+
+#turns th:nth-child(8) { width: 88px; }
+
+#turns th:nth-child(9) { width: auto; }
+
+#tool-calls th:nth-child(1) { width: 48px; }
+
+#tool-calls th:nth-child(2) { width: 72px; }
+
+#tool-calls th:nth-child(3) { width: 132px; }
+
+#tool-calls th:nth-child(4) { width: auto; }
+
+#tool-calls th:nth-child(5) { width: 200px; }
+
+#tool-calls th:nth-child(6) { width: 104px; }
+
+#tool-calls th:nth-child(7) { width: 96px; }
+
+#tool-calls th:nth-child(8) { width: 64px; }
+
+#tool-calls th:nth-child(9) { width: 88px; }
+
+/* Narrow cards drop the arguments and duration columns, which the expanded
+ * row shows too, and let the target take the remaining space (484px fixed,
+ * target at least 126px). */
+@container table-scroll (max-width: 969px) {
+  #tool-calls {
+    min-width: 610px;
+  }
+
+  #tool-calls th:nth-child(4),
+  #tool-calls tr.summary td:nth-child(4),
+  #tool-calls th:nth-child(8),
+  #tool-calls tr.summary td:nth-child(8) {
+    display: none;
+  }
+
+  #tool-calls th:nth-child(1) { width: 44px; }
+  #tool-calls th:nth-child(3) { width: 112px; }
+  #tool-calls th:nth-child(5) { width: auto; }
+  #tool-calls th:nth-child(6) { width: 88px; }
+  #tool-calls th:nth-child(7) { width: 88px; }
+  #tool-calls th:nth-child(9) { width: 80px; }
+}
+
+/* Numbers line up on the right. */
+#turns th:nth-child(1),
+#turns td:nth-child(1),
+#turns th:nth-child(n+3):nth-child(-n+8),
+#turns td:nth-child(n+3):nth-child(-n+8),
+#tool-calls th:nth-child(1),
+#tool-calls tr.summary td:nth-child(1),
+#tool-calls th:nth-child(2),
+#tool-calls tr.summary td:nth-child(2),
+#tool-calls th:nth-child(8),
+#tool-calls tr.summary td:nth-child(8) {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.transcript {
+  max-height: 280px;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+
+/* One line per utterance, reply or tool call: time, speaker, text. */
+.transcript .line {
+  align-items: baseline;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 52px 72px minmax(0, 1fr);
+  line-height: 1.45;
+  padding: 4px 0;
+}
+
+.transcript .line + .line {
+  border-top: 1px solid #f1f3f4;
+}
+
+.transcript .time {
+  color: var(--idle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.transcript .who {
+  color: var(--idle);
+  font-weight: 500;
+}
+
+.transcript .line.model .who {
+  color: #1967d2;
+}
+
+.transcript .line.tool .who {
+  color: #007b83;
+}
+
+.transcript .tool-line {
+  background: none;
+  border: none;
+  color: inherit;
+  display: block;
+  font: inherit;
+  line-height: inherit;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript .tool-line:hover {
+  background: none;
+  text-decoration: underline;
+}
+
+.transcript .tool-line .mono {
+  color: var(--idle);
+  font-size: 12px;
+}
+
+.transcript .tool-status {
+  font-size: 12px;
+}
+
+.tool-status.status-ok {
+  color: var(--ok);
+}
+
+.tool-status.status-error,
+.tool-status.status-rejected {
+  color: var(--err);
+}
+
+.tool-status.status-interrupted,
+.tool-status.status-running,
+.tool-status.status-pending {
+  color: var(--warn);
+}
+
 .events {
   font-size: 12px;
   max-height: 220px;
@@ -313,6 +662,10 @@ td {
 
 .events .error {
   color: var(--err);
+}
+
+.events .warning {
+  color: var(--warn);
 }
 
 /* Problems */
@@ -396,6 +749,13 @@ button.chip {
   font-size: 12px;
 }
 
+.problem button {
+  font-size: 12px;
+  margin: 6px 6px 0 0;
+  min-height: 26px;
+  padding: 0 8px;
+}
+
 .kv {
   font-size: 12px;
   margin-top: 4px;
@@ -417,6 +777,107 @@ button.chip {
   white-space: pre-wrap;
 }
 
+/* Tool calls */
+
+#tool-calls tbody tr.summary {
+  cursor: pointer;
+}
+
+#tool-calls tbody tr.summary:hover {
+  background: #f8f9fa;
+}
+
+#tool-calls tbody tr.selected {
+  outline: 2px solid #1a73e8;
+}
+
+/* The row's id, as a button that shows and hides the row's details. */
+#tool-calls .disclosure {
+  background: none;
+  border: none;
+  border-radius: 2px;
+  color: inherit;
+  display: inline;
+  font: inherit;
+  line-height: inherit;
+  margin: 0;
+  min-height: 0;
+  padding: 0;
+}
+
+#tool-calls .disclosure:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 2px;
+}
+
+#tool-calls td.args {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 12px;
+}
+
+/* Tab title truncates; the visibility pill always stays whole. The table
+ * sizes its columns to their content, so the title needs a width limit to
+ * truncate. */
+.tab-target {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tab-title {
+  flex: 0 1 auto;
+  max-width: 240px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#tool-calls tr.expanded td {
+  background: #f8f9fa;
+}
+
+.tab-flag {
+  border-radius: 8px;
+  flex: none;
+  font-size: 11px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.tab-flag.visible {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.tab-flag.hidden {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.tab-flag.inactive {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.steps {
+  font-family: 'Roboto Mono', monospace;
+  font-size: 11px;
+  margin: 2px 0 0;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-left: 16px;
+}
+
+
+/* Narrow pages: stack the Turns and Transcript cards and tighten spacing. */
+@container page (max-width: 1100px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @container page (max-width: 720px) {
   .arrow {
     display: none;
@@ -429,5 +890,9 @@ button.chip {
 
   .card {
     padding: 12px;
+  }
+
+  #timeline {
+    height: 280px;
   }
 }

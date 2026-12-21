@@ -56,7 +56,8 @@ class PaymentsWindowManager {
     ~Vcn3dsAuthenticationResponse();
 
     // The result of the VCN 3DS authentication.
-    Vcn3dsAuthenticationResult result;
+    Vcn3dsAuthenticationResult result =
+        Vcn3dsAuthenticationResult::kAuthenticationFailed;
 
     // CreditCard representation of the data returned in the response of the
     // UnmaskCardRequest after a VCN 3DS authentication has completed. Only
@@ -128,7 +129,10 @@ class PaymentsWindowManager {
 
   // The contextual data required for the BNPL flow.
   struct BnplContext {
-    BnplContext();
+    // `issuer_id` has no meaningful default, so callers must always provide
+    // it.
+    BnplContext() = delete;
+    explicit BnplContext(BnplIssuer::IssuerId issuer_id);
     BnplContext(BnplContext&&);
     BnplContext& operator=(BnplContext&&);
     ~BnplContext();

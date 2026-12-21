@@ -247,6 +247,14 @@ BASE_DECLARE_FEATURE(kCrossDeviceSigninPromoEligibilityLogging);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+// Kill switch for processing Dice ENABLE_SYNC responses only for outermost
+// main frame requests (including subresource requests initiated by an
+// outermost main frame). 
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kDiceEnableSyncResponseHeaderOutermostMainFrameOnly);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
 // Feature flag to send `version=2` in the `X-Chrome-ID-Consistency-Request`
 // header. This signals to Gaia that Chrome supports semicolon-separated (`';'`)
 // key=value pairs in the `X-Chrome-ID-Consistency-Response` header.
@@ -267,6 +275,14 @@ BASE_DECLARE_FEATURE(kDiceInterceptSanitizeGaiaUrl);
 // Feature flag for the Linked Accounts request header support.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kDiceLinkedAccounts);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+// When enabled, Dice sign-out response headers are only processed
+// for outermost main frame requests (including subresource requests
+// initiated by an outermost main frame).
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kDiceSignoutResponseHeaderOutermostMainFrameOnly);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 #if BUILDFLAG(IS_ANDROID)
@@ -426,6 +442,10 @@ enum class AccountPreviewSwitchingAccountDesktopArm {
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE_PARAM(AccountPreviewSwitchingAccountDesktopArm,
                            kAccountPreviewSwitchingAccountDesktopArm);
+// Returns whether the Desktop Smart Account Switching experiment is configured
+// to create a new profile (Arm 2) rather than switch in place (Arm 1).
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+bool IsAccountPreviewSwitchingAccountNewProfileArm();
 // Delay after refresh tokens finish loading for an eligible profile before
 // `AccountSwitchingManager` attempts to show the cold-startup account switching
 // promo.
@@ -494,6 +514,9 @@ BASE_DECLARE_FEATURE(kEnableChromeRefreshTokenBinding);
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 bool IsChromeRefreshTokenBindingEnabled(const PrefService* profile_prefs);
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kEnableChromeRefreshTokenBindingEs384);
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
@@ -777,6 +800,15 @@ COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kMakeIdentityManagerSourceOfAccountsPart3);
 #endif  // BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+// Measures alignment between Chrome's signed-in primary account and Google web
+// account usage on Desktop profiles to inform account switching decisions,
+// emitting daily aggregate UMA metrics. Enabled by default; kept as a kill
+// switch.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kMeasureGoogleWebAccountAlignment);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
 #if BUILDFLAG(IS_ANDROID)
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kMigrateAccountManagerDelegate);
@@ -929,6 +961,14 @@ COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kSignInPromoMaterialNextUI);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+// Killswitch for restricting the signin::URLLoaderThrottle to navigation
+// requests on Dice platforms. When disabled, the throttle is also attached to
+// browser-initiated non-navigation requests.
+COMPONENT_EXPORT(SIGNIN_SWITCHES)
+BASE_DECLARE_FEATURE(kSigninURLLoaderThrottleNavigationOnly);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+
 // Feature flag used for testing purposes only:
 //
 // Set this flag to force the flow off on Windows 10 (a lot of bots run on
@@ -952,9 +992,6 @@ BASE_DECLARE_FEATURE(kSignOutWhenSigninNotAllowed);
 // origin, as the response would contain no accounts.
 COMPONENT_EXPORT(SIGNIN_SWITCHES)
 BASE_DECLARE_FEATURE(kSkipListAccountsWithoutGaiaCookies);
-
-COMPONENT_EXPORT(SIGNIN_SWITCHES)
-BASE_DECLARE_FEATURE(kSkipRefreshTokenCheckInIdentityManager);
 
 #if BUILDFLAG(IS_ANDROID)
 COMPONENT_EXPORT(SIGNIN_SWITCHES)

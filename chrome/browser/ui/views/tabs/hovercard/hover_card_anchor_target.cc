@@ -4,21 +4,22 @@
 
 #include "chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.h"
 
+#include <utility>
+
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_group_data.h"
 #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
 #include "chrome/browser/ui/views/tabs/hovercard/filename_elider.h"
 #include "chrome/grit/generated_resources.h"
-#include "components/collaboration/public/messaging/message.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_group.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/view.h"
 
 namespace {
@@ -72,11 +73,17 @@ TabCardData::~TabCardData() = default;
 GroupCardData::GroupCardData() = default;
 GroupCardData::~GroupCardData() = default;
 
-HoverCardAnchorTarget::HoverCardAnchorTarget(views::View* view) : view_(view) {
-  CHECK(view);
+HoverCardAnchorTarget::HoverCardAnchorTarget(views::View* view)
+    : view_tracker_(view) {}
+
+HoverCardAnchorTarget::~HoverCardAnchorTarget() {
+  destroying_callbacks_.Notify();
 }
 
-HoverCardAnchorTarget::~HoverCardAnchorTarget() = default;
+base::CallbackListSubscription
+HoverCardAnchorTarget::RegisterDestroyingCallback(base::OnceClosure callback) {
+  return destroying_callbacks_.Add(std::move(callback));
+}
 
 void HoverCardAnchorTarget::SetHoverCardDataFrom(
     const tabs::TabData& tab_data) {
@@ -104,33 +111,6 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
   card_data.domain_data = {domain_data.domain, false, gfx::ELIDE_HEAD,
                            domain_data.is_domain_url};
 
-  // Now set the collaboration data.
-  using collaboration::messaging::CollaborationEvent;
-  card_data.show_collaboration_messaging = false;
-
-  if (tab_data.collaboration_messaging &&
-      tab_data.collaboration_messaging->HasMessage()) {
-    card_data.show_collaboration_messaging = true;
-    switch (tab_data.collaboration_messaging->collaboration_event()) {
-      case CollaborationEvent::TAB_ADDED:
-        card_data.collaboration_message = l10n_util::GetStringFUTF16(
-            IDS_DATA_SHARING_RECENT_ACTIVITY_MEMBER_ADDED_THIS_TAB,
-            tab_data.collaboration_messaging->given_name());
-        break;
-      case CollaborationEvent::TAB_UPDATED:
-        card_data.collaboration_message = l10n_util::GetStringFUTF16(
-            IDS_DATA_SHARING_RECENT_ACTIVITY_MEMBER_CHANGED_THIS_TAB,
-            tab_data.collaboration_messaging->given_name());
-        break;
-      default:
-        NOTREACHED();
-    }
-  }
-
-  if (tab_data.collaboration_messaging) {
-    card_data.collaboration_avatar = tab_data.collaboration_messaging->avatar();
-  }
-
   base::ByteSize memory_savings =
       tab_data.discarded_memory_savings.has_value()
           ? tab_data.discarded_memory_savings.value()
@@ -145,11 +125,28 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
 }
 
 views::View* HoverCardAnchorTarget::GetView() {
-  return view_;
+  return view_tracker_.view();
 }
 
 const views::View* HoverCardAnchorTarget::GetView() const {
-  return view_;
+  return view_tracker_.view();
+}
+
+gfx::Rect HoverCardAnchorTarget::GetHoverCardAnchorBoundsInScreen() const {
+  if (const views::View* view = GetView()) {
+    return view->GetAnchorBoundsInScreen();
+  }
+  return gfx::Rect();
+}
+
+bool HoverCardAnchorTarget::HasKeyboardFocus() const {
+  const views::View* view = GetView();
+  if (!view) {
+    return false;
+  }
+  const views::FocusManager* const focus_manager = view->GetFocusManager();
+  return view->HasFocus() ||
+         (focus_manager && view->Contains(focus_manager->GetFocusedView()));
 }
 
 void HoverCardAnchorTarget::SetHoverCardDataFrom(

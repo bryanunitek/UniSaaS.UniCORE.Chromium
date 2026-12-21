@@ -207,7 +207,8 @@ class AutofillBottomSheetTabHelper
   void WebFrameBecameAvailable(web::WebFramesManager* web_frames_manager,
                                web::WebFrame* web_frame) override;
   void WebFrameBecameUnavailable(web::WebFramesManager* web_frames_manager,
-                                 const std::string& frame_id) override;
+                                 const std::string& frame_id,
+                                 bool removing_all_frames) override;
 
   // autofill::AutofillManager::Observer:
   void OnAutofillManagerStateChanged(
@@ -216,8 +217,7 @@ class AutofillBottomSheetTabHelper
       autofill::AutofillManager::LifecycleState new_state) override;
   void OnFieldTypesDetermined(autofill::AutofillManager& manager,
                               autofill::FormGlobalId form_id,
-                              FieldTypeSource source,
-                              bool small_forms_were_parsed) override;
+                              FieldTypeSource source) override;
 
   // Returns the controller for authentication selection.
   // The caller takes ownership and subsequent calls will return nullptr until

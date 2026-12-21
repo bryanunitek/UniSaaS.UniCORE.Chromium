@@ -33,6 +33,9 @@ struct MEDIA_EXPORT VideoCodecInfo {
   VideoCodecInfo(const VideoCodecInfo& other);
   ~VideoCodecInfo();
 
+  friend MEDIA_EXPORT bool operator==(const VideoCodecInfo& lhs,
+                                      const VideoCodecInfo& rhs);
+
   // Set of VideoCodecProfiles supported. If no profiles for a
   // particular codec are specified, then it is assumed that all
   // profiles are supported by the CDM.
@@ -45,16 +48,13 @@ struct MEDIA_EXPORT VideoCodecInfo {
   bool supports_clear_lead = true;
 };
 
-bool MEDIA_EXPORT operator==(const VideoCodecInfo& lhs,
-                             const VideoCodecInfo& rhs);
-
 // Capabilities supported by a Content Decryption Module.
 struct MEDIA_EXPORT CdmCapability {
   using VideoCodecMap = std::map<VideoCodec, VideoCodecInfo>;
   CdmCapability();
   CdmCapability(base::flat_set<AudioCodec> audio_codecs,
                 VideoCodecMap video_codecs,
-                base::flat_set<EncryptionScheme> encryption_schemes,
+                EncryptionSchemeSet encryption_schemes,
                 base::flat_set<CdmSessionType> session_types,
                 base::Version version);
   CdmCapability(const CdmCapability& other);
@@ -71,7 +71,7 @@ struct MEDIA_EXPORT CdmCapability {
   VideoCodecMap video_codecs;
 
   // List of encryption schemes supported by the CDM (e.g. cenc).
-  base::flat_set<EncryptionScheme> encryption_schemes;
+  EncryptionSchemeSet encryption_schemes;
 
   // List of session types supported by the CDM.
   base::flat_set<CdmSessionType> session_types;

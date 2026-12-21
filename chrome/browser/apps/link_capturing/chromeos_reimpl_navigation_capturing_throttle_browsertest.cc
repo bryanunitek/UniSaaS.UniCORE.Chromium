@@ -6,14 +6,13 @@
 
 #include <string>
 
+#include "ash/wm/window_pin_util.h"
 #include "base/strings/string_util.h"
 #include "base/test/run_until.h"
-#include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/app_registry_cache_waiter.h"
 #include "chrome/browser/apps/intent_helper/preferred_apps_test_util.h"
-#include "chrome/browser/apps/link_capturing/link_capturing_feature_test_support.h"
 #include "chrome/browser/policy/chrome_policy_blocklist_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -43,6 +42,8 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "ui/aura/window.h"
+#include "ui/base/base_window.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -63,12 +64,7 @@ constexpr char kSourceHost[] = "source.example";
 class ChromeOsReimplNavigationCapturingThrottleBrowserTest
     : public web_app::WebAppBrowserTestBase {
  public:
-  ChromeOsReimplNavigationCapturingThrottleBrowserTest() {
-    scoped_feature_list_.InitWithFeaturesAndParameters(
-        apps::test::GetFeaturesToEnableLinkCapturingUX(
-            apps::test::LinkCapturingFeatureVersion::kV2DefaultOn),
-        {});
-  }
+  ChromeOsReimplNavigationCapturingThrottleBrowserTest() = default;
   ~ChromeOsReimplNavigationCapturingThrottleBrowserTest() override = default;
 
   void SetUpOnMainThread() override {
@@ -203,7 +199,6 @@ class ChromeOsReimplNavigationCapturingThrottleBrowserTest
 
   webapps::AppId app_id_;
   GURL extended_scope_;
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 // Regression test for https://crbug.com/569008661: Verify that when a
@@ -513,6 +508,53 @@ IN_PROC_BROWSER_TEST_F(ChromeOsReimplNavigationCapturingThrottleBrowserTest,
   EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
   EXPECT_EQ(1, browser()->GetTabStripModel()->count());
   EXPECT_FALSE(web_app::AppBrowserController::IsForWebApp(browser(), app_id_));
+}
+
+// Verifies that `ChromeOsReimplNavigationCapturingThrottle` skips app
+// capturing while the browser is in locked fullscreen, and resumes capturing
+// once unlocked.
+IN_PROC_BROWSER_TEST_F(ChromeOsReimplNavigationCapturingThrottleBrowserTest,
+                       NavigationCapturingSkippedWhileLocked) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), SourceUrl()));
+  content::WebContents* source_contents =
+      browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source_contents, content::JsReplace(
+                                                   R"(
+            (() => {
+              const a = document.createElement('a');
+              a.href = $1;
+              a.target = '_self';
+              a.style.position = 'fixed';
+              a.style.top = '0';
+              a.style.left = '0';
+              a.style.width = '100vw';
+              a.style.height = '100vh';
+              a.textContent = 'click me';
+              document.body.appendChild(a);
+            })();
+          )",
+                                                   TargetUrl())));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(source_contents);
+
+  aura::Window* locked_window = browser()->GetWindow()->GetNativeWindow();
+  ash::PinWindow(locked_window, /*trusted=*/true);
+
+  content::TestNavigationObserver nav_observer(source_contents);
+  content::SimulateMouseClick(source_contents,
+                              blink::WebInputEvent::Modifiers::kNoModifiers,
+                              blink::WebMouseEvent::Button::kLeft);
+  nav_observer.Wait();
+
+  EXPECT_TRUE(nav_observer.last_navigation_succeeded());
+  EXPECT_EQ(TargetUrl(), source_contents->GetLastCommittedURL());
+  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_FALSE(web_app::AppBrowserController::IsForWebApp(browser(), app_id_));
+
+  ash::UnpinWindow(locked_window);
+
+  // Once unlocked, clicking the same link captures into an app window.
+  ClickSelfLinkAndGetLaunchedAppHeaders(SourceUrl(), TargetUrl(), /*rel=*/"");
+  EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 }
 
 }  // namespace

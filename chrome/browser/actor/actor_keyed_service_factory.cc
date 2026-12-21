@@ -9,10 +9,12 @@
 #include "base/types/pass_key.h"
 #include "chrome/browser/actor/task_ui/buildflags.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
+#include "chrome/browser/browser_actuator/browser_actuator_log_service_factory.h"
 #include "chrome/browser/origin_gating/origin_gating_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/stream_transport/transport_service_factory.h"
+#include "chrome/browser/sync/tab_context_sync_service_factory.h"
 #include "chrome/common/chrome_features.h"
 #include "content/public/browser/browser_context.h"
 
@@ -49,9 +51,11 @@ ActorKeyedServiceFactory::ActorKeyedServiceFactory(
     : ProfileKeyedServiceFactory("ActorKeyedService",
                                  ProfileSelections::BuildForRegularProfile()) {
   DependsOn(AffiliationServiceFactory::GetInstance());
+  DependsOn(browser_actuator::BrowserActuatorLogServiceFactory::GetInstance());
   DependsOn(IdentityManagerFactory::GetInstance());
   DependsOn(origin_gating::OriginGatingServiceFactory::GetInstance());
   DependsOn(stream_transport::TransportServiceFactory::GetInstance());
+  DependsOn(TabContextSyncServiceFactory::GetInstance());
 }
 
 ActorKeyedServiceFactory::~ActorKeyedServiceFactory() = default;

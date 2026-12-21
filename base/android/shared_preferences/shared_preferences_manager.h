@@ -7,10 +7,11 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/base_export.h"
 #include "base/memory/raw_ptr.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace base::android {
 
@@ -18,13 +19,16 @@ namespace base::android {
 // with uniqueness key checking.
 class BASE_EXPORT SharedPreferencesManager {
  public:
-  SharedPreferencesManager(JavaRef<jobject> jobj, JNIEnv* env);
+  SharedPreferencesManager(jni_zero::JavaRef<jobject> jobj, JNIEnv* env);
   SharedPreferencesManager(const SharedPreferencesManager&);
   SharedPreferencesManager& operator=(const SharedPreferencesManager&) = delete;
   ~SharedPreferencesManager();
 
   void RemoveKey(const std::string& shared_preference_key);
   bool ContainsKey(const std::string& shared_preference_key);
+  // Returns the keys that start with `prefix`, which must be a registered
+  // KeyPrefix without the trailing '*'.
+  std::vector<std::string> ReadKeysWithPrefix(const std::string& prefix);
   bool ReadBoolean(const std::string& shared_preference_key,
                    bool default_value);
   int ReadInt(const std::string& shared_preference_key, int default_value);
@@ -39,7 +43,7 @@ class BASE_EXPORT SharedPreferencesManager {
   void WriteLong(const std::string& shared_preference_key, int64_t value);
 
  private:
-  ScopedJavaLocalRef<jobject> java_obj_;
+  jni_zero::ScopedJavaLocalRef<jobject> java_obj_;
   raw_ptr<JNIEnv> env_;
 };
 

@@ -21,6 +21,7 @@
 #include <wtsapi32.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,6 +62,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/system/sys_info.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/types/expected_macros.h"
 #include "base/uuid.h"
 #include "base/version.h"
@@ -726,6 +728,13 @@ HResultOr<DWORD> ShellExecuteAndWait(const base::FilePath& file_path,
           << ", parameters:" << parameters << ", verb:" << verb;
   CHECK(!file_path.empty());
 
+  base::FilePath system_dir;
+  if (!base::PathService::Get(base::DIR_SYSTEM, &system_dir)) {
+    const HRESULT hr = HRESULTFromLastError();
+    VPLOG(1) << __func__ << ": Failed to get DIR_SYSTEM";
+    return base::unexpected(hr);
+  }
+
   const HWND hwnd = CreateForegroundParentWindowForUAC();
   const absl::Cleanup destroy_window = [&] {
     if (hwnd) {
@@ -742,7 +751,7 @@ HResultOr<DWORD> ShellExecuteAndWait(const base::FilePath& file_path,
   shell_execute_info.lpVerb = verb.c_str();
   shell_execute_info.lpFile = file_path.value().c_str();
   shell_execute_info.lpParameters = parameters.c_str();
-  shell_execute_info.lpDirectory = NULL;
+  shell_execute_info.lpDirectory = system_dir.value().c_str();
   shell_execute_info.nShow = SW_SHOW;
   shell_execute_info.hInstApp = NULL;
 
@@ -914,7 +923,7 @@ bool IsServiceRunning(const std::wstring& service_name) {
   }
 
   VLOG(1) << "IsServiceRunning. service_name: " << service_name
-          << ", status: " << std::hex << status.dwCurrentState;
+          << ", status: " << absl::StreamFormat("%#x", status.dwCurrentState);
   return status.dwCurrentState == SERVICE_RUNNING ||
          status.dwCurrentState == SERVICE_START_PENDING;
 }
@@ -959,6 +968,14 @@ bool EnableSecureDllLoading() {
 #endif
 
   return ::SetDefaultDllDirectories(kDirectoryFlags);
+}
+
+bool SetCurrentDirectoryToSystem() {
+  std::array<wchar_t, MAX_PATH> system_dir = {};
+  const UINT len = ::GetSystemDirectory(system_dir.data(),
+                                        static_cast<UINT>(system_dir.size()));
+  return len > 0 && len < system_dir.size() &&
+         ::SetCurrentDirectory(system_dir.data()) != 0;
 }
 
 bool EnableProcessHeapMetadataProtection() {
@@ -1678,9 +1695,8 @@ void LogComCaller(base::cstring_view caller_func) {
   Microsoft::WRL::ComPtr<ICallingProcessInfo> calling_proc_info;
   HRESULT hr = ::CoGetCallContext(IID_PPV_ARGS(&calling_proc_info));
   if (FAILED(hr)) {
-    VLOG(2) << caller_func
-            << ": Unable to get ICallingProcessInfo interface: " << std::hex
-            << hr;
+    VLOG(2) << caller_func << ": Unable to get ICallingProcessInfo interface: "
+            << absl::StreamFormat("%#x", hr);
     return;
   }
 
@@ -1693,7 +1709,7 @@ void LogComCaller(base::cstring_view caller_func) {
   if (FAILED(hr)) {
     VLOG(2) << caller_func
             << ": ICallingProcessInfo::OpenCallerProcessHandle failed: "
-            << std::hex << hr;
+            << absl::StreamFormat("%#x", hr);
     return;
   }
 

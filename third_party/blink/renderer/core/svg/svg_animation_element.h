@@ -28,6 +28,7 @@
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/svg/animation/svg_smil_element.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
+#include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "ui/gfx/geometry/cubic_bezier.h"
 
 namespace blink {
@@ -51,6 +52,7 @@ enum CalcMode {
   kCalcModeSpline
 };
 
+class SmilAnimationUpdate;
 struct SMILAnimationEffectParameters;
 struct SMILAnimationValue;
 
@@ -73,10 +75,10 @@ class CORE_EXPORT SVGAnimationElement : public SVGSMILElement {
   DEFINE_ATTRIBUTE_EVENT_LISTENER(repeat, kRepeatEvent)
 
   virtual SMILAnimationValue CreateAnimationValue() const = 0;
-  void ApplyAnimation(SMILAnimationValue&);
-  virtual void ApplyResultsToTarget(const SMILAnimationValue&) = 0;
+  virtual SmilAnimationUpdate* CreateAnimationUpdate() const = 0;
 
-  virtual void ClearAnimationValue() = 0;
+  void ApplyAnimation(SMILAnimationValue&);
+
   // Returns true if this animation "sets" the value of the animation. Thus all
   // previous animations are rendered useless.
   bool OverwritesUnderlyingAnimationValue() const;
@@ -155,7 +157,7 @@ class CORE_EXPORT SVGAnimationElement : public SVGSMILElement {
   virtual wtf_size_t ValuesCount() const = 0;
   virtual void CalculateAnimationValue(SMILAnimationValue&,
                                        float percent,
-                                       unsigned repeat_count) const = 0;
+                                       wtf_size_t repeat_count) const = 0;
   virtual float CalculateDistance(const Keyframe& keyframe) const = 0;
 
   float CurrentValuesForValuesAnimation(float percent,
@@ -172,21 +174,21 @@ class CORE_EXPORT SVGAnimationElement : public SVGSMILElement {
 
   float CalculatePercentFromKeyPoints(float percent) const;
   float CurrentValuesFromKeyPoints(float percent, Keyframe& keyframe) const;
-  float CalculatePercentForSpline(float percent, unsigned spline_index) const;
+  float CalculatePercentForSpline(float percent, wtf_size_t spline_index) const;
   float CalculatePercentForFromTo(float percent) const;
-  unsigned CalculateKeyTimesIndex(float percent) const;
+  wtf_size_t CalculateKeyTimesIndex(float percent) const;
 
   void SetCalcMode(const AtomicString&);
 
-  enum class AnimationValidity : unsigned char {
+  enum class AnimationValidity : uint8_t {
     kUnknown,
     kValid,
     kInvalid,
   };
-  AnimationValidity animation_valid_;
-  bool always_revalidate_animation_value_;
-  bool registered_animation_;
-  bool use_paced_key_times_;
+  AnimationValidity animation_valid_ = AnimationValidity::kUnknown;
+  bool always_revalidate_animation_value_ = false;
+  bool registered_animation_ = false;
+  bool use_paced_key_times_ = false;
 
   // FIXME: We should probably use doubles for this, but there's no point
   // making such a change unless all SVG logic for sampling animations is
@@ -200,9 +202,9 @@ class CORE_EXPORT SVGAnimationElement : public SVGSMILElement {
 
   HeapVector<float> key_points_;
   Vector<gfx::CubicBezier> key_splines_;
-  CalcMode calc_mode_;
+  CalcMode calc_mode_ = kCalcModeLinear;
   Keyframe last_keyframe_;
-  AnimationMode animation_mode_;
+  AnimationMode animation_mode_ = kNoAnimation;
 };
 
 }  // namespace blink

@@ -31,6 +31,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ActivityController;
 
@@ -50,7 +51,8 @@ import java.util.List;
 /** Unit tests for {@link HubPaneHostView}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class HubPaneHostViewUnitTest {
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private Callback<ViewGroup> mSnackbarContainerCallback;
     @Mock private HubColorMixer mColorMixer;
@@ -77,10 +79,7 @@ public class HubPaneHostViewUnitTest {
 
         // Explicitly set layout parameters and force a layout pass.
         mPaneHost.setLayoutParams(new FrameLayout.LayoutParams(1000, 1000));
-        mPaneHost.measure(
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY));
-        mPaneHost.layout(0, 0, 1000, 1000);
+        RobolectricUtil.measureAndLayout(mPaneHost, 1000, 1000);
 
         mPaneHost.setOnClickListener(mOnClickListener);
 

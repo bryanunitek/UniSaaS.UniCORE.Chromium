@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Looper;
@@ -70,6 +71,9 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicEnabling;
 import org.chromium.chrome.browser.glic.GlicEnablingJni;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
+import org.chromium.chrome.browser.notifications.permissions.NotificationPermissionChangeNotifier;
+import org.chromium.chrome.browser.notifications.permissions.NotificationPermissionChangeReceiver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileManagerJni;
@@ -186,6 +190,7 @@ public class ActorForegroundServiceManagerTest {
 
     @After
     public void tearDown() {
+        ActorForegroundServiceManager.resetInstanceForTesting();
         ProfileManager.resetForTesting();
         ActorMetrics.resetForTesting();
     }
@@ -1659,6 +1664,32 @@ public class ActorForegroundServiceManagerTest {
     }
 
     @Test
+    public void testIsActivityVisibleForTask_HeadlessOnlyTask_ReturnsFalse() {
+        int taskId = 1;
+        when(mNotificationService.getTask(taskId)).thenReturn(mTask);
+        when(mTask.getTabs()).thenReturn(Collections.emptySet());
+        when(mTask.hasHeadlessSurface()).thenReturn(true);
+        when(mServiceController.isActivityVisibleForTabs(Collections.emptySet())).thenReturn(true);
+
+        assertFalse(mManager.isActivityVisibleForTask(taskId));
+        verify(mServiceController, never()).isActivityVisibleForTabs(any());
+        verify(mServiceController, never()).isActivityVisibleForTabsIncludingNtp(any());
+    }
+
+    @Test
+    public void testIsActivityVisibleForTask_HeadlessAndTabTask_ChecksTabs() {
+        int taskId = 1;
+        when(mNotificationService.getTask(taskId)).thenReturn(mTask);
+        when(mTask.getTabs()).thenReturn(Collections.singleton(42));
+        when(mTask.hasHeadlessSurface()).thenReturn(true);
+        when(mServiceController.isActivityVisibleForTabs(Collections.singleton(42)))
+                .thenReturn(true);
+
+        assertTrue(mManager.isActivityVisibleForTask(taskId));
+        verify(mServiceController).isActivityVisibleForTabs(Collections.singleton(42));
+    }
+
+    @Test
     public void testIsActivityVisibleForTask_TaskRemoved_UsesCachedExperimentalTriggering() {
         int taskId = 1;
         when(mNotificationService.getTask(taskId)).thenReturn(null);
@@ -1699,6 +1730,100 @@ public class ActorForegroundServiceManagerTest {
         ShadowLooper.idleMainLooper();
 
         assertTrue(isSilent(getPinnedPlaceholderNotification()));
+    }
+
+    @Test
+    public void testAppNotificationPermissionGranted_RepostsEachActiveTaskOnce() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        mManager.onTaskStateChanged(2, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+        clearInvocations(mNotificationService, mServiceController);
+
+        NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(true);
+        ShadowLooper.idleMainLooper();
+
+        verify(mNotificationService).repostNotification(1, false);
+        verify(mNotificationService).repostNotification(2, false);
+        verify(mNotificationService, never())
+                .updateNotificationForTask(anyInt(), anyInt(), anyBoolean(), anyBoolean());
+        verify(mServiceController, never()).startOrUpdateForegroundService(anyInt(), any());
+    }
+
+    @Test
+    public void testActorChannelUnblocked_RepostsActiveTaskNotification() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        broadcastChannelBlockState(ChromeChannelDefinitions.ChannelId.ACTOR, /* blocked= */ false);
+
+        verify(mNotificationService).repostNotification(1, false);
+    }
+
+    @Test
+    public void testAppNotificationPermissionRevoked_DoesNotRepost() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(false);
+
+        verify(mNotificationService, never()).repostNotification(anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testOtherChannelUnblocked_DoesNotRepost() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        broadcastChannelBlockState(ChromeChannelDefinitions.ChannelId.BROWSER, /* blocked= */ false);
+
+        verify(mNotificationService, never()).repostNotification(anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testActorChannelBlocked_DoesNotRepost() {
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+        ShadowLooper.idleMainLooper();
+
+        broadcastChannelBlockState(ChromeChannelDefinitions.ChannelId.ACTOR, /* blocked= */ true);
+
+        verify(mNotificationService, never()).repostNotification(anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testNotificationPermissionGranted_NoOpAfterKeyedServiceCleared() {
+        ActorForegroundServiceManager.resetInstanceForTesting();
+        // Gives the cleared manager a task to repost, so a still-registered observer would act.
+        mManager.setNotificationServiceForTesting(mNotificationService);
+        mManager.onTaskStateChanged(1, ActorTaskState.ACTING);
+
+        NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(true);
+
+        verify(mNotificationService, never()).repostNotification(anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testGrantAfterPendingTasksCleared_DoesNotRepostPlaceholder() {
+        mManager.onPendingTaskCountChanged(1);
+        ShadowLooper.idleMainLooper();
+        verify(mServiceController)
+                .startOrUpdateForegroundService(
+                        eq(ActorNotificationFactory.TASK_STARTS_SOON_NOTIFICATION_ID), any());
+        // The placeholder stays pinned until the delayed service stop runs.
+        mManager.onPendingTaskCountChanged(0);
+        clearInvocations(mServiceController);
+
+        NotificationPermissionChangeNotifier.notifyAppNotificationPermissionChanged(true);
+
+        verify(mServiceController, never()).startOrUpdateForegroundService(anyInt(), any());
+    }
+
+    private static void broadcastChannelBlockState(String channelId, boolean blocked) {
+        Intent intent =
+                new Intent(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
+        intent.putExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID, channelId);
+        intent.putExtra(NotificationManager.EXTRA_BLOCKED_STATE, blocked);
+        new NotificationPermissionChangeReceiver()
+                .onReceive(ContextUtils.getApplicationContext(), intent);
     }
 
     private void setTaskTabVisible(boolean visible) {

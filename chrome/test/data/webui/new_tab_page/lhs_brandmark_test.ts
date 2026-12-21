@@ -5,15 +5,15 @@
 import 'chrome://new-tab-page/new_tab_page.js';
 
 import type {Doodle, LhsBrandmarkElement} from 'chrome://new-tab-page/new_tab_page.js';
-import {ThreadsRailAction, ThreadsRailExpandedAction, WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
+import {LhsClientAction, LhsItemPlacement, ThreadsRailAction, ThreadsRailExpandedAction, WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {assertEquals, assertFalse, assertNear, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import type {TestMock} from 'chrome://webui-test/test_mock.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
-import {installMock} from './test_support.js';
+import {installMock, LAYOUT_TOLERANCE_PX} from './test_support.js';
 
 const AIM_THREADS_GOOGLE_SEARCH_LABEL = 'Google Search';
 const GOOGLE_BASE_URL = 'https://www.google.com/';
@@ -46,9 +46,11 @@ suite('NewTabPageLhsBrandmarkTest', () => {
     loadTimeData.overrideValues({
       aimThreadsGoogleSearchLabel: AIM_THREADS_GOOGLE_SEARCH_LABEL,
       googleBaseUrl: GOOGLE_BASE_URL,
+      lhsRailConfig: {items: []},
     });
     metrics = fakeMetricsPrivate();
     windowProxy = installMock(WindowProxy);
+    windowProxy.setResultFor('matchMedia', {matches: true});
     await createBrandmark();
   });
 
@@ -455,5 +457,110 @@ suite('NewTabPageLhsBrandmarkTest', () => {
         await microtasksFinished();
         assertFalse(logoButton.hasAttribute('data-is-doodle'));
         assertFalse(wordmark.hasAttribute('data-is-doodle'));
+      });
+
+  async function createHoverBrandmark(
+      items: Array<{
+        iconSvg: string,
+        darkIconSvg?: string,
+                   name: string,
+                   clientAction: LhsClientAction,
+                   placement: LhsItemPlacement,
+      }> = [{
+        iconSvg: '<svg></svg>',
+        name: 'Open sidebar',
+        clientAction: LhsClientAction.EXPAND_RAIL,
+        placement: LhsItemPlacement.BRANDMARK_HOVER,
+      }]): Promise<HTMLButtonElement> {
+    loadTimeData.overrideValues({lhsRailConfig: {items}});
+    await createBrandmark();
+    const hoverButton =
+        brandmark.shadowRoot.querySelector<HTMLButtonElement>('#hoverButton');
+    assertTrue(!!hoverButton);
+    return hoverButton;
+  }
+
+  test(
+      'renders first BRANDMARK_HOVER item behind Super G in LTR and RTL',
+      async () => {
+        const expandSvg = '<svg viewBox="0 0 24 24"><path d="M1 1"/></svg>';
+        const darkExpandSvg = '<svg viewBox="0 0 24 24"><path d="M3 3"/></svg>';
+        const hoverButton = await createHoverBrandmark([
+          {
+            iconSvg: expandSvg,
+            darkIconSvg: darkExpandSvg,
+            name: 'Open sidebar',
+            clientAction: LhsClientAction.EXPAND_RAIL,
+            placement: LhsItemPlacement.BRANDMARK_HOVER,
+          },
+          {
+            iconSvg: '<svg viewBox="0 0 24 24"><path d="M2 2"/></svg>',
+            name: 'Second hover item',
+            clientAction: LhsClientAction.NAVIGATE,
+            placement: LhsItemPlacement.BRANDMARK_HOVER,
+          },
+        ]);
+
+        assertEquals('Open sidebar', hoverButton.getAttribute('title'));
+        assertFalse(hoverButton.hasAttribute('aria-label'));
+        const hoverIcon = hoverButton.querySelector<HTMLElement>('#hoverIcon')!;
+        assertEquals(
+            `--cr-icon-image: url("data:image/svg+xml;charset=utf-8,${
+                encodeURIComponent(expandSvg)}");`,
+            hoverIcon.getAttribute('style'));
+
+        brandmark.isDark = true;
+        await microtasksFinished();
+        assertEquals(
+            `--cr-icon-image: url("data:image/svg+xml;charset=utf-8,${
+                encodeURIComponent(darkExpandSvg)}");`,
+            hoverIcon.getAttribute('style'));
+        brandmark.isDark = false;
+        await microtasksFinished();
+
+        // Super G becomes non-interactive so hover and click pass through.
+        const logoButton = brandmark.$.logoButton;
+        assertTrue(logoButton.inert);
+        assertEquals('none', getComputedStyle(logoButton).pointerEvents);
+
+        // #hoverButton honors --lhs-folded-pointer-events and aligns with
+        // #logoButton in LTR and RTL (mirroring #hoverIcon in RTL).
+        document.documentElement.style.setProperty(
+            '--lhs-folded-pointer-events', 'none');
+        assertEquals('none', getComputedStyle(hoverButton).pointerEvents);
+        document.documentElement.style.removeProperty(
+            '--lhs-folded-pointer-events');
+
+        const ltrLogoRect = logoButton.getBoundingClientRect();
+        const ltrButtonRect = hoverButton.getBoundingClientRect();
+        assertNear(ltrLogoRect.left, ltrButtonRect.left, LAYOUT_TOLERANCE_PX);
+        assertNear(ltrLogoRect.top, ltrButtonRect.top, LAYOUT_TOLERANCE_PX);
+        assertNear(40, ltrButtonRect.width, LAYOUT_TOLERANCE_PX);
+        assertNear(40, ltrButtonRect.height, LAYOUT_TOLERANCE_PX);
+        assertEquals('none', getComputedStyle(hoverIcon).transform);
+
+        document.documentElement.dir = 'rtl';
+        const rtlLogoRect = logoButton.getBoundingClientRect();
+        const rtlButtonRect = hoverButton.getBoundingClientRect();
+        assertNear(rtlLogoRect.right, rtlButtonRect.right, LAYOUT_TOLERANCE_PX);
+        assertEquals(
+            'matrix(-1, 0, 0, 1, 0, 0)', getComputedStyle(hoverIcon).transform);
+
+        // Clicking #hoverButton fires expand-rail without bubbling or
+        // navigating.
+        let hostClicked = false;
+        brandmark.addEventListener('click', () => {
+          hostClicked = true;
+        });
+        const whenExpandRail = eventToPromise('expand-rail', brandmark);
+        hoverButton.click();
+        await whenExpandRail;
+        assertFalse(hostClicked);
+        assertEquals(0, windowProxy.getCallCount('navigate'));
+        assertEquals(
+            1,
+            metrics.count(
+                'NewTabPage.ThreadsRail.Action',
+                ThreadsRailAction.EXPAND_RAIL_ITEM_CLICKED));
       });
 });

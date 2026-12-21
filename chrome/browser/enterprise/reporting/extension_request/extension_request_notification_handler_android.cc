@@ -7,15 +7,18 @@
 #include <utility>
 #include <vector>
 
-#include "base/android/jni_android.h"
-#include "chrome/android/chrome_jni_headers/ExtensionRequestNotificationHelper_jni.h"
+#include "base/android/jni_string.h"
 #include "chrome/browser/enterprise/reporting/extension_request/extension_request_notification.h"
 #include "chrome/browser/enterprise/reporting/extension_request/extension_request_observer.h"
 #include "chrome/browser/notifications/notification_display_service.h"
 #include "chrome/browser/notifications/notification_display_service_factory.h"
 #include "chrome/browser/notifications/notification_handler.h"
 #include "chrome/browser/profiles/profile.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/gurl.h"
+
+// Must come after all headers that specialize FromJniType() / ToJniType().
+#include "chrome/android/chrome_jni_headers/ExtensionRequestNotificationHelper_jni.h"
 
 namespace enterprise_reporting {
 
@@ -65,7 +68,7 @@ void ExtensionRequestNotificationHandler::OnClick(
 void ExtensionRequestNotificationHandler::LaunchWebStoreUrls(
     const std::vector<std::string>& extension_ids) {
   Java_ExtensionRequestNotificationHelper_launchWebStoreUrls(
-      base::android::AttachCurrentThread(), extension_ids);
+      jni_zero::AttachCurrentThread(), extension_ids);
 }
 
 // static

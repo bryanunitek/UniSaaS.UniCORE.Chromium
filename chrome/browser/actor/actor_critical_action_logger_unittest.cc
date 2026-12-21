@@ -5,15 +5,20 @@
 #include "chrome/browser/actor/actor_critical_action_logger.h"
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/values.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/actor/actor_keyed_service_fake.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -80,11 +85,13 @@ class ActorCriticalActionLoggerTest : public ChromeRenderViewHostTestHarness {
 
   ActorKeyedServiceFake& actor_service() { return *service_; }
 
-  // Creates a task created by Glic, the only source whose critical actions are
-  // logged.
+  // Creates a Glic task with a Gemini conversation.
   TaskId CreateGlicTask(ActorTaskOptions options = {}) {
     return actor_service().CreateTaskForTesting(
-        TaskSourceInfo(TaskSourceInfo::Client::kGlic, kConversationId),
+        TaskSourceInfo(TaskSourceInfo::Client::kGlic,
+                       TaskSourceInfo::Conversation{
+                           TaskSourceInfo::Conversation::Provider::kGemini,
+                           kConversationId}),
         std::move(options));
   }
 
@@ -545,19 +552,194 @@ TEST_F(ActorCriticalActionLoggerTest, LogsWebMcpToolAction) {
       task_id, actor::ActorTask::StoppedReason::kTaskComplete);
 }
 
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsWebMcpToolActionTruncatesOversizedAndMultiByteUtf8Fields) {
+  TaskId task_id = CreateGlicTask();
+  ActorTask* task = actor_service().GetTask(task_id);
+
+  ScriptToolRequest request(CreateActorSurfaceHandle(),
+                            base::UnguessableToken::Create(), "oversized_tool",
+                            "{}");
+
+  // Place multi-byte UTF-8 characters ("€" = 3 bytes, "😀" = 4 bytes) across
+  // each per-field cap (128, 256, 1024) and add a multi-megabyte tail.
+  const std::string oversized_name =
+      std::string(127, 'n') + "\xE2\x82\xAC" + "tail";
+  const std::string oversized_title =
+      std::string(254, 't') + "\xF0\x9F\x98\x80" + "tail";
+  const std::string oversized_description = std::string(1022, 'd') +
+                                            "\xE2\x82\xAC" +
+                                            std::string(2 * 1024 * 1024, 'z');
+
+  mojom::ActionResultPtr result = MakeOkResult();
+  result->script_tool_response = mojom::ScriptToolResponse::New();
+  result->script_tool_response->tool = blink::mojom::ScriptTool::New();
+  result->script_tool_response->tool->name = oversized_name;
+  blink::mojom::NaturalLanguagePropertiesPtr natural_language_properties =
+      blink::mojom::NaturalLanguageProperties::New();
+  natural_language_properties->title = oversized_title;
+  natural_language_properties->description = oversized_description;
+  natural_language_properties->annotations =
+      blink::mojom::ScriptToolAnnotations::New();
+  natural_language_properties->annotations->consequential = true;
+  natural_language_properties->annotations->read_only = false;
+  natural_language_properties->annotations->untrusted_content = true;
+  natural_language_properties->annotations->debugging = false;
+  result->script_tool_response->tool->natural_language_properties =
+      std::move(natural_language_properties);
+
+  ActorCriticalActionLogger::MaybeLogAction(*task, profile(), request, *result,
+                                            /*navigation_id=*/1021);
+  FlushPendingActions(1021);
+
+  std::vector<critical_actions::CriticalActionEntry> logged_actions =
+      GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_LE(logged_actions[0].metadata.size(),
+            critical_actions::kMaxMetadataLength);
+  EXPECT_TRUE(critical_actions::IsValidMetadata(logged_actions[0].metadata));
+
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
+      logged_actions[0].metadata, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed.has_value());
+
+  std::optional<std::string_view> name = parsed->FindStr("tool_name");
+  ASSERT_TRUE(name.has_value());
+  EXPECT_EQ(*name, std::string(127, 'n'));
+  EXPECT_TRUE(base::IsStringUTF8(*name));
+
+  std::optional<std::string_view> title = parsed->FindStr("tool_title");
+  ASSERT_TRUE(title.has_value());
+  EXPECT_EQ(*title, std::string(254, 't'));
+  EXPECT_TRUE(base::IsStringUTF8(*title));
+
+  std::optional<std::string_view> description =
+      parsed->FindStr("tool_description");
+  ASSERT_TRUE(description.has_value());
+  EXPECT_EQ(*description, std::string(1022, 'd'));
+  EXPECT_TRUE(base::IsStringUTF8(*description));
+
+  const base::DictValue* annotations = parsed->FindDict("annotations");
+  ASSERT_NE(annotations, nullptr);
+  EXPECT_EQ(annotations->FindBool("consequential"), true);
+  EXPECT_EQ(annotations->FindBool("read_only"), false);
+  EXPECT_EQ(annotations->FindBool("untrusted_content"), true);
+  EXPECT_EQ(annotations->FindBool("debugging"), false);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsWebMcpToolActionDropsDescriptionOnPathologicalEscaping) {
+  TaskId task_id = CreateGlicTask();
+  ActorTask* task = actor_service().GetTask(task_id);
+
+  ScriptToolRequest request(CreateActorSurfaceHandle(),
+                            base::UnguessableToken::Create(), "escaped_tool",
+                            "{}");
+
+  mojom::ActionResultPtr result = MakeOkResult();
+  result->script_tool_response = mojom::ScriptToolResponse::New();
+  result->script_tool_response->tool = blink::mojom::ScriptTool::New();
+  result->script_tool_response->tool->name = "escaped_tool";
+  blink::mojom::NaturalLanguagePropertiesPtr natural_language_properties =
+      blink::mojom::NaturalLanguageProperties::New();
+  natural_language_properties->title = "Escaped Tool";
+  // 1024 control characters expand 6x to 6144 bytes (\u0001) in JSON, exceeding
+  // kMaxMetadataLength (4096) even after per-field truncation.
+  natural_language_properties->description = std::string(1024, '\x01');
+  natural_language_properties->annotations =
+      blink::mojom::ScriptToolAnnotations::New();
+  natural_language_properties->annotations->consequential = true;
+  natural_language_properties->annotations->read_only = true;
+  result->script_tool_response->tool->natural_language_properties =
+      std::move(natural_language_properties);
+
+  ActorCriticalActionLogger::MaybeLogAction(*task, profile(), request, *result,
+                                            /*navigation_id=*/1022);
+  FlushPendingActions(1022);
+
+  std::vector<critical_actions::CriticalActionEntry> logged_actions =
+      GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_LE(logged_actions[0].metadata.size(),
+            critical_actions::kMaxMetadataLength);
+  EXPECT_TRUE(critical_actions::IsValidMetadata(logged_actions[0].metadata));
+
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
+      logged_actions[0].metadata, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(parsed->Find("tool_description"), nullptr);
+  EXPECT_EQ(parsed->FindStr("tool_name"), "escaped_tool");
+  EXPECT_EQ(parsed->FindStr("tool_title"), "Escaped Tool");
+  const base::DictValue* annotations = parsed->FindDict("annotations");
+  ASSERT_NE(annotations, nullptr);
+  EXPECT_EQ(annotations->FindBool("consequential"), true);
+  EXPECT_EQ(annotations->FindBool("read_only"), true);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsWebMcpToolActionHandlesInvalidUtf8FromRenderer) {
+  TaskId task_id = CreateGlicTask();
+  ActorTask* task = actor_service().GetTask(task_id);
+
+  ScriptToolRequest request(CreateActorSurfaceHandle(),
+                            base::UnguessableToken::Create(), "valid_tool",
+                            "{}");
+
+  mojom::ActionResultPtr result = MakeOkResult();
+  result->script_tool_response = mojom::ScriptToolResponse::New();
+  result->script_tool_response->tool = blink::mojom::ScriptTool::New();
+  result->script_tool_response->tool->name = "valid_tool";
+  blink::mojom::NaturalLanguagePropertiesPtr natural_language_properties =
+      blink::mojom::NaturalLanguageProperties::New();
+  // Exceed each field's cap (256 B title, 1024 B description) with invalid
+  // UTF-8 bytes early in the prefix so truncation leaves invalid UTF-8 in the
+  // slice for `IsStringUTF8AllowingNoncharacters()` to reject.
+  natural_language_properties->title =
+      std::string("\xff") + std::string(400, 'a');
+  natural_language_properties->description =
+      std::string("prefix\x80") + std::string(2000, 'b');
+  result->script_tool_response->tool->natural_language_properties =
+      std::move(natural_language_properties);
+
+  ActorCriticalActionLogger::MaybeLogAction(*task, profile(), request, *result,
+                                            /*navigation_id=*/1023);
+  FlushPendingActions(1023);
+
+  std::vector<critical_actions::CriticalActionEntry> logged_actions =
+      GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_TRUE(critical_actions::IsValidMetadata(logged_actions[0].metadata));
+
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
+      logged_actions[0].metadata, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed.has_value());
+  EXPECT_EQ(parsed->FindStr("tool_name"), "valid_tool");
+  EXPECT_EQ(parsed->Find("tool_title"), nullptr);
+  EXPECT_EQ(parsed->FindStr("tool_description"), "");
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
 class ActorCriticalActionLoggerSourceTest
     : public ActorCriticalActionLoggerTest,
       public testing::WithParamInterface<TaskSourceInfo::Client> {};
 
-// Critical actions of tasks not created by Glic must not be logged, neither
-// from tool execution nor from self-reported actions (e.g. downloads).
-TEST_P(ActorCriticalActionLoggerSourceTest, SkipsNonGlicTasks) {
+// Critical actions of tasks from unsupported sources must not be logged,
+// neither from tool execution nor from self-reported actions (e.g. downloads).
+TEST_P(ActorCriticalActionLoggerSourceTest, SkipsUnsupportedTaskSources) {
   // Arbitrary navigation id; pending entries are flushed when a visit with this
   // id is recorded.
   constexpr int64_t kNavigationId = 2001;
 
   TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
-      TaskSourceInfo(GetParam(), "some-id"));
+      TaskSourceInfo(GetParam()));
   ActorTask* task = actor_service().GetTask(task_id);
 
   PageTarget otp_input;
@@ -583,8 +765,7 @@ INSTANTIATE_TEST_SUITE_P(
                     TaskSourceInfo::Client::kTest,
                     TaskSourceInfo::Client::kExperimentalActor,
                     TaskSourceInfo::Client::kContextualTasks,
-                    TaskSourceInfo::Client::kTtc,
-                    TaskSourceInfo::Client::kBrowserActuator));
+                    TaskSourceInfo::Client::kTtc));
 
 TEST_F(ActorCriticalActionLoggerTest,
        SkipsMaybeLogActionWhenSkipHistoryRecordingIsTrue) {
@@ -685,7 +866,7 @@ TEST_F(ActorCriticalActionLoggerTest, ShouldLogForTaskReturnsTrueForGlicTask) {
 TEST_F(ActorCriticalActionLoggerTest,
        ShouldLogForTaskReturnsFalseForUnsupportedSource) {
   TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
-      TaskSourceInfo(TaskSourceInfo::Client::kExperimentalActor, std::nullopt));
+      TaskSourceInfo(TaskSourceInfo::Client::kExperimentalActor));
   ActorTask* task = actor_service().GetTask(task_id);
   ASSERT_TRUE(task);
 
@@ -702,6 +883,241 @@ TEST_F(ActorCriticalActionLoggerTest,
   ActorTaskOptions options;
   options.skip_history_recording = true;
   TaskId task_id = CreateGlicTask(std::move(options));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  EXPECT_FALSE(ActorCriticalActionLogger::ShouldLogForTask(*task));
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsConversationIdFromTaskSourceInfoConversation) {
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kGlic,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload,
+      /*navigation_id=*/1021);
+  FlushPendingActions(1021);
+
+  auto logged_actions = GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_EQ(logged_actions[0].conversation_id, kConversationId);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsFormFillConversationIdFromTaskSourceInfoConversation) {
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kGlic,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  AttemptFormFillingToolRequest::FormFillingRequest sub_req;
+  sub_req.requested_data = autofill::ActorFormFillingRequestedData::kAddress;
+  AttemptFormFillingToolRequest request(CreateActorSurfaceHandle(), {sub_req},
+                                        /*credit_card_opaque_token=*/"",
+                                        /*enqueued_click=*/true);
+  mojom::ActionResultPtr result = MakeOkResult();
+
+  ActorCriticalActionLogger::MaybeLogAction(*task, profile(), request, *result,
+                                            /*navigation_id=*/1022);
+  FlushPendingActions(1022);
+
+  auto logged_actions = GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_EQ(logged_actions[0].conversation_id, kConversationId);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsEmptyConversationIdWhenConversationIsUnset) {
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kGlic));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload,
+      /*navigation_id=*/1023);
+  FlushPendingActions(1023);
+
+  auto logged_actions = GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_TRUE(logged_actions[0].conversation_id.empty());
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsSelfReportedActionForBrowserActuatorWithConversation) {
+  constexpr int64_t kNavigationId = 2002;
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload, kNavigationId);
+  FlushPendingActions(kNavigationId);
+
+  auto logged_actions = GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_EQ(logged_actions[0].conversation_id, kConversationId);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       SkipsSelfReportedActionForBrowserActuatorWithoutConversation) {
+  constexpr int64_t kNavigationId = 2003;
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload, kNavigationId);
+  FlushPendingActions(kNavigationId);
+
+  EXPECT_TRUE(GetLoggedActions().empty());
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       LogsFormFillActionsForBrowserActuatorWithConversation) {
+  constexpr int64_t kNavigationId = 2004;
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  AttemptFormFillingToolRequest::FormFillingRequest sub_req;
+  sub_req.requested_data = autofill::ActorFormFillingRequestedData::kAddress;
+  AttemptFormFillingToolRequest request(CreateActorSurfaceHandle(), {sub_req},
+                                        /*credit_card_opaque_token=*/"",
+                                        /*enqueued_click=*/true);
+
+  ActorCriticalActionLogger::MaybeLogAction(*task, profile(), request,
+                                            *MakeOkResult(), kNavigationId);
+  FlushPendingActions(kNavigationId);
+
+  auto logged_actions = GetLoggedActions();
+  ASSERT_EQ(logged_actions.size(), 1u);
+  EXPECT_EQ(logged_actions[0].conversation_id, kConversationId);
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       SkipsBrowserActuatorWhenSkipHistoryRecordingIsTrue) {
+  constexpr int64_t kNavigationId = 2005;
+  ActorTaskOptions options;
+  options.skip_history_recording = true;
+  TaskId task_id = actor_service().CreateTaskForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}),
+      std::move(options));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload, kNavigationId);
+  FlushPendingActions(kNavigationId);
+
+  EXPECT_TRUE(GetLoggedActions().empty());
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       SkipsUnsupportedClientWithGeminiConversation) {
+  constexpr int64_t kNavigationId = 2006;
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kContextualTasks,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  ActorCriticalActionLogger::LogAgentSelfReportedAction(
+      profile(), *task, critical_actions::ActionType::kDownload, kNavigationId);
+  FlushPendingActions(kNavigationId);
+
+  EXPECT_TRUE(GetLoggedActions().empty());
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       ShouldLogForTaskReturnsTrueForBrowserActuatorWithGeminiConversation) {
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  EXPECT_TRUE(ActorCriticalActionLogger::ShouldLogForTask(*task));
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       ShouldLogForTaskReturnsFalseForBrowserActuatorWithoutConversation) {
+  TaskId task_id = actor_service().CreateTaskWithSourceInfoForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator));
+  ActorTask* task = actor_service().GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  EXPECT_FALSE(ActorCriticalActionLogger::ShouldLogForTask(*task));
+
+  actor_service().StopTaskForTesting(
+      task_id, actor::ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(ActorCriticalActionLoggerTest,
+       ShouldLogForTaskReturnsFalseForBrowserActuatorWhenSkippingHistory) {
+  ActorTaskOptions options;
+  options.skip_history_recording = true;
+  TaskId task_id = actor_service().CreateTaskForTesting(
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
+                     TaskSourceInfo::Conversation{
+                         TaskSourceInfo::Conversation::Provider::kGemini,
+                         kConversationId}),
+      std::move(options));
   ActorTask* task = actor_service().GetTask(task_id);
   ASSERT_TRUE(task);
 

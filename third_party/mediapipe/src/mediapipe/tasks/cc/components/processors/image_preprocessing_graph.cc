@@ -39,7 +39,7 @@ limitations under the License.
 #include "mediapipe/tasks/cc/core/proto/acceleration.pb.h"
 #include "mediapipe/tasks/cc/core/proto/base_options.pb.h"
 #include "mediapipe/tasks/cc/vision/utils/image_tensor_specs.h"
-#include "tensorflow/lite/schema/schema_generated.h"  // from @litert
+#include "tflite/schema/schema_generated.h"  // from @litert
 
 namespace mediapipe {
 namespace tasks {
@@ -119,8 +119,12 @@ absl::Status ConfigureImageToTensorCalculator(
 
 bool DetermineImagePreprocessingGpuBackend(
     const core::proto::Acceleration& acceleration) {
+#if !MEDIAPIPE_DISABLE_GPU
+  if (acceleration.has_litert() && acceleration.litert().has_gpu()) {
+    return true;
+  }
+#endif  // !MEDIAPIPE_DISABLE_GPU
   return acceleration.has_gpu() ||
-         (acceleration.has_litert() && acceleration.litert().has_gpu()) ||
          (acceleration.has_nnapi() &&
           acceleration.nnapi().accelerator_name() == "google-edgetpu");
 }

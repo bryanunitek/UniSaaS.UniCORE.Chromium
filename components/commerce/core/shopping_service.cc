@@ -389,15 +389,12 @@ void ShoppingService::RunLocalExtractionForProductInfoForShoppingPage(
         web.get(),
         base::BindOnce(&ShoppingService::OnProductInfoLocalExtractionResult,
                        weak_ptr_factory_.GetWeakPtr(),
-                       GURL(web->GetLastCommittedURL()),
-                       web.get()->GetPageUkmSourceId()));
+                       GURL(web->GetLastCommittedURL())));
   }
 }
 
-void ShoppingService::OnProductInfoLocalExtractionResult(
-    const GURL url,
-    ukm::SourceId source_id,
-    base::Value result) {
+void ShoppingService::OnProductInfoLocalExtractionResult(const GURL url,
+                                                         base::Value result) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   // We should only ever get a dict result from the script execution.
@@ -417,47 +414,9 @@ void ShoppingService::OnProductInfoLocalExtractionResult(
       kProductInfoLocalExtractionTime,
       base::Time::Now() - entry->local_extraction_execution_start_time);
 
-  ProductInfo* cached_info = entry->product_info.get();
-
-  bool pdp_detected_by_client = false;
-  bool pdp_detected_by_server = false;
-
-  // If there wasn't cached info but the local extraction still ran, it means
-  // that the server didn't detect the page as a PDP, so we should try to
-  // determine whether it is using the meta extracted from the page. This will
-  // only happen if the |kCommerceLocalPDPDetection| flag is enabled.
-  pdp_detected_by_client = CheckIsPDPFromMetaOnly(result.GetDict());
-
-  if (cached_info) {
-    pdp_detected_by_server = true;
-
+  if (ProductInfo* cached_info = entry->product_info.get()) {
     MergeProductInfoData(cached_info, result.GetDict());
   }
-
-  if (base::FeatureList::IsEnabled(kCommerceLocalPDPDetection)) {
-    metrics::RecordPDPStateWithLocalMeta(pdp_detected_by_server,
-                                         pdp_detected_by_client, source_id);
-  }
-}
-
-bool ShoppingService::CheckIsPDPFromMetaOnly(
-    const base::DictValue& on_page_meta_map) {
-  std::optional<std::string_view> type = on_page_meta_map.FindStr(kOgType);
-
-  // If the og:type meta is present and the value is either og:product or
-  // product.item, we'll consider it a product regardless of the other data.
-  if (type == kOgTypeProductItem || type == kOgTypeOgProduct) {
-    return true;
-  }
-
-  // Similarly, if there's a product link the page is probably a product.
-  if (on_page_meta_map.FindStr(kOgProductLink)) {
-    return true;
-  }
-
-  return on_page_meta_map.FindStr(kOgPriceCurrency) &&
-         on_page_meta_map.FindStr(kOgPriceAmount) &&
-         on_page_meta_map.FindStr(kOgImage);
 }
 
 void ShoppingService::WebWrapperDestroyed(WebWrapper* web) {
@@ -705,8 +664,7 @@ void ShoppingService::GetUpdatedProductInfoForBookmarks(
   std::vector<GURL> urls;
   std::unordered_map<std::string, int64_t> url_to_id_map;
   for (uint64_t id : bookmark_ids) {
-    const bookmarks::BookmarkNode* bookmark =
-        bookmarks::GetBookmarkNodeByID(bookmark_model_, id);
+    const bookmarks::BookmarkNode* bookmark = bookmark_model_->GetNodeById(id);
 
     std::unique_ptr<power_bookmarks::PowerBookmarkMeta> meta =
         power_bookmarks::GetNodePowerBookmarkMeta(bookmark_model_, bookmark);
@@ -936,14 +894,6 @@ void ShoppingService::HandleOptGuideProductInfoResponse(
       }
     } else {
       std::move(callback).Run(url, std::nullopt);
-    }
-
-    // If doing local PDP detection, we might still want to run this.
-    if (base::FeatureList::IsEnabled(kCommerceLocalPDPDetection)) {
-      UpdateProductInfoCache(url, true, nullptr);
-      if (web) {
-        ScheduleProductInfoLocalExtraction(web);
-      }
     }
 
     return;
@@ -1636,16 +1586,27 @@ void ShoppingService::OnGetOnDemandProductInfo(
     return;
   }
 
-  for (auto& callback : it->second) {
+  // Copy `url` and extract/erase the entry before running callbacks so
+  // re-entrant calls cannot invalidate iterators, append to this completed
+  // request, or clobber newly-registered requests, and `url_copy` stays valid
+  // even if `url` aliases `it->first`.
+  const GURL url_copy = url;
+  std::vector<ProductInfoCallback> callbacks = std::move(it->second);
+  on_demand_product_info_callbacks_.erase(it);
+
+  base::WeakPtr<ShoppingService> weak_this = weak_ptr_factory_.GetWeakPtr();
+
+  for (auto& callback : callbacks) {
+    if (!weak_this) {
+      return;
+    }
     // Make a copy based on the cached value.
     std::optional<ProductInfo> clone;
     if (info) {
       clone.emplace(info.value());
     }
-    std::move(callback).Run(url, clone);
+    std::move(callback).Run(url_copy, clone);
   }
-
-  on_demand_product_info_callbacks_.erase(url);
 }
 
 void ShoppingService::OnHistoryDeletions(

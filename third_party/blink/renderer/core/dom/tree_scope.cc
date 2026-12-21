@@ -65,6 +65,7 @@
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
+#include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
 #include "third_party/blink/renderer/core/svg/svg_text_content_element.h"
 #include "third_party/blink/renderer/core/svg/svg_tree_scope_resources.h"
 #include "third_party/blink/renderer/platform/bindings/dom_wrapper_world.h"
@@ -96,11 +97,14 @@ void TreeScope::SetDocument(Document& document) {
     return;
   }
   if (svg_tree_scoped_resources_) {
-    document_->UnregisterSVGTreeScopeResources(*svg_tree_scoped_resources_);
+    if (auto* svg_extensions = document_->SvgExtensions()) {
+      svg_extensions->UnregisterTreeScopeResources(*svg_tree_scoped_resources_);
+    }
   }
   document_ = &document;
   if (svg_tree_scoped_resources_) {
-    document_->RegisterSVGTreeScopeResources(*svg_tree_scoped_resources_);
+    document_->AccessSVGExtensions().RegisterTreeScopeResources(
+        *svg_tree_scoped_resources_);
   }
 }
 
@@ -463,7 +467,8 @@ SVGTreeScopeResources& TreeScope::EnsureSVGTreeScopedResources() {
   if (!svg_tree_scoped_resources_) {
     svg_tree_scoped_resources_ =
         MakeGarbageCollected<SVGTreeScopeResources>(this);
-    GetDocument().RegisterSVGTreeScopeResources(*svg_tree_scoped_resources_);
+    GetDocument().AccessSVGExtensions().RegisterTreeScopeResources(
+        *svg_tree_scoped_resources_);
   }
   return *svg_tree_scoped_resources_;
 }
@@ -710,6 +715,20 @@ Node& TreeScope::Retarget(const Node& target) const {
   const TreeScope& target_scope = target.GetTreeScope();
   if (!target_scope.RootNode().IsShadowRoot())
     return const_cast<Node&>(target);
+
+  if (GetDocument() != target.GetDocument()) {
+    // When `target` is in another document, escape all enclosing shadow roots
+    // and return the outermost shadow host.
+    const TreeScope* outermost_shadow_scope = &target_scope;
+    while (const TreeScope* parent =
+               outermost_shadow_scope->ParentTreeScope()) {
+      if (!parent->RootNode().IsShadowRoot()) {
+        break;
+      }
+      outermost_shadow_scope = parent;
+    }
+    return To<ShadowRoot>(outermost_shadow_scope->RootNode()).host();
+  }
 
   HeapVector<Member<const TreeScope>> target_ancestor_scopes;
   HeapVector<Member<const TreeScope>> context_ancestor_scopes;

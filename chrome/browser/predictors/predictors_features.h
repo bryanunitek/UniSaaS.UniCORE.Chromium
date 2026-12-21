@@ -19,9 +19,12 @@ BASE_DECLARE_FEATURE(kLoadingPredictorUseLocalPredictions);
 
 BASE_DECLARE_FEATURE(kLoadingOnlyLearnHighPriorityResources);
 
-BASE_DECLARE_FEATURE(kLoadingPreconnectToRedirectTarget);
-
 BASE_DECLARE_FEATURE(kLoadingPredictorUseOptimizationGuide);
+
+BASE_DECLARE_FEATURE(kLoadingPredictorPreconnectCredentialsMode);
+
+extern const base::FeatureParam<bool>
+    kLoadingPredictorPreconnectBothCredentialModes;
 
 BASE_DECLARE_FEATURE(kLoadingPredictorPrefetch);
 

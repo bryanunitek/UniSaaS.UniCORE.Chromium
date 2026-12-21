@@ -16,6 +16,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.library_loader.LibraryLoader;
@@ -41,7 +42,8 @@ import java.util.Collections;
 /** Tests the WebApkUninstallTracker class. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class WebApkUninstallTrackerTest {
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private AppBannerManager.Natives mMockAppBannerManagerJni;
     @Mock private WebApkUkmRecorder.Natives mMockWebApkUkmRecorderJni;
@@ -66,6 +68,8 @@ public class WebApkUninstallTrackerTest {
         when(mMockLibraryLoader.isInitialized()).thenReturn(true);
         LibraryLoader.setLibraryLoaderForTesting(mMockLibraryLoader);
         TabWindowManagerSingleton.setTabWindowManagerForTesting(mTabWindowManager);
+        // Load the registry first, so its first-load notification does not depend on test order.
+        WebappRegistry.refreshSharedPrefsForTesting();
     }
 
     @After
@@ -124,8 +128,9 @@ public class WebApkUninstallTrackerTest {
         when(mWebContents.getLastCommittedUrl()).thenReturn(url);
 
         // Mock AppBannerManager.forWebContents.
-        when(mMockAppBannerManagerJni.getJavaBannerManagerForWebContents(mWebContents))
-                .thenReturn(mAppBannerManager);
+        long objectId = AppBannerManager.registerObjectForTesting(mAppBannerManager);
+        when(mMockAppBannerManagerJni.getJavaBannerManagerObjectIdForWebContents(mWebContents))
+                .thenReturn(objectId);
 
         // Call tracker.
         WebApkUninstallTracker.deferRecordWebApkUninstalled(WEBAPK_PACKAGE);

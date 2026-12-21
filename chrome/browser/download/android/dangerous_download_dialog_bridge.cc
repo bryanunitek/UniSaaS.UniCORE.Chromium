@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <string>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/files/file_path.h"
 #include "base/strings/utf_string_conversions.h"
@@ -24,17 +23,14 @@
 #include "chrome/browser/download/android/jni_headers/DangerousDownloadDialogBridge_jni.h"
 
 DangerousDownloadDialogBridge::DangerousDownloadDialogBridge() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   java_object_.Reset(
       Java_DangerousDownloadDialogBridge_create(env, jni_zero::MakeRaw(this)));
 }
 
 DangerousDownloadDialogBridge::~DangerousDownloadDialogBridge() {
-  for (download::DownloadItem* download_item : download_items_) {
-    download_item->RemoveObserver(this);
-  }
-  Java_DangerousDownloadDialogBridge_destroy(
-      base::android::AttachCurrentThread(), java_object_);
+  Java_DangerousDownloadDialogBridge_destroy(jni_zero::AttachCurrentThread(),
+                                             java_object_);
 }
 
 void DangerousDownloadDialogBridge::Show(download::DownloadItem* download_item,
@@ -44,10 +40,10 @@ void DangerousDownloadDialogBridge::Show(download::DownloadItem* download_item,
       std::ranges::contains(download_items_, download_item)) {
     return;
   }
-  download_item->AddObserver(this);
+  download_observations_.AddObservation(download_item);
   download_items_.push_back(download_item);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   Java_DangerousDownloadDialogBridge_showDialog(
       env, java_object_,
@@ -80,9 +76,9 @@ void DangerousDownloadDialogBridge::DismissDialog(
     download::DownloadItem* download_item) {
   auto iter = std::ranges::find(download_items_, download_item);
   if (iter != download_items_.end()) {
-    (*iter)->RemoveObserver(this);
+    download_observations_.RemoveObservation(download_item);
     download_items_.erase(iter);
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     Java_DangerousDownloadDialogBridge_dismissDialog(env, java_object_,
                                                      download_item->GetGuid());
   }
@@ -95,7 +91,7 @@ void DangerousDownloadDialogBridge::Accepted(const std::string& download_guid) {
     return;
   }
 
-  download->RemoveObserver(this);
+  download_observations_.RemoveObservation(download);
 
   if (!download->IsDone()) {
     if (download->IsDangerous()) {
@@ -114,7 +110,7 @@ void DangerousDownloadDialogBridge::Cancelled(
     return;
   }
 
-  download->RemoveObserver(this);
+  download_observations_.RemoveObservation(download);
 
   if (!download->IsDone()) {
     DownloadController::ScheduleRemoveDownloadItem(download);

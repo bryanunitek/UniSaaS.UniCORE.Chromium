@@ -10,16 +10,21 @@
 #include "third_party/blink/public/platform/web_data.h"
 #include "third_party/blink/public/web/web_autofill_client.h"
 #include "third_party/blink/public/web/web_image.h"
+#include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/dom_node_ids.h"
 #include "third_party/blink/renderer/core/dom/dom_token_list.h"
+#include "third_party/blink/renderer/core/frame/display_cutout_client_impl.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
+#include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/html/html_anchor_element.h"
 #include "third_party/blink/renderer/core/inspector/identifiers_factory.h"
+#include "third_party/blink/renderer/core/inspector/inspected_frames.h"
 #include "third_party/blink/renderer/core/inspector/inspector_audits_issue.h"
 #include "third_party/blink/renderer/core/inspector/inspector_issue_storage.h"
 #include "third_party/blink/renderer/core/inspector/inspector_network_agent.h"
 #include "third_party/blink/renderer/core/inspector/protocol/audits.h"
+#include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/platform/graphics/image_data_buffer.h"
 #include "third_party/blink/renderer/platform/image-encoders/image_encoder_utils.h"
 #include "third_party/blink/renderer/platform/wtf/text/base64.h"
@@ -182,6 +187,26 @@ void InspectorAuditsAgent::InnerEnable() {
   instrumenting_agents_->AddInspectorAuditsAgent(this);
   for (wtf_size_t i = 0; i < inspector_issue_storage_->size(); ++i)
     InspectorIssueAdded(inspector_issue_storage_->at(i));
+  // Issues whose detection is gated on an audits agent being attached must
+  // be re-checked when DevTools attaches to a page that is already loaded.
+  // ShouldReportMissingSafeAreaInsetTopIssue is gated on the outermost main
+  // frame, so only the root frame can report.
+  LocalFrame* root = inspected_frames_ ? inspected_frames_->Root() : nullptr;
+  if (Page* page = root ? root->GetPage() : nullptr) {
+    DisplayCutoutClientImpl::MaybeReportMissingSafeAreaInsetTopIssue(
+        root, page->MaxSafeAreaInsets());
+  }
+  if (inspected_frames_) {
+    for (LocalFrame* frame : *inspected_frames_) {
+      Document* document = frame->GetDocument();
+      if (!document || !document->HasPendingAccessibilityIssueChecks()) {
+        continue;
+      }
+      if (LocalFrameView* view = document->View()) {
+        view->ScheduleAnimation();
+      }
+    }
+  }
 }
 
 void InspectorAuditsAgent::InspectorIssueAdded(

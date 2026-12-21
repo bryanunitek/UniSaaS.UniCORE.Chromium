@@ -10,6 +10,10 @@
 
 typedef WebUIMochaBrowserTest CrElementsTest;
 
+IN_PROC_BROWSER_TEST_F(CrElementsTest, CrA11yAnnouncer) {
+  RunTest("cr_elements/cr_a11y_announcer_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrAutoImg) {
   RunTest("cr_elements/cr_auto_img_test.js", "mocha.run()");
 }
@@ -74,6 +78,10 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrUrlListItem) {
   RunTest("cr_elements/cr_url_list_item_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(CrElementsTest, I18nHtml) {
+  RunTest("cr_elements/i18n_html_test.js", "mocha.run()");
+}
+
 #if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
 IN_PROC_BROWSER_TEST_F(CrElementsTest, AsyncMapDirective) {
   RunTest("cr_elements/async_map_directive_test.js", "mocha.run()");
@@ -85,10 +93,6 @@ IN_PROC_BROWSER_TEST_F(CrElementsTest, CrSegmentedButton) {
 #endif  // !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID)
-IN_PROC_BROWSER_TEST_F(CrElementsTest, CrA11yAnnouncer) {
-  RunTest("cr_elements/cr_a11y_announcer_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(CrElementsTest, CrCollapse) {
   RunTest("cr_elements/cr_collapse_test.js", "mocha.run()");
 }

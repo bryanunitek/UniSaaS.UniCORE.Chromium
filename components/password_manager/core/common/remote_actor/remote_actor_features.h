@@ -22,6 +22,9 @@ BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingUploadNewCredential);
 BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingRequireUserActivation);
 #if !BUILDFLAG(IS_IOS)
 BASE_DECLARE_FEATURE(kRemoteActorCredentialSharingSkipReauthAlreadyConsented);
+BASE_DECLARE_FEATURE(kRemoteActorManualAuthentication);
+BASE_DECLARE_FEATURE(kRemoteActorManualAuthenticationSearch);
+BASE_DECLARE_FEATURE(kRemoteActorManualAuthenticationRequireUserActivation);
 #endif  // !BUILDFLAG(IS_IOS)
 
 BASE_DECLARE_FEATURE_PARAM(std::string, kRemoteActorGeminiConfigJson);
@@ -70,6 +73,22 @@ bool RemoteActorCredentialSharingRequireUserActivationEnabled();
 // (`kRemoteActorCredentialSharingSkipReauthAlreadyConsented`). Always returns
 // false on platforms where the feature is not available.
 bool RemoteActorCredentialSharingSkipReauthAlreadyConsentedEnabled();
+
+// Returns whether remote actor manual authentication is enabled for Gemini
+// origins (`RemoteActorType::kGemini`). Always returns false on platforms where
+// the feature is not available.
+bool RemoteActorManualAuthenticationGeminiEnabled();
+
+// Returns whether remote actor manual authentication is enabled for Search
+// Agent origins (`RemoteActorType::kSearch`). Always returns false on platforms
+// where the feature is not available.
+bool RemoteActorManualAuthenticationSearchEnabled();
+
+// Returns whether transient/popup user activation is required and consumed for
+// `chrome.requestAgentManualAuthentication()`
+// (`kRemoteActorManualAuthenticationRequireUserActivation`). Enabled by
+// default; returns true on platforms where the feature is not available.
+bool RemoteActorManualAuthenticationRequireUserActivationEnabled();
 }  // namespace password_manager::features
 
 #endif  // COMPONENTS_PASSWORD_MANAGER_CORE_COMMON_REMOTE_ACTOR_REMOTE_ACTOR_FEATURES_H_

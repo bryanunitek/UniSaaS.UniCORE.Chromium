@@ -6,14 +6,14 @@ import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import type {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import {browserProxyFactory} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
-import type {HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
+import type {HelpBubbleClosedReason, HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {getDeepActiveElement} from 'chrome://resources/js/util.js';
 import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, COLOR_PROVIDER_CHANGED, ColorChangeUpdater, ContentSettingImageType, createDefaultLocationBarState, FocusRequestTarget, PageActionAnimationStyle, PageActionId, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {AnimationTracker, AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, COLOR_PROVIDER_CHANGED, ColorChangeUpdater, ContentSettingImageType, createDefaultLocationBarState, FocusRequestTarget, PageActionAnimationStyle, PageActionId, PinnedToolbarAction, PinnedToolbarActionEngagedIndicatorStyle, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {FocusRequestListener, GlicActorTaskIconElement, GlicButtonElement, ToolbarAppElement, ToolbarStateListener} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {TestToolbarBrowserProxy as BaseTestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
@@ -47,7 +47,9 @@ class TestToolbarBrowserProxy extends BaseTestToolbarBrowserProxy {
     this.focusListeners_.delete(handle);
   }
 
-  fireToolbarStateListener(iconUpdates: any[], state: any) {
+  fireToolbarStateListener(
+      iconUpdates: Parameters<ToolbarStateListener>[0],
+      state: Parameters<ToolbarStateListener>[1]) {
     if (this.listener_) {
       this.listener_(iconUpdates, state);
     }
@@ -70,7 +72,7 @@ class TestHelpBubbleHandler extends TestBrowserProxy implements
     ]);
   }
 
-  bindTrackedElementHandler(_handler: any) {
+  bindTrackedElementHandler() {
     this.methodCalled('bindTrackedElementHandler');
   }
 
@@ -78,12 +80,13 @@ class TestHelpBubbleHandler extends TestBrowserProxy implements
     this.methodCalled('helpBubbleButtonPressed', id, button);
   }
 
-  helpBubbleClosed(id: TrackedElementIdentifier, reason: any) {
+  helpBubbleClosed(
+      id: TrackedElementIdentifier, reason: HelpBubbleClosedReason) {
     this.methodCalled('helpBubbleClosed', id, reason);
   }
 }
 
-function createMockToolbarState() {
+function createMockToolbarState(): Parameters<ToolbarStateListener>[1] {
   return {
     reloadControlState: {
       doubleClickInterval: {microseconds: 500000n},
@@ -95,7 +98,6 @@ function createMockToolbarState() {
     splitTabsControlState: {
       isCurrentTabSplit: false,
       location: 0,
-      isPinned: false,
       isContextMenuVisible: false,
       isActionMenuVisible: false,
       shouldBeShown: false,
@@ -112,6 +114,19 @@ function createMockToolbarState() {
       shouldBeShown: false,
       isContextMenuVisible: false,
     },
+    batterySaverControlState: {
+      shouldBeShown: false,
+      preventOverflow: false,
+    },
+    performanceInterventionControlState: {
+      shouldBeShown: false,
+    },
+    mediaControlState: {
+      enabled: true,
+      shouldBeShown: false,
+      isContextMenuVisible: false,
+      preventOverflow: false,
+    },
     locationBarState: createDefaultLocationBarState(),
     avatarControlState: {
       state: AvatarToolbarButtonState.kNormal,
@@ -123,6 +138,7 @@ function createMockToolbarState() {
       accessibilityDescription: '',
       enabled: true,
       hasLinearGradientRing: false,
+      preventOverflow: false,
     },
     appMenuControlState: {
       iconType: AppMenuIconType.kNone,
@@ -154,7 +170,9 @@ function createMockToolbarState() {
       isContextMenuVisible: false,
     },
     layoutConstantsVersion: 0,
+    touchUi: false,
     pinnedToolbarActionsState: [],
+    extensionsState: [],
     controlsAppearInactive: false,
     keyboardNavigable: false,
   };
@@ -172,7 +190,9 @@ suite('ToolbarAppTest', () => {
   let activeTracked = new Map<HTMLElement, string>();
   let highlightCallbacks = new Map<string, (highlighted: boolean) => void>();
 
-  const mockManager = {
+  const mockManager: Pick<
+      TrackedElementManager,
+      'startTracking'|'stopTracking'|'notifyElementActivated'> = {
     startTracking:
         (element: HTMLElement, nativeId: string,
          options?: {onHighlightChanged?: (highlighted: boolean) => void}) => {
@@ -197,7 +217,7 @@ suite('ToolbarAppTest', () => {
     stopTrackingCalls = [];
     activeTracked = new Map();
     highlightCallbacks = new Map();
-    TrackedElementManager.setInstance(mockManager as any);
+    TrackedElementManager.setInstance(mockManager as TrackedElementManager);
 
     const handler = new TestHelpBubbleHandler();
     const {instance} = browserProxyFactory.createForTest(handler);
@@ -220,6 +240,10 @@ suite('ToolbarAppTest', () => {
       splitTabsIndicatorSpacing: 10,
       webUIToolbarFullyEnabled: false,
     });
+  });
+
+  teardown(() => {
+    AnimationTracker.resetForTesting();
   });
 
   test('Sync Disabled (Initial Sync Feature is False)', async () => {
@@ -485,12 +509,13 @@ suite('ToolbarAppTest', () => {
       isFallbackPrewarming: true,
     });
 
-    const activeScrollListeners = new Set<Function>();
+    const activeScrollListeners = new Set<EventListenerOrEventListenerObject>();
     const originalAdd = document.addEventListener;
     const originalRemove = document.removeEventListener;
 
     document.addEventListener = function(
-        type: string, listener: any, options?: any) {
+        type: string, listener: EventListenerOrEventListenerObject,
+        options?: boolean|AddEventListenerOptions) {
       if (type === 'scroll') {
         activeScrollListeners.add(listener);
       }
@@ -498,7 +523,8 @@ suite('ToolbarAppTest', () => {
     };
 
     document.removeEventListener = function(
-        type: string, listener: any, options?: any) {
+        type: string, listener: EventListenerOrEventListenerObject,
+        options?: boolean|EventListenerOptions) {
       if (type === 'scroll') {
         activeScrollListeners.delete(listener);
       }
@@ -583,9 +609,15 @@ suite('ToolbarAppTest', () => {
     const innerButton = avatarButton.$.button;
 
     // Helper to update state and check class
-    const checkClass = async (state: any, expectedClass: string) => {
+    type AvatarControlState =
+        Parameters<ToolbarStateListener>[1]['avatarControlState'];
+    const checkClass =
+        async (state: Partial<AvatarControlState>, expectedClass: string) => {
       const toolbarState = createMockToolbarState();
-      toolbarState.avatarControlState = state;
+      toolbarState.avatarControlState = {
+        ...toolbarState.avatarControlState,
+        ...state,
+      };
       browserProxy.fireToolbarStateListener([], toolbarState);
       await microtasksFinished();
       if (expectedClass) {
@@ -615,7 +647,6 @@ suite('ToolbarAppTest', () => {
         {
           state: AvatarToolbarButtonState.kNormal,
           text: '',
-          iconUrl: '',
           tooltip: '',
           accessibilityName: '',
           accessibilityDescription: '',
@@ -627,7 +658,6 @@ suite('ToolbarAppTest', () => {
         {
           state: AvatarToolbarButtonState.kNormal,
           text: 'Profile',
-          iconUrl: '',
           tooltip: '',
           accessibilityName: '',
           accessibilityDescription: '',
@@ -639,7 +669,6 @@ suite('ToolbarAppTest', () => {
         {
           state: AvatarToolbarButtonState.kSyncError,
           text: 'Error',
-          iconUrl: '',
           tooltip: '',
           accessibilityName: '',
           accessibilityDescription: '',
@@ -651,7 +680,6 @@ suite('ToolbarAppTest', () => {
         {
           state: AvatarToolbarButtonState.kGuestSession,
           text: 'Guest',
-          iconUrl: '',
           tooltip: '',
           accessibilityName: '',
           accessibilityDescription: '',
@@ -663,7 +691,6 @@ suite('ToolbarAppTest', () => {
         {
           state: AvatarToolbarButtonState.kIncognitoProfile,
           text: 'Incognito',
-          iconUrl: '',
           tooltip: '',
           accessibilityName: '',
           accessibilityDescription: '',
@@ -687,14 +714,9 @@ suite('ToolbarAppTest', () => {
     const checkLinearGradientRing = async (hasLinearGradientRing: boolean) => {
       const toolbarState = createMockToolbarState();
       toolbarState.avatarControlState = {
+        ...toolbarState.avatarControlState,
         state: AvatarToolbarButtonState.kNormal,
         text: 'Profile',
-        icon: {handleId: 0n},
-        hoveredIcon: {handleId: 0n},
-        tooltip: '',
-        accessibilityName: '',
-        accessibilityDescription: '',
-        enabled: true,
         hasLinearGradientRing: hasLinearGradientRing,
       };
       browserProxy.fireToolbarStateListener([], toolbarState);
@@ -794,6 +816,140 @@ suite('ToolbarAppTest', () => {
       assertEquals(fits, app.toolbarWidthFitsInWindow(), message);
       assertEquals(matches, app.toolbarWidthMatchesWindowWidth(), message);
     }
+  });
+
+  // While a control's width transitions, the toolbar should be laid out on
+  // every animation frame, before the frame is rendered, so the toolbar always
+  // matches the window's width in rendered frames.
+  test('LayoutOnEveryFrameDuringWidthAnimations', async () => {
+    // Transitions are disabled with reduced motion, which the C++ test fixture
+    // forces off.
+    assertFalse(
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        'Test requires reduced motion to be disabled');
+    AnimationTracker.showAnimations = true;
+    // Disable most optional controls, so the toolbar fits in the window, and
+    // doesn't need to hide pinned toolbar actions due to overflow, which would
+    // cancel their transitions.
+    loadTimeData.overrideValues({
+      webUIToolbarFullyEnabled: true,
+      enableReloadButton: false,
+      enableSplitTabsButton: false,
+      enableHomeButton: false,
+      enableBackForwardButtons: false,
+      enableAvatarButton: false,
+      enableGlicButton: false,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+
+    const createPinnedActionState = (action: PinnedToolbarAction) => {
+      return {
+        action,
+        isActive: false,
+        enabled: true,
+        reorderable: true,
+        activated: false,
+        tooltip: '',
+        accessibilityText: '',
+        elementId: null,
+        icon: {handleId: 0n},
+        progressRing: null,
+        badgeNumber: null,
+        engagedIndicatorStyle:
+            PinnedToolbarActionEngagedIndicatorStyle.kUnderline,
+        iconSizeDelta: 0,
+        isContextMenuVisible: false,
+      };
+    };
+    // Waits for the next animation frame. Animation frame callbacks run in the
+    // order they were requested, and ones requested while callbacks are running
+    // run in the next frame, so this also waits for any layout the toolbar
+    // scheduled before it was called. Such layouts are scheduled synchronously
+    // by state updates (via request-layout events fired from Lit's updated()),
+    // and, while width animations run, by the toolbar's own animation frame
+    // callback for the following frame.
+    const waitForAnimationFrame = () =>
+        new Promise(resolve => requestAnimationFrame(resolve));
+
+    browserProxy.fireToolbarStateListener([], {
+      ...createMockToolbarState(),
+      pinnedToolbarActionsState: [
+        createPinnedActionState(PinnedToolbarAction.kNewIncognitoWindow),
+        createPinnedActionState(PinnedToolbarAction.kDivider),
+      ],
+    });
+    await microtasksFinished();
+    await waitForAnimationFrame();
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+
+    // Add an action, which slides in.
+    browserProxy.fireToolbarStateListener([], {
+      ...createMockToolbarState(),
+      pinnedToolbarActionsState: [
+        createPinnedActionState(PinnedToolbarAction.kNewIncognitoWindow),
+        createPinnedActionState(PinnedToolbarAction.kPrint),
+        createPinnedActionState(PinnedToolbarAction.kDivider),
+      ],
+    });
+    await app.updateComplete;
+    const pinnedActions =
+        app.shadowRoot.querySelector('pinned-toolbar-actions')!;
+    // Await Lit updates rather than microtasksFinished() (setTimeout), so a
+    // slow frame can't finish the transitions before they're inspected.
+    await pinnedActions.updateComplete;
+    const newAction = pinnedActions.shadowRoot.querySelector(
+        `pinned-toolbar-action[data-key="${PinnedToolbarAction.kPrint}"]`)!;
+    assertTrue(!!newAction);
+
+    // Take control of the transitions' progress. getAnimations() updates
+    // style, so the transitions have started by the time it returns. A
+    // playback rate of 0 keeps them running, unlike pausing them, so the
+    // toolbar continues to lay out on every frame.
+    const transitions = newAction.getAnimations();
+    assertTrue(transitions.some(
+        t => t instanceof CSSTransition && t.transitionProperty === 'width'));
+    const setTransitionTimes = (time: number) => {
+      for (const transition of transitions) {
+        transition.playbackRate = 0;
+        transition.currentTime = time;
+      }
+    };
+
+    setTransitionTimes(50);
+    await waitForAnimationFrame();
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+    const width = newAction.getBoundingClientRect().width;
+    assertTrue(width > 0, `Width: ${width}`);
+
+    // The toolbar's own animation frame callback was requested before this
+    // test's, so it lays out the toolbar first, without a request-layout
+    // event, ResizeObserver notification, or another frame.
+    setTransitionTimes(150);
+    await waitForAnimationFrame();
+    const newWidth = newAction.getBoundingClientRect().width;
+    assertTrue(newWidth > width, `Width: ${width}, new width: ${newWidth}`);
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+
+    // Finish the transitions. Transitions with a playback rate of 0 can't be
+    // finished, so restore the default rate first.
+    for (const transition of transitions) {
+      transition.playbackRate = 1;
+      transition.finish();
+    }
+    assertFalse(pinnedActions.hasRunningWidthAnimation());
+    await waitForAnimationFrame();
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+
+    // Verify that the toolbar stops scheduling a layout on every frame once
+    // the animations stop, rather than doing so indefinitely. Other updates
+    // caused by the transitions finishing (e.g., ResizeObserver notifications)
+    // may still schedule a layout, so allow a few frames for pending callbacks
+    // to run.
+    for (let i = 0; i < 5 && app.isLayoutScheduledForTesting(); ++i) {
+      await waitForAnimationFrame();
+    }
+    assertFalse(app.isLayoutScheduledForTesting());
   });
 
   test('AvatarButtonAnchorHighlightDoesNotPulse', async () => {
@@ -949,15 +1105,9 @@ suite('ToolbarAppTest', () => {
     // Simulate initial Mojo toolbar state delivery for an Incognito window.
     const toolbarState = createMockToolbarState();
     toolbarState.avatarControlState = {
+      ...toolbarState.avatarControlState,
       state: AvatarToolbarButtonState.kIncognitoProfile,
       text: 'Incognito',
-      icon: {handleId: 0n},
-      hoveredIcon: {handleId: 0n},
-      tooltip: '',
-      accessibilityName: '',
-      accessibilityDescription: '',
-      enabled: true,
-      hasLinearGradientRing: false,
     };
 
     browserProxy.fireToolbarStateListener([], toolbarState);
@@ -1009,15 +1159,9 @@ suite('ToolbarAppTest', () => {
     // Subsequent state change (e.g. sync error with label) should animate.
     const syncErrorToolbarState = createMockToolbarState();
     syncErrorToolbarState.avatarControlState = {
+      ...syncErrorToolbarState.avatarControlState,
       state: AvatarToolbarButtonState.kSyncError,
       text: 'Error',
-      icon: {handleId: 0n},
-      hoveredIcon: {handleId: 0n},
-      tooltip: '',
-      accessibilityName: '',
-      accessibilityDescription: '',
-      enabled: true,
-      hasLinearGradientRing: false,
     };
     browserProxy.fireToolbarStateListener([], syncErrorToolbarState);
     await microtasksFinished();
@@ -1180,7 +1324,7 @@ suite('ToolbarAppTest', () => {
 
     app.getAvailableWidth = () =>
         glicButton.hasAttribute('has-label') ? -10 : 100;
-    (app as any).layoutResponsiveControls();
+    app.dispatchEvent(new Event('layout-now'));
     await microtasksFinished();
 
     assertFalse(appMenuButton.hasAttribute('collapsed'));
@@ -1198,7 +1342,7 @@ suite('ToolbarAppTest', () => {
 
     // 3. Restore available width and verify Glic label expands again.
     app.getAvailableWidth = () => 1000;
-    (app as any).layoutResponsiveControls();
+    app.dispatchEvent(new Event('layout-now'));
     await microtasksFinished();
 
     assertFalse(glicButton.hasAttribute('collapsed'));
@@ -1238,7 +1382,7 @@ suite('ToolbarAppTest', () => {
 
     // Make it so nothing fits, so all buttons that can overflow do.
     app.getAvailableWidth = () => -10;
-    (app as any).layoutResponsiveControls();
+    app.dispatchEvent(new Event('layout-now'));
     await microtasksFinished();
 
     const overflowButton = app.shadowRoot.querySelector('#overflow')!;
@@ -1518,6 +1662,7 @@ suite('ToolbarAppTest', () => {
       identifier: {nativeIdentifier: '', secondaryIdentifier: ''},
       isActive: false,
       tabSwitchToken: 0,
+      visibilityToken: 0,
       animationStyle: PageActionAnimationStyle.kStandard,
       trailingIcon: null,
       showTrailingIcon: false,

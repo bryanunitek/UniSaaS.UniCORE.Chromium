@@ -16,6 +16,11 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+pub mod field_parser;
+pub mod header_parser;
+
 /// The result of splitting one line off the front of some CSV data.
 ///
 /// Both slices borrow from the input passed to the function that returned

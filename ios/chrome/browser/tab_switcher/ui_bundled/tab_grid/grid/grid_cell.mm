@@ -4,6 +4,7 @@
 
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid/grid_cell.h"
 
+#import <optional>
 #import <ostream>
 
 #import "base/check.h"
@@ -19,6 +20,7 @@
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid/tab_actuation_overlay_view.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/grid_empty_thumbnail_view.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -35,7 +37,6 @@ const CGFloat kIndicatorScale = 0.75;
 
 // Inset between the snapshot view and the cell.
 const CGFloat kSnapshotInset = 4.0f;
-
 
 // Returns the accessibility identifier to set on a GridCell when positioned at
 // the given index.
@@ -103,6 +104,8 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
   // `selectIconView`, activated/deactivated depending on selection mode.
   NSLayoutConstraint* _titleLabelToCloseConstraint;
   NSLayoutConstraint* _titleLabelToSelectConstraint;
+  // Overlay displaying the actor actuation scrim and inner glow.
+  TabActuationOverlayView* _actuationOverlayView;
 }
 
 + (instancetype)transitionSelectionCellFromCell:(GridCell*)cell {
@@ -303,6 +306,7 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
   self.priceCardView.hidden = YES;
   self.opacity = 1.0;
   self.hidden = NO;
+  self.underActorControl = NO;
   [self hideFaviconActivityIndicator];
   [self hideSnapshotActivityIndicator];
   [self setHighlightForGrouping:NO];
@@ -382,6 +386,20 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
   self.emptyView.backgroundColor = tabGroupColorPalette.snapshotBackgroundColor;
   self.containerView.backgroundColor = tabGroupColorPalette.backgroundColor;
   self.emptyView.barColor = tabGroupColorPalette.barColor;
+}
+
+- (void)setUnderActorControl:(BOOL)underActorControl {
+  if (_underActorControl == underActorControl) {
+    return;
+  }
+  _underActorControl = underActorControl;
+  if (underActorControl && !_actuationOverlayView) {
+    _actuationOverlayView =
+        [TabActuationOverlayView installInContainerView:self.containerView
+                                       belowDimmingView:self.dimmingView];
+  }
+  _actuationOverlayView.hidden = !underActorControl;
+  [self updateAccessibilityLabel];
 }
 
 - (void)showFaviconActivityIndicator {
@@ -509,17 +527,21 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
 
 // Updates the accessibility label.
 - (void)updateAccessibilityLabel {
-  NSString* accessibilityLabel;
-  if (self.activityLabelData) {
-    accessibilityLabel = l10n_util::GetNSStringF(
-        IDS_IOS_TAB_GRID_CELL_UPDATED, base::SysNSStringToUTF16(self.title));
-  } else {
-    accessibilityLabel = self.title;
+  NSString* title = self.title;
+  std::optional<int> messageID;
+  if (self.underActorControl && title) {
+    messageID = IDS_IOS_TAB_GRID_CELL_ACTUATING;
+  } else if (self.activityLabelData) {
+    messageID = IDS_IOS_TAB_GRID_CELL_UPDATED;
   }
-  if (accessibilityLabel && self.priceCardView.accessibilityLabel) {
-    accessibilityLabel =
-        [@[ accessibilityLabel, self.priceCardView.accessibilityLabel ]
-            componentsJoinedByString:@". "];
+  NSString* accessibilityLabel =
+      messageID.has_value()
+          ? l10n_util::GetNSStringF(*messageID, base::SysNSStringToUTF16(title))
+          : title;
+  NSString* priceCardAccessibilityLabel = self.priceCardView.accessibilityLabel;
+  if (accessibilityLabel && priceCardAccessibilityLabel) {
+    accessibilityLabel = [@[ accessibilityLabel, priceCardAccessibilityLabel ]
+        componentsJoinedByString:@". "];
   }
   self.accessibilityLabel = accessibilityLabel;
 }
@@ -777,7 +799,7 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
       registerForTraitChanges:@[ UITraitUserInterfaceStyle.class ]
                    withTarget:self
                        action:@selector(interfaceStyleChangedForWindow:
-                                                       traitCollection:)];
+                                        traitCollection:)];
   self.overrideUserInterfaceStyle =
       window.windowScene.traitCollection.userInterfaceStyle;
 }
@@ -811,8 +833,10 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
   self.groupingBackgroundView.hidden = NO;
   self.dimmingView.hidden = NO;
   self.dimmingView.alpha = 1.0;
-  self.containerView.layer.cornerRadius =
+  const CGFloat highlightedCornerRadius =
       kGridCellCornerRadius - kSnapshotInset;
+  self.containerView.layer.cornerRadius = highlightedCornerRadius;
+  _actuationOverlayView.cornerRadius = highlightedCornerRadius;
   [self.containerView bringSubviewToFront:self.dimmingView];
   self.containerView.transform = CGAffineTransformMakeScale(
       kGridCellHighlightScaleTransform, kGridCellHighlightScaleTransform);
@@ -831,10 +855,10 @@ NSString* GridCellSnapshotAccessibilityIdentifier(NSUInteger index) {
   self.dimmingView.alpha = 0.0;
   self.containerView.transform = CGAffineTransformIdentity;
   self.containerView.layer.cornerRadius = kGridCellCornerRadius;
+  _actuationOverlayView.cornerRadius = kGridCellCornerRadius;
   if (!self.border.hidden) {
     self.border.layer.borderWidth = kGridCellSelectionRingTintWidth;
   }
 }
 
 @end
-

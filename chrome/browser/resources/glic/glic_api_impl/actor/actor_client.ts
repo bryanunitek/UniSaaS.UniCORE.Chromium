@@ -22,7 +22,6 @@ import type {                                                                //
              SelectAutofillSuggestionsDialogResponse as SelectAutofillSuggestionsDialogResponseMojo, //
              SelectCredentialDialogRequest as SelectCredentialDialogRequestMojo, //
              SelectCredentialDialogResponse as SelectCredentialDialogResponseMojo, //
-             TaskOptions as TaskOptionsMojo, //
              UserConfirmationDialogRequest as UserConfirmationDialogRequestMojo, //
              UserConfirmationDialogResponse as UserConfirmationDialogResponseMojo, //
 } from '../../actor_webui.mojom-webui.js';
@@ -64,7 +63,6 @@ import {                      //
   ActorTaskState,             //
   ActorTaskStopReason,        //
   CreateTaskErrorReason,      //
-  FeatureMode,                //
   PerformActionsErrorReason,  //
 } from '../../glic_api/glic_api.js';
 import {ObservableValue as ObservableValueImpl, Subject} from '../../observable.js';
@@ -72,6 +70,7 @@ import {                                         //
   autofillSuggestionToClientBase,                //
   bitmapN32ToRGBAImage,                          //
   byteArrayFromClient,                           //
+  clampPdfSizeLimit,                             //
   createActorTabOptionsFromClient,               //
   credentialToClientBase,                        //
   formFillingRequestToClientBase,                //
@@ -82,6 +81,8 @@ import {                                         //
   gmailOtpOptInResponseFromClient,               //
   idFromClient,                                  //
   idToClient,                                    //
+  journalToClient,                               //
+  navigationConfirmationRequestToClientBase,     //
   optionalToClient,                              //
   originToClient,                                //
   performActionsOptionsFromClient,               //
@@ -89,8 +90,7 @@ import {                                         //
   selectCredentialDialogResponseFromClientBase,  //
   tabContextOptionsFromClient,                   //
   tabContextToClient,                            //
-  taskOptionsFromClientBase,                     //
-  urlToClient,                                   //
+  taskOptionsFromClient,                         //
 } from '../conversions.js';
 import {ErrorWithReasonImpl} from '../glic_client_common.js';
 import {rgbaImageToBlob} from '../image_utils.js';
@@ -239,7 +239,8 @@ export class GlicBrowserHostActor implements ActorClientInterface,
     assert(this.actorHandler);
     const {result: {errorReason, tabContext}} =
         await this.actorHandler.getContextForActorFromTab(
-            idFromClient(tabId), tabContextOptionsFromClient(options));
+            idFromClient(tabId),
+            tabContextOptionsFromClient(clampPdfSizeLimit(options)));
     if (!tabContext) {
       throw new Error(`tabContext failed: ${errorReason}`);
     }
@@ -249,7 +250,8 @@ export class GlicBrowserHostActor implements ActorClientInterface,
   async createTask?(taskOptions?: TaskOptions): Promise<number> {
     assert(this.actorHandler);
     try {
-      return await this.actorHandler.createTask(taskOptionsToMojo(taskOptions));
+      return await this.actorHandler.createTask(
+          taskOptionsFromClient(taskOptions));
     } catch (errorReason) {
       throw new ErrorWithReasonImpl(
           'createTask',
@@ -309,7 +311,8 @@ export class GlicBrowserHostActor implements ActorClientInterface,
       },
     } =
         await this.actorHandler.resumeActorTask(
-            taskId, tabContextOptionsFromClient(tabContextOptions));
+            taskId,
+            tabContextOptionsFromClient(clampPdfSizeLimit(tabContextOptions)));
     if (!getContextResult.tabContext || actionResult === null) {
       throw new Error(
           `resumeActorTask failed: ${getContextResult.errorReason}`);
@@ -358,7 +361,7 @@ export class GlicBrowserHostActor implements ActorClientInterface,
       return {
         tabId: idToClient(tabData.tabId),
         windowId: idToClient(tabData.windowId),
-        url: urlToClient(tabData.url),
+        url: tabData.url,
         title: optionalToClient(tabData.title),
       };
     }
@@ -440,7 +443,6 @@ export class GlicBrowserHostActor implements ActorClientInterface,
           resolve({
             response: {
               ...selectCredentialDialogResponseFromClientBase(result.response),
-              taskId: request.taskId,
               errorReason: null,
             },
           });
@@ -503,8 +505,7 @@ export class GlicBrowserHostActor implements ActorClientInterface,
         return;
       }
       const requestWithCallback: NavigationConfirmationRequest = {
-        taskId: request.taskId,
-        navigationOrigin: originToClient(request.navigationOrigin),
+        ...navigationConfirmationRequestToClientBase(request),
         onConfirmationDecision: (result) => {
           resolve({
             response: {
@@ -663,13 +664,8 @@ export class GlicBrowserHostJournalImpl implements GlicBrowserHostJournal {
   }
 
   async snapshot(clear: boolean): Promise<Journal> {
-    const result = await this.actorHandler.journalSnapshot(clear);
-    // TODO: Replace with generated journalToClient once Journal is annotated
-    // with `@generate glic_api` in glic.mojom.
-    const journalArray = new Uint8Array(result.journal.data);
-    return {
-      data: journalArray.buffer,
-    };
+    return journalToClient(
+        (await this.actorHandler.journalSnapshot(clear)).journal);
   }
 
   start(maxBytes: number, captureScreenshots: boolean): void {
@@ -683,20 +679,6 @@ export class GlicBrowserHostJournalImpl implements GlicBrowserHostJournal {
   recordFeedback(positive: boolean, reason: string): void {
     this.actorHandler.journalRecordFeedback(positive, reason);
   }
-}
-
-function taskOptionsToMojo(taskOptions?: TaskOptions): TaskOptionsMojo|null {
-  if (taskOptions) {
-    return {
-      ...taskOptionsFromClientBase(taskOptions),
-      featureMode:
-          enumFromClient(taskOptions.featureMode ?? FeatureMode.UNSPECIFIED),
-      actuationTabId: taskOptions.actuationTabId ?
-          idFromClient(taskOptions.actuationTabId) :
-          null,
-    };
-  }
-  return null;
 }
 
 function resumeActorTaskResultToClient(

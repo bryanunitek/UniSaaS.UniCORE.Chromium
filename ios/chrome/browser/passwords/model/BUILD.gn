@@ -57,6 +57,8 @@ source_set("model") {
     "password_counter_delegate_bridge.mm",
     "password_manager_log_router_factory.cc",
     "password_manager_log_router_factory.h",
+    "password_manager_reauth_util.h",
+    "password_manager_reauth_util.mm",
     "password_manager_util_ios.cc",
     "password_manager_util_ios.h",
     "password_store_observer_bridge.h",
@@ -149,6 +151,7 @@ source_set("model") {
   public_deps = [
     ":password_check_manager",
     ":store_factory",
+    "//ios/web/public",
   ]
 }
 
@@ -269,8 +272,10 @@ source_set("features") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "ios_chrome_account_password_store_factory_unittest.mm",
     "ios_chrome_password_check_manager_unittest.mm",
     "ios_chrome_password_manager_client_unittest.mm",
+    "ios_chrome_profile_password_store_factory_unittest.mm",
     "ios_chrome_shared_password_controller_unittest.mm",
     "password_checkup_utils_unittest.mm",
     "password_controller_js_unittest.mm",
@@ -355,6 +360,7 @@ source_set("unit_tests") {
     "//services/network:test_support",
     "//testing/gtest",
     "//third_party/ocmock",
+    "//ui/base",
     "//url",
   ]
 }

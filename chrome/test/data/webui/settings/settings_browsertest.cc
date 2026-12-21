@@ -252,8 +252,16 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DictationPage) {
   RunTest("settings/dictation_page_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, DictationSection) {
+  RunTest("settings/dictation_section_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, AgentsPage) {
   RunTest("settings/agents_page_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, VoiceFeaturesPage) {
+  RunTest("settings/voice_features_page_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, AiSuggestionsPage) {
@@ -450,15 +458,14 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, PeoplePageSyncControls) {
   RunTest("settings/people_page_sync_controls_test.js", "mocha.run()");
 }
 
-// TODO(crbug.com/587329696): Flaky on Linux Debug and ChromeOS builds.
-#if (BUILDFLAG(IS_LINUX) && !defined(NDEBUG)) || BUILDFLAG(IS_CHROMEOS)
-#define MAYBE_PrivacyPageIndex DISABLED_PrivacyPageIndex
-#else
-#define MAYBE_PrivacyPageIndex PrivacyPageIndex
-#endif
-IN_PROC_BROWSER_TEST_F(SettingsTest, MAYBE_PrivacyPageIndex) {
+IN_PROC_BROWSER_TEST_F(SettingsTest, PrivacyPageIndex) {
   RunTest("settings/privacy_page_index_test.js",
           "runMochaSuite('PrivacyPageIndex Main')");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, PrivacyPageIndexSearch) {
+  RunTest("settings/privacy_page_index_test.js",
+          "runMochaSuite('PrivacyPageIndex Search')");
 }
 
 // TODO(crbug.com/533057215): Flaky on Linux and ChromeOS debug builds.
@@ -486,6 +493,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, PrefServiceObserverMixinLit) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, PrefUtils) {
   RunTest("settings/settings_pref_util_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, ProfileHeader) {
+  RunTest("settings/profile_header_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, ProtectedContentPage) {
@@ -574,6 +585,11 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, GlicSubpageDevicePolicyToggle) {
           "runMochaSuite('GlicSubpage DevicePolicyToggle')");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, GlicSubpageSettingsRefresh2026) {
+  RunTest("settings/glic_subpage_test.js",
+          "runMochaSuite('GlicSubpage SettingsRefresh2026')");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, GlicLoginPermissionsPage) {
   RunTest("settings/glic_login_permissions_page_test.js", "mocha.run()");
 }
@@ -582,18 +598,9 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, GmailOtpDisclaimerDialog) {
   RunTest("settings/gmail_otp_disclaimer_dialog_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(SettingsTest, WebuiRefresh2026) {
-  RunTest("settings/settings_ui_test.js", "runMochaSuite('WebuiRefresh2026')");
-}
-
 IN_PROC_BROWSER_TEST_F(SettingsTest, SettingsRefresh2026) {
   RunTest("settings/settings_ui_test.js",
           "runMochaSuite('SettingsRefresh2026')");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, SettingsSearch2026) {
-  RunTest("settings/settings_ui_test.js",
-          "runMochaSuite('SettingsSearch2026')");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, ActiveTimer) {
@@ -1743,9 +1750,7 @@ IN_PROC_BROWSER_TEST_F(SettingsPrivacyPageTest, PrivacyGuideRow) {
   RunTest("settings/privacy_page_test.js", "runMochaSuite('PrivacyGuideRow')");
 }
 
-// TODO(crbug.com/40710522): flaky failure on multiple platforms
-IN_PROC_BROWSER_TEST_F(SettingsPrivacyPageTest,
-                       DISABLED_HappinessTrackingSurveys) {
+IN_PROC_BROWSER_TEST_F(SettingsPrivacyPageTest, HappinessTrackingSurveys) {
   RunTest("settings/privacy_page_test.js",
           "runMochaSuite('HappinessTrackingSurveys')");
 }

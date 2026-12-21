@@ -4,8 +4,16 @@
 
 #import "components/autofill/ios/browser/autofill_util.h"
 
+#import <stddef.h>
+
+#import <initializer_list>
+#import <limits>
+#import <memory>
 #import <optional>
+#import <string>
+#import <utility>
 #import <variant>
+#import <vector>
 
 #import "base/memory/scoped_refptr.h"
 #import "base/strings/string_number_conversions.h"
@@ -19,6 +27,16 @@
 #import "components/autofill/core/common/signatures.h"
 #import "components/autofill/core/common/unique_ids.h"
 #import "components/autofill/ios/common/features.h"
+#import "components/safe_browsing/core/browser/db/sb_protocol_manager_util.h"
+#import "components/safe_browsing/ios/browser/safe_browsing_url_allow_list.h"
+#import "ios/web/public/navigation/navigation_item.h"
+#import "ios/web/public/security/security_style.h"
+#import "ios/web/public/security/ssl_status.h"
+#import "ios/web/public/test/fakes/fake_navigation_manager.h"
+#import "ios/web/public/test/fakes/fake_web_state.h"
+#import "net/cert/cert_status_flags.h"
+#import "net/cert/x509_certificate.h"
+#import "net/cert/x509_util.h"
 #import "testing/gmock/include/gmock/gmock.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
@@ -320,36 +338,254 @@ TEST_F(AutofillUtilTest, ExtractChildFrames_PredecessorsMustBeSorted) {
   };
 
   base::DictValue form;
-  EXPECT_THAT(ExtractChildFramesForTest(form), IsEmpty());
+  // Large enough for all predecessors below to refer to a field.
+  static constexpr size_t kNumFields = 100;
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), IsEmpty());
 
   form.Set("child_frames", base::ListValue());
-  EXPECT_THAT(ExtractChildFramesForTest(form), IsEmpty());
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), IsEmpty());
 
   form.Set("child_frames", create_children());
-  EXPECT_THAT(ExtractChildFramesForTest(form), IsEmpty());
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), IsEmpty());
 
   form.Set("child_frames", create_children(create_child(
                                "aeefbeefbeefbeefcafecafecafecafe", 12)));
-  EXPECT_THAT(ExtractChildFramesForTest(form), SizeIs(1));
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), SizeIs(1));
 
   form.Set(
       "child_frames",
       create_children(create_child("aeefbeefbeefbeefcafecafecafecafe", 12),
                       create_child("beefbeefbeefbeefcafecafecafecafe", 23)));
-  EXPECT_THAT(ExtractChildFramesForTest(form), SizeIs(2));
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), SizeIs(2));
 
   form.Set(
       "child_frames",
       create_children(create_child("aeefbeefbeefbeefcafecafecafecafe", -1),
                       create_child("beefbeefbeefbeefcafecafecafecafe", 12),
                       create_child("ceefbeefbeefbeefcafecafecafecafe", 23)));
-  EXPECT_THAT(ExtractChildFramesForTest(form), SizeIs(3));
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), SizeIs(3));
 
   form.Set(
       "child_frames",
       create_children(create_child("aeefbeefbeefbeefcafecafecafecafe", 99),
                       create_child("beefbeefbeefbeefcafecafecafecafe", 1)));
-  EXPECT_THAT(ExtractChildFramesForTest(form), IsEmpty());
+  EXPECT_THAT(ExtractChildFramesForTest(form, kNumFields), IsEmpty());
+}
+
+// Tests that ExtractChildFrames() only accepts predecessors that are -1 or the
+// index of a field of the form.
+TEST_F(AutofillUtilTest, ExtractChildFrames_PredecessorsMustBeFieldIndices) {
+  auto create_form = [](std::initializer_list<int> predecessors) {
+    base::ListValue children;
+    for (int predecessor : predecessors) {
+      base::DictValue child;
+      child.Set("token", "beefbeefbeefbeefcafecafecafecafe");
+      child.Set("predecessor", predecessor);
+      children.Append(std::move(child));
+    }
+    base::DictValue form;
+    form.Set("child_frames", std::move(children));
+    return form;
+  };
+
+  // -1 is valid even if the form has no fields.
+  EXPECT_THAT(ExtractChildFramesForTest(create_form({-1}), 0), SizeIs(1));
+  EXPECT_THAT(ExtractChildFramesForTest(create_form({0}), 0), IsEmpty());
+
+  // The last valid predecessor is the index of the last field.
+  EXPECT_THAT(ExtractChildFramesForTest(create_form({-1, 0, 2}), 3), SizeIs(3));
+  EXPECT_THAT(ExtractChildFramesForTest(create_form({3}), 3), IsEmpty());
+  EXPECT_THAT(ExtractChildFramesForTest(
+                  create_form({std::numeric_limits<int>::max()}), 3),
+              IsEmpty());
+
+  // A single out-of-range predecessor invalidates all child frames.
+  EXPECT_THAT(ExtractChildFramesForTest(create_form({-1, 0, 3}), 3), IsEmpty());
+}
+
+// Tests that ExtractFormData() validates the predecessors of the child frames
+// against the fields of the form.
+TEST_F(AutofillUtilTest, ExtractFormData_ChildFramePredecessorOutOfRange) {
+  const std::string frame_id = "11111111111111111111111111111111";
+  auto extract_child_frames = [&](int predecessor) {
+    base::DictValue form_dict;
+    form_dict.Set("name", "form_name");
+    form_dict.Set("origin", "https://example.com");
+    form_dict.Set("host_frame", frame_id);
+    base::ListValue fields;
+    base::DictValue field;
+    field.Set("name", "field_name");
+    field.Set("form_control_type", "text");
+    fields.Append(std::move(field));
+    form_dict.Set("fields", std::move(fields));
+    base::ListValue children;
+    base::DictValue child;
+    child.Set("token", "beefbeefbeefbeefcafecafecafecafe");
+    child.Set("predecessor", predecessor);
+    children.Append(std::move(child));
+    form_dict.Set("child_frames", std::move(children));
+
+    auto field_data_manager = base::MakeRefCounted<FieldDataManager>();
+    base::expected<FormData, ExtractFormDataFailure> result = ExtractFormData(
+        form_dict, /*form_name_filter=*/std::nullopt,
+        GURL("https://example.com"),
+        url::Origin::Create(GURL("https://example.com")),
+        GURL("https://example.com"), *field_data_manager, frame_id);
+    EXPECT_TRUE(result.has_value());
+    return result.has_value() ? result.value().child_frames()
+                              : std::vector<FrameTokenWithPredecessor>();
+  };
+
+  // The form has one field, so only -1 and 0 are valid predecessors.
+  EXPECT_THAT(extract_child_frames(-1), SizeIs(1));
+  EXPECT_THAT(extract_child_frames(0), SizeIs(1));
+  EXPECT_THAT(extract_child_frames(1), IsEmpty());
+  EXPECT_THAT(extract_child_frames(std::numeric_limits<int>::max()), IsEmpty());
+}
+
+// Test fixture for `IsContextSecureForWebState()` with a `FakeWebState`,
+// `FakeNavigationManager`, and `SafeBrowsingUrlAllowList`.
+class IsContextSecureForWebStateTest : public PlatformTest {
+ protected:
+  void SetUp() override {
+    PlatformTest::SetUp();
+    SafeBrowsingUrlAllowList::CreateForWebState(&web_state_);
+    web_state_.SetNavigationManager(
+        std::make_unique<web::FakeNavigationManager>());
+  }
+
+  web::FakeNavigationManager* navigation_manager() {
+    return static_cast<web::FakeNavigationManager*>(
+        web_state_.GetNavigationManager());
+  }
+
+  std::unique_ptr<web::NavigationItem> CreateItem(const GURL& url,
+                                                  bool is_https) {
+    auto item = web::NavigationItem::Create();
+    item->SetURL(url);
+    if (is_https) {
+      item->GetSSL().security_style = web::SECURITY_STYLE_AUTHENTICATED;
+      item->GetSSL().certificate = net::X509Certificate::CreateFromBytes(
+          net::x509_util::CreateUnusableCert("CN=Test"));
+      EXPECT_TRUE(item->GetSSL().certificate);
+    } else {
+      item->GetSSL().security_style = web::SECURITY_STYLE_UNAUTHENTICATED;
+    }
+    return item;
+  }
+
+  web::NavigationItem* SetCommittedItem(const GURL& url, bool is_https) {
+    auto item = CreateItem(url, is_https);
+    navigation_manager()->SetLastCommittedItem(item.get());
+    committed_item_ = std::move(item);
+    return committed_item_.get();
+  }
+
+  void SetVisibleItem(const GURL& url, bool is_https) {
+    auto item = CreateItem(url, is_https);
+    navigation_manager()->SetVisibleItem(item.get());
+    visible_item_ = std::move(item);
+  }
+
+  void SetNavigationAllowed(const GURL& url,
+                            safe_browsing::SBThreatType threat) {
+    SafeBrowsingUrlAllowList::FromWebState(&web_state_)
+        ->AllowUnsafeNavigations(url, threat);
+  }
+
+  // Declared before `web_state_` so items outlive the `FakeNavigationManager`.
+  std::unique_ptr<web::NavigationItem> committed_item_;
+  std::unique_ptr<web::NavigationItem> visible_item_;
+  web::FakeWebState web_state_;
+};
+
+// Tests `IsContextSecureForWebState()` for missing committed items, HTTP,
+// localhost, valid HTTPS, and HTTPS with a certificate error.
+TEST_F(IsContextSecureForWebStateTest, BasicSecurityStates) {
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+
+  SetCommittedItem(GURL("http://example.test"), /*is_https=*/false);
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+
+  SetCommittedItem(GURL("http://127.0.0.1/"), /*is_https=*/false);
+  EXPECT_TRUE(IsContextSecureForWebState(&web_state_));
+
+  web::NavigationItem* broken_localhost_item =
+      SetCommittedItem(GURL("https://127.0.0.1/"), /*is_https=*/true);
+  broken_localhost_item->GetSSL().security_style =
+      web::SECURITY_STYLE_AUTHENTICATION_BROKEN;
+  broken_localhost_item->GetSSL().cert_status =
+      net::CERT_STATUS_AUTHORITY_INVALID;
+  EXPECT_TRUE(IsContextSecureForWebState(&web_state_));
+
+  web::NavigationItem* https_item =
+      SetCommittedItem(GURL("https://example.test"), /*is_https=*/true);
+  EXPECT_TRUE(IsContextSecureForWebState(&web_state_));
+
+  https_item->GetSSL().security_style =
+      web::SECURITY_STYLE_AUTHENTICATION_BROKEN;
+  https_item->GetSSL().cert_status = net::CERT_STATUS_AUTHORITY_INVALID;
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+}
+
+// Tests that `IsContextSecureForWebState()` returns true for valid HTTPS when
+// no `SafeBrowsingUrlAllowList` is attached to the `WebState`.
+TEST_F(IsContextSecureForWebStateTest, ValidHttpsWithoutAllowList) {
+  auto item = CreateItem(GURL("https://example.test"), /*is_https=*/true);
+  web::FakeWebState web_state_without_allow_list;
+  auto nav_manager = std::make_unique<web::FakeNavigationManager>();
+  nav_manager->SetLastCommittedItem(item.get());
+  web_state_without_allow_list.SetNavigationManager(std::move(nav_manager));
+
+  EXPECT_TRUE(IsContextSecureForWebState(&web_state_without_allow_list));
+}
+
+// Tests that `IsContextSecureForWebState()` returns false when the committed
+// item has `security_state::DANGEROUS` for both allowed and pending unsafe
+// navigations, including on localhost.
+TEST_F(IsContextSecureForWebStateTest, DangerousSecurityLevelReturnsFalse) {
+  const GURL https_url("https://example.test");
+  SetCommittedItem(https_url, /*is_https=*/true);
+  SetNavigationAllowed(
+      https_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_UNWANTED);
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+
+  const GURL other_url("https://other.test");
+  SetCommittedItem(other_url, /*is_https=*/true);
+  SafeBrowsingUrlAllowList::FromWebState(&web_state_)
+      ->AddPendingUnsafeNavigationDecision(
+          other_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_UNWANTED);
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+
+  const GURL localhost_url("http://127.0.0.1/");
+  SetCommittedItem(localhost_url, /*is_https=*/false);
+  SetNavigationAllowed(
+      localhost_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_UNWANTED);
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+}
+
+// Tests that `IsContextSecureForWebState()` evaluates the committed item rather
+// than the visible item in both directions.
+TEST_F(IsContextSecureForWebStateTest, UsesCommittedItemOverVisibleItem) {
+  const GURL flagged_url("https://example.test");
+  const GURL clean_url("https://other.test");
+  SetNavigationAllowed(
+      flagged_url, safe_browsing::SBThreatType::SB_THREAT_TYPE_URL_UNWANTED);
+
+  SetCommittedItem(flagged_url, /*is_https=*/true);
+  SetVisibleItem(clean_url, /*is_https=*/true);
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_));
+
+  SetCommittedItem(clean_url, /*is_https=*/true);
+  SetVisibleItem(flagged_url, /*is_https=*/true);
+  EXPECT_TRUE(IsContextSecureForWebState(&web_state_));
+}
+
+// Tests that `IsContextSecureForWebState()` returns false when `WebState` has
+// no `NavigationManager`.
+TEST_F(IsContextSecureForWebStateTest, MissingNavigationManagerReturnsFalse) {
+  const web::FakeWebState web_state_without_nav_manager;
+  EXPECT_FALSE(IsContextSecureForWebState(&web_state_without_nav_manager));
 }
 
 }  // namespace

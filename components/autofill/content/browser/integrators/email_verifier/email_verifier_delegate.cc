@@ -4,6 +4,8 @@
 
 #include "components/autofill/content/browser/integrators/email_verifier/email_verifier_delegate.h"
 
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -40,6 +42,7 @@
 #include "components/autofill/core/common/autofill_internals/logging_scope.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/autofill_switches.h"
+#include "components/autofill/core/common/email_verification_params.h"
 #include "components/autofill/core/common/logging/log_macros.h"
 #include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
 #include "components/prefs/pref_service.h"
@@ -259,7 +262,7 @@ void EmailVerifierDelegate::Verify(
     FieldGlobalId email_field_id,
     uint64_t request_id,
     std::string email,
-    const std::string& nonce,
+    const EmailVerificationParams& params,
     const content::webid::EmailVerifier::Result& result) {
   content::RenderFrameHost* rfh = FindRenderFrameHostByToken(
       *static_cast<ContentAutofillClient&>(manager->client()).web_contents(),
@@ -274,7 +277,7 @@ void EmailVerifierDelegate::Verify(
   }
 
   verifier->Verify(
-      result, nonce,
+      result, params.nonce,
       base::BindOnce(&EmailVerifierDelegate::OnVerificationResponseReceived,
                      weak_ptr_factory_.GetWeakPtr(), manager, email_field_id,
                      request_id, email, result.issuer_origin));
@@ -339,7 +342,7 @@ void EmailVerifierDelegate::OnEmailVerificationDecision(
     FieldGlobalId email_field_id,
     uint64_t request_id,
     std::string email,
-    std::string nonce,
+    EmailVerificationParams params,
     content::webid::EmailVerifier::Result result,
     AutofillClient::EmailVerificationPermissionUiStatus ui_status) {
   RequestMetrics* metrics =
@@ -390,7 +393,7 @@ void EmailVerifierDelegate::OnEmailVerificationDecision(
         update->Set(normalized_email, std::move(email_dict));
       }
 
-      Verify(manager, email_field_id, request_id, email, nonce, result);
+      Verify(manager, email_field_id, request_id, email, params, result);
 
       const std::string strike_id =
           GetEmailVerificationStrikeDatabaseId(normalized_email);
@@ -438,7 +441,7 @@ void EmailVerifierDelegate::OnIsVerifiable(
     uint64_t request_id,
     gfx::RectF email_field_bounds,
     std::u16string email,
-    std::string nonce,
+    EmailVerificationParams params,
     std::optional<content::webid::EmailVerifier::Result> result,
     blink::mojom::EmailVerificationRequestResult status,
     base::TimeDelta is_verifiable_duration) {
@@ -503,7 +506,7 @@ void EmailVerifierDelegate::OnIsVerifiable(
     manager->client().ShowEmailVerificationLoadingToast(base::BindOnce(
         &EmailVerifierDelegate::CancelVerification,
         weak_ptr_factory_.GetWeakPtr(), email_field_id, request_id));
-    Verify(manager, email_field_id, request_id, email_utf8, nonce, *result);
+    Verify(manager, email_field_id, request_id, email_utf8, params, *result);
     return;
   }
 
@@ -516,11 +519,16 @@ void EmailVerifierDelegate::OnIsVerifiable(
       base::UTF8ToUTF16(normalized_email),
       base::BindOnce(&EmailVerifierDelegate::OnEmailVerificationDecision,
                      weak_ptr_factory_.GetWeakPtr(), manager, email_field_id,
-                     request_id, email_utf8, nonce, std::move(*result)));
+                     request_id, email_utf8, std::move(params),
+                     std::move(*result)));
 }
 
-EmailVerifierDelegate::EmailVerifierDelegate(AutofillClient* client)
-    : client_(CHECK_DEREF(client)) {
+EmailVerifierDelegate::EmailVerifierDelegate(
+    AutofillClient* client,
+    GetBrandIconSizeCallback get_brand_icon_size_callback)
+    : client_(CHECK_DEREF(client)),
+      get_brand_icon_size_callback_(std::move(get_brand_icon_size_callback)) {
+  CHECK(get_brand_icon_size_callback_);
   AddObserver(&metrics_observer_);
   observation_.Observe(client);
   if (auto* content_client = static_cast<ContentAutofillClient*>(client)) {
@@ -702,7 +710,7 @@ void EmailVerifierDelegate::OnFillOrPreviewForm(
   // browser updates its cache) so we can use the `email_field->value()`
   // instead.
   std::u16string email = (*profile)->GetRawInfo(EMAIL_ADDRESS);
-  QueryNonce(manager, *triggering_email_field, email);
+  QueryEmailVerificationParams(manager, *triggering_email_field, email);
 }
 
 void EmailVerifierDelegate::OnFillOrPreviewField(
@@ -728,7 +736,7 @@ void EmailVerifierDelegate::OnFillOrPreviewField(
     return;
   }
 
-  QueryNonce(manager, *triggering_email_field, value);
+  QueryEmailVerificationParams(manager, *triggering_email_field, value);
 }
 
 void EmailVerifierDelegate::OnBeforeFormWithEmailVerificationTokenSubmitted(
@@ -754,9 +762,10 @@ void EmailVerifierDelegate::OnBeforeFormSubmitted(AutofillManager& manager,
   CancelPendingRequests();
 }
 
-void EmailVerifierDelegate::QueryNonce(AutofillManager& manager,
-                                       const AutofillField& email_field,
-                                       const std::u16string& email_value) {
+void EmailVerifierDelegate::QueryEmailVerificationParams(
+    AutofillManager& manager,
+    const AutofillField& email_field,
+    const std::u16string& email_value) {
   if (!base::FeatureList::IsEnabled(::features::kEmailVerificationProtocol)) {
     return;
   }
@@ -766,20 +775,20 @@ void EmailVerifierDelegate::QueryNonce(AutofillManager& manager,
     return;
   }
 
-  manager.driver().GetNonceForEmailVerification(
+  manager.driver().GetEmailVerificationParams(
       email_field.global_id(),
-      base::BindOnce(&EmailVerifierDelegate::OnNonceReceived,
+      base::BindOnce(&EmailVerifierDelegate::OnEmailVerificationParamsReceived,
                      weak_ptr_factory_.GetWeakPtr(), manager.GetWeakPtr(),
                      email_field.global_id(), email_field.bounds(),
                      email_value));
 }
 
-void EmailVerifierDelegate::OnNonceReceived(
+void EmailVerifierDelegate::OnEmailVerificationParamsReceived(
     base::WeakPtr<AutofillManager> manager,
     FieldGlobalId email_field_id,
     gfx::RectF email_field_bounds,
     std::u16string email_value,
-    const std::optional<std::string>& nonce) {
+    const std::optional<EmailVerificationParams>& params) {
   if (!manager) {
     NotifyFlowCompleted(email_field_id,
                         EvpAutofillFlowResult::kManagerDestroyed);
@@ -796,19 +805,20 @@ void EmailVerifierDelegate::OnNonceReceived(
       break;
   }
 
-  if (!nonce) {
+  if (!params) {
     return;
   }
 
   TriggerVerification(*manager, email_field_id, email_field_bounds, email_value,
-                      *nonce);
+                      *params);
 }
 
-void EmailVerifierDelegate::TriggerVerification(AutofillManager& manager,
-                                                FieldGlobalId email_field_id,
-                                                gfx::RectF email_field_bounds,
-                                                std::u16string email_value,
-                                                const std::string& nonce) {
+void EmailVerifierDelegate::TriggerVerification(
+    AutofillManager& manager,
+    FieldGlobalId email_field_id,
+    gfx::RectF email_field_bounds,
+    std::u16string email_value,
+    EmailVerificationParams params) {
   const uint64_t request_id = ++next_request_id_;
   RequestMetrics& metrics = pending_request_metrics_[email_field_id];
   metrics = RequestMetrics();
@@ -820,7 +830,7 @@ void EmailVerifierDelegate::TriggerVerification(AutofillManager& manager,
     metrics.ukm_source_id = rfh->GetPageUkmSourceId();
   }
 
-  if (nonce.empty()) {
+  if (params.nonce.empty()) {
     NotifyFlowCompleted(email_field_id,
                         EvpAutofillFlowResult::kTokenFieldHasNoNonce);
     return;
@@ -878,11 +888,13 @@ void EmailVerifierDelegate::TriggerVerification(AutofillManager& manager,
   // needed in EmailVerifier::CheckIfVerifiable now that in-element indicators
   // are removed.
   verifier->CheckIfVerifiable(
-      email, base::DoNothing(),
+      email, std::move(params.accepted_algs),
+      get_brand_icon_size_callback_.Run(), base::DoNothing(),
       base::BindOnce(&EmailVerifierDelegate::OnIsVerifiable,
                      weak_ptr_factory_.GetWeakPtr(), manager.GetWeakPtr(),
                      email_field_id, request_id, email_field_bounds,
-                     email_value, nonce));
+                     email_value,
+                     EmailVerificationParams(std::move(params.nonce))));
 }
 
 }  // namespace autofill

@@ -18,10 +18,6 @@
 #import "ios/chrome/browser/assistant/ui/assistant_container_view_controller.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_animator.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_element.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_updater.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
@@ -29,7 +25,6 @@
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
@@ -46,15 +41,14 @@ enum class TransitionState {
 }  // namespace
 
 @interface AssistantContainerCoordinator () <FullscreenBrowserAgentObserving,
-                                             FullscreenUIElement,
                                              TabGridStateObserving>
 @end
 
 @implementation AssistantContainerCoordinator {
+  // The presenter view controller hosting the assistant container.
+  __weak UIViewController<AssistantContainerPresenter>* _presenter;
   // The view controller for the assistant container.
   AssistantContainerViewController* _containerViewController;
-  // Observer for the fullscreen controller.
-  std::unique_ptr<FullscreenUIUpdater> _fullscreenUIUpdater;
   // Bridge to observe the FullscreenBrowserAgent.
   std::unique_ptr<FullscreenBrowserAgentObserverBridge>
       _fullscreenBrowserAgentObserverBridge;
@@ -79,18 +73,20 @@ enum class TransitionState {
   // The tab grid state being observed.
   TabGridState* _tabGridState;
   // The last bottom fullscreen progress received from
-  // `FullscreenBrowserAgent`. Unlike the legacy `FullscreenUIUpdater`
-  // (which only forwards progress changes), `FullscreenBrowserAgent`
-  // broadcasts state updates for both progress changes and obscured inset
-  // range changes (such as keyboard appearance). Tracking the last
-  // progress allows ignoring updates where the progress did not change.
+  // `FullscreenBrowserAgent`. `FullscreenBrowserAgent` broadcasts state
+  // updates for both progress changes and obscured inset range changes (such
+  // as keyboard appearance). Tracking the last progress allows ignoring
+  // updates where the progress did not change.
   std::optional<CGFloat> _lastFullscreenProgress;
 }
 
-- (instancetype)initWithBaseViewController:(UIViewController*)viewController
-                                   browser:(Browser*)browser {
-  self = [super initWithBaseViewController:viewController browser:browser];
+- (instancetype)initWithPresenter:
+                    (UIViewController<AssistantContainerPresenter>*)presenter
+                          browser:(Browser*)browser {
+  CHECK(presenter);
+  self = [super initWithBaseViewController:presenter browser:browser];
   if (self) {
+    _presenter = presenter;
     _largestUndimmedDetent = kDefaultLargestUndimmedDetent;
     _minimizedDetentHeight = kAssistantContainerMinimizedDetentHeight;
     _transitionState = TransitionState::kIdle;
@@ -163,13 +159,11 @@ enum class TransitionState {
   LayoutGuideCenter* center = LayoutGuideCenterForBrowser(self.browser);
   _containerViewController.layoutGuideCenter = center;
 
-  if (IsChromeNextIaEnabled()) {
-    _tabGridState = self.browser->GetSceneState().tabGridState;
-    [_tabGridState addObserver:self];
-  }
+  _tabGridState = self.browser->GetSceneState().tabGridState;
+  [_tabGridState addObserver:self];
   _containerViewController.tabGridState = _tabGridState;
 
-  if (_tabGridState && _tabGridState.tabGridVisible) {
+  if (_tabGridState.tabGridVisible) {
     _containerViewController.guideName = kTabGridBottomToolbarGuide;
   } else {
     _containerViewController.guideName = kSecondaryToolbarGuide;
@@ -199,57 +193,17 @@ enum class TransitionState {
                   weakContainerViewController];
   };
 
-  if (IsUseSceneViewControllerEnabled()) {
-    [self.presenter
-        addAssistantContainerViewController:_containerViewController];
+  [_presenter addAssistantContainerViewController:_containerViewController];
 
-    if (self.sceneState.layoutState.containedLayoutSupported) {
-      [_animator animateSidePanelPresentation:_containerViewController
-                           baseViewController:self.presenter
-                                     animated:YES
-                                   completion:completion];
-      return;
-    }
-
-    [self.baseViewController.view layoutIfNeeded];
-    [_animator animatePresentation:_containerViewController
-                          animated:YES
-                        animations:animations
-                        completion:completion];
+  if (self.sceneState.layoutState.containedLayoutSupported) {
+    [_animator animateSidePanelPresentation:_containerViewController
+                         baseViewController:_presenter
+                                   animated:YES
+                                 completion:completion];
     return;
   }
 
-  // Add the view controller as a child view controller.
-  [self.baseViewController addChildViewController:_containerViewController];
-
-  // Add the view to the hierarchy and apply parent bounds manually.
-  UIView* containerView = _containerViewController.view;
-  UIView* baseView = self.baseViewController.view;
-
-  [baseView addSubview:containerView];
-  containerView.translatesAutoresizingMaskIntoConstraints = NO;
-
-  NSLayoutConstraint* bottomConstraint = [containerView.bottomAnchor
-      constraintEqualToAnchor:baseView.bottomAnchor];
-  // Lowering priority allows `AssistantContainerViewController` to override
-  // the bottom constraint.
-  bottomConstraint.priority = UILayoutPriorityDefaultHigh;
-
-  [NSLayoutConstraint activateConstraints:@[
-    [containerView.topAnchor constraintEqualToAnchor:baseView.topAnchor],
-    [containerView.leadingAnchor
-        constraintEqualToAnchor:baseView.leadingAnchor],
-    [containerView.trailingAnchor
-        constraintEqualToAnchor:baseView.trailingAnchor],
-    bottomConstraint,
-  ]];
-
-  [_containerViewController
-      didMoveToParentViewController:self.baseViewController];
-
-  // Force layout to determine optimal size before animating.
   [self.baseViewController.view layoutIfNeeded];
-
   [_animator animatePresentation:_containerViewController
                         animated:YES
                       animations:animations
@@ -350,7 +304,7 @@ enum class TransitionState {
   if (self.sceneState.layoutState.containedLayoutSupported) {
     [_animator
         animateSidePanelDismissal:_containerViewController
-               baseViewController:self.presenter
+               baseViewController:_presenter
                          animated:animated
                        completion:^{
                          [weakSelf
@@ -419,14 +373,7 @@ enum class TransitionState {
   _tabGridState = nil;
   _containerViewController.tabGridState = nil;
 
-  if (IsUseSceneViewControllerEnabled()) {
-    [self.presenter removeAssistantContainerViewController];
-  } else {
-    [_containerViewController willMoveToParentViewController:nil];
-    [_containerViewController.view removeFromSuperview];
-    [_containerViewController removeFromParentViewController];
-    [_containerViewController didMoveToParentViewController:nil];
-  }
+  [_presenter removeAssistantContainerViewController];
 
   _containerViewController = nil;
 
@@ -447,32 +394,23 @@ enum class TransitionState {
 
 // Sets up the fullscreen observation.
 - (void)setupFullscreenObservation {
-  if (_fullscreenBrowserAgentObserverBridge || _fullscreenUIUpdater) {
+  if (_fullscreenBrowserAgentObserverBridge) {
     return;
   }
 
-  // Set up fullscreen observation.
-  if (IsFullscreenRefactoringEnabled()) {
-    FullscreenBrowserAgent* agent =
-        FullscreenBrowserAgent::FromBrowser(self.browser);
-    _fullscreenBrowserAgentObserverBridge =
-        std::make_unique<FullscreenBrowserAgentObserverBridge>(self, agent);
-    // Record the initial progress when the container is presented. Even if
-    // the toolbars are currently collapsed (progress == 0), the container
-    // is presented on screen, so we should only react if the progress
-    // changes later (e.g. when the user scrolls).
-    _lastFullscreenProgress = agent->bottom_progress();
-  } else {
-    FullscreenController* fullscreenController =
-        FullscreenController::FromBrowser(self.browser);
-    _fullscreenUIUpdater =
-        std::make_unique<FullscreenUIUpdater>(fullscreenController, self);
-  }
+  FullscreenBrowserAgent* agent =
+      FullscreenBrowserAgent::FromBrowser(self.browser);
+  _fullscreenBrowserAgentObserverBridge =
+      std::make_unique<FullscreenBrowserAgentObserverBridge>(self, agent);
+  // Record the initial progress when the container is presented. Even if
+  // the toolbars are currently collapsed (progress == 0), the container
+  // is presented on screen, so we should only react if the progress
+  // changes later (e.g. when the user scrolls).
+  _lastFullscreenProgress = agent->bottom_progress();
 }
 
 // Stops the fullscreen observation.
 - (void)stopFullscreenObservation {
-  _fullscreenUIUpdater = nullptr;
   _fullscreenBrowserAgentObserverBridge = nullptr;
   _lastFullscreenProgress = std::nullopt;
 }
@@ -487,26 +425,7 @@ enum class TransitionState {
   }
 }
 
-#pragma mark - Accessors
-
-// Returns the presenter by casting the base view controller.
-// When the Assistant Side Panel is disabled, the baseVC might not conform to
-// this protocol.
-- (UIViewController<AssistantContainerPresenter>*)presenter {
-  if (IsUseSceneViewControllerEnabled()) {
-    CHECK([self.baseViewController
-        conformsToProtocol:@protocol(AssistantContainerPresenter)]);
-  }
-  if ([self.baseViewController
-          conformsToProtocol:@protocol(AssistantContainerPresenter)]) {
-    return (UIViewController<AssistantContainerPresenter>*)
-        self.baseViewController;
-  }
-  return nil;
-}
-
-#pragma mark - FullscreenUIElement
-
+// Updates the container for the given fullscreen `progress`.
 - (void)updateForFullscreenProgress:(CGFloat)progress {
   [_animator animateFullscreenWithProgress:progress
                                 animatable:_containerViewController];
@@ -516,14 +435,6 @@ enum class TransitionState {
                                    duration:0
                                       curve:UIViewAnimationCurveEaseInOut];
   }
-}
-
-- (void)animateFullscreenWithAnimator:(FullscreenAnimator*)animator {
-  CGFloat finalProgress = animator.finalProgress;
-  __weak __typeof__(self) weakSelf = self;
-  [animator addAnimations:^{
-    [weakSelf updateForFullscreenProgress:finalProgress];
-  }];
 }
 
 #pragma mark - FullscreenBrowserAgentObserving

@@ -214,12 +214,12 @@ public class AdaptiveToolbarStatePredictor {
     @VisibleForTesting
     @AdaptiveToolbarButtonVariant
     int readManualOverrideFromPrefs() {
-        return AdaptiveToolbarPrefs.getCustomizationSetting();
+        return AdaptiveToolbarPrefs.getCustomizationSetting(mProfile);
     }
 
     @VisibleForTesting
     boolean readToolbarToggleStateFromPrefs() {
-        return AdaptiveToolbarPrefs.isCustomizationPreferenceEnabled();
+        return AdaptiveToolbarPrefs.isCustomizationPreferenceEnabled(mProfile);
     }
 
     /**
@@ -276,7 +276,7 @@ public class AdaptiveToolbarStatePredictor {
     }
 
     private boolean isBottomBarEnabled() {
-        return BottomBarConfigUtils.isBottomBarEnabled(mContext);
+        return BottomBarConfigUtils.isBottomBarEnabled(mContext, mProfile);
     }
 
     /**

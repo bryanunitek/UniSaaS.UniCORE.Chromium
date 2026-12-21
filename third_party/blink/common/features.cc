@@ -76,7 +76,7 @@ BASE_FEATURE(kAndroidDesktopUACPUArch, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, the Sec-CH-UA-Model client hint for Android desktop will report
 // the device model instead of an empty string. See https://crbug.com/572021036.
-BASE_FEATURE(kAndroidDesktopUAModel, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAndroidDesktopUAModel, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Gated prewarming of system fonts on Android to background threads.
 BASE_FEATURE(kAndroidSystemFontPrewarming, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -211,6 +211,9 @@ BASE_FEATURE_PARAM(std::string,
                    &kBackForwardCacheCCNSAllowlist,
                    "");
 
+BASE_FEATURE(kBackForwardCacheCCNSExemptEmptyOpaqueFetch,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enable background resource fetch in Blink. See https://crbug.com/1379780 for
 // more details.
 BASE_FEATURE(kBackgroundResourceFetch, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -269,19 +272,6 @@ BASE_FEATURE(kBoostRenderBlockingStyleLoadingTaskPriority,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBoostNonRenderBlockingStyleLoadingTaskPriority,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-// When enabled allows the header name used in the blink
-// CacheStorageCodeCacheHint runtime feature to be modified.  This runtime
-// feature disables generating full code cache for responses stored in
-// cache_storage during a service worker install event.  The runtime feature
-// must be enabled via the blink runtime feature mechanism, however.
-BASE_FEATURE(kCacheStorageCodeCacheHintHeader,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE_PARAM(std::string,
-                   kCacheStorageCodeCacheHintHeaderName,
-                   &kCacheStorageCodeCacheHintHeader,
-                   "name",
-                   "x-CacheStorageCodeCacheHint");
 
 // Temporarily disabled due to issues:
 // - PDF blank previews
@@ -593,6 +583,9 @@ BASE_FEATURE(kDetectJSFrameworksOnWorker, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDevToolsImprovedNetworkError, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDevToolsAdsPanel, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kDevToolsBrowserAuthoritativePageEvents,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDisableArrayBufferSizeLimitsForTesting,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1795,6 +1788,8 @@ const char kPrerender2MemoryAcceptablePercentOfSystemMemoryParamName[] =
 BASE_FEATURE(kPrerender2EarlyDocumentLifecycleUpdate,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kPrimarySelectionIgnoresScript, base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kProcessHtmlDataImmediately, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE_PARAM(bool,
@@ -2330,6 +2325,8 @@ BASE_FEATURE_PARAM(int,
                    &features::kUseZstdForParkableStrings,
                    "compression_level",
                    1);
+
+BASE_FEATURE(kV8IdleCodeCacheProduction, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kVSyncDecoding, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(base::TimeDelta,

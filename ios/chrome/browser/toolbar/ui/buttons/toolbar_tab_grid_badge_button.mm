@@ -23,6 +23,8 @@ constexpr CGFloat kTabGroupLabelOffset = 1.5;
 constexpr CGFloat kLegacyTabGroupLabelOffset = 3.0;
 // The size of the button image.
 constexpr CGFloat kButtonImageSize = 23;
+// Size of the box inside the tab count symbol that the count fits in.
+constexpr CGFloat kTabCountLabelSize = 14;
 
 }  // namespace
 
@@ -51,9 +53,7 @@ constexpr CGFloat kButtonImageSize = 23;
     [self addSubview:_tabGridContentView];
 
     // Align custom content view inside the button bounds.
-    if (IsNextOldDesignEnabled()) {
-      AddSameConstraints(_tabGridContentView, self);
-    } else {
+    if (IsGlassToolbarEnabled()) {
       [NSLayoutConstraint activateConstraints:@[
         [_tabGridContentView.centerXAnchor
             constraintEqualToAnchor:self.centerXAnchor],
@@ -64,11 +64,13 @@ constexpr CGFloat kButtonImageSize = 23;
         [_tabGridContentView.heightAnchor
             constraintEqualToAnchor:_tabGridContentView.widthAnchor],
       ]];
+    } else {
+      AddSameConstraints(_tabGridContentView, self);
     }
 
     _tabGridSymbolView = [[UIImageView alloc] init];
     _tabGridSymbolView.translatesAutoresizingMaskIntoConstraints = NO;
-    if (IsNextOldDesignEnabled()) {
+    if (!IsGlassToolbarEnabled()) {
       _tabGridSymbolView.contentMode = UIViewContentModeCenter;
     }
     [_tabGridContentView addSubview:_tabGridSymbolView];
@@ -77,16 +79,14 @@ constexpr CGFloat kButtonImageSize = 23;
     _tabCountLabel = [[UILabel alloc] init];
     _tabCountLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _tabCountLabel.textColor = self.tintColor;
-    if (IsNextOldDesignEnabled()) {
-      _tabCountLabel.adjustsFontSizeToFitWidth = YES;
-      _tabCountLabel.minimumScaleFactor = 0.1;
-      _tabCountLabel.baselineAdjustment = UIBaselineAdjustmentAlignCenters;
-      _tabCountLabel.textAlignment = NSTextAlignmentCenter;
-    }
+    _tabCountLabel.adjustsFontSizeToFitWidth = YES;
+    _tabCountLabel.minimumScaleFactor = 0.1;
+    _tabCountLabel.baselineAdjustment = UIBaselineAdjustmentAlignCenters;
+    _tabCountLabel.textAlignment = NSTextAlignmentCenter;
     [_tabGridContentView addSubview:_tabCountLabel];
 
-    CGFloat labelOffset = IsNextOldDesignEnabled() ? kLegacyTabGroupLabelOffset
-                                                   : kTabGroupLabelOffset;
+    CGFloat labelOffset = IsGlassToolbarEnabled() ? kTabGroupLabelOffset
+                                                  : kLegacyTabGroupLabelOffset;
 
     _tabGridButtonNormalStateConstraints = @[
       [_tabCountLabel.centerXAnchor
@@ -104,12 +104,11 @@ constexpr CGFloat kButtonImageSize = 23;
                          constant:labelOffset],
     ];
 
-    if (IsNextOldDesignEnabled()) {
-      [NSLayoutConstraint activateConstraints:@[
-        [_tabCountLabel.widthAnchor constraintEqualToConstant:14],
-        [_tabCountLabel.heightAnchor constraintEqualToConstant:14],
-      ]];
-    }
+    [NSLayoutConstraint activateConstraints:@[
+      [_tabCountLabel.widthAnchor constraintEqualToConstant:kTabCountLabelSize],
+      [_tabCountLabel.heightAnchor
+          constraintEqualToConstant:kTabCountLabelSize],
+    ]];
 
     [_tabGridContentView bringSubviewToFront:_tabCountLabel];
     [self updateTabGridButtonAppearance];
@@ -124,8 +123,7 @@ constexpr CGFloat kButtonImageSize = 23;
     return;
   }
   _tabCount = tabCount;
-  CGFloat fontSize = IsNextOldDesignEnabled() ? 13 : kTabGridFontSize;
-  _tabCountLabel.attributedText = TextForTabCount(tabCount, fontSize);
+  [self updateTabCountText];
   [self setAccessibilityValue:[NSString stringWithFormat:@"%lu", tabCount]];
 }
 
@@ -137,6 +135,17 @@ constexpr CGFloat kButtonImageSize = 23;
   [self updateTabGridButtonAppearance];
 }
 
+- (void)setTabCountFontSize:(CGFloat)tabCountFontSize {
+  if (_tabCountFontSize == tabCountFontSize) {
+    return;
+  }
+  _tabCountFontSize = tabCountFontSize;
+  // Like `-setTabCount:`, only show a count once one was set.
+  if (_tabCountLabel.attributedText) {
+    [self updateTabCountText];
+  }
+}
+
 - (NSString*)accessibilityLabel {
   return l10n_util::GetNSString(self.inTabGroup ? IDS_IOS_TOOLBAR_SHOW_TAB_GROUP
                                                 : IDS_IOS_TOOLBAR_SHOW_TABS);
@@ -146,7 +155,7 @@ constexpr CGFloat kButtonImageSize = 23;
 
 - (void)tintColorDidChange {
   [super tintColorDidChange];
-  if (IsNextOldDesignEnabled() && _inTabGroup) {
+  if (!IsGlassToolbarEnabled() && _inTabGroup) {
     _tabCountLabel.textColor = [UIColor colorNamed:kBackgroundColor];
   } else {
     _tabCountLabel.textColor = self.tintColor;
@@ -155,14 +164,18 @@ constexpr CGFloat kButtonImageSize = 23;
 
 #pragma mark - Private
 
+// Shows `tabCount` in the custom font size if one was set, else the toolbar's.
+- (void)updateTabCountText {
+  CGFloat customFontSize = self.tabCountFontSize;
+  CGFloat fontSize = customFontSize > 0
+                         ? customFontSize
+                         : (IsGlassToolbarEnabled() ? kTabGridFontSize : 13);
+  _tabCountLabel.attributedText =
+      TextForTabCount(static_cast<int>(self.tabCount), fontSize);
+}
+
 - (void)updateTabGridButtonAppearance {
-  if (IsNextOldDesignEnabled()) {
-    Symbol symbol =
-        _inTabGroup ? SymbolSquareFilledOnSquare : SymbolSquareNumber;
-    _tabGridSymbolView.image = SymbolWithPointSize(symbol, 24);
-    _tabCountLabel.textColor =
-        _inTabGroup ? [UIColor colorNamed:kBackgroundColor] : self.tintColor;
-  } else {
+  if (IsGlassToolbarEnabled()) {
     Symbol symbol = _inTabGroup ? SymbolTabs : SymbolApp;
     UIImageSymbolConfiguration* symbolConfig = [UIImageSymbolConfiguration
         configurationWithPointSize:kButtonImageSize
@@ -170,6 +183,12 @@ constexpr CGFloat kButtonImageSize = 23;
                              scale:UIImageSymbolScaleMedium];
     _tabGridSymbolView.image = SymbolWithConfiguration(symbol, symbolConfig);
     _tabCountLabel.textColor = self.tintColor;
+  } else {
+    Symbol symbol =
+        _inTabGroup ? SymbolSquareFilledOnSquare : SymbolSquareNumber;
+    _tabGridSymbolView.image = SymbolWithPointSize(symbol, 24);
+    _tabCountLabel.textColor =
+        _inTabGroup ? [UIColor colorNamed:kBackgroundColor] : self.tintColor;
   }
 
   if (_inTabGroup) {

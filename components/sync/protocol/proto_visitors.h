@@ -565,7 +565,7 @@ VISIT_PROTO_FIELDS(const sync_pb::CommitResponse::EntryResponse& proto) {
   VISIT(id_string);
   VISIT(version);
   VISIT(error_message);
-  VISIT(attachment_modification_time_unix_epoch_millis);
+  VISIT(attachment_id);
 }
 
 VISIT_PROTO_FIELDS(const sync_pb::DataTypeContext& proto) {
@@ -721,14 +721,16 @@ VISIT_PROTO_FIELDS(const sync_pb::TabContextItemContent& proto) {
 VISIT_PROTO_FIELDS(const sync_pb::EncryptedTabContextItemSpecifics& proto) {
   VISIT(container_id);
   VISIT(item_id);
-  VISIT(encrypted_content);
+  VISIT(deprecated_encrypted_content);
+  VISIT_BYTES(encrypted_content);
 }
 
 VISIT_PROTO_FIELDS(
     const sync_pb::EncryptedTabContextContainerSpecifics& proto) {
   VISIT(uuid);
-  VISIT(encryption_key);
+  VISIT(deprecated_encryption_key);
   VISIT_BYTES(container_access_token);
+  VISIT_SECRET(encryption_key);
 }
 
 VISIT_PROTO_FIELDS(const sync_pb::EntityMetadata& proto) {
@@ -1580,7 +1582,7 @@ VISIT_PROTO_FIELDS(const sync_pb::SyncEntity& proto) {
 
 VISIT_PROTO_FIELDS(const sync_pb::Attachment& proto) {
   VISIT(temporary_blob_id);
-  VISIT(modification_time_unix_epoch_millis);
+  VISIT(attachment_id);
 }
 
 VISIT_PROTO_FIELDS(const sync_pb::SyncEntity::CollaborationMetadata& proto) {
@@ -1679,9 +1681,10 @@ VISIT_PROTO_FIELDS(const google::protobuf::Timestamp& proto) {
 
 VISIT_PROTO_FIELDS(
     const sync_pb::TabContextContainerAccessToken::Payload& proto) {
-  VISIT(container_key);
+  VISIT(deprecated_container_key);
   VISIT(obfuscated_gaia_id);
   VISIT(container_id);
+  VISIT_SECRET(container_key);
 }
 
 VISIT_PROTO_FIELDS(const sync_pb::TabContextContainerAccessToken& proto) {

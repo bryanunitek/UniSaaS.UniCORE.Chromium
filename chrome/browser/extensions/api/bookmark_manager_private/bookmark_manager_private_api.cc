@@ -134,7 +134,7 @@ const BookmarkNode* GetNodeFromString(BookmarkModel* model,
   if (!base::StringToInt64(id_string, &id)) {
     return nullptr;
   }
-  return bookmarks::GetBookmarkNodeByID(model, id);
+  return model->GetNodeById(id);
 }
 
 // Gets a vector of bookmark nodes from the argument list of IDs.
@@ -291,8 +291,7 @@ void BookmarkManagerPrivateEventRouter::BookmarkModelBeingDeleted() {
 
 BookmarkManagerPrivateAPI::BookmarkManagerPrivateAPI(
     content::BrowserContext* browser_context)
-    : browser_context_(browser_context) {
-}
+    : browser_context_(browser_context) {}
 
 BookmarkManagerPrivateAPI::~BookmarkManagerPrivateAPI() = default;
 
@@ -429,13 +428,15 @@ ExtensionFunction::ResponseValue ClipboardBookmarkManagerFunction::CopyOrCut(
     return Error(bookmarks_errors::kModifySpecialError);
   }
 
+  std::vector<const BookmarkNode*> target_nodes(nodes.begin(), nodes.end());
+  nodes.clear();
   if (cut) {
     BookmarkUIOperationsHelperNonMergedSurfaces::CutToClipboard(
-        model, nodes, bookmarks::metrics::BookmarkEditSource::kExtension,
+        model, target_nodes, bookmarks::metrics::BookmarkEditSource::kExtension,
         GetProfile()->IsOffTheRecord());
   } else {
     BookmarkUIOperationsHelperNonMergedSurfaces::CopyToClipboard(
-        model, nodes, bookmarks::metrics::BookmarkEditSource::kExtension,
+        model, target_nodes, bookmarks::metrics::BookmarkEditSource::kExtension,
         GetProfile()->IsOffTheRecord());
   }
   return NoArguments();
@@ -1012,8 +1013,10 @@ BookmarkManagerPrivateOpenInNewTabGroupFunction::RunOnReady() {
     }
   }
 
+  std::vector<const bookmarks::BookmarkNode*> open_nodes(nodes.begin(),
+                                                         nodes.end());
   bookmarks::OpenAllIfAllowed(
-      browser, nodes, ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
+      browser, open_nodes, ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
       bookmarks::OpenAllBookmarksContext::kInGroup);
 
   return RespondNow(NoArguments());

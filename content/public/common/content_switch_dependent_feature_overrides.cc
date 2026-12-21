@@ -136,16 +136,16 @@ GetSwitchDependentFeatureOverrides(const base::CommandLine& command_line) {
        std::cref(blink::features::kAllowURNsInIframes),
        base::FeatureList::OVERRIDE_ENABLE_FEATURE},
       {switches::kEnablePrivacySandboxAdsApis,
-       std::cref(network::features::kBrowsingTopics),
-       base::FeatureList::OVERRIDE_ENABLE_FEATURE},
-      {switches::kEnablePrivacySandboxAdsApis,
        std::cref(blink::features::kFencedFrames),
        base::FeatureList::OVERRIDE_ENABLE_FEATURE},
 
       // Overrides for --enable-blink-test-features.
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
       {switches::kEnableBlinkTestFeatures,
        std::cref(blink::features::kWindowOpenAlwaysOnTop),
        base::FeatureList::OVERRIDE_ENABLE_FEATURE},
+#endif
   };
 
   std::vector<base::FeatureList::FeatureOverrideInfo> overrides;

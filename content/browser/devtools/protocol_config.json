@@ -137,7 +137,7 @@
                   "setCookieControls",
                   "configureDurableMessages"
                 ],
-                "include_events": ["requestWillBeSent", "responseReceived", "loadingFinished", "loadingFailed", "requestIntercepted", "signedExchangeReceived", "requestWillBeSentExtraInfo", "responseReceivedExtraInfo", "responseReceivedEarlyHints", "trustTokenOperationDone", "policyUpdated", "reportingApiReportAdded", "reportingApiReportUpdated", "reportingApiEndpointsChangedForOrigin", "deviceBoundSessionsAdded", "deviceBoundSessionEventOccurred"],
+                "include_events": ["requestWillBeSent", "responseReceived", "dataReceived", "resourceChangedPriority", "requestServedFromCache", "loadingFinished", "loadingFailed", "requestIntercepted", "signedExchangeReceived", "requestWillBeSentExtraInfo", "responseReceivedExtraInfo", "responseReceivedEarlyHints", "trustTokenOperationDone", "policyUpdated", "reportingApiReportAdded", "reportingApiReportUpdated", "reportingApiEndpointsChangedForOrigin", "deviceBoundSessionsAdded", "deviceBoundSessionEventOccurred"],
                 "async": [
                   "configureDurableMessages",
                   "clearBrowserCookies",
@@ -197,7 +197,7 @@
             },
             {
                 "domain": "SystemInfo",
-                "include": ["getInfo", "getProcessInfo", "getFeatureState"],
+                "include": ["getInfo", "getProcessInfo", "getFeatureState", "getSupportedScrollbarTypes"],
                 "async": ["getInfo", "getProcessInfo"]
             },
             {

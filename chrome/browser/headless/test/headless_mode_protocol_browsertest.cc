@@ -306,6 +306,9 @@ HEADLESS_MODE_PROTOCOL_TEST(WindowInnerSizeScaled,
 HEADLESS_MODE_PROTOCOL_TEST(WindowInnerSizeLargerThanScreen,
                             "shared/window-inner-size-larger-than-screen.js")
 
+HEADLESS_MODE_PROTOCOL_TEST(WindowBoundsInvalidParams,
+                            "shared/window-bounds-invalid-params.js")
+
 HEADLESS_MODE_PROTOCOL_TEST(LargeBrowserWindowSize,
                             "shared/large-browser-window-size.js")
 
@@ -367,6 +370,13 @@ HEADLESS_MODE_PROTOCOL_TEST(RequestFullscreenOnSecondaryScreen,
 
 HEADLESS_MODE_PROTOCOL_TEST(CreateTargetPosition,
                             "shared/create-target-position.js")
+
+HEADLESS_MODE_PROTOCOL_TEST(CreateTargetBoundsInvalidParams,
+                            "shared/create-target-bounds-invalid-params.js")
+
+HEADLESS_MODE_PROTOCOL_TEST(
+    CreateTargetCombinedAreaInvalidParams,
+    "target/create-target-combined-area-invalid-params.js")
 
 HEADLESS_MODE_PROTOCOL_TEST(CreateTargetWindowState,
                             "shared/create-target-window-state.js")
@@ -448,6 +458,10 @@ HEADLESS_MODE_PROTOCOL_TEST(WindowScreenSizeOrientation,
 HEADLESS_MODE_PROTOCOL_TEST(AutofillTriggerCreditCard,
                             "autofill/autofill-trigger-credit-card.js")
 
+HEADLESS_MODE_PROTOCOL_TEST(
+    AutofillTriggerAfterPrerenderActivation,
+    "autofill/autofill-trigger-after-prerender-activation.js")
+
 HEADLESS_MODE_PROTOCOL_TEST(DispatchMouseEventScreenCoordinates,
                             "shared/dispatch-mouse-event-screen-coordinates.js")
 
@@ -482,6 +496,9 @@ HEADLESS_MODE_PROTOCOL_TEST(UpdateScreenBounds,
 
 HEADLESS_MODE_PROTOCOL_TEST(UpdateScreenWorkArea,
                             "shared/update-screen-work-area.js")
+
+HEADLESS_MODE_PROTOCOL_TEST(ScreenBoundsInvalidParams,
+                            "shared/screen-bounds-invalid-params.js")
 
 HEADLESS_MODE_PROTOCOL_TEST(UpdateScreenDevicePixelRatio,
                             "shared/update-screen-device-pixel-ratio.js")
@@ -537,6 +554,9 @@ HEADLESS_MODE_PROTOCOL_TEST(GetBrowserContexts,
 
 HEADLESS_MODE_PROTOCOL_TEST(InteractionMediaFeatures,
                             "shared/interaction-media-features.js")
+
+HEADLESS_MODE_PROTOCOL_TEST(PageNavigateWhileDialogOpen,
+                            "shared/navigate-while-dialog-open.js")
 
 HEADLESS_MODE_PROTOCOL_TEST(StorageCookiesIsolatedByContext,
                             "storage/storage-cookies-isolated-by-context.js")

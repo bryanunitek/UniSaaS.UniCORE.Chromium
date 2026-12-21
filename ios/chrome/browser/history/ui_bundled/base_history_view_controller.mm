@@ -10,6 +10,7 @@
 #import "base/cancelable_callback.h"
 #import "base/i18n/time_formatting.h"
 #import "base/ios/ios_util.h"
+#import "base/memory/raw_ptr.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/user_metrics.h"
 #import "base/metrics/user_metrics_action.h"
@@ -29,6 +30,7 @@
 #import "ios/chrome/browser/history/ui_bundled/history_entry_inserter.h"
 #import "ios/chrome/browser/history/ui_bundled/history_entry_item.h"
 #import "ios/chrome/browser/history/ui_bundled/history_menu_provider.h"
+#import "ios/chrome/browser/history/ui_bundled/history_mutator.h"
 #import "ios/chrome/browser/history/ui_bundled/history_table_view_controller_delegate.h"
 #import "ios/chrome/browser/history/ui_bundled/history_ui_constants.h"
 #import "ios/chrome/browser/history/ui_bundled/history_util.h"
@@ -53,7 +55,6 @@
 #import "ios/chrome/browser/shared/ui/table_view/table_view_favicon_data_source.h"
 #import "ios/chrome/browser/shared/ui/table_view/table_view_navigation_controller_constants.h"
 #import "ios/chrome/browser/shared/ui/table_view/table_view_utils.h"
-#import "ios/chrome/browser/shared/ui/util/pasteboard_util.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
@@ -90,8 +91,6 @@ enum class IndicatorState {
 
 // Section identifier for the header (sync information) section.
 const NSInteger kEntriesStatusSectionIdentifier = kSectionIdentifierEnumZero;
-// Maximum number of entries to retrieve in a single query to history service.
-const int kMaxFetchCount = 100;
 // Separation space between sections.
 const CGFloat kSeparationSpaceBetweenSections = 9;
 
@@ -157,9 +156,28 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
 @property(nonatomic, strong) HistoryEntryInserter* entryInserter;
 @end
 
-@implementation BaseHistoryViewController
+@implementation BaseHistoryViewController {
+  raw_ptr<Browser> _browser;
+  raw_ptr<history::BrowsingHistoryService> _historyService;
+}
 
 #pragma mark - Public
+
+- (Browser*)browser {
+  return _browser.get();
+}
+
+- (void)setBrowser:(Browser*)browser {
+  _browser = browser;
+}
+
+- (history::BrowsingHistoryService*)historyService {
+  return _historyService.get();
+}
+
+- (void)setHistoryService:(history::BrowsingHistoryService*)historyService {
+  _historyService = historyService;
+}
 
 - (instancetype)init {
   if ((self = [super initWithStyle:ChromeTableViewStyle()])) {
@@ -257,11 +275,7 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
 // recent results are fetched, otherwise the results more recent than the
 // previous query will be returned.
 - (void)fetchHistoryForQuery:(NSString*)query continuation:(BOOL)continuation {
-  if (!self.browser) {
-    return;
-  }
-
-  if (!self.historyService) {
+  if (!self.browser || !self.historyService || !self.mutator) {
     return;
   }
 
@@ -306,17 +320,7 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
   } else if (!fetchAllHistory) {
     _initialLoadTimer.reset();
   }
-  std::u16string queryString =
-      fetchAllHistory ? std::u16string() : base::SysNSStringToUTF16(query);
-  history::QueryOptions options;
-  options.policy_for_404_visits = history::VisitQuery404sPolicy::kExclude404s;
-  options.duplicate_policy =
-      fetchAllHistory ? history::QueryOptions::REMOVE_DUPLICATES_PER_DAY
-                      : history::QueryOptions::REMOVE_ALL_DUPLICATES;
-  options.max_count = kMaxFetchCount;
-  options.matching_algorithm =
-      query_parser::MatchingAlgorithm::ALWAYS_PREFIX_SEARCH;
-  self.historyService->QueryHistory(queryString, options);
+  [self.mutator queryHistoryWithSearchText:query];
 }
 
 - (void)updateTableViewAfterDeletingEntries {
@@ -461,7 +465,7 @@ static const base::TimeDelta kDelayUntilReadyToRemoveLoadingIndicatorsMs =
 }
 
 - (void)historyEntryItemDidRequestCopy:(HistoryEntryItem*)item {
-  StoreURLInPasteboard(item.URL);
+  [self.mutator copyURL:item.URL];
 }
 
 - (void)historyEntryItemDidRequestOpenInNewTab:(HistoryEntryItem*)item {

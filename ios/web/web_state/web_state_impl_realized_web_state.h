@@ -109,16 +109,8 @@ class WebStateImpl::RealizedWebState final : public NavigationManagerDelegate {
   void SetWebViewNavigationProxyForTesting(
       id<CRWWebViewNavigationProxy> web_view);
 
-  // Grants a main-frame Mojo capability (`InterfaceBinder` and `MojoFacade`),
-  // clearing any active WebUI and replacing any existing grant.
-  void GrantMainFrameMojoCapability();
-
-  // Revokes any active main-frame Mojo capability, destroying any active WebUI
-  // first so its controller destructor still sees a valid `InterfaceBinder`.
-  void RevokeMainFrameMojoCapability();
-
-  // Returns true if a main-frame Mojo capability is currently active.
-  bool HasMainFrameMojoCapability() const;
+  // Clears cached favicon URLs for the current document.
+  void ClearCachedFaviconUrls();
 
   // WebStateImpl:
   CRWWebController* GetWebController();
@@ -237,6 +229,7 @@ class WebStateImpl::RealizedWebState final : public NavigationManagerDelegate {
   void SetStateForPermission(PermissionState state, Permission permission);
   NSDictionary<NSNumber*, NSNumber*>* GetStatesForAllPermissions() const;
   void OnStateChangedForPermission(Permission permission);
+  void OnUnderPageBackgroundColorChanged();
   void RequestPermissionsWithDecisionHandler(
       NSArray<NSNumber*>* permissions,
       const url::Origin& origin,

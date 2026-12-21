@@ -62,6 +62,8 @@
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "services/network/public/cpp/features.h"
+#include "services/network/public/cpp/ip_address_space_overrides_test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/mojom/loader/referrer.mojom.h"
 #include "third_party/blink/public/mojom/speculation_rules/speculation_rules.mojom.h"
@@ -155,6 +157,10 @@ class NavPrefetchBrowserTest : public ContentBrowserTest,
         ua_it != request.headers.end()) {
       request_user_agent_by_path_[path] = ua_it->second;
     }
+    if (auto fs_it = request.headers.find("Sec-Fetch-Site");
+        fs_it != request.headers.end()) {
+      request_sec_fetch_site_by_path_[path] = fs_it->second;
+    }
     if (request_quit_closures_.contains(path)) {
       std::move(request_quit_closures_[path]).Run();
       request_quit_closures_.erase(path);
@@ -185,6 +191,14 @@ class NavPrefetchBrowserTest : public ContentBrowserTest,
     EXPECT_TRUE(BrowserThread::CurrentlyOn(BrowserThread::UI));
     base::AutoLock auto_lock(lock_);
     return request_user_agent_by_path_[url.PathForRequest()];
+  }
+
+  std::string GetLastReceivedSecFetchSite(const GURL& url) {
+    EXPECT_TRUE(BrowserThread::CurrentlyOn(BrowserThread::UI));
+    base::AutoLock auto_lock(lock_);
+    auto it = request_sec_fetch_site_by_path_.find(url.PathForRequest());
+    return it != request_sec_fetch_site_by_path_.end() ? it->second
+                                                       : std::string();
   }
 
   // BackForwardCacheMetricsTestMatcher implementation.
@@ -241,6 +255,8 @@ class NavPrefetchBrowserTest : public ContentBrowserTest,
 
   std::map<std::string, int> request_count_by_path_ GUARDED_BY(lock_);
   std::map<std::string, std::string> request_user_agent_by_path_
+      GUARDED_BY(lock_);
+  std::map<std::string, std::string> request_sec_fetch_site_by_path_
       GUARDED_BY(lock_);
   std::map<std::string, base::OnceClosure> request_quit_closures_
       GUARDED_BY(lock_);
@@ -822,6 +838,60 @@ IN_PROC_BROWSER_TEST_F(NavPrefetchBrowserTest,
     EXPECT_EQ(GetRequestCount(destination_url_2), 1);
     ASSERT_EQ(GetLastReceivedUserAgent(destination_url_2), default_ua);
   }
+}
+
+IN_PROC_BROWSER_TEST_F(NavPrefetchBrowserTest, SecFetchSiteReflectsInitiator) {
+  GURL initiator_url = GetUrl("a.test", "/empty.html");
+  GURL same_origin_url = GetUrl("a.test", "/title1.html");
+  GURL same_site_url = GetUrl("sub.a.test", "/simple_page.html");
+  GURL cross_site_url = GetUrl("b.test", "/title2.html");
+  GURL redirect_target_url = GetUrl("a.test", "/title3.html");
+  GURL cross_site_redirect_url =
+      GetUrl("b.test", "/server-redirect?" + redirect_target_url.spec());
+  GURL multi_hop_target_url = GetUrl("a.test", "/hello.html");
+  GURL cross_site_hop_url =
+      GetUrl("b.test", "/server-redirect?" + multi_hop_target_url.spec());
+  GURL same_origin_to_cross_site_redirect_url =
+      GetUrl("a.test", "/server-redirect?" + cross_site_hop_url.spec());
+
+  ASSERT_TRUE(NavigateToURL(shell(), initiator_url));
+
+  test::TestPrefetchWatcher test_prefetch_watcher;
+  StartPrefetch(same_origin_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), same_origin_url);
+  ASSERT_EQ(GetRequestCount(same_origin_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(same_origin_url), "same-origin");
+
+  StartPrefetch(same_site_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), same_site_url);
+  ASSERT_EQ(GetRequestCount(same_site_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(same_site_url), "same-site");
+
+  StartPrefetch(cross_site_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), cross_site_url);
+  ASSERT_EQ(GetRequestCount(cross_site_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(cross_site_url), "cross-site");
+
+  StartPrefetch(cross_site_redirect_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), cross_site_redirect_url);
+  ASSERT_EQ(GetRequestCount(redirect_target_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(redirect_target_url), "cross-site");
+
+  StartPrefetch(same_origin_to_cross_site_redirect_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(),
+      same_origin_to_cross_site_redirect_url);
+  ASSERT_EQ(GetRequestCount(same_origin_to_cross_site_redirect_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(same_origin_to_cross_site_redirect_url),
+            "same-origin");
+  ASSERT_EQ(GetRequestCount(cross_site_hop_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(cross_site_hop_url), "cross-site");
+  ASSERT_EQ(GetRequestCount(multi_hop_target_url), 1);
+  EXPECT_EQ(GetLastReceivedSecFetchSite(multi_hop_target_url), "cross-site");
 }
 
 class PrePrefetchBrowserTest : public NavPrefetchBrowserTest {
@@ -2488,6 +2558,114 @@ IN_PROC_BROWSER_TEST_F(NavPrefetchBypassDataPipeTeeBrowserTest,
   EXPECT_THAT(
       std::vector<std::string>({body_1, body_2}),
       testing::UnorderedElementsAre("prefetched-final", "network-final"));
+}
+
+class PrefetchLocalNetworkAccessBrowserTest : public NavPrefetchBrowserTest {
+ public:
+  PrefetchLocalNetworkAccessBrowserTest()
+      : secure_public_server_(
+            net::EmbeddedTestServer::TYPE_HTTPS,
+            net::test_server::HttpConnection::Protocol::kHttp1),
+        secure_local_server_(
+            net::EmbeddedTestServer::TYPE_HTTPS,
+            net::test_server::HttpConnection::Protocol::kHttp1) {
+    feature_list_.InitAndEnableFeature(
+        network::features::kLocalNetworkAccessChecks);
+  }
+
+  void SetUp() override {
+    secure_public_server_.RegisterRequestMonitor(
+        base::BindRepeating(&NavPrefetchBrowserTest::MonitorResourceRequest,
+                            base::Unretained(this)));
+    secure_public_server_.AddDefaultHandlers(GetTestDataFilePath());
+    secure_public_server_.SetSSLConfig(
+        net::test_server::EmbeddedTestServer::CERT_TEST_NAMES);
+    ASSERT_TRUE(secure_public_server_.Start());
+
+    secure_local_server_.RegisterRequestMonitor(
+        base::BindRepeating(&NavPrefetchBrowserTest::MonitorResourceRequest,
+                            base::Unretained(this)));
+    secure_local_server_.AddDefaultHandlers(GetTestDataFilePath());
+    secure_local_server_.SetSSLConfig(
+        net::test_server::EmbeddedTestServer::CERT_TEST_NAMES);
+    ASSERT_TRUE(secure_local_server_.Start());
+
+    NavPrefetchBrowserTest::SetUp();
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    NavPrefetchBrowserTest::SetUpCommandLine(command_line);
+    network::AddIpAddressSpaceOverridesToCommandLine(
+        {network::GenerateIpAddressSpaceOverride(
+             secure_public_server_, network::mojom::IPAddressSpace::kPublic),
+         network::GenerateIpAddressSpaceOverride(
+             secure_local_server_, network::mojom::IPAddressSpace::kLocal)},
+        *command_line);
+  }
+
+ protected:
+  net::EmbeddedTestServer secure_public_server_;
+  net::EmbeddedTestServer secure_local_server_;
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(PrefetchLocalNetworkAccessBrowserTest,
+                       PrefetchFromSecurePublicToLocalIsBlocked) {
+  GURL initiator_url = secure_public_server_.GetURL("c.test", "/empty.html");
+  GURL destination_url =
+      secure_local_server_.GetURL("b.test", "/simple_page.html");
+
+  ASSERT_TRUE(NavigateToURL(shell(), initiator_url));
+
+  test::TestPrefetchWatcher test_prefetch_watcher;
+  StartPrefetch(destination_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), destination_url);
+
+  // LNA policy should block the prefetch request before it hits the local
+  // server.
+  EXPECT_EQ(GetRequestCount(destination_url), 0);
+
+  // A subsequent navigation to the destination should not use the blocked
+  // prefetch.
+  TestNavigationObserver nav_observer(shell()->web_contents());
+  nav_observer.set_wait_event(TestNavigationObserver::WaitEvent::kLoadStopped);
+  std::ignore = ExecJs(shell()->web_contents()->GetPrimaryMainFrame(),
+                       JsReplace("location = $1", destination_url));
+  nav_observer.Wait();
+
+  EXPECT_FALSE(test_prefetch_watcher.PrefetchUsedInLastNavigation());
+}
+
+IN_PROC_BROWSER_TEST_F(PrefetchLocalNetworkAccessBrowserTest,
+                       PrefetchFromSecurePublicRedirectedToLocalIsBlocked) {
+  GURL initiator_url = secure_public_server_.GetURL("c.test", "/empty.html");
+  GURL destination_url =
+      secure_local_server_.GetURL("b.test", "/simple_page.html");
+  GURL redirect_url = secure_public_server_.GetURL(
+      "c.test", "/server-redirect?" + destination_url.spec());
+
+  ASSERT_TRUE(NavigateToURL(shell(), initiator_url));
+
+  test::TestPrefetchWatcher test_prefetch_watcher;
+  StartPrefetch(redirect_url);
+  test_prefetch_watcher.WaitUntilPrefetchResponseCompleted(
+      GetPrimaryMainFrameHost().GetDocumentToken(), redirect_url);
+
+  // The initial public request succeeds, while LNA blocks the redirect hop
+  // before it hits the local server.
+  EXPECT_EQ(GetRequestCount(redirect_url), 1);
+  EXPECT_EQ(GetRequestCount(destination_url), 0);
+
+  // A subsequent navigation to the redirect URL should not use the blocked
+  // prefetch.
+  TestNavigationObserver nav_observer(shell()->web_contents());
+  nav_observer.set_wait_event(TestNavigationObserver::WaitEvent::kLoadStopped);
+  std::ignore = ExecJs(shell()->web_contents()->GetPrimaryMainFrame(),
+                       JsReplace("location = $1", redirect_url));
+  nav_observer.Wait();
+
+  EXPECT_FALSE(test_prefetch_watcher.PrefetchUsedInLastNavigation());
 }
 
 }  // namespace

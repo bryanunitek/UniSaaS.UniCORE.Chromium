@@ -21,6 +21,7 @@
 #include "chrome/browser/glic/actor/glic_actor_task_manager.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_instance.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -205,7 +206,7 @@ IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest, NoTaskNoPrevention) {
 IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
                        GetGlicInstanceForTaskNoGlicInstance) {
   TaskId task_id = actor_keyed_service()->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator, "session-1"),
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator),
       NoEnterprisePolicyChecker());
   ActorTask* task = actor_keyed_service()->GetTask(task_id);
   ASSERT_TRUE(task);
@@ -227,7 +228,7 @@ IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
 
   TaskId task_id = actor_keyed_service()->CreateTask(
       TaskSourceInfo(
-          TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
+          TaskSourceInfo::Client::kBrowserActuator,
           TaskSourceInfo::Conversation{
               TaskSourceInfo::Conversation::Provider::kGemini, "conv-123"}),
       NoEnterprisePolicyChecker());
@@ -249,33 +250,16 @@ IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
   ASSERT_TRUE(instance);
 
   TaskId task_id = actor_keyed_service()->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kGlic, "conv-123"),
+      TaskSourceInfo(
+          TaskSourceInfo::Client::kGlic,
+          TaskSourceInfo::Conversation{
+              TaskSourceInfo::Conversation::Provider::kGemini, "conv-123"}),
       NoEnterprisePolicyChecker());
   ActorTask* task = actor_keyed_service()->GetTask(task_id);
   ASSERT_TRUE(task);
 
   EXPECT_EQ(GetGlicInstanceForTask(*task), instance.get());
   EXPECT_TRUE(HasGlicInstanceForTask(*task));
-}
-
-IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
-                       GetGlicInstanceForTaskIgnoresNonGlicSourceId) {
-  glic::GlicInvokeOptions options(
-      glic::Target(*active_tab(), glic::ConversationId("conv-123")),
-      glic::mojom::InvocationSource::kOsButton);
-  options.fre_completion_wait_mode = glic::FreCompletionWaitMode::kNever;
-  base::WeakPtr<glic::GlicInstance> instance =
-      glic_keyed_service()->Invoke(std::move(options)).instance();
-  ASSERT_TRUE(instance);
-
-  TaskId task_id = actor_keyed_service()->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator, "conv-123"),
-      NoEnterprisePolicyChecker());
-  ActorTask* task = actor_keyed_service()->GetTask(task_id);
-  ASSERT_TRUE(task);
-
-  EXPECT_EQ(GetGlicInstanceForTask(*task), nullptr);
-  EXPECT_FALSE(HasGlicInstanceForTask(*task));
 }
 
 IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
@@ -289,7 +273,7 @@ IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest,
   ASSERT_TRUE(instance);
 
   TaskId task_id = actor_keyed_service()->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator, "other-conv"),
+      TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator),
       NoEnterprisePolicyChecker());
   ActorTask* task = actor_keyed_service()->GetTask(task_id);
   ASSERT_TRUE(task);
@@ -327,7 +311,7 @@ IN_PROC_BROWSER_TEST_F(ActorUtilBrowserTest, GetGlicInstanceForTaskByTaskId) {
   ActorTask* task =
       actor_keyed_service()->GetTask(TaskId(create_task_future.Get().value()));
   ASSERT_TRUE(task);
-  ASSERT_FALSE(task->source_info().id.has_value());
+  ASSERT_FALSE(task->source_info().conversation.has_value());
 
   EXPECT_EQ(GetGlicInstanceForTask(*task), instance.get());
   EXPECT_TRUE(HasGlicInstanceForTask(*task));

@@ -172,4 +172,54 @@ suite('GoogleAccountFooter', function() {
 
     assertFalse(isGoogleAccountFooterVisible());
   });
+
+  // <if expr="is_android">
+  test('FooterLeavesBottomClearanceForUrlBubble', async () => {
+    await createApp();
+    await callOnHasOtherFormsChanged(true);
+
+    const sidebar = app.$['contentSideBar'];
+    const footer = sidebar.shadowRoot.querySelector<HTMLElement>('#footer');
+    assertTrue(!!footer);
+    const googleAccountFooter = getGoogleAccountFooter();
+
+    const footerRect = footer.getBoundingClientRect();
+    const googleAccountFooterRect = googleAccountFooter.getBoundingClientRect();
+    const marginBottom = Number.parseFloat(
+        getComputedStyle(googleAccountFooter).marginBottom);
+    assertTrue(
+        footerRect.bottom - googleAccountFooterRect.bottom >
+        marginBottom + 0.05);
+  });
+  // </if>
+
+  test('GoogleAccountFooterLinksConveyOpensInNewTab', async () => {
+    loadTimeData.overrideValues({
+      isManaged: false,
+      isGlicEnabled: true,
+    });
+    await createApp();
+    await microtasksFinished();
+    await callOnHasOtherFormsChanged(true);
+
+    const expected = loadTimeData.getString('opensInNewTab');
+    assertTrue(expected.length > 0);
+    const assertFooterLinksHaveDescription = () => {
+      const links =
+          getGoogleAccountFooter().querySelectorAll<HTMLAnchorElement>(
+              'a[target="_blank"]');
+      assertTrue(links.length > 0);
+      for (const link of links) {
+        assertEquals(expected, link.getAttribute('aria-description'));
+      }
+    };
+
+    assertFooterLinksHaveDescription();
+
+    // Verify aria-description persists across sidebar re-renders (which
+    // re-assign .innerHTML on the footer containers).
+    app.$['contentSideBar'].selectedPage = 'syncedTabs';
+    await microtasksFinished();
+    assertFooterLinksHaveDescription();
+  });
 });

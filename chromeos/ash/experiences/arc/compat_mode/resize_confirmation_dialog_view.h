@@ -28,8 +28,7 @@ namespace arc {
 // If the user marked the "Don't ask me again", 2nd argument will be true.
 using ResizeConfirmationCallback = base::OnceCallback<void(bool, bool)>;
 
-class ResizeConfirmationDialogView : public views::BubbleDialogDelegateView,
-                                     public views::WidgetObserver {
+class ResizeConfirmationDialogView : public views::BubbleDialogDelegateView {
   METADATA_HEADER(ResizeConfirmationDialogView, views::BubbleDialogDelegateView)
 
  public:
@@ -60,10 +59,9 @@ class ResizeConfirmationDialogView : public views::BubbleDialogDelegateView,
   // views::View:
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override;
-  void AddedToWidget() override;
 
-  // views::WidgetObserver:
-  void OnWidgetClosing(views::Widget* widget) override;
+  // views::WidgetDelegate:
+  void WindowClosing() override;
 
  private:
   std::unique_ptr<views::View> MakeContentsView();
@@ -72,9 +70,6 @@ class ResizeConfirmationDialogView : public views::BubbleDialogDelegateView,
   void OnButtonClicked(bool accept, views::Widget::ClosedReason close_reason);
 
   ResizeConfirmationCallback callback_;
-
-  base::ScopedObservation<views::Widget, views::WidgetObserver>
-      widget_observation_{this};
 
   raw_ptr<views::Checkbox> do_not_ask_checkbox_{nullptr};
   raw_ptr<ash::Checkbox> do_not_ask_checkbox_jelly_{nullptr};

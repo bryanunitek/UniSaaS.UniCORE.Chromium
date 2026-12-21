@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/containers/flat_map.h"
+#include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
@@ -26,10 +27,6 @@
 #include "url/gurl.h"
 
 class PrefService;
-
-namespace base {
-class FilePath;
-}  // namespace base
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -43,7 +40,7 @@ class NetworkFetcherFactory;
 class PatchChromiumFactory;
 class ProtocolHandlerFactory;
 class TestActivityDataService;
-class UnzipChromiumFactory;
+class UnzipperFactory;
 
 inline constexpr char kPostInterceptScheme[] = "https";
 inline constexpr char kPostInterceptHostname[] = "localhost2";
@@ -60,6 +57,9 @@ inline constexpr char jebg_public_key[] =
     "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC68bW8i/RzSaeXOcNLuBw0SP9+1bdo5ysLqH"
     "qfLqZs6XyJWEyL0U6f1axPR6LwViku21kgdc6PI524eb8Cr+a/iXGgZ8SdvZTcfQ/g/ukwlblF"
     "mtqYfDoVpz03U8rDQ9b6DxeJBF4r48TNlFORggrAiNR26qbf1i178Au12AzWtwIDAQAB";
+// component 1 CRX file SHA-256 (hex encoded):
+inline constexpr char kJebgCrxFileHashHex[] =
+    "7ab32f071cd9b5ef8e0d7913be161f532d98b3e9fa284a7cd8059c3409ce0498";
 
 // component 2 has extension id "abagagagagagagagagagagagagagagag", and
 // the RSA public key the following hash:
@@ -133,12 +133,14 @@ class TestConfigurator : public Configurator {
   void SetPingUrl(const GURL& url);
   void SetCrxDownloaderFactory(
       scoped_refptr<CrxDownloaderFactory> crx_downloader_factory);
+  void SetUnzipperFactory(scoped_refptr<UnzipperFactory> unzip_factory);
   void SetIsMachineExternallyManaged(
       std::optional<bool> is_machine_externally_managed);
   void SetIsNetworkConnectionMetered(bool is_network_connection_metered);
   void SetIsVisiblePageLoading(bool is_visible_page_loading);
   void SetUpdaterStateProvider(UpdaterStateProvider update_state_provider);
   void SetProdId(const std::string& prod_id);
+  void SetDownloadCacheRoot(std::optional<base::FilePath> download_cache_root);
   network::TestURLLoaderFactory* test_url_loader_factory() {
     return &test_url_loader_factory_;
   }
@@ -159,7 +161,7 @@ class TestConfigurator : public Configurator {
   raw_ptr<TestActivityDataService> activity_data_service_;
   std::vector<GURL> update_check_urls_;
   GURL ping_url_;
-  scoped_refptr<update_client::UnzipChromiumFactory> unzip_factory_;
+  scoped_refptr<UnzipperFactory> unzip_factory_;
   scoped_refptr<update_client::PatchChromiumFactory> patch_factory_;
   scoped_refptr<network::SharedURLLoaderFactory> test_shared_loader_factory_;
   network::TestURLLoaderFactory test_url_loader_factory_;
@@ -171,6 +173,7 @@ class TestConfigurator : public Configurator {
   bool is_visible_page_loading_ = false;
   base::ScopedTempDir crx_cache_root_temp_dir_;
   scoped_refptr<CrxCache> crx_cache_;
+  std::optional<base::FilePath> download_cache_root_;
   std::string prod_id_ = "fake_prodid";
 };
 

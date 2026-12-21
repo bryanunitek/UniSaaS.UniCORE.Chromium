@@ -9,10 +9,15 @@
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/callback_list.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/notimplemented.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/ui/actor_ui_metrics.h"
+#include "chrome/browser/agents/agent_service.h"
+#include "chrome/browser/agents/agent_service_factory.h"
 #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble.h"
 #include "chrome/browser/glic/browser_ui/activity_list_bubble/glic_activity_list_bubble_controller.h"
 #include "chrome/browser/glic/browser_ui/glic_actor_nudge_controller.h"
@@ -37,7 +42,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/agents/agent_toolbar_buttons_container.h"
 #include "chrome/browser/ui/views/frame/frame_separator.h"
 #include "chrome/browser/ui/views/tabs/glic/glic_and_actor_buttons_container.h"
 #include "chrome/browser/ui/views/tabs/glic/tab_strip_glic_actor_task_icon.h"
@@ -70,6 +75,20 @@ constexpr int kLargeSpaceBetweenSeparatorLeft = 2;
 using WidthState = glic::TabStripGlicActorTaskIcon::WidthState;
 
 bool g_disable_hover_lock_for_testing = false;
+
+gfx::Insets NormalizeGlicVerticalInsets(gfx::Insets border_insets) {
+  const int min_vertical_inset =
+      std::min(border_insets.top(), border_insets.bottom());
+  border_insets.set_top_bottom(min_vertical_inset, min_vertical_inset);
+  return border_insets;
+}
+
+gfx::Insets GetUnsplitGlicButtonBorder(gfx::Insets border_insets) {
+  border_insets = NormalizeGlicVerticalInsets(border_insets);
+  return gfx::Insets().set_left_right(border_insets.top(),
+                                      border_insets.bottom()) +
+         border_insets;
+}
 }  // namespace
 
 TabStripActionContainer::TabStripActionContainer(
@@ -83,10 +102,24 @@ TabStripActionContainer::TabStripActionContainer(
                                                     gfx::Insets()),
       this);
 
+  if (agents::AgentService* agent_service =
+          agents::AgentServiceFactory::GetForProfile(
+              browser_window_interface_->GetProfile())) {
+    agent_buttons_container_ =
+        AddChildView(std::make_unique<agents::AgentToolbarButtonsContainer>(
+            browser_window_interface_, *agent_service,
+            agents::AgentToolbarButtonsContainer::Style::kTabStrip));
+    agent_buttons_container_->SetCanShow(false);
+    agent_buttons_container_->SetProperty(views::kCrossAxisAlignmentKey,
+                                          views::LayoutAlignment::kCenter);
+  }
+
   if (glic::GlicEnabling::IsProfileEligible(
           browser_window_interface_->GetProfile()) &&
       !base::FeatureList::IsEnabled(
-          features::kGlicHorizontalTabToolbarButton)) {
+          features::kGlicHorizontalTabToolbarButton) &&
+      !base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace)) {
     if ((base::FeatureList::IsEnabled(features::kGlicActorUi) &&
          features::kGlicActorUiTaskIcon.Get()) ||
         base::FeatureList::IsEnabled(features::kGlicActivityHub)) {
@@ -101,7 +134,8 @@ TabStripActionContainer::TabStripActionContainer(
   }
 
   if (glic::GlicEnabling::IsProfileEligible(
-          browser_window_interface_->GetProfile())) {
+          browser_window_interface_->GetProfile()) ||
+      agent_buttons_container_) {
 #if !BUILDFLAG(IS_MAC)
     auto* const separator = AddChildView(std::make_unique<FrameSeparator>());
     separator->SetBorderRadius(TabStyle::Get()->GetSeparatorCornerRadius());
@@ -159,6 +193,26 @@ void TabStripActionContainer::AddedToWidget() {
   }
 }
 
+void TabStripActionContainer::ChildVisibilityChanged(views::View* child) {
+  views::View::ChildVisibilityChanged(child);
+  if (child == agent_buttons_container_) {
+    UpdateSeparatorVisibility();
+  }
+}
+
+void TabStripActionContainer::OnThemeChanged() {
+  views::View::OnThemeChanged();
+  UpdateReservedGlicWidth();
+}
+
+void TabStripActionContainer::OnDeviceScaleFactorChanged(
+    float old_device_scale_factor,
+    float new_device_scale_factor) {
+  views::View::OnDeviceScaleFactorChanged(old_device_scale_factor,
+                                          new_device_scale_factor);
+  UpdateReservedGlicWidth();
+}
+
 void TabStripActionContainer::MouseMovedOutOfHost() {
   SetLockedExpansionMode(LockedExpansionMode::kNone, nullptr);
 }
@@ -197,6 +251,7 @@ void TabStripActionContainer::SetGlicShowState(bool show) {
     UpdateGlicButtonVisibility();
   }
   UpdateSeparatorVisibility();
+  UpdateReservedGlicWidth();
 }
 
 bool TabStripActionContainer::CanPlayGlicWayfindingCue() const {
@@ -358,11 +413,24 @@ void TabStripActionContainer::ShowGlicSecondaryNudge(
 
 void TabStripActionContainer::UpdateButtonBorders(
     const gfx::Insets border_insets) {
+  const bool insets_changed = border_insets_ != border_insets;
   border_insets_ = border_insets;
 
   if (glic_button_) {
     UpdateGlicActorButtonContainerBorders();
   }
+  UpdateAgentButtonsContainerBorders();
+  // Avoid notifying when insets are unchanged since
+  // HorizontalTabStripRegionView calls UpdateButtonBorders() during Layout().
+  if (insets_changed) {
+    UpdateReservedGlicWidth();
+  }
+}
+
+base::CallbackListSubscription
+TabStripActionContainer::RegisterReservedGlicWidthChangedCallback(
+    base::RepeatingCallback<void(int)> callback) {
+  return reserved_glic_width_changed_callbacks_.Add(std::move(callback));
 }
 
 void TabStripActionContainer::ShowTabStripNudge(TabStripNudgeButton* button) {
@@ -548,10 +616,7 @@ void TabStripActionContainer::UpdateGlicActorButtonContainerBorders() {
 
   // Ensure buttons look vertically centered by making the top and bottom insets
   // match.
-  gfx::Insets border_insets = border_insets_;
-  int min_vertical_inset =
-      std::min(border_insets.top(), border_insets.bottom());
-  border_insets.set_top_bottom(min_vertical_inset, min_vertical_inset);
+  const gfx::Insets border_insets = NormalizeGlicVerticalInsets(border_insets_);
 
   // Use `IsShowingGlicSecondaryButton()` rather than `IsDrawn()` because
   // `HorizontalTabStripRegionView::Layout()` calls `UpdateButtonBorders()`
@@ -571,13 +636,32 @@ void TabStripActionContainer::UpdateGlicActorButtonContainerBorders() {
     glic_secondary_button_->RefreshBackground();
   } else {
     // Reset GlicButton border if secondary button is hidden.
-    glic_border = gfx::Insets().set_left_right(border_insets.top(),
-                                               border_insets.bottom()) +
-                  border_insets;
+    glic_border = GetUnsplitGlicButtonBorder(border_insets_);
   }
   glic_button_->SetBorder(views::CreateEmptyBorder(glic_border));
   // Force a background repaint to account for the new border insets.
   glic_button_->RefreshBackground();
+}
+
+void TabStripActionContainer::UpdateAgentButtonsContainerBorders() {
+  if (!agent_buttons_container_) {
+    return;
+  }
+  const int min_vertical_inset =
+      std::min(border_insets_.top(), border_insets_.bottom());
+  agent_buttons_container_->UpdateButtonBorders(
+      gfx::Insets::VH(min_vertical_inset, 0));
+
+  // Match `glic_button_`'s outer horizontal inset (`min_vertical_inset`). When
+  // `glic_button_` is visible immediately to the right, its left border
+  // supplies the gap between containers and its right border supplies trailing
+  // padding; otherwise add trailing margin here against the tab strip edge or
+  // separator.
+  const bool has_visible_glic = glic_button_ && glic_button_->GetVisible();
+  agent_buttons_container_->SetProperty(
+      views::kMarginsKey,
+      gfx::Insets::TLBR(0, min_vertical_inset, 0,
+                        has_visible_glic ? 0 : min_vertical_inset));
 }
 
 void TabStripActionContainer::ExecuteShowTabStripNudge(
@@ -748,7 +832,10 @@ void TabStripActionContainer::UpdateGlicSecondaryButtonVisibility(
 
   bool is_glic_secondary_visible =
       should_show &&
-      !base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton);
+      !base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButton) &&
+      !base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace);
 
   glic_secondary_button_->SetVisible(is_glic_secondary_visible);
 }
@@ -760,7 +847,10 @@ void TabStripActionContainer::UpdateGlicButtonVisibility() {
 
   bool is_glic_visible =
       should_show_glic_button_ &&
-      !base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton);
+      !base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButton) &&
+      !base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace);
 
   glic_button_->SetVisible(is_glic_visible);
 
@@ -770,6 +860,7 @@ void TabStripActionContainer::UpdateGlicButtonVisibility() {
     glic_actor_button_container_->SetVisible(is_glic_visible &&
                                              IsShowingGlicSecondaryButton());
   }
+  UpdateAgentButtonsContainerBorders();
 }
 
 void TabStripActionContainer::UpdateSeparatorVisibility() {
@@ -777,8 +868,38 @@ void TabStripActionContainer::UpdateSeparatorVisibility() {
     return;
   }
 
-  const bool has_visible_button = glic_button_ && glic_button_->GetVisible();
+  const bool has_visible_button =
+      (glic_button_ && glic_button_->GetVisible()) ||
+      (agent_buttons_container_ && agent_buttons_container_->GetVisible());
   separator_->SetVisible(has_visible_button);
+}
+
+int TabStripActionContainer::CalculateReservedGlicWidth() const {
+  if (!base::FeatureList::IsEnabled(
+          features::kGlicHorizontalTabToolbarButtonWhitespace) ||
+      !features::kGlicHorizontalTabToolbarButtonReserveSpace.Get() ||
+      !should_show_glic_button_ ||
+      !glic::GlicEnabling::IsProfileEligible(
+          browser_window_interface_->GetProfile())) {
+    return 0;
+  }
+
+  int width = glic::TabStripGlicButton::CalculateNormalPreferredWidth(
+      GetUnsplitGlicButtonBorder(border_insets_));
+#if !BUILDFLAG(IS_MAC)
+  width += TabStyle::Get()->GetSeparatorSize().width() +
+           kLargeSpaceBetweenSeparatorLeft + kLargeSpaceBetweenSeparatorRight;
+#endif  // !BUILDFLAG(IS_MAC)
+  return width;
+}
+
+void TabStripActionContainer::UpdateReservedGlicWidth() {
+  const int new_width = CalculateReservedGlicWidth();
+  if (reserved_glic_width_ == new_width) {
+    return;
+  }
+  reserved_glic_width_ = new_width;
+  reserved_glic_width_changed_callbacks_.Notify(reserved_glic_width_);
 }
 
 BEGIN_METADATA(TabStripActionContainer)

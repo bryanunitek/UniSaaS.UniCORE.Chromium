@@ -1166,13 +1166,14 @@ IN_PROC_BROWSER_TEST_P(TabManagerTest,
   exit_observer.Observe(child_process1);
   exit_observer.Observe(child_process2);
 
-  // AttemptFastKillForDiscard() fast-kills an OOPIF process first, which
-  // synchronously detaches `tab1` from its tab strip without destroying it.
-  // Once `should_continue` returns false, AttemptFastKillForDiscard() must
-  // stop before fast-killing the remaining OOPIF or `main_process`.
+  // Discarding `tab1` fast-kills an OOPIF process first, which synchronously
+  // detaches `tab1` from its tab strip without destroying it.
+  // `TabLifecycleUnit` passes `is_discard_target_valid` as `should_continue`,
+  // so `AttemptFastKillForDiscard()` must stop before fast-killing the
+  // remaining OOPIF or `main_process` and `DiscardTab()` must return false.
   base::HistogramTester histogram_tester;
-  AttemptFastKillForDiscard(tab1, LifecycleUnitDiscardReason::URGENT,
-                            [&]() { return !detached_tab; });
+  EXPECT_FALSE(TabLifecycleUnitExternal::FromWebContents(tab1)->DiscardTab(
+      LifecycleUnitDiscardReason::URGENT));
   histogram_tester.ExpectUniqueSample(
       "Discarding.AttemptFastKillForDiscardResult",
       AttemptFastKillForDiscardResult::kSkipped, 1);
@@ -1187,9 +1188,6 @@ IN_PROC_BROWSER_TEST_P(TabManagerTest,
 
   tsm()->AppendTab(std::move(detached_tab), /*foreground=*/false);
 }
-
-// Tests that `window.document.wasDiscarded` is updated for a fenced frame.
-
 
 // Do not run in debug or ASAN builds to avoid timeouts due to multiple
 // navigations. https://crbug.com/40706359

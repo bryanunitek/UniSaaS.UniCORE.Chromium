@@ -98,6 +98,37 @@ class CORE_EXPORT DevToolsSession
   // protocol::FrontendChannel implementation.
   void FlushProtocolNotifications() override;
 
+  // Defers synchronous DevTools protocol notification flushes on the current
+  // thread until the outermost scope exits. Use this around synchronous DOM or
+  // style operations that may log console warnings or inspector issues while
+  // holding references into mutable storage (such as Element attribute vectors)
+  // that a re-entrant InspectorCSSAgent flush could reallocate.
+  //
+  // Scopes must be destroyed in strict LIFO order (e.g., do not destroy an
+  // outer scope early via std::optional::reset() while an inner scope is still
+  // alive, as that would flush deferred sessions prematurely).
+  class CORE_EXPORT DeferProtocolNotificationsScope {
+    STACK_ALLOCATED();
+
+   public:
+    DeferProtocolNotificationsScope();
+    DeferProtocolNotificationsScope(const DeferProtocolNotificationsScope&) =
+        delete;
+    DeferProtocolNotificationsScope& operator=(
+        const DeferProtocolNotificationsScope&) = delete;
+    ~DeferProtocolNotificationsScope();
+
+    // Returns the outermost active scope on the current thread, or nullptr.
+    static DeferProtocolNotificationsScope* Current();
+
+    // Queues `session` to be flushed when the outermost scope exits. `session`
+    // must be non-null and is retained until the outermost scope exits.
+    void DeferSession(DevToolsSession* session);
+
+   private:
+    HeapVector<Member<DevToolsSession>> deferred_sessions_;
+  };
+
   // Core probes.
   void DidStartProvisionalLoad(LocalFrame*);
   void DidFailProvisionalLoad(LocalFrame*);
@@ -117,8 +148,28 @@ class CORE_EXPORT DevToolsSession
 
   bool client_is_trusted() const { return client_is_trusted_; }
 
+  // Queues one CDP Network lifecycle event for the browser process, which
+  // builds the CDP event from it. The event keeps its order relative to the
+  // protocol notifications of this session. Used for all requests when
+  // network::features::kDevToolsNetworkEventsInBrowser is enabled.
+  void SendNetworkEvent(mojom::blink::DevToolsNetworkEventPtr event);
+
  private:
   class IOSession;
+
+  // An entry of `notification_queue_`: a protocol notification to serialize,
+  // or a typed Network event.
+  struct QueuedNotification {
+    explicit QueuedNotification(
+        base::OnceCallback<std::vector<uint8_t>()> serialize);
+    explicit QueuedNotification(mojom::blink::DevToolsNetworkEventPtr event);
+    QueuedNotification(QueuedNotification&&);
+    QueuedNotification& operator=(QueuedNotification&&);
+    ~QueuedNotification();
+
+    base::OnceCallback<std::vector<uint8_t>()> serialize;
+    mojom::blink::DevToolsNetworkEventPtr network_event;
+  };
 
   // mojom::blink::DevToolsSession implementation.
   void DispatchProtocolCommand(int call_id,
@@ -193,7 +244,7 @@ class CORE_EXPORT DevToolsSession
   // Notifications are lazily serialized to shift the serialization overhead
   // from performance measurements. We may want to revisit this.
   // See https://bugs.chromium.org/p/chromium/issues/detail?id=1044989#c8
-  Vector<base::OnceCallback<std::vector<uint8_t>()>> notification_queue_;
+  Vector<QueuedNotification> notification_queue_;
   const bool client_expects_binary_responses_;
   const bool client_is_trusted_;
   InspectorAgentState v8_session_state_;

@@ -348,10 +348,10 @@ class CRUBIT_UNSAFE_BITWISE_RELOCATABLE COMPONENT_EXPORT(URL) Origin {
     !BUILDFLAG(CRONET_BUILD)
   jni_zero::ScopedJavaLocalRef<JOrigin> ToJavaObject(JNIEnv* env) const;
   static Origin FromJavaObject(JNIEnv* env,
-                               const jni_zero::JavaRef<jobject>& java_origin);
+                               jni_zero::JavaRef<jobject> java_origin);
   static int64_t CreateNative(JNIEnv* env,
-                              const jni_zero::JavaRef<jstring>& java_scheme,
-                              const jni_zero::JavaRef<jstring>& java_host,
+                              jni_zero::JavaRef<jstring> java_scheme,
+                              jni_zero::JavaRef<jstring> java_host,
                               uint16_t port,
                               bool is_opaque,
                               uint64_t tokenHighBits,
@@ -531,17 +531,21 @@ COMPONENT_EXPORT(URL) bool IsSameOriginWith(const GURL& a, const GURL& b);
     !BUILDFLAG(CRONET_BUILD)
 namespace jni_zero {
 
-// @JniType conversion function.
+// @JniType conversion traits.
 template <>
-inline url::Origin FromJniType<url::Origin>(JNIEnv* env,
-                                            const JavaRef<jobject>& j_obj) {
-  return url::Origin::FromJavaObject(env, j_obj);
-}
+struct FromJniTrait<url::Origin, JOrigin> {
+  static url::Origin Convert(JNIEnv* env, JavaRef<JOrigin> j_obj) {
+    return url::Origin::FromJavaObject(env, j_obj);
+  }
+};
+
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(JNIEnv* env,
+struct ToJniTrait<JOrigin, url::Origin> {
+  static ScopedJavaLocalRef<JOrigin> Convert(JNIEnv* env,
                                              const url::Origin& obj) {
-  return obj.ToJavaObject(env);
-}
+    return obj.ToJavaObject(env);
+  }
+};
 
 }  // namespace jni_zero
 #endif

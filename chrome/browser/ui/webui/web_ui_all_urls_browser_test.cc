@@ -15,7 +15,6 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/bidi_mapper/buildflags.h"
-#include "components/collaboration/public/features.h"
 #include "components/history_clusters/core/features.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
@@ -71,7 +70,6 @@ WebUIAllUrlsBrowserTest::WebUIAllUrlsBrowserTest() {
   enable_feature(ntp_features::kCustomizeChromeWallpaperSearch);
   enable_feature(
       optimization_guide::features::kOptimizationGuideModelExecution);
-  enable_feature(collaboration::features::kCollaborationComments);
   enable_feature(omnibox::kComposeboxDriveContextMenuOption);
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
@@ -90,6 +88,7 @@ WebUIAllUrlsBrowserTest::WebUIAllUrlsBrowserTest() {
   enable_feature(features::kTabsFromOtherDevicesSidePanel);
   enable_feature(features::kActorTaskUi);
   enable_feature(features::kAgents);
+  enable_feature(features::kAgentsPermissionElement);
   enable_feature(contextual_cueing::kContextualCueingV2);
 
 #if !BUILDFLAG(IS_ANDROID)

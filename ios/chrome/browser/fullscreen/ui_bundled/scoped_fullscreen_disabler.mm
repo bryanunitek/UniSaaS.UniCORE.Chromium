@@ -4,26 +4,26 @@
 
 #import "ios/chrome/browser/fullscreen/ui_bundled/scoped_fullscreen_disabler.h"
 
-ScopedFullscreenDisabler::ScopedFullscreenDisabler(
-    FullscreenController* controller)
-    : scoped_observer_(this), controller_(controller) {
-  DCHECK(controller_);
-  scoped_observer_.Observe(controller);
-  controller_->IncrementDisabledCounter();
-}
+#import "base/check.h"
+#import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
 
 ScopedFullscreenDisabler::ScopedFullscreenDisabler(
     id<FullscreenCommands> handler,
     bool animated)
+    : ScopedFullscreenDisabler(handler,
+                               FullscreenModeTransitionTrigger::kForcedByCode,
+                               animated) {}
+
+ScopedFullscreenDisabler::ScopedFullscreenDisabler(
+    id<FullscreenCommands> handler,
+    FullscreenModeTransitionTrigger trigger,
+    bool animated)
     : handler_(handler) {
   DCHECK(handler_);
-  [handler_ disableFullscreenAnimated:animated];
+  [handler_ disableFullscreenWithTrigger:trigger animated:animated];
 }
 
 ScopedFullscreenDisabler::~ScopedFullscreenDisabler() {
-  if (controller_) {
-    controller_->DecrementDisabledCounter();
-  }
   // During browser shutdown, FullscreenCoordinator may be stopped and
   // unregistered from the CommandDispatcher before this disabler is destroyed.
   // Check if the handler still responds to the selector to avoid unrecognized
@@ -31,11 +31,4 @@ ScopedFullscreenDisabler::~ScopedFullscreenDisabler() {
   if ([(id)handler_ respondsToSelector:@selector(reenableFullscreen)]) {
     [handler_ reenableFullscreen];
   }
-}
-
-void ScopedFullscreenDisabler::FullscreenControllerWillShutDown(
-    FullscreenController* controller) {
-  DCHECK(scoped_observer_.IsObservingSource(controller));
-  scoped_observer_.Reset();
-  controller_ = nullptr;
 }

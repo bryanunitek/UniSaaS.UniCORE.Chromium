@@ -47,11 +47,6 @@
 #include "media/base/converting_audio_fifo.h"
 
 namespace media {
-// On macOS 14, CATap does not handle sample rate mismatches, making internal
-// resampling necessary. This issue is resolved in macOS 15+.
-BASE_FEATURE(kMacCatapSonomaInternalResampling,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // If this feature is enabled, the internal resampler is used instead of the
 // CoreAudio resampler. This is useful for debugging and testing purposes.
 BASE_FEATURE(kMacCatapForceInternalResampling,
@@ -141,37 +136,12 @@ const char kHistogramDeviceIsAliveName[] = "IsAlive";
 const char kHistogramChannelCountMismatchName[] = "ChannelCountMismatch";
 const char kHistogramFramesMismatchName[] = "FramesMismatch";
 
-// If this feature is enabled, the CoreAudio tap is probed after creation to
-// verify that we have the proper permissions. If this fails the creation is
-// reported as failed.
-BASE_FEATURE(kMacCatapProbeTapOnCreation, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// When `kMacCatapCaptureAllDevices` is disabled:
-//
-// CatapAudioInputStreamSource captures audio from the default output device.
-// However, if the device ID is explicitly set to `kLoopbackAllDevicesId`, it
-// will capture all system audio regardless of the specific output device used
-// for playback.
-//
-// When `kMacCatapCaptureAllDevices` is enabled:
-//
-// CatapAudioInputStreamSource captures all system audio, irrespective of the
-// specific output device it's played on or the device ID set.
-BASE_FEATURE(kMacCatapCaptureAllDevices, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// If this feature is enabled, mono capture is forced for mono devices. This
-// will be upmixed to stereo in CatapAudioInputStreamSource if the output is
-// configured to be sterero.
-BASE_FEATURE(kMacCatapForceMonoCaptureOfMonoDevices,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Returns true if the default device should use internal resampling.
 // On macOS 14, CATap does not handle sample rate mismatches, making internal
 // resampling necessary. This issue is resolved in macOS 15+.
 bool ShouldDefaultDeviceUseInternalResampling() {
   return (base::mac::MacOSVersion() >= 14'00'00 &&
-          base::mac::MacOSVersion() < 15'00'00 &&
-          base::FeatureList::IsEnabled(kMacCatapSonomaInternalResampling)) ||
+          base::mac::MacOSVersion() < 15'00'00) ||
          base::FeatureList::IsEnabled(kMacCatapForceInternalResampling);
 }
 
@@ -336,8 +306,7 @@ void ReportMismatchStatus(int total_callbacks_with_channel_count_mismatch,
 // device.
 bool IsDefaultOutputDeviceLoopback(const std::string& device_id) {
   return device_id != AudioDeviceDescription::kLoopbackAllDevicesId &&
-         !AudioDeviceDescription::IsApplicationLoopbackDevice(device_id) &&
-         !base::FeatureList::IsEnabled(kMacCatapCaptureAllDevices);
+         !AudioDeviceDescription::IsApplicationLoopbackDevice(device_id);
 }
 
 bool ExcludeChromeLoopback(const std::string& device_id) {
@@ -888,8 +857,7 @@ AudioInputStream::OpenOutcome CatapAudioInputStreamSource::Open() {
 
   // Try to explicitly set a property, if this fails this is a sign that we
   // don't have audio capture permission.
-  if (base::FeatureList::IsEnabled(kMacCatapProbeTapOnCreation) &&
-      !ProbeAudioTapPermissions()) {
+  if (!ProbeAudioTapPermissions()) {
     ReportOpenStatus(OpenStatus::kErrorMissingAudioTapPermission,
                      timer.Elapsed());
     SendLogMessage("%s => Error when probing audio tap permissions.", __func__);
@@ -1552,9 +1520,7 @@ CatapAudioInputStream::CatapAudioInputStream(
     : catap_api_(std::move(catap_api)),
       params_(params),
       device_id_(device_id),
-      restart_on_device_change_(IsDefaultOutputDeviceLoopback(device_id_) &&
-                                base::FeatureList::IsEnabled(
-                                    features::kMacCatapRestartOnDeviceChange)),
+      restart_on_device_change_(IsDefaultOutputDeviceLoopback(device_id_)),
       close_callback_(std::move(close_callback)),
       log_callback_(log_callback),
 
@@ -1599,7 +1565,6 @@ AudioInputStream::OpenOutcome CatapAudioInputStream::Open() {
     // but this mechanism can fail. Forcing a direct mono capture for these
     // mono sources serves as a workaround.
     force_mono_capture =
-        base::FeatureList::IsEnabled(kMacCatapForceMonoCaptureOfMonoDevices) &&
         GetVirtualFormatChannels(default_device_ids->id) == 1;
   }
   CatapAudioInputStreamSource::Config config(

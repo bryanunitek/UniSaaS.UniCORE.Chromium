@@ -136,11 +136,11 @@ inline constexpr char kChromeUIDevToolsURL[] =
 inline constexpr char kChromeUIDiceWebSigninInterceptChromeSigninSubPage[] =
     "chrome-signin";
 inline constexpr char kChromeUIDiceWebSigninInterceptChromeSigninURL[] =
-    "chrome://signin-dice-web-intercept.top-chrome/chrome-signin";
+    "chrome://signin-dice-web-intercept/chrome-signin";
 inline constexpr char kChromeUIDiceWebSigninInterceptHost[] =
-    "signin-dice-web-intercept.top-chrome";
+    "signin-dice-web-intercept";
 inline constexpr char kChromeUIDiceWebSigninInterceptURL[] =
-    "chrome://signin-dice-web-intercept.top-chrome/";
+    "chrome://signin-dice-web-intercept/";
 inline constexpr char kChromeUIDownloadInternalsHost[] = "download-internals";
 inline constexpr char kChromeUIDownloadsHost[] = "downloads";
 inline constexpr char kChromeUIDownloadsURL[] = "chrome://downloads/";
@@ -246,16 +246,15 @@ inline constexpr char kChromeUIUntrustedNtpMicrosoftAuthHost[] =
 inline constexpr char kChromeUIUntrustedNtpMicrosoftAuthURL[] =
     "chrome-untrusted://ntp-microsoft-auth/";
 inline constexpr char kChromeUINTPTilesInternalsHost[] = "ntp-tiles-internals";
+inline constexpr char kChromeUIOmniboxEverywhereHost[] = "omnibox-everywhere";
+inline constexpr char kChromeUIOmniboxEverywhereURL[] =
+    "chrome://omnibox-everywhere/";
 inline constexpr char kChromeUIOmniboxInternalsAimEligibilityPage[] =
     "omnibox-internals/aim-eligibility";
 inline constexpr char kChromeUIOmniboxInternalsHost[] = "omnibox-internals";
 inline constexpr char kChromeUIOmniboxInternalsURL[] =
     "chrome://omnibox-internals/";
 inline constexpr char kChromeUIOmniboxPopupHost[] = "omnibox-popup.top-chrome";
-inline constexpr char kChromeUIOmniboxEverywhereHost[] =
-    "omnibox-everywhere.top-chrome";
-inline constexpr char kChromeUIOmniboxEverywhereURL[] =
-    "chrome://omnibox-everywhere.top-chrome/";
 inline constexpr char kChromeUIOmniboxPopupURL[] =
     "chrome://omnibox-popup.top-chrome/";
 inline constexpr char kChromeUIOmniboxPopupAimURL[] =
@@ -395,14 +394,14 @@ inline constexpr char kChromeUITabStripNtbURL[] =
 inline constexpr char kChromeUIWebApksHost[] = "webapks";
 #else
 inline constexpr char kChromeUIActorTaskSidePanelHost[] =
-    "actor-task-side-panel.top-chrome";
+    "actor-task-side-panel";
 inline constexpr char kChromeUIActorTaskSidePanelURL[] =
-    "chrome://actor-task-side-panel.top-chrome/";
+    "chrome://actor-task-side-panel/";
 inline constexpr char kChromeUIAgentPermissionPromptHost[] =
     "agent-permission-prompt";
 inline constexpr char kChromeUIAgentPermissionPromptURL[] =
     "chrome://agent-permission-prompt/";
-inline constexpr char kChromeUIAgentsFlyoutHost[] = "agents-flyout.top-chrome";
+inline constexpr char kChromeUIAgentsFlyoutHost[] = "agents-flyout";
 inline constexpr char kChromeUIAppServiceInternalsHost[] =
     "app-service-internals";
 inline constexpr char kChromeUIAutofillMlInternalsHost[] =
@@ -411,10 +410,6 @@ inline constexpr char kChromeUIBookmarksSidePanelHost[] =
     "bookmarks-side-panel.top-chrome";
 inline constexpr char kChromeUIBookmarksSidePanelURL[] =
     "chrome://bookmarks-side-panel.top-chrome/";
-inline constexpr char kChromeUICommentsSidePanelHost[] =
-    "comments-side-panel.top-chrome";
-inline constexpr char kChromeUICommentsSidePanelURL[] =
-    "chrome://comments-side-panel.top-chrome/";
 inline constexpr char kChromeUIHistoryClustersSidePanelHost[] =
     "history-clusters-side-panel.top-chrome";
 inline constexpr char kChromeUIHistoryClustersSidePanelURL[] =
@@ -428,8 +423,13 @@ inline constexpr char kChromeUIMultistepFilterInternalsHost[] =
     "multistep-filter-internals";
 inline constexpr char kChromeUINearbyInternalsHost[] = "nearby-internals";
 inline constexpr char kChromeUIOnDeviceInternalsHost[] = "on-device-internals";
-inline constexpr char kChromeUIReadLaterHost[] = "read-later.top-chrome";
-inline constexpr char kChromeUIReadLaterURL[] =
+inline constexpr char kChromeUIReadLaterHost[] = "read-later";
+inline constexpr char kChromeUIReadLaterURL[] = "chrome://read-later/";
+// TODO(crbug.com/434151253): Remove once the
+// `features::kRemoveReadLaterTopChromeSuffix` kill switch is removed.
+inline constexpr char kChromeUIReadLaterTopChromeHost[] =
+    "read-later.top-chrome";
+inline constexpr char kChromeUIReadLaterTopChromeURL[] =
     "chrome://read-later.top-chrome/";
 inline constexpr char kChromeUISearchEngineChoiceHost[] =
     "search-engine-choice";
@@ -441,9 +441,9 @@ inline constexpr char kChromeUITabSearchHost[] = "tab-search.top-chrome";
 inline constexpr char kChromeUITabSearchURL[] =
     "chrome://tab-search.top-chrome/";
 inline constexpr char kChromeUITabsFromOtherDevicesSidePanelHost[] =
-    "tabs-from-other-devices.top-chrome";
+    "tabs-from-other-devices";
 inline constexpr char kChromeUITabsFromOtherDevicesSidePanelURL[] =
-    "chrome://tabs-from-other-devices.top-chrome/";
+    "chrome://tabs-from-other-devices/";
 inline constexpr char kChromeUIUntrustedReadAnythingSidePanelHost[] =
     "read-anything-side-panel.top-chrome";
 inline constexpr char kChromeUIUntrustedReadAnythingSidePanelURL[] =
@@ -554,6 +554,7 @@ inline constexpr char kAccessibilitySubPage[] = "accessibility";
 inline constexpr char kAccountSubPage[] = "account";
 inline constexpr char kAddressesSubPage[] = "addresses";
 inline constexpr char kAdPrivacySubPage[] = "adPrivacy";
+inline constexpr char kAiAgentsSubPage[] = "ai/agents";
 inline constexpr char kAllSitesSettingsSubpage[] = "content/all";
 inline constexpr char kAppearanceSubPage[] = "appearance";
 inline constexpr char kAutofillSubPage[] = "autofill";
@@ -566,6 +567,7 @@ inline constexpr char kContentSettingsSubPage[] = "content";
 inline constexpr char kCookieSettingsSubPage[] = "cookies";
 inline constexpr char kDefaultBrowserSubPage[] = "defaultBrowser";
 inline constexpr char kDeviceTabVisibilitySubPage[] = "deviceTabVisibility";
+inline constexpr char kDictationSubPage[] = "ai/dictation";
 inline constexpr char kDownloadsSubPage[] = "downloads";
 inline constexpr char kExperimentalAISettingsSubPage[] = "ai";
 inline constexpr char kFileSystemSettingsSubpage[] =
@@ -579,6 +581,7 @@ inline constexpr char kGoogleServicesSubpage[] = "googleServices";
 inline constexpr char kHandlerSettingsSubPage[] = "handlers";
 inline constexpr char kHelpSubPage[] = "help";
 inline constexpr char kImportDataSubPage[] = "importData";
+inline constexpr char kInlineCueMenuSubPage[] = "ai/inlineCueMenu";
 inline constexpr char kLanguageOptionsSubPage[] = "languages";
 inline constexpr char kLanguagesSubPage[] = "languages/details";
 inline constexpr char kManageProfileSubPage[] = "manageProfile";
@@ -681,6 +684,7 @@ inline constexpr char kSiteSettingsWebPrintingSubPage[] = "content/webPrinting";
 inline constexpr char kSiteSettingsWindowManagementSubPage[] =
     "content/windowManagement";
 inline constexpr char kSiteSettingsZoomLevelsSubPage[] = "content/zoomLevels";
+inline constexpr char kSkillsSubPage[] = "ai/skills";
 inline constexpr char kSuggestionsFromGeminiSubPage[] = "enhancedAutofill";
 inline constexpr char kSuggestionsSubPage[] = "ai/suggestions";
 inline constexpr char kSyncSetupSubPage[] = "syncSetup";

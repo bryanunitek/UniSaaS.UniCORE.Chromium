@@ -4,6 +4,7 @@
 
 #include "chrome/browser/actor/actor_critical_action_logger.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 #include "base/json/json_writer.h"
 #include "base/notreached.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/tools/autofill/attempt_form_filling/attempt_form_filling_tool_request.h"
@@ -38,6 +40,17 @@ namespace actor {
 
 namespace {
 
+std::string GetConversationId(const TaskSourceInfo& source_info) {
+  if (source_info.conversation) {
+    switch (source_info.conversation->provider) {
+      case TaskSourceInfo::Conversation::Provider::kGemini:
+        return source_info.conversation->id;
+    }
+    NOTREACHED();
+  }
+  return "";
+}
+
 // Returns the unique form fill action groups requested by `form_req`.
 // Specific filled attributes are intentionally not derived from
 // `requested_data`: the actor never fills forms itself (it only requests
@@ -55,21 +68,49 @@ base::flat_set<critical_actions::ActionType> GetRequestedFormFillActionGroups(
   return form_fill_action_groups;
 }
 
+// Truncates `value` to at most `max_bytes` on a UTF-8 character boundary.
+// Returns an empty view if the truncated prefix is not valid UTF-8 (e.g., from
+// a compromised renderer), avoiding `base::Value` UTF-8 DCHECKs and invalid
+// JSON.
+std::string_view TruncateWebMcpField(std::string_view value, size_t max_bytes) {
+  std::string_view truncated = base::TruncateUTF8ToByteSize(value, max_bytes);
+  if (!base::IsStringUTF8AllowingNoncharacters(truncated)) {
+    return std::string_view();
+  }
+  return truncated;
+}
+
 std::string GetWebMcpToolMetadata(const mojom::ActionResult& result) {
   if (!result.script_tool_response || !result.script_tool_response->tool) {
     return "";
   }
 
+  // Per-field byte caps for WebMCP tool metadata strings, which originate from
+  // untrusted webpage DOM/JS. Normal text fits comfortably within
+  // `critical_actions::kMaxMetadataLength` (4 KiB), and the caps for
+  // `tool_name` + `tool_title` (+ `annotations`) stay below
+  // `kMaxMetadataLength` even under worst-case 6x JSON escaping of control
+  // characters, which is why the fallback below drops `tool_description`.
+  static constexpr size_t kMaxWebMcpToolNameLength = 128;
+  static constexpr size_t kMaxWebMcpToolTitleLength = 256;
+  static constexpr size_t kMaxWebMcpToolDescriptionLength = 1024;
+
   const blink::mojom::ScriptTool& tool = *result.script_tool_response->tool;
   base::DictValue dict;
-  dict.Set("tool_name", tool.name);
+  dict.Set("tool_name",
+           TruncateWebMcpField(tool.name, kMaxWebMcpToolNameLength));
   if (const auto& natural_language_properties =
           tool.natural_language_properties) {
-    if (natural_language_properties->title.has_value() &&
-        !natural_language_properties->title->empty()) {
-      dict.Set("tool_title", *natural_language_properties->title);
+    if (natural_language_properties->title.has_value()) {
+      std::string_view truncated_title = TruncateWebMcpField(
+          *natural_language_properties->title, kMaxWebMcpToolTitleLength);
+      if (!truncated_title.empty()) {
+        dict.Set("tool_title", truncated_title);
+      }
     }
-    dict.Set("tool_description", natural_language_properties->description);
+    dict.Set("tool_description",
+             TruncateWebMcpField(natural_language_properties->description,
+                                 kMaxWebMcpToolDescriptionLength));
 
     if (const auto& annotations = natural_language_properties->annotations) {
       dict.Set("annotations",
@@ -82,7 +123,21 @@ std::string GetWebMcpToolMetadata(const mojom::ActionResult& result) {
   }
 
   std::string json_metadata;
-  if (base::JSONWriter::Write(dict, &json_metadata)) {
+  if (!base::JSONWriter::Write(dict, &json_metadata)) {
+    return "";
+  }
+  if (json_metadata.size() <= critical_actions::kMaxMetadataLength) {
+    return json_metadata;
+  }
+
+  // Pathological JSON escaping (e.g., control characters expanding 6x to
+  // \u00XX) can push the serialized object past `kMaxMetadataLength`. Drop the
+  // largest optional field (`tool_description`) and re-serialize so tool
+  // identity and annotations are preserved.
+  dict.Remove("tool_description");
+  json_metadata.clear();
+  if (base::JSONWriter::Write(dict, &json_metadata) &&
+      json_metadata.size() <= critical_actions::kMaxMetadataLength) {
     return json_metadata;
   }
   return "";
@@ -150,17 +205,21 @@ void NotifyActionLogged(Profile& profile) {
   }
 }
 
-bool IsTaskSourceSupported(TaskSourceInfo::Client source) {
-  switch (source) {
-    // Only Glic critical action logging is supported for now.
+bool IsTaskSourceSupported(const TaskSourceInfo& source_info) {
+  switch (source_info.type) {
     case TaskSourceInfo::Client::kGlic:
       return true;
+    case TaskSourceInfo::Client::kBrowserActuator:
+      // TODO(crbug.com/596928738): Fail closed for non-Gemini transport tasks
+      // until skip_history_recording is wired through StartTaskRequest.
+      return source_info.conversation.has_value() &&
+             source_info.conversation->provider ==
+                 TaskSourceInfo::Conversation::Provider::kGemini;
     case TaskSourceInfo::Client::kUnknown:
     case TaskSourceInfo::Client::kTest:
     case TaskSourceInfo::Client::kExperimentalActor:
     case TaskSourceInfo::Client::kContextualTasks:
     case TaskSourceInfo::Client::kTtc:
-    case TaskSourceInfo::Client::kBrowserActuator:
       return false;
   }
   NOTREACHED();
@@ -170,7 +229,7 @@ bool IsTaskSourceSupported(TaskSourceInfo::Client source) {
 
 // static
 bool ActorCriticalActionLogger::ShouldLogForTask(const ActorTask& task) {
-  return IsTaskSourceSupported(task.source_info().type) &&
+  return IsTaskSourceSupported(task.source_info()) &&
          !task.skip_history_recording();
 }
 
@@ -229,8 +288,8 @@ void ActorCriticalActionLogger::LogAgentSelfReportedAction(
     return;
   }
 
-  LogEntry(*service, action_type, task.source_info().id.value_or(""), task.id(),
-           std::move(metadata), navigation_id);
+  LogEntry(*service, action_type, GetConversationId(task.source_info()),
+           task.id(), std::move(metadata), navigation_id);
   NotifyActionLogged(*profile);
 }
 
@@ -256,7 +315,7 @@ void ActorCriticalActionLogger::LogFormFillActions(
     // on display. Leave metadata empty here as Autofill records the actually
     // filled attributes.
     LogEntry(*service, form_fill_action_group,
-             task.source_info().id.value_or(""), task.id(), /*metadata=*/"",
+             GetConversationId(task.source_info()), task.id(), /*metadata=*/"",
              navigation_id);
   }
   NotifyActionLogged(*profile);

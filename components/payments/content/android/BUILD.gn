@@ -44,9 +44,10 @@ static_library("android") {
     "web_payments_web_data_service_android.h",
   ]
 
+  public_deps = [ ":jni_headers" ]
+
   deps = [
     ":feature_list_jni",
-    ":jni_headers",
     ":minimal_jni",
     ":service_jni",
     "//base",
@@ -89,6 +90,7 @@ generate_jni("jni_headers") {
     "java/src/org/chromium/components/payments/UrlUtil.java",
     "java/src/org/chromium/components/payments/WebPaymentsWebDataService.java",
   ]
+  deps = [ "//content/public/android:content_jni_headers" ]
 }
 
 android_resources("minimal_java_resources") {
@@ -150,11 +152,9 @@ android_library("service_impl_java") {
   ]
   deps = [
     ":feature_list_java",
-    ":service_java",
     "//base:base_java",
     "//build/android:build_java",
     "//components/payments/mojom:mojom_java",
-    "//content/public/android:content_main_dex_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
     "//third_party/blink/public/mojom:android_mojo_bindings_java",
     "//third_party/jni_zero:jni_zero_java",
@@ -245,7 +245,6 @@ android_library("full_java") {
     "//ui/android:ui_no_recycler_view_java",
     "//url:gurl_java",
     "//url/mojom:url_mojom_gurl_java",
-    "//url/mojom:url_mojom_origin_java",
   ]
   srcjar_deps = [
     ":jni_headers",

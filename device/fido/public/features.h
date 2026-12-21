@@ -53,15 +53,11 @@ BASE_DECLARE_FEATURE(kWebAuthnWinApiCacheBindingFailures);
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnActorCheck);
 
-// These five feature flags control whether iCloud Keychain is the default
-// mechanism for platform credential creation in different situations.
-// "Active" means that the user is an active user of the profile authenticator,
-// defined by having used it in the past 31 days. "Drive" means that the user
-// is currently signed into iCloud Drive, which isn't iCloud Keychain
-// (what's needed), but the closest approximation that we can detect.
-
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(kWebAuthnICloudKeychainForActiveWithoutDrive);
+// Controls whether iCloud Keychain is the default mechanism for platform
+// credential creation when the user is not an active user of the profile
+// authenticator (has not used it in the past 31 days) and is not currently
+// signed into iCloud Drive (which isn't iCloud Keychain, what's needed, but the
+// closest approximation that we can detect).
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnICloudKeychainForInactiveWithoutDrive);
 
@@ -101,11 +97,6 @@ BASE_DECLARE_FEATURE(kWebAuthnPublishPrelinkingInfo);
 // Enables the WebAuthn Signal API for Windows Hello.
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnHelloSignal);
-
-// When enabled, skips configuring hybrid when Windows can do hybrid. Hybrid may
-// still be delegated to Windows regardless of this flag.
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(kWebAuthnSkipHybridConfigIfSystemSupported);
 
 // Enables linking of hybrid devices to Chrome, both pre-linking (i.e. through
 // Sync) and through hybrid for digital credentials requests.
@@ -196,6 +187,27 @@ BASE_DECLARE_FEATURE(kWebAuthnOmitExtensionsInSilentGetAssertion);
 // decompression (https://crbug.com/465787215).
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnLargeBlobRustCompression);
+
+// Support creating and importing ECDSA P-384 (ES384) passkeys in Google
+// Password Manager.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnGpmPasskeysP384Create);
+
+// Support local (non-enclave) assertion of ECDSA P-384 (ES384) passkeys in
+// Google Password Manager.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnGpmPasskeysP384Assert);
+
+// Enables sending the CTAP `cleanUpAllowed` option on
+// `authenticatorGetAssertion` requests with an RP-supplied allow list when
+// supported by the authenticator.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnCredentialCleanUpAllowed);
+
+// Allows skipping the initial security key touch before prompting for a client
+// PIN when only a single authenticator is active.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnAllowSkippingPinTouch);
 }  // namespace device
 
 #endif  // DEVICE_FIDO_PUBLIC_FEATURES_H_

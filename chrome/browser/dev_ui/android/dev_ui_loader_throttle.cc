@@ -14,7 +14,6 @@
 #include "chrome/browser/ttc/core/buildflags.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/commerce/core/commerce_constants.h"
-#include "components/history_clusters/history_clusters_internals/webui/url_constants.h"
 #include "components/on_device_translation/buildflags/buildflags.h"
 #include "components/optimization_guide/optimization_guide_internals/webui/url_constants.h"
 #include "components/private_ai/private_ai_internals/webui/url_constants.h"
@@ -55,6 +54,7 @@ bool IsWebUiHostInDevUiDfm(const std::string& host) {
          host == chrome::kChromeUIDownloadInternalsHost ||
          host == chrome::kChromeUIFamilyLinkUserInternalsHost ||
          host == chrome::kChromeUIGCMInternalsHost ||
+         host == chrome::kChromeUIInspectHost ||
          host == chrome::kChromeUIInternalsHost ||
          host == chrome::kChromeUIInterstitialHost ||
          host == chrome::kChromeUILocalStateHost ||
@@ -99,8 +99,6 @@ bool IsWebUiHostInDevUiDfm(const std::string& host) {
 #if BUILDFLAG(ENABLE_VR)
          host == content::kChromeUIWebXrInternalsHost ||
 #endif
-         host == history_clusters_internals::
-                     kChromeUIHistoryClustersInternalsHost ||
          host == optimization_guide_internals::
                      kChromeUIOptimizationGuideInternalsHost ||
          host == private_ai_internals::kChromeUIPrivateAiInternalsHost ||

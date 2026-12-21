@@ -10,6 +10,7 @@
 #include <memory>
 #include <string_view>
 
+#include "base/containers/span.h"
 #include "base/memory/stack_allocated.h"
 #include "base/test/gtest_util.h"
 #include "build/build_config.h"
@@ -40,6 +41,7 @@
 #include "third_party/blink/renderer/core/css/properties/css_property_ref.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/css/property_registry.h"
+#include "third_party/blink/renderer/core/css/resolver/match_request.h"
 #include "third_party/blink/renderer/core/css/resolver/scoped_style_resolver.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver_stats.h"
@@ -47,8 +49,10 @@
 #include "third_party/blink/renderer/core/css/style_scope_frame.h"
 #include "third_party/blink/renderer/core/css/style_sheet_collection.h"
 #include "third_party/blink/renderer/core/css/style_sheet_contents.h"
+#include "third_party/blink/renderer/core/display_lock/display_lock_context.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/first_letter_pseudo_element.h"
+#include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/scriptable_document_parser.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
@@ -93,6 +97,8 @@
 #include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
 #include "third_party/blink/renderer/platform/wtf/text/format.h"
+#include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "ui/base/mojom/window_show_state.mojom-blink.h"
 #include "ui/gfx/geometry/size_f.h"
 
@@ -205,11 +211,11 @@ void StyleEngineTest::ApplyRuleSetInvalidation(TreeScope& tree_scope,
       MakeGarbageCollected<CSSParserContext>(
           kHTMLStandardMode, SecureContextMode::kInsecureContext));
   sheet->ParseString(css_text);
-  HeapHashSet<Member<RuleSet>> rule_sets;
   RuleSet& rule_set = sheet->EnsureRuleSet(
       MediaQueryEvaluator(GetDocument().GetFrame()), /*mixins=*/{});
   rule_set.CompactRulesIfNeeded();
-  rule_sets.insert(&rule_set);
+  RuleSetGroup rule_set_group(/*rule_set_group_index=*/0u);
+  rule_set_group.AddRuleSet(&rule_set);
   SelectorFilter selector_filter;
   selector_filter.PushAllParentsOf(tree_scope);
   StyleScopeFrame style_scope_frame(
@@ -218,7 +224,8 @@ void StyleEngineTest::ApplyRuleSetInvalidation(TreeScope& tree_scope,
           : *tree_scope.GetDocument().documentElement());
   GetStyleEngine().ApplyRuleSetInvalidationForTreeScope(
       tree_scope, tree_scope.RootNode(), selector_filter, style_scope_frame,
-      rule_sets, /*changed_rule_flags=*/{}, InvalidationScope::kCurrentScope);
+      base::span_from_ref(rule_set_group), /*changed_rule_flags=*/{},
+      InvalidationScope::kCurrentScope);
 }
 
 TEST_F(StyleEngineTest, ClearWebDXFeatureCounter) {
@@ -1243,6 +1250,100 @@ TEST_F(StyleEngineTest, RuleSetInvalidationHostContext) {
   UpdateAllLifecyclePhases();
   after_count = GetStyleEngine().StyleForElementCount();
   EXPECT_EQ(1u, after_count - before_count);
+}
+
+namespace {
+
+void AppendStyleElement(ContainerNode& parent, const String& css_text) {
+  auto* style = MakeGarbageCollected<HTMLStyleElement>(parent.GetDocument());
+  style->SetInnerHTMLWithoutTrustedTypes(css_text);
+  parent.AppendChild(style);
+}
+
+Color ComputedColor(const Element* element, const Longhand& property) {
+  return element->GetComputedStyle()->VisitedDependentColor(property);
+}
+
+}  // namespace
+
+TEST_F(StyleEngineTest, MultiRuleSetGroupInvalidation) {
+  // 65 stylesheets exceed both `RuleSetGroup::kRulesetsRoom` (32) and the
+  // inline capacity (2 groups = 64 RuleSets), guaranteeing matching rules
+  // span 3 groups regardless of `HeapHashSet` iteration order and exercising
+  // inline-to-heap `RuleSetGroup` moves.
+  constexpr unsigned kRuleSetCount = 65;
+  StringBuilder html;
+  for (unsigned i = 0; i < kRuleSetCount; ++i) {
+    html.Append("<div id='e");
+    html.AppendNumber(i);
+    html.Append("'></div>");
+  }
+  html.Append("<div id='untouched'></div>");
+  SetBodyInnerHTML(html.ToString());
+  UpdateAllLifecyclePhases();
+  unsigned before_count = GetStyleEngine().StyleForElementCount();
+
+  for (unsigned i = 0; i < kRuleSetCount; ++i) {
+    AppendStyleElement(
+        *GetDocument().body(),
+        StrCat({"#e", String::Number(i), " { color: rgb(0, 128, 0); }"}));
+  }
+  UpdateAllLifecyclePhases();
+
+  // 65 newly inserted <style> elements plus 65 matched #e* elements
+  // (#untouched stays clean).
+  EXPECT_EQ(2 * kRuleSetCount,
+            GetStyleEngine().StyleForElementCount() - before_count);
+  for (unsigned i = 0; i < kRuleSetCount; ++i) {
+    EXPECT_EQ(Color::FromRGB(0, 128, 0),
+              ComputedColor(GetDocument().getElementById(
+                                AtomicString(StrCat({"e", String::Number(i)}))),
+                            GetCSSPropertyColor()));
+  }
+  EXPECT_EQ(Color::kBlack,
+            ComputedColor(GetElementById("untouched"), GetCSSPropertyColor()));
+}
+
+TEST_F(StyleEngineTest, ShadowTreeAndPseudoElementRuleSetInvalidation) {
+  SetBodyInnerHTML(R"HTML(
+    <div id="host"><span id="slotted" class="slotted"></span></div>
+    <div id="pseudo"></div>
+    <div id="untouched"></div>
+  )HTML");
+  Element* host = GetElementById("host");
+  ShadowRoot& shadow_root =
+      host->AttachShadowRootForTesting(ShadowRootMode::kOpen);
+  shadow_root.SetInnerHTMLWithoutTrustedTypes(
+      "<slot></slot><div id='shadow_child' part='p'></div>"
+      "<div id='shadow_untouched'></div>");
+  UpdateAllLifecyclePhases();
+  unsigned before_count = GetStyleEngine().StyleForElementCount();
+
+  AppendStyleElement(*GetDocument().body(),
+                     "#pseudo::before { content: 'x'; color: rgb(255, 0, 0); }"
+                     "::part(p) { color: rgb(0, 128, 0); }");
+  AppendStyleElement(shadow_root,
+                     ":host { background-color: rgb(10, 20, 30); }"
+                     "::slotted(.slotted) { color: rgb(0, 0, 255); }");
+  UpdateAllLifecyclePhases();
+
+  // 2 newly inserted <style> elements plus #host, #slotted, #shadow_child,
+  // #pseudo, and #pseudo::before (#untouched, #shadow_untouched, and <slot>
+  // stay clean).
+  EXPECT_EQ(7u, GetStyleEngine().StyleForElementCount() - before_count);
+  PseudoElement* before =
+      GetElementById("pseudo")->GetPseudoElement(kPseudoIdBefore);
+  ASSERT_TRUE(before);
+  EXPECT_EQ(Color::FromRGB(255, 0, 0),
+            ComputedColor(before, GetCSSPropertyColor()));
+  EXPECT_EQ(
+      Color::FromRGB(0, 128, 0),
+      ComputedColor(shadow_root.getElementById(AtomicString("shadow_child")),
+                    GetCSSPropertyColor()));
+  EXPECT_EQ(Color::FromRGB(10, 20, 30),
+            ComputedColor(host, GetCSSPropertyBackgroundColor()));
+  EXPECT_EQ(Color::FromRGB(0, 0, 255),
+            ComputedColor(GetElementById("slotted"), GetCSSPropertyColor()));
 }
 
 TEST_F(StyleEngineTest, MayHaveViewportDependentMediaQueries) {
@@ -9062,15 +9163,18 @@ TEST_F(StyleEngineTest, StyleSheetCacheShortAndLongText) {
 
   // 1. Short text (< 1024 chars).
   String short_text = "div { color: red; }";
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(short_text, context));
+  EXPECT_EQ(nullptr,
+            engine.FindStyleSheetContents(
+                short_text, context, StyleEngine::StyleSheetCache::kAuthor));
 
   auto* short_contents =
       MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
   short_contents->ParseString(short_text, /*allow_import_rules=*/false);
-  engine.AddStyleSheetContents(short_text, short_contents);
+  engine.AddStyleSheetContents(short_text, short_contents,
+                               StyleEngine::StyleSheetCache::kAuthor);
 
-  StyleSheetContents* found_short =
-      engine.FindStyleSheetContents(short_text, context);
+  StyleSheetContents* found_short = engine.FindStyleSheetContents(
+      short_text, context, StyleEngine::StyleSheetCache::kAuthor);
   EXPECT_EQ(short_contents, found_short);
   EXPECT_TRUE(found_short->IsUsedFromTextCache());
 
@@ -9084,15 +9188,18 @@ TEST_F(StyleEngineTest, StyleSheetCacheShortAndLongText) {
   String long_text = sb.ReleaseString();
   ASSERT_GE(long_text.length(), 1024u);
 
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(long_text, context));
+  EXPECT_EQ(nullptr,
+            engine.FindStyleSheetContents(
+                long_text, context, StyleEngine::StyleSheetCache::kAuthor));
 
   auto* long_contents =
       MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
   long_contents->ParseString(long_text, /*allow_import_rules=*/false);
-  engine.AddStyleSheetContents(long_text, long_contents);
+  engine.AddStyleSheetContents(long_text, long_contents,
+                               StyleEngine::StyleSheetCache::kAuthor);
 
-  StyleSheetContents* found_long =
-      engine.FindStyleSheetContents(long_text, context);
+  StyleSheetContents* found_long = engine.FindStyleSheetContents(
+      long_text, context, StyleEngine::StyleSheetCache::kAuthor);
   EXPECT_EQ(long_contents, found_long);
   EXPECT_TRUE(found_long->IsUsedFromTextCache());
 }
@@ -9107,8 +9214,11 @@ TEST_F(StyleEngineTest, StyleSheetCacheRejectsInvalidAndMismatchedBaseURL) {
   auto* import_contents =
       MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
   import_contents->ParseString(text_with_import, /*allow_import_rules=*/true);
-  engine.AddStyleSheetContents(text_with_import, import_contents);
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text_with_import, context));
+  engine.AddStyleSheetContents(text_with_import, import_contents,
+                               StyleEngine::StyleSheetCache::kAuthor);
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text_with_import, context,
+                         StyleEngine::StyleSheetCache::kAuthor));
 
   // 2. Mismatched BaseURL / parser context.
   KURL other_base("https://other-domain.example.com/");
@@ -9120,12 +9230,16 @@ TEST_F(StyleEngineTest, StyleSheetCacheRejectsInvalidAndMismatchedBaseURL) {
   other_contents->ParseString(text, /*allow_import_rules=*/false);
 
   // Storing with other_context.
-  engine.AddStyleSheetContents(text, other_contents);
+  engine.AddStyleSheetContents(text, other_contents,
+                               StyleEngine::StyleSheetCache::kAuthor);
 
   // Querying with document context should not find it.
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text, context));
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text, context, StyleEngine::StyleSheetCache::kAuthor));
   // Querying with other_context should find it.
-  EXPECT_EQ(other_contents, engine.FindStyleSheetContents(text, other_context));
+  EXPECT_EQ(other_contents,
+            engine.FindStyleSheetContents(
+                text, other_context, StyleEngine::StyleSheetCache::kAuthor));
 }
 
 TEST_F(StyleEngineTest, StyleSheetCacheNullAndInvalidContexts) {
@@ -9135,25 +9249,79 @@ TEST_F(StyleEngineTest, StyleSheetCacheNullAndInvalidContexts) {
   String text = "span { color: green; }";
 
   // 1. Find with null parser_context returns nullptr.
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text, nullptr));
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text, nullptr, StyleEngine::StyleSheetCache::kAuthor));
 
   // 2. Add with null contents or null parser_context does nothing.
-  engine.AddStyleSheetContents(text, nullptr);
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text, context));
+  engine.AddStyleSheetContents(text, nullptr,
+                               StyleEngine::StyleSheetCache::kAuthor);
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text, context, StyleEngine::StyleSheetCache::kAuthor));
 
   // 3. Add valid contents.
   auto* contents = MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
   contents->ParseString(text, /*allow_import_rules=*/false);
-  engine.AddStyleSheetContents(text, contents);
-  EXPECT_EQ(contents, engine.FindStyleSheetContents(text, context));
+  engine.AddStyleSheetContents(text, contents,
+                               StyleEngine::StyleSheetCache::kAuthor);
+  EXPECT_EQ(contents,
+            engine.FindStyleSheetContents(
+                text, context, StyleEngine::StyleSheetCache::kAuthor));
 
   // 4. Invalidate cacheability (e.g. SetHasSyntacticallyValidCSSHeader(false)),
   // verify FindStyleSheetContents erases the entry and returns nullptr.
   contents->SetHasSyntacticallyValidCSSHeader(false);
   EXPECT_FALSE(contents->IsCacheableForStyleElement());
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text, context));
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text, context, StyleEngine::StyleSheetCache::kAuthor));
   // Subsequent find confirms entry was erased from the cache.
-  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(text, context));
+  EXPECT_EQ(nullptr, engine.FindStyleSheetContents(
+                         text, context, StyleEngine::StyleSheetCache::kAuthor));
+}
+
+TEST_F(StyleEngineTest, StyleSheetCacheSeparatesUAShadowTree) {
+  StyleEngine& engine = GetStyleEngine();
+  const CSSParserContext* context =
+      MakeGarbageCollected<CSSParserContext>(GetDocument());
+
+  auto VerifySeparation = [&](const String& text) {
+    auto* author_contents =
+        MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
+    author_contents->ParseString(text, /*allow_import_rules=*/false);
+    engine.AddStyleSheetContents(text, author_contents,
+                                 StyleEngine::StyleSheetCache::kAuthor);
+
+    EXPECT_EQ(author_contents,
+              engine.FindStyleSheetContents(
+                  text, context, StyleEngine::StyleSheetCache::kAuthor));
+    EXPECT_EQ(nullptr,
+              engine.FindStyleSheetContents(
+                  text, context, StyleEngine::StyleSheetCache::kUAShadowTree));
+
+    auto* ua_contents =
+        MakeGarbageCollected<StyleSheetContents>(context, NullUrl());
+    ua_contents->ParseString(text, /*allow_import_rules=*/false);
+    engine.AddStyleSheetContents(text, ua_contents,
+                                 StyleEngine::StyleSheetCache::kUAShadowTree);
+
+    EXPECT_EQ(ua_contents,
+              engine.FindStyleSheetContents(
+                  text, context, StyleEngine::StyleSheetCache::kUAShadowTree));
+    EXPECT_EQ(author_contents,
+              engine.FindStyleSheetContents(
+                  text, context, StyleEngine::StyleSheetCache::kAuthor));
+  };
+
+  VerifySeparation("div { color: red; }");
+
+  StringBuilder sb;
+  for (int i = 0; i < 60; ++i) {
+    sb.Append(".ua_sep_");
+    sb.AppendNumber(i);
+    sb.Append(" { margin: 10px; padding: 5px; color: blue; }\n");
+  }
+  String long_text = sb.ReleaseString();
+  ASSERT_GE(long_text.length(), 1024u);
+  VerifySeparation(long_text);
 }
 
 TEST_F(StyleEngineTest, NoThrowawayMarkerStyleForListStyleNone) {
@@ -9452,6 +9620,107 @@ TEST_F(StyleEngineSimTest, TextTrackStyleEngineClearedOnDetach) {
 
   child_engine.MediaQueryAffectingValueChanged(MediaValueChange::kOther);
   EXPECT_FALSE(video->NeedsStyleRecalc());
+}
+
+TEST_F(StyleEngineTest, InterleavedContainerReattachMultipleSubtrees) {
+  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
+    <style>
+      #cq {
+        container-type: inline-size;
+        width: 100px;
+      }
+      @container (width > 150px) {
+        .toggle {
+          display: inline;
+        }
+      }
+    </style>
+    <div id="cq">
+      <div>
+        <div>
+          <div id="a" class="toggle">a</div>
+          <div id="b" class="toggle">b</div>
+        </div>
+        <div><div id="c" class="toggle">c</div></div>
+      </div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhases();
+
+  Element* cq = GetElementById("cq");
+  Element* a = GetElementById("a");
+  Element* b = GetElementById("b");
+  Element* c = GetElementById("c");
+  EXPECT_TRUE(a->GetLayoutObject()->IsLayoutBlock());
+  EXPECT_TRUE(b->GetLayoutObject()->IsLayoutBlock());
+  EXPECT_TRUE(c->GetLayoutObject()->IsLayoutBlock());
+
+  cq->SetInlineStyleProperty(CSSPropertyID::kWidth, "200px");
+  UpdateAllLifecyclePhases();
+
+  EXPECT_TRUE(a->GetLayoutObject()->IsLayoutInline());
+  EXPECT_TRUE(b->GetLayoutObject()->IsLayoutInline());
+  EXPECT_TRUE(c->GetLayoutObject()->IsLayoutInline());
+  EXPECT_FALSE(GetStyleEngine().NeedsLayoutTreeRebuild());
+  EXPECT_FALSE(GetStyleEngine().NeedsStyleRecalc());
+}
+
+TEST_F(StyleEngineTest, InterleavedValidationRetrySkipsSizeContainerEffects) {
+  GetDocument().body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
+    <style>
+      #cq {
+        container-type: inline-size;
+        width: 100px;
+      }
+      #cq::selection {
+        color: red;
+      }
+      @container (width > 150px) {
+        #cq::selection {
+          color: green;
+        }
+        #other {
+          color: blue;
+        }
+        #img {
+          content: linear-gradient(red, blue) linear-gradient(red, blue);
+          content-visibility: hidden;
+        }
+      }
+    </style>
+    <div id="cq">
+      <div id="other">other</div>
+    </div>
+  )HTML");
+  // Build `<img>` with a child via DOM (HTML parser treats `<img>` as void)
+  // so it becomes an ineligible `LayoutInline` and triggers a display-lock
+  // validation retry inside `#cq`.
+  Element* cq = GetElementById("cq");
+  Element* img = GetDocument().CreateRawElement(html_names::kImgTag);
+  img->setAttribute(html_names::kIdAttr, AtomicString("img"));
+  Element* child = GetDocument().CreateRawElement(html_names::kSpanTag);
+  child->setTextContent("visible");
+  img->AppendChild(child);
+  cq->AppendChild(img);
+  UpdateAllLifecyclePhases();
+  ASSERT_FALSE(img->GetDisplayLockContext());
+
+  unsigned start_count = GetStyleEngine().StyleForElementCount();
+  cq->SetInlineStyleProperty(CSSPropertyID::kWidth, "200px");
+  UpdateAllLifecyclePhases();
+
+  // Pass 0 resolves `#cq`, `#cq::selection` (twice: once during regular recalc
+  // and once in `RecalcHighlightStylesForSizeContainer`), `#other`, and `#img`.
+  // Pass 1 (display-lock validation retry) must only resolve `#img` and its
+  // newly unlocked `<span>` child without re-running
+  // `RecalcStyleForSizeContainer()` (which would resolve `#cq::selection` and
+  // `#other` again).
+  EXPECT_EQ(GetStyleEngine().StyleForElementCount() - start_count, 7u);
+  ASSERT_TRUE(img->GetDisplayLockContext());
+  EXPECT_FALSE(img->GetDisplayLockContext()->IsLocked());
+  EXPECT_TRUE(img->GetDisplayLockContext()->IsForceUnlocked());
+  EXPECT_TRUE(child->GetComputedStyle());
+  EXPECT_TRUE(child->GetLayoutObject());
 }
 
 }  // namespace blink

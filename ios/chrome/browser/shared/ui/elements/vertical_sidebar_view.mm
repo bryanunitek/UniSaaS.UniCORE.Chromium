@@ -5,8 +5,10 @@
 #import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_view.h"
 
 #import "base/check.h"
+#import "base/notreached.h"
 #import "ios/chrome/browser/shared/ui/elements/elements_constants.h"
 #import "ios/chrome/browser/shared/ui/elements/passthrough_stack_view.h"
+#import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_button_style.h"
 #import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_cell.h"
 #import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_view+Testing.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
@@ -19,7 +21,7 @@ namespace {
 // a 52pt pitch, centered on the vertical status bar's axis.
 // TODO(crbug.com/585252907): Use system metrics if an API for them ships.
 constexpr CGFloat kPillWidth = 48;
-constexpr CGFloat kItemSize = 38;
+constexpr CGFloat kItemSize = kVerticalSidebarButtonSize;
 constexpr CGFloat kItemPitch = 52;
 constexpr CGFloat kPillPadding = 5;
 constexpr CGFloat kPillGap = 28;
@@ -42,6 +44,10 @@ constexpr CGFloat kSeparatorAlpha = 0.08;
 // and pills that don't fit spill out of the region rather than overlap.
 const UILayoutPriority kInsideColumnPriority = UILayoutPriorityRequired - 1;
 const UILayoutPriority kBarRegionPriority = UILayoutPriorityDefaultHigh;
+// Width of the strip along the outer edge that passes touches through in
+// `VerticalSidebarTouchMode::kAllButOuterEdge`, wide enough for WebKit's back
+// and forward edge swipes to start from the screen edge.
+constexpr CGFloat kOuterEdgeTouchPassthroughWidth = 20;
 
 // Returns a vertical stack of `views`, `spacing` apart. Touches between the
 // views pass through it.
@@ -64,9 +70,10 @@ UIVisualEffectView* CreatePill(NSArray<UIView*>* views) {
   if (@available(iOS 26, *)) {
     UIGlassEffect* glass =
         [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-    // An interactive glass reacts as a whole to a touch on any of its items,
-    // which a pill holding several buttons must not do.
-    glass.interactive = NO;
+    // Like the system vertical bar's pills, the whole pill reacts to a press
+    // on any of its buttons: it brightens around the touch and springs larger.
+    // The buttons don't show press feedback of their own.
+    glass.interactive = YES;
     pill.effect = glass;
     pill.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
   }
@@ -117,9 +124,11 @@ void SetPillGroups(UIStackView* stack, NSArray<NSArray<UIView*>*>* groups) {
   NSArray<NSLayoutConstraint*>* _barRegionConstraints;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
+- (instancetype)initWithFrame:(CGRect)frame
+                    touchMode:(VerticalSidebarTouchMode)touchMode {
   if ((self = [super initWithFrame:frame])) {
     _outerEdge = UIRectEdgeRight;
+    _touchMode = touchMode;
 
     _separator = [[UIView alloc] init];
     _separator.translatesAutoresizingMaskIntoConstraints = NO;
@@ -184,6 +193,14 @@ void SetPillGroups(UIStackView* stack, NSArray<NSArray<UIView*>*>* groups) {
   [self setNeedsLayout];
 }
 
+- (BOOL)isSeparatorHidden {
+  return _separator.hidden;
+}
+
+- (void)setSeparatorHidden:(BOOL)separatorHidden {
+  _separator.hidden = separatorHidden;
+}
+
 #pragma mark - Public
 
 - (void)setTopGroups:(NSArray<NSArray<UIView*>*>*)topGroups
@@ -215,15 +232,31 @@ void SetPillGroups(UIStackView* stack, NSArray<NSArray<UIView*>*>* groups) {
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
   UIView* hit = [super hitTest:point withEvent:event];
-  if (self.takesAllTouches) {
+  // The pills (and the views inside them) take their touches.
+  if (hit != self && hit != _separator) {
     return hit;
   }
-  // Only the pills (and the views inside them) take touches, so that the views
-  // under the column (e.g. the tab grid's scroll view) get the others.
-  return hit == self || hit == _separator ? nil : hit;
+  switch (self.touchMode) {
+    case VerticalSidebarTouchMode::kPillsOnly:
+      return nil;
+    case VerticalSidebarTouchMode::kAllButOuterEdge:
+      // The pills are clear of the strip, so it never takes their touches.
+      return [self isPointInOuterEdgeStrip:point] ? nil : hit;
+  }
+  NOTREACHED();
 }
 
 #pragma mark - Private
+
+// Returns whether `point` is in the strip along the column's outer edge that
+// passes touches through in `VerticalSidebarTouchMode::kAllButOuterEdge`.
+- (BOOL)isPointInOuterEdgeStrip:(CGPoint)point {
+  return self.outerEdge == UIRectEdgeRight
+             ? point.x >=
+                   CGRectGetMaxX(self.bounds) - kOuterEdgeTouchPassthroughWidth
+             : point.x <=
+                   CGRectGetMinX(self.bounds) + kOuterEdgeTouchPassthroughWidth;
+}
 
 // Positions the separator and the pills relative to `outerEdge`.
 - (void)updateOuterEdgeConstraints {

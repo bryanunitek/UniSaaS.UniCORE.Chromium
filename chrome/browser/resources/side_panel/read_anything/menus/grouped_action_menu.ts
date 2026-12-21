@@ -20,7 +20,7 @@ import {openMenu} from '../shared/common.js';
 import {getCss} from './action_menu.css.js';
 import {getHtml} from './grouped_action_menu.html.js';
 import {SettingsItemType} from './menu_util.js';
-import type {MenuGroup, MenuStateItem} from './menu_util.js';
+import type {MenuGroup, MenuHeader, MenuStateItem} from './menu_util.js';
 
 export interface GroupedActionMenuElement {
   $: {
@@ -91,6 +91,9 @@ export class GroupedActionMenuElement extends GroupedActionMenuElementBase {
     assert(group);
     const menuItem = group.items[itemIndex];
     assert(menuItem);
+    if (menuItem.disabled) {
+      return;
+    }
     const eventName = menuItem.eventName || group.eventName;
     assert(
         eventName,
@@ -112,10 +115,9 @@ export class GroupedActionMenuElement extends GroupedActionMenuElementBase {
         .join(' ');
   }
 
-  protected getGroupAriaLabel_(group: MenuGroup<unknown>): string {
-    return group.header.shortcut ?
-        `${group.header.title} (${group.header.shortcut})` :
-        group.header.title;
+  protected getGroupAriaLabel_(header: MenuHeader): string {
+    return header.shortcut ? `${header.title} (${header.shortcut})` :
+                             header.title;
   }
 
   protected getItemRole_(item: MenuStateItem<unknown>): string {

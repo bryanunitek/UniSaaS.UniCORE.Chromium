@@ -66,7 +66,6 @@ import org.chromium.chrome.browser.omnibox.fusebox.FuseboxProperties.BackgroundS
 import org.chromium.chrome.browser.omnibox.fusebox.PopupButtonData.PopupButtonType;
 import org.chromium.chrome.browser.omnibox.fusebox.consent.DriveConsentDialog;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
-import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
@@ -100,7 +99,6 @@ import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.omnibox.ToolConfigProto.ToolConfig;
 import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
 import org.chromium.components.omnibox.ToolModeUtils;
-import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.KeyNavigationUtil;
 import org.chromium.ui.base.MimeTypeUtils;
 import org.chromium.ui.base.WindowAndroid;
@@ -464,18 +462,6 @@ class FuseboxMediator implements BackPressHandler {
         updateFuseboxState();
     }
 
-    /** Called when the current Omnibox session concludes with a user navigation. */
-    void onUserNavigated() {
-        if (!isInInputSession()) {
-            return;
-        }
-        if (mInput.isFuseboxPopupUsed()
-                && !mProfile.isOffTheRecord()
-                && ToolModeUtils.isAimRequest(mInput.getRequestType())) {
-            UserPrefs.get(mProfile).setBoolean(Pref.FUSEBOX_AIM_QUERY_SUBMITTED, true);
-        }
-    }
-
     private void setAutocompleteInput(@Nullable AutocompleteInput input) {
         if (mInput != null) {
             mInput.getRequestTypeSupplier().removeObserver(mOnAutocompleteRequestTypeChanged);
@@ -527,7 +513,7 @@ class FuseboxMediator implements BackPressHandler {
     }
 
     private void updateSnackbarStyling() {
-        boolean isIncognito = mProfile != null && mProfile.isOffTheRecord();
+        boolean isIncognito = mProfile != null && mProfile.isIncognitoBranded();
         @ColorInt int inverseBgColor = ChromeColors.getInverseBgColor(mContext, isIncognito);
         @StyleRes
         int textAppearanceResId =
@@ -753,7 +739,6 @@ class FuseboxMediator implements BackPressHandler {
         if (mModel.get(FuseboxProperties.POPUP_STATE) != PopupState.HIDDEN) return;
         mPopupItemSelected = false;
         mPopupSource = source;
-        mInput.setFuseboxPopupUsed();
 
         boolean shouldShowBottomSheetPopup = OmniboxFeatures.shouldShowBottomSheetPopup();
         // Auto-expand "More options" when AI Mode is hidden inside the collapsed accordion
@@ -981,7 +966,29 @@ class FuseboxMediator implements BackPressHandler {
     }
 
     private void onAddCurrentTab(Tab tab) {
-        addTabAttachment(tab, FuseboxAttachmentButtonType.CURRENT_TAB);
+        addPopupTabAttachment(tab, FuseboxAttachmentButtonType.CURRENT_TAB);
+    }
+
+    /**
+     * Attaches the current active tab to the current Fusebox session and activates AI Mode.
+     *
+     * @param attachmentSource The attachment source to attribute the tab attachment to.
+     * @param activationSource The activation source to attribute AI Mode activation to.
+     * @return Whether the current tab is attached to the active session.
+     */
+    boolean attachCurrentTab(
+            @FuseboxAttachmentButtonType int attachmentSource,
+            @AiModeActivationSource int activationSource) {
+        if (!isInInputSession()) return false;
+        TabModelSelector tabModelSelector = mTabModelSelectorSupplier.get();
+        Tab currentTab = tabModelSelector != null ? tabModelSelector.getCurrentTab() : null;
+        if (currentTab == null
+                || !FuseboxTabUtils.isTabEligibleForAttachment(currentTab)
+                || !FuseboxTabUtils.isTabActive(currentTab)) {
+            return false;
+        }
+        addTabAttachment(currentTab, attachmentSource, activationSource);
+        return isInInputSession() && mModelList.getAttachedTabIds().contains(currentTab.getId());
     }
 
     private void updateModelForRecentTabs() {
@@ -1024,30 +1031,42 @@ class FuseboxMediator implements BackPressHandler {
     }
 
     private void onAddRecentTab(Tab tab) {
-        addTabAttachment(tab, FuseboxAttachmentButtonType.RECENT_TAB);
+        addPopupTabAttachment(tab, FuseboxAttachmentButtonType.RECENT_TAB);
     }
 
-    private void addTabAttachment(Tab tab, @FuseboxAttachmentButtonType int source) {
+    private void addPopupTabAttachment(Tab tab, @FuseboxAttachmentButtonType int source) {
         if (!isInInputSession()) return;
         mMetrics.notifyAttachmentButtonUsed(source, mInput.getRawPageClassification());
         mPopupItemSelected = true;
-        maybeActivateAiMode(AiModeActivationSource.IMPLICIT);
+        addTabAttachment(tab, source, AiModeActivationSource.IMPLICIT);
+    }
+
+    private void addTabAttachment(
+            Tab tab,
+            @FuseboxAttachmentButtonType int source,
+            @AiModeActivationSource int activationSource) {
+        if (!isInInputSession()) return;
         // Handle sessions where the popup does not imply Omnibox focus (NTP plus menu): hiding
         // the popup completes the interaction, and LocationBarMediator may end the input session
         // synchronously in response.
-        if (!isInInputSession()) return;
+        if (!hidePopup()) return;
 
         if (!FuseboxTabUtils.hasLoadedContent(tab)) {
             TabLoadingService.getInstance().queueLoadIfNeeded(tab);
         }
 
         Set<Integer> currentAttachedIds = mModelList.getAttachedTabIds();
-        if (currentAttachedIds.contains(tab.getId())) return;
+        if (currentAttachedIds.contains(tab.getId())) {
+            maybeActivateAiMode(activationSource);
+            return;
+        }
         var attachment =
                 FuseboxAttachment.forTab(
                         tab, isCurrentTab(tab), source, /* isSuggestedTab= */ false);
 
-        mModelList.add(attachment);
+        if (mModelList.add(attachment)) {
+            maybeActivateAiMode(activationSource);
+        }
     }
 
     private boolean hasUserAddedAttachments() {
@@ -1154,8 +1173,10 @@ class FuseboxMediator implements BackPressHandler {
         if (!mModelList.getAttachedTabIds().containsAll(selectedTabIds)) {
             FuseboxMetrics.recordTabPickerOutcome(MobileFuseboxPickerOutcome.ATTACHMENT_ADDED);
         }
-        TrackerFactory.getTrackerForProfile(mProfile)
-                .notifyEvent(EventConstants.FUSEBOX_TAB_PICKER_TAB_ATTACHED);
+        if (!mProfile.isOffTheRecord()) {
+            TrackerFactory.getTrackerForProfile(mProfile)
+                    .notifyEvent(EventConstants.FUSEBOX_TAB_PICKER_TAB_ATTACHED);
+        }
         TabLoadingService.getInstance().checkpointLoadDurations(selectedTabIds);
         updateCurrentlyAttachedTabs(selectedTabIds);
         mPopupItemSelected = true;
@@ -1726,7 +1747,6 @@ class FuseboxMediator implements BackPressHandler {
     }
 
     private void updateModelForPopupInputState(@Nullable InputState inputState) {
-        boolean disableTabsForCanvas = OmniboxFeatures.sOmniboxDisableTabsForCanvas.isEnabled();
         boolean isCanvasActive =
                 mInput != null && mInput.getRequestType() == AutocompleteRequestType.CANVAS;
         boolean hasAttachedTabs = mModelList != null && !mModelList.getAttachedTabIds().isEmpty();
@@ -1735,7 +1755,7 @@ class FuseboxMediator implements BackPressHandler {
         // TODO(https://crbug.com/480976526): Control visibility as well.
         boolean tabsEnabled =
                 hasTabModelSelector
-                        && !(disableTabsForCanvas && isCanvasActive)
+                        && !isCanvasActive
                         && (inputState == null
                                 || !inputState.disabledInputTypes.contains(
                                         InputType.INPUT_TYPE_BROWSER_TAB));
@@ -1800,9 +1820,7 @@ class FuseboxMediator implements BackPressHandler {
                                         == mInput.getRequestType();
                 boolean enabled =
                         inputState.isToolEnabled(toolMode)
-                                && (!disableTabsForCanvas
-                                        || !hasAttachedTabs
-                                        || toolMode != ToolMode.TOOL_MODE_CANVAS);
+                                && (!hasAttachedTabs || toolMode != ToolMode.TOOL_MODE_CANVAS);
 
                 PopupButtonData buttonData =
                         new PopupButtonData.Builder()

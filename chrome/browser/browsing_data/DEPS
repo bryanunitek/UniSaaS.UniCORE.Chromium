@@ -23,6 +23,7 @@ include_rules = [
   "+chrome/browser/browsing_data/browsing_data_lifetime_policy_handler.h",
   "+chrome/browser/browsing_data/browsing_data_remover_browsertest_base.h",
   "+chrome/browser/browsing_data/chrome_browsing_data_lifetime_manager.h",
+  "+chrome/browser/browsing_data/chrome_browsing_data_lifetime_manager_delegate.h",
   "+chrome/browser/browsing_data/chrome_browsing_data_lifetime_manager_factory.h",
   "+chrome/browser/browsing_data/chrome_browsing_data_model_delegate.h",
   "+chrome/browser/browsing_data/chrome_browsing_data_remover_constants.h",
@@ -69,7 +70,9 @@ include_rules = [
   "+chrome/browser/history/history_service_factory.h",
   "+chrome/browser/history/web_history_service_factory.h",
   "+chrome/browser/language/url_language_histogram_factory.h",
+  "+chrome/browser/lifetime/application_lifetime_desktop.h",
   "+chrome/browser/lifetime/browser_shutdown.h",
+  "+chrome/browser/lifetime/termination_notification.h",
   "+chrome/browser/media/cdm_document_service_impl.h",
   "+chrome/browser/media/clear_key_cdm_test_helper.h",
   "+chrome/browser/media/media_engagement_service.h",
@@ -88,7 +91,6 @@ include_rules = [
   "+chrome/browser/payments/browser_binding/browser_bound_key_deleter_service.h",
   "+chrome/browser/payments/browser_binding/browser_bound_key_deleter_service_factory.h",
   "+chrome/browser/payments/browser_binding/mock_browser_bound_key_deleter_service.h",
-  "+chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h",
   "+chrome/browser/permissions/permission_actions_history_factory.h",
   "+chrome/browser/permissions/permission_decision_auto_blocker_factory.h",
   "+chrome/browser/plugins/chrome_plugin_service_filter.h",
@@ -106,6 +108,7 @@ include_rules = [
   "+chrome/browser/profiles/profile.h",
   "+chrome/browser/profiles/profile_keyed_service_factory.h",
   "+chrome/browser/profiles/profile_manager.h",
+  "+chrome/browser/profiles/profile_observer.h",
   "+chrome/browser/reading_list/reading_list_model_factory.h",
   "+chrome/browser/safe_browsing/safe_browsing_service.h",
   "+chrome/browser/safe_browsing/verdict_cache_manager_factory.h",
@@ -186,6 +189,7 @@ include_rules = [
 
 specific_include_rules = {
   ".*_(unit|browser|api)test\\.cc": [
+    "+chrome/browser/preloading/prefetch/no_state_prefetch/no_state_prefetch_unit_test_utils.h",
     "+components/private_verification_tokens/common/private_verification_tokens_database.h",
     "+components/private_verification_tokens/common/private_verification_tokens_token.h"
   ],

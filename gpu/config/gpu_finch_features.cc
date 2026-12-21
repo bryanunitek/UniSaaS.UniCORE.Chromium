@@ -247,10 +247,6 @@ BASE_FEATURE(kEnableMSAAOnNewIntelGPUs,
 #endif
 );
 
-#if BUILDFLAG(IS_WIN)
-BASE_FEATURE(kNoUndamagedOverlayPromotion, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
-
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_IOS)
 // If enabled, the TASK_CATEGORY_POLICY value of the GPU process will be
 // adjusted to match the one from the browser process every time it changes.
@@ -364,6 +360,11 @@ BASE_FEATURE(kWebGPUUseHLSL2021, base::FEATURE_ENABLED_BY_DEFAULT);
 // --enable-features=WebGPUUseDedicatedTransferBuffer).
 BASE_FEATURE(kWebGPUUseDedicatedTransferBuffer,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, a single DawnInstance is created lazily and shared by all
+// WebGPU contexts serviced by the GPU process, instead of creating a new
+// DawnInstance for each context.
+BASE_FEATURE(kWebGPUSingleDawnInstance, base::FEATURE_DISABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 
@@ -901,6 +902,11 @@ bool IsGraphiteContextThreadSafe() {
 BASE_FEATURE(kWebGPUCompatibilityMode, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebGLDeleteBuffersInBackground,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Tears down unshared main-thread WebGL command buffers asynchronously to
+// avoid synchronous DestroyCommandBuffer and GLES2 teardown IPC waits.
+BASE_FEATURE(kAsyncWebGLCommandBufferTeardown,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebGPUAndroidOpenGLES, base::FEATURE_ENABLED_BY_DEFAULT);

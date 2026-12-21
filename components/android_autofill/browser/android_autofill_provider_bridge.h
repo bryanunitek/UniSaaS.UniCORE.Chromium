@@ -37,7 +37,7 @@ class AndroidAutofillProviderBridge {
 
     virtual void OnAutofillAvailable() = 0;
     virtual void OnAcceptDatalistSuggestion(const std::u16string& value) = 0;
-    virtual void SetAnchorViewRect(const jni_zero::JavaRef<jobject>& anchor,
+    virtual void SetAnchorViewRect(jni_zero::JavaRef<jobject> anchor,
                                    const gfx::RectF& bounds) = 0;
     virtual void OnShowBottomSheetResult(bool is_shown,
                                          bool provided_autofill_structure) = 0;
@@ -63,9 +63,8 @@ class AndroidAutofillProviderBridge {
   };
 
   // Attaches the bridge to its Java counterpart.
-  virtual void AttachToJavaAutofillProvider(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& obj) = 0;
+  virtual void AttachToJavaAutofillProvider(JNIEnv* env,
+                                            jni_zero::JavaRef<jobject> obj) = 0;
 
   // Sends a prefill request to the Android Autofill framework.
   virtual void SendPrefillRequest(FormDataAndroid& form) = 0;
@@ -80,6 +79,7 @@ class AndroidAutofillProviderBridge {
 
   // Shows a Datalist popup.
   virtual void ShowDatalistPopup(base::span<const SelectOption> options,
+                                 const gfx::RectF& bounds,
                                  bool is_rtl) = 0;
 
   // Hides the Datalist popup, if any is showing.
@@ -95,12 +95,6 @@ class AndroidAutofillProviderBridge {
   // changed.
   virtual void OnFormFieldVisibilitiesDidChange(
       base::span<const int> indices) = 0;
-
-  // Informs the Java side that `field` has new `bounds`.
-  // TODO(crbug.com/40929724): Make naming consistent across events, e.g.,
-  // `OnFormFieldDidScroll`.
-  // TODO(crbug.com/40929724): Combine with `OnFormFieldDidChange`?
-  virtual void OnTextFieldDidScroll(const FieldInfo& field) = 0;
 
   // Informs the Java side that the form was submitted.
   virtual void OnFormSubmitted(mojom::SubmissionSource submission_source) = 0;

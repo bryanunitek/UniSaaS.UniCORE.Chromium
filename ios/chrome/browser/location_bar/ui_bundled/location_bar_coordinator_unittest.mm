@@ -9,12 +9,9 @@
 #import <vector>
 
 #import "base/apple/foundation_util.h"
-#import "base/test/scoped_feature_list.h"
 #import "components/feature_engagement/public/event_constants.h"
-#import "components/feature_engagement/public/feature_constants.h"
 #import "components/feature_engagement/public/tracker.h"
 #import "components/feature_engagement/test/mock_tracker.h"
-#import "components/omnibox/browser/test_location_bar_model.h"
 #import "components/send_tab_to_self/metrics_util.h"
 #import "ios/chrome/browser/autocomplete/model/autocomplete_browser_agent.h"
 #import "ios/chrome/browser/autocomplete/model/autocomplete_classifier_factory.h"
@@ -24,15 +21,13 @@
 #import "ios/chrome/browser/favicon/model/ios_chrome_favicon_loader_factory.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_large_icon_service_factory.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/history/model/history_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
-#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_constants.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_view_controller.h"
-#import "ios/chrome/browser/omnibox/ui/omnibox_focus_delegate.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_scene_agent.h"
+#import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
@@ -43,6 +38,7 @@
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/contextual_panel_entrypoint_iph_commands.h"
 #import "ios/chrome/browser/shared/public/commands/contextual_sheet_commands.h"
+#import "ios/chrome/browser/shared/public/commands/drive_file_picker_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
@@ -56,9 +52,10 @@
 #import "ios/chrome/browser/shared/public/commands/tab_picker_commands.h"
 #import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
+#import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/shared/ui/util/vertical_bar_util.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/fullscreen/toolbars_size_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/fake_url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
@@ -70,34 +67,7 @@
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
 
-@interface TestOmniboxFocusDelegate : NSObject <OmniboxFocusDelegate>
-
-@end
-
-@implementation TestOmniboxFocusDelegate {
-  std::unique_ptr<LocationBarModel> _model;
-}
-
-- (void)omniboxDidBecomeFirstResponder {
-}
-- (void)omniboxDidResignFirstResponder {
-}
-- (void)omniboxDidEndEditing {
-}
-
-- (LocationBarModel*)locationBarModel {
-  if (!_model) {
-    _model = std::make_unique<TestLocationBarModel>();
-  }
-
-  return _model.get();
-}
-
-@end
-
 @interface LocationBarCoordinator (Testing) <URLDragDataSource>
-- (BOOL)shouldShowAIHubNewFeatureBadge;
-- (void)locationBarDidTapAIHubNewBadge;
 - (web::WebState*)webState;
 @end
 
@@ -151,10 +121,6 @@ class LocationBarCoordinatorTest : public PlatformTest {
     browser_ = std::make_unique<TestBrowser>(profile_.get(), scene_state_);
     UrlLoadingNotifierBrowserAgent::CreateForBrowser(browser_.get());
     FakeUrlLoadingBrowserAgent::InjectForBrowser(browser_.get());
-    // FullscreenController depends on ToolbarsSizeBrowserAgent, so the agent
-    // must be created first. Please maintain this order.
-    ToolbarsSizeBrowserAgent::CreateForBrowser(browser_.get());
-    FullscreenController::CreateForBrowser(browser_.get());
     AutocompleteBrowserAgent::CreateForBrowser(browser_.get());
 
     auto web_state = std::make_unique<web::FakeWebState>();
@@ -191,6 +157,10 @@ class LocationBarCoordinatorTest : public PlatformTest {
         OCMProtocolMock(@protocol(TabPickerCommands));
     [dispatcher startDispatchingToTarget:tab_picker_commands_handler
                              forProtocol:@protocol(TabPickerCommands)];
+    id<DriveFilePickerCommands> mock_drive_file_picker_handler =
+        OCMProtocolMock(@protocol(DriveFilePickerCommands));
+    [dispatcher startDispatchingToTarget:mock_drive_file_picker_handler
+                             forProtocol:@protocol(DriveFilePickerCommands)];
 
     // Set up application and settings handler mocks.
     id mock_application_handler = OCMProtocolMock(@protocol(SceneCommands));
@@ -227,11 +197,8 @@ class LocationBarCoordinatorTest : public PlatformTest {
     [dispatcher startDispatchingToTarget:mock_send_tab_to_self_handler_
                              forProtocol:@protocol(SendTabToSelfCommands)];
 
-    delegate_ = [[TestOmniboxFocusDelegate alloc] init];
-
     coordinator_ =
         [[LocationBarCoordinator alloc] initWithBrowser:browser_.get()];
-    coordinator_.delegate = delegate_;
   }
 
   void TearDown() override {
@@ -246,7 +213,6 @@ class LocationBarCoordinatorTest : public PlatformTest {
   LocationBarCoordinator* coordinator_;
   std::unique_ptr<TestProfileIOS> profile_;
   std::unique_ptr<Browser> browser_;
-  TestOmniboxFocusDelegate* delegate_;
   SceneState* scene_state_;
   id mock_browser_coordinator_handler_;
   id mock_send_tab_to_self_handler_;
@@ -265,72 +231,6 @@ TEST_F(LocationBarCoordinatorTest, Stops) {
 TEST_F(LocationBarCoordinatorTest, RemoveLastWebState) {
   browser_->GetWebStateList()->CloseWebStateAt(
       0, WebStateList::ClosingReason::kDefault);
-}
-
-// Tests that invoking delegate calls triggers the proper interaction with the
-// feature_engagement::Tracker for displaying and dismissing the AI Hub badge.
-TEST_F(LocationBarCoordinatorTest, TriggersAIHubNewBadge) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({kAIHubNewBadge, kPageActionMenu}, {});
-
-  feature_engagement::test::MockTracker* tracker =
-      static_cast<feature_engagement::test::MockTracker*>(
-          feature_engagement::TrackerFactory::GetForProfile(profile_.get()));
-
-  [coordinator_ start];
-
-  // Checking if the badge should show should trigger the help UI.
-  EXPECT_CALL(*tracker, ShouldTriggerHelpUI(testing::_))
-      .WillOnce(testing::Return(true));
-  EXPECT_TRUE([coordinator_ shouldShowAIHubNewFeatureBadge]);
-
-  // Tapping the badge should dismiss the IPH and log the event.
-  EXPECT_CALL(*tracker,
-              Dismissed(testing::Ref(feature_engagement::kIPHiOSAIHubNewBadge)))
-      .Times(1);
-  EXPECT_CALL(
-      *tracker,
-      NotifyUsedEvent(testing::Ref(feature_engagement::kIPHiOSAIHubNewBadge)))
-      .Times(1);
-  [coordinator_ locationBarDidTapAIHubNewBadge];
-
-  [coordinator_ stop];
-}
-
-// Tests that calling shouldShowAIHubNewFeatureBadge multiple times only calls
-// ShouldTriggerHelpUI once, and locationBarDidTapAIHubNewBadge only dismisses
-// the badge once all active window counts are decremented.
-TEST_F(LocationBarCoordinatorTest, MultipleTriggersAIHubNewBadge) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({kAIHubNewBadge, kPageActionMenu}, {});
-
-  feature_engagement::test::MockTracker* tracker =
-      static_cast<feature_engagement::test::MockTracker*>(
-          feature_engagement::TrackerFactory::GetForProfile(profile_.get()));
-
-  [coordinator_ start];
-
-  // First call should trigger the help UI.
-  EXPECT_CALL(*tracker, ShouldTriggerHelpUI(testing::_))
-      .Times(1)
-      .WillOnce(testing::Return(true));
-  EXPECT_TRUE([coordinator_ shouldShowAIHubNewFeatureBadge]);
-
-  // Second call should return YES immediately without hitting the tracker again
-  // because hasTriggeredAIHubNewBadge is now YES.
-  EXPECT_TRUE([coordinator_ shouldShowAIHubNewFeatureBadge]);
-
-  // Tapping the badge should dismiss the IPH and log the event.
-  EXPECT_CALL(*tracker,
-              Dismissed(testing::Ref(feature_engagement::kIPHiOSAIHubNewBadge)))
-      .Times(1);
-  EXPECT_CALL(
-      *tracker,
-      NotifyUsedEvent(testing::Ref(feature_engagement::kIPHiOSAIHubNewBadge)))
-      .Times(1);
-  [coordinator_ locationBarDidTapAIHubNewBadge];
-
-  [coordinator_ stop];
 }
 
 // Test that `locationBarCanSendTabToSelf` returns NO when there is no active
@@ -376,9 +276,7 @@ TEST_F(LocationBarCoordinatorTest, SendTabToSelfTapped) {
 
   [partial_mock_coordinator locationBarSendTabToSelfTapped];
 
-  // `self` is needed by OCMVerifyAll macro in C++ tests.
-  id self = nil;
-  OCMVerifyAll(mock_send_tab_to_self_handler_);
+  EXPECT_OCMOCK_VERIFY(mock_send_tab_to_self_handler_);
 }
 
 // Tests that URLInfoForView returns nil when there is no active WebState and
@@ -426,79 +324,64 @@ UIWindow* ShowLocationBarInFoldedWindow(LocationBarCoordinator* coordinator) {
   return window;
 }
 
-// Checks that `coordinator`'s omnibox shows the share button instead of voice
-// search in the iPhone Duo folded layout, also in compact height (folded
-// landscape), and voice search again when unfolded.
-void ExpectShareButtonWhenDuoFolded(LocationBarCoordinator* coordinator) {
-  UIWindow* window = ShowLocationBarInFoldedWindow(coordinator);
-  UIView* view = window.rootViewController.view;
-
-  EXPECT_TRUE(
-      chrome_test_util::FindViewById(view, kOmniboxShareButtonIdentifier));
-  EXPECT_FALSE(chrome_test_util::FindViewById(
-      view, kOmniboxVoiceSearchButtonIdentifier));
-
-  // Unfolded, voice search comes back.
-  window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
-  [window layoutIfNeeded];
-  EXPECT_TRUE(chrome_test_util::FindViewById(
-      view, kOmniboxVoiceSearchButtonIdentifier));
-  window.hidden = YES;
-  window.rootViewController = nil;
-}
-
-// Tests the omnibox's share button in the iPhone Duo folded layout with the
-// Legacy toolbar, whose share button is hidden for the vertical sidebar.
-TEST_F(LocationBarCoordinatorTest, ShowsShareButtonWhenDuoFolded) {
+// Tests that the omnibox keeps voice search in the iPhone Duo folded landscape
+// layout (compact height).
+TEST_F(LocationBarCoordinatorTest, VoiceSearchButtonWhenDuoFolded) {
   ScopedDuoVerticalBarSupportedForTesting duo_supported;
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(kChromeNextIa);
-  ExpectShareButtonWhenDuoFolded(coordinator_);
-}
-
-// Tests the omnibox's share button in the iPhone Duo folded layout with the
-// Next IA toolbar, which hides its own share button in that layout.
-TEST_F(LocationBarCoordinatorTest, ShowsShareButtonWhenDuoFoldedNextIa) {
-  ScopedDuoVerticalBarSupportedForTesting duo_supported;
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kChromeNextIa}, {kNextOldDesign, kFiveButtonAppBarLayout});
-  ExpectShareButtonWhenDuoFolded(coordinator_);
-}
-
-// Tests the omnibox's share button in the iPhone Duo folded layout with the
-// Next IA old design toolbar, which hides its own share button in that layout.
-TEST_F(LocationBarCoordinatorTest,
-       ShowsShareButtonWhenDuoFoldedNextIaOldDesign) {
-  ScopedDuoVerticalBarSupportedForTesting duo_supported;
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures({kChromeNextIa, kNextOldDesign},
-                                       {kFiveButtonAppBarLayout});
-  ExpectShareButtonWhenDuoFolded(coordinator_);
-}
-
-// Tests that the omnibox never shows the share button in the iPhone Duo folded
-// layout with the five button layout, whose toolbar keeps its own, and keeps
-// voice search in folded landscape (compact height).
-TEST_F(LocationBarCoordinatorTest, NoShareButtonWhenDuoFoldedFiveButtonLayout) {
-  ScopedDuoVerticalBarSupportedForTesting duo_supported;
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kChromeNextIa, kNextOldDesign, kFiveButtonAppBarLayout}, {});
   UIWindow* window = ShowLocationBarInFoldedWindow(coordinator_);
   UIView* view = window.rootViewController.view;
   EXPECT_TRUE(chrome_test_util::FindViewById(
       view, kOmniboxVoiceSearchButtonIdentifier));
-  EXPECT_FALSE(
-      chrome_test_util::FindViewById(view, kOmniboxShareButtonIdentifier));
-
-  // Folded portrait.
-  window.traitOverrides.verticalSizeClass = UIUserInterfaceSizeClassRegular;
-  [window layoutIfNeeded];
-  EXPECT_FALSE(
-      chrome_test_util::FindViewById(view, kOmniboxShareButtonIdentifier));
   window.hidden = YES;
   window.rootViewController = nil;
+}
+
+// Tests that `kLocationBarSteadyViewGuide` tracks the active location bar and
+// ignores text-only instances.
+TEST_F(LocationBarCoordinatorTest,
+       LocationBarSteadyViewGuideTracksActiveLocationBar) {
+  LayoutGuideCenter* layout_guide_center =
+      LayoutGuideCenterForBrowser(browser_.get());
+
+  // Start primary (`coordinator_`), secondary, and text-only location bars.
+  [coordinator_ start];
+  [coordinator_ setLocationBarActive:YES];
+  UIView* primary_view = coordinator_.locationBarViewController.view;
+
+  LocationBarCoordinator* secondary_coordinator =
+      [[LocationBarCoordinator alloc] initWithBrowser:browser_.get()];
+  [secondary_coordinator setLocationBarActive:NO];
+  [secondary_coordinator start];
+  UIView* secondary_view = secondary_coordinator.locationBarViewController.view;
+
+  LocationBarCoordinator* text_only_coordinator =
+      [[LocationBarCoordinator alloc] initWithBrowser:browser_.get()
+                                             textOnly:YES];
+  [text_only_coordinator start];
+  [text_only_coordinator setLocationBarActive:YES];
+  [text_only_coordinator.locationBarViewController loadViewIfNeeded];
+
+  UIView* referenced_view =
+      [layout_guide_center referencedViewUnderName:kLocationBarSteadyViewGuide];
+  EXPECT_NE(nil, referenced_view);
+  EXPECT_TRUE([referenced_view isDescendantOfView:primary_view]);
+
+  // Activate the secondary location bar before deactivating the primary; the
+  // primary's deactivation must not clear the secondary's guide.
+  [secondary_coordinator setLocationBarActive:YES];
+  [coordinator_ setLocationBarActive:NO];
+  referenced_view =
+      [layout_guide_center referencedViewUnderName:kLocationBarSteadyViewGuide];
+  EXPECT_NE(nil, referenced_view);
+  EXPECT_TRUE([referenced_view isDescendantOfView:secondary_view]);
+
+  // Deactivating the active secondary location bar clears the guide.
+  [secondary_coordinator setLocationBarActive:NO];
+  EXPECT_EQ(nil, [layout_guide_center
+                     referencedViewUnderName:kLocationBarSteadyViewGuide]);
+
+  [secondary_coordinator stop];
+  [text_only_coordinator stop];
 }
 
 }  // namespace

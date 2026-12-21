@@ -29,7 +29,7 @@ class DeviceInfoSyncClientImpl : public syncer::DeviceInfoSyncClient {
       const override;
 
   // syncer::DeviceInfoSyncClient:
-  std::optional<syncer::DeviceInfo::SharingInfo> GetLocalSharingInfo()
+  syncer::DeviceInfo::SharingInfo::StatusOrInfo GetLocalSharingInfo()
       const override;
 
   // syncer::DeviceInfoSyncClient:
@@ -51,11 +51,8 @@ class DeviceInfoSyncClientImpl : public syncer::DeviceInfoSyncClient {
       const override;
 
   // syncer::DeviceInfoSyncClient:
-  syncer::DeviceInfo::GlicExperimentalTriggeringState
-  GetGlicExperimentalTriggeringState() const override;
-  std::optional<int> GetGlicExperimentalTriggeringVersion() const override;
-  base::flat_set<std::string> GetGlicExperimentalTriggeringCapabilities()
-      const override;
+  syncer::DeviceInfo::GlicExperimentalTriggeringInfo::StatusOrInfo
+  GetGlicExperimentalTriggeringInfo() const override;
   syncer::DeviceInfo::PersonalContextInfo::StatusOrInfo
   GetLocalPersonalContextInfo() const override;
   std::optional<syncer::DeviceInfo::BrowserActuatorInfo>

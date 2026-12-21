@@ -226,6 +226,18 @@ void AddNativeHighContrastColors(ui::ColorMixer& mixer) {
       kColorTabForegroundActiveFrameActive};
   mixer[kColorTabGroupEphemeralHeaderForegroundFrameInactive] = {
       kColorTabForegroundActiveFrameActive};
+  mixer[kColorTabGroupAgentHeaderBackgroundGradientStart] = {
+      kColorTabBackgroundActiveFrameActive};
+  mixer[kColorTabGroupAgentHeaderBackgroundGradientEnd] = {
+      kColorTabBackgroundActiveFrameActive};
+  mixer[kColorTabGroupAgentHeaderForeground] = {
+      kColorTabForegroundActiveFrameActive};
+  mixer[kColorTabAlertAgentBadgeCenter] = {
+      kColorTabBackgroundActiveFrameActive};
+  mixer[kColorTabAlertAgentBadgeEdge] = {kColorTabForegroundActiveFrameActive};
+  mixer[kColorTabAlertAgentNeedsAttentionDot] = {
+      kColorTabForegroundActiveFrameActive};
+  mixer[kColorTabAlertAgentDoneDot] = {kColorTabForegroundActiveFrameActive};
   mixer[kColorNewTabButtonInkDropFrameActive] = {kColorToolbarText};
   mixer[kColorNewTabButtonInkDropFrameInactive] = {kColorToolbarText};
   mixer[kColorTabStripControlButtonInkDrop] = {kColorToolbarText};
@@ -331,9 +343,6 @@ void AddNativeChromeColorMixer(ui::ColorProvider* provider,
       GetCaptionForegroundColor(ui::kColorFrameActive);
   mixer[kColorCaptionForegroundInactive] =
       SetAlpha(GetCaptionForegroundColor(ui::kColorFrameInactive), 0x66);
-  mixer[kColorTabSearchCaptionButtonFocusRing] = ui::PickGoogleColor(
-      ui::kColorFocusableBorderFocused, ui::kColorFrameActive,
-      color_utils::kMinimumVisibleContrastRatio);
 
   if (key.color_mode == ui::ColorProviderKey::ColorMode::kLight) {
     mixer[kColorNewTabPageBackground] = {ui::kColorNativeWindow};

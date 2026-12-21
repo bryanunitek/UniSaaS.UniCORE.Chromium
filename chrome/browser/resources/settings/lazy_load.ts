@@ -12,6 +12,7 @@ import './ai_page/offer_writing_help_page.js';
 import './ai_page/on_device_ai_page.js';
 // </if>
 import './ai_page/skills_page.js';
+import './ai_page/voice_features_page.js';
 import './appearance_page/appearance_fonts_page.js';
 import './autofill_page/contact_info/contact_info_page.js';
 import './autofill_page/identity_docs/identity_docs_page.js';
@@ -148,6 +149,7 @@ export {getToastManager} from 'chrome://resources/cr_elements/cr_toast/cr_toast_
 export {CrTooltipElement} from 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
 export {browserProxyFactory as batchUploadPromoProxyFactory} from 'chrome://resources/js/batch_upload_promo.mojom-webui.js';
 export type {PageHandlerInterface, PageRemote} from 'chrome://resources/js/batch_upload_promo.mojom-webui.js';
+export type {Origin} from 'chrome://resources/mojo/url/mojom/origin.mojom-webui.js';
 export {AccessibilityBrowserProxyImpl} from './a11y_page/a11y_browser_proxy.js';
 export type {AccessibilityBrowserProxy} from './a11y_page/a11y_browser_proxy.js';
 // <if expr="is_win or is_linux or is_macosx">
@@ -161,6 +163,8 @@ export {SettingsLiveTranslateElement} from './a11y_page/live_translate.js';
 export {PageContentPageElement} from './a11y_page/page_content_page.js';
 // </if>
 
+export {browserProxyFactory as agentsBrowserProxyFactory} from './agents.mojom-webui.js';
+export type {AgentInfo, AgentsHandlerInterface, AgentsPageRemote, OriginLists} from './agents.mojom-webui.js';
 export {SettingsAgentsPageElement} from './ai_page/agents_page.js';
 export {SettingsAiModeSearchPageElement} from './ai_page/ai_mode_search_page.js';
 export {isFeatureDisabledByPolicy, SettingsAiPolicyIndicatorElement} from './ai_page/ai_policy_indicator.js';
@@ -169,6 +173,7 @@ export {AiEnterpriseFeaturePrefName, AiPageActions, FeatureOptInState, SettingsA
 export type {DictationBrowserProxy} from './ai_page/dictation_browser_proxy.js';
 export {DictationBrowserProxyImpl} from './ai_page/dictation_browser_proxy.js';
 export {SettingsDictationPageElement} from './ai_page/dictation_page.js';
+export {SettingsDictationSectionElement} from './ai_page/dictation_section.js';
 export {SettingsInlineCueMenuPageElement} from './ai_page/inline_cue_menu_page.js';
 export {COMPOSE_PROACTIVE_NUDGE_DISABLED_SITES_PREF, COMPOSE_PROACTIVE_NUDGE_PREF, SettingsOfferWritingHelpPageElement} from './ai_page/offer_writing_help_page.js';
 // <if expr="_google_chrome">
@@ -178,6 +183,7 @@ export {SettingsOnDeviceAiPageElement} from './ai_page/on_device_ai_page.js';
 export {SettingsOnDeviceAiPageEntryElement} from './ai_page/on_device_ai_page_entry.js';
 // </if>
 export {SettingsSkillsPageElement} from './ai_page/skills_page.js';
+export {SettingsVoiceFeaturesPageElement} from './ai_page/voice_features_page.js';
 export {SettingsAppearanceFontsPageElement} from './appearance_page/appearance_fonts_page.js';
 export {EntityTypeName} from './autofill_ai_enums.mojom-webui.js';
 export {SettingsAutofillAiAddOrEditDialogElement} from './autofill_page/autofill_ai_add_or_edit_dialog.js';

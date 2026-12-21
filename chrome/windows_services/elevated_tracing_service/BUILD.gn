@@ -50,8 +50,6 @@ source_set("lib") {
   visibility = [ ":*" ]
 
   sources = [
-    "process_watcher.cc",
-    "process_watcher.h",
     "session_registry.cc",
     "session_registry.h",
     "system_tracing_session.cc",
@@ -60,18 +58,20 @@ source_set("lib") {
 
   deps = [
     ":integration",
+    "//chrome/windows_services/elevated_tracing_service/public/mojom",
     "//chrome/windows_services/service_program:common",
     "//chrome/windows_services/service_program:crash_integration",
     "//components/tracing:tracing_etw",
     "//mojo/public/cpp/bindings",
     "//mojo/public/cpp/platform",
-    "//mojo/public/cpp/system",
     "//services/tracing/public/cpp:traced_process",
+    "//third_party/abseil-cpp:absl",
   ]
 
   public_deps = [
     ":tracing_service_idl",
     "//base",
+    "//mojo/public/cpp/system",
   ]
 }
 
@@ -107,7 +107,6 @@ process_version_rc_template("version_resources") {
 test("elevated_tracing_service_unittests") {
   sources = [
     "elevated_tracing_service_unittest.cc",
-    "process_watcher_unittest.cc",
     "run_all_unittests.cc",
     "session_registry_unittest.cc",
     "system_tracing_session_unittest.cc",
@@ -124,6 +123,7 @@ test("elevated_tracing_service_unittests") {
     "//chrome/common/win:eventlog_provider",
     "//chrome/install_static:install_static_util",
     "//chrome/install_static/test:test_support",
+    "//chrome/windows_services/elevated_tracing_service/public/mojom",
     "//chrome/windows_services/service_program:common",
     "//chrome/windows_services/service_program:lib",
     "//chrome/windows_services/service_program:unit_tests",
@@ -131,9 +131,11 @@ test("elevated_tracing_service_unittests") {
     "//chrome/windows_services/service_program/test_support:unit_tests",
     "//components/crash/core/app:crash_export_thunks",
     "//mojo/core/embedder",
+    "//mojo/public/cpp/bindings",
     "//mojo/public/cpp/platform",
     "//mojo/public/cpp/system",
     "//services/tracing/public/mojom",
+    "//testing/gmock",
     "//testing/gtest",
     "//third_party/abseil-cpp:absl",
   ]

@@ -1577,7 +1577,6 @@ TEST(AutocompleteGrouperSectionsTest, AndroidWebZpsSection) {
 // Tests the groups, limits, and rules for the Android NTP ZPS + Inspire Me.
 TEST(AutocompleteGrouperSectionsTest, AndroidNTPZpsSection_withInspireMe) {
   auto test = [](ACMatches matches, std::vector<int> expected_relevances) {
-
     PSections sections;
     omnibox::GroupConfigMap group_configs;
     sections.push_back(
@@ -1709,6 +1708,37 @@ TEST(AutocompleteGrouperSectionsTest, AndroidNTPZpsSection_withInspireMe) {
           CreateMatch(99, omnibox::GROUP_PERSONALIZED_ZERO_SUGGEST),
           CreateMatch(98, omnibox::GROUP_TRENDS)},
          {102, 101, 99, 98});
+  }
+}
+
+TEST(AutocompleteGrouperSectionsTest, AndroidWidgetZpsSection_miaEnabled) {
+  auto test = [](bool mia_enabled, std::vector<int> expected_relevances) {
+    ACMatches matches = {
+        CreateMatch(107, omnibox::GROUP_MOBILE_SEARCH_READY_OMNIBOX),
+        CreateMatch(106, omnibox::GROUP_MOBILE_CLIPBOARD),
+        CreateMatch(105, omnibox::GROUP_MOBILE_MOST_VISITED),
+        CreateMatch(104, omnibox::GROUP_CROSS_DEVICE_TABS),
+        CreateMatch(103, omnibox::GROUP_VISITED_DOC_RELATED),
+        CreateMatch(102, omnibox::GROUP_PERSONALIZED_ZERO_SUGGEST_WITH_MIA),
+        CreateMatch(101, omnibox::GROUP_PERSONALIZED_ZERO_SUGGEST),
+        CreateMatch(100, omnibox::GROUP_MIA_RECOMMENDATIONS),
+    };
+    PSections sections;
+    omnibox::GroupConfigMap group_configs;
+    sections.push_back(
+        std::make_unique<AndroidWidgetZpsSection>(group_configs, mia_enabled));
+    auto out_matches = Section::GroupMatches(std::move(sections), matches);
+    VerifyMatches(out_matches, expected_relevances);
+  };
+
+  {
+    SCOPED_TRACE("When MIA is enabled, keeps personalized ZPS with MIA.");
+    test(/*mia_enabled=*/true, {107, 106, 105, 104, 102, 101});
+  }
+
+  {
+    SCOPED_TRACE("When MIA is disabled, drops personalized ZPS with MIA.");
+    test(/*mia_enabled=*/false, {107, 106, 105, 104, 101});
   }
 }
 
@@ -2602,8 +2632,13 @@ TEST(AutocompleteGrouperSectionsTest,
 
     test(kSearchesOnly, matches,
          {
-             20,                 // Default match is URL
-             10, 9, 8, 7, 6, 5,  // top adaptive group.
+             20,  // Default match is URL
+             10,
+             9,
+             8,
+             7,
+             6,
+             5,  // top adaptive group.
          });
   }
   {

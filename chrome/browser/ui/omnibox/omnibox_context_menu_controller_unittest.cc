@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
@@ -29,20 +30,27 @@
 #include "chrome/browser/ui/omnibox/test_omnibox_popup_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.h"
+#include "chrome/browser/ui/webui/omnibox_everywhere/omnibox_everywhere_ui.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
+#include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/favicon_base/favicon_types.h"
 #include "components/omnibox/browser/test_omnibox_client.h"
 #include "components/omnibox/common/composebox_features.h"
+#include "components/omnibox/common/input_state.h"
 #include "components/policy/core/common/mock_configuration_policy_provider.h"
 #include "components/policy/core/common/policy_service_impl.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/variations/scoped_variations_ids_provider.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_controller.h"
 #include "content/public/test/browser_task_environment.h"
+#include "content/public/test/scoped_web_ui_controller_factory_registration.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -91,17 +99,24 @@ class FakeContextualSearchboxHandler : public ContextualSearchboxHandler {
   bool IsSmartTabSharingActive() const override { return active_; }
   void SetSmartTabSharingActive(bool active) override { active_ = active; }
 
-  void SetActiveToolMode(omnibox::ToolMode tool_mode,
+  void SetActiveToolMode(omnibox::ToolKey tool_mode,
                          bool is_set_by_aim) override {
     active_tool_mode_ = tool_mode;
   }
-  omnibox::ToolMode active_tool_mode() const { return active_tool_mode_; }
+  omnibox::ToolKey active_tool_mode() const { return active_tool_mode_; }
+
+  void SetActiveModelMode(omnibox::ModelKey model_mode,
+                          bool is_set_by_aim) override {
+    active_model_mode_ = model_mode;
+  }
+  omnibox::ModelKey active_model_mode() const { return active_model_mode_; }
 
   void OnThumbnailRemoved() override {}
 
   bool active_ = false;
-  omnibox::ToolMode active_tool_mode_ =
-      omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
+  omnibox::ToolKey active_tool_mode_ = omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
+  omnibox::ModelKey active_model_mode_ =
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED;
 };
 
 class TestOmniboxContextMenuController : public OmniboxContextMenuController {
@@ -116,10 +131,11 @@ class TestOmniboxContextMenuController : public OmniboxContextMenuController {
   using OmniboxContextMenuController::GetTooltipForTool;
   using OmniboxContextMenuController::input_type_for_command_id_;
   using OmniboxContextMenuController::IsInputTypeEnabled;
+  using OmniboxContextMenuController::model_for_command_id_;
   using OmniboxContextMenuController::OmniboxContextMenuController;
   using OmniboxContextMenuController::OnFaviconDataAvailable;
-  using OmniboxContextMenuController::OnGetInputState;
   using OmniboxContextMenuController::OnInputStateChanged;
+  using OmniboxContextMenuController::tool_for_command_id_;
 
   void SetContextualSearchboxHandler(ContextualSearchboxHandler* handler) {
     contextual_searchbox_handler_ = handler;
@@ -239,8 +255,10 @@ TEST_F(OmniboxContextMenuControllerTest, GetMaxTabSuggestions_UsesServerLimit) {
   base::FieldTrialParams params;
   params[omnibox::kContextMenuMaxTabSuggestions.name] = "2";
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeatureWithParameters(
-      omnibox::internal::kWebUIOmniboxAimPopup, params);
+  // Context management removes the feature param limit.
+  feature_list.InitWithFeaturesAndParameters(
+      {{omnibox::internal::kWebUIOmniboxAimPopup, params}},
+      {omnibox::kContextManagementInComposebox});
 
   // Initially should use feature param limit.
   EXPECT_EQ(controller()->GetMaxTabSuggestions(), std::optional<size_t>(2u));
@@ -248,13 +266,13 @@ TEST_F(OmniboxContextMenuControllerTest, GetMaxTabSuggestions_UsesServerLimit) {
   // Set server-provided limit.
   omnibox::InputState state;
   state.max_inputs_by_type[omnibox::InputType::INPUT_TYPE_BROWSER_TAB] = 1;
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   EXPECT_EQ(controller()->GetMaxTabSuggestions(), std::optional<size_t>(1u));
 
   // Fallback to feature param limit if not in map.
   state.max_inputs_by_type.erase(omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   EXPECT_EQ(controller()->GetMaxTabSuggestions(), std::optional<size_t>(2u));
 }
@@ -283,7 +301,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   regular_config.mutable_icon()->set_icon_id(omnibox::IconResourceIds::BOLT);
   state.model_configs.push_back(regular_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel expected_icon = ui::ImageModel::FromVectorIcon(
       features::IsRoundedIconsEnabled() ? kBoltIcon : kBoltOldIcon,
@@ -304,7 +322,7 @@ TEST_F(OmniboxContextMenuControllerTest,
       omnibox::IconResourceIds::PHOTO_PRINTS);
   state.model_configs.push_back(photo_prints_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   ui::ImageModel expected_drive_icon = ui::ImageModel::FromVectorIcon(
@@ -331,7 +349,7 @@ TEST_F(OmniboxContextMenuControllerTest, GetIconForModel_LegacyFallback) {
   regular_config.mutable_icon()->set_icon_id(omnibox::IconResourceIds::BOLT);
   state.model_configs.push_back(regular_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel expected_legacy_icon = ui::ImageModel::FromVectorIcon(
       kAcuteIcon, ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize);
@@ -358,7 +376,7 @@ TEST_F(OmniboxContextMenuControllerTest,
       omnibox::IconResourceIds::DRAFT_SPARK);
   state.tool_configs.push_back(canvas_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel expected_deep_search_icon = ui::ImageModel::FromVectorIcon(
       features::IsRoundedIconsEnabled() ? kTravelExploreIcon
@@ -385,7 +403,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   image_gen_config.mutable_icon()->set_icon_id(
       omnibox::IconResourceIds::IMAGE_CREATE);
   state.tool_configs.push_back(image_gen_config);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel expected_image_gen_icon =
       ui::ImageModel::FromVectorIcon(kImageCreateIcon, ui::kColorMenuIcon,
@@ -410,7 +428,7 @@ TEST_F(OmniboxContextMenuControllerTest, GetIconForTool_PtmTool) {
   gemini_pro_config.mutable_icon()->set_icon_id(
       omnibox::IconResourceIds::PTM_TOOL);
   state.tool_configs.push_back(gemini_pro_config);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel ptm_tool_icon =
       controller()->GetIconForTool(omnibox::ToolMode::TOOL_MODE_GEMINI_PRO);
@@ -452,7 +470,7 @@ TEST_F(OmniboxContextMenuControllerTest, GetIconForTool_LegacyFallback) {
       omnibox::IconResourceIds::BOLT);
   state.tool_configs.push_back(deep_search_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::ImageModel expected_legacy_icon = ui::ImageModel::FromVectorIcon(
       features::IsRoundedIconsEnabled() ? kTravelExploreIcon
@@ -469,7 +487,7 @@ TEST_F(OmniboxContextMenuControllerTest, ExecuteCommand_DriveInputType) {
 
   omnibox::InputState state;
   state.allowed_input_types.push_back(omnibox::InputType::INPUT_TYPE_DRIVE);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
   controller()->AddContextualInputItems();
 
   // Find the command ID for DRIVE.
@@ -518,7 +536,7 @@ TEST_F(OmniboxContextMenuControllerTest,
       omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
 
   controller()->SetIsLoomnibox(true);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
   controller()->AddContextualInputItems();
 
   // DRIVE should not be added to input_type_for_command_id_ when in Loomnibox.
@@ -558,8 +576,9 @@ TEST_F(OmniboxContextMenuControllerTest, IsTabCommandId_HandlesInfinity) {
     base::test::ScopedFeatureList feature_list;
     base::FieldTrialParams params;
     params[omnibox::kContextMenuMaxTabSuggestions.name] = "2";
-    feature_list.InitAndEnableFeatureWithParameters(
-        omnibox::internal::kWebUIOmniboxAimPopup, params);
+    feature_list.InitWithFeaturesAndParameters(
+        {{omnibox::internal::kWebUIOmniboxAimPopup, params}},
+        {omnibox::kContextManagementInComposebox});
 
     EXPECT_EQ(controller()->GetMaxTabSuggestions(), std::optional<size_t>(2u));
     EXPECT_TRUE(controller()->IsTabCommandId(33000));
@@ -592,7 +611,7 @@ TEST_F(OmniboxContextMenuControllerTest, IsTabCommandId_HandlesInfinity) {
   {
     omnibox::InputState state;
     state.max_inputs_by_type[omnibox::InputType::INPUT_TYPE_BROWSER_TAB] = -1;
-    controller()->OnGetInputState(state);
+    controller()->OnInputStateChanged(state);
 
     EXPECT_EQ(controller()->GetMaxTabSuggestions(), std::nullopt);
     EXPECT_TRUE(controller()->IsTabCommandId(33000));
@@ -694,7 +713,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   // 2. Verify: Toggle is in main menu
   EXPECT_TRUE(controller()
@@ -756,7 +775,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   // 2. Verify: Toggle is NOT in main menu
   EXPECT_FALSE(controller()
@@ -824,7 +843,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::SimpleMenuModel* submenu = controller()->shared_tabs_menu_model();
   ASSERT_TRUE(submenu);
@@ -876,7 +895,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   ui::SimpleMenuModel* submenu = controller()->shared_tabs_menu_model();
   ASSERT_TRUE(submenu);
@@ -913,7 +932,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   // 1. Verify: Toggle is NOT in main menu
   EXPECT_FALSE(controller()
@@ -959,7 +978,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   omnibox::InputState state;
   state.allowed_input_types.push_back(
       omnibox::InputType::INPUT_TYPE_BROWSER_TAB);
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   // Verify submenu is present.
   EXPECT_NE(std::nullopt, controller()->menu_model()->GetIndexOfCommandId(
@@ -1186,7 +1205,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   model_config.set_menu_tooltip("Best for complex reasoning");
   state.model_configs.push_back(model_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   EXPECT_EQ(
       controller()->GetTooltipForTool(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH),
@@ -1234,7 +1253,7 @@ TEST_F(OmniboxContextMenuControllerTest,
   model_config.set_menu_tooltip("Best for complex reasoning");
   state.model_configs.push_back(model_config);
 
-  controller()->OnGetInputState(state);
+  controller()->OnInputStateChanged(state);
 
   EXPECT_EQ(
       controller()->GetTooltipForTool(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH),
@@ -1736,4 +1755,330 @@ TEST_F(OmniboxContextMenuControllerTest, SingleTabItem_HiddenWhenParamOff) {
                    ->GetIndexOfCommandId(IDC_OMNIBOX_CONTEXT_SINGLE_TAB)
                    .has_value());
   ASSERT_TRUE(controller()->shared_tabs_menu_model());
+}
+
+TEST_F(OmniboxContextMenuControllerTest, PecToolCommandRecordsClick) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  ASSERT_EQ(controller()->tool_for_command_id_.size(), 1u);
+  const int command_id = controller()->tool_for_command_id_.begin()->first;
+  const std::string clicked =
+      base::StrCat({kClassicContextTypeHistogramPrefix, ".Clicked"});
+  base::HistogramTester histogram_tester;
+
+  controller()->ExecuteCommand(command_id, /*event_flags=*/0);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  histogram_tester.ExpectUniqueSample(clicked,
+                                      omnibox::ContextType::kDeepResearch, 1);
+}
+
+TEST_F(OmniboxContextMenuControllerTest, PecModelCommandRecordsClick) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_models.push_back(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  controller()->OnInputStateChanged(state);
+  ASSERT_EQ(controller()->model_for_command_id_.size(), 1u);
+  const int command_id = controller()->model_for_command_id_.begin()->first;
+  const std::string clicked =
+      base::StrCat({kClassicContextTypeHistogramPrefix, ".Clicked"});
+  base::HistogramTester histogram_tester;
+
+  controller()->ExecuteCommand(command_id, /*event_flags=*/0);
+  EXPECT_EQ(fake_handler.active_model_mode(),
+            omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  histogram_tester.ExpectUniqueSample(clicked,
+                                      omnibox::ContextType::kThinkingModel, 1);
+}
+
+TEST_F(OmniboxContextMenuControllerTest,
+       ActiveModelShowsCheckmarkWhenOmniboxEverywhereInComposeboxMode) {
+  class TestOmniboxEverywhereUIConfig : public OmniboxEverywhereUIConfig {
+   public:
+    bool IsWebUIEnabled(content::BrowserContext*) override { return true; }
+  };
+  variations::test::ScopedVariationsIdsProvider scoped_variations_ids_provider(
+      variations::VariationsIdsProvider::Mode::kUseSignedInState);
+  base::test::ScopedFeatureList feature_list(omnibox::kOmniboxEverywhere);
+  content::ScopedWebUIConfigRegistration webui_config_reg(
+      std::make_unique<TestOmniboxEverywhereUIConfig>());
+  content::WebContentsTester::For(web_contents_.get())
+      ->NavigateAndCommit(GURL(chrome::kChromeUIOmniboxEverywhereURL));
+  ASSERT_TRUE(web_contents_->GetWebUI());
+  auto* omnibox_everywhere_ui =
+      web_contents_->GetWebUI()->GetController()->GetAs<OmniboxEverywhereUI>();
+  ASSERT_TRUE(omnibox_everywhere_ui);
+
+  omnibox::InputState state;
+  state.allowed_models = {omnibox::ModelMode::MODEL_MODE_GEMINI_PRO};
+  state.active_model = omnibox::ModelMode::MODEL_MODE_GEMINI_PRO;
+  omnibox::ModelConfig model_config;
+  model_config.set_model(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  model_config.set_menu_label("Thinking");
+  state.model_configs.push_back(model_config);
+
+  const gfx::VectorIcon& expected_check_icon =
+      features::IsRoundedIconsEnabled() ? kCheckSmallIcon : kCheckOldIcon;
+
+  auto find_model_index = [&]() -> std::optional<size_t> {
+    ui::SimpleMenuModel* menu_model = controller()->menu_model();
+    for (size_t i = 0; i < menu_model->GetItemCount(); ++i) {
+      if (menu_model->GetLabelAt(i) == u"Thinking") {
+        return i;
+      }
+    }
+    return std::nullopt;
+  };
+
+  auto has_checkmark_at = [&](size_t index) {
+    ui::SimpleMenuModel* menu_model = controller()->menu_model();
+    auto is_check = [&](const ui::ImageModel& icon) {
+      return icon.IsVectorIcon() &&
+             icon.GetVectorIcon().vector_icon() == &expected_check_icon;
+    };
+    return is_check(menu_model->GetIconAt(index)) ||
+           is_check(menu_model->GetMinorIconAt(index));
+  };
+
+  // In Searchbox mode, the model item does not show a selected checkmark.
+  omnibox_everywhere_ui->SetIsComposebox(false);
+  controller()->OnInputStateChanged(state);
+  std::optional<size_t> model_index = find_model_index();
+  ASSERT_TRUE(model_index.has_value());
+  EXPECT_FALSE(has_checkmark_at(*model_index));
+
+  // In Composebox mode, IsAimPopupOpen() is true and the active model shows
+  // the selected checkmark.
+  omnibox_everywhere_ui->SetIsComposebox(true);
+  controller()->RebuildMenu();
+  model_index = find_model_index();
+  ASSERT_TRUE(model_index.has_value());
+  EXPECT_TRUE(has_checkmark_at(*model_index));
+}
+
+// `ExecuteWebUIMenuAction()` for the WebUI context menu.
+class OmniboxContextMenuControllerWebUIMenuTest
+    : public OmniboxContextMenuControllerTest {
+ public:
+  void TearDown() override {
+    // Opening the file picker makes the file selector point at the edit model,
+    // so destroy it before the omnibox controller, which owns the edit model.
+    controller_.reset();
+    file_selector_.reset();
+    OmniboxContextMenuControllerTest::TearDown();
+  }
+
+ protected:
+  int file_dialog_calls() {
+    return static_cast<TestOmniboxPopupFileSelector*>(file_selector_.get())
+        ->open_file_upload_dialog_calls();
+  }
+};
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, ImageUploadOpensFilePicker) {
+  omnibox::InputState state;
+  state.allowed_input_types.push_back(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
+  controller()->OnInputStateChanged(state);
+  const int initial_calls = file_dialog_calls();
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE,
+      omnibox::ToolMode::TOOL_MODE_UNSPECIFIED,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  EXPECT_EQ(file_dialog_calls(), initial_calls + 1);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, ToolSetsToolMode) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest,
+       ActionBeforeInputStateRunsOnceItArrives) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+
+  // The deferred action runs only once.
+  fake_handler.active_tool_mode_ = omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
+  controller()->OnInputStateChanged(state);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, DisabledToolIsNotRun) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  state.disabled_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, UnspecifiedActionIsNoOp) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_input_types.push_back(
+      omnibox::InputType::INPUT_TYPE_LENS_IMAGE);
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  const int initial_calls = file_dialog_calls();
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_UNSPECIFIED,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  EXPECT_EQ(file_dialog_calls(), initial_calls);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest,
+       DisallowedActionIsDroppedNotDeferred) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  // The input state has arrived and doesn't allow Deep Search.
+  controller()->OnInputStateChanged(omnibox::InputState());
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  // A later state that allows it must not run the stale pick.
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_UNSPECIFIED);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, ActionDoesNotLogShown) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  base::HistogramTester histogram_tester;
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  ASSERT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  // The WebUI menu renders its own items, so running one must not count as
+  // the native menu showing it.
+  histogram_tester.ExpectTotalCount(
+      base::StrCat({kClassicContextTypeHistogramPrefix, ".Shown"}), 0);
+  histogram_tester.ExpectTotalCount(
+      base::StrCat({kAimContextTypeHistogramPrefix, ".Shown"}), 0);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, WebUIToolRecordsClick) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_tools.push_back(omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  controller()->OnInputStateChanged(state);
+  base::HistogramTester histogram_tester;
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH,
+      omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
+
+  EXPECT_EQ(fake_handler.active_tool_mode(),
+            omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH);
+  histogram_tester.ExpectUniqueSample(
+      base::StrCat({kClassicContextTypeHistogramPrefix, ".Clicked"}),
+      omnibox::ContextType::kDeepResearch, 1);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, WebUIModelRecordsClick) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_models.push_back(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  controller()->OnInputStateChanged(state);
+  base::HistogramTester histogram_tester;
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_UNSPECIFIED,
+      omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+
+  EXPECT_EQ(fake_handler.active_model_mode(),
+            omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  histogram_tester.ExpectUniqueSample(
+      base::StrCat({kClassicContextTypeHistogramPrefix, ".Clicked"}),
+      omnibox::ContextType::kThinkingModel, 1);
+}
+
+TEST_F(OmniboxContextMenuControllerWebUIMenuTest, DisabledModelIsNotRun) {
+  FakeContextualSearchboxHandler fake_handler(profile_.get(),
+                                              web_contents_.get());
+  controller()->SetContextualSearchboxHandler(&fake_handler);
+  omnibox::InputState state;
+  state.allowed_models.push_back(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  state.disabled_models.push_back(omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+  controller()->OnInputStateChanged(state);
+
+  controller()->ExecuteWebUIMenuAction(
+      omnibox::InputType::INPUT_TYPE_UNSPECIFIED,
+      omnibox::ToolMode::TOOL_MODE_UNSPECIFIED,
+      omnibox::ModelMode::MODEL_MODE_GEMINI_PRO);
+
+  EXPECT_EQ(fake_handler.active_model_mode(),
+            omnibox::ModelMode::MODEL_MODE_UNSPECIFIED);
 }

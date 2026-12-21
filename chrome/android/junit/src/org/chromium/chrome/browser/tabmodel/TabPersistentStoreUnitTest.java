@@ -32,6 +32,7 @@ import android.os.Looper;
 import android.os.StrictMode;
 import android.text.TextUtils;
 import android.util.SparseBooleanArray;
+import android.util.SparseIntArray;
 
 import org.junit.After;
 import org.junit.Before;
@@ -65,14 +66,17 @@ import org.chromium.chrome.browser.actor.BackgroundPoolTab;
 import org.chromium.chrome.browser.actor.BackgroundTabPool;
 import org.chromium.chrome.browser.actor.BackgroundTabPoolManager;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
+import org.chromium.chrome.browser.customtabs.apptabs.AppTabsPlaceholder;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tab.TabIdManager;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab.TabState;
@@ -85,6 +89,7 @@ import org.chromium.chrome.browser.tabmodel.TabPersistentStore.ActiveTabState;
 import org.chromium.chrome.browser.tabmodel.TabPersistentStoreImpl.TabRestoreDetails;
 import org.chromium.chrome.browser.tabmodel.TabPersistentStoreImpl.TabRestoreMethod;
 import org.chromium.chrome.browser.tabpersistence.TabMetadataFileManager;
+import org.chromium.chrome.browser.tabpersistence.TabMetadataFileManager.TabModelMetadata;
 import org.chromium.chrome.browser.tabpersistence.TabMetadataFileManager.TabModelSelectorMetadata;
 import org.chromium.chrome.browser.tabpersistence.TabStateDirectory;
 import org.chromium.chrome.browser.tabpersistence.TabStateFileManager;
@@ -132,12 +137,16 @@ public class TabPersistentStoreUnitTest {
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private TabModelInternal mNormalTabModel;
     @Mock private TabModelInternal mIncognitoTabModel;
+    @Mock private TabModelSelector mOtherTabModelSelector;
+    @Mock private TabModelInternal mOtherNormalTabModel;
+    @Mock private TabModelInternal mOtherIncognitoTabModel;
     @Mock private TabCreatorManager mTabCreatorManager;
     @Mock private TabCreator mNormalTabCreator;
     @Mock private TabCreator mIncognitoTabCreator;
     @Mock private TabWindowManager mTabWindowManager;
     @Mock private SequencedTaskRunner mSequencedTaskRunner;
     @Mock private Tab mTab;
+    @Mock private Tab mTab2;
     @Mock private Profile mProfile;
     @Mock private BackgroundTabPool mBackgroundTabPool;
 
@@ -187,6 +196,8 @@ public class TabPersistentStoreUnitTest {
         }
         AsyncTabParamsManagerSingleton.getInstance().getAsyncTabParams().clear();
         TabStateExtractor.resetTabStatesForTesting();
+        TabStateDirectory.resetTabbedModeStateDirectoryForTesting();
+        TabIdManager.resetInstanceForTesting();
     }
 
     @Test
@@ -199,6 +210,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -231,6 +243,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -269,6 +282,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -307,6 +321,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -351,6 +366,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -379,6 +395,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -433,6 +450,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -466,6 +484,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -528,6 +547,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -553,6 +573,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -576,6 +597,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -599,6 +621,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -634,7 +657,11 @@ public class TabPersistentStoreUnitTest {
         setupSerializationTestMocks();
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
 
         assertEquals("Incorrect index for regular", 0, metadata.normalModelMetadata.index);
         // Verifies that the non-active NTP isn't saved.
@@ -666,7 +693,11 @@ public class TabPersistentStoreUnitTest {
         setupSerializationTestMocksWithSkippedNtpComeBeforeActiveTab();
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
 
         assertEquals("Incorrect index for regular", 0, metadata.normalModelMetadata.index);
         assertEquals(
@@ -683,7 +714,11 @@ public class TabPersistentStoreUnitTest {
         setupSerializationTestMocks();
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
 
         assertEquals("Incorrect index for regular", 0, metadata.normalModelMetadata.index);
         assertEquals(
@@ -700,7 +735,11 @@ public class TabPersistentStoreUnitTest {
         setupSerializationTestMocksWithGroupedAndNavigableNtps();
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
 
         assertEquals("Incorrect index for regular", 1, metadata.normalModelMetadata.index);
         assertEquals(
@@ -725,7 +764,11 @@ public class TabPersistentStoreUnitTest {
         setupSerializationTestMocksWithSkippedNtpComeBeforeActiveTab();
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ true);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ true);
 
         assertEquals("Incorrect index for regular", 1, metadata.normalModelMetadata.index);
         assertEquals(
@@ -760,7 +803,11 @@ public class TabPersistentStoreUnitTest {
 
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, tabRestoreDetails, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        tabRestoreDetails,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
         assertEquals("Incorrect index for regular", 0, metadata.normalModelMetadata.index);
         assertEquals(
                 "Incorrect number of tabs in regular", 2, metadata.normalModelMetadata.ids.size());
@@ -799,6 +846,240 @@ public class TabPersistentStoreUnitTest {
 
     @Test
     @Feature("TabPersistentStore")
+    public void testSerializeTabModelSelector_tabsBeingRestoredPreservesOrder() {
+        // Simulates a mid-restore save: active tab C restored first and a new tab N was opened
+        // mid-restore, while A, B, D, E (out of queue order) and a merged tab M are still pending.
+        // Non-merged pending tabs keep their original positions relative to C before N, while M is
+        // appended at the very end.
+        when(mTab.getId()).thenReturn(30);
+        when(mTab.getUrl()).thenReturn(new GURL(RESTORE_TAB_STRING_2));
+        when(mTab2.getId()).thenReturn(99);
+        when(mTab2.getUrl()).thenReturn(new GURL(INCOGNITO_TAB_STRING_1));
+
+        when(mNormalTabModel.index()).thenReturn(0);
+        when(mNormalTabModel.iterator()).thenAnswer(inv -> List.of(mTab, mTab2).iterator());
+        when(mIncognitoTabModel.index()).thenReturn(TabList.INVALID_TAB_INDEX);
+
+        String mergedTabUrl = "https://merged.com/";
+        List<TabRestoreDetails> pendingTabs =
+                List.of(
+                        new TabRestoreDetails(
+                                /* id= */ 60,
+                                /* originalIndex= */ 0,
+                                TriState.FALSE,
+                                mergedTabUrl,
+                                /* fromMerge= */ true),
+                        new TabRestoreDetails(
+                                /* id= */ 50,
+                                /* originalIndex= */ 4,
+                                TriState.FALSE,
+                                INCOGNITO_TAB_STRING_2,
+                                /* fromMerge= */ false),
+                        new TabRestoreDetails(
+                                /* id= */ 40,
+                                /* originalIndex= */ 3,
+                                TriState.FALSE,
+                                RESTORE_TAB_STRING_3,
+                                /* fromMerge= */ false),
+                        new TabRestoreDetails(
+                                /* id= */ 10,
+                                /* originalIndex= */ 0,
+                                TriState.FALSE,
+                                REGULAR_TAB_STRING_1,
+                                /* fromMerge= */ false),
+                        new TabRestoreDetails(
+                                /* id= */ 20,
+                                /* originalIndex= */ 1,
+                                TriState.FALSE,
+                                RESTORE_TAB_STRING_1,
+                                /* fromMerge= */ false));
+
+        SparseIntArray normalTabsRestored = new SparseIntArray();
+        normalTabsRestored.put(2, 30);
+
+        TabModelSelectorMetadata metadata =
+                TabPersistentStoreImpl.extractTabMetadataFromSelector(
+                        mTabModelSelector,
+                        pendingTabs,
+                        normalTabsRestored,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
+
+        assertEquals(
+                "Pending tabs should preserve their original positions relative to active tab C"
+                        + " and before mid-restore tab N, with merged tab M appended at the end.",
+                List.of(10, 20, 30, 40, 50, 99, 60),
+                metadata.normalModelMetadata.ids);
+        assertEquals(
+                "Pending tabs should preserve their original URL order relative to active tab C"
+                        + " and before mid-restore tab N, with merged tab M appended at the end.",
+                List.of(
+                        REGULAR_TAB_STRING_1,
+                        RESTORE_TAB_STRING_1,
+                        RESTORE_TAB_STRING_2,
+                        RESTORE_TAB_STRING_3,
+                        INCOGNITO_TAB_STRING_2,
+                        INCOGNITO_TAB_STRING_1,
+                        mergedTabUrl),
+                metadata.normalModelMetadata.urls);
+        assertEquals(
+                "Active index should still point at tab C.", 2, metadata.normalModelMetadata.index);
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testSerializeTabModelSelector_tabsBeingRestoredBeforeAnyRestored() {
+        when(mTab.getId()).thenReturn(99);
+        when(mTab.getUrl()).thenReturn(new GURL(INCOGNITO_TAB_STRING_1));
+
+        when(mNormalTabModel.index()).thenReturn(0);
+        when(mNormalTabModel.iterator()).thenAnswer(inv -> List.of(mTab).iterator());
+        when(mIncognitoTabModel.index()).thenReturn(TabList.INVALID_TAB_INDEX);
+
+        List<TabRestoreDetails> pendingTabs =
+                List.of(
+                        new TabRestoreDetails(
+                                /* id= */ 20,
+                                /* originalIndex= */ 1,
+                                TriState.FALSE,
+                                RESTORE_TAB_STRING_1,
+                                /* fromMerge= */ false),
+                        new TabRestoreDetails(
+                                /* id= */ 10,
+                                /* originalIndex= */ 0,
+                                TriState.FALSE,
+                                REGULAR_TAB_STRING_1,
+                                /* fromMerge= */ false));
+
+        TabModelSelectorMetadata metadata =
+                TabPersistentStoreImpl.extractTabMetadataFromSelector(
+                        mTabModelSelector,
+                        pendingTabs,
+                        /* normalTabsRestored= */ new SparseIntArray(),
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
+
+        assertEquals(List.of(10, 20, 99), metadata.normalModelMetadata.ids);
+        assertEquals(
+                List.of(REGULAR_TAB_STRING_1, RESTORE_TAB_STRING_1, INCOGNITO_TAB_STRING_1),
+                metadata.normalModelMetadata.urls);
+        assertEquals(2, metadata.normalModelMetadata.index);
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testRestoreTab_fromMergeNotRecordedInRestoredMap() {
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.TABBED,
+                        mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mSessionStateCryptor,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ true);
+        RobolectricUtil.runAllBackgroundAndUi();
+        mPersistentStore.loadState(
+                /* ignoreIncognitoFiles= */ true, /* ignoreRegularFiles= */ false);
+
+        TabState state = new TabState();
+        state.contentsState =
+                new WebContentsState(
+                        ByteBuffer.allocateDirect(100),
+                        WebContentsState.CONTENTS_STATE_CURRENT_VERSION);
+        when(mNormalTabCreator.createFrozenTab(
+                        eq(state), anyInt(), anyInt(), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(mTab);
+
+        // Restore primary tab C (originalIndex=2), then merged tab M (originalIndex=0), then
+        // primary tab D (originalIndex=3). Because M is not recorded in mNormalTabsRestored, D
+        // should be placed at index 1 (after C, before M) rather than index 2.
+        when(mNormalTabModel.getCount()).thenReturn(0);
+        mPersistentStore.restoreTab(
+                new TabRestoreDetails(
+                        /* id= */ 30,
+                        /* originalIndex= */ 2,
+                        TriState.FALSE,
+                        REGULAR_TAB_STRING_1,
+                        /* fromMerge= */ false),
+                state,
+                /* setAsActive= */ false);
+        when(mNormalTabModel.getCount()).thenReturn(1);
+        mPersistentStore.restoreTab(
+                new TabRestoreDetails(
+                        /* id= */ 60,
+                        /* originalIndex= */ 0,
+                        TriState.FALSE,
+                        RESTORE_TAB_STRING_1,
+                        /* fromMerge= */ true),
+                state,
+                /* setAsActive= */ false);
+        when(mNormalTabModel.getCount()).thenReturn(2);
+        mPersistentStore.restoreTab(
+                new TabRestoreDetails(
+                        /* id= */ 40,
+                        /* originalIndex= */ 3,
+                        TriState.FALSE,
+                        RESTORE_TAB_STRING_2,
+                        /* fromMerge= */ false),
+                state,
+                /* setAsActive= */ false);
+
+        verify(mNormalTabCreator)
+                .createFrozenTab(eq(state), eq(40), eq(1), eq(TabLaunchType.FROM_RESTORE));
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testRestoreTabs_setActiveTabStopsAfterMergedTab() {
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.TABBED,
+                        mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mSessionStateCryptor,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ true);
+        RobolectricUtil.runAllBackgroundAndUi();
+        mPersistentStore.loadState(
+                /* ignoreIncognitoFiles= */ true, /* ignoreRegularFiles= */ false);
+
+        mPersistentStore.addTabToRestoreForTesting(
+                new TabRestoreDetails(
+                        /* id= */ 10,
+                        /* originalIndex= */ 0,
+                        TriState.FALSE,
+                        REGULAR_TAB_STRING_1,
+                        /* fromMerge= */ true));
+        mPersistentStore.addTabToRestoreForTesting(
+                new TabRestoreDetails(
+                        /* id= */ 20,
+                        /* originalIndex= */ 1,
+                        TriState.FALSE,
+                        RESTORE_TAB_STRING_1,
+                        /* fromMerge= */ true));
+
+        when(mTab.getId()).thenReturn(10);
+        when(mNormalTabCreator.createNewTab(
+                        any(), eq(TabLaunchType.FROM_RESTORE), isNull(), anyInt()))
+                .thenReturn(mTab);
+        when(mNormalTabModel.indexOf(mTab)).thenReturn(0);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+        when(mTabModelSelector.getTotalTabCount()).thenReturn(0, 1);
+
+        mPersistentStore.restoreTabs(/* setActiveTab= */ true);
+
+        verify(mNormalTabCreator, times(1))
+                .createNewTab(any(), eq(TabLaunchType.FROM_RESTORE), isNull(), anyInt());
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
     public void testSerializeTabModelSelector_closingTabsSkipped() {
         when(mNormalTabModel.getCount()).thenReturn(2);
         when(mNormalTabModel.index()).thenReturn(1);
@@ -818,7 +1099,11 @@ public class TabPersistentStoreUnitTest {
 
         TabModelSelectorMetadata metadata =
                 TabPersistentStoreImpl.extractTabMetadataFromSelector(
-                        mTabModelSelector, null, /* isRecreating= */ false);
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
 
         assertEquals(1, metadata.normalModelMetadata.ids.size());
         assertEquals(1, metadata.normalModelMetadata.urls.size());
@@ -838,6 +1123,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -894,6 +1180,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -923,11 +1210,105 @@ public class TabPersistentStoreUnitTest {
 
     @Test
     @Feature("TabPersistentStore")
+    public void testSerializeTabModelSelector_skipsAppTabsPlaceholders() {
+        Tab placeholderTab = mock(Tab.class);
+        when(placeholderTab.getId()).thenReturn(10);
+        when(placeholderTab.getUrl()).thenReturn(GURL.emptyGURL());
+        when(placeholderTab.getUserDataHost()).thenReturn(new UserDataHost());
+        AppTabsPlaceholder.mark(placeholderTab);
+
+        Tab realTab = mock(Tab.class);
+        when(realTab.getId()).thenReturn(20);
+        when(realTab.getUrl()).thenReturn(new GURL(REGULAR_TAB_STRING_1));
+        when(realTab.getUserDataHost()).thenReturn(new UserDataHost());
+
+        when(mNormalTabModel.getCount()).thenReturn(2);
+        when(mNormalTabModel.index()).thenReturn(1);
+        when(mNormalTabModel.iterator())
+                .thenAnswer(inv -> List.of(placeholderTab, realTab).iterator());
+        when(mIncognitoTabModel.getCount()).thenReturn(0);
+        when(mIncognitoTabModel.index()).thenReturn(TabList.INVALID_TAB_INDEX);
+        when(mIncognitoTabModel.iterator()).thenAnswer(inv -> Collections.emptyIterator());
+
+        TabModelSelectorMetadata metadata =
+                TabPersistentStoreImpl.extractTabMetadataFromSelector(
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
+
+        assertEquals(0, metadata.normalModelMetadata.index);
+        assertEquals(List.of(20), metadata.normalModelMetadata.ids);
+        assertEquals(List.of(REGULAR_TAB_STRING_1), metadata.normalModelMetadata.urls);
+
+        // Also skip when the active tab itself is the only placeholder tab.
+        when(mNormalTabModel.getCount()).thenReturn(1);
+        when(mNormalTabModel.index()).thenReturn(0);
+        when(mNormalTabModel.iterator()).thenAnswer(inv -> List.of(placeholderTab).iterator());
+
+        TabModelSelectorMetadata placeholderOnlyMetadata =
+                TabPersistentStoreImpl.extractTabMetadataFromSelector(
+                        mTabModelSelector,
+                        /* tabsBeingRestored= */ null,
+                        /* normalTabsRestored= */ null,
+                        /* incognitoTabsRestored= */ null,
+                        /* isRecreating= */ false);
+
+        assertEquals(0, placeholderOnlyMetadata.normalModelMetadata.index);
+        assertTrue(placeholderOnlyMetadata.normalModelMetadata.ids.isEmpty());
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testTabModelObserver_ignoresAppTabsPlaceholderEvents() {
+        when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
+        when(mTabModelSelector.isIncognitoSelected()).thenReturn(false);
+
+        Tab placeholderTab = mock(Tab.class);
+        when(placeholderTab.getId()).thenReturn(10);
+        when(placeholderTab.getUrl()).thenReturn(GURL.emptyGURL());
+        when(placeholderTab.getUserDataHost()).thenReturn(new UserDataHost());
+        AppTabsPlaceholder.mark(placeholderTab);
+
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.CUSTOM,
+                        mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mSessionStateCryptor,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ false);
+        mPersistentStore.setSequencedTaskRunnerForTesting(mSequencedTaskRunner);
+        mPersistentStore.onNativeLibraryReady();
+        verify(mNormalTabModel).addObserver(mTabModelObserverCaptor.capture());
+
+        TabModelObserver observer = mTabModelObserverCaptor.getValue();
+        observer.didAddTab(
+                placeholderTab,
+                TabLaunchType.FROM_EXTERNAL_APP,
+                TabCreationState.LIVE_IN_FOREGROUND,
+                /* markedForSelection= */ true);
+        observer.didSelectTab(placeholderTab, TabSelectionType.FROM_NEW, /* lastId= */ 0);
+        observer.onFinishingMultipleTabClosure(List.of(placeholderTab), /* canRestore= */ false);
+        observer.tabRemoved(placeholderTab);
+        mPersistentStore.addTabToSaveQueue(placeholderTab);
+
+        verify(mSequencedTaskRunner, never()).execute(any(), any());
+        assertFalse(mPersistentStore.isTabPendingSave(placeholderTab));
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
     public void testWillCloseAllTabs_CancelsTabLoading() {
         mPersistentStore =
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -962,6 +1343,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1010,6 +1392,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1052,6 +1435,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1134,6 +1518,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1173,6 +1558,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1359,6 +1745,7 @@ public class TabPersistentStoreUnitTest {
                     new TabPersistentStoreImpl(
                             type,
                             mPersistencePolicy,
+                            ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                             mTabModelSelector,
                             mTabCreatorManager,
                             mTabWindowManager,
@@ -1382,6 +1769,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.HEADLESS,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1406,6 +1794,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1428,6 +1817,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         -1,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1456,6 +1846,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1490,6 +1881,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1524,6 +1916,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1562,6 +1955,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.CUSTOM,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1595,6 +1989,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1632,6 +2027,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1672,6 +2068,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1697,6 +2094,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1791,6 +2189,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1861,6 +2260,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1909,6 +2309,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -1953,6 +2354,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2012,6 +2414,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2078,6 +2481,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2111,6 +2515,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2149,6 +2554,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2181,6 +2587,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.ARCHIVED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2215,6 +2622,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.CUSTOM,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2247,6 +2655,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2279,6 +2688,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.ARCHIVED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2338,6 +2748,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2380,6 +2791,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2414,6 +2826,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2577,6 +2990,7 @@ public class TabPersistentStoreUnitTest {
         return new TabPersistentStoreImpl(
                 TabOrchestratorType.TABBED,
                 mPersistencePolicy,
+                ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                 mTabModelSelector,
                 mTabCreatorManager,
                 mTabWindowManager,
@@ -2644,6 +3058,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.ARCHIVED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2749,6 +3164,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.CUSTOM,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -2829,6 +3245,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.CUSTOM,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -3046,6 +3463,7 @@ public class TabPersistentStoreUnitTest {
         return new TabPersistentStoreImpl(
                 TabOrchestratorType.ARCHIVED,
                 mPersistencePolicy,
+                ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                 mTabModelSelector,
                 mTabCreatorManager,
                 mTabWindowManager,
@@ -3078,6 +3496,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -3169,6 +3588,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -3236,6 +3656,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -3271,6 +3692,7 @@ public class TabPersistentStoreUnitTest {
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
                         mPersistencePolicy,
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
                         mTabModelSelector,
                         mTabCreatorManager,
                         mTabWindowManager,
@@ -3300,5 +3722,89 @@ public class TabPersistentStoreUnitTest {
         Bundle savedBundle = new Bundle();
         mSessionStateCryptor.saveToBundle(savedBundle);
         assertTrue(new SessionStateCryptor().restoreFromBundle(savedBundle));
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testLoadState_updatesMaxTabIdAcrossWindows() {
+        // Window 1 holds the highest saved tab ID, and this store loads window 0.
+        TabStateDirectory.setBaseStateDirectoryForTests(mTemporaryFolder.getRoot());
+        TabStateDirectory.resetTabbedModeStateDirectoryForTesting();
+        TabIdManager.resetInstanceForTesting();
+        writeTabbedMetadataFile(0, new int[] {1}, new int[] {2});
+        writeTabbedMetadataFile(1, new int[] {5}, new int[] {10});
+
+        mPersistentStore = createTabbedModeStore(mTabModelSelector, 0);
+        RobolectricUtil.runAllBackgroundAndUi();
+        mPersistentStore.loadState(false, false);
+
+        // The next generated tab ID is above the highest ID across both windows.
+        assertEquals(11, TabIdManager.getInstance().generateValidId(Tab.INVALID_TAB_ID));
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testLoadState_loadsOnlyOwnWindowWhenNotMerging() {
+        // Two windows hold distinct tab counts on disk, with startup merge disabled.
+        TabStateDirectory.setBaseStateDirectoryForTests(mTemporaryFolder.getRoot());
+        TabStateDirectory.resetTabbedModeStateDirectoryForTesting();
+        writeTabbedMetadataFile(0, new int[] {1, 2, 3}, new int[] {4, 5, 6});
+        writeTabbedMetadataFile(1, new int[] {7, 8}, new int[] {9});
+
+        when(mOtherTabModelSelector.getModel(false)).thenReturn(mOtherNormalTabModel);
+        when(mOtherTabModelSelector.getModel(true)).thenReturn(mOtherIncognitoTabModel);
+        mPersistentStore = createTabbedModeStore(mTabModelSelector, 0);
+        TabPersistentStoreImpl otherStore = createTabbedModeStore(mOtherTabModelSelector, 1);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        mPersistentStore.loadState(false, false);
+        otherStore.loadState(false, false);
+
+        // Each store queues only the tabs from its own window.
+        assertEquals(6, mPersistentStore.getRestoredTabCount());
+        assertEquals(3, otherStore.getRestoredTabCount());
+    }
+
+    private void writeTabbedMetadataFile(
+            int selectorIndex, @TabId int[] normalIds, @TabId int[] incognitoIds) {
+        TabModelMetadata normal = new TabModelMetadata(0);
+        for (int id : normalIds) {
+            normal.ids.add(id);
+            normal.urls.add(REGULAR_TAB_STRING_1 + id);
+        }
+        TabModelMetadata incognito = new TabModelMetadata(0);
+        for (int id : incognitoIds) {
+            incognito.ids.add(id);
+            incognito.urls.add(INCOGNITO_TAB_STRING_1 + id);
+        }
+        File dir = TabStateDirectory.getOrCreateTabbedModeStateDirectory();
+        File file =
+                new File(
+                        dir,
+                        TabbedModeTabPersistencePolicy.getMetadataFileNameForIndex(selectorIndex));
+        assertTrue(
+                TabMetadataFileManager.saveListToFile(
+                        file, new TabModelSelectorMetadata(normal, incognito)));
+    }
+
+    private TabPersistentStoreImpl createTabbedModeStore(
+            TabModelSelector selector, int selectorIndex) {
+        TabbedModeTabPersistencePolicy policy =
+                new TabbedModeTabPersistencePolicy(
+                        ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
+                        selectorIndex,
+                        false,
+                        true,
+                        ObservableSuppliers.createNonNull(false));
+        return new TabPersistentStoreImpl(
+                TabOrchestratorType.TABBED,
+                policy,
+                ProfileTokenProvider.DEFAULT_PROFILE_TOKEN,
+                selector,
+                mTabCreatorManager,
+                mTabWindowManager,
+                mSessionStateCryptor,
+                true,
+                true);
     }
 }

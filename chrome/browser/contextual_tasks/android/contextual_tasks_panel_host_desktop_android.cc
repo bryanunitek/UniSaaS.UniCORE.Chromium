@@ -6,13 +6,14 @@
 
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/check.h"
+#include "base/memory/scoped_refptr.h"
 #include "chrome/browser/context_sharing/tab_bottom_sheet/android/co_browse_container_type.h"
 #include "chrome/browser/context_sharing/tab_bottom_sheet/android/co_browse_views_bridge.h"
 #include "chrome/browser/context_sharing/tab_bottom_sheet/android/tab_bottom_sheet_client_type.h"
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_toast.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_permission_controller.h"
+#include "chrome/browser/file_select_helper.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -28,16 +29,20 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
+#include "url/origin.h"
 
-using base::android::AttachCurrentThread;
+using jni_zero::AttachCurrentThread;
 
 namespace {
 constexpr int kSidePanelMinWidth = 440;
@@ -252,22 +257,26 @@ SidePanelUI* ContextualTasksPanelHostDesktopAndroid::GetSidePanelUI() const {
 
 SidePanelNativeView ContextualTasksPanelHostDesktopAndroid::CreateView(
     SidePanelEntryScope& scope) {
-  if (!co_browse_views_bridge_ || !tab_ref_) {
-    if (!MaybeCreateBridge()) {
+  if (!MaybeCreateBridge()) {
+    return nullptr;
+  }
+  jni_zero::ScopedJavaLocalRef<jobject> co_browse_views =
+      co_browse_views_bridge_->GetCoBrowseViews();
+  if (!co_browse_views) {
+    if (!co_browse_views_bridge_->CreateCoBrowseViews(
+            web_contents_, /*request_focus=*/true)) {
       return nullptr;
     }
-    co_browse_views_bridge_->CreateCoBrowseViews(web_contents_,
-                                                 /*request_focus=*/true);
+    co_browse_views = co_browse_views_bridge_->GetCoBrowseViews();
   }
 
   auto view = context_sharing::CoBrowseViewsBridge::GetViewFromCoBrowseViews(
-      co_browse_views_bridge_->GetCoBrowseViews());
+      co_browse_views);
   if (!view) {
     return nullptr;
   }
   return std::make_unique<SidePanelNativeViewAndroid>(
-      base::android::ScopedJavaGlobalRef<jobject>(
-          base::android::AttachCurrentThread(), view));
+      jni_zero::ScopedJavaGlobalRef<jobject>(AttachCurrentThread(), view));
 }
 
 void ContextualTasksPanelHostDesktopAndroid::NotifySurfaceStateChanged(
@@ -311,6 +320,24 @@ content::WebContents* ContextualTasksPanelHostDesktopAndroid::OpenURLFromTab(
   return nullptr;
 }
 
+void ContextualTasksPanelHostDesktopAndroid::RunFileChooser(
+    content::RenderFrameHost* render_frame_host,
+    scoped_refptr<content::FileSelectListener> listener,
+    const blink::mojom::FileChooserParams& params) {
+  // ThinWebView keeps `web_contents_` visible even when the side panel is
+  // closed or replaced, so gate file-chooser prompts on the panel being open.
+  if (!IsPanelOpenForContextualTask()) {
+    if (listener) {
+      listener->FileSelectionCanceled();
+    }
+    return;
+  }
+  // Show the native file picker for `<input type="file">` in the hosted page.
+  // The default `WebContentsDelegate` implementation cancels the request.
+  FileSelectHelper::RunFileChooser(render_frame_host, std::move(listener),
+                                   params);
+}
+
 bool ContextualTasksPanelHostDesktopAndroid::HandleKeyboardEvent(
     content::WebContents* source,
     const input::NativeWebKeyboardEvent& event) {
@@ -342,6 +369,18 @@ void ContextualTasksPanelHostDesktopAndroid::RequestMediaAccessPermission(
   // `MediaCaptureDevicesDispatcher`.
   MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
       web_contents, request, std::move(callback), /*extension=*/nullptr);
+}
+
+bool ContextualTasksPanelHostDesktopAndroid::CheckMediaAccessPermission(
+    content::RenderFrameHost* render_frame_host,
+    const url::Origin& security_origin,
+    blink::mojom::MediaStreamType type) {
+  if (!IsMediaAccessAllowed(
+          content::WebContents::FromRenderFrameHost(render_frame_host))) {
+    return false;
+  }
+  return MediaCaptureDevicesDispatcher::GetInstance()
+      ->CheckMediaAccessPermission(render_frame_host, security_origin, type);
 }
 
 bool ContextualTasksPanelHostDesktopAndroid::IsMediaAccessAllowed(

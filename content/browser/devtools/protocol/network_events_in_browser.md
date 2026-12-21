@@ -203,9 +203,8 @@ Known limits of the store:
     for the Network Record with the request ID and the URL of the Renderer
     Report in its per-process store. Frame, dedicated worker, shared worker,
     service worker, and worklet targets have a `NetworkHandler`. If a session
-    has no `NetworkHandler`, `DevToolsSession::ReportNetworkEvent` builds its
-    CDP events via `NetworkHandler::EmitRendererReportedNetworkEvent()` with
-    a null store.
+    has no `NetworkHandler`, `DevToolsSession::ReportNetworkEvent` ignores
+    the report.
 
 ### No wait for a Network Record
 
@@ -298,6 +297,12 @@ With the flag off, nothing changes. With the flag on, these items change:
     its keys in sorted order. Today the order is that of the header map of
     Blink. The merge of duplicate headers and the case of the names do not
     change.
+*   **URL length limit (`url.mojom.Url`):** `DevToolsRendererRequest.url`,
+    `DevToolsRendererResponse.url`, `DevToolsRendererInitiator.url`, and
+    `document_url` use `url.mojom.Url`. Mojo rejects URLs longer than
+    `url::kMaxURLChars` (2 MB) and non-URL strings, turning them into an
+    empty `GURL` (`""`). In practice this affects `data:` URLs larger than
+    2 MB and non-URL initiator strings.
 
 All other fields, the event order, the targets that get each event, the
 `dataReceived` chunks, the timestamps, `Network.getResponseBody`,
@@ -421,17 +426,23 @@ One more case is not verified:
     `Fetch.continueRequest` with a changed URL must keep the metadata of the
     loaded response. The sequence number does not fix that case, because the
     URL check stays.
-3.  **Request ID check:** Reject a Renderer Report whose request ID the
-    renderer cannot own. The valid IDs are `<own process id>.<counter>`, the
-    ID of a navigation of its frame, and the ID of its worker main script.
+3.  **Request ID check (not needed):** `DevToolsResponseRecordRegistry`
+    partitions Network Records by browser-controlled `ChildProcessId`, and
+    `worker_main_script_records_` requires `request_id` to match
+    `devtools_token_`. A compromised renderer cannot read another process's
+    Network Records, and renderer-supplied request IDs are outside the threat
+    model. Checking `<os_pid>.<counter>` verifies only string format while
+    risking silent drops of valid events.
 4.  **Measurements:** The memory of the stores, and the UI thread cost of
     building each event in the browser, mainly `dataReceived`. A store must
-    not stay after its use. One known case has no fix in this change: the
-    store of a renderer process that crashed stays until the target reloads
-    or the client detaches.
-5.  **Enforcement rollout:** Report a raw lifecycle, `*ExtraInfo`, or
-    `EarlyHints` notification from a renderer with `DumpWithoutCrashing`
-    first. Kill the renderer after the reports show no valid sender.
+    not stay after its use (crashed renderer stores are cleared on
+    `RenderProcessExited` and erased on `RenderProcessHostDestroyed`).
+5.  **Enforcement rollout:** `DevToolsSession` kills the renderer with
+    `RFH_INCONSISTENT_DEVTOOLS_MESSAGE` on any raw lifecycle, `*ExtraInfo`,
+    or `EarlyHints` notification when `kDevToolsNetworkEventsInBrowser` is
+    enabled. All Blink lifecycle probes route through `SendNetworkEvent()`,
+    and `kDevToolsNetworkEventsInBrowser` serves as the kill-switch during
+    rollout, so no separate `DumpWithoutCrashing` stage is needed.
 
 ### Sequence number of a Network Record
 

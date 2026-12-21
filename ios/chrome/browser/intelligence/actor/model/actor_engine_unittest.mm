@@ -4,7 +4,9 @@
 
 #import "ios/chrome/browser/intelligence/actor/model/actor_engine.h"
 
+#import <string>
 #import <string_view>
+#import <vector>
 
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
@@ -85,7 +87,7 @@ constexpr char kSourceUrl[] = "https://safe.com";
 
 // Returns the provenance attributed to tasks created by these tests.
 TaskSourceInfo TestSource() {
-  return TaskSourceInfo(TaskSourceInfo::Client::kTest, /*id=*/std::nullopt);
+  return TaskSourceInfo(TaskSourceInfo::Client::kTest);
 }
 
 struct DelegateCall {
@@ -226,14 +228,24 @@ class ActorEngineTest : public PlatformTest {
     tool_factory_ = CreateToolFactory();
     profile_context_resolver_ =
         std::make_unique<ProfileContextResolver>(profile_.get());
-    task_ = std::make_unique<ActorTask>(
-        ActorTaskId(1), "Test Task", TestSource(),
+    task_ =
+        CreateTask(ActorTaskId(1), "Test Task", policy_checker_.GetWeakPtr());
+    engine_ = std::make_unique<ActorEngine>(&execution_updates_delegate_,
+                                            task_.get());
+  }
+
+  // Creates an `ActorTask` wired with this fixture's dependencies.
+  std::unique_ptr<ActorTask> CreateTask(
+      ActorTaskId task_id,
+      const std::string& title,
+      base::WeakPtr<EnterprisePolicyChecker> policy_checker) {
+    return std::make_unique<ActorTask>(
+        task_id, title, TestSource(),
         /*allow_incognito_web_states=*/false, journal_.get(),
         tool_factory_.get(), profile_context_resolver_.get(),
         BrowserListFactory::GetForProfile(profile_.get()),
-        policy_checker_.GetWeakPtr(), base::DoNothing());
-    engine_ = std::make_unique<ActorEngine>(&execution_updates_delegate_,
-                                            task_.get());
+        std::move(policy_checker), base::DoNothing(), base::DoNothing(),
+        /*preapproved_sensitive_sites=*/std::vector<HostSuffix>());
   }
 
   void TearDown() override {
@@ -1509,6 +1521,41 @@ TEST_F(
   EXPECT_EQ(task_->GetState(), ActorTaskState::kInit);
 }
 
+// Tests that a `FORWARD_BACK` navigation (e.g. page-initiated `history.back()`
+// restoring from WKWebView BFCache without firing `ShouldAllowResponse`) to a
+// safety-list-blocked destination is cancelled at `ShouldAllowRequest` time.
+TEST_F(ActorEngineOriginGatingTest,
+       ForwardBackNavigation_BlockedBySafetyListAtRequestTime) {
+  const std::string mock_rules_json = R"json({
+    "navigation_blocked": [
+      {"from": "https://safe.com", "to": "https://malicious.com"}
+    ]
+  })json";
+  actor::SetSafetyListsForTesting(actor::SafetyListManager::GetInstance(),
+                                  mock_rules_json);
+
+  ControlledTab tab = AddControlledTab(GURL("https://safe.com"));
+
+  NSURLRequest* request = [NSURLRequest
+      requestWithURL:[NSURL URLWithString:@"https://malicious.com"]];
+  const web::WebStatePolicyDecider::RequestInfo request_info(
+      ui::PageTransitionFromInt(
+          ui::PageTransition::PAGE_TRANSITION_LINK |
+          ui::PageTransition::PAGE_TRANSITION_FORWARD_BACK),
+      /*target_frame_is_main=*/true,
+      /*target_frame_is_cross_origin=*/false,
+      /*target_window_is_cross_origin=*/false,
+      /*is_user_initiated=*/false,
+      /*user_tapped_recently=*/false);
+
+  base::test::TestFuture<web::WebStatePolicyDecider::PolicyDecision>
+      decision_future;
+  tab.web_state->ShouldAllowRequest(request, request_info,
+                                    decision_future.GetCallback());
+
+  EXPECT_TRUE(decision_future.Get().ShouldCancelNavigation());
+}
+
 // Test that an implicit navigation (e.g. link click) to an allowed destination
 // is permitted by origin gating and does not stop the ActorTask.
 TEST_F(ActorEngineOriginGatingTest,
@@ -1731,13 +1778,10 @@ TEST_F(ActorEngineOriginGatingTest, BlocksUrlBlockedByEnterprisePolicy) {
   policy_checker.SetDefaultUrlBlockReason(
       EnterprisePolicyUrlBlockReason::kExplicitlyBlocked);
 
-  ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
-                 /*allow_incognito_web_states=*/false, journal_.get(),
-                 tool_factory_.get(), profile_context_resolver_.get(),
-                 BrowserListFactory::GetForProfile(profile_.get()),
-                 policy_checker.GetWeakPtr(), base::DoNothing());
+  std::unique_ptr<ActorTask> task =
+      CreateTask(ActorTaskId(2), "Policy Task", policy_checker.GetWeakPtr());
   origin_gating::OriginGatingChecker* checker =
-      task.engine().GetOriginGatingChecker();
+      task->engine().GetOriginGatingChecker();
   ASSERT_NE(checker, nullptr);
 
   base::test::TestFuture<std::unique_ptr<origin_gating::GatingDecisionContext>,
@@ -1772,13 +1816,10 @@ TEST_F(ActorEngineOriginGatingTest,
   policy_checker.SetDefaultUrlBlockReason(
       EnterprisePolicyUrlBlockReason::kExplicitlyAllowed);
 
-  ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
-                 /*allow_incognito_web_states=*/false, journal_.get(),
-                 tool_factory_.get(), profile_context_resolver_.get(),
-                 BrowserListFactory::GetForProfile(profile_.get()),
-                 policy_checker.GetWeakPtr(), base::DoNothing());
+  std::unique_ptr<ActorTask> task =
+      CreateTask(ActorTaskId(2), "Policy Task", policy_checker.GetWeakPtr());
   origin_gating::OriginGatingChecker* checker =
-      task.engine().GetOriginGatingChecker();
+      task->engine().GetOriginGatingChecker();
   ASSERT_NE(checker, nullptr);
 
   base::test::TestFuture<std::unique_ptr<origin_gating::GatingDecisionContext>,
@@ -2811,13 +2852,10 @@ TEST_F(ActorEngineOriginGatingTest,
   policy_checker.SetDefaultUrlBlockReason(
       EnterprisePolicyUrlBlockReason::kExplicitlyAllowed);
 
-  ActorTask task(ActorTaskId(2), "Policy Task", TestSource(),
-                 /*allow_incognito_web_states=*/false, journal_.get(),
-                 tool_factory_.get(), profile_context_resolver_.get(),
-                 BrowserListFactory::GetForProfile(profile_.get()),
-                 policy_checker.GetWeakPtr(), base::DoNothing());
+  std::unique_ptr<ActorTask> task =
+      CreateTask(ActorTaskId(2), "Policy Task", policy_checker.GetWeakPtr());
   origin_gating::OriginGatingChecker* checker =
-      task.engine().GetOriginGatingChecker();
+      task->engine().GetOriginGatingChecker();
   ASSERT_NE(checker, nullptr);
 
   // Even when the origin is also user-confirmed in the cache, a dangerous MIME
@@ -3554,6 +3592,50 @@ TEST_F(ActorEngineFollowupTest, FollowupPageActionBlockedByOriginGating) {
   EXPECT_EQ(results[0].tool_result.code(),
             mojom::ActionResultCode::kUrlBlocked);
   EXPECT_TRUE(results[0].tool_result.requires_page_stabilization());
+  EXPECT_EQ(GetState(), ActorEngine::State::kFailed);
+}
+
+// Tests that a follow-up takeover result replaces the parent result, clears
+// `requires_page_stabilization`, preserves takeover/fallback data, fails the
+// engine, and aborts remaining top-level actions.
+TEST_F(ActorEngineFollowupTest,
+       FollowupTakeoverOverwritesParentClearsStabilizationAndAbortsSequence) {
+  const web::WebStateID action_0 = web::WebStateID::NewUnique();
+  const web::WebStateID followup_1 = web::WebStateID::NewUnique();
+  const web::WebStateID action_1 = web::WebStateID::NewUnique();
+
+  std::vector<std::unique_ptr<ActorToolRequest>> actions;
+  actions.push_back(MakeSuccessfulActorToolRequest(action_0));
+  actions.push_back(MakeSuccessfulActorToolRequest(action_1));
+
+  base::test::TestFuture<std::vector<ActionResult>> future;
+  engine_->Act(std::move(actions), future.GetCallback());
+
+  ASSERT_NO_FATAL_FAILURE(
+      ExecuteNextTool(ToolExecutionResult(mojom::ActionResultCode::kOk,
+                                          /*requires_page_stabilization=*/true,
+                                          "parent message"),
+                      base::BindLambdaForTesting([&]() {
+                        hooks_.tool_delegate->EnqueueFollowupAction(
+                            MakeSuccessfulActorToolRequest(followup_1));
+                      })));
+  ASSERT_NO_FATAL_FAILURE(ExecuteNextTool(ToolExecutionResult::Takeover(
+      mojom::ActionResultCode::kArgumentsInvalid)));
+
+  std::vector<ActionResult> results = future.Take();
+
+  EXPECT_EQ(hooks_.executed_action_ids,
+            (std::vector<web::WebStateID>{action_0, followup_1}));
+  ASSERT_EQ(results.size(), 1U);
+  EXPECT_EQ(results[0].tool_result.code(),
+            mojom::ActionResultCode::kTaskPaused);
+  EXPECT_EQ(results[0].tool_result.message(), std::nullopt);
+  EXPECT_FALSE(results[0].tool_result.requires_page_stabilization());
+  ASSERT_TRUE(results[0].tool_result.requests_takeover());
+  ToolExecutionResult fallback =
+      results[0].tool_result.TakeoverFallbackResult();
+  EXPECT_EQ(fallback.code(), mojom::ActionResultCode::kArgumentsInvalid);
+  EXPECT_FALSE(fallback.requests_takeover());
   EXPECT_EQ(GetState(), ActorEngine::State::kFailed);
 }
 }  // namespace actor

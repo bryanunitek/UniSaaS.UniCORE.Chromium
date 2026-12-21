@@ -14,8 +14,9 @@ import type {SelectedRegion} from 'chrome-untrusted://lens-overlay/selection_ove
 import {GestureState} from 'chrome-untrusted://lens-overlay/selection_utils.js';
 import {loadTimeData} from 'chrome-untrusted://resources/js/load_time_data.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
+import {microtasksFinished} from 'chrome-untrusted://webui-test/test_util.js';
 
-import {flushTasks, waitAfterNextRender} from '../utils/polymer_test_util.js';
+import {waitAfterNextRender} from '../utils/render_utils.js';
 
 const TEST_WIDTH = 800;
 const TEST_HEIGHT = 500;
@@ -65,9 +66,6 @@ class FakeSelectionOverlayBaseHandler extends SelectionOverlayBaseHandler {
     this.clearAllCallbacks.push(callback);
     return this.clearAllCallbacks.length - 1;
   }
-  addNotifyResultsPanelOpenedListener(_callback: () => void): number {
-    return -1;
-  }
   addSetPostRegionSelectionListener(callback: (region: RectF) => void): number {
     this.setPostRegionCallbacks.push(callback);
     return this.setPostRegionCallbacks.length - 1;
@@ -111,7 +109,7 @@ suite('LineSelection', () => {
     document.body.appendChild(el);
     // Set after connecting to mirror Lit property binding timing.
     el.lineSelectionForTouchEnabled = lineSelectionForTouchEnabled;
-    await waitAfterNextRender(el);
+    await waitAfterNextRender();
     return el;
   }
 
@@ -181,7 +179,7 @@ suite('LineSelection', () => {
     postSelectionRenderer.style.width = `${TEST_WIDTH}px`;
     postSelectionRenderer.style.height = `${TEST_HEIGHT}px`;
     document.body.appendChild(postSelectionRenderer);
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
   });
 
   test('LineSelectionEnabled_TriggersPolylineSelection', () => {
@@ -299,14 +297,14 @@ suite('LineSelection', () => {
     ];
 
     fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
-    postSelectionRenderer.set('activeRegionId', 'region-a');
-    await flushTasks();
-    await waitAfterNextRender(postSelectionRenderer);
+    postSelectionRenderer.activeRegionId = 'region-a';
+    await microtasksFinished();
+    await waitAfterNextRender();
 
     // Verify static region cutout for poly-static is rendered with has-polyline
     // attribute set
     const staticPolylineRegion =
-        postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+        postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
             '.static-region[data-id="region-poly-static"]');
     assertTrue(!!staticPolylineRegion);
     assertTrue(staticPolylineRegion.hasAttribute('has-polyline'));
@@ -351,8 +349,10 @@ suite('LineSelection', () => {
     // With lineSelection enabled, cancelling without an active region drag
     // (e.g. pointercancel during post-selection resize) preserves has-selected.
     runDrag(regionSelection, 'mouse');
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
     regionSelection.cancelGesture();
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
 
     // With only lineSelectionForTouchEnabled:
@@ -360,10 +360,12 @@ suite('LineSelection', () => {
     regionSelection = await createRegionSelection(
         {lineSelection: false, lineSelectionForTouchEnabled: true});
     runDrag(regionSelection, 'touch');
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
 
     // Idle cancel preserves has-selected.
     regionSelection.cancelGesture();
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
 
     // Cancelling an in-flight touch polyline drag preserves has-selected.
@@ -375,8 +377,10 @@ suite('LineSelection', () => {
       clientY: 100,
       pointerType: 'touch',
     });
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
     regionSelection.cancelGesture();
+    await microtasksFinished();
     assertTrue(regionSelection.hasAttribute('has-selected'));
 
     // Starting and cancelling a rectangular mouse drag clears has-selected.
@@ -388,8 +392,10 @@ suite('LineSelection', () => {
       clientY: 100,
       pointerType: 'mouse',
     });
+    await microtasksFinished();
     assertFalse(regionSelection.hasAttribute('has-selected'));
     regionSelection.cancelGesture();
+    await microtasksFinished();
     assertFalse(regionSelection.hasAttribute('has-selected'));
   });
 

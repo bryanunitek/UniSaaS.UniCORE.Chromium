@@ -21,8 +21,6 @@ enum ChromeInsetsMetric {
   INSETS_OMNIBOX_PILL_BUTTON,
   // Padding used in an page info hover button.
   INSETS_PAGE_INFO_HOVER_BUTTON,
-  // Margins for the avatars in the Recent Activity dialog.
-  INSETS_RECENT_ACTIVITY_IMAGE_MARGIN,
   // Margins for the contents inside in the Task Manager.
   INSETS_TASK_MANAGER,
   // Padding used in the page info footer button.
@@ -50,10 +48,6 @@ enum ChromeInsetsMetric {
 enum ChromeDistanceMetric {
   // Default minimum width of a button.
   DISTANCE_BUTTON_MINIMUM_WIDTH = views::VIEWS_DISTANCE_END,
-  // Size of the Collaboration Messaging fallback icon padding.
-  DISTANCE_COLLABORATION_MESSAGING_AVATAR_FALLBACK_ICON_PADDING,
-  // Size of the Collaboration Messaging fallback icon border.
-  DISTANCE_COLLABORATION_MESSAGING_AVATAR_FALLBACK_ICON_BORDER_SIZE,
   // Vertical spacing at the beginning and end of a content list (a vertical
   // stack of composite views that behaves like a menu) containing one item.
   DISTANCE_CONTENT_LIST_VERTICAL_SINGLE,
@@ -171,26 +165,6 @@ enum ChromeDistanceMetric {
   // Minimum distance between the horizontal edges of the toast and the browser
   // window. Relevant if the toast is wide relative to the browser.
   DISTANCE_TOAST_BUBBLE_BROWSER_WINDOW_MARGIN,
-  // Size to resize avatars to in the Recent Activity dialog.
-  DISTANCE_RECENT_ACTIVITY_AVATAR_SIZE,
-  // Size to use for avatar fallback icon in the Recent Activity dialog.
-  DISTANCE_RECENT_ACTIVITY_AVATAR_FALLBACK_SIZE,
-  // Size to use for the margin between Recent Activity containers.
-  DISTANCE_RECENT_ACTIVITY_CONTAINER_VERTICAL_MARGIN,
-  // Additional margin for leading and trailing rows within the Recent
-  // Activity dialog.
-  DISTANCE_RECENT_ACTIVITY_CONTAINER_VERTICAL_PADDING,
-  // Width of the empty border around favicon containers in the Recent Activity
-  // dialog.
-  DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_BORDER_WIDTH,
-  // Distance to offset favicon containers from the avatar in the Recent
-  // Activity dialog.
-  DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_OFFSET_FROM_AVATAR,
-  // Width of the padding inside favicon containers in the Recent Activity
-  // dialog.
-  DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_PADDING,
-  // Vertical padding for rows within the Recent Activity dialog.
-  DISTANCE_RECENT_ACTIVITY_ROW_VERTICAL_PADDING,
   // Distance between the avatar icon and the email in the account info row.
   DISTANCE_ACCOUNT_INFO_ROW_AVATAR_EMAIL,
   // Vertical spacing between a textfield and an account card, usually
@@ -204,19 +178,17 @@ enum ChromeDistanceMetric {
   DISTANCE_INFOBAR_BUTTON_HORIZONTAL_PADDING,
   // Size of vector icons in the Action App Menu.
   DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE,
-  // Size of vector icons in notification items in the Action App
-  // Menu.
-  DISTANCE_ACTION_APP_MENU_NOTIFICATION_ICON_SIZE,
   // Full height of a Action App Menu item row.
   DISTANCE_ACTION_APP_MENU_FULL_ITEM_HEIGHT,
   // Height of a medium Action App Menu item row (e.g.
   // Notifications).
   DISTANCE_ACTION_APP_MENU_MEDIUM_ITEM_HEIGHT,
-  // Height of a large Action App Menu item row (e.g. App Info).
+  // Height of a large Action App Menu item row (e.g. App Info, Zoom).
   DISTANCE_ACTION_APP_MENU_LARGE_ITEM_HEIGHT,
-  // Height of an extra-large Action App Menu item row (e.g. Zoom).
+  // Height of an extra-large Action App Menu item row (e.g. Profile).
   DISTANCE_ACTION_APP_MENU_EXTRA_LARGE_ITEM_HEIGHT,
-  // Height of an expanded Action App Menu item row (e.g. Profile).
+  // Height of an expanded Action App Menu item row (e.g. two-line search
+  // results).
   DISTANCE_ACTION_APP_MENU_EXPANDED_ITEM_HEIGHT,
   // Width of a entry in the Action App Menu.
   DISTANCE_ACTION_APP_MENU_BLOCK_ENTRY_WIDTH,
@@ -279,13 +251,8 @@ enum ChromeShapeContextTokens : views::ShapeContextToken {
       views::ShapeContextTokens::kShapeContextTokenEnd,
   // The corner radius for the side panel content.
   kSidePanelContentRadius,
-  // Size to use for the radius of activity containers in the Recent
-  // Activity dialog.
-  kRecentActivityContainerRadius,
   // Rounded corner radius for infoboxes in the FFR dialog.
   kFeatureFirstRunInfoBoxRoundedBorderRadius,
-  // Size to use for favicon containers in the Recent Activity dialog.
-  kRecentActivityFaviconContainerRadius,
   // Corner radius for Action App Menu section container cards.
   kActionAppMenuContainerCornerRadius,
   // Rounded corner radius for a block entry button.

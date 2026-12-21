@@ -12,10 +12,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/scoped_temp_file.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/location.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
@@ -31,7 +33,12 @@
 #include "base/test/test_future.h"
 #include "base/thread_annotations.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/values.h"
+#include "build/blink_buildflags.h"
+#include "build/build_config.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "services/on_device_model/fake/fake_chrome_ml_api.h"
@@ -40,6 +47,8 @@
 #include "services/on_device_model/ml/chrome_ml_api.h"
 #include "services/on_device_model/ml/chrome_ml_types.h"
 #include "services/on_device_model/ml/gpu_blocklist.h"
+#include "services/on_device_model/ml/on_device_model_executor.h"
+#include "services/on_device_model/ml/performance_class.h"
 #include "services/on_device_model/on_device_model_mojom_impl.h"
 #include "services/on_device_model/public/cpp/features.h"
 #include "services/on_device_model/public/cpp/model_assets.h"
@@ -51,6 +60,11 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
+
+#if BUILDFLAG(USE_BLINK)
+#include "gpu/config/gpu_info.h"
+#include "ui/gl/buildflags.h"
+#endif
 
 namespace on_device_model {
 namespace {
@@ -163,6 +177,17 @@ mojom::InputPiecePtr MakeMojomToolDeclarationPiece(
     base::DictValue input_schema = base::DictValue()) {
   return mojom::InputPiece::NewToolDeclaration(mojom::ToolDeclaration::New(
       std::move(name), std::move(description), std::move(input_schema)));
+}
+
+ml::ToolResponse MakeToolResponse(
+    std::string call_id,
+    std::string name,
+    std::string result_json = R"({"output":"42"})") {
+  ml::ToolResponse response;
+  response.call_id = std::move(call_id);
+  response.name = std::move(name);
+  response.result_json = std::move(result_json);
+  return response;
 }
 
 mojom::InputPiecePtr MakeInvalidToolResponseInputPiece() {
@@ -2924,6 +2949,307 @@ TEST_F(OnDeviceModelServiceTest, InvalidMixedToolCallChunkDropsTextAndThought) {
   }
 }
 
+TEST_F(OnDeviceModelServiceTest, RejectUnmatchedToolResponseCallId) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  SetupToolSession(*model, session);
+
+  TestResponseHolder response1;
+  session->Generate(mojom::GenerateOptions::New(), response1.BindRemote());
+  response1.WaitForCompletion();
+  ASSERT_TRUE(response1.complete());
+  ASSERT_TRUE(response1.has_tool_calls());
+
+  ContextClientWaiter bad_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse,
+                 MakeToolResponse("wrong_call_id", fake_ml::kFakeToolName,
+                                  R"({"output":"spoofed"})"),
+                 ml::Token::kEnd}),
+      bad_client.BindRemote());
+  EXPECT_TRUE(bad_client.WaitForDisconnect());
+  EXPECT_FALSE(bad_client.IsComplete());
+
+  TestResponseHolder blocked;
+  session->Generate(mojom::GenerateOptions::New(), blocked.BindRemote());
+  blocked.WaitForCompletion();
+  EXPECT_TRUE(blocked.disconnected());
+  EXPECT_FALSE(blocked.complete());
+
+  ContextClientWaiter good_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse,
+                 MakeToolResponse(fake_ml::kFakeToolCallId,
+                                  fake_ml::kFakeToolName, R"({"output":"42"})"),
+                 ml::Token::kEnd}),
+      good_client.BindRemote());
+  good_client.WaitForCompletion();
+  EXPECT_TRUE(good_client.IsComplete());
+
+  TestResponseHolder response2;
+  session->Generate(mojom::GenerateOptions::New(), response2.BindRemote());
+  response2.WaitForCompletion();
+  EXPECT_TRUE(response2.complete());
+  EXPECT_THAT(response2.responses(),
+              testing::Not(testing::Contains(testing::HasSubstr("spoofed"))));
+  EXPECT_THAT(response2.responses(),
+              testing::Contains(testing::HasSubstr("42")));
+}
+
+TEST_F(OnDeviceModelServiceTest, RejectToolResponseWithMismatchedName) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  SetupToolSession(*model, session);
+
+  TestResponseHolder response1;
+  session->Generate(mojom::GenerateOptions::New(), response1.BindRemote());
+  response1.WaitForCompletion();
+  ASSERT_TRUE(response1.complete());
+  ASSERT_TRUE(response1.has_tool_calls());
+
+  ContextClientWaiter bad_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse,
+                 MakeToolResponse(fake_ml::kFakeToolCallId, "other_tool",
+                                  R"({"output":"spoofed"})"),
+                 ml::Token::kEnd}),
+      bad_client.BindRemote());
+  EXPECT_TRUE(bad_client.WaitForDisconnect());
+  EXPECT_FALSE(bad_client.IsComplete());
+
+  TestResponseHolder blocked;
+  session->Generate(mojom::GenerateOptions::New(), blocked.BindRemote());
+  blocked.WaitForCompletion();
+  EXPECT_TRUE(blocked.disconnected());
+  EXPECT_FALSE(blocked.complete());
+
+  ContextClientWaiter good_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse,
+                 MakeToolResponse(fake_ml::kFakeToolCallId,
+                                  fake_ml::kFakeToolName, R"({"output":"42"})"),
+                 ml::Token::kEnd}),
+      good_client.BindRemote());
+  good_client.WaitForCompletion();
+  EXPECT_TRUE(good_client.IsComplete());
+
+  TestResponseHolder response2;
+  session->Generate(mojom::GenerateOptions::New(), response2.BindRemote());
+  response2.WaitForCompletion();
+  EXPECT_TRUE(response2.complete());
+  EXPECT_THAT(response2.responses(),
+              testing::Not(testing::Contains(testing::HasSubstr("spoofed"))));
+}
+
+TEST_F(OnDeviceModelServiceTest, RequireAllPendingToolResponsesAcrossAppends) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  model->StartSession(session.BindNewPipeAndPassReceiver(), nullptr);
+  session->Append(MakeInput({ml::Token::kSystem, MakeToolDeclaration("tool_a"),
+                             MakeToolDeclaration("tool_b"), ml::Token::kEnd}),
+                  {});
+
+  {
+    fake_ml::ScopedFakeToolCalls override({{
+        fake_ml::FakeToolCall("call_a", "tool_a"),
+        fake_ml::FakeToolCall("call_b", "tool_b"),
+    }});
+    TestResponseHolder response1;
+    session->Generate(mojom::GenerateOptions::New(), response1.BindRemote());
+    response1.WaitForCompletion();
+    ASSERT_TRUE(response1.complete());
+    ASSERT_EQ(response1.tool_calls().size(), 2u);
+  }
+
+  // Answering only one of two pending calls succeeds, but Generate() stays
+  // blocked until the second call is also answered.
+  ContextClientWaiter first_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_a", "tool_a"),
+                 ml::Token::kEnd}),
+      first_client.BindRemote());
+  first_client.WaitForCompletion();
+  EXPECT_TRUE(first_client.IsComplete());
+
+  TestResponseHolder blocked1;
+  session->Generate(mojom::GenerateOptions::New(), blocked1.BindRemote());
+  blocked1.WaitForCompletion();
+  EXPECT_TRUE(blocked1.disconnected());
+  EXPECT_FALSE(blocked1.complete());
+
+  // Re-sending the already-answered call_id is rejected and does not unblock.
+  ContextClientWaiter dup_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_a", "tool_a"),
+                 ml::Token::kEnd}),
+      dup_client.BindRemote());
+  EXPECT_TRUE(dup_client.WaitForDisconnect());
+  EXPECT_FALSE(dup_client.IsComplete());
+
+  TestResponseHolder blocked2;
+  session->Generate(mojom::GenerateOptions::New(), blocked2.BindRemote());
+  blocked2.WaitForCompletion();
+  EXPECT_TRUE(blocked2.disconnected());
+  EXPECT_FALSE(blocked2.complete());
+
+  ContextClientWaiter second_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_b", "tool_b"),
+                 ml::Token::kEnd}),
+      second_client.BindRemote());
+  second_client.WaitForCompletion();
+  EXPECT_TRUE(second_client.IsComplete());
+
+  fake_ml::ScopedFakeToolCalls next_override(
+      {{fake_ml::FakeToolCall("call_c", "tool_a")}});
+  TestResponseHolder response2;
+  session->Generate(mojom::GenerateOptions::New(), response2.BindRemote());
+  response2.WaitForCompletion();
+  EXPECT_TRUE(response2.complete());
+}
+
+TEST_F(OnDeviceModelServiceTest,
+       RejectDuplicateAndMixedInvalidToolResponsesAtomically) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  model->StartSession(session.BindNewPipeAndPassReceiver(), nullptr);
+  session->Append(MakeInput({ml::Token::kSystem, MakeToolDeclaration("tool_a"),
+                             MakeToolDeclaration("tool_b"), ml::Token::kEnd}),
+                  {});
+
+  {
+    fake_ml::ScopedFakeToolCalls override({
+        {fake_ml::FakeToolCall("call_a", "tool_a")},
+        {fake_ml::FakeToolCall("call_b", "tool_b")},
+    });
+    TestResponseHolder response1;
+    session->Generate(mojom::GenerateOptions::New(), response1.BindRemote());
+    response1.WaitForCompletion();
+    ASSERT_TRUE(response1.complete());
+    ASSERT_EQ(response1.tool_calls().size(), 2u);
+  }
+
+  // Duplicate call_id within a single Append() is rejected atomically.
+  ContextClientWaiter dup_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_a", "tool_a"),
+                 MakeToolResponse("call_a", "tool_a"), ml::Token::kEnd}),
+      dup_client.BindRemote());
+  EXPECT_TRUE(dup_client.WaitForDisconnect());
+  EXPECT_FALSE(dup_client.IsComplete());
+
+  // Mixed valid + unknown call_id within a single Append() is also rejected
+  // atomically without consuming `call_a`.
+  ContextClientWaiter mixed_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_a", "tool_a"),
+                 MakeToolResponse("unknown_id", "tool_b"), ml::Token::kEnd}),
+      mixed_client.BindRemote());
+  EXPECT_TRUE(mixed_client.WaitForDisconnect());
+  EXPECT_FALSE(mixed_client.IsComplete());
+
+  // Supplying both remaining responses out of order in one Append() succeeds.
+  ContextClientWaiter good_client;
+  session->Append(
+      MakeInput({ml::Token::kToolResponse, MakeToolResponse("call_b", "tool_b"),
+                 MakeToolResponse("call_a", "tool_a"), ml::Token::kEnd}),
+      good_client.BindRemote());
+  good_client.WaitForCompletion();
+  EXPECT_TRUE(good_client.IsComplete());
+
+  fake_ml::ScopedFakeToolCalls next_override(
+      {{fake_ml::FakeToolCall("call_c", "tool_a")}});
+  TestResponseHolder response2;
+  session->Generate(mojom::GenerateOptions::New(), response2.BindRemote());
+  response2.WaitForCompletion();
+  EXPECT_TRUE(response2.complete());
+}
+
+TEST_F(OnDeviceModelServiceTest, PendingToolCallsIsolatedAcrossClone) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  SetupToolSession(*model, session);
+
+  TestResponseHolder response1;
+  session->Generate(mojom::GenerateOptions::New(), response1.BindRemote());
+  response1.WaitForCompletion();
+  ASSERT_TRUE(response1.complete());
+  ASSERT_TRUE(response1.has_tool_calls());
+
+  mojo::Remote<mojom::Session> cloned;
+  session->Clone(cloned.BindNewPipeAndPassReceiver());
+
+  // Satisfying the pending call on the original session does not unblock clone.
+  ContextClientWaiter orig_client;
+  session->Append(MakeInput({ml::Token::kToolResponse,
+                             MakeToolResponse(fake_ml::kFakeToolCallId,
+                                              fake_ml::kFakeToolName),
+                             ml::Token::kEnd}),
+                  orig_client.BindRemote());
+  orig_client.WaitForCompletion();
+
+  TestResponseHolder orig_response;
+  session->Generate(mojom::GenerateOptions::New(), orig_response.BindRemote());
+  orig_response.WaitForCompletion();
+  EXPECT_TRUE(orig_response.complete());
+
+  TestResponseHolder cloned_blocked;
+  cloned->Generate(mojom::GenerateOptions::New(), cloned_blocked.BindRemote());
+  cloned_blocked.WaitForCompletion();
+  EXPECT_TRUE(cloned_blocked.disconnected());
+  EXPECT_FALSE(cloned_blocked.complete());
+
+  ContextClientWaiter cloned_bad_client;
+  cloned->Append(
+      MakeInput({ml::Token::kToolResponse,
+                 MakeToolResponse("wrong_id", fake_ml::kFakeToolName),
+                 ml::Token::kEnd}),
+      cloned_bad_client.BindRemote());
+  EXPECT_TRUE(cloned_bad_client.WaitForDisconnect());
+  EXPECT_FALSE(cloned_bad_client.IsComplete());
+
+  ContextClientWaiter cloned_good_client;
+  cloned->Append(MakeInput({ml::Token::kToolResponse,
+                            MakeToolResponse(fake_ml::kFakeToolCallId,
+                                             fake_ml::kFakeToolName),
+                            ml::Token::kEnd}),
+                 cloned_good_client.BindRemote());
+  cloned_good_client.WaitForCompletion();
+
+  TestResponseHolder cloned_response;
+  cloned->Generate(mojom::GenerateOptions::New(), cloned_response.BindRemote());
+  cloned_response.WaitForCompletion();
+  EXPECT_TRUE(cloned_response.complete());
+}
+
+TEST_F(OnDeviceModelServiceTest,
+       AllowToolResponseHistoryReplayWhenNoCallsPending) {
+  auto model = LoadModel();
+
+  mojo::Remote<mojom::Session> session;
+  SetupToolSession(*model, session);
+
+  ContextClientWaiter client;
+  session->Append(
+      MakeInput({ml::Token::kModel, MakeToolCall(), ml::Token::kEnd,
+                 ml::Token::kToolResponse,
+                 MakeToolResponse("historical_call", fake_ml::kFakeToolName),
+                 ml::Token::kEnd}),
+      client.BindRemote());
+  client.WaitForCompletion();
+  EXPECT_TRUE(client.IsComplete());
+
+  TestResponseHolder response;
+  session->Generate(mojom::GenerateOptions::New(), response.BindRemote());
+  response.WaitForCompletion();
+  EXPECT_TRUE(response.complete());
+}
+
 #if defined(ENABLE_ON_DEVICE_CONSTRAINTS)
 TEST_F(OnDeviceModelServiceTest, JSONSchemaConstraint) {
   auto model = LoadModel();
@@ -3371,23 +3697,104 @@ TEST_F(OnDeviceModelServiceTest, AsrStreamInitializationFailure) {
   EXPECT_THAT(response.responses(), ElementsAre("test"));
 }
 
-TEST_F(OnDeviceModelServiceTest, GenerateWithThinking) {
-  auto model = LoadModel();
+mojo::Remote<mojom::Session> StartSessionForThinkingTest(
+    mojom::OnDeviceModel& model,
+    mojom::SessionParamsPtr params,
+    mojom::AppendOptionsPtr input) {
   mojo::Remote<mojom::Session> session;
-  model->StartSession(session.BindNewPipeAndPassReceiver(), nullptr);
-  session->Append(MakeInput("solve"), {});
+  model.StartSession(session.BindNewPipeAndPassReceiver(), std::move(params));
+  session->Append(std::move(input), {});
+  return session;
+}
 
+uint32_t GenerateWithThinkingAndVerify(
+    mojo::Remote<mojom::Session>& session,
+    bool request_enable_thinking,
+    uint32_t request_budget,
+    fake_ml::CapturedGenerateOptions expected_captured,
+    const std::vector<std::string>& expected_thoughts) {
+  fake_ml::ResetLastGenerateOptionsForTesting();
   TestResponseHolder response;
   auto options = mojom::GenerateOptions::New();
-  options->enable_thinking = true;
-  options->thinking_token_budget = 512;
+  options->enable_thinking = request_enable_thinking;
+  options->thinking_token_budget = request_budget;
   session->Generate(std::move(options), response.BindRemote());
   response.WaitForCompletion();
 
-  EXPECT_THAT(response.thoughts(), ElementsAre("Thinking (budget=512)"));
+  EXPECT_TRUE(response.complete());
+  EXPECT_EQ(response.thoughts(), expected_thoughts);
   EXPECT_THAT(response.responses(), ElementsAre("solve"));
+  EXPECT_EQ(fake_ml::GetLastGenerateOptionsForTesting(), expected_captured);
+  return response.output_token_count();
+}
+
+TEST_F(OnDeviceModelServiceTest, GenerateWithThinking) {
+  auto model = LoadModel();
+  auto params = mojom::SessionParams::New();
+  params->capabilities.Put(CapabilityFlags::kThinking);
+  auto session = StartSessionForThinkingTest(*model, std::move(params),
+                                             MakeInput("solve"));
+
   // 1 visible text chunk + 1 EOS token; the thought chunk is excluded.
-  EXPECT_EQ(response.output_token_count(), 2u);
+  EXPECT_EQ(GenerateWithThinkingAndVerify(session,
+                                          /*request_enable_thinking=*/true,
+                                          /*request_budget=*/512u,
+                                          {.session_enable_thinking = true,
+                                           .enable_thinking = true,
+                                           .thinking_token_budget = 512u},
+                                          {"Thinking (budget=512)"}),
+            2u);
+}
+
+TEST_F(OnDeviceModelServiceTest, ClonePreservesThinking) {
+  auto model = LoadModel();
+  auto params = mojom::SessionParams::New();
+  params->capabilities.Put(CapabilityFlags::kThinking);
+  auto session = StartSessionForThinkingTest(*model, std::move(params),
+                                             MakeInput("solve"));
+
+  mojo::Remote<mojom::Session> cloned_session;
+  session->Clone(cloned_session.BindNewPipeAndPassReceiver());
+  GenerateWithThinkingAndVerify(cloned_session,
+                                /*request_enable_thinking=*/true,
+                                /*request_budget=*/256u,
+                                {.session_enable_thinking = true,
+                                 .enable_thinking = true,
+                                 .thinking_token_budget = 256u},
+                                {"Thinking (budget=256)"});
+}
+
+TEST_F(OnDeviceModelServiceTest, GenerateWithThinkingDisabledPerCall) {
+  auto model = LoadModel();
+  auto params = mojom::SessionParams::New();
+  params->capabilities.Put(CapabilityFlags::kThinking);
+  auto session = StartSessionForThinkingTest(*model, std::move(params),
+                                             MakeInput("solve"));
+
+  // Passing a non-zero budget with `enable_thinking=false` clears the budget
+  // in `SessionAccessor::GenerateInternal()` and emits no thoughts.
+  GenerateWithThinkingAndVerify(session, /*request_enable_thinking=*/false,
+                                /*request_budget=*/256u,
+                                {.session_enable_thinking = true,
+                                 .enable_thinking = false,
+                                 .thinking_token_budget = 0u},
+                                {});
+}
+
+TEST_F(OnDeviceModelServiceTest, GenerateWithoutThinkingCapabilityClamps) {
+  auto model = LoadModel();
+  for (bool use_null_params : {false, true}) {
+    SCOPED_TRACE(testing::Message() << "use_null_params=" << use_null_params);
+    auto session = StartSessionForThinkingTest(
+        *model, use_null_params ? nullptr : mojom::SessionParams::New(),
+        MakeInput("solve"));
+    GenerateWithThinkingAndVerify(session, /*request_enable_thinking=*/true,
+                                  /*request_budget=*/512u,
+                                  {.session_enable_thinking = false,
+                                   .enable_thinking = false,
+                                   .thinking_token_budget = 0u},
+                                  {});
+  }
 }
 
 TEST_F(OnDeviceModelServiceTest, AsrStreamSpeculativeDecodingDefaultDisabled) {
@@ -3603,6 +4010,279 @@ TEST_F(OnDeviceModelServiceTest, AsrStreamDecoderPrefillAloneEnabled) {
   EXPECT_EQ(options->decoder_prefill_backoff, 6);
   EXPECT_EQ(options->final_decoder_prefill_backoff, -2);
 }
+
+#if BUILDFLAG(USE_BLINK)
+TEST_F(OnDeviceModelServiceTest,
+       CanCreateDisconnectsWithSpecificGpuBlockedReasonWhenNotCpuCapable) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{features::kOnDeviceModelCpuBackend,
+                             features::kOnDeviceModelForceCpuBackend});
+
+  struct TestCase {
+    ml::GpuBlockedReason gpu_blocked_reason;
+    ServiceDisconnectReason expected_disconnect_reason;
+  };
+  const TestCase kTestCases[] = {
+      {ml::GpuBlockedReason::kBlocklisted,
+       ServiceDisconnectReason::kGpuBlocked},
+      {ml::GpuBlockedReason::kBlocklistedForCpuAdapter,
+       ServiceDisconnectReason::kGpuBlockedCpuAdapter},
+      {ml::GpuBlockedReason::kGpuConfigError,
+       ServiceDisconnectReason::kGpuConfigError},
+  };
+
+  for (const TestCase& test_case : kTestCases) {
+    base::HistogramTester histogram_tester;
+    ml::DeviceInfo device_info;
+    device_info.gpu_blocked_reason = test_case.gpu_blocked_reason;
+
+    ServiceClient client(base::BindLambdaForTesting(
+        [device_info](
+            mojo::PendingReceiver<mojom::OnDeviceModelService> receiver) {
+          auto backend = base::MakeRefCounted<ml::BackendImpl>(
+              fake_ml::GetFakeChromeML(),
+              base::BindLambdaForTesting(
+                  [device_info](const ml::ChromeML&, bool) {
+                    return device_info;
+                  }));
+          EXPECT_EQ(OnDeviceModelService::Create(std::move(receiver),
+                                                 std::move(backend)),
+                    nullptr);
+        }));
+    base::test::TestFuture<ServiceDisconnectReason> disconnect_future;
+    base::CallbackListSubscription disconnect_subscription =
+        client.AddOnDisconnectCallback(
+            disconnect_future.GetRepeatingCallback());
+
+    base::test::TestFuture<ServiceDisconnectReason,
+                           mojom::DevicePerformanceInfoPtr,
+                           mojom::DeviceInfoPtr>
+        info_future;
+    client.Get()->GetDeviceAndPerformanceInfo(
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::BindLambdaForTesting(
+                [&](mojom::DevicePerformanceInfoPtr perf_info,
+                    mojom::DeviceInfoPtr mojo_device_info) mutable {
+                  info_future.SetValue(client.last_disconnect_reason(),
+                                       std::move(perf_info),
+                                       std::move(mojo_device_info));
+                }),
+            nullptr, nullptr));
+
+    auto [reason_in_callback, perf_info, mojo_device_info] = info_future.Take();
+    EXPECT_EQ(reason_in_callback, test_case.expected_disconnect_reason);
+    EXPECT_FALSE(perf_info);
+    EXPECT_FALSE(mojo_device_info);
+    EXPECT_EQ(disconnect_future.Take(), test_case.expected_disconnect_reason);
+    EXPECT_EQ(client.last_disconnect_reason(),
+              test_case.expected_disconnect_reason);
+
+    histogram_tester.ExpectUniqueSample("OnDeviceModel.GpuBlockedReason",
+                                        test_case.gpu_blocked_reason, 1);
+  }
+}
+
+TEST_F(OnDeviceModelServiceTest,
+       ServiceClientResetsDisconnectReasonOnReconnect) {
+  int launch_count = 0;
+  std::unique_ptr<mojom::OnDeviceModelService> live_service;
+  ServiceClient client(base::BindLambdaForTesting(
+      [&](mojo::PendingReceiver<mojom::OnDeviceModelService> receiver) {
+        ++launch_count;
+        if (launch_count == 1) {
+          auto backend = base::MakeRefCounted<ml::BackendImpl>(nullptr);
+          EXPECT_EQ(OnDeviceModelService::Create(std::move(receiver),
+                                                 std::move(backend)),
+                    nullptr);
+          return;
+        }
+        auto backend = base::MakeRefCounted<ml::BackendImpl>(
+            fake_ml::GetFakeChromeML(),
+            base::BindLambdaForTesting([](const ml::ChromeML&, bool) {
+              ml::DeviceInfo device_info;
+              device_info.gpu_blocked_reason =
+                  ml::GpuBlockedReason::kNotBlocked;
+              return device_info;
+            }));
+        live_service = OnDeviceModelService::Create(std::move(receiver),
+                                                    std::move(backend));
+        ASSERT_TRUE(live_service);
+      }));
+  base::test::TestFuture<ServiceDisconnectReason> disconnect_future;
+  base::CallbackListSubscription disconnect_subscription =
+      client.AddOnDisconnectCallback(disconnect_future.GetRepeatingCallback());
+
+  // First launch fails with kFailedToLoadLibrary; pending reply callback
+  // observes the populated disconnect reason before unwinding.
+  base::test::TestFuture<ServiceDisconnectReason,
+                         mojom::DevicePerformanceInfoPtr, mojom::DeviceInfoPtr>
+      info_future;
+  client.Get()->GetDeviceAndPerformanceInfo(
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindLambdaForTesting(
+              [&](mojom::DevicePerformanceInfoPtr perf_info,
+                  mojom::DeviceInfoPtr mojo_device_info) mutable {
+                info_future.SetValue(client.last_disconnect_reason(),
+                                     std::move(perf_info),
+                                     std::move(mojo_device_info));
+              }),
+          nullptr, nullptr));
+  auto [reason_in_callback, perf_info, mojo_device_info] = info_future.Take();
+  EXPECT_EQ(reason_in_callback, ServiceDisconnectReason::kFailedToLoadLibrary);
+  EXPECT_FALSE(perf_info);
+  EXPECT_FALSE(mojo_device_info);
+  EXPECT_EQ(disconnect_future.Take(),
+            ServiceDisconnectReason::kFailedToLoadLibrary);
+  EXPECT_EQ(client.last_disconnect_reason(),
+            ServiceDisconnectReason::kFailedToLoadLibrary);
+
+  // Reconnecting via ServiceClient::Get() resets last_disconnect_reason() to
+  // kUnspecified while the new remote is bound.
+  client.Get().reset_on_idle_timeout(base::Minutes(1));
+  EXPECT_TRUE(client.is_bound());
+  EXPECT_EQ(client.last_disconnect_reason(),
+            ServiceDisconnectReason::kUnspecified);
+
+  // Dropping the bound service without a custom reason reports kUnspecified.
+  live_service.reset();
+  EXPECT_EQ(disconnect_future.Take(), ServiceDisconnectReason::kUnspecified);
+  EXPECT_EQ(client.last_disconnect_reason(),
+            ServiceDisconnectReason::kUnspecified);
+}
+
+TEST_F(OnDeviceModelServiceTest,
+       CanCreateSucceedsWithoutLoggingWhenCpuCapableAndGpuBlocked) {
+  base::test::ScopedFeatureList feature_list(
+      features::kOnDeviceModelForceCpuBackend);
+  base::HistogramTester histogram_tester;
+
+  ml::DeviceInfo blocked_device_info;
+  blocked_device_info.gpu_blocked_reason = ml::GpuBlockedReason::kBlocklisted;
+  auto backend = base::MakeRefCounted<ml::BackendImpl>(
+      fake_ml::GetFakeChromeML(),
+      base::BindLambdaForTesting(
+          [blocked_device_info](const ml::ChromeML&, bool log_histogram) {
+            if (log_histogram) {
+              ml::LogGpuBlocked(blocked_device_info.gpu_blocked_reason);
+            }
+            return blocked_device_info;
+          }));
+
+  mojo::Remote<mojom::OnDeviceModelService> remote;
+  auto service = OnDeviceModelService::Create(
+      remote.BindNewPipeAndPassReceiver(), backend);
+  ASSERT_TRUE(service);
+  histogram_tester.ExpectTotalCount("OnDeviceModel.GpuBlockedReason", 0);
+
+  auto [perf_info, device_info] = backend->GetDeviceAndPerformanceInfo();
+  EXPECT_EQ(perf_info->performance_class, mojom::PerformanceClass::kGpuBlocked);
+  EXPECT_EQ(device_info->gpu_blocked_reason,
+            mojom::GpuBlockedReason::kBlocklisted);
+  histogram_tester.ExpectUniqueSample("OnDeviceModel.GpuBlockedReason",
+                                      ml::GpuBlockedReason::kBlocklisted, 1);
+}
+
+TEST_F(OnDeviceModelServiceTest,
+       GetDeviceAndPerformanceInfoPopulatesDeviceInfoWhenGpuBlocked) {
+  // Case 1: Software renderer (CPU adapter) blocked by the gpu::GPUInfo check.
+  {
+    base::HistogramTester histogram_tester;
+    gpu::GPUInfo gpu_info;
+    gpu_info.gpu.vendor_id = 0x1414;
+    gpu_info.gpu.device_id = 0x008c;
+    gpu_info.gpu.driver_version = "10.0.22621.1";
+    const ml::DeviceInfo query_device_info =
+        ml::QueryDeviceInfoWithGpuInfo(*fake_ml::GetFakeChromeML(), gpu_info);
+    auto [perf_info, device_info] = ml::GetDeviceAndPerformanceInfo(
+        *fake_ml::GetFakeChromeML(), query_device_info);
+    EXPECT_EQ(perf_info->performance_class,
+              mojom::PerformanceClass::kGpuBlocked);
+    EXPECT_EQ(perf_info->vram_mb, 0u);
+    EXPECT_EQ(device_info->vendor_id, 0x1414);
+    EXPECT_EQ(device_info->device_id, 0x008c);
+    EXPECT_EQ(device_info->driver_version, "10.0.22621.1");
+    EXPECT_EQ(device_info->gpu_blocked_reason,
+              mojom::GpuBlockedReason::kBlocklistedForCpuAdapter);
+    histogram_tester.ExpectTotalCount("OnDeviceModel.BenchmarkDuration2", 0);
+  }
+
+  // Case 2: Hardware GPU blocklisted by the gpu::GPUInfo check (Intel HD 4600
+  // 8086:0412).
+  {
+    base::HistogramTester histogram_tester;
+    gpu::GPUInfo gpu_info;
+    gpu_info.gpu.vendor_id = 0x8086;
+    gpu_info.gpu.device_id = 0x0412;
+    gpu_info.gpu.driver_version = "31.0.101.4824";
+    const ml::DeviceInfo query_device_info =
+        ml::QueryDeviceInfoWithGpuInfo(*fake_ml::GetFakeChromeML(), gpu_info);
+    auto [perf_info, device_info] = ml::GetDeviceAndPerformanceInfo(
+        *fake_ml::GetFakeChromeML(), query_device_info);
+    EXPECT_EQ(perf_info->performance_class,
+              mojom::PerformanceClass::kGpuBlocked);
+    EXPECT_EQ(perf_info->vram_mb, 0u);
+    EXPECT_EQ(device_info->vendor_id, 0x8086);
+    EXPECT_EQ(device_info->device_id, 0x0412);
+    EXPECT_EQ(device_info->driver_version, "31.0.101.4824");
+    EXPECT_EQ(device_info->gpu_blocked_reason,
+              mojom::GpuBlockedReason::kBlocklisted);
+    histogram_tester.ExpectTotalCount("OnDeviceModel.BenchmarkDuration2", 0);
+  }
+
+  // Case 3: Intel GPU that passes the gpu::GPUInfo blocklist check.
+  {
+    base::HistogramTester histogram_tester;
+    gpu::GPUInfo gpu_info;
+    gpu_info.gpu.vendor_id = 0x8086;
+    gpu_info.gpu.device_id = 0x9a49;
+    gpu_info.gpu.driver_version = "32.0.101.6078";
+    const ml::DeviceInfo query_device_info =
+        ml::QueryDeviceInfoWithGpuInfo(*fake_ml::GetFakeChromeML(), gpu_info);
+    auto [perf_info, device_info] = ml::GetDeviceAndPerformanceInfo(
+        *fake_ml::GetFakeChromeML(), query_device_info);
+    EXPECT_EQ(perf_info->performance_class,
+              mojom::PerformanceClass::kGpuBlocked);
+    EXPECT_EQ(perf_info->vram_mb, 0u);
+    EXPECT_EQ(device_info->vendor_id, 0x8086);
+    EXPECT_EQ(device_info->device_id, 0x9a49);
+    EXPECT_EQ(device_info->driver_version, "32.0.101.6078");
+#if BUILDFLAG(USE_DAWN)
+    // With Dawn enabled, the gpu::GPUInfo check passes and QueryGPUAdapter()
+    // fails on FakeChromeML with kGpuConfigError.
+    EXPECT_EQ(device_info->gpu_blocked_reason,
+              mojom::GpuBlockedReason::kGpuConfigError);
+#else
+    // Without Dawn enabled, gpu::IsWebGPUAdapterBlocklisted() unconditionally
+    // blocks the adapter during the gpu::GPUInfo check before
+    // QueryGPUAdapter() is invoked.
+    EXPECT_EQ(device_info->gpu_blocked_reason,
+              mojom::GpuBlockedReason::kBlocklisted);
+#endif  // BUILDFLAG(USE_DAWN)
+    histogram_tester.ExpectTotalCount("OnDeviceModel.BenchmarkDuration2", 0);
+  }
+}
+#endif  // BUILDFLAG(USE_BLINK)
+
+#if !BUILDFLAG(IS_CHROMEOS)
+TEST_F(OnDeviceModelServiceTest, BenchmarkDuration2RecordedWhenGpuNotBlocked) {
+  base::ScopedMockElapsedTimersForTest mock_timer;
+  base::HistogramTester histogram_tester;
+
+  base::test::TestFuture<mojom::DevicePerformanceInfoPtr, mojom::DeviceInfoPtr>
+      future;
+  service()->GetDeviceAndPerformanceInfo(future.GetCallback());
+  auto [perf_info, device_info] = future.Take();
+  ASSERT_TRUE(perf_info);
+  ASSERT_TRUE(device_info);
+  EXPECT_EQ(device_info->gpu_blocked_reason, std::nullopt);
+  histogram_tester.ExpectUniqueTimeSample(
+      "OnDeviceModel.BenchmarkDuration2",
+      base::ScopedMockElapsedTimersForTest::kMockElapsedTime, 1);
+  histogram_tester.ExpectTotalCount("OnDeviceModel.BenchmarkDuration", 0);
+}
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 }  // namespace
 }  // namespace on_device_model

@@ -17,6 +17,7 @@ import android.os.Build;
 
 import androidx.test.espresso.intent.Intents;
 import androidx.test.espresso.intent.matcher.IntentMatchers;
+import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 
 import org.hamcrest.Matchers;
@@ -29,6 +30,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
+import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ServiceLoaderUtil;
 import org.chromium.base.ThreadUtils;
@@ -36,6 +38,7 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.base.test.util.CriteriaNotSatisfiedException;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.Restriction;
@@ -58,6 +61,7 @@ import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
 import org.chromium.components.content_settings.ContentSetting;
 import org.chromium.components.content_settings.ContentSettingsType;
 import org.chromium.components.tabs.TabAlert;
+import org.chromium.content_public.browser.Visibility;
 import org.chromium.content_public.browser.test.util.DOMUtils;
 import org.chromium.content_public.browser.test.util.JavaScriptUtils;
 import org.chromium.content_public.common.ContentSwitches;
@@ -268,7 +272,7 @@ public class TabAlertIndicatorTest {
     }
 
     @Test
-    @SmallTest
+    @MediumTest
     // Web Picture-in-Picture requires Android 11+.
     @DisableIf.Build(sdk_is_less_than = Build.VERSION_CODES.R)
     @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/583907929
@@ -291,7 +295,7 @@ public class TabAlertIndicatorTest {
     }
 
     @Test
-    @SmallTest
+    @MediumTest
     @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/583907929
     public void testAlertStatePriority() throws TimeoutException {
         // MUTED
@@ -403,7 +407,7 @@ public class TabAlertIndicatorTest {
     }
 
     @Test
-    @SmallTest
+    @MediumTest
     public void testMediaStateHistogram() throws TimeoutException {
         // Expect AUDIBLE
         HistogramWatcher watcher =
@@ -479,20 +483,100 @@ public class TabAlertIndicatorTest {
 
     private void enterPictureInPicture() {
         DOMUtils.clickNodeWithJavaScript(mTab.getWebContents(), REQUEST_PIP_ID);
+        CriteriaHelper.pollInstrumentationThread(
+                this::checkVideoInPictureInPicture,
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
+        CriteriaHelper.pollUiThread(
+                this::checkPipTransitionComplete,
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
     }
 
     private void exitPictureInPicture() {
+        waitForWebContentsVisible();
         DOMUtils.clickNodeWithJavaScript(mTab.getWebContents(), EXIT_PIP_ID);
         CriteriaHelper.pollUiThread(
+                this::isNoPictureInPictureActivityRunning,
+                "PictureInPictureActivity did not close.",
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
+        waitForActivityForegroundVisible();
+    }
+
+    private void checkVideoInPictureInPicture() {
+        String result;
+        try {
+            result =
+                    JavaScriptUtils.executeJavaScriptAndWaitForResult(
+                            mTab.getWebContents(),
+                            "document.pictureInPictureElement"
+                                    + " ? document.pictureInPictureElement.id"
+                                    + " : null");
+        } catch (TimeoutException e) {
+            throw new CriteriaNotSatisfiedException(e);
+        }
+        Criteria.checkThat(
+                "Video element did not enter Picture-in-Picture mode.",
+                result,
+                Matchers.is("\"" + VIDEO_ID + "\""));
+    }
+
+    private void checkPipTransitionComplete() {
+        Activity initiator = mActivityTestRule.getActivity();
+        PictureInPictureActivity foundPipActivity = null;
+        for (Activity activity : ApplicationStatus.getRunningActivities()) {
+            if (activity instanceof PictureInPictureActivity pipActivity) {
+                foundPipActivity = pipActivity;
+                if (pipActivity.isPipTransitionCompleteForTesting(initiator)) {
+                    return;
+                }
+            }
+        }
+        Criteria.checkThat(
+                "PictureInPictureActivity was not running.",
+                foundPipActivity,
+                Matchers.notNullValue());
+        throw new CriteriaNotSatisfiedException(
+                "PictureInPictureActivity did not complete PiP transition.");
+    }
+
+    private boolean isNoPictureInPictureActivityRunning() {
+        for (Activity activity : ApplicationStatus.getRunningActivities()) {
+            if (activity instanceof PictureInPictureActivity) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void waitForWebContentsVisible() {
+        CriteriaHelper.pollUiThread(
+                this::checkWebContentsVisible,
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
+    }
+
+    private void checkWebContentsVisible() {
+        Criteria.checkThat(
+                "WebContents should not be null", mTab.getWebContents(), Matchers.notNullValue());
+        Criteria.checkThat(
+                "WebContents should be visible",
+                mTab.getWebContents().getVisibility(),
+                Matchers.is(Visibility.VISIBLE));
+    }
+
+    private void waitForActivityForegroundVisible() {
+        CriteriaHelper.pollUiThread(
                 () -> {
-                    for (Activity activity : ApplicationStatus.getRunningActivities()) {
-                        if (activity instanceof PictureInPictureActivity) {
-                            return false;
-                        }
-                    }
-                    return true;
+                    Criteria.checkThat(
+                            "ChromeTabbedActivity should be resumed",
+                            ApplicationStatus.getStateForActivity(mActivityTestRule.getActivity()),
+                            Matchers.is(ActivityState.RESUMED));
+                    checkWebContentsVisible();
                 },
-                "PictureInPictureActivity did not close.");
+                CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG,
+                CriteriaHelper.DEFAULT_POLLING_INTERVAL);
     }
 
     private void requestMic() {

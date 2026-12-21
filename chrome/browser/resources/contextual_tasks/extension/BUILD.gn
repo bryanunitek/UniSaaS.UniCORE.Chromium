@@ -238,6 +238,7 @@ build_webui("build") {
     "color_scheme.ts",
     "context_library.html.ts",
     "context_library.ts",
+    "debug_ui_borders.ts",
     "lens_button_app.html.ts",
     "lens_button_app.ts",
     "lens_chip_app.html.ts",
@@ -251,6 +252,7 @@ build_webui("build") {
 
   css_files = [
     "context_library.css",
+    "debug_ui_borders.css",
     "lens_button_app.css",
     "lens_chip_app.css",
     "tab_picker_app.css",

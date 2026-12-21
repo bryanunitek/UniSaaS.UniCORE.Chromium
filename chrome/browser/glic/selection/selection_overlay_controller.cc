@@ -1118,29 +1118,7 @@ void SelectionOverlayController::CaptureRegion(
   if (GetGlicProviderSpec(profile).SupportsFeature(
           GlicFeature::kSelectionSmallChip) ||
       base::FeatureList::IsEnabled(features::kGlicSelectionOverlayPromptBox)) {
-    if (auto* selection_observer = GlicSelectionObserver::From(tab)) {
-      if (std::optional<gfx::Rect> bounds =
-              selection_observer->GetCurrentSelectionBounds()) {
-        selection_overlay_controller->SetRegionFromBounds(
-            selection_observer->GetSelectedFrame(), *bounds);
-        const bool has_region =
-            selection_overlay_controller->GetSelectedRegionCount() > 0;
-        if (has_region) {
-          // Don't call `SyncRegions()`: `GlicSelectionObserver` already sent
-          // the selected text to the panel, and `InitializeOverlay()` forwards
-          // `selected_regions` to the overlay WebUI.
-          // TODO(b:579078690): Clean this up once text and region selections
-          // use one path.
-          // Same as the other text pre-selection paths: the text selection is
-          // fixed and opens directly in the post-selection state.
-          selection_overlay_controller->session_->interaction_options =
-              selection::InteractionOptions::New(
-                  /*hide_handles=*/true, /*skip_intro_animation=*/true);
-        }
-        selection_observer->DismissUI(
-            GlicSelectionObserver::DismissReason::kActionTaken);
-      }
-    }
+    selection_overlay_controller->PreselectCurrentTextSelection();
   }
   selection_overlay_controller->session_->owner = Session::Owner::kPanel;
   selection_overlay_controller->BindCaptureRegionObserver(std::move(observer));
@@ -1310,6 +1288,41 @@ void SelectionOverlayController::ShowWithSelection(
     session_->interaction_options = std::move(interaction_options);
   }
   ShowImpl(/*options=*/nullptr);
+}
+
+void SelectionOverlayController::ShowAndPreselectText(
+    ::selection::EntryPoint entry_point) {
+  CloseLensOverlayIfNeeded();
+  if (!CanStartSession()) {
+    return;
+  }
+  session_->entry_point = entry_point;
+  PreselectCurrentTextSelection();
+  ShowImpl(/*options=*/nullptr);
+}
+
+void SelectionOverlayController::PreselectCurrentTextSelection() {
+  auto* selection_observer = GlicSelectionObserver::From(tab_);
+  if (!selection_observer) {
+    return;
+  }
+  std::optional<gfx::Rect> bounds =
+      selection_observer->GetCurrentSelectionBounds();
+  if (!bounds) {
+    return;
+  }
+  SetRegionFromBounds(selection_observer->GetSelectedFrame(), *bounds);
+  if (GetSelectedRegionCount() > 0) {
+    // Panel-owned sessions skip `SyncRegions()`: `GlicSelectionObserver`
+    // already sent the selected text, and `InitializeOverlay()` forwards
+    // `selected_regions` to the overlay WebUI.
+    // TODO(b:579078690): Clean this up once text and region selections use one
+    // path.
+    session_->interaction_options = selection::InteractionOptions::New(
+        /*hide_handles=*/true, /*skip_intro_animation=*/true);
+  }
+  selection_observer->DismissUI(
+      GlicSelectionObserver::DismissReason::kActionTaken);
 }
 
 void SelectionOverlayController::SetRegionFromBounds(
@@ -1494,10 +1507,19 @@ void SelectionOverlayController::StartScreenshotFlow() {
 
   // For region selection overlay, skip the screenshot size cap. See
   // https://crbug.com/512915349
-  if (base::FeatureList::IsEnabled(kGlicSelectionOverlayFullSizeScreenshot) &&
-      WouldCapDownscaleCapture(tab_, options->screenshot_collection_options)) {
-    options->screenshot_collection_options.max_width = 0;
-    options->screenshot_collection_options.max_height = 0;
+  if (base::FeatureList::IsEnabled(kGlicSelectionOverlayFullSizeScreenshot)) {
+    if (options->screenshot_collection_options) {
+      if (WouldCapDownscaleCapture(tab_,
+                                   *options->screenshot_collection_options)) {
+        options->screenshot_collection_options->max_width = 0;
+        options->screenshot_collection_options->max_height = 0;
+      }
+    } else if (options->viewport_screenshot) {
+      auto& screenshot_options =
+          options->screenshot_collection_options.emplace();
+      screenshot_options.max_width = 0;
+      screenshot_options.max_height = 0;
+    }
   }
 
   auto progress_listener =

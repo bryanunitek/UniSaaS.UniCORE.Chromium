@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/callback_forward.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace content {
 class RenderFrameHost;
@@ -26,8 +26,7 @@ namespace webauthn {
 
 class WebauthnBrowserBridge {
  public:
-  WebauthnBrowserBridge(JNIEnv* env,
-                        const base::android::JavaRef<jobject>& jbridge);
+  WebauthnBrowserBridge();
 
   WebauthnBrowserBridge(const WebauthnBrowserBridge&) = delete;
   WebauthnBrowserBridge& operator=(const WebauthnBrowserBridge&) = delete;
@@ -39,9 +38,9 @@ class WebauthnBrowserBridge {
       std::vector<device::DiscoverableCredentialMetadata>&& credentials,
       content::RenderFrameHost* render_frame_host,
       int32_t mediation_type,
-      const base::android::JavaRef<jobject>& jcredential_callback,
-      const base::android::JavaRef<jobject>& jhybrid_callback,
-      const base::android::JavaRef<jobject>& jnon_credential_callback) const;
+      jni_zero::JavaRef<jobject> jcredential_callback,
+      jni_zero::JavaRef<jobject> jhybrid_callback,
+      jni_zero::JavaRef<jobject> jnon_credential_callback) const;
 
   void CleanupRequest(content::RenderFrameHost* render_frame_host) const;
 
@@ -58,10 +57,6 @@ class WebauthnBrowserBridge {
   void OnPasswordCredentialReceived(content::RenderFrameHost* render_frame_host,
                                     std::u16string&& username,
                                     std::u16string&& password);
-
- private:
-  // Java object that owns this WebauthnBrowserBridge.
-  base::android::ScopedJavaGlobalRef<jobject> owner_;
 };
 
 }  // namespace webauthn

@@ -480,6 +480,7 @@ ActionAppMenuManager::ActionAppMenuManager(
           std::make_unique<ProfileDynamicMenu>(browser_window_interface)) {}
 
 ActionAppMenuManager::~ActionAppMenuManager() {
+  bookmarks_menu_->OnMenuClosed();
   if (actions::ActionItem* root = GetAppMenuRoot()) {
     root->ResetActionList();
   }
@@ -521,6 +522,7 @@ void ActionAppMenuManager::OnMenuClosed() {
         browser_window_interface_->GetProfile(), app_menu_timer_.Elapsed());
     is_showing_safety_hub_notification_ = false;
   }
+  bookmarks_menu_->OnMenuClosed();
   GetAppMenuRoot()->ResetActionList();
 }
 
@@ -778,7 +780,7 @@ void ActionAppMenuManager::AddYourChromeActions(actions::ActionItem* root) {
                                   : std::make_optional(std::move(profile_name)),
              .icon_override = profile_menu_->GetProfileAvatarIcon(),
              .chip_text = std::move(chip_text),
-             .item_height = AppMenuActionItem::ItemHeight::kExpanded,
+             .item_height = AppMenuActionItem::ItemHeight::kExtraLarge,
              .element_id = AppMenuModel::kProfileMenuItem});
         section.AddDivider(ui::MenuSeparatorType::MENU_ITEM_SEPARATOR);
 #endif
@@ -1005,7 +1007,7 @@ void ActionAppMenuManager::AddToolsAndActionsActions(
                       .AddAction(kActionFullscreen);
                 },
                 {.display_type = DisplayType::kCustom,
-                 .item_height = AppMenuActionItem::ItemHeight::kExtraLarge})
+                 .item_height = AppMenuActionItem::ItemHeight::kLarge})
             .AddDivider(ui::MenuSeparatorType::SPACING_SEPARATOR)
             .AddAction(kActionPrint,
                        {.text_override = l10n_util::GetStringUTF16(IDS_PRINT)});
@@ -1517,7 +1519,7 @@ void ActionAppMenuManager::AddWebAppActions(actions::ActionItem* root) {
                       .AddAction(kActionFullscreen);
                 },
                 {.display_type = DisplayType::kCustom,
-                 .item_height = AppMenuActionItem::ItemHeight::kExtraLarge})
+                 .item_height = AppMenuActionItem::ItemHeight::kLarge})
             .AddDivider(ui::MenuSeparatorType::SPACING_SEPARATOR)
             .AddAction(kActionPrint,
                        {.text_override = l10n_util::GetStringUTF16(IDS_PRINT)})

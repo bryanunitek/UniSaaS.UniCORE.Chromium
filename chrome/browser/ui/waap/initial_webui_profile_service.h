@@ -36,12 +36,13 @@ class WebContents;
 // before the first window instead, and the first window adopts it. After each
 // take, a `WebUIContentsPrerenderer` keeps a prewarmed toolbar ready for the
 // next window, and the service builds it and checks that its staleness inputs
-// are still current. In per-profile mode, each regular
-// profile owns a service and drops its spare when that profile's last window
-// closes. With `TopChromeWebUIPrerenderingUnbound`, `TopChromeWebUIProfile`
-// owns one process-wide unbound service whose spare binds the adopting window's
-// profile on take and drops when the last normal window across all profiles
-// closes.
+// are still current. In per-profile mode, each regular profile owns a service
+// (or only the first regular profile that uses prerendering when
+// `TopChromeWebUIPrerenderingSingleProfile` is enabled) and drops its spare
+// when that profile's last window closes. With
+// `TopChromeWebUIPrerenderingUnbound`, `TopChromeWebUIProfile` owns one
+// process-wide unbound service whose spare binds the adopting window's profile
+// on take and drops when the last normal window across all profiles closes.
 class InitialWebUIProfileService : public KeyedService,
                                    public BrowserCollectionObserver,
                                    public WebUIContentsPrerenderer::Delegate {
@@ -74,12 +75,18 @@ class InitialWebUIProfileService : public KeyedService,
   // Returns whether a prewarmed toolbar is kept for each next window: the WebUI
   // toolbar, `kWebUIReloadButton` with its `WebUIReloadButtonPrewarmWebUI` and
   // `WebUIReloadButtonProfilePrewarming` params, and
-  // `kTopChromeWebUIPrerendering` are all enabled.
+  // `kTopChromeWebUIPrerendering` are all enabled, and WebUI browser is
+  // disabled.
   static bool IsPrerenderingEnabled();
 
   // Returns whether new windows of any profile share one unbound toolbar spare
   // in `TopChromeWebUIProfile` instead of per-profile spares.
   static bool IsUnboundPrerenderingEnabled();
+
+  // Returns whether per-profile prerendering is restricted to a single regular
+  // profile (the first regular profile that uses it). Always false in unbound
+  // mode, which already keeps one process-wide spare across all profiles.
+  static bool IsSingleProfilePrerenderingEnabled();
 
   // Returns the unbound-mode service for `TopChromeWebUIProfile`, creating it
   // on first use, or null when `TopChromeWebUIProfile` does not exist or is
@@ -112,6 +119,10 @@ class InitialWebUIProfileService : public KeyedService,
   // of date or its renderer is gone, and schedules the next prewarmed toolbar.
   std::unique_ptr<content::WebContents> TakeToolbarContents(
       Profile& window_profile);
+
+  // Attaches an inline-built toolbar `WebContents` to a pending unwatched
+  // refill, if prerendering is active and a refill is awaiting a WebContents.
+  void ObserveToolbarForRefill(content::WebContents* toolbar_contents);
 
   // KeyedService:
   void Shutdown() override;

@@ -28,6 +28,7 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/styled_label.h"
 #include "ui/views/test/ax_event_counter.h"
@@ -293,7 +294,7 @@ IN_PROC_BROWSER_TEST_P(
           IDS_AUTOFILL_SAVE_CARDHOLDER_NAME_CONFIRMATION_FAILURE_TITLE_TEXT),
       l10n_util::GetStringUTF16(
           IDS_AUTOFILL_SAVE_CARDHOLDER_NAME_CONFIRMATION_FAILURE_DESCRIPTION_TEXT));
-  EXPECT_EQ(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
+  EXPECT_NE(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
                 DialogViewId::BUBBLE_TITLE_ICON),
             nullptr);
   EXPECT_TRUE(GetIconAccessor().GetVisible());
@@ -329,19 +330,6 @@ IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
 IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
                        ShowFailureBubbleView_TitleIcon) {
   ShowBubble(/*card_saved=*/false, /*is_for_save_and_fill=*/false);
-
-  EXPECT_NE(BubbleView(), nullptr);
-  EXPECT_EQ(BubbleView()->GetBubbleFrameView()->GetHeaderViewForTesting(),
-            nullptr);
-
-  EXPECT_EQ(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
-                DialogViewId::BUBBLE_TITLE_ICON),
-            nullptr);
-}
-
-IN_PROC_BROWSER_TEST_P(SaveCardConfirmationBubbleViewsInteractiveUiTest,
-                       ShowFailureBubbleView_TitleIcon_SaveAndFill) {
-  ShowBubble(/*card_saved=*/false, /*is_for_save_and_fill=*/true);
 
   EXPECT_NE(BubbleView(), nullptr);
   EXPECT_EQ(BubbleView()->GetBubbleFrameView()->GetHeaderViewForTesting(),
@@ -479,7 +467,7 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_NE(BubbleView(), nullptr);
   EXPECT_NE(BubbleView()->GetBubbleFrameView()->title(), nullptr);
 
-  EXPECT_EQ(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
+  EXPECT_NE(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
                 DialogViewId::BUBBLE_TITLE_ICON),
             nullptr);
 }
@@ -543,6 +531,23 @@ IN_PROC_BROWSER_TEST_F(
   GetController()->HideIconAndBubble();
   EXPECT_EQ(BubbleView(), nullptr);
   EXPECT_FALSE(GetIconAccessor().GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    VirtualCardEnrollConfirmationBubbleViewsInteractiveUiTest,
+    ShowFailureBubbleView_TitleIcon) {
+  VirtualCardEnrollmentFields enrollment_fields;
+  enrollment_fields.credit_card = test::GetCreditCard();
+  test_api(*GetController())
+      .SetUiModel(
+          std::make_unique<VirtualCardEnrollUiModel>(enrollment_fields));
+
+  ShowBubble(/*is_vcn_enrolled=*/false);
+
+  EXPECT_NE(BubbleView(), nullptr);
+  EXPECT_NE(BubbleView()->GetBubbleFrameView()->title()->GetViewByID(
+                DialogViewId::BUBBLE_TITLE_ICON),
+            nullptr);
 }
 
 }  // namespace autofill

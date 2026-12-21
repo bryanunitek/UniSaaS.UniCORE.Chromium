@@ -27,7 +27,9 @@
 #include "content/public/browser/certificate_request_result_type.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/javascript_dialog_manager.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
+#include "net/base/isolation_info.h"
 #include "net/cookies/cookie_setting_override.h"
 #include "net/filter/source_stream_type.h"
 #include "net/http/http_request_headers.h"
@@ -45,6 +47,7 @@
 #include "third_party/blink/public/mojom/drag/drag.mojom-forward.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
 #include "third_party/blink/public/mojom/speculation_rules/speculation_rules.mojom-forward.h"
+#include "third_party/blink/public/mojom/worker/worker_main_script_load_params.mojom-forward.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 
 class GURL;
@@ -103,6 +106,13 @@ class StoragePartition;
 class WebContents;
 struct DropData;
 struct SignedExchangeError;
+
+// Factory settings used to reconstruct the Cookie header for Fetch.
+struct DevToolsCookieContext {
+  net::IsolationInfo isolation_info;
+  bool is_trusted = false;
+  bool force_disable_partitioned_cookies = false;
+};
 
 namespace protocol::Audits {
 class InspectorIssue;
@@ -212,6 +222,7 @@ class WillCreateURLLoaderFactoryParams final {
   // Calls devtools hooks so that they can add interceptors.
   bool Run(bool is_navigation,
            bool is_download,
+           const DevToolsCookieContext& cookie_context,
            network::URLLoaderFactoryBuilder& factory_builder,
            network::mojom::URLLoaderFactoryOverridePtr* factory_override,
            mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
@@ -531,6 +542,14 @@ void OnServiceWorkerMainScriptRequestWillBeSent(
     int64_t version_id,
     network::ResourceRequest& request);
 
+// Records trusted connection and security data for an installing service worker
+// main script response fetched in the browser process.
+void OnServiceWorkerMainScriptResponseReceived(
+    const ServiceWorkerContextWrapper* context_wrapper,
+    int64_t version_id,
+    const GURL& url,
+    const network::mojom::URLResponseHead& response_head);
+
 // Fires `Network.onRequestWillBeSent` event for a dedicated worker and shared
 // worker main script. Used for DedicatedWorker and SharedWorker.
 void OnWorkerMainScriptRequestWillBeSent(
@@ -538,6 +557,14 @@ void OnWorkerMainScriptRequestWillBeSent(
     DedicatedWorkerHost* creator_worker,
     const base::UnguessableToken& worker_token,
     network::ResourceRequest& request);
+
+// Records trusted connection and security data for a dedicated or shared worker
+// main script response (and any redirect responses) fetched in the browser.
+void OnWorkerMainScriptResponseReceived(
+    const base::UnguessableToken& worker_token,
+    const GURL& initial_request_url,
+    const GURL& final_response_url,
+    const blink::mojom::WorkerMainScriptLoadParams& load_params);
 
 // Fires `Network.onLoadingFailed` event for a DedicatedWorker main script.
 void OnWorkerMainScriptLoadingFailed(
@@ -576,6 +603,28 @@ std::optional<base::OnceClosure> MaybeInterceptFileChooser(
     RenderFrameHost& render_frame_host,
     const blink::mojom::FileChooserParams& params,
     scoped_refptr<FileSelectListener> listener);
+
+bool HasJavaScriptDialogHandlers(WebContents* web_contents);
+void DidRunJavaScriptDialog(
+    WebContents* web_contents,
+    const GURL& url,
+    const base::UnguessableToken& frame_id,
+    const std::u16string& message,
+    const std::u16string& default_prompt,
+    JavaScriptDialogType dialog_type,
+    bool has_non_devtools_handlers,
+    JavaScriptDialogManager::DialogClosedCallback callback);
+void DidRunBeforeUnloadConfirm(
+    WebContents* web_contents,
+    const GURL& url,
+    const base::UnguessableToken& frame_id,
+    bool has_non_devtools_handlers,
+    JavaScriptDialogManager::DialogClosedCallback callback);
+void CancelPendingJavaScriptDialog(WebContents* web_contents);
+void DidCloseJavaScriptDialog(WebContents* web_contents,
+                              const base::UnguessableToken& frame_id,
+                              bool success,
+                              const std::u16string& user_input);
 
 // Notifies the active FedCmHandlers that a FedCM request is starting.
 // `intercept` should be set to true if the handler is active.

@@ -19,6 +19,7 @@ export interface VisualBrowserProxy {
   onPinStateReceived: ChromeEvent<(pinState: boolean) => void>;
   onWebUiOwnerReceived:
       ChromeEvent<(webUiOwner: ReadAnythingWebUiOwner) => void>;
+  setIsShown: ChromeEvent<(isShown: boolean) => void>;
   restoreSettingsFromPrefs: ChromeEvent<() => void>;
 
   getWebUiOwner(): ReadAnythingWebUiOwner|null;
@@ -59,6 +60,7 @@ export interface VisualBrowserProxy {
 
   isLineFocusOn(): boolean;
   getLastNonDisabledLineFocus(): LineFocus;
+  isCaretBrowsingEnabled(): boolean;
 
   onFontChange(font: string): void;
   onLineSpacingChange(value: LineSpacing): void;
@@ -81,6 +83,7 @@ export class VisualBrowserProxyImpl implements VisualBrowserProxy {
   onPinStateReceived = new EventForwarder<(pinState: boolean) => void>();
   onWebUiOwnerReceived =
       new EventForwarder<(webUiOwner: ReadAnythingWebUiOwner) => void>();
+  setIsShown = new EventForwarder<(isShown: boolean) => void>();
   restoreSettingsFromPrefs = new EventForwarder<() => void>();
 
   constructor() {
@@ -90,6 +93,10 @@ export class VisualBrowserProxyImpl implements VisualBrowserProxy {
 
     chrome.readingMode.onWebUiOwnerReceived = (webUiOwner: number) => {
       this.onWebUiOwnerReceived.forward(webUiOwner);
+    };
+
+    chrome.readingMode.setIsShown = (isShown: boolean) => {
+      this.setIsShown.forward(isShown);
     };
 
     chrome.readingMode.restoreSettingsFromPrefs = () => {
@@ -262,6 +269,10 @@ export class VisualBrowserProxyImpl implements VisualBrowserProxy {
 
   isLineFocusOn(): boolean {
     return chrome.readingMode.isLineFocusOn;
+  }
+
+  isCaretBrowsingEnabled(): boolean {
+    return chrome.readingMode.isCaretBrowsingEnabled;
   }
 
   static getInstance(): VisualBrowserProxy {

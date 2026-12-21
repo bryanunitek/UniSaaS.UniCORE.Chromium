@@ -443,10 +443,6 @@ void SetFeatureFlags() {
   if (base::FeatureList::IsEnabled(features::kV8MaxValidPolymorphicMapCount)) {
     SetV8FlagsFormatted("--max-valid-polymorphic-map-count=10");
   }
-  if (base::FeatureList::IsEnabled(features::kV8MemoryReducer)) {
-    SetV8FlagsFormatted("--memory-reducer-gc-count=%i",
-                        features::kV8MemoryReducerGCCount.Get());
-  }
   if (base::FeatureList::IsEnabled(features::kV8MemoryReducerDelay)) {
     SetV8FlagsFormatted("--memory-reducer-delay-ms=%i",
                         features::kV8MemoryReducerDelayInSeconds.Get() * 1000);
@@ -528,7 +524,6 @@ void SetFeatureFlags() {
   bool any_slow_histograms_alias =
       base::FeatureList::IsEnabled(
           features::kV8SlowHistogramsCodeMemoryWriteProtection) ||
-      base::FeatureList::IsEnabled(features::kV8SlowHistogramsSparkplug) ||
       base::FeatureList::IsEnabled(features::kV8SlowHistogramsSparkplugAndroid);
   if (any_slow_histograms_alias) {
     SetV8Flags("--slow-histograms");

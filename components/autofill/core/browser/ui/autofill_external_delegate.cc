@@ -65,6 +65,8 @@
 #include "components/autofill/core/browser/integrators/compose/autofill_compose_delegate.h"
 #include "components/autofill/core/browser/integrators/identity_credential/identity_credential_delegate.h"
 #include "components/autofill/core/browser/integrators/one_time_tokens/otp_suggestion.h"
+#include "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
+#include "components/autofill/core/browser/integrators/personal_context/personal_context_notice_tracker.h"
 #include "components/autofill/core/browser/metrics/autofill_in_devtools_metrics.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics_util.h"
@@ -96,7 +98,6 @@
 #include "components/autofill/core/common/signatures.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/personal_context/core/personal_context_prefs.h"
-#include "components/personal_context/first_run/personal_context_first_run_service.h"
 #include "ui/accessibility/ax_mode.h"
 #include "ui/accessibility/platform/ax_platform.h"
 #include "ui/gfx/geometry/rect.h"
@@ -297,17 +298,6 @@ bool HasAutofillSuggestionsForA11y(SuggestionType type) {
     case SuggestionType::kAccountStoragePasswordEntry:
     case SuggestionType::kAllLoyaltyCardsEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiPrivateInferenceNotice:
@@ -403,17 +393,6 @@ bool AutofillExternalDelegate::IsAutofillAndFirstLayerSuggestionId(
     case SuggestionType::kAccountStoragePasswordEntry:
     case SuggestionType::kAllLoyaltyCardsEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutocompleteEntry:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
@@ -680,6 +659,28 @@ void AutofillExternalDelegate::OnAutofillAvailabilityEvent(
     mojom::AutofillSuggestionAvailability suggestion_availability) {
   // Availability of suggestions should be communicated to Blink because
   // accessibility objects live in both the renderer and browser processes.
+  //
+  // Fields default to `kNoSuggestions` in the renderer. To avoid unnecessary
+  // IPCs, only send `kNoSuggestions` to clear a field that was previously
+  // announced as having available suggestions.
+  if (suggestion_availability ==
+      mojom::AutofillSuggestionAvailability::kNoSuggestions) {
+    if (std::optional<FieldGlobalId> old_field_id =
+            std::exchange(shown_availability_field_id_, std::nullopt)) {
+      manager_->driver().RendererShouldSetSuggestionAvailability(
+          *old_field_id, mojom::AutofillSuggestionAvailability::kNoSuggestions);
+    }
+    return;
+  }
+  // If a recycled popup transitioned directly from another field without
+  // hiding in between, clear the previous field's availability first.
+  if (shown_availability_field_id_ &&
+      *shown_availability_field_id_ != last_query_.field_id) {
+    manager_->driver().RendererShouldSetSuggestionAvailability(
+        *shown_availability_field_id_,
+        mojom::AutofillSuggestionAvailability::kNoSuggestions);
+  }
+  shown_availability_field_id_ = last_query_.field_id;
   manager_->driver().RendererShouldSetSuggestionAvailability(
       last_query_.field_id, suggestion_availability);
 }
@@ -709,6 +710,9 @@ void AutofillExternalDelegate::OnSuggestionsShown(
                    SuggestionType::kAutocompleteEntry)) {
       OnAutofillAvailabilityEvent(
           mojom::AutofillSuggestionAvailability::kAutocompleteAvailable);
+    } else {
+      OnAutofillAvailabilityEvent(
+          mojom::AutofillSuggestionAvailability::kNoSuggestions);
     }
 
     if (shown_suggestion_types.contains(SuggestionType::kAutocompleteEntry) &&
@@ -718,13 +722,12 @@ void AutofillExternalDelegate::OnSuggestionsShown(
 
     if (shown_suggestion_types.contains(
             SuggestionType::kPersonalContextNotice)) {
-      if (personal_context::PersonalContextFirstRunService* service =
-              manager_->client().GetPersonalContextFirstRunService()) {
+      if (PersonalContextNoticeTracker* tracker =
+              manager_->client().GetPersonalContextNoticeTracker()) {
         std::optional<AutofillClient::SuggestionUiSessionId> session_id =
             manager_->client().GetSessionIdForCurrentAutofillSuggestions();
         if (session_id) {
-          service->RecordAmbientAutofillNoticeImpression(
-              session_id->GetUnsafeValue());
+          tracker->RecordAmbientAutofillNoticeImpression(*session_id);
         }
       }
     }
@@ -737,6 +740,8 @@ void AutofillExternalDelegate::OnSuggestionsShown(
 
 void AutofillExternalDelegate::OnSuggestionsHidden(
     SuggestionHidingReason reason) {
+  OnAutofillAvailabilityEvent(
+      mojom::AutofillSuggestionAvailability::kNoSuggestions);
   MaybeTriggerOneTimePasswordDismissalHatsSurvey(manager_->client(), reason,
                                                  shown_suggestion_types_);
 
@@ -861,17 +866,6 @@ void AutofillExternalDelegate::DidSelectSuggestion(
       manager_->DelegateSelectToPasswordManager(suggestion, effective_field_id);
       break;
     case SuggestionType::kAllLoyaltyCardsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiPrivateInferenceNotice:
@@ -1218,17 +1212,6 @@ void AutofillExternalDelegate::DidAcceptSuggestion(
       break;
     case SuggestionType::kAccountStoragePasswordEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiPrivateInferenceNotice:
@@ -1315,10 +1298,8 @@ bool AutofillExternalDelegate::RemoveSuggestion(const Suggestion& suggestion) {
     // This suggestion type represents a notice about the usage of personal
     // context in ambient autofill. The user can acknowledge it to dismiss it.
     case SuggestionType::kPersonalContextNotice: {
-      if (personal_context::PersonalContextFirstRunService* service =
-              manager_->client().GetPersonalContextFirstRunService()) {
-        service->MarkPersonalContextAmbientAutofillNoticeAsAcknowledged();
-      }
+      MarkPersonalContextAmbientAutofillNoticeAsAcknowledged(
+          manager_->client().GetPrefs());
       return true;
     }
     case SuggestionType::kAutofillAiPrivateInferenceNotice: {
@@ -1335,17 +1316,6 @@ bool AutofillExternalDelegate::RemoveSuggestion(const Suggestion& suggestion) {
     case SuggestionType::kAddressEntryOnTyping:
     case SuggestionType::kAllLoyaltyCardsEntry:
     case SuggestionType::kAllSavedPasswordsEntry:
-    case SuggestionType::kAtMemoryAiDisclosure:
-    case SuggestionType::kAtMemoryFetching:
-    case SuggestionType::kAtMemoryGenericError:
-    case SuggestionType::kAtMemoryInactivityNudge:
-    case SuggestionType::kAtMemoryNoConnection:
-    case SuggestionType::kAtMemoryOpenGemini:
-    case SuggestionType::kAtMemorySearchAffordance:
-    case SuggestionType::kAtMemorySearchResult:
-    case SuggestionType::kAtMemoryShortcutSettingsPromo:
-    case SuggestionType::kAtMemorySourceAttribution:
-    case SuggestionType::kAutocompleteAtMemoryButton:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiSourceAttribution:

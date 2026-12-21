@@ -15,14 +15,18 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
+#include "base/scoped_observation.h"
 #include "base/sequence_checker.h"
 #include "base/thread_annotations.h"
+#include "base/time/time.h"
+#include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/task_ui/actor_task_ui_model.h"
 #include "components/actor/core/task_id.h"
 
 namespace actor {
 
 class ActorKeyedService;
+class ActorSurfaceHandle;
 class ActorTask;
 
 // The `ActorTaskUiModel` that `ActorKeyedService` owns. Lists the profile's
@@ -40,13 +44,20 @@ class ActorTask;
 //
 // Observers get `OnTaskUpdated()` when a task's `TaskView` changes, and on
 // every actor surface change, since a surface that moves into a tab keeps its
-// handle. They must not change task state from it synchronously: the
-// notification comes from inside the `ActorTask` change.
+// handle. They also get `OnTaskUpdated()` when the surface behind a task's
+// `actor_surface_handle` is destroyed. Observers must not change task state or
+// destroy surfaces (including closing tabs) synchronously in `OnTaskUpdated()`.
+// `observers_` forbids re-entrancy, and the call runs inside `ActorTask` or
+// `ActorSurfaceRegistry`.
 //
 // Controls run in a posted task and act on the `ActorTask`. Their result
 // arrives as a task state change, like any other.
-class ActorTaskUiModelImpl : public ActorTaskUiModel {
+class ActorTaskUiModelImpl : public ActorTaskUiModel,
+                             public ActorSurfaceRegistry::Observer {
  public:
+  // Disambiguate from `ActorSurfaceRegistry::Observer`.
+  using Observer = ActorTaskUiModel::Observer;
+
   // `service` must outlive this object.
   explicit ActorTaskUiModelImpl(ActorKeyedService& service);
   ActorTaskUiModelImpl(const ActorTaskUiModelImpl&) = delete;
@@ -62,6 +73,7 @@ class ActorTaskUiModelImpl : public ActorTaskUiModel {
   void Pause(TaskUiId id) override;
   void TakeOver(TaskUiId id) override;
   void Resume(TaskUiId id) override;
+  void FocusTab(TaskUiId id) override;
 
  private:
   // Called by `ActorKeyedService` on every state change of every task,
@@ -73,6 +85,10 @@ class ActorTaskUiModelImpl : public ActorTaskUiModel {
                                  const std::string& step_progress);
   // Called by `ActorKeyedService` when a task's actor surfaces change.
   void OnTaskActorSurfacesChanged(ActorTask& task);
+
+  // ActorSurfaceRegistry::Observer:
+  void OnActorSurfaceDestroyed(
+      ActorSurfaceHandle actor_surface_handle) override;
 
   // Returns the view of the actor task `task_id`, or null if the model doesn't
   // list it.
@@ -88,6 +104,23 @@ class ActorTaskUiModelImpl : public ActorTaskUiModel {
   void PostControl(TaskUiId id, Control control);
   // Refreshes the task view and runs `control` on `id` if still allowed.
   void RunControl(TaskUiId id, Control control);
+  // Activates `actor_surface_handle`'s tab and, if the task and tab remain
+  // valid for takeover, takes over `actor_task_id`.
+  void RunTakeOver(TaskId actor_task_id,
+                   const ActorTask& task,
+                   ActorSurfaceHandle actor_surface_handle);
+  // Selects `id`'s acting tab and raises its window without changing task
+  // state.
+  void RunFocusTab(TaskUiId id);
+
+  // Per-task metrics state tracked alongside `tasks_`.
+  struct TaskMetricsState {
+    base::TimeTicks created_time;
+    bool recorded_first_status = false;
+    bool recorded_outcome = false;
+    bool had_take_over = false;
+    bool was_stopped = false;
+  };
 
   SEQUENCE_CHECKER(sequence_checker_);
 
@@ -97,6 +130,9 @@ class ActorTaskUiModelImpl : public ActorTaskUiModel {
       GUARDED_BY_CONTEXT(sequence_checker_);
   // The view of every listed task, running or finished, by its `TaskUiId`.
   std::map<TaskUiId, TaskView> tasks_ GUARDED_BY_CONTEXT(sequence_checker_);
+  // Per-task metrics bookkeeping, keyed by `TaskUiId`.
+  std::map<TaskUiId, TaskMetricsState> task_metrics_state_
+      GUARDED_BY_CONTEXT(sequence_checker_);
   // The `TaskUiId` of every listed actor task.
   std::map<TaskId, TaskUiId> task_id_to_task_ui_id_
       GUARDED_BY_CONTEXT(sequence_checker_);
@@ -112,6 +148,8 @@ class ActorTaskUiModelImpl : public ActorTaskUiModel {
   // `ActorKeyedService` has one; `AddTaskSurfacesChangedCallback()` is
   // temporary.
   base::CallbackListSubscription task_actor_surfaces_changed_subscription_;
+  base::ScopedObservation<ActorSurfaceRegistry, ActorSurfaceRegistry::Observer>
+      surface_registry_observation_{this};
 
   base::WeakPtrFactory<ActorTaskUiModelImpl> weak_ptr_factory_{this};
 };

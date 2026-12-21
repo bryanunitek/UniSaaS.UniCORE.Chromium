@@ -40,6 +40,14 @@ class LensQueryFlowRouter;
 class LensResultsPanelRouter;
 class LensSearchboxController;
 class LensSearchContextualizationController;
+
+// Options for `LensSearchController::StartZeroStateSessionInSidePanel()`.
+struct ZeroStateSidePanelOptions {
+  // Concurrently opens the Lens Overlay alongside the side panel.
+  bool open_lens_overlay = false;
+  // Immediately captures and uploads the active tab's page context on open.
+  bool upload_active_tab_context_immediately = false;
+};
 }  // namespace lens
 
 namespace variations {
@@ -157,13 +165,16 @@ class LensSearchController {
       bool suppress_contextualization,
       bool grant_session_permission = false);
 
+  // Convenience alias for `lens::ZeroStateSidePanelOptions`, guaranteed to
+  // remain identical.
+  using ZeroStateSidePanelOptions = lens::ZeroStateSidePanelOptions;
+
   // Starts a zero-state session in the side panel for this tab, creating or
   // taking the contextual search session handle and updating invocation source.
-  // If `open_lens_overlay` is true, concurrently opens the Lens Overlay.
-  void StartZeroStateSessionInSidePanel(
+  virtual void StartZeroStateSessionInSidePanel(
       omnibox::ChromeAimEntryPoint entry_point,
       lens::LensOverlayInvocationSource invocation_source,
-      bool open_lens_overlay = false);
+      ZeroStateSidePanelOptions options);
 
   // Attempts to open a pre-constructed AIM query `url` with `session_handle`
   // in the side panel for this tab. The active tab context must have already
@@ -215,15 +226,11 @@ class LensSearchController {
   bool IsOff();
 
   // Returns true if the overlay is in the process of closing. If true, Lens on
-  // this tab will soon be off.
-  bool IsClosing();
+  // this tab will soon be off. Virtual for testing.
+  virtual bool IsClosing();
 
   // Returns whether the handshake with the Lens backend is complete.
   bool IsHandshakeComplete();
-
-  // Returns whether the current Lens session should be routed to the contextual
-  // tasks side panel.
-  virtual bool should_route_to_contextual_tasks() const;
 
   // Returns the tab interface that owns this controller.
   tabs::TabInterface* GetTabInterface();
@@ -488,17 +495,17 @@ class LensSearchController {
   void WillDetach(tabs::TabInterface* tab,
                   tabs::TabInterface::DetachReason reason);
 
+  // Captures and uploads the active tab's page context to the active side
+  // panel's session handle as an explicit attachment when tab sharing is
+  // allowed and the page URL is eligible.
+  void MaybeUploadActiveTabContextForZeroState();
+
   // Whether the LensSearchController has been initialized. Meaning, all the
   // dependencies have been initialized and the controller is ready to use.
   bool initialized_ = false;
 
   // Tracks the internal state machine.
   State state_ = State::kOff;
-
-  // Whether the current Lens session should be routed to the contextual tasks
-  // side panel. This is set when the Lens session is initialized and is used to
-  // determine whether to route the queries and results to the contextual tasks.
-  bool should_route_to_contextual_tasks_ = false;
 
   // Tracks the state of the Lens Search feature when the tab is backgrounded.
   // This state is used to restore the Lens Search feature to the same state
@@ -524,6 +531,11 @@ class LensSearchController {
   // side panel is done closing and the callback is invoked.
   std::optional<lens::LensOverlayDismissalSource> last_dismissal_source_;
 
+  // The controller for sending gen204 pings. Owned by this class and declared
+  // before the query controller and query router so it outlives them, allowing
+  // gen204 requests to be sent upon query end.
+  std::unique_ptr<lens::LensOverlayGen204Controller> gen204_controller_;
+
   // The query controller for the Lens Search feature on this tab. Lives for the
   // duration of a Lens feature being active on this tab.
   std::unique_ptr<lens::LensOverlayQueryController>
@@ -535,11 +547,6 @@ class LensSearchController {
 
   std::unique_ptr<lens::LensPermissionBubbleController>
       lens_permission_bubble_controller_;
-
-  // The controller for sending gen204 pings. Owned by this class so it can
-  // outlive the query controller, allowing gen204 requests to be sent upon
-  // query end.
-  std::unique_ptr<lens::LensOverlayGen204Controller> gen204_controller_;
 
   // The side panel coordinator for the Lens Search feature on this tab.
   std::unique_ptr<lens::LensOverlaySidePanelCoordinator>

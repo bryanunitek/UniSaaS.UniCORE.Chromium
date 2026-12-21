@@ -10,13 +10,16 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "base/check.h"
 #include "base/check_deref.h"
 #include "base/containers/fixed_flat_map.h"
+#include "base/containers/map_util.h"
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/language_tag.h"
 #include "base/i18n/tag_converters.h"
@@ -32,6 +35,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/common/read_anything/read_anything.mojom-shared.h"
 #include "chrome/common/read_anything/read_anything_util.h"
@@ -49,11 +53,14 @@
 #include "gin/converter.h"
 #include "gin/dictionary.h"
 #include "gin/object_template_builder.h"
+#include "gin/persistent.h"
 #include "services/metrics/public/cpp/mojo_ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
+#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_view.h"
 #include "third_party/skia/include/core/SkColorType.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
 #include "ui/accessibility/accessibility_features.h"
@@ -63,7 +70,6 @@
 #include "ui/accessibility/ax_node.h"
 #include "ui/accessibility/ax_node_id_forward.h"
 #include "ui/accessibility/ax_selection.h"
-#include "ui/accessibility/ax_serializable_tree.h"
 #include "ui/accessibility/ax_tree.h"
 #include "ui/accessibility/ax_tree_id.h"
 #include "ui/accessibility/ax_tree_serializer.h"
@@ -712,7 +718,7 @@ void ReadAnythingAppController::MaybeStartDistillationStatusTimer() {
       FROM_HERE, base::Milliseconds(kDistillationLoggingDelayMs),
       base::BindOnce(
           &ReadAnythingAppController::RecordScreen2xDistillationStatus,
-          base::Unretained(this)));
+          gin::WrapWeakPersistent(this)));
 }
 
 void ReadAnythingAppController::RecordScreen2xDistillationStatus() {
@@ -856,7 +862,7 @@ void ReadAnythingAppController::Distill() {
 
   model_.set_requires_distillation(false);
 
-  ui::AXSerializableTree* tree = model_.GetActiveTree();
+  ui::AXTree* tree = model_.GetActiveTree();
   if (tree->GetAXTreeID() == ui::AXTreeIDUnknown()) {
     VLOG(1)
         << "Active tree's ID has not been populated yet, skipping distillation";
@@ -897,7 +903,7 @@ void ReadAnythingAppController::Distill() {
   } else {
     std::unique_ptr<
         ui::AXTreeSource<const ui::AXNode*, ui::AXTreeData*, ui::AXNodeData>>
-        tree_source(tree->CreateTreeSource());
+        tree_source = ui::CreateAXTreeSource(tree);
     ui::AXTreeSerializer<const ui::AXNode*, std::vector<const ui::AXNode*>,
                          ui::AXTreeUpdate*, ui::AXTreeData*, ui::AXNodeData>
         serializer(tree_source.get());
@@ -1313,25 +1319,18 @@ void ReadAnythingAppController::LogEmptyState() {
 }
 
 void ReadAnythingAppController::OnSettingsRestoredFromPrefs(
-    read_anything::mojom::LineSpacing line_spacing,
-    read_anything::mojom::LetterSpacing letter_spacing,
-    const std::string& font,
-    double font_size,
-    bool links_enabled,
-    bool images_enabled,
-    read_anything::mojom::Colors color,
-    double speech_rate,
-    base::DictValue voices,
-    base::ListValue languages_enabled_in_pref,
-    read_anything::mojom::HighlightGranularity granularity,
-    read_anything::mojom::LineFocus last_non_disabled_line_focus,
-    bool line_focus_enabled) {
+    read_anything::mojom::ReadAnythingSettingsPtr settings) {
   read_aloud_model_.OnSettingsRestoredFromPrefs(
-      speech_rate, &languages_enabled_in_pref, &voices, granularity);
-  bool needs_redraw_for_links = model_.links_enabled() != links_enabled;
+      settings->speech_rate, std::move(settings->languages_enabled_in_pref),
+      std::move(settings->voices), settings->granularity);
+  bool needs_redraw_for_links =
+      model_.links_enabled() != settings->links_enabled;
   model_.OnSettingsRestoredFromPrefs(
-      line_spacing, letter_spacing, font, font_size, links_enabled,
-      images_enabled, color, last_non_disabled_line_focus, line_focus_enabled);
+      settings->line_spacing, settings->letter_spacing,
+      std::move(settings->font), settings->font_size, settings->links_enabled,
+      settings->images_enabled, settings->color,
+      settings->last_non_disabled_line_focus,
+      settings->line_focus != read_anything::mojom::LineFocus::kOff);
   ExecuteJavaScript("chrome.readingMode.restoreSettingsFromPrefs();");
   // Only redraw if there is an active tree.
   if (needs_redraw_for_links &&
@@ -1378,6 +1377,8 @@ gin::ObjectTemplateBuilder ReadAnythingAppController::GetObjectTemplateBuilder(
       .SetProperty<&ReadAnythingAppController::LastNonDisabledLineFocus>(
           "lastNonDisabledLineFocus")
       .SetProperty<&ReadAnythingAppController::IsLineFocusOn>("isLineFocusOn")
+      .SetProperty<&ReadAnythingAppController::IsCaretBrowsingEnabled>(
+          "isCaretBrowsingEnabled")
       .SetProperty<&ReadAnythingAppController::PauseButtonStopSource>(
           "pauseButtonStopSource")
       .SetProperty<&ReadAnythingAppController::KeyboardShortcutStopSource>(
@@ -1469,6 +1470,8 @@ gin::ObjectTemplateBuilder ReadAnythingAppController::GetObjectTemplateBuilder(
           "onLinksEnabledToggled")
       .SetMethod<&ReadAnythingAppController::OnTranslationRequested>(
           "onTranslationRequested")
+      .SetMethod<&ReadAnythingAppController::RequestCanTranslate>(
+          "requestCanTranslate")
       .SetMethod<&ReadAnythingAppController::OnSendFeedback>("onSendFeedback")
       .SetMethod<&ReadAnythingAppController::OnScroll>("onScroll")
       .SetMethod<&ReadAnythingAppController::OnLinkClicked>("onLinkClicked")
@@ -1565,7 +1568,7 @@ gin::ObjectTemplateBuilder ReadAnythingAppController::GetObjectTemplateBuilder(
 }
 
 ui::AXNodeID ReadAnythingAppController::RootId() const {
-  ui::AXSerializableTree* tree = model_.GetActiveTree();
+  ui::AXTree* tree = model_.GetActiveTree();
   // Fail gracefully if RootId() is ever called with an invalid active tree.
   DUMP_WILL_BE_CHECK(tree);
   if (!tree) {
@@ -1642,22 +1645,17 @@ double ReadAnythingAppController::SpeechRate() const {
 
 std::string ReadAnythingAppController::GetStoredVoice() const {
   const std::string* const voice =
-      read_aloud_model_.voices().FindString(model_.base_language_code());
+      base::FindOrNull(read_aloud_model_.voices(), model_.base_language_code());
   return voice ? *voice : std::string();
 }
 
-std::vector<std::string> ReadAnythingAppController::GetLanguagesEnabledInPref()
-    const {
-  std::vector<std::string> languages_enabled_in_pref;
-  for (const base::Value& value :
-       read_aloud_model_.languages_enabled_in_pref()) {
-    languages_enabled_in_pref.push_back(value.GetString());
-  }
-  return languages_enabled_in_pref;
+const std::vector<std::string>&
+ReadAnythingAppController::GetLanguagesEnabledInPref() const {
+  return read_aloud_model_.languages_enabled_in_pref();
 }
 
 int ReadAnythingAppController::HighlightGranularity() const {
-  return read_aloud_model_.highlight_granularity();
+  return std::to_underlying(read_aloud_model_.highlight_granularity());
 }
 
 int ReadAnythingAppController::LastNonDisabledLineFocus() const {
@@ -1666,6 +1664,15 @@ int ReadAnythingAppController::LastNonDisabledLineFocus() const {
 
 bool ReadAnythingAppController::IsLineFocusOn() const {
   return model_.line_focus_enabled();
+}
+
+bool ReadAnythingAppController::IsCaretBrowsingEnabled() const {
+  // Read on each call, since the user can toggle caret browsing (e.g. with F7)
+  // while Reading Mode is open.
+  return render_frame() && render_frame()
+                               ->GetWebView()
+                               ->GetRendererPreferences()
+                               .caret_browsing_enabled;
 }
 
 bool ReadAnythingAppController::IsHighlightOn() {
@@ -1826,7 +1833,7 @@ std::string ReadAnythingAppController::GetDocumentUrl() const {
   if (!model_.ContainsTree(model_.active_tree_id())) {
     return "";
   }
-  ui::AXSerializableTree* tree = model_.GetActiveTree();
+  ui::AXTree* tree = model_.GetActiveTree();
   if (!tree) {
     return "";
   }
@@ -1858,6 +1865,12 @@ void ReadAnythingAppController::ApplyWebUiOwner(
                     base::ToString(static_cast<int>(web_ui_owner)) + ");");
 }
 
+void ReadAnythingAppController::SetAndSendIsShown(bool is_shown) {
+  model_.set_is_shown(is_shown);
+  ExecuteJavaScript("chrome.readingMode.setIsShown?.(" +
+                    base::ToString(is_shown) + ");");
+}
+
 void ReadAnythingAppController::SendPinStateRequest() {
   page_handler_->SendPinStateRequest();
 }
@@ -1869,15 +1882,10 @@ void ReadAnythingAppController::SendGetVoicePackInfoRequest(
 
 void ReadAnythingAppController::OnGetVoicePackInfo(
     read_anything::mojom::VoicePackInfoPtr voice_pack_info) {
-  std::string status =
-      voice_pack_info->pack_state->is_installation_state()
-          ? base::ToString(
-                voice_pack_info->pack_state->get_installation_state())
-          : base::ToString(voice_pack_info->pack_state->get_error_code());
-
-  ExecuteJavaScript("chrome.readingMode.updateVoicePackStatus(" +
-                    base::GetQuotedJSONString(voice_pack_info->language) +
-                    ", " + base::GetQuotedJSONString(status) + ");");
+  ExecuteJavaScript(
+      "chrome.readingMode.updateVoiceStatus(" +
+      base::GetQuotedJSONString(voice_pack_info->language) + ", " +
+      base::ToString(std::to_underlying(voice_pack_info->pack_state)) + ");");
 }
 
 void ReadAnythingAppController::SendInstallVoicePackRequest(
@@ -2090,7 +2098,7 @@ v8::Local<v8::Value> ReadAnythingAppController::GetImageBitmap(
     // Create an array buffer with the image bytes.
     v8::Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(isolate, size);
     // Copy the memory in.
-    if (!bitmap.readPixels(rgba_info, buffer->GetBackingStore()->Data(),
+    if (!bitmap.readPixels(rgba_info, buffer->MutableByteSpan()->data(),
                            rgba_info.minRowBytes(), 0, 0)) {
       return v8::Undefined(isolate);
     }
@@ -2278,6 +2286,21 @@ void ReadAnythingAppController::OnTranslationRequested() {
   page_handler_->OnTranslationRequested();
 }
 
+void ReadAnythingAppController::RequestCanTranslate() {
+  if (!IsReadAnythingTranslationEnabled()) {
+    return;
+  }
+  page_handler_->CanManuallyTranslate(
+      base::BindOnce(&ReadAnythingAppController::OnCanTranslateReceived,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void ReadAnythingAppController::OnCanTranslateReceived(bool can_translate) {
+  CHECK(IsReadAnythingTranslationEnabled());
+  ExecuteJavaScript("chrome.readingMode.onCanTranslateChanged?.(" +
+                    base::ToString(can_translate) + ");");
+}
+
 void ReadAnythingAppController::OnSendFeedback() {
   if (!IsReadAnythingSendFeedbackEnabled()) {
     return;
@@ -2369,7 +2392,7 @@ void ReadAnythingAppController::OnHighlightGranularityChanged(
           ToMojomEnum<read_anything::mojom::HighlightGranularity>(
               granularity)) {
     page_handler_->OnHighlightGranularityChanged(maybe_enum.value());
-    read_aloud_model_.set_highlight_granularity(granularity);
+    read_aloud_model_.set_highlight_granularity(maybe_enum.value());
   }
 }
 
@@ -2578,7 +2601,7 @@ void ReadAnythingAppController::OnReadingModeHidden(
   // ReadingModeWillClose() stops speech, so that the speech-stop callback
   // doesn't distill or process queued updates while Reading Mode closes.
   RecordSessionMetricsIfShown();
-  model_.set_is_shown(false);
+  SetAndSendIsShown(false);
 
   // If the tab is not active but RM is hidden, then the tab was switched and
   // speech was not stopped. If the tab is still active and RM is hidden, then
@@ -2604,7 +2627,7 @@ void ReadAnythingAppController::OnReadingModeShown(
     read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
     read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner) {
   ApplyWebUiOwner(web_ui_owner);
-  model_.set_is_shown(true);
+  SetAndSendIsShown(true);
 
   // Readability's content can be drawn while Reading Mode is hidden (see
   // UpdateContent()), so record its status now.
@@ -2712,7 +2735,7 @@ void ReadAnythingAppController::OnTabWillDetach() {
   // detaches, so this only records metrics for an immersive overlay that's
   // still shown (e.g. a tab dragged to a new window).
   RecordSessionMetricsIfShown();
-  model_.set_is_shown(false);
+  SetAndSendIsShown(false);
   if (read_aloud_model_.speech_playing()) {
     read_aloud_model_.LogSpeechStop(
         ReadAloudAppModel::ReadAloudStopSource::kCloseTabOrWindow);
@@ -2845,7 +2868,8 @@ void ReadAnythingAppController::OnAiPlaybackStateChanged(bool enabled) {
 
 void ReadAnythingAppController::SendAiPlaybackFeedback(
     bool is_positive,
-    const std::vector<std::string>& reasons) {
+    const std::vector<std::string>& reasons,
+    const std::u16string& other_text) {
   if (!IsReadAnythingReadAloudExperimentalPlaybackUiEnabled()) {
     return;
   }
@@ -2854,14 +2878,23 @@ void ReadAnythingAppController::SendAiPlaybackFeedback(
         read_anything::mojom::AiPlaybackFeedback::NewPositive({}));
     return;
   }
-  using MojoReasons = read_anything::mojom::AiPlaybackNegativeFeedbackReasons;
+  std::optional<std::string> sanitized_other_text;
+  if (features::IsReadAnythingAiPlaybackFeedbackOtherEnabled()) {
+    std::string utf8_other_text = base::UTF16ToUTF8(other_text);
+    std::ignore = CanonicalizeAiPlaybackFeedbackOtherText(utf8_other_text);
+    if (!utf8_other_text.empty()) {
+      sanitized_other_text = std::move(utf8_other_text);
+    }
+  }
   // LINT.IfChange(AiPlaybackNegativeFeedbackReason)
+  using MojoReasons = read_anything::mojom::AiPlaybackNegativeFeedbackReasons;
   auto mojo_reasons =
       MojoReasons::New(std::ranges::contains(reasons, "not-factually-correct"),
                        std::ranges::contains(reasons, "bad-voice"),
                        std::ranges::contains(reasons, "not-engaging"),
                        std::ranges::contains(reasons, "offensive-content"),
-                       std::ranges::contains(reasons, "technical-issue"));
+                       std::ranges::contains(reasons, "technical-issue"),
+                       std::move(sanitized_other_text));
   // LINT.ThenChange(
   //     //chrome/browser/resources/side_panel/read_anything/read_aloud/ai_playback_types.ts:AiNegativeFeedbackReason,
   //     //chrome/common/read_anything/read_anything.mojom:AiPlaybackNegativeFeedbackReasons
@@ -3276,7 +3309,7 @@ void ReadAnythingAppController::MaybeMapRenderedTextToTree() {
     return;
   }
 
-  const ui::AXSerializableTree* tree = model_.GetValidActiveTree();
+  const ui::AXTree* tree = model_.GetValidActiveTree();
   if (!tree) {
     return;
   }

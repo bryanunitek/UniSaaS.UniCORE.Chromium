@@ -65,13 +65,16 @@
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_base.h"
 #include "content/browser/renderer_host/render_widget_host_view_child_frame.h"
+#include "content/browser/renderer_host/script_tools/script_tool_change_service.h"
 #include "content/browser/renderer_host/spare_render_process_host_manager_impl.h"
 #include "content/browser/security/coop/cross_origin_opener_policy_reporter.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/site_info.h"
+#include "content/browser/site_instance_group.h"
 #include "content/browser/site_instance_impl.h"
 #include "content/browser/webui/web_ui_controller_factory_registry.h"
 #include "content/common/content_navigation_policy.h"
+#include "content/common/features.h"
 #include "content/common/navigation_params_utils.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_host.h"
@@ -98,6 +101,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
+#include "third_party/blink/public/mojom/frame/frame_replication_state.mojom.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom.h"
 #include "third_party/blink/public/mojom/frame/user_activation_update_types.mojom.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom.h"
@@ -1333,6 +1337,11 @@ std::unique_ptr<StoredPage> RenderFrameHostManager::CollectPage(
     FrameTreeNodeId focused_frame_tree_node_id) {
   CHECK(main_render_frame_host->is_main_frame());
 
+  auto main_frame_replication_state =
+      main_render_frame_host->browsing_context_state()
+          ->current_replication_state()
+          .Clone();
+
   StoredPage::RenderViewHostImplSafeRefSet render_view_hosts;
   BrowsingContextState::RenderFrameProxyHostMap proxy_hosts;
 
@@ -1341,7 +1350,7 @@ std::unique_ptr<StoredPage> RenderFrameHostManager::CollectPage(
 
   auto stored_page = std::make_unique<StoredPage>(
       std::move(main_render_frame_host), std::move(proxy_hosts),
-      std::move(render_view_hosts));
+      std::move(render_view_hosts), std::move(main_frame_replication_state));
   stored_page->set_focused_frame_tree_node_id(focused_frame_tree_node_id);
   return stored_page;
 }
@@ -1643,6 +1652,40 @@ void RenderFrameHostManager::RestorePage(
   // Now |stored_page| is destroyed and thus does not monitor cookie changes any
   // more. This is okay as eviction would not happen from this point.
   stored_page_to_restore_ = std::move(stored_page);
+}
+
+void RenderFrameHostManager::DiscardRejectedPageActivation(
+    GlobalRenderFrameHostId rfh_id) {
+  // The page may have been discarded or replaced already.
+  if (!speculative_render_frame_host_ ||
+      speculative_render_frame_host_->GetGlobalId() != rfh_id) {
+    return;
+  }
+  CHECK(stored_page_to_restore_, base::NotFatalUntil::M164);
+  CHECK(speculative_render_frame_host_->lifecycle_state() ==
+                RenderFrameHostLifecycleStateImpl::kInBackForwardCache ||
+            speculative_render_frame_host_->lifecycle_state() ==
+                RenderFrameHostLifecycleStateImpl::kPrerendering,
+        base::NotFatalUntil::M164);
+  bool was_loading = speculative_render_frame_host_->is_loading();
+  // Matches AddPendingView() in RestorePage().
+  speculative_render_frame_host_->GetProcess()->RemovePendingView();
+  // A navigation started from DidFinishNavigation() may have picked the
+  // rejected page as its speculative RenderFrameHost.
+  if (NavigationRequest* request = frame_tree_node_->navigation_request();
+      request &&
+      request->GetAssociatedRFHType() ==
+          NavigationRequest::AssociatedRenderFrameHostType::SPECULATIVE) {
+    request->SetAssociatedRFHType(
+        NavigationRequest::AssociatedRenderFrameHostType::NONE);
+  }
+  // Destroy the proxies before the RenderFrameHost, like ~StoredPage() does.
+  stored_page_to_restore_.reset();
+  speculative_render_frame_host_.reset();
+  // Like DiscardSpeculativeRFH(), so observers see the load stop.
+  if (was_loading) {
+    frame_tree_node_->DidStopLoading();
+  }
 }
 
 void RenderFrameHostManager::ClearRFHsPendingShutdown() {
@@ -4069,6 +4112,27 @@ RenderFrameHostManager::DetermineSiteInstanceForURL(
                                     SiteInstanceRelation::RELATED);
     }
 
+    // With sharded site isolation, if the per-shard or global process limit has
+    // been reached and a process is already used for the destination's shard,
+    // use a new SiteInstance, which will reuse that process (see
+    // RenderProcessHostImpl::GetProcessHostForSiteInstance()). Otherwise the
+    // unused process of `current_instance`, e.g. the one that a new WebContents
+    // got before its first navigation, would become another process of that
+    // shard, since a SiteInstance keeps its process once it has one. The first
+    // check returns right away for contexts without shards or a per-shard
+    // limit.
+    if (RenderProcessHostImpl::HasExistingProcessHostForShardAtLimit(
+            current_instance->GetIsolationContext(), dest_site_info) &&
+        SiteInstanceImpl::ShouldAssignSiteForUrlInfo(dest_url_info) &&
+        current_instance->HasProcess() &&
+        current_instance->GetProcess()->IsUnused()) {
+      AppendReason(reason,
+                   "DetermineSiteInstanceForURL / !current->HasSite / "
+                   "shard-at-process-limit");
+      return SiteInstanceDescriptor(dest_url_info,
+                                    SiteInstanceRelation::RELATED);
+    }
+
     // If we are currently in an empty process, we might want to swap to a new
     // SiteInstance if there's a "warm" locked process available for the
     // destination. This is specifically useful on Android where NTP reuses its
@@ -6036,9 +6100,14 @@ void RenderFrameHostManager::CommitPending(
       old_rvh->SetMainFrameRoutingId(IPC::mojom::kRoutingIdNone);
   }
 
-  // Store the old_render_frame_host's current frame size so that it can be used
-  // to initialize the child RWHV.
+  // Only use `old_size` if the old RenderFrameHost was in the same
+  // SiteInstanceGroup as its parent (or outer delegate), since then the size
+  // came from the parent's own process. Otherwise, keep the size the parent
+  // already reported to the connector, since the old frame's process could have
+  // sent a bogus `FrameSizeChanged`.
   std::optional<gfx::Size> old_size = old_render_frame_host->frame_size();
+  SiteInstanceGroupId old_site_instance_group_id =
+      old_render_frame_host->GetSiteInstance()->group()->GetId();
 
   // Store the old_render_frame_host's BrowsingContextState so that it can be
   // used to update/delete proxies.
@@ -6089,8 +6158,8 @@ void RenderFrameHostManager::CommitPending(
     // Now that opener references are gone in both direction, we can clear the
     // underlying proxies that were used for that purpose. Collect IDs rather
     // than raw pointers: deleting one proxy can synchronously delete other
-    // proxies in the list (e.g. via renderer fast shutdown when a
-    // SiteInstanceGroup's active frame count drops to zero).
+    // proxies in the list (e.g. via `RenderViewDeleted()` observers or full
+    // `RenderProcessHostImpl::Cleanup()`).
     std::vector<GlobalRoutingID> removed_proxy_ids;
     for (auto& it :
          render_frame_host_->browsing_context_state()->proxy_hosts()) {
@@ -6135,9 +6204,18 @@ void RenderFrameHostManager::CommitPending(
   RenderFrameProxyHost* proxy_to_parent_or_outer_delegate =
       GetProxyToParentOrOuterDelegate();
   if (proxy_to_parent_or_outer_delegate) {
+    const gfx::Size* initial_frame_size = nullptr;
+    if (old_size &&
+        (!base::FeatureList::IsEnabled(
+             features::kSeedChildFrameSizeFromEmbedderOnly) ||
+         old_site_instance_group_id ==
+             proxy_to_parent_or_outer_delegate->site_instance_group()
+                 ->GetId())) {
+      initial_frame_size = &*old_size;
+    }
     proxy_to_parent_or_outer_delegate->SetChildRWHView(
         static_cast<RenderWidgetHostViewChildFrame*>(new_view),
-        old_size ? &*old_size : nullptr, allow_paint_holding);
+        initial_frame_size, allow_paint_holding);
   }
 
   UpdateViewVisibilityAfterCommit(/*was_same_render_frame_host=*/false);
@@ -6155,6 +6233,19 @@ void RenderFrameHostManager::CommitPending(
   // same SiteInstanceGroup as the current RenderFrameHost.
   CHECK(!render_frame_host_->browsing_context_state()->GetRenderFrameProxyHost(
       render_frame_host_->GetSiteInstance()->group()));
+
+  // Tell ScriptToolChangeService that `render_frame_host_` is now the current
+  // document of this frame, so that observers holding the RemoteFrameToken of
+  // one of its proxies get its tools. The old document's notification can't
+  // do this since it's no longer current. This must run after the proxies are
+  // updated, so that a proxy deleted above no longer resolves (that observer
+  // re-observes the swapped-in local frame instead). For a new navigation the
+  // document hasn't committed browser-side yet, so this sends no tools; its
+  // tools are sent when it registers them.
+  if (auto* service =
+          ScriptToolChangeService::ForIfExists(*render_frame_host_)) {
+    service->NotifyToolsChanged(*render_frame_host_);
+  }
 }
 
 namespace {

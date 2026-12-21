@@ -194,6 +194,10 @@ struct CORE_EXPORT FrameLoadRequest {
 
   bool CanDisplay(const KURL&) const;
 
+  // Returns true and records a deprecation if the request targets an HTTP(S)
+  // URL flagged as potentially dangling markup.
+  bool IsBlockedByDanglingMarkup() const;
+
   void SetInitiatorFrameToken(const LocalFrameToken& token) {
     initiator_frame_token_ = token;
   }
@@ -213,11 +217,6 @@ struct CORE_EXPORT FrameLoadRequest {
   }
   const DocumentToken& GetInitiatorDocumentToken() const {
     return initiator_document_token_;
-  }
-
-  bool IsUnfencedTopNavigation() const { return is_unfenced_top_navigation_; }
-  void SetIsUnfencedTopNavigation(bool is_unfenced_top_navigation) {
-    is_unfenced_top_navigation_ = is_unfenced_top_navigation;
   }
 
   const KURL& GetRequestorBaseURL() const { return requestor_base_url_; }
@@ -275,12 +274,6 @@ struct CORE_EXPORT FrameLoadRequest {
       initiator_navigation_state_keep_alive_handle_;
   SourceLocation* source_location_ = nullptr;
   KURL requestor_base_url_;
-
-  // This is only used for navigations originating in MPArch fenced frames
-  // targeting the outermost frame, which is not visible to the renderer
-  // process as a remote frame.
-  // TODO(crbug.com/1315802): Refactor _unfencedTop handling.
-  bool is_unfenced_top_navigation_ = false;
 
   mojom::blink::ForceHistoryPush force_history_push_ =
       mojom::blink::ForceHistoryPush::kNo;

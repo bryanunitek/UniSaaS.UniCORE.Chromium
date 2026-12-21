@@ -26,6 +26,7 @@
 #include "base/run_loop.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/unguessable_token.h"
+#include "base/values.h"
 #include "content/browser/android/drop_data_android.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
@@ -46,7 +47,9 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/page/drag_operation.h"
 #include "third_party/blink/public/mojom/drag/drag.mojom.h"
+#include "third_party/jni_zero/default_conversions.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/android/drop_data_android_test_support.h"
 #include "ui/android/window_android.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-shared.h"
@@ -290,22 +293,22 @@ struct DragEventParams {
   // outlive the event.
   raw_ptr<const std::vector<std::u16string>> mime_types = nullptr;
   bool has_files = false;
-  base::android::ScopedJavaLocalRef<jobjectArray> filenames;
-  base::android::ScopedJavaLocalRef<jstring> text;
-  base::android::ScopedJavaLocalRef<jstring> html;
-  base::android::ScopedJavaLocalRef<jstring> url;
-  base::android::ScopedJavaLocalRef<jstring> custom_data;
-  base::android::ScopedJavaLocalRef<jstring> effect_allowed;
-  base::android::ScopedJavaLocalRef<jstring> drag_id;
-  base::android::ScopedJavaLocalRef<jbyteArray> image_bytes;
-  base::android::ScopedJavaLocalRef<jstring> image_extension;
-  base::android::ScopedJavaLocalRef<jstring> image_filename;
+  jni_zero::ScopedJavaLocalRef<jobjectArray> filenames;
+  jni_zero::ScopedJavaLocalRef<jstring> text;
+  jni_zero::ScopedJavaLocalRef<jstring> html;
+  jni_zero::ScopedJavaLocalRef<jstring> url;
+  jni_zero::ScopedJavaLocalRef<jstring> custom_data;
+  jni_zero::ScopedJavaLocalRef<jstring> effect_allowed;
+  jni_zero::ScopedJavaLocalRef<jstring> drag_id;
+  jni_zero::ScopedJavaLocalRef<jbyteArray> image_bytes;
+  jni_zero::ScopedJavaLocalRef<jstring> image_extension;
+  jni_zero::ScopedJavaLocalRef<jstring> image_filename;
 };
 
 ui::DragEventAndroid MakeDragEvent(const DragEventParams& params) {
   static const base::NoDestructor<std::vector<std::u16string>> kNoMimeTypes;
   return ui::DragEventAndroid(
-      base::android::AttachCurrentThread(), params.action, params.location,
+      jni_zero::AttachCurrentThread(), params.action, params.location,
       params.screen_location,
       params.mime_types ? *params.mime_types : *kNoMimeTypes, params.has_files,
       params.filenames, params.text, params.html, params.url,
@@ -346,14 +349,14 @@ class WebContentsViewAndroidTest : public RenderViewHostTestHarness {
 
   // Simulates a drag entering the view and dropping `text` on it.
   void SimulateTextDrop(std::string_view text) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     std::vector<std::u16string> mime_types = {ui::kMimeTypePlainText16};
     ui::DragEventAndroid enter_event =
         MakeDragEvent({.action = DragEventJni::ACTION_DRAG_ENTERED,
                        .mime_types = &mime_types});
     view()->OnDragEvent(enter_event);
 
-    base::android::ScopedJavaLocalRef<jstring> j_text =
+    jni_zero::ScopedJavaLocalRef<jstring> j_text =
         base::android::ConvertUTF8ToJavaString(env, text);
     ui::DragEventAndroid drop_event =
         MakeDragEvent({.action = DragEventJni::ACTION_DROP,
@@ -445,13 +448,13 @@ TEST_F(WebContentsViewAndroidTest, DropDataRestoredFromJava) {
 
   // Simulate drop with custom data JSON and effectAllowed.
   std::vector<std::u16string> mime_types;
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   std::string custom_data_json = "{\"my-key\":\"my-value\"}";
-  base::android::ScopedJavaLocalRef<jstring> j_custom_data =
+  jni_zero::ScopedJavaLocalRef<jstring> j_custom_data =
       base::android::ConvertUTF8ToJavaString(env, custom_data_json);
 
-  base::android::ScopedJavaLocalRef<jstring> j_effect_allowed =
+  jni_zero::ScopedJavaLocalRef<jstring> j_effect_allowed =
       base::android::ConvertUTF8ToJavaString(env, "move");
 
   // Action 3 is ACTION_DROP.
@@ -479,8 +482,6 @@ TEST_F(WebContentsViewAndroidTest, DragInaccessibleImage_SameTab_Filtered) {
   drop_data.file_contents_filename_extension = "png";
   InitiateDragSecurityInfo(GetRenderWidgetHost(), drop_data);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
-
   // ACTION_DRAG_ENTERED with image MIME type.
   std::vector<std::u16string> enter_mime_types = {u"image/png"};
   ui::DragEventAndroid enter_event =
@@ -495,8 +496,8 @@ TEST_F(WebContentsViewAndroidTest, DragInaccessibleImage_SameTab_Filtered) {
   // ACTION_DROP with filenames.
   std::vector<std::vector<std::string>> filenames_vec = {
       {"content://org.chromium.test/image.png", "image.png"}};
-  base::android::ScopedJavaLocalRef<jobjectArray> j_filenames =
-      base::android::ToJavaArrayOfStringArray(env, filenames_vec);
+  jni_zero::ScopedJavaLocalRef<jobjectArray> j_filenames =
+      jni_zero::ToJniType<JArray<JArray<jstring>>>(filenames_vec);
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
                      .mime_types = &enter_mime_types,
@@ -518,8 +519,6 @@ TEST_F(WebContentsViewAndroidTest, DragAccessibleImage_SameTab_Allowed) {
   drop_data.file_contents_filename_extension = "png";
   InitiateDragSecurityInfo(GetRenderWidgetHost(), drop_data);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
-
   // ACTION_DRAG_ENTERED with image MIME type.
   std::vector<std::u16string> enter_mime_types = {u"image/png"};
   ui::DragEventAndroid enter_event =
@@ -536,8 +535,8 @@ TEST_F(WebContentsViewAndroidTest, DragAccessibleImage_SameTab_Allowed) {
   // ACTION_DROP with filenames.
   std::vector<std::vector<std::string>> filenames_vec = {
       {"content://org.chromium.test/image.png", "image.png"}};
-  base::android::ScopedJavaLocalRef<jobjectArray> j_filenames =
-      base::android::ToJavaArrayOfStringArray(env, filenames_vec);
+  jni_zero::ScopedJavaLocalRef<jobjectArray> j_filenames =
+      jni_zero::ToJniType<JArray<JArray<jstring>>>(filenames_vec);
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
                      .mime_types = &enter_mime_types,
@@ -557,8 +556,6 @@ TEST_F(WebContentsViewAndroidTest, DragImage_ExternalSource_Allowed) {
   // No drag initiated on view.
   EXPECT_FALSE(drag_security_info().did_initiate());
 
-  JNIEnv* env = base::android::AttachCurrentThread();
-
   // ACTION_DRAG_ENTERED with image MIME type.
   std::vector<std::u16string> enter_mime_types = {u"image/png"};
   ui::DragEventAndroid enter_event =
@@ -573,8 +570,8 @@ TEST_F(WebContentsViewAndroidTest, DragImage_ExternalSource_Allowed) {
   // ACTION_DROP with filenames.
   std::vector<std::vector<std::string>> filenames_vec = {
       {"content://external.app/photo.png", "photo.png"}};
-  base::android::ScopedJavaLocalRef<jobjectArray> j_filenames =
-      base::android::ToJavaArrayOfStringArray(env, filenames_vec);
+  jni_zero::ScopedJavaLocalRef<jobjectArray> j_filenames =
+      jni_zero::ToJniType<JArray<JArray<jstring>>>(filenames_vec);
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
                      .mime_types = &enter_mime_types,
@@ -594,7 +591,7 @@ TEST_F(WebContentsViewAndroidTest, DragIntraAppImage_RestoredAsFileContents) {
   // The drag did not start in this view, so the image is accessible.
   EXPECT_FALSE(drag_security_info().did_initiate());
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {u"image/png"};
   const std::vector<uint8_t> image_bytes = {'t', 'e', 's', 't'};
   ui::DragEventAndroid drop_event = MakeDragEvent(
@@ -626,7 +623,7 @@ TEST_F(WebContentsViewAndroidTest,
   drop_data.file_contents_filename_extension = "png";
   InitiateDragSecurityInfo(GetRenderWidgetHost(), drop_data);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {u"image/png"};
   ui::DragEventAndroid drop_event = MakeDragEvent(
       {.action = DragEventJni::ACTION_DROP,
@@ -656,7 +653,7 @@ TEST_F(WebContentsViewAndroidTest,
   drop_data.file_contents_filename_extension = "png";
   InitiateDragSecurityInfo(GetRenderWidgetHost(), drop_data);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   // ACTION_DRAG_ENTERED with text and image MIME types.
   std::vector<std::u16string> enter_mime_types = {ui::kMimeTypePlainText16,
@@ -673,12 +670,12 @@ TEST_F(WebContentsViewAndroidTest,
   EXPECT_EQ(active_drag()->metadata[0].mime_type, ui::kMimeTypePlainText16);
 
   // ACTION_DROP with text and filenames.
-  base::android::ScopedJavaLocalRef<jstring> j_text =
+  jni_zero::ScopedJavaLocalRef<jstring> j_text =
       base::android::ConvertUTF8ToJavaString(env, "sample text");
   std::vector<std::vector<std::string>> filenames_vec = {
       {"content://org.chromium.test/image.png", "image.png"}};
-  base::android::ScopedJavaLocalRef<jobjectArray> j_filenames =
-      base::android::ToJavaArrayOfStringArray(env, filenames_vec);
+  jni_zero::ScopedJavaLocalRef<jobjectArray> j_filenames =
+      jni_zero::ToJniType<JArray<JArray<jstring>>>(filenames_vec);
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
                      .mime_types = &enter_mime_types,
@@ -751,7 +748,7 @@ TEST_F(WebContentsViewAndroidTest,
   MockWebContentsDelegate delegate(/*can_drag_enter=*/false);
   web_contents()->SetDelegate(&delegate);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {ui::kMimeTypePlainText16};
 
   ui::DragEventAndroid enter_event = MakeDragEvent(
@@ -774,7 +771,7 @@ TEST_F(WebContentsViewAndroidTest,
   ASSERT_TRUE(active_drag());
   EXPECT_FALSE(active_drag()->target_rwh);
 
-  base::android::ScopedJavaLocalRef<jstring> j_text =
+  jni_zero::ScopedJavaLocalRef<jstring> j_text =
       base::android::ConvertUTF8ToJavaString(env, "rejected text");
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
@@ -827,10 +824,10 @@ TEST_F(WebContentsViewAndroidTest, DragIdRestoredFromJava) {
   MockWebContentsDelegate delegate(/*can_drag_enter=*/true);
   web_contents()->SetDelegate(&delegate);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {u"image/png"};
   const base::UnguessableToken drag_id = base::UnguessableToken::Create();
-  base::android::ScopedJavaLocalRef<jstring> j_drag_id =
+  jni_zero::ScopedJavaLocalRef<jstring> j_drag_id =
       base::android::ConvertUTF8ToJavaString(env, drag_id.ToString());
 
   // The drag ID is available at ACTION_DRAG_ENTERED, so the delegate sees it
@@ -861,12 +858,12 @@ TEST_F(WebContentsViewAndroidTest, MalformedDragIdIgnored) {
   MockWebContentsDelegate delegate(/*can_drag_enter=*/true);
   web_contents()->SetDelegate(&delegate);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {u"image/png"};
 
   for (const char* malformed_id : {"not-a-token", ""}) {
     SCOPED_TRACE(malformed_id);
-    base::android::ScopedJavaLocalRef<jstring> j_drag_id =
+    jni_zero::ScopedJavaLocalRef<jstring> j_drag_id =
         base::android::ConvertUTF8ToJavaString(env, malformed_id);
 
     ui::DragEventAndroid enter_event =
@@ -896,10 +893,10 @@ TEST_F(WebContentsViewAndroidTest, MalformedDragIdIgnored) {
 }
 
 TEST_F(WebContentsViewAndroidTest, OnDragEnded_ResetsDragId) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {u"image/png"};
   const base::UnguessableToken drag_id = base::UnguessableToken::Create();
-  base::android::ScopedJavaLocalRef<jstring> j_drag_id =
+  jni_zero::ScopedJavaLocalRef<jstring> j_drag_id =
       base::android::ConvertUTF8ToJavaString(env, drag_id.ToString());
 
   ui::DragEventAndroid enter_event =
@@ -922,23 +919,13 @@ TEST_F(WebContentsViewAndroidTest, OnDragEnded_ResetsDragId) {
 // `DropDataAndroid.dragId`, which DragAndDropDelegateImpl copies into the
 // ClipDescription extras) and back in through a drag event.
 TEST(DropDataAndroidTest, DragIdRoundTripsThroughJava) {
-  JNIEnv* env = base::android::AttachCurrentThread();
   DropData drop_data;
   drop_data.drag_id = base::UnguessableToken::Create();
 
-  base::android::ScopedJavaLocalRef<jobject> j_drop_data =
-      ToJavaDropData(drop_data);
+  jni_zero::ScopedJavaLocalRef<jobject> j_drop_data = ToJavaDropData(drop_data);
   ASSERT_FALSE(j_drop_data.is_null());
-  base::android::ScopedJavaLocalRef<jclass> j_class =
-      base::android::ScopedJavaLocalRef<jclass>::Adopt(
-          env, env->GetObjectClass(j_drop_data.obj()));
-  jfieldID drag_id_field =
-      env->GetFieldID(j_class.obj(), "dragId", "Ljava/lang/String;");
-  ASSERT_TRUE(drag_id_field);
-  base::android::ScopedJavaLocalRef<jstring> j_drag_id =
-      base::android::ScopedJavaLocalRef<jstring>::Adopt(
-          env, static_cast<jstring>(
-                   env->GetObjectField(j_drop_data.obj(), drag_id_field)));
+  jni_zero::ScopedJavaLocalRef<jstring> j_drag_id =
+      ui::GetDropDataAndroidDragId(j_drop_data);
   ASSERT_FALSE(j_drag_id.is_null());
 
   ui::DragEventAndroid drop_event = MakeDragEvent(
@@ -947,20 +934,41 @@ TEST(DropDataAndroidTest, DragIdRoundTripsThroughJava) {
 }
 
 TEST(DropDataAndroidTest, NoDragIdInJavaWithoutOne) {
-  JNIEnv* env = base::android::AttachCurrentThread();
-  base::android::ScopedJavaLocalRef<jobject> j_drop_data =
+  jni_zero::ScopedJavaLocalRef<jobject> j_drop_data =
       ToJavaDropData(DropData());
   ASSERT_FALSE(j_drop_data.is_null());
-  base::android::ScopedJavaLocalRef<jclass> j_class =
-      base::android::ScopedJavaLocalRef<jclass>::Adopt(
-          env, env->GetObjectClass(j_drop_data.obj()));
-  jfieldID drag_id_field =
-      env->GetFieldID(j_class.obj(), "dragId", "Ljava/lang/String;");
-  ASSERT_TRUE(drag_id_field);
-  base::android::ScopedJavaLocalRef<jobject> j_drag_id =
-      base::android::ScopedJavaLocalRef<jobject>::Adopt(
-          env, env->GetObjectField(j_drop_data.obj(), drag_id_field));
-  EXPECT_TRUE(j_drag_id.is_null());
+  EXPECT_TRUE(ui::GetDropDataAndroidDragId(j_drop_data).is_null());
+}
+
+TEST(DropDataAndroidTest, CustomDataRoundTripsThroughJava) {
+  DropData drop_data;
+  drop_data.custom_data[u"application/x-custom"] = u"custom-value";
+
+  jni_zero::ScopedJavaLocalRef<jobject> j_drop_data = ToJavaDropData(drop_data);
+  ASSERT_FALSE(j_drop_data.is_null());
+  EXPECT_TRUE(ui::HasDropDataAndroidCustomData(j_drop_data));
+  jni_zero::ScopedJavaLocalRef<jstring> j_custom_data =
+      ui::GetDropDataAndroidCustomData(j_drop_data);
+  ASSERT_FALSE(j_custom_data.is_null());
+
+  ui::DragEventAndroid drop_event = MakeDragEvent(
+      {.action = DragEventJni::ACTION_DROP, .custom_data = j_custom_data});
+  std::optional<base::Value> parsed = ParseCustomDataFromEvent(drop_event);
+  ASSERT_TRUE(parsed);
+  ASSERT_TRUE(parsed->is_dict());
+  EXPECT_EQ(parsed->GetDict().FindStr("application/x-custom"), "custom-value");
+}
+
+// Ensures empty `DropData::custom_data` maps to a null
+// `DropDataAndroid.customData` (rather than `"{}"`), so `hasCustomData()`
+// returns false and `DragAndDropDelegateImpl` does not classify empty drags as
+// `WEB_CUSTOM_DATA` or attach `View.DRAG_FLAG_GLOBAL`.
+TEST(DropDataAndroidTest, NoCustomDataInJavaWhenEmpty) {
+  jni_zero::ScopedJavaLocalRef<jobject> j_drop_data =
+      ToJavaDropData(DropData());
+  ASSERT_FALSE(j_drop_data.is_null());
+  EXPECT_TRUE(ui::GetDropDataAndroidCustomData(j_drop_data).is_null());
+  EXPECT_FALSE(ui::HasDropDataAndroidCustomData(j_drop_data));
 }
 
 TEST_F(WebContentsViewAndroidTest, UpdateDragOperation_IgnoresStaleTargetRwh) {
@@ -1068,13 +1076,13 @@ TEST_F(WebContentsViewAndroidTest,
   FakeWebContentsViewDelegate* delegate = owned_delegate.get();
   RecreateViewWithDelegate(std::move(owned_delegate));
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {ui::kMimeTypeMozillaUrl16};
   ui::DragEventAndroid enter_event = MakeDragEvent(
       {.action = DragEventJni::ACTION_DRAG_ENTERED, .mime_types = &mime_types});
   view()->OnDragEvent(enter_event);
 
-  base::android::ScopedJavaLocalRef<jstring> j_url =
+  jni_zero::ScopedJavaLocalRef<jstring> j_url =
       base::android::ConvertUTF8ToJavaString(env, "javascript:alert(1)");
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
@@ -1351,9 +1359,9 @@ TEST_F(WebContentsViewAndroidTest,
   web_contents()->SetDelegate(&web_contents_delegate);
   test_web_contents()->SetDeferGetRenderWidgetHostAtPoint(true);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {ui::kMimeTypePlainText16};
-  base::android::ScopedJavaLocalRef<jstring> j_text =
+  jni_zero::ScopedJavaLocalRef<jstring> j_text =
       base::android::ConvertUTF8ToJavaString(env, "blocked lazy drop");
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
@@ -1395,9 +1403,9 @@ TEST_F(WebContentsViewAndroidTest,
   web_contents()->SetDelegate(&web_contents_delegate);
   test_web_contents()->SetDeferGetRenderWidgetHostAtPoint(true);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {ui::kMimeTypePlainText16};
-  base::android::ScopedJavaLocalRef<jstring> j_text =
+  jni_zero::ScopedJavaLocalRef<jstring> j_text =
       base::android::ConvertUTF8ToJavaString(env, "lazy async drop");
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,
@@ -1436,7 +1444,7 @@ TEST_F(WebContentsViewAndroidTest,
   MockWebContentsDelegate web_contents_delegate(/*can_drag_enter=*/false);
   web_contents()->SetDelegate(&web_contents_delegate);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   std::vector<std::u16string> mime_types = {ui::kMimeTypePlainText16};
   ui::DragEventAndroid enter_event = MakeDragEvent(
       {.action = DragEventJni::ACTION_DRAG_ENTERED, .mime_types = &mime_types});
@@ -1458,7 +1466,7 @@ TEST_F(WebContentsViewAndroidTest,
   ASSERT_TRUE(active_drag());
   EXPECT_TRUE(active_drag()->rejected_by_delegate);
 
-  base::android::ScopedJavaLocalRef<jstring> j_text =
+  jni_zero::ScopedJavaLocalRef<jstring> j_text =
       base::android::ConvertUTF8ToJavaString(env, "still rejected");
   ui::DragEventAndroid drop_event =
       MakeDragEvent({.action = DragEventJni::ACTION_DROP,

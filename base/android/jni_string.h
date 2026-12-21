@@ -21,12 +21,12 @@ BASE_EXPORT void ConvertJavaStringToUTF8(JNIEnv* env,
                                          jstring str,
                                          std::string* result);
 BASE_EXPORT std::string ConvertJavaStringToUTF8(JNIEnv* env, jstring str);
-BASE_EXPORT std::string ConvertJavaStringToUTF8(JavaRef<jstring> str);
+BASE_EXPORT std::string ConvertJavaStringToUTF8(jni_zero::JavaRef<jstring> str);
 BASE_EXPORT std::string ConvertJavaStringToUTF8(JNIEnv* env,
-                                                JavaRef<jstring> str);
+                                                jni_zero::JavaRef<jstring> str);
 
 // Convert a std string to Java string.
-BASE_EXPORT ScopedJavaLocalRef<jstring> ConvertUTF8ToJavaString(
+BASE_EXPORT jni_zero::ScopedJavaLocalRef<jstring> ConvertUTF8ToJavaString(
     JNIEnv* env,
     std::string_view str);
 
@@ -35,12 +35,14 @@ BASE_EXPORT void ConvertJavaStringToUTF16(JNIEnv* env,
                                           jstring str,
                                           std::u16string* result);
 BASE_EXPORT std::u16string ConvertJavaStringToUTF16(JNIEnv* env, jstring str);
-BASE_EXPORT std::u16string ConvertJavaStringToUTF16(JavaRef<jstring> str);
-BASE_EXPORT std::u16string ConvertJavaStringToUTF16(JNIEnv* env,
-                                                    JavaRef<jstring> str);
+BASE_EXPORT std::u16string ConvertJavaStringToUTF16(
+    jni_zero::JavaRef<jstring> str);
+BASE_EXPORT std::u16string ConvertJavaStringToUTF16(
+    JNIEnv* env,
+    jni_zero::JavaRef<jstring> str);
 
 // Convert a std::u16string to a Java string.
-BASE_EXPORT ScopedJavaLocalRef<jstring> ConvertUTF16ToJavaString(
+BASE_EXPORT jni_zero::ScopedJavaLocalRef<jstring> ConvertUTF16ToJavaString(
     JNIEnv* env,
     std::u16string_view str);
 
@@ -48,54 +50,74 @@ BASE_EXPORT ScopedJavaLocalRef<jstring> ConvertUTF16ToJavaString(
 }  // namespace base
 
 namespace jni_zero {
-template <>
-inline std::string FromJniType<std::string>(JNIEnv* env,
-                                            const JavaRef<jobject>& input) {
-  return base::android::ConvertJavaStringToUTF8(
-      env, static_cast<jstring>(input.obj()));
-}
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<std::string>(
-    JNIEnv* env,
-    const std::string& input) {
-  return base::android::ConvertUTF8ToJavaString(env, input);
-}
+struct FromJniTrait<std::string, jstring> {
+  static std::string Convert(JNIEnv* env, JavaRef<jstring> input) {
+    return base::android::ConvertJavaStringToUTF8(env, input.obj());
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<std::string_view>(
-    JNIEnv* env,
-    const std::string_view& input) {
-  return base::android::ConvertUTF8ToJavaString(env, input);
-}
+struct ToJniTrait<jstring, std::string_view> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env,
+                                             std::string_view input) {
+    return base::android::ConvertUTF8ToJavaString(env, input);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<const char>(JNIEnv* env,
-                                                         const char* input) {
-  return base::android::ConvertUTF8ToJavaString(env, input);
-}
+struct ToJniTrait<jstring, std::string> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env,
+                                             const std::string& input) {
+    return ToJniTrait<jstring, std::string_view>::Convert(env, input);
+  }
+};
 
 template <>
-inline std::u16string FromJniType<std::u16string>(
-    JNIEnv* env,
-    const JavaRef<jobject>& input) {
-  return base::android::ConvertJavaStringToUTF16(
-      env, static_cast<jstring>(input.obj()));
-}
+struct ToJniTrait<jstring, const char*> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env, const char* input) {
+    if (!input) {
+      return nullptr;
+    }
+    return ToJniTrait<jstring, std::string_view>::Convert(env, input);
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<std::u16string>(
-    JNIEnv* env,
-    const std::u16string& input) {
-  return base::android::ConvertUTF16ToJavaString(env, input);
-}
+struct FromJniTrait<std::u16string, jstring> {
+  static std::u16string Convert(JNIEnv* env, JavaRef<jstring> input) {
+    return base::android::ConvertJavaStringToUTF16(env, input.obj());
+  }
+};
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<std::u16string_view>(
-    JNIEnv* env,
-    const std::u16string_view& input) {
-  return base::android::ConvertUTF16ToJavaString(env, input);
-}
+struct ToJniTrait<jstring, std::u16string_view> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env,
+                                             std::u16string_view input) {
+    return base::android::ConvertUTF16ToJavaString(env, input);
+  }
+};
+
+template <>
+struct ToJniTrait<jstring, std::u16string> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env,
+                                             const std::u16string& input) {
+    return ToJniTrait<jstring, std::u16string_view>::Convert(env, input);
+  }
+};
+
+template <>
+struct ToJniTrait<jstring, const char16_t*> {
+  static ScopedJavaLocalRef<jstring> Convert(JNIEnv* env,
+                                             const char16_t* input) {
+    if (!input) {
+      return nullptr;
+    }
+    return ToJniTrait<jstring, std::u16string_view>::Convert(env, input);
+  }
+};
+
 }  // namespace jni_zero
 
 #endif  // BASE_ANDROID_JNI_STRING_H_

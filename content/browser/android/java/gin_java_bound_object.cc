@@ -7,38 +7,40 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "content/browser/android/java/jni_reflect.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/jni_zero/system_jni/Object_jni.h"
+#include "url/origin.h"
 
-using base::android::AttachCurrentThread;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace content {
 
 // static
 GinJavaBoundObject* GinJavaBoundObject::CreateNamed(
-    const JavaObjectWeakGlobalRef& ref,
-    const base::android::JavaRef<jclass>& safe_annotation_clazz,
+    const jni_zero::ScopedJavaGlobalWeakRef& ref,
+    jni_zero::JavaRef<jclass> safe_annotation_clazz,
     OriginMatcherRef matcher) {
   return new GinJavaBoundObject(ref, safe_annotation_clazz, std::move(matcher));
 }
 
 // static
 GinJavaBoundObject* GinJavaBoundObject::CreateTransient(
-    const JavaObjectWeakGlobalRef& ref,
-    const base::android::JavaRef<jclass>& safe_annotation_clazz,
-    const blink::DocumentToken& holder) {
+    const jni_zero::ScopedJavaGlobalWeakRef& ref,
+    jni_zero::JavaRef<jclass> safe_annotation_clazz,
+    const blink::DocumentToken& holder,
+    url::Origin origin) {
   std::set<blink::DocumentToken> holders;
   holders.insert(holder);
-  return new GinJavaBoundObject(ref, safe_annotation_clazz, holders);
+  return new GinJavaBoundObject(ref, safe_annotation_clazz, holders,
+                                std::move(origin));
 }
 
 GinJavaBoundObject::GinJavaBoundObject(
-    const JavaObjectWeakGlobalRef& ref,
-    const base::android::JavaRef<jclass>& safe_annotation_clazz,
+    const jni_zero::ScopedJavaGlobalWeakRef& ref,
+    jni_zero::JavaRef<jclass> safe_annotation_clazz,
     OriginMatcherRef matcher)
     : ref_(ref),
       are_methods_set_up_(false),
@@ -48,11 +50,13 @@ GinJavaBoundObject::GinJavaBoundObject(
 }
 
 GinJavaBoundObject::GinJavaBoundObject(
-    const JavaObjectWeakGlobalRef& ref,
-    const base::android::JavaRef<jclass>& safe_annotation_clazz,
-    const std::set<blink::DocumentToken>& holders)
+    const jni_zero::ScopedJavaGlobalWeakRef& ref,
+    jni_zero::JavaRef<jclass> safe_annotation_clazz,
+    const std::set<blink::DocumentToken>& holders,
+    url::Origin transient_origin)
     : ref_(ref),
       holders_(holders),
+      transient_origins_{std::move(transient_origin)},
       are_methods_set_up_(false),
       safe_annotation_clazz_(safe_annotation_clazz) {}
 
@@ -73,8 +77,31 @@ void GinJavaBoundObject::RemoveName(const OriginMatcherRef& matcher) {
   removed_named_matchers_.insert(matcher);
 }
 
+void GinJavaBoundObject::RemoveHolder(const blink::DocumentToken& holder) {
+  holders_.erase(holder);
+  if (holders_.empty()) {
+    transient_origins_.clear();
+  }
+}
+
+void GinJavaBoundObject::AddTransientOrigin(const url::Origin& origin) {
+  transient_origins_.insert(origin);
+}
+
+void GinJavaBoundObject::ReplaceTransientOrigin(const url::Origin& old_origin,
+                                                const url::Origin& new_origin) {
+  CHECK(old_origin.opaque() &&
+        !old_origin.GetTupleOrPrecursorTupleIfOpaque().IsValid());
+  if (transient_origins_.erase(old_origin) > 0) {
+    transient_origins_.insert(new_origin);
+  }
+}
+
 bool GinJavaBoundObject::IsAllowedForOrigin(const url::Origin& origin,
                                             bool include_removed) const {
+  if (transient_origins_.contains(origin)) {
+    return true;
+  }
   auto matches_origin = [&origin](const OriginMatcherRef& matcher_ref) {
     return matcher_ref->data.Matches(origin);
   };
@@ -129,24 +156,22 @@ bool GinJavaBoundObject::IsObjectGetClassMethod(const JavaMethod* method) {
   // compare methodIDs.
   JNIEnv* env = AttachCurrentThread();
   jmethodID get_class_method_id =
-      base::android::MethodID::LazyGet<base::android::MethodID::TYPE_INSTANCE>(
+      jni_zero::MethodID::LazyGet<jni_zero::MethodID::TYPE_INSTANCE>(
           env, jni_zero::g_object_class, "getClass", "()Ljava/lang/Class;",
           &cached_method_id);
   return method->id() == get_class_method_id;
 }
 
-const base::android::JavaRef<jclass>&
-GinJavaBoundObject::GetSafeAnnotationClass() {
+const jni_zero::JavaRef<jclass>& GinJavaBoundObject::GetSafeAnnotationClass() {
   return safe_annotation_clazz_;
 }
 
-base::android::ScopedJavaLocalRef<jclass> GinJavaBoundObject::GetLocalClassRef(
-    JNIEnv* env) {
+ScopedJavaLocalRef<jclass> GinJavaBoundObject::GetLocalClassRef(JNIEnv* env) {
   ScopedJavaLocalRef<jobject> obj = GetLocalRef(env);
   if (obj.obj()) {
     return JNI_Object::Java_Object_getClass(env, obj);
   } else {
-    return base::android::ScopedJavaLocalRef<jclass>();
+    return ScopedJavaLocalRef<jclass>();
   }
 }
 

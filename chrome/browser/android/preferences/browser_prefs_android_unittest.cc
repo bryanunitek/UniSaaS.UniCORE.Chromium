@@ -4,17 +4,24 @@
 
 #include "chrome/browser/android/preferences/browser_prefs_android.h"
 
+#include <string>
+
 #include "base/android/shared_preferences/shared_preferences_manager.h"
 #include "base/files/file_path.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/values_util.h"
 #include "base/run_loop.h"
+#include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/task_environment.h"
 #include "chrome/browser/android/preferences/pref_names.h"
 #include "chrome/browser/android/preferences/shared_preferences_migrator_android.h"
 #include "chrome/browser/preferences/android/chrome_shared_preferences.h"
 #include "chrome/common/chrome_constants.h"
+#include "components/commerce/core/pref_names.h"
+#include "components/ntp_tiles/pref_names.h"
+#include "components/payments/core/payment_prefs.h"
+#include "components/safety_check/safety_check_pref_names.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -28,6 +35,18 @@ class BrowserPrefsAndroidTest : public testing::Test {
  protected:
   void SetUp() override {
     RegisterUserProfilePrefs(prefs_.registry());
+    // Registered with the other profile prefs elsewhere, e.g. in
+    // chrome/browser/prefs/browser_prefs.cc.
+    payments::RegisterProfilePrefs(prefs_.registry());
+    for (const char* pref :
+         {commerce::kPriceTrackingHomeModuleEnabled,
+          ntp_tiles::prefs::kAuxiliarySearchHomeModuleEnabled,
+          ntp_tiles::prefs::kMagicStackHomeModuleEnabled,
+          ntp_tiles::prefs::kTabResumptionHomeModuleEnabled,
+          ntp_tiles::prefs::kTipsHomeModuleEnabled,
+          safety_check::prefs::kSafetyCheckHomeModuleEnabled}) {
+      prefs_.registry()->RegisterBooleanPref(pref, true);
+    }
     ASSERT_TRUE(user_data_dir_.CreateUniqueTempDir());
     initial_profile_path_ =
         user_data_dir_.GetPath().AppendASCII(chrome::kInitialProfile);
@@ -50,6 +69,32 @@ class BrowserPrefsAndroidTest : public testing::Test {
   void ClearSharedPreferences() {
     for (const MigratedPref& pref : GetMigratedPrefs()) {
       shared_prefs_.RemoveKey(pref.shared_preference_key);
+    }
+    for (const MigratedPrefixPref& pref : GetMigratedPrefixPrefs()) {
+      for (const std::string& key :
+           shared_prefs_.ReadKeysWithPrefix(pref.shared_preference_prefix)) {
+        shared_prefs_.RemoveKey(key);
+      }
+    }
+  }
+
+  // Writes a key with `pref`'s prefix, which is copied whatever its value.
+  void WritePrefixedKey(const MigratedPrefixPref& pref) {
+    const std::string key =
+        base::StrCat({pref.shared_preference_prefix, "app"});
+    switch (pref.type) {
+      case SharedPreferenceType::kBoolean:
+        shared_prefs_.WriteBoolean(key, true);
+        break;
+      case SharedPreferenceType::kInt:
+        shared_prefs_.WriteInt(key, 1);
+        break;
+      case SharedPreferenceType::kLong:
+        shared_prefs_.WriteLong(key, 1);
+        break;
+      case SharedPreferenceType::kString:
+        shared_prefs_.WriteString(key, "x");
+        break;
     }
   }
 
@@ -87,17 +132,23 @@ class BrowserPrefsAndroidTest : public testing::Test {
       shared_preferences::GetChromeSharedPreferences();
 };
 
-// Migrates every key in GetMigratedPrefs(), to check that the SharedPreferences
-// and pref types match and nothing crashes.
+// Migrates every key in GetMigratedPrefs() and GetMigratedPrefixPrefs(), to
+// check that the SharedPreferences and pref types match and nothing crashes.
 TEST_F(BrowserPrefsAndroidTest, Integration) {
   for (const MigratedPref& pref : GetMigratedPrefs()) {
     WriteNonDefaultValue(pref);
+  }
+  for (const MigratedPrefixPref& pref : GetMigratedPrefixPrefs()) {
+    WritePrefixedKey(pref);
   }
 
   MigrateSharedPreferencesToProfilePrefs(&prefs_, initial_profile_path_);
   RunPostedTasks();
 
   for (const MigratedPref& pref : GetMigratedPrefs()) {
+    EXPECT_TRUE(prefs_.HasPrefPath(pref.pref_name)) << pref.pref_name;
+  }
+  for (const MigratedPrefixPref& pref : GetMigratedPrefixPrefs()) {
     EXPECT_TRUE(prefs_.HasPrefPath(pref.pref_name)) << pref.pref_name;
   }
 }

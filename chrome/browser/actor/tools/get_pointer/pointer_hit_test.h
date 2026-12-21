@@ -11,12 +11,12 @@
 
 namespace gfx {
 class PointF;
+class RectF;
 }  // namespace gfx
 
 namespace optimization_guide::proto {
 class AnnotatedPageContent;
 class ContentNode;
-class SecurityOrigin;
 }  // namespace optimization_guide::proto
 
 namespace actor {
@@ -46,6 +46,18 @@ std::optional<base::DictValue> DescribeNodeAtPoint(
     const gfx::PointF& point,
     float scale_factor);
 
+// Describes the foreground non-background, same-origin node whose visible
+// bounding box overlaps at least 70% of `area_bounds_dip` (preferring higher
+// `document_scoped_z_order`, breaking ties by smallest area, and resolving
+// through FindControlOrSelf() so clickable card wrappers report their anchor or
+// control). Used for area gestures before falling back to centroid hit-testing,
+// respecting popup ownership and cross-origin iframe occlusion. Same keys as
+// DescribeNodeAtPoint().
+std::optional<base::DictValue> DescribeNodeForArea(
+    const optimization_guide::proto::AnnotatedPageContent& page_content,
+    const gfx::RectF& area_bounds_dip,
+    float scale_factor);
+
 // Describes `node` of `page_content` for the model. The description has the
 // "type", "label", "text" and "bounds" that DescribeNodeAtPoint() documents,
 // and never "dom_node_id" or "document_id". `scale_factor` must be positive.
@@ -53,23 +65,6 @@ base::DictValue DescribeNode(
     const optimization_guide::proto::ContentNode& node,
     const optimization_guide::proto::AnnotatedPageContent& page_content,
     float scale_factor);
-
-// Whether `node` is an iframe whose document has another origin than the main
-// document of `page_content`. The model is not given the content of such
-// frames, so neither what the pointer is on in one nor how one looks may reach
-// it. A frame whose content was left out of the page content or could not be
-// had, or whose origin is unknown, counts as one.
-bool IsCrossOriginFrame(
-    const optimization_guide::proto::ContentNode& node,
-    const optimization_guide::proto::AnnotatedPageContent& page_content);
-
-// Whether `a` and `b`, which are origins as the page content records them, are
-// the same origin: what url::Origin::IsSameOriginWith() says of the origins
-// that they were serialized from. Two opaque origins are the same only if
-// they have the same nonce. An origin that was not recorded is the same as no
-// origin, itself included.
-bool IsSameSecurityOrigin(const optimization_guide::proto::SecurityOrigin& a,
-                          const optimization_guide::proto::SecurityOrigin& b);
 
 }  // namespace actor
 

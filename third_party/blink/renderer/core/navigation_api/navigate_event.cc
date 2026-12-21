@@ -49,8 +49,8 @@
 #include "third_party/blink/renderer/core/scheduler/task_attribution_top_level_override_scope.h"
 #include "third_party/blink/renderer/core/scheduler/task_attribution_util.h"
 #include "third_party/blink/renderer/core/scroll/scrollable_area.h"
-#include "third_party/blink/renderer/core/timing/dom_window_performance.h"
-#include "third_party/blink/renderer/core/timing/responsiveness_metrics.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
+#include "third_party/blink/renderer/core/timing/event_timing/interaction_id_tracker.h"
 #include "third_party/blink/renderer/platform/bindings/script_state.h"
 #include "third_party/blink/renderer/platform/bindings/v8_throw_exception.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
@@ -465,14 +465,13 @@ void NavigateEvent::MaybeCommitImmediately(ScriptState* script_state) {
 void NavigateEvent::CommitNow() {
   CHECK_EQ(intercept_state_, InterceptState::kIntercepted);
   CHECK(!dispatch_params_->destination_item || !dispatch_params_->state_object);
-  if (signal_->aborted()) {
+  if (signal_->aborted() || !DomWindow()) {
     return;
   }
 
-  if (auto* performance = DOMWindowPerformance::performance(*DomWindow())) {
-    performance->GetResponsivenessMetrics().WillNavigateEventCommitNow(
-        dispatch_params_->interaction_id);
-  }
+  EventTiming::From(*DomWindow())
+      .GetInteractionIdTracker()
+      .WillNavigateEventCommitNow(dispatch_params_->interaction_id);
 
   intercept_state_ = InterceptState::kCommitted;
 

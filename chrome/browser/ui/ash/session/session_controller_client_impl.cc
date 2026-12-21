@@ -244,11 +244,11 @@ void SessionControllerClientImpl::RequestSignOut() {
 }
 
 void SessionControllerClientImpl::RequestRestartForUpdate() {
-  chrome::AttemptRelaunch();
+  chrome::AttemptRelaunch(chrome::RestartReason::kChromeOsUpdateNotification);
 }
 
 void SessionControllerClientImpl::AttemptRestartChrome() {
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kConfigurationChanged);
 }
 
 void SessionControllerClientImpl::SwitchActiveUser(
@@ -416,7 +416,14 @@ bool SessionControllerClientImpl::CanLockScreen() {
   if (ash::demo_mode::IsDeviceInDemoMode()) {
     return false;
   }
-  return !UserManager::Get()->GetUnlockUsers().empty();
+  const Session* active_session = SessionManager::Get()->GetActiveSession();
+  // Can be null on the login screen before any user session starts.
+  if (!active_session) {
+    return false;
+  }
+  const User& active_user =
+      CHECK_DEREF(UserManager::Get()->FindUser(active_session->account_id()));
+  return active_user.CanLock() && !UserManager::Get()->GetUnlockUsers().empty();
 }
 
 // static
@@ -577,6 +584,7 @@ void SessionControllerClientImpl::OnLoginUserProfilePrepared(Profile* profile) {
   pref_change_registrars_.push_back(std::move(pref_change_registrar));
 
   SendUserSession(*user);
+  SendSessionInfoIfChanged();
 }
 
 void SessionControllerClientImpl::OnOffHoursEndTimeChanged() {

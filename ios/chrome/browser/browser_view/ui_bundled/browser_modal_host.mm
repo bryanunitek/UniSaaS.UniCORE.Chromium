@@ -73,13 +73,13 @@
 #import "ios/chrome/browser/file_upload_panel/coordinator/file_upload_panel_coordinator.h"
 #import "ios/chrome/browser/first_run/coordinator/deferred_first_run_coordinator.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/google_one/coordinator/google_one_coordinator.h"
 #import "ios/chrome/browser/intelligence/actor/coordinator/actor_overlay_coordinator.h"
 #import "ios/chrome/browser/intelligence/enhanced_calendar/coordinator/enhanced_calendar_coordinator.h"
 #import "ios/chrome/browser/intelligence/enhanced_calendar/model/enhanced_calendar_configuration.h"
 #import "ios/chrome/browser/intelligence/page_action_menu/coordinator/page_action_menu_coordinator.h"
 #import "ios/chrome/browser/level_up/coordinator/level_up_coordinator.h"
+#import "ios/chrome/browser/level_up/public/level_up_entry_point.h"
 #import "ios/chrome/browser/mini_map/coordinator/mini_map_coordinator.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
 #import "ios/chrome/browser/page_info/coordinator/page_info_coordinator.h"
@@ -173,7 +173,6 @@
 #import "ios/chrome/browser/shared/public/commands/search_engine_choice_commands.h"
 #import "ios/chrome/browser/shared/public/commands/send_tab_to_self_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
-#import "ios/chrome/browser/shared/public/commands/share_highlight_command.h"
 #import "ios/chrome/browser/shared/public/commands/shared_tab_group_last_tab_closed_alert_command.h"
 #import "ios/chrome/browser/shared/public/commands/shared_tab_group_last_tab_closed_alert_commands.h"
 #import "ios/chrome/browser/shared/public/commands/sync_presenter_commands.h"
@@ -208,15 +207,9 @@
 #import "ios/chrome/browser/webauthn/coordinator/passkey_incognito_interstitial_coordinator.h"
 #import "ios/chrome/browser/webauthn/coordinator/passkey_welcome_screen_coordinator.h"
 #import "ios/chrome/browser/whats_new/coordinator/whats_new_coordinator.h"
-#import "ios/chrome/grit/ios_branded_strings.h"
 #import "ios/public/provider/chrome/browser/cobalt/cobalt_api.h"
-#import "ui/base/l10n/l10n_util.h"
 
 namespace {
-
-// TODO(crbug.com/544595243): Move this inside the SharingParams.
-const char kChromeAppStoreUrl[] =
-    "https://apps.apple.com/app/id535886823?pt=9008&ct=iosChromeShare&mt=8";
 
 // Histogram name for the IPH dismissal reason.
 const char kContextPanelDismissedHistogram[] =
@@ -568,16 +561,11 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
       showPasswordSettingsFromViewController:self.activeBaseViewController];
 }
 
-// Exits fullscreen mode.
-- (void)exitFullscreen {
-  if (IsFullscreenRefactoringEnabled()) {
-    [HandlerForProtocol(self.dispatcher, FullscreenCommands)
-        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
-                         animated:YES];
-  } else {
-    FullscreenController::FromBrowser(_browser)->ExitFullscreen(
-        FullscreenModeTransitionTrigger::kForcedByCode);
-  }
+// Exits fullscreen mode with `trigger`.
+- (void)exitFullscreenWithTrigger:(FullscreenModeTransitionTrigger)trigger {
+  [HandlerForProtocol(self.dispatcher, FullscreenCommands)
+      exitFullscreenWithTrigger:trigger
+                       animated:YES];
 }
 
 // Stops the Synced Set Up coordinator.
@@ -851,7 +839,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   SharingParams* params = [[SharingParams alloc] initWithScenario:scenario];
 
   // Exit fullscreen if needed to make sure that share button is visible.
-  [self exitFullscreen];
+  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kShareSheet];
 
   if (!shareButton) {
     shareButton = [LayoutGuideCenterForBrowser(_browser)
@@ -878,22 +866,12 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 }
 
 - (void)showShareSheetForChromeApp {
-  // TODO(crbug.com/544594466): Move this to a convenience initializer.
-  GURL URL = GURL(kChromeAppStoreUrl);
-  NSString* title =
-      l10n_util::GetNSString(IDS_IOS_OVERFLOW_MENU_SHARE_CHROME_TITLE);
-  NSString* additionalText =
-      l10n_util::GetNSString(IDS_IOS_OVERFLOW_MENU_SHARE_CHROME_DESC);
-  SharingParams* params =
-      [[SharingParams alloc] initWithURL:URL
-                                   title:title
-                          additionalText:additionalText
-                                scenario:SharingScenario::ShareChrome];
+  SharingParams* params = [SharingParams paramsForSharingChrome];
 
   // Exit fullscreen if needed to make sure that share button is visible.
   // TODO(crbug.com/544588871): This should be part of SharingCoordinator's
   // start.
-  [self exitFullscreen];
+  [self exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kShareSheet];
 
   UIView* originView = [LayoutGuideCenterForBrowser(_browser)
       referencedViewUnderName:kToolsMenuGuide];
@@ -903,25 +881,6 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
                                                      browser:_browser
                                                       params:params
                                                   sourceItem:originView];
-  _sharingCoordinator.delegate = self;
-  [_sharingCoordinator start];
-}
-
-- (void)showShareSheetForHighlight:(ShareHighlightCommand*)command {
-  // TODO(crbug.com/544594466): Move this to a convenience initializer.
-  SharingParams* params =
-      [[SharingParams alloc] initWithURL:command.URL
-                                   title:command.title
-                          additionalText:command.selectedText
-                                scenario:SharingScenario::SharedHighlight];
-
-  [self stopSharingSheet];
-  _sharingCoordinator = [[SharingCoordinator alloc]
-      initWithBaseViewController:_baseViewController
-                         browser:_browser
-                          params:params
-                      sourceView:command.sourceView
-                      sourceRect:command.sourceRect];
   _sharingCoordinator.delegate = self;
   [_sharingCoordinator start];
 }
@@ -1297,7 +1256,6 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 }
 
 - (void)dismissAmbientAutofillNotice {
-  [_ambientAutofillNoticeCoordinator markNoticeShown];
   [_ambientAutofillNoticeCoordinator stop];
   _ambientAutofillNoticeCoordinator = nil;
 }
@@ -1956,11 +1914,12 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 #pragma mark - LevelUpCommands
 
-- (void)showLevelUp {
+- (void)showLevelUpFromEntryPoint:(LevelUpEntryPoint)entryPoint {
   [_levelUpCoordinator stop];
   _levelUpCoordinator =
       [[LevelUpCoordinator alloc] initWithBaseViewController:_baseViewController
-                                                     browser:_browser];
+                                                     browser:_browser
+                                                  entryPoint:entryPoint];
   [_levelUpCoordinator start];
 }
 
@@ -2257,23 +2216,8 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 }
 
 - (void)showRestrictAccountSignedOutPrompt {
-  if (!_browser) {
-    return;
-  }
-  SceneState* sceneState = _browser->GetSceneState();
-  if (sceneState.activationLevel >= SceneActivationLevelForegroundActive) {
-    [self showEnterprisePromptWithType:
-              EnterprisePromptTypeRestrictAccountSignedOut];
-  } else {
-    __weak BrowserModalHost* weakSelf = self;
-    // TODO(crbug.com/545541991): Don't dispatch_after here, this should be
-    // triggered by the activation level observer.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                 static_cast<int64_t>(1 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-                     [weakSelf showRestrictAccountSignedOutPrompt];
-                   });
-  }
+  [self showEnterprisePromptWithType:
+            EnterprisePromptTypeRestrictAccountSignedOut];
 }
 
 - (void)hideEnterprisePrompt {
@@ -2376,6 +2320,15 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
     // new one to ensure the promo is displayed with the correct configuration.
     [_defaultBrowserGenericPromoCoordinator stop];
     _defaultBrowserGenericPromoCoordinator = nil;
+  }
+
+  // The reminder was scheduled when Chrome was not the default browser. If the
+  // user has set it since, skip the promo, and tell the promo manager that it
+  // is done so that it does not keep blocking other promos.
+  if (IsChromeLikelyDefaultBrowser()) {
+    [self reportPromoDismissed:promos_manager::Promo::
+                                   DefaultBrowserRemindMeLater];
+    return;
   }
 
   _defaultBrowserGenericPromoCoordinator =

@@ -38,10 +38,13 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.BackgroundTabRestorationHelper;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
 import org.chromium.chrome.browser.crash.ChromePureJavaExceptionReporter;
+import org.chromium.chrome.browser.customtabs.apptabs.AppTabsPlaceholder;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 import org.chromium.chrome.browser.session_crypto.SessionStateCryptor;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabCreationState;
@@ -181,6 +184,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
     private final Set<Integer> mSeenTabIds = new HashSet<>();
     private final @TabOrchestratorType int mOrchestratorType;
     private final TabPersistencePolicy mPersistencePolicy;
+    private final ProfileToken mProfileToken;
     private final TabModelSelector mTabModelSelector;
     private final TabCreatorManager mTabCreatorManager;
     private final TabWindowManager mTabWindowManager;
@@ -232,6 +236,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
      *
      * @param orchestratorType The orchestrator type used to record metrics.
      * @param policy Abstraction around activity specific behaviors.
+     * @param profileToken The token of the regular profile.
      * @param modelSelector The {@link TabModelSelector} to observe changes in. Regardless of the
      *     mode this store is in, this will be the real selector with real models. This should be
      *     treated as a read only object, no modifications should go through it.
@@ -247,6 +252,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
     public TabPersistentStoreImpl(
             @TabOrchestratorType int orchestratorType,
             TabPersistencePolicy policy,
+            ProfileToken profileToken,
             TabModelSelector modelSelector,
             TabCreatorManager tabCreatorManager,
             TabWindowManager tabWindowManager,
@@ -255,6 +261,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
             boolean recordLegacyTabCountMetrics) {
         mOrchestratorType = orchestratorType;
         mPersistencePolicy = policy;
+        mProfileToken = profileToken;
         mTabModelSelector = modelSelector;
         mTabCreatorManager = tabCreatorManager;
         mTabWindowManager = tabWindowManager;
@@ -360,13 +367,15 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
                     @Override
                     public void onFinishingMultipleTabClosure(List<Tab> tabs, boolean canRestore) {
-                        if (!mTabModelSelector.isIncognitoSelected()) {
+                        if (!mTabModelSelector.isIncognitoSelected()
+                                && !areAllAppTabsPlaceholders(tabs)) {
                             saveTabListAsynchronously();
                         }
                     }
 
                     @Override
                     public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
+                        if (AppTabsPlaceholder.is(tab)) return;
                         // Initialization will create the current tab and select it, this isn't a
                         // meaningful change that needs to be saved.
                         if (!mTabModelSelector.isTabStateInitialized()
@@ -388,6 +397,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                             @TabLaunchType int type,
                             @TabCreationState int creationState,
                             boolean markedForSelection) {
+                        if (AppTabsPlaceholder.is(tab)) return;
                         // Ignore all tabs being restored as part of init, they're all already on
                         // disk.
                         if (!mTabModelSelector.isTabStateInitialized()
@@ -400,17 +410,12 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
                     @Override
                     public void tabRemoved(Tab tab) {
+                        if (AppTabsPlaceholder.is(tab)) return;
                         saveTabListAsynchronously();
                     }
                 };
         mTabModelSelector.getModel(false).addObserver(mTabModelObserver);
         mTabModelSelector.getModel(true).addObserver(mTabModelObserver);
-    }
-
-    @VisibleForTesting
-    @Override
-    public void waitForMigrationToFinish() {
-        mPersistencePolicy.waitForInitializationToFinish();
     }
 
     @Override
@@ -563,7 +568,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         // If a cleanup task is in progress, cancel it before loading state.
         mPersistencePolicy.cancelCleanupInProgress();
 
-        waitForMigrationToFinish();
+        mPersistencePolicy.waitForInitializationToFinish();
 
         initializeRestoreVars(ignoreIncognitoFiles, ignoreRegularFiles);
 
@@ -715,7 +720,14 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                     && mIncognitoTabsRestored.size() == 0) {
                 try (TraceEvent e = TraceEvent.scoped("LoadFirstTabState")) {
                     TabRestoreDetails tabToRestore = mTabsToRestore.removeFirst();
+                    int tabCountBefore = mTabModelSelector.getTotalTabCount();
                     restoreTab(tabToRestore, true);
+                    // Merged tabs are not recorded in the restored maps, so stop once a merged tab
+                    // has been restored.
+                    if (tabToRestore.fromMerge
+                            && mTabModelSelector.getTotalTabCount() > tabCountBefore) {
+                        break;
+                    }
                 }
             }
         }
@@ -922,7 +934,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         }
         // Track duplicate tab ids, and don't restore tab ids which already exist in the tab model.
         int tabId = tabToRestore.id;
-        if (ChromeFeatureList.sAndroidTabDeclutterDedupeTabIdsKillSwitch.isEnabled()
+        if (ChromeFeatures.AndroidTabDeclutterDedupeTabIdsKillSwitch.isEnabled()
                 && mSeenTabIds.contains(tabId)) {
             mDuplicateTabIdsSeen++;
             return;
@@ -1041,7 +1053,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                 mTabModelSelector.selectModel(wasIncognitoTabModelSelected);
             }
         }
-        if (restoredTabs != null) {
+        if (restoredTabs != null && !tabToRestore.fromMerge) {
             restoredTabs.put(tabToRestore.originalIndex, tabId);
         }
     }
@@ -1054,7 +1066,8 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
     @Override
     public void clearState() {
         mSeenTabUrlMap = null;
-        new TabPersistentStoreImplCleaner().clearState(mPersistencePolicy, mSequencedTaskRunner);
+        new TabPersistentStoreImplCleaner()
+                .clearState(mProfileToken, mPersistencePolicy, mSequencedTaskRunner);
         onStateLoaded();
     }
 
@@ -1068,6 +1081,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
     @VisibleForTesting
     /* package */ void addTabToSaveQueue(@Nullable Tab tab) {
+        if (AppTabsPlaceholder.is(tab)) return;
         addTabToSaveQueueIfApplicable(tab);
         saveNextTab();
     }
@@ -1079,7 +1093,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
     }
 
     private void addTabToSaveQueueIfApplicable(@Nullable Tab tab) {
-        if (tab == null || tab.isDestroyed()) return;
+        if (tab == null || tab.isDestroyed() || AppTabsPlaceholder.is(tab)) return;
         TabStateAttributes tabStateAttributes =
                 TabStateAttributesRegistry.getAttributesFor(tab, TabPersistentStoreImpl.class);
         if (tabStateAttributes == null) return;
@@ -1261,7 +1275,11 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
         TabModelSelectorMetadata metadata =
                 extractTabMetadataFromSelector(
-                        mTabModelSelector, tabsToRestore, mPersistencePolicy.isRecreating());
+                        mTabModelSelector,
+                        tabsToRestore,
+                        mNormalTabsRestored,
+                        mIncognitoTabsRestored,
+                        mPersistencePolicy.isRecreating());
 
         if (shouldAccessActiveTabPrefs()) {
             saveActiveTabPrefs(metadata.normalModelMetadata);
@@ -1466,7 +1484,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                 && !mTabModelSelector.isTabStateInitialized()) {
             return;
         }
-        if (ChromeFeatureList.sAndroidTabSkipSaveTabsKillswitch.isEnabled()
+        if (ChromeFeatures.AndroidTabSkipSaveTabsKillswitch.isEnabled()
                 && mMetadataSaveMode != MetadataSaveMode.SAVING_ALLOWED) {
             if (mMetadataSaveMode == MetadataSaveMode.PAUSED_AND_CLEAN) {
                 mMetadataSaveMode = MetadataSaveMode.PAUSED_AND_DIRTY;
@@ -1789,7 +1807,7 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                     mTabModelSelector.getModel(true).getCount());
 
             // If there were any duplicate tab ids seen, then force a write to overwrite tab ids.
-            if (ChromeFeatureList.sAndroidTabDeclutterDedupeTabIdsKillSwitch.isEnabled()
+            if (ChromeFeatures.AndroidTabDeclutterDedupeTabIdsKillSwitch.isEnabled()
                     && mDuplicateTabIdsSeen > 0) {
                 recordDuplicateTabIdMetrics();
                 saveState();
@@ -2184,6 +2202,11 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
      *
      * @param selector The {@link TabModelSelector} to process.
      * @param tabsBeingRestored Tabs that are in the process of being restored.
+     * @param normalTabsRestored Map of original index to tab ID for already-restored normal tabs.
+     *     If null, pending tabs are appended in queue order; if empty, non-merge pending tabs are
+     *     placed before existing model tabs.
+     * @param incognitoTabsRestored Map of original index to tab ID for already-restored incognito
+     *     tabs. Same null/empty semantics as {@code normalTabsRestored}.
      * @param isRecreating Whether the current activity is recreating.
      * @return {@link TabModelSelectorMetadata} containing the meta data of {@code selector}.
      */
@@ -2191,6 +2214,8 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
     public static TabModelSelectorMetadata extractTabMetadataFromSelector(
             TabModelSelector selector,
             @Nullable List<TabRestoreDetails> tabsBeingRestored,
+            @Nullable SparseIntArray normalTabsRestored,
+            @Nullable SparseIntArray incognitoTabsRestored,
             boolean isRecreating) {
         ThreadUtils.assertOnUiThread();
 
@@ -2201,7 +2226,9 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
 
         // Add information about the tabs that haven't finished being loaded. We shouldn't have to
         // worry about Tab duplication because the tab details are processed only on the UI Thread.
-        if (tabsBeingRestored != null) {
+        if (tabsBeingRestored != null && !tabsBeingRestored.isEmpty()) {
+            List<TabRestoreDetails> normalPending = new ArrayList<>();
+            List<TabRestoreDetails> incognitoPending = new ArrayList<>();
             for (TabRestoreDetails details : tabsBeingRestored) {
                 // isIncognito was added in M61 (see https://crbug.com/40417122), so it is
                 // extremely unlikely that isIncognito will be TriState.NOT_SET. But if it is,
@@ -2210,13 +2237,13 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                 // actually incognito, it will be restored in the normal tab model. If a tab state
                 // file does not exist, the tab will not be restored.
                 if (details.isIncognito != TriState.FALSE) {
-                    incognitoInfo.ids.add(details.id);
-                    incognitoInfo.urls.add(details.url);
+                    incognitoPending.add(details);
                 } else {
-                    normalInfo.ids.add(details.id);
-                    normalInfo.urls.add(details.url);
+                    normalPending.add(details);
                 }
             }
+            mergePendingTabsIntoMetadata(normalInfo, normalPending, normalTabsRestored);
+            mergePendingTabsIntoMetadata(incognitoInfo, incognitoPending, incognitoTabsRestored);
         }
 
         Log.d(
@@ -2226,6 +2253,93 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
                 incognitoInfo.ids.size());
 
         return new TabModelSelectorMetadata(normalInfo, incognitoInfo);
+    }
+
+    private static void mergePendingTabsIntoMetadata(
+            TabModelMetadata modelInfo,
+            List<TabRestoreDetails> pendingTabs,
+            @Nullable SparseIntArray restoredTabs) {
+        if (pendingTabs.isEmpty()) return;
+
+        List<TabRestoreDetails> nonMergePending = new ArrayList<>();
+        List<TabRestoreDetails> mergePending = new ArrayList<>();
+        for (TabRestoreDetails details : pendingTabs) {
+            if (details.fromMerge) {
+                mergePending.add(details);
+            } else {
+                nonMergePending.add(details);
+            }
+        }
+        if (restoredTabs == null || nonMergePending.isEmpty()) {
+            for (TabRestoreDetails details : pendingTabs) {
+                appendPendingTab(modelInfo.ids, modelInfo.urls, details);
+            }
+            return;
+        }
+        nonMergePending.sort((a, b) -> Integer.compare(a.originalIndex, b.originalIndex));
+
+        Map<Integer, Integer> restoredIdToOriginalIndex = new HashMap<>(restoredTabs.size());
+        for (int i = 0; i < restoredTabs.size(); i++) {
+            restoredIdToOriginalIndex.put(restoredTabs.valueAt(i), restoredTabs.keyAt(i));
+        }
+
+        int lastRestoredPos = -1;
+        for (int p = 0; p < modelInfo.ids.size(); p++) {
+            if (restoredIdToOriginalIndex.containsKey(modelInfo.ids.get(p))) {
+                lastRestoredPos = p;
+            }
+        }
+
+        int totalSize = modelInfo.ids.size() + pendingTabs.size();
+        List<Integer> mergedIds = new ArrayList<>(totalSize);
+        List<String> mergedUrls = new ArrayList<>(totalSize);
+
+        int newActiveIndex = modelInfo.index;
+
+        int pendingCursor = 0;
+        if (lastRestoredPos == -1) {
+            while (pendingCursor < nonMergePending.size()) {
+                appendPendingTab(mergedIds, mergedUrls, nonMergePending.get(pendingCursor++));
+            }
+        }
+
+        for (int p = 0; p < modelInfo.ids.size(); p++) {
+            int id = modelInfo.ids.get(p);
+            Integer restoredOriginalIndex = restoredIdToOriginalIndex.get(id);
+            if (restoredOriginalIndex != null) {
+                while (pendingCursor < nonMergePending.size()
+                        && nonMergePending.get(pendingCursor).originalIndex
+                                < restoredOriginalIndex) {
+                    appendPendingTab(mergedIds, mergedUrls, nonMergePending.get(pendingCursor++));
+                }
+            }
+            if (p == modelInfo.index) {
+                newActiveIndex = mergedIds.size();
+            }
+            mergedIds.add(id);
+            mergedUrls.add(modelInfo.urls.get(p));
+            if (p == lastRestoredPos) {
+                while (pendingCursor < nonMergePending.size()) {
+                    appendPendingTab(mergedIds, mergedUrls, nonMergePending.get(pendingCursor++));
+                }
+            }
+        }
+
+        for (TabRestoreDetails details : mergePending) {
+            appendPendingTab(mergedIds, mergedUrls, details);
+        }
+
+        modelInfo.ids.clear();
+        modelInfo.ids.addAll(mergedIds);
+        modelInfo.urls.clear();
+        modelInfo.urls.addAll(mergedUrls);
+        modelInfo.index = newActiveIndex;
+    }
+
+    private static void appendPendingTab(
+            List<Integer> ids, List<String> urls, TabRestoreDetails details) {
+        ids.add(details.id);
+        urls.add(details.url);
     }
 
     @VisibleForTesting
@@ -2255,8 +2369,9 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         for (Tab tab : tabModel) {
             index++;
             // This tab has likely just been deleted, and it's possible we're being notified before
-            // hand because undo is not allowed. This shouldn't be persisted.
-            if (tab.isClosing()) {
+            // hand because undo is not allowed. App-tabs placeholders are transient and shouldn't
+            // be persisted either.
+            if (tab.isClosing() || AppTabsPlaceholder.is(tab)) {
                 // Select the previous tab if there is one. 0 should be fine even if there are no
                 // tabs left.
                 if (index == activeIndex) {
@@ -2276,6 +2391,14 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
             modelInfo.urls.add(tab.getUrl().getSpec());
         }
         return modelInfo;
+    }
+
+    private static boolean areAllAppTabsPlaceholders(List<Tab> tabs) {
+        if (tabs.isEmpty()) return false;
+        for (Tab tab : tabs) {
+            if (!AppTabsPlaceholder.is(tab)) return false;
+        }
+        return true;
     }
 
     /**
@@ -2441,11 +2564,14 @@ public class TabPersistentStoreImpl implements TabPersistentStore {
         /**
          * Fully clears the persisted state for all windows.
          *
+         * @param profileToken The token of the regular profile.
          * @param persistencePolicy The policy used to manage persistence.
          * @param sequencedTaskRunner The task runner to execute file operations on.
          */
         public void clearState(
-                TabPersistencePolicy persistencePolicy, SequencedTaskRunner sequencedTaskRunner) {
+                ProfileToken profileToken,
+                TabPersistencePolicy persistencePolicy,
+                SequencedTaskRunner sequencedTaskRunner) {
             persistencePolicy.cancelCleanupInProgress();
 
             sequencedTaskRunner.execute(

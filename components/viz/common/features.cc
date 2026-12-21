@@ -409,6 +409,13 @@ BASE_FEATURE(kHdrVideoMetadataPassthrough, base::FEATURE_ENABLED_BY_DEFAULT);
 // which can saves hundreds of MiB of memory with bfcache entries.
 BASE_FEATURE(kHideDelegatedFrameHostMac, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, DelegatedFrameHost clears the hidden SurfaceLayer's primary
+// SurfaceId on entering BFCache (without evicting the surface in Viz), so the
+// parent ui::Compositor drops its SurfaceReference while the cached surface
+// remains alive in Viz for instant restore or immediate GC upon eviction.
+BASE_FEATURE(kClearSurfaceOnEnterBackForwardCache,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // When enabled, ClientResourceProvider will attempt to unlock and delete
 // TransferableResources that have been returned as a part of eviction.
 //
@@ -468,6 +475,14 @@ BASE_FEATURE(kCrosContentAdjustedRefreshRate,
 // Do not create GLContext on DrDC thread (and Android WebView render thread) if
 // GL is not used by viz (eg when vulkan is used).
 BASE_FEATURE(kSkipDisabledGLContextOnDrDC, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch. Do not create an unused GLContext on DrDC thread (and Android
+// WebView render thread) when ANGLE uses Vulkan, even if
+// kSkipDisabledGLContextOnDrDC is disabled. Remove once
+// kSkipDisabledGLContextOnDrDC has shipped to stable.
+// https://crbug.com/577276072
+BASE_FEATURE(kSkipDisabledGLContextForANGLEVulkan,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kNoUndrawnFrameThrottleWhileEmbedderWaits,
              base::FEATURE_ENABLED_BY_DEFAULT);

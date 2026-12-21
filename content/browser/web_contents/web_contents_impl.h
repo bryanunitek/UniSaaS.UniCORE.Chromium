@@ -109,6 +109,7 @@
 
 namespace base {
 class FilePath;
+class UnguessableToken;
 }  // namespace base
 
 namespace device {
@@ -556,9 +557,10 @@ class CONTENT_EXPORT WebContentsImpl
   void ScrollToBottomOfDocument() override;
   void Replace(const std::u16string& word) override;
   void ReplaceMisspelling(const std::u16string& word) override;
-  void NotifyContextMenuClosed(const GURL& link_followed) override;
-  void ExecuteCustomContextMenuCommand(int action,
-                                       const GURL& link_followed) override;
+  void NotifyContextMenuClosed(const ContextMenuParams& params) override;
+  void ExecuteCustomContextMenuCommand(
+      int action,
+      const ContextMenuParams& params) override;
   gfx::NativeView GetNativeView() override;
   gfx::NativeView GetContentNativeView() override;
   gfx::NativeWindow GetTopLevelNativeWindow() override;
@@ -661,9 +663,8 @@ class CONTENT_EXPORT WebContentsImpl
   gfx::Size GetSize() override;
   void UpdateWindowControlsOverlay(const gfx::Rect& bounding_rect) override;
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaWebContents() override;
-  base::android::ScopedJavaLocalRef<jthrowable> GetJavaCreatorLocation()
-      override;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaWebContents() override;
+  jni_zero::ScopedJavaLocalRef<jthrowable> GetJavaCreatorLocation() override;
   WebContentsAndroid* GetWebContentsAndroid();
   void ClearWebContentsAndroid();
   void ActivateNearestFindResult(float x, float y) override;
@@ -869,7 +870,7 @@ class CONTENT_EXPORT WebContentsImpl
       const base::UnguessableToken& guid,
       RenderFrameHostImpl* render_frame_host) override;
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHostDelegate()
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHostDelegate()
       override;
 #endif
   void ResourceLoadComplete(
@@ -1034,6 +1035,8 @@ class CONTENT_EXPORT WebContentsImpl
                          const gfx::Rect& initial_rect,
                          const gfx::Rect& initial_anchor_rect) override;
   gfx::Rect ConstrainPopupBounds(const gfx::Rect& bounds) override;
+  void SetPopupWidgetBounds(RenderWidgetHostImpl* render_widget_host,
+                            const gfx::Rect& bounds) override;
   std::optional<int> GetPopupLineOfDeath() override;
   void CreateMediaPlayerHostForRenderFrameHost(
       RenderFrameHostImpl* frame_host,
@@ -1531,6 +1534,10 @@ class CONTENT_EXPORT WebContentsImpl
   // contained within it (but not owned by another WebContents).
   void SetFocusedFrameTree(FrameTree* frame_tree_to_focus);
 
+  // Records a recent interaction timestamp for an edit action and notifies
+  // `WebContentsObserver::OnPaste` when `is_paste` is true.
+  void NotifyEditAction(bool is_paste);
+
   // Notifies the Picture-in-Picture controller that there is a new video player
   // entering video Picture-in-Picture. (This is not used for document
   // Picture-in-Picture,
@@ -1552,6 +1559,11 @@ class CONTENT_EXPORT WebContentsImpl
 
   // Sets the spatial navigation state.
   void SetSpatialNavigationDisabled(bool disabled);
+
+  // Closes and destroys any showing popup widgets in this WebContents (and any
+  // inner WebContents) whose bounds intersect `exclusion_area_bounds`.
+  void ClosePopupWidgetsIntersectingExclusionArea(
+      const gfx::Rect& exclusion_area_bounds);
 
 #if BUILDFLAG(IS_ANDROID)
   // Sets the Stylus handwriting feature status. This status is updated to web
@@ -2071,10 +2083,12 @@ class CONTENT_EXPORT WebContentsImpl
   int GetNextDownloadId();
 
   // Callback function when showing JavaScript dialogs. Takes in a routing ID
-  // pair to identify the RenderFrameHost that opened the dialog, because it's
-  // possible for the RenderFrameHost to be deleted by the time this is called.
+  // pair and DevTools frame token to identify the RenderFrameHost that opened
+  // the dialog, because it's possible for the RenderFrameHost to be deleted by
+  // the time this is called.
   void OnDialogClosed(int render_process_id,
                       int render_frame_id,
+                      const base::UnguessableToken& devtools_frame_token,
                       JavaScriptDialogCallback response_callback,
                       base::ScopedClosureRunner fullscreen_block,
                       bool dialog_was_suppressed,
@@ -2397,9 +2411,6 @@ class CONTENT_EXPORT WebContentsImpl
   void UpdateFocusedViewForTextInputManager();
   void HandleFocusedViewUpdateForTextInputManager();
 
-  // WarmUp a spare render process for future navigations.
-  void WarmUpAndroidSpareRenderer();
-
   // Creates a new ForwardingAudioStreamFactory.
   std::unique_ptr<ForwardingAudioStreamFactory> CreateAudioStreamFactory();
 
@@ -2455,7 +2466,8 @@ class CONTENT_EXPORT WebContentsImpl
   std::map<GlobalRoutingID, CreatedWindow> pending_contents_;
 
   // Watches for the destruction of items in `pending_contents_`.
-  std::map<WebContentsImpl*, std::unique_ptr<WebContentsDestructionObserver>>
+  std::map<raw_ptr<WebContentsImpl>,
+           std::unique_ptr<WebContentsDestructionObserver>>
       web_contents_destruction_observers_;
 
   // This map holds widgets that were created on behalf of the renderer but
@@ -2463,7 +2475,7 @@ class CONTENT_EXPORT WebContentsImpl
   std::map<GlobalRoutingID, raw_ptr<RenderWidgetHost>> pending_widgets_;
 
   // Watches for the destruction of items in `pending_widgets_`.
-  std::map<RenderWidgetHost*,
+  std::map<raw_ptr<RenderWidgetHost>,
            std::unique_ptr<RenderWidgetHostDestructionObserver>>
       render_widget_host_destruction_observers_;
 
@@ -2735,8 +2747,6 @@ class CONTENT_EXPORT WebContentsImpl
 
   mojo::Remote<device::mojom::GeolocationContext> geolocation_context_;
 
-  mojo::AssociatedRemote<blink::mojom::ContextMenuClient> context_menu_client_;
-
   std::unique_ptr<WakeLockContextHost> wake_lock_context_host_;
   bool enable_wake_locks_ = true;
 
@@ -2953,7 +2963,7 @@ class CONTENT_EXPORT WebContentsImpl
 
 #if BUILDFLAG(IS_ANDROID)
   // Stores WebContents::CreateParams::java_creator_location.
-  base::android::ScopedJavaGlobalRef<jthrowable> java_creator_location_;
+  jni_zero::ScopedJavaGlobalRef<jthrowable> java_creator_location_;
 #endif  // BUILDFLAG(IS_ANDROID)
 
   // The options used for WebContents associated with a PictureInPicture window.

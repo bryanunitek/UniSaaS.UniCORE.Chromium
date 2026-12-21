@@ -49,13 +49,17 @@ export interface AppTestSetupResult extends TestSetupResult {
 export interface AppTestFlags {
   experimentalPlaybackUiEnabled?: boolean;
   readAnythingImprovedUiEnabled?: boolean;
+  translationEnabled?: boolean;
   // Uses the real ReadAloud model instead of TestReadAloudModel.
   // Only for integration tests that need text segmented from the DOM.
   useRealReadAloudModel?: boolean;
 }
 
-// Saved so stubAnimationFrame() doesn't leak into later tests.
+// Saved so stubAnimationFrame() and stubIdleCallback() don't leak into later
+// tests.
 const originalRequestAnimationFrame = window.requestAnimationFrame;
+const originalRequestIdleCallback = window.requestIdleCallback;
+const originalCancelIdleCallback = window.cancelIdleCallback;
 
 // Clearing the DOM doesn't remove listeners on document, so
 // setupTestEnvironment() aborts this to remove ones from earlier tests.
@@ -73,6 +77,8 @@ export function setupTestEnvironment(flags?: AppTestFlags): TestSetupResult {
   document.body.innerHTML = window.trustedTypes!.emptyHTML;
   window.scrollTo(0, 0);
   window.requestAnimationFrame = originalRequestAnimationFrame;
+  window.requestIdleCallback = originalRequestIdleCallback;
+  window.cancelIdleCallback = originalCancelIdleCallback;
 
   // Browser Proxies: no dependencies.
   const browserProxy = new TestColorUpdaterBrowserProxy();
@@ -85,6 +91,9 @@ export function setupTestEnvironment(flags?: AppTestFlags): TestSetupResult {
   if (flags?.readAnythingImprovedUiEnabled !== undefined) {
     visualBrowserProxy.readAnythingImprovedUiEnabled =
         flags.readAnythingImprovedUiEnabled;
+  }
+  if (flags?.translationEnabled !== undefined) {
+    visualBrowserProxy.translationEnabled = flags.translationEnabled;
   }
   VisualBrowserProxyImpl.setInstance(visualBrowserProxy);
   const contentBrowserProxy = new TestContentBrowserProxy();
@@ -205,6 +214,13 @@ export function stubAnimationFrame() {
     callback(0);
     return 0;
   };
+}
+
+// Runs idle callbacks on the next task, since test pages don't get idle time.
+export function stubIdleCallback() {
+  window.requestIdleCallback = callback =>
+      setTimeout(() => callback({didTimeout: false, timeRemaining: () => 0}));
+  window.cancelIdleCallback = handle => clearTimeout(handle);
 }
 
 // Runs `play` and skips the delay before playing from a selection or line
@@ -351,7 +367,7 @@ export function assertFontsEqual(actual: string, expected: string): void {
 }
 
 export function getLineFocusPadding(app: AppElement): number {
-  const val = app.style.getPropertyValue('--line-focus-padding');
+  const val = app.$.container.style.paddingTop;
   return val ? parseInt(val) : 0;
 }
 
@@ -372,6 +388,22 @@ export function createShortContainer(): HTMLElement {
   applyContainerStyles(container);
   document.body.appendChild(container);
   return container;
+}
+
+// Adds a styled 3-line container inside a `.sp-scroller` wrapper with a
+// writable `scrollTop` for line focus tests.
+export function createScrolledContainer():
+    {scroller: HTMLElement, container: HTMLElement} {
+  const scroller = document.createElement('div');
+  scroller.className = 'sp-scroller';
+  Object.defineProperty(scroller, 'scrollTop', {
+    value: 0,
+    writable: true,
+  });
+  const container = createShortContainer();
+  scroller.appendChild(container);
+  document.body.appendChild(scroller);
+  return {scroller, container};
 }
 
 // Builds a single-word Segment[] at the word's location in `line`.

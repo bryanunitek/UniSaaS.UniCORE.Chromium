@@ -19,6 +19,8 @@
 #include "base/memory/safety_checks.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
+#include "content/browser/background_sync/one_shot_background_sync_service_impl.h"
+#include "content/browser/background_sync/periodic_background_sync_service_impl.h"
 #include "content/browser/blob_storage/chrome_blob_storage_context.h"
 #include "content/browser/broadcast_channel/broadcast_channel_provider.h"
 #include "content/browser/broadcast_channel/broadcast_channel_service.h"
@@ -52,7 +54,6 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/disallow_activation_reason.h"
-#include "content/public/browser/network_service_util.h"
 #include "content/public/browser/permission_controller.h"
 #include "content/public/browser/permission_descriptor_util.h"
 #include "content/public/browser/service_worker_context.h"
@@ -444,12 +445,13 @@ void DedicatedWorkerHost::StartScriptLoad(
   // initiator origin to keep consistency with WorkerScriptFetcher, but probably
   // this should be calculated based on the worker origin as the factories be
   // used for subresource loading on the worker.
-  std::optional<blink::web_pref::WebPreferences> web_preferences;
-  if (creator_render_frame_host) {
-    web_preferences = creator_render_frame_host->GetOrCreateWebPreferences();
-  }
   file_url_support_ = DoesCreatorAllowFileUrlSupport(
-      creator_origin_, web_preferences ? &*web_preferences : nullptr,
+      creator_origin_,
+      [&]() -> const blink::web_pref::WebPreferences* {
+        return creator_render_frame_host
+                   ? &creator_render_frame_host->GetOrCreateWebPreferences()
+                   : nullptr;
+      },
       creator_worker ? creator_worker->file_url_support() : false);
 
   // For blob URL workers, inherit the controller from the worker's parent.
@@ -760,8 +762,9 @@ void DedicatedWorkerHost::DidStartScriptLoad(
     return;
   }
 
-  // Start observing Network Service crash when it's running out-of-process.
-  if (IsOutOfProcessNetworkService()) {
+  // Observe Network Service URLLoaderFactory disconnects when out-of-process or
+  // enabled in-process.
+  if (url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect()) {
     ObserveNetworkServiceCrash(GetStoragePartitionImpl());
   }
 
@@ -931,7 +934,8 @@ DedicatedWorkerHost::CreateNetworkFactoryForSubresources(
               : network::mojom::TrustTokenOperationPolicyVerdict::kForbid,
           cookie_setting_overrides, network_restrictions_id_,
           /*renderer_accessible_http_cache_write_enabled=*/false,
-          "DedicatedWorkerHost::CreateNetworkFactoryForSubresources");
+          "DedicatedWorkerHost::CreateNetworkFactoryForSubresources",
+          GetWorkerStorageKey());
   // Worker subresources are not outermost-main-frame requests even when their
   // creator frame is outermost.
   factory_params->is_outermost_main_frame = false;
@@ -1081,6 +1085,28 @@ void DedicatedWorkerHost::CreateWebUsbService(
   }
 
   ancestor_render_frame_host->CreateWebUsbService(std::move(receiver));
+}
+
+void DedicatedWorkerHost::CreateOneShotSyncService(
+    mojo::PendingReceiver<blink::mojom::OneShotBackgroundSyncService>
+        receiver) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  one_shot_background_sync_services_.Add(
+      std::make_unique<OneShotBackgroundSyncServiceImpl>(
+          GetStoragePartitionImpl()->GetBackgroundSyncContext(),
+          GetWorkerStorageKey(), GetProcessHost(), ancestor_document_),
+      std::move(receiver));
+}
+
+void DedicatedWorkerHost::CreatePeriodicSyncService(
+    mojo::PendingReceiver<blink::mojom::PeriodicBackgroundSyncService>
+        receiver) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  periodic_background_sync_services_.Add(
+      std::make_unique<PeriodicBackgroundSyncServiceImpl>(
+          GetStoragePartitionImpl()->GetBackgroundSyncContext(),
+          GetWorkerStorageKey(), GetProcessHost(), ancestor_document_),
+      std::move(receiver));
 }
 
 void DedicatedWorkerHost::CreateWebSocketConnector(
@@ -1392,7 +1418,8 @@ void DedicatedWorkerHost::ObserveNetworkServiceCrash(
 }
 
 void DedicatedWorkerHost::OnNetworkServiceCrash() {
-  CHECK(IsOutOfProcessNetworkService(), base::NotFatalUntil::M160);
+  CHECK(url_loader_factory::ShouldObserveURLLoaderFactoryDisconnect(),
+        base::NotFatalUntil::M160);
   CHECK(subresource_loader_updater_.is_bound(), base::NotFatalUntil::M160);
   CHECK(network_service_connection_error_handler_holder_,
         base::NotFatalUntil::M160);
@@ -1458,6 +1485,20 @@ void DedicatedWorkerHost::UpdateSubresourceLoaderFactories() {
 
   subresource_loader_updater_->UpdateSubresourceLoaderFactories(
       std::move(subresource_loader_factories));
+}
+
+void DedicatedWorkerHost::FlushNetworkAndSubresourceLoaderInterfacesForTesting(
+    bool do_nothing_if_no_network_service_connection) {
+  if (do_nothing_if_no_network_service_connection &&
+      !network_service_connection_error_handler_holder_) {
+    return;
+  }
+  CHECK(network_service_connection_error_handler_holder_);
+  network_service_connection_error_handler_holder_
+      .FlushForTesting();  // IN-TEST
+
+  CHECK(subresource_loader_updater_);
+  subresource_loader_updater_.FlushForTesting();  // IN-TEST
 }
 
 base::WeakPtr<CrossOriginEmbedderPolicyReporter>

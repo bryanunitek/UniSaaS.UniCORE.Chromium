@@ -140,10 +140,8 @@ namespace {
 class TogglablePlatformNodeBrowserAccessibilityMac
     : public BrowserAccessibilityMac {
  public:
-  TogglablePlatformNodeBrowserAccessibilityMac(
-      BrowserAccessibilityManager* manager,
-      AXNode* node)
-      : BrowserAccessibilityMac(manager, node) {}
+  explicit TogglablePlatformNodeBrowserAccessibilityMac(AXNode* node)
+      : BrowserAccessibilityMac(node) {}
 
   bool ShouldHavePlatformNode() const override { return should_have_; }
 
@@ -183,7 +181,7 @@ class BrowserAccessibilityPlatformNodeMacTest : public CocoaTest {
         MakeAXTreeUpdateForTesting(root, ignored_child, grandchild),
         node_id_delegate_, nullptr);
     auto node = std::make_unique<TogglablePlatformNodeBrowserAccessibilityMac>(
-        manager_.get(), manager_->GetFromID(2)->node());
+        manager_->GetFromID(2)->node());
     // The manager does this for every wrapper that it creates.
     node->OnDataChanged();
     return node;
@@ -321,7 +319,11 @@ class BrowserAccessibilityMacTest : public CocoaTest {
   NSDictionary* GetUserInfoForSelectedTextChangedNotification() {
     auto* manager_mac =
         static_cast<BrowserAccessibilityManagerMac*>(manager_.get());
-    return manager_mac->GetUserInfoForSelectedTextChangedNotification();
+    BrowserAccessibility* focus = manager_->GetFocus();
+    CHECK(focus);
+    BrowserAccessibility* target =
+        manager_mac->GetSelectedTextChangedTarget(*focus);
+    return manager_mac->GetUserInfoForSelectedTextChangedNotification(*target);
   }
 
   AXNodeData root_;

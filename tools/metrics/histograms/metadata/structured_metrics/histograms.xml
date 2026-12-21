@@ -121,19 +121,6 @@ found in the LICENSE file.
   </summary>
 </histogram>
 
-<histogram name="StructuredMetrics.Reporting.ActualUploadInterval"
-    units="minutes" expires_after="2025-03-30">
-  <owner>andrewbregger@google.com</owner>
-  <owner>troywang@google.com</owner>
-  <owner>chromeos-data-eng@google.com</owner>
-  <owner>chrome-metrics-team@google.com</owner>
-  <summary>
-    The actual interval between log upload start and previous log upload
-    finished within the same process. A value of 0 indicates there was no
-    previous upload.
-  </summary>
-</histogram>
-
 <histogram name="StructuredMetrics.Reporting.HTTPErrorCode"
     enum="CombinedHttpResponseAndNetErrorCode" expires_after="2025-05-25">
   <owner>andrewbregger@google.com</owner>
@@ -158,18 +145,6 @@ found in the LICENSE file.
   </summary>
 </histogram>
 
-<histogram name="StructuredMetrics.Reporting.LogSize.OnSuccess" units="KB"
-    expires_after="2025-03-30">
-  <owner>andrewbregger@google.com</owner>
-  <owner>troywang@google.com</owner>
-  <owner>chromeos-data-eng@google.com</owner>
-  <owner>chrome-metrics-team@google.com</owner>
-  <summary>
-    Size in kilobytes (after compression) of an uploaded Structured Metrics log.
-    Recorded after a successful Structured Metrics upload.
-  </summary>
-</histogram>
-
 <histogram name="StructuredMetrics.Reporting.LogSize.RejectedSize" units="KB"
     expires_after="2025-07-14">
   <owner>andrewbregger@google.com</owner>
@@ -178,17 +153,6 @@ found in the LICENSE file.
   <owner>chrome-metrics-team@google.com</owner>
   <summary>
     Size in kilobytes (after compression) of a log rejected for being to large.
-  </summary>
-</histogram>
-
-<histogram name="StructuredMetrics.StorageManager.DeletedBufferWhenOverQuota"
-    units="buffers" expires_after="2025-05-21">
-  <owner>andrewbregger@google.com</owner>
-  <owner>troywang@google.com</owner>
-  <owner>chromeos-data-eng@google.com</owner>
-  <summary>
-    The number of flushed event buffers that were deleted when our disk quota
-    was exceeded. Recorded when flushed event buffers are deleted.
   </summary>
 </histogram>
 
@@ -227,17 +191,6 @@ found in the LICENSE file.
     flushed since the last upload. If that behaivor changes then a new histogram
     needs to be created for the number of read buffers. This is recorded when
     events are uploaded.
-  </summary>
-</histogram>
-
-<histogram name="StructuredMetrics.StorageManager.InMemoryEventsAtUpload"
-    units="events" expires_after="2025-05-21">
-  <owner>andrewbregger@google.com</owner>
-  <owner>troywang@google.com</owner>
-  <owner>chromeos-data-eng@google.com</owner>
-  <summary>
-    The number of in-memory events read when an upload occurs. This is recorded
-    when events are uploaded.
   </summary>
 </histogram>
 

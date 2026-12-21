@@ -105,8 +105,10 @@
 #include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/signin/account_switching_manager.h"
 #include "chrome/browser/signin/account_switching_manager_factory.h"
+#include "chrome/browser/signin/account_switching_metrics.h"
 #include "chrome/browser/signin/cross_device_signin_promo_manager.h"
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
@@ -1286,6 +1288,8 @@ void ProfileMenuView::MaybeBuildSwitchAccountButton() {
           target_account->GetEmail()),
       base::BindRepeating(&ProfileMenuView::OnSwitchAccountButtonClicked,
                           base::Unretained(this)));
+  signin::RecordAccountSwitchingSwitchBackEvent(
+      signin::AccountSwitchingSwitchBackEvent::kRowShown);
 }
 
 void ProfileMenuView::OnSwitchAccountButtonClicked() {
@@ -1294,12 +1298,43 @@ void ProfileMenuView::OnSwitchAccountButtonClicked() {
     return;
   }
   // Closing the menu may delete `this`.
+  BrowserWindowInterface* browser_ptr = &browser();
   Profile* profile_ptr = &profile();
   GetWidget()->CloseWithReason(views::Widget::ClosedReason::kUnspecified);
-  if (signin::AccountSwitchingManager* account_switching_manager =
-          AccountSwitchingManagerFactory::GetForProfile(profile_ptr)) {
-    account_switching_manager->SwitchBackAccount();
+  signin::AccountSwitchingManager* account_switching_manager =
+      AccountSwitchingManagerFactory::GetForProfile(profile_ptr);
+  SigninViewController* signin_view_controller =
+      SigninViewController::From(browser_ptr);
+  if (!account_switching_manager || !signin_view_controller) {
+    signin::RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+        signin::AccountSwitchingSwitchBackConfirmationDialogEvent::
+            kNotDisplayed);
+    return;
   }
+
+  std::optional<AccountInfo> target_account =
+      account_switching_manager->GetSwitchBackTargetAccount();
+  if (!target_account.has_value()) {
+    signin::RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+        signin::AccountSwitchingSwitchBackConfirmationDialogEvent::
+            kNotDisplayed);
+    return;
+  }
+
+  signin_view_controller->ShowAccountSwitchingSwitchBackConfirmationDialog(
+      target_account->GetCoreAccountInfo(),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile) {
+            if (!profile) {
+              return;
+            }
+            if (signin::AccountSwitchingManager* manager =
+                    AccountSwitchingManagerFactory::GetForProfile(
+                        profile.get())) {
+              manager->SwitchBackAccount();
+            }
+          },
+          profile_ptr->GetWeakPtr()));
 }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 

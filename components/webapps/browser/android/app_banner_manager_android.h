@@ -5,11 +5,11 @@
 #ifndef COMPONENTS_WEBAPPS_BROWSER_ANDROID_APP_BANNER_MANAGER_ANDROID_H_
 #define COMPONENTS_WEBAPPS_BROWSER_ANDROID_APP_BANNER_MANAGER_ANDROID_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/types/expected.h"
@@ -21,6 +21,7 @@
 #include "components/webapps/browser/installable/installable_metrics.h"
 #include "components/webapps/browser/pwa_install_path_tracker.h"
 #include "components/webapps/common/web_app_id.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "url/gurl.h"
 
@@ -104,17 +105,20 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
   // AppBannerManager later in the refactor.
   InstallBannerConfig GetCurrentInstallBannerConfig();
 
-  // Returns a reference to the Java-side AppBannerManager owned by this object.
-  const base::android::ScopedJavaLocalRef<jobject> GetJavaBannerManager() const;
+  // Returns the ID of the Java AppBannerManager for this object, creating it on
+  // first use. Java keeps the AppBannerManager in a static map keyed by this ID
+  // so native does not hold a JNI global ref per WebContents. IDs are monotonic
+  // and never reused, unlike native pointers.
+  int64_t GetOrCreateJavaObjectId(JNIEnv* env);
 
   // Returns the name of the installable web app, if the name has been
   // determined (and blank if not).
-  base::android::ScopedJavaLocalRef<jstring> GetInstallableWebAppName(
+  jni_zero::ScopedJavaLocalRef<jstring> GetInstallableWebAppName(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& java_web_contents);
-  base::android::ScopedJavaLocalRef<jstring> GetInstallableWebAppManifestId(
+      jni_zero::JavaRef<jobject> java_web_contents);
+  jni_zero::ScopedJavaLocalRef<jstring> GetInstallableWebAppManifestId(
       JNIEnv* env,
-      const base::android::JavaRef<jobject>& java_web_contents);
+      jni_zero::JavaRef<jobject> java_web_contents);
 
   // Returns true if the banner pipeline is currently running.
   bool IsRunningForTesting(JNIEnv* env);
@@ -129,7 +133,7 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
   // Returns |false| if an icon fetch couldn't be kicked off.
   void OnAppDetailsRetrieved(JNIEnv* env,
                              int request_id,
-                             const base::android::JavaRef<jobject>& japp_data,
+                             jni_zero::JavaRef<jobject> japp_data,
                              std::u16string&& app_title,
                              std::string&& app_package,
                              std::string&& icon_url);
@@ -159,7 +163,7 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
   // TODO(b/320681613): Wrap this configuration in a struct.
   static std::unique_ptr<AddToHomescreenParams> CreateAddToHomescreenParams(
       const InstallBannerConfig& config,
-      const base::android::ScopedJavaGlobalRef<jobject>& native_java_app_data,
+      const jni_zero::ScopedJavaGlobalRef<jobject>& native_java_app_data,
       WebappInstallSource install_source);
 
   // For testing only (TestAppBannerManager in
@@ -205,7 +209,7 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
   base::WeakPtr<AppBannerManagerAndroid> GetAndroidWeakPtr();
 
   // TODO(b/323192242): Remove.
-  const base::android::ScopedJavaGlobalRef<jobject>&
+  const jni_zero::ScopedJavaGlobalRef<jobject>&
   native_java_app_data_for_testing() const {
     return native_java_app_data_;
   }
@@ -223,9 +227,6 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
     std::string referrer;
   };
 
-  // Creates the Java-side AppBannerManager.
-  void CreateJavaBannerManager(content::WebContents* web_contents);
-
   // Returns the `QueryNativeAppConfig` if |platform|, |url|, and |id| are
   // consistent and can be used to query the Play Store for a native app.
   // Otherwise returns the error which prevents querying from taking place. The
@@ -240,22 +241,22 @@ class AppBannerManagerAndroid : public AppBannerManager::Delegate {
   // Called when the download of a native app's icon is complete, as native
   // banners use an icon provided from the Play Store rather than the web
   // manifest. `japp_data` is stored only if the icon is valid.
-  void OnNativeAppIconFetched(
-      base::android::ScopedJavaGlobalRef<jobject> japp_data,
-      std::string app_package,
-      std::u16string app_title,
-      GURL primary_icon_url,
-      const SkBitmap& bitmap);
+  void OnNativeAppIconFetched(jni_zero::ScopedJavaGlobalRef<jobject> japp_data,
+                              std::string app_package,
+                              std::u16string app_title,
+                              GURL primary_icon_url,
+                              const SkBitmap& bitmap);
 
   std::unique_ptr<AppBannerManager> app_banner_manager_;
 
   const std::unique_ptr<ChromeDelegate> delegate_;
 
-  // The Java-side AppBannerManager.
-  base::android::ScopedJavaGlobalRef<jobject> java_banner_manager_;
+  // Key into Java's AppBannerManager.sBannerManagers map. 0 until the Java
+  // AppBannerManager object is lazily created.
+  int64_t java_object_id_ = 0;
 
   // Java-side object containing data about a native app.
-  base::android::ScopedJavaGlobalRef<jobject> native_java_app_data_;
+  jni_zero::ScopedJavaGlobalRef<jobject> native_java_app_data_;
 
   int next_native_request_id_ = 0;
   std::optional<int> current_native_request_id_;

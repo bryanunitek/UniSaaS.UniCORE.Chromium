@@ -32,7 +32,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -83,7 +83,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -135,7 +135,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -186,7 +186,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -237,7 +237,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -288,7 +288,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -349,7 +349,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -402,7 +402,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -453,7 +453,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -504,7 +504,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -555,7 +555,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -606,7 +606,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -659,7 +659,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -712,7 +712,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -765,7 +765,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -818,7 +818,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -871,7 +871,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -925,7 +925,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -976,7 +976,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1027,7 +1027,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1078,7 +1078,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1129,7 +1129,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1180,7 +1180,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1231,7 +1231,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1282,7 +1282,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1335,7 +1335,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1386,7 +1386,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1411,6 +1411,8 @@
       },
       {
         "args": [
+          "--use-gpu-in-tests",
+          "--git-revision=${got_revision}",
           "--use-simulator-cache",
           "--platform",
           "iPhone 16",
@@ -1428,6 +1430,13 @@
         "module_name": "//ui/gl:gl_unittests",
         "module_scheme": "gtest",
         "name": "gl_unittests iPhone 16 27.0",
+        "precommit_args": [
+          "--gerrit-issue=${patch_issue}",
+          "--gerrit-patchset=${patch_set}",
+          "--buildbucket-id=${buildbucket_build_id}",
+          "--code-review-system=${patch_host}",
+          "--continuous-integration-system=${ci_system}"
+        ],
         "resultdb": {
           "enable": true,
           "has_native_resultdb_integration": true
@@ -1437,7 +1446,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1488,7 +1497,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1541,7 +1550,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1592,7 +1601,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1643,7 +1652,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1694,7 +1703,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1745,7 +1754,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1796,7 +1805,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1847,7 +1856,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1900,7 +1909,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -1956,7 +1965,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2007,7 +2016,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2060,7 +2069,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2111,7 +2120,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2162,7 +2171,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2213,7 +2222,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2264,7 +2273,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2315,7 +2324,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2367,7 +2376,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2418,7 +2427,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2469,7 +2478,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2520,7 +2529,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2571,7 +2580,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2622,7 +2631,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2673,7 +2682,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2724,7 +2733,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2775,7 +2784,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2829,7 +2838,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2880,7 +2889,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {
@@ -2931,7 +2940,7 @@
             {
               "cipd_package": "infra/tools/mac_toolchain/${platform}",
               "location": ".",
-              "revision": "git_revision:69b017921c0fb07ddc9781049d9d09a9948c7d1d"
+              "revision": "git_revision:052c60afad74af770f11bf6650ea52483c974078"
             }
           ],
           "dimensions": {

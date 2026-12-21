@@ -56,10 +56,6 @@ class AccessTokenFetcher;
 struct AccessTokenInfo;
 }  // namespace signin
 
-namespace update_client {
-enum class Error;
-}
-
 namespace extensions {
 
 class WindowStateChangeObserver;
@@ -534,23 +530,6 @@ class AutotestPrivateCouldAllowCrostiniFunction : public ExtensionFunction {
   ResponseAction Run() override;
 };
 
-class AutotestPrivateInstallBorealisFunction : public ExtensionFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("autotestPrivate.installBorealis",
-                             AUTOTESTPRIVATE_INSTALLBOREALIS)
-  AutotestPrivateInstallBorealisFunction();
-
- private:
-  class InstallationObserver;
-
-  ~AutotestPrivateInstallBorealisFunction() override;
-  ResponseAction Run() override;
-
-  void Complete(std::string error_or_empty);
-
-  std::unique_ptr<InstallationObserver> installation_observer_;
-};
-
 class AutotestPrivateRegisterComponentFunction : public ExtensionFunction {
  public:
   DECLARE_EXTENSION_FUNCTION("autotestPrivate.registerComponent",
@@ -667,24 +646,6 @@ class AutotestPrivateRefreshRemoteCommandsFunction : public ExtensionFunction {
  private:
   ~AutotestPrivateRefreshRemoteCommandsFunction() override;
   ResponseAction Run() override;
-};
-
-class AutotestPrivateLoadSmartDimComponentFunction : public ExtensionFunction {
- public:
-  AutotestPrivateLoadSmartDimComponentFunction();
-  DECLARE_EXTENSION_FUNCTION("autotestPrivate.loadSmartDimComponent",
-                             AUTOTESTPRIVATE_LOADSMARTDIMCOMPONENT)
-
- private:
-  ~AutotestPrivateLoadSmartDimComponentFunction() override;
-  // ExtensionFunction:
-  ResponseAction Run() override;
-
-  void OnComponentUpdatedCallback(update_client::Error error);
-  void TryRespond();
-
-  base::RetainingOneShotTimer timer_;
-  int timer_triggered_count_ = 0;
 };
 
 class AutotestPrivateIsArcPackageListInitialRefreshedFunction

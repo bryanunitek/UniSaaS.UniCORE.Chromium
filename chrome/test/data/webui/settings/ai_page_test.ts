@@ -2,13 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://settings/settings.js';
-
 // <if expr="_google_chrome">
 import {OnDeviceAiBrowserProxyImpl} from 'chrome://settings/lazy_load.js';
 // </if>
-import type {CrLinkRowElement, SettingsAiPageElement} from 'chrome://settings/settings.js';
-import {AiPageInteractions, loadTimeData, MetricsBrowserProxyImpl, OpenWindowProxyImpl, PrefsBrowserProxy, PrefService, resetRouterForTesting, Router, routes} from 'chrome://settings/settings.js';
+import type {CrLinkRowElement, SettingsAiPageElement, SettingsSectionElement} from 'chrome://settings/settings.js';
+import {AiPageInteractions, AiSettingsSection, loadTimeData, MetricsBrowserProxyImpl, OpenWindowProxyImpl, PrefsBrowserProxy, PrefService, resetRouterForTesting, Router, routes} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestOpenWindowProxy} from 'chrome://webui-test/test_open_window_proxy.js';
 import {isChildVisible, isVisible} from 'chrome://webui-test/test_util.js';
@@ -56,6 +54,23 @@ suite('AiPage', function() {
   });
 
   setup(async function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: '',
+      aiSettingsSection: AiSettingsSection.NONE,
+      showComposeControl: false,
+      showPasswordChangeControl: false,
+      showAiSuggestionsControl: false,
+      showInlineCueMenuControl: false,
+      showSkillsSettingPage: false,
+      showDictationPage: false,
+      showVoiceFeaturesPage: false,
+      showAgentsSettings: false,
+      showIndigoControl: false,
+      showGoogleSearchAiModeWorkspaceControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', false);
+    resetRouterForTesting();
+
     const prefsBrowserProxy = new TestPrefsBrowserProxy(getInitialPrefs());
     PrefsBrowserProxy.setInstance(prefsBrowserProxy);
     PrefService.resetInstanceForTesting();
@@ -64,6 +79,22 @@ suite('AiPage', function() {
   });
 
   teardown(function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: '',
+      aiSettingsSection: AiSettingsSection.NONE,
+      showComposeControl: false,
+      showPasswordChangeControl: false,
+      showAiSuggestionsControl: false,
+      showInlineCueMenuControl: false,
+      showSkillsSettingPage: false,
+      showDictationPage: false,
+      showVoiceFeaturesPage: false,
+      showAgentsSettings: false,
+      showIndigoControl: false,
+      showGoogleSearchAiModeWorkspaceControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', false);
+    resetRouterForTesting();
     Router.getInstance().resetRouteForTesting();
     metricsBrowserProxy.reset();
     openWindowProxy.reset();
@@ -343,7 +374,8 @@ suite('AiPage', function() {
   test('dictationRow', () => {
     loadTimeData.overrideValues({
       showAiPage: true,
-      showDictationControl: true,
+      showDictationPage: true,
+      showVoiceFeaturesPage: false,
     });
     resetRouterForTesting();
     createPage();
@@ -353,6 +385,7 @@ suite('AiPage', function() {
 
     assertTrue(!!dictationRow);
     assertTrue(isVisible(dictationRow));
+    assertFalse(isChildVisible(page, '#voiceFeaturesRow'));
     assertEquals('privacy:mic', dictationRow.startIcon);
     dictationRow.click();
 
@@ -456,6 +489,192 @@ suite('AiPage', function() {
 
     const currentRoute = Router.getInstance().getCurrentRoute();
     assertEquals(routes.AI_AGENTS, currentRoute);
+    assertEquals(routes.AI, currentRoute.parent);
+  });
+
+  test('SkillsRowAfterAiSuggestionsWhenRefreshDisabled', () => {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: '',
+      showAiPage: true,
+      showSkillsSettingPage: true,
+      showAiSuggestionsControl: true,
+    });
+    resetRouterForTesting();
+    createPage();
+
+    const featuresSection =
+        page.shadowRoot.querySelector<SettingsSectionElement>(
+            'settings-section');
+    assertTrue(!!featuresSection);
+    assertEquals(
+        loadTimeData.getString('aiPageTitle'), featuresSection.pageTitle);
+
+    const skillsRow = page.shadowRoot.querySelector<HTMLElement>('#skillsRow');
+    const aiSuggestionsRow =
+        page.shadowRoot.querySelector<HTMLElement>('#aiSuggestionsRow');
+    assertTrue(!!skillsRow);
+    assertTrue(!!aiSuggestionsRow);
+    assertTrue(isVisible(skillsRow));
+    assertTrue(isVisible(aiSuggestionsRow));
+    assertTrue(
+        !!(aiSuggestionsRow.compareDocumentPosition(skillsRow) &
+           Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+
+  test('SettingsRefresh2026RowsMovedAndReordered', () => {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      aiSettingsSection: AiSettingsSection.GEMINI,
+      showGoogleSearchAiModeWorkspaceControl: true,
+      showInlineCueMenuControl: true,
+      showSkillsSettingPage: true,
+      showAiSuggestionsControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    createPage();
+
+    const featuresSection =
+        page.shadowRoot.querySelector<SettingsSectionElement>(
+            'settings-section');
+    assertTrue(!!featuresSection);
+    assertEquals(
+        loadTimeData.getString('aiFeaturesSectionTitle'),
+        featuresSection.pageTitle);
+
+    assertFalse(
+        !!page.shadowRoot.querySelector('#googleSearchAiModeWorkspaceRow'));
+    assertFalse(!!page.shadowRoot.querySelector('#inlineCueMenuRow'));
+    assertFalse(page.getFocusConfig().has(routes.INLINE_CUE_MENU.path));
+
+    const skillsRow = page.shadowRoot.querySelector<HTMLElement>('#skillsRow');
+    const aiSuggestionsRow =
+        page.shadowRoot.querySelector<HTMLElement>('#aiSuggestionsRow');
+    assertTrue(!!skillsRow);
+    assertTrue(!!aiSuggestionsRow);
+    assertTrue(isVisible(skillsRow));
+    assertTrue(isVisible(aiSuggestionsRow));
+    assertTrue(
+        !!(skillsRow.compareDocumentPosition(aiSuggestionsRow) &
+           Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+
+  test('SettingsRefresh2026InlineCueMenuFallbackWhenNoGemini', () => {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      aiSettingsSection: AiSettingsSection.NONE,
+      showInlineCueMenuControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    createPage();
+
+    const inlineCueMenuRow =
+        page.shadowRoot.querySelector<CrLinkRowElement>('#inlineCueMenuRow');
+    assertTrue(!!inlineCueMenuRow);
+    assertTrue(isVisible(inlineCueMenuRow));
+    assertEquals('settings20:text-analysis', inlineCueMenuRow.startIcon);
+
+    const startIcon = inlineCueMenuRow.shadowRoot.querySelector('cr-icon');
+    assertTrue(!!startIcon);
+    assertTrue(!!startIcon.shadowRoot.querySelector('svg'));
+
+    assertEquals(
+        inlineCueMenuRow, page.getAssociatedControlFor('inlineCueMenu'));
+    assertEquals(
+        '#inlineCueMenuRow',
+        page.getFocusConfig().get(routes.INLINE_CUE_MENU.path));
+  });
+
+  test(
+      'SettingsRefresh2026FeaturesSectionHiddenWhenOnlyWorkspaceControl',
+      () => {
+        loadTimeData.overrideValues({
+          settingsRefresh2026: 'settings-refresh-2026',
+          showAiPage: true,
+          aiSettingsSection: AiSettingsSection.GEMINI,
+          showPasswordChangeControl: false,
+          showComposeControl: false,
+          showAiSuggestionsControl: false,
+          showInlineCueMenuControl: false,
+          showSkillsSettingPage: false,
+          showDictationPage: false,
+          showVoiceFeaturesPage: false,
+          showIndigoControl: false,
+          showGoogleSearchAiModeWorkspaceControl: true,
+        });
+        document.documentElement.toggleAttribute('settings-refresh-2026', true);
+        resetRouterForTesting();
+        createPage();
+
+        const featuresSection =
+            page.shadowRoot.querySelector<SettingsSectionElement>(
+                'settings-section');
+        assertTrue(!!featuresSection);
+        assertEquals(
+            loadTimeData.getString('aiFeaturesSectionTitle'),
+            featuresSection.pageTitle);
+        assertFalse(isVisible(featuresSection));
+      });
+
+  test(
+      'SettingsRefresh2026FeaturesSectionHiddenWhenOnlyInlineCueMenuInGemini',
+      () => {
+        loadTimeData.overrideValues({
+          settingsRefresh2026: 'settings-refresh-2026',
+          showAiPage: true,
+          aiSettingsSection: AiSettingsSection.GEMINI,
+          showPasswordChangeControl: false,
+          showComposeControl: false,
+          showAiSuggestionsControl: false,
+          showInlineCueMenuControl: true,
+          showSkillsSettingPage: false,
+          showDictationPage: false,
+          showVoiceFeaturesPage: false,
+          showIndigoControl: false,
+          showGoogleSearchAiModeWorkspaceControl: false,
+        });
+        document.documentElement.toggleAttribute('settings-refresh-2026', true);
+        resetRouterForTesting();
+        createPage();
+
+        const featuresSection =
+            page.shadowRoot.querySelector<SettingsSectionElement>(
+                'settings-section');
+        assertTrue(!!featuresSection);
+        assertEquals(
+            loadTimeData.getString('aiFeaturesSectionTitle'),
+            featuresSection.pageTitle);
+        assertFalse(isVisible(featuresSection));
+      });
+
+  test('voiceFeaturesRow', () => {
+    loadTimeData.overrideValues({
+      showAiPage: true,
+      showDictationPage: false,
+      showVoiceFeaturesPage: true,
+    });
+    resetRouterForTesting();
+    createPage();
+
+    const voiceFeaturesRow =
+        page.shadowRoot.querySelector<CrLinkRowElement>('#voiceFeaturesRow');
+
+    assertTrue(!!voiceFeaturesRow);
+    assertTrue(isVisible(voiceFeaturesRow));
+    assertFalse(isChildVisible(page, '#dictationRow'));
+    // <if expr="_google_chrome">
+    assertEquals('settings-internal:audio-spark', voiceFeaturesRow.startIcon);
+    // </if>
+    // <if expr="not _google_chrome">
+    assertEquals('privacy:mic', voiceFeaturesRow.startIcon);
+    // </if>
+    voiceFeaturesRow.click();
+
+    const currentRoute = Router.getInstance().getCurrentRoute();
+    assertEquals(routes.VOICE_FEATURES, currentRoute);
     assertEquals(routes.AI, currentRoute.parent);
   });
 });

@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "base/android/android_info.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/android/scoped_hardware_buffer_handle.h"
 #include "base/functional/bind.h"
@@ -33,6 +32,8 @@
 #include "gpu/command_buffer/service/ref_counted_lock_for_test.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/config/gpu_preferences.h"
+#include "media/base/android/media_codec_bridge.h"
+#include "media/base/android/media_codec_bridge_impl.h"
 #include "media/base/android/media_codec_util.h"
 #include "media/base/android/mock_android_overlay.h"
 #include "media/base/android/mock_media_codec_bridge.h"
@@ -42,6 +43,7 @@
 #include "media/base/media_switches.h"
 #include "media/base/media_util.h"
 #include "media/base/mock_media_log.h"
+#include "media/base/overlay_info.h"
 #include "media/base/supported_video_decoder_config.h"
 #include "media/base/test_helpers.h"
 #include "media/base/video_codecs.h"
@@ -56,6 +58,7 @@
 #include "media/gpu/android/video_frame_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 using base::test::RunCallback;
 using testing::_;
@@ -294,8 +297,8 @@ class MediaCodecVideoDecoderTest : public testing::TestWithParam<VideoCodec> {
     // We need to send an object as the media crypto, but MCVD shouldn't
     // use it for anything.  Just send in some random java object, so that
     // it's not null.
-    JNIEnv* env = base::android::AttachCurrentThread();
-    media_crypto_ = base::android::ScopedJavaGlobalRef<jobject>(
+    JNIEnv* env = jni_zero::AttachCurrentThread();
+    media_crypto_ = jni_zero::ScopedJavaGlobalRef<jobject>(
         base::android::ConvertUTF8ToJavaString(env, "crypto"));
   }
 
@@ -335,7 +338,9 @@ class MediaCodecVideoDecoderTest : public testing::TestWithParam<VideoCodec> {
     mcvd_->Decode(fake_decoder_buffer_, decode_cb_.Get());
     OverlayInfo info;
     info.routing_token = base::UnguessableToken::CreateForTesting(1, 2);
-    provide_overlay_info_cb_.Run(info);
+    if (provide_overlay_info_cb_) {
+      provide_overlay_info_cb_.Run(info);
+    }
     auto overlay_ptr = std::make_unique<MockAndroidOverlay>();
     auto* overlay = overlay_ptr.get();
 
@@ -356,7 +361,9 @@ class MediaCodecVideoDecoderTest : public testing::TestWithParam<VideoCodec> {
       return false;
     }
     mcvd_->Decode(fake_decoder_buffer_, decode_cb_.Get());
-    provide_overlay_info_cb_.Run(OverlayInfo());
+    if (provide_overlay_info_cb_) {
+      provide_overlay_info_cb_.Run(OverlayInfo());
+    }
     surface_chooser_->ProvideTextureOwner();
     return true;
   }
@@ -466,12 +473,13 @@ class MediaCodecVideoDecoderTest : public testing::TestWithParam<VideoCodec> {
   NiceMock<base::MockCallback<VideoDecoder::DecodeCB>> decode_cb_;
   ProvideOverlayInfoCB provide_overlay_info_cb_;
   gpu::GpuPreferences gpu_preferences_;
+  // Must be set before CreateMcvd() (i.e., before the first Initialize()).
   bool is_surface_control_enabled_ = false;
   std::unique_ptr<MockMediaLog> media_log_;
   scoped_refptr<VideoFrame> most_recent_frame_;
 
   // This is not an actual media crypto object.
-  base::android::ScopedJavaGlobalRef<jobject> media_crypto_;
+  jni_zero::ScopedJavaGlobalRef<jobject> media_crypto_;
   bool require_secure_video_decoder_ = false;
 
   // This must outlive |mcvd_| .
@@ -561,6 +569,57 @@ TEST_P(MediaCodecVideoDecoderTest, CodecIsCreatedAfterSurfaceChosen) {
   provide_overlay_info_cb_.Run(OverlayInfo());
   EXPECT_CALL(*codec_allocator_, MockCreateMediaCodecAsync());
   surface_chooser_->ProvideTextureOwner();
+}
+
+// Without SurfaceControl, the surface choice depends on OverlayInfo, so MCVD
+// must wait for the first one before choosing a surface or creating a codec.
+TEST_P(MediaCodecVideoDecoderTest,
+       CodecCreationWaitsForOverlayInfoWithoutSurfaceControl) {
+  ASSERT_TRUE(Initialize(TestVideoConfig::Large(codec_)));
+  EXPECT_CALL(*surface_chooser_, MockUpdateState()).Times(0);
+  EXPECT_CALL(*codec_allocator_, MockCreateMediaCodecAsync()).Times(0);
+  mcvd_->Decode(fake_decoder_buffer_, decode_cb_.Get());
+  EXPECT_TRUE(provide_overlay_info_cb_);
+}
+
+// With SurfaceControl, the chooser always picks TextureOwner, so MCVD should
+// skip requesting OverlayInfo and create the codec immediately.
+TEST_P(MediaCodecVideoDecoderTest,
+       CodecCreationDoesNotWaitForOverlayInfoWithSurfaceControl) {
+  is_surface_control_enabled_ = true;
+  ASSERT_TRUE(Initialize(TestVideoConfig::Large(codec_)));
+  EXPECT_CALL(*surface_chooser_, MockUpdateState()).WillOnce([this]() {
+    surface_chooser_->ProvideTextureOwner();
+  });
+  EXPECT_CALL(*codec_allocator_, MockCreateMediaCodecAsync());
+  mcvd_->Decode(fake_decoder_buffer_, decode_cb_.Get());
+  EXPECT_FALSE(provide_overlay_info_cb_);
+  EXPECT_TRUE(surface_chooser_->current_state_.always_use_texture_owner);
+}
+
+// Same as above for L1: with SurfaceControl, the required secure surface is a
+// secure TextureOwner (ImageReader), so there is no need to request or wait
+// for OverlayInfo either.
+TEST_P(MediaCodecVideoDecoderTest,
+       L1CodecCreationDoesNotWaitForOverlayInfoWithSurfaceControl) {
+  is_surface_control_enabled_ = true;
+  CreateCdm(true, true);
+  ASSERT_TRUE(Initialize(TestVideoConfig::NormalEncrypted(codec_)));
+  EXPECT_CALL(
+      *video_frame_factory_,
+      Initialize(VideoFrameFactory::OverlayMode::kSurfaceControlSecure, _));
+  EXPECT_CALL(*surface_chooser_, MockUpdateState()).WillOnce([this]() {
+    surface_chooser_->ProvideTextureOwner();
+  });
+  EXPECT_CALL(*codec_allocator_, MockCreateMediaCodecAsync());
+  mcvd_->Decode(fake_decoder_buffer_, decode_cb_.Get());
+  EXPECT_FALSE(provide_overlay_info_cb_);
+  EXPECT_TRUE(surface_chooser_->current_state_.is_secure);
+  EXPECT_TRUE(surface_chooser_->current_state_.is_required);
+  EXPECT_TRUE(surface_chooser_->current_state_.always_use_texture_owner);
+  ASSERT_TRUE(codec_allocator_->most_recent_config);
+  EXPECT_EQ(codec_allocator_->most_recent_config->codec_type,
+            CodecType::kSecure);
 }
 
 TEST_P(MediaCodecVideoDecoderTest, FrameFactoryInitFailureIsAnError) {
@@ -660,7 +719,7 @@ TEST_P(MediaCodecVideoDecoderTest, CodecIsCreatedWithChosenOverlay) {
   EXPECT_CALL(*codec_allocator_, MockCreateMediaCodecAsync());
   ASSERT_TRUE(
       InitializeWithOverlay_OneDecodePending(TestVideoConfig::Large(codec_)));
-  EXPECT_TRUE(base::android::AttachCurrentThread()->IsSameObject(
+  EXPECT_TRUE(jni_zero::AttachCurrentThread()->IsSameObject(
       java_surface_.j_surface().obj(),
       codec_allocator_->most_recent_config->surface.obj()));
 }

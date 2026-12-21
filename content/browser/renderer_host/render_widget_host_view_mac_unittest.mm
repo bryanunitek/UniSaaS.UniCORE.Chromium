@@ -12,12 +12,14 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
@@ -25,6 +27,7 @@
 #import "base/apple/scoped_objc_class_swizzler.h"
 #include "base/auto_reset.h"
 #include "base/command_line.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/queue.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -37,19 +40,28 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "cc/trees/commit_state.h"
+#include "cc/trees/layer_tree_host.h"
+#include "components/input/switches.h"
 #include "components/viz/client/frame_eviction_manager.h"
 #include "components/viz/common/features.h"
 #include "components/viz/common/surfaces/child_local_surface_id_allocator.h"
+#include "components/viz/common/surfaces/surface_id.h"
+#include "components/viz/common/surfaces/surface_range.h"
 #import "content/app_shim_remote_cocoa/render_widget_host_view_cocoa.h"
+#import "content/app_shim_remote_cocoa/web_menu_runner_mac.h"
 #include "content/browser/compositor/image_transport_factory.h"
 #include "content/browser/gpu/compositor_util.h"
 #include "content/browser/renderer_host/browser_compositor_view_mac.h"
+#include "content/browser/renderer_host/delegated_frame_host.h"
 #include "content/browser/renderer_host/frame_token_message_queue.h"
 #include "content/browser/renderer_host/frame_tree.h"
 #include "content/browser/renderer_host/input/motion_event_web.h"
@@ -58,6 +70,7 @@
 #include "content/browser/renderer_host/text_input_manager.h"
 #include "content/browser/site_instance_group.h"
 #include "content/common/features.h"
+#include "content/common/render_widget_host_ns_view.mojom.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_widget_host_observer.h"
@@ -76,6 +89,7 @@
 #include "content/test/test_web_contents.h"
 #include "gpu/ipc/service/image_transport_surface.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "testing/gtest_mac.h"
@@ -90,11 +104,15 @@
 #import "ui/base/test/cocoa_helper.h"
 #import "ui/base/test/scoped_fake_nswindow_focus.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/compositor/compositor.h"
 #include "ui/compositor/layer_solid_color.h"
 #include "ui/compositor/recyclable_compositor_mac.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/blink/blink_features.h"
 #include "ui/events/blink/web_input_event_traits.h"
+#include "ui/events/gesture_detection/gesture_configuration.h"
+#include "ui/events/gesture_detection/gesture_event_data.h"
+#include "ui/events/gesture_event_details.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/events/keycodes/dom/dom_key.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -155,15 +173,18 @@ using testing::Bool;
 @interface MockRenderWidgetHostViewMacDelegate
     : NSObject<RenderWidgetHostViewMacDelegate> {
   BOOL _unhandledWheelEventReceived;
+  AcceptTooltipEvents _acceptsTooltipEvents;
 }
 
 @property(nonatomic) BOOL unhandledWheelEventReceived;
+@property(nonatomic) AcceptTooltipEvents acceptsTooltipEvents;
 
 @end
 
 @implementation MockRenderWidgetHostViewMacDelegate
 
 @synthesize unhandledWheelEventReceived = _unhandledWheelEventReceived;
+@synthesize acceptsTooltipEvents = _acceptsTooltipEvents;
 
 - (void)rendererHandledGestureScrollEvent:(const blink::WebGestureEvent&)event
                                  consumed:(BOOL)consumed {
@@ -289,6 +310,101 @@ TouchBarCharacterPickerTestState* g_character_picker_test_state = nullptr;
              : nil;
 }
 
+@end
+
+@interface FakeRWHVMDirectTouch : NSTouch
+- (instancetype)initWithIdentity:(id<NSObject, NSCopying>)identity
+                           phase:(NSTouchPhase)phase
+                            type:(NSTouchType)type
+                        location:(NSPoint)location;
+@end
+
+@implementation FakeRWHVMDirectTouch {
+  id<NSObject, NSCopying> __strong _identity;
+  NSTouchPhase _phase;
+  NSTouchType _type;
+  NSPoint _location;
+}
+
+- (instancetype)initWithIdentity:(id<NSObject, NSCopying>)identity
+                           phase:(NSTouchPhase)phase
+                            type:(NSTouchType)type
+                        location:(NSPoint)location {
+  if ((self = [super init])) {
+    _identity = [identity copyWithZone:nil];
+    _phase = phase;
+    _type = type;
+    _location = location;
+  }
+  return self;
+}
+
+- (id<NSObject, NSCopying>)identity {
+  return _identity;
+}
+
+- (NSTouchPhase)phase {
+  return _phase;
+}
+
+- (NSTouchType)type {
+  return _type;
+}
+
+- (NSPoint)locationInView:(NSView*)view {
+  return _location;
+}
+
+@end
+
+// Records what reaches the responder delegate.
+@interface TestDirectTouchResponderDelegate
+    : NSObject <RenderWidgetHostViewMacDelegate>
+@property(nonatomic, assign) int handledGestureScrollCount;
+@property(nonatomic, assign) int handledOverscrollCount;
+// Returned from -shouldRefuseBecomingKeyView.
+@property(nonatomic, assign) BOOL refusesBecomingKeyView;
+@property(nonatomic, assign, getter=isHandlingTouchscreenScroll)
+    BOOL handlingTouchscreenScroll;
+@end
+
+@implementation TestDirectTouchResponderDelegate
+
+@synthesize handledGestureScrollCount = _handledGestureScrollCount;
+@synthesize handledOverscrollCount = _handledOverscrollCount;
+@synthesize refusesBecomingKeyView = _refusesBecomingKeyView;
+@synthesize handlingTouchscreenScroll = _handlingTouchscreenScroll;
+
+- (BOOL)shouldRefuseBecomingKeyView {
+  return _refusesBecomingKeyView;
+}
+
+- (void)touchesMovedWithEvent:(NSEvent*)event {
+}
+
+- (void)touchesBeganWithEvent:(NSEvent*)event {
+}
+
+- (void)touchesCancelledWithEvent:(NSEvent*)event {
+}
+
+- (void)touchesEndedWithEvent:(NSEvent*)event {
+}
+
+- (void)rendererHandledGestureScrollEvent:(const blink::WebGestureEvent&)event
+                                 consumed:(BOOL)consumed {
+  _handledGestureScrollCount++;
+}
+
+- (void)rendererHandledOverscrollEvent:(const ui::DidOverscrollParams&)params {
+  _handledOverscrollCount++;
+}
+
+@end
+
+@interface RenderWidgetHostViewCocoa (DirectTouchTesting)
+- (BOOL)hasActiveDirectTouches;
+- (void)windowDidResignKey:(NSNotification*)notification;
 @end
 
 namespace content {
@@ -672,6 +788,15 @@ class RenderWidgetHostViewMacTest : public RenderViewHostImplTestHarness {
     return base::UTF16ToUTF8(rwhv_mac_->GetTextSelection()->selected_text());
   }
 
+  // Queries the active tooltip on `rwhv_cocoa_`. Relies on ToolTipBaseView
+  // being its own NSViewToolTipOwner (same pattern as NativeWidgetMacTest).
+  NSString* CurrentToolTip() const {
+    return [rwhv_cocoa_ view:rwhv_cocoa_
+            stringForToolTip:0
+                       point:NSZeroPoint
+                    userData:nullptr];
+  }
+
   // Waits until at least one input event is sent to the renderer, and returns
   // the names of the input events sent until then.
   std::string WaitForDispatchedMessageNames() {
@@ -892,7 +1017,8 @@ TEST_F(RenderWidgetHostViewMacTest, MouseExitAfterMouseDownWithoutMouseUp) {
 TEST_F(RenderWidgetHostViewMacTest, NSTextInputClientConformance) {
   EXPECT_NSEQ(NSMakeRange(0, 0), rwhv_cocoa_.selectedRange);
 
-  rwhv_mac_->SelectionChanged(u"llo, world!", 2, gfx::Range(5, 10));
+  rwhv_mac_->SelectionChanged(u"llo, world!", 2, gfx::Range(5, 10),
+                              /*set_by_script=*/false);
   EXPECT_NSEQ(NSMakeRange(5, 5), rwhv_cocoa_.selectedRange);
 
   NSRange actualRange = NSMakeRange(1u, 2u);
@@ -1103,7 +1229,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest,
   gfx::Rect caret_rect(10, 11, 0, 10);
   gfx::Range caret_range(0, 0);
 
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -1123,7 +1250,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest,
   // Caret moved.
   caret_rect = gfx::Rect(20, 11, 0, 10);
   caret_range = gfx::Range(1, 1);
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -1138,7 +1266,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest,
 
   // Caret outside selection bounds.
   caret_range = gfx::Range(1, 2);
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(
       caret_rect, base::i18n::LEFT_TO_RIGHT, gfx::Rect(30, 11, 0, 10),
       base::i18n::LEFT_TO_RIGHT, gfx::Rect(), false);
@@ -1176,7 +1305,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest, UpdateCompositionNotSent) {
   gfx::Rect focus_rect(10, 11, 20, 10);
   gfx::Range caret_range(1, 2);
 
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     focus_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -1215,7 +1345,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest,
   gfx::Rect focus_rect(10, 11, 50, 10);
   gfx::Range caret_range(2, 5);
 
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     focus_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -1262,7 +1393,8 @@ TEST_P(RenderWidgetHostViewMacCachedFirstRectTest,
   gfx::Rect focus_rect(10, 11, 50, 10);
   gfx::Range caret_range(1, 2);
 
-  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range);
+  rwhv_mac_->SelectionChanged(kDummyString, kDummyOffset, caret_range,
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     focus_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -1695,6 +1827,110 @@ TEST_F(RenderWidgetHostViewMacTest, RequestShutdownDuringGotFocusOnSetActive) {
   view->SetActive(true);
   run_loop.Run();
   EXPECT_TRUE(destroyed);
+}
+
+// Verify that resigning key window clears an active tooltip (whether or not the
+// view is first responder), that non-empty tooltips remain suppressed while
+// non-key, and that the bridge cache is reset so a subsequent update with the
+// same text works once the window becomes key again.
+TEST_F(RenderWidgetHostViewMacTest, TooltipClearedWhenWindowResignsKey) {
+  EXPECT_CALL(*host_, Focus()).Times(::testing::AnyNumber());
+  EXPECT_CALL(*host_, Blur()).Times(::testing::AnyNumber());
+
+  // Case 1: View is first responder when the window resigns key.
+  [window_ makeFirstResponder:rwhv_cocoa_];
+  rwhv_mac_->UpdateTooltip(u"Tooltip text");
+  EXPECT_NSEQ(@"Tooltip text", CurrentToolTip());
+
+  // AppKit flips -isKeyWindow to NO before notifying windowDidResignKey:.
+  window_.pretendIsKeyWindow = NO;
+  rwhv_mac_->OnWindowIsKeyChanged(false);
+  EXPECT_NSEQ(nil, CurrentToolTip());
+
+  // Non-empty tooltip updates must still be suppressed while non-key.
+  rwhv_mac_->UpdateTooltip(u"Background tooltip");
+  EXPECT_NSEQ(nil, CurrentToolTip());
+
+  // Becoming key again must allow a subsequent update with the same text to
+  // apply, verifying the bridge's cached tooltip text was cleared as well.
+  window_.pretendIsKeyWindow = YES;
+  rwhv_mac_->OnWindowIsKeyChanged(true);
+  rwhv_mac_->UpdateTooltip(u"Tooltip text");
+  EXPECT_NSEQ(@"Tooltip text", CurrentToolTip());
+
+  // Case 2: View is not first responder (e.g. focus is outside web contents)
+  // when the window resigns key.
+  [window_ makeFirstResponder:nil];
+  rwhv_mac_->UpdateTooltip(u"Hover tooltip");
+  EXPECT_NSEQ(@"Hover tooltip", CurrentToolTip());
+
+  window_.pretendIsKeyWindow = NO;
+  rwhv_mac_->OnWindowIsKeyChanged(false);
+  EXPECT_NSEQ(nil, CurrentToolTip());
+}
+
+// Verify that mouse-leave paths arriving after the window is no longer key
+// (both an ignored mouse move synthesized into kMouseLeave and a direct
+// NSEventTypeMouseExited) still clear an active tooltip.
+TEST_F(RenderWidgetHostViewMacTest,
+       TooltipClearedOnMouseLeaveAfterWindowResignsKey) {
+  // Path 1: MouseMoved on a non-key window is ignored by
+  // -shouldIgnoreMouseEvent: and forwarded as kMouseLeave.
+  rwhv_mac_->UpdateTooltip(u"Tooltip text");
+  EXPECT_NSEQ(@"Tooltip text", CurrentToolTip());
+
+  window_.pretendIsKeyWindow = NO;
+  [rwhv_cocoa_
+      mouseEvent:cocoa_test_event_utils::MouseEventAtPointInWindow(
+                     NSMakePoint(10, 10), NSEventTypeMouseMoved, window_, 0)];
+  EXPECT_NSEQ(nil, CurrentToolTip());
+
+  // Path 2: Direct NSEventTypeMouseExited on a non-key window.
+  window_.pretendIsKeyWindow = YES;
+  [rwhv_cocoa_
+      mouseEvent:cocoa_test_event_utils::MouseEventAtPointInWindow(
+                     NSMakePoint(10, 10), NSEventTypeMouseMoved, window_, 0)];
+  rwhv_mac_->UpdateTooltip(u"Hover tooltip");
+  EXPECT_NSEQ(@"Hover tooltip", CurrentToolTip());
+
+  window_.pretendIsKeyWindow = NO;
+  [rwhv_cocoa_ mouseEvent:cocoa_test_event_utils::ExitEvent(NSMakePoint(10, 10),
+                                                            window_)];
+  EXPECT_NSEQ(nil, CurrentToolTip());
+}
+
+// Verify that empty tooltip clear requests succeed even when the window is not
+// key (kWhenInKeyWindow) or the application is inactive (kWhenInActiveApp),
+// while non-empty updates remain suppressed.
+TEST_F(RenderWidgetHostViewMacTest,
+       TooltipClearedWhenNonKeyOrInactiveAppReceivesEmptyUpdate) {
+  // Default kWhenInKeyWindow policy.
+  rwhv_mac_->UpdateTooltip(u"Tooltip text");
+  EXPECT_NSEQ(@"Tooltip text", CurrentToolTip());
+
+  window_.pretendIsKeyWindow = NO;
+  rwhv_mac_->UpdateTooltip(std::u16string());
+  EXPECT_NSEQ(nil, CurrentToolTip());
+
+  // kWhenInActiveApp policy with an inactive app.
+  ASSERT_FALSE(NSApp.active);
+  MockRenderWidgetHostViewMacDelegate* view_delegate =
+      [[MockRenderWidgetHostViewMacDelegate alloc] init];
+  rwhv_mac_->SetDelegate(view_delegate);
+
+  window_.pretendIsKeyWindow = YES;
+  rwhv_mac_->UpdateTooltip(u"Active tooltip");
+  EXPECT_NSEQ(@"Active tooltip", CurrentToolTip());
+
+  view_delegate.acceptsTooltipEvents = AcceptTooltipEvents::kWhenInActiveApp;
+  rwhv_mac_->UpdateTooltip(u"Inactive app tooltip");
+  EXPECT_NSEQ(@"Active tooltip", CurrentToolTip());
+
+  rwhv_mac_->UpdateTooltip(std::u16string());
+  EXPECT_NSEQ(nil, CurrentToolTip());
+
+  rwhv_mac_->UpdateTooltip(u"Still inactive");
+  EXPECT_NSEQ(nil, CurrentToolTip());
 }
 
 TEST_F(RenderWidgetHostViewMacTest, LastWheelEventLatencyInfoExists) {
@@ -2323,17 +2559,17 @@ TEST_F(RenderWidgetHostViewMacTest, SelectedText) {
   gfx::Range range(6, 11);
 
   // Send a valid selection for the word 'World'.
-  rwhv_mac_->SelectionChanged(sample_text, 0U, range);
+  rwhv_mac_->SelectionChanged(sample_text, 0U, range, /*set_by_script=*/false);
   EXPECT_EQ("world", selected_text());
 
   // Make the range cover some of the text and extend more.
   range.set_end(100);
-  rwhv_mac_->SelectionChanged(sample_text, 0U, range);
+  rwhv_mac_->SelectionChanged(sample_text, 0U, range, /*set_by_script=*/false);
   EXPECT_EQ("world!", selected_text());
 
   // Finally, send an empty range. This should clear the selected text.
   range.set_start(100);
-  rwhv_mac_->SelectionChanged(sample_text, 0U, range);
+  rwhv_mac_->SelectionChanged(sample_text, 0U, range, /*set_by_script=*/false);
   EXPECT_EQ("", selected_text());
 }
 
@@ -2772,7 +3008,8 @@ TEST_F(InputMethodMacTest, MaskedPasswordSelectionNotExposedToCocoa) {
 
   // Positive control: normal selection is exposed to Cocoa and Services.
   SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
-  tab_view()->SelectionChanged(u"public", 0, gfx::Range(0, 6));
+  tab_view()->SelectionChanged(u"public", 0, gfx::Range(0, 6),
+                               /*set_by_script=*/false);
   EXPECT_EQ(u"public", [cocoa_view selectedText]);
   EXPECT_NSEQ(cocoa_view,
               [cocoa_view validRequestorForSendType:NSPasteboardTypeString
@@ -2781,7 +3018,8 @@ TEST_F(InputMethodMacTest, MaskedPasswordSelectionNotExposedToCocoa) {
 
   // Focused password field: range is preserved, text and Services are blocked.
   SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_PASSWORD);
-  tab_view()->SelectionChanged(u"secret", 0, gfx::Range(0, 6));
+  tab_view()->SelectionChanged(u"secret", 0, gfx::Range(0, 6),
+                               /*set_by_script=*/false);
   EXPECT_TRUE([cocoa_view selectedText].empty());
   EXPECT_NSEQ(NSMakeRange(0, 6), cocoa_view.selectedRange);
   EXPECT_NSEQ(nil, [cocoa_view validRequestorForSendType:NSPasteboardTypeString
@@ -2800,7 +3038,8 @@ TEST_F(InputMethodMacTest, MaskedPasswordSelectionNotExposedToCocoa) {
   SetTextInputType(child_view_, ui::TEXT_INPUT_TYPE_PASSWORD);
   SetTextInputType(tab_view(), ui::TEXT_INPUT_TYPE_TEXT);
   delegate_.set_focused_widget(child_widget_.get());
-  child_view_->SelectionChanged(u"secret", 0, gfx::Range(0, 6));
+  child_view_->SelectionChanged(u"secret", 0, gfx::Range(0, 6),
+                                /*set_by_script=*/false);
   EXPECT_EQ(ui::TEXT_INPUT_TYPE_TEXT, cocoa_view.textInputType);
   EXPECT_TRUE([cocoa_view selectedText].empty());
   EXPECT_NSEQ(NSMakeRange(0, 6), cocoa_view.selectedRange);
@@ -3065,7 +3304,8 @@ TEST_F(InputMethodMacTest, TouchBarTextSuggestionsReplacement) {
   const std::u16string kOriginalString = u"abcxxxghi";
 
   // Change the selection once; requests completions from the spell checker.
-  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(3, 3));
+  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(3, 3),
+                               /*set_by_script=*/false);
 
   NSInteger firstSequenceNumber = spellChecker.lastAssignedSequenceNumber;
   SpellCheckerCompletionHandlerType firstCompletionHandler =
@@ -3075,7 +3315,8 @@ TEST_F(InputMethodMacTest, TouchBarTextSuggestionsReplacement) {
   EXPECT_EQ(0U, candidate_list_item().candidates.count);
 
   // Instead of replying right away, change the selection again!
-  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(5, 5));
+  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(5, 5),
+                               /*set_by_script=*/false);
 
   NSInteger secondSequenceNumber = spellChecker.lastAssignedSequenceNumber;
   SpellCheckerCompletionHandlerType secondCompletionHandler =
@@ -3121,7 +3362,8 @@ TEST_F(InputMethodMacTest, TouchBarTextSuggestionsNotRequestedForPasswords) {
   const std::u16string kOriginalString = u"abcxxxghi";
 
   // Change the selection once; completions should *not* be requested.
-  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(3, 3));
+  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range(3, 3),
+                               /*set_by_script=*/false);
 
   EXPECT_EQ(0U, spellChecker.lastAssignedSequenceNumber);
 }
@@ -3148,7 +3390,8 @@ TEST_F(InputMethodMacTest, TouchBarTextSuggestionsInvalidSelection) {
 
   const std::u16string kOriginalString = u"abcxxxghi";
 
-  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range::InvalidRange());
+  tab_view()->SelectionChanged(kOriginalString, 3, gfx::Range::InvalidRange(),
+                               /*set_by_script=*/false);
 
   NSInteger secondSequenceNumber = spellChecker.lastAssignedSequenceNumber;
   // If the selection changed to a bogus value, expect the machinery to have
@@ -3386,7 +3629,8 @@ TEST_F(RenderWidgetHostViewMacTest, GetFirstRectForRangeAsksRenderer) {
 
   // With the caret after "omw", the cached bounds for "omw" are the caret's.
   const gfx::Rect caret_rect(40, 10, 1, 20);
-  rwhv_mac_->SelectionChanged(u"omw", 0, gfx::Range(3, 3));
+  rwhv_mac_->SelectionChanged(u"omw", 0, gfx::Range(3, 3),
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -3423,7 +3667,8 @@ TEST_F(RenderWidgetHostViewMacTest, GetFirstRectForRangeFallsBackToCachedRect) {
   rwhv_mac_->SetBounds(gfx::Rect(0, 0, 800, 600));
 
   const gfx::Rect caret_rect(40, 10, 1, 20);
-  rwhv_mac_->SelectionChanged(u"omw", 0, gfx::Range(3, 3));
+  rwhv_mac_->SelectionChanged(u"omw", 0, gfx::Range(3, 3),
+                              /*set_by_script=*/false);
   rwhv_mac_->SelectionBoundsChanged(caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     caret_rect, base::i18n::LEFT_TO_RIGHT,
                                     gfx::Rect(), false);
@@ -3466,13 +3711,242 @@ TEST_F(RenderWidgetHostViewMacTest, GetFirstRectForRangeClamped) {
   TextInputClientMac::GetInstance()->SetAsyncRequestDelegateForTesting(nullptr);
 }
 
+TEST_F(RenderWidgetHostViewMacTest, DisplayPopupMenuCancelsPendingMenuOnHide) {
+  int menu_run_count = 0;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner1;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner2;
+  base::test::TestFuture<std::optional<uint32_t>> menu1_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu2_future;
+
+  base::ScopedClosureRunner unregister_callback(base::BindOnce(
+      [](NSView* view) {
+        [WebMenuRunner unregisterForTestingMenuRunCallbackForView:view];
+      },
+      rwhv_cocoa_));
+  [WebMenuRunner
+      registerForTestingMenuRunCallback:
+          base::BindLambdaForTesting([&](NSView* view, NSRect bounds,
+                                         int index) {
+            ++menu_run_count;
+            if (menu_run_count == 1) {
+              // Queue a second popup menu while the first is running, then hide
+              // it before the first menu finishes.
+              rwhv_mac_->GetNSView()->DisplayPopupMenu(
+                  remote_cocoa::mojom::PopupMenu::New(
+                      std::vector<blink::mojom::MenuItemPtr>(),
+                      gfx::Rect(0, 0, 10, 10), 12.0, /*right_aligned=*/false,
+                      /*selected_item=*/0,
+                      runner2.BindNewPipeAndPassReceiver()),
+                  menu2_future.GetCallback());
+              runner2->Hide();
+            }
+          })
+                                forView:rwhv_cocoa_];
+
+  rwhv_mac_->GetNSView()->DisplayPopupMenu(
+      remote_cocoa::mojom::PopupMenu::New(
+          std::vector<blink::mojom::MenuItemPtr>(), gfx::Rect(0, 0, 10, 10),
+          12.0, /*right_aligned=*/false, /*selected_item=*/0,
+          runner1.BindNewPipeAndPassReceiver()),
+      menu1_future.GetCallback());
+
+  EXPECT_EQ(menu1_future.Get(), std::nullopt);
+  EXPECT_EQ(menu2_future.Get(), std::nullopt);
+
+  // Flush the posted DisplayPendingPopupMenu task to ensure menu 2 never runs.
+  base::RunLoop barrier;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, barrier.QuitClosure());
+  barrier.Run();
+
+  EXPECT_EQ(menu_run_count, 1);
+}
+
+TEST_F(RenderWidgetHostViewMacTest,
+       DisplayPopupMenuCancelsPendingMenuOnDisconnect) {
+  int menu_run_count = 0;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner1;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner2;
+  base::test::TestFuture<std::optional<uint32_t>> menu1_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu2_future;
+
+  base::ScopedClosureRunner unregister_callback(base::BindOnce(
+      [](NSView* view) {
+        [WebMenuRunner unregisterForTestingMenuRunCallbackForView:view];
+      },
+      rwhv_cocoa_));
+  [WebMenuRunner
+      registerForTestingMenuRunCallback:
+          base::BindLambdaForTesting([&](NSView* view, NSRect bounds,
+                                         int index) {
+            ++menu_run_count;
+            if (menu_run_count == 1) {
+              // Queue a second popup menu while the first is running, then
+              // disconnect its PopupMenuRunner remote before the first ends.
+              rwhv_mac_->GetNSView()->DisplayPopupMenu(
+                  remote_cocoa::mojom::PopupMenu::New(
+                      std::vector<blink::mojom::MenuItemPtr>(),
+                      gfx::Rect(0, 0, 10, 10), 12.0, /*right_aligned=*/false,
+                      /*selected_item=*/0,
+                      runner2.BindNewPipeAndPassReceiver()),
+                  menu2_future.GetCallback());
+              runner2.reset();
+            }
+          })
+                                forView:rwhv_cocoa_];
+
+  rwhv_mac_->GetNSView()->DisplayPopupMenu(
+      remote_cocoa::mojom::PopupMenu::New(
+          std::vector<blink::mojom::MenuItemPtr>(), gfx::Rect(0, 0, 10, 10),
+          12.0, /*right_aligned=*/false, /*selected_item=*/0,
+          runner1.BindNewPipeAndPassReceiver()),
+      menu1_future.GetCallback());
+
+  EXPECT_EQ(menu1_future.Get(), std::nullopt);
+  EXPECT_EQ(menu2_future.Get(), std::nullopt);
+
+  base::RunLoop barrier;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, barrier.QuitClosure());
+  barrier.Run();
+
+  EXPECT_EQ(menu_run_count, 1);
+}
+
+TEST_F(RenderWidgetHostViewMacTest,
+       DisplayPopupMenuDisplaysUncancelledPendingMenu) {
+  int menu_run_count = 0;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner1;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner2;
+  base::test::TestFuture<std::optional<uint32_t>> menu1_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu2_future;
+
+  base::ScopedClosureRunner unregister_callback(base::BindOnce(
+      [](NSView* view) {
+        [WebMenuRunner unregisterForTestingMenuRunCallbackForView:view];
+      },
+      rwhv_cocoa_));
+  [WebMenuRunner
+      registerForTestingMenuRunCallback:
+          base::BindLambdaForTesting([&](NSView* view, NSRect bounds,
+                                         int index) {
+            ++menu_run_count;
+            if (menu_run_count == 1) {
+              rwhv_mac_->GetNSView()->DisplayPopupMenu(
+                  remote_cocoa::mojom::PopupMenu::New(
+                      std::vector<blink::mojom::MenuItemPtr>(),
+                      gfx::Rect(0, 0, 10, 10), 12.0, /*right_aligned=*/false,
+                      /*selected_item=*/0,
+                      runner2.BindNewPipeAndPassReceiver()),
+                  menu2_future.GetCallback());
+            }
+          })
+                                forView:rwhv_cocoa_];
+
+  rwhv_mac_->GetNSView()->DisplayPopupMenu(
+      remote_cocoa::mojom::PopupMenu::New(
+          std::vector<blink::mojom::MenuItemPtr>(), gfx::Rect(0, 0, 10, 10),
+          12.0, /*right_aligned=*/false, /*selected_item=*/0,
+          runner1.BindNewPipeAndPassReceiver()),
+      menu1_future.GetCallback());
+
+  EXPECT_EQ(menu1_future.Get(), std::nullopt);
+  EXPECT_EQ(menu2_future.Get(), std::nullopt);
+  EXPECT_EQ(menu_run_count, 2);
+}
+
+TEST_F(RenderWidgetHostViewMacTest,
+       DisplayPopupMenuStalePendingTaskDoesNotDisplayHiddenLaterMenu) {
+  int menu_run_count = 0;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner1;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner2;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner3;
+  mojo::Remote<remote_cocoa::mojom::PopupMenuRunner> runner4;
+  base::test::TestFuture<std::optional<uint32_t>> menu1_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu2_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu3_future;
+  base::test::TestFuture<std::optional<uint32_t>> menu4_future;
+
+  base::ScopedClosureRunner unregister_callback(base::BindOnce(
+      [](NSView* view) {
+        [WebMenuRunner unregisterForTestingMenuRunCallbackForView:view];
+      },
+      rwhv_cocoa_));
+  [WebMenuRunner
+      registerForTestingMenuRunCallback:
+          base::BindLambdaForTesting([&](NSView* view, NSRect bounds,
+                                         int index) {
+            ++menu_run_count;
+            if (menu_run_count == 1) {
+              // Queue menu 2 so exiting menu 1 posts DisplayPendingPopupMenu
+              // for menu 2 (task A).
+              rwhv_mac_->GetNSView()->DisplayPopupMenu(
+                  remote_cocoa::mojom::PopupMenu::New(
+                      std::vector<blink::mojom::MenuItemPtr>(),
+                      gfx::Rect(0, 0, 10, 10), 12.0, /*right_aligned=*/false,
+                      /*selected_item=*/0,
+                      runner2.BindNewPipeAndPassReceiver()),
+                  menu2_future.GetCallback());
+            } else if (menu_run_count == 2) {
+              // While menu 3 is running (ahead of task A), queue menu 4 and
+              // hide it so its Hide() sits behind task A in the task queue.
+              rwhv_mac_->GetNSView()->DisplayPopupMenu(
+                  remote_cocoa::mojom::PopupMenu::New(
+                      std::vector<blink::mojom::MenuItemPtr>(),
+                      gfx::Rect(0, 0, 10, 10), 12.0, /*right_aligned=*/false,
+                      /*selected_item=*/0,
+                      runner4.BindNewPipeAndPassReceiver()),
+                  menu4_future.GetCallback());
+              runner4->Hide();
+            }
+          })
+                                forView:rwhv_cocoa_];
+
+  // Step 1: Run menu 1, which queues menu 2 and posts task A on exit.
+  rwhv_mac_->GetNSView()->DisplayPopupMenu(
+      remote_cocoa::mojom::PopupMenu::New(
+          std::vector<blink::mojom::MenuItemPtr>(), gfx::Rect(0, 0, 10, 10),
+          12.0, /*right_aligned=*/false, /*selected_item=*/0,
+          runner1.BindNewPipeAndPassReceiver()),
+      menu1_future.GetCallback());
+
+  // Step 2: Before task A runs, synchronously start menu 3 (superseding menu 2)
+  // which queues menu 4 and hides it.
+  rwhv_mac_->GetNSView()->DisplayPopupMenu(
+      remote_cocoa::mojom::PopupMenu::New(
+          std::vector<blink::mojom::MenuItemPtr>(), gfx::Rect(0, 0, 10, 10),
+          12.0, /*right_aligned=*/false, /*selected_item=*/0,
+          runner3.BindNewPipeAndPassReceiver()),
+      menu3_future.GetCallback());
+
+  EXPECT_EQ(menu1_future.Get(), std::nullopt);
+  EXPECT_EQ(menu2_future.Get(), std::nullopt);
+  EXPECT_EQ(menu3_future.Get(), std::nullopt);
+  EXPECT_EQ(menu4_future.Get(), std::nullopt);
+
+  // Flush task A, menu 4's Hide(), and menu 4's posted DisplayPendingPopupMenu.
+  base::RunLoop barrier;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, barrier.QuitClosure());
+  barrier.Run();
+
+  // Only menu 1 and menu 3 should have run; stale task A must not run menu 4.
+  EXPECT_EQ(menu_run_count, 2);
+}
+
 class RenderWidgetHostViewMacFrameEvictionTest
     : public RenderWidgetHostViewMacTest {
  public:
-  RenderWidgetHostViewMacFrameEvictionTest() {
-    feature_list_.InitWithFeatures({::features::kHideDelegatedFrameHostMac,
-                                    kBrowserCompositorMacRespectHiddenState},
-                                   {});
+  RenderWidgetHostViewMacFrameEvictionTest()
+      : RenderWidgetHostViewMacFrameEvictionTest(
+            {::features::kHideDelegatedFrameHostMac,
+             kBrowserCompositorMacRespectHiddenState},
+            {}) {}
+
+  RenderWidgetHostViewMacFrameEvictionTest(
+      const std::vector<base::test::FeatureRef>& enabled_features,
+      const std::vector<base::test::FeatureRef>& disabled_features) {
+    feature_list_.InitWithFeatures(enabled_features, disabled_features);
   }
 
   void SetUp() override {
@@ -3501,6 +3975,13 @@ class RenderWidgetHostViewMacFrameEvictionTest
   }
 
  protected:
+  base::flat_set<viz::SurfaceRange> GetPendingSurfaceRanges() const {
+    return compositor_->compositor()
+        ->host_for_testing()
+        ->pending_commit_state()
+        ->SurfaceRanges();
+  }
+
   void PurgeUnlockedFrames() {
     // `mock_owner_delegate_` is a StubRenderWidgetHostOwnerDelegate, not a
     // RenderViewHostImpl, so clear it while FrameEvictionManager queries
@@ -3666,6 +4147,95 @@ TEST_F(RenderWidgetHostViewMacFrameEvictionTest,
             unlocked_before + 1);
 }
 
+class RenderWidgetHostViewMacBFCacheTest
+    : public RenderWidgetHostViewMacFrameEvictionTest {
+ public:
+  RenderWidgetHostViewMacBFCacheTest()
+      : RenderWidgetHostViewMacFrameEvictionTest(
+            {::features::kHideDelegatedFrameHostMac,
+             kBrowserCompositorMacRespectHiddenState,
+             ::features::kClearSurfaceOnEnterBackForwardCache},
+            {}) {}
+};
+
+TEST_F(RenderWidgetHostViewMacBFCacheTest,
+       BFCacheViewRemainsClearedAcrossTabSwitchAndResize) {
+  auto* dfh = rwhv_mac_->BrowserCompositor()->GetDelegatedFrameHost();
+  auto* eviction_manager = viz::FrameEvictionManager::GetInstance();
+  const viz::SurfaceId id_before_cached = dfh->GetCurrentSurfaceId();
+  const size_t locked_before =
+      eviction_manager->GetLockedFramesCountForTesting();
+  const size_t unlocked_before =
+      eviction_manager->GetUnlockedFramesCountForTesting();
+  ASSERT_TRUE(id_before_cached.is_valid());
+  ASSERT_GE(locked_before, 1u);
+  ASSERT_FALSE(GetPendingSurfaceRanges().empty());
+
+  rwhv_mac_->OnOldViewDidNavigatePreCommit();
+  rwhv_mac_->Hide();
+  rwhv_mac_->DidEnterBackForwardCache();
+  EXPECT_FALSE(dfh->HasPrimarySurface());
+  EXPECT_TRUE(GetPendingSurfaceRanges().empty());
+  EXPECT_TRUE(rwhv_mac_->HasSavedCompositorFrame());
+  EXPECT_EQ(dfh->GetCurrentSurfaceId(), id_before_cached);
+  EXPECT_EQ(dfh->GetBFCacheFallbackSurfaceIdForTesting(), id_before_cached);
+
+  // Tab switch away and back (detaching/reattaching parent_ui_layer_) and
+  // resizing while in BFCache must keep the primary surface cleared and the
+  // frame unlocked.
+  rwhv_mac_->SetParentUiLayer(nullptr);
+  rwhv_mac_->SetParentUiLayer(parent_layer_.get());
+  EXPECT_FALSE(dfh->HasPrimarySurface());
+  EXPECT_TRUE(GetPendingSurfaceRanges().empty());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
+
+  rwhv_mac_->SetBounds(gfx::Rect(0, 0, 500, 400));
+  EXPECT_FALSE(dfh->HasPrimarySurface());
+  EXPECT_TRUE(GetPendingSurfaceRanges().empty());
+  EXPECT_FALSE(dfh->GetBFCacheFallbackSurfaceIdForTesting().is_valid());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(),
+            locked_before - 1);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before + 1);
+
+  // Showing the view re-embeds and re-locks the frame.
+  rwhv_mac_->ShowWithVisibility(PageVisibilityState::kVisible);
+  EXPECT_TRUE(dfh->HasPrimarySurface());
+  EXPECT_FALSE(GetPendingSurfaceRanges().empty());
+  EXPECT_EQ(eviction_manager->GetLockedFramesCountForTesting(), locked_before);
+  EXPECT_EQ(eviction_manager->GetUnlockedFramesCountForTesting(),
+            unlocked_before);
+}
+
+class RenderWidgetHostViewMacBFCacheWithoutRespectHiddenStateTest
+    : public RenderWidgetHostViewMacFrameEvictionTest {
+ public:
+  RenderWidgetHostViewMacBFCacheWithoutRespectHiddenStateTest()
+      : RenderWidgetHostViewMacFrameEvictionTest(
+            {::features::kHideDelegatedFrameHostMac,
+             ::features::kClearSurfaceOnEnterBackForwardCache},
+            {kBrowserCompositorMacRespectHiddenState}) {}
+};
+
+TEST_F(RenderWidgetHostViewMacBFCacheWithoutRespectHiddenStateTest,
+       BFCacheEntryNoOpsWithoutRespectHiddenState) {
+  auto* dfh = rwhv_mac_->BrowserCompositor()->GetDelegatedFrameHost();
+  ASSERT_TRUE(dfh->HasPrimarySurface());
+
+  // Without kBrowserCompositorMacRespectHiddenState, an attached view still
+  // reports DelegatedFrameHostIsVisible() == true, so DidEnterBackForwardCache
+  // must leave the primary surface intact rather than entering a mixed state.
+  rwhv_mac_->OnOldViewDidNavigatePreCommit();
+  rwhv_mac_->Hide();
+  rwhv_mac_->DidEnterBackForwardCache();
+
+  EXPECT_TRUE(dfh->HasPrimarySurface());
+  EXPECT_FALSE(GetPendingSurfaceRanges().empty());
+}
+
 class RenderWidgetHostViewMacDragPressTest
     : public RenderWidgetHostViewMacTest {
  public:
@@ -3764,6 +4334,466 @@ TEST_F(RenderWidgetHostViewMacDragPressTest, ClearedWhenRemovedFromWindow) {
   [rwhv_cocoa_ removeFromSuperview];
   [window_.contentView addSubview:rwhv_cocoa_];
   EXPECT_TRUE(ui::ConsumeLeftMousePressForDrag(window_.contentView));
+}
+
+namespace {
+
+id MockDirectTouchEventForView(NSSet<NSTouch*>* touches, NSView* view) {
+  id mock_event = [OCMockObject niceMockForClass:[NSEvent class]];
+  NSEventType event_type = NSEventTypeDirectTouch;
+  NSEventModifierFlags flags = 0;
+  NSTimeInterval timestamp = 1.0;
+  [(NSEvent*)[[mock_event stub] andReturnValue:OCMOCK_VALUE(event_type)] type];
+  [(NSEvent*)[[mock_event stub] andReturnValue:OCMOCK_VALUE(flags)]
+      modifierFlags];
+  [(NSEvent*)[[mock_event stub] andReturnValue:OCMOCK_VALUE(timestamp)]
+      timestamp];
+  [[[mock_event stub] andReturn:touches] touchesMatchingPhase:NSTouchPhaseAny
+                                                       inView:view];
+  return mock_event;
+}
+
+NSGestureRecognizer* FindDirectTouchRecognizer(NSView* view) {
+  Class recognizer_class =
+      NSClassFromString(@"RenderWidgetHostDirectTouchGestureRecognizer");
+  for (NSGestureRecognizer* recognizer in view.gestureRecognizers) {
+    if ([recognizer isKindOfClass:recognizer_class]) {
+      return recognizer;
+    }
+  }
+  return nil;
+}
+
+FakeRWHVMDirectTouch* MakeDirectTouch(id<NSObject, NSCopying> identity,
+                                      NSTouchPhase phase,
+                                      NSPoint location = NSMakePoint(20, 20)) {
+  return [[FakeRWHVMDirectTouch alloc] initWithIdentity:identity
+                                                  phase:phase
+                                                   type:NSTouchTypeDirect
+                                               location:location];
+}
+
+// Returns the touch events dispatched to the renderer since the last call.
+std::vector<blink::WebTouchEvent> TakeDispatchedTouchEvents(
+    MockRenderWidgetHostImpl* host) {
+  std::vector<blink::WebTouchEvent> result;
+  for (auto& message : host->GetAndResetDispatchedMessages()) {
+    MockWidgetInputHandler::DispatchedEventMessage* event_message =
+        message->ToEvent();
+    if (!event_message) {
+      continue;
+    }
+
+    const blink::WebInputEvent& event = event_message->Event()->Event();
+    if (blink::WebInputEvent::IsTouchEventType(event.GetType())) {
+      result.push_back(static_cast<const blink::WebTouchEvent&>(event));
+    }
+  }
+
+  return result;
+}
+
+ui::GestureEventData MakeTouchscreenGesture(ui::EventType type) {
+  ui::GestureEventDetails details(type);
+  details.set_device_type(ui::GestureDeviceType::DEVICE_TOUCHSCREEN);
+  return ui::GestureEventData(details, /*motion_event_id=*/0,
+                              ui::MotionEvent::ToolType::FINGER,
+                              ui::EventTimeForNow(), 20, 20, 20, 20,
+                              /*touch_point_count=*/2, gfx::RectF(20, 20, 1, 1),
+                              /*flags=*/0, /*unique_touch_event_id=*/0);
+}
+
+}  // namespace
+
+// Touch events are sent with the gesture detector's slop state, whatever the
+// incoming event says.
+TEST_F(RenderWidgetHostViewMacTest, TouchMoveBeyondSlopIsMarked) {
+  blink::SyntheticWebTouchEvent touch;
+  touch.PressPoint(20, 20);
+  rwhv_mac_->RouteOrProcessTouchEvent(touch);
+
+  // A move within the slop region, on an event that claims to be beyond it.
+  touch.ResetPoints();
+  touch.MovePoint(0, 25, 20);
+  touch.moved_beyond_slop_region = true;
+  rwhv_mac_->RouteOrProcessTouchEvent(touch);
+
+  // A move beyond the slop region, on an event that claims to be within it.
+  touch.ResetPoints();
+  touch.MovePoint(0, 120, 20);
+  touch.moved_beyond_slop_region = false;
+  rwhv_mac_->RouteOrProcessTouchEvent(touch);
+
+  std::vector<blink::WebTouchEvent> events =
+      TakeDispatchedTouchEvents(host_.get());
+  ASSERT_EQ(3u, events.size());
+  EXPECT_EQ(blink::WebInputEvent::Type::kTouchStart, events[0].GetType());
+  EXPECT_FALSE(events[0].moved_beyond_slop_region);
+  EXPECT_EQ(blink::WebInputEvent::Type::kTouchMove, events[1].GetType());
+  EXPECT_FALSE(events[1].moved_beyond_slop_region);
+  EXPECT_EQ(blink::WebInputEvent::Type::kTouchMove, events[2].GetType());
+  EXPECT_TRUE(events[2].moved_beyond_slop_region);
+}
+
+class RenderWidgetHostViewMacDirectTouchDisabledTest
+    : public RenderWidgetHostViewMacTest {
+ public:
+  RenderWidgetHostViewMacDirectTouchDisabledTest() {
+    feature_list_.InitAndDisableFeature(features::kMacDirectTouchEvents);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// With the feature off, no recognizer is attached and the gesture
+// configuration has no touchscreen settings.
+TEST_F(RenderWidgetHostViewMacDirectTouchDisabledTest,
+       NoRecognizerOrTouchscreenGestureSettings) {
+  EXPECT_EQ(nil, FindDirectTouchRecognizer(rwhv_cocoa_));
+  EXPECT_FALSE(
+      ui::GestureConfiguration::GetInstance()->two_finger_tap_enabled());
+}
+
+class RenderWidgetHostViewMacDirectTouchTest
+    : public RenderWidgetHostViewMacTest {
+ public:
+  RenderWidgetHostViewMacDirectTouchTest() {
+    feature_list_.InitAndEnableFeature(features::kMacDirectTouchEvents);
+  }
+
+  void SetUp() override {
+    RenderWidgetHostViewMacTest::SetUp();
+    recognizer_ = FindDirectTouchRecognizer(rwhv_cocoa_);
+    ASSERT_NE(nil, recognizer_);
+    responder_delegate_ = [[TestDirectTouchResponderDelegate alloc] init];
+    [rwhv_cocoa_ setResponderDelegate:responder_delegate_];
+
+    // AppKit ignores writes to a recognizer's `state` made outside its own
+    // event dispatch. So `state` is mocked to return the last value the
+    // recognizer set, and the values set for `state` and `enabled` are
+    // recorded.
+    recognizer_mock_ = [OCMockObject partialMockForObject:recognizer_];
+    [[[recognizer_mock_ stub] andDo:^(NSInvocation* invocation) {
+      [invocation setReturnValue:&recognizer_state_];
+    }] state];
+    [[[[recognizer_mock_ stub] ignoringNonObjectArgs]
+        andDo:^(NSInvocation* invocation) {
+          [invocation getArgument:&recognizer_state_ atIndex:2];
+          recognizer_states_.push_back(recognizer_state_);
+        }] setState:NSGestureRecognizerStatePossible];
+    [[[[recognizer_mock_ stub] ignoringNonObjectArgs]
+        andDo:^(NSInvocation* invocation) {
+          BOOL enabled;
+          [invocation getArgument:&enabled atIndex:2];
+          recognizer_enabled_values_.push_back(enabled);
+        }] setEnabled:NO];
+  }
+
+  void TearDown() override {
+    [recognizer_mock_ stopMocking];
+    recognizer_mock_ = nil;
+    recognizer_ = nil;
+    responder_delegate_ = nil;
+    RenderWidgetHostViewMacTest::TearDown();
+  }
+
+ protected:
+  void Begin(NSSet<NSTouch*>* touches) {
+    [recognizer_ touchesBeganWithEvent:MockDirectTouchEventForView(
+                                           touches, rwhv_cocoa_)];
+  }
+
+  void Move(NSSet<NSTouch*>* touches) {
+    [recognizer_ touchesMovedWithEvent:MockDirectTouchEventForView(
+                                           touches, rwhv_cocoa_)];
+  }
+
+  void End(NSSet<NSTouch*>* touches) {
+    [recognizer_ touchesEndedWithEvent:MockDirectTouchEventForView(
+                                           touches, rwhv_cocoa_)];
+  }
+
+  void Cancel(NSSet<NSTouch*>* touches) {
+    [recognizer_ touchesCancelledWithEvent:MockDirectTouchEventForView(
+                                               touches, rwhv_cocoa_)];
+  }
+
+  // Starts a one-finger touch and discards the events it dispatched.
+  void BeginTouch() {
+    Begin([NSSet setWithObject:MakeDirectTouch(@1, NSTouchPhaseBegan)]);
+    ASSERT_TRUE([rwhv_cocoa_ hasActiveDirectTouches]);
+    TakeDispatchedTouchEvents(host_.get());
+  }
+
+  // Resets the recognizer, as AppKit does once a gesture is over.
+  void ResetRecognizer() {
+    [recognizer_ reset];
+    recognizer_state_ = NSGestureRecognizerStatePossible;
+    recognizer_states_.clear();
+    recognizer_enabled_values_.clear();
+  }
+
+  size_t TakeDispatchedTouchCancelCount() {
+    return std::ranges::count_if(
+        TakeDispatchedTouchEvents(host_.get()),
+        [](const blink::WebTouchEvent& e) {
+          return e.GetType() == blink::WebInputEvent::Type::kTouchCancel;
+        });
+  }
+
+  base::AutoReset<bool> ignore_macos_version_ =
+      features::IgnoreMacOSVersionForMacDirectTouchEventsForTesting();
+  base::test::ScopedFeatureList feature_list_;
+  NSGestureRecognizer* __strong recognizer_;
+  id __strong recognizer_mock_;
+  NSGestureRecognizerState recognizer_state_ = NSGestureRecognizerStatePossible;
+  std::vector<NSGestureRecognizerState> recognizer_states_;
+  std::vector<bool> recognizer_enabled_values_;
+  TestDirectTouchResponderDelegate* __strong responder_delegate_;
+};
+
+TEST_F(RenderWidgetHostViewMacDirectTouchTest, UsesTouchscreenGestureSettings) {
+  const ui::GestureConfiguration* config =
+      ui::GestureConfiguration::GetInstance();
+  EXPECT_TRUE(config->two_finger_tap_enabled());
+  EXPECT_TRUE(config->fling_touchscreen_tap_suppression_enabled());
+  EXPECT_EQ(config->default_radius(), config->min_gesture_bounds_length());
+}
+
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       PinchRespectsPinchToZoomSetting) {
+  auto send_pinch = [&] {
+    blink::SyntheticWebTouchEvent touch;
+    touch.PressPoint(20, 20);
+    rwhv_mac_->RouteOrProcessTouchEvent(touch);
+    rwhv_mac_->OnGestureEvent(
+        MakeTouchscreenGesture(ui::EventType::kGestureScrollBegin));
+    rwhv_mac_->OnGestureEvent(
+        MakeTouchscreenGesture(ui::EventType::kGesturePinchBegin));
+    rwhv_mac_->OnGestureEvent(
+        MakeTouchscreenGesture(ui::EventType::kGesturePinchEnd));
+    rwhv_mac_->OnGestureEvent(
+        MakeTouchscreenGesture(ui::EventType::kGestureScrollEnd));
+    return GetMessageNames(host_->GetAndResetDispatchedMessages());
+  };
+
+  EXPECT_THAT(send_pinch(), ::testing::HasSubstr("GesturePinchBegin"));
+
+  base::test::ScopedCommandLine command_line;
+  command_line.GetProcessCommandLine()->AppendSwitch(
+      input::switches::kDisablePinch);
+  EXPECT_THAT(send_pinch(),
+              ::testing::Not(::testing::HasSubstr("GesturePinchBegin")));
+}
+
+// Like a click, a touch makes the view first responder, even when the delegate
+// keeps the view out of the key view loop.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest, TouchMakesViewFirstResponder) {
+  responder_delegate_.refusesBecomingKeyView = YES;
+  [window_ makeFirstResponder:nil];
+  ASSERT_NE(rwhv_cocoa_, window_.firstResponder);
+
+  BeginTouch();
+  EXPECT_EQ(rwhv_cocoa_, window_.firstResponder);
+}
+
+// The recognizer's state follows the touches the view is tracking.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest, RecognizerStateFollowsTouches) {
+  Begin([NSSet setWithObject:MakeDirectTouch(@1, NSTouchPhaseBegan)]);
+  Begin([NSSet setWithObjects:MakeDirectTouch(@1, NSTouchPhaseStationary),
+                              MakeDirectTouch(@2, NSTouchPhaseBegan,
+                                              NSMakePoint(60, 60)),
+                              nil]);
+  Move([NSSet setWithObjects:MakeDirectTouch(@1, NSTouchPhaseMoved,
+                                             NSMakePoint(30, 30)),
+                             MakeDirectTouch(@2, NSTouchPhaseStationary,
+                                             NSMakePoint(60, 60)),
+                             nil]);
+  End([NSSet setWithObjects:MakeDirectTouch(@1, NSTouchPhaseEnded,
+                                            NSMakePoint(30, 30)),
+                            MakeDirectTouch(@2, NSTouchPhaseStationary,
+                                            NSMakePoint(60, 60)),
+                            nil]);
+  End([NSSet setWithObject:MakeDirectTouch(@2, NSTouchPhaseEnded,
+                                           NSMakePoint(60, 60))]);
+  EXPECT_THAT(recognizer_states_,
+              ::testing::ElementsAre(NSGestureRecognizerStateBegan,
+                                     NSGestureRecognizerStateChanged,
+                                     NSGestureRecognizerStateChanged,
+                                     NSGestureRecognizerStateChanged,
+                                     NSGestureRecognizerStateEnded));
+}
+
+// A touch that the view doesn't take fails the recognizer once it lifts.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       RecognizerFailsForUntrackedTouch) {
+  rwhv_cocoa_.hidden = YES;
+  Begin([NSSet setWithObject:MakeDirectTouch(@1, NSTouchPhaseBegan)]);
+  EXPECT_FALSE([rwhv_cocoa_ hasActiveDirectTouches]);
+  End([NSSet setWithObject:MakeDirectTouch(@1, NSTouchPhaseEnded)]);
+  EXPECT_THAT(recognizer_states_,
+              ::testing::ElementsAre(NSGestureRecognizerStateFailed));
+}
+
+// One event where the last finger lifts and a new one lands must not end the
+// gesture, even if AppKit reports the end first.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest, EndAndBeginInSameEvent) {
+  BeginTouch();
+  NSSet<NSTouch*>* touches =
+      [NSSet setWithObjects:MakeDirectTouch(@1, NSTouchPhaseEnded),
+                            MakeDirectTouch(@2, NSTouchPhaseBegan,
+                                            NSMakePoint(60, 60)),
+                            nil];
+
+  End(touches);
+  Begin(touches);
+  EXPECT_TRUE([rwhv_cocoa_ hasActiveDirectTouches]);
+  EXPECT_THAT(recognizer_states_,
+              ::testing::ElementsAre(NSGestureRecognizerStateBegan,
+                                     NSGestureRecognizerStateChanged));
+
+  std::vector<blink::WebTouchEvent> events =
+      TakeDispatchedTouchEvents(host_.get());
+  ASSERT_EQ(2u, events.size());
+  EXPECT_EQ(blink::WebInputEvent::Type::kTouchEnd, events[0].GetType());
+  EXPECT_EQ(blink::WebInputEvent::Type::kTouchStart, events[1].GetType());
+}
+
+// When AppKit cancels the touches, the view sends one touchcancel and doesn't
+// cancel the recognizer a second time.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       RecognizerCancelDispatchesExactlyOneTouchCancel) {
+  BeginTouch();
+  Cancel([NSSet setWithObject:MakeDirectTouch(@1, NSTouchPhaseCancelled)]);
+  EXPECT_FALSE([rwhv_cocoa_ hasActiveDirectTouches]);
+  EXPECT_EQ(1u, TakeDispatchedTouchCancelCount());
+  EXPECT_EQ(NSGestureRecognizerStateCancelled, recognizer_state_);
+  EXPECT_TRUE(recognizer_enabled_values_.empty());
+}
+
+// AppKit sends no more updates for touches that began before a reset, so a
+// reset cancels any that are still tracked.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       RecognizerResetCancelsActiveTouches) {
+  BeginTouch();
+  [recognizer_ reset];
+  EXPECT_FALSE([rwhv_cocoa_ hasActiveDirectTouches]);
+  EXPECT_EQ(1u, TakeDispatchedTouchCancelCount());
+  EXPECT_TRUE(recognizer_enabled_values_.empty());
+}
+
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       ExternalInterruptionsCancelActiveTouches) {
+  // Checks that the touch from BeginTouch() was cancelled, for the renderer
+  // and for the recognizer, then gets the recognizer ready for the next touch.
+  auto expect_cancelled = [&](const char* interruption) {
+    SCOPED_TRACE(interruption);
+    EXPECT_FALSE([rwhv_cocoa_ hasActiveDirectTouches]);
+    EXPECT_EQ(1u, TakeDispatchedTouchCancelCount());
+    EXPECT_THAT(recognizer_enabled_values_,
+                ::testing::ElementsAre(false, true));
+    ResetRecognizer();
+  };
+
+  BeginTouch();
+  [rwhv_cocoa_ setShowingContextMenu:YES];
+  expect_cancelled("showing a native context menu");
+  [rwhv_cocoa_ setShowingContextMenu:NO];
+
+  BeginTouch();
+  rwhv_cocoa_.hidden = YES;
+  expect_cancelled("hiding the view");
+  rwhv_cocoa_.hidden = NO;
+
+  BeginTouch();
+  [rwhv_cocoa_
+      windowDidResignKey:
+          [NSNotification notificationWithName:NSWindowDidResignKeyNotification
+                                        object:window_]];
+  expect_cancelled("the window resigning key");
+
+  BeginTouch();
+  [rwhv_cocoa_ removeFromSuperview];
+  expect_cancelled("removing the view from its window");
+  [window_.contentView addSubview:rwhv_cocoa_];
+
+  BeginTouch();
+  rwhv_mac_->OnNewViewDidNavigatePostCommit();
+  expect_cancelled("a navigation");
+}
+
+// Touchscreen scroll ACKs and overscroll reach the responder delegate, which
+// uses them for history swiping.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       TouchscreenScrollAcksForwardedToResponderDelegate) {
+  blink::WebGestureEvent touchscreen_update(
+      blink::WebInputEvent::Type::kGestureScrollUpdate,
+      blink::WebInputEvent::kNoModifiers, ui::EventTimeForNow(),
+      blink::WebGestureDevice::kTouchscreen);
+  rwhv_mac_->GestureEventAck(
+      touchscreen_update,
+      blink::mojom::InputEventResultSource::kCompositorThread,
+      blink::mojom::InputEventResultState::kNotConsumed);
+  EXPECT_EQ(1, responder_delegate_.handledGestureScrollCount);
+
+  ui::DidOverscrollParams overscroll;
+  overscroll.source_device = blink::WebGestureDevice::kTouchscreen;
+  rwhv_mac_->DidOverscroll(overscroll);
+  EXPECT_EQ(1, responder_delegate_.handledOverscrollCount);
+}
+
+// While the responder delegate handles a touchscreen scroll itself, the
+// scroll's updates are kept from the renderer but still reported to the
+// delegate.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       ScrollHandledByResponderDelegateIsKeptFromRenderer) {
+  blink::WebGestureEvent update(
+      blink::WebInputEvent::Type::kGestureScrollUpdate,
+      blink::WebInputEvent::kNoModifiers, ui::EventTimeForNow(),
+      blink::WebGestureDevice::kTouchscreen);
+  update.data.scroll_update.delta_x = 30;
+  // Sends `update` and returns the names of the events that were dispatched to
+  // the renderer.
+  auto send_scroll_update = [&] {
+    host_->ForwardGestureEvent(update);
+    return GetMessageNames(host_->GetAndResetDispatchedMessages());
+  };
+
+  blink::SyntheticWebTouchEvent touch;
+  touch.PressPoint(20, 20);
+  rwhv_mac_->RouteOrProcessTouchEvent(touch);
+  rwhv_mac_->OnGestureEvent(
+      MakeTouchscreenGesture(ui::EventType::kGestureScrollBegin));
+  host_->GetAndResetDispatchedMessages();
+
+  responder_delegate_.handlingTouchscreenScroll = YES;
+  const int handled_count = responder_delegate_.handledGestureScrollCount;
+  EXPECT_THAT(send_scroll_update(),
+              ::testing::Not(::testing::HasSubstr("GestureScrollUpdate")));
+  EXPECT_EQ(handled_count + 1, responder_delegate_.handledGestureScrollCount);
+  // The update has no consumer, rather than being consumed, so that a fling's
+  // updates stop the fling.
+  EXPECT_EQ(blink::mojom::InputEventResultState::kNoConsumerExists,
+            rwhv_mac_->FilterInputEvent(update));
+
+  responder_delegate_.handlingTouchscreenScroll = NO;
+  EXPECT_THAT(send_scroll_update(),
+              ::testing::HasSubstr("GestureScrollUpdate"));
+}
+
+// ResetGestureDetection() sends a touchcancel for a touch the NSView isn't
+// tracking, as with an out-of-process NSView.
+TEST_F(RenderWidgetHostViewMacDirectTouchTest,
+       ResetGestureDetectionCancelsActiveTouchSynchronously) {
+  blink::SyntheticWebTouchEvent touch;
+  touch.PressPoint(20, 20);
+  rwhv_mac_->RouteOrProcessTouchEvent(touch);
+  ASSERT_EQ(1u, TakeDispatchedTouchEvents(host_.get()).size());
+  ASSERT_FALSE([rwhv_cocoa_ hasActiveDirectTouches]);
+
+  rwhv_mac_->ResetGestureDetection();
+  EXPECT_EQ(1u, TakeDispatchedTouchCancelCount());
 }
 
 }  // namespace content

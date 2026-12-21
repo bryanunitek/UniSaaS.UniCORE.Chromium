@@ -18,6 +18,7 @@
 #include "third_party/blink/renderer/core/layout/svg/layout_svg_resource_container.h"
 #include "third_party/blink/renderer/core/loader/resource/image_resource_content.h"
 #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
+#include "third_party/blink/renderer/core/svg/svg_document_extensions.h"
 #include "third_party/blink/renderer/core/svg/svg_element.h"
 #include "third_party/blink/renderer/core/svg/svg_fe_image_element.h"
 #include "third_party/blink/renderer/core/svg/svg_filter_element.h"
@@ -382,7 +383,7 @@ void LocalSVGResource::NotifyDisplayLockChanged(
   Document& document = tree_scope_->GetDocument();
   if (document.InStyleRecalc() ||
       document.GetStyleEngine().InDetachLayoutTree()) {
-    document.ScheduleSVGResourceInvalidation(*this);
+    document.AccessSVGExtensions().ScheduleResourceInvalidation(*this);
   } else {
     NotifyContentChanged();
   }
@@ -442,14 +443,10 @@ void ExternalSVGResourceDocumentContent::Load(
   params.SetFromOriginDirtyStyleSheet(!is_from_origin_clean_style_sheet_);
 
   ResourceRequest& resource_request = params.MutableResourceRequest();
-  if (modifiers_.referrer_policy) {
-    resource_request.SetReferrerPolicy(*modifiers_.referrer_policy);
-  } else {
-    resource_request.SetReferrerPolicy(
-        ReferrerUtils::MojoReferrerPolicyResolveDefault(
-            referrer_.referrer_policy));
-  }
-  resource_request.SetReferrerString(referrer_.referrer);
+  SetCSSSubresourceReferrer(resource_request, referrer_.referrer,
+                            ReferrerUtils::MojoReferrerPolicyResolveDefault(
+                                referrer_.referrer_policy),
+                            modifiers_);
 
   CrossOriginAttributeValue effective_cross_origin =
       modifiers_.cross_origin != kCrossOriginAttributeNotSet

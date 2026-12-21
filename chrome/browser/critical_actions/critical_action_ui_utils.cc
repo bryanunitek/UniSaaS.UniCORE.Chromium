@@ -204,9 +204,15 @@ std::string GetSiteDetailsLinkoutUrl(const GURL& page_url) {
   if (origin.opaque()) {
     return chrome::kChromeUISettingsURL;
   }
+#if BUILDFLAG(IS_ANDROID)
+  // Android settings (SettingsFragmentRegistry) registers /siteDetails directly
+  // instead of nesting it under /content.
+  constexpr std::string_view kSubPage = chrome::kAndroidSiteDetailsSubpage;
+#else
+  constexpr std::string_view kSubPage = chrome::kSiteDetailsSubpage;
+#endif
   return net::AppendQueryParameter(
-             GURL(base::StrCat(
-                 {chrome::kChromeUISettingsURL, chrome::kSiteDetailsSubpage})),
+             GURL(base::StrCat({chrome::kChromeUISettingsURL, kSubPage})),
              "site", origin.Serialize())
       .spec();
 }
@@ -224,8 +230,9 @@ std::string GetContactInfoLinkoutUrl() {
 
 }  // namespace
 
-std::optional<std::string> GetCriticalActionLinkoutUrl(ActionType action_type,
-                                                       const GURL& page_url) {
+std::optional<std::string> GetCriticalActionServiceLinkoutUrl(
+    ActionType action_type,
+    const GURL& page_url) {
   switch (action_type) {
     case ActionType::kCredentialAccess:
     case ActionType::kGooglePasswordManager:

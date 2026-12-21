@@ -166,11 +166,10 @@
 #include "chrome/browser/ui/tabs/inactive_window_mouse_event_controller.h"
 #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
 #include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_page_action_controller.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_web_contents_listener.h"
 #include "chrome/browser/ui/tabs/tab_creation_metrics_controller.h"
+#include "chrome/browser/ui/tabs/tab_freezing_vote_controller.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
@@ -201,6 +200,8 @@
 #include "components/download/content/factory/navigation_monitor_factory.h"
 #include "components/download/content/public/download_navigation_observer.h"
 #include "components/enterprise/browser/reporting/reporting_features.h"
+#include "components/enterprise/buildflags/buildflags.h"
+#include "components/enterprise/connectors/core/features.h"
 #include "components/enterprise/net/content/enterprise_proxy_tab_helper.h"
 #include "components/history/content/browser/web_contents_top_sites_observer.h"
 #include "components/history/core/browser/top_sites.h"
@@ -250,6 +251,8 @@
 #include "chrome/browser/selection/suggestion_service.h"
 #include "chrome/browser/skills/skills_ui_tab_controller.h"
 #include "chrome/browser/skills/skills_update_observer.h"
+#include "chrome/browser/text_selection/browser/text_selection_action_tab_helper.h"
+#include "chrome/browser/text_selection/features.h"
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_attachment_tracker.h"
@@ -294,7 +297,6 @@
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "components/webapps/browser/installable/installable_manager.h"
 #include "components/webapps/browser/installable/ml_installability_promoter.h"
-#include "net/base/features.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 
@@ -370,6 +372,10 @@
 #if BUILDFLAG(ENABLE_PRINTING)
 #include "chrome/browser/printing/printing_init.h"
 #endif
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+#include "chrome/browser/enterprise/connectors/analysis/content_area_account_tab_helper.h"
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "chrome/browser/enterprise/connectors/referrer_cache_utils.h"
@@ -662,22 +668,6 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
                   tab, tab_group_sync_service, &tab);
     }
 
-    if (tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups()) {
-      collaboration_messaging_tab_data_ =
-          GetUserDataFactory()
-              .CreateInstance<tab_groups::CollaborationMessagingTabData>(tab,
-                                                                         &tab);
-    }
-
-    if (tab_groups::SavedTabGroupUtils::SupportsSharedTabGroups() &&
-        page_action_controller_->ActionExists(
-            kActionShowCollaborationRecentActivity)) {
-      collaboration_messaging_page_action_controller_ =
-          GetUserDataFactory()
-              .CreateInstance<CollaborationMessagingPageActionController>(
-                  tab, tab, *page_action_controller_,
-                  *collaboration_messaging_tab_data_);
-    }
 
     if (base::FeatureList::IsEnabled(commerce::kInStockNotification) &&
         !profile->IsPrimaryOTRProfileWithRegularParent()) {
@@ -692,6 +682,14 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
           GetUserDataFactory()
               .CreateInstance<glic::GlicSidePanelCoordinatorImpl>(
                   tab, &tab, side_panel_registry_.get());
+    }
+    // Create before `glic_selection_observer_` so on-device entity
+    // classification observes `OnTextSelectionChanged` and input events first,
+    // preserving observer ordering for follow-up Glic coexistence wiring.
+    if (base::FeatureList::IsEnabled(
+            text_selection::features::kTextSelectionActions) &&
+        (profile->IsRegularProfile() || profile->IsIncognitoProfile())) {
+      CreateTextSelectionActionTabHelper(tab, tab.GetContents());
     }
     if (glic::GlicEnabling::IsProfileEligible(profile)) {
       glic_instance_helper_ =
@@ -736,14 +734,14 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
             std::make_unique<glic::GlicGeminiWebWarmingObserver>(&tab);
       }
 
-      if (glic::GlicEnabling::IsEnabledForProfile(profile)) {
-        // The observer looks up the sender in its constructor, so the sender
-        // goes first (and is destroyed after it).
-        glic_selection_context_sender_ =
-            std::make_unique<glic::SelectionContextSender>(tab);
-        glic_selection_observer_ =
-            std::make_unique<glic::GlicSelectionObserver>(tab.GetContents());
+      if (auto* glic_service = glic::GlicKeyedService::Get(profile)) {
+        tab_subscriptions_.push_back(
+            glic_service->enabling().RegisterAllowedChanged(base::BindRepeating(
+                &TabFeatures::UpdateGlicSelectionState,
+                weak_factory_.GetWeakPtr(), base::Unretained(&tab),
+                base::Unretained(profile))));
       }
+      UpdateGlicSelectionState(&tab, profile);
       if (base::FeatureList::IsEnabled(
               features::kGlicSummarizeVideoSuggestion)) {
         glic_page_features_manager_ =
@@ -857,6 +855,16 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
           .CreateInstance<enterprise_net::EnterpriseProxyTabHelper>(
               tab, tab, tab.GetContents(),
               EnterpriseProxyErrorServiceFactory::GetForProfile(profile));
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+  if (base::FeatureList::IsEnabled(
+          enterprise_connectors::kEnterpriseActiveAccountMetaTag)) {
+    content_area_account_tab_helper_ =
+        GetUserDataFactory()
+            .CreateInstance<enterprise_connectors::ContentAreaAccountTabHelper>(
+                tab, tab, tab.GetContents());
+  }
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
 
   read_anything_controller_ =
       GetUserDataFactory().CreateInstance<ReadAnythingController>(
@@ -982,10 +990,7 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
       std::make_unique<FontPrewarmerTabHelper>(tab.GetContents());
 #endif
 
-  if (base::FeatureList::IsEnabled(net::features::kVerifyQWACs)) {
-    qwac_web_contents_observer_ =
-        std::make_unique<QwacWebContentsObserver>(tab);
-  }
+  qwac_web_contents_observer_ = std::make_unique<QwacWebContentsObserver>(tab);
 
   if (base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2)) {
     contextual_cueing_controller_ =
@@ -1501,6 +1506,9 @@ void TabFeatures::Init(TabInterface& tab, Profile* profile) {
     }
   }
 
+  tab_freezing_vote_controller_ =
+      GetUserDataFactory().CreateInstance<TabFreezingVoteController>(tab, tab);
+
   popup_blocker_tab_helper_ =
       GetUserDataFactory()
           .CreateInstance<blocked_content::PopupBlockerTabHelper>(
@@ -1525,6 +1533,25 @@ TabFeatures::SetTabContextualizationControllerForTesting(
   tab_contextualization_controller_ =
       std::move(tab_contextualization_controller);
   return tab_contextualization_controller_.get();
+}
+
+void TabFeatures::UpdateGlicSelectionState(tabs::TabInterface* tab,
+                                           Profile* profile) {
+  if (glic::GlicEnabling::IsEnabledForProfile(profile)) {
+    // The observer looks up the sender in its constructor, so the sender goes
+    // first (and is destroyed after it).
+    if (!glic_selection_context_sender_) {
+      glic_selection_context_sender_ =
+          std::make_unique<glic::SelectionContextSender>(*tab);
+    }
+    if (!glic_selection_observer_) {
+      glic_selection_observer_ =
+          std::make_unique<glic::GlicSelectionObserver>(*tab);
+    }
+  } else {
+    glic_selection_observer_.reset();
+    glic_selection_context_sender_.reset();
+  }
 }
 
 void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
@@ -1668,6 +1695,19 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
               *tab, *tab, new_contents,
               EnterpriseProxyErrorServiceFactory::GetForProfile(profile));
 
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+  if (content_area_account_tab_helper_) {
+    // The reset() must happen first so that the old instance deregisters
+    // itself from the UnownedUserDataHost before the new instance registers
+    // itself.
+    content_area_account_tab_helper_.reset();
+    content_area_account_tab_helper_ =
+        GetUserDataFactory()
+            .CreateInstance<enterprise_connectors::ContentAreaAccountTabHelper>(
+                *tab, *tab, new_contents);
+  }
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+
   http_auth_cache_status_ = std::make_unique<HttpAuthCacheStatus>(new_contents);
 
   if (search_engine_choice_tab_helper_) {
@@ -1738,12 +1778,13 @@ void TabFeatures::WillDiscardContents(tabs::TabInterface* tab,
             *tab, *tab, new_contents);
   }
 
-  if (glic_selection_observer_) {
-    glic_selection_observer_.reset();
-    glic_selection_observer_ =
-        std::make_unique<glic::GlicSelectionObserver>(new_contents);
+  // `TabFeatures::WillDiscardContents` is registered before
+  // `GlicSelectionObserver`'s own discard subscription (created later in
+  // `Init()`), so recreating the helper here preserves observer ordering on
+  // `new_contents` (matching `Init()`).
+  if (text_selection_action_tab_helper_) {
+    CreateTextSelectionActionTabHelper(*tab, new_contents);
   }
-
   if (web_payments_observer_) {
     web_payments_observer_ =
         std::make_unique<payments::WebPaymentsObserver>(new_contents);
@@ -2210,6 +2251,18 @@ ui::UserDataFactoryWithOwner<TabInterface>& TabFeatures::GetUserDataFactory() {
 ui::UserDataFactoryWithOwner<TabInterface>&
 TabFeatures::GetUserDataFactoryForTesting() {
   return GetUserDataFactory();
+}
+
+void TabFeatures::CreateTextSelectionActionTabHelper(
+    tabs::TabInterface& tab,
+    content::WebContents* web_contents) {
+  // Reset first so any prior instance unregisters from `UnownedUserDataHost`
+  // before the replacement registers under the same key.
+  text_selection_action_tab_helper_.reset();
+  text_selection_action_tab_helper_ =
+      GetUserDataFactory()
+          .CreateInstance<text_selection::TextSelectionActionTabHelper>(
+              tab, tab, web_contents, base::RepeatingClosure());
 }
 
 }  // namespace tabs

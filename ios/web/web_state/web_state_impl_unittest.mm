@@ -19,10 +19,13 @@
 #import "base/task/sequenced_task_runner.h"
 #import "base/test/gmock_callback_support.h"
 #import "base/test/ios/wait_util.h"
+#import "base/test/scoped_feature_list.h"
 #import "base/trace_event/named_trigger.h"
 #import "components/sessions/core/session_id.h"
+#import "ios/web/common/features.h"
 #import "ios/web/common/uikit_ui_util.h"
 #import "ios/web/js_messaging/web_frames_manager_impl.h"
+#import "ios/web/navigation/crw_error_page_helper.h"
 #import "ios/web/navigation/navigation_context_impl.h"
 #import "ios/web/navigation/navigation_item_impl.h"
 #import "ios/web/navigation/wk_navigation_util.h"
@@ -31,6 +34,7 @@
 #import "ios/web/public/navigation/web_state_policy_decider.h"
 #import "ios/web/public/session/proto/proto_util.h"
 #import "ios/web/public/session/proto/storage.pb.h"
+#import "ios/web/public/sustained_page_mode.h"
 #import "ios/web/public/test/fakes/async_web_state_policy_decider.h"
 #import "ios/web/public/test/fakes/fake_java_script_dialog_presenter.h"
 #import "ios/web/public/test/fakes/fake_navigation_context.h"
@@ -40,6 +44,7 @@
 #import "ios/web/public/test/web_view_content_test_util.h"
 #import "ios/web/public/ui/context_menu_params.h"
 #import "ios/web/public/ui/java_script_dialog_presenter.h"
+#import "ios/web/public/web_client.h"
 #import "ios/web/public/web_state_delegate.h"
 #import "ios/web/public/web_state_observer.h"
 #import "ios/web/public/webui/web_ui_ios.h"
@@ -49,6 +54,7 @@
 #import "ios/web/test/web_test_with_web_state_impl.h"
 #import "ios/web/web_state/ui/crw_web_controller.h"
 #import "ios/web/web_state/web_state_policy_decider_test_util.h"
+#import "net/base/apple/url_conversions.h"
 #import "net/http/http_response_headers.h"
 #import "net/http/http_util.h"
 #import "net/test/embedded_test_server/default_handlers.h"
@@ -252,6 +258,13 @@ TEST_F(WebStateImplTest, ObserverTest) {
             actual_favicon_url.icon_sizes[0].width());
   EXPECT_EQ(favicon_url.icon_sizes[0].height(),
             actual_favicon_url.icon_sizes[0].height());
+
+  // Test that UnderPageBackgroundColorChanged() is called.
+  ASSERT_FALSE(observer->under_page_background_color_changed_info());
+  web_state->OnUnderPageBackgroundColorChanged();
+  ASSERT_TRUE(observer->under_page_background_color_changed_info());
+  EXPECT_EQ(web_state.get(),
+            observer->under_page_background_color_changed_info()->web_state);
 
   // Test that RenderProcessGone() is called.
   StopObservingWebStatesForRenderProcessGone();
@@ -799,6 +812,41 @@ TEST_F(WebStateImplTest, FaviconUpdateForSameDocumentNavigations) {
   context->SetIsSameDocument(true);
   web_state->OnNavigationFinished(context.get());
   EXPECT_FALSE(observer->update_favicon_url_candidates_info());
+}
+
+// Tests that RemoveAllWebFrames() clears cached favicon URLs so subsequent
+// same-document navigations do not replay stale candidates.
+TEST_F(WebStateImplTest, RemoveAllWebFramesClearsCachedFaviconUrls) {
+  std::unique_ptr<WebStateImpl> web_state =
+      CreateWebStateImpl(WebState::CreateParams(GetBrowserState()));
+  web::FaviconURL favicon_url(GURL("https://chromium.test/icon.png"),
+                              web::FaviconURL::IconType::kFavicon,
+                              {gfx::Size(16, 16)});
+  web_state->OnFaviconUrlUpdated({favicon_url});
+
+  web_state->RemoveAllWebFrames();
+
+  auto observer = std::make_unique<FakeWebStateObserver>(web_state.get());
+  std::unique_ptr<NavigationContextImpl> context =
+      NavigationContextImpl::CreateNavigationContext(
+          web_state.get(), GURL(),
+          /*has_user_gesture=*/false, ui::PageTransition::PAGE_TRANSITION_LINK,
+          /*is_renderer_initiated=*/false);
+  context->SetIsSameDocument(true);
+  web_state->OnNavigationFinished(context.get());
+  EXPECT_FALSE(observer->update_favicon_url_candidates_info());
+
+  // Calling RemoveAllWebFrames() on an unrealized WebState must not force
+  // realization.
+  proto::WebStateStorage storage;
+  proto::WebStateMetadataStorage metadata;
+  std::unique_ptr<WebStateImpl> unrealized_web_state = CreateWebStateImpl(
+      GetBrowserState(), WebStateID::NewUnique(), metadata,
+      base::ReturnValueOnce(std::make_optional(std::move(storage))),
+      base::ReturnValueOnce<NSData*>(nil));
+  ASSERT_FALSE(unrealized_web_state->IsRealized());
+  unrealized_web_state->RemoveAllWebFrames();
+  EXPECT_FALSE(unrealized_web_state->IsRealized());
 }
 
 // Tests that SerializeToProto() and GetTitle() return information about the
@@ -1417,7 +1465,7 @@ class TestInterfaceBinderWebUIFactory : public WebUIIOSControllerFactory {
   std::unique_ptr<WebUIIOSController> CreateWebUIIOSControllerForURL(
       WebUIIOS* web_ui,
       const GURL& url) const override {
-    if (!url.SchemeIs(kTestWebUIScheme) || url.GetHost() == "unknown") {
+    if (!IsSupportedWebUIURL(url)) {
       return nullptr;
     }
     return std::make_unique<TestInterfaceBinderWebUIController>(web_ui,
@@ -1425,10 +1473,28 @@ class TestInterfaceBinderWebUIFactory : public WebUIIOSControllerFactory {
   }
 
   NSInteger GetErrorCodeForWebUIURL(const GURL& url) const override {
-    return (url.SchemeIs(kTestWebUIScheme) && url.GetHost() != "unknown")
-               ? 0
-               : NSURLErrorUnsupportedURL;
+    return IsSupportedWebUIURL(url) ? 0 : NSURLErrorUnsupportedURL;
   }
+
+ private:
+  bool IsSupportedWebUIURL(const GURL& url) const {
+    return (url.SchemeIs(kTestWebUIScheme) ||
+            url.SchemeIs(kTestAppSpecificScheme)) &&
+           url.GetHost() != "unknown";
+  }
+};
+
+constexpr char kTestWebUIURL[] = "testwebui://host1/";
+
+// Options configuring a synthetic `NavigationContextImpl` dispatched to
+// `WebStateImpl::OnNavigationFinished()`.
+struct FinishedNavigationOptions {
+  bool has_committed = true;
+  bool is_same_document = false;
+  bool is_loading_error_page = false;
+  bool is_renderer_initiated = true;
+  ui::PageTransition transition = ui::PAGE_TRANSITION_LINK;
+  NSError* error = nil;
 };
 
 }  // namespace
@@ -1498,6 +1564,283 @@ TEST_F(WebStateImplTest, InterfaceBinderScopedToWebUILifetime) {
   web_state->CreateWebUI(GURL("testwebui://host3/"));
   ASSERT_NE(nullptr, web_state->GetInterfaceBinderForMainFrame());
   web_state.reset();
+}
+
+// Tests that a newly created `WebStateImpl` starts in
+// `SustainedPageMode::kDefault`.
+TEST_F(WebStateImplTest, SustainedPageModeDefaultsToDefault) {
+  std::unique_ptr<WebStateImpl> web_state =
+      CreateWebStateImpl(WebState::CreateParams(GetBrowserState()));
+
+  EXPECT_EQ(web_state->GetSustainedPageMode(), SustainedPageMode::kDefault);
+}
+
+// Tests that `SetSustainedPageMode(kActive)` is ignored when
+// `kSustainedPageMode` is disabled.
+TEST_F(WebStateImplTest, SetSustainedPageModeIgnoredWhenFlagDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kSustainedPageMode);
+  std::unique_ptr<WebStateImpl> web_state =
+      CreateWebStateImpl(WebState::CreateParams(GetBrowserState()));
+
+  EXPECT_FALSE(web_state->SetSustainedPageMode(SustainedPageMode::kActive));
+  EXPECT_EQ(web_state->GetSustainedPageMode(), SustainedPageMode::kDefault);
+}
+
+// Tests that `SetSustainedPageMode(kActive)` is ignored when the provider says
+// the mode is unsupported.
+TEST_F(WebStateImplTest, SetSustainedPageModeIgnoredWhenUnsupported) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      features::kSustainedPageMode);
+  // Runs when the linked provider reports the mode unsupported; skip otherwise.
+  if (IsSustainedPageModeSupported()) {
+    GTEST_SKIP() << "Sustained page mode is supported by the linked provider.";
+  }
+
+  std::unique_ptr<WebStateImpl> web_state =
+      CreateWebStateImpl(WebState::CreateParams(GetBrowserState()));
+
+  EXPECT_FALSE(web_state->SetSustainedPageMode(SustainedPageMode::kActive));
+  EXPECT_EQ(web_state->GetSustainedPageMode(), SustainedPageMode::kDefault);
+}
+
+// Tests that `SetSustainedPageMode()` does not realize an unrealized
+// `WebStateImpl`.
+TEST_F(WebStateImplTest, SetSustainedPageModeDoesNotRealize) {
+  proto::WebStateStorage storage;
+  proto::WebStateMetadataStorage metadata;
+  std::unique_ptr<WebStateImpl> web_state = CreateWebStateImpl(
+      GetBrowserState(), WebStateID::NewUnique(), metadata,
+      base::ReturnValueOnce(std::make_optional(std::move(storage))),
+      base::ReturnValueOnce<NSData*>(nil));
+  ASSERT_FALSE(web_state->IsRealized());
+
+  EXPECT_FALSE(web_state->SetSustainedPageMode(SustainedPageMode::kDefault));
+  EXPECT_FALSE(web_state->IsRealized());
+}
+
+// Test fixture for main-frame Mojo capability origin-gate tests on
+// `WebStateImpl`.
+class WebStateImplMainFrameMojoCapabilityTest : public WebStateImplTest {
+ protected:
+  void SetUp() override {
+    WebStateImplTest::SetUp();
+    factory_.emplace();
+    web_state_ = CreateWebStateImpl(WebState::CreateParams(GetBrowserState()));
+  }
+
+  void TearDown() override {
+    web_state_.reset();
+    factory_.reset();
+    WebStateImplTest::TearDown();
+  }
+
+  // Creates a WebUI for `url` on `web_state_` and verifies that the WebUI and
+  // its main-frame `InterfaceBinder` are active.
+  void CreateInitialWebUI(const GURL& url = GURL(kTestWebUIURL)) {
+    web_state_->CreateWebUI(url);
+    ASSERT_TRUE(web_state_->HasWebUI());
+    ASSERT_NE(nullptr, web_state_->GetInterfaceBinderForMainFrame());
+  }
+
+  // Dispatches a finished navigation for `url` to `web_state_`.
+  void DispatchNavigationFinished(
+      const GURL& url,
+      const FinishedNavigationOptions& options = {}) {
+    std::unique_ptr<NavigationContextImpl> context =
+        NavigationContextImpl::CreateNavigationContext(
+            web_state_.get(), url, /*has_user_gesture=*/true,
+            options.transition, options.is_renderer_initiated);
+    context->SetHasCommitted(options.has_committed);
+    if (options.is_same_document) {
+      context->SetIsSameDocument(true);
+    }
+    if (options.is_loading_error_page) {
+      context->SetLoadingErrorPage(true);
+    }
+    if (options.error) {
+      context->SetError(options.error);
+    }
+    web_state_->OnNavigationFinished(context.get());
+  }
+
+  WebStateImpl* web_state() { return web_state_.get(); }
+
+ private:
+  std::optional<TestInterfaceBinderWebUIFactory> factory_;
+  std::unique_ptr<WebStateImpl> web_state_;
+};
+
+// Tests that `CreateWebUI()` rejects non-app-specific URLs without creating a
+// binder and clears any active WebUI (even when the host matches).
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RejectsNonAppSpecificURL) {
+  web_state()->CreateWebUI(GURL("https://not-webui.example/"));
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+  web_state()->CreateWebUI(GURL("https://host1/"));
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that `CreateWebUI()` rejects an app-specific URL with an opaque origin
+// without creating a binder and clears any active WebUI.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RejectsOpaqueAppSpecificURL) {
+  const GURL opaque_url("testwebui://");
+  ASSERT_TRUE(GetWebClient()->IsAppSpecificURL(opaque_url));
+  ASSERT_TRUE(url::Origin::Create(opaque_url).opaque());
+
+  web_state()->CreateWebUI(opaque_url);
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+  web_state()->CreateWebUI(opaque_url);
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that `CreateWebUI()` with the same host but a different app-specific
+// scheme does not reuse the prior capability or binder.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, NotReusedAcrossSchemes) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+  web_state()->GetInterfaceBinderForMainFrame()->AddInterface(
+      "SchemeSpecificInterface", base::DoNothing());
+
+  web_state()->CreateWebUI(GURL("testappspecific://host1/"));
+  ASSERT_TRUE(web_state()->HasWebUI());
+  WebState::InterfaceBinder* app_specific_binder =
+      web_state()->GetInterfaceBinderForMainFrame();
+  ASSERT_NE(nullptr, app_specific_binder);
+  app_specific_binder->RemoveInterface("TestInterface");
+  EXPECT_FALSE(app_specific_binder->HasRegisteredInterfaces());
+}
+
+// Tests that a provisional WebUI capability is revoked if a navigation finishes
+// without committing.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest,
+       RevokedOnUncommittedNavigation) {
+  const GURL webui_url(kTestWebUIURL);
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI(webui_url));
+
+  DispatchNavigationFinished(webui_url,
+                             {.has_committed = false,
+                              .is_renderer_initiated = false,
+                              .transition = ui::PAGE_TRANSITION_TYPED});
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a same-origin committed navigation preserves the WebUI capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest,
+       PreservedOnSameOriginNavigation) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+  WebState::InterfaceBinder* initial_binder =
+      web_state()->GetInterfaceBinderForMainFrame();
+
+  DispatchNavigationFinished(GURL("testwebui://host1/next"));
+  EXPECT_TRUE(web_state()->HasWebUI());
+  EXPECT_EQ(initial_binder, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a same-document navigation preserves the WebUI capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest,
+       PreservedOnSameDocumentNavigation) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+  WebState::InterfaceBinder* initial_binder =
+      web_state()->GetInterfaceBinderForMainFrame();
+
+  DispatchNavigationFinished(GURL("testwebui://host1/next"));
+  DispatchNavigationFinished(GURL("testwebui://host1/next#section"),
+                             {.is_same_document = true});
+  EXPECT_TRUE(web_state()->HasWebUI());
+  EXPECT_EQ(initial_binder, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a committed navigation with an error for the same origin revokes
+// the WebUI capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RevokedOnNavigationError) {
+  const GURL webui_url(kTestWebUIURL);
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI(webui_url));
+
+  DispatchNavigationFinished(
+      webui_url, {.is_renderer_initiated = false,
+                  .transition = ui::PAGE_TRANSITION_RELOAD,
+                  .error = [NSError errorWithDomain:NSURLErrorDomain
+                                               code:NSURLErrorTimedOut
+                                           userInfo:nil]});
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a committed error page flagged via `SetLoadingErrorPage(true)`
+// without an `NSError` revokes the WebUI capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RevokedOnLoadingErrorPage) {
+  const GURL webui_url(kTestWebUIURL);
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI(webui_url));
+
+  DispatchNavigationFinished(webui_url,
+                             {.is_loading_error_page = true,
+                              .is_renderer_initiated = false,
+                              .transition = ui::PAGE_TRANSITION_RELOAD});
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a committed opaque navigation (`about:blank`) revokes the WebUI
+// capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RevokedOnOpaqueNavigation) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+
+  DispatchNavigationFinished(GURL("about:blank"));
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a cross-origin committed navigation revokes the WebUI capability.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest,
+       RevokedOnCrossOriginNavigation) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+
+  DispatchNavigationFinished(GURL("https://evil.example/"));
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that a back-forward commit to an error page file URL revokes the active
+// WebUI capability and clears WebUI.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RevokedOnErrorPageFileURL) {
+  const GURL webui_url(kTestWebUIURL);
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI(webui_url));
+
+  NSError* failing_error = [NSError
+      errorWithDomain:NSURLErrorDomain
+                 code:NSURLErrorTimedOut
+             userInfo:@{
+               NSURLErrorFailingURLErrorKey : net::NSURLWithGURL(webui_url),
+             }];
+  CRWErrorPageHelper* error_helper =
+      [[CRWErrorPageHelper alloc] initWithError:failing_error];
+  const GURL error_page_file_url =
+      net::GURLWithNSURL(error_helper.errorPageFileURL);
+  ASSERT_TRUE([CRWErrorPageHelper isErrorPageFileURL:error_page_file_url]);
+
+  DispatchNavigationFinished(error_page_file_url,
+                             {.is_renderer_initiated = false,
+                              .transition = ui::PAGE_TRANSITION_FORWARD_BACK});
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
+}
+
+// Tests that committing to a different WebUI origin revokes the stale
+// capability and clears WebUI.
+TEST_F(WebStateImplMainFrameMojoCapabilityTest, RevokedOnDifferentWebUIOrigin) {
+  ASSERT_NO_FATAL_FAILURE(CreateInitialWebUI());
+
+  DispatchNavigationFinished(GURL("testwebui://host2/"));
+  EXPECT_FALSE(web_state()->HasWebUI());
+  EXPECT_EQ(nullptr, web_state()->GetInterfaceBinderForMainFrame());
 }
 
 }  // namespace web

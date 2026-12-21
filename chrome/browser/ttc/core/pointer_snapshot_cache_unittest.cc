@@ -4,7 +4,9 @@
 
 #include "chrome/browser/ttc/core/pointer_snapshot_cache.h"
 
+#include <cmath>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -28,6 +30,7 @@
 #include "net/base/net_errors.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "url/gurl.h"
 
 namespace ttc {
@@ -36,10 +39,14 @@ namespace {
 // Histogram name for the fate of each speech-triggered snapshot capture.
 constexpr char kDisposition[] = "Ttc.GetPointer.Speech.SnapshotDisposition";
 
-actor::PointerSnapshot MakeSnapshot(std::string word, gfx::PointF point) {
+actor::PointerSnapshot MakeSnapshot(
+    std::string word,
+    gfx::PointF point,
+    std::optional<gfx::RectF> area_bounds = std::nullopt) {
   actor::PointerSnapshot snapshot;
   snapshot.word = std::move(word);
   snapshot.point = point;
+  snapshot.area_bounds = area_bounds;
   snapshot.viewport = gfx::Size(1000, 600);
   snapshot.crop_region = gfx::Rect(0, 0, 200, 200);
   snapshot.crop_jpeg = {0xFF, 0xD8, 0xFF, 0xD9};
@@ -81,6 +88,7 @@ class PointerSnapshotCacheTest : public ChromeRenderViewHostTestHarness {
   struct PendingCapture {
     std::string word;
     gfx::PointF point;
+    std::optional<gfx::RectF> area_bounds;
     actor::PointerSnapshotCapturer::SnapshotCallback callback;
   };
 
@@ -103,6 +111,7 @@ class PointerSnapshotCacheTest : public ChromeRenderViewHostTestHarness {
     }
     captures_.push_back({.word = std::move(target.word),
                          .point = target.point,
+                         .area_bounds = target.area_bounds,
                          .callback = std::move(callback)});
   }
 
@@ -111,7 +120,8 @@ class PointerSnapshotCacheTest : public ChromeRenderViewHostTestHarness {
   void CompleteCapture(size_t index) {
     ASSERT_LT(index, captures_.size());
     PendingCapture& cap = captures_[index];
-    std::move(cap.callback).Run(MakeSnapshot(cap.word, cap.point));
+    std::move(cap.callback)
+        .Run(MakeSnapshot(cap.word, cap.point, cap.area_bounds));
   }
 
   std::vector<actor::PointerSnapshot> TakeSnapshotsSync() {
@@ -824,6 +834,278 @@ TEST_F(PointerSnapshotCacheTest, SkipsDispositionsBeforeCaptureStarts) {
   std::move(page_checks_.back()).Run(std::nullopt);
   cache_->OnWordDetected(/*slot_id=*/4, "there", t0);
   histograms.ExpectUniqueSample(kDisposition, Disposition::kEvicted, 1);
+}
+
+TEST_F(PointerSnapshotCacheTest, CapturesAreaGestureWithBounds) {
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  constexpr int kSteps = 16;
+  for (int i = 0; i <= kSteps; ++i) {
+    const float angle = (2.0f * std::numbers::pi_v<float> * i) / kSteps;
+    tracker_.RecordSample(
+        t0 + base::Milliseconds(i * 20),
+        gfx::PointF(300 + 60 * std::cos(angle), 220 + 40 * std::sin(angle)));
+  }
+  task_environment()->FastForwardBy(base::Milliseconds(320));
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t0 + base::Milliseconds(280));
+  ASSERT_EQ(captures_.size(), 1u);
+  ASSERT_TRUE(captures_[0].area_bounds.has_value());
+  EXPECT_NEAR(captures_[0].point.x(), 300.0f, 10.0f);
+  EXPECT_NEAR(captures_[0].point.y(), 220.0f, 10.0f);
+  EXPECT_NEAR(captures_[0].area_bounds->width(), 120.0f, 5.0f);
+  EXPECT_NEAR(captures_[0].area_bounds->height(), 80.0f, 5.0f);
+
+  CompleteCapture(0);
+  std::vector<actor::PointerSnapshot> snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  ASSERT_TRUE(snapshots[0].area_bounds.has_value());
+  EXPECT_EQ(*snapshots[0].area_bounds, *captures_[0].area_bounds);
+}
+
+TEST_F(PointerSnapshotCacheTest,
+       OnWordTimeUpdatedRecapturesWhenTargetShiftsAndIgnoresStaleCapture) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+  std::vector<gfx::PointF> started;
+  cache_->SetCaptureStartedCallback(base::BindLambdaForTesting(
+      [&started](const gfx::PointF& point) { started.push_back(point); }));
+
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(214, 115));
+  task_environment()->FastForwardBy(base::Milliseconds(1200));
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  tracker_.RecordSample(t1, gfx::PointF(256, 115));
+
+  // Case 1: Initial capture is still in flight when refined timing arrives.
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t1);
+  ASSERT_EQ(captures_.size(), 1u);
+  EXPECT_EQ(captures_[0].point, gfx::PointF(256, 115));
+
+  cache_->OnWordTimeUpdated(/*slot_id=*/1, "this", t0);
+  ASSERT_EQ(captures_.size(), 2u);
+  EXPECT_EQ(captures_[1].point, gfx::PointF(214, 115));
+  EXPECT_EQ(started, (std::vector<gfx::PointF>{gfx::PointF(256, 115),
+                                               gfx::PointF(214, 115)}));
+
+  // Completing the superseded first capture must be ignored.
+  CompleteCapture(0);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 0u);
+  EXPECT_EQ(cache_->pending_count_for_testing(), 1u);
+
+  CompleteCapture(1);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 1u);
+  std::vector<actor::PointerSnapshot> snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(214, 115));
+  // Replacement recapture must record kSent once (not double-counted).
+  histograms.ExpectUniqueSample(kDisposition, Disposition::kSent, 1);
+
+  // Case 2: Initial capture already completed; shifting > 12 DIP keeps the
+  // prior snapshot intact until the replacement capture lands.
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t1);
+  ASSERT_EQ(captures_.size(), 3u);
+  CompleteCapture(2);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 1u);
+
+  cache_->OnWordTimeUpdated(/*slot_id=*/2, "that", t0);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 1u);
+  EXPECT_EQ(cache_->pending_count_for_testing(), 1u);
+  ASSERT_EQ(captures_.size(), 4u);
+  EXPECT_EQ(captures_[3].point, gfx::PointF(214, 115));
+
+  CompleteCapture(3);
+  snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(214, 115));
+  histograms.ExpectUniqueSample(kDisposition, Disposition::kSent, 2);
+  // WordToCaptureLatency is recorded only for initial generation-1 captures
+  // (Slot 2's first capture), skipping re-captures triggered by
+  // OnWordTimeUpdated.
+  histograms.ExpectTotalCount("Ttc.GetPointer.Speech.WordToCaptureLatency", 1);
+
+  // Case 3: Refined word time already past max_age records kExpired once.
+  const base::TimeTicks t2 = base::TimeTicks::Now();
+  tracker_.RecordSample(t2, gfx::PointF(256, 115));
+  cache_->OnWordDetected(/*slot_id=*/3, "here", t2);
+  cache_->OnWordTimeUpdated(/*slot_id=*/3, "here", t2 - base::Seconds(21));
+  EXPECT_EQ(cache_->pending_count_for_testing(), 0u);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kExpired, 1);
+}
+
+TEST_F(PointerSnapshotCacheTest,
+       OnWordTimeUpdatedPreservesSnapshotWhenTargetDoesNotShift) {
+  std::vector<gfx::PointF> started;
+  cache_->SetCaptureStartedCallback(base::BindLambdaForTesting(
+      [&started](const gfx::PointF& point) { started.push_back(point); }));
+
+  // Sub-50 ms gate: a press at `t_press` sits just outside `t_end`'s 500 ms
+  // lookback window, so `t_end` resolves `(304, 222)`, whereas `t_end - 30ms`
+  // would pull `t_press` into the window if not gated by the 50 ms floor.
+  const base::TimeTicks t_press = base::TimeTicks::Now();
+  tracker_.RecordSample(t_press, gfx::PointF(600, 420), /*is_press=*/true);
+  task_environment()->FastForwardBy(base::Milliseconds(520));
+  const base::TimeTicks t_end = base::TimeTicks::Now();
+  tracker_.RecordSample(t_end, gfx::PointF(304, 222));
+
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t_end);
+  ASSERT_EQ(captures_.size(), 1u);
+  CompleteCapture(0);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 1u);
+  EXPECT_EQ(started, std::vector<gfx::PointF>{gfx::PointF(304, 222)});
+
+  // Small time delta (< 50 ms) is ignored before resolving `ResolveAt()`.
+  cache_->OnWordTimeUpdated(/*slot_id=*/1, "this",
+                            t_end - base::Milliseconds(30));
+  EXPECT_EQ(captures_.size(), 1u);
+  EXPECT_EQ(started.size(), 1u);
+
+  // Clean dwell across >= 50 ms shift stays within 12 DIP and keeps the
+  // existing eager snapshot without re-capturing or re-notifying observers.
+  task_environment()->FastForwardBy(base::Seconds(2));
+  const base::TimeTicks t_dwell0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t_dwell0, gfx::PointF(300, 220));
+  task_environment()->FastForwardBy(base::Milliseconds(200));
+  tracker_.RecordSample(t_dwell0 + base::Milliseconds(200),
+                        gfx::PointF(305, 224));
+  task_environment()->FastForwardBy(base::Milliseconds(200));
+  const base::TimeTicks t_dwell_end = base::TimeTicks::Now();
+  tracker_.RecordSample(t_dwell_end, gfx::PointF(304, 222));
+
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t_dwell_end);
+  ASSERT_EQ(captures_.size(), 2u);
+  CompleteCapture(1);
+  cache_->OnWordTimeUpdated(/*slot_id=*/2, "that",
+                            t_dwell0 + base::Milliseconds(100));
+  EXPECT_EQ(captures_.size(), 2u);
+  EXPECT_EQ(started.size(), 2u);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 2u);
+  std::vector<actor::PointerSnapshot> snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 2u);
+}
+
+TEST_F(PointerSnapshotCacheTest,
+       OnWordTimeUpdatedPreservesSnapshotOnRecaptureFailureAndTimeout) {
+  using Disposition = PointerSnapshotCache::SnapshotDisposition;
+  base::HistogramTester histograms;
+
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(100, 100));
+  task_environment()->FastForwardBy(base::Milliseconds(400));
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  tracker_.RecordSample(t1, gfx::PointF(260, 100));
+
+  // Failed re-capture preserves the prior completed snapshot.
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t1);
+  ASSERT_EQ(captures_.size(), 1u);
+  CompleteCapture(0);
+  cache_->OnWordTimeUpdated(/*slot_id=*/1, "this", t0);
+  ASSERT_EQ(captures_.size(), 2u);
+  std::move(captures_[1].callback).Run(std::nullopt);
+  EXPECT_EQ(cache_->snapshot_count_for_testing(), 1u);
+  EXPECT_EQ(cache_->pending_count_for_testing(), 0u);
+  std::vector<actor::PointerSnapshot> snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(260, 100));
+  histograms.ExpectBucketCount(kDisposition, Disposition::kCaptureFailed, 0);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kSent, 1);
+
+  // Timing out in TakeSnapshots() while a re-capture is in flight also returns
+  // the preserved prior snapshot instead of dropping it.
+  const base::TimeTicks t2 = base::TimeTicks::Now();
+  tracker_.RecordSample(t2, gfx::PointF(120, 140));
+  task_environment()->FastForwardBy(base::Milliseconds(400));
+  const base::TimeTicks t3 = base::TimeTicks::Now();
+  tracker_.RecordSample(t3, gfx::PointF(300, 140));
+
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t3);
+  ASSERT_EQ(captures_.size(), 3u);
+  CompleteCapture(2);
+  cache_->OnWordTimeUpdated(/*slot_id=*/2, "that", t2);
+  ASSERT_EQ(captures_.size(), 4u);
+
+  base::test::TestFuture<std::vector<actor::PointerSnapshot>> take_future;
+  cache_->TakeSnapshots(take_future.GetCallback());
+  EXPECT_FALSE(take_future.IsReady());
+  task_environment()->FastForwardBy(base::Seconds(4));
+  snapshots = take_future.Take();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(300, 140));
+  histograms.ExpectBucketCount(kDisposition, Disposition::kTakeTimedOut, 0);
+  histograms.ExpectBucketCount(kDisposition, Disposition::kSent, 2);
+}
+
+TEST_F(PointerSnapshotCacheTest,
+       OnWordTimeUpdatedRestoresResolvedPointOnRecaptureFailureAndCancel) {
+  // Failed re-capture restores `resolved_point` to the preserved snapshot's
+  // point so a subsequent OnWordTimeUpdated targeting that same point still
+  // triggers a re-capture.
+  const base::TimeTicks t0 = base::TimeTicks::Now();
+  tracker_.RecordSample(t0, gfx::PointF(100, 100));
+  task_environment()->FastForwardBy(base::Milliseconds(60));
+  const base::TimeTicks t0_later = base::TimeTicks::Now();
+  tracker_.RecordSample(t0_later, gfx::PointF(100, 100));
+  task_environment()->FastForwardBy(base::Milliseconds(400));
+  const base::TimeTicks t1 = base::TimeTicks::Now();
+  tracker_.RecordSample(t1, gfx::PointF(260, 100));
+
+  cache_->OnWordDetected(/*slot_id=*/1, "this", t1);
+  ASSERT_EQ(captures_.size(), 1u);
+  CompleteCapture(0);
+
+  cache_->OnWordTimeUpdated(/*slot_id=*/1, "this", t0_later);
+  ASSERT_EQ(captures_.size(), 2u);
+  std::move(captures_[1].callback).Run(std::nullopt);
+
+  // Use `t0` (>= 50 ms earlier than `t0_later`, still at (100, 100)) so the
+  // time-delta gate allows re-checking ResolveAt(t0, ...).
+  cache_->OnWordTimeUpdated(/*slot_id=*/1, "this", t0);
+  ASSERT_EQ(captures_.size(), 3u);
+  EXPECT_EQ(captures_[2].point, gfx::PointF(100, 100));
+  CompleteCapture(2);
+  std::vector<actor::PointerSnapshot> snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(100, 100));
+
+  // Canceling an in-flight re-capture due to the pending limit also restores
+  // `resolved_point` to the preserved snapshot's point. Default
+  // max_snapshots=3: fill 3 other pending slots after slot 2 starts
+  // re-capturing to cancel slot 2.
+  task_environment()->FastForwardBy(base::Milliseconds(500));
+  const base::TimeTicks t2 = base::TimeTicks::Now();
+  tracker_.RecordSample(t2, gfx::PointF(140, 200));
+  task_environment()->FastForwardBy(base::Milliseconds(60));
+  const base::TimeTicks t2_later = base::TimeTicks::Now();
+  tracker_.RecordSample(t2_later, gfx::PointF(140, 200));
+  task_environment()->FastForwardBy(base::Milliseconds(400));
+  const base::TimeTicks t3 = base::TimeTicks::Now();
+  tracker_.RecordSample(t3, gfx::PointF(320, 200));
+
+  cache_->OnWordDetected(/*slot_id=*/2, "that", t3);
+  ASSERT_EQ(captures_.size(), 4u);
+  CompleteCapture(3);
+
+  cache_->OnWordTimeUpdated(/*slot_id=*/2, "that", t2_later);
+  ASSERT_EQ(captures_.size(), 5u);
+
+  for (uint64_t slot = 3; slot <= 5; ++slot) {
+    cache_->OnWordDetected(slot, "here", t3);
+  }
+  ASSERT_EQ(captures_.size(), 8u);
+  // Retract slots 3..5 so slot 2 stays under the pending/completed caps while
+  // keeping its preserved snapshot intact.
+  for (uint64_t slot = 3; slot <= 5; ++slot) {
+    cache_->OnWordRetracted(slot);
+  }
+
+  // Subsequent refinement to `t2` (still resolving to (140, 200)) must
+  // compare against preserved (320, 200) and trigger a new re-capture.
+  cache_->OnWordTimeUpdated(/*slot_id=*/2, "that", t2);
+  ASSERT_EQ(captures_.size(), 9u);
+  EXPECT_EQ(captures_[8].point, gfx::PointF(140, 200));
+  CompleteCapture(8);
+
+  snapshots = TakeSnapshotsSync();
+  ASSERT_EQ(snapshots.size(), 1u);
+  EXPECT_EQ(snapshots[0].point, gfx::PointF(140, 200));
 }
 
 }  // namespace

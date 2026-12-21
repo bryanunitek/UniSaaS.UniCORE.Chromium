@@ -6,7 +6,21 @@
 
 #import <AuthenticationServices/AuthenticationServices.h>
 
+#import <cstdint>
+#import <optional>
+#import <vector>
+
+#import "base/apple/foundation_util.h"
+#import "base/numerics/safe_conversions.h"
 #import "base/time/time.h"
+#import "components/cbor/reader.h"
+#import "components/cbor/values.h"
+#import "components/trusted_vault/trusted_vault_key_and_version.h"
+#import "device/fido/attestation_object.h"
+#import "device/fido/attested_credential_data.h"
+#import "device/fido/authenticator_data.h"
+#import "device/fido/public/fido_constants.h"
+#import "device/fido/public_key.h"
 #import "ios/chrome/common/app_group/app_group_constants.h"
 #import "ios/chrome/common/credential_provider/archivable_credential.h"
 #import "ios/chrome/common/credential_provider/archivable_credential_test_util.h"
@@ -58,7 +72,17 @@ class PasskeyRequestDetailsTest : public PlatformTest {
 
 void PasskeyRequestDetailsTest::SetUp() {}
 
-void PasskeyRequestDetailsTest::TearDown() {}
+void PasskeyRequestDetailsTest::TearDown() {
+  NSUserDefaults* defaults = app_group::GetGroupUserDefaults();
+  [defaults removeObjectForKey:
+                AppGroupUserDefaultsCredentialProviderNewCredentials()];
+  [defaults
+      removeObjectForKey:
+          AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+  [defaults
+      removeObjectForKey:
+          AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()];
+}
 
 // Tests that the allowed credentials list works as expected.
 TEST_F(PasskeyRequestDetailsTest, MatchingPassword) {
@@ -146,10 +170,18 @@ TEST_F(PasskeyRequestDetailsTest, ExcludedPasskey) {
           .credential_id = TestDataFromString("credentialId3"),
           .rp_id = url3,
       });
+  id<Credential> hidden_passkey =
+      TestPasskeyCredential(TestPasskeyCredentialOverrides{
+          .username = user2,
+          .credential_id = TestDataFromString("hiddenCredentialId"),
+          .rp_id = url2,
+          .hidden = YES,
+      });
   NSData* id2 = credential2.credentialId;
   NSData* id3 = credential3.credentialId;
+  NSData* hidden_id = hidden_passkey.credentialId;
   NSArray<id<Credential>>* credentials =
-      @[ credential1, credential2, credential3 ];
+      @[ credential1, credential2, credential3, hidden_passkey ];
 
   // Matching password credential.
   PasskeyRequestDetails* details =
@@ -169,6 +201,12 @@ TEST_F(PasskeyRequestDetailsTest, ExcludedPasskey) {
                                               username:user1
                                    excludedCredentials:@[ id3 ]];
   EXPECT_TRUE([details hasExcludedPasskey:credentials]);
+
+  // Hidden passkey matching `excludedCredentials` should be ignored.
+  details = [[PasskeyRequestDetails alloc] initWithURL:url2
+                                              username:user2
+                                   excludedCredentials:@[ hidden_id ]];
+  EXPECT_FALSE([details hasExcludedPasskey:credentials]);
 
   // Empty credentials list.
   EXPECT_FALSE([details hasExcludedPasskey:@[]]);
@@ -259,6 +297,115 @@ TEST_F(PasskeyRequestDetailsTest, MatchingPasswordTimeConstraints) {
                                         username:user3
                              excludedCredentials:nil];
   EXPECT_FALSE([detailsNeverUsed hasMatchingPassword:@[ neverUsedCred ]]);
+}
+
+// Tests that `PasskeyRequestDetails` selects the first supported algorithm in
+// relying-party preference order and creates a matching passkey, gating ES384
+// behind `AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()` and
+// rejecting unsupported or out-of-range values.
+TEST_F(PasskeyRequestDetailsTest, SelectsFirstSupportedAlgorithm) {
+  constexpr NSInteger kEs256 =
+      base::strict_cast<NSInteger>(device::CoseAlgorithmIdentifier::kEs256);
+  constexpr NSInteger kEs384 =
+      base::strict_cast<NSInteger>(device::CoseAlgorithmIdentifier::kEs384);
+  constexpr NSInteger kRs256 =
+      base::strict_cast<NSInteger>(device::CoseAlgorithmIdentifier::kRs256);
+
+  ASPasskeyCredentialIdentity* identity = [ASPasskeyCredentialIdentity
+      identityWithRelyingPartyIdentifier:domain1
+                                userName:user1
+                            credentialID:TestDataFromString("credentialId")
+                              userHandle:TestDataFromString("userHandle")
+                        recordIdentifier:@"recordIdentifier"];
+  NSData* client_data_hash =
+      TestDataFromString("01234567890123456789012345678901");
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> trusted_vault_keys = {
+      trusted_vault::TrustedVaultKeyAndVersion(std::vector<uint8_t>(32u, 1),
+                                               /*version=*/1)};
+
+  auto create_and_extract_algorithm =
+      [&](NSArray<NSNumber*>* algorithms) -> std::optional<int32_t> {
+    ASPasskeyCredentialRequest* request = [ASPasskeyCredentialRequest
+        requestWithCredentialIdentity:identity
+                       clientDataHash:client_data_hash
+           userVerificationPreference:
+               ASAuthorizationPublicKeyCredentialUserVerificationPreferenceDiscouraged
+                  supportedAlgorithms:algorithms];
+    PasskeyRequestDetails* details =
+        [[PasskeyRequestDetails alloc] initWithRequest:request
+                      isBiometricAuthenticationEnabled:NO
+                                   isConditionalCreate:NO];
+    if (!details.algorithmIsSupported) {
+      return std::nullopt;
+    }
+    ASPasskeyRegistrationCredential* credential =
+        [details createPasskeyForGaia:nil
+                       trustedVaultKeys:trusted_vault_keys
+            didCompleteUserVerification:NO];
+    NSData* attestation_object = credential.attestationObject;
+    if (!attestation_object) {
+      ADD_FAILURE() << "Expected non-nil attestationObject";
+      return std::nullopt;
+    }
+    std::optional<cbor::Value> cbor =
+        cbor::Reader::Read(base::apple::NSDataToSpan(attestation_object));
+    if (!cbor) {
+      ADD_FAILURE() << "Failed to decode attestationObject CBOR";
+      return std::nullopt;
+    }
+    std::optional<device::AttestationObject> attestation =
+        device::AttestationObject::Parse(*cbor);
+    if (!attestation || !attestation->authenticator_data().attested_data() ||
+        !attestation->authenticator_data().attested_data()->public_key()) {
+      ADD_FAILURE() << "Failed to parse AttestationObject public key";
+      return std::nullopt;
+    }
+    return attestation->authenticator_data()
+        .attested_data()
+        ->public_key()
+        ->algorithm;
+  };
+
+  NSUserDefaults* defaults = app_group::GetGroupUserDefaults();
+
+  // With P-384 disabled (default).
+  [defaults
+      removeObjectForKey:
+          AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs256) ]), kEs256);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384) ]), std::nullopt);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384), @(kEs256) ]), kEs256);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kRs256), @(kEs256) ]), kEs256);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kRs256) ]), std::nullopt);
+  EXPECT_EQ(create_and_extract_algorithm(@[]), std::nullopt);
+  // Out-of-int32_t-range value that would truncate to -7 must be rejected.
+  constexpr int64_t kOutOfRangeEs256 = (int64_t{1} << 32) - 7;
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kOutOfRangeEs256) ]),
+            std::nullopt);
+
+  // With P-384 enabled, select the first supported algorithm in RP preference
+  // order.
+  [defaults
+      setBool:YES
+       forKey:AppGroupUserDefaultsCredentialProviderPasskeyP384CreateEnabled()];
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs256) ]), kEs256);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384) ]), kEs384);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384), @(kEs256) ]), kEs384);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs256), @(kEs384) ]), kEs256);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kRs256), @(kEs384) ]), kEs384);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kRs256) ]), std::nullopt);
+  // Out-of-int32_t-range value that would truncate to -35 must be rejected.
+  constexpr int64_t kOutOfRangeEs384 = (int64_t{1} << 32) - 35;
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kOutOfRangeEs384) ]),
+            std::nullopt);
+
+  // With P-384 creation enabled but the P-384 assertion kill switch disabled,
+  // ES384 creation must also be rejected.
+  [defaults
+      setBool:NO
+       forKey:AppGroupUserDefaultsCredentialProviderPasskeyP384AssertEnabled()];
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384) ]), std::nullopt);
+  EXPECT_EQ(create_and_extract_algorithm(@[ @(kEs384), @(kEs256) ]), kEs256);
 }
 
 }  // namespace credential_provider_extension

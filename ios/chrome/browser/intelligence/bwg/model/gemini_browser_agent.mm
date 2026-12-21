@@ -17,7 +17,6 @@
 #import "base/functional/callback.h"
 #import "base/functional/callback_helpers.h"
 #import "base/memory/weak_ptr.h"
-#import "base/not_fatal_until.h"
 #import "base/time/time.h"
 #import "components/feature_engagement/public/event_constants.h"
 #import "components/feature_engagement/public/feature_constants.h"
@@ -27,9 +26,6 @@
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_animator.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller_observer.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/scoped_fullscreen_disabler.h"
 #import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_mediator.h"
@@ -61,7 +57,8 @@
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intelligence/persist_tab_context/model/persist_tab_context_browser_agent.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
-#import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
+#import "ios/chrome/browser/policy_url_blocking/model/policy_url_blocking_service_factory.h"
+#import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state_observer.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
@@ -81,10 +78,8 @@
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
-#import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
@@ -101,7 +96,6 @@ namespace {
 const CGFloat kFloatyIntrinsicPaddingCorrection = 34.0;
 
 // Bottom margin for floaty.
-const CGFloat kLegacyFloatingBottomMargin = 26;
 const CGFloat kFloatingBottomMargin = 10;
 
 // The vertical offset clearance required to position the dormant Live session
@@ -109,15 +103,8 @@ const CGFloat kFloatingBottomMargin = 10;
 // height.
 // TODO(crbug.com/512576285): Confirm offset value with UI.
 // TODO(crbug.com/513881624): Get the actual floaty height separately, if
-// possible, so these constants can just represent the offset.
-const CGFloat kDormantSnackbarOffsetFromFloatyLegacy = 105.0;
-const CGFloat kDormantSnackbarOffsetFromFloatyNext = 97.0;
-
-// Used for forcing fullscreen progress value.
-const CGFloat kFullscreenEnabled = 0.0;
-
-// Used for forcing non-fullscreen progress value.
-const CGFloat kFullscreenDisabled = 1.0;
+// possible, so this constant can just represent the offset.
+const CGFloat kDormantSnackbarOffsetFromFloaty = 97.0;
 
 // Used for the duration of the floaty animation when changing opacity.
 const CGFloat kFloatyAnimationDuration = 0.1;
@@ -150,9 +137,14 @@ NotificationCenterBlock ClosureToNotificationCenterBlock(
 }
 
 // Returns whether Gemini can act on the web for `profile`, which requires
-// enterprise policy to allow it. Assumes `profile` is non-null.
+// enterprise policy, account capability, and user settings to allow it. Assumes
+// `profile` is non-null.
 bool IsActuationModeEnabled(ProfileIOS* profile) {
   if (!IsGeminiActorEnabled()) {
+    return false;
+  }
+
+  if (!profile->GetPrefs()->GetBoolean(prefs::kIOSGeminiAutoBrowseSetting)) {
     return false;
   }
 
@@ -323,25 +315,27 @@ GeminiBrowserAgent::GeminiBrowserAgent(
       prefs::kIOSGeminiLiveMicrophoneSetting,
       base::BindRepeating(&GeminiBrowserAgent::OnMicrophonePrefChanged,
                           base::Unretained(this)));
-  // `ConfigureGemini()` reads `GeminiService::GetActuationPolicyChecker()`,
-  // which depends on these policies.
-  pref_change_registrar_.AddMultiple(
-      {prefs::kGeminiActOnWebSettings, prefs::kGeminiActOnWebAllowedForURLs},
-      base::BindRepeating(&GeminiBrowserAgent::ConfigureGemini,
-                          base::Unretained(this)));
+  if (IsGeminiActorEnabled()) {
+    GeminiService* gemini_service =
+        GeminiServiceFactory::GetForProfile(&profile);
+    actor::EnterprisePolicyChecker* policy_checker =
+        gemini_service ? gemini_service->GetActuationPolicyChecker() : nullptr;
+    if (policy_checker) {
+      actuation_policy_subscription_ =
+          policy_checker->AddCanActOnWebChangedCallback(base::IgnoreArgs<bool>(
+              base::BindRepeating(&GeminiBrowserAgent::ConfigureGemini,
+                                  base::Unretained(this))));
+    }
+    pref_change_registrar_.Add(
+        prefs::kIOSGeminiAutoBrowseSetting,
+        base::BindRepeating(&GeminiBrowserAgent::ConfigureGemini,
+                            base::Unretained(this)));
+  }
 
   // Sets up observation of fullscreen state.
-  if (IsFullscreenRefactoringEnabled()) {
-    FullscreenBrowserAgent* agent =
-        FullscreenBrowserAgent::FromBrowser(browser_);
-    CHECK(agent);
-    fullscreen_observation_.Observe(agent);
-  } else {
-    FullscreenController::CreateForBrowser(browser_);
-    fullscreen_controller_ = FullscreenController::FromBrowser(browser_);
-    CHECK(fullscreen_controller_);
-    fullscreen_controller_->AddObserver(this);
-  }
+  FullscreenBrowserAgent* agent = FullscreenBrowserAgent::FromBrowser(browser_);
+  CHECK(agent);
+  fullscreen_observation_.Observe(agent);
 
   keyboard_show_observer_ = [[NSNotificationCenter defaultCenter]
       addObserverForName:UIKeyboardWillShowNotification
@@ -374,11 +368,9 @@ GeminiBrowserAgent::GeminiBrowserAgent(
     scene_state_observer_ =
         [[GeminiSceneStateObserver alloc] initWithBrowserAgent:this
                                                     sceneState:scene_state];
-    if (IsChromeNextIaEnabled()) {
-      tab_grid_state_observer_bridge_ =
-          [[TabGridStateObserverBridge alloc] initWithObserver:this];
-      [scene_state.tabGridState addObserver:tab_grid_state_observer_bridge_];
-    }
+    tab_grid_state_observer_bridge_ =
+        [[TabGridStateObserverBridge alloc] initWithObserver:this];
+    [scene_state.tabGridState addObserver:tab_grid_state_observer_bridge_];
   }
 
   scroll_observer_ = [[GeminiScrollObserver alloc]
@@ -397,7 +389,11 @@ GeminiBrowserAgent::GeminiBrowserAgent(
 
   CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
   link_opening_handler_ = [[GeminiLinkOpeningHandler alloc]
-      initWithURLLoader:UrlLoadingBrowserAgent::FromBrowser(browser_)];
+           initWithURLLoader:UrlLoadingBrowserAgent::FromBrowser(browser_)
+      policyBlocklistService:PolicyBlocklistServiceFactory::GetForProfile(
+                                 &profile)
+          templateURLService:ios::TemplateURLServiceFactory::GetForProfile(
+                                 &profile)];
   // Use `static_cast` instead of `HandlerForProtocol` because command handlers
   // have not started dispatching yet when the browser agent is created.
   link_opening_handler_.geminiHandler =
@@ -480,11 +476,6 @@ GeminiBrowserAgent::~GeminiBrowserAgent() {
   }
   scroll_observer_ = nil;
 
-  if (fullscreen_controller_) {
-    fullscreen_controller_->RemoveObserver(this);
-    fullscreen_controller_ = nullptr;
-  }
-
   StopObserving();
 }
 
@@ -501,6 +492,7 @@ void GeminiBrowserAgent::BrowserDestroyed(Browser* browser) {
   }
 
   shared_tabs_manager_->Shutdown();
+  actuation_policy_subscription_ = {};
   pref_change_registrar_.RemoveAll();
 
   if (identity_manager_) {
@@ -546,11 +538,6 @@ bool GeminiBrowserAgent::IsFloatyVisible() const {
   web::WebState* active_web_state =
       browser_->GetWebStateList()->GetActiveWebState();
   if (!active_web_state) {
-    return false;
-  }
-
-  bool is_web_state_visible = active_web_state->IsVisible();
-  if (!is_web_state_visible && !IsChromeNextIaEnabled()) {
     return false;
   }
 
@@ -696,15 +683,6 @@ void GeminiBrowserAgent::OnSceneActivationLevelChanged(
   UpdateGeminiLiveIconVisibility(/*animated=*/false);
 }
 
-void GeminiBrowserAgent::FullscreenProgressUpdatedForAnimation() {
-  if (FullscreenController* controller =
-          FullscreenController::FromBrowser(browser_)) {
-    FullscreenProgressUpdated(controller, controller->GetProgress() < 0.5
-                                              ? kFullscreenEnabled
-                                              : kFullscreenDisabled);
-  }
-}
-
 void GeminiBrowserAgent::ShowLiveSessionDormantSnackbar(int message_id) {
   id<SnackbarCommands> snackbar_handler =
       HandlerForProtocol(browser_->GetCommandDispatcher(), SnackbarCommands);
@@ -720,10 +698,7 @@ void GeminiBrowserAgent::ShowLiveSessionDormantSnackbar(int message_id) {
   };
 
   CGFloat floaty_offset = GetFullyExpandedFloatyOffset();
-  CGFloat offset_from_floaty = IsChromeNextIaEnabled()
-                                   ? kDormantSnackbarOffsetFromFloatyNext
-                                   : kDormantSnackbarOffsetFromFloatyLegacy;
-  CGFloat snackbar_offset = floaty_offset + offset_from_floaty;
+  CGFloat snackbar_offset = floaty_offset + kDormantSnackbarOffsetFromFloaty;
 
   if (is_floaty_invoked_) {
     PrepareFloatyToBeShown();
@@ -741,8 +716,6 @@ void GeminiBrowserAgent::SetIsShowingLiveSessionDormantSnackbar(bool showing) {
 
 void GeminiBrowserAgent::StartGeminiFlow(UIViewController* base_view_controller,
                                          GeminiStartupState* startup_state) {
-  [session_metrics_manager_ geminiWillStart];
-
   // A new flow supersedes a presentation still waiting for page context.
   CancelPendingPresentation();
 
@@ -765,20 +738,19 @@ void GeminiBrowserAgent::StartGeminiFlow(UIViewController* base_view_controller,
   // invoked.
   if (is_floaty_invoked_) {
     entry_point_ = startup_state.entryPoint;
-    CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+    CHECK(gemini_container_mediator_);
     [gemini_container_mediator_ updateWithStartupState:startup_state];
-    if (IsChromeNextIaEnabled() && IsFullscreenRefactoringEnabled()) {
-      [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
-          exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
-                                        kUserInitiatedFinishedByCode
-                           animated:YES];
-    }
+    [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
+        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                      kUserInitiatedFinishedByCode
+                         animated:YES];
     ForceShowFloatyIfInvoked();
     ios::provider::UpdateGeminiViewState(
         ios::provider::GeminiViewState::kExpanded, /*animated=*/true);
-    [session_metrics_manager_ geminiStarted:startup_state.isFirstSession];
     return;
   }
+
+  [session_metrics_manager_ geminiWillStart];
 
   // `updateWithStartupState:` already updates shared tabs when the floaty is
   // invoked. For a new invocation, update shared tabs before generating and
@@ -819,7 +791,7 @@ void GeminiBrowserAgent::InvokeNewFloaty(UIViewController* base_view_controller,
   entry_point_ = startup_state.entryPoint;
   SetSessionCommandHandlers();
 
-  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  CHECK(gemini_container_mediator_);
   [gemini_container_mediator_.gatewayManager.pageStateChangeHandler
       setBaseViewController:base_view_controller];
   GeminiConfiguration* config = [gemini_container_mediator_
@@ -940,7 +912,7 @@ CGFloat GeminiBrowserAgent::GetFloatyOffset() {
   CGFloat max_bottom_inset = 0;
 
   SceneState* scene_state = browser_->GetSceneState();
-  if (IsChromeNextIaEnabled() && IsTabGridVisible()) {
+  if (IsTabGridVisible()) {
     if (scene_state.layoutState.appBarPosition == AppBarPosition::kBottom) {
       max_bottom_inset = AppBarHeightPortrait();
     } else {
@@ -948,41 +920,15 @@ CGFloat GeminiBrowserAgent::GetFloatyOffset() {
     }
   } else {
     max_bottom_inset =
-        IsFullscreenRefactoringEnabled()
-            ? FullscreenBrowserAgent::FromBrowser(browser_)->max_insets().bottom
-            : fullscreen_controller_->GetMaxViewportInsets().bottom;
-  }
-
-  if (!IsFullscreenRefactoringEnabled() && IsChromeNextIaEnabled()) {
-    // The legacy FullscreenController is unaware of the App Bar's height.
-    // If the App Bar is at the bottom, explicitly account for it to ensure
-    // the floaty positions correctly above it.
-    LayoutGuideCenter* layout_guide_center =
-        LayoutGuideCenterForScene(scene_state);
-    UIView* app_bar_view =
-        [layout_guide_center referencedViewUnderName:kAppBarGuide];
-    if (app_bar_view &&
-        scene_state.layoutState.appBarPosition == AppBarPosition::kBottom) {
-      CGFloat portrait_height = CurrentAppBarHeightPortrait(
-          is_floaty_invoked_,
-          scene_state.layoutState.assistantContainerInvoked);
-      max_bottom_inset += portrait_height;
-    }
+        FullscreenBrowserAgent::FromBrowser(browser_)->max_insets().bottom;
   }
 
   if (scene_state && scene_state.window && IsLandscape(scene_state.window)) {
     max_bottom_inset += scene_state.window.safeAreaInsets.bottom;
   }
 
-  CGFloat bottomMargin;
-  if (IsChromeNextIaEnabled()) {
-    CGFloat safeAreaBottom = scene_state.window.safeAreaInsets.bottom;
-    bottomMargin = safeAreaBottom - kFloatingBottomMargin;
-
-  } else {
-    bottomMargin =
-        kFloatyIntrinsicPaddingCorrection - kLegacyFloatingBottomMargin;
-  }
+  CGFloat safeAreaBottom = scene_state.window.safeAreaInsets.bottom;
+  CGFloat bottomMargin = safeAreaBottom - kFloatingBottomMargin;
 
   CGFloat offset = (max_bottom_inset * GetFloatyProgress()) - bottomMargin;
 
@@ -992,28 +938,9 @@ CGFloat GeminiBrowserAgent::GetFloatyOffset() {
 CGFloat GeminiBrowserAgent::GetFullyExpandedFloatyOffset() {
   CHECK(IsFullscreenInitialized());
   CGFloat max_bottom_inset =
-      IsFullscreenRefactoringEnabled()
-          ? FullscreenBrowserAgent::FromBrowser(browser_)->max_insets().bottom
-          : fullscreen_controller_->GetMaxViewportInsets().bottom;
+      FullscreenBrowserAgent::FromBrowser(browser_)->max_insets().bottom;
 
   SceneState* scene_state = browser_->GetSceneState();
-
-  if (!IsFullscreenRefactoringEnabled() && IsChromeNextIaEnabled()) {
-    // The legacy FullscreenController is unaware of the App Bar's height.
-    // If the App Bar is at the bottom, explicitly account for it to ensure
-    // the floaty positions correctly above it.
-    LayoutGuideCenter* layout_guide_center =
-        LayoutGuideCenterForScene(scene_state);
-    UIView* app_bar_view =
-        [layout_guide_center referencedViewUnderName:kAppBarGuide];
-    if (app_bar_view &&
-        scene_state.layoutState.appBarPosition == AppBarPosition::kBottom) {
-      CGFloat portrait_height = CurrentAppBarHeightPortrait(
-          is_floaty_invoked_,
-          scene_state.layoutState.assistantContainerInvoked);
-      max_bottom_inset += portrait_height;
-    }
-  }
 
   if (scene_state && scene_state.window && IsLandscape(scene_state.window)) {
     max_bottom_inset += scene_state.window.safeAreaInsets.bottom;
@@ -1025,16 +952,12 @@ CGFloat GeminiBrowserAgent::GetFullyExpandedFloatyOffset() {
 }
 
 CGFloat GeminiBrowserAgent::GetFloatyProgress() {
-  if (IsFullscreenRefactoringEnabled()) {
-    // If there is a collapsing bottom toolbar, track the bottom progress.
-    // Otherwise (e.g., in landscape where there is no bottom toolbar), fall
-    // back to tracking the top progress.
-    FullscreenBrowserAgent* agent =
-        FullscreenBrowserAgent::FromBrowser(browser_);
-    return (agent->max_insets().bottom > 0) ? agent->bottom_progress()
-                                            : agent->top_progress();
-  }
-  return fullscreen_controller_->GetProgress();
+  // If there is a collapsing bottom toolbar, track the bottom progress.
+  // Otherwise (e.g., in landscape where there is no bottom toolbar), fall back
+  // to tracking the top progress.
+  FullscreenBrowserAgent* agent = FullscreenBrowserAgent::FromBrowser(browser_);
+  return (agent->max_insets().bottom > 0) ? agent->bottom_progress()
+                                          : agent->top_progress();
 }
 
 void GeminiBrowserAgent::InvokeFloaty(GeminiConfiguration* config) {
@@ -1042,12 +965,10 @@ void GeminiBrowserAgent::InvokeFloaty(GeminiConfiguration* config) {
   ios::provider::StartGeminiOverlay(config);
   last_shown_view_state_ = ios::provider::GetCurrentGeminiViewState();
   is_floaty_invoked_ = true;
-  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  CHECK(gemini_container_mediator_);
   [gemini_container_mediator_ onFloatyInvoked];
-  if (IsChromeNextIaEnabled()) {
-    ios::provider::UpdateOverlayOffsetWithOpacity(GetFloatyOffset(),
-                                                  GetFloatyProgress());
-  }
+  ios::provider::UpdateOverlayOffsetWithOpacity(GetFloatyOffset(),
+                                                GetFloatyProgress());
   for (auto& observer : observers_) {
     observer.OnFloatyInvokedChanged(is_floaty_invoked_);
   }
@@ -1295,14 +1216,10 @@ void GeminiBrowserAgent::OnGeminiLiveUserDidBargeIn() {
 
 void GeminiBrowserAgent::OnModeChanged(ios::provider::GeminiViewMode mode) {
   if (IsFullscreenInitialized()) {
-    if (IsFullscreenRefactoringEnabled()) {
-      [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
-          exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
-                                        kUserInitiatedFinishedByCode
-                           animated:YES];
-    } else {
-      fullscreen_controller_->ExitFullscreen();
-    }
+    [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
+        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                      kUserInitiatedFinishedByCode
+                         animated:YES];
   }
 
   if (mode == ios::provider::GeminiViewMode::kLive) {
@@ -1386,7 +1303,7 @@ void GeminiBrowserAgent::DismissFloaty() {
 
   LogLiveSessionMetrics(/*force=*/true);
 
-  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  CHECK(gemini_container_mediator_);
   [gemini_container_mediator_ onFloatyDismiss];
 
   [session_metrics_manager_
@@ -1629,43 +1546,6 @@ void GeminiBrowserAgent::OnGeminiTabHelperDestroyed(
   tab_helper->RemoveObserver(this);
 }
 
-#pragma mark - FullscreenControllerObserver
-
-void GeminiBrowserAgent::FullscreenProgressUpdated(
-    FullscreenController* controller,
-    CGFloat progress) {
-  if (!is_floaty_invoked_ || is_floaty_temporarily_hidden_) {
-    return;
-  }
-
-  // Avoids fullscreen updates while the keyboard is being used with the
-  // floaty. Happens when the omnibox is in the bottom toolbar and the omnibox
-  // is minimized as part of the keyboard being displayed.
-  if (last_shown_view_state_ == ios::provider::GeminiViewState::kExpanded &&
-      is_keyboard_visible_) {
-    return;
-  }
-
-  ios::provider::UpdateOverlayOffsetWithOpacity(GetFloatyOffset(), progress);
-}
-
-void GeminiBrowserAgent::FullscreenWillAnimate(FullscreenController* controller,
-                                               FullscreenAnimator* animator) {
-  [animator addAnimations:
-                base::CallbackToBlock(base::BindRepeating(
-                    &GeminiBrowserAgent::FullscreenProgressUpdatedForAnimation,
-                    weak_factory_.GetWeakPtr()))];
-}
-
-void GeminiBrowserAgent::FullscreenDidAnimate(FullscreenController* controller,
-                                              FullscreenAnimatorStyle style) {
-  if (style == FullscreenAnimatorStyle::ENTER_FULLSCREEN) {
-    FullscreenProgressUpdated(controller, kFullscreenEnabled);
-  } else {
-    FullscreenProgressUpdated(controller, kFullscreenDisabled);
-  }
-}
-
 bool GeminiBrowserAgent::IsOmniboxFocused() const {
   OmniboxFocusBrowserAgent* omnibox_agent =
       OmniboxFocusBrowserAgent::FromBrowser(browser_);
@@ -1711,19 +1591,6 @@ bool GeminiBrowserAgent::UpdateLiveModeUIAndMaybeContext() {
     return true;
   }
   return false;
-}
-
-void GeminiBrowserAgent::FullscreenControllerWillShutDown(
-    FullscreenController* controller) {
-  controller->RemoveObserver(this);
-  fullscreen_controller_ = nullptr;
-}
-
-void GeminiBrowserAgent::FullscreenViewportInsetRangeChanged(
-    FullscreenController* controller,
-    UIEdgeInsets min_viewport_insets,
-    UIEdgeInsets max_viewport_insets) {
-  FullscreenProgressUpdated(controller, controller->GetProgress());
 }
 
 #pragma mark - FullscreenBrowserAgentObserver
@@ -1789,25 +1656,16 @@ void GeminiBrowserAgent::PrepareFloatyToBeShown() {
   CGPoint current_offset = scroll_view_proxy.contentOffset;
   [scroll_view_proxy setContentOffset:current_offset animated:NO];
 
-  if (IsFullscreenRefactoringEnabled()) {
-    [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
-        exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
-                                      kUserInitiatedFinishedByCode
-                         animated:YES];
-    fullscreen_disabler_ =
-        std::make_unique<ScopedFullscreenDisabler>(HandlerForProtocol(
-            browser_->GetCommandDispatcher(), FullscreenCommands));
-  } else {
-    fullscreen_controller_->ExitFullscreen();
-    fullscreen_disabler_ =
-        std::make_unique<ScopedFullscreenDisabler>(fullscreen_controller_);
-  }
+  [HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands)
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                    kUserInitiatedFinishedByCode
+                       animated:YES];
+  fullscreen_disabler_ = std::make_unique<ScopedFullscreenDisabler>(
+      HandlerForProtocol(browser_->GetCommandDispatcher(), FullscreenCommands));
 }
 
 bool GeminiBrowserAgent::IsFullscreenInitialized() {
-  return IsFullscreenRefactoringEnabled()
-             ? FullscreenBrowserAgent::FromBrowser(browser_) != nullptr
-             : fullscreen_controller_ != nullptr;
+  return FullscreenBrowserAgent::FromBrowser(browser_) != nullptr;
 }
 
 void GeminiBrowserAgent::ResetFullscreenDisabler() {
@@ -1853,7 +1711,7 @@ void GeminiBrowserAgent::LogLiveSessionStartedMetrics() {
 }
 
 void GeminiBrowserAgent::SetSessionCommandHandlers() {
-  CHECK(gemini_container_mediator_, base::NotFatalUntil::M155);
+  CHECK(gemini_container_mediator_);
   CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
   gemini_container_mediator_.gatewayManager.sessionHandler.settingsHandler =
       HandlerForProtocol(dispatcher, SettingsCommands);

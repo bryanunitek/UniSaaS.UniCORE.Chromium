@@ -1,0 +1,112 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+assert(!is_android)
+
+source_set("download_close_helper") {
+  public = [ "download_close_helper.h" ]
+  sources = [ "download_close_helper.cc" ]
+
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui:download_close_type",
+  ]
+
+  deps = [
+    "//chrome/browser:browser_process",
+    "//chrome/browser/download",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:chrome_pages",
+    "//chrome/browser/ui/browser_window",
+  ]
+}
+
+source_set("tab_close_policy") {
+  public = [ "tab_close_policy.h" ]
+  sources = [ "tab_close_policy.cc" ]
+
+  public_deps = [ "//chrome/browser/ui/browser_window" ]
+
+  deps = [
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser:primitives",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/web_applications",
+    "//chrome/browser/web_applications",
+    "//components/tabs:public",
+    "//components/webapps/common",
+    "//content/public/browser",
+  ]
+
+  if (is_chromeos) {
+    deps += [
+      "//chrome/browser/ash/boca/on_task",
+      "//chrome/browser/ui/chromeos/locked_state",
+      "//chrome/common:chrome_features",
+    ]
+  }
+}
+
+source_set("unload_dispatcher") {
+  public = [ "unload_dispatcher.h" ]
+  sources = [ "unload_dispatcher.cc" ]
+
+  public_deps = [ "//base" ]
+
+  deps = [
+    "//chrome/browser/ui:ui_features",
+    "//content/public/browser",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "tab_close_policy_unittest.cc",
+    "unload_dispatcher_unittest.cc",
+  ]
+
+  deps = [
+    ":tab_close_policy",
+    ":unload_dispatcher",
+    "//base",
+    "//base/test:test_support",
+    "//build:buildflag_header_h",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:test_support",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_model",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:test_support",
+    "//chrome/browser/ui/web_applications",
+    "//chrome/browser/web_applications",
+    "//chrome/browser/web_applications:web_app_test",
+    "//chrome/browser/web_applications:web_applications_test_support",
+    "//chrome/common:chrome_features",
+    "//chrome/common:constants",
+    "//chrome/test:test_support",
+    "//components/prefs",
+    "//components/tabs:public",
+    "//components/webapps/browser",
+    "//components/webapps/common",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//ui/base",
+    "//ui/base/unowned_user_data",
+    "//url",
+  ]
+
+  if (is_chromeos) {
+    deps += [
+      "//chrome/browser/ash/boca/on_task",
+      "//chrome/browser/ui/chromeos/locked_state",
+    ]
+  }
+}

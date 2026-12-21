@@ -60,13 +60,16 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lens.LensController;
 import org.chromium.chrome.browser.lens.LensEntryPoint;
 import org.chromium.chrome.browser.lens.LensIntentParams;
+import org.chromium.chrome.browser.lens.LensQueryParams;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.ntp.NewTabPageManager;
 import org.chromium.chrome.browser.ntp.NewTabPageUtils;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridge;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridgeJni;
 import org.chromium.chrome.browser.omnibox.status.StatusProperties.StatusIconResource;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.util.BrowserUiUtils;
 import org.chromium.components.feature_engagement.FeatureConstants;
@@ -732,7 +735,14 @@ public class SearchBoxMediatorUnitTest {
         listener.onClick(mView);
 
         verify(mNewTabPageManager).loadUrl(mLoadUrlParamsCaptor.capture(), eq(false));
-        assertEquals(mockUrl.getSpec(), mLoadUrlParamsCaptor.getValue().getUrl());
+        LoadUrlParams params = mLoadUrlParamsCaptor.getValue();
+        assertEquals(mockUrl.getSpec(), params.getUrl());
+        assertTrue(params.getNavigationUIDataSupplier() instanceof ChromeNavigationUiData);
+        ChromeNavigationUiData uiData =
+                (ChromeNavigationUiData) params.getNavigationUIDataSupplier();
+        assertEquals(
+                Integer.valueOf(ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE),
+                uiData.getNavigationInitiatorForTesting());
     }
 
     private void verifyApplyBackground(View view) {
@@ -805,6 +815,10 @@ public class SearchBoxMediatorUnitTest {
         assertTrue(
                 mMediator.isLensEnabled(
                         LensEntryPoint.NEW_TAB_PAGE, /* isIncognito= */ false, /* isLff= */ false));
+        ArgumentCaptor<LensQueryParams> paramsCaptor =
+                ArgumentCaptor.forClass(LensQueryParams.class);
+        verify(mLensController).isLensEnabled(paramsCaptor.capture());
+        assertEquals(mTemplateUrlService, paramsCaptor.getValue().getTemplateUrlService());
 
         BrowserUiUtils.setIsAndroidAutoProjectedForTesting(true);
         assertFalse(

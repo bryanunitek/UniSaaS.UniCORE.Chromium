@@ -4,17 +4,18 @@
 
 #include "base/android/shared_preferences/shared_preferences_manager.h"
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "base/base_shared_preferences_jni/SharedPreferencesManager_jni.h"
 
 namespace base::android {
 
-SharedPreferencesManager::SharedPreferencesManager(JavaRef<jobject> jobj,
-                                                   JNIEnv* env)
+SharedPreferencesManager::SharedPreferencesManager(
+    jni_zero::JavaRef<jobject> jobj,
+    JNIEnv* env)
     : java_obj_(jobj), env_(env) {}
 
 SharedPreferencesManager::SharedPreferencesManager(
@@ -88,6 +89,12 @@ void SharedPreferencesManager::WriteLong(
     int64_t value) {
   Java_SharedPreferencesManager_writeLong(env_, java_obj_,
                                           shared_preference_key, value);
+}
+
+std::vector<std::string> SharedPreferencesManager::ReadKeysWithPrefix(
+    const std::string& prefix) {
+  return Java_SharedPreferencesManager_readKeysWithPrefix(env_, java_obj_,
+                                                          prefix);
 }
 
 }  // namespace base::android

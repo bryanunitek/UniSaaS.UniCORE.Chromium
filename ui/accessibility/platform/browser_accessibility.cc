@@ -52,9 +52,8 @@ constexpr int kDumpBrowserAccessibilityLeakNumObjects = 10000000;
 #if !BUILDFLAG(HAS_PLATFORM_ACCESSIBILITY_SUPPORT)
 // static
 std::unique_ptr<BrowserAccessibility> BrowserAccessibility::Create(
-    BrowserAccessibilityManager* manager,
     AXNode* node) {
-  return base::WrapUnique(new BrowserAccessibility(manager, node));
+  return base::WrapUnique(new BrowserAccessibility(node));
 }
 #endif  // !BUILDFLAG(HAS_PLATFORM_ACCESSIBILITY_SUPPORT)
 
@@ -70,11 +69,10 @@ BrowserAccessibility* BrowserAccessibility::FromAXPlatformNodeDelegate(
   return delegate->ToBrowserAccessibility();
 }
 
-BrowserAccessibility::BrowserAccessibility(BrowserAccessibilityManager* manager,
-                                           AXNode* node)
-    : AXPlatformNodeDelegate(node), manager_(manager) {
-  CHECK(manager, base::NotFatalUntil::M163);
+BrowserAccessibility::BrowserAccessibility(AXNode* node)
+    : AXPlatformNodeDelegate(node) {
   CHECK(node, base::NotFatalUntil::M163);
+  CHECK(BrowserAccessibilityManager::FromAXTreeManager(node->GetManager()));
   CHECK(node->IsDataValid(), base::NotFatalUntil::M163);
 #if DCHECK_IS_ON()
   if (++browser_accessibility_count > kDumpBrowserAccessibilityLeakNumObjects) {
@@ -88,6 +86,11 @@ BrowserAccessibility::~BrowserAccessibility() {
 #if DCHECK_IS_ON()
   --browser_accessibility_count;
 #endif
+}
+
+BrowserAccessibilityManager* BrowserAccessibility::manager() const {
+  CHECK(node());
+  return static_cast<BrowserAccessibilityManager*>(node()->GetManager());
 }
 
 namespace {
@@ -108,8 +111,9 @@ bool BrowserAccessibility::IsValid() const {
   // An atomic text field does not expose its internal implementation to
   // assistive software, appearing as a single leaf node in the accessibility
   // tree. It includes <input>, <textarea> and Views-based text fields.
-  if (!IsAtomicTextField())
+  if (!IsAtomicTextField()) {
     return true;
+  }
 
   // If the input type is not plain or text it may be a complex field, such as
   // a datetime input. We don't try to enforce a special structure for those.
@@ -121,8 +125,9 @@ bool BrowserAccessibility::IsValid() const {
       << "By design, all non-hidden <input> elements in the accessibility "
          "tree, should have an input type: "
       << *this;
-  if (input_type != "text" && input_type != "search")
+  if (input_type != "text" && input_type != "search") {
     return true;  // Not a plain text field, just consider it valid.
+  }
 
   // If the atomic text field is aria-hidden then all its descendants are
   // ignored. See the dump tree test AccessibilityAriaHiddenFocusedInput.
@@ -186,16 +191,17 @@ BrowserAccessibility* BrowserAccessibility::PlatformGetFirstChild() const {
   // On some platforms, we rely on extra announcement nodes to support aria
   // notify.
   if (HasExtraAnnouncementNodes()) {
-    CHECK(manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal));
-
-    return manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal);
+    BrowserAccessibility* extra_announcement_node =
+        manager()->GetExtraAnnouncementNodeFromNode(
+            this, ax::mojom::AriaNotificationPriority::kNormal);
+    CHECK(extra_announcement_node);
+    return extra_announcement_node;
   }
   // We need to explicitly check for leafiness here instead of relying on
   // `AXNode::IsLeaf()` because Android has a different notion of this concept.
-  if (IsLeaf())
+  if (IsLeaf()) {
     return nullptr;
+  }
   AXNode* first_child = node()->GetFirstUnignoredChildCrossingTreeBoundary();
   return manager()->GetFromAXNode(first_child);
 }
@@ -204,17 +210,18 @@ BrowserAccessibility* BrowserAccessibility::PlatformGetLastChild() const {
   // On some platforms, we rely on extra announcement nodes to support aria
   // notify.
   if (HasExtraAnnouncementNodes()) {
-    CHECK(manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal));
-
-    return manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal);
+    BrowserAccessibility* extra_announcement_node =
+        manager()->GetExtraAnnouncementNodeFromNode(
+            this, ax::mojom::AriaNotificationPriority::kNormal);
+    CHECK(extra_announcement_node);
+    return extra_announcement_node;
   }
 
   // We need to explicitly check for leafiness here instead of relying on
   // `AXNode::IsLeaf()` because Android has a different notion of this concept.
-  if (IsLeaf())
+  if (IsLeaf()) {
     return nullptr;
+  }
   AXNode* last_child = node()->GetLastUnignoredChildCrossingTreeBoundary();
   return manager()->GetFromAXNode(last_child);
 }
@@ -275,18 +282,11 @@ BrowserAccessibility::PlatformChildrenEnd() const {
 
 bool BrowserAccessibility::IsDescendantOf(
     const BrowserAccessibility* ancestor) const {
-  if (!ancestor)
+  if (!ancestor) {
     return false;
+  }
   CHECK(ancestor->node(), base::NotFatalUntil::M163);
   return node()->IsDescendantOfCrossingTreeBoundary(ancestor->node());
-}
-
-bool BrowserAccessibility::IsIgnoredForTextNavigation() const {
-  return node()->IsIgnoredForTextNavigation();
-}
-
-bool BrowserAccessibility::IsLineBreakObject() const {
-  return node()->IsLineBreak();
 }
 
 bool BrowserAccessibility::HasDefaultAction() const {
@@ -321,8 +321,9 @@ BrowserAccessibility* BrowserAccessibility::PlatformGetChild(
 
   // We need to explicitly check for leafiness here instead of relying on
   // `AXNode::IsLeaf()` because Android has a different notion of this concept.
-  if (IsLeaf())
+  if (IsLeaf()) {
     return nullptr;
+  }
   AXNode* child =
       node()->GetUnignoredChildAtIndexCrossingTreeBoundary(child_index);
   return manager()->GetFromAXNode(child);
@@ -349,8 +350,9 @@ BrowserAccessibility* BrowserAccessibility::PlatformGetSelectionContainer()
 BrowserAccessibility* BrowserAccessibility::PlatformDeepestFirstChild() const {
   // We need to explicitly check for leafiness here instead of relying on
   // `AXNode::IsLeaf()` because Android has a different notion of this concept.
-  if (IsLeaf())
+  if (IsLeaf()) {
     return nullptr;
+  }
   BrowserAccessibility* deepest_child = PlatformGetFirstChild();
   while (deepest_child && !deepest_child->IsLeaf()) {
     deepest_child = deepest_child->PlatformGetFirstChild();
@@ -362,16 +364,17 @@ BrowserAccessibility* BrowserAccessibility::PlatformDeepestLastChild() const {
   // On some platforms, we rely on extra announcement nodes to support aria
   // notify.
   if (HasExtraAnnouncementNodes()) {
-    CHECK(manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal));
-
-    return manager()->GetExtraAnnouncementNodeFromNode(
-        this, ax::mojom::AriaNotificationPriority::kNormal);
+    BrowserAccessibility* extra_announcement_node =
+        manager()->GetExtraAnnouncementNodeFromNode(
+            this, ax::mojom::AriaNotificationPriority::kNormal);
+    CHECK(extra_announcement_node);
+    return extra_announcement_node;
   }
   // We need to explicitly check for leafiness here instead of relying on
   // `AXNode::IsLeaf()` because Android has a different notion of this concept.
-  if (IsLeaf())
+  if (IsLeaf()) {
     return nullptr;
+  }
   BrowserAccessibility* deepest_child = PlatformGetLastChild();
   while (deepest_child && !deepest_child->IsLeaf()) {
     deepest_child = deepest_child->PlatformGetLastChild();
@@ -404,36 +407,36 @@ BrowserAccessibility* BrowserAccessibility::InternalGetChild(
   // By design, this method should be able to traverse platform leaves, hence we
   // don't check for leafiness.
   AXNode* child_node = node()->GetUnignoredChildAtIndex(child_index);
-  return manager_->GetFromAXNode(child_node);
+  return manager()->GetFromAXNode(child_node);
 }
 
 BrowserAccessibility* BrowserAccessibility::InternalGetParent() const {
   AXNode* parent_node = node()->GetUnignoredParent();
-  return manager_->GetFromAXNode(parent_node);
+  return manager()->GetFromAXNode(parent_node);
 }
 
 BrowserAccessibility* BrowserAccessibility::InternalGetFirstChild() const {
   // By design, this method should be able to traverse platform leaves, hence we
   // don't check for leafiness.
   AXNode* child_node = node()->GetFirstUnignoredChild();
-  return manager_->GetFromAXNode(child_node);
+  return manager()->GetFromAXNode(child_node);
 }
 
 BrowserAccessibility* BrowserAccessibility::InternalGetLastChild() const {
   // By design, this method should be able to traverse platform leaves, hence we
   // don't check for leafiness.
   AXNode* child_node = node()->GetLastUnignoredChild();
-  return manager_->GetFromAXNode(child_node);
+  return manager()->GetFromAXNode(child_node);
 }
 
 BrowserAccessibility* BrowserAccessibility::InternalGetNextSibling() const {
   AXNode* sibling_node = node()->GetNextUnignoredSibling();
-  return manager_->GetFromAXNode(sibling_node);
+  return manager()->GetFromAXNode(sibling_node);
 }
 
 BrowserAccessibility* BrowserAccessibility::InternalGetPreviousSibling() const {
   AXNode* sibling_node = node()->GetPreviousUnignoredSibling();
-  return manager_->GetFromAXNode(sibling_node);
+  return manager()->GetFromAXNode(sibling_node);
 }
 
 BrowserAccessibility::InternalChildIterator
@@ -448,8 +451,9 @@ BrowserAccessibility::InternalChildrenEnd() const {
 
 const BrowserAccessibility*
 BrowserAccessibility::AllChildrenRange::Iterator::operator*() {
-  if (child_tree_root_)
+  if (child_tree_root_) {
     return index_ == 0 ? child_tree_root_.get() : nullptr;
+  }
 
   // TODO(nektar): Consider using
   // `AXNode::GetChildAtIndexCrossingTreeBoundary()`.
@@ -487,10 +491,12 @@ gfx::Rect BrowserAccessibility::GetHypertextRangeBoundsRect(
   int effective_start_offset = start_offset;
   int effective_end_offset = end_offset;
 
-  if (effective_start_offset == effective_end_offset)
+  if (effective_start_offset == effective_end_offset) {
     return gfx::Rect();
-  if (effective_start_offset > effective_end_offset)
+  }
+  if (effective_start_offset > effective_end_offset) {
     std::swap(effective_start_offset, effective_end_offset);
+  }
 
   const std::u16string& text_str = GetHypertext();
   if (effective_start_offset < 0 ||
@@ -554,8 +560,9 @@ gfx::Rect BrowserAccessibility::GetRootFrameHypertextRangeBoundsRect(
       // Child objects are of length one, since they are represented by a single
       // embedded object character. The exception is text-only objects.
       int child_length_in_parent = 1;
-      if (child->IsText())
+      if (child->IsText()) {
         child_length_in_parent = static_cast<int>(child->GetHypertext().size());
+      }
       if (start < child_length_in_parent) {
         gfx::Rect child_rect;
         if (child->IsText()) {
@@ -569,10 +576,11 @@ gfx::Rect BrowserAccessibility::GetRootFrameHypertextRangeBoundsRect(
         bounds.Union(child_rect);
         len -= (child_length_in_parent - start);
       }
-      if (start > child_length_in_parent)
+      if (start > child_length_in_parent) {
         start -= child_length_in_parent;
-      else
+      } else {
         start = 0;
+      }
     }
     // When past the end of text, the area will be 0.
     // In this case, use bounds provided for the caret.
@@ -598,8 +606,9 @@ gfx::Rect BrowserAccessibility::GetRootFrameHypertextRangeBoundsRect(
     child_start = child_end;
     child_end += child_length;
 
-    if (child_end < start)
+    if (child_end < start) {
       continue;
+    }
 
     int overlap_start = std::max(start, child_start);
     int overlap_end = std::min(end, child_end);
@@ -639,7 +648,7 @@ gfx::Rect BrowserAccessibility::GetScreenHypertextRangeBoundsRect(
   // Adjust the bounds by the top left corner of the containing view's bounds
   // in screen coordinates.
   bounds.Offset(
-      manager_->GetViewBoundsInScreenCoordinates().OffsetFromOrigin());
+      manager()->GetViewBoundsInScreenCoordinates().OffsetFromOrigin());
 
   return bounds;
 }
@@ -659,8 +668,9 @@ gfx::Rect BrowserAccessibility::GetRootFrameHypertextBoundsPastEndOfText(
     int child_text_len = child->GetHypertext().size();
     bounds = child->GetRootFrameHypertextRangeBoundsRect(
         child_text_len, child_text_len, clipping_behavior, offscreen_result);
-    if (bounds.width() == 0 && bounds.height() == 0)
+    if (bounds.width() == 0 && bounds.height() == 0) {
       return bounds;  // Inline text boxes info not yet available.
+    }
   } else {
     // Compute bounds of where caret would be, based on bounds of object.
     bounds = GetBoundsRect(AXCoordinateSystem::kRootFrame, clipping_behavior,
@@ -702,8 +712,10 @@ gfx::Rect BrowserAccessibility::GetInnerTextRangeBoundsRect(
     const AXClippingBehavior clipping_behavior,
     AXOffscreenResult* offscreen_result) const {
   const int text_length = GetTextContentLengthUTF16();
-  if (start_offset < 0 || end_offset > text_length || start_offset > end_offset)
+  if (start_offset < 0 || end_offset > text_length ||
+      start_offset > end_offset) {
     return gfx::Rect();
+  }
 
   return GetInnerTextRangeBoundsRectInSubtree(
       start_offset, end_offset, coordinate_system, clipping_behavior,
@@ -743,18 +755,20 @@ gfx::Rect BrowserAccessibility::GetInnerTextRangeBoundsRectInSubtree(
     // The text bounds queried have already been gathered; short circuit.
     const int child_end_offset =
         std::min(end_offset - child_offset_in_parent, child_text_length);
-    if (child_end_offset < 0)
+    if (child_end_offset < 0) {
       return bounds;
+    }
 
     // Increase the text bounds by the subtree text bounds.
     const gfx::Rect child_bounds =
         browser_accessibility_child->GetInnerTextRangeBoundsRectInSubtree(
             child_start_offset, child_end_offset, coordinate_system,
             clipping_behavior, offscreen_result);
-    if (bounds.IsEmpty())
+    if (bounds.IsEmpty()) {
       bounds = child_bounds;
-    else
+    } else {
       bounds.Union(child_bounds);
+    }
 
     child_offset_in_parent += child_text_length;
   }
@@ -787,20 +801,24 @@ BrowserAccessibility* BrowserAccessibility::ApproximateHitTest(
        child = child->PlatformGetPreviousSibling()) {
     // Skip table columns because cells are only contained in rows,
     // not columns.
-    if (child->GetRole() == ax::mojom::Role::kColumn)
+    if (child->GetRole() == ax::mojom::Role::kColumn) {
       continue;
+    }
 
     if (child->GetClippedScreenBoundsRect().Contains(blink_screen_point)) {
       BrowserAccessibility* result =
           child->ApproximateHitTest(blink_screen_point);
-      if (result == child && !child_result)
+      if (result == child && !child_result) {
         child_result = result;
-      if (result != child && !descendant_result)
+      }
+      if (result != child && !descendant_result) {
         descendant_result = result;
+      }
     }
 
-    if (child_result && descendant_result)
+    if (child_result && descendant_result) {
       break;
+    }
   }
 
   // Explanation of logic: it's possible that this point overlaps more than
@@ -809,10 +827,12 @@ BrowserAccessibility* BrowserAccessibility::ApproximateHitTest(
   // As an example, suppose you have two rows of buttons - the buttons don't
   // overlap, but the rows do. Without this heuristic, we'd greedily only
   // consider one of the containers.
-  if (descendant_result)
+  if (descendant_result) {
     return descendant_result;
-  if (child_result)
+  }
+  if (child_result) {
     return child_result;
+  }
 
   return this;
 }
@@ -912,14 +932,15 @@ gfx::Rect BrowserAccessibility::RelativeToAbsoluteBounds(
     // TODO(crbug.com/40686662): this should probably apply visual viewport
     // offset as well.
     bool should_include_page_scale_factor_in_root = false;
-    #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_MAC)
-      should_include_page_scale_factor_in_root = true;
-    #endif
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_MAC)
+    should_include_page_scale_factor_in_root = true;
+#endif
     if (!should_include_page_scale_factor_in_root) {
       BrowserAccessibilityManager* root_manager =
           manager()->GetManagerForRootFrame();
-      if (root_manager)
+      if (root_manager) {
         bounds.Scale(root_manager->GetPageScaleFactor());
+      }
     }
     bounds.Offset(
         manager()->GetViewBoundsInScreenCoordinates().OffsetFromOrigin());
@@ -942,7 +963,7 @@ bool BrowserAccessibility::IsOffscreen() const {
 
 bool BrowserAccessibility::IsWebContent() const {
   AXPlatformTreeManagerDelegate* delegate =
-      manager_->GetDelegateFromRootManager();
+      manager()->GetDelegateFromRootManager();
   if (!delegate) {
     return false;
   }
@@ -950,9 +971,18 @@ bool BrowserAccessibility::IsWebContent() const {
   return delegate->AccessibilityIsWebContentSource();
 }
 
+bool BrowserAccessibility::IsNativeAdaptedWebContents() const {
+  // Query this manager's own delegate rather than GetDelegateFromRootManager()
+  // so the mode stays scoped to this node's WebContents and works before a
+  // subframe links to its parent tree.
+  AXPlatformTreeManagerDelegate* delegate = manager()->delegate();
+  return delegate && delegate->GetScopedAccessibilityMode().has_mode(
+                         ui::AXMode::kNativeAdaptedWebContents);
+}
+
 bool BrowserAccessibility::IsTopLevelWebContentRoot() const {
-  return manager_->IsRootFrameManager() &&
-         manager_->GetBrowserAccessibilityRoot() == this;
+  return manager()->IsRootFrameManager() &&
+         manager()->GetBrowserAccessibilityRoot() == this;
 }
 
 bool BrowserAccessibility::HasVisibleCaretOrSelection() const {
@@ -970,19 +1000,19 @@ bool BrowserAccessibility::HasVisibleCaretOrSelection() const {
 std::vector<AXPlatformNode*>
 BrowserAccessibility::GetSourceNodesForReverseRelations(
     ax::mojom::IntAttribute attr) {
-  CHECK(manager_, base::NotFatalUntil::M163);
+  CHECK(manager(), base::NotFatalUntil::M163);
   CHECK(IsNodeIdIntAttribute(attr), base::NotFatalUntil::M163);
   return GetNodesFromRelationIdSet(
-      manager_->ax_tree()->GetReverseRelations(attr, GetData().id));
+      manager()->ax_tree()->GetReverseRelations(attr, GetData().id));
 }
 
 std::vector<AXPlatformNode*>
 BrowserAccessibility::GetSourceNodesForReverseRelations(
     ax::mojom::IntListAttribute attr) {
-  CHECK(manager_, base::NotFatalUntil::M163);
+  CHECK(manager(), base::NotFatalUntil::M163);
   CHECK(IsNodeIdIntListAttribute(attr), base::NotFatalUntil::M163);
   return GetNodesFromRelationIdSet(
-      manager_->ax_tree()->GetReverseRelations(attr, GetData().id));
+      manager()->ax_tree()->GetReverseRelations(attr, GetData().id));
 }
 
 AXPlatformNodeId BrowserAccessibility::GetUniqueId() const {
@@ -998,7 +1028,7 @@ AXPlatformNodeId BrowserAccessibility::GetUniqueId() const {
     // targets for events that are fired on an OS-level window with an id. They
     // also use it to save positions via IAccessible2::get_uniqueID(). Ask the
     // tree manager to which this node belongs to assign it a unique id.
-    unique_id_ = manager_->GetNodeUniqueId(this);
+    unique_id_ = manager()->GetNodeUniqueId(this);
   }
   return unique_id_;
 }
@@ -1040,19 +1070,20 @@ BrowserAccessibility::GetUIADirectChildrenInRange(AXPlatformNodeDelegate* start,
 
 gfx::NativeViewAccessible BrowserAccessibility::GetParent() const {
   BrowserAccessibility* parent = PlatformGetParent();
-  if (parent)
+  if (parent) {
     return parent->GetNativeViewAccessible();
+  }
 
   // Hiding an <iframe> can remove its element from the outer document's
   // accessibility tree while leaving the embedded document's tree alive.
   // The embedded document then has no accessible parent. Only the main frame
   // may use the native view as a fallback parent.
-  if (!manager_->IsRootFrameManager()) {
+  if (!manager()->IsRootFrameManager()) {
     return gfx::NativeViewAccessible();
   }
 
   AXPlatformTreeManagerDelegate* delegate =
-      manager_->GetDelegateFromRootManager();
+      manager()->GetDelegateFromRootManager();
   if (!delegate) {
     return gfx::NativeViewAccessible();
   }
@@ -1125,8 +1156,9 @@ bool BrowserAccessibility::IsLeaf() const {
     return !child_count ||
            (child_count == 1 && InternalGetFirstChild()->IsText());
   }
-  if (PlatformGetRootOfChildTree())
+  if (PlatformGetRootOfChildTree()) {
     return false;  // This object is hosting another tree.
+  }
   return node()->IsLeaf();
 }
 
@@ -1141,11 +1173,7 @@ bool BrowserAccessibility::IsPlatformDocument() const {
     return true;
   }
 
-  AXPlatformTreeManagerDelegate* delegate =
-      manager()->GetDelegateFromRootManager();
-  return delegate &&
-         delegate->GetScopedAccessibilityMode().has_mode(
-             ui::AXMode::kNativeAdaptedWebContents) &&
+  return IsNativeAdaptedWebContents() &&
          manager()->GetBrowserAccessibilityRoot() == this;
 }
 
@@ -1153,8 +1181,9 @@ gfx::NativeViewAccessible BrowserAccessibility::GetLowestPlatformAncestor()
     const {
   BrowserAccessibility* lowest_platform_ancestor =
       PlatformGetLowestPlatformAncestor();
-  if (lowest_platform_ancestor)
+  if (lowest_platform_ancestor) {
     return lowest_platform_ancestor->GetNativeViewAccessible();
+  }
   return gfx::NativeViewAccessible();
 }
 
@@ -1247,8 +1276,9 @@ BrowserAccessibility::PlatformChildIterator::GetIndexInParent() const {
   if (!parent_) {
     return std::nullopt;
   }
-  if (platform_iterator == parent_->PlatformChildrenEnd().platform_iterator)
+  if (platform_iterator == parent_->PlatformChildrenEnd().platform_iterator) {
     return parent_->PlatformChildCount();
+  }
 
   return platform_iterator->GetIndexInParent();
 }
@@ -1274,7 +1304,7 @@ std::unique_ptr<ChildIterator> BrowserAccessibility::ChildrenEnd() const {
 gfx::NativeViewAccessible BrowserAccessibility::HitTestSync(
     int physical_pixel_x,
     int physical_pixel_y) const {
-  BrowserAccessibility* accessible = manager_->CachingAsyncHitTest(
+  BrowserAccessibility* accessible = manager()->CachingAsyncHitTest(
       gfx::Point(physical_pixel_x, physical_pixel_y));
   if (!accessible) {
     return gfx::NativeViewAccessible();
@@ -1293,7 +1323,7 @@ gfx::NativeViewAccessible BrowserAccessibility::GetFocus() const {
 }
 
 AXPlatformNode* BrowserAccessibility::GetFromNodeID(int32_t id) {
-  BrowserAccessibility* node = manager_->GetFromID(id);
+  BrowserAccessibility* node = manager()->GetFromID(id);
   if (!node) {
     return nullptr;
   }
@@ -1355,30 +1385,31 @@ bool BrowserAccessibility::AccessibilityPerformAction(
   // `AXTreeManager`.
   switch (data.action) {
     case ax::mojom::Action::kDoDefault:
-      manager_->DoDefaultAction(*this);
+      manager()->DoDefaultAction(*this);
       return true;
     case ax::mojom::Action::kBlur:
-      manager_->Blur(*this);
+      manager()->Blur(*this);
       return true;
     case ax::mojom::Action::kFocus:
-      manager_->SetFocus(*this);
+      manager()->SetFocus(*this);
       return true;
     case ax::mojom::Action::kScrollToPoint: {
       // Convert the target point from screen coordinates to frame coordinates.
       gfx::Point target =
-          data.target_point - manager_->GetBrowserAccessibilityRoot()
+          data.target_point - manager()
+                                  ->GetBrowserAccessibilityRoot()
                                   ->GetUnclippedScreenBoundsRect()
                                   .OffsetFromOrigin();
-      manager_->ScrollToPoint(*this, target);
+      manager()->ScrollToPoint(*this, target);
       return true;
     }
     case ax::mojom::Action::kScrollToMakeVisible:
-      manager_->ScrollToMakeVisible(
+      manager()->ScrollToMakeVisible(
           *this, data.target_rect, data.horizontal_scroll_alignment,
           data.vertical_scroll_alignment, data.scroll_behavior);
       return true;
     case ax::mojom::Action::kSetScrollOffset:
-      manager_->SetScrollOffset(*this, data.target_point);
+      manager()->SetScrollOffset(*this, data.target_point);
       return true;
     case ax::mojom::Action::kSetSelection: {
       AXActionData selection = data;
@@ -1392,7 +1423,7 @@ bool BrowserAccessibility::AccessibilityPerformAction(
         selection_manager =
             BrowserAccessibilityManager::FromID(selection.target_tree_id);
       } else {
-        selection_manager = manager_;
+        selection_manager = manager();
       }
       CHECK(selection_manager, base::NotFatalUntil::M163);
 
@@ -1451,13 +1482,13 @@ bool BrowserAccessibility::AccessibilityPerformAction(
       return true;
     }
     case ax::mojom::Action::kSetValue:
-      manager_->SetValue(*this, data.value);
+      manager()->SetValue(*this, data.value);
       return true;
     case ax::mojom::Action::kSetSequentialFocusNavigationStartingPoint:
-      manager_->SetSequentialFocusNavigationStartingPoint(*this);
+      manager()->SetSequentialFocusNavigationStartingPoint(*this);
       return true;
     case ax::mojom::Action::kShowContextMenu:
-      manager_->ShowContextMenu(*this);
+      manager()->ShowContextMenu(*this);
       return true;
     case ax::mojom::Action::kStitchChildTree:
       CHECK_NE(data.target_tree_id, AXTreeIDUnknown());
@@ -1470,16 +1501,16 @@ bool BrowserAccessibility::AccessibilityPerformAction(
       manager()->StitchChildTree(*this, data.child_tree_id);
       return true;
     case ax::mojom::Action::kIncrement:
-      manager_->Increment(*this);
+      manager()->Increment(*this);
       return true;
     case ax::mojom::Action::kDecrement:
-      manager_->Decrement(*this);
+      manager()->Decrement(*this);
       return true;
     case ax::mojom::Action::kExpand:
-      manager_->Expand(*this);
+      manager()->Expand(*this);
       return true;
     case ax::mojom::Action::kCollapse:
-      manager_->Collapse(*this);
+      manager()->Collapse(*this);
       return true;
     case ax::mojom::Action::kScrollBackward:
     case ax::mojom::Action::kScrollForward:
@@ -1487,10 +1518,10 @@ bool BrowserAccessibility::AccessibilityPerformAction(
     case ax::mojom::Action::kScrollDown:
     case ax::mojom::Action::kScrollLeft:
     case ax::mojom::Action::kScrollRight:
-      manager_->Scroll(*this, data.action);
+      manager()->Scroll(*this, data.action);
       return true;
     case ax::mojom::Action::kRequestLayoutBasedAction:
-      manager_->RequestLayoutBasedAction(*this);
+      manager()->RequestLayoutBasedAction(*this);
       return true;
     default:
       return false;
@@ -2003,18 +2034,10 @@ std::optional<int> BrowserAccessibility::GetSetSize() const {
   return node()->GetSetSize();
 }
 
-bool BrowserAccessibility::IsInListMarker() const {
-  return node()->IsInListMarker();
-}
-
 BrowserAccessibility* BrowserAccessibility::GetCollapsedMenuListSelectAncestor()
     const {
   AXNode* popup_button = node()->GetCollapsedMenuListSelectAncestor();
   return manager()->GetFromAXNode(popup_button);
-}
-
-std::string BrowserAccessibility::ToString() const {
-  return GetData().ToString();
 }
 
 bool BrowserAccessibility::SetHypertextSelection(int start_offset,
@@ -2039,8 +2062,10 @@ BrowserAccessibility* BrowserAccessibility::PlatformGetRootOfChildTree() const {
   BrowserAccessibilityManager* child_manager =
       BrowserAccessibilityManager::FromID(AXTreeID::FromString(child_tree_id));
   if (child_manager &&
-      child_manager->GetBrowserAccessibilityRoot()->PlatformGetParent() == this)
+      child_manager->GetBrowserAccessibilityRoot()->PlatformGetParent() ==
+          this) {
     return child_manager->GetBrowserAccessibilityRoot();
+  }
   return nullptr;
 }
 
@@ -2056,7 +2081,7 @@ BrowserAccessibility* BrowserAccessibility::GetExtraAnnouncementNode(
 
   // On some platforms, we rely on extra announcement nodes to support aria
   // notify.
-  CHECK(manager_->ShouldExposeExtraAnnouncementNodes());
+  CHECK(manager()->ShouldExposeExtraAnnouncementNodes());
   return manager()->GetExtraAnnouncementNodeFromNode(
       manager()->GetBrowserAccessibilityRoot(), priority_property);
 }
@@ -2103,17 +2128,16 @@ TextAttributeMap BrowserAccessibility::GetSpellingAndGrammarAttributes() const {
       }
 
       TextAttributeList start_attributes;
-      if (is_spelling_error && is_grammar_error)
-        start_attributes.push_back(
-            std::make_pair("invalid", "spelling,grammar"));
-      else if (is_spelling_error)
-        start_attributes.push_back(std::make_pair("invalid", "spelling"));
-      else if (is_grammar_error)
-        start_attributes.push_back(std::make_pair("invalid", "grammar"));
-      else if (is_highlight) {
+      if (is_spelling_error && is_grammar_error) {
+        start_attributes.emplace_back("invalid", "spelling,grammar");
+      } else if (is_spelling_error) {
+        start_attributes.emplace_back("invalid", "spelling");
+      } else if (is_grammar_error) {
+        start_attributes.emplace_back("invalid", "grammar");
+      } else if (is_highlight) {
         // If there's a highlight with a different type (i.e. not spelling or
         // grammar error), it's added as ("mark","true").
-        start_attributes.push_back(std::make_pair("mark", "true"));
+        start_attributes.emplace_back("mark", "true");
       }
 
       int start_offset = marker_starts[i];
@@ -2153,11 +2177,10 @@ TextAttributeMap BrowserAccessibility::GetSpellingAndGrammarAttributes() const {
 }
 
 bool BrowserAccessibility::HasExtraAnnouncementNodes() const {
-  CHECK(manager_);
-  if (!manager_->ShouldExposeExtraAnnouncementNodes()) {
+  if (!manager()->ShouldExposeExtraAnnouncementNodes()) {
     return false;
   }
-  return this == manager_->GetBrowserAccessibilityRoot() && node()->tree() &&
+  return this == manager()->GetBrowserAccessibilityRoot() && node()->tree() &&
          manager()->TreeHasExtraAnnouncementNodes();
 }
 
@@ -2269,8 +2292,9 @@ bool BrowserAccessibility::HasInvalidAttribute(
 }
 
 static bool HasListAncestor(const BrowserAccessibility* node) {
-  if (node == nullptr)
+  if (node == nullptr) {
     return false;
+  }
 
   if (IsStaticList(node->GetRole())) {
     return true;
@@ -2288,8 +2312,9 @@ static bool HasListDescendant(const BrowserAccessibility* current,
 
   for (auto it = current->InternalChildrenBegin();
        it != current->InternalChildrenEnd(); ++it) {
-    if (HasListDescendant(it.get(), root))
+    if (HasListDescendant(it.get(), root)) {
       return true;
+    }
   }
   return false;
 }

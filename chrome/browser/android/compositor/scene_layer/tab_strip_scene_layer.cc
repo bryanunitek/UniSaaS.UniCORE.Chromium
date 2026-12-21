@@ -8,8 +8,6 @@
 #include <cmath>
 #include <memory>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
@@ -25,6 +23,7 @@
 #include "chrome/browser/android/compositor/tab_strip_ntb_webui_host.h"
 #include "chrome/browser/android/compositor/tab_strip_window_tracker.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/tab/split_view_position.h"
 #include "components/tab_groups/android/tab_group_id_jni_conversion.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/viz/common/frame_timing_details.h"
@@ -40,7 +39,7 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/android/chrome_jni_headers/TabStripSceneLayer_jni.h"
 
-using base::android::JavaRef;
+using jni_zero::JavaRef;
 
 namespace android {
 
@@ -111,8 +110,7 @@ class TabStripRootLayer : public cc::slim::Layer {
 
 }  // namespace
 
-TabStripSceneLayer::TabStripSceneLayer(JNIEnv* env,
-                                       const JavaRef<jobject>& jobj)
+TabStripSceneLayer::TabStripSceneLayer(JNIEnv* env, JavaRef<jobject> jobj)
     : SceneLayer(env, jobj, base::MakeRefCounted<TabStripRootLayer>()),
       background_layer_(cc::slim::SolidColorLayer::Create()),
       tab_strip_layer_(cc::slim::SolidColorLayer::Create()),
@@ -274,6 +272,7 @@ void TabStripSceneLayer::SetConstants(int32_t reorder_background_top_margin,
                                       float tab_underline_thickness,
                                       float tab_underline_corner_radius,
                                       float tab_underline_bottom_margin,
+                                      float split_seam_width,
                                       int64_t activity_creation_uptime_ms) {
   GroupIndicatorLayer::SetConstants(
       reorder_background_top_margin, reorder_background_bottom_margin,
@@ -282,7 +281,7 @@ void TabStripSceneLayer::SetConstants(int32_t reorder_background_top_margin,
 
   TabHandleLayer::SetConstants(tab_underline_thickness,
                                tab_underline_corner_radius,
-                               tab_underline_bottom_margin);
+                               tab_underline_bottom_margin, split_seam_width);
 
   if (activity_creation_uptime_ms > 0) {
     static_cast<TabStripRootLayer*>(layer().get())
@@ -973,7 +972,8 @@ void TabStripSceneLayer::PutStripTabLayer(
     float divider_offset_x,
     float bottom_margin,
     float top_margin,
-    float content_padding_x,
+    float content_padding_start,
+    float content_padding_end,
     float close_button_padding,
     float close_button_extra_offset,
     float close_button_alpha,
@@ -990,6 +990,8 @@ void TabStripSceneLayer::PutStripTabLayer(
     int32_t stroke_width,
     float folio_foot_length,
     bool is_pinned,
+    tabs::SplitViewPosition split_view_position,
+    int32_t split_seam_inset,
     float underline_opacity,
     float underline_shimmer_offset,
     int32_t underline_start_color,
@@ -1071,13 +1073,14 @@ void TabStripSceneLayer::PutStripTabLayer(
       alert_indicator_opacity, alert_indicator_overlay_drawable,
       alert_indicator_overlay_rotation, alert_indicator_overlay_width,
       toolbar_width, x, y, width, height, content_offset_y, divider_offset_x,
-      bottom_margin, top_margin, content_padding_x, close_button_padding,
-      close_button_extra_offset, close_button_alpha, is_start_divider_visible,
-      is_end_divider_visible, is_loading, spinner_rotation, opacity,
-      is_keyboard_focused, keyboard_focus_ring_drawable,
-      keyboard_focus_ring_offset, stroke_width, folio_foot_length,
-      desktop_min_tab_width, underline_opacity, underline_shimmer_offset,
-      static_cast<SkColor>(underline_start_color),
+      bottom_margin, top_margin, content_padding_start, content_padding_end,
+      close_button_padding, close_button_extra_offset, close_button_alpha,
+      is_start_divider_visible, is_end_divider_visible, is_loading,
+      spinner_rotation, opacity, is_keyboard_focused,
+      keyboard_focus_ring_drawable, keyboard_focus_ring_offset, stroke_width,
+      folio_foot_length, desktop_min_tab_width, split_view_position,
+      split_seam_inset, static_cast<SkColor>(divider_tint), underline_opacity,
+      underline_shimmer_offset, static_cast<SkColor>(underline_start_color),
       static_cast<SkColor>(underline_end_color), underline_width_threshold);
 }
 
@@ -1183,7 +1186,7 @@ SkColor TabStripSceneLayer::GetBackgroundColor() {
 
 static jni_zero::JniRawPtr<TabStripSceneLayer> JNI_TabStripSceneLayer_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& jobj) {
+    JavaRef<jobject> jobj) {
   // This will automatically bind to the Java object and pass ownership there.
   return jni_zero::MakeRaw(new TabStripSceneLayer(env, jobj));
 }

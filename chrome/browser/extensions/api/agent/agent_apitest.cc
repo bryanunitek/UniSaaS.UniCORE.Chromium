@@ -13,8 +13,10 @@
 #include "base/test/with_feature_override.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/agents/agent.h"
 #include "chrome/browser/agents/agent_permissions_manager.h"
+#include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_service_factory.h"
 #include "chrome/browser/extensions/extension_apitest.h"
@@ -38,6 +40,13 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+#if !BUILDFLAG(IS_ANDROID)
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/devtools/devtools_window_testing.h"
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 namespace extensions {
 
 namespace {
@@ -46,6 +55,7 @@ using ::agents::Agent;
 using ::agents::AgentPermissionsManager;
 using ::agents::AgentService;
 using ::agents::AgentServiceFactory;
+using ::agents::TabActivityState;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::Field;
@@ -145,8 +155,31 @@ class AgentApiTest : public ExtensionApiTest {
   }
 
  protected:
+  struct TabInfo {
+    int id = api::tabs::TAB_ID_NONE;
+    tabs::TabHandle handle;
+  };
+
+  TabInfo GetTabInfo(content::WebContents* web_contents) {
+    EXPECT_NE(nullptr, web_contents);
+    tabs::TabInterface* tab =
+        web_contents ? tabs::TabInterface::MaybeGetFromContents(web_contents)
+                     : nullptr;
+    EXPECT_NE(nullptr, tab);
+    return tab ? TabInfo{.id = ExtensionTabUtil::GetTabId(web_contents),
+                         .handle = tab->GetHandle()}
+               : TabInfo{};
+  }
+
+  TabInfo OpenTab() {
+    content::RenderFrameHost* rfh = NavigateToURLInNewTab(GURL("about:blank"));
+    EXPECT_NE(nullptr, rfh);
+    return GetTabInfo(rfh ? content::WebContents::FromRenderFrameHost(rfh)
+                          : nullptr);
+  }
+
   // Loads an MV3 extension with the `agent` key and a service worker.
-  const Extension* LoadAgentExtension() {
+  const Extension* LoadAgentExtension(const LoadOptions& options = {}) {
     test_dir_.WriteManifest(R"({
       "name": "Agent test",
       "manifest_version": 3,
@@ -155,7 +188,7 @@ class AgentApiTest : public ExtensionApiTest {
       "agent": {}
     })");
     test_dir_.WriteFile(FILE_PATH_LITERAL("background.js"), "");
-    return LoadExtension(test_dir_.UnpackedPath());
+    return LoadExtension(test_dir_.UnpackedPath(), options);
   }
 
   // Calls `chrome.agent.<function>(<args_js>)` and returns `"ok"` on resolution
@@ -944,6 +977,15 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest,
   EXPECT_EQ("Conversation has no active task: existing.",
             CallAgentFunction(extension->id(), "stopTask", "'existing'"));
 
+  EXPECT_EQ("ID must not be empty.",
+            CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "''"));
+  EXPECT_EQ(
+      "Conversation not found: missing.",
+      CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "'missing'"));
+  EXPECT_EQ("Conversation has no active task: existing.",
+            CallAgentFunction(extension->id(), "getTaskAllowedOrigins",
+                              "'existing'"));
+
   // Start a task and confirm invalid permission updates leave it unchanged.
   AgentService* service = AgentServiceFactory::GetForProfile(profile());
   ASSERT_NE(nullptr, service);
@@ -1112,6 +1154,968 @@ IN_PROC_BROWSER_TEST_F(AgentApiTest, AttachSession) {
                                     "'session-1', 'c2'"));
 }
 
+// Tests that `chrome.agent.setTabStates()` updates per-tab activity overrides
+// on an active task across all enum values and resets overrides on `[]`.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetTabStates) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  ASSERT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'First', status: 'ongoing', lastActivityTime: 1000}
+  ])"));
+
+  const TabInfo tab1 = GetTabInfo(GetActiveWebContents());
+  const TabInfo tab3 = OpenTab();
+  const TabInfo tab2 = OpenTab();
+  ASSERT_NE(tab1.handle, tab2.handle);
+  ASSERT_NE(tab2.handle, tab3.handle);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+
+  auto set_tab_states = [&](const std::string& args_js) {
+    return CallAgentFunction(extension->id(), "setTabStates", args_js);
+  };
+
+  // Start a task granting write access to tab1 and read access to tab2.
+  // Write tabs default to kWorking; read-only tabs stay kIdle.
+  ASSERT_EQ(
+      "ok",
+      CallAgentFunction(
+          extension->id(), "startTask",
+          base::StringPrintf(
+              "'c1', {title: 'Actuate', permissions: {allowedWriteTabs: [%d], "
+              "allowedReadTabs: [%d]}}",
+              tab1.id, tab2.id)));
+  EXPECT_EQ(TabActivityState::kWorking,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+
+  // Explicit `'paused'` and `'reading'` overrides apply per tab.
+  EXPECT_EQ("ok", set_tab_states(base::StringPrintf(
+                      "'c1', [{tabId: %d, state: 'paused'}, {tabId: %d, state: "
+                      "'reading'}]",
+                      tab1.id, tab2.id)));
+  EXPECT_EQ(TabActivityState::kPausedByAgent,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kReading,
+            service->GetTabActivityState(tab2.handle));
+
+  // Explicit `'working'` transitions tab1 back from paused and omitting tab2
+  // clears its read override.
+  EXPECT_EQ("ok", set_tab_states(base::StringPrintf(
+                      "'c1', [{tabId: %d, state: 'working'}]", tab1.id)));
+  EXPECT_EQ(TabActivityState::kWorking,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+
+  // Write-permitted tabs may also report `'reading'`, and passing `[]` resets
+  // overrides back to defaults (tab1 -> kWorking, tab2 -> kIdle).
+  EXPECT_EQ("ok", set_tab_states(base::StringPrintf(
+                      "'c1', [{tabId: %d, state: 'reading'}]", tab1.id)));
+  EXPECT_EQ(TabActivityState::kReading,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+
+  EXPECT_EQ("ok", set_tab_states("'c1', []"));
+  EXPECT_EQ(TabActivityState::kWorking,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+
+  // `'needs_human_input'` is permitted on both write and read-only tabs.
+  EXPECT_EQ("ok", set_tab_states(base::StringPrintf(
+                      "'c1', [{tabId: %d, state: 'needs_human_input'}, "
+                      "{tabId: %d, state: 'needs_human_input'}]",
+                      tab1.id, tab2.id)));
+  EXPECT_EQ(TabActivityState::kNeedsHumanInput,
+            service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kNeedsHumanInput,
+            service->GetTabActivityState(tab2.handle));
+
+  // `stopTask()` rejects unpermitted `doneTabs` without stopping the task,
+  // marks inactive permitted tabs (`tab1`) as `kDone`, skips the currently
+  // active tab (`tab2`), and leaves `setTabStates()` unavailable once stopped.
+  EXPECT_EQ(
+      base::StringPrintf("Tab does not have read permission: %d.", tab3.id),
+      CallAgentFunction(extension->id(), "stopTask",
+                        base::StringPrintf("'c1', {doneTabs: [%d]}", tab3.id)));
+  EXPECT_EQ(TabActivityState::kNeedsHumanInput,
+            service->GetTabActivityState(tab1.handle));
+
+  ASSERT_EQ("ok",
+            CallAgentFunction(extension->id(), "stopTask",
+                              base::StringPrintf("'c1', {doneTabs: [%d, %d]}",
+                                                 tab1.id, tab2.id)));
+  EXPECT_EQ(TabActivityState::kDone, service->GetTabActivityState(tab1.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+  EXPECT_EQ("Conversation has no active task: c1.",
+            set_tab_states(base::StringPrintf(
+                "'c1', [{tabId: %d, state: 'needs_human_input'}]", tab1.id)));
+}
+
+// Tests that `chrome.agent.setTabStates()` rejects invalid inputs, missing
+// tasks or permissions, and duplicate/unknown/incognito/DevTools tab IDs.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, SetTabStatesRejectsInvalidInput) {
+  const Extension* extension = LoadAgentExtension({.allow_in_incognito = true});
+  ASSERT_TRUE(extension);
+
+  ASSERT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'active', title: 'Active', status: 'ongoing', lastActivityTime: 0},
+    {id: 'with_task', title: 'With Task', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+
+  content::WebContents* tab_contents = GetActiveWebContents();
+  const TabInfo tab = GetTabInfo(tab_contents);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  service->SetAutoApprovePermissions(true);
+  ASSERT_EQ("ok", CallAgentFunction(
+                      extension->id(), "startTask",
+                      base::StringPrintf(
+                          "'with_task', {title: 'Stop check', permissions: "
+                          "{allowedReadTabs: [%d]}}",
+                          tab.id)));
+
+  content::WebContents* incognito_contents =
+      PlatformOpenURLOffTheRecord(profile(), GURL("about:blank"));
+  ASSERT_NE(nullptr, incognito_contents);
+  const int incognito_tab_id = ExtensionTabUtil::GetTabId(incognito_contents);
+  ASSERT_NE(api::tabs::TAB_ID_NONE, incognito_tab_id);
+
+  auto set_tab_states = [&](const std::string& args_js) {
+    return CallAgentFunction(extension->id(), "setTabStates", args_js);
+  };
+
+  const struct {
+    const char* name;
+    std::string args_js;
+    std::string expected_error;
+  } cases[] = {
+      {"empty conversation ID", "'', []", "ID must not be empty."},
+      {"over-limit conversation ID", "'a'.repeat(257), []",
+       "ID is limited to 256 characters."},
+      {"unknown conversation ID", "'missing', []",
+       "Conversation not found: missing."},
+      {"too many tab states",
+       base::StringPrintf(
+           "'active', Array.from({length: 101}, () => ({tabId: %d, state: "
+           "'reading'}))",
+           tab.id),
+       "Too many tab states: maximum is 100."},
+      {"unknown tab ID", "'active', [{tabId: 999999, state: 'reading'}]",
+       "No tab with id: 999999."},
+      {"incognito tab ID",
+       base::StringPrintf("'active', [{tabId: %d, state: 'reading'}]",
+                          incognito_tab_id),
+       base::StringPrintf("No tab with id: %d.", incognito_tab_id)},
+      {"duplicate tab ID",
+       base::StringPrintf(
+           "'active', [{tabId: %d, state: 'reading'}, {tabId: %d, state: "
+           "'working'}]",
+           tab.id, tab.id),
+       base::StringPrintf("Duplicate tab ID: %d.", tab.id)},
+      {"empty list without active task", "'active', []",
+       "Conversation has no active task: active."},
+  };
+
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(test_case.name);
+    EXPECT_EQ(test_case.expected_error, set_tab_states(test_case.args_js));
+  }
+
+#if !BUILDFLAG(IS_ANDROID)
+  // An undocked DevTools window has a TabInterface in the regular profile, but
+  // is not visible to the tabs API and must be rejected. Guarded off Android
+  // where `OpenDevToolsWindowSync()` attaches `DevToolsActivity` asynchronously
+  // via Intent.
+  {
+    DevToolsWindow* devtools_window =
+        DevToolsWindowTesting::OpenDevToolsWindowSync(tab_contents,
+                                                      /*is_docked=*/false);
+    ASSERT_NE(nullptr, devtools_window);
+    base::ScopedClosureRunner close_devtools(base::BindOnce(
+        &DevToolsWindowTesting::CloseDevToolsWindowSync, devtools_window));
+    content::WebContents* devtools_contents =
+        DevToolsWindowTesting::Get(devtools_window)->main_web_contents();
+    ASSERT_NE(nullptr, devtools_contents);
+    const int devtools_tab_id = ExtensionTabUtil::GetTabId(devtools_contents);
+    ASSERT_NE(api::tabs::TAB_ID_NONE, devtools_tab_id);
+
+    const std::string expected_devtools_error =
+        base::StringPrintf("No tab with id: %d.", devtools_tab_id);
+    EXPECT_EQ(
+        expected_devtools_error,
+        set_tab_states(base::StringPrintf(
+            "'active', [{tabId: %d, state: 'reading'}]", devtools_tab_id)));
+    EXPECT_EQ(
+        expected_devtools_error,
+        CallAgentFunction(
+            extension->id(), "startTask",
+            base::StringPrintf("'active', {title: 'DevTools', permissions: "
+                               "{allowedReadTabs: [%d]}}",
+                               devtools_tab_id)));
+    EXPECT_EQ(
+        expected_devtools_error,
+        CallAgentFunction(extension->id(), "stopTask",
+                          base::StringPrintf("'with_task', {doneTabs: [%d]}",
+                                             devtools_tab_id)));
+    EXPECT_TRUE(service->GetAgent(extension->id())
+                    ->conversations[1]
+                    .active_task.has_value());
+  }
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+  // Reading and needs_human_input require read or write permission,
+  // working/paused require write permission, errors report the first offending
+  // tab ID in caller-supplied order, and failures are atomic without mutating
+  // state.
+  const TabInfo tab2 = OpenTab();
+  ASSERT_LT(tab.handle, tab2.handle);
+
+  ASSERT_EQ(
+      "ok",
+      CallAgentFunction(
+          extension->id(), "startTask",
+          base::StringPrintf(
+              "'active', {title: 'Read only', permissions: {allowedReadTabs: "
+              "[%d]}}",
+              tab.id)));
+  EXPECT_EQ(
+      base::StringPrintf("Tab does not have write permission: %d.", tab.id),
+      set_tab_states(base::StringPrintf(
+          "'active', [{tabId: %d, state: 'working'}]", tab.id)));
+  EXPECT_EQ(
+      base::StringPrintf("Tab does not have read permission: %d.", tab2.id),
+      set_tab_states(base::StringPrintf(
+          "'active', [{tabId: %d, state: 'needs_human_input'}]", tab2.id)));
+  // Multi-tab batch in reverse handle order reports the first offending tab in
+  // caller order, and a valid `'reading'` entry before an unauthorized entry
+  // fails atomically without mutating state.
+  EXPECT_EQ(
+      base::StringPrintf("Tab does not have read permission: %d.", tab2.id),
+      set_tab_states(base::StringPrintf(
+          "'active', [{tabId: %d, state: 'reading'}, {tabId: %d, state: "
+          "'paused'}]",
+          tab2.id, tab.id)));
+  EXPECT_EQ(
+      base::StringPrintf("Tab does not have write permission: %d.", tab2.id),
+      set_tab_states(base::StringPrintf(
+          "'active', [{tabId: %d, state: 'reading'}, {tabId: %d, state: "
+          "'paused'}]",
+          tab.id, tab2.id)));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab.handle));
+  EXPECT_EQ(TabActivityState::kIdle, service->GetTabActivityState(tab2.handle));
+
+  // `stopTask()` validates `doneTabs` length and tab IDs without stopping the
+  // active task on failure.
+  EXPECT_EQ("Too many done tabs: maximum is 100.",
+            CallAgentFunction(
+                extension->id(), "stopTask",
+                base::StringPrintf(
+                    "'active', {doneTabs: Array.from({length: 101}, () => %d)}",
+                    tab.id)));
+  EXPECT_EQ("No tab with id: 999999.",
+            CallAgentFunction(extension->id(), "stopTask",
+                              "'active', {doneTabs: [999999]}"));
+  EXPECT_EQ(base::StringPrintf("No tab with id: %d.", incognito_tab_id),
+            CallAgentFunction(extension->id(), "stopTask",
+                              base::StringPrintf("'active', {doneTabs: [%d]}",
+                                                 incognito_tab_id)));
+  EXPECT_TRUE(service->GetAgent(extension->id())
+                  ->conversations[0]
+                  .active_task.has_value());
+}
+
+#if !BUILDFLAG(IS_ANDROID)
+// Tests end-to-end `chrome.agent` pane transitions (`cobrowse` -> `tab` ->
+// `cobrowse` -> `hidden` -> `closed`), `setPaneConversation()`, conversation
+// pruning, and verifying that the exact same live document and JS state survive
+// every transition.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, PaneLifecyclePreservesLiveDocumentState) {
+  const TabInfo base_tab = OpenTab();
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Pane Lifecycle Agent",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                     "<!doctype html><script src=\"panel.js\"></script>");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.js"), R"(
+    const instanceToken = crypto.randomUUID();
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'ping') {
+        chrome.agent.getCurrentPane().then((pane) => {
+          sendResponse({instanceToken, pane});
+        });
+        return true;
+      }
+    });
+    chrome.runtime.sendMessage({type: 'panel_ready', instanceToken});
+  )");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), R"(
+    const readyResolvers = [];
+    const queuedChanges = [];
+    const changeWaiters = [];
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'panel_ready' && readyResolvers.length > 0) {
+        readyResolvers.shift()(msg.instanceToken);
+      }
+    });
+    chrome.agent.onPanePresentationChanged.addListener((change) => {
+      if (changeWaiters.length > 0) {
+        changeWaiters.shift()(change);
+      } else {
+        queuedChanges.push(change);
+      }
+    });
+    globalThis.waitForPanelReady = () =>
+      new Promise((resolve) => readyResolvers.push(resolve));
+    globalThis.nextChange = () => {
+      if (queuedChanges.length > 0) {
+        return Promise.resolve(queuedChanges.shift());
+      }
+      return new Promise((resolve) => changeWaiters.push(resolve));
+    };
+  )");
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  const std::string script = base::StringPrintf(
+      R"(
+        (async () => {
+          try {
+            // Service worker is not a pane.
+            const swPane = await chrome.agent.getCurrentPane();
+            if (swPane !== null) {
+              throw new Error('Expected null from service worker');
+            }
+
+            await chrome.agent.setConversations([
+              {
+                id: 'conv-1',
+                title: 'Conv 1',
+                status: 'ongoing',
+                lastActivityTime: 1000,
+              },
+              {
+                id: 'conv-2',
+                title: 'Conv 2',
+                status: 'ongoing',
+                lastActivityTime: 2000,
+              },
+            ]);
+
+            // Unregistered conversation IDs are rejected on createPane().
+            let rejectedUnknown = false;
+            try {
+              await chrome.agent.createPane({
+                url: 'panel.html',
+                mode: 'hidden',
+                conversationId: 'missing',
+              });
+            } catch (e) {
+              rejectedUnknown = true;
+            }
+            if (!rejectedUnknown) {
+              throw new Error('Expected unknown conversationId to fail');
+            }
+
+            const readyPromise = waitForPanelReady();
+            const created = await chrome.agent.createPane({
+              url: 'panel.html',
+              mode: 'cobrowse',
+              targetTabs: [%d],
+              conversationId: 'conv-1',
+            });
+            if (created.mode !== 'cobrowse' ||
+                created.targetTabs.length !== 1 ||
+                created.targetTabs[0] !== %d ||
+                created.conversationId !== 'conv-1') {
+              throw new Error('Unexpected created pane: ' +
+                              JSON.stringify(created));
+            }
+            const token = await readyPromise;
+
+            // Inside the pane document, getCurrentPane() resolves to itself.
+            const ping1 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping1.instanceToken !== token ||
+                !ping1.pane || ping1.pane.paneId !== created.paneId ||
+                ping1.pane.mode !== 'cobrowse' ||
+                ping1.pane.conversationId !== 'conv-1') {
+              throw new Error('Unexpected ping1: ' + JSON.stringify(ping1));
+            }
+
+            // Switch conversation via setPaneConversation(), reject unknown
+            // conversation, clear it, and verify pruning on setConversations().
+            const switched = await chrome.agent.setPaneConversation(
+                created.paneId, 'conv-2');
+            if (switched.conversationId !== 'conv-2') {
+              throw new Error('Unexpected switched: ' +
+                              JSON.stringify(switched));
+            }
+            let rejectedSetUnknown = false;
+            try {
+              await chrome.agent.setPaneConversation(created.paneId, 'missing');
+            } catch (e) {
+              rejectedSetUnknown = true;
+            }
+            if (!rejectedSetUnknown) {
+              throw new Error('Expected setPaneConversation(missing) to fail');
+            }
+            const cleared =
+                await chrome.agent.setPaneConversation(created.paneId);
+            if (cleared.conversationId !== undefined) {
+              throw new Error('Expected cleared conversationId: ' +
+                              JSON.stringify(cleared));
+            }
+            await chrome.agent.setPaneConversation(created.paneId, 'conv-1');
+            await chrome.agent.setConversations([
+              {
+                id: 'conv-2',
+                title: 'Conv 2',
+                status: 'ongoing',
+                lastActivityTime: 2000,
+              },
+            ]);
+            const afterPrune = await chrome.agent.getPanes();
+            if (afterPrune.length !== 1 ||
+                afterPrune[0].conversationId !== undefined) {
+              throw new Error('Expected pruned conversationId: ' +
+                              JSON.stringify(afterPrune));
+            }
+
+            // Promote to full tab without reload.
+            const tabChangePromise = nextChange();
+            const asTab = await chrome.agent.showAsTab(created.paneId,
+                                                       {active: true});
+            if (asTab.paneId !== created.paneId || asTab.mode !== 'tab' ||
+                typeof asTab.tabId !== 'number' ||
+                asTab.targetTabs.length !== 0) {
+              throw new Error('Unexpected asTab: ' + JSON.stringify(asTab));
+            }
+            const ping2 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping2.instanceToken !== token ||
+                !ping2.pane || ping2.pane.mode !== 'tab') {
+              throw new Error('Document reloaded on showAsTab: ' +
+                              JSON.stringify(ping2));
+            }
+            const tabChange = await tabChangePromise;
+            if (tabChange.previousMode !== 'cobrowse' ||
+                tabChange.newMode !== 'tab' ||
+                tabChange.reason !== 'api') {
+              throw new Error('Unexpected tabChange: ' +
+                              JSON.stringify(tabChange));
+            }
+
+            // Dock back to cobrowse without reload.
+            const dockChangePromise = nextChange();
+            const docked = await chrome.agent.bindToTabs(created.paneId, [%d]);
+            if (docked.mode !== 'cobrowse' || docked.tabId !== undefined ||
+                docked.targetTabs[0] !== %d) {
+              throw new Error('Unexpected docked: ' + JSON.stringify(docked));
+            }
+            const dockChange = await dockChangePromise;
+            if (dockChange.previousMode !== 'tab' ||
+                dockChange.newMode !== 'cobrowse') {
+              throw new Error('Unexpected dockChange: ' +
+                              JSON.stringify(dockChange));
+            }
+            const ping3 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping3.instanceToken !== token ||
+                !ping3.pane || ping3.pane.mode !== 'cobrowse') {
+              throw new Error('Document reloaded on dock: ' +
+                              JSON.stringify(ping3));
+            }
+
+            // Hide without destroying the live document.
+            const hideChangePromise = nextChange();
+            const hidden = await chrome.agent.bindToTabs(created.paneId, []);
+            if (hidden.mode !== 'hidden' || hidden.windowId !== undefined) {
+              throw new Error('Unexpected hidden: ' + JSON.stringify(hidden));
+            }
+            await hideChangePromise;
+            const hiddenList = await chrome.agent.getPanes({mode: 'hidden'});
+            if (hiddenList.length !== 1 ||
+                hiddenList[0].paneId !== created.paneId) {
+              throw new Error('Unexpected hiddenList: ' +
+                              JSON.stringify(hiddenList));
+            }
+            const ping4 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping4.instanceToken !== token ||
+                !ping4.pane || ping4.pane.mode !== 'hidden') {
+              throw new Error('Document lost while hidden: ' +
+                              JSON.stringify(ping4));
+            }
+
+            // Close the pane.
+            const closeChangePromise = nextChange();
+            await chrome.agent.closePane(created.paneId);
+            const afterClose = await chrome.agent.getPanes();
+            if (afterClose.length !== 0) {
+              throw new Error('Expected no panes after close');
+            }
+            const closeChange = await closeChangePromise;
+            if (closeChange.newMode !== 'closed' ||
+                closeChange.reason !== 'api') {
+              throw new Error('Unexpected closeChange: ' +
+                              JSON.stringify(closeChange));
+            }
+
+            chrome.test.sendScriptResult('ok');
+          } catch (error) {
+            chrome.test.sendScriptResult(error.message || String(error));
+          }
+        })();
+      )",
+      base_tab.id, base_tab.id, base_tab.id, base_tab.id);
+
+  EXPECT_EQ("ok", ExecuteScriptInBackgroundPage(extension->id(), script));
+}
+
+// Tests claiming an existing extension tab via `chrome.agent.createPaneFromTab`
+// and displacing its binding when another pane binds to the same target tab.
+IN_PROC_BROWSER_TEST_F(AgentApiTest,
+                       PaneCreatePaneFromTabAndBindingDisplacement) {
+  const TabInfo base_tab = OpenTab();
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "Claim Pane Agent",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                     "<!doctype html><script src=\"panel.js\"></script>");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.js"), R"(
+    const instanceToken = crypto.randomUUID();
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'ping') {
+        chrome.agent.getCurrentPane().then((pane) => {
+          sendResponse({instanceToken, pane});
+        });
+        return true;
+      }
+    });
+    chrome.runtime.sendMessage({type: 'panel_ready', instanceToken});
+  )");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), R"(
+    const readyResolvers = [];
+    const queuedChanges = [];
+    const changeWaiters = [];
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'panel_ready' && readyResolvers.length > 0) {
+        readyResolvers.shift()(msg.instanceToken);
+      }
+    });
+    chrome.agent.onPanePresentationChanged.addListener((change) => {
+      if (changeWaiters.length > 0) {
+        changeWaiters.shift()(change);
+      } else {
+        queuedChanges.push(change);
+      }
+    });
+    globalThis.waitForPanelReady = () =>
+      new Promise((resolve) => readyResolvers.push(resolve));
+    globalThis.nextChange = () => {
+      if (queuedChanges.length > 0) {
+        return Promise.resolve(queuedChanges.shift());
+      }
+      return new Promise((resolve) => changeWaiters.push(resolve));
+    };
+  )");
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  const std::string script = base::StringPrintf(
+      R"(
+        (async () => {
+          try {
+            await chrome.agent.setConversations([
+              {
+                id: 'conv-claimed',
+                title: 'Claimed Conv',
+                status: 'ongoing',
+                lastActivityTime: 1000,
+              },
+            ]);
+
+            const readyPromise = waitForPanelReady();
+            const tab = await chrome.tabs.create({
+              url: chrome.runtime.getURL('panel.html'),
+              active: false,
+            });
+            const token = await readyPromise;
+
+            const claimed = await chrome.agent.createPaneFromTab(tab.id, {
+              targetTabs: [%d],
+              conversationId: 'conv-claimed',
+            });
+            if (claimed.mode !== 'cobrowse' ||
+                claimed.conversationId !== 'conv-claimed' ||
+                claimed.targetTabs[0] !== %d) {
+              throw new Error('Unexpected claimed: ' + JSON.stringify(claimed));
+            }
+            const ping = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping.instanceToken !== token ||
+                !ping.pane || ping.pane.paneId !== claimed.paneId ||
+                ping.pane.conversationId !== 'conv-claimed') {
+              throw new Error('Document reloaded on createPaneFromTab: ' +
+                              JSON.stringify(ping));
+            }
+
+            // Creating a second pane bound to the same tab displaces the first.
+            const displacedPromise = nextChange();
+            const replacement = await chrome.agent.createPane({
+              url: 'panel.html',
+              mode: 'cobrowse',
+              targetTabs: [%d],
+            });
+            const displaced = await displacedPromise;
+            if (displaced.paneId !== claimed.paneId ||
+                displaced.reason !== 'binding_replaced' ||
+                displaced.newMode !== 'hidden') {
+              throw new Error('Unexpected displacement: ' +
+                              JSON.stringify(displaced));
+            }
+
+            await chrome.agent.closePane(claimed.paneId);
+            await chrome.agent.closePane(replacement.paneId);
+            chrome.test.sendScriptResult('ok');
+          } catch (error) {
+            chrome.test.sendScriptResult(error.message || String(error));
+          }
+        })();
+      )",
+      base_tab.id, base_tab.id, base_tab.id);
+
+  EXPECT_EQ("ok", ExecuteScriptInBackgroundPage(extension->id(), script));
+}
+
+// Tests floating `pip` pane creation with `pipBounds`, `chrome.agent.showAsPip`
+// transitions without reloading, refocus/resize no-op events, and bounds
+// validation.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, PaneShowAsPipAndBounds) {
+  const TabInfo base_tab = OpenTab();
+
+  TestExtensionDir test_dir;
+  test_dir.WriteManifest(R"({
+    "name": "PiP Pane Agent",
+    "manifest_version": 3,
+    "version": "0.1",
+    "background": {"service_worker": "background.js"},
+    "agent": {}
+  })");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.html"),
+                     "<!doctype html><script src=\"panel.js\"></script>");
+  test_dir.WriteFile(FILE_PATH_LITERAL("panel.js"), R"(
+    const instanceToken = crypto.randomUUID();
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'ping') {
+        chrome.agent.getCurrentPane().then((pane) => {
+          sendResponse({instanceToken, pane});
+        });
+        return true;
+      }
+    });
+    chrome.runtime.sendMessage({type: 'panel_ready', instanceToken});
+  )");
+  test_dir.WriteFile(FILE_PATH_LITERAL("background.js"), R"(
+    const readyResolvers = [];
+    const queuedChanges = [];
+    const changeWaiters = [];
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'panel_ready' && readyResolvers.length > 0) {
+        readyResolvers.shift()(msg.instanceToken);
+      }
+    });
+    chrome.agent.onPanePresentationChanged.addListener((change) => {
+      if (changeWaiters.length > 0) {
+        changeWaiters.shift()(change);
+      } else {
+        queuedChanges.push(change);
+      }
+    });
+    globalThis.waitForPanelReady = () =>
+      new Promise((resolve) => readyResolvers.push(resolve));
+    globalThis.nextChange = () => {
+      if (queuedChanges.length > 0) {
+        return Promise.resolve(queuedChanges.shift());
+      }
+      return new Promise((resolve) => changeWaiters.push(resolve));
+    };
+  )");
+
+  const Extension* extension = LoadExtension(test_dir.UnpackedPath());
+  ASSERT_TRUE(extension);
+
+  const std::string script = base::StringPrintf(
+      R"(
+        (async () => {
+          const expectRejects = async (promise, expectedSubstring) => {
+            try {
+              await promise;
+            } catch (e) {
+              const msg = e.message || String(e);
+              if (!msg.includes(expectedSubstring)) {
+                throw new Error('Unexpected error: ' + msg);
+              }
+              return;
+            }
+            throw new Error('Expected rejection containing: ' +
+                            expectedSubstring);
+          };
+
+          try {
+            // Invalid bounds on createPane and unknown pane on showAsPip.
+            await expectRejects(
+                chrome.agent.createPane({
+                  url: 'panel.html',
+                  mode: 'pip',
+                  pipBounds: {width: 0, height: 300},
+                }),
+                'positive');
+            await expectRejects(
+                chrome.agent.createPane({
+                  url: 'panel.html',
+                  mode: 'pip',
+                  pipBounds: {left: 100, width: 300, height: 300},
+                }),
+                'together');
+            await expectRejects(
+                chrome.agent.createPane({
+                  url: 'panel.html',
+                  mode: 'pip',
+                  pipBounds: {
+                    left: 2147483647,
+                    top: 100,
+                    width: 320,
+                    height: 360,
+                  },
+                }),
+                'range');
+            await expectRejects(chrome.agent.showAsPip('missing'), 'not found');
+
+            // Create directly in `pip` mode with explicit `pipBounds` strictly
+            // smaller than default 400x640 so we can verify bounds wiring.
+            const readyPromise = waitForPanelReady();
+            const created = await chrome.agent.createPane({
+              url: 'panel.html',
+              mode: 'pip',
+              pipBounds: {left: 120, top: 120, width: 280, height: 300},
+            });
+            if (created.mode !== 'pip' ||
+                typeof created.windowId !== 'number' ||
+                created.tabId !== undefined ||
+                created.targetTabs.length !== 0) {
+              throw new Error('Unexpected created: ' + JSON.stringify(created));
+            }
+            const initialWin = await chrome.windows.get(created.windowId);
+            if (initialWin.width < 280 || initialWin.width >= 400 ||
+                initialWin.height <= 300 || initialWin.height >= 480) {
+              throw new Error('pipBounds not applied: ' +
+                              JSON.stringify(initialWin));
+            }
+            const token = await readyPromise;
+            const ping1 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping1.instanceToken !== token || !ping1.pane ||
+                ping1.pane.paneId !== created.paneId ||
+                ping1.pane.mode !== 'pip') {
+              throw new Error('Unexpected ping1: ' + JSON.stringify(ping1));
+            }
+            const pipList = await chrome.agent.getPanes({mode: 'pip'});
+            if (pipList.length !== 1 || pipList[0].paneId !== created.paneId) {
+              throw new Error('Unexpected pipList: ' + JSON.stringify(pipList));
+            }
+
+            // Invalid bounds on showAsPip are rejected.
+            await expectRejects(
+                chrome.agent.showAsPip(created.paneId, {
+                  bounds: {width: 300, height: -10},
+                }),
+                'positive');
+            await expectRejects(
+                chrome.agent.showAsPip(created.paneId, {
+                  bounds: {top: 100, width: 300, height: 300},
+                }),
+                'together');
+
+            // Calling showAsPip on an already-`pip` pane resizes/focuses
+            // without reloading or creating a new window.
+            const resized = await chrome.agent.showAsPip(created.paneId, {
+              bounds: {width: 340, height: 380},
+            });
+            if (resized.mode !== 'pip' ||
+                resized.windowId !== created.windowId) {
+              throw new Error('Unexpected resized: ' + JSON.stringify(resized));
+            }
+            const resizedWin = await chrome.windows.get(created.windowId);
+            if (resizedWin.width <= initialWin.width ||
+                resizedWin.height <= initialWin.height) {
+              throw new Error('showAsPip bounds did not resize window: ' +
+                              JSON.stringify({initialWin, resizedWin}));
+            }
+
+            // Dock `pip` -> `cobrowse`, then pop back out via `showAsPip()`.
+            const dockPromise = nextChange();
+            const docked = await chrome.agent.bindToTabs(created.paneId, [%d]);
+            if (docked.mode !== 'cobrowse' || docked.targetTabs[0] !== %d) {
+              throw new Error('Unexpected docked: ' + JSON.stringify(docked));
+            }
+            const dockChange = await dockPromise;
+            if (dockChange.previousMode !== 'pip' ||
+                dockChange.newMode !== 'cobrowse') {
+              throw new Error('Unexpected dockChange: ' +
+                              JSON.stringify(dockChange));
+            }
+
+            const repopPromise = nextChange();
+            const repopped = await chrome.agent.showAsPip(created.paneId, {
+              bounds: {left: 140, top: 140, width: 320, height: 360},
+            });
+            if (repopped.mode !== 'pip' ||
+                typeof repopped.windowId !== 'number') {
+              throw new Error('Unexpected repopped: ' +
+                              JSON.stringify(repopped));
+            }
+            const repopChange = await repopPromise;
+            if (repopChange.previousMode !== 'cobrowse' ||
+                repopChange.newMode !== 'pip' ||
+                repopChange.reason !== 'api') {
+              throw new Error('Unexpected repopChange: ' +
+                              JSON.stringify(repopChange));
+            }
+
+            // Promote `pip` -> `tab`, then pop back `tab` -> `pip`.
+            const tabPromise = nextChange();
+            const asTab = await chrome.agent.showAsTab(created.paneId,
+                                                       {active: true});
+            if (asTab.mode !== 'tab' || typeof asTab.tabId !== 'number') {
+              throw new Error('Unexpected asTab: ' + JSON.stringify(asTab));
+            }
+            const tabChange = await tabPromise;
+            if (tabChange.previousMode !== 'pip' ||
+                tabChange.newMode !== 'tab') {
+              throw new Error('Unexpected tabChange: ' +
+                              JSON.stringify(tabChange));
+            }
+
+            const fromTabPromise = nextChange();
+            const fromTab = await chrome.agent.showAsPip(created.paneId);
+            if (fromTab.mode !== 'pip' || fromTab.tabId !== undefined) {
+              throw new Error('Unexpected fromTab: ' + JSON.stringify(fromTab));
+            }
+            const fromTabChange = await fromTabPromise;
+            if (fromTabChange.previousMode !== 'tab' ||
+                fromTabChange.newMode !== 'pip') {
+              throw new Error('Unexpected fromTabChange: ' +
+                              JSON.stringify(fromTabChange));
+            }
+
+            // Confirm the live document never reloaded across all transitions.
+            const ping2 = await chrome.runtime.sendMessage({type: 'ping'});
+            if (ping2.instanceToken !== token || !ping2.pane ||
+                ping2.pane.mode !== 'pip') {
+              throw new Error('Document reloaded across PiP transitions: ' +
+                              JSON.stringify(ping2));
+            }
+
+            const closePromise = nextChange();
+            await chrome.agent.closePane(created.paneId);
+            const closeChange = await closePromise;
+            if (closeChange.previousMode !== 'pip' ||
+                closeChange.newMode !== 'closed') {
+              throw new Error('Unexpected closeChange: ' +
+                              JSON.stringify(closeChange));
+            }
+            if (queuedChanges.length !== 0) {
+              throw new Error('Unexpected extra changes: ' +
+                              JSON.stringify(queuedChanges));
+            }
+
+            chrome.test.sendScriptResult('ok');
+          } catch (error) {
+            chrome.test.sendScriptResult(error.message || String(error));
+          }
+        })();
+      )",
+      base_tab.id, base_tab.id);
+
+  EXPECT_EQ("ok", ExecuteScriptInBackgroundPage(extension->id(), script));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+// Tests that `chrome.agent.getTaskAllowedOrigins()` returns allowed origins
+// across task, settings, agent, and enterprise sources while excluding
+// always-disallowed origins.
+IN_PROC_BROWSER_TEST_F(AgentApiTest, GetTaskAllowedOriginsReportsSources) {
+  const Extension* extension = LoadAgentExtension();
+  ASSERT_TRUE(extension);
+
+  AgentService* service = AgentServiceFactory::GetForProfile(profile());
+  ASSERT_NE(nullptr, service);
+  PrefService* prefs = profile()->GetPrefs();
+  ASSERT_NE(nullptr, prefs);
+
+  service->SetAutoApprovePermissions(true);
+  ASSERT_TRUE(agents::prefs::AddAlwaysAllowedOrigin(
+      prefs, url::Origin::Create(GURL("https://settings-user.example"))));
+  ASSERT_TRUE(agents::prefs::AddAlwaysDisallowedOrigin(
+      prefs, url::Origin::Create(GURL("https://blocked.example"))));
+  service->SetEnterprisePolicyAllowedOriginsForTesting(
+      {url::Origin::Create(GURL("https://policy.example"))});
+
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "setConversations", R"([
+    {id: 'c1', title: 'Task conv', status: 'ongoing', lastActivityTime: 0}
+  ])"));
+  EXPECT_EQ("ok", CallAgentFunction(extension->id(), "startTask", R"(
+    'c1', {
+      title: 'Browse',
+      permissions: {
+        allowedOrigins: [
+          'https://auto-chrome.example',
+          'https://blocked.example'
+        ]
+      }
+    }
+  )"));
+  // Turn off auto-approve so profile always-disallowed filtering applies.
+  service->SetAutoApprovePermissions(false);
+  ASSERT_TRUE(service->GrantTaskOriginPermission(
+      extension->id(), "c1",
+      url::Origin::Create(GURL("https://self-critic.example")),
+      agents::OriginPermissionSource::kAgent));
+
+  const base::Value result = ExecuteScriptInBackgroundPage(extension->id(), R"(
+    (async () => {
+      try {
+        const origins = await chrome.agent.getTaskAllowedOrigins('c1');
+        chrome.test.sendScriptResult(
+            origins.map(entry => `${entry.origin}=${entry.grantedBy}`)
+                .join(','));
+      } catch (error) {
+        chrome.test.sendScriptResult('error:' + (error.message || error));
+      }
+    })();
+  )");
+
+  EXPECT_EQ(
+      "https://auto-chrome.example=chrome,"
+      "https://policy.example=enterprise_policy,"
+      "https://self-critic.example=agent,"
+      "https://settings-user.example=user",
+      result);
+}
+
 // Runs `chrome.agent` function tests with `features::kAgents` disabled while
 // `extensions_features::kApiAgent` remains enabled.
 class AgentApiWithoutAgentsFeatureTest : public AgentApiTest {
@@ -1144,11 +2148,39 @@ IN_PROC_BROWSER_TEST_F(AgentApiWithoutAgentsFeatureTest,
   EXPECT_EQ(
       "Agents are not available.",
       CallAgentFunction(extension->id(), "setTaskPermissions", "'c1', {}"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "getTaskAllowedOrigins", "'c1'"));
   EXPECT_EQ("Agents are not available.",
             CallAgentFunction(extension->id(), "stopTask", "'c1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "setTabStates", "'c1', []"));
   EXPECT_EQ(
       "Agents are not available.",
       CallAgentFunction(extension->id(), "attachSession", "'session-1', 'c1'"));
+#if !BUILDFLAG(IS_ANDROID)
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "createPane",
+                              "{url: 'panel.html', mode: 'hidden'}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "createPaneFromTab",
+                              "1, {targetTabs: [2]}"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "bindToTabs", "'p1', []"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "showAsTab", "'p1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "showAsPip", "'p1'"));
+  EXPECT_EQ(
+      "Agents are not available.",
+      CallAgentFunction(extension->id(), "setPaneConversation", "'p1', 'c1'"));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "getPanes", ""));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "getCurrentPane", ""));
+  EXPECT_EQ("Agents are not available.",
+            CallAgentFunction(extension->id(), "closePane", "'p1'"));
+#endif  // !BUILDFLAG(IS_ANDROID)
 }
 
 }  // namespace extensions

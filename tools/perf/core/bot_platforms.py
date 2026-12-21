@@ -581,19 +581,6 @@ def _speedometer3_no_field_trials_crossbench(
   )
 
 
-@_register("speedometer3-turbolev.crossbench")
-def _speedometer3_turbolev_crossbench(
-  estimated_runtime: int = 60, flags: tuple[str, ...] = ()
-):
-  flags += ("--js-flags=--turbolev",)
-  return CrossbenchConfig(
-    "speedometer3-turbolev.crossbench",
-    "speedometer_3",
-    estimated_runtime=estimated_runtime,
-    flags=flags,
-  )
-
-
 @_register("speedometer3-turbolev_future.crossbench")
 def _speedometer3_turbolev_future_crossbench(
   estimated_runtime: int = 60, flags: tuple[str, ...] = ()
@@ -638,7 +625,7 @@ def _speedometer_main_all_crossbench(
 def _browser_startup_crossbench(
   estimated_runtime: int = 60, flags: tuple[str, ...] = ()
 ):
-  """Browser startup benchmark for InitialWebUI vs Baseline."""
+  """Browser startup benchmark with InitialWebUI features enabled."""
   # We cannot use --browser-config here because it conflicts with the
   # --browser flag automatically added by the Chromium test runner.
   # `--extra-browser-args` is additive across shard and job args, so passing a
@@ -653,25 +640,52 @@ def _browser_startup_crossbench(
   )
 
 
+@_register('browser_startup_baseline.crossbench')
+def _browser_startup_baseline_crossbench(
+  estimated_runtime: int = 60, flags: tuple[str, ...] = ()
+):
+  """Browser startup baseline benchmark with InitialWebUI features disabled."""
+  # See note in _browser_startup_crossbench.
+  return CrossbenchConfig(
+    'browser_startup_baseline.crossbench',
+    'browser-startup',
+    estimated_runtime=estimated_runtime,
+    flags=('--extra-browser-args=--initial-webui-features=disabled', *flags),
+    repeat=10,
+  )
+
+
 # TODO(crbug.com/458578081): Remove once StartupOptimizationsStudy launches or
 # folds into default browser startup.
 @_register('browser_startup_optimization.crossbench')
 def _browser_startup_optimization_crossbench(
   estimated_runtime: int = 60, flags: tuple[str, ...] = ()
 ):
-  """Browser startup benchmark with StartupOptimizationsStudy flags enabled."""
-  # NOTE: Keep in sync with the Desktop StartupOptimizationsStudy Finch study.
+  """Browser startup benchmark with WebUIReloadButtonStudy startup flags."""
+  # NOTE: Keep in sync with the startup subset of WebUIReloadButtonStudy.
   # When updating this list, also update the matching
   # browser_startup_optimization.crossbench entries in
   # tools/perf/core/shard_maps/{linux-r350,mac-m1-pro,win-10}-perf_map.json;
   # tools/perf/generate_perf_sharding.py validate enforces parity.
   STARTUP_OPTIMIZATION_FEATURES = (
+    "ContentStartupOptimizations,"
     "DeferBackgroundTabLoadsWhileVisiblePageLoads,"
+    "GpuPersistentCacheAsyncInitialize,"
     "GtkCacheNavButtonIcons,"
     "GtkPrefetchNavButtonIcons,"
     "InitialWebUIChromeOptimizations,"
+    "InitialWebUIWithoutSpellCheckForNtp,"
+    "InitialWebUIWithoutTranslateForNtp,"
+    "LazyKeyedServiceInstantiation,"
+    "MacPumpTasksBeforeFinishLaunching,"
     "OptimizeVariationsIpc,"
+    "PrioritizeCompositorTaskRunnerOnStartup,"
+    "PrioritizeResizeTaskRunnerOnStartup,"
     "PrioritizeWebUINavigationURLLoader,"
+    "SkipRedundantInitialDwmFrameExtension,"
+    "TopSitesUserBlockingInit,"
+    "WebUIBundledCodeCache,"
+    "WebUIBundledCodeCacheForNewTabPage,"
     "WebUISyncDataPipeWrite"
   )
   return CrossbenchConfig(
@@ -844,19 +858,6 @@ def _jetstream_main_crossbench(
   )
 
 
-@_register('jetstream3-turbolev.crossbench')
-def _jetstream3_turbolev_crossbench(
-  estimated_runtime: int = 180, flags: tuple[str, ...] = ()
-):
-  flags += ('--js-flags=--turbolev',)
-  return CrossbenchConfig(
-    'jetstream3-turbolev.crossbench',
-    'jetstream_3',
-    estimated_runtime=estimated_runtime,
-    flags=flags,
-  )
-
-
 @_register('jetstream3-turbolev_future.crossbench')
 def _jetstream3_turbolev_future_crossbench(
   estimated_runtime: int = 180, flags: tuple[str, ...] = ()
@@ -1018,13 +1019,13 @@ def _devtools_frontend_crossbench(
   )
 
 
-@_register('blink-ai.crossbench')
-def _crossbench_blink_ai(
+@_register('chiaperf.crossbench')
+def _crossbench_chiaperf(
   estimated_runtime: int = 300, flags: tuple[str, ...] = ()
 ):
   return CrossbenchConfig(
-    'blink-ai.crossbench',
-    'blink-ai',
+    'chiaperf.crossbench',
+    'chiaperf',
     estimated_runtime=estimated_runtime,
     stories=('language_model',),
     flags=flags,
@@ -1033,14 +1034,14 @@ def _crossbench_blink_ai(
 
 
 # TODO(crbug.com/582419288): Remove after defaulting to Gemma 4.
-@_register('blink-ai-v4.crossbench')
-def _crossbench_blink_ai_v4(
+@_register('chiaperf-v4.crossbench')
+def _crossbench_chiaperf_v4(
   estimated_runtime: int = 300, flags: tuple[str, ...] = ()
 ):
   flags += ('--model=v4',)
   return CrossbenchConfig(
-    'blink-ai-v4.crossbench',
-    'blink-ai',
+    'chiaperf-v4.crossbench',
+    'chiaperf',
     estimated_runtime=estimated_runtime,
     stories=('language_model',),
     flags=flags,
@@ -1083,8 +1084,8 @@ PLATFORM_INFO = {
     'is_fyi': False,
   },
   # Uses the shared chrome.tests.intelligence pool and is reserved exclusively
-  # for blink-ai.crossbench. Do not schedule other benchmarks on this bot.
-  # TODO(crbug.com/582419288): Remove blink-ai-v4.crossbench after defaulting
+  # for chiaperf.crossbench. Do not schedule other benchmarks on this bot.
+  # TODO(crbug.com/582419288): Remove chiaperf-v4.crossbench after defaulting
   # to Gemma 4.
   'linux-rtx4070-perf': {
     'description': 'Ubuntu-24.04, NVIDIA GeForce RTX 4070',
@@ -1092,7 +1093,7 @@ PLATFORM_INFO = {
     'platform_os': 'linux',
     'is_fyi': False,
     'allowed_benchmarks': frozenset(
-      {'blink-ai.crossbench', 'blink-ai-v4.crossbench'}
+      {'chiaperf.crossbench', 'chiaperf-v4.crossbench'}
     ),
   },
   'linux-nvidia-dgx-spark-arm-perf': {

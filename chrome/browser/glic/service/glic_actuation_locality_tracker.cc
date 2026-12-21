@@ -18,6 +18,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/notreached.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -109,22 +110,17 @@ ActiveTaskMap GetActiveTasksForProfile(Profile* profile) {
 
 std::optional<std::string> GetGeminiConversationId(
     const actor::TaskSourceInfo& source_info) {
-  if (!source_info.conversation.has_value()) {
-    // TODO(crbug.com/589839707): Remove once tasks are created via the
-    // actuation transport and set `conversation` instead.
-    if (source_info.type == actor::TaskSourceInfo::Client::kGlic &&
-        source_info.id.has_value() && !source_info.id->empty()) {
-      return *source_info.id;
-    }
+  if (!source_info.conversation) {
     return std::nullopt;
   }
-
-  if (source_info.conversation->provider ==
-          actor::TaskSourceInfo::Conversation::Provider::kGemini &&
-      !source_info.conversation->id.empty()) {
-    return source_info.conversation->id;
+  switch (source_info.conversation->provider) {
+    case actor::TaskSourceInfo::Conversation::Provider::kGemini:
+      if (!source_info.conversation->id.empty()) {
+        return source_info.conversation->id;
+      }
+      return std::nullopt;
   }
-  return std::nullopt;
+  NOTREACHED();
 }
 
 tabs::TabInterface* FindActiveGeminiActuationTab(

@@ -148,12 +148,11 @@ enum class EmbedderType {
 //
 // This is derived by `Host` rather than reported to it. The client is ready
 // exactly when `mojom::WebClientState` says it has come up, so `kReady` and
-// the web client state machine cannot disagree in either direction. Whoever
-// hosts the client -- chrome://glic, or the GlicNoWebview overlay -- supplies
-// only the one bit the browser cannot see for itself: whether a client that is
-// not up yet is still loading or has failed. This lets browser-side code wait
-// on the client without knowing which host is in use, or anything about its
-// internal state machine.
+// the web client state machine cannot disagree in either direction.
+// `GlicWebContentsManagerImpl` supplies only the one bit the browser cannot see
+// for itself: whether a client that is not up yet is still loading or has
+// failed. This lets browser-side code wait on the client without knowing
+// anything about its internal state machine.
 //
 // Responsiveness is a separate axis: a client that is up but unresponsive
 // (`WebClientState::kUnresponsive`) is still `kReady` here, because it can
@@ -196,14 +195,7 @@ enum class GuestState {
 // failures that prevent the client from reaching a usable state; errors raised
 // by a client that is already running are a separate concept.
 //
-// This describes the *cause* of a failure, not the panel that was shown. The
-// same causes exist whether the client is hosted in a <webview> by
-// chrome://glic or rendered directly by the GlicNoWebview overlay, so the
-// browser can be the single source of truth for recording them in both worlds.
-// The host page reports its cause over mojo as mojom::ClientLoadErrorReason
-// and GlicPageHandler translates it into this enum; the overlay reports this
-// enum directly. A cause with no webview analogue therefore needs no mojom
-// change.
+// This describes the *cause* of a failure, not the panel that was shown.
 //
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
@@ -258,14 +250,12 @@ enum class ClientLoadErrorReason {
   // The web client loaded but reported a fatal error.
   kClientError = 10,
 
-  // Timeouts when waiting for the web client to connect or become ready.
-  // In the webview world, these are owned by the chrome://glic host page.
-  // In the no-webview world, GlicWebContentsManagerImpl owns the load
-  // timeout.
+  // Timeouts when waiting for the web client to connect or become ready, owned
+  // by `GlicWebContentsManagerImpl`.
 
-  // The host page or manager gave up waiting for the web client to connect
-  // before a guest navigation started (or when no more specific timeout stage
-  // applies). Before M160, also covered all guest load timeouts.
+  // Timed out while waiting for the web client to connect before a guest
+  // navigation started (or when no more specific timeout stage applies). Before
+  // M160, also covered all guest load timeouts.
   kClientLoadTimeout = 11,
 
   // A warmed client never became ready after the panel was shown.
@@ -314,9 +304,8 @@ enum class ClientLoadErrorReason {
   // The guest renderer process was terminated due to a code integrity failure.
   kGuestProcessIntegrityFailure = 22,
 
-  // More specific client load timeout stages in NoWebview mode (see
-  // kClientLoadTimeout), reported as kClientLoadTimeout before M160 (and in
-  // legacy webview mode).
+  // More specific client load timeout stages (see kClientLoadTimeout), reported
+  // as kClientLoadTimeout before M160.
 
   // Timed out while a guest primary-main-frame navigation was still in
   // progress (started, not yet committed or finished).
@@ -339,10 +328,9 @@ enum class ClientLoadErrorReason {
   // notice telling them about it is shown instead of the client.
   kProviderSwitchNotice = 27,
 
-  // More specific blocked guest navigation targets in NoWebview mode (see
-  // kGuestOriginBlocked), reported as kGuestOriginBlocked before M160 (and in
-  // legacy webview mode). kGuestOriginBlocked itself now only covers blocked
-  // HTTP(S) navigations to third-party origins.
+  // More specific blocked guest navigation targets (see kGuestOriginBlocked),
+  // reported as kGuestOriginBlocked before M160. kGuestOriginBlocked itself now
+  // only covers blocked HTTP(S) navigations to third-party origins.
 
   // The blocked navigation targeted the configured guest origin itself, which
   // the PrivilegedWebContents policy rejected (for example a non-HTTPS guest
@@ -372,6 +360,48 @@ enum class ClientLoadErrorReason {
 };
 // LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_handler.cc:ClientLoadErrorReasonToDiagnosticString)
 
+// Coarse category of a blocked Google-associated domain when a guest navigation
+// fails with ClientLoadErrorReason::kGuestOriginBlockedGoogleDomain. Identifies
+// which Google host family was rejected by IsGuestOriginAllowed() without
+// recording URLs or hostnames.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(BlockedGoogleDomain)
+enum class BlockedGoogleDomain {
+  // Any Google-associated domain that does not match a specific bucket below.
+  kOther = 0,
+  // Regional Google Accounts or cross-domain Gaia auth hops (e.g.
+  // accounts.google.<ccTLD>, accounts.youtube.com).
+  kAccounts = 1,
+  // Consent or Google Data Sharing redirects (e.g. consent.google.*,
+  // consent.youtube.com, gds.google.com).
+  kConsentOrDataSharing = 2,
+  // Account, activity, family, or subscription pages (e.g.
+  // myaccount.google.com, myactivity.google.com, families.google.com,
+  // one.google.com, payments.google.com, pay.google.com).
+  kAccountOrBilling = 3,
+  // Help, policy, or safety links (e.g. support.google.com,
+  // policies.google.com, safety.google).
+  kSupportOrPolicies = 4,
+  // Known Gemini Enterprise production or pre-production host that differs from
+  // the profile's configured guest origin (e.g. a cross-host redirect to
+  // enterprise.gemini.google.com or business.gemini.google).
+  kGeminiEnterpriseHost = 5,
+  // A BYOID Workforce Auth Portal host (e.g. auth.cloud.google,
+  // auth.business.gemini.google) not paired with the configured guest URL.
+  kWorkforceAuthPortal = 6,
+  // Regional or non-www.google.com Google Search / /sorry/ hosts (e.g.
+  // www.google.<ccTLD>, google.<tld>, ipv4.google.com, ipv6.google.com).
+  kGoogleSearchOrSorry = 7,
+  // Other Google Cloud, Workspace, or Gemini .google hosts (e.g.
+  // *.cloud.google, console.cloud.google.com, workspace.google.com,
+  // docs.google.com, drive.google.com, mail.google.com, admin.google.com,
+  // gemini.google).
+  kCloudOrWorkspace = 8,
+  kMaxValue = kCloudOrWorkspace,
+};
+// LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredBlockedGoogleDomain)
+
 // Why a Glic instance was removed. Invocations still running on the instance
 // fail with the matching GlicInvokeError::kInstanceDestroyed* value.
 enum class InstanceRemovalReason {
@@ -393,6 +423,30 @@ enum class InstanceRemovalReason {
   // The profile is shutting down.
   kShutdown,
 };
+
+// Why a Glic instance was hibernated.
+// LINT.IfChange(GlicHibernationReason)
+enum class GlicHibernationReason {
+  // Opening or waking an instance would exceed the awake instance limit, or
+  // a memory release without memory pressure.
+  kAwakeLimit,
+  // Memory pressure below critical (when stateful memory pressure is enabled,
+  // which lowers the awake instance limit).
+  kModeratePressure,
+  // Critical memory pressure.
+  kCriticalPressure,
+  // The instance stayed inactive for the 23-hour inactivity timeout.
+  kInactivity,
+  // The web client stayed disconnected (e.g. load failure, error, or
+  // disconnect) while hidden until the hibernation timer expired.
+  kDisconnectedClient,
+  // Entered locked fullscreen mode.
+  kLockedFullscreen,
+  // The instance had no bound UI embedders until the embedderless hibernation
+  // grace period expired.
+  kEmbedderless,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/histograms.xml:GlicHibernationReason)
 
 }  // namespace glic
 

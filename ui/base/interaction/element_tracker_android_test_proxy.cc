@@ -10,6 +10,7 @@
 
 #include "base/check.h"
 #include "base/containers/map_util.h"
+#include "base/functional/callback_helpers.h"
 
 namespace ui::test {
 
@@ -65,6 +66,18 @@ gfx::Rect ElementTrackerAndroidTestProxy::GetScreenBounds(
       screen_bounds_,
       std::make_pair(native_identifier, std::string(secondary_identifier)));
   return found ? *found : gfx::Rect();
+}
+
+base::ScopedClosureRunner
+ElementTrackerAndroidTestProxy::ForceElementVisibilityForTesting(
+    ui::ElementIdentifier id) {
+  return base::ScopedClosureRunner();
+}
+
+bool ElementTrackerAndroidTestProxy::ClickElementForTesting(
+    ui::ElementIdentifier native_identifier,
+    std::string_view secondary_identifier) {
+  return false;
 }
 
 }  // namespace ui::test

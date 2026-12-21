@@ -32,7 +32,6 @@ class VIEWS_EXPORT RadioButton : public Checkbox {
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override;
   bool IsGroupFocusTraversable() const override;
   void OnFocus() override;
-  void OnThemeChanged() override;
 
   // Overridden from Button:
   void RequestFocusFromEvent() override;
@@ -40,7 +39,6 @@ class VIEWS_EXPORT RadioButton : public Checkbox {
 
   // Overridden from LabelButton:
   gfx::ImageSkia GetImage(ButtonState for_state) const override;
-  ui::NativeTheme::Part GetThemePart() const override;
 
   // Overridden from Checkbox:
   void SetChecked(bool checked) override;

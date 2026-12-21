@@ -47,6 +47,85 @@ found in the LICENSE file.
     <div id="problems" class="problems"></div>
   </section>
 
+  <section id="timeline-card" class="card">
+    <div class="card-header">
+      <h2>Timeline</h2>
+      <span class="spacer"></span>
+      <div class="timeline-controls" role="toolbar"
+          aria-label="Timeline controls">
+        <button id="pan-left" title="Show earlier" aria-label="Show earlier"><span class="icon" aria-hidden="true">◀&#xFE0E;</span></button>
+        <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+        <span id="zoom-label" class="hint" aria-live="polite"></span>
+        <button id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="pan-right" title="Show later" aria-label="Show later"><span class="icon" aria-hidden="true">▶&#xFE0E;</span></button>
+        <button id="zoom-fit" title="Show the whole session">Fit</button>
+        <button id="live-toggle" title="Stop following the present">Pause</button>
+      </div>
+    </div>
+    <p class="card-description">Zoom and pan with the buttons, drag sideways,
+      or use the scrollbar under the plot (it also takes the arrow, Page
+      Up/Down, Home and End keys). Click the mic lane to play what was sent
+      from that point.</p>
+    <canvas id="timeline" role="img"
+        aria-label="Timeline of the session. The Events list below has the main events as text."></canvas>
+    <div id="timeline-scrollbar" class="timeline-scrollbar" role="scrollbar"
+        tabindex="0" aria-controls="timeline" aria-orientation="horizontal"
+        aria-label="Visible time range" aria-valuemin="0">
+      <div id="timeline-thumb" class="thumb"></div>
+    </div>
+    <div id="tooltip" class="tooltip" hidden></div>
+  </section>
+
+  <div class="columns">
+    <section id="turns-card" class="card">
+      <div class="card-header">
+        <h2>Turns</h2>
+      </div>
+      <div id="turns-empty" class="empty-message">No turns yet.</div>
+      <div class="table-scroll">
+        <table id="turns" hidden>
+          <thead>
+            <tr>
+              <th>#</th><th>Status</th><th>Speech end</th>
+              <th>First transcript</th><th>First audio</th><th>Playback</th>
+              <th>Tools</th><th>Problems</th><th>Audio</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="transcript-card" class="card">
+      <div class="card-header">
+        <h2>Transcript</h2>
+      </div>
+      <div id="transcript-empty" class="empty-message">Nothing said yet.</div>
+      <div id="transcript" class="transcript" hidden></div>
+    </section>
+  </div>
+
+  <section id="tool-calls-card" class="card">
+    <div class="card-header">
+      <h2>Tool calls</h2>
+    </div>
+    <p class="card-description">Traced from the server's request through the
+      actor to the effect on the tab and the model's follow-up. Click a row for
+      details.</p>
+    <div id="tool-calls-empty" class="empty-message">No tool calls yet.</div>
+    <div class="table-scroll">
+      <table id="tool-calls" hidden>
+        <thead>
+          <tr>
+            <th>#</th><th>Time</th><th>Tool</th><th>Arguments</th>
+            <th>Target</th><th>Result</th><th>Effect</th><th>Took</th>
+            <th>Model</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
   <section id="events-card" class="card">
     <div class="card-header">
       <h2>Events</h2>

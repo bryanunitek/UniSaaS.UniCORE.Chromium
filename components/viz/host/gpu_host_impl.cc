@@ -9,6 +9,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/process/process_handle.h"
 #include "base/strings/strcat.h"
@@ -60,8 +61,8 @@ class FontRenderParams {
   void Set(const gfx::FontRenderParams& params) {
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     params_ = params;
-    if (gpu_host_impl_) {
-      gpu_host_impl_->MaybeSendFontRenderParams();
+    if (GpuHostImpl* host = std::exchange(gpu_host_impl_, nullptr)) {
+      host->MaybeSendFontRenderParams();
     }
   }
 
@@ -70,9 +71,16 @@ class FontRenderParams {
     return params_;
   }
 
-  void SetGpuHostImpl(GpuHostImpl* gpu_host_impl) {
+  void SetPendingGpuHost(GpuHostImpl* gpu_host_impl) {
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     gpu_host_impl_ = gpu_host_impl;
+  }
+
+  void ClearPendingGpuHost(GpuHostImpl* gpu_host_impl) {
+    DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+    if (gpu_host_impl_ == gpu_host_impl) {
+      gpu_host_impl_ = nullptr;
+    }
   }
 
  private:
@@ -83,8 +91,10 @@ class FontRenderParams {
   ~FontRenderParams() { NOTREACHED(); }
 
   THREAD_CHECKER(thread_checker_);
-  std::optional<gfx::FontRenderParams> params_;
-  raw_ptr<GpuHostImpl> gpu_host_impl_ = nullptr;
+  std::optional<gfx::FontRenderParams> params_
+      GUARDED_BY_CONTEXT(thread_checker_);
+  raw_ptr<GpuHostImpl> gpu_host_impl_ GUARDED_BY_CONTEXT(thread_checker_) =
+      nullptr;
 };
 
 FontRenderParams& GetFontRenderParams() {
@@ -194,9 +204,11 @@ GpuHostImpl::GpuHostImpl(Delegate* delegate,
                               std::move(gpu_service_params));
   MaybeSendFontRenderParams();
 
-  // The persistent cache is not used by the GPU process for info collection.
-  // Avoid loading the cache files multiple times.
-  if (!params_.info_collection_gpu_process) {
+  // The persistent cache is not used by the GPU process for info collection or
+  // when the GPU shader disk cache is disabled. Avoid loading the cache files
+  // multiple times or creating unused files on disk.
+  if (!params_.info_collection_gpu_process &&
+      !params_.disable_gpu_shader_disk_cache) {
     InitPersistentCache();
   }
 
@@ -207,7 +219,7 @@ GpuHostImpl::GpuHostImpl(Delegate* delegate,
 
 GpuHostImpl::~GpuHostImpl() {
   ClearPersistentCaches(false);
-  GetFontRenderParams().SetGpuHostImpl(nullptr);
+  GetFontRenderParams().ClearPendingGpuHost(this);
   SendOutstandingReplies();
 }
 
@@ -803,7 +815,7 @@ void GpuHostImpl::MaybeSendFontRenderParams() {
     viz_main_->SetRenderParams(params->subpixel_rendering,
                                params->text_contrast, params->text_gamma);
   } else {
-    GetFontRenderParams().SetGpuHostImpl(this);
+    GetFontRenderParams().SetPendingGpuHost(this);
   }
 }
 

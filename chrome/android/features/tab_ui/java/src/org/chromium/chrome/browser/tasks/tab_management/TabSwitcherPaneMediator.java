@@ -16,7 +16,6 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import org.chromium.base.Callback;
-import org.chromium.base.Token;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.LazyOneshotSupplier;
@@ -61,23 +60,6 @@ public class TabSwitcherPaneMediator
             ObservableSuppliers.createNonNull(false);
     private final SettableNonNullObservableSupplier<Boolean> mIsDialogVisibleSupplier =
             ObservableSuppliers.createNonNull(false);
-    private final TabActionListener mTabGridDialogOpener =
-            new TabActionListener() {
-                @Override
-                public void run(View view, int tabId, @Nullable MotionEventInfo triggeringMotion) {
-                    Tab tab = assumeNonNull(mTabModelSupplier.get()).getTabById(tabId);
-                    openTabGroupDialog(
-                            tab != null ? TabGroupId.toOptionalToken(tab.getTabGroupId()) : null,
-                            /* shouldScroll= */ false);
-                    RecordUserAction.record("TabGridDialog.ExpandedFromSwitcher");
-                }
-
-                @Override
-                public void run(
-                        View view, String syncId, @Nullable MotionEventInfo triggeringMotion) {
-                    // Intentional no-op.
-                }
-            };
     private final Callback<TabModel> mOnTabModelChanged =
             new ValueChangedCallback<>(this::onTabModelChanged);
     private final Callback<Boolean> mOnDialogShowingOrAnimatingCallback =
@@ -152,7 +134,7 @@ public class TabSwitcherPaneMediator
          *
          * @param tabGroupId The ID of the tab group to look up.
          */
-        int getIndexFromTabGroupId(Token tabGroupId);
+        int getIndexFromTabGroupId(TabGroupId tabGroupId);
     }
 
     private final Context mContext;
@@ -330,9 +312,19 @@ public class TabSwitcherPaneMediator
     }
 
     @Override
-    public @Nullable TabActionListener onTabGroupClicked(Tab tab) {
-        if (!ableToOpenDialog(tab)) return null;
-        return mTabGridDialogOpener;
+    public @Nullable TabActionListener onTabGroupClicked(TabGroupId tabGroupId) {
+        return new TabActionListener() {
+            @Override
+            public void run(View view, int tabId, @Nullable MotionEventInfo triggeringMotion) {
+                openTabGroupDialog(tabGroupId, /* shouldScroll= */ false);
+                RecordUserAction.record("TabGridDialog.ExpandedFromSwitcher");
+            }
+
+            @Override
+            public void run(View view, String syncId, @Nullable MotionEventInfo triggeringMotion) {
+                // Intentional no-op.
+            }
+        };
     }
 
     @Override
@@ -371,7 +363,7 @@ public class TabSwitcherPaneMediator
      *
      * @param tabGroupId The group ID of the tab group to scroll to.
      */
-    public void scrollToTabGroup(Token tabGroupId) {
+    public void scrollToTabGroup(TabGroupId tabGroupId) {
         int index = mTabIndexLookup.getIndexFromTabGroupId(tabGroupId);
         if (index == TabModel.INVALID_TAB_INDEX) return;
 
@@ -453,26 +445,18 @@ public class TabSwitcherPaneMediator
                 TabListContainerProperties.IS_TABLET_OR_LANDSCAPE, isTabletOrLandscape);
     }
 
-    private boolean ableToOpenDialog(Tab tab) {
-        TabModel tabModel = mTabModelSupplier.get();
-        assumeNonNull(tabModel);
-        return tabModel.isIncognito() == tab.isIncognito() && tabModel.isTabInTabGroup(tab);
-    }
-
     /**
      * Opens the tab group dialog for the given tab group ID.
      *
      * @param tabGroupId The tab group ID of the group to show.
      * @param shouldScroll Whether to scroll to the group's card before opening the dialog.
      */
-    public void openTabGroupDialog(@Nullable Token tabGroupId, boolean shouldScroll) {
-        List<Tab> tabsInGroup =
-                assumeNonNull(mTabModelSupplier.get())
-                        .getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+    public void openTabGroupDialog(TabGroupId tabGroupId, boolean shouldScroll) {
+        List<Tab> tabsInGroup = assumeNonNull(mTabModelSupplier.get()).getTabsInGroup(tabGroupId);
         if (tabsInGroup.isEmpty()) {
             tabsInGroup = null;
         } else if (shouldScroll) {
-            scrollToTabGroup(assumeNonNull(tabGroupId));
+            scrollToTabGroup(tabGroupId);
         }
         assumeNonNull(mTabGridDialogControllerSupplier.get()).resetWithListOfTabs(tabsInGroup);
     }

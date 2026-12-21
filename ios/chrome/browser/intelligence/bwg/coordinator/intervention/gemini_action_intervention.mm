@@ -5,9 +5,11 @@
 #import "ios/chrome/browser/intelligence/bwg/coordinator/intervention/gemini_action_intervention.h"
 
 #import "base/check.h"
-#import "base/check_op.h"
+#import "base/notreached.h"
 #import "base/strings/sys_string_conversions.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
+#import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data_builders.h"
+#import "ios/chrome/browser/intelligence/bwg/coordinator/intervention/gemini_intervention+subclassing.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ui/base/l10n/l10n_util.h"
@@ -17,12 +19,6 @@ namespace {
 // Point size of the SF symbols of the prompt items.
 constexpr CGFloat kIconSize = 16.0;
 
-// TODO(crbug.com/573515833): Localize the strings.
-// Title of the intervention card shown while the user paused the task.
-NSString* const kTaskPausedCardTitle = @"Task paused";
-// Label of the intervention button resuming the task paused by the user.
-NSString* const kResumeTaskButtonText = @"Resume task";
-
 }  // namespace
 
 @implementation GeminiActionIntervention {
@@ -31,6 +27,11 @@ NSString* const kResumeTaskButtonText = @"Resume task";
   // Entry of `_pendingItem` once started, removed if the intervention stops
   // unanswered, `nil` once answered.
   ActuationWorklogEntry* _pendingEntry;
+  // Item appended when answered, or `nil` to show the title of the tapped
+  // button as the user's response.
+  ActuationWorklogItem* _answerItem;
+  // Action of `_data` also offered by the minimized header, if any.
+  ActuationInterventionAction* _headerAction;
   GeminiInterventionActionHandler _handler;
 }
 
@@ -48,33 +49,49 @@ NSString* const kResumeTaskButtonText = @"Resume task";
   return self;
 }
 
-- (instancetype)initCardWithTitle:(NSString*)title
-                         subtitle:(NSString*)subtitle
-                       buttonText:(NSString*)buttonText
-                       completion:(ProceduralBlock)completion {
-  CHECK(completion);
-  ActuationInterventionAction* action = [[ActuationInterventionAction alloc]
-      initWithIdentifier:InterventionActionIdentifier::kContinue
-                   title:buttonText];
-  ActuationInterventionData* data =
-      [ActuationInterventionData cardItemWithTitle:title
-                                          subtitle:subtitle
-                                            action:action];
+- (instancetype)initTaskPausedWithResumeHandler:(ProceduralBlock)resumeHandler
+                                     endHandler:(ProceduralBlock)endHandler {
+  CHECK(resumeHandler);
+  CHECK(endHandler);
+  // TODO(crbug.com/578069792): Show the input plate to send a message.
+  ActuationInterventionAction* resumeAction =
+      [[ActuationInterventionAction alloc]
+          initWithIdentifier:InterventionActionIdentifier::kContinue
+                       title:l10n_util::GetNSString(
+                                 IDS_IOS_ACTOR_WORKLOG_RESUME_TASK_BUTTON)
+                  shortTitle:l10n_util::GetNSString(
+                                 IDS_IOS_ACTOR_HEADER_RESUME_BUTTON)
+                        icon:nil];
+  ActuationInterventionAction* endAction = [[ActuationInterventionAction alloc]
+      initWithIdentifier:InterventionActionIdentifier::kEndTask
+                   title:l10n_util::GetNSString(
+                             IDS_IOS_ACTOR_WORKLOG_END_TASK_BUTTON)];
+  ActuationInterventionData* data = [ActuationInterventionData
+      rowItemWithActions:@[ resumeAction, endAction ]];
   GeminiInterventionActionHandler handler =
       ^(InterventionActionIdentifier actionIdentifier) {
-        CHECK_EQ(actionIdentifier, InterventionActionIdentifier::kContinue);
-        completion();
+        switch (actionIdentifier) {
+          case InterventionActionIdentifier::kContinue:
+            resumeHandler();
+            return;
+          case InterventionActionIdentifier::kEndTask:
+            endHandler();
+            return;
+          default:
+            NOTREACHED();
+        }
       };
-  return [self initWithData:data pendingItem:nil handler:handler];
-}
-
-- (instancetype)initTaskPausedCardWithTaskTitle:(NSString*)taskTitle
-                                  resumeHandler:(ProceduralBlock)resumeHandler {
-  // TODO(crbug.com/578069792): Show the input plate to send a message.
-  return [self initCardWithTitle:kTaskPausedCardTitle
-                        subtitle:taskTitle
-                      buttonText:kResumeTaskButtonText
-                      completion:resumeHandler];
+  // The pause and resume show as task progress rather than as a prompt and
+  // the user's response.
+  self = [self initWithData:data
+                pendingItem:ActuationWorklogItemForTaskPaused()
+                    handler:handler];
+  if (self) {
+    _answerItem = ActuationWorklogItemForTaskContinues();
+    // The minimized header hides the row, so it offers resuming directly.
+    _headerAction = resumeAction;
+  }
+  return self;
 }
 
 - (instancetype)
@@ -120,34 +137,44 @@ NSString* const kResumeTaskButtonText = @"Resume task";
   return _data;
 }
 
-- (void)startWithEntries:(NSMutableArray<ActuationWorklogEntry*>*)entries {
-  [super startWithEntries:entries];
-  if (!_pendingItem) {
-    return;
-  }
-  // Like the other intervention entries, the pending entry has no tool chip.
-  _pendingEntry = [[ActuationWorklogEntry alloc] initWithItem:_pendingItem
-                                                         chip:nil];
-  [self.entries addObject:_pendingEntry];
+- (ActuationInterventionAction*)headerAction {
+  return _headerAction;
 }
 
 - (ProceduralBlock)handleAction:(ActuationInterventionAction*)action {
-  // Answered, so the pending entry stays in the worklog.
-  _pendingEntry = nil;
   GeminiInterventionActionHandler handler = _handler;
   InterventionActionIdentifier identifier = action.identifier;
+  // Like the close button, ending the task keeps the intervention pending until
+  // the task stops, which removes the pending entry when the task ended item is
+  // appended.
+  if (identifier == InterventionActionIdentifier::kEndTask) {
+    handler(identifier);
+    return nil;
+  }
+  // Answered, so the pending entry stays in the worklog.
+  _pendingEntry = nil;
+  ActuationWorklogItem* answerItem =
+      _answerItem ?: ActuationWorklogItemForUserResponse(action.title);
+  [self appendEntryWithItem:answerItem];
   return ^{
     handler(identifier);
   };
 }
 
-- (void)stop {
+#pragma mark - GeminiIntervention (Subclassing)
+
+- (void)didStart {
+  if (_pendingItem) {
+    _pendingEntry = [self appendEntryWithItem:_pendingItem];
+  }
+}
+
+- (void)willStop {
   // Only removed if unanswered, as answering clears `_pendingEntry`.
   if (_pendingEntry) {
-    [self.entries removeObjectIdenticalTo:_pendingEntry];
+    [self removeEntry:_pendingEntry];
     _pendingEntry = nil;
   }
-  [super stop];
 }
 
 @end

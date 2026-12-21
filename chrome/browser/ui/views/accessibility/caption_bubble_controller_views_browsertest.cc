@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
@@ -367,9 +368,9 @@ class CaptionBubbleControllerViewsTest
     return controller_ && controller_->IsWidgetVisibleForTesting();
   }
 
-  bool HasMediaFoundationError() {
+  bool HasUnsupportedRendererError() {
     return controller_ &&
-           controller_->caption_bubble_->HasMediaFoundationError();
+           controller_->caption_bubble_->HasUnsupportedRendererError();
   }
 
   void SetTargetLanguage(std::string language_code) {
@@ -447,14 +448,15 @@ class CaptionBubbleControllerViewsTest
             [](CaptionBubbleErrorType error_type, bool checked) {}));
   }
 
-  void OnMediaFoundationError() {
-    OnMediaFoundationError(GetCaptionBubbleContext());
+  void OnUnsupportedRendererError() {
+    OnUnsupportedRendererError(GetCaptionBubbleContext());
   }
 
-  void OnMediaFoundationError(CaptionBubbleContext* caption_bubble_context) {
+  void OnUnsupportedRendererError(
+      CaptionBubbleContext* caption_bubble_context) {
     GetController()->OnError(
         caption_bubble_context,
-        CaptionBubbleErrorType::kMediaFoundationRendererUnsupported,
+        CaptionBubbleErrorType::kExternalAudioRendererUnsupported,
         base::RepeatingClosure(),
         base::BindRepeating(
             [](CaptionBubbleErrorType error_type, bool checked) {}));
@@ -992,8 +994,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
                        UpdateCaptionStyleTextColor) {
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kLiveTranslateEnabled,
                                                   true);
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "en");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("en"));
   browser()->GetProfile()->GetPrefs()->SetString(
       prefs::kLiveCaptionLanguageCode, "fr");
 
@@ -1598,8 +1601,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, LiveTranslateLabel) {
 
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kLiveTranslateEnabled,
                                                   false);
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "en");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("en"));
   browser()->GetProfile()->GetPrefs()->SetString(
       prefs::kLiveCaptionLanguageCode, "en");
 
@@ -1821,8 +1825,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, HeaderView) {
   EXPECT_EQ(u"English", source_language_button->GetText());
 
   // Enable Live Translate.
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "en");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("en"));
   browser()->GetProfile()->GetPrefs()->SetString(
       prefs::kLiveCaptionLanguageCode, "fr");
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kLiveTranslateEnabled,
@@ -1881,8 +1886,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
 IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, LabelTextDirection) {
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kLiveTranslateEnabled,
                                                   true);
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "en");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("en"));
   browser()->GetProfile()->GetPrefs()->SetString(
       prefs::kLiveCaptionLanguageCode, "fr");
 
@@ -1895,8 +1901,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, LabelTextDirection) {
   EXPECT_EQ(gfx::HorizontalAlignment::ALIGN_LEFT,
             GetLabel()->GetHorizontalAlignment());
 
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "he");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("he"));
   OnPartialTranscription("Sloths can sleep for up to 20 hours a day.");
   EXPECT_EQ(gfx::HorizontalAlignment::ALIGN_RIGHT,
             GetLabel()->GetHorizontalAlignment());
@@ -1905,8 +1912,9 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, LabelTextDirection) {
 IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, TranslateSynonyms) {
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kLiveTranslateEnabled,
                                                   true);
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "en");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("en"));
   browser()->GetProfile()->GetPrefs()->SetString(
       prefs::kLiveCaptionLanguageCode, "fr");
 
@@ -1922,31 +1930,39 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, TranslateSynonyms) {
   auto* target_language_label = GetTargetLanguageLabel();
   ASSERT_EQ(u"English", target_language_label->GetText());
 
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "he");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("he"));
   ASSERT_EQ(u"Hebrew", target_language_label->GetText());
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "kok");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("kok"));
   ASSERT_EQ(u"Konkani", target_language_label->GetText());
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "jv");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("jv"));
   ASSERT_EQ(u"Javanese", target_language_label->GetText());
-  browser()->GetProfile()->GetPrefs()->SetString(
-      prefs::kLiveTranslateTargetLanguageCode, "fil");
+  browser()->GetProfile()->GetPrefs()->SetLanguageTag(
+      prefs::kLiveTranslateTargetLanguageCode,
+      base::i18n::GetKnownLanguageTag("fil"));
   ASSERT_EQ(u"Filipino", target_language_label->GetText());
 
   SetTargetLanguage("iw");
-  ASSERT_EQ("he", browser()->GetProfile()->GetPrefs()->GetString(
-                      prefs::kLiveTranslateTargetLanguageCode));
+  ASSERT_EQ(base::i18n::GetKnownLanguageTag("he"),
+            browser()->GetProfile()->GetPrefs()->GetLanguageTag(
+                prefs::kLiveTranslateTargetLanguageCode));
   SetTargetLanguage("gom");
-  ASSERT_EQ("kok", browser()->GetProfile()->GetPrefs()->GetString(
-                       prefs::kLiveTranslateTargetLanguageCode));
+  ASSERT_EQ(base::i18n::GetKnownLanguageTag("kok"),
+            browser()->GetProfile()->GetPrefs()->GetLanguageTag(
+                prefs::kLiveTranslateTargetLanguageCode));
   SetTargetLanguage("jw");
-  ASSERT_EQ("jv", browser()->GetProfile()->GetPrefs()->GetString(
-                      prefs::kLiveTranslateTargetLanguageCode));
+  ASSERT_EQ(base::i18n::GetKnownLanguageTag("jv"),
+            browser()->GetProfile()->GetPrefs()->GetLanguageTag(
+                prefs::kLiveTranslateTargetLanguageCode));
   SetTargetLanguage("tl");
-  ASSERT_EQ("fil", browser()->GetProfile()->GetPrefs()->GetString(
-                       prefs::kLiveTranslateTargetLanguageCode));
+  ASSERT_EQ(base::i18n::GetKnownLanguageTag("fil"),
+            browser()->GetProfile()->GetPrefs()->GetLanguageTag(
+                prefs::kLiveTranslateTargetLanguageCode));
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)

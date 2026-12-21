@@ -102,6 +102,9 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ScreenId.ERROR_SCREEN;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ScreenId.HOME_SCREEN;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ScreenId.PROGRESS_SCREEN;
+import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ScreenId.TABBED_HOME_SCREEN;
+import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.TABBED_HEADER_LOGO_DRAWABLE_ID;
+import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.TABBED_HEADER_TITLE_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.TermsLabelProperties.ALL_TERMS_LABEL_KEYS;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.TermsLabelProperties.TERMS_LABEL_TEXT_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.TosFooterProperties.LEGAL_MESSAGE_LINES;
@@ -119,6 +122,7 @@ import android.text.style.StyleSpan;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewGroup.MarginLayoutParams;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -524,6 +528,45 @@ public class TouchToFillPaymentMethodViewTest {
 
     @Test
     @MediumTest
+    public void testUsesBuiltInHandlebar() {
+        assertTrue(mTouchToFillPaymentMethodView.showHandlebar());
+
+        View contentView = mTouchToFillPaymentMethodView.getContentView();
+        assertEquals(R.id.touch_to_fill_payment_method_view_flipper, contentView.getId());
+        assertEquals(
+                getDimensionPixelSize(R.dimen.ttf_drag_handlebar_margin),
+                contentView.getPaddingTop());
+
+        runOnUiThreadBlocking(
+                () -> {
+                    mTouchToFillPaymentMethodModel
+                            .get(SHEET_ITEMS)
+                            .add(new ListItem(HEADER, createHeaderModel()));
+                    mTouchToFillPaymentMethodModel
+                            .get(SHEET_ITEMS)
+                            .add(
+                                    new ListItem(
+                                            CREDIT_CARD,
+                                            createCardSuggestionModel(
+                                                    VISA_SUGGESTION, mItemCollectionInfo)));
+                    mTouchToFillPaymentMethodModel.set(VISIBLE, true);
+                });
+        BottomSheetTestSupport.waitForOpen(mBottomSheetController);
+
+        View handlebar = mActivityTestRule.getActivity().findViewById(R.id.handlebar);
+        assertNotNull(handlebar);
+        assertEquals(View.VISIBLE, handlebar.getVisibility());
+        int handlebarHeight = handlebar.getMeasuredHeight();
+        assertTrue(handlebarHeight > 0);
+        View contentContainer =
+                mActivityTestRule.getActivity().findViewById(R.id.bottom_sheet_content);
+        MarginLayoutParams containerParams =
+                (MarginLayoutParams) contentContainer.getLayoutParams();
+        assertEquals(handlebarHeight, containerParams.topMargin);
+    }
+
+    @Test
+    @MediumTest
     public void testHeaderItemWithStringId() {
         runOnUiThreadBlocking(
                 () -> {
@@ -566,6 +609,38 @@ public class TouchToFillPaymentMethodViewTest {
                         .getContentView()
                         .findViewById(R.id.touch_to_fill_sheet_header_title);
         assertThat(title.getText().toString(), is(TITLE_TEXT));
+    }
+
+    @Test
+    @MediumTest
+    public void testTabbedHeaderView() {
+        runOnUiThreadBlocking(
+                () -> {
+                    ModelList tabbedItems = new ModelList();
+                    tabbedItems.add(
+                            new ListItem(
+                                    CREDIT_CARD,
+                                    createCardSuggestionModel(
+                                            VISA_SUGGESTION, mItemCollectionInfo)));
+                    mTouchToFillPaymentMethodModel.set(CURRENT_SCREEN, TABBED_HOME_SCREEN);
+                    mTouchToFillPaymentMethodModel.set(
+                            TABBED_HEADER_LOGO_DRAWABLE_ID, R.drawable.google_pay);
+                    mTouchToFillPaymentMethodModel.set(
+                            TABBED_HEADER_TITLE_ID,
+                            R.string.autofill_payment_method_bottom_sheet_title);
+                    mTouchToFillPaymentMethodModel.set(SHEET_ITEMS, tabbedItems);
+                    mTouchToFillPaymentMethodModel.set(VISIBLE, true);
+                });
+        BottomSheetTestSupport.waitForOpen(mBottomSheetController);
+
+        View tabbedHeader =
+                mTouchToFillPaymentMethodView.getContentView().findViewById(R.id.tabbed_header);
+        ImageView gpayLogo = tabbedHeader.findViewById(R.id.gpay_header_logo);
+        assertThat(gpayLogo.isShown(), is(true));
+        TextView title = tabbedHeader.findViewById(R.id.gpay_header_title);
+        assertThat(
+                title.getText().toString(),
+                is(getString(R.string.autofill_payment_method_bottom_sheet_title)));
     }
 
     @Test

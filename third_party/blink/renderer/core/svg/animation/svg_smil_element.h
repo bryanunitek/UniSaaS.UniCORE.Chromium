@@ -36,6 +36,7 @@
 #include "third_party/blink/renderer/core/svg_names.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 
 namespace blink {
 
@@ -140,8 +141,10 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
   bool IsContributing(SMILTime elapsed) const;
   const SMILInterval& GetActiveInterval(SMILTime presentation_time) const;
 
-  unsigned DocumentOrderIndex() const { return document_order_index_; }
-  void SetDocumentOrderIndex(unsigned index) { document_order_index_ = index; }
+  wtf_size_t DocumentOrderIndex() const { return document_order_index_; }
+  void SetDocumentOrderIndex(wtf_size_t index) {
+    document_order_index_ = index;
+  }
 
   wtf_size_t& PriorityQueueHandle() { return queue_handle_; }
 
@@ -167,7 +170,7 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
 
   struct ProgressState {
     float progress;
-    unsigned repeat;
+    wtf_size_t repeat;
   };
   const ProgressState& GetProgressState() const { return last_progress_; }
 
@@ -234,7 +237,7 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
               const AtomicString& base_id,
               const AtomicString& name,
               SMILTime offset,
-              unsigned repeat);
+              wtf_size_t repeat);
 
     ~Condition();
     void Trace(Visitor*) const;
@@ -244,7 +247,7 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
     bool HasExplicitBase() const { return !base_id_.empty(); }
     const AtomicString& GetName() const { return name_; }
     SMILTime Offset() const { return offset_; }
-    unsigned Repeat() const { return repeat_; }
+    wtf_size_t Repeat() const { return repeat_; }
 
     void ConnectSyncBase(SVGSMILElement&);
     void DisconnectSyncBase(SVGSMILElement&);
@@ -261,7 +264,7 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
     AtomicString base_id_;
     AtomicString name_;
     SMILTime offset_;
-    unsigned repeat_;
+    wtf_size_t repeat_;
     Member<Element> base_element_;
     Member<IdTargetObserver> base_id_observer_;
     Member<ConditionEventListener> event_listener_;
@@ -276,7 +279,7 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
   void RemovedFromTimeContainer();
 
   void NotifyDependentsOnNewInterval(const SMILInterval& interval);
-  void NotifyDependentsOnRepeat(unsigned repeat_nr, SMILTime repeat_time);
+  void NotifyDependentsOnRepeat(wtf_size_t repeat_nr, SMILTime repeat_time);
 
   SVGTests& EnsureSvgTests() const;
 
@@ -303,12 +306,12 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
   Member<IdTargetObserver> target_id_observer_;
 
   HeapVector<Member<Condition>> conditions_;
-  bool conditions_connected_;
-  bool has_end_event_conditions_;
-  bool has_end_attribute_specified_;
+  bool conditions_connected_ = false;
+  bool has_end_event_conditions_ = false;
+  bool has_end_attribute_specified_ = false;
 
-  bool is_waiting_for_first_interval_;
-  bool is_scheduled_;
+  bool is_waiting_for_first_interval_ = true;
+  bool is_scheduled_ = false;
 
   using TimeDependentSet = HeapHashSet<Member<SVGSMILElement>>;
   TimeDependentSet sync_base_dependents_;
@@ -318,30 +321,33 @@ class CORE_EXPORT SVGSMILElement : public SVGElement {
   SMILInstanceTimeList end_times_;
 
   // This is the upcoming or current interval
-  SMILInterval interval_;
+  SMILInterval interval_ = SMILInterval::Unresolved();
   // This is the previous interval. It should always be non-overlapping and
   // "before" |interval_|.
-  SMILInterval previous_interval_;
+  SMILInterval previous_interval_ = SMILInterval::Unresolved();
 
-  unsigned active_state_ : 2;
-  unsigned restart_ : 2;
-  unsigned fill_ : 1;
-  ProgressState last_progress_;
+  uint32_t active_state_ : 2 = kInactive;
+  uint32_t restart_ : 2 = kRestartAlways;
+  uint32_t fill_ : 1 = kFillRemove;
+  ProgressState last_progress_{0.0f, 0};
 
   Member<SMILTimeContainer> time_container_;
-  unsigned document_order_index_;
-  wtf_size_t queue_handle_;
+  wtf_size_t document_order_index_ = 0;
+  wtf_size_t queue_handle_ = kNotFound;
 
-  mutable SMILTime cached_dur_;
-  mutable SMILTime cached_repeat_dur_;
-  mutable SMILRepeatCount cached_repeat_count_;
-  mutable SMILTime cached_min_;
-  mutable SMILTime cached_max_;
+  // This is used for duration type time values that can't be negative.
+  static constexpr SMILTime kInvalidCachedTime = SMILTime::Earliest();
 
-  bool interval_has_changed_;
-  bool instance_lists_have_changed_;
-  bool interval_needs_revalidation_;
-  bool is_notifying_dependents_;
+  mutable SMILTime cached_dur_ = kInvalidCachedTime;
+  mutable SMILTime cached_repeat_dur_ = kInvalidCachedTime;
+  mutable SMILRepeatCount cached_repeat_count_ = SMILRepeatCount::Invalid();
+  mutable SMILTime cached_min_ = kInvalidCachedTime;
+  mutable SMILTime cached_max_ = kInvalidCachedTime;
+
+  bool interval_has_changed_ = false;
+  bool instance_lists_have_changed_ = false;
+  bool interval_needs_revalidation_ = false;
+  bool is_notifying_dependents_ = false;
 
   mutable Member<SVGTests> tests_;
 

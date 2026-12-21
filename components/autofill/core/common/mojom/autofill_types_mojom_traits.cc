@@ -4,13 +4,20 @@
 
 #include "components/autofill/core/common/mojom/autofill_types_mojom_traits.h"
 
+#include <cstddef>
+#include <string>
 #include <variant>
 
+#include "base/check.h"
 #include "base/i18n/rtl.h"
+#include "components/autofill/core/common/autofill_constants.h"
+#include "components/autofill/core/common/email_verification_params.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/autofill/core/common/html_field_types.h"
 #include "mojo/public/cpp/base/string16_mojom_traits.h"
 #include "mojo/public/cpp/base/time_mojom_traits.h"
+#include "mojo/public/cpp/bindings/array_data_view.h"
+#include "mojo/public/cpp/bindings/string_data_view.h"
 #include "ui/gfx/geometry/mojom/geometry_mojom_traits.h"
 #include "url/mojom/origin_mojom_traits.h"
 #include "url/mojom/url_gurl_mojom_traits.h"
@@ -99,6 +106,41 @@ bool StructTraits<autofill::mojom::AutocompleteParsingResultDataView,
   out->webidentity = data.webidentity();
   out->email_verification_token = data.email_verification_token();
   return true;
+}
+
+// static
+bool StructTraits<autofill::mojom::EmailVerificationParamsDataView,
+                  autofill::EmailVerificationParams>::
+    Read(autofill::mojom::EmailVerificationParamsDataView data,
+         autofill::EmailVerificationParams* out) {
+  // Cap the length of the nonce, and the number and length of algorithm
+  // identifiers, so that a compromised renderer (or an adversarial `<meta>`
+  // tag) cannot send arbitrarily large payloads into browser UI-thread
+  // processing and async callbacks. The sizes are checked on the serialized
+  // views, before anything is copied out of the message.
+  mojo::StringDataView nonce;
+  data.GetNonceDataView(&nonce);
+  if (nonce.value().size() > autofill::kMaxStringLength) {
+    return false;
+  }
+
+  mojo::ArrayDataView<mojo::StringDataView> algs;
+  data.GetAcceptedAlgsDataView(&algs);
+  if (!algs.is_null()) {
+    if (algs.size() > autofill::kMaxEmailVerificationAcceptedAlgs) {
+      return false;
+    }
+    for (size_t i = 0; i < algs.size(); ++i) {
+      mojo::StringDataView alg;
+      algs.GetDataView(i, &alg);
+      if (alg.value().size() > autofill::kMaxStringLength) {
+        return false;
+      }
+    }
+  }
+
+  return data.ReadNonce(&out->nonce) &&
+         data.ReadAcceptedAlgs(&out->accepted_algs);
 }
 
 // static
@@ -519,6 +561,17 @@ bool StructTraits<autofill::mojom::FormDataPredictionsDataView,
 }
 
 // static
+const std::u16string& StructTraits<autofill::mojom::PasswordAndMetadataDataView,
+                                   autofill::PasswordAndMetadata>::
+    username_value(const autofill::PasswordAndMetadata& r) {
+  // Grouped credentials must be stripped by `MaybeClearPasswordValues()` before
+  // crossing Mojo IPC so their usernames and realms are not exposed to the
+  // renderer.
+  CHECK(!r.is_grouped_affiliation);
+  return r.username_value;
+}
+
+// static
 bool StructTraits<autofill::mojom::PasswordAndMetadataDataView,
                   autofill::PasswordAndMetadata>::
     Read(autofill::mojom::PasswordAndMetadataDataView data,
@@ -533,7 +586,6 @@ bool StructTraits<autofill::mojom::PasswordAndMetadataDataView,
     return false;
 
   out->uses_account_store = data.uses_account_store();
-  out->is_grouped_affiliation = data.is_grouped_affiliation();
 
   return true;
 }
@@ -554,6 +606,7 @@ bool StructTraits<autofill::mojom::PasswordFormFillDataDataView,
   }
 
   out->wait_for_username = data.wait_for_username();
+  out->has_omitted_credentials = data.has_omitted_credentials();
 
   return true;
 }

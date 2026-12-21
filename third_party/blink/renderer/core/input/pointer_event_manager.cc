@@ -34,8 +34,9 @@
 #include "third_party/blink/renderer/core/page/pointer_lock_controller.h"
 #include "third_party/blink/renderer/core/page/touch_adjustment.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
+#include "third_party/blink/renderer/core/pointer_type_names.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
@@ -201,7 +202,7 @@ WebInputEventResult PointerEventManager::DispatchPointerEvent(
   Node* target_node = target->ToNode();
   LocalFrame* target_frame =
       target_node ? target_node->GetDocument().GetFrame() : nullptr;
-  UIEventTiming event_timing(frame_.Get(), target_frame, *pointer_event);
+  UIEventTiming event_timing(target_frame, *pointer_event);
 
   if (event_type == event_type_names::kPointerdown ||
       event_type == event_type_names::kPointerover ||
@@ -237,8 +238,12 @@ WebInputEventResult PointerEventManager::DispatchPointerEvent(
       HTMLDialogElement::HandleDialogLightDismiss(*pointer_event, *target_node);
     }
 
+    // Both touch checks are required: pointerType() != kTouch excludes direct
+    // touch pointer events (which have FromTouch() == false), and !FromTouch()
+    // excludes synthetic compatibility mouse events from touch gestures.
     if (Element* target_element = DynamicTo<Element>(target_node);
         target_element && !pointer_event->FromTouch() &&
+        pointer_event->pointerType() != pointer_type_names::kTouch &&
         (event_type == event_type_names::kPointerover ||
          event_type == event_type_names::kPointerout)) {
       Node* newly_hovered_node = event_type == event_type_names::kPointerout &&
@@ -888,6 +893,9 @@ WebInputEventResult PointerEventManager::HandlePointerEvent(
     }
 
     WebPointerEvent pointer_cancel_event;
+    if (RuntimeEnabledFeatures::CopyPointerIdOnDiscardedTouchCancelEnabled()) {
+      pointer_cancel_event.id = event.id;
+    }
     pointer_cancel_event.pointer_type = event.pointer_type;
     pointer_cancel_event.SetTimeStamp(event.TimeStamp());
     pointer_cancel_event.SetType(WebInputEvent::Type::kPointerCancel);

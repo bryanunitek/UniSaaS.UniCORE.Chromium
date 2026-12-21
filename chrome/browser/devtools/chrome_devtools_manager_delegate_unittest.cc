@@ -9,6 +9,7 @@
 
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/devtools/features.h"
 #include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
@@ -174,6 +175,20 @@ TEST_F(ChromeDevToolsManagerDelegateTest,
   ASSERT_EQ(1u, manager->infobars().size());
   EXPECT_EQ(infobars::InfoBarDelegate::AUTOMATION_INFOBAR_DELEGATE,
             manager->infobars()[0]->delegate()->GetIdentifier());
+}
+
+TEST_F(ChromeDevToolsManagerDelegateTest, IssuesDebuggingAuthTokensByDefault) {
+  EXPECT_TRUE(static_cast<content::DevToolsManagerDelegate*>(delegate_.get())
+                  ->ShouldIssueDebuggingAuthTokens());
+}
+
+TEST_F(ChromeDevToolsManagerDelegateTest,
+       DoesNotIssueDebuggingAuthTokensWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kDevToolsRemoteDebuggingAuthTokens);
+  EXPECT_FALSE(static_cast<content::DevToolsManagerDelegate*>(delegate_.get())
+                   ->ShouldIssueDebuggingAuthTokens());
 }
 
 #if BUILDFLAG(ENTERPRISE_CDP_ATTRIBUTION)

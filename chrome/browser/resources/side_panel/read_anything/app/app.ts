@@ -45,10 +45,11 @@ import {VoiceLanguageController} from '../read_aloud/voice_language_controller.j
 import type {VoiceLanguageListener} from '../read_aloud/voice_language_controller.js';
 import {VoiceNotificationManager} from '../read_aloud/voice_notification_manager.js';
 import {Colors, HighlightGranularity, LetterSpacing, LineSpacing, ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
-import {getWordCount, isDistilledByReadability} from '../shared/common.js';
+import {isDistilledByReadability} from '../shared/common.js';
 import {isPlayPauseShortcut} from '../shared/keyboard_util.js';
-import {ReadAloudSettingsChange, ReadAnythingSettingsChange} from '../shared/metrics_browser_proxy.js';
+import {ReadAloudSettingsChange, ReadAnythingSettingsAction, ReadAnythingSettingsChange} from '../shared/metrics_browser_proxy.js';
 import {ReadAnythingLogger, TimeFrom} from '../shared/read_anything_logger.js';
+import {TextSegmenter} from '../shared/text_segmenter.js';
 
 import {getCss} from './app.css.js';
 import {getHtml} from './app.html.js';
@@ -117,6 +118,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
       lineFocusMovement_: {type: Number},
       hasValidSelection_: {type: Boolean},
       isReadAnythingPinned_: {type: Boolean},
+      canTranslate_: {type: Boolean},
       isHidingContentForTranslation_: {type: Boolean},
       isAiPlaybackActive_: {type: Boolean},
       aiFeedbackState_: {type: String},
@@ -133,6 +135,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
 
   protected accessor hasValidSelection_: boolean = false;
   protected accessor isReadAnythingPinned_: boolean = false;
+  protected accessor canTranslate_: boolean = false;
   protected accessor isAiPlaybackActive_: boolean = false;
   protected accessor aiFeedbackState_: AiFeedbackState = AiFeedbackState.NONE;
   protected accessor showAiFeedbackDialog_: boolean = false;
@@ -297,6 +300,12 @@ export class AppElement extends AppElementBase implements SpeechListener,
           null;
       this.speechController_.onSelectionChange(position);
       this.contentController_.onSelectionChange(this.shadowRoot);
+      if (this.lineFocusController_.isEnabled() &&
+          this.visualBrowserProxy_.isCaretBrowsingEnabled()) {
+        this.lineFocusController_.onCaretChange(
+            this.selectionController_.getCaretRect(
+                selection, this.$.container));
+      }
     };
 
     // Pass copy commands to main page. Copy commands will not work if they are
@@ -326,6 +335,10 @@ export class AppElement extends AppElementBase implements SpeechListener,
       this.selectionController_.onTranslationStateChanged(
           this.getSelection(), this.$.container);
     });
+    this.contentBrowserProxy_.onCanTranslateChanged.addListener(
+        (canTranslate: boolean) => {
+          this.canTranslate_ = canTranslate;
+        });
     this.contentBrowserProxy_.updateContent.addListener(
         this.updateContent.bind(this));
     this.contentBrowserProxy_.showLoading.addListener(
@@ -342,6 +355,11 @@ export class AppElement extends AppElementBase implements SpeechListener,
         this.languageChanged.bind(this));
     this.audioBrowserProxy_.setPlayOnOpen.addListener(
         this.setPlayOnOpen.bind(this));
+
+    if (this.visualBrowserProxy_.isReadAnythingImprovedUiEnabled() &&
+        this.visualBrowserProxy_.isReadAnythingTranslationEnabled()) {
+      this.contentBrowserProxy_.requestCanTranslate();
+    }
   }
 
   override disconnectedCallback() {
@@ -395,6 +413,10 @@ export class AppElement extends AppElementBase implements SpeechListener,
   protected onSettingsOpened_() {
     if (this.$.settingsOverlay) {
       this.$.settingsOverlay.style.display = 'block';
+    }
+    if (this.visualBrowserProxy_.isReadAnythingImprovedUiEnabled() &&
+        this.visualBrowserProxy_.isReadAnythingTranslationEnabled()) {
+      this.contentBrowserProxy_.requestCanTranslate();
     }
   }
 
@@ -458,7 +480,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
         isDistilledByReadability() ? this.$.container : newRoot;
     if (!this.willDrawAgainSoon_) {
       const wordCount = (wordCountContainer && wordCountContainer.textContent) ?
-          getWordCount(wordCountContainer.textContent) :
+          TextSegmenter.getInstance().getWordCount(
+              wordCountContainer.textContent) :
           0;
       this.contentBrowserProxy_.onDistilled(wordCount);
       if (wordCountContainer && wordCountContainer instanceof Element) {
@@ -550,12 +573,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
 
   private onWebUiOwnerReceived_(webUiOwner: ReadAnythingWebUiOwner) {
     this.webUiOwner_ = webUiOwner;
-    const isOwnedByController =
-        webUiOwner === ReadAnythingWebUiOwner.kController;
-    // TODO(crbug.com/594791556): Drive logger_.setHidden() from is_shown_
-    // instead of webUiOwner.
-    this.logger_.setHidden(isOwnedByController);
-    if (isOwnedByController) {
+    if (webUiOwner === ReadAnythingWebUiOwner.kController) {
       this.aiPlaybackController_.closeFeedbackDialog(
           /*isUserInitiated=*/ false);
     }
@@ -861,7 +879,10 @@ export class AppElement extends AppElementBase implements SpeechListener,
   }
 
   protected onTranslationRequested_() {
-    if (this.visualBrowserProxy_.isReadAnythingTranslationEnabled()) {
+    if (this.visualBrowserProxy_.isReadAnythingTranslationEnabled() &&
+        this.canTranslate_) {
+      this.logger_.logSettingsAction(
+          ReadAnythingSettingsAction.TRANSLATE_ACTION);
       this.visualBrowserProxy_.onTranslationRequested();
     }
   }

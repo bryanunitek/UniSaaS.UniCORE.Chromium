@@ -98,6 +98,7 @@
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
+#include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/fullscreen/fullscreen.h"
@@ -141,6 +142,7 @@
 #include "third_party/blink/renderer/core/layout/layout_box_model_object.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/layout_object_inlines.h"
+#include "third_party/blink/renderer/core/layout/unbounded_element_bounds_utils.h"
 #include "third_party/blink/renderer/core/mathml/mathml_element.h"
 #include "third_party/blink/renderer/core/mathml_names.h"
 #include "third_party/blink/renderer/core/overscroll/overscroll_area_tracker.h"
@@ -907,6 +909,8 @@ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
 
       {html_names::kAutocapitalizeAttr, WebFeature::kAutocapitalizeAttribute,
        kNoEvent, nullptr},
+      {html_names::kAutocorrectAttr, kNoWebFeature, kNoEvent,
+       &HTMLElement::OnAutocorrectAttrChanged},
       {html_names::kWritingsuggestionsAttr,
        WebFeature::kHTMLElementWritingSuggestions, kNoEvent, nullptr},
       {html_names::kRoleAttr, kNoWebFeature, kNoEvent,
@@ -1842,7 +1846,9 @@ ScriptPromise<IDLUndefined> HTMLElement::showUnboundedElement(
   }
   gfx::Rect bounds;
   if (auto* layout_object = GetLayoutObject()) {
-    bounds = layout_object->AbsoluteBoundingBoxRectForUnboundedElement();
+    bounds = ComputeUnboundedElementBounds(
+                 *layout_object, /*include_bounds_without_ink_overflow=*/false)
+                 .visual_bounds;
     bounds = view->FrameToViewport(bounds);
     if (auto* local_root_widget = frame->GetWidgetForLocalRoot()) {
       bounds = gfx::ToRoundedRect(
@@ -3491,13 +3497,20 @@ void HTMLElement::InvokePopover(Element& invoker,
 
 void HTMLElement::SetImplicitAnchor(Element* element) {
   CHECK(IsPopover() || RuntimeEnabledFeatures::UnboundedElementEnabled());
+  if (implicitAnchor() == element) {
+    return;
+  }
   if (!element) {
     if (NodeRareData* data = RareData()) {
       data->SetImplicitAnchor(nullptr).RefreshNode(*this);
     }
-    return;
+  } else {
+    EnsureRareData().SetImplicitAnchor(element).RefreshNode(*this);
   }
-  EnsureRareData().SetImplicitAnchor(element).RefreshNode(*this);
+  if (LayoutObject* layout_object = GetLayoutObject()) {
+    layout_object->SetNeedsLayoutAndFullPaintInvalidation(
+        layout_invalidation_reason::kAnchorPositioning);
+  }
 }
 
 Element* HTMLElement::implicitAnchor() const {
@@ -5108,6 +5121,13 @@ AtomicString HTMLElement::writingSuggestions() const {
 
 void HTMLElement::setWritingSuggestions(const AtomicString& value) {
   setAttribute(html_names::kWritingsuggestionsAttr, value);
+}
+
+void HTMLElement::OnAutocorrectAttrChanged(
+    const AttributeModificationParams& params) {
+  if (!IsInUserAgentShadowRoot() && !params.new_value.IsNull()) {
+    UseCounter::CountWebDXFeature(GetDocument(), WebDXFeature::kAutocorrect);
+  }
 }
 
 void HTMLElement::OnRoleAttrChanged(const AttributeModificationParams& params) {

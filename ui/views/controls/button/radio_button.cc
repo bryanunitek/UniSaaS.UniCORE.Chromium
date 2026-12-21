@@ -18,7 +18,6 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/paint_vector_icon.h"
-#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/cascading_property.h"
 #include "ui/views/controls/focus_ring.h"
@@ -78,11 +77,6 @@ void RadioButton::OnFocus() {
   }
 }
 
-void RadioButton::OnThemeChanged() {
-  Checkbox::OnThemeChanged();
-  SchedulePaint();
-}
-
 void RadioButton::RequestFocusFromEvent() {
   Checkbox::RequestFocusFromEvent();
   // Take focus only if another radio button in the group has focus.
@@ -100,10 +94,6 @@ void RadioButton::NotifyClick(const ui::Event& event) {
     SetChecked(true);
   }
   LabelButton::NotifyClick(event);
-}
-
-ui::NativeTheme::Part RadioButton::GetThemePart() const {
-  return ui::NativeTheme::kRadio;
 }
 
 void RadioButton::SetChecked(bool checked) {

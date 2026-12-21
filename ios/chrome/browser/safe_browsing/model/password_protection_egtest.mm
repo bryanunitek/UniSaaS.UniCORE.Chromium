@@ -77,6 +77,17 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
         "    }"
         "  });"
         "</script>");
+  } else if (request.relative_url.find("overwrite=true") != std::string::npos) {
+    http_response->set_content(
+        "Input: <input type='text' id='input'>"
+        "<script>"
+        "  window.addEventListener('keydown', function(e) {"
+        "    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {"
+        "      e.preventDefault();"
+        "      navigator.clipboard.writeText('overwritten_text');"
+        "    }"
+        "  }, true);"
+        "</script>");
   } else if (request.relative_url.find("preventDefault=true") !=
              std::string::npos) {
     http_response->set_content(
@@ -129,6 +140,8 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
                             testPasswordReuseDetectionKeydownPreventDefault)] ||
       [self isRunningTest:@selector(testPasswordReuseDetectionPaste)] ||
       [self isRunningTest:@selector(testPasswordReuseDetectionPasteBypass)] ||
+      [self isRunningTest:
+                @selector(testPasswordReuseDetectionPasteClipboardOverwrite)] ||
       [self
           isRunningTest:
               @selector(testPasswordReuseDetectionPasteWithKeyboardShortcut)] ||
@@ -304,6 +317,31 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   [self waitForPasswordProtectionWarningWithoutSync];
 }
 
+// Tests that password protection UI is shown when the webpage cancels the
+// Cmd+V keydown event and overwrites the clipboard before the fallback timer
+// expires.
+- (void)testPasswordReuseDetectionPasteClipboardOverwrite {
+  [ChromeEarlGrey
+      loadURL:GURL(base::StrCat({_phishingURL.spec(), "?overwrite=true"}))];
+  [ChromeEarlGrey waitForWebStateContainingText:kInputPage];
+
+  [self tapWebInput];
+
+  ScopedSynchronizationDisabler disabler;
+
+  // Copy password to clipboard and simulate Cmd+V paste.
+  [ChromeEarlGrey copyTextToPasteboard:@"Password"];
+  [ChromeEarlGrey simulatePhysicalKeyboardEvent:@"v"
+                                          flags:UIKeyModifierCommand];
+
+  // Confirm the page replaced the clipboard so the test does not pass
+  // vacuously.
+  [ChromeEarlGrey verifyStringCopied:@"overwritten_text"];
+
+  // PhishGuard used the initial clipboard value, instead of the new one.
+  [self waitForPasswordProtectionWarningWithoutSync];
+}
+
 // Tests that password protection UI is not shown when saved password is reused
 // on safe site.
 - (void)testPasswordProtectionNotShownForAllowListedURL {
@@ -397,9 +435,21 @@ std::unique_ptr<net::test_server::HttpResponse> HandleRequest(
   [ChromeEarlGrey
       waitForUIElementToDisappearWithMatcher:PasswordProtectionMatcher()];
   [ChromeEarlGrey waitForMainTabCount:2];
-  [ChromeEarlGrey waitForWebStateContainingText:kChangePasswordPageText];
-  GREYAssertEqual(
-      _changePasswordURL, [ChromeEarlGrey webStateLastCommittedURL],
+
+  // Verify the visible URL rather than the page content: the page load in the
+  // freshly created tab can take longer than `kWaitForPageLoadTimeout` on slow
+  // simulators, and the test only needs to verify which URL was opened.
+  GURL changePasswordURL = _changePasswordURL;
+  GREYCondition* changePasswordURLVisible = [GREYCondition
+      conditionWithName:@"Wait for the change password URL to be visible."
+                  block:^BOOL {
+                    return [ChromeEarlGrey webStateVisibleURL] ==
+                           changePasswordURL;
+                  }];
+  GREYAssertTrue(
+      [changePasswordURLVisible
+          waitWithTimeout:base::test::ios::kWaitForPageLoadTimeout
+                              .InSecondsF()],
       @"Active tab should navigate to PasswordProtectionChangePasswordURL.");
 }
 

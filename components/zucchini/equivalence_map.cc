@@ -4,15 +4,19 @@
 
 #include "components/zucchini/equivalence_map.h"
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <deque>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include "base/check_op.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
 #include "components/zucchini/encoded_view.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/patch_reader.h"
 #include "components/zucchini/suffix_array.h"
 
@@ -233,10 +237,7 @@ OffsetMapper::OffsetMapper(std::deque<Equivalence> equivalences,
       old_image_size_(old_image_size),
       new_image_size_(new_image_size) {
   DCHECK_GT(new_image_size_, 0U);
-  DCHECK(std::is_sorted(equivalences_.begin(), equivalences_.end(),
-                        [](const Equivalence& a, const Equivalence& b) {
-                          return a.src_offset < b.src_offset;
-                        }));
+  DCHECK(std::ranges::is_sorted(equivalences_, {}, &Equivalence::src_offset));
   // This is for testing. Assume pruned.
 }
 
@@ -274,7 +275,7 @@ offset_t OffsetMapper::NaiveExtendedForwardProject(const Equivalence& unit,
   int64_t src_offset64 = unit.src_offset;
   int64_t dst_offset64 = unit.dst_offset;
   uint64_t new_offset64 = std::min<uint64_t>(
-      std::max<int64_t>(0LL, old_offset64 - src_offset64 + dst_offset64),
+      std::max<int64_t>(0, old_offset64 - src_offset64 + dst_offset64),
       new_image_size_ - 1);
   return base::checked_cast<offset_t>(new_offset64);
 }
@@ -284,9 +285,8 @@ offset_t OffsetMapper::ExtendedForwardProject(offset_t offset) const {
   if (offset < old_image_size_) {
     // Finds the equivalence unit whose "old" block is nearest to |offset|,
     // favoring the block with lower offset in case of a tie.
-    auto pos = std::upper_bound(
-        equivalences_.begin(), equivalences_.end(), offset,
-        [](offset_t a, const Equivalence& b) { return a < b.src_offset; });
+    auto pos = std::ranges::upper_bound(equivalences_, offset, {},
+                                        &Equivalence::src_offset);
     // For tiebreaking: |offset - pos[-1].src_end()| is actually 1 less than
     // |offset|'s distance to "old" block of |pos[-1]|. Therefore "<" is used.
     if (pos != equivalences_.begin() &&
@@ -303,7 +303,7 @@ offset_t OffsetMapper::ExtendedForwardProject(offset_t offset) const {
 }
 
 void OffsetMapper::ForwardProjectAll(std::deque<offset_t>* offsets) const {
-  DCHECK(std::is_sorted(offsets->begin(), offsets->end()));
+  DCHECK(std::ranges::is_sorted(*offsets));
   auto current = equivalences_.begin();
   for (auto& src : *offsets) {
     while (current != end() && current->src_end() <= src) {
@@ -322,14 +322,15 @@ void OffsetMapper::ForwardProjectAll(std::deque<offset_t>* offsets) const {
 
 void OffsetMapper::PruneEquivalencesAndSortBySource(
     std::deque<Equivalence>* equivalences) {
-  std::sort(equivalences->begin(), equivalences->end(),
-            [](const Equivalence& a, const Equivalence& b) {
-              // Sort by ascending |src_offset| (required by loop below),
-              // then by descending |length| (optimization to reduce churn),
-              // then by ascending |dst_offset| (for total ordering).
-              return std::tuple(a.src_offset, -a.length, a.dst_offset) <
-                     std::tuple(b.src_offset, -b.length, b.dst_offset);
-            });
+  std::ranges::sort(*equivalences,
+                    [](const Equivalence& a, const Equivalence& b) {
+                      // Sort by ascending |src_offset| (required by loop
+                      // below), then by descending |length| (optimization to
+                      // reduce churn), then by ascending |dst_offset| (for
+                      // total ordering).
+                      return std::tuple(a.src_offset, -a.length, a.dst_offset) <
+                             std::tuple(b.src_offset, -b.length, b.dst_offset);
+                    });
 
   for (auto current = equivalences->begin(); current != equivalences->end();
        ++current) {
@@ -409,8 +410,8 @@ EquivalenceMap::EquivalenceMap(std::vector<EquivalenceCandidate> candidates)
   SortByDestination();
 }
 
-EquivalenceMap::EquivalenceMap(EquivalenceMap&&) = default;
-EquivalenceMap& EquivalenceMap::operator=(EquivalenceMap&&) = default;
+EquivalenceMap::EquivalenceMap(EquivalenceMap&&) noexcept = default;
+EquivalenceMap& EquivalenceMap::operator=(EquivalenceMap&&) noexcept = default;
 
 EquivalenceMap::~EquivalenceMap() = default;
 
@@ -507,11 +508,9 @@ void EquivalenceMap::CreateCandidates(
 }
 
 void EquivalenceMap::SortByDestination() {
-  std::sort(candidates_.begin(), candidates_.end(),
-            [](const EquivalenceCandidate& a, const EquivalenceCandidate& b) {
-              // Values should be distinct; no tiebreaker is needed.
-              return a.eq.dst_offset < b.eq.dst_offset;
-            });
+  std::ranges::sort(candidates_, {}, [](const EquivalenceCandidate& c) {
+    return c.eq.dst_offset;
+  });
 }
 
 void EquivalenceMap::Prune(

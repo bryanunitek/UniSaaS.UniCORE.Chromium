@@ -198,9 +198,7 @@
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "content/browser/android/gesture_listener_manager.h"
 #include "content/browser/android/ime_adapter_android.h"
 #include "content/browser/renderer_host/input/touch_selection_controller_client_manager_android.h"
@@ -208,6 +206,7 @@
 #include "content/browser/web_contents/web_contents_view_android.h"
 #include "content/public/browser/android/child_process_importance.h"
 #include "content/test/mock_overscroll_refresh_handler_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
 #include "ui/events/android/event_handler_android.h"
@@ -2685,7 +2684,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, SandboxFlagsReplication) {
 // Check that dynamic updates to iframe sandbox flags are propagated correctly.
 IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest, DynamicSandboxFlags) {
   bool sandboxed_iframes_are_isolated =
-      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled();
+      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled(
+          *shell()->web_contents()->GetBrowserContext());
   GURL main_url(
       embedded_test_server()->GetURL("/frame_tree/page_with_two_frames.html"));
   EXPECT_TRUE(NavigateToURL(shell(), main_url));
@@ -7820,14 +7820,14 @@ class SitePerProcessAndroidImeTest : public SitePerProcessBrowserTest {
 
   // This methods tries to commit |text| by simulating a native call from Java.
   void CommitText(const char* text) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
 
     // A valid caller is needed for ImeAdapterAndroid::GetUnderlinesFromSpans.
-    base::android::ScopedJavaLocalRef<jobject> caller =
+    jni_zero::ScopedJavaLocalRef<jobject> caller =
         ime_adapter()->java_ime_adapter_for_testing(env);
 
     // Input string from Java side.
-    base::android::ScopedJavaLocalRef<jstring> jtext =
+    jni_zero::ScopedJavaLocalRef<jstring> jtext =
         base::android::ConvertUTF8ToJavaString(env, text);
 
     // Simulating a native call from Java side.
@@ -9309,8 +9309,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
   float y = size.height() / 2;
   ui::MotionEventAndroid::Pointer pointer0(0, x, y, 0, 0, 0, 0, 0, 0);
 
-  JNIEnv* env = base::android::AttachCurrentThread();
-  base::android::ScopedJavaLocalRef<jobject> obj =
+  JNIEnv* env = jni_zero::AttachCurrentThread();
+  jni_zero::ScopedJavaLocalRef<jobject> obj =
       JNI_MotionEvent::Java_MotionEvent_obtain(
           env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0, /*y=*/0,
           /*metaState=*/0);
@@ -9764,12 +9764,12 @@ class TouchSelectionControllerClientAndroidSiteIsolationTest
 
     ui::MotionEventAndroid::Pointer p(0, point.x(), point.y(), 10, 0, 0, 0, 0,
                                       0);
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     auto event_time = ui::EventTimeForNow();
     auto down_time_ms =
         base::TimeTicks::FromUptimeMillis(event_time.ToUptimeMillis());
 
-    base::android::ScopedJavaLocalRef<jobject> obj =
+    jni_zero::ScopedJavaLocalRef<jobject> obj =
         JNI_MotionEvent::Java_MotionEvent_obtain(
             env, /*downTime=*/0, /*eventTime=*/0, /*action=*/0, /*x=*/0,
             /*y=*/0, /*metaState=*/0);
@@ -10154,7 +10154,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
 IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
                        ActiveSandboxFlagsMaintainedAcrossNavigation) {
   bool sandboxed_iframes_are_isolated =
-      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled();
+      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled(
+          *shell()->web_contents()->GetBrowserContext());
   GURL main_url(
       embedded_test_server()->GetURL("a.com", "/sandbox_main_frame_csp.html"));
   RenderFrameDeletedObserver deleted_observer(
@@ -10360,7 +10361,8 @@ IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
 IN_PROC_BROWSER_TEST_P(SitePerProcessBrowserTest,
                        ActiveSandboxFlagsCorrectInProxies) {
   bool sandboxed_iframes_are_isolated =
-      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled();
+      SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled(
+          *shell()->web_contents()->GetBrowserContext());
   GURL main_url(embedded_test_server()->GetURL(
       "foo.com", "/cross_site_iframe_factory.html?foo(bar)"));
   EXPECT_TRUE(NavigateToURL(shell(), main_url));

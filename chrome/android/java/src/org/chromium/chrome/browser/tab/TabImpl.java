@@ -31,6 +31,8 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
+import com.google.errorprone.annotations.RestrictedApi;
+
 import org.jni_zero.CalledByNative;
 import org.jni_zero.CalledByNativeForTesting;
 import org.jni_zero.JniType;
@@ -1468,6 +1470,7 @@ class TabImpl implements Tab {
             }
 
             for (TabObserver observer : mObservers) observer.onShown(this, type);
+            TabImplJni.get().sendDidBecomeVisibleUpdate(mNativeTabAndroid);
 
             // Update the timestamp only after notifying observers, since onShown() observers may
             // read the previous value.
@@ -1499,6 +1502,11 @@ class TabImpl implements Tab {
         try (TraceEvent e = TraceEvent.scoped("Tab.hide");
                 ScopedServiceBindingBatch scope = ScopedServiceBindingBatch.scoped()) {
             if (isHidden()) return;
+
+            if (mNativeTabAndroid != 0) {
+                TabImplJni.get().sendWillBecomeHiddenUpdate(mNativeTabAndroid);
+            }
+
             mIsHidden = true;
             updateInteractableState();
             updateWebContentsVisibility();
@@ -1839,7 +1847,8 @@ class TabImpl implements Tab {
         setLastNavigationCommittedTimestampMillis(state.lastNavigationCommittedTimestampMillis);
         assumeNonNull(state.contentsState);
         mUrl = new GURL(state.contentsState.getVirtualUrlFromState());
-        setTitle(assumeNonNull(state.contentsState.getDisplayTitleFromState()));
+        String displayTitle = state.contentsState.getDisplayTitleFromState();
+        setTitle(displayTitle != null ? displayTitle : "");
         mTabLaunchTypeAtCreation = state.tabLaunchTypeAtCreation;
         if (mParentId == INVALID_TAB_ID) {
             mParentId = state.parentId;
@@ -2938,7 +2947,11 @@ class TabImpl implements Tab {
         return mSplitTabId;
     }
 
-    private void setSplitTabId(@Nullable SplitTabId splitTabId) {
+    @VisibleForTesting
+    @RestrictedApi(
+            explanation = "Should only be called by TabImpl or tests.",
+            allowedOnPath = ".*/(TabImpl|.*Test)\\.java$|.*/(javatests|junit)/.*\\.java$")
+    public void setSplitTabId(@Nullable SplitTabId splitTabId) {
         if (Objects.equals(mSplitTabId, splitTabId) || isDestroyed()) return;
 
         // Only update the cached mSplitTabId field here.
@@ -3516,7 +3529,7 @@ class TabImpl implements Tab {
     @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
     public interface Natives {
         @JniType("TabAndroid*")
-        @Nullable TabImpl fromWebContents(
+        @Nullable Tab fromWebContents(
                 @JniType("content::WebContents*") @Nullable WebContents webContents);
 
         void init(TabImpl caller, @JniType("Profile*") Profile profile, int id);
@@ -3587,6 +3600,10 @@ class TabImpl implements Tab {
         void sendDidActivateUpdate(long nativeTabAndroid);
 
         void sendWillDeactivateUpdate(long nativeTabAndroid);
+
+        void sendDidBecomeVisibleUpdate(long nativeTabAndroid);
+
+        void sendWillBecomeHiddenUpdate(long nativeTabAndroid);
 
         void sendDidInsertUpdate(long nativeTabAndroid);
 

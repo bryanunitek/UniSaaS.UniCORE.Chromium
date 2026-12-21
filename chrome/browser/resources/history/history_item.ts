@@ -8,6 +8,7 @@ import './internal/icons.html.js';
 import './searched_label.js';
 import './shared_icons.html.js';
 import '/strings.m.js';
+import 'chrome://resources/cr_elements/cr_button/cr_button.js';
 import 'chrome://resources/cr_elements/cr_checkbox/cr_checkbox.js';
 import 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
 import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
@@ -31,9 +32,7 @@ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {BrowserProxyImpl} from './browser_proxy.js';
 import {getCss} from './history_item.css.js';
 import {getHtml} from './history_item.html.js';
-// <if expr="not is_android">
 import {eventToClickModifiers} from './mouse_event_util.js';
-// </if>
 
 // TODO(crbug.com/595528329): Remove the visit groups (this interface,
 // getCriticalActionGroups_() and their template and styles) once separate
@@ -136,6 +135,9 @@ export class HistoryItemElement extends HistoryItemElementBase {
       loadTimeData.getBoolean('isBrowsingHistoryCollapsibleDayCardsEnabled');
   protected accessor isCriticalActionsEnabled_: boolean =
       loadTimeData.getBoolean('isCriticalActionsEnabled');
+  private readonly isActionLevelChatLinkoutsEnabled_: boolean =
+      loadTimeData.getBoolean(
+          'isCriticalActionsActionLevelChatLinkoutsEnabled');
   private eventTracker_: EventTracker = new EventTracker();
   accessor item: HistoryEntry|undefined;
   accessor hasTimeGap: boolean = false;
@@ -387,42 +389,66 @@ export class HistoryItemElement extends HistoryItemElementBase {
         undefined, {hour: 'numeric', minute: '2-digit'});
   }
 
-  protected hasLinkout_(action: CriticalAction): boolean {
-    return !!action.linkoutUrl;
+  // Whether the action has a service linkout (e.g. chrome://settings or
+  // chrome://downloads), as opposed to a chat linkout that opens the Gemini
+  // conversation.
+  protected hasServiceLinkout_(action: CriticalAction): boolean {
+    return !!action.serviceLinkoutUrl;
   }
 
-  protected getCriticalActionAriaLabel_(action: CriticalAction): string {
+  // Whether the action has a chat linkout ("Open chat") to reopen the Gemini
+  // conversation at the action's turn.
+  protected hasChatLinkout_(action: CriticalAction): boolean {
+    return this.isActionLevelChatLinkoutsEnabled_ && action.canOpenChat;
+  }
+
+  // Whether the action's label should be a non-actionable FocusRow stop. This
+  // is the case when the row has no actionable control, so that keyboard and
+  // screen reader users can still reach and hear the action.
+  protected isLabelFocusStop_(action: CriticalAction): boolean {
+    return !this.hasServiceLinkout_(action) && !this.hasChatLinkout_(action);
+  }
+
+  protected getServiceLinkoutAriaLabel_(action: CriticalAction): string {
     return loadTimeData.getStringF(
-        'criticalActionLinkoutA11yLabel', action.tooltip);
+        'criticalActionServiceLinkoutA11yLabel', action.tooltip);
   }
 
-  protected getCriticalActionAriaDescribedBy_(
-      action: CriticalAction, flatIndex: number, groupIndex: number): string {
-    const ids = [`critical-action-time-${groupIndex}`];
-    if (this.hasLinkout_(action)) {
-      ids.push(`critical-action-icon-${flatIndex}`);
-    }
-    return ids.join(' ');
+  protected getChatLinkoutAriaLabel_(action: CriticalAction): string {
+    return loadTimeData.getStringF(
+        'criticalActionOpenChatA11yLabel', action.label);
   }
 
-  protected onCriticalActionClick_(e: Event) {
+  protected onChatLinkoutClick_(e: Event) {
+    // Defensive: #collapse already stops click propagation, so this click
+    // can't select the history row. Mirrors onServiceLinkoutClick_.
     e.stopPropagation();
     const index = Number((e.currentTarget as HTMLElement).dataset['index']);
     const action = this.getCriticalActions_()[index];
-    if (action?.linkoutUrl) {
+    if (!action) {
+      return;
+    }
+    const browserProxy = BrowserProxyImpl.getInstance();
+    browserProxy.recordAction('HistoryPage_CriticalActionOpenChat');
+    browserProxy.recordHistogram(
+        'HistoryPage.CriticalAction.OpenChatClick', action.actionType,
+        CriticalActionType.MAX_VALUE + 1);
+    this.fire('open-critical-action-chat', {actionId: action.id});
+  }
+
+  protected onServiceLinkoutClick_(e: MouseEvent) {
+    e.stopPropagation();
+    const index = Number((e.currentTarget as HTMLElement).dataset['index']);
+    const action = this.getCriticalActions_()[index];
+    if (action?.serviceLinkoutUrl) {
       if (action.actionType !== undefined) {
         BrowserProxyImpl.getInstance().recordHistogram(
             'HistoryPage.CriticalAction.Click', action.actionType,
             CriticalActionType.MAX_VALUE + 1);
       }
-      window.open(action.linkoutUrl, '_blank', 'noopener,noreferrer');
-    }
-  }
-
-  protected onCriticalActionKeydown_(e: KeyboardEvent) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      this.onCriticalActionClick_(e);
+      BrowserProxyImpl.getInstance().handler.navigateToUrl(
+          action.serviceLinkoutUrl, /*openInNewTab=*/ true,
+          eventToClickModifiers(e));
     }
   }
 

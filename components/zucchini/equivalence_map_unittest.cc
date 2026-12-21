@@ -4,13 +4,19 @@
 
 #include "components/zucchini/equivalence_map.h"
 
-#include <cstring>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <algorithm>
 #include <deque>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/encoded_view.h"
 #include "components/zucchini/image_index.h"
 #include "components/zucchini/image_utils.h"
@@ -39,7 +45,7 @@ ImageIndex MakeImageIndexForTesting(const char* a,
                           {kReferenceSize, TypeTag(2), PoolTag(1)}, {});
 
   ImageIndex image_index(
-      ConstBufferView(reinterpret_cast<const uint8_t*>(a), std::strlen(a)));
+      ConstBufferView(reinterpret_cast<const uint8_t*>(a), strlen(a)));
 
   EXPECT_TRUE(image_index.Initialize(&disasm));
   return image_index;
@@ -320,7 +326,7 @@ TEST(EquivalenceMapTest, PruneEquivalencesAndSortBySource) {
       }
       EXPECT_EQ(std::deque<Equivalence>({{0, 10, +2}}),
                 PruneEquivalencesAndSortBySourceTest(std::move(equivalences)));
-    } while (std::next_permutation(order.begin(), order.end()));
+    } while (std::ranges::next_permutation(order).found);
   }
 }
 
@@ -595,7 +601,7 @@ TEST(EquivalenceMapTest, Build) {
     offset_t coverage = 0;
     for (const auto& candidate : equivalence_map) {
       EXPECT_GE(candidate.eq.dst_offset, current_dst_offset);
-      EXPECT_GT(candidate.eq.length, offset_t(0));
+      EXPECT_GT(candidate.eq.length, 0U);
       EXPECT_LE(candidate.eq.src_offset + candidate.eq.length,
                 old_index.size());
       EXPECT_LE(candidate.eq.dst_offset + candidate.eq.length,

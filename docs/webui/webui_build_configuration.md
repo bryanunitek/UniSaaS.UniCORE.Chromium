@@ -92,8 +92,7 @@ in_files: specifies the list of files to process with respect to the
           |in_folder|.
 template: html_to_wrapper only. Valid values are:
           - "lit" (default)
-          - "polymer" (Polymer is deprecated and unsupported for new non-CrOS
-             code)
+          - "polymer" (only supported on ChromeOS)
           - "native" (use when wrapping the HTML template of a native web
              component)
           - "detect" (use when there are multiple types of web components, e.g.
@@ -105,9 +104,13 @@ out_folder: Specifies the location to write the wrapped files. If not specified,
 minify: Whether to minify HTML/CSS with
         third_party/node/node_modules/html-minifier. Defaults to false.
 use_js: Whether to output .js files instead of .ts files. Defaults to false.
-scheme: One of ['chrome', 'relative']. Defaults to 'relative'. Specifies whether
-        dependencies of the generated wrapper file should be imported with
-        "chrome://resources" or scheme-relative "//resources" URLs.
+scheme: One of ['chrome', 'relative', 'repo_paths']. Defaults to 'relative'
+        for html_to_wrapper() and per-file `#scheme=` metadata (defaulting to
+        'chrome') for css_to_wrapper(). Specifies whether dependencies of the
+        generated wrapper file should be imported with "chrome://resources",
+        scheme-relative "//resources", or repository-relative
+        ("ui/webui/resources/" / "third_party/lit/v3_0/lit.rollup.js") paths.
+        'repo_paths' is not supported for Polymer templates/styles.
 ```
 
 #### **Example**
@@ -254,6 +257,9 @@ path_mappings_file: A .json file containing path mappings in the form
                    |target_gen_dir|.
 manifest_excludes: List of input files to exclude from the output
                    the manifest file.
+map_root_dir_paths: Optional boolean, defaults to false. When true, adds a
+                    TypeScript path mapping from the target's repo-relative
+                    directory (`<target_path>/*`) to `root_dir`.
 enable_source_maps: Defaults to the value of the enable_webui_inline_sourcemaps
                     GN flag. Setting it to "true" turns on TS compiler's
                     'inlineSourceMap' and 'inlineSources' flags. Non-inlined
@@ -314,13 +320,20 @@ manifest_files: Optional parameter. List of manifest files (e.g. from
                 specified together with `manifest_deps`.
 manifest_deps: Optional parameter. Targets generating |manifest_files|. Must be
                specified together with `manifest_files`.
-webui_context_type: What import scheme(s) should be mapped for the UI. Options:
+import_urls_type: What import scheme(s) should be mapped for the UI (replaces
+                  deprecated `webui_context_type`). Options:
                     'trusted': Maps chrome:// and scheme-relative imports.
                                Default value.
                     'untrusted': Maps chrome-untrusted:// and scheme-relative
                                  imports.
                     'relative': Maps scheme-relative imports only.
                     'trusted_only': Maps chrome:// imports only.
+                    'repo_paths': Maps repository-relative imports only
+                                  (disallowing chrome:// and //resources/
+                                  imports). Automatically used by
+                                  build_webui() when `entrypoint_html_files`
+                                  is set and by build_webui_tests() when
+                                  `webui_deps` is set.
 ```
 
 ### **webui_ts_library**
@@ -335,7 +348,8 @@ This rule is a thin wrapper around ts_library() that defines 2 targets:
 webui_ts_library uses all the same arguments as ts_library, in addition to
 the following:
 ```
-webui_context_type: See |webui_context_type| in webui_path_mappings().
+import_urls_type: See |import_urls_type| in webui_path_mappings().
+                  (Replaces deprecated |webui_context_type|.)
 manifest_files: See |manifest_files| in webui_path_mappings(). Optional.
 manifest_deps: See |manifest_deps| in webui_path_mappings(). Optional.
 ```
@@ -776,12 +790,13 @@ generate_mojo_manifest("my_mojo_manifest") {
 This rule injects a `<script type="importmap">` tag into a WebUI's entrypoint
 HTML file(s) and generates a matching `test_loader.html` in `out_folder`. The
 generated import map automatically maps `'${self_repo_dir}/'` (the target's
-repository-relative directory) to `'/'`, in addition to any entries from
-`metadata_file` and `manifest_files`. In `build_webui()`, transitive
-`webui_import_map_entries` GN metadata (e.g. from shared `build_webui()`
-targets setting `import_map_serve_prefix`, `//third_party/lit/v3_0:build_ts`,
-and `//third_party/d3:library`) is collected automatically via `generated_file`
-and passed through `metadata_file`.
+repository-relative directory) to `'/'` and `'chrome/test/data/webui/'` to
+`'//webui-test/'`, in addition to any entries from `metadata_file` and
+`manifest_files`. In `build_webui()`, transitive `webui_import_map_entries` GN
+metadata (e.g. from shared `build_webui()` targets setting
+`import_map_serve_prefix`, `//third_party/lit/v3_0:build_ts`, and
+`//third_party/d3:library`) is collected automatically via `generated_file` and
+passed through `metadata_file`.
 
 #### **Arguments**
 ```
@@ -803,6 +818,14 @@ manifest_files: Optional parameter. List of manifest files whose entries should
                 (or `<file>`) entry is mapped to `<serve_path_prefix>/<file>`
                 when `serve_path_prefix` is set on the manifest entry, or to
                 `/<import_path_prefix>/<file>` (or `/<file>`) otherwise.
+scheme: Optional parameter. Controls the URL scheme used for scheme-relative
+        (`//...`) import map targets (and `test_loader.html`'s `mocha.js`
+        script). One of `"relative"` (default, keeps `//...`), `"chrome"`
+        (rewrites `//...` to `chrome://...` and rejects `chrome-untrusted://`
+        targets), or `"chrome-untrusted"` (rewrites `//...` to
+        `chrome-untrusted://...` and rejects `chrome://` targets). Useful for
+        `chrome-extension://` pages (e.g. PDF viewer) that cannot use
+        scheme-relative URLs.
 ```
 
 #### **Example**
@@ -858,25 +881,26 @@ Under the cover, build_webui() defines the following targets
 13. `stylelint("lint_css")`
 14. `group("lint")`
 15. `merge_js_source_maps("merge_source_maps")`
-16. `bundle_js("build_bundle")`
-17. `minify_js("build_min_js")`
-18. `generate_code_cache("build_code_cache")`
-19. `generate_grd("build_grd")`
-20. `generate_grd("build_grdp")`
-21. `grit("resources")`
-22. `generate_zip("build_zip")`
+16. `generated_file("build_manifest")`
+17. `bundle_js("build_bundle")`
+18. `minify_js("build_min_js")`
+19. `generate_code_cache("build_code_cache")`
+20. `generate_grd("build_grd")`
+21. `generate_grd("build_grdp")`
+22. `grit("resources")`
+23. `generate_zip("build_zip")`
 
 Some targets are only conditionally defined based on `build_webui()` input
 parameters.
 
-Only `:build_ts`, `:resources`, `:build_grdp`, `:build_zip`, and (when
-`generate_code_cache = true`) `:code_cache_resources`,
-`:code_cache_resources_pak`, `:build_code_cache_grdp`, and `:build_code_cache`
-are public and can be referred to from other parts of the build. Note that with
-`generate_grdp = true`, `:build_code_cache_grdp` only depends on
-`:build_code_cache_manifest`, so consumers of `:build_code_cache_grdp` must also
-depend on `:build_code_cache` directly (e.g. via `pak_deps`) to pull in the
-generated `.code_cache` files.
+Only `:build_ts`, `:build_manifest` (when `ts_composite = true`), `:resources`,
+`:build_grdp`, `:build_zip`, and (when `generate_code_cache = true`)
+`:code_cache_resources`, `:code_cache_resources_pak`, `:build_code_cache_grdp`,
+and `:build_code_cache` are public and can be referred to from other parts of
+the build. Note that with `generate_grdp = true`, `:build_code_cache_grdp` only
+depends on `:build_code_cache_manifest`, so consumers of
+`:build_code_cache_grdp` must also depend on `:build_code_cache` directly
+(e.g. via `pak_deps`) to pull in the generated `.code_cache` files.
 
 #### **Arguments**
 ```
@@ -888,7 +912,8 @@ entrypoint_html_files: Optional parameter (required when |mojo_deps| is
                        preprocess_if_expr() and passed to generate_import_map()
                        to inject an import map (and generate test_loader.html).
                        Cannot be used when |generate_grdp| is true or when
-                       |grd_resource_path_prefix| is set, and must not overlap
+                       |grd_resource_path_prefix| is set (unless
+                       |import_map_scheme| is "chrome"), and must not overlap
                        with |static_files|.
 
 static_files: Optional parameter. List of
@@ -905,9 +930,9 @@ static_files: Optional parameter. List of
 web_component_files:  List of TS files that hold Web Component definitions with
                       equivalent .html template files. These can be native, Lit,
                       or Polymer Web Components (note that Polymer is
-                      deprecated for non-CrOS WebUIs, and for Lit Web
-                      Components, checking in .html.ts files directly and
-                      passing them in |ts_files| is preferred). Optional
+                      only supported on ChromeOS WebUIs, and for
+                      Lit Web Components, checking in .html.ts files directly
+                      and passing them in |ts_files| is preferred). Optional
                       parameter.
 
 ts_files:  List of TS files that are not Web Components, or Web Component files
@@ -945,7 +970,8 @@ mojo_deps: List of webui_mojo_library() targets for mojom targets using
            Mojo dependencies. Mutually exclusive with |mojo_files|,
            |mojo_files_deps|, |mojo_base_path|, and |generate_zip|. When
            |generate_grdp| is false, requires |entrypoint_html_files| and cannot
-           be used with |grd_resource_path_prefix|. Optional parameter.
+           be used with |grd_resource_path_prefix| (unless |import_map_scheme|
+           is "chrome"). Optional parameter.
 
 TypeScript (ts_library()) related params:
 ts_composite: See |composite| in ts_library(). Defaults to false, optional.
@@ -981,15 +1007,25 @@ optimize_webui_host: See |host| in bundle_js().
 optimize_webui_excludes: See |excludes| in bundle_js(). Optional.
 optimize_webui_external_paths: See |external_paths| in optimize_webui().
                                Optional.
-optimize_webui_in_files: See |js_module_in_files| in bundle_js().
+optimize_webui_in_files: See |js_module_in_files| in bundle_js(). For bundled
+                         UIs whose tests use `webui_deps`, specify
+                         `optimize_webui_*` params unconditionally (outside
+                         `if (optimize)`) so `:build_manifest` still restricts
+                         exports to the barrel files when
+                         `optimize_webui = false`.
 generate_code_cache: Specifies whether code cache resources should be generated
                      for the minified files. Use
                      `generate_code_cache = enable_webui_generate_code_cache` to
                      opt-in.
 
 Other params:
-webui_context_type: See |webui_context_type| in webui_path_mappings(). Optional,
-                    defaults to "relative".
+import_urls_type: See |import_urls_type| in webui_path_mappings(). Optional,
+                  defaults to "relative" (or automatically "repo_paths" when
+                  |entrypoint_html_files| is set). Cannot be specified when
+                  |entrypoint_html_files| is set, and "repo_paths" can only
+                  be set directly when |generate_grdp| is true or
+                  |import_map_serve_prefix| is set. (Replaces deprecated
+                  |webui_context_type|.)
 in_folder: Optional parameter. Specifies the input folder where TS, HTML, CSS,
            and static files are located. If not specified, the current directory
            (of the BUILD.gn file) is used. Its use is restricted to a small
@@ -1005,6 +1041,12 @@ grd_prefix: See |grd_prefix| in generate_grd(). Required parameter.
 grd_resource_path_prefix: See |resource_path_prefix| in generate_grd() and
                           |grd_resource_path_prefix| in generate_zip(). Optional
                           parameter.
+import_map_scheme: Optional parameter forwarded as `scheme` to
+                   `generate_import_map()` (`"relative"` [default], `"chrome"`,
+                   or `"chrome-untrusted"`). Can only be specified when
+                   `entrypoint_html_files` is set. Set to `"chrome"` for
+                   `chrome-extension://` pages (e.g. PDF viewer) that cannot
+                   use scheme-relative `//resources/` URLs.
 import_map_serve_prefix: Optional URL prefix (ending with `/`, e.g.
                          `"//resources/cr_elements/"` or `"/shared/settings/"`)
                          under which this shared library's compiled JS files are
@@ -1015,7 +1057,12 @@ import_map_serve_prefix: Optional URL prefix (ending with `/`, e.g.
                          Requires `ts_composite = true` and cannot be used with
                          `entrypoint_html_files`.
 html_to_wrapper_template: See |template| in html_to_wrapper().
-html_to_wrapper_scheme: See |scheme| in html_to_wrapper().
+html_to_wrapper_scheme: See |scheme| in html_to_wrapper(). Cannot be
+                        'repo_paths' or specified alongside
+                        `entrypoint_html_files` or
+                        `import_urls_type = "repo_paths"` (both of which
+                        automatically pass `scheme = "repo_paths"` to
+                        html_to_wrapper() and css_to_wrapper()).
 extra_grdp_deps: List of external generate_grd() targets that generate .grdp
                  files. These will be included in the final generated
                  resources.grd file. Optional parameter.
@@ -1123,8 +1170,9 @@ is_chrome_untrusted: Set to true if testing a chrome-untrusted:// UI. Optional
                      parameter. Allows importing shared test files from
                      chrome-untrusted://webui-test/ instead of
                      chrome://webui-test. Passing true will set
-                     |webui_context_type| to 'untrusted' rather than 'trusted'
-                     for webui_ts_library().
+                     |import_urls_type| to 'untrusted' rather than 'trusted'
+                     for webui_ts_library(). Cannot be specified when
+                     |webui_deps| is set.
 
 List of files params:
 files: Required parameter. List of all test related files.
@@ -1140,8 +1188,17 @@ ts_tsconfig_base: See |tsconfig_base| in ts_library(). Optional parameter. If
                   '//chrome/test/data/webui/tsconfig_base.json' is used.
 ts_composite: See |composite| in ts_library(). Defaults to false, optional.
 ts_definitions: See |definitions| in ts_library(). Optional parameter.
-ts_deps: See |deps| in ts_library(). Required parameter.
+ts_deps: See |deps| in ts_library(). Optional parameter.
 ts_path_mappings: See |path_mappings| in ts_library(). Optional parameter.
+webui_deps: List of build_webui() `:build_manifest` targets used by the tests.
+            Automatically wires each target's `:build_ts` dependency and
+            exports manifest into TypeScript path mappings, replaces the
+            default `//webui-test/*` and `chrome://webui-test/*` TS path
+            mappings with `chrome/test/data/webui/*`, and overrides
+            `import_urls_type` to `"repo_paths"`. Bundled UIs should specify
+            `optimize_webui_*` params unconditionally (outside `if (optimize)`)
+            so `:build_manifest` restricts exports even when
+            `optimize_webui = false`. Optional parameter.
 mojo_deps: List of webui_mojo_library() targets used by the tests. Optional
            parameter.
 

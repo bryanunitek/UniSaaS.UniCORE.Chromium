@@ -31,6 +31,7 @@ namespace ash {
 class BackdropController;
 class RootWindowController;
 class WMEvent;
+enum class VisibleOnAllDesksFeedback;
 
 // LayoutManager used on the window created for a workspace.
 class ASH_EXPORT WorkspaceLayoutManager : public aura::LayoutManager,
@@ -170,8 +171,9 @@ class ASH_EXPORT WorkspaceLayoutManager : public aura::LayoutManager,
   // visibility of the windows observed by `FloatingWindowObserver` changes.
   void MaybeUpdateA11yFloatingPanelOrPipBounds() const;
 
-  // Updates the window workspace.
-  void UpdateWindowWorkspace(aura::Window* window);
+  // Updates the window workspace tracking in `DesksController`.
+  void UpdateWindowWorkspace(aura::Window* window,
+                             VisibleOnAllDesksFeedback feedback);
 
   raw_ptr<aura::Window> window_;
   raw_ptr<aura::Window> root_window_;
@@ -197,8 +199,8 @@ class ASH_EXPORT WorkspaceLayoutManager : public aura::LayoutManager,
 
   std::unique_ptr<FloatingWindowObserver> floating_window_observer_;
 
-  // Indicator that the `Shell` is being destroyed and we should not
-  // `NotifyAccessibilityWorkspaceChanged` in this case.
+  // Indicator that the `Shell` is being destroyed and we should skip
+  // accessibility and PiP bounds updates.
   bool is_shell_destroying_ = false;
 };
 

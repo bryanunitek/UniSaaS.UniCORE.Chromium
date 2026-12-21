@@ -13,8 +13,8 @@
 class FullscreenBrowserAgent;
 @class BrowserLayoutState;
 @class DefaultBrowserBannerPromoAppAgent;
+@protocol FindInPageCommands;
 @protocol FullscreenCommands;
-class FullscreenController;
 @protocol SettingsCommands;
 @protocol ToolbarConsumer;
 @protocol ToolbarHeightDelegate;
@@ -50,6 +50,9 @@ class WebStateList;
 // Delegate that handles the toolbars height.
 @property(nonatomic, weak) id<ToolbarHeightDelegate> toolbarHeightDelegate;
 
+// Handler for Find in Page commands.
+@property(nonatomic, weak) id<FindInPageCommands> findInPageHandler;
+
 // Commands handler for fullscreen.
 @property(nonatomic, weak) id<FullscreenCommands> fullscreenCommands;
 
@@ -58,7 +61,6 @@ class WebStateList;
 
 // Initializer.
 - (instancetype)initWithWebStateList:(WebStateList*)webStateList
-                fullscreenController:(FullscreenController*)fullscreenController
               fullscreenBrowserAgent:
                   (FullscreenBrowserAgent*)fullscreenBrowserAgent
                          topPosition:(BOOL)topPosition

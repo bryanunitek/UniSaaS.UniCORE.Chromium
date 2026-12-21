@@ -169,6 +169,60 @@ TEST_F(DrawingBufferTestMultisample, verifyMultisampleResolve) {
   drawing_buffer_->BeginDestruction();
 }
 
+TEST_F(DrawingBufferTestMultisample,
+       ClearFramebuffersPreservesResolveDrawBuffer) {
+  constexpr GLenum kNone = GL_NONE;
+  constexpr GLenum kColorAttachment0 = GL_COLOR_ATTACHMENT0;
+  GLES2InterfaceForTests* gl = drawing_buffer_->ContextGLForTests();
+  ASSERT_TRUE(drawing_buffer_->ExplicitResolveOfMultisampleData());
+
+  drawing_buffer_->Bind(GL_FRAMEBUFFER);
+  const GLuint default_fbo = gl->BoundDrawFramebuffer();
+  ASSERT_TRUE(drawing_buffer_->ResolveAndBindForReadAndDraw());
+  const GLuint resolve_fbo = gl->BoundDrawFramebuffer();
+  ASSERT_NE(0u, default_fbo);
+  ASSERT_NE(0u, resolve_fbo);
+  ASSERT_NE(default_fbo, resolve_fbo);
+
+  drawing_buffer_->Bind(GL_FRAMEBUFFER);
+  gl->DrawBuffersEXT(1, &kNone);
+  drawing_buffer_->SetDrawBuffer(kNone);
+
+  gl->ClearRecordedColorClears();
+  EXPECT_TRUE(drawing_buffer_->ClearFramebuffers(GL_COLOR_BUFFER_BIT));
+  EXPECT_THAT(gl->ColorClearDrawBuffers(),
+              testing::UnorderedElementsAre(
+                  testing::Pair(resolve_fbo, kColorAttachment0),
+                  testing::Pair(default_fbo, kColorAttachment0)));
+  EXPECT_EQ(kNone, gl->DrawBufferForFramebuffer(default_fbo));
+  EXPECT_EQ(kColorAttachment0, gl->DrawBufferForFramebuffer(resolve_fbo));
+
+  drawing_buffer_->BeginDestruction();
+}
+
+TEST_F(DrawingBufferTest,
+       ClearFramebuffersRestoresDrawBufferWhenNotMultisampled) {
+  constexpr GLenum kNone = GL_NONE;
+  constexpr GLenum kColorAttachment0 = GL_COLOR_ATTACHMENT0;
+  GLES2InterfaceForTests* gl = drawing_buffer_->ContextGLForTests();
+  ASSERT_FALSE(drawing_buffer_->ExplicitResolveOfMultisampleData());
+
+  drawing_buffer_->Bind(GL_FRAMEBUFFER);
+  const GLuint default_fbo = gl->BoundDrawFramebuffer();
+  ASSERT_NE(0u, default_fbo);
+  gl->DrawBuffersEXT(1, &kNone);
+  drawing_buffer_->SetDrawBuffer(kNone);
+
+  gl->ClearRecordedColorClears();
+  EXPECT_TRUE(drawing_buffer_->ClearFramebuffers(GL_COLOR_BUFFER_BIT));
+  EXPECT_THAT(
+      gl->ColorClearDrawBuffers(),
+      testing::ElementsAre(testing::Pair(default_fbo, kColorAttachment0)));
+  EXPECT_EQ(kNone, gl->DrawBufferForFramebuffer(default_fbo));
+
+  drawing_buffer_->BeginDestruction();
+}
+
 TEST_F(DrawingBufferTest, VerifyResizingProperlyAffectsResources) {
   gpu::TestSharedImageInterface* sii =
       drawing_buffer_->SharedImageInterfaceForTests();
@@ -1477,5 +1531,32 @@ TEST_F(DrawingBufferTest, ExportCanvasResourceForceExport) {
 
   drawing_buffer_->BeginDestruction();
 }
+
+class DrawingBufferAsyncTeardownTest
+    : public DrawingBufferTestMultisample,
+      public testing::WithParamInterface<bool> {};
+
+TEST_P(DrawingBufferAsyncTeardownTest, BeginDestructionGLDeletes) {
+  const bool is_async_teardown_enabled = GetParam();
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatureState(
+      ::features::kAsyncWebGLCommandBufferTeardown, is_async_teardown_enabled);
+
+  GLES2InterfaceForTests* gl_ = drawing_buffer_->ContextGLForTests();
+  gl_->ResetDeleteCounts();
+  drawing_buffer_->BeginDestruction();
+
+  if (is_async_teardown_enabled) {
+    // FBO and renderbuffer deletes in BeginDestruction() are skipped; any
+    // DeleteTextures call comes from ColorBuffer's SharedImageTexture teardown.
+    EXPECT_EQ(0, gl_->DeletedFramebuffersCount());
+    EXPECT_EQ(0, gl_->DeletedRenderbuffersCount());
+  } else {
+    EXPECT_GT(gl_->DeletedFramebuffersCount(), 0);
+    EXPECT_GT(gl_->DeletedRenderbuffersCount(), 0);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(All, DrawingBufferAsyncTeardownTest, testing::Bool());
 
 }  // namespace blink

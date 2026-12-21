@@ -529,8 +529,7 @@ void MaybeAnchorForOverridableRequirements(
 void ApplyGeminiAccountEligibility(
     Profile* profile,
     const GlicProviderSpec& provider_spec,
-    std::optional<std::pair<std::string_view, std::string_view>>
-        country_override,
+    std::optional<std::string_view> session_country_override,
     const AccountInfo* account_info_override,
     GlicEnabling::ProfileEnablement& result) {
   // Certain checks are bypassed if --glic-dev is passed.
@@ -577,10 +576,11 @@ void ApplyGeminiAccountEligibility(
       GlicGlobalEnabling& global_enabling =
           g_browser_process->GetFeatures()->glic_global_enabling();
       const bool allowed_by_minor_country_filter =
-          country_override.has_value()
+          session_country_override.has_value()
               ? GlicEnabling::IsRetailDemoModeDesktop() ||
-                    EvaluateCountryEnablementMinor(country_override->first,
-                                                   country_override->second)
+                    EvaluateCountryEnablementMinor(
+                        /*permanent_country_code=*/std::string_view(),
+                        *session_country_override)
               : global_enabling.IsCountryEnabledForMinorAccounts();
       if (allowed_by_minor_country_filter) {
         result.primary_account_is_capable =
@@ -633,8 +633,7 @@ void ApplyGeminiAccountEligibility(
 GlicEnabling::ProfileEnablement ComputeProfileEnablement(
     Profile* profile,
     const GlicProviderSpec& provider_spec,
-    std::optional<std::pair<std::string_view, std::string_view>>
-        country_override,
+    std::optional<std::string_view> session_country_override,
     const AccountInfo* account_info_override) {
   GlicEnabling::ProfileEnablement result;
 
@@ -646,11 +645,12 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
       g_browser_process->GetFeatures()->glic_global_enabling();
 
   result.feature_flag_enabled = base::FeatureList::IsEnabled(features::kGlic);
-  if (country_override.has_value()) {
+  if (session_country_override.has_value()) {
     result.allowed_by_country_filter =
         GlicEnabling::IsRetailDemoModeDesktop() ||
-        EvaluateCountryEnablement(country_override->first,
-                                  country_override->second);
+        EvaluateCountryEnablement(
+            /*permanent_country_code=*/std::string_view(),
+            *session_country_override);
   } else {
     result.allowed_by_country_filter = global_enabling.IsCountryEnabled();
   }
@@ -696,7 +696,8 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
   // server-side user status checks below. Those fields keep their default
   // (allowed) values, and the checks above still apply.
   if (provider_spec.RequiresGeminiAccountEligibility()) {
-    ApplyGeminiAccountEligibility(profile, provider_spec, country_override,
+    ApplyGeminiAccountEligibility(profile, provider_spec,
+                                  session_country_override,
                                   account_info_override, result);
   } else {
     // These providers keep the default (capable) account state, so only the
@@ -804,8 +805,7 @@ void GlicEnabling::RecordProfileEnablementMetrics(
       base::StrCat(
           {"ProfileEnablement.IsPrimaryAccountFullySignedIn.", suffix}),
       enablement.primary_account_is_fully_signed_in);
-  if (enablement.anchor_entrypoint_override_active &&
-      enablement.ShouldShowGlicButton()) {
+  if (enablement.ShouldShowAnchoredGlicButton()) {
     RecordAnchoredDespiteEligibilityReasonsWith(enablement, reporter, suffix);
   }
 
@@ -863,6 +863,10 @@ bool GlicEnabling::ProfileEnablement::ShouldShowGlicButton() const {
   return false;
 }
 
+bool GlicEnabling::ProfileEnablement::ShouldShowAnchoredGlicButton() const {
+  return anchor_entrypoint_override_active && ShouldShowGlicButton();
+}
+
 bool GlicEnabling::ProfileEnablement::EligibleForLive() const {
   return IsProfileEligible() && live_allowed;
 }
@@ -879,7 +883,7 @@ bool GlicEnabling::ProfileEnablement::DisallowedByAdmin() const {
 GlicEnabling::ProfileEnablement GlicEnabling::EnablementForProfile(
     Profile* profile) {
   return ComputeProfileEnablement(profile, GetGlicProviderSpec(profile),
-                                  /*country_override=*/std::nullopt,
+                                  /*session_country_override=*/std::nullopt,
                                   /*account_info_override=*/nullptr);
 }
 
@@ -1095,14 +1099,14 @@ bool GlicEnabling::IsLikelyDogfoodClient() {
 
 // static
 bool GlicEnabling::IsProfileEligible(Profile* profile) {
-  if (g_bypass_enablement_checks_for_testing) {
-    return true;
-  }
-
   // Glic is supported only in regular profiles (i.e. disabled in incognito,
   // guest, system profile, etc.).
   if (!profile || !profile->IsRegularProfile()) {
     return false;
+  }
+
+  if (g_bypass_enablement_checks_for_testing) {
+    return true;
   }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -1179,7 +1183,6 @@ bool GlicEnabling::IsEnabledForProfile(Profile* profile) {
 // static
 bool GlicEnabling::IsEnabledForFirstRunProfile(
     Profile* profile,
-    std::string_view permanent_country,
     std::string_view session_country,
     const AccountInfo& account_info) {
   // Gemini Enterprise doesn't use the consumer First Run Gemini step.
@@ -1191,9 +1194,11 @@ bool GlicEnabling::IsEnabledForFirstRunProfile(
   if (!CanUseAdultFeatures(account_info.GetAccountCapabilities())) {
     return false;
   }
-  return ComputeProfileEnablement(
-             profile, GetGlicProviderSpec(profile),
-             std::make_pair(permanent_country, session_country), &account_info)
+  // On first run, the permanent consistency country is not available yet (and
+  // is meant to stay empty until the next launch), so evaluate eligibility
+  // using `session_country` only.
+  return ComputeProfileEnablement(profile, GetGlicProviderSpec(profile),
+                                  session_country, &account_info)
       .IsEnabled();
 }
 
@@ -1205,7 +1210,7 @@ bool GlicEnabling::IsEnabledForProvider(Profile* profile,
   const std::unique_ptr<const GlicProviderSpec> provider_spec =
       CreateGlicProviderSpec(provider, /*geic_options=*/{});
   return ComputeProfileEnablement(profile, *provider_spec,
-                                  /*country_override=*/std::nullopt,
+                                  /*session_country_override=*/std::nullopt,
                                   /*account_info_override=*/nullptr)
       .IsEnabled();
 }
@@ -1559,10 +1564,10 @@ bool GlicEnabling::IsContextualMenuItemEnabled(
       IsTextSelectionContextMenuEnabled(profile) &&
       !base::TrimWhitespace(std::u16string_view(selection_text), base::TRIM_ALL)
            .empty();
-  const bool enabled =
-      IsEnabledForProfile(profile) &&
-      (base::FeatureList::IsEnabled(features::kGlicContextMenu) ||
-       text_selection_menu_enabled);
+  const bool enabled = IsEnabledForProfile(profile) &&
+                       (GetGlicProviderSpec(profile).SupportsFeature(
+                            GlicFeature::kContextMenu) ||
+                        text_selection_menu_enabled);
   GlicMetricReporter(profile).RecordBoolean("WebContentContextMenu.Enabled",
                                             enabled);
   return enabled;
@@ -2049,9 +2054,11 @@ void GlicEnabling::MaybeRecordStartupMetrics() {
 }
 
 // static
-void GlicEnabling::RecordSteadyStateMetrics(Profile* profile) {
+void GlicEnabling::RecordSteadyStateMetrics(
+    Profile* profile,
+    const ProfileEnablement& enablement) {
   RecordProfileEnablementMetrics(profile, EnablementMetricsPhase::kSteadyState,
-                                 EnablementForProfile(profile));
+                                 enablement);
 }
 
 // static
@@ -2119,25 +2126,19 @@ base::CallbackListSubscription GlicEnabling::RegisterProfileReadyStateChanged(
 
 void GlicEnabling::OnPrimaryAccountChanged(
     const signin::PrimaryAccountChangeEvent& event_details) {
-  const auto event_type =
-      event_details.GetEventTypeFor(signin::ConsentLevel::kSignin);
-  if (event_type == signin::PrimaryAccountChangeEvent::Type::kCleared ||
-      (event_type == signin::PrimaryAccountChangeEvent::Type::kSet &&
-       !event_details.GetPreviousState().primary_account.IsEmpty())) {
+  if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
+      signin::PrimaryAccountChangeEvent::Type::kCleared) {
     if (auto* service = GlicKeyedService::Get(profile_)) {
       service->client_data_storage().ClearAll();
     } else {
       profile_->GetPrefs()->ClearPref(prefs::kGlicClientDataStorage);
     }
 #if BUILDFLAG(IS_ANDROID)
-    if (event_type == signin::PrimaryAccountChangeEvent::Type::kCleared) {
-      provider_spec_->GetFreStore().OnPrimaryAccountCleared(profile_);
-      profile_->GetPrefs()->ClearPref(prefs::kGlicUserEnabledActuationOnWeb);
-      profile_->GetPrefs()->ClearPref(prefs::kGlicGeolocationEnabled);
-      profile_->GetPrefs()->ClearPref(prefs::kGlicCameraEnabled);
-      profile_->GetPrefs()->ClearPref(
-          prefs::kGlicCameraPermissionDialogDeclined);
-    }
+    provider_spec_->GetFreStore().OnPrimaryAccountCleared(profile_);
+    profile_->GetPrefs()->ClearPref(prefs::kGlicUserEnabledActuationOnWeb);
+    profile_->GetPrefs()->ClearPref(prefs::kGlicGeolocationEnabled);
+    profile_->GetPrefs()->ClearPref(prefs::kGlicCameraEnabled);
+    profile_->GetPrefs()->ClearPref(prefs::kGlicCameraPermissionDialogDeclined);
 #endif
   }
   UpdateEnabledStatus();

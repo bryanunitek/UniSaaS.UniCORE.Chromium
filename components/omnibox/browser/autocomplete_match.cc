@@ -763,6 +763,11 @@ const gfx::VectorIcon& AutocompleteMatch::GetVectorIcon(
                  ? omnibox::kPublicIcon
                  : omnibox::kPageChromeRefreshOldIcon;
 
+    case Type::kFeaturedAgentExtensionSearch:
+      return features::IsRoundedIconsEnabled()
+                 ? omnibox::kPublicIcon
+                 : omnibox::kPageChromeRefreshOldIcon;
+
     default:
       return features::IsRoundedIconsEnabled()
                  ? omnibox::kPublicIcon
@@ -786,28 +791,12 @@ bool AutocompleteMatch::MoreRelevant(const AutocompleteMatch& match1,
 bool AutocompleteMatch::BetterDuplicate(const AutocompleteMatch& match1,
                                         const AutocompleteMatch& match2) {
   if (kIsDesktop) {
-    // Prefer featured Enterprise site search matches.
-    if (match1.type ==
-            omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch &&
-        match2.type !=
-            omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch) {
-      return true;
-    }
-    if (match1.type !=
-            omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch &&
-        match2.type ==
-            omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch) {
-      return false;
-    }
-
-    // Prefer starter pack matches.
-    if (match1.type == omnibox::AutocompleteMatchType::kStarterPack &&
-        match2.type != omnibox::AutocompleteMatchType::kStarterPack) {
-      return true;
-    }
-    if (match1.type != omnibox::AutocompleteMatchType::kStarterPack &&
-        match2.type == omnibox::AutocompleteMatchType::kStarterPack) {
-      return false;
+    // Prefer featured search matches in priority order.
+    for (Type preferred : {Type::kFeaturedEnterpriseSearch, Type::kStarterPack,
+                           Type::kFeaturedAgentExtensionSearch}) {
+      if ((match1.type == preferred) != (match2.type == preferred)) {
+        return match1.type == preferred;
+      }
     }
   }
 
@@ -953,8 +942,14 @@ bool AutocompleteMatch::IsFeaturedEnterpriseSearchType(Type type) {
 }
 
 // static
+bool AutocompleteMatch::IsFeaturedAgentExtensionSearchType(Type type) {
+  return type == omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch;
+}
+
+// static
 bool AutocompleteMatch::IsFeaturedSearchType(Type type) {
-  return IsStarterPackType(type) || IsFeaturedEnterpriseSearchType(type);
+  return IsStarterPackType(type) || IsFeaturedEnterpriseSearchType(type) ||
+         IsFeaturedAgentExtensionSearchType(type);
 }
 
 // static
@@ -1046,7 +1041,7 @@ omnibox::GroupId AutocompleteMatch::GetDefaultGroupId(Type type) {
   // TODO(b/309458788): Create a separate group for Featured Enterprise search.
   //                    In the meantime, reusing the same group as starter pack
   //                    is OK, since they are shown together anyway.
-  if (IsStarterPackType(type) || IsFeaturedEnterpriseSearchType(type)) {
+  if (IsFeaturedSearchType(type)) {
     return omnibox::GROUP_STARTER_PACK;
   }
 
@@ -1251,7 +1246,8 @@ void AutocompleteMatch::LogSearchEngineUsed(
       match.destination_url.is_valid()
           ? search_engine_utils::GetEngineType(match.destination_url)
           : SEARCH_ENGINE_OTHER;
-  // Check for search engines types not present in prepopulated_engines.json.
+  // Check for search engines types not present in
+  // third_party/search_engines_data/resources/definitions/prepopulated_engines.json.
   // TODO(https://issues.chromium.org/405167888): Remove this check once it is
   // no longer necessary to track these additional search engine types.
   if (search_engine_type == SEARCH_ENGINE_OTHER) {
@@ -1377,9 +1373,17 @@ bool AutocompleteMatch::HasInstantKeyword(
   }
   const TemplateURL* turl =
       GetTemplateURLWithKeyword(template_url_service, associated_keyword, "");
-  return turl && (turl->starter_pack_id() !=
-                      template_url_starter_pack_data::StarterPackId::kNone ||
-                  turl->featured_by_policy());
+  return turl &&
+         (turl->starter_pack_id() !=
+              template_url_starter_pack_data::StarterPackId::kNone ||
+          turl->featured_by_policy() ||
+          (type ==
+               omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch &&
+           turl->type() == TemplateURL::OMNIBOX_API_EXTENSION &&
+           base::FeatureList::IsEnabled(
+               omnibox::kFeaturedAgentExtensionSearch) &&
+           associated_keyword == keyword && destination_url.is_valid() &&
+           destination_url == GURL(turl->url())));
 }
 
 bool AutocompleteMatch::ShouldHideBasedOnStarterPack(
@@ -1432,9 +1436,6 @@ std::u16string AutocompleteMatch::GetKeywordPlaceholder(
   if (!template_url) {
     return std::u16string();
   }
-  if (template_url->CreatedByEnterpriseSearchAggregatorPolicy()) {
-    return l10n_util::GetStringUTF16(IDS_OMNIBOX_GEMINI_SCOPE_PLACEHOLDER_TEXT);
-  }
   int message_id;
   switch (template_url->starter_pack_id()) {
     case template_url_starter_pack_data::StarterPackId::kBookmarks:
@@ -1446,9 +1447,6 @@ std::u16string AutocompleteMatch::GetKeywordPlaceholder(
     case template_url_starter_pack_data::StarterPackId::kTabs:
       message_id = IDS_OMNIBOX_TABS_SCOPE_PLACEHOLDER_TEXT;
       break;
-    case template_url_starter_pack_data::StarterPackId::kGemini:
-      message_id = IDS_OMNIBOX_GEMINI_SCOPE_PLACEHOLDER_TEXT;
-      break;
     case template_url_starter_pack_data::StarterPackId::kPage:
       message_id = IDS_OMNIBOX_PAGE_SCOPE_PLACEHOLDER_TEXT;
       break;
@@ -1456,6 +1454,10 @@ std::u16string AutocompleteMatch::GetKeywordPlaceholder(
       message_id = IDS_OMNIBOX_AI_MODE_SCOPE_PLACEHOLDER_TEXT;
       break;
     default:
+      if (template_url->is_ask_type()) {
+        message_id = IDS_OMNIBOX_GEMINI_SCOPE_PLACEHOLDER_TEXT;
+        break;
+      }
       return std::u16string();
   }
   return l10n_util::GetStringUTF16(message_id);
@@ -1639,6 +1641,8 @@ AutocompleteMatch::GetOmniboxEventResultType(int action_index) const {
       return OmniboxEventProto::Suggestion::HISTORY_EMBEDDINGS;
     case omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch:
       return OmniboxEventProto::Suggestion::FEATURED_ENTERPRISE_SEARCH;
+    case omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch:
+      return OmniboxEventProto::Suggestion::FEATURED_AGENT_EXTENSION_SEARCH;
     case omnibox::AutocompleteMatchType::kNullResultMessage:
       return OmniboxEventProto::Suggestion::NULL_RESULT_MESSAGE;
     case omnibox::AutocompleteMatchType::kHistoryEmbeddingsAnswer:
@@ -1698,7 +1702,7 @@ int AutocompleteMatch::GetSortingOrder() const {
     return 0;
   }
 
-  if (IsStarterPackType(type)) {
+  if (IsStarterPackType(type) || IsFeaturedAgentExtensionSearchType(type)) {
     return 1;
   }
 

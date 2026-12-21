@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <queue>
@@ -14,14 +15,17 @@
 #include <utility>
 #include <vector>
 
+#include "base/byte_size.h"
 #include "base/check.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/sequence_checker.h"
+#include "base/system/sys_info.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/expected.h"
 #include "base/values.h"
@@ -31,6 +35,7 @@
 #include "components/update_client/component.h"
 #include "components/update_client/configurator.h"
 #include "components/update_client/crx_cache.h"
+#include "components/update_client/crx_downloader.h"
 #include "components/update_client/op_download.h"
 #include "components/update_client/op_install.h"
 #include "components/update_client/op_puffin.h"
@@ -137,7 +142,11 @@ void Pipeline::OpComplete(
     base::expected<base::FilePath, CategorizedError> result) {
   cancel_->Clear();
   if (!result.has_value()) {
-    if (fallback_ && !cancel_->IsCancelled()) {
+    const bool is_download_cancelled =
+        result.error().category == ErrorCategory::kDownload &&
+        result.error().code ==
+            std::to_underlying(CrxDownloaderError::CANCELLED);
+    if (fallback_ && !cancel_->IsCancelled() && !is_download_cancelled) {
       // Pipeline failed, fall back to next pipeline.
       cancel_->OnCancel(fallback_->Start(std::move(callback_)));
       return;
@@ -244,10 +253,27 @@ std::queue<Operation> MakeErrorOperations(
   return error_ops;
 }
 
+// Compares total volume size rather than OS device IDs so subvolumes or
+// volumes sharing a storage pool (e.g. btrfs, APFS) are treated as the same
+// volume; `op_space_check.cc` also vetoes false positives using post-delete
+// readings.
+std::optional<bool> ArePathsOnSameVolume(const base::FilePath& path1,
+                                         const base::FilePath& path2) {
+  const std::optional<base::SysInfo::DiskSpaceInfo> info1 =
+      base::SysInfo::AmountOfDiskSpace(path1);
+  const std::optional<base::SysInfo::DiskSpaceInfo> info2 =
+      base::SysInfo::AmountOfDiskSpace(path2);
+  if (!info1 || !info2) {
+    return std::nullopt;
+  }
+  return info1->total == info2->total;
+}
+
 std::queue<Operation> MakeOperations(
     scoped_refptr<Configurator> config,
     base::RepeatingCallback<int64_t(const base::FilePath&)> get_available_space,
     bool is_foreground,
+    bool allow_updates_on_metered_connection,
     const std::string& session_id,
     scoped_refptr<CrxCache> crx_cache,
     crx_file::VerifierFormat crx_format,
@@ -266,11 +292,15 @@ std::queue<Operation> MakeOperations(
     base::RepeatingCallback<
         void(base::OnceCallback<
              void(base::expected<base::FilePath, UnpackerError>)>)> cache_check,
-    const std::string& install_data) {
+    const std::string& install_data,
+    const std::vector<std::string>& protected_download_hashes) {
   std::queue<Operation> ops;
-  ops.push(SkipIfCached(cache_check, IgnoreCancelMode(base::BindOnce(
-                                         &SpaceCheckOperation, pipeline,
-                                         get_available_space, event_adder))));
+  ops.push(SkipIfCached(
+      cache_check,
+      IgnoreCancelMode(base::BindOnce(
+          &SpaceCheckOperation, pipeline, get_available_space,
+          base::BindRepeating(&ArePathsOnSameVolume), event_adder, id,
+          config->GetDownloadCacheRoot(), protected_download_hashes))));
   // Operations query `config` for downloader, patcher, and unzipper factories
   // only when they run, not here: some embedders disable updates and leave
   // those factories unimplemented (e.g. `ActivityReporterConfigurator`).
@@ -286,9 +316,9 @@ std::queue<Operation> MakeOperations(
       ops.push(SkipIfCached(
           cache_check,
           base::BindOnce(&DownloadOperation, config, id, is_foreground,
-                         operation.urls, operation.size, operation.sha256_out,
-                         event_adder, state_tracker,
-                         download_progress_callback)));
+                         allow_updates_on_metered_connection, operation.urls,
+                         operation.size, operation.sha256_out, event_adder,
+                         state_tracker, download_progress_callback)));
     } else if (operation.type == "puff") {
       // expects: `previous` (hash object) and `out` (hash object)
       if (operation.sha256_previous.empty() || operation.sha256_out.empty()) {
@@ -368,6 +398,7 @@ void MakePipeline(
     scoped_refptr<Configurator> config,
     base::RepeatingCallback<int64_t(const base::FilePath&)> get_available_space,
     bool is_foreground,
+    bool allow_updates_on_metered_connection,
     const std::string& session_id,
     scoped_refptr<CrxCache> crx_cache,
     crx_file::VerifierFormat crx_format,
@@ -413,7 +444,11 @@ void MakePipeline(
     return it != std::end(result.data) ? it->text : "";
   }();
 
-  // Assemble the pipelines from last to first.
+  // Accumulate downstream fallback pipelines' download hashes as pipelines are
+  // assembled from last to first, so earlier space checks preserve fallback
+  // partials while fallback pipelines can reclaim partials from earlier failed
+  // pipelines.
+  std::vector<std::string> protected_download_hashes;
   scoped_refptr<Pipeline> fallback = nullptr;
   for (const ProtocolParser::Pipeline& pipeline :
        std::views::reverse(result.pipelines)) {
@@ -440,7 +475,8 @@ void MakePipeline(
     // previously-assembled pipeline.
     fallback = base::MakeRefCounted<Pipeline>(
         MakeOperations(
-            config, get_available_space, is_foreground, session_id, crx_cache,
+            config, get_available_space, is_foreground,
+            allow_updates_on_metered_connection, session_id, crx_cache,
             crx_format, id, pk_hash, install_data_index, installer,
             state_tracker,
             base::BindRepeating(
@@ -452,8 +488,13 @@ void MakePipeline(
                 event_adder, pipeline.pipeline_id),
             download_progress_callback, install_progress_callback,
             install_complete_callback, action_handler, pipeline, cache_check,
-            install_data),
+            install_data, protected_download_hashes),
         fallback);
+    for (const ProtocolParser::Operation& operation : pipeline.operations) {
+      if (operation.type == "download" && !operation.sha256_out.empty()) {
+        protected_download_hashes.push_back(operation.sha256_out);
+      }
+    }
   }
 
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(

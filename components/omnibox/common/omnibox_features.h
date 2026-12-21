@@ -70,7 +70,6 @@ BASE_DECLARE_FEATURE(kDrivePickerV2Scope);
 BASE_DECLARE_FEATURE(kShowPopupOnMouseReleased);
 BASE_DECLARE_FEATURE(kMostVisitedTilesHorizontalRenderGroup);
 BASE_DECLARE_FEATURE(kRichAutocompletion);
-BASE_DECLARE_FEATURE(kAIMSuppressVerbatimMatch);
 BASE_DECLARE_FEATURE(kOmniboxAimDeferShowUntilVisualStateReady);
 inline constexpr base::FeatureParam<int>
     kOmniboxAimDeferShowUntilVisualStateReadyTimeoutMs{
@@ -178,7 +177,6 @@ BASE_DECLARE_FEATURE(kOmniboxMultimodalInput);
 BASE_DECLARE_FEATURE(kOmniboxDebounceKeyboardVisibility);
 BASE_DECLARE_FEATURE(kOmniboxUrlBarAimNaturalTextIme);
 BASE_DECLARE_FEATURE(kOmniboxSkipRedundantLocationBarUpdates);
-BASE_DECLARE_FEATURE(kOmniboxDisableTabsForCanvas);
 BASE_DECLARE_FEATURE(kOmniboxAimOpenInNewTab);
 
 // Enables contextual suggestions about the current page in the mobile omnibox:
@@ -238,6 +236,7 @@ BASE_DECLARE_FEATURE(kOmniboxSiteSearch);
 BASE_DECLARE_FEATURE(kStarterPackExpansion);
 BASE_DECLARE_FEATURE(kStarterPackIPH);
 BASE_DECLARE_FEATURE(kAiModeStartPack);
+BASE_DECLARE_FEATURE(kFeaturedAgentExtensionSearch);
 
 // Search and Suggest requests and params.
 BASE_DECLARE_FEATURE(kAblateSearchProviderWarmup);
@@ -254,7 +253,6 @@ BASE_DECLARE_FEATURE(kOmniboxEarlyInflation);
 
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdate);
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdateV2);
-BASE_DECLARE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak);
 BASE_DECLARE_FEATURE(kOmniboxValidateDeletionUrl);
 BASE_DECLARE_FEATURE(kOmniboxAimImageDownscaling);
 
@@ -334,18 +332,31 @@ extern const base::FeatureParam<bool> kVoiceSearchCoherenceRealboxAutoEndpoint;
 extern const base::FeatureParam<bool> kVoiceSearchCoherenceRealboxHelperText;
 extern const base::FeatureParam<bool> kVoiceSearchCoherenceRealboxKeepLegacyUi;
 
+// Controls the network RequestPriority used for interactive Omnibox Suggest
+// requests (RemoteRequestType::kSearch and RemoteRequestType::kZeroSuggest).
+// All other request types (warmup, prefetch, images, deletion, document, and
+// enterprise search aggregator) remain at net::IDLE.
+BASE_DECLARE_FEATURE(kOmniboxSuggestRequestPriority);
+
+enum class SuggestRequestPriority {
+  kMedium,
+  kHighest,
+};
+
+BASE_DECLARE_FEATURE_PARAM(SuggestRequestPriority,
+                           kOmniboxSuggestRequestPriorityLevel);
+
 #if BUILDFLAG(IS_ANDROID)
 BASE_DECLARE_FEATURE(kDiagnostics);
 BASE_DECLARE_FEATURE(kForceAndroidRealbox);
 BASE_DECLARE_FEATURE(kSuppressIntermediateACUpdatesOnLowEndDevices);
-// Delay focusTab to prioritize navigation (https://crbug.com/374852568).
-BASE_DECLARE_FEATURE(kPostDelayedTaskFocusTab);
 BASE_DECLARE_FEATURE(kResetSuggestionsScroll);
 // If enabled, typed-text autocomplete requests are started right after the
 // next frame is drawn, instead of after a fixed 30ms delay.
 BASE_DECLARE_FEATURE(kOmniboxPostFrameAutocompleteStart);
-BASE_DECLARE_FEATURE(kOmniboxSessionlessVoiceSearch);
-BASE_DECLARE_FEATURE(kSuppressStatusIconDuringHttpNavigation);
+// If enabled, skips the duplicate focus-time zero-suggest prefetch when the
+// on-focus zero-suggest request is already running.
+BASE_DECLARE_FEATURE(kOmniboxSkipDuplicateZpsPrefetch);
 BASE_DECLARE_FEATURE(kOmniboxSuggestSecureUrls);
 BASE_DECLARE_FEATURE(kOmniboxAndroidIntranetRedirect);
 // If enabled, the Omnibox, New Tab Page and toolbar mic buttons delegate voice

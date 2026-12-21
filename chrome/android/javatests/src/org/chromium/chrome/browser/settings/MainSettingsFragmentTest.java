@@ -48,6 +48,8 @@ import android.app.Activity;
 import android.app.Instrumentation.ActivityResult;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -419,14 +421,41 @@ public class MainSettingsFragmentTest {
     public void testSettingsIaReorganization_firstRowOfGroupAnnouncesGroupName() {
         startSettings();
 
-        // Autofill and passwords is the first row of the safety and protection group in every
-        // arm, followed by Privacy and security.
-        CharSequence firstRow = getRowAccessibilityLabel(MainSettings.PREF_AUTOFILL_AND_PASSWORDS);
+        // Privacy and security is the first row of the safety and protection group in every
+        // arm, followed by Autofill and passwords.
+        CharSequence firstRow = getRowAccessibilityLabel(MainSettings.PREF_PRIVACY);
         String groupName = mMainSettings.getString(R.string.prefs_group_safety_and_protection);
         assertTrue(
                 "Unexpected label: " + firstRow,
                 firstRow != null && firstRow.toString().startsWith(groupName + ", "));
-        assertNull(getRowAccessibilityLabel(MainSettings.PREF_PRIVACY));
+        assertNull(getRowAccessibilityLabel(MainSettings.PREF_AUTOFILL_AND_PASSWORDS));
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_3")
+    public void testSettingsIaReorganization_rowIconColors() {
+        startSettings();
+
+        assertRowIconColor(MainSettings.PREF_PRIVACY, SettingsIconFactory.IconColor.CYAN);
+        assertRowIconColor(
+                MainSettings.PREF_AUTOFILL_AND_PASSWORDS, SettingsIconFactory.IconColor.CYAN);
+        assertRowIconColor(MainSettings.PREF_CONTENT_SETTINGS, SettingsIconFactory.IconColor.CYAN);
+        assertRowIconColor(MainSettings.PREF_APPEARANCE, SettingsIconFactory.IconColor.ORANGE);
+        assertRowIconColor(MainSettings.PREF_TABS, SettingsIconFactory.IconColor.ORANGE);
+        assertRowIconColor(MainSettings.PREF_SEARCH_ENGINE, SettingsIconFactory.IconColor.PURPLE);
+    }
+
+    /** Asserts the row of {@code key} shows its icon in {@code iconColor}. */
+    private void assertRowIconColor(String key, @SettingsIconFactory.IconColor int iconColor) {
+        Preference preference = mMainSettings.findPreference(key);
+        Assert.assertNotNull(key, preference);
+        GradientDrawable circle =
+                (GradientDrawable) ((LayerDrawable) preference.getIcon()).getDrawable(0);
+        Assert.assertEquals(
+                key,
+                SettingsIconFactory.getContainerColor(mMainSettings.requireContext(), iconColor),
+                circle.getColor().getDefaultColor());
     }
 
     @Test

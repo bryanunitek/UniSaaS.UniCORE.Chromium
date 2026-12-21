@@ -1336,6 +1336,9 @@ public class KeyboardShortcuts {
         if (event.getRepeatCount() != 0 || KeyEvent.isModifierKey(keyCode)) {
             return false;
         }
+        if (BrowserShortcutManager.shouldIgnoreKeyEvent(event)) {
+            return false;
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (KeyboardUtils.getMetaState(event) == NO_MODIFIER
                     && ContentFeatureMap.isEnabled(BlinkFeatures.ANDROID_KEYBOARD_CONTEXT_MENU)) {
@@ -1465,11 +1468,8 @@ public class KeyboardShortcuts {
                             R.id.open_home_page, false);
                     return true;
                 case KeyboardShortcutsSemanticMeaning.TAB_SEARCH_SIDE_UI:
-                    int actionId =
-                            ChromeFeatureList.sTabSearchForDesktop.isEnabled()
-                                    ? R.id.tab_search_side_ui
-                                    : R.id.tab_search;
-                    menuOrKeyboardActionController.onMenuOrKeyboardAction(actionId, false);
+                    menuOrKeyboardActionController.onMenuOrKeyboardAction(
+                            R.id.tab_search, /* fromMenu= */ false);
                     return true;
                 case KeyboardShortcutsSemanticMeaning.MOVE_TO_SPECIFIC_TAB:
                     if (tabSwitchingEnabled) {

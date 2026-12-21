@@ -49,8 +49,10 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/policy/dlp/dlp_content_manager.h"
-#include "chrome/browser/printing/print_attribution.h"
-#endif
+#include "chrome/browser/platform_util.h"
+#include "components/printing/browser/print_attribution.h"
+#include "components/tabs/public/tab_interface.h"
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 #include "chrome/browser/enterprise/data_protection/print_utils.h"
@@ -80,6 +82,18 @@ void OnScriptedPrintPreviewReply(
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
   std::move(callback).Run();
 }
+
+#if BUILDFLAG(IS_CHROMEOS)
+// Returns true if `web_contents` is a tab, or is embedded in a tab, of a
+// browser window in locked fullscreen mode, where printing browser commands
+// are disabled.
+bool IsInLockedFullscreenMode(content::WebContents* web_contents) {
+  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(
+      web_contents->GetResponsibleWebContents());
+  return tab && platform_util::IsBrowserLockedFullscreen(
+                    tab->GetBrowserWindowInterface());
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 std::string PrintMsgPrintParamsErrorDetails(const mojom::PrintParams& params) {
   std::vector<std::string_view> details;
@@ -315,6 +329,12 @@ void PrintViewManager::RejectPrintPreviewRequestIfRestricted(
     std::move(callback).Run(/*should_proceed=*/false);
     return;
   }
+  // Do not start print preview while in locked fullscreen mode, where printing
+  // browser commands are disabled.
+  if (IsInLockedFullscreenMode(attribution_contents)) {
+    std::move(callback).Run(/*should_proceed=*/false);
+    return;
+  }
   // The frame passed must be one of `attribution_contents`'s frames.
   content::GlobalRenderFrameHostId attribution_rfh_id =
       attribution_contents == web_contents()
@@ -530,11 +550,9 @@ void PrintViewManager::SetupScriptedPrintPreview(
   print_preview_state_ = SCRIPTED_PREVIEW;
   map[rph] = base::BindOnce(&OnScriptedPrintPreviewReply, std::move(callback));
   scripted_print_preview_rph_ = rph;
-  CHECK(!scripted_print_preview_rph_set_blocked_, base::NotFatalUntil::M162);
-  if (!scripted_print_preview_rph_->IsBlocked()) {
-    scripted_print_preview_rph_->SetBlocked(true);
-    scripted_print_preview_rph_set_blocked_ = true;
-  }
+  CHECK(!scripted_print_preview_rph_block_, base::NotFatalUntil::M162);
+  scripted_print_preview_rph_block_ =
+      scripted_print_preview_rph_->CreateBlockedHandle();
 }
 
 void PrintViewManager::ShowScriptedPrintPreview() {
@@ -686,10 +704,7 @@ void PrintViewManager::SetAccessibilityTree(
 }
 
 void PrintViewManager::MaybeUnblockScriptedPreviewRPH() {
-  if (scripted_print_preview_rph_set_blocked_) {
-    scripted_print_preview_rph_->SetBlocked(false);
-    scripted_print_preview_rph_set_blocked_ = false;
-  }
+  scripted_print_preview_rph_block_.RunAndReset();
 }
 
 void PrintViewManager::SetPrintPreviewRenderFrameHost(

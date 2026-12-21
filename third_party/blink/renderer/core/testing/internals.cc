@@ -47,6 +47,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/script_function.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+#include "third_party/blink/renderer/bindings/core/v8/serialization/serialized_script_value.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/core/ad_tracker/extension_script_tracker.h"
 #include "third_party/blink/renderer/core/animation/document_timeline.h"
@@ -174,6 +175,7 @@
 #include "third_party/blink/renderer/core/testing/union_types_test.h"
 #include "third_party/blink/renderer/core/timezone/timezone_controller.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/core/typed_arrays/dom_array_buffer.h"
 #include "third_party/blink/renderer/core/workers/worker_thread.h"
 #include "third_party/blink/renderer/platform/bindings/exception_messages.h"
@@ -3514,6 +3516,15 @@ void Internals::clearUseCounter(Document* document, uint32_t feature) {
   document->ClearUseCounterForTesting(static_cast<WebFeature>(feature));
 }
 
+void Internals::clearWebDXFeatureUseCounter(Document* document,
+                                            uint32_t feature) {
+  if (feature > static_cast<int32_t>(WebDXFeature::kMaxValue)) {
+    return;
+  }
+  document->ClearWebDXFeatureCounterForTesting(
+      static_cast<WebDXFeature>(feature));
+}
+
 Vector<String> Internals::getCSSPropertyLonghands() const {
   Vector<String> result;
   for (CSSPropertyID property : CSSPropertyIDList()) {
@@ -3887,9 +3898,9 @@ void Internals::setEventTimingBufferSize(unsigned int maxSize) {
 }
 
 void Internals::stopResponsivenessMetricsUkmSampling() {
-  WindowPerformance& perf =
-      *DOMWindowPerformance::performance(*document_->domWindow());
-  perf.GetResponsivenessMetrics().StopUkmSamplingForTesting();
+  EventTiming::From(*document_->domWindow())
+      .GetResponsivenessMetrics()
+      .StopUkmSamplingForTesting();
 }
 
 Vector<String> Internals::getCreatorScripts(HTMLImageElement* img) {

@@ -124,6 +124,7 @@ export interface SettingsRoutes {
   SYSTEM: Route;
   TRAVEL: Route;
   TRIGGERED_RESET_DIALOG: Route;
+  VOICE_FEATURES: Route;
   ACCOUNT: Route;
   GOOGLE_SERVICES: Route;
 
@@ -408,6 +409,7 @@ export class Router {
     // We can't call |setCurrentRoute()| for the following, as it would also
     // update |oldRoute| and |currentRoute|, which should not happen when
     // only the URL parameters are updated.
+    this.wasLastRouteChangePopstate_ = false;
     this.currentQueryParameters_ = params;
     new Set(this.routeObservers_).forEach((observer) => {
       observer.currentRouteChanged(this.currentRoute, this.currentRoute);

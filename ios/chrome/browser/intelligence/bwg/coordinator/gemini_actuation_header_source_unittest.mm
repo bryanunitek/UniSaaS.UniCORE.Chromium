@@ -55,6 +55,7 @@ ActuationWorklogState* CreateState(bool actuation_active,
       initWithItem:[ActuationWorklogItem simpleItemWithTitle:@"Step 1"]
               chip:nil];
   return [[ActuationWorklogState alloc] initWithActuationActive:actuation_active
+                                                       terminal:NO
                                                   headerContent:variants
                                                         entries:@[ entry ]
                                                    intervention:nil
@@ -85,9 +86,22 @@ void ExpectFallbackConfiguration(IntelligenceHeaderConfiguration* configuration,
 @property(nonatomic, weak, readonly) id<ActorTaskDataSourceObserver> observer;
 @property(nonatomic, assign, readonly) NSUInteger pauseTaskCallCount;
 @property(nonatomic, assign, readonly) NSUInteger stopTaskCallCount;
+// Number of `-resolveInterventionWithAction:` calls, including with `nil`.
+@property(nonatomic, assign, readonly) NSUInteger resolveInterventionCallCount;
+// Non-nil actions passed to `-resolveInterventionWithAction:`, in call order.
+@property(nonatomic, readonly)
+    NSMutableArray<ActuationInterventionAction*>* resolvedActions;
 @end
 
 @implementation FakeActuationHeaderTaskDataSource
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _resolvedActions = [NSMutableArray array];
+  }
+  return self;
+}
 
 #pragma mark - Properties
 
@@ -112,7 +126,10 @@ void ExpectFallbackConfiguration(IntelligenceHeaderConfiguration* configuration,
 #pragma mark - ActorTaskActionHandler
 
 - (void)resolveInterventionWithAction:(ActuationInterventionAction*)action {
-  // No-op.
+  ++_resolveInterventionCallCount;
+  if (action) {
+    [_resolvedActions addObject:action];
+  }
 }
 
 - (void)resolveIntervention:(ActuationInterventionData*)intervention
@@ -375,6 +392,62 @@ TEST_F(GeminiActuationHeaderSourceTest, TestItemTriggersRouteToActionHandler) {
   EXPECT_EQ(data_source.stopTaskCallCount, 1u);
 }
 
+// Tests that the intervention action item resolves the intervention action of
+// the minimized header content and animates the container to medium, and is a
+// no-op after stopping.
+TEST_F(GeminiActuationHeaderSourceTest,
+       TestInterventionActionItemResolvesMinimizedInterventionAction) {
+  id mock_container_handler =
+      OCMStrictProtocolMock(@protocol(AssistantContainerCommands));
+  source_.containerHandler = mock_container_handler;
+  FakeActuationHeaderTaskDataSource* data_source =
+      [[FakeActuationHeaderTaskDataSource alloc] init];
+  ActuationInterventionAction* action = [[ActuationInterventionAction alloc]
+      initWithIdentifier:InterventionActionIdentifier::kContinue
+                   title:@"action_title"];
+  ActuationHeaderContent* minimized = [[ActuationHeaderContent alloc]
+           initWithTitle:@"Minimized Title"
+                subtitle:nil
+             primaryItem:nil
+          secondaryItems:@[ CreateHeaderItem(
+                             kActuationHeaderInterventionActionItemIdentifier) ]
+      interventionAction:action];
+  ActuationHeaderContent* other =
+      [[ActuationHeaderContent alloc] initWithTitle:@"Task Title"
+                                           subtitle:nil
+                                        primaryItem:nil];
+  data_source.state = [[ActuationWorklogState alloc]
+      initWithActuationActive:YES
+                     terminal:NO
+                headerContent:[[ActuationHeaderContentVariants alloc]
+                                  initWithMinimizedContent:minimized
+                                            compactContent:other
+                                           expandedContent:other]
+                      entries:@[]
+                 intervention:nil
+                  suggestions:nil
+      selectedSuggestionIndex:NSNotFound
+             suggestionsEntry:nil];
+  [source_ startObservingDataSource:data_source actionHandler:data_source];
+
+  OCMExpect([mock_container_handler
+      animateAssistantContainerToDetent:AssistantContainerDetent::kMedium]);
+  [source_ didTriggerItemWithIdentifier:
+               kActuationHeaderInterventionActionItemIdentifier];
+  EXPECT_OCMOCK_VERIFY(mock_container_handler);
+  ASSERT_EQ(data_source.resolveInterventionCallCount, 1u);
+  ASSERT_EQ(data_source.resolvedActions.count, 1u);
+  EXPECT_EQ(data_source.resolvedActions.firstObject, action);
+  EXPECT_EQ(data_source.stopTaskCallCount, 0u);
+
+  // The strict mock fails on any further container animation.
+  [source_ stopObservingDataSource];
+  [source_ didTriggerItemWithIdentifier:
+               kActuationHeaderInterventionActionItemIdentifier];
+  EXPECT_EQ(data_source.resolveInterventionCallCount, 1u);
+  EXPECT_OCMOCK_VERIFY(mock_container_handler);
+}
+
 // Tests that re-observing the same data source updates the action handler
 // without pushing a duplicate delegate notification.
 TEST_F(GeminiActuationHeaderSourceTest,
@@ -463,6 +536,7 @@ TEST_F(GeminiActuationHeaderSourceTest,
       [[FakeActuationHeaderTaskDataSource alloc] init];
   data_source.state =
       [[ActuationWorklogState alloc] initWithActuationActive:YES
+                                                    terminal:NO
                                                headerContent:variants
                                                      entries:@[]
                                                 intervention:nil

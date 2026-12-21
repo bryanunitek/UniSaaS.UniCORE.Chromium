@@ -5,19 +5,23 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/run_loop.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/with_feature_override.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "chrome/browser/profiles/profile.h"
@@ -32,6 +36,7 @@
 #include "chrome/browser/ui/views/passwords/account_chooser_dialog_view.h"
 #include "chrome/browser/ui/views/passwords/auto_signin_first_run_dialog_view.h"
 #include "chrome/browser/ui/views/passwords/credential_leak_dialog_view.h"
+#include "chrome/browser/ui/views/passwords/credentials_item_view.h"
 #include "chrome/browser/ui/views/passwords/password_combined_selector_view.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -58,8 +63,14 @@
 #include "ui/accessibility/ax_node_data.h"
 #include "ui/base/ui_base_switches.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
+#include "ui/events/base_event_utils.h"
+#include "ui/events/event.h"
+#include "ui/events/event_constants.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/events/types/event_type.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/color_palette.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_unittest_util.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -70,6 +81,8 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/styled_label.h"
+#include "ui/views/metrics.h"
+#include "ui/views/test/button_test_api.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -127,6 +140,84 @@ std::vector<views::RadioButton*> GetRadioButtons(views::View* parent) {
   return buttons;
 }
 
+void GetCredentialItems(views::View* parent,
+                        std::vector<CredentialsItemView*>& items) {
+  for (views::View* child : parent->children()) {
+    if (views::IsViewClass<CredentialsItemView>(child)) {
+      items.push_back(static_cast<CredentialsItemView*>(child));
+    } else {
+      GetCredentialItems(child, items);
+    }
+  }
+}
+
+std::vector<CredentialsItemView*> GetCredentialItems(views::View* parent) {
+  std::vector<CredentialsItemView*> items;
+  GetCredentialItems(parent, items);
+  return items;
+}
+
+enum class ActivationTarget {
+  kHostWidget,
+  kDialogWidget,
+};
+
+// Clears the dialog's show timestamp, deactivates and reactivates `widget`,
+// and returns a timestamp captured just before reactivation so slow bots
+// cannot drift past the cooldown before the immediate input event is sent.
+base::TimeTicks ResetAndReactivateWidget(views::DialogDelegate* dialog,
+                                         views::Widget* widget) {
+  dialog->ResetViewShownTimeStampForTesting();
+  widget->OnNativeWidgetActivationChanged(false);
+  const base::TimeTicks pre_activation_time = ui::EventTimeForNow();
+  widget->OnNativeWidgetActivationChanged(true);
+  return pre_activation_time;
+}
+
+void VerifyImmediateInputsBlockedAfterActivation(views::DialogDelegate* dialog,
+                                                 views::Button* target_button,
+                                                 ActivationTarget target) {
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(dialog->GetWidget());
+  ASSERT_TRUE(target_button);
+
+  views::Widget* widget_to_activate =
+      target == ActivationTarget::kHostWidget
+          ? dialog->GetWidget()->GetPrimaryWindowWidget()
+          : dialog->GetWidget();
+  ASSERT_TRUE(widget_to_activate);
+  if (target == ActivationTarget::kHostWidget) {
+    ASSERT_NE(widget_to_activate, dialog->GetWidget());
+  }
+
+  // An immediate click within the renewed protection interval is ignored.
+  ui::MouseEvent immediate_click(
+      ui::EventType::kMousePressed, gfx::Point(), gfx::Point(),
+      ResetAndReactivateWidget(dialog, widget_to_activate),
+      ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  views::test::ButtonTestApi(target_button).NotifyClick(immediate_click);
+
+  // Reset and reactivate independently so the Enter key press exercises the
+  // activation cooldown rather than the rapid-repeat guard.
+  ui::KeyEvent immediate_key_press(
+      ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_NONE,
+      ResetAndReactivateWidget(dialog, widget_to_activate));
+  views::test::ButtonTestApi(target_button).NotifyClick(immediate_key_press);
+  EXPECT_FALSE(dialog->GetWidget()->IsClosed());
+}
+
+void ClickButtonAfterProtectionIntervalAndWaitForClose(
+    views::DialogDelegate* dialog,
+    views::Button* target_button) {
+  views::test::WidgetDestroyedWaiter waiter(dialog->GetWidget());
+  ui::MouseEvent delayed_click(
+      ui::EventType::kMousePressed, gfx::Point(), gfx::Point(),
+      ui::EventTimeForNow() + views::GetDoubleClickInterval(),
+      ui::EF_LEFT_MOUSE_BUTTON, ui::EF_LEFT_MOUSE_BUTTON);
+  views::test::ButtonTestApi(target_button).NotifyClick(delayed_click);
+  waiter.Wait();
+}
+
 views::Label* GetLabelByID(views::View* parent, int id) {
   views::View* view = parent->GetViewByID(id);
   return view ? static_cast<views::Label*>(view) : nullptr;
@@ -182,6 +273,7 @@ class TestManagePasswordsUIController : public ManagePasswordsUIController {
       const TestManagePasswordsUIController&) = delete;
 
   void OnDialogHidden() override;
+  void OnLeakDialogHidden() override;
 
   std::unique_ptr<AccountChooserPrompt> CreateAccountChooser(
       CredentialManagerDialogController* controller) override;
@@ -200,7 +292,9 @@ class TestManagePasswordsUIController : public ManagePasswordsUIController {
   }
 
   views::Widget* current_credential_leak_widget() const {
-    return current_credential_leak_prompt_->GetWidgetForTesting();
+    return current_credential_leak_prompt_
+               ? current_credential_leak_prompt_->GetWidgetForTesting()
+               : nullptr;
   }
 
   MOCK_METHOD(void, OnDialogClosed, (), ());
@@ -227,6 +321,13 @@ void TestManagePasswordsUIController::OnDialogHidden() {
   OnDialogClosed();
 }
 
+void TestManagePasswordsUIController::OnLeakDialogHidden() {
+  // Clear the raw test pointer before `ManagePasswordsUIController` resets
+  // `dialog_controller_` and destroys the owned `CredentialLeakPrompt`.
+  current_credential_leak_prompt_ = nullptr;
+  ManagePasswordsUIController::OnLeakDialogHidden();
+}
+
 std::unique_ptr<AccountChooserPrompt>
 TestManagePasswordsUIController::CreateAccountChooser(
     CredentialManagerDialogController* controller) {
@@ -246,10 +347,40 @@ TestManagePasswordsUIController::CreateAutoSigninPrompt(
 std::unique_ptr<CredentialLeakPrompt>
 TestManagePasswordsUIController::CreateCredentialLeakPrompt(
     CredentialLeakDialogController* controller) {
-  auto prompt =
-      ManagePasswordsUIController::CreateCredentialLeakPrompt(controller);
-  current_credential_leak_prompt_ = prompt.get();
-  return prompt;
+  // Wraps the production prompt so `current_credential_leak_prompt_` is always
+  // cleared when the prompt is destroyed (including when suppressed without
+  // invoking `OnLeakDialogHidden()`).
+  class TrackingCredentialLeakPrompt : public CredentialLeakPrompt {
+   public:
+    TrackingCredentialLeakPrompt(
+        std::unique_ptr<CredentialLeakPrompt> inner,
+        raw_ptr<CredentialLeakPrompt, AcrossTasksDanglingUntriaged>& slot)
+        : inner_(std::move(inner)), slot_(slot) {
+      *slot_ = this;
+    }
+    ~TrackingCredentialLeakPrompt() override {
+      if (*slot_ == this) {
+        *slot_ = nullptr;
+      }
+    }
+
+    // CredentialLeakPrompt:
+    bool ShowCredentialLeakPrompt() override {
+      return inner_->ShowCredentialLeakPrompt();
+    }
+    views::Widget* GetWidgetForTesting() override {
+      return inner_->GetWidgetForTesting();
+    }
+
+   private:
+    std::unique_ptr<CredentialLeakPrompt> inner_;
+    const raw_ref<raw_ptr<CredentialLeakPrompt, AcrossTasksDanglingUntriaged>>
+        slot_;
+  };
+
+  return std::make_unique<TrackingCredentialLeakPrompt>(
+      ManagePasswordsUIController::CreateCredentialLeakPrompt(controller),
+      current_credential_leak_prompt_);
 }
 
 std::unique_ptr<password_manager::PasswordFormManagerForUI> WrapFormInManager(
@@ -697,6 +828,48 @@ IN_PROC_BROWSER_TEST_P(PasswordDialogViewTest, PopupCredentialsLeakedPrompt) {
   ui::Accelerator esc(ui::VKEY_ESCAPE, 0);
   EXPECT_TRUE(dialog->client_view()->AcceleratorPressed(esc));
   bubble_observer.Wait();
+  EXPECT_FALSE(controller()->current_credential_leak_widget());
+}
+
+// Verifies that when another tab-modal UI blocks `CanShowModalUI()`, attempting
+// to show a credential leak prompt cleans up its controller state rather than
+// wedging `ManagePasswordsUIController::dialog_controller_`, allowing a
+// subsequent leak prompt to appear once the modal lock is released.
+IN_PROC_BROWSER_TEST_P(PasswordDialogViewTest,
+                       PopupCredentialsLeakedPromptWhenModalUIBlocked) {
+  CredentialLeakType leak_type = CredentialLeakFlags::kPasswordSaved |
+                                 CredentialLeakFlags::kPasswordUsedOnOtherSites;
+  std::unique_ptr<tabs::ScopedTabModalUI> modal_lock =
+      browser()->GetActiveTabInterface()->ShowModalUI();
+  ASSERT_FALSE(browser()->GetActiveTabInterface()->CanShowModalUI());
+
+  // While modal UI is blocked, the prompt is suppressed without creating a
+  // widget or recording a dismissal, and releases `dialog_controller_`.
+  base::HistogramTester histogram_tester;
+  controller()->OnCredentialLeak(password_manager::LeakedPasswordDetails(
+      leak_type,
+      CreatePasswordForm(GURL("https://example.com"), u"Eve", u"qwerty"),
+      /*in_account_store=*/false));
+  EXPECT_FALSE(controller()->current_credential_leak_widget());
+  histogram_tester.ExpectTotalCount(
+      "PasswordManager.LeakDetection.DialogDismissalReason", 0);
+
+  // Releasing the modal lock allows a subsequent leak prompt on the same tab to
+  // open and close normally.
+  modal_lock.reset();
+  ASSERT_TRUE(browser()->GetActiveTabInterface()->CanShowModalUI());
+
+  controller()->OnCredentialLeak(password_manager::LeakedPasswordDetails(
+      leak_type,
+      CreatePasswordForm(GURL("https://example.com"), u"Eve", u"qwerty"),
+      /*in_account_store=*/false));
+  views::Widget* dialog = controller()->current_credential_leak_widget();
+  ASSERT_TRUE(dialog);
+  views::test::WidgetDestroyedWaiter bubble_observer(dialog);
+  ui::Accelerator esc(ui::VKEY_ESCAPE, 0);
+  EXPECT_TRUE(dialog->client_view()->AcceleratorPressed(esc));
+  bubble_observer.Wait();
+  EXPECT_FALSE(controller()->current_credential_leak_widget());
 }
 
 IN_PROC_BROWSER_TEST_P(PasswordDialogViewTest,
@@ -901,7 +1074,96 @@ IN_PROC_BROWSER_TEST_P(PasswordDialogViewTest, InvokeUi_FederatedCredentials) {
   ShowAndVerifyUi();
 }
 
+IN_PROC_BROWSER_TEST_P(PasswordDialogViewTest,
+                       ActivationRefreshesInputProtection) {
+  ShowUi("PopupAccountChooserWithMultipleCredentialClickSignIn");
+
+  ASSERT_TRUE(controller()->current_account_chooser());
+  views::DialogDelegate* dialog =
+      IsParamFeatureEnabled()
+          ? static_cast<views::DialogDelegate*>(
+                static_cast<PasswordCombinedSelectorView*>(
+                    controller()->current_account_chooser()))
+          : static_cast<views::DialogDelegate*>(
+                static_cast<AccountChooserDialogView*>(
+                    controller()->current_account_chooser()));
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(dialog->GetWidget());
+
+  views::Button* target_button = nullptr;
+  if (IsParamFeatureEnabled()) {
+    target_button = dialog->GetOkButton();
+  } else {
+    std::vector<CredentialsItemView*> items =
+        GetCredentialItems(dialog->GetWidget()->GetContentsView());
+    ASSERT_EQ(items.size(), 4u);
+    target_button = items[0];
+  }
+  ASSERT_TRUE(target_button);
+
+  // Immediate clicks and key presses within the renewed protection interval are
+  // ignored after either host-window or dialog-widget reactivation.
+  EXPECT_CALL(*this, OnChooseCredential).Times(0);
+  EXPECT_CALL(*controller(), OnDialogClosed()).Times(0);
+  ASSERT_NO_FATAL_FAILURE(VerifyImmediateInputsBlockedAfterActivation(
+      dialog, target_button, ActivationTarget::kHostWidget));
+  ASSERT_NO_FATAL_FAILURE(VerifyImmediateInputsBlockedAfterActivation(
+      dialog, target_button, ActivationTarget::kDialogWidget));
+  // `OnChooseCredential` is declared on `PasswordDialogViewTestBase`, which is
+  // a non-primary base of `PasswordDialogViewTest`.
+  testing::Mock::VerifyAndClearExpectations(
+      static_cast<PasswordDialogViewTestBase*>(this));
+  testing::Mock::VerifyAndClearExpectations(controller());
+
+  // A click after the protection interval elapses is accepted. With
+  // `kCredentialManagementUnifiedUi`, credentials are sorted alphabetically so
+  // `james@pan.test` is selected first instead of `peter@pan.test`.
+  const std::u16string_view expected_username =
+      IsParamFeatureEnabled() ? u"james@pan.test" : u"peter@pan.test";
+  EXPECT_CALL(*this, OnChooseCredential(Pointee(
+                         Field(&password_manager::PasswordForm::username_value,
+                               Eq(expected_username)))));
+  ClickButtonAfterProtectionIntervalAndWaitForClose(dialog, target_button);
+}
+
 INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(PasswordDialogViewTest);
+
+// Non-parameterized browser tests for `AutoSigninFirstRunDialogView`, which
+// does not depend on `kCredentialManagementUnifiedUi`.
+using AutoSigninFirstRunPasswordDialogViewTest = PasswordDialogViewTestBase;
+
+IN_PROC_BROWSER_TEST_F(AutoSigninFirstRunPasswordDialogViewTest,
+                       ActivationRefreshesAutoSigninInputProtection) {
+  ASSERT_TRUE(
+      password_bubble_experiment::ShouldShowAutoSignInPromptFirstRunExperience(
+          browser()->GetProfile()->GetPrefs()));
+  ShowUi("AutoSigninFirstRun");
+
+  AutoSigninFirstRunDialogView* dialog =
+      controller()->current_autosignin_prompt();
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(dialog->GetWidget());
+
+  // Immediate clicks and key presses within the renewed protection interval are
+  // ignored after either host-window or dialog-widget reactivation.
+  EXPECT_CALL(*controller(), OnDialogClosed()).Times(0);
+  ASSERT_NO_FATAL_FAILURE(VerifyImmediateInputsBlockedAfterActivation(
+      dialog, dialog->GetOkButton(), ActivationTarget::kHostWidget));
+  ASSERT_NO_FATAL_FAILURE(VerifyImmediateInputsBlockedAfterActivation(
+      dialog, dialog->GetOkButton(), ActivationTarget::kDialogWidget));
+  testing::Mock::VerifyAndClearExpectations(controller());
+  EXPECT_TRUE(
+      password_bubble_experiment::ShouldShowAutoSignInPromptFirstRunExperience(
+          browser()->GetProfile()->GetPrefs()));
+
+  // A click after the protection interval elapses is accepted.
+  EXPECT_CALL(*controller(), OnDialogClosed());
+  ClickButtonAfterProtectionIntervalAndWaitForClose(dialog,
+                                                    dialog->GetOkButton());
+  EXPECT_FALSE(
+      password_bubble_experiment::ShouldShowAutoSignInPromptFirstRunExperience(
+          browser()->GetProfile()->GetPrefs()));
+}
 
 // Tests that specifically exercise `PasswordCombinedSelectorView` when
 // `kCredentialManagementUnifiedUi` is enabled, avoiding no-op runs when the

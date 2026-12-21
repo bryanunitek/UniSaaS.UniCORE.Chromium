@@ -214,7 +214,14 @@ void UrlLoadingBrowserAgent::LoadURLForQuery(NSString* query,
       sanitized_query, std::string(), AutocompleteSchemeClassifierImpl(),
       nullptr, nullptr, &search_url);
   ProfileIOS* profile = browser_->GetProfile();
-  if (type != metrics::OmniboxInputType::URL || !search_url.is_valid()) {
+  // For voice search, restrict direct navigation to HTTP(S) URLs (matching
+  // Chrome Android's `OmniboxUrlUtils.getDirectVoiceNavigationUrl()`), so
+  // unconfirmed transcripts cannot navigate directly to `chrome://`, `data:`,
+  // `javascript:`, `about:`, `file:`, or App Store (`itms-*`) schemes.
+  const bool allow_direct_navigation =
+      type == metrics::OmniboxInputType::URL && search_url.is_valid() &&
+      (!is_voice_search || search_url.SchemeIsHTTPOrHTTPS());
+  if (!allow_direct_navigation) {
     search_url = GetDefaultSearchURLForSearchTerms(
         ios::TemplateURLServiceFactory::GetForProfile(profile),
         sanitized_query);
@@ -223,13 +230,13 @@ void UrlLoadingBrowserAgent::LoadURLForQuery(NSString* query,
     }
   }
   if (search_url.is_valid()) {
-    // It is necessary to include PAGE_TRANSITION_FROM_ADDRESS_BAR in the
-    // transition type is so that query-in-the-omnibox is triggered for the
-    // URL.
-    UrlLoadParams params = UrlLoadParams::InCurrentTab(search_url);
-    params.web_params.transition_type = ui::PageTransitionFromInt(
-        ui::PAGE_TRANSITION_LINK | ui::PAGE_TRANSITION_FROM_ADDRESS_BAR);
-    Load(params);
+    // Loads like an omnibox navigation so query-in-the-omnibox is triggered and
+    // Google URLs get the variations header.
+    Load(CreateOmniboxUrlLoadParams(
+        search_url, /*post_content=*/nullptr,
+        ui::mojom::WindowOpenDisposition::kCurrentTab, ui::PAGE_TRANSITION_LINK,
+        /*destination_url_entered_without_scheme=*/false,
+        profile->IsOffTheRecord()));
   }
 }
 

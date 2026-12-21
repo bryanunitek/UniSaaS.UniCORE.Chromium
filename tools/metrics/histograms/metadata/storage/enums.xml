@@ -43,11 +43,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//third_party/blink/renderer/platform/blob/blob_data.cc:BlobUuidAccess) -->
 
-<enum name="BooleanInherited">
-  <int value="0" label="Not inherited"/>
-  <int value="1" label="Inherited"/>
-</enum>
-
 <enum name="ClearSiteDataParameters">
   <int value="0" label="No valid types"/>
   <int value="1" label="Cookies"/>
@@ -382,6 +377,7 @@ chromium-metrics-reviews@google.com.
   <int value="20" label="IDB database version was invalid in an existing DB"/>
   <int value="21"
       label="Failed to delete a SQLite database file (main or WAL or journal)"/>
+  <int value="22" label="Failed to migrate database schema from v1 to v2"/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/indexed_db/instance/sqlite/database_connection.h:SpecificEvent) -->
@@ -589,18 +585,6 @@ chromium-metrics-reviews@google.com.
              deleted)"/>
   <int value="14" label="Allowed by FedCM connection"/>
 </enum>
-
-<!-- LINT.IfChange(StorageAccessStatusOutcome) -->
-
-<enum name="StorageAccessStatusOutcome">
-  <int value="0" label="Omitted: feature disabled"/>
-  <int value="1" label="Omitted: same-site request"/>
-  <int value="2" label="Value: none"/>
-  <int value="3" label="Value: inactive"/>
-  <int value="4" label="Value: active"/>
-</enum>
-
-<!-- LINT.ThenChange(//net/cookies/cookie_util.h:StorageAccessStatusOutcome) -->
 
 <!-- LINT.IfChange(StorageBucketPersistedParameter) -->
 

@@ -93,8 +93,7 @@ class TransportChannelImpl : public TransportChannel,
   TransportHandlerFactoryRegistry* GetHandlerFactoryRegistry() override;
   TransportSessionRegistry* GetSessionRegistry() override;
   void SendUpstreamMessage(
-      std::string_view session_id,
-      PayloadType payload_type,
+      std::string_view session_id, PayloadType payload_type,
       const google::protobuf::MessageLite& message,
       std::optional<int64_t> responding_to_sequence_number) override;
 
@@ -109,20 +108,31 @@ class TransportChannelImpl : public TransportChannel,
   // graduate the session via `CreateSession()` with
   // `InitIngressSource::kLocalChromeIngest` once the initial message succeeds.
   browser_actuator::ActuatorUpstreamMessage SendInitialUpstreamMessage(
-      std::string_view session_id,
-      PayloadType payload_type,
+      std::string_view session_id, PayloadType payload_type,
       const google::protobuf::MessageLite& message,
       SendCompleteCallback callback);
 
-  // Sends a fire-and-forget upstream message for an unregistered session
-  // (e.g. a `CloseSession` cleanup command after a cancelled or rejected
-  // handshake where sequence 1 already succeeded on the server). Not buffered
-  // for replay.
+  // Sends a fire-and-forget upstream message for an unregistered session.
+  // Used for `CloseSession` cleanup at sequence 2 after a cancelled or
+  // rejected handshake where sequence 1 succeeded, and at
+  // `client_sequence_number = 0` for an unknown-session `CloseSession`
+  // response to a `ReconnectSession` wake. Not buffered for replay.
   void SendUnregisteredUpstreamMessage(
-      std::string_view session_id,
-      int64_t client_sequence_number,
-      PayloadType payload_type,
-      const google::protobuf::MessageLite& message);
+      std::string_view session_id, int64_t client_sequence_number,
+      PayloadType payload_type, const google::protobuf::MessageLite& message);
+
+  // Notifies `TransportMessageObserver`s that a pending client-initiated
+  // session start graduated into a registered session.
+  void NotifyClientSessionStartGraduated(std::string_view session_id);
+
+  // Notifies `TransportMessageObserver`s that a pending client-initiated
+  // session start aborted before registration.
+  void NotifyClientSessionStartAborted(std::string_view session_id);
+
+  // Disconnects any active or pending stream attempt and reconnects so a fresh
+  // WatchSessionsRequest is sent with current session resume positions.
+  // Callers must ensure at least one session is registered.
+  void ReconnectStream();
 
   // MessageStreamClient::Observer:
   void OnStreamMessage(const std::string& message) override;
@@ -168,8 +178,7 @@ class TransportChannelImpl : public TransportChannel,
   // normal, and resend upstream dispatches.
   SendCompleteCallback MakeUpstreamSendCallback(
       scoped_refptr<base::RefCountedData<SyncSendState>> sync_state,
-      std::string_view session_id,
-      int64_t client_sequence_number,
+      std::string_view session_id, int64_t client_sequence_number,
       int32_t resend_attempt);
 
   // Completes observer notification and deferred synchronous-error delivery
@@ -182,13 +191,10 @@ class TransportChannelImpl : public TransportChannel,
   // in the session's replay buffer before notifying observers, and returns the
   // assembled envelope. Invokes `callback` asynchronously with the result.
   browser_actuator::ActuatorUpstreamMessage DispatchUpstreamMessage(
-      std::string_view session_id,
-      int64_t client_sequence_number,
+      std::string_view session_id, int64_t client_sequence_number,
       std::optional<int64_t> responding_to_sequence_number,
-      PayloadType payload_type,
-      const google::protobuf::MessageLite& message,
-      SendCompleteCallback callback,
-      bool buffer_for_replay);
+      PayloadType payload_type, const google::protobuf::MessageLite& message,
+      SendCompleteCallback callback, bool buffer_for_replay);
 
   // Handles a downstream `ResendUpstream` control command for `session_id`.
   void HandleResendUpstream(std::string_view session_id,
@@ -203,10 +209,6 @@ class TransportChannelImpl : public TransportChannel,
 
   // Closes the underlying stream connection.
   void Disconnect();
-
-  // Disconnects any active or pending stream attempt and reconnects so a fresh
-  // WatchSessionsRequest is sent with current session resume positions.
-  void ReconnectStream();
 
   // Sends an upstream `ControlCommand::CloseSession` for `session_id` and
   // destroys the session in `session_registry_`. Copies `session_id` before
@@ -225,8 +227,7 @@ class TransportChannelImpl : public TransportChannel,
   // TransportMessageObserver.
   void NotifyUpstreamResponse(std::string_view session_id,
                               int64_t client_sequence_number,
-                              int32_t resend_attempt,
-                              int response_code);
+                              int32_t resend_attempt, int response_code);
 
   // Serializes a WatchSessionsRequest describing every session with a known
   // resume position, plus a fresh idempotency id. Handed to the resume

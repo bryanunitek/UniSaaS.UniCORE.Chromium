@@ -108,16 +108,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/input/android/android_input_callback.cc:AInputEventType)-->
 
-<!-- LINT.IfChange(AndroidBookmarkAllTabsResult) -->
-
-<enum name="AndroidBookmarkAllTabsResult">
-  <int value="0" label="Success"/>
-  <int value="1" label="Failure: Tab model was null"/>
-  <int value="2" label="Failure: Tab list was empty"/>
-</enum>
-
-<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkAllTabsHandler.java:BookmarkAllTabsResult) -->
-
 <!-- LINT.IfChange(AndroidBottomBarCandidateAction) -->
 
 <enum name="AndroidBottomBarCandidateAction">
@@ -927,6 +917,7 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="WebProviderFactory.createWebSurface"/>
   <int value="1" label="WebSurface.setWebContent"/>
   <int value="2" label="WebSurface.destroy"/>
+  <int value="3" label="WebSurface.setAsyncScrollingEnabled"/>
 </enum>
 
 <!-- LINT.ThenChange(/android_webview/support_library/java/src/org/chromium/support_lib_glue/WebApiCallLogger.java:WebComposeApiCall) -->
@@ -1234,6 +1225,9 @@ chromium-metrics-reviews@google.com.
   <int value="260" label="Page.getCanonicalUrl"/>
   <int value="261" label="WebStorageCompat.deleteBrowsingDataWithOptions"/>
   <int value="262" label="WebStorageCompat.getBrowsingDataSites"/>
+  <int value="263" label="WebViewCompat.setInset"/>
+  <int value="264" label="WebSettingsCompat.setWebSearchHandledByApp"/>
+  <int value="265" label="WebSettingsCompat.isWebSearchHandledByApp"/>
 <!-- LINT.ThenChange(/android_webview/support_library/java/src/org/chromium/support_lib_glue/SupportLibWebViewChromiumFactory.java:ApiCall) -->
 
 </enum>
@@ -1292,6 +1286,7 @@ chromium-metrics-reviews@google.com.
   <int value="38" label="PUMA upload task (deprecated)"/>
   <int value="39" label="Structured Metrics upload task"/>
   <int value="40" label="In-app update restart task"/>
+  <int value="41" label="Glic network warmup task"/>
 </enum>
 
 <enum name="BackPressConsumer">
@@ -1314,26 +1309,27 @@ chromium-metrics-reviews@google.com.
   <int value="9" label="(15) TAB_MODAL_HANDLER"/>
   <int value="10"
       label="(XX) TAB_SWITCHER (if Start surface is disabled. Deprecated)"/>
-  <int value="11" label="(17) CLOSE_WATCHER"/>
-  <int value="12" label="(20) TAB_HISTORY"/>
+  <int value="11" label="(18) CLOSE_WATCHER"/>
+  <int value="12" label="(21) TAB_HISTORY"/>
   <int value="13" label="(XX) TAB_RETURN_TO_CHROME_START_SURFACE (Deprecated)"/>
-  <int value="14" label="(22) SHOW_READING_LIST"/>
-  <int value="15" label="(24) MINIMIZE_APP_AND_CLOSE_TAB"/>
-  <int value="16" label="(18) FIND_TOOLBAR"/>
+  <int value="14" label="(23) SHOW_READING_LIST"/>
+  <int value="15" label="(25) MINIMIZE_APP_AND_CLOSE_TAB"/>
+  <int value="16" label="(19) FIND_TOOLBAR"/>
   <int value="17" label="(12) LOCATION_BAR"/>
   <int value="18" label="(01) XR_DELEGATE"/>
   <int value="19" label="(XX) PAGE_INSIGHTS_BOTTOM_SHEET (Deprecated)"/>
-  <int value="20" label="(19) BOTTOM_CONTROLS"/>
+  <int value="20" label="(20) BOTTOM_CONTROLS"/>
   <int value="21" label="(07) HUB"/>
   <int value="22" label="(06) ARCHIVED_TABS_DIALOG"/>
-  <int value="23" label="(21) NATIVE_PAGE"/>
+  <int value="23" label="(22) NATIVE_PAGE"/>
   <int value="24" label="(11) CANCEL_TAB_STRIP_DRAG"/>
   <int value="25" label="(05) CANCEL_TAB_SWITCHER_DRAG"/>
   <int value="26" label="(14) ACTOR_OVERLAY"/>
   <int value="27" label="(04) FUSEBOX_POPUP"/>
   <int value="28" label="(13) REALBOX"/>
   <int value="29" label="(16) TAB_SEARCH_OVERLAY"/>
-  <int value="30" label="(23) SEND_TAB_TO_SELF"/>
+  <int value="30" label="(24) SEND_TAB_TO_SELF"/>
+  <int value="31" label="(17) SIDE_PANEL"/>
 </enum>
 
 <!-- LINT.IfChange(BackPressTabCloseType) -->
@@ -2192,10 +2188,11 @@ chromium-metrics-reviews@google.com.
   <int value="78" label="IntranetRedirect"/>
   <int value="79" label="PasswordSavedConfirmation"/>
   <int value="80" label="EmailVerified"/>
-  <int value="81" label="ResurrectChurnedUsers"/>
+  <int value="81" label="DEPRECATED: ResurrectChurnedUsers"/>
   <int value="82" label="EmailVerificationError"/>
   <int value="83" label="EmailVerificationLoading"/>
   <int value="84" label="InAppUpdate"/>
+  <int value="85" label="ActorNotificationOptIn"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/messages/android/message_enums.h:MessageIdentifier) -->
@@ -2255,17 +2252,6 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Single user profile"/>
   <int value="2" label="Multiple user profiles"/>
 </enum>
-
-<!-- LINT.IfChange(NavigationDirection) -->
-
-<enum name="NavigationDirection">
-  <summary>The direction of the navigation.</summary>
-  <int value="0" label="ForwardNavigation"/>
-  <int value="1" label="BackwardNavigation"/>
-  <int value="2" label="Neither"/>
-</enum>
-
-<!-- LINT.ThenChange(//chrome/browser/back_press/android/java/src/org/chromium/chrome/browser/back_press/BackPressMetrics.java:NavigationDirection) -->
 
 <enum name="NavigationInterceptResult">
   <int value="0" label="Created external intent"/>
@@ -2433,7 +2419,7 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="No input device, accessibility flag"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/PointerDownProvenanceRecorder.java:PointerDownProvenance) -->
+<!-- LINT.ThenChange(//chrome/browser/android/activity/java/src/org/chromium/chrome/browser/PointerDownProvenanceRecorder.java:PointerDownProvenance) -->
 
 <enum name="PreAssignedActivityState">
   <int value="0" label="Unknown"/>
@@ -2485,6 +2471,8 @@ chromium-metrics-reviews@google.com.
       label="User restored tabs from the only synced device available"/>
 </enum>
 
+<!-- LINT.IfChange(RestoreTabsOnFREPromoShowResult) -->
+
 <enum name="RestoreTabsOnFREPromoShowResult">
   <int value="0" label="Promo was shown"/>
   <int value="1" label="Promo was not eligible to show"/>
@@ -2493,7 +2481,10 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Promo was not shown due to a null profile"/>
   <int value="4" label="Tab sync was not enabled"/>
   <int value="5" label="Synced tab groups had not loaded yet"/>
+  <int value="6" label="All synced tabs belong to already-open tab groups"/>
 </enum>
+
+<!-- LINT.ThenChange(//chrome/browser/recent_tabs/internal/android/java/src/org/chromium/chrome/browser/recent_tabs/RestoreTabsMetricsHelper.java:RestoreTabsOnFREPromoShowResult) -->
 
 <enum name="RestoreTabsOnFRERestoredTabsResult">
   <int value="0" label="All tabs were restored"/>
@@ -2507,6 +2498,51 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Promo was dismissed via backpress"/>
   <int value="3" label="Promo was dismissed via swipe down"/>
 </enum>
+
+<!-- LINT.IfChange(RestoreTabsOnFRETabGroupRestoreOutcome) -->
+
+<enum name="RestoreTabsOnFRETabGroupRestoreOutcome">
+  <int value="0" label="Opened via Tab Group Sync"/>
+  <int value="1" label="Skipped because the group was already open locally"/>
+  <int value="2" label="Fell back to ungrouped restore"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/recent_tabs/internal/android/java/src/org/chromium/chrome/browser/recent_tabs/RestoreTabsGroupMetricsHelper.java:RestoreTabsOnFRETabGroupRestoreOutcome) -->
+
+<!-- LINT.IfChange(SameOriginMinimizationNavigationType) -->
+
+<enum name="SameOriginMinimizationNavigationType">
+  <summary>
+    How a committed main-frame navigation relates to the Omnibox state at its
+    start, for the Clank Omnibox Minimization experiment. Recorded in every
+    experiment arm.
+  </summary>
+  <int value="0" label="Cross-origin at commit">
+    The navigation committed cross-origin. Includes a same-origin start that
+    redirected to another origin before commit.
+  </int>
+  <int value="1" label="Same-origin from visible toolbar">
+    Same-origin navigation that would be a candidate, but the toolbar was at
+    least partly visible when it started. Includes a navigation that started
+    while the load lock of an earlier navigation held the toolbar visible.
+  </int>
+  <int value="2" label="Same-origin from hidden toolbar">
+    Same-origin navigation that started while the toolbar was scrolled off
+    screen. Control shows the Omnibox. With arm=hide_on_same_origin_nav it stays
+    hidden, unless the tab was hidden during the load or the committed page no
+    longer qualifies (for example a scroll-up during the load or a detached
+    activity).
+  </int>
+  <int value="3" label="Same-origin, slow-load fallback showed toolbar"/>
+  <int value="4" label="Same-origin, not a candidate">
+    Same-origin navigation that the experiment does not cover, whatever the
+    toolbar position (for example a reload, a typed URL, a session restore, a
+    toolbar that is locked for a reason other than the load lock, or a
+    navigation in a background tab).
+  </int>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/tab/TabStateBrowserControlsVisibilityDelegate.java:SameOriginMinimizationNavigationType) -->
 
 <enum name="ScreenshotContentProviderEvent">
   <int value="0" label="REQUEST_STARTED">
@@ -3544,6 +3580,7 @@ chromium-metrics-reviews@google.com.
   <int value="38" label="WebViewClient.onRenderProcessGone"/>
   <int value="39" label="WebViewClient.onScaleChanged"/>
   <int value="40" label="WebChromeClient.onReceivedThemeColor"/>
+  <int value="41" label="WebChromeClient.onViewportFitChanged"/>
 </enum>
 
 <!-- LINT.IfChange(WebViewChromiumStartupMode) -->

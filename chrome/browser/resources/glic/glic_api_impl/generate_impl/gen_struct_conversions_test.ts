@@ -14,13 +14,7 @@ import * as assert from 'assert';
 
 import {MojomModel} from './converter.js';
 import {Generator} from './gen_struct_conversions.js';
-import type {ConversionErrata} from './gen_struct_conversions.js';
 import type {MojomField, MojomModule, MojomStruct, MojomUnion} from './mojom_types.js';
-
-const EMPTY_ERRATA: ConversionErrata = {
-  toClient: {},
-  fromClient: {},
-};
 
 function makeModule(
     structs: MojomStruct[], unions: MojomUnion[] = []): MojomModule {
@@ -45,10 +39,8 @@ function field(
   };
 }
 
-function generate(
-    structs: MojomStruct[], unions: MojomUnion[] = [],
-    errata = EMPTY_ERRATA): string {
-  return new Generator(new MojomModel([makeModule(structs, unions)]), errata)
+function generate(structs: MojomStruct[], unions: MojomUnion[] = []): string {
+  return new Generator(new MojomModel([makeModule(structs, unions)]))
       .generate();
 }
 
@@ -239,38 +231,7 @@ function testMapsAndRecursion() {
   assert.match(out, /nodeToClientBase/);
 }
 
-function testErrataValidationAndCascade() {
-  const structs: MojomStruct[] = [
-    {
-      name: 'Leaf',
-      comments: ['// @generate glic_api'],
-      fields: [
-        field('keep', {kind: 'primitive', name: 'string'}),
-        field('custom', {kind: 'primitive', name: 'string'}),
-      ],
-    },
-    {
-      name: 'Outer',
-      comments: ['// @generate glic_api'],
-      fields: [
-        field('leaf', {kind: 'named', name: 'Leaf'}),
-        field('label', {kind: 'primitive', name: 'string'}),
-      ],
-    },
-  ];
-
-  const out = generate(structs, [], {
-    toClient: {'Leaf': ['custom']},
-    fromClient: {},
-  });
-  assert.match(
-      out,
-      /leafToClientBase\(v: mojomGlic\.Leaf\): Pick<glicApi\.Leaf, 'keep'>/);
-  assert.match(
-      out,
-      /outerToClientBase\(v: mojomGlic\.Outer\): Pick<glicApi\.Outer, 'label'>/);
-  assert.match(out, /leafFromClient\(/);
-
+function testLegacyOriginOverride() {
   const legacyOriginOut = generate([{
     name: 'WithOrigins',
     comments: ['// @generate glic_api'],
@@ -286,14 +247,6 @@ function testErrataValidationAndCascade() {
       /safeOrigin: originToClientOpaqueAsNull\(v\.safeOrigin\)/);
   assert.match(
       legacyOriginOut, /legacyOrigin: originToClient\(v\.legacyOrigin\)/);
-
-  assert.throws(
-      () => generate(structs, [], {toClient: {'Missing': []}, fromClient: {}}),
-      /unknown @generate glic_api type 'Missing'/);
-  assert.throws(
-      () =>
-          generate(structs, [], {toClient: {}, fromClient: {'Leaf': ['nope']}}),
-      /unknown field 'nope'/);
 }
 
 function testTsFields() {
@@ -354,7 +307,7 @@ function testTsFields() {
   assert.ok(!model.referencedTypes.has('AUTO'));
   assert.ok(!model.referencedTypes.has('MANUAL'));
 
-  const out = new Generator(model, EMPTY_ERRATA).generate();
+  const out = new Generator(model).generate();
   assert.match(
       out, /leafToClientBase\(v: mojomGlic\.Leaf\): Pick<glicApi\.Leaf, 'id'>/);
   assert.match(out, /leafFromClient\(v: glicApi\.Leaf\): mojomGlic\.Leaf/);
@@ -369,51 +322,114 @@ function testTsFields() {
       'outerTsOnlyFromClient(v: glicApi.OuterTsOnly): ' +
       'mojomGlic.OuterTsOnly'));
 
-  assert.throws(
-      () => generate([{
-        name: 'Unterminated',
-        comments: ['// @generate glic_api'],
-        fields: [field('x', {kind: 'primitive', name: 'string'})],
-        bodyComments: ['// @glic_ts_field missingSemi?: boolean'],
-      }]),
-      /Unterminated @glic_ts_field/);
-  assert.throws(
-      () => generate([{
-        name: 'UnterminatedBeforeBlank',
-        comments: ['// @generate glic_api'],
-        fields: [field('x', {kind: 'primitive', name: 'string'})],
-        bodyComments: [
-          '// @glic_ts_field first?: boolean',
-          '',
-          '// @glic_ts_field second?: string;',
-        ],
-      }]),
-      /Unterminated @glic_ts_field/);
-  assert.throws(
-      () => generate([{
-        name: 'UnterminatedBackToBack',
-        comments: ['// @generate glic_api'],
-        fields: [field('x', {kind: 'primitive', name: 'string'})],
-        bodyComments: [
-          '// @glic_ts_field first?: boolean',
-          '// @glic_ts_field second?: string;',
-        ],
-      }]),
-      /Unterminated @glic_ts_field/);
-  assert.throws(
-      () => generate([{
-        name: 'Misplaced',
-        comments: ['// @generate glic_api'],
-        fields: [field('x', {kind: 'primitive', name: 'string'}, {
-          comments: ['// @glic_ts_field extra?: string;'],
-        })],
-      }]),
-      /after the last Mojom field/);
+  assert.throws(() => {
+    generate([{
+      name: 'Unterminated',
+      comments: ['// @generate glic_api'],
+      fields: [field('x', {kind: 'primitive', name: 'string'})],
+      bodyComments: ['// @glic_ts_field missingSemi?: boolean'],
+    }]);
+  }, /Unterminated @glic_ts_field/);
+  assert.throws(() => {
+    generate([{
+      name: 'UnterminatedBeforeBlank',
+      comments: ['// @generate glic_api'],
+      fields: [field('x', {kind: 'primitive', name: 'string'})],
+      bodyComments: [
+        '// @glic_ts_field first?: boolean',
+        '',
+        '// @glic_ts_field second?: string;',
+      ],
+    }]);
+  }, /Unterminated @glic_ts_field/);
+  assert.throws(() => {
+    generate([{
+      name: 'UnterminatedBackToBack',
+      comments: ['// @generate glic_api'],
+      fields: [field('x', {kind: 'primitive', name: 'string'})],
+      bodyComments: [
+        '// @glic_ts_field first?: boolean',
+        '// @glic_ts_field second?: string;',
+      ],
+    }]);
+  }, /Unterminated @glic_ts_field/);
+  assert.throws(() => {
+    generate([{
+      name: 'Misplaced',
+      comments: ['// @generate glic_api'],
+      fields: [field('x', {kind: 'primitive', name: 'string'}, {
+        comments: ['// @glic_ts_field extra?: string;'],
+      })],
+    }]);
+  }, /after the last Mojom field/);
+}
+
+function testPartialUnionsAndUnionTsFields() {
+  const model = new MojomModel([makeModule(
+      [{
+        name: 'CustomStruct',
+        comments: [],
+        fields: [field('raw', {kind: 'primitive', name: 'string'})],
+      }],
+      [
+        {
+          name: 'PartialToClientUnion',
+          comments: ['// @generate glic_api'],
+          isExtensible: true,
+          fields: [
+            field(
+                'custom', {kind: 'named', name: 'CustomStruct'},
+                {comments: ['// @glic_type Blob']}),
+            field('origin', {kind: 'named', name: 'url.mojom.Origin'}),
+            field('msg', {kind: 'primitive', name: 'string'}),
+          ],
+          bodyComments: [
+            '// Optional filename.',
+            '// @glic_ts_field filename?: ExternalName;',
+          ],
+        },
+        {
+          name: 'PartialBidiUnion',
+          comments: ['// @generate glic_api'],
+          isExtensible: false,
+          fields: [
+            field('counts', {
+              kind: 'map',
+              keyType: 'int64',
+              valueType: {kind: 'primitive', name: 'string'},
+            }),
+            field('msg', {kind: 'primitive', name: 'string'}),
+          ],
+        },
+      ])]);
+
+  const partialIface =
+      model.interfaces.find(i => i.name === 'PartialToClientUnion')!;
+  assert.deepStrictEqual(partialIface.tsFields, [
+    {
+      comments: ['// Optional filename.'],
+      declaration: 'filename?: ExternalName;',
+    },
+  ]);
+  assert.ok(model.referencedTypes.has('ExternalName'));
+
+  const out = new Generator(model).generate();
+  assert.match(
+      out,
+      /partialToClientUnionToClientBase\(v: mojomGlic\.PartialToClientUnion\): Pick<glicApi\.PartialToClientUnion, 'origin'\|'msg'>\|undefined \{[\s\S]*if \(v\.origin != null\) return \{origin: originToClientOpaqueAsNull\(v\.origin\)\};[\s\S]*if \(v\.msg != null\) return \{msg: v\.msg\};[\s\S]*return undefined;/);
+  assert.doesNotMatch(out, /partialToClientUnionFromClient/);
+  assert.match(
+      out,
+      /partialBidiUnionToClientBase\(v: mojomGlic\.PartialBidiUnion\): Pick<glicApi\.PartialBidiUnion, 'msg'>\|undefined \{[\s\S]*if \(v\.msg != null\) return \{msg: v\.msg\};[\s\S]*return undefined;/);
+  assert.match(
+      out,
+      /partialBidiUnionFromClientBase\(v: glicApi\.PartialBidiUnion\): Omit<mojomGlic\.PartialBidiUnion, 'counts'>\|null \{[\s\S]*if \(v\.msg != null\) return \{msg: v\.msg\};[\s\S]*return null;/);
 }
 
 testUnions();
 testIdsOriginsAndIgnore();
 testDefaultExprEdgeCases();
 testMapsAndRecursion();
-testErrataValidationAndCascade();
+testLegacyOriginOverride();
 testTsFields();
+testPartialUnionsAndUnionTsFields();

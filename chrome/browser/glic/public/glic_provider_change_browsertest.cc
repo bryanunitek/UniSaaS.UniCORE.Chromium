@@ -26,8 +26,8 @@
 #include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_assistant_switcher.h"
+#include "chrome/browser/glic/host/glic_guest_contents_manager.h"
 #include "chrome/browser/glic/host/glic_overlay.mojom.h"
-#include "chrome/browser/glic/host/glic_web_client_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
 #include "chrome/browser/glic/host/glic_web_contents_warming_pool.h"
 #include "chrome/browser/glic/host/guest_util.h"
@@ -44,6 +44,7 @@
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/glic/test_support/glic_test_util.h"
 #include "chrome/browser/glic/test_support/structured_metrics_test_util.h"
+#include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "components/metrics/structured/buildflags/buildflags.h"
@@ -116,6 +117,9 @@ class GlicProviderChangeBrowserTestBase : public GlicBrowserTest {
 
   void SetUpOnMainThread() override {
     GlicBrowserTest::SetUpOnMainThread();
+    // Managed profiles get admin-initiated relaunch panels rather than the
+    // assistant choice prompt.
+    profile()->GetProfilePolicyConnector()->OverrideIsManagedForTesting(true);
     // Every test starts latched to the provider of the initial policy, with no
     // pending change.
     ASSERT_EQ(initial_policy_url_ ? GlicProvider::kGeminiEnterprise
@@ -225,6 +229,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeicBrowserTest,
 // Selecting consumer Gemini latches Gemini after a relaunch.
 IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeicBrowserTest,
                        SelectingConsumerRequiresRelaunch) {
+  profile()->GetProfilePolicyConnector()->OverrideIsManagedForTesting(false);
   profile()->GetPrefs()->SetInteger(
       prefs::kGlicAssistantSelection,
       std::to_underlying(prefs::AssistantSelection::kConsumer));
@@ -326,7 +331,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
   ASSERT_OK(CloseGlicForTabAndWait(tab));
 
   UpdateGeminiEnterpriseUrlPolicy(kPolicyUrl);
-  instance->Hibernate();
+  instance->Hibernate(GlicHibernationReason::kAwakeLimit);
   ASSERT_TRUE(instance->IsHibernated());
 
   ASSERT_OK_AND_ASSIGN(instance, OpenGlicForActiveTab());
@@ -421,7 +426,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
   ClientLoadErrorCounter errors(instance->host());
   GlicWebContentsManagerImpl* manager = GetContentsManager(instance);
 
-  manager->OnGuestNavigated({
+  manager->guest_contents_manager().HandleGuestNavigationOutcomeForTesting({
       .url = GURL("https://example.com/"),
       .is_api_allowed = true,
       .page_type = mojom::GuestPageType::kSignInRequired,
@@ -429,7 +434,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeminiBrowserTest,
   EXPECT_EQ(mojom::ErrorPanelType::kPendingProviderChangeGeminiToGeicPriorUser,
             manager->error_type());
 
-  manager->OnGuestNavigated({
+  manager->guest_contents_manager().HandleGuestNavigationOutcomeForTesting({
       .url = GURL("https://example.com/"),
       .is_api_allowed = true,
       .page_type = mojom::GuestPageType::kDisabledByAdmin,
@@ -630,7 +635,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(pool.MaybeStartWarming(GlicWarmingTrigger::kStartup));
   ASSERT_TRUE(base::test::RunUntil([&]() {
     GlicWebContentsManager* container = pool.GetWarmedContainerForTesting();
-    return container && container->web_client_manager()
+    return container && container->guest_contents_manager()
                             .has_pending_web_client_receiver_for_testing();
   }));
   GlicWebContentsManager* warmed = pool.GetWarmedContainerForTesting();
@@ -662,7 +667,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(instance);
   EXPECT_EQ(warmed, instance->host().contents_manager());
   EXPECT_FALSE(instance->host().IsWebClientConnected());
-  EXPECT_FALSE(warmed->web_client_manager().HasActiveOrPendingWebClient());
+  EXPECT_FALSE(warmed->guest_contents_manager().HasActiveOrPendingWebClient());
   EXPECT_EQ(instance->host().client_load_state(), ClientLoadState::kError);
   EXPECT_EQ(instance->host().client_load_error_reason(),
             ClientLoadErrorReason::kPendingProviderChange);
@@ -712,7 +717,7 @@ IN_PROC_BROWSER_TEST_F(GlicProviderChangeFromGeicBrowserTest,
   ClientLoadErrorCounter errors(instance->host());
   GlicWebContentsManagerImpl* manager = GetContentsManager(instance);
   ASSERT_EQ(GlicWebContentsManagerImpl::GuestState::kLoading,
-            manager->guest_state().get());
+            manager->guest_state());
   const GURL guest_url_before_sign_in =
       manager->guest_contents()->GetVisibleURL();
 

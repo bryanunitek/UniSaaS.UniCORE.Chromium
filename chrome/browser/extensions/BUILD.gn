@@ -536,6 +536,7 @@ source_set("extensions") {
     "//chrome/browser:icon_loader",
     "//chrome/browser:icon_manager",
     "//chrome/browser:shell_integration",
+    "//chrome/browser/agents",
     "//chrome/browser/app_mode",
     "//chrome/browser/apps:user_type_filter",
     "//chrome/browser/bitmap_fetcher",
@@ -655,6 +656,7 @@ source_set("extensions") {
     "//components/signin/public/browser",
     "//components/spellcheck/browser",
     "//components/supervised_user/core/browser",
+    "//components/surface_embed/common",
     "//components/tabs:public",
     "//components/universal_optout",
     "//components/update_client",
@@ -1204,6 +1206,8 @@ source_set("extensions") {
 
     if (is_android) {
       deps += [ "//chrome/browser/extensions/api/messaging/android:java" ]
+    } else {
+      deps += [ "//chrome/browser/agents/permissions:chrome_permission_host" ]
     }
 
     if (enable_plugins) {
@@ -1214,13 +1218,7 @@ source_set("extensions") {
     }
 
     if (enable_pdf) {
-      deps += [
-        "//chrome/browser/pdf",
-        "//components/pdf/browser",
-        "//components/pdf/common:util",
-        "//pdf:buildflags",
-        "//pdf:features",
-      ]
+      deps += [ "//chrome/browser/pdf" ]
     }
 
     if (enable_rlz_support) {
@@ -1529,7 +1527,6 @@ source_set("extensions") {
       deps += [
         "//chrome/browser/ash/chromebox_for_meetings/meet_browser",
         "//chrome/browser/ash/chromebox_for_meetings/xu_camera",
-        "//chromeos/ash/components/chromebox_for_meetings",
       ]
     }
   }  # if (is_chromeos)
@@ -1659,6 +1656,7 @@ static_library("test_support") {
   ]
 
   deps = [
+    ":extension_test_resources",
     "//base",
     "//chrome/browser:test_support",
     "//chrome/browser/bookmarks:test_support",
@@ -1808,6 +1806,51 @@ static_library("test_support") {
   }  # enable_extensions
 }
 
+source_set("extension_test_resources") {
+  testonly = true
+  sources = [
+    "extension_test_resources.cc",
+    "extension_test_resources.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
+if (!is_android) {
+  source_set("extension_mocha_browser_test") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+    sources = [
+      "extension_mocha_browser_test.cc",
+      "extension_mocha_browser_test.h",
+    ]
+    public_deps = [
+      ":test_support",
+      "//extensions/browser",
+      "//extensions/common",
+    ]
+    deps = [
+      ":extension_test_resources",
+      "//base",
+      "//chrome/browser/profiles:profile",
+      "//chrome/test/base:web_ui_mocha_browser_test",
+      "//chrome/test/base:web_ui_test_support",
+      "//content/public/browser",
+      "//content/test:test_support",
+      "//testing/gtest",
+      "//ui/base",
+      "//url",
+    ]
+
+    # Read at runtime by ExtensionMochaBrowserTest. Keep in sync with
+    # kTestResourceMappings in extension_test_resources.cc.
+    data = [
+      "//third_party/node/node_modules/mocha/mocha.js",
+      "$root_gen_dir/chrome/test/data/webui/tsc/mocha_adapter_simple.js",
+    ]
+    data_deps = [ "//chrome/test/data/webui:build_ts" ]
+  }
+}
+
 if (enable_extensions) {
   fuzzer_test("extension_management_internal_fuzzer") {
     sources = [ "extension_management_internal_fuzzer.cc" ]
@@ -1950,6 +1993,7 @@ source_set("unit_tests") {
     "activity_log/database_string_table_unittest.cc",
     "activity_log/fullstream_ui_policy_unittest.cc",
     "api/activity_log_private/activity_log_private_api_unittest.cc",
+    "api/apc_private/apc_private_api_unittest.cc",
     "api/bookmarks/bookmarks_api_unittest.cc",
     "api/browsing_data/browsing_data_unittest.cc",
     "api/chrome_extensions_api_client_unittest.cc",
@@ -2036,6 +2080,7 @@ source_set("unit_tests") {
     "extension_special_storage_policy_unittest.cc",
     "extension_tab_util_unittest.cc",
     "extension_telemetry_service_verdict_handler_unittest.cc",
+    "extension_test_resources_unittest.cc",
     "extension_ui_util_unittest.cc",
     "extension_url_overrides_unittest.cc",
     "extension_user_script_loader_unittest.cc",
@@ -2043,6 +2088,7 @@ source_set("unit_tests") {
     "external_policy_loader_unittest.cc",
     "external_provider_impl_unittest.cc",
     "favicon/favicon_util_unittest.cc",
+    "feature_provider_unittest.cc",
     "forced_extensions/force_installed_metrics_unittest.cc",
     "forced_extensions/force_installed_test_base.cc",
     "forced_extensions/force_installed_test_base.h",
@@ -2084,6 +2130,7 @@ source_set("unit_tests") {
 
   deps = [
     ":chrome_extensions_browser_client",
+    ":extension_test_resources",
     ":extensions",
     ":test_support",
     "//base",
@@ -2094,6 +2141,7 @@ source_set("unit_tests") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/enterprise/isolated_mode",
+    "//chrome/browser/extensions/api/apc_private",
     "//chrome/browser/extensions/api/bookmarks/test:test_support",
     "//chrome/browser/extensions/api/browsing_data",
     "//chrome/browser/extensions/api/enterprise_hardware_platform",
@@ -2165,6 +2213,7 @@ source_set("unit_tests") {
     "//extensions/common:test_support",
     "//extensions/strings",
     "//net:test_support",
+    "//printing/buildflags",
     "//services/data_decoder/public/cpp:test_support",
     "//services/network:test_support",
     "//services/preferences/public/cpp",
@@ -2403,6 +2452,7 @@ source_set("browser_tests") {
     "all_urls_apitest.cc",
     "api/agent/agent_apitest.cc",
     "api/alarms/alarms_apitest.cc",
+    "api/apc_private/apc_private_apitest.cc",
     "api/bookmarks/bookmarks_apitest.cc",
     "api/browsing_data/browsing_data_test.cc",
     "api/content_settings/content_settings_apitest.cc",
@@ -2486,7 +2536,6 @@ source_set("browser_tests") {
     "api/web_request/web_request_apitest.cc",
     "api/web_request/web_request_proxying_url_loader_factory_browsertest.cc",
     "api/webrtc_logging_private/webrtc_logging_private_apitest.cc",
-    "api/webrtc_logging_private/webrtc_logging_private_browsertest.cc",
     "api/webstore_private/webstore_private_apitest.cc",
     "back_forward_cache_browsertest.cc",
     "background_color_provider_browsertest.cc",
@@ -2545,7 +2594,6 @@ source_set("browser_tests") {
     "extension_view_host_factory_browsertest.cc",
     "extension_web_storage_durability_browsertest.cc",
     "extensions_disabled_browsertest.cc",
-    "feature_provider_browsertest.cc",
     "google_docs_offline_ukm_browsertest.cc",
     "gpu_browsertest.cc",
     "isolated_world_csp_browsertest.cc",
@@ -2604,6 +2652,7 @@ source_set("browser_tests") {
     "//chrome/browser:platform_util_internal",
     "//chrome/browser/actor:test_support",
     "//chrome/browser/agents",
+    "//chrome/browser/agents:prefs",
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/bookmarks",
     "//chrome/browser/content_settings",
@@ -2612,6 +2661,7 @@ source_set("browser_tests") {
     "//chrome/browser/devtools",
     "//chrome/browser/devtools:test_support",
     "//chrome/browser/download:test_support",
+    "//chrome/browser/extensions/api/apc_private",
     "//chrome/browser/extensions/api/bookmarks/test:test_support",
     "//chrome/browser/extensions/api/glic_private",
     "//chrome/browser/extensions/api/messaging:platform_browser_tests",
@@ -2691,6 +2741,7 @@ source_set("browser_tests") {
     "//components/guest_view/browser",
     "//components/guest_view/browser:test_support",
     "//components/policy/core/common:test_support",
+    "//components/safe_browsing:buildflags",
     "//components/search_engines:test_support",
     "//components/signin/public/base:signin_buildflags",
     "//components/signin/public/base:test_support",
@@ -2751,7 +2802,6 @@ source_set("browser_tests") {
     "//extensions/common:test_support",
     "//extensions/renderer",
     "//extensions/strings",
-    "//printing/buildflags",
     "//services/network/public/cpp:ip_address_space_overrides_test_utils",
     "//ui/base:ozone_buildflags",
     "//ui/base:test_support",
@@ -2828,7 +2878,10 @@ source_set("browser_tests") {
       ]
     }
   } else {
+    sources += [ "extension_mocha_browser_test_browsertest.cc" ]
+
     deps += [
+      ":extension_mocha_browser_test",
       "//chrome/browser:shell_integration",
       "//chrome/browser/extensions/api/contextual_tasks_private:browser_tests",
       "//chrome/browser/external_protocol",
@@ -2894,6 +2947,7 @@ source_set("browser_tests") {
       "api/virtual_keyboard/virtual_keyboard_apitest.cc",
       "api/virtual_keyboard_private/virtual_keyboard_private_apitest.cc",
       "api/vpn_provider/vpn_provider_apitest.cc",
+      "api/webrtc_logging_private/webrtc_logging_private_browsertest.cc",
       "clipboard_extension_apitest_chromeos.cc",
       "delayed_setting_change_browsertest.cc",
       "guest_view/app_view/app_view_apitest.cc",
@@ -3019,6 +3073,7 @@ source_set("browser_tests") {
     sources += [
       "ai_language_model_browsertest.cc",
       "api/activity_log_private/activity_log_private_apitest.cc",
+      "api/agent_provider/agent_provider_apitest.cc",
       "api/autofill_private/autofill_private_api_browsertest.cc",
       "api/autofill_private/autofill_private_apitest.cc",
       "api/autofill_private/autofill_util_browsertest.cc",
@@ -3042,7 +3097,6 @@ source_set("browser_tests") {
       "api/protocol_handlers/protocol_handlers_manager_browsertest.cc",
       "api/proxy_override_rules/proxy_override_rules_private_apitest.cc",
       "api/resources_private/resources_private_apitest.cc",
-      "api/safe_browsing_private/safe_browsing_private_api_browsertest.cc",
       "api/settings_private/settings_private_apitest.cc",
       "api/side_panel/side_panel_apitest.cc",
       "api/socket/socket_apitest.cc",
@@ -3113,6 +3167,12 @@ source_set("browser_tests") {
       "window_open_apitest.cc",
       "worker_apitest.cc",
     ]
+
+    if (safe_browsing_mode != 0) {
+      sources += [
+        "api/safe_browsing_private/safe_browsing_private_api_browsertest.cc",
+      ]
+    }
 
     sources += [
       # TODO(crbug.com/424013924): Move
@@ -3226,6 +3286,7 @@ source_set("browser_tests") {
       "//apps:browser_tests",
       "//chrome/browser:browser_process_platform_part",
       "//chrome/browser/affiliations",
+      "//chrome/browser/agent_provider",
       "//chrome/browser/apps/app_service",
       "//chrome/browser/apps/platform_apps:browser_test_support",
       "//chrome/browser/autofill",
@@ -3287,8 +3348,8 @@ source_set("browser_tests") {
       "//components/drive:test_support",
       "//components/embedder_support:user_agent",
       "//components/enterprise:test_support",
-      "//components/history_clusters/history_clusters_internals/webui",
-      "//components/history_clusters/history_clusters_internals/webui:constants",
+      "//components/guest_view/buildflags",
+      "//components/guest_view/common",
       "//components/keep_alive_registry",
       "//components/media_router/browser:test_support",
       "//components/media_router/common:test_support",
@@ -3310,6 +3371,7 @@ source_set("browser_tests") {
       "//extensions/browser:test_support",
       "//extensions/browser:webstore_installer",
       "//extensions/browser/api:extensions_api_client",
+      "//extensions/browser/api/guest_view/web_view",
       "//extensions/browser/api/storage:settings_namespace",
       "//extensions/browser/api/system_display:display_info_provider",
       "//extensions/browser/forced_extensions",
@@ -3370,7 +3432,10 @@ source_set("browser_tests") {
   }
 
   if (toolkit_views) {
-    deps += [ "//chrome/browser/ui/views/web_apps:launch_dialogs" ]
+    deps += [
+      "//chrome/browser/ui/views/extensions:extensions_views_utils",
+      "//chrome/browser/ui/views/web_apps:launch_dialogs",
+    ]
   }
 
   # Included here so `browser_tests` pulls in the extracted
@@ -3432,6 +3497,7 @@ source_set("interactive_ui_tests") {
     ]
 
     deps += [
+      ":extension_test_resources",
       ":extensions",
       ":test_support",
       "//apps:test_support",

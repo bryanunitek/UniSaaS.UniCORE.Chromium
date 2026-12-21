@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.PersistableBundle;
 
 import androidx.annotation.AnyThread;
+import androidx.annotation.UiThread;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.Log;
@@ -18,6 +19,7 @@ import org.chromium.build.annotations.Nullable;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.SecureRandom;
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -81,11 +83,14 @@ public class SessionStateCryptor {
     static final String PERSISTENT_BUNDLE_TAB_STATE_STORAGE_KEY =
             "org.chromium.content.browser.crypto.CipherFactory.Persistent.TAB_STATE_STORAGE_KEY";
 
-    /** Protects mGcmKey across threads. */
+    /** Protects {@link #mGcmKey} and {@link #mHasClearedKeys} across threads. */
     private final Object mGcmKeyLock = new Object();
 
     /** Holds the AES-256-GCM key used by {@link #encrypt(byte[])} and {@link #decrypt(byte[])}. */
     private @Nullable Key mGcmKey;
+
+    /** Whether {@link #clearKeys()} has run on this instance. Guarded by {@link #mGcmKeyLock}. */
+    private boolean mHasClearedKeys;
 
     /**
      * Holds the encryption key for tab state storage. This is the key for the new TabStateStorage.
@@ -102,13 +107,32 @@ public class SessionStateCryptor {
     public void setKeyForTabStateStorage(byte[] key) {
         ThreadUtils.assertOnUiThread();
         assert mTabStateStorageKey == null;
-        mTabStateStorageKey = key;
+        mTabStateStorageKey = key.clone();
     }
 
-    /** Returns the encryption key for tab state storage. */
+    /** Returns a copy of the encryption key for tab state storage. */
     public byte @Nullable [] getKeyForTabStateStorage() {
         ThreadUtils.assertOnUiThread();
-        return mTabStateStorageKey;
+        return mTabStateStorageKey != null ? mTabStateStorageKey.clone() : null;
+    }
+
+    /**
+     * Clears all in-memory encryption keys so subsequent sessions generate fresh keys and no stale
+     * keys are persisted into future Bundles. Must be called on the UI thread.
+     */
+    @UiThread
+    public void clearKeys() {
+        ThreadUtils.assertOnUiThread();
+        // mGcmKey and mHasClearedKeys are accessed off the UI thread by getGcmKey() and
+        // updateGcmKey().
+        synchronized (mGcmKeyLock) {
+            mGcmKey = null;
+            mHasClearedKeys = true;
+        }
+        if (mTabStateStorageKey != null) {
+            Arrays.fill(mTabStateStorageKey, (byte) 0);
+            mTabStateStorageKey = null;
+        }
     }
 
     /**
@@ -229,13 +253,18 @@ public class SessionStateCryptor {
     /**
      * Restores the encryption key from the given Bundle. Expected to be called when an Activity is
      * being restored after being killed in the background. If the Activity was explicitly killed by
-     * the user, Android gives no Bundle (and therefore no key).
+     * the user, Android gives no Bundle (and therefore no key). Must be called on the UI thread.
+     *
+     * <p>Once {@link #clearKeys()} has run on this instance, stale Bundles cannot repopulate
+     * cleared key slots, though a Bundle matching an active in-memory key still returns true.
      *
      * @param savedInstanceState Bundle containing the Activity's previous state. Null if the user
      *     explicitly killed the Activity.
      * @return True if the GCM key was restored from the Bundle or matched the key already in use.
      */
+    @UiThread
     public boolean restoreFromBundle(@Nullable Bundle savedInstanceState) {
+        ThreadUtils.assertOnUiThread();
         if (savedInstanceState == null) return false;
 
         byte[] wrappedGcmKey = savedInstanceState.getByteArray(BUNDLE_KEY_GCM);
@@ -281,6 +310,10 @@ public class SessionStateCryptor {
      * Restores the encryption key from the given PersistableBundle. Expected to be called when an
      * Activity is being restored after a device reboot or app update.
      *
+     * <p>Once {@link #clearKeys()} has run on this instance, stale PersistableBundles cannot
+     * repopulate cleared key slots, though a PersistableBundle matching an active in-memory key
+     * still returns true.
+     *
      * @param persistentState PersistableBundle containing the Activity's previous state, or null if
      *     none was saved.
      * @return True if the GCM key was restored from the PersistableBundle or matched the key
@@ -314,6 +347,8 @@ public class SessionStateCryptor {
                     Log.e(TAG, "Attempted to restore different GCM key.");
                     return false;
                 }
+            } else if (mHasClearedKeys) {
+                return false;
             } else {
                 mGcmKey = new SecretKeySpec(wrappedGcmKey, "AES");
             }
@@ -324,7 +359,7 @@ public class SessionStateCryptor {
     private void saveTabStateStorageKey(Bundle outState) {
         ThreadUtils.assertOnUiThread();
         if (mTabStateStorageKey != null) {
-            outState.putByteArray(BUNDLE_TAB_STATE_STORAGE_KEY, mTabStateStorageKey);
+            outState.putByteArray(BUNDLE_TAB_STATE_STORAGE_KEY, mTabStateStorageKey.clone());
         }
     }
 
@@ -333,10 +368,18 @@ public class SessionStateCryptor {
         byte[] key = savedInstanceState.getByteArray(BUNDLE_TAB_STATE_STORAGE_KEY);
         if (key != null) {
             if (mTabStateStorageKey == null) {
-                mTabStateStorageKey = key;
+                if (!hasClearedKeys()) {
+                    mTabStateStorageKey = key.clone();
+                }
             } else if (!constantTimeCompare(mTabStateStorageKey, key)) {
                 Log.e(TAG, "Attempted to restore different tab state storage key.");
             }
+        }
+    }
+
+    private boolean hasClearedKeys() {
+        synchronized (mGcmKeyLock) {
+            return mHasClearedKeys;
         }
     }
 

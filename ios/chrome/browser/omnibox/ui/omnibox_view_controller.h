@@ -10,19 +10,14 @@
 #import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_consumer.h"
 #import "ios/chrome/browser/omnibox/ui/omnibox_text_field_ios.h"
-#import "ios/chrome/browser/orchestrator/ui_bundled/edit_view_animatee.h"
-#import "ios/chrome/browser/orchestrator/ui_bundled/location_bar_offset_provider.h"
 
-@class LayoutGuideCenter;
 @protocol OmniboxMutator;
 @protocol OmniboxKeyboardDelegate;
 @protocol OmniboxTextInput;
 @protocol TextFieldViewContaining;
 @class OmniboxMetricsRecorder;
 
-@interface OmniboxViewController : UIViewController <EditViewAnimatee,
-                                                     LocationBarOffsetProvider,
-                                                     OmniboxConsumer>
+@interface OmniboxViewController : UIViewController <OmniboxConsumer>
 
 /// Mutator of the omnibox.
 @property(nonatomic, weak) id<OmniboxMutator> mutator;
@@ -55,9 +50,6 @@
 /// Delegate for keyboard actions.
 @property(nonatomic, weak) id<OmniboxKeyboardDelegate> popupKeyboardDelegate;
 
-// The layout guide center to use to refer to the omnibox leading image.
-@property(nonatomic, strong) LayoutGuideCenter* layoutGuideCenter;
-
 - (instancetype)initWithPresentationContext:
     (OmniboxPresentationContext)presentationContext NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithNibName:(NSString*)nibNameOrNil
@@ -65,10 +57,8 @@
 - (instancetype)initWithCoder:(NSCoder*)coder NS_UNAVAILABLE;
 - (instancetype)init NS_UNAVAILABLE;
 
-// Hides extra chrome, i.e. attributed text, and clears.
-- (void)prepareOmniboxForScribble;
-// Restores the chrome post-scribble.
-- (void)cleanupOmniboxAfterScribble;
+// Fades or unfades the clear button.
+- (void)setClearButtonFaded:(BOOL)faded;
 
 @end
 

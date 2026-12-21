@@ -42,6 +42,7 @@ class PersistTabContextBrowserAgent;
 class PrefService;
 class ProfileIOS;
 class TemplateURLService;
+enum class VoiceSearchEntryPoint;
 class WebStateList;
 
 namespace base {
@@ -92,6 +93,9 @@ class ContextualSearchSessionHandle;
     AssistantAIMMetricsRecorder* assistantMetricsRecorder;
 // Delegate for logging events.
 @property(nonatomic, weak) id<ComposeboxDebuggerLogger> debugLogger;
+// The Voice Search entry point for the composebox microphone, which depends on
+// whether a query would be sent with an attachment, AI Mode or another tool.
+@property(nonatomic, readonly) VoiceSearchEntryPoint voiceSearchEntryPoint;
 
 - (instancetype)
     initWithContextualSearchSession:
@@ -136,6 +140,14 @@ class ContextualSearchSessionHandle;
 // composebox. The resulting navigation, if any, is marked as a Voice Search
 // result.
 - (void)sendVoiceSearchQuery:(NSString*)query;
+
+// Notifies the mediator that a Voice Search `transcript` was inserted into the
+// omnibox for the user to edit.
+- (void)notifyVoiceSearchTranscriptForEditingInserted:(NSString*)transcript;
+
+// Notifies the mediator that a Voice Search session is starting over this
+// Composebox.
+- (void)notifyVoiceSearchStarting;
 
 // Records that the plus menu opened with the given visible attachment buttons,
 // and maps dynamically injected Tools and Models to metrics.

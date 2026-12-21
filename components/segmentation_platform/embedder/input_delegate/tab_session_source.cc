@@ -25,9 +25,9 @@ namespace {
 std::vector<const sessions::SessionWindow*> GetSessionWindows(
     sync_sessions::OpenTabsUIDelegate& open_tab_delegate,
     const std::string& session_tag) {
-  const sync_sessions::SyncedSession* local_session = nullptr;
-  if (open_tab_delegate.GetLocalSession(&local_session) && local_session &&
-      local_session->GetSessionTag() == session_tag) {
+  const sync_sessions::SyncedSession* local_session =
+      open_tab_delegate.GetLocalSession();
+  if (local_session && local_session->GetSessionTag() == session_tag) {
     std::vector<const sessions::SessionWindow*> windows;
     windows.reserve(local_session->windows.size());
     for (const auto& [window_id, window] : local_session->windows) {
@@ -154,15 +154,13 @@ void TabSessionSource::AddTabRanks(const std::string& session_tag,
       }
     }
   }
-  std::vector<const sync_sessions::SyncedSession*> sessions;
   int session_rank_overall = 0;
-  if (open_tab_delegate->GetAllForeignSessions(
-          &sessions, sync_sessions::OpenTabsUIDelegate::ForeignSessionFilter::
-                         kPresentable)) {
-    for (const sync_sessions::SyncedSession* session : sessions) {
-      if (session->GetModifiedTime() > session_tab->timestamp) {
-        session_rank_overall++;
-      }
+  for (const sync_sessions::SyncedSession* session :
+       open_tab_delegate->GetAllForeignSessions(
+           sync_sessions::OpenTabsUIDelegate::ForeignSessionFilter::
+               kPresentable)) {
+    if (session->GetModifiedTime() > session_tab->timestamp) {
+      session_rank_overall++;
     }
   }
 

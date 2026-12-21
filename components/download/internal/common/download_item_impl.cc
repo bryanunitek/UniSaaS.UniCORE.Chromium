@@ -31,12 +31,14 @@
 
 #include "base/check_is_test.h"
 #include "base/files/file.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/format_macros.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/string_escape.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/observer_list.h"
 #include "base/strings/string_util.h"
@@ -893,6 +895,10 @@ bool DownloadItemImpl::IsPaused() const {
   return paused_;
 }
 
+bool DownloadItemImpl::IsResuming() const {
+  return state_ == RESUMING_INTERNAL;
+}
+
 bool DownloadItemImpl::AllowMetered() const {
   return allow_metered_;
 }
@@ -1072,6 +1078,10 @@ base::FilePath DownloadItemImpl::GetFileNameToReportUser() const {
   return GetTargetFilePath().BaseName();
 }
 
+base::FilePath DownloadItemImpl::GetDisplayName() const {
+  return display_name_;
+}
+
 DownloadItem::TargetDisposition DownloadItemImpl::GetTargetDisposition() const {
   return destination_info_.target_disposition;
 }
@@ -1198,8 +1208,9 @@ bool DownloadItemImpl::TimeRemaining(base::TimeDelta* remaining) const {
 }
 
 int64_t DownloadItemImpl::CurrentSpeed() const {
-  if (IsPaused())
+  if (IsPaused() || IsResuming()) {
     return 0;
+  }
   return bytes_per_sec_;
 }
 
@@ -1257,12 +1268,23 @@ bool DownloadItemImpl::CanOpenDownload() {
 }
 
 bool DownloadItemImpl::ShouldOpenFileBasedOnExtension() {
-  return delegate_->ShouldAutomaticallyOpenFile(GetURL(), GetTargetFilePath());
+#if BUILDFLAG(IS_ANDROID)
+  if (IsTransient()) {
+    return false;
+  }
+#endif
+  return delegate_->ShouldAutomaticallyOpenFile(
+      GetURL(), GetPathForAutoOpenCheck(), GetMimeType());
 }
 
 bool DownloadItemImpl::ShouldOpenFileByPolicyBasedOnExtension() {
-  return delegate_->ShouldAutomaticallyOpenFileByPolicy(GetURL(),
-                                                        GetTargetFilePath());
+#if BUILDFLAG(IS_ANDROID)
+  if (IsTransient()) {
+    return false;
+  }
+#endif
+  return delegate_->ShouldAutomaticallyOpenFileByPolicy(
+      GetURL(), GetPathForAutoOpenCheck(), GetMimeType());
 }
 
 bool DownloadItemImpl::GetOpenWhenComplete() const {
@@ -1305,6 +1327,11 @@ DownloadItem::DownloadCreationType DownloadItemImpl::GetDownloadCreationType()
 
 ::network::mojom::RequestMode DownloadItemImpl::GetFetchRequestMode() const {
   return request_info_.fetch_request_mode;
+}
+
+void DownloadItemImpl::SetFetchRequestMode(
+    ::network::mojom::RequestMode fetch_request_mode) {
+  request_info_.fetch_request_mode = fetch_request_mode;
 }
 
 const std::optional<net::IsolationInfo>& DownloadItemImpl::GetIsolationInfo()
@@ -2189,19 +2216,6 @@ void DownloadItemImpl::Completed() {
                                       IsParallelDownloadEnabled());
   }
 
-  if (auto_opened_) {
-    // If it was already handled by the delegate, do nothing.
-  } else if (GetOpenWhenComplete() || ShouldOpenFileBasedOnExtension() ||
-             IsTemporary()) {
-    // If the download is temporary, like in drag-and-drop, do not open it but
-    // we still need to set it auto-opened so that it can be removed from the
-    // download shelf.
-    if (!IsTemporary())
-      OpenDownload();
-
-    auto_opened_ = true;
-  }
-
   base::TimeDelta time_since_start = GetEndTime() - GetStartTime();
 
   // If all data is saved, the number of received bytes is resulting file size.
@@ -2209,6 +2223,28 @@ void DownloadItemImpl::Completed() {
 
   DownloadUkmHelper::RecordDownloadCompleted(
       ukm_download_id_, resulting_file_size, time_since_start, bytes_wasted_);
+
+  if (auto_opened_) {
+    // If it was already handled by the delegate, do nothing.
+  } else if (GetOpenWhenComplete() || ShouldOpenFileBasedOnExtension() ||
+             IsTemporary()) {
+    // Set `auto_opened_` before `OpenDownload()` so synchronous observers or
+    // delegate re-entrancy observe the final auto-open state, and guard
+    // post-open bookkeeping against synchronous removal inside
+    // `OpenDownload()`.
+    auto_opened_ = true;
+    // If the download is temporary, like in drag-and-drop, do not open it but
+    // we still need to set it auto-opened so that it can be removed from the
+    // download shelf.
+    if (!IsTemporary()) {
+      base::WeakPtr<DownloadItemImpl> weak_this =
+          weak_ptr_factory_.GetWeakPtr();
+      OpenDownload();
+      if (!weak_this) {
+        return;
+      }
+    }
+  }
 
   // After all of the records are done, then update the observers.
   UpdateObservers();
@@ -2317,6 +2353,7 @@ void DownloadItemImpl::InterruptWithPartialState(
     hash_state_.reset();
     destination_info_.hash.clear();
     destination_info_.received_bytes = 0;
+    bytes_per_sec_ = 0;
     received_slices_.clear();
   } else {
     UpdateProgress(bytes_so_far, 0);
@@ -2424,6 +2461,12 @@ void DownloadItemImpl::DeleteDownloadFile() {
   GetDownloadTaskRunner()->PostTask(
       FROM_HERE,
       base::BindOnce(base::IgnoreResult(&DeleteDownloadedFile), GetFullPath()));
+  destination_info_.current_path.clear();
+}
+
+void DownloadItemImpl::ClearCurrentPathForSavePackage() {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  CHECK(IsSavePackageDownload());
   destination_info_.current_path.clear();
 }
 
@@ -2690,6 +2733,7 @@ void DownloadItemImpl::ResumeInterruptedDownload(
   download_params->set_skip_service_worker_interception(
       !request_info_.fetched_via_service_worker);
   download_params->set_file_path(GetFullPath());
+  download_params->set_disallow_parent_symlinks(IsTransient());
   int64_t offset = 0;
   if (received_slices_.size() > 0) {
     std::vector<DownloadItem::ReceivedSlice> slices_to_download =
@@ -2984,6 +3028,15 @@ void DownloadItemImpl::UpdateRenameProgress(int64_t bytes_so_far,
   destination_info_.uploaded_bytes = bytes_so_far;
 
   UpdateObservers();
+}
+
+base::FilePath DownloadItemImpl::GetPathForAutoOpenCheck() const {
+#if BUILDFLAG(IS_ANDROID)
+  if (GetTargetFilePath().IsContentUri()) {
+    return display_name_;
+  }
+#endif
+  return GetTargetFilePath();
 }
 
 }  // namespace download

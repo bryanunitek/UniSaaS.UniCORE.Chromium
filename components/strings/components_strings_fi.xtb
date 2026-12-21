@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">Lataa sivu myöhemmin</translation>
 <translation id="1010225406377140704">Pyydä uutta linkkiä lähettäjältä</translation>
 <translation id="1011206368273183593">Valmistellaan tiedostoja</translation>
+<translation id="1014131330798096362">Malli ei näytä vastaavan kelvollista sähköpostiosoitteen verkkotunnusta. Käyttäjät eivät ehkä voi kirjautua sisään, tai heidät voidaan kirjata ulos.</translation>
 <translation id="1014509239502131234">Kumotaan tulosta</translation>
 <translation id="1015730422737071372">Lisätietoja</translation>
 <translation id="1016671033299705843">Lisää ajokortti turvallisesti</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504">Valitse käyttöoikeus kohteelle <ph name="PERMISSION_NAME" /></translation>
 <translation id="1113000785583998331">Tallennetaanko IBAN?</translation>
 <translation id="1113869188872983271">K&amp;umoa uudelleenjärjestely</translation>
+<translation id="1118223006730336949">Ei kirjattuja toimintoja</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, paina sarkainta ja sitten Enteriä, niin voit valita, mitä Chromen tietoja tallennetaan Google-tilillesi</translation>
 <translation id="1121990216147052230">Tee minulle tehtävälista</translation>
 <translation id="1123753900084781868">Livetekstitys ei ole juuri nyt käytettävissä</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">Paperityyppi</translation>
 <translation id="1142965388643537393">Matkailutiedot</translation>
 <translation id="1143142264369994168">Varmenteen allekirjoittaja</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" /> on koko näytön tilassa – poistu ja katso lataus painamalla pitkään |<ph name="ACCELERATOR" />|</translation>
 <translation id="1149617035358809955">vahvista henkilöllisyytesi, jotta maksutietosi voidaan täyttää</translation>
 <translation id="1150979032973867961">Palvelin ei voinut todistaa olevansa <ph name="DOMAIN" />; tietokoneesi käyttöjärjestelmä ei luota sen suojausvarmenteeseen. Tämä voi johtua määritysvirheestä tai verkkoyhteytesi siepanneesta hyökkääjästä.</translation>
 <translation id="1151858212483238980">Voit täyttää Google Walletiin tallennetut kortit automaattisesti</translation>
@@ -121,6 +124,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" /> poisti välilehden (<ph name="WEBSITE_TITLE" />)</translation>
 <translation id="1201402288615127009">Seuraava</translation>
 <translation id="1201895884277373915">Lisää tästä sivustosta</translation>
+<translation id="1203942045716040624">Shared Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{Tiedoston kopioiminen estetty}other{<ph name="FILE_COUNT" /> tiedoston kopioiminen estetty}}</translation>
 <translation id="1205344127823614428">Voit täyttää Google Walletiin tallennetut kortit automaattisesti.</translation>
 <translation id="1206967143813997005">Virheellinen alkuperäinen allekirjoitus</translation>
@@ -244,7 +248,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1406812885827747674">Salli tällä kertaa</translation>
 <translation id="14070772729708640">Tiedostot ladattu tänne: <ph name="FOLDER_NAME" /> / <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="1407135791313364759">Avaa kaikki</translation>
-<translation id="1408696301184924537">Jos haluat täyttää IBAN-numeron automaattisesti seuraavalla kerralla, tallenna se Google-tilillesi</translation>
 <translation id="1408787208417187241">Kolme niittiä yläreunassa</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" />. <ph name="MATCH_POSITION" />/<ph name="NUM_MATCHES_IN_GROUP" /> ryhmässä <ph name="GROUP_HEADER" />.</translation>
 <translation id="1410365862999780287">Muut laitteen käyttäjät eivät näe toimintaasi, joten voit selata yksityisesti. Tämä ei vaikuta siihen, miten avaamasi sivustot ja niiden käyttämät palvelut, mukaan lukien Google, keräävät dataa. Lataukset, kirjanmerkit ja lukulistan kohteet tallennetaan.</translation>
@@ -284,7 +287,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1461041542809785877">Suorituskyky</translation>
 <translation id="1462245070427461050">JIS B9 (45 mm x 64 mm)</translation>
 <translation id="1462951478840426066">käyttää tietokoneesi fontteja, jotta voit luoda tasokasta sisältöä</translation>
-<translation id="1465457928007067810">IBAN tallennettu Google-tilillesi</translation>
 <translation id="1467432559032391204">Vasemmalla</translation>
 <translation id="1468664791493211953">Tarjoukset</translation>
 <translation id="1472675084647422956">Näytä enemmän</translation>
@@ -343,6 +345,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1569487616857761740">Lisää viimeinen voimassaolopäivä</translation>
 <translation id="1569694109004336106">Google Chrome yrittää laittaa Windows Hellon päälle salasanojen täyttämistä varten.</translation>
 <translation id="1569905000953679183">Laajennuksen asennuskäytännön haku</translation>
+<translation id="1571727024875938018">Hyökkääjät sivustolla, jolle yritit siirtyä, voivat yrittää huijata sinua asentamaan haittaohjelmia, jotka vaikuttavat selauskokemukseen. Ne voivat esimerkiksi vaihtaa aloitussivusi tai näyttää ylimääräisiä mainoksia avaamillasi sivustoilla. Android suosittelee, että siirryt takaisin turvalliselle sivustolle. <ph name="BEGIN_LEARN_MORE_LINK" />Lue lisää varoituksesta<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">Päivitä tunnetun matkustajan numero turvallisesti</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" /> x <ph name="HEIGHT" /> tuumaa</translation>
 <translation id="1574714699824202614">Maksutapaa vahvistetaan</translation>
@@ -407,12 +410,14 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1664389769577564606">Flexo-valopolymeeri</translation>
 <translation id="1667730174533834274">vahvista henkilöllisyytesi ennen asetusten muuttamista</translation>
 <translation id="1668071460721346172">Lähetä sähköpostia</translation>
+<translation id="1670070366970670971">PDF-alakehys: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">Tallenna ajoneuvo</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> – <ph name="TARGET_LANGUAGE" /></translation>
 <translation id="1682696192498422849">Lyhyt reuna ensin</translation>
 <translation id="1683083957814090281">Päivitä ajoneuvo turvallisesti</translation>
 <translation id="168693727862418163">Tämän käytännön arvon ei onnistunut vahvistamaan kaavaa ja se ohitetaan.</translation>
 <translation id="168841957122794586">Palvelinvarmenne sisältää heikon salausavaimen.</translation>
+<translation id="1688473540025662423">Poista <ph name="ATTACHMENT_TITLE" /></translation>
 <translation id="1688718429648938412">Tallenna kanta-asiakaskortti Walletiin</translation>
 <translation id="1689333818294560261">Lempinimi</translation>
 <translation id="1699651774646344471">Voit nyt käyttää Google-tililläsi olevia osoitteita</translation>
@@ -437,7 +442,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="1723636263173393300">Käytännössä voi olla korkeintaan <ph name="MAX_ITEMS_LIMIT" /> pikakuvaketta.</translation>
 <translation id="1725591448053514783">Kirjekuori 6</translation>
 <translation id="172754119609519423"><ph name="FIELD_1" />, <ph name="FIELD_2" /> tai <ph name="FIELD_3" /> on pakollinen</translation>
-<translation id="1727613060316725209">Varmenne on voimassa</translation>
 <translation id="1728677426644403582">Tämä on verkkosivun lähdekoodi.</translation>
 <translation id="173080396488393970">Tätä korttityyppiä ei tueta.</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -687,6 +691,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2154144347038514978">Automaattinen aloitus laitteella</translation>
 <translation id="2154484045852737596">Muokkaa korttia</translation>
 <translation id="2155260325161282517">5 x 7 tuumaa</translation>
+<translation id="2156294658807918600">Service Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">Voit käyttää tallennettuja osoitteita kaikissa Googlen tuotteissa. Tämä ei muuta nykyistä työosoitettasi. Se tallennetaan Google-tilillesi (<ph name="ACCOUNT" />).</translation>
 <translation id="2157640075051554492">Hintaseurannan ilmoitukset</translation>
 <translation id="2161656808144014275">Teksti</translation>
@@ -703,6 +708,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2174875517416416684">Maksutapahtuma ei onnistunut. Tililtäsi ei nostettu varoja.</translation>
 <translation id="2175630235841878061">Yli 100 Mt:n kokoisia tiedostoja ei voi ladata</translation>
 <translation id="217631816678106981">Älä liitä</translation>
+<translation id="2177950615300672361">Incognito-välilehti: <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">Päivitä Chrome ‑painike, aktivoi päivittääksesi Chrome sen asetuksista</translation>
 <translation id="2178904466768126352">Hyökkääjät sivustolla, jolle yritit siirtyä, voivat asentaa haittaohjelmia, jotka varastavat tai poistavat esimerkiksi salasanojasi, kuviasi, viestejäsi tai credit-korttisi numeroita.</translation>
 <translation id="2179003720612888584"><ph name="SITE_TITLE" />, <ph name="SITE_DOMAIN_NAME" /></translation>
@@ -770,6 +776,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2277949605527755300"><ph name="URL" /> haluaa seurata käsiäsi</translation>
 <translation id="22792995594807632">Tarkasta tiedostot ennen lataamista</translation>
 <translation id="2279607542590042584">Avainkoodi • Apple Salasanat</translation>
+<translation id="2282146716419988068">GPU-prosessi</translation>
 <translation id="2283340219607151381">Tallenna ja täytä osoitteet</translation>
 <translation id="2283447177162560884">"<ph name="PAGE_TITLE" />" poistettu</translation>
 <translation id="2283599456633275070">Matkailu</translation>
@@ -796,7 +803,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2318594867107319532">Käytännön viimeisin aikaleima:</translation>
 <translation id="2321291402658100099">Ylläpidä tietoja</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{1 ikkuna}other{# ikkunaa}}</translation>
-<translation id="232390861414237658">Täytä kortin tiedot automaattisesti Chromessa tehtäviä ostoksia varten, kun se on tallennettu Google Payhin</translation>
 <translation id="2325722389016720813">Valitse automaattinen täydennys painamalla ala- tai ylänuolta. Kirjoita, niin automaattinen täydennys aktivoituu.</translation>
 <translation id="2326283484705860548">Voit nyt täyttää enemmän tietoja automaattisesti Google Walletista</translation>
 <translation id="2326747055382936979">Muuta parannetun automaattisen täytön asetuksia</translation>
@@ -845,7 +851,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2392959068659972793">Näytä käytännöt, joille ei ole asetettu arvoa</translation>
 <translation id="239429038616798445">Lähetystapa ei ole käytettävissä. Kokeile toista tapaa.</translation>
 <translation id="2396249848217231973">K&amp;umoa poisto</translation>
-<translation id="2399344929880464793">Tämä IBAN on tallennettu Google-tilillesi, jotta voit käyttää sitä Googlen palveluissa.</translation>
 <translation id="2399868464369312507">Google Chrome yrittää muokata maksutapoja.</translation>
 <translation id="2400263725572336749">Lisää passi</translation>
 <translation id="2400271059665846158">Hallinnoi kanta-asiakaskortteja Google Walletissa</translation>
@@ -862,7 +867,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2429702686644080813">Kirjaudu sisään, niin voit tallentaa videon</translation>
 <translation id="2429716554270894715">Kangas (vedenpitävä)</translation>
 <translation id="2436186046335138073">Haluatko tahon <ph name="HANDLER_HOSTNAME" /> avaavan kaikki <ph name="PROTOCOL" />-linkit?</translation>
-<translation id="243815215670139125">Tätä korttia ei voitu tallentaa Google-tilillesi. Se on sen sijaan tallennettu Chromeen tällä laitteella.</translation>
 <translation id="2438874542388153331">Neljä reikää oikealla</translation>
 <translation id="2442033148418774391">Fiksumpi automaattinen täyttö yksityisyydestä tinkimättä ‑ilmoitus suljettu</translation>
 <translation id="2442865686365739754">Chrome <ph name="BEGIN_EMPHASIS" />ei tallenna<ph name="END_EMPHASIS" /> näitä tietoja:
@@ -901,6 +905,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2482878487686419369">Ilmoitukset</translation>
 <translation id="248348093745724435">Laitteen käytännöt</translation>
 <translation id="248395913932153421">Päivä</translation>
+<translation id="2484466472376869486">Historia näkyy täällä</translation>
 <translation id="2491120439723279231">Palvelimen varmenteessa on virheitä.</translation>
 <translation id="2491414235131909199">Laajennus on estänyt tämän sivun</translation>
 <translation id="2493122313108999546">Kokoa muutettu</translation>
@@ -974,14 +979,12 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2595719060046994702">Yritys tai muu organisaatio ei ylläpidä tätä laitetta tai tiliä.</translation>
 <translation id="2596415276201385844">Kellosi täytyy asettaa oikeaan aikaan, jotta salattu yhteys voidaan muodostaa. Tämä johtuu siitä, että verkkosivustojen tunnistamisessa käytettävät varmenteet ovat voimassa vain tiettyinä ajanjaksoina. Chrome ei voi vahvistaa varmenteita, koska laitteesi kello on väärässä ajassa.</translation>
 <translation id="2597378329261239068">Tämä asiakirja on suojattu salasanalla. Lisää salasana.</translation>
-<translation id="2600083925285092409">Täytä kortin tiedot automaattisesti Chromiumissa tehtäviä ostoksia varten, kun se on tallennettu Google Payhin</translation>
 <translation id="2602283642570832995">Toiminto saattaa olla käytäntöjen (<ph name="DOMAIN" />) vastainen</translation>
 <translation id="2605979593348332811">Nimen ääntämistapa</translation>
 <translation id="2606760465469169465">Vahvista automaattisesti</translation>
 <translation id="2607101320794533334">Kohteen julkisen avaimen tiedot</translation>
 <translation id="2610561535971892504">Kopioi klikkaamalla</translation>
 <translation id="2612676031748830579">Kortin numero</translation>
-<translation id="2612993535136743634">Kaikki laitteelle ja Google-tilille tallennetut turvakoodit poistetaan</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{Aktiivinen 1 minuutti sitten}other{Aktiivinen # minuuttia sitten}}</translation>
 <translation id="2614835674900828050">Ei käytettävissä tälle ostokselle</translation>
 <translation id="2619052155095999743">Lisää</translation>
@@ -1008,6 +1011,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2656194288057285221">Hylkää Chrome-vinkki ‐painike, hylkää painamalla Enter</translation>
 <translation id="2657637947725373811">{0,plural, =1{Siirretäänkö luottamuksellinen tiedosto?}other{Siirretäänkö luottamuksellisia tiedostoja?}}</translation>
 <translation id="2660779039299703961">Tapahtuma</translation>
+<translation id="2661315027005813059">Siirtymisvälimuistissa oleva sivu: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{Ei mitään}=1{1 salasana (<ph name="DOMAIN_LIST" />)}=2{2 salasanaa (<ph name="DOMAIN_LIST" />)}other{# salasanaa (<ph name="DOMAIN_LIST" />)}}</translation>
 <translation id="2666092431469916601">Yleisin</translation>
 <translation id="2666117266261740852">Sulje muita välilehtiä tai sovelluksia.</translation>
@@ -1019,6 +1023,7 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="26774279487328902"><ph name="GROUP_COUNT" /> välilehtiryhmää ei enää saatavilla</translation>
 <translation id="2677748264148917807">Poistu</translation>
 <translation id="2679216653373462289">Käytä liike- ja valoantureita</translation>
+<translation id="2679292132982805454">Androidissa on sisäänrakennettuja turvallisuusominaisuuksia, jotka suojaavat sinua selaamisen aikana. Yksi niistä on Googlen selaussuoja. Se <ph name="BEGIN_LINK" />löysi äskettäin haittaohjelmia<ph name="END_LINK" /> sivustolta, jolle yritit siirtyä.</translation>
 <translation id="2679659833697380">Tiedot tallennetaan laitteelle</translation>
 <translation id="2683195745483370038">Muita tuloksia löytyi</translation>
 <translation id="2686919536310834199">Lähetä palautetta Auta minua kirjoittamaan ‐ominaisuudesta.</translation>
@@ -1152,7 +1157,6 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2931453528659195355">Ylläpidä ostostietoja</translation>
 <translation id="2933624813161016821">Kohokuviointifolio</translation>
 <translation id="2935726091208500473">välilehtien jakamisesta</translation>
-<translation id="293796669683825859">Kommentit</translation>
 <translation id="2938225289965773019">Avata <ph name="PROTOCOL" />-linkit.</translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" /> – Näytä kohdistin, vaihda sovellusta, päivitä sivu tai palaa takaisin</translation>
 <translation id="2940418897281183211">PNG-kuva</translation>
@@ -1175,15 +1179,14 @@ Muussa tapauksessa tämä estetään tietosuoja-asetuksilla. Jos sallit tämän,
 <translation id="2967098518029543669">tallenna se Google-tilillesi</translation>
 <translation id="2970246374182665350">Kun olet kirjautuneena sisään, <ph name="DOMAIN" /> voi vahvistaa osoitteen (<ph name="EMAIL" />) tuetuilla sivustoilla, jotta sinun ei tarvitse tarkistaa sähköpostiasi. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;Tee uudelleen</translation>
-<translation id="2974468223369775963">Tätä IBAN-numeroa ei voitu tallentaa Google-tilillesi. Se on sen sijaan tallennettu Chromeen tällä laitteella. Chrome kysyy tätä seuraavan kerran, kun käytät tätä IBAN-numeroa.</translation>
 <translation id="297667759942911166">Tee yhteistyötä välilehtiryhmissä</translation>
 <translation id="2977665033722899841"><ph name="ROW_NAME" />, tällä hetkellä valittuna. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">Kortin CVC-koodi salataan ja tallennetaan Google-tilillesi nopeampaa maksamista varten</translation>
 <translation id="2983666748527428214">Avaa incognito-välilehti</translation>
 <translation id="2985398929374701810">Anna kelvollinen osoite.</translation>
 <translation id="2985848978986605722">Siirry lähdelinkkien välillä vasemmalla tai oikealla nuolinäppäimellä.</translation>
 <translation id="2986485254770343131">Tallennetaan kameratiedostoja</translation>
 <translation id="2987034854559945715">Ei hakua vastaavia ominaisuuksia</translation>
+<translation id="2988018669686457659">Varahahmontaja</translation>
 <translation id="2989742184762224133">Kaksi niittiä yläreunassa</translation>
 <translation id="2991174974383378012">Jakaminen verkkosivustojen kanssa</translation>
 <translation id="299122504639061328">Hallinnoi oletushakukonetta ja sivustohakua</translation>
@@ -1329,6 +1332,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="3218181027817787318">Suhteellinen</translation>
 <translation id="3218388919950135939">Siirry <ph name="BEGIN_LINK" />tälle vaaralliselle sivustolle<ph name="END_LINK" /> vain, jos olet varma, että ymmärrät riskit.</translation>
 <translation id="3219056262712778751">Video katosi tuntemattoman virheen vuoksi</translation>
+<translation id="3222066309010235055">Esihahmonna: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">Sovelluksen käynnistymiskuvake</translation>
 <translation id="3223425961342298674">Pääsyä sijaintiin ei sallittu</translation>
 <translation id="3225277284238802910"><ph name="FIELD_1" /> tai <ph name="FIELD_2" /> on pakollinen</translation>
@@ -1392,7 +1396,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="3308006649705061278">Organisaatioyksikkö (OU)</translation>
 <translation id="3310946375819654151">Chrome yrittää täyttää arkaluontoisia tietoja: <ph name="APP_NAME" />.</translation>
 <translation id="3312952471765023168">Lataus onnistui</translation>
-<translation id="3323135197619890621">Laita automaattinen täyttö päälle, niin ostosten tekeminen on helpompaa</translation>
 <translation id="3324687287337751929">4 x 6 tuumaa</translation>
 <translation id="3325568918769906282">laskevassa järjestyksessä</translation>
 <translation id="3325662270238538525">Viimeaikaiset tiedostojen pääsy- ja muokkaustiedot, mukaan lukien tiedostojen nimet, tiedoston sisällön digitaaliset sormenjäljet, latauslähde ja metadata</translation>
@@ -1603,6 +1606,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="3676592649209844519">Laitteen tunnus:</translation>
 <translation id="3677008721441257057">Tarkoititko &lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt;?</translation>
 <translation id="3678029195006412963">Pyynnön allekirjoittaminen epäonnistui.</translation>
+<translation id="3678156199662914018">Laajennus: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">Avaa sivu uudessa incognito-ikkunassa (Ctrl + Vaihto + N).</translation>
 <translation id="3678914302246317895">Lisää <ph name="OTP_LENGTH" />-numeroinen vahvistuskoodi</translation>
 <translation id="3681007416295224113">Varmenteen tiedot</translation>
@@ -1639,6 +1643,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="372429172604983730">Tätä virhettä voivat aiheuttaa esimerkiksi virustorjuntaohjelmat, palomuurit ja verkon suodatus- tai välityspalvelinohjelmistot.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, luo uusi Google-esitys nopeasti Slidesissa painamalla sarkainta ja sitten Enter</translation>
 <translation id="3727309136762649052">Nimitila</translation>
+<translation id="3727473233247516571">Siirtymisvälimuistissa oleva alakehys: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">Jos haluat käyttää Google Salasanoja macOS-avainnipun kanssa, käynnistä Chrome uudelleen ja salli pääsy avainnippuun. Välilehdet avataan uudelleen uudelleenkäynnistyksen jälkeen.</translation>
 <translation id="3728173127485570463">Chrome-selain ei enää vaadi sormenjälkeä salasanojen automaattiseen täyttöön</translation>
 <translation id="3729811201279509483">Lisää välilehtiä manuaalisesti</translation>
@@ -1736,6 +1741,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="388632593194507180">Valvonta havaittu</translation>
 <translation id="3886948180919384617">Pinoaja 3</translation>
 <translation id="3890664840433101773">Lisää sähköposti</translation>
+<translation id="3892361780508447729">Androidissa on sisäänrakennettuja turvallisuusominaisuuksia, jotka suojaavat sinua selaamisen aikana. Yksi niistä on Googlen selaussuoja. Se <ph name="BEGIN_LINK" />löysi äskettäin tietojenkalastelua<ph name="END_LINK" /> sivustolta, jolle yritit siirtyä. Tietojenkalastelusivustot yrittävät huijata käyttäjiä tekeytymällä toisiksi sivustoiksi.<ph name="NEW_LINE" />Myös tavallisesti turvalliset sivustot voivat toisinaan joutua hyökkäyksen kohteiksi. <ph name="BEGIN_ERROR_LINK" />Kerro meille<ph name="END_ERROR_LINK" />, jos kyseessä on mielestäsi virhe eikä sivusto ole vaarallinen.</translation>
 <translation id="3892626428170730309">Tallenna passi turvallisesti</translation>
 <translation id="3897092660631435901">Valikko</translation>
 <translation id="3901925938762663762">Kortti on vanhentunut.</translation>
@@ -1753,7 +1759,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="3928806096717999469">Muokkaa, avautuu uuteen ikkunaan</translation>
 <translation id="393417216277380082">Liike- ja valoanturit</translation>
 <translation id="3937640725563832867">Varmenteen myöntäjän vaihtoehtoinen nimi</translation>
-<translation id="3938243129430544357">Maksa turvallisesti automaattisen täytön avulla</translation>
 <translation id="3939773374150895049">Käytetäänkö WebAuthnia CVC:n sijaan?</translation>
 <translation id="3941630233824954464">Ota pakollinen uudelleentodennus käyttöön</translation>
 <translation id="3942048175062210325">Yritä avata tiedostot uudelleen</translation>
@@ -1816,7 +1821,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4042611013811262481">Luo minulle ostoslista reseptin tai ateriasuunnitelman perusteella</translation>
 <translation id="4045070493270310437">Avaa välilehdet uudelleen</translation>
 <translation id="4045226534284799755">Kirjaudu Microsoft-tilillesi ennen kuin yrität uudelleen</translation>
-<translation id="4045441967987592849">Avaa uudelleen</translation>
 <translation id="4047351652147966654">18 x 24 tuumaa</translation>
 <translation id="404831776305217138">Päivitysosoite laajennukselle (tunnus "<ph name="EXTENSION_ID" />") on virheellinen tai sen mallia ei tueta. Tuetut mallit ovat <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" /> ja <ph name="FILE_SCHEME" />.</translation>
 <translation id="4050392779074832022">Voit käyttää sitä Googlen tuotteissa</translation>
@@ -1844,7 +1848,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4084219288110917128">Kirjekuori C1</translation>
 <translation id="4085326869263783566">Auta minua kirjoittamaan. Avaa painamalla sarkainta ja Enter-näppäintä.</translation>
 <translation id="4085778582400064057">Sininen 2</translation>
-<translation id="4085859451613666999">Kortti on tallennettu Google-tilillesi, joten voit täyttää sen automaattisesti tulevia ostoksia varten</translation>
 <translation id="4088981014127559358">1. puolen kuvan Y vaihto</translation>
 <translation id="4089152113577680600">Lokero 14</translation>
 <translation id="4092349052316400070">Täytä osoite</translation>
@@ -1905,6 +1908,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4176463684765177261">Pois käytöstä</translation>
 <translation id="4178863275556660738">Maksa muilla kuin korttimaksutavoilla</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">Hyökkääjät sivustolla, jolle yritit siirtyä, voivat yrittää huijata sinua asentamaan ohjelmistoja tai paljastamaan esimerkiksi salasanojasi, puhelinnumeroitasi tai credit-korttisi numeroita. Android suosittelee, että et siirry tälle sivustolle. <ph name="BEGIN_LEARN_MORE_LINK" />Lue lisää varoituksesta<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">Päivitä korjausnumero turvallisesti</translation>
 <translation id="4186035307311647330">Lopeta hinnan seuraaminen</translation>
 <translation id="4191334393248735295">Pituus</translation>
@@ -2140,7 +2144,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{Luotu 1 vuosi sitten}other{Luotu {NUM_YEARS} vuotta sitten}}</translation>
 <translation id="4541810033354695636">lisätty todellisuus</translation>
 <translation id="4542971377163063093">Lokero 6</translation>
-<translation id="4543072026714825470">Jos haluat maksaa nopeammin ensi kerralla, tallenna kortti ja laskutusosoite Google-tilillesi</translation>
 <translation id="4546730006268514143">Siirto aikakatkaistu</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{Luotu 1 päivä sitten}other{Luotu {NUM_DAYS} päivää sitten}}</translation>
 <translation id="4550087677305533997">Matkustaja</translation>
@@ -2159,6 +2162,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="459089498662672729">Järjestelmänvalvojan käytännössä ei suositella liittämistä lähteestä (<ph name="ORIGIN_NAME" />) tähän kohtaan</translation>
 <translation id="4592951414987517459">Yhteytesi kohteeseen <ph name="DOMAIN" /> on salattu nykyaikaisella salaustekniikalla.</translation>
 <translation id="4594403342090139922">K&amp;umoa poisto</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" /> on koko näytön tilassa – poistu ja katso lataus painamalla |<ph name="ACCELERATOR" />|</translation>
 <translation id="4598556348158889687">Tallennustilan hallinta</translation>
 <translation id="4599572944836204718">Maksa nopeammin Google Paylla, kun kortti on tallennettu. Kortin tiedot salataan Google Walletissa.</translation>
 <translation id="4603727370377253901">Lentojen varaukset</translation>
@@ -2197,6 +2201,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4668929960204016307">,</translation>
 <translation id="4670064810192446073">Virtuaalitodellisuus</translation>
 <translation id="4671339777629075741">Kirjekuori DL</translation>
+<translation id="4673368870541813206">Verkkosivu lähettää dataa</translation>
 <translation id="4675391562155186035">Avainkoodi • Chrome-profiilisi</translation>
 <translation id="467662567472608290">Palvelin ei voinut todistaa olevansa <ph name="DOMAIN" />; sen suojausvarmenne sisältää virheitä. Tämä voi johtua määritysvirheestä tai verkkoyhteytesi siepanneesta hyökkääjästä.</translation>
 <translation id="4677585247300749148"><ph name="URL" /> haluaa vastata esteettömyystapahtumiin.</translation>
@@ -2218,7 +2223,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="4704745399240123930">Kortteja, joita tämä kauppias ei hyväksy (esim. virtuaalikortteja), ei voi valita</translation>
 <translation id="4705573018059932476">Valitsit vahvistuksen (<ph name="AUTHENTICATOR" />) sivustoilla, joilla on käytössä <ph name="PROVIDER_ORIGIN" />. Tämä palveluntarjoaja on saattanut tallentaa maksutapaasi koskevia tietoja. Voit toimia näin: <ph name="LINK_TEXT" />.</translation>
 <translation id="4708268264240856090">Yhteys keskeytyi</translation>
-<translation id="4710249055485272920">Tietoja ei löytynyt</translation>
 <translation id="4711628883879888561">Tee yhteistyötä välilehtiryhmässä</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
 <translation id="4714279348049646935">Laske keskiarvoni painottamalla opintopisteitä, kurssitasoja ja arvosanoja</translation>
@@ -2432,7 +2436,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5021557570875267742">Seuraa hintoja Chromen avulla</translation>
 <translation id="502229363433123770">Tallenna korjausnumero turvallisesti</translation>
 <translation id="5023310440958281426">Tarkista järjestelmänvalvojan käytännöt</translation>
-<translation id="5024171724744627792">Maksa nopeammin, kun kortti on tallennettu. Kortin tiedot salataan Google-tililläsi.</translation>
 <translation id="5026121202864677765">Kirjoita saatekirje</translation>
 <translation id="5030338702439866405">Myöntänyt</translation>
 <translation id="503069730517007720">Ohjelmiston <ph name="SOFTWARE_NAME" /> juurivarmennetta edellytetään, mutta sitä ei ole asennettu. IT-järjestelmänvalvojan on tutustuttava ohjelmiston <ph name="SOFTWARE_NAME" /> määritysohjeisiin, jotta hän voi korjata tämän ongelman. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2470,6 +2473,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5089810972385038852">Osavaltio/alue</translation>
 <translation id="5093232627742069661">Kolmoistaite</translation>
 <translation id="5093417502834168387">Ongelmia kirjautumisessa? Kokeile toista tapaa</translation>
+<translation id="5093569275467863761">Siirtymisvälimuistissa oleva incognito-alakehys: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">Palvelin ei voinut todistaa olevansa <ph name="DOMAIN" />; Chromium ei luota sen suojausvarmenteeseen. Tämä voi johtua määritysvirheestä tai verkkoyhteytesi siepanneesta hyökkääjästä.</translation>
 <translation id="5096066272198024688">Tallennetaan tietoja…</translation>
 <translation id="5097099694988056070">Laitetilastot esim. CPU:n/RAM-muistin käytöstä</translation>
@@ -2594,6 +2598,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5286195392366054103">Käytännössä on yli <ph name="MAX_URL_PATTERNS_LIMIT" /> URL-osoitemallia. Vain <ph name="MAX_URL_PATTERNS_LIMIT" /> ensimmäistä URL-mallia käytetään.</translation>
 <translation id="5288108484102287882">Käytäntöarvojen vahvistus aiheutti varoituksia</translation>
 <translation id="5289384342738547352">Useiden dokumenttien käsittely</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" /> on koko näytön tilassa – lataus aloitettu. Näet sen painamalla |<ph name="ACCELERATOR" />|.</translation>
 <translation id="5293160437421672778">Etsi perheystävällisiä ravintoloita, joihin voi tehdä varauksia. Paikassa on oltava lasten ruokalista ja rento tunnelma</translation>
 <translation id="5298618990685278995">ensimmäinen luonnos</translation>
 <translation id="5299298092464848405">Virhe jäsennettäessä käytäntöä</translation>
@@ -2728,6 +2733,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5512381366239323820">kameratiedostot</translation>
 <translation id="5513528801833998679">Käytä laitteen sisäänkirjautumista</translation>
 <translation id="5515388687005870733">55 x 85 mm</translation>
+<translation id="5517076320656040650">Androidissa on sisäänrakennettuja turvallisuusominaisuuksia, jotka suojaavat sinua selaamisen aikana. Yksi niistä on Googlen selaussuoja. Se <ph name="BEGIN_LINK" />löysi äskettäin haittaohjelmia<ph name="END_LINK" /> sivustolta, jolle yritit siirtyä.</translation>
 <translation id="5519516356611866228">Muutosten kanssa</translation>
 <translation id="5519696598216267194">Paperi (rei'itetty)</translation>
 <translation id="5520105693415771152">Eivätkö tietosi ole ajan tasalla? Ota yhteyttä palveluntarjoajaan ja päivitä ne.</translation>
@@ -2748,6 +2754,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5541546772353173584">Lisää sähköposti</translation>
 <translation id="5543452229212526547">Tekstisi sekä sen sivun sisältö ja URL-osoite, jolle kirjoitat, lähetetään Googlelle. Tarkastajat eivät käytä sisältöäsi tekoälyn parantamiseen. Organisaatio voi muuttaa näitä asetuksia milloin tahansa.</translation>
 <translation id="5543722831081909240">180 astetta</translation>
+<translation id="554517701842997186">Hahmontaja</translation>
 <translation id="5546252337258681768">Laitteen lukitus avattu</translation>
 <translation id="5548606607480005320">Turvatarkistus</translation>
 <translation id="554868699913876106">Luonnostele kahdeksan viikon treeniohjelma 5 km:n juoksulle</translation>
@@ -2768,6 +2775,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5572434905385510939">22 x 28 tuumaa</translation>
 <translation id="5573090972398558474">Organisaatio on estänyt tämän sivun incognito-tilassa.</translation>
 <translation id="5573641252776268565">Muokkaa passia</translation>
+<translation id="5575473780076478375">Incognito-laajennus: <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">Tarkista vanhentumiskuukausi ja yritä uudelleen.</translation>
 <translation id="5582453333200265572">Päivitä henkilötodistus</translation>
 <translation id="5583442610070676234">Lisää toimintoja vertailutaulukkoon <ph name="COMPARE_SET_NAME" /></translation>
@@ -2839,7 +2847,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5701381305118179107">Keskitä</translation>
 <translation id="57094364128775171">Ehdota vahvaa salasanaa…</translation>
 <translation id="570953204696852961">Punainen 3</translation>
-<translation id="5710907191777451677">Kysy sen sijaan Gemini in Chromelta</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">Poistetaanko tallennetut turvakoodit?</translation>
 <translation id="5715918316982363436"><ph name="TAB_COUNT" /> (<ph name="WINDOW_COUNT" />) tällä laitteella</translation>
@@ -2856,7 +2863,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="5725797473946373607">Älä näytä tätä valintaikkunaa seuraavalla kerralla</translation>
 <translation id="5728246486828755318">Voi pyytää lupaa käyttää tulostimen lisäominaisuuksia</translation>
 <translation id="5730040223043577876">Chrome suosittelee salasanan vaihtamista, jos olet käyttänyt sitä myös muilla sivustoilla.</translation>
-<translation id="5731983613206445054">Autat kehittämään parannettua automaattista täyttöä</translation>
 <translation id="5735174108294025227">Vahvistetut sähköpostiosoitteet näkyvät täällä</translation>
 <translation id="573555826359077410">Luo lomake ‑painike, aktivoi luodaksesi uusi lomake nopeasti Google Formsissa</translation>
 <translation id="5738385766833540397">Valitse, miten saat hinnanlaskuilmoituksia seuraamistasi tuotteista</translation>
@@ -3012,6 +3018,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6008122969617370890">N-to-1-järjestys</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Googlen salaus suojaa tietojasi</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" /> on koko näytön tilassa – lataus aloitettu. Näet sen vetämällä yläreunasta ja koskettamalla takaisin-painiketta</translation>
 <translation id="6014801569448771146">Tarkista salasanasi</translation>
 <translation id="6014851866995737824">Ohitettu, koska joko Käytössä- tai Ei käytössä ‑luetteloa ei löydy.</translation>
 <translation id="6015796118275082299">Vuosi</translation>
@@ -3053,6 +3060,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6060009363608157444">Virheellinen DnsOverHttps-tila</translation>
 <translation id="6062405040252994646">Työkalu</translation>
 <translation id="6062937464449575061">Lopeta hinnan seuraaminen</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">Kysy kysymyksiä tästä välilehdestä tekoälytilassa</translation>
 <translation id="6070432475334343308">Yhtä tai useampaa tiedostoa ei ladattu tänne: <ph name="FOLDER_NAME" /> / <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="6071503852498277813">Sisältökirjanmerkkien jäsennyspalvelu</translation>
@@ -3157,7 +3165,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6246382863801034910">Ajoneuvo</translation>
 <translation id="6246868321321344665">Organisaatiosi voi nähdä selausdatan, kuten salasanat ja historian, sekä työ- että henkilökohtaisissa profiileissa</translation>
 <translation id="6247135136978128662">Laite liitetty</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" /> muutti tätä välilehteä, <ph name="TAB_TITLE" /></translation>
 <translation id="6248988683584659830">Hae asetuksista</translation>
 <translation id="6251906504834538140">{0,plural, =1{Tiedoston siirtäminen estetty}other{<ph name="FILE_COUNT" /> tiedoston siirtäminen estetty}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, ylläpidä Chromessa lataamiasi tiedostoja painamalla sarkainta ja sitten Enter</translation>
@@ -3184,6 +3191,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6287497864845330943">Ikkuna <ph name="WINDOW_NUMBER" /> · <ph name="NUM_TABS" /> välilehteä</translation>
 <translation id="628877850550444614">Alennus löydetty</translation>
 <translation id="6289939620939689042">Sivun väri</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" /> on koko näytön tilassa – lataus aloitettu. Näet sen painamalla pitkään |<ph name="ACCELERATOR" />|.</translation>
 <translation id="6292819926564202163">Hakukone Chromessa</translation>
 <translation id="6293309776179964942">JIS B5 (182 mm x 257 mm)</translation>
 <translation id="6295618774959045776">CVC:</translation>
@@ -3194,6 +3202,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6305205051461490394">Sivustoon <ph name="URL" /> ei saada yhteyttä.</translation>
 <translation id="6306713302480826305">Osoite poistetaan tältä ja muilta sisäänkirjautuneilta laitteilta</translation>
 <translation id="6307968763353904914">Pankkisi ei tarjoa tällä hetkellä virtuaalikortteja tälle maksutavalle. Voit kuitenkin maksaa kortilla (<ph name="CARD_LABEL" />) verkossa.</translation>
+<translation id="6308458746221711905">Hyökkääjät sivustolla, jolle yritit siirtyä, voivat asentaa haittaohjelmia, jotka varastavat tai poistavat esimerkiksi salasanoja, kuvia, viestejä tai credit-korttien numeroita. Android suosittelee, että et siirry tälle sivustolle. <ph name="BEGIN_LEARN_MORE_LINK" />Lue lisää varoituksesta<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">Testaa, mitä muistan tietystä aiheesta</translation>
 <translation id="6311410654831092784">Kartonki</translation>
 <translation id="6311642842034740437">Nimetty sijainti</translation>
@@ -3240,7 +3249,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6366710531182496394">Kaksi niittiä vasemmalla</translation>
 <translation id="6367196786591004737">Poista merkintä</translation>
 <translation id="6370022303958842211">Laitteen pääsytoiminnot, kuten kirjautumiset (myös epäonnistuneiden kirjautumisten syyt), uloskirjautumiset, lukitukset ja lukituksen avaukset</translation>
-<translation id="6374469231428023295">Yritä uudelleen</translation>
 <translation id="6374865374745447009">ikkunoiden hallinnointi</translation>
 <translation id="6376881782310775282">Tämän sovelluksen kehityspalvelimeen ei saada yhteyttä</translation>
 <translation id="6377268785556383139">1 tulos: <ph name="SEARCH_TEXT" /></translation>
@@ -3290,6 +3298,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6446608382365791566">Lisää tietoja</translation>
 <translation id="6447842834002726250">Evästeet</translation>
 <translation id="6448371595882710519">Lue lisää datan hallinnasta</translation>
+<translation id="6449111415641327648">Esitä oma kysymys</translation>
 <translation id="6450077999570164268">Quarto</translation>
 <translation id="6450212216969386944">Kirjekuori Chou 40</translation>
 <translation id="6451458296329894277">Vahvista lomakkeen uudelleenlähetys</translation>
@@ -3322,6 +3331,7 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6506936645890046535">Voi pyytää pääsyä evästeisiin</translation>
 <translation id="6506959208958864820">Kirjekuori</translation>
 <translation id="6507117483253822672">Kirjoita itsevarmasti millä tahansa sivustolla</translation>
+<translation id="6508261954199872201">Sovellus: <ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Käynnistä Chrome uudelleen.</translation>
 <translation id="6513005815064132016">Saa pyytää kameran asennon seuraamislupaa</translation>
 <translation id="6516242269547757923">Maksa Chromessa käyttämättä pankkisovellusta</translation>
@@ -3369,7 +3379,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6595495738567740002">Jos haluat poistaa Google-evästeet tältä laitteelta, <ph name="BEGIN_LINK" />kirjaudu ulos Chromesta<ph name="END_LINK" />.</translation>
 <translation id="6596816719288285829">IP-osoite</translation>
 <translation id="6597665340361269064">90 astetta</translation>
-<translation id="6599642189720630047">Seuratut tuotteet</translation>
 <translation id="6613742613135780554">käsien seuranta</translation>
 <translation id="6613866251791999074">Lue lisää hakukoneesta Chromessa</translation>
 <translation id="6615297766614333076">Pinoaja 2</translation>
@@ -3431,7 +3440,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6704458454638854812">Muuttujaksi on valittu "custom_size". Nimen odotettiin olevan "custom".</translation>
 <translation id="670477556876354552">Edellyttää uudelleenkäynnistystä</translation>
 <translation id="6706210727756204531">Laajuus</translation>
-<translation id="6706678697074905703">Tätä IBAN-numeroa ei voitu tallentaa Google-tilillesi. Se on sen sijaan tallennettu Chromeen tällä laitteella.</translation>
 <translation id="6707388108229299854">Vahvista henkilöllisyytesi, niin voit käyttää osoitetta kaikilla laitteillasi</translation>
 <translation id="6710213216561001401">Edellinen</translation>
 <translation id="6710594484020273272">&lt;Anna hakukysely&gt;</translation>
@@ -3484,7 +3492,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6798066466127540426">Lista ei sisällä hyväksyttävää hakupalvelua.</translation>
 <translation id="6798460514924505775">Kirjekuori Chou 3</translation>
 <translation id="6799145206637008376">Lisää tämän virtuaalikortin CVC</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" /> lisäsi tämän välilehden, <ph name="TAB_TITLE" /></translation>
 <translation id="6801920212017470190">Seuraa kaikkia hinnanalennuksia missä tahansa</translation>
 <translation id="6805030849054648206">Kirjekuori B6/C4</translation>
 <translation id="6808579246645021886">Jaetut välilehdet ja tiedostot</translation>
@@ -3511,7 +3518,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6849023911358004088">Muuta tietoturva-asetuksia ‑painike, aktivoi ylläpitääksesi selaussuojaa ja muita ominaisuuksia Chromen asetuksista</translation>
 <translation id="6850286078059909152">Tekstin väri</translation>
 <translation id="6852204201400771460">Ladataanko sovellus uudelleen?</translation>
-<translation id="6854691830678097752">Tallenna CVC tilille (<ph name="ACCOUNT_EMAIL" />) nopeampaa maksamista varten</translation>
 <translation id="6858034839887287663">A2 x 4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" /> (tämä selain)</translation>
 <translation id="6860888819347870819">Saa pyytää pääsyä pikkuruututilaan</translation>
@@ -3562,7 +3568,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="6935077351544118151">Voit nyt täyttää kanta-asiakaskortit automaattisesti Google Walletista</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />. Jotkin sivustot saattavat latautua hitaammin seuraavalla käynnillä.</translation>
 <translation id="6936976777388162184">Tämä on laite kuuluu pakettiin, eikä sitä voi rekisteröidä Kiosk &amp; Signage Upgradeen.</translation>
-<translation id="6942444979237658241">Kommentit: <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304">Kirjoitit salasanan sivustolle, jota <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> ei ylläpidä. Älä käytä samaa salasanaa muissa sovelluksissa tai muilla sivustoilla tilisi turvallisuuden vuoksi.</translation>
 <translation id="6945116087771548601">Siirry latauksiin</translation>
 <translation id="6948051842255602737">Peli loppui, pisteesi ovat <ph name="SCORE" />.</translation>
@@ -3613,7 +3618,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="7011763495818914549">Henkilöllisyyskortti</translation>
 <translation id="7012363358306927923">China UnionPay</translation>
 <translation id="7013835112918108252">Voit pyytää lupaa lukitukseen ja hiiren käyttöön</translation>
-<translation id="7013844825046560088">Chrome kirjaa ominaisuuden käyttötavan, esimerkiksi pyyntösi ja toimintasi, kun hyväksyt tai ohitat ehdotuksia</translation>
 <translation id="7014741021609395734">Zoomauksen taso</translation>
 <translation id="7016016144157344115">Ikkuna <ph name="WINDOW_NUMBER" /> · 1 välilehti</translation>
 <translation id="7016992613359344582">Veloitukset voivat olla kertaluontoisia tai toistuvia, eikä niitä välttämättä esitetä selkeästi.</translation>
@@ -3727,7 +3731,6 @@ Jos haluat piilottaa maksa myöhemmin ‑vaihtoehdot, siirry <ph name="BEGIN_LIN
 <translation id="721197778055552897"><ph name="BEGIN_LINK" />Lisätietoja<ph name="END_LINK" /> ongelmasta.</translation>
 <translation id="7213191991901907140">Kerro meille kokemuksestasi</translation>
 <translation id="7219179957768738017">Yhteys käyttää protokollaa <ph name="SSL_VERSION" />.</translation>
-<translation id="7219197639442810756">Geminin ehdotus</translation>
 <translation id="7220786058474068424">Käsitellään.</translation>
 <translation id="7221855153210829124">Näytä ilmoitukset</translation>
 <translation id="7222232353993864120">Sähköpostiosoite</translation>
@@ -3787,6 +3790,7 @@ Lisätietoja:
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">Yhteysohjeet</translation>
 <translation id="7328315434053660512">Avaa eristetty selainikkuna</translation>
+<translation id="7332053360324989309">Dedicated Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">Laitteen paikallisen tilin ohitus</translation>
 <translation id="7334320624316649418">&amp;Toista uudelleenjärjestely</translation>
 <translation id="7335157162773372339">Saa pyytää kameran käyttölupaa</translation>
@@ -3860,6 +3864,7 @@ Lisätietoja:
 <translation id="742435751935045381">Työprofiiliisi asennetut sovellukset ja laajennukset</translation>
 <translation id="7425037327577270384">Auta minua kirjoittamaan</translation>
 <translation id="7426745633088095666">Jaetut välilehdet</translation>
+<translation id="7427348830195639090">Taustasivu: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">Executive</translation>
 <translation id="7430649113830485349">Tarkista tärkeät toiminnot</translation>
 <translation id="7432774160230062882">Vahvistaa henkilöllisyytesi, jotta Chromium voi täyttää maksutietosi.</translation>
@@ -3984,6 +3989,7 @@ Lisätietoja:
 <translation id="7627785503571172573">Valokuva (filmi)</translation>
 <translation id="762844065391966283">Yksi kerrallaan</translation>
 <translation id="7629058630148860366">Työosoite</translation>
+<translation id="7629827748548208700">Välilehti: <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">URL-osoitteen on oltava https-muodossa.</translation>
 <translation id="7633909222644580952">Tehokkuusdata ja virheraportit</translation>
 <translation id="7634963626477752453">Tallennettu kansioon: <ph name="FOLDER_NAME" /></translation>
@@ -4151,6 +4157,7 @@ Lisätietoja:
 <translation id="7892865709991296481">maksuasetukset</translation>
 <translation id="7894280532028510793">Jos kirjoitusasu on oikein, <ph name="BEGIN_LINK" />kokeile verkon diagnostiikkaa<ph name="END_LINK" />.</translation>
 <translation id="7901831439558593470">Kirjekuori 177 x 228 mm</translation>
+<translation id="7903925330883316394">Apuohjelma: <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">Kun käytät salasanaa, Chromium varoittaa, jos se on julkaistu verkossa. Tätä varten salasanat ja käyttäjänimet salataan, joten kukaan (myöskään Google) ei voi lukea niitä.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{Luotu 1 tunti sitten}other{Luotu {NUM_HOURS} tuntia sitten}}</translation>
 <translation id="7908648876066812348">Virtuaalikorttia laitetaan päälle</translation>
@@ -4200,7 +4207,6 @@ Lisätietoja:
 <translation id="7968982339740310781">Näytä tiedot</translation>
 <translation id="7972714317346275248">PKCS #1 SHA-384 ja RSA-salaus</translation>
 <translation id="7976214039405368314">Liikaa pyyntöjä</translation>
-<translation id="7977029776654598145">Käyttö</translation>
 <translation id="7977538094055660992">Tulostuslaite</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{<ph name="TIME_COUNT" /> min sitten}=1{<ph name="TIME_COUNT" /> h sitten}other{<ph name="TIME_COUNT" /> pv sitten}}</translation>
 <translation id="798134797138789862">Saa pyytää virtuaalitodellisuuslaitteiden ja ‑datan käyttölupaa</translation>
@@ -4231,6 +4237,7 @@ Lisätietoja:
 <translation id="8028993641010258682">Koko</translation>
 <translation id="8029829038322015001">Punainen 1</translation>
 <translation id="8032546467100845887">Läpinäkyvyys</translation>
+<translation id="8035059678007243127">Siirtymisvälimuistissa oleva incognito-sivu: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">Kynä</translation>
 <translation id="803703704549420287">Tyhjennä suodattimet</translation>
 <translation id="8037117624646282037">Kuka on käyttänyt laitetta äskettäin</translation>
@@ -4249,6 +4256,7 @@ Lisätietoja:
 <translation id="8075588646978457437">Tarrapaperi</translation>
 <translation id="8075736640322370409">Luo uusi Google Sheets -taulukko nopeasti</translation>
 <translation id="8075898834294118863">Muuta sivustoasetuksia</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" /> on koko näytön tilassa – poistu ja katso lataus vetämällä yläreunasta ja koskettamalla takaisin-painiketta</translation>
 <translation id="8076492880354921740">Välilehdet</translation>
 <translation id="8077465698530018904">Poista valittu alue</translation>
 <translation id="8077669823243888800">Kirjekuori kiinalainen #8</translation>
@@ -4396,6 +4404,7 @@ Lisätietoja:
 <translation id="8312841338723044391">LIVE</translation>
 <translation id="8314036873065514376">Kauppiaan nimi</translation>
 <translation id="8316555157357957253">Käytössä nyt</translation>
+<translation id="8318680582681577962">PDF-alakehys (incognito): <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">Laajennettu avaimen käyttö</translation>
 <translation id="831997045666694187">Ilta</translation>
 <translation id="8321448084834652864">Voit vaihtaa hakukoneen milloin tahansa Chromiumin asetuksista.</translation>
@@ -4454,6 +4463,7 @@ Lisätietoja:
 <translation id="8406071103346257942">lopettaa näytön lukituksen avaustavan käytön salasanojen täyttämiseen</translation>
 <translation id="8407618705357144341">Microsoft Entra ‑liittyminen:</translation>
 <translation id="8409413588194360210">maksujen käsittelijät</translation>
+<translation id="8410622133567216434">Sisältö, jonka tietyillä verkkosivustoilla avaamasi sivut lähettävät, kuten taustapyynnöt, lomakkeiden merkinnät tai kehotteet, lähetetään Google Cloudiin tai kolmansille osapuolille analysoitavaksi. Organisaation käytäntöjen mukaan data voidaan tarkastaa arkaluontoisen sisällön varalta tai tallentaa järjestelmänvalvojan tarkastettavaksi.</translation>
 <translation id="8410956920192583322">Kuukausittain tai neljässä erässä</translation>
 <translation id="8412145213513410671">Kaatumiset (<ph name="CRASH_COUNT" />)</translation>
 <translation id="8412392972487953978">Kirjoita sama tunnuslause kahdesti.</translation>
@@ -4536,6 +4546,7 @@ Lisätietoja:
 <translation id="854892890027593466">Kirjekuori C6/C5</translation>
 <translation id="8554010658308662631">Lataa lisää</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{Nollaa lupa}other{Nollaa luvat}}</translation>
+<translation id="8556453936280060080"><ph name="SITE" /> ei ole tällä hetkellä saatavilla, koska sen varmenteessa käytetään heikkoa avainta. Verkkovirheet ja hyökkäykset ovat yleensä väliaikaisia, joten sivu toimii todennäköisesti myöhemmin.</translation>
 <translation id="8557066899867184262">CVC sijaitsee kortin takapuolella.</translation>
 <translation id="8558347880669160417">Kamera ja mikrofoni sallittu tällä kertaa</translation>
 <translation id="8559762987265718583">Verkkotunnukseen <ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" /> ei voi muodostaa salattua yhteyttä, koska laitteesi aika ja päivämäärä (<ph name="DATE_AND_TIME" />) ovat virheelliset.</translation>
@@ -4562,6 +4573,7 @@ Lisätietoja:
 <translation id="8601206103050338563">TLS WWW -palvelimen todennus</translation>
 <translation id="8604103095921958091">Osta nyt, maksa myöhemmin ‑käyttöehtojen näyttö kokonaan avattuna.</translation>
 <translation id="8605014984308506350">Näet tämän varoituksen, koska sivusto ei tue HTTPS:ää ja olet eristetyssä tilassa. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">Incognito-sovellus: <ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">laitteesi käyttö</translation>
 <translation id="8619130384334725124">Nykyinen oletus</translation>
 <translation id="8620276786115098679">Kirjekuori Kaku 7</translation>
@@ -4619,7 +4631,6 @@ Lisätietoja:
 <translation id="8719528812645237045">Useita reikiä yläreunassa</translation>
 <translation id="8722929331701811374">Kirjepaperi (kirjelomake)</translation>
 <translation id="8724824364712796726">Kirjekuori B6</translation>
-<translation id="8725066075913043281">Yritä uudelleen</translation>
 <translation id="8726549941689275341">Sivun koko:</translation>
 <translation id="8730621377337864115">Valmis</translation>
 <translation id="8731268612289859741">Turvakoodi</translation>
@@ -4702,6 +4713,7 @@ Lisätietoja:
 <translation id="885730110891505394">Googlen kanssa jakaminen</translation>
 <translation id="8858065207712248076">Chrome suosittelee organisaation <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> salasanasi vaihtamista, jos olet käyttänyt sitä myös muilla sivustoilla.</translation>
 <translation id="885906927438988819">Jos kirjoitusasu on oikein, <ph name="BEGIN_LINK" />kokeile Windowsin verkon diagnostiikkaa<ph name="END_LINK" />.</translation>
+<translation id="8859174528519900719">Alakehys: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">Tietoja ei voitu tallentaa Google Walletiin. Ne on sen sijaan tallennettu Chromeen tällä laitteella. Chrome tarjoutuu tallentamaan tiedot Walletiin seuraavan kerran, kun käytät sitä.</translation>
 <translation id="8863218129525348270">Jos haluat maksaa nopeammin ensi kerralla, tallenna kortti laitteelle</translation>
 <translation id="8866481888320382733">Virhe jäsennettäessä käytännön asetuksia</translation>
@@ -4735,6 +4747,7 @@ Lisätietoja:
 <translation id="8910898109640902752">8 x 10 tuumaa</translation>
 <translation id="8912362522468806198">Google-tilisi avulla</translation>
 <translation id="8914504000324227558">Käynnistä Chrome uudelleen</translation>
+<translation id="8916476537757519021">Incognito-alakehys: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">Virtuaalikortin CVC</translation>
 <translation id="8919895429178014996">Piilota kaikki kohteet</translation>
 <translation id="8919989290032064330">Vahvistetaanko henkilöllisyytesi, jotta maksutavat voidaan täyttää automaattisesti?</translation>

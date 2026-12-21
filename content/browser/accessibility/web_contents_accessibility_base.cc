@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/debug/crash_logging.h"
@@ -19,6 +18,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/hash/hash.h"
+#include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -26,7 +26,6 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/types/fixed_array.h"
-#include "content/browser/accessibility/ax_style_data.h"
 #include "content/browser/accessibility/browser_accessibility_android.h"
 #include "content/browser/accessibility/browser_accessibility_manager_android.h"
 #include "content/browser/accessibility/browser_accessibility_state_impl_android.h"
@@ -41,9 +40,10 @@
 #include "content/public/common/content_features.h"
 #include "net/base/data_url.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/accessibility_prefs.h"
-#include "ui/accessibility/ax_assistant_structure.h"
+#include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/accessibility/ax_node.h"
 #include "ui/accessibility/ax_node_data.h"
@@ -51,9 +51,13 @@
 #include "ui/accessibility/ax_range.h"
 #include "ui/accessibility/ax_role_properties.h"
 #include "ui/accessibility/ax_selection.h"
+#include "ui/accessibility/ax_table_info.h"
 #include "ui/accessibility/ax_tree_data.h"
 #include "ui/accessibility/ax_tree_manager.h"
+#include "ui/accessibility/ax_tree_update.h"
 #include "ui/accessibility/platform/ax_android_constants.h"
+#include "ui/accessibility/platform/ax_platform.h"
+#include "ui/accessibility/platform/ax_style_data.h"
 #include "ui/accessibility/platform/browser_accessibility.h"
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
 #include "ui/accessibility/platform/one_shot_accessibility_tree_search.h"
@@ -66,16 +70,16 @@
 #include "content/public/android/content_jni_headers/FakeAndroidCache_jni.h"
 #include "content/public/android/content_jni_headers/WebContentsAccessibilityImpl_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 using base::android::ToJavaIntArray;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace content {
 
 namespace {
 
-using RangePairs = AXStyleData::RangePairs;
+using RangePairs = ui::AXStyleData::RangePairs;
 
 // Returns the manager of the main frame if `node` is the root of the main
 // frame's accessibility tree (the node directly under the Android WebView),
@@ -435,9 +439,6 @@ void DeleteAutofillPopupProxy() {
 // character bounding boxes at once. Set the limit much higher than needed
 // but small enough to prevent wasting memory and cpu if abused.
 const int kMaxCharacterBoundingBoxLen = 1024;
-
-// This is the value of View.NO_ID, used to mark a View that has no ID.
-const int kViewNoId = -1;
 
 std::optional<int> MaybeFindRowColumn(ui::BrowserAccessibility* start_node,
                                       std::u16string element_type,
@@ -829,10 +830,9 @@ WebContentsAccessibilityBase::WebContentsAccessibilityBase(
 }
 
 WebContentsAccessibilityBase::WebContentsAccessibilityBase(
-    int64_t ax_tree_update_ptr)
+    const ui::AXTreeUpdate* ax_tree_snapshot)
     : web_contents_(nullptr), frame_info_initialized_(false) {
-  std::unique_ptr<ui::AXTreeUpdate> ax_tree_snapshot(
-      reinterpret_cast<ui::AXTreeUpdate*>(ax_tree_update_ptr));
+  CHECK(ax_tree_snapshot);
   snapshot_root_manager_ = std::make_unique<BrowserAccessibilityManagerAndroid>(
       *ax_tree_snapshot, GetWeakPtr(), *this, nullptr);
   snapshot_root_manager_->BuildAXTreeHitTestCache();
@@ -900,6 +900,10 @@ void WebContentsAccessibilityBase::ConnectInstanceToRootManager(JNIEnv* env) {
 }
 
 void WebContentsAccessibilityBase::UpdateBrowserAccessibilityManager() {
+  // Cross-RFH swaps without `HandleNavigate()` (such as BFCache restore or
+  // prerender activation) change the active root manager, so drop stale tooltip
+  // tracking from the previous page.
+  OnTooltipCleared();
   BrowserAccessibilityManagerAndroid* manager =
       GetRootBrowserAccessibilityManager();
   if (manager) {
@@ -937,6 +941,7 @@ void WebContentsAccessibilityBase::DisableRendererAccessibility(JNIEnv* env) {
   // or frame notifications.
   common_string_cache_.clear();
   ResetContentChangedEventsCounter();
+  OnTooltipCleared();
 
   // Turn off accessibility on the renderer side by resetting the AXMode.
   scoped_accessibility_mode_.reset();
@@ -1194,8 +1199,6 @@ void WebContentsAccessibilityBase::HandleSortDirectionChanged(
   if (obj.is_null()) {
     return;
   }
-  BrowserAccessibilityAndroid* node = GetAXFromUniqueID(unique_id);
-  CHECK(node && node->IsTableHeader());
 
   Java_WebContentsAccessibilityImpl_handleSortDirectionChanged(env, obj,
                                                                unique_id);
@@ -1207,7 +1210,8 @@ void WebContentsAccessibilityBase::HandleScrolledToAnchor(int32_t unique_id) {
   if (obj.is_null()) {
     return;
   }
-  Java_WebContentsAccessibilityImpl_handleScrolledToAnchor(env, obj, unique_id);
+  Java_WebContentsAccessibilityImpl_handleMoveAccessibilityFocus(env, obj,
+                                                                 unique_id);
 }
 
 void WebContentsAccessibilityBase::HandleDialogPaneOpened(int32_t unique_id) {
@@ -1248,12 +1252,9 @@ void WebContentsAccessibilityBase::HandlePaneClosed(int32_t unique_id) {
 }
 
 void WebContentsAccessibilityBase::HandleAtomicLiveRegionChanged(
-    int32_t unique_id) {
-  BrowserAccessibilityAndroid* android_root_node = GetAXFromUniqueID(unique_id);
-
+    BrowserAccessibilityAndroid& android_root_node) {
   bool root_has_nonempty_name =
-      !android_root_node
-           ->GetString16Attribute(ax::mojom::StringAttribute::kName)
+      !android_root_node.GetString16Attribute(ax::mojom::StringAttribute::kName)
            .empty();
 
   // TODO(crbug.com/478972594): this condition isn't technically part of
@@ -1261,21 +1262,21 @@ void WebContentsAccessibilityBase::HandleAtomicLiveRegionChanged(
   // that support `ui::SupportsNamingFromChildContents`. This condition makes it
   // so that we rarely if ever traverse into descendants.
   bool root_has_nonempty_text =
-      !android_root_node->GetTextContentUTF16().empty();
+      !android_root_node.GetTextContentUTF16().empty();
 
   // If our root node is a leaf, is "interesting", and has an accessible name
   // which can be announced, simply fire a node changed event for our current
   // node and return early.
-  if (android_root_node->IsLeaf() &&
-      android_root_node->IsInterestingOnAndroid() &&
+  if (android_root_node.IsLeaf() &&
+      android_root_node.IsInterestingOnAndroid() &&
       (root_has_nonempty_name || root_has_nonempty_text)) {
-    return HandleLiveRegionNodeChanged(android_root_node->GetUniqueId());
+    return HandleLiveRegionNodeChanged(android_root_node.GetUniqueId());
   }
 
   // Begin iterating over the atomic subtree, jumping to the next interesting
   // element while we are still inside of our atomic live region rooted at
   // `android_root_node`.
-  BrowserAccessibilityAndroid* current_node = android_root_node;
+  BrowserAccessibilityAndroid* current_node = &android_root_node;
   while (current_node) {
     // If node has an accessible name which can be announced, fire a node
     // changed event.
@@ -1291,7 +1292,7 @@ void WebContentsAccessibilityBase::HandleAtomicLiveRegionChanged(
     // OneShotAccessibilityTreeSearch. We pass in the `scope_node` to the
     // constructor. When going forwards, we search all of the nodes in the
     // subtree rooted at `scope_node`.
-    ui::OneShotAccessibilityTreeSearch tree_search(android_root_node);
+    ui::OneShotAccessibilityTreeSearch tree_search(&android_root_node);
     // The first potential match from the predicate will be the one immediate
     // following the start node.
     tree_search.SetStartNode(current_node);
@@ -1379,21 +1380,8 @@ void WebContentsAccessibilityBase::HandleActiveDescendantChanged(
     return;
   }
 
-  BrowserAccessibilityAndroid* node = GetAXFromUniqueID(unique_id);
-  int active_descendant_id_attribute =
-      node->GetIntAttribute(ax::mojom::IntAttribute::kActivedescendantId);
-  ui::BrowserAccessibility* active_descendant_element =
-      node->manager()->GetFromID(active_descendant_id_attribute);
-
-  int active_descendant_id = kViewNoId;
-  if (active_descendant_element) {
-    active_descendant_id =
-        static_cast<BrowserAccessibilityAndroid*>(active_descendant_element)
-            ->GetUniqueId();
-  }
-
-  Java_WebContentsAccessibilityImpl_handleActiveDescendantChanged(
-      env, obj, unique_id, active_descendant_id);
+  Java_WebContentsAccessibilityImpl_handleMoveAccessibilityFocus(env, obj,
+                                                                 unique_id);
 }
 
 void WebContentsAccessibilityBase::SignalEndOfTestForTesting(JNIEnv* env) {
@@ -1527,6 +1515,7 @@ bool WebContentsAccessibilityBase::OnHoverEventNoRenderer(JNIEnv* env,
 void WebContentsAccessibilityBase::HandleNavigate(int32_t root_id) {
   active_dialog_unique_id_ = ui::kAXAndroidInvalidViewId;
   last_opened_dialog_unique_id_ = ui::kAXAndroidInvalidViewId;
+  OnTooltipCleared();
   JNIEnv* env = AttachCurrentThread();
   ScopedJavaLocalRef<jobject> obj = GetJavaObject(env);
   if (obj.is_null()) {
@@ -1597,7 +1586,7 @@ WebContentsAccessibilityBase::GenerateAccessibilityNodeInfoString(
           env, obj, unique_id));
 }
 
-base::android::ScopedJavaLocalRef<jstring>
+ScopedJavaLocalRef<jstring>
 WebContentsAccessibilityBase::GetSupportedHtmlElementTypes(JNIEnv* env) {
   const std::u16string& all_keys = std::get<std::u16string>(GetSearchKeyData());
   return GetCanonicalJNIString(env, all_keys).AsLocalRef(env);
@@ -1704,7 +1693,7 @@ static size_t ActualUnignoredChildCount(const ui::AXNode* node) {
 
 void WebContentsAccessibilityBase::UpdateAccessibilityNodeInfoBoundsRect(
     JNIEnv* env,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     JavaRef<jobject> info,
     int32_t unique_id,
     BrowserAccessibilityAndroid* node) {
@@ -1763,7 +1752,7 @@ bool WebContentsAccessibilityBase::UpdateCachedAccessibilityNodeInfo(
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoChildIds(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -1784,7 +1773,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoBooleanAttributes(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -1804,7 +1793,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoActionAttributes(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -1818,13 +1807,13 @@ void WebContentsAccessibilityBase::
       node->IsExpanded(), node->HasNonEmptyValue(),
       !node->GetTextContentUTF16().empty(), node->IsSeekControl(),
       node->IsFormDescendant(), !node->GetAndroidTooltipText().empty(),
-      tooltip_showing_node_id_ == unique_id);
+      tooltip_showing_unique_id_ == unique_id);
 }
 
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoBaseAttributes(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node,
     int parent_id) {
   CHECK(!obj.is_null());
@@ -1853,7 +1842,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoTextWithFormatting(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -1862,9 +1851,9 @@ void WebContentsAccessibilityBase::
   recorder.StartTimer(TextFormattingMetric::kTotalDuration);
 
   recorder.StartTimer(TextFormattingMetric::kCheckAXFocusDuration);
-  std::unique_ptr<AXStyleData> style_data;
+  std::unique_ptr<ui::AXStyleData> style_data;
   if (IsAccessibilityFocused(node)) {
-    style_data = std::make_unique<AXStyleData>();
+    style_data = std::make_unique<ui::AXStyleData>();
   }
   recorder.StopTimer(TextFormattingMetric::kCheckAXFocusDuration);
 
@@ -1936,7 +1925,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoTextWithoutFormatting(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2001,7 +1990,7 @@ void WebContentsAccessibilityBase::
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoText(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   if (::features::IsAccessibilityTextFormattingEnabled()) {
     PopulateAccessibilityNodeInfoTextWithFormatting(env, info, obj, node);
@@ -2014,7 +2003,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoViewIdResourceName(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
   std::u16string element_id;
@@ -2029,7 +2018,7 @@ void WebContentsAccessibilityBase::
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoCollectionInfo(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2047,7 +2036,7 @@ void WebContentsAccessibilityBase::
     PopulateAccessibilityNodeInfoCollectionItemInfo(
         JNIEnv* env,
         JavaRef<jobject> info,
-        const ScopedJavaLocalRef<jobject>& obj,
+        JavaRef<jobject> obj,
         BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2065,7 +2054,7 @@ void WebContentsAccessibilityBase::
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoRangeInfo(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2086,7 +2075,7 @@ void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoRangeInfo(
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoPaneTitle(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2101,7 +2090,7 @@ void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoPaneTitle(
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoSelection(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2145,7 +2134,7 @@ void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoSelection(
 void WebContentsAccessibilityBase::PopulateAccessibilityNodeInfoMathAttributes(
     JNIEnv* env,
     JavaRef<jobject> info,
-    const ScopedJavaLocalRef<jobject>& obj,
+    JavaRef<jobject> obj,
     BrowserAccessibilityAndroid* node) {
   CHECK(!obj.is_null());
 
@@ -2645,6 +2634,67 @@ bool WebContentsAccessibilityBase::ClearExtendedSelection(JNIEnv* env,
   return true;
 }
 
+bool WebContentsAccessibilityBase::PerformEditAction(JNIEnv* env,
+                                                     int32_t unique_id,
+                                                     int32_t action) {
+  if (!features::IsAccessibilityAsyncActionsEnabled() || !web_contents_) {
+    return false;
+  }
+  const auto ax_action = static_cast<ax::mojom::Action>(action);
+  switch (ax_action) {
+    case ax::mojom::Action::kCopy:
+    case ax::mojom::Action::kCut:
+    case ax::mojom::Action::kImeEnter:
+    case ax::mojom::Action::kPaste:
+      break;
+    default:
+      return false;
+  }
+  BrowserAccessibilityAndroid* node = GetAXFromUniqueID(unique_id);
+  if (!node) {
+    return false;
+  }
+  RenderFrameHostImpl* target_rfh = nullptr;
+  if (BrowserAccessibilityManagerAndroid* root_manager =
+          GetRootBrowserAccessibilityManager();
+      root_manager && node == root_manager->GetBrowserAccessibilityRoot()) {
+    target_rfh = web_contents_->GetFocusedFrame();
+  }
+  if (!target_rfh) {
+    target_rfh =
+        RenderFrameHostImpl::FromAXTreeID(node->manager()->GetTreeID());
+  }
+  ui::BrowserAccessibilityManager* target_manager =
+      target_rfh ? target_rfh->browser_accessibility_manager() : nullptr;
+  ui::BrowserAccessibility* target_root =
+      target_manager ? target_manager->GetBrowserAccessibilityRoot() : nullptr;
+  if (!target_root) {
+    return false;
+  }
+  WebContentsImpl* target_web_contents =
+      WebContentsImpl::FromRenderFrameHostImpl(target_rfh);
+  const bool should_notify_edit_action =
+      target_web_contents && target_rfh->IsActive() &&
+      !target_web_contents->ShouldIgnoreInputEvents() &&
+      target_web_contents->GetFocusedWebContents() == target_web_contents;
+
+  ui::AXActionData action_data;
+  action_data.action = ax_action;
+  action_data.target_node_id = target_root->GetId();
+  target_rfh->AccessibilityPerformAction(action_data);
+  if (should_notify_edit_action) {
+    // Update recent interaction time (so IsClipboardPasteAllowed() permits
+    // ACTION_PASTE in Chrome and WebView) and notify
+    // WebContentsObserver::OnPaste on the owning focused WebContentsImpl after
+    // dispatching the async action IPC so `target_rfh` is not used after
+    // synchronous observers.
+    target_web_contents->NotifyEditAction(ax_action ==
+                                          ax::mojom::Action::kPaste);
+  }
+  ui::AXPlatform::GetInstance().OnActionFromAssistiveTech();
+  return true;
+}
+
 bool WebContentsAccessibilityBase::AdjustSlider(JNIEnv* env,
                                                 int32_t unique_id,
                                                 bool increment) {
@@ -2682,7 +2732,7 @@ bool WebContentsAccessibilityBase::ShowTooltip(JNIEnv* env, int32_t unique_id) {
   BrowserAccessibilityAndroid* node = GetAXFromUniqueID(unique_id);
   if (node) {
     node->manager()->ShowTooltip(*node);
-    tooltip_showing_node_id_ = unique_id;
+    tooltip_showing_unique_id_ = unique_id;
     return true;
   }
   return false;
@@ -2690,18 +2740,35 @@ bool WebContentsAccessibilityBase::ShowTooltip(JNIEnv* env, int32_t unique_id) {
 
 bool WebContentsAccessibilityBase::HideTooltip(JNIEnv* env, int32_t unique_id) {
   BrowserAccessibilityAndroid* node = GetAXFromUniqueID(unique_id);
+  const bool is_tracked = unique_id != ui::kAXAndroidInvalidViewId &&
+                          tooltip_showing_unique_id_ == unique_id;
+  if (!node && is_tracked) {
+    // `RequestHideTooltipAction()` clears the single tooltip on the root
+    // `RenderWidgetHostViewAndroid`, so the root node works even when the node
+    // is ignored, deleted, or in a child frame. This avoids tracking a separate
+    // tree ID and accepts a narrow cross-process race where an OOPIF clear over
+    // the main-frame pipe arrives before `UpdateTooltipFromKeyboard()` and is
+    // dropped while `tooltip_text_` is still empty.
+    if (BrowserAccessibilityManagerAndroid* root_manager =
+            GetRootBrowserAccessibilityManager()) {
+      node = static_cast<BrowserAccessibilityAndroid*>(
+          root_manager->GetBrowserAccessibilityRoot());
+    }
+  }
+  if (is_tracked) {
+    // Clear tracked state now because `OnTooltipCleared()` arrives async and
+    // is skipped when tooltips are disabled or in snapshot tests.
+    OnTooltipCleared();
+  }
   if (node) {
     node->manager()->HideTooltip(*node);
-    if (tooltip_showing_node_id_ == unique_id) {
-      tooltip_showing_node_id_ = 0;
-    }
     return true;
   }
   return false;
 }
 
 void WebContentsAccessibilityBase::OnTooltipCleared() {
-  tooltip_showing_node_id_ = 0;
+  tooltip_showing_unique_id_ = ui::kAXAndroidInvalidViewId;
 }
 
 int32_t WebContentsAccessibilityBase::FindElementType(
@@ -3051,8 +3118,7 @@ void WebContentsAccessibilityBase::OnAutofillPopupDisplayed(JNIEnv* env) {
   ax_node_data.AddBoolAttribute(ax::mojom::BoolAttribute::kSelected, false);
   g_autofill_popup_proxy_node_ax_node->SetData(ax_node_data);
   g_autofill_popup_proxy_node =
-      ui::BrowserAccessibility::Create(root_manager,
-                                       g_autofill_popup_proxy_node_ax_node)
+      ui::BrowserAccessibility::Create(g_autofill_popup_proxy_node_ax_node)
           .release();
 
   auto* android_node = static_cast<BrowserAccessibilityAndroid*>(current_focus);
@@ -3425,9 +3491,8 @@ WebContentsAccessibilityBase::GetLabeledByNodeIdsForTesting(JNIEnv* env,
 
 static int64_t JNI_WebContentsAccessibilityImpl_InitWithAXTree(
     JNIEnv* env,
-    int64_t ax_tree_update_ptr) {
-  return reinterpret_cast<intptr_t>(
-      new WebContentsAccessibilityBase(ax_tree_update_ptr));
+    ui::AXTreeUpdate* ax_tree) {
+  return reinterpret_cast<intptr_t>(new WebContentsAccessibilityBase(ax_tree));
 }
 
 static int64_t JNI_WebContentsAccessibilityImpl_Init(

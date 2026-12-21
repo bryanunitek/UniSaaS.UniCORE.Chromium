@@ -301,14 +301,6 @@ chromium-metrics-reviews@google.com.
       summary="recorded periodically to provide a steady-state view."/>
 </variants>
 
-<variants name="Visibility">
-  <variant name="Nonvisible"
-      summary="the instance was not visible (e.g., pre-warmed) when the
-               metric was recorded"/>
-  <variant name="Visible"
-      summary="the instance was visible when the metric was recorded"/>
-</variants>
-
 <variants name="WebClientMode">
   <variant name="Audio" summary="audio input mode"/>
   <variant name="Text" summary="text input mode"/>
@@ -380,7 +372,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Glic.Actor.JournalEvent.{EventType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dtapuska@google.com</owner>
   <owner>erikchen@google.com</owner>
   <owner>chrome-synapse-team@google.com</owner>
@@ -459,7 +451,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Glic.Api.RequestCounts.{ApiRequestType}"
-    enum="GlicRequestEvent" expires_after="2027-04-11">
+    enum="GlicRequestEvent" expires_after="2027-06-13">
 <!-- Allowed unsplittable: recorded on every API call across many
 ApiRequestType variants; see go/geic-metrics-split. -->
 
@@ -473,7 +465,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Api.RequestHostLatency.{ApiRequestType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
 <!-- Allowed unsplittable: recorded on every API call across many
 ApiRequestType variants; see go/geic-metrics-split. -->
 
@@ -509,7 +501,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Api.StatusCounts.Received" enum="GlicHostApiRequestType"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>birnie@google.com</owner>
@@ -520,7 +512,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Api.UseCounter" enum="GlicWebUseCounter"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dtapuska@google.com</owner>
   <owner>kmg@google.com</owner>
   <owner>chrome-synapse-team@google.com</owner>
@@ -587,36 +579,13 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Contents.WebClientCrash.ExitReason"
-    enum="GlicWebviewExitReason" expires_after="2027-04-11">
+    enum="GlicWebviewExitReason" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>harringtond@chromium.org</owner>
   <summary>
     Records the exit reason of the Glic web client (guest contents) process.
     Logged by the glic host when the web client's render process goes away.
     Previously recorded as Glic.Session.WebClientCrash.ExitReason.
-  </summary>
-</histogram>
-
-<histogram name="Glic.Contents.WebUiCrash.TerminationStatus"
-    enum="TerminationStatus" expires_after="2027-04-11">
-  <owner>birnie@google.com</owner>
-  <owner>harringtond@chromium.org</owner>
-  <summary>
-    Records the termination status of the Glic WebUI process. Logged by the glic
-    host when the WebUI process associated with Glic is terminated for any
-    reason. Previously recorded as Glic.Session.WebUiCrash.TerminationStatus.
-  </summary>
-</histogram>
-
-<histogram name="Glic.CookieSynchronization.FailureByTrigger"
-    enum="GlicCookieSyncTrigger" expires_after="2027-04-23">
-  <owner>harringtond@chromium.org</owner>
-  <owner>carlosk@chromium.org</owner>
-  <summary>
-    Records the trigger that initiated a failed cookie synchronization operation
-    for Glic. Recorded when the multilogin operation completes with failure in
-    OnAuthFinished, or when it times out in OnTimeout, for each trigger that
-    requested a sync.
   </summary>
 </histogram>
 
@@ -650,17 +619,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     Records the result of Glic cookie synchronization operation. Recorded when
     the operation completes with success or failure, or upon destruction when a
     sync is in progress.
-  </summary>
-</histogram>
-
-<histogram name="Glic.CookieSynchronization.SuccessByTrigger"
-    enum="GlicCookieSyncTrigger" expires_after="2027-04-23">
-  <owner>harringtond@chromium.org</owner>
-  <owner>carlosk@chromium.org</owner>
-  <summary>
-    Records the trigger that initiated a successful cookie synchronization
-    operation for Glic. Recorded when the multilogin operation completes with
-    success in OnAuthFinished, for each trigger that requested a sync.
   </summary>
 </histogram>
 
@@ -717,14 +675,13 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     Glic when the user has not yet consented: Success when the opt-in impression
     is shown (including when already rendered in a background-warmed instance
     prior to open); Abandoned when the user closes or hides the Glic panel
-    before the opt-in impression is shown; Failed when the WebUI enters an
-    error, offline, unavailable, unresponsive, guest-error, disabled-by-admin,
-    location-mismatch, or ineligible-account state before the impression is
-    shown; UnknownCancel when a deferred FRE flow focuses or submits the prompt
-    input before showing the opt-in impression; and Superseded if a new open
-    starts while a previous tracker is still active. Before M159, a success that
-    took longer than 60 s was recorded as Failed Latency; from M159 a slow
-    success is Success (its duration is in the Latency histograms).
+    before the opt-in impression is shown; Failed is not currently recorded
+    (pending b/534807813); UnknownCancel when a deferred FRE flow focuses or
+    submits the prompt input before showing the opt-in impression; and
+    Superseded if a new open starts while a previous tracker is still active.
+    Before M159, a success that took longer than 60 s was recorded as Failed
+    Latency; from M159 a slow success is Success (its duration is in the Latency
+    histograms).
   </summary>
 </histogram>
 
@@ -875,7 +832,8 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     entry points. There are three entry points for glic: Tabstrip, OS, and
     Three-Dot. The entry points are only shown if a profile is eligible to use
     glic. The Three-Dot menu entry is always shown but the Tabstrip and OS
-    entrypoints can be removed based on user configuration.
+    entrypoints can be removed based on user configuration. Superseded by
+    Glic{GlicProvider}.EntryPoint.Status2.
   </summary>
 </histogram>
 
@@ -1095,36 +1053,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   </summary>
 </histogram>
 
-<histogram name="Glic.Fre.PanelWebUiState" enum="WebUiState"
-    expires_after="2027-06-25">
-  <owner>sanaakbani@google.com</owner>
-  <owner>glic-dev@google.com</owner>
-  <summary>
-    Record the panel webui state any time it changes, but only when in the
-    unconsented state.
-  </summary>
-</histogram>
-
-<histogram name="Glic.Fre.PanelWebUiState.Error"
-    enum="PanelWebUiStateErrorReason" expires_after="2027-06-25">
-  <owner>sanaakbani@google.com</owner>
-  <owner>glic-dev@google.com</owner>
-  <summary>
-    Records the reason the WebUi entered the error state, but only when in the
-    unconsented state. Recorded just before the WebUI enters the error state.
-  </summary>
-</histogram>
-
-<histogram name="Glic.Fre.PanelWebUiState.FinishState" enum="WebUiState"
-    expires_after="2027-06-25">
-  <owner>sanaakbani@google.com</owner>
-  <owner>glic-dev@google.com</owner>
-  <summary>
-    Record the current state when the panel is closed, but only when in the
-    unconsented state.
-  </summary>
-</histogram>
-
 <histogram name="Glic.Fre.Shown.FlowSource" enum="GlicOptInFlowSource"
     expires_after="2027-05-18">
   <owner>sauski@google.com</owner>
@@ -1210,7 +1138,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Host.WebClientLifecycleEvent"
-    enum="GlicWebClientLifecycleEvent" expires_after="2027-04-11">
+    enum="GlicWebClientLifecycleEvent" expires_after="2027-06-13">
   <owner>harringtond@chromium.org</owner>
   <owner>carlosk@chromium.org</owner>
   <summary>
@@ -1220,7 +1148,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Host.WebClientUnresponsiveState"
-    enum="WebClientUnresponsiveState" expires_after="2027-04-11">
+    enum="WebClientUnresponsiveState" expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <summary>
@@ -1408,7 +1336,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Media.TimestampRangeCount" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>liberato@chromium.org</owner>
   <owner>chrome-bluefin@google.com</owner>
   <summary>
@@ -1463,18 +1391,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   </token>
 </histogram>
 
-<histogram name="Glic.Onboarding.WebUiLoadTime.{Visibility}" units="ms"
-    expires_after="2027-05-09">
-  <owner>sanaakbani@google.com</owner>
-  <owner>basiaz@google.com</owner>
-  <summary>
-    Measures the time it takes for the Glic WebUI to load, specifically for
-    users in the unconsented state. This is recorded when the WebUI transitions
-    to the `kReady` state.
-  </summary>
-  <token key="Visibility" variants="Visibility"/>
-</histogram>
-
 <histogram name="Glic.OsEntrypoint.Settings.Shortcut" enum="BooleanEnabled"
     expires_after="2027-04-11">
   <owner>agale@chromium.org</owner>
@@ -1490,7 +1406,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.OsEntrypoint.Settings.ShortcutStatus"
-    enum="BooleanEnabled" expires_after="2027-04-11">
+    enum="BooleanEnabled" expires_after="2027-06-13">
   <owner>erikchen@chromium.org</owner>
   <owner>pauladedeji@google.com</owner>
   <summary>
@@ -1500,7 +1416,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.PageContextFetcher.GetAnnotatedPageContent" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>erikchen@chromium.org</owner>
@@ -1511,7 +1427,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.PageContextFetcher.GetEncodedScreenshot" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>erikchen@chromium.org</owner>
@@ -1522,7 +1438,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.PageContextFetcher.GetEncodedScreenshot.Failure"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>erikchen@chromium.org</owner>
@@ -1533,7 +1449,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.PageContextFetcher.GetEncodedScreenshot.Status2"
-    enum="ScreenshotCaptureStatus" expires_after="2027-04-09">
+    enum="ScreenshotCaptureStatus" expires_after="2027-06-13">
   <owner>linnan@chromium.org</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -1674,30 +1590,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <token key="PdfType" variants="PdfType"/>
 </histogram>
 
-<histogram name="Glic.PanelWebUiState" enum="WebUiState"
-    expires_after="2027-04-11">
-  <owner>erikchen@chromium.org</owner>
-  <owner>iwells@google.com</owner>
-  <summary>Record the panel webui state any time it changes.</summary>
-</histogram>
-
-<histogram name="Glic.PanelWebUiState.Error" enum="PanelWebUiStateErrorReason"
-    expires_after="2027-05-02">
-  <owner>birnie@google.com</owner>
-  <owner>perrier@google.com</owner>
-  <summary>
-    Records the reason the WebUi entered the error state. Recorded just before
-    the WebUI enters the error state.
-  </summary>
-</histogram>
-
-<histogram name="Glic.PanelWebUiState.FinishState2" enum="WebUiState"
-    expires_after="2026-07-26">
-  <owner>dewittj@google.com</owner>
-  <owner>iwells@google.com</owner>
-  <summary>Record the current state when the panel is closed.</summary>
-</histogram>
-
 <histogram name="Glic.Paste.AttemptedFormat.{CopySource}"
     enum="GlicPasteFormat" expires_after="2027-05-09">
   <owner>birnie@google.com</owner>
@@ -1752,7 +1644,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.Preferences.{Preference}" enum="BooleanEnabled"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
 <!-- Allowed unsplittable: Browser/profile-wide Glic settings recorded once at profile initialization, independent of active provider. -->
 
   <owner>birnie@google.com</owner>
@@ -1933,7 +1825,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.TabContext.ShareImageDuration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>vollick@chromium.org</owner>
   <summary>
@@ -1946,7 +1838,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.TabContext.ShareImageResult" enum="ShareImageResult"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>vollick@chromium.org</owner>
   <summary>
@@ -1965,7 +1857,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.TieredRolloutEnablementStatus"
-    enum="GlicProfilesAllSomeNone" expires_after="2027-04-11">
+    enum="GlicProfilesAllSomeNone" expires_after="2027-06-13">
   <owner>sophiechang@chromium.org</owner>
   <owner>dewittj@chromium.org</owner>
   <summary>
@@ -2001,7 +1893,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic.YoutubeSummarizeVideoZSS.Events"
-    enum="GlicYoutubeSummarizeVideoZSSResult" expires_after="2027-03-28">
+    enum="GlicYoutubeSummarizeVideoZSSResult" expires_after="2027-06-13">
   <owner>basiaz@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -2099,7 +1991,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Api.NotifyPanelWillOpen"
-    enum="GlicWebClientMode" expires_after="2027-04-11">
+    enum="GlicWebClientMode" expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <summary>
@@ -2135,7 +2027,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Api.{TabContextOperation}.Error.{Mode}"
-    enum="GlicGetContextFromTabError" expires_after="2027-04-11">
+    enum="GlicGetContextFromTabError" expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>birnie@google.com</owner>
@@ -2257,6 +2149,32 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     Glic{GlicProvider}.EntryPoint.Click.{{TabContext}} (Context menu text
     selection bucket) to form a click to successful-send funnel for the text
     selection entry point. Scope: {GlicProvider}.
+  </summary>
+  <token key="GlicProvider" variants="GlicProvider"/>
+</histogram>
+
+<histogram name="Glic{GlicProvider}.EntryPoint.Status2"
+    enum="GlicEntryPointStatus2" expires_after="2027-12-10">
+  <owner>birnie@google.com</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Recorded once per UMA log in GlicMetricsProvider::ProvideCurrentSessionData
+    for each loaded regular profile (and eligible user profile on ChromeOS) when
+    the Glic feature flag is enabled. Reports the joint eligibility, FRE
+    completion, and active UI entry-point configuration for the profile.
+    Successor to Glic.EntryPoint.Status (still recorded until consumers migrate,
+    running on a 15-minute per-profile timer gated on GlicKeyedService
+    instantiation). Buckets 6-12 apply only to eligible profiles that have
+    completed the FRE (eligible pre-FRE profiles remain in buckets 4-5). Bucket
+    3 (anchored but ineligible) is desktop-only and reflects the onboarding
+    anchor override without checking tabstrip pinning. Desktop OS entry-point
+    buckets (7-8) are gated on provider support (GlicFeature::kOsEntryPoints)
+    and check only the browser-wide OS launcher pref (kGlicLauncherEnabled), not
+    global hotkey scope (kGlicHotkeyGlobalScopeEnabled). Android reports
+    distinct post-FRE buckets for bottom bar, adaptive toolbar shortcut, and
+    tabstrip pinning, evaluating form factor against the last focused Activity
+    (falling back to the application context if none is focused, e.g. on a
+    background log close). Scope: {GlicProvider}.
   </summary>
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
@@ -2408,7 +2326,8 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.ExperimentalTriggering.UpdatesHandlerDestroyed"
-    enum="GlicExperimentalTriggeringHandlerDestroyReason" expires_after="M162">
+    enum="GlicExperimentalTriggeringHandlerDestroyReason"
+    expires_after="2027-06-13">
   <owner>praneethsn@google.com</owner>
   <owner>qinmin@chromium.org</owner>
   <owner>nyquist@chromium.org</owner>
@@ -2428,7 +2347,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Fre.Accept.InvocationSource"
-    enum="GlicInvocationSource" expires_after="2027-04-11">
+    enum="GlicInvocationSource" expires_after="2027-06-13">
   <owner>erikchen@chromium.org</owner>
   <owner>wry@chromium.org</owner>
   <summary>
@@ -2463,7 +2382,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Fre.Dismissed.InvocationSource"
-    enum="GlicInvocationSource" expires_after="2027-04-11">
+    enum="GlicInvocationSource" expires_after="2027-06-13">
   <owner>erikchen@chromium.org</owner>
   <owner>wry@chromium.org</owner>
   <summary>
@@ -2477,7 +2396,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Fre.Shown.InvocationSource"
-    enum="GlicInvocationSource" expires_after="2027-04-11">
+    enum="GlicInvocationSource" expires_after="2027-06-13">
   <owner>erikchen@chromium.org</owner>
   <owner>wry@chromium.org</owner>
   <summary>
@@ -2491,7 +2410,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Fre.TotalTime.Accepted.Onboarding"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>tommasin@chromium.org</owner>
   <owner>zalmashni@google.com</owner>
   <summary>
@@ -2504,7 +2423,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Fre.TotalTime.Dismissed.Onboarding"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>tommasin@chromium.org</owner>
   <owner>zalmashni@google.com</owner>
   <summary>
@@ -2518,7 +2437,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.GlobalEnabling.FeatureDisabledReason.{Suffix}"
-    enum="GlicFeatureDisabledReason" expires_after="2027-04-11">
+    enum="GlicFeatureDisabledReason" expires_after="2027-06-13">
   <owner>cuianthony@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -2631,7 +2550,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.EventCounts"
-    enum="GlicInstanceEvent" expires_after="2027-04-11">
+    enum="GlicInstanceEvent" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -2644,7 +2563,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.Floaty.InitialMode"
-    enum="GlicWebClientMode" expires_after="2027-04-11">
+    enum="GlicWebClientMode" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -2656,7 +2575,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.Floaty.OpenDuration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -2667,7 +2586,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.Floaty.OpenSource"
-    enum="GlicInvocationSource" expires_after="2027-04-11">
+    enum="GlicInvocationSource" expires_after="2027-06-13">
   <owner>basiaz@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -2721,7 +2640,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.HadEvent" enum="GlicInstanceEvent"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -2731,6 +2650,38 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     one event is recorded per instance. Scope: {GlicProvider}.
   </summary>
   <token key="GlicProvider" variants="GlicProvider"/>
+</histogram>
+
+<histogram name="Glic{GlicProvider}.Instance.Hibernation.{HibernationReason}"
+    enum="GlicHibernationTaskStatus" expires_after="2027-12-01">
+  <owner>esalma@google.com</owner>
+  <owner>glic-dev@google.com</owner>
+  <summary>
+    Latest conversation status of an awake Glic instance when Chrome hibernated
+    it due to {HibernationReason}. Recorded once per awake-to-hibernated
+    transition. Scope: {GlicProvider}.
+  </summary>
+  <token key="GlicProvider" variants="GlicProvider"/>
+<!-- LINT.IfChange(GlicHibernationReason) -->
+
+  <token key="HibernationReason">
+    <variant name="AwakeLimit" summary="exceeding the awake instance limit"/>
+    <variant name="CriticalPressure" summary="critical memory pressure"/>
+    <variant name="DisconnectedClient"
+        summary="the hidden web client staying disconnected (e.g. error,
+                 crash, or load failure) until the hibernation timer expired"/>
+    <variant name="Embedderless"
+        summary="the instance having no bound UI embedders (e.g. after
+                 switching conversations or closing bound tabs) until the
+                 grace period (default 2 minutes) expired"/>
+    <variant name="Inactivity" summary="the 23-hour inactivity timeout"/>
+    <variant name="LockedFullscreen" summary="entering locked fullscreen mode"/>
+    <variant name="ModeratePressure"
+        summary="moderate memory pressure (when stateful memory pressure is
+                 enabled and lowers the awake instance limit)"/>
+  </token>
+<!-- LINT.ThenChange(//chrome/browser/glic/glic_enums.h:GlicHibernationReason) -->
+
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.InitialInvocationSource"
@@ -2903,7 +2854,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.Session.HadEvent"
-    enum="GlicInstanceEvent" expires_after="2027-04-11">
+    enum="GlicInstanceEvent" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -2927,7 +2878,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.Session.MaxPinnedTabs"
-    units="count" expires_after="2027-04-11">
+    units="count" expires_after="2027-06-13">
   <owner>sanaakbani@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -3052,7 +3003,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Instance.SidePanel.OpenDuration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -3350,20 +3301,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
 
-<histogram name="Glic{GlicProvider}.Instance.WebUiLoadTime.{Visibility}"
-    units="ms" expires_after="2027-05-09">
-  <owner>birnie@google.com</owner>
-  <owner>perrier@google.com</owner>
-  <summary>
-    Measures the time it takes for the Glic WebUI to load, from the `kBeginLoad`
-    state to the `kReady` state. This is recorded for both user-visible loads
-    and non-visible pre-warming loads, distinguished by the {Visibility}
-    variant. Scope: {GlicProvider}.
-  </summary>
-  <token key="Visibility" variants="Visibility"/>
-  <token key="GlicProvider" variants="GlicProvider"/>
-</histogram>
-
 <histogram name="Glic{GlicProvider}.Instance.ZoomChangeCount" units="count"
     expires_after="2027-05-30">
   <owner>cuianthony@chromium.org</owner>
@@ -3450,7 +3387,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Interaction.SwitchConversationTarget"
-    enum="GlicSwitchConversationTarget" expires_after="2027-04-11">
+    enum="GlicSwitchConversationTarget" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>carlosk@chromium.org</owner>
   <summary>
@@ -3496,7 +3433,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.InvocationSource.{InvocationSource}.HadEvent"
-    enum="GlicInstanceEvent" expires_after="2027-04-11">
+    enum="GlicInstanceEvent" expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -3515,7 +3452,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.InvocationSource.{InvocationSource}.SidePanelFirstOpenDuration"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>basiaz@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -3562,24 +3499,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
     {GlicProvider}.
   </summary>
   <token key="InvocationSource" variants="GlicInvocationSource"/>
-  <token key="GlicProvider" variants="GlicProvider"/>
-</histogram>
-
-<histogram
-    name="Glic{GlicProvider}.InvocationSource.{InvocationSource}.WebUiLoadTime.{Visibility}"
-    units="ms" expires_after="2027-05-09">
-  <owner>birnie@google.com</owner>
-  <owner>perrier@google.com</owner>
-  <summary>
-    Measures the time it takes for the Glic WebUI to load, from the `kBeginLoad`
-    state to the `kReady` state. This is recorded for both user-visible loads
-    and non-visible pre-warming loads, distinguished by the {InvocationSource}
-    this instance was created with and {Visibility} variant. In M151, the
-    default invocation source was fixed to no longer be the TopChromeButton.
-    Scope: {GlicProvider}.
-  </summary>
-  <token key="InvocationSource" variants="GlicInvocationSource"/>
-  <token key="Visibility" variants="Visibility"/>
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
 
@@ -3729,17 +3648,6 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <token key="GlicProvider" variants="GlicProvider"/>
 </histogram>
 
-<histogram name="Glic{GlicProvider}.PanelWebUiState.FinishState3"
-    enum="WebUiState" expires_after="2027-05-02">
-  <owner>birnie@google.com</owner>
-  <owner>perrier@google.com</owner>
-  <summary>
-    Record the current state when the panel is closed for multi instance
-    supported clients. Scope: {GlicProvider}.
-  </summary>
-  <token key="GlicProvider" variants="GlicProvider"/>
-</histogram>
-
 <histogram name="Glic{GlicProvider}.Prewarming.ChecksResult.{Trigger}"
     enum="GlicPrewarmingChecksResult" expires_after="2027-04-30">
   <owner>bryantchandler@chromium.org</owner>
@@ -3775,7 +3683,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.ProfileEnablement.DisabledReason.{Suffix}"
-    enum="GlicProfileEnablementReason" expires_after="2027-04-11">
+    enum="GlicProfileEnablementReason" expires_after="2027-06-13">
   <owner>dewittj@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -3788,7 +3696,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.ProfileEnablement.EligibleForLive.{Suffix}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>dewittj@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -3800,7 +3708,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.ProfileEnablement.IsConsented.{Suffix}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>dewittj@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -3813,7 +3721,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.ProfileEnablement.IsEnabled.{Suffix}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>dewittj@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -3826,7 +3734,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.ProfileEnablement.IsPrimaryAccountFullySignedIn.{Suffix}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>dewittj@chromium.org</owner>
   <owner>glic@chromium.org</owner>
   <summary>
@@ -3866,7 +3774,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Response.AttachedContextCount" units="tabs"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>sanaakbani@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -3892,7 +3800,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Response.Rated" enum="BooleanPositive"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>carlosk@chromium.org</owner>
   <owner>harringtond@chromium.org</owner>
   <owner>erikchen@chromium.org</owner>
@@ -4078,7 +3986,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Tab.DaisyChainDepth" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4130,7 +4038,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.TabContextMenu.PinnedTabsToExistingConversation"
-    units="tabs" expires_after="2027-04-11">
+    units="tabs" expires_after="2027-06-13">
   <owner>sanaakbani@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -4141,7 +4049,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.TabContextMenu.PinnedTabsToNewConversation"
-    units="tabs" expires_after="2027-04-11">
+    units="tabs" expires_after="2027-06-13">
   <owner>sanaakbani@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -4341,7 +4249,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 
 <histogram
     name="Glic{GlicProvider}.Turn.LatencyByAttachedTabCount.{AttachedTabCount}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>sanaakbani@google.com</owner>
   <owner>birnie@google.com</owner>
   <summary>
@@ -4416,7 +4324,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Turn.ResponseStopTime" units="ms"
-    expires_after="2027-02-14">
+    expires_after="2027-06-13">
   <owner>birnie@google.com</owner>
   <owner>perrier@google.com</owner>
   <summary>
@@ -4482,7 +4390,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.Usage.Hotkey" enum="GlicHotkeyUsage"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>andreaxg@google.com</owner>
   <owner>erikchen@chromium.org</owner>
   <owner>alimariam@google.com</owner>
@@ -4593,16 +4501,49 @@ ApiRequestType variants; see go/geic-metrics-split. -->
   <summary>
     Recorded on desktop when the user leaves a Glic side panel (via the panel's
     close button or Esc, by switching to a tab where Glic is not showing, or by
-    closing its tab) while kGlicAskGeminiWayfinding is enabled. Records whether
-    the profile would get the Ask Gemini Wayfinding cue, or why not, including
-    when a cue the caps allow is skipped because enterprise policy turns off
-    promotions, the Ask Gemini button isn't shown in the window or can't play
-    the cue, or another promo is showing. Toggling Glic closed via the Ask
-    Gemini button, closing the browser window, and programmatic closes (e.g. a
-    conversation switch or side panel replacement) are not recorded. Scope:
-    {GlicProvider}.
+    closing its tab) while kGlicAskGeminiWayfinding is enabled. If the
+    Wayfinding tip may show for that close, the sample is recorded once User
+    Education decides whether the tip shows. Nothing is recorded if the pending
+    tip is dropped first: Glic shows again, a later close in another window
+    would cue, Glic is toggled closed from the Ask Gemini button or hotkey in
+    another window, the window closes, or Glic is showing on the active tab when
+    the decision arrives. Records whether the profile would get the Ask Gemini
+    Wayfinding cue, or why not, including when a cue the caps allow is skipped
+    because enterprise policy turns off promotions, the Ask Gemini button isn't
+    shown in the window or can't play the cue, another promo is showing, or a
+    transient blocker holds back the Wayfinding tip (Tip not shown). Toggling
+    Glic closed via the Ask Gemini button, closing the browser window, and
+    programmatic closes (e.g. a conversation switch or side panel replacement)
+    are not recorded. Scope: {GlicProvider}.
   </summary>
   <token key="GlicProvider" variants="GlicProvider"/>
+</histogram>
+
+<histogram
+    name="Glic{GlicProvider}.Wayfinding.FirstSelfStartedOpen.TimeSinceCue.{GlicWayfindingSelfStartedEntryPoint}"
+    units="ms" expires_after="2027-06-30">
+  <owner>parkstella@google.com</owner>
+  <owner>andreaxg@google.com</owner>
+  <summary>
+    Recorded on desktop while kGlicAskGeminiWayfinding is enabled, the first
+    time a profile that got at least one Ask Gemini Wayfinding cue opens Glic
+    from {GlicWayfindingSelfStartedEntryPoint}. Records the time since the
+    profile's last cue. Also recorded when kGlicAskGeminiWayfindingShowUi is off
+    and cues are counted but not shown. Recorded at most once per profile,
+    across restarts; not recorded for profiles that never open Glic this way.
+    Opens less than 10 minutes after the cue (or when the clock moved back) land
+    in the underflow bucket; opens 24 days or more after the cue land in the
+    overflow bucket. Toggling Glic closed from the button or hotkey is not an
+    open and isn't recorded, but it stops later opens from being recorded.
+    Scope: {GlicProvider}.
+  </summary>
+  <token key="GlicProvider" variants="GlicProvider"/>
+  <token key="GlicWayfindingSelfStartedEntryPoint">
+    <variant name="Button"
+        summary="the tab strip or toolbar Ask Gemini button, or a nudge
+                 (which currently includes the text selection chip)"/>
+    <variant name="Hotkey" summary="the keyboard shortcut"/>
+  </token>
 </histogram>
 
 <histogram name="Glic{GlicProvider}.WebContentContextMenu.Enabled"
@@ -4618,7 +4559,7 @@ ApiRequestType variants; see go/geic-metrics-split. -->
 </histogram>
 
 <histogram name="Glic{GlicProvider}.WebContentsContextMenu.{GlicContextType}"
-    enum="GlicWebContentsContextMenuResult" expires_after="2027-04-11">
+    enum="GlicWebContentsContextMenuResult" expires_after="2027-06-13">
   <owner>basiaz@google.com</owner>
   <owner>birnie@chromium.org</owner>
   <owner>alexiswu@google.com</owner>

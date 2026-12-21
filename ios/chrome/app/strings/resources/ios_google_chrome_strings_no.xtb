@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="no">
+<translation id="1074351264807130949">Gemini i Chrome bruker auto-navigering til å jobbe i faner og hjelpe deg med å få ting gjort, for eksempel bestille timer, opprette handlekurver med mer. Den viser fremgangsmåtene den følger, og prøver å bekrefte før den gjør noe sensitivt. Du kan når som helst stoppe den eller ta over.</translation>
 <translation id="1076643793026027628">Chrome åpner automatisk YouTube-inkognitolinker i inkognitomodus.</translation>
 <translation id="1081114897601629648">Følgende passord ble ikke importert til Google Passordlagring fordi de ikke oppfyller kravene.</translation>
 <translation id="1086486568852410168">Søk med Google Lens</translation>
@@ -142,6 +143,7 @@ Du kan ikke lagre nye bokmerker i kontoen din før du sletter noen. Hvis du logg
 <translation id="3901001113120561395">Få mest mulig ut av Chrome.</translation>
 <translation id="3913386780052199712">Pålogget Chrome</translation>
 <translation id="3913747277937572860">Gjør Chrome til standardnettleser, og åpne nettinnhold automatisk.</translation>
+<translation id="3921132130819999051">La Chrome surfe for deg</translation>
 <translation id="3984746313391923992">Organisasjonen din krever at du forblir logget av Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome har ikke tilgang til bildene eller videoene dine. Slå på tilgangen i iOS-innstillingene &gt; Personvern &gt; Bilder.</translation>
 <translation id="4064699917955374540">For å bruke og lagre Chrome-data i Google-kontoen din, bekreft at det er deg.</translation>
@@ -163,6 +165,7 @@ Du kan ikke lagre nye bokmerker i kontoen din før du sletter noen. Hvis du logg
 <translation id="4647910807533196601">Åpne den nyligste fanen min i Chrome.</translation>
 <translation id="4693084815234024320">Du er i Chrome Inkognito</translation>
 <translation id="4713740144985377441">Gå tilbake til Chrome for å laste opp filen</translation>
+<translation id="472030797110265740">Gemini i Chrome bruker auto-navigering for å jobbe i fanene dine og fullføre oppgaver du gir den. <ph name="BEGIN_LINK" />Finn ut mer<ph name="END_LINK" /></translation>
 <translation id="4724297637870447613">Bruk Chrome overalt</translation>
 <translation id="4733290155432110050">Gå rett til Chrome</translation>
 <translation id="4738647308035481133">Google Chrome-side</translation>
@@ -244,6 +247,7 @@ Prøv å vente i noen minutter før du bytter konto. Hvis du bytter konto nå, b
 <translation id="6373751563207403289">Sikkerhetssjekken beskytter deg mot databrudd, utrygge nettsteder med mer. Motta varsler om eventuelle personvern- eller sikkerhetsproblemer som Chrome oppdager for deg.</translation>
 <translation id="6389317667633680932">Utforsk nye funksjoner som hjelper deg med å få mest mulig ut av Chrome.</translation>
 <translation id="6427126399757991875">Organisasjonen din konfigurerer Chrome …</translation>
+<translation id="6453685805545451386">Få ting gjort med auto-navigering i Chrome</translation>
 <translation id="6481963882741794338">Knytt sammen Chrome og andre Google-tjenester for personlig tilpasning og andre formål</translation>
 <translation id="6484712497741564393">Logget på som <ph name="EMAIL" />.
 

@@ -47,11 +47,12 @@ BASE_FEATURE(kAndroidFallbackToNextSlot, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidForceTextInputStateUpdateUponFocus,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Forces an active text input state update calculation and push from the
-// renderer process to browser whenever the window gains focus, and resets the
-// IME adapter when window focus is lost.
+// Posts showIme() on window focus gain when a hardware keyboard is attached to
+// restore InsetsController IME visibility (for Gboard accessory UI such as
+// Quick Insert / dictation), while preserving editable state across window
+// focus loss.
 BASE_FEATURE(kAndroidForceTextInputStateUpdateUponWindowFocus,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables IMEs to insert media content such as images, gifs and stickers.
 BASE_FEATURE(kAndroidMediaInsertion, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -92,61 +93,6 @@ BASE_FEATURE(kAndroidReplayDelKeyEvent, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidSpeechRecognitionAudioLevels,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_ANDROID)
-
-// Warm up a spare renderer after each navigation on Android.
-BASE_FEATURE(kAndroidWarmUpSpareRendererWithTimeout,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Create the spare renderer in DidStopLoading rather than in
-// SpareRenderProcessHostManager::PrepareForFutureRequests.
-const base::FeatureParam<std::string> kAndroidSpareRendererCreationTiming{
-    &kAndroidWarmUpSpareRendererWithTimeout, "spare_renderer_creation_timing",
-    kAndroidSpareRendererCreationAfterLoading};
-
-// Whether to add a navigation throttle on Android to wait for the
-// priority of the spare renderer to be graduated before starting
-// the network request.
-const base::FeatureParam<bool> kAndroidSpareRendererAddNavigationThrottle{
-    &kAndroidWarmUpSpareRendererWithTimeout, "add_navigation_throttle", false};
-
-// The delay for creating the Android spare renderer in
-// SpareRenderProcessHostManager::PrepareForFutureRequests.
-// The parameter will not be effective if
-// `spare_renderer_creation_after_stop_loading` is enabled.
-// Since the function is called during loading, a delay is introduced to avoid
-// interfering with critical loading procedures.
-const base::FeatureParam<int> kAndroidSpareRendererCreationDelayMs{
-    &kAndroidWarmUpSpareRendererWithTimeout, "spare_renderer_creation_delay_ms",
-    2000};
-
-// The timeout for the created spare renderer after each navigation on Android.
-// The created renderer will be destroyed after the timeout.
-// A negative value indicates that no timeout will be set for the spare
-// renderer.
-const base::FeatureParam<int> kAndroidSpareRendererTimeoutSeconds{
-    &kAndroidWarmUpSpareRendererWithTimeout, "spare_renderer_timeout_seconds",
-    60};
-
-// The lower memory limit to create a spare renderer after each navigation on
-// Android.
-const base::FeatureParam<int> kAndroidSpareRendererMemoryThreshold{
-    &kAndroidWarmUpSpareRendererWithTimeout, "spare_renderer_memory_threshold",
-    1077};
-
-// Kill the spare renderer when the browser goes to the background to free
-// resources.
-const base::FeatureParam<bool> kAndroidSpareRendererKillWhenBackgrounded{
-    &kAndroidWarmUpSpareRendererWithTimeout, "kill_when_backgrounded", false};
-
-// Only allow the navigation related allocation to use the spare renderer.
-const base::FeatureParam<bool> kAndroidSpareRendererOnlyForNavigation{
-    &kAndroidWarmUpSpareRendererWithTimeout, "only_for_navigation", false};
-
-// Only allow the navigation related allocation to use the spare renderer.
-const base::FeatureParam<bool>
-    kAndroidSpareRendererOnlyWarmupAfterWebPageLoaded{
-        &kAndroidWarmUpSpareRendererWithTimeout,
-        "only_warmup_after_web_page_loaded", false};
 
 // Whether to allow attaching an inner WebContents not owned by the outer
 // WebContents. This is for prototyping purposes and should not be enabled in
@@ -205,11 +151,11 @@ BASE_FEATURE(kBackForwardCacheMemoryControls,
 #endif
 );
 
-// WHen this flag is enabled, the cookies modification without cookie value
+// When this flag is enabled, the cookies modification without cookie value
 // change will not cause eviction of the back/forward cache entries with
 // Cache-control: no-store header.
 BASE_FEATURE(kBackForwardCacheCCNSIgnoreUnchangedCookies,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, skips over ad-related entries that were silently inserted into
 // session history when navigating via back/forward buttons. This extends the
@@ -260,8 +206,15 @@ BASE_FEATURE(kCaseInsensitiveMhtmlMustDownload,
 // This includes managing global state but not per-process ProcessState (which
 // is handled by the ChildProcessSecurityPolicyRustProcessState feature). See
 // https://crbug.com/482216433.
+// TODO(crbug.com/482216433): Enable by default on Android once it finishes
+// field trials there.
 BASE_FEATURE(kChildProcessSecurityPolicyRust,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 // Controls whether the Rust implementation of ChildProcessSecurityPolicy
 // manages per-process ProcessState. Only takes effect if
@@ -392,8 +345,9 @@ BASE_FEATURE(kWebContentsDiscard,
 const base::FeatureParam<bool> kUrgentDiscardIgnoreWorkers{
     &kWebContentsDiscard, "urgent_discard_ignore_workers", false};
 
-// When this feature is enabled, partial storage cleanup will be
-// disabled for the GPU disk cache. (Performance improvement)
+// When this feature is enabled, deletions that are scoped to particular origins
+// (e.g. from Clear-Site-Data) don't clear the GPU shader disk caches, which
+// can't be filtered by origin. (Performance improvement)
 BASE_FEATURE(kDisablePartialStorageCleanupForGPUDiskCache,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -533,6 +487,16 @@ BASE_FEATURE(kWebIdentityDigitalCredentialsCreation,
 // set by the experiment (regardless of the actual quality).
 BASE_FEATURE(kNetworkQualityEstimatorWebHoldback,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables a site permission that gates web APIs that run code on the GPU
+// (WebGL, WebGPU and WebNN). The params control which APIs are covered.
+// This lives here rather than in gpu/config/ because the browser decides when
+// the permission applies and tells the GPU process, and
+// components/permissions needs to read it.
+BASE_FEATURE(kGpuApiPermission, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(bool, kGpuApiPermissionWebGPU, &kGpuApiPermission, true);
+BASE_FEATURE_PARAM(bool, kGpuApiPermissionWebGL, &kGpuApiPermission, true);
+BASE_FEATURE_PARAM(bool, kGpuApiPermissionWebNN, &kGpuApiPermission, true);
 
 // Whether GuestViews (see components/guest_view/README.md) are implemented
 // using MPArch inner pages. See https://crbug.com/40202416
@@ -767,8 +731,18 @@ BASE_FEATURE(kNetworkServiceInProcess,
 // Feature which disables caching a previous selection menu object.
 BASE_FEATURE(kNoSelectionMenuCaching, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Feature which holdbacks NoStatePrefetch on all surfaces.
-BASE_FEATURE(kNoStatePrefetchHoldback, base::FEATURE_DISABLED_BY_DEFAULT);
+// Kill-switch for observing in-process URLLoaderFactory disconnects in
+// RenderFrameHostImpl and DedicatedWorkerHost when
+// StoragePartition::ResetURLLoaderFactories() runs (e.g., when
+// extensions::WebRequestAPI's MayHaveProxies() flips on extension load/unload).
+// Disabled by default to avoid extra monitoring pipe overhead on Android
+// WebView and non-desktop Android; overridden to enabled on Desktop Android in
+// ChromeBrowserFieldTrials::RegisterFeatureOverrides().
+// TODO(crbug.com/588357243): Replace this kill-switch with a
+// BUILDFLAG(IS_DESKTOP_ANDROID) check (or remove it if Desktop Android moves
+// to an out-of-process Network Service) once verified.
+BASE_FEATURE(kObserveURLLoaderFactoryDisconnectInProcess,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Controls the Origin-Agent-Cluster header. Tracking bug
 // https://crbug.com/1042415; flag removal bug (for when this is fully launched)
@@ -1005,18 +979,6 @@ BASE_FEATURE(kPushSubscriptionChangeEventOnResubscribe,
 // exceptions are revoked and browser restart occurs.
 BASE_FEATURE(kReduceSubresourceResponseStartedIPC,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
-// When a Web application is video-capturing a tab, it can use the Region
-// Capture API to crop the resulting video.
-// - If `kRegionCaptureOfOtherTabs` is disabled, the Web application can only
-// crop self-capture tracks. (That is, cropping is only possible when the
-// application is capturing its own tab.)
-// - If `kRegionCaptureOfOtherTabs` is enabled, the Web application  can crop
-// video-captures of any tab (so long as that other tab collaborates by sending
-// a CropTarget).
-BASE_FEATURE(kRegionCaptureOfOtherTabs, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
 
 // RenderDocument:
 //
@@ -1403,18 +1365,6 @@ BASE_FEATURE(kV8AndroidDesktopHighEndConfig, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enable WebAssembly baseline compilation (Liftoff).
 BASE_FEATURE(kWebAssemblyBaseline, base::FEATURE_ENABLED_BY_DEFAULT);
 
-#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
-// When a Web application is video-capturing a tab, it can use the Element
-// Capture API to restrict the resulting video.
-// - If `kElementCaptureOfOtherTabs` is disabled, the Web application can only
-// restrict self-capture tracks. (That is, restrictping is only possible when
-// the application is capturing its own tab.)
-// - If `kElementCaptureOfOtherTabs` is enabled, the Web application  can
-// restrict video-captures of any tab (so long as that other tab collaborates by
-// sending a RestrictionTarget).
-BASE_FEATURE(kElementCaptureOfOtherTabs, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
-
 // Enables WebAssembly Shared-Everything Threads.
 BASE_FEATURE(kEnableExperimentalWebAssemblySharedEverything,
              "WebAssemblyExperimentalSharedEverything",
@@ -1609,10 +1559,6 @@ BASE_FEATURE(kSmartZoom, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGinJavaBridgeMojoSkipClearObjectsOnMainDocumentReady,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Reduce the priority of GPU process when in background so it is more likely
-// to be killed first if the OS needs more memory.
-BASE_FEATURE(kReduceGpuPriorityOnBackground, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Restricts interactions like soft keyboard (IME) in system gesture regions
 // during fullscreen mode to prevent user lock-in.
 BASE_FEATURE(kRestrictInteractionsInSwipeRegionOnFullscreen,
@@ -1651,28 +1597,6 @@ BASE_FEATURE(kWebauthnDisabledOnAuto,
 
 // Sets IO threads to kInteractive all the time.
 BASE_FEATURE(kIOThreadInteractiveThreadType, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Default amount of days after which the global navigation capturing IPH
-// guardrails are cleared from storage.
-const base::FeatureParam<int> kNavigationCapturingIPHGuardrailStorageDuration{
-    &kPwaNavigationCapturing, "link_capturing_guardrail_storage_duration", 30};
-
-BASE_FEATURE(kPwaNavigationCapturing, base::FEATURE_ENABLED_BY_DEFAULT);
-
-const base::FeatureParam<CapturingState>::Option kNavigationCapturingParams[] =
-    {{CapturingState::kReimplDefaultOn, "reimpl_default_on"},
-     {CapturingState::kReimplDefaultOff, "reimpl_default_off"},
-     {CapturingState::kReimplOnViaClientMode, "reimpl_on_via_client_mode"}};
-
-const base::FeatureParam<CapturingState> kNavigationCapturingDefaultState{
-    &kPwaNavigationCapturing, "link_capturing_state",
-    CapturingState::kReimplDefaultOn, &kNavigationCapturingParams};
-
-const base::FeatureParam<std::string> kForcedOffCapturingAppsOnFirstNavigation{
-    &kPwaNavigationCapturing, "initial_nav_forced_off_apps", ""};
-
-const base::FeatureParam<std::string> kForcedOffCapturingAppsUserSetting{
-    &kPwaNavigationCapturing, "user_settings_forced_off_apps", ""};
 
 // Enables overriding the default subframe process shutdown delay via the
 // "delay_seconds" field trial parameter. This allows for experimentation with

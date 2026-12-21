@@ -6,110 +6,58 @@
 // Most struct/union converters are generated at build time into
 // `../struct_conversions.js` by `generate_impl/gen_struct_conversions.ts`.
 // This file re-exports those alongside leaf helpers (`conversion_helpers.ts`),
-// thin wrappers around `*Base` helpers (see `CONVERSION_ERRATA` in
-// `gen_struct_conversions.ts` for removal plans), and the few structurally
-// custom converters.
+// thin wrappers around `*Base` helpers (for structs with `@glic_ts_field`
+// members or non-generated fields), and the few structurally custom converters.
 
-import {enumFromClient, enumToClient} from '../enum_conversions.js';
-import type {                                                                //
-             ActuationLocalityState as ActuationLocalityStateMojo,           //
-             AdditionalContext as AdditionalContextMojo,                     //
-             AdditionalContextPart as AdditionalContextPartMojo,             //
-             ConversationStatus as ConversationStatusMojo,                   //
-             FileUploadPolicyState as FileUploadPolicyStateMojo,             //
-             FocusedTabData as FocusedTabDataMojo,                           //
-             HostCapability as HostCapabilityMojo,                           //
-             ImageBytesResult as ImageBytesResultMojo,                       //
-             InvokeOptions as InvokeOptionsMojo,                             //
-             PanelOpeningData as PanelOpeningDataMojo,                       //
-             PinCandidate as PinCandidateMojo,                               //
-             ScreenshotCollectionOptions as ScreenshotCollectionOptionsMojo, //
-             ScriptToolRejection as ScriptToolRejectionMojo,                 //
-             ScriptToolRejectionDocument as ScriptToolRejectionDocumentMojo, //
-             SendTabToSelfRequest as SendTabToSelfRequestMojo,               //
-             TabContextOptions as TabContextOptionsMojo,                     //
-             TabContextResult as TabContextResultMojo,                       //
-             TabData as TabDataMojo,                                         //
+import type {                                                      //
+             ActuationLocalityState as ActuationLocalityStateMojo, //
+             AdditionalContext as AdditionalContextMojo,           //
+             AdditionalContextPart as AdditionalContextPartMojo,   //
+             FocusedTabData as FocusedTabDataMojo,                 //
+             ImageBytesResult as ImageBytesResultMojo,             //
+             InvokeOptions as InvokeOptionsMojo,                   //
+             PanelOpeningData as PanelOpeningDataMojo,             //
+             TabContextResult as TabContextResultMojo,             //
+             TabData as TabDataMojo,                               //
 } from '../glic.mojom-webui.js';
-import {                                                             //
-  MicrophoneStatus as MicrophoneStatusMojo,                          //
-  ScreenshotCompressionQuality as ScreenshotCompressionQualityMojo,  //
-  ScreenshotImageFormat as ScreenshotImageFormatMojo,                //
-  WebClientMode as WebClientModeMojo,                                //
-} from '../glic.mojom-webui.js';
-import type {                                                   //
-             ActuationLocalityState,                            //
-             AdditionalContext,                                 //
-             AdditionalContextPart,                             //
-             ConversationStatus,                                //
-             FileUploadPolicyState as FileUploadPolicyStateApi, //
-             FocusedTabData,                                    //
-             HostCapability,                                    //
-             ImageBytesResult,                                  //
-             InvokeOptions,                                     //
-             PanelOpeningData,                                  //
-             PinCandidate,                                      //
-             ScreenshotCollectionOptions,                       //
-             ScriptToolRejection,                               //
-             SendTabToSelfRequest,                              //
-             TabContextOptions,                                 //
-             TabContextResult,                                  //
-             TabData,                                           //
+import type {                        //
+             ActuationLocalityState, //
+             AdditionalContext,      //
+             AdditionalContextPart,  //
+             FocusedTabData,         //
+             ImageBytesResult,       //
+             InvokeOptions,          //
+             PanelOpeningData,       //
+             TabContextOptions,      //
+             TabContextResult,       //
+             TabData,                //
 } from '../glic_api/glic_api.js';
-import {                           //
-  ActuationLocality,               //
-  DEFAULT_INNER_TEXT_BYTES_LIMIT,  //
-  DEFAULT_PDF_SIZE_LIMIT,          //
-  MicrophoneStatus,                //
-  WebClientMode,                   //
-} from '../glic_api/glic_api.js';
-import {                                      //
-  additionalContextToClientBase,              //
-  annotatedPageDataToClient,                  //
-  capturedRegionToClient,                     //
-  conversationStatusFromClient,               //
-  imageBytesResultToClientBase,               //
-  invokeOptionsToClientBase,                  //
-  panelOpeningDataToClientBase,               //
-  parentConversationMetadataToClient,         //
-  pdfDocumentDataToClient,                    //
-  pendingCapturedRegionToClient,              //
-  screenshotCollectionOptionsFromClientBase,  //
-  screenshotToClient,                         //
-  sendTabToSelfRequestFromClientBase,         //
-  tabContextOptionsFromClientBase,            //
-  tabContextResultToClientBase,               //
-  tabDataToClientBase,                        //
-  webPageDataToClient,                        //
+import {ActuationLocality} from '../glic_api/glic_api.js';
+import {                              //
+  additionalContextPartToClientBase,  //
+  additionalContextToClientBase,      //
+  imageBytesResultToClientBase,       //
+  invokeOptionsToClientBase,          //
+  panelOpeningDataToClientBase,       //
+  tabContextResultToClientBase,       //
+  tabDataToClientBase,                //
 } from '../struct_conversions.js';
 
 import {                        //
   bitmapN32ToRGBAImage,         //
   conversionSettings,           //
   getArrayBufferFromBigBuffer,  //
-  idFromClient,                 //
   idToClient,                   //
   optionalToClient,             //
-  urlFromClient,                //
 } from './conversion_helpers.js';
+import {assertNever} from './glic_client_common.js';
 import type {RgbaImage} from './image_utils.js';
 import {rgbaImageToBlob} from './image_utils.js';
 
 export * from './conversion_helpers.js';
 export * from '../struct_conversions.js';
 
-// Thin wrappers around generated `*Base` converters (corresponding entries are
-// listed in `CONVERSION_ERRATA` in `generate_impl/gen_struct_conversions.ts`).
-
-export function sendTabToSelfRequestFromClient(request: SendTabToSelfRequest):
-    SendTabToSelfRequestMojo {
-  return {
-    ...sendTabToSelfRequestFromClientBase(request),
-    url: request.url !== undefined ?
-        (URL.canParse(request.url) ? urlFromClient(request.url) : '') :
-        null,
-  };
-}
+// Thin wrappers around generated `*Base` converters.
 
 export function tabDataToClient(tabData: TabDataMojo): TabData;
 export function tabDataToClient(tabData: TabDataMojo|null): TabData|undefined;
@@ -137,13 +85,6 @@ export function tabDataToClient(tabData: TabDataMojo|null): TabData|undefined {
   };
 }
 
-export function pinCandidateToClient(candidate: PinCandidateMojo):
-    PinCandidate {
-  return {
-    tabData: tabDataToClient(candidate.tabData),
-  };
-}
-
 export function panelOpeningDataToClient(
     panelOpeningData: PanelOpeningDataMojo): PanelOpeningData {
   const base = panelOpeningDataToClientBase(panelOpeningData);
@@ -161,33 +102,16 @@ export function tabContextToClient(tabContext: TabContextResultMojo):
   };
 }
 
-export function screenshotCollectionOptionsFromClient(
-    options: ScreenshotCollectionOptions|
-    undefined): ScreenshotCollectionOptionsMojo {
+// Clamps pdfSizeLimit to Number.MAX_SAFE_INTEGER before Mojo uint32
+// serialization so Infinity maps to 0xFFFFFFFF instead of wrapping to 0.
+export function clampPdfSizeLimit(options: TabContextOptions):
+    TabContextOptions {
+  if (options.pdfSizeLimit === undefined) {
+    return options;
+  }
   return {
-    ...screenshotCollectionOptionsFromClientBase(options ?? {}),
-    screenshotImageFormat: options?.screenshotImageFormat ?
-        enumFromClient(options.screenshotImageFormat) :
-        ScreenshotImageFormatMojo.kJpeg,
-    screenshotCompressionQuality: options?.screenshotCompressionQuality ?
-        enumFromClient(options.screenshotCompressionQuality) :
-        ScreenshotCompressionQualityMojo.kMedium,
-  };
-}
-
-export function tabContextOptionsFromClient(options: TabContextOptions):
-    TabContextOptionsMojo {
-  return {
-    ...tabContextOptionsFromClientBase(options),
-    innerTextBytesLimit:
-        options.innerTextBytesLimit ?? DEFAULT_INNER_TEXT_BYTES_LIMIT,
-    viewportScreenshot: options.viewportScreenshot === true ||
-        options.screenshotCollectionOptions !== undefined,
-    pdfSizeLimit: options.pdfSizeLimit === undefined ?
-        DEFAULT_PDF_SIZE_LIMIT :
-        Math.min(Number.MAX_SAFE_INTEGER, options.pdfSizeLimit),
-    screenshotCollectionOptions: screenshotCollectionOptionsFromClient(
-        options.screenshotCollectionOptions),
+    ...options,
+    pdfSizeLimit: Math.min(Number.MAX_SAFE_INTEGER, options.pdfSizeLimit),
   };
 }
 
@@ -198,6 +122,25 @@ export function invokeOptionsToClient(options: InvokeOptionsMojo):
     context: options.context ? additionalContextToClient(options.context) :
                                undefined,
   };
+}
+
+export function additionalContextPartToClient(part: AdditionalContextPartMojo):
+    AdditionalContextPart|undefined {
+  assertNever<Exclude<
+      keyof AdditionalContextPartMojo,
+      keyof NonNullable<ReturnType<typeof additionalContextPartToClientBase>>|
+      'data'|'tabContext'>>();
+  if (part.data) {
+    const buffer = getArrayBufferFromBigBuffer(part.data.data)!;
+    return {
+      data: new Blob([buffer], {type: part.data.mimeType}),
+      filename: optionalToClient(part.data.filename),
+    };
+  }
+  if (part.tabContext) {
+    return {tabContext: tabContextToClient(part.tabContext)};
+  }
+  return additionalContextPartToClientBase(part);
 }
 
 export function additionalContextToClient(context: AdditionalContextMojo):
@@ -232,53 +175,6 @@ export function imageBytesResultToClient(result: ImageBytesResultMojo):
   };
 }
 
-export function conversationStatusToMojo(status: ConversationStatus):
-    ConversationStatusMojo {
-  const converted = conversationStatusFromClient(status);
-  if (converted) {
-    return converted;
-  }
-  console.error('Invalid ConversationStatus', status);
-  return {idle: {}};
-}
-
-// Legacy enum helper functions.
-
-export function hostCapabilitiesToClient(capabilities: HostCapabilityMojo[]):
-    HostCapability[] {
-  return capabilities.map(capability => enumToClient(capability));
-}
-
-export function fileUploadPolicyStateToClient(state: FileUploadPolicyStateMojo):
-    FileUploadPolicyStateApi {
-  return enumToClient(state);
-}
-
-export function webClientModeToMojo(mode: WebClientMode|undefined):
-    WebClientModeMojo {
-  switch (mode) {
-    case WebClientMode.AUDIO:
-      return WebClientModeMojo.kAudio;
-    case WebClientMode.TEXT:
-      return WebClientModeMojo.kText;
-    default:
-      return WebClientModeMojo.kUnknown;
-  }
-}
-
-export function microphoneStatusToMojo(status: MicrophoneStatus):
-    MicrophoneStatusMojo {
-  switch (status) {
-    case MicrophoneStatus.LISTENING:
-      return MicrophoneStatusMojo.kListening;
-    case MicrophoneStatus.NOT_LISTENING:
-      return MicrophoneStatusMojo.kNotListening;
-    case MicrophoneStatus.UNKNOWN:
-    default:
-      return MicrophoneStatusMojo.kUnknown;
-  }
-}
-
 // Structurally custom converters (non-generated API types).
 
 export function focusedTabDataToClient(focusedTabData: FocusedTabDataMojo):
@@ -301,35 +197,6 @@ export function focusedTabDataToClient(focusedTabData: FocusedTabDataMojo):
   return {};
 }
 
-export function additionalContextPartToClient(part: AdditionalContextPartMojo):
-    AdditionalContextPart|undefined {
-  const result: AdditionalContextPart = {};
-  if (part.data) {
-    const buffer = getArrayBufferFromBigBuffer(part.data.data)!;
-    result.data = new Blob([buffer], {type: part.data.mimeType});
-    result.filename = optionalToClient(part.data.filename);
-  } else if (part.screenshot) {
-    result.screenshot = screenshotToClient(part.screenshot);
-  } else if (part.webPageData) {
-    result.webPageData = webPageDataToClient(part.webPageData);
-  } else if (part.annotatedPageData) {
-    result.annotatedPageData =
-        annotatedPageDataToClient(part.annotatedPageData);
-  } else if (part.pdfDocumentData) {
-    result.pdf = pdfDocumentDataToClient(part.pdfDocumentData);
-  } else if (part.tabContext) {
-    result.tabContext = tabContextToClient(part.tabContext);
-  } else if (part.region) {
-    return {region: capturedRegionToClient(part.region)};
-  } else if (part.pendingRegion) {
-    return {pendingRegion: pendingCapturedRegionToClient(part.pendingRegion)};
-  } else if (part.parentConversationMetadata) {
-    result.parentConversationMetadata =
-        parentConversationMetadataToClient(part.parentConversationMetadata);
-  }
-  return result;
-}
-
 export function actuationLocalityStateToClient(
     state: ActuationLocalityStateMojo): ActuationLocalityState {
   if (state.localTab) {
@@ -343,65 +210,4 @@ export function actuationLocalityStateToClient(
     console.error('Invalid ActuationLocalityStateMojo');
   }
   return {locality: ActuationLocality.NOT_LOCAL};
-}
-
-const UNGUESSABLE_TOKEN_REGEX = /^[0-9A-F]{32}$/;
-const ZERO_UNGUESSABLE_TOKEN = '0'.repeat(32);
-const MAX_INT32 = 0x7fffffff;
-
-// Validates and normalizes an UnguessableToken hex string before Mojo
-// serialization. `UnguessableTokenConverter` throws on non-uppercase / invalid
-// tokens, and an all-zero token fails C++ StructTraits::Read and disconnects
-// the Mojo pipe.
-function normalizeUnguessableToken(token: unknown): string|null {
-  if (typeof token !== 'string' || token.length !== 32) {
-    return null;
-  }
-  const normalized = token.toUpperCase();
-  if (!UNGUESSABLE_TOKEN_REGEX.test(normalized) ||
-      normalized === ZERO_UNGUESSABLE_TOKEN) {
-    return null;
-  }
-  return normalized;
-}
-
-export function scriptToolRejectionsFromClient(
-    rejections: ScriptToolRejection[]): ScriptToolRejectionMojo[] {
-  const result: ScriptToolRejectionMojo[] = [];
-  for (const rejection of rejections) {
-    if (!rejection || typeof rejection !== 'object' ||
-        typeof rejection.reason !== 'number' ||
-        !Number.isInteger(rejection.reason) || rejection.reason < 0 ||
-        rejection.reason > MAX_INT32 || !Array.isArray(rejection.documents)) {
-      continue;
-    }
-    const documents: ScriptToolRejectionDocumentMojo[] = [];
-    for (const doc of rejection.documents) {
-      if (!doc || typeof doc !== 'object' || !Array.isArray(doc.toolNames)) {
-        continue;
-      }
-      const documentId = normalizeUnguessableToken(doc.documentId);
-      if (documentId === null) {
-        continue;
-      }
-      const toolNames = doc.toolNames.filter(
-          (name): name is string => typeof name === 'string');
-      if (toolNames.length === 0) {
-        continue;
-      }
-      documents.push({
-        tabId: typeof doc.tabId === 'string' ? idFromClient(doc.tabId) : null,
-        documentId,
-        toolNames,
-      });
-    }
-    if (documents.length === 0) {
-      continue;
-    }
-    result.push({
-      reason: enumFromClient(rejection.reason),
-      documents,
-    });
-  }
-  return result;
 }

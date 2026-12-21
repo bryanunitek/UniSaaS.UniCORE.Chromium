@@ -76,6 +76,49 @@ void ActorNavigationThrottle::MaybeCreateAndAdd(
       base::PassKey<ActorNavigationThrottle>(), registry, *task));
 }
 
+// static
+bool ActorNavigationThrottle::IsBrowserInitiatedUserUiNavigation(
+    content::NavigationHandle& navigation_handle) {
+  if (navigation_handle.IsRendererInitiated()) {
+    return false;
+  }
+
+  // We explicitly list the transition types to intercept. We cannot use
+  // !::ui::PageTransitionIsWebTriggerable(transition) here because that
+  // would also include PAGE_TRANSITION_AUTO_TOPLEVEL (which is
+  // browser-initiated). Since Actor's own programmatic navigations use
+  // AUTO_TOPLEVEL, using !IsWebTriggerable would cause Actor's own
+  // navigations to be intercepted and deferred!
+  // TODO(crbug.com/500826418): Consider ignoring same-origin/same-site
+  // navigations here since they are less disruptive to active tasks.
+  const ::ui::PageTransition transition = navigation_handle.GetPageTransition();
+  bool is_user_ui_navigation =
+      ::ui::PageTransitionCoreTypeIs(transition, ::ui::PAGE_TRANSITION_TYPED) ||
+      ::ui::PageTransitionCoreTypeIs(transition,
+                                     ::ui::PAGE_TRANSITION_GENERATED) ||
+      ::ui::PageTransitionCoreTypeIs(transition,
+                                     ::ui::PAGE_TRANSITION_AUTO_BOOKMARK) ||
+      (transition & ::ui::PAGE_TRANSITION_HOME_PAGE) != 0;
+
+  // Omnibox navigations carry FROM_ADDRESS_BAR, but an accepted paste
+  // commits as LINK and a keyword search as KEYWORD.
+  if (transition & ::ui::PAGE_TRANSITION_FROM_ADDRESS_BAR) {
+    is_user_ui_navigation = true;
+  }
+
+  // History entries retain their original core transition, so use the
+  // FORWARD_BACK qualifier here. Skip the leave confirmation for navigations
+  // tagged by HistoryTool. Other browser-initiated history navigations
+  // follow the user UI confirmation checks.
+  if ((transition & ::ui::PAGE_TRANSITION_FORWARD_BACK) != 0) {
+    is_user_ui_navigation =
+        !HistoryToolNavigation::GetForNavigationHandle(navigation_handle);
+  }
+
+  return is_user_ui_navigation;
+}
+
+// static
 ActorNavigationThrottle ActorNavigationThrottle::CreateForTesting(
     content::NavigationThrottleRegistry& registry,
     const ActorTask& task) {
@@ -105,13 +148,13 @@ ActorNavigationThrottle::WillRedirectRequest() {
 
 content::NavigationThrottle::ThrottleCheckResult
 ActorNavigationThrottle::WillProcessResponse() {
-  // Proceed if the execution engine is already gone or if the user explicitly
-  // confirmed leaving the task. `StopTask()` defers `ActorTask` and
+  // Proceed if the execution engine is already gone or if a user UI navigation
+  // was allowed to bypass origin gating. `StopTask()` defers `ActorTask` and
   // `ExecutionEngine` destruction via `RunLater()` (`pending_delete_tasks_`),
   // so `execution_engine_` can still be non-null when `WillProcessResponse()`
   // runs; deferring on the stopping engine would cause `~ExecutionEngine()` to
   // cancel the navigation via `CancelPendingNavigations()`.
-  if (!execution_engine_ || was_user_confirmed_leave_) {
+  if (!execution_engine_ || bypass_origin_gating_) {
     return content::NavigationThrottle::PROCEED;
   }
   execution_engine_->ShouldNavigationCommit(
@@ -170,9 +213,9 @@ void ActorNavigationThrottle::OnUserLeaveDialogDecision(bool may_continue) {
                     .Add("navigate", "User allowed navigation (Leaving task)")
                     .Build());
 
-    // Mark the fact that the user confirmed to leave so the throttle doesn't
-    // trigger this again during resume.
-    was_user_confirmed_leave_ = true;
+    // Mark that the user confirmed to leave so redirects and
+    // `WillProcessResponse()` do not gate or defer this navigation again.
+    bypass_origin_gating_ = true;
 
     // Stop the task BEFORE resuming the navigation. This ensures that the task
     // is fully cleaned up and Java receives the "clear UI" signal while the
@@ -201,7 +244,7 @@ ActorNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
   actor::ActorTask* task =
       ActorKeyedService::Get(GetProfile())->GetTask(task_id_);
   if (!task) {
-    if (was_user_confirmed_leave_) {
+    if (bypass_origin_gating_) {
       journal.Log(
           navigation_url, task_id_, "NavThrottle",
           JournalDetailsBuilder()
@@ -213,6 +256,10 @@ ActorNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
     journal.Log(navigation_url, task_id_, "NavThrottle",
                 JournalDetailsBuilder().AddError("TaskWentAway").Build());
     return content::NavigationThrottle::CANCEL_AND_IGNORE;
+  }
+
+  if (bypass_origin_gating_) {
+    return content::NavigationThrottle::PROCEED;
   }
 
   if (!is_redirection && !navigation_handle()->IsRendererInitiated()) {
@@ -228,42 +275,35 @@ ActorNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
     // take the user away from the active task, while allowing Glic's own
     // background navigations (which do not carry these user UI transition
     // qualifiers) to proceed without prompting.
-    ::ui::PageTransition transition = navigation_handle()->GetPageTransition();
-    // We explicitly list the transition types to intercept. We cannot use
-    // !::ui::PageTransitionIsWebTriggerable(transition) here because that
-    // would also include PAGE_TRANSITION_AUTO_TOPLEVEL (which is
-    // browser-initiated). Since Actor's own programmatic navigations use
-    // AUTO_TOPLEVEL, using !IsWebTriggerable would cause Actor's own
-    // navigations to be intercepted and deferred!
-    // TODO(crbug.com/500826418): Consider ignoring same-origin/same-site
-    // navigations here since they are less disruptive to active tasks.
-    bool is_user_ui_navigation =
-        ::ui::PageTransitionCoreTypeIs(transition,
-                                       ::ui::PAGE_TRANSITION_TYPED) ||
-        ::ui::PageTransitionCoreTypeIs(transition,
-                                       ::ui::PAGE_TRANSITION_GENERATED) ||
-        ::ui::PageTransitionCoreTypeIs(transition,
-                                       ::ui::PAGE_TRANSITION_AUTO_BOOKMARK) ||
-        (transition & ::ui::PAGE_TRANSITION_HOME_PAGE);
-
-    // Omnibox navigations carry FROM_ADDRESS_BAR, but an accepted paste
-    // commits as LINK and a keyword search as KEYWORD.
-    if (transition & ::ui::PAGE_TRANSITION_FROM_ADDRESS_BAR) {
-      is_user_ui_navigation = true;
+    if (!IsBrowserInitiatedUserUiNavigation(*navigation_handle())) {
+      return content::NavigationThrottle::PROCEED;
     }
 
-    // History entries retain their original core transition, so use the
-    // FORWARD_BACK qualifier here. Skip the leave confirmation for navigations
-    // tagged by HistoryTool. Other browser-initiated history navigations
-    // follow the user UI confirmation checks below.
-    const bool is_history_navigation =
-        (transition & ::ui::PAGE_TRANSITION_FORWARD_BACK) != 0;
-    if (is_history_navigation) {
-      is_user_ui_navigation =
-          !HistoryToolNavigation::GetForNavigationHandle(*navigation_handle());
-    }
-
-    if (!is_user_ui_navigation) {
+    // Non-exclusive tasks (i.e. those that allow the user or other tasks to
+    // act on the task's tabs at the same time) let browser-initiated user UI
+    // navigations proceed without prompting, stopping the task, or running
+    // origin gating on redirects or response commit. Speculative user-UI
+    // prerenders (e.g. Omnibox autocomplete or bookmark hover) proceed without
+    // cancelling the active action; ActorCommitDeferringCondition handles
+    // cancelling and detaching if the user actually activates the prerender.
+    if (!task->is_exclusive()) {
+      bypass_origin_gating_ = true;
+      if (navigation_handle()->IsInPrerenderedMainFrame()) {
+        journal.Log(navigation_url, task_id_, "NavThrottle",
+                    JournalDetailsBuilder()
+                        .Add("navigate", "Ignore user UI prerender")
+                        .Build());
+        return content::NavigationThrottle::PROCEED;
+      }
+      if (content::WebContents* web_contents =
+              navigation_handle()->GetWebContents()) {
+        task->OnUserNavigatedAwayFromSurface(
+            ActorSurfaceHandle::From(web_contents));
+      }
+      journal.Log(navigation_url, task_id_, "NavThrottle",
+                  JournalDetailsBuilder()
+                      .Add("navigate", "User UI navigation allowed")
+                      .Build());
       return content::NavigationThrottle::PROCEED;
     }
 
@@ -296,6 +336,9 @@ ActorNavigationThrottle::WillStartOrRedirectRequest(bool is_redirection) {
     // Cross-document history traversals can target the same URL and should
     // still be confirmed. Same-document navigations are handled separately
     // in WillCommitWithoutUrlLoader().
+    const bool is_history_navigation =
+        (navigation_handle()->GetPageTransition() &
+         ::ui::PAGE_TRANSITION_FORWARD_BACK) != 0;
     content::WebContents* web_contents = navigation_handle()->GetWebContents();
     if (web_contents && !is_history_navigation &&
         navigation_url.EqualsIgnoringRef(web_contents->GetLastCommittedURL())) {

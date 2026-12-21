@@ -24,7 +24,6 @@
 #include "ui/ozone/platform/wayland/host/wayland_output.h"
 #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
 #include "ui/ozone/platform/wayland/host/wayland_subsurface.h"
-#include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
 #include "ui/ozone/platform/wayland/host/xdg_popup.h"
 #include "ui/ozone/platform/wayland/host/xdg_surface.h"
@@ -55,8 +54,7 @@ WaylandPopup::WaylandPopup(PlatformWindowDelegate* delegate,
   // TODO(crbug.com/330384470): Whether the popup appear depends on whether
   // anchor point is outside of the parent xdg_surface. On Mutter the popup will
   // not show when outside.
-  LOG_IF(WARNING,
-         !parent->AsWaylandToplevelWindow() && !parent->AsWaylandPopup())
+  LOG_IF(WARNING, !parent->CanBeXdgPopupParent())
       << "Popup's parent is a bubble. Wayland shell popup is not guaranteed to "
          "show up.";
 }
@@ -256,7 +254,7 @@ void WaylandPopup::Hide() {
   }
 
   ClearInFlightRequestsSerial();
-  if (auto* root = GetRootParentWindow()->AsWaylandToplevelWindow();
+  if (auto* root = GetRootParentWindow();
       root && root->IsInBubbleAncestry(this)) {
     root->SetActiveBubble(nullptr);
     if (!weak_this) {
@@ -269,6 +267,11 @@ void WaylandPopup::Hide() {
 
 bool WaylandPopup::IsVisible() const {
   return !!xdg_popup_;
+}
+
+void WaylandPopup::SetInputRegion(
+    std::optional<std::vector<gfx::Rect>> region_px) {
+  root_surface()->set_input_region(std::move(region_px));
 }
 
 void WaylandPopup::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
@@ -466,29 +469,6 @@ bool WaylandPopup::ObscuresSecuritySurface(const gfx::Rect& bounds_dip) const {
   return false;
 }
 
-void WaylandPopup::OnSequencePoint(int64_t seq) {
-  if (!xdg_popup()) {
-    return;
-  }
-
-  // `ProcessSequencePoint()` may call `OnStateUpdate()`, which may destroy
-  // `this`.
-  auto weak_this = AsWeakPtr();
-  ProcessSequencePoint(seq);
-  if (!weak_this) {
-    return;
-  }
-  MaybeApplyLatestStateRequest(/*force=*/false);
-}
-
-void WaylandPopup::UpdateWindowMask() {
-  // Popup doesn't have a shape. Update the opaqueness.
-  auto region = IsOpaqueWindow() ? std::optional<std::vector<gfx::Rect>>(
-                                       {gfx::Rect(latched_state().size_px)})
-                                 : std::nullopt;
-  root_surface()->set_opaque_region(region);
-}
-
 base::WeakPtr<WaylandWindow> WaylandPopup::AsWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
 }
@@ -514,6 +494,14 @@ bool WaylandPopup::OnInitialize(PlatformWindowInitProperties properties,
 
 WaylandPopup* WaylandPopup::AsWaylandPopup() {
   return this;
+}
+
+bool WaylandPopup::CanBeXdgPopupParent() const {
+  return true;
+}
+
+struct xdg_surface* WaylandPopup::GetXdgSurface() const {
+  return xdg_popup_ ? xdg_popup_->xdg_surface() : nullptr;
 }
 
 bool WaylandPopup::IsSurfaceConfigured() {

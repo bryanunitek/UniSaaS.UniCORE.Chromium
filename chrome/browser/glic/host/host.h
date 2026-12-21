@@ -7,6 +7,7 @@
 
 #include <deque>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -16,6 +17,7 @@
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
 #include "base/time/time.h"
+#include "chrome/browser/glic/common/observable_value.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/context/glic_sharing_manager_provider.h"
@@ -36,10 +38,10 @@ class WebContents;
 class RenderProcessHost;
 }  // namespace content
 namespace glic {
-class GlicWebClientManager;
+class GlicWebClientConnection;
+class GlicGuestContentsManager;
 class GlicWebContentsManager;
 class GlicInstanceMetrics;
-class GlicInstanceMetricsBackwardsCompatibility;
 
 class GlicActuationLocalityTracker;
 class GlicPinCandidateProvider;
@@ -148,8 +150,6 @@ class Host : public GlicSharingManagerProvider {
 
     virtual void OnInteractionModeChange(mojom::WebClientMode new_mode) = 0;
     virtual GlicInstanceMetrics& instance_metrics() = 0;
-    virtual GlicInstanceMetricsBackwardsCompatibility&
-    instance_metrics_backwards_compatibility() = 0;
 
     virtual GlicSkillsManager& skills_manager() = 0;
 
@@ -164,7 +164,11 @@ class Host : public GlicSharingManagerProvider {
     // hibernation, deactivating any embedder and cancelling in-flight
     // invocations before hibernating this host. Returns whether hibernation
     // occurred.
-    virtual bool HibernateIfEligible() = 0;
+    virtual bool HibernateIfEligible(GlicHibernationReason reason) = 0;
+
+    // Whether the owning instance is waiting for or streaming a response from
+    // the web client.
+    virtual ObservableValueView<bool>& awaiting_response() = 0;
   };
 
   class Observer : public base::CheckedObserver {
@@ -184,8 +188,8 @@ class Host : public GlicSharingManagerProvider {
     // TODO(b/409332639): These signals are dubious, is this what window
     // controller really wants to know?
 
-    // Called when the active WebContents in the host changes (e.g. in
-    // NoWebview mode when swapping between the overlay WebUI and guest).
+    // Called when the active WebContents in the host changes (e.g. when
+    // swapping between the overlay WebUI and guest).
     virtual void ActiveWebContentsChanged(content::WebContents* new_contents) {}
     // Called after the host creates new contents in `Awaken()` (when waking
     // from hibernation or reloading). Note that active UI embedders
@@ -194,13 +198,7 @@ class Host : public GlicSharingManagerProvider {
     // constructors and only observe `ContentsCreated()` during `Reload()`.
     virtual void ContentsCreated() {}
 
-    // Called when the WebUI state changes in the glic WebUI.
-    // If the glic WebUI is destroyed, the webUI state is returned to
-    // kUninitialized.
-    virtual void WebUiStateChanged(mojom::WebUiState state) {}
-
-    // Called when the client failed to become usable. Unlike
-    // WebUiStateChanged() this describes the cause rather than the panel.
+    // Called when the client failed to become usable, describing the cause.
     virtual void ClientLoadErrorOccurred(const ClientLoadError& error) {}
 
     // Called when the client load state changes.
@@ -313,11 +311,6 @@ class Host : public GlicSharingManagerProvider {
     return instance_delegate().instance_metrics();
   }
 
-  GlicInstanceMetricsBackwardsCompatibility&
-  instance_metrics_backwards_compatibility() {
-    return instance_delegate().instance_metrics_backwards_compatibility();
-  }
-
   InstanceId GetInstanceId() const;
 
   void OnGuestWebClientCleared(bool had_web_client);
@@ -344,14 +337,11 @@ class Host : public GlicSharingManagerProvider {
   // Returns the guest main frame. May be null and may change over time.
   content::RenderFrameHost* GetGuestMainFrame() const;
 
-  GlicWebClientManager* GetWebClientManagerForTesting();
+  GlicGuestContentsManager* GetGuestContentsManagerForTesting();
 
   // TODO(b/409332639): Hide direct access to the web client.
   // TODO(harringtond): Rename to GetWebClient() if we can't remove this.
   GlicWebClientAccess* GetPrimaryWebClient() const;
-
-  void CreateWebClient(
-      mojo::PendingReceiver<glic::mojom::WebClientHandler> web_client_receiver);
 
   void ManualResizeChanged(bool resizing);
 
@@ -388,12 +378,6 @@ class Host : public GlicSharingManagerProvider {
   void AddObserver(Observer* observer);
   void RemoveObserver(Observer* observer);
 
-  // Returns the current WebUI state, or kUninitialized if there is no active
-  // glic WebUI.
-  const mojom::WebUiState& GetPrimaryWebUiState() const {
-    return primary_webui_state_;
-  }
-
   // The load state of the glic client. `kReady` if and only if
   // `web_client_state()` is `kResponsive` or `kUnresponsive`.
   ClientLoadState client_load_state() const { return client_load_state_; }
@@ -424,13 +408,14 @@ class Host : public GlicSharingManagerProvider {
   void ClearClientLoadFailed();
 
   void NotifyInstanceActivationChanged(bool is_active);
-  void OnActuatingChanged(bool actuating);
-  void OnAwaitingResponseChanged(bool awaiting_response);
-  void OnTaskTabsVisibilityChanged(bool has_visible_tab);
 
   // Notifies observers that the user directly interacted with the Glic panel
   // (guest WebContents, overlay WebUI, or native loading placeholder).
   void OnPanelUserInteraction();
+
+  // Called by the embedder when the size of the panel changes, including while
+  // the native loading placeholder is showing.
+  void OnPanelSizeChanged();
 
   // Informs the web client that additional context is available.
   void NotifyAdditionalContext(mojom::AdditionalContextPtr context);
@@ -439,6 +424,20 @@ class Host : public GlicSharingManagerProvider {
   // product or context eligibility checks.
   void NotifyDataTransferActionsBlocked(
       mojom::DataTransferActionsBlockedNoticePtr notice);
+
+  // If a pending unsent PanelWillOpen from the same `invocation_source`
+  // already carries a non-empty turn ID (i.e. the panel is open while the web
+  // client is still cold-loading), replaces it with `turn_id` and returns
+  // true. Otherwise returns false so the caller can deliver `turn_id` via
+  // InvokeOptions::navigate_to_turn instead.
+  bool TryCoalescePendingPanelOpenTurnId(
+      mojom::InvocationSource invocation_source,
+      const std::string& turn_id);
+
+  // Returns the non-empty turn ID from a pending unsent PanelWillOpen for
+  // `invocation_source` when no primary web client is attached.
+  std::optional<std::string> GetPendingPanelOpenTurnId(
+      mojom::InvocationSource invocation_source) const;
 
   // Returns the RenderProcessHost for the WebClient, or nullptr if none.
   content::RenderProcessHost* GetWebClientRenderProcessHost() const;
@@ -512,7 +511,7 @@ class Host : public GlicSharingManagerProvider {
   };
 
  private:
-  friend class GlicWebClientManager;
+  friend class GlicWebClientConnection;
 
   void UnsetWebClient();
   void InvokeInternal(mojom::InvokeOptionsPtr options,
@@ -528,8 +527,8 @@ class Host : public GlicSharingManagerProvider {
 
   void PanelWillOpenComplete(GlicWebClientAccess* client,
                              mojom::OpenPanelInfoPtr open_info);
-  GlicWebClientManager* web_client_manager();
-  const GlicWebClientManager* web_client_manager() const;
+  GlicGuestContentsManager* guest_contents_manager();
+  const GlicGuestContentsManager* guest_contents_manager() const;
   content::Visibility GetExpectedVisibility() const;
   void UpdateVisibility();
 
@@ -566,7 +565,6 @@ class Host : public GlicSharingManagerProvider {
   std::optional<PanelWillOpenOptions> pending_panel_open_options_;
   base::flat_map<mojom::AdditionalContextSource, mojom::AdditionalContextPtr>
       pending_additional_contexts_;
-  mojom::WebUiState primary_webui_state_ = mojom::WebUiState::kUninitialized;
   // Whether the current client load has failed; set by `SetClientLoadFailed()`
   // and cleared by `ClearClientLoadFailed()`.
   bool client_load_failed_ = false;

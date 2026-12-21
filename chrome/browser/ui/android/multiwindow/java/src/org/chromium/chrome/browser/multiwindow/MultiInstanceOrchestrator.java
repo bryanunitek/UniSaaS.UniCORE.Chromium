@@ -42,6 +42,26 @@ public interface MultiInstanceOrchestrator {
     void onForegroundBrowserProcessInitialized();
 
     /**
+     * Returns whether any unloaded Chrome tabbed task in Android Recents may still hold incognito
+     * tabs. Complements IncognitoTabHostRegistry, which only knows about loaded tasks.
+     *
+     * <p>A tabbed task is unloaded if either:
+     *
+     * <ul>
+     *   <li>It has no live ChromeTabbedActivity, e.g. it was reclaimed in the background or not yet
+     *       restored after a restart.
+     *   <li>Its live ChromeTabbedActivity has not finished restoring tab state, so its
+     *       IncognitoTabHost may not yet report persisted incognito tabs. Such a task counts even
+     *       if it is not yet listed in Recents.
+     * </ul>
+     *
+     * <p>Tasks whose last ChromeTabbedActivity already finished in this process are ignored, even
+     * if they linger in Recents. Returns {@code true} (fails safe) when persisted window state is
+     * unavailable.
+     */
+    boolean mayHaveUnloadedIncognitoTabs();
+
+    /**
      * Creates a new ChromeTabbedActivity instance.
      *
      * @param sourceActivity The activity used to launch the intent.
@@ -60,6 +80,26 @@ public interface MultiInstanceOrchestrator {
             @Nullable Bundle additionalIntentExtras,
             @Nullable Bundle startActivityOptions,
             @NewWindowAppSource int source);
+
+    /**
+     * Focuses the most recently accessed live {@code ChromeTabbedActivity} matching {@code
+     * profile}, or creates a new window for {@code profile} if none is currently open.
+     *
+     * <p>{@code profile} must be a regular (non-off-the-record) {@link Profile}. If incognito
+     * windows are forced by policy for {@code profile}, its primary off-the-record profile is
+     * targeted instead; otherwise incognito windows are ignored. When multi-profile or
+     * multi-instance API 31+ support is disabled, this delegates directly to {@link
+     * #createNewWindow}.
+     *
+     * @param sourceActivity The activity initiating the request.
+     * @param profile The target regular {@link Profile}. Must not be off-the-record.
+     * @param source The new window creation source used for metrics if a new window is created.
+     * @return {@code true} if an existing window was matched (and moved to the front if in a
+     *     different task than {@code sourceActivity}) or a new window was successfully created,
+     *     {@code false} otherwise.
+     */
+    boolean focusExistingWindowOrCreateNewForProfile(
+            Activity sourceActivity, Profile profile, @NewWindowAppSource int source);
 
     /**
      * Creates a new ChromeTabbedActivity instance from an existing {@link WebContents}.

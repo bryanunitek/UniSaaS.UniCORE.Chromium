@@ -4,6 +4,8 @@
 
 #import "ios/chrome/browser/intelligence/proto_wrappers/annotated_page_content_extraction_utils.h"
 
+#import <CoreGraphics/CoreGraphics.h>
+
 #import <limits>
 #import <utility>
 
@@ -364,6 +366,8 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   ResolveCrossSiteFrameContent(
       grafter, registrar, /*include_same_site_only=*/true, &apc,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  // Releases any record so no `raw_ptr` into `apc` outlives it.
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
   // Same-origin placeholder should not be redacted.
   EXPECT_TRUE(same_origin_placeholder->content_attributes()
@@ -429,10 +433,12 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   optimization_guide::proto::AnnotatedPageContent apc;
   apc.mutable_main_frame_data()->set_url("https://example.com");
 
+  // A visible box lets the placeholder be listed in `screenshot_info`.
   optimization_guide::proto::ContentNode* cross_site_placeholder =
-      apc.mutable_root_node()->add_children_nodes();
-  cross_site_placeholder->mutable_content_attributes()->set_attribute_type(
-      optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME);
+      AddChildWithGeometry(apc.mutable_root_node(),
+                           optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME,
+                           /*outer=*/gfx::Rect(0, 0, 100, 50),
+                           /*visible=*/gfx::Rect(0, 0, 100, 50));
   auto* cross_site_frame_data =
       cross_site_placeholder->mutable_content_attributes()
           ->mutable_iframe_data()
@@ -449,6 +455,8 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   ResolveCrossSiteFrameContent(
       grafter, registrar, /*include_same_site_only=*/false, &apc,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  TranslateIframeNodeGeometries(&apc);
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
   // Cross-site placeholder should NOT be redacted when same-site gating is off.
   ASSERT_TRUE(cross_site_placeholder->content_attributes()
@@ -461,7 +469,12 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
       cross_site_placeholder->content_attributes().iframe_data().frame_data();
   EXPECT_FALSE(frame_data.has_url());
   EXPECT_FALSE(frame_data.has_security_origin());
-  EXPECT_FALSE(apc.gemini_in_chrome_page_metadata().has_screenshot_info());
+  // The iframe is listed without the stale DOM `url` or `security_origin`.
+  const optimization_guide::proto::ScreenshotInfo& screenshot_info =
+      apc.gemini_in_chrome_page_metadata().screenshot_info();
+  ASSERT_EQ(screenshot_info.iframe_info_size(), 1);
+  EXPECT_FALSE(screenshot_info.iframe_info(0).has_url());
+  EXPECT_FALSE(screenshot_info.iframe_info(0).has_security_origin());
 }
 
 // Tests that when `include_same_site_only` is false, an unresolved placeholder
@@ -487,10 +500,11 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   optimization_guide::proto::AnnotatedPageContent apc;
   apc.mutable_main_frame_data()->set_url("https://example.com");
 
-  optimization_guide::proto::ContentNode* placeholder =
-      apc.mutable_root_node()->add_children_nodes();
-  placeholder->mutable_content_attributes()->set_attribute_type(
-      optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME);
+  // A visible box lets the placeholder be listed in `screenshot_info`.
+  optimization_guide::proto::ContentNode* placeholder = AddChildWithGeometry(
+      apc.mutable_root_node(),
+      optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME,
+      /*outer=*/gfx::Rect(0, 0, 100, 50), /*visible=*/gfx::Rect(0, 0, 100, 50));
   auto* placeholder_frame_data = placeholder->mutable_content_attributes()
                                      ->mutable_iframe_data()
                                      ->mutable_frame_data();
@@ -503,6 +517,8 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   ResolveCrossSiteFrameContent(
       grafter, registrar, /*include_same_site_only=*/false, &apc,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  TranslateIframeNodeGeometries(&apc);
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
   const optimization_guide::proto::IframeData& iframe_data =
       placeholder->content_attributes().iframe_data();
@@ -513,7 +529,14 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
   EXPECT_FALSE(iframe_data.frame_data().security_origin().opaque());
   EXPECT_EQ(iframe_data.frame_data().security_origin().value(),
             "https://different-domain.com");
-  EXPECT_FALSE(apc.gemini_in_chrome_page_metadata().has_screenshot_info());
+  // The iframe is listed with the committed `url` and `security_origin`.
+  const optimization_guide::proto::ScreenshotInfo& screenshot_info =
+      apc.gemini_in_chrome_page_metadata().screenshot_info();
+  ASSERT_EQ(screenshot_info.iframe_info_size(), 1);
+  EXPECT_EQ(screenshot_info.iframe_info(0).url(),
+            "https://different-domain.com/navigated");
+  EXPECT_EQ(screenshot_info.iframe_info(0).security_origin().value(),
+            "https://different-domain.com");
 }
 
 // Tests that `PopulateAPCNodeFromContentTree` registers a remote iframe
@@ -795,6 +818,8 @@ TEST_F(
   ResolveCrossSiteFrameContent(
       grafter, registrar, /*include_same_site_only=*/true, &apc,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  TranslateIframeNodeGeometries(&apc);
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
   EXPECT_EQ(apc.root_node().children_nodes_size(), 0);
   EXPECT_FALSE(apc.has_gemini_in_chrome_page_metadata());
@@ -892,10 +917,11 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest, ModalDialogPopulated) {
             optimization_guide::proto::CONTENT_ATTRIBUTE_DIALOG_MODAL);
 }
 
-// Test that ResolveCrossSiteFrameContent populates
-// gemini_in_chrome_page_metadata.screenshot_info (screenshot_size and
-// iframe_info with root-relative bounding boxes, URLs, and security origins)
-// before redacting cross-site iframe nodes in the APC tree.
+// Tests that `ResolveCrossSiteFrameContent` records cross-site iframes before
+// redacting them in the APC tree, so that
+// `FrameGrafter::PopulateScreenshotInfo` populates
+// `gemini_in_chrome_page_metadata.screenshot_info` (`screenshot_size` and
+// `iframe_info` with root-relative bounding boxes, URLs, and security origins).
 TEST_F(AnnotatedPageContentExtractionUtilsTest,
        ResolveCrossSiteFrameContentPopulatesScreenshotIframeInfo) {
   optimization_guide::proto::AnnotatedPageContent apc;
@@ -984,6 +1010,8 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
       grafter, registrar,
       /*include_same_site_only=*/true, &apc,
       web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  TranslateIframeNodeGeometries(&apc);
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
   // 1. The cross-site iframe node in `root_node` must be redacted with
   // REASON_CROSS_SITE and have its `frame_data` stripped.
@@ -1161,6 +1189,8 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
         grafter, registrar,
         /*include_same_site_only=*/true, &apc,
         web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+    TranslateIframeNodeGeometries(&apc);
+    grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
 
     ASSERT_EQ(apc.root_node().children_nodes_size(), 1);
     const auto& iframe_node = apc.root_node().children_nodes(0);
@@ -1403,6 +1433,219 @@ TEST_F(AnnotatedPageContentExtractionUtilsTest,
             gfx::Rect(38, 312, 120, 40));
   EXPECT_EQ(ToGfxRect(cross_origin_child_geometry.visible_bounding_box()),
             gfx::Rect(38, 312, 120, 40));
+}
+
+// Tests that `FrameGrafter` reads the translated geometry of a partially
+// scrolled same-site iframe for both the `iframe_info` of nested cross-site
+// placeholders and the redaction boxes of nested password fields. The boxes use
+// the iframe's outer box origin once, are clipped to the iframe's visible area,
+// and are dropped when fully clipped.
+TEST_F(AnnotatedPageContentExtractionUtilsTest,
+       TranslatedNestedIframeGeometryFeedsScreenshotInfoAndRedactionBoxes) {
+  constexpr char kIframeAToken[] = "00112233445566778899aabbccddeeff";
+  optimization_guide::proto::AnnotatedPageContent apc;
+  apc.mutable_main_frame_data()->set_url("https://example.com/main");
+  apc.mutable_viewport_geometry()->set_width(400);
+  apc.mutable_viewport_geometry()->set_height(800);
+  FrameGrafter grafter;
+
+  // Same-site iframe A, scrolled 100px above the top of the viewport.
+  base::Value root_json = base::test::ParseJson(R"(
+    {
+      "contentAttributes": {
+        "attributeType": 1,
+        "geometry": {
+          "outerBoundingBox": {"x": 0, "y": 0, "width": 400, "height": 800},
+          "visibleBoundingBox": {"x": 0, "y": 0, "width": 400, "height": 800}
+        }
+      },
+      "childrenNodes": [
+        {
+          "contentAttributes": {
+            "attributeType": 3,
+            "geometry": {
+              "outerBoundingBox": {
+                "x": 30, "y": -100, "width": 300, "height": 300
+              },
+              "visibleBoundingBox": {
+                "x": 30, "y": 0, "width": 300, "height": 200
+              }
+            },
+            "iframeData": {
+              "remoteFrameToken": {
+                "value": "00112233445566778899aabbccddeeff"
+              },
+              "content": {"localFrameData": {}}
+            }
+          }
+        }
+      ]
+    }
+  )");
+  ASSERT_TRUE(root_json.is_dict());
+  PopulateAPCNodeFromContentTree(
+      root_json.GetDict(), url::Origin::Create(GURL("https://example.com")),
+      grafter, /*autofill_context=*/nullptr, apc.mutable_root_node(),
+      base::NullCallback());
+
+  // A's content holds unresolved cross-site placeholders B, C and D, then
+  // password fields, all in A-local coordinates. C and the second password
+  // field straddle A's visible top edge; D and the third password field are
+  // fully scrolled out.
+  auto local_token_a =
+      autofill::LocalFrameToken(base::UnguessableToken::Create());
+  FrameGrafter::FrameContent* content_a = grafter.DeclareContent(local_token_a);
+  ASSERT_TRUE(content_a);
+  base::Value content_a_json = base::test::ParseJson(R"(
+    {
+      "contentAttributes": {
+        "attributeType": 1,
+        "geometry": {
+          "outerBoundingBox": {"x": 0, "y": 0, "width": 300, "height": 300},
+          "visibleBoundingBox": {"x": 0, "y": 0, "width": 300, "height": 300}
+        }
+      },
+      "childrenNodes": [
+        {
+          "contentAttributes": {
+            "attributeType": 3,
+            "geometry": {
+              "outerBoundingBox": {
+                "x": 20, "y": 150, "width": 100, "height": 80
+              },
+              "visibleBoundingBox": {
+                "x": 20, "y": 150, "width": 100, "height": 80
+              }
+            },
+            "iframeData": {
+              "remoteFrameToken": {
+                "value": "ffeeddccbbaa99887766554433221100"
+              },
+              "content": {"localFrameData": {}}
+            }
+          }
+        },
+        {
+          "contentAttributes": {
+            "attributeType": 3,
+            "geometry": {
+              "outerBoundingBox": {
+                "x": 150, "y": 60, "width": 100, "height": 80
+              },
+              "visibleBoundingBox": {
+                "x": 150, "y": 60, "width": 100, "height": 80
+              }
+            },
+            "iframeData": {
+              "remoteFrameToken": {
+                "value": "0123456789abcdef0123456789abcdef"
+              },
+              "content": {"localFrameData": {}}
+            }
+          }
+        },
+        {
+          "contentAttributes": {
+            "attributeType": 3,
+            "geometry": {
+              "outerBoundingBox": {
+                "x": 150, "y": 10, "width": 100, "height": 60
+              },
+              "visibleBoundingBox": {
+                "x": 150, "y": 10, "width": 100, "height": 60
+              }
+            },
+            "iframeData": {
+              "remoteFrameToken": {
+                "value": "aabbccddeeff00112233445566778899"
+              },
+              "content": {"localFrameData": {}}
+            }
+          }
+        }
+      ]
+    }
+  )");
+  ASSERT_TRUE(content_a_json.is_dict());
+  PopulateAPCNodeFromContentTree(
+      content_a_json.GetDict(),
+      url::Origin::Create(GURL("https://sub.example.com")), grafter,
+      /*autofill_context=*/nullptr, &content_a->content, base::NullCallback());
+  AddChildWithGeometry(
+      &content_a->content,
+      optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL,
+      /*outer=*/gfx::Rect(10, 120, 40, 20),
+      /*visible=*/gfx::Rect(10, 120, 40, 20))
+      ->mutable_content_attributes()
+      ->mutable_form_control_data()
+      ->set_redaction_decision(
+          optimization_guide::proto::
+              REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD);
+  AddChildWithGeometry(
+      &content_a->content,
+      optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL,
+      /*outer=*/gfx::Rect(100, 90, 40, 20),
+      /*visible=*/gfx::Rect(100, 90, 40, 20))
+      ->mutable_content_attributes()
+      ->mutable_form_control_data()
+      ->set_redaction_decision(
+          optimization_guide::proto::
+              REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD);
+  AddChildWithGeometry(
+      &content_a->content,
+      optimization_guide::proto::CONTENT_ATTRIBUTE_FORM_CONTROL,
+      /*outer=*/gfx::Rect(100, 20, 40, 20),
+      /*visible=*/gfx::Rect(100, 20, 40, 20))
+      ->mutable_content_attributes()
+      ->mutable_form_control_data()
+      ->set_redaction_decision(
+          optimization_guide::proto::
+              REDACTION_DECISION_REDACTED_HAS_BEEN_PASSWORD);
+
+  web::FakeWebState web_state;
+  web_state.SetWebFramesManager(web::ContentWorld::kPageContentWorld,
+                                std::make_unique<web::FakeWebFramesManager>());
+  web_state.SetWebFramesManager(web::ContentWorld::kIsolatedWorld,
+                                std::make_unique<web::FakeWebFramesManager>());
+  autofill::ChildFrameRegistrar::CreateForWebState(&web_state);
+  autofill::ChildFrameRegistrar* registrar =
+      autofill::ChildFrameRegistrar::FromWebState(&web_state);
+  std::optional<autofill::RemoteFrameToken> remote_token_a =
+      DeserializeFrameIdAsRemoteFrameToken(kIframeAToken);
+  ASSERT_TRUE(remote_token_a.has_value());
+  registrar->RegisterMapping(*remote_token_a, local_token_a);
+
+  ResolveCrossSiteFrameContent(
+      grafter, registrar, /*include_same_site_only=*/true, &apc,
+      web_state.GetWebFramesManager(web::ContentWorld::kPageContentWorld));
+  TranslateIframeNodeGeometries(&apc);
+  grafter.PopulateScreenshotInfo(&apc, /*all_frames=*/true);
+  grafter.set_has_sensitive_fields_to_redact(true);
+  grafter.CollectFormControlRedactionBoxesFromTree(apc.root_node());
+
+  // A is listed first. B and C are offset by A's outer box origin (30, -100).
+  // B stays inside A's visible area (30, 0, 300, 200); C at (180, -40) is
+  // clipped to it. D at (180, -90, 100, 60) is fully clipped, so it has no
+  // entry.
+  const optimization_guide::proto::ScreenshotInfo& screenshot_info =
+      apc.gemini_in_chrome_page_metadata().screenshot_info();
+  ASSERT_EQ(screenshot_info.iframe_info_size(), 3);
+  EXPECT_EQ(ToGfxRect(screenshot_info.iframe_info(0).bounding_box()),
+            gfx::Rect(30, 0, 300, 200));
+  EXPECT_EQ(ToGfxRect(screenshot_info.iframe_info(1).bounding_box()),
+            gfx::Rect(50, 50, 100, 80));
+  EXPECT_EQ(ToGfxRect(screenshot_info.iframe_info(2).bounding_box()),
+            gfx::Rect(180, 0, 100, 40));
+
+  // The second field at (130, -10) is clipped; the third field at (130, -80)
+  // is fully clipped, so it has no redaction box.
+  const std::vector<RedactionBoxEntry>& boxes =
+      grafter.universal_bounding_boxes_for_redaction();
+  ASSERT_EQ(boxes.size(), 2u);
+  EXPECT_TRUE(
+      CGRectEqualToRect(boxes[0].visible_box, CGRectMake(40, 20, 40, 20)));
+  EXPECT_TRUE(
+      CGRectEqualToRect(boxes[1].visible_box, CGRectMake(130, 0, 40, 10)));
 }
 
 // Test that `TranslateIframeNodeGeometries` positions the content of an iframe

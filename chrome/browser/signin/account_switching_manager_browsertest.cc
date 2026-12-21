@@ -14,6 +14,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
@@ -43,11 +44,13 @@
 #include "components/sync/base/data_type.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/network_connection_change_simulator.h"
 #include "content/public/test/test_utils.h"
 #include "content/public/test/url_loader_interceptor.h"
 #include "google_apis/gaia/gaia_constants.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "google_apis/gaia/gaia_urls.h"
+#include "net/base/network_change_notifier.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -184,6 +187,20 @@ class AccountSwitchingManagerBrowserTest : public InProcessBrowserTest {
     }
   }
 
+  void SetUpOnMainThread() override {
+    InProcessBrowserTest::SetUpOnMainThread();
+    if (!std::string_view(
+             testing::UnitTest::GetInstance()->current_test_info()->name())
+             .starts_with("PRE_")) {
+      // Simulate an online connection so
+      // `WaitForNetworkCallbackHelperChrome::DelayNetworkCall()` does not park
+      // `AccountPreviewDataServiceImpl`'s intercepted fetches in
+      // network-isolated test environments.
+      content::NetworkConnectionChangeSimulator().SetConnectionType(
+          net::NetworkChangeNotifier::CONNECTION_ETHERNET);
+    }
+  }
+
   void TearDownOnMainThread() override {
     url_loader_interceptor_.reset();
     InProcessBrowserTest::TearDownOnMainThread();
@@ -225,6 +242,9 @@ class AccountSwitchingManagerBrowserTest : public InProcessBrowserTest {
     return secondary;
   }
 
+ protected:
+  base::HistogramTester histogram_tester_;
+
  private:
   base::test::ScopedFeatureList feature_list_;
   std::unique_ptr<content::URLLoaderInterceptor> url_loader_interceptor_;
@@ -240,8 +260,12 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerBrowserTest,
   // Wait for the cold-startup bubble before calling `GetForProfile()` to verify
   // `AccountSwitchingManager` was instantiated automatically with the profile.
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return SigninViewController::From(browser())->ShowsOrHasPendingBubble();
+    return SigninViewController::From(browser())->ShowsOrHasPendingBubble() &&
+           histogram_tester_.GetBucketCount(
+               "Signin.AccountSwitchingPromo.ShownCount", 1) == 1;
   }));
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.AccountSwitchingPromo.ShownCount", 1, 1);
 
   AccountSwitchingManager* manager = GetAccountSwitchingManager();
   ASSERT_NE(manager, nullptr);
@@ -253,6 +277,9 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerBrowserTest,
   SigninViewController::From(browser())->CloseBubbleSignin();
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return !manager->IsPromoActiveForTesting(); }));
+  histogram_tester_.ExpectUniqueSample("Signin.AccountSwitchingPromo.Result",
+                                       AccountSwitchingPromoResult::kIgnored,
+                                       1);
 
   CreateBrowser(browser()->GetProfile());
   content::RunAllTasksUntilIdle();
@@ -328,6 +355,9 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerCompetingUiBrowserTest,
   EXPECT_TRUE(manager->HasCompletedStartupEvaluationForTesting());
   EXPECT_TRUE(manager->CanShowPromoForTesting());
   EXPECT_FALSE(manager->IsPromoActiveForTesting());
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.AccountSwitchingPromo.Result",
+      AccountSwitchingPromoResult::kNotDisplayedCompetingUi, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerCompetingUiBrowserTest,
@@ -351,6 +381,9 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerCompetingUiBrowserTest,
   EXPECT_TRUE(manager->HasCompletedStartupEvaluationForTesting());
   EXPECT_TRUE(manager->CanShowPromoForTesting());
   EXPECT_FALSE(manager->IsPromoActiveForTesting());
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.AccountSwitchingPromo.Result",
+      AccountSwitchingPromoResult::kNotDisplayedCompetingUi, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerCompetingUiBrowserTest,
@@ -377,6 +410,9 @@ IN_PROC_BROWSER_TEST_F(AccountSwitchingManagerCompetingUiBrowserTest,
   EXPECT_TRUE(manager->HasCompletedStartupEvaluationForTesting());
   EXPECT_TRUE(manager->CanShowPromoForTesting());
   EXPECT_FALSE(manager->IsPromoActiveForTesting());
+  histogram_tester_.ExpectUniqueSample(
+      "Signin.AccountSwitchingPromo.Result",
+      AccountSwitchingPromoResult::kNotDisplayedCompetingUi, 1);
 }
 
 }  // namespace

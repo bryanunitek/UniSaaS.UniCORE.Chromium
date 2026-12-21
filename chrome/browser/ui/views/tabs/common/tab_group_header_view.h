@@ -21,6 +21,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/models/image_model.h"
 #include "ui/views/context_menu_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/flex_layout_view.h"
@@ -135,6 +136,7 @@ class TabGroupHeaderView : public views::FlexLayoutView,
 
   tab_groups::TabGroupId group() const;
   bool IsGroupFocused() const;
+  bool HasAgentIcon() const;
 
   bool is_collapsed_for_testing() const {
     return tab_group_visual_data_.is_collapsed();
@@ -142,9 +144,6 @@ class TabGroupHeaderView : public views::FlexLayoutView,
 
   views::LabelButton* editor_bubble_button() { return editor_bubble_button_; }
   views::ImageView* collapse_icon_for_testing() { return collapse_icon_; }
-  views::ImageView* attention_indicator_for_testing() {
-    return attention_indicator_;
-  }
   views::ImageView* sync_icon_for_testing() { return sync_icon_; }
   views::Label* title_label_for_testing() { return group_header_label_; }
   TabGroupEditorBubbleTracker* editor_bubble_tracker_for_testing() {
@@ -159,7 +158,7 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   void ShowEditorBubble();
   void UpdateAccessibleName();
   void UpdateIsCollapsed();
-  void UpdateAttentionState(bool needs_attention);
+  void UpdateLeadingIconLayout();
 
   gfx::Insets ApplyTitleVisualCenteringOffset(gfx::Insets insets) const;
   gfx::Insets GetTargetHeaderInsets() const;
@@ -176,17 +175,12 @@ class TabGroupHeaderView : public views::FlexLayoutView,
   const raw_ref<Delegate> delegate_;
   const TabStripOrientation orientation_;
   tab_groups::TabGroupVisualData tab_group_visual_data_;
-  bool needs_attention_ = false;
-  bool is_shared_ = false;
+  ui::ImageModel agent_icon_;
   TabGroupFocusAnimationState focus_animation_state_;
 
-  // The sync icon that is displayed in the tab group header of saved groups in
-  // the tabstrip.
+  // The leading icon displayed in the tab group header for agent-owned groups.
   const raw_ptr<views::ImageView> sync_icon_ = nullptr;
   const raw_ptr<views::Label> group_header_label_ = nullptr;
-  // The circle indicator rendered after the title when a tab group needs
-  // attention.
-  const raw_ptr<views::ImageView> attention_indicator_ = nullptr;
   const raw_ptr<views::LabelButton> editor_bubble_button_ = nullptr;
   const raw_ptr<views::ImageView> collapse_icon_ = nullptr;
 

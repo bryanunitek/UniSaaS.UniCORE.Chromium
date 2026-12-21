@@ -41,13 +41,13 @@
 #import "components/webui/chrome_urls/pref_names.h"
 #import "components/webui/flags/pref_service_flags_storage.h"
 #import "ios/chrome/app/variations_app_state_agent.h"
+#import "ios/chrome/browser/default_browser/default_status/model/default_browser_api_manager.h"
 #import "ios/chrome/browser/download/model/auto_deletion/auto_deletion_service.h"
 #import "ios/chrome/browser/incognito_reauth/ui_bundled/incognito_reauth_scene_agent.h"
 #import "ios/chrome/browser/memory/model/memory_debugger_manager.h"
 #import "ios/chrome/browser/metrics/model/ios_chrome_metrics_service_client.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_prefs.h"
 #import "ios/chrome/browser/policy/model/policy_util.h"
-#import "ios/chrome/browser/push_notification/model/push_notification_prefs.h"
 #import "ios/chrome/browser/push_notification/model/push_notification_service.h"
 #import "ios/chrome/browser/safety_check/model/ios_chrome_safety_check_manager.h"
 #import "ios/chrome/browser/safety_check/model/ios_chrome_safety_check_manager_constants.h"
@@ -57,10 +57,6 @@
 #import "ios/chrome/browser/tips_notifications/model/tips_notification_client.h"
 #import "ios/chrome/browser/upgrade/model/upgrade_constants.h"
 #import "ios/chrome/common/app_group/app_group_constants.h"
-
-#if !BUILDFLAG(IS_IOS_MACCATALYST)
-#import "ios/chrome/browser/default_browser/default_status/model/default_browser_api_manager.h"
-#endif  // !BUILDFLAG(IS_IOS_MACCATALYST)
 
 namespace {
 
@@ -124,6 +120,24 @@ constexpr auto kDeprecatedPreferences = std::to_array<DeprecatedPreference>({
         .kind = PreferenceKind::kUint64,
         .name = "private_metrics.puma.client_id.rc",
     },
+
+    // Deprecated 12/2026.
+    {
+        .kind = PreferenceKind::kTime,
+        .name = "ios.sendtab.last_opened_timestamp",
+    },
+    {
+        .kind = PreferenceKind::kList,
+        .name = "overflow_menu.new_destinations",
+    },
+    {
+        .kind = PreferenceKind::kInteger,
+        .name = "set_up_list.safari_import_item.state",
+    },
+    {
+        .kind = PreferenceKind::kInteger,
+        .name = "set_up_list.background_customization_item.state",
+    },
 });
 
 }  // namespace
@@ -163,12 +177,8 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   PushNotificationService::RegisterLocalStatePrefs(registry);
   TipsNotificationClient::RegisterLocalStatePrefs(registry);
   auto_deletion::AutoDeletionService::RegisterLocalStatePrefs(registry);
-  push_notification_prefs::RegisterLocalStatePrefs(registry);
   feature_engagement::RegisterLocalStatePrefs(registry);
-
-#if !BUILDFLAG(IS_IOS_MACCATALYST)
   DefaultBrowserAPIManager::RegisterLocalStatePrefs(registry);
-#endif  // !BUILDFLAG(IS_IOS_MACCATALYST)
 
   // Preferences related to the profile manager.
   registry->RegisterStringPref(prefs::kLastUsedProfile, std::string());
@@ -193,8 +203,6 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
                                    PrefRegistry::LOSSY_PREF);
   registry->RegisterTimePref(enterprise_idle::prefs::kLastActiveTimestamp,
                              base::Time(), PrefRegistry::LOSSY_PREF);
-  registry->RegisterListPref(prefs::kOverflowMenuNewDestinations,
-                             PrefRegistry::LOSSY_PREF);
   registry->RegisterListPref(prefs::kOverflowMenuDestinationsOrder);
   registry->RegisterListPref(prefs::kOverflowMenuHiddenDestinations);
   registry->RegisterDictionaryPref(prefs::kOverflowMenuDestinationBadgeData);
@@ -237,6 +245,9 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
                              base::Time());
 
   registry->RegisterTimePref(prefs::kIosDefaultBrowserBlueDotPromoFirstDisplay,
+                             base::Time());
+
+  registry->RegisterTimePref(prefs::kIosDefaultBrowserFREPromoShownTime,
                              base::Time());
 
   registry->RegisterIntegerPref(prefs::kIosDefaultBrowserPromoLastAction, -1);
@@ -382,4 +393,14 @@ void MigrateObsoleteUserDefault() {
 
   // Added 12/2026.
   [defaults removeObjectForKey:@"FullscreenSigninPromoManagerMigrationDone"];
+  NSUserDefaults* common_defaults = app_group::GetCommonGroupUserDefaults();
+  NSMutableDictionary* capabilities = [[common_defaults
+      dictionaryForKey:app_group::kChromeCapabilitiesPreference] mutableCopy];
+  NSString* const kObsoleteShareDefaultBrowserStatusKey =
+      @"SupportShareDefaultBrowserStatus";
+  if (capabilities[kObsoleteShareDefaultBrowserStatusKey]) {
+    [capabilities removeObjectForKey:kObsoleteShareDefaultBrowserStatusKey];
+    [common_defaults setObject:capabilities
+                        forKey:app_group::kChromeCapabilitiesPreference];
+  }
 }

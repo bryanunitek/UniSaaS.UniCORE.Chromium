@@ -18,7 +18,7 @@
 #include "third_party/blink/public/platform/scheduler/web_thread_scheduler.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace content {
@@ -40,6 +40,7 @@ InProcessRendererThread::~InProcessRendererThread() {
 
 void InProcessRendererThread::CleanUp() {
   render_process_.reset();
+  memory_consumer_registry_.reset();
 
   // It's a little lame to manually set this flag.  But the single process
   // RendererThread will receive the WM_QUIT.  We don't need to assert on
@@ -86,7 +87,7 @@ void InProcessRendererThread::ThreadDelegate::BindToCurrentThread() {
   // Please note calls to AttachCurrentThreadWithName after AttachCurrentThread
   // will not change the thread name kept in Java VM.
 #if BUILDFLAG(IS_ANDROID)
-  base::android::AttachCurrentThreadWithName(outer_->thread_name());
+  jni_zero::AttachCurrentThreadWithName(outer_->thread_name());
   // Make sure we aren't somehow reinitialising the inprocess renderer thread on
   // Android. Temporary CHECK() to debug http://crbug.com/514141
   CHECK(!outer_->render_process_);
@@ -100,6 +101,11 @@ void InProcessRendererThread::ThreadDelegate::BindToCurrentThread() {
   // Make sure the contract of Thread::Delegate::BindToCurrentThread() is
   // fulfilled.
   DCHECK(base::CurrentThread::IsSet());
+
+  // Allows MemoryConsumers that live on this thread to register synchronously,
+  // like they would on the main thread of a renderer process. Must be created
+  // after the task runner of this thread is set.
+  outer_->memory_consumer_registry_.emplace();
 
   outer_->render_process_ = RenderProcessImpl::Create();
   // RenderThreadImpl doesn't currently support a proper shutdown sequence

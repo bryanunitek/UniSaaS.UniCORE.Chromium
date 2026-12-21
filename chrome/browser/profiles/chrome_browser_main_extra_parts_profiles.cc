@@ -51,7 +51,8 @@
 #include "chrome/browser/bluetooth/bluetooth_chooser_context_factory.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/breadcrumbs/breadcrumb_manager_keyed_service_factory.h"
-#include "chrome/browser/browser_actuator/browser_actuator_service_factory.h"
+#include "chrome/browser/browser_actuator/agent_browser_service_factory.h"
+#include "chrome/browser/browser_actuator/browser_actuator_log_service_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browsing_data/browsing_data_history_observer_service.h"
 #include "chrome/browser/browsing_data/chrome_browsing_data_lifetime_manager_factory.h"
@@ -134,6 +135,7 @@
 #include "chrome/browser/media/router/presentation/chrome_local_presentation_manager_factory.h"
 #include "chrome/browser/media/webrtc/media_device_salt_service_factory.h"
 #include "chrome/browser/media/webrtc/webrtc_event_log_manager_keyed_service_factory.h"
+#include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_service_factory.h"
 #include "chrome/browser/metrics/profile_metrics_service_factory.h"
 #include "chrome/browser/metrics/variations/google_groups_manager_factory.h"
 #include "chrome/browser/navigation_predictor/navigation_predictor_keyed_service_factory.h"
@@ -354,7 +356,6 @@
 #include "chrome/browser/autofill/android/android_sms_otp_backend_factory.h"
 #include "chrome/browser/auxiliary_search/auxiliary_search_donation_service_factory.h"
 #include "chrome/browser/auxiliary_search/auxiliary_search_provider.h"
-#include "chrome/browser/collaboration/comments/comments_service_factory.h"
 #include "chrome/browser/commerce/merchant_viewer/merchant_viewer_data_manager_factory.h"
 #include "chrome/browser/feed/articles_list_visible_sync_service_factory.h"
 #include "chrome/browser/finds/finds_service_factory.h"
@@ -390,8 +391,8 @@
 #include "chrome/browser/download/offline_item_model_manager_factory.h"
 #include "chrome/browser/hid/hid_connection_tracker_factory.h"
 #include "chrome/browser/media/router/discovery/access_code/access_code_cast_sink_service_factory.h"
-#include "chrome/browser/metrics/critical_user_journeys/critical_user_journey_service_factory.h"
 #include "chrome/browser/metrics/desktop_session_duration/desktop_profile_session_durations_service_factory.h"
+#include "chrome/browser/page_content_sharing/page_content_sharing_service_factory.h"  // nogncheck (Desktop only)
 #include "chrome/browser/password_manager/factories/bulk_leak_check_service_factory.h"
 #include "chrome/browser/password_manager/remote_actor/remote_actor_credential_sharing_service_factory.h"
 #include "chrome/browser/payments/payment_request_display_manager_factory.h"
@@ -488,11 +489,6 @@
 #include "chrome/browser/enterprise/connectors/device_trust/device_trust_connector_service_factory.h"
 #include "chrome/browser/enterprise/connectors/device_trust/device_trust_service_factory.h"
 
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
-    BUILDFLAG(IS_WIN)
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_observer_factory.h"
-#endif
-
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/context_hub/record_replay/record_replay_side_panel_coordinator_factory.h"
 #include "chrome/browser/context_hub/record_replay/skill_recording_service_factory.h"
@@ -557,10 +553,12 @@
 #include "chrome/browser/signin/account_switching_manager_factory.h"
 #include "chrome/browser/signin/dice_response_handler_factory.h"
 #include "chrome/browser/signin/dice_web_signin_interceptor_factory.h"
+#include "chrome/browser/signin/google_web_account_alignment_service_factory.h"
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "apps/browser_context_keyed_service_factories.h"
+#include "chrome/browser/agent_provider/agent_provider_service_factory.h"
 #include "chrome/browser/apps/platform_apps/browser_context_keyed_service_factories.h"
 #include "chrome/browser/controlled_frame/controlled_frame_media_permission_cache_factory.h"
 #include "chrome/browser/sync_file_system/sync_file_system_service_factory.h"
@@ -669,6 +667,10 @@
 #include "chrome/browser/safe_browsing/tailored_security/tailored_security_service_factory.h"
 #endif
 
+#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE) && BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/safe_browsing/telemetry/android/android_telemetry_service_factory.h"
+#endif
+
 #if defined(TOOLKIT_VIEWS)
 #include "chrome/browser/bookmarks/bookmark_merged_surface_service_factory.h"
 #endif
@@ -711,6 +713,7 @@ void ChromeBrowserMainExtraPartsProfiles::
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
+  agent_provider::AgentProviderServiceFactory::GetInstance();
   apps::EnsureBrowserContextKeyedServiceFactoriesBuilt();
   chrome_apps::EnsureBrowserContextKeyedServiceFactoriesBuilt();
   chrome_extensions::EnsureBrowserContextKeyedServiceFactoriesBuilt();
@@ -865,7 +868,8 @@ void ChromeBrowserMainExtraPartsProfiles::
   DiceBoundSessionCookieServiceFactory::GetInstance();
 #endif
 #endif
-  browser_actuator::BrowserActuatorServiceFactory::GetInstance();
+  browser_actuator::AgentBrowserServiceFactory::GetInstance();
+  browser_actuator::BrowserActuatorLogServiceFactory::GetInstance();
 #if BUILDFLAG(IS_MAC)
   browser_actuator::ColocationProofServiceFactory::GetInstance();
   browser_actuator::ProfileRegistryServiceFactory::GetInstance();
@@ -920,14 +924,7 @@ void ChromeBrowserMainExtraPartsProfiles::
   chromeos::cloud_storage::OneDrivePrefObserverFactory::GetInstance();
 #endif
   collaboration::CollaborationServiceFactory::GetInstance();
-#if BUILDFLAG(IS_ANDROID)
-  collaboration::comments::CommentsServiceFactory::GetInstance();
-#endif
   collaboration::messaging::MessagingBackendServiceFactory::GetInstance();
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
-    BUILDFLAG(IS_WIN)
-  tab_groups::CollaborationMessagingObserverFactory::GetInstance();
-#endif
   commerce::ShoppingServiceFactory::GetInstance();
   ConsentAuditorFactory::GetInstance();
   ContextHubServiceFactory::GetInstance();
@@ -947,9 +944,7 @@ void ChromeBrowserMainExtraPartsProfiles::
   controlled_frame::ControlledFrameMediaPermissionCacheFactory::GetInstance();
 #endif
   CookieSettingsFactory::GetInstance();
-#if !BUILDFLAG(IS_ANDROID)
   metrics::CriticalUserJourneyServiceFactory::GetInstance();
-#endif  // BUILDFLAG(!IS_ANDROID)
   critical_actions::CriticalActionFactory::GetInstance();
   CrossDevicePrefTrackerFactory::GetInstance();
   DataTypeStoreServiceFactory::GetInstance();
@@ -1102,6 +1097,9 @@ void ChromeBrowserMainExtraPartsProfiles::
   GlobalErrorServiceFactory::GetInstance();
 #endif
   GoogleGroupsManagerFactory::GetInstance();
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  GoogleWebAccountAlignmentServiceFactory::GetInstance();
+#endif
   GrammaticalGenderServiceFactory::GetInstance();
   HatsServiceFactory::GetInstance();
   HeavyAdServiceFactory::GetInstance();
@@ -1272,6 +1270,9 @@ void ChromeBrowserMainExtraPartsProfiles::
   page_content_annotations::PageContentScreenshotServiceFactory::GetInstance();
   page_content_annotations::PageEmbeddingsDarkExperimentServiceFactory::
       GetInstance();
+#if !BUILDFLAG(IS_ANDROID)
+  page_content_sharing::PageContentSharingServiceFactory::GetInstance();
+#endif
   page_image_service::ImageServiceFactory::EnsureFactoryBuilt();
 #if !BUILDFLAG(IS_ANDROID)
   PageColorsControllerFactory::GetInstance();
@@ -1293,10 +1294,7 @@ void ChromeBrowserMainExtraPartsProfiles::
   PasswordFieldClassificationModelHandlerFactory::GetInstance();
   PasswordChangeServiceFactory::GetInstance();
   PasswordCounterFactory::GetInstance();
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
   PasswordManagerBlocklistPolicyFactory::GetInstance();
-#endif
   PasswordManagerSettingsServiceFactory::GetInstance();
   PasswordReuseManagerFactory::GetInstance();
 #if !BUILDFLAG(IS_ANDROID)
@@ -1405,6 +1403,9 @@ void ChromeBrowserMainExtraPartsProfiles::
 #endif
 #if BUILDFLAG(FULL_SAFE_BROWSING)
   safe_browsing::AdvancedProtectionStatusManagerFactory::GetInstance();
+#endif
+#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE) && BUILDFLAG(IS_ANDROID)
+  safe_browsing::AndroidTelemetryServiceFactory::GetInstance();
 #endif
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   safe_browsing::ChromeEnterpriseRealTimeUrlLookupServiceFactory::GetInstance();

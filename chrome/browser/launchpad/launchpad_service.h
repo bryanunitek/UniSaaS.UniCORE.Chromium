@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,11 +22,16 @@
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/observer_list_types.h"
+#include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/timer/wall_clock_timer.h"
 #include "chrome/browser/launchpad/launchpad_task.h"
 #include "chrome/browser/launchpad/tasks_store.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/signin/public/identity_manager/identity_manager.h"
+#include "google_apis/gaia/core_account_id.h"
+#include "net/base/backoff_entry.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -36,14 +42,20 @@ struct MutateContextResult;
 class PersonalContextService;
 }  // namespace personal_context
 
+namespace signin {
+class PersistentRepeatingTimer;
+}  // namespace signin
+
 namespace launchpad {
 
-class LaunchpadService : public KeyedService {
+class LaunchpadService : public KeyedService,
+                         public signin::IdentityManager::Observer {
  public:
   class Observer : public base::CheckedObserver {
    public:
-    // Invoked when tasks in `tasks_store_` change (after manually triggered
-    // task generation, server-side fetch, or a task status update).
+    // Invoked when tasks in `tasks_store_` change (after manual or background
+    // task generation, server-side fetch, task status update, or account
+    // reset).
     virtual void OnTasksChanged(base::span<const LaunchpadTask> tasks) = 0;
     virtual void OnTasksGenerationStateChanged(
         const TasksGenerationMetadata& metadata) = 0;
@@ -56,7 +68,8 @@ class LaunchpadService : public KeyedService {
 
   LaunchpadService(
       Profile* profile,
-      personal_context::PersonalContextService* personal_context_service);
+      personal_context::PersonalContextService* personal_context_service,
+      signin::IdentityManager* identity_manager);
 
   LaunchpadService(const LaunchpadService&) = delete;
   LaunchpadService& operator=(const LaunchpadService&) = delete;
@@ -70,24 +83,31 @@ class LaunchpadService : public KeyedService {
 
   using GenerateTasksCallback = base::OnceCallback<void(
       const std::optional<std::vector<LaunchpadTask>>&)>;
+  // TODO(crbug.com/597081630): Pass `std::vector<LaunchpadTask>` by value so
+  // callers like `LaunchpadPageHandler` can filter and label tasks in-place
+  // without copying.
   using GetAllTasksWithMetadataCallback =
       base::OnceCallback<void(const std::vector<LaunchpadTask>&,
                               const TasksGenerationMetadata&)>;
 
-  // Generates tasks, saves them in `tasks_store_`, and invokes `callback` on
-  // completion (whether successful or not), unless `LaunchpadService` is shut
-  // down or destroyed first.
-  // While the UI normally disables generation buttons during an active request,
-  // concurrent calls coalesce onto the in-flight request and receive its result
-  // to handle edge cases (e.g. multiple open surfaces, IPC state races, or
-  // non-UI callers) without issuing duplicate fetches.
+  // Generates tasks on explicit user request, saves them in `tasks_store_`, and
+  // invokes `callback` on completion (or with `std::nullopt` if reset by an
+  // account change), unless `LaunchpadService` is shut down or destroyed first.
+  // Concurrent manual calls coalesce onto the in-flight manual request, and an
+  // in-flight background request (including one waiting on a backoff retry) is
+  // promoted to a manual one, without issuing duplicate fetches.
   void GenerateTasks(GenerateTasksCallback callback);
 
-  // Returns true if a task generation request is currently in flight.
+  // Returns true if a user-initiated or background task generation request is
+  // currently in flight (matching `TasksGenerationMetadata::is_generating`).
   bool IsGeneratingTasks() const;
 
+  // Returns true if a client-side background task generation attempt (including
+  // backoff retry waits) is currently active.
+  bool IsBackgroundGenerationInFlightForTesting() const;
+
   // Returns the current generation state, last server generation timestamp, and
-  // error status for Launchpad tasks.
+  // error status for Launchpad task generation.
   const TasksGenerationMetadata& GetGenerationMetadata() const;
 
   // Retrieves the user's tasks, filtering out any active tasks whose deadline
@@ -96,6 +116,8 @@ class LaunchpadService : public KeyedService {
   // `features::kFetchTasksCooldown` has elapsed since the last successful fetch
   // or manual generation, fetches tasks from server-side storage and updates
   // `tasks_store_`. Otherwise, returns cached tasks from `tasks_store_`.
+  // While manual or background generation is in flight, returns cached tasks
+  // without issuing a fetch.
   // Callbacks are dropped without invocation if `LaunchpadService` is shut down
   // or destroyed before completion.
   void GetAllTasks(TasksStore::GetAllTasksCallback callback);
@@ -156,11 +178,22 @@ class LaunchpadService : public KeyedService {
   // Returns true if Glic Actor can act on the web for `profile`.
   static bool CanActOnWeb(Profile* profile);
 
+  // signin::IdentityManager::Observer:
+  void OnPrimaryAccountChanged(
+      const signin::PrimaryAccountChangeEvent& event_details) override;
+  void OnRefreshTokensLoaded() override;
+  void OnErrorStateOfRefreshTokenUpdatedForAccount(
+      const CoreAccountInfo& account_info,
+      const GoogleServiceAuthError& error,
+      signin_metrics::SourceForRefreshTokenOperation token_operation_source)
+      override;
+
  private:
   enum class RequestState {
     kIdle,
     kFetching,
     kGenerating,
+    kBackgroundGenerating,
     kShutDown,
   };
 
@@ -179,10 +212,44 @@ class LaunchpadService : public KeyedService {
     std::vector<TasksStore::OperationCallback> pending_callbacks;
   };
 
+  // Returns true if a primary account is signed in with refresh tokens loaded.
+  bool HasPrimaryAccountWithRefreshTokens() const;
+
+  // Creates and starts `background_generation_timer_` when background
+  // generation is enabled and a primary account has loaded refresh tokens.
+  void EnsureBackgroundGenerationTimerStarted();
+
+  // Records `base::Time::Now()` as the last generation time and restarts
+  // `background_generation_timer_` so the full interval restarts after a
+  // successful manual generation.
+  void ResetBackgroundGenerationTimerToNow();
+
+  // Triggered by `background_generation_timer_` to refresh tasks.
+  void OnBackgroundGenerationTimerTriggered();
+
+  // Starts a client-side background task generation run, setting
+  // `generation_metadata_.is_generating` so surfaces disable task controls.
+  // Defers until `kIdle` if a read fetch or manual generation is active.
+  // Clears `pending_background_generation_` once the run starts.
+  void StartBackgroundTaskGeneration();
+
+  // Posts `StartBackgroundTaskGeneration()` if a deferred background run is
+  // pending and `LaunchpadService` is `kIdle`. The run stays pending until the
+  // posted task starts it.
+  void MaybeRunPendingBackgroundGeneration();
+
+  // Synchronizes `active_primary_account_id_` with `IdentityManager` and resets
+  // cached state if the primary account changed or cleared.
+  void SyncWithPrimaryAccount();
+
+  // Dispatches a `FetchContext(FETCH_MODE_FORCE_REGENERATE)` call for manual or
+  // background generation with `features::kTaskGenerationTimeout`.
+  void ExecuteGenerateTasksFetch();
+
   // Returns true if tasks should be fetched from server-side storage on a read.
   bool ShouldFetchTasks() const;
 
-  // Handles the async response from `GenerateTasks()`.
+  // Handles the async response from manual or background task generation.
   void OnTasksGenerated(base::ScopedClosureRunner dropped_cleanup,
                         personal_context::FetchContextResult result);
 
@@ -208,21 +275,33 @@ class LaunchpadService : public KeyedService {
       const personal_context::FetchContextResult& result,
       std::optional<base::Time>* out_last_generation_time);
 
-  // Completes `GenerateTasks()` after newly generated tasks are stored.
+  // Completes manual or background generation after newly generated tasks are
+  // stored.
   void OnGeneratedTasksStored(std::optional<base::Time> last_generation_time,
                               std::vector<LaunchpadTask> stored_tasks);
+
+  // Completes manual or background generation based on `request_state_` at
+  // completion time: clears generation state, updates `last_generation_time`
+  // on success, notifies observers, resolves pending `GenerateTasks()` and any
+  // superseded `GetAllTasks()` callbacks, and fails any superseded status
+  // mutation callbacks. Background failures leave `has_error` unchanged.
+  void CompleteTaskGeneration(std::optional<std::vector<LaunchpadTask>> result,
+                              std::optional<base::Time> last_generation_time);
 
   // Notifies observers, resolves pending fetch callbacks, and fails any
   // superseded status mutation callbacks after server-fetched tasks are stored.
   void OnFetchedTasksStored(std::optional<base::Time> last_generation_time,
                             std::vector<LaunchpadTask> stored_tasks);
 
-  // Clears generation state, updates `last_generation_time` on success,
-  // notifies observers, resolves pending `GenerateTasks()` and any superseded
-  // `GetAllTasks()` callbacks, and fails any superseded status mutation
-  // callbacks.
-  void CompleteTaskGeneration(std::optional<std::vector<LaunchpadTask>> result,
-                              std::optional<base::Time> last_generation_time);
+  // Bumps epochs, stops timers, invalidates in-flight request weak pointers,
+  // and clears background generation state and task feedback without notifying
+  // observers. Shared by `Shutdown()` and `ResetForAccountChange()`.
+  void CancelInFlightRequestsAndTimers();
+
+  // Cancels any in-flight generation, read, and status mutation requests and
+  // clears cached tasks, task feedback, pacing prefs, and metadata when the
+  // primary account changes or signs out.
+  void ResetForAccountChange();
 
   // Handles a local `tasks_store_` status update, notifies observers, and
   // dispatches or queues the CMS mutation.
@@ -301,6 +380,11 @@ class LaunchpadService : public KeyedService {
   const raw_ref<Profile> profile_;
   const raw_ref<personal_context::PersonalContextService>
       personal_context_service_;
+  const raw_ref<signin::IdentityManager> identity_manager_;
+
+  base::ScopedObservation<signin::IdentityManager,
+                          signin::IdentityManager::Observer>
+      identity_manager_observation_{this};
 
   TasksStore tasks_store_;
 
@@ -315,8 +399,10 @@ class LaunchpadService : public KeyedService {
   // Status mutation callbacks invalidated by a fresh server task set, deferred
   // until the new tasks are stored and observers notified.
   std::vector<TasksStore::OperationCallback> stale_status_callbacks_;
-  // Tracks whether a generation request is in flight, the last server
-  // generation timestamp, and whether the last attempt failed.
+
+  // Tracks whether a manual or background generation request is in flight, the
+  // last server generation timestamp, and whether the last user-initiated
+  // attempt failed.
   TasksGenerationMetadata generation_metadata_;
 
   // Callbacks waiting on the currently in-flight `GenerateTasks()` request.
@@ -331,8 +417,9 @@ class LaunchpadService : public KeyedService {
   // `OnTasksChanged()`.
   base::ReentrantObserverList<Observer, /*check_empty=*/true> observers_;
 
-  // Timestamp of the last successful fetch (either manual generation or
-  // server-side fetch), used to enforce `features::kFetchTasksCooldown`.
+  // Timestamp of the last successful fetch (either manual generation,
+  // background generation, or server-side fetch), used to enforce
+  // `features::kFetchTasksCooldown`.
   base::TimeTicks last_fetch_time_;
 
   RequestState request_state_ = RequestState::kIdle;
@@ -343,10 +430,34 @@ class LaunchpadService : public KeyedService {
   base::WallClockTimer deadline_timer_;
   base::Time next_deadline_expiration_;
 
+  bool pending_background_generation_ = false;
+  bool last_background_generation_failed_due_to_auth_ = false;
+
+  const net::BackoffEntry::Policy background_generation_backoff_policy_;
+  CoreAccountId active_primary_account_id_;
+
+  // Tracks transient-error retries for the active background generation run.
+  // Reset when each run starts.
+  net::BackoffEntry background_generation_backoff_{
+      &background_generation_backoff_policy_};
+
+  // Delays background generation retry attempts on transient errors.
+  base::OneShotTimer background_generation_retry_timer_;
+
+  // Persistent wall-clock timer that triggers periodic client-side background
+  // generation across restarts and system suspend when
+  // `features::kBackgroundTaskGeneration` is enabled.
+  std::unique_ptr<signin::PersistentRepeatingTimer>
+      background_generation_timer_;
+
+  base::WeakPtrFactory<LaunchpadService> background_generation_weak_factory_{
+      this};
+  // Guards the in-flight manual or background generation request.
+  base::WeakPtrFactory<LaunchpadService> generation_weak_factory_{this};
   base::WeakPtrFactory<LaunchpadService> fetch_weak_factory_{this};
-  // Invalidated whenever a fresh server task set replaces `tasks_store_` (or on
-  // `Shutdown()`) so stale status mutation callbacks cannot roll back newer
-  // tasks.
+  // Invalidated whenever a fresh server task set replaces `tasks_store_`, on
+  // primary account changes, or on `Shutdown()` so stale status mutation
+  // callbacks cannot roll back newer tasks.
   base::WeakPtrFactory<LaunchpadService> mutation_weak_factory_{this};
   base::WeakPtrFactory<LaunchpadService> weak_factory_{this};
 };

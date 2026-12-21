@@ -188,7 +188,7 @@ class OmniboxAutocompleteControllerTest : public PlatformTest {
          initWithOmniboxClient:omnibox_client_.get()
         autocompleteController:autocomplete_controller_.get()
               omniboxTextModel:omnibox_text_model_.get()
-           presentationContext:OmniboxPresentationContext::kLocationBar];
+           presentationContext:OmniboxPresentationContext::kComposebox];
     controller_.delegate = controller_delegate_;
 
     omnibox_metrics_recorder_ = [[OmniboxMetricsRecorder alloc]
@@ -667,4 +667,19 @@ TEST_F(OmniboxAutocompleteControllerTest,
   EXPECT_CALL(*omnibox_client_, StartPrerender(testing::_, testing::_))
       .Times(0);
   [controller_ prerenderMatchForOpening:match inRow:0];
+}
+
+// Tests that firing `AutocompleteController` notifications after `-disconnect`
+// does not crash or notify the delegate.
+TEST_F(OmniboxAutocompleteControllerTest,
+       DisconnectStopsObservingAutocompleteController) {
+  [controller_ disconnect];
+  OCMReject([controller_delegate_
+                omniboxAutocompleteControllerDidUpdateSuggestions:[OCMArg any]
+                                                   hasSuggestions:NO])
+      .ignoringNonObjectArgs();
+
+  autocomplete_controller_->Start(AutocompleteInput());
+
+  EXPECT_OCMOCK_VERIFY(controller_delegate_);
 }

@@ -7,9 +7,11 @@ package org.chromium.chrome.browser.suggestions;
 import android.app.Activity;
 
 import org.chromium.build.annotations.NullMarked;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.native_page.NativePageNavigationDelegateImpl;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.suggestions.UrlSimilarityScorer.MatchResult;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabSelectionType;
@@ -42,9 +44,16 @@ public class SuggestionsNavigationDelegate extends NativePageNavigationDelegateI
      * @param windowOpenDisposition How to open (new window, current tab, etc).
      * @param url The url to navigate to.
      * @param inGroup Whether the navigation is in a group.
+     * @param navigationInitiator The {@link ChromeNavigationInitiator} to attach to the navigation.
      */
-    public void navigateToSuggestionUrl(int windowOpenDisposition, String url, boolean inGroup) {
+    public void navigateToSuggestionUrl(
+            int windowOpenDisposition,
+            String url,
+            boolean inGroup,
+            @ChromeNavigationInitiator int navigationInitiator) {
         LoadUrlParams loadUrlParams = new LoadUrlParams(url, PageTransition.AUTO_BOOKMARK);
+        ChromeNavigationUiData.getOrCreate(loadUrlParams)
+                .setNavigationInitiator(navigationInitiator);
         if (inGroup) {
             assert windowOpenDisposition != WindowOpenDisposition.NEW_WINDOW
                     : "Tabs in groups cannot be opened in another window.";
@@ -64,10 +73,10 @@ public class SuggestionsNavigationDelegate extends NativePageNavigationDelegateI
     public boolean maybeSelectTabWithUrl(GURL keyUrl) {
         TabModel tabModel = mTabModelSelector.getModel(/* incognito= */ false);
 
-        boolean laxSchemeHost = ChromeFeatureList.sMostVisitedTilesReselectLaxSchemeHost.getValue();
-        boolean laxRef = ChromeFeatureList.sMostVisitedTilesReselectLaxRef.getValue();
-        boolean laxQuery = ChromeFeatureList.sMostVisitedTilesReselectLaxQuery.getValue();
-        boolean laxPath = ChromeFeatureList.sMostVisitedTilesReselectLaxPath.getValue();
+        boolean laxSchemeHost = ChromeFeatures.MostVisitedTilesReselectLaxSchemeHost.getValue();
+        boolean laxRef = ChromeFeatures.MostVisitedTilesReselectLaxRef.getValue();
+        boolean laxQuery = ChromeFeatures.MostVisitedTilesReselectLaxQuery.getValue();
+        boolean laxPath = ChromeFeatures.MostVisitedTilesReselectLaxPath.getValue();
         UrlSimilarityScorer scorer =
                 new UrlSimilarityScorer(keyUrl, laxSchemeHost, laxRef, laxQuery, laxPath);
         MatchResult result = scorer.findTabWithMostSimilarUrl(tabModel);

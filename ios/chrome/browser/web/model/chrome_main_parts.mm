@@ -28,7 +28,6 @@
 #import "base/task/task_traits.h"
 #import "base/task/thread_pool.h"
 #import "base/time/default_tick_clock.h"
-#import "base/trace_event/named_trigger.h"
 #import "build/blink_buildflags.h"
 #import "components/content_settings/core/common/content_settings_pattern.h"
 #import "components/crash/core/common/crash_key.h"
@@ -55,6 +54,7 @@
 #import "components/variations/synthetic_trials_active_group_id_provider.h"
 #import "components/variations/variations_ids_provider.h"
 #import "components/webui/flags/pref_service_flags_storage.h"
+#import "ios/chrome/app/tests_hook.h"
 #import "ios/chrome/browser/application_context/model/application_context_impl.h"
 #import "ios/chrome/browser/crash_report/model/crash_helper.h"
 #import "ios/chrome/browser/first_run/model/first_run.h"
@@ -199,6 +199,12 @@ void IOSChromeMainParts::ApplyFeatureList() {
   // Initialize //base features that depend on the `FeatureList`.
   base::features::Init();
 
+  // Allow tests to append command-line switches after `FeatureList` is
+  // initialized (so helpers like `EmbeddedTestServer` do not trigger early
+  // feature access) and before browser threads are created (so mutating
+  // `command_line` is race-free).
+  tests_hook::AppendCommandLineSwitches(command_line);
+
   if (IsDefaultBottomOmniboxOnIOSEnabled()) {
     // Set the default value after the feature list is started as the pref is
     // registered before the feature is set.
@@ -212,13 +218,6 @@ void IOSChromeMainParts::PreCreateThreads() {
   // the proper process type and name on both Blink and non-Blink iOS builds.
   base::CurrentProcess::GetInstance().SetProcessType(
       base::CurrentProcessType::PROCESS_BROWSER);
-
-#if !BUILDFLAG(USE_BLINK)
-  // Initialize Perfetto tracing before threads are spawned so the
-  // TrackNameRecorder can capture and name the new background threads.
-  // For Blink, the content layer handles Perfetto initialization.
-  IOSTracingController::CreateInstance();
-#endif
 
   // Create and start the stack sampling profiler if CANARY or DEV. The warning
   // below doesn't apply.
@@ -265,6 +264,12 @@ void IOSChromeMainParts::PreCreateThreads() {
 
 #if !BUILDFLAG(USE_BLINK)
   ApplyFeatureList();
+  // Initialize Perfetto and field tracing right after FeatureList setup and
+  // before WebMainLoop::CreateThreads() spawns ThreadPool/IO threads (matching
+  // Desktop/Android). For Blink, the content layer handles this.
+  IOSTracingController::CreateInstance();
+  IOSTracingController::GetInstance()
+      .InitializeFieldTracingAndEmitStartupTrigger();
 #endif
 
   // Set metrics upload for stack/heap profiles.
@@ -317,6 +322,10 @@ void IOSChromeMainParts::PreMainMessageLoopRun() {
       .PreProfileInit(
           /*in_memory_database=*/false);
 
+#if !BUILDFLAG(USE_BLINK)
+  IOSTracingController::GetInstance().StartObservingIncognitoSession();
+#endif
+
   // This must occur at PreMainMessageLoopRun because `SetupMetrics()` uses the
   // blocking pool, which is disabled until the CreateThreads phase of startup.
   // TODO(crbug.com/41356264): Investigate whether metrics recording can be
@@ -325,11 +334,6 @@ void IOSChromeMainParts::PreMainMessageLoopRun() {
 
   // Now that the file thread has been started, start recording.
   StartMetricsRecording();
-
-  // This must happen after `SetupFieldTracingFromFieldTrial()`, which is
-  // triggered by `SetupMetrics()` above.
-  base::trace_event::EmitNamedTrigger(
-      base::trace_event::kStartupTracingTriggerName);
 
   // Ensure that the KeyedService factories are registered.
   EnsureProfileKeyedServiceFactoriesBuilt();

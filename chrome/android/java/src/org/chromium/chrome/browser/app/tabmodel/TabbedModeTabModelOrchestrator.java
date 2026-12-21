@@ -17,8 +17,8 @@ import org.chromium.base.Callback;
 import org.chromium.base.CallbackController;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.lifetime.Destroyable;
+import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.supplier.NonNullObservableSupplier;
-import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.build.annotations.EnsuresNonNull;
@@ -31,6 +31,7 @@ import org.chromium.chrome.browser.DeferredStartupHandler;
 import org.chromium.chrome.browser.app.tabmodel.ArchivedTabModelOrchestrator.LeaseReason;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.init.ActivityProfileProvider;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
@@ -89,7 +90,7 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
     private final AccumulatingTabCreator mIncognitoShadowTabCreator = new AccumulatingTabCreator();
     // Effectively final after createTabModels().
 
-    private @MonotonicNonNull OneshotSupplier<ProfileProvider> mProfileProviderSupplier;
+    private @MonotonicNonNull ActivityProfileProvider mProfileProviderSupplier;
     private @MonotonicNonNull RecordingTabCreatorManager mRecordingTabCreatorManager;
 
     private @Nullable Supplier<@Nullable TabModel> mArchivedHistoricalObserverSupplier;
@@ -170,7 +171,8 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
         "mTabPersistencePolicy",
         "mTabModelSelector",
         "mProfileProviderSupplier",
-        "mRecordingTabCreatorManager"
+        "mRecordingTabCreatorManager",
+        "mOriginalProfileToken"
     })
     private void assertCreated() {
         assert mTabPersistentStore != null;
@@ -179,6 +181,7 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
         assert mTabModelSelector != null;
         assert mProfileProviderSupplier != null;
         assert mRecordingTabCreatorManager != null;
+        assert mOriginalProfileToken != null;
     }
 
     /**
@@ -186,7 +189,7 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
      *
      * @param activity The activity that hosts this TabModelOrchestrator.
      * @param modalDialogManager The {@link ModalDialogManager}.
-     * @param profileProviderSupplier Supplies the {@link ProfileProvider} for the activity.
+     * @param profileProviderSupplier The {@link ActivityProfileProvider} for the activity.
      * @param tabCreatorManager Manager for the {@link TabCreator} for the {@link TabModelSelector}.
      * @param nextTabPolicySupplier Policy for what to do when a tab is closed.
      * @param mismatchedIndicesHandler Handles when indices are mismatched.
@@ -198,15 +201,22 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
     public boolean createTabModels(
             Activity activity,
             ModalDialogManager modalDialogManager,
-            OneshotSupplier<ProfileProvider> profileProviderSupplier,
+            ActivityProfileProvider profileProviderSupplier,
             TabCreatorManager tabCreatorManager,
             NextTabPolicySupplier nextTabPolicySupplier,
             MismatchedIndicesHandler mismatchedIndicesHandler,
             int selectorIndex,
             @SupportedProfileType int supportedProfileType) {
         mProfileProviderSupplier = profileProviderSupplier;
+        mOriginalProfileToken = profileProviderSupplier.getProfileToken();
         mRecordingTabCreatorManager = new RecordingTabCreatorManager(tabCreatorManager);
-        boolean mergeTabsOnStartup = shouldMergeTabs(activity);
+        // shouldMergeTabs() allows the startup tab merge on Android S and later only while this
+        // pref is unset. Every tabbed start sets it once a selector is assigned, on any Android
+        // version. The key keeps the name of a removed migration.
+        SharedPreferencesManager prefs = ChromeSharedPreferences.getInstance();
+        String key = ChromePreferenceKeys.TABMODEL_HAS_RUN_MULTI_INSTANCE_FILE_MIGRATION;
+        boolean startupTabMergePrefSet = prefs.readBoolean(key, /* defaultValue= */ false);
+        boolean mergeTabsOnStartup = shouldMergeTabs(activity, startupTabMergePrefSet);
         if (mergeTabsOnStartup) {
             MultiInstanceManager.mergedOnStartup();
         }
@@ -241,16 +251,20 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
             return false;
         }
 
+        if (!startupTabMergePrefSet) prefs.writeBoolean(key, true);
+
         int assignedIndex = assumeNonNull(selectorAssignment).first;
         assert assignedIndex != TabWindowManager.INVALID_WINDOW_ID;
         mWindowId = assignedIndex;
         String windowTag = Integer.toString(assignedIndex);
 
-        mMigrationManager = new PersistentStoreMigrationManagerImpl(windowTag);
+        mMigrationManager =
+                new PersistentStoreMigrationManagerImpl(mOriginalProfileToken, windowTag);
 
         // Instantiate TabPersistentStore
         mTabPersistencePolicy =
                 new TabbedModeTabPersistencePolicy(
+                        mOriginalProfileToken,
                         assignedIndex,
                         mergeTabsOnStartup,
                         mTabMergingEnabled,
@@ -264,6 +278,7 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
                         mRecordingTabCreatorManager,
                         tabWindowManager,
                         windowTag,
+                        mOriginalProfileToken,
                         mSessionStateCryptor,
                         /* recordLegacyTabCountMetrics= */ true,
                         mIsFromRecreating);
@@ -273,16 +288,12 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
         return true;
     }
 
-    private boolean shouldMergeTabs(Activity activity) {
+    private boolean shouldMergeTabs(Activity activity, boolean startupTabMergePrefSet) {
         if (isMultiInstanceApi31Enabled()) {
             // For multi-instance on Android S, this is a restart after the upgrade or fresh
             // installation. Allow merging tabs from CTA/CTA2 used by the previous version
             // if present.
-            return !ChromeSharedPreferences.getInstance()
-                            .readBoolean(
-                                    ChromePreferenceKeys
-                                            .TABMODEL_HAS_RUN_MULTI_INSTANCE_FILE_MIGRATION,
-                                    false)
+            return !startupTabMergePrefSet
                     && MultiWindowUtils.getInstanceCount(PersistedInstanceType.ANY) == 0;
         }
 
@@ -315,7 +326,8 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
     @Override
     public void cleanupInstance(int instanceId) {
         assertCreated();
-        new PersistentStoreMigrationManagerImpl(String.valueOf(instanceId)).onWindowCleared();
+        new PersistentStoreMigrationManagerImpl(mOriginalProfileToken, String.valueOf(instanceId))
+                .onWindowCleared();
 
         mTabPersistentStore.cleanupStateFile(instanceId);
         if (mShadowTabPersistentStore != null) {
@@ -346,6 +358,7 @@ public class TabbedModeTabModelOrchestrator extends TabModelOrchestrator {
                             mTabPersistencePolicy,
                             mTabPersistentStore,
                             windowTag,
+                            mOriginalProfileToken,
                             mSessionStateCryptor,
                             TabOrchestratorType.TABBED,
                             /* isNonOtrOnly= */ false,

@@ -8,9 +8,9 @@
 #include <memory>
 #include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "components/enterprise/client_certificates/android/browser_binding/browser_key.h"
+#include "components/enterprise/client_certificates/android/browser_binding_jni/BrowserKey_shared_jni.h"
 #include "net/cert/x509_certificate.h"
 #include "net/ssl/ssl_private_key.h"
 #include "third_party/jni_zero/default_conversions.h"
@@ -22,7 +22,7 @@ namespace client_certificates {
 class BrowserKeyAndroid : public BrowserKey {
  public:
   // `impl` must not be a null Java reference.
-  explicit BrowserKeyAndroid(const jni_zero::JavaRef<jobject>& impl);
+  explicit BrowserKeyAndroid(jni_zero::JavaRef<jobject> impl);
   ~BrowserKeyAndroid() override;
   std::vector<uint8_t> GetIdentifier() const override;
   jni_zero::ScopedJavaLocalRef<jobject> GetPrivateKey() const override;
@@ -41,14 +41,16 @@ class BrowserKeyAndroid : public BrowserKey {
 namespace jni_zero {
 
 template <>
-inline std::unique_ptr<client_certificates::BrowserKeyAndroid> FromJniType(
-    JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& obj) {
-  if (!obj) {
-    return nullptr;
+struct FromJniTrait<std::unique_ptr<client_certificates::BrowserKeyAndroid>,
+                    JBrowserKey> {
+  static std::unique_ptr<client_certificates::BrowserKeyAndroid> Convert(
+      JavaRef<JBrowserKey> obj) {
+    if (!obj) {
+      return nullptr;
+    }
+    return std::make_unique<client_certificates::BrowserKeyAndroid>(obj);
   }
-  return std::make_unique<client_certificates::BrowserKeyAndroid>(obj);
-}
+};
 
 }  // namespace jni_zero
 

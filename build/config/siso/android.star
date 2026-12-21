@@ -342,6 +342,22 @@ def __step_config(ctx, step_config):
             # output that --mode=report depends on.
             "restat_content": False,
         },
+        {
+            "name": "android/copy_ex",
+            "command_prefix": platform.python_bin + " obj/build/android/copy_ex.pyz",
+            "remote": False,
+            # create_native_executable_dist copies binaries and shared
+            # libraries into an undeclared destination directory and touches
+            # only an empty .stamp output.
+            "restat_content": False,
+        },
+        {
+            "name": "android/flagcapture",
+            "action": "(.*_)?flagcapture_(cxx|solink)",
+            # argcapture.py only writes flags to a text file; keep it local
+            # instead of falling through to clang/solink or default-remote.
+            "remote": False,
+        },
     ])
     return step_config
 

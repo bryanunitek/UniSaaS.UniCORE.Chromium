@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/memory/values_equivalent.h"
 #include "third_party/blink/renderer/core/animation/interpolable_length.h"
 #include "third_party/blink/renderer/core/animation/underlying_value_owner.h"
 #include "third_party/blink/renderer/core/css/basic_shape_functions.h"
@@ -39,10 +40,7 @@ class RayMode {
   bool Contain() const { return contain_; }
   CoordBox GetCoordBox() const { return coord_box_; }
 
-  bool operator==(const RayMode& other) const {
-    return size_ == other.size_ && contain_ == other.contain_ &&
-           coord_box_ == other.coord_box_;
-  }
+  bool operator==(const RayMode& other) const = default;
 
  private:
   StyleRay::RaySize size_;
@@ -117,9 +115,7 @@ class UnderlyingRayModeChecker
 class InheritedRayChecker : public CSSInterpolationType::CSSConversionChecker {
  public:
   InheritedRayChecker(const StyleRay* style_ray, CoordBox coord_box)
-      : style_ray_(style_ray), coord_box_(coord_box) {
-    DCHECK(style_ray_);
-  }
+      : style_ray_(style_ray), coord_box_(coord_box) {}
 
   void Trace(Visitor* visitor) const override {
     visitor->Trace(style_ray_);
@@ -130,7 +126,8 @@ class InheritedRayChecker : public CSSInterpolationType::CSSConversionChecker {
   bool IsValid(const StyleResolverState& state,
                const InterpolationValue&) const final {
     const auto& [ray, coord_box] = GetRay(*state.ParentStyle());
-    return ray == style_ray_.Get() && coord_box_ == coord_box;
+    return base::ValuesEquivalent(ray, style_ray_.Get()) &&
+           (!ray || coord_box_ == coord_box);
   }
 
   Member<const StyleRay> style_ray_;
@@ -289,11 +286,12 @@ InterpolationValue CSSRayInterpolationType::MaybeConvertInherit(
   }
 
   const auto& [inherited_ray, coord_box] = GetRay(*state.ParentStyle());
-  if (!inherited_ray)
-    return nullptr;
-
   conversion_checkers.push_back(
       MakeGarbageCollected<InheritedRayChecker>(inherited_ray, coord_box));
+  if (!inherited_ray) {
+    return nullptr;
+  }
+
   return CreateValue(*inherited_ray, coord_box, CssProperty(),
                      state.ParentStyle()->EffectiveZoom());
 }

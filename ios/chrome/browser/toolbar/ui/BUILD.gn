@@ -19,12 +19,12 @@ source_set("ui") {
     "//base",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/app_bar/ui",
-    "//ios/chrome/browser/composebox/coordinator",
+    "//ios/chrome/browser/composebox/public:entrypoint",
     "//ios/chrome/browser/fullscreen/ui_bundled:ui",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/location_bar/ui_bundled:content_size_delegate",
-    "//ios/chrome/browser/ntp/ui_bundled:feature_flags",
-    "//ios/chrome/browser/ntp/ui_bundled:theme",
+    "//ios/chrome/browser/ntp/public:feature_flags",
+    "//ios/chrome/browser/ntp/ui/theme",
     "//ios/chrome/browser/popup_menu/public",
     "//ios/chrome/browser/shared/coordinator/scene/state",
     "//ios/chrome/browser/shared/public/commands",
@@ -32,7 +32,6 @@ source_set("ui") {
     "//ios/chrome/browser/shared/ui/elements",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
-    "//ios/chrome/browser/shared/ui/util:vertical_bar_util",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled:ui",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/public",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/public:constants",
@@ -49,12 +48,12 @@ source_set("ui") {
 
 source_set("vertical_sidebar") {
   sources = [
+    "content_background_color_consumer.h",
     "vertical_sidebar_view_controller.h",
     "vertical_sidebar_view_controller.mm",
   ]
   public_deps = [
     ":buttons_consumer",
-    "//ios/chrome/browser/popup_menu/public",
     "//ios/chrome/browser/shared/ui/elements",
   ]
   deps = [
@@ -62,12 +61,15 @@ source_set("vertical_sidebar") {
     "//base",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/features",
+    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
     "//ios/chrome/browser/toolbar/ui/buttons",
     "//ios/chrome/browser/toolbar/ui/buttons:actions",
     "//ios/chrome/common/ui/colors",
+    "//skia",
     "//ui/base",
+    "//ui/gfx:color_utils",
   ]
   frameworks = [ "UIKit.framework" ]
 }
@@ -99,7 +101,10 @@ source_set("utils") {
     "toolbar_utils.h",
     "toolbar_utils.mm",
   ]
-  deps = [ "//ios/chrome/browser/shared/ui/util" ]
+  deps = [
+    "//ios/chrome/browser/shared/ui/util",
+    "//ios/chrome/browser/shared/ui/util:vertical_bar_util",
+  ]
   frameworks = [ "UIKit.framework" ]
 }
 
@@ -118,15 +123,16 @@ source_set("unit_tests") {
     "//base/test:test_support",
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/features",
-    "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/elements",
+    "//ios/chrome/browser/shared/ui/symbols",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
     "//ios/chrome/browser/shared/ui/util:vertical_bar_util",
     "//ios/chrome/browser/toolbar/tab_group/ui",
     "//ios/chrome/browser/toolbar/ui/buttons",
     "//ios/chrome/browser/toolbar/ui/buttons:actions",
+    "//ios/chrome/common/ui/colors",
     "//ios/chrome/test/app:test_support",
     "//testing/gtest",
     "//third_party/ocmock",

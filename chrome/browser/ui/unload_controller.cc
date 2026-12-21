@@ -4,20 +4,16 @@
 
 #include "chrome/browser/ui/unload_controller.h"
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <utility>
 
-#include "base/auto_reset.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
-#include "base/metrics/histogram_functions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/actor/actor_tab_close_skip_beforeunload_user_data.h"
-#include "chrome/browser/browser_process.h"
 #include "chrome/browser/devtools/devtools_window.h"
-#include "chrome/browser/download/download_core_service.h"
-#include "chrome/browser/download/download_core_service_factory.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/sessions/session_service_base.h"
@@ -27,23 +23,13 @@
 #include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_manager_service.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
-#include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
-#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
-#include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
-#include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/web_applications/app_browser_controller.h"
-#include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
-#include "chrome/browser/web_applications/policy/web_app_policy_manager.h"
-#include "chrome/browser/web_applications/web_app_provider.h"
-#include "chrome/browser/web_applications/web_app_tab_helper.h"
-#include "chrome/common/chrome_features.h"
+#include "chrome/browser/ui/window_close/tab_close_policy.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
 #include "components/performance_manager/public/priority/priority.h"
 #include "components/sessions/core/session_id.h"
@@ -51,9 +37,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
-#include "components/webapps/common/web_app_id.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
@@ -64,43 +48,7 @@
 #include "extensions/common/constants.h"
 #endif  // (ENABLE_EXTENSIONS)
 
-#if BUILDFLAG(IS_CHROMEOS)
-#include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
-#include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
-#endif  // BUILDFLAG(IS_CHROMEOS)
-
 DEFINE_USER_DATA(UnloadController);
-
-namespace {
-
-// Returns a pair [last_window, last_window_for_profile] indicating if `browser`
-// is the only browser in total and for this profile.
-// Ignores browsers that are in the process of closing.
-std::pair<bool, bool> IsLastWindow(const BrowserWindowInterface* browser) {
-  bool last_window = true;
-  bool last_window_for_profile = true;
-  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-      [&](BrowserWindowInterface* other_browser) {
-        // Don't count this browser window or any other in the process of
-        // closing. Window closing may be delayed, and windows that are in the
-        // process of closing don't count against our totals.
-        if (other_browser == browser ||
-            other_browser->capabilities()->IsAttemptingToCloseBrowser()) {
-          return true;
-        }
-
-        last_window = false;
-
-        if (other_browser->GetProfile() == browser->GetProfile()) {
-          last_window_for_profile = false;
-        }
-        return last_window_for_profile;
-      });
-
-  return {last_window, last_window_for_profile};
-}
-
-}  // namespace
 
 ////////////////////////////////////////////////////////////////////////////////
 // UnloadController, public:
@@ -128,8 +76,6 @@ bool UnloadController::HandleBeforeClose() {
   if (MaybeWarnBeforeClosing(base::BindOnce(
           &UnloadController::FinishWarnBeforeClosing, GetWeakPtr())) ==
       UnloadController::WarnBeforeClosingResult::kDoNotClose) {
-    NotifyWindowCloseCancelled(
-        BrowserWindowInterface::ClosingStatus::kDeniedByUser);
     return false;
   }
 
@@ -146,7 +92,7 @@ bool UnloadController::HandleBeforeClose() {
     switch (state_) {
       case State::kIdle:
         CHECK(tabs_needing_before_unload_fired_.empty());
-        CHECK(tabs_needing_unload_fired_.empty());
+        CHECK(!unload_dispatcher_.HasPendingTabs());
         CHECK(on_close_confirmed_.is_null());
         tabs_needing_before_unload_fired_ = GetTabsNeedingBeforeUnloadFired();
         TransitionTo(State::kRunningBeforeUnloadForWindowClose);
@@ -154,9 +100,9 @@ bool UnloadController::HandleBeforeClose() {
         break;
       case State::kBeforeUnloadConfirmed:
         // Multi-window shutdown (RunBeforeUnloadForShutdown) already confirmed
-        // beforeunload for all tabs in this window and moved them to
-        // tabs_needing_unload_fired_. Now BrowserCloseManager::CloseBrowsers()
-        // is committing the window close, so advance to kRunningUnload to fire
+        // beforeunload for all tabs in this window and queued them in
+        // `unload_dispatcher_`. Now BrowserCloseManager::CloseBrowsers() is
+        // committing the window close, so advance to kRunningUnload to fire
         // their unload handlers (ClosePage).
         CHECK(!on_close_confirmed_.is_null());
         on_close_confirmed_.Reset();
@@ -231,7 +177,8 @@ void UnloadController::OnWindowClosing() {
 UnloadController::UnloadController(BrowserWindowInterface* browser)
     : browser_(browser),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this),
-      web_contents_collection_(this) {
+      web_contents_collection_(this),
+      download_close_helper_(browser) {
   browser_->tab_strip_model()->AddObserver(this);
 }
 
@@ -257,21 +204,8 @@ bool UnloadController::RunUnloadListenerBeforeClosing(
 }
 
 bool UnloadController::IsTabClosable(const tabs::TabInterface* tab) const {
-  if (force_skip_warning_user_on_close_) {
-    return true;
-  }
-  if (!tab || !web_app::AppBrowserController::IsWebApp(browser_.get())) {
-    return true;
-  }
-  const webapps::AppId* app_id =
-      web_app::WebAppTabHelper::GetAppId(tab->GetContents());
-  if (!app_id) {
-    return true;
-  }
-  web_app::WebAppProvider* provider =
-      web_app::WebAppProvider::GetForWebContents(tab->GetContents());
-  return !provider ||
-         !provider->policy_manager().IsPreventCloseEnabled(*app_id);
+  return TabClosePolicy::CanCloseTab(
+      browser_, tab, /*bypass_policy=*/force_skip_warning_user_on_close_);
 }
 
 void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
@@ -323,30 +257,9 @@ bool UnloadController::CanCloseContents(content::WebContents* contents) const {
       return false;
   }
 
-  if (!web_app::IsTabClosable(
-          browser_->tab_strip_model(),
-          browser_->tab_strip_model()->GetIndexOfWebContents(contents))) {
-    return false;
-  }
-
-#if BUILDFLAG(IS_CHROMEOS)
-  // Tabs cannot be closed when the app is locked for OnTask. Only relevant for
-  // non-web browser scenarios.
-  if (features::IsUseUnifiedLockedStateControllerEnabled()) {
-    if (!chromeos::LockedStateController::From(browser_)
-             ->GetCapabilities()
-             .allow_tab_modification) {
-      return false;
-    }
-  } else {
-    if (ash::boca::OnTaskLockedController::From(browser_)
-            ->is_locked_for_on_task()) {
-      return false;
-    }
-  }
-#endif
-
-  return true;
+  const tabs::TabInterface* const tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  return TabClosePolicy::CanCloseTabIndividually(browser_, tab);
 }
 
 bool UnloadController::ShouldRunUnloadEventsHelper(
@@ -385,7 +298,7 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
     if (handler_to_show->ShowCustomConfirmation(
             contents,
             base::BindOnce(&UnloadController::OnCustomConfirmationClosed,
-                           custom_confirmation_weak_factory_.GetWeakPtr(),
+                           weak_factory_.GetWeakPtr(),
                            contents->GetWeakPtr()))) {
       return true;
     }
@@ -466,6 +379,13 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
   if (!is_attempting_to_close_browser()) {
     if (!proceed) {
       contents->SetClosedByUserGesture(false);
+      TabStripModel* const tab_strip_model = browser_->tab_strip_model();
+      const int tab_index = tab_strip_model->GetIndexOfWebContents(contents);
+      if (tab_index != TabStripModel::kNoTab) {
+        tab_strip_model->NotifyTabCloseCancelled(
+            tab_strip_model->GetTabAtIndex(tab_index)->GetHandle(),
+            TabStripModelObserver::TabCloseCancelReason::kDeniedByUser);
+      }
     }
     return proceed;
   }
@@ -473,6 +393,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
   if (!proceed) {
     CancelWindowClose();
     contents->SetClosedByUserGesture(false);
+    NotifyWindowCloseCancelled(
+        BrowserWindowInterface::ClosingStatus::kDeniedByUser);
     return false;
   }
 
@@ -481,7 +403,7 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
           state_ == State::kRunningBeforeUnloadForWindowClose);
     // Now that beforeunload has fired, put the tab on the queue to fire
     // unload.
-    tabs_needing_unload_fired_.insert(contents);
+    unload_dispatcher_.AddTab(contents);
     ProcessPendingTabs(false);
     // We want to handle firing the unload event ourselves since we want to
     // fire all the beforeunload events before attempting to fire the unload
@@ -494,7 +416,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
 
 BrowserWindowInterface::ClosingStatus
 UnloadController::GetBrowserClosingStatus() const {
-  if (IsUnclosableApp()) {
+  if (!force_skip_warning_user_on_close_ &&
+      TabClosePolicy::IsPreventCloseEnabledForWindow(browser_)) {
     return BrowserWindowInterface::ClosingStatus::kDeniedByPolicy;
   }
 
@@ -519,7 +442,7 @@ UnloadController::GetBrowserClosingStatus() const {
 
     case State::kBeforeUnloadConfirmed:
       CHECK(tabs_needing_before_unload_fired_.empty());
-      return tabs_needing_unload_fired_.empty()
+      return !unload_dispatcher_.HasPendingTabs()
                  ? BrowserWindowInterface::ClosingStatus::kPermitted
                  : BrowserWindowInterface::ClosingStatus::
                        kDeniedUnloadHandlersNeedTime;
@@ -538,8 +461,7 @@ UnloadController::GetBrowserClosingStatus() const {
 bool UnloadController::RunBeforeUnloadForShutdown(
     bool skip_beforeunload,
     const base::RepeatingCallback<void(bool)>& on_close_confirmed) {
-  cancel_download_confirmation_state_ =
-      CancelDownloadConfirmationState::kResponseReceived;
+  download_close_helper_.MarkConfirmedForShutdown();
   // The devtools browser gets its beforeunload events as the results of
   // intercepting events from the inspected tab, so don't send them here as
   // well.
@@ -561,13 +483,14 @@ bool UnloadController::RunBeforeUnloadForShutdown(
 }
 
 void UnloadController::ResetBeforeUnloadForShutdown() {
-  cancel_download_confirmation_state_ =
-      CancelDownloadConfirmationState::kNotPrompted;
+  download_close_helper_.ResetConfirmationState();
   if (state_ != State::kRunningBeforeUnloadForShutdown &&
       state_ != State::kBeforeUnloadConfirmed) {
     return;
   }
   CancelWindowClose();
+  NotifyWindowCloseCancelled(
+      BrowserWindowInterface::ClosingStatus::kDeniedByUser);
 }
 
 bool UnloadController::TabsNeedBeforeUnloadFired() const {
@@ -577,8 +500,8 @@ bool UnloadController::TabsNeedBeforeUnloadFired() const {
 UnloadController::UnloadListenerSet
 UnloadController::GetTabsNeedingBeforeUnloadFired() const {
   if (!is_attempting_to_close_browser()) {
-    CHECK(tabs_needing_unload_fired_.empty());
-    CHECK(tabs_unload_in_flight_.empty());
+    CHECK(!unload_dispatcher_.HasPendingTabs());
+    CHECK(!unload_dispatcher_.HasInFlightTabs());
   }
 
   UnloadListenerSet tabs_needing_beforeunload;
@@ -606,11 +529,10 @@ UnloadController::GetTabsNeedingBeforeUnloadFired() const {
         (contents->NeedToFireBeforeUnloadOrUnloadEvents() ||
          DevToolsWindow::NeedsToInterceptBeforeUnload(contents) ||
          should_show_custom_confirmation);
-    // Note that we filter out tabs in `tabs_needing_unload_fired_` as they have
+    // Note that we filter out tabs queued in `unload_dispatcher_` as they have
     // already had their BeforeUnload fired (and don't need it fired again
     // unless browser closing gets cancelled).
-    if (!tabs_needing_unload_fired_.contains(contents) &&
-        should_fire_beforeunload) {
+    if (!unload_dispatcher_.ContainsTab(contents) && should_fire_beforeunload) {
       tabs_needing_beforeunload.insert(contents);
     }
   }
@@ -622,11 +544,14 @@ void UnloadController::CancelWindowClose() {
   // different ways, so is_attempting_to_close_browser() may be false. In that
   // case some of this code might not have an effect, but it's still useful to,
   // for example, call the notification(s).
+  process_pending_tabs_scheduled_ = false;
+  ++synthetic_beforeunload_generation_;
   tabs_needing_before_unload_fired_.clear();
-  for (const auto& it : tabs_needing_unload_fired_) {
+  for (const auto& it : unload_dispatcher_.pending_tabs()) {
     DevToolsWindow::OnPageCloseCanceled(it);
   }
-  tabs_needing_unload_fired_.clear();
+  CHECK(!unload_dispatcher_.HasInFlightTabs());
+  unload_dispatcher_.Reset();
 
   for (int i = 0; i < browser_->tab_strip_model()->count(); ++i) {
     content::WebContents* contents_to_clear =
@@ -702,6 +627,26 @@ void UnloadController::TabStripEmpty() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// UnloadController::DispatcherDelegate:
+
+UnloadController::DispatcherDelegate::DispatcherDelegate(
+    UnloadController* controller)
+    : controller_(controller) {}
+
+UnloadController::DispatcherDelegate::~DispatcherDelegate() = default;
+
+void UnloadController::DispatcherDelegate::OnMissingRenderViewHost(
+    UnloadDispatcher& dispatcher,
+    content::WebContents* web_contents) {
+  controller_->ClearUnloadState(web_contents, /*process_now=*/true);
+}
+
+void UnloadController::DispatcherDelegate::OnReentrantDispatch(
+    UnloadDispatcher& dispatcher) {
+  controller_->ProcessPendingTabs(/*skip_beforeunload=*/false);
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // UnloadController, private:
 
 void UnloadController::TransitionTo(State new_state) {
@@ -728,8 +673,8 @@ void UnloadController::TransitionTo(State new_state) {
       // transition removed.
       CHECK(state_ != State::kUnloadCompleted || !is_delete_scheduled_);
       CHECK(tabs_needing_before_unload_fired_.empty());
-      CHECK(tabs_needing_unload_fired_.empty());
-      CHECK(tabs_unload_in_flight_.empty());
+      CHECK(!unload_dispatcher_.HasPendingTabs());
+      CHECK(!unload_dispatcher_.HasInFlightTabs());
       CHECK(on_close_confirmed_.is_null());
       break;
 
@@ -739,14 +684,14 @@ void UnloadController::TransitionTo(State new_state) {
             state_ == State::kBeforeUnloadConfirmed ||
             state_ == State::kRunningBeforeUnloadForWindowClose);
       CHECK(!tabs_needing_before_unload_fired_.empty());
-      CHECK(tabs_unload_in_flight_.empty());
+      CHECK(!unload_dispatcher_.HasInFlightTabs());
       CHECK(!on_close_confirmed_.is_null());
       break;
 
     case State::kBeforeUnloadConfirmed:
       CHECK_EQ(state_, State::kRunningBeforeUnloadForShutdown);
       CHECK(tabs_needing_before_unload_fired_.empty());
-      CHECK(tabs_unload_in_flight_.empty());
+      CHECK(!unload_dispatcher_.HasInFlightTabs());
       CHECK(!on_close_confirmed_.is_null());
       break;
 
@@ -768,7 +713,7 @@ void UnloadController::TransitionTo(State new_state) {
             state_ == State::kRunningUnload ||
             state_ == State::kUnloadCompleted);
       CHECK(!tabs_needing_before_unload_fired_.empty());
-      CHECK(tabs_unload_in_flight_.empty());
+      CHECK(!unload_dispatcher_.HasInFlightTabs());
       break;
 
     case State::kRunningUnload:
@@ -776,11 +721,9 @@ void UnloadController::TransitionTo(State new_state) {
             state_ == State::kRunningBeforeUnloadForWindowClose ||
             state_ == State::kRunningUnload);
       CHECK(tabs_needing_before_unload_fired_.empty());
-      CHECK(!tabs_needing_unload_fired_.empty());
+      CHECK(unload_dispatcher_.HasPendingTabs());
       CHECK(on_close_confirmed_.is_null());
-      if (unload_phase_start_time_.is_null()) {
-        unload_phase_start_time_ = base::TimeTicks::Now();
-      }
+      unload_dispatcher_.StartPhaseTimerIfUnset();
       break;
 
     case State::kUnloadCompleted:
@@ -789,18 +732,14 @@ void UnloadController::TransitionTo(State new_state) {
             state_ == State::kRunningUnload ||
             state_ == State::kUnloadCompleted);
       CHECK(tabs_needing_before_unload_fired_.empty());
-      CHECK(tabs_needing_unload_fired_.empty());
-      CHECK(tabs_unload_in_flight_.empty());
+      CHECK(!unload_dispatcher_.HasPendingTabs());
+      CHECK(!unload_dispatcher_.HasInFlightTabs());
       CHECK(on_close_confirmed_.is_null());
-      if (!unload_phase_start_time_.is_null()) {
-        base::UmaHistogramMediumTimes(
-            "Browser.UnloadController.UnloadPhaseDuration",
-            base::TimeTicks::Now() - unload_phase_start_time_);
-      }
+      unload_dispatcher_.RecordPhaseComplete();
       break;
   }
   if (new_state != State::kRunningUnload) {
-    unload_phase_start_time_ = base::TimeTicks();
+    unload_dispatcher_.ResetPhaseTimer();
   }
   state_ = new_state;
 }
@@ -824,15 +763,26 @@ void UnloadController::TabDetachedImpl(content::WebContents* contents) {
   web_contents_collection_.StopObserving(contents);
 }
 
+void UnloadController::ProcessPendingTabsFromTask() {
+  if (!process_pending_tabs_scheduled_) {
+    return;
+  }
+  process_pending_tabs_scheduled_ = false;
+  ProcessPendingTabs(false);
+}
+
 void UnloadController::ProcessPendingTabs(bool skip_beforeunload) {
-  if (is_dispatching_unload_) {
+  if (unload_dispatcher_.is_dispatching()) {
     CHECK(!skip_beforeunload);
-    pending_reentrant_process_tabs_ = true;
+    unload_dispatcher_.RequestReentrantDispatch();
     return;
   }
 
-  // Cancel posted/queued ProcessPendingTabs task if there is any.
-  weak_factory_.InvalidateWeakPtrs();
+  // Cancel any previously scheduled ProcessPendingTabsFromTask() or stale
+  // synthetic beforeunload callback without invalidating unrelated weak
+  // pointers (such as download warning or custom confirmation callbacks).
+  process_pending_tabs_scheduled_ = false;
+  ++synthetic_beforeunload_generation_;
 
   if (!is_attempting_to_close_browser()) {
     // Because we might invoke this after a delay it's possible for the value of
@@ -855,20 +805,25 @@ void UnloadController::ProcessPendingTabs(bool skip_beforeunload) {
   if ((state_ == State::kRunningBeforeUnloadForWindowClose ||
        state_ == State::kRunningUnload || state_ == State::kUnloadCompleted) &&
       tabs_needing_before_unload_fired_.empty() &&
-      tabs_needing_unload_fired_.empty()) {
+      !unload_dispatcher_.HasPendingTabs()) {
     tabs_needing_before_unload_fired_ = GetTabsNeedingBeforeUnloadFired();
     if (tabs_needing_before_unload_fired_.empty()) {
       TransitionTo(State::kUnloadCompleted);
       CHECK(HasCompletedUnloadProcessing());
-      UnloadController::From(browser_)->OnWindowClosing();
+      // Avoid re-entering MaybeWarnBeforeClosing() while a download warning
+      // dialog is already awaiting a response; its callback will resume or
+      // cancel closing.
+      if (force_skip_warning_user_on_close() ||
+          !download_close_helper_.is_waiting_for_response()) {
+        UnloadController::From(browser_)->OnWindowClosing();
+      }
       return;
     }
     TransitionTo(State::kRunningBeforeUnloadForWindowClose);
   }
 
   if (skip_beforeunload) {
-    tabs_needing_unload_fired_.insert(tabs_needing_before_unload_fired_.begin(),
-                                      tabs_needing_before_unload_fired_.end());
+    unload_dispatcher_.AddTabs(tabs_needing_before_unload_fired_);
     tabs_needing_before_unload_fired_.clear();
   }
 
@@ -897,14 +852,10 @@ void UnloadController::ProcessPendingTabs(bool skip_beforeunload) {
         if (!RunUnloadEventsHelper(web_contents)) {
           base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
               FROM_HERE,
-              base::BindOnce(
-                  [](base::WeakPtr<UnloadController> controller,
-                     base::WeakPtr<content::WebContents> weak_contents) {
-                    if (controller && weak_contents) {
-                      controller->BeforeUnloadFired(weak_contents.get(), true);
-                    }
-                  },
-                  weak_factory_.GetWeakPtr(), web_contents->GetWeakPtr()));
+              base::BindOnce(&UnloadController::OnSyntheticBeforeUnloadFired,
+                             weak_factory_.GetWeakPtr(),
+                             web_contents->GetWeakPtr(),
+                             synthetic_beforeunload_generation_));
         }
       } else {
         // If there's a devtools window attached to |web_contents|,
@@ -950,96 +901,29 @@ void UnloadController::ProcessPendingTabs(bool skip_beforeunload) {
     return;
   }
 
-  // 3. All beforeunload events have finished and `tabs_needing_unload_fired_`
-  // is non-empty; transition to `kRunningUnload` and fire unload events
-  // (in parallel when `kParallelUnloadDispatch` is enabled, or serially
-  // otherwise).
+  // 3. All beforeunload events have finished and `unload_dispatcher_` has
+  // pending tabs; transition to `kRunningUnload` and fire unload events (in
+  // parallel when `kParallelUnloadDispatch` is enabled, or serially otherwise).
   // TODO(ojan): We should add a call to browser_shutdown::OnShutdownStarting
   // somewhere around here so that we have accurate measurements of shutdown
   // time.
   TransitionTo(State::kRunningUnload);
-  if (base::FeatureList::IsEnabled(features::kParallelUnloadDispatch)) {
-    const size_t max_in_flight = features::kParallelUnloadMaxInFlight.Get();
-
-    // Track main-frame renderer processes that already have an unload in
-    // flight. Tabs sharing a renderer process run their handlers one after
-    // another on one main thread while each ClosePage() starts its own 500 ms
-    // timer, so dispatching them together makes them share one 500 ms budget.
-    //
-    // Progress is guaranteed: if nothing is in flight, no process is blocked,
-    // so the first candidate is always selected. Every completion calls
-    // ClearUnloadState() -> ProcessPendingTabs(), which selects the next tab
-    // for that process. A synchronous completion inside the loop sets
-    // `pending_reentrant_process_tabs_`, so the retry picks up skipped tabs.
-    std::set<content::RenderProcessHost*> processes_in_flight;
-    for (content::WebContents* const wc : tabs_unload_in_flight_) {
-      processes_in_flight.insert(wc->GetPrimaryMainFrame()->GetProcess());
-    }
-
-    std::vector<base::WeakPtr<content::WebContents>> tabs_to_close;
-    for (content::WebContents* const wc : tabs_needing_unload_fired_) {
-      if (max_in_flight > 0 &&
-          tabs_unload_in_flight_.size() + tabs_to_close.size() >=
-              max_in_flight) {
-        break;
-      }
-      if (tabs_unload_in_flight_.contains(wc)) {
-        continue;
-      }
-      if (!processes_in_flight.insert(wc->GetPrimaryMainFrame()->GetProcess())
-               .second) {
-        continue;
-      }
-      tabs_to_close.push_back(wc->GetWeakPtr());
-    }
-    if (tabs_to_close.empty()) {
-      return;
-    }
-
-    size_t dispatched = 0;
-    {
-      // Safe because `this` outlives the loop: browser deletion is posted,
-      // never synchronous from ClosePage().
-      base::AutoReset<bool> dispatching(&is_dispatching_unload_, true);
-      for (const base::WeakPtr<content::WebContents>& weak_contents :
-           tabs_to_close) {
-        content::WebContents* const web_contents = weak_contents.get();
-        if (!web_contents ||
-            !tabs_needing_unload_fired_.contains(web_contents) ||
-            !tabs_unload_in_flight_.insert(web_contents).second) {
-          continue;
-        }
-        ++dispatched;
-        DispatchUnload(web_contents);
-      }
-    }
-    if (unload_batch_callback_for_testing_) {
-      unload_batch_callback_for_testing_.Run(dispatched,
-                                             tabs_unload_in_flight_.size());
-    }
-    if (pending_reentrant_process_tabs_) {
-      pending_reentrant_process_tabs_ = false;
-      ProcessPendingTabs(false);
-    }
-  } else {
-    DispatchUnload(*(tabs_needing_unload_fired_.begin()));
-  }
+  unload_dispatcher_.DispatchNextBatch();
 }
 
-void UnloadController::DispatchUnload(content::WebContents* web_contents) {
-  // Null check render_view_host here as this gets called on a PostTask and
-  // the tab's render_view_host may have been nulled out.
-  if (web_contents->GetPrimaryMainFrame()->GetRenderViewHost()) {
-    web_contents->ClosePage();
-  } else {
-    ClearUnloadState(web_contents, /*process_now=*/true);
+void UnloadController::OnSyntheticBeforeUnloadFired(
+    base::WeakPtr<content::WebContents> web_contents,
+    uint64_t generation) {
+  if (generation != synthetic_beforeunload_generation_ || !web_contents) {
+    return;
   }
+  BeforeUnloadFired(web_contents.get(), true);
 }
 
 bool UnloadController::HasCompletedUnloadProcessing() const {
   if (state_ == State::kUnloadCompleted) {
     CHECK(tabs_needing_before_unload_fired_.empty());
-    CHECK(tabs_needing_unload_fired_.empty());
+    CHECK(!unload_dispatcher_.HasPendingTabs());
     return true;
   }
   return false;
@@ -1063,18 +947,19 @@ void UnloadController::ClearUnloadState(content::WebContents* web_contents,
       web_contents);
   if (is_attempting_to_close_browser()) {
     RemoveFromSet(&tabs_needing_before_unload_fired_, web_contents);
-    RemoveFromSet(&tabs_needing_unload_fired_, web_contents);
-    RemoveFromSet(&tabs_unload_in_flight_, web_contents);
+    unload_dispatcher_.RemoveTab(web_contents);
     if (process_now) {
       ProcessPendingTabs(false);
     } else {
-      // Do not post a new task if there is already any.
-      if (weak_factory_.HasWeakPtrs()) {
+      // Coalesce multiple asynchronous ProcessPendingTabs() requests.
+      if (process_pending_tabs_scheduled_) {
         return;
       }
+      process_pending_tabs_scheduled_ = true;
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&UnloadController::ProcessPendingTabs,
-                                    weak_factory_.GetWeakPtr(), false));
+          FROM_HERE,
+          base::BindOnce(&UnloadController::ProcessPendingTabsFromTask,
+                         weak_factory_.GetWeakPtr()));
     }
   }
 }
@@ -1126,168 +1011,28 @@ void UnloadController::OnCustomConfirmationClosed(
   }
 }
 
-bool UnloadController::IsUnclosableApp() const {
-  if (!web_app::AppBrowserController::IsWebApp(browser_.get())) {
-    return false;
-  }
-
-  content::WebContents* const active_web_contents =
-      browser_->tab_strip_model()->GetActiveWebContents();
-  if (!active_web_contents) {
-    return false;
-  }
-  auto* const app_controller = web_app::AppBrowserController::From(browser_);
-  return web_app::WebAppProvider::GetForWebContents(active_web_contents)
-      ->policy_manager()
-      .IsPreventCloseEnabled(app_controller->app_id());
-}
-
 UnloadController::WarnBeforeClosingResult
 UnloadController::MaybeWarnBeforeClosing(
     WarnBeforeClosingCallback warn_callback) {
-  // If the browser can close right away (we've indicated that we want to skip
-  // before-unload handlers by setting `force_skip_warning_user_on_close_` to
-  // true or there are no pending downloads we need to prompt about) then
-  // there's no need to warn.
-  if (force_skip_warning_user_on_close()) {
-    return WarnBeforeClosingResult::kOkToClose;
-  }
-
-  // `CanCloseWithInProgressDownloads()` may trigger a modal dialog.
-  bool can_close_with_downloads = CanCloseWithInProgressDownloads();
-  if (can_close_with_downloads) {
-    return WarnBeforeClosingResult::kOkToClose;
-  }
-
-  DCHECK(!warn_before_closing_callback_)
-      << "Tried to close window during close warning; dialog should be modal.";
-  warn_before_closing_callback_ = std::move(warn_callback);
-
-  return WarnBeforeClosingResult::kDoNotClose;
+  return download_close_helper_.MaybeWarnBeforeClosing(
+      force_skip_warning_user_on_close(), std::move(warn_callback));
 }
 
 UnloadController::DownloadCloseType
 UnloadController::OkToCloseWithInProgressDownloads(
     int* num_downloads_blocking) const {
-  CHECK(num_downloads_blocking, base::NotFatalUntil::M162);
-  *num_downloads_blocking = 0;
-
-  // If we're not running a full browser process with a profile manager
-  // (testing), it's ok to close the browser.
-  if (!g_browser_process->profile_manager()) {
-    return DownloadCloseType::kOk;
-  }
-
-  int total_download_count =
-      DownloadCoreService::BlockingShutdownCountAllProfiles();
-  if (total_download_count == 0) {
-    return DownloadCloseType::kOk;  // No downloads; can definitely close.
-  }
-
-  // Figure out how many windows are open total, and associated with this
-  // profile, that are relevant for the ok-to-close decision.
-  auto [last_window, last_window_for_profile] = IsLastWindow(browser_);
-
-  // If there aren't any other windows, we're at browser shutdown,
-  // which would cancel all current downloads.
-  if (last_window) {
-    *num_downloads_blocking = total_download_count;
-    return DownloadCloseType::kBrowserShutdown;
-  }
-
-  // If there aren't any other windows on our profile, and we're an Incognito
-  // or Guest profile, and there are downloads associated with that profile,
-  // those downloads would be cancelled by our window (-> profile) close.
-  // The profile's DownloadCoreService may already be torn down (e.g. during
-  // OTR profile shutdown), in which case there's nothing left to block on.
-  DownloadCoreService* download_core_service =
-      DownloadCoreServiceFactory::GetForBrowserContext(browser_->GetProfile());
-  if (last_window_for_profile && download_core_service &&
-      (download_core_service->BlockingShutdownCount() > 0) &&
-      (browser_->GetProfile()->IsPrimaryOTRProfileWithRegularParent() ||
-       browser_->GetProfile()->IsGuestSession())) {
-    *num_downloads_blocking = download_core_service->BlockingShutdownCount();
-    return browser_->GetProfile()->IsGuestSession()
-               ? DownloadCloseType::kLastWindowInGuestSession
-               : DownloadCloseType::kLastWindowInIncognitoProfile;
-  }
-
-  // Those are the only conditions under which we will block shutdown.
-  return DownloadCloseType::kOk;
-}
-
-bool UnloadController::CanCloseWithInProgressDownloads() {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS)
-  // On Mac and ChromeOS, non-incognito and non-Guest downloads can still
-  // continue after window is closed.
-  if (!browser_->GetProfile()->IsOffTheRecord()) {
-    return true;
-  }
-#endif
-
-  // If we've prompted, we need to hear from the user before we
-  // can close.
-  if (cancel_download_confirmation_state_ !=
-      CancelDownloadConfirmationState::kNotPrompted) {
-    return cancel_download_confirmation_state_ !=
-           CancelDownloadConfirmationState::kWaitingForResponse;
-  }
-
-  int num_downloads_blocking;
-  DownloadCloseType dialog_type =
-      OkToCloseWithInProgressDownloads(&num_downloads_blocking);
-  if (dialog_type == DownloadCloseType::kOk) {
-    return true;
-  }
-
-  // Closing this window will kill some downloads; prompt to make sure
-  // that's ok.
-  cancel_download_confirmation_state_ =
-      CancelDownloadConfirmationState::kWaitingForResponse;
-  BrowserWindow::FromBrowser(browser_)->ConfirmBrowserCloseWithPendingDownloads(
-      num_downloads_blocking, dialog_type,
-      base::BindOnce(&UnloadController::InProgressDownloadResponse,
-                     weak_factory_.GetWeakPtr()));
-
-  // Return false so the browser does not close.  We'll close if the user
-  // confirms in the dialog.
-  return false;
+  return download_close_helper_.OkToCloseWithInProgressDownloads(
+      num_downloads_blocking);
 }
 
 void UnloadController::SetUnloadBatchCallbackForTesting(
     UnloadBatchCallbackForTesting callback) {
-  unload_batch_callback_for_testing_ = std::move(callback);
+  unload_dispatcher_.SetUnloadBatchCallbackForTesting(  // IN-TEST
+      std::move(callback));
 }
 
 base::WeakPtr<UnloadController> UnloadController::GetWeakPtr() {
   return weak_factory_.GetWeakPtr();
-}
-
-void UnloadController::InProgressDownloadResponse(bool cancel_downloads) {
-  if (cancel_downloads) {
-    cancel_download_confirmation_state_ =
-        CancelDownloadConfirmationState::kResponseReceived;
-    std::move(warn_before_closing_callback_)
-        .Run(WarnBeforeClosingResult::kOkToClose);
-    return;
-  }
-
-  // Sets the confirmation state to
-  // CancelDownloadConfirmationState::kNotPrompted so that if the user tries to
-  // close again we'll show the warning again.
-  cancel_download_confirmation_state_ =
-      CancelDownloadConfirmationState::kNotPrompted;
-
-  // Cancel the window close first so that `state_` is no longer
-  // kUnloadCompleted when the downloads tab below is added; otherwise tab
-  // strip observers may skip this browser because it is still attempting to
-  // close.
-  std::move(warn_before_closing_callback_)
-      .Run(WarnBeforeClosingResult::kDoNotClose);
-
-  // Show the download page so the user can figure-out what downloads are still
-  // in-progress.
-  chrome::ShowDownloads(browser_);
 }
 
 void UnloadController::FinishWarnBeforeClosing(WarnBeforeClosingResult result) {
@@ -1299,6 +1044,9 @@ void UnloadController::FinishWarnBeforeClosing(WarnBeforeClosingResult result) {
       // Reset UnloadController::is_attempting_to_close_browser_ so that we
       // don't prompt every time any tab is closed. http://crbug.com/40336263
       CancelWindowClose();
+      NotifyWindowCloseCancelled(
+          BrowserWindowInterface::ClosingStatus::kDeniedByUser);
+      break;
   }
 }
 

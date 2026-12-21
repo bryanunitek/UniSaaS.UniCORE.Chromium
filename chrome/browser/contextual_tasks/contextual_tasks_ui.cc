@@ -668,6 +668,9 @@ base::DictValue ContextualTasksUI::GetContextualTasksLoadTimeData(
                contextual_tasks::kContextualTasksHideMenuOnAiPage));
   dict.Set("contextualTasksUnboundedMenuEnabled",
            contextual_tasks::IsContextualTasksUnboundedMenuEnabled());
+  dict.Set("debugUiBordersEnabled",
+           contextual_tasks::ContextualTasksUiService::
+               IsDebugUiBordersEnabledForProfile(profile));
   dict.Set(
       "contextualTasksEnableSpatialModelToolbarLayout",
       contextual_tasks::GetContextualTasksSpatialModelToolbarLayoutEnabled());
@@ -1227,6 +1230,12 @@ void ContextualTasksUI::SetComposeboxHandlerForTesting(  // IN-TEST
   SetComposeboxHandler(composebox_handler_for_testing_
                            ? composebox_handler_for_testing_.get()
                            : owned_composebox_handler_.get());
+}
+
+void ContextualTasksUI::SetInnerWebContentsForTesting(  // IN-TEST
+    content::WebContents* inner_contents) {
+  CHECK_IS_TEST();
+  OnInnerWebContentsCreated(inner_contents);
 }
 
 void ContextualTasksUI::MoveTaskUiToNewTab() {
@@ -2206,12 +2215,7 @@ void ContextualTasksUI::OnTaskChanged() {
 }
 
 void ContextualTasksUI::UpdateExpandButtonEnabled(bool enabled) {
-#if !BUILDFLAG(IS_ANDROID)
-  if (contextual_tasks_toolbar::mojom::Page* toolbar_page =
-          GetToolbarPageRemote()) {
-    toolbar_page->SetExpandButtonEnabled(enabled);
-  }
-#endif
+  ContextualTasksUIBase::UpdateExpandButtonEnabled(enabled);
 }
 
 void ContextualTasksUI::OnRestoredTabsFetched(

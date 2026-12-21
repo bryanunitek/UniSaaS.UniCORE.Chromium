@@ -4,20 +4,17 @@
 
 #include "net/android/cert_verify_result_android.h"
 
-#include "base/android/jni_android.h"
-#include "base/android/jni_array.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "net/net_jni_headers/AndroidCertVerifyResult_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaArrayOfByteArrayToStringVector;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
 
 namespace net::android {
 
-void ExtractCertVerifyResult(const JavaRef<jobject>& result,
+void ExtractCertVerifyResult(JavaRef<jobject> result,
                              CertVerifyStatusAndroid* status,
                              bool* is_issued_by_known_root,
                              std::vector<std::string>* verified_chain) {
@@ -29,9 +26,8 @@ void ExtractCertVerifyResult(const JavaRef<jobject>& result,
   *is_issued_by_known_root =
       Java_AndroidCertVerifyResult_isIssuedByKnownRoot(env, result);
 
-  ScopedJavaLocalRef<jobjectArray> chain_byte_array =
+  *verified_chain =
       Java_AndroidCertVerifyResult_getCertificateChainEncoded(env, result);
-  JavaArrayOfByteArrayToStringVector(env, chain_byte_array, verified_chain);
 }
 
 }  // namespace net::android

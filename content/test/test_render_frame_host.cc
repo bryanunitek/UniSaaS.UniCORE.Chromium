@@ -38,6 +38,7 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/cpp/parsed_headers.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/frame/frame_policy.h"
 #include "third_party/blink/public/common/navigation/navigation_params.h"
@@ -46,6 +47,7 @@
 #include "third_party/blink/public/mojom/frame/frame_owner_properties.mojom.h"
 #include "third_party/blink/public/mojom/frame/tree_scope_type.mojom.h"
 #include "third_party/blink/public/mojom/loader/mixed_content.mojom.h"
+#include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
 #include "third_party/blink/public/mojom/security_context/insecure_request_policy.mojom.h"
 #include "third_party/blink/public/mojom/service_worker/service_worker_container.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -102,8 +104,7 @@ TestRenderFrameHost::TestRenderFrameHost(
                           lifecycle_state,
                           browsing_context_state,
                           frame_tree_node->frame_owner_element_type(),
-                          frame_tree_node->parent(),
-                          frame_tree_node->fenced_frame_status()),
+                          frame_tree_node->parent()),
       child_creation_observer_(
           WebContents::FromRenderViewHost(render_view_host.get())),
       simulate_history_list_was_cleared_(false),
@@ -147,6 +148,13 @@ void TestRenderFrameHost::AddMessageToConsole(
   RenderFrameHostImpl::AddMessageToConsole(level, message);
 }
 
+void TestRenderFrameHost::SendInterventionReport(const std::string& id,
+                                                 const std::string& message,
+                                                 RenderFrameHost* child_frame) {
+  intervention_reports_.emplace_back(id, message);
+  RenderFrameHostImpl::SendInterventionReport(id, message, child_frame);
+}
+
 void TestRenderFrameHost::ReportInspectorIssue(
     blink::mojom::InspectorIssueInfoPtr issue) {
   if (report_inspector_issue_callback_) {
@@ -164,6 +172,8 @@ void TestRenderFrameHost::ReportInspectorIssue(
         heavy_ad_issue_cpu_peak_count_++;
         break;
     }
+  } else if (issue->code == blink::mojom::InspectorIssueCode::kGenericIssue) {
+    generic_issues_.emplace_back(issue->details->generic_issue_details.Clone());
   } else if (issue->code ==
              blink::mojom::InspectorIssueCode::kFederatedAuthRequestIssue) {
     ++federated_auth_counts_[issue->details->federated_request_details->status];
@@ -319,6 +329,16 @@ int TestRenderFrameHost::GetHeavyAdIssueCount(
       return heavy_ad_issue_network_count_ + heavy_ad_issue_cpu_total_count_ +
              heavy_ad_issue_cpu_peak_count_;
   }
+}
+
+const std::vector<blink::mojom::GenericIssueDetailsPtr>&
+TestRenderFrameHost::GetGenericIssues() const {
+  return generic_issues_;
+}
+
+const std::vector<std::pair<std::string, std::string>>&
+TestRenderFrameHost::GetInterventionReports() const {
+  return intervention_reports_;
 }
 
 int TestRenderFrameHost::GetFederatedRequestIssueCount(
@@ -693,6 +713,8 @@ void TestRenderFrameHost::SendCommitNavigation(
       last_commit_scheme_specific_factories_.insert(scheme);
     }
   }
+  last_commit_params_ = std::move(commit_params);
+  last_commit_response_head_ = std::move(response_head);
   commit_callback_[navigation_request] =
       BuildCommitNavigationCallback(navigation_request);
 }
@@ -711,6 +733,8 @@ void TestRenderFrameHost::SendCommitFailedNavigation(
     const base::UnguessableToken& devtools_navigation_token,
     blink::mojom::PolicyContainerPtr policy_container) {
   CHECK(navigation_request->GetCommitNavigationClient());
+  last_commit_params_.reset();
+  last_commit_response_head_.reset();
   commit_failed_callback_[navigation_request] =
       BuildCommitFailedNavigationCallback(navigation_request);
 }

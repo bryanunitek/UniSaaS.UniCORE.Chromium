@@ -4,7 +4,11 @@
 #include "content/browser/webid/request_handler.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <random>
+#include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "base/barrier_closure.h"
@@ -25,6 +29,7 @@
 #include "base/strings/to_string.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/types/optional_util.h"
 #include "base/values.h"
 #include "content/browser/bad_message.h"
@@ -32,7 +37,10 @@
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
-#include "content/browser/webid/fake_identity_request_dialog_controller.h"
+#include "content/browser/webid/delegation/http_message_signature.h"
+#include "content/browser/webid/delegation/jwt_signer.h"
+#include "content/browser/webid/delegation/sd_jwt.h"
+#include "content/browser/webid/fake_dialog_controller.h"
 #include "content/browser/webid/flags.h"
 #include "content/browser/webid/identity_registry.h"
 #include "content/browser/webid/idp_network_request_manager.h"
@@ -56,7 +64,10 @@
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/page_visibility_state.h"
+#include "crypto/hash.h"
+#include "crypto/keypair.h"
 #include "mojo/public/cpp/base/values_mojom_traits.h"
+#include "net/http/http_request_headers.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "third_party/blink/public/common/webid/login_status_account.h"
 #include "third_party/blink/public/common/webid/login_status_options.h"
@@ -180,6 +191,63 @@ bool CompareAccountsForDisplay(const IdentityRequestAccountPtr& account1,
   }
   // If both have last used timestamp, prefer the latest.
   return *account1->last_used_timestamp > *account2->last_used_timestamp;
+}
+
+// Returns the Delegation API's issuance request to `issuance_url` for a token
+// of `format` about `account_id`: its JSON body, and the headers that sign it
+// with HTTP Message Signatures using `holder_key`, which they carry in
+// `Signature-Key`.
+// https://w3c-fedid.github.io/delegation/#fetching
+std::pair<std::string, net::HttpRequestHeaders> CreateIssuanceRequest(
+    const GURL& issuance_url,
+    std::string_view format,
+    std::string_view account_id,
+    const crypto::keypair::PrivateKey& holder_key) {
+  std::string body = *base::WriteJson(
+      base::DictValue().Set("format", format).Set("account_id", account_id));
+  net::HttpRequestHeaders headers =
+      CreateMessageSignatureHeaders(issuance_url, body, holder_key);
+  return {std::move(body), std::move(headers)};
+}
+
+std::vector<uint8_t> Sha256(std::string_view data) {
+  auto hash = crypto::hash::Sha256(base::as_byte_span(data));
+  return std::vector<uint8_t>(hash.begin(), hash.end());
+}
+
+// Binds the delegated credential `token`, which the issuer bound to
+// `holder_key`, to the RP at `audience` and to `idp`'s nonce, disclosing only
+// `idp`'s fields. Returns the presentation, or the status to fail the request
+// with.
+// https://w3c-fedid.github.io/delegation/#presenting
+base::expected<base::Value, std::optional<TokenStatus>>
+PresentDelegatedCredential(
+    const blink::mojom::IdentityProviderRequestOptions& idp,
+    const base::Value& token,
+    const std::string& audience,
+    crypto::keypair::PrivateKey holder_key) {
+  if (!token.is_string()) {
+    return base::unexpected(TokenStatus::kIdTokenInvalidResponse);
+  }
+  std::optional<base::ListValue> parsed =
+      sdjwt::SdJwt::Parse(token.GetString());
+  std::optional<sdjwt::SdJwt> sd_jwt =
+      parsed ? sdjwt::SdJwt::From(*parsed) : std::nullopt;
+  if (!sd_jwt) {
+    // TODO(crbug.com/380367784): introduce and use a more specific
+    // TokenStatus type for SD-JWTs.
+    return base::unexpected(std::nullopt);
+  }
+  std::optional<sdjwt::SdJwtKb> presentation = sd_jwt->Present(
+      idp.fields.value_or(std::vector<std::string>{
+          kDefaultFieldName, kDefaultFieldEmail, kDefaultFieldPicture}),
+      audience, idp.nonce, /*iat=*/base::Time::Now(),
+      base::BindRepeating(Sha256),
+      sdjwt::CreateJwtSigner(std::move(holder_key)));
+  if (!presentation) {
+    return base::unexpected(std::nullopt);
+  }
+  return base::Value(presentation->Serialize());
 }
 
 }  // namespace
@@ -1069,7 +1137,7 @@ void RequestHandler::MaybeShowAccountsDialog() {
 
 void RequestHandler::OnGetPassiveDialogVolume(
     const std::set<GURL>& unique_idps,
-    IdentityRequestDialogController::PassiveDialogVolume dialog_volume) {
+    DialogController::PassiveDialogVolume dialog_volume) {
   passive_dialog_volume_ = dialog_volume;
   FetchEndpointsForIdps(std::move(unique_idps));
 }
@@ -1355,10 +1423,6 @@ void RequestHandler::OnAccountSelected(const GURL& idp_config_url,
   fedcm_metrics_->RecordContinueOnPopupTime(
       idp_config_url, select_account_time_ - accounts_dialog_display_time_);
 
-  IdpNetworkRequestManager::ContinueOnCallback continue_on = base::BindOnce(
-      &RequestHandler::OnContinueOnResponseReceived,
-      weak_ptr_factory_.GetWeakPtr(), idp_info.provider->Clone());
-
   IdpNetworkRequestManager::RedirectToCallback redirect_to;
   if (req_->can_accept_redirect_to()) {
     redirect_to = base::BindOnce(&RequestHandler::OnRedirectToResponseReceived,
@@ -1376,21 +1440,36 @@ void RequestHandler::OnAccountSelected(const GURL& idp_config_url,
 
   has_sent_token_request_ = true;
 
-  bool idp_blindness =
-      idp_info.provider->format &&
-      *idp_info.provider->format == blink::mojom::Format::kSdJwt;
+  // The token is requested from the VC issuance endpoint, rather than the ID
+  // assertion endpoint, when the RP asks for a "vc+sd-jwt", or when the IdP's
+  // config lists "hvt+jwt" in its formats.
+  static constexpr char kVcSdJwtFormat[] = "vc+sd-jwt";
+  static constexpr char kHvtJwtFormat[] = "hvt+jwt";
+  std::optional<std::string> delegated_format;
+  if (IsDelegationEnabled() && idp_info.provider->format &&
+      *idp_info.provider->format == blink::mojom::Format::kSdJwt) {
+    delegated_format = kVcSdJwtFormat;
+  } else if (IsDelegationEnabled() && idp_info.endpoints.issuance.is_valid() &&
+             std::ranges::contains(idp_info.metadata.formats, kHvtJwtFormat)) {
+    delegated_format = kHvtJwtFormat;
+  }
+  bool idp_blindness = delegated_format.has_value();
 
   GURL endpoint;
   std::string query;
+  net::HttpRequestHeaders extra_headers;
+  // A new key pair for this issuance request, which the issuer binds the token
+  // to. It is passed along to where the token is received, which binds the
+  // token to the RP with it, and discards it.
+  std::optional<crypto::keypair::PrivateKey> holder_key;
   if (idp_blindness) {
     // Checked previously.
     CHECK(IsDelegationEnabled(), base::NotFatalUntil::M163);
 
     endpoint = idp_info.endpoints.issuance;
-    federated_sdjwt_handler_ = std::make_unique<FederatedSdJwtHandler>(
-        idp_info.provider, render_frame_host(), this);
-    query = federated_sdjwt_handler_->ComputeUrlEncodedTokenPostDataForIssuers(
-        account_id);
+    holder_key = crypto::keypair::PrivateKey::GenerateEcP256();
+    std::tie(query, extra_headers) = CreateIssuanceRequest(
+        endpoint, *delegated_format, account_id, *holder_key);
   } else {
     endpoint = idp_info.endpoints.token;
     query = ComputeUrlEncodedTokenPostData(
@@ -1399,14 +1478,19 @@ void RequestHandler::OnAccountSelected(const GURL& idp_config_url,
         identity_selection_type_ != kExplicit, req_->rp_mode(),
         idp_info.provider->fields, disclosure_shown_for,
         idp_info.provider->params_json.value_or(""),
-        idp_info.provider->config->type);
+        idp_info.provider->config->federation);
   }
 
+  IdpNetworkRequestManager::ContinueOnCallback continue_on =
+      base::BindOnce(&RequestHandler::OnContinueOnResponseReceived,
+                     weak_ptr_factory_.GetWeakPtr(), idp_info.provider->Clone(),
+                     /*is_delegated=*/holder_key.has_value());
+
   network_manager_->SendTokenRequest(
-      endpoint, account_id_, query, idp_blindness,
+      endpoint, account_id_, query, extra_headers, idp_blindness,
       base::BindOnce(&RequestHandler::OnTokenResponseReceived,
-                     weak_ptr_factory_.GetWeakPtr(),
-                     idp_info.provider->Clone()),
+                     weak_ptr_factory_.GetWeakPtr(), idp_info.provider->Clone(),
+                     std::move(holder_key)),
       std::move(continue_on), std::move(redirect_to),
       base::BindOnce(&RequestHandler::RecordErrorMetrics,
                      weak_ptr_factory_.GetWeakPtr(),
@@ -1414,16 +1498,15 @@ void RequestHandler::OnAccountSelected(const GURL& idp_config_url,
 }
 
 void RequestHandler::OnDismissFailureDialog(
-    IdentityRequestDialogController::DismissReason dismiss_reason) {
+    DialogController::DismissReason dismiss_reason) {
   // Clicking the close active and swiping away the account chooser are more
   // intentional than other ways of dismissing the account chooser such as
   // the virtual keyboard showing on Android. Dismissal through closing the
   // pop-up window is not embargoed since the user has taken some action to
   // continue to open the pop-up window.
   bool should_embargo =
-      dismiss_reason ==
-          IdentityRequestDialogController::DismissReason::kCloseButton ||
-      dismiss_reason == IdentityRequestDialogController::DismissReason::kSwipe;
+      dismiss_reason == DialogController::DismissReason::kCloseButton ||
+      dismiss_reason == DialogController::DismissReason::kSwipe;
   fedcm_metrics_->RecordCancelReason(dismiss_reason);
 
   should_embargo &= req_->rp_mode() == RpMode::kPassive && !IsUsingAmbient();
@@ -1443,7 +1526,7 @@ void RequestHandler::OnDismissFailureDialog(
 void RequestHandler::OnDismissErrorDialog(
     const GURL& idp_config_url,
     FetchStatus status,
-    IdentityRequestDialogController::DismissReason dismiss_reason) {
+    DialogController::DismissReason dismiss_reason) {
   // If the request has already completed (e.g. if the error URL popup was
   // blocked), ignore any subsequent dismissals.
   if (!request_token_callback_) {
@@ -1460,7 +1543,7 @@ void RequestHandler::OnDismissErrorDialog(
 }
 
 void RequestHandler::OnDialogDismissed(
-    IdentityRequestDialogController::DismissReason dismiss_reason) {
+    DialogController::DismissReason dismiss_reason) {
   // If the request has already completed, ignore any subsequent dismissals.
   if (!request_token_callback_) {
     return;
@@ -1488,8 +1571,7 @@ void RequestHandler::OnDialogDismissed(
   }
 
   const bool is_passive_scrim_tap =
-      dismiss_reason ==
-          IdentityRequestDialogController::DismissReason::kTapScrim &&
+      dismiss_reason == DialogController::DismissReason::kTapScrim &&
       !CanBypassPermissionStatusCheck(req_->rp_mode(),
                                       req_->mediation_requirement());
   // Clicking the close button and swiping away the account chooser are more
@@ -1502,10 +1584,8 @@ void RequestHandler::OnDialogDismissed(
   // only receiving `kTapScrim` after that switch, where tapping the scrim is
   // also an intentional dismissal.
   const bool should_record_cancel_time =
-      dismiss_reason ==
-          IdentityRequestDialogController::DismissReason::kCloseButton ||
-      dismiss_reason ==
-          IdentityRequestDialogController::DismissReason::kSwipe ||
+      dismiss_reason == DialogController::DismissReason::kCloseButton ||
+      dismiss_reason == DialogController::DismissReason::kSwipe ||
       is_passive_scrim_tap;
   if (should_record_cancel_time) {
     base::TimeTicks dismiss_dialog_time = base::TimeTicks::Now();
@@ -1637,12 +1717,26 @@ void RequestHandler::ShowModalDialog(DialogType dialog_type,
 
 void RequestHandler::OnContinueOnResponseReceived(
     IdentityProviderRequestOptionsPtr idp,
+    bool is_delegated,
     FetchStatus status,
     const GURL& continue_on) {
   id_assertion_response_time_ = base::TimeTicks::Now();
 
   GetContentClient()->browser()->LogWebFeatureForCurrentPage(
       &render_frame_host(), blink::mojom::WebFeature::kFedCmContinueOnResponse);
+
+  // TODO(crbug.com/597512787): support `continue_on` for delegated
+  // credentials, which needs the holder key when `IdentityProvider.resolve()`
+  // returns the token.
+  if (is_delegated) {
+    render_frame_host().AddMessageToConsole(
+        blink::mojom::ConsoleMessageLevel::kError,
+        "The VC issuance endpoint can't respond with continue_on yet.");
+    CompleteRequestWithError(FederatedRequestResult::kIdTokenInvalidResponse,
+                             TokenStatus::kIdTokenInvalidResponse,
+                             /*should_delay_callback=*/false);
+    return;
+  }
 
   // We only allow loading `continue_on` URLs that are valid HTTP(S) URLs
   // same-origin with the IdP.
@@ -1804,6 +1898,7 @@ void RequestHandler::ShowErrorDialog(const GURL& idp_config_url,
 
 void RequestHandler::OnTokenResponseReceived(
     IdentityProviderRequestOptionsPtr idp,
+    std::optional<crypto::keypair::PrivateKey> holder_key,
     FetchStatus status,
     IdpNetworkRequestManager::TokenResult&& result) {
   CHECK(result.token.has_value() || result.error.has_value());
@@ -1814,6 +1909,20 @@ void RequestHandler::OnTokenResponseReceived(
 
   bool should_show_error_ui =
       result.error || status.parse_status != ParseStatus::kSuccess;
+
+  // The token was requested from the VC issuance endpoint.
+  if (holder_key && !should_show_error_ui) {
+    base::expected<base::Value, std::optional<TokenStatus>> presentation =
+        PresentDelegatedCredential(*idp, *result.token, origin().Serialize(),
+                                   *std::move(holder_key));
+    if (!presentation.has_value()) {
+      CompleteRequestWithError(FederatedRequestResult::kError,
+                               presentation.error(),
+                               /*should_delay_callback=*/false);
+      return;
+    }
+    result.token = *std::move(presentation);
+  }
   auto complete_request_callback =
       should_show_error_ui
           ? base::BindOnce(&RequestHandler::ShowErrorDialog,
@@ -1919,22 +2028,6 @@ void RequestHandler::CompleteTokenRequest(const GURL& idp_config_url,
       id_assertion_response_time_ - start_time_ -
           (accounts_dialog_display_time_ -
            ready_to_display_accounts_dialog_time_));
-
-  const IdentityProviderRequestOptionsPtr& provider =
-      idp_infos_[idp_config_url]->provider;
-  CHECK(provider, base::NotFatalUntil::M163);
-
-  if (provider->format && *provider->format == blink::mojom::Format::kSdJwt) {
-    if (token->is_string()) {
-      federated_sdjwt_handler_->ProcessSdJwt(token->GetString());
-      return;
-    } else {
-      CompleteRequestWithError(FederatedRequestResult::kError,
-                               TokenStatus::kIdTokenInvalidResponse,
-                               /*should_delay_callback=*/false);
-      return;
-    }
-  }
 
   CompleteRequest(FederatedRequestResult::kSuccess,
                   TokenStatus::kSuccessUsingTokenInHttpResponse,
@@ -2140,7 +2233,6 @@ void RequestHandler::CleanUp() {
   permission_delegate()->RemoveIdpSigninStatusObserver(this);
 
   fedcm_accounts_fetcher_.reset();
-  federated_sdjwt_handler_.reset();
   network_manager_.reset();
   fedcm_metrics_.reset();
 }
@@ -2175,7 +2267,7 @@ url::Origin RequestHandler::GetEmbeddingOrigin() const {
   return render_frame_host().GetMainFrame()->GetLastCommittedOrigin();
 }
 
-IdentityRequestDialogController* RequestHandler::GetDialogController() {
+DialogController* RequestHandler::GetDialogController() {
   return request_service_->GetOrCreateDialogController();
 }
 
@@ -2262,10 +2354,6 @@ bool RequestHandler::OnResolve(GURL idp_config_url,
   fedcm_metrics_->RecordContinueOnPopupResult(
       ContinueOnPopupResult::kTokenReceived);
 
-  const IdentityProviderRequestOptionsPtr& provider =
-      idp_infos_[idp_config_url]->provider;
-  CHECK(provider, base::NotFatalUntil::M163);
-
   if (params->is_redirect_to() && req_->can_accept_redirect_to()) {
     const auto& redirect_to = params->get_redirect_to();
     if (redirect_to->is_get()) {
@@ -2287,18 +2375,6 @@ bool RequestHandler::OnResolve(GURL idp_config_url,
   }
 
   const base::Value& token = params->get_token();
-  if (provider->format && *provider->format == blink::mojom::Format::kSdJwt) {
-    if (token.is_string()) {
-      federated_sdjwt_handler_->ProcessSdJwt(token.GetString());
-      return true;
-    } else {
-      CompleteRequestWithError(FederatedRequestResult::kError,
-                               TokenStatus::kIdTokenInvalidResponse,
-                               /*should_delay_callback=*/false);
-      return false;
-    }
-  }
-
   CompleteRequest(FederatedRequestResult::kSuccess,
                   TokenStatus::kSuccessUsingIdentityProviderResolve,
                   /*token_error=*/std::nullopt, idp_config_url, token.Clone(),
@@ -2355,12 +2431,11 @@ void RequestHandler::CompleteRequestWithNativeAppError(
 
 void RequestHandler::OnNativeAppUiResult(
     const GURL& idp_config_url,
-    IdentityRequestDialogController::NativeAppResult result) {
+    DialogController::NativeAppResult result) {
   if (!request_token_callback_) {
     return;
   }
-  if (result.type ==
-      IdentityRequestDialogController::NativeAppResult::Type::kToken) {
+  if (result.type == DialogController::NativeAppResult::Type::kToken) {
     // TODO(crbug.com/549228397): Add a dedicated TokenStatus type for
     // native app UI success (e.g. kSuccessUsingNativeAppToken) instead of
     // reusing kSuccessUsingTokenInHttpResponse.
@@ -2371,8 +2446,7 @@ void RequestHandler::OnNativeAppUiResult(
                     /*should_delay_callback=*/false);
     return;
   }
-  if (result.type ==
-      IdentityRequestDialogController::NativeAppResult::Type::kError) {
+  if (result.type == DialogController::NativeAppResult::Type::kError) {
     CompleteRequestWithNativeAppError(idp_config_url,
                                       base::OptionalToPtr(result.error));
     return;
@@ -2387,12 +2461,11 @@ void RequestHandler::OnNativeAppUiResult(
 void RequestHandler::OnNativeAppResult(
     DialogType dialog_type,
     const GURL& idp_config_url,
-    IdentityRequestDialogController::NativeAppResult result) {
+    DialogController::NativeAppResult result) {
   if (!request_token_callback_) {
     return;
   }
-  if (result.type ==
-      IdentityRequestDialogController::NativeAppResult::Type::kToken) {
+  if (result.type == DialogController::NativeAppResult::Type::kToken) {
     if (dialog_type != DialogType::kContinueOnPopup) {
       CompleteRequestWithError(FederatedRequestResult::kError,
                                TokenStatus::kLoginPopupClosedWithoutSignin,
@@ -2400,12 +2473,11 @@ void RequestHandler::OnNativeAppResult(
       return;
     }
     OnIntentResolved(result.token);
-  } else if (result.type ==
-             IdentityRequestDialogController::NativeAppResult::Type::kError) {
+  } else if (result.type == DialogController::NativeAppResult::Type::kError) {
     CompleteRequestWithNativeAppError(idp_config_url,
                                       base::OptionalToPtr(result.error));
-  } else if (result.type == IdentityRequestDialogController::NativeAppResult::
-                                Type::kLoginFinished) {
+  } else if (result.type ==
+             DialogController::NativeAppResult::Type::kLoginFinished) {
     if (dialog_type != DialogType::kLoginToIdpPopup) {
       CompleteRequestWithError(FederatedRequestResult::kError,
                                TokenStatus::kContinuationPopupClosedByUser,
@@ -2454,10 +2526,9 @@ void RequestHandler::AcceptAccountsDialogForDevtools(
 void RequestHandler::DismissAccountsDialogForDevtools(bool should_embargo) {
   // We somewhat arbitrarily pick a reason that does/does not trigger
   // cooldown.
-  IdentityRequestDialogController::DismissReason reason =
-      should_embargo
-          ? IdentityRequestDialogController::DismissReason::kCloseButton
-          : IdentityRequestDialogController::DismissReason::kOther;
+  DialogController::DismissReason reason =
+      should_embargo ? DialogController::DismissReason::kCloseButton
+                     : DialogController::DismissReason::kOther;
   OnDialogDismissed(reason);
 }
 
@@ -2468,8 +2539,7 @@ void RequestHandler::AcceptConfirmIdpLoginDialogForDevtools() {
 
 void RequestHandler::DismissConfirmIdpLoginDialogForDevtools() {
   // These values match what HandleAccountsFetchFailure passes.
-  OnDismissFailureDialog(
-      IdentityRequestDialogController::DismissReason::kOther);
+  OnDismissFailureDialog(DialogController::DismissReason::kOther);
 }
 
 bool RequestHandler::UseAnotherAccountForDevtools(
@@ -2488,9 +2558,8 @@ bool RequestHandler::HasMoreDetailsButtonForDevtools() {
 
 void RequestHandler::ClickErrorDialogGotItForDevtools() {
   CHECK(token_error_, base::NotFatalUntil::M163);
-  OnDismissErrorDialog(
-      config_url_, token_request_status_,
-      IdentityRequestDialogController::DismissReason::kGotItButton);
+  OnDismissErrorDialog(config_url_, token_request_status_,
+                       DialogController::DismissReason::kGotItButton);
 }
 
 void RequestHandler::ClickErrorDialogMoreDetailsForDevtools() {
@@ -2503,14 +2572,13 @@ void RequestHandler::ClickErrorDialogMoreDetailsForDevtools() {
       })) {
     return;
   }
-  OnDismissErrorDialog(
-      config_url_, token_request_status_,
-      IdentityRequestDialogController::DismissReason::kMoreDetailsButton);
+  OnDismissErrorDialog(config_url_, token_request_status_,
+                       DialogController::DismissReason::kMoreDetailsButton);
 }
 
 void RequestHandler::DismissErrorDialogForDevtools() {
   OnDismissErrorDialog(config_url_, token_request_status_,
-                       IdentityRequestDialogController::DismissReason::kOther);
+                       DialogController::DismissReason::kOther);
 }
 
 bool RequestHandler::GetAccountForAutoReauthn(
@@ -2734,7 +2802,7 @@ void RequestHandler::MaybeShowNativeAppUi(
       /*is_auto_reauthn=*/false, GetRpMode(), info->provider->fields,
       /*disclosure_shown_for=*/{},
       info->provider->params_json.value_or(std::string()),
-      info->provider->config->type);
+      info->provider->config->federation);
 
   NativeAppRequestOptions request_options(
       idp_config_url, GetEmbeddingOrigin(), assertion_params,
@@ -2789,7 +2857,7 @@ bool RequestHandler::IsUsingAmbient() const {
 
   // The UI reports whether it used the ambient bubble, which supports any
   // number of identity providers and accounts.
-  if (IdentityRequestDialogController* dialog_controller =
+  if (DialogController* dialog_controller =
           request_service_->GetDialogController();
       dialog_controller && dialog_controller->IsAmbientBubbleUsed()) {
     return true;
@@ -2803,8 +2871,7 @@ bool RequestHandler::IsUsingAmbient() const {
 
   bool is_ambient_enabled =
       IsFedCmAmbientUIEnabled() ||
-      passive_dialog_volume_ ==
-          IdentityRequestDialogController::PassiveDialogVolume::kAmbient;
+      passive_dialog_volume_ == DialogController::PassiveDialogVolume::kAmbient;
   if (!is_ambient_enabled) {
     return false;
   }

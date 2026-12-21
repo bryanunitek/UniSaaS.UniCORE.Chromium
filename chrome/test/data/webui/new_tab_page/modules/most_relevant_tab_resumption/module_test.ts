@@ -2,16 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {DismissModuleElementEvent, MostRelevantTabResumptionModuleElement} from 'chrome://new-tab-page/lazy_load.js';
+import type {DismissModuleElementEvent, MostRelevantTabResumptionModuleElement, WidgetSignInPromptElement} from 'chrome://new-tab-page/lazy_load.js';
 import {mostRelevantTabResumptionDescriptor, MostRelevantTabResumptionProxyImpl} from 'chrome://new-tab-page/lazy_load.js';
 import type {URLVisit} from 'chrome://new-tab-page/new_tab_page.js';
 import {$$, DecorationType, FormFactor, ScoredURLUserAction, TabResumptionPageHandlerRemote as PageHandlerRemote, VisitSource} from 'chrome://new-tab-page/new_tab_page.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {assertEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import type {TestMock} from 'chrome://webui-test/test_mock.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
+import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {installMock} from '../../test_support.js';
 
@@ -52,17 +52,19 @@ suite('NewTabPageModulesMostRelevantTabResumptionModuleTest', () => {
 
   suiteSetup(() => {
     loadTimeData.overrideValues({
+      isSignedIn: true,
       modulesRedesignedEnabled: true,
       modulesMostRelevantTabResumptionSeeMoreAcc: 'See more tabs',
+      widgetPlatformEnabled: false,
     });
   });
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    handler = installMock(
-        PageHandlerRemote,
-        mock => MostRelevantTabResumptionProxyImpl.setInstance(
-            new MostRelevantTabResumptionProxyImpl(mock)));
+    handler = installMock(PageHandlerRemote, mock => {
+      MostRelevantTabResumptionProxyImpl.setInstance(
+          new MostRelevantTabResumptionProxyImpl(mock));
+    });
     metrics = fakeMetricsPrivate();
   });
 
@@ -105,11 +107,10 @@ suite('NewTabPageModulesMostRelevantTabResumptionModuleTest', () => {
       const actionMenuItems =
           [...actionMenu.querySelectorAll('button.dropdown-item')];
       assertEquals(3, actionMenuItems.length);
-      ['disable', 'info', 'customize-module'].forEach(
-          (action, index) => {
-            assertEquals(
-                action, actionMenuItems[index]!.getAttribute('data-action'));
-          });
+      ['disable', 'info', 'customize-module'].forEach((action, index) => {
+        assertEquals(
+            action, actionMenuItems[index]!.getAttribute('data-action'));
+      });
     });
 
     test('Header info button click opens info dialog', async () => {
@@ -198,6 +199,156 @@ suite('NewTabPageModulesMostRelevantTabResumptionModuleTest', () => {
       seeMoreButtonElement.click();
       assertEquals(1, metrics.count('NewTabPage.TabResumption.SeeMoreClick'));
       await waitForUsageEvent;
+    });
+
+    test(
+        'Caps rendered and recorded visits at max when flag is off',
+        async () => {
+          const moduleElement =
+              await initializeModule(createSampleURLVisits(8));
+
+          assertTrue(!!moduleElement);
+          assertEquals(
+              5,
+              moduleElement.shadowRoot.querySelectorAll('a.url-visit').length);
+          assertEquals(5, handler.getCallCount('recordAction'));
+          for (const args of handler.getArgs('recordAction')) {
+            assertEquals(ScoredURLUserAction.kSeen, args[0]);
+          }
+          assertEquals(null, $$(moduleElement, '#zeroState'));
+        });
+
+    test(
+        'Dismissing last visit fires dismiss-module-instance when flag is off',
+        async () => {
+          const moduleElement =
+              await initializeModule(createSampleURLVisits(1));
+          assertTrue(!!moduleElement);
+          let elementDismissed = false;
+          moduleElement.addEventListener('dismiss-module-element', () => {
+            elementDismissed = true;
+          });
+          const waitForDismissInstanceEvent =
+              eventToPromise('dismiss-module-instance', moduleElement);
+
+          const dismissButton =
+              $$<HTMLElement>(moduleElement, 'cr-icon-button');
+          assertTrue(!!dismissButton);
+          dismissButton.click();
+          await waitForDismissInstanceEvent;
+          await microtasksFinished();
+
+          assertFalse(elementDismissed);
+          assertEquals(null, $$(moduleElement, '#zeroState'));
+        });
+  });
+
+  suite('WidgetPlatform', () => {
+    setup(() => {
+      loadTimeData.overrideValues({
+        isSignedIn: true,
+        widgetPlatformEnabled: true,
+        modulesTabResumptionZeroStateTitle: 'No recent tabs yet',
+        modulesTabResumptionZeroStateText:
+            'Tabs you recently visited across your devices show up here',
+      });
+    });
+
+    teardown(() => {
+      loadTimeData.overrideValues({
+        isSignedIn: true,
+        widgetPlatformEnabled: false,
+      });
+    });
+
+    test('Renders and records all visits beyond the max', async () => {
+      const moduleElement = await initializeModule(createSampleURLVisits(8));
+
+      assertTrue(!!moduleElement);
+      assertEquals(
+          8, moduleElement.shadowRoot.querySelectorAll('a.url-visit').length);
+      assertEquals(8, handler.getCallCount('recordAction'));
+      for (const args of handler.getArgs('recordAction')) {
+        assertEquals(ScoredURLUserAction.kSeen, args[0]);
+      }
+      assertEquals(null, $$(moduleElement, '#zeroState'));
+    });
+
+    test('Renders zero state when there are no visits', async () => {
+      const moduleElement = await initializeModule([]);
+
+      assertTrue(!!moduleElement);
+      const zeroState = $$(moduleElement, '#zeroState');
+      assertTrue(!!zeroState);
+      assertEquals(
+          'No recent tabs yet',
+          zeroState.querySelector('.url-visit-title')!.textContent.trim());
+      assertEquals(
+          'Tabs you recently visited across your devices show up here',
+          zeroState.querySelector(
+                       '.url-visit-description')!.textContent.trim());
+      assertEquals(
+          0, moduleElement.shadowRoot.querySelectorAll('a.url-visit').length);
+      assertEquals(0, handler.getCallCount('recordAction'));
+    });
+
+    test('Dismissing the last visit shows zero state', async () => {
+      const moduleElement = await initializeModule(createSampleURLVisits(1));
+      assertTrue(!!moduleElement);
+      let instanceDismissed = false;
+      moduleElement.addEventListener('dismiss-module-instance', () => {
+        instanceDismissed = true;
+      });
+      const waitForDismissEvent =
+          eventToPromise('dismiss-module-element', moduleElement);
+
+      const dismissButton = $$<HTMLElement>(moduleElement, 'cr-icon-button');
+      assertTrue(!!dismissButton);
+      dismissButton.click();
+      const dismissEvent: DismissModuleElementEvent = await waitForDismissEvent;
+      await microtasksFinished();
+
+      assertFalse(instanceDismissed);
+      assertTrue(!!$$(moduleElement, '#zeroState'));
+      assertEquals(
+          0, moduleElement.shadowRoot.querySelectorAll('a.url-visit').length);
+
+      dismissEvent.detail.restoreCallback!();
+      await microtasksFinished();
+
+      assertEquals(null, $$(moduleElement, '#zeroState'));
+      assertEquals(
+          1, moduleElement.shadowRoot.querySelectorAll('a.url-visit').length);
+      assertEquals(1, handler.getCallCount('restoreURLVisit'));
+    });
+
+    test('Shows sign-in prompt when signed out', async () => {
+      loadTimeData.overrideValues({
+        isSignedIn: false,
+        widgetSignInButton: 'Sign in',
+        modulesTabResumptionSignInHeading: 'Sign in to see tabs',
+        modulesTabResumptionSignInDescription:
+            'Tabs on your other devices show up here.',
+      });
+
+      const moduleElement =
+          await mostRelevantTabResumptionDescriptor.initialize(0) as
+          MostRelevantTabResumptionModuleElement;
+      assertTrue(!!moduleElement);
+      document.body.append(moduleElement);
+      await microtasksFinished();
+
+      assertEquals(0, handler.getCallCount('getURLVisits'));
+      const prompt =
+          moduleElement.shadowRoot.querySelector<WidgetSignInPromptElement>(
+              '#signInPrompt');
+      assertTrue(isVisible(prompt));
+      assertEquals('cr:devices', prompt!.icon);
+      assertEquals('Sign in to see tabs', prompt!.heading);
+      assertEquals(
+          'Tabs on your other devices show up here.', prompt!.description);
+      assertEquals(null, $$(moduleElement, '#zeroState'));
+      assertEquals(null, $$(moduleElement, '#seeMoreButtonContainer'));
     });
   });
 });

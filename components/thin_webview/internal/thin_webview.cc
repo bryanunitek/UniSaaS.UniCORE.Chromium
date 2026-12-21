@@ -4,7 +4,6 @@
 
 #include "components/thin_webview/internal/thin_webview.h"
 
-#include "base/android/jni_android.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "cc/input/browser_controls_state.h"
 #include "cc/slim/layer.h"
@@ -12,34 +11,30 @@
 #include "components/thin_webview/thin_webview_initializer.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "components/thin_webview/internal/jni_headers/ThinWebViewImpl_jni.h"
 
-using base::android::JavaRef;
+using jni_zero::JavaRef;
 using web_contents_delegate_android::WebContentsDelegateAndroid;
 
 namespace thin_webview::android {
 
 static jni_zero::JniUniquePtr<ThinWebView> JNI_ThinWebViewImpl_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& obj,
-    const JavaRef<jobject>& jcompositor_view,
-    const JavaRef<jobject>& jwindow_android) {
+    JavaRef<jobject> jcompositor_view,
+    JavaRef<jobject> jwindow_android) {
   CompositorView* compositor_view =
       CompositorViewImpl::FromJavaObject(jcompositor_view);
   ui::WindowAndroid* window_android =
       ui::WindowAndroid::FromJavaWindowAndroid(jwindow_android);
-  return jni_zero::MakeUnique<ThinWebView>(env, obj, compositor_view,
-                                           window_android);
+  return jni_zero::MakeUnique<ThinWebView>(compositor_view, window_android);
 }
 
-ThinWebView::ThinWebView(JNIEnv* env,
-                         const base::android::JavaRef<jobject>& obj,
-                         CompositorView* compositor_view,
+ThinWebView::ThinWebView(CompositorView* compositor_view,
                          ui::WindowAndroid* window_android)
-    : obj_(env, obj),
-      compositor_view_(compositor_view),
+    : compositor_view_(compositor_view),
       window_android_(window_android),
       web_contents_(nullptr) {}
 
@@ -57,8 +52,8 @@ void ThinWebView::PrimaryPageChanged(content::Page& page) {
 }
 
 void ThinWebView::SetWebContents(JNIEnv* env,
-                                 const JavaRef<jobject>& jweb_contents,
-                                 const JavaRef<jobject>& jweb_contents_delegate,
+                                 JavaRef<jobject> jweb_contents,
+                                 JavaRef<jobject> jweb_contents_delegate,
                                  bool enable_permission_requests,
                                  bool support_theming,
                                  bool enable_browser_autofill) {
@@ -140,7 +135,7 @@ void ThinWebView::ResetColorProviderSourceIfStillHosted() {
 
 void ThinWebView::SetContextMenuPopulatorFactory(
     JNIEnv* env,
-    const JavaRef<jobject>& jpopulator_factory) {
+    JavaRef<jobject> jpopulator_factory) {
   if (!web_contents_) {
     return;
   }

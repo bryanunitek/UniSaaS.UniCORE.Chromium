@@ -19,11 +19,7 @@ specific_include_rules = {
         "+components/viz/common/frame_sinks/begin_frame_args.h",
     ],
     "window_performance.h": [
-        "+components/viz/common/frame_sinks/begin_frame_args.h",
         "+ui/events/types/scroll_input_type.h",
-    ],
-    "window_performance_test.cc": [
-        "+ui/events/keycodes/keyboard_code_conversion.h",
     ],
     "performance_scroll_timing_test.cc": [
         "+cc/trees/compositor_commit_data.h",

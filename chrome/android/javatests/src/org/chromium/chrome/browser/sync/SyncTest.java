@@ -80,7 +80,7 @@ public class SyncTest {
                 SyncTestUtil.TIMEOUT_MS,
                 SyncTestUtil.INTERVAL_MS);
 
-        mSyncTestRule.clearServerData();
+        mSyncTestRule.clearServerData(mCtaTestRule.getProfile(/* incognito= */ false));
 
         // Sync should get re-initialized with the default passphrase type, KEYSTORE_PASSPHRASE.
         CriteriaHelper.pollUiThread(
@@ -173,7 +173,8 @@ public class SyncTest {
     @Feature({"Sync"})
     public void testIsSyncingUnencryptedUrlsWhileUsingCustomPassphrase() {
         mSyncTestRule.setUpAccountAndSignInForTesting();
-        SyncTestUtil.encryptWithPassphrase("passphrase");
+        SyncTestUtil.encryptWithPassphrase(
+                mCtaTestRule.getProfile(/* incognito= */ false), "passphrase");
         CriteriaHelper.pollUiThread(
                 () ->
                         mSyncTestRule.getSyncService().getPassphraseType()

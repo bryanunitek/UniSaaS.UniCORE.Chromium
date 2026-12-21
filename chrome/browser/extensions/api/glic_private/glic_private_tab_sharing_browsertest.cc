@@ -111,7 +111,8 @@ namespace {
 
 class GlicPrivateTabSharingBaseFixture : public GlicPrivateApiTestBase {
  public:
-  explicit GlicPrivateTabSharingBaseFixture(bool enable_tab_sharing) {
+  GlicPrivateTabSharingBaseFixture(bool enable_tab_sharing,
+                                   bool skip_process_file) {
     std::vector<base::test::FeatureRefAndParams> enabled = {
         {extensions_features::kApiGlicPrivate, {}},
         {features::kGlicMultiInstance, {}},
@@ -124,10 +125,15 @@ class GlicPrivateTabSharingBaseFixture : public GlicPrivateApiTestBase {
         features::kGlicLocaleFiltering,
     };
     if (enable_tab_sharing) {
-      enabled.push_back(
-          {extensions_features::kApiGlicPrivateTabSharing,
-           {{"disable_context_sharing_list",
-             "blocked-denylist.example.com, /forbidden-context/"}}});
+      base::FieldTrialParams tab_sharing_params = {
+          {"disable_context_sharing_list",
+           "blocked-denylist.example.com, /forbidden-context/"},
+      };
+      if (skip_process_file) {
+        tab_sharing_params["skip_process_file"] = "true";
+      }
+      enabled.emplace_back(extensions_features::kApiGlicPrivateTabSharing,
+                           std::move(tab_sharing_params));
     } else {
       disabled.push_back(extensions_features::kApiGlicPrivateTabSharing);
     }
@@ -152,6 +158,7 @@ class GlicPrivateTabSharingBaseFixture : public GlicPrivateApiTestBase {
 
   void TearDownOnMainThread() override {
     ReleasePausedProcessFileRequest();
+    ReleasePausedScottyRequest();
     EXPECT_TRUE(https_server_.ShutdownAndWaitUntilComplete());
     GlicPrivateApiTestBase::TearDownOnMainThread();
   }
@@ -259,16 +266,18 @@ class GlicPrivateTabSharingBaseFixture : public GlicPrivateApiTestBase {
     return service ? &service->instance_coordinator() : nullptr;
   }
 
-  void SetFailNextProcessFileWith401(bool fail) {
-    upload_server_.SetFailNextProcessFileWith401(fail);
+  void SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure failure) {
+    upload_server_.SetNextProcessFileFailure(failure);
   }
 
-  void SetFailNextProcessFileWithGrpcStatus16Header(bool fail) {
-    upload_server_.SetFailNextProcessFileWithGrpcStatus16Header(fail);
+  void SetNextScottyFailure(
+      FakeGlicContextUploadServer::NextScottyFailure failure) {
+    upload_server_.SetNextScottyFailure(failure);
   }
 
-  void SetFailNextProcessFileWithAttachmentStatusError(bool fail) {
-    upload_server_.SetFailNextProcessFileWithAttachmentStatusError(fail);
+  void SetOmitProcessFileResponseBlobId(bool omit) {
+    upload_server_.SetOmitProcessFileResponseBlobId(omit);
   }
 
   void SetHoldNextProcessFile(bool hold) {
@@ -283,8 +292,28 @@ class GlicPrivateTabSharingBaseFixture : public GlicPrivateApiTestBase {
     upload_server_.ReleasePausedProcessFileRequest();
   }
 
+  void SetHoldNextScotty(bool hold) { upload_server_.SetHoldNextScotty(hold); }
+
+  bool HasPausedScottyRequest() {
+    return upload_server_.HasPausedScottyRequest();
+  }
+
+  void ReleasePausedScottyRequest() {
+    upload_server_.ReleasePausedScottyRequest();
+  }
+
+  int GetProcessFileAttempts() {
+    return upload_server_.GetProcessFileAttempts();
+  }
+
   int GetUnauthorizedAttempts() {
     return upload_server_.GetUnauthorizedAttempts();
+  }
+
+  int GetScottyAttempts() { return upload_server_.GetScottyAttempts(); }
+
+  int GetScottyUnauthorizedAttempts() {
+    return upload_server_.GetScottyUnauthorizedAttempts();
   }
 
   std::vector<ParsedUploadRequest> GetRecordedProcessFileRequests() {
@@ -427,14 +456,24 @@ class GlicPrivateTabSharingFlagOffBrowserTest
     : public GlicPrivateTabSharingBaseFixture {
  public:
   GlicPrivateTabSharingFlagOffBrowserTest()
-      : GlicPrivateTabSharingBaseFixture(/*enable_tab_sharing=*/false) {}
+      : GlicPrivateTabSharingBaseFixture(/*enable_tab_sharing=*/false,
+                                         /*skip_process_file=*/false) {}
 };
 
 class GlicPrivateTabSharingBrowserTest
     : public GlicPrivateTabSharingBaseFixture {
  public:
   GlicPrivateTabSharingBrowserTest()
-      : GlicPrivateTabSharingBaseFixture(/*enable_tab_sharing=*/true) {}
+      : GlicPrivateTabSharingBaseFixture(/*enable_tab_sharing=*/true,
+                                         /*skip_process_file=*/false) {}
+};
+
+class GlicPrivateTabSharingSkipProcessFileBrowserTest
+    : public GlicPrivateTabSharingBaseFixture {
+ public:
+  GlicPrivateTabSharingSkipProcessFileBrowserTest()
+      : GlicPrivateTabSharingBaseFixture(/*enable_tab_sharing=*/true,
+                                         /*skip_process_file=*/true) {}
 };
 
 // 1. Flag OFF: `ProfileState.tabSharingAllowed` is false, tab-sharing
@@ -1364,16 +1403,21 @@ IN_PROC_BROWSER_TEST_F(
       session->sharing_manager()->IsTabPinned(shared_tab->GetHandle()));
 }
 
-// 6. Full E2E Service-Worker gRPC-Web `GeminiWebService.ProcessFile` inline
-// upload:
-// - Multi-chunk `DataMessage` gRPC-Web stream + inline `<= 1 MiB` Tink
-//   `AES-256-GCM` encryption + decryption back to `AnnotatedPageContent` proto.
+// 6. Full E2E Service-Worker Scotty + OnePlatform ESF `$rpc`
+// `GeminiWebService.ProcessFile` upload:
+// - Small (`< 1 MiB`) Tink `AES-256-GCM` payload uploads to Scotty first, then
+//   registers the Scotty `blob_id` via `ProcessFile` (never inline
+//   `file_raw_contents`), returning both `referenceId` and Scotty `blobId` even
+//   when `ProcessFile` omits `blob_id` in its response.
 // - `SHA-256` session deduplication across MV3 `StopServiceWorker` restarts.
-// - HTTP `401` token invalidation & retry.
-// - In-band `FileAttachment.status` error handling.
+// - HTTP `401` (both ProcessFile and Scotty) and non-200 `StreamBody.status`
+//   code 16 token invalidation & retry, without re-uploading to Scotty when
+//   only ProcessFile retries.
+// - In-band `FileAttachment.status` and mid-stream `StreamBody.status` error
+//   handling.
 IN_PROC_BROWSER_TEST_F(
     GlicPrivateTabSharingBrowserTest,
-    EndToEndUpload_InlineTinkEncryptionSessionDedupAcrossSwRestartAnd401Retry) {
+    EndToEndUpload_ScottyAndProcessFileTinkEncryptionSessionDedupAndAuthRetry) {
   tabs::TabInterface* gemini_tab = GetActiveTab();
   ASSERT_TRUE(gemini_tab);
   ASSERT_TRUE(NavigateToURL(
@@ -1397,9 +1441,16 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(instance->GetSharingManager()->PinTabs(
       {small_tab->GetHandle()}, glic::GlicPinTrigger::kTabPicker));
 
+  // Match ProcessFile responses that return `reference_id` + `cache_key`
+  // without echoing `file_id.blob_id`: the uploader must still return the
+  // uploaded Scotty `blobId`.
+  SetOmitProcessFileResponseBlobId(true);
+
   // Force the very first ProcessFile call to return HTTP 401 so we verify
-  // `getContextUploadConfig(documentId, invalidatedToken)` retry!
-  SetFailNextProcessFileWith401(true);
+  // `getContextUploadConfig(documentId, invalidatedToken)` retry while reusing
+  // the already-uploaded Scotty blob!
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::kHttp401);
 
   const std::string preupload_1 =
       SendExternalMessage(GetActiveWebContents(),
@@ -1407,6 +1458,8 @@ IN_PROC_BROWSER_TEST_F(
                           R"({"forceUpload":false})")
           .ExtractString();
   EXPECT_THAT(preupload_1, testing::HasSubstr("\"status\":\"uploaded\""));
+  EXPECT_EQ(GetScottyAttempts(), 1);
+  EXPECT_EQ(GetProcessFileAttempts(), 2);
   EXPECT_EQ(GetUnauthorizedAttempts(), 1);
   ASSERT_EQ(GetRecordedProcessFileRequests().size(), 1u);
 
@@ -1420,6 +1473,8 @@ IN_PROC_BROWSER_TEST_F(
       SendExternalMessage(GetActiveWebContents(),
                           "glicPrivate.tabSharing.createBrowserContext", "{}")
           .ExtractString();
+  EXPECT_EQ(GetScottyAttempts(), 1)
+      << "Expected SHA-256 session cache hit across SW restart!";
   ASSERT_EQ(GetRecordedProcessFileRequests().size(), 1u)
       << "Expected SHA-256 session cache hit across SW restart!";
 
@@ -1456,6 +1511,8 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(content_dict);
   EXPECT_EQ(content_dict->FindStr("name"), "annotated_page_content.dat");
   EXPECT_EQ(content_dict->FindStr("referenceId"), "ref_token_1");
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.blobId"),
+            "/contrib_service/ttl_1d/scotty_blob_1");
   EXPECT_EQ(content_dict->FindStrByDottedPath("blob.cacheKey"), "cache_key_1");
   EXPECT_EQ(content_dict->FindStrByDottedPath("blob.fileType"),
             "FILE_TYPE_ANNOTATED_PAGE_CONTENT");
@@ -1475,18 +1532,28 @@ IN_PROC_BROWSER_TEST_F(
 
   const ParsedUploadRequest req_1 = GetRecordedProcessFileRequests()[0];
   EXPECT_THAT(req_1.auth_header, testing::StartsWith("Bearer "));
-  EXPECT_EQ(req_1.content_type, "application/grpc-web+proto");
-  EXPECT_EQ(req_1.grpc_web_header, "1");
+  EXPECT_EQ(req_1.content_type, "application/x-protobuf");
+  EXPECT_EQ(req_1.accept_header, "application/x-protobuf");
+  EXPECT_TRUE(req_1.grpc_web_header.empty());
+  EXPECT_TRUE(req_1.user_agent_header.empty());
   EXPECT_EQ(req_1.attachment_name, "annotated_page_content.dat");
   EXPECT_TRUE(req_1.is_encrypted);
-  EXPECT_TRUE(req_1.used_inline_raw_contents);
-  EXPECT_EQ(req_1.inline_mime_type, kExpectedApcMimeType);
-  EXPECT_EQ(req_1.inline_file_source, 7u);
+  EXPECT_FALSE(req_1.used_inline_raw_contents);
+  EXPECT_EQ(req_1.scotty_blob_id, "/contrib_service/ttl_1d/scotty_blob_1");
+  EXPECT_EQ(req_1.blob_file_type, 18u);
+  EXPECT_EQ(req_1.blob_file_source, 7u);
+  EXPECT_EQ(req_1.blob_mime_type, kExpectedApcMimeType);
   EXPECT_EQ(req_1.serialized_keyset, *json_keyset_bytes);
 
+  const std::map<std::string, std::vector<uint8_t>> scotty_blobs =
+      GetScottyBlobs();
+  ASSERT_EQ(scotty_blobs.size(), 1u);
+  auto blob_it = scotty_blobs.find("/contrib_service/ttl_1d/scotty_blob_1");
+  ASSERT_NE(blob_it, scotty_blobs.end());
+  EXPECT_LT(blob_it->second.size(), 1048576u);
+
   std::optional<std::vector<uint8_t>> decrypted_apc_1 =
-      DecryptTinkAes256GcmPayload(req_1.serialized_keyset,
-                                  req_1.inline_encrypted_bytes);
+      DecryptTinkAes256GcmPayload(req_1.serialized_keyset, blob_it->second);
   ASSERT_TRUE(decrypted_apc_1.has_value());
   optimization_guide::proto::AnnotatedPageContent apc_proto_1;
   ASSERT_TRUE(apc_proto_1.ParseFromArray(decrypted_apc_1->data(),
@@ -1497,20 +1564,172 @@ IN_PROC_BROWSER_TEST_F(
               testing::HasSubstr("UniqueMarkerAlphaBodyContent42"));
 
   // Verify in-band `FileAttachment.status` error fails the upload cleanly even
-  // when `grpc-status: 0` and `ProcessingStatus.SUCCESS` are returned.
-  SetFailNextProcessFileWithAttachmentStatusError(true);
+  // when HTTP 200 and `ProcessingStatus.SUCCESS` are returned, hitting the
+  // server once without retrying.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200AttachmentStatusError);
   const std::string failed_preupload =
       SendExternalMessage(GetActiveWebContents(),
                           "glicPrivate.tabSharing.preuploadBrowserContext",
                           R"({"forceUpload":true})")
           .ExtractString();
   EXPECT_THAT(failed_preupload, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 3);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 1u);
+
+  // Verify mid-stream `StreamBody.status` non-zero error on HTTP 200 fails the
+  // upload cleanly even when an earlier message carried `SUCCESS`.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200MidStreamStatusError);
+  const std::string failed_midstream =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_midstream, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 4);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 1u);
+
+  // Verify non-200 HTTP 403 carrying `StreamBody.status` code 16
+  // (`UNAUTHENTICATED`) triggers token refresh & retry cleanly.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp403StreamBodyStatus16);
+  const std::string retried_403_stream =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(retried_403_stream,
+              testing::HasSubstr("\"status\":\"uploaded\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 6);
+  EXPECT_EQ(GetUnauthorizedAttempts(), 2);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 2u);
+
+  // Verify non-200 HTTP 403 carrying a bare `google.rpc.Status` code 16
+  // (`UNAUTHENTICATED`) also triggers token refresh & retry cleanly.
+  SetNextProcessFileFailure(FakeGlicContextUploadServer::
+                                NextProcessFileFailure::kHttp403BareStatus16);
+  const std::string retried_403_bare =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(retried_403_bare, testing::HasSubstr("\"status\":\"uploaded\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 8);
+  EXPECT_EQ(GetUnauthorizedAttempts(), 3);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify non-200 HTTP 403 with `PERMISSION_DENIED` (code 7) hits the server
+  // once and fails cleanly WITHOUT triggering an auth retry.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp403PermissionDenied);
+  const std::string failed_perm_denied =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_perm_denied, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 9);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify non-200 HTTP 403 with non-protobuf `text/plain` Content-Type hits
+  // the server once and does not parse protobuf status bytes or retry.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp403TextPlainWithStatus16Bytes);
+  const std::string failed_text_plain =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_text_plain, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 10);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify non-200 HTTP 403 with a non-bytes field 2 paired with field 1 = 16
+  // is rejected as a non-Status protobuf and does NOT trigger an auth retry.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp403MalformedStatusField2);
+  const std::string failed_malformed_status =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_malformed_status,
+              testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 11);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify HTTP 200 with a non-protobuf `text/html` Content-Type is rejected
+  // cleanly without retrying.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200NonProtobufContentType);
+  const std::string failed_html_200 =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_html_200, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 12);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify HTTP 200 exceeding the 1 MiB response-size cap is cancelled and
+  // rejected cleanly without retrying.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200OversizedResponse);
+  const std::string failed_oversized =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_oversized, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 13);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify HTTP 200 with a >32-bit varint field tag is rejected rather than
+  // wrapping modulo 2^32 to field 1 wireType 2.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200VarintOverflowTag);
+  const std::string failed_varint_overflow =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_varint_overflow,
+              testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetProcessFileAttempts(), 14);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 3u);
+
+  // Verify Scotty HTTP 401 refreshes the token and retries Scotty before
+  // calling ProcessFile once.
+  const int scotty_attempts_before_401 = GetScottyAttempts();
+  SetNextScottyFailure(
+      FakeGlicContextUploadServer::NextScottyFailure::kHttp401);
+  const std::string retried_scotty_401 =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(retried_scotty_401,
+              testing::HasSubstr("\"status\":\"uploaded\""));
+  EXPECT_EQ(GetScottyAttempts(), scotty_attempts_before_401 + 2);
+  EXPECT_EQ(GetScottyUnauthorizedAttempts(), 1);
+  EXPECT_EQ(GetProcessFileAttempts(), 15);
+  EXPECT_EQ(GetRecordedProcessFileRequests().size(), 4u);
 }
 
-// 7. `> 1 MiB` Scotty raw upload (reused without re-upload on Trailers-Only
-// `grpc-status: 16` ProcessFile auth retry) + `WebProcessFileRequest` `blob`
-// path, split from the inline upload test to keep per-test runtime bounded on
-// slower ASan/dbg bots.
+// 7. `> 1 MiB` Scotty raw upload (reused without re-upload on HTTP 200
+// `StreamBody.status` code 16 ProcessFile auth retry) +
+// `WebProcessFileRequest` `blob` path, split from the small-payload upload
+// test to keep per-test runtime bounded on slower ASan/dbg bots.
 IN_PROC_BROWSER_TEST_F(GlicPrivateTabSharingBrowserTest,
                        EndToEndUpload_ScottyLargePayloadAndGrpcStatus16Retry) {
   tabs::TabInterface* gemini_tab = GetActiveTab();
@@ -1524,7 +1743,7 @@ IN_PROC_BROWSER_TEST_F(GlicPrivateTabSharingBrowserTest,
   ASSERT_TRUE(large_tab);
   // Wait until the 1.5 MB HTML document has finished parsing and initial Blink
   // layout while active so backgrounding on Android cannot cause
-  // `AIPageContentAgent` to extract an undersized (< 1 MiB) inline payload.
+  // `AIPageContentAgent` to extract an undersized (< 1 MiB) payload.
   ASSERT_TRUE(base::test::RunUntil([&]() {
     return content::EvalJs(large_tab->GetContents(),
                            "document.readyState === 'complete' && "
@@ -1545,10 +1764,12 @@ IN_PROC_BROWSER_TEST_F(GlicPrivateTabSharingBrowserTest,
   ASSERT_TRUE(instance->GetSharingManager()->PinTabs(
       {large_tab->GetHandle()}, glic::GlicPinTrigger::kTabPicker));
 
-  // Force a Trailers-Only HTTP 200 `grpc-status: 16` response on the first
-  // ProcessFile attempt, and verify Scotty raw upload runs ONLY ONCE while
-  // ProcessFile retries cleanly with a fresh token.
-  SetFailNextProcessFileWithGrpcStatus16Header(true);
+  // Force an HTTP 200 `StreamBody.status` code 16 (`UNAUTHENTICATED`) response
+  // on the first ProcessFile attempt, and verify Scotty raw upload runs ONLY
+  // ONCE while ProcessFile retries cleanly with a fresh token.
+  SetNextProcessFileFailure(
+      FakeGlicContextUploadServer::NextProcessFileFailure::
+          kHttp200StreamBodyStatus16);
 
   const std::string large_ctx_raw =
       SendExternalMessage(GetActiveWebContents(),
@@ -1556,6 +1777,7 @@ IN_PROC_BROWSER_TEST_F(GlicPrivateTabSharingBrowserTest,
           .ExtractString();
   EXPECT_THAT(large_ctx_raw,
               testing::HasSubstr("/contrib_service/ttl_1d/scotty_blob_1"));
+  EXPECT_EQ(GetScottyAttempts(), 1);
   EXPECT_EQ(GetUnauthorizedAttempts(), 1);
   ASSERT_EQ(GetRecordedProcessFileRequests().size(), 1u);
   const ParsedUploadRequest req = GetRecordedProcessFileRequests()[0];
@@ -1964,6 +2186,7 @@ IN_PROC_BROWSER_TEST_F(
             .ExtractString(),
         "{}");
     EXPECT_TRUE(GetRecordedProcessFileRequests().empty());
+    EXPECT_TRUE(GetScottyBlobs().empty());
   }
 
   // Subframe blocking (denylist subframe + `PageContextEligibility` ineligible
@@ -2311,6 +2534,7 @@ IN_PROC_BROWSER_TEST_F(
             "Alpha Spec Document");
   EXPECT_EQ((*shared_tabs)[0].GetDict().FindDict("content"), nullptr);
   EXPECT_TRUE(GetRecordedProcessFileRequests().empty());
+  EXPECT_TRUE(GetScottyBlobs().empty());
 }
 
 // 11. Verifies `GlicPrivateGetContextFromTabFunction::ValidatePostAsyncState()`
@@ -2482,6 +2706,232 @@ IN_PROC_BROWSER_TEST_F(
           doc_id.c_str(), new_tab_id_opt->c_str(), new_tab_id_opt->c_str()),
       BackgroundScriptExecutor::ResultCapture::kSendScriptResult);
   EXPECT_EQ(fresh_ctx_res.GetString(), "ok");
+}
+
+// 12. Verifies `skip_process_file=true` (Scotty-only) mode:
+// - Uploads encrypted APC bytes directly to Scotty without calling
+//   `ProcessFile` (`GetProcessFileAttempts() == 0`).
+// - Refreshes OAuth token and retries cleanly on Scotty HTTP 401, and fails
+//   open without retry on Scotty HTTP 500.
+// - Deduplicates via `chrome.storage.session` across MV3 SW cold restart and
+//   returns `{blob: {blobId, ...}, encryptionMetadata: {...}}` without
+//   `referenceId` or `cacheKey`.
+// - Preserves mid-upload unpin eviction race protection when Scotty is paused.
+IN_PROC_BROWSER_TEST_F(
+    GlicPrivateTabSharingSkipProcessFileBrowserTest,
+    EndToEndUpload_SkipProcessFileScottyOnlyAuthRetryCacheAndEviction) {
+  tabs::TabInterface* gemini_tab = GetActiveTab();
+  ASSERT_TRUE(gemini_tab);
+  ASSERT_TRUE(NavigateToURL(
+      GetActiveWebContents(),
+      GURL("https://gemini-autopush.corp.google.com/gemini_host")));
+
+  tabs::TabInterface* shared_tab =
+      OpenNewTab(GURL("https://example.com/test_doc"));
+  ASSERT_TRUE(shared_tab);
+  ActivateTabHandle(gemini_tab->GetHandle());
+
+  EXPECT_THAT(SendExternalMessage(GetActiveWebContents(),
+                                  "glicPrivate.switchConversation",
+                                  R"({"conversationId":"conv_skip_pf"})")
+                  .ExtractString(),
+              testing::HasSubstr("\"ok\":true"));
+
+  glic::GlicInstance* instance =
+      coordinator()->GetInstanceForConversationId("conv_skip_pf");
+  ASSERT_TRUE(instance);
+  ASSERT_TRUE(instance->GetSharingManager()->PinTabs(
+      {shared_tab->GetHandle()}, glic::GlicPinTrigger::kTabPicker));
+
+  // Force the first Scotty upload to return HTTP 401 so we verify token
+  // refresh and retry when ProcessFile is skipped.
+  SetNextScottyFailure(
+      FakeGlicContextUploadServer::NextScottyFailure::kHttp401);
+
+  const std::string preupload_res =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":false})")
+          .ExtractString();
+  EXPECT_THAT(preupload_res, testing::HasSubstr("\"status\":\"uploaded\""));
+  EXPECT_EQ(GetScottyAttempts(), 2);
+  EXPECT_EQ(GetScottyUnauthorizedAttempts(), 1);
+  EXPECT_EQ(GetProcessFileAttempts(), 0);
+  EXPECT_TRUE(GetRecordedProcessFileRequests().empty());
+
+  // Stop the MV3 service worker to prove `chrome.storage.session` caches
+  // Scotty-only entries across SW cold restarts without re-uploading.
+  browsertest_util::StopServiceWorkerForExtensionGlobalScope(
+      profile(), extension_misc::kGlicExtensionId);
+
+  const std::string create_ctx_raw =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.createBrowserContext", "{}")
+          .ExtractString();
+  EXPECT_EQ(GetScottyAttempts(), 2)
+      << "Expected SHA-256 session cache hit across SW restart!";
+  EXPECT_EQ(GetProcessFileAttempts(), 0);
+
+  std::optional<base::Value> create_ctx = base::JSONReader::Read(
+      create_ctx_raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  ASSERT_TRUE(create_ctx.has_value());
+  const base::ListValue* shared_tabs =
+      create_ctx->GetDict().FindListByDottedPath("browserContext.sharedTabs");
+  ASSERT_TRUE(shared_tabs);
+  ASSERT_EQ(shared_tabs->size(), 1u);
+
+  const base::DictValue* content_dict =
+      (*shared_tabs)[0].GetDict().FindDict("content");
+  ASSERT_TRUE(content_dict);
+  EXPECT_EQ(content_dict->FindStr("name"), "annotated_page_content.dat");
+  EXPECT_EQ(content_dict->FindStr("referenceId"), std::nullopt);
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.blobId"),
+            "/contrib_service/ttl_1d/scotty_blob_1");
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.cacheKey"), std::nullopt);
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.fileType"),
+            "FILE_TYPE_ANNOTATED_PAGE_CONTENT");
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.fileSource"),
+            "FILE_SOURCE_BROWSER_CONTEXT");
+  EXPECT_EQ(content_dict->FindStrByDottedPath("blob.mimeType"),
+            kExpectedApcMimeType);
+  EXPECT_EQ(
+      content_dict->FindBoolByDottedPath("encryptionMetadata.isEncrypted"),
+      true);
+  std::optional<std::string_view> b64_keyset =
+      content_dict->FindStrByDottedPath("encryptionMetadata.serializedKeyset");
+  ASSERT_TRUE(b64_keyset.has_value());
+  std::optional<std::vector<uint8_t>> keyset_bytes =
+      base::Base64Decode(*b64_keyset);
+  ASSERT_TRUE(keyset_bytes.has_value());
+
+  const std::map<std::string, std::vector<uint8_t>> scotty_blobs =
+      GetScottyBlobs();
+  ASSERT_EQ(scotty_blobs.size(), 1u);
+  auto blob_it = scotty_blobs.find("/contrib_service/ttl_1d/scotty_blob_1");
+  ASSERT_NE(blob_it, scotty_blobs.end());
+  std::optional<std::vector<uint8_t>> decrypted_apc =
+      DecryptTinkAes256GcmPayload(*keyset_bytes, blob_it->second);
+  ASSERT_TRUE(decrypted_apc.has_value());
+  optimization_guide::proto::AnnotatedPageContent apc_proto;
+  ASSERT_TRUE(
+      apc_proto.ParseFromArray(decrypted_apc->data(), decrypted_apc->size()));
+  std::string extracted_text;
+  CollectApcTextNodes(apc_proto.root_node(), &extracted_text);
+  EXPECT_THAT(extracted_text,
+              testing::HasSubstr("UniqueMarkerAlphaBodyContent42"));
+
+  // Legacy session cache entries missing `blobId` must be invalidated and
+  // re-uploaded to Scotty even when `sha256Hex` and TTL still match.
+  base::Value stripped_cache_keys = BackgroundScriptExecutor::ExecuteScript(
+      profile(), extension_misc::kGlicExtensionId,
+      R"js((async () => {
+        const all = await chrome.storage.session.get(undefined);
+        const keys = Object.keys(all).filter(
+            k => k.startsWith('glic_tab_ctx:'));
+        for (const k of keys) {
+          const entry = {...all[k]};
+          delete entry.blobId;
+          entry.referenceId = 'legacy_inline_ref';
+          await chrome.storage.session.set({[k]: entry});
+        }
+        chrome.test.sendScriptResult(keys.length);
+      })())js",
+      BackgroundScriptExecutor::ResultCapture::kSendScriptResult);
+  ASSERT_EQ(stripped_cache_keys.GetInt(), 1);
+
+  const std::string refreshed_ctx_raw =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.createBrowserContext", "{}")
+          .ExtractString();
+  EXPECT_EQ(GetScottyAttempts(), 3)
+      << "Expected cache miss and re-upload when cached entry lacks blobId!";
+  EXPECT_EQ(GetProcessFileAttempts(), 0);
+  std::optional<base::Value> refreshed_ctx = base::JSONReader::Read(
+      refreshed_ctx_raw, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+  ASSERT_TRUE(refreshed_ctx.has_value());
+  const base::ListValue* refreshed_tabs =
+      refreshed_ctx->GetDict().FindListByDottedPath(
+          "browserContext.sharedTabs");
+  ASSERT_TRUE(refreshed_tabs);
+  ASSERT_EQ(refreshed_tabs->size(), 1u);
+  const base::DictValue* refreshed_content =
+      (*refreshed_tabs)[0].GetDict().FindDict("content");
+  ASSERT_TRUE(refreshed_content);
+  EXPECT_EQ(refreshed_content->FindStr("referenceId"), std::nullopt);
+  EXPECT_EQ(refreshed_content->FindStrByDottedPath("blob.blobId"),
+            "/contrib_service/ttl_1d/scotty_blob_2");
+
+  // Non-401 Scotty errors fail open without triggering an auth retry.
+  SetNextScottyFailure(
+      FakeGlicContextUploadServer::NextScottyFailure::kHttp500);
+  const std::string failed_500 =
+      SendExternalMessage(GetActiveWebContents(),
+                          "glicPrivate.tabSharing.preuploadBrowserContext",
+                          R"({"forceUpload":true})")
+          .ExtractString();
+  EXPECT_THAT(failed_500, testing::HasSubstr("\"status\":\"empty\""));
+  EXPECT_EQ(GetScottyAttempts(), 4);
+  EXPECT_EQ(GetProcessFileAttempts(), 0);
+
+  // Mid-upload unpin eviction race while Scotty upload is paused.
+  EXPECT_THAT(SendExternalMessage(GetActiveWebContents(),
+                                  "glicPrivate.tabSharing.resetState", "{}")
+                  .ExtractString(),
+              testing::HasSubstr("\"ok\":true"));
+  const std::string doc_id = ExtensionApiFrameIdMap::GetDocumentId(
+                                 GetActiveWebContents()->GetPrimaryMainFrame())
+                                 .ToString();
+  const auto* router = GlicPrivateTabSharingEventRouter::Get(profile());
+  ASSERT_TRUE(router);
+  const std::optional<std::string> tab_id_opt =
+      router->GetOpaqueTabIdForTesting(doc_id, shared_tab->GetHandle());
+  ASSERT_TRUE(tab_id_opt.has_value());
+
+  SetHoldNextScotty(true);
+  ASSERT_TRUE(content::ExecJs(GetActiveWebContents(),
+                              content::JsReplace(
+                                  R"js(
+          window.__skipPfEvictDone = false;
+          window.__skipPfEvictResult = null;
+          chrome.runtime.sendMessage(
+              $1, {type: 'glicPrivate.tabSharing.createBrowserContext',
+                   args: {}},
+              response => {
+                window.__skipPfEvictResult = JSON.stringify(response ?? null);
+                window.__skipPfEvictDone = true;
+              });
+          )js",
+                                  extension_misc::kGlicExtensionId)));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return HasPausedScottyRequest(); }));
+
+  EXPECT_THAT(
+      SendExternalMessage(
+          GetActiveWebContents(), "glicPrivate.tabSharing.unpinTabs",
+          base::StringPrintf(R"({"tabIds":["%s"],"unpinTrigger":"chip"})",
+                             tab_id_opt->c_str()))
+          .ExtractString(),
+      testing::HasSubstr("\"ok\":true"));
+  ReleasePausedScottyRequest();
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(GetActiveWebContents(), "window.__skipPfEvictDone")
+        .ExtractBool();
+  }));
+  EXPECT_EQ(
+      content::EvalJs(GetActiveWebContents(), "window.__skipPfEvictResult")
+          .ExtractString(),
+      "{}");
+  base::Value cache_key_count = BackgroundScriptExecutor::ExecuteScript(
+      profile(), extension_misc::kGlicExtensionId,
+      R"js((async () => {
+        const all = await chrome.storage.session.get(undefined);
+        const keys = Object.keys(all).filter(
+            k => k.startsWith('glic_tab_ctx:'));
+        chrome.test.sendScriptResult(keys.length);
+      })())js",
+      BackgroundScriptExecutor::ResultCapture::kSendScriptResult);
+  EXPECT_EQ(cache_key_count.GetInt(), 0);
+  EXPECT_EQ(GetProcessFileAttempts(), 0);
 }
 
 }  // namespace

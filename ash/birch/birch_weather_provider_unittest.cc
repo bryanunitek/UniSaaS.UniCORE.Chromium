@@ -43,6 +43,13 @@ class BirchWeatherProviderTest : public AshTestBase {
   ~BirchWeatherProviderTest() override = default;
 
   // AshTestBase:
+  void SetUpInitParams(AshTestHelper::InitParams& init_params) override {
+    AshTestBase::SetUpInitParams(init_params);
+    // TODO(crbug.com/473653626): Migrate to AshTestHelper::LogIn(). Some
+    // tests use ClearLogin(), which is not supported with LogIn().
+    init_params.use_legacy_login = true;
+  }
+
   void SetUp() override {
     AshTestBase::SetUp();
 
@@ -522,9 +529,11 @@ TEST_F(BirchWeatherProviderTest, WeatherManagedUser) {
   EXPECT_EQ(ambient_backend_controller_->fetch_weather_count(), 1);
 
   // Add and switch to a managed user account.
-  SimulateUserLogin({.account_id = AccountId::FromUserEmail("primary@test"),
-                     .is_new_profile = true,
-                     .is_account_managed = true});
+  // TODO(crbug.com/473653626): Migrate to AddNewUserThenLogIn(). A new user
+  // cannot be added after the first login.
+  SimulateNewUserFirstLogin(
+      {.account_id = AccountId::FromUserEmail("primary@test"),
+       .is_account_managed = true});
 
   // Weather should not be fetched when the active account is managed.
   provider.RequestBirchDataFetch();

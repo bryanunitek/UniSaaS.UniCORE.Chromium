@@ -69,6 +69,8 @@
 #include "components/autofill/core/browser/payments/virtual_card_enrollment_manager_test_api.h"
 #include "components/autofill/core/browser/payments/wallet_reminder_notice_manager.h"
 #include "components/autofill/core/browser/strike_databases/payments/cardholder_name_fix_flow_strike_database.h"
+#include "components/autofill/core/browser/strike_databases/payments/credit_card_save_strike_database.h"
+#include "components/autofill/core/browser/strike_databases/payments/cvc_storage_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/payments/test_credit_card_save_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/payments/test_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/payments/virtual_card_enrollment_strike_database.h"
@@ -877,20 +879,13 @@ TEST_F(CreditCardSaveManagerTest, LocalCreditCard_WithNonFocusableField) {
 // Tests ShowSaveCreditCardLocally is called with correct number of strikes on
 // the card.
 TEST_F(CreditCardSaveManagerTest, SaveCreditCardLocallyWithNumStrikes) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
   credit_card_save_manager().SetCreditCardUploadEnabled(false);
   TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
       TestCreditCardSaveStrikeDatabase(&strike_database());
 
-  // Add a single strike for the card to be added and advance the required delay
-  // time.
+  // Add a single strike for the card to be added.
   credit_card_save_strike_database.AddStrike("1111");
   EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-  task_environment_.FastForwardBy(
-      credit_card_save_strike_database.GetRequiredDelaySinceLastStrike()
-          .value());
 
   FormData credit_card_form = CreateTestCreditCardFormData();
   FormsSeen(std::vector<FormData>(1, credit_card_form));
@@ -1037,7 +1032,8 @@ TEST_F(CreditCardSaveManagerTest,
                                   kCvcSaveOnly)),
                   _));
 
-  credit_card_save_manager().AttemptToOfferCvcUploadSave(credit_card);
+  EXPECT_TRUE(
+      credit_card_save_manager().AttemptToOfferCvcUploadSave(credit_card));
 }
 
 // Tests that when triggering AttemptToOfferCvcLocalSave function and user
@@ -1233,12 +1229,13 @@ TEST_F(CreditCardSaveManagerTest,
                 base::NumberToString(server_card.instrument_id())));
 
   // Verify that CVC prompt is not offered.
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardToCloud).Times(0);
-#else
-  payments_autofill_client().ExpectCloudSaveWithPromptShown(false);
-#endif
-  credit_card_save_manager().AttemptToOfferCvcUploadSave(server_card);
+  if (is_mobile_build) {
+    EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardToCloud).Times(0);
+  } else {
+    payments_autofill_client().ExpectCloudSaveWithPromptShown(false);
+  }
+  EXPECT_FALSE(
+      credit_card_save_manager().AttemptToOfferCvcUploadSave(server_card));
 }
 
 // Tests that if the required delay has not passed, CVC save will not be offered
@@ -1254,12 +1251,13 @@ TEST_F(CreditCardSaveManagerTest,
       1, base::NumberToString(server_card.instrument_id()));
 
   // Verify that CVC prompt is not offered.
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardToCloud).Times(0);
-#else
-  payments_autofill_client().ExpectCloudSaveWithPromptShown(false);
-#endif
-  credit_card_save_manager().AttemptToOfferCvcUploadSave(server_card);
+  if (is_mobile_build) {
+    EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardToCloud).Times(0);
+  } else {
+    payments_autofill_client().ExpectCloudSaveWithPromptShown(false);
+  }
+  EXPECT_FALSE(
+      credit_card_save_manager().AttemptToOfferCvcUploadSave(server_card));
 }
 
 // Tests that max strikes will be added if the user declines the save CVC
@@ -5754,122 +5752,6 @@ TEST_F(CreditCardSaveManagerTest,
 // the save bubble/infobar.
 TEST_F(CreditCardSaveManagerTest,
        LocallySaveCreditCard_NotEnoughStrikesStillShowsOfferToSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  credit_card_save_manager().SetCreditCardUploadEnabled(false);
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added and advance the required delay
-  // time.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-  task_environment_.FastForwardBy(
-      credit_card_save_strike_database.GetRequiredDelaySinceLastStrike()
-          .value());
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-  // Verify that the offer-to-save bubble was still shown because the card did
-  // not have too many strikes.
-  payments_autofill_client().ExpectLocalSaveWithPromptShown(true);
-  FormSubmitted(credit_card_form);
-  EXPECT_FALSE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that histogram for local save card prompt shown is logged.
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Local",
-      autofill_metrics::SaveCardPromptOffer::kShown, 1);
-
-  // Verify that histogram entry for card save not offered due to max strikes is
-  // not logged.
-  histogram_tester.ExpectTotalCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes", 0);
-}
-
-// Tests that a card with some strikes (but not max strikes) should still show
-// the save bubble/infobar.
-TEST_F(CreditCardSaveManagerTest,
-       UploadCreditCard_NotEnoughStrikesStillShowsOfferToSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added and advance the required delay
-  // time.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-  task_environment_.FastForwardBy(
-      credit_card_save_strike_database.GetRequiredDelaySinceLastStrike()
-          .value());
-
-  // Create, fill and submit an address form in order to establish a recent
-  // profile which can be selected for the upload request.
-  FormData address_form = CreateTestAddressFormData();
-  FormsSeen(std::vector<FormData>(1, address_form));
-
-  ManuallyFillAddressForm("Jane", "Doe", "77401", "US", &address_form);
-  FormSubmitted(address_form);
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardLocally).Times(0);
-  // Verify that the offer-to-save bubble was still shown because the card did
-  // not have too many strikes.
-  payments_autofill_client().ExpectCloudSaveWithPromptShown(true);
-
-  FormSubmitted(credit_card_form);
-
-  EXPECT_TRUE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that histogram for server save card prompt shown is logged.
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Server",
-      autofill_metrics::SaveCardPromptOffer::kShown, 1);
-
-  // Verify that histogram entry for card save not offered due to max strikes is
-  // not logged.
-  histogram_tester.ExpectTotalCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes", 0);
-}
-
-// Tests that a card with some strikes (but not max strikes) should still show
-// the save bubble/infobar, ignoring required delays when the flag is off.
-TEST_F(
-    CreditCardSaveManagerTest,
-    LocallySaveCreditCard_NotEnoughStrikesStillShowsOfferToSave_DelayFlagOff) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(
-      features::kAutofillUpstreamEnforceStrikeDelay);
-
   credit_card_save_manager().SetCreditCardUploadEnabled(false);
   TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
       TestCreditCardSaveStrikeDatabase(&strike_database());
@@ -5910,13 +5792,9 @@ TEST_F(
 }
 
 // Tests that a card with some strikes (but not max strikes) should still show
-// the save bubble/infobar, ignoring required delays when the flag is off.
+// the save bubble/infobar.
 TEST_F(CreditCardSaveManagerTest,
-       UploadCreditCard_NotEnoughStrikesStillShowsOfferToSave_DelayFlagOff) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(
-      features::kAutofillUpstreamEnforceStrikeDelay);
-
+       UploadCreditCard_NotEnoughStrikesStillShowsOfferToSave) {
   TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
       TestCreditCardSaveStrikeDatabase(&strike_database());
 
@@ -6089,132 +5967,6 @@ TEST_F(CreditCardSaveManagerTest, UploadCreditCard_MaxStrikesDisallowsSave) {
       autofill_metrics::UPLOAD_NOT_OFFERED_MAX_STRIKES_ON_MOBILE);
 }
 
-// Tests that a card that gets a strike does not offer save on mobile at all as
-// long as the required delay has not passed.
-TEST_F(CreditCardSaveManagerTest,
-       LocallySaveCreditCard_RequiredDelayNotPassedDoesNotOfferToSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  credit_card_save_manager().SetCreditCardUploadEnabled(false);
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added, but do not advance the clock.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-
-  // No form of credit card save should be shown.
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardLocally).Times(0);
-
-  FormSubmitted(credit_card_form);
-
-  EXPECT_FALSE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that the correct histogram entries for card save not offered due to
-  // required delay not passed were logged.
-  histogram_tester.ExpectBucketCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
-      AutofillMetrics::SaveTypeMetric::LOCAL, 1);
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Local",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-
-#if BUILDFLAG(IS_ANDROID)
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Android.Local",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-#else
-  histogram_tester.ExpectBucketCount(
-      "Autofill.SaveCreditCardPromptOffer.IOS.Local.Banner",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-#endif
-}
-
-// Tests that a card that gets a strike does not show the save bubble/infobar as
-// long as the required delay has not passed.
-TEST_F(CreditCardSaveManagerTest,
-       UploadCreditCard_RequiredDelayNotPassedDoesNotOfferToSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added, but do not advance the clock.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-
-  // Create, fill and submit an address form in order to establish a recent
-  // profile which can be selected for the upload request.
-  FormData address_form = CreateTestAddressFormData();
-  FormsSeen(std::vector<FormData>(1, address_form));
-
-  ManuallyFillAddressForm("Jane", "Doe", "77401", "US", &address_form);
-  FormSubmitted(address_form);
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-
-  // No form of credit card save should be shown.
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardLocally).Times(0);
-
-  FormSubmitted(credit_card_form);
-
-  EXPECT_FALSE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that the correct histogram entries for card save not offered due to
-  // required delay not passed were logged.
-  ExpectCardUploadDecision(
-      histogram_tester,
-      autofill_metrics::UPLOAD_NOT_OFFERED_MAX_STRIKES_ON_MOBILE);
-  histogram_tester.ExpectBucketCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
-      AutofillMetrics::SaveTypeMetric::SERVER, 1);
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Server",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-#if BUILDFLAG(IS_ANDROID)
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Android.Server",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-#else
-  histogram_tester.ExpectBucketCount(
-      "Autofill.SaveCreditCardPromptOffer.IOS.Server.Banner",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-#endif
-  // Verify that the correct UKM was logged.
-  ExpectCardUploadDecisionUkm(
-      autofill_metrics::UPLOAD_NOT_OFFERED_MAX_STRIKES_ON_MOBILE);
-}
-
 #if !BUILDFLAG(IS_IOS)
 TEST_F(CreditCardSaveManagerTest,
        SaveCreditCard_RequestingMissingData_MaxStrikesDisallowsSave) {
@@ -6371,137 +6123,7 @@ TEST_F(CreditCardSaveManagerTest, UploadCreditCard_MaxStrikesStillAllowsSave) {
       "Autofill.SaveCreditCardPromptOffer.Server",
       autofill_metrics::SaveCardPromptOffer::kNotShownMaxStrikesReached, 1);
 }
-
-// Tests that a card that hasn't met the required delay should still offer to
-// save on Desktop via the omnibox icon, but that the offer-to-save bubble
-// itself is not shown.
-TEST_F(CreditCardSaveManagerTest,
-       LocallySaveCreditCard_RequiredDelayNotPassedStillAllowsSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  credit_card_save_manager().SetCreditCardUploadEnabled(false);
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added, but do not advance the clock.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-  // Verify that the offer-to-save bubble was not shown because the card had too
-  // many strikes.
-  payments_autofill_client().ExpectLocalSaveWithPromptShown(false);
-  FormSubmitted(credit_card_form);
-  EXPECT_FALSE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that the correct histogram entries for card save not offered due to
-  // required delay not passed were logged.
-  histogram_tester.ExpectBucketCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
-      AutofillMetrics::SaveTypeMetric::LOCAL, 1);
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Local",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-}
-
-// Tests that a card that hasn't met the required delay should still offer to
-// save on Desktop via the omnibox icon, but that the offer-to-save bubble
-// itself is not shown.
-TEST_F(CreditCardSaveManagerTest,
-       UploadCreditCard_RequiredDelayNotPassedStillAllowsSave) {
-  base::test::ScopedFeatureList feature_list{
-      features::kAutofillUpstreamEnforceStrikeDelay};
-
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-
-  // Add a single strike for the card to be added, but do not advance the clock.
-  credit_card_save_strike_database.AddStrike("1111");
-  EXPECT_EQ(credit_card_save_strike_database.GetStrikes("1111"), 1);
-
-  // Create, fill and submit an address form in order to establish a recent
-  // profile which can be selected for the upload request.
-  FormData address_form = CreateTestAddressFormData();
-  FormsSeen(std::vector<FormData>(1, address_form));
-
-  ManuallyFillAddressForm("Jane", "Doe", "77401", "US", &address_form);
-  FormSubmitted(address_form);
-
-  // Set up our credit card form data.
-  FormData credit_card_form = CreateTestCreditCardFormData();
-  FormsSeen(std::vector<FormData>(1, credit_card_form));
-
-  // Edit the data, and submit.
-  test_api(credit_card_form).field(0).set_value(u"Jane Doe");
-  test_api(credit_card_form).field(1).set_value(u"4111111111111111");
-  test_api(credit_card_form)
-      .field(2)
-      .set_value(ASCIIToUTF16(test::NextMonth()));
-  test_api(credit_card_form).field(3).set_value(ASCIIToUTF16(test::NextYear()));
-  test_api(credit_card_form).field(4).set_value(u"123");
-
-  base::HistogramTester histogram_tester;
-
-  EXPECT_CALL(payments_autofill_client(), ShowSaveCreditCardLocally).Times(0);
-  // Verify that the offer-to-save bubble was not shown because the card had too
-  // many strikes.
-  payments_autofill_client().ExpectCloudSaveWithPromptShown(false);
-
-  FormSubmitted(credit_card_form);
-
-  EXPECT_TRUE(credit_card_save_manager().CreditCardWasUploaded());
-
-  // Verify that the correct histogram entries for card save not offered due to
-  // required delay not passed were logged.
-  histogram_tester.ExpectBucketCount(
-      "Autofill.StrikeDatabase.CreditCardSaveNotOfferedDueToMaxStrikes",
-      AutofillMetrics::SaveTypeMetric::SERVER, 1);
-  histogram_tester.ExpectUniqueSample(
-      "Autofill.SaveCreditCardPromptOffer.Server",
-      autofill_metrics::SaveCardPromptOffer::kNotShownRequiredDelay, 1);
-}
 #endif
-
-class UpstreamStrikeDelayTest : public CreditCardSaveManagerTest,
-                                public testing::WithParamInterface<int> {
- public:
-  void SetUp() override {
-    CreditCardSaveManagerTest::SetUp();
-    feature_list_.InitAndEnableFeatureWithParameters(
-        features::kAutofillUpstreamEnforceStrikeDelay,
-        {{"autofill_upstream_enforce_strike_delay_days",
-          base::NumberToString(GetParam())}});
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-TEST_P(UpstreamStrikeDelayTest, StrikeDelay) {
-  TestCreditCardSaveStrikeDatabase credit_card_save_strike_database =
-      TestCreditCardSaveStrikeDatabase(&strike_database());
-  EXPECT_EQ(base::Days(GetParam()),
-            credit_card_save_strike_database.GetRequiredDelaySinceLastStrike()
-                .value());
-}
-
-INSTANTIATE_TEST_SUITE_P(CreditCardSaveManagerTest,
-                         UpstreamStrikeDelayTest,
-                         testing::Values(1, 3, 7));
 
 // Tests that adding a card clears all strikes for that card.
 TEST_F(CreditCardSaveManagerTest, LocallySaveCreditCard_ClearStrikesOnAdd) {
@@ -7375,14 +6997,7 @@ TEST_P(ProceedWithSavingIfApplicableTest,
       !IsCreditCardUpstreamEnabled() &&
       CreditCardImportType() ==
           payments::PaymentsFormDataImporter::CreditCardImportType::kNewCard;
-  const bool expected_save_initiated =
-      (IsCreditCardUpstreamEnabled() &&
-       (CreditCardImportType() == payments::PaymentsFormDataImporter::
-                                      CreditCardImportType::kNewCard ||
-        CreditCardImportType() == payments::PaymentsFormDataImporter::
-                                      CreditCardImportType::kLocalCard)) ||
-      expected_local_save;
-  EXPECT_EQ(save_initiated, expected_save_initiated);
+  EXPECT_EQ(save_initiated, expected_local_save);
   EXPECT_EQ(credit_card_save_manager().CardLocalSaveStarted(),
             expected_local_save);
 }
@@ -7727,6 +7342,94 @@ TEST_P(CreditCardSaveManagerVcnStrikeDatabaseFallbackTest,
       "Autofill.StrikeDatabase."
       "VirtualCardEnrollmentNotOfferedDueToRequiredDelay",
       VirtualCardEnrollmentSource::kUpstream, IsFixEnabled() ? 1 : 0);
+}
+
+// Tests that `ProceedWithSavingIfApplicable()` returns whether the local CVC
+// save prompt is shown based on `CvcStorageStrikeDatabase`.
+TEST_F(CreditCardSaveManagerTest,
+       ProceedWithSavingIfApplicable_CvcLocalSave_RespectsStrikeDatabase) {
+  prefs::SetPaymentCvcStorage(autofill_client().GetPrefs(), true);
+  autofill_client().set_is_cvc_saving_supported(true);
+  payments_autofill_client().SetLocalSaveCallbackOfferDecision(
+      SaveCardOfferUserDecision::kIgnored);
+  FormData form;
+  FormStructure form_structure(form);
+  CreditCard card = test::WithCvc(test::GetCreditCard(), u"123");
+  personal_data().payments_data_manager().AddCreditCard(card);
+  card.set_cvc(u"234");
+
+  EXPECT_TRUE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kLocalCard,
+      /*is_credit_card_upstream_enabled=*/false,
+      autofill_driver().GetPageUkmSourceId()));
+
+  CvcStorageStrikeDatabase strike_db(&strike_database());
+  strike_db.AddStrikes(strike_db.GetMaxStrikesLimit(), card.guid());
+
+  EXPECT_FALSE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kLocalCard,
+      /*is_credit_card_upstream_enabled=*/false,
+      autofill_driver().GetPageUkmSourceId()));
+}
+
+// Tests that `ProceedWithSavingIfApplicable()` returns whether the server CVC
+// save prompt is shown based on `CvcStorageStrikeDatabase`.
+TEST_F(CreditCardSaveManagerTest,
+       ProceedWithSavingIfApplicable_CvcUploadSave_RespectsStrikeDatabase) {
+  prefs::SetPaymentCvcStorage(autofill_client().GetPrefs(), true);
+  autofill_client().set_is_cvc_saving_supported(true);
+  payments_autofill_client().SetCloudSaveCallbackOfferDecision(
+      SaveCardOfferUserDecision::kIgnored);
+  FormData form;
+  FormStructure form_structure(form);
+  CreditCard card = test::WithCvc(test::GetMaskedServerCard(), u"123");
+  personal_data().test_payments_data_manager().AddServerCreditCard(card);
+  card.set_cvc(u"234");
+
+  EXPECT_TRUE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kServerCard,
+      /*is_credit_card_upstream_enabled=*/true,
+      autofill_driver().GetPageUkmSourceId()));
+
+  CvcStorageStrikeDatabase strike_db(&strike_database());
+  strike_db.AddStrikes(strike_db.GetMaxStrikesLimit(),
+                       base::NumberToString(card.instrument_id()));
+
+  EXPECT_FALSE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kServerCard,
+      /*is_credit_card_upstream_enabled=*/true,
+      autofill_driver().GetPageUkmSourceId()));
+}
+
+// Tests that `ProceedWithSavingIfApplicable()` returns whether the card upload
+// prompt is shown based on `CreditCardSaveStrikeDatabase`.
+TEST_F(CreditCardSaveManagerTest,
+       ProceedWithSavingIfApplicable_CardUpload_RespectsStrikeDatabase) {
+  payments_autofill_client().SetCloudSaveCallbackOfferDecision(
+      SaveCardOfferUserDecision::kIgnored);
+  FormData form;
+  FormStructure form_structure(form);
+  CreditCard card = test::GetCreditCard();
+
+  EXPECT_TRUE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kNewCard,
+      /*is_credit_card_upstream_enabled=*/true,
+      autofill_driver().GetPageUkmSourceId()));
+
+  CreditCardSaveStrikeDatabase strike_db(&strike_database());
+  strike_db.AddStrikes(strike_db.GetMaxStrikesLimit(),
+                       base::UTF16ToUTF8(card.LastFourDigits()));
+
+  EXPECT_FALSE(credit_card_save_manager().ProceedWithSavingIfApplicable(
+      form_structure, card,
+      payments::PaymentsFormDataImporter::CreditCardImportType::kNewCard,
+      /*is_credit_card_upstream_enabled=*/true,
+      autofill_driver().GetPageUkmSourceId()));
 }
 
 // Tests that if server card upload fails, we fallback to a local card save.

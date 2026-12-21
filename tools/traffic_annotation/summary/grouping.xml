@@ -311,8 +311,6 @@ after discussions on the right group.
       <annotation id="remoting_cloud_update_remote_access_host"/>
       <annotation id="remoting_directory_legacy_heartbeat"/>
       <annotation id="remoting_directory_send_heartbeat"/>
-      <annotation id="remoting_corp_send_heartbeat"/>
-      <annotation id="remoting_corp_update_remote_access_host"/>
       <annotation id="remoting_cloud_generate_host_token"/>
       <annotation id="remoting_cloud_reauthorize_host"/>
       <annotation id="remoting_cloud_verify_session_token"/>
@@ -384,6 +382,7 @@ after discussions on the right group.
       <annotation id="finds_model_execution"/>
       <annotation id="device_management_enrollment"/>
       <annotation id="device_management_reporting"/>
+      <annotation id="device_management_realtime_and_encrypted_reporting"/>
       <annotation id="device_management_remote_commands"/>
       <annotation id="private_verification_tokens_service_get_tokens"/>
       <annotation id="private_verification_tokens_service_get_proxied_tokens"/>
@@ -442,6 +441,8 @@ after discussions on the right group.
       <annotation id="android_connectivity_detector"/>
       <annotation id="proxy_config_mac_resolver"/>
       <annotation id="glic_network_warmer"/>
+      <annotation id="browser_actuator_flow_logging"/>
+      <annotation id="remoting_corp_generate_ice_config"/>
     </sender>
   </group>
   <group name="Admin Features">
@@ -658,6 +659,7 @@ after discussions on the right group.
       <annotation id="backdrop_collection_images_download"/>
       <annotation id="backdrop_collection_names_download"/>
       <annotation id="backdrop_next_image_download"/>
+      <annotation id="consumer_drive_service"/>
       <annotation id="drive_service"/>
       <annotation id="popular_sites_fetch"/>
     </sender>

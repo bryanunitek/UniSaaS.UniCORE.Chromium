@@ -134,6 +134,7 @@ class CORE_EXPORT HTMLTextAreaElement final : public TextControlElement {
 
   mojom::blink::FormControlType FormControlType() const override;
   bool SupportsReadOnly() const override { return true; }
+  bool SupportsRequired() const override { return true; }
   const AtomicString& FormControlTypeAsString() const override;
 
   FormControlState SaveFormControlState() const override;
@@ -141,6 +142,7 @@ class CORE_EXPORT HTMLTextAreaElement final : public TextControlElement {
 
   bool IsTextControl() const override { return true; }
   bool IsAutoDirectionalityFormAssociated() const final { return true; }
+  bool SupportsDirname() const final { return true; }
   int scrollWidth() override;
   int scrollHeight() override;
   double scrollLeft() override;

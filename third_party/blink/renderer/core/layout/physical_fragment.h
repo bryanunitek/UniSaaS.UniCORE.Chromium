@@ -300,7 +300,8 @@ class CORE_EXPORT PhysicalFragment : public GarbageCollected<PhysicalFragment> {
   }
 
   // Returns true if we have a descendant within this formatting context, which
-  // is potentially above our block-start edge.
+  // is potentially above our block-start edge. Always false for formatting
+  // context roots.
   bool MayHaveDescendantAboveBlockStart() const {
     return may_have_descendant_above_block_start_;
   }
@@ -701,8 +702,7 @@ class CORE_EXPORT PhysicalFragment : public GarbageCollected<PhysicalFragment> {
 
   bool HasPropagatedLayoutObjects() const {
     return HasPendingStickyDescendants() || PropagatedScrollInitialTarget() ||
-           HasPendingSnapAreas() || NamedTriggers() || HasChildAnchors() ||
-           HasOutOfFlowPositionedDescendants();
+           HasPendingSnapAreas() || NamedTriggers() || HasChildAnchors();
   }
 
   class OofData : public GarbageCollected<OofData> {

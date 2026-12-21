@@ -128,6 +128,7 @@
 <translation id="1437543266176261764"><ph name="APP_NAME" />-ൽ റൺ ചെയ്യുന്നു</translation>
 <translation id="1452651021404174820">ഉപകരണം തിരഞ്ഞെടുക്കുക</translation>
 <translation id="1455845192930279203">നിങ്ങൾക്ക് <ph name="DOWNLOAD_DOMAIN" /> എന്നതിൽ നിന്ന് "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />) എന്തായാലും ഡൗൺലോഡ് ചെയ്യണോ?</translation>
+<translation id="1458392174670503936">Chrome നിങ്ങൾക്ക് അനുയോജ്യമാക്കൂ, അത് എവിടെയും ഉപയോഗിക്കൂ</translation>
 <translation id="1460751212339734034">സമയം ലാഭിക്കൂ, ടൈപ്പിംഗ് കുറയ്ക്കൂ</translation>
 <translation id="146522654774760805">പാസ്‌വേഡുകളും സ്വയമേവ പൂരിപ്പിക്കലും</translation>
 <translation id="1466383950273130737">Chrome-ന്റെ ഭാഷ തിരഞ്ഞെടുക്കുക</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">വിന്‍‌ഡോ അടയ്‌ക്കുക</translation>
 <translation id="1780023393214832643">പാസ്‌വേഡുകൾ <ph name="USERNAME" /> എന്ന അക്കൗണ്ടിലേക്ക് സംരക്ഷിച്ചു</translation>
 <translation id="1789543093145556097">എല്ലായ്‌പ്പോഴും മറയ്‌ക്കുക</translation>
-<translation id="1791662854739702043">ഇന്‍സ്റ്റാളുചെയ്തു</translation>
 <translation id="1792959175193046959">ഏതുസമയത്തും ഡിഫോൾട്ട് ഡൗൺലോഡ് ലൊക്കേഷൻ മാറ്റുക</translation>
 <translation id="1796666869097395659">പിന്നീട് അതിലേക്ക് തിരികെ വരാൻ ടാബ് ചെറുതാക്കുക</translation>
 <translation id="1799920918471566157">Chrome നുറുങ്ങുകൾ</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">ഹൈലൈറ്റിലേക്കുള്ള ലിങ്ക് പകർത്തുക</translation>
 <translation id="2163089732491971196">നിങ്ങളുടെ Google Account-ലെ Chrome ഡാറ്റ സംരക്ഷിക്കാനും അത് ഉപയോഗിക്കാനും, നിങ്ങളുടെ പാസ്ഫ്രെയ്‌സ് നൽകുക</translation>
 <translation id="2164015935042801524">ടാബുകൾ വെർട്ടിക്കലായി കാണിക്കാൻ ഇവിടെ വലത് ക്ലിക്ക് ചെയ്യുക</translation>
+<translation id="216428714472334158">Gemini-യോട് എന്തും ചോദിക്കൂ, ഇപ്പോൾ ടൂൾബാറിൽ നിന്ന്</translation>
 <translation id="2166228530126694506">പതിപ്പ് <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">ചിത്രത്തിന്റെ വിവരണങ്ങൾ ഓഫാണ്</translation>
 <translation id="2172905120685242547">വിൻഡോ അടയ്‌ക്കണോ?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) എന്നയാൾക്ക് ഉടൻ തന്നെ “<ph name="GROUP_NAME" />” ടാബ് ഗ്രൂപ്പിലേക്കുള്ള ആക്‌സസ് നഷ്‌ടമാകും, Google സേവനങ്ങളിലുടനീളം ഇനി നിങ്ങളുമായി ഇടപഴകാനാകില്ല.</translation>
 <translation id="2581165646603367611">ഇത്, Chrome പ്രധാനമായി കണക്കാക്കാത്ത സൈറ്റുകളുടെ കുക്കികളും കാഷെയും മറ്റ് വിവരങ്ങളും മായ്‌ക്കും.</translation>
 <translation id="2587052924345400782">ഏറ്റവും പുതിയ പതിപ്പ് ലഭ്യമാണ്</translation>
-<translation id="2593272815202181319">മോണോസ്പെ‌യ്‌സ്</translation>
 <translation id="2604138917550693049">Google Lens-ലൂടെ ചിത്രം തിരയൂ</translation>
 <translation id="2604446170045642109">സൈറ്റുകൾക്കുള്ള ഡാർക്ക് തീം നിങ്ങളുടെ ക്രമീകരണത്തിൽ ഓഫാക്കാം.</translation>
 <translation id="2605017215201958293">AI ഉപയോഗിച്ച് ഈ പേജ് കേൾക്കുക</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">വിവർത്തന ക്രമീകരണം</translation>
 <translation id="3738139272394829648">തിരയാൻ സ്‌പർശിക്കുക</translation>
 <translation id="3739455665973395693">നിങ്ങളുടെ Google Account-ൽ അപഹരിക്കപ്പെട്ട പാസ്‌വേഡുകളൊന്നുമില്ല</translation>
-<translation id="3739899004075612870"><ph name="PRODUCT_NAME" /> എന്നതിൽ ബുക്ക്‌മാർക്ക് ചെയ്‌തു</translation>
 <translation id="3740290940447881599">ഈ സൈറ്റ് നിങ്ങൾക്ക് വിശ്വാസമുള്ളതാണെന്ന് ഉറപ്പാക്കുക</translation>
 <translation id="3740525748616366977">ഈ ഉപകരണത്തിൽ ശബ്ദ തിരയൽ ലഭ്യമല്ല</translation>
 <translation id="3749289110408117711">ഫയല്‍ നാമം</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">നിയന്ത്രിക്കൂ</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> ഡൗൺലോഡുകൾ ഇല്ലാതാക്കി</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">ഫയലുകൾ അറ്റാച്ച് ചെയ്യുക</translation>
 <translation id="38243391581572867">ഈ അക്കൗണ്ടിൽ ലെൻസ് ലഭ്യമല്ല.</translation>
 <translation id="38258275871320156">ചെറിയ വിൻഡോകൾക്ക് മാത്രമേ ലഭ്യമാകൂ</translation>
 <translation id="3826529618131025925">നുറുങ്ങുകളുമായി ബന്ധപ്പെട്ട അറിയിപ്പുകൾ ഓപ്റ്റ് ഇൻ ചെയ്യാനുള്ള സഹായവും മാർഗ്ഗനിർദ്ദേശവും സംബന്ധിച്ച ബോട്ടം ഷീറ്റ്</translation>
 <translation id="3845098929839618392">അദൃശ്യ ടാബിൽ തുറക്കുക</translation>
-<translation id="3847319713229060696">എല്ലാവർക്കുമായി വെബിലെ സുരക്ഷ മെച്ചപ്പെടുത്താൻ സഹായിക്കുക</translation>
 <translation id="385051799172605136">പിന്നോട്ട്</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> എന്നയാൾ <ph name="IFRAME_ETLD_PLUS_ONE" /> എന്നതിൽ നിന്നുള്ള ഉള്ളടക്കം ഉൾച്ചേർക്കുന്നു</translation>
 <translation id="3856096718352044181">ഇത് സാധുതയുള്ളൊരു ദാതാവാണെന്ന് പരിശോധിച്ചുറപ്പിക്കുക അല്ലെങ്കിൽ പിന്നീട് വീണ്ടും ശ്രമിക്കുക</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, തിരഞ്ഞെടുത്ത മ്യൂട്ട് ചെയ്ത ടാബ്</translation>
 <translation id="3911609878849982353">Z മുതൽ A വരെ ക്രമത്തിൽ അടുക്കുന്നു</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> ഓണാണ്</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">കഴിഞ്ഞ 4 ആഴ്‌ചയിലെ</translation>
 <translation id="393697183122708255">പ്രവർത്തനക്ഷമമാക്കിയ ശബ്ദ തിരയലുകൾ ലഭ്യമല്ല</translation>
 <translation id="3941718885865495207">Chrome, ഓപ്റ്റ് ഇൻ ബോട്ടം ഷീറ്റ് കണ്ടെത്തി</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{പങ്കിട്ട ടാബ് ഗ്രൂപ്പുകളിൽ പുതിയ ആക്റ്റിവിറ്റിയുള്ള <ph name="TABS_COUNT_ONE" /> സ്റ്റാൻഡേർഡ് ടാബ്}other{പങ്കിട്ട ടാബ് ഗ്രൂപ്പുകളിൽ പുതിയ ആക്റ്റിവിറ്റിയുള്ള <ph name="TABS_COUNT_MANY" /> സ്റ്റാൻഡേർഡ് ടാബുകൾ}}</translation>
 <translation id="405365679581583349">Google Play സേവനങ്ങൾ അപ്‌ഡേറ്റ് ചെയ്യുക</translation>
 <translation id="405399507749852140">ഏതെങ്കിലും സൈറ്റിൽ വിലക്കുറവ് ഉണ്ടെങ്കിൽ അറിയിപ്പുകൾ നേടുക</translation>
-<translation id="4056223980640387499">സിപിയ</translation>
 <translation id="4062305924942672200">നിയമ വിവരങ്ങൾ</translation>
 <translation id="4072805772816336153">പിന്നീട് വീണ്ടും ശ്രമിക്കുക</translation>
 <translation id="4084682180776658562">ബുക്മാര്‍ക്ക്</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">ആപ്പ് ഡാറ്റ ഇല്ലാതാക്കണോ?</translation>
 <translation id="4095483462103784441">പുതിയ ടാബ് ഗ്രൂപ്പ് സൃഷ്ടിക്കുക</translation>
 <translation id="4098552968111329864">Chrome-ലെ നിങ്ങളുടെ പ്രവർത്തനങ്ങൾ സുരക്ഷിതമാക്കാൻ, നിങ്ങൾ Chrome-ലേക്ക് സൈൻ ഇൻ ചെയ്തിരിക്കുമ്പോൾ ചില വിവരങ്ങൾ കാണാനോ മാനേജ് ചെയ്യാനോ നിങ്ങളുടെ സ്ഥാപനത്തിന് കഴിയും</translation>
-<translation id="4105527135143631701">Google Password Manager അപ്ഡേറ്റ് തുറന്നു</translation>
 <translation id="4107207375883769436">നിങ്ങളുടെ ബ്രൗസിംഗ് ചരിത്രവും പാസ്‌വേഡുകളും പോലെ, നിങ്ങളുടെ ഔദ്യോഗിക പ്രൊഫൈലിലെ ബ്രൗസിംഗ് ഡാറ്റ നിങ്ങളുടെ സ്ഥാപനത്തിന് കാണുകയും മാനേജ് ചെയ്യുകയും ചെയ്യേണ്ടി വന്നേക്കാം</translation>
 <translation id="4112868928070921050">Search സേവനങ്ങളിലേക്ക് Google Workspace കണക്റ്റ് ചെയ്യാനുള്ള സമ്മതം</translation>
 <translation id="4113030288477039509">നിങ്ങളുടെ അഡ്‌മിനിസ്ട്രേറ്റർ നിയന്ത്രിക്കുന്നത്</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">സൗകര്യപ്രദമായ രീതിയിൽ നിർമ്മിച്ച, Chrome-ന്റെ പുതിയ ലുക്ക് പ്രിവ്യൂ ചെയ്യൂ</translation>
 <translation id="4162867837470729563">മുഴുവൻ ഉയരത്തിൽ തുറന്ന പങ്കിടൽ ഓപ്ഷനുകളുടെ ലിസ്റ്റ്.</translation>
 <translation id="4165077084524712774">കൂടുതൽ ടൂളുകൾ</translation>
-<translation id="4169156312706405526">Drive-ൽ നിന്ന് ഫയലുകൾ അറ്റാച്ച് ചെയ്യുക</translation>
 <translation id="4170577491341606575">നിങ്ങളുടെ ഡാറ്റ ലഭ്യമാക്കുന്നു\u2026</translation>
 <translation id="4172051516777682613">എല്ലായ്പ്പോഴും ദൃശ്യമാക്കുക</translation>
 <translation id="4176838562184310003">Chrome ശരിയായി ഷട്ട് ഡൗൺ ചെയ്തില്ല, നഷ്ടപ്പെട്ട വിൻഡോകളും ടാബുകളും പുനഃസ്ഥാപിക്കാൻ ശ്രമിക്കാം. പുനഃസ്ഥാപിക്കുമ്പോൾ ചില വിൻഡോകൾ ചെറുതാക്കിയേക്കാം.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">ഇന്റർനെറ്റ് കണക്ഷനൊന്നുമില്ല</translation>
 <translation id="4326079409704643112">നിങ്ങളുടെ Google Account-ലെ Chrome ഡാറ്റ ഉപയോഗിക്കാനും സംരക്ഷിക്കാനും, ഇത് നിങ്ങൾ തന്നെയാണെന്ന് പരിശോധിച്ചുറപ്പിക്കുക</translation>
 <translation id="4335835283689002019">സുരക്ഷിത ബ്രൗസിംഗ് ഓഫാണ്</translation>
+<translation id="4340891501470176587">ബുക്ക്‌മാർക്കുകളും പാസ്‍വേഡുകളും മറ്റും നിങ്ങളുടെ എല്ലാ ഉപകരണങ്ങളിലും നേടുന്നതിന് Chrome-ൽ സൈൻ ഇൻ ചെയ്യുക</translation>
 <translation id="4343250402091037179">ഒരു നിർദ്ദിഷ്‌ട സൈറ്റോ Chrome-ലെ ഒരു ഭാഗമോ തിരയാൻ, വിലാസ ബാറിൽ അതിന്റെ കുറുക്കുവഴി ടൈപ്പ് ചെയ്ത ശേഷം നിങ്ങൾ മുൻഗണന നൽകിയിട്ടുള്ള കീബോർഡ് കുറുക്കുവഴി അമർത്തുക.</translation>
+<translation id="4349691813584114052">ടാബുകൾ വീണ്ടും തുറക്കാനാകുന്നില്ല</translation>
 <translation id="4351244548802238354">ഡയലോഗ് അടയ്‌ക്കുക</translation>
 <translation id="4352287748243729941">നിങ്ങളുടെ <ph name="PROVIDER" /> പാസ്‌വേഡ് ഉപയോഗിക്കണോ?</translation>
 <translation id="4355272626458588338">ബുക്ക്‌മാർക്ക് ചേർക്കുന്നതിലൂടെ, നിങ്ങൾക്ക് പ്രധാനപ്പെട്ട പേജിലേക്ക് മടങ്ങാനാകും</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 ബുക്ക്‌മാർക്ക്}other{# ബുക്ക്‌മാർക്കുകൾ}}</translation>
 <translation id="4464892890754749268">ഒറ്റ ടാപ്പിലൂടെ നിങ്ങളുടെ ബ്രൗസിംഗ് ചരിത്രം ഇല്ലാതാക്കുക</translation>
 <translation id="4478161224666880173">ഈ സൈറ്റിൽ നിങ്ങളുടെ <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> അക്കൗണ്ട് ഉപയോഗിക്കാം. തുടരാൻ, <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> എന്നതിലേക്ക് സൈൻ ഇൻ ചെയ്യുക.</translation>
-<translation id="4479972344484327217">Chrome-നുള്ള <ph name="MODULE" /> ഇൻസ്‌റ്റാൾ ചെയ്യുന്നു…</translation>
 <translation id="4487967297491345095">Chrome-ന്റെ എല്ലാ ആപ്പ് വിവരങ്ങളും ശാശ്വതമായി ഇല്ലാതാക്കും. ഇതിൽ എല്ലാ ഫയലുകളും ക്രമീകരണവും അക്കൗണ്ടുകളും ഡാറ്റാബേസുകളും മറ്റും ഉൾപ്പെടുന്നു.</translation>
 <translation id="4494806687727322324">പാസ്‌വേഡ് സംരക്ഷിക്കൽ നിങ്ങളുടെ അഡ്‌മിൻ ഓണാക്കി</translation>
 <translation id="4508528996305412043">ഫീഡ് കാർഡ് മെനു തുറന്നു</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">ഈ ചിത്രത്തെ കുറിച്ച് Google-നോട് ചോദിക്കുക</translation>
 <translation id="4594952190837476234">ഈ ഓഫ്‌ലൈൻ പേജ് <ph name="CREATION_TIME" /> -ന് സൃഷ്‌ടിച്ചതാണ്, അതിനാൽ ഓൺലൈൻ പതിപ്പിൽ നിന്ന് വ്യത്യസ്തമായിരിക്കാം.</translation>
 <translation id="4595237294768457124">പുതിയ ടാബ് പേജ് തുറക്കുക</translation>
-<translation id="4595276580892809760">ഗാലറിയിൽ നിന്ന് ചിത്രങ്ങൾ അറ്റാച്ച് ചെയ്യുക</translation>
 <translation id="4595805675102978678">Google Account-ൽ പിശക്</translation>
 <translation id="4599585406846903742">സിംഗിൾ-പേജ് കാഴ്ച</translation>
 <translation id="4601095002996233687">സംശയാസ്പദമായ ഡൗൺലോഡുകൾക്കായി വിശദമായ സ്കാനുകൾ.</translation>
@@ -1006,7 +999,6 @@
 <translation id="4850886885716139402">കാണുക</translation>
 <translation id="4860895144060829044">വിളിക്കുക</translation>
 <translation id="4864369630010738180">സൈൻ ഇൻ ചെയ്യുന്നു...</translation>
-<translation id="4866368707455379617">Chrome-നായി <ph name="MODULE" /> ഇൻസ്‌റ്റാൾ ചെയ്യാനായില്ല</translation>
 <translation id="4875775213178255010">ഉള്ളടക്ക നിർദ്ദേശങ്ങൾ</translation>
 <translation id="4876880121961092787">ബുക്ക്‌മാർക്ക് ബാർ മറയ്ക്കൂ</translation>
 <translation id="4877678010818027629">അദൃശ്യ മോഡിലേക്ക് പോകുക</translation>
@@ -1261,7 +1253,6 @@
 <translation id="5865733239029070421">Google-ലേക്ക് സ്വയമേവ ഉപയോഗ വിവരക്കണക്കുകളും ക്രാഷ് റിപ്പോര്‍ട്ടുകളും അയയ്ക്കുന്നു</translation>
 <translation id="5869522115854928033">സംരക്ഷിച്ച പാസ്‌വേഡുകള്‍</translation>
 <translation id="5870416898561279542">ഡ്യൂപ്ലിക്കേറ്റ് ടാബുകളും ഗ്രൂപ്പുകളും <ph name="DAYS_INACTIVE" /> ദിവസമായി ഉപയോഗിക്കാത്ത ടാബുകളോ ഇവിടേക്ക് നീക്കുകയും<ph name="AUTODELETE_SECTION" />. നിങ്ങൾക്ക് <ph name="DECLUTTER_SETTINGS_TITLE" /> എന്നതിൽ ഏതുസമയത്തും ഇത് മാറ്റാം.</translation>
-<translation id="5882488054564514114">നിങ്ങളുടെ ഉപകരണങ്ങളിലുടനീളം ഡാറ്റ നേടാനും നിങ്ങളുടെ അനുഭവം വ്യക്തിപരമാക്കാനും സൈൻ ഇൻ ചെയ്യുക.</translation>
 <translation id="5885378508678660271">അറിയിപ്പുകൾ <ph name="SEPARATOR" /> ഈ സൈറ്റ് അപകടകരമായതിനാൽ Chrome ഈ അനുമതികൾ നീക്കം ചെയ്‌തു</translation>
 <translation id="5895138241574237353">പുനരാരംഭിക്കുക</translation>
 <translation id="5896944002928653773">എന്റർപ്രൈസ് സിഗ്നലുകൾ സംബന്ധിച്ച നിഷേധക്കുറിപ്പ് ബോട്ടം ഷീറ്റ് അടച്ചു</translation>
@@ -1291,7 +1282,6 @@
 <translation id="6022659036123304283">Chrome-നെ നിങ്ങളുടേതാക്കുക</translation>
 <translation id="6023820583797130428">തിരികെ പോകാൻ മെനു തുറക്കുക</translation>
 <translation id="6026538407078977628">പൂർണ്ണസ്ക്രീനിലേക്ക് വികസിപ്പിക്കുക</translation>
-<translation id="6027619584715411062">ബുക്ക്‌മാർക്കുകളും പാസ്‍വേഡുകളും മറ്റും നിങ്ങളുടെ എല്ലാ ഉപകരണങ്ങളിലും നേടുന്നതിന് സൈൻ ഇൻ ചെയ്യുക.</translation>
 <translation id="6039379616847168523">അടുത്ത ടാബിലേക്ക് പോകുക</translation>
 <translation id="6040143037577758943">അടയ്ക്കുക</translation>
 <translation id="604124094241169006">സ്വയമേവ</translation>
@@ -1475,7 +1465,6 @@
 <translation id="6636623428211296678">ചുവടെ കൂടുതൽ ക്രമീകരണം അടുത്തറിയുകയോ ഇപ്പോൾ പൂർത്തിയാക്കുകയോ ചെയ്യുക</translation>
 <translation id="6637100877383020115">ആപ്പ് മെച്ചപ്പെടുത്താൻ സഹായിക്കുന്നതിന് Chrome, ഉപയോഗ ഡാറ്റയും ക്രാഷ് ഡാറ്റയും Google-ന് അയയ്ക്കുന്നു. <ph name="BEGIN_UMA_LINK" />മാനേജ് ചെയ്യുക<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">നിങ്ങൾക്ക് ആവശ്യമുള്ളവ, താഴെയുള്ള ടൂൾബാറിൽ തന്നെ. <ph name="BEGIN_LINK" />ക്രമീകരണത്തിൽ<ph name="END_LINK" /> ഏതുസമയത്തും നിങ്ങൾക്ക് തിരികെ മാറാം.</translation>
-<translation id="6642299196749785472">ടാബുകൾ അറ്റാച്ച് ചെയ്യുക</translation>
 <translation id="6647441008198474441">നിങ്ങൾ അടുത്തതായി ഏതൊക്കെ സൈറ്റുകളായിരിക്കും സന്ദർശിക്കുകയെന്ന് പ്രവചിക്കാൻ, നിങ്ങൾ സന്ദർശിക്കുന്ന URL-കൾ Google-ലേക്ക് അയയ്ക്കുന്നു</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 എന്നതും ‌മറ്റ് <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> പേയ്‌മെന്റ് രീതികളും}other{<ph name="CONTACT_PREVIEW" />\u2026 എന്നതും ‌മറ്റ് <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> പേയ്‌മെന്റ് രീതികളും}}</translation>
 <translation id="6659594942844771486">ടാബ്</translation>
@@ -1522,7 +1511,6 @@
 <translation id="6815692190508268848">നിങ്ങളുടെ ദൃശ്യപരതാ മുൻഗണനകൾ ബാധകമാക്കി</translation>
 <translation id="6817747507826986771">ഈ പേജ് വേഗത്തിൽ പങ്കിടുക. ഈ കുറുക്കുവഴി എഡിറ്റ് ചെയ്യാൻ, സ്‌പർശിച്ചുപിടിക്കുക.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Password Manager അപ്ഡേറ്റ് അടച്ചു</translation>
 <translation id="6824933543577433709">'സമീപകാല ആക്റ്റിവിറ്റി' ബോട്ടം ഷീറ്റ് അടച്ചു</translation>
 <translation id="6828070228333235514">നിരക്ക് ട്രാക്ക് ചെയ്യൽ നിർത്തുക</translation>
 <translation id="6830728435402077660">സുരക്ഷിതമല്ല</translation>
@@ -1577,6 +1565,7 @@
 <translation id="6965382102122355670">ശരി</translation>
 <translation id="6965978654500191972">ഉപകരണം</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{പങ്കിട്ട ടാബ് ഗ്രൂപ്പുകളിൽ പുതിയ ആക്റ്റിവിറ്റിയുള്ള <ph name="TABS_COUNT_ONE" /> ടാബ് കാണുക}other{പങ്കിട്ട ടാബ് ഗ്രൂപ്പുകളിൽ പുതിയ ആക്റ്റിവിറ്റിയുള്ള <ph name="TABS_COUNT_MANY" /> ടാബുകൾ കാണുക}}</translation>
+<translation id="6970220839340059505">ടാബ് വീണ്ടും തുറക്കാനാകുന്നില്ല</translation>
 <translation id="6971555615916967190">റീഡിംഗ് മോഡ്, മുൻഗണനകൾ പകുതി ഉയരത്തിൽ തുറന്നു</translation>
 <translation id="6971862865055170158">അംഗീകരിക്കരുത്</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, പുതിയതോ അപ്‌ഡേറ്റ് ചെയ്‌തതോ ആയ ടാബ്</translation>
@@ -1928,7 +1917,6 @@
 <translation id="8236917170563564587">പകരം ഈ ടാബ് പങ്കിടുക</translation>
 <translation id="8243077599929149377">നിങ്ങളുടെ ഉപയോക്തൃനാമം ചേർക്കുക</translation>
 <translation id="8244387390464017490">പുതിയ ടാബ് പേജ് ഇഷ്ടാനുസൃതമാക്കൂ</translation>
-<translation id="8244444485683708655">ക്യാമറാ ചിത്രം അറ്റാച്ച് ചെയ്യുക</translation>
 <translation id="8250920743982581267">ഡോക്യുമെന്റുകൾ</translation>
 <translation id="8254205582828322729">അടുത്ത തവണ സൈൻ ഇൻ ചെയ്യുമ്പോൾ ഈ പാസ്‌വേഡ് എളുപ്പത്തിൽ ഉപയോഗിക്കാൻ 'സംരക്ഷിക്കുക' ടാപ്പ് ചെയ്യുക</translation>
 <translation id="8257429805444572809"><ph name="DOMAIN" /> എന്നതിന്റെ വരിക്കാരല്ലാതായി</translation>
@@ -2025,7 +2013,6 @@
 <translation id="8570677896027847510">ഫയൽ സുരക്ഷിതമായി ഡൗൺലോഡ് ചെയ്യാനാകുന്നില്ല</translation>
 <translation id="8571213806525832805">കഴിഞ്ഞ 4 ആഴ്ച</translation>
 <translation id="8580435650274205305">കാലഹരണപ്പെടുന്ന തീയതി, ആവശ്യമാണ്</translation>
-<translation id="8584698523080138290">Chrome എവിടെയും ഉപയോഗിക്കൂ</translation>
 <translation id="8585103689515290060">സ്വയമേവ പൂരിപ്പിക്കൽ സേവനങ്ങൾ</translation>
 <translation id="8586116786993312006">Chrome-ലെ ബ്രൗസിംഗ് ഡാറ്റ ഇല്ലാതാക്കാൻ ടാപ്പ് ചെയ്യുക</translation>
 <translation id="859046281437143747">കൂടുതൽ ഓപ്ഷനുകൾ ബട്ടണിൽ നിന്ന് നിരക്കുകൾ ട്രാക്ക് ചെയ്യുക</translation>
@@ -2101,12 +2088,10 @@
 <translation id="8866771569205959287">മുൻഗണന നൽകുന്ന ഭാഷകൾ, വിവർത്തനങ്ങൾ</translation>
 <translation id="886968456388055613">ആരാണ് ബ്രൗസ് ചെയ്തത് എന്നതനുസരിച്ച് ഫിൽട്ടർ ചെയ്യുക</translation>
 <translation id="8872506776304248286">ആപ്പിൽ തുറക്കുക</translation>
-<translation id="8876112961028111440">നിങ്ങളുടെ എല്ലാ ഉപകരണങ്ങളിലും ബുക്ക്‌മാർക്കുകളും പാസ്‌വേഡുകളും സ്വയമേവ പൂരിപ്പിക്കൽ വിവരങ്ങളും മറ്റും ലഭിക്കാൻ സൈൻ ഇൻ ചെയ്യുക.</translation>
 <translation id="8880275451109933094">ടു-പേജ് കാഴ്ച</translation>
 <translation id="8890668505403261809">നിങ്ങളുടെ അദൃശ്യ ടാബുകൾ തിരയുക</translation>
 <translation id="8892234476517513962">ഇതിനകം സൈൻ ഇൻ ചെയ്തിരിക്കുന്നു</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, തിരഞ്ഞെടുത്ത, മീഡിയ റെക്കോർഡ് ചെയ്യുന്ന അദൃശ്യ ടാബ്</translation>
-<translation id="8898822736010347272">വെബിലെ പുതിയ ഭീഷണികൾ കണ്ടെത്തി എല്ലാവരെയും പരിരക്ഷിക്കാൻ സഹായിക്കുന്നതിന് നിങ്ങൾ സന്ദർശിക്കുന്ന ചില പേജുകളുടെ URL-കൾ, പരിമിത സിസ്‌റ്റം വിവരങ്ങൾ, ചില പേജുകളുടെ ഉള്ളടക്കം എന്നിവ Google-ലേക്ക് അയയ്ക്കുന്നു.</translation>
 <translation id="8903921497873541725">സൂം ഇന്‍ ചെയ്യുക</translation>
 <translation id="8909135823018751308">പങ്കിടുക...</translation>
 <translation id="8918299437379122615">ഇനിപ്പറയുന്നതിനുള്ള തിരയൽ ഫലങ്ങളുടെ പേജിലേക്കുള്ള ലിങ്ക് പങ്കിടുക: <ph name="SEARCH_QUERY" />. ഉറവിടം: <ph name="PAGE_URL" /></translation>

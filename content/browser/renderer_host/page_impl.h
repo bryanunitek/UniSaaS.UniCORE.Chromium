@@ -74,7 +74,7 @@ class CONTENT_EXPORT PageImpl : public Page {
   bool IsPageScaleFactorOne() override;
   const std::string& GetContentsMimeType() const override;
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaPage() override;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaPage() override;
 #endif
 
   base::WeakPtr<PageImpl> GetWeakPtrImpl();
@@ -424,9 +424,11 @@ class CONTENT_EXPORT PageImpl : public Page {
   // Whether the page is overriding the user agent or not.
   bool is_overriding_user_agent_ = false;
 
-  // This is used to re-commit when restoring a page from the BackForwardCache
-  // or when activating a prerendered page, with the same params as the original
-  // navigation.
+  // Saved commit parameters used as a base for BFCache and prerender
+  // activation. Fields such as insecure_request_policy and
+  // insecure_navigations_set can become stale when updated by dynamic CSP after
+  // the original navigation commits. Refresh mutable state from the activation
+  // snapshot or history entry before recommitting.
   mojom::DidCommitProvisionalLoadParamsPtr last_commit_params_;
 
   // Token used to deterministically generate the opaque origin for the

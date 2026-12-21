@@ -77,7 +77,9 @@ class VIEWS_EXPORT SubmenuView : public View,
   PrefixSelector* GetPrefixSelector();
 
   // Sets various menu metrics based on the current children. For example, this
-  // reserves space for menu icons iff any children have icons.
+  // reserves space for menu icons iff any children have icons. Pinned items
+  // are laid out in the scroll view container's header and footer, outside
+  // the scrollable items, so they get their own icon column.
   void UpdateMenuPartSizes();
 
   // Positions and sizes the child views. This tiles the views vertically,
@@ -186,9 +188,12 @@ class VIEWS_EXPORT SubmenuView : public View,
   // Safely detaches the scroll view container and resets the MenuHost.
   void ReleaseMenuHost();
 
-  int icon_area_width() const { return icon_area_width_; }
+  // Returns the width of the icon area / the x-coordinate of the label start
+  // `item` is laid out with. Pinned items have their own icon column.
+  int GetIconAreaWidthFor(const MenuItemView& item) const;
+  int GetLabelStartFor(const MenuItemView& item) const;
+
   int min_icon_height() const { return min_icon_height_; }
-  int label_start() const { return label_start_; }
   int trailing_padding() const { return trailing_padding_; }
   int content_start() const { return content_start_; }
 
@@ -211,6 +216,16 @@ class VIEWS_EXPORT SubmenuView : public View,
   const MenuHost* host() const { return host_; }
 
   void SetBorderColorId(std::optional<ui::ColorId> color_id);
+
+  // Controls whether the menu container suppresses its default top vertical
+  // border inset so content at the top of the menu can provide its own top
+  // padding. Applies when the menu container's border is created; callers using
+  // this on rounded menus must keep painted content clear of the rounded top
+  // corners.
+  bool suppress_top_border_inset() const { return suppress_top_border_inset_; }
+  void set_suppress_top_border_inset(bool suppress) {
+    suppress_top_border_inset_ = suppress;
+  }
 
  protected:
   // View method. Overridden to schedule a paint. We do this so that when
@@ -258,7 +273,7 @@ class VIEWS_EXPORT SubmenuView : public View,
   std::unique_ptr<MenuScrollViewContainer> detached_scroll_view_container_;
   raw_ptr<MenuScrollViewContainer> scroll_view_container_ = nullptr;
 
-  // Width of a menu icon area.
+  // Width of the icon area of the scrollable (unpinned) items.
   int icon_area_width_ = 0;
 
   // The minimum height items should reserve for icons. If any item has icons,
@@ -272,8 +287,12 @@ class VIEWS_EXPORT SubmenuView : public View,
   // incurring a lot of extra padding that makes the menu look spaced-out.
   int min_icon_height_ = 0;
 
-  // X-coordinate of where the label starts.
+  // X-coordinate of where the scrollable (unpinned) items' labels start.
   int label_start_ = 0;
+
+  // `icon_area_width_` and `label_start_` for the pinned items.
+  int pinned_icon_area_width_ = 0;
+  int pinned_label_start_ = 0;
 
   // The width of the padding after the minor text. If there is a dedicated
   // submenu arrow column, it fits inside this.
@@ -304,6 +323,8 @@ class VIEWS_EXPORT SubmenuView : public View,
   PrefixSelector prefix_selector_{this, this};
 
   std::optional<ui::ColorId> border_color_id_;
+
+  bool suppress_top_border_inset_ = false;
 
   // The visible children in the order `Layout()` stacked them top to bottom,
   // for O(log N) hit-testing in large menus. Empty if any visible child has a

@@ -4,13 +4,13 @@
 
 #import "ios/chrome/browser/contextual_panel/ui/contextual_sheet_view_controller.h"
 
+#import "base/check.h"
 #import "base/feature_list.h"
 #import "base/metrics/histogram_functions.h"
 #import "ios/chrome/browser/contextual_panel/ui/contextual_panel_view_constants.h"
 #import "ios/chrome/browser/contextual_panel/ui/trait_collection_change_delegate.h"
 #import "ios/chrome/browser/contextual_panel/utils/contextual_panel_metrics.h"
 #import "ios/chrome/browser/shared/public/commands/contextual_sheet_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/named_guide.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
@@ -18,6 +18,12 @@
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 
 namespace {
+
+// Whether computing a resting sheet height may snap the sheet closed (0).
+enum class SheetCloseBehavior {
+  kAllow,
+  kDisallow,
+};
 
 // Height for the default resting place of a medium detent sheet.
 const int kDefaultMediumDetentHeight = 450;
@@ -136,10 +142,6 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
            (id<UIViewControllerTransitionCoordinator>)coordinator {
   [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 
-  if (!IsUseSceneViewControllerEnabled()) {
-    return;
-  }
-
   __weak __typeof(self) weakSelf = self;
   [coordinator
       animateAlongsideTransition:^(
@@ -151,7 +153,9 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
 
 // Updates the layout based on the superview's size.
 - (void)updateLayout {
-  CGFloat newHeight = [self restingHeightWithSheetVelocity:0];
+  CGFloat newHeight =
+      [self restingHeightWithSheetVelocity:0
+                             closeBehavior:SheetCloseBehavior::kDisallow];
   _widthConstraint.active =
       self.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact;
   _compactHeightWidthConstraint.active =
@@ -180,8 +184,10 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
 
 // Returns the height the sheet should rest at if released at the current
 // position and velocity. Velocity should be positive if the sheet is moving
-// up/getting larger. Returns 0 to indicate the sheet should be closed.
-- (CGFloat)restingHeightWithSheetVelocity:(CGFloat)velocity {
+// up/getting larger. When `closeBehavior` is `kAllow`, returns 0 to indicate
+// the sheet should be closed.
+- (CGFloat)restingHeightWithSheetVelocity:(CGFloat)velocity
+                            closeBehavior:(SheetCloseBehavior)closeBehavior {
   CGFloat superviewHeight = self.view.superview.frame.size.height;
   CGFloat currentSheetHeight = _heightConstraint.constant;
 
@@ -192,8 +198,10 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
   // constant acceleration and known initial velocity and time.
   CGFloat estimatedFinalRestingHeight = currentSheetHeight + 0.5 * velocity;
 
-  NSMutableArray<NSNumber*>* detents =
-      [[NSMutableArray alloc] initWithArray:@[ @0 ]];
+  NSMutableArray<NSNumber*>* detents = [[NSMutableArray alloc] init];
+  if (closeBehavior == SheetCloseBehavior::kAllow) {
+    [detents addObject:@0];
+  }
   // Only regular height devices support medium detent.
   if (self.traitCollection.verticalSizeClass !=
       UIUserInterfaceSizeClassCompact) {
@@ -204,12 +212,18 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
                                                   kLargeDetentTopMargin]];
   }
 
+  NSUInteger detentsCount = detents.count;
+  CHECK(detentsCount > 0, base::NotFatalUntil::M165);
+  if (detentsCount == 0) {
+    return currentSheetHeight;
+  }
+
   // Find the detents the current height is between.
   if (currentSheetHeight < [detents[0] doubleValue]) {
     return [detents[0] doubleValue];
   }
 
-  for (NSUInteger index = 0; index < detents.count - 1; index++) {
+  for (NSUInteger index = 0; index < detentsCount - 1; index++) {
     if (currentSheetHeight < [detents[index + 1] doubleValue]) {
       // If the estimated resting height is less than halfway to the next
       // detent, then the resting height is the current detent. Otherwise, it's
@@ -224,8 +238,9 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
     }
   }
 
-  // Detents is initialized with 0, so there's always at least one option.
-  return [detents[detents.count - 1] doubleValue];
+  // There is always at least one detent (medium in regular height, large in
+  // compact height).
+  return [detents[detentsCount - 1] doubleValue];
 }
 
 - (void)handlePanGesture:(UIPanGestureRecognizer*)sender {
@@ -242,7 +257,9 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
   _heightConstraint.constant = _initialHeightConstraintConstant - translation;
 
   if (sender.state == UIGestureRecognizerStateEnded) {
-    CGFloat newHeight = [self restingHeightWithSheetVelocity:sheetVelocity];
+    CGFloat newHeight =
+        [self restingHeightWithSheetVelocity:sheetVelocity
+                               closeBehavior:SheetCloseBehavior::kAllow];
     if (newHeight == 0) {
       [self closeSheet];
     } else {
@@ -295,7 +312,9 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
 - (void)setContentHeight:(CGFloat)height {
   _contentHeight = height;
 
-  CGFloat newHeight = [self restingHeightWithSheetVelocity:0];
+  CGFloat newHeight =
+      [self restingHeightWithSheetVelocity:0
+                             closeBehavior:SheetCloseBehavior::kDisallow];
   // This should not close the sheet if the current height is short and the new
   // contentHeight is tall.
   if (newHeight > 0) {
@@ -342,28 +361,9 @@ constexpr CGFloat kCompactHeightWidthMultiplier = 0.66;
 - (void)updateUIOnTraitChange {
   [self.traitCollectionDelegate traitCollectionDidChangeForViewController:self];
 
-  // Return early if kUseSceneViewController is enabled. SceneViewController
-  // uses constraints rather than auto layout and the superview's frame will not
-  // be updated until a layout pass, which will happen after the trait change.
-  // When enabled, size changes will be handled in `viewWillTransitionToSize`.
-  if (IsUseSceneViewControllerEnabled()) {
-    return;
-  }
-
-  // It's possible that changing the trait collection removes this view from
-  // the view hierarchy, so only do the remaining updates if it's still here.
-  if (!self.view.superview) {
-    return;
-  }
-
-  [self
-      animateHeightConstraintToConstant:[self
-                                            restingHeightWithSheetVelocity:0]];
-
-  _widthConstraint.active =
-      self.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact;
-  _compactHeightWidthConstraint.active =
-      self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact;
+  // Size changes are handled in `viewWillTransitionToSize:`, since the
+  // superview's frame is only updated by the layout pass that follows the
+  // trait change.
 }
 
 @end

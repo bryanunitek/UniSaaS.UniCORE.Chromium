@@ -42,6 +42,7 @@
 #include "chrome/browser/enterprise/chrome_browser_main_extra_parts_enterprise.h"
 #include "chrome/browser/first_run/bookmark_importer.h"
 #include "chrome/browser/first_run/first_run_features.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/gpu/chrome_browser_main_extra_parts_gpu.h"
 #include "chrome/browser/language/url_language_histogram_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -124,6 +125,7 @@
 #include "components/spellcheck/spellcheck_buildflags.h"
 #include "components/startup_metric_utils/browser/startup_metric_utils.h"
 #include "components/startup_metric_utils/common/startup_metric_utils.h"
+#include "components/task_manager/task_manager_client.h"
 #include "components/translate/core/browser/translate_metrics_logger_impl.h"
 #include "components/variations/service/variations_service.h"
 #include "components/variations/synthetic_trials_active_group_id_provider.h"
@@ -203,6 +205,7 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_LINUX)
+#include "base/nix/xdg_util.h"
 #include "chrome/browser/first_run/upgrade_util_linux.h"
 #include "chrome/browser/ui/views/chrome_browser_main_extra_parts_views_linux.h"
 #endif
@@ -212,11 +215,10 @@
 #include "chrome/browser/child_module/features.h"
 #include "chrome/browser/headless/headless_mode_metrics.h"  // nogncheck
 #include "chrome/browser/headless/headless_mode_util.h"     // nogncheck
+#include "chrome/browser/lifetime/restart_classifier.h"
 #include "chrome/browser/metrics/desktop_session_duration/desktop_session_duration_tracker.h"
-#include "chrome/browser/metrics/desktop_session_duration/touch_ui_controller_stats_tracker.h"
 #include "chrome/browser/profiles/profile_activity_metrics_recorder.h"
 #include "components/headless/select_file_dialog/headless_select_file_dialog.h"
-#include "ui/base/pointer/touch_ui_controller.h"
 #include "ui/gfx/switches.h"
 #include "ui/shell_dialogs/select_file_dialog_factory.h"
 #endif
@@ -250,6 +252,7 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/first_run/upgrade_util_win.h"
+#include "chrome/browser/metrics/desktop_session_duration/touch_ui_controller_stats_tracker.h"
 #include "chrome/browser/notifications/win/notification_launch_id.h"
 #include "chrome/browser/startup/startup_launch_manager.h"
 #include "chrome/browser/ui/network_profile_bubble.h"
@@ -257,6 +260,8 @@
 #include "chrome/browser/win/browser_util.h"
 #include "chrome/browser/win/chrome_select_file_dialog_factory.h"
 #include "chrome/browser/win/parental_controls.h"
+#include "chrome/common/chrome_paths_internal.h"
+#include "ui/base/pointer/touch_ui_controller.h"
 
 #if BUILDFLAG(USE_BROWSER_SPELLCHECKER)
 #include "chrome/browser/spellchecker/spellcheck_factory.h"
@@ -549,6 +554,12 @@ OSStatus KeychainCallback(SecKeychainEvent keychain_event,
 #endif
 
 #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
+#if BUILDFLAG(IS_WIN)
+// Killswitch to disable filtering command-line switches received over
+// ProcessSingleton rendezvous on Windows.
+BASE_FEATURE(kFilterRendezvousCommandLine, base::FEATURE_ENABLED_BY_DEFAULT);
+#endif
+
 void ProcessSingletonNotificationCallbackImpl(
     base::CommandLine command_line,
     const base::FilePath& current_directory) {
@@ -565,6 +576,12 @@ void ProcessSingletonNotificationCallbackImpl(
   // the user to close running Chrome instances.
   if (command_line.HasSwitch(switches::kUninstall)) {
     return;
+  }
+
+  if (base::FeatureList::IsEnabled(kFilterRendezvousCommandLine) &&
+      chrome::IsUsingDefaultOrEnforcedDataDirectory().value_or(true)) {
+    command_line =
+        ChromeBrowserMainPartsWin::FilterRendezvousCommandLine(command_line);
   }
 #endif
 
@@ -1422,26 +1439,32 @@ int ChromeBrowserMainParts::PreCreateThreadsImpl() {
   }
 #endif
 
-  // Get the Keychain API to register for distributed notifications on the main
-  // thread, which has a proper CFRunloop, instead of later on the I/O thread,
-  // which doesn't. This ensures those notifications will get delivered
-  // properly. See issue 37766.
-  // (Note that the callback mask here is empty. I don't want to register for
-  // any callbacks, I just want to initialize the mechanism.)
-
-  // Much of the Keychain API was marked deprecated as of the macOS 13 SDK.
-  // Removal of its use is tracked in https://crbug.com/40233280 but deprecation
-  // warnings are disabled in the meanwhile.
+  if (!base::FeatureList::IsEnabled(
+          features::kInitialWebUIChromeOptimizations) ||
+      !features::kSkipEagerMacKeychainCallback.Get()) {
+    // Legacy 2010 workaround (see issue 37766) to initialize Keychain
+    // distributed notifications on the main thread's CFRunLoop with an empty
+    // callback mask. All remaining `//net` Keychain listeners now register on
+    // `NetworkNotificationThreadMac` (which has its own CFRunLoop).
+    // `GetSecurityFrameworkLock()` is not needed here because `ThreadPool` is
+    // still fenced until `BrowserMainLoop::CreateThreads()`.
+    //
+    // Much of the Keychain API was marked deprecated as of the macOS 13 SDK.
+    // Removal of its use is tracked in https://crbug.com/40233280 but
+    // deprecation warnings are disabled in the meanwhile.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  SecKeychainAddCallback(&KeychainCallback, 0, nullptr);
+    SecKeychainAddCallback(&KeychainCallback, 0, nullptr);
 #pragma clang diagnostic pop
+  }
 
 #endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   metrics::DesktopSessionDurationTracker::Initialize();
   ProfileActivityMetricsRecorder::Initialize();
+#endif
+#if BUILDFLAG(IS_WIN)
   TouchUIControllerStatsTracker::Initialize(
       metrics::DesktopSessionDurationTracker::Get(),
       ui::TouchUiController::Get());
@@ -1651,6 +1674,12 @@ void ChromeBrowserMainParts::PreProfileInit() {
         std::make_unique<PlatformAuthPolicyObserver>(local_state);
   }
 #endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  browser_lifetime::ClassifyAndRecordStartupRestart(
+      *browser_process_->local_state(), *base::CommandLine::ForCurrentProcess(),
+      browser_process_->metrics_service()->WasLastShutdownClean());
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 }
 
 void ChromeBrowserMainParts::CallPostProfileInit(Profile* profile) {
@@ -1805,6 +1834,8 @@ void ChromeBrowserMainParts::PostBrowserStart() {
   ChromeProcessSingleton::GetInstance()->Unlock(
       base::BindRepeating(&ProcessSingletonNotificationCallback));
 #endif
+
+  browser_process_->GetFeatures()->PostBrowserStart();
 
   // Set up a task to delete old WebRTC log files for all profiles. Use a delay
   // to reduce the impact on startup time.
@@ -2195,7 +2226,7 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
   if (browser_creator_->Start(*base::CommandLine::ForCurrentProcess(),
                               base::FilePath(), profile_info,
                               last_opened_profiles)) {
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_WIN)
     // Initialize autoupdate timer. Timer callback costs basically nothing
     // when browser is not in persistent mode, so it's OK to let it ride on
     // the main thread. This needs to be done here because we don't want
@@ -2208,7 +2239,14 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
     // available while the browser is running.  We need to save the last
     // modified time of the exe, so we can compare to determine if there is
     // an upgrade while the browser is kept alive by a persistent extension.
-    upgrade_util::SaveLastModifiedTimeOfExe();
+    // The autoupdate timer is started here for the same reason as on Windows.
+    // Inside an app sandbox (Snap or Flatpak), the installation is an
+    // immutable mount pinned at launch that the package manager replaces only
+    // after the browser exits, so the running exe never changes on disk.
+    if (base::nix::GetAppSandbox() == base::nix::AppSandbox::kNone) {
+      browser_process_->StartAutoupdateTimer();
+      upgrade_util::SaveLastModifiedTimeOfExe();
+    }
 #endif
 
     // Record now as the last successful chrome start.

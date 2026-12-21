@@ -37,6 +37,7 @@
 
 #include "base/auto_reset.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/check_op.h"
 #include "base/containers/to_vector.h"
 #include "base/debug/crash_logging.h"
@@ -153,6 +154,7 @@
 #include "third_party/blink/renderer/core/layout/layout_object_inlines.h"
 #include "third_party/blink/renderer/core/layout/layout_shift_tracker.h"
 #include "third_party/blink/renderer/core/layout/layout_text.h"
+#include "third_party/blink/renderer/core/layout/unbounded_element_bounds_utils.h"
 #include "third_party/blink/renderer/core/loader/document_loader.h"
 #include "third_party/blink/renderer/core/loader/interactive_detector.h"
 #include "third_party/blink/renderer/core/page/autoscroll_controller.h"
@@ -174,6 +176,7 @@
 #include "third_party/blink/renderer/core/scroll/scrollable_area.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_skip_reason.h"
@@ -1052,8 +1055,13 @@ void WebFrameWidgetImpl::FrameSinkIdAt(const gfx::PointF& point,
 viz::FrameSinkId WebFrameWidgetImpl::GetFrameSinkIdAtPoint(
     const gfx::PointF& point_in_dips,
     gfx::PointF* local_point_in_dips) {
+  // `point_in_dips` is in the coordinate space of the widget, which device
+  // emulation scales relative to the root frame's content.
+  gfx::PointF scaled_point_in_dips = point_in_dips;
+  scaled_point_in_dips.Scale(
+      1 / GetPage()->GetChromeClient().InputEventsScaleForEmulation());
   HitTestResult result =
-      CoreHitTestResultAt(widget_base_->DIPsToBlinkSpace(point_in_dips));
+      CoreHitTestResultAt(widget_base_->DIPsToBlinkSpace(scaled_point_in_dips));
 
   Node* result_node = result.InnerNode();
   *local_point_in_dips = gfx::PointF(point_in_dips);
@@ -1569,6 +1577,11 @@ void WebFrameWidgetImpl::StartDragging(LocalFrame* source_frame,
     return;
   }
 
+  if (drag_start_interceptor_) {
+    drag_start_interceptor_.Run(drag_data, operations_allowed);
+    return;
+  }
+
   gfx::Vector2d offset_in_dips =
       widget_base_->BlinkSpaceToFlooredDIPs(gfx::Point() + cursor_offset)
           .OffsetFromOrigin();
@@ -1835,6 +1848,11 @@ void WebFrameWidgetImpl::DisableDragAndDrop() {
   drag_and_drop_disabled_ = true;
 }
 
+void WebFrameWidgetImpl::SetDragStartInterceptor(
+    DragStartInterceptorCallback callback) {
+  drag_start_interceptor_ = std::move(callback);
+}
+
 gfx::PointF WebFrameWidgetImpl::ViewportToRootFrame(
     const gfx::PointF& point_in_viewport) const {
   return GetPage()->GetVisualViewport().ViewportToRootFrame(point_in_viewport);
@@ -1977,43 +1995,67 @@ void WebFrameWidgetImpl::OnTaskCompletedForFrame(base::TimeTicks start_time,
   }
 }
 
+bool WebFrameWidgetImpl::ShouldRecordRenderingUpdate() const {
+  if (in_begin_main_frame_) {
+    return false;
+  }
+  LocalFrame* local_root_frame =
+      LocalRootImpl() ? LocalRootImpl()->GetFrame() : nullptr;
+  LocalDOMWindow* local_root_window =
+      local_root_frame ? local_root_frame->DomWindow() : nullptr;
+  return local_root_window && !local_root_window->IsContextPaused();
+}
+
 AnimationFrameTimingInfo* WebFrameWidgetImpl::RecordRenderingUpdateEndTime(
     base::TimeTicks rendering_update_time) {
-  if (!animation_frame_timing_monitor_) {
+  if (!animation_frame_timing_monitor_ || !ShouldRecordRenderingUpdate()) {
     return nullptr;
   }
 
-  LocalFrame* local_root_frame = LocalRootImpl()->GetFrame();
-  CHECK(local_root_frame);
-  CHECK(local_root_frame->DomWindow());
   return animation_frame_timing_monitor_->RecordRenderingUpdateEndTime(
-      *local_root_frame->DomWindow(), rendering_update_time);
+      *LocalRootImpl()->GetFrame()->DomWindow(), rendering_update_time);
 }
 
-void WebFrameWidgetImpl::MarkConditional(const AtomicString& name,
-                                         base::TimeTicks start_time,
-                                         LocalDOMWindow* window) {
+base::TimeTicks WebFrameWidgetImpl::CurrentRenderStartTime() const {
+  return ShouldRecordRenderingUpdate() ? current_render_start_time_
+                                       : base::TimeTicks();
+}
+
+uint64_t WebFrameWidgetImpl::LastBeginMainFrameSourceId() const {
+  return last_begin_main_frame_source_id_;
+}
+
+void WebFrameWidgetImpl::MarkAnnotation(const AtomicString& name,
+                                        base::TimeTicks start_time,
+                                        LocalDOMWindow* window) {
   if (!animation_frame_timing_monitor_) {
     return;
   }
-  animation_frame_timing_monitor_->MarkConditional(name, start_time, window);
+  animation_frame_timing_monitor_->MarkAnnotation(name, start_time, window);
 }
 
-void WebFrameWidgetImpl::MeasureConditional(const AtomicString& name,
-                                            const AtomicString& start_mark,
-                                            const AtomicString& end_mark,
-                                            base::TimeTicks end_time,
-                                            LocalDOMWindow* window) {
+void WebFrameWidgetImpl::MeasureAnnotation(const AtomicString& name,
+                                           const AtomicString& start_mark,
+                                           const AtomicString& end_mark,
+                                           base::TimeTicks end_time,
+                                           LocalDOMWindow* window) {
   if (!animation_frame_timing_monitor_) {
     return;
   }
-  animation_frame_timing_monitor_->MeasureConditional(
-      name, start_mark, end_mark, end_time, window);
+  animation_frame_timing_monitor_->MeasureAnnotation(name, start_mark, end_mark,
+                                                     end_time, window);
 }
 
 void WebFrameWidgetImpl::DidBeginMainFrame() {
   LocalFrame* local_root_frame = LocalRootImpl()->GetFrame();
   CHECK(local_root_frame);
+
+  if (ShouldRecordRenderingUpdate()) {
+    current_render_start_time_ = base::TimeTicks();
+    if (animation_frame_timing_monitor_) {
+      animation_frame_timing_monitor_->DidBeginMainFrame();
+    }
+  }
 
   if (LocalFrameView* frame_view = local_root_frame->View()) {
     frame_view->DidBeginMainFrame();
@@ -2031,8 +2073,9 @@ void WebFrameWidgetImpl::UpdateLifecycle(WebLifecycleUpdate requested_update,
     return;
   }
 
+  const bool should_record_rendering_update = ShouldRecordRenderingUpdate();
   if (requested_update == WebLifecycleUpdate::kAll &&
-      animation_frame_timing_monitor_) {
+      animation_frame_timing_monitor_ && should_record_rendering_update) {
     animation_frame_timing_monitor_->WillPerformStyleAndLayoutCalculation();
   }
 
@@ -2040,6 +2083,10 @@ void WebFrameWidgetImpl::UpdateLifecycle(WebLifecycleUpdate requested_update,
                              reason);
   if (requested_update != WebLifecycleUpdate::kAll) {
     return;
+  }
+
+  if (should_record_rendering_update) {
+    current_render_start_time_ = base::TimeTicks();
   }
 
   UpdatePointerLockInputState();
@@ -2301,25 +2348,13 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
           GetActiveUnboundedElement() != active_element) {
         return;
       }
-      gfx::Rect bounds;
-      if (auto* layout_object = active_element->GetLayoutObject()) {
-        bounds = layout_object->AbsoluteBoundingBoxRectForUnboundedElement();
-        if (auto* frame = active_element->GetDocument().GetFrame()) {
-          if (auto* view = frame->View()) {
-            bounds = view->FrameToViewport(bounds);
-            if (auto* widget = frame->GetWidgetForLocalRoot()) {
-              bounds = gfx::ToRoundedRect(
-                  widget->BlinkSpaceToDIPs(gfx::RectF(bounds)));
-            }
-          }
-        }
-      }
-      // Unbounded elements must have a minimum size of 1x1 to prevent
-      // empty-bounds compositor and platform window issues.
-      bounds.set_width(std::max(1, bounds.width()));
-      bounds.set_height(std::max(1, bounds.height()));
-      active_element->SetLastSentUnboundedBounds(bounds);
-      unbounded_surface_state_->host_->UpdateBounds(bounds);
+      const UnboundedSurfaceBounds surface_bounds =
+          ComputeUnboundedSurfaceBounds(active_element->GetLayoutObject());
+      active_element->SetLastSentUnboundedBounds(surface_bounds.bounds);
+      unbounded_surface_state_->last_sent_ink_overflow_insets_ =
+          surface_bounds.ink_overflow_insets;
+      unbounded_surface_state_->host_->UpdateBounds(
+          surface_bounds.bounds, surface_bounds.ink_overflow_insets);
     }
   }
 }
@@ -3299,27 +3334,49 @@ void WebFrameWidgetImpl::OnDismissed() {
   DismissUnboundedSurfaceState(UnboundedDismissReason::kInteractive);
 }
 
-void WebFrameWidgetImpl::UpdateUnboundedElementBounds(const gfx::Rect& bounds) {
+void WebFrameWidgetImpl::UpdateUnboundedElementBounds(
+    HTMLElement& element,
+    const UnboundedSurfaceBounds& surface_bounds) {
+  if (surface_bounds.bounds == element.LastSentUnboundedBounds() &&
+      (!unbounded_surface_state_ ||
+       surface_bounds.ink_overflow_insets ==
+           unbounded_surface_state_->last_sent_ink_overflow_insets_)) {
+    return;
+  }
+  element.SetLastSentUnboundedBounds(surface_bounds.bounds);
   if (!unbounded_surface_state_ ||
       !unbounded_surface_state_->host_.is_bound()) {
     return;
   }
-  unbounded_surface_state_->host_->UpdateBounds(bounds);
+  unbounded_surface_state_->last_sent_ink_overflow_insets_ =
+      surface_bounds.ink_overflow_insets;
+  unbounded_surface_state_->host_->UpdateBounds(
+      surface_bounds.bounds, surface_bounds.ink_overflow_insets);
   if (auto* host = LayerTreeHost()) {
     host->SetNeedsCommitWithForcedRedraw();
   }
 }
 
 void WebFrameWidgetImpl::BeginMainFrame(const viz::BeginFrameArgs& args) {
+  const bool should_record_rendering_update = ShouldRecordRenderingUpdate();
+  base::AutoReset<bool> in_begin_main_frame(&in_begin_main_frame_, true);
   base::TimeTicks last_frame_time = args.frame_time;
   TRACE_EVENT1("blink", "WebFrameWidgetImpl::BeginMainFrame", "frameTime",
                last_frame_time);
   DCHECK(!last_frame_time.is_null());
   CHECK(LocalRootImpl());
 
-  if (animation_frame_timing_monitor_) {
-    animation_frame_timing_monitor_->BeginMainFrame(
-        *LocalRootImpl()->GetFrame()->DomWindow(), args.frame_id);
+  LocalDOMWindow& local_root_window =
+      CHECK_DEREF(LocalRootImpl()->GetFrame()->DomWindow());
+  if (should_record_rendering_update) {
+    current_render_start_time_ = base::TimeTicks::Now();
+    if (args.frame_id.source_id != 0) {
+      last_begin_main_frame_source_id_ = args.frame_id.source_id;
+    }
+    if (animation_frame_timing_monitor_) {
+      animation_frame_timing_monitor_->BeginMainFrame(
+          local_root_window, args.frame_id, current_render_start_time_);
+    }
   }
 
   // Dirty bit on MouseEventManager is not cleared in OOPIFs after scroll
@@ -3417,10 +3474,6 @@ void WebFrameWidgetImpl::EndCommitCompositorFrame(
       ->GetMetricsAggregator()
       ->RecordImplCompositorSample(commit_compositor_frame_start_time_.value(),
                                    commit_start_time, commit_finish_time);
-  WindowPerformance* performance = DOMWindowPerformance::performance(
-      *LocalRootImpl()->GetFrame()->DomWindow());
-  performance->SetCommitFinishTimeStampForPendingEvents(commit_finish_time);
-
   commit_compositor_frame_start_time_ =
       next_commit_compositor_frame_start_time_;
   next_commit_compositor_frame_start_time_.reset();
@@ -5034,9 +5087,7 @@ void WebFrameWidgetImpl::NotifyAutoscrollForSelectionInMainFrame(
     LocalFrame* local_root_frame = LocalRootImpl()->GetFrame();
     CHECK(local_root_frame);
     if (LocalDOMWindow* current_window = local_root_frame->DomWindow()) {
-      WindowPerformance* window_performance =
-          DOMWindowPerformance::performance(*current_window);
-      window_performance->ResetAutoscroll();
+      EventTiming::From(*current_window).ResetAutoscroll();
     }
   }
 }

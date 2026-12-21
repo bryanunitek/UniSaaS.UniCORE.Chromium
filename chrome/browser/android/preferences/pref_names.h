@@ -11,6 +11,19 @@
 // CLs adding prefs rarely conflict.
 namespace prefs {
 
+// Boolean indicating whether the user has enabled the adaptive toolbar button
+// (the toolbar shortcut) in settings. Migrated from the Android
+// SharedPreferences key "Chrome.AdaptiveToolbarCustomization.Enabled".
+inline constexpr char kAdaptiveToolbarCustomizationEnabled[] =
+    "adaptive_toolbar.customization_enabled";
+
+// Integer containing the AdaptiveToolbarButtonVariant that the user chose for
+// the adaptive toolbar button (the toolbar shortcut), or kAuto to let Chrome
+// choose. Migrated from the Android SharedPreferences key
+// "Chrome.AdaptiveToolbarCustomization.Settings".
+inline constexpr char kAdaptiveToolbarCustomizationSetting[] =
+    "adaptive_toolbar.customization_setting";
+
 // Boolean that is true once the Clear browsing data dialog about other forms
 // of browsing history has been shown. Migrated from the Android
 // SharedPreferences key
@@ -46,6 +59,13 @@ inline constexpr char kCrossDeviceImportFinishedAllSettings[] =
 // "Chrome.CrossDeviceImport.FinishedBottomOmnibox").
 inline constexpr char kCrossDeviceImportFinishedNonNtpSettings[] =
     "cross_device_import.finished_non_ntp_settings";
+
+// String token identifying the OS-level search engine choice that was last
+// successfully applied as this profile's default search engine. The token is
+// opaque and only compared for equality. Empty if no OS choice has been
+// applied to this profile. Only used for regular (non-incognito) profiles.
+inline constexpr char kDefaultSearchProviderOsChoiceAppliedToken[] =
+    "default_search_provider.os_choice_applied_token";
 
 // Boolean that is true once the request desktop site global setting has been
 // enabled by default for this profile (on large screen devices), so that it is
@@ -89,6 +109,12 @@ inline constexpr char kIncognitoReauthPromoCardEnabled[] =
 // "Chrome.IncognitoReauth.PromoShowCount".
 inline constexpr char kIncognitoReauthPromoShowCount[] =
     "incognito.reauth_promo_show_count";
+
+// String containing the comma separated list of Android system locales that
+// was last used to reset this profile's Accept-Languages. Used to detect system
+// locale changes. Empty if never set. Migrated from the Android
+// SharedPreferences key "locale".
+inline constexpr char kLastSystemLocale[] = "intl.last_system_locale";
 
 // Int64 time in milliseconds since the Unix epoch when the reader mode
 // contextual page action was first shown in the current tracking window, or -1
@@ -134,6 +160,12 @@ inline constexpr char kSharingLastSharedComponentName[] =
 // "sync_error_infobar_shown_shown_at_time".
 inline constexpr char kSyncErrorMessageShownAtTime[] =
     "sync.error_message_shown_at_time";
+
+// Int64 timestamp (milliseconds since the Unix epoch) of when vertical tabs
+// were enabled. 0 when vertical tabs are disabled or unset. Migrated from the
+// Android SharedPreferences key "Chrome.VerticalTabs.EnabledTimestamp".
+inline constexpr char kVerticalTabsEnabledTimestamp[] =
+    "vertical_tabs.enabled_timestamp";
 
 }  // namespace prefs
 

@@ -98,6 +98,7 @@ class DownloadItemModel : public DownloadUIModel,
   void OpenDownload() override;
   download::DownloadItem::DownloadState GetState() const override;
   bool IsPaused() const override;
+  bool IsResuming() const override;
   download::DownloadDangerType GetDangerType() const override;
   bool GetOpenWhenComplete() const override;
   bool IsOpenWhenCompleteByPolicy() const override;
@@ -128,12 +129,16 @@ class DownloadItemModel : public DownloadUIModel,
                         DownloadCommands::Command command) const override;
   void ExecuteCommand(DownloadCommands* download_commands,
                       DownloadCommands::Command command) override;
+#endif  // !BUILDFLAG(IS_ANDROID)
   TailoredWarningType GetTailoredWarningType() const override;
+#if !BUILDFLAG(IS_ANDROID)
   DangerUiPattern GetDangerUiPattern() const override;
+#endif  // !BUILDFLAG(IS_ANDROID)
   bool ShouldShowInUi() const override;
   void SetShouldShowInUi(bool should_show) override;
+#if !BUILDFLAG(IS_ANDROID)
   bool ShouldShowInBubble() const override;
-#endif
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   bool IsEphemeralWarning() const override;
 

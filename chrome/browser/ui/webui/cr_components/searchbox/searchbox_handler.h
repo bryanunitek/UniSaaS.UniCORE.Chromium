@@ -11,6 +11,8 @@
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
@@ -276,11 +278,11 @@ class SearchboxHandler : public searchbox::mojom::PageHandler,
                    bool shift_key,
                    bool is_voice_search) override {}
   void OpenLensSearch() override {}
-  void SetActiveToolMode(omnibox::ToolMode tool, bool is_set_by_aim) override {}
-  void RecordToolSelectionAction(omnibox::ToolMode tool) override {}
-  void SetActiveModelMode(omnibox::ModelMode model,
+  void SetActiveToolMode(omnibox::ToolKey tool, bool is_set_by_aim) override {}
+  void RecordToolSelectionAction(omnibox::ToolKey tool) override {}
+  void SetActiveModelMode(omnibox::ModelKey model,
                           bool is_set_by_aim) override {}
-  void RecordModelSelectionAction(omnibox::ModelMode model) override {}
+  void RecordModelSelectionAction(omnibox::ModelKey model) override {}
   void ActivateMetricsFunnel(const std::string& funnel_name) override {}
   void GetDriveDisclaimerStatus(
       GetDriveDisclaimerStatusCallback callback) override;
@@ -377,8 +379,11 @@ class SearchboxHandler : public searchbox::mojom::PageHandler,
   // sequence ID.
   // Bounded to minimize memory usage while allowing out-of-sync match
   // activation requests from the WebUI to resolve deterministically during
-  // in-flight races.
-  base::flat_map<uint32_t, searchbox::AutocompleteSnapshot>
+  // in-flight races. Ref-counted so an in-progress match open can retain a
+  // snapshot across map reallocations or evictions without copying it.
+  using AutocompleteSnapshotRef = scoped_refptr<
+      const base::RefCountedData<searchbox::AutocompleteSnapshot>>;
+  base::flat_map<uint32_t, AutocompleteSnapshotRef>
       autocomplete_result_snapshots_;
 
   base::WeakPtrFactory<SearchboxHandler> weak_ptr_factory_{this};

@@ -154,7 +154,6 @@ source_set("internal") {
       "//chrome/browser/ui/views/sharing",
       "//chrome/browser/ui/views/side_panel",
       "//chrome/browser/ui/views/tabs:tab_strip",
-      "//chrome/browser/ui/views/tabs/groups",
       "//chrome/browser/ui/views/tabs/organizer",
       "//chrome/browser/ui/views/toolbar",
       "//chrome/browser/ui/views/translate",
@@ -202,6 +201,7 @@ source_set("internal") {
       deps += [
         "//chrome/browser/ash/boca/on_task",
         "//chrome/browser/ui/chromeos/locked_state",
+        "//chrome/browser/ui/views/frame:browser_view_tab_scrubber_target",
         "//components/session_manager/core",
       ]
     } else {
@@ -228,8 +228,8 @@ source_set("internal") {
     if (enable_extensions_core) {
       deps += [
         "//chrome/browser/agents",
-        "//chrome/browser/agents:window_controller",
         "//chrome/browser/extensions",
+        "//chrome/browser/ui/views/agents:side_panel_coordinator",
       ]
     }
 
@@ -326,7 +326,6 @@ if (is_android) {
       "//build/android:build_java",
       "//chrome/browser/android/customtabs:java",
       "//chrome/browser/android/lifecycle:java",
-      "//chrome/browser/flags:java",
       "//chrome/browser/incognito:incognito_utils_java",
       "//chrome/browser/profiles/android:java",
       "//chrome/browser/tab:java",
@@ -381,7 +380,6 @@ if (is_android) {
       "//base:tasks_java",
       "//base:time_utils_java",
       "//build/android:build_java",
-      "//chrome/browser/android/browserservices/intents:java",
       "//chrome/browser/android/customtabs:java",
       "//chrome/browser/android/lifecycle:java",
       "//chrome/browser/profiles/android:java",

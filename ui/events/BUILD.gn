@@ -120,9 +120,10 @@ if (is_android) {
       "events_export.h",
     ]
 
+    public_deps = [ ":keyevent_jni_headers" ]
+
     deps = [
       ":event_constants",
-      ":keyevent_jni_headers",
       ":motionevent_jni_headers",
       "//base",
       "//ui/events/types:headers",
@@ -786,8 +787,12 @@ if (use_blink) {
         "//ui/events/ozone/layout",
       ]
     }
-    if (use_ozone || (is_ios && use_blink)) {
+    if (use_ozone || is_mac || (is_ios && use_blink)) {
       deps += [ "//ui/events/devices:unittests" ]
+    }
+
+    if (is_ios && use_blink) {
+      sources += [ "keycodes/keyboard_code_conversion_ios_unittest.mm" ]
     }
 
     if (use_aura) {

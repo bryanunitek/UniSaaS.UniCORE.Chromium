@@ -14,6 +14,7 @@
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_constants.h"
 #import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
+#import "ios/chrome/browser/fullscreen/ui_bundled/scoped_fullscreen_disabler.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
@@ -32,6 +33,8 @@
 #import "ios/web/public/web_state_observer_bridge.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
+#import "third_party/ocmock/gtest_support.h"
+#import "ui/base/page_transition_types.h"
 
 // Test pan gesture recognizer subclass that stores translation without
 // requiring an active touch sequence.
@@ -54,11 +57,15 @@
 @property(nonatomic, assign) BOOL isDraggingOverride;
 @property(nonatomic, assign) BOOL isTrackingOverride;
 @property(nonatomic, assign) BOOL isDeceleratingOverride;
+@property(nonatomic, assign, getter=isZooming) BOOL zooming;
+@property(nonatomic, assign, getter=isZoomBouncing) BOOL zoomBouncing;
 @end
 
 @implementation FullscreenTestScrollView {
   FullscreenTestPanGestureRecognizer* _testPanGestureRecognizer;
 }
+@synthesize zooming = _zooming;
+@synthesize zoomBouncing = _zoomBouncing;
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
     _testPanGestureRecognizer =
@@ -214,6 +221,25 @@ class FullscreenMediatorTest : public PlatformTest {
     return {scroll_view, scroll_view_proxy};
   }
 
+  // Collapses the toolbars without animation and asserts the collapsed state.
+  void CollapseToolbars() {
+    [mediator_ enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                              kUserControlled
+                                 animated:NO];
+    ASSERT_EQ(FullscreenState::kUICollapsed, agent_->State());
+  }
+
+  // Simulates `webState:didFinishNavigation:` on the active WebState.
+  void FinishNavigation(bool is_same_document, ui::PageTransition transition) {
+    web::WebState* web_state = browser_->GetWebStateList()->GetActiveWebState();
+    id<CRWWebStateObserver> web_state_observer =
+        static_cast<id<CRWWebStateObserver>>(mediator_);
+    web::FakeNavigationContext context;
+    context.SetIsSameDocument(is_same_document);
+    context.SetPageTransition(transition);
+    [web_state_observer webState:web_state didFinishNavigation:&context];
+  }
+
   base::test::TaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
 
@@ -253,7 +279,7 @@ TEST_F(FullscreenMediatorTest, ObservesScrollViewProxy) {
       std::move(web_state),
       WebStateList::InsertionParams::Automatic().Activate());
 
-  [scroll_view_proxy_mock verify];
+  EXPECT_OCMOCK_VERIFY(scroll_view_proxy_mock);
   [mediator_ disconnect];
 }
 
@@ -285,8 +311,7 @@ TEST_F(FullscreenMediatorTest, WebStateWasShownInvalidatesInsetsOnce) {
 // Tests that scrolling down past the threshold triggers EnterFullscreen.
 TEST_F(FullscreenMediatorTest, EnterFullscreenWhenThresholdHit) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+  feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
 
   auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
 
@@ -307,8 +332,7 @@ TEST_F(FullscreenMediatorTest, EnterFullscreenWhenThresholdHit) {
 // an animated fullscreen transition.
 TEST_F(FullscreenMediatorTest, IncrementalScrollBelowThreshold) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+  feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
 
   auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
 
@@ -330,8 +354,7 @@ TEST_F(FullscreenMediatorTest, IncrementalScrollBelowThreshold) {
 // Tests that scrolling up past the threshold triggers ExitFullscreen.
 TEST_F(FullscreenMediatorTest, ExitFullscreenWhenThresholdHit) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+  feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
 
   auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
 
@@ -646,6 +669,160 @@ TEST_F(FullscreenMediatorTest, AllowsScrollbarIndicatorScrubbing) {
   EXPECT_EQ(agent_->top_progress(), progress_after_scrub_up);
 }
 
+// Tests that active zooming and zoom bouncing suppress fullscreen progress
+// updates, short-content exits, snapping, and programmatic `contentOffset`
+// restoration, and resync scroll baselines once zooming finishes.
+TEST_F(FullscreenMediatorTest, LocksFullscreenAndOffsetDuringZoomAndBounce) {
+  auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
+  scroll_view.isTrackingOverride = YES;
+  id<CRWWebViewScrollViewProxyObserver> observer =
+      static_cast<id<CRWWebViewScrollViewProxyObserver>>(mediator_);
+  id<CRWWebStateObserver> web_state_observer =
+      static_cast<id<CRWWebStateObserver>>(mediator_);
+  base::HistogramTester histogram_tester;
+
+  // Partially collapse the toolbar before a second finger begins pinching.
+  [observer webViewScrollViewWillBeginDragging:scroll_view_proxy];
+  [scroll_view.panGestureRecognizer setTranslation:CGPointMake(0, -10.0)
+                                            inView:scroll_view];
+  scroll_view.contentOffset = CGPointMake(0, 110.0);
+  const CGFloat partial_progress = agent_->top_progress();
+  ASSERT_GT(partial_progress, 0.0);
+  ASSERT_LT(partial_progress, 1.0);
+
+  [observer webViewScrollViewWillBeginZooming:scroll_view_proxy];
+
+  // Offset changes without pan movement must not be restored or change
+  // progress.
+  scroll_view.contentOffset = CGPointMake(0, 250.0);
+  EXPECT_EQ(scroll_view.contentOffset.y, 250.0);
+  EXPECT_EQ(agent_->top_progress(), partial_progress);
+
+  // Offset changes with pan movement must also leave progress unchanged.
+  [scroll_view.panGestureRecognizer setTranslation:CGPointMake(0, -40.0)
+                                            inView:scroll_view];
+  scroll_view.contentOffset = CGPointMake(0, 300.0);
+  EXPECT_EQ(agent_->top_progress(), partial_progress);
+
+  // Rubber-banding content shorter than the viewport must not exit fullscreen.
+  scroll_view.contentSize = CGSizeMake(160, 200);
+  [observer webViewScrollViewWillBeginDragging:scroll_view_proxy];
+  scroll_view.contentOffset = CGPointMake(0, 50.0);
+  EXPECT_EQ(agent_->top_progress(), partial_progress);
+
+  // Ending a drag mid-zoom must not snap or record scroll-to-bottom while
+  // content is rubber-banded shorter than the viewport.
+  scroll_view.isDraggingOverride = NO;
+  [observer webViewScrollViewDidEndDragging:scroll_view_proxy
+                             willDecelerate:NO];
+  EXPECT_EQ(agent_->top_progress(), partial_progress);
+  histogram_tester.ExpectTotalCount(kFullscreenScrollToTheBottomTime, 0);
+
+  // While zoom-bouncing back to 1.0x (without an active delegate zoom span),
+  // scroll updates remain ignored and unrestored, and `willEndDragging`
+  // velocity does not poison subsequent deceleration tracking.
+  scroll_view.contentSize = CGSizeMake(320, 2000);
+  scroll_view.isDraggingOverride = YES;
+  [observer webViewScrollViewDidEndZooming:scroll_view_proxy atScale:1.0];
+  scroll_view.zoomBouncing = YES;
+  scroll_view.contentOffset = CGPointMake(0, 180.0);
+  EXPECT_EQ(scroll_view.contentOffset.y, 180.0);
+  EXPECT_EQ(agent_->top_progress(), partial_progress);
+  CGPoint target_offset = CGPointMake(0, 500.0);
+  [observer webViewScrollViewWillEndDragging:scroll_view_proxy
+                                withVelocity:CGPointMake(0, 2.0)
+                         targetContentOffset:&target_offset];
+  scroll_view.zoomBouncing = NO;
+  scroll_view.isDraggingOverride = NO;
+  scroll_view.isTrackingOverride = NO;
+  scroll_view.isDeceleratingOverride = YES;
+  scroll_view.contentOffset = CGPointMake(0, 175.0);
+  EXPECT_EQ(scroll_view.contentOffset.y, 175.0);
+  const CGFloat progress_after_deceleration = agent_->top_progress();
+  EXPECT_GT(progress_after_deceleration, partial_progress);
+
+  // Once bouncing finishes, a continued drag uses the synced baseline rather
+  // than the pre-zoom offset or pan translation.
+  scroll_view.isDeceleratingOverride = NO;
+  scroll_view.isDraggingOverride = YES;
+  scroll_view.isTrackingOverride = YES;
+  [scroll_view.panGestureRecognizer setTranslation:CGPointMake(0, -45.0)
+                                            inView:scroll_view];
+  scroll_view.contentOffset = CGPointMake(0, 180.0);
+  EXPECT_EQ(scroll_view.contentOffset.y, 180.0);
+  EXPECT_LT(agent_->top_progress(), progress_after_deceleration);
+  EXPECT_GT(agent_->top_progress(), 0.0);
+
+  // A zoom detected purely via `isZooming` (before `willBeginZooming`) is also
+  // ignored.
+  const CGFloat progress_before_proxy_zoom = agent_->top_progress();
+  scroll_view.zooming = YES;
+  scroll_view.contentOffset = CGPointMake(0, 260.0);
+  EXPECT_EQ(scroll_view.contentOffset.y, 260.0);
+  EXPECT_EQ(agent_->top_progress(), progress_before_proxy_zoom);
+  scroll_view.zooming = NO;
+
+  // No zoom-driven offset change should have been counted as a restored jump.
+  web::FakeNavigationContext new_page_nav;
+  new_page_nav.SetIsSameDocument(false);
+  [web_state_observer webState:browser_->GetWebStateList()->GetActiveWebState()
+           didFinishNavigation:&new_page_nav];
+  histogram_tester.ExpectTotalCount(
+      kFullscreenUnexpectedScrollOffsetJumpRestoredCountHistogram, 0);
+}
+
+// Tests that partial fullscreen progress snaps once zooming ends when idle.
+TEST_F(FullscreenMediatorTest, SnapsAfterZoomEnds) {
+  auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
+  id<CRWWebViewScrollViewProxyObserver> observer =
+      static_cast<id<CRWWebViewScrollViewProxyObserver>>(mediator_);
+
+  [observer webViewScrollViewWillBeginDragging:scroll_view_proxy];
+  scroll_view.contentOffset = CGPointMake(0, 110.0);
+  ASSERT_GT(agent_->top_progress(), 0.5);
+  ASSERT_LT(agent_->top_progress(), 1.0);
+
+  [observer webViewScrollViewWillBeginZooming:scroll_view_proxy];
+  scroll_view.isDraggingOverride = NO;
+  [observer webViewScrollViewDidEndZooming:scroll_view_proxy atScale:1.0];
+  EXPECT_EQ(agent_->top_progress(), 1.0);
+}
+
+// Tests that replacing the underlying scroll view or navigating clears a zoom
+// lock when `webViewScrollViewDidEndZooming:atScale:` is not delivered.
+TEST_F(FullscreenMediatorTest, ClearsZoomLockOnReset) {
+  auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
+  id<CRWWebViewScrollViewProxyObserver> observer =
+      static_cast<id<CRWWebViewScrollViewProxyObserver>>(mediator_);
+  id<CRWWebStateObserver> web_state_observer =
+      static_cast<id<CRWWebStateObserver>>(mediator_);
+
+  // Replacing the underlying scroll view mid-zoom clears the zoom lock.
+  [observer webViewScrollViewWillBeginZooming:scroll_view_proxy];
+  FullscreenTestScrollView* replacement = [[FullscreenTestScrollView alloc]
+      initWithFrame:CGRectMake(0, 0, 320, 480)];
+  replacement.contentSize = CGSizeMake(320, 2000);
+  replacement.contentOffset = CGPointMake(0, 100);
+  replacement.isDraggingOverride = YES;
+  [scroll_view_proxy setScrollView:replacement];
+  [observer webViewScrollViewWillBeginDragging:scroll_view_proxy];
+  replacement.contentOffset = CGPointMake(0, 120.0);
+  EXPECT_LT(agent_->top_progress(), 1.0);
+
+  // Cross-document navigation mid-zoom also clears the zoom lock.
+  [observer webViewScrollViewWillBeginZooming:scroll_view_proxy];
+  web::FakeNavigationContext new_page_nav;
+  new_page_nav.SetIsSameDocument(false);
+  [web_state_observer webState:browser_->GetWebStateList()->GetActiveWebState()
+           didFinishNavigation:&new_page_nav];
+  [mediator_
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kForcedByCode
+                       animated:NO];
+  [observer webViewScrollViewWillBeginDragging:scroll_view_proxy];
+  replacement.contentOffset = CGPointMake(0, 140.0);
+  EXPECT_LT(agent_->top_progress(), 1.0);
+}
+
 // Tests that forced fullscreen prevents scroll snapping from exiting
 // fullscreen.
 TEST_F(FullscreenMediatorTest, ForcedFullscreenIgnoresScrollSnap) {
@@ -711,18 +888,20 @@ TEST_F(FullscreenMediatorTest,
   context.SetIsSameDocument(false);
   [web_state_observer webState:web_state_ptr didFinishNavigation:&context];
 
-  [web_view_proxy_mock verify];
+  EXPECT_OCMOCK_VERIFY(web_view_proxy_mock);
 }
 
 // Tests that setting the keyboard obscured inset updates the scroll view's
-// bottom content inset without modifying the web view's obscured insets or
-// viewport insets.
-TEST_F(FullscreenMediatorTest, KeyboardInsetUpdatesScrollViewContentInsetOnly) {
+// bottom content inset (and scroll indicator insets only when automatic
+// indicator adjustment is disabled) without modifying toolbar or viewport
+// insets.
+TEST_F(FullscreenMediatorTest, KeyboardInsetUpdatesScrollViewInsetsOnly) {
   constexpr CGFloat kBottomToolbarHeight = 60.0;
   constexpr CGFloat kKeyboardHeight = 300.0;
 
   observer_.set_max_bottom_inset(kBottomToolbarHeight);
   auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
+  scroll_view.automaticallyAdjustsScrollIndicatorInsets = YES;
   agent_->InvalidateInsetRange();
 
   CGFloat expected_resting_bottom_inset = 0.0;
@@ -737,17 +916,35 @@ TEST_F(FullscreenMediatorTest, KeyboardInsetUpdatesScrollViewContentInsetOnly) {
   EXPECT_EQ(agent_->insets().bottom, kBottomToolbarHeight);
   EXPECT_EQ(scroll_view.contentInset.bottom, expected_resting_bottom_inset);
 
-  // Set keyboard inset.
+  // With automatic indicator adjustment enabled, showing and hiding the
+  // keyboard updates `contentInset.bottom` without mutating explicit indicator
+  // insets.
   agent_->SetKeyboardObscuredInset(kKeyboardHeight);
-
-  // The scroll view's bottom content inset must expand for the keyboard.
   EXPECT_EQ(scroll_view.contentInset.bottom, expected_keyboard_bottom_inset);
-  // Toolbar insets must not include the keyboard height.
+  EXPECT_EQ(scroll_view.verticalScrollIndicatorInsets.bottom, 0.0);
+  EXPECT_EQ(scroll_view.horizontalScrollIndicatorInsets.bottom, 0.0);
   EXPECT_EQ(agent_->insets().bottom, kBottomToolbarHeight);
 
-  // Hide the keyboard.
   agent_->SetKeyboardObscuredInset(0.0);
   EXPECT_EQ(scroll_view.contentInset.bottom, expected_resting_bottom_inset);
+
+  // With automatic indicator adjustment disabled, both scroll indicator insets
+  // track `contentInset.bottom` across keyboard show and hide.
+  scroll_view.automaticallyAdjustsScrollIndicatorInsets = NO;
+  agent_->SetKeyboardObscuredInset(kKeyboardHeight);
+  EXPECT_EQ(scroll_view.contentInset.bottom, expected_keyboard_bottom_inset);
+  EXPECT_EQ(scroll_view.verticalScrollIndicatorInsets.bottom,
+            expected_keyboard_bottom_inset);
+  EXPECT_EQ(scroll_view.horizontalScrollIndicatorInsets.bottom,
+            expected_keyboard_bottom_inset);
+  EXPECT_EQ(agent_->insets().bottom, kBottomToolbarHeight);
+
+  agent_->SetKeyboardObscuredInset(0.0);
+  EXPECT_EQ(scroll_view.contentInset.bottom, expected_resting_bottom_inset);
+  EXPECT_EQ(scroll_view.verticalScrollIndicatorInsets.bottom,
+            expected_resting_bottom_inset);
+  EXPECT_EQ(scroll_view.horizontalScrollIndicatorInsets.bottom,
+            expected_resting_bottom_inset);
 }
 
 // Tests that transitioning from a docked keyboard to a floating keyboard via
@@ -994,11 +1191,9 @@ TEST_F(FullscreenMediatorTest, ShortPageDoesNotCollapseToolbars) {
     SCOPED_TRACE(eased_transitions ? "eased" : "default");
     base::test::ScopedFeatureList feature_list;
     if (eased_transitions) {
-      feature_list.InitWithFeatures(
-          {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+      feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
     } else {
-      feature_list.InitWithFeatures({kFullscreenRefactoring},
-                                    {kFullscreenEasedTransitions});
+      feature_list.InitAndDisableFeature(kFullscreenEasedTransitions);
     }
 
     auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
@@ -1144,11 +1339,9 @@ TEST_F(FullscreenMediatorTest,
     SCOPED_TRACE(eased_transitions ? "eased" : "default");
     base::test::ScopedFeatureList feature_list;
     if (eased_transitions) {
-      feature_list.InitWithFeatures(
-          {kFullscreenRefactoring, kFullscreenEasedTransitions}, {});
+      feature_list.InitAndEnableFeature(kFullscreenEasedTransitions);
     } else {
-      feature_list.InitWithFeatures({kFullscreenRefactoring},
-                                    {kFullscreenEasedTransitions});
+      feature_list.InitAndDisableFeature(kFullscreenEasedTransitions);
     }
 
     auto [scroll_view, scroll_view_proxy] = SetUpActiveWebStateWithScrollView();
@@ -1316,7 +1509,9 @@ TEST_F(FullscreenMediatorTest, DoesNotAccumulateScrollTotalWhileDisabled) {
   id<CRWWebViewScrollViewProxyObserver> observer =
       static_cast<id<CRWWebViewScrollViewProxyObserver>>(mediator_);
 
-  [mediator_ disableFullscreenAnimated:NO];
+  [mediator_ disableFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                              kDisabledByOverlay
+                                 animated:NO];
   ASSERT_FALSE(agent_->IsEnabled());
   ASSERT_EQ(agent_->State(), FullscreenState::kUIExpanded);
 
@@ -1533,4 +1728,170 @@ TEST_F(FullscreenMediatorTest, ObscuredInsetsFlooredToLowerPixel) {
                                               capture->applied_insets));
     EXPECT_DOUBLE_EQ(60.0, scroll_view.contentInset.bottom);
   }
+}
+
+// Tests that `ScopedFullscreenDisabler` forwards its transition trigger
+// through `FullscreenCommands` to `FullscreenBrowserAgent` (and that the
+// temporary no-trigger overload defaults to `kForcedByCode`) and re-enables
+// fullscreen on destruction.
+TEST_F(FullscreenMediatorTest, ScopedFullscreenDisablerForwardsTrigger) {
+  SetUpActiveWebStateWithScrollView();
+  [mediator_ enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                            kUserInitiatedFinishedByCode
+                               animated:NO];
+  ASSERT_EQ(FullscreenState::kUICollapsed, agent_->State());
+
+  base::HistogramTester histogram_tester;
+  {
+    ScopedFullscreenDisabler disabler(
+        mediator_, FullscreenModeTransitionTrigger::kDisabledByOverlay,
+        /*animated=*/false);
+    EXPECT_FALSE(agent_->IsEnabled());
+    EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  }
+  EXPECT_TRUE(agent_->IsEnabled());
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kDisabledByOverlay, 1);
+
+  // Verify the temporary no-trigger overload defaults to `kForcedByCode`.
+  [mediator_ enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                            kUserInitiatedFinishedByCode
+                               animated:NO];
+  ASSERT_EQ(FullscreenState::kUICollapsed, agent_->State());
+  {
+    ScopedFullscreenDisabler disabler(mediator_, /*animated=*/false);
+    EXPECT_FALSE(agent_->IsEnabled());
+  }
+  EXPECT_TRUE(agent_->IsEnabled());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByCode, 1);
+}
+
+// Tests that `webState:didFinishNavigation:` exits fullscreen with
+// `kPageReload` for reload navigations and `kNavigation` for other
+// cross-document navigations (including back/forward navigations to previously
+// reloaded history entries), while ignoring same-document navigations.
+TEST_F(FullscreenMediatorTest, DidFinishNavigationRecordsExitTrigger) {
+  SetUpActiveWebStateWithScrollView();
+
+  base::HistogramTester histogram_tester;
+
+  // Same-document navigation does not exit fullscreen or record a trigger.
+  ASSERT_NO_FATAL_FAILURE(CollapseToolbars());
+  FinishNavigation(/*is_same_document=*/true, ui::PAGE_TRANSITION_RELOAD);
+  EXPECT_EQ(FullscreenState::kUICollapsed, agent_->State());
+  histogram_tester.ExpectTotalCount(
+      kExitFullscreenModeTransitionTriggerHistogram, 0);
+
+  // Regular cross-document navigation exits fullscreen with `kNavigation`.
+  FinishNavigation(/*is_same_document=*/false, ui::PAGE_TRANSITION_LINK);
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kNavigation, 1);
+
+  // Navigating while already expanded does not record another exit sample.
+  FinishNavigation(/*is_same_document=*/false, ui::PAGE_TRANSITION_LINK);
+  histogram_tester.ExpectTotalCount(
+      kExitFullscreenModeTransitionTriggerHistogram, 1);
+
+  // Reload navigation exits fullscreen with `kPageReload`.
+  ASSERT_NO_FATAL_FAILURE(CollapseToolbars());
+  FinishNavigation(/*is_same_document=*/false, ui::PAGE_TRANSITION_RELOAD);
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kPageReload, 1);
+
+  // Qualified reload navigation (e.g. from the address bar) still records
+  // `kPageReload`.
+  ASSERT_NO_FATAL_FAILURE(CollapseToolbars());
+  FinishNavigation(
+      /*is_same_document=*/false,
+      ui::PageTransitionFromInt(ui::PAGE_TRANSITION_RELOAD |
+                                ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kPageReload, 2);
+
+  // Back/forward navigation to a previously reloaded history entry preserves
+  // `PAGE_TRANSITION_RELOAD` as its core type but must record `kNavigation`.
+  ASSERT_NO_FATAL_FAILURE(CollapseToolbars());
+  FinishNavigation(
+      /*is_same_document=*/false,
+      ui::PageTransitionFromInt(ui::PAGE_TRANSITION_RELOAD |
+                                ui::PAGE_TRANSITION_FORWARD_BACK));
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kNavigation, 2);
+
+  // Cross-document navigation while forced fullscreen via `kHideToolbars`
+  // clears the force feature and exits with `kNavigation`.
+  [mediator_ forceFullscreen:YES feature:ForceFullscreenFeature::kHideToolbars];
+  ASSERT_TRUE(agent_->IsForceFullscreen());
+  ASSERT_EQ(FullscreenState::kUICollapsed, agent_->State());
+  FinishNavigation(/*is_same_document=*/false, ui::PAGE_TRANSITION_TYPED);
+  EXPECT_FALSE(agent_->IsForceFullscreen());
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent_->State());
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kNavigation, 3);
+
+  histogram_tester.ExpectTotalCount(
+      kExitFullscreenModeTransitionTriggerHistogram, 5);
+}
+
+// Tests that backgrounding and foregrounding the app while in fullscreen
+// records `kAppBackgrounded` once and `kAppForegrounded` zero times.
+TEST_F(FullscreenMediatorTest,
+       BackgroundAndForegroundRecordsAppBackgroundedOnce) {
+  SetUpActiveWebStateWithScrollView();
+  [mediator_ enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                            kUserInitiatedFinishedByCode
+                               animated:NO];
+  ASSERT_EQ(agent_->State(), FullscreenState::kUICollapsed);
+
+  base::HistogramTester histogram_tester;
+
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationDidEnterBackgroundNotification
+                    object:nil];
+  EXPECT_EQ(agent_->State(), FullscreenState::kUIExpanded);
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kAppBackgrounded, 1);
+
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillEnterForegroundNotification
+                    object:nil];
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kAppBackgrounded, 1);
+  histogram_tester.ExpectBucketCount(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kAppForegrounded, 0);
+}
+
+// Tests that foregrounding the app while in fullscreen exits fullscreen and
+// records `kAppForegrounded` once.
+TEST_F(FullscreenMediatorTest, ForegroundRecordsAppForegrounded) {
+  SetUpActiveWebStateWithScrollView();
+  [mediator_ enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
+                                            kUserInitiatedFinishedByCode
+                               animated:NO];
+  ASSERT_EQ(agent_->State(), FullscreenState::kUICollapsed);
+
+  base::HistogramTester histogram_tester;
+
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillEnterForegroundNotification
+                    object:nil];
+  EXPECT_EQ(agent_->State(), FullscreenState::kUIExpanded);
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kAppForegrounded, 1);
 }

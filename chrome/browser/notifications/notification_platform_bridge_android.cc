@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
@@ -45,6 +44,7 @@
 #include "content/public/common/persistent_notification_status.h"
 #include "third_party/blink/public/common/notifications/platform_notification_data.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/color/color_provider_manager.h"
@@ -54,12 +54,12 @@
 #include "ui/native_theme/native_theme.h"
 
 // Must come after headers that provide symbols used by @JniType.
-#include "chrome/android/chrome_jni_headers/ActionInfo_jni.h"
 #include "chrome/android/chrome_jni_headers/NotificationPlatformBridge_jni.h"
+#include "chrome/browser/notifications/jni_headers/ActionInfo_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace {
 
@@ -306,7 +306,7 @@ void NotificationPlatformBridgeAndroid::OnReportUnwarnedNotificationAsSpam(
 
 void NotificationPlatformBridgeAndroid::OnNotificationShowOriginalNotification(
     JNIEnv* env,
-    const base::android::JavaRef<jobject>& java_object,
+    JavaRef<jobject> java_object,
     const std::string& origin,
     const std::string& profile_id,
     bool incognito) {
@@ -464,7 +464,7 @@ void NotificationPlatformBridgeAndroid::SetReadyCallback(
 void NotificationPlatformBridgeAndroid::OnNotificationProcessed(
     const std::string& notification_id) {
   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M161);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   Java_NotificationPlatformBridge_onNotificationProcessed(env, java_object_,
                                                           notification_id);
 }
@@ -552,7 +552,11 @@ NotificationPlatformBridgeAndroid::RegeneratedNotificationInfo::
 NotificationPlatformBridgeAndroid::RegeneratedNotificationInfo::
     ~RegeneratedNotificationInfo() = default;
 
-base::android::ScopedJavaLocalRef<jobject> ConvertToJavaActionInfo(
+namespace jni_zero {
+
+// static
+ScopedJavaLocalRef<JActionInfo>
+ToJniTrait<JActionInfo, message_center::ButtonInfo>::Convert(
     JNIEnv* env,
     const message_center::ButtonInfo& button) {
   std::u16string title = button.title;
@@ -565,6 +569,8 @@ base::android::ScopedJavaLocalRef<jobject> ConvertToJavaActionInfo(
       JNI_NotificationPlatformBridge_ConvertToJavaBitmap(env, button.icon);
   return Java_ActionInfo_createActionInfo(env, title, icon, type, placeholder);
 }
+
+}  // namespace jni_zero
 
 DEFINE_JNI(ActionInfo)
 DEFINE_JNI(NotificationPlatformBridge)

@@ -7,6 +7,7 @@
 #include "base/command_line.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
+#include "base/trace_event/trace_event.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
@@ -73,6 +74,7 @@
 #include "third_party/blink/renderer/core/layout/layout_embedded_content.h"
 #include "third_party/blink/renderer/core/loader/frame_loader.h"
 #include "third_party/blink/renderer/core/loader/mixed_content_checker.h"
+#include "third_party/blink/renderer/core/messaging/blink_transferable_message.h"
 #include "third_party/blink/renderer/core/messaging/message_port.h"
 #include "third_party/blink/renderer/core/navigation_api/navigation_api.h"
 #include "third_party/blink/renderer/core/page/chrome_client.h"
@@ -1061,20 +1063,18 @@ void LocalFrameMojoHandler::InvokeScriptToolForInspector(
     InvokeScriptToolForInspectorCallback callback) {
   if (auto* model_context =
           ModelContextSupplement::GetIfExists(*GetDocument())) {
-    // `ExecuteTool()` keys on the tool's (non-web-exposed) id, so resolve a
-    // name to an id here. Either way, if the tool is unregistered before the
-    // posted task runs, `ExecuteTool()` simply won't find the id and will fail,
-    // rather than running whatever tool happens to hold the name by then.
-    ToolData* tool_data =
-        tool->is_id() ? model_context->FindToolDataById(tool->get_id())
-                      : model_context->FindToolDataByName(tool->get_name());
-    if (tool_data) {
+    // Find the tool now, because DevTools gets its reply before the tool runs.
+    // The task uses the tool's id, not its name, so that a different tool that
+    // takes the name in the meantime can't run instead.
+    if (std::optional<ScriptToolToken> tool_id =
+            model_context->FindNaturalLanguageTool(*tool)) {
       frame_->GetTaskRunner(TaskType::kInternalInspector)
-          ->PostTask(FROM_HERE,
-                     blink::BindOnce(
-                         base::IgnoreResult(&ModelContext::ExecuteTool),
-                         WrapPersistent(model_context), invocation_id,
-                         tool_data->Id(), input_arguments, base::DoNothing()));
+          ->PostTask(
+              FROM_HERE,
+              blink::BindOnce(
+                  base::IgnoreResult(&ModelContext::ExecuteNaturalLanguageTool),
+                  WrapPersistent(model_context), invocation_id, *tool_id,
+                  input_arguments, base::DoNothing()));
       std::move(callback).Run(true);
       return;
     }
@@ -1336,7 +1336,7 @@ void LocalFrameMojoHandler::DispatchNavigateEventForCrossDocumentTraversal(
       WebHistoryItem(PageState::CreateFromEncodedData(page_state));
   auto result =
       frame_->DomWindow()->navigation()->DispatchNavigateEvent(params);
-  CHECK_EQ(result, NavigationApi::DispatchResult::kContinue);
+  CHECK_NE(result, NavigationApi::DispatchResult::kIntercept);
 }
 
 void LocalFrameMojoHandler::TraverseCancelled(

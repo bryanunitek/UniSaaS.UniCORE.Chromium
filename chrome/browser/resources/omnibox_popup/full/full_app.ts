@@ -11,6 +11,7 @@ import {EventTracker} from '//resources/js/event_tracker.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import {connectOmniboxPopupWindowSessions} from 'chrome://omnibox-popup.top-chrome/shared/omnibox_popup_window_session_client.js';
 
 import {getHtml} from './full_app.html.js';
 import type {OmniboxPopupSearchboxElement} from './omnibox_popup_searchbox.js';
@@ -32,6 +33,12 @@ export class OmniboxFullAppElement extends CrLitElement {
         type: Boolean,
         reflect: true,
       },
+      // Reflected so omnibox_popup_document_style.css sizes and clips `body`
+      // to the location-bar viewport only in the unbounded host.
+      unboundedSupported_: {
+        type: Boolean,
+        reflect: true,
+      },
     };
   }
 
@@ -39,6 +46,9 @@ export class OmniboxFullAppElement extends CrLitElement {
   // drop shadow instead of the Views frame.
   protected accessor webuiShadowEnabled_: boolean =
       loadTimeData.getBoolean('omniboxFullWebUIShadowEnabled');
+  protected accessor unboundedSupported_: boolean =
+      loadTimeData.getBoolean('useUnbounded') &&
+      'showUnboundedElement' in HTMLElement.prototype;
 
   private eventTracker_ = new EventTracker();
 
@@ -110,4 +120,6 @@ declare global {
   }
 }
 
+// Does nothing without window sessions.
+connectOmniboxPopupWindowSessions(OmniboxFullAppElement.is);
 customElements.define(OmniboxFullAppElement.is, OmniboxFullAppElement);

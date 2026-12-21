@@ -17,7 +17,7 @@
 :host-context([widget-platform-enabled]) {
   --calendar-event-group-gutter-size: 0px;
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow: clip;
@@ -146,16 +146,17 @@ a:focus-visible {
 
 :host-context([widget-platform-enabled]) #timeline {
   flex-shrink: 0;
+  margin-bottom: 12px;
 }
 
 :host-context([widget-platform-enabled]) #eventsList {
-  border-radius: 12px;
+  border-radius: var(--ntp-module-item-border-radius, 16px);
   display: flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
   min-height: 0;
-  overflow: clip;
+  overflow: hidden;
 }
 
 :host-context([widget-platform-enabled]) #eventsList > .row {
@@ -167,34 +168,115 @@ a:focus-visible {
   padding: 0;
 }
 
+:host-context([widget-platform-enabled]) #eventsList > .row[hidden] {
+  display: none;
+}
+
 :host-context([widget-platform-enabled]) #eventsList > .row:first-of-type {
-  border-top-left-radius: 12px;
-  border-top-right-radius: 12px;
-}
-
-:host-context([widget-platform-enabled]) #eventsList > .row:last-of-type {
-  border-bottom-left-radius: 12px;
-  border-bottom-right-radius: 12px;
-}
-
-:host-context([widget-platform-enabled]) #eventsList + #seeMore.row {
-  background-color: transparent;
-  border-radius: 0;
-  flex-shrink: 0;
-  margin: 8px 0 0;
-  padding: 0;
+  border-top-left-radius: var(--ntp-module-item-border-radius, 16px);
+  border-top-right-radius: var(--ntp-module-item-border-radius, 16px);
 }
 
 :host-context([widget-platform-enabled])
-    #eventsList:not(:has(> .row)) + #seeMore.row {
-  margin-top: 0;
+    #eventsList > .row:is([expanded], [double-booked]):last-child {
+  margin-bottom: 0;
+}
+
+:host-context([widget-platform-enabled])
+    #eventsList > .row:nth-last-child(1 of :not([hidden])) {
+  border-bottom-left-radius: var(--ntp-module-item-border-radius, 16px);
+  border-bottom-right-radius: var(--ntp-module-item-border-radius, 16px);
+}
+
+:host-context([widget-platform-enabled]) #seeMore,
+:host-context([widget-platform-enabled]) #eventsList + #seeMore.row,
+:host-context([widget-platform-enabled])
+    #eventsList:has(> .row:is([expanded], [double-booked]):last-child) +
+    #seeMore {
+  align-items: center;
+  background-color: transparent;
+  border-radius: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-shrink: 0;
+  height: 32px;
+  margin: auto 0 0;
+  padding: 8px 0 0;
 }
 
 :host-context([widget-platform-enabled]) #seeMore a {
-  border-radius: 8px;
-  display: inline-block;
-  padding: 4px 2px;
+  align-items: center;
+  border-radius: 4px;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  padding: 0;
   width: auto;
+}
+
+:host-context([widget-platform-enabled]) #seeMore a:hover {
+  text-decoration: underline;
+}
+
+#zeroState {
+  align-items: center;
+  background-color: var(--color-new-tab-page-module-item-background);
+  border-radius: var(--ntp-module-item-border-radius, 12px);
+  box-sizing: border-box;
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 12px 16px;
+  width: 100%;
+}
+
+#zeroStateIconContainer {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  height: 44px;
+  justify-content: center;
+  position: relative;
+  width: 44px;
+}
+
+#zeroStateIconBackground {
+  color: var(--color-new-tab-page-module-background);
+  height: 100%;
+  position: absolute;
+  width: 100%;
+}
+
+#zeroStateIcon {
+  color: var(--color-new-tab-page-primary-foreground);
+  height: 18px;
+  position: relative;
+  width: 18px;
+}
+
+#zeroStateText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#zeroStateTitle,
+#zeroStateDescription {
+  margin: 0;
+}
+
+#zeroStateTitle {
+  color: var(--color-new-tab-page-primary-foreground);
+  font-size: var(--ntp-module-text-size);
+  line-height: var(--ntp-module-line-height);
+}
+
+#zeroStateDescription {
+  color: var(--color-new-tab-page-secondary-foreground);
+  font-size: var(--ntp-module-secondary-text-size);
+  line-height: var(--ntp-module-secondary-line-height);
 }
 
 @media (forced-colors: active) {
@@ -203,7 +285,15 @@ a:focus-visible {
   }
 
   :host-context([widget-platform-enabled]) #eventsList > .row,
-  :host-context([widget-platform-enabled]) #eventsList + #seeMore.row {
+  :host-context([widget-platform-enabled]) #seeMore.row {
     border: none;
+  }
+
+  #zeroState {
+    border: var(--cr-border-hcm);
+  }
+
+  #zeroStateIcon {
+    color: CanvasText;
   }
 }

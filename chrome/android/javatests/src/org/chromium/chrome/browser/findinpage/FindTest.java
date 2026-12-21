@@ -46,6 +46,7 @@ import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.KeyUtils;
 import org.chromium.base.test.util.RequiresRestart;
+import org.chromium.base.test.util.UrlUtils;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
@@ -128,6 +129,7 @@ public class FindTest {
                     if (visible) {
                         Criteria.checkThat(findToolbar, Matchers.notNullValue());
                         Criteria.checkThat(findToolbar.isShown(), Matchers.is(true));
+                        Criteria.checkThat(findToolbar.isLaidOut(), Matchers.is(true));
                     } else {
                         if (findToolbar == null) return;
                         Criteria.checkThat(findToolbar.isShown(), Matchers.is(false));
@@ -487,6 +489,35 @@ public class FindTest {
 
         Assert.assertEquals(View.VISIBLE, findToolbar.getVisibility());
         Assert.assertTrue(findQueryText.hasFocus());
+    }
+
+    /** Verify Ctrl+Enter dismisses Find in page and activates a highlighted link. */
+    @Test
+    @MediumTest
+    @Feature({"FindInPage"})
+    public void testFindCtrlEnterActivatesLink() {
+        String targetUrl = mActivityTestRule.getTestServer().getURL(FILEPATH);
+        mPage =
+                mPage.loadWebPageProgrammatically(
+                        UrlUtils.encodeHtmlDataUri(
+                                "<html><body>Some text with a <a href=\""
+                                        + targetUrl
+                                        + "\">link</a>.</body></html>"));
+        findStringInPage("link", "1/1");
+
+        KeyUtils.singleKeyEventView(
+                InstrumentationRegistry.getInstrumentation(),
+                mActivityTestRule.getActivity().getWindow().getDecorView(),
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.META_CTRL_ON);
+
+        waitForFindInPageVisibility(false);
+        CriteriaHelper.pollUiThread(
+                () -> {
+                    Criteria.checkThat(
+                            mActivityTestRule.getActivityTab().getUrl().getSpec(),
+                            Matchers.is(targetUrl));
+                });
     }
 
     /** Verify FIP in IncognitoTabs. */

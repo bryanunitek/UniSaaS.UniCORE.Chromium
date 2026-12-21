@@ -39,6 +39,14 @@ class OmniboxEverywherePrefsTest : public testing::Test {
   TestingPrefServiceSimple local_state_;
 };
 
+TEST_F(OmniboxEverywherePrefsTest, ShortcutsVisible_DefaultIsDisabled) {
+  profile_.GetPrefs()->SetBoolean(ntp_prefs::kNtpShortcutsVisible, true);
+
+  EXPECT_EQ(std::to_underlying(ShowShortcutsPrefValue::kDisabled),
+            profile_.GetPrefs()->GetInteger(kOmniboxEverywhereShowShortcuts));
+  EXPECT_FALSE(IsOmniboxEverywhereShortcutsVisible(&profile_));
+}
+
 TEST_F(OmniboxEverywherePrefsTest, ShortcutsVisible_FallbackToNtpTrue) {
   profile_.GetPrefs()->SetBoolean(ntp_prefs::kNtpShortcutsVisible, true);
   profile_.GetPrefs()->SetInteger(
@@ -309,7 +317,7 @@ TEST_F(OmniboxEverywherePrefsTest, ResetProfilePrefs_NullProfileDoesNotCrash) {
 TEST_F(OmniboxEverywherePrefsTest, ResetProfilePrefs) {
   profile_.GetPrefs()->SetInteger(
       kOmniboxEverywhereShowShortcuts,
-      std::to_underlying(ShowShortcutsPrefValue::kDisabled));
+      std::to_underlying(ShowShortcutsPrefValue::kEnabled));
   profile_.GetPrefs()->SetBoolean(kOmniboxEverywhereShowAiMode, false);
   profile_.GetPrefs()->SetBoolean(kFreDismissed, true);
   profile_.GetPrefs()->SetInteger(kFreImpressionCount, 5);
@@ -324,7 +332,7 @@ TEST_F(OmniboxEverywherePrefsTest, ResetProfilePrefs) {
 
   ResetProfilePrefs(&profile_);
 
-  EXPECT_EQ(std::to_underlying(ShowShortcutsPrefValue::kUnset),
+  EXPECT_EQ(std::to_underlying(ShowShortcutsPrefValue::kDisabled),
             profile_.GetPrefs()->GetInteger(kOmniboxEverywhereShowShortcuts));
   EXPECT_TRUE(profile_.GetPrefs()->GetBoolean(kOmniboxEverywhereShowAiMode));
   EXPECT_FALSE(profile_.GetPrefs()->GetBoolean(kFreDismissed));
@@ -359,6 +367,9 @@ TEST_F(OmniboxEverywherePrefsTest, ResetLocalStatePrefs) {
   local_state_.SetBoolean(kOmniboxEverywhereEphemeralModel, true);
   local_state_.SetFilePath(kLastTargetProfileDir,
                            base::FilePath(FILE_PATH_LITERAL("test_dir")));
+  local_state_.SetInteger(kTaskbarPinNudgeQueryCount, 5);
+  local_state_.SetBoolean(kTaskbarPinNudgeDismissed, true);
+  local_state_.SetInteger(kTaskbarPinNudgeIgnoreCount, 1);
 
   // Verify custom hotkey before reset.
   EXPECT_EQ(custom_hotkey, GetOmniboxEverywhereHotkey(&local_state_));
@@ -377,6 +388,9 @@ TEST_F(OmniboxEverywherePrefsTest, ResetLocalStatePrefs) {
   EXPECT_FALSE(local_state_.GetBoolean(kOmniboxEverywhereEphemeralModel));
 #endif
   EXPECT_EQ(base::FilePath(), local_state_.GetFilePath(kLastTargetProfileDir));
+  EXPECT_EQ(0, local_state_.GetInteger(kTaskbarPinNudgeQueryCount));
+  EXPECT_FALSE(local_state_.GetBoolean(kTaskbarPinNudgeDismissed));
+  EXPECT_EQ(0, local_state_.GetInteger(kTaskbarPinNudgeIgnoreCount));
 }
 
 TEST_F(OmniboxEverywherePrefsTest, IsBackgroundModeEnabled) {

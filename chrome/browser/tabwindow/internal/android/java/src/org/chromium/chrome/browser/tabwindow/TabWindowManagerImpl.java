@@ -29,7 +29,7 @@ import org.chromium.base.task.TaskTraits;
 import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.tab.Tab;
@@ -48,7 +48,6 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.util.AndroidTaskUtils;
-import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.modaldialog.ModalDialogManager;
@@ -370,7 +369,7 @@ public class TabWindowManagerImpl implements TabWindowManager {
 
         boolean assertMismatch = !BuildConfig.IS_FOR_TEST && BuildConfig.ENABLE_ASSERTS;
         boolean forceReportMismatch =
-                ChromeFeatureList.sTabWindowManagerReportIndicesMismatch.isEnabled();
+                ChromeFeatures.TabWindowManagerReportIndicesMismatch.isEnabled();
         if (!forceReportMismatch && !assertMismatch) {
             return assignedWindowId;
         }
@@ -629,15 +628,6 @@ public class TabWindowManagerImpl implements TabWindowManager {
         if (tabModelSelector == null) return null;
 
         return tabModelSelector.getModel(isIncognito).getTabsInGroup(tabGroupId);
-    }
-
-    static boolean hasGroupInComprehensiveModel(TabModel tabModel, TabGroupId tabGroupId) {
-        for (Tab tab : tabModel.getComprehensiveModel()) {
-            if (tabGroupId.equals(tab.getTabGroupId())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     @Override
@@ -926,32 +916,6 @@ public class TabWindowManagerImpl implements TabWindowManager {
             }
         }
         TabGroupVisualDataStore.deleteTabGroupDataExcluding(tabGroupIdTokenStrings);
-    }
-
-    @Override
-    public @WindowId int findWindowIdForTabGroup(
-            TabGroupId tabGroupId, boolean includeClosingGroups) {
-        for (Map.Entry<TabModelSelector, @WindowId Integer> entry :
-                mSelectorsToWindowId.entrySet()) {
-            TabModelSelector selector = entry.getKey();
-            if (!selector.isTabStateInitialized()) continue;
-
-            for (TabModel tabModel : selector.getModels()) {
-                if (tabModel.isIncognito()
-                        && !ChromeFeatureList.sCrossWindowTabGroupOperations.isEnabled()) {
-                    continue;
-                }
-                if (TabGroupSyncUtils.isInCurrentWindow(
-                        tabModel, new LocalTabGroupId(tabGroupId))) {
-                    return entry.getValue();
-                }
-                if (includeClosingGroups && hasGroupInComprehensiveModel(tabModel, tabGroupId)) {
-                    return entry.getValue();
-                }
-            }
-        }
-
-        return INVALID_WINDOW_ID;
     }
 
     private void onActivityStateChange(Activity activity, @ActivityState int newState) {

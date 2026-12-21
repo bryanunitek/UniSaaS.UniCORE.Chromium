@@ -29,6 +29,7 @@
 @property(nonatomic, readonly, getter=isDragging) BOOL dragging;
 @property(nonatomic, readonly, getter=isTracking) BOOL tracking;
 @property(nonatomic, readonly, getter=isZooming) BOOL zooming;
+@property(nonatomic, readonly, getter=isZoomBouncing) BOOL zoomBouncing;
 @property(nonatomic, assign) CGSize contentSize;
 @property(nonatomic, readonly) CGRect frame;
 @property(nonatomic, assign) BOOL clipsToBounds;
@@ -65,6 +66,9 @@
 
 @property(nonatomic, readonly) CGFloat zoomScale;
 @property(nonatomic, assign) UIEdgeInsets scrollIndicatorInsets;
+@property(nonatomic, assign) UIEdgeInsets verticalScrollIndicatorInsets;
+@property(nonatomic, assign) UIEdgeInsets horizontalScrollIndicatorInsets;
+@property(nonatomic, assign) BOOL automaticallyAdjustsScrollIndicatorInsets;
 @property(nonatomic, getter=isScrollEnabled) BOOL scrollEnabled;
 @property(nonatomic, assign) BOOL bounces;
 @property(nonatomic, assign) BOOL scrollsToTop;

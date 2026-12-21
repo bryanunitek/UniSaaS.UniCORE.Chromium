@@ -25,6 +25,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/types/optional_util.h"
+#include "build/blink_buildflags.h"
 #include "build/build_config.h"
 #include "components/affiliations/core/browser/affiliation_utils.h"
 #include "components/autofill/core/browser/autofill_field.h"
@@ -256,7 +257,12 @@ bool ShouldPromptUserToSavePassword(const PasswordFormManager& manager) {
       case password_manager_util::GetLoginMatchType::kAffiliated:
         // User successfully signed-in with affiliated web credentials. These
         // credentials should be automatically saved in order to be autofilled
-        // on next login.
+        // on next login. The exception is a blocklisted origin: a silent save
+        // would remove the blocklist entry, so the decision is left to the
+        // user.
+        if (manager.IsBlocklisted()) {
+          return true;
+        }
         if (!affiliations::IsValidAndroidFacetURI(
                 manager.GetPendingCredentials().signon_realm)) {
           return false;
@@ -266,8 +272,10 @@ bool ShouldPromptUserToSavePassword(const PasswordFormManager& manager) {
       case password_manager_util::GetLoginMatchType::kGrouped:
         // User successfully signed-in with PSL match or grouped match
         // credentials. These credentials should be automatically saved in order
-        // to be autofilled on next login.
-        return false;
+        // to be autofilled on next login. The exception is a blocklisted
+        // origin: a silent save would store a copy and remove the blocklist
+        // entry, so the decision is left to the user.
+        return manager.IsBlocklisted();
     }
   }
 
@@ -614,11 +622,9 @@ void PasswordManager::RegisterProfilePrefs(
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)  // Desktop
   registry->RegisterListPref(prefs::kPasswordManagerPromoCardsList);
 #endif  // BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) || \
-    BUILDFLAG(IS_MAC)
+#if BUILDFLAG(USE_BLINK)
   registry->RegisterListPref(prefs::kPasswordManagerBlocklist);
-#endif  // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN) ||
-        // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(USE_BLINK)
   registry->RegisterBooleanPref(prefs::kPasswordSharingEnabled, true);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterIntegerPref(prefs::kRelaunchChromeBubbleDismissedCounter,
@@ -765,7 +771,11 @@ void PasswordManager::OnPresaveGeneratedPassword(
     // Provisionally save entire |form_data| to make sure the form is parsed
     // properly afterwards (crbug.com/1170351).
     // TODO(crbug.com/40883188): Invoke this from SharedPasswordController.
-    form_manager->ProvisionallySave(form_data, driver, possible_usernames_);
+    if (!ShouldRejectCrossOriginPreemption(*form_manager, form_data.url()) &&
+        form_manager->ProvisionallySave(form_data, driver,
+                                        possible_usernames_)) {
+      ClearSubmittedStateOnOtherFormManagers(*form_manager);
+    }
 #endif  // BUILDFLAG(IS_IOS)
   }
 }
@@ -812,7 +822,13 @@ void PasswordManager::DidNavigateMainFrame(bool form_may_be_submitted) {
   if (form_may_be_submitted) {
     std::unique_ptr<PasswordFormManager> submitted_manager =
         password_form_cache_.MoveOwnedSubmittedManager();
-    if (submitted_manager) {
+    // `owned_submitted_form_manager_` carries a provisionally saved submission
+    // across a post-login top-level navigation so `OnPasswordFormsRendered()`
+    // on the landing page can complete it. Do not carry cross-origin subframe
+    // submissions across a main-frame navigation, as an unrelated top-level
+    // navigation should not complete a third-party iframe's form submission.
+    if (submitted_manager &&
+        !submitted_manager->is_cross_origin_iframe_submission()) {
       owned_submitted_form_manager_ = std::move(submitted_manager);
     }
   }
@@ -915,10 +931,14 @@ void PasswordManager::OnDynamicFormSubmission(
       // interested in detecting a submission.
       driver &&
 #endif  // BUILDFLAG(IS_IOS)
-      !driver->IsInPrimaryMainFrame() &&
+      (!driver->IsInPrimaryMainFrame() ||
+       submitted_manager->is_cross_origin_iframe_submission()) &&
       submitted_manager->GetFrameId() != driver->GetFrameId()) {
-    // Frames different from the main frame and the frame of the submitted form
-    // are unlikely relevant to success of submission.
+    // First-party submissions (including same-origin or direct-child PSL login
+    // iframes) may be completed by either the submitting frame or the primary
+    // main frame. Cross-origin iframe submissions must only be completed by
+    // signals from the submitting subframe itself, never by unrelated
+    // main-frame activity.
     return;
   }
 
@@ -996,9 +1016,9 @@ void PasswordManager::OnSubframeFormSubmission(PasswordManagerDriver* driver,
     logger->LogMessage(Logger::STRING_ON_DYNAMIC_FORM_SUBMISSION);
   }
 
-  ProvisionallySaveForm(form_data, driver, false);
-
-  if (IsAutomaticSavePromptAvailable()) {
+  PasswordFormManager* form_manager =
+      ProvisionallySaveForm(form_data, driver, false);
+  if (form_manager && IsAutomaticSavePromptAvailable(form_manager)) {
     OnLoginSuccessful();
   }
 }
@@ -1072,6 +1092,17 @@ void PasswordManager::OnInformAboutUserInput(PasswordManagerDriver* driver,
                     kMissingManual;
   if (client_->GetMetricsRecorder()) {
     client_->GetMetricsRecorder()->RecordFormManagerAvailable(availability);
+  }
+
+  if (!manager) {
+    // Do not hide an active first-party manual-save fallback when
+    // `ProvisionallySaveForm()` rejected input from a cross-origin iframe.
+    if (PasswordFormManager* matched_manager =
+            GetMatchedManagerForForm(driver, form_data.renderer_id());
+        matched_manager &&
+        ShouldRejectCrossOriginPreemption(*matched_manager, form_data.url())) {
+      return;
+    }
   }
 
   ShowManualFallbackForSaving(manager, form_data);
@@ -1268,6 +1299,15 @@ PasswordFormManager* PasswordManager::ProvisionallySaveForm(
     return nullptr;
   }
 
+  // `PasswordManager` tracks only one submitted `PasswordFormManager` per tab
+  // (clearing `is_submitted_` on all other managers below). Reject a
+  // cross-origin iframe submission before running provisional-save parsing or
+  // metrics/votes mutations if an active first-party submission is already
+  // awaiting its post-submit navigation or render.
+  if (ShouldRejectCrossOriginPreemption(*matched_manager, current_form_url)) {
+    return nullptr;
+  }
+
   // TODO(crbug.com/40925827): Decide on whether to keep or clean-up calls of
   // `TryToFindPredictionsToPossibleUsernames`.
   TryToFindPredictionsToPossibleUsernames();
@@ -1292,11 +1332,7 @@ PasswordFormManager* PasswordManager::ProvisionallySaveForm(
   }
 
   // Set all other form managers to no submission state.
-  for (const auto& manager : password_form_cache_.GetFormManagers()) {
-    if (manager.get() != matched_manager) {
-      manager->set_not_submitted();
-    }
-  }
+  ClearSubmittedStateOnOtherFormManagers(*matched_manager);
 
   // Cache the committed URL. Once the post-submit navigation concludes, we
   // compare the landing URL against the cached and report the difference.
@@ -1496,8 +1532,16 @@ void PasswordManager::PropagateFieldDataManagerInfo(
           client_, PasswordManagerMetricsRecorder::SAVING_DISABLED);
       continue;
     }
+    // Mirror `ProvisionallySaveForm()`: prevent a cross-origin subframe from
+    // preempting an in-flight first-party submission before mutating state.
+    if (ShouldRejectCrossOriginPreemption(*manager, manager->GetURL())) {
+      continue;
+    }
     manager->ProvisionallySaveFieldDataManagerInfo(field_data_manager, driver,
                                                    possible_usernames_);
+    if (manager->is_submitted()) {
+      ClearSubmittedStateOnOtherFormManagers(*manager);
+    }
   }
 }
 #endif  // BUILDFLAG(IS_IOS)
@@ -1574,13 +1618,6 @@ void PasswordManager::OnPasswordFormsRendered(
 
   PasswordFormManager* submitted_manager = GetSubmittedManager();
 
-  // If the server throws an internal error, access denied page, page not
-  // found etc. after a login attempt, we do not save the credentials.
-  if (client_->WasLastNavigationHTTPError()) {
-    OnLoginFailed(driver, logger.get());
-    return;
-  }
-
   if (logger) {
     logger->LogNumber(Logger::STRING_NUMBER_OF_VISIBLE_FORMS,
                       visible_forms_data.size());
@@ -1594,10 +1631,23 @@ void PasswordManager::OnPasswordFormsRendered(
       // interested in detecting a submission.
       driver &&
 #endif  // BUILDFLAG(IS_IOS)
-      !driver->IsInPrimaryMainFrame() &&
+      (!driver->IsInPrimaryMainFrame() ||
+       submitted_manager->is_cross_origin_iframe_submission()) &&
       submitted_manager->GetFrameId() != driver->GetFrameId()) {
-    // Frames different from the main frame and the frame of the submitted form
-    // are unlikely relevant to success of submission.
+    // First-party submissions (including same-origin or direct-child PSL login
+    // iframes) may be completed by either the submitting frame or the primary
+    // main frame. Cross-origin iframe submissions must only be completed by
+    // signals from the submitting subframe itself, never by unrelated
+    // main-frame activity.
+    return;
+  }
+
+  // If the server throws an internal error, access denied page, page not
+  // found etc. after a login attempt, we do not save the credentials. Checked
+  // after the frame filter above so an unrelated main-frame HTTP error does not
+  // reset an active cross-origin iframe submission (or vice versa).
+  if (client_->WasLastNavigationHTTPError()) {
+    OnLoginFailed(driver, logger.get());
     return;
   }
 
@@ -1717,10 +1767,14 @@ void PasswordManager::OnLoginSuccessful() {
     return;
   }
 
-  // Check for leaks only if there are no muted credentials and it is not a
-  // single username submission (a leak warning may offer an automated password
-  // change, which requires a user to be logged in).
-  if (!HasMutedCredentials(
+  // Check for leaks only for first-party submissions when there are no muted
+  // credentials and it is not a single username submission (a leak warning may
+  // offer an automated password change, which requires a user to be logged in).
+  // `LeakDetectionDelegate` owns a single tab-wide `leak_check_` and displays a
+  // tab-modal prompt over the primary page without subframe origin attribution,
+  // so cross-origin subframes must not start or cancel tab-level leak checks.
+  if (!submitted_manager->is_cross_origin_iframe_submission() &&
+      !HasMutedCredentials(
           submitted_manager->GetInsecureCredentials(),
           submitted_manager->GetSubmittedForm()->username_value) &&
       !IsSingleUsernameSubmission(*submitted_manager->GetSubmittedForm())) {
@@ -2105,6 +2159,25 @@ void PasswordManager::MaybeTriggerHatsSurvey(
   }
 }
 
+bool PasswordManager::ShouldRejectCrossOriginPreemption(
+    const PasswordFormManager& candidate_manager,
+    const GURL& form_url) const {
+  const PasswordFormManager* existing_submitted_manager = GetSubmittedManager();
+  return existing_submitted_manager &&
+         existing_submitted_manager != &candidate_manager &&
+         !existing_submitted_manager->is_cross_origin_iframe_submission() &&
+         candidate_manager.IsCrossOriginIframeForm(form_url);
+}
+
+void PasswordManager::ClearSubmittedStateOnOtherFormManagers(
+    const PasswordFormManager& submitted_manager) {
+  for (const auto& manager : password_form_cache_.GetFormManagers()) {
+    if (manager.get() != &submitted_manager) {
+      manager->set_not_submitted();
+    }
+  }
+}
+
 #if BUILDFLAG(IS_IOS)
 bool PasswordManager::DetectPotentialSubmission(
     PasswordFormManager* form_manager,
@@ -2121,8 +2194,17 @@ bool PasswordManager::DetectPotentialSubmission(
 
   // If the manager is not submitted, it still can have autofilled data.
   if (!form_manager->is_submitted()) {
+    // Mirror `ProvisionallySaveForm()`: prevent a cross-origin subframe from
+    // preempting an in-flight first-party submission before mutating state.
+    if (ShouldRejectCrossOriginPreemption(*form_manager,
+                                          form_manager->GetURL())) {
+      return false;
+    }
     form_manager->ProvisionallySaveFieldDataManagerInfo(
         field_data_manager, driver, possible_usernames_);
+    if (form_manager->is_submitted()) {
+      ClearSubmittedStateOnOtherFormManagers(*form_manager);
+    }
   }
   // If the manager was set to be submitted, either prior to this function call
   // or on provisional save above, consider submission successful.

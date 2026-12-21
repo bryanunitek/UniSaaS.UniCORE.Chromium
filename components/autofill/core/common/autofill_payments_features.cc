@@ -210,6 +210,12 @@ BASE_FEATURE(kAutofillEnableOmniboxAutofill, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAutofillEnablePayNowPayLaterTabs,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, server CVC save is offered with higher priority than
+// downstream virtual card enrollment after a credit card form is submitted.
+// Virtual card enrollment is then only offered if card or CVC save was not
+// offered.
+BASE_FEATURE(kAutofillEnablePrioritizeCvcSaveOverVcn,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, users that have previously turned off payments autofill will be
 // prompted to turn it back on in instances where they can benefit from it.
@@ -253,10 +259,6 @@ BASE_FEATURE(kAutofillEnableVcn3dsAuthentication,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS)
-
-// When enabled, certain strings and logos referencing Google Account, Google
-// Payments, and Google Pay will instead reference Google Wallet.
-BASE_FEATURE(kAutofillEnableWalletBranding, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, further brings certain strings and images referencing Google
 // Pay and Google Wallet into consistency with branding requirements.
@@ -369,13 +371,11 @@ BASE_FEATURE(kAutofillTouchToFillPaymentsBindTargetFieldIds,
 // as well as enable non-fully-launched countries on a trial basis.
 BASE_FEATURE(kAutofillUpstream, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// When enabled, users should not see offers to save the same credit card twice
-// in a short period of time, as the strike database enforces a 1/3/7-day delay
-// between strikes.
-BASE_FEATURE(kAutofillUpstreamEnforceStrikeDelay,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<int> kAutofillUpstreamEnforceStrikeDelayDays{
-    &kAutofillUpstreamEnforceStrikeDelay,
-    "autofill_upstream_enforce_strike_delay_days", 1};
+// Kill switch. When enabled, card unmask requests identify the merchant by the
+// committed origin of the primary main frame rather than by the origin derived
+// from its URL, and the unmask flow is aborted if that origin is opaque (e.g.,
+// for a sandboxed document).
+BASE_FEATURE(kAutofillUsePrimaryMainFrameOriginForUnmask,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace autofill::features

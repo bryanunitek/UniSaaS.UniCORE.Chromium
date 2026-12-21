@@ -4,13 +4,21 @@
 
 #include "components/zucchini/element_detection.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <algorithm>
 #include <array>
+#include <memory>
+#include <optional>
 #include <utility>
 
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
+#include "base/numerics/safe_conversions.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/buildflags.h"
 #include "components/zucchini/disassembler.h"
 #include "components/zucchini/disassembler_no_op.h"
@@ -38,7 +46,7 @@ namespace zucchini {
 namespace {
 
 // Impose a minimal program size to eliminate pathological cases.
-enum : size_t { kMinProgramSize = 16 };
+constexpr size_t kMinProgramSize = 16;
 
 }  // namespace
 
@@ -48,31 +56,34 @@ enum : size_t { kMinProgramSize = 16 };
 base::span<const DisassemblerVersionInfo> GetSupportedDisassemblers() {
   // DisassemblerNoOp::GetExeTypeString() returns "(Unknown)" for fallback
   // detection output; use a clearer label for -info.
-  static const auto kDisassemblers = std::to_array<DisassemblerVersionInfo>({
-      {kExeTypeNoOp, "No-op (raw)", DisassemblerNoOp::kVersion},
+  static constexpr auto kDisassemblers =
+      std::to_array<DisassemblerVersionInfo>({
+          {kExeTypeNoOp, "No-op (raw)", DisassemblerNoOp::kVersion},
 #if BUILDFLAG(ENABLE_WIN)
-      {kExeTypeWin32X86, Win32X86Traits::kExeTypeString,
-       DisassemblerWin32X86::kVersion},
-      {kExeTypeWin32X64, Win32X64Traits::kExeTypeString,
-       DisassemblerWin32X64::kVersion},
+          {kExeTypeWin32X86, Win32X86Traits::kExeTypeString,
+           DisassemblerWin32X86::kVersion},
+          {kExeTypeWin32X64, Win32X64Traits::kExeTypeString,
+           DisassemblerWin32X64::kVersion},
 #endif  // BUILDFLAG(ENABLE_WIN)
 #if BUILDFLAG(ENABLE_ELF)
-      {kExeTypeElfX86, Elf32IntelTraits::kExeTypeString,
-       DisassemblerElfX86::kVersion},
-      {kExeTypeElfX64, Elf64IntelTraits::kExeTypeString,
-       DisassemblerElfX64::kVersion},
-      {kExeTypeElfAArch32, ElfAArch32Traits::kExeTypeString,
-       DisassemblerElfAArch32::kVersion},
-      {kExeTypeElfAArch64, ElfAArch64Traits::kExeTypeString,
-       DisassemblerElfAArch64::kVersion},
+          {kExeTypeElfX86, Elf32IntelTraits::kExeTypeString,
+           DisassemblerElfX86::kVersion},
+          {kExeTypeElfX64, Elf64IntelTraits::kExeTypeString,
+           DisassemblerElfX64::kVersion},
+          {kExeTypeElfAArch32, ElfAArch32Traits::kExeTypeString,
+           DisassemblerElfAArch32::kVersion},
+          {kExeTypeElfAArch64, ElfAArch64Traits::kExeTypeString,
+           DisassemblerElfAArch64::kVersion},
 #endif  // BUILDFLAG(ENABLE_ELF)
 #if BUILDFLAG(ENABLE_DEX)
-      {kExeTypeDex, DisassemblerDex::kExeTypeString, DisassemblerDex::kVersion},
+          {kExeTypeDex, DisassemblerDex::kExeTypeString,
+           DisassemblerDex::kVersion},
 #endif  // BUILDFLAG(ENABLE_DEX)
 #if BUILDFLAG(ENABLE_ZTF)
-      {kExeTypeZtf, DisassemblerZtf::kExeTypeString, DisassemblerZtf::kVersion},
+          {kExeTypeZtf, DisassemblerZtf::kExeTypeString,
+           DisassemblerZtf::kVersion},
 #endif  // BUILDFLAG(ENABLE_ZTF)
-  });
+      });
   return base::span<const DisassemblerVersionInfo>(kDisassemblers);
 }
 
@@ -205,9 +216,10 @@ std::optional<Element> DetectElementFromDisassembler(ConstBufferView image) {
 ElementFinder::ElementFinder(ConstBufferView image,
                              ElementDetector detector,
                              offset_t init_pos)
-    : image_(image),
+    // Images larger than `kOffsetBound` are unsupported; scan nothing.
+    : image_(image.size() > kOffsetBound ? ConstBufferView() : image),
       detector_(std::move(detector)),
-      pos_(std::min(init_pos, static_cast<offset_t>(image.size()))) {}
+      pos_(std::min(init_pos, base::checked_cast<offset_t>(image_.size()))) {}
 
 ElementFinder::~ElementFinder() = default;
 
@@ -217,8 +229,13 @@ std::optional<Element> ElementFinder::GetNext() {
         UNSAFE_TODO(image_.begin() + pos_), image_.end());
     std::optional<Element> element = detector_.Run(test_image);
     if (element) {
+      // Defensive only. `DetectElementFromDisassembler()` always returns an
+      // element with size in `[kMinProgramSize, test_image.size()]`. The CHECK
+      // and `pos_ + offset_t{1}` below guard against misbehaving custom
+      // detectors (out-of-bounds or zero-size elements).
+      CHECK(element->FitsIn(test_image.size()));
       element->offset += pos_;
-      pos_ = element->EndOffset();
+      pos_ = std::max(element->EndOffset(), pos_ + offset_t{1});
       return element;
     }
   }

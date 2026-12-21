@@ -6,10 +6,12 @@
 
 #import <memory>
 #import <string_view>
+#import <utility>
 #import <vector>
 
 #import "base/apple/foundation_util.h"
 #import "base/base64.h"
+#import "base/feature_list.h"
 #import "base/i18n/language_tag.h"
 #import "base/run_loop.h"
 #import "base/strings/sys_string_conversions.h"
@@ -41,7 +43,7 @@
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
+#import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_service.h"
@@ -117,9 +119,7 @@
 #import "third_party/ocmock/gtest_support.h"
 #import "ui/base/l10n/l10n_util_mac.h"
 
-@protocol TestAppBarConsumer <AppBarConsumer,
-                              FullscreenUIElement,
-                              FullscreenBrowserAgentObserving>
+@protocol TestAppBarConsumer <AppBarConsumer, FullscreenBrowserAgentObserving>
 @end
 
 @interface AppBarMediator (Testing)
@@ -230,8 +230,10 @@ class AppBarMediatorTest : public PlatformTest,
                            public testing::WithParamInterface<bool> {
  protected:
   AppBarMediatorTest() {
-    scoped_feature_list_.InitWithFeatures(
-        {kChromeNextIa, kFullscreenRefactoring}, {});
+    auto feature_list = std::make_unique<base::FeatureList>();
+    feature_list->SetVariationCountry("us");
+    variation_country_feature_list_.InitWithFeatureList(
+        std::move(feature_list));
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         IdentityManagerFactory::GetInstance(),
@@ -347,9 +349,6 @@ class AppBarMediatorTest : public PlatformTest,
     regular_web_state_list_ = regular_browser_->GetWebStateList();
     incognito_web_state_list_ = incognito_browser_->GetWebStateList();
 
-    TestFullscreenController::CreateForBrowser(regular_browser_.get());
-    TestFullscreenController::CreateForBrowser(incognito_browser_.get());
-
     BrowserActionFactory* regular_action_factory_ =
         [[BrowserActionFactory alloc] initWithBrowser:regular_browser_.get()
                                              scenario:kTestMenuScenario];
@@ -393,10 +392,6 @@ class AppBarMediatorTest : public PlatformTest,
     mediator_ = [[AppBarMediator alloc]
                initWithRegularWebStateList:regular_web_state_list_.get()
                      incognitoWebStateList:incognito_web_state_list_.get()
-               regularFullscreenController:
-                   TestFullscreenController::FromBrowser(regular_browser_.get())
-             incognitoFullscreenController:
-                 TestFullscreenController::FromBrowser(incognito_browser_.get())
              regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                                regular_browser_.get())
            incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -592,10 +587,6 @@ class AppBarMediatorTest : public PlatformTest,
     AppBarMediator* mediator = [[AppBarMediator alloc]
                initWithRegularWebStateList:regular_web_state_list_.get()
                      incognitoWebStateList:incognito_web_state_list_.get()
-               regularFullscreenController:
-                   TestFullscreenController::FromBrowser(regular_browser_.get())
-             incognitoFullscreenController:
-                 TestFullscreenController::FromBrowser(incognito_browser_.get())
              regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                                regular_browser_.get())
            incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -647,8 +638,8 @@ class AppBarMediatorTest : public PlatformTest,
         IdentityManagerFactory::GetForProfile(regular_profile_.get()));
   }
 
+  base::test::ScopedFeatureList variation_country_feature_list_;
   web::WebTaskEnvironment task_environment_;
-  base::test::ScopedFeatureList scoped_feature_list_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   TestProfileManagerIOS profile_manager_;
   IOSChromeScopedTestingVariationsService scoped_variations_service_;
@@ -1014,6 +1005,47 @@ TEST_F(AppBarMediatorTest, TestSetButtonsDisabledOnAuthenticationRequired) {
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
 
+// Tests that buttons are not disabled for Incognito lock while viewing the Tab
+// Groups page, even when the Tab Grid was opened from locked Incognito.
+TEST_F(AppBarMediatorTest,
+       TestSetButtonsEnabledOnTabGroupsPageWhenIncognitoLocked) {
+  incognito_state_.incognitoContentVisible = YES;
+  incognito_state_.lockState = IncognitoLockState::kReauth;
+
+  // Enter the Tab Grid on the locked Incognito page.
+  tab_grid_state_.originPage = TabGridPageIncognitoTabs;
+  tab_grid_state_.currentPage = TabGridPageIncognitoTabs;
+  OCMExpect([consumer_ setButtonsEnabled:NO]);
+  OCMExpect([consumer_ setIncognito:YES]);
+  tab_grid_state_.tabGridVisible = YES;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  // Scrolling to the Tab Groups page should enable the buttons while still
+  // reflecting the active Incognito origin state.
+  OCMExpect([consumer_ setButtonsEnabled:YES]);
+  OCMExpect([consumer_ setIncognito:YES]);
+  OCMExpect([consumer_ setTabGroupsPageVisible:YES]);
+  tab_grid_state_.currentPage = TabGridPageTabGroups;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  // Lock state changes while viewing Tab Groups should keep buttons enabled.
+  OCMExpect([consumer_ setButtonsEnabled:YES]);
+  OCMExpect([consumer_ setIncognito:YES]);
+  incognito_state_.lockState = IncognitoLockState::kNone;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  OCMExpect([consumer_ setButtonsEnabled:YES]);
+  OCMExpect([consumer_ setIncognito:YES]);
+  incognito_state_.lockState = IncognitoLockState::kReauth;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+
+  // Returning to the locked Incognito page should disable the buttons again.
+  OCMExpect([consumer_ setButtonsEnabled:NO]);
+  OCMExpect([consumer_ setIncognito:YES]);
+  tab_grid_state_.currentPage = TabGridPageIncognitoTabs;
+  EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
 // Tests that the consumer is updated when the active web state is in a group.
 TEST_F(AppBarMediatorTest, TestInTabGroup) {
   auto web_state = CreateFakeWebState();
@@ -1089,6 +1121,37 @@ TEST_F(AppBarMediatorTest, TestFullscreenEvent) {
   agent->InvalidateInsetRange();
 
   EXPECT_OCMOCK_VERIFY(consumer_);
+}
+
+// Tests that entering the Tab Grid exits fullscreen with `kTabGrid` on the
+// active (regular or incognito) fullscreen handler.
+TEST_F(AppBarMediatorTest, TestWillEnterTabGridExitsFullscreen) {
+  id mock_regular_fullscreen_handler =
+      OCMStrictProtocolMock(@protocol(FullscreenCommands));
+  id mock_incognito_fullscreen_handler =
+      OCMStrictProtocolMock(@protocol(FullscreenCommands));
+  mediator_.regularFullscreenHandler = mock_regular_fullscreen_handler;
+  mediator_.incognitoFullscreenHandler = mock_incognito_fullscreen_handler;
+
+  // Entering the Tab Grid from a regular tab exits regular fullscreen.
+  incognito_state_.incognitoContentVisible = NO;
+  tab_grid_state_.tabGridVisible = NO;
+  OCMExpect([mock_regular_fullscreen_handler
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kTabGrid
+                       animated:YES]);
+  tab_grid_state_.tabGridVisible = YES;
+  EXPECT_OCMOCK_VERIFY(mock_regular_fullscreen_handler);
+  EXPECT_OCMOCK_VERIFY(mock_incognito_fullscreen_handler);
+
+  // Entering the Tab Grid from an incognito tab exits incognito fullscreen.
+  tab_grid_state_.tabGridVisible = NO;
+  incognito_state_.incognitoContentVisible = YES;
+  OCMExpect([mock_incognito_fullscreen_handler
+      exitFullscreenWithTrigger:FullscreenModeTransitionTrigger::kTabGrid
+                       animated:YES]);
+  tab_grid_state_.tabGridVisible = YES;
+  EXPECT_OCMOCK_VERIFY(mock_regular_fullscreen_handler);
+  EXPECT_OCMOCK_VERIFY(mock_incognito_fullscreen_handler);
 }
 
 // Tests that the assistant button state is correctly updated when the Gemini
@@ -1759,10 +1822,6 @@ TEST_F(AppBarMediatorTest, TestAssistantButtonStateLensWhenIneligibleSignedIn) {
   mediator_ = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2006,10 +2065,6 @@ TEST_F(AppBarMediatorTest, TestGeminiEligibilityChangeUpdatesAssistantButton) {
   AppBarMediator* mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_
                    incognitoWebStateList:incognito_web_state_list_
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2088,10 +2143,6 @@ TEST_F(AppBarMediatorTest, TestAimEligibilityChangeUpdatesAssistantButton) {
   AppBarMediator* mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2273,10 +2324,6 @@ TEST_F(AppBarMediatorTest, TestAssistantButtonStateOnLoadMetric_Lens) {
   AppBarMediator* local_mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2347,10 +2394,6 @@ TEST_F(AppBarMediatorTest, TestAssistantButtonStateOnLoadMetric_Account) {
   AppBarMediator* local_mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2428,10 +2471,6 @@ TEST_F(AppBarMediatorTest, TestAssistantButtonStateOnLoadMetric_AIM) {
   AppBarMediator* local_mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2522,10 +2561,6 @@ TEST_F(AppBarMediatorTest,
   AppBarMediator* local_mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -2648,10 +2683,6 @@ TEST_F(AppBarMediatorTest,
   AppBarMediator* local_mediator = [[AppBarMediator alloc]
              initWithRegularWebStateList:regular_web_state_list_.get()
                    incognitoWebStateList:incognito_web_state_list_.get()
-             regularFullscreenController:TestFullscreenController::FromBrowser(
-                                             regular_browser_.get())
-           incognitoFullscreenController:TestFullscreenController::FromBrowser(
-                                             incognito_browser_.get())
            regularFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
                                              regular_browser_.get())
          incognitoFullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(
@@ -3341,9 +3372,7 @@ TEST_F(AppBarMediatorTest, TestConsumerUpdatesDeferredUntilSceneUIEnabled) {
 // are not created or pushed to the consumer while browsing, whereas the New Tab
 // primary-action menu is still provided on the Tab Groups page.
 TEST_F(AppBarMediatorTest, TestDisableLongPress_FlagEnabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kAppBarDisableLongPress, kFiveButtonAppBarLayout}, {});
+  base::test::ScopedFeatureList scoped_feature_list(kAppBarDisableLongPress);
 
   OCMReject([consumer_ setMenu:[OCMArg any]
                  forButtonType:AppBarButtonTypeAssistant]);
@@ -3382,16 +3411,10 @@ TEST_F(AppBarMediatorTest, TestDisableLongPress_FlagEnabled) {
   EXPECT_OCMOCK_VERIFY(tab_groups_consumer);
 }
 
-// Tests that when `kFiveButtonAppBarLayout` is enabled and there is no active
-// WebState, updating the consumer does not crash trying to access the
-// navigation manager on a null WebState (crbug.com/574867690).
-TEST_F(AppBarMediatorTest,
-       TestFiveButtonAppBarLayout_NoActiveWebState_DoesNotCrash) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-  RecreateMediator();
-
+// Tests that when there is no active WebState, updating the consumer does not
+// crash trying to access the navigation manager on a null WebState
+// (crbug.com/574867690).
+TEST_F(AppBarMediatorTest, TestNoActiveWebState_DoesNotCrash) {
   // Initially there is no active WebState in the WebStateList.
   ASSERT_EQ(nullptr, regular_browser_->GetWebStateList()->GetActiveWebState());
 
@@ -3446,17 +3469,10 @@ TEST_F(AppBarMediatorTest,
   EXPECT_OCMOCK_VERIFY(closed_consumer);
 }
 
-// Tests that when `kFiveButtonAppBarLayout` is enabled and the active WebState
-// is unrealized, updating the consumer does not crash, does not read its
-// NavigationManager or force realization, and refreshes navigation state and
-// menus once the WebState is realized.
-TEST_F(AppBarMediatorTest,
-       TestFiveButtonAppBarLayout_UnrealizedWebState_DoesNotCrashOrRealize) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-  RecreateMediator();
-
+// Tests that when the active WebState is unrealized, updating the consumer does
+// not crash, does not read its NavigationManager or force realization, and
+// refreshes navigation state and menus once the WebState is realized.
+TEST_F(AppBarMediatorTest, TestUnrealizedWebState_DoesNotCrashOrRealize) {
   auto web_state = std::make_unique<web::FakeWebState>();
   auto nav_manager = std::make_unique<TestNavigationManager>();
   nav_manager->AddItem(GURL("https://example.com/1"), ui::PAGE_TRANSITION_LINK);
@@ -3500,15 +3516,9 @@ TEST_F(AppBarMediatorTest,
   EXPECT_OCMOCK_VERIFY(realized_consumer);
 }
 
-// Tests that when `kFiveButtonAppBarLayout` is enabled and there is an active
-// WebState, `navigateToPageForItem:` navigates to the selected item rather than
-// hitting `NOTREACHED()`.
+// Tests that when there is an active WebState, `navigateToPageForItem:`
+// navigates to the selected item rather than hitting `NOTREACHED()`.
 TEST_F(AppBarMediatorTest, TestNavigateToPageForItem_NavigatesToItemIndex) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-  RecreateMediator();
-
   auto web_state = CreateFakeWebState();
   auto nav_manager = std::make_unique<TestNavigationManager>();
   TestNavigationManager* raw_nav_manager = nav_manager.get();
@@ -3537,59 +3547,19 @@ TEST_F(AppBarMediatorTest, TestNavigateToPageForItem_NavigatesToItemIndex) {
 }
 
 // Tests that `navigateToPageForItem:` safely handles the absence of an active
-// WebState or the feature flag being disabled without crashing.
-TEST_F(AppBarMediatorTest,
-       TestNavigateToPageForItem_SafeWhenNoActiveWebStateOrDisabled) {
-  // Verify that calling `navigateToPageForItem:` when `kFiveButtonAppBarLayout`
-  // is enabled but there is no active WebState does not crash.
-  {
-    base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitWithFeatures(
-        {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-    RecreateMediator();
-    ASSERT_EQ(nullptr,
-              regular_browser_->GetWebStateList()->GetActiveWebState());
+// WebState without crashing.
+TEST_F(AppBarMediatorTest, TestNavigateToPageForItem_SafeWhenNoActiveWebState) {
+  ASSERT_EQ(nullptr, regular_browser_->GetWebStateList()->GetActiveWebState());
 
-    std::unique_ptr<web::NavigationItem> item = web::NavigationItem::Create();
-    [mediator_ navigateToPageForItem:item.get()];
-  }
-
-  // Verify that calling `navigateToPageForItem:` when `kFiveButtonAppBarLayout`
-  // is disabled safely returns without navigating or hitting `NOTREACHED()`.
-  {
-    base::test::ScopedFeatureList scoped_feature_list;
-    scoped_feature_list.InitAndDisableFeature(kFiveButtonAppBarLayout);
-    RecreateMediator();
-
-    auto web_state = std::make_unique<web::FakeWebState>();
-    auto nav_manager = std::make_unique<TestNavigationManager>();
-    TestNavigationManager* raw_nav_manager = nav_manager.get();
-    constexpr char kTestURL[] = "https://example.com/0";
-    nav_manager->AddItem(GURL(kTestURL), ui::PAGE_TRANSITION_LINK);
-    constexpr int kIndex = 0;
-    web::NavigationItem* item = raw_nav_manager->GetItemAtIndex(kIndex);
-    web_state->SetNavigationManager(std::move(nav_manager));
-    regular_browser_->GetWebStateList()->InsertWebState(
-        std::move(web_state),
-        WebStateList::InsertionParams::AtIndex(0).Activate());
-
-    [mediator_ navigateToPageForItem:item];
-    constexpr int kInvalidIndex = -1;
-    EXPECT_EQ(kInvalidIndex, raw_nav_manager->last_navigated_index());
-  }
+  std::unique_ptr<web::NavigationItem> item = web::NavigationItem::Create();
+  [mediator_ navigateToPageForItem:item.get()];
 }
 
-// Tests that under `kFiveButtonAppBarLayout`, back and forward buttons are
-// disabled on the consumer and back, forward, and history-menu navigations are
-// blocked while the active tab is `kActorControlled`, then restored when
-// returning to `kInactive`.
+// Tests that back and forward buttons are disabled on the consumer and back,
+// forward, and history-menu navigations are blocked while the active tab is
+// `kActorControlled`, then restored when returning to `kInactive`.
 TEST_F(AppBarMediatorTest,
        TestBackForwardDisabledAndBlockedWhenActorControlled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-  RecreateMediator();
-
   constexpr char kTestURL0[] = "https://example.com/0";
   constexpr char kTestURL1[] = "https://example.com/1";
   constexpr char kTestURL2[] = "https://example.com/2";
@@ -3673,11 +3643,6 @@ TEST_F(AppBarMediatorTest,
 // based on the active tab's actor control state, resetting to `NO` while the
 // Tab Grid or Incognito is visible.
 TEST_F(AppBarMediatorTest, TestActorControlledUpdatesConsumer) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {kNextOldDesign, kFiveButtonAppBarLayout}, {});
-  RecreateMediator();
-
   auto web_state = std::make_unique<web::FakeWebState>();
   web_state->SetBrowserState(regular_profile_);
   web_state->SetNavigationManager(std::make_unique<TestNavigationManager>());

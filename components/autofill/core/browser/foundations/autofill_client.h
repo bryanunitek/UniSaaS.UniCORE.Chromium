@@ -130,8 +130,6 @@ namespace autofill {
 class ActorAutofillManager;
 class AutofillManager;
 class AddressNormalizer;
-class AtMemoryManager;
-class AtMemoryQueryService;
 class AutocompleteHistoryManager;
 class AutofillAblationStudy;
 class AutofillAiManager;
@@ -173,6 +171,7 @@ class TouchToFillAutofillDelegate;
 class ValuablesDataManager;
 class AutofillAiPersonalContextAccessManager;
 class PersonalContextEntityMetadataManager;
+class PersonalContextNoticeTracker;
 class VotesUploader;
 class PasswordManagerAutofillHelperDelegate;
 class WalletPassAccessManager;
@@ -501,6 +500,10 @@ class AutofillClient {
   virtual personal_context::PersonalContextFirstRunService*
   GetPersonalContextFirstRunService();
 
+  // Returns the `PersonalContextNoticeTracker` instance for the tab of this
+  // client, or `nullptr` if unavailable.
+  virtual PersonalContextNoticeTracker* GetPersonalContextNoticeTracker();
+
   // Gets the AutocompleteHistoryManager instance associated with the client.
   virtual AutocompleteHistoryManager* GetAutocompleteHistoryManager() = 0;
 
@@ -556,14 +559,6 @@ class AutofillClient {
   }
 
   virtual IdentityCredentialDelegate* GetIdentityCredentialDelegate();
-
-  // Returns the `AtMemoryQueryService` associated with the profile of
-  // the window of this tab.
-  virtual AtMemoryQueryService* GetAtMemoryQueryService();
-
-  // Returns the `AtMemoryManager`.
-  virtual AtMemoryManager* GetAtMemoryManager();
-  const AtMemoryManager* GetAtMemoryManager() const;
 
   // Returns the enablement state of the Accessibility Annotator.
   // TODO(crbug.com/524193567) Delete this method once all the invocations are
@@ -703,9 +698,6 @@ class AutofillClient {
   // Opens Gmail for the OTP retrieval flow.
   virtual void OpenGmailForOtps();
 
-  // Returns true if the Glic sidebar is enabled and can be opened.
-  virtual bool IsGlicEnabled() const;
-
   // Returns true if the user has completed onboarding / opted in to Gemini in
   // Chrome (Glic).
   virtual bool IsGlicConsented() const;
@@ -746,13 +738,6 @@ class AutofillClient {
   virtual void TriggerPersonalizationAndTrustSurveys(
       FillingProduct filling_product,
       const HatsSurveyStringData& field_filling_stats_data);
-
-  // Triggers a survey to ask the user about their experience regarding
-  // AtMemory. `is_dismissed` specifies whether the survey is for dismissing
-  // AtMemory without accepting any suggestion.
-  virtual void TriggerAtMemoryPersonalizationAndTrustSurvey(
-      bool is_dismissed,
-      const HatsSurveyStringData& product_specific_data);
 
   // Triggers a survey to ask the user about their experience regarding
   // dismissed OTP suggestions.
@@ -848,6 +833,13 @@ class AutofillClient {
       AutofillTapjackingProtector::AuthorizationType authorization_type,
       AutofillTapjackingProtector::AuthorizationCallback callback);
 #endif
+
+  // Returns whether the Android soft keyboard (on-screen IME only, not hardware
+  // keyboards or manual-filling accessory sheets) is currently visible for this
+  // tab's view. Returns `false` on non-Android platforms, on Android embedders
+  // that do not override it, or when no view, container view, or window is
+  // attached.
+  virtual bool IsSoftKeyboardVisible() const;
 
 #if BUILDFLAG(IS_IOS)
   // Checks whether `field_id` is the last field that for which

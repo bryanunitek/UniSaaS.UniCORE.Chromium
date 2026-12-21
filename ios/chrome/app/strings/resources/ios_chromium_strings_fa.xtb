@@ -93,6 +93,7 @@
 <translation id="2640367368802736659">‏نکته Chromium: آنچه را می‌بینید با «لنز Google» جستجو کنید</translation>
 <translation id="2650312721222849884">‏در همه دستگاه‌هایی که در آن‌ها از Chromium استفاده می‌کنید، همگام‌سازی را روشن کنید تا بتوانید برگه‌هایتان را ببینید</translation>
 <translation id="2684230048001240293">‏Chromium را برای همگام‌سازی زبانه‌ها، گذرواژه‌ها، و اطلاعات پرداخت در همه دستگاه‌ها به‌عنوان پیش‌فرض تنظیم کنید</translation>
+<translation id="2718579559592158649">‏کارهایتان را با مرور خودکار Chromium انجام دهید</translation>
 <translation id="2730884209570016437">‏Chromium نمی‌تواند از دوربین استفاده کند زیرا برنامه دیگری از آن استفاده می‌کند</translation>
 <translation id="2798503587425057129">‏فهرست خواندن Chromium را باز می‌کند.</translation>
 <translation id="28276745681323897">‏می‌توانید <ph name="BEGIN_LINK" />مدیریت کنید چه داده‌هایی از Chromium در «حساب Google» شما ذخیره شود<ph name="END_LINK" />.
@@ -121,6 +122,7 @@
 پیش‌از عوض کردن حساب، چند دقیقه صبر کنید. اگر حساب را اکنون عوض کنید، این داده‌ها حذف خواهد شد.</translation>
 <translation id="3440830787838130530">‏به‌راحتی و با ایمنی نسخه‌ای از گذرواژه را در «مدیر گذرواژه Google» با گروه خانواده‌تان هم‌رسانی کنید</translation>
 <translation id="3445351634096573377">‏پیوندهای موجود در پیام‌ها و اسناد را مستقیماً در Chromium باز کنید.</translation>
+<translation id="3452692166512968448">‏‫«Gemini در Chromium» از مرور خودکار برای کار کردن در زبانه‌ها و تکمیل کردن تکالیفی که به آن می‌دهید استفاده می‌کند. <ph name="BEGIN_LINK" />بیشتر بدانید<ph name="END_LINK" /></translation>
 <translation id="3472200483164753384">‏در Chromium Canary پشتیبانی نمی‌شود</translation>
 <translation id="347967311580159871">‏برای تنظیمات بیشتری که از داده‌ها برای بهبود تجربه شما در Chromium استفاده می‌کنند، به <ph name="BEGIN_LINK" />سرویس‌های Google<ph name="END_LINK" /> بروید.</translation>
 <translation id="3512168799938877162">‏گذرواژه شما هم‌رسانی نشد. اتصال اینترنت را بررسی کنید و مطمئن شوید به سیستم Chromium وارد شده باشید. سپس، دوباره امتحان کنید.</translation>
@@ -290,6 +292,7 @@
 <translation id="6820823224820483452">‏Chromium نمی‌تواند همه گذرواژه‌هایتان را بررسی کند. فردا دوباره امتحان کنید.</translation>
 <translation id="6830782797004194206">‏با تکمیل خودکار Chromium سریع‌تر به سیستم وارد شوید</translation>
 <translation id="6831043979455480757">ترجمه</translation>
+<translation id="6832746847700888936">‏‫Gemini را در Chromium امتحان کنید</translation>
 <translation id="6852419005633611413">‏از جایگاه صفحه اصلی سریع‌تر به Chromium دسترسی داشته باشید</translation>
 <translation id="6852799557929001644">‏در دیگر برنامه‌های این دستگاه به گذرواژه‌های Chromium و موارد دیگر دسترسی داشته باشید.</translation>
 <translation id="6911341667534646387">‏همچنان از داده‌های Chromium ذخیره‌شده در «حساب Google» خود استفاده کنید</translation>
@@ -320,6 +323,7 @@
 <translation id="7531461704633548377">‏از Chromium</translation>
 <translation id="7554983317097061001">‏نکته Chromium: برنامه Chromium را به جایگاه انتقال دهید</translation>
 <translation id="7576863740961052505">‏مدیریت کردن تنظیمات Chromium</translation>
+<translation id="7656340475565475526">‏اجازه دهید Chromium برایتان مرور کند</translation>
 <translation id="7674213385180944843">‏Settings (تنظیمات) &gt; Privacy (حریم خصوصی) &gt; Camera (دوربین) &gt; Chromium را باز کنید و دوربین را روشن کنید.</translation>
 <translation id="7733418656985455268">‏نکته Chromium: جستجو کردن با «لنز»</translation>
 <translation id="7747820849741499258">‏جستجو در Chromium</translation>
@@ -363,6 +367,7 @@
 <translation id="8663480472502753423">‏به‌روز نگه داشتن Chromium</translation>
 <translation id="8671588626059602995">‏مطمئن شوید همه پیوندها همیشه در Chromium باز می‌شوند.</translation>
 <translation id="8685813584220679697">‏به سیستم این سایت و Chromium وارد شوید.</translation>
+<translation id="86879825373524322">‏‫«Gemini در Chromium» از «مرور خودکار» برای کار کردن در زبانه‌ها و کمک کردن به شما در انجام کارهایی مثل رزرو قرار، ساخت سبد خرید، و… استفاده می‌کند. این ابزار مراحل انجام کار را نشان می‌دهد و پیش از انجام اقدامات حساس، تلاش می‌کند تأیید بگیرد. همیشه می‌توانید آن را متوقف کنید یا کنترل را به‌دست بگیرید.</translation>
 <translation id="8697693743327341604">‏اگر پیشنهادی را انتخاب کنید یا نادیده بگیرید، Chromium خود را تطبیق می‌دهد تا به نمایش پیشنهادهای مرتبط‌تر در آینده کمک کند.</translation>
 <translation id="869832267508702259">‏‫Chromium را مرورگر پیش‌فرض کنید تا هرجا مرور می‌کنید اطلاعات آماری Gemini را دریافت کنید</translation>
 <translation id="8698780336333802489">‏وارد کردن در Chromium</translation>

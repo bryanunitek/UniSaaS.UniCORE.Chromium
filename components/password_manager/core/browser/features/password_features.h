@@ -71,6 +71,13 @@ BASE_DECLARE_FEATURE(kClearUndecryptablePasswordsOnSync);
 BASE_DECLARE_FEATURE(kCredentialManagementUnifiedUi);
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
+// When enabled, a PasswordStore binds its internal callbacks weakly and is
+// destroyed together with its profile instead of being retained after context
+// destruction. Disabled by default while components that outlive the store are
+// fixed.
+// TODO(crbug.com/595110688): Enable by default, then remove.
+BASE_DECLARE_FEATURE(kDestroyPasswordStoreOnProfileShutdown);
+
 #if BUILDFLAG(IS_WIN)
 // Killswitch for invoking the pending callback and recording kCanceledByChrome
 // when DeviceAuthenticatorWin::Cancel() is called.
@@ -139,6 +146,11 @@ BASE_DECLARE_FEATURE(kPasswordBlockInsecureContent);
 // PasswordManagerClient::IsFillingEnabled returns `false` for opaque origins.
 // Intended as a kill-switch.
 BASE_DECLARE_FEATURE(kPasswordBlockOpaqueOrigins);
+
+// Re-checks `PasswordManagerClient::IsFillingEnabled()` (and frame activity at
+// the `ContentPasswordManagerDriver` boundary) before filling passwords.
+// Intended as a kill switch.
+BASE_DECLARE_FEATURE(kPasswordCheckFillingEnabledBeforeFill);
 
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, DeletionOrigin is sent to Android Backend for password
@@ -224,6 +236,12 @@ BASE_DECLARE_FEATURE(kPasswordSignInInContextErrorResolution);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_ANDROID)
+// When enabled, PasswordStoreAndroidBackend requests passwords in pages from
+// GMS Core.
+BASE_DECLARE_FEATURE(kPasswordStoreAndroidBackendPagedReads);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 // Kill switch for preventing non-HTTP suggestions from being offered in
 // manual fallback flows on HTTP pages.
 // TODO(crbug.com/562975181): Clean up in M160.
@@ -235,6 +253,13 @@ BASE_DECLARE_FEATURE(kPreventPasswordManagerOnFederatedLogin);
 // Enables publishing of the password readines metric for users with the trusted
 // vault passphrase type.
 BASE_DECLARE_FEATURE(kRecordPasswordReadiness);
+
+#if !BUILDFLAG(IS_IOS)
+// Kill switch for requiring browser-side generation acceptance before presaving
+// a generated password.
+// TODO(crbug.com/580226414): Remove once stable.
+BASE_DECLARE_FEATURE(kRequireAcceptedGenerationForPresave);
+#endif  // !BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Enables "Needs access to keychain, restart chrome" bubble and banner.

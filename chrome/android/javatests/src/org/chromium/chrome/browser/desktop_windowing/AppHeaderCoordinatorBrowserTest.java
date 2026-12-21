@@ -37,16 +37,13 @@ import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.compositor.layouts.LayoutManagerChromeTablet;
 import org.chromium.chrome.browser.compositor.layouts.eventfilter.AreaMotionEventFilter;
 import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutHelperManager;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.hub.HubLayout;
 import org.chromium.chrome.browser.multiwindow.MultiWindowTestHelper;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
@@ -137,7 +134,6 @@ public class AppHeaderCoordinatorBrowserTest {
 
     @Test
     @MediumTest
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287385
     public void testTabStripHeightChangeInDesktopWindow() {
         ChromeTabbedActivity activity = mActivityTestRule.getActivity();
         triggerDesktopWindowingModeChange(activity, true);
@@ -163,7 +159,6 @@ public class AppHeaderCoordinatorBrowserTest {
 
     @Test
     @MediumTest
-    @DisabledTest(message = "crbug.com/540949052")
     public void testToggleTabStripVisibilityInDesktopWindow() {
         ChromeTabbedActivity activity = mActivityTestRule.getActivity();
         triggerDesktopWindowingModeChange(activity, true);
@@ -174,7 +169,9 @@ public class AppHeaderCoordinatorBrowserTest {
                 "Tab strip transition coordinator is null.", tabStripTransitionCoordinator);
 
         var stripLayoutHelperManager = activity.getLayoutManager().getStripLayoutHelperManager();
-        int fadeTransitionThresholdDp = stripLayoutHelperManager.getFadeTransitionThresholdDp();
+        int fadeTransitionThresholdDp =
+                ThreadUtils.runOnUiThreadBlocking(
+                        stripLayoutHelperManager::getFadeTransitionThresholdDp);
 
         // A small strip width should hide the strip by adding the strip fade transition scrim.
         int smallStripWidth = ViewUtils.dpToPx(activity, fadeTransitionThresholdDp - 1);
@@ -365,62 +362,6 @@ public class AppHeaderCoordinatorBrowserTest {
 
     @Test
     @MediumTest
-    @Restriction(DeviceFormFactor.PHONE) // https://crbug.com/393388366
-    public void testKeyboardInDesktopWindow_RootViewPadded() {
-        ChromeTabbedActivity activity = mActivityTestRule.getActivity();
-        triggerDesktopWindowingModeChange(activity, true);
-        var insetObserver = activity.getWindowAndroid().getInsetObserver();
-
-        // Navigate to a URL with an input field. Clicking on it should trigger the OSK.
-        loadEditablePageAndShowKeyboard();
-
-        // Verify that the root view is padded at the bottom to account for the OSK inset.
-        var rootView = activity.getWindow().getDecorView().getRootView();
-        CriteriaHelper.pollUiThread(
-                () -> {
-                    var keyboardInset =
-                            insetObserver
-                                    .getLastRawWindowInsets()
-                                    .getInsets(WindowInsetsCompat.Type.ime())
-                                    .bottom;
-                    Criteria.checkThat(rootView.getPaddingBottom(), Matchers.is(keyboardInset));
-                });
-
-        // Remove input field focus to hide the keyboard.
-        JavaScriptUtils.executeJavaScript(
-                mActivityTestRule.getWebContents(), "document.querySelector('input').blur()");
-
-        // Verify that the root view bottom padding uses the nav bar bottom inset.
-        CriteriaHelper.pollUiThread(
-                () -> {
-                    var navBarBottomInset =
-                            insetObserver
-                                    .getLastRawWindowInsets()
-                                    .getInsets(WindowInsetsCompat.Type.navigationBars())
-                                    .bottom;
-                    Criteria.checkThat(rootView.getPaddingBottom(), Matchers.is(navBarBottomInset));
-                });
-
-        // Dispatch window insets to simulate no overlap of the app window with the nav bar.
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    insetObserver.onApplyWindowInsets(
-                            rootView,
-                            new WindowInsetsCompat.Builder()
-                                    .setInsets(
-                                            WindowInsetsCompat.Type.navigationBars(),
-                                            Insets.of(0, 0, 0, 0))
-                                    .build());
-                });
-
-        // Verify that the root view bottom padding is reset.
-        CriteriaHelper.pollUiThread(
-                () -> Criteria.checkThat(rootView.getPaddingBottom(), Matchers.is(0)));
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures({ChromeFeatureList.EDGE_TO_EDGE_TABLET})
     @Restriction(DeviceFormFactor.TABLET_OR_DESKTOP)
     @DisabledTest(message = "crbug.com/444486094")
     public void testKeyboardInDesktopWindow_RootViewNotPadded() {

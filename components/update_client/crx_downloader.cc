@@ -20,6 +20,8 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/trace_event/trace_event.h"
@@ -70,18 +72,19 @@ CancelCallback CrxDownloader::StartDownloadFromUrl(
     const GURL& url,
     const std::string& expected_hash,
     ProgressCallback progress_callback,
-    DownloadCallback download_callback) {
+    DownloadCallback download_callback,
+    int64_t expected_size) {
   std::vector<GURL> urls;
   urls.push_back(url);
   return StartDownload(urls, expected_hash, progress_callback,
-                       std::move(download_callback));
+                       std::move(download_callback), expected_size);
 }
 
-CancelCallback CrxDownloader::StartDownload(
-    const std::vector<GURL>& urls,
-    const std::string& expected_hash,
-    ProgressCallback progress_callback,
-    DownloadCallback download_callback) {
+CancelCallback CrxDownloader::StartDownload(const std::vector<GURL>& urls,
+                                            const std::string& expected_hash,
+                                            ProgressCallback progress_callback,
+                                            DownloadCallback download_callback,
+                                            int64_t expected_size) {
   TRACE_EVENT("update_client", "CrxDownloader::StartDownload",
               perfetto::Flow::FromPointer(this));
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -102,6 +105,7 @@ CancelCallback CrxDownloader::StartDownload(
 
   urls_ = urls;
   expected_hash_ = expected_hash;
+  expected_size_ = expected_size > 0 ? expected_size : -1;
   current_url_ = urls_.begin();
   download_callback_ = std::move(download_callback);
   progress_callback_ = progress_callback;
@@ -244,10 +248,10 @@ void CrxDownloader::HandleDownloadError(
     return;
   }
 
-  // If an error has occured, try the next url if there is any,
+  // If an error has occurred, try the next url if there is any,
   // or try the successor in the chain if there is any successor.
-  // If this downloader has received a 5xx error for the current url,
-  // as indicated by the |is_handled| flag, remove that url from the list of
+  // If this downloader has received a 5xx or 429 error for the current url,
+  // as indicated by the `is_handled` flag, remove that url from the list of
   // urls so the url is never tried again down the chain.
   if (is_handled) {
     current_url_ = urls_.erase(current_url_);
@@ -263,9 +267,9 @@ void CrxDownloader::HandleDownloadError(
 
   // Try downloading using the next downloader.
   if (successor_ && !urls_.empty()) {
-    cancel_attempt_callback_ =
-        successor_->StartDownload(urls_, expected_hash_, progress_callback_,
-                                  std::move(download_callback_));
+    cancel_attempt_callback_ = successor_->StartDownload(
+        urls_, expected_hash_, progress_callback_,
+        std::move(download_callback_), expected_size_);
     return;
   }
 

@@ -4,8 +4,8 @@
 
 #include "components/variations/variations_seed_store.h"
 
-#include <array>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -15,17 +15,17 @@
 #include "base/build_time.h"
 #include "base/byte_size.h"
 #include "base/check.h"
-#include "base/check_op.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/metrics/field_trial.h"
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
@@ -53,12 +53,10 @@
 #include "components/variations/proto/study.pb.h"
 #include "components/variations/proto/variations_seed.pb.h"
 #include "components/variations/seed_reader_writer.h"
+#include "components/variations/variations_features.h"
 #include "components/variations/variations_safe_seed_store.h"
 #include "components/variations/variations_switches.h"
 #include "components/variations/variations_test_utils.h"
-#include "crypto/hash.h"
-#include "crypto/keypair.h"
-#include "crypto/sign.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
@@ -423,48 +421,6 @@ void CheckSafeSeedAndSeedPrefsAreCleared(const TestingPrefServiceSimple& prefs,
   EXPECT_TRUE(PrefHasDefaultValue(prefs, prefs::kVariationsSafeSeedLocale));
 }
 
-// Helper that generates a real ML-DSA-44 + ECDSA P-256 keypair and signs seeds
-// using the exact Tink COMPOSITE_SIGN_MLDSA_44_ECDSA_P256_TINK_RAW scheme.
-struct TestHybridKeyPair {
-  TestHybridKeyPair()
-      : mldsa_priv(std::make_unique<MLDSA44_private_key>()),
-        ecdsa_priv(crypto::keypair::PrivateKey::GenerateEcP256()) {
-    uint8_t mldsa_seed[MLDSA_SEED_BYTES];
-    CHECK(MLDSA44_generate_key(mldsa_pub.data(), mldsa_seed, mldsa_priv.get()));
-    ecdsa_pub = crypto::keypair::PublicKey::FromPrivateKey(ecdsa_priv)
-                    .ToUncompressedX962Point();
-    CHECK_EQ(ecdsa_pub.size(), 65u);
-  }
-
-  std::vector<uint8_t> SignRaw(const std::string& seed_bytes) const {
-    constexpr std::string_view kPrefix = "CompositeAlgorithmSignatures2025";
-    constexpr std::string_view kLabel = "COMPSIG-MLDSA44-ECDSA-P256-SHA256";
-    const auto seed_hash = crypto::hash::Sha256(seed_bytes);
-    const std::string m_prime =
-        base::StrCat({kPrefix, kLabel, std::string_view("\0", 1),
-                      base::as_string_view(seed_hash)});
-    const base::span<const uint8_t> m_prime_bytes = base::as_byte_span(m_prime);
-
-    std::vector<uint8_t> raw_sig(MLDSA44_SIGNATURE_BYTES);
-    CHECK(MLDSA44_sign(raw_sig.data(), mldsa_priv.get(), m_prime_bytes.data(),
-                       m_prime_bytes.size(), base::as_byte_span(kLabel).data(),
-                       kLabel.size()));
-    std::vector<uint8_t> ecdsa_sig = crypto::sign::Sign(
-        crypto::sign::SignatureKind::ECDSA_SHA256, ecdsa_priv, m_prime_bytes);
-    raw_sig.insert(raw_sig.end(), ecdsa_sig.begin(), ecdsa_sig.end());
-    return raw_sig;
-  }
-
-  std::string SignHeader(const std::string& seed_bytes, uint32_t key_id) const {
-    return base::StrCat({base::NumberToString(key_id), ":",
-                         base::Base64Encode(SignRaw(seed_bytes))});
-  }
-
-  std::unique_ptr<MLDSA44_private_key> mldsa_priv;
-  std::array<uint8_t, MLDSA44_PUBLIC_KEY_BYTES> mldsa_pub = {};
-  crypto::keypair::PrivateKey ecdsa_priv;
-  std::vector<uint8_t> ecdsa_pub;
-};
 }  // namespace
 
 class VariationsSeedStoreTest : public ::testing::Test {
@@ -2995,6 +2951,18 @@ TEST_F(LoadSafeSeedDataSeedFilesGroupTest,
     seed_store->StoreSafeSeed(promotion.GetCallback(), data_a, "", 1,
                               *client_state, base::Time::Now());
     ASSERT_FALSE(promotion.IsReady());
+    // Wait for off-thread validation to post back so `safe`'s coalesced startup
+    // read holds both the download and promotion callbacks concurrently before
+    // `safe_tasks` executes.
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    base::RunLoop flush_ui_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, flush_ui_loop.QuitClosure());
+    flush_ui_loop.Run();
+    safe_tasks->RunPendingTasks();
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return promotion.IsReady() || safe_tasks->NumPendingTasks() > 0u;
+    }));
     safe_tasks->RunPendingTasks();
     ASSERT_TRUE(download.Get<0>());
     ASSERT_TRUE(promotion.Get());
@@ -3067,6 +3035,8 @@ TEST_F(LoadSafeSeedDataSeedFilesGroupTest,
     base::test::TestFuture<bool> promotion;
     seed_store->StoreSafeSeed(promotion.GetCallback(), data_a, "", 1,
                               *client_state, base::Time::Now());
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return safe_tasks->NumPendingTasks() == 1u; }));
     safe_tasks->RunPendingTasks();
     ASSERT_TRUE(base::test::RunUntil(
         [&] { return latest_tasks->NumPendingTasks() == 1u; }));
@@ -4835,7 +4805,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        InvalidMalformedAndTruncatedHybridSignaturesRejected) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/2, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/2, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   const std::string seed_bytes = SerializeSeed(CreateTestSeed());
   const std::vector<uint8_t> valid_raw_sig = key_pair_.SignRaw(seed_bytes);
@@ -4880,7 +4851,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
 
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
   const std::string pq_signature =
       key_pair_.SignHeader(seed_bytes, /*key_id=*/1);
 
@@ -4908,7 +4880,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        ImportInitialSeedWithPqSignatureVerifiesAndDistrustsLegacyKey) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/3, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/3, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   const std::string seed_bytes = SerializeSeed(CreateTestSeed());
   const std::string pq_signature =
@@ -4933,7 +4906,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        RejectedLegacySeedWhenDistrustedPreservesStoredPqSeed) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   const std::string pq_seed_bytes = SerializeSeed(CreateTestSeed());
   const std::string pq_signature =
@@ -5006,7 +4980,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
 
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
   const std::string seed_bytes = SerializeSeed(CreateTestSeed());
   const std::string pq_signature =
       key_pair_.SignHeader(seed_bytes, /*key_id=*/1);
@@ -5031,10 +5006,12 @@ TEST_F(VariationsSeedStoreHybridSignatureTest, CrossKeyIdMismatchRejected) {
   TestHybridKeyPair second_key_pair;
   base::ScopedClosureRunner key1_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
   base::ScopedClosureRunner key2_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/2, second_key_pair.mldsa_pub, second_key_pair.ecdsa_pub);
+          /*key_id=*/2, second_key_pair.mldsa_public_key(),
+          second_key_pair.ecdsa_public_key());
 
   const std::string seed_bytes = SerializeSeed(CreateTestSeed());
   // Sign with Key 1's private key, but label the signature as Key 2.
@@ -5055,7 +5032,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        DeltaCompressedSeedWithHybridSignatureVerifiesAndDistrustsLegacyKey) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   // Seed the store with the uncompressed initial seed while the legacy key is
   // still trusted.
@@ -5120,7 +5098,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        HybridSeedWithReceiveVerificationDisabledDoesNotDistrustLegacyKey) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   TestVariationsSeedStore unverified_store(
       &prefs_, base::FilePath(), /*signature_verification_needed=*/false);
@@ -5144,7 +5123,8 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
        LegacySafeSeedRejectedWhenLoadVerificationDisabled) {
   base::ScopedClosureRunner key_override =
       VariationsSeedStore::OverridePinnedHybridKeyForTesting(
-          /*key_id=*/1, key_pair_.mldsa_pub, key_pair_.ecdsa_pub);
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
 
   // Configure the store like Android/iOS Chrome: signature verification runs on
   // receive, but full crypto verification is disabled on startup load.
@@ -5260,6 +5240,226 @@ TEST_F(VariationsSeedStoreHybridSignatureTest,
   histogram_tester.ExpectUniqueSample("Variations.SeedLoadResult",
                                       LoadSeedResult::kInvalidSignature, 1);
   EXPECT_TRUE(mobile_store.GetSeedReaderWriterForTesting()->IsEmpty());
+}
+
+TEST_F(VariationsSeedStoreHybridSignatureTest,
+       EarlyStartupHybridSeedVerificationDoesNotAccessFeatureList) {
+  base::ScopedClosureRunner key_override =
+      VariationsSeedStore::OverridePinnedHybridKeyForTesting(
+          /*key_id=*/1, key_pair_.mldsa_public_key(),
+          key_pair_.ecdsa_public_key());
+
+  const std::string seed_bytes = SerializeSeed(CreateTestSeed());
+  const std::string pq_signature =
+      key_pair_.SignHeader(seed_bytes, /*key_id=*/1);
+
+  auto expect_no_early_feature_access = []() {
+    const base::Feature* early_feature =
+        base::FeatureList::GetEarlyAccessedFeatureForTesting();
+    EXPECT_FALSE(early_feature)
+        << "Accessed feature before FeatureList registration: "
+        << early_feature->name;
+  };
+
+  // Regular seed load during early startup before `base::FeatureList` is
+  // registered. Run this before `StoreSafeSeed()` so the regular seed is not
+  // aliased to the safe seed via `kIdenticalToSafeSeedSentinel`.
+  ASSERT_TRUE(StoreSeedSync(seed_bytes, pq_signature));
+  ASSERT_FALSE(seed_store_->GetSeedReaderWriterForTesting()
+                   ->IsIdenticalToSafeSeedSentinel());
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithNullFeatureAndFieldTrialLists();
+    ASSERT_FALSE(base::FeatureList::GetInstance());
+
+    base::HistogramTester histogram_tester;
+    LoadAndExpectSeed(*seed_store_, seed_bytes, pq_signature);
+    histogram_tester.ExpectUniqueSample("Variations.LoadSeedSignature",
+                                        VerifySignatureResult::kValidSignature,
+                                        1);
+    expect_no_early_feature_access();
+  }
+
+  // Safe seed load during early startup.
+  std::unique_ptr<ClientFilterableState> client_state =
+      CreateTestClientFilterableState();
+  base::test::TestFuture<bool> store_safe_future;
+  seed_store_->StoreSafeSeed(store_safe_future.GetCallback(), seed_bytes,
+                             pq_signature, /*seed_milestone=*/1, *client_state,
+                             base::Time::Now());
+  ASSERT_TRUE(store_safe_future.Get());
+  std::unique_ptr<ClientFilterableState> loaded_safe_client_state =
+      CreateTestClientFilterableState();
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithNullFeatureAndFieldTrialLists();
+    ASSERT_FALSE(base::FeatureList::GetInstance());
+
+    base::HistogramTester histogram_tester;
+    VariationsSeed loaded_safe_seed;
+    EXPECT_TRUE(seed_store_->LoadSafeSeedSync(&loaded_safe_seed,
+                                              loaded_safe_client_state.get()));
+    histogram_tester.ExpectUniqueSample(
+        "Variations.SafeMode.LoadSafeSeed.SignatureValidity",
+        VerifySignatureResult::kValidSignature, 1);
+    expect_no_early_feature_access();
+  }
+
+  // Initial seed import during early startup.
+  TestingPrefServiceSimple initial_seed_prefs;
+  VariationsSeedStore::RegisterPrefs(initial_seed_prefs.registry());
+  auto initial_seed = std::make_unique<SeedResponse>();
+  initial_seed->data = base::ToVector(base::as_byte_span(seed_bytes));
+  initial_seed->signature = pq_signature;
+  initial_seed->country = "us";
+  initial_seed->date = base::Time::Now();
+  initial_seed->is_gzip_compressed = false;
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithNullFeatureAndFieldTrialLists();
+    ASSERT_FALSE(base::FeatureList::GetInstance());
+
+    base::HistogramTester histogram_tester;
+    TestVariationsSeedStore initial_seed_store(
+        &initial_seed_prefs, base::FilePath(),
+        /*signature_verification_needed=*/true, std::move(initial_seed),
+        /*use_first_run_prefs=*/false);
+    EXPECT_TRUE(initial_seed_prefs.GetBoolean(
+        prefs::kVariationsLegacySeedKeyDistrusted));
+    LoadAndExpectSeed(initial_seed_store, seed_bytes, pq_signature);
+    histogram_tester.ExpectUniqueSample("Variations.StoreSeedSignature",
+                                        VerifySignatureResult::kValidSignature,
+                                        1);
+    histogram_tester.ExpectUniqueSample("Variations.LoadSeedSignature",
+                                        VerifySignatureResult::kValidSignature,
+                                        1);
+    expect_no_early_feature_access();
+  }
+}
+
+class OffThreadSafeSeedStoreTest : public SeedStoreGroupTestBase {
+ public:
+  OffThreadSafeSeedStoreTest()
+      : SeedStoreGroupTestBase(kSafeSeedFieldsPrefs, kSeedFilesGroup) {}
+  ~OffThreadSafeSeedStoreTest() override = default;
+};
+
+TEST_F(OffThreadSafeSeedStoreTest, StoresValidSafeSeedOffThread) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kOffThreadVariationsSeedPostProcessing);
+
+  std::unique_ptr<ClientFilterableState> client_state =
+      CreateTestClientFilterableState();
+  const base::Time expected_reference_date =
+      base::GetBuildTime() + base::Days(1);
+  client_state->reference_date = expected_reference_date;
+  TestVariationsSeedStore seed_store(&prefs_, temp_dir_.GetPath(),
+                                     /*signature_verification_needed=*/true);
+  seed_store.SetSafeSeedReaderWriterForTesting(std::move(seed_reader_writer_));
+
+  std::string expected_seed;
+  ASSERT_TRUE(base::Base64Decode(TestSeedData().base64_uncompressed_data,
+                                 &expected_seed));
+  const std::string expected_signature = TestSeedData().base64_signature;
+
+  base::HistogramTester histogram_tester;
+  base::RunLoop run_loop;
+  bool store_seed_result = false;
+  seed_store.StoreSafeSeed(
+      base::BindLambdaForTesting([&store_seed_result, &run_loop](bool result) {
+        store_seed_result = result;
+        run_loop.Quit();
+      }),
+      expected_seed, expected_signature, /*seed_milestone=*/92, *client_state,
+      base::Time::Now() - base::Hours(1));
+  // Match SafeSeedManager::RecordSuccessfulFetch, which resets ActiveSeedState
+  // immediately after StoreSafeSeed() returns.
+  client_state.reset();
+  run_loop.Run();
+  timer_.Fire();
+  file_writer_thread_.FlushForTesting();
+  base::RunLoop flush_ui_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, flush_ui_loop.QuitClosure());
+  flush_ui_loop.Run();
+
+  ASSERT_TRUE(store_seed_result);
+  VariationsSeed loaded_seed;
+  std::unique_ptr<ClientFilterableState> loaded_client_state =
+      CreateTestClientFilterableState();
+  EXPECT_TRUE(
+      seed_store.LoadSafeSeedSync(&loaded_seed, loaded_client_state.get()));
+  EXPECT_EQ(expected_reference_date, loaded_client_state->reference_date);
+  histogram_tester.ExpectUniqueSample(
+      "Variations.SafeMode.StoreSafeSeed.Result", StoreSeedResult::kSuccess, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Variations.SafeMode.StoreSafeSeed.SignatureValidity",
+      VerifySignatureResult::kValidSignature, 1);
+}
+
+TEST_F(OffThreadSafeSeedStoreTest, RejectsInvalidSafeSeedOffThread) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kOffThreadVariationsSeedPostProcessing);
+
+  const std::string expected_signature = "existing_signature";
+  prefs_.SetString(prefs::kVariationsSafeSeedSignature, expected_signature);
+  std::unique_ptr<ClientFilterableState> client_state =
+      CreateTestClientFilterableState();
+
+  TestVariationsSeedStore seed_store(&prefs_, temp_dir_.GetPath(),
+                                     /*signature_verification_needed=*/true);
+  seed_store.SetSafeSeedReaderWriterForTesting(std::move(seed_reader_writer_));
+
+  base::HistogramTester histogram_tester;
+  base::RunLoop run_loop;
+  bool store_seed_result = true;
+  seed_store.StoreSafeSeed(
+      base::BindLambdaForTesting([&store_seed_result, &run_loop](bool result) {
+        store_seed_result = result;
+        run_loop.Quit();
+      }),
+      "corrupt_seed_bytes", TestSeedData().base64_signature,
+      /*seed_milestone=*/92, *client_state, base::Time::Now());
+  run_loop.Run();
+
+  EXPECT_FALSE(store_seed_result);
+  EXPECT_FALSE(timer_.IsRunning());
+  EXPECT_EQ(prefs_.GetString(prefs::kVariationsSafeSeedSignature),
+            expected_signature);
+  histogram_tester.ExpectUniqueSample(
+      "Variations.SafeMode.StoreSafeSeed.Result", StoreSeedResult::kFailedParse,
+      1);
+}
+
+TEST_F(OffThreadSafeSeedStoreTest,
+       DestroyingStoreCancelsPendingSafeSeedValidation) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kOffThreadVariationsSeedPostProcessing);
+
+  std::unique_ptr<ClientFilterableState> client_state =
+      CreateTestClientFilterableState();
+  auto seed_store = std::make_unique<TestVariationsSeedStore>(
+      &prefs_, temp_dir_.GetPath(), /*signature_verification_needed=*/true);
+  seed_store->SetSafeSeedReaderWriterForTesting(std::move(seed_reader_writer_));
+
+  std::string expected_seed;
+  ASSERT_TRUE(base::Base64Decode(TestSeedData().base64_uncompressed_data,
+                                 &expected_seed));
+
+  bool callback_called = false;
+  seed_store->StoreSafeSeed(
+      base::BindLambdaForTesting(
+          [&callback_called](bool) { callback_called = true; }),
+      expected_seed, TestSeedData().base64_signature, /*seed_milestone=*/92,
+      *client_state, base::Time::Now());
+  seed_store.reset();
+
+  base::ThreadPoolInstance::Get()->FlushForTesting();
+  base::RunLoop flush_ui_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, flush_ui_loop.QuitClosure());
+  flush_ui_loop.Run();
+  EXPECT_FALSE(callback_called);
 }
 
 }  // namespace variations

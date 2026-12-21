@@ -15,8 +15,8 @@
 #include "chrome/browser/ttc/core/hold_to_speak_controller.h"
 #include "chrome/browser/ttc/core/hotl/hotl_sound_player.h"
 #include "chrome/browser/ttc/core/overlay_controller.h"
-#include "chrome/browser/ttc/core/session_controller.h"
 #include "chrome/browser/ttc/core/session_view_delegate.h"
+#include "chrome/browser/ttc/core/warning_codes.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
@@ -27,7 +27,6 @@
 #include "content/public/browser/web_contents.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
-#include "ash/constants/ash_features.h"
 #include "chrome/browser/ttc/core/mic_privacy_indicator_chromeos.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -62,12 +61,16 @@ ToastId GetToastIdForError(ErrorCode error) {
   NOTREACHED();
 }
 
-ToastId GetToastIdForSpeakerVolumeWarning(SpeakerVolumeWarning warning) {
+ToastId GetToastIdForWarning(WarningCode warning) {
   switch (warning) {
-    case SpeakerVolumeWarning::kMuted:
+    case WarningCode::kSpeakerMuted:
       return ToastId::kTtcSpeakerMuted;
-    case SpeakerVolumeWarning::kLow:
+    case WarningCode::kSpeakerVolumeLow:
       return ToastId::kTtcSpeakerVolumeLow;
+    case WarningCode::kPageRestricted:
+      return ToastId::kTtcPageRestricted;
+    case WarningCode::kSystemMicrophoneMuted:
+      return ToastId::kTtcMicrophoneMuted;
   }
   NOTREACHED();
 }
@@ -94,6 +97,10 @@ void SessionViewImpl::OnError(ErrorCode error) {
   ShowToast(GetToastIdForError(error));
 }
 
+void SessionViewImpl::OnWarning(WarningCode warning) {
+  ShowToast(GetToastIdForWarning(warning));
+}
+
 void SessionViewImpl::OnUserAudioLevelUpdate(float audio_level) {
   audio_level_callbacks_.Notify(audio_level);
 }
@@ -104,24 +111,6 @@ void SessionViewImpl::OnMicCaptureChanged(bool capturing) {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 }
 
-void SessionViewImpl::OnSystemMicMuteChanged(bool muted, bool at_stream_start) {
-  if (!muted) {
-    return;
-  }
-#if BUILDFLAG(IS_CHROMEOS)
-  // Without the video conference tray, ChromeOS notifies the user itself when
-  // a stream opens muted. The tray's own nudge never sees TTC's stream.
-  if (at_stream_start && !ash::features::IsVideoConferenceEnabled()) {
-    return;
-  }
-#endif  // BUILDFLAG(IS_CHROMEOS)
-  ShowToast(ToastId::kTtcMicrophoneMuted);
-}
-
-void SessionViewImpl::OnSpeakerVolumeWarning(SpeakerVolumeWarning warning) {
-  ShowToast(GetToastIdForSpeakerVolumeWarning(warning));
-}
-
 void SessionViewImpl::OnPointerLocationsReported(
     base::span<const gfx::Point> points) {
   // `points` are relative to these contents.
@@ -129,10 +118,6 @@ void SessionViewImpl::OnPointerLocationsReported(
           delegate().GetVoiceFocusedWebContents()) {
     overlay_controller_->ShowPointerMarks(*contents, points);
   }
-}
-
-void SessionViewImpl::OnPageRestricted(PageRestrictionReason reason) {
-  ShowToast(ToastId::kTtcPageRestricted);
 }
 
 void SessionViewImpl::OnHotlConfirmationRequested(

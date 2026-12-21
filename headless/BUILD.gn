@@ -373,6 +373,7 @@ source_set("headless_browser") {
     "//build:branding_buildflags",
     "//build/config/linux/dbus:buildflags",
     "//components/cookie_config",
+    "//components/devtools/protocol_helpers",
     "//components/embedder_support",
     "//components/embedder_support:user_agent",
     "//components/headless/clipboard",
@@ -435,6 +436,14 @@ source_set("headless_browser") {
       "lib/browser/headless_window_parenting_client.h",
       "lib/browser/headless_window_tree_host.cc",
     ]
+  }
+
+  if (headless_enable_commands) {
+    sources += [
+      "lib/browser/headless_command_web_contents.cc",
+      "lib/browser/headless_command_web_contents.h",
+    ]
+    deps += [ "//components/headless/command_handler" ]
   }
 
   if (headless_support_field_trials) {
@@ -730,6 +739,7 @@ test("headless_browsertests") {
     "//testing/gmock",
     "//testing/gtest",
     "//tools/v8_context_snapshot:buildflags",
+    "//ui/accessibility:ax_base",
     "//ui/base/clipboard",
     "//ui/base/clipboard:clipboard_test_support",
     "//ui/shell_dialogs",
@@ -922,7 +932,10 @@ executable("headless_shell") {
       "//content:sandbox_helper_win",
       "//sandbox/win:common",
     ]
-    configs += [ "//build/config/win:delayloads" ]
+    configs += [
+      "//build/config/win:delayloads",
+      "//build/win:apisethelper",
+    ]
   }
 
   if (is_mac) {

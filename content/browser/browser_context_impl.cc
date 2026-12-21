@@ -12,11 +12,14 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/trace_event/trace_event.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "components/content_settings/core/common/features.h"
 #include "content/browser/background_sync/background_sync_scheduler.h"
@@ -30,6 +33,7 @@
 #include "content/browser/renderer_host/navigation_transitions/navigation_entry_screenshot_cache.h"
 #include "content/browser/renderer_host/navigation_transitions/navigation_entry_screenshot_manager.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
+#include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/speech/tts_controller_impl.h"
 #include "content/browser/storage_partition_impl.h"
 #include "content/browser/storage_partition_impl_map.h"
@@ -47,6 +51,7 @@
 #include "media/capabilities/webrtc_video_stats_db_impl.h"
 #include "media/mojo/services/video_decode_perf_history.h"
 #include "media/mojo/services/webrtc_video_perf_history.h"
+#include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "url/gurl.h"
 
@@ -67,15 +72,32 @@ void NotifyContextWillBeDestroyed(StoragePartition* partition) {
       ->OnBrowserContextWillBeDestroyed();
 }
 
-// Kill switch that controls whether to cancel navigations as part of
-// BrowserContext shutdown. See https://crbug.com/40274462.
-BASE_FEATURE(kCancelNavigationsDuringBrowserContextShutdown,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+absl::flat_hash_map<base::UnguessableToken, raw_ptr<BrowserContext>>&
+GetLiveBrowserContexts() {
+  static base::NoDestructor<
+      absl::flat_hash_map<base::UnguessableToken, raw_ptr<BrowserContext>>>
+      contexts;
+  return *contexts;
+}
 
 }  // namespace
 
 // static
 BrowserContextImpl* BrowserContextImpl::From(BrowserContext* self) {
+  return self->impl();
+}
+
+// static
+BrowserContext* BrowserContextImpl::FromUniqueToken(
+    const base::UnguessableToken& unique_token) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  auto& contexts = GetLiveBrowserContexts();
+  auto it = contexts.find(unique_token);
+  return it != contexts.end() ? it->second.get() : nullptr;
+}
+
+// static
+const BrowserContextImpl* BrowserContextImpl::From(const BrowserContext* self) {
   return self->impl();
 }
 
@@ -112,6 +134,9 @@ void BrowserContextImpl::WaitForBtmCleanupForTesting() {
 BrowserContextImpl::BrowserContextImpl(BrowserContext* self) : self_(self) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
 
+  auto [_, inserted] = GetLiveBrowserContexts().emplace(unique_token_, self_);
+  CHECK(inserted);
+
   background_sync_scheduler_ = base::MakeRefCounted<BackgroundSyncScheduler>();
 
   // Run MaybeCleanupBtm() very soon. We can't call it right now because it
@@ -127,6 +152,7 @@ BrowserContextImpl::~BrowserContextImpl() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   CHECK(!prefetch_service_, base::NotFatalUntil::M163)
       << "PrefetchService is not shut down properly";
+  GetLiveBrowserContexts().erase(unique_token_);
   DCHECK(!storage_partition_map_)
       << "StoragePartitionMap is not shut down properly";
 
@@ -184,15 +210,13 @@ void BrowserContextImpl::NotifyWillBeDestroyed() {
     return;
   }
   will_be_destroyed_soon_ = true;
+  GetLiveBrowserContexts().erase(unique_token_);
 
   self_->ForEachLoadedStoragePartition(&NotifyContextWillBeDestroyed);
 
   // Cancel navigations that are happening in the BrowserContext that's going
   // away.
-  if (base::FeatureList::IsEnabled(
-          kCancelNavigationsDuringBrowserContextShutdown)) {
-    RenderFrameHostImpl::CancelAllNavigationsForBrowserContextShutdown(self_);
-  }
+  RenderFrameHostImpl::CancelAllNavigationsForBrowserContextShutdown(self_);
 
   // Also forcibly release keep alive refcounts on RenderProcessHosts, to ensure
   // they destruct before the BrowserContext does.
@@ -288,6 +312,10 @@ media::WebrtcVideoPerfHistory* BrowserContextImpl::GetWebrtcVideoPerfHistory() {
 
 void BrowserContextImpl::ShutdownStoragePartitions() {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
+
+  // `NotifyWillBeDestroyed()` must be called first (see
+  // `BrowserContext::ShutdownStoragePartitions()`).
+  CHECK(will_be_destroyed_soon_);
 
   // The BackgroundSyncScheduler keeps raw pointers to partitions; clear it
   // first.
@@ -604,6 +632,38 @@ size_t BrowserContextImpl::GetShardCount() const {
 
 bool BrowserContextImpl::HasShards() const {
   return GetShardCount() > 1u;
+}
+
+void BrowserContextImpl::EnablePartialSiteIsolation() {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK(CanEnablePartialSiteIsolation())
+      << "Not in a valid state to call EnablePartialSiteIsolation().";
+  partial_site_isolation_enabled_ = true;
+}
+
+bool BrowserContextImpl::CanEnablePartialSiteIsolation() const {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  if (RenderProcessHost::run_renderer_in_process()) {
+    return false;
+  }
+  if (partial_site_isolation_enabled_ || has_created_browsing_instance_ ||
+      will_be_destroyed_soon_) {
+    return false;
+  }
+  for (RenderProcessHost::iterator it = RenderProcessHost::AllHostsIterator();
+       !it.IsAtEnd(); it.Advance()) {
+    RenderProcessHost* host = it.GetCurrentValue();
+    if (host->GetBrowserContext() == self_ && !host->IsUnused()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void BrowserContextImpl::NotifyBrowsingInstanceCreated(
+    base::PassKey<BrowsingInstance>) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  has_created_browsing_instance_ = true;
 }
 
 }  // namespace content

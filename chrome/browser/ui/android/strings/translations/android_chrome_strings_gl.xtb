@@ -202,7 +202,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="1779766957982586368">Pechar ventá</translation>
 <translation id="1780023393214832643">Contrasinais gardados en <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Ocultar sempre</translation>
-<translation id="1791662854739702043">Completouse a instalación</translation>
 <translation id="1792959175193046959">Cambia a localización de descarga predeterminada en calquera momento</translation>
 <translation id="1796666869097395659">Minimizar pestana para volver máis tarde</translation>
 <translation id="1799920918471566157">Consellos de Chrome</translation>
@@ -298,6 +297,7 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="2158475082070321257">Copiar ligazón ao texto destacado</translation>
 <translation id="2163089732491971196">Para usar e gardar os datos de Chrome na túa Conta de Google, introduce a túa frase de acceso</translation>
 <translation id="2164015935042801524">Fai clic co botón dereito aquí para mostrar as pestanas en vertical</translation>
+<translation id="216428714472334158">Pregúntalle a Gemini o que queiras, agora desde a barra de ferramentas</translation>
 <translation id="2166228530126694506">Versión <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">As descricións das imaxes están desactivadas</translation>
 <translation id="2172905120685242547">Queres pechar a ventá?</translation>
@@ -422,7 +422,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) perderá inmediatamente o acceso a "<ph name="GROUP_NAME" />" e xa non poderá interactuar contigo nos servizos de Google.</translation>
 <translation id="2581165646603367611">Borraranse as cookies, a memoria caché e outros datos dos sitios que Chrome non considera importantes.</translation>
 <translation id="2587052924345400782">Versión nova dispoñible</translation>
-<translation id="2593272815202181319">Monoespazado</translation>
 <translation id="2604138917550693049">Buscar imaxe con Google Lens</translation>
 <translation id="2604446170045642109">Podes desactivar o tema escuro para os sitios na configuración.</translation>
 <translation id="2605017215201958293">Escoita esta páxina coa IA</translation>
@@ -700,7 +699,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="3737319253362202215">Configuración da tradución</translation>
 <translation id="3738139272394829648">Tocar para buscar</translation>
 <translation id="3739455665973395693">Non hai ningún contrasinal vulnerado na túa Conta de Google</translation>
-<translation id="3739899004075612870">Engadiuse aos marcadores en <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Faino só se sabes de certo que o sitio é de confianza</translation>
 <translation id="3740525748616366977">A busca por voz non está dispoñible neste dispositivo</translation>
 <translation id="3749289110408117711">Nome de ficheiro</translation>
@@ -722,12 +720,10 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="3810973564298564668">Xestionar</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> descargas eliminadas</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Anexar ficheiros</translation>
 <translation id="38243391581572867">Lens non está dispoñible nesta conta.</translation>
 <translation id="38258275871320156">Só dispoñible para as ventás pequenas</translation>
 <translation id="3826529618131025925">Panel inferior de axuda e guía para activar as notificacións de consellos</translation>
 <translation id="3845098929839618392">Abrir en pestana de incógnito</translation>
-<translation id="3847319713229060696">Axudar a mellorar a seguranza na Web para todos</translation>
 <translation id="385051799172605136">Atrás</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> insire contido de <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Verifica que se trate dun fornecedor válido ou téntao de novo máis tarde.</translation>
@@ -747,7 +743,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, pestana silenciada e seleccionada</translation>
 <translation id="3911609878849982353">Ordenando do Z ao A</translation>
 <translation id="3924911262913579434">A función <ph name="SAFE_BROWSING_MODE" /> está activada</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">as últimas 4 semanas</translation>
 <translation id="393697183122708255">A busca por voz non está dispoñible</translation>
 <translation id="3941718885865495207">Panel inferior da opción de activar Achados de Chrome</translation>
@@ -782,7 +777,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> pestana estándar con actividade nova en grupos de pestanas compartidos}other{<ph name="TABS_COUNT_MANY" /> pestanas estándar con actividade nova en grupos de pestanas compartidos}}</translation>
 <translation id="405365679581583349">Actualiza os servizos de Google Play</translation>
 <translation id="405399507749852140">Recibe alertas se baixa o prezo en calquera sitio</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Información legal</translation>
 <translation id="4072805772816336153">Téntao de novo máis tarde</translation>
 <translation id="4084682180776658562">Marcador</translation>
@@ -791,7 +785,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4095146165863963773">Queres eliminar os datos da aplicación?</translation>
 <translation id="4095483462103784441">Crear grupo de pestanas</translation>
 <translation id="4098552968111329864">Para protexer o teu traballo en Chrome, a túa organización poderá ver ou xestionar certa información cando teñas a sesión iniciada no navegador</translation>
-<translation id="4105527135143631701">Actualización do xestor de contrasinais de Google aberta</translation>
 <translation id="4107207375883769436">Pode que a túa organización necesite consultar e administrar os datos de navegación do teu perfil de traballo, como o teu historial de navegación e os contrasinais</translation>
 <translation id="4112868928070921050">Consentimento para conectar Google Workspace aos servizos de busca</translation>
 <translation id="4113030288477039509">Xestionado polo teu administrador</translation>
@@ -807,7 +800,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4150903149492129817">Vista previa do novo deseño de Chrome, creado para a túa comodidade</translation>
 <translation id="4162867837470729563">A lista de opcións para compartir está aberta a pantalla completa.</translation>
 <translation id="4165077084524712774">Máis ferramentas</translation>
-<translation id="4169156312706405526">Anexar os ficheiros de Drive</translation>
 <translation id="4170577491341606575">Cargando o teu contido\u2026</translation>
 <translation id="4172051516777682613">Mostrar sempre</translation>
 <translation id="4176838562184310003">Chrome non se pechou correctamente e pode tentar restaurar as ventás e pestanas perdidas. É posible que algunhas ventás se minimicen ao restauralas.</translation>
@@ -902,7 +894,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 marcador}other{# marcadores}}</translation>
 <translation id="4464892890754749268">Elimina o historial de navegación cun só toque</translation>
 <translation id="4478161224666880173">Podes usar a túa conta de <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> neste sitio. Para continuar, inicia sesión en <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Instalando <ph name="MODULE" /> para Chrome…</translation>
 <translation id="4487967297491345095">Eliminaranse permanentemente todos os datos da aplicación Chrome, mesmo os ficheiros, a configuración, as contas, as bases de datos  etc.</translation>
 <translation id="4494806687727322324">A persoa administradora activou a opción de gardar contrasinais</translation>
 <translation id="4508528996305412043">Menú da tarxeta do feed aberto</translation>
@@ -931,7 +922,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4592634244097223647">Pregúntalle a Google acerca desta imaxe</translation>
 <translation id="4594952190837476234">Esta páxina sen conexión creouse o <ph name="CREATION_TIME" /> e pode ser diferente da versión en liña.</translation>
 <translation id="4595237294768457124">Abre unha páxina Nova pestana</translation>
-<translation id="4595276580892809760">Anexar imaxes da galería</translation>
 <translation id="4595805675102978678">Produciuse un erro na Conta de Google</translation>
 <translation id="4599585406846903742">Vista dunha soa páxina</translation>
 <translation id="4601095002996233687">Análises minuciosas para detectar descargas sospeitosas.</translation>
@@ -942,6 +932,7 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4628972300801601502">360° estereoscópico</translation>
 <translation id="4634124774493850572">Usar contrasinal</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{Hai 1 contrasinal e outros elementos gardados só neste dispositivo. Para usalo noutros dispositivos, gárdao na túa Conta de Google.}other{Hai # contrasinais e outros elementos gardados só neste dispositivo. Para usalos noutros dispositivos, gárdaos na túa Conta de Google.}}</translation>
+<translation id="4634967805680719927">Gemini e Chrome necesitan permiso para usar a cámara</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{1 contrasinal vulnerado}other{# contrasinais vulnerados}}</translation>
 <translation id="4641919525231168205">Ir á páxina seguinte</translation>
 <translation id="4642472735733036929">Detívose o seguimento de prezos</translation>
@@ -1005,7 +996,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4850886885716139402">Vista</translation>
 <translation id="4860895144060829044">Chamar</translation>
 <translation id="4864369630010738180">Iniciando sesión...</translation>
-<translation id="4866368707455379617">Non se puido instalar o módulo <ph name="MODULE" /> para Chrome</translation>
 <translation id="4875775213178255010">Suxestións de contido</translation>
 <translation id="4876880121961092787">Ocultar barra de marcadores</translation>
 <translation id="4877678010818027629">Entrar no modo de incógnito</translation>
@@ -1044,6 +1034,7 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="4996042648402406470">Obter</translation>
 <translation id="4996095658297597226">Queres utilizar o contrasinal suxerido?</translation>
 <translation id="4996275162531289114">A experiencia de navegación máis segura de Google</translation>
+<translation id="4999530514893182271">Cambiar a imaxe do perfil</translation>
 <translation id="5007392906805964215">Revisar</translation>
 <translation id="5010886807652684893">Vista visual</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> quere conectarse</translation>
@@ -1259,7 +1250,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="5865733239029070421">Envía estatísticas de uso e informes de erros automaticamente a Google</translation>
 <translation id="5869522115854928033">Contrasinais gardados</translation>
 <translation id="5870416898561279542">As pestanas e grupos duplicados ou os que non se usen durante <ph name="DAYS_INACTIVE" /> días moveranse aquí<ph name="AUTODELETE_SECTION" />. Podes cambiar esta opción cando queiras en <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Inicia sesión para poder acceder aos datos en todos os teus dispositivos e personalizar a túa experiencia.</translation>
 <translation id="5885378508678660271">Notificacións <ph name="SEPARATOR" /> Chrome quitou estes permisos porque este sitio é perigoso</translation>
 <translation id="5895138241574237353">Reiniciar</translation>
 <translation id="5896944002928653773">Panel inferior da sección de exención de responsabilidade polas sinais de empresa pechado</translation>
@@ -1289,7 +1279,6 @@ Só poderán ler os teus datos encriptados as persoas que coñezan a túa frase 
 <translation id="6022659036123304283">Personaliza Chrome</translation>
 <translation id="6023820583797130428">Abre o menú para volver</translation>
 <translation id="6026538407078977628">Ampliar a pantalla completa</translation>
-<translation id="6027619584715411062">Inicia sesión para poder acceder aos teus marcadores, contrasinais e moito máis en todos os teus dispositivos.</translation>
 <translation id="6039379616847168523">Saltar á seguinte pestana</translation>
 <translation id="6040143037577758943">Pechar</translation>
 <translation id="604124094241169006">Automático</translation>
@@ -1473,7 +1462,6 @@ Por exemplo, algúns sitios web poden responder a esta solicitude mostrándoche 
 <translation id="6636623428211296678">Explora máis opcións de configuración a continuación ou remata agora</translation>
 <translation id="6637100877383020115">Para contribuír a mellorar a aplicación, Chrome envíalle a Google datos de uso e de fallos. <ph name="BEGIN_UMA_LINK" />Xestionar<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">O que máis usas xa está dispoñible na barra de ferramentas inferior. Podes volver á vista anterior cando queiras en <ph name="BEGIN_LINK" />Configuración<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Anexar pestanas</translation>
 <translation id="6647441008198474441">Os URL que visitas envíanse a Google para predicir os sitios que probablemente visites a continuación</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 e <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> máis}other{<ph name="CONTACT_PREVIEW" />\u2026 e <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> máis}}</translation>
 <translation id="6659594942844771486">Pestana</translation>
@@ -1520,7 +1508,6 @@ Por exemplo, algúns sitios web poden responder a esta solicitude mostrándoche 
 <translation id="6815692190508268848">Aplicáronse as túas preferencias de aparencia</translation>
 <translation id="6817747507826986771">Compartir rapidamente esta páxina. Para editar este atallo, mantén premido o botón.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Actualización do xestor de contrasinais de Google pechada</translation>
 <translation id="6824933543577433709">Panel inferior de actividade recente pechado</translation>
 <translation id="6828070228333235514">Deter seguimento do prezo</translation>
 <translation id="6830728435402077660">Non seguro</translation>
@@ -1926,7 +1913,6 @@ Para cambiar esta opción de configuración, <ph name="BEGIN_LINK" />elimina os 
 <translation id="8236917170563564587">Mellor compartir esta pestana</translation>
 <translation id="8243077599929149377">Engade un nome de usuario</translation>
 <translation id="8244387390464017490">Personalizar Nova pestana</translation>
-<translation id="8244444485683708655">Anexar unha foto da cámara</translation>
 <translation id="8250920743982581267">Documentos</translation>
 <translation id="8254205582828322729">Toca Gardar para usar facilmente este contrasinal a próxima vez que inicies sesión</translation>
 <translation id="8257429805444572809">Cancelouse a subscrición a <ph name="DOMAIN" />.</translation>
@@ -2023,7 +2009,6 @@ Para cambiar esta opción de configuración, <ph name="BEGIN_LINK" />elimina os 
 <translation id="8570677896027847510">Non se pode descargar o ficheiro de forma segura</translation>
 <translation id="8571213806525832805">Últimas 4 semanas</translation>
 <translation id="8580435650274205305">Cómpre indicar a data de vencemento</translation>
-<translation id="8584698523080138290">Leva Chrome contigo</translation>
 <translation id="8585103689515290060">Servizos de autocompletar</translation>
 <translation id="8586116786993312006">Toca para eliminar os datos de navegación en Chrome</translation>
 <translation id="859046281437143747">Facer seguimento do prezo desde o botón Máis opcións</translation>
@@ -2099,12 +2084,10 @@ Para cambiar esta opción de configuración, <ph name="BEGIN_LINK" />elimina os 
 <translation id="8866771569205959287">Idiomas preferidos, traducións</translation>
 <translation id="886968456388055613">Filtrar por usuario</translation>
 <translation id="8872506776304248286">Abrir na aplicación</translation>
-<translation id="8876112961028111440">Inicia sesión para poder acceder aos marcadores, contrasinais, información de autocompletado e moito máis en todos os teus dispositivos.</translation>
 <translation id="8880275451109933094">Vista de dúas páxinas</translation>
 <translation id="8890668505403261809">Busca as pestanas do modo de incógnito</translation>
 <translation id="8892234476517513962">Xa tes a sesión iniciada</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, pestana do modo de incógnito con gravación en curso seleccionada</translation>
-<translation id="8898822736010347272">Envía os URL dalgunhas páxinas que visites, información limitada do sistema e certo contido das páxinas a Google para axudar a descubrir novas ameazas e protexer todos os usuarios da Web.</translation>
 <translation id="8903921497873541725">Achegar</translation>
 <translation id="8909135823018751308">Compartir...</translation>
 <translation id="8918299437379122615">Compartir a ligazón á páxina de resultados de busca para <ph name="SEARCH_QUERY" />. Fonte: <ph name="PAGE_URL" /></translation>

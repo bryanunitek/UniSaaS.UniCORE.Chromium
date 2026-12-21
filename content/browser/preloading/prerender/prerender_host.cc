@@ -62,6 +62,7 @@
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/blink/public/common/client_hints/enabled_client_hints.h"
 #include "third_party/blink/public/common/navigation/preloading_headers.h"
+#include "third_party/blink/public/mojom/frame/frame_replication_state.mojom.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom.h"
 #include "url/origin.h"
 
@@ -939,31 +940,47 @@ std::unique_ptr<StoredPage> PrerenderHost::Activate(
   std::vector<FrameTreeNode*> subframe_nodes(std::next(node_range.begin()),
                                              node_range.end());
 
-  // Delete the RenderFrameHosts in the subframes' pending deletion lists (i.e.,
+  // Delete the RenderFrameHosts in all nodes' pending deletion lists (i.e.,
   // the ones swapped out on navigation and still waiting for unload
-  // completion), as if their unload timeout expired. They are owned by the
-  // RenderFrameHostManagers of `subframe_nodes`, so they would be moved to
-  // `target_frame_tree` along with the subframes. However,
-  // FrameTreeNode::SetFrameTree() below doesn't update their FrameTree (nor
-  // the ones of their descendants), which would dangle once the prerendering
-  // FrameTree is destroyed, while they can still receive messages from the
-  // renderer (see https://crbug.com/583734992). The RenderFrameHosts in the
-  // root's pending deletion list are not moved, and are deleted when the
-  // prerendering FrameTree is shut down.
+  // completion), as if their unload timeout expired:
+  // - Subframes' pending deletion RenderFrameHosts would be moved to
+  //   `target_frame_tree` along with `subframe_nodes`, but
+  //   FrameTreeNode::SetFrameTree() below doesn't update their FrameTree (nor
+  //   the ones of their descendants), which would dangle once the prerendering
+  //   FrameTree is destroyed while they can still receive messages from the
+  //   renderer (see https://crbug.com/583734992).
+  // - The root's pending deletion RenderFrameHosts would otherwise be deleted
+  //   later during `frame_tree_delegate_.reset()`, after TakePrerenderedPage()
+  //   and after their RenderViewHost may already have been moved to
+  //   `target_frame_tree`. Clearing them before TakePrerenderedPage() keeps the
+  //   RenderFrameHost and its RenderViewHost on the same FrameTree during
+  //   RenderFrameDeleted(), and lets a SiteInstanceGroup with a
+  //   NavigationStateKeepAlive preserve its proxy and RenderViewHost through
+  //   StoredPage instead of being dropped by
+  //   StoredPage::ActiveFrameCountIsZero().
   //
   // This needs to happen before TakePrerenderedPage() below, as deleting a
   // RenderFrameHost notifies observers.
   //
   // TODO(crbug.com/40177949): Consider moving these RenderFrameHosts to
   // `target_frame_tree` instead, so that their unload handlers can complete.
+  if (base::FeatureList::IsEnabled(
+          features::kPrerenderUpdateProxyOnlyRenderViewHostsOnActivation)) {
+    GetFrameTree()->root()->render_manager()->ClearRFHsPendingShutdown();
+  }
   for (FrameTreeNode* subframe_node : subframe_nodes) {
     subframe_node->render_manager()->ClearRFHsPendingShutdown();
   }
 
-  // Before the root's current_frame_host is cleared, collect the replication
-  // state so that it can be used for post-activation validation.
+  // Taking the page clears the root's current_frame_host. Do not add any code
+  // between here and frame_tree_.reset() below that calls into observer
+  // functions, to minimize the duration of current_frame_host being null.
+  std::unique_ptr<StoredPage> page =
+      GetFrameTree()->root()->render_manager()->TakePrerenderedPage();
+  CHECK(page);
+
   blink::mojom::FrameReplicationState prior_replication_state =
-      GetFrameTree()->root()->current_replication_state();
+      page->main_frame_replication_state();
 
   // Update FrameReplicationState::has_received_user_gesture_before_nav of the
   // prerendered page.
@@ -980,12 +997,6 @@ std::unique_ptr<StoredPage> PrerenderHost::Activate(
       navigation_request.frame_tree_node()
           ->has_received_user_gesture_before_nav();
 
-  // frame_tree_->root(). Do not add any code between here and
-  // frame_tree_.reset() that calls into observer functions to minimize the
-  // duration of current_frame_host being null.
-  std::unique_ptr<StoredPage> page =
-      GetFrameTree()->root()->render_manager()->TakePrerenderedPage();
-  CHECK(page);
   if (allow_cross_origin_subframe_navigation_) {
     page->render_frame_host()
         ->GetPage()
@@ -1037,28 +1048,55 @@ std::unique_ptr<StoredPage> PrerenderHost::Activate(
   }
 
   // Iterate over the root RenderFrameHost's subframes and update the
-  // associated frame tree. Note that subframe proxies don't need their
-  // FrameTrees independently updated, since their FrameTreeNodes don't
-  // change, and FrameTree references in those FrameTreeNodes will be updated
-  // through RenderFrameHosts. The RenderFrameHosts in the subframes' pending
-  // deletion lists don't need to be updated either, as they were deleted
-  // above.
+  // associated frame tree. Subframe proxies keep their FrameTreeNodes, whose
+  // FrameTree is updated by `FrameTreeNode::SetFrameTree()` below. The
+  // RenderFrameHosts in the subframes' pending deletion lists don't need to be
+  // updated either, as they were deleted above.
   for (FrameTreeNode* subframe_node : subframe_nodes) {
     subframe_node->SetFrameTree(target_frame_tree);
   }
 
+  // Update FrameTree for any remaining RenderViewHosts in `page` that still
+  // belong to the prerendering FrameTree. Most RenderViewHosts are already
+  // updated through their RenderFrameHosts above, but a proxy-only
+  // SiteInstanceGroup (for example, kept alive by a NavigationStateKeepAlive
+  // after its last active RenderFrameHost was deleted) has no RenderFrameHost
+  // in the moved subtree and would otherwise keep a dangling pointer to the
+  // prerendering FrameTree after it is destroyed (see
+  // https://crbug.com/596801153).
+  //
+  // Note that `page->render_view_hosts()` can also contain RenderViewHosts from
+  // inner FrameTrees (e.g., fenced frames), whose FrameTree must not be
+  // changed.
+  if (base::FeatureList::IsEnabled(
+          features::kPrerenderUpdateProxyOnlyRenderViewHostsOnActivation)) {
+    for (const auto& rvh : page->render_view_hosts()) {
+      if (rvh->frame_tree() == GetFrameTree()) {
+        rvh->SetFrameTree(target_frame_tree);
+      }
+    }
+  }
+
   frame_tree_delegate_.reset();
 
+  // The visibility state of the prerendering page has not been updated by
+  // WebContentsImpl::UpdateVisibilityAndNotifyPageAndView(). So update the
+  // visibility state using the PageVisibilityState of `web_contents`.
+  const blink::mojom::PageVisibilityState visibility =
+      web_contents_->GetPageVisibilityState();
   page->render_frame_host()->ForEachRenderFrameHostImplIncludingSpeculative(
-      [this](RenderFrameHostImpl* rfh) {
-        // The visibility state of the prerendering page has not been
-        // updated by
-        // WebContentsImpl::UpdateVisibilityAndNotifyPageAndView(). So
-        // updates the visibility state using the PageVisibilityState of
-        // `web_contents`.
-        rfh->render_view_host()->SetFrameTreeVisibility(
-            web_contents_->GetPageVisibilityState());
+      [visibility](RenderFrameHostImpl* rfh) {
+        rfh->render_view_host()->SetFrameTreeVisibility(visibility);
       });
+  // Also update proxy-only RenderViewHosts that have no RenderFrameHost in the
+  // moved subtree. SetFrameTreeVisibility() is a no-op for RenderViewHosts
+  // already updated above.
+  if (base::FeatureList::IsEnabled(
+          features::kPrerenderUpdateProxyOnlyRenderViewHostsOnActivation)) {
+    for (const auto& rvh : page->render_view_hosts()) {
+      rvh->SetFrameTreeVisibility(visibility);
+    }
+  }
 
   for (auto& observer : observers_) {
     observer.OnActivated();
@@ -2038,7 +2076,6 @@ bool PrerenderHost::ShouldAbortNavigationBecausePrefetchUnavailable() const {
       case PreloadingEligibility::kDataSaverEnabled:
       case PreloadingEligibility::kHasEffectiveUrl:
       case PreloadingEligibility::kSingleProcess:
-      case PreloadingEligibility::kLinkRelNext:
       case PreloadingEligibility::kThirdPartyCookies:
       case PreloadingEligibility::kPreloadingInvokedWithinTimelimit:
       case PreloadingEligibility::kRendererProcessLimitExceeded:

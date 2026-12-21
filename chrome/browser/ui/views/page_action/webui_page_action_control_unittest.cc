@@ -4,20 +4,31 @@
 
 #include "chrome/browser/ui/views/page_action/webui_page_action_control.h"
 
+#include <stdint.h>
+
 #include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/check.h"
+#include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/run_loop.h"
+#include "base/scoped_observation.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/gmock_expected_support.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
@@ -50,6 +61,7 @@
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/navigation_simulator.h"
+#include "mojo/public/mojom/base/error.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -61,6 +73,7 @@
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
+#include "ui/events/test/test_event.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/color_utils.h"
@@ -68,8 +81,10 @@
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 #include "ui/views/animation/widget_fade_animator.h"
 #include "ui/views/bubble/bubble_frame_view.h"
+#include "ui/views/controls/button/button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/interaction/element_tracker_views.h"
+#include "ui/views/test/button_test_api.h"
 #include "ui/views/test/widget_test.h"
 #include "ui/views/view.h"
 #include "ui/views/view_tracker.h"
@@ -128,8 +143,8 @@ class WebUIPageActionControlTest : public ChromeRenderViewHostTestHarness {
           return did_activate_callbacks_.Add(std::move(cb));
         });
     ON_CALL(*mock_tab_, RegisterWillDeactivate(_))
-        .WillByDefault([](tabs::TabInterface::WillDeactivateCallback cb) {
-          return base::CallbackListSubscription();
+        .WillByDefault([this](tabs::TabInterface::WillDeactivateCallback cb) {
+          return will_deactivate_callbacks_.Add(std::move(cb));
         });
     ON_CALL(*mock_tab_, IsActivated()).WillByDefault(testing::Return(true));
 
@@ -228,11 +243,32 @@ class WebUIPageActionControlTest : public ChromeRenderViewHostTestHarness {
     return context;
   }
 
+  void NotifyChipShowing(toolbar_ui_api::mojom::PageActionId mojom_id,
+                         bool is_showing) {
+    base::test::TestFuture<
+        base::expected<std::monostate, mojo_base::mojom::ErrorPtr>>
+        future;
+    control_->OnPageActionChipShowingChanged(mojom_id, is_showing,
+                                             future.GetCallback());
+    EXPECT_OK(future.Get());
+  }
+
+  // Posts a barrier task on the current sequence so all previously posted
+  // tasks finish before returning.
+  void FlushCurrentSequence() {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
   base::test::ScopedFeatureList scoped_feature_list_;
   NiceMock<MockWebUIToolbarControlDelegate> webui_delegate_;
   std::unique_ptr<actions::ActionItem> root_action_item_;
   base::RepeatingCallbackList<void(tabs::TabInterface*)>
       did_activate_callbacks_;
+  base::RepeatingCallbackList<void(tabs::TabInterface*)>
+      will_deactivate_callbacks_;
   std::unique_ptr<tabs::MockTabInterface> mock_tab_;
   std::unique_ptr<tabs::TabFeatures> tab_features_;
   std::unique_ptr<WebUIPageActionControl> control_;
@@ -492,6 +528,317 @@ TEST_F(WebUIPageActionControlTest,
     EXPECT_OK(future.Get());
   }
   EXPECT_TRUE(control_->GetObservedModel(target_action_id)->IsChipShowing());
+}
+
+TEST_F(WebUIPageActionControlTest, HideResetsChipShowingState) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model);
+  EXPECT_TRUE(model->IsChipShowing());
+
+  NiceMock<MockPageActionModelObserver> observer;
+  base::ScopedObservation<page_actions::PageActionModelInterface,
+                          page_actions::PageActionModelObserver>
+      observation(&observer);
+  page_action_controller_->AddObserver(target_action_id, observation);
+
+  // Hiding notifies observers of visibility loss synchronously, while the
+  // `IsChipShowing()` reset is deferred to avoid re-entering
+  // `NotifyChange()`.
+  EXPECT_CALL(observer, OnPageActionModelChanged(_))
+      .WillOnce([](const page_actions::PageActionModelInterface& m) {
+        EXPECT_FALSE(m.GetVisible());
+        EXPECT_TRUE(m.IsChipShowing());
+      })
+      .WillOnce([](const page_actions::PageActionModelInterface& m) {
+        EXPECT_FALSE(m.GetVisible());
+        EXPECT_FALSE(m.IsChipShowing());
+      });
+
+  page_action_controller_->Hide(target_action_id);
+  EXPECT_FALSE(model->GetVisible());
+  EXPECT_TRUE(model->IsChipShowing());
+  ASSERT_TRUE(base::test::RunUntil([&] { return !model->IsChipShowing(); }));
+  testing::Mock::VerifyAndClearExpectations(&observer);
+
+  // Re-showing without a suggestion chip immediately sees `IsChipShowing() ==
+  // false` without waiting for a WebUI round-trip.
+  page_action_controller_->HideSuggestionChip(target_action_id);
+  page_action_controller_->Show(target_action_id);
+  EXPECT_TRUE(model->GetVisible());
+  EXPECT_FALSE(model->IsChipShowing());
+
+  // A second show-chip and hide cycle still resets `IsChipShowing()` cleanly.
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  ASSERT_TRUE(model->IsChipShowing());
+  page_action_controller_->Hide(target_action_id);
+  ASSERT_TRUE(base::test::RunUntil([&] { return !model->IsChipShowing(); }));
+}
+
+TEST_F(WebUIPageActionControlTest, HideThenReshowWithChipCancelsDeferredReset) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model);
+  EXPECT_TRUE(model->IsChipShowing());
+
+  // Hide and immediately re-show with the chip still requested in the same
+  // task: the deferred hide reset must not clobber the visible chip state.
+  page_action_controller_->Hide(target_action_id);
+  page_action_controller_->Show(target_action_id);
+  FlushCurrentSequence();
+  EXPECT_TRUE(model->GetVisible());
+  EXPECT_TRUE(model->IsChipShowing());
+}
+
+TEST_F(WebUIPageActionControlTest,
+       HideThenReshowWithoutChipResetsChipShowingState) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model);
+  EXPECT_TRUE(model->IsChipShowing());
+
+  // Hide, collapse the chip, and immediately re-show in the same task: the
+  // deferred reset must still clear `IsChipShowing()`.
+  page_action_controller_->Hide(target_action_id);
+  page_action_controller_->HideSuggestionChip(target_action_id);
+  page_action_controller_->Show(target_action_id);
+  ASSERT_TRUE(base::test::RunUntil([&] { return !model->IsChipShowing(); }));
+  EXPECT_TRUE(model->GetVisible());
+}
+
+TEST_F(WebUIPageActionControlTest,
+       LateChipShowingNotificationIgnoredWhenHiddenOrChipNotRequested) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+  const PageActionModelInterface* model =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model);
+
+  // 1. Late `true` arriving while the action is hidden is ignored.
+  page_action_controller_->Hide(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  EXPECT_FALSE(model->IsChipShowing());
+
+  // 2. Late `true` arriving while visible without a suggestion chip is ignored.
+  page_action_controller_->Show(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  EXPECT_FALSE(model->IsChipShowing());
+
+  // 3. Late `true` arriving while hidden (even with a chip requested) is
+  // ignored.
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  page_action_controller_->Hide(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  EXPECT_FALSE(model->IsChipShowing());
+
+  // 4. Late `true` arriving after `Hide()` must not cancel the pending reset.
+  page_action_controller_->Show(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  ASSERT_TRUE(model->IsChipShowing());
+
+  page_action_controller_->Hide(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] { return !model->IsChipShowing(); }));
+
+  // 5. Late `false` arriving after `Hide()` clears `IsChipShowing()` and
+  // cancels the pending reset.
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  ASSERT_TRUE(model->IsChipShowing());
+  page_action_controller_->Hide(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/false);
+  EXPECT_FALSE(model->IsChipShowing());
+
+  // 6. Notification while detached from any controller is safely ignored.
+  control_->UpdateController(nullptr);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  EXPECT_FALSE(model->IsChipShowing());
+}
+
+TEST_F(WebUIPageActionControlTest,
+       TabDeactivationBeforeControllerSwitchResetsOutgoingModelOnly) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model1 =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model1);
+  ASSERT_TRUE(model1->IsChipShowing());
+
+  std::unique_ptr<TabContext> tab2 = CreateTestTabContext();
+  tab2->controller->Show(target_action_id);
+  tab2->controller->ShowSuggestionChip(target_action_id);
+
+  // Mirror `TabStripModel` tab-switch order: foreground tab deactivates first
+  // (hiding its model), then `WebUIPageActionControl` switches to tab 2 before
+  // the deferred reset runs.
+  will_deactivate_callbacks_.Notify(mock_tab_.get());
+  EXPECT_FALSE(model1->GetVisible());
+  control_->UpdateController(tab2->web_contents.get());
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model2 =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model2);
+  ASSERT_NE(model1, model2);
+
+  ASSERT_TRUE(base::test::RunUntil([&] { return !model1->IsChipShowing(); }));
+  FlushCurrentSequence();
+  EXPECT_TRUE(model2->IsChipShowing());
+}
+
+TEST_F(WebUIPageActionControlTest,
+       HideThenDestroyControlOrControllerDoesNotCrash) {
+  control_->UpdateController(web_contents());
+
+  const actions::ActionId target_action_id = kActionAiMode;
+  const toolbar_ui_api::mojom::PageActionId target_mojom_id =
+      toolbar_ui_api::mojom::PageActionId::kActionAiMode;
+
+  page_action_controller_->Show(target_action_id);
+  page_action_controller_->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+
+  const PageActionModelInterface* model1 =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model1);
+  ASSERT_TRUE(model1->IsChipShowing());
+
+  // Schedule deferred hide reset, then destroy the controller before the task
+  // runs.
+  page_action_controller_->Hide(target_action_id);
+  page_action_controller_.reset();
+  FlushCurrentSequence();
+
+  // Also verify destroying `WebUIPageActionControl` cancels its pending
+  // deferred reset cleanly without crashing or mutating the surviving model.
+  std::unique_ptr<TabContext> tab2 = CreateTestTabContext();
+  control_->UpdateController(tab2->web_contents.get());
+  tab2->controller->Show(target_action_id);
+  tab2->controller->ShowSuggestionChip(target_action_id);
+  NotifyChipShowing(target_mojom_id, /*is_showing=*/true);
+  const PageActionModelInterface* model2 =
+      control_->GetObservedModel(target_action_id);
+  ASSERT_TRUE(model2);
+  ASSERT_TRUE(model2->IsChipShowing());
+
+  tab2->controller->Hide(target_action_id);
+  control_.reset();
+  FlushCurrentSequence();
+  EXPECT_TRUE(model2->IsChipShowing());
+}
+
+TEST_F(WebUIPageActionControlTest, VisibilityTokenIncrementsOnHide) {
+  control_->UpdateController(web_contents());
+
+  page_action_controller_->Show(kActionAiMode);
+  page_action_controller_->Show(kActionShowTranslate);
+
+  auto find_state = [](const auto& states,
+                       toolbar_ui_api::mojom::PageActionId id) {
+    auto it = std::find_if(
+        states.begin(), states.end(),
+        [id](const auto& state) { return state->page_action_id == id; });
+    return it == states.end() ? nullptr : it->get();
+  };
+
+  auto states = control_->GetPageActionStates();
+  const auto* ai_state =
+      find_state(states, toolbar_ui_api::mojom::PageActionId::kActionAiMode);
+  const auto* translate_state = find_state(
+      states, toolbar_ui_api::mojom::PageActionId::kActionShowTranslate);
+  ASSERT_TRUE(ai_state);
+  ASSERT_TRUE(translate_state);
+  const uint32_t initial_ai_tab_token = ai_state->tab_switch_token;
+  const uint32_t initial_ai_visibility_token = ai_state->visibility_token;
+  const uint32_t initial_translate_visibility_token =
+      translate_state->visibility_token;
+
+  // In-place updates while visible preserve visibility_token and
+  // tab_switch_token.
+  page_action_controller_->ShowSuggestionChip(kActionAiMode);
+  page_action_controller_->HideSuggestionChip(kActionAiMode);
+  states = control_->GetPageActionStates();
+  ai_state =
+      find_state(states, toolbar_ui_api::mojom::PageActionId::kActionAiMode);
+  ASSERT_TRUE(ai_state);
+  EXPECT_EQ(initial_ai_tab_token, ai_state->tab_switch_token);
+  EXPECT_EQ(initial_ai_visibility_token, ai_state->visibility_token);
+
+  // Hiding and re-showing kActionAiMode increments only its visibility_token,
+  // leaving other page actions' visibility_token and the shared
+  // tab_switch_token untouched. Repeated updates while hidden do not increment
+  // again.
+  page_action_controller_->Hide(kActionAiMode);
+  page_action_controller_->HideSuggestionChip(kActionAiMode);
+  page_action_controller_->OverrideText(kActionAiMode, u"Updated while hidden");
+  page_action_controller_->Hide(kActionAiMode);
+  page_action_controller_->Show(kActionAiMode);
+  states = control_->GetPageActionStates();
+  ai_state =
+      find_state(states, toolbar_ui_api::mojom::PageActionId::kActionAiMode);
+  translate_state = find_state(
+      states, toolbar_ui_api::mojom::PageActionId::kActionShowTranslate);
+  ASSERT_TRUE(ai_state);
+  ASSERT_TRUE(translate_state);
+  EXPECT_EQ(initial_ai_tab_token, ai_state->tab_switch_token);
+  EXPECT_EQ(initial_ai_visibility_token + 1, ai_state->visibility_token);
+  EXPECT_EQ(initial_translate_visibility_token,
+            translate_state->visibility_token);
+
+  // Switching controllers to nullptr and back resets `was_visible_` without
+  // advancing visibility_token, while advancing tab_switch_token.
+  const uint32_t post_hide_visibility_token = ai_state->visibility_token;
+  control_->UpdateController(nullptr);
+  control_->UpdateController(web_contents());
+  states = control_->GetPageActionStates();
+  ai_state =
+      find_state(states, toolbar_ui_api::mojom::PageActionId::kActionAiMode);
+  ASSERT_TRUE(ai_state);
+  EXPECT_NE(initial_ai_tab_token, ai_state->tab_switch_token);
+  EXPECT_EQ(post_hide_visibility_token, ai_state->visibility_token);
 }
 
 TEST_F(WebUIPageActionControlTest, SlideAndCrossfadeState) {
@@ -2004,6 +2351,42 @@ TEST_F(WebUIPageActionControlAnchoredMessageTest,
   EXPECT_EQ(action_icon_color,
             ResolveRegisteredIconColor(notified_states[1]->icon));
   destroyed_waiter.Wait();
+}
+
+TEST_F(WebUIPageActionControlAnchoredMessageTest,
+       AnchoredMessageChipClickDestroyingControlDoesNotUaf) {
+  AnchoredMessageBubbleView* bubble = ShowAnchoredMessage(kActionShowTranslate);
+  ASSERT_TRUE(bubble);
+  base::WeakPtr<views::Widget> bubble_widget =
+      bubble->GetWidget()->GetWeakPtr();
+
+  views::Button* chip_button =
+      views::ElementTrackerViews::GetInstance()
+          ->GetFirstMatchingViewAs<views::Button>(
+              AnchoredMessageBubbleView::kAnchoredMessageChipId,
+              views::ElementTrackerViews::GetContextForView(bubble));
+  ASSERT_TRUE(chip_button);
+
+  actions::ActionItem* translate_action_item =
+      actions::ActionManager::Get().FindAction(kActionShowTranslate,
+                                               root_action_item_.get());
+  ASSERT_TRUE(translate_action_item);
+
+  int invoke_count = 0;
+  translate_action_item->SetInvokeActionCallback(base::BindLambdaForTesting(
+      [this, &invoke_count](actions::ActionItem*,
+                            actions::ActionInvocationContext) {
+        ++invoke_count;
+        control_.reset();
+      }));
+
+  views::test::ButtonTestApi(chip_button).NotifyClick(ui::test::TestEvent());
+
+  EXPECT_EQ(invoke_count, 1);
+  EXPECT_EQ(control_, nullptr);
+  EXPECT_FALSE(bubble_widget);
+  EXPECT_EQ(controller_->GetActiveAnchoredMessage(), std::nullopt);
+  translate_action_item->SetInvokeActionCallback(base::DoNothing());
 }
 }  // namespace
 

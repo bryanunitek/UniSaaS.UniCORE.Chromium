@@ -79,9 +79,7 @@ import org.chromium.content.browser.RenderWidgetHostViewImpl;
 import org.chromium.content.browser.webcontents.WebContentsImpl;
 import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.content_public.browser.selection.ActionModeCallback;
-import org.chromium.content_public.browser.selection.PendingSelectionMenu;
 import org.chromium.content_public.browser.selection.SelectAroundCaretResult;
-import org.chromium.content_public.browser.selection.SelectionActionMenuDelegate;
 import org.chromium.content_public.browser.selection.SelectionClient;
 import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate;
 import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate.ItemClickListener;
@@ -89,6 +87,7 @@ import org.chromium.content_public.browser.selection.SelectionEventProcessor;
 import org.chromium.content_public.browser.selection.SelectionMenuItem;
 import org.chromium.content_public.browser.selection.SelectionMenuItem.ItemGroupOffset;
 import org.chromium.content_public.browser.selection.SelectionPopupController;
+import org.chromium.content_public.browser.test.util.TestSelectionActionMenuDelegate;
 import org.chromium.content_public.browser.test.util.TestSelectionDropdownMenuDelegate;
 import org.chromium.content_public.common.ContentFeatures;
 import org.chromium.ui.base.ViewAndroidDelegate;
@@ -157,7 +156,7 @@ public class SelectionPopupControllerTest {
     @Mock private MenuModelBridge mMenuModelBridge;
     @Mock private ActionModeCallback mActionModeCallback;
     @Mock private MagnifierAnimator mMagnifierAnimator;
-    @Mock private SelectionActionMenuDelegate mSelectionActionMenuDelegate;
+    @Spy private TestSelectionActionMenuDelegate mSelectionActionMenuDelegate;
     @Mock private WindowAndroid mNewWindowAndroid;
     @Mock private SmartSelectionEventProcessor mLogger;
     @Captor private ArgumentCaptor<ItemClickListener> mClickListenerCaptor;
@@ -805,6 +804,38 @@ public class SelectionPopupControllerTest {
 
     @Test
     @Feature({"TextInput"})
+    public void testDropdownMenuNotShownWhenEmpty() {
+        setDropdownMenuFeatureEnabled(true);
+        SelectionPopupControllerImpl spyController = Mockito.spy(mController);
+        SelectionDropdownMenuDelegate dropdownMenuDelegate =
+                Mockito.spy(new TestSelectionDropdownMenuDelegate());
+        spyController.setDropdownMenuDelegate(dropdownMenuDelegate);
+        spyController.showSelectionMenu(
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                /* isEditable= */ false,
+                /* isPasswordType= */ false,
+                /* selectionText= */ "",
+                /* selectionStartOffset= */ 0,
+                /* canSelectAll= */ false,
+                /* canRichlyEdit= */ false,
+                /* shouldSuggest= */ false,
+                MenuSourceType.MOUSE,
+                mRenderFrameHost,
+                mMenuModelBridge);
+        Mockito.verify(spyController, times(1)).createAndShowDropdownMenu();
+        Mockito.verify(dropdownMenuDelegate, times(1)).dismiss();
+        Mockito.verify(dropdownMenuDelegate, never())
+                .show(any(), any(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    @Feature({"TextInput"})
     @Features.EnableFeatures(BlinkFeatures.ANDROID_KEYBOARD_CONTEXT_MENU)
     public void testShowDropdownMenuWhenMenuSourceIsKeyboard() {
         setDropdownMenuFeatureEnabled(true);
@@ -852,7 +883,14 @@ public class SelectionPopupControllerTest {
         // removing them again when building the dropdown menu.
         int numItemsPerGroup = 8;
         HashSet<Integer> ids = new HashSet<>();
-        PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
+        PendingSelectionMenu pendingMenu =
+                new PendingSelectionMenu(
+                        mContext,
+                        MenuType.DROPDOWN,
+                        false,
+                        false,
+                        "",
+                        mSelectionActionMenuDelegate);
         for (@ItemGroupOffset
         int group :
                 new int[] {
@@ -1109,8 +1147,6 @@ public class SelectionPopupControllerTest {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
         mController.setSelectionActionMenuDelegate(mSelectionActionMenuDelegate);
         when(mSelectionActionMenuDelegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(false);
-        when(mSelectionActionMenuDelegate.getDefaultMenuItemOrder(anyInt()))
-                .thenReturn(SelectionActionMenuDelegate.getDefaultMenuItemOrder());
 
         // Called twice to check the selection menu has been cached properly.
         showSelectionMenu(
@@ -1135,8 +1171,6 @@ public class SelectionPopupControllerTest {
         Assert.assertNull(mController.getSelectionMenuCachedResultForTesting());
         mController.setSelectionActionMenuDelegate(mSelectionActionMenuDelegate);
         when(mSelectionActionMenuDelegate.canReuseCachedSelectionMenu(anyInt())).thenReturn(true);
-        when(mSelectionActionMenuDelegate.getDefaultMenuItemOrder(anyInt()))
-                .thenReturn(SelectionActionMenuDelegate.getDefaultMenuItemOrder());
 
         // Called twice to check the selection menu has been cached properly.
         showSelectionMenu(
@@ -1848,21 +1882,15 @@ public class SelectionPopupControllerTest {
             return;
         }
 
-        PendingSelectionMenu pendingMenu = new PendingSelectionMenu(mContext);
-        SelectActionMenuHelper.addTextProcessingItems(
-                pendingMenu,
-                mContext,
-                MenuType.FLOATING,
-                false,
-                false,
-                "test",
-                true,
-                new SelectActionMenuHelper.ItemBuilder(
-                        mController.getSelectionActionMenuDelegate(),
+        PendingSelectionMenu pendingMenu =
+                new PendingSelectionMenu(
+                        mContext,
                         MenuType.FLOATING,
                         false,
-                        "test"),
-                mController.getSelectionActionMenuDelegate());
+                        false,
+                        "test",
+                        mController.getSelectionActionMenuDelegate());
+        SelectActionMenuHelper.addTextProcessingItems(pendingMenu, mContext, true);
         pendingMenu.getMenuAsActionMode(menu);
     }
 }

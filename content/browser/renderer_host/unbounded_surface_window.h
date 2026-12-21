@@ -26,6 +26,10 @@ class WebMouseEvent;
 class WebMouseWheelEvent;
 }
 
+namespace gfx {
+class Insets;
+}
+
 namespace ui {
 class Cursor;
 }
@@ -111,11 +115,24 @@ class CONTENT_EXPORT UnboundedSurfaceWindow {
   // changed, so that the delegate can reposition the window.
   void NotifyTargetViewMoved();
 
+  // Moves/resizes the window. Allocates a new parent LocalSurfaceId only when
+  // the scale factor changed: the renderer allocates child LocalSurfaceIds for
+  // the sizes it draws, which are embedded in OnFirstSurfaceActivation(), and
+  // browser constraints only clip the surface.
   virtual void SetBounds(const gfx::Rect& bounds_in_screen) = 0;
   // Re-applies parent view content offsets (e.g. browser controls offsets on
   // Android) to the platform window's position without resizing the surface or
   // allocating a new LocalSurfaceId.
   virtual void UpdateContentOffsets() {}
+
+  // Limits input to the window's bounds inset by `insets`, so that events over
+  // the rest (e.g. a box-shadow) reach what is beneath the window. No-op by
+  // default. TODO(crbug.com/508672616): Implement on macOS and Android.
+  virtual void SetHitTestInsets(const gfx::Insets& insets);
+
+  // Returns the part of GetBounds() that takes input, in screen coordinates.
+  virtual gfx::Rect GetHitTestBounds() const;
+
   virtual viz::FrameSinkId GetFrameSinkId() const = 0;
   virtual viz::LocalSurfaceId GetLocalSurfaceId() const = 0;
 
@@ -141,9 +158,9 @@ class CONTENT_EXPORT UnboundedSurfaceWindow {
   // Returns true if this window currently has an active touch point.
   virtual bool HasActiveTouch() const;
 
-  // Returns true if this window is valid and its bounds (optionally outset by
-  // `tolerance` DIPs to absorb float round-trip error) contain `root_point`
-  // (given in the root view's DIP coordinate space).
+  // Returns true if this window is valid and its hit-test bounds (optionally
+  // outset by `tolerance` DIPs to absorb float round-trip error) contain
+  // `root_point` (given in the root view's DIP coordinate space).
   bool ContainsRootPoint(const gfx::PointF& root_point,
                          float tolerance = 0.0f) const;
   virtual void CopyFromSurface(

@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "build/build_config.h"
 #include "chrome/browser/default_browser/default_browser_features.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/default_browser/default_browser_modal_handler.h"
@@ -24,9 +25,14 @@
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/url_constants.h"
+#include "mojo/public/cpp/bindings/message.h"
 #include "net/base/url_util.h"
 #include "ui/base/webui/web_ui_util.h"
 #include "ui/webui/webui_util.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "base/win/windows_version.h"
+#endif
 
 DefaultBrowserModalUIConfig::DefaultBrowserModalUIConfig()
     : DefaultTopChromeWebUIConfig(content::kChromeUIScheme,
@@ -58,13 +64,10 @@ DefaultBrowserModalUI::DefaultBrowserModalUI(content::WebUI* web_ui)
     is_modal = value == "true";
   }
 
-  // The data sources are added to the profile of the WebUI, which is shared by
-  // the windows of all profiles in TopChromeWebUIProfile.
-  Profile* webui_profile = Profile::FromWebUI(web_ui);
+  Profile* profile = Profile::FromWebUI(web_ui);
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
-      webui_profile, chrome::kChromeUIDefaultBrowserModalHost);
-  content::URLDataSource::Add(webui_profile,
-                              std::make_unique<ThemeSource>(webui_profile));
+      profile, chrome::kChromeUIDefaultBrowserModalHost);
+  content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
 
   webui::SetupWebUIDataSource(
       source, kDefaultBrowserModalResources,
@@ -96,11 +99,16 @@ DefaultBrowserModalUI::DefaultBrowserModalUI(content::WebUI* web_ui)
   source->AddResourcePath("chrome_logo.svg", IDR_PRODUCT_LOGO_SVG);
 
   source->AddBoolean("useSettingsIllustration", use_settings_illustration);
+  bool is_win10 = false;
+#if BUILDFLAG(IS_WIN)
+  is_win10 = base::win::GetVersion() < base::win::Version::WIN11;
+#endif
+  source->AddBoolean("isWin10", is_win10);
   source->AddBoolean("isModal", is_modal);
   // Only query the sticky modal experiment for the real modal dialog. Pages
   // opened directly (e.g. by navigating to the URL) must not bind the Mojo
-  // interface, which is only registered when the modal prompt surface is
-  // enabled, nor enroll the client in the experiment.
+  // interface, which is rejected in `BindInterface()` when the modal prompt
+  // surface is disabled, nor enroll the client in the experiment.
   source->AddBoolean(
       "isStickyModal",
       is_modal && default_browser::IsDefaultBrowserModalSticky());
@@ -120,6 +128,10 @@ void DefaultBrowserModalUI::CreatePageHandler(
 void DefaultBrowserModalUI::BindInterface(
     mojo::PendingReceiver<default_browser_modal::mojom::PageHandlerFactory>
         receiver) {
+  if (!default_browser::IsDefaultBrowserModalPromptSurfaceEnabled()) {
+    mojo::ReportBadMessage("Default browser modal prompt is disabled.");
+    return;
+  }
   factory_receiver_.reset();
   factory_receiver_.Bind(std::move(receiver));
 }

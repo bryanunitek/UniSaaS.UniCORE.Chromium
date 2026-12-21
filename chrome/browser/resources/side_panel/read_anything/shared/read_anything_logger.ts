@@ -2,8 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import {loadTimeData} from '//resources/js/load_time_data.js';
+
 import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
 import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
+import {getSmartSpacingStats} from '../content/smart_spacing.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
 import {hasEspeakIdentifier, hasNaturalIdentifier} from '../read_aloud/voice_language_conversions.js';
@@ -58,8 +61,16 @@ export class ReadAnythingLogger {
   private hasUnloggedDistillation_: boolean = false;
   private savedWordCountContainer_: Element|null = null;
   private keyPointsRegex_: RegExp|null = null;
+  // The pending idle callback that logs smart spacing metrics, if any.
+  private smartSpacingIdleCallback_: number|null = null;
 
-  setHidden(hidden: boolean) {
+  constructor() {
+    this.visualBrowserProxy_.setIsShown.addListener((isShown: boolean) => {
+      this.setHidden_(!isShown);
+    });
+  }
+
+  private setHidden_(hidden: boolean) {
     const wasHidden = this.isHidden_;
     this.isHidden_ = hidden;
 
@@ -271,6 +282,12 @@ export class ReadAnythingLogger {
   }
 
   logDistilledPageStructure(wordCountContainer: Element) {
+    // Drop smart spacing metrics for the previous content, if they haven't
+    // been logged yet.
+    if (this.smartSpacingIdleCallback_ !== null) {
+      cancelIdleCallback(this.smartSpacingIdleCallback_);
+      this.smartSpacingIdleCallback_ = null;
+    }
     if (this.isHidden_) {
       this.hasUnloggedDistillation_ = true;
       this.savedWordCountContainer_ = wordCountContainer;
@@ -290,6 +307,40 @@ export class ReadAnythingLogger {
     }
 
     this.logOriginalPageMetrics_(wordCountContainer);
+
+    // An enabled-by-default kill switch, so these metrics can be turned off
+    // via Finch if they cause problems.
+    if (!loadTimeData.getBoolean('smartSpacingMetricsEnabled')) {
+      return;
+    }
+    // Smart spacing metrics take longer to compute on long pages, so wait
+    // until the browser is idle to avoid slowing down drawing the content.
+    this.smartSpacingIdleCallback_ = requestIdleCallback(() => {
+      this.smartSpacingIdleCallback_ = null;
+      // Skip content that was removed or hidden since this was scheduled, e.g.
+      // by the loading screen.
+      if (wordCountContainer.checkVisibility()) {
+        this.logSmartSpacingMetrics_(wordCountContainer);
+      }
+    });
+  }
+
+  // Logs how smart spacing applies to the page.
+  private logSmartSpacingMetrics_(wordCountContainer: Element) {
+    const stats = getSmartSpacingStats(wordCountContainer);
+    this.metrics.recordCount(
+        UmaName.SMART_SPACING_LONG_PARAGRAPH_COUNT, stats.longParagraphs);
+    this.metrics.recordCount(
+        UmaName.SMART_SPACING_LONG_NON_PARAGRAPH_BLOCK_COUNT,
+        stats.longNonParagraphBlocks);
+    for (const outcome of stats.longParagraphOutcomes) {
+      this.metrics.recordSmartSpacingParagraphOutcome(outcome);
+    }
+    if (stats.scoredParagraphs > 0) {
+      this.metrics.recordPercentage(
+          UmaName.SMART_SPACING_NO_SIGNAL_PARAGRAPH_PERCENT,
+          Math.round(stats.noSignalParagraphs / stats.scoredParagraphs * 100));
+    }
   }
 
   private logOriginalPageMetrics_(wordCountContainer: Element) {

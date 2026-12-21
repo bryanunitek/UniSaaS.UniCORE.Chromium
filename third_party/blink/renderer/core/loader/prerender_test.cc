@@ -87,9 +87,6 @@ class MockNoStatePrefetchProcessor
   size_t CancelCount() const { return cancel_count_; }
 
   const KURL& Url() const { return attributes_->url; }
-  mojom::blink::PrerenderTriggerType PrerenderTriggerType() const {
-    return attributes_->trigger_type;
-  }
 
  private:
   mojom::blink::PrerenderAttributesPtr attributes_;
@@ -194,8 +191,6 @@ TEST_F(PrerenderTest, SinglePrerender) {
   MockNoStatePrefetchProcessor& processor = *processors()[0];
 
   EXPECT_EQ(KURL("http://example.com/prerender"), processor.Url());
-  EXPECT_EQ(mojom::blink::PrerenderTriggerType::kLinkRelPrerender,
-            processor.PrerenderTriggerType());
 
   EXPECT_EQ(0u, processor.CancelCount());
 }
@@ -314,8 +309,6 @@ TEST_F(PrerenderTest, OriginTypeUseCounter) {
     MockNoStatePrefetchProcessor& processor = *processors()[0];
 
     EXPECT_EQ(KURL("http://example.com/prerender"), processor.Url());
-    EXPECT_EQ(mojom::blink::PrerenderTriggerType::kLinkRelPrerender,
-              processor.PrerenderTriggerType());
 
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderSameOrigin));
     EXPECT_FALSE(
@@ -330,8 +323,6 @@ TEST_F(PrerenderTest, OriginTypeUseCounter) {
     MockNoStatePrefetchProcessor& processor = *processors()[1];
 
     EXPECT_EQ(KURL("http://www.example.com/prerender"), processor.Url());
-    EXPECT_EQ(mojom::blink::PrerenderTriggerType::kLinkRelPrerender,
-              processor.PrerenderTriggerType());
 
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderSameOrigin));
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderSameSiteCrossOrigin));
@@ -345,13 +336,70 @@ TEST_F(PrerenderTest, OriginTypeUseCounter) {
     MockNoStatePrefetchProcessor& processor = *processors()[2];
 
     EXPECT_EQ(KURL("https://example.com/prerender"), processor.Url());
-    EXPECT_EQ(mojom::blink::PrerenderTriggerType::kLinkRelPrerender,
-              processor.PrerenderTriggerType());
 
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderSameOrigin));
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderSameSiteCrossOrigin));
     EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerenderCrossSite));
   }
+}
+
+TEST_F(PrerenderTest, LinkRelNextDoesNotTriggerPrerender) {
+  Initialize("http://example.com/", "prerender/any_prerender.html");
+
+  ASSERT_FALSE(IsUseCounted(WebFeature::kLinkRelNext));
+  ASSERT_FALSE(IsUseCounted(WebFeature::kLinkRelPrerender));
+  ASSERT_TRUE(processors().empty());
+
+  // <link rel="next"> should still record the UseCounter without triggering
+  // NoStatePrefetch.
+  ExecuteScript(R"(
+    const link = document.createElement('link');
+    link.rel = 'next';
+    link.href = 'http://example.com/next';
+    document.body.appendChild(link);
+  )");
+  EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelNext));
+  EXPECT_FALSE(IsUseCounted(WebFeature::kLinkRelPrerender));
+  EXPECT_TRUE(processors().empty());
+}
+
+TEST_F(PrerenderTest, LinkRelPrerenderAndNext) {
+  Initialize("http://example.com/", "prerender/any_prerender.html");
+
+  ASSERT_FALSE(IsUseCounted(WebFeature::kLinkRelNext));
+  ASSERT_FALSE(IsUseCounted(WebFeature::kLinkRelPrerender));
+  ASSERT_TRUE(processors().empty());
+
+  // <link rel="prerender next"> should record both UseCounters and still
+  // trigger prerender.
+  ExecuteScript(R"(
+    const link = document.createElement('link');
+    link.rel = 'prerender next';
+    link.href = 'http://example.com/prerender_and_next';
+    document.body.appendChild(link);
+  )");
+  EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelNext));
+  EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelPrerender));
+  ASSERT_EQ(processors().size(), 1u);
+  EXPECT_EQ(KURL("http://example.com/prerender_and_next"),
+            processors()[0]->Url());
+}
+
+TEST_F(PrerenderTest, MutateRelFromPrerenderToNext) {
+  Initialize("http://example.com/", "prerender/single_prerender.html");
+  ASSERT_EQ(processors().size(), 1u);
+  ASSERT_FALSE(IsUseCounted(WebFeature::kLinkRelNext));
+  MockNoStatePrefetchProcessor& processor = *processors()[0];
+  EXPECT_EQ(0u, processor.CancelCount());
+
+  // Mutating rel from "prerender" to "next" should cancel the existing
+  // prerender, record the kLinkRelNext UseCounter, and not start a new
+  // NoStatePrefetch.
+  ExecuteScript("document.getElementById('theprerender').rel = 'next';");
+
+  EXPECT_EQ(1u, processor.CancelCount());
+  EXPECT_EQ(processors().size(), 1u);
+  EXPECT_TRUE(IsUseCounted(WebFeature::kLinkRelNext));
 }
 
 }  // namespace blink

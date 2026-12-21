@@ -5,6 +5,7 @@
 #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +45,7 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
@@ -83,6 +85,8 @@
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/clipboard_buffer.h"
 #include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/clipboard/clipboard_monitor.h"
@@ -92,6 +96,7 @@
 #include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/textarea/textarea.h"
 #include "ui/views/test/button_test_api.h"
@@ -282,6 +287,133 @@ class DataControlsClipboardUtilsBrowserTestBase
         base::BindRepeating(
             &enterprise_connectors::test::FakeContentAnalysisDelegate::Create,
             base::DoNothing(), status_callback, "dm_token"));
+  }
+
+  void SetupContentAnalysisToWarnCopy(bool require_justification = false) {
+    enterprise_connectors::test::SetAnalysisConnector(
+        browser()->GetProfile()->GetPrefs(),
+        enterprise_connectors::AnalysisConnector::DATA_COPIED,
+        require_justification ? R"(
+          {
+            "service_provider": "google",
+            "enable": [
+              {
+                "url_list": ["*"],
+                "tags": ["dlp"]
+              }
+            ],
+            "require_justification_tags": ["dlp"],
+            "block_until_verdict": 1
+          })"
+                              : R"(
+          {
+            "service_provider": "google",
+            "enable": [
+              {
+                "url_list": ["*"],
+                "tags": ["dlp"]
+              }
+            ],
+            "block_until_verdict": 1
+          })",
+        machine_scope());
+
+    auto status_callback = base::BindRepeating([](const std::string& contents,
+                                                  const base::FilePath& path) {
+      return enterprise_connectors::test::FakeContentAnalysisDelegate::
+          DlpResponse(
+              enterprise_connectors::ContentAnalysisResponse::Result::SUCCESS,
+              "dlp", enterprise_connectors::TriggeredRule::WARN);
+    });
+    enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
+        base::BindRepeating(
+            &enterprise_connectors::test::FakeContentAnalysisDelegate::Create,
+            base::DoNothing(), status_callback, "dm_token"));
+  }
+
+  using CopyResultFuture =
+      base::test::TestFuture<const ui::ClipboardFormatType&,
+                             const content::ClipboardPasteData&,
+                             std::optional<std::u16string>>;
+
+  content::WebContents* OpenPopupAtUrl(const GURL& url,
+                                       bool is_app_popup = false) {
+    BrowserWindowInterface* popup_browser = nullptr;
+    if (is_app_popup) {
+      popup_browser =
+          CreateBrowserWindow(BrowserWindowCreateParams::CreateForAppPopup(
+              "test_app_name", /*trusted_source=*/false, gfx::Rect(),
+              browser()->GetProfile(), /*user_gesture=*/false));
+      AddBlankTabAndShow(popup_browser);
+    } else {
+      popup_browser = CreateBrowserForPopup(browser()->GetProfile());
+    }
+    content::WebContents* popup_contents =
+        popup_browser->GetTabStripModel()->GetActiveWebContents();
+    EXPECT_TRUE(content::NavigateToURL(popup_contents, url));
+    return popup_contents;
+  }
+
+  void StartPlainTextCopyFromContents(content::WebContents* web_contents,
+                                      const GURL& url,
+                                      const std::u16string& text,
+                                      CopyResultFuture& future) {
+    auto source = content::ClipboardEndpoint::ForFrame(
+        ui::DataTransferEndpoint(url),
+        base::BindLambdaForTesting(
+            [web_contents]() { return web_contents->GetBrowserContext(); }),
+        *web_contents->GetPrimaryMainFrame());
+    ui::ClipboardMetadata metadata = {
+        .size = text.size(),
+        .format_type = ui::ClipboardFormatType::PlainTextType(),
+    };
+    content::ClipboardPasteData data;
+    data.text = text;
+    IsClipboardCopyAllowedByPolicy(source, metadata, data,
+                                   future.GetCallback());
+  }
+
+  void ClickToastActionButton(ToastController* toast_controller) {
+    toasts::ToastView* toast_view = toast_controller->GetToastViewForTesting();
+    ASSERT_TRUE(toast_view);
+    views::MdTextButton* action_button =
+        toast_view->action_button_for_testing();
+    ASSERT_TRUE(action_button);
+    views::test::ButtonTestApi(action_button)
+        .NotifyClick(ui::MouseEvent(ui::EventType::kMousePressed, gfx::Point(),
+                                    gfx::Point(), base::TimeTicks(),
+                                    ui::EF_LEFT_MOUSE_BUTTON,
+                                    ui::EF_LEFT_MOUSE_BUTTON));
+  }
+
+  void VerifyCopyWarningBypassedInPopup(bool is_app_popup) {
+    active_user_test_mixin_->SetFakeCookieValue();
+    SetupDMToken();
+    SetupContentAnalysisToWarnCopy();
+
+    ASSERT_TRUE(embedded_test_server()->Start());
+    const GURL url = embedded_test_server()->GetURL("/empty.html");
+    content::WebContents* popup_contents = OpenPopupAtUrl(url, is_app_popup);
+    auto* toast_controller =
+        ToastController::MaybeGetForWebContents(popup_contents);
+    ASSERT_TRUE(toast_controller);
+
+    const std::u16string text(100, 'a');
+    CopyResultFuture future;
+    StartPlainTextCopyFromContents(popup_contents, url, text, future);
+
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return toast_controller->IsShowingToast(); }));
+    EXPECT_EQ(toast_controller->GetCurrentToastId(),
+              ToastId::kEnterpriseCopyWarning);
+
+    ASSERT_NO_FATAL_FAILURE(ClickToastActionButton(toast_controller));
+
+    ASSERT_TRUE(future.Wait());
+    EXPECT_EQ(future.Get<0>().GetName(),
+              ui::ClipboardFormatType::PlainTextType().GetName());
+    EXPECT_EQ(future.Get<1>().text, text);
+    EXPECT_FALSE(future.Get<2>().has_value());
   }
 
   void SetupContentAnalysisToBlock() {
@@ -3034,10 +3166,11 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_TRUE(future.Wait());
 }
 
-// Popup windows can't show toasts (crbug.com/582866360), so a warned copy made
-// in one is blocked rather than left waiting on a warning the user can't see.
-IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
-                       CopyContentAnalysisWarning_BlockedInPopup) {
+// Windows that can't show toasts (such as Picture-in-Picture) block a warned
+// copy rather than leaving it waiting on a warning the user can't see.
+IN_PROC_BROWSER_TEST_P(
+    DataControlsClipboardUtilsBrowserTest,
+    CopyContentAnalysisWarning_BlockedInWindowWithoutToasts) {
   active_user_test_mixin_->SetFakeCookieValue();
   SetupDMToken();
 
@@ -3072,18 +3205,21 @@ IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
 
   ASSERT_TRUE(embedded_test_server()->Start());
   GURL url = embedded_test_server()->GetURL("/empty.html");
-  content::WebContents* popup_contents =
-      CreateBrowserForPopup(browser()->GetProfile())
-          ->GetTabStripModel()
-          ->GetActiveWebContents();
-  ASSERT_TRUE(content::NavigateToURL(popup_contents, url));
-  ASSERT_FALSE(ToastController::MaybeGetForWebContents(popup_contents));
+  BrowserWindowInterface* pip_browser =
+      CreateBrowserWindow(BrowserWindowCreateParams::CreateForPictureInPicture(
+          "test_app_name", /*trusted_source=*/false, browser()->GetProfile(),
+          /*user_gesture=*/false));
+  AddBlankTabAndShow(pip_browser);
+  content::WebContents* pip_contents =
+      pip_browser->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(pip_contents, url));
+  ASSERT_FALSE(ToastController::MaybeGetForWebContents(pip_contents));
 
   auto source = content::ClipboardEndpoint::ForFrame(
       ui::DataTransferEndpoint(url),
       base::BindLambdaForTesting(
-          [popup_contents]() { return popup_contents->GetBrowserContext(); }),
-      *popup_contents->GetPrimaryMainFrame());
+          [pip_contents]() { return pip_contents->GetBrowserContext(); }),
+      *pip_contents->GetPrimaryMainFrame());
 
   ui::ClipboardMetadata metadata = {
       .size = 100,
@@ -3106,7 +3242,127 @@ IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
             l10n_util::GetStringUTF16(
                 IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_BLOCKED_MESSAGE));
   EXPECT_FALSE(enterprise_connectors::CopyWarningDelegateTracker::GetDelegate(
+      pip_contents));
+}
+
+IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
+                       CopyContentAnalysisWarning_BypassedInPopup) {
+  VerifyCopyWarningBypassedInPopup(/*is_app_popup=*/false);
+}
+
+IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
+                       CopyContentAnalysisWarning_BypassedInAppPopup) {
+  VerifyCopyWarningBypassedInPopup(/*is_app_popup=*/true);
+}
+
+IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
+                       CopyContentAnalysisWarning_DismissedInPopup) {
+  active_user_test_mixin_->SetFakeCookieValue();
+  SetupDMToken();
+  SetupContentAnalysisToWarnCopy();
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/empty.html");
+  content::WebContents* popup_contents = OpenPopupAtUrl(url);
+  auto* toast_controller =
+      ToastController::MaybeGetForWebContents(popup_contents);
+  ASSERT_TRUE(toast_controller);
+
+  CopyResultFuture future;
+  StartPlainTextCopyFromContents(popup_contents, url, std::u16string(100, 'a'),
+                                 future);
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return toast_controller->IsShowingToast(); }));
+  EXPECT_EQ(toast_controller->GetCurrentToastId(),
+            ToastId::kEnterpriseCopyWarning);
+
+  toast_controller->GetToastWidgetForTesting()->CloseNow();
+
+  ASSERT_TRUE(future.Wait());
+  EXPECT_TRUE(future.Get<1>().empty());
+  auto replacement = future.Get<2>();
+  ASSERT_TRUE(replacement.has_value());
+  EXPECT_EQ(*replacement,
+            l10n_util::GetStringUTF16(
+                IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_BLOCKED_MESSAGE));
+  EXPECT_FALSE(enterprise_connectors::CopyWarningDelegateTracker::GetDelegate(
       popup_contents));
+}
+
+IN_PROC_BROWSER_TEST_P(
+    DataControlsClipboardUtilsBrowserTest,
+    CopyContentAnalysisWarning_BypassRequiresJustificationInPopup) {
+  active_user_test_mixin_->SetFakeCookieValue();
+  SetupDMToken();
+  SetupContentAnalysisToWarnCopy(/*require_justification=*/true);
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/empty.html");
+  content::WebContents* popup_contents = OpenPopupAtUrl(url);
+  auto* toast_controller =
+      ToastController::MaybeGetForWebContents(popup_contents);
+  ASSERT_TRUE(toast_controller);
+
+  const std::u16string text(100, 'a');
+  CopyResultFuture future;
+  StartPlainTextCopyFromContents(popup_contents, url, text, future);
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return toast_controller->IsShowingToast(); }));
+  EXPECT_EQ(toast_controller->GetCurrentToastId(),
+            ToastId::kEnterpriseCopyWarning);
+
+  DialogObserver dialog_observer;
+  ASSERT_NO_FATAL_FAILURE(ClickToastActionButton(toast_controller));
+
+  auto* dialog = dialog_observer.WaitForDialog();
+  ASSERT_TRUE(dialog);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !toast_controller->IsShowingToast(); }));
+
+  views::Textarea* textarea =
+      dialog->GetBypassJustificationTextareaForTesting();
+  ASSERT_TRUE(textarea);
+  textarea->InsertText(
+      u"justification",
+      ui::TextInputClient::InsertTextCursorBehavior::kMoveCursorAfterText);
+  ASSERT_TRUE(dialog->IsDialogButtonEnabled(ui::mojom::DialogButton::kOk));
+  dialog->AcceptDialog();
+
+  ASSERT_TRUE(future.Wait());
+  EXPECT_EQ(future.Get<1>().text, text);
+  EXPECT_FALSE(future.Get<2>().has_value());
+}
+
+IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
+                       CopyContentAnalysisBlocked_ShowsToastInPopup) {
+  active_user_test_mixin_->SetFakeCookieValue();
+  SetupDMToken();
+  SetupContentAnalysisToBlockCopy();
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/empty.html");
+  content::WebContents* popup_contents = OpenPopupAtUrl(url);
+  auto* toast_controller =
+      ToastController::MaybeGetForWebContents(popup_contents);
+  ASSERT_TRUE(toast_controller);
+
+  CopyResultFuture future;
+  StartPlainTextCopyFromContents(popup_contents, url, std::u16string(100, 'a'),
+                                 future);
+
+  ASSERT_TRUE(future.Wait());
+  EXPECT_TRUE(future.Get<1>().empty());
+  auto replacement = future.Get<2>();
+  ASSERT_TRUE(replacement.has_value());
+  EXPECT_EQ(*replacement,
+            l10n_util::GetStringUTF16(
+                IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_BLOCKED_MESSAGE));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return toast_controller->IsShowingToast(); }));
+  EXPECT_EQ(toast_controller->GetCurrentToastId(),
+            ToastId::kEnterpriseCopyBlocked);
 }
 
 // Copying an image scans its bitmap and its `<img>` markup separately. Their
@@ -4069,6 +4325,13 @@ IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
 
   EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
             ExpectedContentAnalysisKeptLevel());
+  // Pastes in managed Chrome get the kept text, so its type is reported.
+  EXPECT_THAT(content::GetContentClientForTesting()
+                  ->browser()
+                  ->GetClipboardTypesIfPolicyApplied(
+                      ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
+                          ui::ClipboardBuffer::kCopyPaste)),
+              testing::Optional(testing::ElementsAre(u"text/plain")));
 }
 
 // A copy kept in managed Chrome can be pasted in another profile of the browser
@@ -5459,5 +5722,73 @@ IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
   EXPECT_EQ(enterprise_connectors::test::FakeContentAnalysisDelegate::
                 GetTotalAnalysisRequestsCount(),
             copy_scan_requests);
+}
+
+// A blocked image copy is never restored on paste, so pasting it exposes only
+// the placeholder left on the OS clipboard and no empty image.
+IN_PROC_BROWSER_TEST_P(DataControlsClipboardUtilsBrowserTest,
+                       Paste_BlockedImageCopyExposesOnlyPlaceholder) {
+  SetupDMToken();
+  SetupContentAnalysisToBlockCopy();
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+
+  const std::u16string expected_blocked_message = l10n_util::GetStringUTF16(
+      IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_BLOCKED_MESSAGE);
+  base::test::TestFuture<void> copy_blocked;
+  ClipboardEnterpriseMessageObserver waiter(expected_blocked_message,
+                                            copy_blocked.GetCallback());
+  data_controls::GetLastReplacedClipboardData() = {};
+
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(10, 10);
+  bitmap.eraseColor(SK_ColorRED);
+  CopyImageToClipboard(*contents()->GetPrimaryMainFrame(), bitmap);
+
+  // Until the verdict comes in, pastes get the scanning placeholder.
+  const ui::ClipboardSequenceNumberToken scanning_seqno =
+      ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
+          ui::ClipboardBuffer::kCopyPaste);
+  ASSERT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kOngoingScan);
+  ASSERT_EQ(data_controls::GetLastReplacedClipboardData().seqno,
+            scanning_seqno);
+  EXPECT_EQ(content::GetContentClientForTesting()
+                ->browser()
+                ->GetClipboardTypesIfPolicyApplied(scanning_seqno),
+            std::nullopt);
+
+  ASSERT_TRUE(copy_blocked.Wait());
+  ASSERT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kBlocked);
+
+  // TestClipboard increments its sequence number for each format inside one
+  // commit, whereas real clipboards commit once. Sync the tracked seqno to the
+  // final committed sequence number.
+  data_controls::GetLastReplacedClipboardData().seqno =
+      ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(
+          ui::ClipboardBuffer::kCopyPaste);
+
+  // The page lists what the paste exposes, and returns it.
+  ASSERT_TRUE(content::ExecJs(contents(), R"(
+      var pasted = new Promise((resolve) => {
+        document.addEventListener('paste', (e) => {
+          const files = Array.from(
+              e.clipboardData.files, (f) => `${f.name} (${f.size} bytes)`);
+          const summary = [
+            'types: ' + Array.from(e.clipboardData.types).join(', '),
+            'files: ' + files.join(', '),
+            'text/plain: ' + e.clipboardData.getData('text/plain'),
+          ].join('\n');
+          document.body.innerText = summary;
+          resolve(summary);
+        }, {once: true});
+      });)"));
+  contents()->Paste();
+  EXPECT_EQ(content::EvalJs(contents(), "pasted"),
+            "types: text/plain\nfiles: \ntext/plain: " +
+                base::UTF16ToUTF8(expected_blocked_message));
 }
 }  // namespace enterprise_data_protection

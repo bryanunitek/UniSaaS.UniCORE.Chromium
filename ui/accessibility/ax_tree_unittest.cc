@@ -5,6 +5,10 @@
 #include "ui/accessibility/ax_tree.h"
 
 #include <algorithm>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
 
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
@@ -20,9 +24,9 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/accessibility/ax_enum_util.h"
 #include "ui/accessibility/ax_node.h"
-#include "ui/accessibility/ax_serializable_tree.h"
 #include "ui/accessibility/ax_tree_observer.h"
 #include "ui/accessibility/ax_tree_serializer.h"
+#include "ui/gfx/geometry/transform.h"
 
 namespace ui {
 
@@ -57,6 +61,20 @@ bool IsNodeOffscreen(const AXTree& tree, int32_t id) {
   bool result = false;
   tree.GetTreeBounds(node, &result);
   return result;
+}
+
+AXNodeData MakeTestNode(AXNodeID id,
+                        ax::mojom::Role role,
+                        std::vector<AXNodeID> children,
+                        const std::string& name = "") {
+  AXNodeData data;
+  data.id = id;
+  data.role = role;
+  data.child_ids = std::move(children);
+  if (!name.empty()) {
+    data.SetName(name);
+  }
+  return data;
 }
 
 void AssertReverseRelationFor(ax::mojom::IntListAttribute relation) {
@@ -115,10 +133,20 @@ class TestAXTreeObserver final : public AXTreeObserver {
 
   void OnNodeDataWillChange(AXTree* tree,
                             const AXNodeData& old_node_data,
-                            const AXNodeData& new_node_data) override {}
+                            const AXNodeData& new_node_data) override {
+    node_data_will_change_.emplace_back(
+        old_node_data.id,
+        old_node_data.GetStringAttribute(ax::mojom::StringAttribute::kName),
+        new_node_data.GetStringAttribute(ax::mojom::StringAttribute::kName));
+  }
   void OnNodeDataChanged(AXTree* tree,
                          const AXNodeData& old_node_data,
-                         const AXNodeData& new_node_data) override {}
+                         const AXNodeData& new_node_data) override {
+    node_data_changed_.emplace_back(
+        old_node_data.id,
+        old_node_data.GetStringAttribute(ax::mojom::StringAttribute::kName),
+        new_node_data.GetStringAttribute(ax::mojom::StringAttribute::kName));
+  }
   void OnTreeDataChanged(AXTree* tree,
                          const AXTreeData& old_data,
                          const AXTreeData& new_data) override {
@@ -174,9 +202,11 @@ class TestAXTreeObserver final : public AXTreeObserver {
                               bool root_changed,
                               const std::vector<Change>& changes) override {
     root_changed_ = root_changed;
+    last_atomic_update_change_ids_.clear();
 
     for (size_t i = 0; i < changes.size(); ++i) {
       int id = changes[i].node->id();
+      last_atomic_update_change_ids_.push_back(id);
       switch (changes[i].type) {
         case NODE_CREATED:
           node_creation_finished_ids_.push_back(id);
@@ -308,6 +338,17 @@ class TestAXTreeObserver final : public AXTreeObserver {
   const std::vector<std::string>& attribute_change_log() {
     return attribute_change_log_;
   }
+  const std::vector<std::tuple<AXNodeID, std::string, std::string>>&
+  node_data_will_change() const {
+    return node_data_will_change_;
+  }
+  const std::vector<std::tuple<AXNodeID, std::string, std::string>>&
+  node_data_changed() const {
+    return node_data_changed_;
+  }
+  const std::vector<AXNodeID>& last_atomic_update_change_ids() const {
+    return last_atomic_update_change_ids_;
+  }
 
  private:
   bool tree_data_changed_;
@@ -325,6 +366,11 @@ class TestAXTreeObserver final : public AXTreeObserver {
   std::vector<int32_t> node_reparented_finished_ids_;
   std::vector<int32_t> subtree_reparented_finished_ids_;
   std::vector<int32_t> change_finished_ids_;
+  std::vector<AXNodeID> last_atomic_update_change_ids_;
+  std::vector<std::tuple<AXNodeID, std::string, std::string>>
+      node_data_will_change_;
+  std::vector<std::tuple<AXNodeID, std::string, std::string>>
+      node_data_changed_;
   std::vector<std::string> attribute_change_log_;
   base::ScopedObservation<AXTree, AXTreeObserver> observation_{this};
 };
@@ -384,10 +430,10 @@ TEST(AXTreeTest, SerializeSimpleAXTree) {
   initial_state.nodes.push_back(checkbox);
   initial_state.has_tree_data = true;
   initial_state.tree_data.title = "Title";
-  AXSerializableTree src_tree(initial_state);
+  AXTree src_tree(initial_state);
 
   std::unique_ptr<AXTreeSource<const AXNode*, AXTreeData*, AXNodeData>>
-      tree_source(src_tree.CreateTreeSource());
+      tree_source = CreateAXTreeSource(&src_tree);
   AXTreeSerializer<const AXNode*, std::vector<const AXNode*>, AXTreeUpdate*,
                    AXTreeData*, AXNodeData>
       serializer(tree_source.get());
@@ -3202,6 +3248,8 @@ TEST(AXTreeTest, ChildTreeIds) {
 
   child_tree_3_nodes = tree.GetNodeIdsForChildTreeId(tree_id_3);
   EXPECT_EQ(0U, child_tree_3_nodes.size());
+  EXPECT_FALSE(tree.GetAllChildTreeIds().contains(tree_id_3));
+  EXPECT_EQ(1U, tree.GetAllChildTreeIds().size());
 }
 
 TEST_P(AXTreeTestWithMultipleUTFEncodings, ComputedNodeData) {
@@ -4107,7 +4155,7 @@ TEST(AXTreeTest, SetSizePosInSetRadioButtons) {
 
   AXNode* radiogroup1 = tree.GetFromId(4);
   EXPECT_FALSE(radiogroup1->GetPosInSet());
-  EXPECT_OPTIONAL_EQ(4, radiogroup1->GetSetSize());
+  EXPECT_FALSE(radiogroup1->GetSetSize());
   AXNode* recipes_button1 = tree.GetFromId(5);
   EXPECT_OPTIONAL_EQ(1, recipes_button1->GetPosInSet());
   EXPECT_OPTIONAL_EQ(4, recipes_button1->GetSetSize());
@@ -5678,13 +5726,16 @@ TEST(AXTreeTest, NewRootCannotBeCreatedAsChild) {
   };
 
   // Case 1: `root_id` names a new node (1002) that is added as a child of an
-  // existing node (1001).
-  {
+  // existing node (1001), covering both the single-child fast path and the
+  // multi-child sorted `binary_search` branch.
+  for (const std::vector<AXNodeID>& child_ids :
+       {std::vector<AXNodeID>{1002}, std::vector<AXNodeID>{1004, 1002, 1003}}) {
+    SCOPED_TRACE(IntVectorToString(child_ids));
     AXTree tree(initial_state);
     AXTreeUpdate new_root_as_child_update;
     new_root_as_child_update.root_id = 1002;
     new_root_as_child_update.nodes = {
-        make_node(1001, ax::mojom::Role::kGenericContainer, {1002}),
+        make_node(1001, ax::mojom::Role::kGenericContainer, child_ids),
     };
 #if AX_FAIL_FAST_BUILD()
     EXPECT_DEATH_IF_SUPPORTED(
@@ -5952,6 +6003,259 @@ TEST(AXTreeTest, ValidRootReplacementSubtreeAndMergedUpdatesSucceed) {
   EXPECT_EQ(3001, tree.root()->id());
   EXPECT_EQ(2, tree.size());
   EXPECT_EQ(nullptr, tree.GetFromId(3000));
+}
+
+TEST(AXTreeTest, UnserializeMovePreservesDataAndUnchangedChildren) {
+  AXTreeUpdate initial_state;
+  initial_state.root_id = 1;
+  initial_state.nodes.resize(3);
+  initial_state.nodes[0].id = 1;
+  initial_state.nodes[0].role = ax::mojom::Role::kRootWebArea;
+  initial_state.nodes[0].child_ids = {2, 3};
+  initial_state.nodes[1].id = 2;
+  initial_state.nodes[1].role = ax::mojom::Role::kStaticText;
+  initial_state.nodes[1].SetName("Hello");
+  const gfx::Transform initial_expected_transform =
+      gfx::Transform::MakeTranslation(1.0f, 2.0f);
+  initial_state.nodes[1].relative_bounds.transform =
+      std::make_unique<gfx::Transform>(initial_expected_transform);
+  initial_state.nodes[2].id = 3;
+  initial_state.nodes[2].role = ax::mojom::Role::kButton;
+  initial_state.nodes[2].SetName("Click");
+  initial_state.nodes[2].AddBoolAttribute(ax::mojom::BoolAttribute::kBusy,
+                                          true);
+
+  const int32_t* initial_child_ids_data =
+      initial_state.nodes[0].child_ids.data();
+  const gfx::Transform* initial_transform =
+      initial_state.nodes[1].relative_bounds.transform.get();
+
+  AXTree tree;
+  ASSERT_TRUE(tree.Unserialize(std::move(initial_state))) << tree.error();
+  ASSERT_NE(nullptr, tree.root());
+  EXPECT_EQ(initial_child_ids_data, tree.root()->data().child_ids.data());
+  EXPECT_TRUE(
+      tree.root()->GetBoolAttribute(ax::mojom::BoolAttribute::kClipsChildren));
+  ASSERT_NE(nullptr, tree.GetFromId(2));
+  EXPECT_EQ("Hello", tree.GetFromId(2)->GetStringAttribute(
+                         ax::mojom::StringAttribute::kName));
+  ASSERT_NE(nullptr, tree.GetFromId(2)->data().relative_bounds.transform);
+  EXPECT_EQ(initial_transform,
+            tree.GetFromId(2)->data().relative_bounds.transform.get());
+  EXPECT_EQ(initial_expected_transform,
+            *tree.GetFromId(2)->data().relative_bounds.transform);
+  ASSERT_NE(nullptr, tree.GetFromId(3));
+  EXPECT_TRUE(
+      tree.GetFromId(3)->GetBoolAttribute(ax::mojom::BoolAttribute::kBusy));
+
+  // Verify entries in `initial_state.nodes` were actually moved from.
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  for (const AXNodeData& moved_node : initial_state.nodes) {
+    EXPECT_EQ(kInvalidAXNodeID, moved_node.id);
+    EXPECT_EQ(ax::mojom::Role::kUnknown, moved_node.role);
+    EXPECT_TRUE(moved_node.child_ids.empty());
+    EXPECT_FALSE(moved_node.HasBoolAttribute(ax::mojom::BoolAttribute::kBusy));
+    EXPECT_EQ(nullptr, moved_node.relative_bounds.transform);
+  }
+
+  // In-place update with identical child_ids exercises rvalue move assignment
+  // of `AXNodeData`.
+  AXTreeUpdate update;
+  update.nodes.resize(2);
+  update.nodes[0].id = 1;
+  update.nodes[0].role = ax::mojom::Role::kRootWebArea;
+  update.nodes[0].child_ids = {2, 3};
+  update.nodes[1].id = 2;
+  update.nodes[1].role = ax::mojom::Role::kStaticText;
+  update.nodes[1].SetName("World");
+  const gfx::Transform update_expected_transform =
+      gfx::Transform::MakeTranslation(5.0f, 6.0f);
+  update.nodes[1].relative_bounds.transform =
+      std::make_unique<gfx::Transform>(update_expected_transform);
+
+  const int32_t* update_child_ids_data = update.nodes[0].child_ids.data();
+  const gfx::Transform* update_transform =
+      update.nodes[1].relative_bounds.transform.get();
+
+  ASSERT_TRUE(tree.Unserialize(std::move(update))) << tree.error();
+  EXPECT_EQ(update_child_ids_data, tree.root()->data().child_ids.data());
+  EXPECT_TRUE(
+      tree.root()->GetBoolAttribute(ax::mojom::BoolAttribute::kClipsChildren));
+  ASSERT_EQ(2u, tree.root()->GetChildCount());
+  EXPECT_EQ(2, tree.root()->children()[0]->id());
+  EXPECT_EQ(3, tree.root()->children()[1]->id());
+  ASSERT_NE(nullptr, tree.GetFromId(2));
+  EXPECT_EQ("World", tree.GetFromId(2)->GetStringAttribute(
+                         ax::mojom::StringAttribute::kName));
+  ASSERT_NE(nullptr, tree.GetFromId(2)->data().relative_bounds.transform);
+  EXPECT_EQ(update_transform,
+            tree.GetFromId(2)->data().relative_bounds.transform.get());
+  EXPECT_EQ(update_expected_transform,
+            *tree.GetFromId(2)->data().relative_bounds.transform);
+
+  // Verify entries in `update.nodes` were actually moved from.
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  for (const AXNodeData& moved_node : update.nodes) {
+    EXPECT_EQ(kInvalidAXNodeID, moved_node.id);
+    EXPECT_EQ(ax::mojom::Role::kUnknown, moved_node.role);
+    EXPECT_TRUE(moved_node.child_ids.empty());
+    EXPECT_EQ(nullptr, moved_node.relative_bounds.transform);
+  }
+}
+
+TEST(AXTreeTest, UnserializeMoveObserverCallbacksAndChildChanges) {
+  AXTreeUpdate init;
+  init.root_id = 1;
+  init.nodes = {
+      MakeTestNode(1, ax::mojom::Role::kRootWebArea, {2, 3, 5}),
+      MakeTestNode(2, ax::mojom::Role::kGenericContainer, {}, "C0"),
+      MakeTestNode(3, ax::mojom::Role::kGenericContainer, {4}, "C1"),
+      MakeTestNode(4, ax::mojom::Role::kStaticText, {}, "Leaf4"),
+      MakeTestNode(5, ax::mojom::Role::kGenericContainer, {6, 7}, "C2"),
+      MakeTestNode(6, ax::mojom::Role::kStaticText, {}, "Leaf6"),
+      MakeTestNode(7, ax::mojom::Role::kStaticText, {}, "Leaf7"),
+  };
+  AXTree tree;
+  ASSERT_TRUE(tree.Unserialize(std::move(init))) << tree.error();
+
+  TestAXTreeObserver observer(&tree);
+
+  // Move-unserialize an update that removes and adds children and includes two
+  // entries for node 2 (merged-update pattern) to verify OnNodeDataWillChange
+  // notifies once in forward order while OnNodeDataChanged sees initial vs
+  // final data.
+  AXTreeUpdate update;
+  update.nodes = {
+      MakeTestNode(5, ax::mojom::Role::kGenericContainer, {7, 8}, "C2-updated"),
+      MakeTestNode(8, ax::mojom::Role::kStaticText, {}, "Leaf8"),
+      MakeTestNode(3, ax::mojom::Role::kGenericContainer, {}, "C1-empty"),
+      MakeTestNode(2, ax::mojom::Role::kGenericContainer, {}, "C0-mid"),
+      MakeTestNode(2, ax::mojom::Role::kGenericContainer, {9}, "C0-final"),
+      MakeTestNode(9, ax::mojom::Role::kStaticText, {}, "Leaf9"),
+  };
+  ASSERT_TRUE(tree.Unserialize(std::move(update))) << tree.error();
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  for (const AXNodeData& moved_node : update.nodes) {
+    EXPECT_EQ(kInvalidAXNodeID, moved_node.id);
+    EXPECT_EQ(ax::mojom::Role::kUnknown, moved_node.role);
+    EXPECT_TRUE(moved_node.child_ids.empty());
+  }
+
+  EXPECT_EQ(nullptr, tree.GetFromId(4));
+  EXPECT_EQ(nullptr, tree.GetFromId(6));
+  ASSERT_EQ(2u, tree.GetFromId(5)->GetChildCount());
+  EXPECT_EQ(7, tree.GetFromId(5)->children()[0]->id());
+  EXPECT_EQ(8, tree.GetFromId(5)->children()[1]->id());
+  EXPECT_EQ(0u, tree.GetFromId(3)->GetChildCount());
+  ASSERT_EQ(1u, tree.GetFromId(2)->GetChildCount());
+  EXPECT_EQ(9, tree.GetFromId(2)->children()[0]->id());
+
+  // OnNodeDataWillChange notifies in forward update order, once per node.
+  EXPECT_THAT(observer.node_data_will_change(),
+              testing::ElementsAre(std::make_tuple(5, "C2", "C2-updated"),
+                                   std::make_tuple(3, "C1", "C1-empty"),
+                                   std::make_tuple(2, "C0", "C0-mid")));
+  // OnNodeDataChanged receives the saved old node data vs final data.
+  EXPECT_THAT(
+      observer.node_data_changed(),
+      testing::UnorderedElementsAre(std::make_tuple(5, "C2", "C2-updated"),
+                                    std::make_tuple(3, "C1", "C1-empty"),
+                                    std::make_tuple(2, "C0", "C0-final")));
+  EXPECT_FALSE(observer.root_changed());
+  EXPECT_THAT(observer.last_atomic_update_change_ids(),
+              testing::UnorderedElementsAre(5, 8, 3, 2, 9));
+}
+
+TEST(AXTreeTest, UnserializeMoveReplacesRoot) {
+  AXTreeUpdate init;
+  init.root_id = 1;
+  init.nodes = {
+      MakeTestNode(1, ax::mojom::Role::kRootWebArea, {2}, "OldRoot"),
+      MakeTestNode(2, ax::mojom::Role::kStaticText, {}, "OldChild"),
+  };
+  AXTree tree;
+  ASSERT_TRUE(tree.Unserialize(std::move(init))) << tree.error();
+
+  TestAXTreeObserver observer(&tree);
+
+  AXTreeUpdate replace_root;
+  replace_root.root_id = 100;
+  replace_root.nodes = {
+      MakeTestNode(100, ax::mojom::Role::kRootWebArea, {101}, "NewRoot"),
+      MakeTestNode(101, ax::mojom::Role::kButton, {}, "OK"),
+  };
+  const int32_t* replace_root_child_ids_data =
+      replace_root.nodes[0].child_ids.data();
+  ASSERT_TRUE(tree.Unserialize(std::move(replace_root))) << tree.error();
+  ASSERT_NE(nullptr, tree.root());
+  EXPECT_EQ(replace_root_child_ids_data, tree.root()->data().child_ids.data());
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  for (const AXNodeData& moved_node : replace_root.nodes) {
+    EXPECT_EQ(kInvalidAXNodeID, moved_node.id);
+    EXPECT_EQ(ax::mojom::Role::kUnknown, moved_node.role);
+    EXPECT_TRUE(moved_node.child_ids.empty());
+  }
+  EXPECT_TRUE(observer.root_changed());
+  EXPECT_EQ(100, tree.root()->id());
+  EXPECT_EQ(2, tree.size());
+  EXPECT_EQ(nullptr, tree.GetFromId(1));
+  EXPECT_THAT(observer.last_atomic_update_change_ids(),
+              testing::UnorderedElementsAre(100, 101));
+}
+
+TEST(AXTreeTest, DeleteOldChildrenFastPathsAndScratchReuse) {
+  auto make_node = [](AXNodeID id, ax::mojom::Role role,
+                      std::vector<AXNodeID> children) {
+    AXNodeData d;
+    d.id = id;
+    d.role = role;
+    d.child_ids = std::move(children);
+    return d;
+  };
+
+  AXTreeUpdate init;
+  init.root_id = 1;
+  init.nodes = {
+      make_node(1, ax::mojom::Role::kRootWebArea, {3, 5, 10}),
+      make_node(3, ax::mojom::Role::kGenericContainer, {4}),
+      make_node(4, ax::mojom::Role::kStaticText, {}),
+      make_node(5, ax::mojom::Role::kGenericContainer, {6, 7, 8}),
+      make_node(6, ax::mojom::Role::kStaticText, {}),
+      make_node(7, ax::mojom::Role::kStaticText, {}),
+      make_node(8, ax::mojom::Role::kStaticText, {}),
+      make_node(10, ax::mojom::Role::kGenericContainer, {11, 12, 13, 14}),
+      make_node(11, ax::mojom::Role::kStaticText, {}),
+      make_node(12, ax::mojom::Role::kStaticText, {}),
+      make_node(13, ax::mojom::Role::kStaticText, {}),
+      make_node(14, ax::mojom::Role::kStaticText, {}),
+  };
+  AXTree tree;
+  ASSERT_TRUE(tree.Unserialize(std::move(init))) << tree.error();
+
+  // Exercise DeleteOldChildren across 0-child (node 3), 1-child (node 5), and
+  // two consecutive multi-child updates on node 10 with overlapping child IDs
+  // ({11, 12, 13, 14} -> {14, 12, 13} -> {14, 13}) so any stale ID left in
+  // `scratch_new_child_ids` would prevent child 12 from being deleted.
+  AXTreeUpdate update;
+  update.nodes = {
+      make_node(10, ax::mojom::Role::kGenericContainer, {14, 12, 13}),
+      make_node(10, ax::mojom::Role::kGenericContainer, {14, 13}),
+      make_node(5, ax::mojom::Role::kGenericContainer, {7}),
+      make_node(3, ax::mojom::Role::kGenericContainer, {}),
+  };
+  ASSERT_TRUE(tree.Unserialize(std::move(update))) << tree.error();
+
+  EXPECT_EQ(nullptr, tree.GetFromId(4));
+  EXPECT_EQ(nullptr, tree.GetFromId(6));
+  EXPECT_EQ(nullptr, tree.GetFromId(8));
+  EXPECT_EQ(nullptr, tree.GetFromId(11));
+  EXPECT_EQ(nullptr, tree.GetFromId(12));
+  EXPECT_EQ(0u, tree.GetFromId(3)->GetChildCount());
+  ASSERT_EQ(1u, tree.GetFromId(5)->GetChildCount());
+  EXPECT_EQ(7, tree.GetFromId(5)->children()[0]->id());
+  ASSERT_EQ(2u, tree.GetFromId(10)->GetChildCount());
+  EXPECT_EQ(14, tree.GetFromId(10)->children()[0]->id());
+  EXPECT_EQ(13, tree.GetFromId(10)->children()[1]->id());
 }
 
 }  // namespace ui

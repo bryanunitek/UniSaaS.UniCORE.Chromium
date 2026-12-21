@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -23,6 +24,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/types/optional_ref.h"
+#include "components/variations/active_field_trials.h"
 #include "components/variations/client_filterable_state.h"
 #include "components/variations/entropy_provider.h"
 #include "components/variations/experiment_group_ids.h"
@@ -72,20 +74,28 @@ base::Time FromSecondsSinceUnixEpoch(int64_t seconds,
 }
 
 // Returns the time window during which the study may, upon becoming active, be
-// visible to Google web properties. Note that the start and end proto fields
-// default to 0, which are converted to base::Time::Min() and base::Time::Max()
-// respectively, which is the desired default behavior for studies having no
-// explicit start or end visibility dates.
+// visible to Google web properties by intersecting `filter.{start,end}_date`
+// with `google_web_visibility_{start,end}_date`. Unset or non-positive proto
+// fields map to base::Time::Min() for starts and base::Time::Max() for ends,
+// leaving omitted bounds unconstrained.
 TimeWindow GetWebVisibilityTimeWindow(const Study& study) {
-  const base::Time start_time =
+  const base::Time start_time = std::max(
+      FromSecondsSinceUnixEpoch(study.filter().start_date(),
+                                /*default_value=*/base::Time::Min()),
       FromSecondsSinceUnixEpoch(study.google_web_visibility_start_date(),
-                                /*default_value=*/base::Time::Min());
+                                /*default_value=*/base::Time::Min()));
   const base::Time end_time =
-      FromSecondsSinceUnixEpoch(study.google_web_visibility_end_date(),
-                                /*default_value=*/base::Time::Max());
-  // TimeWindow gracefully maps invalid time windows (e.g. start >= end)
-  // as empty (zero-duration) time spans.
-  return {start_time, std::max(start_time, end_time)};
+      std::min(FromSecondsSinceUnixEpoch(study.filter().end_date(),
+                                         /*default_value=*/base::Time::Max()),
+               FromSecondsSinceUnixEpoch(study.google_web_visibility_end_date(),
+                                         /*default_value=*/base::Time::Max()));
+  // Map invalid or empty windows to `{Min, Min}` so `TimeWindow::Contains()`
+  // is always false and `GetNextTimeWindowEvent()` will not schedule a no-op
+  // refresh at a future `start_time`.
+  if (start_time >= end_time) {
+    return {base::Time::Min(), base::Time::Min()};
+  }
+  return {start_time, end_time};
 }
 
 // Associates the variations params of `experiment`, if present.
@@ -210,7 +220,8 @@ void ForceExperimentState(
     StickyActivationManager& sticky_activation_manager,
     base::FieldTrial& trial) {
   RegisterExperimentParams(study, experiment);
-  RegisterVariationIds(pass_key, experiment, study, trial.IsOverridden());
+  RegisterVariationIds(pass_key, experiment, study,
+                       ShouldReportTrialAsOverridden(trial.override_type()));
 }
 
 // Associates features for groups that do not specify them manually.
@@ -561,7 +572,8 @@ VariationsSeedProcessor::CreateTrialFromStudyImpl(
     // Register the variation IDs if this is not a simulation.
     if (!simulated) {
       bool is_trial_overridden =
-          existing_trial && existing_trial->IsOverridden();
+          existing_trial &&
+          ShouldReportTrialAsOverridden(existing_trial->override_type());
       RegisterVariationIds(base::PassKey<VariationsSeedProcessor>(), experiment,
                            study, is_trial_overridden);
     }

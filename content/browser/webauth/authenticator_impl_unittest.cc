@@ -56,6 +56,7 @@
 #include "components/cbor/values.h"
 #include "components/webauthn/core/browser/webauthn_request_outcome_enums.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
+#include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/webauth/authenticator_common_impl.h"
 #include "content/browser/webauth/authenticator_environment.h"
 #include "content/browser/webauth/authenticator_impl_unittest_test_base.h"
@@ -4288,6 +4289,175 @@ TEST_F(AuthenticatorImplTest, ExcludeListBatching) {
   }
 }
 
+TEST_F(AuthenticatorImplTest, MakeCredentialAlgorithmMetric) {
+  NavigateAndCommit(GURL(kTestOrigin1));
+
+  static constexpr struct {
+    device::FidoTransportProtocol transport;
+    device::CoseAlgorithmIdentifier algo;
+    const char* expected_per_authenticator_histogram;
+  } kCases[] = {
+      {
+          device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
+          device::CoseAlgorithmIdentifier::kEs256,
+          "WebAuthentication.MakeCredential.SecurityKey.CredentialAlgorithm",
+      },
+      {
+          device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
+          device::CoseAlgorithmIdentifier::kMlDsa44,
+          "WebAuthentication.MakeCredential.SecurityKey.CredentialAlgorithm",
+      },
+      {
+          device::FidoTransportProtocol::kHybrid,
+          device::CoseAlgorithmIdentifier::kEs256,
+          "WebAuthentication.MakeCredential.Phone.CredentialAlgorithm",
+      },
+  };
+
+  device::VirtualCtap2Device::Config config;
+  config.advertised_algorithms = {device::CoseAlgorithmIdentifier::kEs256,
+                                  device::CoseAlgorithmIdentifier::kMlDsa44};
+  virtual_device_factory_->SetCtap2Config(config);
+
+  for (const auto& test_case : kCases) {
+    base::HistogramTester histogram_tester;
+    virtual_device_factory_->SetTransport(test_case.transport);
+
+    const int32_t algo = static_cast<int32_t>(test_case.algo);
+    PublicKeyCredentialCreationOptionsPtr options =
+        GetTestPublicKeyCredentialCreationOptions();
+    options->public_key_parameters = GetTestPublicKeyCredentialParameters(algo);
+
+    MakeCredentialResult result =
+        AuthenticatorMakeCredential(std::move(options));
+    ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+
+    histogram_tester.ExpectUniqueSample(
+        "WebAuthentication.MakeCredential.CredentialAlgorithm", algo, 1);
+    histogram_tester.ExpectUniqueSample(
+        test_case.expected_per_authenticator_histogram, algo, 1);
+  }
+
+  // Virtual authenticators (DevTools / WebDriver) are excluded.
+  {
+    base::HistogramTester histogram_tester;
+    auto* frame_tree_node =
+        static_cast<RenderFrameHostImpl*>(main_rfh())->frame_tree_node();
+    AuthenticatorEnvironment::GetInstance()->EnableVirtualAuthenticatorFor(
+        frame_tree_node, /*enable_ui=*/false);
+    VirtualAuthenticator::Options virt_auth_options;
+    virt_auth_options.protocol = device::ProtocolVersion::kCtap2;
+    virt_auth_options.transport =
+        device::FidoTransportProtocol::kUsbHumanInterfaceDevice;
+    AuthenticatorEnvironment::GetInstance()
+        ->MaybeGetVirtualAuthenticatorManager(frame_tree_node)
+        ->AddAuthenticatorAndReturnNonOwningPointer(virt_auth_options);
+
+    MakeCredentialResult result = AuthenticatorMakeCredential(
+        GetTestPublicKeyCredentialCreationOptions());
+    ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
+
+    histogram_tester.ExpectTotalCount(
+        "WebAuthentication.MakeCredential.CredentialAlgorithm", 0);
+    histogram_tester.ExpectTotalCount(
+        "WebAuthentication.MakeCredential.SecurityKey.CredentialAlgorithm", 0);
+  }
+}
+
+TEST_F(AuthenticatorImplTest, GetAssertionAlgorithmMetric) {
+  NavigateAndCommit(GURL(kTestOrigin1));
+
+  static constexpr struct {
+    device::FidoTransportProtocol transport;
+    device::CoseAlgorithmIdentifier algo;
+    const char* expected_per_authenticator_histogram;
+  } kCases[] = {
+      {
+          device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
+          device::CoseAlgorithmIdentifier::kEs256,
+          "WebAuthentication.GetAssertion.SecurityKey.AssertionAlgorithm",
+      },
+      {
+          device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
+          device::CoseAlgorithmIdentifier::kMlDsa44,
+          "WebAuthentication.GetAssertion.SecurityKey.AssertionAlgorithm",
+      },
+      {
+          device::FidoTransportProtocol::kHybrid,
+          device::CoseAlgorithmIdentifier::kEs256,
+          "WebAuthentication.GetAssertion.Phone.AssertionAlgorithm",
+      },
+  };
+
+  device::VirtualCtap2Device::Config config;
+  config.advertised_algorithms = {device::CoseAlgorithmIdentifier::kEs256,
+                                  device::CoseAlgorithmIdentifier::kMlDsa44};
+  virtual_device_factory_->SetCtap2Config(config);
+
+  for (const auto& test_case : kCases) {
+    base::HistogramTester histogram_tester;
+    virtual_device_factory_->SetTransport(test_case.transport);
+
+    const int32_t algo = static_cast<int32_t>(test_case.algo);
+    PublicKeyCredentialCreationOptionsPtr create_options =
+        GetTestPublicKeyCredentialCreationOptions();
+    create_options->public_key_parameters =
+        GetTestPublicKeyCredentialParameters(algo);
+    MakeCredentialResult create_result =
+        AuthenticatorMakeCredential(std::move(create_options));
+    ASSERT_EQ(create_result.status, AuthenticatorStatus::SUCCESS);
+
+    PublicKeyCredentialRequestOptionsPtr get_options =
+        GetTestPublicKeyCredentialRequestOptions();
+    get_options->allow_credentials = {device::PublicKeyCredentialDescriptor(
+        device::CredentialType::kPublicKey,
+        create_result.response->info->raw_id)};
+    GetAssertionResult get_result =
+        AuthenticatorGetAssertion(std::move(get_options));
+    ASSERT_EQ(get_result.status, AuthenticatorStatus::SUCCESS);
+
+    histogram_tester.ExpectUniqueSample(
+        "WebAuthentication.GetAssertion.AssertionAlgorithm", algo, 1);
+    histogram_tester.ExpectUniqueSample(
+        test_case.expected_per_authenticator_histogram, algo, 1);
+  }
+
+  // Virtual authenticators (DevTools / WebDriver) are excluded.
+  {
+    base::HistogramTester histogram_tester;
+    auto* frame_tree_node =
+        static_cast<RenderFrameHostImpl*>(main_rfh())->frame_tree_node();
+    AuthenticatorEnvironment* environment =
+        AuthenticatorEnvironment::GetInstance();
+    environment->EnableVirtualAuthenticatorFor(frame_tree_node,
+                                               /*enable_ui=*/false);
+    VirtualAuthenticator::Options virt_auth_options;
+    virt_auth_options.protocol = device::ProtocolVersion::kCtap2;
+    virt_auth_options.transport =
+        device::FidoTransportProtocol::kUsbHumanInterfaceDevice;
+    environment->MaybeGetVirtualAuthenticatorManager(frame_tree_node)
+        ->AddAuthenticatorAndReturnNonOwningPointer(virt_auth_options);
+
+    MakeCredentialResult create_result = AuthenticatorMakeCredential(
+        GetTestPublicKeyCredentialCreationOptions());
+    ASSERT_EQ(create_result.status, AuthenticatorStatus::SUCCESS);
+
+    PublicKeyCredentialRequestOptionsPtr get_options =
+        GetTestPublicKeyCredentialRequestOptions();
+    get_options->allow_credentials = {device::PublicKeyCredentialDescriptor(
+        device::CredentialType::kPublicKey,
+        create_result.response->info->raw_id)};
+    GetAssertionResult get_result =
+        AuthenticatorGetAssertion(std::move(get_options));
+    ASSERT_EQ(get_result.status, AuthenticatorStatus::SUCCESS);
+
+    histogram_tester.ExpectTotalCount(
+        "WebAuthentication.GetAssertion.AssertionAlgorithm", 0);
+    histogram_tester.ExpectTotalCount(
+        "WebAuthentication.GetAssertion.SecurityKey.AssertionAlgorithm", 0);
+  }
+}
+
 TEST_F(AuthenticatorImplTest, GetPublicKey) {
   NavigateAndCommit(GURL(kTestOrigin1));
 
@@ -4837,11 +5007,22 @@ class VirtualAuthenticatorSignalTest : public AuthenticatorImplTest {
     virt_auth_options.protocol = device::ProtocolVersion::kCtap2;
     virt_auth_options.transport = device::FidoTransportProtocol::kInternal;
     virt_auth_options.has_resident_key = true;
+    virt_auth_options.maximum_credential_count_per_rp_and_user = 2;
     authenticator_ =
         virtual_authenticator_manager
             ->AddAuthenticatorAndReturnNonOwningPointer(virt_auth_options);
 
     // Make a credential.
+    credential_id_ = CreateResidentCredential();
+  }
+
+  void TearDown() override {
+    authenticator_ = nullptr;
+    AuthenticatorImplTest::TearDown();
+  }
+
+ protected:
+  std::vector<uint8_t> CreateResidentCredential() {
     PublicKeyCredentialCreationOptionsPtr options =
         GetTestPublicKeyCredentialCreationOptions();
     options->user.id = kUserId;
@@ -4851,16 +5032,10 @@ class VirtualAuthenticatorSignalTest : public AuthenticatorImplTest {
         device::ResidentKeyRequirement::kRequired;
     MakeCredentialResult result =
         AuthenticatorMakeCredential(std::move(options));
-    ASSERT_EQ(result.status, AuthenticatorStatus::SUCCESS);
-    credential_id_ = result.response->info->raw_id;
+    CHECK_EQ(result.status, AuthenticatorStatus::SUCCESS);
+    return result.response->info->raw_id;
   }
 
-  void TearDown() override {
-    authenticator_ = nullptr;
-    AuthenticatorImplTest::TearDown();
-  }
-
- protected:
   // The id of the credential created during test setup.
   std::vector<uint8_t> credential_id_;
 
@@ -4894,6 +5069,37 @@ TEST_F(VirtualAuthenticatorSignalTest, SignalUnknownCredentialId) {
     options->unknown_credential_id = credential_id_;
     AuthenticatorReport(std::move(options));
     EXPECT_FALSE(authenticator_->FindRegistration(credential_id_));
+  }
+}
+
+TEST_F(VirtualAuthenticatorSignalTest, SignalUnknownCredentialBackedUp) {
+  // Create a second resident credential for the same (RP ID, user ID) so that
+  // `credential_id_` is backed up and `second_credential_id` is primary.
+  const std::vector<uint8_t> second_credential_id = CreateResidentCredential();
+  ASSERT_NE(credential_id_, second_credential_id);
+  ASSERT_TRUE(authenticator_->FindRegistration(credential_id_));
+  ASSERT_TRUE(authenticator_->FindRegistration(second_credential_id));
+
+  {
+    // Signaling an older backed-up credential as unknown takes no action.
+    PublicKeyCredentialReportOptionsPtr options =
+        GetTestPublicKeyCredentialReportOptions();
+    options->relying_party_id = kTestRelyingPartyId;
+    options->unknown_credential_id = credential_id_;
+    AuthenticatorReport(std::move(options));
+    EXPECT_TRUE(authenticator_->FindRegistration(credential_id_));
+    EXPECT_TRUE(authenticator_->FindRegistration(second_credential_id));
+  }
+  {
+    // Signaling the primary credential as unknown removes both the primary and
+    // backed-up credentials for that (RP ID, user ID).
+    PublicKeyCredentialReportOptionsPtr options =
+        GetTestPublicKeyCredentialReportOptions();
+    options->relying_party_id = kTestRelyingPartyId;
+    options->unknown_credential_id = second_credential_id;
+    AuthenticatorReport(std::move(options));
+    EXPECT_FALSE(authenticator_->FindRegistration(credential_id_));
+    EXPECT_FALSE(authenticator_->FindRegistration(second_credential_id));
   }
 }
 
@@ -4944,6 +5150,62 @@ TEST_F(VirtualAuthenticatorSignalTest, SignalAllAcceptableCredentials) {
   }
 }
 
+TEST_F(VirtualAuthenticatorSignalTest,
+       SignalAllAcceptedCredentialsKeepsNewestMatch) {
+  // Create a second resident credential for the same (RP ID, user ID) so that
+  // `credential_id_` is backed up and `second_credential_id` is primary.
+  const std::vector<uint8_t> second_credential_id = CreateResidentCredential();
+  ASSERT_NE(credential_id_, second_credential_id);
+
+  // When both the backed-up and primary credentials are in the accepted list,
+  // only the most recent match is kept and the older backed-up credential is
+  // removed.
+  PublicKeyCredentialReportOptionsPtr options =
+      GetTestPublicKeyCredentialReportOptions();
+  options->relying_party_id = kTestRelyingPartyId;
+  options->all_accepted_credentials =
+      blink::mojom::AllAcceptedCredentialsOptions::New(
+          kUserId, std::vector<std::vector<uint8_t>>{credential_id_,
+                                                     second_credential_id});
+  AuthenticatorReport(std::move(options));
+  EXPECT_FALSE(authenticator_->FindRegistration(credential_id_));
+  EXPECT_TRUE(authenticator_->FindRegistration(second_credential_id));
+}
+
+TEST_F(VirtualAuthenticatorSignalTest,
+       SignalAllAcceptedCredentialsRestoresBackedUp) {
+  const std::vector<uint8_t> second_credential_id = CreateResidentCredential();
+  ASSERT_NE(credential_id_, second_credential_id);
+
+  // When only the backed-up credential is accepted, the newer credential is
+  // removed and the backed-up credential is kept.
+  PublicKeyCredentialReportOptionsPtr options =
+      GetTestPublicKeyCredentialReportOptions();
+  options->relying_party_id = kTestRelyingPartyId;
+  options->all_accepted_credentials =
+      blink::mojom::AllAcceptedCredentialsOptions::New(
+          kUserId, std::vector<std::vector<uint8_t>>{credential_id_});
+  AuthenticatorReport(std::move(options));
+  EXPECT_TRUE(authenticator_->FindRegistration(credential_id_));
+  EXPECT_FALSE(authenticator_->FindRegistration(second_credential_id));
+}
+
+TEST_F(VirtualAuthenticatorSignalTest,
+       SignalAllAcceptedCredentialsRemovesAllWhenNoneMatch) {
+  const std::vector<uint8_t> second_credential_id = CreateResidentCredential();
+  ASSERT_NE(credential_id_, second_credential_id);
+
+  PublicKeyCredentialReportOptionsPtr options =
+      GetTestPublicKeyCredentialReportOptions();
+  options->relying_party_id = kTestRelyingPartyId;
+  options->all_accepted_credentials =
+      blink::mojom::AllAcceptedCredentialsOptions::New(
+          kUserId, std::vector<std::vector<uint8_t>>{});
+  AuthenticatorReport(std::move(options));
+  EXPECT_FALSE(authenticator_->FindRegistration(credential_id_));
+  EXPECT_FALSE(authenticator_->FindRegistration(second_credential_id));
+}
+
 TEST_F(VirtualAuthenticatorSignalTest, SignalCurrentUserDetails) {
   constexpr char kNewUsername[] = "marisa";
   constexpr char kNewDisplayName[] = "Marisa Kirisame";
@@ -4986,6 +5248,37 @@ TEST_F(VirtualAuthenticatorSignalTest, SignalCurrentUserDetails) {
     EXPECT_EQ(cred.user->name, kNewUsername);
     EXPECT_EQ(cred.user->display_name, kNewDisplayName);
   }
+}
+
+TEST_F(VirtualAuthenticatorSignalTest, SignalCurrentUserDetailsBackedUp) {
+  constexpr char kNewUsername[] = "marisa";
+  constexpr char kNewDisplayName[] = "Marisa Kirisame";
+
+  // Create a second resident credential for the same (RP ID, user ID) so that
+  // `credential_id_` is backed up and `second_credential_id` is primary.
+  const std::vector<uint8_t> second_credential_id = CreateResidentCredential();
+  ASSERT_NE(credential_id_, second_credential_id);
+
+  // Signaling current user details updates both the primary and backed-up
+  // credentials for that (RP ID, user ID).
+  PublicKeyCredentialReportOptionsPtr options =
+      GetTestPublicKeyCredentialReportOptions();
+  options->relying_party_id = kTestRelyingPartyId;
+  options->current_user_details = blink::mojom::CurrentUserDetailsOptions::New(
+      kUserId, kNewUsername, kNewDisplayName);
+  AuthenticatorReport(std::move(options));
+
+  const device::VirtualFidoDevice::RegistrationData* backed_up_cred =
+      authenticator_->FindRegistration(credential_id_);
+  ASSERT_TRUE(backed_up_cred);
+  EXPECT_EQ(backed_up_cred->user->name, kNewUsername);
+  EXPECT_EQ(backed_up_cred->user->display_name, kNewDisplayName);
+
+  const device::VirtualFidoDevice::RegistrationData* primary_cred =
+      authenticator_->FindRegistration(second_credential_id);
+  ASSERT_TRUE(primary_cred);
+  EXPECT_EQ(primary_cred->user->name, kNewUsername);
+  EXPECT_EQ(primary_cred->user->display_name, kNewDisplayName);
 }
 
 class BlockingAuthenticatorRequestDelegate

@@ -356,17 +356,6 @@ ActionItemToPinnedToolbarAction(actions::ActionItem* item) {
                            : vector_icons::kStorefrontOldIcon));
       return toolbar_ui_api::mojom::PinnedToolbarAction::
           kSidePanelShowMerchantTrust;
-    case kActionSendSharedTabGroupFeedback:
-      CHECK_EQ(icon, &(features::IsRoundedIconsEnabled()
-                           ? vector_icons::kFeedbackIcon
-                           : vector_icons::kFeedbackOldIcon));
-      return toolbar_ui_api::mojom::PinnedToolbarAction::
-          kSendSharedTabGroupFeedback;
-    case kActionSidePanelShowComments:
-      CHECK_EQ(icon, &(features::IsRoundedIconsEnabled()
-                           ? vector_icons::kChatIcon
-                           : vector_icons::kChatOldIcon));
-      return toolbar_ui_api::mojom::PinnedToolbarAction::kSidePanelShowComments;
     case kActionShowAiOverlayDialog:
       // The icon is swapped at runtime: a pause icon while the overlay is
       // showing, and a generated (non-vector) image that animates with the
@@ -469,11 +458,6 @@ std::optional<actions::ActionId> PinnedToolbarActionToActionId(
     case toolbar_ui_api::mojom::PinnedToolbarAction::
         kSidePanelShowMerchantTrust:
       return kActionSidePanelShowMerchantTrust;
-    case toolbar_ui_api::mojom::PinnedToolbarAction::
-        kSendSharedTabGroupFeedback:
-      return kActionSendSharedTabGroupFeedback;
-    case toolbar_ui_api::mojom::PinnedToolbarAction::kSidePanelShowComments:
-      return kActionSidePanelShowComments;
     case toolbar_ui_api::mojom::PinnedToolbarAction::kShowAiOverlayDialog:
       return kActionShowAiOverlayDialog;
     case toolbar_ui_api::mojom::PinnedToolbarAction::kTtcToolbar:
@@ -529,8 +513,6 @@ actions::ActionId MojomPageActionIdToActionId(
       return kActionCommerceDiscounts;
     case MojomPageActionId::kActionShowPasswordsBubbleOrPage:
       return kActionShowPasswordsBubbleOrPage;
-    case MojomPageActionId::kActionShowCollaborationRecentActivity:
-      return kActionShowCollaborationRecentActivity;
     case MojomPageActionId::kActionAutofillMandatoryReauth:
       return kActionAutofillMandatoryReauth;
     case MojomPageActionId::kActionFind:
@@ -607,8 +589,6 @@ MojomPageActionId ActionIdToMojomPageActionId(actions::ActionId action_id) {
       return MojomPageActionId::kActionCommerceDiscounts;
     case kActionShowPasswordsBubbleOrPage:
       return MojomPageActionId::kActionShowPasswordsBubbleOrPage;
-    case kActionShowCollaborationRecentActivity:
-      return MojomPageActionId::kActionShowCollaborationRecentActivity;
     case kActionAutofillMandatoryReauth:
       return MojomPageActionId::kActionAutofillMandatoryReauth;
     case kActionFind:

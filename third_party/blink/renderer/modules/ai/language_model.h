@@ -28,6 +28,7 @@
 #include "third_party/blink/renderer/core/event_type_names.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
 #include "third_party/blink/renderer/core/streams/readable_stream.h"
+#include "third_party/blink/renderer/modules/ai/ai_session_metrics.h"
 #include "third_party/blink/renderer/modules/ai/ai_utils.h"
 #include "third_party/blink/renderer/modules/ai/language_model_params.h"
 #include "third_party/blink/renderer/modules/ai/resolver_with_abort_signal.h"
@@ -55,22 +56,14 @@ class MODULES_EXPORT LanguageModel final : public EventTarget,
       scoped_refptr<base::SequencedTaskRunner> task_runner,
       mojom::blink::AILanguageModelInstanceInfoPtr info,
       bool has_context = false,
-      bool has_warned_non_balanced_thinking = false);
+      AISessionStartState session_start_state =
+          AISessionStartState::kUnknownOrUnavailable);
   ~LanguageModel() override = default;
 
   bool has_context() const { return has_context_; }
-  bool has_warned_non_balanced_thinking() const {
-    return has_warned_non_balanced_thinking_;
-  }
-  // The runtime applies one sampling configuration across both reasoning and
-  // the final answer, and reasoning models are calibrated for `"balanced"`
-  // sampling during thinking (greedy or custom sampling can cause repetitive
-  // or incoherent thoughts). Warn at most once per session instead of
-  // rejecting or overriding explicit sampling options so sessions can mix
-  // thinking and `"none"` turns (see crbug.com/546151578).
-  void MaybeWarnNonBalancedSamplingForThinking(
-      std::optional<mojom::blink::AILanguageModelThinkingEffort>
-          prompt_thinking_effort = std::nullopt);
+
+  // Logs a console warning if thinking is enabled with non-"balanced" sampling.
+  void MaybeWarnNonBalancedSamplingForThinking() const;
 
   void Trace(Visitor* visitor) const override;
 
@@ -168,6 +161,7 @@ class MODULES_EXPORT LanguageModel final : public EventTarget,
           pending_responder,
       std::optional<mojom::blink::AILanguageModelThinkingEffort>
           thinking_effort,
+      base::WeakPtr<AIFirstChunkRecorder> first_chunk_recorder,
       Vector<mojom::blink::AILanguageModelPromptPtr> prompts);
 
   // Helper to make AILanguageModelProxy::MeasureInputUsage compatible with
@@ -176,20 +170,34 @@ class MODULES_EXPORT LanguageModel final : public EventTarget,
       ResolverWithAbortSignal<IDLDouble>* resolver,
       Vector<mojom::blink::AILanguageModelPromptPtr> prompts);
 
-  // Validates common prompt input and returns true on success.
-  // Returns false and throws exceptions on failure.
-  bool ValidateInput(ScriptState* script_state,
-                     const V8LanguageModelPrompt* input,
-                     AbortSignal* signal,
-                     ExceptionState& exception_state);
+  // Validates that the execution context is valid, `signal` is not aborted, and
+  // the Mojo session is still connected. Throws and returns false on failure.
+  bool ValidateSessionState(
+      ScriptState* script_state,
+      AbortSignal* signal,
+      ExceptionState& exception_state,
+      AIFirstChunkRecorder* first_chunk_recorder = nullptr) const;
 
-  // Validates and processes prompt input and returns the processed constraints.
-  // Returns std::nullopt on failure.
-  std::optional<on_device_model::mojom::blink::ResponseConstraintPtr>
-  ValidateAndProcessPromptInput(ScriptState* script_state,
-                                const V8LanguageModelPrompt* input,
-                                const LanguageModelPromptOptions* options,
-                                ExceptionState& exception_state);
+  // Validates common prompt input and returns true on success.
+  // Caller must call `ValidateSessionState()` first.
+  // Returns false and throws exceptions on failure.
+  bool ValidateInput(const V8LanguageModelPrompt* input,
+                     ExceptionState& exception_state,
+                     AIFirstChunkRecorder* first_chunk_recorder = nullptr);
+
+  struct ValidatedPromptInput {
+    on_device_model::mojom::blink::ResponseConstraintPtr constraint;
+    std::unique_ptr<AIFirstChunkRecorder> first_chunk_recorder;
+  };
+
+  // Validates and processes prompt input and returns the processed constraint
+  // together with the claimed first-chunk recorder (if any). Records the
+  // matching failure bucket and returns std::nullopt on validation failure.
+  std::optional<ValidatedPromptInput> ValidateAndProcessPromptInput(
+      ScriptState* script_state,
+      const V8LanguageModelPrompt* input,
+      const LanguageModelPromptOptions* options,
+      ExceptionState& exception_state);
 
   scoped_refptr<base::SequencedTaskRunner> task_runner_;
   HeapMojoRemote<mojom::blink::AILanguageModel> language_model_remote_;
@@ -197,8 +205,8 @@ class MODULES_EXPORT LanguageModel final : public EventTarget,
   blink::mojom::blink::AILanguageModelInstanceInfoPtr info_;
   // Whether the session has any context, including pending requests.
   bool has_context_ = false;
-  // Whether this session has already logged the non balanced sampling warning.
-  bool has_warned_non_balanced_thinking_ = false;
+  // Tracks the first prompt()/promptStreaming() request's outcome and latency.
+  AIFirstChunkTracker first_chunk_tracker_;
 };
 
 }  // namespace blink

@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "base/test/scoped_feature_list.h"
 #include "base/uuid.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
@@ -22,8 +21,6 @@
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
-#include "components/collaboration/public/features.h"
-#include "components/data_sharing/public/features.h"
 #include "components/prefs/pref_service.h"
 #include "components/saved_tab_groups/internal/tab_group_sync_service_impl.h"
 #include "components/saved_tab_groups/public/features.h"
@@ -57,17 +54,7 @@ const TabGroupColorId kNewColor = TabGroupColorId::kRed;
 
 class SavedTabGroupBarComponentBrowserTest : public InProcessBrowserTest {
  public:
-  SavedTabGroupBarComponentBrowserTest()
-      : SavedTabGroupBarComponentBrowserTest(true) {}
-  explicit SavedTabGroupBarComponentBrowserTest(bool init_features) {
-    if (init_features) {
-      // TODO (crbug.com/406068322) the Messaging Service currently interferes
-      // with this test harness, it needs to be cleaned up.
-      feature_list_.InitWithFeatures(
-          /*enabled_features=*/{data_sharing::features::kDataSharingFeature},
-          {collaboration::features::kCollaborationMessaging});
-    }
-  }
+  SavedTabGroupBarComponentBrowserTest() = default;
 
   SavedTabGroupBar* saved_tab_group_bar() { return saved_tab_group_bar_.get(); }
   TabGroupSyncService* service() {
@@ -86,7 +73,7 @@ class SavedTabGroupBarComponentBrowserTest : public InProcessBrowserTest {
     service->SetIsInitializedForTesting(true);
     Wait();
 
-    saved_tab_group_bar_ = std::make_unique<SavedTabGroupBar>(browser(), false);
+    saved_tab_group_bar_ = std::make_unique<SavedTabGroupBar>(browser());
   }
 
   void TearDownOnMainThread() override {
@@ -201,7 +188,6 @@ class SavedTabGroupBarComponentBrowserTest : public InProcessBrowserTest {
   }
 
  protected:
-  base::test::ScopedFeatureList feature_list_;
   std::unique_ptr<SavedTabGroupBar> saved_tab_group_bar_;
 
   static constexpr int button_padding_ = 8;
@@ -258,7 +244,7 @@ IN_PROC_BROWSER_TEST_F(SavedTabGroupBarComponentBrowserTest,
   EnforceGroupSaved(SavedTabGroupUtils::CreateSavedTabGroupFromLocalId(
       CreateNewGroupInBrowser()));
 
-  SavedTabGroupBar another_tab_group_bar_on_same_model(browser(), false);
+  SavedTabGroupBar another_tab_group_bar_on_same_model(browser());
 
   EXPECT_EQ(saved_tab_group_bar()->children().size(),
             another_tab_group_bar_on_same_model.children().size());
@@ -389,18 +375,6 @@ IN_PROC_BROWSER_TEST_F(SavedTabGroupBarComponentBrowserTest, AccessibleName) {
           IDS_GROUP_AX_LABEL_NAMED_SAVED_GROUP_FORMAT, u"", u"Accessible Name",
           l10n_util::GetStringUTF16(IDS_SAVED_GROUP_AX_LABEL_OPENED)),
       data.GetString16Attribute(ax::mojom::StringAttribute::kName));
-
-  SavedTabGroup saved_tab_group = *service()->GetGroup(tab_group_id);
-  saved_tab_group.SetCollaborationId(
-      syncer::CollaborationId("collaboration_id"));
-  saved_tab_group_button->UpdateButtonData(saved_tab_group);
-  data = ui::AXNodeData();
-  saved_tab_group_button->GetViewAccessibility().GetAccessibleNodeData(&data);
-  EXPECT_EQ(l10n_util::GetStringFUTF16(
-                IDS_GROUP_AX_LABEL_UNNAMED_SAVED_GROUP_FORMAT,
-                l10n_util::GetStringUTF16(IDS_SAVED_GROUP_AX_LABEL_SHARED),
-                l10n_util::GetStringUTF16(IDS_SAVED_GROUP_AX_LABEL_OPENED)),
-            data.GetString16Attribute(ax::mojom::StringAttribute::kName));
 }
 
 IN_PROC_BROWSER_TEST_F(SavedTabGroupBarComponentBrowserTest, TooltipText) {
@@ -574,8 +548,7 @@ IN_PROC_BROWSER_TEST_F(SavedTabGroupBarComponentBrowserTest,
   base::Uuid uuid2 = AddGroupFromLocal();
   base::Uuid uuid3 = AddGroupFromLocal();
 
-  auto saved_tab_group_bar =
-      std::make_unique<SavedTabGroupBar>(browser(), false);
+  auto saved_tab_group_bar = std::make_unique<SavedTabGroupBar>(browser());
   auto children = saved_tab_group_bar->children();
 
   // Verify groups are shown in reverse order(last added groups show first).
@@ -600,7 +573,7 @@ IN_PROC_BROWSER_TEST_F(SavedTabGroupBarComponentBrowserTest,
   Wait();
 
   // Simulates a new window loading already-named saved tab groups.
-  auto new_bar = std::make_unique<SavedTabGroupBar>(browser(), false);
+  auto new_bar = std::make_unique<SavedTabGroupBar>(browser());
   std::vector<SavedTabGroupButton*> buttons =
       new_bar->GetSavedTabGroupButtons();
   ASSERT_EQ(2u, buttons.size());

@@ -236,6 +236,8 @@ source_set("test_support") {
     "policy_test_utils.h",
     "safe_browsing_policy_test.cc",
     "safe_browsing_policy_test.h",
+    "safe_search_policy_test.cc",
+    "safe_search_policy_test.h",
   ]
 
   deps = [
@@ -294,20 +296,15 @@ source_set("test_support") {
   if (!is_android) {
     sources += [
       "policy_test_utils_desktop.cc",
-      "safe_search_policy_test.cc",
-      "safe_search_policy_test.h",
       "url_blocking_policy_test_utils.cc",
       "url_blocking_policy_test_utils.h",
     ]
 
     deps += [
       "//chrome/browser/preloading:test_support",
-      "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/browser_window",
-      "//chrome/browser/ui/location_bar",
       "//chrome/common:constants",
       "//chrome/common/net",
-      "//components/omnibox/browser",
       "//components/policy/core/browser",
       "//components/policy/core/common:test_support",
       "//components/security_interstitials/core",
@@ -346,9 +343,11 @@ source_set("policy_specific_browser_tests") {
     "test/file_system_access_policy_browsertest.cc",
     "test/file_system_read_ask_for_urls_policy_browsertest.cc",
     "test/file_system_write_guard_policy_browsertest.cc",
+    "test/force_foreground_priority_for_all_tabs_policy_browsertest.cc",
     "test/force_foreground_priority_for_urls_policy_browsertest.cc",
     "test/force_permission_policy_unload_default_enabled_policy_browsertest.cc",
     "test/hsts_policy_browsertest.cc",
+    "test/insecure_content_policy_browsertest.cc",
     "test/network_prediction_policy_browsertest.cc",
     "test/origin_agent_cluster_default_enabled_policy_browsertest.cc",
     "test/policy_statistics_collector_browsertest.cc",
@@ -356,6 +355,7 @@ source_set("policy_specific_browser_tests") {
     "test/restrict_background_fetch_policy_browsertest.cc",
     "test/safe_browsing_policy_browsertest.cc",
     "test/shared_dictionary_policy_browsertest.cc",
+    "test/signed_exchange_browsertest.cc",
     "test/ssl_error_overriding_allowed_policy_browsertest.cc",
     "test/standardized_browser_zoom_browsertest.cc",
     "test/web_rtc_udp_port_range_policy_browsertest.cc",
@@ -370,6 +370,7 @@ source_set("policy_specific_browser_tests") {
     "//chrome/browser:chrome_content_browser_client",
     "//chrome/browser:intranet_redirect_detector",
     "//chrome/browser/component_updater",
+    "//chrome/browser/content_settings",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/file_system_access",
     "//chrome/browser/media/webrtc",
@@ -377,6 +378,8 @@ source_set("policy_specific_browser_tests") {
     "//chrome/browser/policy",
     "//chrome/browser/preloading:prefs",
     "//chrome/browser/profiles:misc",
+    "//chrome/browser/ssl",
+    "//chrome/browser/tab_list",
     "//chrome/browser/ui/autofill",
     "//chrome/browser/ui/login",
     "//chrome/common",
@@ -396,12 +399,16 @@ source_set("policy_specific_browser_tests") {
     "//components/security_interstitials/content:security_interstitial_page",
     "//components/site_isolation",
     "//components/skills/public",
+    "//components/tabs:public",
     "//content/test:test_support",
     "//media",
+    "//net:test_support",
     "//services/cert_verifier/public/mojom",
     "//services/network:test_support",
     "//services/network/public/mojom",
     "//testing/gmock",
+    "//third_party/blink/public/strings",
+    "//ui/base",
     "//ui/shell_dialogs",
   ]
 
@@ -441,12 +448,10 @@ source_set("policy_specific_browser_tests") {
       "test/local_fonts_policy_browsertest.cc",
       "test/partitioned_blob_url_browsertest.cc",
       "test/quic_allowed_browsertest.cc",
-      "test/signed_exchange_browsertest.cc",
       "test/static_storage_quota_policy_browsertest.cc",
       "test/task_manager_end_process_enabled_browsertest.cc",
       "test/web_rtc_diagnostic_log_collection_allowed_for_origins_policy_browsertest.cc",
       "test/web_rtc_event_log_collection_allowed_policy_browsertest.cc",
-      "test/web_rtc_local_ips_allowed_urls_policy_browsertest.cc",
       "test/web_rtc_text_log_collection_allowed_policy_browsertest.cc",
     ]
 
@@ -481,8 +486,9 @@ source_set("policy_specific_browser_tests") {
 
   if (!is_chromeos) {
     sources += [
+      # ForcedLanguages is still future_on for chrome_os.
+      "test/forced_languages_policy_browsertest.cc",
       "test/network_time_policy_browsertest.cc",
-      "test/variation_restrict_parameter_policy_browsertest.cc",
     ]
     deps += [ "//components/variations/service" ]
   }
@@ -738,26 +744,19 @@ source_set("browser_tests") {
     deps += [ "//components/signin/public/identity_manager" ]
   }
 
-  if (is_linux || is_android) {
-    sources += [ "test/out_of_process_system_dns_resolution_browsertest.cc" ]
-  }
-
   if (!is_android) {
     sources += [
       "cloud/component_cloud_policy_browsertest.cc",
       "cpu_performance_override_browsertest.cc",
       "policy_initialization_browsertest.cc",
-      "test/cast_policy_browsertest.cc",
       "test/content_settings_policy_browsertest.cc",
       "test/default_notifications_setting_browsertest.cc",
       "test/default_search_provider_policy_browsertest.cc",
-      "test/force_google_safe_search_policy_browsertest.cc",
       "test/history_clusters_policy_browsertest.cc",
       "test/incognito_mode_url_blocklist_policy_browsertest.cc",
       "test/jit_policy_browsertest.cc",
       "test/platform_management_service_browsertest.cc",
       "test/policy_browsertest.cc",
-      "test/policy_test_google_browsertest.cc",
       "test/restore_on_startup_policy_browsertest.cc",
       "test/sharing_policy_browsertest.cc",
       "test/url_blocklist_policy_browsertest.cc",
@@ -778,6 +777,7 @@ source_set("browser_tests") {
       "//chrome/browser/ui/toolbar/cast",
       "//chrome/browser/usb",
       "//chrome/test:test_support",
+      "//components/collaboration/public",
       "//components/collaboration/public:prefs",
       "//components/history_clusters/core",
       "//device/bluetooth:mocks",
@@ -833,12 +833,15 @@ source_set("platform_browser_tests") {
 
   sources = [
     "policy_prefs_browsertest.cc",
+    "test/auto_open_policy_browsertest.cc",
     "test/browsing_history_policy_browsertest.cc",
     "test/dinosaur_easter_egg_policy_browsertest.cc",
     "test/file_system_write_ask_for_urls_policy_browsertest.cc",
     "test/file_system_write_blocked_for_urls_policy_browsertest.cc",
+    "test/force_google_safe_search_policy_browsertest.cc",
     "test/media_stream_policy_browsertest.cc",
     "test/policy_refresh_rate_browsertest.cc",
+    "test/policy_test_google_browsertest.cc",
     "test/tab_discarding_exceptions_policy_browsertest.cc",
   ]
 
@@ -849,9 +852,12 @@ source_set("platform_browser_tests") {
     "//chrome/browser:browser_process",
     "//chrome/browser/autocomplete",
     "//chrome/browser/content_settings:content_settings_factory",
+    "//chrome/browser/download",
+    "//chrome/browser/download:test_support",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/performance_manager",
     "//chrome/browser/policy",
+    "//chrome/browser/preloading:test_support",
     "//chrome/browser/profiles:misc",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_test_util",
@@ -862,6 +868,7 @@ source_set("platform_browser_tests") {
     "//chrome/test/base:chrome_test_utils",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/common",
+    "//components/download/public/common:public",
     "//components/enterprise:test_support",
     "//components/omnibox/browser",
     "//components/performance_manager",
@@ -876,6 +883,7 @@ source_set("platform_browser_tests") {
     "//components/prefs",
     "//components/prefs:test_support",
     "//components/safe_browsing:buildflags",
+    "//components/safe_search_api",
     "//components/strings:components_strings",
     "//components/webrtc",
     "//content/public/browser",
@@ -962,6 +970,7 @@ source_set("unit_tests") {
     "//components/reporting/util:test_callbacks_support",
     "//components/site_isolation",
     "//components/skills/public",
+    "//components/version_info:channel",
     "//crypto",
     "//extensions/buildflags",
     "//services/device/public/cpp:device_features",
@@ -975,6 +984,7 @@ source_set("unit_tests") {
       "cloud/user_policy_signin_service_unittest.cc",
       "cloud/user_policy_signin_service_util_unittest.cc",
       "file_selection_dialogs_policy_handler_unittest.cc",
+      "restrict_signin_to_pattern_policy_handler_unittest.cc",
     ]
   }
 
@@ -1003,7 +1013,6 @@ source_set("unit_tests") {
       "cbcm_invalidations_initializer_unittest.cc",
       "chrome_browser_cloud_management_register_watcher_unittest.cc",
       "client_data_delegate_desktop_unittest.cc",
-      "restrict_signin_to_pattern_policy_handler_unittest.cc",
     ]
     deps += [ "//components/device_signals/core/browser:pref_names" ]
   }
@@ -1017,6 +1026,11 @@ source_set("unit_tests") {
     ]
   }
 
+  if (is_linux || is_win || is_mac) {
+    sources += [ "alternative_browser_policy_handler_unittest.cc" ]
+    deps += [ "//chrome/browser/browser_switcher" ]
+  }
+
   if (is_android) {
     sources += [
       "browser_dm_token_storage_android_unittest.cc",
@@ -1024,7 +1038,10 @@ source_set("unit_tests") {
       "client_data_delegate_android_unittest.cc",
     ]
     deps += [
+      "//chrome/browser/android:tabs_public",
       "//chrome/browser/net",
+      "//chrome/browser/ui/android/tab_model",
+      "//chrome/browser/ui/android/tab_model:test_support",
       "//components/signin/public/base",
     ]
   }
@@ -1222,7 +1239,6 @@ source_set("policy") {
         "chrome_browser_cloud_management_controller_desktop.h",
         "client_data_delegate_desktop.h",
         "cloud/user_policy_signin_service.h",
-        "restrict_signin_to_pattern_policy_handler.h",
       ]
     }
   }
@@ -1250,6 +1266,7 @@ source_set("policy") {
       "cloud/user_policy_signin_service_factory.h",
       "cloud/user_policy_signin_service_util.h",
       "file_selection_dialogs_policy_handler.h",
+      "restrict_signin_to_pattern_policy_handler.h",
     ]
   }
 
@@ -1267,6 +1284,7 @@ source_set("policy") {
 
   if (is_linux || is_win || is_mac) {
     public += [
+      "alternative_browser_policy_handler.h",
       "cloud/profile_token_policy_web_signin_service.h",
       "cloud/profile_token_policy_web_signin_service_factory.h",
       "local_sync_policy_handler.h",
@@ -1372,6 +1390,7 @@ source_set("impl") {
     "//chrome/browser/external_protocol",
     "//chrome/browser/first_run",
     "//chrome/browser/glic",
+    "//chrome/browser/glic/gemini_enterprise:policy_handler",
     "//chrome/browser/infobars",
     "//chrome/browser/invalidation",
     "//chrome/browser/lifetime",
@@ -1423,6 +1442,7 @@ source_set("impl") {
     "//components/network_time",
     "//components/on_device_translation/buildflags",
     "//components/payments/core",
+    "//components/personal_context/core:prefs",
     "//components/pref_registry",
     "//components/proxy_config",
     "//components/reporting/encryption:primitives",
@@ -1515,10 +1535,6 @@ source_set("impl") {
     ]
   }
 
-  if (is_win || is_mac || is_linux || is_chromeos) {
-    deps += [ "//chrome/browser/glic/gemini_enterprise:policy_handler" ]
-  }
-
   if (!is_android) {
     sources += [
       "device_account_initializer.cc",
@@ -1547,7 +1563,6 @@ source_set("impl") {
         "chrome_browser_cloud_management_register_watcher.h",
         "client_data_delegate_desktop.cc",
         "cloud/user_policy_signin_service.cc",
-        "restrict_signin_to_pattern_policy_handler.cc",
       ]
       deps += [
         "//chrome/browser/enterprise:browser_launch_reporting",
@@ -1622,6 +1637,7 @@ source_set("impl") {
       "cloud/user_policy_signin_service_factory.cc",
       "cloud/user_policy_signin_service_util.cc",
       "file_selection_dialogs_policy_handler.cc",
+      "restrict_signin_to_pattern_policy_handler.cc",
     ]
     deps += [ "//chrome/browser/signin" ]
   }
@@ -1662,6 +1678,7 @@ source_set("impl") {
 
   if (is_linux || is_win || is_mac) {
     sources += [
+      "alternative_browser_policy_handler.cc",
       "cloud/profile_token_policy_web_signin_service.cc",
       "cloud/profile_token_policy_web_signin_service_factory.cc",
       "local_sync_policy_handler.cc",

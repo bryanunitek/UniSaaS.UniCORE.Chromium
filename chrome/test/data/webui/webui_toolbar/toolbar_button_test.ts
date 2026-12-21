@@ -5,12 +5,12 @@
 import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {isMac} from 'chrome://resources/js/platform.js';
+import type {TrackedElementVisibilityChangedEvent} from 'chrome://resources/js/tracked_element/tracked_element_manager.js';
 import {MenuSourceType} from 'chrome://resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {MockTimer} from 'chrome://webui-test/mock_timer.js';
-import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {BrowserProxyImpl, ContextMenuType, getClickSourceType, getContextMenuSourceType, HighlightTracker, isMacContextClick, isPrimaryClick, PressHandler, ToolbarChipButtonElement, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {BrowserProxyImpl, ContextMenuType, getClickSourceType, getContextMenuSourceType, HighlightTracker, isMacContextClick, isPrimaryClick, PressHandler, ToolbarChipButtonElement, TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {MediaButtonElement, OverflowButtonElement, SplitTabsButtonElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {TestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
@@ -47,37 +47,67 @@ suite('ToolbarButtonTest', function() {
   });
 
   test('GetClickSourceType', function() {
-    // PointerEvent touch -> kTouch
+    // TouchEvent -> kTouch
+    if (typeof TouchEvent !== 'undefined') {
+      assertEquals(
+          MenuSourceType.kTouch,
+          getClickSourceType(new TouchEvent('touchstart')));
+    }
+
+    // PointerEvent touch -> kTouch (including pointerdown/pointerup detail 0)
+    assertEquals(
+        MenuSourceType.kTouch,
+        getClickSourceType(new PointerEvent(
+            'pointerdown', {pointerType: 'touch', detail: 0})));
     assertEquals(
         MenuSourceType.kTouch,
         getClickSourceType(new PointerEvent('click', {pointerType: 'touch'})));
 
-    // PointerEvent pen -> kTouch
+    // PointerEvent pen -> kTouch (including pointerdown/pointerup detail 0)
+    assertEquals(
+        MenuSourceType.kTouch,
+        getClickSourceType(
+            new PointerEvent('pointerdown', {pointerType: 'pen', detail: 0})));
     assertEquals(
         MenuSourceType.kTouch,
         getClickSourceType(new PointerEvent('click', {pointerType: 'pen'})));
 
-    // PointerEvent mouse, detail > 0 -> kMouse
+    // PointerEvent mouse -> kMouse (even when detail == 0 per W3C Pointer
+    // Events on pointerdown/pointerup)
+    assertEquals(
+        MenuSourceType.kMouse,
+        getClickSourceType(new PointerEvent(
+            'pointerdown', {pointerType: 'mouse', detail: 0})));
+    assertEquals(
+        MenuSourceType.kMouse,
+        getClickSourceType(
+            new PointerEvent('pointerup', {pointerType: 'mouse', detail: 0})));
     assertEquals(
         MenuSourceType.kMouse,
         getClickSourceType(
             new PointerEvent('click', {pointerType: 'mouse', detail: 1})));
-
-    // PointerEvent mouse, detail == 0 -> kKeyboard
     assertEquals(
-        MenuSourceType.kKeyboard,
+        MenuSourceType.kMouse,
         getClickSourceType(
             new PointerEvent('click', {pointerType: 'mouse', detail: 0})));
 
-    // MouseEvent, detail == 0 -> kKeyboard
+    // Keyboard-synthesized click on <cr-icon-button> / <button>: PointerEvent
+    // with empty pointerType or plain MouseEvent with detail == 0 -> kKeyboard
+    assertEquals(
+        MenuSourceType.kKeyboard,
+        getClickSourceType(
+            new PointerEvent('click', {pointerType: '', detail: 0})));
     assertEquals(
         MenuSourceType.kKeyboard,
         getClickSourceType(new MouseEvent('click', {detail: 0})));
 
-    // MouseEvent, detail > 0 -> kMouse
+    // MouseEvent non-keyboard -> kMouse
     assertEquals(
         MenuSourceType.kMouse,
         getClickSourceType(new MouseEvent('click', {detail: 1})));
+    assertEquals(
+        MenuSourceType.kMouse,
+        getClickSourceType(new MouseEvent('pointerdown', {detail: 0})));
 
     // Physical pointer events natively have detail == 0 -> kMouse
     for (const type of ['pointerdown', 'pointerup', 'pointermove']) {
@@ -310,13 +340,14 @@ suite('ToolbarButtonTest', function() {
   function dispatchPointerEvent(
       handler: PressHandler, eventType: 'pointerdown'|'pointerup',
       target: HTMLElement, pointerId: number, ctrlKey: boolean = false,
-      clientY: number = TARGET_MIDDLE, pointerType: string = '') {
+      clientY: number = TARGET_MIDDLE, pointerType: string = '',
+      button: number = BUTTON_LEFT) {
     const event = new PointerEvent(eventType, {
       bubbles: true,
       cancelable: true,
       pointerId,
       pointerType,
-      button: BUTTON_LEFT,
+      button,
       ctrlKey,
       clientX: TARGET_MIDDLE,
       clientY,
@@ -525,6 +556,26 @@ suite('ToolbarButtonTest', function() {
     assertEquals(2, longPressCount);
 
     assertEquals(0, shortPressCount);
+  });
+
+  test('PressHandlerIgnoresSideButtons', function() {
+    let hasCapture = false;
+    target.setPointerCapture = (_id) => {
+      hasCapture = true;
+    };
+    target.hasPointerCapture = (_id) => hasCapture;
+
+    for (const sideButton of [3, 4]) {
+      dispatchPointerEvent(
+          handler, 'pointerdown', target, 1, /*ctrlKey=*/ false, TARGET_MIDDLE,
+          'mouse', sideButton);
+      assertFalse(hasCapture);
+      dispatchPointerEvent(
+          handler, 'pointerup', target, 1, /*ctrlKey=*/ false, TARGET_MIDDLE,
+          'mouse', sideButton);
+      assertEquals(0, shortPressCount);
+      assertEquals(0, longPressCount);
+    }
   });
 
   suite('LongPress', function() {
@@ -852,6 +903,39 @@ suite('ToolbarButtonTest', function() {
       assertEquals(1, shortPressCount);
       assertEquals(0, longPressCount);
     });
+
+    test('SideButtonsDoNotStartLongPressTimer', function() {
+      for (const sideButton of [3, 4]) {
+        dispatchPointerEvent(
+            handler, 'pointerdown', target, 1, /*ctrlKey=*/ false,
+            TARGET_MIDDLE, /*pointerType=*/ '', sideButton);
+        mockTimer.tick(LONG_PRESS_MS);
+        dragDown();
+        dispatchPointerEvent(
+            handler, 'pointerup', target, 1, /*ctrlKey=*/ false, TARGET_MIDDLE,
+            /*pointerType=*/ '', sideButton);
+        assertEquals(0, longPressCount);
+        assertEquals(0, shortPressCount);
+      }
+    });
+
+    test('ChordedSideButtonPointerupResetsState', function() {
+      for (const sideButton of [3, 4]) {
+        dispatchPointerEvent(
+            handler, 'pointerdown', target, 1, /*ctrlKey=*/ false,
+            TARGET_MIDDLE, 'mouse', BUTTON_LEFT);
+        dispatchPointerEvent(
+            handler, 'pointerup', target, 1, /*ctrlKey=*/ false, TARGET_MIDDLE,
+            'mouse', sideButton);
+        assertEquals(0, shortPressCount);
+        assertEquals(0, longPressCount);
+
+        // Both the long-press timer and pointermove listener should be cleared.
+        mockTimer.tick(LONG_PRESS_MS);
+        dragDown();
+        assertEquals(0, longPressCount);
+      }
+    });
   });
 });
 
@@ -941,18 +1025,10 @@ suite('MediaButton', function() {
 suite('SplitTabsButton', function() {
   let splitTabsButton: SplitTabsButtonElement;
   let browserProxy: TestToolbarBrowserProxy;
-  let browserControlsHandler: TestBrowserProxy;
 
   setup(async () => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     browserProxy = new TestToolbarBrowserProxy();
-    browserControlsHandler = new TestBrowserProxy(['splitActiveTab']);
-    browserProxy.browserControlsHandler = {
-      splitActiveTab: () => {
-        browserControlsHandler.methodCalled('splitActiveTab');
-        return Promise.resolve({});
-      },
-    };
     BrowserProxyImpl.setInstance(browserProxy);
 
     splitTabsButton = document.createElement('split-tabs-button');
@@ -962,6 +1038,10 @@ suite('SplitTabsButton', function() {
     };
     document.body.appendChild(splitTabsButton);
     await microtasksFinished();
+  });
+
+  teardown(() => {
+    HighlightTracker.setClickSuppressionThresholdForTesting(100);
   });
 
   test('CtrlLeftClickUnsplit', () => {
@@ -975,7 +1055,9 @@ suite('SplitTabsButton', function() {
     }));
 
     if (isMac) {
-      assertEquals(0, browserControlsHandler.getCallCount('splitActiveTab'));
+      assertEquals(
+          0,
+          browserProxy.browserControlsHandler.getCallCount('splitActiveTab'));
       button.dispatchEvent(new PointerEvent('contextmenu', {
         button: BUTTON_LEFT,
         ctrlKey: true,
@@ -988,7 +1070,9 @@ suite('SplitTabsButton', function() {
           ContextMenuType.kSplitTabsContext,
           browserProxy.toolbarUIHandler.getArgs('showContextMenu')[0][0]);
     } else {
-      assertEquals(1, browserControlsHandler.getCallCount('splitActiveTab'));
+      assertEquals(
+          1,
+          browserProxy.browserControlsHandler.getCallCount('splitActiveTab'));
     }
   });
 
@@ -1081,6 +1165,83 @@ suite('SplitTabsButton', function() {
         'contextmenu', {button: BUTTON_RIGHT, pointerType: 'mouse'}));
     assertEquals(
         0, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+  });
+
+  test('LeftClickWhileActionMenuOpenIsSuppressed', async () => {
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isCurrentTabSplit: true,
+      shouldBeShown: true,
+      isActionMenuVisible: true,
+      isContextMenuVisible: false,
+    };
+    await microtasksFinished();
+
+    const button =
+        splitTabsButton.shadowRoot.querySelector('toolbar-chip-button')!;
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_LEFT, pointerType: 'mouse'}));
+    assertEquals(
+        0, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+  });
+
+  test('LeftClickShortlyAfterActionMenuClosedIsSuppressed', async () => {
+    // Use a large threshold so slow bots can't fall outside the window.
+    HighlightTracker.setClickSuppressionThresholdForTesting(60000);
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isCurrentTabSplit: true,
+      shouldBeShown: true,
+      isActionMenuVisible: true,
+      isContextMenuVisible: false,
+    };
+    await microtasksFinished();
+
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isActionMenuVisible: false,
+    };
+    await microtasksFinished();
+
+    const button =
+        splitTabsButton.shadowRoot.querySelector('toolbar-chip-button')!;
+    // Immediately after closing (within the suppression window), a reposted
+    // left-click should be suppressed.
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_LEFT, pointerType: 'mouse'}));
+    assertEquals(
+        0, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+
+    // Once past the suppression window, left-clicking reopens the action menu.
+    HighlightTracker.setClickSuppressionThresholdForTesting(0);
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_LEFT, pointerType: 'mouse'}));
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+    assertEquals(
+        ContextMenuType.kSplitTabsAction,
+        browserProxy.toolbarUIHandler.getArgs('showContextMenu')[0][0]);
+  });
+
+  test('LeftClickWhileContextMenuOpenShowsActionMenu', async () => {
+    splitTabsButton.state = {
+      ...splitTabsButton.state,
+      isCurrentTabSplit: true,
+      shouldBeShown: true,
+      isActionMenuVisible: false,
+      isContextMenuVisible: true,
+    };
+    await microtasksFinished();
+
+    const button =
+        splitTabsButton.shadowRoot.querySelector('toolbar-chip-button')!;
+    button.dispatchEvent(new PointerEvent(
+        'pointerdown', {button: BUTTON_LEFT, pointerType: 'mouse'}));
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('showContextMenu'));
+    assertEquals(
+        ContextMenuType.kSplitTabsAction,
+        browserProxy.toolbarUIHandler.getArgs('showContextMenu')[0][0]);
   });
 
   // Like native SplitTabsToolbarButton, whose tooltip is its accessible name,
@@ -1221,12 +1382,41 @@ suite('OverflowButton', function() {
         browserProxy.toolbarUIHandler.getCallCount('showOverflowMenu'));
   });
 
-  test('TracksMultipleOverflowedElementIds', () => {
+  // Waits until every ID in `nativeIds` is reported visible by
+  // `TrackedElementManager` (resolving immediately if already visible).
+  function waitForVisibleIds(
+      manager: TrackedElementManager, nativeIds: string[]): Promise<void> {
+    return Promise
+        .all(nativeIds.map(id => {
+          if (manager.getAllElementsWithNativeId(id, /*visibleOnly=*/ true)
+                  .length > 0) {
+            return Promise.resolve();
+          }
+          return new Promise<void>(resolve => {
+            const target = manager.getVisibilityEventTarget(id);
+            const onVisibilityChanged = (e: Event) => {
+              const detail = (e as TrackedElementVisibilityChangedEvent).detail;
+              if (detail.visible) {
+                target.removeEventListener(
+                    TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT,
+                    onVisibilityChanged);
+                resolve();
+              }
+            };
+            target.addEventListener(
+                TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, onVisibilityChanged);
+          });
+        }))
+        .then(() => {});
+  }
+
+  test('TracksMultipleOverflowedElementIds', async () => {
     const manager = TrackedElementManager.getInstance();
     overflowButton.style.width = '34px';
     overflowButton.style.height = '34px';
 
     overflowButton.setOverflowedElementIds(['kOverflowId1', 'kOverflowId2']);
+    await waitForVisibleIds(manager, ['kOverflowId1', 'kOverflowId2']);
 
     const buttonRect = overflowButton.getBoundingClientRect();
     const tracked1 = manager.getAllElementsWithNativeId('kOverflowId1', true);
@@ -1243,6 +1433,7 @@ suite('OverflowButton', function() {
     // Updating the list removes old IDs, adds new ones, and preserves existing
     // anchor elements in place.
     overflowButton.setOverflowedElementIds(['kOverflowId2', 'kOverflowId3']);
+    await waitForVisibleIds(manager, ['kOverflowId3']);
     assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId1').length);
     const tracked2After =
         manager.getAllElementsWithNativeId('kOverflowId2', true);
@@ -1258,6 +1449,7 @@ suite('OverflowButton', function() {
     assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId3').length);
 
     document.body.appendChild(overflowButton);
+    await waitForVisibleIds(manager, ['kOverflowId2', 'kOverflowId3']);
     assertEquals(
         1, manager.getAllElementsWithNativeId('kOverflowId2', true).length);
     assertEquals(

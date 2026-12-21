@@ -1174,6 +1174,9 @@ void ContextualTasksWebContentsUserData::OnContextUploadStatusChanged(
     contextual_search::ContextUploadStatus context_upload_status,
     const std::optional<contextual_search::ContextUploadErrorType>&
         error_type) {
+  if (IsWebContentsBeingDestroyed()) {
+    return;
+  }
   if (contextual_search::IsTerminalContextStatus(context_upload_status)) {
     pending_context_uploads_.erase(context_token);
     if (context_upload_status ==
@@ -1207,6 +1210,9 @@ void ContextualTasksWebContentsUserData::OnContextUploadStatusChanged(
 void ContextualTasksWebContentsUserData::OnTaskUpdated(
     const ContextualTask& task,
     ContextualTasksService::TriggerSource source) {
+  if (IsWebContentsBeingDestroyed()) {
+    return;
+  }
   auto* page_state =
       PageSearchState::GetForPage(GetWebContents().GetPrimaryPage());
   if (!page_state || !page_state->synced_thread_title.has_value()) {
@@ -1249,6 +1255,9 @@ void ContextualTasksWebContentsUserData::OnTaskUpdated(
 void ContextualTasksWebContentsUserData::OnTaskDisassociatedFromTab(
     const base::Uuid& task_id,
     SessionID tab_id) {
+  if (IsWebContentsBeingDestroyed()) {
+    return;
+  }
   if (GetEffectiveTaskId() != task_id) {
     return;
   }
@@ -1300,8 +1309,30 @@ void ContextualTasksWebContentsUserData::RenderFrameDeleted(
   }
 }
 
+void ContextualTasksWebContentsUserData::WebContentsDestroyed() {
+  // Invalidate WeakPtrs and abandon any pending submit before
+  // `SupportsUserData::~SupportsUserData()` destroys sibling user data in
+  // arbitrary order.
+  weak_ptr_factory_.InvalidateWeakPtrs();
+  pending_submit_.reset();
+  query_contextualizer_.reset();
+  if (auto* session_handle = GetExistingContextualSessionHandle()) {
+    session_handle->CancelAllPendingTabContextCaptures();
+  }
+  ObserveContextController(nullptr);
+  contextual_tasks_service_observation_.Reset();
+  session_changed_subscription_ = {};
+  tab_context_subscription_ = {};
+  subscribed_session_handle_ = nullptr;
+  input_state_subscription_ = {};
+  subscribed_model_ = nullptr;
+}
+
 void ContextualTasksWebContentsUserData::HandleOnSubmitQueryRequest(
     std::string_view query_text) {
+  if (IsWebContentsBeingDestroyed()) {
+    return;
+  }
   auto& page_state = GetPrimaryPageSearchState();
   page_state.is_zero_state = false;
   page_state.has_known_page_state = true;
@@ -1450,6 +1481,10 @@ std::vector<int32_t> ContextualTasksWebContentsUserData::GetPendingDelayedTabs(
   return tabs;
 }
 
+bool ContextualTasksWebContentsUserData::IsWebContentsBeingDestroyed() const {
+  return !web_contents() || web_contents()->IsBeingDestroyed();
+}
+
 void ContextualTasksWebContentsUserData::OnSubmitQueryContextualized() {
   if (!pending_submit_.has_value()) {
     return;
@@ -1459,6 +1494,10 @@ void ContextualTasksWebContentsUserData::OnSubmitQueryContextualized() {
 }
 
 void ContextualTasksWebContentsUserData::MaybeFinishPendingSubmit() {
+  if (IsWebContentsBeingDestroyed()) {
+    pending_submit_.reset();
+    return;
+  }
   if (!pending_submit_.has_value() || !pending_submit_->contextualized) {
     return;
   }
@@ -1524,7 +1563,8 @@ void ContextualTasksWebContentsUserData::MaybeFinishPendingSubmit() {
 }
 
 void ContextualTasksWebContentsUserData::OnPageContextIneligible() {
-  if (!pending_submit_.has_value() || !GetIsProtectedPageErrorEnabled()) {
+  if (IsWebContentsBeingDestroyed() || !pending_submit_.has_value() ||
+      !GetIsProtectedPageErrorEnabled()) {
     return;
   }
   auto* browser = GetBrowserWindowInterface();
@@ -1563,10 +1603,16 @@ void ContextualTasksWebContentsUserData::OnPageChanged(bool is_zero_state) {
   page_state.synced_thread_id.reset();
   thread_title_callbacks_.Notify();
   if (preserved_prestaged_context) {
-    // AIM resets its local tab count on page change, so clear the cached count
-    // to force `UpdateContextLibraryState()` below to re-send the preserved
-    // tab count even though the attached tabs did not change.
+    // AIM resets its local tab count, context state, and suggest inputs on page
+    // change, so clear the cached values to force
+    // `UpdateContextLibraryState()`, `UpdateContextState()`, and
+    // `UpdateSuggestInputs()` below to re-send them even though the attached
+    // tabs did not change.
     page_state.last_sent_context_library_tab_count = 0;
+    page_state.last_sent_context_state = ContextState::kNone;
+    page_state.last_sent_context_state_serialized =
+        SerializeDefaultContextState();
+    page_state.last_sent_suggest_inputs_serialized.clear();
   }
   if (page_state.is_handshake_complete) {
     page_state.handshake_complete_time = base::TimeTicks::Now();
@@ -1575,6 +1621,8 @@ void ContextualTasksWebContentsUserData::OnPageChanged(bool is_zero_state) {
   UpdateImplicitTabContext();
   if (preserved_prestaged_context) {
     UpdateContextLibraryState(GetContextLibraryTabCount());
+    UpdateContextState();
+    UpdateSuggestInputs();
   }
 }
 
@@ -1646,6 +1694,15 @@ void ContextualTasksWebContentsUserData::HandleOpenLinkInSidePanelMode(
   }
 
   content::WebContents* web_contents = &GetWebContents();
+  // Require and consume transient user activation so a compromised side panel
+  // renderer cannot programmatically trigger or replay tab focus / text
+  // fragment lookups on the active tab.
+  content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
+  if (!main_frame || !main_frame->HasTransientUserActivation() ||
+      !ConsumeUserActivation(main_frame)) {
+    return;
+  }
+
   auto* ui_service =
       contextual_tasks::ContextualTasksUiServiceFactory::GetForBrowserContext(
           web_contents->GetBrowserContext());
@@ -2016,7 +2073,7 @@ void ContextualTasksWebContentsUserData::RemoveLensCrop() {
 
 void ContextualTasksWebContentsUserData::OnInputStateChanged(
     const omnibox::InputState& state) {
-  if (!subscribed_model_) {
+  if (!subscribed_model_ || IsWebContentsBeingDestroyed()) {
     return;
   }
 
@@ -2062,6 +2119,10 @@ void ContextualTasksWebContentsUserData::OnInputStateChanged(
 
 void ContextualTasksWebContentsUserData::OnSessionChanged(
     contextual_search::ContextualSearchSessionHandle* session_handle) {
+  if (IsWebContentsBeingDestroyed()) {
+    MaybeRefreshTabContextSubscription(nullptr);
+    return;
+  }
   if (MaybeRefreshTabContextSubscription(session_handle)) {
     UpdateContextLibraryInputState();
   }
@@ -2095,7 +2156,7 @@ void ContextualTasksWebContentsUserData::OnTabContextUpdated(
   // Defer intermediate updates while adding an implicit tab (before
   // `implicit_tab_` records its token) or performing multi-step session clears
   // ahead of `ClearFiles()`.
-  if (defer_tab_context_updates_) {
+  if (defer_tab_context_updates_ || IsWebContentsBeingDestroyed()) {
     return;
   }
   UpdateContextLibraryInputState();
@@ -2280,6 +2341,9 @@ ContextualTasksWebContentsUserData::GetExistingContextualSessionHandle() {
 
 contextual_search::ContextualSearchSessionHandle*
 ContextualTasksWebContentsUserData::GetOrCreateContextualSessionHandle() {
+  if (IsWebContentsBeingDestroyed()) {
+    return nullptr;
+  }
   content::WebContents* web_contents = &GetWebContents();
   auto* helper = ContextualSearchWebContentsHelper::GetOrCreateForWebContents(
       web_contents);

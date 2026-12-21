@@ -106,6 +106,7 @@ Maaaring hindi available ang ilang tampok at hindi mase-save ang mga pagbabago s
 <translation id="1896602904211344018">Kunin ang Chrome app</translation>
 <translation id="1919130412786645364">Pagayan ang pag-sign in sa Chrome</translation>
 <translation id="1925069572871307609">Para makatanggap ng mga update sa Google Chrome sa hinaharap, kakailanganin mo ng Windows 10 na bersyon 1809 o mas bago. Gumagamit ng mas lumang bersyon ng Windows 10 ang computer na ito.</translation>
+<translation id="196082935038228643">Ibalik sa <ph name="USER_EMAIL" /> ang iyong account sa Chrome?</translation>
 <translation id="1975069140856174874">Sa susunod na buksan mo ang Chrome sa iyong <ph name="DEVICE_TYPE" />, makakakita ka ng prompt na kunin ang pinakamahuhusay na pangkaligtasang feature ng Google.</translation>
 <translation id="1975400514743766362">Dalhin ang kaligtasan ng Google nang on the go gamit ang Chrome app sa iyong <ph name="DEVICE_TYPE" /></translation>
 <translation id="1979600810166324878">Manatiling mas ligtas on the go gamit ang Pinahusay na Ligtas na Pag-browse sa Chrome para sa iOS</translation>
@@ -132,6 +133,7 @@ Maaaring hindi available ang ilang tampok at hindi mase-save ang mga pagbabago s
 <translation id="2139300032719313227">I-restart ang ChromeOS</translation>
 <translation id="2147218225094845757">Itago ang panel sa gilid</translation>
 <translation id="2151406531797534936">Paki-restart ang Chrome ngayon</translation>
+<translation id="2156074900444679177">Maghanap gamit ang Chrome (Canary)</translation>
 <translation id="2163089732491971196">Para magamit at ma-save ang data sa Chrome sa iyong Google Account, ilagay ang passphrase mo</translation>
 <translation id="2170098639895543546">Pumili ng kahit ano sa page</translation>
 <translation id="2174917724755363426">Hindi nakumpleto ang pag-install. Sigurado ka bang gusto mong kanselahin?</translation>
@@ -188,6 +190,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="2747021967398957654">{count,plural, =1{Hindi pa nase-save sa Google Account mo ang ilan sa iyong data sa Chrome. Subukang maghintay nang ilang minuto bago mag-sign out. Kung magsa-sign out ka ngayon, made-delete ang data na ito (1 item).}one{Hindi pa nase-save sa Google Account mo ang ilan sa iyong data sa Chrome. Subukang maghintay nang ilang minuto bago mag-sign out. Kung magsa-sign out ka ngayon, made-delete ang data na ito ({count} item).}other{Hindi pa nase-save sa Google Account mo ang ilan sa iyong data sa Chrome. Subukang maghintay nang ilang minuto bago mag-sign out. Kung magsa-sign out ka ngayon, made-delete ang data na ito ({count} na item).}}</translation>
 <translation id="2753623023919742414">I-click para maghanap</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang isang update}=1{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang isang update. Hindi magbubukas ulit ang iyong Incognito window.}one{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang isang update. Hindi magbubukas ulit ang iyong # Incognito window.}other{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang isang update. Hindi magbubukas ulit ang iyong # na Incognito window.}}</translation>
+<translation id="2774258043933839337">Kung hihinto ka sa paggamit ng <ph name="USER_EMAIL" /> bilang iyong account sa Chrome, hindi ka makakapagpatuloy kung saan ka huminto sa tablet mo.</translation>
 <translation id="2797864378188255696">Kapag nagsa-sign in sa mga serbisyo ng Google tulad ng Gmail o YouTube gamit ang <ph name="USER_EMAIL" />, puwede kang awtomatikong mag-sign in sa Chrome gamit ang parehong account</translation>
 <translation id="2799162042226656283">Ang Iyong Chrome</translation>
 <translation id="2799223571221894425">Ilunsad Muli</translation>
@@ -222,6 +225,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="304285957253771186">Babala: Hindi mapipigilan ng Google Chrome ang pag-record ng mga extension sa iyong history ng pag-browse. Para i-disable ang extension na ito sa Isolated mode, i-unselect ang opsyong ito.</translation>
 <translation id="3045032126857188731">Isinaling wika: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Isara ang dialog ng feedback</translation>
+<translation id="3053451595142418545">Para magamit ang dalawang account sa Chrome, gumawa ng bagong profile.</translation>
 <translation id="306179102415443347">Gamitin ang iyong shortcut para mabilis na makarating sa Google Password Manager. Puwede mong ilipat ang iyong shortcut sa home screen o app launcher ng computer mo.</translation>
 <translation id="3065168410429928842">Tab ng Chrome</translation>
 <translation id="3080151273017101988">Magpatuloy sa pagpapatakbo ng mga app sa background kapag nakasara ang Google Chrome</translation>
@@ -325,6 +329,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="4103543596018881622">Naka-pin sa toolbar ang Google Search sa Chrome!</translation>
 <translation id="4110895483821904099">I-set up ang iyong bagong profile sa Chrome</translation>
 <translation id="4111566860456076004">Hindi ma-verify ng Chrome kung saan galing ang extension na ito, at posibleng hindi ito ligtas. Alisin ito sa Chrome para hindi na nito makita at mabago ang iyong data sa mga site na binibisita mo, kabilang ang personal na impormasyon.</translation>
+<translation id="4148337376737923185">Kontrolin kung paano ginagamit ang history ng pag-browse kasama ng iba mo pang data sa mga serbisyo ng Google. Para makakuha ng higit pang naka-personalize na experience, i-on ang Aktibidad sa Web at App at isama ang history at aktibidad sa Chrome.</translation>
 <translation id="4148957013307229264">Ini-install...</translation>
 <translation id="4149882025268051530">Nabigo ang installer sa pag-uncompress ng archive. Paki-download muli ang Google Chrome.</translation>
 <translation id="415112847282352845">Para makuha ang iyong mga address at higit pa sa lahat ng device mo, mag-sign in sa Chrome. Mase-save ang address na ito sa iyong Google Account pagkatapos mong mag-sign in.</translation>
@@ -360,6 +365,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="4440999670272408191">Puwede mong alisin ang mga ito anumang oras. Posibleng awtomatikong i-download ulit ng Chrome ang mga ito kapag kailangan ng isang site o feature.</translation>
 <translation id="4450664632294415862">Chrome - Pag-sign in sa Network - <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">May kasalukuyang isinasagawang isa pang pagpapatakbo sa Google Chrome. Pakisubukang muli sa ibang pagkakataon.</translation>
+<translation id="4486932506039159635">Kung hihinto ka sa paggamit ng <ph name="USER_EMAIL" /> bilang iyong account sa Chrome, hindi ka makakapagpatuloy kung saan ka huminto sa iba mo pang device.</translation>
 <translation id="4493028449971051158">Nagkaroon ng error sa startup: patakbuhin ang installer bilang administrator.</translation>
 <translation id="4501471624619070934">Hindi na-install dahil pinaghihigpitan ang access sa bansang ito.</translation>
 <translation id="4501839397124711198">Puwede mong i-pin ang Google Search sa panel sa gilid para magtanong habang nagba-browse ka</translation>
@@ -372,6 +378,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="4608435347866444037">Hanapin ang larawang ito gamit ang Google Lens</translation>
 <translation id="4624065194742029982">Incognito sa Chrome</translation>
 <translation id="4680828127924988555">Kanselahin ang Pag-install</translation>
+<translation id="4708752532105362423">Kung hihinto ka sa paggamit ng <ph name="USER_EMAIL" /> bilang iyong account sa Chrome, hindi ka makakapagpatuloy kung saan ka huminto sa telepono mo.</translation>
 <translation id="4720851490453439956">Google Updater Internal Service</translation>
 <translation id="4724676981607797757">Hindi na-install dahil sa error na hindi sinusuportahang protocol.</translation>
 <translation id="4728575227883772061">Nabigo ang pag-install dahil sa hindi natukoy na error. Kung kasalukuyang tumatakbo ang Google Chrome, paki-sara ito at subukan ulit.</translation>
@@ -405,6 +412,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="5003967926796347400">I-click ang “Google Password Manager”</translation>
 <translation id="5043786843026425788">Matuto pa tungkol sa paghahanap gamit ang Google Lens sa Chrome</translation>
 <translation id="504867494566807945">Magbukas ng mga link sa Chrome mula sa anumang app. Para sa madaling pag-access, ipi-pin ito sa iyong taskbar.</translation>
+<translation id="5063105938851626283">Kung hihinto ka sa paggamit ng <ph name="USER_EMAIL" /> bilang iyong account sa Chrome, hindi ka makakapagpatuloy kung saan ka huminto sa iba mo pang computer.</translation>
 <translation id="507983337152787026">Magsimula ng Bagong Thread sa Google Search</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang update. May Incognito o Isolated window na nakabukas. Hindi na ito muling magbubukas pagkatapos mong maglunsad ulit.}one{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang update. May # Incognito at Isolated window na nakabukas sa mga profile. Hindi na muling magbubukas ang mga ito pagkatapos mong maglunsad ulit.}other{Nire-require ng Advanced na Proteksyon na ilunsad mo ulit ang Chrome para ma-apply ang update. May # na Incognito at Isolated window na nakabukas sa mga profile. Hindi na muling magbubukas ang mga ito pagkatapos mong maglunsad ulit.}}</translation>
 <translation id="5105120510934353742">Para makatanggap ng mga update sa Google Chrome sa hinaharap, kakailanganin mo ng macOS 13 o mas bago. Gumagamit ng macOS 12 ang computer na ito.</translation>
@@ -417,6 +425,7 @@ Kung hindi gumagana ang page na ito gaya ng inaasahan, subukang payagan ang pag-
 <translation id="5152381187352661267">Mga Kasanayan sa Chrome</translation>
 <translation id="5163087008893166964">Welcome sa Chrome; binuksan ang bagong window ng browser</translation>
 <translation id="5166439563123238795">Kailangan ng Chrome ng pahintulot para i-track ang iyong mga kamay</translation>
+<translation id="5168954962162525521">Magtanong tungkol sa page na ito</translation>
 <translation id="5169778651486082413">Gamitin ang iyong mga password sa Chrome sa telepono mo</translation>
 <translation id="5170938038195470297">Hindi magagamit ang iyong profile dahil mula ito sa isang mas bagong bersyon ng Google Chrome.
 
@@ -574,6 +583,7 @@ Hindi magawang bawiin ng Google Chrome ang iyong mga setting.</translation>
 <translation id="6532945796722480006">Buksan ang Gemini sa Chrome Canary</translation>
 <translation id="6539493053177300926">Madaling pag-access para magamit ang Gemini sa Chrome sa iyong device, kahit na naka-minimize ang Chrome.</translation>
 <translation id="6556755379298048869">Maghanap gamit ang keyboard shortcut.</translation>
+<translation id="6568596721337235845">Kung hihinto ka sa paggamit ng <ph name="USER_EMAIL" /> bilang iyong account sa Chrome, hindi ka makakapagpatuloy kung saan ka huminto sa iba mo pang device.</translation>
 <translation id="6585124893636629274">Isara ang Gemini sa Chrome</translation>
 <translation id="659498884637196217">Sa Google Password Manager sa device na ito</translation>
 <translation id="6612152958212564387">Hindi ka nagpapadala ng mga istatistika sa paggamit at ulat ng pag-crash sa Google. <ph name="BEGIN_LINK" />Pamahalaan<ph name="END_LINK" /></translation>
@@ -642,7 +652,6 @@ Hindi magawang bawiin ng Google Chrome ang iyong mga setting.</translation>
 <translation id="7140653346177713799">{COUNT,plural, =0{May available na bagong update para sa Chrome at ilalapat ito sa sandaling maglunsad ka ulit.}=1{May available na bagong update para sa Chrome at ilalapat ito sa sandaling maglunsad ka ulit. Hindi bubukas ulit ang iyong Incognito window.}one{May available na bagong update para sa Chrome at ilalapat ito sa sandaling maglunsad ka ulit. Hindi bubukas ulit ang iyong # Incognito window.}other{May available na bagong update para sa Chrome at ilalapat ito sa sandaling maglunsad ka ulit. Hindi bubukas ulit ang iyong # na Incognito window.}}</translation>
 <translation id="7161904924553537242">Maligayang pagdating sa Google Chrome</translation>
 <translation id="7193885263065350793">Isinasara ng iyong organisasyon ang Chrome kapag hindi ito ginagamit sa loob ng <ph name="TIMEOUT_DURATION" />.</translation>
-<translation id="7194833607346290233">Makakuha ng higit pa sa iyong naka-save na impormasyon sa Chrome</translation>
 <translation id="7274402351400635015">Magagamit mo ang Chrome sa tuwing magki-click ka ng mga link sa mga mensahe, dokumento, at iba pang app. Mapi-pin din ito sa iyong taskbar.</translation>
 <translation id="7285616922384953075">Pinapamahalaan ni <ph name="MANAGER" /> ang Chrome</translation>
 <translation id="7285990705317078173">I-download ang Chrome sa iyong telepono para i-track ang mga presyo at makatanggap ng mga alerto kapag bumaba ang presyo sa anumang site</translation>
@@ -660,6 +669,7 @@ Hindi magawang bawiin ng Google Chrome ang iyong mga setting.</translation>
 <translation id="7419819959108735624">Pumili ng kahit ano para maghanap sa Google Lens</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{1 USB device ang ina-access ng isa o higit pang extension ng Chrome}=1{1 USB device ang ina-access ng isa o higit pang extension ng Chrome}one{# USB device ang ina-access ng isa o higit pang extension ng Chrome}other{# na USB device ang ina-access ng isa o higit pang extension ng Chrome}}</translation>
 <translation id="7426611252293106642">Posibleng hindi gumana nang maayos ang Google Chrome dahil hindi na ito sinusuportahan sa Linux distribution na ito.</translation>
+<translation id="7428739545490884944">Maghanap gamit ang Chrome (Beta)</translation>
 <translation id="7437998757836447326">Mag-sign out sa Chrome</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{Awtomatikong isinasara ng iyong organisasyon ang Chrome kapag hindi ito nagamit nang 1 minuto.}one{Awtomatikong isinasara ng iyong organisasyon ang Chrome kapag hindi ito nagamit nang # minuto.}other{Awtomatikong isinasara ng iyong organisasyon ang Chrome kapag hindi ito nagamit nang # na minuto.}}</translation>
 <translation id="7450541714075000668">Nakopya ang text</translation>
@@ -786,6 +796,7 @@ Hindi mase-save ang mga bagong bookmark sa iyong account hangga't hindi ka nagde
 <translation id="8496177819998570653">Google P&amp;assword Manager</translation>
 <translation id="8498858610309223613">Naglapat ng espesyal na update sa seguridad para sa Google Chrome. Mag-restart na at ire-restore namin ang iyong mga tab.</translation>
 <translation id="8502181052659370">Hanapin ang Tab na Ito gamit ang Google Lens</translation>
+<translation id="8510716236965023037">Maghanap gamit ang Chrome (Dev)</translation>
 <translation id="8520489851087523435">Buksan ulit ang panel sa gilid ng Google Search</translation>
 <translation id="8521348052903287641">Inbound na panuntunan para sa Google Chrome Dev upang payagan ang trapiko ng mDNS.</translation>
 <translation id="852529348814672339">Ipakita ang Chrome sa wikang ito</translation>
@@ -793,7 +804,6 @@ Hindi mase-save ang mga bagong bookmark sa iyong account hangga't hindi ka nagde
 <translation id="8533056045953418157">Itakda ang Google Chrome bilang iyong default na viewer ng PDF</translation>
 <translation id="854593887324189900">Hanapin ang Larawang Ito gamit ang Google Lens</translation>
 <translation id="8555465886620020932">Error sa serbisyo: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8563392812123748563">Kapag ginamit mo ang parehong account sa Chrome sa lahat ng iyong device, makukuha mo ang higit pa sa iyong data at makakapagpatuloy ka kung saan ka huminto.</translation>
 <translation id="8564408666201523086">Tagumpay! Madali ka na ngayong makakapagtanong habang nagba-browse ka gamit ang Google Search sa panel sa gilid</translation>
 <translation id="856656450041460113">Maghanap sa listahan ng wika</translation>
 <translation id="8568499811906962479">Puwede mong i-pin ang panel ng Google Search para magtanong habang nagba-browse ka</translation>
@@ -869,6 +879,7 @@ Hindi mase-save ang mga bagong bookmark sa iyong account hangga't hindi ka nagde
 <translation id="93760716455950538">I-restart ang ChromeOS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{I-unshare ang Tab sa Google Search}one{I-unshare ang # Tab sa Google Search}other{I-unshare ang # na Tab sa Google Search}}</translation>
 <translation id="945522503751344254">Magpadala ng feedback</translation>
+<translation id="977913350136942227">Isara ang Google Lens</translation>
 <translation id="983803489796659991">Hindi na-install dahil walang anumang data ng hash para sa application ang server ng update.</translation>
 <translation id="989816563149873169">Puwedeng magpalipat-lipat sa mga profile sa Chrome sa pamamagitan ng <ph name="SHORTCUT" /></translation>
 </translationbundle>

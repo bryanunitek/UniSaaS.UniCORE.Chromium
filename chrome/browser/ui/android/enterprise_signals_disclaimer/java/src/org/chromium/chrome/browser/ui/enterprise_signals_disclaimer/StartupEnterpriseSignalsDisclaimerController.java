@@ -12,7 +12,8 @@ import org.chromium.base.CommandLine;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.enterprise.util.ManagedBrowserUtils;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.enterprise.util.ManagementAcceptanceObserver;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
@@ -42,6 +43,7 @@ public class StartupEnterpriseSignalsDisclaimerController
         extends EnterpriseSignalsDisclaimerController implements SigninManager.SignInStateObserver {
     private final Profile mProfile;
     private final SigninManager mSigninManager;
+    private @Nullable ManagementAcceptanceObserver mManagementAcceptanceObserver;
 
     /**
      * Creates an instance of {@link StartupEnterpriseSignalsDisclaimerController} for non-OTR
@@ -117,16 +119,14 @@ public class StartupEnterpriseSignalsDisclaimerController
      */
     public boolean maybeShowOnStartup() {
         // This is used for testing only and will be removed together with the flag.
-        if (ChromeFeatureList.getFieldTrialParamByFeatureAsBoolean(
-                ChromeFeatureList.ANDROID_DEVICE_SIGNALS_DISCLAIMER,
-                ChromeFeatureList.ANDROID_DEVICE_SIGNALS_DISCLAIMER_CLEAR_CONSENT)) {
+        if (ChromeFeatures.AndroidDeviceSignalsDisclaimerClearConsent.getValue()) {
             // Clears the acknowledgment for the primary account, so the disclaimer is shown again
             // on each startup.
             final AccountInfo primaryAccountInfo =
                     mSigninManager.getIdentityManager().getPrimaryAccountInfo();
             if (primaryAccountInfo != null) {
-                EnterpriseSignalsDisclaimerBridge.clearAccountAcknowledgedSignalsDisclaimer(
-                        mProfile, primaryAccountInfo.getGaiaId());
+                ManagedBrowserUtils.setUserAcceptedAccountManagement(
+                        mProfile, primaryAccountInfo.getGaiaId(), false);
             }
         }
 
@@ -155,32 +155,54 @@ public class StartupEnterpriseSignalsDisclaimerController
         }
 
         final GaiaId gaiaId = primaryAccountInfo.getGaiaId();
-        if (EnterpriseSignalsDisclaimerBridge.hasAccountAcknowledgedSignalsDisclaimer(
-                mProfile, gaiaId)) {
+        if (ManagedBrowserUtils.hasUserAcceptedAccountManagement(mProfile, gaiaId)) {
             return false;
         }
 
-        return show(
-                identityManager,
-                primaryAccountInfo.getId(),
-                shownOn,
-                new Listener() {
-                    @Override
-                    public void onAccepted() {
-                        onDisclaimerAccepted(gaiaId);
-                    }
+        boolean shown =
+                show(
+                        identityManager,
+                        primaryAccountInfo.getId(),
+                        shownOn,
+                        new Listener() {
+                            @Override
+                            public void onAccepted() {
+                                onDisclaimerAccepted(gaiaId);
+                            }
 
-                    @Override
-                    public void onDeclined() {
-                        onDisclaimerDeclined();
-                    }
-                });
+                            @Override
+                            public void onDeclined() {
+                                onDisclaimerDeclined();
+                            }
+                        });
+        if (shown && isDisclaimerActive()) {
+            mManagementAcceptanceObserver =
+                    new ManagementAcceptanceObserver(
+                            mProfile,
+                            gaiaId,
+                            accepted -> {
+                                if (accepted) {
+                                    destroyDisclaimer();
+                                }
+                            });
+        }
+        return shown;
     }
 
     @Override
     public void destroy() {
         mSigninManager.removeSignInStateObserver(this);
         super.destroy();
+    }
+
+    @Override
+    protected void destroyDisclaimer() {
+        if (mManagementAcceptanceObserver != null) {
+            var observer = mManagementAcceptanceObserver;
+            mManagementAcceptanceObserver = null;
+            observer.destroy();
+        }
+        super.destroyDisclaimer();
     }
 
     // SignInStateObserver implementation.
@@ -197,7 +219,7 @@ public class StartupEnterpriseSignalsDisclaimerController
     }
 
     private void onDisclaimerAccepted(GaiaId gaiaId) {
-        EnterpriseSignalsDisclaimerBridge.setAccountAcknowledgedSignalsDisclaimer(mProfile, gaiaId);
+        ManagedBrowserUtils.setUserAcceptedAccountManagement(mProfile, gaiaId, true);
     }
 
     private void onDisclaimerDeclined() {

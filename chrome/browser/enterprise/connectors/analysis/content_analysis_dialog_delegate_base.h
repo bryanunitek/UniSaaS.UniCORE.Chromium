@@ -26,6 +26,9 @@ class ContentAnalysisDelegateBase;
 class ContentAnalysisDialogDelegateBase {
  public:
   // Enum used to represent what the dialog is currently showing.
+  // GENERATED_JAVA_ENUM_PACKAGE: (
+  //   org.chromium.chrome.browser.enterprise.connectors.analysis)
+  // GENERATED_JAVA_CLASS_NAME_OVERRIDE: ContentAnalysisDialogState
   enum class State {
     // The dialog is shown with an explanation that the scan is being performed
     // and that the result is pending.
@@ -100,7 +103,9 @@ class ContentAnalysisDialogDelegateBase {
   virtual void ShowDialog(CloseCallback on_closed) = 0;
 
   // Returns true once `ShowDialog()` has been called and the dialog hasn't been
-  // destroyed.
+  // destroyed. This includes periods where the platform temporarily hides the
+  // dialog (ex: while its tab is switched away from), which is an
+  // implementation detail of the platform dialog.
   virtual bool IsDialogShowing() const = 0;
 
   // Updates `final_result_` and `dialog_state_`.
@@ -176,6 +181,7 @@ class ContentAnalysisDialogDelegateBase {
   void OpenLearnMoreUrl();
 
   State dialog_state() const { return dialog_state_; }
+  DeepScanAccessPoint access_point() const { return access_point_; }
   const ContentAnalysisDelegateBase* delegate_base() const {
     return delegate_base_;
   }

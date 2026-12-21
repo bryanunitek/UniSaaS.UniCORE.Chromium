@@ -20,7 +20,6 @@ source_set("pdf_viewer_private") {
     "//base",
     "//chrome/browser/extensions",
     "//chrome/browser/glic",
-    "//chrome/browser/pdf",
     "//chrome/browser/pdf:pdf_pref_names",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/pdf:edit_pdf_cuj_controller",
@@ -33,7 +32,7 @@ source_set("pdf_viewer_private") {
     "//extensions/browser",
     "//extensions/browser/mime_handler",
     "//extensions/browser/mime_handler:stream_container",
-    "//pdf:features",
+    "//pdf:buildflags",
     "//url",
   ]
   if (enable_pdf_save_to_drive) {
@@ -52,9 +51,12 @@ source_set("browser_tests") {
   sources = [ "pdf_viewer_private_browsertest.cc" ]
   deps = [
     ":pdf_viewer_private",
+    "//base",
     "//chrome/browser/glic",
     "//chrome/browser/glic/public:provider_features",
     "//chrome/browser/glic/test_support",
+    "//chrome/browser/metrics/critical_user_journeys",
+    "//chrome/browser/pdf:pdf_extension_test_base",
     "//content/test:test_support",
     "//extensions:test_support",
   ]

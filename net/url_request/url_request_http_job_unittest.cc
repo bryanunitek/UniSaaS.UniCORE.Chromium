@@ -82,8 +82,8 @@
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "net/android/net_test_support_jni/AndroidNetworkLibraryTestUtil_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 #if BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
@@ -220,6 +220,10 @@ TEST_F(URLRequestHttpJobSetUpSourceTest, SetUpSourceFails) {
 
   delegate_.RunUntilComplete();
   EXPECT_EQ(ERR_CONTENT_DECODING_INIT_FAILED, delegate_.request_status());
+  // The error should be reported through OnResponseStarted(), not through
+  // OnReadCompleted().
+  EXPECT_EQ(1, delegate_.response_started_count());
+  EXPECT_FALSE(delegate_.received_data_before_response());
 }
 
 // Tests that if there is an unknown content-encoding type, the raw response
@@ -313,6 +317,10 @@ TEST_F(URLRequestHttpJobSetUpSourceTest, NestedStreamsDepth11) {
 
   delegate_.RunUntilComplete();
   EXPECT_EQ(ERR_CONTENT_DECODING_INIT_FAILED, delegate_.request_status());
+  // The error should be reported through OnResponseStarted(), not through
+  // OnReadCompleted().
+  EXPECT_EQ(1, delegate_.response_started_count());
+  EXPECT_FALSE(delegate_.received_data_before_response());
 }
 
 // TaskEnvironment is required to instantiate a
@@ -3462,7 +3470,7 @@ TEST_F(URLRequestHttpJobWithCheckClearTextPermittedTest,
       {"https://./", false, false, 0, 0, /*is_non_compliant_host=*/true},
   };
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   for (bool reject_non_compliant_hosts : {false, true}) {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeatureState(features::kRejectNonCompliantHttpHosts,

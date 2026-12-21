@@ -77,7 +77,6 @@ source_set("inactive_tabs_ui") {
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/app_bar/ui:constants",
     "//ios/chrome/browser/shared/coordinator/scene/state",
-    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/util:util_swift",
     "//ios/chrome/browser/tab_switcher/tab_grid/base_grid/ui",
     "//ios/chrome/browser/tab_switcher/ui_bundled",
@@ -144,16 +143,24 @@ source_set("inactive_tabs_button_ui") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "inactive_tabs_mediator_unittest.mm" ]
+  sources = [
+    "inactive_tabs_coordinator_unittest.mm",
+    "inactive_tabs_mediator_unittest.mm",
+  ]
   deps = [
     ":inactive_tabs",
+    ":inactive_tabs_constants",
+    ":inactive_tabs_delegate",
     "//base",
     "//base/test:test_support",
     "//ios/chrome/browser/favicon/model",
     "//ios/chrome/browser/favicon/model:test_support",
+    "//ios/chrome/browser/shared/coordinator/scene:scene_state_header",
+    "//ios/chrome/browser/shared/coordinator/scene/state",
     "//ios/chrome/browser/shared/model/browser/test:test_support",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/chrome/browser/shared/model/web_state_list",
+    "//ios/chrome/browser/shared/model/web_state_list/test:test_support",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/snapshots/model",
     "//ios/chrome/browser/snapshots/model:model_common",
@@ -181,7 +188,6 @@ source_set("eg2_tests") {
     "//ios/chrome/browser/reading_list/ui_bundled:eg_test_support+eg2",
     "//ios/chrome/browser/settings/ui_bundled/tabs:tabs_constants",
     "//ios/chrome/browser/shared/model/prefs:pref_names",
-    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/tab_switcher/ui_bundled/tab_grid:tab_grid_ui_constants",
     "//ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/grid:grid_ui_constants",
     "//ios/chrome/browser/tab_switcher/ui_bundled/test:utils",

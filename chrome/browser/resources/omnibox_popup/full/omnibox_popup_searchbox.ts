@@ -8,6 +8,7 @@ import '//resources/cr_components/searchbox/searchbox_compose_button.js';
 import 'chrome://omnibox-popup.top-chrome/shared/omnibox_popup_contextual_entrypoint.js';
 
 import type {ComposeboxLensSearchElement} from '//resources/cr_components/composebox/composebox_lens_search.js';
+import type {ContextualEntrypointAndMenuElement} from '//resources/cr_components/composebox/contextual_entrypoint_and_menu.js';
 import type {CurrentTabChipElement} from '//resources/cr_components/composebox/current_tab_chip.js';
 import {KeywordModeEntryMethod} from '//resources/cr_components/searchbox/keyword_mode_manager.js';
 import {SearchboxBrowserProxy} from '//resources/cr_components/searchbox/searchbox_browser_proxy.js';
@@ -79,6 +80,12 @@ const DRAG_THRESHOLD_PX = 3;
  * page may not request, e.g. a "javascript:" URL. See `content::kBlockedURL`.
  */
 const BLOCKED_URL = 'about:blank#blocked';
+
+/**
+ * Matches characters that RTL text may lay out left-to-right: digits, and
+ * letters of scripts other than Arabic and Hebrew (e.g. an English word).
+ */
+const LTR_RUN_CHARACTER = /\p{Nd}|[^\P{L}\p{Script=Arabic}\p{Script=Hebrew}]/u;
 
 /**
  * Sequences of whitespace as `base::IsUnicodeWhitespace()` defines it. Unlike
@@ -354,13 +361,6 @@ export class OmniboxPopupSearchboxElement extends
 
   override accessor virtualFocusEnabled: boolean = true;
 
-  override setSelection(selection: OmniboxPopupSelection) {
-    super.setSelection(selection);
-    if (this.virtualFocusEnabled &&
-        this.selectedMatchIndex !== selection.line) {
-      this.selectedMatchIndex = selection.line;
-    }
-  }
   accessor canShowSecondarySide: boolean =
       canShowSecondarySideMediaQueryList.matches;
   accessor hasSecondarySide: boolean = false;
@@ -448,18 +448,6 @@ export class OmniboxPopupSearchboxElement extends
   private popupCallbackRouter_: PopupPageCallbackRouter;
   private popupPageHandler_: PopupPageHandlerInterface;
   private listenerIds_: number[] = [];
-  // TODO(b/585608450): Drop this once the Unbounded Element API lets the page
-  // handle Escape before dismissing.
-  // Set when the platform requested an interactive dismissal of the unbounded
-  // window and it was canceled (see `onInputWrapperBeforetoggle_()`): for a
-  // pointer press outside of the unbounded window, which still reaches the
-  // page, or for an Escape key press, whose keydown the unbounded window
-  // consumes, so that it needs to be replayed on keyup.
-  private pendingInteractiveDismissal_: boolean = false;
-  // Whether the trusted keydown of the current Escape key press reached the
-  // searchbox. The keydown is only replayed if it didn't, so that Escape is
-  // never handled twice.
-  private escapeKeydownReceived_: boolean = false;
   private popupListenerIds_: number[] = [];
   // Sequence number of the current content state received from C++.
   private currentSequenceNum_: number = 0;
@@ -500,6 +488,11 @@ export class OmniboxPopupSearchboxElement extends
   // (b/565453332).
   private hasReceivedInitialInputState_: boolean = false;
   private fullUrlShown_: boolean = false;
+  // True when the user text changed without rerunning autocomplete (e.g.
+  // accepting additional text). While true, returning to match 0 must not
+  // reapply the cached default match's stale `inlineAutocompletion`,
+  // `additionalText`, or `urlEmphasis`.
+  private suppressDefaultMatchAutocompletion_: boolean = false;
   private urlEmphasis_: UrlEmphasis|null = null;
   private unelidedUrlEmphasis_: UrlEmphasis|null = null;
   // TODO(b/504669677): Replace `deferredFocusAction_` with
@@ -703,16 +696,6 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
-    if (this.virtualFocusEnabled &&
-        changedProperties.has('selectedMatchIndex') &&
-        this.selectedMatchIndex !== this.selection.line) {
-      this.setSelection(this.selectedMatchIndex === -1 ? kDefaultSelection : {
-        line: this.selectedMatchIndex,
-        state: SelectionLineState.kNormal,
-        actionIndex: 0,
-      });
-    }
-
     super.willUpdate(changedProperties);
 
     if (this.selectedMatch) {
@@ -727,7 +710,7 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   getContextualEntrypointButton(): OmniboxPopupContextualEntrypointButtonElement
-      |null {
+      |ContextualEntrypointAndMenuElement|null {
     const entrypoint = this.getContextualEntrypoint_();
     return entrypoint ? entrypoint.getContextEntrypointElement() : null;
   }
@@ -759,60 +742,47 @@ export class OmniboxPopupSearchboxElement extends
 
     this.maybeRequestAimHint_();
 
-    if (changedProperties.has('selection') ||
-        changedProperties.has('selectedMatchIndex')) {
+    if (changedProperties.has('selection')) {
       // Guard against transient out-of-bounds indices when autocomplete
       // results are being cleared or updated asynchronously. The backend will
       // be synced once the new valid results are rendered.
-      if (this.selectedMatchIndex !== -1 &&
+      if (this.selection.line !== -1 &&
           (!this.result || !this.result.matches ||
-           this.selectedMatchIndex >= this.result.matches.length)) {
+           this.selection.line >= this.result.matches.length)) {
         return;
       }
-      if (this.virtualFocusEnabled) {
-        this.searchboxPageHandler_.setPopupSelection(
-            selectionIsNativelySupported(this.selection) ? this.selection :
-                                                           kDefaultSelection);
+      this.searchboxPageHandler_.setPopupSelection(
+          selectionIsNativelySupported(this.selection) ? this.selection :
+                                                         kDefaultSelection);
 
-        // Virtual focus changes are narrated via `getSelectionA11yLabel()`, so
-        // these buttons must not announce themselves too.
-        const entrypoint = this.getContextualEntrypointButton();
-        if (entrypoint) {
+      // Virtual focus changes are narrated via `getSelectionA11yLabel()`, so
+      // these buttons must not announce themselves too.
+      const entrypoint = this.getContextualEntrypointButton();
+      if (entrypoint) {
+        if ('announcesVirtualFocus' in entrypoint) {
           entrypoint.announcesVirtualFocus = false;
-          entrypoint.hasVirtualFocus = this.isContextEntrypointVirtualFocused();
         }
+        entrypoint.hasVirtualFocus = this.isContextEntrypointVirtualFocused();
+      }
 
-        const contextualChip = this.getContextualChipElement();
-        if (contextualChip) {
-          if ('announcesVirtualFocus' in contextualChip) {
-            contextualChip.announcesVirtualFocus = false;
-          }
-          contextualChip.hasVirtualFocus =
-              this.isContextualChipVirtualFocused();
+      const contextualChip = this.getContextualChipElement();
+      if (contextualChip) {
+        if ('announcesVirtualFocus' in contextualChip) {
+          contextualChip.announcesVirtualFocus = false;
         }
+        contextualChip.hasVirtualFocus = this.isContextualChipVirtualFocused();
+      }
 
-        const lensIcon = this.getLensSearchIconElement();
-        if (lensIcon) {
-          lensIcon.announcesVirtualFocus = false;
-          lensIcon.hasVirtualFocus = this.isLensSearchVirtualFocused();
-        }
-      } else {
-        // Synchronize selection changes driven by WebUI back to C++. This
-        // ensures the backend edit model is aware of the active selection and
-        // can preserve it across tab switches.
-        this.searchboxPageHandler_.setPopupSelection(
-            this.selectedMatchIndex === -1 ? kDefaultSelection : {
-              line: this.selectedMatchIndex,
-              state: SelectionLineState.kNormal,
-              actionIndex: 0,
-            });
+      const lensIcon = this.getLensSearchIconElement();
+      if (lensIcon) {
+        lensIcon.announcesVirtualFocus = false;
+        lensIcon.hasVirtualFocus = this.isLensSearchVirtualFocused();
       }
     }
 
     const changedPrivateProperties =
         changedProperties as Map<PropertyKey, unknown>;
-    if (changedProperties.has('selectedMatchIndex') ||
-        changedProperties.has('selection') ||
+    if (changedProperties.has('selection') ||
         changedProperties.has('selectedMatch') ||
         changedProperties.has('result') ||
         changedPrivateProperties.has('aimButtonVisible_')) {
@@ -847,7 +817,7 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   override shouldTabWaitForResults(): boolean {
-    return this.virtualFocusEnabled;
+    return true;
   }
 
   override isBackgroundTabNavigation(e: KeyboardEvent|MouseEvent): boolean {
@@ -855,6 +825,14 @@ export class OmniboxPopupSearchboxElement extends
     // `searchbox::ComputeOpenDispositionFromModifiersAndLogToUma()` to
     // determine if a background tab is opened.
     return (e.altKey && e.shiftKey) || (e.metaKey && !e.shiftKey);
+  }
+
+  // Keep DOM focus in `#input` on mouse presses over non-input popup controls
+  // (top-row buttons and contextual entrypoint controls) so a press cannot
+  // strand DOM focus off `#input` and bypass virtual-focus key handling, while
+  // leaving clicks and programmatic `Tab` focus intact.
+  protected onNonInputMousedown_(e: MouseEvent) {
+    e.preventDefault();
   }
 
   protected onDebugClick_() {
@@ -894,7 +872,17 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   override openContextMenu(): void {
-    this.getContextualEntrypointButton()?.showContextMenu();
+    this.getContextualEntrypoint_()?.openContextMenu();
+  }
+
+  // Closing the WebUI menu moves focus to its entrypoint. Move it back to the
+  // input, where the omnibox handles typing, Tab and Escape, as it stays with
+  // the native menu. The selection stays on the entrypoint.
+  protected onContextMenuClosed_() {
+    // Hiding the popup also closes the menu; don't focus the hidden popup.
+    if (document.visibilityState === 'visible') {
+      this.$.input.focus();
+    }
   }
 
   override getSelectionA11yLabel(
@@ -968,16 +956,21 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   /**
-   * Determines whether the dropdown should be visible considering contextual
-   * chips because the header "Ask Google about this page" is suppressed when
-   * this chip mode is enabled.
+   * Determines whether the dropdown should be visible. Besides matches, it can
+   * show:
+   * - Contextual chips, because this chip mode suppresses the "Ask Google
+   *   about this page" header.
+   * - The "+" button if available, which is the case when the AI Mode button
+   *   is present. The browser decides this in `showPopupWithoutMatches`.
    * TODO(crbug.com/555355466): Clean up contextual chip visibility logic.
    */
   override shouldDropdownBeVisible(): boolean {
     const hasContextualChips =
         this.isComposeboxChipEnabled_ && this.isLensSearchEligible_;
-    return this.hasMatches() || hasContextualChips;
+    return this.hasMatches() || hasContextualChips ||
+        !!this.result?.showPopupWithoutMatches;
   }
+
   /**
    * Dispatches an autocomplete query to the browser process via Mojo.
    *
@@ -987,10 +980,15 @@ export class OmniboxPopupSearchboxElement extends
   override queryAutocomplete(
       input: string, preventInlineAutocomplete: boolean,
       isOnFocus: boolean): void {
+    this.suppressDefaultMatchAutocompletion_ = false;
     if (!this.dropdownIsVisible) {
       performance.mark('OmniboxPopupSearchboxElement::queryAutocomplete');
     }
     super.queryAutocomplete(input, preventInlineAutocomplete, isOnFocus);
+  }
+
+  override shouldApplyDefaultMatchAutocompletion(): boolean {
+    return !this.suppressDefaultMatchAutocompletion_;
   }
 
   /**
@@ -999,6 +997,7 @@ export class OmniboxPopupSearchboxElement extends
    */
   override clearAutocompleteMatches(): void {
     super.clearAutocompleteMatches();
+    this.suppressDefaultMatchAutocompletion_ = false;
     this.setZpsPending_(false);
   }
 
@@ -1081,13 +1080,31 @@ export class OmniboxPopupSearchboxElement extends
 
   /**
    * Returns true if `value` should be treated as a cleared input, i.e. the
-   * dropdown should close and the backend should be told the draft was
-   * cleared. Empty text while in keyword mode is NOT a cleared input: the
-   * keyword is still active and an empty query should show keyword-scoped
-   * zero-suggest, so the dropdown must stay open.
+   * dropdown should show no typed suggestions and the backend should be told
+   * the draft was cleared. Empty text while in keyword mode is NOT a cleared
+   * input: the keyword is still active and an empty query should show
+   * keyword-scoped zero-suggest, so the dropdown must stay open.
    */
   private isInputCleared_(value: string): boolean {
     return !value.trim() && !this.keywordModeManager.isInKeywordMode;
+  }
+
+  /**
+   * Queries autocomplete for the empty input after a user edit (e.g. deleting,
+   * cutting or undoing typed text) leaves a cleared input (see
+   * `isInputCleared_()`), like `OmniboxEditModel::UpdateInput()` does for the
+   * Views omnibox. Whitespace-only input is queried as empty. The result
+   * usually has no matches, but the dropdown can still show the "+" button.
+   */
+  private queryAutocompleteForClearedInput_() {
+    // Like `onSearchboxInputTextUpdated_()` does for other text, don't query
+    // before the initial input state arrives.
+    if (!this.hasReceivedInitialInputState_) {
+      this.clearAutocompleteMatches();
+      return;
+    }
+    this.queryAutocomplete(
+        '', /*preventInlineAutocomplete=*/ false, /*isOnFocus=*/ false);
   }
 
   protected shouldShowVoiceLens_(isEnabled: boolean): boolean {
@@ -1217,11 +1234,6 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   private onDocumentPointerdown_(e: PointerEvent) {
-    // A pointer press outside of the unbounded window requests an interactive
-    // dismissal too. Clear the flag once the press reaches the page, so that a
-    // later Escape keyup isn't replayed as a keydown.
-    this.pendingInteractiveDismissal_ = false;
-
     if (!this.unboundedSupported_) {
       return;
     }
@@ -1464,7 +1476,7 @@ export class OmniboxPopupSearchboxElement extends
       this.queryAutocomplete(
           newValue, /*preventInlineAutocomplete=*/ false, /*isOnFocus=*/ false);
     } else {
-      this.clearAutocompleteMatches();
+      this.queryAutocompleteForClearedInput_();
     }
   }
 
@@ -1514,7 +1526,7 @@ export class OmniboxPopupSearchboxElement extends
       this.queryAutocomplete(
           text, /*preventInlineAutocomplete=*/ true, /*isOnFocus=*/ false);
     } else {
-      this.clearAutocompleteMatches();
+      this.queryAutocompleteForClearedInput_();
       this.popupPageHandler_.onInputCleared(this.currentSequenceNum_);
     }
   }
@@ -1525,9 +1537,6 @@ export class OmniboxPopupSearchboxElement extends
     // affects first.
     this.updateStateForKeydown(e);
 
-    if (e.key === 'Escape' && e.isTrusted) {
-      this.escapeKeydownReceived_ = true;
-    }
     this.selectAllOnMouseRelease_ = false;
     this.unelideOnMouseRelease_ = false;
     this.queryZpsOnMouseRelease_ = false;
@@ -1629,15 +1638,14 @@ export class OmniboxPopupSearchboxElement extends
         input.setSelectionRange(caret, caret);
         // Blink doesn't scroll a text field for `setSelectionRange()`, so
         // scroll the caret into view.
-        if (this.multiLineEnabled) {
-          input.scrollTop = toStart ? 0 : input.scrollHeight;
-        } else if (toStart) {
-          input.scrollLeft = 0;
+        if (toStart) {
+          if (this.multiLineEnabled) {
+            input.scrollTop = 0;
+          } else {
+            input.scrollLeft = 0;
+          }
         } else {
-          // An RTL input (e.g. for an Arabic query) scrolls towards its end
-          // with negative offsets, which are clamped like positive ones.
-          const isRtl = getComputedStyle(input).direction === 'rtl';
-          input.scrollLeft = isRtl ? -input.scrollWidth : input.scrollWidth;
+          this.getInputElement().scrollToEnd();
         }
       }
     }
@@ -1665,7 +1673,13 @@ export class OmniboxPopupSearchboxElement extends
 
     this.userInputInProgress_ = true;
     this.hasUserInput_ = !!text.trim();
+    // Update the last input and suppress default match autocompletion so
+    // Escape-ing and arrowing back to match 0 doesn't reapply the cached
+    // default match's stale autocompletion or emphasis onto the new text.
+    this.lastQueriedInput = text;
+    this.suppressDefaultMatchAutocompletion_ = true;
     this.getInputElement().setInput({text, inline: '', moveCursorToEnd: true});
+    this.updateUrlEmphasisFromMatch_();
     this.updateAimButtonCollapse_();
     // Like accepting inline autocompletion (see `onSelectionChanged_()`), this
     // doesn't rerun autocomplete: the matches, and the default match's
@@ -1719,10 +1733,10 @@ export class OmniboxPopupSearchboxElement extends
     // Programmatic selection changes do not automatically scroll the input
     // element. Explicitly adjust scroll position so the trailing caret/pasted
     // text is visible.
-    if (this.multiLineEnabled) {
-      input.scrollTop = input.scrollHeight;
-    } else if (cursorPos === newValue.length) {
-      input.scrollLeft = input.scrollWidth;
+    if (this.multiLineEnabled || cursorPos === newValue.length) {
+      this.getInputElement().scrollToEnd();
+    } else {
+      this.scrollOffsetIntoView_(cursorPos, input.scrollLeft);
     }
 
     const selectionRange = {start: cursorPos, end: cursorPos};
@@ -1733,7 +1747,7 @@ export class OmniboxPopupSearchboxElement extends
       this.queryAutocomplete(
           newValue, /*preventInlineAutocomplete=*/ true, /*isOnFocus=*/ false);
     } else {
-      this.clearAutocompleteMatches();
+      this.queryAutocompleteForClearedInput_();
     }
   }
 
@@ -1771,7 +1785,7 @@ export class OmniboxPopupSearchboxElement extends
             newValue, /*preventInlineAutocomplete=*/ true,
             /*isOnFocus=*/ false);
       } else {
-        this.clearAutocompleteMatches();
+        this.queryAutocompleteForClearedInput_();
       }
     }
   }
@@ -2186,7 +2200,8 @@ export class OmniboxPopupSearchboxElement extends
 
   private updateUrlEmphasisFromMatch_() {
     const match = this.result?.matches?.[this.matchIndex] ?? null;
-    if (match) {
+    if (match &&
+        !(this.matchIndex === 0 && this.suppressDefaultMatchAutocompletion_)) {
       this.$.input.urlEmphasis = match.urlEmphasis;
     } else if (!this.userInputInProgress_) {
       this.$.input.urlEmphasis = this.getSteadyStateUrlEmphasis_();
@@ -2393,7 +2408,7 @@ export class OmniboxPopupSearchboxElement extends
       } else if (
           selStart === inputEl.value.length &&
           selEnd === inputEl.value.length) {
-        inputEl.scrollLeft = inputEl.scrollWidth;
+        this.getInputElement().scrollToEnd();
       } else if (!isFullSelection) {
         this.scrollSelectionStartIntoView_(selStart);
         // Then scroll only as far past the start as the caret (`end`) needs. A
@@ -2432,26 +2447,32 @@ export class OmniboxPopupSearchboxElement extends
     if (visibleWidth <= 0) {
       return;
     }
-    const offsetLeft =
+    const isRtl = window.getComputedStyle(inputEl).direction === 'rtl';
+    // The width of the text before `offset` is only the caret's distance from
+    // the start edge if all of the text is laid out in one direction. RTL text
+    // lays out runs like an English word or a number LTR, so leave its scroll
+    // offset as is.
+    if (isRtl && LTR_RUN_CHARACTER.test(inputEl.value)) {
+      return;
+    }
+    const offsetFromStart =
         this.getTextWidth_(inputEl.value.substring(0, offset), inputEl);
+    const fromScrolled = isRtl ? -fromScrollLeft : fromScrollLeft;
     // Leave room for the 1px caret at `offset`.
-    inputEl.scrollLeft = Math.min(
-        offsetLeft, Math.max(fromScrollLeft, offsetLeft + 1 - visibleWidth));
+    const scrolled = Math.min(
+        offsetFromStart,
+        Math.max(0, fromScrolled, offsetFromStart + 1 - visibleWidth));
+    inputEl.scrollLeft = isRtl ? -scrolled : scrolled;
   }
 
   /**
-   * Returns the width of the single-line input's text area (its content box),
-   * or 0 if the text isn't LTR, since the width of the text before an offset
-   * is only its position in LTR text. Doesn't use `clientWidth`: for text
-   * fields, it already excludes the inline padding while the
-   * InputClientRectWithoutInlinePadding Blink feature is enabled (the
-   * default), but includes it otherwise.
+   * Returns the width of the single-line input's text area (its content box).
+   * Doesn't use `clientWidth`: for text fields, it already excludes the inline
+   * padding while the InputClientRectWithoutInlinePadding Blink feature is
+   * enabled (the default), but includes it otherwise.
    */
   private getVisibleTextWidth_(inputEl: HTMLElement): number {
     const style = window.getComputedStyle(inputEl);
-    if (style.direction !== 'ltr') {
-      return 0;
-    }
     return inputEl.offsetWidth - parseFloat(style.paddingLeft) -
         parseFloat(style.paddingRight) - parseFloat(style.borderLeftWidth) -
         parseFloat(style.borderRightWidth);
@@ -2599,7 +2620,6 @@ export class OmniboxPopupSearchboxElement extends
       return;
     }
     if (!e.cancelable) {
-      this.pendingInteractiveDismissal_ = false;
       // The window closes regardless: `hideUnboundedElement()`, called once
       // the dropdown is already hidden, or the platform (e.g. on window
       // deactivation). `#inputWrapper` goes back into the WebView, which would
@@ -2609,43 +2629,12 @@ export class OmniboxPopupSearchboxElement extends
       }
       return;
     }
-    // An interactive dismissal (Escape, or a pointer press outside of the
-    // window). The searchbox owns the dropdown's visibility, so cancel it:
-    // an outside press still reaches the page and closes the dropdown through
-    // focusout if focus leaves the searchbox, and a consumed Escape keydown is
-    // replayed on keyup, so that Escape first reverts to the default match.
+    // An interactive dismissal (e.g. a pointer press outside of the window).
+    // The searchbox owns the dropdown's visibility, so cancel it: an outside
+    // press still reaches the page and closes the dropdown through focusout if
+    // focus leaves the searchbox. Escape doesn't request a dismissal while the
+    // searchbox handles it: `handleKeyNavigation()` consumes the keydown.
     e.preventDefault();
-    this.pendingInteractiveDismissal_ = true;
-  }
-
-  protected onInputWrapperKeyup_(e: KeyboardEvent) {
-    if (e.key !== 'Escape') {
-      return;
-    }
-    const keydownReceived = this.escapeKeydownReceived_;
-    this.escapeKeydownReceived_ = false;
-    if (!this.pendingInteractiveDismissal_) {
-      return;
-    }
-    this.pendingInteractiveDismissal_ = false;
-    // Don't replay during IME composition: the replayed keydown would bypass
-    // the composition check in `handleKeyNavigation()`.
-    if (keydownReceived || this.isComposing_ || !this.unboundedSupported_ ||
-        !this.$.inputWrapper.matches(':unbounded')) {
-      return;
-    }
-    // Replay the Escape keydown that the unbounded window consumed.
-    this.$.input.inputElement.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Escape',
-      code: 'Escape',
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      shiftKey: e.shiftKey,
-      ctrlKey: e.ctrlKey,
-      altKey: e.altKey,
-      metaKey: e.metaKey,
-    }));
   }
 
   /**
@@ -2751,8 +2740,45 @@ export class OmniboxPopupSearchboxElement extends
     this.updateEditHistoryState_();
   }
 
-  protected onSearchboxInputTextUpdated_(
-      e: CustomEvent<{value: string, isComposing: boolean, event?: Event}>) {
+  protected onSearchboxInputTextUpdated_(e: CustomEvent<{
+    value: string,
+    previousText: string,
+    isComposing: boolean,
+    event?: Event,
+  }>) {
+    let javascriptStripped = false;
+    if (!e.detail.isComposing &&
+        this.shouldStripJavascriptScheme_(e.detail.previousText)) {
+      const stripped = stripJavascriptSchemas(e.detail.value);
+      // Check `stripJavascriptSchemas()` actually did something; it may not
+      // have if e.g. the user clobbered the 'javascript:' prefix itself.
+      if (stripped !== e.detail.value) {
+        // Adjust cursor. Necessary if e.g. the cursor moved to somewhere other
+        // than the end of the input before making the 1st edit after accepting
+        // inline autocompletion.
+        const input = this.getInputElement().inputElement;
+        const removed = e.detail.value.length - stripped.length;
+        const start = Math.max(0, (input.selectionStart ?? 0) - removed);
+        const end = Math.max(0, (input.selectionEnd ?? 0) - removed);
+
+        this.getInputElement().setInput({
+          text: stripped,
+          inline: '',
+          isDeletingInput: this.getInputElement().isDeletingInput(),
+        });
+        this.getInputElement().setSelectionRange(start, end);
+        e.detail.value = stripped;
+
+        // Record the edit and the strip together, so undo goes back to the text
+        // before accepting. `updateTextfieldModel_()` can't record it; it
+        // infers the edit from the old and new text lengths.
+        this.textfieldModel_.replaceAllText(stripped, end);
+        this.lastInputSelection_ = this.textfieldModel_.selection;
+        this.updateEditHistoryState_();
+        javascriptStripped = true;
+      }
+    }
+
     const wasUserInputInProgress = this.userInputInProgress_;
     this.selectAllOnMouseRelease_ = false;
     this.queryZpsOnMouseRelease_ = false;
@@ -2761,7 +2787,7 @@ export class OmniboxPopupSearchboxElement extends
     this.hasDirectUserDomInput_ = true;
 
     // The end of a composition is recorded by `recordComposition_()`.
-    if (!(e.detail.event instanceof CompositionEvent)) {
+    if (!(e.detail.event instanceof CompositionEvent) && !javascriptStripped) {
       this.updateTextfieldModel_(e.detail.value, e.detail.isComposing);
     }
     this.lastInputText_ = e.detail.value;
@@ -2778,7 +2804,7 @@ export class OmniboxPopupSearchboxElement extends
         // and pressing Backspace) shows zero-prefix suggestions instead of
         // closing the dropdown, like
         // `OmniboxEditModel::StartZeroSuggestRequest()` does for the Views
-        // omnibox. Clearing the user's own text still closes it.
+        // omnibox.
         const isQueryPending = this.activeQueryId !== -1 && !this.result;
         if (this.dropdownIsVisible || isQueryPending) {
           // Like the Views omnibox, keep the visible (or pending) zero-prefix
@@ -2790,7 +2816,7 @@ export class OmniboxPopupSearchboxElement extends
               '', /*preventInlineAutocomplete=*/ false, /*isOnFocus=*/ true);
         }
       } else {
-        this.clearAutocompleteMatches();
+        this.queryAutocompleteForClearedInput_();
       }
       this.popupPageHandler_.onInputCleared(this.currentSequenceNum_);
     } else if (this.hasReceivedInitialInputState_) {
@@ -2801,8 +2827,6 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   override onInputWrapperFocusout(e: FocusEvent) {
-    this.pendingInteractiveDismissal_ = false;
-    this.escapeKeydownReceived_ = false;
     // When focus leaves the WebUI DOM (e.g. to native window or during ESC key
     // handling on Linux), `relatedTarget` is null. Focus loss to external
     // targets is managed by C++ (OmniboxPopupFullPresenter) via
@@ -2895,9 +2919,17 @@ export class OmniboxPopupSearchboxElement extends
       const inputEl = this.getInputElement();
       inputEl.setInput({text: result.text, inline: '', isDeletingInput: false});
       inputEl.setSelectionRange(result.selection.start, result.selection.end);
+      if (this.multiLineEnabled ||
+          (result.selection.start === result.text.length &&
+           result.selection.end === result.text.length)) {
+        inputEl.scrollToEnd();
+      } else if (result.selection.start === result.selection.end) {
+        this.scrollOffsetIntoView_(
+            result.selection.end, inputEl.inputElement.scrollLeft);
+      }
 
       if (this.isInputCleared_(result.text)) {
-        this.clearAutocompleteMatches();
+        this.queryAutocompleteForClearedInput_();
         this.popupPageHandler_.onInputCleared(this.currentSequenceNum_);
       } else {
         this.queryAutocomplete(
@@ -2917,16 +2949,44 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   /**
-   * Returns true if any popup element or match row is currently selected,
-   * bridging the legacy DOM focus model and the Virtual Focus model (gated by
-   * `virtualFocusEnabled`). When legacy focus is eventually
-   * deprecated and removed along with `selectedMatchIndex`, this can be
-   * simplified to just `!selectionsEqual(this.selection, kDefaultSelection)`.
+   * Returns true if any popup element or match row is currently selected.
    */
   private get hasSelection_(): boolean {
-    return this.virtualFocusEnabled ?
-        !selectionsEqual(this.selection, kDefaultSelection) :
-        this.selectedMatchIndex !== -1;
+    return !selectionsEqual(this.selection, kDefaultSelection);
+  }
+
+  /**
+   * Returns whether to strip a "javascript:" scheme from the input text when
+   * it's edited. Sometimes, the omnibox auto-populates 'javascript:'; e.g. by
+   * accepting inline autocompletion or arrowing to a search suggestion.
+   * Executing javascript code unintentionally is unsafe, so catch these cases.
+   */
+  private shouldStripJavascriptScheme_(prev: string): boolean {
+    // If, e.g.:
+    // 1. The user typed 'jav',
+    // 2. Then right arrowed to accept inline autocompletion or down arrowed to
+    //    another suggestion like "javascript:alert('hi')",
+    // 3. Then typed ';'.
+    // Then:
+    // - `typed` will hold 'jav'; that's what the user actually typed.
+    // - `prev` will hold "javascript:alert('hi')"; that's what the user last
+    //   saw in the input before their current edit.
+    const typed = this.lastQueriedInput;
+
+    // Return false if there was no auto-populated 'javascript:'.
+    const hasJavascriptScheme = (text: string) =>
+        stripJavascriptSchemas(text) !== text;
+    if (typed === null || !hasJavascriptScheme(prev) ||
+        hasJavascriptScheme(typed)) {
+      return false;
+    }
+
+    // Check if the auto-populated 'javascript:' is allowed; i.e. if it's from
+    // the actual URL, not from a search query or page title.
+    const match = this.selectedMatch;
+    return !(
+        match && prev === match.fillIntoEdit &&
+        match.destinationUrl.startsWith('javascript:'));
   }
 
   override async handleKeyNavigation(e: KeyboardEvent) {
@@ -2985,17 +3045,6 @@ export class OmniboxPopupSearchboxElement extends
       const isInputFocused = this.$.input === this.shadowRoot?.activeElement;
 
       if (this.dropdownIsVisible) {
-        if (!this.virtualFocusEnabled) {
-          if (!isShift &&
-              this.keywordModeManager.acceptTab(
-                  this.selectedMatch, this.matchIndex)) {
-            e.preventDefault();
-            return;
-          }
-          if (this.acceptInlineAutocomplete(e)) {
-            return;
-          }
-        }
         await super.handleKeyNavigation(e);
         return;
       }
@@ -3043,7 +3092,6 @@ export class OmniboxPopupSearchboxElement extends
   }
 
   private handleEscapeKey_() {
-    const dropdown = this.getDropdownElement();
     const inputEl = this.getInputElement();
 
     // Stage 1 (`kRevertTemporaryText`): If temporary text is active (a match
@@ -3052,12 +3100,6 @@ export class OmniboxPopupSearchboxElement extends
     // initial line: the default match, or no match if there is none (e.g.
     // zero-prefix suggestions). Dropdown stays open and focus stays in
     // Omnibox.
-    const currentSelection: OmniboxPopupSelection =
-        this.virtualFocusEnabled ? this.selection : {
-          line: this.selectedMatchIndex,
-          state: dropdown?.selection?.state ?? SelectionLineState.kNormal,
-          actionIndex: dropdown?.selection?.actionIndex ?? 0,
-        };
     // The initial line is the default match if there is one, else none (e.g.
     // zero-prefix suggestions), like
     // `OmniboxEditModel::IsPopupSelectionOnInitialLine()`.
@@ -3068,36 +3110,28 @@ export class OmniboxPopupSearchboxElement extends
         kDefaultSelection;
     // Any selection other than `initialSelection` (another match, or a
     // highlighted button/action) unwinds in Stage 1.
-    const hasTemporaryText =
-        !selectionsEqual(currentSelection, initialSelection);
+    const hasTemporaryText = !selectionsEqual(this.selection, initialSelection);
     if (this.dropdownIsVisible && hasTemporaryText) {
-      if (hasDefaultMatch) {
-        dropdown.selectFirst();
-      } else {
-        dropdown.unselect();
-      }
-      this.selectedMatchIndex = initialSelection.line;
-      if (this.virtualFocusEnabled) {
-        this.setSelection(initialSelection);
-      }
+      this.setSelection(initialSelection);
       // Revert the edit model the same way.
       this.popupPageHandler_.revertTemporaryText(this.currentSequenceNum_);
       const defaultMatch =
           hasDefaultMatch ? (this.result?.matches?.[0] ?? null) : null;
       const typedText = this.lastQueriedInput ?? '';
-      const inlineText = defaultMatch ? defaultMatch.inlineAutocompletion : '';
+      const applyAutocompletion =
+          defaultMatch && !this.suppressDefaultMatchAutocompletion_;
+      const inlineText =
+          applyAutocompletion ? defaultMatch.inlineAutocompletion : '';
       this.fullUrlShown_ = false;
       inputEl.setInput({
         text: typedText,
         inline: inlineText,
-        additionalText: defaultMatch ? defaultMatch.additionalText : '',
+        additionalText: applyAutocompletion ? defaultMatch.additionalText : '',
         moveCursorToEnd: inlineText.length === 0,
       });
-      if (this.virtualFocusEnabled) {
-        // Narrate the restored selection rather than the restored input text.
-        inputEl.setSelectionA11yLabel(
-            this.getSelectionA11yLabel(defaultMatch, initialSelection));
-      }
+      // Narrate the restored selection rather than the restored input text.
+      inputEl.setSelectionA11yLabel(
+          this.getSelectionA11yLabel(defaultMatch, initialSelection));
       this.updateUrlEmphasisFromMatch_();
       this.popupPageHandler_.logEscapeAction(
           OmniboxEscapeAction.kRevertTemporaryText);
@@ -3125,6 +3159,9 @@ export class OmniboxPopupSearchboxElement extends
       const restoredText = this.permanentDisplayText_;
       this.fullUrlShown_ = false;
       this.keywordModeManager.exit();
+      // Return accessibility focus from any offscreen selection label back to
+      // the input so screen readers narrate the restored URL.
+      inputEl.setSelectionA11yLabel('');
       inputEl.setInput({
         text: restoredText,
         inline: '',

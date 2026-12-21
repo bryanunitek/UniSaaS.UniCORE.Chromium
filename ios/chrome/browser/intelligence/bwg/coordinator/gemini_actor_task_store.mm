@@ -5,12 +5,15 @@
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_actor_task_store.h"
 
 #import <optional>
+#import <utility>
+#import <vector>
 
 #import "base/check.h"
 #import "base/check_op.h"
 #import "base/ios/block_types.h"
 #import "base/ios/crb_protocol_observers.h"
 #import "base/memory/raw_ptr.h"
+#import "base/memory/weak_ptr.h"
 #import "base/not_fatal_until.h"
 #import "base/notreached.h"
 #import "base/types/expected.h"
@@ -47,7 +50,55 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
   }
 }
 
+// Returns whether `state` represents an actively running task (not waiting on
+// the user, paused, or terminal).
+bool IsActuationActive(actor::ActorTaskState state) {
+  switch (state) {
+    case actor::ActorTaskState::kInit:
+    case actor::ActorTaskState::kActing:
+    case actor::ActorTaskState::kReflecting:
+      return true;
+    case actor::ActorTaskState::kWaitingOnUser:
+    case actor::ActorTaskState::kPausedByActor:
+    case actor::ActorTaskState::kPausedByUser:
+    case actor::ActorTaskState::kCancelled:
+    case actor::ActorTaskState::kFinished:
+    case actor::ActorTaskState::kFailed:
+      return false;
+  }
+}
+
+// Returns whether `item` duplicates the trailing `last_item` and should be
+// skipped when appended.
+bool IsDuplicateOfLastItem(ActuationWorklogItem* item,
+                           ActuationWorklogItem* last_item) {
+  if (!last_item) {
+    return false;
+  }
+  const ActuationWorklogItemStyle style = item.style;
+  if (style != last_item.style) {
+    return false;
+  }
+  switch (style) {
+    case ActuationWorklogItemStyle::kSimple:
+      return [last_item.title isEqualToString:item.title];
+    case ActuationWorklogItemStyle::kLabeledFreeform:
+      // Avoids duplicating a prompt shown again after resuming from outside
+      // the worklog; resuming from the paused intervention or its minimized
+      // header button appends "Task continues" first, so the prompt is then
+      // appended again.
+      return [last_item.subtitle isEqualToString:item.subtitle];
+    case ActuationWorklogItemStyle::kLabeled:
+    case ActuationWorklogItemStyle::kCard:
+    case ActuationWorklogItemStyle::kFreeform:
+      return false;
+  }
+}
+
 }  // namespace
+
+@interface GeminiActorTaskStore () <GeminiInterventionDelegate>
+@end
 
 @implementation GeminiActorTaskStore {
   // Null once disconnected or if the task couldn't be observed.
@@ -58,8 +109,7 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
   NSString* _taskTitle;
   // Current state of the task.
   actor::ActorTaskState _taskState;
-  // Entries of the worklog, in display order. Shared with the pending
-  // intervention, which may add entries to it.
+  // Entries of the worklog, in display order, solely owned by the store.
   NSMutableArray<ActuationWorklogEntry*>* _entries;
   // Latest appended task update, shown as the current step in the header.
   NSString* _latestTaskUpdate;
@@ -124,11 +174,14 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 
 #pragma mark - ActorTaskUpdatesObserver
 
-- (void)didRegisterAsObserverForTaskID:(actor::ActorTaskId)taskID
-                             taskTitle:(NSString*)taskTitle
-                            taskUpdate:(NSString*)taskUpdate
-                          currentState:(actor::ActorTaskState)state
-                             webStates:(NSArray<NSNumber*>*)webStatesIDs {
+- (void)
+    didRegisterAsObserverForTaskID:(actor::ActorTaskId)taskID
+                         taskTitle:(NSString*)taskTitle
+                        taskUpdate:(NSString*)taskUpdate
+                      currentState:(actor::ActorTaskState)state
+                         webStates:
+                             (const std::vector<base::WeakPtr<web::WebState>>&)
+                                 webStates {
   _taskTitle = [taskTitle copy];
   _taskState = state;
 
@@ -160,7 +213,7 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 - (void)actorTaskWithID:(actor::ActorTaskId)taskID
         willExecuteTool:(actor::ToolType)toolType
              taskUpdate:(NSString*)taskUpdate
-             onWebState:(web::WebStateID)webStateID {
+             onWebState:(const base::WeakPtr<web::WebState>&)webState {
   if ([self appendTaskUpdate:taskUpdate toolType:toolType]) {
     [self publishState];
   }
@@ -193,17 +246,12 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 }
 
 - (void)actorTask:(actor::ActorTaskId)taskID
-    requestUserInterventionWithTitle:(NSString*)title
-                            subtitle:(NSString*)subtitle
-                          buttonText:(NSString*)buttonText
-                            callback:(ActorConfirmationCallback)callback {
-  CHECK(callback);
-  [self startIntervention:[GeminiIntervention cardWithTitle:title
-                                                   subtitle:subtitle
-                                                 buttonText:buttonText
-                                                 completion:^{
-                                                   callback(base::ok());
-                                                 }]];
+    requestConfirmationWithMessage:(NSString*)message
+                 suggestedResponse:(NSString*)suggestedResponse
+                          callback:(ActorConfirmationCallback)callback {
+  [self requestAnswerWithMessage:message
+                     placeholder:suggestedResponse
+                        callback:callback];
 }
 
 - (void)actorTask:(actor::ActorTaskId)taskID
@@ -219,25 +267,26 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 - (void)actorTask:(actor::ActorTaskId)taskID
     requestClarificationWithMessage:(NSString*)message
                            callback:(ActorClarificationCallback)callback {
-  CHECK(callback);
-  CHECK(!_pendingIntervention, base::NotFatalUntil::M165);
-  [self appendHelpNeededMessage:message];
-  [self startIntervention:[GeminiIntervention
-                              clarificationWithCallback:callback]];
+  [self requestAnswerWithMessage:message placeholder:nil callback:callback];
 }
 
 - (void)actorTask:(actor::ActorTaskId)taskID
-    requestUserTakeoverWithMessage:(NSString*)message
-                     startCallback:(ProceduralBlock)startCallback
-                completionCallback:(ActorTakeoverCallback)completionCallback {
-  CHECK(startCallback);
+    requestUserTakeoverWithPrompt:(std::optional<actor::TakeoverPrompt>)prompt
+               completionCallback:(ActorTakeoverCallback)completionCallback {
   CHECK(completionCallback);
-  CHECK_GT(message.length, 0u);
   CHECK(!_pendingIntervention, base::NotFatalUntil::M165);
-  [self appendHelpNeededMessage:message];
+  if (prompt) {
+    // Tells the delegate once the user accepted to take over.
+    __weak __typeof(self) weakSelf = self;
+    ProceduralBlock startCallback = prompt->start_callback();
+    prompt = actor::TakeoverPrompt(prompt->message(), ^{
+      startCallback();
+      [weakSelf didStartUserTakeover];
+    });
+  }
   [self startIntervention:[GeminiIntervention
-                              takeoverWithStartCallback:startCallback
-                                     completionCallback:completionCallback]];
+                              takeoverWithPrompt:std::move(prompt)
+                              completionCallback:completionCallback]];
 }
 
 #pragma mark - ActorTaskActionHandler
@@ -283,6 +332,54 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
   _actorService->PauseTask(_taskID);
 }
 
+#pragma mark - GeminiInterventionDelegate
+
+- (ActuationWorklogEntry*)intervention:(GeminiIntervention*)intervention
+                   appendEntryWithItem:(ActuationWorklogItem*)item {
+  CHECK(intervention);
+  CHECK(item);
+  if (intervention != _pendingIntervention) {
+    return nil;
+  }
+  return [self appendItem:item toolType:std::nullopt];
+}
+
+- (void)intervention:(GeminiIntervention*)intervention
+         removeEntry:(ActuationWorklogEntry*)entry {
+  CHECK(intervention);
+  CHECK(entry);
+  if (intervention != _pendingIntervention) {
+    return;
+  }
+  [_entries removeObjectIdenticalTo:entry];
+}
+
+- (ActuationWorklogEntry*)intervention:(GeminiIntervention*)intervention
+                          replaceEntry:(ActuationWorklogEntry*)entry
+                              withItem:(ActuationWorklogItem*)item {
+  CHECK(intervention);
+  CHECK(entry);
+  CHECK(item);
+  if (intervention != _pendingIntervention) {
+    return nil;
+  }
+  if (_entries.lastObject != entry) {
+    return nil;
+  }
+  ActuationWorklogEntry* newEntry =
+      [[ActuationWorklogEntry alloc] initWithItem:item chip:nil];
+  _entries[_entries.count - 1] = newEntry;
+  return newEntry;
+}
+
+- (void)interventionDidChange:(GeminiIntervention*)intervention {
+  CHECK(intervention);
+  if (intervention != _pendingIntervention) {
+    return;
+  }
+  [self publishState];
+}
+
 #pragma mark - Private
 
 // Resumes the task paused by the user.
@@ -299,41 +396,46 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
                 toolType:(std::optional<actor::ToolType>)toolType {
   // TODO(crbug.com/555839522): Support updating the tool chip even when the
   // `taskUpdate` is empty or deduplicated.
-  ActuationWorklogItem* lastItem = _entries.lastObject.item;
   if (taskUpdate.length == 0 ||
-      (lastItem && lastItem.style == ActuationWorklogItemStyle::kSimple &&
-       [lastItem.title isEqualToString:taskUpdate])) {
+      ![self appendItem:[ActuationWorklogItem simpleItemWithTitle:taskUpdate]
+               toolType:toolType]) {
     return NO;
   }
   _latestTaskUpdate = [taskUpdate copy];
-  [self appendItem:[ActuationWorklogItem simpleItemWithTitle:taskUpdate]
-          toolType:toolType];
   return YES;
 }
 
-// Appends an entry for `item` with the chip of `toolType`.
-- (void)appendItem:(ActuationWorklogItem*)item
-          toolType:(std::optional<actor::ToolType>)toolType {
-  [_entries
-      addObject:[[ActuationWorklogEntry alloc]
-                    initWithItem:item
-                            chip:ActuationWorklogChipForToolType(toolType)]];
+// Appends an entry for `item` with the chip of `toolType` unless it duplicates
+// the trailing entry per `IsDuplicateOfLastItem`. Returns the newly appended
+// entry, or `nil` if deduplicated.
+- (ActuationWorklogEntry*)appendItem:(ActuationWorklogItem*)item
+                            toolType:(std::optional<actor::ToolType>)toolType {
+  if (IsDuplicateOfLastItem(item, _entries.lastObject.item)) {
+    return nil;
+  }
+  ActuationWorklogEntry* entry = [[ActuationWorklogEntry alloc]
+      initWithItem:item
+              chip:ActuationWorklogChipForToolType(toolType)];
+  [_entries addObject:entry];
+  return entry;
 }
 
-// Appends a labeled freeform help-needed item for `message` unless it repeats
-// the last entry, e.g. when a prompt is shown again after a pause.
-- (void)appendHelpNeededMessage:(NSString*)message {
-  ActuationWorklogItem* lastItem = _entries.lastObject.item;
-  if (lastItem &&
-      lastItem.style == ActuationWorklogItemStyle::kLabeledFreeform &&
-      [lastItem.subtitle isEqualToString:message]) {
-    return;
-  }
-  [self appendItem:ActuationWorklogItemForClarification(
-                       l10n_util::GetNSString(
-                           IDS_IOS_GEMINI_ACTUATION_CLARIFICATION_TITLE),
-                       message)
-          toolType:std::nullopt];
+// Starts an answer intervention asking `message` with an optional input
+// `placeholder`.
+- (void)requestAnswerWithMessage:(NSString*)message
+                     placeholder:(NSString*)placeholder
+                        callback:(GeminiInterventionAnswerCallback)callback {
+  CHECK_GT(message.length, 0u);
+  CHECK(callback);
+  CHECK(!_pendingIntervention, base::NotFatalUntil::M165);
+  [self startIntervention:[GeminiIntervention answerWithMessage:message
+                                                    placeholder:placeholder
+                                                       callback:callback]];
+}
+
+// Tells the delegate that the user took over the task.
+- (void)didStartUserTakeover {
+  [self.delegate actorTaskStoreDidStartUserTakeover:self];
 }
 
 // Builds the state from the fields and sends it to the observers. Called once
@@ -341,9 +443,11 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 - (void)publishState {
   GeminiIntervention* intervention = _pendingIntervention;
   _state = [[ActuationWorklogState alloc]
-      initWithActuationActive:!actor::IsTerminalState(_taskState)
+      initWithActuationActive:IsActuationActive(_taskState)
+                     terminal:actor::IsTerminalState(_taskState)
                 headerContent:ActuationHeaderContentVariantsForTask(
-                                  _taskTitle, _taskState, _latestTaskUpdate)
+                                  _taskTitle, _taskState, _latestTaskUpdate,
+                                  intervention.headerAction)
                       entries:_entries
                  intervention:intervention.data
                   suggestions:intervention.suggestions
@@ -365,13 +469,10 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 // Stops any pending intervention and starts `intervention`, publishing its
 // later changes, but not its start.
 - (void)setPendingIntervention:(GeminiIntervention*)intervention {
+  CHECK(intervention);
   [self stopPendingIntervention];
   _pendingIntervention = intervention;
-  [intervention startWithEntries:_entries];
-  __weak __typeof(self) weakSelf = self;
-  intervention.changeHandler = ^{
-    [weakSelf publishState];
-  };
+  [intervention startWithDelegate:self];
 }
 
 // Drops the pending intervention if it is resolved, i.e. if `completion` is
@@ -387,14 +488,15 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
 }
 
 // Stops and drops the pending intervention, if any, without running its
-// completion.
+// completion. Keeps `_pendingIntervention` set during `stop` so it can remove
+// its unanswered pending entry before clearing the reference.
 - (void)stopPendingIntervention {
   [_pendingIntervention stop];
   _pendingIntervention = nil;
 }
 
-// Shows the card resuming the task if it is paused by the user. Doesn't
-// publish, as callers publish once for the whole update.
+// Shows the buttons resuming or ending the task if it is paused by the user.
+// Doesn't publish, as callers publish once for the whole update.
 - (void)showTaskPausedInterventionIfNeeded {
   if (_taskState != actor::ActorTaskState::kPausedByUser) {
     return;
@@ -403,9 +505,14 @@ ActuationWorklogItem* TaskEndItemForState(actor::ActorTaskState state) {
   ProceduralBlock resumeHandler = ^{
     [weakSelf resumeTask];
   };
-  [self setPendingIntervention:[GeminiIntervention
-                                   taskPausedCardWithTaskTitle:_taskTitle
-                                                 resumeHandler:resumeHandler]];
+  // Ending the task matches the close button.
+  ProceduralBlock endHandler = ^{
+    [weakSelf stopTask];
+  };
+  [self setPendingIntervention:
+            [GeminiIntervention
+                taskPausedInterventionWithResumeHandler:resumeHandler
+                                             endHandler:endHandler]];
 }
 
 @end

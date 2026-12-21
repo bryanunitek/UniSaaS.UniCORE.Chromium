@@ -9,8 +9,7 @@ GuideName* const kContentAreaGuide = @"ContentAreaGuide";
 GuideName* const kPrimaryToolbarGuide = @"kPrimaryToolbarGuide";
 GuideName* const kSecondaryToolbarGuide = @"kSecondaryToolbarGuide";
 GuideName* const kTopOmniboxGuide = @"kTopOmniboxGuide";
-GuideName* const kOmniboxLeadingImageGuide = @"kOmniboxLeadingImageGuide";
-GuideName* const kOmniboxTextFieldGuide = @"kOmniboxTextFieldGuide";
+GuideName* const kLocationBarSteadyViewGuide = @"kLocationBarSteadyViewGuide";
 GuideName* const kBackButtonGuide = @"kBackButtonGuide";
 GuideName* const kForwardButtonGuide = @"kForwardButtonGuide";
 GuideName* const kTabSwitcherGuide = @"kTabSwitcherGuide";
@@ -27,14 +26,11 @@ GuideName* const kTabGridPageControlTabGroupsGuide =
 GuideName* const kAutofillFirstSuggestionGuide =
     @"kAutofillFirstSuggestionGuide";
 GuideName* const kLensKeyboardButtonGuide = @"kLensKeyboardButtonGuide";
-GuideName* const kMagicStackGuide = @"kMagicStackGuide";
 GuideName* const kContextualPanelLargeEntrypointGuide =
     @"kContextualPanelLargeEntrypointGuide";
 GuideName* const kNTPAIMButtonGuide = @"kNTPAIMButtonGuide";
 GuideName* const kFakeboxLensIconGuide = @"kFakeboxLensIconGuide";
 GuideName* const kLensOverlayEntrypointGuide = @"kLensOverlayEntrypointGuide";
-GuideName* const kPageActionMenuEntrypointGuide =
-    @"kPageActionMenuEntrypointGuide";
 GuideName* const kReaderModeOptionsEntrypointGuide =
     @"kReaderModeOptionsEntrypointGuide";
 GuideName* const kNTPIdentityDiscButtonGuide = @"kNTPIdentityDiscButtonGuide";

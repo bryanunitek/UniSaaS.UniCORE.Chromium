@@ -5,6 +5,9 @@
 #include "chrome/browser/ntp_customization/ntp_android_custom_background_service.h"
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/files/scoped_temp_dir.h"
 #include "base/json/values_util.h"
@@ -12,9 +15,11 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
+#include "chrome/browser/ntp_customization/android_theme_color_payload_utils.h"
 #include "chrome/browser/ntp_customization/ntp_android_background_service_factory.h"
 #include "chrome/browser/ntp_customization/ntp_synced_theme_bridge.h"
 #include "chrome/browser/ntp_customization/ntp_theme_collection_bridge.h"
+#include "chrome/browser/themes/android/theme_utils_android.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/application_locale_storage/application_locale_storage.h"
@@ -35,6 +40,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/mojom/themes.mojom-shared.h"
 #include "url/gurl.h"
 
 namespace {
@@ -62,6 +68,7 @@ constexpr int kOtherColorId = 2;
 // Any non-zero value marks a synced Chrome color or background as refreshed
 // daily.
 constexpr int64_t kTestDailyRefreshTimestamp = 1234;
+constexpr SkColor kTestCustomColor = SkColorSetRGB(0x12, 0x34, 0x56);
 
 class MockThemeCollectionBridge : public NtpThemeCollectionBridge {
  public:
@@ -76,6 +83,10 @@ class MockSyncedThemeBridge : public NtpSyncedThemeBridge {
   ~MockSyncedThemeBridge() override = default;
   MOCK_METHOD(void, OnThemeCollectionUpdated, (bool), (override));
   MOCK_METHOD(void, OnChromeColorSynced, (int, bool), (override));
+  MOCK_METHOD(void,
+              OnCustomColorSynced,
+              (const AndroidCustomThemeColors&),
+              (override));
   MOCK_METHOD(void, OnDefaultThemeSynced, (), (override));
   MOCK_METHOD(void, OnThemeSyncReady, (), (override));
 };
@@ -177,6 +188,25 @@ class NtpAndroidCustomBackgroundServiceTest : public testing::Test {
     return specifics;
   }
 
+  // Creates the specifics of a theme that only has the custom color
+  // `kTestCustomColor`.
+  sync_pb::ThemeAndroidSpecifics CreateCustomColorSpecifics(
+      sync_pb::UserColorTheme::BrowserColorVariant variant =
+          sync_pb::UserColorTheme::TONAL_SPOT) {
+    sync_pb::ThemeAndroidSpecifics specifics;
+    specifics.mutable_user_color_theme()->set_color(kTestCustomColor);
+    specifics.mutable_user_color_theme()->set_browser_color_variant(variant);
+    return specifics;
+  }
+
+  // Returns the custom color stored in preferences, if any.
+  std::optional<sync_pb::UserColorTheme> GetStoredCustomColor() {
+    std::optional<std::string_view> color_payload =
+        GetChromeColorDict().FindStr(kNtpAndroidColorPayloadKey);
+    return color_payload ? ntp_customization::DecodeColorPayload(*color_payload)
+                         : std::nullopt;
+  }
+
   std::unique_ptr<NtpAndroidCustomBackgroundService>
   CreateServiceWithThemeSyncEnabled() {
     scoped_feature_list_.Reset();
@@ -237,7 +267,8 @@ class NtpAndroidCustomBackgroundServiceTest : public testing::Test {
         prefs::kNtpAndroidCustomBackgroundDict);
   }
 
-  // Returns the preference dictionary describing the current Chrome color.
+  // Returns the preference dictionary describing the current Chrome color or
+  // custom color.
   const base::DictValue& GetChromeColorDict() {
     return profile_->GetPrefs()->GetDict(prefs::kNtpAndroidChromeColorDict);
   }
@@ -963,6 +994,40 @@ TEST_F(NtpAndroidCustomBackgroundServiceTest,
 }
 
 TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       GetStoredContinuousThemeAndNotify_CustomColor) {
+  std::unique_ptr<NtpAndroidCustomBackgroundService> service =
+      CreateServiceWithThemeSyncEnabled();
+  service->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::NEUTRAL));
+  ASSERT_TRUE(GetStoredCustomColor().has_value());
+
+  testing::StrictMock<MockSyncedThemeBridge>* mock_synced_bridge =
+      InstallStrictMockSyncedBridge(service.get());
+  EXPECT_CALL(*mock_synced_bridge,
+              OnCustomColorSynced(GenerateAndroidCustomThemeColors(
+                  kTestCustomColor, ui::mojom::BrowserColorVariant::kNeutral)));
+
+  service->GetStoredContinuousThemeAndNotify();
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    GetStoredContinuousThemeAndNotify_UndecodableCustomColor_IsDefaultTheme) {
+  std::unique_ptr<NtpAndroidCustomBackgroundService> service =
+      CreateServiceWithThemeSyncEnabled();
+  base::DictValue color_dict;
+  color_dict.Set(kNtpAndroidColorPayloadKey, "not a payload");
+  profile_->GetPrefs()->SetDict(prefs::kNtpAndroidChromeColorDict,
+                                std::move(color_dict));
+
+  testing::StrictMock<MockSyncedThemeBridge>* mock_synced_bridge =
+      InstallStrictMockSyncedBridge(service.get());
+  EXPECT_CALL(*mock_synced_bridge, OnDefaultThemeSynced());
+
+  service->GetStoredContinuousThemeAndNotify();
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
        GetStoredContinuousThemeAndNotify_FeatureDisabled_DoesNotNotify) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitAndDisableFeature(syncer::kNewTabPageCustomizationThemeSync);
@@ -1441,6 +1506,81 @@ TEST_F(NtpAndroidCustomBackgroundServiceTest,
 }
 
 TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColorWithoutColor_ResetsToDefault) {
+  sync_pb::ThemeAndroidSpecifics specifics;
+  specifics.mutable_user_color_theme()->set_browser_color_variant(
+      sync_pb::UserColorTheme::TONAL_SPOT);
+  AssertSyncResetsToDefault(specifics);
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    OnThemeChangedFromSync_InvalidChromeColorWithCustomColor_FallsBackToCustomColor) {
+  sync_pb::ThemeAndroidSpecifics specifics = CreateChromeColorSpecifics(
+      /*color_id=*/0, /*daily_refresh_enabled=*/true);
+  specifics.mutable_user_color_theme()->set_color(kTestCustomColor);
+  specifics.mutable_user_color_theme()->set_browser_color_variant(
+      sync_pb::UserColorTheme::NEUTRAL);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  std::optional<sync_pb::UserColorTheme> stored_color = GetStoredCustomColor();
+  ASSERT_TRUE(stored_color.has_value());
+  EXPECT_EQ(stored_color->color(), kTestCustomColor);
+  EXPECT_EQ(stored_color->browser_color_variant(),
+            sync_pb::UserColorTheme::NEUTRAL);
+  EXPECT_FALSE(GetChromeColorDict().contains(kNtpAndroidThemeColorIdKey));
+
+  // Replaying the same fallback specifics after selecting a local image must be
+  // treated as already applied.
+  service_->SelectLocalBackgroundImage(base::FilePath());
+  service_->OnThemeChangedFromSync(specifics);
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_ChromeColorWithCustomColor_AppliesChromeColor) {
+  testing::StrictMock<MockSyncedThemeBridge>* mock_synced_bridge =
+      InstallStrictMockSyncedBridge(service_.get());
+  EXPECT_CALL(
+      *mock_synced_bridge,
+      OnChromeColorSynced(kTestColorId, /*daily_refresh_enabled=*/false));
+
+  sync_pb::ThemeAndroidSpecifics specifics =
+      CreateChromeColorSpecifics(kTestColorId);
+  specifics.mutable_user_color_theme()->set_color(kTestCustomColor);
+  specifics.mutable_user_color_theme()->set_browser_color_variant(
+      sync_pb::UserColorTheme::TONAL_SPOT);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_EQ(GetChromeColorDict().FindInt(kNtpAndroidThemeColorIdKey),
+            kTestColorId);
+  EXPECT_FALSE(GetChromeColorDict().contains(kNtpAndroidColorPayloadKey));
+  service_->SetSyncedThemeBridgeForTesting(nullptr);
+}
+
+TEST_F(
+    NtpAndroidCustomBackgroundServiceTest,
+    OnThemeChangedFromSync_NtpBackgroundWithCustomColor_AppliesThemeCollection) {
+  testing::StrictMock<MockSyncedThemeBridge>* mock_synced_bridge =
+      InstallStrictMockSyncedBridge(service_.get());
+  EXPECT_CALL(*mock_synced_bridge, OnThemeCollectionUpdated(/*is_sync=*/true));
+
+  sync_pb::ThemeAndroidSpecifics specifics = CreateTestThemeSpecifics();
+  specifics.mutable_user_color_theme()->set_color(kTestCustomColor);
+  specifics.mutable_user_color_theme()->set_browser_color_variant(
+      sync_pb::UserColorTheme::TONAL_SPOT);
+
+  service_->OnThemeChangedFromSync(specifics);
+
+  EXPECT_TRUE(service_->GetCustomBackground().has_value());
+  EXPECT_TRUE(GetChromeColorDict().empty());
+  service_->SetSyncedThemeBridgeForTesting(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
        OnThemeChangedFromSync_ResetsLocalToDevicePref) {
   service_->SelectLocalBackgroundImage(base::FilePath());
   EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
@@ -1450,6 +1590,124 @@ TEST_F(NtpAndroidCustomBackgroundServiceTest,
 
   EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
       prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColor_ReplacesThemeCollection) {
+  SelectThemeCollectionImage(/*is_daily_refresh=*/false);
+  ASSERT_TRUE(service_->GetCustomBackground().has_value());
+
+  service_->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::NEUTRAL));
+
+  std::optional<sync_pb::UserColorTheme> stored_color = GetStoredCustomColor();
+  ASSERT_TRUE(stored_color.has_value());
+  EXPECT_EQ(stored_color->color(), kTestCustomColor);
+  EXPECT_EQ(stored_color->browser_color_variant(),
+            sync_pb::UserColorTheme::NEUTRAL);
+  EXPECT_FALSE(service_->GetCustomBackground().has_value());
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColor_NotifiesSyncedBridgeOnce) {
+  testing::StrictMock<MockSyncedThemeBridge>* mock_synced_bridge =
+      InstallStrictMockSyncedBridge(service_.get());
+  EXPECT_CALL(*mock_synced_bridge,
+              OnCustomColorSynced(GenerateAndroidCustomThemeColors(
+                  kTestCustomColor, ui::mojom::BrowserColorVariant::kNeutral)));
+
+  // The second update is the theme that is already applied.
+  service_->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::NEUTRAL));
+  service_->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::NEUTRAL));
+
+  service_->SetSyncedThemeBridgeForTesting(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColor_ReplacesChromeColor) {
+  service_->SetChromeColor(kTestColorId, /*daily_refresh_enabled=*/false);
+
+  service_->OnThemeChangedFromSync(CreateCustomColorSpecifics());
+
+  EXPECT_TRUE(GetStoredCustomColor().has_value());
+  EXPECT_FALSE(GetChromeColorDict().contains(kNtpAndroidThemeColorIdKey));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColor_ReplacesLocalImage) {
+  service_->SelectLocalBackgroundImage(base::FilePath());
+
+  service_->OnThemeChangedFromSync(CreateCustomColorSpecifics());
+
+  EXPECT_TRUE(GetStoredCustomColor().has_value());
+  EXPECT_FALSE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_SameCustomColorAfterLocalImage_KeepsLocalImage) {
+  sync_pb::ThemeAndroidSpecifics specifics = CreateCustomColorSpecifics();
+  service_->OnThemeChangedFromSync(specifics);
+  service_->SelectLocalBackgroundImage(base::FilePath());
+
+  // Replaying the same custom color must not overwrite the local image.
+  service_->OnThemeChangedFromSync(specifics);
+  EXPECT_TRUE(profile_->GetPrefs()->GetBoolean(
+      prefs::kNtpAndroidCustomBackgroundLocalToDevice));
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_CustomColorWithOtherVariant_ReplacesCustomColor) {
+  service_->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::TONAL_SPOT));
+
+  service_->OnThemeChangedFromSync(
+      CreateCustomColorSpecifics(sync_pb::UserColorTheme::VIBRANT));
+
+  std::optional<sync_pb::UserColorTheme> stored_color = GetStoredCustomColor();
+  ASSERT_TRUE(stored_color.has_value());
+  EXPECT_EQ(stored_color->browser_color_variant(),
+            sync_pb::UserColorTheme::VIBRANT);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_OtherCustomColor_ReplacesCustomColor) {
+  service_->OnThemeChangedFromSync(CreateCustomColorSpecifics());
+  sync_pb::ThemeAndroidSpecifics other_specifics = CreateCustomColorSpecifics();
+  other_specifics.mutable_user_color_theme()->set_color(SK_ColorRED);
+
+  service_->OnThemeChangedFromSync(other_specifics);
+
+  std::optional<sync_pb::UserColorTheme> stored_color = GetStoredCustomColor();
+  ASSERT_TRUE(stored_color.has_value());
+  EXPECT_EQ(stored_color->color(), SK_ColorRED);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_DefaultTheme_ReplacesCustomColor) {
+  service_->OnThemeChangedFromSync(CreateCustomColorSpecifics());
+  MockSyncedThemeBridge* mock_synced_bridge =
+      InstallMockSyncedBridge(service_.get());
+  EXPECT_CALL(*mock_synced_bridge, OnDefaultThemeSynced());
+
+  service_->OnThemeChangedFromSync(sync_pb::ThemeAndroidSpecifics());
+
+  EXPECT_TRUE(GetChromeColorDict().empty());
+  service_->SetSyncedThemeBridgeForTesting(nullptr);
+}
+
+TEST_F(NtpAndroidCustomBackgroundServiceTest,
+       OnThemeChangedFromSync_ChromeColor_ReplacesCustomColor) {
+  service_->OnThemeChangedFromSync(CreateCustomColorSpecifics());
+  ASSERT_TRUE(GetStoredCustomColor().has_value());
+
+  service_->OnThemeChangedFromSync(CreateChromeColorSpecifics(kTestColorId));
+
+  EXPECT_EQ(GetChromeColorDict().FindInt(kNtpAndroidThemeColorIdKey),
+            kTestColorId);
+  EXPECT_FALSE(GetChromeColorDict().contains(kNtpAndroidColorPayloadKey));
 }
 
 TEST_F(NtpAndroidCustomBackgroundServiceTest,

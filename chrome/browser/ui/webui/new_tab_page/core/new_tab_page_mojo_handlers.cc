@@ -20,6 +20,7 @@
 #include "chrome/browser/new_tab_page/modules/v2/calendar/google_calendar_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widgets/open_windows/open_windows_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed/recently_closed_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/page_image_service/image_service_factory.h"
@@ -30,6 +31,7 @@
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/search/ntp_user_data_logger.h"
 #include "chrome/browser/ui/webui/browser_command/browser_command_handler.h"
 #include "chrome/browser/ui/webui/cr_components/composebox/composebox_handler.h"
@@ -58,9 +60,12 @@
 #include "content/public/browser/web_contents.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/launchpad/launchpad_task.h"  // nogncheck
+#include "chrome/browser/new_tab_page/modules/chrome_shortcuts/chrome_shortcuts_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/file_suggestion/microsoft_files_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/v2/calendar/outlook_calendar_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/v2/tab_groups/tab_groups_page_handler.h"
+#include "chrome/browser/ui/browser_live_tab_context.h"  // nogncheck
 #include "chrome/browser/ui/webui/launchpad/launchpad_page_handler.h"
 #include "chrome/browser/ui/webui/new_tab_page/ntp_promo/ntp_promo_handler.h"
 #include "components/user_education/webui/help_bubble_handler.h"  // nogncheck
@@ -194,6 +199,15 @@ void NewTabPageMojoHandlers::Bind(
 }
 
 void NewTabPageMojoHandlers::Bind(
+    mojo::PendingReceiver<ntp::open_windows::mojom::PageHandlerFactory>
+        pending_receiver) {
+  if (open_windows_page_factory_receiver_.is_bound()) {
+    open_windows_page_factory_receiver_.reset();
+  }
+  open_windows_page_factory_receiver_.Bind(std::move(pending_receiver));
+}
+
+void NewTabPageMojoHandlers::Bind(
     mojo::PendingReceiver<ntp::recently_closed::mojom::PageHandlerFactory>
         pending_receiver) {
   if (recently_closed_page_factory_receiver_.is_bound()) {
@@ -231,6 +245,10 @@ void NewTabPageMojoHandlers::Bind(
       GetSearchboxPluralStringIds();
   message_ids.emplace("modulesTabGroupsTabsText",
                       IDS_SAVED_TAB_GROUP_TABS_COUNT);
+  message_ids.emplace("modulesTabGroupsWidgetGroupCount",
+                      IDS_NTP_MODULES_TAB_GROUPS_WIDGET_GROUP_COUNT);
+  message_ids.emplace("modulesTabGroupsWidgetTabsMore",
+                      IDS_NTP_MODULES_TAB_GROUPS_WIDGET_TABS_MORE);
   PluralStringProvider::Create(std::move(pending_receiver),
                                std::move(message_ids));
 }
@@ -250,6 +268,13 @@ void NewTabPageMojoHandlers::Bind(
 }
 
 #if !BUILDFLAG(IS_ANDROID)
+void NewTabPageMojoHandlers::Bind(
+    mojo::PendingReceiver<ntp::chrome_shortcuts::mojom::PageHandler>
+        pending_receiver) {
+  chrome_shortcuts_handler_ = std::make_unique<ChromeShortcutsPageHandler>(
+      std::move(pending_receiver), web_contents_);
+}
+
 void NewTabPageMojoHandlers::Bind(
     mojo::PendingReceiver<ntp_promo::mojom::NtpPromoHandlerFactory>
         pending_receiver) {
@@ -393,8 +418,9 @@ void NewTabPageMojoHandlers::CreatePageHandler(
       web_contents_,
       std::make_unique<NTPUserDataLogger>(
           profile_, chrome::ChromeUINewTabPageURLAsGURL()));
-  most_visited_pref_observer_ = std::make_unique<MostVisitedPrefObserver>(
-      profile_, most_visited_page_handler_.get());
+  most_visited_page_handler_->SetPrefObserver(
+      std::make_unique<MostVisitedPrefObserver>(
+          profile_, most_visited_page_handler_.get()));
 }
 
 void NewTabPageMojoHandlers::CreateCustomizeButtonsHandler(
@@ -428,7 +454,8 @@ void NewTabPageMojoHandlers::CreatePageHandler(
     mojo::PendingRemote<launchpad::mojom::Page> pending_page,
     mojo::PendingReceiver<launchpad::mojom::PageHandler> pending_page_handler) {
   launchpad_handler_ = std::make_unique<LaunchpadPageHandler>(
-      std::move(pending_page_handler), std::move(pending_page), web_contents_);
+      std::move(pending_page_handler), std::move(pending_page), web_contents_,
+      launchpad::TaskSurface::kNtp);
 }
 
 void NewTabPageMojoHandlers::CreateNtpPromoHandler(
@@ -471,10 +498,33 @@ void NewTabPageMojoHandlers::CreatePageHandler(
 }
 
 void NewTabPageMojoHandlers::CreatePageHandler(
+    mojo::PendingReceiver<ntp::open_windows::mojom::PageHandler>
+        pending_page_handler) {
+  open_windows_handler_ = std::make_unique<OpenWindowPageHandler>(
+      std::move(pending_page_handler),
+      ProfileBrowserCollection::GetForProfile(profile_),
+      base::BindRepeating(&webui::GetBrowserWindowInterface,
+                          base::Unretained(web_contents_)),
+      profile_);
+}
+
+void NewTabPageMojoHandlers::CreatePageHandler(
     mojo::PendingRemote<ntp::recently_closed::mojom::Page> pending_page,
     mojo::PendingReceiver<ntp::recently_closed::mojom::PageHandler>
         pending_page_handler) {
+  auto live_tab_context_getter = base::BindRepeating(
+      [](content::WebContents* web_contents) -> sessions::LiveTabContext* {
+#if !BUILDFLAG(IS_ANDROID)
+        auto* browser = webui::GetBrowserWindowInterface(web_contents);
+        return browser ? BrowserLiveTabContext::From(browser) : nullptr;
+#else
+        // Restoring entries is not yet supported on Android.
+        return nullptr;
+#endif
+      },
+      base::Unretained(web_contents_));
   recently_closed_handler_ = std::make_unique<RecentlyClosedPageHandler>(
       std::move(pending_page_handler), std::move(pending_page),
-      TabRestoreServiceFactory::GetForProfile(profile_));
+      TabRestoreServiceFactory::GetForProfile(profile_),
+      std::move(live_tab_context_getter));
 }

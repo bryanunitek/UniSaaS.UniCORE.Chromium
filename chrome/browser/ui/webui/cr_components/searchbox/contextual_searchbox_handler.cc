@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/check_op.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
@@ -80,6 +81,7 @@
 #include "components/omnibox/browser/page_classification_functions.h"
 #include "components/omnibox/browser/vector_icons.h"
 #include "components/omnibox/common/composebox_features.h"
+#include "components/omnibox/common/input_state.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/omnibox/composebox/contextual_search_mojom_traits.h"
 #include "components/prefs/pref_service.h"
@@ -149,19 +151,19 @@
 
 namespace jni_zero {
 template <>
-inline contextual_search::ContextualSearchSessionHandle::DriveUploadParams
-FromJniType<
-    contextual_search::ContextualSearchSessionHandle::DriveUploadParams>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_metadata) {
-  contextual_search::ContextualSearchSessionHandle::DriveUploadParams params;
-  params.drive_id = Java_DriveAttachmentMetadata_getDriveId(env, j_metadata);
-  params.resource_key =
-      Java_DriveAttachmentMetadata_getResourceKey(env, j_metadata);
-  params.file_name = Java_DriveAttachmentMetadata_getTitle(env, j_metadata);
-  params.mime_type = Java_DriveAttachmentMetadata_getMimeType(env, j_metadata);
-  return params;
-}
+struct FromJniTrait<
+    contextual_search::ContextualSearchSessionHandle::DriveUploadParams,
+    JDriveAttachmentMetadata> {
+  static contextual_search::ContextualSearchSessionHandle::DriveUploadParams
+  Convert(JNIEnv* env, JavaRef<JDriveAttachmentMetadata> j_metadata) {
+    contextual_search::ContextualSearchSessionHandle::DriveUploadParams params;
+    params.drive_id = j_metadata->getDriveId(env);
+    params.resource_key = j_metadata->getResourceKey(env);
+    params.file_name = j_metadata->getTitle(env);
+    params.mime_type = j_metadata->getMimeType(env);
+    return params;
+  }
+};
 }  // namespace jni_zero
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -515,7 +517,7 @@ void ContextualSearchboxHandler::GetTabPreview(int32_t tab_id,
     return;
   }
 
-  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  tabs::TabInterface* const tab = GetShareableTabForProfile(tab_id);
   if (!tab) {
     std::move(callback).Run(std::nullopt);
     return;
@@ -706,7 +708,20 @@ ContextualSearchboxHandler::ContextualSearchboxHandler(
   active_tab_nav_observer_ = std::make_unique<ActiveTabNavigationObserver>(
       base::BindRepeating(&ContextualSearchboxHandler::OnActiveTabNavigated,
                           base::Unretained(this)));
-  ObserveEmbeddingWindowTabs();
+  if (auto* browser_window_interface =
+          webui::GetBrowserWindowInterface(web_contents_)) {
+    if (auto* tab_list = TabListInterface::From(browser_window_interface)) {
+      // TODO(crbug.com/449196853): We should be using the `tab_strip_api` on
+      // the typescript side, but it's not visible to `cr_components`, so we're
+      // using `TabListInterfaceObserver` for now until `tab_strip_api` gets
+      // moved out of
+      // //chrome. The current implementation is likely brittle, as it's not a
+      // supported API for external users.
+      tab_list_observation_.Observe(tab_list);
+      active_tab_nav_observer_->ObserveTab(tab_list->GetActiveTab());
+      UpdateAllTabNavigationObservers();
+    }
+  }
 
   contextual_tasks_context_service_ =
       profile ? contextual_tasks::ContextualTasksContextServiceFactory::
@@ -752,14 +767,6 @@ ContextualSearchboxHandler::ContextualSearchboxHandler(
   query_contextualizer_ =
       std::make_unique<contextual_tasks::QueryContextualizer>(
           contextual_tasks_service_, desktop_delegate_.get());
-}
-
-void ContextualSearchboxHandler::UpdateTabListObservation(
-    TabListInterface* tab_list) {
-  tab_list_observation_.Reset();
-  if (tab_list) {
-    tab_list_observation_.Observe(tab_list);
-  }
 }
 
 void ContextualSearchboxHandler::OnTabAdded(TabListInterface& tab_list,
@@ -881,25 +888,6 @@ void ContextualSearchboxHandler::set_screenshare_delegate_for_testing(
   }
 }
 
-void ContextualSearchboxHandler::ObserveEmbeddingWindowTabs() {
-  auto* browser_window_interface =
-      webui::GetBrowserWindowInterface(web_contents_);
-  if (!browser_window_interface) {
-    return;
-  }
-  if (auto* tab_list = TabListInterface::From(browser_window_interface)) {
-    // TODO(crbug.com/449196853): We should be using the `tab_strip_api` on
-    // the typescript side, but it's not visible to `cr_components`, so we're
-    // using `TabListInterfaceObserver` for now until `tab_strip_api` gets
-    // moved out of
-    // //chrome. The current implementation is likely brittle, as it's not a
-    // supported API for external users.
-    tab_list_observation_.Observe(tab_list);
-    active_tab_nav_observer_->ObserveTab(tab_list->GetActiveTab());
-    UpdateAllTabNavigationObservers();
-  }
-}
-
 void ContextualSearchboxHandler::UpdateAllTabNavigationObservers() {
   all_tab_nav_observers_.clear();
   if (!omnibox::IsTabDeselectionInComposeboxEnabled()) {
@@ -961,40 +949,6 @@ void ContextualSearchboxHandler::ResetInputStateModel() {
   input_state_model_.reset();
   smart_tab_sharing_active_for_thread_.reset();
   last_sent_smart_tab_sharing_active_.reset();
-}
-
-void ContextualSearchboxHandler::DetachFromBrowserWindow() {
-  CancelAllTabContextFetches();
-  tab_context_snapshot_.reset();
-  context_input_data_ = std::nullopt;
-  if (base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox)) {
-    if (auto* active_task_context_provider = GetActiveTaskContextProvider()) {
-      for (const auto& [token, handle] : selected_tabs) {
-        active_task_context_provider->RemoveLocalTabUnderline(
-            tabs::TabHandle(handle), web_contents_);
-      }
-    }
-  }
-  selected_tabs.clear();
-
-  tab_list_observation_.Reset();
-  active_tab_nav_observer_->ObserveTab(nullptr);
-  all_tab_nav_observers_.clear();
-  tab_load_stop_observers_.clear();
-#if !BUILDFLAG(IS_ANDROID)
-  // The Drive picker and sign-in promo are tied to the old window.
-  OnCancel();
-#endif  // !BUILDFLAG(IS_ANDROID)
-
-  // The model belongs to the active tab of the window being left.
-  ResetInputStateModel();
-  input_state_subscription_ = {};
-}
-
-void ContextualSearchboxHandler::AttachToBrowserWindow() {
-  ObserveEmbeddingWindowTabs();
-  InitializeInputStateModel();
-  page_->OnTabStripChanged();
 }
 
 void ContextualSearchboxHandler::OnAimEligibilityChanged() {
@@ -1410,7 +1364,7 @@ void ContextualSearchboxHandler::ContinueAddTabContext(
     AddTabContextCallback callback) {
   // TODO(crbug.com/458050417): Move more of the tab context logic to
   // ContextualSessionHandle.
-  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  tabs::TabInterface* const tab = GetShareableTabForProfile(tab_id);
   lens::TabContextualizationController* const tab_contextualization_controller =
       tab ? lens::TabContextualizationController::From(tab) : nullptr;
   if (!tab || !tab_contextualization_controller) {
@@ -1514,7 +1468,7 @@ void ContextualSearchboxHandler::AddTabContext(
   // Validate before mutating session state or minting a token;
   // `ContinueAddTabContext()` re-checks for subclass callers that mint their
   // own token directly.
-  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  tabs::TabInterface* const tab = GetShareableTabForProfile(tab_id);
   if (!tab || !lens::TabContextualizationController::From(tab)) {
     std::move(callback).Run(base::unexpected(
         contextual_search::ContextUploadErrorType::kBrowserProcessingError));
@@ -1819,8 +1773,9 @@ void ContextualSearchboxHandler::UploadSnapshotTabContextIfPresent() {
   UploadTabContext(context_token, std::move(page_content_data));
 }
 
-void ContextualSearchboxHandler::SetActiveToolMode(omnibox::ToolMode tool,
+void ContextualSearchboxHandler::SetActiveToolMode(omnibox::ToolKey tool,
                                                    bool is_set_by_aim) {
+  CHECK_GE(tool, 0);
   if (auto* metrics_recorder = GetMetricsRecorder()) {
     if (is_set_by_aim) {
       metrics_recorder->RecordToolChangedByAIM(tool);
@@ -1833,21 +1788,24 @@ void ContextualSearchboxHandler::SetActiveToolMode(omnibox::ToolMode tool,
 }
 
 void ContextualSearchboxHandler::RecordToolSelectionAction(
-    omnibox::ToolMode tool) {
+    omnibox::ToolKey tool) {
+  CHECK_GE(tool, 0);
   if (auto* metrics_recorder = GetMetricsRecorder()) {
     metrics_recorder->RecordToolMode(tool);
   }
 }
 
 void ContextualSearchboxHandler::RecordModelSelectionAction(
-    omnibox::ModelMode model) {
+    omnibox::ModelKey model) {
+  CHECK_GE(model, 0);
   if (auto* metrics_recorder = GetMetricsRecorder()) {
     metrics_recorder->RecordModelMode(model);
   }
 }
 
-void ContextualSearchboxHandler::SetActiveModelMode(omnibox::ModelMode model,
+void ContextualSearchboxHandler::SetActiveModelMode(omnibox::ModelKey model,
                                                     bool is_set_by_aim) {
+  CHECK_GE(model, 0);
   if (auto* metrics_recorder = GetMetricsRecorder()) {
     if (is_set_by_aim) {
       metrics_recorder->RecordModelChangedByAIM(model);
@@ -2011,6 +1969,17 @@ bool ContextualSearchboxHandler::IsContextualSearchTabSharingEligible() const {
 tabs::TabInterface* ContextualSearchboxHandler::GetTabForProfile(
     int32_t tab_id) {
   return contextual_tasks::GetTabForProfile(tab_id, profile_);
+}
+
+tabs::TabInterface* ContextualSearchboxHandler::GetShareableTabForProfile(
+    int32_t tab_id) {
+  tabs::TabInterface* const tab = GetTabForProfile(tab_id);
+  content::WebContents* const contents = tab ? tab->GetContents() : nullptr;
+  if (contents &&
+      contextual_tasks::IsInternalPageUrl(contents->GetLastCommittedURL())) {
+    return nullptr;
+  }
+  return tab;
 }
 
 void ContextualSearchboxHandler::RecordTabAddedMetric(
@@ -2538,6 +2507,13 @@ void ContextualSearchboxHandler::OnGetTabPageContext(
     return;
   }
 
+  // A deferred fetch can capture the tab after it navigated to an internal
+  // page; treat that as a failed fetch.
+  if (page_content_data && page_content_data->page_url &&
+      contextual_tasks::IsInternalPageUrl(*page_content_data->page_url)) {
+    page_content_data.reset();
+  }
+
   if (tab_context_fetch->session) {
     tab_context_fetch->session->CompletePendingTabContextCapture(context_token);
   }
@@ -3053,23 +3029,22 @@ void ContextualSearchboxHandler::ShowDrivePicker(
   drive_picker_bridge_.Reset(DrivePickerBridgeJni::start(
       env, window, profile_,
       /*needsConsent=*/status != DisclaimerStatus::kAccepted,
-      base::android::ToJniCallback(
-          env, base::BindOnce(&ContextualSearchboxHandler::OnDriveFilesPicked,
-                              weak_ptr_factory_.GetWeakPtr()))
-          .As<JJniOnceCallback<JList<JDriveAttachmentMetadata>>>()));
+      base::android::ToJniCallback<JList<JDriveAttachmentMetadata>>(
+          base::BindOnce(&ContextualSearchboxHandler::OnDriveFilesPicked,
+                         weak_ptr_factory_.GetWeakPtr()))));
 }
 
 void ContextualSearchboxHandler::OnDriveFilesPicked(
-    const jni_zero::JavaRef<jobject>& j_files) {
+    jni_zero::JavaRef<jobject> j_files) {
   drive_picker_bridge_.Reset();
   if (drive_upload_click_callback_.is_null()) {
     CleanupDrivePicker();
     return;
   }
   ProcessPickedDriveFiles(
-      jni_zero::FromJniCollection<std::vector<
+      jni_zero::FromJniType<std::vector<
           contextual_search::ContextualSearchSessionHandle::DriveUploadParams>>(
-          jni_zero::AttachCurrentThread(), j_files));
+          j_files.As<JList<JDriveAttachmentMetadata>>()));
 }
 
 void ContextualSearchboxHandler::ProcessPickedDriveFiles(

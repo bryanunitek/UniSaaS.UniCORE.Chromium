@@ -23,13 +23,45 @@ public interface PrintingController {
     boolean isBusy();
 
     /**
-     * Initiates the printing process for the Android API.
+     * Initiates printing for {@code printable} using this controller's window and default print
+     * manager, with no explicit target frame.
      *
-     * @param printable An object capable of starting native side PDF generation, i.e. typically a
-     *     Tab.
-     * @param printManager The print manager that manages the print job.
+     * @return True if printing started, false if the controller was busy, the Activity is
+     *     unavailable, or starting failed.
      */
-    void startPrint(Printable printable, PrintManagerDelegate printManager);
+    boolean startPrint(Printable printable);
+
+    /**
+     * Initiates printing for a specific frame of {@code printable} using this controller's window
+     * and default print manager.
+     *
+     * @param renderProcessId Process ID of the frame to print, or -1 if unspecified.
+     * @param renderFrameId Routing ID of the frame to print, or -1 if unspecified.
+     * @return True if printing started, false if the controller was busy, the Activity is
+     *     unavailable, or starting failed.
+     */
+    boolean startPrint(Printable printable, int renderProcessId, int renderFrameId);
+
+    /**
+     * Initiates printing for {@code printable} with an explicit {@link PrintManagerDelegate} and no
+     * target frame.
+     *
+     * @return True if printing started, false if the controller was busy or starting failed.
+     */
+    boolean startPrint(Printable printable, PrintManagerDelegate printManager);
+
+    /**
+     * Initiates printing for a specific frame of {@code printable}.
+     *
+     * @param renderProcessId Process ID of the frame to print, or -1 if unspecified.
+     * @param renderFrameId Routing ID of the frame to print, or -1 if unspecified.
+     * @return True if printing started, false if the controller was busy or starting failed.
+     */
+    boolean startPrint(
+            Printable printable,
+            PrintManagerDelegate printManager,
+            int renderProcessId,
+            int renderFrameId);
 
     /**
      * This method is called by the native side to signal PDF writing process is completed.
@@ -38,31 +70,4 @@ public interface PrintingController {
      *     indicates native side writing failed.
      */
     void pdfWritingDone(int pageCount);
-
-    /**
-     * @return Whether a complete PDF generation cycle inside Chromium has been completed.
-     */
-    boolean hasPrintingFinished();
-
-    /**
-     * Sets the data required to initiate a printing process. The process can later be started using
-     * {@link #startPendingPrint()}.
-     *
-     * @param printable An object capable of starting native side PDF generation, i.e. typically a
-     *     Tab.
-     * @param printManager The print manager that manages the print job.
-     * @param renderFrameId renderProcessId and renderFrameId are a pair of integers used to figure
-     *     out which frame is going to be printed in native side.
-     */
-    void setPendingPrint(
-            Printable printable,
-            PrintManagerDelegate printManager,
-            int renderProcessId,
-            int renderFrameId);
-
-    /**
-     * Starts printing, provided that the current object already has sufficient data to start the
-     * process. (using {@link #setPendingPrint(Printable, PrintManagerDelegate)} for example)
-     */
-    void startPendingPrint();
 }

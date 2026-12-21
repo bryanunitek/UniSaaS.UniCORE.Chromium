@@ -14,5 +14,12 @@ BASE_FEATURE(kFeatureManagementCrosSodaConchLanguages,
 // kFeatureManagementCrosSodaConchLanguages enabled.
 BASE_FEATURE(kAlwaysUsePreloadedSodaModelEnUsForTesting,
              base::FEATURE_DISABLED_BY_DEFAULT);
+// Enables tracking and 30-day auto-uninstallation for ChromeOS regional SODA
+// language packs that have no entry in `kLanguageComponentConfigs`.
+BASE_FEATURE(kCrosSodaRegionalAutoUninstall, base::FEATURE_ENABLED_BY_DEFAULT);
+// Prevents ChromeOS grace-window session starts from re-arming SODA uninstall
+// timers or downloading untimed default packs, and clears untimed leftover
+// packs once the last timed pack expires.
+BASE_FEATURE(kCrosSodaGraceWindowCleanup, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 }  // namespace speech

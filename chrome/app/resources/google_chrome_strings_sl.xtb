@@ -106,6 +106,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="1896602904211344018">Prenos aplikacije Chrome</translation>
 <translation id="1919130412786645364">Omogočanje prijave v Chrome</translation>
 <translation id="1925069572871307609">Če želite prejemati prihodnje posodobitve Google Chroma, potrebujete Windows 10 različice 1809 ali novejšo. V tem računalniku je nameščena starejša različica sistema Windows 10.</translation>
+<translation id="196082935038228643">Ali želite račun v Chromu spremeniti nazaj na <ph name="USER_EMAIL" />?</translation>
 <translation id="1975069140856174874">Ko boste naslednjič odprli Chrome v napravi <ph name="DEVICE_TYPE" />, bo prikazan poziv za uporabo Googlovih najboljših varnostnih funkcij.</translation>
 <translation id="1975400514743766362">Vzemite Googlovo varnost s sabo na pot z aplikacijo Chrome v napravi <ph name="DEVICE_TYPE" /></translation>
 <translation id="1979600810166324878">Ostanite varnejši na poti z izboljšanim varnim brskanjem v Chromu za iOS</translation>
@@ -132,6 +133,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="2139300032719313227">Vnovičen zagon sistema Chrome OS</translation>
 <translation id="2147218225094845757">Skrij stransko podokno</translation>
 <translation id="2151406531797534936">Znova zaženite Chrome</translation>
+<translation id="2156074900444679177">Iskanje s Chromom (Canary)</translation>
 <translation id="2163089732491971196">Če želite v računu Google uporabljati in shranjevati podatke iz Chroma, vnesite geslo</translation>
 <translation id="2170098639895543546">Izberite kar koli na strani</translation>
 <translation id="2174917724755363426">Namestitev še ni končana. Ali ste prepričani, da jo želite preklicati?</translation>
@@ -188,6 +190,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="2747021967398957654">{count,plural, =1{Nekateri podatki v Chromu še niso shranjeni v računu Google. Počakajte nekaj minut, preden se odjavite. Če se odjavite zdaj, bodo ti podatki (1 element) izbrisani.}one{Nekateri podatki v Chromu še niso shranjeni v računu Google. Počakajte nekaj minut, preden se odjavite. Če se odjavite zdaj, bodo ti podatki ({count} element) izbrisani.}two{Nekateri podatki v Chromu še niso shranjeni v računu Google. Počakajte nekaj minut, preden se odjavite. Če se odjavite zdaj, bodo ti podatki ({count} elementa) izbrisani.}few{Nekateri podatki v Chromu še niso shranjeni v računu Google. Počakajte nekaj minut, preden se odjavite. Če se odjavite zdaj, bodo ti podatki ({count} elementi) izbrisani.}other{Nekateri podatki v Chromu še niso shranjeni v računu Google. Počakajte nekaj minut, preden se odjavite. Če se odjavite zdaj, bodo ti podatki ({count} elementov) izbrisani.}}</translation>
 <translation id="2753623023919742414">Kliknite, če želite iskati</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome}=1{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. Anonimno okno se ne bo znova odprlo.}one{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. # anonimno okno se ne bo znova odprlo.}two{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. # anonimni okni se ne bosta znova odprli.}few{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. # anonimna okna se ne bodo znova odprla.}other{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. # anonimnih oken se ne bo znova odprlo.}}</translation>
+<translation id="2774258043933839337">Če računa <ph name="USER_EMAIL" /> ne boste več uporabljali v Chromu, ne boste mogli nadaljevati, kjer ste končali v tabličnem računalniku.</translation>
 <translation id="2797864378188255696">Pri prijavi v Googlove storitve, kot je Gmail ali YouTube, z računom <ph name="USER_EMAIL" /> se lahko z istim računom samodejno prijavite v Chrome</translation>
 <translation id="2799162042226656283">Vaš Chrome</translation>
 <translation id="2799223571221894425">Vnovičen zagon</translation>
@@ -222,6 +225,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="304285957253771186">Opozorilo: Google Chrome razširitvam ne more preprečiti beleženja zgodovine brskanja. Če želite onemogočiti to razširitev v izoliranem načinu, počistite to možnost.</translation>
 <translation id="3045032126857188731">Jezik prevoda: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Zapiranje pogovornega okna za povratne informacije</translation>
+<translation id="3053451595142418545">Če želite v Chromu uporabljati oba računa, ustvarite nov profil.</translation>
 <translation id="306179102415443347">Z bližnjico lahko hitro odprete Googlovega upravitelja gesel. Bližnjico lahko premaknete na začetni zaslon računalnika ali v zaganjalnik aplikacij.</translation>
 <translation id="3065168410429928842">Zavihek v Chromu</translation>
 <translation id="3080151273017101988">Nadaljuj izvajanje programov v ozadju, ko je Google Chrome zaprt</translation>
@@ -325,6 +329,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="4103543596018881622">Iskanje Google v Chromu je pripeto v orodno vrstico.</translation>
 <translation id="4110895483821904099">Nastavitev novega profila v Chromu</translation>
 <translation id="4111566860456076004">Chrome ne more preveriti, od kod je ta razširitev, in morda ni varna. Odstranite jo iz Chroma, da si ne bo mogla več ogledati vaših podatkov na obiskanih spletnih mestih, vključno z osebnimi podatki, in jih spreminjati.</translation>
+<translation id="4148337376737923185">Nadzirajte, kako se zgodovina brskanja uporablja z drugimi podatki v Googlovih storitvah. Če želite bolj osebno prilagojene izkušnje, vklopite dejavnost v spletu in aplikacijah ter vključite zgodovino in dejavnost v Chromu.</translation>
 <translation id="4148957013307229264">Nameščanje ...</translation>
 <translation id="4149882025268051530">Namestitvenemu programu ni uspelo razširiti arhiva. Ponovno prenesite program Google Chrome.</translation>
 <translation id="415112847282352845">Če želite dostopati do naslovov in drugega v vseh napravah, se prijavite v Chrome. Ta naslov bo po prijavi shranjen v računu Google.</translation>
@@ -360,6 +365,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="4440999670272408191">Odstranite jih lahko kadar koli. Chrome jih lahko samodejno znova prenese, ko jih spletno mesto ali funkcija potrebuje.</translation>
 <translation id="4450664632294415862">Chrome – Prijava v omrežje – <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">Poteka druga operacija v Google Chromu. Poskusite znova pozneje.</translation>
+<translation id="4486932506039159635">Če računa <ph name="USER_EMAIL" /> ne boste več uporabljali kot račun v Chromu, ne boste mogli nadaljevati, kjer ste končali, v drugih napravah.</translation>
 <translation id="4493028449971051158">Napaka pri zagonu: Zaženite namestitveni program kot skrbnik.</translation>
 <translation id="4501471624619070934">Namestitev ni bila uspešna, ker je dostop v tej državi omejen.</translation>
 <translation id="4501839397124711198">Iskanje Google lahko pripnete v stranskem podoknu in postavljate vprašanja med brskanjem</translation>
@@ -372,6 +378,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="4608435347866444037">Iščite to sliko z Googlom Lens</translation>
 <translation id="4624065194742029982">Anonimni način v Chromu</translation>
 <translation id="4680828127924988555">Prekliči namestitev</translation>
+<translation id="4708752532105362423">Če računa <ph name="USER_EMAIL" /> ne boste več uporabljali kot račun v Chromu, ne boste mogli nadaljevati, kjer ste končali v telefonu.</translation>
 <translation id="4720851490453439956">Googlova notranja storitev za posodabljanje</translation>
 <translation id="4724676981607797757">Namestitev ni uspela zaradi napake, povezane z nepodprtim protokolom.</translation>
 <translation id="4728575227883772061">Namestitev ni bila izvedena zaradi nedoločene napake. Če je Google Chrome trenutno vklopljen, ga zaprite in poskusite znova.</translation>
@@ -405,6 +412,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="5003967926796347400">Kliknite »Googlov upravitelj gesel«</translation>
 <translation id="5043786843026425788">Preberite več o iskanju z Googlom Lens v Chromu</translation>
 <translation id="504867494566807945">Povezave iz poljubne aplikacije odprite v Chromu, ki bo pripet v opravilno vrstico, da boste lažje dostopali do njega.</translation>
+<translation id="5063105938851626283">Če računa <ph name="USER_EMAIL" /> ne boste več uporabljali kot račun v Chromu, ne boste mogli nadaljevati, kjer ste končali v drugem računalniku.</translation>
 <translation id="507983337152787026">Začni novo nit z Iskanjem Google</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. Odprto je anonimno ali izolirano okno. Po vnovičnem zagonu se ne bo znova odprlo.}one{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. V profilih je odprto # anonimno in izolirano okno. Po vnovičnem zagonu se ne bodo znova odprla.}two{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. V profilih sta odprti # anonimni in izolirani okni. Po vnovičnem zagonu se ne bosta znova odprli.}few{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. V profilih so odprta # anonimna in izolirana okna. Po vnovičnem zagonu se ne bodo znova odprla.}other{Dodatna zaščita zahteva, da za uveljavitev posodobitve znova zaženete Chrome. V profilih je odprtih # anonimnih in izoliranih oken. Po vnovičnem zagonu se ne bodo znova odprla.}}</translation>
 <translation id="5105120510934353742">Če želite prejemati prihodnje posodobitve Googla Chrome, potrebujete macOS 13 ali novejšo različico. V tem računalniku je nameščen macOS 12.</translation>
@@ -417,6 +425,7 @@ Nekatere funkcije morda niso na voljo in spremembe nastavitev ne bodo shranjene.
 <translation id="5152381187352661267">Veščine v Chromu</translation>
 <translation id="5163087008893166964">Pozdravljeni v Chromu; odprlo se je novo okno brskalnika</translation>
 <translation id="5166439563123238795">Chrome potrebuje dovoljenje za sledenje potezam dlani</translation>
+<translation id="5168954962162525521">Vprašajte o tej strani</translation>
 <translation id="5169778651486082413">Uporabljajte gesla s Chromom v telefonu</translation>
 <translation id="5170938038195470297">Vašega profila ni mogoče uporabiti, ker je iz novejše različice Google Chroma.
 
@@ -574,6 +583,7 @@ Google Chrome ne more obnoviti vaših nastavitev.</translation>
 <translation id="6532945796722480006">Odpiranje Geminija v Chromu Canary</translation>
 <translation id="6539493053177300926">Preprost dostop za uporabo Geminija v Chromu v napravi, tudi če je Chrome pomanjšan.</translation>
 <translation id="6556755379298048869">Iščite z bližnjičnimi tipkami.</translation>
+<translation id="6568596721337235845">Če računa <ph name="USER_EMAIL" /> ne boste več uporabljali kot račun v Chromu, ne boste mogli nadaljevati, kjer ste končali v drugi napravi.</translation>
 <translation id="6585124893636629274">Zapri Geminija v Chromu</translation>
 <translation id="659498884637196217">V Googlovem upravitelju gesel v tej napravi</translation>
 <translation id="6612152958212564387">Googlu ne pošiljate statističnih podatkov o uporabi in poročil o zrušitvah. <ph name="BEGIN_LINK" />Upravljanje<ph name="END_LINK" /></translation>
@@ -642,7 +652,6 @@ Google Chrome ne more obnoviti vaših nastavitev.</translation>
 <translation id="7140653346177713799">{COUNT,plural, =0{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete.}=1{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete. Anonimno okno se ne bo znova odprlo.}one{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete. # anonimno okno se ne bo znova odprlo.}two{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete. # anonimni okni se ne bosta znova odprli.}few{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete. # anonimna okna se ne bodo znova odprla.}other{Na voljo je nova posodobitev za Chrome, ki bo nameščena, takoj ko ga znova zaženete. # anonimnih oken se ne bo znova odprlo.}}</translation>
 <translation id="7161904924553537242">Dobrodošli v brskalniku Google Chrome</translation>
 <translation id="7193885263065350793">Vaša organizacija zapre Chrome, če se ne uporablja <ph name="TIMEOUT_DURATION" />.</translation>
-<translation id="7194833607346290233">Pridobite več shranjenih podatkov v Chromu</translation>
 <translation id="7274402351400635015">Chrome lahko uporabljate ob vsakem kliku povezav v sporočilih, dokumentih in drugih aplikacijah. Pripet bo tudi v opravilno vrstico.</translation>
 <translation id="7285616922384953075"><ph name="MANAGER" /> upravlja Chrome</translation>
 <translation id="7285990705317078173">Prenesite Chrome v telefon, če želite spremljati cene in prejemati opozorila, ko se cena zniža na katerem koli spletnem mestu</translation>
@@ -660,6 +669,7 @@ Google Chrome ne more obnoviti vaših nastavitev.</translation>
 <translation id="7419819959108735624">Izberite kar koli za iskanje z Googlom Lens</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{Najmanj ena razširitev za Chrome je dostopala do 1 naprave USB}=1{Najmanj ena razširitev za Chrome dostopa do 1 naprave USB}one{Najmanj ena razširitev za Chrome dostopa do # naprave USB}two{Najmanj ena razširitev za Chrome dostopa do # naprav USB}few{Najmanj ena razširitev za Chrome dostopa do # naprav USB}other{Najmanj ena razširitev za Chrome dostopa do # naprav USB}}</translation>
 <translation id="7426611252293106642">Google Chrome morda ne bo deloval pravilno, ker ni več podprt v tej distribuciji Linuxa.</translation>
+<translation id="7428739545490884944">Iskanje s Chromom (Beta)</translation>
 <translation id="7437998757836447326">Odjava iz Chroma</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{Organizacija samodejno zapre Chrome, če ga ne uporabljate 1 minuto.}one{Organizacija samodejno zapre Chrome, če ga ne uporabljate # minuto.}two{Organizacija samodejno zapre Chrome, če ga ne uporabljate # minuti.}few{Organizacija samodejno zapre Chrome, če ga ne uporabljate # minute.}other{Organizacija samodejno zapre Chrome, če ga ne uporabljate # minut.}}</translation>
 <translation id="7450541714075000668">Besedilo je kopirano.</translation>
@@ -786,6 +796,7 @@ Novih zaznamkov ni mogoče shraniti v račun, dokler nekaterih ne izbrišete. Č
 <translation id="8496177819998570653">Googlov upravitelj g&amp;esel</translation>
 <translation id="8498858610309223613">Pravkar je bila nameščena posebna varnostna posodobitev za Google Chrome. Znova ga zaženite (vaše zavihke bomo obnovili).</translation>
 <translation id="8502181052659370">Iščite po tem zavihku z Googlom Lens</translation>
+<translation id="8510716236965023037">Iskanje s Chromom (Dev)</translation>
 <translation id="8520489851087523435">Vnovično odpiranje stranskega podokna Iskanja Google</translation>
 <translation id="8521348052903287641">Pravilo za dohodni promet za Google Chrome Dev, ki dovoli promet mDNS.</translation>
 <translation id="852529348814672339">Prikaz Chroma v tem jeziku</translation>
@@ -793,7 +804,6 @@ Novih zaznamkov ni mogoče shraniti v račun, dokler nekaterih ne izbrišete. Č
 <translation id="8533056045953418157">Nastavite Google Chrome kot privzeti pregledovalnik PDF-jev</translation>
 <translation id="854593887324189900">Iščite to sliko z Googlom Lens</translation>
 <translation id="8555465886620020932">Napaka storitve: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8563392812123748563">Če v Chromu v vseh napravah uporabljate isti račun, lahko dostopate do več podatkov in nadaljujete, kjer ste končali.</translation>
 <translation id="8564408666201523086">Uspelo je. Z Iskanjem Google v stranskem podoknu lahko med brskanjem preprosto postavljate vprašanja</translation>
 <translation id="856656450041460113">Iskanje po seznamu jezikov</translation>
 <translation id="8568499811906962479">Podokno Iskanja Google lahko pripnete in med brskanjem postavljate vprašanja</translation>
@@ -869,6 +879,7 @@ Novih zaznamkov ni mogoče shraniti v račun, dokler nekaterih ne izbrišete. Č
 <translation id="93760716455950538">Znova zaženite ChromeOS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{Prekliči deljenje zavihka z Iskanjem Google}one{Prekliči deljenje # zavihka z Iskanjem Google}two{Prekliči deljenje # zavihkov z Iskanjem Google}few{Prekliči deljenje # zavihkov z Iskanjem Google}other{Prekliči deljenje # zavihkov z Iskanjem Google}}</translation>
 <translation id="945522503751344254">Pošiljanje povratnih informacij</translation>
+<translation id="977913350136942227">Zapriranje storitve Google Lens</translation>
 <translation id="983803489796659991">Namestitev ni uspela, ker strežnik za posodobitve nima podatkov o zgoščeni vrednosti za aplikacijo.</translation>
 <translation id="989816563149873169">Bližnjica <ph name="SHORTCUT" /> omogoča preklop med profili v Chromu</translation>
 </translationbundle>

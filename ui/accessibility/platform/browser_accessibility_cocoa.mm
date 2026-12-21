@@ -518,6 +518,12 @@ bool IsDateOrDateTimeSpinButton(const ui::BrowserAccessibility& node) {
   return false;
 }
 
+bool IsSelected(ui::BrowserAccessibility& node) {
+  AXPlatformNodeCocoa* cocoaNode =
+      ObjCCastStrict<AXPlatformNodeCocoa>(node.GetNativeViewAccessible().Get());
+  return [[cocoaNode accessibilitySelected] boolValue];
+}
+
 }  // namespace
 
 namespace ui {
@@ -1558,34 +1564,33 @@ bool IsAXCustomActionNamesForTestingProjectionEnabled() {
   // "IsDescendantOf" also returns true when the two objects are equivalent.
   if (focusedChild && focusedChild != _owner &&
       focusedChild->IsDescendantOf(_owner)) {
-    // If this container is not multi-selectable, try to skip iterating over the
-    // children because there could only be at most one selected child. The
-    // selected child should also be equivalent to the focused child, because
-    // selection is tethered to the focus.
+    // Avoids iterating over options when:
+    // 1. This is a single-select listbox
+    // 2. Selection follows focus, or at least matches the user provided focus.
+    // If this is a single-select listbox and selection does not follow focus,
+    // we will find the selected node during the iteration below.
     if (!GetState(_owner, ax::mojom::State::kMultiselectable) &&
-        focusedChild->GetBoolAttribute(ax::mojom::BoolAttribute::kSelected)) {
+        IsSelected(*focusedChild)) {
       [ret addObject:focusedChild->GetNativeViewAccessible().Get()];
       return ret;
     }
 
-    // If this container is multi-selectable, only append the focused child
-    // if it is actually selected. This avoids falsely announcing unselected
-    // focused items as selected.
+    // In a multiselectable listbox, list the focused option first (if
+    // selected).
     if (GetState(_owner, ax::mojom::State::kMultiselectable) &&
-        focusedChild->GetBoolAttribute(ax::mojom::BoolAttribute::kSelected)) {
+        IsSelected(*focusedChild)) {
       [ret addObject:focusedChild->GetNativeViewAccessible().Get()];
     }
   }
 
-  // If this container is multi-selectable, we need to return any additional
-  // children (other than the focused child) with the "selected" state. If this
-  // container is not multi-selectable, but none of its children have the focus,
-  // we need to return all its children with the "selected" state.
+  // Find the (remaining) selected children in the scenarios where:
+  // 1. Focus is not on an option.
+  // 2. Focus is on an unselected option in a single-select listbox.
+  // 3. The listbox is multiselectable.
   for (auto it = _owner->PlatformChildrenBegin();
        it != _owner->PlatformChildrenEnd(); ++it) {
     BrowserAccessibility* child = it.get();
-    if (child->GetBoolAttribute(ax::mojom::BoolAttribute::kSelected) &&
-        child != focusedChild) {
+    if (IsSelected(*child) && child != focusedChild) {
       [ret addObject:child->GetNativeViewAccessible().Get()];
     }
   }
@@ -2542,7 +2547,19 @@ bool IsAXCustomActionNamesForTestingProjectionEnabled() {
     if (position->IsNullPosition()) {
       return nil;
     }
-    return @(position->AsTextPosition()->text_offset());
+
+    // The index is relative to the start of the whole document.
+    const BrowserAccessibility* root =
+        _owner->manager()->GetBrowserAccessibilityRoot();
+    if (!root) {
+      return nil;
+    }
+    std::optional<int> index = position->GetTextOffsetInAncestor(
+        root->node(), ax::mojom::MoveDirection::kForward);
+    if (!index) {
+      return nil;
+    }
+    return @(*index);
   }
 
   if ([attribute
@@ -3354,7 +3371,6 @@ bool IsAXCustomActionNamesForTestingProjectionEnabled() {
 
   // TODO(dmazzoni): Support more actions.
   BrowserAccessibility* actionTarget = [self actionTarget];
-  BrowserAccessibilityManager* manager = actionTarget->manager();
   if ([action isEqualToString:NSAccessibilityPressAction]) {
     [self accessibilityPerformPress];
   } else if ([action isEqualToString:NSAccessibilityShowMenuAction]) {
@@ -3370,9 +3386,9 @@ bool IsAXCustomActionNamesForTestingProjectionEnabled() {
             actionTarget->GetNativeViewAccessible().Get()) node];
     mac_obj->ScrollToNode(ui::AXPlatformNodeMac::ScrollType::Anywhere);
   } else if ([action isEqualToString:NSAccessibilityIncrementAction]) {
-    manager->Increment(*actionTarget);
+    actionTarget->manager()->Increment(*actionTarget);
   } else if ([action isEqualToString:NSAccessibilityDecrementAction]) {
-    manager->Decrement(*actionTarget);
+    actionTarget->manager()->Decrement(*actionTarget);
   }
 }
 
@@ -3572,12 +3588,7 @@ bool IsAXCustomActionNamesForTestingProjectionEnabled() {
     }
   }
   if ([attribute
-          isEqualToString:CFToNSPtrCast(kAXSelectedTextMarkerRangeAttribute)] &&
-      // Condition also on when this node is editable. VoiceOver as of Mac 13
-      // sets selections as users navigate on read only content. This has
-      // adverse side effects on VoiceOver's a11y focus causing loops in
-      // navigation.
-      _owner->HasState(ax::mojom::State::kEditable)) {
+          isEqualToString:CFToNSPtrCast(kAXSelectedTextMarkerRangeAttribute)]) {
     AXRange range = AXTextMarkerRangeToAXRange(value);
     if (range.IsNull()) {
       return;

@@ -16,6 +16,10 @@
 #include "components/input/features.h"
 #include "components/input/render_widget_host_input_event_router.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "components/viz/common/surfaces/surface_id.h"
+#include "components/viz/common/surfaces/surface_info.h"
+#include "components/viz/host/host_frame_sink_manager.h"
+#include "content/browser/compositor/surface_utils.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_base.h"
@@ -43,6 +47,7 @@
 #include "content/test/content_browser_test_utils_internal.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "services/viz/privileged/mojom/compositing/frame_sink_manager.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/synthetic_web_input_event_builders.h"
@@ -52,6 +57,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "url/gurl.h"
 
@@ -62,9 +68,11 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_delegate.h"
 #include "ui/aura/window_event_dispatcher.h"
+#include "ui/aura/window_targeter.h"
 #include "ui/aura/window_tracker.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/compositor/layer.h"
 #include "ui/compositor/layer_type.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
@@ -501,12 +509,24 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, LightDismissEscKey) {
   GURL url(embedded_test_server()->GetURL("/title1.html"));
   EXPECT_TRUE(NavigateToURL(shell(), url));
 
+  // Record the order in which the page sees the Escape keydown and the
+  // dismissal.
   std::string script = R"(
     document.body.innerHTML = `
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <div id="target" unbounded></div>
     `;
-    document.getElementById('target').showUnboundedElement();
+    window.events = [];
+    document.addEventListener('keydown', e => {
+      window.events.push(e.type + ':' + e.key);
+    });
+    const target = document.getElementById('target');
+    target.addEventListener('beforetoggle', e => {
+      if (e.newState === 'closed') {
+        window.events.push(e.type + ':' + e.newState);
+      }
+    });
+    target.showUnboundedElement();
   )";
   ASSERT_TRUE(ExecJs(primary_main_frame_host(), script));
   WaitForFrameReady();
@@ -523,8 +543,62 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, LightDismissEscKey) {
                    ui::VKEY_ESCAPE, false, false, false, false);
   RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
 
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return EvalJs(primary_main_frame_host(), get_style) == "hidden";
+  }));
+  // The page sees the keydown before the dismissal it didn't prevent.
+  EXPECT_EQ("keydown:Escape,beforetoggle:closed",
+            EvalJs(primary_main_frame_host(), "window.events.join()"));
+
   WaitForDestruction(std::move(tracker));
   EXPECT_EQ("hidden", EvalJs(primary_main_frame_host(), get_style));
+}
+
+// Like a popover, an unbounded element stays open if the page consumes the
+// Escape keydown, without being asked to close.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       LightDismissEscKeyPreventedByKeydown) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  std::string script = R"(
+    document.body.innerHTML = `
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <div id="target" unbounded></div>
+    `;
+    window.events = [];
+    document.addEventListener('keydown', e => {
+      window.events.push(e.type + ':' + e.key);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+      }
+    });
+    const target = document.getElementById('target');
+    target.addEventListener('beforetoggle', e => {
+      if (e.newState === 'closed') {
+        window.events.push(e.type + ':' + e.newState);
+      }
+    });
+    target.showUnboundedElement();
+  )";
+  ASSERT_TRUE(ExecJs(primary_main_frame_host(), script));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+
+  SimulateKeyPress(web_contents(), ui::DomKey::ESCAPE, ui::DomCode::ESCAPE,
+                   ui::VKEY_ESCAPE, false, false, false, false);
+  RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
+
+  // A dismissal would reach the page before the script below.
+  EXPECT_EQ("keydown:Escape",
+            EvalJs(primary_main_frame_host(), "window.events.join()"));
+  EXPECT_EQ(window, GetActiveWindow());
+  EXPECT_EQ("visible",
+            EvalJs(primary_main_frame_host(),
+                   "getComputedStyle(document.getElementById('target'))"
+                   ".visibility"));
 }
 
 IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, LightDismissClickOutside) {
@@ -711,6 +785,175 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, VisualOverflowBounds) {
   EXPECT_EQ(150, bounds.width());
   EXPECT_EQ(150, bounds.height());
 }
+
+namespace {
+
+// Shows a 100x100 unbounded element at (50, 50) with a 20px box-shadow, in a
+// page that isn't scaled to fit a wider layout viewport (as Android otherwise
+// does), so that CSS pixels are DIPs. Uses DOM APIs, not innerHTML, for WebUI's
+// TrustedTypes.
+constexpr char kShowElementWithBoxShadowScript[] = R"(
+  const meta = document.createElement('meta');
+  meta.name = 'viewport';
+  meta.content = 'width=device-width, initial-scale=1';
+  document.head.appendChild(meta);
+
+  const div = document.createElement('div');
+  div.id = 'target';
+  div.setAttribute('unbounded', '');
+  div.style.position = 'fixed';
+  div.style.left = '50px';
+  div.style.top = '50px';
+  div.style.width = '100px';
+  div.style.height = '100px';
+  div.style.boxShadow = '0 0 0 20px green';
+  document.body.appendChild(div);
+  div.showUnboundedElement().then(() => 'Success', e => e.name);
+)";
+
+constexpr int kBoxShadowExtent = 20;
+// The bounds that the renderer sends for that element, in the DIPs of its
+// frame.
+constexpr gfx::Rect kBoxShadowElementBounds(30, 30, 140, 140);
+
+}  // namespace
+
+// In a privileged document, only the element's box takes input; events over
+// its box-shadow go to what is beneath the window.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       HitTestBoundsExcludeBoxShadow) {
+  GURL webui_url = GURL(std::string(kChromeUIScheme) + "://" +
+                        std::string(kChromeUIBlobInternalsHost));
+  EXPECT_TRUE(NavigateToURL(shell(), webui_url));
+  EXPECT_EQ("Success",
+            EvalJs(primary_main_frame_host(), kShowElementWithBoxShadowScript,
+                   EXECUTE_SCRIPT_NO_USER_GESTURE));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  const gfx::Rect bounds = window->GetBounds();
+  EXPECT_EQ(gfx::Size(140, 140), bounds.size());
+
+#if defined(USE_AURA)
+  gfx::Rect expected_hit_test_bounds = bounds;
+  expected_hit_test_bounds.Inset(kBoxShadowExtent);
+  EXPECT_EQ(expected_hit_test_bounds, window->GetHitTestBounds());
+
+  // On desktop Aura, the targeter is on the surface window's top-level host
+  // window, and the surface window has none. Elsewhere it is on the surface
+  // window.
+  aura::Window* native_window = window->GetNativeWindow();
+  aura::Window* hit_test_window = native_window;
+  if (native_window->GetRootWindow() !=
+      web_contents()->GetNativeView()->GetRootWindow()) {
+    hit_test_window = native_window->parent();
+    EXPECT_FALSE(native_window->targeter());
+  }
+  ASSERT_TRUE(hit_test_window->targeter());
+  gfx::Rect mouse_rect;
+  gfx::Rect touch_rect;
+  ASSERT_TRUE(hit_test_window->targeter()->GetHitTestRects(
+      hit_test_window, &mouse_rect, &touch_rect));
+  gfx::Rect expected_rect = hit_test_window->bounds();
+  expected_rect.Inset(kBoxShadowExtent);
+  EXPECT_EQ(expected_rect, mouse_rect);
+  EXPECT_EQ(expected_rect, touch_rect);
+#else
+  // TODO(crbug.com/508672616): Not implemented on this platform.
+  EXPECT_EQ(bounds, window->GetHitTestBounds());
+#endif  // defined(USE_AURA)
+}
+
+// Unprivileged documents' whole window takes input.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       HitTestBoundsCoverWindowOnOpenWeb) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+  EXPECT_EQ("Success",
+            EvalJs(primary_main_frame_host(), kShowElementWithBoxShadowScript));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  EXPECT_EQ(gfx::Size(140, 140), window->GetBounds().size());
+  EXPECT_EQ(window->GetBounds(), window->GetHitTestBounds());
+
+  // The browser ignores insets sent by a compromised renderer.
+  const gfx::Rect bounds = window->GetBounds();
+  ASSERT_TRUE(GetActiveHost());
+  GetActiveHost()->UpdateBounds(kBoxShadowElementBounds,
+                                gfx::Insets(kBoxShadowExtent));
+  EXPECT_EQ(bounds, window->GetBounds());
+  EXPECT_EQ(bounds, window->GetHitTestBounds());
+}
+
+#if defined(USE_AURA)
+// A click on the owner view under the box-shadow is outside of the element,
+// so it dismisses the surface.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       LightDismissClickOnBoxShadow) {
+  GURL webui_url = GURL(std::string(kChromeUIScheme) + "://" +
+                        std::string(kChromeUIBlobInternalsHost));
+  EXPECT_TRUE(NavigateToURL(shell(), webui_url));
+  EXPECT_EQ("Success",
+            EvalJs(primary_main_frame_host(), kShowElementWithBoxShadowScript,
+                   EXECUTE_SCRIPT_NO_USER_GESTURE));
+  WaitForFrameReady();
+
+  std::string get_style =
+      "getComputedStyle(document.getElementById('target')).visibility";
+  EXPECT_EQ("visible", EvalJs(primary_main_frame_host(), get_style,
+                              EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+
+  // The window doesn't follow the owner view when it moves, as it does while
+  // the shell window settles (crbug.com/567606993). Re-place it so that the
+  // screen-positioned clicks below land where the window is.
+  ASSERT_TRUE(GetActiveHost());
+  GetActiveHost()->UpdateBounds(kBoxShadowElementBounds,
+                                gfx::Insets(kBoxShadowExtent));
+  RenderWidgetHostView* view = web_contents()->GetRenderWidgetHostView();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return window->GetBounds().origin() ==
+           view->GetViewBounds().origin() +
+               kBoxShadowElementBounds.OffsetFromOrigin();
+  })) << "window bounds: "
+      << window->GetBounds().ToString()
+      << ", view bounds: " << view->GetViewBounds().ToString();
+  const gfx::Rect bounds = window->GetBounds();
+  const gfx::Rect hit_test_bounds = window->GetHitTestBounds();
+  SCOPED_TRACE(testing::Message()
+               << "window bounds: " << bounds.ToString()
+               << ", hit-test bounds: " << hit_test_bounds.ToString()
+               << ", view bounds: " << view->GetViewBounds().ToString());
+
+  // Inside the element: not an outside click.
+  SimulateMouseClickAt(web_contents(), 0, blink::WebMouseEvent::Button::kLeft,
+                       gfx::Point(100, 100));
+  RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
+  EXPECT_EQ("visible", EvalJs(primary_main_frame_host(), get_style,
+                              EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_EQ(window, GetActiveWindow());
+
+  // Over the box-shadow left of the element: the press reaches the owner view.
+  const gfx::Point point_over_shadow(bounds.x() + kBoxShadowExtent / 2,
+                                     bounds.CenterPoint().y());
+  ASSERT_TRUE(bounds.Contains(point_over_shadow));
+  ASSERT_FALSE(hit_test_bounds.Contains(point_over_shadow));
+  auto tracker = CreateDestructionTracker(*window);
+  ui::test::EventGenerator generator(
+      web_contents()->GetNativeView()->GetRootWindow());
+  generator.MoveMouseTo(point_over_shadow);
+  generator.ClickLeftButton();
+  RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
+  EXPECT_EQ("hidden", EvalJs(primary_main_frame_host(), get_style,
+                             EXECUTE_SCRIPT_NO_USER_GESTURE));
+  WaitForDestruction(std::move(tracker));
+}
+#endif  // defined(USE_AURA)
 
 IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
                        RequestWithZeroSizeBoundsSucceeds) {
@@ -1481,7 +1724,10 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   })) << "Expected "
       << expected_bounds.ToString() << ", got "
       << window->GetBounds().ToString();
-  EXPECT_NE(initial_surface_id, window->GetLocalSurfaceId());
+  // The resize is embedded from a child LocalSurfaceId once the renderer's
+  // resized surface activates, which can be after the window is resized.
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return window->GetLocalSurfaceId() != initial_surface_id; }));
 }
 
 // Verifies that when an unbounded element is positioned outside the subframe's
@@ -1690,7 +1936,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
                        gfx::Point(195, 195));
   RunUntilInputProcessed(iframe->GetRenderWidgetHost());
   EXPECT_TRUE(EvalJs(iframe, "window.__clicked").ExtractBool());
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   // Clicking on the exact top-left boundary of the unbounded surface must not
@@ -1698,7 +1945,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   SimulateMouseClickAt(web_contents(), 0, blink::WebMouseEvent::Button::kLeft,
                        gfx::Point(170, 170));
   RunUntilInputProcessed(iframe->GetRenderWidgetHost());
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   // Clicking outside the unbounded surface dismisses it.
@@ -1762,7 +2010,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   EXPECT_TRUE(EvalJs(iframe, "window.__touched").ExtractBool());
   EXPECT_TRUE(base::test::RunUntil(
       [&]() { return EvalJs(iframe, "window.__clicked").ExtractBool(); }));
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   // A secondary finger landing outside while finger 0 is active inside must not
@@ -1776,7 +2025,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
                                 base::TimeTicks::Now());
   RunUntilInputProcessed(root_host);
   RunUntilInputProcessed(iframe->GetRenderWidgetHost());
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   pointer_driver->Cancel(1, SyntheticPointerActionParams::Button::LEFT);
@@ -1784,7 +2034,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   pointer_driver->DispatchEvent(synthetic_gesture_target.get(),
                                 base::TimeTicks::Now());
   RunUntilInputProcessed(root_host);
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   // Tap outside the unbounded surface to dismiss it.
@@ -1894,7 +2145,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
 
   EXPECT_TRUE(
       EvalJs(primary_main_frame_host(), "window.__mousedown").ExtractBool());
-  EXPECT_FALSE(root_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      root_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
 
   // Clicking outside the unbounded element still dismisses even with offset
@@ -1961,6 +2213,196 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, DynamicBoundsSync) {
     EXPECT_EQ(200, bounds.height());
   }
 }
+
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       ResizeEmbedsChildLocalSurfaceId) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  std::string script = R"(
+    document.body.innerHTML = `
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <div id="child" style="width:100px; height:100px; position:absolute;
+           top:10px; left:10px; background:green;" unbounded></div>
+    `;
+    document.getElementById('child').showUnboundedElement();
+  )";
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), script));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  EXPECT_EQ(gfx::Size(100, 100), window->GetBounds().size());
+  const viz::LocalSurfaceId initial_id = window->GetLocalSurfaceId();
+  ASSERT_TRUE(initial_id.is_valid());
+
+  // Grow within viewport bounds so the browser does not constrain the size.
+  std::string resize_script = R"(
+    const div = document.getElementById('child');
+    div.style.width = '150px';
+    div.style.height = '200px';
+  )";
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), resize_script));
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return window->GetBounds().size() == gfx::Size(150, 200) &&
+           window->GetLocalSurfaceId().child_sequence_number() >
+               initial_id.child_sequence_number();
+  }));
+
+  const viz::LocalSurfaceId resized_id = window->GetLocalSurfaceId();
+  EXPECT_EQ(initial_id.embed_token(), resized_id.embed_token());
+  EXPECT_EQ(initial_id.parent_sequence_number(),
+            resized_id.parent_sequence_number());
+
+  // Browser constraints only clip the surface, so they don't allocate a new
+  // LocalSurfaceId, even when they change the window size.
+  ASSERT_TRUE(GetActiveHost());
+  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000),
+                                gfx::Insets());
+  const gfx::Size constrained_size = window->GetBounds().size();
+  EXPECT_NE(gfx::Size(150, 200), constrained_size);
+  EXPECT_NE(gfx::Size(10000, 10000), constrained_size);
+  EXPECT_EQ(resized_id, window->GetLocalSurfaceId());
+
+  GetActiveHost()->UpdateBounds(gfx::Rect(20, 20, 10000, 10000), gfx::Insets());
+  EXPECT_NE(constrained_size, window->GetBounds().size());
+  EXPECT_EQ(resized_id, window->GetLocalSurfaceId());
+}
+
+// Under TreesInViz, the frame sink in Viz starts over from the last id that the
+// renderer was given when the renderer's LayerContext is re-created. That id
+// doesn't have the child ids that the window embedded since.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       StaleChildSurfaceStartsNewAllocationGroup) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  std::string script = R"(
+    document.body.innerHTML = `
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <div id="child" style="width:100px; height:100px; position:absolute;
+           top:10px; left:10px; background:green;" unbounded></div>
+    `;
+    document.getElementById('child').showUnboundedElement();
+  )";
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), script));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  const viz::LocalSurfaceId initial_id = window->GetLocalSurfaceId();
+
+  // Resize, so that the window embeds a child id.
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), R"(
+    document.getElementById('child').style.width = '150px';
+    document.getElementById('child').style.height = '200px';
+  )"));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return window->GetBounds().size() == gfx::Size(150, 200) &&
+           window->GetLocalSurfaceId().child_sequence_number() >
+               initial_id.child_sequence_number();
+  })) << window->GetBounds().ToString()
+      << ", " << window->GetLocalSurfaceId();
+  const viz::LocalSurfaceId embedded_id = window->GetLocalSurfaceId();
+  ASSERT_EQ(initial_id.parent_sequence_number(),
+            embedded_id.parent_sequence_number());
+
+  // A surface activates under the id that the renderer was given.
+  static_cast<viz::mojom::FrameSinkManagerClient*>(GetHostFrameSinkManager())
+      ->OnFirstSurfaceActivation(
+          viz::SurfaceInfo(viz::SurfaceId(window->GetFrameSinkId(), initial_id),
+                           1.f, gfx::Size(150, 200)));
+  const viz::LocalSurfaceId new_id = window->GetLocalSurfaceId();
+  if (!GetParam()) {
+    // Without TreesInViz the renderer's ids don't go back, and surfaces that
+    // aren't newer are ignored.
+    EXPECT_EQ(embedded_id, new_id);
+    return;
+  }
+  EXPECT_NE(embedded_id.embed_token(), new_id.embed_token());
+  EXPECT_GT(new_id.parent_sequence_number(),
+            embedded_id.parent_sequence_number());
+  EXPECT_EQ(embedded_id.child_sequence_number(),
+            new_id.child_sequence_number());
+
+  // The renderer is told about the new id. Its first frame under that id may
+  // already have the next size, which doesn't take a child id, so resize
+  // twice: the second size needs a child id, and that is only embedded if it
+  // is in the new allocation group.
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), R"(
+    document.getElementById('child').style.width = '180px';
+    document.getElementById('child').style.height = '220px';
+  )"));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return window->GetBounds().size() == gfx::Size(180, 220);
+  })) << window->GetBounds().ToString()
+      << ", " << window->GetLocalSurfaceId();
+  WaitForFrameReady();
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), R"(
+    document.getElementById('child').style.width = '200px';
+    document.getElementById('child').style.height = '240px';
+  )"));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    const viz::LocalSurfaceId id = window->GetLocalSurfaceId();
+    return window->GetBounds().size() == gfx::Size(200, 240) &&
+           id.embed_token() == new_id.embed_token() &&
+           id.child_sequence_number() > new_id.child_sequence_number();
+  })) << window->GetBounds().ToString()
+      << ", " << window->GetLocalSurfaceId() << ", expected a child id of "
+      << new_id;
+}
+
+#if defined(USE_AURA)
+// The renderer resends its bounds after a device scale factor change, and the
+// window allocates a new parent LocalSurfaceId when it gets them at a new scale
+// factor.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       DeviceScaleFactorChangeAllocatesParentLocalSurfaceId) {
+  GURL url(embedded_test_server()->GetURL("/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  std::string script = R"(
+    document.body.innerHTML = `
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <div id="child" style="width:100px; height:100px; position:absolute;
+           top:10px; left:10px; background:green;" unbounded></div>
+    `;
+    document.getElementById('child').showUnboundedElement();
+  )";
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), script));
+  WaitForFrameReady();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  ASSERT_TRUE(GetActiveHost());
+  aura::Window* native_window = window->GetNativeWindow();
+  ASSERT_TRUE(native_window);
+  const gfx::Rect bounds = window->GetBounds();
+  const viz::LocalSurfaceId initial_id = window->GetLocalSurfaceId();
+
+  // Unchanged bounds at the same scale factor keep the id.
+  GetActiveHost()->UpdateBounds(gfx::Rect(10, 10, 100, 100), gfx::Insets());
+  EXPECT_EQ(bounds, window->GetBounds());
+  EXPECT_EQ(initial_id, window->GetLocalSurfaceId());
+
+  // The window doesn't allocate an id on its own when the scale factor
+  // changes, only when it gets the bounds that the renderer resends.
+  native_window->layer()->OnDeviceScaleFactorChanged(
+      2 * native_window->layer()->device_scale_factor());
+  EXPECT_EQ(initial_id, window->GetLocalSurfaceId());
+  GetActiveHost()->UpdateBounds(gfx::Rect(10, 10, 100, 100), gfx::Insets());
+  EXPECT_EQ(bounds, window->GetBounds());
+  const viz::LocalSurfaceId new_id = window->GetLocalSurfaceId();
+  EXPECT_EQ(initial_id.embed_token(), new_id.embed_token());
+  EXPECT_GT(new_id.parent_sequence_number(),
+            initial_id.parent_sequence_number());
+
+  // Further bounds at that scale factor keep the new id.
+  GetActiveHost()->UpdateBounds(gfx::Rect(10, 10, 100, 100), gfx::Insets());
+  EXPECT_EQ(new_id, window->GetLocalSurfaceId());
+}
+#endif  // defined(USE_AURA)
 
 IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest, NestedOutOfFlowBoundsSync) {
   GURL url(embedded_test_server()->GetURL("/title1.html"));
@@ -2618,7 +3060,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   key_up_event.windows_key_code = ui::VKEY_T;
   primary_main_frame_host()->GetRenderWidgetHost()->ForwardKeyboardEvent(
       key_up_event);
-  EXPECT_FALSE(main_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      main_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
   EXPECT_EQ("visible", EvalJs(primary_main_frame_host(), get_style));
 
@@ -2628,7 +3071,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   key_down_event.windows_key_code = ui::VKEY_T;
   primary_main_frame_host()->GetRenderWidgetHost()->ForwardKeyboardEvent(
       key_down_event);
-  EXPECT_TRUE(main_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_TRUE(
+      main_view->unbounded_surface_controller().TakeDismissCalledForTesting());
 
   web_contents()->SetDelegate(original_delegate);
 
@@ -2734,7 +3178,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   primary_main_frame_host()->GetRenderWidgetHost()->ForwardKeyboardEvent(
       normal_key_down_event);
   RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
-  EXPECT_FALSE(main_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      main_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
   EXPECT_EQ("visible", EvalJs(primary_main_frame_host(), get_style));
 
@@ -2746,7 +3191,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   primary_main_frame_host()->GetRenderWidgetHost()->ForwardKeyboardEvent(
       key_up_event);
   RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
-  EXPECT_FALSE(main_view->TakeDismissUnboundedSurfaceCalledForTesting());
+  EXPECT_FALSE(
+      main_view->unbounded_surface_controller().TakeDismissCalledForTesting());
   EXPECT_TRUE(weak_window);
   EXPECT_EQ("visible", EvalJs(primary_main_frame_host(), get_style));
 
@@ -3231,7 +3677,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   EXPECT_EQ(expected_initial_bounds, window->GetBounds());
 
   ASSERT_TRUE(GetActiveHost());
-  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000));
+  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000),
+                                gfx::Insets());
   EXPECT_EQ(view->GetViewBounds(), window->GetBounds());
 }
 
@@ -3339,7 +3786,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
 
   // Bypass the renderer entirely.
   ASSERT_TRUE(GetActiveHost());
-  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000));
+  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000),
+                                gfx::Insets());
   EXPECT_EQ(view->GetViewBounds(), window->GetBounds());
 }
 
@@ -3420,9 +3868,141 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
       primary_main_frame_host()->GetRenderWidgetHost()->GetView());
   ASSERT_TRUE(view);
 
-  GetActiveHost()->UpdateBounds(gfx::Rect(-100, -100, 3000, 3000));
+  GetActiveHost()->UpdateBounds(gfx::Rect(-100, -100, 3000, 3000),
+                                gfx::Insets());
   EXPECT_FALSE(view->GetViewBounds().Contains(window->GetBounds()));
 }
+
+// A privileged subframe of an unprivileged page (e.g. an allowlisted extension
+// in a web page) gets no pass-through, whatever its renderer sends.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       PrivilegedSubframeOfUnprivilegedPageHitTestBounds) {
+  class PrivilegedSubframeBrowserClient
+      : public ContentBrowserTestContentBrowserClient {
+   public:
+    bool IsUnboundedElementAllowed(
+        RenderFrameHost* render_frame_host) override {
+      return render_frame_host &&
+             render_frame_host->GetLastCommittedOrigin().host() == "b.com";
+    }
+  };
+  PrivilegedSubframeBrowserClient browser_client;
+
+  GURL url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  GURL iframe_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  std::string setup_script = base::StringPrintf(R"(
+    const iframe = document.createElement('iframe');
+    iframe.allow = 'unbounded-element';
+    iframe.src = '%s';
+    iframe.style.cssText = 'width:300px; height:300px; position:absolute; ' +
+        'top:50px; left:50px; border:none;';
+    document.body.appendChild(iframe);
+  )",
+                                                iframe_url.spec().c_str());
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), setup_script));
+  EXPECT_TRUE(WaitForLoadStop(web_contents()));
+
+  RenderFrameHostImpl* iframe = static_cast<RenderFrameHostImpl*>(
+      ChildFrameAt(primary_main_frame_host(), 0));
+  ASSERT_TRUE(iframe);
+  WaitForHitTestData(iframe);
+  ASSERT_EQ(RenderFrameHostImpl::UnboundedElementAuth::kAllowedPrivileged,
+            iframe->GetUnboundedElementAuth());
+  ASSERT_NE(RenderFrameHostImpl::UnboundedElementAuth::kAllowedPrivileged,
+            primary_main_frame_host()->GetUnboundedElementAuth());
+
+  EXPECT_EQ("Success", EvalJs(iframe, kShowElementWithBoxShadowScript));
+  WaitForFrameReady();
+  MainThreadFrameObserver iframe_frame_observer(iframe->GetRenderWidgetHost());
+  iframe_frame_observer.Wait();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  UnboundedSurfaceHostImpl* host =
+      UnboundedSurfaceHostImpl::GetForCurrentDocument(iframe);
+  ASSERT_TRUE(host);
+  const gfx::Rect bounds = window->GetBounds();
+  host->UpdateBounds(kBoxShadowElementBounds, gfx::Insets(kBoxShadowExtent));
+  EXPECT_FALSE(bounds.IsEmpty());
+  EXPECT_EQ(bounds, window->GetBounds());
+  EXPECT_EQ(bounds, window->GetHitTestBounds());
+}
+
+#if defined(USE_AURA)
+// In a rotated subframe, the hit-test area is the screen bounding box of the
+// inset area, and insets that collapse one dimension leave nothing to hit.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       HitTestInsetsCollapsingOneDimensionInRotatedSubframe) {
+  class PrivilegedSubframeBrowserClient
+      : public ContentBrowserTestContentBrowserClient {
+   public:
+    bool IsUnboundedElementAllowed(
+        RenderFrameHost* render_frame_host) override {
+      return render_frame_host &&
+             (render_frame_host->GetLastCommittedOrigin().host() == "a.com" ||
+              render_frame_host->GetLastCommittedOrigin().host() == "b.com");
+    }
+  };
+  PrivilegedSubframeBrowserClient browser_client;
+
+  GURL url(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  GURL iframe_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  std::string setup_script = base::StringPrintf(R"(
+    const iframe = document.createElement('iframe');
+    iframe.allow = 'unbounded-element';
+    iframe.src = '%s';
+    iframe.style.cssText = 'width:200px; height:200px; position:absolute; ' +
+        'top:100px; left:100px; border:none; transform:rotate(45deg);';
+    document.body.appendChild(iframe);
+  )",
+                                                iframe_url.spec().c_str());
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), setup_script));
+  EXPECT_TRUE(WaitForLoadStop(web_contents()));
+
+  RenderFrameHostImpl* iframe = static_cast<RenderFrameHostImpl*>(
+      ChildFrameAt(primary_main_frame_host(), 0));
+  ASSERT_TRUE(iframe);
+  ASSERT_TRUE(iframe->IsCrossProcessSubframe());
+  ASSERT_EQ(RenderFrameHostImpl::UnboundedElementAuth::kAllowedPrivileged,
+            iframe->GetUnboundedElementAuth());
+  WaitForHitTestData(iframe);
+
+  EXPECT_EQ("Success", EvalJs(iframe, kShowElementWithBoxShadowScript));
+  WaitForFrameReady();
+  MainThreadFrameObserver iframe_frame_observer(iframe->GetRenderWidgetHost());
+  iframe_frame_observer.Wait();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  UnboundedSurfaceHostImpl* host =
+      UnboundedSurfaceHostImpl::GetForCurrentDocument(iframe);
+  ASSERT_TRUE(host);
+
+  const gfx::Rect bounds = window->GetBounds();
+  host->UpdateBounds(kBoxShadowElementBounds, gfx::Insets(kBoxShadowExtent));
+  ASSERT_EQ(bounds, window->GetBounds());
+  const gfx::Rect hit_test_bounds = window->GetHitTestBounds();
+  EXPECT_FALSE(hit_test_bounds.IsEmpty()) << bounds.ToString();
+  EXPECT_TRUE(bounds.Contains(hit_test_bounds));
+  EXPECT_NE(bounds, hit_test_bounds);
+
+  host->UpdateBounds(kBoxShadowElementBounds, gfx::Insets::VH(70, 0));
+  EXPECT_TRUE(window->GetHitTestBounds().IsEmpty())
+      << window->GetHitTestBounds().ToString() << " in " << bounds.ToString();
+  // Input isn't routed to the surface there either, whatever the tolerance.
+  const gfx::Point origin_in_root =
+      window->GetHitTestBounds().origin() - web_contents()
+                                                ->GetRenderWidgetHostView()
+                                                ->GetViewBounds()
+                                                .OffsetFromOrigin();
+  EXPECT_FALSE(window->ContainsRootPoint(gfx::PointF(origin_in_root),
+                                         /*tolerance=*/0.01f));
+}
+#endif  // defined(USE_AURA)
 
 // Verifies that if an untrusted outermost main frame (c.com) embeds a trusted
 // intermediate frame (a.com) which in turn embeds a privileged subframe
@@ -3517,7 +4097,8 @@ IN_PROC_BROWSER_TEST_P(
       primary_main_frame_host()->GetRenderWidgetHost()->GetView());
   ASSERT_TRUE(view);
 
-  GetActiveHost()->UpdateBounds(gfx::Rect(-100, -100, 3000, 3000));
+  GetActiveHost()->UpdateBounds(gfx::Rect(-100, -100, 3000, 3000),
+                                gfx::Insets());
   EXPECT_EQ(view->GetViewBounds(), window->GetBounds());
 }
 
@@ -3587,7 +4168,8 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
 
   // Bypass the renderer entirely.
   ASSERT_TRUE(GetActiveHost());
-  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000));
+  GetActiveHost()->UpdateBounds(gfx::Rect(-1000, -1000, 10000, 10000),
+                                gfx::Insets());
   EXPECT_EQ(initial_bounds, window->GetBounds());
 }
 
@@ -3873,13 +4455,17 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
     EXPECT_FALSE(DispatchKeyPress(other_window, ui::VKEY_ESCAPE, ui::EF_NONE));
     EXPECT_EQ(1, recorder.TakeDismissCount());
 
-    // Escape in the surface's host window or on the surface window itself
-    // dismisses and consumes the event.
+    // Escape in the surface's host window dismisses and consumes the event.
     EXPECT_TRUE(
         DispatchKeyPress(shell()->window(), ui::VKEY_ESCAPE, ui::EF_NONE));
     EXPECT_EQ(1, recorder.TakeDismissCount());
+
+    // Escape on the surface window itself is consumed and forwarded to the
+    // page, and dismisses the surface once the page doesn't consume it.
     EXPECT_TRUE(DispatchKeyPress(window->GetNativeWindow(), ui::VKEY_ESCAPE,
                                  ui::EF_NONE));
+    EXPECT_EQ(0, recorder.TakeDismissCount());
+    RunUntilInputProcessed(primary_main_frame_host()->GetRenderWidgetHost());
     EXPECT_EQ(1, recorder.TakeDismissCount());
   }
 
@@ -3906,6 +4492,60 @@ IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
   EXPECT_EQ(false, EvalJs(iframe,
                           "document.getElementById('target').matches("
                           "':unbounded')"));
+}
+
+// An Escape key press aimed at the owner view goes to the page first, and
+// dismisses the surface only if the page doesn't consume the keydown. One
+// aimed outside the owner view dismisses the surface right away.
+IN_PROC_BROWSER_TEST_P(UnboundedElementBrowserTest,
+                       EscapeKeyPressGoesToPageInOwnerView) {
+  EXPECT_TRUE(
+      NavigateToURL(shell(), embedded_test_server()->GetURL("/title1.html")));
+  Shell* other_shell = CreateBrowser();
+  ASSERT_TRUE(other_shell);
+  aura::Window* other_window = other_shell->window();
+  ASSERT_TRUE(other_window);
+
+  ShowUnboundedElement(primary_main_frame_host());
+  WaitForFrameReady();
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  ScopedDismissRecorder recorder(window, GetActiveHost());
+
+  RenderWidgetHostImpl* render_widget_host =
+      primary_main_frame_host()->GetRenderWidgetHost();
+  aura::Window* owner_window =
+      web_contents()->GetRenderWidgetHostView()->GetNativeView();
+  ASSERT_TRUE(owner_window);
+
+  // The page ignores the keydown, so the surface is dismissed once the
+  // renderer acks it.
+  DispatchKeyPress(owner_window, ui::VKEY_ESCAPE, ui::EF_NONE);
+  EXPECT_EQ(0, recorder.TakeDismissCount());
+  RunUntilInputProcessed(render_widget_host);
+  EXPECT_EQ(1, recorder.TakeDismissCount());
+
+  // The page consumes the keydown, so the surface stays open.
+  ASSERT_TRUE(ExecJs(primary_main_frame_host(), R"(
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+      }
+    });
+  )"));
+  DispatchKeyPress(owner_window, ui::VKEY_ESCAPE, ui::EF_NONE);
+  RunUntilInputProcessed(render_widget_host);
+  EXPECT_EQ(0, recorder.TakeDismissCount());
+
+  // Escape aimed at the browser UI around the owner view (e.g. the omnibox)
+  // dismisses the surface right away, and is consumed.
+  EXPECT_TRUE(
+      DispatchKeyPress(shell()->window(), ui::VKEY_ESCAPE, ui::EF_NONE));
+  EXPECT_EQ(1, recorder.TakeDismissCount());
+
+  // So does Escape aimed at another window.
+  DispatchKeyPress(other_window, ui::VKEY_ESCAPE, ui::EF_NONE);
+  EXPECT_EQ(1, recorder.TakeDismissCount());
 }
 
 // Deactivating the window that hosts the owner view, or a cancel-mode event
@@ -4870,6 +5510,67 @@ IN_PROC_BROWSER_TEST_F(
 
   EXPECT_TRUE(view->GetViewBounds().Contains(window->GetBounds()));
   EXPECT_EQ(view->GetViewBounds(), window->GetBounds());
+}
+
+// A subframe opted in by a privileged main frame isn't privileged itself, so
+// it gets no pass-through, whatever its renderer sends.
+IN_PROC_BROWSER_TEST_F(UnboundedElementWebUITest,
+                       UntrustedIframeHitTestBoundsCoverWindow) {
+  GURL webui_url(
+      GetWebUIURL("web-ui/title1.html?childsrc=*&notrustedtypes=true"));
+  EXPECT_TRUE(NavigateToURL(shell(), webui_url));
+
+  GURL iframe_url(embedded_test_server()->GetURL("/title1.html"));
+  std::string setup_script = base::StringPrintf(R"(
+    const iframe = document.createElement('iframe');
+    iframe.allow = 'unbounded-element';
+    iframe.src = '%s';
+    iframe.style.cssText = 'width:300px; height:300px; position:absolute; ' +
+        'top:50px; left:50px; border:none;';
+    document.body.appendChild(iframe);
+  )",
+                                                iframe_url.spec().c_str());
+  EXPECT_TRUE(ExecJs(primary_main_frame_host(), setup_script));
+  EXPECT_TRUE(WaitForLoadStop(web_contents()));
+
+  RenderFrameHostImpl* iframe = static_cast<RenderFrameHostImpl*>(
+      ChildFrameAt(primary_main_frame_host(), 0));
+  ASSERT_TRUE(iframe);
+  WaitForHitTestData(iframe);
+  ASSERT_EQ(RenderFrameHostImpl::UnboundedElementAuth::kAllowedPrivileged,
+            primary_main_frame_host()->GetUnboundedElementAuth());
+  ASSERT_EQ(
+      RenderFrameHostImpl::UnboundedElementAuth::kAllowedByPrivilegedMainFrame,
+      iframe->GetUnboundedElementAuth());
+
+  EXPECT_EQ("Success", EvalJs(iframe, kShowElementWithBoxShadowScript));
+  WaitForFrameReady();
+  MainThreadFrameObserver iframe_frame_observer(iframe->GetRenderWidgetHost());
+  iframe_frame_observer.Wait();
+
+  UnboundedSurfaceWindow* window = GetActiveWindow();
+  ASSERT_TRUE(window);
+  EXPECT_FALSE(window->GetBounds().IsEmpty());
+  EXPECT_EQ(window->GetBounds(), window->GetHitTestBounds());
+
+  // A compromised renderer's insets are ignored too.
+  UnboundedSurfaceHostImpl* host =
+      UnboundedSurfaceHostImpl::GetForCurrentDocument(iframe);
+  ASSERT_TRUE(host);
+  const gfx::Rect bounds = window->GetBounds();
+  host->UpdateBounds(kBoxShadowElementBounds, gfx::Insets(kBoxShadowExtent));
+  EXPECT_EQ(bounds, window->GetBounds());
+  EXPECT_EQ(bounds, window->GetHitTestBounds());
+#if defined(USE_AURA)
+  // No targeter on the surface window, nor on desktop Aura on the top-level
+  // window that hosts it.
+  aura::Window* native_window = window->GetNativeWindow();
+  EXPECT_FALSE(native_window->targeter());
+  if (native_window->GetRootWindow() !=
+      web_contents()->GetNativeView()->GetRootWindow()) {
+    EXPECT_FALSE(native_window->parent()->targeter());
+  }
+#endif  // defined(USE_AURA)
 }
 
 IN_PROC_BROWSER_TEST_F(UnboundedElementWebUITest,

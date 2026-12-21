@@ -12,6 +12,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -50,11 +52,14 @@ import org.robolectric.shadows.ShadowSystemClock;
 
 import org.chromium.base.Callback;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsVisibilityManager;
@@ -63,10 +68,11 @@ import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicEnabling;
 import org.chromium.chrome.browser.glic.GlicEnablingJni;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.TestProfile;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.actions.ActionId;
@@ -135,6 +141,8 @@ public class BottomBarEducationCoordinatorUnitTest {
     @Mock private Tab mTab;
 
     private final PrefService mPrefService = PrefService.createForTesting();
+    private final SettableNullableObservableSupplier<Profile> mProfileSupplier =
+            ObservableSuppliers.createNullable();
     @Mock private Tracker mTracker;
 
     private Activity mActivity;
@@ -149,6 +157,7 @@ public class BottomBarEducationCoordinatorUnitTest {
 
     @Before
     public void setUp() {
+        BottomBarEducationCoordinator.resetEducationShownThisSessionAfterTestForTesting();
         // Registered default of prefs::kBottomBarGlicButtonEnabled.
         mPrefService.setBoolean(Pref.BOTTOM_BAR_GLIC_BUTTON_ENABLED, true);
         UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
@@ -166,6 +175,8 @@ public class BottomBarEducationCoordinatorUnitTest {
         when(mVisibilityManager.getBrowserVisibilityDelegate()).thenReturn(mVisibilityDelegate);
         when(mVisibilityManager.getControlsPosition()).thenReturn(ControlsPosition.TOP);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        when(mProfile.getBaseName()).thenReturn("Default");
+        mProfileSupplier.set(mProfile);
         GlicEnablingJni.setInstanceForTesting(mGlicEnablingJniMock);
         when(mGlicEnablingJniMock.isEnabledForProfile(any())).thenReturn(true);
     }
@@ -176,9 +187,10 @@ public class BottomBarEducationCoordinatorUnitTest {
             mCoordinator.destroy();
         }
         TrackerFactory.setTrackerForTests(null);
-        BottomBarActionEligibility.setCachedCandidateExtraActionForTesting(null);
-        ChromeSharedPreferences.getInstance()
-                .removeKey(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE);
+        if (mProfile != null) {
+            BottomBarConfigUtils.getPrefs(mProfile)
+                    .removeKey(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE);
+        }
     }
 
     @Test
@@ -199,16 +211,63 @@ public class BottomBarEducationCoordinatorUnitTest {
     @Test
     public void testEducationShownThisSession_IsFalseBeforeBubbleShows() {
         setupForShow();
-        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         triggerShow();
-        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         assertEquals(DefaultPinState.KEPT_ON, readPinState());
+    }
+
+    @Test
+    public void testEducationShownThisSession_IsolatedAcrossProfiles() {
+        TestProfile profileA = TestProfile.createRegular("Default");
+        TestProfile incognitoProfileA = TestProfile.createIncognito(profileA);
+        TestProfile profileB = TestProfile.createRegular("Profile 1");
+        UserPrefs.setPrefServiceForTesting(profileA, mPrefService);
+        UserPrefs.setPrefServiceForTesting(profileB, mPrefService);
+        mProfile = profileA;
+        setupForShow();
+
+        triggerShow();
+
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(profileA));
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(incognitoProfileA));
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(profileB));
+    }
+
+    @Test
+    public void testEducationShownThisSession_ClearedOnProfileDestroyed() {
+        TestProfile profileA = TestProfile.createRegular("Default");
+        TestProfile profileB = TestProfile.createRegular("Profile 1");
+        UserPrefs.setPrefServiceForTesting(profileA, mPrefService);
+        UserPrefs.setPrefServiceForTesting(profileB, mPrefService);
+        mProfile = profileA;
+        setupForShow();
+
+        triggerShow();
+        BottomBarEducationCoordinator.setEducationShownThisSessionForTesting(profileB);
+        ProfileManager.onProfileDestroyed(profileA);
+
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(profileA));
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(profileB));
+    }
+
+    @Test
+    public void testHasEducationShownThisSession_ProfileShuttingDown_ReturnsFalse() {
+        setupForShow();
+        triggerShow();
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
+        clearInvocations(mProfile);
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
+        verify(mProfile, never()).getOriginalProfile();
     }
 
     @Test
     public void testShouldTriggerHelpUiFalse_DoesNotShow() {
         setupForShow();
-        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         when(mTracker.shouldTriggerHelpUi(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION))
                 .thenReturn(false);
         triggerShow();
@@ -216,10 +275,10 @@ public class BottomBarEducationCoordinatorUnitTest {
         verify(mScrimManager, never()).showScrim(any());
         assertEquals(BrowserControlsState.BOTH, mVisibilityDelegate.get().intValue());
         assertNull(mCoordinator.getBubbleViewForTesting());
-        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertFalse(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .contains(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE));
+                BottomBarConfigUtils.getPrefs(mProfile)
+                        .contains(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE));
     }
 
     @Test
@@ -276,7 +335,7 @@ public class BottomBarEducationCoordinatorUnitTest {
         setupForShow();
         triggerShow();
         verify(mTracker).shouldTriggerHelpUi(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION);
-        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         assertEquals(BrowserControlsState.SHOWN, mVisibilityDelegate.get().intValue());
         mCoordinator.destroy();
         verify(mScrimManager).hideScrim(any(), anyBoolean());
@@ -304,8 +363,8 @@ public class BottomBarEducationCoordinatorUnitTest {
         assertTrue(isBubbleShowing());
 
         assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .contains(ChromePreferenceKeys.BOTTOM_BAR_ENABLED));
+                BottomBarConfigUtils.getPrefs(mProfile)
+                        .contains(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED));
 
         View bubbleView = mCoordinator.getBubbleViewForTesting();
         View switchBackBtn = bubbleView.findViewById(R.id.negative_button);
@@ -313,9 +372,9 @@ public class BottomBarEducationCoordinatorUnitTest {
         RobolectricUtil.runAllBackgroundAndUi();
 
         assertTrue(
-                ChromeSharedPreferences.getInstance()
-                        .contains(ChromePreferenceKeys.BOTTOM_BAR_ENABLED));
-        assertFalse(BottomBarConfigUtils.isBottomBarUserEnabled());
+                BottomBarConfigUtils.getPrefs(mProfile)
+                        .contains(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED));
+        assertFalse(BottomBarConfigUtils.isBottomBarUserEnabled(mProfile));
         verifyNoInteractions(settingsNavigation);
         verify(mTracker).dismissed(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION);
         assertEquals(BrowserControlsState.BOTH, mVisibilityDelegate.get().intValue());
@@ -421,6 +480,135 @@ public class BottomBarEducationCoordinatorUnitTest {
         RobolectricUtil.runAllBackgroundAndUi();
 
         verify(mScrimManager).showScrim(any());
+    }
+
+    @Test
+    public void testWouldShow_ProfileShuttingDown_ReturnsFalse() {
+        setupForShow();
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        assertFalse(mCoordinator.wouldShow(mProfile));
+        assertFalse(mCoordinator.wouldShowTooltips(mProfile));
+        verifyNoInteractions(mTracker);
+    }
+
+    @Test
+    public void testMaybeShow_ProfileShutdownBeforeCallback_DoesNotAccessTracker() {
+        setupForShow();
+        boolean[] profileShuttingDown = {false};
+        useShutdownAssertingProfileSupplier(profileShuttingDown);
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        mCoordinator.maybeShow();
+        verify(mTracker).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        profileShuttingDown[0] = true;
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mInitializedCallbackCaptor.getValue().onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(mTracker, times(1)).isInitialized();
+        verify(mTracker, never()).shouldTriggerHelpUi(any());
+        verify(mTracker, never()).wouldTriggerHelpUi(any());
+        verify(mScrimManager, never()).showScrim(any());
+        assertNull(mCoordinator.getBubbleViewForTesting());
+    }
+
+    @Test
+    public void testMaybeShow_ProfileShutdownBeforeLayoutRetry_DoesNotAccessProfileSupplier() {
+        setupForShow();
+        boolean[] profileShuttingDown = {false};
+        useShutdownAssertingProfileSupplier(profileShuttingDown);
+        mBottomBarView.setVisibility(View.INVISIBLE);
+
+        mCoordinator.maybeShow();
+        profileShuttingDown[0] = true;
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mBottomBarView.setVisibility(View.VISIBLE);
+        mBottomBarView.getViewTreeObserver().dispatchOnGlobalLayout();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verifyNoInteractions(mTracker);
+        assertNull(mCoordinator.getBubbleViewForTesting());
+    }
+
+    @Test
+    public void testMaybeShow_CancelsPendingTrackerInitOnHide() {
+        setupForShow();
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        mCoordinator.maybeShow();
+        verify(mTracker).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        mCoordinator.onBottomBarHidden();
+        mInitializedCallbackCaptor.getValue().onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(mTracker, times(1)).isInitialized();
+        verify(mTracker, never()).shouldTriggerHelpUi(any());
+        assertNull(mCoordinator.getBubbleViewForTesting());
+    }
+
+    @Test
+    public void testMaybeShow_ProfileAlreadyShuttingDown_DoesNotQueryTracker() {
+        setupForShow();
+        boolean[] profileShuttingDown = {true};
+        useShutdownAssertingProfileSupplier(profileShuttingDown);
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        triggerShow();
+
+        verifyNoInteractions(mTracker);
+        verify(mScrimManager, never()).showScrim(any());
+        assertNull(mCoordinator.getBubbleViewForTesting());
+    }
+
+    @Test
+    public void testShowBubble_ProfileShutdownBeforeRecreateLayout_DismissesWithoutShowing() {
+        setupForShow();
+        boolean[] profileShuttingDown = {false};
+        useShutdownAssertingProfileSupplier(profileShuttingDown);
+        triggerShow();
+        assertTrue(isBubbleShowing());
+
+        Configuration newConfig = new Configuration(mContext.getResources().getConfiguration());
+        newConfig.orientation = Configuration.ORIENTATION_LANDSCAPE;
+        mCoordinator.onConfigurationChanged(newConfig);
+
+        profileShuttingDown[0] = true;
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mBottomBarView.getViewTreeObserver().dispatchOnGlobalLayout();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertNull(mCoordinator.getBubbleViewForTesting());
+        verify(mScrimManager).hideScrim(any(), eq(false));
+        verify(mTracker, never()).dismissed(any());
+    }
+
+    @Test
+    public void testAcceptBubble_ProfileShuttingDown_DoesNotNotifyActiveTracker() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        triggerShow();
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mCoordinator.getBubbleViewForTesting().findViewById(R.id.positive_button).performClick();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(mTracker, never()).notifyEvent(any());
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+    }
+
+    @Test
+    public void testDismiss_ProfileShuttingDown_DoesNotAccessActiveTracker() {
+        setupForShow();
+        triggerShow();
+        assertTrue(isBubbleShowing());
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mCoordinator.destroy();
+
+        verify(mTracker, never()).dismissed(any());
     }
 
     @Test
@@ -1301,7 +1489,7 @@ public class BottomBarEducationCoordinatorUnitTest {
 
         triggerShow();
 
-        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         TextBubble tooltip = mCoordinator.getCurrentTooltipForTesting();
         assertNotNull(tooltip);
         assertTrue(tooltip.getDismissOnTouchInteractionForTesting());
@@ -1355,7 +1543,7 @@ public class BottomBarEducationCoordinatorUnitTest {
     @EnableFeatures(
             ChromeFeatureList.ANDROID_BOTTOM_BAR
                     + ":education_enabled/true/education_gemini_focused/true")
-    public void testNullProfileWhenShowingBubble_UsesDefaultCopy() {
+    public void testRotationAfterNullProfileSupplier_KeepsGeminiCopyFromActiveProfile() {
         setupForShow();
         triggerShow();
         TextView title = mCoordinator.getBubbleViewForTesting().findViewById(R.id.education_title);
@@ -1363,8 +1551,8 @@ public class BottomBarEducationCoordinatorUnitTest {
                 mContext.getString(R.string.bottom_bar_education_title_gemini),
                 title.getText().toString());
 
-        // The bubble is re-created on rotation, after the profile went away.
-        mProfile = null;
+        // The bubble is re-created on rotation after the supplier clears, reusing mActiveProfile.
+        mProfileSupplier.set(null);
         Configuration newConfig = new Configuration(mContext.getResources().getConfiguration());
         newConfig.orientation = Configuration.ORIENTATION_PORTRAIT;
         mCoordinator.onConfigurationChanged(newConfig);
@@ -1375,7 +1563,7 @@ public class BottomBarEducationCoordinatorUnitTest {
         assertTrue(isBubbleShowing());
         title = mCoordinator.getBubbleViewForTesting().findViewById(R.id.education_title);
         assertEquals(
-                mContext.getString(R.string.bottom_bar_education_title_ergonomics),
+                mContext.getString(R.string.bottom_bar_education_title_gemini),
                 title.getText().toString());
     }
 
@@ -1432,6 +1620,7 @@ public class BottomBarEducationCoordinatorUnitTest {
                         });
 
         mGlicBtn = mBottomBarView.getContainerForAction(ActionId.GLIC);
+        mProfileSupplier.set(mProfile);
 
         mCoordinator =
                 new BottomBarEducationCoordinator(
@@ -1440,7 +1629,44 @@ public class BottomBarEducationCoordinatorUnitTest {
                         mControlContainer,
                         bottomAppBarContainer,
                         mBottomBarView,
-                        () -> mProfile,
+                        mProfileSupplier,
+                        () -> mTab);
+    }
+
+    private void useShutdownAssertingProfileSupplier(boolean[] profileShuttingDown) {
+        NullableObservableSupplier<Profile> assertingSupplier =
+                new NullableObservableSupplier<>() {
+                    @Override
+                    public @Nullable Profile addObserver(
+                            Callback<? super @Nullable Profile> obs, int behavior) {
+                        return mProfileSupplier.addObserver(obs, behavior);
+                    }
+
+                    @Override
+                    public void removeObserver(Callback<? super @Nullable Profile> obs) {
+                        mProfileSupplier.removeObserver(obs);
+                    }
+
+                    @Override
+                    public int getObserverCount() {
+                        return mProfileSupplier.getObserverCount();
+                    }
+
+                    @Override
+                    public @Nullable Profile get() {
+                        assertFalse(profileShuttingDown[0]);
+                        return mProfileSupplier.get();
+                    }
+                };
+        if (mCoordinator != null) mCoordinator.destroy();
+        mCoordinator =
+                new BottomBarEducationCoordinator(
+                        mScrimManager,
+                        mVisibilityManager,
+                        mControlContainer,
+                        (View) mBottomBarView.getParent(),
+                        mBottomBarView,
+                        assertingSupplier,
                         () -> mTab);
     }
 
@@ -1773,7 +1999,7 @@ public class BottomBarEducationCoordinatorUnitTest {
 
         triggerShowGlicTooltip();
 
-        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession());
+        assertTrue(BottomBarEducationCoordinator.hasEducationShownThisSession(mProfile));
         TextBubble tooltip = mCoordinator.getCurrentTooltipForTesting();
         assertNotNull(tooltip);
         assertEquals(
@@ -1930,6 +2156,124 @@ public class BottomBarEducationCoordinatorUnitTest {
         when(mTracker.isInitialized()).thenReturn(true);
         setGlicTooltipCanTrigger();
         mInitializedCallbackCaptor.getValue().onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertNotNull(mCoordinator.getCurrentTooltipForTesting());
+    }
+
+    @Test
+    public void testGlicTooltip_ProfileShutdownBeforeCallback_DoesNotAccessTracker() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        triggerShowGlicTooltip();
+        verify(mTracker).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mInitializedCallbackCaptor.getValue().onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        verify(mTracker, never()).wouldTriggerHelpUi(any());
+        verify(mTracker, never()).wouldTriggerHelpUi(any(), any());
+        verify(mTracker, never()).shouldTriggerHelpUi(any(), any());
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+    }
+
+    @Test
+    public void testGlicTooltip_ProfileAlreadyShuttingDown_DoesNotQueryTracker() {
+        setupForShow();
+        boolean[] profileShuttingDown = {true};
+        useShutdownAssertingProfileSupplier(profileShuttingDown);
+        allowTooltipsToShowInRobolectric();
+        when(mProfile.shutdownStarted()).thenReturn(true);
+
+        triggerShowGlicTooltip();
+
+        verifyNoInteractions(mTracker);
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+    }
+
+    @Test
+    public void testGlicTooltip_ProfileShutdownBeforeLayoutRetry_DoesNotShow() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        when(mTracker.wouldTriggerHelpUi(
+                        FeatureConstants.ANDROID_BOTTOM_BAR_GLIC_STANDALONE,
+                        GLIC_TOOLTIP_PROPERTIES))
+                .thenReturn(true);
+        mGlicBtn.getTargetView().layout(0, 0, 0, 0);
+
+        triggerShowGlicTooltip();
+        clearInvocations(mTracker);
+
+        when(mProfile.shutdownStarted()).thenReturn(true);
+        mGlicBtn.getTargetView().layout(0, 0, 100, 100);
+        mBottomBarView.getViewTreeObserver().dispatchOnGlobalLayout();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+        verifyNoInteractions(mTracker);
+    }
+
+    @Test
+    public void testGlicTooltip_ProfileChangedBeforeCallback_DoesNotShowForStaleProfile() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        triggerShowGlicTooltip();
+        verify(mTracker).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        mProfile = TestProfile.createRegular("Profile 1");
+        mProfileSupplier.set(mProfile);
+        mInitializedCallbackCaptor.getValue().onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+        verify(mTracker, never()).wouldTriggerHelpUi(any());
+        verify(mTracker, never()).wouldTriggerHelpUi(any(), any());
+        verify(mTracker, never()).shouldTriggerHelpUi(any(), any());
+    }
+
+    @Test
+    public void testGlicTooltip_ProfileChangedWhilePendingInit_RegistersForNewProfile() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        triggerShowGlicTooltip();
+        mProfile = TestProfile.createRegular("Profile 1");
+        mProfileSupplier.set(mProfile);
+        triggerShowGlicTooltip();
+        verify(mTracker, times(2)).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        List<Callback<Boolean>> callbacks = mInitializedCallbackCaptor.getAllValues();
+        setGlicTooltipCanTrigger();
+        callbacks.get(0).onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertNull(mCoordinator.getCurrentTooltipForTesting());
+
+        callbacks.get(1).onResult(true);
+        RobolectricUtil.runAllBackgroundAndUi();
+        assertNotNull(mCoordinator.getCurrentTooltipForTesting());
+    }
+
+    @Test
+    public void testGlicTooltip_HiddenAndReshownBeforeFirstCallback_IgnoresStaleCallback() {
+        setupForShow();
+        allowTooltipsToShowInRobolectric();
+        when(mTracker.isInitialized()).thenReturn(false);
+
+        triggerShowGlicTooltip();
+        mCoordinator.onBottomBarHidden();
+        triggerShowGlicTooltip();
+        verify(mTracker, times(2)).addOnInitializedCallback(mInitializedCallbackCaptor.capture());
+
+        List<Callback<Boolean>> callbacks = mInitializedCallbackCaptor.getAllValues();
+        setGlicTooltipCanTrigger();
+        callbacks.get(0).onResult(false);
+        callbacks.get(1).onResult(true);
         RobolectricUtil.runAllBackgroundAndUi();
 
         assertNotNull(mCoordinator.getCurrentTooltipForTesting());
@@ -2132,6 +2476,7 @@ public class BottomBarEducationCoordinatorUnitTest {
                         super.removeOnLayoutChangeListener(listener);
                     }
                 };
+        if (mCoordinator != null) mCoordinator.destroy();
         mCoordinator =
                 new BottomBarEducationCoordinator(
                         mScrimManager,
@@ -2139,7 +2484,7 @@ public class BottomBarEducationCoordinatorUnitTest {
                         trackingControlContainer,
                         (View) mBottomBarView.getParent(),
                         mBottomBarView,
-                        () -> mProfile,
+                        mProfileSupplier,
                         () -> mTab);
     }
 
@@ -2192,13 +2537,13 @@ public class BottomBarEducationCoordinatorUnitTest {
         ResettersForTesting.register(() -> UiWidgetFactory.setInstance(originalFactory));
     }
 
-    private static @DefaultPinState int readPinState() {
-        return ChromeSharedPreferences.getInstance()
-                .readInt(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, DefaultPinState.NONE);
+    private @DefaultPinState int readPinState() {
+        return BottomBarConfigUtils.getPrefs(mProfile)
+                .readInt(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, DefaultPinState.NONE);
     }
 
-    private static void writePinState(@DefaultPinState int state) {
-        ChromeSharedPreferences.getInstance()
-                .writeInt(ChromePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, state);
+    private void writePinState(@DefaultPinState int state) {
+        BottomBarConfigUtils.getPrefs(mProfile)
+                .writeInt(ProfilePreferenceKeys.BOTTOM_BAR_DEFAULT_PIN_STATE, state);
     }
 }

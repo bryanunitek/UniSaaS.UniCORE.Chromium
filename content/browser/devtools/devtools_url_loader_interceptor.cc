@@ -10,10 +10,13 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/barrier_closure.h"
 #include "base/base64.h"
 #include "base/byte_size.h"
+#include "base/compiler_specific.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
@@ -25,6 +28,7 @@
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/unguessable_token.h"
+#include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/devtools/protocol/network.h"
 #include "content/browser/devtools/protocol/network_handler.h"
 #include "content/browser/devtools/request_body_collector.h"
@@ -40,9 +44,14 @@
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "mojo/public/cpp/system/data_pipe_drainer.h"
+#include "net/base/features.h"
+#include "net/base/isolation_info.h"
 #include "net/base/load_flags.h"
 #include "net/base/mime_sniffer.h"
+#include "net/base/schemeful_site.h"
 #include "net/cookies/cookie_access_result.h"
+#include "net/cookies/cookie_partition_key.h"
+#include "net/cookies/cookie_partition_key_collection.h"
 #include "net/cookies/cookie_util.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
@@ -54,6 +63,7 @@
 #include "services/network/public/cpp/content_decoding_interceptor.h"
 #include "services/network/public/cpp/cors/cors.h"
 #include "services/network/public/cpp/header_util.h"
+#include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/record_ontransfersizeupdate_utils.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/resource_request_body.h"
@@ -169,15 +179,18 @@ struct CreateLoaderParameters {
       int32_t request_id,
       uint32_t options,
       network::ResourceRequest request,
+      const DevToolsCookieContext& cookie_context,
       net::MutableNetworkTrafficAnnotationTag traffic_annotation)
       : request_id(request_id),
         options(options),
         request(request),
+        cookie_context(cookie_context),
         traffic_annotation(traffic_annotation) {}
 
   const int32_t request_id;
   const uint32_t options;
   network::ResourceRequest request;
+  const DevToolsCookieContext cookie_context;
   const net::MutableNetworkTrafficAnnotationTag traffic_annotation;
 };
 
@@ -284,6 +297,36 @@ struct ResponseMetadata {
   size_t transfer_size = 0;
 };
 
+// Returns the User-Agent that the network service sends for `request`: a
+// CORS-exempt User-Agent, else a User-Agent header, else
+// `content_user_agent`, in the order the network service merges them.
+std::optional<std::string> GetEffectiveUserAgent(
+    const network::ResourceRequest& request) {
+  if (std::optional<std::string> user_agent =
+          request.cors_exempt_headers.GetHeader(
+              net::HttpRequestHeaders::kUserAgent)) {
+    return user_agent;
+  }
+  if (std::optional<std::string> user_agent =
+          request.headers.GetHeader(net::HttpRequestHeaders::kUserAgent)) {
+    return user_agent;
+  }
+  return request.content_user_agent;
+}
+
+// Returns the key that `headers` uses for `name`, matched case-insensitively,
+// or std::nullopt if absent.
+std::optional<std::string_view> FindHeaderKey(
+    const net::HttpRequestHeaders& headers LIFETIME_BOUND,
+    std::string_view name) {
+  for (const auto& header : headers.GetHeaderVector()) {
+    if (base::EqualsCaseInsensitiveASCII(header.key, name)) {
+      return header.key;
+    }
+  }
+  return std::nullopt;
+}
+
 void RemoveUnsafeRequestHeadersOnRedirect(net::HttpRequestHeaders& headers) {
   // Mimic the behavior of URLLoader::OnReceivedRedirect. It has already
   // been called for the request and we just need to reflect the changes
@@ -309,6 +352,9 @@ class HeadersOverride {
       network::ResourceRequest& request,
       DevToolsURLLoaderInterceptor::Modifications::HeadersVector
           modified_headers) {
+    // `modified_headers` replace all of the request's headers, so the
+    // constructor saves and clears `content_user_agent`: a User-Agent that is
+    // not among them is not sent.
     std::unique_ptr<HeadersOverride> instance(new HeadersOverride(request));
     CHECK(request.headers.IsEmpty(), base::NotFatalUntil::M159);
 
@@ -330,6 +376,8 @@ class HeadersOverride {
 
   static void Revert(std::unique_ptr<HeadersOverride> instance) {
     instance->request_->headers = std::move(instance->original_headers_);
+    instance->request_->content_user_agent =
+        std::move(instance->original_content_user_agent_);
     instance->request_->referrer = instance->original_referrer_;
     instance->request_->referrer_policy = instance->original_referrer_policy_;
     instance->overridden_cookie_.reset();
@@ -371,11 +419,14 @@ class HeadersOverride {
   explicit HeadersOverride(network::ResourceRequest& request)
       : request_(request),
         original_headers_(std::move(request.headers)),
+        original_content_user_agent_(
+            std::exchange(request.content_user_agent, std::nullopt)),
         original_referrer_(request.referrer),
         original_referrer_policy_(request.referrer_policy) {}
 
   const raw_ref<network::ResourceRequest> request_;
   net::HttpRequestHeaders original_headers_;
+  std::optional<std::string> original_content_user_agent_;
   GURL original_referrer_;
   net::ReferrerPolicy original_referrer_policy_;
   std::optional<std::string> overridden_cookie_;
@@ -454,6 +505,20 @@ class InterceptionJob : public network::mojom::URLLoaderClient,
       DevToolsURLLoaderInterceptor::HandleAuthRequestCallback callback);
 
  private:
+  // What ProcessFollowRedirect() needs to continue a redirect from the network
+  // that the client follows.
+  struct PendingRedirectState {
+    // Header overrides are reverted before the redirect, so that
+    // request paused event contains original headers. Previous headers
+    // are used on resume to compute the difference for the network stack.
+    net::HttpRequestHeaders headers_before_redirect;
+    // The Origin header set by the caller (e.g., CorsURLLoader) for this
+    // redirect hop, forwarded unchanged.
+    std::optional<std::string> origin_header;
+    // The CORS-exempt headers that the client set, forwarded unchanged.
+    net::HttpRequestHeaders client_modified_cors_exempt_headers;
+  };
+
   ~InterceptionJob() override {
     if (pending_auth_callback_) {
       std::move(pending_auth_callback_)
@@ -470,8 +535,13 @@ class InterceptionJob : public network::mojom::URLLoaderClient,
   }
 
   Response InnerContinueRequest(std::unique_ptr<Modifications> modifications);
-  void ProcessFollowRedirect(
-      const net::HttpRequestHeaders& modified_cors_exempt_headers);
+  void ProcessFollowRedirect(PendingRedirectState redirect);
+  // On a redirect, updates `headers_update_params` so that the network service
+  // sends the User-Agent that the request now has, and records what it sends.
+  // The header diff misses a change to or from `content_user_agent`, which the
+  // network service turned into a User-Agent header when the request started.
+  void SyncRedirectUserAgent(
+      network::HttpRequestHeadersUpdateParams& headers_update_params);
   void ProcessAuthResponse(
       const DevToolsURLLoaderInterceptor::AuthChallengeResponse&
           auth_challenge_response);
@@ -639,13 +709,13 @@ class InterceptionJob : public network::mojom::URLLoaderClient,
   // In case headers are overridden, keep the original and restore them
   // upon a redirect, so that overrides don't stick across redirects.
   std::unique_ptr<HeadersOverride> headers_override_;
-  // Header overrides are reverted before the redirect, so that
-  // request paused event contains original headers. Previous headers
-  // are used on resume to compute the difference for the network stack.
-  std::unique_ptr<net::HttpRequestHeaders> headers_before_redirect_;
-  // The Origin header set by the caller (e.g., CorsURLLoader) for this
-  // redirect hop. Forwarded unchanged in ProcessFollowRedirect().
-  std::optional<std::string> redirect_origin_header_;
+  // Set from when the client follows a redirect from the network until
+  // ProcessFollowRedirect() uses it or the request is cancelled. DevTools may
+  // continue the redirect while being notified that it is paused.
+  std::optional<PendingRedirectState> pending_redirect_;
+  // The User-Agent that the network service sends for this request, as of
+  // the last time this job started it or followed a redirect for it.
+  std::optional<std::string> network_user_agent_;
 
   // These two are needed to build a Request and are prepared as needed when
   // sending Request for the first time. Both need to be cleared upon redirect.
@@ -709,6 +779,7 @@ class DevToolsURLLoaderFactoryProxy
       const base::UnguessableToken& frame_token,
       int32_t process_id,
       bool is_download,
+      const DevToolsCookieContext& cookie_context,
       mojo::PendingReceiver<network::mojom::URLLoaderFactory> loader_receiver,
       mojo::PendingRemote<network::mojom::URLLoaderFactory>
           target_factory_remote,
@@ -753,6 +824,7 @@ class DevToolsURLLoaderFactoryProxy
   const base::UnguessableToken frame_token_;
   const int32_t process_id_;
   const bool is_download_;
+  const DevToolsCookieContext cookie_context_;
 
   mojo::Remote<network::mojom::URLLoaderFactory> target_factory_;
   mojo::Remote<network::mojom::TrustedURLLoaderHeaderClient>
@@ -774,6 +846,7 @@ DevToolsURLLoaderFactoryProxy::DevToolsURLLoaderFactoryProxy(
     const base::UnguessableToken& frame_token,
     int32_t process_id,
     bool is_download,
+    const DevToolsCookieContext& cookie_context,
     mojo::PendingReceiver<network::mojom::URLLoaderFactory> loader_receiver,
     mojo::PendingRemote<network::mojom::URLLoaderFactory> target_factory_remote,
     mojo::PendingReceiver<network::mojom::TrustedURLLoaderHeaderClient>
@@ -785,6 +858,7 @@ DevToolsURLLoaderFactoryProxy::DevToolsURLLoaderFactoryProxy(
     : frame_token_(frame_token),
       process_id_(process_id),
       is_download_(is_download),
+      cookie_context_(cookie_context),
       target_factory_(std::move(target_factory_remote)),
       interceptor_(std::move(interceptor)) {
   target_factory_.set_disconnect_handler(
@@ -893,7 +967,7 @@ void DevToolsURLLoaderFactoryProxy::CreateLoaderAndStart(
     return;
   }
   auto creation_params = std::make_unique<CreateLoaderParameters>(
-      request_id, options, request, traffic_annotation);
+      request_id, options, request, cookie_context_, traffic_annotation);
   mojo::PendingRemote<network::mojom::URLLoaderFactory> factory_clone;
   target_factory_->Clone(factory_clone.InitWithNewPipeAndPassReceiver());
   mojo::PendingRemote<network::mojom::CookieManager> cookie_manager_clone;
@@ -1115,6 +1189,7 @@ bool DevToolsURLLoaderInterceptor::CreateProxyForInterception(
     const base::UnguessableToken& frame_token,
     bool is_navigation,
     bool is_download,
+    const DevToolsCookieContext& cookie_context,
     network::mojom::URLLoaderFactoryOverride* intercepting_factory,
     mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
         header_client) {
@@ -1164,7 +1239,7 @@ bool DevToolsURLLoaderInterceptor::CreateProxyForInterception(
   storage_partition->GetNetworkContext()->GetCookieManager(
       cookie_manager.InitWithNewPipeAndPassReceiver());
   new DevToolsURLLoaderFactoryProxy(
-      frame_token, process_id_override, is_download,
+      frame_token, process_id_override, is_download, cookie_context,
       std::move(intercepting_factory->overridden_factory_receiver),
       std::move(target_remote), std::move(header_client_receiver),
       std::move(target_header_client), std::move(cookie_manager),
@@ -1441,7 +1516,8 @@ Response InterceptionJob::InnerContinueRequest(
             std::move(*modifications->modified_headers));
       }
 
-      ProcessFollowRedirect({});
+      CHECK(pending_redirect_);
+      ProcessFollowRedirect(*std::exchange(pending_redirect_, std::nullopt));
       return Response::Success();
     }
     CancelRequest();
@@ -1498,35 +1574,80 @@ Response InterceptionJob::InnerContinueRequest(
 
   CHECK_EQ(State::kNotStarted, state_, base::NotFatalUntil::M159);
   ApplyModificationsToRequest(std::move(modifications));
-  headers_before_redirect_.reset();
-  redirect_origin_header_.reset();
   StartRequest();
   return Response::Success();
 }
 
-void InterceptionJob::ProcessFollowRedirect(
-    const net::HttpRequestHeaders& modified_cors_exempt_headers) {
-  CHECK(headers_before_redirect_);
+void InterceptionJob::ProcessFollowRedirect(PendingRedirectState redirect) {
   network::HttpRequestHeadersUpdateParams headers_update_params;
-  HeadersOverride::ComputeModifications(*headers_before_redirect_,
+  HeadersOverride::ComputeModifications(redirect.headers_before_redirect,
                                         create_loader_params_->request.headers,
                                         headers_update_params.removed_headers,
                                         headers_update_params.modified_headers);
   headers_update_params.modified_cors_exempt_headers =
-      modified_cors_exempt_headers;
+      std::move(redirect.client_modified_cors_exempt_headers);
+  SyncRedirectUserAgent(headers_update_params);
   // Exclude browser-synthesized Origin changes from client modifications to
   // prevent triggering the network service's invalid-argument redirect check,
   // but preserve any Origin explicitly supplied by the caller (e.g.,
   // CorsURLLoader on cross-origin redirect).
   headers_update_params.modified_headers.RemoveHeader(
       net::HttpRequestHeaders::kOrigin);
-  if (redirect_origin_header_) {
+  if (redirect.origin_header) {
     headers_update_params.modified_headers.SetHeader(
-        net::HttpRequestHeaders::kOrigin, std::move(*redirect_origin_header_));
+        net::HttpRequestHeaders::kOrigin, std::move(*redirect.origin_header));
   }
-  headers_before_redirect_.reset();
   loader_->FollowRedirect(std::move(headers_update_params), std::nullopt);
   state_ = State::kRequestSent;
+}
+
+void InterceptionJob::SyncRedirectUserAgent(
+    network::HttpRequestHeadersUpdateParams& headers_update_params) {
+  if (!base::FeatureList::IsEnabled(
+          net::features::kAllowUserAgentHeaderFromScript)) {
+    // Without the feature there is no `content_user_agent`, so the header
+    // diff covers every User-Agent change.
+    return;
+  }
+  std::optional<std::string> wanted =
+      GetEffectiveUserAgent(create_loader_params_->request);
+
+  // Rewrite the User-Agent when it changes, and to move a CORS-exempt
+  // User-Agent out of `modified_headers`, which CorsURLLoader rejects.
+  if (network_user_agent_ != wanted ||
+      headers_update_params.modified_headers.HasHeader(
+          net::HttpRequestHeaders::kUserAgent)) {
+    // CorsURLLoader matches `modified_cors_exempt_headers` keys against the
+    // embedder's `cors_exempt_header_list` by exact case, so keep the casing
+    // that the request uses.
+    const network::ResourceRequest& request = create_loader_params_->request;
+    const std::optional<std::string_view> cors_exempt_key = FindHeaderKey(
+        request.cors_exempt_headers, net::HttpRequestHeaders::kUserAgent);
+    const std::string_view key =
+        cors_exempt_key ? *cors_exempt_key
+                        : FindHeaderKey(request.headers,
+                                        net::HttpRequestHeaders::kUserAgent)
+                              .value_or(net::HttpRequestHeaders::kUserAgent);
+    headers_update_params.RemoveHeader(key);
+    if (wanted) {
+      if (cors_exempt_key) {
+        headers_update_params.SetCorsExemptHeader(key, *wanted);
+      } else {
+        headers_update_params.SetHeader(key, *wanted);
+      }
+    }
+  }
+  if (wanted) {
+    // A User-Agent that the redirect removes but that the request still has
+    // is sent, as in CorsURLLoader. The removal would also drop a CORS-exempt
+    // User-Agent that the network service keeps.
+    std::erase_if(headers_update_params.removed_headers,
+                  [](const std::string& name) {
+                    return base::EqualsCaseInsensitiveASCII(
+                        name, net::HttpRequestHeaders::kUserAgent);
+                  });
+  }
+  network_user_agent_ = std::move(wanted);
 }
 
 void InterceptionJob::ApplyModificationsToRequest(
@@ -1537,11 +1658,18 @@ void InterceptionJob::ApplyModificationsToRequest(
   // visible redirect they can mock a response with a 302.
   if (modifications->modified_url.has_value()) {
     CHECK_EQ(url_chain_.back(), request->url, base::NotFatalUntil::M159);
+    const GURL original_url = request->url;
     const GURL new_url(modifications->modified_url.value());
-    const url::Origin original_origin = url::Origin::Create(request->url);
+    const url::Origin original_origin = url::Origin::Create(original_url);
     const url::Origin new_origin = url::Origin::Create(new_url);
     request->url = new_url;
     url_chain_.back() = new_url;
+    if (global_req_id_.child_id && !global_req_id_.child_id.is_browser() &&
+        request->devtools_request_id.has_value() && original_url != new_url) {
+      protocol::NetworkHandler::RecordUrlOverride(
+          ToChildProcessId(global_req_id_.child_id.renderer_process_id()),
+          *request->devtools_request_id, original_url, new_url);
+    }
 
     // A direct origin comparison is used instead of
     // `net::SchemefulSite::IsSameSite`. `IsSameSite` considers different ports
@@ -1858,6 +1986,10 @@ void InterceptionJob::StartRequest() {
       options, create_loader_params_->request,
       client_receiver_.BindNewPipeAndPassRemote(),
       create_loader_params_->traffic_annotation);
+  if (base::FeatureList::IsEnabled(
+          net::features::kAllowUserAgentHeaderFromScript)) {
+    network_user_agent_ = GetEffectiveUserAgent(create_loader_params_->request);
+  }
   client_receiver_.set_disconnect_handler(
       base::BindOnce(&InterceptionJob::Shutdown, base::Unretained(this)));
 
@@ -1867,6 +1999,8 @@ void InterceptionJob::StartRequest() {
 
 void InterceptionJob::CancelRequest() {
   completion_status_.reset();
+  pending_redirect_.reset();
+  network_user_agent_.reset();
   if (state_ == State::kNotStarted)
     return;
   client_receiver_.reset();
@@ -1910,21 +2044,23 @@ void InterceptionJob::FetchCookies(base::OnceClosure callback) {
   const network::ResourceRequest& request = create_loader_params_->request;
   CHECK_EQ(request.url, url_chain_.back(), base::NotFatalUntil::M159);
 
-  url::Origin top_frame_origin =
-      request.trusted_params.has_value() &&
-              request.trusted_params->isolation_info.top_frame_origin()
-                  .has_value()
-          ? *request.trusted_params->isolation_info.top_frame_origin()
-          : url::Origin();
+  // Factory isolation info takes precedence (e.g. for shared workers).
+  // Only trusted factories can use per-request isolation info. Non-network
+  // factories may receive renderer requests without going through CORS.
+  const DevToolsCookieContext& context = create_loader_params_->cookie_context;
+  const net::IsolationInfo& isolation_info =
+      context.is_trusted && context.isolation_info.IsEmpty() &&
+              request.trusted_params
+          ? request.trusted_params->isolation_info
+          : context.isolation_info;
+  const url::Origin top_frame_origin =
+      isolation_info.top_frame_origin().value_or(url::Origin());
   bool should_treat_as_first_party =
       GetContentClient()
           ->browser()
           ->ShouldIgnoreSameSiteCookieRestrictionsWhenTopLevel(top_frame_origin,
                                                                request.url);
-  bool is_main_frame_navigation =
-      request.trusted_params.has_value() &&
-      request.trusted_params->isolation_info.request_type() ==
-          net::IsolationInfo::RequestType::kMainFrame;
+  const bool is_main_frame_navigation = isolation_info.IsMainFrameRequest();
   options.set_same_site_cookie_context(
       net::cookie_util::ComputeSameSiteContextForRequest(
           request.method, url_chain_, request.site_for_cookies,
@@ -1933,8 +2069,23 @@ void InterceptionJob::FetchCookies(base::OnceClosure callback) {
           request.destination ==
               network::mojom::RequestDestination::kWebIdentity));
 
+  const std::optional<net::CookiePartitionKey> partition_key =
+      net::CookiePartitionKey::FromNetworkIsolationKey(
+          isolation_info.network_isolation_key(),
+          isolation_info.site_for_cookies(), net::SchemefulSite(request.url),
+          is_main_frame_navigation);
+  if (context.force_disable_partitioned_cookies &&
+      net::CookiePartitionKey::HasNonce(partition_key)) {
+    // Nonced requests cannot use unpartitioned cookies either. GetCookieList
+    // bypasses the network delegate, so an empty collection would allow them.
+    OnGotCookies(std::move(callback), {}, {});
+    return;
+  }
   cookie_manager_->GetCookieList(
-      request.url, options, net::CookiePartitionKeyCollection(),
+      request.url, options,
+      context.force_disable_partitioned_cookies
+          ? net::CookiePartitionKeyCollection()
+          : net::CookiePartitionKeyCollection(partition_key),
       base::BindOnce(&InterceptionJob::OnGotCookies,
                      weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
 }
@@ -2060,10 +2211,15 @@ void InterceptionJob::FollowRedirect(
 
   // Save previous headers and revert to the original ones before applying
   // any client changes.
-  headers_before_redirect_ = std::make_unique<net::HttpRequestHeaders>(
-      create_loader_params_->request.headers);
-  redirect_origin_header_ = headers_update_params.modified_headers.GetHeader(
-      net::HttpRequestHeaders::kOrigin);
+  if (state_ == State::kRedirectReceived) {
+    pending_redirect_ = PendingRedirectState{
+        .headers_before_redirect = create_loader_params_->request.headers,
+        .origin_header = headers_update_params.modified_headers.GetHeader(
+            net::HttpRequestHeaders::kOrigin),
+        .client_modified_cors_exempt_headers =
+            headers_update_params.modified_cors_exempt_headers,
+    };
+  }
   if (headers_override_) {
     // Always revert to the first request in the chain.
     HeadersOverride::Revert(std::move(headers_override_));
@@ -2076,10 +2232,22 @@ void InterceptionJob::FollowRedirect(
                                        headers_update_params.removed_headers,
                                        headers_update_params.modified_headers,
                                        &request->headers, &clear_body);
-  request->cors_exempt_headers.MergeFrom(
-      headers_update_params.modified_cors_exempt_headers);
+  // As in the network service, removals come before modifications.
   for (const std::string& name : headers_update_params.removed_headers) {
     request->cors_exempt_headers.RemoveHeader(name);
+  }
+  request->cors_exempt_headers.MergeFrom(
+      headers_update_params.modified_cors_exempt_headers);
+  // As in CorsURLLoader::FollowRedirect(), a User-Agent that the redirect
+  // removes must not come back from `content_user_agent`, unless the redirect
+  // also sets one.
+  if (network::ContainsHeaderName(headers_update_params.removed_headers,
+                                  net::HttpRequestHeaders::kUserAgent) &&
+      !headers_update_params.modified_headers.HasHeader(
+          net::HttpRequestHeaders::kUserAgent) &&
+      !headers_update_params.modified_cors_exempt_headers.HasHeader(
+          net::HttpRequestHeaders::kUserAgent)) {
+    request->content_user_agent.reset();
   }
 
   if (clear_body) {
@@ -2105,13 +2273,12 @@ void InterceptionJob::FollowRedirect(
       return;
   }
   if (state_ == State::kRedirectReceived) {
-    ProcessFollowRedirect(headers_update_params.modified_cors_exempt_headers);
+    CHECK(pending_redirect_);
+    ProcessFollowRedirect(*std::exchange(pending_redirect_, std::nullopt));
     return;
   }
 
   CHECK_EQ(State::kNotStarted, state_, base::NotFatalUntil::M159);
-  headers_before_redirect_.reset();
-  redirect_origin_header_.reset();
   StartRequest();
 }
 

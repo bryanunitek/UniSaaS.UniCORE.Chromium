@@ -42,6 +42,7 @@ import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoor
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoordinatorSupplier;
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoordinatorSupplier.SupplierFlow;
 import org.chromium.chrome.browser.ui.signin.FullscreenSigninAndHistorySyncConfig;
+import org.chromium.chrome.browser.ui.signin.SigninAndHistorySyncActivityLauncher;
 import org.chromium.chrome.browser.ui.signin.SigninUtils;
 import org.chromium.chrome.browser.ui.signin.account_picker.AccountPickerBottomSheetCoordinator;
 import org.chromium.chrome.browser.ui.signin.account_picker.AccountPickerBottomSheetStrings;
@@ -89,6 +90,7 @@ final class SigninBridge {
                 WindowAndroid windowAndroid,
                 IdentityManager identityManager,
                 SigninManager signinManager,
+                SigninPreferencesManager signinPreferencesManager,
                 @Nullable AccountPreviewDataService accountPreviewDataService,
                 ModalDialogManager modalDialogManager,
                 BottomSheetController bottomSheetController,
@@ -103,6 +105,7 @@ final class SigninBridge {
                     windowAndroid,
                     identityManager,
                     signinManager,
+                    signinPreferencesManager,
                     accountPreviewDataService,
                     modalDialogManager,
                     bottomSheetController,
@@ -310,7 +313,11 @@ final class SigninBridge {
                 /* onFlowFinished= */ null);
     }
 
-    /** Opens account picker bottom sheet for the extensions API. */
+    /**
+     * Opens account picker bottom sheet for the extensions API. {@code extensionName} must be
+     * non-empty. {@code onFlowFinished} is run once the sign-in flow finishes (whether or not the
+     * user signs in), or if the bottom sheet couldn't be shown.
+     */
     @CalledByNative
     private static void openAccountPickerBottomSheetForExtensions(
             Tab tab,
@@ -327,7 +334,12 @@ final class SigninBridge {
                 onFlowFinished);
     }
 
-    /** Opens account picker bottom sheet. */
+    /**
+     * Opens account picker bottom sheet. {@code onFlowFinished} must be null when {@code
+     * extensionName} is empty. Otherwise, if non-null, it is run (possibly synchronously) once the
+     * sign-in flow finishes (whether or not the user signs in), or if the bottom sheet couldn't be
+     * shown.
+     */
     @VisibleForTesting
     static void openAccountPickerBottomSheet(
             Tab tab,
@@ -336,7 +348,6 @@ final class SigninBridge {
             @Nullable CoreAccountId selectedAccountId,
             String extensionName,
             @Nullable Runnable onFlowFinished) {
-        // TODO(crbug.com/581833705): Report to the caller whether the sign-in UI could be shown.
         if (!openAccountPickerBottomSheetInternal(
                 tab, continueUrl, factory, selectedAccountId, extensionName, onFlowFinished)) {
             if (onFlowFinished != null) {
@@ -386,12 +397,13 @@ final class SigninBridge {
         }
 
         final boolean isWebSignin = extensionName.isEmpty();
+        SigninPreferencesManager signinPreferencesManager =
+                SigninPreferencesManager.getInstance(profile);
         // If the web requests a sign-in with a specific account that is present on the device the
         // impression limit is ignored.
         if (isWebSignin
                 && selectedAccountId == null
-                && SigninPreferencesManager.getInstance()
-                                .getWebSigninAccountPickerActiveDismissalCount()
+                && signinPreferencesManager.getWebSigninAccountPickerActiveDismissalCount()
                         >= ACCOUNT_PICKER_BOTTOM_SHEET_DISMISS_LIMIT) {
             SigninMetricsUtils.logAccountConsistencyPromoAction(
                     AccountConsistencyPromoAction.SUPPRESSED_CONSECUTIVE_DISMISSALS,
@@ -454,6 +466,7 @@ final class SigninBridge {
                 windowAndroid,
                 signinManager.getIdentityManager(),
                 signinManager,
+                signinPreferencesManager,
                 accountPreviewDataService,
                 assertNonNull(windowAndroid.getModalDialogManager()),
                 bottomSheetController,
@@ -602,6 +615,56 @@ final class SigninBridge {
         recordCrossDeviceFlowStart(
                 payload.getExternalEntryPoint(), primaryAccountInfo, targetAccountInfo);
         context.startActivity(intent);
+    }
+
+    /**
+     * Starts the bottom-sheet sign-in and history sync opt-in flow for the given access point.
+     *
+     * @param windowAndroid The window where the flow was initiated.
+     * @param profile The profile where the flow was initiated.
+     * @param accessPoint The access point from which the flow was triggered.
+     */
+    @CalledByNative
+    static void startSigninAndHistorySyncFlow(
+            WindowAndroid windowAndroid,
+            Profile profile,
+            @SigninAndHistorySyncActivityLauncher.AccessPoint int accessPoint) {
+        ThreadUtils.assertOnUiThread();
+        Context context = windowAndroid.getContext().get();
+        if (context == null) {
+            return;
+        }
+        AccountPickerBottomSheetStrings.Builder bottomSheetStringsBuilder =
+                new AccountPickerBottomSheetStrings.Builder(
+                        context.getString(R.string.signin_account_picker_bottom_sheet_title));
+        String historySyncTitle;
+        String historySyncSubtitle;
+        if (accessPoint == SigninAccessPoint.RECENT_TABS) {
+            historySyncTitle = context.getString(R.string.history_sync_recent_tabs_title);
+            historySyncSubtitle = context.getString(R.string.history_sync_recent_tabs_subtitle);
+        } else {
+            bottomSheetStringsBuilder.setSubtitleString(
+                    context.getString(
+                            R.string.signin_account_picker_bottom_sheet_benefits_subtitle));
+            historySyncTitle = context.getString(R.string.history_sync_title);
+            historySyncSubtitle = context.getString(R.string.history_sync_subtitle);
+        }
+        BottomSheetSigninAndHistorySyncConfig config =
+                new BottomSheetSigninAndHistorySyncConfig.Builder(
+                                bottomSheetStringsBuilder.build(),
+                                NoAccountSigninMode.BOTTOM_SHEET,
+                                WithAccountSigninMode.DEFAULT_ACCOUNT_BOTTOM_SHEET,
+                                HistorySyncConfig.OptInMode.REQUIRED,
+                                historySyncTitle,
+                                historySyncSubtitle)
+                        .build();
+        Intent intent =
+                SigninAndHistorySyncActivityLauncherImpl.get()
+                        .createBottomSheetSigninIntentOrShowError(
+                                context, profile, config, accessPoint);
+        if (intent != null) {
+            context.startActivity(intent);
+        }
     }
 
     /**

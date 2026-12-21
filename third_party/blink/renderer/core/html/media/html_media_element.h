@@ -43,6 +43,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/active_script_wrappable.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
 #include "third_party/blink/renderer/core/core_export.h"
+#include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_state_observer.h"
 #include "third_party/blink/renderer/core/frame/frame_visibility_observer.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
@@ -94,6 +95,7 @@ class ExceptionState;
 class HTMLMediaElementControlsList;
 class HTMLSourceElement;
 class HTMLTrackElement;
+class LocalDOMWindow;
 class MediaError;
 class MediaSourceAttachment;
 class MediaSourceHandle;
@@ -468,17 +470,15 @@ class CORE_EXPORT HTMLMediaElement
   void DidFinishPostLifecycleSteps(const LocalFrameView&) override;
   void DisplayLockedStateChanged(const LocalFrameView&) override;
 
-  // Returns the execution context for player creation. This will be the
-  // execution context of the opener document if available, otherwise the
-  // execution context of the current document.
+  // Returns the execution context for player creation. When associated with an
+  // opener window (e.g. after moving into a Document Picture-in-Picture
+  // window), returns that opener window's execution context (or nullptr if
+  // destroyed or in back/forward cache); otherwise returns the execution
+  // context of the current document.
   //
-  // This method should be used when it is necessary to continue using the
-  // execution context of the opener document, when a media element is moved
-  // into a new document (e.g. picture in picture window).
-  //
-  // This is currently only used by the `ModulesInitializer` to properly set the
-  // media player inspector context, so that media DevTool logs are routed using
-  // the correct execution context.
+  // Used by `StartPlayerLoad()` to validate context liveness and by
+  // `ModulesInitializer` to route media DevTools logs through the player's
+  // owning execution context.
   ExecutionContext* GetExecutionContextForPlayer() const;
 
  protected:
@@ -670,7 +670,7 @@ class CORE_EXPORT HTMLMediaElement
   void DidUseAudioServiceChange(bool uses_audio_service) override;
   void DidPlayerSizeChange(const gfx::Size& size) override;
   void OnRemotePlaybackDisabled(bool disabled) override;
-  void OnCdmAttached(const media::CdmConfig& cdm_config) override {}
+  void OnCdmAttached(const media::CdmConfig& cdm_config) override;
 
   // FrameVisibilityObserver implementation.
   void OnFrameHidden() override;
@@ -756,9 +756,11 @@ class CORE_EXPORT HTMLMediaElement
   // This does not check user gesture restrictions.
   void PlayInternal();
 
-  // Processes any play requests that were deferred because the frame's
-  // visibility state was unknown (is_frame_hidden_ was nullopt).
+  // Processes queued play requests using the current playback policy.
   void ProcessDeferredPlay();
+
+  void RegisterPrerenderActivationForPlay();
+  void OnPrerenderActivationForPlay(const Document*);
 
   // Returns the error message for a rejected promise `play()` promise.
   String GetPlayErrorMessage(DOMExceptionCode code) const;
@@ -824,6 +826,7 @@ class CORE_EXPORT HTMLMediaElement
   void ResolveScheduledPlayPromises();
   void RejectScheduledPlayPromises();
   void RejectPlayPromises(DOMExceptionCode, const String&);
+  void RejectDeferredPlayPromises(DOMExceptionCode, const String&);
   void RejectPlayPromisesInternal(DOMExceptionCode, const String&);
 
   void OnRemovedFromDocumentTimerFired(TimerBase*);
@@ -831,6 +834,7 @@ class CORE_EXPORT HTMLMediaElement
   // Checks whether the muted content attribute is present but muted_ is false,
   // and triggers a use counter if that is the case.
   void CheckMutedAttributeWouldMute();
+  void MaybeReportAudioSourceNodeWithCdm();
 
   void SetError(MediaError* error);
   void ReportCurrentTimeToMediaSource();
@@ -982,6 +986,9 @@ class CORE_EXPORT HTMLMediaElement
 
   bool was_always_muted_ : 1 = true;
 
+  // Whether a CDM has been set on the current player.
+  bool has_cdm_attached_ : 1 = false;
+
   // Set if the user has used the context menu to set the visibility of the
   // controls.
   std::optional<bool> user_wants_controls_visible_;
@@ -1002,11 +1009,18 @@ class CORE_EXPORT HTMLMediaElement
   // initialization.
   std::optional<bool> is_frame_hidden_;
 
-  // When the media-playback-while-not-visible policy is active and the frame's
-  // visibility is not yet known, play requests are deferred here until the
-  // visibility state is resolved.
+  // Play requests waiting for frame visibility (when
+  // media-playback-while-not-visible is active and visibility is unknown) or
+  // prerender activation (when the initial autoplay restriction is active).
+  // Non-null |prerender_play_document_| means queued requests are waiting for
+  // that document's prerender activation before visibility or policy checks.
+  // |registered_prerender_activation_document_| tracks the document that
+  // already has a pending OnPrerenderActivationForPlay callback, avoiding
+  // duplicate callbacks across play/pause/load cycles.
   HeapVector<Member<ScriptPromiseResolverBase>>
       deferred_play_promise_resolvers_;
+  WeakMember<Document> prerender_play_document_;
+  WeakMember<Document> registered_prerender_activation_document_;
 
   WebString remote_device_friendly_name_;
   std::optional<media::AudioCodec> audio_codec_;
@@ -1081,30 +1095,42 @@ class CORE_EXPORT HTMLMediaElement
 
   AudioSourceProviderImpl audio_source_provider_;
 
-  // Notify HTMLMediaElement when a document's ExecutionContext is destroyed.
-  // It allows us to disconnect from a previous document's frame if we were
-  // using it to support our WebMediaPlayer rather than our current frame.
+  // Notify HTMLMediaElement when an opener window's ExecutionContext is
+  // destroyed, allowing us to disconnect from the opener's frame and window if
+  // we were using them to support our WebMediaPlayer rather than our current
+  // frame.
   class OpenerContextObserver final
       : public GarbageCollected<OpenerContextObserver>,
-        public ContextLifecycleObserver {
+        public ExecutionContextLifecycleObserver {
    public:
-    // Notify `element` when our context is destroyed.
-    explicit OpenerContextObserver(HTMLMediaElement* element);
+    OpenerContextObserver(HTMLMediaElement* element,
+                          LocalDOMWindow* opener_window);
     ~OpenerContextObserver() final;
+
+    // Stops observing the opener context and clears `element_`. Skips
+    // unregistering from the opener context if its observer list is currently
+    // being iterated, relying on the cleared `element_` to make any subsequent
+    // callbacks a no-op.
+    void Detach();
 
     void Trace(Visitor* visitor) const final;
 
    protected:
     void ContextDestroyed() final;
 
+   private:
     Member<HTMLMediaElement> element_;
   };
+
+  // Returns the opener window backing this element's player while it is in a
+  // Document Picture-in-Picture window, or nullptr if none is observed or that
+  // window is destroyed or in the back/forward cache.
+  LocalDOMWindow* OpenerWindow() const;
 
   // Clean up things that are tied to any previous frame, including the player
   // and mojo interfaces, when we switch to a new frame.
   void AttachToNewFrame();
 
-  Member<Document> opener_document_;
   Member<OpenerContextObserver> opener_context_observer_;
 
   friend class AutoplayPolicy;

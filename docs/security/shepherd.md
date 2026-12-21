@@ -41,6 +41,29 @@ If you are `chrome-security-shepherds-1`: you are responsible for all the
 bugs in the `Shepherd 1` tab. If you are `chrome-security-shepherds-2`, you are
 responsible for the `Shepherd 2` tab.
 
+Apart from tackling those red cells, you should also keep an eye on bugs on the
+[Chrome Security Klaxon](https://issues.chromium.org/hotlists/8699168) hotlist.
+Engineers can add bugs to this hotlist when they need help from you - usually
+advice on severity, or help with some part of the triage process or machinery.
+Bugs that are added to this hotlist get announced by a bot in the [Shepherd chat
+channel](https://chat.google.com/room/AAAA2r9-kd8?cls=7) so ensure that you are
+in there as well.
+
+The Klaxon hotlist is for:
+* Specific questions about severity policy or details
+* Escalating problems with triage processes or automation
+* Other instances that need a human security engineer's attention
+
+If teams are adding bugs to the Klaxon hotlist without specific and actionable
+requests, feel free to kick them back out of the hotlist with a comment.
+Especially, please kick vague requests for help / re-triage ("can someone from
+security look at the severity?" with no other details, or "please find a
+different owner" or similar) back out of the hotlist; don't take on those vague
+tasks yourself.
+
+If you can help the team, do so, and remove the Chrome Security Klaxon hotlist
+from the issue.
+
 To actually triage a report, you go through several steps. On a _new_ bug
 report:
 
@@ -120,6 +143,8 @@ which _are_ valid. As a rule:
     * If it's a Graphics bug (including Skia, Dawn, ANGLE), put it in [hotlist 8198490](https://issues.chromium.org/hotlists/8198490)
     * If it's a BoringSSL bug, put it in [component 1590116](https://issues.chromium.org/components/1590116)
     * If it's a V8 (Javascript or WebAssembly) bug, put it in [hotlist 8308879](https://issues.chromium.org/hotlists/8308879)
+    * If it's a WebView bug, put it in [hotlist 8919030](https://issues.chromium.org/hotlists/8919030)
+    * If it's a DevTools bug, put it in [hotlist 9142038](https://issues.chromium.org/hotlists/9142038)
     * If it only affects ChromeOS then move the issue into the ChromeOS security
       triage queue which is [component 1335705](https://b.corp.google.com/components/1335705).
       Since this bug is being moved between trackers you will need to use your

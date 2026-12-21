@@ -91,10 +91,45 @@ TEST(ChromeColorMixersTest, MaterialOverridesHaveFallbacks) {
 TEST(ChromeColorMixersTest, MaterialOverridesHaveFallbacksWithFeatureFlags) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeatures(
-      {features::kWebuiRefresh2026, features::kSettingsRefresh2026,
-       ntp_features::kRealboxCr23Theming},
-      {});
+      {features::kSettingsRefresh2026, ntp_features::kRealboxCr23Theming}, {});
   ExpectMaterialOverridesHaveFallbacks();
+}
+
+TEST(ChromeColorMixersTest, AgentTabGroupHeaderTokensDefined) {
+  for (ColorMode color_mode : {ColorMode::kLight, ColorMode::kDark}) {
+    ui::ColorProviderKey key;
+    key.color_mode = color_mode;
+    const auto provider = BuildColorProvider(key);
+    const SkColor start =
+        provider->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart);
+    const SkColor end =
+        provider->GetColor(kColorTabGroupAgentHeaderBackgroundGradientEnd);
+    const SkColor fg = provider->GetColor(kColorTabGroupAgentHeaderForeground);
+    EXPECT_NE(start, gfx::kPlaceholderColor);
+    EXPECT_NE(end, gfx::kPlaceholderColor);
+    EXPECT_NE(fg, gfx::kPlaceholderColor);
+    EXPECT_NE(start, end);
+    EXPECT_NE(start, fg);
+  }
+}
+
+TEST(ChromeColorMixersTest, AgentTabAlertIndicatorTokensDefined) {
+  for (ColorMode color_mode : {ColorMode::kLight, ColorMode::kDark}) {
+    ui::ColorProviderKey key;
+    key.color_mode = color_mode;
+    const auto provider = BuildColorProvider(key);
+    const SkColor center = provider->GetColor(kColorTabAlertAgentBadgeCenter);
+    const SkColor edge = provider->GetColor(kColorTabAlertAgentBadgeEdge);
+    const SkColor needs_attention =
+        provider->GetColor(kColorTabAlertAgentNeedsAttentionDot);
+    const SkColor done = provider->GetColor(kColorTabAlertAgentDoneDot);
+    EXPECT_NE(center, gfx::kPlaceholderColor);
+    EXPECT_NE(edge, gfx::kPlaceholderColor);
+    EXPECT_NE(needs_attention, gfx::kPlaceholderColor);
+    EXPECT_NE(done, gfx::kPlaceholderColor);
+    EXPECT_NE(center, edge);
+    EXPECT_NE(needs_attention, done);
+  }
 }
 
 }  // namespace

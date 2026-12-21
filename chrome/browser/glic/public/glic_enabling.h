@@ -17,19 +17,15 @@
 #include "base/containers/flat_set.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_ref.h"
 #include "base/scoped_observation.h"
 #include "base/types/expected.h"
 #include "base/types/pass_key.h"
-#include "base/values.h"
 #include "build/build_config.h"
-#include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_user_status_fetcher.h"
-#include "chrome/browser/glic/host/glic.mojom.h"
-#include "chrome/browser/glic/host/glic_webui.mojom.h"
-#include "chrome/browser/glic/public/features.h"
+#include "chrome/browser/glic/host/glic_webui.mojom-forward.h"
 #include "chrome/browser/glic/public/glic_provider.h"
 #include "chrome/browser/glic/public/glic_provider_change.h"
-#include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/tribool.h"
@@ -41,8 +37,22 @@
 #endif  // BUILDFLAG(IS_ANDROID)
 
 class AccountCapabilities;
+class AccountInfo;
+class GoogleServiceAuthError;
+class GURL;
 class Profile;
 class ProfileAttributesStorage;
+
+struct CoreAccountId;
+struct CoreAccountInfo;
+
+namespace signin {
+class PrimaryAccountChangeEvent;
+}  // namespace signin
+
+namespace signin_metrics {
+enum class SourceForRefreshTokenOperation;
+}  // namespace signin_metrics
 
 namespace glic {
 
@@ -55,13 +65,6 @@ class GlicProviderSpec;
 namespace prefs {
 enum class FreStatus;
 }  // namespace prefs
-namespace mojom {
-// TODO(crbug.com/406500707): This forward declaration is needed because we use
-// allow_circular_includes_from. Our build rules should be refactored to avoid
-// this.
-enum class ProfileReadyState : int32_t;
-enum class InvocationSource : int32_t;
-}  // namespace mojom
 
 // Trial and group names for the GlicHotkeyDefaultScope synthetic field trial.
 inline constexpr char kGlicHotkeyDefaultScopeTrialName[] =
@@ -383,7 +386,6 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // Certain users may not be eligible for the GiC opt-in in Chrome First Run
   // (e.g. U18).
   static bool IsEnabledForFirstRunProfile(Profile* profile,
-                                          std::string_view permanent_country,
                                           std::string_view session_country,
                                           const AccountInfo& account_info);
 
@@ -626,6 +628,10 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
     // enterprise admin policy, or if the user is not in the rollout group.
     bool ShouldShowGlicButton() const;
 
+    // Returns true if the Glic button is kept visible via the onboarding anchor
+    // override despite the profile failing an overridable eligibility check.
+    bool ShouldShowAnchoredGlicButton() const;
+
     bool EligibleForLive() const;
 
     bool EligibleForShareImage() const;
@@ -740,7 +746,8 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // them.
   void MaybeRecordStartupMetrics();
 
-  static void RecordSteadyStateMetrics(Profile* profile);
+  static void RecordSteadyStateMetrics(Profile* profile,
+                                       const ProfileEnablement& enablement);
 
   static void RecordProfileEnablementMetricsForTesting(
       Profile* profile,

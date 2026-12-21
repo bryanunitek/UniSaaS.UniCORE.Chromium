@@ -43,6 +43,7 @@ Manifest CreateFullManifest() {
 
   builder.SetManifestUrl(GURL("https://example.com/app/manifest.json"));
   builder.SetDir(mojom::Manifest_TextDirection::kLTR);
+  builder.SetLang(base::i18n::GetKnownLanguageTag("fr-FR"));
   builder.SetName(u"Test App Name");
   builder.SetShortName(u"Test App");
   builder.SetDescription(u"A complete test app description.");
@@ -757,6 +758,30 @@ TEST_F(ManifestInvariantsTest, Invariant13_Icons) {
   }
 }
 
+TEST_F(ManifestInvariantsTest, Invariant14_DisplayMode) {
+  // kPictureInPicture is CSS media-feature-only and invalid in
+  // Manifest::display.
+  {
+    auto builder = CreateValidBuilder();
+    builder.SetDisplay(mojom::DisplayMode::kPictureInPicture);
+    auto result = std::move(builder).Build();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), ManifestInvariantError::kDisplayModeInvalid);
+  }
+
+  // kUndefined and valid manifest display modes pass.
+  {
+    auto builder = CreateValidBuilder();
+    builder.SetDisplay(mojom::DisplayMode::kUndefined);
+    EXPECT_TRUE(std::move(builder).Build().has_value());
+  }
+  {
+    auto builder = CreateValidBuilder();
+    builder.SetDisplay(mojom::DisplayMode::kStandalone);
+    EXPECT_TRUE(std::move(builder).Build().has_value());
+  }
+}
+
 TEST(ManifestTest, CreateDefault) {
   // Valid schemes
   const char* valid_urls[] = {
@@ -847,13 +872,14 @@ TEST(ManifestTest, Equality) {
   EXPECT_NE(&full.start_url(), &deep_copy.start_url());
   EXPECT_EQ(full, deep_copy);
 
-  // Verify that mutating each of the 40 fields produces an unequal Manifest,
+  // Verify that mutating each of the 41 fields produces an unequal Manifest,
   // and that CreateFullManifest() populated a non-default value for each field.
   // LINT.IfChange(ManifestEqualityTest)
   EXPECT_NE(full, full.ToBuilder().SetManifestUrl(GURL()).BuildChecked());
   EXPECT_NE(full, full.ToBuilder()
                       .SetDir(mojom::Manifest_TextDirection::kAuto)
                       .BuildChecked());
+  EXPECT_NE(full, full.ToBuilder().SetLang(std::nullopt).BuildChecked());
   EXPECT_NE(full, full.ToBuilder().SetName(std::nullopt).BuildChecked());
   EXPECT_NE(full, full.ToBuilder().SetShortName(std::nullopt).BuildChecked());
   EXPECT_NE(full, full.ToBuilder().SetDescription(std::nullopt).BuildChecked());

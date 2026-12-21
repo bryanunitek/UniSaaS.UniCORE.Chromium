@@ -36,7 +36,6 @@ OmniboxViewTest.*
 
 # Browser web UI
 InspectUITest.*
-InspectUIFencedFrameTest.*
 ChromeWebUIControllerFactoryBrowserTest.*
 ChromeWebUINavigationBrowserTest.*
 ConstrainedWebDialogBrowserTest.*
@@ -113,8 +112,3 @@ BrowserRootViewBrowserTest.*
 -ReadAnythingModelTest.*
 -ThreadControllerWithMessagePumpTest.ThreadControllerActiveAdvancedNesting
 -TranslateManagerRenderViewHostTest.*
-
-# https://crbug.com/337761971
--DistilledPageJsTest.*
--DomDistillerDistillablePageUtilsTest.*
--DistillerPageWebContentsTest.*

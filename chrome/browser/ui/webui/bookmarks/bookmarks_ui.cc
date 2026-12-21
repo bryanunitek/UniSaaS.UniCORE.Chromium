@@ -50,7 +50,8 @@ content::WebUIDataSource* CreateAndAddBookmarksUIHTMLSource(Profile* profile) {
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
       profile, chrome::kChromeUIBookmarksHost);
   webui::SetupWebUIDataSource(source, kBookmarksResources,
-                              IDR_BOOKMARKS_BOOKMARKS_HTML);
+                              IDR_BOOKMARKS_BOOKMARKS_HTML,
+                              /*enable_replace_i18n_in_js=*/false);
 
   // Build an Accelerator to describe undo shortcut
   // NOTE: the undo shortcut is also defined in bookmarks/command_manager.js
@@ -156,10 +157,6 @@ content::WebUIDataSource* CreateAndAddBookmarksUIHTMLSource(Profile* profile) {
   source->AddResourcePath(
       "images/batch_upload_bookmarks_promo_dark.svg",
       IDR_BOOKMARKS_IMAGES_BATCH_UPLOAD_BOOKMARKS_PROMO_DARK_SVG);
-
-  source->AddString("webuiRefresh2026", features::IsWebuiRefresh2026Enabled()
-                                            ? "webui-refresh-2026"
-                                            : "");
 
   return source;
 }

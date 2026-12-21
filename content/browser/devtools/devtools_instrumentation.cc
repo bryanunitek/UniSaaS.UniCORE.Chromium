@@ -22,11 +22,13 @@
 #include "content/browser/devtools/dedicated_worker_devtools_agent_host.h"
 #include "content/browser/devtools/devtools_issue_storage.h"
 #include "content/browser/devtools/devtools_preload_storage.h"
+#include "content/browser/devtools/devtools_session.h"
 #include "content/browser/devtools/protocol/audits.h"
 #include "content/browser/devtools/protocol/audits_handler.h"
 #include "content/browser/devtools/protocol/browser_handler.h"
 #include "content/browser/devtools/protocol/device_access_handler.h"
 #include "content/browser/devtools/protocol/devtools_file_chooser_helper.h"
+#include "content/browser/devtools/protocol/devtools_javascript_dialog_manager.h"
 #include "content/browser/devtools/protocol/emulation_handler.h"
 #include "content/browser/devtools/protocol/fedcm_handler.h"
 #include "content/browser/devtools/protocol/fetch_handler.h"
@@ -69,6 +71,7 @@
 #include "net/quic/web_transport_error.h"
 #include "net/ssl/ssl_info.h"
 #include "services/network/public/cpp/devtools_observer_util.h"
+#include "services/network/public/cpp/features.h"
 #include "services/network/public/cpp/headers_matcher.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/url_loader_factory_builder.h"
@@ -78,6 +81,7 @@
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
+#include "third_party/blink/public/mojom/worker/worker_main_script_load_params.mojom.h"
 
 namespace content {
 namespace devtools_instrumentation {
@@ -2069,6 +2073,7 @@ bool MaybeCreateProxyForInterception(
     const base::UnguessableToken& frame_token,
     bool is_navigation,
     bool is_download,
+    const DevToolsCookieContext& cookie_context,
     network::mojom::URLLoaderFactoryOverride* agent_override,
     mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
         header_client) {
@@ -2080,7 +2085,7 @@ bool MaybeCreateProxyForInterception(
   for (const auto& handler : std::views::reverse(handlers)) {
     had_interceptors |= handler->MaybeCreateProxyForInterception(
         process_id, storage_partition, frame_token, is_navigation, is_download,
-        agent_override, header_client);
+        cookie_context, agent_override, header_client);
   }
   return had_interceptors;
 }
@@ -2090,6 +2095,7 @@ bool MaybeCreateProxyForInterception(
 bool WillCreateURLLoaderFactoryParams::Run(
     bool is_navigation,
     bool is_download,
+    const DevToolsCookieContext& cookie_context,
     network::URLLoaderFactoryBuilder& factory_builder,
     network::mojom::URLLoaderFactoryOverridePtr* factory_override,
     mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>*
@@ -2111,13 +2117,15 @@ bool WillCreateURLLoaderFactoryParams::Run(
   bool had_interceptors =
       MaybeCreateProxyForInterception<protocol::FetchHandler>(
           agent_host_, process_id_, storage_partition_, devtools_token_,
-          is_navigation, is_download, handler_override, header_client);
+          is_navigation, is_download, cookie_context, handler_override,
+          header_client);
 
   // TODO(caseq): assure deterministic order of browser agents (or sessions).
   for (auto* browser_agent_host : BrowserDevToolsAgentHost::Instances()) {
     had_interceptors |= MaybeCreateProxyForInterception<protocol::FetchHandler>(
         browser_agent_host, process_id_, storage_partition_, devtools_token_,
-        is_navigation, is_download, handler_override, header_client);
+        is_navigation, is_download, cookie_context, handler_override,
+        header_client);
   }
   if (!had_interceptors) {
     return false;
@@ -2586,60 +2594,6 @@ const protocol::Audits::InspectorIssue& AddIssueToIssueStorage(
 
 namespace {
 
-std::unique_ptr<protocol::Audits::InspectorIssue>
-BuildUserReidentificationIssue(
-    const blink::mojom::UserReidentificationIssueDetailsPtr& issue_details) {
-  auto affected_request = issue_details->request.is_null()
-                              ? nullptr
-                              : protocol::Audits::AffectedRequest::Create()
-                                    .SetUrl(issue_details->request->url)
-                                    .Build();
-  auto source_code_location =
-      issue_details->sourceCodeLocation.is_null()
-          ? nullptr
-          : protocol::Audits::SourceCodeLocation::Create()
-                .SetUrl(issue_details->sourceCodeLocation->url.value())
-                .SetLineNumber(issue_details->sourceCodeLocation->line)
-                .SetColumnNumber(issue_details->sourceCodeLocation->column)
-                .Build();
-  std::string issue_type;
-  switch (issue_details->type) {
-    case blink::mojom::UserReidentificationIssueType::kBlockedFrameNavigation:
-      issue_type = protocol::Audits::UserReidentificationIssueTypeEnum::
-          BlockedFrameNavigation;
-      break;
-    case blink::mojom::UserReidentificationIssueType::kBlockedSubresource:
-      issue_type = protocol::Audits::UserReidentificationIssueTypeEnum::
-          BlockedSubresource;
-      break;
-    case blink::mojom::UserReidentificationIssueType::kNoisedCanvasReadback:
-      issue_type = protocol::Audits::UserReidentificationIssueTypeEnum::
-          NoisedCanvasReadback;
-      break;
-    default:
-      NOTREACHED();
-  }
-  auto reidentification_issue_details =
-      protocol::Audits::UserReidentificationIssueDetails::Create()
-          .SetType(issue_type)
-          .SetRequest(std::move(affected_request))
-          .Build();
-
-  auto protocol_issue_details =
-      protocol::Audits::InspectorIssueDetails::Create()
-          .SetUserReidentificationIssueDetails(
-              std::move(reidentification_issue_details))
-          .Build();
-
-  auto issue = protocol::Audits::InspectorIssue::Create()
-                   .SetCode(protocol::Audits::InspectorIssueCodeEnum::
-                                UserReidentificationIssue)
-                   .SetDetails(std::move(protocol_issue_details))
-                   .Build();
-
-  return issue;
-}
-
 protocol::Audits::GenericIssueErrorType GenericIssueErrorTypeToProtocol(
     blink::mojom::GenericIssueErrorType error_type) {
   switch (error_type) {
@@ -2688,6 +2642,9 @@ protocol::Audits::GenericIssueErrorType GenericIssueErrorTypeToProtocol(
     case blink::mojom::GenericIssueErrorType::kBackUINavigationWouldSkipAd:
       return protocol::Audits::GenericIssueErrorTypeEnum::
           BackUINavigationWouldSkipAd;
+    case blink::mojom::GenericIssueErrorType::kAdScriptMainFrameNavigation:
+      return protocol::Audits::GenericIssueErrorTypeEnum::
+          AdScriptMainFrameNavigation;
     case blink::mojom::GenericIssueErrorType::
         kAutofillAndManualTextPolicyControlledFeaturesInfo:
       return protocol::Audits::GenericIssueErrorTypeEnum::
@@ -2723,6 +2680,9 @@ protocol::Audits::GenericIssueErrorType GenericIssueErrorTypeToProtocol(
         kGeolocationPromptWithoutUserGesture:
       return protocol::Audits::GenericIssueErrorTypeEnum::
           GeolocationPromptWithoutUserGesture;
+    case blink::mojom::GenericIssueErrorType::kInterestForOnPopoverInvoker:
+      return protocol::Audits::GenericIssueErrorTypeEnum::
+          InterestForOnPopoverInvoker;
   }
 }
 
@@ -2742,6 +2702,20 @@ std::unique_ptr<protocol::Audits::InspectorIssue> BuildGenericIssue(
   if (issue_details->violating_node_attribute) {
     generic_issue_details->SetViolatingNodeAttribute(
         *issue_details->violating_node_attribute);
+  }
+  if (issue_details->source_code_location) {
+    auto source_code_location =
+        protocol::Audits::SourceCodeLocation::Create()
+            .SetUrl(issue_details->source_code_location->url.value_or(""))
+            .SetLineNumber(issue_details->source_code_location->line)
+            .SetColumnNumber(issue_details->source_code_location->column)
+            .Build();
+    if (issue_details->source_code_location->script_id) {
+      source_code_location->SetScriptId(
+          *issue_details->source_code_location->script_id);
+    }
+    generic_issue_details->SetSourceCodeLocation(
+        std::move(source_code_location));
   }
   auto protocol_issue_details =
       protocol::Audits::InspectorIssueDetails::Create()
@@ -2796,10 +2770,6 @@ void BuildAndReportBrowserInitiatedIssue(
                                kFederatedAuthUserInfoRequestIssue) {
     issue = BuildFederatedAuthUserInfoRequestIssue(
         info->details->federated_auth_user_info_request_details);
-  } else if (info->code ==
-             blink::mojom::InspectorIssueCode::kUserReidentificationIssue) {
-    issue = BuildUserReidentificationIssue(
-        info->details->user_reidentification_issue_details);
   } else if (info->code ==
              blink::mojom::InspectorIssueCode::kEmailVerificationRequestIssue) {
     issue = BuildEmailVerificationRequestIssue(
@@ -2991,6 +2961,27 @@ void OnServiceWorkerMainScriptRequestWillBeSent(
   }
 }
 
+void OnServiceWorkerMainScriptResponseReceived(
+    const ServiceWorkerContextWrapper* context_wrapper,
+    int64_t version_id,
+    const GURL& url,
+    const network::mojom::URLResponseHead& response_head) {
+  if (!base::FeatureList::IsEnabled(
+          network::features::kDevToolsNetworkEventsInBrowser) ||
+      DevToolsSession::GetRootSessionCount() == 0) {
+    return;
+  }
+  ServiceWorkerDevToolsAgentHost* agent_host =
+      ServiceWorkerDevToolsManager::GetInstance()
+          ->GetDevToolsAgentHostForNewInstallingWorker(context_wrapper,
+                                                       version_id);
+  if (!agent_host) {
+    return;
+  }
+  protocol::NetworkHandler::RecordWorkerMainScriptResponse(
+      agent_host->devtools_worker_token(), url, response_head);
+}
+
 void OnWorkerMainScriptLoadingFailed(
     const GURL& url,
     const base::UnguessableToken& worker_token,
@@ -3052,6 +3043,34 @@ void OnWorkerMainScriptRequestWillBeSent(
                    ftn->current_url(),
                    /*initiator_devtools_request_id*/ "",
                    ancestor_frame_host.devtools_frame_token(), timestamp);
+}
+
+void OnWorkerMainScriptResponseReceived(
+    const base::UnguessableToken& worker_token,
+    const GURL& initial_request_url,
+    const GURL& final_response_url,
+    const blink::mojom::WorkerMainScriptLoadParams& load_params) {
+  if (!base::FeatureList::IsEnabled(
+          network::features::kDevToolsNetworkEventsInBrowser) ||
+      DevToolsSession::GetRootSessionCount() == 0) {
+    return;
+  }
+  const size_t redirect_count =
+      std::min(load_params.redirect_infos.size(),
+               load_params.redirect_response_heads.size());
+  for (size_t i = 0; i < redirect_count; ++i) {
+    if (!load_params.redirect_response_heads[i]) {
+      continue;
+    }
+    const GURL& hop_url = i == 0 ? initial_request_url
+                                 : load_params.redirect_infos[i - 1].new_url;
+    protocol::NetworkHandler::RecordWorkerMainScriptResponse(
+        worker_token, hop_url, *load_params.redirect_response_heads[i]);
+  }
+  if (load_params.response_head) {
+    protocol::NetworkHandler::RecordWorkerMainScriptResponse(
+        worker_token, final_response_url, *load_params.response_head);
+  }
 }
 
 void ApplyNetworkContextParamsOverrides(
@@ -3141,6 +3160,55 @@ std::optional<base::OnceClosure> MaybeInterceptFileChooser(
       protocol::ToSelectFileDialogType(params.mode),
       base::BindOnce(&protocol::OnDevToolsFileChooserResultForListener,
                      std::move(listener), params.mode));
+}
+
+bool HasJavaScriptDialogHandlers(WebContents* web_contents) {
+  return protocol::DevToolsJavaScriptDialogManager::HasEnabledPageHandlers(
+      web_contents);
+}
+
+void DidRunJavaScriptDialog(
+    WebContents* web_contents,
+    const GURL& url,
+    const base::UnguessableToken& frame_id,
+    const std::u16string& message,
+    const std::u16string& default_prompt,
+    JavaScriptDialogType dialog_type,
+    bool has_non_devtools_handlers,
+    JavaScriptDialogManager::DialogClosedCallback callback) {
+  protocol::DevToolsJavaScriptDialogManager::GetOrCreateForWebContents(
+      web_contents)
+      ->DidRunJavaScriptDialog(url, frame_id, message, default_prompt,
+                               dialog_type, has_non_devtools_handlers,
+                               std::move(callback));
+}
+
+void DidRunBeforeUnloadConfirm(
+    WebContents* web_contents,
+    const GURL& url,
+    const base::UnguessableToken& frame_id,
+    bool has_non_devtools_handlers,
+    JavaScriptDialogManager::DialogClosedCallback callback) {
+  protocol::DevToolsJavaScriptDialogManager::GetOrCreateForWebContents(
+      web_contents)
+      ->DidRunBeforeUnloadConfirm(url, frame_id, has_non_devtools_handlers,
+                                  std::move(callback));
+}
+
+void CancelPendingJavaScriptDialog(WebContents* web_contents) {
+  if (auto* manager =
+          protocol::DevToolsJavaScriptDialogManager::FromWebContents(
+              web_contents)) {
+    manager->CancelPendingDialog();
+  }
+}
+
+void DidCloseJavaScriptDialog(WebContents* web_contents,
+                              const base::UnguessableToken& frame_id,
+                              bool success,
+                              const std::u16string& user_input) {
+  protocol::DevToolsJavaScriptDialogManager::DidCloseJavaScriptDialog(
+      web_contents, frame_id, success, user_input);
 }
 
 void WillSendFedCmRequest(RenderFrameHost& render_frame_host,

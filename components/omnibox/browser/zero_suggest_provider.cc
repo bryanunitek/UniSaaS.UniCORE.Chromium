@@ -300,7 +300,7 @@ ResultType ResultTypeForInput(const AutocompleteInput& input) {
   }
 
   // Android Search Widget.
-  if (page_class == OEP::ANDROID_SHORTCUTS_WIDGET) {
+  if (omnibox::IsAndroidWidget(page_class)) {
     return ResultType::kRemoteNoURL;
   }
 
@@ -420,6 +420,32 @@ void MaybeAddContextualSuggestParams(
   }
 }
 
+void MaybeAddActionChipsPrefetchParams(
+    const AutocompleteProviderClient* client,
+    const AutocompleteInput& input,
+    TemplateURLRef::SearchTermsArgs& search_terms_args) {
+  if (input.current_page_classification() != OEP::NTP_ZPS_PREFETCH) {
+    return;
+  }
+
+  auto chips_params = client->GetActionChipsPrefetchParams();
+  if (!chips_params.has_value()) {
+    return;
+  }
+
+  if (!chips_params->most_recent_tab_url.empty()) {
+    search_terms_args.current_page_url =
+        std::move(chips_params->most_recent_tab_url);
+  }
+  if (!chips_params->additional_query_params.empty()) {
+    if (!search_terms_args.additional_query_params.empty()) {
+      search_terms_args.additional_query_params += "&";
+    }
+    search_terms_args.additional_query_params +=
+        chips_params->additional_query_params;
+  }
+}
+
 }  // namespace
 
 // static
@@ -453,7 +479,7 @@ AutocompleteMatch ZeroSuggestProvider::NavigationToMatch(
                                              ACMatchClassification::URL);
 
   match.description =
-      AutocompleteMatch::SanitizeString(navigation.description());
+      AutocompleteInput::SanitizeString(navigation.description());
   match.description_class = ClassifyTermMatches({}, match.description.length(),
                                                 ACMatchClassification::NONE,
                                                 ACMatchClassification::NONE);
@@ -560,6 +586,7 @@ void ZeroSuggestProvider::StartZeroSuggestPrefetchRequest(
     TemplateURLRef::SearchTermsArgs search_terms_args,
     std::unique_ptr<network::SimpleURLLoader>* prefetch_loader) {
   MaybeAddContextualSuggestParams(client(), input, search_terms_args);
+  MaybeAddActionChipsPrefetchParams(client(), input, search_terms_args);
 
   // If the app is currently in the background state, do not initiate ZPS
   // prefetch requests. This helps to conserve CPU cycles on iOS while

@@ -30,7 +30,11 @@
 #include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/gfx/geometry/transform_util.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/strings/grit/ui_strings.h"
@@ -40,6 +44,7 @@
 #include "ui/views/controls/button/image_button_factory.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
@@ -85,7 +90,8 @@ class GlicSelectionContentsView : public views::View {
       GlicSelectionWidgetDelegate* widget_delegate,
       const std::u16string& selected_text,
       const GlicSelectionInlineCueFeatureParams& feature_params,
-      bool use_small_chip)
+      bool use_small_chip,
+      const GlicSelectionSmallChipFeatureParams& small_chip_params)
       : widget_delegate_(widget_delegate), use_small_chip_(use_small_chip) {
     SetNotifyEnterExitOnChild(true);
     SetPaintToLayer();
@@ -96,7 +102,7 @@ class GlicSelectionContentsView : public views::View {
     border1->set_background_color(ui::kColorSysSurface);
     gfx::RoundedCornersF small_chip_corners;
     if (use_small_chip_) {
-      small_chip_corners = features::kGlicSelectionSmallChipOnTop.Get()
+      small_chip_corners = small_chip_params.on_top
                                ? gfx::RoundedCornersF(kSmallChipCornerRadius,
                                                       kSmallChipCornerRadius,
                                                       kSmallChipCornerRadius, 0)
@@ -332,20 +338,21 @@ GlicSelectionWidgetDelegate::GlicSelectionWidgetDelegate(
     const gfx::Rect& anchor_rect,
     const std::u16string& selected_text,
     const GlicSelectionInlineCueFeatureParams& feature_params,
-    bool use_small_chip)
-    : BubbleDialogDelegate(nullptr,
-                           use_small_chip
-                               ? (features::kGlicSelectionSmallChipOnTop.Get()
-                                      ? views::BubbleBorder::BOTTOM_LEFT
-                                      : views::BubbleBorder::TOP_LEFT)
-                               : views::BubbleBorder::BOTTOM_RIGHT,
-                           views::BubbleBorder::STANDARD_SHADOW,
-                           /*autosize=*/true),
+    bool use_small_chip,
+    const GlicSelectionSmallChipFeatureParams& small_chip_params)
+    : BubbleDialogDelegate(
+          nullptr,
+          use_small_chip
+              ? (small_chip_params.on_top ? views::BubbleBorder::BOTTOM_LEFT
+                                          : views::BubbleBorder::TOP_LEFT)
+              : views::BubbleBorder::BOTTOM_RIGHT,
+          views::BubbleBorder::STANDARD_SHADOW,
+          /*autosize=*/true),
       action_delegate_(action_delegate),
       use_small_chip_(use_small_chip),
       original_anchor_rect_(anchor_rect) {
   SetContentsView(std::make_unique<GlicSelectionContentsView>(
-      this, selected_text, feature_params, use_small_chip_));
+      this, selected_text, feature_params, use_small_chip_, small_chip_params));
 
   SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
   SetShowCloseButton(false);
@@ -381,13 +388,37 @@ void GlicSelectionWidgetDelegate::ShowWidget() {
 
   ui::Layer* anim_layer =
       GetContentsView() ? GetContentsView()->layer() : nullptr;
-  if (anim_layer && gfx::Animation::ShouldRenderRichAnimation()) {
-    anim_layer->SetOpacity(0.0f);
-    ui::ScopedLayerAnimationSettings settings(anim_layer->GetAnimator());
-    settings.SetTweenType(gfx::Tween::Type::EASE_IN_OUT);
-    settings.SetTransitionDuration(kFadeInDuration);
-    anim_layer->SetOpacity(1.0f);
+  if (!anim_layer || !gfx::Animation::ShouldRenderRichAnimation()) {
+    return;
   }
+  if (use_small_chip_) {
+    const auto* glic_view =
+        views::AsViewClass<GlicSelectionContentsView>(GetContentsView());
+    const views::View* pill_view = glic_view ? glic_view->ask_pill() : nullptr;
+    gfx::Rect chip_bounds =
+        pill_view
+            ? pill_view->ConvertRectToParent(pill_view->GetContentsBounds())
+            : gfx::Rect(anim_layer->size());
+    bool is_on_top = !views::BubbleBorder::is_arrow_on_top(arrow());
+    gfx::Point pivot =
+        is_on_top ? chip_bounds.bottom_left() : chip_bounds.origin();
+    // Scale ~0% -> 100% over 250ms without overshoot. Use a tiny non-zero
+    // initial scale because a singular 0-scale matrix cannot be decomposed by
+    // gfx::Transform::Blend() and would snap directly to 100%.
+    constexpr float kSmallChipInitialScale = 0.01f;
+    anim_layer->SetTransform(
+        gfx::GetScaleTransform(pivot, kSmallChipInitialScale));
+    ui::ScopedLayerAnimationSettings settings(anim_layer->GetAnimator());
+    settings.SetTweenType(gfx::Tween::Type::EASE_OUT_2);
+    settings.SetTransitionDuration(kFadeInDuration);
+    anim_layer->SetTransform(gfx::Transform());
+    return;
+  }
+  anim_layer->SetOpacity(0.0f);
+  ui::ScopedLayerAnimationSettings settings(anim_layer->GetAnimator());
+  settings.SetTweenType(gfx::Tween::Type::EASE_IN_OUT);
+  settings.SetTransitionDuration(kFadeInDuration);
+  anim_layer->SetOpacity(1.0f);
 }
 
 void GlicSelectionWidgetDelegate::CloseWidget() {

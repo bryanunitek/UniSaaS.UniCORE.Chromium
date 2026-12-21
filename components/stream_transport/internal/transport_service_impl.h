@@ -6,6 +6,8 @@
 #define COMPONENTS_STREAM_TRANSPORT_INTERNAL_TRANSPORT_SERVICE_IMPL_H_
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/memory/scoped_refptr.h"
@@ -25,6 +27,7 @@ class MessageLite;
 
 namespace stream_transport {
 
+class ClientSessionStartRecorder;
 class ClientSessionStarter;
 class SessionStreamRecorderFactory;
 class TransportChannelImpl;
@@ -53,12 +56,14 @@ class TransportServiceImpl : public TransportService,
   TransportSession* GetSession(std::string_view session_id) override;
   TransportSession* WakeSession(std::string_view session_id,
                                 InitIngressSource ingress_source) override;
+  void ReconnectSession(std::string_view session_id) override;
   TransportSession* StartClientSession(
       std::string_view session_id,
       PayloadType payload_type,
       const google::protobuf::MessageLite& message,
       StartClientSessionCallback callback) override;
   SessionStreamRecorderFactory* GetStreamRecorderFactory() override;
+  ClientSessionStartRecorder* GetClientSessionStartRecorder() override;
 
   // signin::IdentityManager::Observer:
   void OnPrimaryAccountChanged(
@@ -67,6 +72,9 @@ class TransportServiceImpl : public TransportService,
       signin::IdentityManager* identity_manager) override;
 
  private:
+  std::optional<std::string> ValidateSessionAndEvictIdle(
+      std::string_view session_id);
+  bool HasReadyChannelAndAccount() const;
   void ResetForAccountChange();
   void TearDownChannel();
 
@@ -74,10 +82,11 @@ class TransportServiceImpl : public TransportService,
 
   // Declared before `channel_` on purpose. C++ destroys members in reverse
   // declaration order, so `channel_` -- and the session registry it owns, which
-  // holds a raw observer pointer to `session_stream_recorder_factory_` -- is
-  // torn down first.
+  // holds raw observer pointers to `session_stream_recorder_factory_` and
+  // `client_session_start_recorder_` -- is torn down first.
   std::unique_ptr<SessionStreamRecorderFactory>
       session_stream_recorder_factory_;
+  std::unique_ptr<ClientSessionStartRecorder> client_session_start_recorder_;
 
   std::unique_ptr<TransportChannelImpl> channel_;
   std::unique_ptr<ClientSessionStarter> client_session_starter_;

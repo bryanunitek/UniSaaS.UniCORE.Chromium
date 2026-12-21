@@ -13,6 +13,7 @@
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_button_constants.h"
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_buttons_utils.h"
+#import "ios/chrome/browser/toolbar/ui/toolbar_constants.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
@@ -28,7 +29,7 @@ constexpr NSTimeInterval kActiveHighlightAnimationDuration = 0.2;
 
 // Returns the tint color to be used in the normal mode.
 UIColor* NormalTintColor() {
-  if (IsNextOldDesignEnabled()) {
+  if (!IsGlassToolbarEnabled()) {
     return [UIColor colorNamed:kToolbarButtonColor];
   }
   return [UIColor colorNamed:kSolidBlackColor];
@@ -78,7 +79,7 @@ UIColor* ActiveHighlightBackgroundColor() {
       [self.heightAnchor constraintEqualToConstant:kToolbarButtonSize],
     ]];
 
-    if (!IsNextOldDesignEnabled()) {
+    if (IsGlassToolbarEnabled()) {
       _backgroundView = [[UIView alloc] initWithFrame:CGRectZero];
       _backgroundView.translatesAutoresizingMaskIntoConstraints = NO;
       _backgroundView.backgroundColor =
@@ -107,8 +108,6 @@ UIColor* ActiveHighlightBackgroundColor() {
   return self;
 }
 
-#pragma mark - ToolbarElementWithBackground
-
 - (void)setBackgroundAlpha:(CGFloat)backgroundAlpha {
   if (!IsGlassToolbarEnabled() || _shadowAndBackgroundRemoved) {
     return;
@@ -121,7 +120,7 @@ UIColor* ActiveHighlightBackgroundColor() {
 #pragma mark - HighlightButton
 
 - (NSArray<UIView*>*)highlightableViews {
-  return @[ self.imageView ];
+  return self.pressFeedbackDisabled ? @[] : @[ self.imageView ];
 }
 
 #pragma mark - UIView
@@ -210,7 +209,7 @@ UIColor* ActiveHighlightBackgroundColor() {
     // Lifting the force doesn't show a `kAlways` button by itself: for that
     // mask, `-updateVisibility` leaves `hidden` to the button's owner (it sets
     // it for every other mask). So show it here, as the force hid it.
-    self.hidden = NO;
+    [self updateHidden:NO];
   }
   [self updateAppearance];
 }
@@ -245,6 +244,7 @@ UIColor* ActiveHighlightBackgroundColor() {
     // Do not add the blue dot to the background as the background will be
     // masked.
     _blueDotView = ConfigureAndAddBlueDotView(self);
+    _blueDotView.accessibilityIdentifier = kToolbarButtonBlueDotIdentifier;
   }
   _blueDotView.hidden = !hasBlueDot;
   if (hasBlueDot) {
@@ -254,6 +254,36 @@ UIColor* ActiveHighlightBackgroundColor() {
   }
   [self updateMask];
   [self updateHighlight];
+}
+
+- (void)setSymbolColor:(UIColor*)symbolColor {
+  if (_symbolColor == symbolColor || [_symbolColor isEqual:symbolColor]) {
+    return;
+  }
+  _symbolColor = symbolColor;
+  [self updateTintColor];
+}
+
+- (void)setDisabledSymbolColor:(UIColor*)disabledSymbolColor {
+  if (_disabledSymbolColor == disabledSymbolColor ||
+      [_disabledSymbolColor isEqual:disabledSymbolColor]) {
+    return;
+  }
+  _disabledSymbolColor = disabledSymbolColor;
+  [self updateTintColor];
+}
+
+- (void)setPressFeedbackDisabled:(BOOL)pressFeedbackDisabled {
+  if (_pressFeedbackDisabled == pressFeedbackDisabled) {
+    return;
+  }
+  _pressFeedbackDisabled = pressFeedbackDisabled;
+  if (pressFeedbackDisabled && self.highlighted) {
+    self.imageView.alpha = 1.0;
+  }
+  if (self.currentImage) {
+    [self updateSymbolImages];
+  }
 }
 
 #pragma mark - Private
@@ -312,9 +342,13 @@ UIColor* ActiveHighlightBackgroundColor() {
 
 // Updates the tint color based on the enabled state.
 - (void)updateTintColor {
-  self.tintColor = self.enabled ? NormalTintColor()
-                                : [NormalTintColor()
-                                      colorWithAlphaComponent:kDisabledOpacity];
+  if (self.enabled) {
+    self.tintColor = self.symbolColor ?: NormalTintColor();
+    return;
+  }
+  self.tintColor = self.disabledSymbolColor
+                       ?: [(self.symbolColor ?: NormalTintColor())
+                              colorWithAlphaComponent:kDisabledOpacity];
 }
 
 // Updates the mask on the background for the blue dot.
@@ -325,10 +359,20 @@ UIColor* ActiveHighlightBackgroundColor() {
   }
 }
 
+// Shows the image loader's symbol as the button's.
+- (void)updateSymbolImages {
+  UIImage* image = self.image;
+  [self setImage:image forState:UIControlStateNormal];
+  // Without an image of its own, the highlighted state shows the normal image
+  // darkened.
+  [self setImage:(self.pressFeedbackDisabled ? image : nil)
+        forState:UIControlStateHighlighted];
+}
+
 // Updates the image visibility based on the visibility of the button.
 - (void)checkImageVisibility {
   if (!self.hidden && !self.currentImage) {
-    [self setImage:self.image forState:UIControlStateNormal];
+    [self updateSymbolImages];
     [self bringSubviewToFront:self.imageView];
     [self updateHighlight];
   }
@@ -344,7 +388,7 @@ UIColor* ActiveHighlightBackgroundColor() {
 // on the current state and the visibility mask.
 - (void)updateVisibility {
   if (self.forceHidden) {
-    self.hidden = YES;
+    [self updateHidden:YES];
     return;
   }
   BOOL isCurrentRegularRegular = IsRegularXRegularSizeClass(self);
@@ -356,24 +400,36 @@ UIColor* ActiveHighlightBackgroundColor() {
     case ToolbarButtonVisibility::kAlways:
       break;
     case ToolbarButtonVisibility::kRegularRegular:
-      self.hidden = !isCurrentRegularRegular;
+      [self updateHidden:!isCurrentRegularRegular];
       break;
-    case ToolbarButtonVisibility::kCompactWidth: {
-      CHECK(IsFiveButtonAppBarLayoutEnabled(), base::NotFatalUntil::M163);
-      self.hidden = isCurrentWideLayout;
+    case ToolbarButtonVisibility::kCompactWidth:
+      [self updateHidden:isCurrentWideLayout];
       break;
-    }
     case ToolbarButtonVisibility::kWideLayout:
-      self.hidden = !isCurrentWideLayout;
+      [self updateHidden:!isCurrentWideLayout];
       break;
     case ToolbarButtonVisibility::kCompactHeight:
-      self.hidden = !isCurrentCompactHeight;
-      break;
-    case ToolbarButtonVisibility::kWhenEnabled:
-      self.hidden = !self.enabled;
+      [self updateHidden:!isCurrentCompactHeight];
       break;
   }
   [self checkImageVisibility];
+}
+
+// Updates `hidden`, skipping animations on iPhone Duo to work around a UIKit
+// `UIStackView` bug that leaves hidden views' layers out of sync across
+// size-class transitions.
+// TODO(crbug.com/598464048): Remove once fixed in UIKit.
+- (void)updateHidden:(BOOL)hidden {
+  if (self.hidden == hidden) {
+    return;
+  }
+  if (!IsDuoDevice()) {
+    self.hidden = hidden;
+    return;
+  }
+  [UIView performWithoutAnimation:^{
+    self.hidden = hidden;
+  }];
 }
 
 // Helper for `-updateAppearance`. Updates the shape of this button based on the

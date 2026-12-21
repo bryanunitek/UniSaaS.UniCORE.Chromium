@@ -38,6 +38,10 @@ BASE_FEATURE(kWebViewObserveAccessibilityState,
 // Kill switch for Profile.addQuicHints.
 BASE_FEATURE(kWebViewAddQuicHints, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch allowing eligible surfaces (such as WebSurface) to scroll
+// asynchronously without blocking the UI thread after VSync.
+BASE_FEATURE(kWebViewAsyncScrolling, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables kAvoidUnnecessaryBeforeUnloadCheckSync on Android WebView, allowing
 // navigations without beforeunload handlers to continue synchronously. Note
 // that this will only take effect iff both this feature flag and the
@@ -131,6 +135,16 @@ BASE_FEATURE(kWebViewCookieManagerSimplerUrlFixups,
 // developers to opt out of origin isolation requirements for certain features
 // who require it.
 BASE_FEATURE(kWebViewCrossOriginAllowlistApi, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for deferring URL loader requests on pending popup `WebContents`
+// in `AwProxyingURLLoaderFactory::CreateLoaderAndStart()` until
+// `AwContentsIoThreadClient::Associate()` attaches the target `WebView`, or
+// cancelling them if the `WebContents` is destroyed first.
+BASE_FEATURE(kWebViewDeferPendingPopupRequests,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Enables adding feature parameters via WebView DevUi.
+BASE_FEATURE(kWebViewDevUiParams, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled (which is the default state) a navigation will download a
 // Favicon. When disabled (which can be done through Finch or Flag UI) a
@@ -300,6 +314,11 @@ BASE_FEATURE(kWebViewLimitCrossOriginNonActivatedPaintHolding,
 // can reclaim it if the app never creates a WebView.
 BASE_FEATURE(kWebViewLowerWarmUpProcessPriority,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch to require potentially trustworthy origins for media capture
+// permission requests in WebView.
+BASE_FEATURE(kWebViewMediaAccessRequiresSecureOrigin,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Install the profiling client with memory_system::Initializer. If this is
 // enabled the profiler MAY be started by
@@ -484,6 +503,14 @@ BASE_FEATURE(kWebViewRestrictClipboardPaste, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebViewRestrictContentUrlSubresources,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When site shards are configured, marks a new WebView or prerender frame's
+// unused renderer as used in the default shard if another used renderer already
+// exists, so kEmbedderSites navigations reuse the existing kEmbedderSites
+// renderer, and releases that host if it never started a process.
+// TODO(b/597054870): Remove once the //content fix lands.
+BASE_FEATURE(kWebViewReuseIsolatedSiteRenderer,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables using a single shared gpu::SharedContextState across all
 // OutputSurfaceProviderWebView instances.
 BASE_FEATURE(kWebViewSingleSharedContextState,
@@ -493,9 +520,20 @@ BASE_FEATURE(kWebViewSingleSharedContextState,
 // of saved state for WebView.
 BASE_FEATURE(kWebViewSaveStateIncludeHeaders, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch for registering AwScreenOrientationDelegate in
+// AwBrowserMainParts.
+BASE_FEATURE(kWebViewScreenOrientationLock, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Kill switch for WebSettings setShouldDownloadFavicons method.
 BASE_FEATURE(kWebViewSetDownloadFaviconsEnabled,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Enables dynamic site isolation in WebView for sites where the user enters,
+// autofills, or submits a password. Note that this only takes effect if
+// dynamic isolated origins and site_isolation::features::
+// kSiteIsolationForPasswordSites are also enabled.
+BASE_FEATURE(kWebViewSiteIsolationForPasswordSites,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Kill switch for not logging WebViewCachedFlags reads to
 // Variations.FeatureAccessEarly. This is itself a cached flag, so disabling it

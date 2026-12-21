@@ -777,9 +777,11 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest, GetActiveEntrySource) {
 }
 
 TEST_F(ContextualTasksSidePanelCoordinatorTest, ShowSidePanelSetsEntryPoint) {
+  // The active tab has no task, so the pinned toolbar button starts a new one.
   ContextualTask task(base::Uuid::GenerateRandomV4());
-  ON_CALL(*mock_controller_, GetContextualTaskForTab(_))
-      .WillByDefault(Return(task));
+  EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(_))
+      .WillOnce(Return(std::nullopt))
+      .WillRepeatedly(Return(task));
 
   auto* mock_ui_service = static_cast<MockContextualTasksUiService*>(
       ContextualTasksUiServiceFactory::GetForBrowserContext(profile_.get()));
@@ -833,12 +835,13 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest, CloseSidePanelWhenNotEligible) {
 
 TEST_F(ContextualTasksSidePanelCoordinatorTest,
        CloseSidePanelDiscardsCacheIfNoEntryPoint) {
+  // Pinning V2 is disabled because it also provides an ephemeral entry point.
   base::test::ScopedFeatureList local_feature_list;
   local_feature_list.InitWithFeaturesAndParameters(
       {{kContextualTasks, {}},
        {kContextualTasksEphemeralBrandedEntryPoint,
         {{"ContextualTasksEntryPoint", "no-entry-point"}}}},
-      {});
+      {kContextualTasksPinningV2});
 
   ClearCacheForTesting();
 
@@ -853,10 +856,14 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest,
       sessions::SessionTabHelper::IdForTab(active_tab->GetContents());
   ContextualTask active_task(active_task_id);
   active_task.AddThread(Thread(ThreadType::kAiMode, "thread_1", "Title", 1000));
+  std::vector<SessionID> active_task_tabs = {active_tab_id};
   EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(active_tab_id))
       .WillRepeatedly(Return(active_task));
   EXPECT_CALL(*mock_controller_, GetTabsAssociatedWithTask(active_task_id))
-      .WillRepeatedly(Return(std::vector<SessionID>{active_tab_id}));
+      .WillRepeatedly([&] { return active_task_tabs; });
+  EXPECT_CALL(*mock_controller_,
+              DisassociateTabFromTask(active_task_id, active_tab_id))
+      .WillOnce([&] { active_task_tabs.clear(); });
   tabs::TabInterface* inactive_tab = CreateMockTab();
   SessionID inactive_tab_id =
       sessions::SessionTabHelper::IdForTab(inactive_tab->GetContents());
@@ -951,9 +958,13 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest,
   feature_list_.InitAndEnableFeatureWithParameters(
       kContextualTasks,
       {{"ContextualTasksExpandButtonOptions", "toolbar-close-button"}});
+  // Arm 5 has no ephemeral entry point, so turn off both ways of enabling it.
   base::test::ScopedFeatureList survey_feature_list;
-  survey_feature_list.InitAndEnableFeature(
-      features::kHappinessTrackingSurveysForDesktopNextPanel);
+  survey_feature_list.InitWithFeaturesAndParameters(
+      {{features::kHappinessTrackingSurveysForDesktopNextPanel, {}},
+       {kContextualTasksEphemeralBrandedEntryPoint,
+        {{"ContextualTasksEntryPoint", "no-entry-point"}}}},
+      {kContextualTasksPinningV2});
   profile_->GetPrefs()->SetInteger(prefs::kContextualTasksNextPanelOpenCount,
                                    1);
 
@@ -1961,16 +1972,17 @@ TEST_F(ContextualTasksSidePanelCoordinatorTest,
   SessionID active_tab_id =
       sessions::SessionTabHelper::IdForTab(active_tab->GetContents());
 
+  std::vector<SessionID> zero_state_tabs = {active_tab_id};
   EXPECT_CALL(*mock_controller_, GetContextualTaskForTab(active_tab_id))
       .WillRepeatedly(Return(zero_state_task));
   EXPECT_CALL(*mock_controller_,
               GetTabsAssociatedWithTask(zero_state_task.GetTaskId()))
-      .WillRepeatedly(Return(std::vector<SessionID>{active_tab_id}));
+      .WillRepeatedly([&] { return zero_state_tabs; });
 
   EXPECT_CALL(
       *mock_controller_,
       DisassociateTabFromTask(zero_state_task.GetTaskId(), active_tab_id))
-      .Times(1);
+      .WillOnce([&] { zero_state_tabs.clear(); });
 
   coordinator_->Close();
   EXPECT_EQ(0u, GetNumberOfActiveTasksForTesting(zero_state_task.GetTaskId()));

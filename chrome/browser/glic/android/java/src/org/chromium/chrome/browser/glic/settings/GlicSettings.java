@@ -214,11 +214,11 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
 
         Context context = getContext();
 
-        boolean isBottomBarEnabled = BottomBarConfigUtils.isBottomBarEnabled(context);
+        boolean isBottomBarEnabled = BottomBarConfigUtils.isBottomBarEnabled(context, getProfile());
         // TODO(crbug.com/503082430): Change to tab strip visibility check once toolbar Glic
         // supported on LFF
         boolean isSidePanelFormFactor = GlicUtils.isSidePanelFormFactor(context);
-        if (shouldShowGeminiShortcutPreference(context)) {
+        if (shouldShowGeminiShortcutPreference(context, getProfile())) {
             buttonTogglePref.setVisible(false);
             bottomBarButtonTogglePref.setVisible(false);
             updateGeminiShortcutPreference(buttonPref);
@@ -353,11 +353,14 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
                     GlicPrefNames.GLIC_CAMERA_ENABLED,
                     (preference, newValue) -> {
                         if ((boolean) newValue) {
+                            RecordUserAction.record("Glic.Settings.Camera.Enabled");
                             // Gemini's camera dialog is shown again if Camera is turned off
                             // later, even if the user tapped "Don't allow" in it before.
                             UserPrefs.get(getProfile())
                                     .clearPref(
                                             GlicPrefNames.GLIC_CAMERA_PERMISSION_DIALOG_DECLINED);
+                        } else {
+                            RecordUserAction.record("Glic.Settings.Camera.Disabled");
                         }
                         return true;
                     });
@@ -535,10 +538,10 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
         Preference buttonPref = findPreference(PREFERENCE_BUTTON);
 
         Context context = getContext();
-        if (shouldShowGeminiShortcutPreference(context)) {
+        if (shouldShowGeminiShortcutPreference(context, getProfile())) {
             // The bottom bar and toolbar shortcut can change on other settings pages.
             if (buttonPref != null) updateGeminiShortcutPreference(buttonPref);
-        } else if (BottomBarConfigUtils.isBottomBarEnabled(context)) {
+        } else if (BottomBarConfigUtils.isBottomBarEnabled(context, getProfile())) {
             // Refresh preference UI state. Listener was already attached in onCreatePreferences.
             updateBottomBarButtonPreference(
                     bottomBarButtonTogglePref,
@@ -605,7 +608,7 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
     }
 
     private void updateButtonPreference(Preference preference) {
-        int currentSetting = AdaptiveToolbarPrefs.getCustomizationSetting();
+        int currentSetting = AdaptiveToolbarPrefs.getCustomizationSetting(getProfile());
         int titleId;
         int summaryId;
         if (currentSetting == AdaptiveToolbarButtonVariant.GLIC) {
@@ -622,7 +625,7 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
 
     private void updateGeminiShortcutPreference(Preference preference) {
         Context context = getContext();
-        boolean isBottomBarEnabled = BottomBarConfigUtils.isBottomBarEnabled(context);
+        boolean isBottomBarEnabled = BottomBarConfigUtils.isBottomBarEnabled(context, getProfile());
         if (isBottomBarEnabled
                 && !BottomBarActionEligibility.shouldShowBottomBarGlicSetting(getProfile())) {
             preference.setVisible(false);
@@ -665,22 +668,22 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
      * Returns whether the Gemini toolbar button row should summarize where the Gemini shortcut is
      * shown and link to the page that controls it, instead of hosting the bottom bar toggle.
      */
-    private static boolean shouldShowGeminiShortcutPreference(Context context) {
+    private static boolean shouldShowGeminiShortcutPreference(Context context, Profile profile) {
         if (!BottomBarConfigUtils.shouldMoveToolbarSettingsToAppearance(context)) return false;
-        return BottomBarConfigUtils.isBottomBarEnabled(context)
+        return BottomBarConfigUtils.isBottomBarEnabled(context, profile)
                 || !GlicUtils.isSidePanelFormFactor(context);
     }
 
     /** Returns the summary describing where the Gemini shortcut is shown, if anywhere. */
     private static @StringRes int getGeminiShortcutSummaryRes(Context context, Profile profile) {
         if (GlicEnabling.isDisabledByPolicy(profile)) return R.string.text_off;
-        if (BottomBarConfigUtils.isBottomBarEnabled(context)) {
+        if (BottomBarConfigUtils.isBottomBarEnabled(context, profile)) {
             return BottomBarConfigUtils.isGlicButtonEnabled(profile)
                     ? R.string.settings_show_gemini_shortcut_in_toolbar
                     : R.string.text_off;
         }
-        return AdaptiveToolbarPrefs.isCustomizationPreferenceEnabled()
-                        && AdaptiveToolbarPrefs.getCustomizationSetting()
+        return AdaptiveToolbarPrefs.isCustomizationPreferenceEnabled(profile)
+                        && AdaptiveToolbarPrefs.getCustomizationSetting(profile)
                                 == AdaptiveToolbarButtonVariant.GLIC
                 ? R.string.settings_show_gemini_shortcut_in_address_bar
                 : R.string.text_off;
@@ -971,13 +974,13 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
                 public void updateDynamicPreferences(
                         Context context, SettingsIndexData indexData, Profile profile) {
                     String prefFrag = GlicSettings.class.getName();
-                    if (shouldShowGeminiShortcutPreference(context)) {
+                    if (shouldShowGeminiShortcutPreference(context, profile)) {
                         indexData.removeEntryForKey(prefFrag, PREFERENCE_BUTTON_TOGGLE);
                         indexData.removeEntryForKey(prefFrag, PREFERENCE_BOTTOM_BAR_BUTTON_TOGGLE);
                         if (!GlicUtils.isSidePanelFormFactor(context)) {
                             indexData.removeEntryForKey(prefFrag, PREF_NAVIGATION_SHORTCUT);
                         }
-                        if (BottomBarConfigUtils.isBottomBarEnabled(context)
+                        if (BottomBarConfigUtils.isBottomBarEnabled(context, profile)
                                 && !BottomBarActionEligibility.shouldShowBottomBarGlicSetting(
                                         profile)) {
                             indexData.removeEntryForKey(prefFrag, PREFERENCE_BUTTON);
@@ -998,10 +1001,11 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
                     } else {
                         indexData.removeEntryForKey(prefFrag, PREFERENCE_BUTTON_TOGGLE);
                         indexData.removeEntryForKey(prefFrag, PREF_NAVIGATION_SHORTCUT);
-                        if (BottomBarConfigUtils.isBottomBarEnabled(context)) {
+                        if (BottomBarConfigUtils.isBottomBarEnabled(context, profile)) {
                             indexData.removeEntryForKey(prefFrag, PREFERENCE_BUTTON);
                         } else {
-                            int currentSetting = AdaptiveToolbarPrefs.getCustomizationSetting();
+                            int currentSetting =
+                                    AdaptiveToolbarPrefs.getCustomizationSetting(profile);
                             if (currentSetting == AdaptiveToolbarButtonVariant.GLIC) {
                                 indexData.updateEntryForKey(
                                         prefFrag,
@@ -1026,7 +1030,7 @@ public class GlicSettings extends ChromeBaseSettingsFragment {
                         indexData.removeEntryForKey(prefFrag, PREF_LAUNCHER_HOTKEY);
                         indexData.removeEntryForKey(prefFrag, PREF_NAVIGATION_SHORTCUT);
                     }
-                    if (!BottomBarConfigUtils.isBottomBarEnabled(context)
+                    if (!BottomBarConfigUtils.isBottomBarEnabled(context, profile)
                             || !BottomBarActionEligibility.shouldShowBottomBarGlicSetting(
                                     profile)) {
                         indexData.removeEntryForKey(prefFrag, PREFERENCE_BOTTOM_BAR_BUTTON_TOGGLE);

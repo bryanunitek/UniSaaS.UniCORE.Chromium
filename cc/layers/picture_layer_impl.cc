@@ -241,7 +241,7 @@ void PictureLayerImpl::AppendQuadsForResourcelessSoftwareDraw(
   }
 
   DCHECK(raster_source_->HasRecordings());
-  gfx::Rect quad_content_rect = shared_quad_state->visible_quad_layer_rect;
+  gfx::Rect quad_content_rect = geometry_rect;
   gfx::Size texture_size = quad_content_rect.size();
   gfx::RectF texture_rect = gfx::RectF(gfx::SizeF(texture_size));
 
@@ -644,18 +644,23 @@ void PictureLayerImpl::RegenerateDiscardableImageMap() {
   CHECK(layer_tree_impl()->IsSyncTree());
   bool had_animated_images = HasAnimatedImages();
   if (const auto* display_list = raster_source_->GetDisplayItemList().get()) {
-    DiscardableImageMap::DecodingModeMap decoding_mode_map;
-    DiscardableImageMap::PaintWorkletInputs paint_worklet_inputs;
-    discardable_image_map_ = display_list->GenerateDiscardableImageMap(
-        GetRasterInducingScrollOffsets(), &decoding_mode_map,
-        &paint_worklet_inputs);
-    auto* controller = layer_tree_impl()->image_animation_controller();
-    for (const auto& data :
-         discardable_image_map_->animated_images_metadata()) {
-      controller->UpdateAnimatedImage(data.second);
+    if (display_list->has_discardable_images() ||
+        !paint_worklet_records_.empty() || !discardable_image_map_ ||
+        !discardable_image_map_->empty() ||
+        !discardable_image_map_->animated_images_metadata().empty()) {
+      DiscardableImageMap::DecodingModeMap decoding_mode_map;
+      DiscardableImageMap::PaintWorkletInputs paint_worklet_inputs;
+      discardable_image_map_ = display_list->GenerateDiscardableImageMap(
+          GetRasterInducingScrollOffsets(), &decoding_mode_map,
+          &paint_worklet_inputs);
+      auto* controller = layer_tree_impl()->image_animation_controller();
+      for (const auto& data :
+           discardable_image_map_->animated_images_metadata()) {
+        controller->UpdateAnimatedImage(data.second);
+      }
+      SetPaintWorkletInputs(paint_worklet_inputs);
+      layer_tree_impl()->UpdateImageDecodingHints(decoding_mode_map);
     }
-    SetPaintWorkletInputs(paint_worklet_inputs);
-    layer_tree_impl()->UpdateImageDecodingHints(decoding_mode_map);
   } else {
     SetPaintWorkletInputs({});
     discardable_image_map_ = nullptr;

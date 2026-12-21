@@ -441,6 +441,8 @@ TEST_F(GlicAssistantSelectionResetTest, ResetMarksMigrationDoneWithChoice) {
 
 TEST_F(GlicAssistantSelectionResetTest,
        ResetDoesNotMarkMigrationWithoutChoice) {
+  base::test::ScopedFeatureList choice_feature;
+  choice_feature.InitAndDisableFeature(features::kGeicSidePanelAssistantChoice);
   std::unique_ptr<TestingProfile> profile =
       BuildProfile(prefs::AssistantSelection::kEnterprise);
 
@@ -732,8 +734,8 @@ TEST(GlicProviderSpecTest, MigratesWebviewLocalStorage) {
     BUILDFLAG(IS_CHROMEOS)
 // With `features::kGeicSidePanelAssistantChoice`, a personal profile with a
 // machine-scoped `GeminiEnterpriseUrl` policy that hasn't chosen a provider
-// latches to Gemini, unless it already onboarded to that Gemini Enterprise
-// instance, which migrates it to `kEnterprise` once.
+// is asked in the side panel, unless it already onboarded to that Gemini
+// Enterprise instance, which migrates it to `kEnterprise` once.
 class GlicProviderLatchAutoMigrationTest : public GlicProviderLatchTest {
  public:
   GlicProviderLatchAutoMigrationTest() {
@@ -891,19 +893,6 @@ TEST_F(GlicProviderLatchAutoMigrationTest, SkipFreSwitchMigrates) {
   EXPECT_TRUE(Migrated(profile));
 }
 
-// Like `--geic-always-skip-fre`, a disabled `kGeicFre` counts as onboarded.
-TEST_F(GlicProviderLatchAutoMigrationTest, GeicFreDisabledMigrates) {
-  base::test::ScopedFeatureList geic_fre_feature;
-  geic_fre_feature.InitAndDisableFeature(features::kGeicFre);
-  Profile* profile = BuildProfile({});
-
-  EXPECT_EQ(GlicProviderLatch::GetProviderForTesting(*profile),
-            GlicProvider::kGeminiEnterprise);
-  EXPECT_EQ(Selection(profile),
-            std::to_underlying(prefs::AssistantSelection::kEnterprise));
-  EXPECT_TRUE(Migrated(profile));
-}
-
 // Simulates a later startup: the first one marked the migration done, so an
 // onboarded `kAuto` profile, e.g. one whose selection was reset since, isn't
 // migrated again.
@@ -996,8 +985,8 @@ TEST_F(GlicProviderLatchAutoMigrationTest, NoMigrationWithoutGeic) {
   EXPECT_FALSE(Migrated(profile));
 }
 
-// Without `kGeicProviderChangePrompt`, `kAuto` doesn't latch to Gemini either,
-// so nothing is migrated or marked.
+// Without `kGeicProviderChangePrompt`, the assistant choice prompt is
+// inactive, so nothing is migrated or marked.
 TEST_F(GlicProviderLatchAutoMigrationTest,
        NoMigrationWithoutProviderChangePrompt) {
   base::test::ScopedFeatureList prompt_feature;

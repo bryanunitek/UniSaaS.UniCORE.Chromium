@@ -605,6 +605,20 @@ TEST_F(GeminiMetricsTest, RecordGeminiSuggestionsSettingEnabled) {
                                      2);
 }
 
+// Tests that `RecordGeminiAutoBrowseSettingEnabled` records both enabled and
+// disabled boolean samples.
+TEST_F(GeminiMetricsTest, RecordGeminiAutoBrowseSettingEnabled) {
+  RecordGeminiAutoBrowseSettingEnabled(true);
+  histogram_tester_.ExpectBucketCount(kGeminiAutoBrowseSettingEnabledHistogram,
+                                      true, 1);
+
+  RecordGeminiAutoBrowseSettingEnabled(false);
+  histogram_tester_.ExpectBucketCount(kGeminiAutoBrowseSettingEnabledHistogram,
+                                      false, 1);
+  histogram_tester_.ExpectTotalCount(kGeminiAutoBrowseSettingEnabledHistogram,
+                                     2);
+}
+
 // Tests that `RecordContextualCueShown` records form factor, category, and
 // optional latency histograms.
 TEST_F(GeminiMetricsTest, RecordContextualCueShown) {
@@ -756,4 +770,29 @@ TEST_F(GeminiMetricsTest, RecordFirstRunConsentAction) {
                                        1);
   histogram_tester_.ExpectUniqueSample(kFirstRunConsentActionLinkClickHistogram,
                                        gemini::EntryPoint::AIHub, 1);
+}
+
+// Tests that `RecordActorFirstRunConsentAction` records each action in the
+// Actor FRE consent action histogram.
+TEST_F(GeminiMetricsTest, RecordActorFirstRunConsentAction) {
+  RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kAccept);
+  RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kDismiss);
+  RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction::kLinkClick);
+
+  histogram_tester_.ExpectBucketCount(kActorFirstRunConsentActionHistogram,
+                                      IOSGeminiFirstRunAction::kAccept, 1);
+  histogram_tester_.ExpectBucketCount(kActorFirstRunConsentActionHistogram,
+                                      IOSGeminiFirstRunAction::kDismiss, 1);
+  histogram_tester_.ExpectBucketCount(kActorFirstRunConsentActionHistogram,
+                                      IOSGeminiFirstRunAction::kLinkClick, 1);
+  histogram_tester_.ExpectTotalCount(kActorFirstRunConsentActionHistogram, 3);
+}
+
+// Tests that `RecordActorFirstRunShown` records the Actor FRE shown user
+// action.
+TEST_F(GeminiMetricsTest, RecordActorFirstRunShown) {
+  RecordActorFirstRunShown();
+
+  EXPECT_EQ(1, user_action_tester_.GetActionCount("MobileGeminiActorFREShown"));
+  EXPECT_EQ(0, user_action_tester_.GetActionCount("MobileGeminiFREShown"));
 }

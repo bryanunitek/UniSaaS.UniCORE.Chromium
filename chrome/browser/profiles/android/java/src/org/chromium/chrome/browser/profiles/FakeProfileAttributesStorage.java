@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.profiles;
 
+import android.graphics.Bitmap;
+
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.google_apis.gaia.CoreAccountId;
@@ -11,7 +13,9 @@ import org.chromium.google_apis.gaia.GaiaId;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Fake {@link ProfileAttributesStorage} with one signed-in profile per primary account. */
 @NullMarked
@@ -31,6 +35,7 @@ public class FakeProfileAttributesStorage extends ProfileAttributesStorage {
     }
 
     private List<FakeProfileData> mProfiles = List.of();
+    private final Map<String, Bitmap> mAvatars = new HashMap<>();
     private int mNextProfileIndex = 1;
 
     /** Must be called on the UI thread. */
@@ -68,6 +73,11 @@ public class FakeProfileAttributesStorage extends ProfileAttributesStorage {
                         }
 
                         @Override
+                        @Nullable Bitmap getGaiaPicture() {
+                            return mAvatars.get(data.mPath);
+                        }
+
+                        @Override
                         boolean isOmitted() {
                             return false;
                         }
@@ -94,6 +104,16 @@ public class FakeProfileAttributesStorage extends ProfileAttributesStorage {
         for (int i = 0; i < profileCount; i++) {
             onProfileAuthInfoChanged(getProfilePath(i));
         }
+    }
+
+    /** Sets or clears the avatar for {@code profilePath} and notifies the observers. */
+    public void setAvatar(String profilePath, @Nullable Bitmap avatar) {
+        if (avatar == null) {
+            mAvatars.remove(profilePath);
+        } else {
+            mAvatars.put(profilePath, avatar);
+        }
+        onProfileAvatarChanged(profilePath);
     }
 
     /** Mirrors the profile directory names: "Default", then "Profile 1", "Profile 2"... */

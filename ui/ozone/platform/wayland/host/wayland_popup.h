@@ -29,7 +29,6 @@ class WaylandPopup final : public WaylandWindow {
   // Configure related:
   void HandleSurfaceConfigure(uint32_t serial) override;
   void HandlePopupConfigure(const gfx::Rect& geometry_dip) override;
-  void OnSequencePoint(int64_t seq) override;
   bool IsSurfaceConfigured() override;
   void AckConfigure(uint32_t serial) override;
 
@@ -37,8 +36,9 @@ class WaylandPopup final : public WaylandWindow {
   bool OnInitialize(PlatformWindowInitProperties properties,
                     PlatformWindowDelegate::State* state) override;
   WaylandPopup* AsWaylandPopup() override;
+  bool CanBeXdgPopupParent() const override;
+  struct xdg_surface* GetXdgSurface() const override;
   void SetWindowGeometry(const PlatformWindowDelegate::State& state) override;
-  void UpdateWindowMask() override;
   base::WeakPtr<WaylandWindow> AsWeakPtr() override;
 
   // PlatformWindow
@@ -46,6 +46,7 @@ class WaylandPopup final : public WaylandWindow {
   void Hide() override;
   bool IsVisible() const override;
   void SetBoundsInDIP(const gfx::Rect& bounds) override;
+  void SetInputRegion(std::optional<std::vector<gfx::Rect>> region_px) override;
 
   // Hides this popup and requests it to be closed, as if the compositor had
   // dismissed it, if it is visible and covers a security surface (see

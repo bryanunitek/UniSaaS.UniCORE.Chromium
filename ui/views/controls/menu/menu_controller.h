@@ -190,6 +190,10 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   // WARNING: this may be NULL.
   Widget* owner() { return owner_; }
 
+  // Returns the widgets hosting the (sub)menus shown by this controller,
+  // including menus of outer runs when menus are nested.
+  std::vector<Widget*> GetMenuHostWidgets();
+
   // Gets the most-current selected menu item, if any, including if the
   // selection has not been committed yet.
   views::MenuItemView* GetSelectedMenuItem() { return pending_state_.item; }
@@ -856,6 +860,12 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
 
   // The event flags when the user selected the menu.
   int accept_event_flags_ = 0;
+
+  // The event timestamp when the user selected the menu. Captured from
+  // `ui::kInputEventTime` in Accept() because `ui::ScopedTime` is stack-scoped
+  // and does not survive macOS's async `MenuClosureAnimationMac`; ExitMenu()
+  // re-binds it before notifying the delegate.
+  base::TimeTicks accept_event_time_;
 
   // If not empty, it means we're nested. When Run is invoked from within
   // Run, the current state (state_) is pushed onto menu_stack_. This allows

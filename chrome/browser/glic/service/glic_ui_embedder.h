@@ -45,10 +45,16 @@ class GlicUiEmbedder {
     // Called before DidCloseFor() when the user closed the panel (close
     // button, Esc) or switched to another tab in `window`. Closes the user
     // didn't cause, e.g. a conversation switch or another side panel replacing
-    // Glic, are not reported.
-    virtual void OnUserLeftPanel(BrowserWindowInterface& window) {}
+    // Glic, are not reported. `closed_by_user` is true for the close button,
+    // Esc or closing the tab, and false for a tab switch.
+    virtual void OnUserLeftPanel(BrowserWindowInterface& window,
+                                 bool closed_by_user) {}
     virtual Host& host() = 0;
     virtual void Show(ShowOptions options) = 0;
+    // Returns true while automatic embedder activation (e.g. tab/window switch
+    // reshowing an inactive side panel) is suppressed in favor of an explicit
+    // `Show()` call.
+    virtual bool IsAutomaticActivationSuppressed() const = 0;
     // Closes the side panel UI and opens the floating UI for this instance.
     virtual void Detach(tabs::TabInterface& tab) = 0;
     // Closes the floating UI for this instance and opens the side panel UI.
@@ -72,6 +78,9 @@ class GlicUiEmbedder {
   // currently showing. Show will be called when switching from an inactive to
   // active embedder.
   virtual void Show(const ShowOptions& options) = 0;
+
+  // Transitions an already-open embedder to display the native FRE UI.
+  virtual void ShowNativeFre() = 0;
 
   // Returns true if the embedder is strictly visible.
   virtual bool IsShowing() const = 0;

@@ -13,7 +13,7 @@ import {GestureState} from 'chrome-untrusted://lens-overlay/selection_utils.js';
 import {loadTimeData} from 'chrome-untrusted://resources/js/load_time_data.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome-untrusted://webui-test/chai_assert.js';
 
-import {waitAfterNextRender} from '../utils/polymer_test_util.js';
+import {waitAfterNextRender} from '../utils/render_utils.js';
 
 const TEST_WIDTH = 800;
 const TEST_HEIGHT = 500;
@@ -61,9 +61,6 @@ class FakeSelectionOverlayBaseHandler extends SelectionOverlayBaseHandler {
     this.clearAllCallbacks.push(callback);
     return this.clearAllCallbacks.length - 1;
   }
-  addNotifyResultsPanelOpenedListener(_callback: () => void): number {
-    return -1;
-  }
   addSetPostRegionSelectionListener(callback: (region: RectF) => void): number {
     this.setPostRegionCallbacks.push(callback);
     return this.setPostRegionCallbacks.length - 1;
@@ -110,7 +107,7 @@ suite('MultiRegionSelection', () => {
     postSelectionRenderer.style.height = `${TEST_HEIGHT}px`;
 
     document.body.appendChild(postSelectionRenderer);
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
   });
 
   test('MultiRegionDisabled_NoStaticRegions', async () => {
@@ -127,7 +124,7 @@ suite('MultiRegionSelection', () => {
     postSelectionRenderer.style.width = `${TEST_WIDTH}px`;
     postSelectionRenderer.style.height = `${TEST_HEIGHT}px`;
     document.body.appendChild(postSelectionRenderer);
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     const regions: SelectedRegion[] = [
       {
@@ -141,11 +138,11 @@ suite('MultiRegionSelection', () => {
     ];
 
     fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     // Verify staticRegions on the renderer is empty.
     const staticRegions =
-        postSelectionRenderer.shadowRoot!.querySelectorAll('.static-region');
+        postSelectionRenderer.shadowRoot.querySelectorAll('.static-region');
     assertEquals(0, staticRegions.length);
   });
 
@@ -164,12 +161,12 @@ suite('MultiRegionSelection', () => {
     // Trigger update.
     fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
     postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     // activeRegionId should be region-a.
     // Static regions should contain region-b.
     const staticRegionElements =
-        postSelectionRenderer.shadowRoot!.querySelectorAll('.static-region');
+        postSelectionRenderer.shadowRoot.querySelectorAll('.static-region');
     assertEquals(1, staticRegionElements.length);
     assertEquals(
         'region-b', (staticRegionElements[0] as HTMLElement).dataset['id']);
@@ -177,10 +174,10 @@ suite('MultiRegionSelection', () => {
     // Check that we can change active region to region-b, and region-a becomes
     // static.
     postSelectionRenderer.setActiveRegionIdForTesting('region-b');
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     const newStaticRegionElements =
-        postSelectionRenderer.shadowRoot!.querySelectorAll('.static-region');
+        postSelectionRenderer.shadowRoot.querySelectorAll('.static-region');
     assertEquals(1, newStaticRegionElements.length);
     assertEquals(
         'region-a', (newStaticRegionElements[0] as HTMLElement).dataset['id']);
@@ -200,15 +197,15 @@ suite('MultiRegionSelection', () => {
 
     fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
     postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     const staticRegionElement =
-        postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+        postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
             '.static-region');
     assertTrue(!!staticRegionElement);
 
     // Spy on the elementsFromPoint method to return our static region element.
-    postSelectionRenderer.shadowRoot!.elementsFromPoint =
+    postSelectionRenderer.shadowRoot.elementsFromPoint =
         (_x: number, _y: number) => {
           return [staticRegionElement];
         };
@@ -240,11 +237,11 @@ suite('MultiRegionSelection', () => {
 
     fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
     postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-    await waitAfterNextRender(postSelectionRenderer);
+    await waitAfterNextRender();
 
     // There should be a close button in the active region corners.
     const closeButton =
-        postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+        postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
             '#selectionCorners .close-button');
     assertTrue(!!closeButton, 'Close button should exist');
 
@@ -274,14 +271,14 @@ suite('MultiRegionSelection', () => {
 
         fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
         postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-        await waitAfterNextRender(postSelectionRenderer);
+        await waitAfterNextRender();
 
         const staticRegionElement =
-            postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+            postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
                 '.static-region');
         assertTrue(!!staticRegionElement);
 
-        postSelectionRenderer.shadowRoot!.elementsFromPoint =
+        postSelectionRenderer.shadowRoot.elementsFromPoint =
             (_x: number, _y: number) => [staticRegionElement];
 
         let activatedRegionId = '';
@@ -350,7 +347,7 @@ suite('MultiRegionSelection', () => {
 
           // Pen tap gesture also activates an inactive static region.
           postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-          await waitAfterNextRender(postSelectionRenderer);
+          await waitAfterNextRender();
           activatedRegionId = '';
           assertTrue(postSelectionRenderer.handleTapGesture({
             state: GestureState.STARTING,
@@ -364,13 +361,9 @@ suite('MultiRegionSelection', () => {
 
           // Tapping the already-active region returns false.
           postSelectionRenderer.setActiveRegionIdForTesting('region-b');
-          await waitAfterNextRender(postSelectionRenderer);
-          const activeEl =
-              postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
-                  '#postSelection');
-          assertTrue(!!activeEl);
-          postSelectionRenderer.shadowRoot!.elementsFromPoint =
-              () => [activeEl];
+          await waitAfterNextRender();
+          const activeEl = postSelectionRenderer.$.postSelection;
+          postSelectionRenderer.shadowRoot.elementsFromPoint = () => [activeEl];
           activatedRegionId = '';
           assertFalse(postSelectionRenderer.handleTapGesture({
             state: GestureState.STARTING,
@@ -408,18 +401,18 @@ suite('MultiRegionSelection', () => {
 
         fakeSelectionHandler.triggerMultiRegionSelectionUpdated(regions);
         postSelectionRenderer.setActiveRegionIdForTesting('region-a');
-        await waitAfterNextRender(postSelectionRenderer);
+        await waitAfterNextRender();
 
         const polylineCloseButton =
-            postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+            postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
                 '.close-button-polyline');
         const staticRegionElement =
-            postSelectionRenderer.shadowRoot!.querySelector<HTMLElement>(
+            postSelectionRenderer.shadowRoot.querySelector<HTMLElement>(
                 '.static-region');
         assertTrue(!!polylineCloseButton);
         assertTrue(!!staticRegionElement);
 
-        postSelectionRenderer.shadowRoot!.elementsFromPoint =
+        postSelectionRenderer.shadowRoot.elementsFromPoint =
             (_x: number,
              _y: number) => [polylineCloseButton, staticRegionElement];
 

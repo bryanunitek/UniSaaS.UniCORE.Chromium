@@ -13,10 +13,9 @@
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_service_factory.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_feature_availability.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter.h"
 #import "ios/chrome/browser/segmentation_platform/model/segmentation_platform_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
@@ -30,10 +29,8 @@
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
-#import "ios/chrome/browser/shared/public/commands/page_action_menu_entry_point_commands.h"
 #import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
 #import "ios/chrome/browser/shared/public/commands/tab_strip_commands.h"
-#import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/omnibox_util.h"
 #import "ui/base/device_form_factor.h"
@@ -65,8 +62,6 @@
           initWithLayoutGuideCenter:LayoutGuideCenterForBrowser(self.browser)
                   engagementTracker:engagementTracker
                        webStateList:self.browser->GetWebStateList()
-               fullscreenController:FullscreenController::FromBrowser(
-                                        self.browser)
                         layoutState:self.browser->GetSceneState().layoutState
       overlayPresenterForWebContent:webContentPresenter
                       infobarBanner:infobarBannerPresenter
@@ -75,10 +70,8 @@
   _presenter.delegate = self.bubblePresenterDelegate;
   _presenter.geminiHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), GeminiCommands);
-  if (IsFullscreenRefactoringEnabled()) {
-    _presenter.fullscreenHandler = HandlerForProtocol(
-        self.browser->GetCommandDispatcher(), FullscreenCommands);
-  }
+  _presenter.fullscreenHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), FullscreenCommands);
 
   [self.browser->GetCommandDispatcher()
       startDispatchingToTarget:self
@@ -176,8 +169,7 @@
       break;
     }
     case InProductHelpType::kToolbarSwipe: {
-      if (!IsChromeNextIaEnabled() ||
-          IsCurrentLayoutBottomOmnibox(self.browser)) {
+      if (IsCurrentLayoutBottomOmnibox(self.browser)) {
         [_presenter presentToolbarSwipeGestureInProductHelp];
       }
       break;
@@ -211,16 +203,12 @@
     }
     case InProductHelpType::kPageActionMenu: {
       CHECK(IsPageActionMenuEnabled());
-      _presenter.pageActionMenuEntryPointHandler = HandlerForProtocol(
-          commandDispatcher, PageActionMenuEntryPointCommands);
       [_presenter presentPageActionMenuBubbleForFeature:
                       feature_engagement::kIPHIOSPageActionMenu];
       break;
     }
     case InProductHelpType::kGeminiExternalAppStoreEvent: {
       CHECK(IsPageActionMenuEnabled());
-      _presenter.pageActionMenuEntryPointHandler = HandlerForProtocol(
-          commandDispatcher, PageActionMenuEntryPointCommands);
       [_presenter presentPageActionMenuBubbleForFeature:
                       feature_engagement::kIPHiOSGeminiExternalAppStoreEvent];
       break;
@@ -233,23 +221,9 @@
       CHECK(gemini::IsFeatureAvailable(gemini::Feature::kImageRemix,
                                        self.profile));
       CHECK(IsPageActionMenuEnabled());
-      // Early exit if PageActionMenuEntryPointCommands is not registered on
-      // the command dispatcher, as presenting the Image Remix Tool tip
-      // triggers asynchronously via a posted task and the handler may not be
-      // registered yet.
-      if (![commandDispatcher
-              dispatchingForProtocol:@protocol(
-                                         PageActionMenuEntryPointCommands)]) {
-        break;
-      }
       id<GeminiCommands> geminiHandler =
           HandlerForProtocol(commandDispatcher, GeminiCommands);
-      id<PageActionMenuEntryPointCommands> pageActionMenuEntryPointHandler =
-          HandlerForProtocol(commandDispatcher,
-                             PageActionMenuEntryPointCommands);
-      [_presenter presentGeminiImageRemixBubbleWithGeminiHandler:geminiHandler
-                                 pageActionMenuEntryPointHandler:
-                                     pageActionMenuEntryPointHandler];
+      [_presenter presentGeminiImageRemixBubbleWithGeminiHandler:geminiHandler];
       break;
     }
     case InProductHelpType::kPinSiteToMostVisited: {

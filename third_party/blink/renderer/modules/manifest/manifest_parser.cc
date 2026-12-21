@@ -15,6 +15,7 @@
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/feature_list.h"
+#include "base/i18n/language_tag.h"
 #include "base/i18n/tag_converters.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
@@ -36,6 +37,7 @@
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/renderer/core/css/media_list.h"
 #include "third_party/blink/renderer/core/css/parser/css_parser.h"
+#include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/permissions_policy/permissions_policy_parser.h"
 #include "third_party/blink/renderer/core/permissions_policy/policy_helper.h"
@@ -348,6 +350,7 @@ bool ManifestParser::Parse() {
 
   manifest_->manifest_url = manifest_url_;
   manifest_->dir = ParseDir(root_object.get());
+  manifest_->lang = ParseLang(root_object.get());
   manifest_->name = ParseSingleLineString(root_object.get(), "name");
   manifest_->short_name =
       ParseSingleLineString(root_object.get(), "short_name");
@@ -836,6 +839,22 @@ mojom::blink::Manifest::TextDirection ManifestParser::ParseDir(
   return *textDirection;
 }
 
+std::optional<base::i18n::LanguageTag> ManifestParser::ParseLang(
+    const JSONObject* object) {
+  std::optional<String> lang = ParseString(object, "lang", Trim(true));
+  if (!lang.has_value() || lang->empty()) {
+    return std::nullopt;
+  }
+
+  std::optional<base::i18n::LanguageTag> parsed_lang = ParseLocaleKey(*lang);
+  if (!parsed_lang.has_value()) {
+    AddErrorInfo(StrCat(
+        {"property 'lang' ignored, invalid language tag '", *lang, "'."}));
+  }
+
+  return parsed_lang;
+}
+
 std::pair<KURL, ManifestParser::ParseIdResultType> ManifestParser::ParseId(
     const JSONObject* object,
     const KURL& start_url) {
@@ -951,8 +970,10 @@ ManifestParser::ParseDisplayOverride(const JSONObject* object) {
     mojom::blink::DisplayMode display_enum =
         DisplayModeFromString(display_enum_string.Utf8());
 
-    if (!RuntimeEnabledFeatures::WebAppTabStripEnabled(execution_context_) &&
-        display_enum == mojom::blink::DisplayMode::kTabbed) {
+    if ((display_enum == mojom::blink::DisplayMode::kTabbed &&
+         !RuntimeEnabledFeatures::WebAppTabStripEnabled(execution_context_)) ||
+        (display_enum == mojom::blink::DisplayMode::kUnframed &&
+         !(execution_context_ && execution_context_->IsIsolatedContext()))) {
       display_enum = mojom::blink::DisplayMode::kUndefined;
     }
 
@@ -2508,6 +2529,11 @@ ManifestParser::ParseLocalizedField(const JSONObject* object,
     return result;
   }
 
+  const String manifest_lang =
+      manifest_->lang.has_value()
+          ? String::FromUtf8(manifest_->lang->tag_string())
+          : String();
+
   for (wtf_size_t i = 0; i < localized_value->size(); ++i) {
     const JSONObject::Entry& entry = localized_value->at(i);
     const String& key = entry.first;
@@ -2561,21 +2587,17 @@ ManifestParser::ParseLocalizedField(const JSONObject* object,
       continue;
     }
 
-    // If no lang tag was specified for this entry, fall back to manifest-level
-    // lang.
-    if (lang.empty()) {
-      std::optional<String> manifest_lang =
-          ParseString(object, "lang", Trim(true));
-      if (manifest_lang.has_value() && !manifest_lang->empty()) {
-        lang = *manifest_lang;
-      }
-    }
-
-    // Validate the language tag if present.
+    // Validate the entry's language tag if present.
     if (!lang.empty() && !ParseLocaleKey(lang).has_value()) {
       AddErrorInfo(StrCat({"property '", field_name, "' entry for '", key,
                            "' ignored, invalid language tag '", lang, "'."}));
       continue;
+    }
+
+    // If no lang tag was specified for this entry, fall back to the parsed
+    // manifest-level lang.
+    if (lang.empty() && !manifest_lang.IsNull()) {
+      lang = manifest_lang;
     }
 
     // Build and add the localized text object.

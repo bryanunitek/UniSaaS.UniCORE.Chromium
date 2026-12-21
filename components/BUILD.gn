@@ -48,8 +48,14 @@ if (is_ios) {
       "$root_out_dir/ui_test.pak",
     ]
     if (use_blink) {
-      public_deps += [ "//content/shell:pak" ]
-      sources += [ "$root_out_dir/content_shell.pak" ]
+      public_deps += [
+        "//components/resources:components_resources",
+        "//content/shell:pak",
+      ]
+      sources += [
+        "$root_gen_dir/components/components_resources.pak",
+        "$root_out_dir/content_shell.pak",
+      ]
     }
     outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
   }
@@ -117,7 +123,6 @@ test("components_unittests") {
       "test/data/device_signals/",
       "test/data/explore_sites/",
       "test/data/feed/",
-      "test/data/fenced_frames/",
       "test/data/headless/",
       "test/data/content_bookmark_parser/",
       "test/data/history/",
@@ -265,6 +270,7 @@ test("components_unittests") {
     "//components/memory_pressure:unit_tests",
     "//components/metrics:unit_tests",
     "//components/metrics/demographics:unit_tests",
+    "//components/metrics_services_manager:unit_tests",
     "//components/multistep_filter:unit_tests",
     "//components/named_mojo_ipc_server:unit_tests",
     "//components/navigation_metrics:unit_tests",
@@ -502,6 +508,7 @@ test("components_unittests") {
       "//components/continuous_search/common:unit_tests",
       "//components/credential_management:unit_tests",
       "//components/custom_handlers:unit_tests",
+      "//components/devtools/protocol_helpers:unit_tests",
       "//components/devtools/simple_devtools_protocol_client:unit_tests",
       "//components/discardable_memory/client:unit_tests",
       "//components/discardable_memory/common:unit_tests",
@@ -547,7 +554,6 @@ test("components_unittests") {
       "//components/page_content_annotations/core:unit_tests",
       "//components/page_load_metrics/browser:unit_tests",
       "//components/page_load_metrics/browser/observers/ad_metrics:unit_tests",
-      "//components/page_load_metrics/common:unit_tests",
       "//components/page_load_metrics/google/browser:unit_tests",
       "//components/page_load_metrics/renderer:unit_tests",
       "//components/paint_preview/browser:unit_tests",
@@ -607,6 +613,12 @@ test("components_unittests") {
       "//components/guest_contents/browser:unit_tests",
       "//components/surface_embed/renderer:unit_tests",
     ]
+  }
+
+  # Only the platforms that ship a task manager. On iOS the sampling code
+  # doesn't build (base::Process has no GetPriority() there).
+  if (is_win || is_mac || is_linux || is_chromeos || is_android) {
+    deps += [ "//components/task_manager:unit_tests" ]
   }
 
   if (is_linux || is_win || is_mac || is_android || is_ios) {
@@ -710,7 +722,6 @@ test("components_unittests") {
       "//components/browser_ui/contacts_picker/android:unit_tests",
       "//components/browser_ui/site_settings/android:unit_tests",
       "//components/cdm/browser:unit_tests",
-      "//components/collaboration/internal:comments_native_java_unittests_java",
       "//components/collaboration/internal:messaging_native_java_unittests_java",
       "//components/crash/android:java",
       "//components/crash/android:unit_tests",
@@ -748,6 +759,7 @@ test("components_unittests") {
       "//components/permissions/android:java",
       "//components/policy/android:native_test_support_java",
       "//components/policy/android:policy_java",
+      "//components/prefs/android:unit_tests",
       "//components/saved_tab_groups/internal:native_java_unittests_java",
       "//components/search_engines/android:java",
       "//components/search_engines/android:test_utils_java",
@@ -827,7 +839,7 @@ test("components_unittests") {
     }
   }
 
-  if (enable_library_cdms) {
+  if (enable_library_cdms || is_android) {
     deps += [ "//components/cdm/common:unit_tests" ]
   }
 
@@ -869,7 +881,7 @@ test("components_unittests") {
     ]
   }
 
-  if (is_win || is_linux || is_chromeos) {
+  if (is_win || is_linux || is_chromeos || is_android) {
     deps += [ "//components/services/font_data:unit_tests" ]
   }
 
@@ -889,6 +901,7 @@ test("components_unittests") {
 
   if (enable_printing) {
     deps += [
+      "//components/printing/browser:unit_tests",
       "//components/printing/browser/print_to_pdf:unit_tests",
       "//components/printing/common:unit_tests",
       "//components/services/print_compositor:unit_tests",
@@ -1160,7 +1173,6 @@ if (is_android) {
       "//base:base_java",
       "//content/shell/android:content_shell_browsertests_java",
       "//testing/android/native_test:native_browser_test_java",
-      "//ui/android:ui_full_java",
     ]
     sources = [
       "test/android/browsertests_apk/src/org/chromium/components_browsertests_apk/ComponentsBrowserTestsActivity.java",
@@ -1251,6 +1263,7 @@ if (use_blink) {
       "//components/facilitated_payments/content/renderer:browser_tests",
       "//components/input:browser_tests",
       "//components/js_injection/browser:browser_tests",
+      "//components/js_injection/renderer:browser_tests",
       "//components/login_detection:browser_tests",
       "//components/metrics:content",
       "//components/network_session_configurator/common",

@@ -19,6 +19,7 @@
 #include "content/browser/renderer_host/render_widget_host_view_base.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/latency/latency_info.h"
 
@@ -49,12 +50,9 @@ UnboundedSurfaceWindow::MergeActivatedSurfaceId(
   // of its surfaces would be embedded until its child sequence number caught
   // up, so move both sides to a new allocation group: only a new embed token
   // makes `ChildLocalSurfaceIdAllocator::UpdateFromParent()` adopt the
-  // parent's child sequence number and resync the two sides.
-  // TODO(crbug.com/508672616): If `LayerContext` is re-created while Viz
-  // stays alive, submitting an older child id fails in
-  // `SurfaceManager::CreateSurface()` or hits the `IsNewerThan()` DCHECK in
-  // `SurfaceAllocationGroup::RegisterSurface()` before activation; Viz needs
-  // to start the new frame sink past existing surfaces.
+  // parent's child sequence number and resync the two sides. (If the
+  // `LayerContext` is re-created while Viz stays alive, `LayerContextImpl`
+  // starts the new frame sink past the surfaces of the previous one instead.)
   // Without TreesInViz the renderer's allocator lives as long as its frame
   // sink, so ids don't go back.
   if (!base::FeatureList::IsEnabled(::features::kTreesInViz) ||
@@ -164,7 +162,11 @@ bool UnboundedSurfaceWindow::ContainsRootPoint(const gfx::PointF& root_point,
   if (!IsValid() || !parent_view_) {
     return false;
   }
-  gfx::RectF bounds(GetBounds());
+  gfx::RectF bounds(GetHitTestBounds());
+  // The tolerance must not make an empty area take input.
+  if (bounds.IsEmpty()) {
+    return false;
+  }
   if (tolerance > 0.0f) {
     bounds.Outset(tolerance);
   }
@@ -181,6 +183,12 @@ UnboundedSurfaceWindow::GetTargetViewFrameSinkId() const {
     return std::nullopt;
   }
   return target_view->host()->GetFrameSinkId();
+}
+
+void UnboundedSurfaceWindow::SetHitTestInsets(const gfx::Insets& insets) {}
+
+gfx::Rect UnboundedSurfaceWindow::GetHitTestBounds() const {
+  return GetBounds();
 }
 
 template <typename EventType>

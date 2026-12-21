@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/ui_android_features.h"
 #include "ui/display/display.h"
 #include "ui/display/screen_base.h"
@@ -80,11 +80,9 @@ const DisplayParams kSecondExternalDisplayParams{
 class DisplayAndroidManagerTest : public testing::Test {
  public:
   DisplayAndroidManagerTest()
-      : env_(base::android::AttachCurrentThread()),
-        display_android_manager_(false) {
+      : env_(jni_zero::AttachCurrentThread()), display_android_manager_(false) {
     display_android_manager_.SetPrimaryDisplayId(
         env_, kPrimaryDisplayParams.sdk_display_id);
-    display_android_manager_.SetIsDisplayTopologyAvailableForTesting(true);
   }
 
   void AddDisplay(const DisplayParams& display_params) {
@@ -161,6 +159,8 @@ class DisplayAndroidManagerTest : public testing::Test {
 
  private:
   raw_ptr<JNIEnv> env_;
+  DisplayAndroidManager::ScopedSetIsDisplayTopologyAvailableForTesting
+      scoped_display_topology_available_{true};
   DisplayAndroidManager display_android_manager_;
 };
 
@@ -271,6 +271,22 @@ TEST_F(DisplayAndroidManagerTest, DisplayTopology) {
   // intersection area should be returned.
   EXPECT_EQ(GetDisplayMatching(gfx::Rect(-600, -300, 700, 600)).id(),
             kSecondExternalDisplayParams.sdk_display_id);
+}
+
+TEST_F(DisplayAndroidManagerTest, ScopedSetIsDisplayTopologyAvailable) {
+  EXPECT_TRUE(DisplayAndroidManager::IsDisplayTopologyAvailable());
+  {
+    DisplayAndroidManager::ScopedSetIsDisplayTopologyAvailableForTesting
+        scoped_false(false);
+    EXPECT_FALSE(DisplayAndroidManager::IsDisplayTopologyAvailable());
+    {
+      DisplayAndroidManager::ScopedSetIsDisplayTopologyAvailableForTesting
+          scoped_true(true);
+      EXPECT_TRUE(DisplayAndroidManager::IsDisplayTopologyAvailable());
+    }
+    EXPECT_FALSE(DisplayAndroidManager::IsDisplayTopologyAvailable());
+  }
+  EXPECT_TRUE(DisplayAndroidManager::IsDisplayTopologyAvailable());
 }
 
 }  // namespace ui

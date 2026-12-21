@@ -4,6 +4,7 @@
 
 #include "components/ukm/ukm_recorder_impl.h"
 
+#include <algorithm>
 #include <iterator>
 #include <string_view>
 
@@ -29,6 +30,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/ukm/report.pb.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace ukm {
 namespace {
@@ -588,6 +590,78 @@ TEST(UkmRecorderImplTest, VerifyShouldDropEntry) {
   impl.DisableRecording();
   EXPECT_TRUE(impl.ShouldDropEntryForTesting(msbb_entry.get()));
   EXPECT_TRUE(impl.ShouldDropEntryForTesting(app_entry.get()));
+}
+
+TEST(UkmRecorderImplTest, AppSchemesRequireAppsConsent) {
+  TestUkmRecorderImpl impl;
+  impl.UpdateRecording({MSBB});
+
+  const GURL kWebUrl("https://example.com/");
+  const GURL kAppUrl("app://play/abcdefghijklmnopqrstuvwxyzabcdef/");
+  const GURL kIsolatedAppUrl(
+      "isolated-app://"
+      "pl2ctdpnkf7ltse22mpjdb376etd3ydo7s72lgspuopgzcwl5tkqaaic/");
+  // app:// URLs are only supported for APP_ID sources.
+  const SourceId app_id = ConvertToSourceId(1, SourceIdType::APP_ID);
+  const SourceId isolated_app_id = ConvertToSourceId(2, SourceIdType::DEFAULT);
+  const SourceId navigation_id =
+      ConvertToSourceId(3, SourceIdType::NAVIGATION_ID);
+  const SourceId isolated_app_navigation_id =
+      ConvertToSourceId(4, SourceIdType::NAVIGATION_ID);
+
+  {
+    base::HistogramTester histogram_tester;
+
+    // Without APPS consent, app:// and isolated-app:// URLs are dropped, the
+    // latter even for source types that only require MSBB consent.
+    impl.UpdateSourceURL(app_id, kAppUrl);
+    impl.UpdateSourceURL(isolated_app_id, kIsolatedAppUrl);
+    EXPECT_TRUE(impl.sources().empty());
+
+    // isolated-app:// redirect hops are stripped from navigations.
+    UkmSource::NavigationData navigation_data;
+    navigation_data.urls = {kIsolatedAppUrl, kWebUrl};
+    impl.RecordNavigation(navigation_id, navigation_data);
+    ASSERT_TRUE(impl.sources().contains(navigation_id));
+    EXPECT_THAT(impl.sources().at(navigation_id)->urls(),
+                testing::ElementsAre(kWebUrl));
+
+    // Navigations landing on an isolated-app:// URL are dropped.
+    UkmSource::NavigationData isolated_app_navigation_data;
+    isolated_app_navigation_data.urls = {kWebUrl, kIsolatedAppUrl};
+    impl.RecordNavigation(isolated_app_navigation_id,
+                          isolated_app_navigation_data);
+    EXPECT_FALSE(impl.sources().contains(isolated_app_navigation_id));
+
+    histogram_tester.ExpectUniqueSample(
+        "UKM.Sources.Dropped", DroppedDataReason::APPS_CONSENT_DISABLED, 3);
+  }
+
+  // With APPS consent, app:// and isolated-app:// URLs are kept.
+  impl.UpdateRecording({MSBB, APPS});
+  impl.UpdateSourceURL(app_id, kAppUrl);
+  impl.UpdateSourceURL(isolated_app_id, kIsolatedAppUrl);
+  ASSERT_TRUE(impl.sources().contains(app_id));
+  EXPECT_EQ(kAppUrl, impl.sources().at(app_id)->url());
+  ASSERT_TRUE(impl.sources().contains(isolated_app_id));
+  EXPECT_EQ(kIsolatedAppUrl, impl.sources().at(isolated_app_id)->url());
+}
+
+TEST(UkmRecorderImplTest, AppSchemesWithConsentRestructure) {
+  base::test::ScopedFeatureList feature_list(
+      metrics::features::kRestructureMetricsConsentSettings);
+  TestUkmRecorderImpl impl;
+  // Consent types are ignored with the consent restructure, so enabling
+  // recording is enough to record isolated-app:// URLs.
+  impl.EnableRecording();
+
+  const GURL kIsolatedAppUrl(
+      "isolated-app://"
+      "pl2ctdpnkf7ltse22mpjdb376etd3ydo7s72lgspuopgzcwl5tkqaaic/");
+  const SourceId isolated_app_id = ConvertToSourceId(1, SourceIdType::DEFAULT);
+  impl.UpdateSourceURL(isolated_app_id, kIsolatedAppUrl);
+  ASSERT_TRUE(impl.sources().contains(isolated_app_id));
+  EXPECT_EQ(kIsolatedAppUrl, impl.sources().at(isolated_app_id)->url());
 }
 
 TEST(UkmRecorderImplTest, WebDXFeaturesConsent) {
@@ -1508,4 +1582,226 @@ TEST(UkmRecorderImplTest, RecordNavigationDropsAppSchemeRedirect) {
     histogram_tester.ExpectTotalCount("UKM.Sources.Dropped", 0);
   }
 }
+
+namespace {
+
+constexpr char kEventA[] = "My.EventA";
+constexpr char kEventB[] = "My.EventB";
+
+// A TestUkmRecorderImpl with stub events that pass the HasUnknownMetrics
+// check, and with recording enabled and every entry sampled in.
+class TestUkmRecorderImplWithStubEvents : public TestUkmRecorderImpl {
+ public:
+  using UkmRecorderImpl::StoreRecordingsInReport;
+  using UkmRecorderImpl::UpdateSourceURL;
+
+  TestUkmRecorderImplWithStubEvents() {
+    EnableRecording();
+    UpdateRecording({MSBB});
+    SetSamplingForTesting(1);
+  }
+
+  const builders::DecodeMap& GetDecodeMap() const override {
+    return decode_map_;
+  }
+
+  void AddTestEntry(SourceId source_id, std::string_view event_name) {
+    auto entry = mojom::UkmEntry::New();
+    entry->source_id = source_id;
+    entry->event_hash = base::HashMetricName(event_name);
+    AddEntry(std::move(entry));
+  }
+
+  size_t CountEntries(SourceId source_id, std::string_view event_name) const {
+    const uint64_t event_hash = base::HashMetricName(event_name);
+    return std::ranges::count_if(entries_for_testing(), [&](const auto& entry) {
+      return entry->source_id == source_id && entry->event_hash == event_hash;
+    });
+  }
+
+ private:
+  builders::DecodeMap decode_map_ = {
+      {base::HashMetricName(kEventA), {kEventA, {}}},
+      {base::HashMetricName(kEventB), {kEventB, {}}},
+  };
+};
+
+}  // namespace
+
+// Tests the default per-source entry limit of 1000, shared by all events of the
+// source.
+TEST(UkmRecorderImplTest, PerSourceEntryLimitDefault) {
+  TestUkmRecorderImplWithStubEvents impl;
+  const SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+
+  for (int i = 0; i < 600; ++i) {
+    impl.AddTestEntry(source_id, kEventA);
+  }
+  for (int i = 0; i < 600; ++i) {
+    impl.AddTestEntry(source_id, kEventB);
+  }
+
+  EXPECT_EQ(600u, impl.CountEntries(source_id, kEventA));
+  EXPECT_EQ(400u, impl.CountEntries(source_id, kEventB));
+}
+
+// Tests that entries are dropped once a source reaches its limit, and that the
+// drop is reported in the event aggregate.
+TEST(UkmRecorderImplTest, PerSourceEntryLimit) {
+  base::HistogramTester histogram_tester;
+  TestUkmRecorderImplWithStubEvents impl;
+  impl.SetMaxEntriesPerSourceForTesting(3);
+  const SourceId source_a = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  const SourceId source_b = ConvertToSourceId(2, SourceIdType::NAVIGATION_ID);
+
+  impl.AddTestEntry(source_a, kEventA);
+  impl.AddTestEntry(source_a, kEventA);
+  impl.AddTestEntry(source_a, kEventB);
+  impl.AddTestEntry(source_a, kEventB);
+  impl.AddTestEntry(source_b, kEventB);
+
+  EXPECT_EQ(2u, impl.CountEntries(source_a, kEventA));
+  EXPECT_EQ(1u, impl.CountEntries(source_a, kEventB));
+  EXPECT_EQ(1u, impl.CountEntries(source_b, kEventB));
+  histogram_tester.ExpectUniqueSample("UKM.Entries.Dropped",
+                                      DroppedDataReason::MAX_PER_SOURCE_HIT, 1);
+  histogram_tester.ExpectUniqueSample(
+      "UKM.Entries.Dropped.MaxPerSourceHit.ByEntryHash",
+      base::HashMetricName(kEventB) & 0x7fffffff, 1);
+
+  Report report;
+  impl.StoreRecordingsInReport(&report);
+  bool found_aggregate = false;
+  for (const auto& aggregate : report.aggregates()) {
+    if (aggregate.event_hash() == base::HashMetricName(kEventB)) {
+      found_aggregate = true;
+      EXPECT_EQ(3u, aggregate.total_count());
+      EXPECT_EQ(1u, aggregate.dropped_due_to_limits());
+    }
+  }
+  EXPECT_TRUE(found_aggregate);
+}
+
+// Tests that the per-source entry counts are reset after a report is stored.
+TEST(UkmRecorderImplTest, PerSourceEntryLimitResetAfterReport) {
+  TestUkmRecorderImplWithStubEvents impl;
+  impl.SetMaxEntriesPerSourceForTesting(2);
+  const SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(source_id, kEventA);
+  }
+  EXPECT_EQ(2u, impl.CountEntries(source_id, kEventA));
+
+  Report report;
+  impl.StoreRecordingsInReport(&report);
+  EXPECT_EQ(0u, impl.entries_for_testing().size());
+
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(source_id, kEventA);
+  }
+  EXPECT_EQ(2u, impl.CountEntries(source_id, kEventA));
+}
+
+// Tests that the per-source entry counts are reset when the source's entries
+// are purged, and kept for sources that are not purged.
+TEST(UkmRecorderImplTest, PerSourceEntryLimitResetOnPurge) {
+  TestUkmRecorderImplWithStubEvents impl;
+  impl.SetMaxEntriesPerSourceForTesting(2);
+  const SourceId purged_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+  const SourceId kept_id = ConvertToSourceId(2, SourceIdType::NAVIGATION_ID);
+  impl.UpdateSourceURL(purged_id, GURL("http://purged.com"));
+  impl.UpdateSourceURL(kept_id, GURL("https://kept.com"));
+  ASSERT_TRUE(impl.sources_for_testing().contains(purged_id));
+  ASSERT_TRUE(impl.sources_for_testing().contains(kept_id));
+
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(purged_id, kEventA);
+    impl.AddTestEntry(kept_id, kEventA);
+  }
+  EXPECT_EQ(2u, impl.CountEntries(purged_id, kEventA));
+  EXPECT_EQ(2u, impl.CountEntries(kept_id, kEventA));
+
+  impl.PurgeRecordingsWithUrlScheme(url::kHttpScheme);
+  EXPECT_EQ(0u, impl.CountEntries(purged_id, kEventA));
+  EXPECT_EQ(2u, impl.CountEntries(kept_id, kEventA));
+
+  // The purged source gets a new budget. The other source is still at its
+  // limit.
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(purged_id, kEventA);
+  }
+  impl.AddTestEntry(kept_id, kEventA);
+  impl.AddTestEntry(kept_id, kEventB);
+  EXPECT_EQ(2u, impl.CountEntries(purged_id, kEventA));
+  EXPECT_EQ(2u, impl.CountEntries(kept_id, kEventA));
+  EXPECT_EQ(0u, impl.CountEntries(kept_id, kEventB));
+
+  // Purging everything resets all counts.
+  impl.Purge();
+  EXPECT_EQ(0u, impl.entries_for_testing().size());
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(kept_id, kEventA);
+  }
+  EXPECT_EQ(2u, impl.CountEntries(kept_id, kEventA));
+}
+
+// Tests that entries dropped by sampling do not count towards the per-source
+// entry limit.
+TEST(UkmRecorderImplTest, PerSourceEntryLimitIgnoresSampledOutEntries) {
+  TestUkmRecorderImplWithStubEvents impl;
+  impl.SetMaxEntriesPerSourceForTesting(2);
+  const SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+
+  impl.SetSamplingForTesting(0);  // Sample everything out.
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(source_id, kEventA);
+  }
+  EXPECT_EQ(0u, impl.entries_for_testing().size());
+
+  impl.SetSamplingForTesting(1);  // Sample everything in.
+  for (int i = 0; i < 3; ++i) {
+    impl.AddTestEntry(source_id, kEventA);
+  }
+  EXPECT_EQ(2u, impl.CountEntries(source_id, kEventA));
+}
+
+// Tests that this process's NoURLSourceId() is limited like any other source.
+TEST(UkmRecorderImplTest, PerSourceEntryLimitAppliesToNoUrlSource) {
+  base::HistogramTester histogram_tester;
+  TestUkmRecorderImplWithStubEvents impl;
+  impl.SetMaxEntriesPerSourceForTesting(2);
+  const SourceId no_url_id = NoURLSourceId();
+
+  for (int i = 0; i < 5; ++i) {
+    impl.AddTestEntry(no_url_id, kEventA);
+  }
+
+  EXPECT_EQ(2u, impl.CountEntries(no_url_id, kEventA));
+  histogram_tester.ExpectUniqueSample("UKM.Entries.Dropped",
+                                      DroppedDataReason::MAX_PER_SOURCE_HIT, 3);
+}
+
+// Tests that observers are still notified of entries dropped due to the
+// per-source entry limit.
+TEST(UkmRecorderImplTest, ObserverNotifiedWhenPerSourceEntryLimitHit) {
+  base::test::TaskEnvironment env;
+  TestAutoSetUkmRecorderWithMockEntries test_ukm_recorder;
+  test_ukm_recorder.SetMaxEntriesPerSourceForTesting(1);
+  TestUkmObserver test_observer(&test_ukm_recorder);
+  const SourceId source_id = ConvertToSourceId(1, SourceIdType::NAVIGATION_ID);
+
+  for (int i = 0; i < 2; ++i) {
+    auto entry = mojom::UkmEntry::New();
+    entry->event_hash = kTestEntryHash;
+    entry->source_id = source_id;
+    entry->metrics[kTestMetricsHash] = i;
+    test_ukm_recorder.AddEntry(entry->Clone());
+    test_observer.WaitAddEntryCallback(kTestEntryHash, std::move(entry));
+  }
+
+  // Only the first entry is kept, but the observer saw both.
+  EXPECT_EQ(1u, test_ukm_recorder.entries_for_testing().size());
+}
+
 }  // namespace ukm

@@ -6,6 +6,8 @@
 #import "ios/chrome/app/tests_hook.h"
 // clang-format on
 
+#import <optional>
+
 #import "base/memory/scoped_refptr.h"
 #import "base/time/time.h"
 #import "components/commerce/core/shopping_service.h"
@@ -52,6 +54,9 @@ bool DisablePromoManagerDisplayingPromo() {
   return true;
 }
 bool DisableFullscreenSigninPromo() {
+  return true;
+}
+bool DisableSpotlight() {
   return true;
 }
 bool DisableUpdateService() {
@@ -127,6 +132,7 @@ std::unique_ptr<password_manager::RecipientsFetcher>
 GetOverriddenRecipientsFetcher() {
   return nullptr;
 }
+void AppendCommandLineSwitches(base::CommandLine* command_line) {}
 void SetUpTestsIfPresent() {
   CWTWebDriverAppInterface* appInterface =
       [[CWTWebDriverAppInterface alloc] init];
@@ -172,6 +178,12 @@ base::TimeDelta GetSnackbarMessageDuration() {
 
 std::optional<base::TimeDelta> GetOverrideInfobarDuration() {
   return std::nullopt;
+}
+
+std::optional<base::TimeDelta>
+GetOverrideIgnoreEarlyTapsOnSuggestionsDuration() {
+  // No artificial delays for tests.
+  return base::TimeDelta();
 }
 
 UIImage* GetPHPickerViewControllerImage() {

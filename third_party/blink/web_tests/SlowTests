@@ -475,7 +475,6 @@ crbug.com/874695 http/tests/security/video-poster-cross-origin-crash2.html [ Slo
 crbug.com/874695 [ Release ] http/tests/webfont/crbug-655076.html [ Slow ]
 crbug.com/874695 [ Release ] http/tests/webfont/slow-loading.html [ Slow ]
 crbug.com/874695 http/tests/webmidi/midi-default-feature-policy.https.sub.html [ Slow ]
-crbug.com/874695 http/tests/workers/shared-worker-in-iframe.html [ Slow ]
 crbug.com/874695 http/tests/workers/shared-worker-usecounter.html [ Slow ]
 crbug.com/874695 [ Release ] images/image-page-injected-script-crash.html [ Slow ]
 crbug.com/874695 images/yuv-decode-eligible/color-profile-layer-filter.html [ Slow ]
@@ -725,8 +724,6 @@ crbug.com/1043310 [ Release Win ] external/wpt/css/cssom-view/idlharness.html [ 
 crbug.com/1043454 [ Linux Release ] http/tests/devtools/console-xhr-logging-async.js [ Slow ]
 crbug.com/1043454 [ Release Win ] http/tests/devtools/console-xhr-logging-async.js [ Slow ]
 crbug.com/1043792 [ Release Win ] http/tests/devtools/template-content-inspect-crash.js [ Slow ]
-crbug.com/1044350 [ Linux Release ] http/tests/devtools/network/network-xhr-replay.js [ Slow ]
-crbug.com/1044350 [ Release Win ] http/tests/devtools/network/network-xhr-replay.js [ Slow ]
 crbug.com/1044415 [ Linux Release ] http/tests/devtools/runtime/evaluate-without-side-effects.js [ Slow ]
 crbug.com/1044415 [ Release Win ] http/tests/devtools/runtime/evaluate-without-side-effects.js [ Slow ]
 crbug.com/1044429 [ Linux Release ] http/tests/devtools/oopif/oopif-navigator.js [ Slow ]
@@ -738,8 +735,6 @@ crbug.com/1044516 [ Release Win ] inspector-protocol/dom/undo-set-outer-html-2.j
 crbug.com/1044518 [ Release Win ] http/tests/devtools/bindings/suspendtarget-navigator.js [ Slow ]
 crbug.com/1044544 [ Linux Release ] http/tests/devtools/network/network-disable-cache-preloads-twice.js [ Slow ]
 crbug.com/1044544 [ Release Win ] http/tests/devtools/network/network-disable-cache-preloads-twice.js [ Slow ]
-crbug.com/1044545 [ Linux Release ] http/tests/devtools/service-workers/service-workers-bypass-for-network-cors.js [ Slow ]
-crbug.com/1044545 [ Release Win ] http/tests/devtools/service-workers/service-workers-bypass-for-network-cors.js [ Slow ]
 crbug.com/1044562 [ Release Win ] http/tests/devtools/modify-cross-domain-rule.js [ Slow ]
 crbug.com/1044823 [ Linux ] http/tests/devtools/extensions/extensions-resources.js [ Slow ]
 crbug.com/1044823 [ Release Win ] http/tests/devtools/extensions/extensions-resources.js [ Slow ]
@@ -966,9 +961,6 @@ crbug.com/387577507 virtual/composite-clip-path-animation/paint/invalidation/svg
 crbug.com/394756111 [ Linux ] external/wpt/IndexedDB/nested-cloning-small.any.serviceworker.html [ Slow ]
 crbug.com/394756111 [ Linux ] external/wpt/IndexedDB/nested-cloning-small.any.sharedworker.html [ Slow ]
 crbug.com/394756111 [ Linux ] external/wpt/IndexedDB/nested-cloning-small.any.worker.html [ Slow ]
-
-# Gardener 2025-02-12
-crbug.com/393175977 [ Debug Mac14 ] http/tests/devtools/sources/debugger-step/debugger-step-over-inlined-scripts.js [ Slow ]
 
 # Gardener 2025-02-18
 crbug.com/391006701 [ Debug ] images/yuv-decode-eligible/color-profile-image-profile-match.html [ Slow ]

@@ -9,6 +9,7 @@
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/types/expected.h"
@@ -18,14 +19,15 @@
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
+#include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_instance.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
+#include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
 #include "chrome/browser/glic/test_support/glic_test_util.h"
-#include "chrome/browser/glic/test_support/interactive_glic_test.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/policy/policy_test_utils.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
@@ -61,6 +63,7 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_switches.h"
+#include "base/path_service.h"
 #include "chrome/common/chrome_paths.h"
 #include "chromeos/ash/components/browser_context_helper/annotated_account_id.h"
 #include "components/account_id/account_id.h"
@@ -135,7 +138,6 @@ class GlicPolicyTest : public PolicyTest {
         glic::prefs::kGlicLauncherEnabled, true);
 
     profile_1_ = browser()->GetProfile();
-    instance_tracker_.SetProfile(profile_1_);
 
     // "policy_for_profile_1_" is provider_, setup in PolicyTest.
     // Creating multi-profiles in a single user session is prohibited.
@@ -187,7 +189,6 @@ class GlicPolicyTest : public PolicyTest {
   void TearDownOnMainThread() override {
     PolicyTest::TearDownOnMainThread();
 
-    instance_tracker_.SetProfile(nullptr);
     if (GlicBackgroundModeManager* background_mode_manager =
             g_browser_process->GetFeatures()->glic_background_mode_manager()) {
       background_mode_manager->ExitBackgroundMode();
@@ -251,9 +252,20 @@ class GlicPolicyTest : public PolicyTest {
  protected:
   // Get the active tab's glic host. Must be called only after instantiating
   // glic.
-  Host* GetHost() { return instance_tracker_.GetHost(); }
+  Host* GetHost() {
+    auto* instance = GetGlicInstance();
+    return instance ? &static_cast<GlicInstanceImpl*>(instance)->host()
+                    : nullptr;
+  }
   GlicInstance* GetGlicInstance() {
-    return instance_tracker_.GetGlicInstance();
+    return GetInstanceForTab(profile_1_,
+                             browser()->tab_strip_model()->GetActiveTab());
+  }
+  bool WaitForShow() {
+    return base::test::RunUntil([this]() {
+      auto* instance = GetGlicInstance();
+      return instance && instance->IsShowing();
+    });
   }
 
   // The first profile.
@@ -277,8 +289,6 @@ class GlicPolicyTest : public PolicyTest {
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   GlicTestEnvironment glic_test_environment_;
-
-  GlicInstanceTracker instance_tracker_;
 
   testing::NiceMock<policy::MockConfigurationPolicyProvider>
       policy_for_profile_2_;
@@ -446,15 +456,13 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, PolicyDisablesWebUi) {
   GlicKeyedService* service =
       GlicKeyedServiceFactory::GetGlicKeyedService(profile_1_);
 
-  GlicInstanceTracker instance_tracker(profile_1_);
-
   // 1. Open the side panel.
   service->ToggleUI(/*bwi=*/browser(), /*prevent_close=*/false,
                     /*source=*/mojom::InvocationSource::kOsButton);
 
-  ASSERT_TRUE(instance_tracker.WaitForShow());
+  ASSERT_TRUE(WaitForShow());
 
-  Host* host = instance_tracker.GetHost();
+  Host* host = GetHost();
   ASSERT_TRUE(host);
 
   // Glic will be in an error state since the mock web client is not setup.
@@ -484,13 +492,12 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, PolicyDisablesWebUi) {
   }));
 
   // 5. Open the side panel again.
-  GlicInstanceTracker instance_tracker2(profile_1_);
   service->ToggleUI(/*bwi=*/browser(), /*prevent_close=*/false,
                     /*source=*/mojom::InvocationSource::kOsButton);
 
-  ASSERT_TRUE(instance_tracker2.WaitForShow());
+  ASSERT_TRUE(WaitForShow());
 
-  host = instance_tracker2.GetHost();
+  host = GetHost();
   ASSERT_TRUE(host);
 
   // Glic will be in an error state since the mock web client is not setup.
@@ -524,13 +531,12 @@ IN_PROC_BROWSER_TEST_F(GlicPolicyTest, DisableGlicWhenIsOpen) {
   GlicKeyedService* service =
       GlicKeyedServiceFactory::GetGlicKeyedService(profile_1_);
 
-  GlicInstanceTracker instance_tracker(profile_1_);
   // Show the panel as if the glic button was clicked.
   {
     service->ToggleUI(/*bwi=*/browser(), /*prevent_close=*/false,
                       /*source=*/mojom::InvocationSource::kOsButton);
 
-    ASSERT_TRUE(instance_tracker.WaitForShow());
+    ASSERT_TRUE(WaitForShow());
   }
 
   ASSERT_TRUE(GetGlicInstance());

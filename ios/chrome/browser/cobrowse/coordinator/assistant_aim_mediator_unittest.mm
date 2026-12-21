@@ -7,14 +7,22 @@
 #import "base/functional/callback_helpers.h"
 #import "base/location.h"
 #import "base/memory/raw_ptr.h"
+#import "base/memory/scoped_refptr.h"
 #import "base/run_loop.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/task/sequenced_task_runner.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
 #import "components/content_settings/core/browser/host_content_settings_map.h"
+#import "components/content_settings/core/common/content_settings.h"
+#import "components/content_settings/core/common/content_settings_types.h"
 #import "components/contextual_tasks/public/features.h"
+#import "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
+#import "components/signin/public/identity_manager/account_info.h"
+#import "components/signin/public/identity_manager/identity_manager.h"
+#import "components/signin/public/identity_manager/identity_test_utils.h"
 #import "components/strings/grit/components_strings.h"
+#import "google_apis/gaia/gaia_id.h"
 #import "ios/chrome/browser/aim/model/ios_chrome_aim_eligibility_service_factory.h"
 #import "ios/chrome/browser/aim/model/mock_ios_chrome_aim_eligibility_service.h"
 #import "ios/chrome/browser/assistant/coordinator/assistant_container_commands.h"
@@ -39,6 +47,7 @@
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
+#import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/url_loading/model/fake_url_loading_browser_agent.h"
@@ -50,6 +59,7 @@
 #import "ios/web/public/navigation/navigation_item.h"
 #import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/navigation/web_state_policy_decider_bridge.h"
+#import "ios/web/public/permissions/permissions.h"
 #import "ios/web/public/test/fakes/fake_navigation_context.h"
 #import "ios/web/public/test/fakes/fake_navigation_manager.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
@@ -74,6 +84,7 @@
 #import "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #import "ui/base/page_transition_types.h"
 #import "url/gurl.h"
+#import "url/origin.h"
 
 @interface AssistantAIMMediator (Testing)
 - (void)didGetSelectedThreadURL:(GURL)url;
@@ -136,6 +147,10 @@ class AssistantAIMMediatorTest : public PlatformTest {
          contextualTasksService:nullptr
                       URLLoader:url_loader_
           authenticationService:AuthenticationServiceFactory::GetForProfile(
+                                    profile_)
+         hostContentSettingsMap:
+             ios::HostContentSettingsMapFactory::GetForProfile(profile_).get()
+                identityManager:IdentityManagerFactory::GetForProfile(
                                     profile_)];
 
     mock_delegate_ = OCMProtocolMock(@protocol(AssistantAIMMediatorDelegate));
@@ -201,6 +216,45 @@ class AssistantAIMMediatorTest : public PlatformTest {
     run_loop.Run();
   }
 
+  // Expects `closeAssistantWithReason:` with `reason`, verifying that no new
+  // tab has been loaded yet before simulating synchronous mediator disconnect.
+  void ExpectCloseAssistantWithSynchronousDisconnect(
+      AssistantAimDismissalReason reason) {
+    OCMExpect([mock_scene_handler_ closeAssistantWithReason:reason])
+        .andDo(^(NSInvocation* invocation) {
+          EXPECT_EQ(url_loader_->load_new_tab_call_count, 0);
+          fake_web_state_ = nullptr;
+          [mediator_ disconnect];
+        });
+  }
+
+  // Adds and signs in `FakeSystemIdentity`'s `fakeIdentity1`, returning it.
+  FakeSystemIdentity* SignInFakeIdentity() {
+    FakeSystemIdentity* identity = [FakeSystemIdentity fakeIdentity1];
+    FakeSystemIdentityManager* system_identity_manager =
+        FakeSystemIdentityManager::FromSystemIdentityManager(
+            GetApplicationContext()->GetSystemIdentityManager());
+    system_identity_manager->AddIdentity(identity);
+    AuthenticationServiceFactory::GetForProfile(profile_)->SignIn(
+        identity, signin_metrics::AccessPoint::kStartPage);
+    return identity;
+  }
+
+  // Requests `permissions` for `origin_url` on `fake_web_state_` via
+  // `mediator_`'s `CRWWebStateDelegate` conformance and returns the decision.
+  web::PermissionDecision RequestMediaPermissions(
+      NSArray<NSNumber*>* permissions,
+      const GURL& origin_url) {
+    id<CRWWebStateDelegate> delegate =
+        static_cast<id<CRWWebStateDelegate>>(mediator_);
+    base::test::TestFuture<web::PermissionDecision> decision_future;
+    [delegate webState:fake_web_state_
+        handlePermissions:permissions
+                forOrigin:url::Origin::Create(origin_url)
+          decisionHandler:base::CallbackToBlock(decision_future.GetCallback())];
+    return decision_future.Get();
+  }
+
   web::WebTaskEnvironment task_environment_{
       web::WebTaskEnvironment::TimeSource::MOCK_TIME};
   net::test::ScopedMockNetworkChangeNotifier scoped_network_change_notifier_;
@@ -229,7 +283,7 @@ TEST_F(AssistantAIMMediatorTest, AbortsWhenMessageEmpty) {
 
   [mediator_ prepareLoadWithClientToAimMessage:message];
 
-  [mock_delegate_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
 }
 
 // Tests that prepareLoadForQueryText correctly aborts if the WebState is null.
@@ -245,7 +299,7 @@ TEST_F(AssistantAIMMediatorTest, AbortsWhenWebStateNull) {
 
   [mediator_ prepareLoadWithClientToAimMessage:message];
 
-  [mock_delegate_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
 }
 
 // Tests that prepareLoadForQueryText successfully loads the query and notifies
@@ -259,7 +313,7 @@ TEST_F(AssistantAIMMediatorTest, LoadsSuccessfully) {
 
   [mediator_ prepareLoadWithClientToAimMessage:message];
 
-  [mock_delegate_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
 }
 
 // Tests that the navigation policy decider allows standard Google AIM search
@@ -393,7 +447,7 @@ TEST_F(AssistantAIMMediatorTest, CancelsNonHttpOrHttpsURLWithoutOpeningNewTab) {
     EXPECT_EQ(url_loader_->load_new_tab_call_count, 0);
   }
 
-  [mock_container_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
 }
 
 // Tests that the navigation policy decider allows authorized Google
@@ -972,8 +1026,8 @@ TEST_F(AssistantAIMMediatorTest,
 
   [mediator_ didTapStartNewThread];
 
-  [mock_delegate_ verify];
-  [mock_consumer_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
+  EXPECT_OCMOCK_VERIFY(mock_consumer_);
 
   // Verify that the default search URL was loaded.
   web::FakeNavigationManager* navigation_manager =
@@ -988,14 +1042,7 @@ TEST_F(AssistantAIMMediatorTest,
 // greeting message when signed in, and notifies the delegate.
 TEST_F(AssistantAIMMediatorTest,
        StartsNewThreadLoadsZeroStateWithPersonalizedGreetingWhenSignedIn) {
-  // Sign in the user.
-  FakeSystemIdentity* identity = [FakeSystemIdentity fakeIdentity1];
-  FakeSystemIdentityManager* system_identity_manager =
-      FakeSystemIdentityManager::FromSystemIdentityManager(
-          GetApplicationContext()->GetSystemIdentityManager());
-  system_identity_manager->AddIdentity(identity);
-  AuthenticationServiceFactory::GetForProfile(profile_)->SignIn(
-      identity, signin_metrics::AccessPoint::kStartPage);
+  FakeSystemIdentity* identity = SignInFakeIdentity();
 
   [[mock_delegate_ expect] assistantAIMMediatorDidStartNewThread:mediator_];
 
@@ -1008,8 +1055,8 @@ TEST_F(AssistantAIMMediatorTest,
 
   [mediator_ didTapStartNewThread];
 
-  [mock_delegate_ verify];
-  [mock_consumer_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
+  EXPECT_OCMOCK_VERIFY(mock_consumer_);
 
   // Verify that the default search URL was loaded.
   web::FakeNavigationManager* navigation_manager =
@@ -1112,7 +1159,7 @@ TEST_F(AssistantAIMMediatorTest, DidGetSelectedThreadURLDoesNotAnimateDetent) {
             GURL("https://www.google.com/"
                  "search?q=history_query&udm=50&sourceid=chrome-mobile&gsas=4&"
                  "csuir=1&cs=0"));
-  [mock_container_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
 }
 
 // Tests that the AIM URL is reloaded when the network reconnects after a page
@@ -1282,8 +1329,115 @@ TEST_F(AssistantAIMMediatorTest, InterceptedThirdPartyLinkRecordsLinkClick) {
          decisionHandler:base::CallbackToBlock(future.GetCallback())];
 
   EXPECT_TRUE(future.Get().ShouldCancelNavigation());
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
   [mock_recorder stopMocking];
+}
+
+// Tests that a media permission request from a profile that is not subject to
+// parental controls is answered with the default prompt, without being
+// forwarded to the browser's `WebStateDelegate`.
+TEST_F(AssistantAIMMediatorTest, MediaPermissionRequestShowsDefaultPrompt) {
+  GURL url("https://www.google.com");
+  fake_web_state_->SetCurrentURL(url);
+
+  EXPECT_EQ(
+      web::PermissionDecisionShowDefaultPrompt,
+      RequestMediaPermissions(
+          @[ @(web::PermissionCamera), @(web::PermissionMicrophone) ], url));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
+}
+
+// Tests that a media permission request from a supervised user with camera
+// blocked by default is denied without being forwarded to the browser's
+// `WebStateDelegate`, even when domain-level site permissions are enabled with
+// a per-site allow exception.
+TEST_F(AssistantAIMMediatorTest,
+       MediaPermissionRequestDeniedForSupervisedUserWithBlockedCamera) {
+  base::test::ScopedFeatureList feature_list(kDomainLevelSitePermissions);
+  FakeSystemIdentity* identity = SignInFakeIdentity();
+
+  signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile_);
+  AccountInfo account =
+      identity_manager->FindExtendedAccountInfoByGaiaId(identity.gaiaId);
+  AccountCapabilitiesTestMutator mutator(&account);
+  mutator.set_is_subject_to_parental_controls(true);
+  signin::UpdateAccountInfoForAccount(identity_manager, account);
+
+  GURL url("https://www.google.com");
+  scoped_refptr<HostContentSettingsMap> settings_map =
+      ios::HostContentSettingsMapFactory::GetForProfile(profile_);
+  settings_map->SetDefaultContentSetting(
+      ContentSettingsType::MEDIASTREAM_CAMERA, CONTENT_SETTING_BLOCK);
+  settings_map->SetContentSettingDefaultScope(
+      url, url, ContentSettingsType::MEDIASTREAM_CAMERA, CONTENT_SETTING_ALLOW);
+  fake_web_state_->SetCurrentURL(url);
+
+  EXPECT_EQ(web::PermissionDecisionDeny,
+            RequestMediaPermissions(@[ @(web::PermissionCamera) ], url));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
+}
+
+// Tests that a media permission request whose `origin` does not match the
+// `WebState`'s last committed URL is denied.
+TEST_F(AssistantAIMMediatorTest, MediaPermissionRequestDeniedOnOriginMismatch) {
+  fake_web_state_->SetCurrentURL(GURL("https://www.google.com"));
+
+  EXPECT_EQ(web::PermissionDecisionDeny,
+            RequestMediaPermissions(@[ @(web::PermissionCamera) ],
+                                    GURL("https://example.com")));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
+}
+
+// Tests that a media permission request ignores a saved domain-level setting
+// and falls back to the default prompt when domain-level site permissions are
+// disabled.
+TEST_F(AssistantAIMMediatorTest,
+       MediaPermissionRequestIgnoresSavedDomainSettingWhenDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kDomainLevelSitePermissions);
+  GURL url("https://www.google.com");
+  fake_web_state_->SetCurrentURL(url);
+  ios::HostContentSettingsMapFactory::GetForProfile(profile_)
+      ->SetContentSettingDefaultScope(url, url,
+                                      ContentSettingsType::MEDIASTREAM_CAMERA,
+                                      CONTENT_SETTING_BLOCK);
+
+  EXPECT_EQ(web::PermissionDecisionShowDefaultPrompt,
+            RequestMediaPermissions(@[ @(web::PermissionCamera) ], url));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
+}
+
+// Tests that a media permission request honors an explicit domain-level block
+// when domain-level site permissions are enabled.
+TEST_F(AssistantAIMMediatorTest, MediaPermissionRequestHonorsSavedDomainBlock) {
+  base::test::ScopedFeatureList feature_list(kDomainLevelSitePermissions);
+  GURL url("https://www.google.com");
+  fake_web_state_->SetCurrentURL(url);
+  ios::HostContentSettingsMapFactory::GetForProfile(profile_)
+      ->SetContentSettingDefaultScope(url, url,
+                                      ContentSettingsType::MEDIASTREAM_CAMERA,
+                                      CONTENT_SETTING_BLOCK);
+
+  EXPECT_EQ(web::PermissionDecisionDeny,
+            RequestMediaPermissions(@[ @(web::PermissionCamera) ], url));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
+}
+
+// Tests that a media permission request honors an explicit domain-level allow
+// when domain-level site permissions are enabled.
+TEST_F(AssistantAIMMediatorTest, MediaPermissionRequestHonorsSavedDomainAllow) {
+  base::test::ScopedFeatureList feature_list(kDomainLevelSitePermissions);
+  GURL url("https://www.google.com");
+  fake_web_state_->SetCurrentURL(url);
+  ios::HostContentSettingsMapFactory::GetForProfile(profile_)
+      ->SetContentSettingDefaultScope(url, url,
+                                      ContentSettingsType::MEDIASTREAM_CAMERA,
+                                      CONTENT_SETTING_ALLOW);
+
+  EXPECT_EQ(web::PermissionDecisionGrant,
+            RequestMediaPermissions(@[ @(web::PermissionCamera) ], url));
+  EXPECT_FALSE(browser_web_state_delegate_.last_requested_permissions());
 }
 
 // Tests that opening a new WebState via `CRWWebStateDelegate` records a link
@@ -1301,7 +1455,7 @@ TEST_F(AssistantAIMMediatorTest, CreateNewWebStateRecordsLinkClick) {
                     openerURL:GURL()
               initiatedByUser:YES];
 
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
   [mock_recorder stopMocking];
 }
 
@@ -1352,7 +1506,7 @@ TEST_F(AssistantAIMMediatorTest,
     EXPECT_TRUE(future.Get().ShouldAllowNavigation());
   }
 
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
   [mock_recorder stopMocking];
 }
 
@@ -1376,7 +1530,11 @@ TEST_F(AssistantAIMMediatorTest,
        contextualTasksService:nullptr
                     URLLoader:url_loader_
         authenticationService:AuthenticationServiceFactory::GetForProfile(
-                                  profile_)];
+                                  profile_)
+       hostContentSettingsMap:ios::HostContentSettingsMapFactory::GetForProfile(
+                                  profile_)
+                                  .get()
+              identityManager:IdentityManagerFactory::GetForProfile(profile_)];
   id consumer = OCMProtocolMock(@protocol(AssistantAIMConsumer));
 
   mediator.consumer = consumer;
@@ -1412,7 +1570,11 @@ TEST_F(AssistantAIMMediatorTest, LoadsExistingContextFromAgentOnInit) {
        contextualTasksService:nullptr
                     URLLoader:url_loader_
         authenticationService:AuthenticationServiceFactory::GetForProfile(
-                                  profile_)];
+                                  profile_)
+       hostContentSettingsMap:ios::HostContentSettingsMapFactory::GetForProfile(
+                                  profile_)
+                                  .get()
+              identityManager:IdentityManagerFactory::GetForProfile(profile_)];
   id consumer = OCMProtocolMock(@protocol(AssistantAIMConsumer));
 
   mediator.consumer = consumer;
@@ -1448,7 +1610,8 @@ TEST_F(AssistantAIMMediatorTest,
       animateAssistantContainerToDetent:AssistantContainerDetent::kMinimized
                                duration:kSheetDetentAnimationDuration
                                   curve:UIViewAnimationCurveEaseInOut];
-  OCMExpect([mock_scene_handler_ closeAssistant]);
+  ExpectCloseAssistantWithSynchronousDisconnect(
+      AssistantAimDismissalReason::kSheetLinkClick);
 
   id<CRWWebStatePolicyDecider> policy_decider =
       static_cast<id<CRWWebStatePolicyDecider>>(mediator_);
@@ -1470,8 +1633,8 @@ TEST_F(AssistantAIMMediatorTest,
   EXPECT_EQ(url_loader_->load_new_tab_call_count, 1);
   EXPECT_EQ(url_loader_->last_params.web_params.url, third_party_url);
   EXPECT_FALSE(agent->IsSessionActive());
-  [mock_scene_handler_ verify];
-  [mock_container_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler_);
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
 }
 
 // Tests that `createNewWebStateForURL:` terminates the cobrowse session
@@ -1488,7 +1651,8 @@ TEST_F(AssistantAIMMediatorTest,
   agent->SetSessionActive(true);
 
   GURL url("https://example.com");
-  OCMExpect([mock_scene_handler_ closeAssistant]);
+  ExpectCloseAssistantWithSynchronousDisconnect(
+      AssistantAimDismissalReason::kSheetLinkClick);
   [[mock_container_handler_ reject]
       animateAssistantContainerToDetent:AssistantContainerDetent::kMinimized
                                duration:kSheetDetentAnimationDuration

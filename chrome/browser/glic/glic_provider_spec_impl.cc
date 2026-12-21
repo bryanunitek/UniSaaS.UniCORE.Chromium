@@ -37,6 +37,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/browser_actuator/public/features.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/accounts_in_cookie_jar_info.h"
@@ -182,6 +183,10 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
     return url.is_valid() ? url : GURL();
   }
 
+  bool ShouldRestoreGuestQueryParams(const GURL& url) const override {
+    return false;
+  }
+
   const GeicSpec* GetGeicSpec() const override { return nullptr; }
 
   bool SupportsAnchoredEntryPoint() const override { return true; }
@@ -320,6 +325,13 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         // before `features::kGlicGuestUrlPresets` is enabled.
         // `MaybeApplyPresetGuestUrl()` checks the flag.
         return true;
+      case GlicFeature::kWakeTransportSession:
+        return base::FeatureList::IsEnabled(
+                   features::kGlicWakeTransportSession) &&
+               base::FeatureList::IsEnabled(browser_actuator::kBrowserActuator);
+
+      case GlicFeature::kContextMenu:
+        return base::FeatureList::IsEnabled(features::kGlicContextMenu);
     }
 
     NOTREACHED();
@@ -346,6 +358,12 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         features::kGlicSelectionPrompt);
   }
 
+  GlicSelectionSmallChipFeatureParams GetSelectionSmallChipFeatureParams()
+      const override {
+    return features::PopulateSelectionSmallChipFeatureParams(
+        features::kGlicSelectionSmallChip);
+  }
+
   GlicIndigoFeatureParams GetIndigoFeatureParams() const override {
     return features::PopulateIndigoFeatureParams(features::kIndigoOpenGlic);
   }
@@ -362,6 +380,11 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         features::kGlicTextSelectionContextMenu);
   }
 
+  GlicContextMenuFeatureParams GetContextMenuFeatureParams() const override {
+    return features::PopulateContextMenuFeatureParams(
+        features::kGlicContextMenu);
+  }
+
   GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
       const override {
     return features::PopulateNetworkWarmupFeatureParams(
@@ -370,6 +393,10 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
 
   bool SupportsSsr() const override {
     return base::FeatureList::IsEnabled(features::kGlicSsr);
+  }
+
+  bool SupportsFreSsr() const override {
+    return base::FeatureList::IsEnabled(features::kGlicFreSsr);
   }
 
   bool SupportsApiBundleResource() const override {
@@ -511,18 +538,16 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
       return GURL();
     }
 
-    const url::Origin url_origin = url::Origin::Create(url);
-    const bool is_same_origin_as_guest =
-        guest_url_ &&
-        url_origin.IsSameOriginWith(url::Origin::Create(guest_url_->url()));
-    if (!geic::IsAllowedGeminiEnterpriseHost(url) &&
-        !geic::IsAllowedGeminiEnterprisePreProductionHost(url) &&
-        !is_same_origin_as_guest) {
+    const bool is_same_origin_as_guest = IsSameOriginAsGuest(url);
+    if (!IsAllowedOrSameOriginGuestHost(url, is_same_origin_as_guest)) {
       return url;
     }
 
     GURL canonical = geic::CanonicalizeGuestUrl(url);
-    if (!canonical.is_valid() || canonical == url) {
+    if (!canonical.is_valid()) {
+      return canonical;
+    }
+    if (canonical == url && !geic::IsSidePanelPath(canonical.path())) {
       return canonical;
     }
 
@@ -545,17 +570,19 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     return canonical;
   }
 
+  bool ShouldRestoreGuestQueryParams(const GURL& url) const override {
+    return url.is_valid() &&
+           IsAllowedOrSameOriginGuestHost(url, IsSameOriginAsGuest(url)) &&
+           geic::IsSidePanelPath(url.path());
+  }
+
   const GeicSpec* GetGeicSpec() const override { return this; }
 
-  // Without `features::kGeicFre`, every GEiC profile reads as consented (see
-  // `GeminiEnterpriseGlicFreStore::GetStatus()`), so anchoring would also show
-  // the entry point to profiles that never onboarded.
   // TODO(b/589847184): The anchored error state uses the consumer copy and help
   // link; switch to Gemini Enterprise ones.
   bool SupportsAnchoredEntryPoint() const override {
-    return base::FeatureList::IsEnabled(features::kGeicFre) &&
-           base::FeatureList::IsEnabled(
-               features::kGeicAnchorEntryPointForOnboardedUsers);
+    return base::FeatureList::IsEnabled(
+        features::kGeicAnchorEntryPointForOnboardedUsers);
   }
 
   const GlicFreStore& GetFreStore() const override { return *fre_store_; }
@@ -571,7 +598,7 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     return GlicProviderKey::GeminiEnterprise(GetGuestUrlKey());
   }
 
-  // GEiC only loads in NoWebview mode, so it never used the webview partition.
+  // GEiC never ran in the webview, so it never used the webview partition.
   bool MigratesWebviewLocalStorage() const override { return false; }
 
   bool RequiresGeminiAccountEligibility() const override { return false; }
@@ -608,7 +635,13 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
       case GlicFeature::kGeminiAppsActivity:
       case GlicFeature::kGuestUrlPresetControls:
       case GlicFeature::kSelectionSmallChip:
+      case GlicFeature::kWakeTransportSession:
         return false;
+
+      case GlicFeature::kContextMenu:
+        // Gemini Enterprise keeps the page context menu item, including its
+        // kill switch, but not its consumer experiment arms.
+        return base::FeatureList::IsEnabled(features::kGlicContextMenu);
     }
 
     NOTREACHED();
@@ -628,6 +661,11 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     return {};
   }
 
+  GlicSelectionSmallChipFeatureParams GetSelectionSmallChipFeatureParams()
+      const override {
+    return {};
+  }
+
   GlicIndigoFeatureParams GetIndigoFeatureParams() const override { return {}; }
 
   GlicMarketingAutoOpenFeatureParams GetMarketingAutoOpenFeatureParams()
@@ -640,6 +678,10 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     return {};
   }
 
+  GlicContextMenuFeatureParams GetContextMenuFeatureParams() const override {
+    return {};
+  }
+
   GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
       const override {
     return {};
@@ -649,6 +691,9 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
   bool SupportsSsr() const override {
     return base::FeatureList::IsEnabled(features::kGeicSsr);
   }
+
+  // TODO(b/576365433): Enable FRE SSR for GEiC once the webapp supports it.
+  bool SupportsFreSsr() const override { return false; }
 
   bool SupportsApiBundleResource() const override {
     return base::FeatureList::IsEnabled(features::kGeicApiBundleResource) ||
@@ -716,6 +761,18 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
   }
 
  private:
+  bool IsSameOriginAsGuest(const GURL& url) const {
+    return guest_url_ && url::Origin::Create(url).IsSameOriginWith(
+                             url::Origin::Create(guest_url_->url()));
+  }
+
+  bool IsAllowedOrSameOriginGuestHost(const GURL& url,
+                                      bool is_same_origin_as_guest) const {
+    return geic::IsAllowedGeminiEnterpriseHost(url) ||
+           geic::IsAllowedGeminiEnterprisePreProductionHost(url) ||
+           is_same_origin_as_guest;
+  }
+
   const std::optional<geic::GeicGuestUrl> guest_url_;
   const bool can_switch_between_gemini_providers_;
   const std::unique_ptr<GlicFreStore> fre_store_ =

@@ -6,6 +6,10 @@
 
 #include <windows.h>
 
+#include <stdint.h>
+
+#include <string>
+
 #include "base/compiler_specific.h"
 #include "base/test/gtest_util.h"
 #include "base/win/windows_types.h"
@@ -15,9 +19,9 @@ namespace zucchini {
 
 namespace {
 
-static constexpr ULONG_PTR kFlagRead = 0;
-static constexpr ULONG_PTR kFlagWrite = 1;
-static constexpr ULONG_PTR kTestNtStatus = 47;
+constexpr ULONG_PTR kFlagRead = 0;
+constexpr ULONG_PTR kFlagWrite = 1;
+constexpr ULONG_PTR kTestNtStatus = 47;
 
 }  // namespace
 

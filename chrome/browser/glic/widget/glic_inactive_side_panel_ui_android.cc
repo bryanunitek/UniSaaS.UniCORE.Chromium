@@ -79,6 +79,8 @@ void GlicInactiveSidePanelUi::Show(const ShowOptions& options) {
       options, glic_side_panel_coordinator->SupportsPeek()));
 }
 
+void GlicInactiveSidePanelUi::ShowNativeFre() {}
+
 bool GlicInactiveSidePanelUi::IsShowing() const {
   return GlicSidePanelCoordinator::IsShowing(tab_.get());
 }
@@ -109,7 +111,11 @@ GlicSidePanelCoordinator* GlicInactiveSidePanelUi::GetGlicSidePanelCoordinator()
 void GlicInactiveSidePanelUi::OnSidePanelStateChanged(
     GlicSidePanelCoordinator::State state) {
   if (state == GlicSidePanelCoordinator::State::kShown && tab_) {
-    delegate_->Show(ShowOptions::ForSidePanel(*tab_));
+    if (!delegate_->IsAutomaticActivationSuppressed()) {
+      ShowOptions show_options = ShowOptions::ForSidePanel(*tab_);
+      show_options.is_reshow_from_inactive = true;
+      delegate_->Show(std::move(show_options));
+    }
   } else if (state == GlicSidePanelCoordinator::State::kClosed && tab_) {
     delegate_->DidCloseFor(SidePanelEmbedderKey{*tab_},
                            EmbedderCloseReason::kExplicitlyClosed);

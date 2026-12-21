@@ -7,11 +7,13 @@
 #import <memory>
 #import <vector>
 
+#import "base/base64.h"
+#import "base/check.h"
 #import "base/functional/bind.h"
 #import "base/memory/weak_ptr.h"
 #import "base/no_destructor.h"
 #import "base/strings/sys_string_conversions.h"
-#import "base/test/ios/wait_util.h"
+#import "base/task/sequenced_task_runner.h"
 #import "base/time/time.h"
 #import "components/actor/core/task_source_info.h"
 #import "components/autofill/core/browser/foundations/autofill_manager.h"
@@ -23,6 +25,7 @@
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service_factory.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/model/tab_observation_controller.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_task_intervention_delegate.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_task_options.h"
@@ -31,6 +34,7 @@
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/page_stability_java_script_feature.h"
 #import "ios/chrome/browser/intelligence/actor/tools/public/actor_tool_types.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_wrapper.h"
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_config.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
@@ -57,6 +61,43 @@ constexpr autofill::FormRendererId kSimulatedFormRendererId(12345);
 std::vector<actor::ActorTaskId>& GetCreatedTaskIds() {
   static base::NoDestructor<std::vector<actor::ActorTaskId>> task_ids;
   return *task_ids;
+}
+
+// Enqueues a stop of all tasks previously created via `ActorAppInterface` and
+// clears the tracked list.
+void StopCreatedTasks(actor::ActorService* service) {
+  if (service) {
+    for (actor::ActorTaskId task_id : GetCreatedTaskIds()) {
+      service->StopTask(task_id, actor::ActorTaskStoppedReason::kStoppedByUser);
+    }
+  }
+  GetCreatedTaskIds().clear();
+}
+
+// The tab observation started by `observeCurrentTabScreenshotWithCompletion:`.
+std::unique_ptr<actor::TabObservationController>& GetObservationController() {
+  static base::NoDestructor<std::unique_ptr<actor::TabObservationController>>
+      controller;
+  return *controller;
+}
+
+// Ends the observation started by `observeCurrentTabScreenshotWithCompletion:`
+// and calls `completion` with the decoded screenshot, or nil on failure.
+void OnTabObservationComplete(
+    TabScreenshotCompletion completion,
+    std::unique_ptr<actor::TabObservationResponse> response) {
+  NSData* screenshot = nil;
+  if (response && response->page_context_response.has_value() &&
+      response->page_context_response.value()) {
+    std::optional<std::vector<uint8_t>> decoded = base::Base64Decode(
+        response->page_context_response.value()->tab_screenshot());
+    if (decoded) {
+      screenshot = [NSData dataWithBytes:decoded->data()
+                                  length:decoded->size()];
+    }
+  }
+  GetObservationController().reset();
+  completion(screenshot);
 }
 
 // Returns storage for the opt-out policy checker used by EG test tasks. Reset
@@ -147,10 +188,10 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
     return;
   }
 
+  StopCreatedTasks(service);
   actor::ActorTaskId task_id = service->CreateTask(actor::ActorTaskOptions(
       "EG Test Task",
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
-                            /*id=*/std::nullopt),
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest),
       GetPolicyChecker()));
   GetCreatedTaskIds().push_back(task_id);
   service->SetTaskInterventionDelegate(task_id, GetTestInterventionDelegate());
@@ -200,10 +241,10 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
     return;
   }
 
+  StopCreatedTasks(service);
   actor::ActorTaskId task_id = service->CreateTask(actor::ActorTaskOptions(
       "EG Test Tasks",
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
-                            /*id=*/std::nullopt),
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest),
       GetPolicyChecker()));
   GetCreatedTaskIds().push_back(task_id);
   service->SetTaskInterventionDelegate(task_id, GetTestInterventionDelegate());
@@ -268,47 +309,80 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
   completion(nil);
 }
 
-+ (NSData*)fetchLatestAPC {
++ (void)fetchLatestAPCWithCompletion:(void (^)(NSData* apcData))completion {
   web::WebState* web_state = chrome_test_util::GetCurrentWebState();
   if (!web_state) {
-    return nil;
+    completion(nil);
+    return;
   }
 
+  // Mirrors the tab observation config in `tab_observation_controller.mm`.
   PageContextWrapperConfig config =
       PageContextWrapperConfigBuilder()
           .SetDefaultRichExtraction(true)
           .SetUseRichExtractionWithActionable(true)
-          .SetIncludeSameSiteOnly(true)
+          .SetIncludeSameSiteOnly(
+              !IsActorTabObservationIncludeCrossSiteFramesEnabled())
           .SetExtractAutofill(true)
+          .SetSnapshotCachePolicy(
+              PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache)
           .Build();
 
-  __block NSData* resultData = nil;
-  __block BOOL completed = NO;
-
-  PageContextWrapper* wrapper = [[PageContextWrapper alloc]
+  // The completion callback keeps `wrapper` alive until extraction ends, then
+  // releases it in a posted task, after the callback has returned.
+  __block PageContextWrapper* wrapper = [[PageContextWrapper alloc]
         initWithWebState:web_state
                   config:config
       completionCallback:base::BindOnce(^(
                              PageContextWrapperCallbackResponse response) {
+        NSData* resultData = nil;
         if (response.has_value()) {
           std::string serialized;
           response.value()->SerializeToString(&serialized);
           resultData = [NSData dataWithBytes:serialized.data()
                                       length:serialized.length()];
         }
-        completed = YES;
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE, base::BindOnce(^{
+              wrapper = nil;
+            }));
+        completion(resultData);
       })];
+  // Like the tab observation, takes a snapshot: `screenshot_info` is sent only
+  // with one. The snapshot completes asynchronously, so this method must not
+  // block the main thread while it waits.
   wrapper.shouldGetAnnotatedPageContent = YES;
+  wrapper.shouldGetSnapshot = YES;
   [wrapper populatePageContextFieldsAsyncWithTimeout:kApcFetchingTimeout];
+}
 
-  bool success =
-      base::test::ios::WaitUntilConditionOrTimeout(kApcFetchingTimeout, ^bool {
-        return completed;
-      });
-  if (!success) {
-    return nil;
++ (void)observeCurrentTabScreenshotWithCompletion:
+    (TabScreenshotCompletion)completion {
+  CHECK(completion);
+  web::WebState* webState = chrome_test_util::GetCurrentWebState();
+  ProfileIOS* profile = chrome_test_util::GetOriginalProfile();
+  actor::ActorService* service =
+      profile ? actor::ActorServiceFactory::GetForProfile(profile) : nullptr;
+  if (!webState || !service) {
+    completion(nil);
+    return;
   }
-  return resultData;
+
+  actor::ActorTaskId taskID = service->CreateTask(actor::ActorTaskOptions(
+      "EG Test Observation",
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
+                            /*id=*/std::nullopt),
+      GetPolicyChecker()));
+  GetCreatedTaskIds().push_back(taskID);
+
+  // Kept alive until the observation completes. Only one observation may be
+  // in flight.
+  std::unique_ptr<actor::TabObservationController>& controller =
+      GetObservationController();
+  CHECK(!controller);
+  controller = actor::TabObservationController::ObserveTab(
+      taskID, service->GetJournal(), webState,
+      base::BindOnce(&OnTabObservationComplete, completion));
 }
 
 + (void)waitForPageStabilityWithCompletion:
@@ -396,17 +470,13 @@ autofill::AutofillDriverIOS* GetMainFrameAutofillDriver() {
 }
 
 + (void)stopAllTasks {
+  // Drops an observation that outlived its test, e.g. after a timeout.
+  GetObservationController().reset();
   ProfileIOS* profile = chrome_test_util::GetOriginalProfile();
   if (!profile) {
     return;
   }
-  if (actor::ActorService* service =
-          actor::ActorServiceFactory::GetForProfile(profile)) {
-    for (actor::ActorTaskId task_id : GetCreatedTaskIds()) {
-      service->StopTask(task_id, actor::ActorTaskStoppedReason::kStoppedByUser);
-    }
-  }
-  GetCreatedTaskIds().clear();
+  StopCreatedTasks(actor::ActorServiceFactory::GetForProfile(profile));
   GetPolicyCheckerStorage().reset();
 }
 

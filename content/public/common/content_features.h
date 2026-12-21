@@ -50,30 +50,6 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidReplayDelKeyEvent);
 #if BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidSpeechRecognitionAudioLevels);
 #endif  // BUILDFLAG(IS_ANDROID)
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kAndroidWarmUpSpareRendererWithTimeout);
-CONTENT_EXPORT extern const base::FeatureParam<std::string>
-    kAndroidSpareRendererCreationTiming;
-inline constexpr const char kAndroidSpareRendererCreationAfterLoading[] =
-    "after-loading";
-inline constexpr const char kAndroidSpareRendererCreationAfterFirstPaint[] =
-    "after-first-paint";
-inline constexpr const char
-    kAndroidSpareRendererCreationDelayedDuringLoading[] =
-        "delayed-during-loading";
-CONTENT_EXPORT extern const base::FeatureParam<bool>
-    kAndroidSpareRendererAddNavigationThrottle;
-CONTENT_EXPORT extern const base::FeatureParam<int>
-    kAndroidSpareRendererCreationDelayMs;
-CONTENT_EXPORT extern const base::FeatureParam<int>
-    kAndroidSpareRendererTimeoutSeconds;
-CONTENT_EXPORT extern const base::FeatureParam<int>
-    kAndroidSpareRendererMemoryThreshold;
-CONTENT_EXPORT extern const base::FeatureParam<bool>
-    kAndroidSpareRendererKillWhenBackgrounded;
-CONTENT_EXPORT extern const base::FeatureParam<bool>
-    kAndroidSpareRendererOnlyForNavigation;
-CONTENT_EXPORT extern const base::FeatureParam<bool>
-    kAndroidSpareRendererOnlyWarmupAfterWebPageLoaded;
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kArtificialUIDelay);
 CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kInitialWebUIDelayDuration);
 CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kViewsUIDelayDuration);
@@ -162,6 +138,10 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kForwardMemoryPressureToBlinkIsolates);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebIdentityDigitalCredentials);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebIdentityDigitalCredentialsCreation);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(kGpuApiPermission);
+CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kGpuApiPermissionWebGPU);
+CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kGpuApiPermissionWebGL);
+CONTENT_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kGpuApiPermissionWebNN);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kGuestViewMPArch);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kIdbSqliteBackingStore);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kIdbSqliteOnDiskRollout);
@@ -235,7 +215,8 @@ CONTENT_EXPORT extern const base::FeatureParam<bool>
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNetworkQualityEstimatorWebHoldback);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNetworkServiceInProcess);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kNoSelectionMenuCaching);
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kNoStatePrefetchHoldback);
+CONTENT_EXPORT BASE_DECLARE_FEATURE(
+    kObserveURLLoaderFactoryDisconnectInProcess);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kOriginIsolationHeader);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kOverscrollHistoryNavigation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kPdfOpaqueOrigin);
@@ -298,9 +279,6 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kExcludeAdsFromSiteIsolation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kPushSubscriptionChangeEventOnInvalidation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kPushSubscriptionChangeEventOnResubscribe);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kReduceSubresourceResponseStartedIPC);
-#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kRegionCaptureOfOtherTabs);
-#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kRenderDocument);
 #if BUILDFLAG(IS_ANDROID)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kRendererProcessLimitOnAndroid);
@@ -381,9 +359,6 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kV8AndroidDesktopHighEndConfig);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebAssemblyBaseline);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kEnableExperimentalWebAssemblySharedEverything);
-#if BUILDFLAG(ENABLE_SCREEN_CAPTURE)
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kElementCaptureOfOtherTabs);
-#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebAssemblyLazyCompilation);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebAssemblyStackSwitching);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebAssemblyTiering);
@@ -437,7 +412,6 @@ CONTENT_EXPORT extern const base::FeatureParam<int>
     kAndroidMonitorZoomScalingFactor;
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kGinJavaBridgeMojoSkipClearObjectsOnMainDocumentReady);
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kReduceGpuPriorityOnBackground);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(
     kRestrictInteractionsInSwipeRegionOnFullscreen);
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSmartZoom);
@@ -455,31 +429,6 @@ CONTENT_EXPORT BASE_DECLARE_FEATURE(kWebauthnDisabledOnAuto);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kIOThreadInteractiveThreadType);
-
-// Number of days to "store" IPH guardrails for navigation captured app launches
-// till they are cleared.
-CONTENT_EXPORT extern const base::FeatureParam<int>
-    kNavigationCapturingIPHGuardrailStorageDuration;
-
-// Enables user link capturing on all desktop platforms.
-CONTENT_EXPORT BASE_DECLARE_FEATURE(kPwaNavigationCapturing);
-enum class CapturingState {
-  kReimplDefaultOn = 2,
-  kReimplDefaultOff = 3,
-  kReimplOnViaClientMode = 4,
-};
-// If links should be captured by apps by default.
-CONTENT_EXPORT extern const base::FeatureParam<CapturingState>
-    kNavigationCapturingDefaultState;
-
-// Blocks navigation capturing from happening in apps listed here. This will
-// only 'block' the feature for the capturing app of the initial url, and not if
-// it happens after a redirection.
-CONTENT_EXPORT extern const base::FeatureParam<std::string>
-    kForcedOffCapturingAppsOnFirstNavigation;
-
-CONTENT_EXPORT extern const base::FeatureParam<std::string>
-    kForcedOffCapturingAppsUserSetting;
 
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSubframeProcessShutdownDelay);
 CONTENT_EXPORT extern const base::FeatureParam<int>

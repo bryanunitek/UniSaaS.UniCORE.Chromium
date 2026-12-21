@@ -2,14 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://print/print_preview.js';
+import 'chrome/browser/resources/print_preview/print_preview.js';
 
-import type {CloudJobTicket, ColorOption, DocumentSettings, DpiOption, DuplexOption, PrintPreviewModelElement, PrintTicket, Settings} from 'chrome://print/print_preview.js';
-import {Destination, DestinationOrigin, DuplexMode, makeRecentDestination, MarginsType, PrinterType, ScalingType, Size} from 'chrome://print/print_preview.js';
-import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertNotReached, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {createDocumentSettings, getCddTemplateWithAdvancedSettings} from './print_preview_test_utils.js';
+import type {CloudJobTicket, ColorOption, DocumentSettings, DpiOption, DuplexOption, PrintPreviewModelElement, PrintTicket, Settings} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {Destination, DestinationOrigin, DuplexMode, makeRecentDestination, MarginsType, PrinterType, ScalingType, Size} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertNotReached, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {createDocumentSettings, getCddTemplateWithAdvancedSettings} from 'chrome/test/data/webui/print_preview/print_preview_test_utils.js';
+import {eventToPromise, microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 
 suite('ModelTest', function() {
@@ -36,7 +35,7 @@ suite('ModelTest', function() {
    */
   test('SetStickySettings', async function() {
     // Default state of the model.
-    const stickySettingsDefault: {[key: string]: any} = {
+    const stickySettingsDefault: Record<string, unknown> = {
       version: 2,
       recentDestinations: [],
       dpi: {},
@@ -56,7 +55,7 @@ suite('ModelTest', function() {
     };
 
     // Non-default state
-    const stickySettingsChange: {[key: string]: any} = {
+    const stickySettingsChange: Record<string, unknown> = {
       version: 2,
       recentDestinations: [],
       dpi: {horizontal_dpi: 1000, vertical_dpi: 500},
@@ -92,7 +91,9 @@ suite('ModelTest', function() {
         setting: keyof Settings, field: string): Promise<CustomEvent<string>> {
       const promise =
           eventToPromise<CustomEvent<string>>('sticky-setting-changed', model);
-      model.setSetting(setting, stickySettingsChange[field]);
+      model.setSetting(
+          setting,
+          stickySettingsChange[field] as Settings[keyof Settings]['value']);
       settingsSet.push(field);
 
       const e = await promise;
@@ -108,7 +109,9 @@ suite('ModelTest', function() {
       });
       const restorePromise =
           eventToPromise<CustomEvent<string>>('sticky-setting-changed', model);
-      model.setSetting(setting, stickySettingsDefault[field]);
+      model.setSetting(
+          setting,
+          stickySettingsDefault[field] as Settings[keyof Settings]['value']);
       return restorePromise;
     };
 
@@ -160,7 +163,7 @@ suite('ModelTest', function() {
 
   function toggleSettings(
       testDestination: Destination, documentModifiable: boolean) {
-    const settingsChange: {[key: string]: any} = {
+    const settingsChange: Record<string, Settings[keyof Settings]['value']> = {
       pages: [2],
       copies: 2,
       collate: false,
@@ -207,7 +210,7 @@ suite('ModelTest', function() {
 
     // Update settings
     for (const setting of Object.keys(settingsChange)) {
-      model.setSetting(setting as keyof Settings, settingsChange[setting]);
+      model.setSetting(setting as keyof Settings, settingsChange[setting]!);
     }
   }
 
@@ -485,7 +488,7 @@ suite('ModelTest', function() {
         new Destination('CloudDevice', DestinationOrigin.COOKIES, 'CloudName');
     const supportedLocal =
         new Destination('FooDevice', DestinationOrigin.LOCAL, 'FooName');
-    const stickySettings: {[key: string]: any} = {
+    const stickySettings = {
       version: 2,
       recentDestinations: [
         makeRecentDestination(unsupportedPrivet),
@@ -572,11 +575,11 @@ suite('ModelTest', function() {
     // Set to a new destination with the same capabilities. Confirm that
     // everything stays the same, except for 'mediaSize' which is reverted back
     // to the printer's default value.
-    const oldSettings: Record<string, any> =
+    const oldSettings: Record<string, unknown> =
         structuredClone(model.observable.getTarget());
     model.destination = testDestination2;
     await microtasksFinished();
-    const newSettings: Record<string, any> =
+    const newSettings: Record<string, unknown> =
         structuredClone(model.observable.getTarget());
 
     // Should be the same (same printer capabilities), except for 'mediaSize'

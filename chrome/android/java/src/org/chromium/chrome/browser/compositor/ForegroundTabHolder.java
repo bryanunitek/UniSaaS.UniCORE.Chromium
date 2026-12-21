@@ -29,9 +29,9 @@ import org.chromium.ui.mojom.VirtualKeyboardMode;
  * states in this class are needed once per foreground tab. See
  * //chrome/browser/ui/android/split_view/README.md.
  *
- * <p>{@link CompositorViewHolder} keeps a holder for as long as it lives. It calls {@link
- * #setTab(Tab)} when the foreground tab changes. The holder has no tab while {@link
- * CompositorViewHolder} shows none.
+ * <p>{@link CompositorViewHolder} keeps its holders for as long as it lives. It calls {@link
+ * #setTab(Tab)} on a holder when the foreground tab of that holder changes. A holder has no tab
+ * while {@link CompositorViewHolder} shows no tab for it.
  *
  * <p>The holder observes its tab. It tells its {@link Listener} about the events that {@link
  * CompositorViewHolder} acts on.
@@ -43,16 +43,22 @@ final class ForegroundTabHolder {
         /** See {@link TabObserver#onContentChanged(Tab)}. */
         void onContentChanged();
 
-        /** See {@link TabObserver#onWillShowBrowserControls(Tab, boolean)}. */
-        void onWillShowBrowserControls(boolean viewTransitionOptIn);
+        /**
+         * See {@link TabObserver#onWillShowBrowserControls(Tab, boolean)}. {@code tab} is the
+         * foreground tab that this call is for. A listener of more than one ForegroundTabHolder
+         * needs it to tell the tabs apart.
+         */
+        void onWillShowBrowserControls(Tab tab, boolean viewTransitionOptIn);
 
         /**
          * Called when the page of the foreground tab changes its virtual keyboard mode, and when a
          * navigation to a new document commits in the foreground tab.
          *
-         * @param mode The virtual keyboard mode of the foreground tab.
+         * @param tab The foreground tab that this call is for. A listener of more than one
+         *     ForegroundTabHolder needs it to tell the tabs apart.
+         * @param mode The virtual keyboard mode of {@code tab}.
          */
-        void onVirtualKeyboardModeChanged(@VirtualKeyboardMode.EnumType int mode);
+        void onVirtualKeyboardModeChanged(Tab tab, @VirtualKeyboardMode.EnumType int mode);
 
         /**
          * Called when the foreground tab is hidden. The holder has cleared its scrolling and touch
@@ -112,13 +118,13 @@ final class ForegroundTabHolder {
 
                 @Override
                 public void onWillShowBrowserControls(Tab tab, boolean viewTransitionOptIn) {
-                    mListener.onWillShowBrowserControls(viewTransitionOptIn);
+                    mListener.onWillShowBrowserControls(tab, viewTransitionOptIn);
                 }
 
                 @Override
                 public void onVirtualKeyboardModeChanged(
                         Tab tab, @VirtualKeyboardMode.EnumType int mode) {
-                    mListener.onVirtualKeyboardModeChanged(mode);
+                    mListener.onVirtualKeyboardModeChanged(tab, mode);
                 }
 
                 @Override
@@ -128,7 +134,7 @@ final class ForegroundTabHolder {
                         WebContents webContents = tab.getWebContents();
                         assert webContents != null;
                         mListener.onVirtualKeyboardModeChanged(
-                                webContents.getVirtualKeyboardMode());
+                                tab, webContents.getVirtualKeyboardMode());
                     }
                 }
 
@@ -271,6 +277,16 @@ final class ForegroundTabHolder {
         return mTab;
     }
 
+    /** Returns the ContentView of the foreground tab, or null if there is none. */
+    @Nullable ContentView getContentView() {
+        return mTab != null ? mTab.getContentView() : null;
+    }
+
+    /** Returns the WebContents of the foreground tab, or null if there is none. */
+    @Nullable WebContents getWebContents() {
+        return mTab != null ? mTab.getWebContents() : null;
+    }
+
     /** Returns the tracked view of the tab. See {@link #mTrackedTabView}. */
     @Nullable View getTrackedTabView() {
         return mTrackedTabView;
@@ -282,12 +298,12 @@ final class ForegroundTabHolder {
     }
 
     /**
-     * Returns the handler that offsets events for the foreground tab. {@link CompositorViewHolder}
-     * passes the touch, hover and drag events that it gets to this handler. The handler does
-     * nothing while the holder has no tab.
+     * Returns the handler that offsets events for the foreground tab, or null if the holder has no
+     * tab. {@link CompositorViewHolder} passes the touch, hover and drag events that it gets to
+     * this handler.
      */
-    EventOffsetHandler getEventOffsetHandler() {
-        return mEventOffsetHandler;
+    @Nullable EventOffsetHandler getEventOffsetHandler() {
+        return mTab != null ? mEventOffsetHandler : null;
     }
 
     /** Returns whether the content of the foreground tab is scrolling. */

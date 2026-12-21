@@ -15,6 +15,7 @@
 #include <ranges>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -60,6 +61,7 @@
 #include "ui/color/color_provider.h"
 #include "ui/compositor/clip_recorder.h"
 #include "ui/compositor/compositor.h"
+#include "ui/compositor/layer.h"
 #include "ui/compositor/layer_textured.h"
 #include "ui/compositor/layer_type.h"
 #include "ui/compositor/paint_context.h"
@@ -691,7 +693,10 @@ void View::SetVisible(bool visible) {
     GetViewAccessibility().UpdateInvisibleByInheritanceRecursive(this,
                                                                  !visible);
 
-    AdvanceFocusIfNecessary();
+    // Return early if advancing focus deleted this view.
+    if (!AdvanceFocusIfNecessary()) {
+      return;
+    }
 
     // Notify the parent.
     if (parent_) {
@@ -2161,7 +2166,10 @@ void View::SetFocusBehavior(FocusBehavior focus_behavior) {
   // ancestor if it is set to be focusable.
   GetViewAccessibility().SetHasFocusableAncestorRecursive(focus_behavior_ !=
                                                           FocusBehavior::NEVER);
-  AdvanceFocusIfNecessary();
+  // Return early if advancing focus deleted this view.
+  if (!AdvanceFocusIfNecessary()) {
+    return;
+  }
 
   OnPropertyChanged(&focus_behavior_, PropertyEffects::kNone);
 }
@@ -2583,6 +2591,9 @@ void View::UpdateParentLayer() {
 
 void View::MoveLayerToParent(ui::Layer* parent_layer,
                              const LayerOffsetData& offset_data) {
+  // Ban deleting `parent_layer` from animation or scale-factor callbacks during
+  // recursive reparenting.
+  ui::Layer::ScopedDeleteBlocker parent_blocker(parent_layer);
   LayerOffsetData local_offset_data(offset_data);
   if (parent_layer != layer()) {
     local_offset_data += GetMirroredPosition().OffsetFromOrigin();
@@ -2637,14 +2648,24 @@ void View::DestroyLayerImpl(LayerChangeNotifyBehavior notify_parents) {
     return;
   }
 
-  // Copy children(), since the loop below will mutate its result.
-  std::vector<raw_ptr<ui::Layer, DanglingUntriaged>> children =
-      layer()->children();
   ui::Layer* new_parent = layer()->parent();
-  for (ui::Layer* child : children) {
-    layer()->Remove(child);
+  if (!layer()->children().empty()) {
+    // Copy children(), since the loop below will mutate its result.
+    std::vector<raw_ptr<ui::Layer, DanglingUntriaged>> children =
+        layer()->children();
+    // Ban deleting `layer()`, `new_parent`, or remaining children from
+    // animation or scale-factor callbacks triggered by Remove()/Add().
+    ui::Layer::ScopedDeleteBlocker layer_blocker(layer());
+    std::optional<ui::Layer::ScopedDeleteBlocker> parent_blocker;
     if (new_parent) {
-      new_parent->Add(child);
+      parent_blocker.emplace(new_parent);
+    }
+    ui::Layer::ScopedDeleteBlocker children_blocker(children);
+    for (ui::Layer* child : children) {
+      layer()->Remove(child);
+      if (new_parent) {
+        new_parent->Add(child);
+      }
     }
   }
 
@@ -2785,10 +2806,15 @@ void View::AddLayerToRegionImpl(
   // If painting to a layer already, ensure |new_layer| gets added and stacked
   // correctly. If not, this will happen on layer creation.
   if (layer()) {
+    // Ban deleting `parent_layer`, `layer()`, or `new_layer` from animation or
+    // scale-factor callbacks triggered by `parent_layer->Add(new_layer)`.
+    ui::Layer::ScopedDeleteBlocker layer_blocker(layer());
+    ui::Layer::ScopedDeleteBlocker new_layer_blocker(new_layer);
     ui::Layer* const parent_layer = layer()->parent();
     // Note that |new_layer| may have already been added to the parent, for
     // example when the layer of a LayerOwner is recreated.
     if (parent_layer && parent_layer != new_layer->parent()) {
+      ui::Layer::ScopedDeleteBlocker parent_blocker(parent_layer);
       parent_layer->Add(new_layer);
     }
     new_layer->SetBounds(gfx::Rect(new_layer->size()) +
@@ -2800,14 +2826,26 @@ void View::AddLayerToRegionImpl(
 
   CreateOrDestroyLayer();
 
-  layer()->SetFillsBoundsOpaquely(false);
+  // Only mark implicitly created layers as non-opaque; preserve the opaqueness
+  // hint on views that explicitly opted into painting to a layer.
+  if (!paint_to_layer_explicitly_set_) {
+    layer()->SetFillsBoundsOpaquely(false);
+  }
 }
 
 void View::SetLayerParent(ui::Layer* parent_layer) {
+  // Ban deleting `parent_layer`, `layer()`, or region layers from animation or
+  // scale-factor callbacks triggered by `parent_layer->Add()`.
+  ui::Layer::ScopedDeleteBlocker parent_blocker(parent_layer);
+  ui::Layer::ScopedDeleteBlocker layer_blocker(layer());
+  const std::vector<ui::Layer*> extra_layers =
+      GetLayersInOrder(ViewLayer::kExclude);
+  ui::Layer::ScopedDeleteBlocker extra_layers_blocker(extra_layers);
+
   // Adding the main layer can trigger a call to |SnapLayerToPixelBoundary()|.
   // That method assumes layers beneath have already been added. Therefore
   // layers above and below must be added first here. See crbug.com/961212.
-  for (ui::Layer* extra_layer : GetLayersInOrder(ViewLayer::kExclude)) {
+  for (ui::Layer* extra_layer : extra_layers) {
     parent_layer->Add(extra_layer);
   }
   parent_layer->Add(layer());
@@ -3755,7 +3793,8 @@ void View::UpdateEnabledInViewsSubtreeState() {
   }
   enabled_in_views_subtree_ = new_state;
   GetViewAccessibility().SetIsEnabled(enabled_in_views_subtree_);
-  AdvanceFocusIfNecessary();
+  // TODO(crbug.com/591945985): Handle deletion of this view or its ancestors.
+  std::ignore = AdvanceFocusIfNecessary();
   internal::ScopedChildrenLock lock(this);
   for (views::View* child : std::views::reverse(children_)) {
     child->UpdateEnabledInViewsSubtreeState();
@@ -3889,14 +3928,12 @@ void View::UpdateParentLayers() {
 void View::OrphanLayers() {
   if (layer()) {
     if (ui::Layer* parent = layer()->parent()) {
-      base::WeakPtr<ui::Layer> weak_parent = layer()->parent()->AsWeakPtr();
-      for (ui::Layer* layer : GetLayersInOrder()) {
-        // Layer::Remove() will stop any layer animation on the parent, notify
-        // LayerAnimationObserver::OnLayerAnimationAborted(). If the observer
-        // deletes the layer, the weak_parent will become null.
-        if (!weak_parent) {
-          break;
-        }
+      // Ban deleting `parent` or this view's layers from BOUNDS animation
+      // observers triggered by `parent->Remove()`.
+      ui::Layer::ScopedDeleteBlocker parent_blocker(parent);
+      const std::vector<ui::Layer*> layers = GetLayersInOrder();
+      ui::Layer::ScopedDeleteBlocker layers_blocker(layers);
+      for (ui::Layer* layer : layers) {
         parent->Remove(layer);
       }
     }
@@ -3913,6 +3950,9 @@ void View::OrphanLayers() {
 
 void View::ReparentLayer(ui::Layer* parent_layer) {
   CHECK_NE(layer(), parent_layer, base::NotFatalUntil::M163);
+  // Ban deleting `layer()` from animation or scale-factor callbacks triggered
+  // by SetLayerParent() or MoveLayerToParent().
+  ui::Layer::ScopedDeleteBlocker layer_blocker(layer());
   if (parent_layer) {
     SetLayerParent(parent_layer);
   }
@@ -4123,20 +4163,25 @@ void View::SetFocusSiblings(View* view, Views::const_iterator pos) {
   }
 }
 
-void View::AdvanceFocusIfNecessary() {
+bool View::AdvanceFocusIfNecessary() {
   // Focus should only be advanced if this is the focused view and has become
   // unfocusable. If the view is still focusable or is not focused, we can
   // return early avoiding further unnecessary checks. Focusability check is
   // performed first as it tends to be faster.
   if (GetViewAccessibility().ViewAccessibility::IsAccessibilityFocusable() ||
       !HasFocus()) {
-    return;
+    return true;
   }
 
   FocusManager* focus_manager = GetFocusManager();
-  if (focus_manager) {
-    focus_manager->AdvanceFocusIfNecessary();
+  if (!focus_manager) {
+    return true;
   }
+
+  // Tolerate unsupported deletion of this view while advancing focus.
+  ViewTracker tracker(this);
+  focus_manager->AdvanceFocusIfNecessary();
+  return tracker.view();
 }
 
 // System events ---------------------------------------------------------------

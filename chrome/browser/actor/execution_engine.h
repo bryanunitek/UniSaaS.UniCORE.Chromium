@@ -73,7 +73,8 @@ class WebContents;
 
 namespace origin_gating {
 class OriginGatingService;
-}
+class TaskPolicyConfig;
+}  // namespace origin_gating
 
 namespace url {
 class Origin;
@@ -294,6 +295,8 @@ class ExecutionEngine : public ToolDelegate,
   void OnActionTargetFrameResolved(
       content::RenderFrameHost& target_frame) override;
   bool SupportsOffscreenTabCreation() const override;
+  base::optional_ref<const origin_gating::TaskPolicyConfig>
+  GetTaskPolicyConfig() const override;
 
   // actor_login::ActionSequenceDelegate:
   base::CallbackListSubscription RegisterActionSequenceEnded(
@@ -364,6 +367,13 @@ class ExecutionEngine : public ToolDelegate,
   // https://crbug.com/420669167 ). In some cases we need to drop this
   // restriction for certain tools to function.
   bool TabsCanOpenNewWebContents() const;
+
+  // Returns true if this engine is currently invoking a tool request that
+  // intercepts JavaScript dialogs on `web_contents`. Callers must still verify
+  // the owning task is under actor control and check
+  // `kActorInterceptJavaScriptDialogs`.
+  bool IsInterceptingJavaScriptDialogs(
+      const content::WebContents& web_contents) const;
 
   // origin_gating::OriginGatingChecker::Delegate
   void DoesOriginRequireUserConfirmation(
@@ -460,15 +470,15 @@ class ExecutionEngine : public ToolDelegate,
   ActorSurface* GetSurfaceForValidation(const ToolRequest& request);
 
   // Returns the WebContents whose JavaScriptDialogInterceptor corresponds to
-  // `request` (its explicit validation surface, or the task's most recently
-  // actuated surface when `request` has no target surface).
+  // `request` when `request.InterceptsJavaScriptDialogs()` is true (its
+  // explicit validation surface, or the task's most recently actuated surface
+  // when `request` has no target surface), or nullptr otherwise.
   content::WebContents* GetWebContentsForDialogAttachment(
       const ToolRequest& request);
 
-  // Drains and returns any JavaScript dialogs intercepted on `request`'s
-  // WebContents during this request.
-  std::vector<InterceptedJavaScriptDialog> TakeInterceptedJavaScriptDialogs(
-      const ToolRequest& request);
+  // Clears `javascript_dialog_interception_contents_` and drains and returns
+  // any JavaScript dialogs intercepted on it during the finishing request.
+  std::vector<InterceptedJavaScriptDialog> TakeInterceptedJavaScriptDialogs();
 
   // Returns the deferred observation config and bundle-continuation callback
   // for the currently executing ToolRequest when `kActorStabilizeOncePerBundle`
@@ -615,6 +625,13 @@ class ExecutionEngine : public ToolDelegate,
   // Prevents `TabsCanOpenNewWebContents()` and `FailCurrentTool()` from
   // treating a tool as still in progress.
   bool is_settling_pending_observation_ = false;
+
+  // Target WebContents of the in-progress tool request when it intercepts
+  // JavaScript dialogs, pinned just before `tool_controller_->Invoke()` and
+  // cleared when draining in `FinishedToolInvoke()` or cancelling in
+  // `CancelOngoingAct()`. Interception is only active while this matches the
+  // queried WebContents and `tool_controller_->IsInvoking()` is true.
+  base::WeakPtr<content::WebContents> javascript_dialog_interception_contents_;
 
   // True if a skipped page-stabilization wait from an earlier ToolRequest in
   // the bundle was still pending when the in-progress ToolRequest started.

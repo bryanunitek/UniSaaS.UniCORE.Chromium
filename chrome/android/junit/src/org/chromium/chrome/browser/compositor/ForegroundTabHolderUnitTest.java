@@ -41,6 +41,8 @@ import org.robolectric.Robolectric;
 import org.robolectric.shadows.DragEventBuilder;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features.DisableFeatures;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabHidingType;
 import org.chromium.chrome.browser.tab.TabObserver;
@@ -86,6 +88,27 @@ public class ForegroundTabHolderUnitTest {
         // Assert: the holder has no tab and tracks no view, and the calls did not fail.
         assertNull(holder.getTab());
         assertNull(holder.getTrackedTabView());
+    }
+
+    @Test
+    public void testGetContentViewAndWebContents_returnThoseOfTab() {
+        // Act: set a tab that has a ContentView and a WebContents.
+        ForegroundTabHolder holder = createHolderWithTab();
+
+        // Assert: the holder returns the ContentView and the WebContents of the tab.
+        assertEquals(mContentView, holder.getContentView());
+        assertEquals(mWebContents, holder.getWebContents());
+    }
+
+    @Test
+    public void testGetContentViewAndWebContents_noTab_returnNull() {
+        // Arrange: a holder that had a tab and has none now.
+        ForegroundTabHolder holder = createHolderWithTab();
+        holder.setTab(null);
+
+        // Assert: the holder returns no ContentView and no WebContents.
+        assertNull(holder.getContentView());
+        assertNull(holder.getWebContents());
     }
 
     @Test
@@ -315,17 +338,13 @@ public class ForegroundTabHolderUnitTest {
     }
 
     @Test
-    public void testEventOffsetHandler_noTab_doesNotSetOffsets() {
+    public void testGetEventOffsetHandler_noTab_returnsNull() {
         // Arrange: a holder that had a tab and has none now.
         ForegroundTabHolder holder = createHolderWithTab();
         holder.setTab(null);
 
-        // Act: pass the start of a touch to the handler.
-        holder.getEventOffsetHandler().onInterceptTouchDownEvent(createTouchDownEvent());
-
-        // Assert: the previous tab gets no touch offsets.
-        verify(mEventForwarder, never()).setCurrentTouchOffsetX(anyFloat());
-        verify(mEventForwarder, never()).setCurrentTouchOffsetY(anyFloat());
+        // Assert: the holder has no handler to pass events to.
+        assertNull(holder.getEventOffsetHandler());
     }
 
     @Test
@@ -365,8 +384,8 @@ public class ForegroundTabHolderUnitTest {
         // transitions.
         tabObserver.onWillShowBrowserControls(mTab, /* viewTransitionOptIn= */ true);
 
-        // Assert: the holder told the listener, and passed the opt-in.
-        verify(mListener).onWillShowBrowserControls(/* viewTransitionOptIn= */ true);
+        // Assert: the holder told the listener, and passed the tab and the opt-in.
+        verify(mListener).onWillShowBrowserControls(mTab, /* viewTransitionOptIn= */ true);
     }
 
     @Test
@@ -378,8 +397,8 @@ public class ForegroundTabHolderUnitTest {
         // Act: the page of the tab changes its virtual keyboard mode.
         tabObserver.onVirtualKeyboardModeChanged(mTab, VirtualKeyboardMode.OVERLAYS_CONTENT);
 
-        // Assert: the holder told the listener the new mode.
-        verify(mListener).onVirtualKeyboardModeChanged(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        // Assert: the holder told the listener the tab and the new mode.
+        verify(mListener).onVirtualKeyboardModeChanged(mTab, VirtualKeyboardMode.OVERLAYS_CONTENT);
     }
 
     @Test
@@ -394,8 +413,8 @@ public class ForegroundTabHolderUnitTest {
         tabObserver.onDidFinishNavigationInPrimaryMainFrame(
                 mTab, createNavigation(/* isSameDocument= */ false, /* hasCommitted= */ true));
 
-        // Assert: the holder told the listener the mode of the WebContents.
-        verify(mListener).onVirtualKeyboardModeChanged(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        // Assert: the holder told the listener the tab and the mode of the WebContents.
+        verify(mListener).onVirtualKeyboardModeChanged(mTab, VirtualKeyboardMode.OVERLAYS_CONTENT);
     }
 
     @Test
@@ -409,7 +428,7 @@ public class ForegroundTabHolderUnitTest {
                 mTab, createNavigation(/* isSameDocument= */ true, /* hasCommitted= */ true));
 
         // Assert: the holder did not tell the listener a virtual keyboard mode.
-        verify(mListener, never()).onVirtualKeyboardModeChanged(anyInt());
+        verify(mListener, never()).onVirtualKeyboardModeChanged(any(), anyInt());
     }
 
     @Test
@@ -423,7 +442,7 @@ public class ForegroundTabHolderUnitTest {
                 mTab, createNavigation(/* isSameDocument= */ false, /* hasCommitted= */ false));
 
         // Assert: the holder did not tell the listener a virtual keyboard mode.
-        verify(mListener, never()).onVirtualKeyboardModeChanged(anyInt());
+        verify(mListener, never()).onVirtualKeyboardModeChanged(any(), anyInt());
     }
 
     @Test
@@ -539,33 +558,42 @@ public class ForegroundTabHolderUnitTest {
     }
 
     @Test
-    public void testSetTab_otherTab_resetsGeometryChangeFiredOfVirtualKeyboardState() {
-        // Arrange: a holder whose tab was told the keyboard geometry.
+    public void testSetTab_otherTab_resetsIsLastOverlayRectEmptyOfVirtualKeyboardState() {
+        // Arrange: a holder whose tab got a non-empty overlay rect last.
         ForegroundTabHolder holder = createHolderWithTab();
         VirtualKeyboardState keyboardState = holder.getVirtualKeyboardState();
-        keyboardState.setHasGeometryChangeFired(true);
+        keyboardState.setIsLastOverlayRectEmpty(false);
 
         // Act: set another tab.
         holder.setTab(mOtherTab);
 
         // Assert: the holder told its virtual keyboard state that the tab changed, so the flag
         // is reset for the new tab.
-        assertFalse(keyboardState.hasGeometryChangeFired());
+        assertTrue(keyboardState.isLastOverlayRectEmpty());
     }
 
     @Test
+    @DisableFeatures(ChromeFeatureList.VIRTUAL_KEYBOARD_LIVE_HEIGHT_ONCE_SETTLED)
     public void testSetTab_otherTab_keepsVirtualKeyboardState() {
-        // Arrange: a holder whose virtual keyboard state has a mode that is not the default.
+        // Arrange: a holder whose virtual keyboard state has a stable height of 900.
         ForegroundTabHolder holder = createHolderWithTab();
         VirtualKeyboardState keyboardState = holder.getVirtualKeyboardState();
-        keyboardState.setMode(VirtualKeyboardMode.OVERLAYS_CONTENT);
+        VirtualKeyboardState.KeyboardStateProvider keyboardStateProvider =
+                mock(VirtualKeyboardState.KeyboardStateProvider.class);
+        keyboardState.clampWebContentsHeight(
+                VirtualKeyboardMode.RESIZES_VISUAL, 900, keyboardStateProvider);
 
         // Act: set another tab.
         holder.setTab(mOtherTab);
 
-        // Assert: the holder keeps the same state object, and the mode stays.
+        // Assert: the holder keeps the same state object, and the stable height stays. A height
+        // is still clamped to it while the keyboard is visible.
         assertSame(keyboardState, holder.getVirtualKeyboardState());
-        assertEquals(VirtualKeyboardMode.OVERLAYS_CONTENT, keyboardState.getMode());
+        when(keyboardStateProvider.isKeyboardVisible()).thenReturn(true);
+        assertEquals(
+                900,
+                keyboardState.clampWebContentsHeight(
+                        VirtualKeyboardMode.RESIZES_VISUAL, 950, keyboardStateProvider));
     }
 
     /** Returns the observer that the holder added to {@code tab}. */

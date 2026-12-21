@@ -25,7 +25,7 @@ source_set("ui") {
   ]
   public_deps = [
     "//components/ntp_tiles",
-    "//ios/chrome/browser/ntp/ui_bundled:theme",
+    "//ios/chrome/browser/ntp/ui/theme",
   ]
   deps = [
     "//components/favicon_base",
@@ -42,7 +42,7 @@ source_set("ui") {
     "//ios/chrome/browser/content_suggestions/ui/cells:constants",
     "//ios/chrome/browser/favicon/ui_bundled",
     "//ios/chrome/browser/keyboard/ui_bundled",
-    "//ios/chrome/browser/ntp/ui_bundled:feature_flags",
+    "//ios/chrome/browser/ntp/public:feature_flags",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/symbols",
     "//ios/chrome/browser/shared/ui/table_view",
@@ -54,6 +54,19 @@ source_set("ui") {
     "//ios/chrome/common/ui/favicon",
     "//ios/chrome/common/ui/util",
     "//ui/base",
+    "//url",
+  ]
+  frameworks = [ "UIKit.framework" ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "most_visited_tile_view_unittest.mm" ]
+  deps = [
+    ":ui",
+    "//base",
+    "//ios/chrome/test:test_support",
+    "//testing/gtest",
     "//url",
   ]
   frameworks = [ "UIKit.framework" ]

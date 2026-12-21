@@ -13,14 +13,17 @@ import 'chrome://resources/cr_elements/icons.html.js';
 import './appearance.js';
 import './cards.js';
 import './categories.js';
+import './customize_agents/agents.js';
 import './customize_toolbar/toolbar.js';
 import './footer.js';
+import './presets.js';
 import './shortcuts.js';
 import './themes.js';
 import './wallpaper_search/wallpaper_search.js';
 
 import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
 import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin_lit.js';
+import type {CrPageSelectorElement} from 'chrome://resources/cr_elements/cr_page_selector/cr_page_selector.js';
 import {assert, assertNotReached, assertNotReachedCase} from 'chrome://resources/js/assert.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -38,6 +41,7 @@ const SECTION_TO_SELECTOR = {
   [CustomizeChromeSection.kUnspecified]: '',
   [CustomizeChromeSection.kAppearance]: '#appearance',
   [CustomizeChromeSection.kShortcuts]: '#shortcuts',
+  [CustomizeChromeSection.kPresets]: '#presets',
   [CustomizeChromeSection.kModules]: '#modules',
   [CustomizeChromeSection.kFooter]: '#footer',
 };
@@ -50,6 +54,7 @@ export enum CustomizeChromePage {
   CATEGORIES = 'categories',
   THEMES = 'themes',
   TOOLBAR = 'toolbar',
+  AGENTS = 'agents',
   WALLPAPER_SEARCH = 'wallpaper-search',
 }
 
@@ -79,6 +84,7 @@ export class AppElement extends AppElementBase {
     return {
       page_: {type: String},
       selectedCollection_: {type: Object},
+      attachedTabStateReceived_: {type: Boolean},
       extensionPolicyEnabled_: {type: Boolean},
       newTabPageType_: {type: Number},
       showEditTheme_: {type: Boolean},
@@ -103,6 +109,11 @@ export class AppElement extends AppElementBase {
       loadTimeData.getBoolean('footerEnabled');
   protected readonly wallpaperSearchEnabled_: boolean =
       loadTimeData.getBoolean('wallpaperSearchEnabled');
+  protected readonly widgetPlatformEnabled_: boolean =
+      loadTimeData.getBoolean('widgetPlatformEnabled');
+  // Wait for the real attached tab type before mounting #presets so non-1P
+  // tabs do not trigger WidgetPlatformPageHandler initialization.
+  protected accessor attachedTabStateReceived_: boolean = false;
   private accessor newTabPageType_: NewTabPageType =
       NewTabPageType.kFirstPartyWebUI;
   protected accessor showEditTheme_: boolean = true;
@@ -114,9 +125,12 @@ export class AppElement extends AppElementBase {
       loadTimeData.getBoolean('sidePanelHeaderEnabled');
   protected readonly toolbarCustomizationEnabled_: boolean =
       loadTimeData.getBoolean('toolbarCustomizationEnabled');
+  protected readonly agentsCustomizationEnabled_: boolean =
+      loadTimeData.getBoolean('agentsCustomizationEnabled');
 
   private listenerIds_: number[] = [];
   private apiProxy_: BrowserProxy = browserProxyFactory.getInstance();
+  private scrollRequestId_: number = 0;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -162,6 +176,7 @@ export class AppElement extends AppElementBase {
   override disconnectedCallback() {
     super.disconnectedCallback();
 
+    this.scrollRequestId_++;
     for (const id of this.listenerIds_) {
       assert(this.apiProxy_.callbackRouter.removeListener(id));
     }
@@ -189,6 +204,7 @@ export class AppElement extends AppElementBase {
   }
 
   private onScrollToSection_(section: CustomizeChromeSection) {
+    this.scrollRequestId_++;
     if (section === CustomizeChromeSection.kWallpaperSearch) {
       this.onWallpaperSearchSelect_();
       return;
@@ -203,28 +219,43 @@ export class AppElement extends AppElementBase {
     }
 
     const selector = SECTION_TO_SELECTOR[section];
+    this.scrollToOverviewSection_(selector, this.scrollRequestId_);
+  }
+
+  private async scrollToOverviewSection_(selector: string, requestId: number) {
+    await this.updateComplete;
+    if (requestId !== this.scrollRequestId_) {
+      return;
+    }
+
     const element = this.shadowRoot.querySelector(selector);
     if (!element) {
       return;
     }
 
-    this.page_ = CustomizeChromePage.OVERVIEW;
+    if (this.page_ !== CustomizeChromePage.OVERVIEW) {
+      this.page_ = CustomizeChromePage.OVERVIEW;
+      await this.updateComplete;
+    }
+
+    const container =
+        this.shadowRoot.querySelector<CrPageSelectorElement>('#container');
+    assert(container);
+    await container.updateComplete;
     element.scrollIntoView({behavior: 'auto'});
   }
 
-
   private onAttachedTabStateUpdated_(newTabPageType: NewTabPageType) {
-    if (this.newTabPageType_ === newTabPageType) {
-      return;
-    }
+    this.attachedTabStateReceived_ = true;
+    if (this.newTabPageType_ !== newTabPageType) {
+      this.newTabPageType_ = newTabPageType;
 
-    this.newTabPageType_ = newTabPageType;
-
-    // Since some pages aren't supported in non first party mode,
-    // change the section back to the overview.
-    if (!this.isSourceTabFirstPartyNtp_() &&
-        !this.pageSupportedOnNonFirstPartyNtps()) {
-      this.page_ = CustomizeChromePage.OVERVIEW;
+      // Since some pages aren't supported in non first party mode,
+      // change the section back to the overview.
+      if (!this.isSourceTabFirstPartyNtp_() &&
+          !this.pageSupportedOnNonFirstPartyNtps()) {
+        this.page_ = CustomizeChromePage.OVERVIEW;
+      }
     }
   }
 
@@ -277,6 +308,7 @@ export class AppElement extends AppElementBase {
             loadTimeData.getString('categoriesHeader');
       case CustomizeChromePage.OVERVIEW:
       case CustomizeChromePage.TOOLBAR:
+      case CustomizeChromePage.AGENTS:
       case CustomizeChromePage.WALLPAPER_SEARCH:
         return loadTimeData.getString('title');
       default:
@@ -314,6 +346,18 @@ export class AppElement extends AppElementBase {
         await this.updateComplete;
         this.$.appearanceElement.focusOnThemeButton();
         break;
+      case CustomizeChromePage.AGENTS: {
+        this.page_ = CustomizeChromePage.OVERVIEW;
+        await this.updateComplete;
+        const agentsButton =
+            this.shadowRoot.querySelector<HTMLElement>('#agentsButton');
+        if (agentsButton) {
+          agentsButton.focus();
+        } else {
+          this.$.appearanceElement.focusOnThemeButton();
+        }
+        break;
+      }
       case CustomizeChromePage.THEMES:
       case CustomizeChromePage.WALLPAPER_SEARCH:
         this.page_ = CustomizeChromePage.CATEGORIES;
@@ -399,8 +443,17 @@ export class AppElement extends AppElementBase {
     page.focusOnBackButton();
   }
 
+  protected async onAgentsCustomizationButtonClick_() {
+    this.page_ = CustomizeChromePage.AGENTS;
+    const page = this.shadowRoot.querySelector('customize-chrome-agents');
+    assert(page);
+    await this.updateComplete;
+    page.focusOnBackButton();
+  }
+
   private pageSupportedOnNonFirstPartyNtps() {
-    return this.page_ === CustomizeChromePage.TOOLBAR;
+    return this.page_ === CustomizeChromePage.TOOLBAR ||
+        this.page_ === CustomizeChromePage.AGENTS;
   }
 }
 

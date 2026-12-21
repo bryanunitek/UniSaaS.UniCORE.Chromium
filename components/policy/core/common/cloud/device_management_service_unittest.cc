@@ -4,6 +4,7 @@
 
 #include "components/policy/core/common/cloud/device_management_service.h"
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -26,12 +27,16 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/enterprise/common/proto/upload_request_response.pb.h"
 #include "components/policy/core/common/cloud/cloud_policy_client.h"
 #include "components/policy/core/common/cloud/cloud_policy_constants.h"
 #include "components/policy/core/common/cloud/dm_auth.h"
+#include "components/policy/core/common/cloud/dmserver_job_configurations.h"
+#include "components/policy/core/common/cloud/encrypted_reporting_job_configuration.h"
+#include "components/policy/core/common/cloud/mock_cloud_policy_client.h"
 #include "components/policy/core/common/cloud/mock_device_management_service.h"
 #include "components/policy/core/common/cloud/realtime_reporting_job_configuration.h"
 #include "components/policy/core/common/features.h"
@@ -1270,6 +1275,176 @@ TEST_F(DeviceManagementServiceTest, AcceptMimeTypeFromProxy) {
   // Content-type header.
   SendResponse(net::OK, 200, std::string(), 0u, "application/x-protobuffer",
                true /* was_fetched_via_proxy */);
+}
+
+TEST_F(DeviceManagementServiceTest, RetryOnJsonMimeTypeFromProxyForDMServer) {
+  EXPECT_CALL(*this, OnJobDone(_, _, _, _)).Times(0);
+  EXPECT_CALL(*this, OnJobRetry(200, "{}"));
+  EXPECT_CALL(*this, OnShouldJobRetry(_, _)).Times(0);
+
+  std::unique_ptr<DeviceManagementService::Job> request_job(
+      StartRegistrationJob());
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "{}", 0u, "application/json",
+               /*was_fetched_via_proxy=*/true);
+
+  request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_NE(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+}
+
+TEST_F(DeviceManagementServiceTest,
+       AcceptJsonMimeTypeFromProxyForEncryptedReporting) {
+  bool completed = false;
+  DeviceManagementStatus final_status = DM_STATUS_REQUEST_FAILED;
+  auto config = std::make_unique<EncryptedReportingJobConfiguration>(
+      shared_url_loader_factory_, kServiceUrl, base::DictValue(),
+      /*dm_token=*/"", kClientID, /*network_name_cache=*/nullptr,
+      base::DoNothing(),
+      base::BindLambdaForTesting([&](DeviceManagementService::Job*,
+                                     DeviceManagementStatus status, int,
+                                     std::optional<base::DictValue>) {
+        completed = true;
+        final_status = status;
+      }));
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "{}", 0u, "application/json",
+               /*was_fetched_via_proxy=*/true);
+
+  EXPECT_TRUE(completed);
+  EXPECT_EQ(DM_STATUS_SUCCESS, final_status);
+  EXPECT_EQ(nullptr, GetPendingRequest());
+}
+
+TEST_F(DeviceManagementServiceTest,
+       AcceptJsonMimeTypeFromProxyForRealtimeReporting) {
+  MockCloudPolicyClient client(shared_url_loader_factory_, service_.get());
+  client.SetDMToken(kDMToken);
+  bool completed = false;
+  DeviceManagementStatus final_status = DM_STATUS_REQUEST_FAILED;
+  auto config = std::make_unique<RealtimeReportingJobConfiguration>(
+      &client, kServiceUrl, /*include_device_info=*/false,
+      base::BindLambdaForTesting(
+          [&](DeviceManagementService::Job*, DeviceManagementStatus status, int,
+              std::optional<base::DictValue>,
+              const ::chrome::cros::reporting::proto::UploadEventsRequest&) {
+            completed = true;
+            final_status = status;
+          }));
+  ::chrome::cros::reporting::proto::UploadEventsRequest upload_request;
+  upload_request.add_events();
+  config->AddRequest(std::move(upload_request));
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "{}", 0u, "application/json",
+               /*was_fetched_via_proxy=*/true);
+
+  EXPECT_TRUE(completed);
+  EXPECT_EQ(DM_STATUS_SUCCESS, final_status);
+  EXPECT_EQ(nullptr, GetPendingRequest());
+}
+
+TEST_F(DeviceManagementServiceTest,
+       AcceptProtobufMimeTypeFromProxyForRealtimeReporting) {
+  MockCloudPolicyClient client(shared_url_loader_factory_, service_.get());
+  client.SetDMToken(kDMToken);
+  bool completed = false;
+  DeviceManagementStatus final_status = DM_STATUS_REQUEST_FAILED;
+  auto config = std::make_unique<RealtimeReportingJobConfiguration>(
+      &client, kServiceUrl, /*include_device_info=*/false,
+      base::BindLambdaForTesting(
+          [&](DeviceManagementService::Job*, DeviceManagementStatus status, int,
+              std::optional<base::DictValue>,
+              const ::chrome::cros::reporting::proto::UploadEventsRequest&) {
+            completed = true;
+            final_status = status;
+          }));
+  ::chrome::cros::reporting::proto::UploadEventsRequest upload_request;
+  upload_request.add_events();
+  config->AddRequest(std::move(upload_request));
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "{}", 0u, "application/x-protobuf",
+               /*was_fetched_via_proxy=*/true);
+
+  EXPECT_TRUE(completed);
+  EXPECT_EQ(DM_STATUS_SUCCESS, final_status);
+  EXPECT_EQ(nullptr, GetPendingRequest());
+}
+
+TEST_F(DeviceManagementServiceTest,
+       RetryOnBadResponseFromProxyForEncryptedReporting) {
+  bool completed = false;
+  auto config = std::make_unique<EncryptedReportingJobConfiguration>(
+      shared_url_loader_factory_, kServiceUrl, base::DictValue(),
+      /*dm_token=*/"", kClientID, /*network_name_cache=*/nullptr,
+      base::DoNothing(),
+      base::BindLambdaForTesting(
+          [&](DeviceManagementService::Job*, DeviceManagementStatus, int,
+              std::optional<base::DictValue>) { completed = true; }));
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "<html>proxy error</html>", 0u, "text/html",
+               /*was_fetched_via_proxy=*/true);
+
+  EXPECT_FALSE(completed);
+  request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_NE(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+}
+
+TEST_F(DeviceManagementServiceTest,
+       RetryOnJsonMimeTypeFromProxyWhenKillSwitchDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      policy::features::kReportingAcceptExpectedMimeTypeFromProxy);
+
+  bool completed = false;
+  auto config = std::make_unique<EncryptedReportingJobConfiguration>(
+      shared_url_loader_factory_, kServiceUrl, base::DictValue(),
+      /*dm_token=*/"", kClientID, /*network_name_cache=*/nullptr,
+      base::DoNothing(),
+      base::BindLambdaForTesting(
+          [&](DeviceManagementService::Job*, DeviceManagementStatus, int,
+              std::optional<base::DictValue>) { completed = true; }));
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  auto* request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_EQ(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
+
+  SendResponse(net::OK, 200, "{}", 0u, "application/json",
+               /*was_fetched_via_proxy=*/true);
+
+  EXPECT_FALSE(completed);
+  request = GetPendingRequest();
+  ASSERT_TRUE(request);
+  EXPECT_NE(0, request->request.load_flags & net::LOAD_BYPASS_PROXY);
 }
 
 TEST_F(DeviceManagementServiceTest, RetryOnNetworkChanges) {
@@ -2560,6 +2735,491 @@ TEST_F(DeviceManagementServiceQueueTest,
   auto scoped_job = service_->CreateJob(MakeConfig(
       DeviceManagementService::JobConfiguration::TYPE_POLICY_FETCH, kClientID));
   EXPECT_TRUE(base::FieldTrialList::IsTrialActive(kTrialName));
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RetryableHttpStatusBackoffAndExhaustion) {
+  DeviceManagementService::SetRetryDelayForTesting(10000);
+
+  base::test::TestFuture<DMServerJobResult> result_future;
+  const auto job_type =
+      DeviceManagementService::JobConfiguration::TYPE_CERT_BASED_REGISTRATION;
+  last_job_type_ =
+      DeviceManagementService::JobConfiguration::GetJobTypeAsString(job_type);
+
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      job_type, service_.get(), kClientID, shared_url_loader_factory_);
+  params.callback = result_future.GetCallback();
+  params.retryable_http_status_codes = {
+      DeviceManagementService::kTooManyRequests};
+
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  config->request()
+      ->mutable_certificate_based_register_request()
+      ->mutable_signed_request()
+      ->set_data("signed-request-data");
+  const std::string expected_payload = config->request()->SerializeAsString();
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+
+  // Up to kMaxRetries (3) retries with 50% downward jitter:
+  // [5s, 10s), [10s, 20s), [20s, 40s).
+  const std::array<std::pair<base::TimeDelta, base::TimeDelta>, 3>
+      expected_delay_bounds = {
+          std::make_pair(base::Seconds(5), base::Seconds(10)),
+          std::make_pair(base::Seconds(10), base::Seconds(20)),
+          std::make_pair(base::Seconds(20), base::Seconds(40)),
+      };
+  for (const auto& [min_delay, max_delay] : expected_delay_bounds) {
+    const network::TestURLLoaderFactory::PendingRequest* pending_request =
+        GetPendingRequest();
+    ASSERT_TRUE(pending_request);
+    EXPECT_EQ(network::GetUploadData(pending_request->request),
+              expected_payload);
+
+    SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+                 std::string());
+    EXPECT_FALSE(result_future.IsReady());
+    EXPECT_FALSE(GetPendingRequest());
+
+    task_environment_.FastForwardBy(min_delay - base::Milliseconds(1));
+    EXPECT_FALSE(GetPendingRequest());
+
+    task_environment_.FastForwardBy(max_delay - min_delay +
+                                    base::Milliseconds(1));
+  }
+
+  // Final attempt after all 3 retries are exhausted.
+  const network::TestURLLoaderFactory::PendingRequest* final_request =
+      GetPendingRequest();
+  ASSERT_TRUE(final_request);
+  EXPECT_EQ(network::GetUploadData(final_request->request), expected_payload);
+
+  SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+               std::string());
+  ASSERT_TRUE(result_future.IsReady());
+  const DMServerJobResult result = result_future.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SERVICE_TOO_MANY_REQUESTS);
+  EXPECT_EQ(result.response_code, DeviceManagementService::kTooManyRequests);
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RetryableHttpStatusRecoversOnRetry) {
+  DeviceManagementService::SetRetryDelayForTesting(10000);
+
+  base::test::TestFuture<DMServerJobResult> result_future;
+  const auto job_type = DeviceManagementService::JobConfiguration::
+      TYPE_TOKEN_BASED_DEVICE_REGISTRATION;
+  last_job_type_ =
+      DeviceManagementService::JobConfiguration::GetJobTypeAsString(job_type);
+
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      job_type, service_.get(), kClientID, shared_url_loader_factory_);
+  params.auth_data = DMAuth::FromEnrollmentToken(kEnrollmentToken);
+  params.callback = result_future.GetCallback();
+  params.retryable_http_status_codes = {
+      DeviceManagementService::kTooManyRequests};
+
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  config->request()
+      ->mutable_token_based_device_register_request()
+      ->mutable_device_register_request()
+      ->set_reregister(false);
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+
+  // Two HTTP 429 responses followed by HTTP 200.
+  ASSERT_TRUE(GetPendingRequest());
+  SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+               std::string());
+  task_environment_.FastForwardBy(base::Seconds(10));
+
+  ASSERT_TRUE(GetPendingRequest());
+  SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+               std::string());
+  task_environment_.FastForwardBy(base::Seconds(20));
+
+  const network::TestURLLoaderFactory::PendingRequest* retry_request =
+      GetPendingRequest();
+  ASSERT_TRUE(retry_request);
+  em::DeviceManagementRequest parsed_request;
+  ASSERT_TRUE(parsed_request.ParseFromString(
+      network::GetUploadData(retry_request->request)));
+  EXPECT_FALSE(parsed_request.has_register_request());
+  EXPECT_FALSE(parsed_request.token_based_device_register_request()
+                   .device_register_request()
+                   .reregister());
+
+  em::DeviceManagementResponse success_response;
+  success_response.mutable_token_based_device_register_response()
+      ->mutable_device_register_response()
+      ->set_device_management_token(kDMToken);
+  std::string serialized_response;
+  ASSERT_TRUE(success_response.SerializeToString(&serialized_response));
+  SendResponse(net::OK, DeviceManagementService::kSuccess, serialized_response);
+
+  ASSERT_TRUE(result_future.IsReady());
+  const DMServerJobResult result = result_future.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SUCCESS);
+  expected_retry_count_ = 2;
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RetryableHttpStatusDoesNotRetryNonMatchingStatusCode) {
+  DeviceManagementService::SetRetryDelayForTesting(10000);
+
+  base::test::TestFuture<DMServerJobResult> result_future;
+  const auto job_type =
+      DeviceManagementService::JobConfiguration::TYPE_CERT_BASED_REGISTRATION;
+  last_job_type_ =
+      DeviceManagementService::JobConfiguration::GetJobTypeAsString(job_type);
+
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      job_type, service_.get(), kClientID, shared_url_loader_factory_);
+  params.callback = result_future.GetCallback();
+  params.retryable_http_status_codes = {
+      DeviceManagementService::kTooManyRequests};
+
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+
+  // First attempt throttled (429) -> schedules retry #1.
+  ASSERT_TRUE(GetPendingRequest());
+  SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+               std::string());
+  task_environment_.FastForwardBy(base::Seconds(10));
+
+  // Second attempt fails with HTTP 503 (not in retryable set) -> fails
+  // immediately without further retry.
+  ASSERT_TRUE(GetPendingRequest());
+  SendResponse(net::OK, DeviceManagementService::kServiceUnavailable,
+               std::string());
+  ASSERT_TRUE(result_future.IsReady());
+  EXPECT_FALSE(GetPendingRequest());
+  const DMServerJobResult result = result_future.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_TEMPORARY_UNAVAILABLE);
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RetryableHttpStatusCancelDuringBackoff) {
+  DeviceManagementService::SetRetryDelayForTesting(10000);
+
+  base::test::TestFuture<DMServerJobResult> result_future;
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      DeviceManagementService::JobConfiguration::TYPE_CERT_BASED_REGISTRATION,
+      service_.get(), kClientID, shared_url_loader_factory_);
+  params.callback = result_future.GetCallback();
+  params.retryable_http_status_codes = {
+      DeviceManagementService::kTooManyRequests};
+
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+
+  ASSERT_TRUE(GetPendingRequest());
+  SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+               std::string());
+  EXPECT_FALSE(GetPendingRequest());
+
+  // Cancel while retry timer is pending.
+  request_job.reset();
+  task_environment_.FastForwardBy(base::Seconds(60));
+  EXPECT_FALSE(GetPendingRequest());
+  EXPECT_FALSE(result_future.IsReady());
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       ConfigDrivenRetryUsesJitteredBackoffAndCapsAtMaxRetries) {
+  DeviceManagementService::SetRetryDelayForTesting(10000);
+
+  EXPECT_CALL(*this, OnShouldJobRetry(200, std::string()))
+      .Times(DeviceManagementService::kMaxRetries);
+  EXPECT_CALL(*this, OnJobRetry(200, std::string()))
+      .Times(DeviceManagementService::kMaxRetries);
+  EXPECT_CALL(*this, OnJobDone(_, DM_STATUS_SUCCESS, net::OK, std::string()))
+      .Times(1);
+
+  std::unique_ptr<DeviceManagementService::Job> request_job(
+      StartRegistrationJob(std::string(),
+                           DeviceManagementService::Job::RETRY_WITH_DELAY));
+
+  const std::array<std::pair<base::TimeDelta, base::TimeDelta>, 3>
+      expected_delay_bounds = {
+          std::make_pair(base::Seconds(5), base::Seconds(10)),
+          std::make_pair(base::Seconds(10), base::Seconds(20)),
+          std::make_pair(base::Seconds(20), base::Seconds(40)),
+      };
+  for (const auto& [min_delay, max_delay] : expected_delay_bounds) {
+    ASSERT_TRUE(GetPendingRequest());
+    SendResponse(net::OK, 200, std::string());
+    EXPECT_FALSE(GetPendingRequest());
+    task_environment_.FastForwardBy(min_delay - base::Milliseconds(1));
+    EXPECT_FALSE(GetPendingRequest());
+    task_environment_.FastForwardBy(max_delay - min_delay +
+                                    base::Milliseconds(1));
+  }
+
+  // Fourth response hits kMaxRetries and completes the job.
+  ASSERT_TRUE(GetPendingRequest());
+  expected_retry_count_ = DeviceManagementService::kMaxRetries;
+  SendResponse(net::OK, 200, std::string());
+  EXPECT_FALSE(GetPendingRequest());
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RegistrationJobOnBeforeRetryPreservesCertRequest) {
+  // Cert-based registration must not add a stray top-level register_request on
+  // connection retry.
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      DeviceManagementService::JobConfiguration::TYPE_CERT_BASED_REGISTRATION,
+      service_.get(), kClientID, shared_url_loader_factory_);
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  config->request()
+      ->mutable_certificate_based_register_request()
+      ->mutable_signed_request()
+      ->set_data("signed");
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  ASSERT_TRUE(GetPendingRequest());
+
+  SendResponse(net::ERR_NETWORK_CHANGED, 0, std::string());
+  const network::TestURLLoaderFactory::PendingRequest* retry_request =
+      GetPendingRequest();
+  ASSERT_TRUE(retry_request);
+
+  em::DeviceManagementRequest parsed_request;
+  ASSERT_TRUE(parsed_request.ParseFromString(
+      network::GetUploadData(retry_request->request)));
+  EXPECT_FALSE(parsed_request.has_register_request());
+  EXPECT_EQ(parsed_request.certificate_based_register_request()
+                .signed_request()
+                .data(),
+            "signed");
+  request_job.reset();
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RegistrationJobOnBeforeRetrySetsTokenReregister) {
+  // Token-based device registration sets reregister on its inner
+  // device_register_request on connection retry without adding a top-level
+  // register_request.
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      DeviceManagementService::JobConfiguration::
+          TYPE_TOKEN_BASED_DEVICE_REGISTRATION,
+      service_.get(), kClientID, shared_url_loader_factory_);
+  params.auth_data = DMAuth::FromEnrollmentToken(kEnrollmentToken);
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  config->request()
+      ->mutable_token_based_device_register_request()
+      ->mutable_device_register_request()
+      ->set_reregister(false);
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  ASSERT_TRUE(GetPendingRequest());
+
+  SendResponse(net::ERR_NETWORK_CHANGED, 0, std::string());
+  const network::TestURLLoaderFactory::PendingRequest* retry_request =
+      GetPendingRequest();
+  ASSERT_TRUE(retry_request);
+
+  em::DeviceManagementRequest parsed_request;
+  ASSERT_TRUE(parsed_request.ParseFromString(
+      network::GetUploadData(retry_request->request)));
+  EXPECT_FALSE(parsed_request.has_register_request());
+  EXPECT_TRUE(parsed_request.token_based_device_register_request()
+                  .device_register_request()
+                  .reregister());
+  request_job.reset();
+}
+
+TEST_F(DeviceManagementServiceTestWithTimeManipulation,
+       RegistrationJobOnBeforeRetrySetsReregisterAfterHttp200ConnectionDrop) {
+  // If HTTP 200 headers are parsed before the connection drops, the server may
+  // have processed the registration and the retry must set reregister=true.
+  auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+      DeviceManagementService::JobConfiguration::TYPE_REGISTRATION,
+      service_.get(), kClientID, shared_url_loader_factory_);
+  params.oauth_token = kOAuthToken;
+  auto config =
+      std::make_unique<RegistrationJobConfiguration>(std::move(params));
+  config->request()->mutable_register_request()->set_reregister(false);
+
+  std::unique_ptr<DeviceManagementService::Job> request_job =
+      service_->CreateJob(std::move(config));
+  ASSERT_TRUE(GetPendingRequest());
+
+  SendResponse(net::ERR_NETWORK_CHANGED, DeviceManagementService::kSuccess,
+               std::string());
+  const network::TestURLLoaderFactory::PendingRequest* retry_request =
+      GetPendingRequest();
+  ASSERT_TRUE(retry_request);
+
+  em::DeviceManagementRequest parsed_request;
+  ASSERT_TRUE(parsed_request.ParseFromString(
+      network::GetUploadData(retry_request->request)));
+  ASSERT_TRUE(parsed_request.has_register_request());
+  EXPECT_TRUE(parsed_request.register_request().reregister());
+  request_job.reset();
+}
+
+class DeviceManagementServiceConfigRetryHistogramTest
+    : public DeviceManagementServiceTest {
+ protected:
+  static constexpr auto kJobType =
+      DeviceManagementService::JobConfiguration::TYPE_CERT_BASED_REGISTRATION;
+  static constexpr char kResultHistogram[] =
+      "Enterprise.DMServerConfigRetryResult.CertBasedRegistration";
+  static constexpr char kRetryCodeHistogram[] =
+      "Enterprise.DMServerRetryResponseCode.CertBasedRegistration";
+
+  void SetUp() override {
+    DeviceManagementServiceTest::SetUp();
+    last_job_type_ =
+        DeviceManagementService::JobConfiguration::GetJobTypeAsString(kJobType);
+    auto params = DMServerJobConfiguration::CreateParams::WithoutClient(
+        kJobType, service_.get(), kClientID, shared_url_loader_factory_);
+    params.callback = result_future_.GetCallback();
+    params.retryable_http_status_codes = {
+        DeviceManagementService::kTooManyRequests};
+    job_ = service_->CreateJob(
+        std::make_unique<RegistrationJobConfiguration>(std::move(params)));
+  }
+
+  void TearDown() override {
+    job_.reset();
+    DeviceManagementServiceTest::TearDown();
+  }
+
+  void SendHttp429(int count = 1) {
+    for (int i = 0; i < count; ++i) {
+      SendResponse(net::OK, DeviceManagementService::kTooManyRequests,
+                   std::string());
+    }
+  }
+
+  void SendNetworkChanged(int count = 1) {
+    for (int i = 0; i < count; ++i) {
+      SendResponse(net::ERR_NETWORK_CHANGED, 0, std::string());
+    }
+  }
+
+  void SendRegisterSuccessResponse() {
+    em::DeviceManagementResponse response;
+    response.mutable_register_response()->set_device_management_token(kDMToken);
+    std::string body;
+    ASSERT_TRUE(response.SerializeToString(&body));
+    SendResponse(net::OK, DeviceManagementService::kSuccess, body);
+  }
+
+  base::test::TestFuture<DMServerJobResult> result_future_;
+  std::unique_ptr<DeviceManagementService::Job> job_;
+};
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest, NetworkOnlyRetries) {
+  SendNetworkChanged(2);
+  SendRegisterSuccessResponse();
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SUCCESS);
+  histogram_tester_.ExpectTotalCount(kResultHistogram, 0);
+  histogram_tester_.ExpectTotalCount(kRetryCodeHistogram, 0);
+  expected_retry_count_ = 2;
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest, SuccessAfter1Retry) {
+  SendHttp429(1);
+  SendRegisterSuccessResponse();
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SUCCESS);
+  histogram_tester_.ExpectUniqueSample(
+      kResultHistogram, DMServerConfigRetryResult::kSucceededAfter1Retry, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kRetryCodeHistogram, DeviceManagementService::kTooManyRequests, 1);
+  expected_retry_count_ = 1;
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest, SuccessAfter2Retries) {
+  SendHttp429(2);
+  SendRegisterSuccessResponse();
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SUCCESS);
+  histogram_tester_.ExpectUniqueSample(
+      kResultHistogram, DMServerConfigRetryResult::kSucceededAfter2Retries, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kRetryCodeHistogram, DeviceManagementService::kTooManyRequests, 2);
+  expected_retry_count_ = 2;
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest,
+       CombinedConnectionAndConfigRetries) {
+  SendNetworkChanged(DeviceManagementService::kMaxRetries);
+  SendHttp429(DeviceManagementService::kMaxRetries);
+  SendRegisterSuccessResponse();
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SUCCESS);
+  histogram_tester_.ExpectUniqueSample(
+      kResultHistogram, DMServerConfigRetryResult::kSucceededAfter3Retries, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kRetryCodeHistogram, DeviceManagementService::kTooManyRequests,
+      DeviceManagementService::kMaxRetries);
+  expected_retry_count_ = 2 * DeviceManagementService::kMaxRetries;
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest, FailureOnExhaustion) {
+  SendHttp429(DeviceManagementService::kMaxRetries + 1);
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_SERVICE_TOO_MANY_REQUESTS);
+  histogram_tester_.ExpectUniqueSample(kResultHistogram,
+                                       DMServerConfigRetryResult::kFailed, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kRetryCodeHistogram, DeviceManagementService::kTooManyRequests,
+      DeviceManagementService::kMaxRetries);
+  histogram_tester_.ExpectUniqueSample(
+      "Enterprise.DMServerResponseCode.CertBasedRegistration",
+      DeviceManagementService::kTooManyRequests, 1);
+  VerifyMetrics(result.dm_status, result.net_error);
+}
+
+TEST_F(DeviceManagementServiceConfigRetryHistogramTest,
+       FailureOnSubsequentNetworkError) {
+  SendHttp429(1);
+  SendResponse(net::ERR_CONNECTION_REFUSED, 0, std::string());
+
+  ASSERT_TRUE(result_future_.IsReady());
+  const DMServerJobResult result = result_future_.Take();
+  EXPECT_EQ(result.dm_status, DM_STATUS_REQUEST_FAILED);
+  histogram_tester_.ExpectUniqueSample(kResultHistogram,
+                                       DMServerConfigRetryResult::kFailed, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kRetryCodeHistogram, DeviceManagementService::kTooManyRequests, 1);
+  VerifyMetrics(result.dm_status, result.net_error);
 }
 
 }  // namespace policy

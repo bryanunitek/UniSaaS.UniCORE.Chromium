@@ -18,11 +18,6 @@
 
 namespace ui {
 
-bool SkipPostTaskForCallbacks() {
-  return base::FeatureList::IsEnabled(
-      display::features::kSkipPostTaskForCallbacks);
-}
-
 ////////////////////////////////////////////////////////////////////////////////
 // DisplayLinkMac
 
@@ -52,6 +47,14 @@ bool DisplayLinkMac::SupportsCADisplayLinkInGPU() {
       display::features::kCADisplayLinkInGpuMinMacOSMajorVersion.Get();
 
   return base::mac::MacOSMajorVersion() >= min_version;
+}
+
+base::TimeTicks DisplayLinkMac::ComputeDisplayTime(
+    base::TimeTicks latch_time,
+    base::TimeTicks current_display_time,
+    base::TimeTicks next_display_time,
+    base::TimeDelta frame_interval) const {
+  return latch_time;
 }
 
 // static

@@ -248,6 +248,7 @@
 <translation id="1689333818294560261">ชื่อเล่น</translation>
 <translation id="169048873465870056">นําแท็บออกและลบกลุ่มใช่ไหม</translation>
 <translation id="1692115862433274081">ใช้บัญชีอื่น</translation>
+<translation id="1692775886887472370">ตรวจสอบแผนการท่องเว็บอัตโนมัติ</translation>
 <translation id="1698090540708020240">นำเข้ารหัสผ่าน…</translation>
 <translation id="1700629756560807968">เลือก <ph name="NUMBER_OF_SELECTED_BOOKMARKS" /> รายการ</translation>
 <translation id="1702583479431863204">เลิกปักหมุดเว็บไซต์แล้ว</translation>
@@ -382,7 +383,6 @@
 <translation id="2096716221239095980">ลบข้อมูลทั้งหมด</translation>
 <translation id="2097502812000646256">สิทธิ์ของ <ph name="SITE_DOMAIN" /> จะรีเซ็ตเป็นปิดเมื่อคุณออกจากเว็บไซต์นี้</translation>
 <translation id="2102396546234652240">ไม่อนุญาตให้เว็บไซต์ใช้ไมโครโฟนของคุณ</translation>
-<translation id="2104436223719117661">การค้นหาที่มาแรง</translation>
 <translation id="21133533946938348">ปักหมุดแท็บ</translation>
 <translation id="2113761902638026426">อนุญาตให้ Gemini ไปที่ <ph name="SITE_DOMAIN" /> ไหม</translation>
 <translation id="2117650889962717098">รักษาความเป็นส่วนตัวในการท่องเว็บโดยเปลี่ยนไปใช้โหมดไม่ระบุตัวตน</translation>
@@ -392,13 +392,13 @@
 <translation id="2122754583996902531">เบราว์เซอร์ของคุณมีการจัดการ <ph name="BEGIN_LINK" />ดูข้อมูลเพิ่มเติม<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">ค้นหาข้อความที่คุณคัดลอก</translation>
 <translation id="2140913838150159519">ปักหมุดแท็บ</translation>
-<translation id="2147127444698817042">ใช้ได้ใน iPhone เท่านั้น</translation>
 <translation id="2148799636999124959">ลงชื่อเข้าใช้เว็บไซต์และแอปได้อย่างรวดเร็วด้วยรหัสผ่านที่บันทึกไว้</translation>
 <translation id="2149968176347646218">การเชื่อมต่อไม่ปลอดภัย</translation>
 <translation id="2149973817440762519">แก้ไขบุ๊กมาร์ก</translation>
 <translation id="2155663190508912427">ลบในอีก 1 เดือน</translation>
 <translation id="2161446265348023004">เปลี่ยนเพื่อเปิดหน้าต่าง</translation>
 <translation id="2164946989711475905">ลงชื่อเข้าใช้…</translation>
+<translation id="2169879829959363619">Gemini จะเลือกเว็บไซต์ที่จะใช้เพื่อทำงานให้เสร็จ และอาจแชร์ข้อมูลส่วนบุคคลของคุณ คุณเป็นผู้รับผิดชอบต่อการดำเนินการของ Gemini ระหว่างการทำงาน</translation>
 <translation id="2175927920773552910">คิวอาร์โค้ด</translation>
 <translation id="2180338296831857171">ลบที่อยู่</translation>
 <translation id="218350106843433823">ป้อนรหัสผ่านและพาสคีย์อัตโนมัติ</translation>
@@ -466,7 +466,6 @@
 <translation id="2362083820973145409">ลงชื่อเข้าใช้ด้วย <ph name="USER_NAME" /> <ph name="USER_EMAIL" /> เปิดการตั้งค่า</translation>
 <translation id="2367025302166767427">เกิดปัญหาในการกรอกข้อมูล</translation>
 <translation id="2371084566192454134">แท็บและกลุ่มแท็บ</translation>
-<translation id="2371303771137626249">ใหม่</translation>
 <translation id="2375947780110007467">Google จะใช้เนื้อหาและ URL ของแท็บที่แชร์ ระบบจะแชร์แท็บปัจจุบันในแชทใหม่ คุณเปลี่ยนแปลงการตั้งค่านี้ได้ทุกเมื่อ</translation>
 <translation id="2381405137052800939">พื้นฐาน</translation>
 <translation id="2384692388811649784">ซ่อนแท็บที่ไม่ระบุตัวตน</translation>
@@ -481,10 +480,12 @@
 <translation id="2424805048070062787">ดำเนินการต่อโดยใช้แท็บนี้</translation>
 <translation id="2426805022920575512">เลือกบัญชีอื่น</translation>
 <translation id="2428543302546523788">แสดงลิงก์เมื่อโหมดการอ่านเปิดอยู่</translation>
+<translation id="2429624843405543691"><ph name="TAB_TITLE" />, Gemini กำลังทำงานในแท็บนี้</translation>
 <translation id="243275146591958220">ยกเลิกการดาวน์โหลด</translation>
 <translation id="2434405374328098816">คุณบันทึกรหัสผ่านสำหรับ "<ph name="USERNAME" />" ที่ <ph name="WEBSITE" /> ไว้แล้ว</translation>
 <translation id="2434918313224755415">คุณสามารถเลื่อนไปทางซ้ายเพื่อท่องเว็บในโหมดไม่ระบุตัวตน</translation>
 <translation id="2435457462613246316">แสดงรหัสผ่าน</translation>
+<translation id="245307875355990880">กลับมาทำงานอีกครั้ง</translation>
 <translation id="2458827363789845126">{count,plural, =1{รายการประวัติการเข้าชม {count} รายการ}other{รายการประวัติการเข้าชม {count} รายการ}}</translation>
 <translation id="2461070143328828326">การตั้งค่ารหัสผ่าน</translation>
 <translation id="2462736546165239215">คุณดูประวัติการท่องเว็บทั้งหมดได้ที่นี่</translation>
@@ -738,6 +739,7 @@
 <translation id="3254806613790954367">แท็บที่เปิดล่าสุดในอุปกรณ์ทั้งหมดของคุณ</translation>
 <translation id="325717987950204592">แตะ "ความเป็นส่วนตัวและความปลอดภัย"</translation>
 <translation id="3259451381796379533">บัญชีนี้จะใช้กับ Gemini ไม่ได้ ลงชื่อเข้าใช้ด้วยบัญชี Google บัญชีอื่น</translation>
+<translation id="3265340268770723962">อนุมัติแผน</translation>
 <translation id="3265736395246760288">ลงชื่อเข้าใช้ได้เร็วขึ้นจากอุปกรณ์ที่ซิงค์ไว้</translation>
 <translation id="3268166994745151153">การดำเนินการนี้จะทำให้คุณสูญเสียความคืบหน้าปัจจุบัน</translation>
 <translation id="3272527697863656322">ยกเลิก</translation>
@@ -771,7 +773,6 @@
 <translation id="3380352560400387991">เว็บไซต์นี้พยายามเปิดแอปพลิเคชัน การดำเนินการนี้จะนำคุณออกจากโหมดไม่ระบุตัวตน</translation>
 <translation id="3391765987934722383">ไม่พลาดเมื่อราคาต่ำลง</translation>
 <translation id="3404232721752787413">บันทึกใน Google Photos</translation>
-<translation id="3406506285180498376">แชร์หน้าเว็บ…</translation>
 <translation id="340669334496430859">แก้ไขล่าสุด</translation>
 <translation id="3407832712016477396">Gemini สามารถใช้เครื่องมือจัดการรหัสผ่านบน Google เพื่อลงชื่อเข้าใช้ให้คุณได้</translation>
 <translation id="3409785640040772790">Maps</translation>
@@ -826,6 +827,7 @@
 <translation id="3565012355885596568">โหลดรูปภาพไม่ได้</translation>
 <translation id="3565930036634619844">แท็บ <ph name="TAB_INDEX" /> จาก <ph name="NUMBER_OF_TABS" /></translation>
 <translation id="3567168891086460374">บันทึกด้วยวิธีอื่น</translation>
+<translation id="3570112771874223231">ระบบจะแชร์เนื้อหาและ URL ของหน้าเว็บที่ Gemini ใช้ระหว่างทำงานกับ Google และอาจมีการตรวจสอบเพื่อความปลอดภัย</translation>
 <translation id="3572607909481582402">ในบัญชี Google</translation>
 <translation id="3575234738189584619">ค้นหาด้วย Lens</translation>
 <translation id="3575426792457739946">รายการนี้มีโปรไฟล์ที่โหลดทั้งหมด</translation>
@@ -998,6 +1000,7 @@
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />, <ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google Photos</translation>
 <translation id="4152011295694446843">คุณจะเห็นบุ๊กมาร์กที่นี่</translation>
+<translation id="4154323711269699738">หยุดงานชั่วคราวแล้ว</translation>
 <translation id="4154753961803534698">ค้นหาด้วยกล้อง</translation>
 <translation id="4158491215857439601">เครื่องมือจัดการรหัสผ่าน</translation>
 <translation id="4159430626587776301">อ่านรีวิวสินค้าที่คุณเพิ่งเรียกดู</translation>
@@ -1009,6 +1012,7 @@
 <translation id="417138788035229076">จัดการกลุ่ม</translation>
 <translation id="4172051516777682613">แสดงทุกครั้ง</translation>
 <translation id="417273154673973994">{count,plural, =1{ปิดและบันทึกกลุ่มแท็บแล้ว 1 กลุ่ม}other{ปิดและบันทึกกลุ่มแท็บแล้ว {count} กลุ่ม}}</translation>
+<translation id="4173129130568053653">Gemini สามารถช่วยคุณจองการนัดหมาย สร้างรถเข็นช็อปปิ้ง หรือทำงานอื่นๆ ที่คุณมอบหมาย</translation>
 <translation id="4180726336228139707">เฉพาะในอุปกรณ์นี้</translation>
 <translation id="4181841719683918333">ภาษา</translation>
 <translation id="4182186201916145900">หากปิดแท็บนี้ งานของคุณจะสิ้นสุดลง หากต้องการเก็บงานนี้ไว้ขณะเข้าชมเว็บไซต์อื่นๆ ให้เปิดแท็บใหม่</translation>
@@ -1055,7 +1059,6 @@
 <translation id="4302061870579014542">กำหนดตำแหน่ง</translation>
 <translation id="4304713468139749426">เครื่องมือจัดการรหัสผ่าน</translation>
 <translation id="4309403553630140242">แตะสองครั้งเพื่อดูข้อมูลเพิ่มเติม</translation>
-<translation id="4310738531374808763">ปรับแต่งหน้าแรกของคุณ</translation>
 <translation id="4320848494125124980">ล่าสุด</translation>
 <translation id="4322394346347055525">ปิดแท็บอื่นๆ</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -1068,6 +1071,7 @@
 <translation id="4338258232580025606">ลงชื่อเข้าใช้ไม่ได้</translation>
 <translation id="4338650699862464074">ส่ง URL ของหน้าที่คุณเข้าชมไปยัง Google</translation>
 <translation id="4342946437867096381">คุณบันทึกรหัสผ่านสำหรับเว็บไซต์นี้ในบัญชี Google แล้ว Google จะเลือกรหัสผ่านล่าสุดให้คุณได้</translation>
+<translation id="4352287748243729941">ใช้รหัสผ่าน <ph name="PROVIDER" /> ของคุณหรือไม่</translation>
 <translation id="4355702523442402731">การท่องเว็บข้ามแอปที่ราบรื่น</translation>
 <translation id="4365121137632832185">กลุ่มแท็บ ขยายอยู่</translation>
 <translation id="4365685757967464989">อนุญาตให้ Gemini ใช้กล้องเพื่อถ่ายรูป</translation>
@@ -1121,9 +1125,7 @@
 <translation id="452750746583162491">ตรวจสอบข้อมูลที่ซิงค์</translation>
 <translation id="4532845899244822526">เลือกโฟลเดอร์</translation>
 <translation id="454217142158335225">คุณเปิดรายการที่ปิดไปแล้วอีกครั้งได้จากส่วนแท็บหรือกลุ่มแท็บล่าสุด ระบบจะไม่ปิดแท็บที่ปักหมุดไว้</translation>
-<translation id="4547181496285029457">กลับไปที่แท็บล่าสุด</translation>
 <translation id="4552042254369397518">กำลังคัดลอก…</translation>
-<translation id="4552089082226364758">Flash</translation>
 <translation id="4553044860350038560">พาสคีย์เพิ่มเติม</translation>
 <translation id="4564893319561643483">ซ่อน "<ph name="TITLE" />"</translation>
 <translation id="456502772933839252">กำลังแชร์ <ph name="PAGE_TITLE" /></translation>
@@ -1134,6 +1136,7 @@
 <translation id="4580716718466706433">ไปที่ "เครื่องมือจัดการรหัสผ่าน"</translation>
 <translation id="4585751637295612750">เปิดแท็บใหม่เพื่อเพิ่มลงในคำถาม</translation>
 <translation id="4587589328781138893">เว็บไซต์</translation>
+<translation id="4589197033939192905">ดูเหมือน <ph name="PASSWORD_DOMAIN" /> และ <ph name="DOMAIN" /> จะเกี่ยวข้องกัน ตรวจสอบว่าคุณเชื่อถือ <ph name="DOMAIN" /> ได้ก่อนจะใช้รหัสผ่านของคุณ</translation>
 <translation id="4592672037257622855">{count,plural, =1{เพิ่มหน้าลงในเรื่องรออ่านแล้ว}other{เพิ่ม {count} หน้าลงในเรื่องรออ่านแล้ว}}</translation>
 <translation id="459644946100970322">เปิดการแจ้งเตือนราคาไหม</translation>
 <translation id="4597892826846980979">รับการแจ้งเตือนเกี่ยวกับแท็บ</translation>
@@ -1222,7 +1225,6 @@
 <translation id="483689884442613745">บันทึก…</translation>
 <translation id="4840495572919996524">บุ๊กมาร์ก ประวัติการเข้าชม รหัสผ่าน และอื่นๆ จะไม่ซิงค์กับบัญชี Google อีกต่อไป</translation>
 <translation id="484280513275854557">คุณออกจากระบบแล้ว ลบข้อมูลการท่องเว็บแล้ว</translation>
-<translation id="484462545196658690">อัตโนมัติ</translation>
 <translation id="4850669014075537160">การเลื่อน</translation>
 <translation id="4850886885716139402">ดู</translation>
 <translation id="4854068532375923088">อนุญาตให้ "Gemini" ใช้กล้อง</translation>
@@ -1400,6 +1402,7 @@
 <translation id="5355191726083956201">การปกป้องที่ปรับปรุงแล้วเปิดอยู่</translation>
 <translation id="5359436665022446585">เปิดลิงก์ได้ดียิ่งขึ้น</translation>
 <translation id="536067926684072644">แสดงบุ๊กมาร์ก</translation>
+<translation id="5363863932842622610">รวมเว็บไซต์ที่อาจมีข้อมูลที่ละเอียดอ่อน</translation>
 <translation id="5364647308446127983">{count,plural, =1{นำเข้าพาสคีย์ {count} รายการไม่ได้}other{นำเข้าพาสคีย์ {count} รายการไม่ได้}}</translation>
 <translation id="5371112366564891538">เพิ่มขนาดข้อความ</translation>
 <translation id="5376135254804080693">ยกเลิกการเลือกทั้งหมด</translation>
@@ -1437,7 +1440,6 @@
 <translation id="5501346139932663133">แอป Google</translation>
 <translation id="5506763544823940561">บันทึกรูปภาพใน…</translation>
 <translation id="5511959326926949696">การปกป้องทางเลือกระดับสูงสุดสำหรับเบราว์เซอร์ของคุณ ควรใช้เฉพาะเมื่อคุณคาดว่าอาจถูกโจมตีโดยภัยคุกคามทางไซเบอร์ที่มีความซับซ้อนสูง</translation>
-<translation id="5513681519188741830"><ph name="TIME" /> ชม. ที่ผ่านมา</translation>
 <translation id="5520668942302483373">ออกจากกลุ่ม</translation>
 <translation id="5524590039848017563">ปุ่มแถบเครื่องมือหลักที่ยุบอยู่</translation>
 <translation id="553151287733286479">{COUNT,plural, =1{มีรหัสผ่านที่ไม่รัดกุม {COUNT} รายการ}other{มีรหัสผ่านที่ไม่รัดกุม {COUNT} รายการ}}</translation>
@@ -1498,6 +1500,7 @@
 <translation id="5669528293118408608">www</translation>
 <translation id="5676124785522323481">จัดการแอปที่เชื่อมต่อ</translation>
 <translation id="567881659373499783">รุ่น <ph name="PRODUCT_VERSION" /></translation>
+<translation id="5681317534997853121">ใช้ Gemini อย่างรอบคอบและ<ph name="BEGIN_LINK" />ปลอดภัย<ph name="END_LINK" /> คุณเป็นผู้รับผิดชอบต่อการดำเนินการของ Gemini ระหว่างการทำงาน รวมถึงข้อผิดพลาดและ<ph name="BEGIN_LINK" />ผลลัพธ์ที่ไม่คาดคิด<ph name="END_LINK" /> เช่น การซื้อต่างๆ</translation>
 <translation id="5683499062697987550">โปรดยืนยันว่าเป็นคุณเพื่อใช้และบันทึกรหัสผ่านในบัญชี Google</translation>
 <translation id="5684761169742812828">รหัสผ่านนี้ถูกเปิดเผยจากการละเมิดข้อมูลบนอินเทอร์เน็ต หากคุณยังไม่มีเวลาเปลี่ยนรหัสในตอนนี้ Google ขอแนะนำให้เก็บคำเตือนนี้ไว้เพื่อช่วยเตือนคุณในภายหลัง</translation>
 <translation id="5691020463738411542">ซิงค์ค่ากำหนด Google Safe Browsing ในอุปกรณ์ต่างๆ</translation>
@@ -1553,6 +1556,7 @@
 <translation id="5857770089550859117">ต้องระบุพาสเฟรสเพื่อเริ่มการซิงค์</translation>
 <translation id="5859715514067755465">ไปข้างหน้า</translation>
 <translation id="5860491529813859533">เปิด</translation>
+<translation id="5866363217037791319">สิ้นสุดงาน</translation>
 <translation id="5868644772996939262">ป้อนรหัสผ่านและพาสคีย์อัตโนมัติ</translation>
 <translation id="5887400589839399685">บันทึกการ์ดแล้ว</translation>
 <translation id="5888889603768021126">ลงชื่อเข้าใช้ด้วย</translation>
@@ -1579,7 +1583,6 @@
 <translation id="595662449352471176">เริ่มงาน</translation>
 <translation id="595769230373966252">ค้นหาด้วย <ph name="SEARCH_PROVIDER" /></translation>
 <translation id="5963694076845073027">เปิดลิงก์ที่นี่ในครั้งถัดไป</translation>
-<translation id="5963939892571022323">สร้างลิงก์ไปยังไฮไลต์ไม่ได้</translation>
 <translation id="5968400720580217226">โหมด AI</translation>
 <translation id="5971459446352190251">ค้นหาคิวอาร์โค้ด</translation>
 <translation id="5971872012779224351">{count,plural, =1{ลบบุ๊กมาร์ก 1 รายการแล้ว}other{ลบบุ๊กมาร์ก {count} รายการแล้ว}}</translation>
@@ -1717,15 +1720,16 @@
 <translation id="6351147166808964033">เข้าสู่ตัวสลับแท็บ</translation>
 <translation id="63519665078626091">หากต้องการใช้เครื่องมือตรวจสอบเว็บ ให้เชื่อมต่อ Safari ในคอมพิวเตอร์โดยใช้สายและเข้าถึง iPad จากเมนู "พัฒนา" คุณเปิดใช้เมนู "พัฒนา" ในส่วนขั้นสูงของการตั้งค่า Safari บนคอมพิวเตอร์ได้</translation>
 <translation id="6354695695659930684">กำลังกรอกรหัสผ่าน</translation>
+<translation id="6355632359041940003">เข้าควบคุมงาน</translation>
 <translation id="6355820183143562453">ซ่อนการ์ด "การติดตามราคา"</translation>
 <translation id="6355820205320395730">รหัสผ่านที่ไม่รัดกุมนั้นคาดเดาได้ง่าย โปรดตรวจสอบว่าคุณสร้างรหัสผ่านที่รัดกุม <ph name="BEGIN_LINK" />ดูเคล็ดลับความปลอดภัยเพิ่มเติม<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">ลงชื่อเข้าใช้เพื่อรับข้อมูลทั้งหมด เช่น รหัสผ่าน บุ๊กมาร์ก และอื่นๆ</translation>
 <translation id="6364268785720100355">ลงชื่อเข้าใช้เพื่อรับรหัสผ่านและอื่นๆ ในอุปกรณ์ทุกเครื่อง</translation>
+<translation id="6367853307713830174">Gemini จะแสดงขั้นตอนและพยายามยืนยันก่อนดำเนินการขั้นตอนที่ละเอียดอ่อน ซึ่งคุณสามารถหยุดหรือควบคุมได้ทุกเมื่อ</translation>
 <translation id="6368038301482806847">เลือกเครื่องมือค้นหาจากรายการ</translation>
 <translation id="6368102751067608420">หากต้องการลบข้อมูลในเครื่องมือจัดการรหัสผ่านทั้งหมด</translation>
 <translation id="6372558618707314581">ไปที่หน้าใดก็ได้ที่คุณต้องการ</translation>
 <translation id="6374469231428023295">ลองอีกครั้ง</translation>
-<translation id="6374514103145916800">ถาม</translation>
 <translation id="6381241974485088375">ปรับแต่งหน้าแท็บใหม่ได้ทุกเมื่อจากที่นี่</translation>
 <translation id="6383719166112032471">เปิดตำแหน่ง…</translation>
 <translation id="6387994324662817823">รหัสผ่านจะบันทึกอยู่ในเครื่องมือจัดการรหัสผ่านบน Google ในอุปกรณ์นี้เท่านั้น</translation>
@@ -1880,6 +1884,7 @@
 <translation id="6815692190508268848">ใช้ค่ากำหนดลักษณะที่ปรากฏแล้ว</translation>
 <translation id="681631578600400068">บันทึกใบขับขี่</translation>
 <translation id="6825078212112407882">{count,plural, =1{บันทึกบุ๊กมาร์กไว้ในบัญชี Google {email} ของคุณแล้ว}other{บันทึกบุ๊กมาร์ก {count} รายการไว้ในบัญชี Google {email} ของคุณแล้ว}}</translation>
+<translation id="6825385364789506352">Gemini ทำงานของคุณให้เสร็จไม่ได้ในขณะนี้ โปรดลองอีกครั้งในภายหลัง</translation>
 <translation id="6830728435402077660">ไม่ปลอดภัย</translation>
 <translation id="6831043979455480757">แปลภาษา</translation>
 <translation id="6842136130964845393">โปรดยืนยันว่าเป็นคุณเพื่อให้เข้าถึงรหัสผ่านที่บันทึกไว้ได้ทุกเมื่อ</translation>
@@ -1925,7 +1930,6 @@
 <translation id="693761253105515415">ตั้งรหัสผ่าน</translation>
 <translation id="6938212956536472404">แชร์แท็บนี้ไม่ได้</translation>
 <translation id="6945221475159498467">เลือก</translation>
-<translation id="6946722113367118030">ใช้ความคิด</translation>
 <translation id="6950522403736391608">ซ่อนอยู่</translation>
 <translation id="6957084631403333422">ลองใช้หน้าแท็บใหม่แบบโฟกัส</translation>
 <translation id="695965663642079255">บันทึกและจัดการข้อมูลการชำระเงินเพื่อชำระเงินได้เร็วขึ้น</translation>
@@ -2034,7 +2038,6 @@
 <translation id="7336264872878993241">ดาวน์โหลดแล้ว <ph name="PERCENT" /> เปอร์เซ็นต์</translation>
 <translation id="7345061034321640811">ไม่อนุญาตให้นำเข้า</translation>
 <translation id="7346922058131593019">อยากทำอะไรดี คุณ <ph name="USER_FIRST_NAME" /></translation>
-<translation id="7347998088283246662">นำเข้ารหัสผ่าน ประวัติการเข้าชม บุ๊กมาร์ก และอื่นๆ</translation>
 <translation id="7352651011704765696">มีข้อผิดพลาดเกิดขึ้น</translation>
 <translation id="736564850024123010">สลับตำแหน่งแถบที่อยู่เพื่อประสบการณ์ใช้งานที่เหมาะกับคุณ</translation>
 <translation id="7366909168761621528">ข้อมูลการท่องเว็บ</translation>
@@ -2096,7 +2099,6 @@
 <translation id="7506817096924591340"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
 <translation id="7508728395076009983">หากต้องการล็อกแท็บที่ไม่ระบุตัวตน ให้ตั้งค่า Touch ID, Face ID หรือรหัสผ่าน</translation>
 <translation id="750886945254958667">เก็บกลุ่มนี้ไว้เพื่อเพิ่มแท็บในภายหลัง หรือออกจากกลุ่มหากคุณไม่ต้องการเข้าถึงกลุ่มแล้ว</translation>
-<translation id="7511099437872594216">แท็บ</translation>
 <translation id="7511727374778217603">{COUNT,plural, =1{เพิ่มแท็บได้สูงสุด 1 แท็บ}other{เพิ่มแท็บได้สูงสุด {COUNT} แท็บ}}</translation>
 <translation id="7512909159512473473">ป้อนพาสเฟรส…</translation>
 <translation id="7514365320538308">ดาวน์โหลด</translation>
@@ -2205,6 +2207,7 @@
 <translation id="7846161022626028328">เกิดข้อผิดพลาด โปรดลองอีกครั้ง</translation>
 <translation id="784623644169604270">ไม่มีกิจกรรมล่าสุด</translation>
 <translation id="7846296061357476882">บริการของ Google</translation>
+<translation id="7848926355794727168">การท่องเว็บอัตโนมัติ</translation>
 <translation id="784934925303690534">ช่วงเวลา</translation>
 <translation id="7851858861565204677">อุปกรณ์อื่นๆ</translation>
 <translation id="7853202427316060426">กิจกรรม</translation>
@@ -2240,7 +2243,6 @@
 <translation id="7938254975914653459">FaceTime</translation>
 <translation id="7939856641500914040">ลบข้อมูลการท่องเว็บ…</translation>
 <translation id="7941578031639087549">{count,plural, =1{เพิ่มหน้าลงในเรื่องรออ่านในบัญชี {email} ของคุณแล้ว}other{เพิ่ม {count} หน้าลงในเรื่องรออ่านในบัญชี {email} ของคุณแล้ว}}</translation>
-<translation id="7948579849190819732">แท็บปัจจุบัน</translation>
 <translation id="7952353944614086413">แท็บและกลุ่มที่เปิดอยู่</translation>
 <translation id="7952670906562503188">คุณกำลังจะลบพาสคีย์ {passkey_count} รายการ รวมถึงรายการเว็บไซต์และแอปที่คุณเลือกที่จะไม่บันทึกข้อมูลการลงชื่อเข้าใช้ ระบบจะไม่ลบบัญชีใดๆ ที่คุณสร้างไว้สำหรับเว็บไซต์และแอป</translation>
 <translation id="7958575506592576831">ข้อมูลเกี่ยวกับการรักษาความปลอดภัยของหน้าเว็บ</translation>
@@ -2326,6 +2328,7 @@
 <translation id="8189615296021678665">แตะ "บันทึก" เพื่อเข้าถึงรหัสผ่านนี้ได้อย่างง่ายดายเมื่อลงชื่อเข้าใช้ครั้งถัดไป</translation>
 <translation id="8195191503358432289">เพิ่มรหัสผ่าน</translation>
 <translation id="8195936400946057039">การป้องกันภัยคุกคามทางออนไลน์</translation>
+<translation id="8200772114523450471">ทำต่อ</translation>
 <translation id="8205564605687841303">ยกเลิก</translation>
 <translation id="8206354486702514201">ผู้ดูแลระบบของคุณกำหนดให้ใช้การตั้งค่านี้</translation>
 <translation id="8209050860603202033">เปิดรูปภาพ</translation>
@@ -2419,7 +2422,6 @@
 <translation id="8487700953926739672">ใช้งานแบบออฟไลน์ได้</translation>
 <translation id="8488065047914929586">นับตั้งแต่ทำขั้นตอน "บันทึกรหัสผ่าน" เสร็จสิ้น</translation>
 <translation id="8488923644885757471">หน้าต่างใหม่</translation>
-<translation id="8490629238792920282">สร้างลิงก์ไม่ได้</translation>
 <translation id="8501469528283376592">ลบการดาวน์โหลดอัตโนมัติ</translation>
 <translation id="8503813439785031346">ชื่อผู้ใช้</translation>
 <translation id="8505361906966222822">บันทึกใน…</translation>
@@ -2476,7 +2478,6 @@
 <translation id="8639963783467694461">การตั้งค่าป้อนอัตโนมัติ</translation>
 <translation id="8642417828095157370">ระบบได้แชร์แท็บเพื่อให้ได้คำตอบที่เกี่ยวข้องมากขึ้น</translation>
 <translation id="8643403533759285912">ลบกลุ่ม</translation>
-<translation id="8646357898207744479">Lens</translation>
 <translation id="8654802032646794042">ยกเลิก</translation>
 <translation id="8655861111558401309">เลือก "ลบข้อมูลการท่องเว็บ"</translation>
 <translation id="8659875081143553823">รอสักครู่</translation>
@@ -2516,8 +2517,6 @@
 <translation id="8739546376441802490">มีเว็บไซต์ที่ปักหมุดอยู่แล้ว</translation>
 <translation id="8741627442233023406">{count,plural, =1{ดูแท็บ…}other{ดูแท็บทั้งหมด…}}</translation>
 <translation id="8741995161408053644">บัญชี Google ของคุณอาจมีประวัติการท่องเว็บในรูปแบบอื่นๆ ที่ <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /></translation>
-<translation id="874599634440689554">สร้างลิงก์</translation>
-<translation id="8746155870861185046">แชร์ไฮไลต์</translation>
 <translation id="8748678031495824833">เปิดเครื่องมือ AI ในหน้าเว็บ</translation>
 <translation id="8750037785291841318">คุณจะเห็นแท็บที่เปิดไว้ที่นี่</translation>
 <translation id="8751126814549746156">ระบบจะลบประวัติของคุณโดยอัตโนมัติหลังจากผ่านไป 18 เดือน คุณเปลี่ยนระยะเวลานี้ได้ในการตั้งค่า แชทที่ผู้ให้บริการตรวจสอบจะแยกออกจากบัญชีของคุณและเก็บไว้นานสูงสุด 3 ปี คุณ<ph name="BEGIN_LINK" />ปิด<ph name="END_LINK" />การตั้งค่าประวัติได้ทุกเมื่อ</translation>
@@ -2569,6 +2568,7 @@
 <translation id="8900845556227858314">แอปเบราว์เซอร์</translation>
 <translation id="8903042868629070803">หากคุณมีอายุตั้งแต่ 18 ปีขึ้นไป Google จะใช้ประวัติของคุณเพื่อ<ph name="BEGIN_LINK" />ฝึกโมเดล Generative AI<ph name="END_LINK" /> ด้วย คุณสามารถ<ph name="BEGIN_LINK" />ปิดการตั้งค่านี้<ph name="END_LINK" />สำหรับแชทในอนาคตได้ทุกเมื่อ</translation>
 <translation id="890565330728586731">กลับ</translation>
+<translation id="8907218563710492903">เสมอ</translation>
 <translation id="8907722425137681851">ค้นหาในหน้าเว็บ…</translation>
 <translation id="8909135823018751308">แชร์…</translation>
 <translation id="8909459547399237818">เลือกเครื่องมือจัดการรหัสผ่าน แล้วแตะ "เพิ่มวิดเจ็ต"</translation>
@@ -2578,7 +2578,6 @@
 <translation id="892185197271200809">ทุกคนจะเสียสิทธิ์เข้าถึงกลุ่มแท็บ "<ph name="GROUP_NAME" />" ทันที และระบบจะลบกลุ่มนี้ออกจากอุปกรณ์ทุกเครื่อง</translation>
 <translation id="8923178205567790913">รหัสผ่าน</translation>
 <translation id="8926498511977337209">ท่องเว็บในโหมดไม่ระบุตัวตน</translation>
-<translation id="892776311701544612">ดูข้อมูลเพิ่มเติม…</translation>
 <translation id="8928133177108699615">เดสก์ท็อป</translation>
 <translation id="8928426232677696166">เลือก <ph name="EMAIL" /> ปัจจุบันที่จัดการโดยองค์กรของคุณ เลือกบัญชี</translation>
 <translation id="894191600409472540">สร้างรหัสผ่านที่รัดกุม</translation>
@@ -2634,7 +2633,6 @@
 <translation id="9099821309562615674">โปรดตรวจสอบว่าข้อความที่คุณกำลังแปลนั้นมองเห็นได้ชัดเจนและอยู่ในเฟรม</translation>
 <translation id="9100610230175265781">ต้องระบุพาสเฟรส</translation>
 <translation id="91023216973987714">วิธีการชำระเงิน</translation>
-<translation id="9106655997975673326">จาก "<ph name="SOURCE_DEVICE" />"</translation>
 <translation id="9107664647686727385">ตรวจหารหัสผ่านที่ถูกละเมิด</translation>
 <translation id="9115035712231910133">รูปภาพที่แนบ {title}</translation>
 <translation id="9119764377203471454">เพิ่มไฟล์แนบไม่ได้</translation>
@@ -2649,7 +2647,6 @@
 <translation id="914781932147356857">ทำเครื่องหมายทั้งหมด…</translation>
 <translation id="9148126808321036104">ลงชื่อเข้าใช้อีกครั้ง</translation>
 <translation id="9149866541089851383">แก้ไข...</translation>
-<translation id="9152637745605628097">เลือกจากธีม สี หรืออัปโหลดรูปภาพ</translation>
 <translation id="9153159728062222866">ข้ามการคัดลอกและวาง</translation>
 <translation id="9162412286847966593">ระบบจะไม่ใช้ข้อมูลและไฟล์บันทึกขององค์กรคุณในการปรับปรุงโมเดล Generative AI <ph name="BEGIN_LINK" />ความเป็นส่วนตัวของคุณกับ Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">เปิดการป้อนรหัสผ่านอัตโนมัติ</translation>
@@ -2659,7 +2656,6 @@
 <translation id="9183733013282108610">ค้นหาในโหมดไม่ระบุตัวตน</translation>
 <translation id="9186762474139509529">เริ่มต้นการบันทึก</translation>
 <translation id="9191031968346938109">เพิ่มใน…</translation>
-<translation id="9200875785104711666"><ph name="TIME" /> วันที่ผ่านมา</translation>
 <translation id="9203093465376646297">งานดำเนินต่อไป</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">เปลี่ยนแถบที่อยู่จากด้านบนเป็นด้านล่างเพื่อประสบการณ์การท่องเว็บที่ปรับแต่งได้</translation>
@@ -2672,7 +2668,6 @@
 <translation id="9223358826628549784">ส่งรายงานข้อขัดข้องแล้ว</translation>
 <translation id="926455622548529175">เปลี่ยนและลบ</translation>
 <translation id="927648083916327561"><ph name="USER_NAME" />, <ph name="EMAIL" /> <ph name="MANAGED_STATUS" /> <ph name="AI_TIER" /></translation>
-<translation id="929748059769569925">ข้อความที่ไฮไลต์</translation>
 <translation id="932305336591073205">{count,plural, =1{ปิดแท็บ}other{ปิดแท็บ}}</translation>
 <translation id="939472100615258482">เว็บไซต์ปัจจุบัน</translation>
 <translation id="939598580284253335">ป้อนพาสเฟรส</translation>

@@ -19,6 +19,7 @@
 #include "base/command_line.h"
 #include "base/debug/alias.h"
 #include "base/debug/dump_without_crashing.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/location.h"
@@ -362,10 +363,6 @@ void ExtensionService::Init() {
   CHECK(!system_->is_ready(), base::NotFatalUntil::M161);  // Can't redo init.
   CHECK_EQ(registry_->enabled_extensions().size(), 0u,
            base::NotFatalUntil::M161);
-
-  // Initialize or clear the confirmation enforcement timestamp before any
-  // startup extension installations run.
-  simple_override_confirmation::InitializeTimestamp(*profile_);
 
   component_loader_->LoadAll();
   bool load_saved_extensions = true;
@@ -997,6 +994,10 @@ void ExtensionService::OnInstalledExtensionsLoaded() {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
   PolicyDseNtpOverrideMetricsReporter::ReportMetrics(profile_);
 #endif
+
+  // Snapshot pre-existing search-overriding extensions before command-line,
+  // delayed, or external installations run.
+  simple_override_confirmation::MarkPreExistingExtensions(*profile_);
 }
 
 void ExtensionService::OnDeveloperModePrefChanged() {
@@ -1006,6 +1007,10 @@ void ExtensionService::OnDeveloperModePrefChanged() {
 void ExtensionService::
     OnIsolatedModeForceInstalledExtensionsSettingsChanged() {
   if (!enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile_)) {
+    return;
+  }
+  if (!base::FeatureList::IsEnabled(
+          extensions_features::kExtensionIsolatedModeSettings)) {
     return;
   }
   ExtensionManagement* management =
@@ -1033,6 +1038,10 @@ void ExtensionService::
 
 void ExtensionService::OnIsolatedModeUserInstalledExtensionsSettingsChanged() {
   if (!enterprise_isolated_mode::IsolatedModeReplacesIncognito(profile_)) {
+    return;
+  }
+  if (!base::FeatureList::IsEnabled(
+          extensions_features::kExtensionIsolatedModeSettings)) {
     return;
   }
   ExtensionManagement* management =

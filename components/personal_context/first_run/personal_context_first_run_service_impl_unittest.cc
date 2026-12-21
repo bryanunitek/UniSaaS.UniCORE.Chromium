@@ -8,7 +8,6 @@
 
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
-#include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
@@ -27,7 +26,6 @@ namespace personal_context {
 namespace {
 
 using ::testing::_;
-using ::testing::Return;
 
 class MockPersonalContextEligibilityService
     : public PersonalContextEligibilityService {
@@ -96,83 +94,6 @@ TEST_F(PersonalContextFirstRunServiceImplTest, ClearsPrefOnSignout) {
       prefs::kPersonalContextInAutofillSettingsToggleStatus));
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
-
-TEST_F(PersonalContextFirstRunServiceImplTest,
-       MarkPersonalContextAmbientAutofillNoticeAsAcknowledgedSetsPrefs) {
-  pref_service()->SetBoolean(
-      prefs::kPersonalContextAmbientAutofillNoticeShouldBeShown, true);
-  EXPECT_TRUE(pref_service()
-                  ->GetTime(prefs::kAmbientAutofillNoticeAcknowledgedTimestamp)
-                  .is_null());
-
-  service()->MarkPersonalContextAmbientAutofillNoticeAsAcknowledged();
-
-  EXPECT_FALSE(pref_service()->GetBoolean(
-      prefs::kPersonalContextAmbientAutofillNoticeShouldBeShown));
-  EXPECT_FALSE(pref_service()
-                   ->GetTime(prefs::kAmbientAutofillNoticeAcknowledgedTimestamp)
-                   .is_null());
-}
-
-TEST_F(PersonalContextFirstRunServiceImplTest,
-       ShouldShowPersonalContextAmbientAutofillNotice) {
-  // Test kEligible (and prefs true by default)
-  EXPECT_CALL(*eligibility_service(), GetEligibilityState())
-      .WillOnce(Return(PersonalContextEligibilityState::kEligible));
-  EXPECT_TRUE(service()->ShouldShowPersonalContextAmbientAutofillNotice());
-
-  // Test kEligible (with pref false)
-  EXPECT_CALL(*eligibility_service(), GetEligibilityState())
-      .WillOnce(Return(PersonalContextEligibilityState::kEligible));
-  pref_service()->SetBoolean(
-      prefs::kPersonalContextAmbientAutofillNoticeShouldBeShown, false);
-  EXPECT_FALSE(service()->ShouldShowPersonalContextAmbientAutofillNotice());
-
-  // Test kDisabledNotEligible (should be false)
-  EXPECT_CALL(*eligibility_service(), GetEligibilityState())
-      .WillOnce(Return(PersonalContextEligibilityState::kDisabledNotEligible));
-  EXPECT_FALSE(service()->ShouldShowPersonalContextAmbientAutofillNotice());
-}
-
-TEST_F(PersonalContextFirstRunServiceImplTest,
-       RecordsAmbientAutofillNoticeImpression) {
-  EXPECT_EQ(pref_service()->GetInteger(
-                prefs::kPersonalContextAmbientAutofillNoticeImpressionCount),
-            0);
-
-  // First impression in session 0 should increment.
-  service()->RecordAmbientAutofillNoticeImpression(0);
-  EXPECT_EQ(pref_service()->GetInteger(
-                prefs::kPersonalContextAmbientAutofillNoticeImpressionCount),
-            1);
-
-  // Second impression in same session 0 should NOT increment.
-  service()->RecordAmbientAutofillNoticeImpression(0);
-  EXPECT_EQ(pref_service()->GetInteger(
-                prefs::kPersonalContextAmbientAutofillNoticeImpressionCount),
-            1);
-
-  // Impression in new session 1 should increment.
-  service()->RecordAmbientAutofillNoticeImpression(1);
-  EXPECT_EQ(pref_service()->GetInteger(
-                prefs::kPersonalContextAmbientAutofillNoticeImpressionCount),
-            2);
-}
-
-TEST_F(PersonalContextFirstRunServiceImplTest,
-       AmbientAutofillNoticeAcknowledgementLogsAndClears) {
-  pref_service()->SetInteger(
-      prefs::kPersonalContextAmbientAutofillNoticeImpressionCount, 3);
-
-  base::HistogramTester histogram_tester;
-  service()->MarkPersonalContextAmbientAutofillNoticeAsAcknowledged();
-
-  histogram_tester.ExpectUniqueSample(
-      "PersonalContext.NoticeImpressionsBeforeAck.AmbientAutofill", 3, 1);
-  EXPECT_EQ(pref_service()->GetInteger(
-                prefs::kPersonalContextAmbientAutofillNoticeImpressionCount),
-            0);
-}
 
 }  // namespace
 }  // namespace personal_context

@@ -118,6 +118,7 @@ chromium-metrics-reviews@google.com.
       summary="NTP image generation button entrypoint"/>
   <variant name=".NTPPlusButton" summary="NTP plus button entrypoint"/>
   <variant name=".Other" summary="Other entrypoint (Omnibox)"/>
+  <variant name=".VoiceSearch" summary="Voice search entrypoint"/>
 </variants>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/composebox/public/composebox_entrypoint.h:ComposeboxEntrypoint) -->
@@ -138,6 +139,8 @@ chromium-metrics-reviews@google.com.
 <variants name="FuseboxAttachmentButtonType">
   <variant name=".Camera" summary="Camera"/>
   <variant name=".Clipboard" summary="Clipboard"/>
+  <variant name=".ContextualAskShortcut" summary="Contextual Ask shortcut"/>
+  <variant name=".ContextualSuggestion" summary="Contextual suggestion"/>
   <variant name=".CurrentTab" summary="Current Tab button"/>
   <variant name=".DriveFiles" summary="Drive file picker"/>
   <variant name=".Files" summary="File picker"/>
@@ -166,6 +169,8 @@ chromium-metrics-reviews@google.com.
 
 <variants name="FuseboxTabAttachmentSource">
   <variant name="" summary="All tab sources"/>
+  <variant name=".ContextualAskShortcut" summary="Contextual Ask shortcut"/>
+  <variant name=".ContextualSuggestion" summary="Contextual suggestion"/>
   <variant name=".CurrentTab" summary="Current Tab button"/>
   <variant name=".RecentTab" summary="Add Recent Tabs button"/>
   <variant name=".SuggestedTab" summary="Suggested tab chip"/>
@@ -431,6 +436,13 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <variant name="ZeroSuggest"/>
 </variants>
 
+<variants name="OmniboxSuggestionUsedNavigationType">
+  <variant name="Search" summary="an Omnibox search query suggestion"/>
+  <variant name="Search.Google"
+      summary="an Omnibox search query suggestion to a Google Search URL"/>
+  <variant name="URL" summary="an Omnibox URL suggestion"/>
+</variants>
+
 <variants name="OmniboxSummarizedResultType">
   <variant name="OTHER" summary="other result type (neither Search nor URL)"/>
   <variant name="SEARCH" summary="search result type"/>
@@ -539,7 +551,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.AcceptedKeywordSuggestion"
-    enum="OmniboxEnteredKeywordMode2" expires_after="2027-04-11">
+    enum="OmniboxEnteredKeywordMode2" expires_after="2027-06-13">
   <owner>yoangela@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -1106,7 +1118,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.AsyncAutocompletionTime2.Provider.{Provider}{Completed}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -1336,7 +1348,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.CharTypedToRepaintLatency.InsertToPresent" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
@@ -1387,7 +1399,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.CharTypedToRepaintLatency.ToPaint" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
@@ -1521,6 +1533,25 @@ Keep consistent with active providers. Doesn't need to include every provider in
     or blocked due to the ContextMenuAnimationLimiting experiment on NTP.
     Recorded when the context menu animation is shown on the Realbox.
   </summary>
+</histogram>
+
+<histogram name="Omnibox.ContextualSearchSuggestion.Ctr.ByPosition.{Position}"
+    enum="Boolean" expires_after="2027-05-09">
+  <owner>ender@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Recorded upon omnibox navigation for each contextual search suggestion in
+    the contextual search group at 1-based group-local position {Position}
+    (positions 1 through 3). Records true if the user selected that suggestion
+    and false otherwise. Not recorded when the omnibox is closed without
+    navigation, for positions beyond 3, or for positions absent from the
+    finalized results.
+  </summary>
+  <token key="Position">
+    <variant name="1" summary="1st contextual search suggestion"/>
+    <variant name="2" summary="2nd contextual search suggestion"/>
+    <variant name="3" summary="3rd contextual search suggestion"/>
+  </token>
 </histogram>
 
 <histogram name="Omnibox.ContextualSearchSuggestion.Precision" enum="Boolean"
@@ -1734,7 +1765,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.DocumentSuggest.ProviderAllowed"
-    enum="DocumentProviderAllowedReason" expires_after="2027-04-11">
+    enum="DocumentProviderAllowedReason" expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <summary>
@@ -1755,7 +1786,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.DocumentSuggest.Requests"
-    enum="DocumentSuggestRequestEvent" expires_after="2027-04-11">
+    enum="DocumentSuggestRequestEvent" expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <summary>
@@ -1765,7 +1796,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.DocumentSuggest.RequestTime" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1820,7 +1851,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.DocumentSuggest.ResultCount" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
@@ -1832,7 +1863,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.DocumentSuggest.TotalTime" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1894,7 +1925,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.EnteredKeywordMode2" enum="OmniboxEnteredKeywordMode2"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>jdonnelly@chromium.org</owner>
   <owner>mpearson@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -2032,7 +2063,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.FocusToCutOrCopyAllTextTime.{OmniboxZeroPrefixState}"
-    units="ms" expires_after="2027-01-23">
+    units="ms" expires_after="2027-06-12">
   <owner>khalidpeer@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2052,7 +2083,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.FocusToCutOrCopyAllTextTime.{OmniboxZeroPrefixState}.ByPageContext.{OmniboxPageContext}"
-    units="ms" expires_after="2027-01-23">
+    units="ms" expires_after="2027-06-12">
   <owner>khalidpeer@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2190,7 +2221,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.FocusToOpenTimeAnyPopupState3.{OmniboxZeroPrefixState}.BySummarizedResultType.{OmniboxSummarizedResultType}"
-    units="ms" expires_after="2027-01-23">
+    units="ms" expires_after="2027-06-12">
   <owner>khalidpeer@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2211,7 +2242,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.FocusToOpenTimeAnyPopupState3.{OmniboxZeroPrefixState}.BySummarizedResultType.{OmniboxSummarizedResultType}.ByPageContext.{OmniboxPageContext}"
-    units="ms" expires_after="2027-01-23">
+    units="ms" expires_after="2027-06-12">
   <owner>khalidpeer@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2301,7 +2332,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.InlineLocationSuggestion.{DSEPermissionState}.{ClickType}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>andypaicu@chromium.org</owner>
   <owner>chrome-permissions@google.com</owner>
   <summary>
@@ -2391,7 +2422,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.KeywordCount{KeywordType}" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2408,7 +2439,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.KeywordModeUsageByEngineType.{Usage}"
-    enum="OmniboxBuiltinEngineType" expires_after="2027-04-11">
+    enum="OmniboxBuiltinEngineType" expires_after="2027-06-13">
   <owner>yoangela@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2536,7 +2567,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.LocalHistoryPrefixSuggest.SearchTermsExtractionTimeV2"
-    units="ms" expires_after="2027-01-17">
+    units="ms" expires_after="2027-06-05">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2549,7 +2580,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.LocalHistoryZeroSuggest.AsyncDeleteTime" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-06-05">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2560,7 +2591,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.LocalHistoryZeroSuggest.SearchTermsExtractionTimeV2"
-    units="ms" expires_after="2027-01-17">
+    units="ms" expires_after="2027-06-05">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2572,7 +2603,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.LocalHistoryZeroSuggest.SyncDeleteTime" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-06-05">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -2595,7 +2626,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.MatchStability2.MatchChangeInAnyPosition{OmniboxAutocompleteUpdateSlice}"
-    enum="BooleanChanged" expires_after="2027-04-11">
+    enum="BooleanChanged" expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <summary>
@@ -2642,7 +2673,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.MatchStability2.MatchChangeIndex{OmniboxAutocompleteUpdateSlice}"
-    units="position" expires_after="2027-04-11">
+    units="position" expires_after="2027-06-13">
   <owner>manukh@chromium.org</owner>
   <owner>jdonnelly@chromium.org</owner>
   <summary>
@@ -2691,6 +2722,48 @@ Keep consistent with active providers. Doesn't need to include every provider in
   </summary>
   <token key="OmniboxAutocompleteUpdateSlice"
       variants="OmniboxAutocompleteUpdateSlice"/>
+</histogram>
+
+<histogram name="Omnibox.MobileContextualSuggestions.Coverage" enum="Boolean"
+    expires_after="2027-06-01">
+  <owner>ender@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Recorded once when an eligible Android zero-suggest autocomplete pass
+    completes or reaches the inactivity stop timeout. Records true if at least
+    one contextual search suggestion in the contextual search group was present
+    in the finalized results, and false otherwise. Not recorded when the request
+    is ineligible or interrupted by user interaction before completion or
+    inactivity timeout.
+  </summary>
+</histogram>
+
+<histogram name="Omnibox.MobileContextualSuggestions.FocusToSuggestionsLatency"
+    units="ms" expires_after="2027-06-01">
+  <owner>ender@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Recorded once per eligible Android zero-suggest autocomplete pass on the
+    first update containing at least one contextual search suggestion in the
+    contextual search group. Measures the elapsed time from autocomplete start
+    (omnibox focus) until contextual suggestions first appear. Not recorded for
+    ineligible requests or zero-coverage passes where no contextual search
+    suggestions appear.
+  </summary>
+</histogram>
+
+<histogram name="Omnibox.MobileContextualSuggestions.ResultCount"
+    units="suggestions" expires_after="2027-06-01">
+  <owner>ender@google.com</owner>
+  <owner>chrome-mobile-search@google.com</owner>
+  <summary>
+    Recorded once when an eligible Android zero-suggest autocomplete pass
+    completes or reaches the inactivity stop timeout. Records the number of
+    contextual search suggestions in the contextual search group present in the
+    finalized results, clamped at 10. Not recorded when the request is
+    ineligible or interrupted by user interaction before completion or
+    inactivity timeout.
+  </summary>
 </histogram>
 
 <histogram name="Omnibox.MobileFusebox.AccordionExpandedInSession"
@@ -3468,7 +3541,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.MobileFusebox.TabPickerTabsAttached" units="count"
-    expires_after="2027-03-14">
+    expires_after="2027-06-13">
   <owner>ameurhosni@google.com</owner>
   <owner>chrome-mobile-search@google.com</owner>
   <summary>
@@ -4095,7 +4168,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram name="Omnibox.Popup.ResultToContentReadyEarlyExitReason"
     enum="OmniboxPopupResultToContentReadyEarlyExitReason"
-    expires_after="2027-01-17">
+    expires_after="2027-12-19">
   <owner>mych@chromium.org</owner>
   <owner>ryanakiyama@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -4512,7 +4585,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.Search.XGeoHeaderAttached" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>andypaicu@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -4681,7 +4754,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 </histogram>
 
 <histogram name="Omnibox.Start.WantAsyncMatches" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>jdonnelly@chromium.org</owner>
   <summary>
     Whether asynchronous matches are requested. Recorded every time
@@ -5084,6 +5157,31 @@ Keep consistent with active providers. Doesn't need to include every provider in
     in the Back/Forward Cache, was unloaded cross-process, was unloaded
     same-process, or was an initial empty document).
   </summary>
+</histogram>
+
+<histogram
+    name="Omnibox.SuggestionUsed.{NavigationType}.CrossProcessUnloadEligibility"
+    enum="OmniboxCrossProcessUnloadEligibility" expires_after="2027-06-06">
+  <owner>tjaneczko@google.com</owner>
+  <owner>chrome-loading@google.com</owner>
+  <owner>chrome-desktop-search@google.com</owner>
+  <summary>
+    Recorded when {NavigationType} navigation commits and unloads the outgoing
+    primary main-frame document cross-process (alongside
+    OutgoingPageDisposal::kUnloadedCrossProcess whenever a snapshot of the
+    outgoing document is available). Classifies whether the outgoing document is
+    eligible for delayed frame unload (split into regular HTTP/HTTPS web page,
+    New Tab Page, other WebUI, and other or error page) or ineligible due to a
+    blocking condition. Blocking conditions are checked in priority order:
+    audible audio, media capture, Picture-in-Picture, non-visible tab at commit
+    time, and active hardware capability (with non-visibility signals
+    snapshotted on navigation start, or best-effort at commit time if an
+    intervening commit replaced the document in a distinct live frame, in which
+    case signals cleared synchronously on primary-page change such as
+    Picture-in-Picture may be missed). When multiple blocking conditions apply,
+    only the highest-priority condition is recorded.
+  </summary>
+  <token key="NavigationType" variants="OmniboxSuggestionUsedNavigationType"/>
 </histogram>
 
 <histogram name="Omnibox.SuggestRequest.Failure.GoogleResponseTime" units="ms"
@@ -5598,10 +5696,12 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <summary>
     For each TemplateUrl parameter that cannot be expanded, captures the origin
     of the template url parameter. Prepopulated TemplateUrl definitions come
-    from `prepopulated_engines.json` file, whereas Non-prepopulated definitions
-    may originate from external configuration files linked to region-specific
-    DMA implementations (Android), user-supplied definitions (Desktop), or
-    device configuration (e.g. ADCP, Enterprise policies).
+    from
+    `third_party/search_engines_data/resources/definitions/prepopulated_engines.json`,
+    whereas Non-prepopulated definitions may originate from external
+    configuration files linked to region-specific DMA implementations (Android),
+    user-supplied definitions (Desktop), or device configuration (e.g. ADCP,
+    Enterprise policies).
 
     See go/chrome-android-dma for additional details.
 
@@ -6422,7 +6522,7 @@ Keep consistent with active providers. Doesn't need to include every provider in
 
 <histogram
     name="Omnibox.{SearchPrefetch}.ReceivedServableResponse2.{PrefetchFallbackOrInitial}.{NavigationOrSuggestionPrefetch}"
-    enum="BooleanSuccess" expires_after="2027-04-11">
+    enum="BooleanSuccess" expires_after="2027-06-13">
   <owner>ryansturm@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <owner>chrome-prerendering@google.com</owner>
@@ -6464,6 +6564,27 @@ Keep consistent with active providers. Doesn't need to include every provider in
   <summary>
     Recorded when the user selects a screenshot modality from the Omnibox
     Everywhere screenshot menu (Entire Screen, Window, or Region Selection).
+  </summary>
+</histogram>
+
+<histogram name="OmniboxEverywhere.WindowChips.Result"
+    enum="OmniboxEverywhereWindowChipResult" expires_after="2027-09-01">
+  <owner>alsan@google.com</owner>
+  <owner>chrome-sis-eng@google.com</owner>
+  <summary>
+    Recorded when the user clicks an Omnibox Everywhere window chip, with what
+    happened: the window's screenshot was attached, or why it wasn't. Not
+    recorded when the click is ignored before checking whether the chip is
+    stale: window chips are unavailable (e.g. AI Mode or content sharing is off,
+    or the popup isn't showing), the query already has the maximum number of
+    attachments, or there was no user gesture. Also not recorded if the
+    screenshot disclosure is not accepted (declined, dismissed, or already
+    open), or if window chips become unavailable or the page reloads or closes
+    before capture starts. &quot;Capture or attach failed&quot; also includes
+    queries rejecting the attachment (e.g. active tool mode or per-type limits)
+    and captures abandoned by WebUI or handler teardown mid-capture (e.g.
+    browser shutdown, profile switch, page reload, or closing Composebox).
+    Window chips are only available on Windows for now.
   </summary>
 </histogram>
 

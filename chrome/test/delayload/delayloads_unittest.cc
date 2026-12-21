@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 #include <string>
@@ -57,11 +58,11 @@ const DetailedImports kAvailableImports = {
 };
 
 // Highest min version of each ApiSet that is allowed - this file is checked in
-// but can be regenerated using `generate_allowed_apisets.py`.
+// but can be regenerated using `generate_supported_apisets.py`.
 // e.g. { "api-ms-win-core-synch-l1-2", 2}
 // allows "api-ms-win-core-synch-l1-2-1.dll"
 const SupportedApiSets kSupportedApiSets = {
-#include "chrome/test/delayload/supported_apisets_10.0.10240.inc"
+#include "chrome/test/delayload/supported_apisets_10.0.17763.inc"
 };
 
 class DelayloadsTest : public testing::Test {
@@ -324,12 +325,12 @@ TEST_F(DelayloadsTest, ChromeDllDelayloadsCheck) {
          "target was built, instead of delayloads_unittests.exe";
 
   static const char* const kValidFilePatterns[] = {
+      "api-ms-win-mm-time-l1-1-0.dll",
       "chrome_elf.dll",
       "CRYPT32.dll",
       "DWrite.dll",
       "KERNEL32.dll",
       "ntdll.dll",
-      "WINMM.dll",
       "WS2_32.dll",
       // On 64 bit the Version API's like VerQueryValue come from VERSION.dll.
       // It depends on kernel32, advapi32 and api-ms-win-crt*.dll. This should
@@ -396,13 +397,104 @@ TEST_F(DelayloadsTest, DISABLED_ChromeDllLoadSanityTestImpl) {
   // NOTE: it may be a secondary dependency of another system DLL.  If so,
   // try adding a "/DELAYLOAD:<blah>.dll" to the build.gn file.
   ASSERT_EQ(nullptr, ::GetModuleHandle(L"user32.dll"));
+  ASSERT_EQ(nullptr, ::GetModuleHandle(L"winmm.dll"));
 
   HMODULE chrome_module_handle = ::LoadLibrary(dll.value().c_str());
   ASSERT_TRUE(chrome_module_handle != nullptr);
 
-  // Loading chrome.dll should not load user32.dll on Windows.
+  // Loading chrome.dll should not load user32.dll or winmm.dll on Windows.
   EXPECT_EQ(nullptr, ::GetModuleHandle(L"user32.dll"));
+  EXPECT_EQ(nullptr, ::GetModuleHandle(L"winmm.dll"));
 }
+
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+MATCHER_P(MatchesAnyPattern, patterns, "") {
+  return std::ranges::any_of(patterns, [&arg](std::string_view pattern) {
+    return base::MatchPattern(arg, pattern);
+  });
+}
+
+TEST_F(DelayloadsTest, ChromeRendererDllDelayloadsCheck) {
+  base::FilePath dll;
+  ASSERT_TRUE(base::PathService::Get(base::DIR_EXE, &dll));
+  dll = dll.Append(L"chrome_renderer.dll");
+  std::vector<std::string> dll_imports = GetImports(dll);
+
+  // Check that the dll has imports.
+  ASSERT_LT(0u, dll_imports.size())
+      << "Ensure the delayloads_unittests "
+         "target was built, instead of delayloads_unittests.exe";
+
+  static constexpr auto kValidFilePatterns = std::to_array<std::string_view>({
+      "api-ms-win-mm-time-l1-1-0.dll",
+      "chrome_elf.dll",
+      "CRYPT32.dll",
+      "DWrite.dll",
+      "KERNEL32.dll",
+      "ntdll.dll",
+      "WS2_32.dll",
+      // On 64 bit the Version API's like VerQueryValue come from VERSION.dll.
+      // It depends on kernel32, advapi32 and api-ms-win-crt*.dll. This should
+      // be ok.
+      "VERSION.dll",
+#if defined(ADDRESS_SANITIZER)
+      "clang_rt.asan_dynamic-x86_64.dll",
+#endif
+  });
+
+  // Make sure all of chrome_renderer.dll's imports are in the valid imports
+  // list.
+  EXPECT_THAT(dll_imports,
+              testing::Each(MatchesAnyPattern(kValidFilePatterns)));
+}
+
+// Flaking on ASAN: https://crbug.com/40671543
+#if defined(ADDRESS_SANITIZER)
+#define MAYBE_ChromeRendererDllLoadSanityTest \
+  DISABLED_ChromeRendererDllLoadSanityTest
+#else
+#define MAYBE_ChromeRendererDllLoadSanityTest ChromeRendererDllLoadSanityTest
+#endif
+TEST_F(DelayloadsTest, MAYBE_ChromeRendererDllLoadSanityTest) {
+  base::CommandLine new_test =
+      base::CommandLine(base::CommandLine::ForCurrentProcess()->GetProgram());
+  new_test.AppendSwitchASCII(
+      base::kGTestFilterFlag,
+      "DelayloadsTest.DISABLED_ChromeRendererDllLoadSanityTestImpl");
+  new_test.AppendSwitch("gtest_also_run_disabled_tests");
+  new_test.AppendSwitch("single-process-tests");
+
+  std::string output;
+  ASSERT_TRUE(base::GetAppOutput(new_test, &output));
+  std::string crash_string =
+      "OK ] DelayloadsTest.DISABLED_ChromeRendererDllLoadSanityTestImpl";
+
+  if (output.find(crash_string) == std::string::npos) {
+    GTEST_FAIL() << "Couldn't find\n"
+                 << crash_string << "\n in output\n " << output;
+  }
+}
+
+// Note: This test is not actually disabled, it's just tagged disabled so that
+// the real run (above, in ChromeRendererDllLoadSanityTest) can run it with an
+// argument added to the command line.
+TEST_F(DelayloadsTest, DISABLED_ChromeRendererDllLoadSanityTestImpl) {
+  base::FilePath dll;
+  ASSERT_TRUE(base::PathService::Get(base::DIR_EXE, &dll));
+  dll = dll.Append(L"chrome_renderer.dll");
+
+  ASSERT_EQ(nullptr, ::GetModuleHandle(L"user32.dll"));
+  ASSERT_EQ(nullptr, ::GetModuleHandle(L"winmm.dll"));
+
+  HMODULE chrome_renderer_module_handle = ::LoadLibrary(dll.value().c_str());
+  ASSERT_TRUE(chrome_renderer_module_handle != nullptr);
+
+  // Loading chrome_renderer.dll should not load user32.dll or winmm.dll on
+  // Windows.
+  EXPECT_EQ(nullptr, ::GetModuleHandle(L"user32.dll"));
+  EXPECT_EQ(nullptr, ::GetModuleHandle(L"winmm.dll"));
+}
+#endif  // BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
 
 TEST_F(DelayloadsTest, ChromeElfDllDelayloadsCheck) {
   base::FilePath dll;
@@ -417,6 +509,7 @@ TEST_F(DelayloadsTest, ChromeElfDllDelayloadsCheck) {
 
   // Allowlist of modules that do not delayload.
   static const char* const kValidFilePatterns[] = {
+      "api-ms-win-mm-time-l1-1-0.dll",
       "KERNEL32.dll",
       "ntdll.dll",
       // On 64 bit the Version API's like VerQueryValue come from VERSION.dll.
@@ -505,6 +598,7 @@ TEST_F(DelayloadsTest, ChromeExeDelayloadsCheck) {
 
   // Allowlist of modules that do not delayload.
   static const char* const kValidFilePatterns[] = {
+      "api-ms-win-mm-time-l1-1-0.dll",
       "KERNEL32.dll",
       "ntdll.dll",
       "chrome_elf.dll",
@@ -555,13 +649,13 @@ TEST_F(DelayloadsTest, CheckChromeRendererImports) {
 
   static constexpr auto kAllowedImports =
       base::MakeFixedFlatSet<std::string_view>({
+          "api-ms-win-mm-time-l1-1-0.dll",
           "chrome_elf.dll",
           "crypt32.dll",
           "dwrite.dll",
           "kernel32.dll",
           "ntdll.dll",
           "version.dll",
-          "winmm.dll",
           "ws2_32.dll",
       });
 
@@ -635,6 +729,7 @@ TEST_F(DelayloadsTest, CheckChromeRendererImports) {
           "userenv.dll",
           "uxtheme.dll",
           "winhttp.dll",
+          "winmm.dll",
           "winusb.dll",
           "wtsapi32.dll",
       });
@@ -682,18 +777,22 @@ TEST_F(MinimumWindowsSupportTest, ChromeDll) {
   Validate(L"chrome.dll");
 }
 
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+TEST_F(MinimumWindowsSupportTest, ChromeRendererDll) {
+  SetExtraAllowedImports({
+      "chrome_elf.dll",
+#if defined(ADDRESS_SANITIZER)
+      "clang_rt.asan_dynamic-x86_64.dll",
+#endif
+  });
+  Validate(L"chrome_renderer.dll");
+}
+#endif  // BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+
 // Verifies that the functions that chrome.dll delay-loads from core DLLs, which
 // are all resolved at browser startup, exist on the earliest supported Windows
 // version.
 TEST_F(MinimumWindowsSupportTest, ChromeDllCoreDllsDelayImports) {
-  // Delay-loaded imports that are known to be missing on Windows 10 10240.
-  // TODO(crbug.com/585429680): Remove once WebRTC resolves these functions with
-  // GetProcAddress(). Do not add new entries.
-  const DetailedImports kKnownMissingDelayImports = {
-      {"user32.dll",
-       {"GetThreadDpiAwarenessContext", "SetThreadDpiAwarenessContext"}},
-  };
-
   base::FilePath dll;
   ASSERT_TRUE(base::PathService::Get(base::DIR_EXE, &dll));
   base::MemoryMappedFile dll_mmap;
@@ -717,17 +816,12 @@ TEST_F(MinimumWindowsSupportTest, ChromeDllCoreDllsDelayImports) {
 
     const auto available = kAvailableImports.find(module);
     ASSERT_TRUE(available != kAvailableImports.end())
-        << "No Windows 10 10240 export data for " << core_dll;
+        << "No Windows 10 17763 export data for " << core_dll;
 
-    const auto known_missing = kKnownMissingDelayImports.find(module);
     for (const std::string& function : imports->second) {
-      if (known_missing != kKnownMissingDelayImports.end() &&
-          known_missing->second.contains(function)) {
-        continue;
-      }
       EXPECT_TRUE(available->second.contains(function))
           << core_dll << " does not export " << function
-          << " on Windows 10 10240. Resolve it with GetProcAddress() instead "
+          << " on Windows 10 17763. Resolve it with GetProcAddress() instead "
              "of importing it.";
     }
   }
@@ -776,12 +870,17 @@ TEST_F(DelayloadsTest, ChromeExeLoadSanityCheck) {
 }
 
 TEST_F(MinimumWindowsSupportTest, ValidateImportChecker) {
-  // These may need to be updated if the checked-in apiset file is updated.
-  DetailedImports expected_ok = {{"ntdll.dll", {"DbgPrint"}}};
+  // These may need to be updated if the checked-in imports file is updated.
+  DetailedImports expected_ok = {
+      {"ntdll.dll", {"DbgPrint"}},
+      {"kernel32.dll", {"IsEnclaveTypeSupported", "CreatePseudoConsole"}},
+  };
   AreImportsOk(expected_ok, {});
   // Tests exist to catch a repeat of crbug.com/40072176.
+  // GetDpiAwarenessContextForProcess was added in Windows 10 1903 (18362).
   DetailedImports expected_missing = {
-      {"kernel32.dll", {"IsEnclaveTypeSupported"}}};
+      {"user32.dll", {"GetDpiAwarenessContextForProcess"}},
+  };
   EXPECT_NONFATAL_FAILURE(AreImportsOk(expected_missing, {}), "");
 }
 
@@ -790,6 +889,8 @@ TEST_F(MinimumWindowsSupportTest, ValidateApisetChecker) {
   ASSERT_TRUE(SupportedApiSet("api-ms-win-core-synch-l1-2-0.dll"));
   ASSERT_FALSE(SupportedApiSet("api-ms-win-core-synch-l1-2-2.dll"));
   ASSERT_FALSE(SupportedApiSet("api-ms-win-core-synch-l1-3-0.dll"));
+  ASSERT_TRUE(SupportedApiSet("api-ms-win-core-com-l1-1-2.dll"));
+  ASSERT_FALSE(SupportedApiSet("api-ms-win-core-com-l1-1-3.dll"));
 }
 
 }  // namespace

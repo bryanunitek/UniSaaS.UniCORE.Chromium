@@ -6,9 +6,14 @@
 
 #include <algorithm>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/base64url.h"
+#include "base/containers/fixed_flat_map.h"
+#include "base/containers/fixed_flat_set.h"
+#include "base/containers/map_util.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/json/json_writer.h"
@@ -33,6 +38,28 @@
 namespace net::device_bound_sessions {
 
 namespace {
+
+// Maps every SignatureKind that has a JOSE "alg" value to that value. Sources:
+// the IANA JSON Web Signature and Encryption Algorithms registry
+// (https://www.iana.org/assignments/jose/jose.xhtml), RFC 9864 (Ed25519), and
+// RFC 9964 (ML-DSA). The SHA-1 kinds are left out on purpose: ECDSA with SHA-1
+// has no JOSE name, and "RS1" is prohibited.
+constexpr auto kKindToJoseAlgorithm =
+    base::MakeFixedFlatMap<crypto::sign::SignatureKind, std::string_view>({
+        {crypto::sign::ECDSA_SHA256, "ES256"},
+        {crypto::sign::ECDSA_SHA384, "ES384"},
+        {crypto::sign::ECDSA_SHA512, "ES512"},
+        {crypto::sign::RSA_PKCS1_SHA256, "RS256"},
+        {crypto::sign::RSA_PKCS1_SHA384, "RS384"},
+        {crypto::sign::RSA_PKCS1_SHA512, "RS512"},
+        {crypto::sign::RSA_PSS_SHA256, "PS256"},
+        {crypto::sign::RSA_PSS_SHA384, "PS384"},
+        {crypto::sign::RSA_PSS_SHA512, "PS512"},
+        {crypto::sign::ED25519, "Ed25519"},
+        {crypto::sign::MLDSA_44, "ML-DSA-44"},
+        {crypto::sign::MLDSA_65, "ML-DSA-65"},
+        {crypto::sign::MLDSA_87, "ML-DSA-87"},
+    });
 
 std::string Base64UrlEncode(base::span<const uint8_t> data) {
   return base::Base64UrlEncode(data, base::Base64UrlEncodePolicy::OMIT_PADDING);
@@ -114,60 +141,58 @@ std::optional<base::DictValue> CreateJwkForAlgorithm(
                    crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(spki));
   const bool key_matches_algorithm =
       (algorithm == crypto::sign::ECDSA_SHA256 && key.IsEcP256()) ||
+      (algorithm == crypto::sign::ECDSA_SHA384 && key.IsEcP384()) ||
       (algorithm == crypto::sign::RSA_PKCS1_SHA256 && key.IsRsa());
   return key_matches_algorithm ? CreateJwk(key) : std::nullopt;
 }
 
 }  // namespace
 
-// Source: JSON Web Signature and Encryption Algorithms
-// https://www.iana.org/assignments/jose/jose.xhtml,
-// RFC 8037 (EdDSA in JOSE), and RFC 9964 (ML-DSA in JOSE).
 std::optional<std::string_view> ToJoseAlgorithm(
     crypto::sign::SignatureKind algorithm) {
-  switch (algorithm) {
-    case crypto::sign::ECDSA_SHA256:
-      return "ES256";
-    case crypto::sign::RSA_PKCS1_SHA256:
-      return "RS256";
-    case crypto::sign::RSA_PKCS1_SHA1:
-    case crypto::sign::RSA_PKCS1_SHA384:
-    case crypto::sign::RSA_PKCS1_SHA512:
-    case crypto::sign::RSA_PSS_SHA256:
-    case crypto::sign::RSA_PSS_SHA384:
-    case crypto::sign::RSA_PSS_SHA512:
-    case crypto::sign::ECDSA_SHA1:
-    case crypto::sign::ECDSA_SHA384:
-    case crypto::sign::ECDSA_SHA512:
-    case crypto::sign::ED25519:
-    case crypto::sign::MLDSA_44:
-    case crypto::sign::MLDSA_65:
-    case crypto::sign::MLDSA_87:
-      return std::nullopt;
-  }
-  NOTREACHED();
+  return base::OptionalFromPtr(
+      base::FindOrNull(kKindToJoseAlgorithm, algorithm));
 }
 
 std::optional<crypto::sign::SignatureKind> FromJoseAlgorithm(
     std::string_view algorithm) {
-  if (algorithm == "ES256") {
-    return crypto::sign::ECDSA_SHA256;
-  }
-  if (algorithm == "RS256") {
-    return crypto::sign::RSA_PKCS1_SHA256;
-  }
-  return std::nullopt;
+  // The inverse of `kKindToJoseAlgorithm`. Fails to compile if two kinds share
+  // a JOSE name.
+  static constexpr auto kJoseAlgorithmToKind =
+      base::MakeFixedFlatMap<std::string_view, crypto::sign::SignatureKind>(
+          kKindToJoseAlgorithm, {}, [](const auto& entry) {
+            return std::pair(entry.second, entry.first);
+          });
+  return base::OptionalFromPtr(
+      base::FindOrNull(kJoseAlgorithmToKind, algorithm));
 }
 
 std::vector<crypto::sign::SignatureKind> ParseSupportedAlgorithms(
     base::span<const structured_headers::ParameterizedItem> items) {
+  // The algorithms DBSC accepts for session keys, see
+  // https://w3c.github.io/webappsec-dbsc/#header-secure-session-registration.
+  static constexpr auto kSupportedAlgorithms =
+      base::MakeFixedFlatSet<crypto::sign::SignatureKind>({
+          crypto::sign::ECDSA_SHA256,
+          crypto::sign::ECDSA_SHA384,
+          crypto::sign::RSA_PKCS1_SHA256,
+      });
+
   std::vector<crypto::sign::SignatureKind> supported_algos;
   for (const structured_headers::ParameterizedItem& item : items) {
-    if (std::optional<crypto::sign::SignatureKind> algo =
-            base::OptionalFromPtr(item.item.GetIfToken())
-                .and_then(FromJoseAlgorithm)) {
-      supported_algos.push_back(*algo);
+    const std::string* token = item.item.GetIfToken();
+    if (!token) {
+      continue;
     }
+    const std::optional<crypto::sign::SignatureKind> algo =
+        FromJoseAlgorithm(*token);
+    // ES384 is gated behind `kDeviceBoundSessionsEs384` during rollout.
+    if (!algo || !kSupportedAlgorithms.contains(*algo) ||
+        (*algo == crypto::sign::ECDSA_SHA384 &&
+         !base::FeatureList::IsEnabled(features::kDeviceBoundSessionsEs384))) {
+      continue;
+    }
+    supported_algos.push_back(*algo);
   }
   return supported_algos;
 }
@@ -244,22 +269,39 @@ std::optional<std::string> AppendSignatureToHeaderAndPayload(
     crypto::sign::SignatureKind algorithm,
     base::span<const uint8_t> pubkey_spki,
     base::span<const uint8_t> signature) {
-  std::optional<std::vector<uint8_t>> signature_holder;
-  if (algorithm == crypto::sign::ECDSA_SHA256) {
-    std::optional<crypto::keypair::PublicKey> public_key =
-        crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(pubkey_spki);
-    if (!public_key.has_value()) {
-      return std::nullopt;
+  switch (algorithm) {
+    case crypto::sign::ECDSA_SHA256:
+    case crypto::sign::ECDSA_SHA384:
+    case crypto::sign::ECDSA_SHA512: {
+      // JWS carries ECDSA signatures as `r || s` rather than DER, see
+      // https://www.rfc-editor.org/rfc/rfc7518#section-3.4.
+      ASSIGN_OR_RETURN(
+          crypto::keypair::PublicKey public_key,
+          crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(pubkey_spki));
+      ASSIGN_OR_RETURN(
+          std::vector<uint8_t> raw_signature,
+          crypto::ConvertEcdsaDerSignatureToRaw(public_key, signature));
+      return base::StrCat(
+          {header_and_payload, ".", Base64UrlEncode(raw_signature)});
     }
-    signature_holder =
-        crypto::ConvertEcdsaDerSignatureToRaw(*public_key, signature);
-    if (!signature_holder.has_value()) {
+    case crypto::sign::RSA_PKCS1_SHA256:
+    case crypto::sign::RSA_PKCS1_SHA384:
+    case crypto::sign::RSA_PKCS1_SHA512:
+    case crypto::sign::RSA_PSS_SHA256:
+    case crypto::sign::RSA_PSS_SHA384:
+    case crypto::sign::RSA_PSS_SHA512:
+    case crypto::sign::ED25519:
+    case crypto::sign::MLDSA_44:
+    case crypto::sign::MLDSA_65:
+    case crypto::sign::MLDSA_87:
+      return base::StrCat(
+          {header_and_payload, ".", Base64UrlEncode(signature)});
+    // These have no usable JOSE name, see `kKindToJoseAlgorithm`.
+    case crypto::sign::RSA_PKCS1_SHA1:
+    case crypto::sign::ECDSA_SHA1:
       return std::nullopt;
-    }
-    signature = base::span(*signature_holder);
   }
-
-  return base::StrCat({header_and_payload, ".", Base64UrlEncode(signature)});
+  NOTREACHED();
 }
 
 GURL GetAudienceUrl(const GURL& destination_url) {

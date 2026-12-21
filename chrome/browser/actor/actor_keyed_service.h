@@ -139,7 +139,8 @@ class ActorKeyedService : public KeyedService,
   std::vector<TaskId> FindActiveTaskIdsForActorSurface(
       ActorSurfaceHandle actor_surface_handle) const;
 
-  // Stop and clear all active tasks for testing only.
+  // Stop and synchronously destroy all active and pending-delete tasks for
+  // testing only.
   void ResetForTesting();
 
   using AllowedSchemes = ActorTask::AllowedSchemes;
@@ -149,9 +150,10 @@ class ActorKeyedService : public KeyedService,
   // The provided `policy_checker` and `ui_state_manager` must be non-null and
   // must outlive the ActorTask.
   //
-  // If `options.execution_mode` is HEADLESS and `options` has no initial
-  // surface, CreateTaskWithOptions() creates a headless surface for the task.
-  // This service destroys the surface when the task completes.
+  // If `options.execution_mode` is HEADLESS, `options` has no initial surface,
+  // and `SupportsHeadlessSurfaceCreation()` is true, CreateTaskWithOptions()
+  // creates a headless surface for the task. This service destroys the surface
+  // when the task completes.
   TaskId CreateTask(
       const TaskSourceInfo& source_info,
       const EnterprisePolicyChecker* policy_checker,
@@ -219,7 +221,8 @@ class ActorKeyedService : public KeyedService,
   // Moves the page of the headless surface owned by `owner` into a new tab at
   // the end of `window`'s tab strip and selects it (`window` isn't activated).
   // The surface keeps its handle. On success, the tab strip owns the page,
-  // `owner` is empty, and the new tab is returned. Returns nullptr and leaves
+  // `owner` is empty, and the new tab is returned (or nullptr if an observer
+  // synchronously closes the tab during promotion). Returns nullptr and leaves
   // `owner` unchanged if `owner` is empty or no longer headless, or if `window`
   // is closing, isn't a normal window, or belongs to another profile.
   // TODO(b/573589111): Make this work on Android, where a failed insert
@@ -510,15 +513,17 @@ class ActorKeyedService : public KeyedService,
   // ActorUiStateManagerInterface* passed in via CreateTaskImpl instead.
   std::unique_ptr<ui::ActorUiStateManager> actor_ui_state_manager_;
 
-  // Lists the profile's browser actuation tasks for UI surfaces outside the
-  // tab, such as a side panel or notifications. See `GetActorTaskUiModel()`.
-  std::unique_ptr<ActorTaskUiModel> actor_task_ui_model_;
-
   // Declared before `surface_registry_` so the manager outlives the registry
   // that uses it, and before `active_tasks_` so tasks are destroyed before
   // surfaces.
   std::unique_ptr<HeadlessWebContentsManager> headless_web_contents_manager_;
   std::unique_ptr<ActorSurfaceRegistry> surface_registry_;
+
+  // Lists the profile's browser actuation tasks for UI surfaces outside the
+  // tab, such as a side panel or notifications. See `GetActorTaskUiModel()`.
+  // Declared after `surface_registry_` so the model is destroyed before the
+  // registry it observes.
+  std::unique_ptr<ActorTaskUiModel> actor_task_ui_model_;
 
   // For avoiding reentrancy. A temporary set of headless surfaces being
   // destroyed.

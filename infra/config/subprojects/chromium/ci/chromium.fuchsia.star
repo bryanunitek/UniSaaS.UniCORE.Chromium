@@ -112,6 +112,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.FUCHSIA,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -208,6 +209,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.FUCHSIA,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -243,6 +245,13 @@ ci.builder(
             ),
         ],
         per_test_modifications = {
+            "blink_unittests": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 3,
+                    ),
+                ),
+            ],
             "blink_web_tests": [
                 targets.mixin(
                     swarming = targets.swarming(

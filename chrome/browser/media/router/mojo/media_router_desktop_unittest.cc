@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/auto_reset.h"
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -28,6 +29,10 @@
 #include "chrome/browser/media/router/mojo/media_router_mojo_metrics.h"
 #include "chrome/browser/media/router/test/media_router_mojo_test.h"
 #include "chrome/browser/media/router/test/provider_test_helpers.h"
+#include "chrome/browser/media/webrtc/desktop_media_picker.h"
+#include "chrome/browser/media/webrtc/desktop_media_picker_controller.h"
+#include "chrome/browser/media/webrtc/fake_desktop_media_picker_factory.h"
+#include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
@@ -38,12 +43,16 @@
 #include "components/media_router/common/media_route.h"
 #include "components/media_router/common/media_source.h"
 #include "components/media_router/common/test/test_helper.h"
+#include "content/public/browser/desktop_media_id.h"
+#include "content/public/test/mock_media_session.h"
 #include "content/public/test/test_renderer_host.h"
 #include "content/public/test/web_contents_tester.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/l10n/l10n_util.h"
 #include "url/gurl.h"
 
 using blink::mojom::PresentationConnectionCloseReason;
@@ -163,6 +172,11 @@ class MediaRouterDesktopTest : public MediaRouterMojoTest {
  public:
   MediaRouterDesktopTest() = default;
   ~MediaRouterDesktopTest() override = default;
+
+  void SetDesktopPickerForTest(
+      std::unique_ptr<DesktopMediaPickerController> desktop_picker) {
+    router()->desktop_picker_ = std::move(desktop_picker);
+  }
 
  protected:
   void ExpectCastResultBucketCount(const std::string& operation,
@@ -1161,6 +1175,193 @@ TEST_F(MediaRouterDesktopTest, GetMirroringMediaControllerHost) {
   EXPECT_EQ(nullptr, router()->GetMirroringMediaControllerHost(kRouteId2));
 }
 
+TEST_F(MediaRouterDesktopTest, TabMirroringEncryptedMediaWarningIssue) {
+  ProvideTestSink(mojom::MediaRouteProviderId::CAST, kSinkId);
+  content::RenderViewHostTestEnabler rvh_test_enabler;
+  std::unique_ptr<content::WebContents> web_contents(
+      content::WebContentsTester::CreateTestWebContents(profile(), nullptr));
+
+  content::MockMediaSession mock_media_session;
+  base::AutoReset<content::MediaSession*> scoped_media_session =
+      MediaRouterDesktop::SetMediaSessionForTest(&mock_media_session);
+  mojo::Remote<media_session::mojom::MediaSessionObserver> session_observer;
+  EXPECT_CALL(mock_media_session, AddObserver(_))
+      .WillOnce(
+          [&session_observer](
+              mojo::PendingRemote<media_session::mojom::MediaSessionObserver>
+                  observer) { session_observer.Bind(std::move(observer)); });
+
+  MediaSource tab_source(kTabSourceOne);
+  MediaRoute route(kRouteId, tab_source, kSinkId, kDescription, true);
+  route.set_controller_type(RouteControllerType::kMirroring);
+
+  EXPECT_CALL(mock_cast_provider_,
+              CreateRouteInternal(kTabSourceOne, kSinkId, _,
+                                  url::Origin::Create(GURL(kOrigin)), _, _, _))
+      .WillOnce(WithArg<6>(
+          [&route](mojom::MediaRouteProvider::CreateRouteCallback& cb) {
+            std::move(cb).Run(route, nullptr, std::nullopt,
+                              mojom::RouteRequestResultCode::OK);
+          }));
+  EXPECT_CALL(mock_cast_provider_,
+              BindMediaControllerInternal(kRouteId, _, _, _))
+      .WillOnce(
+          [](const std::string& route_id,
+             mojo::PendingReceiver<mojom::MediaController>& media_controller,
+             mojo::PendingRemote<mojom::MediaStatusObserver>& observer,
+             MockMediaRouteProvider::BindMediaControllerCallback& callback) {
+            std::move(callback).Run(true);
+          });
+
+  RouteResponseCallbackHandler handler;
+  base::RunLoop run_loop;
+  EXPECT_CALL(handler, DoInvoke(testing::Pointee(route), Not(""), "",
+                                mojom::RouteRequestResultCode::OK, _))
+      .WillOnce([&run_loop]() { run_loop.Quit(); });
+  static_cast<MediaRouter*>(router())->CreateRoute(
+      kTabSourceOne, kSinkId, url::Origin::Create(GURL(kOrigin)),
+      web_contents.get(),
+      base::BindOnce(&RouteResponseCallbackHandler::Invoke,
+                     base::Unretained(&handler)),
+      base::Milliseconds(kTimeoutMillis));
+  run_loop.Run();
+
+  ASSERT_TRUE(session_observer.is_bound());
+
+  MockIssuesObserver issues_observer(
+      static_cast<MediaRouter*>(router())->GetIssueManager());
+  issues_observer.Init();
+
+  // Playing software-protected (L3) encrypted media should not add a warning
+  // issue because tab mirroring works for L3 content.
+  EXPECT_CALL(issues_observer, OnIssue(_)).Times(0);
+
+  auto session_info = media_session::mojom::MediaSessionInfo::New();
+  session_info->playback_state =
+      media_session::mojom::MediaPlaybackState::kPlaying;
+  session_info->remote_playback_metadata =
+      media_session::mojom::RemotePlaybackMetadata::New(
+          "vp9", "opus", /*remote_playback_disabled=*/false,
+          /*remote_playback_started=*/false, "device",
+          /*is_encrypted_media=*/true);
+  session_info->has_hardware_secure_video = false;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  // Playing hardware-protected (L1) video adds a WARNING issue tied to the
+  // route and sink.
+  Issue received_issue = Issue::CreateIssueWithIssueInfo(IssueInfo());
+  EXPECT_CALL(issues_observer, OnIssue(_))
+      .WillOnce(SaveArg<0>(&received_issue));
+
+  session_info->has_hardware_secure_video = true;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  EXPECT_EQ(IssueInfo::Severity::WARNING, received_issue.info().severity);
+  EXPECT_EQ(kSinkId, received_issue.info().sink_id);
+  EXPECT_EQ(kRouteId, received_issue.info().route_id);
+  EXPECT_EQ(l10n_util::GetStringUTF8(
+                IDS_MEDIA_ROUTER_ISSUE_ENCRYPTED_MEDIA_TAB_MIRROR),
+            received_issue.info().title);
+
+  // Pausing or stopping hardware-secure video clears the issue.
+  EXPECT_CALL(issues_observer, OnIssuesCleared());
+  session_info->playback_state =
+      media_session::mojom::MediaPlaybackState::kPaused;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  // Resuming hardware-secure playback re-adds the issue, and switching away
+  // from hardware-secure playback clears it.
+  EXPECT_CALL(issues_observer, OnIssue(_));
+  session_info->playback_state =
+      media_session::mojom::MediaPlaybackState::kPlaying;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  EXPECT_CALL(issues_observer, OnIssuesCleared());
+  session_info->has_hardware_secure_video = false;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  // Re-enabling hardware-secure playback re-adds the issue, and removing the
+  // route clears it automatically.
+  EXPECT_CALL(issues_observer, OnIssue(_));
+  session_info->has_hardware_secure_video = true;
+  session_observer->MediaSessionInfoChanged(session_info->Clone());
+  session_observer.FlushForTesting();
+  Mock::VerifyAndClearExpectations(&issues_observer);
+
+  EXPECT_CALL(issues_observer, OnIssuesCleared());
+  UpdateRoutes(mojom::MediaRouteProviderId::CAST, {});
+  Mock::VerifyAndClearExpectations(&issues_observer);
+}
+
+TEST_F(MediaRouterDesktopTest,
+       TabMirroringCreateRouteFailureClearsPendingWebContents) {
+  ProvideTestSink(mojom::MediaRouteProviderId::CAST, kSinkId);
+  content::RenderViewHostTestEnabler rvh_test_enabler;
+  std::unique_ptr<content::WebContents> web_contents(
+      content::WebContentsTester::CreateTestWebContents(profile(), nullptr));
+
+  content::MockMediaSession mock_media_session;
+  base::AutoReset<content::MediaSession*> scoped_media_session =
+      MediaRouterDesktop::SetMediaSessionForTest(&mock_media_session);
+  EXPECT_CALL(mock_media_session, AddObserver(_)).Times(0);
+
+  EXPECT_CALL(mock_cast_provider_,
+              CreateRouteInternal(kTabSourceOne, kSinkId, _,
+                                  url::Origin::Create(GURL(kOrigin)), _, _, _))
+      .WillOnce(
+          WithArg<6>([](mojom::MediaRouteProvider::CreateRouteCallback& cb) {
+            std::move(cb).Run(std::nullopt, nullptr, "Route creation failed",
+                              mojom::RouteRequestResultCode::UNKNOWN_ERROR);
+          }));
+
+  RouteResponseCallbackHandler handler;
+  base::RunLoop run_loop;
+  EXPECT_CALL(handler,
+              DoInvoke(nullptr, "", "Route creation failed",
+                       mojom::RouteRequestResultCode::UNKNOWN_ERROR, _))
+      .WillOnce([&run_loop]() { run_loop.Quit(); });
+  static_cast<MediaRouter*>(router())->CreateRoute(
+      kTabSourceOne, kSinkId, url::Origin::Create(GURL(kOrigin)),
+      web_contents.get(),
+      base::BindOnce(&RouteResponseCallbackHandler::Invoke,
+                     base::Unretained(&handler)),
+      base::Milliseconds(kTimeoutMillis));
+  run_loop.Run();
+
+  // A later tab-mirroring route reported for the same sink without a new
+  // CreateRoute call should not reuse the stale WebContents from the failed
+  // request.
+  MediaRoute route(kRouteId, MediaSource(kTabSourceOne), kSinkId, kDescription,
+                   true);
+  route.set_controller_type(RouteControllerType::kMirroring);
+  base::RunLoop bind_run_loop;
+  EXPECT_CALL(mock_cast_provider_,
+              BindMediaControllerInternal(kRouteId, _, _, _))
+      .WillOnce(
+          [&bind_run_loop](
+              const std::string& route_id,
+              mojo::PendingReceiver<mojom::MediaController>& media_controller,
+              mojo::PendingRemote<mojom::MediaStatusObserver>& observer,
+              MockMediaRouteProvider::BindMediaControllerCallback& callback) {
+            std::move(callback).Run(true);
+            bind_run_loop.Quit();
+          });
+  UpdateRoutes(mojom::MediaRouteProviderId::CAST, {route});
+  bind_run_loop.Run();
+  EXPECT_NE(nullptr, static_cast<MediaRouter*>(router())
+                         ->GetMirroringMediaControllerHost(kRouteId));
+}
+
 TEST_F(MediaRouterDesktopTest, OnUserGesture) {
   auto media_sink_service = std::make_unique<MockDualMediaSinkService>();
   SetMockSinkServiceForTest(media_sink_service.get());
@@ -1256,5 +1457,69 @@ TEST_F(MediaRouterDesktopTest,
   SetMockSinkServiceForTest(nullptr);
 }
 #endif  // !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
+
+TEST_F(MediaRouterDesktopTest,
+       CreateRouteWithDesktopSourceRequestsForcedAudioOn) {
+  ProvideTestSink(mojom::MediaRouteProviderId::CAST, kSinkId);
+  content::RenderViewHostTestEnabler rvh_test_enabler;
+  std::unique_ptr<content::WebContents> web_contents(
+      content::WebContentsTester::CreateTestWebContents(profile(), nullptr));
+
+  for (bool audio_share : {true, false}) {
+    const content::DesktopMediaID kScreenId(
+        content::DesktopMediaID::TYPE_SCREEN, 42, audio_share);
+    FakeDesktopMediaPickerFactory::TestFlags test_flags[] = {{
+        .expect_screens = true,
+        .expect_audio = true,
+        .picker_result = kScreenId,
+    }};
+    FakeDesktopMediaPickerFactory picker_factory;
+    picker_factory.SetTestFlags(test_flags);
+
+    SetDesktopPickerForTest(
+        std::make_unique<DesktopMediaPickerController>(&picker_factory));
+    base::ScopedClosureRunner reset_picker(
+        base::BindOnce(&MediaRouterDesktopTest::SetDesktopPickerForTest,
+                       base::Unretained(this), nullptr));
+
+    const std::string expected_source_id =
+        MediaSource::ForDesktop(kScreenId.ToString(), audio_share).id();
+    EXPECT_CALL(
+        mock_cast_provider_,
+        CreateRouteInternal(expected_source_id, kSinkId, _,
+                            url::Origin::Create(GURL(kOrigin)), _, _, _))
+        .WillOnce(
+            WithArg<6>([&expected_source_id](
+                           mojom::MediaRouteProvider::CreateRouteCallback& cb) {
+              std::move(cb).Run(
+                  MediaRoute(kRouteId, MediaSource(expected_source_id), kSinkId,
+                             kDescription, true),
+                  nullptr, std::nullopt, mojom::RouteRequestResultCode::OK);
+            }));
+
+    RouteResponseCallbackHandler handler;
+    base::RunLoop run_loop;
+    EXPECT_CALL(handler, DoInvoke(testing::NotNull(), Not(""), "",
+                                  mojom::RouteRequestResultCode::OK, _))
+        .WillOnce([&run_loop]() { run_loop.Quit(); });
+    static_cast<MediaRouter*>(router())->CreateRoute(
+        MediaSource::ForUnchosenDesktop().id(), kSinkId,
+        url::Origin::Create(GURL(kOrigin)), web_contents.get(),
+        base::BindOnce(&RouteResponseCallbackHandler::Invoke,
+                       base::Unretained(&handler)),
+        base::Milliseconds(kTimeoutMillis));
+    run_loop.Run();
+
+    EXPECT_TRUE(test_flags[0].picker_shown);
+    ASSERT_TRUE(picker_factory.picker());
+    const DesktopMediaPicker::Params params =
+        picker_factory.picker()->GetParams();
+    EXPECT_EQ(params.request_source,
+              DesktopMediaPicker::Params::RequestSource::kCast);
+    EXPECT_TRUE(params.select_only_screen);
+    EXPECT_TRUE(params.request_audio);
+    EXPECT_TRUE(params.force_audio_on);
+  }
+}
 
 }  // namespace media_router

@@ -31,6 +31,7 @@
 #include "chrome/browser/extensions/menu_manager.h"
 #include "chrome/browser/extensions/menu_manager_factory.h"
 #include "chrome/browser/extensions/test_extension_environment.h"
+#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/indigo/indigo_metrics.h"
@@ -127,6 +128,7 @@
 #include "content/public/test/web_contents_tester.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/test_extension_prefs.h"
+#include "extensions/buildflags/buildflags.h"
 #include "extensions/common/url_pattern.h"
 #include "media/base/media_switches.h"
 #include "net/base/url_util.h"
@@ -909,6 +911,45 @@ TEST_F(RenderViewContextMenuPrefsTest, IsCustomCommandIdEnabled) {
   EXPECT_FALSE(menu->IsCommandIdEnabled(IDC_CONTENT_CONTEXT_CUSTOM_FIRST));
 }
 
+// Checks that labels of renderer-supplied custom items are treated as plain
+// text and that the items can't be activated by typing a single character.
+TEST_F(RenderViewContextMenuPrefsTest, CustomItemsAreUntrusted) {
+  auto make_item = [](blink::mojom::CustomContextMenuItemType type,
+                      unsigned action, std::u16string label) {
+    auto item = blink::mojom::CustomContextMenuItem::New();
+    item->type = type;
+    item->action = action;
+    item->label = std::move(label);
+    item->enabled = true;
+    return item;
+  };
+  content::ContextMenuParams params = CreateParams(MenuItem::PAGE);
+  params.custom_items.push_back(make_item(
+      blink::mojom::CustomContextMenuItemType::kOption, 1, u"&Option"));
+  params.custom_items.push_back(
+      make_item(blink::mojom::CustomContextMenuItemType::kCheckableOption, 2,
+                u"&Checkable"));
+  auto submenu = make_item(blink::mojom::CustomContextMenuItemType::kSubMenu, 3,
+                           u"&Submenu");
+  submenu->submenu.push_back(make_item(
+      blink::mojom::CustomContextMenuItemType::kOption, 4, u"&Nested"));
+  params.custom_items.push_back(std::move(submenu));
+
+  auto menu = std::make_unique<TestRenderViewContextMenu>(
+      *web_contents()->GetPrimaryMainFrame(), params);
+  menu->Init();
+
+  for (unsigned action : {1u, 2u, 3u, 4u}) {
+    SCOPED_TRACE(action);
+    auto model_and_index = menu->GetMenuModelAndItemIndex(
+        RenderViewContextMenuBase::ConvertToContentCustomCommandId(action));
+    ASSERT_TRUE(model_and_index.has_value());
+    const auto [model, index] = *model_and_index;
+    EXPECT_FALSE(model->MayHaveMnemonicsAt(index));
+    EXPECT_FALSE(model->CanActivateByCharacterAt(index));
+  }
+}
+
 // Check that if image is broken "Load image" menu item is present.
 TEST_F(RenderViewContextMenuPrefsTest, LoadBrokenImage) {
   content::ContextMenuParams params = CreateParams(MenuItem::IMAGE);
@@ -1071,6 +1112,44 @@ TEST_F(RenderViewContextMenuPrefsTest, OpenLinkNavigationInitiatorSet) {
   EXPECT_EQ(delegate.last_navigation_params()->initiator_origin->GetURL(),
             params.page_url.DeprecatedGetOriginAsURL());
 }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+TEST_F(RenderViewContextMenuPrefsTest,
+       PdfProcessSanitizesExtensionInitiatorOrigin) {
+  TestNavigationDelegate delegate;
+  web_contents()->SetDelegate(&delegate);
+  content::RenderFrameHost& main_frame = *web_contents()->GetPrimaryMainFrame();
+  static_cast<content::MockRenderProcessHost*>(main_frame.GetProcess())
+      ->SetIsPdf(true);
+
+  const url::Origin ext_opaque_origin =
+      url::Origin::Create(
+          GURL("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/test.pdf"))
+          .DeriveNewOpaqueOrigin();
+  content::ContextMenuParams params = CreateParams(MenuItem::LINK);
+  params.unfiltered_link_url = params.link_url;
+  params.frame_origin = ext_opaque_origin;
+  auto menu = std::make_unique<TestRenderViewContextMenu>(main_frame, params);
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB, 0);
+  ASSERT_TRUE(delegate.last_navigation_params());
+  ASSERT_TRUE(delegate.last_navigation_params()->initiator_origin.has_value());
+  EXPECT_TRUE(delegate.last_navigation_params()->initiator_origin->opaque());
+  EXPECT_FALSE(delegate.last_navigation_params()
+                   ->initiator_origin->GetTupleOrPrecursorTupleIfOpaque()
+                   .IsValid());
+
+  // Non-extension origins in a PDF process must keep their origin/precursor.
+  const url::Origin https_opaque_origin =
+      url::Origin::Create(GURL("https://example.com/doc.pdf"))
+          .DeriveNewOpaqueOrigin();
+  params.frame_origin = https_opaque_origin;
+  menu = std::make_unique<TestRenderViewContextMenu>(main_frame, params);
+  menu->ExecuteCommand(IDC_CONTENT_CONTEXT_OPENLINKNEWTAB, 0);
+  ASSERT_TRUE(delegate.last_navigation_params());
+  EXPECT_EQ(delegate.last_navigation_params()->initiator_origin,
+            https_opaque_origin);
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 TEST_F(RenderViewContextMenuPrefsTest,
        SearchWebForNewTabAppendsSourceParameter) {

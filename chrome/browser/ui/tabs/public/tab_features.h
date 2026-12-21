@@ -33,6 +33,7 @@
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/buildflags.h"
 #include "components/compose/buildflags.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "components/offline_pages/buildflags/buildflags.h"
 #include "components/safe_browsing/buildflags.h"
 #include "components/signin/public/base/signin_buildflags.h"
@@ -50,7 +51,6 @@ class BookmarkPageActionController;
 class BreadcrumbManagerTabHelper;
 class BrowserSyncedTabDelegate;
 class ChromeFacilitatedPaymentsClient;
-class CollaborationMessagingPageActionController;
 class CommitLimitOOMRecoveryTracker;
 class ConnectionHelpTabHelper;
 class CookieControlsPageActionController;
@@ -166,6 +166,12 @@ class DiscountsPageActionViewController;
 class InStockNotificationManager;
 class PriceInsightsPageActionViewController;
 }  // namespace commerce
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+namespace enterprise_connectors {
+class ContentAreaAccountTabHelper;
+}  // namespace enterprise_connectors
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
 
 namespace enterprise_data_protection {
 class DataProtectionNavigationController;
@@ -314,13 +320,16 @@ namespace payments {
 class WebPaymentsObserver;
 }  // namespace payments
 
-namespace tab_groups {
-class CollaborationMessagingTabData;
-}  // namespace tab_groups
 
 namespace tasks {
 class TaskTabHelper;
 }  // namespace tasks
+
+#if !BUILDFLAG(IS_ANDROID)
+namespace text_selection {
+class TextSelectionActionTabHelper;
+}  // namespace text_selection
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 namespace lens {
 class GoogleSearchSuggestionTool;
@@ -404,6 +413,7 @@ class TabAlertController;
 class TabAttachmentTracker;
 class TabCreationMetricsController;
 class TabDialogManager;
+class TabFreezingVoteController;
 class TabInterface;
 
 // This class owns the core controllers for features that are scoped to a given
@@ -456,6 +466,14 @@ class TabFeatures {
                            content::WebContents* old_contents,
                            content::WebContents* new_contents);
 
+  // Creates or destroys the Glic selection sender and observer to match
+  // `GlicEnabling::IsEnabledForProfile(profile)`.
+  void UpdateGlicSelectionState(tabs::TabInterface* tab, Profile* profile);
+
+#if !BUILDFLAG(IS_ANDROID)
+  void CreateTextSelectionActionTabHelper(tabs::TabInterface& tab,
+                                          content::WebContents* web_contents);
+#endif  // !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<TabUIHelper> tab_ui_helper_;
 
   std::unique_ptr<permissions::PermissionIndicatorsTabData>
@@ -512,7 +530,15 @@ class TabFeatures {
   std::unique_ptr<enterprise_net::EnterpriseProxyTabHelper>
       enterprise_proxy_tab_helper_;
 
-  // Holds subscriptions for TabInterface callbacks.
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+  // Reads the Google account active in the page from its meta tag, for
+  // enterprise content analysis. Only set while
+  // `kEnterpriseActiveAccountMetaTag` is enabled.
+  std::unique_ptr<enterprise_connectors::ContentAreaAccountTabHelper>
+      content_area_account_tab_helper_;
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS)
+
+  // Holds subscriptions for TabInterface and feature-lifecycle callbacks.
   std::vector<base::CallbackListSubscription> tab_subscriptions_;
 
   // Responsible for managing the "Intent Picker" page action.
@@ -563,13 +589,6 @@ class TabFeatures {
   std::unique_ptr<commerce::DiscountsPageActionViewController>
       commerce_discounts_page_action_view_controller_;
 
-  // Contains the recent collaboration message for a shared tab.
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging_tab_data_;
-
-  // Responsible for managing the "Show Collaboration History" page action.
-  std::unique_ptr<CollaborationMessagingPageActionController>
-      collaboration_messaging_page_action_controller_;
 
   // Manages the Cookie Controls page action.
   std::unique_ptr<CookieControlsPageActionController>
@@ -587,6 +606,12 @@ class TabFeatures {
   std::unique_ptr<glic::GlicTabIndicatorHelper> glic_tab_indicator_helper_;
   std::unique_ptr<glic::GlicSidePanelCoordinator> glic_side_panel_coordinator_;
   std::unique_ptr<glic::SelectionContextSender> glic_selection_context_sender_;
+#if !BUILDFLAG(IS_ANDROID)
+  // Declared before `glic_selection_observer_` so `glic_selection_observer_` is
+  // destroyed while this helper is still alive.
+  std::unique_ptr<text_selection::TextSelectionActionTabHelper>
+      text_selection_action_tab_helper_;
+#endif  // !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<glic::GlicSelectionObserver> glic_selection_observer_;
   std::unique_ptr<glic::GlicWebDragObserver> glic_web_drag_observer_;
   std::unique_ptr<selection::SuggestionService> selection_suggestion_service_;
@@ -820,6 +845,8 @@ class TabFeatures {
       filter_navigation_observer_;
 
   std::unique_ptr<TabAttachmentTracker> tab_attachment_tracker_;
+
+  std::unique_ptr<TabFreezingVoteController> tab_freezing_vote_controller_;
 
   // Prefetches zero-prefix suggestions on opening or switching to an NTP.
   std::unique_ptr<ZeroSuggestPrefetchTabHelper>

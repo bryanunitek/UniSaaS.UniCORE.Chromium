@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <utility>
 
 #include "base/check_deref.h"
@@ -175,7 +176,7 @@ BrowserAccessibilityManager::AsBrowserAccessibilityManager() const {
 BrowserAccessibilityManager::BrowserAccessibilityManager(
     AXNodeIdDelegate& node_id_delegate,
     AXPlatformTreeManagerDelegate* delegate)
-    : AXPlatformTreeManager(std::make_unique<AXSerializableTree>()),
+    : AXPlatformTreeManager(std::make_unique<AXTree>()),
       delegate_(delegate),
       node_id_delegate_(node_id_delegate),
       user_is_navigating_away_(false),
@@ -532,15 +533,16 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
     UpdateDeviceScaleFactor();
 
   // Optionally merge multiple tree updates into fewer updates.
-  const std::vector<AXTreeUpdate>* tree_updates = &details.updates;
+  std::vector<AXTreeUpdate>* tree_updates = &details.updates;
   std::vector<AXTreeUpdate> merged_tree_updates;
   if (MergeAXTreeUpdates(details.updates, &merged_tree_updates)) {
     tree_updates = &merged_tree_updates;
   }
 
   // Process all changes to the accessibility tree first.
-  for (const AXTreeUpdate& tree_update : *tree_updates) {
-    if (!ax_tree()->Unserialize(tree_update)) {
+  for (AXTreeUpdate& tree_update : *tree_updates) {
+    const size_t update_nodes_size = tree_update.nodes.size();
+    if (!ax_tree()->Unserialize(std::move(tree_update))) {
       // This is a fatal error, but if there is a delegate, it will handle the
       // error result and recover by re-creating the manager. After a max
       // threshold number of errors is reached, it will crash the browser.
@@ -559,7 +561,7 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
     // means a node just got repeated or something harmless like that,
     // but it should still be investigated and could be the sign of a
     // performance issue.
-    CHECK_LE(static_cast<int>(tree_update.nodes.size()), ax_tree()->size(),
+    CHECK_LE(static_cast<int>(update_nodes_size), ax_tree()->size(),
              base::NotFatalUntil::M163);
     // Every node in the AXTree must also be in BAM's map. However, the BAM map
     // can have extra nodes, specifically extra mac nodes from AXTableInfo.
@@ -569,7 +571,7 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
 
   CHECK(ax_tree()->root(), base::NotFatalUntil::M163);
 
-  EnsureParentConnectionIfNotRootManager();
+  AttemptParentTreeConnection();
   if (!alive) {
     return true;
   }
@@ -578,8 +580,11 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
     // TODO(accessibility) Change AXEventGenerator() to avoid doing any work
     // and avoid queuing any events when CanFireEvents() is false.
     for (const AXEvent& event : details.events) {
-      if (event.event_type != ax::mojom::Event::kLoadComplete)
+      if (event.event_type == ax::mojom::Event::kLoadStart) {
+        defer_load_complete_event_ = false;
+      } else if (event.event_type == ax::mojom::Event::kLoadComplete) {
         defer_load_complete_event_ = true;
+      }
     }
     event_generator().ClearEvents();
     return true;
@@ -624,17 +629,21 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
   // Allow derived classes to do event pre-processing.
   BeforeAccessibilityEvents();
 
-  bool received_load_complete_event = false;
+  // If this batch starts a new load, cancel any stale deferred `kLoadComplete`
+  // from an earlier load (consistent with the `!CanFireEvents()` path above).
+  if (defer_load_complete_event_) {
+    for (const AXEvent& event : details.events) {
+      if (event.event_type == ax::mojom::Event::kLoadStart) {
+        defer_load_complete_event_ = false;
+        break;
+      }
+    }
+  }
 
   // If an earlier load complete event was suppressed, fire it now.
-  if (defer_load_complete_event_) {
-    received_load_complete_event = true;
-    defer_load_complete_event_ = false;
-    FireSourceEvent(ax::mojom::Event::kLoadComplete,
-                    GetBrowserAccessibilityRoot(), -1);
-    if (!alive) {
-      return true;
-    }
+  bool received_load_complete_event = FireDeferredLoadCompleteIfNeeded();
+  if (!alive) {
+    return true;
   }
 
   // Fire any events related to changes to the tree that come from ancestors of
@@ -783,6 +792,7 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
   }
 
   if (received_load_complete_event) {
+    is_post_load_ = true;
     // Fire a focus event after the document has finished loading, but after all
     // the platform independent events have already fired.
     // Some screen readers need a focus event in order to work properly.
@@ -792,20 +802,21 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
     }
   }
 
+  // Complement `AttemptParentTreeConnection()` above: connect any
+  // already-serialized child trees whose host node in this tree now exposes
+  // their `kChildTreeId`, and flush any deferred load-complete events before
+  // finalizing this batch.
+  AttemptChildTreeConnections();
+  if (!alive) {
+    return true;
+  }
+
   // Allow derived classes to do event post-processing. This must run after
   // all generated and source events so that finalized UIA events (e.g.
   // Text_TextChanged, TestComplete) are raised in the correct order.
   FinalizeAccessibilityEvents();
   if (!alive) {
     return true;
-  }
-
-  if (!is_post_load_) {
-    for (const AXEvent& event : details.events) {
-      if (event.event_type == ax::mojom::Event::kLoadComplete) {
-        is_post_load_ = true;
-      }
-    }
   }
 
   if (!accessibility_events_callback_for_testing_.is_null()) {
@@ -818,6 +829,104 @@ bool BrowserAccessibilityManager::OnAccessibilityEvents(
 void BrowserAccessibilityManager::BeforeAccessibilityEvents() {}
 
 void BrowserAccessibilityManager::FinalizeAccessibilityEvents() {}
+
+bool BrowserAccessibilityManager::FireDeferredLoadCompleteIfNeeded() {
+  if (!std::exchange(defer_load_complete_event_, false)) {
+    return false;
+  }
+  is_post_load_ = true;
+  FireSourceEvent(ax::mojom::Event::kLoadComplete,
+                  GetBrowserAccessibilityRoot(), -1);
+  return true;
+}
+
+bool BrowserAccessibilityManager::HasWaitingChildTreeOrDeferredLoadComplete(
+    int max_depth) const {
+  if (!connected_to_parent_tree_node_ || defer_load_complete_event_) {
+    return true;
+  }
+  if (max_depth <= 0) {
+    return false;
+  }
+  const std::map<AXTreeID, std::set<AXNodeID>>& child_map =
+      ax_tree()->child_tree_id_reverse_map();
+  if (child_map.empty()) {
+    return false;
+  }
+  const AXTreeID tree_id = GetTreeID();
+  for (const auto& [child_tree_id, host_ids] : child_map) {
+    BrowserAccessibilityManager* child = FromID(child_tree_id);
+    if (!child || child == this || child->GetParentTreeID() != tree_id) {
+      continue;
+    }
+    if (child->HasWaitingChildTreeOrDeferredLoadComplete(max_depth - 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void BrowserAccessibilityManager::AttemptChildTreeConnections() {
+  const std::map<AXTreeID, std::set<AXNodeID>>& child_map =
+      ax_tree()->child_tree_id_reverse_map();
+  if (child_map.empty()) {
+    return;
+  }
+
+  const AXTreeID tree_id = GetTreeID();
+  std::vector<AXTreeID> waiting_children;
+  for (const auto& [child_tree_id, host_ids] : child_map) {
+    BrowserAccessibilityManager* child = FromID(child_tree_id);
+    if (!child || child == this || child->GetParentTreeID() != tree_id) {
+      continue;
+    }
+    if (child->HasWaitingChildTreeOrDeferredLoadComplete()) {
+      waiting_children.push_back(child_tree_id);
+    }
+  }
+  if (waiting_children.empty()) {
+    return;
+  }
+
+  base::WeakPtr<AXTreeManager> alive = GetWeakPtr();
+  for (const AXTreeID& child_tree_id : waiting_children) {
+    BrowserAccessibilityManager* child = FromID(child_tree_id);
+    if (!child || child == this || child->GetParentTreeID() != tree_id ||
+        !child->GetRoot()) {
+      continue;
+    }
+    base::WeakPtr<AXTreeManager> child_alive = child->GetWeakPtr();
+    child->AttemptParentTreeConnection();
+    if (!alive) {
+      return;
+    }
+    if (!child_alive || !child->CanFireEvents()) {
+      continue;
+    }
+    if (child->FireDeferredLoadCompleteIfNeeded()) {
+      if (!alive) {
+        return;
+      }
+      if (child_alive) {
+        BrowserAccessibilityManager* focus_manager =
+            child->IsWebContentSource() ? child->GetManagerForRootFrame()
+                                        : child;
+        if (focus_manager) {
+          focus_manager->FireFocusEventsIfNeeded();
+        }
+      }
+      if (!alive) {
+        return;
+      }
+    }
+    if (child_alive) {
+      child->AttemptChildTreeConnections();
+    }
+    if (!alive) {
+      return;
+    }
+  }
+}
 
 void BrowserAccessibilityManager::OnLocationChanges(
     const AXLocationAndScrollUpdates& changes) {
@@ -1946,6 +2055,9 @@ void BrowserAccessibilityManager::OnAtomicUpdateFinished(
     bool root_changed,
     const std::vector<AXTreeObserver::Change>& changes) {
   AXTreeManager::OnAtomicUpdateFinished(tree, root_changed, changes);
+  if (root_changed) {
+    defer_load_complete_event_ = false;
+  }
   // Calls OnDataChanged on newly created, reparented or changed nodes.
   for (const auto& change : changes) {
     AXNode* node = change.node;
@@ -2068,7 +2180,7 @@ bool BrowserAccessibilityManager::IsWebContentSource() const {
 
 AXTreeUpdate BrowserAccessibilityManager::SnapshotAXTreeForTesting() {
   std::unique_ptr<AXTreeSource<const AXNode*, AXTreeData*, AXNodeData>>
-      tree_source(ax_serializable_tree()->CreateTreeSource());
+      tree_source = CreateAXTreeSource(ax_tree());
   AXTreeSerializer<const AXNode*, std::vector<const AXNode*>, AXTreeUpdate*,
                    AXTreeData*, AXNodeData>
       serializer(tree_source.get());
@@ -2250,6 +2362,7 @@ void BrowserAccessibilityManager::CollectChangedNodesAndParentsForAtomicUpdate(
     AXTree* tree,
     const std::vector<AXTreeObserver::Change>& changes,
     absl::flat_hash_set<AXPlatformNode*>* nodes_needing_update) {
+  nodes_needing_update->reserve(nodes_needing_update->size() + changes.size());
   // The nodes that need to be updated are all of the nodes that were changed,
   // plus some parents.
   for (const auto& change : changes) {
@@ -2334,7 +2447,7 @@ bool BrowserAccessibilityManager::ShouldFireEventForNode(
 std::unique_ptr<BrowserAccessibility>
 BrowserAccessibilityManager::CreateBrowserAccessibility(AXNode* node) {
 #if !BUILDFLAG(IS_ANDROID)
-  return BrowserAccessibility::Create(this, node);
+  return BrowserAccessibility::Create(node);
 #else
   NOTREACHED();
 #endif

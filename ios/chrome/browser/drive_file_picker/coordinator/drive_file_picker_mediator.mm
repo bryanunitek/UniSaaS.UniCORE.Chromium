@@ -189,7 +189,7 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
 }
 
 - (void)dealloc {
-  CHECK(!_authenticationService, base::NotFatalUntil::M155);
+  CHECK(!_authenticationService);
 }
 
 #pragma mark - Public properties
@@ -1233,14 +1233,12 @@ constexpr base::TimeDelta kClearItemsDelay = base::Seconds(2.0);
     [weakSelf.driveFilePickerHandler
         setDriveFilePickerSelectedIdentity:identity];
   };
-  // TODO(crbug.com/344812396): Add the identites block.
   UIMenuElement* identitiesMenu = [actionFactory
       menuToSelectDriveIdentityWithIdentities:signin::GetIdentitiesOnDevice(
                                                   _identityManager,
                                                   _accountManagerService)
                               currentIdentity:_collection->GetIdentity()
                                         block:actionResult];
-  // TODO(crbug.com/344812396): Add the new account block.
   UIAction* addAccountAction =
       [actionFactory actionToAddAccountForDriveWithBlock:^{
         [weakSelf.delegate mediatorDidTapAddAccount:weakSelf];

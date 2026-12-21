@@ -83,9 +83,6 @@ BASE_FEATURE(kAutoScreenBrightness, base::FEATURE_ENABLED_BY_DEFAULT);
 // in on a new device.
 BASE_FEATURE(kAutoSignOut, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enables params tuning experiment for autocorrect on ChromeOS.
-BASE_FEATURE(kAutocorrectParamsTuning, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // If enabled, the autozoom nudge shown prefs will be reset at the start of
 // each new user session.
 BASE_FEATURE(kAutozoomNudgeSessionReset, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -269,6 +266,9 @@ BASE_FEATURE(kBocaScreenSharingTeacher, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables or disables sharing student's screen in the Boca app.
 BASE_FEATURE(kBocaScreenSharingStudent, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enables using Boca mojom APIs instead of chrome.tabs and chrome.windows
+// extension APIs in the Boca student UI.
+BASE_FEATURE(kBocaUseMojomForTabsAndWindows, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables Camera Cloud Storage for saving photos and videos on Google Drive
 // or OneDrive, controlled by CameraSaveLocation policy.
@@ -397,6 +397,11 @@ BASE_FEATURE(kCrosPrivacyHub, base::FEATURE_ENABLED_BY_DEFAULT);
 // Enables cros safety service for trust and safety filtering for the text/image
 // output of on-device gen ai models.
 BASE_FEATURE(kCrosSafetyService, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Resolves ChromeOS-only regional SODA language packs (such as `en-GB` and
+// `fr-CA`) in `speech::GetLanguageCode()`. Kill switch for the Dictation,
+// Projector, and BabelOrca switch to on-device regional packs.
+BASE_FEATURE(kCrosSodaRegionalLanguageCode, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Uses cross-fade animation (for size changes) and transform animation (for
 // position-only changes) instead of bounds animation when animating window
@@ -704,14 +709,6 @@ BASE_FEATURE(kForceOnDeviceAppControlsForAllRegions,
 // For more info, see go/crosforest.
 BASE_FEATURE(kForestFeature, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// When enabled, there will be an alert bubble showing up when the device
-// returns from low brightness (e.g., sleep, closed cover) without a lock screen
-// and the active window is in fullscreen.
-// TODO(crbug.com/40140761): Remove this after the feature is launched.
-BASE_FEATURE(kFullscreenAlertBubble,
-             "EnableFullscreenBubble",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Controls whether the fwupd dbus client should be active. This is used only
 // for testing to prevent the fwupd service from spooling and re-activating
 // powerd service.
@@ -925,11 +922,6 @@ BASE_FEATURE(kImeDownloaderExperiment, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enable or disable proto-based communication for IME Service.
 BASE_FEATURE(kImeServiceProto, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Enable or disable system emoji picker mojo based emoji search
-BASE_FEATURE(kImeSystemEmojiPickerMojoSearch,
-             "SystemEmojiPickerMojoSearch",
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Enable or disable system emoji picker global emoji variant grouping
 BASE_FEATURE(kImeSystemEmojiPickerVariantGrouping,
              "SystemEmojiPickerVariantGrouping",
@@ -1093,9 +1085,6 @@ const base::FeatureParam<base::TimeDelta> kEcheScanningCycleOffTime{
 // Enables a limit on the number of notifications that can show.
 BASE_FEATURE(kNotificationLimit, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enables notifications to be shown within context menus.
-BASE_FEATURE(kNotificationsInContextMenu, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Controls whether to enable on-device grammar check service.
 BASE_FEATURE(kOnDeviceGrammarCheck, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1190,10 +1179,6 @@ BASE_FEATURE(kOrcaServiceProto, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables or disables Orca resizing support.
 BASE_FEATURE(kOrcaResizingSupport, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Enables Jelly colors and components to appear in the Parent Access Widget
-// if jelly-colors is also enabled.
-BASE_FEATURE(kParentAccessJelly, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // During online re-authentication, routes users whose PinWeaver-backed
 // password auth factor is locked out (too many wrong attempts) to cryptohome
 // recovery if they have a recovery factor, instead of failing with a generic
@@ -1239,9 +1224,6 @@ BASE_FEATURE(kProjectorServerSideRecognitionFallbackImpl,
 BASE_FEATURE(kProjectorCustomThumbnail,
              "kProjectorCustomThumbnail",
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Controls whether the transcript muting feature is enabled.
-BASE_FEATURE(kProjectorMuting, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Controls whether higher version transcripts should be redirected to PWA.
 BASE_FEATURE(kProjectorRedirectToPwa, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1319,11 +1301,9 @@ BASE_FEATURE(kSeaPenQueryRewrite, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSeaPenUseExptTemplate, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables automated control of the refresh rate for the internal display.
+// Note that this feature is controlled per-board via cros_config
+// (SEAMLESS_REFRESH_RATE_SWITCHING in cros_config_proto_converter.py).
 BASE_FEATURE(kSeamlessRefreshRateSwitching, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables displaying separate network icons for different networks types.
-// https://crbug.com/902409
-BASE_FEATURE(kSeparateNetworkIcons, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // With this feature enabled, the shortcut app badge is painted in the UI
 // instead of being part of the shortcut app icon.
@@ -1880,6 +1860,10 @@ bool IsBocaScreenSharingStudentEnabled() {
   return base::FeatureList::IsEnabled(kBocaScreenSharingStudent);
 }
 
+bool IsBocaUseMojomForTabsAndWindowsEnabled() {
+  return base::FeatureList::IsEnabled(kBocaUseMojomForTabsAndWindows);
+}
+
 bool IsOnTaskStatusCheckEnabled() {
   return base::FeatureList::IsEnabled(kOnTaskStatusCheck);
 }
@@ -2071,10 +2055,6 @@ bool ShouldForceEnableServerSideSpeechRecognition() {
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING);
 }
 
-bool IsFullscreenAlertBubbleEnabled() {
-  return base::FeatureList::IsEnabled(kFullscreenAlertBubble);
-}
-
 bool IsBlockFwupdClientEnabled() {
   return base::FeatureList::IsEnabled(kBlockFwupdClient);
 }
@@ -2260,10 +2240,6 @@ bool IsNotificationLimitEnabled() {
   return base::FeatureList::IsEnabled(kNotificationLimit);
 }
 
-bool IsNotificationsInContextMenuEnabled() {
-  return base::FeatureList::IsEnabled(kNotificationsInContextMenu);
-}
-
 bool IsNssDbClientCertsRollbackEnabled() {
   return base::FeatureList::IsEnabled(kEnableNssDbClientCertsRollback);
 }
@@ -2345,10 +2321,6 @@ bool IsOobeSplitModifierKeyboardInfoEnabled() {
   return base::FeatureList::IsEnabled(kOobeSplitModifierKeyboardInfo);
 }
 
-bool IsParentAccessJellyEnabled() {
-  return base::FeatureList::IsEnabled(kParentAccessJelly);
-}
-
 bool IsPasswordLockoutRecoveryRoutingEnabled() {
   return base::FeatureList::IsEnabled(kPasswordLockoutRecoveryRouting);
 }
@@ -2388,10 +2360,6 @@ bool IsProjectorCustomThumbnailEnabled() {
 bool IsProjectorServerSideRecognitionFallbackImplEnabled() {
   return base::FeatureList::IsEnabled(
       kProjectorServerSideRecognitionFallbackImpl);
-}
-
-bool IsProjectorMutingEnabled() {
-  return base::FeatureList::IsEnabled(kProjectorMuting);
 }
 
 bool IsProjectorRedirectToPwaEnabled() {
@@ -2456,10 +2424,6 @@ bool IsSeaPenTextInputTranslationEnabled() {
 bool IsSeaPenUseExptTemplateEnabled() {
   return IsSeaPenEnabled() &&
          base::FeatureList::IsEnabled(kSeaPenUseExptTemplate);
-}
-
-bool IsSeparateNetworkIconsEnabled() {
-  return base::FeatureList::IsEnabled(kSeparateNetworkIcons);
 }
 
 bool IsSeparateWebAppShortcutBadgeIconEnabled() {

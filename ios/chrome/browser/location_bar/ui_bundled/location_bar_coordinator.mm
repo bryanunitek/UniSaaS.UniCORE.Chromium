@@ -7,20 +7,13 @@
 #import "base/check.h"
 #import "base/memory/ptr_util.h"
 #import "base/memory/raw_ptr.h"
-#import "base/metrics/histogram_functions.h"
-#import "base/metrics/histogram_macros.h"
-#import "base/notreached.h"
 #import "base/strings/sys_string_conversions.h"
-#import "base/supports_user_data.h"
 #import "components/feature_engagement/public/event_constants.h"
 #import "components/feature_engagement/public/tracker.h"
 #import "components/omnibox/browser/aim_eligibility_service.h"
 #import "components/omnibox/browser/location_bar_model_impl.h"
-#import "components/omnibox/browser/omnibox_text_util.h"
-#import "components/omnibox/common/omnibox_features.h"
 #import "components/open_from_clipboard/clipboard_recent_content.h"
 #import "components/prefs/pref_service.h"
-#import "components/profile_metrics/browser_profile_type.h"
 #import "components/search_engines/util.h"
 #import "components/send_tab_to_self/metrics_util.h"
 #import "components/send_tab_to_self/send_tab_to_self_sync_service.h"
@@ -33,10 +26,6 @@
 #import "ios/chrome/browser/badges/ui_bundled/badge_mediator.h"
 #import "ios/chrome/browser/badges/ui_bundled/badge_view_controller.h"
 #import "ios/chrome/browser/badges/ui_bundled/badge_view_visibility_delegate.h"
-#import "ios/chrome/browser/badges/ui_bundled/incognito_badge_mediator.h"
-#import "ios/chrome/browser/badges/ui_bundled/incognito_badge_view_controller.h"
-#import "ios/chrome/browser/badges/ui_bundled/incognito_badge_view_visibility_delegate.h"
-#import "ios/chrome/browser/composebox/coordinator/composebox_availability.h"
 #import "ios/chrome/browser/composebox/menu/coordinator/composebox_menu_coordinator.h"
 #import "ios/chrome/browser/composebox/public/composebox_entrypoint.h"
 #import "ios/chrome/browser/contextual_panel/entrypoint/coordinator/contextual_panel_entrypoint_coordinator.h"
@@ -48,9 +37,6 @@
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
-#import "ios/chrome/browser/fullscreen/public/fullscreen_metrics.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_updater.h"
 #import "ios/chrome/browser/infobars/model/infobar_metrics_recorder.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_entrypoint.h"
@@ -71,7 +57,6 @@
 #import "ios/chrome/browser/omnibox/model/placeholder_service/placeholder_service.h"
 #import "ios/chrome/browser/omnibox/model/placeholder_service/placeholder_service_factory.h"
 #import "ios/chrome/browser/omnibox/public/omnibox_presentation_context.h"
-#import "ios/chrome/browser/omnibox/ui/omnibox_focus_delegate.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter.h"
 #import "ios/chrome/browser/reader_mode/coordinator/reader_mode_chip_coordinator.h"
 #import "ios/chrome/browser/reader_mode/model/reader_mode_web_state_utils.h"
@@ -79,9 +64,9 @@
 #import "ios/chrome/browser/send_tab_to_self/model/send_tab_to_self_util.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/browser_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service_factory.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
@@ -94,14 +79,12 @@
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_overlay_commands.h"
 #import "ios/chrome/browser/shared/public/commands/page_action_menu_commands.h"
-#import "ios/chrome/browser/shared/public/commands/page_action_menu_entry_point_commands.h"
 #import "ios/chrome/browser/shared/public/commands/page_info_commands.h"
 #import "ios/chrome/browser/shared/public/commands/search_image_with_lens_command.h"
 #import "ios/chrome/browser/shared/public/commands/send_tab_to_self_commands.h"
 #import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
-#import "ios/chrome/browser/shared/ui/util/pasteboard_util.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/shared/ui/util/util_swift.h"
 #import "ios/chrome/browser/sharing/ui_bundled/sharing_coordinator.h"
@@ -123,14 +106,6 @@
 
 namespace {
 const size_t kMaxURLDisplayChars = 32 * 1024;
-
-// Tracks the number of active windows for which the AI Hub new feature badge
-// has been shown. Avoids calling ShouldTriggerHelpUI more than once when the
-// IPH is already showing.
-struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
-  int activeWindows = 0;
-  static constexpr char key[] = "AIHubBadgeActiveWindowsData";
-};
 }  // namespace
 
 @interface LocationBarCoordinator () <
@@ -140,13 +115,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
     LocationBarSteadyViewConsumer,
     LocationBarViewControllerDelegate,
     URLDragDataSource> {
-  // Observer that updates `viewController` for fullscreen events.
-  std::unique_ptr<FullscreenUIUpdater> _omniboxFullscreenUIUpdater;
-  // Observer that updates BadgeViewController for fullscreen events.
-  std::unique_ptr<FullscreenUIUpdater> _badgeFullscreenUIUpdater;
-  // Observer that updates IncognitoBadgeViewController for fullscreen events.
-  std::unique_ptr<FullscreenUIUpdater> _incognitoBadgeFullscreenUIUpdater;
-
   // Observer that updates the view controllers for fullscreen events using the
   // FullscreenBrowserAgent.
   std::unique_ptr<FullscreenBrowserAgentObserverBridge>
@@ -169,17 +137,10 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
 }
 // Whether the coordinator is started.
 @property(nonatomic, assign, getter=isStarted) BOOL started;
-// Whether this coordinator triggered the AI Hub new badge in the FET.
-@property(nonatomic, assign) BOOL hasTriggeredAIHubNewBadge;
 // Mediator for the badges displayed in the LocationBar.
 @property(nonatomic, strong) BadgeMediator* badgeMediator;
 // ViewController for the badges displayed in the LocationBar.
 @property(nonatomic, strong) BadgeViewController* badgeViewController;
-// Mediator for the incognito badge displayed in the LocationBar.
-@property(nonatomic, strong) IncognitoBadgeMediator* incognitoBadgeMediator;
-// ViewController for the incognito badge displayed in the LocationBar.
-@property(nonatomic, strong)
-    IncognitoBadgeViewController* incognitoBadgeViewController;
 // Coordinator for the contextual panel entrypoint.
 @property(nonatomic, strong)
     ContextualPanelEntrypointCoordinator* contextualPanelEntrypointCoordinator;
@@ -261,12 +222,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
     return;
   }
 
-  if (!IsChromeNextIaEnabled()) {
-    [self.browser->GetCommandDispatcher()
-        startDispatchingToTarget:self
-                     forProtocol:@protocol(OmniboxCommands)];
-  }
-
   BOOL isIncognito = self.isOffTheRecord;
 
   self.viewController =
@@ -281,10 +236,10 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   self.viewController.delegate = self;
   // TODO(crbug.com/40670043): Use HandlerForProtocol after commands
   // protocol clean up.
-  self.viewController.dispatcher = static_cast<id<
-      ActivityServiceCommands, SceneCommands, BrowserCoordinatorCommands,
-      LensCommands, LensOverlayCommands, OmniboxCommands, VoiceSearchCommands>>(
-      self.browser->GetCommandDispatcher());
+  self.viewController.dispatcher =
+      static_cast<id<SceneCommands, BrowserCoordinatorCommands, LensCommands,
+                     LensOverlayCommands, VoiceSearchCommands>>(
+          self.browser->GetCommandDispatcher());
   self.viewController.pageActionMenuHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), PageActionMenuCommands);
   self.viewController.geminiHandler =
@@ -312,9 +267,12 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
       UrlLoadingBrowserAgent::FromBrowser(self.browser);
   AimEligibilityService* aimEligibilityService =
       IOSChromeAimEligibilityServiceFactory::GetForProfile(self.profile);
+  PasteboardService* pasteboardService =
+      PasteboardServiceFactory::GetForProfile(self.profile);
   self.mediator = [[LocationBarMediator alloc]
       initWithURLLoadingBrowsingAgent:URLLoading
                 aimEligibilityService:aimEligibilityService
+                    pasteboardService:pasteboardService
                           isIncognito:isIncognito];
   if (IsLocationBarPerformanceImprovementsEnabled()) {
     self.mediator.active = _active;
@@ -341,21 +299,12 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   self.steadyViewMediator.consumer = self;
   self.steadyViewMediator.tracker = _tracker;
 
-  if (IsFullscreenRefactoringEnabled()) {
-    self.mediator.browserLayoutState = self.browser->GetBrowserLayoutState();
-    _fullscreenBrowserAgentObserver =
-        std::make_unique<FullscreenBrowserAgentObserverBridge>(
-            self.mediator, FullscreenBrowserAgent::FromBrowser(self.browser));
-    [self.mediator addFullscreenUIElement:self.viewController];
-    if (self.badgeViewController) {
-      [self.mediator addFullscreenUIElement:self.badgeViewController];
-    }
-    if (self.incognitoBadgeViewController) {
-      [self.mediator addFullscreenUIElement:self.incognitoBadgeViewController];
-    }
-  } else {
-    _omniboxFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-        FullscreenController::FromBrowser(self.browser), self.viewController);
+  _fullscreenBrowserAgentObserver =
+      std::make_unique<FullscreenBrowserAgentObserverBridge>(
+          self.mediator, FullscreenBrowserAgent::FromBrowser(self.browser));
+  [self.mediator addFullscreenUIElement:self.viewController];
+  if (self.badgeViewController) {
+    [self.mediator addFullscreenUIElement:self.badgeViewController];
   }
 
   [self createMenuCoordinator];
@@ -384,12 +333,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   if (!self.started) {
     return;
   }
-  [self decrementAIHubNewBadgeActiveWindowCount];
-  [self.browser->GetCommandDispatcher() stopDispatchingToTarget:self];
-  [self.browser->GetCommandDispatcher()
-      stopDispatchingToTarget:self.viewController
-                                  .pageActionMenuEntryPointHandler];
-
   [_composeboxMenuCoordinator stop];
   _composeboxMenuCoordinator = nil;
 
@@ -414,10 +357,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   [self.badgeMediator disconnect];
   self.badgeMediator = nil;
 
-  [self.incognitoBadgeMediator disconnect];
-  self.incognitoBadgeMediator = nil;
-  self.incognitoBadgeViewController = nil;
-
   self.viewController.dispatcher = nil;
   self.viewController.geminiHandler = nil;
   self.viewController.profilePrefs = nullptr;
@@ -438,49 +377,17 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   _prefService = nullptr;
   _tracker = nullptr;
 
-  _badgeFullscreenUIUpdater = nullptr;
-  _incognitoBadgeFullscreenUIUpdater = nullptr;
-  _omniboxFullscreenUIUpdater = nullptr;
   _fullscreenBrowserAgentObserver = nullptr;
   self.started = NO;
 }
 
-- (BOOL)showingOmniboxPopup {
-  return NO;
-}
-
-- (BOOL)isOmniboxFirstResponder {
-  return NO;
-}
-
-- (id<LocationBarAnimatee>)locationBarAnimatee {
-  return self.viewController;
-}
-
-- (id<EditViewAnimatee>)editViewAnimatee {
-  return nil;
-}
-
-- (UIResponder<UITextInput>*)omniboxScribbleForwardingTarget {
-  return nil;
-}
-
-- (void)setFakeboxButtonsSnapshotProvider:
-    (id<FakeboxButtonsSnapshotProvider>)provider {
-  self.viewController.fakeboxButtonsSnapshotProvider = provider;
+- (void)focusOmniboxForVoiceOver {
+  [self.viewController focusSteadyViewForVoiceOver];
 }
 
 - (void)setLensOverlayVisible:(BOOL)lensOverlayVisible {
   self.badgeViewController.forceDisabled = lensOverlayVisible;
   [self.viewController setLensOverlayVisible:lensOverlayVisible];
-}
-
-- (void)setPageActionMenuEntryPointDispatcher {
-  CHECK(!IsChromeNextIaEnabled());
-  [self.browser->GetCommandDispatcher()
-      startDispatchingToTarget:self.viewController
-                                   .pageActionMenuEntryPointHandler
-                   forProtocol:@protocol(PageActionMenuEntryPointCommands)];
 }
 
 - (void)setLocationBarActive:(BOOL)active {
@@ -494,42 +401,8 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   self.viewController.active = active;
 }
 
-- (void)updateShareButtonGuide {
-  [self.viewController updateShareButtonGuide];
-}
-
 - (void)setTopPosition:(BOOL)topPosition {
   self.mediator.topPosition = topPosition;
-}
-
-#pragma mark - OmniboxCommands
-
-- (void)focusOmniboxFromFakebox {
-  MaybeShowComposebox(self.browser, ComposeboxEntrypoint::kNTPFakebox);
-}
-
-- (void)insertTextToOmnibox:(NSString*)string {
-  NOTREACHED();
-}
-
-- (void)focusOmniboxForVoiceOver {
-  [self.viewController focusSteadyViewForVoiceOver];
-}
-
-- (void)setCustomLeadingViewType:(CustomLeadingViewType)type {
-  [self.viewController setCustomLeadingViewType:type];
-}
-
-- (void)dismissOmniboxMultimodalActionsMenu {
-  [_composeboxMenuCoordinator dismissMenu];
-}
-
-- (void)cancelOmniboxEdit {
-  NOTREACHED();
-}
-
-- (void)cancelOmniboxEditWithCompletion:(ProceduralBlock)completion {
-  NOTREACHED();
 }
 
 #pragma mark - LocationBarModelDelegateWebStateProvider
@@ -539,38 +412,12 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   return self.webState;
 }
 
-#pragma mark - OmniboxStateProvider
-
-- (BOOL)isOmniboxFocused {
-  return [self isOmniboxFirstResponder] || [self showingOmniboxPopup];
-}
-
 #pragma mark - LocationBarViewControllerDelegate
 
 - (void)locationBarSteadyViewTapped {
   id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
   [browserCoordinatorHandler showComposebox];
-}
-
-- (void)locationBarCopyTapped {
-  if (web::WebState* webState = self.webState) {
-    StoreURLInPasteboard(webState->GetVisibleURL());
-  }
-}
-
-- (void)locationBarRequestScribbleTargetFocus {
-  // No-op.
-}
-
-- (void)recordShareButtonPressed {
-  if (!self.profile) {
-    return;
-  }
-
-  base::UmaHistogramEnumeration(
-      "iOS.LocationBar.ShareButton.PerProfileType",
-      profile_metrics::GetBrowserProfileType(self.profile));
 }
 
 - (void)locationBarVisitCopyLinkTapped {
@@ -620,6 +467,9 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
     [_composeboxMenuCoordinator presentBottomSheetMenu];
   } else if (IsPlusButtonMenuInFakeboxEnabled()) {
     [_composeboxMenuCoordinator recordAttachmentsMenuOpen];
+    // TODO(crbug.com/596882716): Fix attachment menu usage recording for
+    // contextual menu.
+    [_composeboxMenuCoordinator recordAttachmentsMenuUsage];
   } else {
     id<BrowserCoordinatorCommands> browserCoordinatorHandler =
         HandlerForProtocol(self.browser->GetCommandDispatcher(),
@@ -651,84 +501,32 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
       displayEntrypointView:display];
 }
 
-- (void)locationBarDidTapAIHubNewBadge {
-  [self decrementAIHubNewBadgeActiveWindowCount];
-  if (_tracker) {
-    _tracker->NotifyUsedEvent(feature_engagement::kIPHiOSAIHubNewBadge);
-  }
-}
-
-- (BOOL)shouldShowAIHubNewFeatureBadge {
-  if (!IsAIHubNewBadgeEnabled()) {
-    return NO;
-  }
-  if (self.hasTriggeredAIHubNewBadge) {
-    return YES;
-  }
-
-  if (!_tracker) {
-    return NO;
-  }
-
-  AIHubBadgeActiveWindowsData* data = static_cast<AIHubBadgeActiveWindowsData*>(
-      _tracker->GetUserData(AIHubBadgeActiveWindowsData::key));
-  if (data && data->activeWindows > 0) {
-    [self incrementAIHubNewBadgeActiveWindowCount];
-    return YES;
-  }
-
-  if (_tracker->ShouldTriggerHelpUI(feature_engagement::kIPHiOSAIHubNewBadge)) {
-    [self incrementAIHubNewBadgeActiveWindowCount];
-    return YES;
-  }
-
-  return NO;
-}
-
 - (void)locationBarHideToolbarTapped {
-  if (IsFullscreenRefactoringEnabled()) {
-    [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                        FullscreenCommands)
-        forceFullscreen:YES
-                feature:ForceFullscreenFeature::kHideToolbars];
-    return;
-  }
-  FullscreenController* fullscreenController =
-      FullscreenController::FromBrowser(self.browser);
-  fullscreenController->EnterForceFullscreenMode(
-      /* insets_update_enabled */ true,
-      FullscreenModeTransitionTrigger::kForcedByHideToolbars);
+  [HandlerForProtocol(self.browser->GetCommandDispatcher(), FullscreenCommands)
+      forceFullscreen:YES
+              feature:ForceFullscreenFeature::kHideToolbars];
 }
 
 #pragma mark - LocationBarBadgeCommands
 
 - (void)updateBadgeConfig:(LocationBarBadgeConfiguration*)config {
-  CHECK(IsChromeNextIaEnabled());
   [self.locationBarBadgeCoordinator updateBadgeConfig:config];
 }
 
 - (void)updateColorForIPH {
-  CHECK(IsChromeNextIaEnabled());
   [self.locationBarBadgeCoordinator updateColorForIPH];
 }
 
 - (void)markDisplayedBadgeAsUnread:(BOOL)read {
-  CHECK(IsChromeNextIaEnabled());
   [self.locationBarBadgeCoordinator markDisplayedBadgeAsUnread:read];
 }
 
 - (void)setBadgeCustomLeadingViewType:(CustomLeadingViewType)type {
-  CHECK(IsChromeNextIaEnabled());
   [self.viewController setCustomLeadingViewType:type];
 }
 
 - (void)hideBadgeForType:(LocationBarBadgeType)type {
   [self.locationBarBadgeCoordinator hideBadgeForType:type];
-}
-
-- (void)togglePageActionMenuEntryPointHighlight:(BOOL)highlight {
-  [self.viewController.pageActionMenuEntryPointHandler
-      toggleEntryPointHighlight:highlight];
 }
 
 #pragma mark - ContextualPanelEntrypointCommands
@@ -779,30 +577,13 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   [self.viewController updateForNTP:YES];
 }
 
-- (void)updateLocationShareable:(BOOL)shareable {
-  [self.viewController setShareButtonEnabled:shareable];
-}
-
 - (void)attemptShowingLensOverlayIPH {
   [self.viewController attemptShowingLensOverlayIPH];
-}
-
-- (void)recordLensOverlayAvailability {
-  [self.viewController recordLensOverlayAvailability];
-}
-
-- (void)updateAIHubNewBadgeVisibility {
-  [self.viewController updateAIHubNewBadgeVisibility];
 }
 
 #pragma mark - URLDragDataSource
 
 - (URLInfo*)URLInfoForView:(UIView*)view {
-  // Disable drag and drop when the omnibox is focused, as it interferes with
-  // text interactions like moving the cursor (crbug.com/1502538).
-  if ([self isOmniboxFirstResponder]) {
-    return nil;
-  }
   if (web::WebState* webState = self.webState) {
     const GURL& visibleURL = webState->GetVisibleURL();
     if (visibleURL.is_valid()) {
@@ -821,43 +602,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
 
 #pragma mark - Private
 
-// Increments the active window count for the AI Hub new feature badge.
-- (void)incrementAIHubNewBadgeActiveWindowCount {
-  if (!_tracker) {
-    return;
-  }
-
-  AIHubBadgeActiveWindowsData* data = static_cast<AIHubBadgeActiveWindowsData*>(
-      _tracker->GetUserData(AIHubBadgeActiveWindowsData::key));
-  if (!data) {
-    std::unique_ptr<AIHubBadgeActiveWindowsData> new_data =
-        std::make_unique<AIHubBadgeActiveWindowsData>();
-    data = new_data.get();
-    _tracker->SetUserData(AIHubBadgeActiveWindowsData::key,
-                          std::move(new_data));
-  }
-
-  data->activeWindows++;
-  self.hasTriggeredAIHubNewBadge = YES;
-}
-
-// Decrements the active window count for the AI Hub new feature badge and
-// informs the tracker if the count drops to zero.
-- (void)decrementAIHubNewBadgeActiveWindowCount {
-  if (self.hasTriggeredAIHubNewBadge && _tracker) {
-    AIHubBadgeActiveWindowsData* data =
-        static_cast<AIHubBadgeActiveWindowsData*>(
-            _tracker->GetUserData(AIHubBadgeActiveWindowsData::key));
-    if (data && data->activeWindows > 0) {
-      data->activeWindows--;
-      if (data->activeWindows == 0) {
-        _tracker->Dismissed(feature_engagement::kIPHiOSAIHubNewBadge);
-      }
-    }
-    self.hasTriggeredAIHubNewBadge = NO;
-  }
-}
-
 - (metrics::OmniboxEventProto::PageClassification)getPageClassification:
     (BOOL)isPrefetch {
   if (_locationBarModel) {
@@ -868,8 +612,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
 
 // Sets up the badge and entrypoint coordinators and view controllers.
 - (void)setUpBadges {
-  BOOL isIncognito = self.isOffTheRecord;
-
   if (IsPageActionMenuEnabled() || IsLocationBarBadgeMigrationEnabled()) {
     self.locationBarBadgeCoordinator = [[LocationBarBadgeCoordinator alloc]
         initWithBaseViewController:self.viewController
@@ -935,8 +677,13 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   self.badgeViewController.layoutGuideCenter =
       LayoutGuideCenterForBrowser(self.browser);
   if (!IsLocationBarBadgeMigrationEnabled()) {
-    self.badgeViewController.visibilityDelegate =
+    id<BadgeViewVisibilityDelegate> visibilityDelegate =
         [self.viewController badgeViewVisibilityDelegate];
+    self.badgeViewController.visibilityDelegate = visibilityDelegate;
+    // TODO(crbug.com/569998074): Remove when migration is complete.
+    // TODO(crbug.com/598213297): Support neutral pill styling for blocked
+    // permission badges in `LocationBarBadgeViewController`.
+    visibilityDelegate.pillBackgroundObserver = self.badgeViewController;
   }
   [self.viewController addChildViewController:self.badgeViewController];
   [self.viewController setBadgeView:self.badgeViewController.view];
@@ -959,44 +706,6 @@ struct AIHubBadgeActiveWindowsData : public base::SupportsUserData::Data {
   self.badgeMediator.pageInfoHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), PageInfoCommands);
   buttonFactory.delegate = self.badgeMediator;
-
-  if (!IsFullscreenRefactoringEnabled()) {
-    FullscreenController* fullscreenController =
-        FullscreenController::FromBrowser(self.browser);
-    _badgeFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-        fullscreenController, self.badgeViewController);
-  }
-
-  // Create incognito badge view controller and mediator for an incognito
-  // profile.
-  if (isIncognito && !IsChromeNextIaEnabled()) {
-    self.incognitoBadgeViewController = [[IncognitoBadgeViewController alloc]
-        initWithButtonFactory:buttonFactory];
-    if (!IsLocationBarBadgeMigrationEnabled()) {
-      self.incognitoBadgeViewController.visibilityDelegate =
-          [self.viewController incognitoBadgeViewVisibilityDelegate];
-      [self.viewController
-          addChildViewController:self.incognitoBadgeViewController];
-      [self.viewController
-          setIncognitoBadgeView:self.incognitoBadgeViewController.view];
-      [self.incognitoBadgeViewController
-          didMoveToParentViewController:self.viewController];
-    } else {
-      [self.locationBarBadgeCoordinator
-          addIncognitoBadgeViewController:self.incognitoBadgeViewController];
-    }
-
-    self.incognitoBadgeMediator =
-        [[IncognitoBadgeMediator alloc] initWithWebStateList:self.webStateList];
-    self.incognitoBadgeMediator.consumer = self.incognitoBadgeViewController;
-
-    if (!IsFullscreenRefactoringEnabled()) {
-      _incognitoBadgeFullscreenUIUpdater =
-          std::make_unique<FullscreenUIUpdater>(
-              FullscreenController::FromBrowser(self.browser),
-              self.incognitoBadgeViewController);
-    }
-  }
 }
 
 - (void)setUpDragAndDrop {

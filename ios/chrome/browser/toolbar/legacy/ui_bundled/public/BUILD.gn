@@ -4,11 +4,9 @@
 
 source_set("public") {
   sources = [
-    "fakebox_focuser.h",
     "side_swipe_toolbar_interacting.h",
     "side_swipe_toolbar_snapshot_providing.h",
     "toolbar_coordinating.h",
-    "toolbar_omnibox_consumer.h",
     "toolbar_type.h",
     "toolbar_utils.h",
     "toolbar_utils.mm",
@@ -20,7 +18,7 @@ source_set("public") {
     "//components/segmentation_platform/public",
     "//ios/chrome/browser/bubble/ui_bundled",
     "//ios/chrome/browser/fullscreen/ui_bundled:ui",
-    "//ios/chrome/browser/ntp/ui_bundled",
+    "//ios/chrome/browser/ntp/public",
     "//ios/chrome/browser/shared/model/utils",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/util",

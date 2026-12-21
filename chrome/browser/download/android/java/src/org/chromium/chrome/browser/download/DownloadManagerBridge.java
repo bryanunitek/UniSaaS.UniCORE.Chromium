@@ -12,6 +12,8 @@ import android.net.Uri;
 import android.os.Environment;
 import android.text.TextUtils;
 
+import androidx.annotation.VisibleForTesting;
+
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
@@ -243,7 +245,8 @@ public class DownloadManagerBridge {
      * to the android's DownloadManager if the download is not a content URI.
      */
     @CalledByNative
-    private static void addCompletedDownload(long callbackId) {
+    @VisibleForTesting
+    static void addCompletedDownload(long callbackId) {
         AsyncTask<Long> task =
                 new AsyncTask<>() {
                     @Override
@@ -303,7 +306,7 @@ public class DownloadManagerBridge {
     private static class EnqueueNewDownloadTask extends AsyncTask<Boolean> {
         private final DownloadEnqueueRequest mEnqueueRequest;
         private final Callback<DownloadEnqueueResponse> mCallback;
-        private long mDownloadId;
+        private long mDownloadId = DownloadUtils.INVALID_SYSTEM_DOWNLOAD_ID;
         private int mFailureReason;
         private long mStartTime;
 

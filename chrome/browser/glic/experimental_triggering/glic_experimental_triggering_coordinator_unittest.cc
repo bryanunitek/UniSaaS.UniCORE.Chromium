@@ -63,6 +63,7 @@
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/aggregated_journal.h"
 #include "components/actor/core/journal_details_builder.h"
+#include "components/actor/core/task_source_info.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/optimization_guide/content/browser/page_content_proto_util.h"
 #include "components/policy/core/common/management/management_service.h"
@@ -79,9 +80,9 @@
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "chrome/browser/glic/experimental_triggering/glic_background_opt_in_notifier_android.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif
 
 namespace glic {
@@ -4452,6 +4453,25 @@ TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
 }
 
 TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
+       ExecuteActions_CreatesTaskWithoutConversation) {
+  auto* user_data = optimization_guide::DocumentIdentifierUserData::
+      GetOrCreateForCurrentDocument(web_contents_->GetPrimaryMainFrame());
+  ExperimentalTriggeringRequest request = CreateExecuteScriptToolRequest(
+      /*tab_id=*/std::nullopt, user_data->serialized_token());
+
+  auto response = SendRequest(request);
+  ASSERT_FALSE(response.has_value());
+
+  auto* actor_service =
+      actor::ActorKeyedServiceFactory::GetActorKeyedService(profile_);
+  ASSERT_TRUE(actor_service);
+  const auto& active_tasks = actor_service->GetActiveTasks();
+  ASSERT_EQ(active_tasks.size(), 1u);
+  EXPECT_FALSE(
+      active_tasks.begin()->second->source_info().conversation.has_value());
+}
+
+TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
        DuplicateStartWhileExecutingActions_DroppedAndKeepsExecution) {
   auto* user_data = optimization_guide::DocumentIdentifierUserData::
       GetOrCreateForCurrentDocument(web_contents_->GetPrimaryMainFrame());
@@ -5740,7 +5760,7 @@ TEST_F(GlicExperimentalTriggeringCoordinatorBackgroundOptInTest,
   // Post-native startup finishes creating the browser window and active tab
   // without firing another ActivityState.RESUMED transition.
   coordinator_->set_is_chrome_in_background(false);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   const int64_t browser_ptr = reinterpret_cast<int64_t>(&mock_browser_window_);
   GlobalBrowserCollection::GetInstance()
       ->GetPlatformDelegate()
@@ -5887,7 +5907,7 @@ TEST_F(GlicExperimentalTriggeringCoordinatorTest,
                                            registration_future.GetCallback());
 
   // Wait until the Mojo request arrives at fake_client, then drop the pipe
-  // without replying (simulating a mid-handshake <webview> reload).
+  // without replying (simulating a mid-handshake guest reload).
   ASSERT_TRUE(base::test::RunUntil(
       [&]() { return fake_client.has_held_updates_reply(); }));
   fake_client.DisconnectWithoutReplying();
@@ -6336,7 +6356,7 @@ TEST_F(GlicExperimentalTriggeringCoordinatorWithTabTest,
             TaskUpdate::State::kRunning);
 
   // Simulate GlicInstanceImpl::CloseInstanceAndShutdown notifying synchronously
-  // right before <webview> teardown drops the Mojo updates pipe.
+  // right before guest teardown drops the Mojo updates pipe.
   test_triggering_manager_.NotifyInstanceWillBeDestroyed(
       GlicExperimentalTriggeringManager::InstanceTeardownReason::kTabClosed);
   test_triggering_manager_.ResetHandler();

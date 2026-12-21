@@ -9,6 +9,7 @@
 
 #include "base/containers/span.h"
 #include "base/time/time.h"
+#include "components/signin/public/base/signin_buildflags.h"
 
 class GaiaId;
 class PrefService;
@@ -23,13 +24,177 @@ namespace signin_metrics {
 enum class AccessPoint;
 }  // namespace signin_metrics
 
-// Smart Account Switching metrics, sliced by the
+// Smart Account Switching metrics: profile metrics sliced by the
 // `SigninPrefs::AccountSwitchingTag` carried by the primary account of a
-// profile (see `SigninPrefs`). The profile-taking `MaybeRecord*()` functions
-// are no-ops unless `profile` is a regular profile whose primary account
-// carries a tag. All functions are no-ops when
-// !BUILDFLAG(ENABLE_DICE_SUPPORT).
+// profile (see `SigninPrefs`), and Desktop promo/UI interaction metrics. The
+// profile-taking `MaybeRecord*()` functions are no-ops unless `profile` is a
+// regular profile whose primary account carries a tag. All cross-platform
+// functions are no-ops when !BUILDFLAG(ENABLE_DICE_SUPPORT).
 namespace signin {
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+enum class AccountSwitchingPromoResult;
+
+// Result of the once-per-cold-startup eligibility evaluation for the Desktop
+// Smart Account Switching promo.
+//
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(AccountSwitchingPromoShouldShowResult)
+enum class AccountSwitchingPromoShouldShowResult {
+  kEligible = 0,
+  kSigninDisallowed = 1,
+  kSigninCookiesDisallowed = 2,
+  kSignoutDisallowed = 3,
+  kForceSigninEnabled = 4,
+  kProfileCreationDisallowed = 5,
+  kSwitchBackWindowActive = 6,
+  // Returned by the shared eligibility evaluator when a promo fetch, promo
+  // bubble, or switch is already active; not expected on normal cold startup.
+  kPromoOrSwitchInProgress = 7,
+  kNoPrimaryAccount = 8,
+  kPrimaryAccountHasSyncConsent = 9,
+  kPrimaryAccountAuthError = 10,
+  kPrimaryAccountIneligible = 11,
+  kPrimaryAccountSyncError = 12,
+  kPrimaryAccountSigninGracePeriod = 13,
+  kGlobalIgnoreCapReached = 14,
+  kGlobalIgnoreCooldown = 15,
+  kGlobalExplicitDismissalCooldown = 16,
+  kPostSwitchCooldown = 17,
+  kNoSwitchingCandidate = 18,
+  kCandidateAccountAuthError = 19,
+  kCandidateAccountIneligible = 20,
+  kCandidateSignedInOnOtherProfile = 21,
+  kProfileSeparationRequired = 22,
+  kPairSuppressedBySwitch = 23,
+  kPairExplicitDismissalCapReached = 24,
+  kMaxValue = kPairExplicitDismissalCapReached,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:AccountSwitchingPromoShouldShowResult)
+
+// Reason a displayed Desktop Smart Account Switching prompt bubble closed
+// without the user clicking the accept or decline button.
+//
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(AccountSwitchingPromoBubbleDismissReason)
+enum class AccountSwitchingPromoBubbleDismissReason {
+  kOther = 0,
+  kCloseButton = 1,
+  kEscapeKey = 2,
+  kAvatarPill = 3,
+  kAccountInvalidated = 4,
+  kMaxValue = kAccountInvalidated,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:AccountSwitchingPromoBubbleDismissReason)
+
+// Lifecycle and outcome events for the Desktop Smart Account Switching
+// post-switch confirmation bubble.
+//
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(AccountSwitchingConfirmationBubbleEvent)
+enum class AccountSwitchingConfirmationBubbleEvent {
+  kShown = 0,
+  kAcknowledged = 1,
+  kDismissedCloseButton = 2,
+  kDismissedEscapeKey = 3,
+  kDismissedAvatarPill = 4,
+  kClosedAccountInvalidated = 5,
+  kIgnored = 6,
+  kNotDisplayed = 7,
+  kMaxValue = kNotDisplayed,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:AccountSwitchingConfirmationBubbleEvent)
+
+// Lifecycle and outcome events for the Desktop Smart Account Switching
+// browser-modal switch-back confirmation dialog (in-profile switch arm).
+//
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(AccountSwitchingSwitchBackConfirmationDialogEvent)
+enum class AccountSwitchingSwitchBackConfirmationDialogEvent {
+  kShown = 0,
+  kConfirmed = 1,
+  kCancelled = 2,
+  kDismissedEscapeKey = 3,
+  kClosedAccountInvalidated = 4,
+  kIgnored = 5,
+  kNotDisplayed = 6,
+  kMaxValue = kNotDisplayed,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:AccountSwitchingSwitchBackConfirmationDialogEvent)
+
+// Events for the Desktop Smart Account Switching 7-day Profile Menu switch-back
+// row (in-profile switch arm). Row clicks are recorded separately in
+// `Profile.Menu.ClickedActionableItem` as `kSwitchAccountButton`.
+//
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+//
+// LINT.IfChange(AccountSwitchingSwitchBackEvent)
+enum class AccountSwitchingSwitchBackEvent {
+  kRowShown = 0,
+  kSwitchSucceeded = 1,
+  kSwitchFailed = 2,
+  kMaxValue = kSwitchFailed,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/signin/enums.xml:AccountSwitchingSwitchBackEvent)
+
+// Records the result of the once-per-cold-startup eligibility evaluation for
+// the Desktop Smart Account Switching promo.
+void RecordAccountSwitchingPromoShouldShowResult(
+    AccountSwitchingPromoShouldShowResult result);
+
+// Records the outcome of attempting to present the Desktop Smart Account
+// Switching prompt bubble.
+void RecordAccountSwitchingPromoResult(AccountSwitchingPromoResult result);
+
+// Records why a displayed Desktop Smart Account Switching prompt bubble closed
+// without an accept or decline action.
+void RecordAccountSwitchingPromoBubbleDismissReason(
+    AccountSwitchingPromoBubbleDismissReason reason);
+
+// Records the 1-based cumulative number of times the Desktop Smart Account
+// Switching prompt bubble has been shown in the profile, including the current
+// impression.
+void RecordAccountSwitchingPromoShownCount(int shown_count);
+
+// Records the 1-based profile `shown_count` (including the current impression)
+// when the user acts on the prompt bubble. `result` must be `kAccepted`,
+// `kDeclined`, or `kDismissed`.
+void RecordAccountSwitchingPromoActionAtShownCount(
+    AccountSwitchingPromoResult result,
+    int shown_count);
+
+// Records whether a switch started by accepting the Desktop Smart Account
+// Switching prompt bubble succeeded.
+void RecordAccountSwitchingPromoSwitchSucceeded(bool success);
+
+// Records a lifecycle or outcome event for the Desktop Smart Account Switching
+// post-switch confirmation bubble.
+void RecordAccountSwitchingConfirmationBubbleEvent(
+    AccountSwitchingConfirmationBubbleEvent event);
+
+// Records a lifecycle or outcome event for the Desktop Smart Account Switching
+// switch-back confirmation modal dialog.
+void RecordAccountSwitchingSwitchBackConfirmationDialogEvent(
+    AccountSwitchingSwitchBackConfirmationDialogEvent event);
+
+// Records an impression or switch outcome for the Desktop Smart Account
+// Switching Profile Menu switch-back row.
+void RecordAccountSwitchingSwitchBackEvent(
+    AccountSwitchingSwitchBackEvent event);
+
+// Records the 1-based cumulative number of completed switch-backs within the
+// active 7-day switch-back window, including the switch-back just completed.
+void RecordAccountSwitchingSwitchBackCount(int switch_back_count);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 // Records the `SigninPrefs::AccountSwitchingTag` (`kSwitchedFrom`,
 // `kSwitchedTo`, `kSwitchedBack`) for each active tagged profile in `entries`

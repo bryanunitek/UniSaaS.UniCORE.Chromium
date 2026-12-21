@@ -7,9 +7,8 @@
 
 #include <stdint.h>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/time/time.h"
+#include "components/autofill/android/main_autofill_jni_headers/EntityMetadata_shared_jni.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace autofill {
@@ -23,7 +22,7 @@ struct EntityMetadataAndroid {
 
   static EntityMetadataAndroid FromJavaEntityMetadata(
       JNIEnv* env,
-      const jni_zero::JavaRef<jobject>& j_metadata);
+      jni_zero::JavaRef<jobject> j_metadata);
 
   EntityMetadataAndroid(std::string guid,
                         base::Time date_modified,
@@ -45,18 +44,13 @@ struct EntityMetadataAndroid {
 
 namespace jni_zero {
 template <>
-inline autofill::EntityMetadataAndroid
-FromJniType<autofill::EntityMetadataAndroid>(JNIEnv* env,
-                                             const JavaRef<jobject>& j_object) {
-  return autofill::EntityMetadataAndroid::FromJavaEntityMetadata(env, j_object);
-}
-
-template <>
-inline ScopedJavaLocalRef<jobject> ToJniType<autofill::EntityMetadataAndroid>(
-    JNIEnv* env,
-    const autofill::EntityMetadataAndroid& metadata) {
-  return autofill::EntityMetadataAndroid::Create(env, metadata);
-}
+struct ToJniTrait<JEntityMetadata, autofill::EntityMetadataAndroid> {
+  static ScopedJavaLocalRef<JEntityMetadata> Convert(
+      JNIEnv* env,
+      const autofill::EntityMetadataAndroid& metadata) {
+    return autofill::EntityMetadataAndroid::Create(env, metadata);
+  }
+};
 }  // namespace jni_zero
 
 #endif  // CHROME_BROWSER_AUTOFILL_ANDROID_ENTITY_METADATA_ANDROID_H_

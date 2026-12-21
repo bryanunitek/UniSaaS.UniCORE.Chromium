@@ -62,6 +62,7 @@
 #include "chrome/browser/accessibility/caption_settings_dialog.h"
 #include "chrome/browser/accessibility/page_colors_controller.h"
 #include "chrome/browser/actor/actor_commit_deferring_condition.h"
+#include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/after_startup_task_utils.h"
 #include "chrome/browser/ai/ai_manager.h"
 #include "chrome/browser/app_mode/app_mode_utils.h"
@@ -207,7 +208,6 @@
 #include "chrome/browser/storage/file_system_backends.h"
 #include "chrome/browser/subresource_filter/subresource_filter_navigation_download_policy.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_utils.h"
-#include "chrome/browser/task_manager/task_manager_interface.h"
 #include "chrome/browser/tracing/chrome_tracing_delegate.h"
 #include "chrome/browser/translate/translate_service.h"
 #include "chrome/browser/ui/blocked_content/blocked_window_params.h"
@@ -222,7 +222,7 @@
 #include "chrome/browser/ui/startup/url_util.h"
 #include "chrome/browser/ui/tab_contents/chrome_web_contents_view_delegate.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/webid/identity_dialog_controller.h"
+#include "chrome/browser/ui/webid/chrome_dialog_controller.h"
 #include "chrome/browser/ui/webui/chrome_web_ui_controller_factory.h"
 #include "chrome/browser/ui/webui/internal_debug_pages_disabled/internal_debug_pages_disabled_ui.h"
 #include "chrome/browser/ui/webui/log_web_ui_url.h"
@@ -346,6 +346,8 @@
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/search_engines/search_engines_switches.h"
 #include "components/security_state/core/security_state.h"
+#include "components/signin/public/base/signin_buildflags.h"
+#include "components/signin/public/base/signin_switches.h"
 #include "components/site_isolation/features.h"
 #include "components/site_isolation/pref_names.h"
 #include "components/site_isolation/preloaded_isolated_origins.h"
@@ -353,6 +355,7 @@
 #include "components/site_token_provider/features.h"
 #include "components/supervised_user/core/common/features.h"
 #include "components/sync_tab_context/http_rpc_constants.h"
+#include "components/task_manager/task_manager_interface.h"
 #include "components/translate/core/common/translate_switches.h"
 #include "components/user_prefs/user_prefs.h"
 #include "components/variations/variations_associated_data.h"
@@ -498,6 +501,7 @@
 #include "chrome/install_static/install_util.h"
 #include "chrome/installer/util/isolation_support.h"
 #include "chrome/services/util_win/public/mojom/util_win.mojom.h"
+#include "chrome/windows_services/elevated_tracing_service/public/mojom/elevated_tracing_service.mojom.h"
 #include "components/app_launch_prefetch/app_launch_prefetch.h"
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
 #include "components/startup_metric_utils/common/preread_experiment_group.h"
@@ -520,6 +524,7 @@
 #include "ash/constants/ash_switches.h"
 #include "ash/public/cpp/tablet_mode.h"
 #include "ash/webui/camera_app_ui/url_constants.h"
+#include "ash/webui/file_manager/url_constants.h"
 #include "ash/webui/help_app_ui/url_constants.h"
 #include "ash/webui/media_app_ui/url_constants.h"
 #include "ash/webui/print_management/url_constants.h"
@@ -583,7 +588,6 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/digital_credentials/digital_identity_provider_desktop.h"
@@ -758,7 +762,6 @@
 #include "chrome/browser/pdf/chrome_pdf_stream_delegate.h"
 #include "components/pdf/browser/pdf_url_loader_request_interceptor.h"
 #include "components/pdf/common/constants.h"
-#include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
 
 #if BUILDFLAG(ENABLE_MEDIA_REMOTING)
@@ -816,12 +819,9 @@
 #include "chrome/common/bound_session_request_throttled_handler.h"
 #endif  // BUILDFLAG(ENABLE_BOUND_SESSION_CREDENTIALS)
 
-#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS) && !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/enterprise/data_protection/paste_allowed_request.h"
-#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS) && !BUILDFLAG(IS_ANDROID)
-
 #if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
 #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
+#include "chrome/browser/enterprise/data_protection/paste_allowed_request.h"
 #endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
 
 #if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
@@ -1628,7 +1628,6 @@ ProfileSelections GetHumanProfileSelections() {
       .Build();
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 bool IsActorActingOnWebContents(WebContents* web_contents) {
   auto* actor_service =
       actor::ActorKeyedService::Get(web_contents->GetBrowserContext());
@@ -1639,7 +1638,6 @@ bool IsActorActingOnWebContents(WebContents* web_contents) {
   return actor_service->GetActingActorTaskForWebContents(web_contents) !=
          nullptr;
 }
-#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
 bool ShouldGrantWindowManagementPrivilegesToIwaChildWindow(
@@ -1968,6 +1966,10 @@ bool ChromeContentBrowserClient::IsShuttingDown() {
 
 void ChromeContentBrowserClient::ThreadPoolWillTerminate() {
   sampling_profiler_.reset();
+#if BUILDFLAG(IS_WIN)
+  windows_system_tracing_launch_subscription_ = {};
+  windows_system_tracing_client_.reset();
+#endif
 }
 
 content::StoragePartitionConfig
@@ -2953,13 +2955,16 @@ bool ChromeContentBrowserClient::ShouldDisableOriginIsolation() {
 }
 
 std::vector<std::string>
-ChromeContentBrowserClient::GetAdditionalSiteIsolationModes() {
+ChromeContentBrowserClient::GetAdditionalSiteIsolationModes(
+    content::BrowserContext* browser_context) {
+  CHECK(browser_context);
   std::vector<std::string> modes;
-  if (site_isolation::SiteIsolationPolicy::
-          IsIsolationForPasswordSitesEnabled()) {
+  if (site_isolation::SiteIsolationPolicy::IsIsolationForPasswordSitesEnabled(
+          *browser_context)) {
     modes.push_back("Password Sites");
   }
-  if (site_isolation::SiteIsolationPolicy::IsIsolationForOAuthSitesEnabled()) {
+  if (site_isolation::SiteIsolationPolicy::IsIsolationForOAuthSitesEnabled(
+          *browser_context)) {
     modes.push_back("Logged-in Sites");
   }
   return modes;
@@ -2990,8 +2995,9 @@ bool ChromeContentBrowserClient::ShouldUrlUseApplicationIsolationLevel(
   return false;
 }
 
-bool ChromeContentBrowserClient::IsTopChromeWebUIURL(const GURL& url) {
-  return UsesTopChromeWebUIProcess(url);
+bool ChromeContentBrowserClient::ShouldUseTopChromeWebUIProcess(
+    const GURL& site_url) {
+  return UsesTopChromeWebUIProcess(site_url);
 }
 
 bool ChromeContentBrowserClient::IsMultiCaptureAllowed(
@@ -4768,7 +4774,9 @@ bool ChromeContentBrowserClient::CanCreateWindow(
             target_url, disposition,
             ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL, referrer,
             opener->GetCurrentInitiatorNavigationState());
-    url_params.user_gesture = user_gesture;
+    const bool verified_user_gesture =
+        user_gesture && opener->HasTransientUserActivation();
+    url_params.user_gesture = verified_user_gesture;
     content::WebContents* responsible_web_contents =
         web_contents->GetResponsibleWebContents();
     bool is_from_embedded_page =
@@ -4785,6 +4793,9 @@ bool ChromeContentBrowserClient::CanCreateWindow(
             /*initiator_origin=*/opener->GetLastCommittedOrigin(),
             /*initiator_frame_token=*/opener->GetGlobalFrameToken(),
             features)) {
+      if (verified_user_gesture) {
+        std::ignore = contextual_tasks::ConsumeUserActivation(opener);
+      }
       return false;
     }
   }
@@ -5338,6 +5349,13 @@ bool ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
     content::SiteInstance& main_frame_site,
     WebPreferences* web_prefs) {
   Profile* profile = GetProfileForWebPreferences(web_contents);
+  // A WebContents in TopChromeWebUIProfile keeps the default WebPreferences
+  // until its user profile is bound. The bind recomputes them only through
+  // OverrideWebPreferences(), so a value that depends on the user profile must
+  // also be computed there.
+  if (!profile) {
+    return false;
+  }
   bool prefs_changed = false;
 
   const auto autoplay_policy = GetAutoplayPolicyForWebContents(web_contents);
@@ -5389,10 +5407,6 @@ bool ChromeContentBrowserClient::OverrideWebPreferencesAfterNavigation(
   for (auto& parts : extra_parts_) {
     prefs_changed |= parts->OverrideWebPreferencesAfterNavigation(
         web_contents, main_frame_site, web_prefs);
-  }
-
-  if (!profile) {
-    return prefs_changed;
   }
 
   const auto old_in_forced_colors = web_prefs->in_forced_colors;
@@ -6169,16 +6183,6 @@ ChromeContentBrowserClient::GetSpareRendererDelayForSiteURL(
     return base::Seconds(2);
   }
 
-#if BUILDFLAG(IS_ANDROID)
-  // Delay the creation of the renderer on Android since the CPU tends
-  // to be busy during loading.
-  if (base::FeatureList::IsEnabled(
-          features::kAndroidWarmUpSpareRendererWithTimeout)) {
-    return base::Milliseconds(
-        features::kAndroidSpareRendererCreationDelayMs.Get());
-  }
-#endif
-
   return std::nullopt;
 }
 
@@ -6584,18 +6588,31 @@ ChromeContentBrowserClient::CreateURLLoaderThrottles(
   }
 #endif
 
+  // On Dice platforms, only attach signin::URLLoaderThrottle to navigation
+  // requests: browser-initiated non-navigation requests (e.g. 103 Early Hints
+  // preloads) must neither carry the Dice request header nor have their Dice
+  // response headers processed.
+  bool create_signin_throttle = true;
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  create_signin_throttle =
+      navigation_id.has_value() ||
+      !base::FeatureList::IsEnabled(
+          switches::kSigninURLLoaderThrottleNavigationOnly);
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (create_signin_throttle) {
 #if BUILDFLAG(IS_ANDROID)
-  auto delegate = std::make_unique<signin::HeaderModificationDelegateImpl>(
-      profile, /*incognito_enabled=*/!is_custom_tab);
+    auto delegate = std::make_unique<signin::HeaderModificationDelegateImpl>(
+        profile, /*incognito_enabled=*/!is_custom_tab);
 #else
-  auto delegate =
-      std::make_unique<signin::HeaderModificationDelegateImpl>(profile);
+    auto delegate =
+        std::make_unique<signin::HeaderModificationDelegateImpl>(profile);
 #endif
 
-  auto signin_throttle =
-      signin::URLLoaderThrottle::MaybeCreate(std::move(delegate), wc_getter);
-  if (signin_throttle) {
-    result.push_back(std::move(signin_throttle));
+    auto signin_throttle =
+        signin::URLLoaderThrottle::MaybeCreate(std::move(delegate), wc_getter);
+    if (signin_throttle) {
+      result.push_back(std::move(signin_throttle));
+    }
   }
 
   if (base::FeatureList::IsEnabled(
@@ -7823,7 +7840,7 @@ ChromeContentBrowserClient::CreateLoginDelegate(
   return http_auth_coordinator_->CreateLoginDelegate(
       web_contents, browser_context, auth_info, request_id,
       is_request_for_primary_main_frame_navigation, is_request_for_navigation,
-      url, response_headers, do_not_prompt_for_login, guest,
+      url, response_headers, first_auth_attempt, do_not_prompt_for_login, guest,
       std::move(auth_required_callback));
 }
 
@@ -8667,6 +8684,15 @@ bool ChromeContentBrowserClient::IsClipboardAllowedForServiceWorker(
 #endif
 }
 
+#if BUILDFLAG(IS_CHROMEOS)
+bool ChromeContentBrowserClient::CanUseFileSystemCustomData(
+    const url::Origin& origin) const {
+  static const base::NoDestructor<url::Origin> kFileManagerOrigin(
+      url::Origin::Create(GURL(ash::file_manager::kChromeUIFileManagerURL)));
+  return origin.IsSameOriginWith(*kFileManagerOrigin);
+}
+#endif
+
 void ChromeContentBrowserClient::IsClipboardPasteAllowedByPolicy(
     const content::ClipboardEndpoint& source,
     const content::ClipboardEndpoint& destination,
@@ -8685,16 +8711,8 @@ void ChromeContentBrowserClient::IsClipboardPasteAllowedByPolicy(
         source, destination, metadata, std::move(callback));
   }
 
-// TODO(b/352728209): Add Android-specific hook for Data Controls.
-#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS) && !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
   enterprise_data_protection::PasteAllowedRequest::StartPasteAllowedRequest(
-      source, destination, metadata, std::move(clipboard_paste_data),
-      std::move(callback));
-#elif BUILDFLAG(IS_ANDROID)
-  // PasteAllowedRequest::StartPasteAllowedRequest triggers logic for policies
-  // that aren't supported on Clank. Thus, PasteIfAllowedByPolicy is instead
-  // called directly.
-  enterprise_data_protection::PasteIfAllowedByPolicy(
       source, destination, metadata, std::move(clipboard_paste_data),
       std::move(callback));
 #else
@@ -9021,6 +9039,14 @@ void ChromeContentBrowserClient::OnKeepaliveRequestStarted(
   ++num_keepalive_requests_;
   CHECK_GT(num_keepalive_requests_, 0u, base::NotFatalUntil::M163);
 
+  // When both features are enabled, FetchKeepAliveProcessManager handles the
+  // shutdown keepalive and FetchKeepaliveDurationSecondsOnShutdown policy.
+  if (base::FeatureList::IsEnabled(
+          blink::features::kKeepAliveInBrowserMigration) &&
+      base::FeatureList::IsEnabled(features::kKeepAliveBrowserProcessAlive)) {
+    return;
+  }
+
   if (!context) {
     // We somehow failed to associate the request and the BrowserContext. Bail
     // out.
@@ -9064,30 +9090,24 @@ void ChromeContentBrowserClient::OnKeepaliveRequestFinished() {
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
 
-void ChromeContentBrowserClient::OnFetchKeepAliveRequestCreated(
+base::ScopedClosureRunner
+ChromeContentBrowserClient::AcquireFetchKeepAliveRequestHold(
     content::BrowserContext& browser_context) {
 #if !BUILDFLAG(IS_ANDROID)
   if (!base::FeatureList::IsEnabled(features::kKeepAliveBrowserProcessAlive)) {
-    return;
+    return base::ScopedClosureRunner();
+  }
+  Profile* profile = Profile::FromBrowserContext(&browser_context);
+  if (!profile) {
+    return base::ScopedClosureRunner();
   }
   if (!fetch_keepalive_process_manager_) {
     fetch_keepalive_process_manager_ =
         std::make_unique<FetchKeepAliveProcessManager>();
   }
-  fetch_keepalive_process_manager_->OnRequestCreated(
-      *Profile::FromBrowserContext(&browser_context));
-#endif  // !BUILDFLAG(IS_ANDROID)
-}
-
-void ChromeContentBrowserClient::OnFetchKeepAliveRequestDestroyed(
-    content::BrowserContext& browser_context) {
-#if !BUILDFLAG(IS_ANDROID)
-  if (!base::FeatureList::IsEnabled(features::kKeepAliveBrowserProcessAlive)) {
-    return;
-  }
-  CHECK(fetch_keepalive_process_manager_);
-  fetch_keepalive_process_manager_->OnRequestDestroyed(
-      *Profile::FromBrowserContext(&browser_context));
+  return fetch_keepalive_process_manager_->AcquireHoldForRequest(*profile);
+#else
+  return base::ScopedClosureRunner();
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
 
@@ -9189,10 +9209,10 @@ bool ChromeContentBrowserClient::HasErrorPage(int http_status_code) {
       error_page::Error::kHttpErrorDomain, http_status_code);
 }
 
-std::unique_ptr<content::IdentityRequestDialogController>
+std::unique_ptr<content::webid::DialogController>
 ChromeContentBrowserClient::CreateIdentityRequestDialogController(
     content::WebContents* web_contents) {
-  return std::make_unique<IdentityDialogController>(web_contents);
+  return std::make_unique<webid::ChromeDialogController>(web_contents);
 }
 
 std::unique_ptr<content::DigitalIdentityProvider>
@@ -9557,31 +9577,40 @@ bool ChromeContentBrowserClient::ShouldUseFirstPartyStorageKey(
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 }
 
-#if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
-namespace {
-
-// Walks up from `render_frame_host` to the *outermost* MIME handler
-// extension frame, then verifies that frame's wrapper is the topmost
-// main frame of its frame tree (the OOPIF embedding the extension is
-// not itself iframed by a real web ancestor). Returns nullptr otherwise.
-//
-// There is no explicit pass-through branch for inner frames of the
-// MHV (about:blank subframes, same-origin chrome-extension
-// subframes): they are simply not registered as extension hosts with
-// the stream manager (only the wrapper-attached extension RFH is),
-// so the ancestor walk skips past them and lands on the outermost
-// MHV extension RFH. For theoretical nesting (one MHV embedding
-// another via its own wrapper), the loop's last match wins.
-content::RenderFrameHost* GetOutermostMimeHandlerExtensionFrame(
+content::RenderFrameHost*
+ChromeContentBrowserClient::GetEffectiveTopFrameForPartitioning(
     content::RenderFrameHost* render_frame_host) {
+#if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
+  content::RenderFrameHost* parent_host = render_frame_host->GetParent();
+  if (!parent_host) {
+    return nullptr;
+  }
   auto* manager =
       extensions::mime_handler::MimeHandlerStreamManager::FromRenderFrameHost(
           render_frame_host);
   if (!manager) {
     return nullptr;
   }
+
+  // Walks up from `render_frame_host` to the *outermost* MIME handler
+  // extension frame, then verifies that frame's wrapper is the topmost
+  // main frame of its frame tree (the OOPIF embedding the extension is
+  // not itself iframed by a real web ancestor).
+  //
+  // `GetEffectiveTopFrameForPartitioning()` runs both before commit (while
+  // `render_frame_host` still has an uncommitted/initial origin) and after
+  // commit (for `BindRestrictedCookieManagerWithOrigin()` and
+  // `URLLoaderFactory` params). Match `render_frame_host` itself by
+  // FrameTreeNodeId, which is safe because `PdfNavigationThrottle` (via
+  // `ChromePdfStreamDelegate::ShouldAllowPdfFrameNavigation()`) blocks
+  // non-handler navigations in the extension frame slot, and require strict
+  // ancestors to have committed the registered extension origin.
   content::RenderFrameHost* extension_rfh = nullptr;
-  for (auto* rfh = render_frame_host; rfh; rfh = rfh->GetParent()) {
+  if (manager->IsExtensionFrameTreeNodeId(
+          parent_host, render_frame_host->GetFrameTreeNodeId())) {
+    extension_rfh = render_frame_host;
+  }
+  for (auto* rfh = parent_host; rfh; rfh = rfh->GetParent()) {
     if (manager->IsExtensionHost(rfh)) {
       extension_rfh = rfh;
     }
@@ -9600,16 +9629,6 @@ content::RenderFrameHost* GetOutermostMimeHandlerExtensionFrame(
     return nullptr;
   }
   return extension_rfh;
-}
-
-}  // namespace
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
-
-content::RenderFrameHost*
-ChromeContentBrowserClient::GetEffectiveTopFrameForPartitioning(
-    content::RenderFrameHost* render_frame_host) {
-#if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
-  return GetOutermostMimeHandlerExtensionFrame(render_frame_host);
 #else
   return nullptr;
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
@@ -9678,9 +9697,7 @@ bool ChromeContentBrowserClient::IsCrossOriginSubframeAllowedToShowFilePicker(
     content::RenderFrameHost* render_frame_host,
     const url::Origin& requesting_origin) {
 #if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
-  // Fast path: the PDF viewer extension is always allowed, regardless of
-  // whether its stream is plumbed via the OOPIF MimeHandlerStreamManager
-  // or the legacy GuestView path.
+  // Fast path: the PDF viewer extension is always allowed.
 #if BUILDFLAG(ENABLE_PDF)
   if (IsPdfExtensionOrigin(requesting_origin)) {
     return true;
@@ -9715,32 +9732,35 @@ ChromeContentBrowserClient::GetContainerPolicyOverrideForCommit(
     content::NavigationHandle& navigation_handle) {
 #if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
   content::RenderFrameHost* rfh = navigation_handle.GetRenderFrameHost();
+  if (!rfh) {
+    return std::nullopt;
+  }
   // Only the outermost MIME handler extension frame gets the override.
   // An MHV iframed inside a real HTML ancestor (e.g., `<iframe src=foo.pdf>`)
   // keeps the parent-derived `allow` policy: the embedding page is a real
   // web ancestor and its delegation choices stand.
-  if (!rfh || GetOutermostMimeHandlerExtensionFrame(rfh) != rfh) {
+  content::RenderFrameHost* parent_host = rfh->GetParent();
+  if (!parent_host || parent_host != parent_host->GetOutermostMainFrame()) {
+    return std::nullopt;
+  }
+  // Only apply the override to the initial commit of the registered handler
+  // extension's URL and origin; otherwise a non-handler or subsequent document
+  // in this frame could use permissions granted to the embedder.
+  auto* manager =
+      extensions::mime_handler::MimeHandlerStreamManager::FromRenderFrameHost(
+          rfh);
+  if (!manager) {
+    return std::nullopt;
+  }
+  content::FrameTreeNodeId frame_tree_node_id = rfh->GetFrameTreeNodeId();
+  if (manager->DidExtensionFrameFinishNavigation(parent_host) ||
+      !manager->IsExtensionFrameTreeNodeIdForUrl(
+          parent_host, frame_tree_node_id, navigation_handle.GetURL())) {
     return std::nullopt;
   }
   std::optional<url::Origin> commit_origin =
       navigation_handle.GetOriginToCommit();
-  if (!commit_origin) {
-    return std::nullopt;
-  }
-  // `GetOutermostMimeHandlerExtensionFrame()` only identifies the extension
-  // frame slot, not the document committing into it. Only apply the override to
-  // the initial commit of the registered handler extension's URL and origin;
-  // otherwise a non-handler or subsequent document in this frame could use
-  // permissions granted to the embedder.
-  content::RenderFrameHost* parent_host = rfh->GetParent();
-  content::FrameTreeNodeId frame_tree_node_id = rfh->GetFrameTreeNodeId();
-  auto* manager =
-      extensions::mime_handler::MimeHandlerStreamManager::FromRenderFrameHost(
-          rfh);
-  CHECK(manager);
-  if (manager->DidExtensionFrameFinishNavigation(parent_host) ||
-      !manager->IsExtensionFrameTreeNodeIdForUrl(
-          parent_host, frame_tree_node_id, navigation_handle.GetURL()) ||
+  if (!commit_origin ||
       !manager->IsExtensionFrameTreeNodeIdForUrl(
           parent_host, frame_tree_node_id, commit_origin->GetURL())) {
     return std::nullopt;
@@ -10190,26 +10210,44 @@ void ChromeContentBrowserClient::AddExtraPartForTesting(
 void ChromeContentBrowserClient::OnTracingServiceStarted() {
   CHECK(!windows_system_tracing_client_);
   if (base::FeatureList::IsEnabled(kWindowsSystemTracing)) {
-    windows_system_tracing_client_ = WindowsSystemTracingClient::Create(
-        install_static::GetTracingServiceClsid(),
-        install_static::GetTracingServiceIid());
-    windows_system_tracing_client_->Start(base::BindOnce(
-        [](base::ProcessId pid,
-           mojo::PendingRemote<tracing::mojom::TracedProcess> remote_process) {
+    windows_system_tracing_client_ = WindowsSystemTracingClient::GetInstance();
+    mojo::PendingRemote<tracing::mojom::TracedProcess> remote;
+    windows_system_tracing_client_->GetService().BindTracedProcess(
+        remote.InitWithNewPipeAndPassReceiver());
+    // The elevated tracing service's PID is only known after the service is
+    // started. Add its `TracedProcess` as a client to the `TracingService`
+    // immediately if the service has already launched, or register a callback
+    // to add it once launch completes.
+    auto add_client =
+        [](mojo::PendingRemote<tracing::mojom::TracedProcess> remote,
+           WindowsSystemTracingClient::LaunchResult result) {
+          if (!result.has_value()) {
+            return;
+          }
           content::GetTracingService().AddClient(
-              tracing::mojom::ClientInfo::New(pid, std::move(remote_process)));
-        }));
+              tracing::mojom::ClientInfo::New(*result, std::move(remote)));
+        };
+    if (std::optional<WindowsSystemTracingClient::LaunchResult> result =
+            windows_system_tracing_client_->GetLaunchResult();
+        result.has_value()) {
+      add_client(std::move(remote), *result);
+    } else {
+      windows_system_tracing_launch_subscription_ =
+          windows_system_tracing_client_->WaitForLaunch(
+              base::BindOnce(add_client, std::move(remote)));
+    }
   }
 }
 
 void ChromeContentBrowserClient::OnTracingServiceStopped() {
+  windows_system_tracing_launch_subscription_ = {};
   windows_system_tracing_client_.reset();
 }
 #endif  // BUILDFLAG(IS_WIN)
 
 bool ChromeContentBrowserClient::ShouldEnableSubframeZoom() {
 #if BUILDFLAG(ENABLE_PDF)
-  return chrome_pdf::features::IsOopifPdfEnabled();
+  return true;
 #else
   return false;
 #endif
@@ -10219,8 +10257,7 @@ bool ChromeContentBrowserClient::ShouldEnableSubframeZoom() {
 std::optional<network::CrossOriginEmbedderPolicy>
 ChromeContentBrowserClient::MaybeOverrideLocalURLCrossOriginEmbedderPolicy(
     content::NavigationHandle* navigation_handle) {
-  if (!chrome_pdf::features::IsOopifPdfEnabled() ||
-      !navigation_handle->IsPdf()) {
+  if (!navigation_handle->IsPdf()) {
     return std::nullopt;
   }
 
@@ -10267,12 +10304,23 @@ ChromeContentBrowserClient::GetClipboardTypesIfPolicyApplied(
     const ui::ClipboardSequenceNumberToken& seqno) {
   const data_controls::LastReplacedClipboardData& last_replaced_data =
       data_controls::GetLastReplacedClipboardData();
-
-  if (last_replaced_data.seqno == seqno) {
-    return last_replaced_data.GetAvailableTypes();
+  if (last_replaced_data.seqno != seqno) {
+    return std::nullopt;
   }
 
-  return std::nullopt;
+  // The data of a copy that is blocked or still being scanned is never restored
+  // on paste, so the types reported for it are those of the placeholder left on
+  // the OS clipboard.
+  switch (last_replaced_data.restriction_level) {
+    case data_controls::CopyRestrictionLevel::kNone:
+    case data_controls::CopyRestrictionLevel::kKeptInManagedBrowser:
+    case data_controls::CopyRestrictionLevel::kKeptInManagedProfile:
+      return last_replaced_data.GetAvailableTypes();
+    case data_controls::CopyRestrictionLevel::kOngoingScan:
+    case data_controls::CopyRestrictionLevel::kBlocked:
+      return std::nullopt;
+  }
+  NOTREACHED();
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -10467,14 +10515,10 @@ bool ChromeContentBrowserClient::IsFullscreenAllowedForUnfocusedWebContents(
 #if BUILDFLAG(IS_ANDROID)
 bool ChromeContentBrowserClient::ShouldAllowSystemUiPopups(
     content::WebContents* web_contents) {
-  auto* actor_service =
-      actor::ActorKeyedService::Get(web_contents->GetBrowserContext());
-  if (!actor_service) {
-    return true;
-  }
-  const auto* tab_interface =
-      tabs::TabInterface::MaybeGetFromContents(web_contents);
-  return !(tab_interface && actor_service->IsActiveOnTab(*tab_interface));
+  // Normally system UI prompts (e.g. calendar popup) should always be allowed.
+  // However, if the tab or headless surface is actively under actor control,
+  // block them.
+  return !IsActorActingOnWebContents(web_contents);
 }
 #endif
 

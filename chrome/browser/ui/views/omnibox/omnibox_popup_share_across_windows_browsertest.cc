@@ -38,9 +38,12 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/omnibox/browser/autocomplete_controller.h"
 #include "components/omnibox/browser/autocomplete_input.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_controller.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
@@ -55,6 +58,18 @@ constexpr char kPageResultInputScript[] = R"(
   (() => {
     const result = document.querySelector('omnibox-popup-app').result_;
     return result ? result.input : '';
+  })();
+)";
+
+// Marks the app element of a popup page, and tells whether the page has an
+// app element without the mark.
+constexpr char kMarkAppElementScript[] =
+    "document.querySelector('omnibox-popup-app, omnibox-full-app').marked = "
+    "true;";
+constexpr char kHasUnmarkedAppElementScript[] = R"(
+  (() => {
+    const app = document.querySelector('omnibox-popup-app, omnibox-full-app');
+    return !!app && !app.marked;
   })();
 )";
 
@@ -124,14 +139,14 @@ class OmniboxPopupShareAcrossWindowsBrowserTest : public InProcessBrowserTest {
     return content ? content->GetWrappedWebContents() : nullptr;
   }
 
-  // Waits until the popup page in `contents` has loaded and bound its
-  // handlers.
+  // Waits until the popup page in `contents` has loaded and its handlers are
+  // ready.
   static void WaitForPopupPage(content::WebContents* contents) {
     CHECK(content::WaitForLoadStop(contents));
     OmniboxPopupUI* popup_ui =
         contents->GetWebUI()->GetController()->GetAs<OmniboxPopupUI>();
     CHECK(base::test::RunUntil([&]() {
-      return popup_ui->omnibox_handler() && popup_ui->popup_handler();
+      return popup_ui->omnibox_handler() && popup_ui->is_popup_handler_ready();
     }));
   }
 
@@ -266,6 +281,49 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupShareAcrossWindowsBrowserTest,
   EXPECT_FALSE(GetPopupHost(other_browser)->GetWebUIContent());
   EXPECT_TRUE(base::test::RunUntil(
       [&]() { return GetPageResultInput(contents) == "baz"; }));
+}
+
+// The page of a popup that moved to another window replaces its app element
+// with one that uses the handlers for the new window.
+IN_PROC_BROWSER_TEST_F(OmniboxPopupShareAcrossWindowsBrowserTest,
+                       MovedPageRebuildsItsApp) {
+  content::WebContents* contents = OpenLoadedPopup(browser());
+  ASSERT_TRUE(content::ExecJs(contents, kMarkAppElementScript));
+  ClosePopup(browser());
+  BrowserWindowInterface* other_browser = CreateActiveBrowser();
+
+  StartAutocomplete(other_browser, u"bar");
+
+  ASSERT_EQ(GetPopupContents(other_browser), contents);
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(contents, kHasUnmarkedAppElementScript)
+        .ExtractBool();
+  }));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return GetPageResultInput(contents) == "bar"; }));
+  // The rebuilt app and its contextual entrypoint use the new searchbox and
+  // popup handlers.
+  EXPECT_FALSE(content::EvalJs(contents, R"(
+    (async () => {
+      const app = document.querySelector('omnibox-popup-app');
+      const {metricSource} =
+          await app.searchboxBrowserProxy_.handler.getPageClassification();
+      return metricSource;
+    })();
+  )")
+                   .ExtractString()
+                   .empty());
+  EXPECT_TRUE(content::EvalJs(contents, R"(
+    (async () => {
+      const app = document.querySelector('omnibox-popup-app');
+      await app.updateComplete;
+      const entrypoint = app.shadowRoot.querySelector(
+          'omnibox-popup-contextual-entrypoint');
+      const {hint} = await entrypoint.browserProxy_.handler.requestAimHint();
+      return typeof hint === 'string';
+    })();
+  )")
+                  .ExtractBool());
 }
 
 // Closing the window that holds the shared popup leaves the other windows
@@ -874,12 +932,100 @@ class OmniboxPopupShareFullPopupAcrossWindowsBrowserTest
     return contents;
   }
 
+  // Waits for the rebuilt searchbox's initial `RequestInputState()` ->
+  // `SetInputState()` round trip to finish so it cannot arrive after
+  // `queryAutocomplete()` and clear matches.
+  static bool WaitForInitialInputState(content::WebContents* contents) {
+    return base::test::RunUntil([&]() {
+      return content::EvalJs(contents, R"(
+        (() => {
+          const app = document.querySelector('omnibox-full-app');
+          const searchbox =
+              app.shadowRoot.querySelector('omnibox-popup-searchbox');
+          return searchbox.getTabId() !== null;
+        })();
+      )")
+          .ExtractBool();
+    });
+  }
+
+  // Returns the input of the last result received by the full popup searchbox.
+  static std::string GetFullSearchboxResultInput(
+      content::WebContents* contents) {
+    return content::EvalJs(contents, R"(
+      (() => {
+        const app = document.querySelector('omnibox-full-app');
+        const searchbox =
+            app.shadowRoot.querySelector('omnibox-popup-searchbox');
+        return searchbox.result ? searchbox.result.input : '';
+      })();
+    )")
+        .ExtractString();
+  }
+
+  // Verifies that the rebuilt searchbox gets replies from its new searchbox
+  // (`getPageClassification()`) and popup (`requestAimHint()`) handlers.
+  static void ExpectRebuiltPopupHandlersRespond(
+      content::WebContents* contents) {
+    EXPECT_TRUE(content::EvalJs(contents, R"(
+      (async () => {
+        const app = document.querySelector('omnibox-full-app');
+        await app.updateComplete;
+        const searchbox =
+            app.shadowRoot.querySelector('omnibox-popup-searchbox');
+        const {metricSource} =
+            await searchbox.pageHandler().getPageClassification();
+        const {hint} = await searchbox.popupPageHandler_.requestAimHint();
+        return metricSource.length > 0 && typeof hint === 'string';
+      })();
+    )")
+                    .ExtractBool());
+  }
+
+  // Waits for the rebuilt searchbox's initial input state, sends `query` from
+  // the page's searchbox, and verifies that the page receives results for it.
+  // If `clear_tab_id` is true, clears `searchbox.getTabId` after initial input
+  // state arrives.
+  static void QueryFullSearchboxAndWaitForResult(content::WebContents* contents,
+                                                 const std::string& query,
+                                                 bool clear_tab_id = false) {
+    EXPECT_TRUE(WaitForInitialInputState(contents));
+    ASSERT_TRUE(content::ExecJs(contents, content::JsReplace(
+                                              R"(
+              const app = document.querySelector('omnibox-full-app');
+              const searchbox =
+                  app.shadowRoot.querySelector('omnibox-popup-searchbox');
+              if ($2) {
+                searchbox.getTabId = () => null;
+              }
+              searchbox.queryAutocomplete(
+                  $1, /*preventInlineAutocomplete=*/false,
+                  /*isOnFocus=*/false);
+            )",
+                                              query, clear_tab_id)));
+    EXPECT_TRUE(base::test::RunUntil(
+        [&]() { return GetFullSearchboxResultInput(contents) == query; }));
+  }
+
+  // Shows and hides `browser`'s full popup so hiding closes its widget and
+  // sends `ClearPopup()`, and verifies that the rebuilt app element replies
+  // through `browser`'s handler so the popup becomes releasable again.
+  static void ExpectClearPopupReplyOnHide(BrowserWindowInterface* browser) {
+    GetPresenter(browser)->Show();
+    ASSERT_TRUE(GetPresenter(browser)->IsShown());
+    GetPresenter(browser)->Hide();
+    EXPECT_FALSE(GetPresenter(browser)->CanReleaseWebUIContents());
+    EXPECT_TRUE(base::test::RunUntil(
+        [&]() { return GetPresenter(browser)->CanReleaseWebUIContents(); }));
+  }
+
  private:
   base::test::ScopedFeatureList full_popup_feature_list_;
 };
 
-// Tests the full WebUI popup with the full WebUI handler, which is bound to
-// the window that loaded the page.
+// Tests that browser windows share the full WebUI popup with
+// `WebuiOmniboxFullHandler`, which `OmniboxPopupWindowSession` rebuilds for
+// each window.
 class OmniboxPopupShareFullHandlerBrowserTest
     : public OmniboxPopupShareFullPopupAcrossWindowsBrowserTest {
  public:
@@ -892,20 +1038,41 @@ class OmniboxPopupShareFullHandlerBrowserTest
   base::test::ScopedFeatureList full_handler_feature_list_;
 };
 
-// Each window keeps its own full popup, since the full handler can't move.
+// A full popup using `WebuiOmniboxFullHandler` moves to another window,
+// rebuilds its app and handler for that window, and keeps working after the
+// old window closes.
 IN_PROC_BROWSER_TEST_F(OmniboxPopupShareFullHandlerBrowserTest,
-                       EachWindowKeepsItsOwnFullPopup) {
+                       SharesFullPopupAcrossWindows) {
   EXPECT_EQ(GetPresenter(browser())->GetSharedPopupKind(),
-            OmniboxPopupState::kNone);
+            OmniboxPopupState::kFull);
+  BrowserWindowInterface* other_browser = CreateBrowserWithSkippedFullPopup();
   content::WebContents* contents = GetPopupContents(browser());
   ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::ExecJs(contents, kMarkAppElementScript));
 
-  BrowserWindowInterface* other_browser = CreateActiveBrowser();
+  ASSERT_TRUE(GetPresenter(other_browser)
+                  ->GetOrCreateWebUIContent(
+                      OmniboxPopupPresenterBase::CreationReason::kShow));
+  ASSERT_EQ(GetPopupContents(other_browser), contents);
+  EXPECT_FALSE(GetPresenter(browser())->GetWebUIContent());
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(contents, kHasUnmarkedAppElementScript)
+        .ExtractBool();
+  }));
 
-  content::WebContents* other_contents = GetPopupContents(other_browser);
-  ASSERT_TRUE(other_contents);
-  EXPECT_NE(other_contents, contents);
-  EXPECT_EQ(GetPopupContents(browser()), contents);
+  CloseBrowserSynchronously(browser());
+
+  // The rebuilt searchbox gets replies from the new `WebuiOmniboxFullHandler`
+  // (`getPageClassification()`) and `OmniboxPopupHandler` (`requestAimHint()`).
+  ExpectRebuiltPopupHandlersRespond(contents);
+  // Send a query from the page's searchbox, as typing in the popup would. The
+  // page normally passes its tab id, which `WebuiOmniboxFullHandler` doesn't
+  // handle yet (`SearchboxHandler::QueryAutocomplete()` DCHECKs on it), so
+  // clear `getTabId()` first. This leaves the tab id query path untested.
+  // TODO(crbug.com/537796795): Remove the override once
+  // `WebuiOmniboxFullHandler` handles `tab_id`.
+  QueryFullSearchboxAndWaitForResult(contents, "bar", /*clear_tab_id=*/true);
+  ExpectClearPopupReplyOnHide(other_browser);
 }
 
 // A new window loads no full popup of its own while another window has one,
@@ -927,6 +1094,44 @@ IN_PROC_BROWSER_TEST_F(OmniboxPopupShareFullPopupAcrossWindowsBrowserTest,
                       OmniboxPopupPresenterBase::CreationReason::kShow));
   EXPECT_EQ(GetPopupContents(other_browser), contents);
   EXPECT_FALSE(GetPresenter(browser())->GetWebUIContent());
+}
+
+// The page of a full popup that moved to another window replaces its app
+// element with one that uses the handlers for the new window.
+IN_PROC_BROWSER_TEST_F(OmniboxPopupShareFullPopupAcrossWindowsBrowserTest,
+                       MovedPageRebuildsItsApp) {
+  // Start `other_browser` unfocused so adopting the popup does not trigger a
+  // focus handoff (`SetInputState()`) that races with `queryAutocomplete()`.
+  BrowserWindowInterface* other_browser = CreateBrowserWithSkippedFullPopup();
+  content::WebContents* contents = GetPopupContents(browser());
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::ExecJs(contents, kMarkAppElementScript));
+
+  ASSERT_TRUE(GetPresenter(other_browser)
+                  ->GetOrCreateWebUIContent(
+                      OmniboxPopupPresenterBase::CreationReason::kShow));
+
+  ASSERT_EQ(GetPopupContents(other_browser), contents);
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(contents, kHasUnmarkedAppElementScript)
+        .ExtractBool();
+  }));
+  OmniboxPopupUI* popup_ui =
+      contents->GetWebUI()->GetController()->GetAs<OmniboxPopupUI>();
+  EXPECT_TRUE(popup_ui->omnibox_handler());
+  EXPECT_TRUE(popup_ui->popup_handler());
+  ExpectRebuiltPopupHandlersRespond(contents);
+  QueryFullSearchboxAndWaitForResult(contents, "bar");
+  EXPECT_EQ(GetLocationBar(other_browser)
+                ->GetOmniboxController()
+                ->autocomplete_controller()
+                ->input()
+                .text(),
+            u"bar");
+  // Clear the draft that `queryAutocomplete()` wrote to the omnibox so hiding
+  // leaves the popup idle once `ClearPopup()` replies.
+  GetLocationBar(other_browser)->Revert();
+  ExpectClearPopupReplyOnHide(other_browser);
 }
 
 // A draft in the omnibox keeps the full popup in its window.

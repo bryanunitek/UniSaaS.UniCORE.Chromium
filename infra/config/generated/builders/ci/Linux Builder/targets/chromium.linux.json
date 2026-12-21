@@ -273,13 +273,8 @@
           "dimensions": {
             "os": "Ubuntu-22.04"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 24
+          "shards": 37
         },
         "test": "browser_tests",
         "test_id_prefix": "ninja://chrome/test:browser_tests/"
@@ -798,13 +793,8 @@
           "dimensions": {
             "os": "Ubuntu-22.04"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 15
+          "shards": 18
         },
         "test": "interactive_ui_tests",
         "test_id_prefix": "ninja://chrome/test:interactive_ui_tests/"
@@ -1633,11 +1623,6 @@
           "dimensions": {
             "os": "Ubuntu-22.04"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
           "shards": 3
         },
@@ -2112,13 +2097,8 @@
           "dimensions": {
             "os": "Ubuntu-22.04"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 10
+          "shards": 14
         },
         "test": "headless_shell_wpt",
         "test_id_prefix": "ninja://:headless_shell_wpt/"
@@ -2327,11 +2307,6 @@
         "swarming": {
           "dimensions": {
             "os": "Ubuntu-22.04"
-          },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
           },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
           "shards": 7

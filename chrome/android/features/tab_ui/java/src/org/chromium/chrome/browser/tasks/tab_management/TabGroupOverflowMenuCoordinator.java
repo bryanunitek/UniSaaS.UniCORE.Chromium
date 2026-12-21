@@ -8,13 +8,13 @@ import android.app.Activity;
 
 import androidx.annotation.LayoutRes;
 
-import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.components.collaboration.CollaborationService;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_groups.TabGroupId;
 
 import java.util.function.Supplier;
 
@@ -24,7 +24,8 @@ import java.util.function.Supplier;
  * menu and displaying the menu.
  */
 @NullMarked
-public abstract class TabGroupOverflowMenuCoordinator extends TabOverflowMenuCoordinator<Token> {
+public abstract class TabGroupOverflowMenuCoordinator
+        extends TabOverflowMenuCoordinator<TabGroupId> {
 
     /**
      * @param menuLayout The menu layout to use.
@@ -39,7 +40,7 @@ public abstract class TabGroupOverflowMenuCoordinator extends TabOverflowMenuCoo
     protected TabGroupOverflowMenuCoordinator(
             @LayoutRes int menuLayout,
             @LayoutRes int flyoutMenuLayout,
-            OnItemClickedCallback<Token> onItemClickedCallback,
+            OnItemClickedCallback<TabGroupId> onItemClickedCallback,
             @Nullable Supplier<TabModel> tabModelSupplier,
             @Nullable MultiInstanceManager multiInstanceManager,
             @Nullable TabGroupSyncService tabGroupSyncService,
@@ -57,7 +58,7 @@ public abstract class TabGroupOverflowMenuCoordinator extends TabOverflowMenuCoo
     }
 
     @Override
-    protected @Nullable String getCollaborationIdOrNull(Token tabGroupId) {
+    protected @Nullable String getCollaborationIdOrNull(TabGroupId tabGroupId) {
         return TabShareUtils.getCollaborationIdOrNull(tabGroupId, mTabGroupSyncService);
     }
 

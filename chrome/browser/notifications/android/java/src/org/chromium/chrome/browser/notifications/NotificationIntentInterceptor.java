@@ -10,6 +10,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
+import android.app.assist.AssistContent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -30,6 +31,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.base.SplitCompatIntentService;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.components.browser_ui.notifications.NotificationMetadata;
 import org.chromium.components.browser_ui.notifications.PendingIntentProvider;
 import org.chromium.ui.widget.Toast;
@@ -164,7 +166,7 @@ public class NotificationIntentInterceptor {
                 return;
             }
 
-            if (!ChromeFeatureList.sForceTranslucentNotificationTrampoline.isEnabled()
+            if (!ChromeFeatures.ForceTranslucentNotificationTrampoline.isEnabled()
                     && getApplicationContext().getApplicationInfo().targetSdkVersion
                             < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 handleNotificationIntent();
@@ -205,6 +207,12 @@ public class NotificationIntentInterceptor {
                         .show();
             }
             return super.onTouchEvent(event);
+        }
+
+        @Override
+        public void onProvideAssistContent(AssistContent outContent) {
+            super.onProvideAssistContent(outContent);
+            IntentUtils.sanitizeAssistContentIntent(outContent);
         }
 
         private static boolean hasVisibleActivities() {

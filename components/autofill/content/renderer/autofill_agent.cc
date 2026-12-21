@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -26,8 +27,10 @@
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/i18n/case_conversion.h"
 #include "base/json/string_escape.h"
+#include "base/location.h"
 #include "base/memory/raw_ref.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
@@ -41,7 +44,6 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
-#include "base/timer/timer.h"
 #include "base/types/optional_ref.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_ANDROID)
@@ -82,6 +84,7 @@
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/mojom/scroll/scroll_enums.mojom-shared.h"
+#include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/public/platform/web_runtime_features_base.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_state.h"
@@ -449,10 +452,6 @@ class AutofillAgent::DeferringAutofillDriver : public mojom::AutofillDriver {
     DeferMsg(&mojom::AutofillDriver::TextFieldValueChanged, form, field_id,
              timestamp);
   }
-  void TextFieldDidScroll(const FormData& form,
-                          FieldRendererId field_id) override {
-    DeferMsg(&mojom::AutofillDriver::TextFieldDidScroll, form, field_id);
-  }
   void SelectControlSelectionChanged(const FormData& form,
                                      FieldRendererId field_id) override {
     DeferMsg(&mojom::AutofillDriver::SelectControlSelectionChanged, form,
@@ -519,10 +518,20 @@ class AutofillAgent::DeferringAutofillDriver : public mojom::AutofillDriver {
   base::WeakPtrFactory<DeferringAutofillDriver> weak_ptr_factory_{this};
 };
 
+AutofillAgent::Caret::Caret(content::RenderFrame& render_frame)
+    : timer(render_frame, blink::TaskType::kInternalAutofill) {}
+
 struct AutofillAgent::PendingRefillList::Refill {
+  Refill(const FillId& fill_id,
+         base::OnceCallback<void(bool fulfilled)> callback,
+         content::RenderFrame& render_frame)
+      : fill_id(fill_id),
+        callback(std::move(callback)),
+        timeout(render_frame, blink::TaskType::kInternalAutofill) {}
+
   const FillId fill_id;
   base::OnceCallback<void(bool fulfilled)> callback;
-  base::OneShotTimer timeout;
+  FrameBoundOneShotTimer timeout;
 };
 
 AutofillAgent::PendingRefillList::PendingRefillList() = default;
@@ -535,8 +544,9 @@ AutofillAgent::PendingRefillList::~PendingRefillList() {
 
 void AutofillAgent::PendingRefillList::Add(
     const FillId& fill_id,
-    base::OnceCallback<void(bool)> callback) {
-  list_.emplace_back(fill_id, std::move(callback));
+    base::OnceCallback<void(bool)> callback,
+    content::RenderFrame& render_frame) {
+  list_.emplace_back(fill_id, std::move(callback), render_frame);
   list_.back().timeout.Start(FROM_HERE, kRequestRefillTimeout,
                              base::BindOnce(&PendingRefillList::Reject,
                                             base::Unretained(this), fill_id));
@@ -631,15 +641,11 @@ void AutofillAgent::DidCreateDocumentElement() {
 void AutofillAgent::Reset() {
   // Navigation to a new page or a page refresh.
   last_queried_element_id_ = {};
-  is_popup_possibly_visible_ = false;
+  popup_state_.Reset();
   form_cache_.Reset();
   button_titles_cache_.clear();
   is_dom_content_loaded_ = false;
-  select_option_change_batch_timer_.clear();
-  datalist_option_change_batch_timer_.Stop();
-  process_forms_after_dynamic_change_timer_.Stop();
-  process_forms_form_extraction_timer_.Stop();
-  process_forms_form_extraction_with_response_timer_.Stop();
+  StopTimers();
   form_tracker_->ResetLastInteractedElements();
   form_tracker_->OnFormNoLongerSubmittable();
   ObserveCaret(WebElement());
@@ -678,23 +684,25 @@ void AutofillAgent::DidDispatchDOMContentLoadedEvent() {
 
 void AutofillAgent::DidChangeScrollOffset(
     blink::mojom::ScrollType scroll_type) {
-  if (config_.focus_requires_scroll) {
-    if (ShouldHidePopupOnScroll(scroll_type)) {
-      HidePopup();
-    }
+  // This function has historically caused Blink reentrancy issues (see
+  // crbug.com/40559425 and crbug.com/589800520). To avoid such issues in the
+  // future, it should not synchronously call into Blink. In particular, it
+  // should not trigger JavaScript.
+  if (!popup_state_.is_maybe_visible() ||
+      (config_.focus_requires_scroll &&
+       !ShouldHidePopupOnScroll(scroll_type))) {
     return;
   }
-
-  // Post a task here since scroll offset may change during layout.
-  // TODO(crbug.com/40559425): Do not cancel other tasks and do not invalidate
-  // PasswordAutofillAgent::autofill_agent_.
-  weak_ptr_factory_.InvalidateWeakPtrs();
-  if (auto* render_frame = unsafe_render_frame()) {
-    render_frame->GetTaskRunner(blink::TaskType::kInternalUserInteraction)
-        ->PostTask(FROM_HERE,
-                   base::BindOnce(&AutofillAgent::DidChangeScrollOffsetImpl,
-                                  weak_ptr_factory_.GetWeakPtr()));
+  if (hide_popup_on_scroll_timer_.IsRunning()) {
+    // To prevent flooding the browser process with HidePopup() messages, ignore
+    // scroll events while HidePopup() is already pending.
+    return;
   }
+  // HidePopup() mutates the DOM (e.g., via ClearPreviewedForm()), so we do not
+  // call it synchronously here.
+  hide_popup_on_scroll_timer_.Start(
+      FROM_HERE, base::TimeDelta(),
+      base::BindOnce(&AutofillAgent::HidePopup, base::Unretained(this)));
 }
 
 std::optional<FormData> AutofillAgent::ExtractFormData(
@@ -762,34 +770,6 @@ AutofillAgent::FindFormAndFieldForFormControlElement(
         return form_cache ? form_cache->GetOrExtractForm(form_id, extract_form)
                           : extract_form(form_id);
       });
-}
-
-void AutofillAgent::DidChangeScrollOffsetImpl() {
-  WebDocument document = GetDocument();
-  if (!document) {
-    return;
-  }
-  WebFormControlElement element =
-      document.FocusedElement().DynamicTo<WebFormControlElement>();
-  if (!element || config_.focus_requires_scroll ||
-      !is_popup_possibly_visible_) {
-    return;
-  }
-
-  DCHECK(form_util::MaybeWasOwnedByFrame(element, unsafe_render_frame()));
-
-  if (std::optional<form_util::FormAndField> form_and_field =
-          FindFormAndFieldForFormControlElement(element,
-                                                kDidChangeScrollOffsetImpl,
-                                                /*form_cache=*/{})) {
-    auto& [form, field] = *form_and_field;
-    if (auto* autofill_driver = unsafe_autofill_driver()) {
-      autofill_driver->TextFieldDidScroll(form, field.renderer_id());
-    }
-  }
-
-  // Ignore subsequent scroll offset changes.
-  HidePopup();
 }
 
 CallTimerState AutofillAgent::GetCallTimerState(
@@ -955,12 +935,13 @@ void AutofillAgent::OnDestruct() {
   if (custom_form_control_agent_) {
     custom_form_control_agent_->OnDestruct();
   }
+  StopTimers();
   weak_ptr_factory_.InvalidateWeakPtrs();
 #if !BUILDFLAG(IS_ANDROID)
   javascript_autofill_tracker_.Reset();
 #endif
-  base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
-                                                                this);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(  // nocheck
+      FROM_HERE, this);
 }
 
 void AutofillAgent::AccessibilityModeChanged(const ui::AXMode& mode) {
@@ -1071,7 +1052,7 @@ void AutofillAgent::OnTextFieldValueChanged(
   if (password_generation_agent_ && input_element &&
       password_generation_agent_->TextDidChangeInTextField(input_element,
                                                            form_cache)) {
-    is_popup_possibly_visible_ = true;
+    OnMaybeMadeSuggestionsVisible();
     return;
   }
 
@@ -1157,7 +1138,7 @@ void AutofillAgent::OpenTextDataListChooser(const WebInputElement& element) {
 void AutofillAgent::DataListOptionsChanged(const WebInputElement& element) {
   DCHECK(form_util::MaybeWasOwnedByFrame(element, unsafe_render_frame()));
 
-  if (!element.GetDocument() || !is_popup_possibly_visible_ ||
+  if (!element.GetDocument() || !popup_state_.is_maybe_visible() ||
       !element.Focused()) {
     return;
   }
@@ -1178,7 +1159,7 @@ void AutofillAgent::BatchDataListOptionChange(FieldRendererId element_id) {
       form_util::GetFormControlByRendererId(GetDocument(), element_id)
           .DynamicTo<WebInputElement>();
   if (!input_element || !input_element.GetDocument() ||
-      !is_popup_possibly_visible_ || !input_element.Focused()) {
+      !popup_state_.is_maybe_visible() || !input_element.Focused()) {
     return;
   }
   ClearPreviewedForm();
@@ -1203,13 +1184,15 @@ void AutofillAgent::UserGestureObserved() {
 
 void AutofillAgent::RequestRefill(const base::UnguessableToken& fill_id_token,
                                   base::OnceCallback<void(bool)> callback) {
-  FillId fill_id(fill_id_token);
-  pending_refills_.Add(fill_id, std::move(callback));
-  if (auto* autofill_driver = unsafe_autofill_driver()) {
-    autofill_driver->RequestRefill(fill_id);
-  } else {
-    pending_refills_.Reject(fill_id);
+  auto* render_frame = unsafe_render_frame();
+  auto* autofill_driver = unsafe_autofill_driver();
+  if (!render_frame || !autofill_driver) {
+    std::move(callback).Run(false);
+    return;
   }
+  FillId fill_id(fill_id_token);
+  pending_refills_.Add(fill_id, std::move(callback), *render_frame);
+  autofill_driver->RequestRefill(fill_id);
 }
 
 // mojom::AutofillAgent:
@@ -1782,7 +1765,7 @@ void AutofillAgent::ShowSuggestions(
         password_generation_agent_ &&
         password_generation_agent_->ShowPasswordGenerationSuggestions(
             input_element, form_cache)) {
-      is_popup_possibly_visible_ = true;
+      OnMaybeMadeSuggestionsVisible();
       if (!config_.keyboard_accessory_uses_dynamic_positioning) {
         return;
       }
@@ -1812,7 +1795,7 @@ void AutofillAgent::ShowSuggestions(
     return;
   }
 
-  is_popup_possibly_visible_ = true;
+  OnMaybeMadeSuggestionsVisible();
   if (auto* autofill_driver = unsafe_autofill_driver()) {
     autofill_driver->AskForValuesToFill(form, field.renderer_id(),
                                         GetCaretBounds(), trigger_source,
@@ -1837,7 +1820,7 @@ void AutofillAgent::ShowSuggestionsForContentEditable(
   }
 
   if (auto* autofill_driver = unsafe_autofill_driver()) {
-    is_popup_possibly_visible_ = true;
+    OnMaybeMadeSuggestionsVisible();
     autofill_driver->AskForValuesToFill(*form, field.renderer_id(),
                                         GetCaretBounds(), trigger_source,
                                         std::nullopt);
@@ -1857,11 +1840,11 @@ void AutofillAgent::GetPotentialLastFourCombinationsForStandaloneCvc(
   }
 }
 
-void AutofillAgent::GetNonceForEmailVerification(
+void AutofillAgent::GetEmailVerificationParams(
     FieldRendererId email_field_id,
-    GetNonceForEmailVerificationCallback callback) {
-  email_verification_handler_.GetNonceForEmailVerification(email_field_id,
-                                                           std::move(callback));
+    GetEmailVerificationParamsCallback callback) {
+  email_verification_handler_.GetEmailVerificationParams(email_field_id,
+                                                         std::move(callback));
 }
 
 void AutofillAgent::SendEmailVerificationToken(FieldRendererId email_field_id,
@@ -2047,7 +2030,7 @@ void AutofillAgent::EmitFormIssuesToDevtools() {
                           GetCallTimerState(kEmitFormIssuesToDevtools));
 }
 
-void AutofillAgent::ExtractForms(base::OneShotTimer& timer,
+void AutofillAgent::ExtractForms(FrameBoundOneShotTimer& timer,
                                  base::OnceCallback<void(bool)> callback) {
   if (!is_dom_content_loaded_ || timer.IsRunning()) {
     if (!callback.is_null()) {
@@ -2062,7 +2045,7 @@ void AutofillAgent::ExtractForms(base::OneShotTimer& timer,
 }
 
 void AutofillAgent::ExtractFormsAndNotifyPasswordAutofillAgent(
-    base::OneShotTimer& timer,
+    FrameBoundOneShotTimer& timer,
     const WebElement& element) {
   if (!is_dom_content_loaded_ || timer.IsRunning()) {
     return;
@@ -2130,11 +2113,20 @@ gfx::Rect AutofillAgent::GetCaretBounds() const {
   return gfx::Rect();
 }
 
+void AutofillAgent::OnMaybeMadeSuggestionsVisible() {
+  // Pending HidePopup() calls must be canceled so that a newly shown popup
+  // isn't hidden right away. If the browser decides not to display new
+  // suggestions, it is responsible for hiding any existing popup.
+  hide_popup_on_scroll_timer_.Stop();
+  popup_state_.maybe_visible_ = true;
+}
+
 void AutofillAgent::HidePopup() {
-  if (!is_popup_possibly_visible_) {
+  if (!popup_state_.is_maybe_visible()) {
     return;
   }
-  is_popup_possibly_visible_ = false;
+  popup_state_.Reset();
+  hide_popup_on_scroll_timer_.Stop();
 
   // The keyboard accessory has a separate, more complex hiding logic.
   if (config_.uses_keyboard_accessory_for_suggestions) {
@@ -2279,19 +2271,19 @@ void AutofillAgent::SelectFieldOptionsChanged(
     const WebFormControlElement& element) {
   DCHECK(form_util::MaybeWasOwnedByFrame(element, unsafe_render_frame()));
 
-  if (!was_last_action_fill_) {
+  auto* render_frame = unsafe_render_frame();
+  if (!was_last_action_fill_ || !render_frame) {
     return;
   }
 
   FieldRendererId element_id = form_util::GetFieldRendererId(element);
-  base::OneShotTimer& timer = select_option_change_batch_timer_[element_id];
-
-  if (timer.IsRunning()) {
-    timer.Stop();
-  }
-  timer.Start(FROM_HERE, kWaitTimeForOptionsChanges,
-              base::BindRepeating(&AutofillAgent::BatchSelectOptionChange,
-                                  base::Unretained(this), element_id));
+  auto it = select_option_change_batch_timer_
+                .try_emplace(element_id, *render_frame,
+                             blink::TaskType::kInternalAutofill)
+                .first;
+  it->second.Start(FROM_HERE, kWaitTimeForOptionsChanges,
+                   base::BindRepeating(&AutofillAgent::BatchSelectOptionChange,
+                                       base::Unretained(this), element_id));
 }
 
 void AutofillAgent::BatchSelectOptionChange(FieldRendererId element_id) {
@@ -2471,6 +2463,16 @@ mojom::AutofillDriver* AutofillAgent::unsafe_autofill_driver() {
         &autofill_driver_);
   }
   return autofill_driver_.get();
+}
+
+void AutofillAgent::StopTimers() {
+  select_option_change_batch_timer_.clear();
+  datalist_option_change_batch_timer_.Stop();
+  process_forms_after_dynamic_change_timer_.Stop();
+  process_forms_form_extraction_timer_.Stop();
+  process_forms_form_extraction_with_response_timer_.Stop();
+  hide_popup_on_scroll_timer_.Stop();
+  caret_state_.timer.Stop();
 }
 
 #if !BUILDFLAG(IS_ANDROID)

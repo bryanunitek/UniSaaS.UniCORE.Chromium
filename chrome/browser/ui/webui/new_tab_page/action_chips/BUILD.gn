@@ -39,25 +39,32 @@ source_set("action_chips") {
     ":mojo_bindings",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/webui:webui_util",
+    "//components/omnibox/browser",
     "//content/public/browser",
+    "//third_party/omnibox_proto",
   ]
   deps = [
     "//base",
+    "//base/i18n:language_tag",
     "//chrome/app:generated_resources",
     "//chrome/app:generated_resources_grit",
     "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
     "//chrome/browser/autocomplete",
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/contextual_search",
+    "//chrome/browser/page_load_metrics",
     "//chrome/browser/profiles",
+    "//chrome/browser/renderer_host",
     "//chrome/browser/search_engines",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/webui/new_tab_page/composebox/variations",
     "//chrome/common",
+    "//components/application_locale_storage",
     "//components/contextual_search:public",
     "//components/feature_engagement/public",
-    "//components/omnibox/browser",
     "//components/omnibox/browser:suggest_template_info_mojo_utils",
+    "//components/omnibox/common",
     "//components/prefs",
     "//components/search",
     "//components/sessions",
@@ -65,7 +72,7 @@ source_set("action_chips") {
     "//content/public/common",
     "//mojo/public/cpp/bindings",
     "//third_party/abseil-cpp:absl",
-    "//third_party/omnibox_proto",
+    "//third_party/metrics_proto",
     "//url",
   ]
   if (!is_android) {
@@ -91,19 +98,26 @@ source_set("unit_tests") {
   deps = [
     ":action_chips",
     "//base/test:test_support",
+    "//chrome/app:generated_resources",
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/search_engines",
     "//chrome/browser/sessions",
     "//chrome/browser/ui:test_support",
     "//chrome/browser/ui/webui/new_tab_page/composebox/variations",
-    "//chrome/test:test_support",
+    "//chrome/test/base:chrome_test_scoped_utils",
+    "//chrome/test/base:testing_profile",
     "//components/contextual_search:prefs",
     "//components/omnibox/browser:fusebox_action_mojo_test_utils",
     "//components/omnibox/browser:test_support",
+    "//components/omnibox/common",
     "//components/search",
+    "//components/search_engines",
+    "//components/tabs:public",
     "//components/tabs:test_support",
     "//components/variations",
+    "//components/variations:test_support",
     "//content/test:test_support",
+    "//services/network:test_support",
     "//services/network/public/cpp",
     "//testing/gmock",
     "//testing/gtest",
@@ -113,6 +127,13 @@ source_set("unit_tests") {
   # TabStripModel integration, which doesn't exist on Android.
   if (!is_android) {
     sources += [ "action_chips_handler_unittest.cc" ]
-    deps += [ "//chrome/browser/ui/tabs:test_support" ]
+    deps += [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/page_load_metrics",
+      "//chrome/browser/renderer_host",
+      "//chrome/browser/ui/tabs:tab_model",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/tabs:test_support",
+    ]
   }
 }

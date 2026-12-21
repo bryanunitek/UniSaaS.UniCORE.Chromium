@@ -33,6 +33,7 @@
 #include "base/byte_size.h"
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
+#include "base/feature_list.h"
 #include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/numerics/checked_math.h"
@@ -77,6 +78,10 @@ class VideoFrameSharedImageCache;
 }
 
 namespace blink {
+
+// Kill-switch for calling ClearIfComposited() before exporting the back buffer
+// in GetImage() and CopyRenderingResultsToVideoFrame().
+MODULES_EXPORT BASE_DECLARE_FEATURE(kWebGLClearBeforeExport);
 
 class AcceleratedStaticBitmapImage;
 class CanvasNon2DResourceProvider;
@@ -128,7 +133,7 @@ class ScopedRGBEmulationColorMask {
 
  public:
   ScopedRGBEmulationColorMask(WebGLRenderingContextBase*,
-                              GLboolean* color_mask,
+                              const std::array<GLboolean, 4>& color_mask,
                               DrawingBuffer*);
   ~ScopedRGBEmulationColorMask();
 
@@ -582,6 +587,7 @@ class MODULES_EXPORT WebGLRenderingContextBase
   void RestoreScissorBox();
   void RestoreClearColor();
   void RestoreColorMask();
+  void RestoreArrayBinding();
   void RestoreVertexArrayObjectBinding();
   void RestoreProgram();
   void RestoreActiveTexture();
@@ -780,7 +786,7 @@ class MODULES_EXPORT WebGLRenderingContextBase
       return;
     }
 
-    ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_.data(),
+    ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_,
                                                      drawing_buffer_.get());
     OnBeforeDrawCall(draw_type);
     draw_func();
@@ -1175,7 +1181,10 @@ class MODULES_EXPORT WebGLRenderingContextBase
     kJustClear,
     // Combine webgl.clear() API with the backbuffer clear, so webgl.clear()
     // doesn't have to call glClear() again.
-    kCombinedClear
+    kCombinedClear,
+    // A backbuffer clear is needed, but was skipped because the caller's
+    // operation is discarded (e.g., GL_RASTERIZER_DISCARD is enabled).
+    kClearNeededButDiscarded,
   };
   enum ClearCaller {
     // Caller of ClearIfComposited is a user-level draw or clear call.

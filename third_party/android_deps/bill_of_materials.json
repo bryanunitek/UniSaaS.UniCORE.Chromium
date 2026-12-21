@@ -222,12 +222,12 @@
     {
         "name": "runtime-annotation",
         "group": "androidx.compose.runtime",
-        "version": "1.14.0-alpha02"
+        "version": "1.14.0-alpha03"
     },
     {
         "name": "runtime-annotation-android",
         "group": "androidx.compose.runtime",
-        "version": "1.14.0-alpha02"
+        "version": "1.14.0-alpha03"
     },
     {
         "name": "runtime-retain",
@@ -362,7 +362,7 @@
     {
         "name": "coordinatorlayout",
         "group": "androidx.coordinatorlayout",
-        "version": "1.4.0-rc01"
+        "version": "1.4.0"
     },
     {
         "name": "core",
@@ -432,32 +432,32 @@
     {
         "name": "datastore",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-android",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-core",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-core-android",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-core-okio",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-core-okio-jvm",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-guava",
@@ -467,32 +467,32 @@
     {
         "name": "datastore-preferences",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-preferences-android",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-preferences-core",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-preferences-core-android",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-preferences-external-protobuf",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "datastore-preferences-proto",
         "group": "androidx.datastore",
-        "version": "1.4.0-SNAPSHOT"
+        "version": "1.4.0-alpha01"
     },
     {
         "name": "documentfile",
@@ -507,7 +507,7 @@
     {
         "name": "dynamicanimation",
         "group": "androidx.dynamicanimation",
-        "version": "1.2.0-alpha01"
+        "version": "1.2.0-rc01"
     },
     {
         "name": "emoji2",
@@ -682,17 +682,17 @@
     {
         "name": "lifecycle-common",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-common-java8",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-common-jvm",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-livedata",
@@ -702,7 +702,7 @@
     {
         "name": "lifecycle-livedata-core",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-livedata-core-ktx",
@@ -717,17 +717,17 @@
     {
         "name": "lifecycle-process",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-runtime",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-runtime-android",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-runtime-compose",
@@ -742,12 +742,12 @@
     {
         "name": "lifecycle-runtime-ktx",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-runtime-ktx-android",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-service",
@@ -757,12 +757,12 @@
     {
         "name": "lifecycle-viewmodel",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-viewmodel-android",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-viewmodel-compose",
@@ -777,17 +777,17 @@
     {
         "name": "lifecycle-viewmodel-ktx",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-viewmodel-savedstate",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "lifecycle-viewmodel-savedstate-android",
         "group": "androidx.lifecycle",
-        "version": "2.12.0-alpha07"
+        "version": "2.12.0-rc01"
     },
     {
         "name": "loader",
@@ -852,7 +852,7 @@
     {
         "name": "mediarouter",
         "group": "androidx.mediarouter",
-        "version": "1.9.0"
+        "version": "1.9.1"
     },
     {
         "name": "multidex",
@@ -1027,12 +1027,12 @@
     {
         "name": "savedstate",
         "group": "androidx.savedstate",
-        "version": "1.6.0-alpha07"
+        "version": "1.6.0-rc01"
     },
     {
         "name": "savedstate-android",
         "group": "androidx.savedstate",
-        "version": "1.6.0-alpha07"
+        "version": "1.6.0-rc01"
     },
     {
         "name": "savedstate-compose",
@@ -1047,7 +1047,7 @@
     {
         "name": "savedstate-ktx",
         "group": "androidx.savedstate",
-        "version": "1.6.0-alpha07"
+        "version": "1.6.0-rc01"
     },
     {
         "name": "slidingpanelayout",
@@ -1167,12 +1167,12 @@
     {
         "name": "tracing",
         "group": "androidx.tracing",
-        "version": "2.1.0-alpha01"
+        "version": "2.1.0-alpha02"
     },
     {
         "name": "tracing-android",
         "group": "androidx.tracing",
-        "version": "2.1.0-alpha01"
+        "version": "2.1.0-alpha02"
     },
     {
         "name": "tracing-ktx",
@@ -1197,7 +1197,7 @@
     {
         "name": "transition",
         "group": "androidx.transition",
-        "version": "1.8.0-alpha01"
+        "version": "1.8.0-rc01"
     },
     {
         "name": "tvprovider",
@@ -1237,7 +1237,7 @@
     {
         "name": "webkit",
         "group": "androidx.webkit",
-        "version": "1.19.0-SNAPSHOT"
+        "version": "1.20.0-SNAPSHOT"
     },
     {
         "name": "sidecar",
@@ -1562,22 +1562,22 @@
     {
         "name": "error_prone_annotation",
         "group": "com.google.errorprone",
-        "version": "2.53.0"
+        "version": "2.54.0"
     },
     {
         "name": "error_prone_annotations",
         "group": "com.google.errorprone",
-        "version": "2.53.0"
+        "version": "2.54.0"
     },
     {
         "name": "error_prone_check_api",
         "group": "com.google.errorprone",
-        "version": "2.53.0"
+        "version": "2.54.0"
     },
     {
         "name": "error_prone_test_helpers",
         "group": "com.google.errorprone",
-        "version": "2.53.0"
+        "version": "2.54.0"
     },
     {
         "name": "firebase-annotations",
@@ -1622,7 +1622,7 @@
     {
         "name": "firebase-installations",
         "group": "com.google.firebase",
-        "version": "20.0.0"
+        "version": "20.0.1"
     },
     {
         "name": "firebase-installations-interop",
@@ -1637,7 +1637,7 @@
     {
         "name": "firebase-messaging",
         "group": "com.google.firebase",
-        "version": "26.0.2"
+        "version": "26.0.3"
     },
     {
         "name": "google-java-format",
@@ -1672,27 +1672,27 @@
     {
         "name": "common",
         "group": "com.google.mlkit",
-        "version": "18.11.0"
+        "version": "18.11.1"
     },
     {
         "name": "genai-common",
         "group": "com.google.mlkit",
-        "version": "1.0.0-beta5"
+        "version": "1.0.0"
     },
     {
         "name": "genai-prompt",
         "group": "com.google.mlkit",
-        "version": "1.0.0-beta5"
+        "version": "1.0.0"
     },
     {
         "name": "genai-schema",
         "group": "com.google.mlkit",
-        "version": "1.0.0-alpha2"
+        "version": "1.0.0"
     },
     {
         "name": "protobuf-javalite",
         "group": "com.google.protobuf",
-        "version": "4.37.0-RC3"
+        "version": "5.38.0-RC1"
     },
     {
         "name": "compile-testing",
@@ -1942,7 +1942,7 @@
     {
         "name": "animal-sniffer-annotations",
         "group": "org.codehaus.mojo",
-        "version": "1.29.2"
+        "version": "1.30.0"
     },
     {
         "name": "commonmark",
@@ -2017,27 +2017,27 @@
     {
         "name": "kotlinx-coroutines-android",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
+        "version": "1.12.0-rc01"
     },
     {
         "name": "kotlinx-coroutines-bom",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
+        "version": "1.12.0-rc01"
     },
     {
         "name": "kotlinx-coroutines-core",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
+        "version": "1.12.0-rc01"
     },
     {
         "name": "kotlinx-coroutines-core-jvm",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
+        "version": "1.12.0-rc01"
     },
     {
         "name": "kotlinx-coroutines-guava",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
+        "version": "1.12.0-rc01"
     },
     {
         "name": "kotlinx-coroutines-play-services",
@@ -2045,19 +2045,14 @@
         "version": "1.10.2"
     },
     {
-        "name": "kotlinx-coroutines-reactive",
-        "group": "org.jetbrains.kotlinx",
-        "version": "1.11.0"
-    },
-    {
         "name": "kotlinx-coroutines-test",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.9.0"
+        "version": "1.10.2"
     },
     {
         "name": "kotlinx-coroutines-test-jvm",
         "group": "org.jetbrains.kotlinx",
-        "version": "1.9.0"
+        "version": "1.10.2"
     },
     {
         "name": "kotlinx-serialization-bom",

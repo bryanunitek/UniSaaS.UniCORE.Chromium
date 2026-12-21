@@ -27,6 +27,8 @@ source_set("core") {
     "content_analysis_data.h",
     "content_analysis_delegate_base.h",
     "content_analysis_info_base.h",
+    "content_area_account_metrics.cc",
+    "content_area_account_metrics.h",
     "content_area_user_provider.cc",
     "content_area_user_provider.h",
     "enterprise_connectors_policy_handler.cc",
@@ -116,6 +118,7 @@ source_set("core") {
 
   if (enterprise_proxy) {
     public_deps += [ "//components/enterprise/net/core" ]
+    deps += [ "//components/policy:generated" ]
   }
 }
 
@@ -171,6 +174,7 @@ if (enterprise_cloud_content_analysis || is_android) {
       "//components/enterprise/obfuscation/core:enterprise_obfuscation",
       "//components/file_access",
       "//components/policy/core/browser",
+      "//components/safe_browsing:buildflags",
       "//components/safe_browsing/core/common",
       "//crypto",
       "//mojo/public/cpp/bindings",
@@ -309,6 +313,8 @@ source_set("unit_tests") {
     "connectors_manager_base_unittest.cc",
     "connectors_service_base_unittest.cc",
     "content_analysis_data_unittest.cc",
+    "content_area_account_metrics_unittest.cc",
+    "content_area_user_provider_unittest.cc",
     "enterprise_connectors_policy_handler_unittest.cc",
     "network_request_service_settings_unittest.cc",
     "provisioning_domain_refresh_helper_unittest.cc",
@@ -342,6 +348,8 @@ source_set("unit_tests") {
     "//components/prefs:test_support",
     "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
+    "//components/signin/public/identity_manager:test_support",
+    "//google_apis",
     "//net",
     "//testing/gmock",
     "//testing/gtest",
@@ -353,6 +361,7 @@ source_set("unit_tests") {
     deps += [
       "//components/enterprise/net/core",
       "//components/enterprise/net/core:test_support",
+      "//components/policy:generated",
       "//testing/gmock",
     ]
   }

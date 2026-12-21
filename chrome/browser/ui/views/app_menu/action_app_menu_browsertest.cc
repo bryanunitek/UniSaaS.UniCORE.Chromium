@@ -46,6 +46,7 @@
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/browser_app_menu_button.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/bookmarks/browser/bookmark_model.h"
@@ -69,6 +70,7 @@
 #include "components/sync/service/sync_user_settings.h"
 #include "components/sync/test/mock_commit_queue.h"
 #include "components/sync_device_info/device_info.h"
+#include "components/sync_sessions/open_tabs_ui_delegate.h"
 #include "components/sync_sessions/session_sync_service.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/web_contents.h"
@@ -81,12 +83,15 @@
 #include "ui/base/dragdrop/drop_target_event.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/dragdrop/os_exchange_data.h"
+#include "ui/base/interaction/element_identifier.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/compositor/layer_tree_owner.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/types/event_type.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/color_palette.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_item_view.h"
@@ -646,13 +651,17 @@ class ActionAppMenuWithOtherDeviceTabsBrowserTest
     feature_list_.InitAndEnableFeature(syncer::kCrossDeviceTabsInAppMenu);
   }
 
-  std::unique_ptr<syncer::DataTypeProcessor> StartSessionSync() {
+  void SignInWithTabAndHistorySync() {
     SignIn();
     syncer::SyncUserSettings* user_settings =
         SyncServiceFactory::GetForProfile(browser()->GetProfile())
             ->GetUserSettings();
     user_settings->SetSelectedType(syncer::UserSelectableType::kTabs, true);
     user_settings->SetSelectedType(syncer::UserSelectableType::kHistory, true);
+  }
+
+  std::unique_ptr<syncer::DataTypeProcessor> StartSessionSync() {
+    SignInWithTabAndHistorySync();
     sync_sessions::SessionSyncService* session_sync_service =
         SessionSyncServiceFactory::GetForProfile(browser()->GetProfile());
     syncer::DataTypeActivationRequest activation_request;
@@ -888,6 +897,136 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
+                       OtherDeviceTabsSubmenuLiveRebuildCrossingCapThresholds) {
+  std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
+      StartSessionSync();
+
+  const base::Time now = base::Time::Now();
+  RecentTabsBuilderTestHelper helper;
+  auto add_device = [&](int device_index, int base_minutes_ago) {
+    helper.AddSession();
+    helper.AddWindow(device_index);
+    for (int i = 0; i < 12; ++i) {
+      helper.AddTabWithInfo(device_index, 0,
+                            now - base::Minutes(base_minutes_ago + i),
+                            u"D" + base::NumberToString16(device_index) +
+                                u" Tab " + base::NumberToString16(i));
+    }
+  };
+
+  add_device(/*device_index=*/0, /*base_minutes_ago=*/60);
+  helper.ExportToSessionSync(sync_processor.get());
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+  views::MenuItemView* other_device_tabs_item =
+      action_menu->root_menu_item_for_testing()->GetMenuItemByID(
+          kActionOtherDeviceTabsSubmenu);
+  ASSERT_TRUE(other_device_tabs_item);
+  action_menu->WillShowMenu(other_device_tabs_item);
+
+  auto find_flyouts = [&](int hidden_tab_count) {
+    const std::u16string label = l10n_util::GetPluralStringFUTF16(
+        IDS_OTHER_DEVICE_TABS_SEE_MORE_TABS, hidden_tab_count);
+    std::vector<views::MenuItemView*> flyouts;
+    for (views::MenuItemView* item :
+         other_device_tabs_item->GetSubmenu()->GetMenuItems()) {
+      if (item->title() == label) {
+        flyouts.push_back(item);
+      }
+    }
+    return flyouts;
+  };
+
+  // 1 device: 10 inline tabs + 2-tab flyout.
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 9"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 10"));
+  std::vector<views::MenuItemView*> flyouts = find_flyouts(2);
+  ASSERT_EQ(1u, flyouts.size());
+  ASSERT_TRUE(flyouts[0]->HasSubmenu());
+  EXPECT_EQ(2u, flyouts[0]->GetSubmenu()->GetMenuItems().size());
+  EXPECT_TRUE(FindMenuItemByTitle(flyouts[0], u"D0 Tab 10"));
+
+  // Add a second device with 12 tabs live (crossing the 1 -> 2 cap threshold:
+  // 5 inline tabs + 7-tab flyout per device).
+  add_device(/*device_index=*/1, /*base_minutes_ago=*/40);
+  helper.ExportToSessionSync(sync_processor.get());
+
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"D1 Tab 4"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"D1 Tab 5"));
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 4"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 5"));
+  EXPECT_TRUE(find_flyouts(2).empty());
+  flyouts = find_flyouts(7);
+  ASSERT_EQ(2u, flyouts.size());
+  ASSERT_TRUE(flyouts[0]->HasSubmenu());
+  EXPECT_EQ(7u, flyouts[0]->GetSubmenu()->GetMenuItems().size());
+  EXPECT_TRUE(FindMenuItemByTitle(flyouts[0], u"D1 Tab 5"));
+  ASSERT_TRUE(flyouts[1]->HasSubmenu());
+  EXPECT_EQ(7u, flyouts[1]->GetSubmenu()->GetMenuItems().size());
+  EXPECT_TRUE(FindMenuItemByTitle(flyouts[1], u"D0 Tab 5"));
+
+  // Add two more devices with 12 tabs each live (crossing the 2 -> 4 cap
+  // threshold: 3 inline tabs + 9-tab flyout per device).
+  add_device(/*device_index=*/2, /*base_minutes_ago=*/20);
+  add_device(/*device_index=*/3, /*base_minutes_ago=*/0);
+  helper.ExportToSessionSync(sync_processor.get());
+
+  for (int d = 0; d < 4; ++d) {
+    const std::u16string prefix = u"D" + base::NumberToString16(d) + u" Tab ";
+    EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, prefix + u"2"));
+    EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, prefix + u"3"));
+  }
+  EXPECT_TRUE(find_flyouts(7).empty());
+  flyouts = find_flyouts(9);
+  ASSERT_EQ(4u, flyouts.size());
+  for (size_t i = 0; i < 4; ++i) {
+    ASSERT_TRUE(flyouts[i]->HasSubmenu());
+    EXPECT_EQ(9u, flyouts[i]->GetSubmenu()->GetMenuItems().size());
+    const std::u16string first_overflow_tab =
+        u"D" + base::NumberToString16(3 - i) + u" Tab 3";
+    EXPECT_TRUE(FindMenuItemByTitle(flyouts[i], first_overflow_tab));
+  }
+
+  views::MenuItemView* flyout_tab =
+      FindMenuItemByTitle(flyouts[0], u"D3 Tab 3");
+  ASSERT_TRUE(flyout_tab);
+  const int initial_tab_count = browser()->GetTabStripModel()->count();
+  action_menu->ExecuteCommand(flyout_tab->GetCommand(), 0);
+  EXPECT_EQ(initial_tab_count + 1, browser()->GetTabStripModel()->count());
+
+  // Shrink back from 4 -> 1 device live: returns to 10 inline + 2-tab flyout.
+  sync_sessions::OpenTabsUIDelegate* open_tabs =
+      SessionSyncServiceFactory::GetForProfile(browser()->GetProfile())
+          ->GetOpenTabsUIDelegate();
+  ASSERT_TRUE(open_tabs);
+  for (int device_index : {3, 2, 1}) {
+    open_tabs->DeleteForeignSession(
+        "session_tag" +
+        base::NumberToString(helper.GetSessionID(device_index).id()));
+  }
+
+  EXPECT_TRUE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 9"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"D0 Tab 10"));
+  EXPECT_FALSE(FindMenuItemByTitle(other_device_tabs_item, u"D1 Tab 0"));
+  EXPECT_TRUE(find_flyouts(9).empty());
+  flyouts = find_flyouts(2);
+  ASSERT_EQ(1u, flyouts.size());
+  ASSERT_TRUE(flyouts[0]->HasSubmenu());
+  EXPECT_EQ(2u, flyouts[0]->GetSubmenu()->GetMenuItems().size());
+  views::MenuItemView* final_flyout_tab =
+      FindMenuItemByTitle(flyouts[0], u"D0 Tab 10");
+  ASSERT_TRUE(final_flyout_tab);
+  action_menu->ExecuteCommand(final_flyout_tab->GetCommand(), 0);
+  EXPECT_EQ(initial_tab_count + 2, browser()->GetTabStripModel()->count());
+
+  menu_control->CloseMenu();
+}
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
                        OtherDeviceTabsSubmenuDeviceWithoutTabs) {
   std::unique_ptr<syncer::DataTypeProcessor> sync_processor =
       StartSessionSync();
@@ -970,7 +1109,7 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
                          kActionOtherDeviceTabsSubmenu));
   menu_control->CloseMenu();
 
-  SignIn();
+  SignInWithTabAndHistorySync();
   menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
   action_menu = menu_control->GetActionAppMenuForTesting();
   ASSERT_TRUE(action_menu);
@@ -981,7 +1120,7 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
 
 IN_PROC_BROWSER_TEST_F(ActionAppMenuWithOtherDeviceTabsBrowserTest,
                        OtherDeviceTabsSubmenuHiddenWhenNotEligible) {
-  SignIn();
+  SignInWithTabAndHistorySync();
   AppMenuControl* menu_control = GetMenuControl();
   ASSERT_TRUE(menu_control);
 
@@ -1090,6 +1229,56 @@ IN_PROC_BROWSER_TEST_F(ActionAppMenuWithoutOtherDeviceTabsBrowserTest,
   ASSERT_TRUE(recent_tabs_index.has_value());
   ASSERT_TRUE(downloads_index.has_value());
   EXPECT_EQ(recent_tabs_index.value() + 1, downloads_index.value());
+
+  menu_control->CloseMenu();
+}
+
+class ActionAppMenuTabSearchPinningBrowserTest
+    : public ActionAppMenuWithSearchBrowserTest {
+ public:
+  ActionAppMenuTabSearchPinningBrowserTest()
+      : animation_mode_reset_(gfx::AnimationTestApi::SetRichAnimationRenderMode(
+            gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED)) {}
+  ~ActionAppMenuTabSearchPinningBrowserTest() override = default;
+
+ private:
+  gfx::AnimationTestApi::RenderModeResetter animation_mode_reset_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActionAppMenuTabSearchPinningBrowserTest,
+                       TabSearchRemainsInAppMenuAndSearchWhenUnpinned) {
+  const ui::ElementContext context =
+      BrowserView::GetBrowserViewForBrowser(browser())->GetElementContext();
+  ASSERT_NE(views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+                kTabSearchButtonElementId, context, /*require_visible=*/true),
+            nullptr);
+
+  // Unpin tab search from the tab strip and verify its button hides without
+  // hiding the shared ActionItem or removing it from the app menu.
+  browser()->GetProfile()->GetPrefs()->SetBoolean(
+      prefs::kTabSearchPinnedToTabstrip, false);
+  EXPECT_EQ(views::ElementTrackerViews::GetInstance()->GetFirstMatchingView(
+                kTabSearchButtonElementId, context, /*require_visible=*/true),
+            nullptr);
+
+  AppMenuControl* menu_control = GetMenuControl();
+  ASSERT_TRUE(menu_control);
+  menu_control->ShowMenuWithFlags(views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu_control->IsMenuShowing());
+  ActionAppMenu* action_menu = menu_control->GetActionAppMenuForTesting();
+  ASSERT_TRUE(action_menu);
+
+  views::MenuItemView* root = action_menu->root_menu_item_for_testing();
+  ASSERT_TRUE(root);
+  views::MenuItemView* more_tools_item =
+      root->GetMenuItemByID(kActionDeveloperSubmenu);
+  ASSERT_TRUE(more_tools_item);
+  EXPECT_NE(more_tools_item->GetMenuItemByID(kActionTabSearch), nullptr);
+
+  AppMenuSearchBarView* search_bar = action_menu->search_bar_for_testing();
+  ASSERT_TRUE(search_bar);
+  search_bar->SetText(l10n_util::GetStringUTF16(IDS_TAB_SEARCH_MENU));
+  EXPECT_NE(root->GetMenuItemByID(kActionTabSearch), nullptr);
 
   menu_control->CloseMenu();
 }

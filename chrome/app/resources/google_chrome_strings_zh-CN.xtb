@@ -102,6 +102,7 @@
 <translation id="1896602904211344018">获取 Chrome 应用</translation>
 <translation id="1919130412786645364">允许登录 Chrome</translation>
 <translation id="1925069572871307609">若要接收后续 Google Chrome 更新，您需要使用 Windows 10 版本 1809 或更高版本。此电脑目前使用的是旧版 Windows 10。</translation>
+<translation id="196082935038228643">要将 Chrome 中的账号切回 <ph name="USER_EMAIL" /> 吗？</translation>
 <translation id="1975069140856174874">下次在 <ph name="DEVICE_TYPE" /> 上打开 Chrome 时，您将看到获取 Google 最佳安全功能的提示。</translation>
 <translation id="1975400514743766362">有了 <ph name="DEVICE_TYPE" /> 版 Chrome 应用，Google 的安全保障随身相伴</translation>
 <translation id="1979600810166324878">在 iOS 版 Chrome 上启用增强型安全浏览功能，随时随地更安全地浏览网页</translation>
@@ -128,6 +129,7 @@
 <translation id="2139300032719313227">重启 Chrome 操作系统</translation>
 <translation id="2147218225094845757">隐藏侧边栏</translation>
 <translation id="2151406531797534936">请立即重启 Chrome</translation>
+<translation id="2156074900444679177">使用 Chrome（Canary 版）搜索</translation>
 <translation id="2163089732491971196">如要将 Chrome 数据保存在您的 Google 账号中并使用这些数据，请输入您的口令</translation>
 <translation id="2170098639895543546">选择页面上的任何内容</translation>
 <translation id="2174917724755363426">尚未完成安装，确定要取消吗？</translation>
@@ -184,6 +186,7 @@
 <translation id="2747021967398957654">{count,plural, =1{某些 Chrome 数据尚未保存到您的 Google 账号中。建议等待几分钟，然后再尝试退出账号。如果现在就退出账号，这些数据（1 项）将被删除。}other{某些 Chrome 数据尚未保存到您的 Google 账号中。建议等待几分钟，然后再尝试退出账号。如果现在就退出账号，这些数据（{count} 项）将被删除。}}</translation>
 <translation id="2753623023919742414">点击即可搜索</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{高级保护计划要求您重新启动 Chrome 以应用一项更新}=1{高级保护计划要求您重新启动 Chrome 以应用一项更新。无痕式窗口将不会重新打开。}other{高级保护计划要求您重新启动 Chrome 以应用一项更新。# 个无痕式窗口将不会重新打开。}}</translation>
+<translation id="2774258043933839337">如果您停止在 Chrome 中使用 <ph name="USER_EMAIL" /> 账号，您将无法在平板电脑上接续之前的进度。</translation>
 <translation id="2797864378188255696">使用 <ph name="USER_EMAIL" /> 登录 Gmail 或 YouTube 等 Google 服务时，您可以使用同一账号自动登录 Chrome</translation>
 <translation id="2799162042226656283">您的 Chrome</translation>
 <translation id="2799223571221894425">重新启动</translation>
@@ -218,6 +221,7 @@
 <translation id="304285957253771186">警告：Google Chrome 无法阻止扩展程序记录您的浏览记录。若要在隔离模式下停用该扩展程序，请取消选择此选项。</translation>
 <translation id="3045032126857188731">译文语言：<ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">关闭反馈对话框</translation>
+<translation id="3053451595142418545">如需在 Chrome 中使用这两个账号，请创建新的个人资料。</translation>
 <translation id="306179102415443347">使用快捷方式可快速访问 Google 密码管理工具。您可以将快捷方式移动到计算机的主屏幕上或应用启动器中。</translation>
 <translation id="3065168410429928842">Chrome 标签页</translation>
 <translation id="3080151273017101988">关闭 Google Chrome 后继续运行后台应用</translation>
@@ -321,6 +325,7 @@
 <translation id="4103543596018881622">“Chrome 中的 Google 搜索”已固定到工具栏！</translation>
 <translation id="4110895483821904099">设置您的新 Chrome 个人资料</translation>
 <translation id="4111566860456076004">Chrome 无法验证此扩展程序的来源，它可能不安全。请将其从 Chrome 中移除，这样它便无法再查看和更改您在所访问的网站上的数据，包括个人信息。</translation>
+<translation id="4148337376737923185">控制如何将浏览记录与您在各项 Google 服务中的其他数据结合使用。如需获得更加个性化的体验，请开启“网络与应用活动记录”，并包含 Chrome 历史记录和活动记录。</translation>
 <translation id="4148957013307229264">正在安装...</translation>
 <translation id="4149882025268051530">安装程序无法解压缩存档文件。请重新下载 Google Chrome。</translation>
 <translation id="415112847282352845">如需将您的地址等信息同步到您的所有设备上，请登录 Chrome。登录后，该地址将保存到您的 Google 账号。</translation>
@@ -356,6 +361,7 @@
 <translation id="4440999670272408191">您可以随时移除这些模型。当网站或某项功能需要使用这些模型时，Chrome 可能会自动重新下载。</translation>
 <translation id="4450664632294415862">Chrome - 网络登录 - <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">Google Chrome 正在执行另一项操作，请稍后重试。</translation>
+<translation id="4486932506039159635">如果您停止在 Chrome 中使用 <ph name="USER_EMAIL" /> 账号，您将无法在其他设备上接续之前的进度。</translation>
 <translation id="4493028449971051158">启动错误：请以管理员身份运行安装程序。</translation>
 <translation id="4501471624619070934">由于在此国家/地区的访问权限遭到限制，安装失败。</translation>
 <translation id="4501839397124711198">您可以将 Google 搜索固定到侧边栏，以便在浏览时随时提问</translation>
@@ -368,6 +374,7 @@
 <translation id="4608435347866444037">使用 Google 智能镜头搜索此图片</translation>
 <translation id="4624065194742029982">Chrome 无痕模式</translation>
 <translation id="4680828127924988555">取消安装</translation>
+<translation id="4708752532105362423">如果您停止在 Chrome 中使用 <ph name="USER_EMAIL" /> 账号，您将无法在手机上接续之前的进度。</translation>
 <translation id="4720851490453439956">Google 更新程序内部服务</translation>
 <translation id="4724676981607797757">出现协议不受支持错误，因此安装失败。</translation>
 <translation id="4728575227883772061">未知错误导致安装失败。如果 Google Chrome 浏览器正在运行，请将其关闭，然后重试。</translation>
@@ -401,6 +408,7 @@
 <translation id="5003967926796347400">点击“Google 密码管理工具”</translation>
 <translation id="5043786843026425788">详细了解如何在 Chrome 中使用 Google 智能镜头进行搜索</translation>
 <translation id="504867494566807945">在任意应用内通过 Chromium 打开链接。此外，为了方便使用，Chromium 会固定到任务栏。</translation>
+<translation id="5063105938851626283">如果您停止在 Chrome 中使用 <ph name="USER_EMAIL" /> 账号，您将无法在另一台电脑上接续之前的进度。</translation>
 <translation id="507983337152787026">通过 Google 搜索发起新对话串</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{高级保护计划要求您重新启动 Chrome 以应用一项更新。有无痕式窗口或隔离窗口处于打开状态。重新启动后，这个窗口将不会重新打开。}other{高级保护计划要求您重新启动 Chrome 以应用一项更新。有 # 个无痕式窗口和隔离窗口在多份个人资料中打开。重新启动后，这些窗口将不会重新打开。}}</translation>
 <translation id="5105120510934353742">若要接收后续 Google Chrome 更新，您需要使用 macOS 13 或更高版本。该电脑目前使用的是 macOS 12。</translation>
@@ -413,6 +421,7 @@
 <translation id="5152381187352661267">Chrome 中的技能</translation>
 <translation id="5163087008893166964">欢迎使用 Chrome；已打开新的浏览器窗口</translation>
 <translation id="5166439563123238795">Chrome 需要获得权限，才能跟踪您的手部动作</translation>
+<translation id="5168954962162525521">基于此页面提问</translation>
 <translation id="5169778651486082413">借助 Chrome 在手机上使用您的密码</translation>
 <translation id="5170938038195470297">您的个人资料来自新版 Google Chrome 浏览器，因此无法使用。某些功能可能无法使用。请指定其他个人资料目录，或使用新版 Chrome 浏览器。</translation>
 <translation id="5174969993834422967">您通常会屏蔽通知。要允许此网站向您发送通知，请点击位置栏右侧的通知图标。</translation>
@@ -566,6 +575,7 @@
 <translation id="6532945796722480006">打开 Chrome Canary 版中的 Gemini</translation>
 <translation id="6539493053177300926">在设备上轻松使用 Chrome 中的 Gemini，即使 Chrome 已最小化也无妨。</translation>
 <translation id="6556755379298048869">使用键盘快捷键搜索。</translation>
+<translation id="6568596721337235845">如果您停止在 Chrome 中使用 <ph name="USER_EMAIL" /> 账号，您将无法在其他设备上接续之前的进度。</translation>
 <translation id="6585124893636629274">关闭 Chrome 中的 Gemini</translation>
 <translation id="659498884637196217">在此设备上的 Google 密码管理工具中</translation>
 <translation id="6612152958212564387">您未向 Google 发送使用情况统计信息和崩溃报告。<ph name="BEGIN_LINK" />管理<ph name="END_LINK" /></translation>
@@ -634,7 +644,6 @@
 <translation id="7140653346177713799">{COUNT,plural, =0{Chrome 有一项新的可用更新；一旦您重新启动，系统即会应用这项更新。}=1{Chrome 有一项新的可用更新；一旦您重新启动，系统即会应用这项更新。您的无痕式窗口不会重新打开。}other{Chrome 有一项新的可用更新；一旦您重新启动，系统即会应用这项更新。您的 # 个无痕式窗口不会重新打开。}}</translation>
 <translation id="7161904924553537242">欢迎使用 Google Chrome</translation>
 <translation id="7193885263065350793">贵组织会在 Chrome 闲置 <ph name="TIMEOUT_DURATION" />后将其关闭。</translation>
-<translation id="7194833607346290233">获取更多已保存的 Chrome 信息</translation>
 <translation id="7274402351400635015">您可随时使用 Chrome 打开您在消息、文档和其他应用内点击的链接。Chromium 还将固定到任务栏。</translation>
 <translation id="7285616922384953075"><ph name="MANAGER" />负责管理 Chrome</translation>
 <translation id="7285990705317078173">在手机上下载 Chrome，即可跟踪价格并在有网站降价时收到提醒</translation>
@@ -652,6 +661,7 @@
 <translation id="7419819959108735624">选择要使用 Google 智能镜头搜索的内容</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{一个或多个 Chrome 扩展程序访问过 1 部 USB 设备}=1{一个或多个 Chrome 扩展程序正在访问 1 部 USB 设备}other{一个或多个 Chrome 扩展程序正在访问 # 部 USB 设备}}</translation>
 <translation id="7426611252293106642">Google Chrome 可能无法正常运行，因为它不再支持此 Linux 发行版</translation>
+<translation id="7428739545490884944">使用 Chrome（Beta 版）搜索</translation>
 <translation id="7437998757836447326">在 Chrome 中退出账号</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{您的组织会在 Chrome 闲置 1 分钟后自动关闭它。}other{您的组织会在 Chrome 闲置 # 分钟后自动关闭它。}}</translation>
 <translation id="7450541714075000668">已复制文字</translation>
@@ -778,6 +788,7 @@
 <translation id="8496177819998570653">Google 密码管理工具(&amp;A)</translation>
 <translation id="8498858610309223613">Google Chrome 刚刚应用了一项特殊的安全更新。请立即重启，以便系统恢复您的标签页。</translation>
 <translation id="8502181052659370">使用 Google 智能镜头搜索此标签页</translation>
+<translation id="8510716236965023037">使用 Chrome（开发者版）搜索</translation>
 <translation id="8520489851087523435">重新打开 Google 搜索侧边栏</translation>
 <translation id="8521348052903287641">Google Chrome 开发者版的入站规则，允许 mDNS 流量。</translation>
 <translation id="852529348814672339">以此语言显示 Chrome 界面内容</translation>
@@ -785,7 +796,6 @@
 <translation id="8533056045953418157">将 Google Chrome 设为默认 PDF 查看器</translation>
 <translation id="854593887324189900">使用 Google 智能镜头搜索此图片</translation>
 <translation id="8555465886620020932">发生了服务错误：<ph name="SERVICE_ERROR" />。</translation>
-<translation id="8563392812123748563">只需在所有设备上登录同一个 Chrome 账号，即可同步更多个人数据，随时随地接续之前的进度。</translation>
 <translation id="8564408666201523086">成功！现在，您可以使用侧边栏中的 Google 搜索，在浏览时轻松提问</translation>
 <translation id="856656450041460113">搜索语言列表</translation>
 <translation id="8568499811906962479">您可以固定 Google 搜索面板，以便在浏览时随时提问</translation>
@@ -861,6 +871,7 @@
 <translation id="93760716455950538">重启 ChromeOS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{取消与 Google 搜索分享标签页}other{取消与 Google 搜索分享 # 个标签页}}</translation>
 <translation id="945522503751344254">发送反馈</translation>
+<translation id="977913350136942227">关闭 Google 智能镜头</translation>
 <translation id="983803489796659991">更新服务器没有应用的任何哈希数据，因此安装失败。</translation>
 <translation id="989816563149873169"><ph name="SHORTCUT" /> 可用于切换 Chrome 个人资料</translation>
 </translationbundle>

@@ -68,9 +68,17 @@ std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForBookmarkApiUuid(
     std::string_view name);
 }  // namespace bookmarks_api
 
-namespace component_updater {
-std::string HashUsername(std::string_view username);
-}
+namespace chromecast {
+std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForHashUtil(
+    std::string_view value);
+}  // namespace chromecast
+
+namespace chromeos::onc {
+[[nodiscard]] bool VerifyHmacSha1ForEncryptedOnc(
+    base::span<const uint8_t> key,
+    base::span<const uint8_t> data,
+    base::span<const uint8_t, crypto::obsolete::kSha1Size> hmac);
+}  // namespace chromeos::onc
 
 namespace content {
 COMPONENT_EXPORT(CONTENT)
@@ -112,6 +120,10 @@ std::array<uint8_t, crypto::obsolete::kSha1Size> Sha1ForProgramCache(
 namespace image_fetcher {
 std::string HashUrlToKeyForImageCache(std::string_view input);
 }  // namespace image_fetcher
+
+namespace ios::provider {
+std::string Sha1AsHexForLensSapisidHash(std::string_view payload);
+}  // namespace ios::provider
 
 namespace kcer::internal {
 std::vector<uint8_t> Sha1ForPkcs11Id(base::span<const uint8_t> data);
@@ -260,7 +272,12 @@ class CRYPTO_EXPORT Sha1 {
   friend uint64_t autofill::StrToHash64Bit(std::string_view str);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size>
   bookmarks_api::Sha1ForBookmarkApiUuid(std::string_view name);
-  friend std::string component_updater::HashUsername(std::string_view username);
+  friend std::array<uint8_t, crypto::obsolete::kSha1Size>
+  chromecast::Sha1ForHashUtil(std::string_view value);
+  friend bool chromeos::onc::VerifyHmacSha1ForEncryptedOnc(
+      base::span<const uint8_t> key,
+      base::span<const uint8_t> data,
+      base::span<const uint8_t, crypto::obsolete::kSha1Size> hmac);
   friend std::string content::Sha1AsHexForCacheStorage(std::string_view data);
   friend std::string crx_file::id_util::HashedIdInHex(std::string_view id);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size>
@@ -276,6 +293,8 @@ class CRYPTO_EXPORT Sha1 {
   gpu::gles2::Sha1ForProgramCache(base::span<const uint8_t> data);
   friend std::string image_fetcher::HashUrlToKeyForImageCache(
       std::string_view input);
+  friend std::string ios::provider::Sha1AsHexForLensSapisidHash(
+      std::string_view payload);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size>
   lookalikes::Sha1ForHeuristicCohort(std::string_view hostname);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size>

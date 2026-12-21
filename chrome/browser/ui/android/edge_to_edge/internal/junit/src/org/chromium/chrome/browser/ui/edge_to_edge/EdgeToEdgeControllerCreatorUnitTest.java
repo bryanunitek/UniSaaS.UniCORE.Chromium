@@ -24,6 +24,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
@@ -106,7 +107,8 @@ public class EdgeToEdgeControllerCreatorUnitTest {
                     .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.NONE)
                     .build();
 
-    @Rule public MockitoRule mockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private InsetObserver mInsetObserver;
 
@@ -231,17 +233,6 @@ public class EdgeToEdgeControllerCreatorUnitTest {
         assertEquals(
                 "The controller should not be initialized on tablets with tappable navbar, even"
                         + " when edgeless top inset is enabled.",
-                0,
-                mInitializeController.getCallCount());
-    }
-
-    @Test
-    @Config(qualifiers = "xlarge")
-    @DisableFeatures(ChromeFeatureList.EDGE_TO_EDGE_TABLET)
-    public void bottomChinUnsupported_neverInitializesController() {
-        mEdgeToEdgeControllerCreator.onApplyWindowInsets(mView, GESTURE_NAV_WINDOW_INSETS);
-        assertEquals(
-                "The controller should not be initialized when bottom chin is not supported.",
                 0,
                 mInitializeController.getCallCount());
     }

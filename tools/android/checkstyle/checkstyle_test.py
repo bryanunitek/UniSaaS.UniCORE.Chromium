@@ -928,6 +928,110 @@ class A {
         self._check()
 
     @java("""
+import org.robolectric.shadows.ShadowPowerManager;
+class A {
+    void f(ShadowPowerManager shadowPowerManager) {
+        shadowPowerManager.setIsInteractive(true);
+    }
+}
+""")
+    def test_RobolectricShadowPowerManager_setIsInteractive(self):
+        self._check(
+            'ShadowPowerManager.setIsInteractive() and setIsScreenOn() '
+            'are deprecated.'
+        )
+
+    @java("""
+import org.robolectric.shadows.ShadowPowerManager;
+class A {
+    void f(ShadowPowerManager shadowPowerManager) {
+        shadowPowerManager.setIsScreenOn(true);
+    }
+}
+""")
+    def test_RobolectricShadowPowerManager_setIsScreenOn(self):
+        self._check(
+            'ShadowPowerManager.setIsInteractive() and setIsScreenOn() '
+            'are deprecated.'
+        )
+
+    @java("""
+import org.robolectric.shadows.ShadowPowerManager;
+class A {
+    // shadowPowerManager.setIsInteractive(true) is mentioned in a comment.
+    void setIsInteractive(boolean interactive) {}
+    void f(ShadowPowerManager shadowPowerManager) {
+        shadowPowerManager.turnScreenOn(true);
+        setIsInteractive(true);
+    }
+}
+""")
+    def test_RobolectricShadowPowerManager_good(self):
+        self._check()
+
+    @java("""
+import org.robolectric.Robolectric;
+class A {
+    void f() {
+        Robolectric.buildAttributeSet().build();
+    }
+}
+""")
+    def test_RobolectricBuildAttributeSet(self):
+        self._check('Robolectric.buildAttributeSet() is deprecated.')
+
+    @java("""
+import org.robolectric.Robolectric;
+class A {
+    // Robolectric.buildAttributeSet() is mentioned in a comment only.
+    void f() {
+        Robolectric.getAttributeSetFromXml(1);
+    }
+}
+""")
+    def test_RobolectricBuildAttributeSet_good(self):
+        self._check()
+
+    @java("""
+import android.app.Activity;
+import org.robolectric.Robolectric;
+class A {
+    void f() {
+        Robolectric.setupActivity(Activity.class);
+    }
+}
+""")
+    def test_RobolectricSetupActivity(self):
+        self._check('Robolectric.setupActivity() is deprecated.')
+
+    @java("""
+import static org.robolectric.Robolectric.setupActivity;
+import android.app.Activity;
+class A {
+    void f() {
+        setupActivity(Activity.class);
+    }
+}
+""")
+    def test_RobolectricSetupActivity_staticImport(self):
+        self._check('Robolectric.setupActivity() is deprecated.')
+
+    @java("""
+import android.app.Activity;
+import org.robolectric.Robolectric;
+class A {
+    // Robolectric.setupActivity() is mentioned in a comment only.
+    void setupActivity(Class<?> cls) {}
+    void f() {
+        Robolectric.buildActivity(Activity.class).setup().get();
+        setupActivity(Activity.class);
+    }
+}
+""")
+    def test_RobolectricSetupActivity_good(self):
+        self._check()
+
+    @java("""
 import androidx.annotation.Nullable;
 import org.chromium.build.annotations.NullMarked;
 @NullMarked class MarkImportsAsUsed<T extends @Nullable Object> {}

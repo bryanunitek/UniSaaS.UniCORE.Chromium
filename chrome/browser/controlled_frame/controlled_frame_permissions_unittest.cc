@@ -198,6 +198,7 @@ TEST_F(ControlledFramePermissionsTest, Verify) {
       case ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA:
       case ContentSettingsType::WEBAUTHN_AMBIENT_SIGNIN_DATA:
       case ContentSettingsType::PUBLIC_KEY_CREDENTIALS_REMOTE_CLIENT_DATA_JSON:
+      case ContentSettingsType::GPU:
         break;
 
       default:
@@ -261,6 +262,7 @@ TEST_F(ControlledFramePermissionsTest, Verify) {
       case blink::PermissionType::LOOPBACK_NETWORK:
       case blink::PermissionType::
           PUBLIC_KEY_CREDENTIALS_REMOTE_CLIENT_DATA_JSON:
+      case blink::PermissionType::GPU:
         break;
 
       default:

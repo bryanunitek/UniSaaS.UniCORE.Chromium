@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="cs">
+<translation id="1074351264807130949">Gemini v Chromu může pomocí automatického procházení pracovat ve vašich kartách a pomáhat vám s různými úkoly, jako jsou rezervace schůzek, vkládání věcí do nákupních košíků a podobně. Ukazuje jednotlivé kroky a u těch citlivých se snaží žádat o potvrzení. Kdykoli můžete převzít kontrolu nebo Gemini zastavit.</translation>
 <translation id="1076643793026027628">Odkazy z YouTube v anonymním režimu otevírá Chrome automaticky v anonymních oknech.</translation>
 <translation id="1081114897601629648">Následující hesla se do Správce hesel Google neimportovala, protože neodpovídají požadavkům.</translation>
 <translation id="1086486568852410168">Vyhledat pomocí Google Lens</translation>
@@ -138,9 +139,11 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="384394811301901750">Google Chrome teď nemůže použít fotoaparát</translation>
 <translation id="3863841106411295595">Přidá zadané adresy URL do seznamu četby v prohlížeči Chrome.</translation>
 <translation id="3878515067127964393">Už žádné kopírování. Nastavte si Chrome v systému iOS jako výchozí prohlížeč.</translation>
+<translation id="3894841891831283994">Vyzkoušejte Gemini v Chromu</translation>
 <translation id="3901001113120561395">Využijte Chrome na maximum.</translation>
 <translation id="3913386780052199712">Jste přihlášeni do Chromu jako</translation>
 <translation id="3913747277937572860">Nastavte si Chrome jako výchozí prohlížeč a otevírejte webový obsah automaticky.</translation>
+<translation id="3921132130819999051">Nechte Chrome procházet internet za vás</translation>
 <translation id="3984746313391923992">Organizace vyžaduje, abyste zůstali odhlášeni z Chromu.</translation>
 <translation id="3988789688219830639">Google Chrome nemá přístup k vašim fotkám nebo videím. Povolte přístup v systému iOS v Nastavení &gt; Soukromí &gt; Fotky.</translation>
 <translation id="4064699917955374540">Pokud chcete používat a ukládat data prohlížeče Chrome ve svém účtu Google, ověřte svoji totožnost.</translation>
@@ -162,6 +165,7 @@ Nové záložky nebude možné do účtu uložit, dokud některé nesmažete. Po
 <translation id="4647910807533196601">Otevřít v Chromu naposledy otevřenou kartu.</translation>
 <translation id="4693084815234024320">Jste v anonymním režimu prohlížeče Chrome</translation>
 <translation id="4713740144985377441">Vraťte se do Chromu a soubor nahrajte</translation>
+<translation id="472030797110265740">Gemini v Chromu používá automatické procházení k práci na vašich kartách a plnění zadaných úkolů. <ph name="BEGIN_LINK" />Další informace<ph name="END_LINK" /></translation>
 <translation id="4724297637870447613">Používejte Chrome všude</translation>
 <translation id="4733290155432110050">Přejděte rovnou do Chromu</translation>
 <translation id="4738647308035481133">Stránka prohlížeče Google Chrome</translation>
@@ -243,6 +247,7 @@ Zkuste před přepnutím účtů pár minut počkat. Pokud teď přepnete účty
 <translation id="6373751563207403289">Bezpečnostní kontrola vás chrání před úniky dat, nebezpečnými weby a dalšími hrozbami. Nechte si zasílat upozornění na problémy s ochranou soukromí nebo zabezpečením, které u vás Chrome zjistí.</translation>
 <translation id="6389317667633680932">Prozkoumejte nové funkce, které vám pomohou využít Chrome na maximum.</translation>
 <translation id="6427126399757991875">Vaše organizace nastavuje Chrome…</translation>
+<translation id="6453685805545451386">Automatické procházení v Chromu vám usnadní práci</translation>
 <translation id="6481963882741794338">Propojte Chrome a další služby Google pro personalizaci a další účely</translation>
 <translation id="6484712497741564393">Jste přihlášeni jako <ph name="EMAIL" />.
 

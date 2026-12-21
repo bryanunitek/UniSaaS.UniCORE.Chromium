@@ -8,6 +8,7 @@
 
 #import "base/apple/foundation_util.h"
 #import "base/i18n/rtl.h"
+#import "base/ios/block_types.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/histogram_macros.h"
 #import "base/metrics/user_metrics.h"
@@ -21,6 +22,7 @@
 #import "components/webauthn/ios/features.h"
 #import "ios/chrome/browser/autofill/branding/ui/branding_view_controller.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/public/autofill_suggestion_context_menu_handler.h"
+#import "ios/chrome/browser/autofill/form_input_accessory/ui/form_input_accessory_mutator.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/ui/form_input_accessory_view_controller_delegate.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/ui/form_suggestion_view.h"
 #import "ios/chrome/browser/autofill/manual_fill/public/manual_fill_constants.h"
@@ -115,30 +117,14 @@ NSArray<FormSuggestion*>* FilterValidSuggestions(
   return valid_suggestions;
 }
 
-// Returns true if based on the `suggestions` content the expand button should
-// be used instead of the manual fill buttons.
-bool HasActionableSuggestions(NSArray<FormSuggestion*>* suggestions) {
-  if (suggestions.count == 0) {
-    return false;
-  }
-  if (suggestions.count == 1 &&
-      suggestions.firstObject.type ==
-          autofill::SuggestionType::kAutocompleteAtMemoryButton) {
-    return false;
-  }
-  return true;
-}
-
-// Returns true if the suggestion is a special trailing suggestion (AtMemory or
-// Ambient Autofill).
+// Returns true if the suggestion is a special trailing suggestion (Ambient
+// Autofill).
 bool IsSpecialSuggestion(FormSuggestion* suggestion) {
-  return suggestion.type ==
-             autofill::SuggestionType::kAutocompleteAtMemoryButton ||
-         suggestion.type == autofill::SuggestionType::kFetchingAmbientData;
+  return suggestion.type == SuggestionType::kFetchingAmbientData;
 }
 
 // Truncates standard suggestions to `kKeyboardAccessorySuggestionsLimit` while
-// preserving trailing special suggestions (Ambient Autofill and AtMemory).
+// preserving trailing special suggestions (Ambient Autofill).
 NSArray<FormSuggestion*>* TruncateSuggestionsIfNeeded(
     NSArray<FormSuggestion*>* suggestions) {
   if (suggestions.count <= kKeyboardAccessorySuggestionsLimit) {
@@ -184,14 +170,11 @@ CGFloat OmniboxTypingShieldHeight(bool is_bottom_omnibox,
     return 0.0;
   }
   if (IsSplitToolbarMode(trait_collection)) {
-    CGFloat height =
-        ToolbarCollapsedHeight(trait_collection.preferredContentSizeCategory);
-    if (IsChromeNextIaEnabled()) {
-      height += kKeyboardAttachedOmniboxBottomPadding;
-    }
-    return height;
+    return ToolbarCollapsedHeight(
+               trait_collection.preferredContentSizeCategory) +
+           kKeyboardAttachedOmniboxBottomPadding;
   }
-  if (IsChromeNextIaEnabled() && IsIPhoneLandscape(trait_collection)) {
+  if (IsIPhoneLandscape(trait_collection)) {
     // In landscape, split toolbar mode is off, so this constant already
     // accounts for the full collapsed bottom omnibox height above the keyboard.
     return kKeyboardAttachedOmniboxBottomPaddingLandscape;
@@ -218,6 +201,35 @@ CGFloat OmniboxTypingShieldHeight(bool is_bottom_omnibox,
   [CATransaction setDisableActions:YES];
   self.layer.mask.frame = self.bounds;
   [CATransaction commit];
+}
+
+@end
+
+// `FormInputAccessoryView` subclass that notifies a callback whenever its
+// window attachment or hidden state changes.
+@interface ObservableFormInputAccessoryView : FormInputAccessoryView
+@property(nonatomic, copy) ProceduralBlock visibilityChangedCallback;
+@end
+
+@implementation ObservableFormInputAccessoryView
+
+#pragma mark - UIView
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  ProceduralBlock callback = self.visibilityChangedCallback;
+  if (callback) {
+    callback();
+  }
+}
+
+- (void)setHidden:(BOOL)hidden {
+  BOOL changed = (!self.hidden != !hidden);
+  [super setHidden:hidden];
+  ProceduralBlock callback = self.visibilityChangedCallback;
+  if (changed && callback) {
+    callback();
+  }
 }
 
 @end
@@ -276,6 +288,9 @@ CGFloat OmniboxTypingShieldHeight(bool is_bottom_omnibox,
 
   // The view which contains `_formSuggestionView` and its mask.
   UIStackView* _formSuggestionContainerView;
+
+  // True if non-empty suggestions are currently visible on screen.
+  BOOL _suggestionsVisible;
 }
 
 @synthesize addressButtonHidden = _addressButtonHidden;
@@ -373,7 +388,7 @@ CGFloat OmniboxTypingShieldHeight(bool is_bottom_omnibox,
   NSArray<FormSuggestion*>* truncatedSuggestions =
       TruncateSuggestionsIfNeeded(validSuggestions);
 
-  BOOL hasSuggestions = HasActionableSuggestions(truncatedSuggestions);
+  BOOL hasSuggestions = truncatedSuggestions.count > 0;
 
   FormInputAccessoryViewSubitemGroup group;
   if (self.isContentEditable) {
@@ -500,6 +515,20 @@ CGFloat OmniboxTypingShieldHeight(bool is_bottom_omnibox,
   _formSuggestionView.isContextMenuEnabled = isContextMenuEnabled;
 }
 
+- (void)setMutator:(id<FormInputAccessoryMutator>)mutator {
+  if (_mutator == mutator) {
+    return;
+  }
+  if (_suggestionsVisible) {
+    [_mutator suggestionsVisibilityDidChange:NO];
+  }
+  _mutator = mutator;
+  _formSuggestionView.mutator = mutator;
+  if (_suggestionsVisible) {
+    [_mutator suggestionsVisibilityDidChange:YES];
+  }
+}
+
 #pragma mark - Actions
 
 - (void)tapInsideRecognized:(id)sender {
@@ -580,8 +609,12 @@ UIImage* GetManualFillSymbol(id<UITraitEnvironment> trait_environment) {
 
   [self createFormSuggestionViewIfNeeded];
 
-  FormInputAccessoryView* formInputAccessoryView =
-      [[FormInputAccessoryView alloc] init];
+  ObservableFormInputAccessoryView* formInputAccessoryView =
+      [[ObservableFormInputAccessoryView alloc] init];
+  __weak __typeof(self) weakSelf = self;
+  formInputAccessoryView.visibilityChangedCallback = ^{
+    [weakSelf updateSuggestionsVisibility];
+  };
 
   // Sets up leading view.
   self.leadingView = [[UIStackView alloc] init];
@@ -662,6 +695,7 @@ UIImage* GetManualFillSymbol(id<UITraitEnvironment> trait_environment) {
              showScrollHint:self.showScrollHint
       accessoryTrailingView:self.formInputAccessoryView.trailingView
                  completion:completion];
+  [self updateSuggestionsVisibility];
   // Check if the view is in the current hierarchy before performing the layout.
   if (self.formInputAccessoryView.window) {
     [self.formInputAccessoryView layoutIfNeeded];
@@ -670,6 +704,26 @@ UIImage* GetManualFillSymbol(id<UITraitEnvironment> trait_environment) {
   self.brandingViewController.keyboardAccessoryVisible =
       self.formAccessoryVisible;
   [self announceVoiceOverMessageIfNeeded:[suggestions count]];
+}
+
+// Returns YES if non-empty suggestions are currently visible on screen.
+- (BOOL)areSuggestionsVisibleOnScreen {
+  FormInputAccessoryView* accessoryView = self.formInputAccessoryView;
+  return accessoryView.window != nil && !accessoryView.hidden &&
+         _formSuggestionView.window != nil && !_formSuggestionView.hidden &&
+         !_formSuggestionContainerView.hidden &&
+         _formSuggestionView.suggestions.count > 0;
+}
+
+// Re-evaluates whether suggestions are visible on screen and notifies the
+// mutator on transitions.
+- (void)updateSuggestionsVisibility {
+  BOOL visible = [self areSuggestionsVisibleOnScreen];
+  if (!_suggestionsVisible == !visible) {
+    return;
+  }
+  _suggestionsVisible = visible;
+  [self.mutator suggestionsVisibilityDidChange:visible];
 }
 
 // Tracks the duration `SuggestionType::kFetchingAmbientData` stays on the
@@ -696,6 +750,7 @@ UIImage* GetManualFillSymbol(id<UITraitEnvironment> trait_environment) {
     _formSuggestionView = [[FormSuggestionView alloc] init];
     _formSuggestionView.isContextMenuEnabled = _isContextMenuEnabled;
     _formSuggestionView.formSuggestionViewDelegate = self;
+    _formSuggestionView.mutator = self.mutator;
     _formSuggestionView.layoutGuideCenter = self.layoutGuideCenter;
     _formSuggestionView.translatesAutoresizingMaskIntoConstraints = NO;
     [_formSuggestionView setIsCompact:[self isCompact]];
@@ -766,7 +821,6 @@ UIImage* GetManualFillSymbol(id<UITraitEnvironment> trait_environment) {
       case FillingProduct::kIdentityCredential:
       case FillingProduct::kDataList:
       case FillingProduct::kOneTimePassword:
-      case FillingProduct::kAtMemory:
       case FillingProduct::kNone:
         // These FillingProduct types are currently not available
         // on iOS. Also, there shouldn't be suggestions of type `kNone`.

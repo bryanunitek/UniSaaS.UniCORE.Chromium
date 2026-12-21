@@ -35,10 +35,13 @@ import org.chromium.base.TriState;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.blink.mojom.Authenticator;
 import org.chromium.blink.mojom.AuthenticatorStatus;
+import org.chromium.blink.mojom.GetAssertionAuthenticatorResponse;
 import org.chromium.blink.mojom.GetCredentialOptions;
 import org.chromium.blink.mojom.GetCredentialResponse;
+import org.chromium.blink.mojom.MakeCredentialAuthenticatorResponse;
 import org.chromium.blink.mojom.Mediation;
 import org.chromium.blink.mojom.PublicKeyCredentialCreationOptions;
 import org.chromium.blink.mojom.PublicKeyCredentialRequestOptions;
@@ -634,5 +637,132 @@ public class AuthenticatorImplTest {
         assertEquals(
                 AuthenticationRequestMode.MODAL_WEB_AUTHN,
                 getLastRecordedRequestMode("WebAuthn.RegisterCompletion", 1));
+    }
+
+    @Test
+    public void testMakeCredential_recordsCredentialAlgorithmMetrics() {
+        GmsCoreUtils.setGmsCoreVersionForTesting(GmsCoreUtils.GMSCORE_MIN_VERSION);
+        final String aggregateHistogram = "WebAuthentication.MakeCredential.CredentialAlgorithm";
+        final String fido2Histogram =
+                "WebAuthentication.MakeCredential.AndroidFido2.CredentialAlgorithm";
+        final String credManHistogram =
+                "WebAuthentication.MakeCredential.AndroidCredman.CredentialAlgorithm";
+        final String identityCredentialsHistogram =
+                "WebAuthentication.MakeCredential.AndroidIdentityCredentials.CredentialAlgorithm";
+        final String[] perAuthenticatorHistograms = {
+            fido2Histogram, credManHistogram, identityCredentialsHistogram
+        };
+
+        int[][] cases = {
+            {CredentialRequestResult.ANDROID_FIDO2_SUCCESS, -48, 0},
+            {CredentialRequestResult.ANDROID_CRED_MAN_SUCCESS, -7, 1},
+            {CredentialRequestResult.ANDROID_IDENTITY_CREDENTIALS_SUCCESS, -7, 2},
+            {CredentialRequestResult.ANDROID_FIDO2_LEGACY_SUCCESS, -7, -1},
+        };
+
+        for (int[] testCase : cases) {
+            int resultType = testCase[0];
+            int algo = testCase[1];
+            int expectedHistogramIndex = testCase[2];
+            HistogramWatcher.Builder watcherBuilder =
+                    HistogramWatcher.newBuilder().expectIntRecord(aggregateHistogram, algo);
+            for (int i = 0; i < perAuthenticatorHistograms.length; i++) {
+                if (i == expectedHistogramIndex) {
+                    watcherBuilder.expectIntRecord(perAuthenticatorHistograms[i], algo);
+                } else {
+                    watcherBuilder.expectNoRecords(perAuthenticatorHistograms[i]);
+                }
+            }
+
+            HistogramWatcher watcher = watcherBuilder.build();
+            doAnswer(
+                            invocation -> {
+                                MakeCredentialAuthenticatorResponse response =
+                                        new MakeCredentialAuthenticatorResponse();
+                                response.publicKeyAlgo = algo;
+                                RequestMetrics metrics =
+                                        new RequestMetrics.Builder()
+                                                .setMakeCredentialOutcome(
+                                                        MakeCredentialOutcome.SUCCESS)
+                                                .setMakeCredentialResult(resultType)
+                                                .setMakeCredentialAlgorithm(algo)
+                                                .build();
+                                mAuthenticator
+                                        .getRequestCallback()
+                                        .onComplete(
+                                                WebauthnRequestResponse.forSuccessfulMakeCredential(
+                                                        response, metrics));
+                                return null;
+                            })
+                    .when(mFido2CredentialRequestMock)
+                    .handleMakeCredentialRequest(any(), any(), any(), any(), any());
+
+            mAuthenticator.makeCredential(
+                    new PublicKeyCredentialCreationOptions(),
+                    mock(Authenticator.MakeCredential_Response.class));
+            watcher.assertExpected();
+        }
+    }
+
+    @Test
+    public void testGetCredential_recordsAssertionAlgorithmMetrics() {
+        GmsCoreUtils.setGmsCoreVersionForTesting(GmsCoreUtils.GMSCORE_MIN_VERSION);
+        final String aggregateHistogram = "WebAuthentication.GetAssertion.AssertionAlgorithm";
+        final String fido2Histogram =
+                "WebAuthentication.GetAssertion.AndroidFido2.AssertionAlgorithm";
+        final String credManHistogram =
+                "WebAuthentication.GetAssertion.AndroidCredman.AssertionAlgorithm";
+        final String phoneHistogram = "WebAuthentication.GetAssertion.Phone.AssertionAlgorithm";
+        final String[] perAuthenticatorHistograms = {
+            fido2Histogram, credManHistogram, phoneHistogram
+        };
+
+        int[][] cases = {
+            {CredentialRequestResult.ANDROID_FIDO2_SUCCESS, -48, 0},
+            {CredentialRequestResult.ANDROID_CRED_MAN_SUCCESS, -7, 1},
+            {CredentialRequestResult.ANDROID_FIDO2_HYBRID_SUCCESS, -7, 2},
+            {CredentialRequestResult.ANDROID_FIDO2_LEGACY_SUCCESS, 0, -1},
+        };
+
+        for (int[] testCase : cases) {
+            int resultType = testCase[0];
+            int algo = testCase[1];
+            int expectedHistogramIndex = testCase[2];
+            HistogramWatcher.Builder watcherBuilder =
+                    HistogramWatcher.newBuilder().expectIntRecord(aggregateHistogram, algo);
+            for (int i = 0; i < perAuthenticatorHistograms.length; i++) {
+                if (i == expectedHistogramIndex) {
+                    watcherBuilder.expectIntRecord(perAuthenticatorHistograms[i], algo);
+                } else {
+                    watcherBuilder.expectNoRecords(perAuthenticatorHistograms[i]);
+                }
+            }
+
+            HistogramWatcher watcher = watcherBuilder.build();
+            doAnswer(
+                            invocation -> {
+                                GetAssertionAuthenticatorResponse response =
+                                        new GetAssertionAuthenticatorResponse();
+                                RequestMetrics metrics =
+                                        new RequestMetrics.Builder()
+                                                .setGetAssertionOutcome(GetAssertionOutcome.SUCCESS)
+                                                .setGetAssertionResult(resultType)
+                                                .setGetAssertionAlgorithm(algo)
+                                                .build();
+                                mAuthenticator
+                                        .getRequestCallback()
+                                        .onComplete(
+                                                WebauthnRequestResponse.forSuccessfulGetAssertion(
+                                                        response, metrics));
+                                return null;
+                            })
+                    .when(mFido2CredentialRequestMock)
+                    .handleGetCredentialRequest(any(), any(), any(), any());
+
+            GetCredentialOptions options = new GetCredentialOptions();
+            options.publicKey = new PublicKeyCredentialRequestOptions();
+            mAuthenticator.getCredential(options, mock(Authenticator.GetCredential_Response.class));
+            watcher.assertExpected();
+        }
     }
 }

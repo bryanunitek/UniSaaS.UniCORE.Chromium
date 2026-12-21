@@ -175,6 +175,10 @@ class UnsentLogStore : public LogStore {
   // Gets log data at the given index in the list.
   const std::string& GetLogAtIndex(size_t index);
 
+  // Returns a mutable reference to in-memory metadata for the log at `index`.
+  // Updates are persisted on the next `TrimAndPersistUnsentLogs()` call.
+  LogMetadata& GetLogMetadataAtIndex(size_t index);
+
   // Replaces the compressed log at |index| in the store with given log data and
   // |log_metadata| reusing the same timestamp.
   std::string ReplaceLogAtIndex(size_t index,
@@ -246,6 +250,7 @@ class UnsentLogStore : public LogStore {
                         MetricsLogsEventManager::CreateReason reason);
   void NotifyLogsCreated(base::span<std::unique_ptr<LogInfo>> logs,
                          MetricsLogsEventManager::CreateReason reason);
+  void NotifyLogReplaced(std::string_view old_log_hash, const LogInfo& info);
   void NotifyLogEvent(MetricsLogsEventManager::LogEvent event,
                       std::string_view log_hash,
                       std::string_view message = "");

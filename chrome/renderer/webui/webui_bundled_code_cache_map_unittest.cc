@@ -84,18 +84,24 @@ TEST(WebUIBundledCodeCacheMapTest, FindsBundledCodeCacheResourceIds) {
                 "chrome://customize-chrome-side-panel.top-chrome/app.js")));
   EXPECT_EQ(IDR_SIDE_PANEL_SHARED_CODE_CACHE_SP_HEADING_JS_CODE_CACHE,
             GetWebUIBundledCodeCacheResourceId(
+                GURL("chrome://read-later/shared/sp_heading.js")));
+  EXPECT_EQ(
+      IDR_SIDE_PANEL_READING_LIST_CODE_CACHE_READING_LIST_APP_JS_CODE_CACHE,
+      GetWebUIBundledCodeCacheResourceId(
+          GURL("chrome://read-later/reading_list_app.js")));
+  EXPECT_EQ(IDR_SIDE_PANEL_SHARED_CODE_CACHE_SP_HEADING_JS_CODE_CACHE,
+            GetWebUIBundledCodeCacheResourceId(
                 GURL("chrome://read-later.top-chrome/shared/sp_heading.js")));
   EXPECT_EQ(
       IDR_SIDE_PANEL_READING_LIST_CODE_CACHE_READING_LIST_APP_JS_CODE_CACHE,
       GetWebUIBundledCodeCacheResourceId(
           GURL("chrome://read-later.top-chrome/reading_list_app.js")));
-  EXPECT_EQ(
-      IDR_SIDE_PANEL_SHARED_CODE_CACHE_SP_HEADING_JS_CODE_CACHE,
-      GetWebUIBundledCodeCacheResourceId(GURL(
-          "chrome://tabs-from-other-devices.top-chrome/shared/sp_heading.js")));
+  EXPECT_EQ(IDR_SIDE_PANEL_SHARED_CODE_CACHE_SP_HEADING_JS_CODE_CACHE,
+            GetWebUIBundledCodeCacheResourceId(
+                GURL("chrome://tabs-from-other-devices/shared/sp_heading.js")));
   EXPECT_EQ(IDR_SIDE_PANEL_TABS_FROM_OTHER_DEVICES_CODE_CACHE_APP_JS_CODE_CACHE,
             GetWebUIBundledCodeCacheResourceId(
-                GURL("chrome://tabs-from-other-devices.top-chrome/app.js")));
+                GURL("chrome://tabs-from-other-devices/app.js")));
 
   // WebUI toolbar.
   EXPECT_EQ(IDR_WEBUI_TOOLBAR_CODE_CACHE_WEBUI_TOOLBAR_ROLLUP_JS_CODE_CACHE,

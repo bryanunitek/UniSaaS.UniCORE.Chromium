@@ -59,7 +59,7 @@
 #include "content/public/browser/web_authentication_delegate.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_view_delegate.h"
-#include "content/public/browser/webid/identity_request_dialog_controller.h"
+#include "content/public/browser/webid/dialog_controller.h"
 #include "content/public/browser/webid/native_idp_fetcher.h"
 #include "content/public/common/alternative_error_page_override_info.mojom.h"
 #include "content/public/common/content_features.h"
@@ -414,8 +414,8 @@ bool ContentBrowserClient::ShouldDisableOriginIsolation() {
   return false;
 }
 
-std::vector<std::string>
-ContentBrowserClient::GetAdditionalSiteIsolationModes() {
+std::vector<std::string> ContentBrowserClient::GetAdditionalSiteIsolationModes(
+    BrowserContext* browser_context) {
   return std::vector<std::string>();
 }
 
@@ -425,7 +425,8 @@ bool ContentBrowserClient::ShouldUrlUseApplicationIsolationLevel(
   return false;
 }
 
-bool ContentBrowserClient::IsTopChromeWebUIURL(const GURL& url) {
+bool ContentBrowserClient::ShouldUseTopChromeWebUIProcess(
+    const GURL& site_url) {
   return false;
 }
 
@@ -1097,6 +1098,12 @@ ContentBrowserClient::CreateURLLoaderThrottlesForKeepAlive(
   return std::vector<std::unique_ptr<blink::URLLoaderThrottle>>();
 }
 
+ContentBrowserClient::FetchLaterURLLoaderThrottleFactory
+ContentBrowserClient::CreateFetchLaterURLLoaderThrottleFactory(
+    WebContents* web_contents) {
+  return base::NullCallback();
+}
+
 mojo::PendingRemote<network::mojom::URLLoaderFactory>
 ContentBrowserClient::CreateNonNetworkNavigationURLLoaderFactory(
     const std::string& scheme,
@@ -1601,6 +1608,13 @@ bool ContentBrowserClient::IsClipboardAllowedForServiceWorker(
   return false;
 }
 
+#if BUILDFLAG(IS_CHROMEOS)
+bool ContentBrowserClient::CanUseFileSystemCustomData(
+    const url::Origin& origin) const {
+  return false;
+}
+#endif
+
 void ContentBrowserClient::IsClipboardPasteAllowedByPolicy(
     const ClipboardEndpoint& source,
     const ClipboardEndpoint& destination,
@@ -1703,9 +1717,10 @@ void ContentBrowserClient::OnKeepaliveRequestStarted(BrowserContext*) {}
 
 void ContentBrowserClient::OnKeepaliveRequestFinished() {}
 
-void ContentBrowserClient::OnFetchKeepAliveRequestCreated(BrowserContext&) {}
-
-void ContentBrowserClient::OnFetchKeepAliveRequestDestroyed(BrowserContext&) {}
+base::ScopedClosureRunner
+ContentBrowserClient::AcquireFetchKeepAliveRequestHold(BrowserContext&) {
+  return base::ScopedClosureRunner();
+}
 
 void ContentBrowserClient::SuppressXSLTDeprecationBanner(RenderFrameHost*) {}
 
@@ -1724,10 +1739,10 @@ bool ContentBrowserClient::HasErrorPage(int http_status_code) {
   return false;
 }
 
-std::unique_ptr<IdentityRequestDialogController>
+std::unique_ptr<webid::DialogController>
 ContentBrowserClient::CreateIdentityRequestDialogController(
     WebContents* web_contents) {
-  return std::make_unique<IdentityRequestDialogController>();
+  return std::make_unique<webid::DialogController>();
 }
 
 std::unique_ptr<DigitalIdentityProvider>

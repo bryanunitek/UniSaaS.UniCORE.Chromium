@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -60,7 +61,6 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
-import org.chromium.base.Token;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -79,6 +79,7 @@ import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
+import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.omnibox.LocationBarCoordinator;
 import org.chromium.chrome.browser.omnibox.OmniboxStub;
 import org.chromium.chrome.browser.omnibox.OverrideUrlLoadingDelegate;
@@ -126,6 +127,7 @@ import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.mojom.WindowOpenDisposition;
 import org.chromium.url.GURL;
+import org.chromium.url.JUnitTestGURLs;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -241,27 +243,7 @@ public class TabSearchOverlayCoordinatorUnitTest {
                 .removeSuggestionsChangeObserver(any());
         when(mDesktopWindowStateManager.getAppHeaderState()).thenReturn(mAppHeaderState);
 
-        mCoordinator =
-                new TabSearchOverlayCoordinator(
-                        mActivity,
-                        mWindowAndroid,
-                        mProfileSupplier,
-                        mSnackbarManager,
-                        ObservableSuppliers.createNonNull(mModalDialogManager),
-                        mActivityLifecycleDispatcher,
-                        mTabModelSelectorSupplier,
-                        mBackPressManager,
-                        ObservableSuppliers.createNonNull(mCompositorViewHolder),
-                        mTabGroupUiActionHandlerSupplier,
-                        mDesktopWindowStateManager,
-                        mTabObscuringHandler,
-                        mFuseboxControls);
-        mCoordinator.setSearchUiCoordinatorForTesting(mSearchUiCoordinator);
-
-        // Inflate the overlay and initialize member views.
-        mCoordinator.ensureInitialized();
-        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
-        mPanelContainer = mCoordinator.getPanelContainerForTesting();
+        createAndInitializeCoordinator();
         assertNotNull(mPanelContainer);
         mScrim = mPanelContainer.findViewById(R.id.tab_search_overlay_scrim);
         mUrlBar = mPanelContainer.findViewById(R.id.url_bar);
@@ -501,8 +483,7 @@ public class TabSearchOverlayCoordinatorUnitTest {
         assertEquals(Intent.ACTION_VIEW, intent.getAction());
         assertEquals("https://www.google.com/search?q=test", intent.getDataString());
         assertEquals(ChromeLauncherActivity.class.getName(), intent.getComponent().getClassName());
-        assertTrue(
-                intent.getBooleanExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB, false));
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
         assertFalse(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
         assertEquals(
                 3, intent.getIntExtra(IntentHandler.EXTRA_TAB_INDEX, TabModel.INVALID_TAB_INDEX));
@@ -535,8 +516,7 @@ public class TabSearchOverlayCoordinatorUnitTest {
         assertEquals(Intent.ACTION_VIEW, intent.getAction());
         assertEquals("https://www.google.com/search?q=test", intent.getDataString());
         assertEquals(ChromeLauncherActivity.class.getName(), intent.getComponent().getClassName());
-        assertTrue(
-                intent.getBooleanExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB, false));
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
         assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
         assertEquals(
                 5, intent.getIntExtra(IntentHandler.EXTRA_TAB_INDEX, TabModel.INVALID_TAB_INDEX));
@@ -562,12 +542,410 @@ public class TabSearchOverlayCoordinatorUnitTest {
 
         Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
         assertNotNull(intent);
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
         assertEquals(
                 TabModel.INVALID_TAB_INDEX,
                 intent.getIntExtra(IntentHandler.EXTRA_TAB_INDEX, TabModel.INVALID_TAB_INDEX));
         assertEquals(
                 Integer.valueOf(TabLaunchType.FROM_OMNIBOX),
                 IntentHandler.getTabLaunchType(intent));
+    }
+
+    @Test
+    public void testLoadUrl_existingOpenTabInCurrentWindow_switchesWithoutIntent() {
+        String url = "https://www.example.com/";
+        when(mTab.getId()).thenReturn(42);
+        when(mTab.getUrl()).thenReturn(new GURL(url));
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(2);
+        when(mTabModel.getTabAt(1)).thenReturn(mTab);
+        when(mTabModel.indexOf(mTab)).thenReturn(1);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        verify(mTabModel).setIndex(1, TabSelectionType.FROM_USER);
+        assertNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_existingOpenTabInOtherWindow_bringsTabToFrontWithoutReuseFlag() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        mockOtherWindowWithTab(/* windowId= */ 2, /* tabId= */ 77, url, mProfile);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
+        assertEquals(77, IntentHandler.getBringTabToFrontId(intent));
+        assertEquals(url, intent.getDataString());
+        assertEquals(2, intent.getIntExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, -1));
+    }
+
+    @Test
+    public void testLoadUrl_existingOpenTabInOtherWindow_multiInstanceDisabled_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
+        String url = "https://www.example.com/";
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+        mockOtherWindowWithTab(/* windowId= */ 2, /* tabId= */ 77, url, mProfile);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
+    }
+
+    @Test
+    public void testLoadUrl_existingOpenTabInBothWindows_prefersCurrentWindow() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        when(mTab.getId()).thenReturn(42);
+        when(mTab.getUrl()).thenReturn(new GURL(url));
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(1);
+        when(mTabModel.getTabAt(0)).thenReturn(mTab);
+        when(mTabModel.indexOf(mTab)).thenReturn(0);
+        mockOtherWindowWithTab(/* windowId= */ 2, /* tabId= */ 77, url, mProfile);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        verify(mTabModel).setIndex(0, TabSelectionType.FROM_USER);
+        assertNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_existingOpenTabInOtherProfileWindow_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+        mockOtherWindowWithTab(/* windowId= */ 2, /* tabId= */ 77, url, mIncognitoProfile);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+    }
+
+    @Test
+    public void testLoadUrl_closingTabWithMatchingUrl_opensNewTab() {
+        String url = "https://www.example.com/";
+        when(mTab.isClosing()).thenReturn(true);
+        when(mTab.getUrl()).thenReturn(new GURL(url));
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(1);
+        when(mTabModel.getTabAt(0)).thenReturn(mTab);
+        when(mTabModel.indexOf(mTab)).thenReturn(0);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        assertNotNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_emptyUrl_doesNotMatchEmptyTabUrl() {
+        when(mTab.getUrl()).thenReturn(GURL.emptyGURL());
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(1);
+        when(mTabModel.getTabAt(0)).thenReturn(mTab);
+        when(mTabModel.indexOf(mTab)).thenReturn(0);
+
+        submitUrlAndAssertDismissed("", TabSearchDismissalReason.URL_LOADED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        assertNotNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_invalidTabUrl_isSkipped() {
+        String url = "https://www.example.com/";
+        Tab invalidTab = mock(Tab.class);
+        when(invalidTab.getUrl()).thenReturn(JUnitTestGURLs.INVALID_URL);
+        when(mTab.getUrl()).thenReturn(new GURL(url));
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mTabModel);
+        when(mTabModel.getCount()).thenReturn(2);
+        when(mTabModel.getTabAt(0)).thenReturn(invalidTab);
+        when(mTabModel.getTabAt(1)).thenReturn(mTab);
+        when(mTabModel.indexOf(mTab)).thenReturn(1);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        verify(mTabModel).setIndex(1, TabSelectionType.FROM_USER);
+        assertNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_incognito_matchesIncognitoModelOnly() {
+        String url = "https://www.example.com/";
+        TabModel incognitoModel = mock(TabModel.class);
+        Tab incognitoTab = mock(Tab.class);
+        stubSingleTab(mTabModel, mTab, /* tabId= */ 42, url);
+        stubSingleTab(incognitoModel, incognitoTab, /* tabId= */ 99, url);
+        when(mTabModelSelector.getModel(true)).thenReturn(incognitoModel);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(incognitoModel);
+
+        submitUrlAndAssertDismissed(
+                url, /* isIncognito= */ true, TabSearchDismissalReason.TAB_SELECTED);
+
+        verify(incognitoModel).setIndex(0, TabSelectionType.FROM_USER);
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        assertNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    public void testLoadUrl_incognito_doesNotMatchRegularModel() {
+        String url = "https://www.example.com/";
+        TabModel incognitoModel = mock(TabModel.class);
+        stubSingleTab(mTabModel, mTab, /* tabId= */ 42, url);
+        when(mTabModelSelector.getModel(true)).thenReturn(incognitoModel);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(incognitoModel);
+
+        submitUrlAndAssertDismissed(
+                url, /* isIncognito= */ true, TabSearchDismissalReason.URL_LOADED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+    }
+
+    @Test
+    public void testLoadUrl_sameWindowCrossModel_multiInstanceEnabled_bringsTabToFront() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        stubSingleTab(mTabModel, mTab, /* tabId= */ 42, url);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mock(TabModel.class));
+        when(mTabWindowManager.getWindowIdForSelector(mTabModelSelector)).thenReturn(1);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
+        assertEquals(42, IntentHandler.getBringTabToFrontId(intent));
+        assertEquals(1, intent.getIntExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, -1));
+    }
+
+    @Test
+    public void testLoadUrl_sameWindowCrossModel_multiInstanceDisabled_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(false);
+        String url = "https://www.example.com/";
+        stubSingleTab(mTabModel, mTab, /* tabId= */ 42, url);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mock(TabModel.class));
+        when(mTabWindowManager.getWindowIdForSelector(mTabModelSelector)).thenReturn(1);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+    }
+
+    @Test
+    public void testLoadUrl_sameWindowCrossModel_invalidWindowId_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        stubSingleTab(mTabModel, mTab, /* tabId= */ 42, url);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mock(TabModel.class));
+        when(mTabWindowManager.getWindowIdForSelector(mTabModelSelector))
+                .thenReturn(TabWindowManager.INVALID_WINDOW_ID);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        verify(mTabModel, never()).setIndex(anyInt(), anyInt());
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+    }
+
+    @Test
+    public void testLoadUrl_otherWindowsNonStandardOrInvalidWindowId_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        when(mTabModel.getProfile()).thenReturn(mProfile);
+        TabModelSelector headlessSelector =
+                createOtherWindowSelector(
+                        /* windowId= */ 2,
+                        /* tabId= */ 77,
+                        url,
+                        mProfile,
+                        /* isIncognito= */ false,
+                        TabModelType.HEADLESS);
+        TabModelSelector emptySelector =
+                createOtherWindowSelector(
+                        /* windowId= */ 3,
+                        /* tabId= */ 78,
+                        url,
+                        mProfile,
+                        /* isIncognito= */ false,
+                        TabModelType.EMPTY);
+        TabModelSelector invalidWindowSelector =
+                createOtherWindowSelector(
+                        TabWindowManager.INVALID_WINDOW_ID,
+                        /* tabId= */ 79,
+                        url,
+                        mProfile,
+                        /* isIncognito= */ false,
+                        TabModelType.STANDARD);
+        when(mTabWindowManager.getAllTabModelSelectors())
+                .thenReturn(
+                        List.of(
+                                mTabModelSelector,
+                                headlessSelector,
+                                emptySelector,
+                                invalidWindowSelector));
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.URL_LOADED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertFalse(intent.hasExtra(WebappConstants.REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB));
+    }
+
+    @Test
+    public void testLoadUrl_incognitoNullModelProfile_matchesOtherWindowViaProfileSupplier() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        TabModel incognitoModel = mock(TabModel.class);
+        when(mTabModelSelector.getModel(true)).thenReturn(incognitoModel);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(incognitoModel);
+        TabModelSelector otherSelector =
+                createOtherWindowSelector(
+                        /* windowId= */ 2,
+                        /* tabId= */ 77,
+                        url,
+                        mIncognitoProfile,
+                        /* isIncognito= */ true,
+                        TabModelType.STANDARD);
+        when(mTabWindowManager.getAllTabModelSelectors())
+                .thenReturn(List.of(mTabModelSelector, otherSelector));
+
+        submitUrlAndAssertDismissed(
+                url, /* isIncognito= */ true, TabSearchDismissalReason.TAB_SELECTED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(77, IntentHandler.getBringTabToFrontId(intent));
+        assertEquals(2, intent.getIntExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, -1));
+    }
+
+    @Test
+    public void testLoadUrl_regularNullModelProfile_matchesOtherWindowViaProfileSupplier() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        mProfileSupplier.set(mIncognitoProfile);
+        mockOtherWindowWithTab(/* windowId= */ 2, /* tabId= */ 77, url, mProfile);
+
+        submitUrlAndAssertDismissed(url, TabSearchDismissalReason.TAB_SELECTED);
+
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(77, IntentHandler.getBringTabToFrontId(intent));
+        assertEquals(2, intent.getIntExtra(BrowserIntentUtils.EXTRA_WINDOW_ID, -1));
+    }
+
+    @Test
+    public void testLoadUrl_nullModelProfileAndShuttingDownSupplierProfile_opensNewTab() {
+        MultiWindowUtils.setMultiInstanceApi31EnabledForTesting(true);
+        String url = "https://www.example.com/";
+        Profile shuttingDownProfile = mock(Profile.class);
+        when(shuttingDownProfile.isOffTheRecord()).thenReturn(true);
+        when(shuttingDownProfile.isIncognitoBranded()).thenReturn(true);
+        when(shuttingDownProfile.shutdownStarted()).thenReturn(true);
+        mProfileSupplier.set(shuttingDownProfile);
+        TabModel incognitoModel = mock(TabModel.class);
+        when(mTabModelSelector.getModel(true)).thenReturn(incognitoModel);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(incognitoModel);
+        TabModelSelector otherSelector =
+                createOtherWindowSelector(
+                        /* windowId= */ 2,
+                        /* tabId= */ 77,
+                        url,
+                        mIncognitoProfile,
+                        /* isIncognito= */ true,
+                        TabModelType.STANDARD);
+        when(mTabWindowManager.getAllTabModelSelectors())
+                .thenReturn(List.of(mTabModelSelector, otherSelector));
+
+        submitUrlAndAssertDismissed(
+                url, /* isIncognito= */ true, TabSearchDismissalReason.URL_LOADED);
+
+        verify(shuttingDownProfile, never()).getPrimaryOtrProfile(false);
+        verify(shuttingDownProfile, never()).getOriginalProfile();
+        Intent intent = Shadows.shadowOf(mActivity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+    }
+
+    private void submitUrlAndAssertDismissed(
+            String url, @TabSearchDismissalReason int expectedReason) {
+        submitUrlAndAssertDismissed(url, /* isIncognito= */ false, expectedReason);
+    }
+
+    private void submitUrlAndAssertDismissed(
+            String url, boolean isIncognito, @TabSearchDismissalReason int expectedReason) {
+        showOverlay();
+        verifySearchUiCoordinatorInitialized();
+
+        OverrideUrlLoadingDelegate delegate = mOverrideUrlLoadingDelegateCaptor.getValue();
+        OmniboxLoadUrlParams params =
+                new OmniboxLoadUrlParams.Builder(url, PageTransition.TYPED).build();
+        var watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.TabSearch.DismissalReason", expectedReason);
+        boolean handled = delegate.willHandleLoadUrlWithPostData(params, isIncognito);
+        watcher.assertExpected();
+        assertTrue(handled);
+        assertFalse(mCoordinator.isVisible());
+    }
+
+    private static void stubSingleTab(TabModel model, Tab tab, int tabId, String url) {
+        when(tab.getId()).thenReturn(tabId);
+        when(tab.getUrl()).thenReturn(new GURL(url));
+        when(model.getCount()).thenReturn(1);
+        when(model.getTabAt(0)).thenReturn(tab);
+        when(model.indexOf(tab)).thenReturn(0);
+    }
+
+    private void mockOtherWindowWithTab(int windowId, int tabId, String url, Profile profile) {
+        TabModelSelector otherSelector =
+                createOtherWindowSelector(
+                        windowId,
+                        tabId,
+                        url,
+                        profile,
+                        /* isIncognito= */ false,
+                        TabModelType.STANDARD);
+        when(mTabWindowManager.getAllTabModelSelectors())
+                .thenReturn(List.of(mTabModelSelector, otherSelector));
+    }
+
+    private TabModelSelector createOtherWindowSelector(
+            int windowId,
+            int tabId,
+            String url,
+            Profile profile,
+            boolean isIncognito,
+            @TabModelType int tabModelType) {
+        TabModelSelector otherSelector = mock(TabModelSelector.class);
+        TabModel otherTabModel = mock(TabModel.class);
+        Tab otherTab = mock(Tab.class);
+        stubSingleTab(otherTabModel, otherTab, tabId, url);
+        when(otherTabModel.getTabModelType()).thenReturn(tabModelType);
+        when(otherTabModel.getProfile()).thenReturn(profile);
+        when(otherSelector.getModel(isIncognito)).thenReturn(otherTabModel);
+        when(mTabWindowManager.getWindowIdForSelector(otherSelector)).thenReturn(windowId);
+        return otherSelector;
     }
 
     @Test
@@ -608,18 +986,34 @@ public class TabSearchOverlayCoordinatorUnitTest {
     }
 
     @Test
+    public void testLoadUrl_recentlyClosedTab_shuttingDownProfile_skipsBridgeAndLoadsUrl() {
+        Profile shuttingDownProfile = mock(Profile.class);
+        when(shuttingDownProfile.shutdownStarted()).thenReturn(true);
+        mProfileSupplier.set(shuttingDownProfile);
+        showOverlay();
+        verifySearchUiCoordinatorInitialized();
+
+        var watcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.TabSearch.DismissalReason", TabSearchDismissalReason.URL_LOADED);
+        assertTrue(loadRecentlyClosedTab());
+        watcher.assertExpected();
+        verify(mRecentlyClosedBridgeJni, never()).init(any(), any());
+        assertNotNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
     public void testBringTabGroupToFront_AlreadyLocal() {
         showOverlay();
         verifySearchUiCoordinatorInitialized();
 
-        Token groupId = new Token(1, 2);
+        TabGroupId groupId = TabGroupId.generateNew();
         SavedTabGroup syncGroup = new SavedTabGroup();
         syncGroup.syncId = "sync_id_1";
-        syncGroup.localId = new LocalTabGroupId(TabGroupId.fromRawToken(groupId));
+        syncGroup.localId = new LocalTabGroupId(groupId);
 
         when(mTabGroupSyncService.getGroup("group_id_1")).thenReturn(syncGroup);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(mTab));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(mTab));
         when(mTabModel.indexOf(mTab)).thenReturn(2);
 
         Callback<String> callback = mBringTabGroupToFrontCallbackCaptor.getValue();
@@ -642,20 +1036,19 @@ public class TabSearchOverlayCoordinatorUnitTest {
         showOverlay();
         verifySearchUiCoordinatorInitialized();
 
-        Token groupId = new Token(1, 2);
+        TabGroupId groupId = TabGroupId.generateNew();
         SavedTabGroup syncGroupBefore = new SavedTabGroup();
         syncGroupBefore.syncId = "sync_id_1";
         syncGroupBefore.localId = null;
 
         SavedTabGroup syncGroupAfter = new SavedTabGroup();
         syncGroupAfter.syncId = "sync_id_1";
-        syncGroupAfter.localId = new LocalTabGroupId(TabGroupId.fromRawToken(groupId));
+        syncGroupAfter.localId = new LocalTabGroupId(groupId);
 
         when(mTabGroupSyncService.getGroup("group_id_1"))
                 .thenReturn(syncGroupBefore)
                 .thenReturn(syncGroupAfter);
-        when(mTabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)))
-                .thenReturn(List.of(mTab));
+        when(mTabModel.getTabsInGroup(groupId)).thenReturn(List.of(mTab));
         when(mTabModel.indexOf(mTab)).thenReturn(2);
 
         Callback<String> callback = mBringTabGroupToFrontCallbackCaptor.getValue();
@@ -812,6 +1205,39 @@ public class TabSearchOverlayCoordinatorUnitTest {
                 AppCompatResources.getColorStateList(
                         mActivity, R.color.tab_strip_close_bg_tint_list),
                 closeButton.getBackgroundTintList());
+    }
+
+    @Test
+    public void testProfileChanged_updatesUrlBarHintText() {
+        showOverlay();
+
+        String regularHint = mActivity.getResources().getString(R.string.hub_search_empty_hint);
+        String incognitoHint =
+                mActivity.getResources().getString(R.string.hub_search_empty_hint_incognito);
+        verify(mUrlBarCoordinator).setUrlBarHintText(regularHint);
+
+        clearInvocations(mUrlBarCoordinator);
+        mProfileSupplier.set(mIncognitoProfile);
+        verify(mUrlBarCoordinator).setUrlBarHintText(incognitoHint);
+        verify(mUrlBarCoordinator, never()).setUrlBarHintText(regularHint);
+
+        clearInvocations(mUrlBarCoordinator);
+        mProfileSupplier.set(mProfile);
+        verify(mUrlBarCoordinator).setUrlBarHintText(regularHint);
+        verify(mUrlBarCoordinator, never()).setUrlBarHintText(incognitoHint);
+
+        clearInvocations(mUrlBarCoordinator);
+        mProfileSupplier.set(mIncognitoProfile);
+        verify(mUrlBarCoordinator).setUrlBarHintText(incognitoHint);
+        verify(mUrlBarCoordinator, never()).setUrlBarHintText(regularHint);
+
+        TestProfile customOtrProfile = TestProfile.createCustomOtr("TestProfile::CustomOtr");
+        assertTrue(customOtrProfile.isOffTheRecord());
+        assertFalse(customOtrProfile.isIncognitoBranded());
+        clearInvocations(mUrlBarCoordinator);
+        mProfileSupplier.set(customOtrProfile);
+        verify(mUrlBarCoordinator).setUrlBarHintText(regularHint);
+        verify(mUrlBarCoordinator, never()).setUrlBarHintText(incognitoHint);
     }
 
     @Test
@@ -1851,6 +2277,79 @@ public class TabSearchOverlayCoordinatorUnitTest {
         // Initializing the orchestrator afterwards must not trigger autocomplete query refresh.
         orchestrator.setTabStateInitializedForTesting(/* initialized= */ true);
         verify(mLocationBarCoordinator, never()).startAutocompleteForQuery(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ARCHIVED_TABS_TEARDOWN)
+    public void testNonIncognitoBrandedOtrProfile_regularUiAndOtrDataBehavior() {
+        ArchivedTabModelOrchestrator orchestrator =
+                ArchivedTabModelOrchestrator.createForTesting(mProfile);
+        ArchivedTabModelOrchestrator.setInstanceForTesting(orchestrator);
+
+        // Start in a regular profile and show the overlay to acquire an archived-tab lease.
+        showOverlay();
+        assertNotNull(mCoordinator.getSearchSessionLeaseForTesting());
+        assertEquals(1, orchestrator.getLeaseCountForTesting());
+
+        // Switch to a non-Incognito-branded OTR profile.
+        TestProfile customOtrProfile = TestProfile.createCustomOtr("TestProfile::CustomOtr");
+        assertTrue(customOtrProfile.isOffTheRecord());
+        assertFalse(customOtrProfile.isIncognitoBranded());
+        clearInvocations(mSearchUiCoordinator, mUrlBarCoordinator);
+        mProfileSupplier.set(customOtrProfile);
+
+        // UI styling remains non-Incognito, while OTR data behavior releases the lease.
+        verify(mSearchUiCoordinator).setColorScheme(false);
+        assertFalse(mCoordinator.getModelForTesting().get(TabSearchOverlayProperties.IS_INCOGNITO));
+        ImageButton closeButton = mPanelContainer.findViewById(R.id.tab_search_close_button);
+        assertNotNull(closeButton);
+        assertEquals(
+                AppCompatResources.getColorStateList(
+                        mActivity, R.color.default_icon_color_tint_list),
+                closeButton.getImageTintList());
+        assertEquals(
+                AppCompatResources.getColorStateList(
+                        mActivity, R.color.tab_strip_close_bg_tint_list),
+                closeButton.getBackgroundTintList());
+        assertNull(mCoordinator.getSearchSessionLeaseForTesting());
+        assertEquals(0, orchestrator.getLeaseCountForTesting());
+        assertFalse(mCoordinator.getSearchBoxDataProviderForTesting().isIncognitoBranded());
+        assertTrue(mCoordinator.getSearchBoxDataProviderForTesting().isOffTheRecord());
+        assertTrue(mCoordinator.getSearchBoxDataProviderForTesting().isIncognito());
+
+        // Re-create the coordinator initialized with the non-Incognito-branded OTR profile.
+        mCoordinator.destroy();
+        clearInvocations(mSearchUiCoordinator, mUrlBarCoordinator);
+        createAndInitializeCoordinator();
+
+        verify(mUrlBarCoordinator)
+                .setUrlBarHintText(
+                        mActivity.getResources().getString(R.string.hub_search_empty_hint));
+        showOverlay();
+        assertNull(mCoordinator.getSearchSessionLeaseForTesting());
+        assertEquals(0, orchestrator.getLeaseCountForTesting());
+    }
+
+    private void createAndInitializeCoordinator() {
+        mCoordinator =
+                new TabSearchOverlayCoordinator(
+                        mActivity,
+                        mWindowAndroid,
+                        mProfileSupplier,
+                        mSnackbarManager,
+                        ObservableSuppliers.createNonNull(mModalDialogManager),
+                        mActivityLifecycleDispatcher,
+                        mTabModelSelectorSupplier,
+                        mBackPressManager,
+                        ObservableSuppliers.createNonNull(mCompositorViewHolder),
+                        mTabGroupUiActionHandlerSupplier,
+                        mDesktopWindowStateManager,
+                        mTabObscuringHandler,
+                        mFuseboxControls);
+        mCoordinator.setSearchUiCoordinatorForTesting(mSearchUiCoordinator);
+        mCoordinator.ensureInitialized();
+        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
+        mPanelContainer = mCoordinator.getPanelContainerForTesting();
     }
 
     @Test

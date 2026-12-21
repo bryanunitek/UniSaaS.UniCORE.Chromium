@@ -411,9 +411,6 @@ class Manager(object):
 
         return self.WEBSOCKET_SUBDIR + self._port.TEST_PATH_SEPARATOR in test
 
-    def _http_tests(self, test_names):
-        return set(test for test in test_names if self._is_http_test(test))
-
     def _is_perf_test(self, test):
         return (
             self.PERF_SUBDIR == test
@@ -733,18 +730,16 @@ class Manager(object):
 
     def _copy_results_html_file(self, destination_dir, filename):
         """Copies a file from the template directory to the results directory."""
-        files_to_copy = [filename, filename + ".version"]
         template_dir = self._path_finder.path_from_blink_tools(
             'blinkpy', 'web_tests'
         )
-        for filename in files_to_copy:
-            source_path = self._filesystem.join(template_dir, filename)
-            destination_path = self._filesystem.join(destination_dir, filename)
-            # Note that the results.html template file won't exist when
-            # we're using a MockFileSystem during unit tests, so make sure
-            # it exists before we try to copy it.
-            if self._filesystem.exists(source_path):
-                self._filesystem.copyfile(source_path, destination_path)
+        source_path = self._filesystem.join(template_dir, filename)
+        destination_path = self._filesystem.join(destination_dir, filename)
+        # Note that the results.html template file won't exist when
+        # we're using a MockFileSystem during unit tests, so make sure
+        # it exists before we try to copy it.
+        if self._filesystem.exists(source_path):
+            self._filesystem.copyfile(source_path, destination_path)
 
     def _upload_results(self):
         if not self._sink:

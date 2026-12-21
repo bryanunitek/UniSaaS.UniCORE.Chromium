@@ -9,7 +9,6 @@
 #include <optional>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
 #include "base/logging.h"
@@ -420,6 +419,19 @@ jni_zero::ScopedJavaLocalRef<JSplitTabData> TabCollectionTabModelImpl::Unsplit(
 
   tab_strip_collection_->Unsplit(split_id);
   return split_tab_data;
+}
+
+std::vector<TabAndroid*> TabCollectionTabModelImpl::ReverseSplit(
+    const split_tabs::SplitTabId& split_id) {
+  CHECK(tab_strip_collection_->GetSplitTabCollection(split_id));
+  tab_strip_collection_->ReverseSplit(split_id);
+
+  // Re-fetch instead of keeping the pre-call pointer so we do not depend on
+  // ReverseSplit() preserving the same SplitTabCollection instance.
+  SplitTabCollection* split_collection =
+      tab_strip_collection_->GetSplitTabCollection(split_id);
+  CHECK(split_collection);
+  return GetTabsInSplit(*split_collection);
 }
 
 std::optional<split_tabs::SplitTabVisualData>

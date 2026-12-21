@@ -104,6 +104,10 @@ class TopControlsSlideControllerTest;
 class VerticalTabStripRegionView;
 class WebAppFrameToolbarView;
 
+namespace agents {
+class AgentToolbarButtonsContainer;
+}  // namespace agents
+
 namespace gfx {
 class AnimationRunner;
 }  // namespace gfx
@@ -215,8 +219,7 @@ class BrowserView : public BrowserWindow,
   SidePanelAnimationContentView* GetSidePanelAnimationContent();
 
   // Returns all the ContentsContainerViews that belong to this browser.
-  std::vector<raw_ptr<ContentsContainerView, DanglingUntriaged>>
-  GetContentsContainerViews();
+  std::vector<raw_ptr<ContentsContainerView>> GetContentsContainerViews();
 
   // Returns the ContentsContainerView for the active tab.
   ContentsContainerView* GetActiveContentsContainerView();
@@ -285,6 +288,11 @@ class BrowserView : public BrowserWindow,
 
   // Accessor for the TabStrip.
   TabStrip* horizontal_tab_strip_for_testing();
+
+  // Returns the agent buttons container hosted in the horizontal tab strip, or
+  // nullptr if none exists.
+  agents::AgentToolbarButtonsContainer*
+  GetTabStripAgentToolbarButtonsContainer();
 
   // Accessor for the Toolbar.
   const ToolbarView* toolbar() const { return toolbar_; }
@@ -570,6 +578,7 @@ class BrowserView : public BrowserWindow,
       ui::mojom::WindowOpenDisposition disposition) override;
   void FocusAppMenu() override;
   bool IsTabStripEditable() const override;
+  bool IsTabStripCloseable() const override;
   void DisableTabStripEditingForTesting() override;
   bool IsToolbarVisible() const override;
   bool IsToolbarShowing() const override;

@@ -19,13 +19,15 @@
 #include "base/android/callback_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/jni_weak_ref.h"
+#include "base/check_op.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/lazy_instance.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/no_destructor.h"
@@ -38,6 +40,7 @@
 #include "components/embedder_support/android/util/input_stream.h"
 #include "components/embedder_support/android/util/web_resource_response.h"
 #include "components/safe_browsing/core/common/features.h"
+#include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/render_frame_host.h"
@@ -51,18 +54,20 @@
 #include "net/http/http_util.h"
 #include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/resource_request.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "android_webview/browser_jni_headers/AwContentsIoThreadClient_jni.h"
 #include "android_webview/browser_jni_headers/ShouldInterceptRequestMediator_jni.h"
 
 using base::LazyInstance;
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 using content::BrowserThread;
 using content::RenderFrameHost;
 using content::WebContents;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaGlobalWeakRef;
+using jni_zero::ScopedJavaLocalRef;
 using std::map;
 using std::pair;
 using std::string;
@@ -72,10 +77,10 @@ namespace android_webview {
 namespace {
 
 using RenderFrameHostToWeakGlobalRefType =
-    map<content::GlobalRenderFrameHostToken, JavaObjectWeakGlobalRef>;
+    map<content::GlobalRenderFrameHostToken, ScopedJavaGlobalWeakRef>;
 
 using HostsAndWeakGlobalRefPair =
-    pair<base::flat_set<raw_ptr<RenderFrameHost>>, JavaObjectWeakGlobalRef>;
+    pair<base::flat_set<raw_ptr<RenderFrameHost>>, ScopedJavaGlobalWeakRef>;
 
 // When browser side navigation is enabled, RenderFrameIDs do not have
 // valid render process host and render frame ids for frame navigations.
@@ -91,16 +96,16 @@ class RfhToIoThreadClientMap {
  public:
   static RfhToIoThreadClientMap* GetInstance();
   void Set(const content::GlobalRenderFrameHostToken& rfh_token,
-           const JavaObjectWeakGlobalRef& client);
-  std::optional<JavaObjectWeakGlobalRef> Get(
+           const ScopedJavaGlobalWeakRef& client);
+  std::optional<ScopedJavaGlobalWeakRef> Get(
       const content::GlobalRenderFrameHostToken& rfh_token);
 
-  std::optional<JavaObjectWeakGlobalRef> Get(
+  std::optional<ScopedJavaGlobalWeakRef> Get(
       content::FrameTreeNodeId frame_tree_node_id);
 
   // Prefer to call these when RenderFrameHost* is available, because they
   // update both maps at the same time.
-  void Set(RenderFrameHost* rfh, const JavaObjectWeakGlobalRef& client);
+  void Set(RenderFrameHost* rfh, const ScopedJavaGlobalWeakRef& client);
   void Erase(RenderFrameHost* rfh);
 
   void RenderFrameHostChanged(RenderFrameHost* old_rfh,
@@ -109,7 +114,7 @@ class RfhToIoThreadClientMap {
  private:
   base::Lock map_lock_;
   // We maintain two maps simultaneously so that we can always get the correct
-  // JavaObjectWeakGlobalRef, even when only GlobalRenderFrameHostToken or
+  // ScopedJavaGlobalWeakRef, even when only GlobalRenderFrameHostToken or
   // FrameTreeNodeId is available.
   RenderFrameHostToWeakGlobalRefType rfh_to_weak_global_ref_;
   FrameTreeNodeToWeakGlobalRefType frame_tree_node_to_weak_global_ref_;
@@ -126,12 +131,12 @@ RfhToIoThreadClientMap* RfhToIoThreadClientMap::GetInstance() {
 
 void RfhToIoThreadClientMap::Set(
     const content::GlobalRenderFrameHostToken& rfh_token,
-    const JavaObjectWeakGlobalRef& client) {
+    const ScopedJavaGlobalWeakRef& client) {
   base::AutoLock lock(map_lock_);
   rfh_to_weak_global_ref_[rfh_token] = client;
 }
 
-std::optional<JavaObjectWeakGlobalRef> RfhToIoThreadClientMap::Get(
+std::optional<ScopedJavaGlobalWeakRef> RfhToIoThreadClientMap::Get(
     const content::GlobalRenderFrameHostToken& rfh_token) {
   base::AutoLock lock(map_lock_);
   RenderFrameHostToWeakGlobalRefType::iterator iterator =
@@ -143,7 +148,7 @@ std::optional<JavaObjectWeakGlobalRef> RfhToIoThreadClientMap::Get(
   }
 }
 
-std::optional<JavaObjectWeakGlobalRef> RfhToIoThreadClientMap::Get(
+std::optional<ScopedJavaGlobalWeakRef> RfhToIoThreadClientMap::Get(
     content::FrameTreeNodeId frame_tree_node_id) {
   base::AutoLock lock(map_lock_);
   FrameTreeNodeToWeakGlobalRefType::iterator iterator =
@@ -156,14 +161,14 @@ std::optional<JavaObjectWeakGlobalRef> RfhToIoThreadClientMap::Get(
 }
 
 void RfhToIoThreadClientMap::Set(RenderFrameHost* rfh,
-                                 const JavaObjectWeakGlobalRef& client) {
+                                 const ScopedJavaGlobalWeakRef& client) {
   content::FrameTreeNodeId frame_tree_node_id = rfh->GetFrameTreeNodeId();
   auto rfh_token = rfh->GetGlobalFrameToken();
   base::AutoLock lock(map_lock_);
 
-  // If this FrameTreeNodeId already has an associated JavaObjectWeakGlobalRef,
+  // If this FrameTreeNodeId already has an associated ScopedJavaGlobalWeakRef,
   // add this RenderFrameHost to the hosts set (it's harmless to overwrite the
-  // JavaObjectWeakGlobalRef). Otherwise, operator[] creates a new map entry and
+  // ScopedJavaGlobalWeakRef). Otherwise, operator[] creates a new map entry and
   // we add this RenderFrameHost to the hosts set and insert |client| in the
   // pair.
   HostsAndWeakGlobalRefPair& current_entry =
@@ -180,14 +185,14 @@ void RfhToIoThreadClientMap::Erase(RenderFrameHost* rfh) {
   content::FrameTreeNodeId frame_tree_node_id = rfh->GetFrameTreeNodeId();
   auto rfh_token = rfh->GetGlobalFrameToken();
   base::AutoLock lock(map_lock_);
-  HostsAndWeakGlobalRefPair& current_entry =
-      frame_tree_node_to_weak_global_ref_[frame_tree_node_id];
-  size_t num_erased = current_entry.first.erase(rfh);
-  DCHECK_EQ(num_erased, 1u);
-  // Only remove this entry from the FrameTreeNodeId map if there are no more
-  // live RenderFrameHosts.
-  if (current_entry.first.empty()) {
-    frame_tree_node_to_weak_global_ref_.erase(frame_tree_node_id);
+  if (auto it = frame_tree_node_to_weak_global_ref_.find(frame_tree_node_id);
+      it != frame_tree_node_to_weak_global_ref_.end()) {
+    it->second.first.erase(rfh);
+    // Only remove this entry from the `FrameTreeNodeId` map if there are no
+    // more live `RenderFrameHost`s.
+    if (it->second.first.empty()) {
+      frame_tree_node_to_weak_global_ref_.erase(it);
+    }
   }
 
   // Always safe to remove the entry from the HostIdPair map, since entries are
@@ -254,7 +259,7 @@ void RfhToIoThreadClientMap::RenderFrameHostChanged(RenderFrameHost* old_rfh,
 
   // Note that `post_swap_entry.second == pre_swap_entry.second` must hold
   // because `old_rfh` and `new_rfh` belongs to the same WebContents. It's nice
-  // to `CHECK_EQ`, but we can't because `JavaObjectWeakGlobalRef` doesn't
+  // to `CHECK_EQ`, but we can't because `ScopedJavaGlobalWeakRef` doesn't
   // provide comparison.
   //
   // Note that we don't modify `rfh_to_weak_global_ref_` in this function, as we
@@ -282,13 +287,13 @@ class WebContentsToIoThreadClientMap {
     return instance.get();
   }
 
-  void Set(WebContentsKey key, const JavaObjectWeakGlobalRef& client) {
+  void Set(WebContentsKey key, const ScopedJavaGlobalWeakRef& client) {
     DCHECK_CURRENTLY_ON(BrowserThread::UI);
     base::AutoLock lock(map_lock_);
     web_contents_to_weak_global_ref_[key] = client;
   }
 
-  std::optional<JavaObjectWeakGlobalRef> Get(WebContentsKey key) {
+  std::optional<ScopedJavaGlobalWeakRef> Get(WebContentsKey key) {
     DCHECK_CURRENTLY_ON(BrowserThread::IO);
     base::AutoLock lock(map_lock_);
     auto iterator = web_contents_to_weak_global_ref_.find(key);
@@ -307,8 +312,37 @@ class WebContentsToIoThreadClientMap {
 
  private:
   base::Lock map_lock_;
-  map<WebContentsKey, JavaObjectWeakGlobalRef> web_contents_to_weak_global_ref_;
+  map<WebContentsKey, ScopedJavaGlobalWeakRef> web_contents_to_weak_global_ref_;
 };
+
+class PendingPopupUserData
+    : public content::WebContentsUserData<PendingPopupUserData> {
+ public:
+  ~PendingPopupUserData() override {
+    content::GetIOThreadTaskRunner({})->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &AwContentsIoThreadClient::PendingPopupState::ResolveOnIoThread,
+            state_));
+  }
+
+  const scoped_refptr<AwContentsIoThreadClient::PendingPopupState>& state()
+      const {
+    return state_;
+  }
+
+ private:
+  explicit PendingPopupUserData(WebContents* contents)
+      : content::WebContentsUserData<PendingPopupUserData>(*contents),
+        state_(base::MakeRefCounted<
+               AwContentsIoThreadClient::PendingPopupState>()) {}
+  friend class WebContentsUserData<PendingPopupUserData>;
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+  scoped_refptr<AwContentsIoThreadClient::PendingPopupState> state_;
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(PendingPopupUserData);
 
 // ClientMapEntryUpdater ------------------------------------------------------
 
@@ -316,7 +350,7 @@ class ClientMapEntryUpdater : public content::WebContentsObserver {
  public:
   ClientMapEntryUpdater(JNIEnv* env,
                         WebContents* web_contents,
-                        const jni_zero::JavaRef<jobject>& jdelegate);
+                        jni_zero::JavaRef<jobject> jdelegate);
 
   void RenderFrameCreated(RenderFrameHost* render_frame_host) override;
   void RenderFrameDeleted(RenderFrameHost* render_frame_host) override;
@@ -325,20 +359,26 @@ class ClientMapEntryUpdater : public content::WebContentsObserver {
   void WebContentsDestroyed() override;
 
  private:
-  JavaObjectWeakGlobalRef jdelegate_;
+  ScopedJavaGlobalWeakRef jdelegate_;
 };
 
 ClientMapEntryUpdater::ClientMapEntryUpdater(
     JNIEnv* env,
     WebContents* web_contents,
-    const jni_zero::JavaRef<jobject>& jdelegate)
+    jni_zero::JavaRef<jobject> jdelegate)
     : content::WebContentsObserver(web_contents), jdelegate_(env, jdelegate) {
   DCHECK(web_contents);
   DCHECK(jdelegate);
 
-  if (web_contents->GetPrimaryMainFrame()) {
-    RenderFrameCreated(web_contents->GetPrimaryMainFrame());
-  }
+  // Register the primary main frame (even if not yet live) and any live
+  // subframes created before `Associate()` (e.g. inside a pending popup).
+  web_contents->ForEachRenderFrameHost(
+      [this, web_contents](RenderFrameHost* rfh) {
+        if (rfh == web_contents->GetPrimaryMainFrame() ||
+            rfh->IsRenderFrameLive()) {
+          RfhToIoThreadClientMap::GetInstance()->Set(rfh, jdelegate_);
+        }
+      });
 
   WebContentsToIoThreadClientMap::GetInstance()->Set(
       GetWebContentsKey(*web_contents), jdelegate_);
@@ -354,6 +394,15 @@ void ClientMapEntryUpdater::RenderFrameDeleted(RenderFrameHost* rfh) {
 
 void ClientMapEntryUpdater::RenderFrameHostChanged(RenderFrameHost* old_rfh,
                                                    RenderFrameHost* new_rfh) {
+  // A speculative `RenderFrameHost` created before `Associate()` is not visited
+  // by `ForEachRenderFrameHost()`, so register it when it commits. Prerendered
+  // hosts are already mapped under their prerender `FrameTreeNodeId` and still
+  // flow through the swap logic below.
+  if (old_rfh && new_rfh->IsRenderFrameLive() &&
+      !RfhToIoThreadClientMap::GetInstance()->Get(
+          new_rfh->GetGlobalFrameToken())) {
+    RfhToIoThreadClientMap::GetInstance()->Set(new_rfh, jdelegate_);
+  }
   RfhToIoThreadClientMap::GetInstance()->RenderFrameHostChanged(old_rfh,
                                                                 new_rfh);
 }
@@ -390,15 +439,53 @@ WebContentsKey GetWebContentsKey(content::WebContents& web_contents) {
       ->GetToken();
 }
 
+// AwContentsIoThreadClient::PendingPopupState ---------------------------------
+
+AwContentsIoThreadClient::PendingPopupState::PendingPopupState() = default;
+
+AwContentsIoThreadClient::PendingPopupState::~PendingPopupState() {
+  CHECK_EQ(deferred_request_count_, 0u);
+}
+
+base::CallbackListSubscription
+AwContentsIoThreadClient::PendingPopupState::AddCallback(
+    base::OnceClosure callback) {
+  DCHECK_CURRENTLY_ON(BrowserThread::IO);
+  return callbacks_.Add(std::move(callback));
+}
+
+void AwContentsIoThreadClient::PendingPopupState::ResolveOnIoThread() {
+  DCHECK_CURRENTLY_ON(BrowserThread::IO);
+  scoped_refptr<PendingPopupState> self(this);
+  callbacks_.Notify();
+}
+
+bool AwContentsIoThreadClient::PendingPopupState::CanDeferRequest() const {
+  DCHECK_CURRENTLY_ON(BrowserThread::IO);
+  return deferred_request_count_ < kMaxDeferredRequests;
+}
+
+void AwContentsIoThreadClient::PendingPopupState::ReserveDeferredRequest() {
+  DCHECK_CURRENTLY_ON(BrowserThread::IO);
+  CHECK_LT(deferred_request_count_, kMaxDeferredRequests);
+  ++deferred_request_count_;
+}
+
+void AwContentsIoThreadClient::PendingPopupState::ReleaseDeferredRequest() {
+  DCHECK_CURRENTLY_ON(BrowserThread::IO);
+  CHECK_GT(deferred_request_count_, 0u);
+  --deferred_request_count_;
+}
+
 // AwContentsIoThreadClient -----------------------------------------------
 
 // static
-// Wrap an optional |JavaObjectWeakGlobalRef| to a Java
+// Wrap an optional |ScopedJavaGlobalWeakRef| to a Java
 // |AwContentsIoThreadClient| in a native |AwContentsIoThreadClient| by getting
 // a scoped local reference. This will return |nullptr| if either the optional
 // is empty or the weak reference has already expired.
 std::unique_ptr<AwContentsIoThreadClient> WrapOptionalWeakRef(
-    std::optional<JavaObjectWeakGlobalRef> opt_delegate_weak_ref) {
+    std::optional<ScopedJavaGlobalWeakRef> opt_delegate_weak_ref) {
   if (opt_delegate_weak_ref) {
     JNIEnv* env = AttachCurrentThread();
     ScopedJavaLocalRef<jobject> java_delegate = opt_delegate_weak_ref->get(env);
@@ -439,7 +526,7 @@ void AwContentsIoThreadClient::SubFrameCreated(
     return;
   }
   RfhToIoThreadClientMap* map = RfhToIoThreadClientMap::GetInstance();
-  std::optional<JavaObjectWeakGlobalRef> opt_delegate_weak_ref = map->Get(
+  std::optional<ScopedJavaGlobalWeakRef> opt_delegate_weak_ref = map->Get(
       content::GlobalRenderFrameHostToken(child_id, parent_frame_token));
   if (opt_delegate_weak_ref) {
     map->Set(content::GlobalRenderFrameHostToken(child_id, child_frame_token),
@@ -454,13 +541,38 @@ void AwContentsIoThreadClient::SubFrameCreated(
 
 // static
 void AwContentsIoThreadClient::Associate(WebContents* web_contents,
-                                         const JavaRef<jobject>& jclient) {
+                                         JavaRef<jobject> jclient) {
   JNIEnv* env = AttachCurrentThread();
   // The ClientMapEntryUpdater lifespan is tied to the WebContents.
   new ClientMapEntryUpdater(env, web_contents, jclient);
+  // Remove after `ClientMapEntryUpdater` calls
+  // `WebContentsToIoThreadClientMap::Set()` so the posted `ResolveOnIoThread()`
+  // observes the associated client on the IO thread.
+  web_contents->RemoveUserData(PendingPopupUserData::UserDataKey());
 }
 
-AwContentsIoThreadClient::AwContentsIoThreadClient(const JavaRef<jobject>& obj)
+// static
+void AwContentsIoThreadClient::MarkPendingPopup(WebContents& web_contents) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  PendingPopupUserData::CreateForWebContents(&web_contents);
+}
+
+// static
+scoped_refptr<AwContentsIoThreadClient::PendingPopupState>
+AwContentsIoThreadClient::GetPendingPopupState(WebContents* web_contents) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  if (!web_contents) {
+    return nullptr;
+  }
+  PendingPopupUserData* data =
+      PendingPopupUserData::FromWebContents(web_contents);
+  if (!data) {
+    return nullptr;
+  }
+  return data->state();
+}
+
+AwContentsIoThreadClient::AwContentsIoThreadClient(JavaRef<jobject> obj)
     : java_object_(obj) {
   DCHECK(java_object_);
 }
@@ -518,7 +630,7 @@ void StartShouldInterceptRequest(
     AwWebResourceRequest request,
     const base::TimeTicks request_started,
     AwContentsIoThreadClient::ShouldInterceptRequestResponseCallback callback,
-    JavaObjectWeakGlobalRef ref) {
+    ScopedJavaGlobalWeakRef ref) {
   // Historically this method was called `RunShouldInterceptRequest` and so we
   // keep this here to preserve trace comparisons across different milestones
   // and versions.
@@ -532,7 +644,7 @@ void StartShouldInterceptRequest(
                                                 base::BlockingType::MAY_BLOCK);
 
   JNIEnv* env = AttachCurrentThread();
-  base::android::ScopedJavaLocalRef<jobject> obj = ref.get(env);
+  jni_zero::ScopedJavaLocalRef<jobject> obj = ref.get(env);
   if (!obj) {
     content::GetIOThreadTaskRunner({})->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), NoInterceptRequest()));
@@ -543,9 +655,9 @@ void StartShouldInterceptRequest(
       "shouldInterceptRequest");
   Java_ShouldInterceptRequestMediator_shouldInterceptRequestFromNative(
       env, obj, request,
-      base::android::ToJniCallback(
-          env, base::BindOnce(&OnShouldInterceptCallback, request_started,
-                              std::move(callback))));
+      base::android::ToJniCallback<JAwWebResourceInterceptResponse>(
+          base::BindOnce(&OnShouldInterceptCallback, request_started,
+                         std::move(callback))));
 }
 
 using HeaderInterceptorUpdates =
@@ -663,7 +775,7 @@ void AwContentsIoThreadClient::ShouldInterceptRequestAsync(
         FROM_HERE, {base::MayBlock()},
         base::BindOnce(&StartShouldInterceptRequest, std::move(request),
                        request_started, std::move(callback),
-                       JavaObjectWeakGlobalRef(env, mediator)));
+                       ScopedJavaGlobalWeakRef(env, mediator)));
   } else {
     Java_AwContentsIoThreadClient_onLoadResource(env, java_object_,
                                                  request.url);

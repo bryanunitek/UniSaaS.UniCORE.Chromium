@@ -485,7 +485,7 @@ _CONFIG = [
         # reimplementing it, matching the browser-side PreloadingDecider.
         'paths': [
             'third_party/blink/renderer/core/speculation_rules/'
-            'document_speculation_rules.cc',
+            'speculation_candidate_enactor.cc',
         ],
         'allowed': ['net::HttpNoVarySearchData'],
     },
@@ -886,6 +886,7 @@ _CONFIG = [
             'layered_api::.+',
             'layout_invalidation_reason::.+',
             'layout_text_control::.+',
+            'layout_theme_font_provider::.+',
             'media_constraints_impl::.+',
             'media_element_parser_helpers::.+',
             'network_utils::.+',
@@ -1171,7 +1172,7 @@ _CONFIG = [
             'third_party/blink/renderer/core/html/canvas',
             'third_party/blink/renderer/core/offscreencanvas',
             'third_party/blink/renderer/core/timing/animation_frame_timing_info.h',
-            'third_party/blink/renderer/core/timing/window_performance',
+            'third_party/blink/renderer/core/timing/event_timing/event_timing',
         ],
         'allowed': [
             'viz::BeginFrameArgs',
@@ -2919,14 +2920,6 @@ _CONFIG = [
     },
     {
         'paths': [
-            'third_party/blink/renderer/modules/browsing_topics/browsing_topics_document_supplement.cc',
-        ],
-        'allowed': [
-            'browsing_topics::ApiAccessResult',
-        ],
-    },
-    {
-        'paths': [
             'third_party/blink/renderer/core/ad_tracker/ad_tracker.cc',
             'third_party/blink/renderer/core/ad_tracker/ad_tracker.h',
         ],
@@ -3132,7 +3125,6 @@ _CONFIG = [
         ],
         'allowed': [
             'net::HttpCache',
-            'network::features::kBrowsingTopics',
         ],
     },
     {

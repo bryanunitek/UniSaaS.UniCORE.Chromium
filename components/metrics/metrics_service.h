@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial.h"
 #include "base/metrics/histogram.h"
@@ -44,6 +45,10 @@ FORWARD_DECLARE_TEST(ChromeMetricsServiceClientTest,
                      TestRegisterMetricsServiceProviders);
 FORWARD_DECLARE_TEST(IOSChromeMetricsServiceClientTest,
                      TestRegisterMetricsServiceProviders);
+
+namespace base {
+class SequencedTaskRunner;
+}  // namespace base
 
 namespace first_run {
 class FirstRunCoordinatorMetricsHelper;
@@ -101,6 +106,11 @@ class MetricsService {
   // Shuts down the metrics system. Should be called at shutdown, or if metrics
   // are turned off.
   void Stop();
+
+  // Shuts down the metrics system and discards any in-progress log without
+  // closing, persisting, or recording a new environment. Should be called when
+  // the user opts out of metrics reporting.
+  void StopAndDiscardLogs();
 
   // Enable/disable transmission of accumulated logs and crash reports (dumps).
   // Calling Start() automatically enables reporting, but sending is
@@ -237,9 +247,6 @@ class MetricsService {
   // clone is detected, reset the client id and low entropy source. This
   // should not be called more than once.
   void CheckForClonedInstall();
-
-  // Checks if the cloned install detector says that client ids should be reset.
-  bool ShouldResetClientIdsOnClonedInstall();
 
   // Clears the stability metrics that are saved in local state.
   void ClearSavedStabilityMetrics();
@@ -542,10 +549,12 @@ class MetricsService {
   void OnUserAction(const std::string& action, base::TimeTicks action_time);
 
   // Turns recording on or off.
-  // DisableRecording() also forces a persistent save of logging state (if
-  // anything has been recorded, or transmitted).
+  // When |discard_logs| is false, DisableRecording() forces a persistent save
+  // of logging state (if anything has been recorded, or transmitted). When
+  // |discard_logs| is true (e.g. on user opt-out), any open log is discarded
+  // without closing or persisting.
   void EnableRecording();
-  void DisableRecording();
+  void DisableRecording(bool discard_logs = false);
 
   // If in_idle is true, sets idle_since_last_transmission to true.
   // If in_idle is false and idle_since_last_transmission_ is true, sets
@@ -563,12 +572,22 @@ class MetricsService {
 
   // Closes out the current log after adding any last information. |async|
   // determines whether finalizing the log will be done in a background thread.
-  // |log_stored_callback| will be run (on the main thread) after the finalized
-  // log is stored.
+  // |log_stored_callback| will be run (on the main thread) after finalization
+  // completes, with a boolean indicating whether the finalized log was stored
+  // (false if discarded due to opt-out or purge while in flight).
   void CloseCurrentLog(
       bool async,
       MetricsLogsEventManager::CreateReason reason,
-      base::OnceClosure log_stored_callback = base::DoNothing());
+      base::OnceCallback<void(bool)> log_stored_callback = base::DoNothing());
+
+  // Stores an asynchronously finalized log in |log_store()| if recording is
+  // still active and |generation| matches |recording_generation_|; otherwise
+  // discards it and invokes |done_callback| with false.
+  void StoreAsyncFinalizedLog(uint64_t generation,
+                              MetricsLog::LogType log_type,
+                              MetricsLogsEventManager::CreateReason reason,
+                              base::OnceCallback<void(bool)> done_callback,
+                              FinalizedLog finalized_log);
 
   // Stores the |finalized_log| in |log_store()|.
   void StoreFinalizedLog(MetricsLog::LogType log_type,
@@ -596,8 +615,10 @@ class MetricsService {
   void OnFinalLogInfoCollectionDone();
 
   // Called via a callback after a periodic ongoing log (created through the
-  // MetricsRotationScheduler) was stored in |log_store()|.
-  void OnAsyncPeriodicOngoingLogStored();
+  // MetricsRotationScheduler) finished async finalization. |log_stored| is
+  // false if the log was discarded because recording was stopped or purged
+  // while finalization was in flight.
+  void OnAsyncPeriodicOngoingLogStored(bool log_stored);
 
   // Prepares the initial stability log, which is only logged when the previous
   // run of Chrome crashed.  This log contains any stability metrics left over
@@ -611,8 +632,10 @@ class MetricsService {
   std::unique_ptr<MetricsLog> CreateLog(MetricsLog::LogType log_type);
 
   // Handle completion of PrepareProviderMetricsLog which is run as a
-  // background task.
+  // background task. |generation| is compared against |recording_generation_|
+  // so logs from before a stop or purge are discarded.
   void PrepareProviderMetricsLogDone(
+      uint64_t generation,
       std::unique_ptr<IndependentMetricsLoader> loader,
       bool success);
 
@@ -701,6 +724,14 @@ class MetricsService {
   // Indicates if loading of independent metrics is currently active.
   bool independent_loader_active_ = false;
 
+  // Indicates whether PrepareProviderMetricsTask() is currently scheduled.
+  bool provider_metrics_task_scheduled_ = false;
+
+  // Monotonically incremented on DisableRecording() and Purge() so in-flight
+  // async periodic and independent logs from before a stop or purge are
+  // discarded even if recording is re-enabled before they finish.
+  uint64_t recording_generation_ = 0;
+
   // Indicates whether or not there is currently a periodic ongoing log being
   // finalized (or is scheduled to be finalized).
   bool pending_ongoing_log_ = false;
@@ -720,6 +751,11 @@ class MetricsService {
   // Subscription for a callback that runs if this install is detected as
   // cloned.
   base::CallbackListSubscription cloned_install_subscription_;
+
+  // Lazily created sequenced task runner for flushing the persistent system
+  // profile to disk, ensuring flushes execute in submission order.
+  scoped_refptr<base::SequencedTaskRunner>
+      persistent_system_profile_flush_task_runner_;
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
   // Indicates whether OnAppEnterForeground() (true) or OnAppEnterBackground

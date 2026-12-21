@@ -84,6 +84,7 @@
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/enterprise/browser/reporting/prefs.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "components/enterprise/net/core/enterprise_proxy_error_data.h"
 #include "components/enterprise/net/core/enterprise_proxy_error_service.h"
 #include "components/enterprise/net/core/enterprise_proxy_service.h"
@@ -115,6 +116,7 @@
 #include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/commit_deferring_condition.h"
+#include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/generated_code_cache_settings.h"
 #include "content/public/browser/global_routing_id.h"
@@ -231,15 +233,27 @@
 #include "components/captive_portal/content/captive_portal_tab_helper.h"
 #endif
 
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+#include "chrome/browser/enterprise/data_protection/paste_allowed_request.h"
+#include "content/public/browser/clipboard_types.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/clipboard_metadata.h"
+#include "ui/base/clipboard/test/test_clipboard.h"
+#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+
 #if BUILDFLAG(IS_ANDROID)
 #include "base/location.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/actor/actor_keyed_service.h"
+#include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/android/chrome_window_color_provider_delegate.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/android/tab_web_contents_delegate_android.h"
 #include "chrome/browser/android/web_contents_theme_client.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
+#include "components/actor/core/actor_surface.h"
 #include "ui/android/window_android.h"
 #include "ui/color/color_provider_key.h"
 
@@ -503,6 +517,31 @@ TEST_F(ChromeContentBrowserClientTest, ShouldAssignSiteForURL) {
   EXPECT_TRUE(content::SiteInstance::ShouldAssignSiteForURL(
       GURL("https://www.google.com")));
 }
+
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_ANDROID)
+// The OutOfProcessSystemDnsResolutionEnabled policy->pref mapping is covered
+// by components/policy/test/data/pref_mapping/
+// OutOfProcessSystemDnsResolutionEnabled.json. This checks the getter uses
+// the pref.
+TEST_F(ChromeContentBrowserClientTest,
+       ShouldRunOutOfProcessSystemDnsResolution) {
+  ChromeContentBrowserClient client;
+  PrefService* local_state =
+      TestingBrowserProcess::GetGlobal()->GetTestingLocalState();
+
+  // Default (pref unset) follows the content client's default.
+  content::ContentBrowserClient base_client;
+  EXPECT_EQ(base_client.ShouldRunOutOfProcessSystemDnsResolution(),
+            client.ShouldRunOutOfProcessSystemDnsResolution());
+
+  local_state->SetBoolean(prefs::kOutOfProcessSystemDnsResolutionEnabled, true);
+  EXPECT_TRUE(client.ShouldRunOutOfProcessSystemDnsResolution());
+
+  local_state->SetBoolean(prefs::kOutOfProcessSystemDnsResolutionEnabled,
+                          false);
+  EXPECT_FALSE(client.ShouldRunOutOfProcessSystemDnsResolution());
+}
+#endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_ANDROID)
 
 using ChromeContentBrowserClientTestWithWebContents =
     ChromeRenderViewHostTestHarness;
@@ -869,6 +908,25 @@ TEST_F(ChromeContentBrowserClientKioskTest,
   ChromeContentBrowserClient client;
   ASSERT_FALSE(
       client.ShouldAllowBackForwardCacheForCacheControlNoStorePage(profile()));
+}
+
+TEST_F(ChromeContentBrowserClientTest, CanUseFileSystemCustomData) {
+  ChromeContentBrowserClient client;
+  const url::Origin file_manager_origin =
+      url::Origin::Create(GURL("chrome://file-manager/"));
+  EXPECT_TRUE(client.CanUseFileSystemCustomData(file_manager_origin));
+  EXPECT_TRUE(client.CanUseFileSystemCustomData(
+      url::Origin::Create(GURL("chrome://file-manager/main.html"))));
+
+  EXPECT_FALSE(client.CanUseFileSystemCustomData(
+      url::Origin::Create(GURL("chrome-untrusted://file-manager/"))));
+  EXPECT_FALSE(client.CanUseFileSystemCustomData(
+      url::Origin::Create(GURL("chrome://settings/"))));
+  EXPECT_FALSE(client.CanUseFileSystemCustomData(
+      url::Origin::Create(GURL("https://example.com/"))));
+  EXPECT_FALSE(client.CanUseFileSystemCustomData(
+      file_manager_origin.DeriveNewOpaqueOrigin()));
+  EXPECT_FALSE(client.CanUseFileSystemCustomData(url::Origin()));
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
@@ -3468,6 +3526,42 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param ? "DarkMode" : "LightMode";
     });
 
+namespace {
+
+class ChromeContentBrowserClientSystemUiPopupsAndroidTest
+    : public ChromeRenderViewHostTestHarness {
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_{features::kGlicActor};
+};
+
+TEST_F(ChromeContentBrowserClientSystemUiPopupsAndroidTest,
+       BlocksPopupsForActiveHeadlessActorSurface) {
+  auto* actor_service = actor::ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+  actor::ScopedHeadlessActorSurface headless =
+      actor_service->CreateHeadlessActorSurface();
+  content::WebContents* contents =
+      headless.actor_surface_handle().Get()->GetWebContents();
+  ASSERT_TRUE(contents);
+
+  TestChromeContentBrowserClient client;
+  EXPECT_TRUE(client.ShouldAllowSystemUiPopups(contents));
+
+  actor::TaskId task_id = actor_service->CreateTask(
+      actor::TestTaskSourceInfo(), actor::NoEnterprisePolicyChecker());
+  actor::ActorTask* task = actor_service->GetTask(task_id);
+  ASSERT_TRUE(task);
+  task->AddActorSurface(headless.actor_surface_handle(),
+                        /*stop_task_on_detach=*/true, base::DoNothing());
+  EXPECT_FALSE(client.ShouldAllowSystemUiPopups(contents));
+
+  actor_service->StopTask(task_id,
+                          actor::ActorTask::StoppedReason::kTaskComplete);
+  EXPECT_TRUE(client.ShouldAllowSystemUiPopups(contents));
+}
+
+}  // namespace
+
 #endif  // BUILDFLAG(IS_ANDROID)
 
 class ChromeContentBrowserClientAIPrefsTest
@@ -3721,7 +3815,7 @@ class ChromeContentBrowserClientMimeHandlerFilePickerTest
 
  protected:
   static constexpr char kMimeHandlerViewerUrl[] =
-      "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/viewer.html";
+      "chrome-extension://extension_id1/viewer.html";
 
   content::RenderFrameHost* CreateChild(content::RenderFrameHost* parent,
                                         const std::string& name) {
@@ -3799,9 +3893,8 @@ TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
   ASSERT_TRUE(extension_host);
   content::RenderFrameHost* descendant =
       CreateChild(extension_host, "extension-descendant");
-  SetCommittedOrigin(
-      descendant,
-      GURL("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/inner.html"));
+  SetCommittedOrigin(descendant,
+                     GURL("chrome-extension://extension_id1/inner.html"));
 
   ChromeContentBrowserClient client;
   EXPECT_TRUE(client.IsCrossOriginSubframeAllowedToShowFilePicker(
@@ -3839,6 +3932,59 @@ TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
           "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/viewer.html"))));
 }
 
+// Tests that a non-extension origin on a registered MIME handler extension host
+// (e.g., an initial about:blank document inheriting the embedder's web origin)
+// is denied a file picker.
+TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
+       NonExtensionOriginOnExtensionHostDenied) {
+  const GURL embedder_url("https://example.test/document.pdf");
+  content::RenderFrameHost* extension_host =
+      CreateMimeHandlerExtensionHost(main_rfh(), embedder_url);
+  ASSERT_TRUE(extension_host);
+
+  ChromeContentBrowserClient client;
+  EXPECT_FALSE(client.IsCrossOriginSubframeAllowedToShowFilePicker(
+      extension_host, url::Origin::Create(embedder_url)));
+}
+
+// Tests that GetEffectiveTopFrameForPartitioning() matches the extension host
+// itself by FrameTreeNodeId before commit, while descendants require a
+// committed handler origin.
+TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
+       EffectiveTopFrameForPartitioning) {
+  const GURL embedder_url("https://example.test/document.pdf");
+  content::RenderFrameHost* extension_host =
+      CreateMimeHandlerExtensionHost(main_rfh(), embedder_url);
+  ASSERT_TRUE(extension_host);
+
+  ChromeContentBrowserClient client;
+  EXPECT_EQ(extension_host,
+            client.GetEffectiveTopFrameForPartitioning(extension_host));
+
+  content::RenderFrameHost* descendant =
+      CreateChild(extension_host, "uncommitted-descendant");
+  EXPECT_EQ(nullptr, client.GetEffectiveTopFrameForPartitioning(descendant));
+
+  SetCommittedOrigin(extension_host, GURL(kMimeHandlerViewerUrl));
+  EXPECT_EQ(extension_host,
+            client.GetEffectiveTopFrameForPartitioning(descendant));
+}
+
+// Tests that an unregistered extension origin committed on a MIME handler
+// extension host is denied a file picker.
+TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
+       WrongExtensionOriginOnExtensionHostDenied) {
+  const GURL other_extension_url(
+      "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/viewer.html");
+  content::RenderFrameHost* extension_host =
+      CreateMimeHandlerExtensionHost(main_rfh(), other_extension_url);
+  ASSERT_TRUE(extension_host);
+
+  ChromeContentBrowserClient client;
+  EXPECT_FALSE(client.IsCrossOriginSubframeAllowedToShowFilePicker(
+      extension_host, url::Origin::Create(other_extension_url)));
+}
+
 class ChromeContentBrowserClientMimeHandlerContainerPolicyTest
     : public ChromeContentBrowserClientMimeHandlerFilePickerTest {
  protected:
@@ -3854,17 +4000,51 @@ class ChromeContentBrowserClientMimeHandlerContainerPolicyTest
   }
 };
 
+// An ordinary top-level iframe without a MimeHandlerStreamManager does not
+// crash or receive the override.
+TEST_F(ChromeContentBrowserClientMimeHandlerContainerPolicyTest,
+       NoStreamManagerReturnsNullopt) {
+  const GURL handler_url(kMimeHandlerViewerUrl);
+  const url::Origin handler_origin = url::Origin::Create(handler_url);
+  ChromeContentBrowserClient client;
+
+  NavigateAndCommit(GURL("https://example.test/page"));
+  content::RenderFrameHost* ordinary_iframe =
+      CreateChild(main_rfh(), "ordinary");
+  EXPECT_EQ(std::nullopt,
+            GetContainerPolicyOverride(client, ordinary_iframe, handler_url,
+                                       handler_origin));
+}
+
+// An embedded (non-outermost-main-frame) MIME handler does not receive the
+// override.
+TEST_F(ChromeContentBrowserClientMimeHandlerContainerPolicyTest,
+       EmbeddedMimeHandlerReturnsNullopt) {
+  const GURL handler_url(kMimeHandlerViewerUrl);
+  const url::Origin handler_origin = url::Origin::Create(handler_url);
+  ChromeContentBrowserClient client;
+
+  content::RenderFrameHost* embedded_extension_host =
+      CreateMimeHandlerExtensionHost(
+          CreateChild(main_rfh(), "embedded-mime-handler"),
+          GURL("https://example.test/document.pdf"));
+  ASSERT_TRUE(embedded_extension_host);
+  EXPECT_EQ(std::nullopt,
+            GetContainerPolicyOverride(client, embedded_extension_host,
+                                       handler_url, handler_origin));
+}
+
 TEST_F(ChromeContentBrowserClientMimeHandlerContainerPolicyTest,
        RequiresRegisteredExtensionOrigin) {
-  const GURL handler_url =
-      extensions::Extension::GetBaseURLFromExtensionId("extension_id1")
-          .Resolve("viewer.html");
+  const GURL handler_url(kMimeHandlerViewerUrl);
   const url::Origin handler_origin = url::Origin::Create(handler_url);
-  content::RenderFrameHost* extension_host =
-      CreateMimeHandlerExtensionHost(main_rfh(), handler_url);
-  ASSERT_TRUE(extension_host);
-
   ChromeContentBrowserClient client;
+
+  // Create the extension host with an initial non-extension origin to verify
+  // pre-commit override handling before the handler origin commits.
+  content::RenderFrameHost* extension_host = CreateMimeHandlerExtensionHost(
+      main_rfh(), GURL("https://example.test/document.pdf"));
+  ASSERT_TRUE(extension_host);
 
   // Cross-origin `about:blank`, handler-origin `about:blank`, mismatched
   // non-opaque origins, and opaque origins do not receive the override.
@@ -5021,3 +5201,46 @@ TEST_F(ChromeContentBrowserClientTestWithWebContents,
   }
 }
 #endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS)
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+namespace {
+
+class ChromeContentBrowserClientPasteTest
+    : public ChromeRenderViewHostTestHarness {
+ protected:
+  void SetUp() override {
+    ChromeRenderViewHostTestHarness::SetUp();
+    enterprise_data_protection::PasteAllowedRequest::
+        CleanupRequestsForTesting();
+    ui::TestClipboard::CreateForCurrentThread();
+  }
+
+  void TearDown() override {
+    enterprise_data_protection::PasteAllowedRequest::
+        CleanupRequestsForTesting();
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    ChromeRenderViewHostTestHarness::TearDown();
+  }
+};
+
+TEST_F(ChromeContentBrowserClientPasteTest, UsesPasteAllowedRequest) {
+  NavigateAndCommit(GURL("https://example.com"));
+  content::ClipboardPasteData paste_data;
+  paste_data.text = u"hello";
+
+  ChromeContentBrowserClient client;
+  base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+  client.IsClipboardPasteAllowedByPolicy(
+      content::ClipboardEndpoint::ForOutsideChrome(std::nullopt),
+      content::CreateClipboardEndpoint(*main_rfh()), ui::ClipboardMetadata(),
+      std::move(paste_data), future.GetCallback());
+
+  ASSERT_TRUE(future.Get().has_value());
+  EXPECT_EQ(future.Get()->text, u"hello");
+  EXPECT_EQ(enterprise_data_protection::PasteAllowedRequest::
+                requests_count_for_testing(),
+            1u);
+}
+
+}  // namespace
+#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS)

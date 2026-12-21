@@ -248,6 +248,7 @@
 <translation id="1689333818294560261">Nickname</translation>
 <translation id="169048873465870056">Rimuovere scheda ed eliminare gruppo?</translation>
 <translation id="1692115862433274081">Usa un altro account</translation>
+<translation id="1692775886887472370">Rivedi il piano di navigazione automatica</translation>
 <translation id="1698090540708020240">Importa password…</translation>
 <translation id="1700629756560807968"><ph name="NUMBER_OF_SELECTED_BOOKMARKS" /> selezionati</translation>
 <translation id="1702583479431863204">Sito rimosso dal primo piano</translation>
@@ -382,7 +383,6 @@
 <translation id="2096716221239095980">Elimina tutti i dati</translation>
 <translation id="2097502812000646256">Le autorizzazioni di <ph name="SITE_DOMAIN" /> verranno reimpostate su Disattivate quando esci dal sito</translation>
 <translation id="2102396546234652240">Non consentire ai siti di usare il microfono</translation>
-<translation id="2104436223719117661">Ricerche di tendenza</translation>
 <translation id="21133533946938348">Fissa scheda</translation>
 <translation id="2113761902638026426">Consentire a Gemini di accedere a <ph name="SITE_DOMAIN" />?</translation>
 <translation id="2117650889962717098">Mantieni privata la navigazione passando alla modalità Incognito</translation>
@@ -392,13 +392,13 @@
 <translation id="2122754583996902531">Il tuo browser è gestito. <ph name="BEGIN_LINK" />Scopri di più<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">Cerca il testo copiato</translation>
 <translation id="2140913838150159519">Fissa una scheda</translation>
-<translation id="2147127444698817042">Disponibile solo su iPhone</translation>
 <translation id="2148799636999124959">Accedi rapidamente ai siti e alle app con le password salvate.</translation>
 <translation id="2149968176347646218">La connessione non è sicura</translation>
 <translation id="2149973817440762519">Modifica Preferito</translation>
 <translation id="2155663190508912427">Elimina tra 1 mese</translation>
 <translation id="2161446265348023004">Passa alla finestra aperta</translation>
 <translation id="2164946989711475905">Accedi…</translation>
+<translation id="2169879829959363619">Gemini sceglie i siti da utilizzare per completare l'attività e può condividere le tue informazioni personali. Sei responsabile delle azioni di Gemini durante le attività.</translation>
 <translation id="2175927920773552910">Codice QR</translation>
 <translation id="2180338296831857171">Elimina indirizzi</translation>
 <translation id="218350106843433823">Inserisci automaticamente password e passkey</translation>
@@ -466,7 +466,6 @@
 <translation id="2362083820973145409">Accesso eseguito come <ph name="USER_NAME" />. <ph name="USER_EMAIL" />. Consente di aprire le impostazioni.</translation>
 <translation id="2367025302166767427">Si è verificato un problema durante l'inserimento delle informazioni</translation>
 <translation id="2371084566192454134">Schede e gruppi di schede</translation>
-<translation id="2371303771137626249">Nuovo</translation>
 <translation id="2375947780110007467">Google utilizza i contenuti e l'URL delle schede condivise. La scheda corrente viene condivisa nelle nuove chat. Puoi modificare questa impostazione in qualsiasi momento.</translation>
 <translation id="2381405137052800939">Opzioni di base</translation>
 <translation id="2384692388811649784">Nascondi le schede Incognito</translation>
@@ -481,10 +480,12 @@
 <translation id="2424805048070062787">Continua con questa scheda</translation>
 <translation id="2426805022920575512">Scegli un altro account</translation>
 <translation id="2428543302546523788">Mostra i link quando la modalità Lettura è attiva</translation>
+<translation id="2429624843405543691"><ph name="TAB_TITLE" />, Gemini sta lavorando su questa scheda</translation>
 <translation id="243275146591958220">Annulla download</translation>
 <translation id="2434405374328098816">Hai già salvato una password per "<ph name="USERNAME" />" su <ph name="WEBSITE" /></translation>
 <translation id="2434918313224755415">Puoi scorrere verso sinistra per navigare in incognito.</translation>
 <translation id="2435457462613246316">Mostra password</translation>
+<translation id="245307875355990880">Riprendi attività</translation>
 <translation id="2458827363789845126">{count,plural, =1{{count} elemento della cronologia}other{{count} elementi della cronologia}}</translation>
 <translation id="2461070143328828326">Impostazioni password</translation>
 <translation id="2462736546165239215">Qui puoi trovare tutta la tua cronologia di navigazione.</translation>
@@ -738,6 +739,7 @@
 <translation id="3254806613790954367">L'ultima scheda aperta su tutti i tuoi dispositivi</translation>
 <translation id="325717987950204592">Tocca "Privacy e sicurezza"</translation>
 <translation id="3259451381796379533">Questo account non funziona con Gemini. Accedi con un altro Account Google.</translation>
+<translation id="3265340268770723962">Approva il piano</translation>
 <translation id="3265736395246760288">Accedi più velocemente da tutti i tuoi dispositivi sincronizzati.</translation>
 <translation id="3268166994745151153">Ciò significa che perderai i tuoi progressi attuali</translation>
 <translation id="3272527697863656322">Annulla</translation>
@@ -771,7 +773,6 @@
 <translation id="3380352560400387991">Questo sito sta tentando di aprire un'applicazione. Uscirai dalla modalità Incognito.</translation>
 <translation id="3391765987934722383">Non perderti un calo di prezzo</translation>
 <translation id="3404232721752787413">Salva in Google Foto</translation>
-<translation id="3406506285180498376">Condividi pagina…</translation>
 <translation id="340669334496430859">Ultima modifica</translation>
 <translation id="3407832712016477396">Gemini può usare Gestore delle password di Google per accedere al tuo posto</translation>
 <translation id="3409785640040772790">Maps</translation>
@@ -826,6 +827,7 @@
 <translation id="3565012355885596568">Impossibile caricare le immagini</translation>
 <translation id="3565930036634619844">Scheda. <ph name="TAB_INDEX" /> di <ph name="NUMBER_OF_TABS" />.</translation>
 <translation id="3567168891086460374">Salva in altro modo</translation>
+<translation id="3570112771874223231">I contenuti e gli URL delle pagine utilizzate da Gemini durante un'attività verranno condivisi con Google e potrebbero essere esaminati per motivi di sicurezza.</translation>
 <translation id="3572607909481582402">Nel tuo Account Google</translation>
 <translation id="3575234738189584619">Cerca con Lens</translation>
 <translation id="3575426792457739946">Questo elenco contiene tutti i profili caricati.</translation>
@@ -998,6 +1000,7 @@
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />, <ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google Foto</translation>
 <translation id="4152011295694446843">Qui troverai i tuoi preferiti</translation>
+<translation id="4154323711269699738">Attività in pausa</translation>
 <translation id="4154753961803534698">Cerca con la fotocamera</translation>
 <translation id="4158491215857439601">Gestore delle password</translation>
 <translation id="4159430626587776301">Visualizza le recensioni dei prodotti che hai consultato di recente</translation>
@@ -1009,6 +1012,7 @@
 <translation id="417138788035229076">Gestisci gruppo</translation>
 <translation id="4172051516777682613">Mostra sempre</translation>
 <translation id="417273154673973994">{count,plural, =1{1 gruppo di schede chiuso e salvato}other{{count} gruppi di schede chiusi e salvati}}</translation>
+<translation id="4173129130568053653">Gemini può aiutarti a prenotare appuntamenti, creare carrelli degli acquisti o svolgere altre attività che gli assegni.</translation>
 <translation id="4180726336228139707">Solo su questo dispositivo</translation>
 <translation id="4181841719683918333">Lingue</translation>
 <translation id="4182186201916145900">Se chiudi questa scheda, l'attività terminerà. Per non interrompere l'attività mentre visiti altri siti, apri una nuova scheda.</translation>
@@ -1055,7 +1059,6 @@
 <translation id="4302061870579014542">Imposta posizione</translation>
 <translation id="4304713468139749426">Gestore delle password</translation>
 <translation id="4309403553630140242">Tocca due volte per ulteriori informazioni</translation>
-<translation id="4310738531374808763">Personalizza la tua home page</translation>
 <translation id="4320848494125124980">Recenti</translation>
 <translation id="4322394346347055525">Chiudi le altre schede</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -1068,6 +1071,7 @@
 <translation id="4338258232580025606">Impossibile accedere</translation>
 <translation id="4338650699862464074">Invia a Google gli URL delle pagine che visiti.</translation>
 <translation id="4342946437867096381">Hai già salvato una password per questo sito nel tuo Account Google. Google può scegliere automaticamente la password più recente.</translation>
+<translation id="4352287748243729941">Vuoi usare la tua password di <ph name="PROVIDER" />?</translation>
 <translation id="4355702523442402731">Navigazione fluida tra app</translation>
 <translation id="4365121137632832185">Gruppo di schede. Espanso.</translation>
 <translation id="4365685757967464989">Consenti a Gemini di usare la fotocamera per scattare foto</translation>
@@ -1121,9 +1125,7 @@
 <translation id="452750746583162491">Verifica i tuoi dati sincronizzati</translation>
 <translation id="4532845899244822526">Scegli cartella</translation>
 <translation id="454217142158335225">Puoi riaprire gli elementi chiusi dalle sezioni Schede recenti o Gruppi di schede. Le schede fissate non verranno chiuse.</translation>
-<translation id="4547181496285029457">Torna alla scheda recente</translation>
 <translation id="4552042254369397518">Copia in corso…</translation>
-<translation id="4552089082226364758">Flash</translation>
 <translation id="4553044860350038560">Altre passkey</translation>
 <translation id="4564893319561643483">Nascondi "<ph name="TITLE" />"</translation>
 <translation id="456502772933839252">Condivisione di <ph name="PAGE_TITLE" /> in corso…</translation>
@@ -1134,6 +1136,7 @@
 <translation id="4580716718466706433">Vai a "Gestore delle password"</translation>
 <translation id="4585751637295612750">Apri una nuova scheda per aggiungerla alla tua domanda</translation>
 <translation id="4587589328781138893">Siti</translation>
+<translation id="4589197033939192905"><ph name="PASSWORD_DOMAIN" /> e <ph name="DOMAIN" /> sembrano correlati. Assicurati di considerare <ph name="DOMAIN" /> attendibile prima di utilizzare la password.</translation>
 <translation id="4592672037257622855">{count,plural, =1{Pagina aggiunta al tuo elenco di lettura}other{{count} pagine aggiunte al tuo elenco di lettura}}</translation>
 <translation id="459644946100970322">Attivare gli avvisi sui prezzi?</translation>
 <translation id="4597892826846980979">Ricevi notifiche sulle schede</translation>
@@ -1222,7 +1225,6 @@
 <translation id="483689884442613745">Salva…</translation>
 <translation id="4840495572919996524">I preferiti, la cronologia, le password e altre impostazioni non verranno più sincronizzati con il tuo Account Google.</translation>
 <translation id="484280513275854557">Il tuo account è stato disconnesso; i dati di navigazione sono stati eliminati</translation>
-<translation id="484462545196658690">Automatico</translation>
 <translation id="4850669014075537160">Scorrimento</translation>
 <translation id="4850886885716139402">Visualizza</translation>
 <translation id="4854068532375923088">Consenti a "Gemini" di usare la fotocamera</translation>
@@ -1400,6 +1402,7 @@
 <translation id="5355191726083956201">Protezione avanzata è attiva</translation>
 <translation id="5359436665022446585">Apertura dei link migliorata</translation>
 <translation id="536067926684072644">Mostra i preferiti</translation>
+<translation id="5363863932842622610">Include un sito che potrebbe contenere informazioni sensibili</translation>
 <translation id="5364647308446127983">{count,plural, =1{Impossibile importare {count} passkey}other{Impossibile importare {count} passkey}}</translation>
 <translation id="5371112366564891538">Aumenta dimensioni testo</translation>
 <translation id="5376135254804080693">Deseleziona tutto</translation>
@@ -1437,7 +1440,6 @@
 <translation id="5501346139932663133">App Google</translation>
 <translation id="5506763544823940561">Salva immagine in…</translation>
 <translation id="5511959326926949696">Protezione estrema facoltativa per il tuo browser. Dovresti usarla soltanto se ritieni che potresti essere vittima di un attacco informatico molto sofisticato.</translation>
-<translation id="5513681519188741830"><ph name="TIME" /> h fa</translation>
 <translation id="5520668942302483373">Lascia il gruppo</translation>
 <translation id="5524590039848017563">Pulsante compresso della barra degli strumenti principale</translation>
 <translation id="553151287733286479">{COUNT,plural, =1{{COUNT} password inefficace}other{{COUNT} password inefficaci}}</translation>
@@ -1498,6 +1500,7 @@ La funzione Handoff deve anche essere attivata nella sezione Generali di Imposta
 <translation id="5669528293118408608">www</translation>
 <translation id="5676124785522323481">Gestisci le App connesse</translation>
 <translation id="567881659373499783">Versione <ph name="PRODUCT_VERSION" /></translation>
+<translation id="5681317534997853121">Utilizza Gemini con attenzione e <ph name="BEGIN_LINK" />in modo sicuro<ph name="END_LINK" />. Sei responsabile delle azioni di Gemini durante un'attività, inclusi eventuali errori e <ph name="BEGIN_LINK" />risultati imprevisti<ph name="END_LINK" />, come gli acquisti.</translation>
 <translation id="5683499062697987550">Verifica la tua identità per usare e salvare le password nel tuo Account Google.</translation>
 <translation id="5684761169742812828">Questa password è stata compromessa nell'ambito di una violazione dei dati su internet. Se al momento non hai tempo per cambiarla, Google consiglia di conservare questo avviso per ricordarti di farlo in un secondo momento.</translation>
 <translation id="5691020463738411542">Sincronizza le preferenze di Navigazione sicura su più dispositivi</translation>
@@ -1553,6 +1556,7 @@ La funzione Handoff deve anche essere attivata nella sezione Generali di Imposta
 <translation id="5857770089550859117">Per avviare la sincronizzazione è obbligatoria la passphrase.</translation>
 <translation id="5859715514067755465">Avanti</translation>
 <translation id="5860491529813859533">Attiva</translation>
+<translation id="5866363217037791319">Termina attività</translation>
 <translation id="5868644772996939262">Inserisci automaticamente password e passkey</translation>
 <translation id="5887400589839399685">Carta salvata</translation>
 <translation id="5888889603768021126">Accesso eseguito con</translation>
@@ -1579,7 +1583,6 @@ La funzione Handoff deve anche essere attivata nella sezione Generali di Imposta
 <translation id="595662449352471176">Avvia attività</translation>
 <translation id="595769230373966252">Cerca con <ph name="SEARCH_PROVIDER" /></translation>
 <translation id="5963694076845073027">Apri i link qui la prossima volta</translation>
-<translation id="5963939892571022323">Non è possibile creare un link al testo evidenziato.</translation>
 <translation id="5968400720580217226">AI Mode</translation>
 <translation id="5971459446352190251">Ricerca di codici QR</translation>
 <translation id="5971872012779224351">{count,plural, =1{1 preferito eliminato}other{{count} preferiti eliminati}}</translation>
@@ -1717,15 +1720,16 @@ La funzione Handoff deve anche essere attivata nella sezione Generali di Imposta
 <translation id="6351147166808964033">Apri selettore di schede</translation>
 <translation id="63519665078626091">Per usare l'inspector web, collegati a Safari sul computer utilizzando un cavo e accedi all'iPad dal menu Sviluppo. Puoi attivare il menu Sviluppo nella sezione Avanzate delle impostazioni di Safari sul tuo computer.</translation>
 <translation id="6354695695659930684">Inserimento della password in corso…</translation>
+<translation id="6355632359041940003">Assumi il controllo dell'attività</translation>
 <translation id="6355820183143562453">Nascondi scheda Monitoraggio del prezzo</translation>
 <translation id="6355820205320395730">Le password inefficaci sono facili da indovinare. Assicurati di creare password efficaci. <ph name="BEGIN_LINK" />Leggi altri suggerimenti per la sicurezza.<ph name="END_LINK" /></translation>
 <translation id="6357455205205567365">Accedi per avere a disposizione tutti i tuoi dati, come le password, i preferiti e altro ancora.</translation>
 <translation id="6364268785720100355">Accedi per avere a disposizione password e altro ancora su tutti i tuoi dispositivi.</translation>
+<translation id="6367853307713830174">Gemini mostra i passaggi che segue e ti chiede conferma prima di eseguire attività sensibili. Puoi interromperlo o assumere il controllo in qualsiasi momento.</translation>
 <translation id="6368038301482806847">Seleziona il motore di ricerca dall'elenco.</translation>
 <translation id="6368102751067608420">Per eliminare tutti i dati del Gestore delle password</translation>
 <translation id="6372558618707314581">Vai a una pagina a tua scelta</translation>
 <translation id="6374469231428023295">Riprova</translation>
-<translation id="6374514103145916800">Chiedi</translation>
 <translation id="6381241974485088375">Personalizza la pagina nuova scheda in qualsiasi momento da qui</translation>
 <translation id="6383719166112032471">Apri il percorso</translation>
 <translation id="6387994324662817823">Le password vengono salvate in Gestore delle password di Google solo su questo dispositivo.</translation>
@@ -1880,6 +1884,7 @@ La funzione Handoff deve anche essere attivata nella sezione Generali di Imposta
 <translation id="6815692190508268848">Preferenze dell'aspetto applicate</translation>
 <translation id="681631578600400068">Salva la patente di guida</translation>
 <translation id="6825078212112407882">{count,plural, =1{Preferito salvato nel tuo Account Google, {email}}other{{count} preferiti salvati nel tuo Account Google, {email}}}</translation>
+<translation id="6825385364789506352">Al momento Gemini non può completare la tua attività. Riprova più tardi.</translation>
 <translation id="6830728435402077660">Non sicuro</translation>
 <translation id="6831043979455480757">Traduci</translation>
 <translation id="6842136130964845393">Per assicurarti di poter accedere alle tue password salvate in qualsiasi momento, verifica la tua identità</translation>
@@ -1925,7 +1930,6 @@ Per continuare dal computer, passa a <ph name="OTHER_EMAIL" />. Potrai usare le 
 <translation id="693761253105515415">Imposta un passcode</translation>
 <translation id="6938212956536472404">Questa scheda non può essere condivisa</translation>
 <translation id="6945221475159498467">Seleziona</translation>
-<translation id="6946722113367118030">Faccina che pensa</translation>
 <translation id="6950522403736391608">Nascoste</translation>
 <translation id="6957084631403333422">Prova una pagina Nuova scheda senza distrazioni</translation>
 <translation id="695965663642079255">Salva e gestisci i dati di pagamento per fare il checkout più velocemente</translation>
@@ -2034,7 +2038,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="7336264872878993241"><ph name="PERCENT" />% scaricato</translation>
 <translation id="7345061034321640811">Importazione non consentita</translation>
 <translation id="7346922058131593019">Su cosa vuoi lavorare, <ph name="USER_FIRST_NAME" />?</translation>
-<translation id="7347998088283246662">Importa password, cronologia, preferiti e altro</translation>
 <translation id="7352651011704765696">Si è verificato un problema</translation>
 <translation id="736564850024123010">Cambia la posizione della barra degli indirizzi per un'esperienza personalizzata.</translation>
 <translation id="7366909168761621528">Dati di navigazione</translation>
@@ -2096,7 +2099,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="7506817096924591340"><ph name="FILENAME" /> (<ph name="FILESIZE" />).</translation>
 <translation id="7508728395076009983">Per bloccare le schede Incognito, configura Touch ID, Face ID o un passcode.</translation>
 <translation id="750886945254958667">Mantieni questo gruppo per aggiungere schede in un secondo momento o esci se non vuoi più accedervi</translation>
-<translation id="7511099437872594216">Schede</translation>
 <translation id="7511727374778217603">{COUNT,plural, =1{Aggiungi fino a 1 scheda}other{Aggiungi fino a {COUNT} schede}}</translation>
 <translation id="7512909159512473473">Inserisci passphrase…</translation>
 <translation id="7514365320538308">Scarica</translation>
@@ -2205,6 +2207,7 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="7846161022626028328">Si è verificato un errore. Riprova.</translation>
 <translation id="784623644169604270">Nessuna attività recente</translation>
 <translation id="7846296061357476882">Servizi Google</translation>
+<translation id="7848926355794727168">Navigazione automatica</translation>
 <translation id="784934925303690534">Intervallo di tempo</translation>
 <translation id="7851858861565204677">Altri dispositivi</translation>
 <translation id="7853202427316060426">Attività</translation>
@@ -2240,7 +2243,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="7938254975914653459">FaceTime</translation>
 <translation id="7939856641500914040">Elimina dati di navigazione…</translation>
 <translation id="7941578031639087549">{count,plural, =1{Pagina aggiunta al tuo elenco di lettura nel tuo account, {email}}other{{count} pagine aggiunte al tuo elenco di lettura nel tuo account, {email}}}</translation>
-<translation id="7948579849190819732">Scheda corrente</translation>
 <translation id="7952353944614086413">Le schede e i gruppi aperti</translation>
 <translation id="7952670906562503188">Stai per eliminare {passkey_count} passkey e l'elenco di siti e app per cui hai scelto di non salvare mai i dati di accesso. Gli account creati per siti e app non verranno eliminati.</translation>
 <translation id="7958575506592576831">Info sicurezza pagina</translation>
@@ -2326,6 +2328,7 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="8189615296021678665">Tocca "Salva" per trovare facilmente questa password al prossimo accesso.</translation>
 <translation id="8195191503358432289">Aggiungi password</translation>
 <translation id="8195936400946057039">Protezione dalle minacce online</translation>
+<translation id="8200772114523450471">Riprendi</translation>
 <translation id="8205564605687841303">Annulla</translation>
 <translation id="8206354486702514201">Questa impostazione è stata applicata dall'amministratore.</translation>
 <translation id="8209050860603202033">Apri immagine</translation>
@@ -2419,7 +2422,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="8487700953926739672">Disponibile offline</translation>
 <translation id="8488065047914929586">da quando hai completato "Salva una password"</translation>
 <translation id="8488923644885757471">Nuova finestra</translation>
-<translation id="8490629238792920282">Impossibile creare il link</translation>
 <translation id="8501469528283376592">Eliminazione automatica dei download</translation>
 <translation id="8503813439785031346">Nome utente</translation>
 <translation id="8505361906966222822">Salva in…</translation>
@@ -2476,7 +2478,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="8639963783467694461">Impostazioni di Compilazione automatica</translation>
 <translation id="8642417828095157370">Le schede vengono condivise per ricevere risposte più pertinenti</translation>
 <translation id="8643403533759285912">Elimina gruppo</translation>
-<translation id="8646357898207744479">Lens</translation>
 <translation id="8654802032646794042">Annulla</translation>
 <translation id="8655861111558401309">Seleziona Elimina dati di navigazione</translation>
 <translation id="8659875081143553823">Attendi un secondo</translation>
@@ -2516,8 +2517,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="8739546376441802490">Il sito fissato esiste già</translation>
 <translation id="8741627442233023406">{count,plural, =1{Rivedi la scheda…}other{Rivedi tutte le schede…}}</translation>
 <translation id="8741995161408053644">Il tuo Account Google potrebbe avere altre forme di cronologia di navigazione all'indirizzo <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" />.</translation>
-<translation id="874599634440689554">Crea link</translation>
-<translation id="8746155870861185046">Condividi evidenziazione</translation>
 <translation id="8748678031495824833">Apri gli strumenti AI nella pagina</translation>
 <translation id="8750037785291841318">Qui troverai le tue schede</translation>
 <translation id="8751126814549746156">La cronologia viene eliminata automaticamente dopo 18 mesi. Puoi modificare questo periodo di tempo in Impostazioni. Le chat esaminate dai fornitori di servizi vengono separate dal tuo account e conservate per un massimo di 3 anni. Puoi <ph name="BEGIN_LINK" />disattivare<ph name="END_LINK" /> l'impostazione della cronologia in qualsiasi momento.</translation>
@@ -2569,6 +2568,7 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="8900845556227858314">App browser</translation>
 <translation id="8903042868629070803">Se hai almeno 18 anni, Google utilizza la tua cronologia anche per <ph name="BEGIN_LINK" />addestrare i modelli di AI generativa<ph name="END_LINK" />. Puoi <ph name="BEGIN_LINK" />disattivare questa funzionalità<ph name="END_LINK" /> per le chat future in qualsiasi momento.</translation>
 <translation id="890565330728586731">Indietro</translation>
+<translation id="8907218563710492903">Sempre</translation>
 <translation id="8907722425137681851">Trova nella pagina…</translation>
 <translation id="8909135823018751308">Condividi…</translation>
 <translation id="8909459547399237818">Seleziona Gestore delle password, quindi tocca Aggiungi widget</translation>
@@ -2578,7 +2578,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="892185197271200809">Tutte le persone perderanno immediatamente l'accesso al gruppo di schede "<ph name="GROUP_NAME" />", che verrà eliminato da tutti i dispositivi</translation>
 <translation id="8923178205567790913">Password</translation>
 <translation id="8926498511977337209">Naviga in Incognito</translation>
-<translation id="892776311701544612">Scopri di più…</translation>
 <translation id="8928133177108699615">Desktop</translation>
 <translation id="8928426232677696166"><ph name="EMAIL" />, gestito dalla tua organizzazione, attualmente selezionato. Scegli un account.</translation>
 <translation id="894191600409472540">Crea password efficaci</translation>
@@ -2634,7 +2633,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="9099821309562615674">Assicurati che il testo da tradurre sia nitido e nell'inquadratura.</translation>
 <translation id="9100610230175265781">Passphrase obbligatoria</translation>
 <translation id="91023216973987714">Metodi di pagamento</translation>
-<translation id="9106655997975673326">Di "<ph name="SOURCE_DEVICE" />"</translation>
 <translation id="9107664647686727385">Controlla eventuali password compromesse</translation>
 <translation id="9115035712231910133">Immagine allegata {title}</translation>
 <translation id="9119764377203471454">Impossibile aggiungere allegati</translation>
@@ -2649,7 +2647,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="914781932147356857">Segna tutti come…</translation>
 <translation id="9148126808321036104">Esegui di nuovo l'accesso</translation>
 <translation id="9149866541089851383">Modifica...</translation>
-<translation id="9152637745605628097">Scegli tra i temi, i colori oppure carica un'immagine</translation>
 <translation id="9153159728062222866">Evita il copia e incolla</translation>
 <translation id="9162412286847966593">I dati e le registrazioni della tua organizzazione non verranno usati per migliorare i modelli di AI generativa. <ph name="BEGIN_LINK" />La tua privacy e Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">Attiva l'opzione Compila automaticamente le password.</translation>
@@ -2659,7 +2656,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="9183733013282108610">Ricerca in incognito</translation>
 <translation id="9186762474139509529">Avvia logging</translation>
 <translation id="9191031968346938109">Aggiungi a…</translation>
-<translation id="9200875785104711666"><ph name="TIME" /> g fa</translation>
 <translation id="9203093465376646297">L'attività continua</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">Sposta la barra degli indirizzi dall'alto verso il basso per un'esperienza di navigazione personalizzata.</translation>
@@ -2672,7 +2668,6 @@ Puoi ricominciare in qualsiasi momento.</translation>
 <translation id="9223358826628549784">Report sugli arresti anomali inviato.</translation>
 <translation id="926455622548529175">Cambia ed elimina</translation>
 <translation id="927648083916327561"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="MANAGED_STATUS" />. <ph name="AI_TIER" />.</translation>
-<translation id="929748059769569925">Testo evidenziato</translation>
 <translation id="932305336591073205">{count,plural, =1{Chiudi scheda}other{Chiudi schede}}</translation>
 <translation id="939472100615258482">Sito corrente</translation>
 <translation id="939598580284253335">Inserisci passphrase</translation>

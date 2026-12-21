@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-edition = "2024";
+edition = "2026";
 
 package optimization_guide.proto;
 
@@ -15,7 +15,6 @@ import "components/optimization_guide/proto/common_types.proto";
 
 import option "google/protobuf/cpp_features.proto";
 
-option features.default_symbol_visibility = STRICT;
 option features.(pb.cpp).string_type = STRING;
 option features.(pb.cpp).enum_name_uses_string_view = false;
 option objc_class_prefix = "TTC";
@@ -298,6 +297,13 @@ message ContextUpdate {
   // Reason why page context was withheld for the active tab. Populated by the
   // browser process, never from page content.
   PageRestrictionReason restriction_reason = 3;
+
+  // Set to true by the browser process to signal that prior-origin model
+  // context must be cleared before applying this update (for example, on
+  // cross-origin navigation or tab switch). May be sent without active_tab or
+  // annotated_page_content to clear context immediately on navigation commit.
+  // Always populated by the browser, never from page content.
+  bool reset_context = 4;
 }
 
 // Context for active browser tab navigation.

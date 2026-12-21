@@ -155,6 +155,17 @@ std::string GetUserGivenName(Profile* profile) {
   return std::string(account_info.GetGivenName().value_or(""));
 }
 
+bool IsSignedInForWidgets(Profile* profile) {
+  const signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile);
+  if (!identity_manager ||
+      !identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin)) {
+    return false;
+  }
+  return !identity_manager->HasAccountWithRefreshTokenInPersistentErrorState(
+      identity_manager->GetPrimaryAccountId(signin::ConsentLevel::kSignin));
+}
+
 }  // namespace
 
 void AddDataSources(Profile* profile) {
@@ -271,6 +282,8 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       static_cast<int>(ntp_features::GetModulesLoadTimeout().InMilliseconds()));
   dict.Set("modulesMaxColumnCount", ntp_features::GetModulesMaxColumnCount());
   dict.Set("widgetPlatformDefaultPresetId", ntp::kClassicWidgetPresetId);
+  dict.Set("widgetPlatformRowHeight",
+           ntp_features::kNtpWidgetPlatformRowHeightParam.Get());
   dict.Set("multipleLoadedModulesMaxModuleInstanceCount",
            ntp_features::GetMultipleLoadedModulesMaxModuleInstanceCount());
   dict.Set("mostRelevantTabResumptionAllowFaviconServerFallback",
@@ -283,6 +296,10 @@ base::DictValue BuildLoadTimeData(Profile* profile,
           ntp_features::kNtpMostRelevantTabResumptionModuleFallbackToHost));
   dict.Set("footerEnabled",
            base::FeatureList::IsEnabled(ntp_features::kNtpFooter));
+  bool ntp_1p_footer_redesign_enabled =
+      base::FeatureList::IsEnabled(ntp_features::kNtpFooter) &&
+      base::FeatureList::IsEnabled(ntp_features::kNtp1PFooterRedesign);
+  dict.Set("ntp1PFooterRedesignEnabled", ntp_1p_footer_redesign_enabled);
   dict.Set(
       "showCustomizeButton",
       base::FeatureList::IsEnabled(ntp_features::kNtpCustomizeWebUiAndroid) ||
@@ -419,6 +436,15 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"dismissModuleToastMessage", IDS_NTP_MODULES_DISMISS_TOAST_MESSAGE},
       {"disableModuleToastMessage", IDS_NTP_MODULES_DISABLE_TOAST_MESSAGE},
       {"moduleHeaderMoreActionsMenu", IDS_NTP_MODULE_HEADER_MORE_ACTIONS_MENU},
+      {"moduleHeaderCardSizeLabel", IDS_NTP_MODULE_HEADER_CARD_SIZE_LABEL},
+      {"moduleHeaderCardSizeOption", IDS_NTP_MODULE_HEADER_CARD_SIZE_OPTION},
+      {"moduleHeaderCardSizeOptionAriaLabel",
+       IDS_NTP_MODULE_HEADER_CARD_SIZE_OPTION_ARIA_LABEL},
+      {"moduleResizedAnnouncement", IDS_NTP_MODULE_RESIZED_ANNOUNCEMENT},
+      {"moduleHeaderCustomizeWidgetsButtonText",
+       IDS_NTP_MODULE_HEADER_CUSTOMIZE_WIDGETS_BUTTON_TEXT},
+      {"moduleHeaderRemoveFromPageButtonText",
+       IDS_NTP_MODULE_HEADER_REMOVE_FROM_PAGE_BUTTON_TEXT},
       {"moduleInfoButtonTitle", IDS_NTP_MODULES_INFO_BUTTON_TITLE},
       {"modulesDismissButtonText", IDS_NTP_MODULES_DISMISS_BUTTON_TEXT},
       {"modulesDisableButtonText", IDS_NTP_MODULES_DISABLE_BUTTON_TEXT},
@@ -441,6 +467,10 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesDriveInfo", IDS_NTP_MODULES_DRIVE_INFO},
       {"modulesDriveSeeMore", IDS_NTP_MODULES_DRIVE_SEE_MORE},
       {"modulesDriveSeeMoreAcc", IDS_NTP_MODULES_DRIVE_SEE_MORE_ACCNAME},
+      {"modulesDriveOpenDrive", IDS_NTP_MODULES_DRIVE_OPEN_DRIVE},
+      {"modulesDriveLastWeek", IDS_NTP_MODULES_DRIVE_LAST_WEEK},
+      {"modulesDriveEarlierThisMonth",
+       IDS_NTP_MODULES_DRIVE_EARLIER_THIS_MONTH},
       {"modulesFilesZeroStateTitle", IDS_NTP_MODULES_FILES_ZERO_STATE_TITLE},
       {"modulesFilesZeroStateText", IDS_NTP_MODULES_FILES_ZERO_STATE_TEXT},
       {"modulesMicrosoftFilesInfo", IDS_NTP_MODULES_MICROSOFT_FILES_INFO},
@@ -489,6 +519,18 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesCalendarSeeMore", IDS_NTP_MODULES_CALENDAR_SEE_MORE},
       {"modulesCalendarSeeMoreAcc", IDS_NTP_MODULES_CALENDAR_SEE_MORE_ACCNAME},
       {"modulesCalendarOpenCalendar", IDS_NTP_MODULES_CALENDAR_OPEN_CALENDAR},
+      {"modulesCalendarZeroStateTitle",
+       IDS_NTP_MODULES_CALENDAR_ZERO_STATE_TITLE},
+      {"modulesCalendarZeroStateText",
+       IDS_NTP_MODULES_CALENDAR_ZERO_STATE_TEXT},
+      {"modulesCalendarZeroStateTodayTitle",
+       IDS_NTP_MODULES_CALENDAR_ZERO_STATE_TODAY_TITLE},
+      {"modulesCalendarZeroStateNextTomorrowText",
+       IDS_NTP_MODULES_CALENDAR_ZERO_STATE_NEXT_TOMORROW_TEXT},
+      {"modulesCalendarZeroStateNextDayText",
+       IDS_NTP_MODULES_CALENDAR_ZERO_STATE_NEXT_DAY_TEXT},
+      {"modulesCalendarAlsoAt", IDS_NTP_MODULES_CALENDAR_ALSO_AT},
+      {"modulesCalendarMoreAtTime", IDS_NTP_MODULES_CALENDAR_MORE_AT_TIME},
       {"modulesKaleidoscopeTitle", IDS_NTP_MODULES_KALEIDOSCOPE_TITLE},
       {"modulesTasksInfoTitle", IDS_NTP_MODULES_SHOPPING_TASKS_INFO_TITLE},
       {"modulesTasksInfoClose", IDS_NTP_MODULES_SHOPPING_TASKS_INFO_CLOSE},
@@ -534,6 +576,10 @@ base::DictValue BuildLoadTimeData(Profile* profile,
        IDS_NTP_MODULES_TAB_RESUMPTION_SINGLE_DISMISS},
       {"modulesTabResumptionDevicePrefix",
        IDS_NTP_MODULES_TAB_RESUMPTION_DEVICE_PREFIX},
+      {"modulesTabResumptionZeroStateTitle",
+       IDS_NTP_MODULES_TAB_RESUMPTION_ZERO_STATE_TITLE},
+      {"modulesTabResumptionZeroStateText",
+       IDS_NTP_MODULES_TAB_RESUMPTION_ZERO_STATE_TEXT},
       {"modulesMostRelevantTabResumptionDismissAll",
        IDS_NTP_MODULES_MOST_RELEVANT_TAB_RESUMPTION_DISMISS_BUTTON},
       {"modulesMostRelevantTabResumptionTitle",
@@ -570,10 +616,59 @@ base::DictValue BuildLoadTimeData(Profile* profile,
        IDS_NTP_MODULES_TAB_GROUPS_ZERO_STATE_TITLE},
       {"modulesTabGroupsZeroStateText",
        IDS_NTP_MODULES_TAB_GROUPS_ZERO_STATE_TEXT},
+      {"modulesTabGroupsRecentlyUsed",
+       IDS_NTP_MODULES_TAB_GROUPS_RECENTLY_USED},
+      {"modulesTabGroupsWidgetZeroStateTitle",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_ZERO_STATE_TITLE},
+      {"modulesTabGroupsWidgetZeroStateText",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_ZERO_STATE_TEXT},
+      {"modulesTabGroupsWidgetNewTabGroup", IDS_NEW_TAB_GROUP},
+      {"modulesTabGroupsWidgetOpenHere",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_OPEN_HERE},
+      {"modulesTabGroupsWidgetOpenElsewhere",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_OPEN_ELSEWHERE},
+      {"modulesTabGroupsWidgetClosedJustNow",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_CLOSED_JUST_NOW},
+      {"modulesTabGroupsWidgetThisComputer",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_THIS_COMPUTER},
+      {"modulesTabGroupsWidgetGoTo", IDS_NTP_MODULES_TAB_GROUPS_WIDGET_GO_TO},
+      {"modulesTabGroupsWidgetReopen",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_REOPEN},
+      {"modulesTabGroupsWidgetCloseGroup",
+       IDS_TAB_GROUP_HEADER_CXMENU_CLOSE_GROUP},
+      {"modulesTabGroupsWidgetRename",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAME},
+      {"modulesTabGroupsWidgetDeleteGroup",
+       IDS_TAB_GROUP_HEADER_CXMENU_DELETE_GROUP},
+      {"modulesTabGroupsWidgetLeaveGroup", IDS_DATA_SHARING_LEAVE_GROUP},
+      {"modulesTabGroupsWidgetRenameDialogTitle",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAME_DIALOG_TITLE},
+      {"modulesTabGroupsWidgetRenameInputLabel",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAME_INPUT_LABEL},
+      {"modulesTabGroupsWidgetCancel", IDS_CANCEL},
+      {"modulesTabGroupsWidgetSave", IDS_SAVE},
+      {"modulesTabGroupsWidgetRowMeta",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_ROW_META},
+      {"modulesTabGroupsWidgetRowAriaLabel",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_ROW_ARIA_LABEL},
+      {"modulesTabGroupsWidgetClosedSummary",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_CLOSED_SUMMARY},
+      {"modulesTabGroupsWidgetClosedAnnouncement",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_CLOSED_ANNOUNCEMENT},
+      {"modulesTabGroupsWidgetReopenedAnnouncement",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_REOPENED_ANNOUNCEMENT},
+      {"modulesTabGroupsWidgetRenamedAnnouncement",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_RENAMED_ANNOUNCEMENT},
+      {"modulesTabGroupsWidgetGoToAction",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_GO_TO_ACTION},
+      {"modulesTabGroupsWidgetReopenAction",
+       IDS_NTP_MODULES_TAB_GROUPS_WIDGET_REOPEN_ACTION},
       {"modulesLaunchpadTitle", IDS_NTP_MODULES_LAUNCHPAD_TITLE},
       {"modulesLaunchpadZeroStateGreeting",
        IDS_NTP_MODULES_LAUNCHPAD_ZERO_STATE_GREETING},
       {"modulesChromeShortcutsTitle", IDS_NTP_MODULES_CHROME_SHORTCUTS_TITLE},
+      {"modulesChromeShortcutsEdit", IDS_NTP_MODULES_CHROME_SHORTCUTS_EDIT},
+      {"modulesChromeShortcutsReset", IDS_NTP_MODULES_CHROME_SHORTCUTS_RESET},
 
       // Widget platform onboarding.
       {"widgetPlatformOnboardingCurrentPreset",
@@ -618,6 +713,28 @@ base::DictValue BuildLoadTimeData(Profile* profile,
        IDS_NTP_WIDGET_RECENTLY_CLOSED_ZERO_STATE_BODY_DESCRIPTION},
       {"widgetsRecentlyClosedOpenHistory",
        IDS_NTP_WIDGET_RECENTLY_CLOSED_OPEN_HISTORY},
+      {"widgetsRecentlyClosedReopen", IDS_NTP_WIDGET_RECENTLY_CLOSED_REOPEN},
+      {"widgetsRecentlyClosedReopened",
+       IDS_NTP_WIDGET_RECENTLY_CLOSED_REOPENED},
+
+      // Widget platform sign-in prompts.
+      {"widgetSignInButton", IDS_NTP_WIDGET_SIGN_IN_BUTTON},
+      {"modulesCalendarSignInHeading",
+       IDS_NTP_MODULES_CALENDAR_SIGN_IN_HEADING},
+      {"modulesCalendarSignInDescription",
+       IDS_NTP_MODULES_CALENDAR_SIGN_IN_DESCRIPTION},
+      {"modulesDriveSignInHeading", IDS_NTP_MODULES_DRIVE_SIGN_IN_HEADING},
+      {"modulesDriveSignInDescription",
+       IDS_NTP_MODULES_DRIVE_SIGN_IN_DESCRIPTION},
+      {"modulesTabResumptionSignInHeading",
+       IDS_NTP_MODULES_TAB_RESUMPTION_SIGN_IN_HEADING},
+      {"modulesTabResumptionSignInDescription",
+       IDS_NTP_MODULES_TAB_RESUMPTION_SIGN_IN_DESCRIPTION},
+
+      // Open windows widget.
+      {"widgetsOpenWindowsTitle", IDS_NTP_WIDGET_OPEN_WINDOWS_TITLE},
+      {"widgetsOpenWindowsOpenNewWindow",
+       IDS_NTP_WIDGET_OPEN_WINDOWS_OPEN_NEW_WINDOW},
 
       {"mobilePromoDescription", IDS_NTP_MOBILE_PROMO_DESCRIPTION},
       {"mobilePromoHeader", IDS_NTP_MOBILE_PROMO_HEADER},
@@ -778,15 +895,21 @@ base::DictValue BuildLoadTimeData(Profile* profile,
     const url::Origin google_base_origin = url::Origin::Create(google_base_url);
     for (const auto& item : lhs_rail_config->lhs_items()) {
       base::DictValue item_dict;
-      // `icon_svg` is untrusted server-supplied markup; WebUI consumers must
-      // render it in a non-script-executing context (e.g., CSS `mask-image`
-      // `data:image/svg+xml` URI) rather than injecting raw markup into the
-      // DOM.
+      // `icon_svg` and `dark_icon_svg` are untrusted server-supplied markup;
+      // WebUI consumers must render them in a non-script-executing context
+      // (e.g., CSS `mask-image` or `background-image` `data:image/svg+xml` URI)
+      // rather than injecting raw markup into the DOM.
       item_dict.Set("iconSvg", item.icon_svg());
+      if (!item.dark_icon_svg().empty()) {
+        item_dict.Set("darkIconSvg", item.dark_icon_svg());
+      }
+      item_dict.Set("iconRenderMode",
+                    static_cast<int>(item.icon_render_mode()));
       item_dict.Set("name", item.name());
       item_dict.Set("clientAction",
                     static_cast<int>(item.click_action().client_action()));
-      const std::string& relative_url =
+      item_dict.Set("placement", static_cast<int>(item.placement()));
+      const std::string_view relative_url =
           item.click_action().link().relative_url();
       // Ensure `relative_url` is a root-relative path (not an absolute URL or
       // a scheme-relative `"//"` / `"/\\"` authority override) and resolves
@@ -811,13 +934,11 @@ base::DictValue BuildLoadTimeData(Profile* profile,
   dict.Set("addTabUploadDelayOnActionChipClick",
            add_tab_upload_delay_on_action_chip_click);
   dict.Set("actionChipsEnabled", action_chips::AreActionChipsEligible(profile));
-  dict.Set(
-      "ntpSmallActionChipsEnabled",
-      base::FeatureList::IsEnabled(ntp_features::kNtpScaledActionChipsSmall));
-  dict.Set(
-      "ntpSmallActionChipsUncappedWidthEnabled",
-      base::FeatureList::IsEnabled(
-          ntp_features::kNtpScaledActionChipsUncappedWidth));
+  dict.Set("ntpSmallActionChipsEnabled",
+           action_chips::IsScaledActionChipsSmallEnabled());
+  dict.Set("ntpSmallActionChipsUncappedWidthEnabled",
+           base::FeatureList::IsEnabled(
+               ntp_features::kNtpScaledActionChipsUncappedWidth));
 
   // User education browser promos.
 #if BUILDFLAG(IS_ANDROID)
@@ -890,6 +1011,7 @@ base::DictValue BuildNavigationLoadTimeData(
                                IdentityManagerFactory::GetForProfile(profile)));
   update.Set("widgetPlatformEnabled",
              IsWidgetPlatformEnabled(profile->GetPrefs()));
+  update.Set("isSignedIn", IsSignedInForWidgets(profile));
   update.Set("focusModeEnabled", ntp::IsFocusModeEnabled(profile->GetPrefs()));
   update.Set("browseWidgetsDismissed",
              profile->GetPrefs()->GetBoolean(

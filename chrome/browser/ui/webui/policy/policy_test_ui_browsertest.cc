@@ -10,6 +10,7 @@
 #include "base/strings/string_util.h"
 #include "base/task/current_thread.h"
 #include "base/test/mock_callback.h"
+#include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
 #include "build/build_config.h"
@@ -40,6 +41,8 @@
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/policy/core/common/policy_types.h"
 #include "components/policy/core/common/policy_utils.h"
+#include "components/policy/core/common/schema.h"
+#include "components/policy/core/common/schema_registry.h"
 #include "components/policy/policy_constants.h"
 #include "components/policy/resources/webui/mojom/policy.mojom-forward.h"
 #include "components/prefs/pref_service.h"
@@ -67,7 +70,7 @@ using testing::Return;
 namespace {
 class PolicyTestPageVisibilityTest
     : public PlatformBrowserTest,
-      public ::testing::WithParamInterface<std::tuple<bool, bool, bool>> {
+      public ::testing::WithParamInterface<std::tuple<bool, bool>> {
  public:
   PolicyTestPageVisibilityTest() = default;
   PolicyTestPageVisibilityTest(const PolicyTestPageVisibilityTest&) = delete;
@@ -187,9 +190,7 @@ IN_PROC_BROWSER_TEST_P(PolicyTestPageVisibilityTest,
 
 INSTANTIATE_TEST_SUITE_P(PolicyTestPageUITestInstance,
                          PolicyTestPageVisibilityTest,
-                         testing::Combine(testing::Bool(),
-                                          testing::Bool(),
-                                          testing::Bool()));
+                         testing::Combine(testing::Bool(), testing::Bool()));
 
 class PolicyTestHandlerTest : public base::test::WithFeatureOverride,
                               public PlatformBrowserTest,
@@ -314,6 +315,8 @@ class PolicyTestHandlerTest : public base::test::WithFeatureOverride,
       base::flat_map<std::string, policy::mojom::PolicyGroupNamesPtr>
           policy_names,
       policy::mojom::PolicyGroupsResponsePtr policy_values) override {}
+
+  void SchemaUpdated(const policy::utils::PolicySchemaMap& schema) override {}
 
  private:
   content::TestWebUI web_ui_;
@@ -440,7 +443,7 @@ IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTest,
                                      GURL(chrome::kChromeUIChromeURLsURL)));
   ASSERT_TRUE(content::NavigateToURL(web_contents(),
                                      GURL(chrome::kChromeUIPolicyTestURL)));
-  base::test::RunUntil([&]() { return GetNumberOfRows() == 2; });
+  ASSERT_TRUE(base::test::RunUntil([&]() { return GetNumberOfRows() == 2; }));
 
   EXPECT_EQ(
       content::EvalJs(web_contents(), revertAppliedPoliciesButtonDisabledJs),
@@ -606,7 +609,7 @@ IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTest,
   EXPECT_EQ(entry->value(base::Value::Type::INTEGER)->GetInt(), 100);
 
   // Restart the browser.
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kConfigurationChanged);
 }
 
 IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTest, ApplyTestPoliciesAfterRestart) {
@@ -695,7 +698,7 @@ IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTestDisabledByPolicy,
   handler.reset();
 
   // Restart the browser.
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kConfigurationChanged);
 }
 
 IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTestDisabledByPolicy,
@@ -720,7 +723,7 @@ IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTestDisabledByPolicy,
   EXPECT_FALSE(entry);
 
   // Restart the browser.
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kConfigurationChanged);
 }
 
 IN_PROC_BROWSER_TEST_P(PolicyTestHandlerTestDisabledByPolicy,
@@ -1032,6 +1035,36 @@ IN_PROC_BROWSER_TEST_P(PolicyTestUITest, GetSchema) {
                 .Set("normal_boolean", "boolean")
                 .Set("normal_number", "number"),
             *schema.GetDict().FindDict(kExtensionId));
+
+  policy::utils::PolicySchemaMap mojo_schema =
+      PolicyUI::GetSchemaMojo(GetProfile());
+  ASSERT_TRUE(mojo_schema.contains(kExtensionId));
+  EXPECT_EQ((policy::utils::PolicyNameToTypeMap{
+                {"normal_boolean", policy::mojom::PolicyValueType::kBoolean},
+                {"normal_number", policy::mojom::PolicyValueType::kNumber},
+            }),
+            mojo_schema.at(kExtensionId));
+}
+
+IN_PROC_BROWSER_TEST_P(PolicyTestUITest, GetSchemaSkipsInvalidExtensionSchema) {
+  constexpr char kInvalidExtensionId[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  policy::SchemaRegistry* registry =
+      GetProfile()->GetPolicySchemaRegistryService()->registry();
+  registry->RegisterComponent(
+      policy::PolicyNamespace(policy::POLICY_DOMAIN_EXTENSIONS,
+                              kInvalidExtensionId),
+      policy::Schema());
+
+  base::Value schema = PolicyUI::GetSchema(GetProfile());
+  EXPECT_EQ(nullptr, schema.GetDict().Find(kInvalidExtensionId));
+  EXPECT_NE(nullptr, schema.GetDict().FindDict("chrome"));
+  EXPECT_NE(nullptr, schema.GetDict().FindDict(kExtensionId));
+
+  policy::utils::PolicySchemaMap mojo_schema =
+      PolicyUI::GetSchemaMojo(GetProfile());
+  EXPECT_FALSE(mojo_schema.contains(kInvalidExtensionId));
+  EXPECT_TRUE(mojo_schema.contains("chrome"));
+  EXPECT_TRUE(mojo_schema.contains(kExtensionId));
 }
 
 IN_PROC_BROWSER_TEST_P(PolicyTestUITest, TestExtensionPoliciesIncluded) {
@@ -1149,8 +1182,10 @@ IN_PROC_BROWSER_TEST_P(PolicyTestUITest, TestSchemaChangeReflected) {
   auto* registry = GetProfile()->GetPolicySchemaRegistryService()->registry();
   registry->UnregisterComponent(
       policy::PolicyNamespace(policy::POLICY_DOMAIN_EXTENSIONS, kExtensionId));
-  EXPECT_EQ(base::Value(base::ListValue().Append("Chrome")),
-            content::EvalJs(web_contents(), getNamespacesFromSelect));
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return content::EvalJs(web_contents(), getNamespacesFromSelect) ==
+           base::Value(base::ListValue().Append("Chrome"));
+  }));
 }
 
 IN_PROC_BROWSER_TEST_P(PolicyTestUITest, TestPolicyNameChangesInputType) {

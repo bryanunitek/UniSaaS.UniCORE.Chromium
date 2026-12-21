@@ -30,6 +30,7 @@
 #include "chrome/browser/ui/tab_ui_helper.h"
 #include "chrome/browser/ui/tabs/existing_window_sub_menu_model.h"
 #include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/tab_accessibility.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_menu_model.h"
 #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
@@ -44,7 +45,6 @@
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_controller.h"
@@ -1051,7 +1051,8 @@ IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, MoveTabsToExistingWindow) {
 
   // Test the "open in existing window" menu option.
   TabMenuModel menu(nullptr, TabMenuModelDelegate::From(app_browser2),
-                    app_browser2->GetTabStripModel(), 1);
+                    app_browser2->GetTabStripModel(),
+                    app_browser2->GetTabStripModel()->GetTabAtIndex(1));
   size_t submenu_index =
       menu.GetIndexOfCommandId(TabStripModel::CommandMoveToExistingWindow)
           .value();
@@ -1701,8 +1702,8 @@ IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabCantBeClosedUsingJS) {
 
   // Check that the home tab can be closed since it is the only tab in the
   // window.
-  EXPECT_TRUE(
-      unload_controller->CanCloseContents(tab_strip->GetWebContentsAt(0)));
+  EXPECT_TRUE(unload_controller->CanCloseContentsForTesting(
+      tab_strip->GetWebContentsAt(0)));
 
   // Open another tab.
   OpenUrlAndWait(app_browser,
@@ -1710,12 +1711,12 @@ IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabCantBeClosedUsingJS) {
   EXPECT_EQ(tab_strip->count(), 2);
 
   // Check that the home tab can't be closed.
-  EXPECT_FALSE(
-      unload_controller->CanCloseContents(tab_strip->GetWebContentsAt(0)));
+  EXPECT_FALSE(unload_controller->CanCloseContentsForTesting(
+      tab_strip->GetWebContentsAt(0)));
 
   // Check that non home tab is closable.
-  EXPECT_TRUE(
-      unload_controller->CanCloseContents(tab_strip->GetWebContentsAt(1)));
+  EXPECT_TRUE(unload_controller->CanCloseContentsForTesting(
+      tab_strip->GetWebContentsAt(1)));
 }
 
 IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, HomeTabScopeSegmentWildcard) {
@@ -1882,7 +1883,8 @@ IN_PROC_BROWSER_TEST_F(WebAppTabStripBrowserTest, CloseAllTabsCommand) {
   EXPECT_EQ(tab_strip->count(), 4);
 
   tab_strip->ExecuteContextMenuCommand(
-      2, TabStripModel::ContextMenuCommand::CommandCloseAllTabs);
+      tab_strip->GetTabAtIndex(2),
+      TabStripModel::ContextMenuCommand::CommandCloseAllTabs);
 
   // Expect all tabs closed except the home tab.
   EXPECT_EQ(tab_strip->count(), 1);

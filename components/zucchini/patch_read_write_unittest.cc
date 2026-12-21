@@ -5,11 +5,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
+#include "components/zucchini/buffer_sink.h"
+#include "components/zucchini/buffer_source.h"
 #include "components/zucchini/buffer_view.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/patch_reader.h"
+#include "components/zucchini/patch_utils.h"
 #include "components/zucchini/patch_writer.h"
 #include "components/zucchini/version_info.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -291,16 +298,16 @@ TEST(EquivalenceSourceSinkTest, Normal) {
   auto equivalence = equivalence_source.GetNext();
   EXPECT_FALSE(equivalence_source.Done());
   EXPECT_TRUE(equivalence.has_value());
-  EXPECT_EQ(offset_t(3), equivalence->src_offset);
-  EXPECT_EQ(offset_t(7), equivalence->dst_offset);
-  EXPECT_EQ(offset_t(2), equivalence->length);
+  EXPECT_EQ(3U, equivalence->src_offset);
+  EXPECT_EQ(7U, equivalence->dst_offset);
+  EXPECT_EQ(2U, equivalence->length);
 
   equivalence = equivalence_source.GetNext();
   EXPECT_TRUE(equivalence_source.Done());
   EXPECT_TRUE(equivalence.has_value());
-  EXPECT_EQ(offset_t(1), equivalence->src_offset);
-  EXPECT_EQ(offset_t(10), equivalence->dst_offset);
-  EXPECT_EQ(offset_t(1), equivalence->length);
+  EXPECT_EQ(1U, equivalence->src_offset);
+  EXPECT_EQ(10U, equivalence->dst_offset);
+  EXPECT_EQ(1U, equivalence->length);
 
   equivalence = equivalence_source.GetNext();
   EXPECT_FALSE(equivalence.has_value());
@@ -336,7 +343,7 @@ TEST(ExtraDataSourceSinkTest, Normal) {
   auto extra_data = extra_data_source.GetNext(3);
   EXPECT_FALSE(extra_data_source.Done());
   EXPECT_TRUE(extra_data.has_value());
-  EXPECT_EQ(size_t(3), extra_data->size());
+  EXPECT_EQ(3U, extra_data->size());
   EXPECT_THAT(*extra_data, ElementsAre(1, 2, 3));
 
   extra_data = extra_data_source.GetNext(2);
@@ -659,7 +666,7 @@ TEST(EnsemblePatchTest, RawPatch) {
 
   const std::vector<PatchElementReader>& elements =
       ensemble_patch_reader.elements();
-  EXPECT_EQ(size_t(1), elements.size());
+  EXPECT_EQ(1U, elements.size());
 
   EnsemblePatchWriter ensemble_patch_writer(header);
   PatchElementWriter patch_element_writer(elements[0].element_match());
@@ -794,6 +801,77 @@ TEST(EnsemblePatchTest, InvalidVersion) {
   };
 
   TestInvalidInitialize<EnsemblePatchReader>(&data);
+}
+
+TEST(EnsemblePatchTest, OversizedOldSize) {
+  auto make_patch = [](uint32_t old_size) {
+    PatchHeader header = {.magic = PatchHeader::kMagic,
+                          .major_version = kMajorVersion,
+                          .minor_version = kMinorVersion,
+                          .old_size = old_size,
+                          .new_size = 1};
+    EnsemblePatchWriter writer(header);
+    PatchElementWriter element(
+        {{{0, 1}, kExeTypeNoOp}, {{0, 1}, kExeTypeNoOp}});
+    EquivalenceSink equivalence_sink;
+    equivalence_sink.PutNext({0, 0, 1});
+    element.SetEquivalenceSink(std::move(equivalence_sink));
+    element.SetExtraDataSink({});
+    element.SetRawDeltaSink({});
+    element.SetReferenceDeltaSink({});
+    writer.AddElement(std::move(element));
+
+    ByteVector patch_bytes(writer.SerializedSize());
+    EXPECT_TRUE(
+        writer.SerializeInto(MutableBufferView(base::span(patch_bytes))));
+    return patch_bytes;
+  };
+
+  ByteVector max_valid_patch = make_patch(kOffsetBound);
+  EXPECT_TRUE(EnsemblePatchReader::Create(
+                  ConstBufferView(base::as_byte_span(max_valid_patch)))
+                  .has_value());
+
+  ByteVector off_by_one_patch = make_patch(kOffsetBound + 1);
+  TestInvalidInitialize<EnsemblePatchReader>(&off_by_one_patch);
+
+  ByteVector uint32_max_patch =
+      make_patch(std::numeric_limits<uint32_t>::max());
+  TestInvalidInitialize<EnsemblePatchReader>(&uint32_max_patch);
+}
+
+TEST(EnsemblePatchTest, OversizedNewSize) {
+  static constexpr uint32_t kOversizedSize = kOffsetBound + 1;
+  auto make_patch = [](uint32_t new_size, const ByteVector& extra_data) {
+    PatchHeader header = {.magic = PatchHeader::kMagic,
+                          .major_version = kMajorVersion,
+                          .minor_version = kMinorVersion,
+                          .old_size = kOffsetBound,
+                          .new_size = new_size};
+    EnsemblePatchWriter writer(header);
+    PatchElementWriter element(
+        {{{0, kOffsetBound}, kExeTypeNoOp}, {{0, new_size}, kExeTypeNoOp}});
+    EquivalenceSink equivalence_sink;
+    equivalence_sink.PutNext({0, 0, kOffsetBound});
+    element.SetEquivalenceSink(std::move(equivalence_sink));
+    element.SetExtraDataSink(ExtraDataSink(extra_data));
+    element.SetRawDeltaSink({});
+    element.SetReferenceDeltaSink({});
+    writer.AddElement(std::move(element));
+
+    ByteVector patch_bytes(writer.SerializedSize());
+    EXPECT_TRUE(
+        writer.SerializeInto(MutableBufferView(base::span(patch_bytes))));
+    return patch_bytes;
+  };
+
+  ByteVector max_valid_patch = make_patch(kOffsetBound, {});
+  EXPECT_TRUE(EnsemblePatchReader::Create(
+                  ConstBufferView(base::as_byte_span(max_valid_patch)))
+                  .has_value());
+
+  ByteVector off_by_one_patch = make_patch(kOversizedSize, {0x00});
+  TestInvalidInitialize<EnsemblePatchReader>(&off_by_one_patch);
 }
 
 }  // namespace zucchini

@@ -8,7 +8,6 @@
 
 #include <optional>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
 #include "base/containers/flat_map.h"
@@ -26,6 +25,7 @@
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/android/tab_model/tab_model.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/side_panel/android/side_panel_native_view_android.h"
 #include "chrome/browser/ui/side_panel/internal/android/side_panel_tab_model_observer.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
@@ -136,7 +136,7 @@ SidePanelCoordinatorAndroid* SidePanelCoordinatorAndroid::From(
 
 SidePanelCoordinatorAndroid::SidePanelCoordinatorAndroid(
     JNIEnv* env,
-    const JavaRef<jobject>& java_coordinator,
+    JavaRef<jobject> java_coordinator,
     BrowserWindowInterface* browser)
     : SidePanelUIBase(browser),
       java_coordinator_(env, java_coordinator),
@@ -250,7 +250,7 @@ void SidePanelCoordinatorAndroid::OnActiveChanged(bool active) {
             active_tab->GetHandle());
     if (deferred_entry) {
       Show(deferred_entry->key, SidePanelOpenTrigger::kTabChanged,
-           /*suppress_animations=*/true);
+           DisplayOptions{.suppress_animations = true});
     }
   }
 }
@@ -450,7 +450,7 @@ void SidePanelCoordinatorAndroid::OnTabSelected(TabAndroid* new_tab) {
   // Check if we have an entry to show for the new tab.
   if (std::optional<ShowableKey> showable_key = GetKeyToShow(new_tab)) {
     Show(showable_key->key, SidePanelOpenTrigger::kTabChanged,
-         /*suppress_animations=*/true);
+         DisplayOptions{.suppress_animations = true});
     return;
   }
 
@@ -514,7 +514,7 @@ void SidePanelCoordinatorAndroid::OnWillAutoRestore() {
 
   if (!showable_key->deferred_reason) {
     Show(showable_key->key, SidePanelOpenTrigger::kTabChanged,
-         /*suppress_animations=*/true);
+         DisplayOptions{.suppress_animations = true});
     return;
   }
 
@@ -526,12 +526,12 @@ void SidePanelCoordinatorAndroid::OnWillAutoRestore() {
       // TODO(crbug.com/527985639): Rename `kWindowResized` as
       // `kInsufficientSpace`.
       Show(showable_key->key, SidePanelOpenTrigger::kWindowResized,
-           /*suppress_animations=*/true);
+           DisplayOptions{.suppress_animations = true});
       break;
     case DeferredReason::kInactiveTabModel:
     case DeferredReason::kPreparingForUndoTabClosure:
       Show(showable_key->key, SidePanelOpenTrigger::kTabChanged,
-           /*suppress_animations=*/true);
+           DisplayOptions{.suppress_animations = true});
       break;
   }
 }
@@ -575,7 +575,7 @@ void SidePanelCoordinatorAndroid::Toggle(SidePanelEntryKey key,
 
   std::optional<UniqueKey> unique_key = GetUniqueKeyForKey(key);
   if (unique_key.has_value()) {
-    Show(unique_key.value(), open_trigger, /*suppress_animations=*/false);
+    Show(unique_key.value(), open_trigger, DisplayOptions{});
   }
 }
 
@@ -668,7 +668,8 @@ bool SidePanelCoordinatorAndroid::
 void SidePanelCoordinatorAndroid::Show(
     UniqueKey key,
     std::optional<SidePanelOpenTrigger> open_trigger,
-    bool suppress_animations) {
+    const DisplayOptions& options) {
+  const bool suppress_animations = options.suppress_animations;
   // TODO(crbug.com/503719405): Remove CHECK once param is non-optional.
   CHECK(open_trigger.has_value());
   SPLOG("Show - key: " << key << ", open_trigger: "
@@ -727,17 +728,20 @@ void SidePanelCoordinatorAndroid::Show(
                                                     open_trigger);
 
   waiter()->WaitForEntry(
-      entry, base::BindOnce(&SidePanelCoordinatorAndroid::PopulateSidePanel,
-                            base::Unretained(this), suppress_animations, key,
-                            open_trigger));
+      entry,
+      base::BindOnce(&SidePanelCoordinatorAndroid::PopulateSidePanel,
+                     base::Unretained(this), options, key, open_trigger));
 }
 
 void SidePanelCoordinatorAndroid::PopulateSidePanel(
-    bool suppress_animations,
+    const DisplayOptions& options,
     const UniqueKey& unique_key,
     std::optional<SidePanelOpenTrigger> open_trigger,
     SidePanelEntry* entry,
     std::optional<SidePanelNativeView> content_view) {
+  // TODO(crbug.com/594733383): Honor `options.focus_on_show` once a caller
+  // requiring non-focusing side panel opens is enabled on Android.
+  const bool suppress_animations = options.suppress_animations;
   // TODO(crbug.com/503719405): Remove CHECK once param is non-optional.
   CHECK(open_trigger.has_value());
 
@@ -802,7 +806,8 @@ void SidePanelCoordinatorAndroid::StartOpeningPanel(
   JNIEnv* env = AttachCurrentThread();
   Java_SidePanelCoordinatorAndroidBridge_startOpeningPanel(
       env, java_coordinator(), browser()->GetProfile(), native_view->view(),
-      title, GetHeaderIconBitmap(entry, browser()), entry->should_show_header(),
+      native_view->back_press_delegate(), title,
+      GetHeaderIconBitmap(entry, browser()), entry->should_show_header(),
       GetPersistedPanelWidthDp(*entry), suppress_animations);
   entry->CacheView(std::move(native_view));
 }
@@ -948,7 +953,8 @@ void SidePanelCoordinatorAndroid::StartReplacingPanelContent(
   JNIEnv* env = AttachCurrentThread();
   Java_SidePanelCoordinatorAndroidBridge_startReplacingPanelContent(
       env, java_coordinator(), browser()->GetProfile(), native_view->view(),
-      title, GetHeaderIconBitmap(new_entry, browser()),
+      native_view->back_press_delegate(), title,
+      GetHeaderIconBitmap(new_entry, browser()),
       new_entry->should_show_header(), GetPersistedPanelWidthDp(*new_entry));
   new_entry->CacheView(std::move(native_view));
 }
@@ -1115,7 +1121,7 @@ SidePanelCoordinatorAndroid::GetKeyToShow(TabAndroid* tab) const {
 // static
 static int64_t JNI_SidePanelCoordinatorAndroidBridge_Create(
     JNIEnv* env,
-    const JavaRef<jobject>& caller,
+    JavaRef<jobject> caller,
     BrowserWindowInterface* browser_window) {
   SPLOG(
       "JNI_SidePanelCoordinatorAndroidBridge_Create - ptr: " << browser_window);

@@ -35,9 +35,8 @@ import org.chromium.base.Promise;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.autofill.AutofillTestHelper;
-import org.chromium.chrome.browser.autofill.PersonalDataManager.CreditCard;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.chrome.test.util.browser.sync.SyncTestUtil;
@@ -287,14 +286,14 @@ public class SyncTestRule extends ExternalResource {
         Assert.assertNull(mSigninTestRule.getPrimaryAccount());
     }
 
-    public void clearServerData() {
+    public void clearServerData(Profile profile) {
         mFakeServerHelper.clearServerData();
         // SyncTestRule doesn't currently exercise invalidations, as opposed to
         // C++ sync integration tests (based on SyncTest) which use
         // FakeServerInvalidationSender to mimic invalidations. Hence, it is
         // necessary to invoke triggerSync() explicitly, just like many Java
         // tests do.
-        SyncTestUtil.triggerSync();
+        SyncTestUtil.triggerSync(profile);
     }
 
     /**
@@ -372,7 +371,7 @@ public class SyncTestRule extends ExternalResource {
     /*
      * Adds a credit card to server for autofill.
      */
-    public void addServerAutofillCreditCard() {
+    public void addServerAutofillCreditCard(Profile profile) {
         final String serverId = "025eb937c022489eb8dc78cbaa969218";
         WalletMaskedCreditCard card =
                 WalletMaskedCreditCard.newBuilder()
@@ -398,23 +397,7 @@ public class SyncTestRule extends ExternalResource {
                         .setSpecifics(specifics)
                         .build();
         getFakeServerHelper().setWalletData(entity);
-        SyncTestUtil.triggerSyncAndWaitForCompletion();
-    }
-
-    /*
-     * Checks if server has any credit card information to autofill.
-     */
-    public boolean hasServerAutofillCreditCards() {
-        return ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    List<CreditCard> cards =
-                            AutofillTestHelper.getPersonalDataManagerForLastUsedProfile()
-                                    .getCreditCardsForSettings();
-                    for (int i = 0; i < cards.size(); i++) {
-                        if (!cards.get(i).getIsLocal()) return true;
-                    }
-                    return false;
-                });
+        SyncTestUtil.triggerSyncAndWaitForCompletion(profile);
     }
 
     // UI interaction convenience methods.

@@ -696,9 +696,6 @@ enum class TipsNotificationType;
 // Returns YES if kTestFeature is enabled.
 + (BOOL)isTestFeatureEnabled;
 
-// Returns YES if Fullscreen smooth scrolling is supported.
-+ (BOOL)isFullscreenSmoothScrollingSupported;
-
 // Returns YES if DemographicMetricsReporting feature is enabled.
 + (BOOL)isDemographicMetricsReportingEnabled [[nodiscard]];
 
@@ -730,17 +727,8 @@ enum class TipsNotificationType;
 // Returns whether the current layout is showing the bottom omnibox.
 + (BOOL)isCurrentLayoutBottomOmnibox;
 
-// Returns whether chrome next is enabled.
-+ (BOOL)isChromeNextEnabled;
-
-// Returns whether next old design is enabled.
-+ (BOOL)isNextOldDesignEnabled;
-
-// Returns whether the 5-button App Bar layout is enabled.
-+ (BOOL)isFiveButtonAppBarLayoutEnabled;
-
-// Returns whether overflow menu refactoring on the NTP is enabled.
-+ (BOOL)isOverflowMenuNTPRefactorEnabled;
+// Returns whether the glass toolbar is enabled.
++ (BOOL)isGlassToolbarEnabled;
 
 // Returns whether the Pinned Tabs feature is enabled.
 + (BOOL)isPinnedTabsEnabled;

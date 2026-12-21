@@ -762,6 +762,9 @@ TEST_F(ComputedStyleTest, AnimationFlags) {
   TestAnimationFlag(FLAG_PARAMS(HasCurrentTransformAnimation),
                     ComputedStyle::Difference::kNonInherited,
                     kCompositingReasonsChanged);
+  TestAnimationFlag(FLAG_PARAMS(HasCurrentNonAxisAlignedTransformAnimation),
+                    ComputedStyle::Difference::kNonInherited,
+                    kCompositingReasonsChanged);
   TestAnimationFlag(FLAG_PARAMS(HasCurrentScaleAnimation),
                     ComputedStyle::Difference::kNonInherited,
                     kCompositingReasonsChanged);
@@ -2975,7 +2978,6 @@ TEST_F(ComputedStyleTest, BorderVisuallyEqualIndependentOfVisitedState) {
 }
 
 TEST_F(ComputedStyleTest, BorderShapeRelevantSideFailoverRecomputesVisualOverflow) {
-  ScopedCSSBorderShapeForTest scoped_border_shape(true);
   Document& document = GetDocument();
   document.body()->SetInnerHTMLWithoutTrustedTypes(R"HTML(
     <div id="occluder" style="

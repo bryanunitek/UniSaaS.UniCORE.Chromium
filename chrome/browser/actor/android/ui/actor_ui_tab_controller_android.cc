@@ -4,10 +4,10 @@
 
 #include "chrome/browser/actor/android/ui/actor_ui_tab_controller_android.h"
 
+#include <optional>
+
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check_deref.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
@@ -17,6 +17,7 @@
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/android/gurl_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -69,7 +70,7 @@ void ActorUiTabControllerAndroid::OnUiTabStateChange(
   TabAndroid* tab_android = TabAndroid::FromWebContents(tab_->GetContents());
   bool success = false;
   if (tab_android) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     success = Java_ActorUiTabController_onUiTabStateChange(
         env, tab_android->GetJavaObject(), ui_tab_state.actor_overlay.is_active,
         ui_tab_state.actor_overlay.border_glow_visible,
@@ -95,7 +96,12 @@ void ActorUiTabControllerAndroid::SetActorTaskPaused() {
 void ActorUiTabControllerAndroid::SetActorTaskResume() {
   if (auto* task = actor_keyed_service_->GetTaskFromActorSurface(
           ActorSurfaceHandle::From(tab_->GetHandle()))) {
-    task->Resume();
+    if (task->GetState() == ActorTask::State::kWaitingOnUser &&
+        task->IsUnderUserControl()) {
+      task->Uninterrupt(std::nullopt);
+    } else {
+      task->Resume();
+    }
   }
 }
 
@@ -115,10 +121,10 @@ bool ActorUiTabControllerAndroid::MaybeDeferNavigation(
     return false;
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return Java_ActorUiTabController_maybeDeferNavigation(
       env, tab_android->GetJavaObject(), url,
-      base::android::ToJniCallback(env, std::move(callback)));
+      base::android::ToJniCallback<JBoolean>(std::move(callback)));
 }
 
 // static

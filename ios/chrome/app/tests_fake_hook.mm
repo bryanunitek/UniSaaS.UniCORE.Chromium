@@ -6,6 +6,8 @@
 #import "ios/chrome/app/tests_hook.h"
 // clang-format on
 
+#import <optional>
+
 #import "base/memory/scoped_refptr.h"
 #import "base/time/time.h"
 #import "build/branding_buildflags.h"
@@ -66,6 +68,9 @@ std::unique_ptr<GaiaAuthFetcher> CreateGaiaAuthFetcher(
   return nullptr;
 }
 bool DisableFullscreenSigninPromo() {
+  return false;
+}
+bool DisableSpotlight() {
   return false;
 }
 bool DisableUpdateService() {
@@ -129,6 +134,7 @@ std::unique_ptr<password_manager::RecipientsFetcher>
 GetOverriddenRecipientsFetcher() {
   return nullptr;
 }
+void AppendCommandLineSwitches(base::CommandLine* command_line) {}
 void SetUpTestsIfPresent() {}
 void RunTestsIfPresent() {}
 void SignalAppLaunched() {}
@@ -164,6 +170,11 @@ base::TimeDelta GetSnackbarMessageDuration() {
 }
 
 std::optional<base::TimeDelta> GetOverrideInfobarDuration() {
+  return std::nullopt;
+}
+
+std::optional<base::TimeDelta>
+GetOverrideIgnoreEarlyTapsOnSuggestionsDuration() {
   return std::nullopt;
 }
 

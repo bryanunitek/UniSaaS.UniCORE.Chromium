@@ -370,6 +370,7 @@ static_library("browser") {
     ":pref_names",
     "//base",
     "//base:i18n",
+    "//base/i18n:language_tag",
     "//components/content_settings/core/browser",
     "//components/google/core/common",
     "//components/history/core/browser",
@@ -585,7 +586,7 @@ static_library("location_bar") {
       "omnibox_word_boundary.cc",
       "omnibox_word_boundary.h",
     ]
-    deps += [ ":scheme_classifier_jni" ]
+    public_deps += [ ":scheme_classifier_jni" ]
   }
 }
 
@@ -643,7 +644,6 @@ if (is_android) {
     ]
     deps = [
       ":java_resources",
-      "//chrome/browser/flags:java",
       "//components/browser_ui/styles/android:java_resources",
       "//components/embedder_support/android:util_java",
       "//components/security_state/core:security_state_enums_java",
@@ -676,9 +676,6 @@ if (is_android) {
       "//components/browser_ui/settings/android:java",
       "//components/browser_ui/styles/android:java_resources",
       "//components/browser_ui/widget/android:java",
-      "//components/cached_flags:java",
-      "//components/embedder_support/android:util_java",
-      "//components/omnibox/common:features_java",
       "//components/search_engines/android:java",
       "//third_party/android_deps:protobuf_lite_runtime_java",
       "//third_party/androidx:androidx_annotation_annotation_java",
@@ -719,9 +716,7 @@ if (is_android) {
       "//base:base_java",
       "//base:base_java_test_support",
       "//base:base_junit_test_support",
-      "//components/browser_ui/settings/android:java",
       "//components/browser_ui/styles/android:java_resources",
-      "//components/omnibox/common:features_java",
       "//components/security_state/core:security_state_enums_java",
       "//third_party/android_deps:protobuf_lite_runtime_java",
       "//third_party/jni_zero:jni_zero_java",
@@ -819,6 +814,7 @@ static_library("test_support") {
   public_deps = [
     ":browser",
     "//base",
+    "//base/i18n:language_tag",
   ]
 
   deps = [
@@ -886,6 +882,7 @@ source_set("unit_tests") {
     "autocomplete_grouper_groups_unittest.cc",
     "autocomplete_grouper_sections_unittest.cc",
     "autocomplete_input_unittest.cc",
+    "autocomplete_match_classification_unittest.cc",
     "autocomplete_match_type_unittest.cc",
     "autocomplete_match_unittest.cc",
     "autocomplete_provider_unittest.cc",

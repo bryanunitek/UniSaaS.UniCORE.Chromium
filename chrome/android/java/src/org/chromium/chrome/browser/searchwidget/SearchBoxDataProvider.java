@@ -35,19 +35,21 @@ public class SearchBoxDataProvider implements LocationBarDataProvider {
     private @PageClassification int mPageClassification;
     private @ColorInt int mPrimaryColor;
     private @Nullable GURL mGurl;
-    private boolean mIsIncognito;
+    private boolean mIsIncognitoBranded;
+    private boolean mIsOffTheRecord;
 
     /**
-     * Initialize this instance of the SearchBoxDataProvider.
-     *
-     * <p>Note: this is called only once during the lifetime of the SearchActivity, and is not
-     * invoked when SearchActivity receives a new Intent.
+     * Initializes this instance of the SearchBoxDataProvider.
      *
      * @param context current context
+     * @param isIncognitoBranded whether the current session is incognito branded (for UI styling)
+     * @param isOffTheRecord whether the current session is off-the-record
      */
-    public void initialize(Context context, boolean isIncognito) {
-        mPrimaryColor = ChromeColors.getPrimaryBackgroundColor(context, isIncognito);
-        mIsIncognito = isIncognito;
+    public void initialize(Context context, boolean isIncognitoBranded, boolean isOffTheRecord) {
+        assert !isIncognitoBranded || isOffTheRecord;
+        mPrimaryColor = ChromeColors.getPrimaryBackgroundColor(context, isIncognitoBranded);
+        mIsIncognitoBranded = isIncognitoBranded;
+        mIsOffTheRecord = isOffTheRecord;
     }
 
     public void destroy() {
@@ -61,17 +63,19 @@ public class SearchBoxDataProvider implements LocationBarDataProvider {
 
     @Override
     public boolean isIncognito() {
-        return mIsIncognito;
+        // Matches LocationBarModel.isIncognito(); remaining callers of this deprecated method
+        // gate privacy/OTR behavior and URL routing rather than Incognito UI styling.
+        return mIsOffTheRecord;
     }
 
     @Override
     public boolean isIncognitoBranded() {
-        return mIsIncognito;
+        return mIsIncognitoBranded;
     }
 
     @Override
     public boolean isOffTheRecord() {
-        return false;
+        return mIsOffTheRecord;
     }
 
     @Override
@@ -170,10 +174,6 @@ public class SearchBoxDataProvider implements LocationBarDataProvider {
 
     void setCurrentUrl(@Nullable GURL url) {
         mGurl = url;
-    }
-
-    void setIsIncognitoForTesting(boolean isIncognito) {
-        mIsIncognito = isIncognito;
     }
 
     @Override

@@ -2,7 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import("//testing/test.gni")
+import("//build/config/apple/mobile_config.gni")
+import("//ios/features.gni")
 
 source_set("eg_app_support+eg2") {
   testonly = true
@@ -24,6 +25,13 @@ source_set("eg_app_support+eg2") {
     "coverage_utils.mm",
     "earl_grey_app.h",
   ]
+
+  frameworks = [ "UIKit.framework" ]
+
+  if (target_platform == "iphoneos" && !ios_is_perf_test) {
+    sources += [ "eg_show_touches.mm" ]
+    frameworks += [ "QuartzCore.framework" ]
+  }
 }
 
 source_set("eg_test_support+eg2") {

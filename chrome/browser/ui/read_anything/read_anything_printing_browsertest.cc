@@ -27,7 +27,6 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/printing/background_printing_manager.h"
 #include "chrome/browser/printing/browser_printing_context_factory_for_test.h"
-#include "chrome/browser/printing/print_attribution.h"
 #include "chrome/browser/printing/print_error_dialog.h"
 #include "chrome/browser/printing/print_job.h"
 #include "chrome/browser/printing/print_preview_dialog_controller.h"
@@ -52,6 +51,7 @@
 #include "components/enterprise/buildflags/buildflags.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/prefs/pref_service.h"
+#include "components/printing/browser/print_attribution.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_formatter.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
@@ -106,6 +106,13 @@
 #include "components/policy/core/common/cloud/dm_token.h"
 #include "url/gurl.h"
 #endif
+
+#if BUILDFLAG(ENTERPRISE_WATERMARK)
+#include "components/enterprise/watermarking/content/watermark_text_container.h"
+#include "components/enterprise/watermarking/watermark.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkRect.h"
+#endif  // BUILDFLAG(ENTERPRISE_WATERMARK)
 
 namespace {
 
@@ -969,6 +976,52 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingPrintingBrowserTest,
 }
 #endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) &&
         // !BUILDFLAG(IS_CHROMEOS)
+
+#if BUILDFLAG(ENTERPRISE_WATERMARK)
+// An IRM print carries the tab's enterprise watermark.
+IN_PROC_BROWSER_TEST_F(ReadAnythingPrintingBrowserTest,
+                       IrmPrintHasTabWatermark) {
+  // One short plain word: the PDF's accessibility tree splits rotated
+  // watermark text into several nodes, but a word this short stays whole.
+  static constexpr char kWatermark[] = "SECRET";
+
+  NavigateToArticle();
+  content::WebContents* irm_contents = OpenIRM();
+  ASSERT_TRUE(irm_contents);
+  WaitForDistillation(irm_contents);
+
+  enterprise_watermark::WatermarkBlock block =
+      enterprise_watermark::DrawWatermarkToPaintRecord(
+          kWatermark, /*fill_color=*/SK_ColorBLACK,
+          /*outline_color=*/SK_ColorBLACK, /*font_size=*/24);
+  enterprise_watermark::WatermarkTextContainer::GetOrCreateForWebContents(
+      GetActiveTab()->GetContents())
+      ->SetWatermarkText(
+          block.record.ToSkPicture(SkRect::MakeWH(block.width, block.height)),
+          block.width, block.height);
+
+  printing::TestPrintPreviewObserver observer(/*wait_for_loaded=*/true);
+  chrome::ExecuteCommand(browser(), IDC_PRINT);
+  content::WebContents* preview_dialog =
+      observer.WaitUntilPreviewIsReadyAndReturnPreviewDialog();
+  ASSERT_TRUE(preview_dialog);
+  // IRM must be the one printing, or a print of the tab would have the
+  // watermark too.
+  ASSERT_EQ(irm_contents,
+            printing::PrintPreviewDialogController::GetInstance()->GetInitiator(
+                preview_dialog));
+
+  content::ScopedAccessibilityModeOverride mode_override(preview_dialog,
+                                                         ui::kAXModeComplete);
+  // Match the body line as a substring: the rotated watermark text changes how
+  // the PDF's other text is split into nodes.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !GetPdfLinesContaining(preview_dialog, kBottomSentinel).empty();
+  }));
+  EXPECT_THAT(GetPdfLinesContaining(preview_dialog, kWatermark),
+              testing::Not(testing::IsEmpty()));
+}
+#endif  // BUILDFLAG(ENTERPRISE_WATERMARK)
 
 // On Mac, Cmd+P goes through the main menu, not the browser's shortcuts.
 #if !BUILDFLAG(IS_MAC)

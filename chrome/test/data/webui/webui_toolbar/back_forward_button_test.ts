@@ -6,39 +6,21 @@ import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 import {AnimationTracker, BrowserProxyImpl} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
-import type {BackForwardButtonElement, BrowserProxy} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import type {BackForwardButtonElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
-import {TestToolbarUiHandler} from './test_toolbar_browser_proxy.js';
+import {TestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
+import type {TestBrowserControlsHandler} from './test_toolbar_browser_proxy.js';
 import {simulatePointerPress} from './test_util.js';
-
-class TestBrowserControlsHandler extends TestBrowserProxy {
-  constructor() {
-    super(['back', 'forward', 'backButtonHovered']);
-  }
-
-  back(flags: any) {
-    this.methodCalled('back', flags);
-  }
-
-  forward(flags: any) {
-    this.methodCalled('forward', flags);
-  }
-
-  backButtonHovered() {
-    this.methodCalled('backButtonHovered');
-  }
-}
 
 suite('BackForwardButtonTest', function() {
   let backForwardButton: BackForwardButtonElement;
-  let toolbarUiHandler: TestToolbarUiHandler;
   let browserControlsHandler: TestBrowserControlsHandler;
-  let originalSetPointerCapture: any;
-  let originalReleasePointerCapture: any;
-  let originalBeginElement: any;
+  let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture;
+  let originalReleasePointerCapture:
+      typeof HTMLElement.prototype.releasePointerCapture;
+  let originalBeginElement: typeof SVGAnimationElement.prototype.beginElement;
 
   suiteSetup(function() {
     originalSetPointerCapture = HTMLElement.prototype.setPointerCapture;
@@ -59,12 +41,9 @@ suite('BackForwardButtonTest', function() {
 
   setup(async function() {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    toolbarUiHandler = new TestToolbarUiHandler();
-    browserControlsHandler = new TestBrowserControlsHandler();
-    BrowserProxyImpl.setInstance({
-      toolbarUIHandler: toolbarUiHandler,
-      browserControlsHandler: browserControlsHandler,
-    } as unknown as BrowserProxy);
+    const browserProxy = new TestToolbarBrowserProxy();
+    browserControlsHandler = browserProxy.browserControlsHandler;
+    BrowserProxyImpl.setInstance(browserProxy);
     loadTimeData.overrideValues({
       roundedIconsEnabled: true,
     });
@@ -283,18 +262,15 @@ suite('BackForwardButtonTest', function() {
         }
       });
 
-  // Tests that the pressed highlight is suppressed when Glow Up is enabled, so
-  // it doesn't clash with the icon animation.
-  test('GlowUp Disables Pressed Highlight', async function() {
-    backForwardButton.glowUpEnabled = false;
-    await backForwardButton.updateComplete;
-    assertFalse(
-        backForwardButton.$.button.hasAttribute('disable-pressed-highlight'));
-
-    backForwardButton.glowUpEnabled = true;
-    await backForwardButton.updateComplete;
-    assertTrue(
-        backForwardButton.$.button.hasAttribute('disable-pressed-highlight'));
+  // Like native BackForwardButton, which plays the Glow Up animation without
+  // touching the ink drop, the pressed highlight is kept with Glow Up.
+  test('GlowUp Keeps Pressed Highlight', async function() {
+    for (const glowUpEnabled of [false, true]) {
+      backForwardButton.glowUpEnabled = glowUpEnabled;
+      await backForwardButton.updateComplete;
+      assertFalse(
+          backForwardButton.$.button.hasAttribute('disable-pressed-highlight'));
+    }
   });
 
   // Tests the Glow Up animation lifecycle for back/forward buttons:
@@ -332,7 +308,6 @@ suite('BackForwardButtonTest', function() {
     await crIcon.updateComplete;
 
     // Should be animating now.
-    assertTrue((backForwardButton as any).animating_);
     assertEquals('webui-toolbar:back_arrow_glow_up', getIcon());
 
     // Simulate animation end
@@ -343,7 +318,6 @@ suite('BackForwardButtonTest', function() {
     await backForwardButton.updateComplete;
 
     // Should return to fallback icon.
-    assertFalse((backForwardButton as any).animating_);
     assertEquals('webui-toolbar:arrow_back', getIcon());
   });
 
@@ -368,7 +342,6 @@ suite('BackForwardButtonTest', function() {
     await backForwardButton.updateComplete;
 
     // Should NOT be animating.
-    assertFalse((backForwardButton as any).animating_);
     assertEquals('webui-toolbar:arrow_back', getIcon());
   });
 
@@ -392,7 +365,6 @@ suite('BackForwardButtonTest', function() {
     await backForwardButton.updateComplete;
 
     // Should NOT be animating.
-    assertFalse((backForwardButton as any).animating_);
     assertEquals('webui-toolbar:arrow_back', getIcon());
   });
 
@@ -420,7 +392,6 @@ suite('BackForwardButtonTest', function() {
     await backForwardButton.updateComplete;
 
     // Should NOT be animating.
-    assertFalse((backForwardButton as any).animating_);
     assertEquals('webui-toolbar:arrow_back', getIcon());
   });
 
@@ -453,11 +424,9 @@ suite('BackForwardButtonTest', function() {
       await backForwardButton.updateComplete;
       await crIcon.updateComplete;
       if (prefersReducedMotion) {
-        assertFalse((backForwardButton as any).animating_);
         assertEquals('webui-toolbar:arrow_back', getIcon());
         assertEquals(0, beginElementCalls);
       } else {
-        assertTrue((backForwardButton as any).animating_);
         assertEquals('webui-toolbar:back_arrow_glow_up', getIcon());
         assertTrue(beginElementCalls > 0);
         const animate = crIcon.shadowRoot.querySelector(
@@ -465,7 +434,7 @@ suite('BackForwardButtonTest', function() {
             'animateTransform[begin="indefinite"]')!;
         animate.dispatchEvent(new CustomEvent('endEvent'));
         await backForwardButton.updateComplete;
-        assertFalse((backForwardButton as any).animating_);
+        assertEquals('webui-toolbar:arrow_back', getIcon());
       }
 
       // Disabling animations via AnimationTracker suppresses glow-up.
@@ -476,7 +445,6 @@ suite('BackForwardButtonTest', function() {
       await browserControlsHandler.whenCalled('back');
       await backForwardButton.updateComplete;
       await crIcon.updateComplete;
-      assertFalse((backForwardButton as any).animating_);
       assertEquals('webui-toolbar:arrow_back', getIcon());
       assertEquals(0, beginElementCalls);
 
@@ -489,7 +457,6 @@ suite('BackForwardButtonTest', function() {
       await backForwardButton.updateComplete;
       await crIcon.updateComplete;
 
-      assertTrue((backForwardButton as any).animating_);
       assertEquals('webui-toolbar:back_arrow_glow_up', getIcon());
       assertTrue(beginElementCalls > 0);
     } finally {

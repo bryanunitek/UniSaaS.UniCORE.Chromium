@@ -309,7 +309,6 @@
   E_CPONLY(kColorNewTabButtonFocusRing) \
   E_CPONLY(kColorNewTabButtonInkDropFrameActive) \
   E_CPONLY(kColorNewTabButtonInkDropFrameInactive) \
-  E_CPONLY(kColorTabStripComboButtonSeparator) \
   E_CPONLY(kColorTabStripControlButtonInkDrop) \
   E_CPONLY(kColorTabStripControlButtonInkDropFrameInactive) \
   E_CPONLY(kColorTabStripControlButtonInkDropRipple) \
@@ -433,14 +432,22 @@
   E_CPONLY(kColorNewTabPageModuleCalendarEventTimeStatusBackground) \
   E_CPONLY(kColorNewTabPageModuleCalendarAttachmentScrollbarThumb) \
   E_CPONLY(kColorNewTabPageModuleCalendarDividerColor) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroDocBackground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroDocForeground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroOtherBackground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroOtherForeground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroPdfBackground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroPdfForeground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroSheetBackground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroSheetForeground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroSlideBackground) \
+  E_CPONLY(kColorNewTabPageModuleDriveHeroSlideForeground) \
   E_CPONLY(kColorNewTabPageModuleIconBackground) \
   E_CPONLY(kColorNewTabPageModuleElementDivider) \
   E_CPONLY(kColorNewTabPageModuleIconContainerBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackground) \
   E_CPONLY(kColorNewTabPageModuleItemBackgroundHovered) \
   E_CPONLY(kColorNewTabPageModuleLaunchpadErrorForeground) \
-  E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessBackground) \
-  E_CPONLY(kColorNewTabPageModuleLaunchpadSuccessForeground) \
   E_CPONLY(kColorNewTabPageModuleScrollButtonBackground) \
   E_CPONLY(kColorNewTabPageModuleScrollButtonBackgroundHovered) \
   E_CPONLY(kColorNewTabPageModuleTabGroupsGrey) \
@@ -921,9 +928,6 @@
   /* Share-this-tab dialog colors. */ \
   E_CPONLY(kColorShareThisTabAudioToggleBackground) \
   E_CPONLY(kColorShareThisTabSourceViewBorder) \
-  /* The color used in the Tab Group Sharing Recent Activity dialog */ \
-  E_CPONLY(kColorSharingRecentActivityDialogFaviconContainer) \
-  E_CPONLY(kColorSharingRecentActivityDialogActivityContainer) \
   /* Side panel colors. */ \
   E_CPONLY(kColorSidePanelSearchFieldBackground) \
   E_CPONLY(kColorSidePanelBackground) \
@@ -1027,7 +1031,6 @@
   E_CPONLY(kColorHoverCardTabAlertAudioPlayingIcon) \
   /* Tab colors. */ \
   E_CPONLY(kColorTabBackgroundActiveFrameActive) \
-  E_CPONLY(kColorDetachedTabBackgroundActiveFrameActive) \
   E_CPONLY(kColorTabBackgroundActiveFrameInactive) \
   E_CPONLY(kColorTabBackgroundInactiveFrameActive) \
   E_CPONLY(kColorTabBackgroundInactiveFrameInactive) \
@@ -1108,6 +1111,13 @@
   E_CPONLY(kColorTabGroupEphemeralHeaderBackgroundFrameInactive) \
   E_CPONLY(kColorTabGroupEphemeralHeaderForegroundFrameActive) \
   E_CPONLY(kColorTabGroupEphemeralHeaderForegroundFrameInactive) \
+  E_CPONLY(kColorTabGroupAgentHeaderBackgroundGradientStart) \
+  E_CPONLY(kColorTabGroupAgentHeaderBackgroundGradientEnd) \
+  E_CPONLY(kColorTabGroupAgentHeaderForeground) \
+  E_CPONLY(kColorTabAlertAgentBadgeCenter) \
+  E_CPONLY(kColorTabAlertAgentBadgeEdge) \
+  E_CPONLY(kColorTabAlertAgentNeedsAttentionDot) \
+  E_CPONLY(kColorTabAlertAgentDoneDot) \
   E_CPONLY(kColorTabStrokeFrameActive) \
   E_CPONLY(kColorTabStrokeFrameInactive) \
   E_CPONLY(kColorTabstripScrollContainerShadow) \
@@ -1116,21 +1126,10 @@
   /* cr-tab colors. */ \
   E_CPONLY(kColorTabNavItemSelected) \
   /* Tab Search colors */ \
-  E_CPONLY(kColorTabSearchButtonBackground) \
-  E_CPONLY(kColorTabSearchButtonIcon) \
-  E_CPONLY(kColorTabSearchButtonIconBackground) \
   E_CPONLY(kColorTabSearchBackground) \
   E_CPONLY(kColorTabSearchButtonCRForegroundFrameActive) \
   E_CPONLY(kColorTabSearchButtonCRForegroundFrameInactive) \
-  E_CPONLY(kColorTabSearchCardBackground) \
-  E_CPONLY(kColorTabSearchDisabled) \
-  E_CPONLY(kColorTabSearchDisabledContainer) \
   E_CPONLY(kColorTabSearchDivider) \
-  E_CPONLY(kColorTabSearchFooterBackground) \
-  E_CPONLY(kColorTabSearchImageTabContentBottom) \
-  E_CPONLY(kColorTabSearchImageTabContentTop) \
-  E_CPONLY(kColorTabSearchImageTabText) \
-  E_CPONLY(kColorTabSearchImageWindowFrame) \
   E_CPONLY(kColorTabSearchMediaIcon) \
   E_CPONLY(kColorTabSearchMediaRecordingIcon) \
   E_CPONLY(kColorTabSearchMediaGlicActiveIcon) \
@@ -1148,29 +1147,6 @@
   E_CPONLY(kColorTaskManagerSearchBarBackground) \
   E_CPONLY(kColorTaskManagerSearchBarTransparent) \
   E_CPONLY(kColorTaskManagerSearchBarPlaceholderText) \
-  /* Thumbnail tab colors. */ \
-  E_CPONLY(kColorThumbnailTabBackground) \
-  E_CPONLY(kColorThumbnailTabForeground) \
-  E_CPONLY(kColorThumbnailTabStripBackgroundActive) \
-  E_CPONLY(kColorThumbnailTabStripBackgroundInactive) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveGrey) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveBlue) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveRed) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveYellow) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveGreen) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActivePink) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActivePurple) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveCyan) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameActiveOrange) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveGrey) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveBlue) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveRed) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveYellow) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveGreen) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactivePink) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactivePurple) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveCyan) \
-  E_CPONLY(kColorThumbnailTabStripTabGroupFrameInactiveOrange) \
   /* Toolbar colors. */ \
   E_CPONLY(kColorToolbar) \
   E_CPONLY(kColorToolbarBackgroundSubtleEmphasis) \
@@ -1253,9 +1229,7 @@
     E_CPONLY(kColorCaptionCloseButtonBackgroundHovered) \
     E_CPONLY(kColorCaptionCloseButtonForegroundHovered) \
     E_CPONLY(kColorCaptionForegroundActive) \
-    E_CPONLY(kColorCaptionForegroundInactive) \
-    /* Tab search caption button colors. */ \
-    E_CPONLY(kColorTabSearchCaptionButtonFocusRing)
+    E_CPONLY(kColorCaptionForegroundInactive)
 #elif BUILDFLAG(IS_ANDROID)
 #define CHROME_PLATFORM_SPECIFIC_COLOR_IDS \
     /* History colors. */ \

@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "components/autofill/core/browser/filling/form_filler.h"
+
 #include <stddef.h>
 
 #include <algorithm>
@@ -80,10 +82,12 @@
 #include "components/autofill/core/common/form_data_test_api.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
+#include "components/autofill/core/common/unique_ids.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
+#include "url/origin.h"
 
 namespace autofill {
 namespace {
@@ -432,6 +436,33 @@ class FormFillerTest
     return filled_fields;
   }
 
+  // Previews `otp_fill_data` on `form` starting at `trigger_field` and returns
+  // only the subset of fields sent to `ApplyFormAction()`.
+  std::vector<FormFieldData> PreviewOtpForm(const FormData& form,
+                                            const FormFieldData& trigger_field,
+                                            const OtpFillData& otp_fill_data) {
+    std::vector<FormFieldData> previewed_fields;
+    EXPECT_CALL(
+        autofill_driver(),
+        ApplyFormAction(mojom::FormActionType::kFill,
+                        mojom::ActionPersistence::kPreview, _, _, _, _, _))
+        .WillOnce([&previewed_fields](
+                      mojom::FormActionType, mojom::ActionPersistence,
+                      base::span<const FormFieldData> data, const FillId&, bool,
+                      const url::Origin&,
+                      const absl::flat_hash_map<FieldGlobalId, FieldType>&) {
+          previewed_fields = base::ToVector(data);
+          return base::ToVector(previewed_fields, &FormFieldData::global_id);
+        });
+    form_filler().FillOrPreviewForm(
+        mojom::ActionPersistence::kPreview, FillingProduct::kOneTimePassword,
+        &otp_fill_data, *GetFormStructure(form),
+        *GetAutofillField(form.global_id(), trigger_field.global_id()),
+        AutofillTriggerSource::kPopup, /*blocked_fields=*/{}, FillId::Create(),
+        /*forced_fill_values=*/{}, FormFiller::RefillOptions::NotRefill());
+    return previewed_fields;
+  }
+
   // Convenience method to cast the FullCardRequest into a CardUnmaskDelegate.
   CardUnmaskDelegate* full_card_unmask_delegate() {
     payments::FullCardRequest* full_card_request =
@@ -704,6 +735,14 @@ TEST_F(FormFillerTest,
       mojom::ActionPersistence::kPreview, mojom::FieldActionType::kReplaceAll,
       field->global_id(), field, u"CH93 0076 2011 6238 5295 7",
       FillingProduct::kIban, IBAN_VALUE);
+  form_filler().FillOrPreviewField(
+      mojom::ActionPersistence::kFill, mojom::FieldActionType::kReplaceAll,
+      field->global_id(), field, u"123456", FillingProduct::kOneTimePassword,
+      ONE_TIME_CODE);
+  form_filler().FillOrPreviewField(
+      mojom::ActionPersistence::kPreview, mojom::FieldActionType::kReplaceAll,
+      field->global_id(), field, u"123456", FillingProduct::kOneTimePassword,
+      ONE_TIME_CODE);
 
   // Non-sensitive address fields can still be filled on an insecure context.
   EXPECT_CALL(autofill_driver(), ApplyFieldAction);
@@ -761,6 +800,39 @@ TEST_F(FormFillerTest, FillOrPreviewForm_BlocksCreditCardOnInsecureContext) {
   form_filler().FillOrPreviewForm(
       mojom::ActionPersistence::kFill, FillingProduct::kAddress, &profile,
       *form_structure, *trigger_field, AutofillTriggerSource::kPopup,
+      /*blocked_fields=*/{}, FillId::Create(), /*forced_fill_values=*/{},
+      FormFiller::RefillOptions::NotRefill());
+}
+
+// Tests that OTP form filling and previewing are blocked on an insecure
+// context.
+TEST_F(FormFillerTest, FillOrPreviewForm_BlocksOtpOnInsecureContext) {
+  const FormData form = test::GetFormData(
+      {.fields = {{.role = ONE_TIME_CODE,
+                   .autocomplete_attribute = "one-time-code"}}});
+  FormsSeen({form});
+  FormStructure* const form_structure = GetFormStructure(form);
+  AutofillField* const trigger_field =
+      GetAutofillField(form.global_id(), form.fields().front().global_id());
+  ASSERT_NE(form_structure, nullptr);
+  ASSERT_NE(trigger_field, nullptr);
+
+  autofill_client().set_last_committed_primary_main_frame_url(
+      GURL("http://insecure.test"));
+  ASSERT_FALSE(autofill_client().IsContextSecure());
+
+  const OtpFillData otp_fill_data = {{trigger_field->global_id(), u"123456"}};
+  EXPECT_CALL(autofill_driver(), ApplyFormAction).Times(0);
+  form_filler().FillOrPreviewForm(
+      mojom::ActionPersistence::kFill, FillingProduct::kOneTimePassword,
+      &otp_fill_data, *form_structure, *trigger_field,
+      AutofillTriggerSource::kPopup,
+      /*blocked_fields=*/{}, FillId::Create(), /*forced_fill_values=*/{},
+      FormFiller::RefillOptions::NotRefill());
+  form_filler().FillOrPreviewForm(
+      mojom::ActionPersistence::kPreview, FillingProduct::kOneTimePassword,
+      &otp_fill_data, *form_structure, *trigger_field,
+      AutofillTriggerSource::kPopup,
       /*blocked_fields=*/{}, FillId::Create(), /*forced_fill_values=*/{},
       FormFiller::RefillOptions::NotRefill());
 }
@@ -2728,6 +2800,26 @@ TEST_F(FormFillerTest, RefillAddress_MutatingGenericToSensitiveIsSkipped) {
   FormsSeen({form});
 }
 
+// Tests that filling an Autofill AI entity does not initialize a refill
+// context or trigger a refill when new fields are dynamically added.
+TEST_F(FormFillerTest, RefillAutofillAi_DoesNotRefill) {
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillAiWithDataSchema};
+  EntityInstance passport = test::GetPassportEntityInstance();
+  FormData form = FormSeen({.fields = {{.server_type = PASSPORT_NUMBER}}});
+
+  form = AutofillForm(form, form.fields().front(), &passport);
+  ASSERT_TRUE(form.fields()[0].is_autofilled_according_to_renderer());
+
+  FormFieldData passport_name = test::CreateTestFormField(
+      "Name", "name", "", FormControlType::kInputText, "name");
+  passport_name.set_origin(form.main_frame_origin());
+  test_api(form).Append(std::move(passport_name));
+
+  EXPECT_CALL(autofill_driver(), ApplyFormAction).Times(0);
+  FormsSeen({form});
+}
+
 struct RefillOptionsMayRefillTestCase {
   std::string_view name;
   FieldTypeSet originally_filled;
@@ -2740,8 +2832,8 @@ class RefillOptionsMayRefillTest
     : public testing::TestWithParam<RefillOptionsMayRefillTestCase> {};
 
 // Tests `FormFiller::RefillOptions::may_refill()` per-group sensitivity rules
-// for credit card, address, phone, and name fields, cross-group isolation,
-// multi-type fields, empty type sets, and the
+// for credit card, address, phone, and name fields, non-refillable groups,
+// cross-group isolation, multi-type fields, empty type sets, and the
 // `kAutofillRestrictRefillFieldTypes` kill switch.
 TEST_P(RefillOptionsMayRefillTest, MayRefill) {
   const RefillOptionsMayRefillTestCase& test_case = GetParam();
@@ -2867,6 +2959,29 @@ INSTANTIATE_TEST_SUITE_P(
          .allowed = {{CREDIT_CARD_NAME_FULL},
                      {CREDIT_CARD_STANDALONE_VERIFICATION_CODE}},
          .disallowed = {{CREDIT_CARD_NUMBER}, {CREDIT_CARD_VERIFICATION_CODE}}},
+        {.name = "AutofillAi",
+         .originally_filled = {PASSPORT_ISSUING_COUNTRY, PASSPORT_NUMBER,
+                               VEHICLE_MAKE, ADDRESS_HOME_COUNTRY},
+         .allowed = {{ADDRESS_HOME_COUNTRY}},
+         .disallowed = {{PASSPORT_ISSUING_COUNTRY},
+                        {PASSPORT_NUMBER},
+                        {PASSPORT_EXPIRATION_DATE},
+                        {VEHICLE_MAKE},
+                        {VEHICLE_VIN},
+                        {DRIVERS_LICENSE_NUMBER},
+                        {ADDRESS_HOME_COUNTRY, PASSPORT_ISSUING_COUNTRY}}},
+        {.name = "NonRefillableGroups",
+         .originally_filled = {EMAIL_ADDRESS, COMPANY_NAME, IBAN_VALUE,
+                               PASSWORD, USERNAME, ONE_TIME_CODE,
+                               LOYALTY_MEMBERSHIP_ID, UNKNOWN_TYPE, PRICE},
+         .allowed = {{EMAIL_ADDRESS}, {COMPANY_NAME}},
+         .disallowed = {{IBAN_VALUE},
+                        {PASSWORD},
+                        {USERNAME},
+                        {ONE_TIME_CODE},
+                        {LOYALTY_MEMBERSHIP_ID},
+                        {UNKNOWN_TYPE},
+                        {PRICE}}},
         {.name = "KillSwitchDisabled",
          .originally_filled = {ADDRESS_HOME_COUNTRY, PHONE_HOME_COUNTRY_CODE,
                                NAME_FIRST, CREDIT_CARD_NAME_FULL},
@@ -2879,6 +2994,18 @@ INSTANTIATE_TEST_SUITE_P(
          .originally_filled = {CREDIT_CARD_VERIFICATION_CODE},
          .allowed = {{CREDIT_CARD_NAME_FULL}, {CREDIT_CARD_VERIFICATION_CODE}},
          .disallowed = {{CREDIT_CARD_NUMBER}},
+         .restrict_profile_refills = false},
+        {.name = "KillSwitchDisabled_NonRefillableGroups",
+         .originally_filled = {PASSPORT_ISSUING_COUNTRY, PASSPORT_NUMBER,
+                               IBAN_VALUE, PASSWORD, ONE_TIME_CODE,
+                               LOYALTY_MEMBERSHIP_ID},
+         .disallowed = {{PASSPORT_ISSUING_COUNTRY},
+                        {PASSPORT_NUMBER},
+                        {PASSPORT_EXPIRATION_DATE},
+                        {IBAN_VALUE},
+                        {PASSWORD},
+                        {ONE_TIME_CODE},
+                        {LOYALTY_MEMBERSHIP_ID}},
          .restrict_profile_refills = false},
     }),
     [](const testing::TestParamInfo<RefillOptionsMayRefillTestCase>& info) {
@@ -3604,7 +3731,7 @@ TEST_F(FormFillerTest, FillOtp_MultiField) {
 }
 
 // Tests previewing an OTP value on a single-field form. The renderer receives
-// the previewed value, but the browser cache is not modified.
+// the masked preview value, and the browser cache is not modified.
 TEST_F(FormFillerTest, PreviewOtp_SingleField) {
   FormData form =
       FormSeen({.fields = {{.role = ONE_TIME_CODE,
@@ -3616,28 +3743,13 @@ TEST_F(FormFillerTest, PreviewOtp_SingleField) {
 
   const OtpFillData otp_fill_data = {{form.fields()[0].global_id(), u"123456"}};
 
-  std::vector<FormFieldData> previewed_fields;
-  EXPECT_CALL(
-      autofill_driver(),
-      ApplyFormAction(mojom::FormActionType::kFill,
-                      mojom::ActionPersistence::kPreview, _, _, _, _, _))
-      .WillOnce([&previewed_fields](
-                    mojom::FormActionType, mojom::ActionPersistence,
-                    base::span<const FormFieldData> data, const FillId&, bool,
-                    const url::Origin&,
-                    const absl::flat_hash_map<FieldGlobalId, FieldType>&) {
-        previewed_fields = base::ToVector(data);
-        return base::ToVector(previewed_fields, &FormFieldData::global_id);
-      });
-
-  form_filler().FillOrPreviewForm(
-      mojom::ActionPersistence::kPreview, FillingProduct::kOneTimePassword,
-      &otp_fill_data, *form_structure, *form_structure->field(0),
-      AutofillTriggerSource::kPopup, /*blocked_fields=*/{}, FillId::Create(),
-      /*forced_fill_values=*/{}, FormFiller::RefillOptions::NotRefill());
+  std::vector<FormFieldData> previewed_fields =
+      PreviewOtpForm(form, form.fields()[0], otp_fill_data);
 
   ASSERT_EQ(previewed_fields.size(), 1u);
-  EXPECT_THAT(previewed_fields[0], AutofilledWith(u"123456"));
+  EXPECT_EQ(previewed_fields[0].global_id(), form.fields()[0].global_id());
+  EXPECT_THAT(previewed_fields[0],
+              AutofilledWith(std::u16string(6, kMidlineEllipsisPlainDot)));
 
   // Browser cache must remain untouched on preview.
   EXPECT_NE(form_structure->field(0)->last_modifier(),
@@ -3646,7 +3758,7 @@ TEST_F(FormFillerTest, PreviewOtp_SingleField) {
   EXPECT_FALSE(form_structure->field(0)->autofilled_type());
 }
 
-// Tests previewing OTP values on a multi-field form.
+// Tests previewing OTP values on a multi-field form masks each character.
 TEST_F(FormFillerTest, PreviewOtp_MultiField) {
   FormData form = FormSeen(
       {.fields = {
@@ -3663,29 +3775,14 @@ TEST_F(FormFillerTest, PreviewOtp_MultiField) {
   OtpFillData otp_fill_data = CreateFillDataForOtpSuggestion(
       *form_structure, *form_structure->field(0), u"4321");
 
-  std::vector<FormFieldData> previewed_fields;
-  EXPECT_CALL(
-      autofill_driver(),
-      ApplyFormAction(mojom::FormActionType::kFill,
-                      mojom::ActionPersistence::kPreview, _, _, _, _, _))
-      .WillOnce([&previewed_fields](
-                    mojom::FormActionType, mojom::ActionPersistence,
-                    base::span<const FormFieldData> data, const FillId&, bool,
-                    const url::Origin&,
-                    const absl::flat_hash_map<FieldGlobalId, FieldType>&) {
-        previewed_fields = base::ToVector(data);
-        return base::ToVector(previewed_fields, &FormFieldData::global_id);
-      });
+  std::vector<FormFieldData> previewed_fields =
+      PreviewOtpForm(form, form.fields()[0], otp_fill_data);
 
-  form_filler().FillOrPreviewForm(
-      mojom::ActionPersistence::kPreview, FillingProduct::kOneTimePassword,
-      &otp_fill_data, *form_structure, *form_structure->field(0),
-      AutofillTriggerSource::kPopup, /*blocked_fields=*/{}, FillId::Create(),
-      /*forced_fill_values=*/{}, FormFiller::RefillOptions::NotRefill());
-
-  EXPECT_THAT(previewed_fields,
-              ElementsAre(AutofilledWith(u"4"), AutofilledWith(u"3"),
-                          AutofilledWith(u"2"), AutofilledWith(u"1")));
+  const std::u16string expected_dot(1, kMidlineEllipsisPlainDot);
+  EXPECT_THAT(
+      previewed_fields,
+      ElementsAre(AutofilledWith(expected_dot), AutofilledWith(expected_dot),
+                  AutofilledWith(expected_dot), AutofilledWith(expected_dot)));
 
   for (size_t i = 0; i < 4; ++i) {
     EXPECT_NE(form_structure->field(i)->last_modifier(),
@@ -3694,6 +3791,38 @@ TEST_F(FormFillerTest, PreviewOtp_MultiField) {
               FillingProduct::kNone);
     EXPECT_FALSE(form_structure->field(i)->autofilled_type());
   }
+}
+
+// Tests that `<select>` elements are skipped rather than masked on OTP preview.
+TEST_F(FormFillerTest, PreviewOtp_SkipsSelectElement) {
+  FormData form = FormSeen(
+      {.fields = {
+           {.role = ONE_TIME_CODE, .autocomplete_attribute = "one-time-code"},
+           {.role = ONE_TIME_CODE,
+            .autocomplete_attribute = "one-time-code",
+            .form_control_type = FormControlType::kSelectOne,
+            .select_options = {{{.value = u"123456", .text = u"123456"}}}}}});
+
+  FormStructure* form_structure = GetFormStructure(form);
+  ASSERT_TRUE(form_structure);
+  ASSERT_EQ(form_structure->fields().size(), 2u);
+
+  const OtpFillData otp_fill_data = {{form.fields()[0].global_id(), u"123456"},
+                                     {form.fields()[1].global_id(), u"123456"}};
+
+  std::vector<FormFieldData> previewed_fields =
+      PreviewOtpForm(form, form.fields()[0], otp_fill_data);
+
+  ASSERT_EQ(previewed_fields.size(), 1u);
+  EXPECT_EQ(previewed_fields[0].global_id(), form.fields()[0].global_id());
+  EXPECT_THAT(previewed_fields[0],
+              AutofilledWith(std::u16string(6, kMidlineEllipsisPlainDot)));
+
+  // Filling after preview must still fill both the text field and the select
+  // element with the unmasked OTP value.
+  FormData filled_form = AutofillForm(form, form.fields()[0], &otp_fill_data);
+  EXPECT_THAT(filled_form.fields(), ElementsAre(AutofilledWith(u"123456"),
+                                                AutofilledWith(u"123456")));
 }
 
 // Tests skip reasons determined for OTP filling using

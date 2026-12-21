@@ -5,7 +5,7 @@
 #ifndef COMPONENTS_EMBEDDER_SUPPORT_ANDROID_CONTEXTMENU_CONTEXT_MENU_BUILDER_H_
 #define COMPONENTS_EMBEDDER_SUPPORT_ANDROID_CONTEXTMENU_CONTEXT_MENU_BUILDER_H_
 
-#include "base/android/scoped_java_ref.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/menus/android/menu_model_bridge.h"
 
 namespace content {
@@ -15,14 +15,16 @@ class RenderFrameHost;
 
 namespace context_menu {
 
-// Builds Java ContextMenuParams.
-base::android::ScopedJavaGlobalRef<jobject> BuildJavaContextMenuParams(
+// Builds Java ContextMenuParams. The referrer is derived from
+// `params.frame_url` without falling back to `params.page_url` when
+// `params.frame_url` is empty.
+jni_zero::ScopedJavaGlobalRef<jobject> BuildJavaContextMenuParams(
     const content::ContextMenuParams& params,
     ui::MenuModel* menu_model,
     content::RenderFrameHost& initiator_frame_host);
 
 content::ContextMenuParams* ContextMenuParamsFromJavaObject(
-    const base::android::JavaRef<jobject>& jcontext_menu_params);
+    jni_zero::JavaRef<jobject> jcontext_menu_params);
 
 }  // namespace context_menu
 

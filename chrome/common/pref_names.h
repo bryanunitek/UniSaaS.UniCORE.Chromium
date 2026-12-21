@@ -1087,10 +1087,6 @@ inline constexpr char kUserAgentReduction[] = "user_agent_reduction";
 inline constexpr char kSidePanelIdToWidth[] = "side_panel.id_to_width";
 
 #if !BUILDFLAG(IS_ANDROID)
-// Boolean determining whether the organizer panel entrypoint is displayed in
-// the tab strip.
-inline constexpr char kOrganizerPanelEntrypointEnabled[] =
-    "organizer_panel.entrypoint_enabled";
 // Dictionary mapping organizer panel section IDs to a boolean indicating
 // whether the section is expanded.
 inline constexpr char kOrganizerPanelSectionsExpanded[] =
@@ -1122,10 +1118,6 @@ inline constexpr char kGoogleSearchSidePanelEnabled[] =
 inline constexpr char kTabSearchPinnedToTabstrip[] =
     "tab_search.pinned_to_tabstrip";
 
-// Boolean determining whether the organizer panel button is pinned to the tab
-// strip.
-inline constexpr char kOrganizerPanelPinnedToTabstrip[] =
-    "organizer_panel.pinned_to_tabstrip";
 inline constexpr char kProjectsPanelPinnedToTabstrip[] =
     "projects_panel.pinned_to_tabstrip";
 
@@ -1142,29 +1134,29 @@ inline constexpr char kTabScrollButtonsPinnedToTabstrip[] =
 // Boolean determining whether vertical tabs are enabled.
 inline constexpr char kVerticalTabsEnabled[] = "vertical_tabs.enabled";
 
-// Boolean determining whether expand on hover for vertical tabs is enabled.
-inline constexpr char kVerticalTabsExpandOnHoverEnabled[] =
-    "vertical_tabs.expand_on_hover";
-
 // Records whether the user has enabled vertical tabs for the first time.
 inline constexpr char kVerticalTabsEnabledFirstTime[] =
     "vertical_tabs.enabled_first_time";
-
-// Boolean representing the most recently used vertical tab strip collapse
-// state. Only used during startup when session restore is not used.
-inline constexpr char kVerticalTabsCollapsedState[] =
-    "vertical_tabs.collapsed_state";
-
-// Integer representing the most recently used vertical tab strip uncollapsed
-// width. Only used during startup when session restore is not used.
-inline constexpr char kVerticalTabsUncollapsedWidth[] =
-    "vertical_tabs.uncollapsed_width";
 
 // Time representing the last time the everything menu button in the vertical
 // tab strip top container was pressed.
 inline constexpr char kVerticalTabsEverythingMenuLastPressed[] =
     "vertical_tabs.everything_menu_last_pressed";
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+// Boolean representing the most recently used vertical tab strip collapse
+// state. On desktop, only used during startup when session restore is not used.
+inline constexpr char kVerticalTabsCollapsedState[] =
+    "vertical_tabs.collapsed_state";
+
+// Boolean determining whether expand on hover for vertical tabs is enabled.
+inline constexpr char kVerticalTabsExpandOnHoverEnabled[] =
+    "vertical_tabs.expand_on_hover";
+
+// Integer representing the most recently used vertical tab strip uncollapsed
+// width. On desktop, only used during startup when session restore is not used.
+inline constexpr char kVerticalTabsUncollapsedWidth[] =
+    "vertical_tabs.uncollapsed_width";
 
 #if BUILDFLAG(ENABLE_COMPOSE)
 // Boolean indicating whether or not the Compose FRE has been completed.
@@ -1435,6 +1427,14 @@ inline constexpr char kDownloadAllowedURLsForOpenByPolicy[] =
 inline constexpr char kProtocolHandlerPerOriginAllowedProtocols[] =
     "protocol_handler.allowed_origin_protocol_pairs";
 
+#if BUILDFLAG(IS_CHROMEOS)
+// Dictionary of origins that have permission to launch an ARC app for a given
+// external protocol without first prompting the user. Each origin is a nested
+// dictionary mapping protocol scheme -> Android package name string.
+inline constexpr char kArcExternalProtocolPerOriginAllowedPackages[] =
+    "protocol_handler.arc_allowed_origin_protocol_packages";
+#endif
+
 // String containing the last known intranet redirect URL, if any.  See
 // intranet_redirect_detector.h for more information.
 inline constexpr char kLastKnownIntranetRedirectOrigin[] =
@@ -1468,6 +1468,16 @@ inline constexpr char kScheduledRestartLastNudgeTime[] =
 // Cleared as soon as it is read after session restore.
 inline constexpr char kScheduledRestartHatsPendingSurvey[] =
     "restart.scheduled_restart_hats_pending_survey";
+
+// Integer `chrome::RestartReason` value persisted when Chrome commits to
+// restarting during shutdown. Cleared on non-restart exits and OS session end;
+// consumed on next startup.
+inline constexpr char kPendingRestartReason[] = "restart.pending_reason";
+
+// Dictionary capturing minimal metadata (previous version, clean quit flag, and
+// OS shutdown flag) when Desktop Chrome commits to shutting down. Consumed on
+// next startup.
+inline constexpr char kShutdownSnapshot[] = "shutdown.snapshot";
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 // Pref name for controlling presentation of promotions, including full-tab
@@ -1532,7 +1542,7 @@ inline constexpr char kNtpAndroidCustomBackgroundDict[] =
 inline constexpr char kNtpAndroidCustomBackgroundLocalToDevice[] =
     "ntp.android_custom_background_local_to_device";
 
-// Dictionary pref for the selected Chrome color information.
+// Dictionary pref for the selected Chrome color or custom color.
 inline constexpr char kNtpAndroidChromeColorDict[] =
     "ntp.android_chrome_color_dict";
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -1832,17 +1842,10 @@ inline constexpr char kWebAppsPreferences[] = "web_apps.web_app_ids";
 
 #if BUILDFLAG(IS_CHROMEOS)
 // The current migration state for PWA navigation capturing on ChromeOS, stored
-// as an integer matching values in `web_app::MigrationState`. Default
-// initialized to match that on-by-default is not enabled on ChromeOS.
+// as an integer matching values in `web_app::MigrationState`. Defaults to
+// kDefaultOff, which means that the default-on migration did not run yet.
 inline constexpr char kLastNavigationCapturingMigrationState[] =
     "web_apps.last_navigation_capturing_migration_state";
-
-// A list of web app IDs that were set as the preferred app for capturing
-// supported links before migration was executed to start capturing by default.
-// Used as a backup to revert changes if the user turns off capturing by default
-// on ChromeOS.
-inline constexpr char kWebAppsPreviouslyAppSupportedLinks[] =
-    "web_apps.previously_app_supported_links";
 #endif
 
 // The default audio capture device used by the Media content setting.

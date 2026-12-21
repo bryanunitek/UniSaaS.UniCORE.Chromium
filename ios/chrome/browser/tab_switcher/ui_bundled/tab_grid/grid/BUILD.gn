@@ -87,7 +87,9 @@ source_set("grid_ui") {
     ":grid_item_identifier",
     ":grid_ui_constants",
     ":grid_view_controller_mutator",
+    ":tab_actuation_overlay_view",
     "//base",
+    "//base:i18n",
     "//components/saved_tab_groups/public",
     "//components/supervised_user/core/common",
     "//ios/chrome/app/strings",
@@ -213,6 +215,19 @@ source_set("activity_label_view") {
   ]
 }
 
+source_set("tab_actuation_overlay_view") {
+  sources = [
+    "tab_actuation_overlay_view.h",
+    "tab_actuation_overlay_view.mm",
+  ]
+  deps = [
+    ":grid_ui_constants",
+    "//ios/chrome/browser/intelligence/actor/ui:actor_overlay_views",
+    "//ios/chrome/common/ui/colors",
+    "//ios/chrome/common/ui/util",
+  ]
+}
+
 source_set("unit_tests") {
   testonly = true
 
@@ -220,15 +235,20 @@ source_set("unit_tests") {
     "grid_item_identifier_unittest.mm",
     "grid_utils_unittest.mm",
     "grid_view_controller_unittest.mm",
+    "tab_actuation_unittest.mm",
   ]
 
   deps = [
+    ":activity_label_view",
     ":grid_item_identifier",
     ":grid_ui",
+    ":grid_ui_constants",
     ":grid_utils",
     ":grid_view_controller_mutator",
+    ":tab_actuation_overlay_view",
     ":test_fixture",
     "//base",
+    "//base:i18n",
     "//base/test:test_support",
     "//components/collaboration:test_support",
     "//components/commerce/core:feature_list",
@@ -264,10 +284,12 @@ source_set("unit_tests") {
     "//ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/transitions",
     "//ios/chrome/browser/tab_switcher/ui_bundled/test:fakes",
     "//ios/chrome/test:test_support",
+    "//ios/chrome/test/app:test_support",
     "//ios/web/public",
     "//ios/web/public/test",
     "//ios/web/public/test/fakes",
     "//third_party/ocmock",
+    "//ui/base",
   ]
 }
 
@@ -282,8 +304,10 @@ source_set("test_fixture") {
   deps = [
     "//base",
     "//base/test:test_support",
+    "//components/commerce/core:shopping_service_test_support",
     "//components/saved_tab_groups/test_support",
     "//components/unified_consent",
+    "//ios/chrome/browser/commerce/model:shopping_service",
     "//ios/chrome/browser/history/model",
     "//ios/chrome/browser/main/model",
     "//ios/chrome/browser/saved_tab_groups/model",

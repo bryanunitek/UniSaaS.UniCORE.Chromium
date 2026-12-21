@@ -47,6 +47,7 @@
 #include "ui/base/models/menu_separator_types.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
+#include "ui/base/scoped_time.h"
 #include "ui/base/window_open_disposition_utils.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
@@ -204,6 +205,8 @@ actions::ActionInvocationContext BuildActionInvocationContext(
       .SetProperty(kSidePanelOpenTriggerKey,
                    static_cast<std::underlying_type_t<SidePanelOpenTrigger>>(
                        SidePanelOpenTrigger::kAppMenu))
+      .SetProperty(chrome::kActionInvocationEventTimeKey,
+                   ui::ScopedTime::GetCurrent(ui::kInputEventTime))
       .Build();
 }
 
@@ -1149,12 +1152,8 @@ void ActionAppMenu::ConfigureMenuItem(views::MenuItemView* menu_item,
                                       bool add_top_padding,
                                       bool add_bottom_padding) {
   const auto* provider = ChromeLayoutProvider::Get();
-  const bool is_notification =
-      child_base->GetProperty(AppMenuActionItem::kDisplayTypeKey) ==
-      AppMenuActionItem::DisplayType::kNotification;
-  const int default_icon_size = provider->GetDistanceMetric(
-      is_notification ? DISTANCE_ACTION_APP_MENU_NOTIFICATION_ICON_SIZE
-                      : DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE);
+  const int default_icon_size =
+      provider->GetDistanceMetric(DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE);
 
   if (const std::u16string* minor_text =
           child_base->GetProperty(AppMenuActionItem::kMinorTextKey);
@@ -1205,7 +1204,8 @@ void ActionAppMenu::ConfigureMenuItem(views::MenuItemView* menu_item,
     content_height = std::max(content_height, menu_item->GetLabelTextHeight());
   }
 
-  const int vertical_padding = (target_item_height - content_height) / 2;
+  const int vertical_padding =
+      std::max(0, (target_item_height - content_height) / 2);
 
   menu_item->set_vertical_margin(vertical_padding);
 
@@ -1246,23 +1246,14 @@ void ActionAppMenu::PopulateSearchBar(views::MenuItemView* view_parent,
   search_item->set_children_use_full_width(true);
   search_item->set_vertical_margin(0);
   search_item->SetIsPinned(true);
-
-  const auto* provider = ChromeLayoutProvider::Get();
-  // The search bar applies its own insets
-  // (`INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN`), whose top margin assumes the
-  // menu's top border sits directly above it. When a notification header sits
-  // above the search bar instead, add the difference so the gap above the
-  // search field matches the gap below it to the divider.
-  gfx::Insets margins;
-  if (has_notification_header_) {
-    const gfx::Insets search_bar_margins =
-        provider->GetInsetsMetric(INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN);
-    margins.set_top(search_bar_margins.bottom() - search_bar_margins.top());
+  // When the search bar sits at the top of the menu, suppress the container's
+  // top border inset so the search field provides its own top padding.
+  if (!has_notification_header_) {
+    view_parent->GetSubmenu()->set_suppress_top_border_inset(true);
   }
 
-  auto search_bar = std::make_unique<AppMenuSearchBarView>();
-  search_bar->SetProperty(views::kMarginsKey, margins);
-  search_bar_ = search_item->AddChildView(std::move(search_bar));
+  search_bar_ =
+      search_item->AddChildView(std::make_unique<AppMenuSearchBarView>());
 
   search_query_changed_subscription_ =
       search_bar_->AddQueryChangedCallback(base::BindRepeating(

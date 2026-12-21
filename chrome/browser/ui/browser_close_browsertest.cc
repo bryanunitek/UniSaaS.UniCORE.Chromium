@@ -4,6 +4,8 @@
 
 #include <stddef.h>
 
+#include <map>
+
 #include "base/check_op.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
@@ -90,8 +92,12 @@ class BrowserCloseTest : public InProcessBrowserTest {
 
  protected:
   // Track mocked download core services
-  std::map<Profile*, MockDownloadCoreService*> mock_services_;
-  std::map<Profile*, std::unique_ptr<ChromeDownloadManagerDelegate>> delegates_;
+  std::map<raw_ptr<Profile, DanglingUntriaged>,
+           raw_ptr<MockDownloadCoreService, DanglingUntriaged>>
+      mock_services_;
+  std::map<raw_ptr<Profile, DanglingUntriaged>,
+           std::unique_ptr<ChromeDownloadManagerDelegate>>
+      delegates_;
 
   // Helper to dynamically create a real profile
   Profile* CreateProfile() {
@@ -160,7 +166,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseTest, LastIncognito) {
   EXPECT_EQ(num_downloads_blocking, 1);
 
   EXPECT_EQ(false, UnloadController::From(incognito_browser)
-                       ->CanCloseWithInProgressDownloads());
+                       ->CanCloseWithInProgressDownloadsForTesting());
 }
 
 // Last incognito window close with no downloads => no warning.
@@ -232,13 +238,11 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseTest, LastRegular) {
                 &num_downloads_blocking));
   EXPECT_EQ(num_downloads_blocking, 1);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS)
-  EXPECT_EQ(
-      true,
-      UnloadController::From(browser())->CanCloseWithInProgressDownloads());
+  EXPECT_EQ(true, UnloadController::From(browser())
+                      ->CanCloseWithInProgressDownloadsForTesting());
 #else
-  EXPECT_EQ(
-      false,
-      UnloadController::From(browser())->CanCloseWithInProgressDownloads());
+  EXPECT_EQ(false, UnloadController::From(browser())
+                       ->CanCloseWithInProgressDownloadsForTesting());
 #endif
 }
 
@@ -382,9 +386,8 @@ IN_PROC_BROWSER_TEST_F(BrowserCloseTest, LastGuest) {
                 ->OkToCloseWithInProgressDownloads(&num_downloads_blocking));
   EXPECT_EQ(num_downloads_blocking, 1);
 
-  EXPECT_EQ(
-      false,
-      UnloadController::From(guest_browser)->CanCloseWithInProgressDownloads());
+  EXPECT_EQ(false, UnloadController::From(guest_browser)
+                       ->CanCloseWithInProgressDownloadsForTesting());
 }
 
 // Last guest window close with no downloads => no warning.

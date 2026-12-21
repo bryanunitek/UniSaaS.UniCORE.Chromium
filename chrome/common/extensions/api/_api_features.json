@@ -42,6 +42,20 @@
     "dependencies": ["manifest:agent"],
     "contexts": ["privileged_extension"]
   },
+  "agentProvider": {
+    "dependencies": ["permission:agentProvider"],
+    "contexts": ["privileged_extension"]
+  },
+  "apcPrivate": {
+    "contexts": ["privileged_extension"],
+    "dependencies": ["permission:apcPrivate"]
+  },
+  "apcPrivate.getDomNodeId": {
+    "contexts": ["content_script"]
+  },
+  "apcPrivate.getNodeForDomNodeId": {
+    "contexts": ["content_script"]
+  },
   "contextualTasksPrivate": {
     "contexts": ["privileged_extension"],
     "dependencies": ["permission:contextualTasksPrivate"],
@@ -57,20 +71,6 @@
   "experimentalAiData": {
     "contexts": ["privileged_extension"],
     "dependencies": ["permission:experimentalAiData"]
-  },
-  "experimentalAiData.getNodeForDomNodeId": {
-    "contexts": ["content_script"],
-    "component_extensions_auto_granted": false,
-    "allowlist": [
-      "C01350F1D6603DCC4F1340831ABBB089BF7E56E0"  // APC Debugging Extension
-    ]
-  },
-  "experimentalAiData.getDomNodeId": {
-    "contexts": ["content_script"],
-    "component_extensions_auto_granted": false,
-    "allowlist": [
-      "C01350F1D6603DCC4F1340831ABBB089BF7E56E0"  // APC Debugging Extension
-    ]
   },
   "glicPrivate": {
     "contexts": ["privileged_extension"],
@@ -182,8 +182,7 @@
     "contexts": ["webui"],
     "matches": [
       "chrome://bookmarks/*",
-      "chrome://bookmarks-side-panel.top-chrome/*",
-      "chrome://read-later.top-chrome/*"
+      "chrome://bookmarks-side-panel.top-chrome/*"
     ],
     // "desktop_android" is not supported.
     "platforms": ["chromeos", "linux", "mac", "win"]
@@ -198,7 +197,6 @@
     "matches": [
       "chrome://bookmarks/*",
       "chrome://bookmarks-side-panel.top-chrome/*",
-      "chrome://read-later.top-chrome/*",
       "chrome://welcome/*"
     ]
   }],
@@ -693,10 +691,6 @@
     "dependencies": ["manifest:page_action"],
     "contexts": ["privileged_extension"]
   },
-  "pageCapture": {
-    "dependencies": ["permission:pageCapture"],
-    "contexts": ["privileged_extension"]
-  },
   "passwordsPrivate": [{
     "dependencies": ["permission:passwordsPrivate"],
     "contexts": ["privileged_extension"]
@@ -726,10 +720,6 @@
   },
   "privacy": {
     "dependencies": ["permission:privacy"],
-    "contexts": ["privileged_extension"]
-  },
-  "processes": {
-    "dependencies": ["permission:processes"],
     "contexts": ["privileged_extension"]
   },
   "imageWriterPrivate": {
@@ -819,7 +809,6 @@
     "matches": [
       "chrome://bookmarks/*",
       "chrome://bookmarks-side-panel.top-chrome/*",
-      "chrome://read-later.top-chrome/*",
       "chrome://tab-strip.top-chrome/*"
     ]
   }, {
@@ -930,17 +919,6 @@
   "webrtcLoggingPrivate": {
     "dependencies": ["permission:webrtcLoggingPrivate"],
     "contexts": ["privileged_extension"]
-  },
-  "webrtcLoggingPrivate.getLogsDirectory": {
-    "component_extensions_auto_granted": false,
-    "allowlist": [
-      // Extension used for API test.
-      "ADFA45434ABA2F1A4647E673F53FF37F8F6047A3",
-      "4F25792AF1AA7483936DE29C07806F203C7170A0",  // http://crbug.com/40545416
-      "BD8781D757D830FC2E85470A1B6E8A718B7EE0D9",  // http://crbug.com/40545416
-      "4AC2B6C63C6480D150DFDA13E4A5956EB1D0DDBB",  // http://crbug.com/40545416
-      "81986D4F846CEDDDB962643FA501D1780DD441BB"   // http://crbug.com/40545416
-    ]
   },
   "webviewTag": {
     "internal": true,

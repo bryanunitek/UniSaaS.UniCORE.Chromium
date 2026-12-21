@@ -889,6 +889,7 @@ source_set("prevent_close_test_support") {
     "//components/policy/core/common:test_support",
     "//components/webapps/common",
     "//ui/base:types",
+    "//ui/base/mojom",
   ]
 }
 
@@ -929,6 +930,7 @@ source_set("web_applications_unit_tests") {
     "commands/fetch_manifest_and_update_command_unittest.cc",
     "commands/generated_icon_fix_command_unittest.cc",
     "commands/install_app_locally_command_unittest.cc",
+    "commands/install_from_info_command_unittest.cc",
     "commands/install_from_sync_command_unittest.cc",
     "commands/install_migrate_to_app_command_unittest.cc",
     "commands/launch_or_reparent_web_contents_into_app_command_unittest.cc",
@@ -983,7 +985,6 @@ source_set("web_applications_unit_tests") {
     "jobs/manifest_to_web_app_install_info_job_unittest.cc",
     "jobs/migration_target_install_job_unittest.cc",
     "jobs/uninstall/web_app_uninstall_and_replace_job_unittest.cc",
-    "link_capturing_features_unittest.cc",
     "locks/web_app_lock_manager_unittest.cc",
     "model/management_data_unittest.cc",
     "os_integration/file_handling_sub_manager_unittest.cc",
@@ -1002,6 +1003,7 @@ source_set("web_applications_unit_tests") {
     "sub_apps/metrics_helper_unittest.cc",
     "trusted_icon_installs_unittest.cc",
     "url_pattern_with_regex_matcher_unittest.cc",
+    "user_uninstalled_preinstalled_web_app_prefs_unittest.cc",
     "visited_manifest_manager_unittest.cc",
     "web_app_command_manager_unittest.cc",
     "web_app_command_scheduler_unittest.cc",
@@ -1221,7 +1223,6 @@ source_set("web_applications_browser_tests") {
     "commands/fetch_manifest_and_install_command_browsertest.cc",
     "commands/fetch_manifest_and_update_command_browsertest.cc",
     "commands/garbage_collect_storage_partitions_command_browsertest.cc",
-    "commands/install_from_info_command_browsertest.cc",
     "commands/install_from_sync_command_browsertest.cc",
     "commands/install_migrate_to_app_command_browsertest.cc",
     "commands/launch_or_reparent_web_contents_into_app_command_browsertest.cc",
@@ -1249,7 +1250,6 @@ source_set("web_applications_browser_tests") {
     "isolated_web_apps/isolated_web_app_perftest.cc",
     "isolated_web_apps/isolated_web_app_permissions_policy_browsertest.cc",
     "isolated_web_apps/isolated_web_app_throttle_browsertest.cc",
-    "isolated_web_apps/isolated_web_app_trust_checker_browsertest.cc",
     "isolated_web_apps/isolated_web_app_uninstall_browsertest.cc",
     "isolated_web_apps/isolated_web_app_url_loader_factory_browsertest.cc",
     "isolated_web_apps/isolated_web_app_user_installed_manager_browsertest.cc",
@@ -1259,7 +1259,6 @@ source_set("web_applications_browser_tests") {
     "isolated_web_apps/unframed_browsertest.cc",
     "isolated_web_apps/update/isolated_web_app_update_manager_browsertest.cc",
     "navigation_capturing_browser_navigator_browsertest.cc",
-    "navigation_capturing_forced_off_browsertest.cc",
     "policy/pre_redirection_url_observer_browsertest.cc",
     "policy/web_app_policy_manager_browsertest.cc",
     "preinstalled_web_app_manager_browsertest.cc",
@@ -1270,7 +1269,6 @@ source_set("web_applications_browser_tests") {
     "sub_apps/sub_apps_admin_policy_browsertest.cc",
     "sub_apps/sub_apps_permissions_policy_browsertest.cc",
     "sub_apps/sub_apps_service_impl_browsertest.cc",
-    "user_uninstalled_preinstalled_web_app_prefs_browsertest.cc",
     "web_app_audio_focus_browsertest.cc",
     "web_app_automation_browsertest.cc",
     "web_app_browser_controller_browsertest.cc",
@@ -1444,7 +1442,10 @@ source_set("web_applications_browser_tests") {
   }
 
   if (!is_android) {
-    deps += [ "//chrome/browser/ui/views/frame:browser_view_header" ]
+    deps += [
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+    ]
   }
 }
 

@@ -15,6 +15,7 @@
 #include "ash/constants/ash_pref_names.h"
 #include "base/containers/flat_set.h"
 #include "base/feature_list.h"
+#include "base/json/values_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
@@ -23,7 +24,10 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
+#include "base/time/time.h"
 #include "base/values.h"
+#include "chromeos/ash/components/dbus/dlcservice/dlcservice.pb.h"
 #include "chromeos/ash/components/dbus/dlcservice/fake_dlcservice_client.h"
 #include "components/live_caption/pref_names.h"
 #include "components/prefs/testing_pref_service.h"
@@ -119,6 +123,10 @@ class SodaInstallerImplChromeOSTest : public testing::Test {
     soda_installer_impl_->Init(pref_service_.get(), pref_service_.get());
   }
 
+  void InstallSoda() {
+    SodaInstaller::GetInstance()->InstallSoda(pref_service_.get());
+  }
+
   void InstallLanguage(std::string_view language) {
     soda_installer_impl_->InstallLanguage(language, pref_service_.get());
   }
@@ -138,8 +146,39 @@ class SodaInstallerImplChromeOSTest : public testing::Test {
   }
 
   void SetUninstallTimer() {
-    soda_installer_impl_->SetUninstallTimer(pref_service_.get(),
-                                            GetLanguageName(kEnglishLocale));
+    SetUninstallTimer(GetLanguageName(kEnglishLocale));
+  }
+
+  void SetUninstallTimer(std::string_view language) {
+    soda_installer_impl_->SetUninstallTimer(pref_service_.get(), language);
+  }
+
+  void DisableAllSodaFeatures() {
+    SetDictationEnabled(false);
+    SetLiveCaptionEnabled(false);
+    SetHeadlessCaptionEnabled(false);
+    SetProjectorCreationFlowEnabled(false);
+  }
+
+  base::flat_set<std::string> GetExistingDlcIds() {
+    base::test::TestFuture<std::string_view, const dlcservice::DlcsWithContent&>
+        future;
+    fake_dlcservice_client_.GetExistingDlcs(future.GetCallback());
+    const dlcservice::DlcsWithContent& dlcs = future.Get<1>();
+    base::flat_set<std::string> ids;
+    for (const auto& info : dlcs.dlc_infos()) {
+      ids.insert(info.id());
+    }
+    return ids;
+  }
+
+  bool WasSodaUsedRecently() {
+    return soda_installer_impl_->WasSodaUsedRecently(pref_service_.get());
+  }
+
+  base::Time GetScheduledDeletionTime(std::string_view language) const {
+    return soda_installer_impl_->GetScheduledDeletionTime(pref_service_.get(),
+                                                          language);
   }
 
   void FastForwardBy(base::TimeDelta delta) {
@@ -547,20 +586,27 @@ TEST_F(SodaInstallerImplChromeOSTest, AvailableLanguagesHaveDlcs) {
   }
 }
 
-// Pins which available languages speech::GetLanguageCode() can't resolve:
-// only languages with a desktop component config have a LanguageCode there,
-// so callers that go through it treat the regional variants as unsupported.
-TEST_F(SodaInstallerImplChromeOSTest, AvailableLanguagesWithoutLanguageCode) {
-  std::vector<std::string> unresolved;
-  for (const std::string& language : GetInstance()->GetAvailableLanguages()) {
-    if (GetLanguageCode(language) == LanguageCode::kNone) {
-      unresolved.push_back(language);
+// Every available ChromeOS language pack must round-trip through
+// `GetLanguageCode()` and `GetLanguageName()`, and install under that same
+// `LanguageCode` in `SodaInstallerImplChromeOS`, with and without Conch packs.
+TEST_F(SodaInstallerImplChromeOSTest, AvailableLanguagesRoundTripLanguageCode) {
+  for (const bool conch : {false, true}) {
+    SCOPED_TRACE(conch);
+    GetInstance()->UninstallSodaForTesting();
+    base::test::ScopedFeatureList scoped_feature_list_internal;
+    scoped_feature_list_internal.InitWithFeatureState(
+        kFeatureManagementCrosSodaConchLanguages, conch);
+    for (const std::string& language : GetInstance()->GetAvailableLanguages()) {
+      const LanguageCode code = GetLanguageCode(language);
+      ASSERT_NE(code, LanguageCode::kNone) << language;
+      EXPECT_EQ(GetLanguageName(code), language);
+      ASSERT_FALSE(IsLanguageInstalled(code)) << language;
+      InstallLanguage(language);
+      ASSERT_TRUE(base::test::RunUntil([&]() {
+        return IsLanguageInstalled(code);
+      })) << language;
     }
   }
-  EXPECT_THAT(unresolved,
-              ::testing::IsSupersetOf({"en-GB", "de-AT", "es-US", "fr-CA"}));
-  EXPECT_THAT(unresolved, ::testing::Not(::testing::Contains("en-US")));
-  EXPECT_THAT(unresolved, ::testing::Not(::testing::Contains("cmn-Hant-TW")));
 }
 
 TEST_F(SodaInstallerImplChromeOSTest, LanguagePackForTesting) {
@@ -660,6 +706,679 @@ TEST_F(SodaInstallerImplChromeOSTest,
   Init();
   RunUntilIdle();
   ASSERT_TRUE(IsSodaInstalled());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       UninstallRegionalLanguageAndSodaAfterThirtyDays) {
+  base::HistogramTester histogram_tester;
+  Init();
+  InstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsSodaInstalled() && IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .contains("en-GB"));
+  EXPECT_THAT(GetExistingDlcIds(), testing::UnorderedElementsAre(
+                                       "libsoda", "libsoda-model-en-us-df24d2",
+                                       "libsoda-model-en-gb-df24d2"));
+
+  DisableAllSodaFeatures();
+  SetUninstallTimer("en-US");
+  SetUninstallTimer("en-GB");
+  // Add an orphan regional timer entry not in `kSodaRegisteredLanguagePacks` so
+  // `UnregisterLanguages()` clearing the dict during `UninstallSoda()` is
+  // exercised.
+  SetUninstallTimer("fr-CA");
+  EXPECT_TRUE(WasSodaUsedRecently());
+
+  // Once the 30-day window elapses, both packs, libsoda, and any orphan
+  // regional timer entries are cleared.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(kEnglishLocale) &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+  histogram_tester.ExpectBucketCount(
+      GetUninstalledDueToExpirationMetricForLanguage("en-GB"), true, 1);
+
+  // Reinstalling the expired regional pack records the redownload metric and
+  // schedules a fresh deletion timer.
+  SetDictationEnabled(true);
+  InstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return IsLanguageInstalled(LanguageCode::kEnGb); }));
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .contains("en-GB"));
+  histogram_tester.ExpectBucketCount(
+      GetRedownloadedAfterExpirationMetricForLanguage("en-GB"), true, 1);
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       RegionalLanguageKeptWhileUsedRecentlyAndExpiresLater) {
+  Init();
+  InstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsSodaInstalled() && IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  DisableAllSodaFeatures();
+  FastForwardBy(kSodaUninstallTime / 2);
+  // Refresh only the regional pack's timer using lowercase input to verify
+  // case-insensitive canonicalization to the "en-GB" dict key.
+  const base::Time expected_en_gb_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  SetUninstallTimer("en-gb");
+  const base::DictValue& regional_times =
+      pref_service().GetDict(prefs::kSodaRegionalScheduledDeletionTimes);
+  EXPECT_EQ(regional_times.size(), 1u);
+  EXPECT_EQ(base::ValueToTime(regional_times.Find("en-GB")),
+            expected_en_gb_deletion_time);
+
+  // At day 30, en-US expires while en-GB keeps SODA alive.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(kEnglishLocale) &&
+           IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(WasSodaUsedRecently());
+  EXPECT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-GB"}));
+  EXPECT_EQ(GetScheduledDeletionTime("en-GB"), expected_en_gb_deletion_time);
+
+  // At day 45, en-GB's deletion window elapses and en-GB and libsoda uninstall.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       PreexistingRegionalLanguageWithoutTimerGetsSeededAndExpires) {
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-GB"}));
+  ASSERT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+
+  // First Init() seeds a 30-day timer instead of leaving the pack stuck
+  // indefinitely or uninstalling it immediately on upgrade.
+  const base::Time expected_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  const base::Value* seeded_time =
+      pref_service()
+          .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+          .Find("en-GB");
+  ASSERT_NE(seeded_time, nullptr);
+  EXPECT_EQ(base::ValueToTime(seeded_time), expected_deletion_time);
+  EXPECT_TRUE(WasSodaUsedRecently());
+
+  // Once the seeded 30-day window elapses, both en-GB and libsoda uninstall.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       UninstallRegionalLanguageClearsScheduledDeletionTime) {
+  Init();
+  InstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsSodaInstalled() && IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+  ASSERT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .contains("en-GB"));
+
+  // Non-regional and unsupported locales do not write to the regional dict.
+  SetUninstallTimer("en-US");
+  SetUninstallTimer("xx-YY");
+  EXPECT_EQ(
+      pref_service().GetDict(prefs::kSodaRegionalScheduledDeletionTimes).size(),
+      1u);
+
+  UninstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !IsLanguageInstalled(LanguageCode::kEnGb); }));
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+
+  // Uninstalling a regional locale that has a timer entry but is not in
+  // `kSodaRegisteredLanguagePacks` still clears the dict entry.
+  SetUninstallTimer("fr-CA");
+  ASSERT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .contains("fr-CA"));
+  UninstallLanguage("fr-CA");
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       HandlesNonCanonicalCaseRegionalLanguageEntry) {
+  base::HistogramTester histogram_tester;
+  SetDlcInstallRootPath("/some/where");
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-gb"}));
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+  EXPECT_FALSE(GetInstance()->GetLanguagePath("en-gb").empty());
+  EXPECT_EQ(GetInstance()->GetLanguageDlcNameForLocale("en-gb"),
+            "libsoda-model-en-gb-df24d2");
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .contains("en-GB"));
+
+  DisableAllSodaFeatures();
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  histogram_tester.ExpectBucketCount(
+      GetUninstalledDueToExpirationMetricForLanguage("en-GB"), true, 1);
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       RegionalAutoUninstallKillSwitchDisablesTrackingAndSeed) {
+  base::test::ScopedFeatureList disabled_feature;
+  disabled_feature.InitAndDisableFeature(kCrosSodaRegionalAutoUninstall);
+
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-GB"}));
+
+  SetUninstallTimer("en-GB");
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+
+  Init();
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+  EXPECT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  EXPECT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-GB"}));
+}
+
+TEST_F(SodaInstallerImplChromeOSTest, GraceWindowInitDoesNotExtendTimers) {
+  Init();
+  InstallLanguage("en-GB");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsSodaInstalled() && IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  DisableAllSodaFeatures();
+  const base::Time expected_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  SetUninstallTimer("en-US");
+  SetUninstallTimer("en-GB");
+
+  // Session restart mid-window remounts both packs without pushing back their
+  // scheduled deletion times.
+  GetInstance()->UninstallSodaForTesting();
+  ASSERT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  ASSERT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  ASSERT_FALSE(IsLanguageInstalled(LanguageCode::kEnGb));
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return IsSodaInstalled() && IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+  EXPECT_EQ(GetScheduledDeletionTime("en-US"), expected_deletion_time);
+  EXPECT_EQ(GetScheduledDeletionTime("en-GB"), expected_deletion_time);
+
+  // Remaining half of the original 30-day window elapses and both packs and
+  // libsoda uninstall.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(kEnglishLocale) &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowSkipsUntimedDefaultEnUsAndCleansUpOnLastExpiration) {
+  base::HistogramTester histogram_tester;
+  DisableAllSodaFeatures();
+  // `kSodaRegisteredLanguagePacks` defaults to `["en-US"]` with no deletion
+  // timer.
+  ASSERT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-US"}));
+  ASSERT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+
+  // On-demand consumer (such as Recorder) installs French without enabling any
+  // feature in `IsAnyFeatureUsingSodaEnabled()`.
+  const base::Time expected_fr_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_THAT(
+      GetExistingDlcIds(),
+      testing::UnorderedElementsAre("libsoda", "libsoda-model-fr-fr-df24d2"));
+
+  // Mid-window restart remounts `fr-FR` without extending its timer or
+  // downloading the untimed default `en-US` pack.
+  GetInstance()->UninstallSodaForTesting();
+  ASSERT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  ASSERT_FALSE(IsLanguageInstalled(LanguageCode::kFrFr));
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+  EXPECT_EQ(GetScheduledDeletionTime("fr-FR"), expected_fr_deletion_time);
+  EXPECT_THAT(
+      GetExistingDlcIds(),
+      testing::UnorderedElementsAre("libsoda", "libsoda-model-fr-fr-df24d2"));
+
+  // At day 30, `fr-FR` expires, the untimed default `en-US` entry is cleared
+  // without recording an expiration metric for `en-US`, and `libsoda`
+  // uninstalls.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+  histogram_tester.ExpectBucketCount(
+      GetUninstalledDueToExpirationMetricForLanguage("fr-FR"), true, 1);
+  histogram_tester.ExpectTotalCount(
+      GetUninstalledDueToExpirationMetricForLanguage("en-US"), 0);
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowKeepsOtherTimedPackAliveWhileUntimedDefaultPresent) {
+  DisableAllSodaFeatures();
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  InstallLanguage("es-ES");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr) &&
+           IsLanguageInstalled(LanguageCode::kEsEs);
+  }));
+
+  // Refresh `es-ES` at day 15 so it outlives `fr-FR` by 15 days.
+  FastForwardBy(kSodaUninstallTime / 2);
+  const base::Time expected_es_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  SetUninstallTimer("es-ES");
+
+  // At day 30, `fr-FR` expires while `es-ES` is remounted and keeps `libsoda`
+  // alive, and untimed `en-US` is still not downloaded.
+  GetInstance()->UninstallSodaForTesting();
+  ASSERT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  ASSERT_FALSE(IsLanguageInstalled(LanguageCode::kEsEs));
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kFrFr) &&
+           IsLanguageInstalled(LanguageCode::kEsEs);
+  }));
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_EQ(GetScheduledDeletionTime("es-ES"), expected_es_deletion_time);
+  EXPECT_THAT(
+      GetExistingDlcIds(),
+      testing::UnorderedElementsAre("libsoda", "libsoda-model-es-es-df24d2"));
+
+  // At day 45, `es-ES` expires, untimed `en-US` is cleared, and `libsoda`
+  // uninstalls.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kEsEs);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowDoesNotDropUntimedRegionalPackWhenRegionalKillSwitchOff) {
+  base::test::ScopedFeatureList disabled_regional;
+  disabled_regional.InitAndDisableFeature(kCrosSodaRegionalAutoUninstall);
+
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-GB"}));
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+
+  // When `fr-FR` expires, the untimed regional `en-GB` entry is preserved
+  // because `kCrosSodaRegionalAutoUninstall` is disabled.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !IsLanguageInstalled(LanguageCode::kFrFr); }));
+
+  EXPECT_TRUE(GetInstance()->IsSodaBinaryInstalled());
+  EXPECT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-GB"}));
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowCleanupKillSwitchRestoresLegacyRearming) {
+  base::test::ScopedFeatureList disabled_cleanup;
+  disabled_cleanup.InitAndDisableFeature(kCrosSodaGraceWindowCleanup);
+
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() { return IsSodaInstalled(); }));
+
+  DisableAllSodaFeatures();
+  SetUninstallTimer("en-US");
+
+  // With the kill switch disabled, mid-window `Init()` re-arms the timer to
+  // 30 days from day 15.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  const base::Time expected_rearmed_time =
+      base::Time::Now() + kSodaUninstallTime;
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() { return IsSodaInstalled(); }));
+  EXPECT_EQ(GetScheduledDeletionTime("en-US"), expected_rearmed_time);
+
+  // At day 30, SODA stays installed because the timer was pushed to day 45.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() { return IsSodaInstalled(); }));
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowCleanupKillSwitchPreservesUntimedDefaultOnExpiration) {
+  base::test::ScopedFeatureList disabled_cleanup;
+  disabled_cleanup.InitAndDisableFeature(kCrosSodaGraceWindowCleanup);
+
+  DisableAllSodaFeatures();
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+
+  // With the kill switch disabled, expiring `fr-FR` leaves the untimed default
+  // `en-US` entry registered so `libsoda` is not uninstalled.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !IsLanguageInstalled(LanguageCode::kFrFr); }));
+
+  EXPECT_TRUE(GetInstance()->IsSodaBinaryInstalled());
+  EXPECT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-US"}));
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowReclaimsPreviouslyLeakedUntimedDefaultAfterPriorExpiration) {
+  DisableAllSodaFeatures();
+  InstallSoda();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return GetInstance()->IsSodaBinaryInstalled(); }));
+  // Simulate a device whose last timed pack expired on an earlier milestone,
+  // leaving the untimed default `en-US` entry and `libsoda` on disk.
+  pref_service().SetList(prefs::kSodaLanguagePacksRemovedDueToExpiration,
+                         MakeLanguageList({"fr-FR"}));
+  ASSERT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-US"}));
+  ASSERT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+
+  Init();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !GetInstance()->IsSodaBinaryInstalled(); }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+
+  // Subsequent restarts are a no-op once the untimed default is cleared.
+  SetSodaInstallerInitialized(false);
+  Init();
+  EXPECT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowSeedsUntimedRegionalPackAndClearsBothWithDefaultEnUs) {
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-GB", "en-US"}));
+  ASSERT_TRUE(GetScheduledDeletionTime("en-GB").is_null());
+  ASSERT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+
+  // First `Init()` seeds a 30-day timer for `en-GB` and mounts it while
+  // leaving untimed `en-US` null and uninstalled.
+  const base::Time expected_en_gb_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+  EXPECT_EQ(GetScheduledDeletionTime("en-GB"), expected_en_gb_deletion_time);
+  EXPECT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_THAT(
+      GetExistingDlcIds(),
+      testing::UnorderedElementsAre("libsoda", "libsoda-model-en-gb-df24d2"));
+
+  // At day 30, `en-GB` expires, untimed `en-US` is cleared, and `libsoda`
+  // uninstalls.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kEnGb);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_TRUE(pref_service()
+                  .GetDict(prefs::kSodaRegionalScheduledDeletionTimes)
+                  .empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowPreservesUntimedDefaultAndUnsupportedEntryAfterExpiration) {
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"en-US", "unsupported"}));
+  const base::Time expected_fr_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  ASSERT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-US", "unsupported", "fr-FR"}));
+  ASSERT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+  ASSERT_TRUE(GetScheduledDeletionTime("unsupported").is_null());
+
+  // Mid-window restart mounts only timed `fr-FR` and skips untimed `en-US` and
+  // `unsupported`.
+  GetInstance()->UninstallSodaForTesting();
+  ASSERT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  ASSERT_FALSE(IsLanguageInstalled(LanguageCode::kFrFr));
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_EQ(GetScheduledDeletionTime("fr-FR"), expected_fr_deletion_time);
+
+  // At day 30, `fr-FR` is removed while `en-US` and `unsupported` stay
+  // registered with null deletion times.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !IsLanguageInstalled(LanguageCode::kFrFr); }));
+
+  EXPECT_TRUE(GetInstance()->IsSodaBinaryInstalled());
+  EXPECT_THAT(GetExistingDlcIds(), testing::UnorderedElementsAre("libsoda"));
+  EXPECT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"en-US", "unsupported"}));
+  EXPECT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+  EXPECT_TRUE(GetScheduledDeletionTime("unsupported").is_null());
+  EXPECT_FALSE(WasSodaUsedRecently());
+}
+
+TEST_F(SodaInstallerImplChromeOSTest,
+       GraceWindowClearsUnavailableConchPackAndDefaultEnUsOnExpiration) {
+  base::test::ScopedFeatureList disabled_conch;
+  disabled_conch.InitAndDisableFeature(
+      kFeatureManagementCrosSodaConchLanguages);
+
+  DisableAllSodaFeatures();
+  pref_service().SetList(prefs::kSodaRegisteredLanguagePacks,
+                         MakeLanguageList({"da-DK", "en-US"}));
+  const base::Time expected_fr_deletion_time =
+      base::Time::Now() + kSodaUninstallTime;
+  InstallSoda();
+  InstallLanguage("fr-FR");
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  ASSERT_EQ(pref_service().GetList(prefs::kSodaRegisteredLanguagePacks),
+            MakeLanguageList({"da-DK", "en-US", "fr-FR"}));
+  ASSERT_TRUE(GetScheduledDeletionTime("da-DK").is_null());
+  ASSERT_TRUE(GetScheduledDeletionTime("en-US").is_null());
+
+  // Mid-window restart mounts only timed `fr-FR` without attempting to install
+  // unavailable `da-DK` or untimed `en-US`.
+  GetInstance()->UninstallSodaForTesting();
+  ASSERT_FALSE(GetInstance()->IsSodaBinaryInstalled());
+  ASSERT_FALSE(IsLanguageInstalled(LanguageCode::kFrFr));
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return GetInstance()->IsSodaBinaryInstalled() &&
+           IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+  EXPECT_FALSE(IsLanguageInstalled(kEnglishLocale));
+  EXPECT_EQ(GetScheduledDeletionTime("fr-FR"), expected_fr_deletion_time);
+
+  // At day 30, `fr-FR` expires, unavailable `da-DK` is unregistered, untimed
+  // `en-US` is cleared, and `libsoda` uninstalls.
+  SetSodaInstallerInitialized(false);
+  FastForwardBy(kSodaUninstallTime / 2);
+  Init();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !GetInstance()->IsSodaBinaryInstalled() &&
+           !IsLanguageInstalled(LanguageCode::kFrFr);
+  }));
+
+  EXPECT_TRUE(GetExistingDlcIds().empty());
+  EXPECT_TRUE(
+      pref_service().GetList(prefs::kSodaRegisteredLanguagePacks).empty());
+  EXPECT_FALSE(WasSodaUsedRecently());
 }
 
 }  // namespace speech

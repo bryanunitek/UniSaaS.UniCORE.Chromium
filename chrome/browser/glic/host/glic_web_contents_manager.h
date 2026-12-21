@@ -19,7 +19,7 @@ class WebContents;
 
 namespace glic {
 class Host;
-class GlicWebClientManager;
+class GlicGuestContentsManager;
 class ScopedModalDialogManagerDelegate;
 
 // Abstract interface managing the lifecycle, presentation, and client routing
@@ -60,6 +60,10 @@ class GlicWebContentsManager {
   // placeholder instead of an active `WebContents`.
   virtual bool IsShowingNativeLoading() const;
 
+  // Called when the size of the panel that presents (or will present) the
+  // managed WebContents changes.
+  virtual void OnPanelSizeChanged();
+
   // Registers a callback invoked whenever `IsShowingNativeLoading()` changes.
   virtual base::CallbackListSubscription RegisterNativeLoadingChangedCallback(
       NativeLoadingChangedCallback callback);
@@ -76,24 +80,14 @@ class GlicWebContentsManager {
   // What the guest is showing, or `std::nullopt` if unavailable.
   virtual std::optional<GuestState> GetGuestState() const;
 
-  // Notifies the manager when actuation state changes.
-  virtual void OnActuatingChanged(bool actuating) = 0;
-
-  // Notifies the manager when the instance is waiting for or streaming a
-  // response from the web client.
-  virtual void OnAwaitingResponseChanged(bool awaiting_response) = 0;
-
-  // Notifies the manager when task tabs visibility changes.
-  virtual void OnTaskTabsVisibilityChanged(bool has_visible_tab) = 0;
-
   // Registers a callback to be notified when the active WebContents returned by
   // `web_contents()` changes (e.g. when swapping from loading overlay to
   // guest).
   virtual base::CallbackListSubscription RegisterWebContentsChangedCallback(
       WebContentsChangedCallback callback) = 0;
 
-  // Returns the manager responsible for Mojo routing to the guest web client.
-  virtual GlicWebClientManager& web_client_manager() = 0;
+  // Returns the manager owning the guest WebContents and web client connection.
+  virtual GlicGuestContentsManager& guest_contents_manager() = 0;
 
   // Returns true if the manager encountered an error or crash from which it
   // may be able to recover by reloading (creating a fresh manager instance)

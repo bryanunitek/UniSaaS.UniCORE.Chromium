@@ -38,7 +38,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 
-import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
@@ -47,6 +46,7 @@ import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeatures;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeaturesJni;
 import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.Tracker;
@@ -67,7 +67,7 @@ import java.util.Collections;
 @RunWith(BaseRobolectricTestRunner.class)
 @DisableFeatures({TabGroupsFeatureMap.UPDATE_TAB_GROUP_COLORS})
 public class TabGroupVisualDataDialogManagerUnitTest {
-    private static final Token TAB_GROUP_ID = new Token(34L, 378L);
+    private static final TabGroupId TAB_GROUP_ID = TabGroupId.generateNew();
     private static final String TAB_GROUP_CREATION_DIALOG_SHOWN =
             EventConstants.TAB_GROUP_CREATION_DIALOG_SHOWN;
     private static final String TAB_GROUP_CREATION_DIALOG_SYNC_TEXT_FEATURE =
@@ -105,10 +105,8 @@ public class TabGroupVisualDataDialogManagerUnitTest {
         SyncServiceFactory.setInstanceForTesting(mSyncService);
         KeyboardVisibilityDelegate.setInstanceForTesting(mKeyboardVisibilityDelegate);
 
-        doReturn(true).when(mTabModel).containsTabGroup(TabGroupId.fromOptionalToken(TAB_GROUP_ID));
-        doReturn(UNSET_TAB_GROUP_TITLE)
-                .when(mTabModel)
-                .getTabGroupTitle(TabGroupId.fromRawToken(TAB_GROUP_ID));
+        doReturn(true).when(mTabModel).containsTabGroup(TAB_GROUP_ID);
+        doReturn(UNSET_TAB_GROUP_TITLE).when(mTabModel).getTabGroupTitle(TAB_GROUP_ID);
         doReturn(mProfile).when(mTabModel).getProfile();
         doReturn(true).when(mTabGroupSyncFeaturesJniMock).isTabGroupSyncEnabled(mProfile);
     }
@@ -145,11 +143,7 @@ public class TabGroupVisualDataDialogManagerUnitTest {
 
     @Test
     public void testVisualDataDialog_descriptionTextNotSet() {
-        // Set the opposite values for the conditional statement to be true.
-        doReturn(true).when(mTabModel).isIncognitoBranded();
-        doReturn(false)
-                .when(mTracker)
-                .shouldTriggerHelpUi(TAB_GROUP_CREATION_DIALOG_SYNC_TEXT_FEATURE);
+        doReturn(true).when(mTabModel).isOffTheRecord();
 
         mTabGroupVisualDataDialogManager.showDialog(TAB_GROUP_ID, mTabModel, mDialogController);
         verify(mModalDialogManager).showDialog(mModelCaptor.capture(), eq(ModalDialogType.APP));
@@ -159,6 +153,7 @@ public class TabGroupVisualDataDialogManagerUnitTest {
                 model.get(ModalDialogProperties.CUSTOM_VIEW)
                         .findViewById(R.id.visual_data_dialog_description);
         Assert.assertEquals(View.GONE, description.getVisibility());
+        verify(mTracker, never()).shouldTriggerHelpUi(TAB_GROUP_CREATION_DIALOG_SYNC_TEXT_FEATURE);
         verify(mTracker, never()).notifyEvent(eq(TAB_GROUP_CREATION_DIALOG_SHOWN));
 
         mTabGroupVisualDataDialogManager.onHideDialog();
@@ -167,7 +162,7 @@ public class TabGroupVisualDataDialogManagerUnitTest {
 
     @Test
     public void testVisualDataDialog_descriptionTextSetButNotSyncing() {
-        doReturn(false).when(mTabModel).isIncognitoBranded();
+        doReturn(false).when(mTabModel).isOffTheRecord();
         doReturn(true)
                 .when(mTracker)
                 .shouldTriggerHelpUi(TAB_GROUP_CREATION_DIALOG_SYNC_TEXT_FEATURE);
@@ -194,7 +189,7 @@ public class TabGroupVisualDataDialogManagerUnitTest {
 
     @Test
     public void testVisualDataDialog_descriptionTextSetAndSyncing() {
-        doReturn(false).when(mTabModel).isIncognitoBranded();
+        doReturn(false).when(mTabModel).isOffTheRecord();
         doReturn(true)
                 .when(mTracker)
                 .shouldTriggerHelpUi(TAB_GROUP_CREATION_DIALOG_SYNC_TEXT_FEATURE);

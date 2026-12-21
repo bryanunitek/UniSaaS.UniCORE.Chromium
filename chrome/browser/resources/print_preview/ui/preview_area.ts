@@ -2,39 +2,38 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'chrome/browser/resources/print_preview/ui/margin_control_container.js';
 import '/strings.m.js';
-import './margin_control_container.js';
 
-import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
-import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
-import {assert, assertNotReachedCase} from 'chrome://resources/js/assert.js';
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {hasKeyModifiers} from 'chrome://resources/js/util.js';
-import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-
-import {DarkModeMixin} from '../dark_mode_mixin.js';
-import {Coordinate2d} from '../data/coordinate2d.js';
-import type {Destination} from '../data/destination.js';
-import type {Margins, MarginsSetting} from '../data/margins.js';
-import {CustomMarginsOrientation, MarginsType} from '../data/margins.js';
-import type {MeasurementSystem} from '../data/measurement_system.js';
-import type {MediaSizeValue, Settings, Ticket} from '../data/model.js';
-import {DuplexMode} from '../data/model.js';
-import {ScalingType} from '../data/scaling.js';
-import {Size} from '../data/size.js';
-import {Error, State} from '../data/state.js';
-import type {NativeLayer} from '../native_layer.js';
-import {NativeLayerImpl} from '../native_layer.js';
-import {areRangesEqual} from '../print_preview_utils.js';
-
-import type {PrintPreviewMarginControlContainerElement} from './margin_control_container.js';
-import {MARGIN_KEY_MAP} from './margin_control_container.js';
-import type {PluginProxy} from './plugin_proxy.js';
-import {PluginProxyImpl} from './plugin_proxy.js';
-import {getCss} from './preview_area.css.js';
-import {getHtml} from './preview_area.html.js';
-import {SettingsMixin} from './settings_mixin.js';
+import {DarkModeMixin} from 'chrome/browser/resources/print_preview/dark_mode_mixin.js';
+import type {MediaSizeOption} from 'chrome/browser/resources/print_preview/data/cdd.js';
+import {Coordinate2d} from 'chrome/browser/resources/print_preview/data/coordinate2d.js';
+import type {Destination} from 'chrome/browser/resources/print_preview/data/destination.js';
+import type {Margins, MarginsSetting} from 'chrome/browser/resources/print_preview/data/margins.js';
+import {CustomMarginsOrientation, MarginsType} from 'chrome/browser/resources/print_preview/data/margins.js';
+import type {MeasurementSystem} from 'chrome/browser/resources/print_preview/data/measurement_system.js';
+import type {Ticket} from 'chrome/browser/resources/print_preview/data/model.js';
+import {DuplexMode} from 'chrome/browser/resources/print_preview/data/model.js';
+import {ScalingType} from 'chrome/browser/resources/print_preview/data/scaling.js';
+import {Size} from 'chrome/browser/resources/print_preview/data/size.js';
+import {Error, State} from 'chrome/browser/resources/print_preview/data/state.js';
+import type {NativeLayer} from 'chrome/browser/resources/print_preview/native_layer.js';
+import {NativeLayerImpl} from 'chrome/browser/resources/print_preview/native_layer.js';
+import {areRangesEqual} from 'chrome/browser/resources/print_preview/print_preview_utils.js';
+import type {PrintPreviewMarginControlContainerElement} from 'chrome/browser/resources/print_preview/ui/margin_control_container.js';
+import {MARGIN_KEY_MAP} from 'chrome/browser/resources/print_preview/ui/margin_control_container.js';
+import type {PluginProxy} from 'chrome/browser/resources/print_preview/ui/plugin_proxy.js';
+import {PluginProxyImpl} from 'chrome/browser/resources/print_preview/ui/plugin_proxy.js';
+import {getCss} from 'chrome/browser/resources/print_preview/ui/preview_area.css.js';
+import {getHtml} from 'chrome/browser/resources/print_preview/ui/preview_area.html.js';
+import {SettingsMixin} from 'chrome/browser/resources/print_preview/ui/settings_mixin.js';
+import type {PropertyValues} from 'third_party/lit/v3_0/lit.rollup.js';
+import {CrLitElement} from 'third_party/lit/v3_0/lit.rollup.js';
+import {I18nMixinLit} from 'ui/webui/resources/cr_elements/i18n_mixin_lit.js';
+import {WebUiListenerMixinLit} from 'ui/webui/resources/cr_elements/web_ui_listener_mixin_lit.js';
+import {assert, assertNotReachedCase} from 'ui/webui/resources/js/assert.js';
+import {loadTimeData} from 'ui/webui/resources/js/load_time_data.js';
+import {hasKeyModifiers} from 'ui/webui/resources/js/util.js';
 
 export type PreviewTicket = Ticket&{
   headerFooterEnabled: boolean,
@@ -509,8 +508,7 @@ export class PrintPreviewPreviewAreaElement extends
       return true;
     }
 
-    const customMargins =
-        this.getSettingValue('customMargins') as MarginsSetting;
+    const customMargins = this.getSettingValue('customMargins');
     return customMargins.marginTop !== undefined &&
         customMargins.marginLeft !== undefined &&
         customMargins.marginBottom !== undefined &&
@@ -538,8 +536,7 @@ export class PrintPreviewPreviewAreaElement extends
     }
 
     if (newMarginsType === MarginsType.CUSTOM) {
-      const customMargins =
-          this.getSettingValue('customMargins') as MarginsSetting;
+      const customMargins = this.getSettingValue('customMargins');
 
       // Change in custom margins values.
       if (!!lastTicket.marginsCustom &&
@@ -590,7 +587,7 @@ export class PrintPreviewPreviewAreaElement extends
     }
 
     // Media size
-    const newValue = this.getSettingValue('mediaSize') as MediaSizeValue;
+    const newValue = this.getSettingValue('mediaSize');
     if (newValue.height_microns !== lastTicket.mediaSize.height_microns ||
         newValue.width_microns !== lastTicket.mediaSize.width_microns ||
         newValue.imageable_area_left_microns !==
@@ -633,7 +630,7 @@ export class PrintPreviewPreviewAreaElement extends
   }
 
   /** @return Appropriate key for the scaling type setting. */
-  private getScalingSettingKey_(): keyof Settings {
+  private getScalingSettingKey_(): 'scalingType'|'scalingTypePdf' {
     return this.isScalingPdf_() ? 'scalingTypePdf' : 'scalingType';
   }
 
@@ -696,10 +693,9 @@ export class PrintPreviewPreviewAreaElement extends
    * @param dpiField The field in dpi to retrieve.
    * @return Field value.
    */
-  private getDpiForTicket_(dpiField: string): number {
-    const dpi = this.getSettingValue('dpi') as {[key: string]: number};
-    const value = (dpi && dpiField in dpi) ? dpi[dpiField]! : 0;
-    return value;
+  private getDpiForTicket_(dpiField: 'horizontal_dpi'|'vertical_dpi'): number {
+    const dpi = this.getSettingValue('dpi');
+    return dpi[dpiField] ?? 0;
   }
 
   /**
@@ -712,7 +708,7 @@ export class PrintPreviewPreviewAreaElement extends
     this.inFlightRequestId_++;
     const ticket: PreviewTicket = {
       pageRange: this.getSettingValue('ranges'),
-      mediaSize: this.getSettingValue('mediaSize'),
+      mediaSize: this.getSettingValue('mediaSize') as MediaSizeOption,
       landscape: this.getSettingValue('layout'),
       color: this.getColorForTicket_(),
       headerFooterEnabled: this.getSettingValue('headerFooter'),
@@ -740,7 +736,8 @@ export class PrintPreviewPreviewAreaElement extends
     };
 
     if (this.getSettingValue('margins') === MarginsType.CUSTOM) {
-      ticket.marginsCustom = this.getSettingValue('customMargins');
+      ticket.marginsCustom =
+          this.getSettingValue('customMargins') as MarginsSetting;
     }
     this.lastTicket_ = ticket;
 

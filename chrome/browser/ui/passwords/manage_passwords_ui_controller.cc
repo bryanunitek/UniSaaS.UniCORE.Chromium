@@ -671,8 +671,10 @@ void ManagePasswordsUIController::OnCredentialLeak(
   auto* raw_controller = new CredentialLeakDialogControllerImpl(
       this, details.leak_type, std::move(metric_recorder));
   dialog_controller_.reset(raw_controller);
-  raw_controller->ShowCredentialLeakPrompt(
-      CreateCredentialLeakPrompt(raw_controller));
+  if (!raw_controller->ShowCredentialLeakPrompt(
+          CreateCredentialLeakPrompt(raw_controller))) {
+    dialog_controller_.reset();
+  }
 }
 
 void ManagePasswordsUIController::OnShowMoveToAccountBubble(
@@ -1334,7 +1336,7 @@ void ManagePasswordsUIController::MaybeShowIOSPasswordPromo() {
 }
 
 void ManagePasswordsUIController::RelaunchChrome() {
-  chrome::AttemptRestart();
+  chrome::AttemptRestart(chrome::RestartReason::kErrorRecovery);
 }
 
 void ManagePasswordsUIController::NavigateToPasswordChangeSettings() {

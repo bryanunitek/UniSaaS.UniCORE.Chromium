@@ -11,14 +11,17 @@
 
 #import <algorithm>
 #import <optional>
+#import <string>
 #import <string_view>
 
 #import "base/apple/foundation_util.h"
+#import "base/check.h"
 #import "base/command_line.h"
 #import "base/files/file_path.h"
 #import "base/files/file_util.h"
 #import "base/logging.h"
 #import "base/memory/scoped_refptr.h"
+#import "base/no_destructor.h"
 #import "base/strings/string_number_conversions.h"
 #import "base/strings/string_split.h"
 #import "base/strings/sys_string_conversions.h"
@@ -38,14 +41,18 @@
 #import "components/saved_tab_groups/internal/tab_group_sync_service_test_utils.h"
 #import "components/saved_tab_groups/public/features.h"
 #import "components/saved_tab_groups/public/tab_group_sync_service.h"
+#import "components/signin/core/browser/account_preview_data_service.h"
 #import "components/signin/core/browser/test_account_preview_data_service.h"
 #import "components/signin/internal/identity_manager/fake_profile_oauth2_token_service.h"
 #import "components/signin/internal/identity_manager/profile_oauth2_token_service.h"
 #import "components/signin/internal/identity_manager/profile_oauth2_token_service_delegate.h"
 #import "components/sync_device_info/device_info_sync_service.h"
+#import "crypto/scoped_fake_unexportable_key_provider.h"
+#import "google_apis/gaia/gaia_id.h"
 #import "ios/chrome/browser/aim/model/mock_ios_chrome_aim_eligibility_service.h"
 #import "ios/chrome/browser/composebox/model/mock_ios_contextual_search_service.h"
 #import "ios/chrome/browser/drive/model/test_drive_service.h"
+#import "ios/chrome/browser/enterprise/client_certificates/cert_utils.h"
 #import "ios/chrome/browser/flags/chrome_switches.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service_factory.h"
@@ -204,6 +211,10 @@ std::unique_ptr<GaiaAuthFetcher> CreateGaiaAuthFetcher(
 bool DisableFullscreenSigninPromo() {
   return !base::CommandLine::ForCurrentProcess()->HasSwitch(
       switches::kEnableFullscreenSigninPromo);
+}
+
+bool DisableSpotlight() {
+  return true;
 }
 
 bool DisableUpdateService() {
@@ -418,9 +429,22 @@ GetOverriddenRecipientsFetcher() {
   return std::make_unique<password_manager::FakeRecipientsFetcher>(status);
 }
 
+void AppendCommandLineSwitches(base::CommandLine* command_line) {
+  chrome_test_util::InitializeFakeGCMServer(command_line);
+}
+
 void SetUpTestsIfPresent() {
   base::test::AllowCheckIsTestForTesting();
-  chrome_test_util::SetUpFakeGCMServer();
+  chrome_test_util::StartFakeGCMServer();
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          test_switches::kEnableFakeUnexportableKeyProvider)) {
+    client_certificates::SetAccessGroupHookForTesting(
+        []() -> std::optional<std::string> {
+          return "test.client_certificates.access_group";
+        });
+    static base::NoDestructor<crypto::ScopedFakeUnexportableKeyProvider>
+        key_provider;
+  }
 }
 
 void RunTestsIfPresent() {
@@ -442,7 +466,18 @@ std::unique_ptr<drive::DriveService> GetOverriddenDriveService() {
 
 std::unique_ptr<signin::AccountPreviewDataService>
 GetOverriddenAccountPreviewDataService() {
-  return std::make_unique<signin::TestAccountPreviewDataService>();
+  auto service = std::make_unique<signin::TestAccountPreviewDataService>();
+  const base::CommandLine* command_line =
+      base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch(
+          test_switches::kPreferredAccountForSwitchingGaiaId)) {
+    service->SetPreferredAccountForSwitching(
+        signin::AccountPreviewDataService::AccountPreviewPreference{
+            .gaia_id = GaiaId(command_line->GetSwitchValueASCII(
+                test_switches::kPreferredAccountForSwitchingGaiaId)),
+        });
+  }
+  return service;
 }
 
 feature_engagement::FeatureActivation FETDemoModeOverride() {
@@ -519,6 +554,27 @@ std::optional<base::TimeDelta> GetOverrideInfobarDuration() {
   // Makes the infobar duration longer for EGTests to make sure there is time
   // detect it, and avoid flakiness.
   return base::Seconds(30);
+}
+
+std::optional<base::TimeDelta>
+GetOverrideIgnoreEarlyTapsOnSuggestionsDuration() {
+  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch(
+          test_switches::kOverrideIgnoreEarlyTapsOnSuggestionsDurationMs)) {
+    const std::string value = command_line->GetSwitchValueASCII(
+        test_switches::kOverrideIgnoreEarlyTapsOnSuggestionsDurationMs);
+    if (value.empty()) {
+      return std::nullopt;
+    }
+    int duration_ms = 0;
+    CHECK(base::StringToInt(value, &duration_ms) && duration_ms >= 0)
+        << "Invalid duration for "
+        << test_switches::kOverrideIgnoreEarlyTapsOnSuggestionsDurationMs
+        << ": " << value;
+    return base::Milliseconds(duration_ms);
+  }
+  // No delays for EG tests by default.
+  return base::TimeDelta();
 }
 
 UIImage* GetPHPickerViewControllerImage() {

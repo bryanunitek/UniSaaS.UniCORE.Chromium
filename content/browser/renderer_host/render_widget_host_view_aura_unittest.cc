@@ -11,9 +11,11 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
+#include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/location.h"
@@ -30,9 +32,11 @@
 #include "base/test/null_task_runner.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
 #include "base/test/test_timeouts.h"
 #include "base/test/with_feature_override.h"
 #include "base/time/time.h"
+#include "base/token.h"
 #include "build/build_config.h"
 #include "cc/trees/render_frame_metadata.h"
 #include "components/input/event_with_latency_info.h"
@@ -44,11 +48,18 @@
 #include "components/input/render_widget_host_view_input_observer.h"
 #include "components/viz/common/features.h"
 #include "components/viz/common/frame_sinks/begin_frame_args.h"
+#include "components/viz/common/frame_sinks/copy_output_request.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "components/viz/common/surfaces/child_local_surface_id_allocator.h"
+#include "components/viz/common/surfaces/frame_sink_id.h"
 #include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
+#include "components/viz/common/surfaces/surface_id.h"
+#include "components/viz/common/surfaces/tracked_element_rects.h"
+#include "components/viz/host/host_frame_sink_manager.h"
 #include "components/viz/test/begin_frame_args_test.h"
 #include "components/viz/test/fake_external_begin_frame_source.h"
 #include "components/viz/test/fake_surface_observer.h"
+#include "components/viz/test/test_frame_sink_manager.h"
 #include "components/viz/test/test_latest_local_surface_id_lookup_delegate.h"
 #include "content/browser/browser_main_loop.h"
 #include "content/browser/gpu/compositor_util.h"
@@ -98,6 +109,10 @@
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/synthetic_web_input_event_builders.h"
 #include "third_party/blink/public/mojom/input/touch_event.mojom.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
+#include "third_party/skia/include/core/SkImageInfo.h"
 #include "ui/aura/client/aura_constants.h"
 #include "ui/aura/client/drag_drop_client.h"
 #include "ui/aura/client/screen_position_client.h"
@@ -172,6 +187,7 @@
 #include "third_party/blink/public/mojom/page/widget.mojom.h"
 #include "ui/base/ime/text_input_client.h"
 #include "ui/base/view_prop.h"
+#include "ui/base/win/internal_constants.h"
 #include "ui/base/win/window_event_target.h"
 #include "ui/display/win/display_info.h"
 #include "ui/display/win/screen_win.h"
@@ -658,9 +674,12 @@ class RenderWidgetHostViewAuraTest : public testing::Test {
     EXPECT_EQ(nullptr, host->GetView());
   }
 
+  virtual std::unique_ptr<ImageTransportFactory> CreateImageTransportFactory() {
+    return std::make_unique<TestImageTransportFactory>();
+  }
+
   void SetUpEnvironment() {
-    ImageTransportFactory::SetFactory(
-        std::make_unique<TestImageTransportFactory>());
+    ImageTransportFactory::SetFactory(CreateImageTransportFactory());
     aura_test_helper_ = std::make_unique<aura::test::AuraTestHelper>(
         ImageTransportFactory::GetInstance()->GetContextFactory());
     aura_test_helper_->SetUp();
@@ -4419,8 +4438,9 @@ TEST_F(RenderWidgetHostViewAuraTest, UpdateCursorOverUnboundedSurface) {
   // Place the surface entirely outside the view.
   constexpr gfx::Rect kSurfaceBounds(200, 200, 50, 50);
   constexpr gfx::Point kPointOverSurface(220, 220);
-  view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
-  UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
+  view_->unbounded_surface_controller().Create(kSurfaceBounds, nullptr);
+  UnboundedSurfaceWindow* surface =
+      view_->unbounded_surface_controller().GetWindow();
   ASSERT_TRUE(surface);
   aura::Window* surface_window = surface->GetNativeWindow();
   ASSERT_TRUE(surface_window);
@@ -4489,9 +4509,10 @@ TEST_F(RenderWidgetHostViewAuraTest, UpdateCursorOverUnboundedSurface) {
   cursor_client.reset_calls_to_set_cursor();
   view_->DisplayCursor(ui::Cursor(ui::mojom::CursorType::kHand));
   EXPECT_EQ(1, cursor_client.calls_to_set_cursor());
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !view_->HasActiveUnboundedSurface(); }));
-  ASSERT_FALSE(view_->GetUnboundedSurfaceWindow());
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !view_->unbounded_surface_controller().HasActiveSurface();
+  }));
+  ASSERT_FALSE(view_->unbounded_surface_controller().GetWindow());
   cursor_client.reset_calls_to_set_cursor();
   view_->DisplayCursor(ui::Cursor(ui::mojom::CursorType::kHand));
   EXPECT_EQ(0, cursor_client.calls_to_set_cursor());
@@ -4535,12 +4556,13 @@ TEST_F(RenderWidgetHostViewAuraTest,
   {
     aura::test::TestWindowParentingClient parenting_client(root_window);
     parenting_client.set_default_parent(surface_root);
-    view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
+    view_->unbounded_surface_controller().Create(kSurfaceBounds, nullptr);
   }
   aura::client::SetWindowParentingClient(root_window,
                                          original_parenting_client);
 
-  UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
+  UnboundedSurfaceWindow* surface =
+      view_->unbounded_surface_controller().GetWindow();
   ASSERT_TRUE(surface);
   aura::Window* surface_window = surface->GetNativeWindow();
   ASSERT_TRUE(surface_window);
@@ -4581,13 +4603,14 @@ TEST_F(RenderWidgetHostViewAuraTest,
   // updates over its former bounds are dropped rather than crashing.
   aura::Env::GetInstance()->SetLastMouseLocation(point_over_surface);
   delete surface_window;
-  ASSERT_TRUE(view_->HasActiveUnboundedSurface());
+  ASSERT_TRUE(view_->unbounded_surface_controller().HasActiveSurface());
   ASSERT_FALSE(surface->GetNativeWindow());
   cursor_client.reset_calls_to_set_cursor();
   view_->DisplayCursor(ui::Cursor(ui::mojom::CursorType::kHand));
   EXPECT_EQ(0, cursor_client.calls_to_set_cursor());
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !view_->HasActiveUnboundedSurface(); }));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !view_->unbounded_surface_controller().HasActiveSurface();
+  }));
 }
 
 namespace {
@@ -4699,12 +4722,13 @@ TEST_F(RenderWidgetHostViewAuraTest,
   {
     aura::test::TestWindowParentingClient parenting_client(root_window);
     parenting_client.set_default_parent(surface_root);
-    view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
+    view_->unbounded_surface_controller().Create(kSurfaceBounds, nullptr);
   }
   aura::client::SetWindowParentingClient(root_window,
                                          original_parenting_client);
 
-  UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
+  UnboundedSurfaceWindow* surface =
+      view_->unbounded_surface_controller().GetWindow();
   ASSERT_TRUE(surface);
   aura::Window* surface_window = surface->GetNativeWindow();
   ASSERT_TRUE(surface_window);
@@ -4757,8 +4781,9 @@ TEST_F(RenderWidgetHostViewAuraTest,
 #else
   EXPECT_TRUE(view_->ShouldSkipCursorUpdate());
 #endif
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !view_->HasActiveUnboundedSurface(); }));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !view_->unbounded_surface_controller().HasActiveSurface();
+  }));
 }
 
 TEST_F(RenderWidgetHostViewAuraTest,
@@ -4774,16 +4799,18 @@ TEST_F(RenderWidgetHostViewAuraTest,
     scoped_feature_list.InitWithFeatures(
         {blink::features::kUnboundedElement},
         {features::kOmitNativeFrameOnShadowlessMenus});
-    view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
-    UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
+    view_->unbounded_surface_controller().Create(kSurfaceBounds, nullptr);
+    UnboundedSurfaceWindow* surface =
+        view_->unbounded_surface_controller().GetWindow();
     ASSERT_TRUE(surface);
     EXPECT_TRUE(surface->GetNativeWindow()->GetProperty(
         aura::client::kAnimationsDisabledKey));
     EXPECT_EQ(wm::kShadowElevationDefault,
               surface->GetNativeWindow()->GetProperty(wm::kShadowElevationKey));
     surface->Dismiss();
-    ASSERT_TRUE(base::test::RunUntil(
-        [&] { return !view_->HasActiveUnboundedSurface(); }));
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return !view_->unbounded_surface_controller().HasActiveSurface();
+    }));
   }
 
   {
@@ -4792,8 +4819,9 @@ TEST_F(RenderWidgetHostViewAuraTest,
         {blink::features::kUnboundedElement,
          features::kOmitNativeFrameOnShadowlessMenus},
         {});
-    view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
-    UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
+    view_->unbounded_surface_controller().Create(kSurfaceBounds, nullptr);
+    UnboundedSurfaceWindow* surface =
+        view_->unbounded_surface_controller().GetWindow();
     ASSERT_TRUE(surface);
     EXPECT_EQ(wm::kShadowElevationNone,
               surface->GetNativeWindow()->GetProperty(wm::kShadowElevationKey));
@@ -7635,6 +7663,11 @@ class MockWindowEventTarget : public ui::WindowEventTarget {
     return S_OK;
   }
 
+  bool ShouldPreventMouseActivate(unsigned int mouse_msg) const override {
+    last_mouse_activate_msg_ = mouse_msg;
+    return prevent_mouse_activate_;
+  }
+
   LRESULT HandlePointerMessage(unsigned int message,
                                WPARAM w_param,
                                LPARAM l_param,
@@ -7692,6 +7725,8 @@ class MockWindowEventTarget : public ui::WindowEventTarget {
   void ApplyPanGestureScrollEnd(bool tranisitioning_to_pinch) override {}
 
   uint32_t handle_pointer_count_ = 0;
+  bool prevent_mouse_activate_ = false;
+  mutable unsigned int last_mouse_activate_msg_ = 0;
   base::RepeatingCallback<void(unsigned int message)> on_handle_pointer_;
 };
 
@@ -7865,6 +7900,51 @@ TEST_F(RenderWidgetHostViewAuraTest,
   view_->Hide();
   legacy_render_widget_host_HWND()->OnPointer(WM_POINTERUPDATE, pointer_id, 0);
   EXPECT_EQ(4u, event_target.handle_pointer_count_);
+}
+
+TEST_F(RenderWidgetHostViewAuraTest,
+       LegacyRenderWidgetHostHWNDMouseActivateConsultsEventTarget) {
+  MockWindowEventTarget event_target;
+  auto prop_window_target = std::make_unique<ui::ViewProp>(
+      parent_view_->GetHostWindowHWND(),
+      ui::WindowEventTarget::kWin32InputEventTarget,
+      static_cast<ui::WindowEventTarget*>(&event_target));
+
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  ASSERT_TRUE(legacy_render_widget_host_HWND());
+
+  HWND hwnd = legacy_render_widget_host_HWND()->hwnd();
+  EXPECT_EQ(MA_ACTIVATE, ::SendMessage(hwnd, WM_MOUSEACTIVATE, 0,
+                                       MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)));
+  EXPECT_EQ(static_cast<unsigned int>(WM_LBUTTONDOWN),
+            event_target.last_mouse_activate_msg_);
+
+  // When `WindowEventTarget::ShouldPreventMouseActivate()` requests preventing
+  // activation, return `MA_NOACTIVATE` without prematurely removing
+  // `kIgnoreTouchMouseActivateForWindow` (the window property that prevents a
+  // single touch-triggered activation).
+  event_target.prevent_mouse_activate_ = true;
+  ASSERT_TRUE(::SetProp(hwnd, ui::kIgnoreTouchMouseActivateForWindow,
+                        reinterpret_cast<HANDLE>(true)));
+  EXPECT_EQ(MA_NOACTIVATE, ::SendMessage(hwnd, WM_MOUSEACTIVATE, 0,
+                                         MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)));
+  EXPECT_EQ(static_cast<unsigned int>(WM_LBUTTONDOWN),
+            event_target.last_mouse_activate_msg_);
+  EXPECT_NE(nullptr, ::GetProp(hwnd, ui::kIgnoreTouchMouseActivateForWindow));
+
+  // Once `WindowEventTarget::ShouldPreventMouseActivate()` stops preventing
+  // activation, `kIgnoreTouchMouseActivateForWindow` still prevents one
+  // activation and is then removed so normal activation resumes.
+  event_target.prevent_mouse_activate_ = false;
+  EXPECT_EQ(MA_NOACTIVATE, ::SendMessage(hwnd, WM_MOUSEACTIVATE, 0,
+                                         MAKELPARAM(HTCLIENT, WM_RBUTTONDOWN)));
+  EXPECT_EQ(static_cast<unsigned int>(WM_RBUTTONDOWN),
+            event_target.last_mouse_activate_msg_);
+  EXPECT_EQ(nullptr, ::GetProp(hwnd, ui::kIgnoreTouchMouseActivateForWindow));
+  EXPECT_EQ(MA_ACTIVATE, ::SendMessage(hwnd, WM_MOUSEACTIVATE, 0,
+                                       MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)));
 }
 #endif
 
@@ -9100,7 +9180,8 @@ TEST_F(InputMethodStateAuraTest, GetSelectedText) {
   for (auto index : active_view_sequence_) {
     render_widget_host_delegate()->set_focused_widget(
         RenderWidgetHostImpl::From(views_[index]->GetRenderWidgetHost()));
-    views_[index]->SelectionChanged(text, offset, selection_range);
+    views_[index]->SelectionChanged(text, offset, selection_range,
+                                    /*set_by_script=*/false);
     std::u16string expected_text = text.substr(
         selection_range.GetMin() - offset, selection_range.length());
 
@@ -9255,7 +9336,8 @@ TEST_F(InputMethodStateAuraTest, SelectedTextCopiedToClipboard) {
     // Change the selection of the currently focused widget. It suffices to just
     // call the method on the view.
     std::u16string expected_text = base::ASCIIToUTF16(texts[index]);
-    views_[index]->SelectionChanged(expected_text, 0U, gfx::Range(0, 5));
+    views_[index]->SelectionChanged(expected_text, 0U, gfx::Range(0, 5),
+                                    /*set_by_script=*/false);
 
     // Retrieve the selected text from clipboard and verify it is as expected.
     std::u16string result_text = ui::clipboard_test_util::ReadText(
@@ -9283,7 +9365,8 @@ TEST_F(InputMethodStateAuraTest, PasswordSelectionNotCopiedToClipboard) {
   ui::mojom::TextInputState password_state;
   password_state.type = ui::TEXT_INPUT_TYPE_PASSWORD;
   views_[0]->TextInputStateChanged(password_state);
-  views_[0]->SelectionChanged(u"secret", 0U, gfx::Range(0, 6));
+  views_[0]->SelectionChanged(u"secret", 0U, gfx::Range(0, 6),
+                              /*set_by_script=*/false);
   EXPECT_TRUE(ui::clipboard_test_util::ReadText(clipboard,
                                                 ui::ClipboardBuffer::kSelection,
                                                 /*data_dst=*/nullptr)
@@ -9312,7 +9395,8 @@ TEST_F(InputMethodStateAuraTest, SelectedTextCopiedToClipboardOnMouseRelease) {
   aura::Env::GetInstance()->set_mouse_button_flags(ui::EF_LEFT_MOUSE_BUTTON);
 
   // Without capture, the selection is written immediately.
-  views_[0]->SelectionChanged(u"t", 0U, gfx::Range(0, 1));
+  views_[0]->SelectionChanged(u"t", 0U, gfx::Range(0, 1),
+                              /*set_by_script=*/false);
   EXPECT_EQ(u"t", read_selection());
 
   clipboard->Clear(ui::ClipboardBuffer::kSelection);
@@ -9320,8 +9404,10 @@ TEST_F(InputMethodStateAuraTest, SelectedTextCopiedToClipboardOnMouseRelease) {
       tab_view()->GetNativeView(), aura_test_helper_->GetContext(), gfx::Rect(),
       display::kInvalidDisplayId);
   tab_view()->GetNativeView()->SetCapture();
-  views_[0]->SelectionChanged(u"te", 0U, gfx::Range(0, 2));
-  views_[0]->SelectionChanged(u"text", 0U, gfx::Range(0, 4));
+  views_[0]->SelectionChanged(u"te", 0U, gfx::Range(0, 2),
+                              /*set_by_script=*/false);
+  views_[0]->SelectionChanged(u"text", 0U, gfx::Range(0, 4),
+                              /*set_by_script=*/false);
   EXPECT_TRUE(read_selection().empty());
 
   ui::MouseEvent release(ui::EventType::kMouseReleased, gfx::Point(),
@@ -9332,27 +9418,77 @@ TEST_F(InputMethodStateAuraTest, SelectedTextCopiedToClipboardOnMouseRelease) {
 
   // Losing capture mid-drag also flushes the deferred selection.
   tab_view()->GetNativeView()->SetCapture();
-  views_[0]->SelectionChanged(u"tex", 0U, gfx::Range(0, 3));
+  views_[0]->SelectionChanged(u"tex", 0U, gfx::Range(0, 3),
+                              /*set_by_script=*/false);
   EXPECT_EQ(u"text", read_selection());
   tab_view()->GetNativeView()->ReleaseCapture();
   EXPECT_EQ(u"tex", read_selection());
 
   // A selection change in an unfocused frame is not written.
-  views_[1]->SelectionChanged(u"stale", 0U, gfx::Range(0, 5));
+  views_[1]->SelectionChanged(u"stale", 0U, gfx::Range(0, 5),
+                              /*set_by_script=*/false);
   EXPECT_EQ(u"tex", read_selection());
 
   // The deferred selection is dropped if focus moves to another frame
   // mid-drag, and the newly focused frame's stale selection is not written.
   clipboard->Clear(ui::ClipboardBuffer::kSelection);
   tab_view()->GetNativeView()->SetCapture();
-  views_[0]->SelectionChanged(u"next", 0U, gfx::Range(0, 4));
+  views_[0]->SelectionChanged(u"next", 0U, gfx::Range(0, 4),
+                              /*set_by_script=*/false);
   render_widget_host_delegate()->set_focused_widget(
       RenderWidgetHostImpl::From(views_[1]->GetRenderWidgetHost()));
-  views_[0]->SelectionChanged(u"nexts", 0U, gfx::Range(0, 5));
+  views_[0]->SelectionChanged(u"nexts", 0U, gfx::Range(0, 5),
+                              /*set_by_script=*/false);
   tab_view()->OnMouseEvent(&release);
   EXPECT_TRUE(read_selection().empty());
   tab_view()->GetNativeView()->ReleaseCapture();
   aura::Env::GetInstance()->set_mouse_button_flags(0);
+}
+
+// Verifies that selections made by script are not written to the selection
+// clipboard, including after a mouse drag, unless the kill switch is disabled.
+TEST_F(InputMethodStateAuraTest, ScriptSelectionNotCopiedToClipboard) {
+  if (!ui::Clipboard::IsSupportedClipboardBuffer(
+          ui::ClipboardBuffer::kSelection)) {
+    return;
+  }
+
+  ui::Clipboard* clipboard = ui::TestClipboard::CreateForCurrentThread();
+  absl::Cleanup destroy_clipboard = [] {
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+  };
+  auto read_selection = [clipboard]() {
+    return ui::clipboard_test_util::ReadText(
+        clipboard, ui::ClipboardBuffer::kSelection, /*data_dst=*/nullptr);
+  };
+  for (auto index : active_view_sequence_) {
+    render_widget_host_delegate()->set_focused_widget(
+        RenderWidgetHostImpl::From(views_[index]->GetRenderWidgetHost()));
+    views_[index]->SelectionChanged(u"script", 0U, gfx::Range(0, 6),
+                                    /*set_by_script=*/true);
+    EXPECT_EQ(u"script", views_[index]->GetSelectedText());
+    EXPECT_TRUE(read_selection().empty());
+  }
+
+  render_widget_host_delegate()->set_focused_widget(
+      RenderWidgetHostImpl::From(views_[0]->GetRenderWidgetHost()));
+  aura::Env::GetInstance()->set_mouse_button_flags(ui::EF_LEFT_MOUSE_BUTTON);
+  aura::client::ParentWindowWithContext(
+      tab_view()->GetNativeView(), aura_test_helper_->GetContext(), gfx::Rect(),
+      display::kInvalidDisplayId);
+  tab_view()->GetNativeView()->SetCapture();
+  views_[0]->SelectionChanged(u"drag", 0U, gfx::Range(0, 4),
+                              /*set_by_script=*/true);
+  tab_view()->GetNativeView()->ReleaseCapture();
+  EXPECT_TRUE(read_selection().empty());
+  aura::Env::GetInstance()->set_mouse_button_flags(0);
+
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      blink::features::kPrimarySelectionIgnoresScript);
+  views_[0]->SelectionChanged(u"script", 0U, gfx::Range(0, 6),
+                              /*set_by_script=*/true);
+  EXPECT_EQ(u"script", read_selection());
 }
 
 // This test verifies that when any view on the page cancels an ongoing
@@ -9562,7 +9698,8 @@ TEST_F(RenderWidgetHostViewAuraInputMethodTest, OnCaretBoundsChanged) {
   GetInputMethod()->SetFocusedTextInputClient(parent_view_);
   GetInputMethod()->AddObserver(this);
 
-  parent_view_->SelectionChanged(std::u16string(), 0, gfx::Range());
+  parent_view_->SelectionChanged(std::u16string(), 0, gfx::Range(),
+                                 /*set_by_script=*/false);
   EXPECT_EQ(parent_view_, text_input_client_);
 
   text_input_client_ = nullptr;
@@ -11377,6 +11514,223 @@ TEST_F(RenderWidgetHostViewAuraTest, DestroyDuringLostFocusOnWindowFocused) {
   EXPECT_TRUE(destroyed);
   EXPECT_FALSE(weak_host);
   EXPECT_FALSE(weak_view);
+}
+
+namespace {
+
+class CopyOutputFakeFrameSinkManager : public viz::TestFrameSinkManagerImpl {
+ public:
+  void SetCopyOutputResult(const viz::FrameSinkId& frame_sink_id,
+                           SkBitmap bitmap,
+                           viz::TrackedElementRects tracked_element_rects) {
+    results_[frame_sink_id] = {std::move(bitmap),
+                               std::move(tracked_element_rects)};
+  }
+
+  const std::vector<viz::FrameSinkId>& requested_frame_sinks() const {
+    return requested_frame_sinks_;
+  }
+
+ private:
+  struct FakeResultData {
+    SkBitmap bitmap;
+    viz::TrackedElementRects tracked_element_rects;
+  };
+
+  void RequestCopyOfOutput(const viz::SurfaceId& surface_id,
+                           std::unique_ptr<viz::CopyOutputRequest> request,
+                           bool capture_exact_surface_id,
+                           base::TimeDelta timeout) override {
+    requested_frame_sinks_.push_back(surface_id.frame_sink_id());
+    auto it = results_.find(surface_id.frame_sink_id());
+    if (it == results_.end()) {
+      return;
+    }
+    SkBitmap bitmap = std::move(it->second.bitmap);
+    viz::TrackedElementRects tracked_rects =
+        std::move(it->second.tracked_element_rects);
+    results_.erase(it);
+    const gfx::Rect rect(bitmap.width(), bitmap.height());
+    auto result = std::make_unique<viz::CopyOutputSkBitmapResult>(
+        rect, std::move(bitmap));
+    result->SetTrackedElementRects(std::move(tracked_rects));
+    request->SendResult(std::move(result));
+  }
+
+  base::flat_map<viz::FrameSinkId, FakeResultData> results_;
+  std::vector<viz::FrameSinkId> requested_frame_sinks_;
+};
+
+class CopyOutputImageTransportFactory : public TestImageTransportFactory {
+ public:
+  CopyOutputImageTransportFactory() {
+    host_frame_sink_manager_.SetLocalManager(&frame_sink_manager_);
+  }
+
+  viz::HostFrameSinkManager* GetHostFrameSinkManager() override {
+    return &host_frame_sink_manager_;
+  }
+
+  CopyOutputFakeFrameSinkManager& frame_sink_manager() {
+    return frame_sink_manager_;
+  }
+
+ private:
+  CopyOutputFakeFrameSinkManager frame_sink_manager_;
+  viz::HostFrameSinkManager host_frame_sink_manager_;
+};
+
+}  // namespace
+
+class RenderWidgetHostViewAuraCopyFromSurfaceTest
+    : public RenderWidgetHostViewAuraTest {
+ public:
+  std::unique_ptr<ImageTransportFactory> CreateImageTransportFactory()
+      override {
+    auto factory = std::make_unique<CopyOutputImageTransportFactory>();
+    image_transport_factory_ = factory.get();
+    return factory;
+  }
+
+  void TearDown() override {
+    image_transport_factory_ = nullptr;
+    RenderWidgetHostViewAuraTest::TearDown();
+  }
+
+ protected:
+  CopyOutputFakeFrameSinkManager& fake_frame_sink_manager() {
+    return image_transport_factory_->frame_sink_manager();
+  }
+
+ private:
+  raw_ptr<CopyOutputImageTransportFactory> image_transport_factory_ = nullptr;
+};
+
+// Regression test for crbug.com/593918462: CopyFromSurface with an active popup
+// must merge the popup's tracked_element_rects (translated by the popup's
+// physical offset) into the combined result so password redaction covers
+// elements rendered through the popup surface.
+TEST_F(RenderWidgetHostViewAuraCopyFromSurfaceTest,
+       CopyFromSurfaceWithPopupMergesTrackedElementRects) {
+  aura_test_helper_->GetTestScreen()->SetDeviceScaleFactor(2.0f);
+
+  parent_view_->SetBounds(gfx::Rect(10, 20, 100, 80));
+  ASSERT_TRUE(parent_view_->IsSurfaceAvailableForCopy());
+
+  // Popup at (25, 40) in screen DIPs -> offset_dips = (15, 20),
+  // offset_physical = (30, 40) at DSF 2.0.
+  InitViewForPopup(parent_view_, gfx::Rect(25, 40, 30, 20));
+  ASSERT_TRUE(view_->IsSurfaceAvailableForCopy());
+
+  SkBitmap main_bitmap;
+  main_bitmap.allocPixels(
+      SkImageInfo::MakeN32Premul(200, 160, SkColorSpace::MakeSRGB()));
+  main_bitmap.eraseColor(SK_ColorBLUE);
+  const base::Token shared_password_id(1, 1);
+  const viz::TrackedElementRect main_password_rect(shared_password_id,
+                                                   gfx::Rect(10, 10, 20, 15));
+  viz::TrackedElementRects main_rects;
+  main_rects[viz::TrackedElementFeature::kPasswordTracking].push_back(
+      main_password_rect);
+  fake_frame_sink_manager().SetCopyOutputResult(parent_view_->GetFrameSinkId(),
+                                                std::move(main_bitmap),
+                                                std::move(main_rects));
+
+  SkBitmap popup_bitmap;
+  popup_bitmap.allocPixels(
+      SkImageInfo::MakeN32Premul(60, 40, SkColorSpace::MakeSRGB()));
+  popup_bitmap.eraseColor(SK_ColorGREEN);
+  // Reuse `shared_password_id` to cover the same embedded surface drawn in both
+  // the main tab and the popup, plus a second popup-only rect.
+  const viz::TrackedElementRect popup_shared_rect(shared_password_id,
+                                                  gfx::Rect(4, 6, 20, 12));
+  const viz::TrackedElementRect popup_only_rect(base::Token(2, 2),
+                                                gfx::Rect(0, 20, 15, 10));
+  viz::TrackedElementRects popup_rects;
+  popup_rects[viz::TrackedElementFeature::kPasswordTracking].push_back(
+      popup_shared_rect);
+  popup_rects[viz::TrackedElementFeature::kPasswordTracking].push_back(
+      popup_only_rect);
+  fake_frame_sink_manager().SetCopyOutputResult(
+      view_->GetFrameSinkId(), std::move(popup_bitmap), std::move(popup_rects));
+
+  base::test::TestFuture<const CopyFromSurfaceResult&> future;
+  parent_view_->CopyFromSurface(gfx::Rect(), gfx::Size(), base::TimeDelta(),
+                                future.GetCallback());
+  const CopyFromSurfaceResult& result = future.Get();
+
+  EXPECT_THAT(fake_frame_sink_manager().requested_frame_sinks(),
+              testing::ElementsAre(parent_view_->GetFrameSinkId(),
+                                   view_->GetFrameSinkId()));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->bitmap.getColor(0, 0), SK_ColorBLUE);
+  EXPECT_EQ(result->bitmap.getColor(30, 40), SK_ColorGREEN);
+  EXPECT_EQ(result->bitmap.getColor(89, 79), SK_ColorGREEN);
+  EXPECT_EQ(result->bitmap.getColor(90, 80), SK_ColorBLUE);
+
+  viz::TrackedElementRect expected_popup_shared_rect = popup_shared_rect;
+  expected_popup_shared_rect.visible_bounds = gfx::Rect(34, 46, 20, 12);
+  viz::TrackedElementRect expected_popup_only_rect = popup_only_rect;
+  expected_popup_only_rect.visible_bounds = gfx::Rect(30, 60, 15, 10);
+  ASSERT_TRUE(result->tracked_element_rects.contains(
+      viz::TrackedElementFeature::kPasswordTracking));
+  EXPECT_THAT(
+      result->tracked_element_rects.at(
+          viz::TrackedElementFeature::kPasswordTracking),
+      testing::ElementsAre(main_password_rect, expected_popup_shared_rect,
+                           expected_popup_only_rect));
+}
+
+TEST_F(RenderWidgetHostViewAuraCopyFromSurfaceTest,
+       CopyFromSurfaceWithPopupClipsTrackedElementRects) {
+  parent_view_->SetBounds(gfx::Rect(10, 20, 100, 80));
+  ASSERT_TRUE(parent_view_->IsSurfaceAvailableForCopy());
+
+  // Popup at (95, 85) in screen DIPs -> offset = (85, 65), extending past the
+  // right and bottom edges of the 100x80 main bitmap.
+  InitViewForPopup(parent_view_, gfx::Rect(95, 85, 40, 30));
+  ASSERT_TRUE(view_->IsSurfaceAvailableForCopy());
+
+  SkBitmap main_bitmap;
+  main_bitmap.allocPixels(
+      SkImageInfo::MakeN32Premul(100, 80, SkColorSpace::MakeSRGB()));
+  main_bitmap.eraseColor(SK_ColorBLUE);
+  fake_frame_sink_manager().SetCopyOutputResult(parent_view_->GetFrameSinkId(),
+                                                std::move(main_bitmap), {});
+
+  SkBitmap popup_bitmap;
+  popup_bitmap.allocPixels(
+      SkImageInfo::MakeN32Premul(40, 30, SkColorSpace::MakeSRGB()));
+  popup_bitmap.eraseColor(SK_ColorGREEN);
+  viz::TrackedElementRects popup_rects;
+  // Partially inside main bitmap after (85, 65) offset -> (95, 75, 5, 5).
+  popup_rects[viz::TrackedElementFeature::kPasswordTracking].emplace_back(
+      base::Token(1, 1), gfx::Rect(10, 10, 20, 20));
+  // Completely outside main bitmap after offset -> dropped.
+  popup_rects[viz::TrackedElementFeature::kPasswordTracking].emplace_back(
+      base::Token(1, 2), gfx::Rect(20, 10, 15, 20));
+  // Extends past popup bounds -> clipped to popup bounds before offset, then
+  // clipped to main bounds -> (85, 65, 15, 15).
+  popup_rects[viz::TrackedElementFeature::kPasswordTracking].emplace_back(
+      base::Token(1, 3), gfx::Rect(-5, 0, 50, 40));
+  fake_frame_sink_manager().SetCopyOutputResult(
+      view_->GetFrameSinkId(), std::move(popup_bitmap), std::move(popup_rects));
+
+  base::test::TestFuture<const CopyFromSurfaceResult&> future;
+  parent_view_->CopyFromSurface(gfx::Rect(), gfx::Size(), base::TimeDelta(),
+                                future.GetCallback());
+  const CopyFromSurfaceResult& result = future.Get();
+
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->tracked_element_rects.contains(
+      viz::TrackedElementFeature::kPasswordTracking));
+  EXPECT_THAT(
+      result->tracked_element_rects.at(
+          viz::TrackedElementFeature::kPasswordTracking),
+      testing::ElementsAre(
+          viz::TrackedElementRect(base::Token(1, 1), gfx::Rect(95, 75, 5, 5)),
+          viz::TrackedElementRect(base::Token(1, 3),
+                                  gfx::Rect(85, 65, 15, 15))));
 }
 
 }  // namespace content

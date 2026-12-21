@@ -2,11 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
+import 'chrome://resources/cr_elements/icons.html.js';
 import './page_favicon.js';
 import '../icons.html.js';
 import '../info_dialog.js';
 import '../module_header.js';
+import '../widget_platform/widget_sign_in_prompt.js';
 
 import {assert} from 'chrome://resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -82,6 +85,13 @@ export class MostRelevantTabResumptionModuleElement extends I18nMixinLit
   protected readonly allowFaviconServerFallback_: boolean =
       loadTimeData.getBoolean(
           'mostRelevantTabResumptionAllowFaviconServerFallback');
+  protected readonly widgetPlatformEnabled_: boolean =
+      loadTimeData.getBoolean('widgetPlatformEnabled');
+  private readonly isSignedIn_: boolean = loadTimeData.getBoolean('isSignedIn');
+
+  protected shouldShowSignInPrompt_(): boolean {
+    return this.widgetPlatformEnabled_ && !this.isSignedIn_;
+  }
 
   protected getMenuItems_(): MenuItem[] {
     return [
@@ -132,8 +142,11 @@ export class MostRelevantTabResumptionModuleElement extends I18nMixinLit
         [...this.urlVisits.slice(0, index), ...this.urlVisits.slice(index + 1)];
     assert(this.urlVisits.length >= 0);
 
-    const eventName = this.urlVisits.length > 0 ? 'dismiss-module-element' :
-                                                  'dismiss-module-instance';
+    // In the widget platform, dismissing the last visit keeps the widget on
+    // the grid so that it can render its zero state.
+    const eventName = this.urlVisits.length > 0 || this.widgetPlatformEnabled_ ?
+        'dismiss-module-element' :
+        'dismiss-module-instance';
     this.fire(eventName, {
       message: loadTimeData.getString('modulesTabResumptionSingleDismiss'),
       restoreCallback: () => {
@@ -189,7 +202,9 @@ export class MostRelevantTabResumptionModuleElement extends I18nMixinLit
   }
 
   protected getVisibleUrlVisits_(): URLVisit[] {
-    return this.urlVisits.slice(0, MAX_URL_VISITS);
+    return this.widgetPlatformEnabled_ ?
+        this.urlVisits :
+        this.urlVisits.slice(0, MAX_URL_VISITS);
   }
 
   protected onInfoButtonClick_() {
@@ -222,9 +237,14 @@ customElements.define(
 
 async function createElement():
     Promise<MostRelevantTabResumptionModuleElement|null> {
+  const widgetPlatformEnabled =
+      loadTimeData.getBoolean('widgetPlatformEnabled');
+  if (widgetPlatformEnabled && !loadTimeData.getBoolean('isSignedIn')) {
+    return document.createElement('ntp-most-relevant-tab-resumption-module');
+  }
   const {urlVisits} = await MostRelevantTabResumptionProxyImpl.getInstance()
                           .handler.getURLVisits();
-  if (!urlVisits || urlVisits.length === 0) {
+  if (!urlVisits || (!widgetPlatformEnabled && urlVisits.length === 0)) {
     return null;
   }
 
@@ -232,7 +252,11 @@ async function createElement():
       document.createElement('ntp-most-relevant-tab-resumption-module');
   element.urlVisits = urlVisits;
 
-  urlVisits.slice(0, MAX_URL_VISITS).forEach((urlVisit) => {
+  // TODO(crbug.com/591904849): Record kSeen only for visits visible within the
+  // clipped widget viewport.
+  const seenUrlVisits =
+      widgetPlatformEnabled ? urlVisits : urlVisits.slice(0, MAX_URL_VISITS);
+  seenUrlVisits.forEach((urlVisit) => {
     MostRelevantTabResumptionProxyImpl.getInstance().handler.recordAction(
         ScoredURLUserAction.kSeen, urlVisit.urlKey, urlVisit.trainingRequestId);
   });

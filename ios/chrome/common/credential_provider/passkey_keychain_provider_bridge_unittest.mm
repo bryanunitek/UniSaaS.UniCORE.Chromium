@@ -11,14 +11,19 @@
 #import <utility>
 #import <vector>
 
+#import "base/check.h"
 #import "base/functional/callback.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/gtest_util.h"
+#import "base/test/scoped_feature_list.h"
 #import "components/sync/protocol/webauthn_credential_specifics.pb.h"
 #import "components/trusted_vault/trusted_vault_key_and_version.h"
+#import "components/webauthn/core/browser/device_authorization/device_authorization_features.h"
+#import "components/webauthn/core/browser/device_authorization/proto/device_authorization_key.pb.h"
 #import "components/webauthn/core/browser/passkey_model.h"
 #import "components/webauthn/core/browser/passkey_model_utils.h"
 #import "components/webauthn/ios/passkey_types.h"
+#import "device/fido/public/fido_constants.h"
 #import "ios/chrome/common/credential_provider/archivable_credential+passkey.h"
 #import "ios/chrome/common/credential_provider/archivable_credential.h"
 #import "ios/chrome/common/credential_provider/archivable_credential_test_util.h"
@@ -82,6 +87,20 @@ namespace {
 
 NSString* const kTestGaiaId = @"gaia_id";
 NSString* const kTestErrorDomain = @"TestErrorDomain";
+constexpr int32_t kDeviceAuthorizationKeyVersion = 1;
+constexpr char kDeviceAuthorizationKey[] = "device_authorization_key_0123456";
+
+trusted_vault::TrustedVaultKeyAndVersion GetValidTrustedVaultKey(
+    int version = 1) {
+  return trusted_vault::TrustedVaultKeyAndVersion(std::vector<uint8_t>(32, 7),
+                                                  version);
+}
+
+trusted_vault::TrustedVaultKeyAndVersion GetWrongTrustedVaultKey(
+    int version = 1) {
+  return trusted_vault::TrustedVaultKeyAndVersion(std::vector<uint8_t>(32, 9),
+                                                  version);
+}
 
 // Returns a passkey `ArchivableCredential` encrypted with `trusted_vault_key`.
 ArchivableCredential* TestEncryptedPasskeyCredential(
@@ -94,10 +113,35 @@ ArchivableCredential* TestEncryptedPasskeyCredential(
       webauthn::passkey_model_utils::GeneratePasskeyAndEncryptSecrets(
           base::SysNSStringToUTF8(kDefaultRpId), user_entity, trusted_vault_key,
           /*device_authorization_key=*/std::nullopt,
-          /*extension_input_data=*/{}, /*extension_output_data=*/nullptr);
+          /*extension_input_data=*/{}, /*extension_output_data=*/nullptr,
+          device::CoseAlgorithmIdentifier::kEs256);
   return [[ArchivableCredential alloc] initWithFavicon:kDefaultFavicon
                                                   gaia:kTestGaiaId
                                                passkey:generated_passkey.first];
+}
+
+// Returns a `security_domain_encrypted` passkey `ArchivableCredential`
+// encrypted with `GetValidTrustedVaultKey()`.
+ArchivableCredential* CreateSecurityDomainEncryptedCredential(
+    std::optional<int32_t> trusted_vault_key_version = std::nullopt) {
+  base::test::ScopedFeatureList feature_list{
+      webauthn::features::kDeviceAuthorizationPasskeyEncryption};
+  webauthn::DeviceAuthorizationKey da_key;
+  da_key.set_version(kDeviceAuthorizationKeyVersion);
+  da_key.set_key(kDeviceAuthorizationKey);
+  sync_pb::WebauthnCredentialSpecifics_Encrypted secrets;
+  secrets.set_private_key("testprivatekey");
+  sync_pb::WebauthnCredentialSpecifics passkey;
+  CHECK(webauthn::passkey_model_utils::EncryptWebauthnCredentialSpecificsData(
+      GetValidTrustedVaultKey(), da_key, secrets, &passkey));
+  NSNumber* key_version =
+      trusted_vault_key_version ? @(*trusted_vault_key_version) : nil;
+  return TestPasskeyCredential(TestPasskeyCredentialOverrides{
+      .security_domain_encrypted =
+          TestDataFromString(passkey.security_domain_encrypted()),
+      .device_auth_key_version = kDeviceAuthorizationKeyVersion,
+      .trusted_vault_key_version = key_version,
+  });
 }
 
 // Test fixture for `PasskeyKeychainProviderBridge` keeping the bridge and fake
@@ -128,6 +172,29 @@ class PasskeyKeychainProviderBridgeTest : public PlatformTest {
     return provider_ptr;
   }
 
+  // Fetches trusted vault keys for decryption of `credential` via `bridge_`.
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> FetchDecryptKeys(
+      id<Credential> credential) {
+    __block bool completion_called = false;
+    __block std::vector<trusted_vault::TrustedVaultKeyAndVersion> fetched_keys;
+    [bridge_
+        fetchTrustedVaultKeysForGaia:kTestGaiaId
+                          credential:credential
+                             purpose:webauthn::ReauthenticatePurpose::kDecrypt
+                             allowUI:YES
+                          completion:^(
+                              std::vector<
+                                  trusted_vault::TrustedVaultKeyAndVersion>
+                                  trusted_vault_keys,
+                              NSError* error) {
+                            completion_called = true;
+                            EXPECT_FALSE(error);
+                            fetched_keys = std::move(trusted_vault_keys);
+                          }];
+    EXPECT_TRUE(completion_called);
+    return fetched_keys;
+  }
+
   // Declared before `bridge_` so `bridge_` (which holds a `weak` reference to
   // `delegate_`) is destroyed first on teardown. Storing both as fixture
   // members prevents ARC from shrinking their lifetimes before assertions on
@@ -135,7 +202,6 @@ class PasskeyKeychainProviderBridgeTest : public PlatformTest {
   FakePasskeyKeychainProviderBridgeDelegate* delegate_ = nil;
   PasskeyKeychainProviderBridge* bridge_ = nil;
 };
-
 // Tests that `fetchTrustedVaultKeysForGaia:` forwards keys returned in
 // ascending version order by `FetchKeys()`.
 TEST_F(PasskeyKeychainProviderBridgeTest, FetchKeysReturnsAscendingKeys) {
@@ -671,6 +737,110 @@ TEST_F(PasskeyKeychainProviderBridgeTest, UserVerificationFailureReturnsError) {
   EXPECT_EQ(
       received_error.code,
       static_cast<NSInteger>(PasskeyKeychainError::kUserVerificationFailed));
+}
+
+// Tests that a valid Trusted Vault key for a `security_domain_encrypted`
+// passkey is accepted without marking keys as stale.
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       ValidTrustedVaultKeyForSecurityDomainEncryptedPasskeyNotMarkedStale) {
+  FakePasskeyKeychainProvider* provider_ptr =
+      CreateBridge({GetValidTrustedVaultKey()}, {});
+  ArchivableCredential* credential = CreateSecurityDomainEncryptedCredential();
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 0);
+  ASSERT_EQ(keys.size(), 1u);
+  EXPECT_EQ(keys[0], GetValidTrustedVaultKey());
+}
+
+// Tests that an invalid Trusted Vault key for a `security_domain_encrypted`
+// passkey triggers `MarkKeysAsStale`.
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       WrongTrustedVaultKeyForSecurityDomainEncryptedPasskeyMarkedStale) {
+  FakePasskeyKeychainProvider* provider_ptr = CreateBridge();
+  provider_ptr->SetFetchKeysResults({{GetWrongTrustedVaultKey()}, {}});
+  ArchivableCredential* credential = CreateSecurityDomainEncryptedCredential();
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 1);
+  EXPECT_TRUE(keys.empty());
+}
+
+// Tests that key validation matches the key with `trustedVaultKeyVersion` when
+// multiple keys are present.
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       ValidatesMatchingTrustedVaultKeyVersion) {
+  FakePasskeyKeychainProvider* provider_ptr =
+      CreateBridge({GetWrongTrustedVaultKey(/*version=*/1),
+                    GetValidTrustedVaultKey(/*version=*/2),
+                    GetWrongTrustedVaultKey(/*version=*/3)},
+                   {});
+  ArchivableCredential* credential =
+      CreateSecurityDomainEncryptedCredential(/*trusted_vault_key_version=*/2);
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 0);
+  ASSERT_EQ(keys.size(), 3u);
+}
+
+// Tests that key validation does not trial-validate keys with mismatched
+// versions when `trustedVaultKeyVersion` is present.
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       MarksKeysAsStaleWhenMatchingKeyVersionFails) {
+  FakePasskeyKeychainProvider* provider_ptr = CreateBridge();
+  provider_ptr->SetFetchKeysResults({{GetValidTrustedVaultKey(/*version=*/1),
+                                      GetWrongTrustedVaultKey(/*version=*/2)},
+                                     {}});
+  ArchivableCredential* credential =
+      CreateSecurityDomainEncryptedCredential(/*trusted_vault_key_version=*/2);
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 1);
+  EXPECT_TRUE(keys.empty());
+}
+
+// Tests that key validation falls back across multiple keys when
+// `trustedVaultKeyVersion` is `nil`.
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       FallsBackWhenTrustedVaultKeyVersionUnset) {
+  FakePasskeyKeychainProvider* provider_ptr =
+      CreateBridge({GetValidTrustedVaultKey(/*version=*/1),
+                    GetWrongTrustedVaultKey(/*version=*/2)},
+                   {});
+  ArchivableCredential* credential = CreateSecurityDomainEncryptedCredential(
+      /*trusted_vault_key_version=*/std::nullopt);
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 0);
+  ASSERT_EQ(keys.size(), 2u);
+}
+
+// Tests that key validation falls back across multiple keys when
+// `trustedVaultKeyVersion` is `@0` (historical unknown sentinel).
+TEST_F(PasskeyKeychainProviderBridgeTest,
+       FallsBackWhenTrustedVaultKeyVersionZero) {
+  FakePasskeyKeychainProvider* provider_ptr =
+      CreateBridge({GetValidTrustedVaultKey(/*version=*/1),
+                    GetWrongTrustedVaultKey(/*version=*/2)},
+                   {});
+  ArchivableCredential* credential =
+      CreateSecurityDomainEncryptedCredential(/*trusted_vault_key_version=*/0);
+
+  std::vector<trusted_vault::TrustedVaultKeyAndVersion> keys =
+      FetchDecryptKeys(credential);
+
+  EXPECT_EQ(provider_ptr->mark_keys_as_stale_call_count(), 0);
+  ASSERT_EQ(keys.size(), 2u);
 }
 
 }  // namespace

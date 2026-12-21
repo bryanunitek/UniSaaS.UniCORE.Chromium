@@ -1395,7 +1395,12 @@ void HTMLCanvasElement::PaintInternal(GraphicsContext& context,
         !context_ || context_->CreationAttributes().alpha
             ? SkBlendMode::kSrcOver
             : SkBlendMode::kSrc;
-    gfx::RectF src_rect((gfx::SizeF(Size())));
+    // For `bitmaprenderer`, `transferFromImageBitmap()` replaces the output
+    // bitmap without changing `Size()`, and `DrawImage()` expects `src_rect`
+    // in raw coded pixel coordinates when applying `snapshot`'s orientation.
+    gfx::RectF src_rect(IsImageBitmapRenderingContext()
+                            ? gfx::SizeF(snapshot->Size())
+                            : gfx::SizeF(Size()));
 
     // GraphicsContext cannot handle gpu resource serialization.
     snapshot = snapshot->MakeUnaccelerated();
@@ -1759,7 +1764,7 @@ void HTMLCanvasElement::UpdatePreferred2DRasterMode() {
       context_->CreationAttributes().will_read_frequently ==
           CanvasContextCreationAttributesCore::WillReadFrequently::kTrue;
 
-  RasterModeHint hint = ShouldAccelerate() && !will_read_frequently
+  RasterModeHint hint = !will_read_frequently && ShouldAccelerate()
                             ? RasterModeHint::kPreferGPU
                             : RasterModeHint::kPreferCPU;
   SetPreferred2DRasterMode(hint);
@@ -1843,6 +1848,11 @@ void HTMLCanvasElement::DiscardResources() {
 
 std::optional<CanvasDrawablePaintRecord>
 HTMLCanvasElement::GetCanvasDrawablePaintRecord(DOMNodeId drawable_id) const {
+  // Do not expose cached canvas drawable paint records while privacy-sensitive
+  // state clearing was deferred (e.g. during an outer ScriptForbiddenScope).
+  if (GetDocument().HasScheduledSensitiveStateClearForCanvas()) {
+    return std::nullopt;
+  }
   if (auto* view = GetDocument().View()) {
     if (auto* pac = view->GetPaintArtifactCompositor()) {
       return pac->GetCanvasDrawablePaintRecord(drawable_id);
@@ -2077,7 +2087,7 @@ gfx::SizeF HTMLCanvasElement::ElementSize(
   if (IsImageBitmapRenderingContext()) {
     scoped_refptr<Image> image = RenderingContext()->GetImage();
     if (image) {
-      return gfx::SizeF(image->width(), image->height());
+      return gfx::SizeF(image->PreferredDisplaySize());
     }
     return gfx::SizeF(0, 0);
   }

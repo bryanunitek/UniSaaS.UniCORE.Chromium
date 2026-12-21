@@ -35,6 +35,7 @@ public class TabModelOrderControllerImplUnitTest {
 
     @Mock private Profile mProfile;
     @Mock private Profile mIncognitoProfile;
+    @Mock private Profile mNonIncognitoOtrProfile;
 
     private MockTabModelSelector mTabModelSelector;
     private TabModel mTabModel;
@@ -492,5 +493,59 @@ public class TabModelOrderControllerImplUnitTest {
         assertFalse(TabModelOrderControllerImpl.sameModelType(mTabModel, incognitoTab));
         assertTrue(TabModelOrderControllerImpl.sameModelType(mOtherModel, incognitoTab));
         assertFalse(TabModelOrderControllerImpl.sameModelType(mOtherModel, regularTab));
+    }
+
+    @Test
+    public void testNonIncognitoOtrModel() {
+        when(mNonIncognitoOtrProfile.isOffTheRecord()).thenReturn(true);
+        when(mNonIncognitoOtrProfile.isIncognitoBranded()).thenReturn(false);
+
+        MockTabModelSelector selector =
+                new MockTabModelSelector(
+                        mProfile,
+                        mNonIncognitoOtrProfile,
+                        /* tabCount= */ 0,
+                        /* incognitoTabCount= */ 0,
+                        /* delegate= */ null);
+        TabModel otrModel = selector.getModel(/* incognito= */ true);
+        assertTrue(otrModel.isOffTheRecord());
+        assertFalse(otrModel.isIncognitoBranded());
+
+        MockTab otrCurrentTab = addTab(otrModel, /* id= */ 1, /* isPinned= */ false);
+        MockTab otrChildTab = addTab(otrModel, /* id= */ 2, /* isPinned= */ false);
+        otrChildTab.setParentId(otrCurrentTab.getId());
+        TabAttributes.from(otrChildTab).set(TabAttributeKeys.GROUPED_WITH_PARENT, true);
+        otrModel.setIndex(/* i= */ 0, TabSelectionType.FROM_USER);
+        selector.selectModel(/* incognito= */ true);
+
+        MockTab newOtrTab = new MockTab(/* id= */ 3, mNonIncognitoOtrProfile);
+        TabModelOrderControllerImpl orderController = new TabModelOrderControllerImpl(selector);
+
+        assertFalse(
+                orderController.willOpenInForeground(
+                        TabLaunchType.FROM_LONGPRESS_BACKGROUND, /* isNewTabOffTheRecord= */ true));
+        assertTrue(
+                orderController.willOpenInForeground(
+                        TabLaunchType.FROM_LONGPRESS_BACKGROUND,
+                        /* isNewTabOffTheRecord= */ false));
+
+        assertEquals(
+                2,
+                orderController.determineInsertionIndex(
+                        TabLaunchType.FROM_OMNIBOX_BACKGROUND, /* position= */ 0, newOtrTab));
+        assertEquals(
+                2,
+                orderController.determineInsertionIndex(
+                        TabLaunchType.FROM_LONGPRESS_BACKGROUND,
+                        TabList.INVALID_TAB_INDEX,
+                        newOtrTab));
+
+        selector.selectModel(/* incognito= */ false);
+        assertEquals(
+                2,
+                orderController.determineInsertionIndex(
+                        TabLaunchType.FROM_LONGPRESS_BACKGROUND,
+                        TabList.INVALID_TAB_INDEX,
+                        newOtrTab));
     }
 }

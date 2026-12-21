@@ -19,9 +19,12 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/nix/xdg_util.h"
 #include "base/scoped_environment_variable_override.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
@@ -29,6 +32,7 @@
 #include "base/test/scoped_path_override.h"
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
+#include "base/version_info/nix/version_extra_utils.h"
 #include "build/config/linux/dbus/buildflags.h"
 #include "chrome/browser/shell_integration_linux.h"
 #include "chrome/browser/web_applications/os_integration/os_integration_test_override.h"
@@ -59,7 +63,32 @@ class WebAppShortcutLinuxTest : public base::test::WithFeatureOverride,
                                 public WebAppTest {
  public:
   WebAppShortcutLinuxTest()
-      : base::test::WithFeatureOverride(kWebAppsUseDynamicLauncherPortal) {}
+      : base::test::WithFeatureOverride(kWebAppsUseDynamicLauncherPortal) {
+    // Use Chrome Stable's legacy submenu in both brandings.
+    OsIntegrationTestOverrideImpl::Get()->environment()->Set(
+        "CHROME_DESKTOP", "google-chrome.desktop");
+  }
+
+  // Makes both brandings use the desktop name google-chrome-beta.desktop.
+  void UseBetaDesktopName() {
+    FakeEnvironment* env = OsIntegrationTestOverrideImpl::Get()->environment();
+    env->Set("CHROME_VERSION_EXTRA", "beta");
+    env->Set("CHROME_DESKTOP", "google-chrome-beta.desktop");
+  }
+
+  // Records the argv of every xdg utility launch into `calls`, until the
+  // returned runner resets the hook.
+  [[nodiscard]] base::ScopedClosureRunner RecordXdgCalls(
+      std::vector<std::vector<std::string>>& calls) {
+    SetLaunchXdgUtilityForTesting(base::BindLambdaForTesting(
+        [&calls](const std::vector<std::string>& argv, int* exit_code) -> bool {
+          calls.push_back(argv);
+          *exit_code = 0;
+          return true;
+        }));
+    return base::ScopedClosureRunner(base::BindOnce(
+        &SetLaunchXdgUtilityForTesting, LaunchXdgUtilityForTesting()));
+  }
 
   base::FilePath CreateShortcutInPath(const base::FilePath& path) {
     EXPECT_TRUE(base::PathExists(path));
@@ -370,6 +399,23 @@ TEST_P(WebAppShortcutLinuxTest, DeleteDesktopShortcuts) {
   EXPECT_FALSE(base::PathExists(autostart_shortcut_path));
 }
 
+// Browsers other than Chrome Stable use their own submenu, and remove the
+// shortcut from the legacy submenu that all browsers used to share.
+TEST_P(WebAppShortcutLinuxTest, DeleteDesktopShortcutsOwnSubmenu) {
+  UseBetaDesktopName();
+  std::vector<std::vector<std::string>> calls;
+  base::ScopedClosureRunner reset_xdg_hook = RecordXdgCalls(calls);
+
+  EXPECT_TRUE(DeleteDesktopShortcutsForTest(GetProfilePath(), GetAppId()));
+  using Argv = std::vector<std::string>;
+  EXPECT_THAT(calls, testing::ElementsAre(
+                         Argv{"xdg-desktop-menu", "uninstall", "--mode", "user",
+                              "chrome-apps.directory", GetTemplateFilename()},
+                         Argv{"xdg-desktop-menu", "uninstall", "--mode", "user",
+                              "google-chrome-beta-apps.directory",
+                              GetTemplateFilename()}));
+}
+
 TEST_P(WebAppShortcutLinuxTest, DeleteAllDesktopShortcuts) {
   base::FilePath desktop_shortcut_path = CreateShortcutInPath(GetDesktopPath());
   base::ScopedPathOverride user_desktop_override(base::DIR_USER_DESKTOP,
@@ -459,6 +505,57 @@ TEST_P(WebAppShortcutLinuxTest, CreateDesktopShortcutUsesAbsoluteIconPath) {
       GetDesktopPath().Append(GetTemplateFilename()), &shortcut_contents));
   EXPECT_THAT(shortcut_contents,
               testing::HasSubstr("Icon=" + GetExpectedIconPath() + "\n"));
+}
+
+TEST_P(WebAppShortcutLinuxTest, CreateDesktopShortcutOwnSubmenu) {
+  UseBetaDesktopName();
+  std::vector<std::vector<std::string>> calls;
+  base::ScopedClosureRunner reset_xdg_hook = RecordXdgCalls(calls);
+
+  ShortcutLocations locations;
+  locations.applications_menu_location = APP_MENU_LOCATION_SUBDIR_CHROMEAPPS;
+  EXPECT_TRUE(CreateDesktopShortcutForTest(*GetShortcutInfo(), locations));
+
+  // Remove the shortcut from the legacy submenu, then install the icon, the
+  // shortcut and update the desktop database.
+  ASSERT_EQ(calls.size(), 4u);
+  EXPECT_THAT(calls[0], testing::ElementsAre(
+                            "xdg-desktop-menu", "uninstall", "--mode", "user",
+                            "chrome-apps.directory", GetTemplateFilename()));
+  ASSERT_EQ(calls[2].size(), 6u);
+  EXPECT_EQ(calls[2][1], "install");
+  EXPECT_EQ(base::FilePath(calls[2][4]).BaseName().value(),
+            "google-chrome-beta-apps.directory");
+}
+
+TEST(WebAppShortcutLinuxDirectoryTest, GetDirectoryFilenameForDesktopName) {
+  auto get = [](std::string_view desktop_name) {
+    return internals::GetDirectoryFilenameForDesktopNameForTesting(desktop_name)
+        .value();
+  };
+  // Chrome Stable keeps the legacy submenu.
+  EXPECT_EQ(get("google-chrome.desktop"), "chrome-apps.directory");
+  // chrome.desktop maps to the legacy name on its own.
+  EXPECT_EQ(get("chrome.desktop"), "chrome-apps.directory");
+  EXPECT_EQ(get("google-chrome-beta.desktop"),
+            "google-chrome-beta-apps.directory");
+  EXPECT_EQ(get("chromium-browser.desktop"), "chromium-browser-apps.directory");
+  // The .desktop suffix is optional.
+  EXPECT_EQ(get("google-chrome"), "chrome-apps.directory");
+  EXPECT_EQ(get("chromium"), "chromium-apps.directory");
+  // Characters other than ASCII alphanumerics and '-' are replaced.
+  EXPECT_EQ(get("org.chromium.Chromium.desktop"),
+            "org_chromium_Chromium-apps.directory");
+  EXPECT_EQ(get("my browser.desktop"), "my_browser-apps.directory");
+  // Names that xdg-desktop-menu would reject fall back to the legacy submenu.
+  EXPECT_EQ(get(""), "chrome-apps.directory");
+  EXPECT_EQ(get(".desktop"), "chrome-apps.directory");
+  EXPECT_EQ(get("-foo.desktop"), "chrome-apps.directory");
+  EXPECT_EQ(get("1app.desktop"), "chrome-apps.directory");
+  // Names too long for the .directory and .menu files fall back too.
+  EXPECT_EQ(get(std::string(240, 'a') + ".desktop"),
+            std::string(240, 'a') + "-apps.directory");
+  EXPECT_EQ(get(std::string(241, 'a') + ".desktop"), "chrome-apps.directory");
 }
 
 TEST_P(WebAppShortcutLinuxTest, CreateDesktopShortcut) {
@@ -1159,6 +1256,49 @@ TEST_P(WebAppShortcutLinuxTest, GetPortalDesktopFileIdAvoidsDoublePrefixing) {
   EXPECT_EQ(portal_id, double_portal_id);
 }
 
+TEST(WebAppShortcutLinuxPortalIdTest, GetPortalDesktopFileIdPrefersFlatpakId) {
+  const base::FilePath kShortcutFilename("chrome-app_id-Default.desktop");
+  FakeEnvironment env;
+  const std::string fallback_app_name = version_info::nix::GetAppName(env);
+  ASSERT_FALSE(fallback_app_name.empty());
+  const std::string expected_fallback =
+      base::StrCat({fallback_app_name, ".", kShortcutFilename.value()});
+
+  // Unset or empty $FLATPAK_ID falls back to GetAppName().
+  EXPECT_EQ(internals::GetPortalDesktopFileId(&env, kShortcutFilename),
+            expected_fallback);
+  env.Set("FLATPAK_ID", "");
+  EXPECT_EQ(internals::GetPortalDesktopFileId(&env, kShortcutFilename),
+            expected_fallback);
+
+  // Valid $FLATPAK_ID is preferred and avoids double-prefixing.
+  env.Set("FLATPAK_ID", "com.google.ChromeDev");
+  const std::string prefixed =
+      internals::GetPortalDesktopFileId(&env, kShortcutFilename);
+  EXPECT_EQ(prefixed, "com.google.ChromeDev.chrome-app_id-Default.desktop");
+  EXPECT_EQ(internals::GetPortalDesktopFileId(&env, base::FilePath(prefixed)),
+            prefixed);
+
+  // Valid characters including underscores, hyphens, and digits are accepted.
+  env.Set("FLATPAK_ID", "org.app_1.my-app");
+  EXPECT_EQ(internals::GetPortalDesktopFileId(&env, kShortcutFilename),
+            "org.app_1.my-app.chrome-app_id-Default.desktop");
+
+  // Malformed $FLATPAK_ID values fall back to GetAppName().
+  const std::string too_long = base::StrCat({"a.", std::string(254, 'b')});
+  for (const std::string& invalid_id :
+       {std::string("/etc/passwd"), std::string("../escape"),
+        std::string("-flag.app"), std::string("com.-bad"),
+        std::string("com..bad"), std::string(".com.bad"),
+        std::string("com.bad."), std::string("single"),
+        std::string("com.bad\xFF"), std::string("com.bad app"), too_long}) {
+    env.Set("FLATPAK_ID", invalid_id);
+    EXPECT_EQ(internals::GetPortalDesktopFileId(&env, kShortcutFilename),
+              expected_fallback)
+        << "FLATPAK_ID=" << invalid_id;
+  }
+}
+
 // Without a portal token (e.g. for silent manifest updates), an existing
 // portal-installed launcher must be kept when the portal is enabled, and
 // replaced with a legacy launcher when it is disabled.
@@ -1417,6 +1557,27 @@ TEST_P(WebAppShortcutLinuxTest, GetShortcutIconBytesDoesNotUpscale) {
 }
 
 INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(WebAppShortcutLinuxTest);
+
+// Verifies the default state of kWebAppsUseDynamicLauncherPortal without
+// WithFeatureOverride: enabled in Flatpak, disabled in Snap and on the host.
+TEST(WebAppShortcutLinuxDefaultFeatureTest,
+     ShouldUseDynamicLauncherPortalEnabledByDefaultInFlatpak) {
+  {
+    base::nix::ScopedAppSandboxOverrideForTesting flatpak(
+        base::nix::AppSandbox::kFlatpak);
+    EXPECT_TRUE(ShouldUseDynamicLauncherPortal());
+  }
+  {
+    base::nix::ScopedAppSandboxOverrideForTesting snap(
+        base::nix::AppSandbox::kSnap);
+    EXPECT_FALSE(ShouldUseDynamicLauncherPortal());
+  }
+  {
+    base::nix::ScopedAppSandboxOverrideForTesting none(
+        base::nix::AppSandbox::kNone);
+    EXPECT_FALSE(ShouldUseDynamicLauncherPortal());
+  }
+}
 
 // Runs in a snap with a fake $SNAP_REAL_HOME.
 class WebAppShortcutLinuxSnapTest : public WebAppShortcutLinuxTest {

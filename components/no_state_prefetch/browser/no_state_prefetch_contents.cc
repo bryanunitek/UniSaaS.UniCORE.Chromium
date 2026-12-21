@@ -178,13 +178,8 @@ NoStatePrefetchContents::NoStatePrefetchContents(
       process_pid_(base::kNullProcessId),
       origin_(origin) {
   switch (origin) {
-    case ORIGIN_NAVIGATION_PREDICTOR:
-      DCHECK(!initiator_origin_.has_value());
-      break;
-
     case ORIGIN_LINK_REL_PRERENDER_SAMEDOMAIN:
     case ORIGIN_LINK_REL_PRERENDER_CROSSDOMAIN:
-    case ORIGIN_LINK_REL_NEXT:
       DCHECK(initiator_origin_.has_value());
       break;
     case ORIGIN_NONE:
@@ -237,7 +232,6 @@ void NoStatePrefetchContents::SetPreloadingFailureReason(FinalStatus status) {
     case FINAL_STATUS_DUPLICATE:
     case FINAL_STATUS_OPEN_URL:
     case FINAL_STATUS_NAVIGATION_INTERCEPTED:
-    case FINAL_STATUS_PRERENDERING_DISABLED:
     case FINAL_STATUS_BLOCK_THIRD_PARTY_COOKIES:
     case FINAL_STATUS_LOW_END_DEVICE:
     case FINAL_STATUS_BROWSER_SWITCH:
@@ -245,7 +239,6 @@ void NoStatePrefetchContents::SetPreloadingFailureReason(FinalStatus status) {
     case FINAL_STATUS_UNKNOWN:
     case FINAL_STATUS_NAVIGATION_PREDICTOR_HOLDBACK:
     case FINAL_STATUS_SINGLE_PROCESS:
-    case FINAL_STATUS_LINK_REL_NEXT_NOT_ALLOWED:
     case FINAL_STATUS_PREFETCH_HOLDBACK:
     case FINAL_STATUS_MAX:
       attempt_->SetFailureReason(ToPreloadingFailureReason(status));
@@ -307,10 +300,6 @@ void NoStatePrefetchContents::StartPrerendering(
   load_url_params.initiator_navigation_state =
       std::move(initiator_navigation_state);
   load_url_params.transition_type = ui::PAGE_TRANSITION_LINK;
-  if (origin_ == ORIGIN_NAVIGATION_PREDICTOR) {
-    load_url_params.transition_type =
-        ui::PageTransitionFromInt(ui::PAGE_TRANSITION_GENERATED);
-  }
   no_state_prefetch_contents_->GetController().LoadURLWithParams(
       load_url_params);
 }
@@ -389,7 +378,7 @@ bool NoStatePrefetchContents::CheckURL(const GURL& url) {
     Destroy(FINAL_STATUS_UNSUPPORTED_SCHEME);
     return false;
   }
-  if (no_state_prefetch_manager_->HasRecentlyBeenNavigatedTo(origin(), url)) {
+  if (no_state_prefetch_manager_->HasRecentlyBeenNavigatedTo(url)) {
     Destroy(FINAL_STATUS_RECENTLY_VISITED);
     return false;
   }
@@ -438,8 +427,7 @@ void NoStatePrefetchContents::RenderFrameCreated(
       no_state_prefetch_render_frame;
   render_frame_host->GetRemoteAssociatedInterfaces()->GetInterface(
       &no_state_prefetch_render_frame);
-  no_state_prefetch_render_frame->SetIsNoStatePrefetching(
-      NoStatePrefetchHistograms::GetHistogramPrefix(origin_));
+  no_state_prefetch_render_frame->SetIsNoStatePrefetching();
 }
 
 void NoStatePrefetchContents::DidStopLoading() {

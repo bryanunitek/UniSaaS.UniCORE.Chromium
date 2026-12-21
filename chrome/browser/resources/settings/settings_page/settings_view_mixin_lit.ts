@@ -7,9 +7,6 @@
  * child views belonging to a Settings plugin, to help with
  *  a) focus preservation during navigation
  *  b) search bubble showing during search
- *  c) scrolling to and focusing the setting deep linked by the `settingId`
- *     URL query parameter (see search/deep_link.ts). Only applies to views
- *     that set `route-path`.
  *
  * If a parent view, need to override the following methods:
  *   - getFocusConfig(): Used when navigating 'back' to focus the correct
@@ -29,7 +26,7 @@ import type {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {FocusConfig} from '../focus_config.js';
 import type {Route, RouteObserverMixinInterface} from '../router.js';
 import {Router} from '../router.js';
-import {showDeepLinkedSetting} from '../search/deep_link.js';
+import {getDeepLinkSettingId} from '../search/deep_link.js';
 
 type Constructor<T> = new (...args: any[]) => T;
 
@@ -94,12 +91,10 @@ export const SettingsViewMixinLit = <T extends Constructor<CrLitElement>>(
           Router.getInstance().lastRouteChangeWasPopstate() ||
           (!!previousRoute && previousRoute.depth > currentRoute.depth);
 
-      if (previousRoute && !isNavigatingBack) {
-        this.focusBackButton();
-        return;
-      }
-
       if (!isNavigatingBack) {
+        if (previousRoute && getDeepLinkSettingId() === null) {
+          this.focusBackButton();
+        }
         return;
       }
 
@@ -129,11 +124,8 @@ export const SettingsViewMixinLit = <T extends Constructor<CrLitElement>>(
       }
     }
 
-    currentRouteChanged(newRoute: Route, oldRoute?: Route) {
+    currentRouteChanged(_newRoute: Route, oldRoute?: Route) {
       this.previousRoute_ = oldRoute || null;
-      if (newRoute.path === this.routePath) {
-        showDeepLinkedSetting(this);
-      }
     }
   }
 

@@ -23,7 +23,7 @@ constexpr CGFloat kIconSize = 16.0;
 constexpr CGFloat kHeaderButtonPointSize = 14.0;
 
 // Accessibility label of the header pause button.
-// TODO(crbug.com/573515833): Localize the string.
+// TODO(crbug.com/597865119): Localize the string.
 NSString* const kPauseButtonTitle = @"Pause";
 
 // Returns the header button pausing the task.
@@ -49,6 +49,18 @@ IntelligenceHeaderItem* ViewHeaderItem() {
              kActuationHeaderViewButtonAccessibilityIdentifier];
 }
 
+// Returns the header button triggering `action` of the pending intervention
+// from the minimized header, which hides the intervention.
+IntelligenceHeaderItem* InterventionActionHeaderItem(
+    ActuationInterventionAction* action) {
+  return [IntelligenceHeaderItem
+      callToActionWithIdentifier:
+          kActuationHeaderInterventionActionItemIdentifier
+                           title:action.shortTitle
+         accessibilityIdentifier:
+             kActuationHeaderInterventionActionButtonAccessibilityIdentifier];
+}
+
 // Returns the primary header button for `task_state`: a pausable task shows
 // pause, and any other task shows stop.
 IntelligenceHeaderItem* PrimaryHeaderItem(actor::ActorTaskState task_state) {
@@ -67,8 +79,8 @@ IntelligenceHeaderItem* PrimaryHeaderItem(actor::ActorTaskState task_state) {
   }
 }
 
-// Returns header content with a status message above `task_title`, and
-// optional `secondary_items` before `primary_item`.
+// Returns header content with the status message of `message_id` above
+// `task_title`, and optional `secondary_items` before `primary_item`.
 ActuationHeaderContent* ContentWithStatus(
     int message_id,
     NSString* task_title,
@@ -91,18 +103,24 @@ ActuationHeaderContent* MinimizedHeaderContent(
     case actor::ActorTaskState::kInit:
     case actor::ActorTaskState::kActing:
     case actor::ActorTaskState::kReflecting:
-    case actor::ActorTaskState::kPausedByActor:
-    case actor::ActorTaskState::kPausedByUser:
       // TODO(crbug.com/571141885): Show a placeholder subtitle for the `kInit`
       // state, since at that point we don't have a task update yet.
       return [[ActuationHeaderContent alloc] initWithTitle:task_title
                                                   subtitle:current_step
                                                primaryItem:primary_item];
+    // The actor only pauses itself while the user takes over.
+    case actor::ActorTaskState::kPausedByActor:
+      return ContentWithStatus(IDS_IOS_ACTOR_HEADER_TAKING_OVER, task_title,
+                               primary_item);
     case actor::ActorTaskState::kWaitingOnUser:
       return ContentWithStatus(IDS_IOS_ACTOR_HEADER_INPUT_NEEDED, task_title,
                                primary_item, @[ ViewHeaderItem() ]);
     case actor::ActorTaskState::kFinished:
       return ContentWithStatus(IDS_IOS_ACTOR_HEADER_TASK_DONE, task_title,
+                               primary_item);
+    // Matches the worklog item, unlike `kCancelled`, which can't be resumed.
+    case actor::ActorTaskState::kPausedByUser:
+      return ContentWithStatus(IDS_IOS_ACTOR_WORKLOG_TASK_PAUSED, task_title,
                                primary_item);
     // `kCancelled` covers stops without a completion or failure outcome, e.g.
     // by the user.
@@ -185,16 +203,27 @@ IntelligenceHeaderItem* ActuationHeaderCloseItem() {
 ActuationHeaderContentVariants* ActuationHeaderContentVariantsForTask(
     NSString* task_title,
     actor::ActorTaskState task_state,
-    NSString* current_step) {
+    NSString* current_step,
+    ActuationInterventionAction* intervention_action) {
   IntelligenceHeaderItem* primary_item = PrimaryHeaderItem(task_state);
   ActuationHeaderContent* default_content =
       [[ActuationHeaderContent alloc] initWithTitle:task_title
                                            subtitle:nil
                                         primaryItem:primary_item];
+  ActuationHeaderContent* minimized_content = MinimizedHeaderContent(
+      task_title, task_state, current_step, primary_item);
+  if (intervention_action) {
+    // The intervention's own action replaces any button revealing it.
+    minimized_content = [[ActuationHeaderContent alloc]
+             initWithTitle:minimized_content.title
+                  subtitle:minimized_content.subtitle
+               primaryItem:primary_item
+            secondaryItems:@[ InterventionActionHeaderItem(
+                               intervention_action) ]
+        interventionAction:intervention_action];
+  }
   return [[ActuationHeaderContentVariants alloc]
-      initWithMinimizedContent:MinimizedHeaderContent(task_title, task_state,
-                                                      current_step,
-                                                      primary_item)
+      initWithMinimizedContent:minimized_content
                 compactContent:default_content
                expandedContent:default_content];
 }
@@ -227,6 +256,15 @@ ActuationWorklogItem* ActuationWorklogItemForTaskContinues() {
                                IDS_IOS_ACTOR_WORKLOG_TASK_CONTINUES)
                   subtitle:nil
                       icon:SymbolWithPointSize(SymbolPlayFill, kIconSize)];
+}
+
+ActuationWorklogItem* ActuationWorklogItemForTaskPaused() {
+  // Reuses the stop symbol, like the header pause button.
+  return [ActuationWorklogItem
+      labeledItemWithTitle:l10n_util::GetNSString(
+                               IDS_IOS_ACTOR_WORKLOG_TASK_PAUSED)
+                  subtitle:nil
+                      icon:SymbolWithPointSize(SymbolStopFill, kIconSize)];
 }
 
 ActuationWorklogItem* ActuationWorklogItemForTaskEnded() {

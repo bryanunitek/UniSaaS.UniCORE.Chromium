@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -33,6 +34,7 @@
 #include "base/values.h"
 #include "base/version_info/version_info.h"
 #include "build/build_config.h"
+#include "chrome/browser/actor/actor_enterprise_policy_checker.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/common/glic_navigation.h"
@@ -40,11 +42,13 @@
 #include "chrome/browser/glic/gemini_enterprise/geic_url_allowlist.h"
 #include "chrome/browser/glic/glic_hotkey.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/host/context/glic_pin_candidate_search.h"
 #include "chrome/browser/glic/host/glic_assistant_switcher.h"
 #include "chrome/browser/glic/host/glic_client_data_storage.h"
 #include "chrome/browser/glic/host/glic_features.mojom.h"
+#include "chrome/browser/glic/host/glic_guest_contents_manager.h"
 #include "chrome/browser/glic/host/glic_guest_observer.h"
-#include "chrome/browser/glic/host/glic_web_client_manager.h"
+#include "chrome/browser/glic/host/glic_transport_session_util.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "chrome/browser/glic/host/guest_util_internal.h"
 #include "chrome/browser/glic/host/host.h"
@@ -361,10 +365,10 @@ GlicWebContentsManager* GetContentsManagerForWebContents(
   return nullptr;
 }
 
-GlicWebClientManager* GetWebClientManagerForWebContents(
+GlicGuestContentsManager* GetGuestContentsManagerForWebContents(
     content::WebContents* web_contents) {
   if (auto* contents_manager = GetContentsManagerForWebContents(web_contents)) {
-    return &contents_manager->web_client_manager();
+    return &contents_manager->guest_contents_manager();
   }
   return nullptr;
 }
@@ -716,6 +720,56 @@ ClientLoadErrorReason GetGuestOriginBlockedReason(
   return ClientLoadErrorReason::kGuestOriginBlocked;
 }
 
+BlockedGoogleDomain ClassifyBlockedGoogleDomain(const GURL& blocked_url) {
+  if (!blocked_url.is_valid() || !blocked_url.SchemeIsHTTPOrHTTPS()) {
+    return BlockedGoogleDomain::kOther;
+  }
+  if (geic::IsWorkforceAuthPortalHost(blocked_url)) {
+    return BlockedGoogleDomain::kWorkforceAuthPortal;
+  }
+  if (geic::IsAllowedGeminiEnterpriseHost(blocked_url) ||
+      geic::IsAllowedGeminiEnterprisePreProductionHost(blocked_url)) {
+    return BlockedGoogleDomain::kGeminiEnterpriseHost;
+  }
+
+  const std::string_view host = blocked_url.host();
+  const bool is_google_domain =
+      google_util::IsGoogleDomainUrl(blocked_url, google_util::ALLOW_SUBDOMAIN,
+                                     google_util::ALLOW_NON_STANDARD_PORTS);
+  if (host == "accounts.youtube.com" ||
+      (is_google_domain && host.starts_with("accounts.google."))) {
+    return BlockedGoogleDomain::kAccounts;
+  }
+  if (host == "gds.google.com" || host == "consent.youtube.com" ||
+      (is_google_domain && host.starts_with("consent.google."))) {
+    return BlockedGoogleDomain::kConsentOrDataSharing;
+  }
+  if (host == "myaccount.google.com" || host == "myactivity.google.com" ||
+      host == "families.google.com" || host == "one.google.com" ||
+      host == "payments.google.com" || host == "pay.google.com") {
+    return BlockedGoogleDomain::kAccountOrBilling;
+  }
+  if (host == "support.google.com" || host == "policies.google.com" ||
+      host == "safety.google") {
+    return BlockedGoogleDomain::kSupportOrPolicies;
+  }
+  if (host == "ipv4.google.com" || host == "ipv6.google.com" ||
+      google_util::IsGoogleDomainUrl(blocked_url,
+                                     google_util::DISALLOW_SUBDOMAIN,
+                                     google_util::ALLOW_NON_STANDARD_PORTS)) {
+    return BlockedGoogleDomain::kGoogleSearchOrSorry;
+  }
+  if (blocked_url.DomainIs("cloud.google") ||
+      blocked_url.DomainIs("cloud.google.com") ||
+      blocked_url.DomainIs("workspace.google.com") ||
+      blocked_url.DomainIs("gemini.google") || host == "docs.google.com" ||
+      host == "drive.google.com" || host == "mail.google.com" ||
+      host == "admin.google.com") {
+    return BlockedGoogleDomain::kCloudOrWorkspace;
+  }
+  return BlockedGoogleDomain::kOther;
+}
+
 bool IsFrameAllowedGlicApi(content::RenderFrameHost& frame_host) {
   if (!frame_host.IsInPrimaryMainFrame()) {
     return false;
@@ -755,17 +809,8 @@ void BindGlicWebClientHandler(
   if (!guest_contents) {
     return;
   }
-  auto* observer = GlicGuestObserver::FromWebContents(guest_contents);
-  if (!observer) {
-    return;
-  }
-  if (observer->host()) {
-    observer->host()->CreateWebClient(std::move(receiver));
-    return;
-  }
-  if (auto* manager = GetWebClientManagerForWebContents(guest_contents)) {
-    manager->SetPendingWebClientReceiver(std::move(receiver));
-    return;
+  if (auto* manager = GetGuestContentsManagerForWebContents(guest_contents)) {
+    manager->BindWebClient(std::move(receiver));
   }
 }
 content::StoragePartitionConfig GetGlicStoragePartitionConfig(
@@ -923,6 +968,39 @@ std::optional<std::string> GetOnboardingArm(Profile* profile) {
   return "2";
 }
 
+SsrMode GetSsrMode(Profile* profile) {
+  if (!profile) {
+    return SsrMode::kDisabled;
+  }
+  const GlicProviderSpec& spec = GetGlicProviderSpec(profile);
+  if (GlicEnabling::HasConsentedForProfile(profile)) {
+    if (!spec.SupportsSsr()) {
+      return SsrMode::kDisabled;
+    }
+    return features::kGlicShowLoaderUntilMainPageOnload.Get()
+               ? SsrMode::kShowLoaderUntilMainPageOnload
+               : SsrMode::kDisableLoaderImmediately;
+  }
+  if (!spec.SupportsFreSsr()) {
+    return SsrMode::kDisabled;
+  }
+  return features::kGlicFreSsrShowLoaderUntilMainPageOnload.Get()
+             ? SsrMode::kShowLoaderUntilMainPageOnload
+             : SsrMode::kDisableLoaderImmediately;
+}
+
+bool ShouldDisableLoadingOverlayForSsr(Profile* profile,
+                                       bool guest_main_page_loaded) {
+  switch (GetSsrMode(profile)) {
+    case SsrMode::kDisabled:
+      return false;
+    case SsrMode::kShowLoaderUntilMainPageOnload:
+      return guest_main_page_loaded;
+    case SsrMode::kDisableLoaderImmediately:
+      return true;
+  }
+}
+
 void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
                                       Profile* profile) {
   auto* glic_service = GlicKeyedService::Get(profile);
@@ -1035,7 +1113,10 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
       state->host_capabilities.push_back(
           mojom::HostCapability::kAttemptOtpFilling);
     }
-    if (base::FeatureList::IsEnabled(actor::kActorExecuteJsTool)) {
+    // Check enterprise eligibility before querying `kActorExecuteJsTool` so
+    // blocked managed/enterprise clients do not activate its field trial.
+    if (actor::ActorEnterprisePolicyChecker::IsExecuteJsAllowed(profile) &&
+        base::FeatureList::IsEnabled(actor::kActorExecuteJsTool)) {
       state->host_capabilities.push_back(mojom::HostCapability::kExecuteJs);
     }
   }
@@ -1058,6 +1139,10 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
   }
   if (CanSwitchToAnyAssistant(*profile)) {
     state->host_capabilities.push_back(mojom::HostCapability::kSwitchAssistant);
+  }
+  if (base::FeatureList::IsEnabled(kGlicPinCandidateRankedSearch)) {
+    state->host_capabilities.push_back(
+        mojom::HostCapability::kPinCandidateSearchFiltering);
   }
   state->enable_capture_region =
       GetGlicProviderSpec(profile).SupportsFeature(GlicFeature::kCaptureRegion);
@@ -1109,6 +1194,8 @@ void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
   }
   state->enable_action_first_suggestions =
       base::FeatureList::IsEnabled(features::kGlicActionFirstSuggestions);
+  state->enable_wake_transport_session =
+      CanWakeTransportSessionForGlic(*profile);
 }
 
 double GetZoomFactor(PrefService* pref_service) {

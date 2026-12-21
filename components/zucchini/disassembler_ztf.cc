@@ -4,23 +4,31 @@
 
 #include "components/zucchini/disassembler_ztf.h"
 
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <limits>
-#include <numeric>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/memory/raw_ref.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
-#include "components/zucchini/algorithm.h"
 #include "components/zucchini/buffer_source.h"
 #include "components/zucchini/buffer_view.h"
+#include "components/zucchini/disassembler.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/io_utils.h"
+#include "components/zucchini/type_ztf.h"
 
 namespace zucchini {
 
@@ -503,8 +511,7 @@ std::optional<ztf::LineCol> ZtfTranslator::OffsetToLineCol(
 std::vector<offset_t>::const_iterator ZtfTranslator::SearchForRange(
     offset_t offset) const {
   DCHECK(!line_starts_.empty());
-  auto it =
-      std::upper_bound(line_starts_.cbegin(), line_starts_.cend(), offset);
+  auto it = std::ranges::upper_bound(line_starts_, offset);
   DCHECK(it != line_starts_.cbegin());
   return --it;
 }
@@ -620,7 +627,7 @@ std::unique_ptr<ReferenceReader> DisassemblerZtf::MakeReadAbs(offset_t lo,
   static_assert(digits >= 1 && digits <= kMaxDigitCount,
                 "|digits| must be in range [1, 3]");
   return std::make_unique<ZtfReferenceReader<ztf::LineCol>>(
-      lo, hi, image_, translator_, MakeZtfConfig<pool>(digits));
+      lo, hi, image(), translator_, MakeZtfConfig<pool>(digits));
 }
 
 template <uint8_t digits, DisassemblerZtf::ReferencePool pool>
@@ -629,7 +636,7 @@ std::unique_ptr<ReferenceReader> DisassemblerZtf::MakeReadRel(offset_t lo,
   static_assert(digits >= 1 && digits <= kMaxDigitCount,
                 "|digits| must be in range [1, 3]");
   return std::make_unique<ZtfReferenceReader<ztf::DeltaLineCol>>(
-      lo, hi, image_, translator_, MakeZtfConfig<pool>(digits));
+      lo, hi, image(), translator_, MakeZtfConfig<pool>(digits));
 }
 
 template <uint8_t digits, DisassemblerZtf::ReferencePool pool>
@@ -650,34 +657,34 @@ std::unique_ptr<ReferenceWriter> DisassemblerZtf::MakeWriteRel(
       image, translator_, MakeZtfConfig<pool>(digits));
 }
 
-bool DisassemblerZtf::Parse(ConstBufferView image) {
-  image_ = image;
-  if (!ReadZtfHeader(image_)) {
+bool DisassemblerZtf::Parse(ConstBufferView input) {
+  set_image(input);
+  if (!ReadZtfHeader(image())) {
     return false;
   }
 
-  CHECK_GE(image_.size(),
+  CHECK_GE(image().size(),
            static_cast<size_t>(kTotalMagicSize));  // Needs header and footer.
 
   // Find the terminating footer "txTZ\n" that indicates the end of the image.
   offset_t offset = 0;
-  for (; offset <= image_.size() - kFooterMagicSize; offset++) {
-    if (image_.read<uint8_t>(offset) == 't' &&
-        image_.read<uint8_t>(offset + 1) == 'x' &&
-        image_.read<uint8_t>(offset + 2) == 'T' &&
-        image_.read<uint8_t>(offset + 3) == 'Z' &&
-        image_.read<uint8_t>(offset + 4) == '\n') {
+  for (; offset <= image().size() - kFooterMagicSize; offset++) {
+    if (image().read<uint8_t>(offset) == 't' &&
+        image().read<uint8_t>(offset + 1) == 'x' &&
+        image().read<uint8_t>(offset + 2) == 'T' &&
+        image().read<uint8_t>(offset + 3) == 'Z' &&
+        image().read<uint8_t>(offset + 4) == '\n') {
       break;
     }
   }
 
   // If no footer is found before the end of the image then the parsing failed.
-  if (offset > image_.size() - kFooterMagicSize) {
+  if (offset > image().size() - kFooterMagicSize) {
     return false;
   }
-  image_.shrink(offset + kFooterMagicSize);
+  shrink_image(offset + kFooterMagicSize);
 
-  return translator_.Init(image_);
+  return translator_.Init(image());
 }
 
 }  // namespace zucchini

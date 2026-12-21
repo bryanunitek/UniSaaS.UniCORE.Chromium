@@ -11,6 +11,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.view.View.OnClickListener;
 
@@ -66,10 +68,12 @@ import org.chromium.chrome.browser.ui.signin.account_picker.AccountPickerBottomS
 import org.chromium.chrome.browser.ui.signin.history_sync.HistorySyncConfig;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.SettingsNavigation.SettingsFragment;
+import org.chromium.components.browser_ui.util.AvatarGenerator;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.signin.AccountManagerFacadeProvider;
 import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.components.signin.SigninFeatures;
+import org.chromium.components.signin.Tribool;
 import org.chromium.components.signin.base.AccountInfo;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
@@ -185,6 +189,11 @@ public class AccountMenuMediator
                 }
 
                 @Override
+                public void onProfileAvatarChanged(String profilePath) {
+                    updateMenuItems(/* recordShownMetrics= */ false);
+                }
+
+                @Override
                 public void onProfileIsOmittedChanged(String profilePath) {
                     updateMenuItems(/* recordShownMetrics= */ false);
                 }
@@ -284,10 +293,21 @@ public class AccountMenuMediator
                     createIncognitoItem(/* isSectionTop= */ true, /* isSectionBottom= */ true));
         }
 
-        if (ChromeFeatureList.sAndroidMultiprofile.isEnabled()) {
+        if (ChromeFeatureList.sAndroidMultiprofile.isEnabled() && !hasSupervisedPrimaryAccount()) {
             addBrowseAsSection();
             mModelList.add(createAddProfileItem());
         }
+    }
+
+    /**
+     * Returns whether the current profile has a primary account that is (or may be) subject to
+     * parental controls. Defaults to true when the capability is unknown.
+     */
+    private boolean hasSupervisedPrimaryAccount() {
+        @Nullable AccountInfo primaryAccount = mIdentityManager.getPrimaryAccountInfo();
+        return primaryAccount != null
+                && primaryAccount.getAccountCapabilities().isSubjectToParentalControls()
+                        != Tribool.FALSE;
     }
 
     /** Cleans up observers and resources. */
@@ -713,7 +733,7 @@ public class AccountMenuMediator
 
     /**
      * Adds the "Other Chrome profiles" section with a header, then a row for each profile in {@link
-     * ProfileAttributesStorage} other than the current one, showing its name.
+     * ProfileAttributesStorage} other than the current one, showing its name and avatar.
      */
     private void addBrowseAsSection() {
         String currentProfileBaseName = mProfile.getBaseName();
@@ -725,19 +745,28 @@ public class AccountMenuMediator
         summaries.sort(
                 Comparator.comparing(ProfileSummary::getName, Collator.getInstance())
                         .thenComparing(ProfileSummary::getBaseName));
+        int iconSizePx =
+                mContext.getResources().getDimensionPixelSize(R.dimen.account_menu_item_icon_size);
         List<ListItem> profileRows = new ArrayList<>();
         for (ProfileSummary summary : summaries) {
             if (summary.getBaseName().equals(currentProfileBaseName)) {
                 continue;
             }
+            @Nullable Bitmap avatarBitmap = summary.getAvatar();
+            @Nullable Drawable avatar =
+                    avatarBitmap != null
+                            ? AvatarGenerator.makeRoundAvatar(
+                                    mContext.getResources(), avatarBitmap, iconSizePx)
+                            : null;
             profileRows.add(
                     new ListItem(
                             ItemType.PROFILE_ROW,
                             ProfileRowProperties.createModel(
                                     summary.getName(),
+                                    avatar,
                                     v -> {
                                         mDismissCallback.run();
-                                        openProfileInNewWindow(summary.getProfileToken());
+                                        switchToProfile(summary.getProfileToken());
                                     },
                                     /* isSectionTop= */ profileRows.isEmpty(),
                                     /* isSectionBottom= */ false)));
@@ -760,13 +789,34 @@ public class AccountMenuMediator
                 new ListItem(ItemType.SECTION_HEADER, SectionHeaderProperties.createModel(header)));
     }
 
-    /** Loads the profile identified by {@code profileToken} and opens it in a new window. */
-    private void openProfileInNewWindow(String profileToken) {
+    /**
+     * Loads the profile identified by {@code profileToken} and focuses an existing window for it,
+     * or opens a new window if none is open.
+     */
+    private void switchToProfile(String profileToken) {
         if (mCallbackController == null) {
             return;
         }
         ProfileTokenUtils.resolveProfileToken(
-                profileToken, mCallbackController.makeCancelable(this::openWindowForProfile));
+                profileToken,
+                mCallbackController.makeCancelable(this::switchOrCreateProfileWindow));
+    }
+
+    /**
+     * Focuses an existing window for {@code profile} or opens a new one if {@code profile} and the
+     * host activity are available.
+     */
+    private void switchOrCreateProfileWindow(@Nullable Profile profile) {
+        if (profile == null || profile.shutdownStarted()) {
+            return;
+        }
+        Activity activity = mWindowAndroid.getActivity().get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        MultiInstanceOrchestratorFactory.getInstance()
+                .focusExistingWindowOrCreateNewForProfile(
+                        activity, profile, NewWindowAppSource.ACCOUNT_MENU);
     }
 
     /** Opens {@code profile} in a new window if it and the host activity are available. */

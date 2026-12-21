@@ -33,6 +33,7 @@
 #include "components/openscreen_platform/event_trace_logging_platform.h"
 #include "components/openscreen_platform/task_runner.h"
 #include "gpu/config/gpu_info.h"
+#include "media/base/audio_capturer_source.h"
 #include "media/capture/video/video_capture_feedback.h"
 #include "media/capture/video_capture_types.h"
 #include "media/cast/cast_environment.h"
@@ -89,6 +90,24 @@ class COMPONENT_EXPORT(MIRRORING_SERVICE) OpenscreenSessionHost final
     : public openscreen::cast::SenderSession::Client,
       public MediaRemoter::Client {
  public:
+  // What happened with DSCP marking in a negotiated session. These values are
+  // persisted to logs. Entries should not be renumbered and numeric values
+  // should never be reused.
+  //
+  // LINT.IfChange(CastStreamingDscpOutcome)
+  enum class DscpOutcome {
+    // DSCP was not offered because kCastStreamingDscp is disabled.
+    kDisabled = 0,
+    // DSCP was offered, but the sender is not marking its packets.
+    kNotMarked = 1,
+    // The sender is marking its packets, and the receiver did not confirm DSCP.
+    kMarkedSansReceiverSupport = 2,
+    // The sender is marking its packets, and the receiver confirmed DSCP.
+    kMarkedWithReceiverSupport = 3,
+    kMaxValue = kMarkedWithReceiverSupport,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/media/enums.xml:CastStreamingDscpOutcome)
+
   // NOTE: some notes on constructor arguments:
   //    `session_params`: connection information for the receiver.
   //    `max_resolution`: width and height that should never be exceeded.
@@ -174,6 +193,12 @@ class COMPONENT_EXPORT(MIRRORING_SERVICE) OpenscreenSessionHost final
   // of the `message` to avoid lifetime issues, especially when posted to a task
   // runner.
   void ReportAndLogError(mojom::SessionError error, std::string message);
+
+  // Handles audio capture errors, renegotiating an active audio+video mirroring
+  // session as video-only when audio capture fails due to missing OS
+  // permissions.
+  void OnAudioCaptureError(media::AudioCapturerSource::ErrorCode code,
+                           std::string message);
 
   // Stops the current streaming session. If not called from StopSession(), a
   // new streaming session will start later after exchanging OFFER/ANSWER
@@ -280,8 +305,9 @@ class COMPONENT_EXPORT(MIRRORING_SERVICE) OpenscreenSessionHost final
   // session, if it has not already been disabled.
   void MaybeDenylistHardwareCodecAndRenegotiate(media::VideoCodec codec);
 
-  // Provided by client.
-  const mojom::SessionParameters session_params_;
+  // Initial parameters provided by client; `type` may fall back from
+  // AUDIO_AND_VIDEO to VIDEO_ONLY on an audio permissions error.
+  mojom::SessionParameters session_params_;
 
   // State transition:
   // kInitializing

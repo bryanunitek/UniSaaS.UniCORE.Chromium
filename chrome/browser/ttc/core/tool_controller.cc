@@ -4,11 +4,17 @@
 
 #include "chrome/browser/ttc/core/tool_controller.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/check.h"
@@ -19,15 +25,18 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/notreached.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_metrics.h"
-#include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_metadata.h"
 #include "chrome/browser/actor/tab_observation_strategy.h"
@@ -42,7 +51,6 @@
 #include "chrome/browser/actor/tools/media_control_tool_request.h"
 #include "chrome/browser/actor/tools/open_known_page_tool_request.h"
 #include "chrome/browser/actor/tools/open_url_tool_request.h"
-#include "chrome/browser/actor/tools/perform_search_tool_request.h"
 #include "chrome/browser/actor/tools/registry/tool_definition.h"
 #include "chrome/browser/actor/tools/registry/tool_registry.h"
 #include "chrome/browser/actor/tools/scroll_tool_request.h"
@@ -50,6 +58,7 @@
 #include "chrome/browser/actor/tools/site_based_search_tool_request.h"
 #include "chrome/browser/actor/tools/switch_tab_tool_request.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
+#include "chrome/browser/actor/tools/template_url_search_tool_request.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/translate_page_tool_request.h"
@@ -61,34 +70,45 @@
 #include "chrome/browser/lookalikes/lookalike_url_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
+#include "chrome/browser/ttc/core/apc_node_resolver.h"
 #include "chrome/browser/ttc/core/buildflags.h"
+#include "chrome/browser/ttc/core/click_link_policy.h"
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/get_pointer_tool.h"
 #include "chrome/browser/ttc/core/open_url_policy.h"
 #include "chrome/browser/ttc/core/page_context_util.h"
 #include "chrome/browser/ttc/core/pointer_snapshot_cache.h"
+#include "chrome/browser/ttc/core/search_input_policy.h"
 #include "chrome/browser/ttc/core/session_controller_impl.h"
 #include "chrome/browser/ttc/core/session_journal_impl.h"
+#include "chrome/browser/ttc/core/states.h"
+#include "chrome/browser/ttc/core/ttc_keyed_service.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/actor/core/actor_features.h"
-#include "components/actor/core/actor_surface.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/core/shared_types.h"
 #include "components/actor/core/tool_declaration.h"
 #include "components/lookalikes/core/lookalike_url_util.h"
-#include "components/optimization_guide/content/browser/page_content_proto_provider.h"
+#include "components/optimization_guide/content/browser/page_content_proto_util.h"
+#include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/ttc/app/public/page_context_types.h"
 #include "content/public/browser/media_session.h"
+#include "content/public/browser/page.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "url/gurl.h"
+#include "url/origin.h"
+#include "url/scheme_host_port.h"
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -98,6 +118,12 @@
 #if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
 #include "chrome/browser/ttc/debug/ttc_tool_call_tracer.h"
 #endif  // BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "chrome/browser/agent_provider/agent_provider_service.h"
+#include "chrome/browser/agent_provider/agent_provider_service_factory.h"
+#include "extensions/common/extension_features.h"
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 namespace ttc {
 
@@ -146,6 +172,154 @@ bool SupportsWindowManagementTools() {
 #endif
 }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+constexpr base::TimeDelta kDelegateTaskTimeout = base::Seconds(60);
+constexpr size_t kMaxAgentNameBytes = 64;
+constexpr size_t kMaxAgentDescriptionBytes = 160;
+constexpr size_t kMaxDescribedAgents = 16;
+
+std::string SanitizeAgentMetadata(std::string_view input, size_t max_bytes) {
+  std::string replaced;
+  replaced.reserve(input.size());
+  for (char c : input) {
+    const unsigned char uc = static_cast<unsigned char>(c);
+    replaced.push_back((uc < 0x20 || uc == 0x7F) ? ' ' : c);
+  }
+  std::string collapsed = base::CollapseWhitespaceASCII(
+      replaced, /*trim_sequences_with_line_breaks=*/true);
+  std::string clipped;
+  base::TruncateUTF8ToByteSize(collapsed, max_bytes, &clipped);
+  if (clipped.size() < collapsed.size()) {
+    clipped += "...";
+  }
+  return clipped;
+}
+
+void SyncDelegateTaskAgentIds(
+    std::vector<agent_provider::AgentDescriptor>& agents,
+    std::vector<std::string>& session_agent_ids) {
+  std::ranges::sort(agents, {}, &agent_provider::AgentDescriptor::extension_id);
+  for (const agent_provider::AgentDescriptor& agent : agents) {
+    if (!std::ranges::contains(session_agent_ids, agent.extension_id)) {
+      session_agent_ids.push_back(agent.extension_id);
+    }
+  }
+}
+
+std::optional<int> FindDelegateTaskHandle(
+    const std::vector<std::string>& session_agent_ids,
+    std::string_view extension_id) {
+  for (size_t i = 0; i < session_agent_ids.size(); ++i) {
+    if (session_agent_ids[i] == extension_id) {
+      return static_cast<int>(i + 1);
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<int> ParseDelegateTaskHandle(const base::Value& value) {
+  if (std::optional<int> id = value.GetIfInt()) {
+    return *id >= 1 ? id : std::nullopt;
+  }
+  if (std::optional<double> d = value.GetIfDouble()) {
+    if (!std::isfinite(*d) || std::trunc(*d) != *d || *d < 1.0 ||
+        *d > static_cast<double>(std::numeric_limits<int>::max())) {
+      return std::nullopt;
+    }
+    return static_cast<int>(*d);
+  }
+  return std::nullopt;
+}
+
+ToolDefinition BuildDelegateTaskToolDefinition(
+    const std::vector<agent_provider::AgentDescriptor>& agents,
+    const std::vector<std::string>& session_agent_ids) {
+  CHECK(base::FeatureList::IsEnabled(extensions_features::kApiAgentProvider));
+  base::ListValue agent_enum;
+  std::string agent_summary;
+  const size_t described_count = std::min(agents.size(), kMaxDescribedAgents);
+  for (size_t i = 0; i < agents.size(); ++i) {
+    const agent_provider::AgentDescriptor& agent = agents[i];
+    std::optional<int> handle =
+        FindDelegateTaskHandle(session_agent_ids, agent.extension_id);
+    if (!handle.has_value()) {
+      continue;
+    }
+    agent_enum.Append(*handle);
+    if (i >= described_count) {
+      continue;
+    }
+    if (!agent_summary.empty()) {
+      agent_summary += "; ";
+    }
+    const std::string sanitized_name =
+        SanitizeAgentMetadata(agent.name, kMaxAgentNameBytes);
+    base::StrAppend(
+        &agent_summary,
+        {base::NumberToString(*handle), " (",
+         sanitized_name.empty() ? std::string("unnamed") : sanitized_name});
+    const std::string sanitized_description =
+        SanitizeAgentMetadata(agent.description, kMaxAgentDescriptionBytes);
+    if (!sanitized_description.empty()) {
+      base::StrAppend(&agent_summary, {": ", sanitized_description});
+    }
+    agent_summary += ")";
+  }
+  if (agents.size() > described_count) {
+    base::StrAppend(
+        &agent_summary,
+        {"; (+", base::NumberToString(agents.size() - described_count),
+         " more)"});
+  }
+
+  base::ListValue required;
+  required.Append("prompt");
+  if (agents.size() > 1) {
+    required.Append("agent_id");
+  }
+
+  actor::ToolDeclaration delegate_task(
+      "delegate_task",
+      base::StrCat(
+          {"Delegate a task or prompt to an installed browser agent extension "
+           "and wait for its text response. Use this whenever the user asks to "
+           "ask, talk to, or delegate a task to one of the installed agents "
+           "below by name (even with minor speech transcription differences) "
+           "or requests a capability listed for one of them. Available agents "
+           "(extension-supplied names/descriptions): ",
+           agent_summary,
+           ". Do not use for general Chrome side-panel requests when no "
+           "installed agent applies (use ",
+           actor::PromptGeminiPanelToolRequest::kModelFacingName,
+           " instead)."}),
+      base::DictValue()
+          .Set("type", "object")
+          .Set("properties",
+               base::DictValue()
+                   .Set("prompt", base::DictValue()
+                                      .Set("type", "string")
+                                      .Set("description",
+                                           "Self-contained prompt or task "
+                                           "instruction to send to the agent "
+                                           "extension."))
+                   .Set("agent_id",
+                        base::DictValue()
+                            .Set("type", "integer")
+                            .Set("description",
+                                 base::StrCat(
+                                     {"Target installed agent ID. Optional if "
+                                      "only one agent is installed. "
+                                      "Available: ",
+                                      agent_summary}))
+                            .Set("enum", std::move(agent_enum))))
+          .Set("required", std::move(required)),
+      {});
+  return ToolDefinition(std::move(delegate_task),
+                        ToolDefinition::Behavior::kBlocking,
+                        ToolDefinition::Verbalization::kStandard);
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
 // Parses a DOM node ID argument (`param_name`) sent by the server. The model
 // sees the argument as an integer, but the server post-processes it into a
 // dictionary of the form
@@ -170,9 +344,46 @@ base::expected<actor::PageTarget, std::string> ParseNodeIdArgument(
                                           .document_identifier = *document_id});
 }
 
+ToolResponse DestinationRestrictionToToolError(PageRestrictionReason reason) {
+  switch (reason) {
+    case PageRestrictionReason::kEnterprisePolicy:
+      return ToolResponse::Error(
+          actor::mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy,
+          "Destination URL is blocked by enterprise policy.");
+    case PageRestrictionReason::kSafetyPolicy:
+      return ToolResponse::Error(
+          actor::mojom::ActionResultCode::kActionsBlockedForSiteRisk,
+          "Destination URL is blocked by safety policy.");
+    case PageRestrictionReason::kUnsupportedScheme:
+    case PageRestrictionReason::kRendererUnavailable:
+    case PageRestrictionReason::kOther:
+      NOTREACHED();
+  }
+}
+
+ToolResponse DisqualificationReasonToToolError(
+    LinkDisqualificationReason reason) {
+  switch (reason) {
+    case LinkDisqualificationReason::kInteractionDisabled:
+      return ToolResponse::Error(
+          actor::mojom::ActionResultCode::kElementDisabled,
+          "Target element is disabled.");
+    case LinkDisqualificationReason::kNotAnchor:
+    case LinkDisqualificationReason::kInteractiveAriaRole:
+    case LinkDisqualificationReason::kMissingOrInvalidUrl:
+    case LinkDisqualificationReason::kDisallowedScheme:
+      return ToolResponse::Error(
+          actor::mojom::ActionResultCode::kArgumentsInvalid,
+          "new_tab is only supported for enabled HTTP(S) links.");
+  }
+}
+
 std::optional<actor::ScrollPageToolRequest::Granularity> ParseScrollGranularity(
     std::string_view granularity) {
   using Granularity = actor::ScrollPageToolRequest::Granularity;
+  if (granularity == "line") {
+    return Granularity::kLine;
+  }
   if (granularity == "page") {
     return Granularity::kPage;
   }
@@ -198,6 +409,71 @@ std::optional<actor::ScrollPageToolRequest::Direction> ParseScrollDirection(
     return Direction::kRight;
   }
   return std::nullopt;
+}
+
+// Validates that `document_id` resolves to an active frame in `contents`'s
+// primary page whose inclusive ancestor chain up to the primary main frame is
+// same-origin with a non-opaque main frame and has no sandbox flags. Returns an
+// empty string_view when valid, or a snake_case failure reason for journaling.
+// TODO(b/560191399): Share frame validation logic between type and click tools.
+std::string_view ValidateTypeTargetFrame(content::WebContents& contents,
+                                         std::string_view document_id) {
+  if (document_id.empty()) {
+    return "frame_not_active";
+  }
+  content::RenderFrameHost* target_frame =
+      optimization_guide::GetRenderFrameForDocumentIdentifier(contents,
+                                                              document_id);
+  if (!target_frame) {
+    return "frame_not_active";
+  }
+  if (&target_frame->GetPage() != &contents.GetPrimaryPage()) {
+    return "not_in_primary_page";
+  }
+  content::RenderFrameHost* main_frame = contents.GetPrimaryMainFrame();
+  const url::Origin& main_origin = main_frame->GetLastCommittedOrigin();
+  if (main_origin.opaque()) {
+    return "opaque_main_origin";
+  }
+  for (content::RenderFrameHost* rfh = target_frame; rfh;
+       rfh = rfh->GetParent()) {
+    if (rfh != main_frame &&
+        !rfh->GetLastCommittedOrigin().IsSameOriginWith(main_origin)) {
+      return "cross_origin_frame";
+    }
+    if (rfh->IsSandboxed(network::mojom::WebSandboxFlags::kAll)) {
+      return "sandboxed_frame";
+    }
+  }
+  return {};
+}
+
+// Returns `base::ok()` if `target` in `contents` is a qualifying search input
+// that may be submitted with Enter, or a snake_case rejection reason otherwise.
+base::expected<void, std::string_view> CanSubmitTypeTarget(
+    content::WebContents& contents,
+    const SessionControllerImpl::CachedPageContext* cached_page_context,
+    const actor::DomNode& target) {
+  if (std::string_view frame_error =
+          ValidateTypeTargetFrame(contents, target.document_identifier);
+      !frame_error.empty()) {
+    return base::unexpected(frame_error);
+  }
+  if (!cached_page_context) {
+    return base::unexpected("no_cached_apc");
+  }
+  if (cached_page_context->page.get() != &contents.GetPrimaryPage()) {
+    return base::unexpected("stale_cached_apc");
+  }
+  std::optional<ResolvedApcNode> resolved = FindTargetNodeInApc(
+      cached_page_context->apc, target.document_identifier, target.node_id);
+  if (!resolved) {
+    return base::unexpected("node_not_found");
+  }
+  if (!IsQualifyingSearchInput(*resolved)) {
+    return base::unexpected("not_search_input");
+  }
+  return base::ok();
 }
 
 }  // namespace
@@ -367,9 +643,6 @@ void ToolController::RunToolCall(const ToolRequest& tool_request,
   if (std::optional<actor::ToolId> tool_id =
           actor::ToolRegistry::NameToToolId(tool_request.name)) {
     switch (*tool_id) {
-      case actor::ToolId::kPerformSearch:
-        PerformSearch(tool_request.arguments, std::move(callback));
-        return;
       case actor::ToolId::kGoBack:
         GoBack(std::move(callback));
         return;
@@ -457,13 +730,16 @@ void ToolController::RunToolCall(const ToolRequest& tool_request,
       case actor::ToolId::kScrollPage:
         ScrollPage(tool_request.arguments, std::move(callback));
         return;
+      case actor::ToolId::kType:
+        Type(tool_request.arguments, std::move(callback));
+        return;
       default:
         break;
     }
   }
 
-  if (tool_request.name == "set_text") {
-    SetText(tool_request.arguments, std::move(callback));
+  if (tool_request.name == "perform_search") {
+    PerformSearch(tool_request.arguments, std::move(callback));
     return;
   }
 
@@ -477,6 +753,14 @@ void ToolController::RunToolCall(const ToolRequest& tool_request,
     return;
   }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (tool_request.name == "delegate_task" &&
+      base::FeatureList::IsEnabled(extensions_features::kApiAgentProvider)) {
+    DelegateTask(tool_request.arguments, std::move(callback));
+    return;
+  }
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
   std::move(callback).Run(ToolResponse::Error(
       actor::mojom::ActionResultCode::kToolUnknown, "Unsupported tool"));
 }
@@ -487,7 +771,6 @@ std::vector<ToolDefinition> ToolController::GetToolDefinitions() {
   CHECK(actor_service);
 
   static constexpr actor::ToolIdSet kSupportedToolIds = {
-      actor::ToolId::kPerformSearch,
       actor::ToolId::kGoBack,
       actor::ToolId::kGoForward,
       actor::ToolId::kReloadPage,
@@ -507,8 +790,8 @@ std::vector<ToolDefinition> ToolController::GetToolDefinitions() {
       actor::ToolId::kOpenKnownPage,
       actor::ToolId::kSiteBasedSearch,
       actor::ToolId::kUndoCloseTab,
-      actor::ToolId::kClick,
       actor::ToolId::kScrollPage,
+      actor::ToolId::kType,
   };
 
   actor::ToolIdSet supported_tool_ids = kSupportedToolIds;
@@ -524,43 +807,69 @@ std::vector<ToolDefinition> ToolController::GetToolDefinitions() {
   std::vector<const actor::ToolDefinition*> actor_tools =
       actor_service->tool_registry().GetToolsByIds(supported_tool_ids);
 
-  // Tools defined below rather than taken from the registry: set_text,
-  // select_option, and close_voice_interface; close_window where window tools
-  // are supported.
-  constexpr size_t kNumLocalTools = 4;
+  // Tools defined below rather than taken from the registry: perform_search,
+  // click (exposes required new_tab), select_option, and
+  // close_voice_interface; close_window where window tools are supported;
+  // delegate_task when enabled and an agent extension is installed.
+  constexpr size_t kNumLocalTools = 6;
   std::vector<ToolDefinition> tools;
   tools.reserve(actor_tools.size() + kNumLocalTools);
   for (const actor::ToolDefinition* actor_tool : actor_tools) {
     tools.push_back(FromActorToolDefinition(*actor_tool));
   }
 
-  // Defined here rather than taken from the registry: the registry's type tool
-  // exposes a follow_by_enter parameter that TTC omits, and server prompts
-  // reference set_text by name.
-  actor::ToolDeclaration set_text(
-      "set_text",
-      "Replace the contents of a text input field (such as a text box or "
-      "text area) on the active webpage with the given text.",
+  // Defined here rather than taken from the registry: default-engine search is
+  // implemented by TemplateUrlSearchToolRequest with a nullopt site_url, which
+  // is internal and not exposed in the registry. Defining perform_search
+  // locally exposes a fixed-argument default-search tool to the model without
+  // optional parameters.
+  actor::ToolDeclaration perform_search(
+      "perform_search", "Search using the default search engine.",
+      base::DictValue()
+          .Set("type", "object")
+          .Set("properties", base::DictValue().Set(
+                                 "query", base::DictValue()
+                                              .Set("type", "string")
+                                              .Set("description",
+                                                   "The terms to search for.")))
+          .Set("required", base::ListValue().Append("query")),
+      {});
+  tools.emplace_back(std::move(perform_search),
+                     ToolDefinition::Behavior::kBlocking,
+                     ToolDefinition::Verbalization::kSilentAction);
+
+  // Defined here rather than taken from the registry: TTC's click tool exposes
+  // a required `new_tab` boolean parameter for opening links in a new
+  // background tab.
+  actor::ToolDeclaration click(
+      std::string(actor::ClickToolRequest::kModelFacingName),
+      "Click or toggle an interactive element (such as a link, button, radio "
+      "button, or checkbox) on the active webpage. Set new_tab to true to open "
+      "a link in a new background tab while keeping the current tab open.",
       base::DictValue()
           .Set("type", "object")
           .Set("properties",
                base::DictValue()
-                   .Set("node_id",
+                   .Set(actor::ClickToolRequest::kDomNodeIdParam,
                         base::DictValue()
                             .Set("type", "integer")
                             .Set("description",
-                                 "The numeric node ID of the target input "
-                                 "field (e.g. 101)."))
-                   .Set("text", base::DictValue()
-                                    .Set("type", "string")
-                                    .Set("description",
-                                         "The text to enter into the input "
-                                         "field.")))
-          .Set("required", base::ListValue().Append("node_id").Append("text")),
-      {{"node_id", actor::ArgumentResolution::kDomNode}});
-  tools.emplace_back(std::move(set_text), ToolDefinition::Behavior::kBlocking,
+                                 "The numeric DOM node ID of the target "
+                                 "element (e.g. 101)."))
+                   .Set("new_tab",
+                        base::DictValue()
+                            .Set("type", "boolean")
+                            .Set("description",
+                                 "If true, open the target link in a new "
+                                 "background tab while keeping the current tab "
+                                 "open. Only valid for links.")))
+          .Set("required", base::ListValue()
+                               .Append(actor::ClickToolRequest::kDomNodeIdParam)
+                               .Append("new_tab")),
+      {{std::string(actor::ClickToolRequest::kDomNodeIdParam),
+        actor::ArgumentResolution::kDomNode}});
+  tools.emplace_back(std::move(click), ToolDefinition::Behavior::kBlocking,
                      ToolDefinition::Verbalization::kSilentAction);
-
   // Defined here rather than taken from the registry: the registry's
   // select_option asks for an option's HTML value attribute, which isn't in
   // TTC's page context; TTC matches by visible option text instead.
@@ -611,6 +920,22 @@ std::vector<ToolDefinition> ToolController::GetToolDefinitions() {
                        ToolDefinition::Verbalization::kSilentAction);
   }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (base::FeatureList::IsEnabled(extensions_features::kApiAgentProvider)) {
+    if (agent_provider::AgentProviderService* service =
+            agent_provider::AgentProviderServiceFactory::GetForProfile(
+                GetProfile())) {
+      std::vector<agent_provider::AgentDescriptor> agents =
+          service->GetRegisteredAgents();
+      if (!agents.empty()) {
+        SyncDelegateTaskAgentIds(agents, delegate_task_agent_ids_);
+        tools.push_back(
+            BuildDelegateTaskToolDefinition(agents, delegate_task_agent_ids_));
+      }
+    }
+  }
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
   return tools;
 }
 
@@ -629,71 +954,137 @@ void ToolController::Click(const base::DictValue& arguments,
     return;
   }
 
-#if !BUILDFLAG(IS_ANDROID)
-  if (base::FeatureList::IsEnabled(kTtcHotlClickConfirmation)) {
-    content::WebContents* contents =
-        session_controller_->GetVoiceFocusedWebContents();
-    tabs::TabInterface* active_tab =
-        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
-    actor::ActorSurfaceHandle surface_handle =
-        active_tab ? actor::ActorSurfaceHandle::From(active_tab->GetHandle())
-                   : actor::ActorSurfaceHandle();
-    if (surface_handle.is_null()) {
-      std::move(callback).Run(ToolResponse::Error(
-          actor::mojom::ActionResultCode::kTabWentAway, "No active tab"));
-      return;
-    }
-    optimization_guide::GetAIPageContent(
-        contents, CreateActionablePageContentOptions(),
-        base::BindOnce(&ToolController::OnClickPageContentFetched,
-                       weak_factory_.GetWeakPtr(), surface_handle,
-                       std::move(*page_target), std::move(callback)));
-    return;
-  }
-#endif
-
-  PerformActionOnTrackedContents(
-      [&page_target](actor::ActorSurfaceHandle actor_surface_handle)
-          -> std::unique_ptr<actor::ToolRequest> {
-        return std::make_unique<actor::ClickToolRequest>(
-            actor_surface_handle, *page_target, actor::mojom::ClickType::kLeft,
-            actor::mojom::ClickCount::kSingle);
-      },
-      std::move(callback));
-}
-
-#if !BUILDFLAG(IS_ANDROID)
-void ToolController::OnClickPageContentFetched(
-    actor::ActorSurfaceHandle surface_handle,
-    actor::PageTarget page_target,
-    ToolResponseCallback callback,
-    optimization_guide::AIPageContentResultOrError result) {
-  session_controller_->EnsureActorTaskCreated();
-  tabs::TabInterface* tab = surface_handle.GetTabHandle().Get();
-  if (!tab ||
-      tab->GetContents() != session_controller_->GetVoiceFocusedWebContents()) {
-    std::move(callback).Run(ToolResponse::Error(
-        actor::mojom::ActionResultCode::kTabWentAway, "Active tab changed"));
-    return;
-  }
-  auto* tab_data = actor::ActorTabData::From(surface_handle);
-  if (!result.has_value() || !tab_data) {
+  std::optional<bool> open_in_new_tab = arguments.FindBool("new_tab");
+  if (!open_in_new_tab) {
     std::move(callback).Run(
-        ToolResponse::Error(actor::mojom::ActionResultCode::kActionsCancelled,
-                            "No target to confirm."));
+        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                            "Missing or invalid new_tab argument"));
     return;
   }
-  tab_data->DidObserveContent(*result, actor::ApcSource::kActor);
+
+  // Regular clicks can target any interactive element, and
+  // `ActorNavigationThrottle` gates same-tab navigations without opening a
+  // stray tab. Only `new_tab = true` needs link qualification and pre-flight
+  // URL checks.
+  if (!*open_in_new_tab) {
+    PerformActionOnTrackedContents(
+        [&page_target](actor::ActorSurfaceHandle actor_surface_handle)
+            -> std::unique_ptr<actor::ToolRequest> {
+          return std::make_unique<actor::ClickToolRequest>(
+              actor_surface_handle, *page_target,
+              actor::mojom::ClickType::kLeft,
+              actor::mojom::ClickCount::kSingle);
+        },
+        std::move(callback));
+    return;
+  }
+
+  content::WebContents* contents =
+      session_controller_->GetVoiceFocusedWebContents();
+  if (!contents || !tabs::TabInterface::MaybeGetFromContents(contents)) {
+    std::move(callback).Run(ToolResponse::Error(
+        actor::mojom::ActionResultCode::kTabWentAway, "No active tab"));
+    return;
+  }
+
+  actor::DomNode dom_node = std::get<actor::DomNode>(std::move(*page_target));
+  content::Page& page = contents->GetPrimaryPage();
+  const SessionControllerImpl::CachedPageContext* cached_page_context =
+      session_controller_->cached_page_context();
+  const optimization_guide::proto::AnnotatedPageContent* apc =
+      cached_page_context && cached_page_context->page.get() == &page
+          ? &cached_page_context->apc
+          : nullptr;
+  std::optional<ResolvedApcNode> resolved_node =
+      apc ? FindTargetNodeInApc(*apc, dom_node.document_identifier,
+                                dom_node.node_id)
+          : std::nullopt;
+  if (!resolved_node.has_value()) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kInvalidDomNodeId,
+                            "Target element not found on current page."));
+    return;
+  }
+
+  base::expected<GURL, LinkDisqualificationReason> qualified_url =
+      QualifySafeLink(*resolved_node);
+  // Release `raw_ref` into `cached_page_context_->apc` before invoking
+  // `callback` synchronously below.
+  resolved_node.reset();
+  if (!qualified_url.has_value()) {
+    const LinkDisqualificationReason reason = qualified_url.error();
+    session_controller_->GetJournal().Log(
+        "TtcClickElementNewTabDisqualified",
+        actor::JournalDetailsBuilder()
+            .Add("reason", ToStringView(reason))
+            .Build());
+    std::move(callback).Run(DisqualificationReasonToToolError(reason));
+    return;
+  }
+
+  content::RenderFrameHost* target_frame =
+      optimization_guide::GetRenderFrameForDocumentIdentifier(
+          *contents, dom_node.document_identifier);
+  if (!target_frame || !target_frame->IsRenderFrameLive() ||
+      target_frame->IsErrorDocument()) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kFrameWentAway,
+                            "Target frame is no longer active."));
+    return;
+  }
+
+  // Pre-flight check the initial href before middle-clicking so blocked
+  // destinations do not open a stray background tab.
+  const GURL source_url = target_frame->GetLastCommittedOrigin()
+                              .GetTupleOrPrecursorTupleIfOpaque()
+                              .GetURL();
+  const GURL destination_url = std::move(*qualified_url);
+  const TtcKeyedService& ttc_service =
+      CHECK_DEREF(TtcKeyedService::Get(GetProfile()));
+  CHECK(!pending_click_callback_);
+  pending_click_callback_ = std::move(callback);
+  GetPageRestrictionForNavigation(
+      source_url, destination_url, ttc_service.enterprise_policy_checker(),
+      base::BindOnce(&ToolController::OnClickDestinationUrlChecked,
+                     weak_factory_.GetWeakPtr(), std::move(dom_node),
+                     destination_url));
+}
+
+void ToolController::OnClickDestinationUrlChecked(
+    actor::DomNode dom_node,
+    GURL destination_url,
+    std::optional<PageRestrictionReason> restriction) {
+  ToolResponseCallback callback = std::move(pending_click_callback_);
+  CHECK(callback);
+  if (session_controller_->GetSessionLifecycle() ==
+      SessionLifecycle::kFinished) {
+    std::move(callback).Run(ToolResponse::Error(
+        actor::mojom::ActionResultCode::kActionsCancelled, "Session ended."));
+    return;
+  }
+
+  if (restriction.has_value()) {
+    session_controller_->GetJournal().Log(
+        "TtcClickElementNewTabBlocked",
+        actor::JournalDetailsBuilder()
+            .Add("origin", url::Origin::Create(destination_url).Serialize())
+            .Add("reason", *restriction)
+            .Build());
+    std::move(callback).Run(DestinationRestrictionToToolError(*restriction));
+    return;
+  }
+
+  session_controller_->EnsureActorTaskCreated();
   PerformActionOnTrackedContents(
-      [&page_target](actor::ActorSurfaceHandle actor_surface_handle)
+      [&dom_node](actor::ActorSurfaceHandle actor_surface_handle)
           -> std::unique_ptr<actor::ToolRequest> {
         return std::make_unique<actor::ClickToolRequest>(
-            actor_surface_handle, page_target, actor::mojom::ClickType::kLeft,
-            actor::mojom::ClickCount::kSingle);
+            actor_surface_handle, actor::PageTarget(std::move(dom_node)),
+            actor::mojom::ClickType::kMiddle, actor::mojom::ClickCount::kSingle,
+            /*requires_opening_web_contents=*/true);
       },
       std::move(callback));
 }
-#endif
 
 void ToolController::CloseCurrentTab(ToolResponseCallback callback) {
   PerformActionOnTrackedContents(
@@ -754,6 +1145,122 @@ void ToolController::CreateNewWindow(ToolResponseCallback callback) {
   PerformAction(std::make_unique<actor::CreateWindowToolRequest>(),
                 std::move(callback));
 }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+void ToolController::DelegateTask(const base::DictValue& arguments,
+                                  ToolResponseCallback callback) {
+  CHECK(base::FeatureList::IsEnabled(extensions_features::kApiAgentProvider));
+  agent_provider::AgentProviderService* service =
+      agent_provider::AgentProviderServiceFactory::GetForProfile(GetProfile());
+  if (!service) {
+    std::move(callback).Run(
+        ToolResponse::Error("Agent provider is not available."));
+    return;
+  }
+
+  std::optional<std::string_view> prompt = arguments.FindStr("prompt");
+  std::string trimmed_prompt =
+      prompt ? std::string(base::TrimWhitespaceASCII(*prompt, base::TRIM_ALL))
+             : std::string();
+  if (trimmed_prompt.empty()) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                            "Missing or empty prompt argument"));
+    return;
+  }
+
+  std::vector<agent_provider::AgentDescriptor> agents =
+      service->GetRegisteredAgents();
+  SyncDelegateTaskAgentIds(agents, delegate_task_agent_ids_);
+
+  std::string extension_id;
+  if (const base::Value* agent_id_val = arguments.Find("agent_id");
+      agent_id_val && !agent_id_val->is_none()) {
+    std::optional<int> handle = ParseDelegateTaskHandle(*agent_id_val);
+    if (!handle.has_value()) {
+      std::move(callback).Run(
+          ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                              "Invalid agent_id argument"));
+      return;
+    }
+    const size_t index = static_cast<size_t>(*handle - 1);
+    if (index >= delegate_task_agent_ids_.size()) {
+      std::move(callback).Run(ToolResponse::Error("Unknown agent_id"));
+      return;
+    }
+    extension_id = delegate_task_agent_ids_[index];
+  } else {
+    if (agents.empty()) {
+      std::move(callback).Run(ToolResponse::Error(
+          "No enabled agent provider extension is available."));
+      return;
+    }
+    if (agents.size() > 1) {
+      std::move(callback).Run(
+          ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                              "Missing agent_id argument when multiple agent "
+                              "providers are installed."));
+      return;
+    }
+    extension_id = agents.front().extension_id;
+  }
+
+  agent_provider::SendMessageRequest req;
+  req.extension_id = std::move(extension_id);
+  req.prompt = std::move(trimmed_prompt);
+
+  CHECK(!delegate_task_callback_);
+  const uint64_t seq = ++delegate_task_seq_;
+  delegate_task_callback_ = std::move(callback);
+  delegate_task_timeout_.Start(
+      FROM_HERE, kDelegateTaskTimeout,
+      base::BindOnce(&ToolController::OnDelegateTaskTimeout,
+                     weak_factory_.GetWeakPtr(), seq));
+
+  auto send_result = service->SendMessage(
+      std::move(req), base::BindOnce(&ToolController::OnDelegateTaskSettled,
+                                     weak_factory_.GetWeakPtr(), seq));
+  if (!send_result.has_value()) {
+    delegate_task_timeout_.Stop();
+    if (delegate_task_callback_) {
+      ToolResponseCallback cb = std::move(delegate_task_callback_);
+      std::move(cb).Run(ToolResponse::Error(send_result.error()));
+    }
+  }
+}
+
+void ToolController::OnDelegateTaskSettled(
+    uint64_t seq,
+    const agent_provider::TaskRecord& record) {
+  if (seq != delegate_task_seq_ || !delegate_task_callback_) {
+    return;
+  }
+  delegate_task_timeout_.Stop();
+  ToolResponseCallback cb = std::move(delegate_task_callback_);
+  if (record.status == agent_provider::TaskStatus::kCompleted) {
+    base::DictValue result;
+    result.Set("response", record.response_text);
+    if (std::optional<int> handle = FindDelegateTaskHandle(
+            delegate_task_agent_ids_, record.extension_id)) {
+      result.Set("agent_id", *handle);
+    }
+    std::move(cb).Run(ToolResponse::Success(std::move(result)));
+    return;
+  }
+  std::move(cb).Run(ToolResponse::Error(record.error_message.empty()
+                                            ? std::string("Agent task failed.")
+                                            : record.error_message));
+}
+
+void ToolController::OnDelegateTaskTimeout(uint64_t seq) {
+  if (seq != delegate_task_seq_ || !delegate_task_callback_) {
+    return;
+  }
+  ToolResponseCallback cb = std::move(delegate_task_callback_);
+  std::move(cb).Run(
+      ToolResponse::Error("Timed out waiting for agent provider response."));
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
 
 void ToolController::FindAndHighlight(const base::DictValue& arguments,
                                       ToolResponseCallback callback) {
@@ -996,7 +1503,7 @@ void ToolController::ContinueOpenUrlAfterLookalikeCheck(
   GURL target_url = std::move(parsed_url);
   if (decision.action == OpenUrlPolicyAction::kFallbackToSearch) {
     base::expected<GURL, actor::mojom::ActionResultPtr> search_url =
-        actor::PerformSearchToolRequest::ResolveDefaultSearchUrl(
+        actor::TemplateUrlSearchToolRequest::ResolveDefaultSearchUrl(
             *GetProfile(), decision.fallback_search_query);
     if (!search_url.has_value()) {
       std::move(callback).Run(ToolResponse::Error(search_url.error()->code,
@@ -1048,8 +1555,7 @@ void ToolController::PauseVideo(ToolResponseCallback callback) {
 
 void ToolController::PerformSearch(const base::DictValue& arguments,
                                    ToolResponseCallback callback) {
-  const std::string* query =
-      arguments.FindString(actor::PerformSearchToolRequest::kQueryParam);
+  const std::string* query = arguments.FindString("query");
   if (!query) {
     std::move(callback).Run(
         ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
@@ -1060,8 +1566,8 @@ void ToolController::PerformSearch(const base::DictValue& arguments,
   PerformActionOnTrackedContents(
       [&query](actor::ActorSurfaceHandle actor_surface_handle)
           -> std::unique_ptr<actor::ToolRequest> {
-        return std::make_unique<actor::PerformSearchToolRequest>(
-            actor_surface_handle, *query);
+        return std::make_unique<actor::TemplateUrlSearchToolRequest>(
+            actor_surface_handle, /*site_url=*/std::nullopt, *query);
       },
       std::move(callback));
 }
@@ -1231,36 +1737,6 @@ void ToolController::SetFullscreen(bool fullscreen,
       std::move(callback));
 }
 
-void ToolController::SetText(const base::DictValue& arguments,
-                             ToolResponseCallback callback) {
-  base::expected<actor::PageTarget, std::string> page_target =
-      ParseNodeIdArgument(arguments, "node_id");
-  if (!page_target.has_value()) {
-    std::move(callback).Run(
-        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
-                            page_target.error()));
-    return;
-  }
-
-  const std::string* text =
-      arguments.FindString(actor::TypeToolRequest::kTextParam);
-  if (!text) {
-    std::move(callback).Run(
-        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
-                            "Missing text argument"));
-    return;
-  }
-
-  PerformActionOnTrackedContents(
-      [&page_target, &text](actor::ActorSurfaceHandle actor_surface_handle)
-          -> std::unique_ptr<actor::ToolRequest> {
-        return std::make_unique<actor::TypeToolRequest>(
-            actor_surface_handle, *page_target, *text,
-            /*follow_by_enter=*/false, actor::TypeToolRequest::Mode::kReplace);
-      },
-      std::move(callback));
-}
-
 void ToolController::SiteBasedSearch(const base::DictValue& arguments,
                                      ToolResponseCallback callback) {
   const std::string* url =
@@ -1331,6 +1807,95 @@ void ToolController::TranslatePage(const base::DictValue& arguments,
             actor_surface_handle, *target_language);
       },
       std::move(callback));
+}
+
+void ToolController::Type(const base::DictValue& arguments,
+                          ToolResponseCallback callback) {
+  base::expected<actor::PageTarget, std::string> page_target =
+      ParseNodeIdArgument(arguments, actor::TypeToolRequest::kDomNodeIdParam);
+  if (!page_target.has_value()) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                            page_target.error()));
+    return;
+  }
+
+  std::optional<std::string_view> text =
+      arguments.FindStr(actor::TypeToolRequest::kTextParam);
+  if (!text) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                            "Missing text argument"));
+    return;
+  }
+
+  std::optional<bool> follow_by_enter =
+      arguments.FindBool(actor::TypeToolRequest::kFollowByEnterParam);
+  if (!follow_by_enter) {
+    std::move(callback).Run(
+        ToolResponse::Error(actor::mojom::ActionResultCode::kArgumentsInvalid,
+                            "Missing follow_by_enter argument"));
+    return;
+  }
+
+  bool effective_follow_by_enter = false;
+  ToolResponseCallback response_callback = std::move(callback);
+  if (*follow_by_enter) {
+    content::WebContents* contents =
+        session_controller_->GetVoiceFocusedWebContents();
+    if (!contents) {
+      std::move(response_callback)
+          .Run(ToolResponse::Error(actor::mojom::ActionResultCode::kTabWentAway,
+                                   "No active tab"));
+      return;
+    }
+
+    const base::expected<void, std::string_view> submit_result =
+        CanSubmitTypeTarget(*contents,
+                            session_controller_->cached_page_context(),
+                            std::get<actor::DomNode>(*page_target));
+    effective_follow_by_enter = submit_result.has_value();
+    const std::string_view submit_decision =
+        effective_follow_by_enter ? "search_input" : submit_result.error();
+
+    session_controller_->GetJournal().Log(
+        "TtcTypeSubmitDecision",
+        actor::JournalDetailsBuilder()
+            .Add("follow_by_enter", effective_follow_by_enter)
+            .Add("reason", submit_decision)
+            .Build());
+
+    if (!effective_follow_by_enter) {
+      // Only report `submitted: false` when policy strips a requested
+      // `follow_by_enter = true`. Omit `submitted` when
+      // `effective_follow_by_enter` is true because `TypeTool`'s `PasteText`
+      // fallback (for emojis, non-Latin scripts, or long text) succeeds without
+      // pressing Enter and does not report that back in `ActionResult`.
+      // TODO(b/586630950): Post-MVP, consider gating non-qualifying
+      // `follow_by_enter` requests on HOTL confirmation instead of failing
+      // closed with `submitted: false`.
+      response_callback =
+          base::BindOnce([](ToolResponse response) {
+            if (!response.Ok()) {
+              return response;
+            }
+            // The type tool never returns an image.
+            CHECK(!response.visual_content());
+            return ToolResponse::Success(
+                std::move(response).TakeResult().Set("submitted", false));
+          }).Then(std::move(response_callback));
+    }
+  }
+
+  PerformActionOnTrackedContents(
+      [&page_target, text = *text, effective_follow_by_enter](
+          actor::ActorSurfaceHandle actor_surface_handle)
+          -> std::unique_ptr<actor::ToolRequest> {
+        return std::make_unique<actor::TypeToolRequest>(
+            actor_surface_handle, *page_target, text, effective_follow_by_enter,
+            actor::TypeToolRequest::Mode::kReplace);
+      },
+      std::move(response_callback));
 }
 
 void ToolController::UndoCloseTab(ToolResponseCallback callback) {

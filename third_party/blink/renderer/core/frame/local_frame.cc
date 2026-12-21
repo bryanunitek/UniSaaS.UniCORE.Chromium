@@ -212,6 +212,7 @@
 #include "third_party/blink/renderer/core/loader/frame_load_request.h"
 #include "third_party/blink/renderer/core/loader/idleness_detector.h"
 #include "third_party/blink/renderer/core/loader/prerender_handle.h"
+#include "third_party/blink/renderer/core/messaging/blink_transferable_message.h"
 #include "third_party/blink/renderer/core/messaging/message_port.h"
 #include "third_party/blink/renderer/core/page/chrome_client.h"
 #include "third_party/blink/renderer/core/page/drag_controller.h"
@@ -689,7 +690,6 @@ void LocalFrame::Trace(Visitor* visitor) const {
   visitor->Trace(event_handler_);
   visitor->Trace(console_);
   visitor->Trace(content_capture_manager_);
-  visitor->Trace(system_clipboard_);
   visitor->Trace(virtual_keyboard_overlay_changed_observers_);
   visitor->Trace(widget_creation_observers_);
   visitor->Trace(pause_handle_receivers_);
@@ -1294,11 +1294,6 @@ void LocalFrame::SetDOMWindow(LocalDOMWindow* dom_window) {
   DCHECK(dom_window);
   if (DomWindow()) {
     DomWindow()->Reset();
-    // SystemClipboard uses HeapMojo wrappers. HeapMojo
-    // wrappers uses LocalDOMWindow (ExecutionContext) to reset the mojo
-    // objects when the ExecutionContext was destroyed. So when new
-    // LocalDOMWindow was set, we need to create new SystemClipboard.
-    system_clipboard_ = nullptr;
   }
   GetWindowProxyManager()->ClearForNavigation();
   dom_window_ = dom_window;
@@ -2109,9 +2104,10 @@ String LocalFrame::SelectedTextForClipboard() const {
 void LocalFrame::TextSelectionChanged(const String& selection_text,
                                       uint32_t offset,
                                       const gfx::Range& range,
-                                      bool has_selection) const {
+                                      bool has_selection,
+                                      bool set_by_script) const {
   GetLocalFrameHostRemote().TextSelectionChanged(selection_text, offset, range,
-                                                 has_selection);
+                                                 has_selection, set_by_script);
 }
 
 PositionWithAffinity LocalFrame::PositionForPoint(
@@ -3345,7 +3341,7 @@ void LocalFrame::SetFrameColorOverlay(SkColor color) {
   }
 
   frame_color_overlay_ = MakeGarbageCollected<FrameOverlay>(
-      this, std::make_unique<FrameColorOverlay>(color));
+      this, MakeGarbageCollected<FrameColorOverlay>(color));
 }
 
 void LocalFrame::UpdateFrameColorOverlayPrePaint() {
@@ -3788,11 +3784,7 @@ SystemClipboard* LocalFrame::GetSystemClipboard() {
     }
   }
 
-  if (!system_clipboard_) {
-    system_clipboard_ = MakeGarbageCollected<SystemClipboard>(DomWindow());
-  }
-
-  return system_clipboard_.Get();
+  return DomWindow()->GetSystemClipboard();
 }
 
 void LocalFrame::WasAttachedAsLocalMainFrame() {

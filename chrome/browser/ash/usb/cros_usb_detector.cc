@@ -428,8 +428,6 @@ CrosUsbDetector::CrosUsbDetector() {
   guest_os_usb_int_all_filter_.emplace_back(
       UsbFilterByClassCode(USB_CLASS_MASS_STORAGE));
   guest_os_usb_int_all_filter_.emplace_back(
-      UsbFilterByClassCode(USB_CLASS_VIDEO));
-  guest_os_usb_int_all_filter_.emplace_back(
       UsbFilterByClassCode(USB_CLASS_BILLBOARD));
   guest_os_usb_int_all_filter_.emplace_back(
       UsbFilterByClassCode(USB_CLASS_PERSONAL_HEALTHCARE));
@@ -438,6 +436,12 @@ CrosUsbDetector::CrosUsbDetector() {
   // be shown.
   guest_os_usb_int_any_filter_.emplace_back(UsbFilterByClassAndSubclassCode(
       USB_CLASS_COMM, USB_COMM_SUBCLASS_ETHERNET));
+
+  // Webcams often expose a vendor-specific interface alongside video/audio
+  // interfaces, and USB video devices require isochronous transfers which are
+  // not supported in guest VMs anyway.
+  guest_os_usb_int_any_filter_.emplace_back(
+      UsbFilterByClassCode(USB_CLASS_VIDEO));
 
   // Wacom graphics tablets have a storage partition that is usually disabled
   // when first used on other platforms with their driver. This causes them to
@@ -689,10 +693,17 @@ void CrosUsbDetector::OnDeviceChecked(
   // If device exists in persistent passthrough dict, skip notifications and
   // connect it to the appropriate guest. This copies the string because the
   // observers notified below could modify the pref.
-  std::optional<std::string> device(
-      profile->GetPrefs()
-          ->GetDict(guest_os::prefs::kGuestOsUSBPersistentPassthroughDevices)
-          .FindStr(UsbDeviceIdentifier(device_info)));
+  std::optional<std::string> device;
+  if (profile->GetPrefs()->GetBoolean(
+          guest_os::prefs::kGuestOsUSBPersistentPassthroughEnabled)) {
+    if (std::optional<std::string_view> persisted_guest =
+            profile->GetPrefs()
+                ->GetDict(
+                    guest_os::prefs::kGuestOsUSBPersistentPassthroughDevices)
+                .FindStr(UsbDeviceIdentifier(device_info))) {
+      device.emplace(*persisted_guest);
+    }
+  }
 
   LOG(WARNING) << "Checking for persistence of USB device ["
                << UsbDeviceIdentifier(device_info) << "], "

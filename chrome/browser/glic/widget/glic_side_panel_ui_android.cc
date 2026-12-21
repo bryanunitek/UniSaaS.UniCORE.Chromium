@@ -8,7 +8,6 @@
 #include <string>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -42,6 +41,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/drop_data.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/accelerator_manager_android.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
@@ -55,7 +55,7 @@ GlicSidePanelUi::GlicSidePanelUi(Profile* profile,
                                  GlicUiEmbedder::Delegate& delegate,
                                  GlicInstanceMetrics& instance_metrics)
     : web_contents_delegate_android::WebContentsDelegateAndroid(
-          base::android::AttachCurrentThread(),
+          jni_zero::AttachCurrentThread(),
           /*obj=*/nullptr),  // Null peer is safely handled and falls back to
                              // base behavior.
       tab_(tab),
@@ -92,7 +92,7 @@ GlicSidePanelUi::GlicSidePanelUi(Profile* profile,
         browser_window->GetWindow()->IsActive());
   }
 
-  // In NoWebview mode, PrivilegedWebContents owns the WebContentsDelegate.
+  // PrivilegedWebContents owns the WebContentsDelegate.
   // We attach as its EmbedderDelegate to receive non-security callbacks
   // (such as zoom changes and keyboard events).
   // TODO(crbug.com/534807813): Plumb remaining required delegate callbacks via
@@ -135,6 +135,12 @@ GlicSidePanelUi::~GlicSidePanelUi() {
                          /*expected_delegate=*/this);
 }
 
+void GlicSidePanelUi::DidChangeCloseSignalInterceptStatus() {
+  if (co_browse_views_) {
+    co_browse_views_->DidChangeCloseSignalInterceptStatus();
+  }
+}
+
 Host::EmbedderDelegate* GlicSidePanelUi::GetHostEmbedderDelegate() {
   return this;
 }
@@ -157,6 +163,12 @@ void GlicSidePanelUi::Show(const ShowOptions& options) {
   }
   glic_side_panel_coordinator->Show(ConvertToCoordinatorShowOptions(
       options, glic_side_panel_coordinator->SupportsPeek()));
+}
+
+void GlicSidePanelUi::ShowNativeFre() {
+  if (co_browse_views_) {
+    co_browse_views_->PrepareForShow(/*show_native_fre=*/true);
+  }
 }
 
 void GlicSidePanelUi::Close(const CloseOptions& options) {

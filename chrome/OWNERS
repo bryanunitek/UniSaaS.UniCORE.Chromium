@@ -38,6 +38,7 @@ erikchen@chromium.org
 estalin@chromium.org
 meiliang@chromium.org
 nyquist@chromium.org
+shaktisahu@chromium.org
 ssid@chromium.org
 sophiechang@chromium.org
 tedchoc@chromium.org
@@ -98,7 +99,6 @@ per-file services/speech/internal=*
 per-file test/data/autofill/captured_sites/artifacts=*
 per-file test/data/firefox3_profile/searchplugins=*
 per-file test/data/firefox3_searchplugins=*
-per-file test/data/gpu/vt=*
 per-file test/data/password/captured_sites/artifacts=*
 per-file test/data/pdf_private=*
 per-file test/data/perf/canvas_bench=*
@@ -106,6 +106,5 @@ per-file test/data/perf/frame_rate/content=*
 per-file test/data/perf/frame_rate/private=*
 per-file test/data/perf/private=*
 per-file test/data/xr/webvr_info=*
-per-file test/media_router/internal=*
 per-file test/python_tests=*
 per-file tools/memory=*

@@ -21,9 +21,7 @@
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/host/client_load_error.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
-#include "chrome/browser/glic/host/glic_webui.mojom.h"
 #include "chrome/browser/glic/public/glic_cui_tracker.h"
-#include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/service/glic_state_tracker.h"
 #include "chrome/browser/glic/service/glic_ui_types.h"
@@ -60,8 +58,23 @@ struct ShowOptions;
 
 using SafeEmbedderKey = std::variant<tabs::TabHandle, FloatingEmbedderKey>;
 
+// Latest conversation status of a Glic instance when it was hibernated.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(GlicHibernationTaskStatus)
+enum class GlicHibernationTaskStatus {
+  kNone = 0,
+  kIdle = 1,
+  kResponding = 2,
+  kNeedsAttention = 3,
+  kResponseReady = 4,
+  kError = 5,
+  kMaxValue = kError,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicHibernationTaskStatus)
+
 // Tracks and logs lifecycle events for a single GlicInstance.
-class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
+class GlicInstanceMetrics {
  public:
   explicit GlicInstanceMetrics(
       const metrics::ProfileMetricsService* profile_metrics_service,
@@ -72,14 +85,13 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
       enterprise_reporting::SaasUsageReportingController*
           saas_usage_reporting_controller,
       Profile* profile);
-  ~GlicInstanceMetrics() override;
+  ~GlicInstanceMetrics();
 
   GlicInstanceMetrics(const GlicInstanceMetrics&) = delete;
   GlicInstanceMetrics& operator=(const GlicInstanceMetrics&) = delete;
 
-  // `GlicInstanceMetricsBackwardsCompatibility`:
   void OnUserInputSubmitted(mojom::WebClientMode mode,
-                            mojom::PromptType prompt_type) override;
+                            mojom::PromptType prompt_type);
 
   void OnResponseStarted();
   void OnResponseStopped(mojom::ResponseStopCause cause);
@@ -294,9 +306,6 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Called when GlicInstanceImpl::InterruptActorTask is called.
   void InterruptActorTask();
 
-  // Called when GlicInstanceImpl::WebUiStateChanged is called.
-  void OnWebUiStateChanged(mojom::WebUiState state);
-
   // Called when the client failed to become usable. Records the
   // Glic.ClientLoadError structured metrics event, joined to the in-flight
   // invocation if there is one. When `error.net_error` is present and
@@ -308,9 +317,20 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Called when the client is ready to show.
   void OnClientReady();
 
+  // Called when the web client reports a conversation status update.
+  void OnConversationStatusChanged(mojom::ConversationStatus::Tag status);
+
+  // Called when an awake instance is hibernated for `reason`. Records the
+  // latest conversation status at hibernation time.
+  void OnHibernated(GlicHibernationReason reason);
+
   // Called when the web client is cleared (reload, crash, navigation, or
   // hibernation).
   void OnWebClientCleared();
+
+  // Records the native FRE routing outcome of an invocation for a profile
+  // that has not consented. Android only.
+  void RecordNativeFreSelectionOutcome(NativeFreSelectionOutcome outcome);
 
   // Updates metrics state when the user accepts the native FRE.
   void OnNativeFreAccepted();
@@ -318,8 +338,13 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Updates metrics state when the user accepts the WebUI FRE.
   void OnWebFreAccepted();
 
+  // Marks deferred Native FRE shown on Android.
+  void OnDeferredNativeFreShown();
+  // Clears pre-ready load timings on inactive Native FRE promotion.
+  void OnDeferredNativeFrePromotedWhileInactive();
+
   // Guest readiness milestones for `Glic.Instance.TimeToActionable` and
-  // `Glic.Instance.TimeToSubmittable`, reported by `GlicWebClientManager`.
+  // `Glic.Instance.TimeToSubmittable`, reported by `GlicGuestContentsManager`.
   enum class GuestMilestone : size_t {
     kActionable = 0,
     kSubmittable = 1,
@@ -640,8 +665,9 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   mojom::WebClientMode web_client_mode_ = mojom::WebClientMode::kUnknown;
   base::EnumSet<mojom::WebClientMode> inputs_modes_used_;
 
-  // The last web ui state received.
-  mojom::WebUiState last_web_ui_state_ = mojom::WebUiState::kUninitialized;
+  // Latest conversation status reported by the current web client; reset when
+  // the web client is cleared.
+  std::optional<mojom::ConversationStatus::Tag> last_conversation_status_;
   // The last invocation source that was used to show the panel.
   mojom::InvocationSource last_invocation_source_ =
       mojom::InvocationSource::kUnsupported;
@@ -658,7 +684,6 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   bool did_open_ = false;
   InvocationLoadState invocation_load_state_;
   std::array<GuestMilestoneSlot, kGuestMilestoneCount> guest_milestones_{};
-  base::TimeTicks web_ui_load_start_time_;
   base::TimeTicks client_ready_time_;
   base::TimeTicks open_start_time_;
   bool was_client_ready_on_open_ = false;
@@ -688,13 +713,13 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   bool is_opt_in_pending_ = false;
   bool opt_in_impression_recorded_for_current_open_ = false;
   NativeFreState native_fre_state_ = NativeFreState::kNone;
+  bool native_fre_triggered_ = false;
   base::TimeTicks fre_accept_to_actionable_start_time_;
   // Whether the current guest document has reported the opt-in impression.
   // The web client reports it once per load, so it outlives a close and
   // reopen of the same guest; reset in OnGuestReset().
   bool guest_reported_opt_in_impression_ = false;
   std::optional<FreAttempt> fre_attempt_;
-  bool has_consented_ = false;
   // Set by OnUserInputHeldForOnboarding(); consumed by the next
   // OnUserInputSubmitted() on this open, cleared when the panel closes.
   bool held_input_pending_ = false;

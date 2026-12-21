@@ -340,6 +340,9 @@ class CONTENT_EXPORT BrowserContext : public base::SupportsUserData {
   // and before a clean-up task for its corresponding IO thread residents (e.g.
   // ResourceContext) is posted, so that the classes that hung on
   // StoragePartition can have time to do necessary cleanups on IO thread.
+  // This must be called after `NotifyWillBeDestroyed()`, so that
+  // `StoragePartition`s are shut down after services using `StoragePartition`s
+  // shut down.
   void ShutdownStoragePartitions();
 
   // Returns true if shutdown has been initiated via a
@@ -352,7 +355,16 @@ class CONTENT_EXPORT BrowserContext : public base::SupportsUserData {
   virtual const std::string& UniqueId() const;
 
   // Returns a unique unguessable token associated with this browser context.
+  // This token must not be exposed to untrusted renderers.
   const base::UnguessableToken& UniqueToken() const;
+
+  // Returns the live `BrowserContext` matching `unique_token`, or nullptr if
+  // none exists or shutdown has started for it. Must be called on the UI
+  // thread. Do not expose `FromUniqueToken()` through APIs that accept a
+  // token from an untrusted renderer, to prevent a compromised renderer from
+  // spoofing a `BrowserContext`.
+  static BrowserContext* FromUniqueToken(
+      const base::UnguessableToken& unique_token);
 
   // Gets media service for storing/retrieving video decoding performance stats.
   // Exposed here rather than StoragePartition because all SiteInstances should
@@ -428,6 +440,26 @@ class CONTENT_EXPORT BrowserContext : public base::SupportsUserData {
   // supported (i.e., that we're not in single-process mode and that conflicting
   // features aren't enabled).
   bool CanSetSitesForEmbedderShard() const;
+
+  // Enables partial site isolation modes (dynamic isolated origins and
+  // isolated sandboxed iframes) for this BrowserContext, even if partial site
+  // isolation is disabled globally by the embedder (e.g. on Android WebView).
+  // Global command-line and enterprise kill switches still take precedence.
+  //
+  // Partial site isolation configuration must not change once content or
+  // browsing state exists in this BrowserContext, so this may only be called
+  // once, before any BrowsingInstance (and thus any WebContents or
+  // SiteInstance) is created in this BrowserContext and before any
+  // RenderProcessHost in this BrowserContext is used (unused spare renderer
+  // processes are allowed). Not supported in single-process mode.
+  void EnablePartialSiteIsolation();
+
+  // Returns true if EnablePartialSiteIsolation() can currently be called on
+  // this BrowserContext (i.e., partial site isolation has not already been
+  // enabled on this BrowserContext, no BrowsingInstance has been created for
+  // this BrowserContext yet, no RenderProcessHost in this BrowserContext has
+  // been used yet, and we're not in single-process mode).
+  bool CanEnablePartialSiteIsolation() const;
 
   //////////////////////////////////////////////////////////////////////////////
   // The //content embedder can override the methods below to change or extend

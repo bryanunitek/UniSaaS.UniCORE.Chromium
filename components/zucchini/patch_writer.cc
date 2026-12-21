@@ -4,14 +4,22 @@
 
 #include "components/zucchini/patch_writer.h"
 
-#include <algorithm>
+#include <stddef.h>
+#include <stdint.h>
+
 #include <iterator>
 #include <utility>
+#include <vector>
 
+#include "base/check_op.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
+#include "components/zucchini/buffer_sink.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/crc32.h"
 #include "components/zucchini/element_detection.h"
+#include "components/zucchini/image_utils.h"
+#include "components/zucchini/patch_utils.h"
 #include "components/zucchini/version_info.h"
 
 namespace zucchini {
@@ -72,8 +80,9 @@ EquivalenceSink::EquivalenceSink(const std::vector<uint8_t>& src_skip,
                                  const std::vector<uint8_t>& copy_count)
     : src_skip_(src_skip), dst_skip_(dst_skip), copy_count_(copy_count) {}
 
-EquivalenceSink::EquivalenceSink(EquivalenceSink&&) = default;
-EquivalenceSink& EquivalenceSink::operator=(EquivalenceSink&&) = default;
+EquivalenceSink::EquivalenceSink(EquivalenceSink&&) noexcept = default;
+EquivalenceSink& EquivalenceSink::operator=(EquivalenceSink&&) noexcept =
+    default;
 EquivalenceSink::~EquivalenceSink() = default;
 
 void EquivalenceSink::PutNext(const Equivalence& equivalence) {
@@ -117,8 +126,8 @@ ExtraDataSink::ExtraDataSink() = default;
 ExtraDataSink::ExtraDataSink(const std::vector<uint8_t>& extra_data)
     : extra_data_(extra_data) {}
 
-ExtraDataSink::ExtraDataSink(ExtraDataSink&&) = default;
-ExtraDataSink& ExtraDataSink::operator=(ExtraDataSink&&) = default;
+ExtraDataSink::ExtraDataSink(ExtraDataSink&&) noexcept = default;
+ExtraDataSink& ExtraDataSink::operator=(ExtraDataSink&&) noexcept = default;
 ExtraDataSink::~ExtraDataSink() = default;
 
 void ExtraDataSink::PutNext(ConstBufferView region) {
@@ -140,8 +149,8 @@ RawDeltaSink::RawDeltaSink(const std::vector<uint8_t>& raw_delta_skip,
                            const std::vector<uint8_t>& raw_delta_diff)
     : raw_delta_skip_(raw_delta_skip), raw_delta_diff_(raw_delta_diff) {}
 
-RawDeltaSink::RawDeltaSink(RawDeltaSink&&) = default;
-RawDeltaSink& RawDeltaSink::operator=(RawDeltaSink&&) = default;
+RawDeltaSink::RawDeltaSink(RawDeltaSink&&) noexcept = default;
+RawDeltaSink& RawDeltaSink::operator=(RawDeltaSink&&) noexcept = default;
 RawDeltaSink::~RawDeltaSink() = default;
 
 void RawDeltaSink::PutNext(const RawDeltaUnit& delta) {
@@ -172,9 +181,9 @@ ReferenceDeltaSink::ReferenceDeltaSink(
     const std::vector<uint8_t>& reference_delta)
     : reference_delta_(reference_delta) {}
 
-ReferenceDeltaSink::ReferenceDeltaSink(ReferenceDeltaSink&&) = default;
-ReferenceDeltaSink& ReferenceDeltaSink::operator=(ReferenceDeltaSink&&) =
-    default;
+ReferenceDeltaSink::ReferenceDeltaSink(ReferenceDeltaSink&&) noexcept = default;
+ReferenceDeltaSink& ReferenceDeltaSink::operator=(
+    ReferenceDeltaSink&&) noexcept = default;
 ReferenceDeltaSink::~ReferenceDeltaSink() = default;
 
 void ReferenceDeltaSink::PutNext(int32_t diff) {
@@ -195,8 +204,8 @@ TargetSink::TargetSink() = default;
 TargetSink::TargetSink(const std::vector<uint8_t>& extra_targets)
     : extra_targets_(extra_targets) {}
 
-TargetSink::TargetSink(TargetSink&&) = default;
-TargetSink& TargetSink::operator=(TargetSink&&) = default;
+TargetSink::TargetSink(TargetSink&&) noexcept = default;
+TargetSink& TargetSink::operator=(TargetSink&&) noexcept = default;
 TargetSink::~TargetSink() = default;
 
 void TargetSink::PutNext(uint32_t target) {
@@ -223,9 +232,9 @@ PatchElementWriter::PatchElementWriter() = default;
 PatchElementWriter::PatchElementWriter(ElementMatch element_match)
     : element_match_(element_match) {}
 
-PatchElementWriter::PatchElementWriter(PatchElementWriter&&) = default;
-PatchElementWriter& PatchElementWriter::operator=(PatchElementWriter&&) =
-    default;
+PatchElementWriter::PatchElementWriter(PatchElementWriter&&) noexcept = default;
+PatchElementWriter& PatchElementWriter::operator=(
+    PatchElementWriter&&) noexcept = default;
 PatchElementWriter::~PatchElementWriter() = default;
 
 size_t PatchElementWriter::SerializedSize() const {

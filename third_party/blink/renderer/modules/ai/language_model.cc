@@ -266,8 +266,7 @@ class CloneLanguageModelClient
     LanguageModel* cloned_language_model = MakeGarbageCollected<LanguageModel>(
         language_model_->GetExecutionContext(),
         std::move(language_model_remote), language_model_->GetTaskRunner(),
-        std::move(info), language_model_->has_context(),
-        language_model_->has_warned_non_balanced_thinking());
+        std::move(info), language_model_->has_context());
     GetResolver()->Resolve(cloned_language_model);
     Cleanup();
   }
@@ -478,6 +477,17 @@ String GetSchemaForInput(
   return constraint->get_json_schema();
 }
 
+void RecordInputConversionFailure(base::WeakPtr<AIFirstChunkRecorder> recorder,
+                                  const AbortSignal* signal) {
+  if (!recorder) {
+    return;
+  }
+  recorder->RecordFailure(
+      (signal && signal->aborted())
+          ? AISessionFirstChunkResult::kAbortedOrContextDestroyed
+          : AISessionFirstChunkResult::kErrorInvalidRequest);
+}
+
 }  // namespace
 
 // Tool calls accumulated for a single prompt() call and owned by its responder
@@ -522,36 +532,24 @@ LanguageModel::LanguageModel(
     scoped_refptr<base::SequencedTaskRunner> task_runner,
     blink::mojom::blink::AILanguageModelInstanceInfoPtr info,
     bool has_context,
-    bool has_warned_non_balanced_thinking)
+    AISessionStartState session_start_state)
     : ExecutionContextClient(execution_context),
       task_runner_(task_runner),
       language_model_remote_(execution_context),
       info_(std::move(info)),
       has_context_(has_context),
-      has_warned_non_balanced_thinking_(has_warned_non_balanced_thinking) {
+      first_chunk_tracker_(AIMetrics::AISessionType::kLanguageModel,
+                           session_start_state) {
   CHECK(info_);
   language_model_remote_.Bind(std::move(pending_remote), task_runner);
 }
 
-void LanguageModel::MaybeWarnNonBalancedSamplingForThinking(
-    std::optional<mojom::blink::AILanguageModelThinkingEffort>
-        prompt_thinking_effort) {
-  if (has_warned_non_balanced_thinking_) {
+void LanguageModel::MaybeWarnNonBalancedSamplingForThinking() const {
+  if (thinkingEffort().AsEnum() == V8LanguageModelThinkingEffort::Enum::kNone ||
+      info_->sampling_mode ==
+          mojom::blink::AILanguageModelSamplingMode::kBalanced) {
     return;
   }
-  const mojom::blink::AILanguageModelThinkingEffort effective_effort =
-      prompt_thinking_effort.value_or(
-          info_ ? info_->thinking_effort.value_or(
-                      mojom::blink::AILanguageModelThinkingEffort::kNone)
-                : mojom::blink::AILanguageModelThinkingEffort::kNone);
-  if (effective_effort == mojom::blink::AILanguageModelThinkingEffort::kNone) {
-    return;
-  }
-  if (info_ && info_->sampling_mode ==
-                   mojom::blink::AILanguageModelSamplingMode::kBalanced) {
-    return;
-  }
-  has_warned_non_balanced_thinking_ = true;
   if (ExecutionContext* execution_context = GetExecutionContext()) {
     execution_context->AddConsoleMessage(
         mojom::blink::ConsoleMessageSource::kJavaScript,
@@ -813,12 +811,14 @@ ScriptPromise<V8LanguageModelPromptResult> LanguageModel::prompt(
     const V8LanguageModelPrompt* input,
     const LanguageModelPromptOptions* options,
     ExceptionState& exception_state) {
-  std::optional<on_device_model::mojom::blink::ResponseConstraintPtr>
-      processed_constraint = ValidateAndProcessPromptInput(
-          script_state, input, options, exception_state);
-  if (!processed_constraint.has_value()) {
+  std::optional<ValidatedPromptInput> validated_input =
+      ValidateAndProcessPromptInput(script_state, input, options,
+                                    exception_state);
+  if (!validated_input.has_value()) {
     return EmptyPromise();
   }
+  auto [processed_constraint, first_chunk_recorder] =
+      std::move(*validated_input);
 
   auto* resolver =
       MakeGarbageCollected<ScriptPromiseResolver<V8LanguageModelPromptResult>>(
@@ -844,6 +844,8 @@ ScriptPromise<V8LanguageModelPromptResult> LanguageModel::prompt(
 
   // Use WrapPersistent() to make sure LanguageModel and per-request state are
   // not garbage collected during the response.
+  base::WeakPtr<AIFirstChunkRecorder> first_chunk_recorder_weak =
+      first_chunk_recorder ? first_chunk_recorder->GetWeakPtr() : nullptr;
   auto pending_remote = CreateModelExecutionResponder(
       script_state, options->getSignalOr(nullptr), task_runner_,
       AIMetrics::AISessionType::kLanguageModel,
@@ -857,16 +859,27 @@ ScriptPromise<V8LanguageModelPromptResult> LanguageModel::prompt(
                WrapPersistent(resolver),
                WrapPersistent(options->getSignalOr(nullptr)),
                WrapPersistent(script_state)),
-      IsAdScriptInStack(GetExecutionContext()));
+      IsAdScriptInStack(GetExecutionContext()),
+      std::move(first_chunk_recorder));
 
-  String json_schema = GetSchemaForInput(*processed_constraint, options);
+  String json_schema = GetSchemaForInput(processed_constraint, options);
   ConvertPromptInputsToMojo(
       script_state, options->getSignalOr(nullptr), input, info_, json_schema,
-      BindOnce(&LanguageModel::ExecutePrompt, WrapPersistent(this),
-               WrapPersistent(script_state), WrapPersistent(resolver),
-               std::move(*processed_constraint), std::move(pending_remote),
-               thinking_effort),
-      BindOnce(&RejectResolver, WrapPersistent(resolver)));
+      blink::BindOnce(&LanguageModel::ExecutePrompt, WrapPersistent(this),
+                      WrapPersistent(script_state), WrapPersistent(resolver),
+                      std::move(processed_constraint),
+                      std::move(pending_remote), thinking_effort,
+                      first_chunk_recorder_weak),
+      blink::BindOnce(
+          [](ScriptPromiseResolverBase* resolver, AbortSignal* signal,
+             base::WeakPtr<AIFirstChunkRecorder> recorder,
+             const ScriptValue& value) {
+            RecordInputConversionFailure(std::move(recorder), signal);
+            RejectResolver(resolver, value);
+          },
+          WrapPersistent(resolver),
+          WrapPersistent(options->getSignalOr(nullptr)),
+          first_chunk_recorder_weak));
   return promise;
 }
 
@@ -875,12 +888,14 @@ ReadableStream* LanguageModel::promptStreaming(
     const V8LanguageModelPrompt* input,
     const LanguageModelPromptOptions* options,
     ExceptionState& exception_state) {
-  std::optional<on_device_model::mojom::blink::ResponseConstraintPtr>
-      processed_constraint = ValidateAndProcessPromptInput(
-          script_state, input, options, exception_state);
-  if (!processed_constraint.has_value()) {
+  std::optional<ValidatedPromptInput> validated_input =
+      ValidateAndProcessPromptInput(script_state, input, options,
+                                    exception_state);
+  if (!validated_input.has_value()) {
     return nullptr;
   }
+  auto [processed_constraint, first_chunk_recorder] =
+      std::move(*validated_input);
 
   std::optional<mojom::blink::AILanguageModelThinkingEffort> thinking_effort;
   if (options->hasThinkingEffort()) {
@@ -889,23 +904,28 @@ ReadableStream* LanguageModel::promptStreaming(
 
   // Use WrapPersistent() to make sure LanguageModel is not garbage collected
   // during the response.
+  base::WeakPtr<AIFirstChunkRecorder> first_chunk_recorder_weak =
+      first_chunk_recorder ? first_chunk_recorder->GetWeakPtr() : nullptr;
   auto [stream, remote] = CreateModelExecutionStreamingResponder(
       script_state, options->getSignalOr(nullptr), task_runner_,
       AIMetrics::AISessionType::kLanguageModel,
       BindOnce(&LanguageModel::OnResponseComplete, WrapPersistent(this)),
       BindRepeating(&LanguageModel::OnContextOverflow, WrapPersistent(this)),
-      IsAdScriptInStack(GetExecutionContext()));
+      IsAdScriptInStack(GetExecutionContext()),
+      std::move(first_chunk_recorder));
 
-  String json_schema = GetSchemaForInput(*processed_constraint, options);
+  String json_schema = GetSchemaForInput(processed_constraint, options);
   ConvertPromptInputsToMojo(
       script_state, options->getSignalOr(nullptr), input, info_, json_schema,
-      BindOnce(&LanguageModel::ExecutePrompt, WrapPersistent(this),
-               WrapPersistent(script_state), WrapPersistent(stream),
-               std::move(*processed_constraint), std::move(remote),
-               thinking_effort),
-      BindOnce(
+      blink::BindOnce(&LanguageModel::ExecutePrompt, WrapPersistent(this),
+                      WrapPersistent(script_state), WrapPersistent(stream),
+                      std::move(processed_constraint), std::move(remote),
+                      thinking_effort, first_chunk_recorder_weak),
+      blink::BindOnce(
           [](ReadableStream* readable_stream, ScriptState* script_state,
+             AbortSignal* signal, base::WeakPtr<AIFirstChunkRecorder> recorder,
              const ScriptValue& error) {
+            RecordInputConversionFailure(std::move(recorder), signal);
             ReadableStreamController* controller =
                 readable_stream->GetController();
             // TODO(crbug.com/414906618): Make this more elegant (i.e.
@@ -916,7 +936,9 @@ ReadableStream* LanguageModel::promptStreaming(
                 script_state, To<ReadableStreamDefaultController>(controller))
                 ->Error(error.V8ValueFor(script_state));
           },
-          WrapPersistent(stream), WrapPersistent(script_state)));
+          WrapPersistent(stream), WrapPersistent(script_state),
+          WrapPersistent(options->getSignalOr(nullptr)),
+          first_chunk_recorder_weak));
 
   return stream;
 }
@@ -928,6 +950,7 @@ void LanguageModel::ExecutePrompt(
     mojo::PendingRemote<mojom::blink::ModelStreamingResponder>
         pending_responder,
     std::optional<mojom::blink::AILanguageModelThinkingEffort> thinking_effort,
+    base::WeakPtr<AIFirstChunkRecorder> first_chunk_recorder,
     Vector<mojom::blink::AILanguageModelPromptPtr> prompts) {
   ExecutionContext* execution_context = ExecutionContext::From(script_state);
   LogPromptMessageMetrics(execution_context, prompts);
@@ -940,6 +963,10 @@ void LanguageModel::ExecutePrompt(
                       WebFeature::kLanguageModel_Prompt_ThinkingEffort);
   }
   if (!language_model_remote_) {
+    if (first_chunk_recorder) {
+      first_chunk_recorder->RecordFailure(
+          AISessionFirstChunkResult::kSessionDestroyedOrServiceCrashed);
+    }
     if (std::holds_alternative<ScriptPromiseResolverBase*>(
             resolver_or_stream)) {
       ScriptPromiseResolverBase* resolver =
@@ -958,7 +985,6 @@ void LanguageModel::ExecutePrompt(
         ->Error(CreateSessionDestroyedException()->Wrap(script_state));
     return;
   }
-  MaybeWarnNonBalancedSamplingForThinking(thinking_effort);
   language_model_remote_->Prompt(std::move(prompts), std::move(constraint),
                                  thinking_effort, std::move(pending_responder));
 }
@@ -988,30 +1014,53 @@ void LanguageModel::ExecuteMeasureInputUsage(
           .Then(RejectOnDestruction(resolver)));
 }
 
-bool LanguageModel::ValidateInput(ScriptState* script_state,
-                                  const V8LanguageModelPrompt* input,
-                                  AbortSignal* signal,
-                                  ExceptionState& exception_state) {
+bool LanguageModel::ValidateSessionState(
+    ScriptState* script_state,
+    AbortSignal* signal,
+    ExceptionState& exception_state,
+    AIFirstChunkRecorder* first_chunk_recorder) const {
   if (!script_state->ContextIsValid()) {
+    if (first_chunk_recorder) {
+      first_chunk_recorder->RecordFailure(
+          AISessionFirstChunkResult::kAbortedOrContextDestroyed);
+    }
     ThrowInvalidContextException(exception_state);
     return false;
   }
 
   if (HandleAbortSignal(signal, script_state, exception_state)) {
+    if (first_chunk_recorder) {
+      first_chunk_recorder->RecordFailure(
+          AISessionFirstChunkResult::kAbortedOrContextDestroyed);
+    }
     return false;
   }
 
   if (!language_model_remote_) {
+    if (first_chunk_recorder) {
+      first_chunk_recorder->RecordFailure(
+          AISessionFirstChunkResult::kSessionDestroyedOrServiceCrashed);
+    }
     ThrowSessionDestroyedException(exception_state);
     return false;
   }
 
+  return true;
+}
+
+bool LanguageModel::ValidateInput(const V8LanguageModelPrompt* input,
+                                  ExceptionState& exception_state,
+                                  AIFirstChunkRecorder* first_chunk_recorder) {
   CHECK(input);
   if (input->IsLanguageModelMessageSequence()) {
     const auto& messages = input->GetAsLanguageModelMessageSequence();
     for (const auto& message : messages) {
       if (message->role() == V8LanguageModelMessageRole::Enum::kSystem &&
           (message != messages.front() || has_context_)) {
+        if (first_chunk_recorder) {
+          first_chunk_recorder->RecordFailure(
+              AISessionFirstChunkResult::kErrorInvalidRequest);
+        }
         exception_state.ThrowTypeError(
             kExceptionMessagePromptWithSystemRoleIsNotTheFirst);
         return false;
@@ -1030,37 +1079,69 @@ bool LanguageModel::ValidateInput(ScriptState* script_state,
   return true;
 }
 
-std::optional<on_device_model::mojom::blink::ResponseConstraintPtr>
+std::optional<LanguageModel::ValidatedPromptInput>
 LanguageModel::ValidateAndProcessPromptInput(
     ScriptState* script_state,
     const V8LanguageModelPrompt* input,
     const LanguageModelPromptOptions* options,
     ExceptionState& exception_state) {
+  if (!script_state->ContextIsValid()) {
+    ThrowInvalidContextException(exception_state);
+    return std::nullopt;
+  }
+
+  std::unique_ptr<AIFirstChunkRecorder> first_chunk_recorder =
+      first_chunk_tracker_.ClaimFirstRequestRecorder();
   AbortSignal* signal = options->getSignalOr(nullptr);
-  if (!ValidateInput(script_state, input, signal, exception_state)) {
+  if (!ValidateSessionState(script_state, signal, exception_state,
+                            first_chunk_recorder.get())) {
+    return std::nullopt;
+  }
+  if (options->hasThinkingEffort()) {
+    const bool is_session_thinking_enabled =
+        thinkingEffort().AsEnum() != V8LanguageModelThinkingEffort::Enum::kNone;
+    const bool is_prompt_thinking_enabled =
+        options->thinkingEffort().AsEnum() !=
+        V8LanguageModelThinkingEffort::Enum::kNone;
+    if (is_prompt_thinking_enabled != is_session_thinking_enabled) {
+      if (first_chunk_recorder) {
+        first_chunk_recorder->RecordFailure(
+            AISessionFirstChunkResult::kErrorInvalidRequest);
+      }
+      exception_state.ThrowDOMException(
+          DOMExceptionCode::kNotSupportedError,
+          is_session_thinking_enabled
+              ? "Cannot disable \"thinkingEffort\" on a session created with "
+                "thinking enabled."
+              : "Cannot enable \"thinkingEffort\" on a session created with "
+                "thinking disabled.");
+      return std::nullopt;
+    }
+  }
+  if (!ValidateInput(input, exception_state, first_chunk_recorder.get())) {
     return std::nullopt;
   }
 
   on_device_model::mojom::blink::ResponseConstraintPtr constraint;
   if (!ParseConstraint(script_state, options, exception_state, constraint)) {
     // ParseConstraint will throw an exception when false is returned.
+    if (first_chunk_recorder) {
+      first_chunk_recorder->RecordFailure(
+          !script_state->ContextIsValid()
+              ? AISessionFirstChunkResult::kAbortedOrContextDestroyed
+              : AISessionFirstChunkResult::kErrorInvalidRequest);
+    }
     return std::nullopt;
   }
 
   // ParseConstraint() can invoke page JS getters via JSON.stringify().
-  if (!script_state->ContextIsValid()) {
-    ThrowInvalidContextException(exception_state);
-    return std::nullopt;
-  }
-  if (HandleAbortSignal(signal, script_state, exception_state)) {
-    return std::nullopt;
-  }
-  if (!language_model_remote_) {
-    ThrowSessionDestroyedException(exception_state);
+  if (!ValidateSessionState(script_state, signal, exception_state,
+                            first_chunk_recorder.get())) {
     return std::nullopt;
   }
 
-  return constraint;
+  return ValidatedPromptInput{std::move(constraint),
+                              std::move(first_chunk_recorder)};
 }
 
 ScriptPromise<IDLUndefined> LanguageModel::append(
@@ -1069,7 +1150,8 @@ ScriptPromise<IDLUndefined> LanguageModel::append(
     const LanguageModelAppendOptions* options,
     ExceptionState& exception_state) {
   AbortSignal* signal = options->getSignalOr(nullptr);
-  if (!ValidateInput(script_state, input, signal, exception_state)) {
+  if (!ValidateSessionState(script_state, signal, exception_state) ||
+      !ValidateInput(input, exception_state)) {
     return EmptyPromise();
   }
 
@@ -1135,18 +1217,8 @@ ScriptPromise<IDLDouble> LanguageModel::measureContextUsage(
     const V8LanguageModelPrompt* input,
     const LanguageModelPromptOptions* options,
     ExceptionState& exception_state) {
-  if (!script_state->ContextIsValid()) {
-    ThrowInvalidContextException(exception_state);
-    return EmptyPromise();
-  }
-
-  if (!language_model_remote_) {
-    ThrowSessionDestroyedException(exception_state);
-    return EmptyPromise();
-  }
-
   AbortSignal* signal = options->getSignalOr(nullptr);
-  if (HandleAbortSignal(signal, script_state, exception_state)) {
+  if (!ValidateSessionState(script_state, signal, exception_state)) {
     return EmptyPromise();
   }
 
@@ -1156,15 +1228,7 @@ ScriptPromise<IDLDouble> LanguageModel::measureContextUsage(
   }
 
   // ParseConstraint() can invoke page JS getters via JSON.stringify().
-  if (!script_state->ContextIsValid()) {
-    ThrowInvalidContextException(exception_state);
-    return EmptyPromise();
-  }
-  if (!language_model_remote_) {
-    ThrowSessionDestroyedException(exception_state);
-    return EmptyPromise();
-  }
-  if (HandleAbortSignal(signal, script_state, exception_state)) {
+  if (!ValidateSessionState(script_state, signal, exception_state)) {
     return EmptyPromise();
   }
 

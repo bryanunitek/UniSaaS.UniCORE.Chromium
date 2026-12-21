@@ -804,7 +804,7 @@ TEST_F(OAuth2MintTokenFlowTest, ParseMintTokenResponseBoundTokenUpgradeInfo) {
         "grantedScopes": "http://scope1 http://scope2",
         "boundTokenUpgradeInfo": {
           "challenge": "test_challenge",
-          "supportedAlgorithms": ["ES256", "RS256", "UNSUPPORTED"]
+          "supportedAlgorithms": ["ES384", "ES256", "RS256", "UNSUPPORTED"]
         }
        })";
   base::DictValue json =
@@ -814,7 +814,8 @@ TEST_F(OAuth2MintTokenFlowTest, ParseMintTokenResponseBoundTokenUpgradeInfo) {
   EXPECT_EQ(result->bound_token_upgrade_challenge, "test_challenge");
   EXPECT_THAT(
       result->bound_token_upgrade_supported_algorithms,
-      ElementsAre(crypto::sign::ECDSA_SHA256, crypto::sign::RSA_PKCS1_SHA256));
+      ElementsAre(crypto::sign::ECDSA_SHA384, crypto::sign::ECDSA_SHA256,
+                  crypto::sign::RSA_PKCS1_SHA256));
 }
 
 TEST_F(OAuth2MintTokenFlowTest,
@@ -1175,46 +1176,6 @@ TEST_F(OAuth2MintTokenFlowTest, ProcessApiCallSuccess_NoGrantedScopes) {
       OAuth2MintTokenApiCallResult::kParseMintTokenFailure, 1);
   histogram_tester_.ExpectUniqueSample(kOAuth2MintTokenResponseHistogram,
                                        OAuth2Response::kOkUnexpectedFormat, 1);
-}
-
-TEST_F(OAuth2MintTokenFlowTest, ProcessApiCallFailure_Http408_FeatureDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(
-      gaia::features::kOAuth2MintTokenHttp408IsTransient);
-  CreateClientFlow(/*bound_oauth_token=*/std::string());
-  GoogleServiceAuthError expected_error =
-      GoogleServiceAuthError::FromServiceError(
-          "Couldn't parse an error. HTTP code 408");
-  EXPECT_CALL(delegate_, OnMintTokenFailure(expected_error));
-  network::mojom::URLResponseHeadPtr head(
-      network::CreateURLResponseHead(net::HTTP_REQUEST_TIMEOUT));
-  ProcessApiCallFailure(net::OK, head.get(), "error=badFormat");
-  histogram_tester_.ExpectUniqueSample(
-      kOAuth2MintTokenApiCallResultHistogram,
-      OAuth2MintTokenApiCallResult::kApiCallFailure, 1);
-  histogram_tester_.ExpectUniqueSample(kOAuth2MintTokenResponseHistogram,
-                                       OAuth2Response::kErrorUnexpectedFormat,
-                                       1);
-}
-
-TEST_F(OAuth2MintTokenFlowTest, ProcessApiCallFailure_Http408_FeatureEnabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      gaia::features::kOAuth2MintTokenHttp408IsTransient);
-  CreateClientFlow(/*bound_oauth_token=*/std::string());
-  GoogleServiceAuthError expected_error =
-      GoogleServiceAuthError::FromServiceUnavailable(
-          "Couldn't parse an error. HTTP code 408");
-  EXPECT_CALL(delegate_, OnMintTokenFailure(expected_error));
-  network::mojom::URLResponseHeadPtr head(
-      network::CreateURLResponseHead(net::HTTP_REQUEST_TIMEOUT));
-  ProcessApiCallFailure(net::OK, head.get(), "error=badFormat");
-  histogram_tester_.ExpectUniqueSample(
-      kOAuth2MintTokenApiCallResultHistogram,
-      OAuth2MintTokenApiCallResult::kApiCallFailure, 1);
-  histogram_tester_.ExpectUniqueSample(kOAuth2MintTokenResponseHistogram,
-                                       OAuth2Response::kErrorUnexpectedFormat,
-                                       1);
 }
 
 class OAuth2MintTokenFlowApiCallFailureParamTest

@@ -51,9 +51,6 @@ BASE_DECLARE_FEATURE(kGlicSelectionSuggestions);
 BASE_DECLARE_FEATURE_PARAM(std::string, kGlicSelectionSuggestionsCapabilities);
 BASE_DECLARE_FEATURE(kQuickAnswersSelectionSuggestions);
 
-BASE_DECLARE_FEATURE(kGlicSelectionSmallChip);
-extern const base::FeatureParam<bool> kGlicSelectionSmallChipOnTop;
-
 BASE_DECLARE_FEATURE(kGlicSuggestionContextMenu);
 BASE_DECLARE_FEATURE(kSmartSelectionInlineCue);
 BASE_DECLARE_FEATURE(kGlicSmartSelectionToolbarButton);
@@ -61,10 +58,6 @@ BASE_DECLARE_FEATURE(kGlicSmartSelectionToolbarButton);
 BASE_DECLARE_FEATURE(kGlicCreateTabAdjacent);
 
 BASE_DECLARE_FEATURE(kGlicSummarizeVideoSuggestion);
-
-BASE_DECLARE_FEATURE(kGlicContextMenu);
-extern const base::FeatureParam<std::string> kGlicContextMenuArm;
-extern const base::FeatureParam<bool> kGlicContextMenuWithOnboarding;
 
 BASE_DECLARE_FEATURE(kGlicContextMenuBelowSearch);
 
@@ -102,6 +95,17 @@ bool HasAnyEligibleGlicBenefit(
 
 BASE_DECLARE_FEATURE(kGlicHorizontalTabToolbarButton);
 
+// 3-arm experiment controlling whether the Gemini button moves from the
+// horizontal tab strip into the toolbar, and (via `reserve_space`) whether the
+// right grab handle reserves matching width so the New Tab Button stays fixed.
+// Finch studies for this feature must be mutually exclusive with
+// `kGlicHorizontalTabToolbarButton` so Control clients are not placed into the
+// toolbar-button UI by the legacy study.
+BASE_DECLARE_FEATURE(kGlicHorizontalTabToolbarButtonWhitespace);
+inline constexpr char kGlicHorizontalTabToolbarButtonReserveSpaceParamName[] =
+    "reserve_space";
+BASE_DECLARE_FEATURE_PARAM(bool, kGlicHorizontalTabToolbarButtonReserveSpace);
+
 enum class GlicToolbarButtonLocation {
   kRightOfOmnibox,
   kLeftOfProfileChip,
@@ -122,27 +126,15 @@ inline constexpr char
 
 BASE_DECLARE_FEATURE(kGlicGetTabFaviconById);
 
-BASE_DECLARE_FEATURE(kGlicSkipCookieSyncOnOpen);
-BASE_DECLARE_FEATURE(kGlicCookieSyncOnTokenChange);
-extern const base::FeatureParam<base::TimeDelta>
-    kGlicCookieSyncOnTokenChangeDelay;
-extern const base::FeatureParam<bool>
-    kGlicCookieSyncOnTokenChangeOnlyWhenFreCompleted;
-BASE_DECLARE_FEATURE(kGlicCookieSyncOnError);
-extern const base::FeatureParam<base::TimeDelta>
-    kGlicCookieSyncOnErrorMinInterval;
-BASE_DECLARE_FEATURE(kGlicCookieSyncOnOpenEvenIfNoSyncNeeded);
-BASE_DECLARE_FEATURE(kGlicCookieSyncEarlyNoStartup);
 BASE_DECLARE_FEATURE(kGlicReuseCookies);
 
 BASE_DECLARE_FEATURE(kGlicWebClientLoadTimes);
-extern const base::FeatureParam<int> kGlicPreLoadingTimeMs;
-extern const base::FeatureParam<int> kGlicMinLoadingTimeMs;
 extern const base::FeatureParam<int> kGlicMaxLoadingTimeMs;
 
 BASE_DECLARE_FEATURE(kGlicContextualCuesHandleEdu);
 BASE_DECLARE_FEATURE(kGlicContextualCuesHandleShopping);
 BASE_DECLARE_FEATURE(kGlicContextualCuesHandleTravel);
+BASE_DECLARE_FEATURE(kGlicContextualCuesWebMcp);
 BASE_DECLARE_FEATURE(kGlicContextualCueV2ActiveUserBackoff);
 extern const base::FeatureParam<int> kMinDaysSinceLastInvocation;
 
@@ -158,6 +150,14 @@ BASE_DECLARE_FEATURE(kGlicProcessCounterAbuseVerdict);
 BASE_DECLARE_FEATURE(kGlicNoWebUiLoader);
 BASE_DECLARE_FEATURE(kGlicNativeLoadingPlaceholder);
 bool IsGlicNativeLoadingPlaceholderEnabled();
+// When enabled, the guest WebContents is kept at the panel's size while the
+// native loading placeholder covers it, and the placeholder stays up until the
+// guest has produced a frame at that size (capped by
+// `kGlicSyncGuestSizeBeforeRevealTimeout`). Without this, the guest is first
+// revealed at its 384x675 default size and visibly re-lays out.
+BASE_DECLARE_FEATURE(kGlicSyncGuestSizeBeforeReveal);
+extern const base::FeatureParam<base::TimeDelta>
+    kGlicSyncGuestSizeBeforeRevealTimeout;
 
 // TODO(b/576288240): Move the GEiC features below into a GEiC-specific
 // header and namespace under chrome/browser/glic/gemini_enterprise/.
@@ -184,11 +184,6 @@ extern const base::FeatureParam<std::string> kGeicSelectableStages;
 // configured (e.g. for internal dogfood rollouts targeted via Finch
 // `google_groups`).
 BASE_DECLARE_FEATURE(kGeicAllowAssistantSwitch);
-// Enables the Gemini Enterprise in Chrome (GEiC) first-run experience (FRE).
-// When enabled for a GEiC profile, Chrome stores FRE completion per GE instance
-// in `geic.completed_fre`, exposes it to the GE web app, and gates GEiC
-// features on its completion. Without it, GEiC profiles are always consented.
-BASE_DECLARE_FEATURE(kGeicFre);
 
 // Allows the Gemini Enterprise (GEiC) guest to use the Glic actor (web
 // actuation).
@@ -224,9 +219,9 @@ BASE_DECLARE_FEATURE(kGeicResetAssistantSelectionOnPolicyRemoval);
 // Lets a personal profile on a browser where the admin set a machine-level
 // `GeminiEnterpriseUrl` policy choose in the Glic side panel whether to switch
 // to Gemini Enterprise (Settings already lets them switch). Until the user
-// chooses, the profile stays on Gemini and the side panel asks them. Requires
-// `kGeic`, and `kGeicProviderChangePrompt` for the relaunch prompt after the
-// user switches.
+// chooses, the profile stays on the provider it latched at startup and the side
+// panel asks them. Requires `kGeic`, and `kGeicProviderChangePrompt` for the
+// relaunch prompt after the user chooses.
 BASE_DECLARE_FEATURE(kGeicSidePanelAssistantChoice);
 
 // Keeps the Gemini Enterprise (GEiC) entry point visible, in an error state,
@@ -246,12 +241,11 @@ BASE_DECLARE_FEATURE(kGlicTabGroups);
 
 BASE_DECLARE_FEATURE(kGlicStructuredYieldMetadata);
 
-BASE_DECLARE_FEATURE(kGlicNoWebview);
-// When enabled alongside GlicNoWebview, disables the High Frequency Cookie
-// Rotation (HFCR) frame in Glic. See b/565392099.
+// When enabled, disables the High Frequency Cookie Rotation (HFCR) frame in
+// Glic. See b/565392099.
 BASE_DECLARE_FEATURE(kGlicDisableHfcr);
 // When enabled, appends the primary account email as the authuser query
-// parameter to the guest URL when NoWebview is enabled.
+// parameter to the guest URL.
 BASE_DECLARE_FEATURE(kGlicSetAuthUser);
 BASE_DECLARE_FEATURE(kGlicGuestInitialSize);
 
@@ -309,8 +303,15 @@ BASE_DECLARE_FEATURE(kGlicBackfillWarmingUsePerformanceManager);
 
 BASE_DECLARE_FEATURE(kGlicColdWarmingUsePerformanceManager);
 
+// Enables server-side rendering for the consented Glic initial input area.
 BASE_DECLARE_FEATURE(kGlicSsr);
 extern const base::FeatureParam<bool> kGlicShowLoaderUntilMainPageOnload;
+
+// Enables server-side rendering for the unconsented Glic first-run experience
+// (FRE). Independent of `kGlicSsr` so input-area SSR and FRE SSR can launch
+// separately.
+BASE_DECLARE_FEATURE(kGlicFreSsr);
+extern const base::FeatureParam<bool> kGlicFreSsrShowLoaderUntilMainPageOnload;
 
 BASE_DECLARE_FEATURE(kGlicClientDataStorage);
 
@@ -356,6 +357,21 @@ BASE_DECLARE_FEATURE(kGlicAskGeminiWayfinding);
 // Whether the Ask Gemini Wayfinding cue is shown. When false, cues are still
 // decided and counted against the caps, but nothing is shown.
 BASE_DECLARE_FEATURE_PARAM(bool, kGlicAskGeminiWayfindingShowUi);
+// Which text the Ask Gemini Wayfinding tip shows.
+enum class GlicWayfindingTipVariant {
+  kClickOrShortcut,
+  kOneClickAway,
+};
+BASE_DECLARE_FEATURE_PARAM(GlicWayfindingTipVariant,
+                           kGlicAskGeminiWayfindingTipVariant);
+// Which entry points are eligible for Ask Gemini Wayfinding.
+enum class GlicWayfindingEntryPoints {
+  kRightClick,
+  kPromotionPage,
+  kRightClickAndPromotionPage,
+};
+BASE_DECLARE_FEATURE_PARAM(GlicWayfindingEntryPoints,
+                           kGlicAskGeminiWayfindingEntryPoints);
 
 // Keeps a GlicInstance alive across side-panel embedder unbinds and blank
 // instance cleanup while an experimental triggering actuation session is
@@ -379,8 +395,8 @@ extern const base::FeatureParam<base::TimeDelta>
     kGlicExperimentalTriggeringBackgroundOptInTimeout;
 #endif  // BUILDFLAG(IS_ANDROID)
 // Serves the Glic API bundle at `chrome__glic_api.js` (relative to the guest
-// document) to allowed consumer Gemini NoWebview guest frames instead of
-// sending it via `glic-bootstrap` postMessage.
+// document) to allowed consumer Gemini guest frames instead of sending it via
+// `glic-bootstrap` postMessage.
 BASE_DECLARE_FEATURE(kGlicApiBundleResource);
 
 // Enables loading the Google-internal CiC client inside the Glic guest via a

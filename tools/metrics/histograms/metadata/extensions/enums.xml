@@ -649,7 +649,7 @@ Called by update_extension_histograms.py.-->
   <int value="434"
       label="AUTOFILL_PRIVATE_ON_SERVER_CREDIT_CARD_LIST_CHANGED_DEPRECATED"/>
   <int value="435" label="ACCESSIBILITY_PRIVATE_ON_ANNOUNCE_FOR_ACCESSIBILITY"/>
-  <int value="436" label="MIME_HANDLER_PRIVATE_SAVE"/>
+  <int value="436" label="DELETED_MIME_HANDLER_PRIVATE_SAVE"/>
   <int value="437" label="RUNTIME_ON_CONNECT_NATIVE"/>
   <int value="438" label="ACTION_ON_CLICKED"/>
   <int value="439" label="ACCESSIBILITY_PRIVATE_ON_SWITCH_ACCESS_COMMAND"/>
@@ -832,6 +832,10 @@ Called by update_extension_histograms.py.-->
   <int value="587" label="GLIC_PRIVATE_ON_PINNED_TABS_CHANGED"/>
   <int value="588" label="GLIC_PRIVATE_ON_TAB_FAVICON_CHANGED"/>
   <int value="589" label="GLIC_PRIVATE_ON_PIN_CANDIDATES_CHANGED"/>
+  <int value="590" label="AGENT_PROVIDER_ON_SEND_MESSAGE"/>
+  <int value="591" label="ACCESSIBILITY_PRIVATE_ON_HOVER_TEXT_POINT_UPDATED"/>
+  <int value="592" label="ACCESSIBILITY_PRIVATE_ON_HOVER_TEXT_KEY_EVENT"/>
+  <int value="593" label="AGENT_ON_PANE_PRESENTATION_CHANGED"/>
 </enum>
 
 <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
@@ -1436,12 +1440,12 @@ Called by update_extension_histograms.py.-->
   <int value="572" label="WALLPAPER_SETWALLPAPER"/>
   <int value="573" label="VIRTUALKEYBOARDPRIVATE_HIDEKEYBOARD"/>
   <int value="574" label="AUTOTESTPRIVATE_LOCKSCREEN"/>
-  <int value="575" label="WEBRTCLOGGINGPRIVATE_SETMETADATA"/>
-  <int value="576" label="WEBRTCLOGGINGPRIVATE_START"/>
-  <int value="577" label="WEBRTCLOGGINGPRIVATE_SETUPLOADONRENDERCLOSE"/>
-  <int value="578" label="WEBRTCLOGGINGPRIVATE_STOP"/>
-  <int value="579" label="WEBRTCLOGGINGPRIVATE_UPLOAD"/>
-  <int value="580" label="WEBRTCLOGGINGPRIVATE_DISCARD"/>
+  <int value="575" label="DELETED_WEBRTCLOGGINGPRIVATE_SETMETADATA"/>
+  <int value="576" label="DELETED_WEBRTCLOGGINGPRIVATE_START"/>
+  <int value="577" label="DELETED_WEBRTCLOGGINGPRIVATE_SETUPLOADONRENDERCLOSE"/>
+  <int value="578" label="DELETED_WEBRTCLOGGINGPRIVATE_STOP"/>
+  <int value="579" label="DELETED_WEBRTCLOGGINGPRIVATE_UPLOAD"/>
+  <int value="580" label="DELETED_WEBRTCLOGGINGPRIVATE_DISCARD"/>
   <int value="581" label="DELETED_WEBVIEW_OVERRIDEUSERAGENT"/>
   <int value="582" label="DELETED_PRINCIPALSPRIVATE_SHOWAVATARBUBBLE"/>
   <int value="583" label="DELETED_PRINCIPALSPRIVATE_SIGNOUT"/>
@@ -1849,7 +1853,7 @@ Called by update_extension_histograms.py.-->
   <int value="965" label="DELETED_AUDIOMODEM_STOPTRANSMIT"/>
   <int value="966" label="DELETED_AUDIOMODEM_RECEIVE"/>
   <int value="967" label="DELETED_AUDIOMODEM_STOPRECEIVE"/>
-  <int value="968" label="WEBRTCLOGGINGPRIVATE_STORE"/>
+  <int value="968" label="DELETED_WEBRTCLOGGINGPRIVATE_STORE"/>
   <int value="969" label="DELETED_WEBRTCLOGGINGPRIVATE_UPLOADSTORED"/>
   <int value="970" label="FILEMANAGERPRIVATEINTERNAL_SETENTRYTAG"/>
   <int value="971" label="INPUTMETHODPRIVATE_FETCHALLDICTIONARYWORDS"/>
@@ -2099,7 +2103,7 @@ Called by update_extension_histograms.py.-->
   <int value="1199" label="LANGUAGESETTINGSPRIVATE_MOVELANGUAGE"/>
   <int value="1200" label="MEDIAPERCEPTIONPRIVATE_SETANALYTICSCOMPONENT"/>
   <int value="1201" label="ACCESSIBILITY_PRIVATE_SETHIGHLIGHTS"/>
-  <int value="1202" label="WEBRTCLOGGINGPRIVATE_GETLOGSDIRECTORY"/>
+  <int value="1202" label="DELETED_WEBRTCLOGGINGPRIVATE_GETLOGSDIRECTORY"/>
   <int value="1203" label="VIRTUALKEYBOARDPRIVATE_SETDRAGGABLEAREA"/>
   <int value="1204" label="METRICSPRIVATE_RECORDBOOLEAN"/>
   <int value="1205" label="METRICSPRIVATE_RECORDENUMERATIONVALUE"/>
@@ -2126,7 +2130,7 @@ Called by update_extension_histograms.py.-->
   <int value="1223" label="FILEMANAGERPRIVATE_MARKCACHEASMOUNTED"/>
   <int value="1224" label="DELETED_WALLPAPERPRIVATE_CONFIRMPREVIEWWALLPAPER"/>
   <int value="1225" label="DELETED_WALLPAPERPRIVATE_CANCELPREVIEWWALLPAPER"/>
-  <int value="1226" label="WEBRTCLOGGINGPRIVATE_STARTEVENTLOGGING"/>
+  <int value="1226" label="DELETED_WEBRTCLOGGINGPRIVATE_STARTEVENTLOGGING"/>
   <int value="1227" label="VIRTUALKEYBOARDPRIVATE_SETCONTAINERBEHAVIOR"/>
   <int value="1228" label="QUICKUNLOCKPRIVATE_GETAUTHTOKEN"/>
   <int value="1229" label="QUICKUNLOCKPRIVATE_SETLOCKSCREENENABLED"/>
@@ -2466,7 +2470,7 @@ Called by update_extension_histograms.py.-->
   <int value="1545"
       label="LANGUAGESETTINGSPRIVATE_SETLANGUAGEALWAYSTRANSLATESTATE"/>
   <int value="1546" label="ACCESSIBILITY_PRIVATE_SHOWCONFIRMATIONDIALOG"/>
-  <int value="1547" label="AUTOTESTPRIVATE_INSTALLBOREALIS"/>
+  <int value="1547" label="DELETED_AUTOTESTPRIVATE_INSTALLBOREALIS"/>
   <int value="1548" label="LANGUAGESETTINGSPRIVATE_SETTRANSLATETARGETLANGUAGE"/>
   <int value="1549" label="LANGUAGESETTINGSPRIVATE_GETNEVERTRANSLATELANGUAGES"/>
   <int value="1550" label="ACTION_GETUSERSETTINGS"/>
@@ -2558,7 +2562,7 @@ Called by update_extension_histograms.py.-->
   <int value="1633" label="FILEMANAGERPRIVATE_MOUNTGUEST"/>
   <int value="1634" label="DELETED_AUTOTESTPRIVATE_ISLACROSPRIMARYBROWSER"/>
   <int value="1635" label="INPUTMETHODPRIVATE_SWITCHTOLASTUSEDINPUTMETHOD"/>
-  <int value="1636" label="AUTOTESTPRIVATE_LOADSMARTDIMCOMPONENT"/>
+  <int value="1636" label="DELETED_AUTOTESTPRIVATE_LOADSMARTDIMCOMPONENT"/>
   <int value="1637" label="TERMINALPRIVATE_GETPREFS"/>
   <int value="1638" label="TERMINALPRIVATE_SETPREFS"/>
   <int value="1639" label="DELETED_AUTOTESTPRIVATE_GETCRYPTOHOMERECOVERYDATA"/>
@@ -2950,7 +2954,7 @@ Called by update_extension_histograms.py.-->
   <int value="1989" label="ENTERPRISE_WEBRTC_GETSNAPSHOT"/>
   <int value="1990" label="AUTOFILLPRIVATE_GETDETAILSFORUPSERTPASS"/>
   <int value="1991" label="AUTOFILLPRIVATE_PRELOADDETAILSFORUPSERTPASS"/>
-  <int value="1992" label="EXPERIMENTALAIDATA_GETAPCSNAPSHOT"/>
+  <int value="1992" label="DELETED_EXPERIMENTALAIDATA_GETAPCSNAPSHOT"/>
   <int value="1993" label="EXPERIMENTALAIDATA_GETTEXTSURROUNDINGSELECTION"/>
   <int value="1994" label="CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO"/>
   <int value="1995" label="AUTOFILLPRIVATE_GETLOYALTYCARDLIST"/>
@@ -2980,6 +2984,20 @@ Called by update_extension_histograms.py.-->
   <int value="2019" label="GLICPRIVATE_GETEMBEDDERDOCUMENTID"/>
   <int value="2020" label="GLICPRIVATE_GETPINCANDIDATES"/>
   <int value="2021" label="GLICPRIVATE_PINTABS"/>
+  <int value="2022" label="AGENT_SETTABSTATES"/>
+  <int value="2023" label="AGENTPROVIDER_UPDATETASK"/>
+  <int value="2024" label="ACCESSIBILITY_PRIVATE_UPDATEHOVERTEXTBUBBLE"/>
+  <int value="2025" label="AGENT_CREATEPANE"/>
+  <int value="2026" label="AGENT_CREATEPANEFROMTAB"/>
+  <int value="2027" label="AGENT_BINDTOTABS"/>
+  <int value="2028" label="AGENT_SHOWASTAB"/>
+  <int value="2029" label="AGENT_SETPANECONVERSATION"/>
+  <int value="2030" label="AGENT_GETPANES"/>
+  <int value="2031" label="AGENT_GETCURRENTPANE"/>
+  <int value="2032" label="AGENT_CLOSEPANE"/>
+  <int value="2033" label="APCPRIVATE_GETAPCSNAPSHOT"/>
+  <int value="2034" label="AGENT_SHOWASPIP"/>
+  <int value="2035" label="AGENT_GETTASKALLOWEDORIGINS"/>
 </enum>
 
 <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
@@ -3382,6 +3400,8 @@ Called by update_extension_permission.py.-->
   <int value="274" label="kEnterpriseWebrtc"/>
   <int value="275" label="kMimeTypesHandlerPdf"/>
   <int value="276" label="kDriver"/>
+  <int value="277" label="kAgentProvider"/>
+  <int value="278" label="kApcPrivate"/>
 </enum>
 
 <enum name="ExtensionPinReason">
@@ -3417,6 +3437,10 @@ Called by update_extension_permission.py.-->
   <int value="7" label="Not pinned (Installed by default)">
     The extension was not pinned by default because it was pre-installed by
     default.
+  </int>
+  <int value="8" label="Not pinned (Agent extension)">
+    The extension was not pinned by default because it is an agent extension,
+    which has its own toolbar entry point.
   </int>
 </enum>
 

@@ -8,9 +8,16 @@
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents_user_data.h"
+
+// The omnibox popup WebUI, and its mojom, are built only for non-Android
+// platforms. This header is also included on Android desktop.
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/ui/webui/omnibox_popup/mojom/omnibox_popup.mojom.h"
+#endif
 
 class OmniboxController;
 struct OmniboxPopupWindowContext;
@@ -27,7 +34,7 @@ class WebContents;
 // window that the tab has left (and which may then be destroyed). This does
 // not rely on any page handler being alive, since the WebUI can be navigated
 // away and back while the tab moves. A loaded page's `OmniboxPopupUI` listens
-// with `RegisterTabWindowChanged()` to rebind its handlers.
+// with `RegisterTabWindowChanged()` to update its window session.
 class OmniboxPopupWebContentsHelper
     : public content::WebContentsUserData<OmniboxPopupWebContentsHelper> {
  public:
@@ -42,8 +49,8 @@ class OmniboxPopupWebContentsHelper
   // Records `context`, the window that now embeds the popup, and points the
   // `WebContents` at its browser window. It is recorded here because the
   // `OmniboxPopupUI` only exists once the page has committed, and a reload
-  // replaces it. Use `OmniboxPopupUI::AttachToWindow()`, which also rebinds
-  // the handlers of a loaded page.
+  // replaces it. Use `OmniboxPopupUI::AttachToWindow()`, which also updates
+  // the window session of a loaded page.
   void AttachToWindow(const OmniboxPopupWindowContext& context);
   // Forgets the window, which may close before the popup is attached to
   // another one.
@@ -79,6 +86,29 @@ class OmniboxPopupWebContentsHelper
     }
   }
 
+#if !BUILDFLAG(IS_ANDROID)
+  // Runs the action for an item picked in the WebUI context menu
+  // (`kWebUIOmniboxPopupWebUIContextMenu`).
+  using ContextMenuActionCallback =
+      base::RepeatingCallback<void(omnibox_popup::mojom::ContextMenuActionPtr)>;
+  void set_context_menu_action_callback(ContextMenuActionCallback callback) {
+    context_menu_action_callback_ = std::move(callback);
+  }
+  void ExecuteContextMenuAction(
+      omnibox_popup::mojom::ContextMenuActionPtr action) {
+    if (context_menu_action_callback_) {
+      context_menu_action_callback_.Run(std::move(action));
+    }
+  }
+
+  // Runs `callback` once the page binds its composebox handler. Used when a
+  // WebUI context menu action creates the AI Mode popup on demand and needs
+  // its handler before running.
+  base::CallbackListSubscription RegisterComposeboxHandlerReady(
+      base::OnceClosure callback);
+  void NotifyComposeboxHandlerReady();
+#endif  // !BUILDFLAG(IS_ANDROID)
+
  private:
   friend class content::WebContentsUserData<OmniboxPopupWebContentsHelper>;
 
@@ -98,6 +128,10 @@ class OmniboxPopupWebContentsHelper
   raw_ptr<OmniboxController> omnibox_controller_ = nullptr;
   raw_ptr<SearchboxHandler::Delegate> searchbox_delegate_ = nullptr;
   AdvanceFocusCallback advance_focus_callback_;
+#if !BUILDFLAG(IS_ANDROID)
+  ContextMenuActionCallback context_menu_action_callback_;
+  base::OnceClosureList composebox_handler_ready_callbacks_;
+#endif
 
   base::RepeatingCallbackList<void(OmniboxController*)>
       tab_window_changed_callbacks_;

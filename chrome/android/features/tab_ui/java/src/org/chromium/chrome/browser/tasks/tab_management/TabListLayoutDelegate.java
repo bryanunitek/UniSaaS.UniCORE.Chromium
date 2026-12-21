@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -22,7 +21,6 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.tab.TabSelectionType;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver.DidRemoveTabGroupReason;
 import org.chromium.chrome.browser.tabmodel.TabList;
@@ -75,6 +73,14 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     }
 
     /**
+     * Whether a row in {@link #mModelList} must be refreshed via {@link TabListModel#update} when
+     * its {@link TabProperties#SPLIT_POSITION} changes (e.g. to switch view types in nested lists).
+     */
+    boolean shouldRefreshRowOnSplitPositionChange() {
+        return false;
+    }
+
+    /**
      * Resolves the visual alert state indicator (e.g. playing audio) for a tab card or group
      * header.
      *
@@ -86,7 +92,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     int getAlertState(Tab tab, PropertyModel model) {
         if (!TabProperties.isTabOrTabGroup(model)) return TabAlert.NONE;
         if (TabProperties.isTabGroupHeader(model)) {
-            Token tabGroupHeaderId = assumeNonNull(model.get(TabProperties.TAB_GROUP_HEADER_ID));
+            TabGroupId tabGroupHeaderId =
+                    assumeNonNull(model.get(TabProperties.TAB_GROUP_HEADER_ID));
             return getAlertStateForGroupHeader(tabGroupHeaderId);
         }
         return getAlertStateForTab(tab);
@@ -122,12 +129,12 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * Resolves the visual alert state indicator for a tab group card or header. Defaults to {@link
      * TabAlert#NONE} for layouts where group headers do not display alert indicators.
      *
-     * @param tabGroupId The {@link Token} identifying the tab group.
+     * @param tabGroupId The {@link TabGroupId} identifying the tab group.
      * @return The {@link TabAlert} that should be displayed on the group card, or {@link
      *     TabAlert#NONE} if none.
      */
     @TabAlert
-    int getAlertStateForGroupHeader(Token tabGroupId) {
+    int getAlertStateForGroupHeader(TabGroupId tabGroupId) {
         return TabAlert.NONE;
     }
 
@@ -140,14 +147,14 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * first {@link Tab} of the group. Will be null if the group card is not present or the group
      * has no tabs.
      */
-    @Nullable Pair<Integer, Tab> getIndexAndTabForTabGroupId(@Nullable Token tabGroupId) {
+    @Nullable Pair<Integer, Tab> getIndexAndTabForTabGroupId(@Nullable TabGroupId tabGroupId) {
         if (!mMediator.supportsTabGroups() || tabGroupId == null) return null;
 
         // Look up the group card directly by group ID and return the first tab in the group.
         int headerIndex = mModelList.indexFromTabGroupId(tabGroupId);
         if (headerIndex == TabModel.INVALID_TAB_INDEX) return null;
 
-        List<Tab> tabs = mMediator.getTabsInGroup(TabGroupId.fromRawToken(tabGroupId));
+        List<Tab> tabs = mMediator.getTabsInGroup(tabGroupId);
         if (tabs.isEmpty()) return null;
 
         return Pair.create(headerIndex, tabs.get(0));
@@ -207,8 +214,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * keyed by a representative tab ID and therefore cannot be found by a child tab's ID.
      *
      * <p>TODO(crbug.com/517544602): Remove when the flag is cleaned up. Once group cards are keyed
-     * by token, {@link #getIndexFromTabId} resolves child tabs on its own and callers should use
-     * it.
+     * by tab group ID, {@link #getIndexFromTabId} resolves child tabs on its own and callers should
+     * use it.
      *
      * @param tabId The ID of the tab to locate.
      * @return The UI index in {@link #mModelList}, or {@link TabModel#INVALID_TAB_INDEX} if not
@@ -373,7 +380,11 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      */
     @Override
     public void onUrlUpdated(Tab updatedTab) {
-        if (!mMediator.isTrackingTabs() || !TabUtils.isValid(updatedTab)) return;
+        if (!mMediator.isTrackingTabs()
+                || !updatedTab.isInitialized()
+                || updatedTab.isDestroyed()) {
+            return;
+        }
         if (isChildTabRepresentedByGroupCard(updatedTab)) {
             updateGroupThumbnailForTab(updatedTab);
             return;
@@ -537,8 +548,8 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
     // TODO(crbug.com/562590772): Remove these TabGroupObserver methods, through didRemoveTabGroup,
     // once all surfaces use TabListDataProvider.
     @Override
-    public void didChangeTabGroupTitle(TabGroupId tabGroupId, String newTitle) {
-        mMediator.updateTabGroupTitle(tabGroupId.getToken());
+    public void didChangeTabGroupTitle(TabGroupId tabGroupId, @Nullable String newTitle) {
+        mMediator.updateTabGroupTitle(tabGroupId);
     }
 
     @Override
@@ -574,7 +585,7 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
             TabGroupId tabGroupId, @DidRemoveTabGroupReason int removalReason) {
         if (!mMediator.supportsTabGroups()) return;
         mRemovingTabGroupIds.remove(tabGroupId);
-        int index = mModelList.indexFromTabGroupId(tabGroupId.getToken());
+        int index = mModelList.indexFromTabGroupId(tabGroupId);
         if (index != TabModel.INVALID_TAB_INDEX) {
             mModelList.removeAt(index);
         }
@@ -602,10 +613,10 @@ abstract class TabListLayoutDelegate implements TabGroupObserver, TabObserver {
      * Returns whether the tab group is collapsed in this layout. Flat layouts do not have tab
      * groups and default to true.
      *
-     * @param tabGroupId The {@link Token} identifying the tab group.
+     * @param tabGroupId The {@link TabGroupId} identifying the tab group.
      */
     // TODO(crbug.com/562590772): Remove once all surfaces use TabListDataProvider.
-    boolean isGroupCollapsed(Token tabGroupId) {
+    boolean isGroupCollapsed(TabGroupId tabGroupId) {
         return true;
     }
 

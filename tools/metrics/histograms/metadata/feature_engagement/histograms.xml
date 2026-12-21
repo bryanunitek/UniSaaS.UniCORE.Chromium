@@ -239,6 +239,8 @@ chromium-metrics-reviews@google.com.
       summary="Customize Chrome Auto Open"/>
   <variant name="IPH_DesktopCustomizeChromeExperiment"
       summary="customizing new tab page"/>
+  <variant name="IPH_DesktopNtpWidgetPresets"
+      summary="Desktop NTP widget presets"/>
   <variant name="IPH_DesktopPwaInstall" summary="desktop PWA install icon"/>
   <variant name="IPH_DesktopPWAsLinkCapturingLaunch"
       summary="PWA launch due to link capturing being enabled"/>
@@ -385,8 +387,6 @@ chromium-metrics-reviews@google.com.
       summary="Cooldown group for interruptive IPHs on Android."/>
   <variant name="IPH_iOSAddressPromoDesktop"
       summary="showing the iOS address promo on desktop"/>
-  <variant name="IPH_iOSAIHubNewBadge"
-      summary="AI Hub entrypoint on the omnibox"/>
   <variant name="IPH_iOSBackendPromoFeature"
       summary="showing a backend-driven promo on iOS"/>
   <variant name="IPH_iOSBackgroundNewBadge"
@@ -453,9 +453,6 @@ chromium-metrics-reviews@google.com.
       summary="IOS Lens overlay Escape Hatch"/>
   <variant name="IPH_iOSLensPromoDesktop"
       summary="showing the iOS lens promo on desktop"/>
-  <variant name="IPH_iOSNewIAPromoFeature"
-      summary="showing the IPH when the user is starting the app with the new
-               IA for the first time"/>
   <variant name="IPH_iOSOverflowMenuCustomization"
       summary="overflow menu customization"/>
   <variant name="IPH_iOSPageActionMenu"
@@ -825,10 +822,6 @@ chromium-metrics-reviews@google.com.
       summary="IPH for tab group closing adding them to a new location"/>
   <variant name="IPH_TabGroupsSaveV2Intro"
       summary="IPH for tab groups defaulting to saved"/>
-  <variant name="IPH_TabGroupsSharedTabChanged"
-      summary="IPH for the first time a shared tab is changed"/>
-  <variant name="IPH_TabGroupsSharedTabFeedback"
-      summary="IPH for the first time a shared tab becomes the active tab"/>
   <variant name="IPH_TabGroupsSurface" summary="IPH for tab groups surface"/>
   <variant name="IPH_TabGroupsSurfaceOnHide"
       summary="IPH for tab groups surface after hiding a tab group while on
@@ -837,6 +830,9 @@ chromium-metrics-reviews@google.com.
       summary="(obsolete) tab strip"/>
   <variant name="IPH_TabGroupsUnfocusingFeature"
       summary="pointing out the Unfocus button when focusing on a tab group"/>
+  <variant name="IPH_TabGroupSyncAppMenu"
+      summary="prompting users to find all their tab groups in the Tab groups
+               app menu"/>
   <variant name="IPH_TabGroupSyncOnStrip"
       summary="For tab group sync on tablet tab strip."/>
   <variant name="IPH_TabGroupsYourTabsTogether"
@@ -878,6 +874,8 @@ chromium-metrics-reviews@google.com.
       summary="updated omnibox connection security indicators"/>
   <variant name="IPH_VerticalTabsExpandOnHoverFeature"
       summary="The vertical tabstrip expand on hover IPH"/>
+  <variant name="IPH_VerticalTabsPostUndoFeature"
+      summary="The post-undo vertical tabs IPH"/>
   <variant name="IPH_VerticalTabsTabGroupsInOrganizerFeature"
       summary="tab groups moved into organizer panel in vertical tabs"/>
   <variant name="IPH_VerticalTabstripTutorialFeature"
@@ -898,7 +896,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.Db.TotalEvents" units="events"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>nyquist@chromium.org</owner>
   <summary>
     Records the total number of event records in the database for in-product
@@ -916,7 +914,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.EventStorageMigration.Status"
-    enum="InProductHelpEventStorageMigrationStatus" expires_after="2027-04-11">
+    enum="InProductHelpEventStorageMigrationStatus" expires_after="2027-06-13">
   <owner>cheickcisse@google.com</owner>
   <owner>shaktisahu@chromium.org</owner>
   <summary>
@@ -951,7 +949,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.NotifyEventReadyState.{IPHFeature}"
-    enum="BooleanSuccess" expires_after="2027-04-11">
+    enum="BooleanSuccess" expires_after="2027-06-13">
   <owner>nyquist@chromium.org</owner>
   <summary>
     Records if the model is ready when in-product help event happens for
@@ -961,7 +959,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.ShouldTriggerHelpUI.{IPHFeature}"
-    enum="TriggerHelpUIResult" expires_after="2027-04-11">
+    enum="TriggerHelpUIResult" expires_after="2027-06-13">
   <owner>nyquist@chromium.org</owner>
   <summary>
     Records if in-product help for {IPHFeature} is shown to the user, and the
@@ -973,7 +971,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.ShownTime.{IPHFeature}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>lpromero@google.com</owner>
   <owner>gambard@chromium.org</owner>
   <summary>
@@ -986,7 +984,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InProductHelp.ShownTime2.{IPHFeature}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>gayane@google.com</owner>
   <owner>lpromero@google.com</owner>
   <owner>gambard@chromium.org</owner>
@@ -1063,7 +1061,7 @@ In the future, Desktop IPH may be completely moved to the user_education folder.
 </histogram>
 
 <histogram name="UserEducation.MessageShown.TimeInQueue.{IPHFeature}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>dfried@chromium.org</owner>
   <owner>frizzle-team@google.com</owner>
   <summary>

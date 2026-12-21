@@ -21,6 +21,14 @@ BASE_DECLARE_FEATURE(kFormInputAccessorySkipInputViewReloadInBackground);
 // Enables the keyboard accessory view to let touches pass through blank areas.
 BASE_DECLARE_FEATURE(kFormInputAccessoryPassThroughTouches);
 
+// Kill switch: ignores taps on keyboard accessory suggestions right after they
+// appear or change to mitigate tapjacking.
+BASE_DECLARE_FEATURE(kFormInputAccessoryIgnoreEarlyTaps);
+
+// Returns true if early taps on keyboard accessory suggestions should be
+// ignored.
+bool IsFormInputAccessoryIgnoreEarlyTapsEnabled();
+
 // Feature flag to asynchronously check device re-authentication availability
 // for `EntityDataManager` to avoid blocking the UI thread during client
 // initialization.
@@ -35,4 +43,10 @@ BASE_DECLARE_FEATURE(kIOSUnifiedManualFallbackSheet);
 // links or via the tab grid.
 BASE_DECLARE_FEATURE(kAutofillReshowSavePromptOnTabReturn);
 
+// Enables keeping Scan and Save card details across the prompt reshow on tab
+// return. Requires `kAutofillReshowSavePromptOnTabReturn`.
+BASE_DECLARE_FEATURE(kAutofillReshowScanCardPromptOnTabReturn);
+
+// Requires confirmation before filling a grouped password from manual fill.
+BASE_DECLARE_FEATURE(kIOSManualFillGroupedPasswordConfirmation);
 #endif  // IOS_CHROME_BROWSER_AUTOFILL_MODEL_FEATURES_H_

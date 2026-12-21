@@ -10,19 +10,11 @@
 
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/download/download_item_model.h"
-#include "chrome/browser/download/download_warning_desktop_hats_utils.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
-#include "chrome/browser/safe_browsing/test_safe_browsing_service.h"
-#include "chrome/browser/ui/hats/hats_service_factory.h"
-#include "chrome/browser/ui/hats/mock_hats_service.h"
-#include "chrome/browser/ui/hats/mock_trust_safety_sentiment_service.h"
-#include "chrome/browser/ui/hats/survey_config.h"
-#include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"
 #include "chrome/browser/ui/webui/downloads/downloads.mojom.h"
 #include "chrome/browser/ui/webui/downloads/mock_downloads_page.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -31,8 +23,7 @@
 #include "components/download/public/common/download_source.h"
 #include "components/download/public/common/download_url_parameters.h"
 #include "components/download/public/common/mock_download_item.h"
-#include "components/prefs/pref_service.h"
-#include "components/safe_browsing/core/common/features.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/safe_browsing/core/common/proto/csd.pb.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
@@ -50,14 +41,35 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+#include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
+#include "chrome/browser/safe_browsing/test_safe_browsing_service.h"
+#endif
+
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION) && !BUILDFLAG(IS_ANDROID)
+#include "base/strings/string_number_conversions.h"
+#include "chrome/browser/download/download_warning_desktop_hats_utils.h"  // nogncheck
+#include "chrome/browser/ui/hats/hats_service_factory.h"  // nogncheck
+#include "chrome/browser/ui/hats/mock_hats_service.h"     // nogncheck
+#include "chrome/browser/ui/hats/mock_trust_safety_sentiment_service.h"  // nogncheck
+#include "chrome/browser/ui/hats/survey_config.h"  // nogncheck
+#include "chrome/browser/ui/hats/trust_safety_sentiment_service_factory.h"  // nogncheck
+#include "components/prefs/pref_service.h"
+#include "components/safe_browsing/core/common/features.h"
+#include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION) &&
+        // !BUILDFLAG(IS_ANDROID)
+
 namespace {
 
 using ::testing::Return;
 using ::testing::ReturnRef;
 using ::testing::ReturnRefOfCopy;
 
-const char kTestDangerousDownloadUrl[] = "http://evildownload.com";
-const char kTestDangerousDownloadReferrerUrl[] = "http://referrer.test";
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+constexpr char kTestDangerousDownloadUrl[] = "http://evildownload.com";
+constexpr char kTestDangerousDownloadReferrerUrl[] = "http://referrer.test";
+#endif
 
 class TestDownloadsDOMHandler : public DownloadsDOMHandler {
  public:
@@ -221,6 +233,8 @@ TEST_F(DownloadsDOMHandlerTest, RemoveDownloadsLocalPasswordScanning) {
                                   web_ui());
   handler.RemoveDownloads(downloads);
 }
+
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
 
 class DownloadsDOMHandlerWithFakeSafeBrowsingTest
     : public DownloadsDOMHandlerTest {
@@ -456,6 +470,7 @@ TEST_F(DownloadsDOMHandlerWithFakeSafeBrowsingTest,
                   .empty());
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 class DownloadsDOMHandlerWithFakeSafeBrowsingTestTrustSafetySentimentService
     : public DownloadsDOMHandlerWithFakeSafeBrowsingTest {
  public:
@@ -618,6 +633,9 @@ TEST_F(DownloadsDOMHandlerWithFakeSafeBrowsingTestIgnoreHats,
     handler.GetDownloads({});
   }
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+#endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
 
 TEST_F(DownloadsDOMHandlerTest,
        RetryDownloadPreservesInitiatorAndIsolationInfo) {

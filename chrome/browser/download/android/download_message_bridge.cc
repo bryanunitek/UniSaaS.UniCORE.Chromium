@@ -5,8 +5,8 @@
 #include "chrome/browser/download/android/download_message_bridge.h"
 
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -18,18 +18,17 @@ DownloadMessageBridge::~DownloadMessageBridge() = default;
 void DownloadMessageBridge::ShowIncognitoDownloadMessage(
     ui::WindowAndroid* window_android,
     DownloadMessageRequestCallback callback) {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   CHECK(!callback.is_null());
-  // Convert the C++ callback to a JNI callback using ToJniCallback.
   Java_DownloadMessageBridge_showIncognitoDownloadMessage(
       env, window_android ? window_android->GetJavaObject() : nullptr,
-      base::android::ToJniCallback(env, std::move(callback)));
+      base::android::ToJniCallback<JBoolean>(std::move(callback)));
 }
 
 void DownloadMessageBridge::ShowUnsupportedDownloadMessage(
     content::WebContents* web_contents) {
   CHECK(web_contents, base::NotFatalUntil::M161);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   ui::WindowAndroid* window_android = web_contents->GetTopLevelNativeWindow();
 
   if (!window_android) {

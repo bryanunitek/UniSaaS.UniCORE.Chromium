@@ -3,16 +3,17 @@
 // found in the LICENSE file.
 
 import 'chrome://resources/cr_elements/cr_link_row/cr_link_row.js';
-import '../controls/settings_toggle_button.js';
 import '../icons.html.js';
-import '../settings_page/settings_section.js';
 import '../privacy_icons.html.js';
 // <if expr="_google_chrome">
+import '../controls/settings_toggle_button.js';
 import '../internal/icons.html.js';
-
 // </if>
+import '../settings_page/settings_section.js';
 
+// <if expr="_google_chrome">
 import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+// </if>
 import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {assert, assertNotReached} from 'chrome://resources/js/assert.js';
 import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
@@ -24,12 +25,14 @@ import type {SettingsToggleButtonElement} from '../controls/settings_toggle_butt
 import {loadTimeData} from '../i18n_setup.js';
 import type {MetricsBrowserProxy} from '../metrics_browser_proxy.js';
 import {AiPageInteractions, MetricsBrowserProxyImpl} from '../metrics_browser_proxy.js';
-import {routes} from '../route.js';
+import {AiSettingsSection, routes} from '../route.js';
 import {Router} from '../router.js';
 import {SettingsViewMixinLit} from '../settings_page/settings_view_mixin_lit.js';
 
 import {getCss} from './ai_page.css.js';
 import {getHtml} from './ai_page.html.js';
+import {openGoogleSearchAiModeWorkspaceUrl} from './ai_workspace_util.js';
+import {AiPageActions} from './constants.js';
 // <if expr="_google_chrome">
 import type {OnDeviceAiBrowserProxy, OnDeviceAiEnabled} from './on_device_ai_browser_proxy.js';
 import {OnDeviceAiBrowserProxyImpl} from './on_device_ai_browser_proxy.js';
@@ -53,6 +56,8 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
     return getHtml.bind(this)();
   }
 
+  protected readonly settingsRefresh2026Enabled_: boolean =
+      loadTimeData.getString('settingsRefresh2026') !== '';
   protected readonly showComposeControl_: boolean =
       loadTimeData.getBoolean('showComposeControl');
   protected readonly showPasswordChangeControl_: boolean =
@@ -67,8 +72,10 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
       loadTimeData.getBoolean('showIndigoControl');
   protected readonly showGoogleSearchAiModeWorkspaceControl_: boolean =
       loadTimeData.getBoolean('showGoogleSearchAiModeWorkspaceControl');
-  protected readonly showDictationControl_: boolean =
-      loadTimeData.getBoolean('showDictationControl');
+  protected readonly showDictationPage_: boolean =
+      loadTimeData.getBoolean('showDictationPage');
+  protected readonly showVoiceFeaturesPage_: boolean =
+      loadTimeData.getBoolean('showVoiceFeaturesPage');
   protected readonly showAgentsSettings_: boolean =
       loadTimeData.getBoolean('showAgentsSettings');
   // <if expr="_google_chrome">
@@ -76,6 +83,8 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
       loadTimeData.getBoolean('showOnDeviceAiAdvancedSettings');
   // </if>
 
+  private readonly aiSettingsSection_: AiSettingsSection =
+      loadTimeData.getString('aiSettingsSection') as AiSettingsSection;
   private shouldRecordMetrics_: boolean = true;
   private metricsBrowserProxy_: MetricsBrowserProxy =
       MetricsBrowserProxyImpl.getInstance();
@@ -123,6 +132,30 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
         this.showGoogleSearchAiModeWorkspaceControl_);
   }
 
+  protected shouldShowInlineCueMenuInAiPage_(): boolean {
+    return !this.settingsRefresh2026Enabled_ ||
+        this.aiSettingsSection_ !== AiSettingsSection.GEMINI;
+  }
+
+  protected getFeaturesSectionTitle_(): string {
+    return loadTimeData.getString(
+        this.settingsRefresh2026Enabled_ ? 'aiFeaturesSectionTitle' :
+                                           'aiPageTitle');
+  }
+
+  protected shouldShowFeaturesSection_(): boolean {
+    if (!this.settingsRefresh2026Enabled_) {
+      return true;
+    }
+    return this.showPasswordChangeControl_ || this.showComposeControl_ ||
+        this.showAiSuggestionsControl_ ||
+        (this.showInlineCueMenuControl_ &&
+         this.shouldShowInlineCueMenuInAiPage_()) ||
+        this.showSkillsSettingPage_ || this.showDictationPage_ ||
+        this.showVoiceFeaturesPage_ || this.showAgentsSettings_ ||
+        this.showIndigoControl_;
+  }
+
   protected onComposeRowClick_() {
     this.recordInteractionMetrics_(
         AiPageInteractions.COMPOSE_CLICK,
@@ -151,9 +184,10 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
   }
 
   protected onInlineCueMenuRowClick_() {
+    assert(this.shouldShowInlineCueMenuInAiPage_());
     this.recordInteractionMetrics_(
         AiPageInteractions.INLINE_CUE_MENU_CLICK,
-        'Settings.AiPage.InlineCueMenuEntryPointClick');
+        AiPageActions.INLINE_CUE_MENU_CLICK);
 
     const router = Router.getInstance();
     router.navigateTo(router.getRoutes().INLINE_CUE_MENU);
@@ -178,6 +212,11 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
     router.navigateTo(router.getRoutes().AI_AGENTS);
   }
 
+  protected onVoiceFeaturesRowClick_() {
+    const router = Router.getInstance();
+    router.navigateTo(router.getRoutes().VOICE_FEATURES);
+  }
+
   protected getIndigoStartIcon_(): string {
     // <if expr="not _google_chrome">
     return 'settings20:button-magic';
@@ -197,33 +236,8 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
   }
 
   protected onGoogleSearchAiModeWorkspaceRowClick_() {
-    this.recordInteractionMetrics_(
-        AiPageInteractions.GOOGLE_SEARCH_AI_MODE_WORKSPACE_CLICK,
-        'Settings.AiPage.GoogleSearchAiModeWorkspaceEntryPointClick');
-
-    let isRestricted = false;
-    try {
-      const consentState =
-          PrefService.getInstance()
-              .getPref<number>('contextual_search.drive_consent_state')
-              .value;
-      isRestricted = consentState === 1;  // DriveConsentState::kRestricted
-    } catch (e) {
-      console.error(
-          'Failed to read contextual_search.drive_consent_state pref:', e);
-    }
-
-    let url;
-    try {
-      url = loadTimeData.getString(
-          isRestricted ? 'googleSearchAiModeRestrictedUrl' :
-                         'googleSearchAiModeWorkspaceUrl');
-    } catch (e) {
-      console.error('Failed to read URL from loadTimeData:', e);
-      return;
-    }
-
-    OpenWindowProxyImpl.getInstance().openUrl(url);
+    assert(!this.settingsRefresh2026Enabled_);
+    openGoogleSearchAiModeWorkspaceUrl();
   }
 
   private recordInteractionMetrics_(
@@ -241,6 +255,12 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
                                                'onDeviceAiEnabledLabel');
   }
 
+  protected getOnDeviceAiToggleLabel_(): string {
+    return loadTimeData.getString(
+        this.settingsRefresh2026Enabled_ ? 'onDeviceAiModelsToggleLabel' :
+                                           'onDeviceAiEnabledLabel');
+  }
+
   protected onOnDeviceAiRowClick_() {
     const router = Router.getInstance();
     router.navigateTo(router.getRoutes().ON_DEVICE_AI);
@@ -252,6 +272,7 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
   }
 
   protected onOnDeviceAiSendFeedback_(e: Event) {
+    assert(!this.settingsRefresh2026Enabled_);
     e.stopPropagation();
     this.onDeviceAiBrowserProxy_.openFeedbackDialog();
   }
@@ -290,7 +311,7 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
       map.set(routes.AI_SUGGESTIONS.path, '#aiSuggestionsRow');
     }
 
-    if (routes.INLINE_CUE_MENU) {
+    if (this.shouldShowInlineCueMenuInAiPage_() && routes.INLINE_CUE_MENU) {
       map.set(routes.INLINE_CUE_MENU.path, '#inlineCueMenuRow');
     }
 
@@ -304,6 +325,10 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
 
     if (routes.AI_AGENTS) {
       map.set(routes.AI_AGENTS.path, '#agentsRow');
+    }
+
+    if (routes.VOICE_FEATURES) {
+      map.set(routes.VOICE_FEATURES.path, '#voiceFeaturesRow');
     }
 
     // <if expr="_google_chrome">
@@ -321,6 +346,7 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
       'agents',
       'compose',
       'dictation',
+      'voiceFeatures',
       'aiSuggestions',
       'inlineCueMenu',
       'skills',
@@ -345,7 +371,9 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
         triggerId = 'aiSuggestionsRow';
         break;
       case 'inlineCueMenu':
-        assert(this.showInlineCueMenuControl_);
+        assert(
+            this.shouldShowInlineCueMenuInAiPage_() &&
+            this.showInlineCueMenuControl_);
         triggerId = 'inlineCueMenuRow';
         break;
       case 'skills':
@@ -353,8 +381,12 @@ export class SettingsAiPageElement extends SettingsAiPageElementBase {
         triggerId = 'skillsRow';
         break;
       case 'dictation':
-        assert(this.showDictationControl_);
+        assert(this.showDictationPage_);
         triggerId = 'dictationRow';
+        break;
+      case 'voiceFeatures':
+        assert(this.showVoiceFeaturesPage_);
+        triggerId = 'voiceFeaturesRow';
         break;
       // <if expr="_google_chrome">
       case 'onDeviceAi':

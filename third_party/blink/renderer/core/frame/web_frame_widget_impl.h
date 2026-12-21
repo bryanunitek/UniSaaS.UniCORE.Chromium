@@ -99,6 +99,7 @@
 #include "ui/base/mojom/menu_source_type.mojom-blink-forward.h"
 #include "ui/base/mojom/window_show_state.mojom-blink-forward.h"
 #include "ui/gfx/ca_layer_result.h"
+#include "ui/gfx/geometry/insets.h"
 
 namespace cc {
 class ScrollTimingBufferConsumer;
@@ -130,6 +131,7 @@ class ScreenMetricsEmulator;
 template <typename IDLType>
 class ScriptPromiseResolver;
 struct IDLUndefined;
+struct UnboundedSurfaceBounds;
 
 // Implements WebFrameWidget for both main frames and child local root frame
 // (OOPIF).
@@ -383,15 +385,17 @@ class CORE_EXPORT WebFrameWidgetImpl
 
   AnimationFrameTimingInfo* RecordRenderingUpdateEndTime(
       base::TimeTicks) override;
+  base::TimeTicks CurrentRenderStartTime() const override;
+  uint64_t LastBeginMainFrameSourceId() const override;
   void OnFirstContentfulPaint() override;
-  void MarkConditional(const AtomicString& name,
-                       base::TimeTicks start_time,
-                       LocalDOMWindow* window) override;
-  void MeasureConditional(const AtomicString& name,
-                          const AtomicString& start_mark,
-                          const AtomicString& end_mark,
-                          base::TimeTicks end_time,
-                          LocalDOMWindow* window) override;
+  void MarkAnnotation(const AtomicString& name,
+                      base::TimeTicks start_time,
+                      LocalDOMWindow* window) override;
+  void MeasureAnnotation(const AtomicString& name,
+                         const AtomicString& start_mark,
+                         const AtomicString& end_mark,
+                         base::TimeTicks end_time,
+                         LocalDOMWindow* window) override;
   void ImportScrollTimingRecords() override;
   // TODO(https://crbug.com/515098190): Below are not FrameWidget overrides.
 
@@ -413,6 +417,7 @@ class CORE_EXPORT WebFrameWidgetImpl
   WebInputMethodControllerImpl* GetActiveWebInputMethodController()
       const override;
   void DisableDragAndDrop() override;
+  void SetDragStartInterceptor(DragStartInterceptorCallback callback) override;
   WebLocalFrameImpl* FocusedWebLocalFrameInWidget() const override;
   bool ScrollFocusedEditableElementIntoView() override;
   void ApplyViewportChangesForTesting(
@@ -564,7 +569,16 @@ class CORE_EXPORT WebFrameWidgetImpl
       mojo::PendingAssociatedRemote<mojom::blink::UnboundedSurfaceHost>
           host_remote,
       ScriptPromiseResolver<IDLUndefined>* resolver);
-  void UpdateUnboundedElementBounds(const gfx::Rect& bounds);
+  // Sends the browser `surface_bounds` for the active unbounded element
+  // `element`, if they changed since they were last sent.
+  void UpdateUnboundedElementBounds(
+      HTMLElement& element,
+      const UnboundedSurfaceBounds& surface_bounds);
+  gfx::Insets LastSentUnboundedInkOverflowInsetsForTesting() const {
+    return unbounded_surface_state_
+               ? unbounded_surface_state_->last_sent_ink_overflow_insets_
+               : gfx::Insets();
+  }
   enum class UnboundedDismissReason { kTeardown, kProgrammatic, kInteractive };
   void DismissUnboundedSurfaceState(UnboundedDismissReason reason);
   void IncrementActiveUnboundedElementCount() {
@@ -1195,6 +1209,11 @@ class CORE_EXPORT WebFrameWidgetImpl
   // True when `this` should ignore input events.
   bool ShouldIgnoreInputEvents();
 
+  // Returns true when rendering lifecycle hooks should be recorded for timing:
+  // outside a re-entrant BeginMainFrame call and while the local root window
+  // exists and is not context-paused (e.g. during modal dialogs or printing).
+  bool ShouldRecordRenderingUpdate() const;
+
   // Triggers onmove event for window.
   void EnqueueMoveEvent();
 
@@ -1349,6 +1368,20 @@ class CORE_EXPORT WebFrameWidgetImpl
   Member<ScreenMetricsEmulator> device_emulator_;
 
   Member<AnimationFrameTimingMonitor> animation_frame_timing_monitor_;
+  // Tracks whether WebFrameWidgetImpl::BeginMainFrame is currently on the stack
+  // so that nested BeginMainFrame calls and synchronous lifecycle/paint updates
+  // triggered during BeginMainFrame (e.g. hover/animation steps before
+  // UpdateVisualState runs the real rendering lifecycle update) are ignored by
+  // AnimationFrameTimingMonitor and Event Timing.
+  bool in_begin_main_frame_ = false;
+  // Render start time captured at the start of an unpaused, non-nested
+  // BeginMainFrame, cleared once the corresponding UpdateLifecycle(kAll) or
+  // DidBeginMainFrame completes.
+  base::TimeTicks current_render_start_time_;
+  // Most recent non-zero BeginFrameId::source_id from an unpaused, non-nested
+  // BeginMainFrame. Used by Event Timing to detect GPU crashes across frames
+  // (crbug.com/324877581).
+  uint64_t last_begin_main_frame_source_id_ = 0;
 
   // Receiving document; see ResetScrollTimingForNewDocument().
   WeakMember<Document> scroll_timing_document_;
@@ -1364,6 +1397,10 @@ class CORE_EXPORT WebFrameWidgetImpl
   // Whether drag and drop is supported by this widget. When disabled
   // any drag operation that is started will be canceled immediately.
   bool drag_and_drop_disabled_ = false;
+
+  // Optional callback to intercept HTML5 drag initiation in-process instead of
+  // starting a system drag session via the browser.
+  DragStartInterceptorCallback drag_start_interceptor_;
 
   // A callback client for non-composited frame widgets.
   raw_ptr<WebNonCompositedWidgetClient,
@@ -1531,6 +1568,8 @@ class CORE_EXPORT WebFrameWidgetImpl
 
     viz::FrameSinkId frame_sink_id_;
     viz::LocalSurfaceId local_surface_id_;
+
+    gfx::Insets last_sent_ink_overflow_insets_;
   };
 
   Member<UnboundedSurfaceState> unbounded_surface_state_;

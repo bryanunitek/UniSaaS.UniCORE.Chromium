@@ -34,6 +34,7 @@ class Uuid;
 
 namespace content {
 class NavigationHandle;
+class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
@@ -253,6 +254,10 @@ void UpdateAiModeThreadForTask(
     const GURL& url,
     std::optional<std::string> synced_title = std::nullopt);
 
+// Returns true if `url` is an internal page (chrome://, chrome-untrusted:// or
+// chrome-extension://) whose contents must not be shared as tab context.
+bool IsInternalPageUrl(const GURL& url);
+
 // Returns true if the given URL is valid for sharing as tab context with AI
 // Mode (matches the composebox '+' menu tab picker eligibility).
 bool IsUrlValidForContextSharing(const GURL& url);
@@ -380,6 +385,22 @@ void RecordSidePanelLinkClickedMetrics(
 // `fallback_web_contents`'s committed URL.
 GURL GetFeedbackPageUrl(BrowserWindowInterface* browser,
                         content::WebContents* fallback_web_contents);
+
+// Returns true if `source_rfh` has transient user activation, or if its
+// `WebContents` has a recent browser-verified user interaction (such as when
+// Blink already consumed transient activation in `FrameLoader::StartNavigation`
+// before sending `BeginNavigation`) that has not yet been consumed by
+// `ConsumeUserActivation()`. `source_rfh` may be null, in which case this
+// returns false.
+bool HasUnconsumedUserActivation(content::RenderFrameHost* source_rfh);
+
+// Consumes transient user activation on `source_rfh`, or falls back to
+// consuming an unconsumed recent browser-verified user interaction on its
+// `WebContents`. Records the latest interaction timestamp on the outermost
+// `WebContents` in either case so a single user click cannot be replayed across
+// checks or navigation paths. `source_rfh` may be null, in which case this
+// returns false.
+bool ConsumeUserActivation(content::RenderFrameHost* source_rfh);
 
 }  // namespace contextual_tasks
 

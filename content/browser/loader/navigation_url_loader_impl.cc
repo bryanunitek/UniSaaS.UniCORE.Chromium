@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -90,6 +91,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/features.h"
+#include "net/base/isolation_info.h"
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_info.h"
 #include "net/base/net_errors.h"
@@ -109,6 +111,7 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 #include "services/network/public/cpp/constants.h"
 #include "services/network/public/cpp/features.h"
+#include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/parsed_headers.h"
 #include "services/network/public/cpp/request_destination.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -576,6 +579,29 @@ void CheckParsedHeadersEquals(const network::mojom::ParsedHeadersPtr& lhs,
 }
 #endif  // NDEBUG
 
+NavigationRequest* FindMatchingNavigationRequest(
+    FrameTreeNodeId frame_tree_node_id,
+    int64_t navigation_id) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  FrameTreeNode* frame_tree_node =
+      FrameTreeNode::GloballyFindByID(frame_tree_node_id);
+  if (!frame_tree_node) {
+    return nullptr;
+  }
+  NavigationRequest* nav_request = frame_tree_node->navigation_request();
+  return (nav_request && nav_request->GetNavigationId() == navigation_id)
+             ? nav_request
+             : nullptr;
+}
+
+void ClearBypassRedirectChecks(FrameTreeNodeId frame_tree_node_id,
+                               int64_t navigation_id) {
+  if (NavigationRequest* nav_request =
+          FindMatchingNavigationRequest(frame_tree_node_id, navigation_id)) {
+    nav_request->ClearBypassRedirectChecksForNextRedirect();
+  }
+}
+
 }  // namespace
 
 std::unique_ptr<network::ResourceRequest> CreateResourceRequestForNavigation(
@@ -854,6 +880,7 @@ void NavigationURLLoaderImpl::Restart() {
   }
   received_response_ = false;
   head_update_params_ = ResponseHeadUpdateParams();
+  ClearBypassRedirectChecks(frame_tree_node_id_, request_info_->navigation_id);
   loader_holder_.OnExclusiveTaskStarted(
       LoaderHolder::ExclusiveTaskType::kInterceptor);
   MaybeStartLoader(/*next_interceptor_index=*/0,
@@ -950,6 +977,7 @@ void NavigationURLLoaderImpl::LoaderHolder::ResetInternal() {
   response_loader_receiver_.reset();
   url_loader_.reset();
   headers_update_params_.reset();
+  pre_throttle_headers_.reset();
 
   state_ = State::kNone;
   CheckState();
@@ -1172,12 +1200,56 @@ void NavigationURLLoaderImpl::LoaderHolder::SetHeadersUpdateParamsOnRedirect(
   headers_update_params_.emplace(std::move(headers_update_params));
 }
 
+void NavigationURLLoaderImpl::LoaderHolder::SavePreThrottleHeaders(
+    const network::ResourceRequest& resource_request) {
+  pre_throttle_headers_.emplace(resource_request.headers,
+                                resource_request.cors_exempt_headers);
+}
+
+void NavigationURLLoaderImpl::LoaderHolder::UpdatePreThrottleHeadersOnRedirect(
+    const network::ResourceRequest& resource_request,
+    const net::RedirectInfo& redirect_info,
+    const network::HttpRequestHeadersUpdateParams& headers_update_params) {
+  if (!pre_throttle_headers_) {
+    return;
+  }
+  bool unused_should_clear_upload = false;
+  net::RedirectUtil::UpdateHttpRequest(
+      resource_request.url, resource_request.method, redirect_info,
+      headers_update_params.removed_headers,
+      headers_update_params.modified_headers, &pre_throttle_headers_->headers,
+      &unused_should_clear_upload);
+  net::HttpRequestHeaders unused_headers;
+  headers_update_params.Apply(unused_headers,
+                              pre_throttle_headers_->cors_exempt_headers);
+}
+
+void NavigationURLLoaderImpl::LoaderHolder::RestorePreThrottleHeaders(
+    network::ResourceRequest& resource_request) {
+  if (!pre_throttle_headers_) {
+    return;
+  }
+  resource_request.headers = std::move(pre_throttle_headers_->headers);
+  resource_request.cors_exempt_headers =
+      std::move(pre_throttle_headers_->cors_exempt_headers);
+  pre_throttle_headers_.reset();
+}
+
 void NavigationURLLoaderImpl::LoaderHolder::ResetForFollowRedirect(
     network::ResourceRequest& resource_request) {
   if (url_loader_) {
     CHECK(headers_update_params_);
     url_loader_->ResetForFollowRedirect(resource_request,
                                         std::move(*headers_update_params_));
+  } else {
+    // When `url_loader_` was already destroyed (e.g., via `BindReceiver()`
+    // during `MaybeCreateLoaderForResponse()` for Signed Exchange or
+    // HTTPS-Upgrades fallback), `ThrottlingURLLoader::ResetForFollowRedirect()`
+    // cannot run to undo throttle-added headers from the previous hop. Restore
+    // the pre-throttle snapshot (already updated for the redirect in
+    // `FollowRedirect()`) so stale hop-specific headers do not leak to the new
+    // target.
+    RestorePreThrottleHeaders(resource_request);
   }
   Reset();
 }
@@ -1246,6 +1318,8 @@ NavigationURLLoaderImpl::FallbackToNonInterceptedRequest(
   }
 
   self->head_update_params_ = std::move(head_update_params);
+  ClearBypassRedirectChecks(self->frame_tree_node_id_,
+                            self->request_info_->navigation_id);
   if (network::IsURLHandledByNetworkService(self->resource_request().url)) {
     // `NavigationURLLoaderImpl::default_loader_used_` is NOT set to true here,
     // because the underlying URLLoaderFactory of
@@ -1422,6 +1496,7 @@ void NavigationURLLoaderImpl::CreateThrottlingLoaderAndStart(
     }
   }
   base::WeakPtr<NavigationURLLoaderImpl> weak_self = weak_factory_.GetWeakPtr();
+  loader_holder_.SavePreThrottleHeaders(*resource_request_);
   loader_holder_.url_loader()->Start(
       std::move(factory), global_request_id_.request_id, options,
       resource_request_.get(), GetNavigationNetworkResponseTaskRunner(),
@@ -1674,15 +1749,11 @@ void NavigationURLLoaderImpl::OnReceiveRedirect(
       // pointer to the NavigationRequest, so we look it up via the
       // FrameTreeNode. We check the navigation ID to ensure we don't apply the
       // bypass to a different navigation in the same frame.
-      if (FrameTreeNode* frame_tree_node =
-              FrameTreeNode::GloballyFindByID(frame_tree_node_id_)) {
-        if (NavigationRequest* nav_request =
-                frame_tree_node->navigation_request()) {
-          if (nav_request->GetNavigationId() == request_info_->navigation_id) {
-            bypass_redirect_checks =
-                nav_request->ConsumeBypassRedirectChecksForNextRedirect();
-          }
-        }
+      if (NavigationRequest* nav_request = FindMatchingNavigationRequest(
+              frame_tree_node_id_, request_info_->navigation_id)) {
+        bypass_redirect_checks =
+            nav_request->ConsumeBypassRedirectChecksForNextRedirect(
+                url_, redirect_info.new_url);
       }
     } else {
       bypass_redirect_checks = bypass_redirect_checks_;
@@ -1981,6 +2052,12 @@ void NavigationURLLoaderImpl::OnAcceptCHFrameReceived(
       OnAcceptCHFrameReceivedReturnLocation::kSendingErrorAborted,
       is_off_the_record);
 
+  // Restore pre-throttle headers before merging the newly computed Accept-CH
+  // client hints and resetting `loader_holder_`, so `Restart()` snapshots the
+  // original pre-throttle headers instead of throttle-mutated headers from the
+  // aborted attempt.
+  loader_holder_.RestorePreThrottleHeaders(*resource_request_);
+
   // If the request is restarted, all of the client hints should be replaced
   // the "original"/non-edited values.
   resource_request_->headers.MergeFrom(modified_headers);
@@ -2047,6 +2124,8 @@ bool NavigationURLLoaderImpl::MaybeCreateLoaderForResponse(
             status, resource_request(), response, &response_body_,
             &response_client_receiver, loader_holder_.url_loader(),
             &skip_other_interceptors)) {
+      ClearBypassRedirectChecks(frame_tree_node_id_,
+                                request_info_->navigation_id);
       loader_holder_.BindReceiver(std::move(response_client_receiver),
                                   GetNavigationNetworkResponseTaskRunner());
       default_loader_used_ = false;
@@ -2081,13 +2160,14 @@ bool NavigationURLLoaderImpl::MaybeCreateLoaderForResponse(
 }
 
 std::vector<std::unique_ptr<blink::URLLoaderThrottle>>
-NavigationURLLoaderImpl::CreateURLLoaderThrottles() {
+NavigationURLLoaderImpl::CreateURLLoaderThrottles(
+    bool include_variations_throttle) {
   TRACE_EVENT("navigation", "NavigationURLLoaderImpl::CreateURLLoaderThrottles",
               perfetto::Flow::FromPointer(this));
   auto throttles = CreateContentBrowserURLLoaderThrottles(
       resource_request(), browser_context_, web_contents_getter_,
       navigation_ui_data_.get(), frame_tree_node_id_,
-      request_info_->navigation_id);
+      request_info_->navigation_id, include_variations_throttle);
   throttles.push_back(std::make_unique<NavigationTimingThrottle>(
       resource_request().is_outermost_main_frame, loader_creation_time_));
   return throttles;
@@ -2101,12 +2181,15 @@ NavigationURLLoaderImpl::CreateSignedExchangeRequestHandler(
   // unretained `this`, because the passed callback will be used by a
   // SignedExchangeHandler which is indirectly owned by `this` until its
   // header is verified and parsed, that's where the getter is used.
+  // Omit VariationsURLLoaderThrottle because Signed Exchange certificate
+  // fetches omit credentials and must not attach X-Client-Data.
   return std::make_unique<SignedExchangeRequestHandler>(
       GetURLLoaderOptions(request_info.is_outermost_main_frame),
       request_info.frame_tree_node_id, request_info.devtools_navigation_token,
       std::move(url_loader_factory),
       base::BindRepeating(&NavigationURLLoaderImpl::CreateURLLoaderThrottles,
-                          base::Unretained(this)),
+                          base::Unretained(this),
+                          /*include_variations_throttle=*/false),
       GetContentClient()->browser()->GetAcceptLangs(browser_context_));
 }
 
@@ -2390,7 +2473,8 @@ NavigationURLLoaderImpl::CreateNetworkLoaderFactory(
       devtools_instrumentation::WillCreateURLLoaderFactoryParams::ForFrame(
           frame_tree_node->current_frame_host());
   devtools_params.Run(/*is_navigation=*/true,
-                      /*is_download=*/false, factory_builder,
+                      /*is_download=*/false, {.is_trusted = true},
+                      factory_builder,
                       /*factory_override=*/nullptr, &header_client);
 
   net::CookieSettingOverrides devtools_cookie_overrides;
@@ -2468,6 +2552,9 @@ void NavigationURLLoaderImpl::FollowRedirect(
   // there likely remains more to be done.
   // a. For subframe navigations, the Origin header may need to be modified
   //    differently?
+
+  loader_holder_.UpdatePreThrottleHeadersOnRedirect(
+      resource_request(), redirect_info_, headers_update_params);
 
   bool should_clear_upload = false;
   net::RedirectUtil::UpdateHttpRequest(

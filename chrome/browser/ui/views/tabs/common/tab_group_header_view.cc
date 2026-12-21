@@ -23,7 +23,6 @@
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/grit/generated_resources.h"
-#include "components/data_sharing/public/features.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -62,7 +61,6 @@
 namespace {
 constexpr int kIconSize = 16;
 constexpr int kFocusRingInset = 2;
-constexpr int kAttentionIndicatorWidth = 8;
 // The amount of padding between the label and any sync icon.
 constexpr int kSyncIconLabelPadding = 2;
 
@@ -195,7 +193,6 @@ TabGroupHeaderView::TabGroupHeaderView(
       sync_icon_(AddChildView(std::make_unique<views::ImageView>())),
       group_header_label_(
           AddChildView(std::make_unique<TabGroupHeaderLabel>())),
-      attention_indicator_(AddChildView(std::make_unique<views::ImageView>())),
       editor_bubble_button_(
           orientation == TabStripOrientation::kVertical
               ? AddChildView(std::make_unique<views::LabelButton>(
@@ -207,11 +204,10 @@ TabGroupHeaderView::TabGroupHeaderView(
                          : nullptr),
       editor_bubble_tracker_(state_controller) {
   SetProperty(views::kElementIdentifierKey, kTabGroupHeaderElementId);
-  attention_indicator_->SetProperty(views::kElementIdentifierKey,
-                                    kTabGroupHeaderAttentionIndicatorElementId);
   sync_icon_->SetCanProcessEventsWithinSubtree(false);
+  sync_icon_->SetVisible(false);
+  sync_icon_->SetImageSize(gfx::Size(kIconSize, kIconSize));
   group_header_label_->SetCanProcessEventsWithinSubtree(false);
-  attention_indicator_->SetCanProcessEventsWithinSubtree(false);
   if (collapse_icon_) {
     collapse_icon_->SetCanProcessEventsWithinSubtree(false);
   }
@@ -263,8 +259,6 @@ TabGroupHeaderView::TabGroupHeaderView(
 
   sync_icon_->SetProperty(views::kMarginsKey,
                           gfx::Insets::TLBR(0, 0, 0, kSyncIconLabelPadding));
-  attention_indicator_->SetProperty(
-      views::kMarginsKey, gfx::Insets::TLBR(0, kSyncIconLabelPadding, 0, 0));
 
   // Add accessibility and focus ring for the header.
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
@@ -295,8 +289,8 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
     return size;
   }
 
-  // The horizontal layout's preferred size is dynamic based on the label and if
-  // the sync icons are showing.
+  // The horizontal layout's preferred size is dynamic based on the label and
+  // leading icon (agent icon or sync/share icon).
   int sync_icon_width_with_margin = 0;
   if (sync_icon_ && sync_icon_->GetVisible()) {
     const auto* margins = sync_icon_->GetProperty(views::kMarginsKey);
@@ -304,24 +298,17 @@ gfx::Size TabGroupHeaderView::CalculatePreferredSize(
                                   (margins ? margins->width() : 0);
   }
 
-  int non_label_width = 0;
-  if (sync_icon_ && sync_icon_->GetVisible()) {
-    non_label_width += sync_icon_width_with_margin;
-  }
-  if (attention_indicator_ && attention_indicator_->GetVisible()) {
-    const auto* margins = attention_indicator_->GetProperty(views::kMarginsKey);
-    non_label_width += attention_indicator_->GetPreferredSize().width() +
-                       (margins ? margins->width() : 0);
-  }
-  non_label_width += GetTargetHeaderInsets().width();
+  int non_label_width =
+      sync_icon_width_with_margin + GetTargetHeaderInsets().width();
 
   int label_width =
       group_header_label_ ? group_header_label_->GetPreferredSize().width() : 0;
   const TabStyle* tab_style = TabStyle::Get();
-  const int text_max_width = (tab_style->GetStandardWidth(/*is_split*/ false) -
-                              tab_style->GetTabOverlap()) /
-                                 2 -
-                             sync_icon_width_with_margin;
+  const int text_max_width =
+      std::max(0, (tab_style->GetStandardWidth(/*is_split*/ false) -
+                   tab_style->GetTabOverlap()) /
+                          2 -
+                      sync_icon_width_with_margin);
   label_width = std::min(label_width, text_max_width);
 
   const int header_height =
@@ -614,10 +601,14 @@ bool TabGroupHeaderView::IsGroupFocused() const {
   return delegate_->IsGroupFocused();
 }
 
+bool TabGroupHeaderView::HasAgentIcon() const {
+  return !IsEphemeralGroup() && !agent_icon_.IsEmpty();
+}
+
 void TabGroupHeaderView::OnDataChanged(
     const tabs::TabGroupData& tab_group_data) {
   tab_group_visual_data_ = tab_group_data.visual_data;
-  is_shared_ = tab_group_data.is_sharing_group;
+  agent_icon_ = tab_group_data.agent_icon;
 
   if (IsEphemeralGroup()) {
     OnTabCountChanged();
@@ -625,13 +616,9 @@ void TabGroupHeaderView::OnDataChanged(
     group_header_label_->SetText(tab_group_visual_data_.title());
   }
 
+  UpdateLeadingIconLayout();
   SetInteriorMargin(GetHeaderInsets());
   UpdateColors();
-  if (GetColorProvider()) {
-    UpdateAttentionState(
-        data_sharing::features::IsDataSharingFunctionalityEnabled() &&
-        tab_group_data.needs_attention);
-  }
 
   UpdateIsCollapsed();
   UpdateAccessibleName();
@@ -655,6 +642,7 @@ void TabGroupHeaderView::SetFocusAnimationState(
   const bool colors_changed =
       focus_animation_state_.content_opacity != state.content_opacity ||
       focus_animation_state_.blend_color_id != state.blend_color_id ||
+      focus_animation_state_.blend_is_agent != state.blend_is_agent ||
       focus_animation_state_.color_blend != state.color_blend;
   focus_animation_state_ = state;
   SetInteriorMargin(GetHeaderInsets());
@@ -674,22 +662,19 @@ void TabGroupHeaderView::UpdateIsCollapsed() {
   }
 }
 
-void TabGroupHeaderView::UpdateAttentionState(bool needs_attention) {
-  if (needs_attention_ == needs_attention) {
+void TabGroupHeaderView::UpdateLeadingIconLayout() {
+  const bool show_agent_icon = HasAgentIcon();
+  sync_icon_->SetVisible(show_agent_icon);
+  if (!show_agent_icon) {
     return;
   }
-  needs_attention_ = needs_attention;
-
-  if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
-    attention_indicator_->SetVisible(true);
-    attention_indicator_->SetImage(ui::ImageModel::FromVectorIcon(
-        kDefaultTouchFaviconMaskCustomIcon, GetContentForegroundColor(),
-        kAttentionIndicatorWidth));
-  } else {
-    attention_indicator_->SetVisible(false);
+  const int trailing_margin =
+      !tab_group_visual_data_.title().empty() ? kSyncIconLabelPadding : 0;
+  sync_icon_->SetProperty(views::kMarginsKey,
+                          gfx::Insets::TLBR(0, 0, 0, trailing_margin));
+  if (!GetColorProvider() && sync_icon_->GetImageModel() != agent_icon_) {
+    sync_icon_->SetImage(agent_icon_);
   }
-
-  UpdateAccessibleName();
 }
 
 void TabGroupHeaderView::UpdateAccessibleName() {
@@ -727,13 +712,20 @@ SkColor TabGroupHeaderView::GetBackgroundColor() const {
     }
     return bg_color;
   }
-  SkColor bg_color = GetColorProvider()->GetColor(
-      GetTabGroupTabStripColorId(tab_group_visual_data_.color(), frame_active));
-  if (focus_animation_state_.blend_color_id.has_value() &&
+  SkColor bg_color =
+      HasAgentIcon() ? GetColorProvider()->GetColor(
+                           kColorTabGroupAgentHeaderBackgroundGradientStart)
+                     : GetColorProvider()->GetColor(GetTabGroupTabStripColorId(
+                           tab_group_visual_data_.color(), frame_active));
+  if ((focus_animation_state_.blend_color_id.has_value() ||
+       focus_animation_state_.blend_is_agent) &&
       focus_animation_state_.color_blend > 0.0f) {
     const SkColor target_bg_color =
-        GetColorProvider()->GetColor(GetTabGroupTabStripColorId(
-            *focus_animation_state_.blend_color_id, frame_active));
+        focus_animation_state_.blend_is_agent
+            ? GetColorProvider()->GetColor(
+                  kColorTabGroupAgentHeaderBackgroundGradientStart)
+            : GetColorProvider()->GetColor(GetTabGroupTabStripColorId(
+                  *focus_animation_state_.blend_color_id, frame_active));
     bg_color = color_utils::AlphaBlend(target_bg_color, bg_color,
                                        focus_animation_state_.color_blend);
   }
@@ -750,6 +742,13 @@ SkColor TabGroupHeaderView::GetForegroundColor() const {
         frame_active ? kColorTabGroupEphemeralHeaderForegroundFrameActive
                      : kColorTabGroupEphemeralHeaderForegroundFrameInactive);
   }
+  const bool is_blending_color =
+      (focus_animation_state_.blend_color_id.has_value() ||
+       focus_animation_state_.blend_is_agent) &&
+      focus_animation_state_.color_blend > 0.0f;
+  if (HasAgentIcon() && !is_blending_color) {
+    return GetColorProvider()->GetColor(kColorTabGroupAgentHeaderForeground);
+  }
   return color_utils::GetColorWithMaxContrast(GetBackgroundColor());
 }
 
@@ -758,7 +757,8 @@ SkColor TabGroupHeaderView::GetContentForegroundColor() const {
   const float content_opacity = focus_animation_state_.content_opacity;
   if (content_opacity >= 1.0f ||
       (!IsEphemeralGroup() &&
-       !focus_animation_state_.blend_color_id.has_value())) {
+       !focus_animation_state_.blend_color_id.has_value() &&
+       !focus_animation_state_.blend_is_agent)) {
     return fg_color;
   }
   return SkColorSetA(fg_color, base::ClampRound<U8CPU>(SkColorGetA(fg_color) *
@@ -775,22 +775,15 @@ void TabGroupHeaderView::UpdateColors() {
   // Update label.
   group_header_label_->SetEnabledColor(content_color);
 
-  // Update save tab group related items, the sync icon and attention
-  // indicator.
-  sync_icon_->SetVisible(is_shared_);
-  if (is_shared_) {
-    sync_icon_->SetImage(ui::ImageModel::FromVectorIcon(
-        features::IsRoundedIconsEnabled() ? kGroupCustomIcon
-                                          : kPeopleGroupOldIcon,
-        content_color, kIconSize));
-  }
-  if (tab_group_visual_data_.is_collapsed() && needs_attention_) {
-    attention_indicator_->SetVisible(true);
-    attention_indicator_->SetImage(ui::ImageModel::FromVectorIcon(
-        kDefaultTouchFaviconMaskCustomIcon, content_color,
-        kAttentionIndicatorWidth));
-  } else {
-    attention_indicator_->SetVisible(false);
+  // Update leading icon.
+  const bool show_agent_icon = HasAgentIcon();
+  sync_icon_->SetVisible(show_agent_icon);
+  if (show_agent_icon) {
+    const ui::ImageModel resolved_icon = TabGroupStyle::ResolveAgentHeaderIcon(
+        agent_icon_, content_color, kIconSize, GetColorProvider());
+    if (sync_icon_->GetImageModel() != resolved_icon) {
+      sync_icon_->SetImage(resolved_icon);
+    }
   }
 
   // Update editor bubble button.
@@ -824,9 +817,20 @@ void TabGroupHeaderView::UpdateBackground() {
   }
   const float focus_progress = focus_animation_state_.progress.value_or(
       delegate_->ShouldUseFocusedHeaderStyle() ? 1.0f : 0.0f);
-  SetBackground(views::CreateRoundedRectBackground(
-      GetBackgroundColor(),
-      TabGroupStyle::GetHeaderCornerRadii(orientation_, focus_progress)));
+  const gfx::RoundedCornersF radii =
+      TabGroupStyle::GetHeaderCornerRadii(orientation_, focus_progress);
+  const bool is_blending_color =
+      (focus_animation_state_.blend_color_id.has_value() ||
+       focus_animation_state_.blend_is_agent) &&
+      focus_animation_state_.color_blend > 0.0f;
+  if (HasAgentIcon() && !is_blending_color) {
+    SetBackground(TabGroupStyle::CreateAgentHeaderBackground(
+        kColorTabGroupAgentHeaderBackgroundGradientStart,
+        kColorTabGroupAgentHeaderBackgroundGradientEnd, radii));
+    return;
+  }
+  SetBackground(
+      views::CreateRoundedRectBackground(GetBackgroundColor(), radii));
 }
 
 void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility(
@@ -900,8 +904,8 @@ void TabGroupHeaderView::ShowEditorBubble() {
 
 gfx::Insets TabGroupHeaderView::ApplyTitleVisualCenteringOffset(
     gfx::Insets insets) const {
-  if (orientation_ == TabStripOrientation::kHorizontal && !is_shared_ &&
-      (!attention_indicator_ || !attention_indicator_->GetVisible())) {
+  if (orientation_ == TabStripOrientation::kHorizontal &&
+      (!sync_icon_ || !sync_icon_->GetVisible())) {
     const int offset =
         GetTitleVisualCenteringOffset(tab_group_visual_data_.title());
     return gfx::Insets::TLBR(insets.top(), insets.left() + offset,

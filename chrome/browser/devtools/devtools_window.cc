@@ -123,8 +123,9 @@
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
-#include "base/android/jni_array.h"
+#include "third_party/jni_zero/jni_zero.h"
+
+// Must come after headers that provide symbols used by @JniType.
 #include "chrome/android/chrome_jni_headers/DevToolsActivity_jni.h"
 #else
 #include "chrome/browser/devtools/devtools_policy_dialog.h"
@@ -1120,7 +1121,7 @@ void DevToolsWindow::Show(const DevToolsToggleAction& action) {
   if (!owned_main_web_contents_ || launched_activity_) {
     return;
   }
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   Java_DevToolsActivity_launchDevToolsActivity(
       env, main_web_contents_->GetJavaWebContents());
 
@@ -2221,10 +2222,9 @@ void DevToolsWindow::ShowCertificateViewer(const std::string& cert_chain) {
   if (!main_web_contents_) {
     return;
   }
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   Java_DevToolsActivity_showCertificateViewer(
-      env, main_web_contents_->GetJavaWebContents(),
-      base::android::ToJavaArrayOfByteArray(env, decoded));
+      env, main_web_contents_->GetJavaWebContents(), decoded);
 #else
   WebContents* inspected_contents =
       is_docked_ ? GetInspectedWebContents() : main_web_contents_.get();

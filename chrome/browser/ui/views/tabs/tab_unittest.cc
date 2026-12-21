@@ -8,16 +8,18 @@
 
 #include <memory>
 #include <utility>
+#include <variant>
 
 #include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
+#include "base/test/icu_test_util.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
-#include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/features.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
+#include "chrome/browser/ui/tabs/tab_accessibility.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/tab_types.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -25,7 +27,6 @@
 #include "chrome/browser/ui/views/tabs/fake_tab_slot_controller.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/tab/alert_indicator_button.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
@@ -37,22 +38,24 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_test_widget.h"
 #include "chrome/test/views/chrome_views_test_base.h"
-#include "components/collaboration/public/messaging/message.h"
-#include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_alert.h"
+#include "components/vector_icons/vector_icons.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/pointer/touch_ui_controller.h"
-#include "ui/base/unowned_user_data/unowned_user_data_host.h"
+#include "ui/color/color_id.h"
+#include "ui/compositor/canvas_painter.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/favicon_size.h"
 #include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_unittest_util.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/flex_layout.h"
+#include "ui/views/paint_info.h"
 #include "ui/views/test/views_test_utils.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
@@ -61,26 +64,6 @@ using ::testing::NiceMock;
 using views::Widget;
 
 namespace {
-
-using collaboration::messaging::CollaborationEvent;
-using collaboration::messaging::PersistentMessage;
-using collaboration::messaging::PersistentNotificationType;
-
-PersistentMessage CreateMessage(std::string given_name,
-                                CollaborationEvent event) {
-  data_sharing::GroupMember user;
-  user.given_name = given_name;
-
-  collaboration::messaging::MessageAttribution attr;
-  attr.triggering_user = user;
-
-  collaboration::messaging::PersistentMessage message;
-  message.collaboration_event = event;
-  message.attribution = attr;
-  message.type = PersistentNotificationType::CHIP;
-
-  return message;
-}
 
 // Provides a custom toolbar image, so active tabs paint a theme image fill.
 class ToolbarImageThemeProvider : public TestThemeProvider {
@@ -118,6 +101,25 @@ class TabTest : public ChromeViewsTestBase {
 
   static views::ImageButton* GetAlertIndicator(Tab* tab) {
     return tab->alert_indicator_button_;
+  }
+
+  static const ui::ImageModel& GetShowingAgentIcon(
+      const AlertIndicatorButton* indicator) {
+    return indicator->showing_agent_icon_;
+  }
+
+  static bool HasAlertFadeAnimation(const AlertIndicatorButton* indicator) {
+    return indicator->fade_animation_ != nullptr;
+  }
+
+  static void PaintAlertIndicatorContents(AlertIndicatorButton* indicator,
+                                          gfx::Canvas* canvas) {
+    indicator->PaintButtonContents(canvas);
+  }
+
+  static const gfx::ImageSkia& GetCachedAgentIcon(
+      const AlertIndicatorButton* indicator) {
+    return indicator->cached_agent_icon_skia_;
   }
 
   static TabCloseButton* GetCloseButton(Tab* tab) { return tab->close_button_; }
@@ -369,27 +371,6 @@ class TabContentsTest : public ChromeViewsTestBase {
   void StopAnimation(Tab* tab) {
     ASSERT_TRUE(tab->alert_indicator_button_->fade_animation_);
     tab->alert_indicator_button_->fade_animation_->Stop();
-  }
-
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-  GetCollaborationData(ui::UnownedUserDataHost& unowned_user_data_host) {
-    tabs::MockTabInterface mock_tab_interface;
-    MockBrowserWindowInterface mock_browser_window_interface;
-
-    EXPECT_CALL(mock_tab_interface, GetUnownedUserDataHost())
-        .Times(1)
-        .WillRepeatedly(testing::ReturnRef(unowned_user_data_host));
-
-    EXPECT_CALL(mock_tab_interface, GetBrowserWindowInterface())
-        .Times(1)
-        .WillRepeatedly(testing::Return(&mock_browser_window_interface));
-
-    EXPECT_CALL(mock_browser_window_interface, GetProfile())
-        .Times(1)
-        .WillRepeatedly(testing::Return(profile()));
-
-    return std::make_unique<tab_groups::CollaborationMessagingTabData>(
-        &mock_tab_interface);
   }
 
   TestingProfile* profile() { return &profile_; }
@@ -1390,58 +1371,6 @@ TEST_F(TabContentsTest, AccessibleNameChanged) {
   EXPECT_TRUE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
 }
 
-TEST_F(TabContentsTest, AccessibleNameChangesWithCollaborationMessages) {
-  controller_->AddTab(0, TabActive::kInactive, TabPinned::kPinned);
-
-  tabs::TabData old_data = tab_strip_->tab_at(0)->data();
-  tabs::TabData new_data = tab_strip_->tab_at(0)->data();
-  EXPECT_FALSE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
-
-  // Create message for new_data.
-  ui::UnownedUserDataHost unowned_user_data_1;
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging1 = GetCollaborationData(unowned_user_data_1);
-  collaboration_messaging1->set_mocked_avatar_for_testing(gfx::Image());
-  collaboration_messaging1->SetMessage(
-      CreateMessage("Name1", CollaborationEvent::TAB_ADDED));
-  new_data.collaboration_messaging = collaboration_messaging1->GetWeakPtr();
-
-  EXPECT_TRUE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
-
-  // Create message with a different name for old_data.
-  ui::UnownedUserDataHost unowned_user_data_2;
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging2 = GetCollaborationData(unowned_user_data_2);
-  collaboration_messaging2->set_mocked_avatar_for_testing(gfx::Image());
-  collaboration_messaging2->SetMessage(
-      CreateMessage("Name2", CollaborationEvent::TAB_ADDED));
-  old_data.collaboration_messaging = collaboration_messaging2->GetWeakPtr();
-
-  EXPECT_TRUE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
-
-  // Create message with a different event for old_data.
-  ui::UnownedUserDataHost unowned_user_data_3;
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging3 = GetCollaborationData(unowned_user_data_3);
-  collaboration_messaging3->set_mocked_avatar_for_testing(gfx::Image());
-  collaboration_messaging3->SetMessage(
-      CreateMessage("Name1", CollaborationEvent::TAB_UPDATED));
-  old_data.collaboration_messaging = collaboration_messaging3->GetWeakPtr();
-
-  EXPECT_TRUE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
-
-  // Create a duplicate message for old_data.
-  ui::UnownedUserDataHost unowned_user_data_4;
-  std::unique_ptr<tab_groups::CollaborationMessagingTabData>
-      collaboration_messaging4 = GetCollaborationData(unowned_user_data_4);
-  collaboration_messaging4->set_mocked_avatar_for_testing(gfx::Image());
-  collaboration_messaging4->SetMessage(
-      CreateMessage("Name1", CollaborationEvent::TAB_ADDED));
-  old_data.collaboration_messaging = collaboration_messaging4->GetWeakPtr();
-
-  EXPECT_FALSE(tabs::ShouldUpdateAccessibleName(old_data, new_data));
-}
-
 TEST_F(TabTest, HideContentsWhenVeryNarrow) {
   auto controller = std::make_unique<FakeTabSlotController>();
   std::unique_ptr<views::Widget> widget =
@@ -1676,3 +1605,188 @@ TEST_F(TabTest, ContextMenuFromControlReturnMac) {
   EXPECT_TRUE(menu_controller.opened());
 }
 #endif
+
+TEST_F(TabTest, AgentAlertIndicatorBadgeBehavior) {
+  auto controller = std::make_unique<FakeTabSlotController>();
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  Tab* tab = widget->SetContentsView(
+      std::make_unique<Tab>(tabs::TabHandle(1), controller.get()));
+  tab->SetBounds(0, 0, 200, GetLayoutConstant(LayoutConstant::kTabHeight));
+
+  AlertIndicatorButton* indicator = tab->alert_indicator_button_for_testing();
+  ASSERT_NE(nullptr, indicator);
+
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(16, 16);
+  bitmap.eraseColor(SK_ColorRED);
+  const ui::ImageModel custom_icon =
+      ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFrom1xBitmap(bitmap));
+
+  // Entering kAgentWorking uses 20x20 preferred size and displays custom icon.
+  tabs::TabData data;
+  data.alert_state = tabs::TabAlert::kAgentWorking;
+  data.agent_icon = custom_icon;
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(gfx::Size(20, 20), indicator->GetPreferredSize());
+  EXPECT_EQ(tabs::TabAlert::kAgentWorking, indicator->showing_alert_state());
+  EXPECT_EQ(custom_icon, GetShowingAgentIcon(indicator));
+
+  // Transitions between kAgent* states are instant (no fade animation).
+  data.alert_state = tabs::TabAlert::kAgentNeedsAttention;
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(tabs::TabAlert::kAgentNeedsAttention,
+            indicator->showing_alert_state());
+  EXPECT_FALSE(HasAlertFadeAnimation(indicator));
+
+  data.alert_state = tabs::TabAlert::kAgentDone;
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(tabs::TabAlert::kAgentDone, indicator->showing_alert_state());
+  EXPECT_FALSE(HasAlertFadeAnimation(indicator));
+
+  // Painting across all agent states caches the 12x12 resized icon and does not
+  // crash with custom or fallback icons.
+  indicator->SetBounds(0, 0, 20, 20);
+  for (tabs::TabAlert state :
+       {tabs::TabAlert::kAgentWorking, tabs::TabAlert::kAgentNeedsAttention,
+        tabs::TabAlert::kAgentDone}) {
+    data.alert_state = state;
+    tab->SetDataForTesting(data);
+    gfx::Canvas canvas(gfx::Size(20, 20), 1.0f, /*is_opaque=*/false);
+    PaintAlertIndicatorContents(indicator, &canvas);
+    EXPECT_EQ(gfx::Size(12, 12), GetCachedAgentIcon(indicator).size());
+  }
+
+  // Vector icons (e.g., Agent::GetPlaceholderIcon()) are rebuilt directly at
+  // 12x12 in ui::kColorSysPrimary rather than downscaling a 24px raster.
+  data.agent_icon = ui::ImageModel::FromVectorIcon(
+      vector_icons::kExtensionFilledIcon, SK_ColorRED, 24);
+  tab->SetDataForTesting(data);
+  {
+    gfx::Canvas canvas(gfx::Size(20, 20), 1.0f, /*is_opaque=*/false);
+    PaintAlertIndicatorContents(indicator, &canvas);
+    const gfx::ImageSkia expected =
+        ui::ImageModel::FromVectorIcon(vector_icons::kExtensionFilledIcon,
+                                       ui::kColorSysPrimary, 12)
+            .Rasterize(indicator->GetColorProvider());
+    EXPECT_TRUE(gfx::test::AreBitmapsEqual(
+        *expected.bitmap(), *GetCachedAgentIcon(indicator).bitmap()));
+  }
+
+  // Handing off to an agent with an empty icon in the same TabAlert state
+  // updates `showing_agent_icon_` instead of leaving the stale icon stuck.
+  data.agent_icon = ui::ImageModel();
+  tab->SetDataForTesting(data);
+  EXPECT_TRUE(GetShowingAgentIcon(indicator).IsEmpty());
+  {
+    gfx::Canvas canvas(gfx::Size(20, 20), 1.0f, /*is_opaque=*/false);
+    PaintAlertIndicatorContents(indicator, &canvas);
+    EXPECT_EQ(gfx::Size(12, 12), GetCachedAgentIcon(indicator).size());
+  }
+
+  // Clearing the alert to idle preserves the last non-empty icon during
+  // fade-out, then clears it once fade-out completes.
+  data.agent_icon = custom_icon;
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(custom_icon, GetShowingAgentIcon(indicator));
+
+  data.alert_state = std::nullopt;
+  data.agent_icon = ui::ImageModel();
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(tabs::TabAlert::kAgentDone, indicator->showing_alert_state());
+  EXPECT_EQ(custom_icon, GetShowingAgentIcon(indicator));
+
+  StopFadeAnimationIfNecessary(*tab);
+  EXPECT_EQ(std::nullopt, indicator->showing_alert_state());
+  EXPECT_TRUE(GetShowingAgentIcon(indicator).IsEmpty());
+
+  // Non-agent alerts revert to non-20x20 preferred size.
+  data.alert_state = tabs::TabAlert::kAudioPlaying;
+  tab->SetDataForTesting(data);
+  EXPECT_NE(gfx::Size(20, 20), indicator->GetPreferredSize());
+
+  // Under RTL, AlertIndicatorButton::Paint() counter-flips ImageButton's RTL
+  // canvas transform so asymmetric agent icons stay upright while the corner
+  // status dot mirrors to the bottom-left.
+  {
+    base::test::ScopedRestoreICUDefaultLocale rtl_locale("he");
+    ASSERT_TRUE(base::i18n::IsRTL());
+    ASSERT_TRUE(indicator->GetFlipCanvasOnPaintForRTLUI());
+
+    SkBitmap asym_bitmap;
+    asym_bitmap.allocN32Pixels(12, 12);
+    asym_bitmap.eraseColor(SK_ColorRED);
+    asym_bitmap.erase(SK_ColorGREEN, SkIRect::MakeXYWH(6, 0, 6, 12));
+    data.alert_state = tabs::TabAlert::kAgentWorking;
+    data.agent_icon = ui::ImageModel::FromImageSkia(
+        gfx::ImageSkia::CreateFrom1xBitmap(asym_bitmap));
+    tab->SetDataForTesting(data);
+    // Agent-to-agent transitions are instant and clear `fade_animation_` so
+    // the badge paints at full opacity.
+    data.alert_state = tabs::TabAlert::kAgentNeedsAttention;
+    tab->SetDataForTesting(data);
+    tab->SetBounds(0, 0, 20, 20);
+    indicator->SetBounds(0, 0, 20, 20);
+    indicator->SetVisible(true);
+
+    SkBitmap rendered;
+    {
+      ui::CanvasPainter painter(&rendered, indicator->size(), 1.0f,
+                                SK_ColorTRANSPARENT, /*is_pixel_canvas=*/true);
+      indicator->Paint(views::PaintInfo::CreateRootPaintInfo(
+          painter.context(), indicator->size()));
+    }
+
+    // Centered 12x12 icon in the RTL badge (`badge_x = 1.5`, center `10.5`)
+    // occupies x in [5, 16]: left half must remain red and right half green.
+    EXPECT_EQ(SK_ColorRED, rendered.getColor(6, 9));
+    EXPECT_EQ(SK_ColorGREEN, rendered.getColor(14, 9));
+
+    // Needs-attention status dot mirrors to bottom-left (`(3.5, 16.5)`), not
+    // bottom-right.
+    const SkColor dot_color = indicator->GetColorProvider()->GetColor(
+        kColorTabAlertAgentNeedsAttentionDot);
+    EXPECT_EQ(dot_color, rendered.getColor(3, 16));
+    EXPECT_NE(dot_color, rendered.getColor(16, 16));
+  }
+}
+
+TEST_F(TabTest, AgentIndicatorStyleFiltersOnlyRightAlertIndicator) {
+  auto controller = std::make_unique<FakeTabSlotController>();
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  Tab* tab = widget->SetContentsView(
+      std::make_unique<Tab>(tabs::TabHandle(1), controller.get()));
+  AlertIndicatorButton* indicator = tab->alert_indicator_button_for_testing();
+  ASSERT_TRUE(indicator);
+
+  tabs::TabData data;
+  data.title = u"Agent Tab";
+  data.last_committed_url = GURL("https://example.com");
+  data.alert_state = tabs::TabAlert::kAgentWorking;
+  data.non_agent_alert_state = tabs::TabAlert::kAudioPlaying;
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kRightOfTab;
+  tab->SetDataForTesting(data);
+  auto hover_card_alert = [&]() {
+    return std::get<TabCardData>(
+               static_cast<const HoverCardAnchorTarget*>(tab)->data())
+        .alert_data.alert_state;
+  };
+  EXPECT_EQ(tabs::TabAlert::kAgentWorking, indicator->showing_alert_state());
+  EXPECT_EQ(tabs::TabAlert::kAgentWorking, hover_card_alert());
+
+  // Switching to kLeftOfFavicon surfaces the lower-priority non-agent alert in
+  // AlertIndicatorButton while keeping the agent alert in hover card data.
+  data.agent_tab_indicator_style = tabs::AgentTabIndicatorStyle::kLeftOfFavicon;
+  tab->SetDataForTesting(data);
+  EXPECT_EQ(tabs::TabAlert::kAudioPlaying, indicator->showing_alert_state());
+  EXPECT_EQ(tabs::TabAlert::kAgentWorking, hover_card_alert());
+
+  // With no non-agent alert active, AlertIndicatorButton clears once fade-out
+  // completes while hover card data still reports the agent state.
+  data.non_agent_alert_state = std::nullopt;
+  tab->SetDataForTesting(data);
+  StopFadeAnimationIfNecessary(*tab);
+  EXPECT_EQ(std::nullopt, indicator->showing_alert_state());
+  EXPECT_EQ(tabs::TabAlert::kAgentWorking, hover_card_alert());
+}

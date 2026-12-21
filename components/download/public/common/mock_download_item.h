@@ -59,6 +59,7 @@ class MockDownloadItem : public DownloadItem {
   MOCK_CONST_METHOD0(GetState, DownloadState());
   MOCK_CONST_METHOD0(GetLastReason, DownloadInterruptReason());
   MOCK_CONST_METHOD0(IsPaused, bool());
+  MOCK_METHOD(bool, IsResuming, (), (const, override));
   MOCK_CONST_METHOD0(AllowMetered, bool());
   MOCK_CONST_METHOD0(IsTemporary, bool());
   MOCK_CONST_METHOD0(CanResume, bool());
@@ -93,6 +94,7 @@ class MockDownloadItem : public DownloadItem {
   MOCK_CONST_METHOD0(GetForcedFilePath, const base::FilePath&());
   MOCK_CONST_METHOD0(GetTemporaryFilePath, base::FilePath());
   MOCK_CONST_METHOD0(GetFileNameToReportUser, base::FilePath());
+  MOCK_CONST_METHOD0(GetDisplayName, base::FilePath());
   MOCK_CONST_METHOD0(GetTargetDisposition, TargetDisposition());
   MOCK_CONST_METHOD0(GetHash, const std::string&());
   MOCK_CONST_METHOD0(GetHashState, const std::string&());

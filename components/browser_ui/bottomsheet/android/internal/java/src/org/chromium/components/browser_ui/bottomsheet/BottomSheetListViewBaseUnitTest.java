@@ -21,6 +21,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -174,7 +175,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Before
     public void setUp() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = new View(activity);
         mListViewBase = new TestBottomSheetListView(mMockBottomSheetController, contentView);
     }
@@ -302,7 +303,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testOnSheetStateChanged_HalfState_StandardMode_SuppressesLayout() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         RecyclerView recyclerView = new RecyclerView(activity);
         mListViewBase.setSheetItemListView(recyclerView);
 
@@ -326,7 +327,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testOnSheetStateChanged_HalfState_LargeFormFactor_DoesNotSuppressLayout() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         RecyclerView recyclerView = new RecyclerView(activity);
         mListViewBase.setSheetItemListView(recyclerView);
 
@@ -349,7 +350,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testOnSheetStateChanged_HiddenState_UnsuppressesLayout() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         RecyclerView recyclerView = new RecyclerView(activity);
         mListViewBase.setSheetItemListView(recyclerView);
 
@@ -376,7 +377,8 @@ public class BottomSheetListViewBaseUnitTest {
     }
 
     private static class RealMeasuringBottomSheetListView extends BottomSheetListViewBase {
-        private View mHandlebar;
+        private @Nullable View mHandlebar;
+        private boolean mShowHandlebar;
         private @Nullable View mHeaderView;
         private @Px int mConclusiveMarginHeightPx;
         private Set<Integer> mListedItemTypes = Set.of(0);
@@ -388,8 +390,12 @@ public class BottomSheetListViewBaseUnitTest {
             mHandlebar = contentView;
         }
 
-        void setHandlebarForTesting(View handlebar) {
+        void setHandlebarForTesting(@Nullable View handlebar) {
             mHandlebar = handlebar;
+        }
+
+        void setShowHandlebarForTesting(boolean showHandlebar) {
+            mShowHandlebar = showHandlebar;
         }
 
         void setHeaderViewForTesting(@Nullable View headerView) {
@@ -409,8 +415,13 @@ public class BottomSheetListViewBaseUnitTest {
         }
 
         @Override
-        protected View getHandlebar() {
-            return mHandlebar;
+        public boolean showHandlebar() {
+            return mShowHandlebar;
+        }
+
+        @Override
+        protected @Nullable View getHandlebar() {
+            return mHandlebar != null ? mHandlebar : super.getHandlebar();
         }
 
         @Override
@@ -466,7 +477,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testMeasurementCaching_ReturnsCachedHeightWhileScrolled() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = new View(activity);
         contentView.measure(
                 View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
@@ -537,7 +548,7 @@ public class BottomSheetListViewBaseUnitTest {
     @Test
     public void testLayoutDirection_Rtl() {
         LocalizationUtils.setRtlForTesting(true);
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
         View contentView = new View(activity);
         TestBottomSheetListView listView =
@@ -548,7 +559,7 @@ public class BottomSheetListViewBaseUnitTest {
     @Test
     public void testLayoutDirection_Ltr() {
         LocalizationUtils.setRtlForTesting(false);
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.getApplicationInfo().flags |= ApplicationInfo.FLAG_SUPPORTS_RTL;
         View contentView = new View(activity);
         TestBottomSheetListView listView =
@@ -616,7 +627,7 @@ public class BottomSheetListViewBaseUnitTest {
         // When the list view has not been initialized, canDragSheet should return false.
         assertFalse(mListViewBase.canDragSheet(event));
 
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         FrameLayout contentView = new FrameLayout(activity);
         RecyclerView recyclerView = new RecyclerView(activity);
         contentView.addView(recyclerView);
@@ -802,7 +813,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testDesiredHeight_WhenMoreThanThreeItems_FourthItemPeeks() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = createMeasurableContentView(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -854,7 +865,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testDesiredHeight_WhenMoreThanFourItems_IgnoresFifthItemAndBeyond() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = createMeasurableContentView(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -930,7 +941,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testHeight_FooterHiddenInHalfState_ShownInFullState() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = createMeasurableContentView(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -1002,7 +1013,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testAdapterChanges_WhileScrolled_SheetReportsNewHeights() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = createMeasurableContentView(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -1084,7 +1095,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testSheetClosed_NotifiesDismissHandlerAndRemovesObserver() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = new View(activity);
         TestBottomSheetListView listView =
                 new TestBottomSheetListView(mMockBottomSheetController, contentView);
@@ -1118,7 +1129,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testDestroy_RemovesAllObservers() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = new View(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -1262,7 +1273,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_SingleItem_RoundsAllCorners() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         View view0 = new View(activity);
@@ -1287,7 +1298,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_TwoItems_RoundsTopAndBottomSeparately() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         View view0 = new View(activity);
@@ -1309,7 +1320,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_MultipleItems_RoundsTopMiddleAndBottom() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         View view0 = new View(activity);
@@ -1349,7 +1360,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_SkipsHeadersAndFooters() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         final int headerType = 1;
@@ -1389,7 +1400,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_WhenAllItemsSkipped_DoesNotAddDecorations() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         View view0 = new View(activity);
@@ -1410,7 +1421,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_MultipleSections_RoundsEachSectionIndependently() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         final int titleType = 1;
@@ -1477,7 +1488,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testItemDivider_WhenScrolled_UsesAdapterPositionInsteadOfChildIndex() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.Theme_BrowserUI_DayNight);
 
         final int titleType = 1;
@@ -1576,7 +1587,7 @@ public class BottomSheetListViewBaseUnitTest {
     // the sheet's side margins.
     @Test
     public void testRemeasure_insetsItemListBySideMargins() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         @Px int sideMarginPx = 48;
@@ -1596,7 +1607,7 @@ public class BottomSheetListViewBaseUnitTest {
     // therefore reports no width of its own.
     @Test
     public void testRemeasure_beforeSheetIsCreated_fallsBackToWindowWidth() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         @Px int sideMarginPx = 48;
@@ -1618,7 +1629,7 @@ public class BottomSheetListViewBaseUnitTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp")
     public void testRemeasure_wideWindow_usesSheetWidthRatherThanWindowWidth() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         @Px int sideMarginPx = 48;
@@ -1640,7 +1651,7 @@ public class BottomSheetListViewBaseUnitTest {
     // of a negative one.
     @Test
     public void testRemeasure_sideMarginsWiderThanSheet_clampsItemListWidthToZero() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         @Px int sheetWidthPx = 100;
@@ -1664,7 +1675,7 @@ public class BottomSheetListViewBaseUnitTest {
     @Test
     @Config(qualifiers = "w1920dp-h1080dp")
     public void testHeightRatios_RemeasuresWhenMaxSheetWidthChangesDuringShow() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         itemList.setAdapter(
@@ -1750,7 +1761,7 @@ public class BottomSheetListViewBaseUnitTest {
     // needsRemeasure() to trigger a remeasure on the next ratio query.
     @Test
     public void testHeightRatios_invalidateMeasurementCache_triggersRemeasureOnNextQuery() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         WidthRecordingView contentView = new WidthRecordingView(activity);
         WidthRecordingRecyclerView itemList = new WidthRecordingRecyclerView(activity);
         RecyclerView.Adapter<RecyclerView.ViewHolder> adapter =
@@ -1827,7 +1838,7 @@ public class BottomSheetListViewBaseUnitTest {
 
     @Test
     public void testHeightRatios_withEmptyAdapter_doesNotThrowAssertionAndReturnsNonListHeight() {
-        Activity activity = Robolectric.setupActivity(Activity.class);
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         View contentView = createMeasurableContentView(activity);
         RealMeasuringBottomSheetListView listView =
                 new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
@@ -1907,5 +1918,184 @@ public class BottomSheetListViewBaseUnitTest {
         assertTrue(
                 "Height ratio should reflect non-list elements instead of full available height",
                 fullRatio < 1.0f);
+    }
+
+    private @Px int measureBuiltInHandlebarHeight(Activity activity, boolean isLargeFormFactor) {
+        int layoutId = isLargeFormFactor ? R.layout.bottom_sheet_desktop : R.layout.bottom_sheet;
+        LayoutInflater inflater = LayoutInflater.from(activity);
+        BottomSheetView sheetView = (BottomSheetView) inflater.inflate(layoutId, /* root= */ null);
+        @Px int handlebarHeight = sheetView.getHandlebarMeasuredHeight(1000, 1000);
+        assertTrue(handlebarHeight > 0);
+        return handlebarHeight;
+    }
+
+    private void assertBuiltInHandlebarHeight(
+            boolean isLargeFormFactor,
+            @Px int contentPaddingTop,
+            @Px int listTopMargin,
+            @Px int listBottomMargin) {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.setTheme(R.style.Theme_BrowserUI_DayNight);
+        @Px int handlebarHeight = measureBuiltInHandlebarHeight(activity, isLargeFormFactor);
+        final int listedType = 0;
+        final int footerType = 1;
+        final int itemHeight = 100;
+        final int footerHeight = 80;
+        final int conclusiveMargin = 22;
+
+        View contentView = createMeasurableContentView(activity);
+        contentView.setPadding(0, contentPaddingTop, 0, 0);
+        RealMeasuringBottomSheetListView listView =
+                new RealMeasuringBottomSheetListView(mMockBottomSheetController, contentView);
+        listView.setHandlebarForTesting(null);
+        listView.setShowHandlebarForTesting(true);
+        listView.setConclusiveMarginHeightPxForTesting(conclusiveMargin);
+        listView.setListedItemTypesForTesting(Set.of(listedType));
+        listView.setFooterItemTypesForTesting(Set.of(footerType));
+        when(mMockBottomSheetController.isLargeFormFactorUiEnabled(listView))
+                .thenReturn(isLargeFormFactor);
+
+        List<View> childViews =
+                List.of(
+                        createMeasurableChildView(activity, itemHeight, 0, 0),
+                        createMeasurableChildView(activity, footerHeight, 0, 0));
+        RecyclerView recyclerView = createMeasurableSheetRecyclerView(activity, childViews);
+        ViewGroup.MarginLayoutParams listParams =
+                new ViewGroup.MarginLayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        listParams.topMargin = listTopMargin;
+        listParams.bottomMargin = listBottomMargin;
+        recyclerView.setLayoutParams(listParams);
+        listView.setSheetItemListView(recyclerView);
+        listView.setSheetItemListAdapter(createSheetAdapter(List.of(listedType, footerType)));
+
+        assertNull(listView.getHandlebar());
+        assertEquals(
+                handlebarHeight + contentPaddingTop + listTopMargin + itemHeight + conclusiveMargin,
+                listView.getDesiredSheetHeightPx());
+        assertEquals(
+                handlebarHeight
+                        + contentPaddingTop
+                        + listTopMargin
+                        + listBottomMargin
+                        + itemHeight
+                        + footerHeight,
+                listView.getMaximumSheetHeightPx());
+    }
+
+    @Test
+    public void testBuiltInHandlebarHeightAndListMargins_StandardMode() {
+        assertBuiltInHandlebarHeight(
+                /* isLargeFormFactor= */ false,
+                /* contentPaddingTop= */ 0,
+                /* listTopMargin= */ 12,
+                /* listBottomMargin= */ 18);
+    }
+
+    @Test
+    public void testBuiltInHandlebarHeightAndListMargins_LargeFormFactor() {
+        assertBuiltInHandlebarHeight(
+                /* isLargeFormFactor= */ true,
+                /* contentPaddingTop= */ 0,
+                /* listTopMargin= */ 12,
+                /* listBottomMargin= */ 18);
+    }
+
+    @Test
+    public void testBuiltInHandlebarHeightAndContentPadding_StandardMode() {
+        assertBuiltInHandlebarHeight(
+                /* isLargeFormFactor= */ false,
+                /* contentPaddingTop= */ 14,
+                /* listTopMargin= */ 0,
+                /* listBottomMargin= */ 0);
+    }
+
+    @Test
+    public void testBuiltInHandlebarHeightAndContentPadding_LargeFormFactor() {
+        assertBuiltInHandlebarHeight(
+                /* isLargeFormFactor= */ true,
+                /* contentPaddingTop= */ 14,
+                /* listTopMargin= */ 0,
+                /* listBottomMargin= */ 0);
+    }
+
+    // Verifies that getHeaderAndHandlebarHeightPx sums the custom handlebar and header heights with
+    // vertical margins when showHandlebar() is false, treating null views as 0.
+    @Test
+    public void testGetHeaderAndHandlebarHeightPx_CustomHandlebar() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        RealMeasuringBottomSheetListView listView =
+                new RealMeasuringBottomSheetListView(
+                        mMockBottomSheetController, createMeasurableContentView(activity));
+        final int handlebarHeight = 10;
+        final int handlebarTopMargin = 4;
+        final int handlebarBottomMargin = 6;
+        final int expectedHandlebarHeight =
+                handlebarHeight + handlebarTopMargin + handlebarBottomMargin;
+        final int headerHeight = 32;
+        final int headerTopMargin = 8;
+        final int headerBottomMargin = 12;
+        final int expectedHeaderHeight = headerHeight + headerTopMargin + headerBottomMargin;
+
+        listView.setShowHandlebarForTesting(false);
+        listView.setHandlebarForTesting(
+                createMeasurableChildView(
+                        activity, handlebarHeight, handlebarTopMargin, handlebarBottomMargin));
+        listView.setHeaderViewForTesting(null);
+        assertEquals(expectedHandlebarHeight, listView.getHeaderAndHandlebarHeightPx());
+
+        listView.setHeaderViewForTesting(
+                createMeasurableChildView(
+                        activity, headerHeight, headerTopMargin, headerBottomMargin));
+        assertEquals(
+                expectedHandlebarHeight + expectedHeaderHeight,
+                listView.getHeaderAndHandlebarHeightPx());
+
+        listView.setHandlebarForTesting(null);
+        assertEquals(expectedHeaderHeight, listView.getHeaderAndHandlebarHeightPx());
+    }
+
+    // Verifies that getHeaderAndHandlebarHeightPx combines the built-in handlebar height with the
+    // optional header height across standard and large form factor modes when showHandlebar() is
+    // true.
+    @Test
+    public void testGetHeaderAndHandlebarHeightPx_BuiltInHandlebar() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.setTheme(R.style.Theme_BrowserUI_DayNight);
+        RealMeasuringBottomSheetListView listView =
+                new RealMeasuringBottomSheetListView(
+                        mMockBottomSheetController, createMeasurableContentView(activity));
+        final int headerHeight = 32;
+        final int headerTopMargin = 8;
+        final int headerBottomMargin = 12;
+        final int expectedHeaderHeight = headerHeight + headerTopMargin + headerBottomMargin;
+
+        listView.setShowHandlebarForTesting(true);
+        listView.setHandlebarForTesting(null);
+
+        @Px
+        int standardHandlebarHeight =
+                measureBuiltInHandlebarHeight(activity, /* isLargeFormFactor= */ false);
+        when(mMockBottomSheetController.isLargeFormFactorUiEnabled(listView)).thenReturn(false);
+        listView.setHeaderViewForTesting(null);
+        assertEquals(standardHandlebarHeight, listView.getHeaderAndHandlebarHeightPx());
+
+        listView.setHeaderViewForTesting(
+                createMeasurableChildView(
+                        activity, headerHeight, headerTopMargin, headerBottomMargin));
+        assertEquals(
+                standardHandlebarHeight + expectedHeaderHeight,
+                listView.getHeaderAndHandlebarHeightPx());
+
+        @Px
+        int desktopHandlebarHeight =
+                measureBuiltInHandlebarHeight(activity, /* isLargeFormFactor= */ true);
+        when(mMockBottomSheetController.isLargeFormFactorUiEnabled(listView)).thenReturn(true);
+        assertEquals(
+                desktopHandlebarHeight + expectedHeaderHeight,
+                listView.getHeaderAndHandlebarHeightPx());
+
+        listView.setHeaderViewForTesting(null);
+        assertEquals(desktopHandlebarHeight, listView.getHeaderAndHandlebarHeightPx());
     }
 }

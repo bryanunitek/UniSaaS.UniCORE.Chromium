@@ -243,8 +243,6 @@ class CORE_EXPORT HTMLCapabilityElementBase
   FRIEND_TEST_ALL_PREFIXES(
       HTMLCapabilityElementBaseIntersectionTest,
       IntersectionVisibleAfterRecentAttachedIntervalExpired);
-  FRIEND_TEST_ALL_PREFIXES(HTMLCapabilityElementBaseFencedFrameTest,
-                           NotAllowedInFencedFrame);
   FRIEND_TEST_ALL_PREFIXES(HTMLCapabilityElementBaseSimTest,
                            BlockedByMissingFrameAncestorsCSP);
   FRIEND_TEST_ALL_PREFIXES(HTMLCapabilityElementBaseSimTest,
@@ -478,10 +476,7 @@ class CORE_EXPORT HTMLCapabilityElementBase
     // string if |is_valid| is true.
     AtomicString invalid_reason;
 
-    bool operator==(const ClickingEnabledState& other) const {
-      return is_valid == other.is_valid &&
-             invalid_reason == other.invalid_reason;
-    }
+    bool operator==(const ClickingEnabledState& other) const = default;
   };
 
   ClickingEnabledState GetClickingEnabledState() const;

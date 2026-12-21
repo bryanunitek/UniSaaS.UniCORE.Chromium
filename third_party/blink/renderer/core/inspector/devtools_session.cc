@@ -16,6 +16,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
+#include "third_party/blink/public/mojom/devtools/devtools_network_event.mojom-blink.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/inspector/devtools_agent.h"
@@ -113,6 +114,16 @@ v8_inspector::V8EmbedderState ConvertEmbedderState(
   }
   return embedder_state;
 }
+
+// Tracks the outermost active DeferProtocolNotificationsScope on the current
+// thread (or nullptr if none is active) so synchronous
+// FlushProtocolNotifications() calls can register their session to be flushed
+// once the outermost scope exits. Uses namespace-scope thread_local storage
+// because DevTools sessions can run on the main thread or worker threads, so
+// deferral state must be isolated per thread without heap allocation on the
+// uncontended path.
+constinit thread_local DevToolsSession::DeferProtocolNotificationsScope*
+    g_outermost_defer_scope = nullptr;
 }  // namespace
 
 // Created and stored in unique_ptr on UI.
@@ -287,6 +298,7 @@ bool DevToolsSession::IsDetached() {
 
 void DevToolsSession::Append(InspectorAgent* agent) {
   agents_.push_back(agent);
+  agent->SetDevToolsSession(this);
   agent->Init(agent_->probe_sink_.Get(), inspector_backend_dispatcher_.get(),
               &session_state_, v8_session_);
 }
@@ -452,16 +464,42 @@ void DevToolsSession::SendProtocolResponse(int call_id,
       session_state_.TakeUpdates());
 }
 
+DevToolsSession::QueuedNotification::QueuedNotification(
+    base::OnceCallback<std::vector<uint8_t>()> serialize)
+    : serialize(std::move(serialize)) {}
+DevToolsSession::QueuedNotification::QueuedNotification(
+    mojom::blink::DevToolsNetworkEventPtr event)
+    : network_event(std::move(event)) {}
+DevToolsSession::QueuedNotification::QueuedNotification(QueuedNotification&&) =
+    default;
+DevToolsSession::QueuedNotification&
+DevToolsSession::QueuedNotification::operator=(QueuedNotification&&) = default;
+DevToolsSession::QueuedNotification::~QueuedNotification() = default;
+
+void DevToolsSession::SendNetworkEvent(
+    mojom::blink::DevToolsNetworkEventPtr event) {
+  DCHECK(event);
+  if (IsDetached()) {
+    return;
+  }
+  // Queue typed Network reports alongside protocol notifications so
+  // ReportNetworkEvent() and DispatchProtocolNotification() are sent on
+  // `host_remote_` in strict FIFO order (for example, keeping
+  // Network.requestWillBeSent ordered with Page.* and Runtime.* events) and
+  // flush together in FlushProtocolNotifications().
+  notification_queue_.push_back(QueuedNotification(std::move(event)));
+}
+
 void DevToolsSession::SendProtocolNotification(
     std::unique_ptr<protocol::Serializable> notification) {
   if (IsDetached()) {
     return;
   }
-  notification_queue_.push_back(BindOnce(
+  notification_queue_.push_back(QueuedNotification(BindOnce(
       [](std::unique_ptr<protocol::Serializable> notification) {
         return notification->Serialize();
       },
-      std::move(notification)));
+      std::move(notification))));
 }
 
 void DevToolsSession::sendNotification(
@@ -469,19 +507,54 @@ void DevToolsSession::sendNotification(
   if (IsDetached()) {
     return;
   }
-  notification_queue_.push_back(BindOnce(
+  notification_queue_.push_back(QueuedNotification(BindOnce(
       [](std::unique_ptr<v8_inspector::StringBuffer> notification) {
         return Get8BitStringFrom(notification.get());
       },
-      std::move(notification)));
+      std::move(notification))));
 }
 
 void DevToolsSession::flushProtocolNotifications() {
   FlushProtocolNotifications();
 }
 
+DevToolsSession::DeferProtocolNotificationsScope::
+    DeferProtocolNotificationsScope() {
+  if (!g_outermost_defer_scope) {
+    g_outermost_defer_scope = this;
+  }
+}
+
+DevToolsSession::DeferProtocolNotificationsScope::
+    ~DeferProtocolNotificationsScope() {
+  if (g_outermost_defer_scope == this) {
+    g_outermost_defer_scope = nullptr;
+    for (DevToolsSession* session : deferred_sessions_) {
+      session->FlushProtocolNotifications();
+    }
+  }
+}
+
+// static
+DevToolsSession::DeferProtocolNotificationsScope*
+DevToolsSession::DeferProtocolNotificationsScope::Current() {
+  return g_outermost_defer_scope;
+}
+
+void DevToolsSession::DeferProtocolNotificationsScope::DeferSession(
+    DevToolsSession* session) {
+  DCHECK(session);
+  if (deferred_sessions_.Find(session) == kNotFound) {
+    deferred_sessions_.push_back(session);
+  }
+}
+
 void DevToolsSession::FlushProtocolNotifications() {
   if (IsDetached()) {
+    return;
+  }
+  if (auto* scope = DeferProtocolNotificationsScope::Current()) {
+    scope->DeferSession(this);
     return;
   }
   // Only a handful of commands can be interrupting, and these generally
@@ -499,11 +572,26 @@ void DevToolsSession::FlushProtocolNotifications() {
     return;
   }
   if (v8_session_) {
-    v8_session_state_cbor_.Set(v8_session_->state());
+    bool has_protocol_notification = false;
+    for (wtf_size_t i = 0; i < notification_queue_.size(); ++i) {
+      if (!notification_queue_[i].network_event) {
+        has_protocol_notification = true;
+        break;
+      }
+    }
+    if (has_protocol_notification) {
+      v8_session_state_cbor_.Set(v8_session_->state());
+    }
   }
   for (wtf_size_t i = 0; i < notification_queue_.size(); ++i) {
+    if (notification_queue_[i].network_event) {
+      host_remote_->ReportNetworkEvent(
+          std::move(notification_queue_[i].network_event));
+      continue;
+    }
     host_remote_->DispatchProtocolNotification(
-        FinalizeMessage(std::move(notification_queue_[i]).Run(), std::nullopt),
+        FinalizeMessage(std::move(notification_queue_[i].serialize).Run(),
+                        std::nullopt),
         session_state_.TakeUpdates());
   }
   notification_queue_.clear();

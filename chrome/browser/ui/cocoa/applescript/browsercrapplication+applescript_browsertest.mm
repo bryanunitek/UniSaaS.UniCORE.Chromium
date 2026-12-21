@@ -2,14 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 
-#include "base/apple/foundation_util.h"
+#import "base/apple/foundation_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
-#include "chrome/browser/ui/cocoa/applescript/bookmark_folder_applescript.h"
+#import "chrome/browser/ui/cocoa/applescript/bookmark_folder_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/browsercrapplication+applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
 #import "chrome/browser/ui/cocoa/applescript/profile_applescript.h"
@@ -19,14 +19,14 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "content/public/test/browser_test.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "testing/gtest_mac.h"
-#include "ui/gfx/geometry/size.h"
+#import "testing/gtest_mac.h"
+#include "ui/gfx/geometry/rect.h"
 
 using BrowserCrApplicationAppleScriptTest = InProcessBrowserTest;
 
-// Create windows of different |Type|.
+// Create windows of different `Type`.
 IN_PROC_BROWSER_TEST_F(BrowserCrApplicationAppleScriptTest, Creation) {
-  // Create additional |BrowserWindowInterface*| objects of different type.
+  // Create additional `BrowserWindowInterface*` objects of different type.
   Profile* profile = browser()->GetProfile();
   ProfileAppleScript* as_profile =
       [[ProfileAppleScript alloc] initWithProfile:profile];
@@ -56,7 +56,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCrApplicationAppleScriptTest,
   // Emulate what AppleScript would do when creating a new window.
   // Emulate a script like:
   //
-  //   set var to make new window with properties {visible:false}|.
+  //   set var to make new window with properties {visible:false}
   WindowAppleScript* aWindow = [[WindowAppleScript alloc] init];
   NSString* unique_id = [aWindow.uniqueID copy];
   [aWindow setValue:@YES forKey:@"visible"];

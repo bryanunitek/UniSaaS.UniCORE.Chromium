@@ -66,7 +66,7 @@ inline void RecordDownstreamPayloadDropped(DownstreamPayloadDropReason reason) {
 }
 
 // Command variant of a downstream control payload delivered to
-// `ControlTransportHandler::OnMessage()`. Values 1-6 mirror the
+// `ControlTransportHandler::OnMessage()`. Values 1-9 mirror the
 // `ControlCommand` proto oneof field numbers, with `kUnspecified` used for
 // unset, unrecognized, or unparsable payloads. These values are persisted to
 // logs. Entries should not be renumbered and numeric values should never be
@@ -81,7 +81,10 @@ enum class DownstreamControlCommand {
   kStartSessionAck = 4,
   kResendUpstream = 5,
   kUpstreamUnavailable = 6,
-  kMaxValue = kUpstreamUnavailable,
+  kDownstreamUnavailable = 7,
+  kReconnectSession = 8,
+  kReconnectSessionAck = 9,
+  kMaxValue = kReconnectSessionAck,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/stream_transport/enums.xml:StreamTransportDownstreamControlCommand)
 

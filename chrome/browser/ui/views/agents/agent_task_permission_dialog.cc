@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/constrained_window/constrained_window_views.h"
+#include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/elide_url.h"
 #include "components/vector_icons/vector_icons.h"
@@ -32,7 +33,9 @@
 #include "ui/base/models/simple_combobox_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/color/color_id.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/gfx/text_elider.h"
@@ -45,8 +48,6 @@
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
-#include "ui/views/controls/scrollbar/scroll_bar.h"
-#include "ui/views/controls/scrollbar/scroll_bar_views.h"
 #include "ui/views/controls/separator.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
@@ -191,11 +192,19 @@ class TabPermissionsSectionView final : public views::BoxLayoutView {
 
     auto scroll_view = std::make_unique<views::ScrollView>();
     scroll_view->ClipHeightTo(0, kMaxTabListHeight);
-    scroll_view->SetBackgroundColor(std::nullopt);
+    // Paint an opaque card surface so subpixel-rendered row labels never hit a
+    // transparent viewport or contents layer during painting.
+    scroll_view->SetBackgroundColor(ui::kColorSysSurface);
+    // Back the scroll view with a layer so rounded corners clip its opaque
+    // background, scrolled rows, and scrollbar inside the card's border.
+    scroll_view->SetPaintToLayer();
+    // Inset the radius by the border width to follow the card's inner edge.
+    scroll_view->layer()->SetRoundedCornerRadius(
+        gfx::RoundedCornersF(kCardCornerRadius - kCardBorderThickness));
     scroll_view->SetHorizontalScrollBarMode(
         views::ScrollView::ScrollBarMode::kDisabled);
-    scroll_view->SetVerticalScrollBar(std::make_unique<views::ScrollBarViews>(
-        views::ScrollBar::Orientation::kVertical));
+    // Keep ScrollView's default platform vertical scrollbar so overlay and
+    // Cocoa themes receive the scrollbar implementation they expect.
 
     auto rows_container = std::make_unique<views::BoxLayoutView>();
     rows_container->SetOrientation(views::BoxLayout::Orientation::kVertical);
@@ -219,8 +228,22 @@ class TabPermissionsSectionView final : public views::BoxLayoutView {
           gfx::Insets::VH(kTabRowPaddingVertical, kTabRowPaddingHorizontal));
       row->SetBetweenChildSpacing(kTabRowSpacing);
 
-      const std::u16string display_title =
-          Truncate(tab.title, kMaxTabTitleLength);
+      // Format the origin up front so untitled tabs can reuse it as a title.
+      const std::u16string origin_text =
+          url_formatter::FormatOriginForSecurityDisplay(
+              tab.origin, url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
+      // Collapse and bound the title before checking whether it is blank.
+      std::u16string display_title = Truncate(tab.title, kMaxTabTitleLength);
+      // Track origin reuse so the row avoids printing the same string twice.
+      const bool used_origin_as_title =
+          display_title.empty() && !origin_text.empty();
+      // Prefer the origin when the tab has no title yet (e.g., while loading).
+      if (used_origin_as_title) {
+        display_title = origin_text;
+      } else if (display_title.empty()) {
+        // Fall back to a localized label when the tab origin is also opaque.
+        display_title = l10n_util::GetStringUTF16(IDS_DEFAULT_TAB_TITLE);
+      }
 
       auto checkbox = std::make_unique<views::Checkbox>();
       checkbox->SetChecked(true);
@@ -250,10 +273,8 @@ class TabPermissionsSectionView final : public views::BoxLayoutView {
       title_label->SetElideBehavior(gfx::ELIDE_TAIL);
       text_column->AddChildView(std::move(title_label));
 
-      const std::u16string origin_text =
-          url_formatter::FormatOriginForSecurityDisplay(
-              tab.origin, url_formatter::SchemeDisplay::OMIT_CRYPTOGRAPHIC);
-      if (!origin_text.empty()) {
+      // Omit the secondary origin line when it already serves as the title.
+      if (!origin_text.empty() && !used_origin_as_title) {
         auto origin_label = std::make_unique<views::Label>(
             origin_text, views::style::CONTEXT_DIALOG_BODY_TEXT,
             views::style::STYLE_BODY_4);

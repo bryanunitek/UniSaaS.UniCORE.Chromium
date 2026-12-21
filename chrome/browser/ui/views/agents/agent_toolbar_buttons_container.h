@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_VIEWS_AGENTS_AGENT_TOOLBAR_BUTTONS_CONTAINER_H_
 
 #include <optional>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
@@ -14,43 +15,104 @@
 #include "chrome/browser/ui/views/agents/agent_flyout_bubble_controller.h"
 #include "extensions/common/extension_id.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/geometry/insets.h"
+#include "ui/views/bubble/bubble_border.h"
 #include "ui/views/view.h"
 
 class BrowserWindowInterface;
 
+namespace ui {
+class Event;
+}  // namespace ui
+
+namespace views {
+class BoxLayout;
+}  // namespace views
+
 namespace agents {
 
-class AgentToolbarButton;
+class AgentButtonBase;
+class AgentNotificationCenterButtonBase;
 
-// Holds one AgentToolbarButton per agent, and the window's agent flyout so
-// that at most one flyout is open or loading at a time. Self-contained so that
-// it can be placed anywhere in the browser chrome.
+// Holds one agent button per agent, and the window's agent flyout so that at
+// most one flyout is open or loading at a time. Self-contained so that it can
+// be placed in either the toolbar or the horizontal tab strip.
 class AgentToolbarButtonsContainer : public views::View,
                                      public AgentService::Observer {
   METADATA_HEADER(AgentToolbarButtonsContainer, views::View)
 
  public:
+  enum class Style {
+    kToolbar,
+    kTabStrip,
+  };
+
+  // Which end of the agent buttons the notification center button sits at.
+  enum class NotificationCenterButtonEdge {
+    kLeading,
+    kTrailing,
+  };
+
   AgentToolbarButtonsContainer(BrowserWindowInterface* browser,
-                               AgentService& agent_service);
+                               AgentService& agent_service,
+                               Style style = Style::kToolbar);
   AgentToolbarButtonsContainer(const AgentToolbarButtonsContainer&) = delete;
   AgentToolbarButtonsContainer& operator=(const AgentToolbarButtonsContainer&) =
       delete;
   ~AgentToolbarButtonsContainer() override;
 
+  // Controls whether this container is allowed to be shown when agents exist.
+  // Used to keep the toolbar and tab strip containers mutually exclusive.
+  void SetCanShow(bool can_show);
+  bool can_show() const { return can_show_; }
+
+  // Applies vertical border insets (and matching between-button spacing) for
+  // tab strip buttons so they align with TabStripGlicButton.
+  void UpdateButtonBorders(const gfx::Insets& border_insets);
+
+  // Sets the bubble arrow alignment used by the flyout bubble.
+  void SetFlyoutArrow(views::BubbleBorder::Arrow arrow);
+
+  // Moves the notification center button to `edge`.
+  void SetNotificationCenterButtonEdge(NotificationCenterButtonEdge edge);
+
   // Shows the flyout for `button`'s agent, anchored to `button`, replacing any
-  // other agent's flyout, and marks that agent's completed conversations seen.
-  // The flyout doesn't take focus, and closes when the pointer leaves both
-  // `button` and the flyout.
-  void ShowFlyout(AgentToolbarButton* button);
+  // other agent's flyout.
+  // When `persistent` is false, the flyout doesn't take focus and closes when
+  // the pointer leaves both `button` and the flyout. When `persistent` is true,
+  // it stays open until explicitly dismissed.
+  void ShowFlyout(AgentButtonBase* button, bool persistent = false);
+
+  // Toggles the persistent flyout for `button`'s agent. If a hover flyout is
+  // currently showing for this agent, promotes it to persistent instead of
+  // closing it.
+  void ToggleFlyout(AgentButtonBase* button);
+
+  // Returns whether a persistent flyout is currently showing for
+  // `extension_id`, or was just dismissed by losing focus (e.g. on mouse press
+  // over the anchor button).
+  bool IsPersistentFlyoutShowingOrRecentlyDismissed(
+      const extensions::ExtensionId& extension_id) const;
+
+  // Forwards a flyout action (such as starting a new conversation or chatting
+  // about the active tab) to the agent's extension.
+  void NotifyFlyoutAction(const extensions::ExtensionId& extension_id,
+                          const AgentService::FlyoutAction& action);
 
   // Marks all unseen completed conversations for `extension_id` as seen.
   void MarkConversationsSeen(const extensions::ExtensionId& extension_id);
 
-  // Closes the flyout if it is showing.
+  // Cancels any pending hover flyout timers across all buttons and closes the
+  // flyout if it is showing.
   void CloseFlyout();
 
   // Returns whether this container currently hosts a button for `extension_id`.
   bool HasButtonFor(const extensions::ExtensionId& extension_id) const;
+
+  const std::optional<extensions::ExtensionId>& active_side_panel_extension_id()
+      const {
+    return active_side_panel_extension_id_;
+  }
 
   // Marks `extension_id`'s button as having an active side panel, clearing any
   // previously active button. Pass std::nullopt to clear all buttons.
@@ -68,9 +130,12 @@ class AgentToolbarButtonsContainer : public views::View,
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
 
  private:
+  // Updates container visibility from `can_show_` and whether any agents exist.
+  void UpdateVisibility();
+
   // Closes the flyout and cancels pending hovers if the buttons aren't drawn,
-  // e.g. because the toolbar ran out of space, so that the flyout never
-  // anchors to an invisible button.
+  // e.g. when switching between the toolbar and tab strip or running out of
+  // space, so that the flyout never anchors to an invisible button.
   void MaybeCloseFlyoutWhenHidden();
 
   // AgentService::Observer:
@@ -83,8 +148,41 @@ class AgentToolbarButtonsContainer : public views::View,
   // Applies `active_side_panel_extension_id_` to all current buttons.
   void UpdateActiveSidePanelButton();
 
+  // Returns whether a persistent flyout is currently showing for `target`, or
+  // was just dismissed by losing focus.
+  bool IsPersistentFlyoutShowingOrRecentlyDismissed(
+      const AgentFlyoutBubbleController::Target& target) const;
+
+  // Moves the notification center button to `notification_center_button_edge_`.
+  void UpdateNotificationCenterButtonPosition();
+
+  // Shows the notification center button with the summary of all agents'
+  // conversations, or hides it when there is nothing to report.
+  void UpdateNotificationCenterButton();
+
+  // Records whether the next click on the notification center button should
+  // close the all-agents flyout instead of toggling it.
+  void HandleNotificationCenterButtonPressStarted();
+
+  // Toggles the all-agents flyout anchored to the notification center button.
+  void HandleNotificationCenterButtonPressed(const ui::Event& event);
+
   const raw_ptr<BrowserWindowInterface> browser_;
   const raw_ref<AgentService> agent_service_;
+  const Style style_;
+  raw_ptr<views::BoxLayout> layout_manager_ = nullptr;
+  bool can_show_ = true;
+  gfx::Insets button_border_insets_;
+  // Non-owning pointers to the child views owned by this View. Cleared before
+  // RemoveAllChildViews().
+  std::vector<raw_ptr<AgentButtonBase>> buttons_;
+  // Child view showing a status across all agents' conversations. Cleared
+  // before RemoveAllChildViews().
+  raw_ptr<AgentNotificationCenterButtonBase> notification_center_button_ =
+      nullptr;
+  NotificationCenterButtonEdge notification_center_button_edge_ =
+      NotificationCenterButtonEdge::kLeading;
+  bool suppress_next_notification_center_toggle_ = false;
   AgentFlyoutBubbleController flyout_;
   std::optional<extensions::ExtensionId> active_side_panel_extension_id_;
   base::ScopedObservation<AgentService, AgentService::Observer>

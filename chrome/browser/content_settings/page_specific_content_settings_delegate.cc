@@ -38,7 +38,6 @@
 
 #if BUILDFLAG(ENABLE_PDF)
 #include "extensions/browser/mime_handler/mime_handler_stream_manager.h"  // nogncheck
-#include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -329,11 +328,6 @@ bool PageSpecificContentSettingsDelegate::IsBlockedOnSystemLevel(
 bool PageSpecificContentSettingsDelegate::IsFrameAllowlistedForJavaScript(
     content::RenderFrameHost* render_frame_host) {
 #if BUILDFLAG(ENABLE_PDF)
-  // OOPIF PDF viewer only.
-  if (!chrome_pdf::features::IsOopifPdfEnabled()) {
-    return false;
-  }
-
   // There should be a `MimeHandlerStreamManager` if `render_frame_host`'s
   // `content::WebContents` has a PDF.
   auto* mime_handler_stream_manager =
@@ -344,7 +338,15 @@ bool PageSpecificContentSettingsDelegate::IsFrameAllowlistedForJavaScript(
   }
 
   // Allow the MIME handler extension frame and content frame to use JavaScript.
-  if (mime_handler_stream_manager->IsExtensionHost(render_frame_host) ||
+  // Called from `ReadyToCommitNavigation()` before the extension frame's
+  // origin commits, so match the extension frame by FrameTreeNodeId. This is
+  // safe because `PdfNavigationThrottle` (via
+  // `ChromePdfStreamDelegate::ShouldAllowPdfFrameNavigation()`) blocks
+  // non-handler navigations in the extension frame slot.
+  content::RenderFrameHost* parent_host = render_frame_host->GetParent();
+  if ((parent_host &&
+       mime_handler_stream_manager->IsExtensionFrameTreeNodeId(
+           parent_host, render_frame_host->GetFrameTreeNodeId())) ||
       mime_handler_stream_manager->IsContentHost(render_frame_host)) {
     return true;
   }

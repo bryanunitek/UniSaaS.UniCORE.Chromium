@@ -175,7 +175,11 @@ bool ClientSideDetectionHostIOS::IsErrorDocument() {
   return is_error_page_ || web_state_->IsCrashed();
 }
 
-void ClientSideDetectionHostIOS::GetInnerText(HostInnerTextCallback callback) {
+void ClientSideDetectionHostIOS::GetInnerText(HostInnerTextCallback callback,
+                                              InnerTextPurpose purpose) {
+  // TODO(crbug.com/595941785): Delayed second FORCE_REQUEST pings are only
+  // enabled on Desktop and Android.
+  CHECK(purpose == InnerTextPurpose::kIntelligentScan);
   intelligent_scan_tab_screenshot_.reset();
   intelligent_scan_screenshot_capture_status_.reset();
   if (!web_state_) {
@@ -233,8 +237,12 @@ void ClientSideDetectionHostIOS::GetInnerText(HostInnerTextCallback callback) {
       },
       inner_text_weak_factory_.GetWeakPtr(), should_capture_screenshot,
       start_time);
+  // Disable `block_unsafe_pages` so Safe Browsing still extracts inner text
+  // (and multimodal screenshots) on pages with bypassed SSL or Safe Browsing
+  // warnings, matching Desktop and Android.
   page_context_wrapper_ = page_context_wrapper_factory_->Create(
-      web_state_, PageContextWrapperConfigBuilder().Build(),
+      web_state_,
+      PageContextWrapperConfigBuilder().SetBlockUnsafePages(false).Build(),
       std::move(completion_callback));
   [page_context_wrapper_ setShouldGetInnerText:YES];
   if (should_capture_screenshot) {

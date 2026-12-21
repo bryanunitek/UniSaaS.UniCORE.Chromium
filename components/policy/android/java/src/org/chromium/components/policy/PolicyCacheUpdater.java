@@ -28,9 +28,11 @@ public class PolicyCacheUpdater {
                     Pair.create("BrowserSignin", PolicyCache.Type.INTEGER),
                     Pair.create("CloudManagementEnrollmentToken", PolicyCache.Type.STRING),
                     Pair.create("ChromeVariations", PolicyCache.Type.INTEGER),
+                    Pair.create("ForceForegroundPriorityForAllTabs", PolicyCache.Type.BOOLEAN),
                     Pair.create("SafeSitesFilterBehavior", PolicyCache.Type.INTEGER),
                     Pair.create("URLAllowlist", PolicyCache.Type.LIST),
-                    Pair.create("URLBlocklist", PolicyCache.Type.LIST));
+                    Pair.create("URLBlocklist", PolicyCache.Type.LIST),
+                    Pair.create("WPADQuickCheckEnabled", PolicyCache.Type.BOOLEAN));
 
     @CalledByNative
     public static void cachePolicies(PolicyMap policyMap) {

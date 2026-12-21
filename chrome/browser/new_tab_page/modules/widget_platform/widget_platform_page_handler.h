@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/new_tab_page/modules/new_tab_page_modules.h"
@@ -40,6 +41,8 @@ inline constexpr uint8_t kDefaultWidgetRowSpan = 1;
 // Dictionary keys inside `ntp_prefs::kNtpWidgetPlatformPresets`.
 inline constexpr char kWidgetPlatformActivePresetIdKey[] = "active_preset_id";
 inline constexpr char kWidgetPlatformPreviewingKey[] = "previewing";
+inline constexpr char kWidgetPlatformOnboardingPresetSelectedKey[] =
+    "onboarding_preset_selected";
 inline constexpr char kWidgetPlatformPresetsKey[] = "presets";
 inline constexpr char kWidgetPresetLayoutKey[] = "layout";
 inline constexpr char kWidgetIdKey[] = "widget_id";
@@ -54,7 +57,8 @@ std::set<std::string> GetEnabledWidgetModuleIds(
 
 // Updates the `enabled` state of `module_ids` in the active preset stored in
 // `ntp_prefs::kNtpWidgetPlatformPresets`. Re-enabled modules preserve their
-// saved size and are moved to the end of the layout.
+// saved size and are moved to the end of the layout. Enabling a module on
+// `classic` while previewing also ends the onboarding preview.
 void SetWidgetModulesDisabled(PrefService* pref_service,
                               const std::vector<std::string>& module_ids,
                               bool disabled);
@@ -68,6 +72,14 @@ bool IsFocusModeEnabled(const PrefService* pref_service);
 // `ntp::IsWidgetPlatformEnabled(pref_service)` is false (including when
 // `pref_service` is null).
 void SetFocusModeEnabled(PrefService* pref_service, bool enabled);
+
+// Returns whether the user is eligible for the NTP widget presets IPH:
+// widget platform is enabled, Focus Mode is off, the onboarding banner has
+// never been shown, and `classic` is active with at least one enabled eligible
+// widget. Returns false when `pref_service` is null.
+bool IsEligibleForWidgetPresetsIPH(
+    const PrefService* pref_service,
+    const std::vector<ntp::ModuleIdDetail>& module_id_details);
 
 }  // namespace ntp
 
@@ -84,14 +96,20 @@ class WidgetPlatformPageHandler
   // `pref_service` must outlive this handler. `module_id_details` lists widgets
   // eligible on the widget platform; `legacy_module_ids_getter` returns enabled
   // legacy NTP module IDs and is invoked lazily only when initializing the
-  // `classic` preset for the first time.
+  // `classic` preset for the first time. Pass false for
+  // `end_preview_on_update` to keep an active preview open on
+  // `UpdateWidgetPlatformState()`. When non-null, `on_active_preset_changed`
+  // runs only when `SetActiveWidgetPreset()` changes the active preset through
+  // this handler.
   WidgetPlatformPageHandler(
       mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandler>
           pending_page_handler,
       mojo::PendingRemote<ntp::widget_platform::mojom::Page> pending_page,
       PrefService* pref_service,
       const std::vector<ntp::ModuleIdDetail>& module_id_details,
-      LegacyModuleIdsGetter legacy_module_ids_getter);
+      LegacyModuleIdsGetter legacy_module_ids_getter,
+      bool end_preview_on_update = true,
+      base::RepeatingClosure on_active_preset_changed = {});
 
   WidgetPlatformPageHandler(const WidgetPlatformPageHandler&) = delete;
   WidgetPlatformPageHandler& operator=(const WidgetPlatformPageHandler&) =
@@ -114,16 +132,28 @@ class WidgetPlatformPageHandler
   void SetFocusModeEnabled(bool enabled) override;
   void UpdateFocusModeEnabled() override;
   void SetBrowseWidgetsDismissed(bool dismissed) override;
+  void ResetWidgetPreset(const std::string& preset_id) override;
 
  private:
+  void OnWidgetPlatformPresetsPrefChanged();
   // Pushes the current `WidgetPlatformState` snapshot to `page_` without
   // modifying `pref_service_`.
   void PushWidgetPlatformState();
+  // Builds built-in preset details without writing prefs; missing layouts fall
+  // back to built-in defaults.
+  std::vector<ntp::widget_platform::mojom::PresetDetailsPtr>
+  BuildPresetDetails() const;
   bool IsFocusModeEnabled() const;
 
   raw_ptr<PrefService> const pref_service_;
-  std::set<std::string> eligible_module_ids_;
+  base::flat_map<std::string, int> eligible_module_name_ids_;
   LegacyModuleIdsGetter legacy_module_ids_getter_;
+  const bool end_preview_on_update_;
+  base::RepeatingClosure on_active_preset_changed_;
+  // Last details pushed to `page_`; `std::nullopt` until
+  // `UpdatePresetDetails()` is called, gating and deduplicating re-pushes.
+  std::optional<std::vector<ntp::widget_platform::mojom::PresetDetailsPtr>>
+      last_pushed_preset_details_;
 
   mojo::Remote<ntp::widget_platform::mojom::Page> page_;
   mojo::Receiver<ntp::widget_platform::mojom::PageHandler> receiver_;

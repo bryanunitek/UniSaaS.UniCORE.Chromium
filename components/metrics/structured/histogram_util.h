@@ -11,35 +11,15 @@
 
 namespace metrics::structured {
 
-// Whether a single event was recorded correctly, or otherwise what error state
-// occurred. These values are persisted to logs. Entries should not be
-// renumbered and numeric values should never be reused.
-enum class EventRecordingState {
-  kRecorded = 0,
-  kProviderUninitialized = 1,
-  kRecordingDisabled = 2,
-  kProviderMissing = 3,
-  kProjectDisallowed = 4,
-  kLogSizeExceeded = 5,
-  kMaxValue = kLogSizeExceeded,
-};
-
 inline constexpr std::string_view kExternalMetricsProducedHistogramPrefix =
     "StructuredMetrics.ExternalMetricsProduced2.";
 
 inline constexpr std::string_view kExternalMetricsDroppedHistogramPrefix =
     "StructuredMetrics.ExternalMetricsDropped2.";
 
-void LogEventRecordingState(EventRecordingState state);
-
 // Log how many structured metrics events were contained in a call to
 // ProvideCurrentSessionData.
 void LogNumEventsInUpload(int num_events);
-
-// Logs the number of events that were recorded before device and user
-// cryptographic keys have been loaded to hash events. These events will be kept
-// in memory.
-void LogNumEventsRecordedBeforeInit(int num_events);
 
 // Logs the number of files processed per external metrics scan.
 void LogNumFilesPerExternalMetricsScan(int num_files);
@@ -93,10 +73,6 @@ enum class RecordStatus {
 // Logs Storage Managers result when flushing a buffer.
 void LogStorageManagerFlushStatus(StorageManagerFlushStatus status);
 
-// Logs the number of flushed buffers that were deleted when disk quota is
-// reached.
-void LogDeletedBuffersWhenOverQuota(int count);
-
 // Logs the number of bytes the disk quota has been exceeded. This should be
 // proportional to the number of buffers deleted.
 void LogDiskQuotaExceededDelta(int delta_kb);
@@ -106,9 +82,6 @@ void LogDiskQuotaExceededDelta(int delta_kb);
 // With the current implementation, this is implying that this is the number of
 // buffers read when creating the uploaded log.
 void LogFlushedBuffersAtUpload(int count);
-
-// Logs the number of in-memory events when an upload occurs.
-void LogInMemoryEventsAtUpload(int count);
 
 // Logs the max disk size in kb that the Storage Manager can consume.
 void LogMaxDiskSizeKb(int size_kb);

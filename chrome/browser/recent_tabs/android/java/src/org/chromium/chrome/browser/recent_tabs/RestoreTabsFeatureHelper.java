@@ -18,13 +18,16 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSession;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSessionWindow;
+import org.chromium.chrome.browser.recent_tabs.RestoreTabsGroupListBuilder.BuildResult;
 import org.chromium.chrome.browser.recent_tabs.RestoreTabsMetricsHelper.RestoreTabsOnFREPromoShowResult;
 import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeatures;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
+import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.FeatureConstants;
@@ -34,7 +37,9 @@ import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.TransportState;
 import org.chromium.components.sync.UserSelectableType;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 
 import java.util.List;
@@ -45,6 +50,21 @@ import java.util.function.Supplier;
 @NullMarked
 public class RestoreTabsFeatureHelper {
     private static final long RESTORE_TABS_RECENCY_THRESHOLD_MS = TimeUnit.DAYS.toMillis(7);
+
+    private final ProfileManager.Observer mProfileObserver =
+            new ProfileManager.Observer() {
+                @Override
+                public void onProfileAdded(Profile addedProfile) {}
+
+                @Override
+                public void onProfileDestroyed(Profile destroyedProfile) {
+                    if (destroyedProfile == mProfile) {
+                        destroy();
+                    }
+                }
+            };
+
+    private @Nullable Profile mProfile;
     private @Nullable RestoreTabsController mController;
     private @Nullable RestoreTabsControllerDelegate mDelegate;
     private @Nullable RestoreTabsControllerDelegate mDelegateForTesting;
@@ -53,18 +73,28 @@ public class RestoreTabsFeatureHelper {
     public RestoreTabsFeatureHelper() {}
 
     public void destroy() {
-        if (mForeignSessionHelper != null) {
-            mForeignSessionHelper.destroy();
-            mForeignSessionHelper = null;
+        if (mProfile != null) {
+            ProfileManager.removeObserver(mProfileObserver);
         }
 
-        if (mController != null) {
-            mController.destroy();
-            mController = null;
-        }
+        Profile profile = mProfile;
+        RestoreTabsController controller = mController;
+        ForeignSessionHelper helper = mForeignSessionHelper;
+        RestoreTabsControllerDelegate delegate = mDelegate;
+        mProfile = null;
+        mController = null;
+        mForeignSessionHelper = null;
+        mDelegate = null;
 
-        if (mDelegate != null) {
-            mDelegate = null;
+        if (delegate != null && profile != null && !profile.shutdownStarted()) {
+            TrackerFactory.getTrackerForProfile(profile)
+                    .dismissed(FeatureConstants.RESTORE_TABS_ON_FRE_FEATURE);
+        }
+        if (controller != null) {
+            controller.destroy();
+        }
+        if (helper != null) {
+            helper.destroy();
         }
     }
 
@@ -73,11 +103,14 @@ public class RestoreTabsFeatureHelper {
             Activity activity,
             @Nullable Profile profile,
             TabCreatorManager tabCreatorManager,
+            @Nullable TabModel regularTabModel,
+            @Nullable Supplier<@Nullable TabGroupUiActionHandler> tabGroupUiActionHandlerSupplier,
             BottomSheetController bottomSheetController,
             Supplier<Integer> gtsTabListModelSizeSupplier,
             Callback<Integer> scrollGTSToRestoredTabsCallback,
             NonNullObservableSupplier<ModalDialogManager> modalDialogManagerSupplier) {
-        if (profile == null || profile.isOffTheRecord()) {
+        destroy();
+        if (profile == null || profile.isOffTheRecord() || profile.shutdownStarted()) {
             RestoreTabsMetricsHelper.recordPromoShowResultHistogram(
                     RestoreTabsOnFREPromoShowResult.NULL_PROFILE);
             return;
@@ -91,6 +124,8 @@ public class RestoreTabsFeatureHelper {
                     RestoreTabsOnFREPromoShowResult.NOT_ELIGIBLE);
             return;
         }
+        mProfile = profile;
+        ProfileManager.addObserver(mProfileObserver);
         mForeignSessionHelper = new ForeignSessionHelper(profile);
         if (!mForeignSessionHelper.isTabSyncEnabled()) {
             destroy();
@@ -136,13 +171,23 @@ public class RestoreTabsFeatureHelper {
         // is expected to show, which can help determine if it is being shown for the first or
         // second time.
         List<ForeignSession> sessions = mForeignSessionHelper.getMobileAndTabletForeignSessions();
-        if (hasValidSyncedDevices(sessions)
+        boolean hasSyncedTabs = hasValidSyncedDevices(sessions);
+        if (hasSyncedTabs && !hasRestorableSyncedTabs(profile, sessions)) {
+            destroy();
+
+            RestoreTabsMetricsHelper.recordPromoShowResultHistogram(
+                    RestoreTabsOnFREPromoShowResult.NO_RESTORABLE_TABS);
+            return;
+        }
+        if (hasSyncedTabs
                 && tracker.shouldTriggerHelpUi(
                         FeatureConstants.RESTORE_TABS_ON_FRE_FEATURE, featureProperties)) {
             createDelegate(
                     activity,
                     profile,
                     tabCreatorManager,
+                    regularTabModel,
+                    tabGroupUiActionHandlerSupplier,
                     bottomSheetController,
                     gtsTabListModelSizeSupplier,
                     scrollGTSToRestoredTabsCallback,
@@ -167,6 +212,8 @@ public class RestoreTabsFeatureHelper {
             Activity activity,
             Profile profile,
             TabCreatorManager tabCreatorManager,
+            @Nullable TabModel regularTabModel,
+            @Nullable Supplier<@Nullable TabGroupUiActionHandler> tabGroupUiActionHandlerSupplier,
             BottomSheetController bottomSheetController,
             Supplier<Integer> gtsTabListModelSizeSupplier,
             Callback<Integer> scrollGTSToRestoredTabsCallback,
@@ -197,9 +244,6 @@ public class RestoreTabsFeatureHelper {
                                 assert !mWasDismissed : "Promo should only be dismissed once.";
                                 mWasDismissed = true;
 
-                                TrackerFactory.getTrackerForProfile(profile)
-                                        .dismissed(FeatureConstants.RESTORE_TABS_ON_FRE_FEATURE);
-
                                 destroy();
                             }
 
@@ -211,6 +255,18 @@ public class RestoreTabsFeatureHelper {
                             @Override
                             public void scrollGTSToRestoredTabs(int tabListModelSize) {
                                 scrollGTSToRestoredTabsCallback.onResult(tabListModelSize);
+                            }
+
+                            @Override
+                            public @Nullable TabModel getRegularTabModel() {
+                                return regularTabModel;
+                            }
+
+                            @Override
+                            public @Nullable TabGroupUiActionHandler getTabGroupUiActionHandler() {
+                                return tabGroupUiActionHandlerSupplier != null
+                                        ? tabGroupUiActionHandlerSupplier.get()
+                                        : null;
                             }
                         };
     }
@@ -253,6 +309,25 @@ public class RestoreTabsFeatureHelper {
                 if (window.tabs.size() != 0) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    private boolean hasRestorableSyncedTabs(Profile profile, List<ForeignSession> sessions) {
+        if (!ChromeFeatureList.sRestoreTabGroupsOnFre.isEnabled()) {
+            return true;
+        }
+        List<SavedTabGroup> savedGroups =
+                RestoreTabsGroupListBuilder.getSavedGroupsForMatching(profile, sessions);
+        if (savedGroups.isEmpty()) {
+            return true;
+        }
+        for (ForeignSession session : sessions) {
+            BuildResult buildResult =
+                    RestoreTabsGroupListBuilder.buildForSession(session, savedGroups);
+            if (buildResult.restorableTabCount > 0) {
+                return true;
             }
         }
         return false;

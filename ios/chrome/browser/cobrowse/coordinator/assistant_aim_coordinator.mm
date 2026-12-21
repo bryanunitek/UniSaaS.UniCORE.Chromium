@@ -34,6 +34,7 @@
 #import "ios/chrome/browser/composebox/public/composebox_focus_params.h"
 #import "ios/chrome/browser/composebox/public/composebox_theme.h"
 #import "ios/chrome/browser/composebox/public/features.h"
+#import "ios/chrome/browser/content_settings/model/host_content_settings_map_factory.h"
 #import "ios/chrome/browser/metrics/model/activity_reporter.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
 #import "ios/chrome/browser/shared/coordinator/alert/alert_coordinator.h"
@@ -52,6 +53,7 @@
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_message_action.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
+#import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/ssl/model/captive_portal_tab_helper.h"
 #import "ios/chrome/browser/tab_insertion/model/tab_insertion_browser_agent.h"
 #import "ios/chrome/browser/tabs/model/tab_helper_filter.h"
@@ -142,12 +144,14 @@ class AssistantAIMUIStateProvider
 }
 
 - (void)startInMinimizedState:(BOOL)shouldStartInMinimized {
-  if (self.browser->GetProfile()->IsOffTheRecord()) {
+  Browser* browser = self.browser;
+  ProfileIOS* profile = self.profile;
+  if (profile->IsOffTheRecord()) {
     return;
   }
   [_activityReporter reportActive];
 
-  CobrowseBrowserAgent* agent = CobrowseBrowserAgent::FromBrowser(self.browser);
+  CobrowseBrowserAgent* agent = CobrowseBrowserAgent::FromBrowser(browser);
   if (agent) {
     _uiStateProvider = std::make_unique<AssistantAIMUIStateProvider>(self);
     agent->SetUIStateProvider(_uiStateProvider.get());
@@ -157,25 +161,27 @@ class AssistantAIMUIStateProvider
   _viewController.delegate = self;
   _viewController.metricsRecorder = _metricsRecorder;
 
-  _containerHandler = HandlerForProtocol(self.browser->GetCommandDispatcher(),
+  _containerHandler = HandlerForProtocol(browser->GetCommandDispatcher(),
                                          AssistantContainerCommands);
 
   contextual_tasks::ContextualTasksService* contextualTasksService =
-      IOSContextualTasksServiceFactory::GetForProfile(
-          self.browser->GetProfile());
+      IOSContextualTasksServiceFactory::GetForProfile(profile);
 
   std::unique_ptr<web::WebState> webState = [self createWebState];
 
   _mediator = [[AssistantAIMMediator alloc]
              initWithWebState:std::move(webState)
-      browserWebStateDelegate:WebStateDelegateBrowserAgent::FromBrowser(
-                                  self.browser)
+      browserWebStateDelegate:WebStateDelegateBrowserAgent::FromBrowser(browser)
          cobrowseBrowserAgent:agent
              containerHandler:_containerHandler
        contextualTasksService:contextualTasksService
-                    URLLoader:UrlLoadingBrowserAgent::FromBrowser(self.browser)
+                    URLLoader:UrlLoadingBrowserAgent::FromBrowser(browser)
         authenticationService:AuthenticationServiceFactory::GetForProfile(
-                                  self.browser->GetProfile())];
+                                  profile)
+       hostContentSettingsMap:ios::HostContentSettingsMapFactory::GetForProfile(
+                                  profile)
+                                  .get()
+              identityManager:IdentityManagerFactory::GetForProfile(profile)];
 
   _mediator.delegate = self;
   _mediator.metricsRecorder = _metricsRecorder;
@@ -185,7 +191,7 @@ class AssistantAIMUIStateProvider
   if (experimental_flags::IsOmniboxDebuggingEnabled()) {
     _debuggerCoordinator = [[ComposeboxDebuggerCoordinator alloc]
         initWithBaseViewController:_viewController
-                           browser:self.browser];
+                           browser:browser];
     _debuggerCoordinator.hideOptionsButton = YES;
     [_debuggerCoordinator start];
     [_debuggerCoordinator
@@ -211,7 +217,7 @@ class AssistantAIMUIStateProvider
   }
   _inputPlateCoordinator = [[ComposeboxInputPlateCoordinator alloc]
       initWithBaseViewController:_viewController
-                         browser:self.browser
+                         browser:browser
                      focusParams:focusParams
                        URLLoader:_mediator
                            theme:theme];
@@ -252,20 +258,23 @@ class AssistantAIMUIStateProvider
 }
 
 - (void)stop {
+  [self stopWithDismissalReason:AssistantAimDismissalReason::kUnknown];
+}
+
+- (void)stopWithDismissalReason:(AssistantAimDismissalReason)reason {
   if (_isStopping) {
     return;
   }
   _isStopping = YES;
-  // TODO(crbug.com/578950210): Consume the dismissal reason from
-  // `CobrowseBrowserAgent`.
-  [_metricsRecorder recordSessionEndedWithDismissalReason:
-                        AssistantAimDismissalReason::kUnknown
+  [_metricsRecorder recordSessionEndedWithDismissalReason:reason
                                                    detent:_currentDetent];
   _metricsRecorder = nil;
 
   [self stopTabSharingConsentAlert];
 
-  CobrowseBrowserAgent* agent = CobrowseBrowserAgent::FromBrowser(self.browser);
+  Browser* browser = self.browser;
+  CobrowseBrowserAgent* agent =
+      browser ? CobrowseBrowserAgent::FromBrowser(browser) : nullptr;
   if (agent) {
     agent->SetUIStateProvider(nullptr);
     if (!agent->IsSessionActive()) {
@@ -534,13 +543,10 @@ class AssistantAIMUIStateProvider
   [_metricsRecorder
       recordFRENoticeAction:AssistantAimFRENoticeAction::kLearnMoreTapped];
   [self stopTabSharingConsentAlert];
-  if (!self.browser) {
-    return;
-  }
-  UrlLoadParams params =
-      UrlLoadParams::InNewTab(GURL(kAssistantAIMHelpCenterURL));
-  UrlLoadingBrowserAgent::FromBrowser(self.browser)->Load(params);
-  [self minimizeOrCloseAssistant];
+  [self minimizeOrCloseAndOpenURL:GURL(kAssistantAIMHelpCenterURL)
+                         inNewTab:YES
+                  dismissalReason:AssistantAimDismissalReason::
+                                      kSheetMenuLinkClick];
 }
 
 // Creates the WebState displayed in the sheet, with its tab helpers attached.
@@ -558,33 +564,38 @@ class AssistantAIMUIStateProvider
   return webState;
 }
 
-// Opens the specified URL and minimizes the cobrowse container (or closes it in
-// ephemeral mode).
-- (void)minimizeAndOpenURL:(const GURL&)URL {
-  if (!self.browser) {
+// Opens `URL` (in a new tab when `inNewTab` is YES, or in the current tab
+// otherwise) and minimizes the cobrowse container (or closes it with `reason`
+// in ephemeral mode).
+- (void)minimizeOrCloseAndOpenURL:(const GURL&)URL
+                         inNewTab:(BOOL)inNewTab
+                  dismissalReason:(AssistantAimDismissalReason)reason {
+  Browser* browser = self.browser;
+  if (!browser) {
     return;
   }
-  UrlLoadParams params = UrlLoadParams::InCurrentTab(URL);
-  UrlLoadingBrowserAgent::FromBrowser(self.browser)->Load(params);
-  [self minimizeOrCloseAssistant];
-}
-
-// Minimizes the assistant container, or terminates the session when
-// `kEphemeralBottomSheet` is enabled.
-- (void)minimizeOrCloseAssistant {
+  // Capture `URLLoader` and build `params` locally before terminating or
+  // minimizing so ephemeral dismissal is attributed to `reason` rather than a
+  // tab change or webpage navigation, without reading `URL` or `self` after
+  // synchronous coordinator teardown.
+  UrlLoadingBrowserAgent* URLLoader =
+      UrlLoadingBrowserAgent::FromBrowser(browser);
+  UrlLoadParams params = inNewTab ? UrlLoadParams::InNewTab(URL)
+                                  : UrlLoadParams::InCurrentTab(URL);
   if (IsEphemeralBottomSheetEnabled()) {
-    if (self.browser) {
-      if (CobrowseBrowserAgent* agent =
-              CobrowseBrowserAgent::FromBrowser(self.browser)) {
-        agent->TerminateSession();
-      }
+    if (CobrowseBrowserAgent* agent =
+            CobrowseBrowserAgent::FromBrowser(browser)) {
+      agent->TerminateSession(reason);
     }
-    return;
+  } else {
+    [_containerHandler
+        animateAssistantContainerToDetent:AssistantContainerDetent::kMinimized
+                                 duration:kSheetDetentAnimationDuration
+                                    curve:UIViewAnimationCurveEaseInOut];
   }
-  [_containerHandler
-      animateAssistantContainerToDetent:AssistantContainerDetent::kMinimized
-                               duration:kSheetDetentAnimationDuration
-                                  curve:UIViewAnimationCurveEaseInOut];
+  if (URLLoader) {
+    URLLoader->Load(params);
+  }
 }
 
 // Returns whether dark mode is currently active.
@@ -621,14 +632,15 @@ class AssistantAIMUIStateProvider
   }
 }
 
-// Closes the assistant.
-- (void)closeAssistant {
-  if (!self.browser || _isStopping) {
+// Closes the assistant with `reason`.
+- (void)closeAssistantWithReason:(AssistantAimDismissalReason)reason {
+  Browser* browser = self.browser;
+  if (!browser || _isStopping) {
     return;
   }
   id<SceneCommands> sceneHandler =
-      HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-  [sceneHandler closeAssistant];
+      HandlerForProtocol(browser->GetCommandDispatcher(), SceneCommands);
+  [sceneHandler closeAssistantWithReason:reason];
 }
 
 // Reveals the assistant.
@@ -654,10 +666,7 @@ class AssistantAIMUIStateProvider
 // Handles the close snackbar dismissing without an Undo action.
 - (void)didConfirmCloseAssistant {
   [_metricsRecorder recordClosedSnackbarResolvedWithUndo:NO];
-  [_metricsRecorder recordSessionEndedWithDismissalReason:
-                        AssistantAimDismissalReason::kCloseButton
-                                                   detent:_currentDetent];
-  [self closeAssistant];
+  [self closeAssistantWithReason:AssistantAimDismissalReason::kCloseButton];
 }
 
 // Shows the undo snackbar with a confirmation message.
@@ -722,9 +731,8 @@ class AssistantAIMUIStateProvider
     return;
   }
   [_mediator endSession];
-  id<SceneCommands> sceneCommands =
-      HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-  [sceneCommands closeAssistant];
+  [self closeAssistantWithReason:AssistantAimDismissalReason::
+                                     kContainerDismissalRequest];
 }
 
 - (void)assistantContainer:(AssistantContainerViewController*)container
@@ -820,12 +828,18 @@ class AssistantAIMUIStateProvider
 
 - (void)assistantAIMViewControllerDidTapMyActivity:
     (AssistantAIMViewController*)viewController {
-  [self minimizeAndOpenURL:GURL(kMyActivityURL)];
+  [self minimizeOrCloseAndOpenURL:GURL(kMyActivityURL)
+                         inNewTab:NO
+                  dismissalReason:AssistantAimDismissalReason::
+                                      kSheetMenuLinkClick];
 }
 
 - (void)assistantAIMViewControllerDidTapHelp:
     (AssistantAIMViewController*)viewController {
-  [self minimizeAndOpenURL:GURL(kAssistantAIMHelpCenterURL)];
+  [self minimizeOrCloseAndOpenURL:GURL(kAssistantAIMHelpCenterURL)
+                         inNewTab:NO
+                  dismissalReason:AssistantAimDismissalReason::
+                                      kSheetMenuLinkClick];
 }
 
 #pragma mark - AIMSRPDebuggerURLViewControllerDelegate

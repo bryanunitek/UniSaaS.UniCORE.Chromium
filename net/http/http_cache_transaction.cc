@@ -19,7 +19,6 @@
 #include <type_traits>
 #include <utility>
 
-#include "base/auto_reset.h"
 #include "base/byte_size.h"
 #include "base/check.h"
 #include "base/check_op.h"
@@ -32,7 +31,9 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr_exclusion.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/stack_allocated.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/numerics/safe_conversions.h"
@@ -47,6 +48,7 @@
 #include "base/values.h"
 #include "net/base/auth.h"
 #include "net/base/features.h"
+#include "net/base/ip_endpoint.h"
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_info.h"
 #include "net/base/net_errors.h"
@@ -66,6 +68,7 @@
 #include "net/http/http_request_headers.h"
 #include "net/http/http_request_info.h"
 #include "net/http/http_response_headers.h"
+#include "net/http/http_response_info.h"
 #include "net/http/http_status_code.h"
 #include "net/http/http_util.h"
 #include "net/http/no_vary_search_cache.h"
@@ -85,6 +88,11 @@ using CacheEntryStatus = HttpResponseInfo::CacheEntryStatus;
 namespace {
 
 constexpr base::TimeDelta kStaleRevalidateTimeout = base::Seconds(60);
+
+// Prevents transactions in the headers phase from writing updated response info
+// (stream 0) while `Writers` is actively compressing the entry body.
+BASE_FEATURE(kSkipCacheResponseInfoWriteWhileCompressing,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // From http://tools.ietf.org/html/draft-ietf-httpbis-p6-cache-21#section-6
 //      a "non-error response" is one with a 2xx (Successful) or 3xx
@@ -322,7 +330,11 @@ int HttpCache::Transaction::Read(IOBuffer* buf,
     return rv;
   }
 
+  base::WeakPtr<Transaction> weak_this = weak_factory_.GetWeakPtr();
   rv = DoLoop(OK);
+  if (!weak_this) {
+    return rv;
+  }
 
   if (rv == ERR_IO_PENDING) {
     DCHECK(callback_.is_null());
@@ -798,12 +810,13 @@ int HttpCache::Transaction::DoLoop(int result) {
   DCHECK_NE(STATE_NONE, next_state_);
   DCHECK(!in_do_loop_);
 
+  base::WeakPtr<Transaction> weak_this = weak_factory_.GetWeakPtr();
   int rv = result;
   State state = next_state_;
   do {
     state = next_state_;
     next_state_ = STATE_UNSET;
-    base::AutoReset<bool> scoped_in_do_loop(&in_do_loop_, true);
+    in_do_loop_ = true;
 
     switch (state) {
       case STATE_GET_BACKEND:
@@ -977,6 +990,13 @@ int HttpCache::Transaction::DoLoop(int result) {
       default:
         NOTREACHED() << "bad state " << state;
     }
+    if (!weak_this) {
+      // A synchronous restart callback destroyed `this` during teardown. Return
+      // `ERR_ABORTED` so callers do not treat the result as `ERR_IO_PENDING`
+      // and touch freed members.
+      return ERR_ABORTED;
+    }
+    in_do_loop_ = false;
     DCHECK(next_state_ != STATE_UNSET) << "Previous state was " << state;
   } while (rv != ERR_IO_PENDING && next_state_ != STATE_NONE);
 
@@ -1189,7 +1209,6 @@ int HttpCache::Transaction::DoOpenOrCreateEntry() {
     DCHECK_EQ(mode_, READ_WRITE);
     // Record this as CantConditionalize, but otherwise proceed as we would
     // below --- as we've already dropped the old entry.
-    couldnt_conditionalize_request_ = true;
     UpdateCacheEntryStatus(CacheEntryStatus::ENTRY_CANT_CONDITIONALIZE);
   }
 
@@ -1810,8 +1829,13 @@ int HttpCache::Transaction::DoCacheReadResponseComplete(int result) {
       request_->load_flags & LOAD_CAN_USE_RESTRICTED_PREFETCH_FOR_MAIN_FRAME;
   DCHECK(!restricted_prefetch_reuse || response_.unused_since_prefetch);
 
+  // Skip updating stream 0 while `Writers` is actively compressing the entry
+  // body so finalized compression metadata at EOF is not overwritten.
+  // Compressed writers restart queued and headers-phase transactions upon
+  // completion, so non-`UPDATE` updates are applied on retry.
   if (response_.unused_since_prefetch !=
-      !!(request_->load_flags & LOAD_PREFETCH)) {
+          !!(request_->load_flags & LOAD_PREFETCH) &&
+      CanUpdateCachedResponseInfo()) {
     // Either this is the first use of an entry since it was prefetched XOR
     // this is a prefetch. The value of response.unused_since_prefetch is
     // valid for this transaction but the bit needs to be flipped in storage.
@@ -2238,20 +2262,38 @@ int HttpCache::Transaction::DoUpdateCachedResponse() {
   // future anonymous requests from reading it while disk metadata says false.
   if (UpdateAndReportCacheability(*response_.headers) ||
       (reading_ && became_credentialed)) {
-    if (!entry_->IsDoomed()) {
+    if (entry_ && !entry_->IsDoomed()) {
+      int ret = cache_->DoomEntry(cache_key_, nullptr);
+      DCHECK_EQ(OK, ret);
+    }
+    TransitionToState(STATE_UPDATE_CACHED_RESPONSE_COMPLETE);
+  } else if (!reading_ && CanUpdateCachedResponseInfo()) {
+    TransitionToState(STATE_CACHE_WRITE_UPDATED_RESPONSE);
+    rv = OK;
+  } else if (!reading_ && entry_) {
+    if (IsCertStatusError(response_.ssl_info.cert_status)) {
+      // Preserve `WriteResponseInfoToEntry()`'s cert-error invalidation when
+      // the stream-0 metadata write is skipped during active compression
+      // (checked before `DoomEntry()` so `entry_` is detached even when
+      // `became_credentialed` is also true; `StopCachingImpl(false)` still
+      // dooms the entry).
+      base::WeakPtr<Transaction> weak_this = weak_factory_.GetWeakPtr();
+      bool stopped = StopCachingImpl(false);
+      CHECK(stopped);
+      if (!weak_this) {
+        return ERR_ABORTED;
+      }
+    } else if (!entry_->IsDoomed()) {
+      // Cannot rewrite stream-0 headers/metadata while `Writers` is actively
+      // compressing the body (including `became_credentialed` flips). Doom the
+      // entry rather than silently dropping updates for `UPDATE`, single-range
+      // `READ_WRITE`, or concurrent queued transactions.
       int ret = cache_->DoomEntry(cache_key_, nullptr);
       DCHECK_EQ(OK, ret);
     }
     TransitionToState(STATE_UPDATE_CACHED_RESPONSE_COMPLETE);
   } else {
-    // If we are already reading, we already updated the headers for this
-    // request; doing it again will change Content-Length.
-    if (!reading_) {
-      TransitionToState(STATE_CACHE_WRITE_UPDATED_RESPONSE);
-      rv = OK;
-    } else {
-      TransitionToState(STATE_UPDATE_CACHED_RESPONSE_COMPLETE);
-    }
+    TransitionToState(STATE_UPDATE_CACHED_RESPONSE_COMPLETE);
   }
 
   return rv;
@@ -2456,11 +2498,12 @@ int HttpCache::Transaction::DoPartialHeadersReceived() {
 int HttpCache::Transaction::DoHeadersPhaseCannotProceed(int result) {
   // If its the Start state machine and it cannot proceed due to a cache
   // failure, restart this transaction.
-  DCHECK(!reading_);
+  CHECK(!reading_);
 
   entry_.reset();
   new_entry_.reset();
   new_response_ = nullptr;
+  updated_prefetch_response_.reset();
 
   // If response headers were already received from the network during
   // validation and we were only attempting to create a new replacement cache
@@ -2495,9 +2538,6 @@ int HttpCache::Transaction::DoHeadersPhaseCannotProceed(int result) {
   SetRequest(net_log_);
 
   last_disk_cache_access_start_time_ = TimeTicks();
-
-  // TODO(crbug.com/40772202): This should probably clear `response_`,
-  // too, once things are fixed so it's safe to do so.
 
   // Bypass the cache for timeout scenario.
   if (result == ERR_CACHE_LOCK_TIMEOUT) {
@@ -2875,24 +2915,42 @@ int HttpCache::Transaction::DoCacheReadDataComplete(int result) {
 //-----------------------------------------------------------------------------
 
 void HttpCache::Transaction::SetRequest(const NetLogWithSource& net_log) {
+  CHECK(!reading_);
   net_log_ = net_log;
 
-  // Reset the variables that might get set in this function. This is done
-  // because this function can be invoked multiple times for a transaction.
+  // Reset the request and per-entry state. This is done because this function
+  // can be invoked multiple times for a transaction on restarts.
   cache_entry_status_ = CacheEntryStatus::ENTRY_UNDEFINED;
+  other_status_reason_ = OtherStatusReason::kNoReason;
+  send_request_since_ = TimeTicks();
+  read_headers_since_ = TimeTicks();
+  network_transaction_info_.old_network_trans_load_timing.reset();
+  network_transaction_info_.old_remote_endpoint = IPEndPoint();
   external_validation_.reset();
+  is_sparse_ = false;
+  truncated_ = false;
+  vary_mismatch_ = false;
+  invalid_range_ = false;
+  couldnt_conditionalize_request_ = false;
+  handling_206_ = false;
+  updated_prefetch_response_.reset();
+  // Only reset on restarts; `response_` is already default-constructed on
+  // initial Start().
+  if (request_) {
+    response_ = HttpResponseInfo();
+  }
   range_requested_ = false;
   partial_.reset();
   done_headers_create_new_entry_ = false;
   // SetRequest() runs on transaction restarts via DoHeadersPhaseCannotProceed.
-  // That state is reachable from DoCacheDispatchValidation (line 1850) when
-  // the entry vanishes mid-flow — and crucially, that's *after* decompressor_
-  // was created in DoCacheReadResponseComplete (line 1701). Drop the stale
-  // decompressor before opening a new entry. compressed_disk_offset_ is
-  // always 0 here (it's only advanced in the data phase, which the
-  // DCHECK(!reading_) at the caller forbids), but TeardownDecompressor
-  // resets it for symmetry and emits the matching HTTP_CACHE_DECOMPRESS
-  // EndEvent so the open phase doesn't dangle into the new attempt.
+  // That state is reachable from DoCacheDispatchValidation when the entry
+  // vanishes mid-flow — and crucially, that's *after* decompressor_ was
+  // created in DoCacheReadResponseComplete. Drop the stale decompressor before
+  // opening a new entry. compressed_disk_offset_ is always 0 here (it's only
+  // advanced in the data phase, which the CHECK(!reading_) above forbids), but
+  // TeardownDecompressor resets it for symmetry and emits the matching
+  // HTTP_CACHE_DECOMPRESS EndEvent so the open phase doesn't dangle into the
+  // new attempt.
   TeardownDecompressor("restart");
 
   request_ = initial_request_;
@@ -3065,7 +3123,8 @@ int HttpCache::Transaction::BeginCacheValidation() {
     skip_validation = true;
     response_.async_revalidation_requested = true;
     needs_stale_while_revalidate_cache_update =
-        response_.stale_revalidate_timeout.is_null();
+        response_.stale_revalidate_timeout.is_null() &&
+        CanUpdateCachedResponseInfo();
   }
 
   if (method_ == "HEAD" && incomplete_body) {
@@ -3139,6 +3198,14 @@ int HttpCache::Transaction::BeginCacheValidation() {
         UpdateCacheEntryStatus(CacheEntryStatus::ENTRY_CANT_CONDITIONALIZE);
       }
       if (partial_) {
+        if (reading_) {
+          // Response headers were already returned to the caller, so do not
+          // restart the partial request or open another cache entry.
+          DoomPartialEntry(/*delete_object=*/true);
+          mode_ = NONE;
+          TransitionToState(STATE_NONE);
+          return ERR_CACHE_READ_FAILURE;
+        }
         return DoRestartPartialRequest();
       }
       if (IsUsingURLFromNoVarySearchCache()) {
@@ -3187,6 +3254,7 @@ int HttpCache::Transaction::BeginPartialCacheValidation() {
 // This should only be called once per request.
 int HttpCache::Transaction::ValidateEntryHeadersAndContinue() {
   DCHECK_EQ(mode_, READ_WRITE);
+  CHECK(!reading_);
 
   if (!partial_->UpdateFromStoredHeaders(response_.headers.get(),
                                          entry_->GetEntry(), truncated_,
@@ -3276,6 +3344,7 @@ ValidationType HttpCache::Transaction::RequiresValidation() {
   //  - make sure we have a matching request method
   //  - watch out for cached responses that depend on authentication
 
+  vary_mismatch_ = false;
   if (response_.vary_data.is_valid() &&
       !response_.vary_data.MatchesRequest(request_->extra_headers,
                                           *response_.headers.get())) {
@@ -3783,6 +3852,10 @@ int HttpCache::Transaction::WriteResponseInfoToEntry(
     return OK;
   }
 
+  // Non-writer transactions must not write stream 0 while `Writers` is actively
+  // compressing the entry body.
+  CHECK(InWriters() || CanUpdateCachedResponseInfo());
+
   net_log_.BeginEvent(NetLogEventType::HTTP_CACHE_WRITE_INFO);
 
   // Do not cache content with cert errors. This is to prevent not reporting net
@@ -3799,10 +3872,12 @@ int HttpCache::Transaction::WriteResponseInfoToEntry(
       partial_->FixResponseHeaders(response_.headers.get(), true);
     }
 
-    bool stopped = StopCachingImpl(false);
-    DCHECK(stopped);
+    // End the NetLog event before `StopCachingImpl(false)`, which may
+    // synchronously restart queued transactions and destroy `this`.
     net_log_.EndEventWithNetErrorCode(NetLogEventType::HTTP_CACHE_WRITE_INFO,
                                       OK);
+    bool stopped = StopCachingImpl(false);
+    DCHECK(stopped);
     return OK;
   }
 
@@ -3838,6 +3913,19 @@ int HttpCache::Transaction::WriteResponseInfoToEntry(
     entry_->GetEntry()->SetEntryInMemoryData(in_memory_data);
   }
 
+  // If a non-writer transaction writes stream 0 on a shared-dictionary entry
+  // while `Writers` is active (before compression begins), disallow future
+  // compression and EOF `UpdateEncodedBodySizeInCacheEntry()` writes so an
+  // in-flight async stream-0 write (e.g. Blockfile external-file writes) cannot
+  // race with or be overwritten by `Writers`.
+  if (!InWriters() && entry_->IsWritingInProgress() &&
+      !entry_->writers()->IsEmpty() &&
+      entry_->writers()->did_use_shared_dictionary() &&
+      base::FeatureList::IsEnabled(
+          kSkipCacheResponseInfoWriteWhileCompressing)) {
+    entry_->writers()->BlockCompression();
+  }
+
   BeginDiskCacheAccessTimeCount();
   return entry_->GetEntry()->WriteData(kResponseInfoIndex, 0, data.get(),
                                        io_buf_len_, io_callback_, true);
@@ -3865,8 +3953,11 @@ bool HttpCache::Transaction::StopCachingImpl(bool success) {
   bool stopped = false;
   // Let writers know so that it doesn't attempt to write to the cache.
   if (InWriters()) {
+    base::WeakPtr<Transaction> weak_this = weak_factory_.GetWeakPtr();
     stopped = entry_->writers()->StopCaching(success /* keep_entry */);
-    if (stopped) {
+    // Restarting queued transactions inside `Writers::StopCaching()` can
+    // re-entrantly destroy `this`.
+    if (stopped && weak_this) {
       mode_ = NONE;
     }
   } else if (entry_) {
@@ -3884,11 +3975,24 @@ void HttpCache::Transaction::DoneWithEntry(bool entry_is_complete) {
     return;
   }
 
-  // Our `entry_` member must be valid throughout this call since
-  // `DoneWithEntry` calls into
+  base::WeakPtr<Transaction> weak_this = weak_factory_.GetWeakPtr();
+  scoped_refptr<ActiveEntry> entry = entry_;
+  if (!InWriters()) {
+    // Clear `entry_` (while preserving `mode_` for `HttpCache::DoneWithEntry`)
+    // so re-entrant destruction of `this` during `ProcessEntryFailure()` does
+    // not re-enter `DoneWithEntry()` after `this` is already detached from
+    // `entry`.
+    entry_.reset();
+  }
+  // For writer transactions, the `entry_` member must remain valid throughout
+  // this call since `DoneWithEntry` calls into
   // `HttpCache::Transaction::WriterAboutToBeRemovedFromEntry` which accesses
-  // `this`'s `entry_` member.
-  cache_->DoneWithEntry(entry_, this, entry_is_complete, partial_ != nullptr);
+  // `this`'s `entry_` member and resets it before restarting queued
+  // transactions.
+  cache_->DoneWithEntry(entry, this, entry_is_complete, partial_ != nullptr);
+  if (!weak_this) {
+    return;
+  }
   entry_.reset();
   mode_ = NONE;  // switch to 'pass through' mode
 }
@@ -3902,7 +4006,7 @@ int HttpCache::Transaction::OnCacheReadError(int result, bool restart) {
   }
 
   if (restart) {
-    DCHECK(!reading_);
+    CHECK(!reading_);
     DCHECK(!network_trans_.get());
 
     // Since we are going to add this to a new entry, not recording histograms
@@ -3916,15 +4020,10 @@ int HttpCache::Transaction::OnCacheReadError(int result, bool restart) {
     cache_->DoneWithEntry(entry_, this, true /* entry_is_complete */,
                           partial_ != nullptr);
     entry_.reset();
-    is_sparse_ = false;
-    truncated_ = false;
-    vary_mismatch_ = false;
-    invalid_range_ = false;
-    couldnt_conditionalize_request_ = false;
-    response_ = HttpResponseInfo();
-    // Re-initialize request state (including `partial_` for Range requests,
-    // `done_headers_create_new_entry_`, `decompressor_`, and any
-    // No-Vary-Search state) before restarting from STATE_GET_BACKEND.
+    // Re-initialize request and per-entry state (including `partial_` for
+    // Range requests, `response_`, `done_headers_create_new_entry_`,
+    // `decompressor_`, and any No-Vary-Search state) before restarting from
+    // STATE_GET_BACKEND.
     SetRequest(net_log_);
     TransitionToState(STATE_GET_BACKEND);
     return OK;
@@ -3991,6 +4090,7 @@ int HttpCache::Transaction::DoPartialCacheReadCompleted(int result) {
 
 int HttpCache::Transaction::DoRestartPartialRequest() {
   // The stored data cannot be used. Get rid of it and restart this request.
+  CHECK(!reading_);
   net_log_.AddEvent(NetLogEventType::HTTP_CACHE_RESTART_PARTIAL_REQUEST);
 
   ResetPartialState(!range_requested_);
@@ -4345,6 +4445,16 @@ void HttpCache::Transaction::RecordHistograms() {
 bool HttpCache::Transaction::InWriters() const {
   return entry_ && entry_->HasWriters() &&
          entry_->writers()->HasTransaction(this);
+}
+
+bool HttpCache::Transaction::CanUpdateCachedResponseInfo() const {
+  if (!entry_) {
+    return false;
+  }
+  return !entry_->IsWritingInProgress() || entry_->writers()->IsEmpty() ||
+         !entry_->writers()->compressing_for_cache() ||
+         !base::FeatureList::IsEnabled(
+             kSkipCacheResponseInfoWriteWhileCompressing);
 }
 
 HttpCache::Transaction::NetworkTransactionInfo::NetworkTransactionInfo() =

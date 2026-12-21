@@ -23,6 +23,8 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.build.annotations.ServiceImpl;
+import org.chromium.chrome.browser.activity.GlicTaskSnackbarDelegate;
 import org.chromium.chrome.browser.actor.ActorKeyedService;
 import org.chromium.chrome.browser.actor.ActorKeyedServiceFactory;
 import org.chromium.chrome.browser.actor.ActorUtils;
@@ -31,6 +33,10 @@ import org.chromium.chrome.browser.glic.settings.GlicSettingsPage;
 import org.chromium.chrome.browser.glic.ui.GlicMicPermissionDialogCoordinator;
 import org.chromium.chrome.browser.glic.ui.GlicUiUtils;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarFeatures;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarPrefs;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager.SnackbarController;
@@ -58,6 +64,17 @@ public class GlicHelper {
     private static final WeakHashMap<SnackbarManageable, Boolean> sShownSnackbars =
             new WeakHashMap<>();
 
+    /** ServiceLoader implementation for {@link GlicTaskSnackbarDelegate}. */
+    @ServiceImpl(GlicTaskSnackbarDelegate.class)
+    public static final class TaskSnackbarDelegateImpl implements GlicTaskSnackbarDelegate {
+        @Override
+        public void maybeShowForSnackbarActivity(
+                SnackbarManageable snackbarManageable, Profile profile, Context context) {
+            maybeShowGlicTaskInProgressSnackbar(
+                    snackbarManageable, profile, context, Caller.SNACKBAR_ACTIVITY);
+        }
+    }
+
     /**
      * Returns whether this device can run a Glic task in the background, i.e. {@link
      * ActorUtils#isBackgroundActuationEnabled()}. That also requires Actor notifications while the
@@ -78,7 +95,7 @@ public class GlicHelper {
         if (windowAndroid.hasPermission(Manifest.permission.RECORD_AUDIO)) {
             return;
         }
-        Activity activity = windowAndroid.getActivity().get();
+        Activity activity = getLiveActivity(windowAndroid);
         SnackbarManager snackbarManager = getSnackbarManager(activity);
         if (activity == null || snackbarManager == null) {
             return;
@@ -115,12 +132,9 @@ public class GlicHelper {
      */
     @CalledByNative
     static void showCameraDisabledSnackbar(WindowAndroid windowAndroid, boolean openGlicSettings) {
-        Activity activity = windowAndroid.getActivity().get();
+        Activity activity = getLiveActivity(windowAndroid);
         SnackbarManager snackbarManager = getSnackbarManager(activity);
-        if (activity == null
-                || activity.isFinishing()
-                || activity.isDestroyed()
-                || snackbarManager == null) {
+        if (activity == null || snackbarManager == null) {
             return;
         }
 
@@ -128,6 +142,8 @@ public class GlicHelper {
                 new SnackbarController() {
                     @Override
                     public void onAction(@Nullable Object actionData) {
+                        RecordUserAction.record(
+                                "Glic.Interaction.CameraDisabledSnackbar.SettingsClicked");
                         if (openGlicSettings) {
                             GlicNavigationUtils.showGlicSettings(
                                     activity,
@@ -147,7 +163,7 @@ public class GlicHelper {
                                 activity.getString(R.string.glic_camera_disabled_snackbar),
                                 controller,
                                 Snackbar.TYPE_ACTION,
-                                Snackbar.UMA_GLIC)
+                                Snackbar.UMA_GLIC_CAMERA_DISABLED)
                         .setAction(
                                 activity.getString(R.string.glic_camera_disabled_snackbar_action),
                                 null));
@@ -169,7 +185,7 @@ public class GlicHelper {
     static void showMicPermissionDialog(
             WindowAndroid windowAndroid,
             @JniType("base::OnceCallback<void(bool)>&&") Callback<Boolean> callback) {
-        Activity activity = windowAndroid.getActivity().get();
+        Activity activity = getLiveActivity(windowAndroid);
         ModalDialogManager modalDialogManager = windowAndroid.getModalDialogManager();
         if (activity == null || modalDialogManager == null) {
             callback.onResult(false);
@@ -194,12 +210,9 @@ public class GlicHelper {
     static void showCameraPermissionDialog(
             WindowAndroid windowAndroid,
             @JniType("base::OnceCallback<void(int32_t)>&&") Callback<Integer> callback) {
-        Activity activity = windowAndroid.getActivity().get();
+        Activity activity = getLiveActivity(windowAndroid);
         ModalDialogManager modalDialogManager = windowAndroid.getModalDialogManager();
-        if (activity == null
-                || activity.isFinishing()
-                || activity.isDestroyed()
-                || modalDialogManager == null) {
+        if (activity == null || modalDialogManager == null) {
             callback.onResult(CameraDialogResult.DISMISSED);
             return;
         }
@@ -252,8 +265,8 @@ public class GlicHelper {
             callback.onResult(true);
             return;
         }
-        Activity activity = windowAndroid.getActivity().get();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+        Activity activity = getLiveActivity(windowAndroid);
+        if (activity == null) {
             callback.onResult(false);
             return;
         }
@@ -334,6 +347,13 @@ public class GlicHelper {
         SnackbarManager snackbarManager = getSnackbarManager(activity);
         if (snackbarManager == null) return;
         showUnpinnedSnackbar(snackbarManager, activity, profile);
+    }
+
+    /** Returns the activity of {@code windowAndroid}, or null if it is gone or shutting down. */
+    private static @Nullable Activity getLiveActivity(WindowAndroid windowAndroid) {
+        Activity activity = windowAndroid.getActivity().get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return null;
+        return activity;
     }
 
     /** Returns the {@link SnackbarManager} of {@code activity}, or null if it doesn't have one. */
@@ -425,16 +445,51 @@ public class GlicHelper {
         if (windowAndroid == null || windowAndroid.getActivity() == null) {
             return false;
         }
-        Activity activity = windowAndroid.getActivity().get();
-        if (activity == null
-                || activity.isInPictureInPictureMode()
-                || activity.isFinishing()
-                || activity.isDestroyed()) {
+        Activity activity = getLiveActivity(windowAndroid);
+        if (activity == null || activity.isInPictureInPictureMode()) {
             return false;
         }
         @ActivityState int state = windowAndroid.getActivityState();
         return state == ActivityState.STARTED
                 || state == ActivityState.RESUMED
                 || state == ActivityState.PAUSED;
+    }
+
+    /**
+     * Returns a {@link Context} for evaluating the active display's form factor at UMA log time.
+     * Prefers the last tracked focused {@link Activity} (retained across backgrounding until
+     * destroyed) so foldables and external displays reflect the active display configuration, and
+     * falls back to the application context when no {@link Activity} is alive.
+     */
+    private static Context getContextForFormFactor() {
+        Context context = ApplicationStatus.getLastTrackedFocusedActivity();
+        return context != null ? context : ContextUtils.getApplicationContext();
+    }
+
+    /**
+     * Returns the active Android Glic UI entry point for an eligible, post-FRE {@code profile}.
+     * Precedence matches Glic settings UI: bottom bar, side-panel tabstrip, adaptive toolbar
+     * shortcut, then three-dot menu fallback.
+     */
+    @CalledByNative
+    static @AndroidEntryPoint int getAndroidEntryPoint(@JniType("Profile*") Profile profile) {
+        Context context = getContextForFormFactor();
+        if (BottomBarConfigUtils.isBottomBarEnabled(context, profile)) {
+            return BottomBarConfigUtils.isGlicButtonEnabled(profile)
+                    ? AndroidEntryPoint.BOTTOM_BAR
+                    : AndroidEntryPoint.THREE_DOT_ONLY;
+        }
+        if (GlicUtils.isSidePanelFormFactor(context)) {
+            return GlicUtils.isButtonPinnedToTabStrip(profile)
+                    ? AndroidEntryPoint.TABSTRIP
+                    : AndroidEntryPoint.THREE_DOT_ONLY;
+        }
+        if (AdaptiveToolbarPrefs.isCustomizationPreferenceEnabled(profile)
+                && AdaptiveToolbarPrefs.getCustomizationSetting(profile)
+                        == AdaptiveToolbarButtonVariant.GLIC
+                && AdaptiveToolbarFeatures.isGlicEnabledForAdaptiveToolbar(context, profile)) {
+            return AndroidEntryPoint.ADAPTIVE_TOOLBAR;
+        }
+        return AndroidEntryPoint.THREE_DOT_ONLY;
     }
 }

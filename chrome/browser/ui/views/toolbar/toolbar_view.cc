@@ -23,6 +23,7 @@
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/actor/ui/actor_ui_metrics.h"
+#include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/agents/agent_service.h"
 #include "chrome/browser/agents/agent_service_factory.h"
 #include "chrome/browser/command_updater.h"
@@ -269,6 +270,29 @@ void SetRefreshMargins(views::View* button, bool expanded) {
                       : kBrowserAppMenuRefreshCollapsedMargin));
 }
 
+bool IsGlicLeftOfProfile() {
+  return features::kGlicToolbarButtonLocationParam.Get() ==
+             features::GlicToolbarButtonLocation::kLeftOfProfileChip ||
+         features::kGlicToolbarButtonLocationParam.Get() ==
+             features::GlicToolbarButtonLocation::
+                 kLeftOfProfileChipWithBackground;
+}
+
+// Returns the edge of the agent buttons closest to the center of the window,
+// where the agent notification center button sits.
+agents::AgentToolbarButtonsContainer::NotificationCenterButtonEdge
+GetNotificationCenterButtonEdge(agents::prefs::EntryPointPosition position) {
+  switch (position) {
+    case agents::prefs::EntryPointPosition::kLeftOfOmnibox:
+      return agents::AgentToolbarButtonsContainer::
+          NotificationCenterButtonEdge::kTrailing;
+    case agents::prefs::EntryPointPosition::kRightOfOmnibox:
+    case agents::prefs::EntryPointPosition::kTabStrip:
+      return agents::AgentToolbarButtonsContainer::
+          NotificationCenterButtonEdge::kLeading;
+  }
+}
+
 }  // namespace
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -471,8 +495,10 @@ void ToolbarView::Init() {
   }
 
   auto maybe_add_agent_buttons = [&]() {
-    // Agent entry points sit immediately left of the Glic button. The service
-    // is null for profiles that don't support agents.
+    // Agent entry points sit immediately left of the Glic button when placed
+    // to the right of the omnibox (or immediately left of the Views location
+    // bar when configured via `agents::prefs::kAgentsEntryPointPosition`). The
+    // service is null for profiles that don't support agents.
     // TODO(erikchen): Support the WebUI location bar.
     if (location_bar_view_) {
       if (agents::AgentService* agent_service =
@@ -492,11 +518,7 @@ void ToolbarView::Init() {
     glic_secondary_button_ = toolbar_webview_->GetGlicActorTaskIconControl();
   }
 
-  bool is_glic_left_of_profile =
-      features::kGlicToolbarButtonLocationParam.Get() ==
-          features::GlicToolbarButtonLocation::kLeftOfProfileChip ||
-      features::kGlicToolbarButtonLocationParam.Get() ==
-          features::GlicToolbarButtonLocation::kLeftOfProfileChipWithBackground;
+  const bool is_glic_left_of_profile = IsGlicLeftOfProfile();
   if (!is_glic_left_of_profile) {
     maybe_add_agent_buttons();
   }
@@ -699,6 +721,13 @@ void ToolbarView::Init() {
   if (glic::GlicEnabling::IsProfileEligible(browser_view_->GetProfile())) {
     UpdateGlicButtonVisibility();
   }
+  if (agents::AgentServiceFactory::GetForProfile(browser_->GetProfile())) {
+    agent_entry_point_position_.Init(
+        agents::prefs::kAgentsEntryPointPosition, prefs,
+        base::BindRepeating(&ToolbarView::UpdateAgentButtonsVisibility,
+                            base::Unretained(this)));
+  }
+  UpdateAgentButtonsVisibility();
 
   InitLayout();
 
@@ -746,6 +775,7 @@ void ToolbarView::OnVerticalTabStripModeChanged(
   }
   UpdateGlicButtonVisibility();
   UpdateGlicSecondaryButtonVisibility();
+  UpdateAgentButtonsVisibility();
   // Invalidate the layout cache so responsive buttons (forward, home, split,
   // etc) re-evaluate their visibility against the final toolbar width, clearing
   // out any zeroed out state from intermediate layout passes.
@@ -1201,7 +1231,10 @@ void ToolbarView::UpdateGlicSecondaryButtonVisibility() {
   bool is_glic_secondary_visible =
       should_show_glic_secondary_button_ &&
       (should_display_vertical_tabs_ ||
-       base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton));
+       base::FeatureList::IsEnabled(
+           features::kGlicHorizontalTabToolbarButton) ||
+       base::FeatureList::IsEnabled(
+           features::kGlicHorizontalTabToolbarButtonWhitespace));
 
   glic_secondary_button_->SetVisible(is_glic_secondary_visible);
   if (glic_button_) {
@@ -1222,7 +1255,10 @@ void ToolbarView::UpdateGlicButtonVisibility() {
   bool is_glic_visible =
       should_show_glic_button_ &&
       (should_display_vertical_tabs_ ||
-       base::FeatureList::IsEnabled(features::kGlicHorizontalTabToolbarButton));
+       base::FeatureList::IsEnabled(
+           features::kGlicHorizontalTabToolbarButton) ||
+       base::FeatureList::IsEnabled(
+           features::kGlicHorizontalTabToolbarButtonWhitespace));
 
   glic_button_->SetVisible(is_glic_visible);
   if (glic_button_divider_) {
@@ -1248,6 +1284,92 @@ void ToolbarView::UpdateGlicButtonVisibility() {
   bool is_secondary_button_visible =
       glic_secondary_button_ && glic_secondary_button_->IsVisible();
   glic_button_->UpdateStyle(is_glic_left_of_profile && !is_secondary_button_visible);
+}
+
+void ToolbarView::UpdateAgentButtonsVisibility() {
+  const bool show_in_tabstrip = ShouldShowAgentsInTabStrip();
+  auto* tabstrip_container =
+      browser_view_->GetTabStripAgentToolbarButtonsContainer();
+  if (!agent_buttons_container_) {
+    if (tabstrip_container) {
+      tabstrip_container->SetCanShow(show_in_tabstrip);
+      if (!show_in_tabstrip) {
+        tabstrip_container->SetActiveSidePanelExtensionId(std::nullopt);
+      }
+    }
+    return;
+  }
+
+  if (tabstrip_container) {
+    auto* from_container =
+        show_in_tabstrip ? agent_buttons_container_.get() : tabstrip_container;
+    auto* to_container =
+        show_in_tabstrip ? tabstrip_container : agent_buttons_container_.get();
+    if (const auto& active_id =
+            from_container->active_side_panel_extension_id()) {
+      to_container->SetActiveSidePanelExtensionId(active_id);
+      from_container->SetActiveSidePanelExtensionId(std::nullopt);
+    }
+    tabstrip_container->SetCanShow(show_in_tabstrip);
+  }
+  agent_buttons_container_->SetCanShow(!show_in_tabstrip);
+  const agents::prefs::EntryPointPosition position =
+      agents::prefs::GetEntryPointPosition(browser_->GetProfile()->GetPrefs());
+  agent_buttons_container_->SetNotificationCenterButtonEdge(
+      GetNotificationCenterButtonEdge(position));
+
+  if (!show_in_tabstrip && location_bar_view_) {
+    const bool left_of_omnibox =
+        position == agents::prefs::EntryPointPosition::kLeftOfOmnibox;
+    agent_buttons_container_->SetFlyoutArrow(
+        left_of_omnibox ? views::BubbleBorder::TOP_LEFT
+                        : views::BubbleBorder::TOP_RIGHT);
+    const std::optional<size_t> current_index =
+        GetIndexOf(agent_buttons_container_);
+    if (current_index.has_value()) {
+      std::optional<size_t> target_index;
+      views::View* anchor = nullptr;
+      if (left_of_omnibox) {
+        anchor = location_bar_view_;
+      } else if (glic_actor_button_container_) {
+        anchor = glic_actor_button_container_;
+      } else if (glic_button_view_) {
+        anchor = glic_button_view_;
+      } else if (IsGlicLeftOfProfile()) {
+        if (avatar_) {
+          anchor = avatar_;
+        } else if (overflow_button_) {
+          anchor = overflow_button_;
+        } else if (app_menu_button_) {
+          anchor = app_menu_button_;
+        }
+      }
+      if (anchor) {
+        if (const std::optional<size_t> anchor_index = GetIndexOf(anchor)) {
+          target_index = *current_index < *anchor_index ? *anchor_index - 1
+                                                        : *anchor_index;
+        }
+      } else if (const std::optional<size_t> location_index =
+                     GetIndexOf(location_bar_view_)) {
+        target_index = *current_index < *location_index ? *location_index
+                                                        : *location_index + 1;
+      }
+      if (target_index.has_value() && *current_index != *target_index) {
+        agent_buttons_container_->CloseFlyout();
+        ReorderChildView(agent_buttons_container_, *target_index);
+      }
+    }
+  }
+}
+
+bool ToolbarView::ShouldShowAgentsInTabStrip() const {
+  if (should_display_vertical_tabs_) {
+    return false;
+  }
+  return browser_view_->GetTabStripAgentToolbarButtonsContainer() != nullptr &&
+         agents::prefs::GetEntryPointPosition(
+             browser_->GetProfile()->GetPrefs()) ==
+             agents::prefs::EntryPointPosition::kTabStrip;
 }
 
 void ToolbarView::SetGlicSecondaryButtonShowState(bool show) {
@@ -1419,14 +1541,9 @@ void ToolbarView::ShowIntentPickerBubble(
 }
 
 void ToolbarView::ShowBookmarkBubble(const GURL& url, bool already_bookmarked) {
-  page_actions::PageActionViewInterface* bookmark_star_icon = nullptr;
-  if (!features::IsWebUILocationBarEnabled()) {
-    bookmark_star_icon = GetPageActionViewInterface(kActionBookmarkThisTab);
-    CHECK(bookmark_star_icon);
-  }
   BookmarkBubbleView::ShowBubble(GetBubbleAnchor(std::nullopt),
-                                 GetWebContents(), bookmark_star_icon, browser_,
-                                 url, already_bookmarked);
+                                 GetWebContents(), browser_, url,
+                                 already_bookmarked);
 }
 
 bool ToolbarView::IsPositionInWindowCaption(
@@ -1495,7 +1612,9 @@ void ToolbarView::EnabledStateChangedForCommand(int id, bool enabled) {
 
   if ((id == IDC_BACK || id == IDC_FORWARD) &&
       features::IsWebUIBackForwardButtonEnabled()) {
-    toolbar_webview_->SetBackForwardEnabled(id, enabled);
+    if (toolbar_webview_) {
+      toolbar_webview_->SetBackForwardEnabled(id, enabled);
+    }
     return;
   }
 
@@ -1965,7 +2084,7 @@ void ToolbarView::UpdateTypeAndSeverity(
 }
 
 ExtensionsContainerViews* ToolbarView::GetExtensionsContainerViews() {
-  if (features::IsWebUIExtensionsContainerEnabled()) {
+  if (features::IsWebUIExtensionsContainerEnabled() && toolbar_webview_) {
     return toolbar_webview_->extensions_container_views();
   }
   return extensions_container_;
@@ -1977,6 +2096,9 @@ PinnedToolbarActions* ToolbarView::GetPinnedToolbarActions() {
 
 agents::AgentToolbarButtonsContainer*
 ToolbarView::GetAgentToolbarButtonsContainer() {
+  if (ShouldShowAgentsInTabStrip()) {
+    return browser_view_->GetTabStripAgentToolbarButtonsContainer();
+  }
   return agent_buttons_container_;
 }
 
@@ -2003,11 +2125,11 @@ views::BubbleAnchor ToolbarView::GetDefaultExtensionDialogAnchor() {
 
 page_actions::PageActionViewInterface* ToolbarView::GetPageActionViewInterface(
     actions::ActionId action_id) {
-  if (features::IsWebUILocationBarEnabled()) {
-    if (toolbar_webview_ && !location_bar_view_) {
-      return toolbar_webview_->GetLocationBar()->GetPageActionViewInterface(
-          action_id);
-    }
+  if (toolbar_webview_ && toolbar_webview_->GetLocationBar()) {
+    return toolbar_webview_->GetLocationBar()->GetPageActionViewInterface(
+        action_id);
+  }
+  if (!location_bar_view_ || !location_bar_view_->page_action_container()) {
     return nullptr;
   }
   page_actions::PageActionPropertiesProvider provider;
@@ -2017,7 +2139,7 @@ page_actions::PageActionViewInterface* ToolbarView::GetPageActionViewInterface(
   // TODO(crbug.com/584076024): Rename `GetPageActionViewInterface` (e.g. to
   // `GetOrCreatePageActionViewInterface`) to reflect on-demand view creation
   // and migrate visibility-only callers to a non-materializing query.
-  return location_bar_view()->page_action_container()->EnsurePageActionView(
+  return location_bar_view_->page_action_container()->EnsurePageActionView(
       action_id);
 }
 

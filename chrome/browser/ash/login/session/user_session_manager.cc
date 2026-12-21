@@ -122,6 +122,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/supervised_user/child_accounts/child_account_service_factory.h"
+#include "chrome/browser/ui/ash/keyboard/chrome_keyboard_controller_client.h"
 #include "chrome/browser/ui/ash/login/input_events_blocker.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
 #include "chrome/browser/ui/ash/system/system_tray_client_impl.h"
@@ -1776,11 +1777,7 @@ void UserSessionManager::UserProfileInitialized(Profile* profile,
               &UserSessionManager::CompleteProfileCreateAfterAuthTransfer,
               GetUserSessionManagerAsWeakPtr(), profile));
     } else {
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE,
-          base::BindOnce(
-              &UserSessionManager::CompleteProfileCreateAfterAuthTransfer,
-              GetUserSessionManagerAsWeakPtr(), profile));
+      CompleteProfileCreateAfterAuthTransfer(profile);
     }
     return;
   }
@@ -2333,7 +2330,7 @@ void UserSessionManager::NotifyPendingUserSessionsRestoreFinished() {
 
 void UserSessionManager::OnChildPolicyReady(
     Profile* profile,
-    ChildPolicyObserver::InitialPolicyRefreshResult result) {
+    ChildPolicyInitialRefreshResult result) {
   VLOG(1) << "Child policy refresh finished with result "
           << static_cast<int>(result) << " - showing session UI";
   CHECK(profile->IsChild(), base::NotFatalUntil::M161);

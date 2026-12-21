@@ -6,7 +6,8 @@
 
 #include <memory>
 
-#include "ui/accessibility/ax_serializable_tree.h"
+#include "ui/accessibility/ax_role_properties.h"
+#include "ui/accessibility/ax_tree.h"
 #include "ui/accessibility/ax_tree_manager_map.h"
 #include "ui/accessibility/ax_tree_update.h"
 
@@ -44,6 +45,7 @@ AtomicViewAXTreeManager::AtomicViewAXTreeManager(
   initial_state.root_id = node_data.id;
   initial_state.nodes = {ui::AXNodeData(node_data)};
   ax_tree_ = std::make_unique<ui::AXTree>(initial_state);
+  SetTreeManager(ax_tree_.get(), this);
   if (HasValidTreeID()) {
     GetMap().AddTreeManager(GetTreeID(), this);
   }

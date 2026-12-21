@@ -15,7 +15,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import androidx.test.core.app.ApplicationProvider;
+import android.graphics.Color;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -24,6 +24,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpSyncedThemeBridge.SyncedBackgroundInfo;
@@ -45,7 +46,10 @@ public class NtpSyncedThemeBridgeUnitTest {
     public static final GURL ATTRIBUTION_ACTION_URL = JUnitTestGURLs.URL_2;
     public static final @NtpThemeColorId int THEME_COLOR_ID = NtpThemeColorId.NTP_COLORS_GREEN;
     public static final int PRIMARY_COLOR = 0xFF123456;
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
     @Mock private NtpSyncedThemeBridge.Natives mNatives;
     @Mock private Profile mProfile;
     @Mock private NtpSyncedThemeBridge.Observer mObserver;
@@ -103,12 +107,14 @@ public class NtpSyncedThemeBridgeUnitTest {
         mNtpSyncedThemeBridge.onThemeCollectionUpdated(/* isImageFromSync= */ true);
         mNtpSyncedThemeBridge.onChromeColorSynced(
                 THEME_COLOR_ID, /* isDailyRefreshEnabled= */ false);
+        mNtpSyncedThemeBridge.onCustomColorSynced(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW);
         mNtpSyncedThemeBridge.onDefaultThemeSynced();
         mNtpSyncedThemeBridge.onThemeSyncReady();
 
         verify(mNatives, never()).getCustomBackgroundInfo(any());
         verify(mObserver, never()).onThemeCollectionImageAvailable(any(), any(), anyBoolean());
         verify(mObserver, never()).onChromeColorSynced(anyInt(), anyBoolean());
+        verify(mObserver, never()).onCustomColorSynced(anyInt(), anyInt(), anyInt(), anyInt());
         verify(mObserver, never()).onDefaultThemeSynced();
         verify(mObserver, never()).onThemeSyncReady();
     }
@@ -154,6 +160,9 @@ public class NtpSyncedThemeBridgeUnitTest {
                 THEME_COLOR_ID, /* isDailyRefreshEnabled= */ true);
         verify(mObserver).onChromeColorSynced(THEME_COLOR_ID, /* isDailyRefreshEnabled= */ true);
 
+        mNtpSyncedThemeBridge.onCustomColorSynced(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW);
+        verify(mObserver).onCustomColorSynced(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW);
+
         mNtpSyncedThemeBridge.onDefaultThemeSynced();
         verify(mObserver).onDefaultThemeSynced();
 
@@ -165,7 +174,6 @@ public class NtpSyncedThemeBridgeUnitTest {
     public void testOutboundSyncMethods() {
         mNtpSyncedThemeBridge.setChromeColor(
                 new NtpBackgroundDataColor(
-                        ApplicationProvider.getApplicationContext(),
                         PlatformType.ANDROID,
                         THEME_COLOR_ID,
                         /* isChromeColorDailyRefreshEnabled= */ true));

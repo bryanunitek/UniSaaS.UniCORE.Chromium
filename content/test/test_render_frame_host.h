@@ -27,6 +27,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
+#include "services/network/public/mojom/url_response_head.mojom-forward.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/loader/transferrable_url_loader.mojom.h"
@@ -93,6 +94,9 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
   TestRenderWidgetHost* GetRenderWidgetHost() override;
   void AddMessageToConsole(blink::mojom::ConsoleMessageLevel level,
                            const std::string& message) override;
+  void SendInterventionReport(const std::string& id,
+                              const std::string& message,
+                              RenderFrameHost* child_frame) override;
   void ReportInspectorIssue(blink::mojom::InspectorIssueInfoPtr issue) override;
   bool IsTestRenderFrameHost() const override;
 
@@ -120,6 +124,10 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
   const std::vector<std::string>& GetConsoleMessages() override;
   void ClearConsoleMessages() override;
   int GetHeavyAdIssueCount(HeavyAdIssueType type) override;
+  const std::vector<blink::mojom::GenericIssueDetailsPtr>& GetGenericIssues()
+      const override;
+  const std::vector<std::pair<std::string, std::string>>&
+  GetInterventionReports() const override;
   void SimulateManifestURLUpdate(const GURL& manifest_url) override;
   TestRenderFrameHost* AppendFencedFrame() override;
   void CreateWebUsbServiceForTesting(
@@ -287,6 +295,14 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
     return last_commit_scheme_specific_factories_;
   }
 
+  const blink::mojom::CommitNavigationParams* last_commit_params() const {
+    return last_commit_params_.get();
+  }
+
+  const network::mojom::URLResponseHead* last_commit_response_head() const {
+    return last_commit_response_head_.get();
+  }
+
  protected:
   void SendCommitNavigation(
       NavigationRequest* navigation_request,
@@ -362,6 +378,12 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
   std::unordered_map<blink::mojom::FederatedRequestResult, int>
       federated_auth_counts_;
 
+  // Keeps the list of generic issues sent to ReportInspectorIssue.
+  std::vector<blink::mojom::GenericIssueDetailsPtr> generic_issues_;
+
+  // Keeps a list of intervention reports sent to this frame. (id -> message)
+  std::vector<std::pair<std::string, std::string>> intervention_reports_;
+
   // Keeps a count of getUserInfo() issues sent to ReportInspectorIssue.
   std::unordered_map<blink::mojom::FederatedAuthUserInfoRequestResult, int>
       federated_auth_user_info_counts_;
@@ -383,6 +405,9 @@ class TestRenderFrameHost : public RenderFrameHostImpl,
 
   // See last_commit_scheme_specific_factories() above.
   std::set<std::string> last_commit_scheme_specific_factories_;
+
+  blink::mojom::CommitNavigationParamsPtr last_commit_params_;
+  network::mojom::URLResponseHeadPtr last_commit_response_head_;
 
   std::map<NavigationRequest*,
            mojom::NavigationClient::CommitNavigationCallback>

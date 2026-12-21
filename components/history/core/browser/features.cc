@@ -122,7 +122,13 @@ BASE_FEATURE(kBrowsingHistorySimilarVisitsGrouping,
 
 // Enables browser history filtering by device. Do not check this feature
 // directly; use `IsBrowsingHistoryFilterByDeviceEnabled()` instead.
-BASE_FEATURE(kBrowsingHistoryFilterByDevice, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kBrowsingHistoryFilterByDevice,
+#if BUILDFLAG(IS_IOS)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 // Enables browser history filtering by domain on desktop.
 BASE_FEATURE(kBrowsingHistoryFilterByDomain, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -134,11 +140,20 @@ BASE_FEATURE(kBrowsingHistoryFilterByDomainV2,
 // Enables browser history filtering by time.
 BASE_FEATURE(kBrowsingHistoryFilterByTime, base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if !BUILDFLAG(IS_IOS)
-// Enables browser history filtering by actor on Android. On desktop this
-// changes the existing actor filter UI to dropdown menu.
-BASE_FEATURE(kBrowsingHistoryFilterByActor, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // !BUILDFLAG(IS_IOS)
+// Enables a custom dropdown filter chip instead of native select dropdowns for
+// desktop browsing history filters.
+BASE_FEATURE(kBrowsingHistoryFilterSelectChip,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Enables browser history filtering by actor on Android and iOS. On desktop
+// this changes the existing actor filter UI to dropdown menu.
+BASE_FEATURE(kBrowsingHistoryFilterByActor,
+#if BUILDFLAG(IS_IOS)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 bool IsBrowsingHistoryFilterByDeviceEnabled() {
   return base::FeatureList::IsEnabled(kBrowsingHistoryFilterByDevice);
@@ -173,5 +188,10 @@ const base::FeatureParam<base::TimeDelta>
 
 const base::FeatureParam<bool> kBrowsingHistoryRetryWebHistoryEmptyFirstPage{
     &kBrowsingHistoryRetryWebHistory, "retry_empty_first_page", true};
+
+BASE_FEATURE(kTopSitesUserBlockingInit, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kHistoryQueryTextEarlyTermination,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace history

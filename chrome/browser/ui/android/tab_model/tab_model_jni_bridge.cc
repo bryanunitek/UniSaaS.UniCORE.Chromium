@@ -11,9 +11,7 @@
 #include <set>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/jni_weak_ref.h"
 #include "base/check.h"
 #include "base/check_is_test.h"
 #include "base/check_op.h"
@@ -79,10 +77,10 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/android/chrome_jni_headers/TabModelJniBridge_jni.h"
 
-using base::android::AttachCurrentThread;
 using chrome::android::ActivityType;
 using chrome::android::CustomTabProfileType;
 using content::WebContents;
+using jni_zero::AttachCurrentThread;
 using jni_zero::JavaRef;
 using jni_zero::ScopedJavaLocalRef;
 using tab_groups::TabGroupColorId;
@@ -128,7 +126,7 @@ ui::WindowAndroid* GetWindowAndroid(SessionID session_id,
 
 TabModelJniBridge::TabModelJniBridge(
     JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& jobj,
+    JavaRef<jobject> jobj,
     Profile* profile,
     ActivityType activity_type,
     std::optional<CustomTabProfileType> custom_tab_profile_type,
@@ -145,19 +143,17 @@ TabModelJniBridge::TabModelJniBridge(
 }
 
 void TabModelJniBridge::AssociateWithBrowserWindow(
-    int64_t native_android_browser_window) {
-  BrowserWindowInterface* android_browser_window =
-      reinterpret_cast<BrowserWindowInterface*>(native_android_browser_window);
-  CHECK(android_browser_window != nullptr);
+    BrowserWindowInterface* browser_window) {
+  CHECK(browser_window != nullptr);
 
   scoped_unowned_user_data_ =
       std::make_unique<ui::ScopedUnownedUserData<TabListInterface>>(
-          android_browser_window->GetUnownedUserDataHost(), *this);
+          browser_window->GetUnownedUserDataHost(), *this);
   auto injector = std::make_unique<tabs_api::AndroidTabStripApiInjector>(
       this, TabLaunchType::FROM_CHROME_UI);
   tab_strip_service_feature_ = std::make_unique<TabStripServiceFeature>(
-      std::move(injector), android_browser_window->GetUnownedUserDataHost());
-  SetSessionId(android_browser_window->GetSessionID());
+      std::move(injector), browser_window->GetUnownedUserDataHost());
+  SetSessionId(browser_window->GetSessionID());
 }
 
 void TabModelJniBridge::DissociateWithBrowserWindow() {
@@ -291,6 +287,15 @@ ActivityType TabModelJniBridge::GetActivityTypeForTesting() {
   return activity_type();
 }
 
+void TabModelJniBridge::ReverseSplitForTesting(
+    const split_tabs::SplitTabId& split_id) {
+  CHECK_IS_TEST();
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jobject> jobj = java_object_.get(env);
+  Java_TabModelJniBridge_reverseSplitForTesting(  // IN-TEST
+      env, jobj, split_id);
+}
+
 void TabModelJniBridge::SetSplitTabVisualDataForTesting(
     const split_tabs::SplitTabId& split_id,
     const split_tabs::SplitTabVisualData& visual_data) {
@@ -379,7 +384,7 @@ tabs::TabInterface* TabModelJniBridge::CreateTab(
 
 tabs::TabInterface* TabModelJniBridge::CreateFrozenTab(
     int index,
-    const base::android::JavaRef<jobject>& web_contents_state_buffer,
+    JavaRef<jobject> web_contents_state_buffer,
     int web_contents_state_version,
     TabLaunchType type,
     bool should_pin) {
@@ -446,7 +451,7 @@ WebContents* TabModelJniBridge::GetWebContentsAt(int index) const {
 }
 
 TabAndroid* TabModelJniBridge::GetTabAt(int index) const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   return Java_TabModelJniBridge_getTabAt(env, java_object_.get(env), index);
 }
 
@@ -454,7 +459,7 @@ bool TabModelJniBridge::HasTab(TabAndroid* tab) const {
   if (!tab) {
     return false;
   }
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   return Java_TabModelJniBridge_hasTab(env, java_object_.get(env), tab);
 }
 
@@ -691,9 +696,12 @@ content::WebContents* TabModelJniBridge::DiscardTab(tabs::TabHandle tab) {
   }
 
   TabAndroid* tab_android = TabAndroid::FromTabHandle(tab);
-  // For now just don't discard the activated tab. This ruleset could be refined
-  // in the future.
-  if (!tab_android || tab_android->IsActivated()) {
+
+  // Don't discard foreground tabs (the active tab, and its Split View partner
+  // if it exists). This ruleset could be refined in the future.
+  JNIEnv* env = AttachCurrentThread();
+  if (!tab_android || Java_TabModelJniBridge_hasForegroundTab(
+                          env, java_object_.get(env), tab_android)) {
     return nullptr;
   }
 
@@ -1048,7 +1056,7 @@ bool TabModelJniBridge::IsTabLaunchedInForeground(
 }
 
 // static
-TabModel* TabModelJniBridge::FromJavaObject(const JavaRef<jobject>& obj) {
+TabModel* TabModelJniBridge::FromJavaObject(JavaRef<jobject> obj) {
   if (!obj) {
     return nullptr;
   }
@@ -1074,7 +1082,7 @@ TabModelJniBridge::~TabModelJniBridge() {
 
 static jni_zero::JniUniquePtr<TabModelJniBridge> JNI_TabModelJniBridge_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& obj,
+    JavaRef<jobject> obj,
     Profile* profile,
     int32_t j_activity_type,
     std::optional<int32_t> j_custom_tab_profile_type,

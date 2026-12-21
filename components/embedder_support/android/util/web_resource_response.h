@@ -8,8 +8,9 @@
 #include <memory>
 #include <string>
 
-#include "base/android/scoped_java_ref.h"
+#include "components/embedder_support/android/util_jni/WebResourceResponseInfo_shared_jni.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace net {
 class HttpResponseHeaders;
@@ -25,7 +26,7 @@ class WebResourceResponse {
   // It is expected that |obj| is an instance of the Java-side
   // org.chromium.components.embedder_support.util.WebResourceResponseInfo
   // class.
-  explicit WebResourceResponse(const base::android::JavaRef<jobject>& obj);
+  explicit WebResourceResponse(jni_zero::JavaRef<jobject> obj);
 
   WebResourceResponse(const WebResourceResponse&) = delete;
   WebResourceResponse& operator=(const WebResourceResponse&) = delete;
@@ -44,21 +45,23 @@ class WebResourceResponse {
   bool GetResponseHeaders(JNIEnv* env, net::HttpResponseHeaders* headers) const;
 
  private:
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
 };
 
 }  // namespace embedder_support
 
 namespace jni_zero {
 template <>
-inline std::unique_ptr<embedder_support::WebResourceResponse> FromJniType(
-    JNIEnv*,
-    const base::android::JavaRef<jobject>& obj) {
-  if (!obj) {
-    return nullptr;
+struct FromJniTrait<std::unique_ptr<embedder_support::WebResourceResponse>,
+                    JWebResourceResponseInfo> {
+  static std::unique_ptr<embedder_support::WebResourceResponse> Convert(
+      JavaRef<JWebResourceResponseInfo> obj) {
+    if (!obj) {
+      return nullptr;
+    }
+    return std::make_unique<embedder_support::WebResourceResponse>(obj);
   }
-  return std::make_unique<embedder_support::WebResourceResponse>(obj);
-}
+};
 }  // namespace jni_zero
 
 #endif  // COMPONENTS_EMBEDDER_SUPPORT_ANDROID_UTIL_WEB_RESOURCE_RESPONSE_H_

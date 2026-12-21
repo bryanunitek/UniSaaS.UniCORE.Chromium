@@ -53,8 +53,8 @@ class ExtensionsToolbarDesktop
   METADATA_HEADER(ExtensionsToolbarDesktop, ToolbarIconContainerView)
 
  public:
-  using ToolbarIcons =
-      std::map<ToolbarActionsModel::ActionId, ToolbarActionView*>;
+  using ToolbarIcons = std::map<ToolbarActionsModel::ActionId,
+                                raw_ptr<ToolbarActionView, DanglingUntriaged>>;
 
   // Determines how the container displays - specifically whether the menu and
   // popped out action can be hidden.
@@ -421,10 +421,8 @@ class ExtensionsToolbarDesktop
   // Coordinator to show and hide the ExtensionsMenuView.
   const std::unique_ptr<ExtensionsMenuCoordinator> extensions_menu_coordinator_;
 
-  const raw_ptr<ExtensionsToolbarButton, AcrossTasksDanglingUntriaged>
-      extensions_button_;
-  raw_ptr<ExtensionsRequestAccessButton, DanglingUntriaged>
-      request_access_button_ = nullptr;
+  raw_ptr<ExtensionsToolbarButton> extensions_button_ = nullptr;
+  raw_ptr<ExtensionsRequestAccessButton> request_access_button_ = nullptr;
 
   // View for every action, does not imply pinned or currently shown.
   ToolbarIcons icons_;

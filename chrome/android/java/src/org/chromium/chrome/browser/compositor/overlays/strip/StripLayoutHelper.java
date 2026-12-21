@@ -31,6 +31,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.text.format.DateUtils;
+import android.util.ArrayMap;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -45,7 +46,6 @@ import androidx.core.view.ViewCompat;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -97,10 +97,10 @@ import org.chromium.chrome.browser.multiwindow.MultiInstanceManager;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.MediaState;
+import org.chromium.chrome.browser.tab.SplitViewPosition;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tab_ui.ActionConfirmationManager;
 import org.chromium.chrome.browser.tabmodel.NextTabSelectionUtil;
@@ -121,6 +121,8 @@ import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.tabmodel.TabRemover;
 import org.chromium.chrome.browser.tasks.tab_management.GroupSharedState;
 import org.chromium.chrome.browser.tasks.tab_management.HoverCardView;
+import org.chromium.chrome.browser.tasks.tab_management.SharedGroupObserver;
+import org.chromium.chrome.browser.tasks.tab_management.TabAlertUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupHoverCardView;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupListBottomSheetCoordinator;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupListBottomSheetCoordinatorFactory;
@@ -138,14 +140,10 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.collaboration.CollaborationService;
 import org.chromium.components.data_sharing.DataSharingService;
-import org.chromium.components.data_sharing.GroupData;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.split_tabs.SplitTabVisualData;
-import org.chromium.components.tab_group_sync.LocalTabGroupId;
-import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
-import org.chromium.components.tab_group_sync.TriggerSource;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tabs.TabAlert;
@@ -706,9 +704,8 @@ public class StripLayoutHelper
     private @MonotonicNonNull CollaborationService mCollaborationService;
 
     private final DataSharingTabManager mDataSharingTabManager;
-    private DataSharingService.@Nullable Observer mDataSharingObserver;
     private @Nullable TabGroupSyncService mTabGroupSyncService;
-    private TabGroupSyncService.@Nullable Observer mTabGroupSyncObserver;
+    private final Map<TabGroupId, SharedGroupObserver> mSharedGroupObservers = new ArrayMap<>();
 
     private final List<QueuedIph> mQueuedIphList = new ArrayList<>();
 
@@ -872,13 +869,13 @@ public class StripLayoutHelper
         mActionConfirmationManager = actionConfirmationManager;
         mGroupIdToHideSupplier.addSyncObserverAndPostIfNonNull(
                 (newIdToHide) -> {
-                    // If a close animation is requested, we'll just rebuild after the close
-                    // animation completes. Doing so now can hit a NPE. Even if it didn't, it would
-                    // likely clobber the upcoming close animations.
+                    // If a close animation is pending or running, we'll just rebuild after the
+                    // close animation completes. Doing so now can hit a NPE on a closed tab still
+                    // in mStripTabs or clobber the active close animations.
                     //
                     // We can reach this state if the group title is temporarily removed during the
                     // confirmation dialog, and then the closure is confirmed.
-                    if (!mCloseAnimationsRequested) rebuildStripViews();
+                    if (!hasPendingOrRunningCloseAnimations()) rebuildStripViews();
                 });
 
         if (!mIncognito
@@ -923,10 +920,8 @@ public class StripLayoutHelper
             mTabGroupHoverCardView.destroy();
             mTabGroupHoverCardView = null;
         }
-        if (mDataSharingService != null) {
-            mDataSharingService.removeObserver(mDataSharingObserver);
-            mDataSharingService = null;
-        }
+        destroyAllSharedGroupObservers();
+        mDataSharingService = null;
         if (mModel != null) {
             mModel.removeTabGroupObserver(mTabGroupObserver);
             mModel.removeObserver(mTabModelObserver);
@@ -936,10 +931,7 @@ public class StripLayoutHelper
             mTabGroupContextMenuCoordinator.destroy();
             mTabGroupContextMenuCoordinator = null;
         }
-        if (mTabGroupSyncService != null) {
-            mTabGroupSyncService.removeObserver(mTabGroupSyncObserver);
-            mTabGroupSyncService = null;
-        }
+        mTabGroupSyncService = null;
         if (mTabContextMenuCoordinator != null) {
             mTabContextMenuCoordinator.dismiss();
             mTabContextMenuCoordinator = null;
@@ -1518,10 +1510,39 @@ public class StripLayoutHelper
         if (mModel == model) return;
         if (mModel != null) {
             mModel.removeTabGroupObserver(mTabGroupObserver);
+            destroyAllSharedGroupObservers();
         }
         mModel = model;
         mTabCreator = tabCreator;
         mTabStateInitialized = tabStateInitialized;
+
+        Profile profile = mModel.getProfile();
+        mTabGroupSyncService =
+                (profile != null && !profile.isOffTheRecord())
+                        ? TabGroupSyncServiceFactory.getForProfile(profile)
+                        : null;
+        // Note that profile could be null for incognito if there are no incognito tabs. Initialize
+        // sharing services and IPH controller before rebuildStripTabs() so pre-existing groups
+        // attach observers and can queue notification bubble IPH on the initial rebuild.
+        if (shouldEnableGroupSharing()) {
+            mDataSharingService = DataSharingServiceFactory.getForProfile(assumeNonNull(profile));
+            mCollaborationService = CollaborationServiceFactory.getForProfile(profile);
+        }
+
+        // Prepare to show tab strip IPH for tab group sync and share notification bubble. Skip
+        // initialization if testing value has been set.
+        if (mTabStripIphController == null && !mIncognito && profile != null) {
+            UserEducationHelper userEducationHelper =
+                    new UserEducationHelper(
+                            assumeNonNull(mWindowAndroid.getActivity().get()),
+                            profile,
+                            new Handler(Looper.getMainLooper()));
+            Tracker tracker = TrackerFactory.getTrackerForProfile(profile);
+            mTabStripIphController =
+                    new TabStripIphController(
+                            mContext.getResources(), userEducationHelper, tracker);
+        }
+
         // If the tabs are still restoring and the refactoring experiment is enabled, we'll create a
         // placeholder strip. This means we don't need to call rebuildStripTabs() to generate "real"
         // strip tabs.
@@ -1545,7 +1566,6 @@ public class StripLayoutHelper
         mModel.addObserver(mTabModelObserver);
         mModel.addTabGroupObserver(mTabGroupObserver);
 
-        Profile profile = mModel.getProfile();
         mReorderDelegate.initialize(
                 /* animationHost= */ this,
                 /* stripUpdateDelegate= */ this,
@@ -1557,92 +1577,6 @@ public class StripLayoutHelper
                 mPinnedTabsBoundarySupplier,
                 mGroupIdToHideSupplier,
                 mControlContainer);
-
-        if (profile != null && !profile.isOffTheRecord()) {
-            mTabGroupSyncService = TabGroupSyncServiceFactory.getForProfile(profile);
-        }
-
-        // Note that profile could be null for incognito if there are no incognito tabs. The
-        // DataSharingObserver is added before tabs and groups are created on tab strip, so we can
-        // listen to collaboration change as soon as the tab strip is initialized.
-        // TODO(crbug.com/380511640) Use SharedGroupObserver instead of DataSharingObserver.
-        if (shouldEnableGroupSharing()) {
-            mDataSharingService = DataSharingServiceFactory.getForProfile(assumeNonNull(profile));
-            mCollaborationService = CollaborationServiceFactory.getForProfile(profile);
-            mTabGroupSyncObserver =
-                    new TabGroupSyncService.Observer() {
-                        @Override
-                        public void onTabGroupLocalIdChanged(
-                                String syncTabGroupId, @Nullable LocalTabGroupId localTabGroupId) {
-                            if (localTabGroupId == null) return;
-
-                            // The group title can be null in split-screen since the sync service
-                            // notifies both screens of a group localId change, but only one screen
-                            // contains the group.
-
-                            @Nullable StripLayoutGroupTitle groupTitle =
-                                    findGroupTitle(localTabGroupId.tabGroupId);
-                            if (groupTitle == null) return;
-
-                            updateSharedTabGroupIfNeeded(groupTitle);
-                        }
-
-                        @Override
-                        public void onTabGroupUpdated(
-                                SavedTabGroup group, @TriggerSource int source) {
-                            if (group == null || group.localId == null) return;
-                            GroupData groupData =
-                                    mCollaborationService.getGroupData(group.collaborationId);
-                            StripLayoutGroupTitle groupTitle =
-                                    StripLayoutUtils.findGroupTitle(
-                                            mStripGroupTitles, group.localId.tabGroupId);
-                            updateOrClearSharedState(groupData, groupTitle);
-                        }
-                    };
-            mTabGroupSyncService.addObserver(mTabGroupSyncObserver);
-            mDataSharingObserver =
-                    new DataSharingService.Observer() {
-                        @Override
-                        public void onGroupChanged(GroupData groupData) {
-                            if (mTabGroupSyncService == null) return;
-                            updateOrClearSharedState(groupData, mTabGroupSyncService);
-                        }
-
-                        @Override
-                        public void onGroupAdded(GroupData groupData) {
-                            if (mTabGroupSyncService == null) return;
-                            updateOrClearSharedState(groupData, mTabGroupSyncService);
-                        }
-
-                        @Override
-                        public void onGroupRemoved(String collaborationId) {
-                            if (mTabGroupSyncService == null) return;
-                            StripLayoutGroupTitle groupTitle =
-                                    StripLayoutUtils.findGroupTitleByCollaborationId(
-                                            mStripGroupTitles,
-                                            collaborationId,
-                                            mTabGroupSyncService);
-                            if (groupTitle == null) return;
-                            clearSharedTabGroup(groupTitle);
-                        }
-                    };
-            mDataSharingService.addObserver(mDataSharingObserver);
-        }
-
-        // Prepare to show tab strip IPH for tab group sync and share notification bubble. Skip
-        // initialization if testing value has been set.
-        if (mTabStripIphController == null && !mIncognito && mModel.getProfile() != null) {
-            Profile modelProfile = mModel.getProfile();
-            UserEducationHelper userEducationHelper =
-                    new UserEducationHelper(
-                            assumeNonNull(mWindowAndroid.getActivity().get()),
-                            modelProfile,
-                            new Handler(Looper.getMainLooper()));
-            Tracker tracker = TrackerFactory.getTrackerForProfile(modelProfile);
-            mTabStripIphController =
-                    new TabStripIphController(
-                            mContext.getResources(), userEducationHelper, tracker);
-        }
 
         updateTitleCacheForInit();
         rebuildStripViews();
@@ -2056,12 +1990,12 @@ public class StripLayoutHelper
         SplitTabId splitId = tab.getSplitTabId();
         stripTab.setSplitTabId(splitId);
         if (splitId != null) {
-            @StripLayoutTab.SplitViewPosition
+            @SplitViewPosition
             int splitViewPosition =
                     switch (StripLayoutUtils.getIndexOfTabInSplit(assumeNonNull(mModel), tab)) {
-                        case 0 -> StripLayoutTab.SplitViewPosition.START;
-                        case 1 -> StripLayoutTab.SplitViewPosition.END;
-                        default -> StripLayoutTab.SplitViewPosition.NONE;
+                        case 0 -> SplitViewPosition.START;
+                        case 1 -> SplitViewPosition.END;
+                        default -> SplitViewPosition.NONE;
                     };
             stripTab.setSplitViewPosition(splitViewPosition);
         }
@@ -2123,7 +2057,7 @@ public class StripLayoutHelper
         // See crbug.com/455498650. When re-parenting a tab group, the sequence of events is such
         // that we move a tab (out of the group), then attempt to close it. The delayed close
         // animations need to be completed between each event to avoid interacting with stale state.
-        if (mCloseAnimationsRequested) finishAnimations();
+        if (hasPendingOrRunningCloseAnimations()) finishAnimations();
         StripLayoutTab tab = findTabById(id);
         if (tab == null || oldIndex == newIndex) return;
 
@@ -2396,10 +2330,11 @@ public class StripLayoutHelper
         boolean needPlaceholdersBeforeActiveTab =
                 numTabsToCopy <= mActiveTabIndexOnStartup && mSelectedOnStartup;
         if (needPlaceholdersBeforeActiveTab && numTabsToCopy > 0) numTabsToCopy--;
-        mCurrentPlaceholderIndex = numTabsToCopy;
 
-        // There should not be more restored tabs than the allotted placeholder tabs.
-        assert numTabsToCopy <= mStripTabs.length;
+        // Clamp to the placeholder array length; any extra tabs are added when
+        // onTabStateInitialized() rebuilds the strip.
+        numTabsToCopy = Math.min(numTabsToCopy, mStripTabs.length);
+        mCurrentPlaceholderIndex = numTabsToCopy;
 
         // 1. Replace the placeholder tabs by updating the relevant properties.
         for (int i = 0; i < numTabsToCopy; i++) {
@@ -2673,6 +2608,7 @@ public class StripLayoutHelper
             resetDelayedReorderState();
         } else if (mReorderDelegate.getInReorderMode()) {
             // 2.b. If already reordering, instead update the in-progress reorder.
+            if (hasPendingOrRunningCloseAnimations()) finishAnimations();
             mReorderDelegate.updateReorderPosition(
                     mStripViews,
                     mStripGroupTitles,
@@ -2831,17 +2767,21 @@ public class StripLayoutHelper
                                 // Don't use anchorTab here, since that will be the anchor of the
                                 // first-opened tab context menu (it won't change when a new context
                                 // menu is opened).
+                                if (hasPendingOrRunningCloseAnimations()) finishAnimations();
+                                StripLayoutGroupTitle targetGroupTitle = findGroupTitle(groupId);
+                                if (targetGroupTitle == null) return;
                                 mReorderDelegate.reorderViewInDirection(
                                         mTabDelegate,
                                         mStripViews,
                                         mStripGroupTitles,
                                         mStripTabs,
-                                        findGroupTitle(groupId),
+                                        targetGroupTitle,
                                         toLeft);
                             },
                             TabClosingSource.TABLET_TAB_STRIP,
                             TabStripLayoutType.HORIZONTAL,
-                            /* onMenuDismissedCallback= */ null);
+                            /* onMenuDismissedCallback= */ null,
+                            /* dataProvider= */ null);
         }
         StripLayoutUtils.performHapticFeedback(mControlContainer);
 
@@ -2885,8 +2825,7 @@ public class StripLayoutHelper
             TabGroupCreationCallback tabGroupCreationCallback =
                     (newTabGroupId) ->
                             showTabGroupContextMenu(
-                                    findGroupTitle(TabGroupId.fromRawToken(newTabGroupId)),
-                                    /* shouldWaitForUpdate= */ true);
+                                    findGroupTitle(newTabGroupId), /* shouldWaitForUpdate= */ true);
             if (mTabGroupListBottomSheetCoordinator == null) {
                 mTabGroupListBottomSheetCoordinator =
                         mTabGroupListBottomSheetCoordinatorFactory.create(
@@ -2915,12 +2854,15 @@ public class StripLayoutHelper
                                 // Don't use anchorTab here, since that will be the anchor of the
                                 // first-opened tab context menu (it won't change when a new context
                                 // menu is opened).
+                                if (hasPendingOrRunningCloseAnimations()) finishAnimations();
+                                StripLayoutTab stripTab = findTabById(ids.getAnchorTabId());
+                                if (stripTab == null) return;
                                 mReorderDelegate.reorderViewInDirection(
                                         mTabDelegate,
                                         mStripViews,
                                         mStripGroupTitles,
                                         mStripTabs,
-                                        assumeNonNull(findTabById(ids.getAnchorTabId())),
+                                        stripTab,
                                         toLeft);
                             },
                             mSnackbarManager,
@@ -2930,7 +2872,8 @@ public class StripLayoutHelper
                             mCanActivateTabLayoutToggleMenuSupplier,
                             TabStripLayoutType.HORIZONTAL,
                             mDataSharingTabManager.getTabGroupUiActionHandler(),
-                            /* onMenuDismissedCallback= */ null);
+                            /* onMenuDismissedCallback= */ null,
+                            /* dataProvider= */ null);
         }
         RectProvider anchorRectProvider = new RectProvider();
         anchorTab.getAnchorRect(anchorRectProvider.getRect());
@@ -2974,6 +2917,11 @@ public class StripLayoutHelper
         } else if (!(focusedView instanceof StripLayoutGroupTitle)) {
             return false;
         }
+        if (hasPendingOrRunningCloseAnimations()) {
+            finishAnimations();
+            focusedView = getKeyboardFocusedView();
+            if (focusedView == null) return false;
+        }
         mReorderDelegate.reorderViewInDirection(
                 mTabDelegate, mStripViews, mStripGroupTitles, mStripTabs, focusedView, toLeft);
         return true;
@@ -2989,58 +2937,74 @@ public class StripLayoutHelper
     }
 
     /**
-     * retrieves the corresponding group title using the group's collaboration ID then updates or
-     * clears the shared state accordingly.
-     *
-     * @param groupData The shared group data.
-     * @param tabGroupSyncService The {@link TabGroupSyncService}
+     * Attaches a {@link SharedGroupObserver} for the given group title if sharing is enabled, and
+     * syncs its current shared state.
      */
-    private void updateOrClearSharedState(
-            GroupData groupData, TabGroupSyncService tabGroupSyncService) {
-        String collaborationId = groupData.groupToken.collaborationId;
-        StripLayoutGroupTitle groupTitle =
-                StripLayoutUtils.findGroupTitleByCollaborationId(
-                        mStripGroupTitles, collaborationId, tabGroupSyncService);
-        updateOrClearSharedState(groupData, groupTitle);
+    private void attachSharedGroupObserver(StripLayoutGroupTitle groupTitle) {
+        if (!shouldEnableGroupSharing()
+                || mDataSharingService == null
+                || mCollaborationService == null) {
+            return;
+        }
+        TabGroupId tabGroupId = groupTitle.getTabGroupId();
+        SharedGroupObserver observer = mSharedGroupObservers.get(tabGroupId);
+        if (observer == null) {
+            observer =
+                    new SharedGroupObserver(
+                            tabGroupId,
+                            mTabGroupSyncService,
+                            mDataSharingService,
+                            mCollaborationService);
+            mSharedGroupObservers.put(tabGroupId, observer);
+
+            // Only clear on NOT_SHARED here and refresh avatars from the members supplier to avoid
+            // double-fetching when SharedGroupObserver updates both suppliers back-to-back. Live
+            // updates for a collaboration with no members are deferred until members arrive.
+            observer.getGroupSharedStateSupplier()
+                    .addSyncObserver(
+                            (groupSharedState) -> {
+                                if (groupSharedState == GroupSharedState.NOT_SHARED) {
+                                    onSharedGroupChanged(tabGroupId);
+                                }
+                            });
+            observer.getGroupMembersSupplier()
+                    .addSyncObserver((unused) -> onSharedGroupChanged(tabGroupId));
+        }
+        syncSharedGroupState(groupTitle, observer);
     }
 
-    /**
-     * Updates the shared state and avatar face piles for a tab group if it has multiple
-     * collaborators. If the group no longer qualifies as a shared group, clears the shared state
-     * and removes the avatar.
-     *
-     * @param groupData The shared group data.
-     * @param groupTitle The group title to update or clear shared state.
-     */
-    private void updateOrClearSharedState(
-            @Nullable GroupData groupData, @Nullable StripLayoutGroupTitle groupTitle) {
-        if (groupTitle == null) return;
-        @GroupSharedState int groupSharedState = TabShareUtils.discernSharedGroupState(groupData);
-        if (groupSharedState == GroupSharedState.NOT_SHARED || groupData == null) {
-            clearSharedTabGroup(groupTitle);
-        } else {
-            updateSharedTabGroup(groupData.groupToken.collaborationId, groupTitle);
+    private void destroySharedGroupObserver(TabGroupId tabGroupId) {
+        SharedGroupObserver observer = mSharedGroupObservers.remove(tabGroupId);
+        if (observer != null) {
+            observer.destroy();
         }
     }
 
-    /**
-     * Updates the tab group shared state if applicable.
-     *
-     * @param groupTitle The group title to update with the shared tab group state.
-     */
-    private void updateSharedTabGroupIfNeeded(StripLayoutGroupTitle groupTitle) {
-        TabGroupId tabGroupId = groupTitle.getTabGroupId();
-        if (shouldEnableGroupSharing()) {
-            SavedTabGroup savedTabGroup =
-                    mTabGroupSyncService.getGroup(new LocalTabGroupId(tabGroupId));
-            if (savedTabGroup == null
-                    || savedTabGroup.collaborationId == null
-                    || mCollaborationService == null) {
-                return;
-            }
+    private void destroyAllSharedGroupObservers() {
+        for (SharedGroupObserver observer : mSharedGroupObservers.values()) {
+            observer.destroy();
+        }
+        mSharedGroupObservers.clear();
+    }
 
-            GroupData groupData = mCollaborationService.getGroupData(savedTabGroup.collaborationId);
-            updateOrClearSharedState(groupData, groupTitle);
+    private void onSharedGroupChanged(TabGroupId tabGroupId) {
+        StripLayoutGroupTitle groupTitle = findGroupTitle(tabGroupId);
+        SharedGroupObserver observer = mSharedGroupObservers.get(tabGroupId);
+        if (groupTitle == null || observer == null) return;
+        syncSharedGroupState(groupTitle, observer);
+    }
+
+    private void syncSharedGroupState(
+            StripLayoutGroupTitle groupTitle, SharedGroupObserver observer) {
+        @GroupSharedState int groupSharedState = observer.getGroupSharedStateSupplier().get();
+        @Nullable String collaborationId = observer.getCollaborationIdSupplier().get();
+        if (groupSharedState == GroupSharedState.NOT_SHARED
+                || !TabShareUtils.isCollaborationIdValid(collaborationId)) {
+            if (groupTitle.isGroupShared()) {
+                clearSharedTabGroup(groupTitle);
+            }
+        } else {
+            updateSharedTabGroup(collaborationId, groupTitle);
         }
     }
 
@@ -3059,8 +3023,7 @@ public class StripLayoutHelper
                     new TabBubbler(
                             assertNonNull(mModel.getProfile()),
                             this,
-                            ObservableSuppliers.createNonNull(
-                                    groupTitle.getTabGroupId().getToken()));
+                            ObservableSuppliers.createNonNull(groupTitle.getTabGroupId()));
             groupTitle.setTabBubbler(tabBubbler);
             // During copyTabsWithGroupTitles(), the new groupTitle is not yet in
             // mStripGroupTitles; rebuildStripViews() will call
@@ -3332,7 +3295,7 @@ public class StripLayoutHelper
 
     void setLastHoveredTabForTesting(StripLayoutTab tab) {
         mLastHoveredTab = tab;
-        mTabDelegate.setIsTabHovered(tab, true);
+        setIsTabHovered(tab, /* isHovered= */ true);
     }
 
     @Nullable StripLayoutTab getLastHoveredTab() {
@@ -3501,7 +3464,7 @@ public class StripLayoutHelper
         if (mTabGroupHoverCardView == null) {
             return;
         }
-        if (!mTabGroupHoverCardView.bindData(hoveredGroupTitle.getTabGroupId().getToken())) {
+        if (!mTabGroupHoverCardView.bindData(hoveredGroupTitle.getTabGroupId())) {
             return;
         }
         float[] position =
@@ -4139,6 +4102,12 @@ public class StripLayoutHelper
         mClosingGroupTitles.clear();
     }
 
+    private boolean hasPendingOrRunningCloseAnimations() {
+        return mCloseAnimationsRequested
+                || !mClosingTabs.isEmpty()
+                || !mClosingGroupTitles.isEmpty();
+    }
+
     private AnimatorSet getAnimatorSet(
             @Nullable List<Animator> animationList, @Nullable AnimatorListener listener) {
         AnimatorSet set = new AnimatorSet();
@@ -4630,9 +4599,8 @@ public class StripLayoutHelper
         updateGroupTitleTint(groupTitle);
         updateGroupTextAndSharedState(groupTitle, /* resizeStrip= */ true);
 
-        // Update tab group share avatars if necessary. The data sharing observer should already be
-        // in place by this point.
-        updateSharedTabGroupIfNeeded(groupTitle);
+        // Observe and update tab group share avatars if sharing is enabled.
+        attachSharedGroupObserver(groupTitle);
         return groupTitle;
     }
 
@@ -4742,6 +4710,7 @@ public class StripLayoutHelper
             for (StripLayoutGroupTitle groupTitle : mStripGroupTitles) {
                 groupTitle.setTabBubbler(null);
             }
+            destroyAllSharedGroupObservers();
             mStripGroupTitles = new StripLayoutGroupTitle[0];
             mStripViews = new StripLayoutView[0];
             return;
@@ -4778,7 +4747,7 @@ public class StripLayoutHelper
             seenGroupIds.add(tabGroupId);
             if (!tabGroupId.equals(mGroupIdToHideSupplier.get())) {
                 StripLayoutGroupTitle groupTitle = findOrCreateGroupTitle(tabGroupId);
-                if (TabUiUtils.shouldShowIphForSync(mTabGroupSyncService, tabGroupId.getToken())) {
+                if (TabUiUtils.shouldShowIphForSync(mTabGroupSyncService, tabGroupId)) {
                     mLastSyncedGroupIdForIph = tabGroupId;
                 }
                 groupTitles[groupTitleIndex++] = groupTitle;
@@ -4807,8 +4776,7 @@ public class StripLayoutHelper
                 seenGroupIds.add(nextTabGroupId);
                 if (!nextTabGroupId.equals(mGroupIdToHideSupplier.get())) {
                     StripLayoutGroupTitle groupTitle = findOrCreateGroupTitle(nextTabGroupId);
-                    if (TabUiUtils.shouldShowIphForSync(
-                            mTabGroupSyncService, nextTabGroupId.getToken())) {
+                    if (TabUiUtils.shouldShowIphForSync(mTabGroupSyncService, nextTabGroupId)) {
                         mLastSyncedGroupIdForIph = nextTabGroupId;
                     }
                     groupTitles[groupTitleIndex++] = groupTitle;
@@ -4820,11 +4788,15 @@ public class StripLayoutHelper
         assert viewIndex == mStripViews.length - 1 : "Did not find all tab groups.";
         mStripViews[viewIndex] = mStripTabs[mStripTabs.length - 1];
 
-        // Destroy TabBubbler for removed group titles.
+        // Destroy TabBubbler and SharedGroupObserver for removed group titles.
         List<StripLayoutGroupTitle> newGroupTitles = new ArrayList<>(Arrays.asList(groupTitles));
         for (StripLayoutGroupTitle groupTitle : mStripGroupTitles) {
             if (!newGroupTitles.contains(groupTitle)) {
                 groupTitle.setTabBubbler(null);
+                TabGroupId groupId = groupTitle.getTabGroupId();
+                if (StripLayoutUtils.findGroupTitle(groupTitles, groupId) == null) {
+                    destroySharedGroupObserver(groupId);
+                }
             }
         }
 
@@ -5523,13 +5495,10 @@ public class StripLayoutHelper
      *     2. the folio container is attached. False otherwise.
      */
     protected boolean shouldShowTabOutline(StripLayoutTab stripLayoutTab) {
-        // Return false if null tab (e.g. placeholders have invalid tab IDs), split, ungrouped, or
+        // Return false if null tab (e.g. placeholders have invalid tab IDs), ungrouped, or
         // temporarily hidden while delete dialog is showing.
-        // TODO(crbug.com/590251597): Support unified Tab Group outline around Split Views in
-        // TabStripSceneLayer so outlines do not draw down the inner seam.
         Tab tab = getTabById(stripLayoutTab.getTabId());
         if (tab == null
-                || tab.getSplitTabId() != null
                 || mModel == null
                 || !mModel.isTabInTabGroup(tab)
                 || assumeNonNull(tab.getTabGroupId()).equals(mGroupIdToHideSupplier.get())) {
@@ -5545,6 +5514,7 @@ public class StripLayoutHelper
 
     private void handleReorderAutoScrolling(long time) {
         if (!mReorderDelegate.getInReorderMode()) return;
+        if (hasPendingOrRunningCloseAnimations()) finishAnimations();
         float leftBound = getFullyVisibleLeftUnpinnedBound();
         float rightBound = getFullyVisibleRightUnpinnedBound();
         mReorderDelegate.updateReorderPositionAutoScroll(
@@ -5686,7 +5656,7 @@ public class StripLayoutHelper
     }
 
     @Override
-    public void updateTabGroupCardLabels(Map<Token, @Nullable TabCardLabelData> labelData) {
+    public void updateTabGroupCardLabels(Map<TabGroupId, @Nullable TabCardLabelData> labelData) {
         // Not implemented for tablet tab strip.
     }
 
@@ -5960,7 +5930,7 @@ public class StripLayoutHelper
                         stripTab.getNotificationBubbleShown(),
                         isHidden,
                         stripTab.getIsMultiSelected(),
-                        TabUtils.getMediaStateForAlert(stripTab.getAlertState()));
+                        TabAlertUtils.getMediaStateForAlert(stripTab.getAlertState()));
 
         if (!stripTab.needsAccessibilityDescriptionUpdate(title, resId)) {
             // The resulting accessibility description would be the same as the current description,

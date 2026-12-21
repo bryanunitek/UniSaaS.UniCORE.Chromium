@@ -20,7 +20,6 @@
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_metrics.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
@@ -64,11 +63,8 @@ constexpr int kDropIndicatorThicknessDips = 2;
 }  // namespace
 
 SavedTabGroupBar::SavedTabGroupBar(BrowserWindowInterface* browser,
-                                   TabGroupSyncService* tab_group_service,
-                                   bool animations_enabled)
-    : animations_enabled_(animations_enabled),
-      tab_group_service_(tab_group_service),
-      browser_(browser) {
+                                   TabGroupSyncService* tab_group_service)
+    : tab_group_service_(tab_group_service), browser_(browser) {
   CHECK(tab_group_service_);
   CHECK(browser_, base::NotFatalUntil::M162);
   GetViewAccessibility().SetRole(ax::mojom::Role::kToolbar);
@@ -89,12 +85,10 @@ SavedTabGroupBar::SavedTabGroupBar(BrowserWindowInterface* browser,
   tab_group_service_->AddObserver(this);
 }
 
-SavedTabGroupBar::SavedTabGroupBar(BrowserWindowInterface* browser,
-                                   bool animations_enabled)
+SavedTabGroupBar::SavedTabGroupBar(BrowserWindowInterface* browser)
     : SavedTabGroupBar(browser,
                        tab_groups::TabGroupSyncServiceFactory::GetForProfile(
-                           browser->GetProfile()),
-                       animations_enabled) {}
+                           browser->GetProfile())) {}
 
 SavedTabGroupBar::~SavedTabGroupBar() {
   tab_group_service_->RemoveObserver(this);
@@ -386,7 +380,7 @@ void SavedTabGroupBar::AddTabGroupButton(const SavedTabGroup& group,
           base::BindRepeating(&SavedTabGroupBar::OnTabGroupButtonPressed,
                               weak_ptr_factory_.GetWeakPtr(),
                               group.saved_guid()),
-          browser_, animations_enabled_),
+          browser_),
       clamped_index);
   view->SetProperty(views::kMarginsKey, gfx::Insets::VH(kButtonPadding, 0));
   if (group.saved_tabs().size() == 0) {
@@ -534,20 +528,10 @@ void SavedTabGroupBar::OnTabGroupButtonPressed(const base::Uuid& id,
 
   if (left_mouse_button_pressed || space_pressed) {
     // Open the tab group on click or space.
-
-    const bool will_open_shared_group =
-        group->is_shared_tab_group() && !group->local_group_id().has_value();
-
     base::RecordAction(
         base::UserMetricsAction("TabGroups_SavedTabGroups_Opened"));
     tab_groups::SavedTabGroupUtils::OpenSavedTabGroup(
         browser_, group->saved_guid(), OpeningSource::kOpenedFromRevisitUi);
-
-    if (will_open_shared_group) {
-      saved_tab_groups::metrics::RecordSharedTabGroupRecallType(
-          saved_tab_groups::metrics::SharedTabGroupRecallTypeDesktop::
-              kOpenedFromBookmarksBar);
-    }
   }
 }
 

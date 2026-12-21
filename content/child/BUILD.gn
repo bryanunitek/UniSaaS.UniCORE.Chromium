@@ -73,7 +73,6 @@ target(link_target_type, "child") {
     "//base",
     "//build/config/compiler:compiler_buildflags",
     "//cc/paint",
-    "//components/attribution_reporting:features",
     "//components/discardable_memory/client",
     "//components/discardable_memory/public/mojom",
     "//components/metrics",
@@ -158,16 +157,18 @@ target(link_target_type, "child") {
   }
 
   if (is_win || is_linux || is_chromeos) {
+    sources += [ "font_integration_init.cc" ]
+  }
+
+  if (is_win || is_linux || is_chromeos || is_android) {
     sources += [
       "font_data/font_data_manager.cc",
       "font_data/font_data_manager.h",
-      "font_integration_init.cc",
     ]
     deps += [
       # For font_data_manager
       "//base:i18n",
       "//components/services/font_data/public/mojom",
-      "//third_party:freetype_buildflags",
     ]
   }
 

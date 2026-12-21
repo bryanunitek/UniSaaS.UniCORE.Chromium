@@ -57,6 +57,7 @@ import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgrou
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataUploadImage;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
@@ -326,8 +327,9 @@ public class NtpThemeCollectionsCoordinatorUnitTest {
                         backgroundImageInfo,
                         bitmap,
                         /* primaryColor= */ null,
-                        "fileIdHash");
-        mNtpCustomizationConfigManager.onBackgroundDataChanged(mContext, uploadImageData);
+                        "fileIdHash",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
+        mNtpCustomizationConfigManager.onBackgroundDataChanged(uploadImageData);
 
         mCoordinator.onBackgroundTypeChanged();
 
@@ -339,8 +341,7 @@ public class NtpThemeCollectionsCoordinatorUnitTest {
         mCoordinator.setNtpSingleThemeCollectionCoordinatorForTesting(
                 mNtpSingleThemeCollectionCoordinator);
 
-        mNtpCustomizationConfigManager.onBackgroundDataChanged(
-                mContext, /* backgroundData= */ null);
+        mNtpCustomizationConfigManager.onBackgroundDataChanged(/* backgroundData= */ null);
         mCoordinator.onBackgroundTypeChanged();
 
         verify(mNtpSingleThemeCollectionCoordinator).cancelLoadingState();
@@ -353,13 +354,13 @@ public class NtpThemeCollectionsCoordinatorUnitTest {
 
         NtpThemeColorInfo colorInfo =
                 NtpThemeColorUtils.createNtpThemeColorInfo(
-                        mContext, NtpThemeColorInfo.NtpThemeColorId.NTP_COLORS_BLUE);
+                        NtpThemeColorInfo.NtpThemeColorId.NTP_COLORS_BLUE);
         NtpBackgroundDataColor backgroundData =
                 new NtpBackgroundDataColor(
                         PlatformType.ANDROID,
                         /* isChromeColorDailyRefreshEnabled= */ false,
                         colorInfo);
-        mNtpCustomizationConfigManager.onBackgroundDataChanged(mContext, backgroundData);
+        mNtpCustomizationConfigManager.onBackgroundDataChanged(backgroundData);
 
         mCoordinator.onBackgroundTypeChanged();
 
@@ -387,8 +388,9 @@ public class NtpThemeCollectionsCoordinatorUnitTest {
                         backgroundImageInfo,
                         bitmap,
                         /* primaryColor= */ null,
-                        /* fileIdHash= */ null);
-        mNtpCustomizationConfigManager.onBackgroundDataChanged(mContext, backgroundData);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
+        mNtpCustomizationConfigManager.onBackgroundDataChanged(backgroundData);
 
         mCoordinator.onBackgroundTypeChanged();
 

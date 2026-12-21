@@ -23,10 +23,10 @@ enum class EntryPoint;
 
 class AuthenticationService;
 class Browser;
-class FullscreenController;
 class GeminiContainerMediatorEventHandler;
 class GeminiSharedTabsManager;
 @class GeminiConfiguration;
+@class GeminiContainerHeaderManager;
 @class GeminiContainerSnackbarManager;
 @class GeminiGatewayManager;
 @class GeminiPageContext;
@@ -64,11 +64,11 @@ class GeminiSharedTabsManager;
 // transitions).
 @property(nonatomic, weak) id<FullscreenCommands> fullscreenHandler;
 
-// Controller for browser fullscreen state.
-@property(nonatomic, assign) FullscreenController* fullscreenController;
-
 // Handler for displaying snackbars.
 @property(nonatomic, weak) id<SnackbarCommands> snackbarHandler;
+
+// Manager for the container's native header.
+@property(nonatomic, weak) GeminiContainerHeaderManager* headerManager;
 
 // Manager for Chrome-presented snackbars in the container flow.
 @property(nonatomic, weak) GeminiContainerSnackbarManager* snackbarManager;

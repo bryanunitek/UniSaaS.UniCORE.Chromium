@@ -156,14 +156,14 @@ class LensOverlayMediatorTest : public PlatformTest {
   void ExpectOmniboxFocus() {
     OCMExpect([mock_omnibox_coordinator_ focusOmnibox]);
     OCMExpect([mock_toolbar_consumer_ setOmniboxFocused:YES]);
-    OCMExpect([mock_omnibox_coordinator_ animatee]);
+    OCMExpect([mock_omnibox_coordinator_ setClearButtonFaded:NO]);
   }
 
   /// Expects an omnibox defocus event.
   void ExpectOmniboxDefocus() {
     OCMExpect([mock_omnibox_coordinator_ endEditing]);
     OCMExpect([mock_toolbar_consumer_ setOmniboxFocused:NO]);
-    OCMExpect([mock_omnibox_coordinator_ animatee]);
+    OCMExpect([mock_omnibox_coordinator_ setClearButtonFaded:YES]);
   }
 
   /// Simulates omniboxDidAcceptText and returns the generated result.
@@ -315,6 +315,40 @@ TEST_F(LensOverlayMediatorTest, DefocusOmnibox) {
   // Defocus from OmniboxFocusDelegate.
   ExpectOmniboxDefocus();
   [mediator_ omniboxDidEndEditing];
+  EXPECT_OCMOCK_VERIFY(mock_omnibox_coordinator_);
+  EXPECT_OCMOCK_VERIFY(mock_toolbar_consumer_);
+}
+
+// Tests that synchronous `OmniboxFocusDelegate` callbacks during `focusOmnibox`
+// do not trigger re-entrant duplicate focus updates.
+TEST_F(LensOverlayMediatorTest, FocusOmniboxIgnoresReentrantFocusDelegate) {
+  LensOverlayMediator* mediator = mediator_;
+  OCMExpect([mock_omnibox_coordinator_ focusOmnibox])
+      .andDo(^(NSInvocation* invocation) {
+        [mediator omniboxDidBecomeFirstResponder];
+      });
+  OCMExpect([mock_toolbar_consumer_ setOmniboxFocused:YES]);
+  OCMExpect([mock_omnibox_coordinator_ setClearButtonFaded:NO]);
+
+  [mediator_ focusOmnibox];
+
+  EXPECT_OCMOCK_VERIFY(mock_omnibox_coordinator_);
+  EXPECT_OCMOCK_VERIFY(mock_toolbar_consumer_);
+}
+
+// Tests that synchronous `OmniboxFocusDelegate` callbacks during
+// `defocusOmnibox` do not trigger re-entrant duplicate defocus updates.
+TEST_F(LensOverlayMediatorTest, DefocusOmniboxIgnoresReentrantFocusDelegate) {
+  LensOverlayMediator* mediator = mediator_;
+  OCMExpect([mock_omnibox_coordinator_ endEditing])
+      .andDo(^(NSInvocation* invocation) {
+        [mediator omniboxDidEndEditing];
+      });
+  OCMExpect([mock_toolbar_consumer_ setOmniboxFocused:NO]);
+  OCMExpect([mock_omnibox_coordinator_ setClearButtonFaded:YES]);
+
+  [mediator_ defocusOmnibox];
+
   EXPECT_OCMOCK_VERIFY(mock_omnibox_coordinator_);
   EXPECT_OCMOCK_VERIFY(mock_toolbar_consumer_);
 }

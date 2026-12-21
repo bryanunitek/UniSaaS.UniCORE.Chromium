@@ -372,8 +372,7 @@ blink::mojom::NavigationType GetNavigationType(
     bool has_pending_cross_document_commit,
     bool is_currently_error_page,
     bool is_same_document_history_load,
-    bool is_embedder_initiated_fenced_frame_navigation,
-    bool is_unfenced_top_navigation) {
+    bool is_embedder_initiated_fenced_frame_navigation) {
   // Reload navigations
   switch (reload_type) {
     case ReloadType::NORMAL:
@@ -404,11 +403,7 @@ blink::mojom::NavigationType GetNavigationType(
       // same-document navigations should be disabled because we don't want to
       // allow information to be joined across multiple embedder-initiated
       // fenced frame navigations (which may contain separate cross-site data).
-      !is_embedder_initiated_fenced_frame_navigation &&
-      // If the navigation is to _unfencedTop (i.e. escapes a fenced frame),
-      // same-document navigations should be disabled because we want to force
-      // the creation of a new browsing context group.
-      !is_unfenced_top_navigation;
+      !is_embedder_initiated_fenced_frame_navigation;
 
   // History navigations.
   if (frame_entry && frame_entry->page_state().IsValid()) {
@@ -559,6 +554,61 @@ bool CanSendFrameEntryToSameDocument(const FrameNavigationEntry& frame_entry,
   return frame_entry.committed_origin().has_value() &&
          frame_entry.committed_origin()->IsSameOriginWith(
              render_frame_host.GetLastCommittedOrigin());
+}
+
+// The initiator recorded in a FrameNavigationEntry.
+struct FrameEntryInitiator {
+  std::optional<url::Origin> origin;
+  std::optional<GURL> base_url;
+};
+
+// Returns the initiator to record in the FrameNavigationEntry for `request`,
+// committed in `rfh`. The initiator of `request` is whoever started this one
+// navigation. The FrameNavigationEntry's initiator belongs to the document: it
+// is the initiator of the cross-document navigation that created the document,
+// and later reloads and history navigations use it. So this returns the
+// initiator of `request` for cross-document navigations, but a same-document
+// navigation keeps the document's initiator, even if another origin started
+// it. If the frame has no matching FrameNavigationEntry for the document, this
+// uses the document's own origin for about:blank and about:srcdoc documents,
+// and an opaque origin otherwise. See https://crbug.com/590513449.
+FrameEntryInitiator GetInitiatorForFrameEntry(
+    RenderFrameHostImpl& rfh,
+    const NavigationRequest& request) {
+  if (!request.IsSameDocument() ||
+      !base::FeatureList::IsEnabled(
+          features::kSessionHistoryKeepInitiatorOnSameDocument)) {
+    return {request.common_params().initiator_origin,
+            request.common_params().initiator_base_url};
+  }
+  // Use the frame's own last committed entry rather than
+  // GetLastCommittedEntry()->GetFrameEntry(), which can belong to another
+  // document while a multi-frame history navigation is partly committed.
+  //
+  // TODO(crbug.com/40467594): A document should always have a
+  // FrameNavigationEntry, and CanSendFrameEntryToSameDocument() should then
+  // always pass here, so this could become a CHECK. Today it fails for error
+  // pages, whose FrameNavigationEntry has no committed origin, and when a frame
+  // with a colliding unique name updated `document_entry` in place.
+  FrameNavigationEntry* document_entry = rfh.last_committed_frame_entry();
+  if (document_entry && CanSendFrameEntryToSameDocument(*document_entry, rfh)) {
+    return {document_entry->initiator_origin(),
+            document_entry->initiator_base_url()};
+  }
+  // Never fall back to the initiator of `request`, which may be another origin.
+  // History navigations to about:blank and about:srcdoc documents derive their
+  // origin from the initiator, so use the document's own origin for them. For
+  // other documents, an opaque origin keeps later reloads and history
+  // navigations from looking same-origin.
+  const GURL& url = request.common_params().url;
+  if (!url.IsAboutBlank() && !url.IsAboutSrcdoc()) {
+    return {url::Origin(), std::nullopt};
+  }
+  const GURL& inherited_base_url = rfh.GetInheritedBaseUrl();
+  return {rfh.GetLastCommittedOrigin(),
+          inherited_base_url.is_empty()
+              ? std::nullopt
+              : std::make_optional(inherited_base_url)};
 }
 
 // Used for "Navigation.SessionHistoryCount" histogram.
@@ -2514,14 +2564,15 @@ FrameNavigationEntry* NavigationControllerImpl::UpdateNavigationEntryDetails(
     LoadCommittedDetails* commit_details) {
   // Update the FrameNavigationEntry.
   std::vector<GURL> redirects;
+  FrameEntryInitiator initiator =
+      request ? GetInitiatorForFrameEntry(*rfh, *request)
+              : FrameEntryInitiator{params.origin, std::nullopt};
   FrameNavigationEntry* frame_entry = entry->AddOrUpdateFrameEntry(
       rfh->frame_tree_node(), update_policy, params.item_sequence_number,
       params.document_sequence_number, params.navigation_api_key,
       rfh->GetSiteInstance(), nullptr, params.url,
       GetCommittedOriginForFrameEntry(params, request),
-      Referrer(*params.referrer),
-      request ? request->common_params().initiator_origin : params.origin,
-      request ? request->common_params().initiator_base_url : std::nullopt,
+      Referrer(*params.referrer), initiator.origin, initiator.base_url,
       request ? request->GetRedirectChain() : redirects, params.page_state,
       params.method, params.post_id, nullptr /* blob_url_loader_factory */,
       ComputePolicyContainerPoliciesForFrameEntry(
@@ -2645,11 +2696,11 @@ NavigationControllerImpl::RendererDidNavigateToNewEntry(
     LoadCommittedDetails* commit_details,
     ScopedDeferredNavigationStateChangeNotifier* deferred_notifier) {
   std::unique_ptr<NavigationEntryImpl> new_entry;
-  const std::optional<url::Origin>& initiator_origin =
-      request->common_params().initiator_origin;
+  FrameEntryInitiator initiator = GetInitiatorForFrameEntry(*rfh, *request);
+  const std::optional<url::Origin>& initiator_origin = initiator.origin;
   std::optional<GURL> initiator_base_url;
   if (params.url.IsAboutBlank() || params.url.IsAboutSrcdoc()) {
-    initiator_base_url = request->common_params().initiator_base_url;
+    initiator_base_url = initiator.base_url;
   }
 
   // First check if this is an in-page navigation.  If so, clone the current
@@ -3052,11 +3103,11 @@ NavigationControllerImpl::RendererDidNavigateNewSubframe(
 
   // This FrameNavigationEntry might not end up being used in the
   // CloneAndReplace() call below, if a spot can't be found for it in the tree.
-  const std::optional<url::Origin>& initiator_origin =
-      request->common_params().initiator_origin;
+  FrameEntryInitiator initiator = GetInitiatorForFrameEntry(*rfh, *request);
+  const std::optional<url::Origin>& initiator_origin = initiator.origin;
   std::optional<GURL> initiator_base_url;
   if (params.url.IsAboutBlank() || params.url.IsAboutSrcdoc()) {
-    initiator_base_url = request->common_params().initiator_base_url;
+    initiator_base_url = initiator.base_url;
   }
   std::unique_ptr<PolicyContainerPolicies> policy_container_policies =
       ComputePolicyContainerPoliciesForFrameEntry(rfh, is_same_document,
@@ -3551,8 +3602,6 @@ void NavigationControllerImpl::NavigateFromFrameProxy(
     base::TimeTicks actual_navigation_start_time,
     base::TimeTicks navigation_start_time,
     bool is_embedder_initiated_fenced_frame_navigation,
-    bool is_unfenced_top_navigation,
-    bool force_new_browsing_instance,
     bool is_container_initiated,
     bool has_rel_opener,
     network::mojom::CSPDisposition should_check_main_world_csp) {
@@ -3686,18 +3735,10 @@ void NavigationControllerImpl::NavigateFromFrameProxy(
       std::move(source_location), ReloadType::NONE, entry.get(),
       frame_entry.get(), actual_navigation_start_time, navigation_start_time,
       /*from_frame_proxy=*/true, is_embedder_initiated_fenced_frame_navigation,
-      is_unfenced_top_navigation, is_container_initiated,
-      should_check_main_world_csp);
+      is_container_initiated, should_check_main_world_csp);
 
   if (!request.has_value()) {
     return;
-  }
-
-  // Force the navigation to take place in a new browsing instance.
-  // This is used by _unfencedTop in fenced frames to ensure that navigations
-  // leaving the fenced context create a new browsing instance.
-  if (force_new_browsing_instance) {
-    request.value()->coop_status().ForceBrowsingInstanceSwap();
   }
 
   // At this stage we are proceeding with this navigation. If this was renderer
@@ -4855,7 +4896,6 @@ NavigationControllerImpl::CreateNavigationRequestFromLoadParams(
     base::TimeTicks navigation_start_time,
     bool from_frame_proxy,
     bool is_embedder_initiated_fenced_frame_navigation,
-    bool is_unfenced_top_navigation,
     bool is_container_initiated,
     network::mojom::CSPDisposition should_check_main_world_csp) {
   DCHECK_EQ(-1, GetIndexOfEntry(entry));
@@ -4941,8 +4981,7 @@ NavigationControllerImpl::CreateNavigationRequestFromLoadParams(
       /*new_url=*/url_to_load, reload_type, entry, frame_entry,
       has_pending_cross_document_commit, is_currently_error_page,
       /*is_same_document_history_load=*/false,
-      is_embedder_initiated_fenced_frame_navigation,
-      is_unfenced_top_navigation);
+      is_embedder_initiated_fenced_frame_navigation);
 
   // Create the NavigationParams based on |params|.
 
@@ -5189,8 +5228,7 @@ NavigationControllerImpl::CreateNavigationRequestFromEntry(
       /*new_url=*/dest_url, reload_type, entry, frame_entry,
       has_pending_cross_document_commit, is_currently_error_page,
       is_same_document_history_load,
-      /*is_embedder_initiated_fenced_frame_navigation=*/false,
-      /*is_unfenced_top_navigation=*/false);
+      /*is_embedder_initiated_fenced_frame_navigation=*/false);
 
   // A form submission may happen here if the navigation is a
   // back/forward/reload navigation that does a form resubmission.

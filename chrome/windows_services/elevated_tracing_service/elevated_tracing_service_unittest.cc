@@ -21,12 +21,14 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/test/multiprocess_test.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_future.h"
 #include "base/test/test_timeouts.h"
 #include "base/types/expected.h"
 #include "base/win/elevation_util.h"
 #include "base/win/scoped_com_initializer.h"
 #include "base/win/win_util.h"
 #include "base/win/windows_handle_util.h"
+#include "chrome/windows_services/elevated_tracing_service/public/mojom/elevated_tracing_service.mojom.h"
 #include "chrome/windows_services/elevated_tracing_service/system_tracing_session.h"
 #include "chrome/windows_services/elevated_tracing_service/tracing_service_idl.h"
 #include "chrome/windows_services/elevated_tracing_service/with_child_test.h"
@@ -78,14 +80,28 @@ void TestGetServiceProcessHandle() {
                                  /*target_process=*/base::kNullProcessHandle,
                                  channel.TakeLocalEndpoint());
 
-  // Verify a full Mojo round-trip against the service's TracedProcess receiver.
-  mojo::Remote<tracing::mojom::TracedProcess> remote(
-      mojo::PendingRemote<tracing::mojom::TracedProcess>(std::move(pipe),
-                                                         /*version=*/0));
-  remote.FlushForTesting();
-  EXPECT_TRUE(remote.is_connected());
+  // Bind ElevatedTracingService on pipe 0 and exercise BindTracedProcess().
+  mojo::Remote<elevated_tracing_service::mojom::ElevatedTracingService> service(
+      mojo::PendingRemote<
+          elevated_tracing_service::mojom::ElevatedTracingService>(
+          std::move(pipe), /*version=*/0));
+  base::test::TestFuture<void> service_disconnected;
+  service.set_disconnect_handler(service_disconnected.GetCallback());
 
-  // Releasing `trace_session` will trigger termination in the service.
+  mojo::Remote<tracing::mojom::TracedProcess> traced_process;
+  service->BindTracedProcess(traced_process.BindNewPipeAndPassReceiver());
+  base::test::TestFuture<void> traced_process_disconnected;
+  traced_process.set_disconnect_handler(
+      traced_process_disconnected.GetCallback());
+
+  service.FlushForTesting();
+  EXPECT_TRUE(service.is_connected());
+  EXPECT_TRUE(traced_process.is_connected());
+
+  // Releasing `trace_session` will trigger teardown and disconnect both pipes.
+  trace_session.Reset();
+  EXPECT_TRUE(service_disconnected.Wait());
+  EXPECT_TRUE(traced_process_disconnected.Wait());
 }
 
 // Tests that AcceptInvitation refuses a second invitation from a client.
@@ -142,9 +158,10 @@ void TestOnlyOneInvitation() {
   }
 }
 
-// Tests that a second session is refused while a first is active.
+// Tests that a second session is refused at activation time both before and
+// after the first session is activated.
 void TestOnlyOneSession() {
-  // Create a session and activate it by sending an invitation.
+  // Create a session.
   Microsoft::WRL::ComPtr<IUnknown> unknown;
   ASSERT_HRESULT_SUCCEEDED(::CoCreateInstance(
       elevated_tracing_service::kTestSystemTracingSessionClsid, nullptr,
@@ -153,6 +170,13 @@ void TestOnlyOneSession() {
   Microsoft::WRL::ComPtr<ISystemTraceSession> trace_session;
   ASSERT_HRESULT_SUCCEEDED(unknown.As(&trace_session));
   unknown.Reset();
+
+  // A second client is refused even before the first session calls
+  // AcceptInvitation().
+  ASSERT_EQ(::CoCreateInstance(
+                elevated_tracing_service::kTestSystemTracingSessionClsid,
+                nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&unknown)),
+            kErrorSessionInProgress);
 
   ASSERT_HRESULT_SUCCEEDED(::CoSetProxyBlanket(
       trace_session.Get(), RPC_C_AUTHN_DEFAULT, RPC_C_AUTHZ_DEFAULT,
@@ -179,32 +203,10 @@ void TestOnlyOneSession() {
                                    channel.TakeLocalEndpoint());
   }
 
-  // Now a second client is refused.
-  ASSERT_HRESULT_SUCCEEDED(::CoCreateInstance(
-      elevated_tracing_service::kTestSystemTracingSessionClsid, nullptr,
-      CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&unknown)));
-
-  Microsoft::WRL::ComPtr<ISystemTraceSession> trace_session2;
-  ASSERT_HRESULT_SUCCEEDED(unknown.As(&trace_session2));
-  unknown.Reset();
-
-  ASSERT_HRESULT_SUCCEEDED(::CoSetProxyBlanket(
-      trace_session2.Get(), RPC_C_AUTHN_DEFAULT, RPC_C_AUTHZ_DEFAULT,
-      COLE_DEFAULT_PRINCIPAL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
-      RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_DYNAMIC_CLOAKING));
-
-  mojo::PlatformChannel channel;
-  mojo::OutgoingInvitation invitation;
-  invitation.set_extra_flags(MOJO_SEND_INVITATION_FLAG_ELEVATED);
-  mojo::ScopedMessagePipeHandle pipe2 =
-      invitation.AttachMessagePipe(/*name=*/0);
-
-  auto remote_endpoint = channel.TakeRemoteEndpoint();
-  DWORD pid = base::kNullProcessId;
-  ASSERT_EQ(trace_session2->AcceptInvitation(
-                base::win::HandleToUint32(
-                    remote_endpoint.platform_handle().GetHandle().get()),
-                &pid),
+  // A second client is still refused while the first session is active.
+  ASSERT_EQ(::CoCreateInstance(
+                elevated_tracing_service::kTestSystemTracingSessionClsid,
+                nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&unknown)),
             kErrorSessionInProgress);
 }
 
@@ -327,6 +329,9 @@ class TracingServiceTest : public elevated_tracing_service::WithChildTest {
   base::Process GetRunningService() {
     return service_environment_->GetRunningService();
   }
+
+  // Sends `SERVICE_CONTROL_STOP` to the installed service.
+  bool StopService() { return service_environment_->StopService(); }
 
  private:
   static ServiceEnvironment* service_environment_;
@@ -524,6 +529,36 @@ TEST_F(TracingServiceTest, ServiceTerminatesOnChildTermination) {
             WAIT_OBJECT_0);
 }
 
+// Tests that the service terminates promptly on SERVICE_CONTROL_STOP while a
+// session is active without waiting for the client to disconnect.
+TEST_F(TracingServiceTest, ServiceTerminatesOnControlStop) {
+  auto child =
+      SpawnChildWithEventHandles("ConnectToServiceAndTerminateInChild");
+  ASSERT_TRUE(child.IsValid());
+  absl::Cleanup child_stopper = [this] { SignalChildTermination(); };
+
+  // Wait for the child to attach to the service.
+  WaitForChildStart();
+
+  // Get a handle to the service process.
+  auto service_process = GetRunningService();
+  ASSERT_TRUE(service_process.IsValid());
+
+  // Send SERVICE_CONTROL_STOP while the child still holds an active session.
+  ASSERT_TRUE(StopService());
+
+  // Wait for the service to terminate promptly.
+  ASSERT_EQ(::WaitForSingleObject(
+                service_process.Handle(),
+                TestTimeouts::action_max_timeout().InMilliseconds()),
+            WAIT_OBJECT_0);
+
+  // Confirm the child process is still alive (the service exited due to the
+  // stop control, not client termination).
+  EXPECT_EQ(::WaitForSingleObject(child.Handle(), 0),
+            static_cast<DWORD>(WAIT_TIMEOUT));
+}
+
 namespace {
 
 constexpr char kPipeNameSwitch[] = "test-pipe-name";
@@ -693,9 +728,10 @@ TEST_F(TracingServiceTest, AcceptInvitationBindsPeerToCallerNotPipeClient) {
       mojo::PlatformChannelEndpoint(
           mojo::PlatformHandle(std::move(client_pipe))));
 
-  mojo::Remote<tracing::mojom::TracedProcess> remote(
-      mojo::PendingRemote<tracing::mojom::TracedProcess>(std::move(pipe),
-                                                         /*version=*/0));
+  mojo::Remote<elevated_tracing_service::mojom::ElevatedTracingService> remote(
+      mojo::PendingRemote<
+          elevated_tracing_service::mojom::ElevatedTracingService>(
+          std::move(pipe), /*version=*/0));
   remote.FlushForTesting();
   EXPECT_FALSE(remote.is_connected());
 }

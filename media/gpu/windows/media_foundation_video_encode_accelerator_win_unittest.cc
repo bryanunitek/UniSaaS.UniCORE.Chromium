@@ -27,6 +27,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
@@ -175,6 +176,7 @@ class TestMediaFoundationVideoEncodeAccelerator
   using MediaFoundationVideoEncodeAccelerator::
       ConfigureEncoderModesAndParametersForTesting;
   using MediaFoundationVideoEncodeAccelerator::InitializeForTesting;
+  using MediaFoundationVideoEncodeAccelerator::set_gop_length_for_testing;
   using MediaFoundationVideoEncodeAccelerator::
       SetDxgiResourceMappingRequiredForTesting;
   using MediaFoundationVideoEncodeAccelerator::SetEncoderForTesting;
@@ -359,6 +361,11 @@ class FakeMFTransform
   STDMETHODIMP ProcessInput(DWORD input_stream_index,
                             IMFSample* sample,
                             DWORD flags) override {
+    if (reject_next_process_input_count > 0) {
+      --reject_next_process_input_count;
+      events.push_back("process_input_not_accepting");
+      return MF_E_NOTACCEPTING;
+    }
     LONGLONG sample_time = 0;
     HRESULT hr = sample->GetSampleTime(&sample_time);
     if (FAILED(hr)) {
@@ -400,6 +407,16 @@ class FakeMFTransform
     if (FAILED(hr)) {
       return hr;
     }
+    if (!output_clean_points.empty()) {
+      const bool clean_point = output_clean_points.front();
+      output_clean_points.pop_front();
+      if (clean_point) {
+        hr = sample->SetUINT32(MFSampleExtension_CleanPoint, 1);
+        if (FAILED(hr)) {
+          return hr;
+        }
+      }
+    }
     output_samples->pSample = sample.Detach();
     *status = 0;
     return S_OK;
@@ -430,6 +447,8 @@ class FakeMFTransform
       if (IsEqualGUID(*api, CODECAPI_AVEncVideoForceKeyFrame) &&
           value->ulVal == 1) {
         events.push_back("force_keyframe");
+      } else if (IsEqualGUID(*api, CODECAPI_AVEncCommonRateControlMode)) {
+        rate_control_mode = value->ulVal;
       } else if (IsEqualGUID(*api, CODECAPI_AVEncCommonMeanBitRate)) {
         mean_bitrate = value->ulVal;
       } else if (IsEqualGUID(*api, CODECAPI_AVEncCommonMaxBitRate)) {
@@ -464,11 +483,14 @@ class FakeMFTransform
   }
 
   bool reject_full_range_input = false;
+  int reject_next_process_input_count = 0;
   ComMFMediaType current_input_type;
   ComMFMediaType current_output_type;
+  std::optional<uint32_t> rate_control_mode;
   std::optional<uint32_t> mean_bitrate;
   std::optional<uint32_t> max_bitrate;
   base::circular_deque<LONGLONG> queued_sample_times;
+  base::circular_deque<bool> output_clean_points;
   std::vector<std::string> events;
 };
 
@@ -864,15 +886,17 @@ INSTANTIATE_TEST_SUITE_P(All,
                                            PIXEL_FORMAT_YV12,
                                            PIXEL_FORMAT_NV21));
 
-class MediaFoundationVideoEncodeAcceleratorColorSpaceTest
+class MediaFoundationVideoEncodeAcceleratorFakeMftTest
     : public ::testing::Test {
  protected:
   static constexpr gfx::Size kFrameSize{64, 64};
 
   void SetUpEncoder(DriverVendor vendor = DriverVendor::kAMD,
                     int num_temporal_layers = 1,
-                    VideoCodecProfile profile = H264PROFILE_BASELINE) {
+                    VideoCodecProfile profile = H264PROFILE_BASELINE,
+                    int num_bitstream_buffers = 4) {
     ASSERT_TRUE(InitializeMediaFoundation());
+
     fake_encoder_ = Microsoft::WRL::Make<FakeMFTransform>();
     fake_event_generator_ = Microsoft::WRL::Make<FakeMFMediaEventGenerator>();
 
@@ -887,8 +911,12 @@ class MediaFoundationVideoEncodeAcceleratorColorSpaceTest
     ASSERT_HRESULT_SUCCEEDED(MFCreateMediaType(&output_type));
     ASSERT_HRESULT_SUCCEEDED(
         output_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+    const GUID output_subtype =
+        VideoCodecProfileToVideoCodec(profile) == VideoCodec::kVP9
+            ? MFVideoFormat_VP90
+            : MFVideoFormat_H264;
     ASSERT_HRESULT_SUCCEEDED(
-        output_type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264));
+        output_type->SetGUID(MF_MT_SUBTYPE, output_subtype));
 
     encoder_ = std::make_unique<TestMediaFoundationVideoEncodeAccelerator>(
         gpu::GpuPreferences(), gpu::GpuDriverBugWorkarounds(),
@@ -899,30 +927,44 @@ class MediaFoundationVideoEncodeAcceleratorColorSpaceTest
         fake_encoder_, fake_event_generator_, std::move(input_type),
         std::move(output_type), vendor, num_temporal_layers, profile);
 
-    EXPECT_CALL(client_, NotifyErrorStatus(_)).Times(0);
-    ON_CALL(client_, BitstreamBufferReady(_, _))
+    required_bitstream_buffer_size_ = 64;
+    EXPECT_CALL(client_, NotifyErrorStatus).Times(0);
+    ON_CALL(client_, RequireBitstreamBuffers)
+        .WillByDefault(
+            [this](unsigned int, const gfx::Size&, size_t output_buffer_size) {
+              required_bitstream_buffer_size_ = output_buffer_size;
+            });
+    ON_CALL(client_, BitstreamBufferReady)
         .WillByDefault([this](int32_t, const BitstreamBufferMetadata& md) {
           outputs_.push_back(md);
         });
 
-    for (int32_t i = 0; i < 4; ++i) {
-      auto shmem = base::UnsafeSharedMemoryRegion::Create(64);
+    ProvideBitstreamBuffers(num_bitstream_buffers);
+  }
+
+  void ProvideBitstreamBuffers(int count) {
+    for (int i = 0; i < count; ++i) {
+      auto shmem = base::UnsafeSharedMemoryRegion::Create(
+          required_bitstream_buffer_size_);
       encoder_->UseOutputBitstreamBuffer(
-          BitstreamBuffer(i, std::move(shmem), 64));
+          BitstreamBuffer(next_bitstream_buffer_id_++, std::move(shmem),
+                          required_bitstream_buffer_size_));
     }
   }
 
-  void TearDown() override {
+  void DestroyEncoder() {
     if (encoder_) {
       encoder_.release()->Destroy();
     }
   }
 
+  void TearDown() override { DestroyEncoder(); }
+
   scoped_refptr<VideoFrame> CreateFrame(base::TimeDelta timestamp,
-                                        const gfx::ColorSpace& color_space) {
+                                        const gfx::ColorSpace& color_space,
+                                        gfx::Size size = kFrameSize) {
     auto frame = VideoFrame::CreateZeroInitializedFrame(
-        PIXEL_FORMAT_NV12, kFrameSize, gfx::Rect(kFrameSize), kFrameSize,
-        timestamp);
+        PIXEL_FORMAT_NV12, size, gfx::Rect(size), size, timestamp);
     frame->set_color_space(color_space);
     return frame;
   }
@@ -933,7 +975,12 @@ class MediaFoundationVideoEncodeAcceleratorColorSpaceTest
   Microsoft::WRL::ComPtr<FakeMFMediaEventGenerator> fake_event_generator_;
   std::unique_ptr<TestMediaFoundationVideoEncodeAccelerator> encoder_;
   std::vector<BitstreamBufferMetadata> outputs_;
+  int32_t next_bitstream_buffer_id_ = 0;
+  size_t required_bitstream_buffer_size_ = 64;
 };
+
+class MediaFoundationVideoEncodeAcceleratorColorSpaceTest
+    : public MediaFoundationVideoEncodeAcceleratorFakeMftTest {};
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorColorSpaceTest,
        SetsInitialColorSpaceAndDrainsBeforeMidStreamChange) {
@@ -1406,22 +1453,27 @@ class MediaFoundationVideoEncodeAcceleratorBitrateTest
                     const Bitrate& bitrate,
                     uint32_t framerate,
                     DriverVendor vendor = DriverVendor::kAMD,
-                    VideoCodecProfile profile = H264PROFILE_BASELINE) {
+                    VideoCodecProfile profile = H264PROFILE_BASELINE,
+                    int num_temporal_layers = 1) {
     ResetEncoder();
     ASSERT_TRUE(InitializeMediaFoundation());
     fake_encoder_ = Microsoft::WRL::Make<FakeMFTransform>();
     fake_event_generator_ = Microsoft::WRL::Make<FakeMFMediaEventGenerator>();
 
+    gpu::GpuDriverBugWorkarounds workarounds;
+    if (vendor == DriverVendor::kAMD) {
+      // Match gpu_driver_bug_list.json for AMD GPUs (crbug.com/417752242).
+      workarounds.disable_h264_accelerator_sw_brc = true;
+    }
     encoder_ = std::make_unique<TestMediaFoundationVideoEncodeAccelerator>(
-        gpu::GpuPreferences(), gpu::GpuDriverBugWorkarounds(),
-        CHROME_LUID{0, 0});
+        gpu::GpuPreferences(), workarounds, CHROME_LUID{0, 0});
     encoder_->InitializeForTesting(&client_, std::make_unique<NullMediaLog>(),
                                    frame_size,
                                    /*dxgi_device_manager=*/nullptr);
     encoder_->SetEncoderForTesting(fake_encoder_, fake_event_generator_,
                                    /*input_media_type=*/nullptr,
                                    /*output_media_type=*/nullptr, vendor,
-                                   /*num_temporal_layers=*/1, profile);
+                                   num_temporal_layers, profile);
     EXPECT_CALL(client_, NotifyErrorStatus(_)).Times(0);
     ASSERT_TRUE(encoder_->ConfigureEncoderModesAndParametersForTesting(
         bitrate, framerate, profile));
@@ -1437,32 +1489,37 @@ class MediaFoundationVideoEncodeAcceleratorBitrateTest
 };
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       ClampsInitialCbrBitrateForAmdH264) {
-  // 202x408 aligns to 208x416: raw NV12 cap at 15 fps is 208*416*12*15 bps.
-  constexpr uint32_t kExpected202x408Cap = 208u * 416u * 12u * 15u;
+       ClampsInitialCbrBitrateForAmd) {
+  // Non-16-aligned H.264 uses unaligned dimensions (202*408*3*15 bps).
+  constexpr uint32_t kExpected202x408Cap = 202u * 408u * 3u * 15u;
   SetUpEncoder(gfx::Size(202, 408), Bitrate::ConstantBitrate(40'000'000u),
                /*framerate=*/15u, DriverVendor::kAMD, H264PROFILE_BASELINE);
+  EXPECT_EQ(fake_encoder_->rate_control_mode,
+            static_cast<uint32_t>(eAVEncCommonRateControlMode_CBR));
   EXPECT_EQ(fake_encoder_->mean_bitrate, kExpected202x408Cap);
   ASSERT_NE(fake_encoder_->current_output_type.Get(), nullptr);
   EXPECT_EQ(MFGetAttributeUINT32(fake_encoder_->current_output_type.Get(),
                                  MF_MT_AVG_BITRATE, 0u),
             kExpected202x408Cap);
 
-  // 176x144 @ 30 fps: raw NV12 cap is 176*144*12*30 bps.
-  constexpr uint32_t kExpected176x144Cap = 176u * 144u * 12u * 30u;
-  SetUpEncoder(gfx::Size(176, 144), Bitrate::ConstantBitrate(30'000'000u),
-               /*framerate=*/30u, DriverVendor::kAMD, H264PROFILE_BASELINE);
-  EXPECT_EQ(fake_encoder_->mean_bitrate, kExpected176x144Cap);
+  // AMD HEVC L1T3 does not use SW BRC and falls back to HMFT CBR.
+  constexpr uint32_t kExpected256x128Cap = 256u * 128u * 3u * 1u;
+  SetUpEncoder(gfx::Size(256, 128), Bitrate::ConstantBitrate(20'000'000u),
+               /*framerate=*/1u, DriverVendor::kAMD, HEVCPROFILE_MAIN,
+               /*num_temporal_layers=*/3);
+  EXPECT_EQ(fake_encoder_->rate_control_mode,
+            static_cast<uint32_t>(eAVEncCommonRateControlMode_CBR));
+  EXPECT_EQ(fake_encoder_->mean_bitrate, kExpected256x128Cap);
   ASSERT_NE(fake_encoder_->current_output_type.Get(), nullptr);
   EXPECT_EQ(MFGetAttributeUINT32(fake_encoder_->current_output_type.Get(),
                                  MF_MT_AVG_BITRATE, 0u),
-            kExpected176x144Cap);
+            kExpected256x128Cap);
 }
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       DoesNotScaleInitialBitrateByDefaultFramerateForAmdH264Cbr) {
-  // Initializing AMD H.264 CBR at 15 fps must use the actual framerate rather
-  // than the default 30 fps before InitializeInputOutputParameters() runs.
+       DoesNotScaleInitialBitrateByDefaultFramerateForAmdCbr) {
+  // Initializing AMD CBR at 15 fps must use the actual framerate rather than
+  // the default 30 fps before InitializeInputOutputParameters() runs.
   SetUpEncoder(gfx::Size(1280, 720), Bitrate::ConstantBitrate(5'000'000u),
                /*framerate=*/15u, DriverVendor::kAMD, H264PROFILE_BASELINE);
   EXPECT_EQ(fake_encoder_->mean_bitrate, 5'000'000u);
@@ -1473,29 +1530,29 @@ TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
 }
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       ClampsDynamicFramerateDropForAmdH264Cbr) {
-  SetUpEncoder(gfx::Size(176, 144), Bitrate::ConstantBitrate(4'000'000u),
+       ClampsDynamicFramerateDropForAmdCbr) {
+  SetUpEncoder(gfx::Size(176, 144), Bitrate::ConstantBitrate(1'000'000u),
                /*framerate=*/30u, DriverVendor::kAMD, H264PROFILE_BASELINE);
-  EXPECT_EQ(fake_encoder_->mean_bitrate, 4'000'000u);
+  EXPECT_EQ(fake_encoder_->mean_bitrate, 1'000'000u);
 
-  // Dropping from 30 fps to 1 fps scales the MFT bitrate by 30x (120 Mbps),
-  // which must be clamped to the 176x144 raw NV12 cap at configured 30 fps.
-  constexpr uint32_t kExpectedCap = 176u * 144u * 12u * 30u;
+  // Dropping from 30 fps to 1 fps scales the MFT bitrate by 30x (30 Mbps),
+  // which must be clamped to the 176x144 3 bpp cap at configured 30 fps.
+  constexpr uint32_t kExpectedCap = 176u * 144u * 3u * 30u;
   encoder_->RequestEncodingParametersChange(
-      Bitrate::ConstantBitrate(4'000'000u),
+      Bitrate::ConstantBitrate(1'000'000u),
       /*framerate=*/1u, std::nullopt);
   EXPECT_EQ(fake_encoder_->mean_bitrate, kExpectedCap);
 }
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       ClampsAndRestoresBitrateOnFrameSizeChangeForAmdH264Cbr) {
+       ClampsAndRestoresBitrateOnFrameSizeChangeForAmdCbr) {
   SetUpEncoder(gfx::Size(1920, 1080), Bitrate::ConstantBitrate(20'000'000u),
                /*framerate=*/30u, DriverVendor::kAMD, H264PROFILE_BASELINE);
   EXPECT_EQ(fake_encoder_->mean_bitrate, 20'000'000u);
 
   // Shrinking to 128x128 must clamp both MF_MT_AVG_BITRATE and
   // CODECAPI_AVEncCommonMeanBitRate.
-  constexpr uint32_t kExpected128x128Cap = 128u * 128u * 12u * 30u;
+  constexpr uint32_t kExpected128x128Cap = 128u * 128u * 3u * 30u;
   encoder_->RequestEncodingParametersChange(
       Bitrate::ConstantBitrate(20'000'000u), /*framerate=*/30u,
       gfx::Size(128, 128));
@@ -1517,43 +1574,435 @@ TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
 }
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       DoesNotClampVbrOrNonAmdOrNonH264) {
-  // AMD H.264 VBR is not clamped even when peak exceeds raw NV12 size
-  // (640*480*12*30 = 110,592,000 bps).
+       DoesNotClampVbrOrNonAmdOrSwBrc) {
+  // AMD VBR is not clamped even when peak exceeds the 3 bpp cap
+  // (640*480*3*30 = 27,648,000 bps).
   SetUpEncoder(gfx::Size(640, 480),
                Bitrate::VariableBitrate(5'000'000u, 120'000'000u),
                /*framerate=*/30u, DriverVendor::kAMD, H264PROFILE_BASELINE);
   EXPECT_EQ(fake_encoder_->mean_bitrate, 5'000'000u);
   EXPECT_EQ(fake_encoder_->max_bitrate, 120'000'000u);
 
-  // Non-AMD H.264 CBR is not clamped (208*416*12*30 = 31,150,080 bps).
+  // Non-AMD CBR without SW BRC (L1T3) is not clamped (202*408*3*30 =
+  // 7,417,440 bps).
   SetUpEncoder(gfx::Size(202, 408), Bitrate::ConstantBitrate(40'000'000u),
-               /*framerate=*/30u, DriverVendor::kIntel, H264PROFILE_BASELINE);
+               /*framerate=*/30u, DriverVendor::kIntel, H264PROFILE_BASELINE,
+               /*num_temporal_layers=*/3);
+  EXPECT_EQ(fake_encoder_->rate_control_mode,
+            static_cast<uint32_t>(eAVEncCommonRateControlMode_CBR));
   EXPECT_EQ(fake_encoder_->mean_bitrate, 40'000'000u);
 
-  // AMD non-H.264 CBR is not clamped.
-  SetUpEncoder(gfx::Size(202, 408), Bitrate::ConstantBitrate(40'000'000u),
+  // AMD CBR with SW BRC active (e.g. VP9) runs in Quality mode and must not
+  // configure or clamp HMFT bitrate, including across frame size changes.
+  SetUpEncoder(gfx::Size(1920, 1080), Bitrate::ConstantBitrate(20'000'000u),
                /*framerate=*/30u, DriverVendor::kAMD, VP9PROFILE_PROFILE0);
-  EXPECT_EQ(fake_encoder_->mean_bitrate, 40'000'000u);
+  EXPECT_EQ(fake_encoder_->rate_control_mode,
+            static_cast<uint32_t>(eAVEncCommonRateControlMode_Quality));
+  EXPECT_EQ(fake_encoder_->mean_bitrate, std::nullopt);
+  ASSERT_NE(fake_encoder_->current_output_type.Get(), nullptr);
+  EXPECT_EQ(MFGetAttributeUINT32(fake_encoder_->current_output_type.Get(),
+                                 MF_MT_AVG_BITRATE, 0u),
+            0u);
+
+  encoder_->RequestEncodingParametersChange(
+      Bitrate::ConstantBitrate(20'000'000u), /*framerate=*/30u,
+      gfx::Size(128, 128));
+  EXPECT_EQ(fake_encoder_->mean_bitrate, std::nullopt);
+  ASSERT_NE(fake_encoder_->current_output_type.Get(), nullptr);
+  EXPECT_EQ(MFGetAttributeUINT32(fake_encoder_->current_output_type.Get(),
+                                 MF_MT_AVG_BITRATE, 0u),
+            0u);
 }
 
 TEST_F(MediaFoundationVideoEncodeAcceleratorBitrateTest,
-       Avoids32BitOverflowForAmdH264Cbr) {
-  SetUpEncoder(gfx::Size(1920, 1080), Bitrate::ConstantBitrate(200'000'000u),
+       Avoids32BitOverflowForAmdCbr) {
+  SetUpEncoder(gfx::Size(1920, 1080), Bitrate::ConstantBitrate(150'000'000u),
                /*framerate=*/30u, DriverVendor::kAMD, H264PROFILE_BASELINE);
-  EXPECT_EQ(fake_encoder_->mean_bitrate, 200'000'000u);
+  EXPECT_EQ(fake_encoder_->mean_bitrate, 150'000'000u);
 
-  // 200,000,000 * 30 exceeds UINT32_MAX; 64-bit arithmetic yields 400 Mbps
-  // (below the 1080p raw NV12 cap of 1920*1088*12*30 = 752,025,600 bps).
+  // 150,000,000 * 30 exceeds UINT32_MAX; 64-bit arithmetic yields 180 Mbps
+  // (below the 1080p 3 bpp cap of 1920*1080*3*30 = 186,624,000 bps).
   encoder_->RequestEncodingParametersChange(
-      Bitrate::ConstantBitrate(200'000'000u), /*framerate=*/15u, std::nullopt);
-  EXPECT_EQ(fake_encoder_->mean_bitrate, 400'000'000u);
+      Bitrate::ConstantBitrate(150'000'000u), /*framerate=*/25u, std::nullopt);
+  EXPECT_EQ(fake_encoder_->mean_bitrate, 180'000'000u);
 
-  // Dropping further to 1 fps exceeds the 1080p raw NV12 cap and clamps.
-  constexpr uint32_t kExpected1080pCap = 1920u * 1088u * 12u * 30u;
+  // Dropping further to 1 fps exceeds the 1080p 3 bpp cap and clamps.
+  constexpr uint32_t kExpected1080pCap = 1920u * 1080u * 3u * 30u;
   encoder_->RequestEncodingParametersChange(
-      Bitrate::ConstantBitrate(200'000'000u), /*framerate=*/1u, std::nullopt);
+      Bitrate::ConstantBitrate(150'000'000u), /*framerate=*/1u, std::nullopt);
   EXPECT_EQ(fake_encoder_->mean_bitrate, kExpected1080pCap);
+}
+
+class MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest
+    : public MediaFoundationVideoEncodeAcceleratorFakeMftTest {};
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       UnsolicitedDeltaCountedOnDestruction) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0: implicit first frame with CleanPoint=0.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 1: delta with unsolicited CleanPoint=1 -> counted (+1).
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  histogram_tester.ExpectTotalCount(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0);
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       ImplicitFirstFrameExcluded) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0: implicit first frame with CleanPoint=1 -> excluded.
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 1: normal delta with CleanPoint=0 -> establishes session denominator.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       RequestedKeyFrameExcluded) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0: implicit first frame with CleanPoint=0.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 1: normal delta with CleanPoint=0 -> establishes session denominator.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 2: requested keyframe with CleanPoint=1 -> excluded.
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(66666), gfx::ColorSpace()),
+                   /*force_keyframe=*/true);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       DiscardedSeparatorCleanPointCounted) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0: implicit first frame with CleanPoint=0.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 1: requested keyframe with CleanPoint=0 so the next keyframe request
+  // triggers VP9 consecutive-keyframe separator insertion.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/true);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 2: consecutive VP9 keyframe request inserts a discarded non-keyframe
+  // separator ahead of the real keyframe. Only the discarded separator emits
+  // CleanPoint=1 -> counted (+1).
+  fake_encoder_->output_clean_points.push_back(true);
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(66666), gfx::ColorSpace()),
+                   /*force_keyframe=*/true);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       PeriodicGopCleanRecordsZero) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0, /*num_bitstream_buffers=*/4);
+  encoder_->set_gop_length_for_testing(3);
+
+  // Clean session: frames 0 and 3 are periodic keyframes, frames 1 and 2 are
+  // deltas with CleanPoint=0 -> records 0.
+  for (int i = 0; i < 4; ++i) {
+    fake_encoder_->output_clean_points.push_back(i % 3 == 0);
+    encoder_->Encode(
+        CreateFrame(base::Microseconds(i * 33333), gfx::ColorSpace()),
+        /*force_keyframe=*/false);
+    encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+    encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+  }
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       PeriodicGopUnsolicitedDeltaRecordsOne) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0, /*num_bitstream_buffers=*/4);
+  encoder_->set_gop_length_for_testing(3);
+
+  // Unsolicited CleanPoint=1 on a non-periodic delta (frame 2) is counted (+1)
+  // while periodic keyframes (frames 0 and 3) are excluded.
+  for (int i = 0; i < 4; ++i) {
+    fake_encoder_->output_clean_points.push_back(i % 3 == 0 || i == 2);
+    encoder_->Encode(
+        CreateFrame(base::Microseconds(i * 33333), gfx::ColorSpace()),
+        /*force_keyframe=*/false);
+    encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+    encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+  }
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       KeyframeOnlySessionRecordsNoSample) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Implicit initial frame and explicit keyframe only -> no non-keyframe
+  // outputs, so no histogram sample is recorded.
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/true);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectTotalCount(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       NonIntelVp9RecordsNoSample) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kAMD, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectTotalCount(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       IntelNonVp9RecordsNoSample) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               H264PROFILE_BASELINE);
+  encoder_->set_gop_length_for_testing(0);
+
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectTotalCount(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 0);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       UpdateFrameSizeExcludesPostResizeImplicitKeyFrame) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0 (implicit) and Frame 1 (delta) before resize.
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Trigger UpdateFrameSize() via RequestEncodingParametersChange().
+  constexpr gfx::Size kNewSize(128, 128);
+  encoder_->RequestEncodingParametersChange(Bitrate::ConstantBitrate(5000000u),
+                                            30, kNewSize);
+  ProvideBitstreamBuffers(4);
+
+  // Frame 2: post-resize implicit keyframe with force_keyframe=false ->
+  // excluded via expect_implicit_keyframe_.
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(
+      CreateFrame(base::Microseconds(66666), gfx::ColorSpace(), kNewSize),
+      /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 3: later delta with unsolicited CleanPoint=1 -> counted (+1).
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(
+      CreateFrame(base::Microseconds(99999), gfx::ColorSpace(), kNewSize),
+      /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       FlushCountsPostFlushCleanPointAsUnsolicited) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Frame 0 (implicit) and Frame 1 (delta) before Flush().
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Client Flush() drains and sends MFT_MESSAGE_NOTIFY_START_OF_STREAM without
+  // resetting expect_implicit_keyframe_.
+  base::test::TestFuture<bool> flush_future;
+  encoder_->Flush(flush_future.GetCallback());
+  encoder_->TriggerMediaEventForTesting(METransformDrainComplete);
+  EXPECT_TRUE(flush_future.Get());
+
+  // CleanPoint=1 on the first non-keyframe-requested frame after Flush() is
+  // counted as unsolicited (+1).
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(66666), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
+}
+
+TEST_F(MediaFoundationVideoEncodeAcceleratorIntelVp9UmaTest,
+       NotAcceptingRetryPreservesImplicitFirstFrame) {
+  base::HistogramTester histogram_tester;
+  SetUpEncoder(DriverVendor::kIntel, /*num_temporal_layers=*/1,
+               VP9PROFILE_PROFILE0);
+  encoder_->set_gop_length_for_testing(0);
+
+  // Reject the first ProcessInput() with MF_E_NOTACCEPTING; retry on the next
+  // METransformNeedInput must still treat Frame 0 as the implicit first frame.
+  fake_encoder_->reject_next_process_input_count = 1;
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(0), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 1: normal delta establishes the denominator.
+  fake_encoder_->output_clean_points.push_back(false);
+  encoder_->Encode(CreateFrame(base::Microseconds(33333), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  // Frame 2: unsolicited CleanPoint=1 counted once (expect_implicit_keyframe_
+  // cleared after Frame 0 was accepted).
+  fake_encoder_->output_clean_points.push_back(true);
+  encoder_->Encode(CreateFrame(base::Microseconds(66666), gfx::ColorSpace()),
+                   /*force_keyframe=*/false);
+  encoder_->TriggerMediaEventForTesting(METransformNeedInput);
+  encoder_->TriggerMediaEventForTesting(METransformHaveOutput);
+
+  DestroyEncoder();
+  histogram_tester.ExpectUniqueSample(
+      "Media.VideoEncode.MFVEA.Intel.VP9.UnsolicitedKeyFrameCount", 1, 1);
 }
 
 }  // namespace media

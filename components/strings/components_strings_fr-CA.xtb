@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">Charger la page plus tard</translation>
 <translation id="1010225406377140704">Communiquez avec l'expéditeur pour demander un nouveau lien.</translation>
 <translation id="1011206368273183593">Préparation des fichiers en cours…</translation>
+<translation id="1014131330798096362">Ce format ne semble pas correspondre à un domaine d'adresse courriel valide. Les utilisateurs pourraient ne pas être en mesure de se connecter ou pourraient être déconnectés.</translation>
 <translation id="1014509239502131234">Annulation du résultat en cours…</translation>
 <translation id="1015730422737071372">Fournir des détails supplémentaires</translation>
 <translation id="1016671033299705843">Ajouter un permis de conduire en toute sécurité</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504">Sélectionner une autorisation pour <ph name="PERMISSION_NAME" /></translation>
 <translation id="1113000785583998331">Enregistrer l'IBAN?</translation>
 <translation id="1113869188872983271">&amp;Annuler la réorganisation</translation>
+<translation id="1118223006730336949">Aucune action enregistrée</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, appuyez sur Tabulation, puis sur Entrée pour gérer les renseignements Chrome que vous enregistrez dans votre compte Google</translation>
 <translation id="1121990216147052230">Fais-moi une liste de tâches</translation>
 <translation id="1123753900084781868">Les sous-titres instantanés sont inaccessibles pour le moment</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">Type de papier</translation>
 <translation id="1142965388643537393">Renseignements sur les voyages</translation>
 <translation id="1143142264369994168">Signataire du certificat</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" /> est en mode Plein écran – Pour quitter ce mode et voir le téléchargement, maintenez le doigt sur |<ph name="ACCELERATOR" />|</translation>
 <translation id="1149617035358809955">vérifier qu'il s'agit bien de vous afin qu'il puisse remplir vos infos de paiement</translation>
 <translation id="1150979032973867961">Impossible de vérifier sur le serveur qu'il s'agit bien du domaine <ph name="DOMAIN" />, car son certificat de sécurité n'est pas considéré comme fiable par le système d'exploitation de votre ordinateur. Cela peut être dû à une mauvaise configuration ou bien à l'interception de votre connexion par un pirate informatique.</translation>
 <translation id="1151858212483238980">Vous pouvez remplir automatiquement les cartes enregistrées dans Google Portefeuille</translation>
@@ -121,6 +124,7 @@
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" /> a retiré l'onglet « <ph name="WEBSITE_TITLE" /> »</translation>
 <translation id="1201402288615127009">Suivant</translation>
 <translation id="1201895884277373915">Plus de résultats pour ce site</translation>
+<translation id="1203942045716040624">Traitement partagé : <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{La copie du fichier a été bloquée}one{La copie de <ph name="FILE_COUNT" /> fichier a été bloquée}other{La copie de <ph name="FILE_COUNT" /> fichiers a été bloquée}}</translation>
 <translation id="1205344127823614428">Vous pouvez remplir automatiquement les cartes enregistrées dans Google Portefeuille.</translation>
 <translation id="1206967143813997005">Signature initiale incorrecte</translation>
@@ -244,7 +248,6 @@
 <translation id="1406812885827747674">Autoriser cette fois</translation>
 <translation id="14070772729708640">Les fichiers ont bien été téléversés dans le dossier <ph name="FOLDER_NAME" /> sur <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="1407135791313364759">Tout ouvrir</translation>
-<translation id="1408696301184924537">Pour remplir automatiquement cet IBAN la prochaine fois, enregistrez-le dans votre compte Google</translation>
 <translation id="1408787208417187241">Triple agrafe en haut</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" />. <ph name="MATCH_POSITION" /> de <ph name="NUM_MATCHES_IN_GROUP" /> dans le groupe <ph name="GROUP_HEADER" />.</translation>
 <translation id="1410365862999780287">Les autres utilisateurs de cet appareil ne verront pas votre activité; vous pourrez donc naviguer de manière plus privée. Cela ne changera pas la façon dont les données sont collectées par les sites Web que vous visitez et les services qu'ils utilisent, y compris Google. Les téléchargements, les favoris et les éléments de la Liste de lecture seront enregistrés.</translation>
@@ -284,7 +287,6 @@
 <translation id="1461041542809785877">Performance</translation>
 <translation id="1462245070427461050">JIS B9</translation>
 <translation id="1462951478840426066">Utiliser les polices de votre ordinateur afin que vous puissiez créer du contenu haute-fidélité</translation>
-<translation id="1465457928007067810">IBAN enregistré sur votre compte Google</translation>
 <translation id="1467432559032391204">À gauche</translation>
 <translation id="1468664791493211953">Offres</translation>
 <translation id="1472675084647422956">Plus</translation>
@@ -343,6 +345,7 @@
 <translation id="1569487616857761740">Entrez la date d'expiration</translation>
 <translation id="1569694109004336106">Google Chrome essaie d'activer Windows Hello pour remplir les mots de passe.</translation>
 <translation id="1569905000953679183">Récupération de la politique d'installation de l'extension</translation>
+<translation id="1571727024875938018">Des pirates informatiques qui se trouvent sur le site que vous avez essayé de visiter pourraient tenter de vous inciter à installer un logiciel nuisible qui affecte la façon dont vous naviguez, par exemple en modifiant votre page d'accueil ou en vous montrant des annonces supplémentaires sur les sites que vous visitez. Android vous recommande fortement de revenir en lieu sûr pour éviter tout dommage. <ph name="BEGIN_LEARN_MORE_LINK" />En savoir plus sur cet avertissement<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">Mettre à jour le numéro KTN en toute sécurité</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" /> po x <ph name="HEIGHT" /> po</translation>
 <translation id="1574714699824202614">Vérification du mode de paiement en cours…</translation>
@@ -407,12 +410,14 @@
 <translation id="1664389769577564606">Photopolymère Flexo</translation>
 <translation id="1667730174533834274">confirmez votre identité avant de modifier les paramètres</translation>
 <translation id="1668071460721346172">Recevoir un courriel</translation>
+<translation id="1670070366970670971">Sous-cadre de fichier PDF : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">Enregistrez le véhicule</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> en <ph name="TARGET_LANGUAGE" /></translation>
 <translation id="1682696192498422849">Bord court en premier</translation>
 <translation id="1683083957814090281">Mettre à jour le véhicule en toute sécurité</translation>
 <translation id="168693727862418163">La validation de la valeur de cette politique par rapport à son schéma a échoué. La politique sera ignorée.</translation>
 <translation id="168841957122794586">Le certificat du serveur contient une clé de chiffrement faible.</translation>
+<translation id="1688473540025662423">Retirer <ph name="ATTACHMENT_TITLE" /></translation>
 <translation id="1688718429648938412">Enregistrer la carte de fidélité dans Portefeuille</translation>
 <translation id="1689333818294560261">Pseudo</translation>
 <translation id="1699651774646344471">Vous pouvez maintenant utiliser les adresses de votre compte Google</translation>
@@ -437,7 +442,6 @@
 <translation id="1723636263173393300">Cette politique ne peut pas contenir plus de <ph name="MAX_ITEMS_LIMIT" /> raccourcis.</translation>
 <translation id="1725591448053514783">Enveloppe You nᵒ 6</translation>
 <translation id="172754119609519423">Le champ <ph name="FIELD_1" />, <ph name="FIELD_2" /> ou <ph name="FIELD_3" /> est obligatoire</translation>
-<translation id="1727613060316725209">Le certificat est valide</translation>
 <translation id="1728677426644403582">Vous consultez la source d'une page Web</translation>
 <translation id="173080396488393970">Ce type de carte n'est pas pris en charge</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -687,6 +691,7 @@
 <translation id="2154144347038514978">Démarrage automatique sur votre appareil</translation>
 <translation id="2154484045852737596">Modifier la carte</translation>
 <translation id="2155260325161282517">5 po x 7 po</translation>
+<translation id="2156294658807918600">Service Worker : <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">Vous pouvez utiliser les adresses enregistrées avec tous les produits Google. Votre adresse professionnelle actuelle ne sera pas modifiée. Elle sera enregistrée dans votre compte Google, <ph name="ACCOUNT" />.</translation>
 <translation id="2157640075051554492">Notifications de suivi de prix</translation>
 <translation id="2161656808144014275">Texte</translation>
@@ -703,6 +708,7 @@
 <translation id="2174875517416416684">Votre transaction n'a pas pu être effectuée. Aucun montant n'a été retiré de votre compte.</translation>
 <translation id="2175630235841878061">Les fichiers de plus de 100 Mo ne peuvent pas être téléchargés</translation>
 <translation id="217631816678106981">Ne pas coller</translation>
+<translation id="2177950615300672361">Onglet de navigation privée : <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">Bouton Mettre à jour Chrome, activez-le pour mettre à jour Chrome à partir de vos paramètres Chrome</translation>
 <translation id="2178904466768126352">Des pirates informatiques qui se trouvent sur le site que vous avez essayé de visiter pourraient installer un logiciel nuisible qui vole ou supprime des éléments tels que vos mots de passe, vos photos, vos messages ou vos numéros de cartes de crédit.</translation>
 <translation id="2179003720612888584"><ph name="SITE_TITLE" /> sur <ph name="SITE_DOMAIN_NAME" /></translation>
@@ -770,6 +776,7 @@
 <translation id="2277949605527755300"><ph name="URL" /> veut suivre vos mains</translation>
 <translation id="22792995594807632">Examen requis avant le téléchargement</translation>
 <translation id="2279607542590042584">Clé d'accès • Mots de passe Apple</translation>
+<translation id="2282146716419988068">Processus de GPU</translation>
 <translation id="2283340219607151381">Enregistrer et remplir les adresses</translation>
 <translation id="2283447177162560884">« <ph name="PAGE_TITLE" /> » supprimé</translation>
 <translation id="2283599456633275070">Voyage</translation>
@@ -796,7 +803,6 @@
 <translation id="2318594867107319532">Estampille temporelle de la dernière politique :</translation>
 <translation id="2321291402658100099">Gérer les données</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{1 fenêtre}one{# fenêtre}other{# fenêtres}}</translation>
-<translation id="232390861414237658">Utilisez cette carte pour le remplissage automatique lors des achats effectués dans Chrome lorsqu'elle est enregistrée pour être utilisée avec Google Pay</translation>
 <translation id="2325722389016720813">Appuyez sur la flèche vers le haut ou vers le bas pour afficher la liste des saisies semi-automatiques. Saisissez du texte pour utiliser la saisie semi-automatique.</translation>
 <translation id="2326283484705860548">Vous pouvez désormais remplir automatiquement davantage d'informations à partir de Google Portefeuille</translation>
 <translation id="2326747055382936979">Gérer le remplissage automatique amélioré</translation>
@@ -845,7 +851,6 @@
 <translation id="2392959068659972793">Afficher les règles non paramétrées</translation>
 <translation id="239429038616798445">Ce mode de livraison n'est pas disponible. Essayez un autre mode.</translation>
 <translation id="2396249848217231973">&amp;Annuler la suppression</translation>
-<translation id="2399344929880464793">Cet IBAN est enregistré dans votre compte Google afin que vous puissiez l'utiliser dans tous les services Google.</translation>
 <translation id="2399868464369312507">Google Chrome essaie de modifier les modes de paiement.</translation>
 <translation id="2400263725572336749">Ajouter un passeport</translation>
 <translation id="2400271059665846158">Gérez vos cartes de fidélité dans Google Portefeuille</translation>
@@ -862,7 +867,6 @@
 <translation id="2429702686644080813">Connectez-vous pour enregistrer votre vidéo</translation>
 <translation id="2429716554270894715">Tissu (imperméable)</translation>
 <translation id="2436186046335138073">Autoriser <ph name="HANDLER_HOSTNAME" /> à ouvrir tous les liens <ph name="PROTOCOL" />?</translation>
-<translation id="243815215670139125">Cette carte n'a pas pu être enregistrée dans votre compte Google. Elle est plutôt enregistrée dans Chrome sur cet appareil.</translation>
 <translation id="2438874542388153331">Quadruple perforation à droite</translation>
 <translation id="2442033148418774391">La notification « Un remplissage automatique plus intelligent, qui respecte votre vie privée » est fermée</translation>
 <translation id="2442865686365739754">Chrome <ph name="BEGIN_EMPHASIS" />n'enregistre pas<ph name="END_EMPHASIS" /> les informations suivantes :
@@ -901,6 +905,7 @@
 <translation id="2482878487686419369">Notifications</translation>
 <translation id="248348093745724435">Politiques applicables à la machine</translation>
 <translation id="248395913932153421">Jour</translation>
+<translation id="2484466472376869486">Votre historique s'affichera ici</translation>
 <translation id="2491120439723279231">Le certificat du serveur contient des erreurs.</translation>
 <translation id="2491414235131909199">Une extension a bloqué cette page</translation>
 <translation id="2493122313108999546">Redimensionnée</translation>
@@ -974,14 +979,12 @@
 <translation id="2595719060046994702">Cet appareil et ce compte ne sont pas gérés par une entreprise ou une autre organisation.</translation>
 <translation id="2596415276201385844">Pour établir une connexion sécurisée, votre horloge doit être correctement réglée. En effet, les sites Web utilisent des certificats d'authentification valides pour une durée limitée. L'horloge de votre appareil étant incorrecte, Chromium ne peut pas authentifier les certificats.</translation>
 <translation id="2597378329261239068">Ce document est protégé par un mot de passe. Veuillez entrer ce mot de passe.</translation>
-<translation id="2600083925285092409">Utilisez cette carte pour le remplissage automatique lors des achats effectués dans Chromium lorsqu'elle est enregistrée pour être utilisée avec Google Pay</translation>
 <translation id="2602283642570832995">Cette action pourrait enfreindre les politiques de <ph name="DOMAIN" /></translation>
 <translation id="2605979593348332811">Nom phonétique</translation>
 <translation id="2606760465469169465">Vérification automatique</translation>
 <translation id="2607101320794533334">Information sur la clé publique du destinataire</translation>
 <translation id="2610561535971892504">Cliquer pour copier</translation>
 <translation id="2612676031748830579">Numéro de la carte</translation>
-<translation id="2612993535136743634">Tous les codes de sécurité enregistrés sur votre appareil et dans le compte Google seront supprimés</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{Actif il y a 1 minute}one{Actif il y a # minute}other{Actif il y a # minutes}}</translation>
 <translation id="2614835674900828050">Non disponible pour cet achat</translation>
 <translation id="2619052155095999743">Insérer</translation>
@@ -1008,6 +1011,7 @@
 <translation id="2656194288057285221">Bouton Fermer l'astuce Chrome : appuyer sur la touche Entrée pour le fermer</translation>
 <translation id="2657637947725373811">{0,plural, =1{Transférer un fichier confidentiel?}one{Transférer un fichier confidentiel?}other{Transférer des fichiers confidentiels?}}</translation>
 <translation id="2660779039299703961">Événement</translation>
+<translation id="2661315027005813059">Page de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{Aucun}=1{1 mot de passe (pour <ph name="DOMAIN_LIST" />)}=2{2 mots de passe (pour <ph name="DOMAIN_LIST" />)}one{# mot de passe (pour <ph name="DOMAIN_LIST" />)}other{# mots de passe (pour <ph name="DOMAIN_LIST" />)}}</translation>
 <translation id="2666092431469916601">Haut</translation>
 <translation id="2666117266261740852">Fermer les autres onglets ou applications</translation>
@@ -1019,6 +1023,7 @@
 <translation id="26774279487328902"><ph name="GROUP_COUNT" /> groupes d'onglets ne sont plus accessibles</translation>
 <translation id="2677748264148917807">Quitter</translation>
 <translation id="2679216653373462289">Utiliser vos capteurs de mouvement et de luminosité</translation>
+<translation id="2679292132982805454">Android dispose de fonctionnalités de sécurité intégrées pour vous protéger pendant votre navigation, comme la Navigation sécurisée Google, qui a <ph name="BEGIN_LINK" />récemment détecté un logiciel malveillant<ph name="END_LINK" /> sur le site que vous avez essayé de visiter.</translation>
 <translation id="2679659833697380">Vos informations sont enregistrées sur votre appareil</translation>
 <translation id="2683195745483370038">Autres résultats trouvés</translation>
 <translation id="2686919536310834199">Envoyez des commentaires pour l'Aide à la rédaction.</translation>
@@ -1152,7 +1157,6 @@
 <translation id="2931453528659195355">Gérer les informations de magasinage</translation>
 <translation id="2933624813161016821">Feuille de gaufrage</translation>
 <translation id="2935726091208500473">partage de vos onglets</translation>
-<translation id="293796669683825859">Commentaires</translation>
 <translation id="2938225289965773019">Ouvrir des liens <ph name="PROTOCOL" /></translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" /> – Pour afficher votre curseur, changer d'appli, actualiser la page ou revenir en arrière</translation>
 <translation id="2940418897281183211">Image PNG</translation>
@@ -1175,15 +1179,14 @@
 <translation id="2967098518029543669">enregistrez-le dans votre compte Google</translation>
 <translation id="2970246374182665350">Lorsque vous êtes connecté, <ph name="DOMAIN" /> peut confirmer <ph name="EMAIL" /> sur les sites pris en charge afin que vous n'ayez pas à consulter votre boîte de réception. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;Rétablir</translation>
-<translation id="2974468223369775963">Cet IBAN n'a pas pu être enregistré dans votre compte Google. Il est plutôt enregistré dans Chrome sur cet appareil. Chrome vous le demandera à nouveau la prochaine fois que vous utiliserez cet IBAN.</translation>
 <translation id="297667759942911166">Collaborer dans des groupes d'onglets</translation>
 <translation id="2977665033722899841">Ligne <ph name="ROW_NAME" /> actuellement sélectionnée. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">Le code CVC de cette carte sera chiffré et enregistré dans votre compte Google pour un paiement plus rapide</translation>
 <translation id="2983666748527428214">Ouvrir l'onglet de navigation privée</translation>
 <translation id="2985398929374701810">Entrez une adresse valide</translation>
 <translation id="2985848978986605722">Utilisez les touches fléchées vers la gauche ou vers la droite pour naviguer entre les liens vers les sources.</translation>
 <translation id="2986485254770343131">Enregistrement des fichiers de l'appareil photo en cours…</translation>
 <translation id="2987034854559945715">Aucune fonctionnalité correspondante</translation>
+<translation id="2988018669686457659">Processus de rendu de réserve</translation>
 <translation id="2989742184762224133">Double agrafe en haut</translation>
 <translation id="2991174974383378012">Partage avec des sites Web</translation>
 <translation id="299122504639061328">Gérer votre moteur de recherche par défaut et la recherche de sites</translation>
@@ -1328,6 +1331,7 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="3218181027817787318">Relatif</translation>
 <translation id="3218388919950135939">Visitez <ph name="BEGIN_LINK" />ce site dangereux<ph name="END_LINK" /> uniquement si vous êtes sûr de comprendre les risques.</translation>
 <translation id="3219056262712778751">La vidéo a été perdue en raison d'une erreur inconnue</translation>
+<translation id="3222066309010235055">Prérendu : <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">Icône de chargement de lancement d'application</translation>
 <translation id="3223425961342298674">Accès à la position non autorisé</translation>
 <translation id="3225277284238802910">Le champ <ph name="FIELD_1" /> ou <ph name="FIELD_2" /> est obligatoire</translation>
@@ -1391,7 +1395,6 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="3308006649705061278">Unité organisationnelle (« OU »)</translation>
 <translation id="3310946375819654151">Chrome tente de remplir vos infos sensibles dans <ph name="APP_NAME" />.</translation>
 <translation id="3312952471765023168">Téléversement réussi</translation>
-<translation id="3323135197619890621">Activez le remplissage automatique pour faciliter le magasinage</translation>
 <translation id="3324687287337751929">4 po x 6 po</translation>
 <translation id="3325568918769906282">en ordre décroissant</translation>
 <translation id="3325662270238538525">Accès récents aux fichiers et modifications récentes, y compris les noms de fichiers, les empreintes numériques du contenu des fichiers, la source de téléchargement et les métadonnées</translation>
@@ -1602,6 +1605,7 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="3676592649209844519">Identifiant de l'appareil :</translation>
 <translation id="3677008721441257057">Vouliez-vous dire &lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt;?</translation>
 <translation id="3678029195006412963">La demande n'a pas pu être signée</translation>
+<translation id="3678156199662914018">Extension : <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">Ouvrir la page dans une nouvelle fenêtre de navigation privée (Ctrl+Maj+N)</translation>
 <translation id="3678914302246317895">Entrez le code de vérification à <ph name="OTP_LENGTH" /> chiffres</translation>
 <translation id="3681007416295224113">Information relative au certificat</translation>
@@ -1638,6 +1642,7 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="372429172604983730">Voici des applications qui peuvent provoquer cette erreur : un logiciel antivirus, un logiciel de pare-feu, ou un logiciel de filtrage Web ou de mandataire.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, appuyez sur Tabulation, puis sur Entrée pour rapidement créer une présentation Google dans Présentations</translation>
 <translation id="3727309136762649052">Espace de noms</translation>
+<translation id="3727473233247516571">Sous-cadre de la mise en cache complète bidirectionnelle :<ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">Pour utiliser le gestionnaire de mots de passe Google avec le trousseau macOS, relancez Chrome et autorisez l'accès au trousseau. Vos onglets s'ouvriront à nouveau après la relance.</translation>
 <translation id="3728173127485570463">Le navigateur Chrome n'aura plus besoin de votre empreinte digitale pour remplir automatiquement les mots de passe</translation>
 <translation id="3729811201279509483">Ajouter manuellement des onglets</translation>
@@ -1735,6 +1740,7 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="388632593194507180">Surveillance détectée</translation>
 <translation id="3886948180919384617">Empileur 3</translation>
 <translation id="3890664840433101773">Ajouter une adresse de courriel</translation>
+<translation id="3892361780508447729">Android dispose de fonctionnalités de sécurité intégrées pour vous protéger pendant votre navigation, comme la Navigation sécurisée Google, qui a <ph name="BEGIN_LINK" />récemment détecté de l'hameçonnage<ph name="END_LINK" /> sur le site que vous avez essayé de visiter. Les sites d'hameçonnage se font passer pour d'autres sites pour vous tromper.<ph name="NEW_LINE" />Même les sites normalement sûrs sont parfois compromis par des pirates informatiques. <ph name="BEGIN_ERROR_LINK" />Indiquez-nous<ph name="END_ERROR_LINK" /> si vous pensez qu'il y a eu une erreur et que ce site ne présente aucun danger.</translation>
 <translation id="3892626428170730309">Enregistrer le passeport en toute sécurité</translation>
 <translation id="3897092660631435901">Menu</translation>
 <translation id="3901925938762663762">La carte a expiré.</translation>
@@ -1752,7 +1758,6 @@ Pour masquer les options de paiement différé, accédez aux <ph name="BEGIN_LIN
 <translation id="3928806096717999469">Modifier, ouvre une nouvelle fenêtre</translation>
 <translation id="393417216277380082">Capteurs de mouvement et de luminosité</translation>
 <translation id="3937640725563832867">Autre nom de l'émetteur du certificat</translation>
-<translation id="3938243129430544357">Payez en toute sécurité grâce au remplissage automatique</translation>
 <translation id="3939773374150895049">Utiliser WebAuthn au lieu du code CVC?</translation>
 <translation id="3941630233824954464">Activer la réauthentification obligatoire</translation>
 <translation id="3942048175062210325">Réessayez d'ouvrir vos fichiers</translation>
@@ -1815,7 +1820,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4042611013811262481">Prépare-moi une liste d'épicerie à partir d'une recette ou d'un plan de repas</translation>
 <translation id="4045070493270310437">Rouvrir les onglets</translation>
 <translation id="4045226534284799755">Connectez-vous à votre compte Microsoft avant de réessayer</translation>
-<translation id="4045441967987592849">Rouvrir</translation>
 <translation id="4047351652147966654">18 po x 24 po</translation>
 <translation id="404831776305217138">L'URL de mise à jour de l'extension avec l'ID « <ph name="EXTENSION_ID" /> » n'est pas valide ou utilise un schéma non compatible. Les schémas compatibles sont: <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" /> et <ph name="FILE_SCHEME" />.</translation>
 <translation id="4050392779074832022">Vous serez en mesure de l'utiliser dans tous les produits Google</translation>
@@ -1843,7 +1847,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4084219288110917128">Enveloppe C1</translation>
 <translation id="4085326869263783566">Aide à la rédaction. Appuyez sur Tabulation et sur Entrée pour ouvrir</translation>
 <translation id="4085778582400064057">Bleu 2</translation>
-<translation id="4085859451613666999">Votre carte est enregistrée dans votre compte Google afin que vous puissiez remplir automatiquement les informations associées pour vos futurs achats</translation>
 <translation id="4088981014127559358">Décalage Y de l'image côté 1</translation>
 <translation id="4089152113577680600">Bac 14</translation>
 <translation id="4092349052316400070">Remplir l'adresse</translation>
@@ -1904,6 +1907,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4176463684765177261">Désactivé</translation>
 <translation id="4178863275556660738">Payer avec des modes de paiement autres que des cartes</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">Des pirates informatiques qui se trouvent sur le site que vous avez essayé de visiter pourraient tenter de vous inciter à installer un logiciel ou à révéler des renseignements tels que vos mots de passe ou vos numéros de téléphone ou de cartes de crédit. Android vous recommande fortement de revenir en lieu sûr. <ph name="BEGIN_LEARN_MORE_LINK" />En savoir plus sur cet avertissement<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">Mettre à jour le numéro de recours en toute sécurité</translation>
 <translation id="4186035307311647330">Annuler le suivi de prix</translation>
 <translation id="4191334393248735295">Durée</translation>
@@ -2139,7 +2143,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{Créé il y a 1 an}one{Créé il y a {NUM_YEARS} an}other{Créé il y a {NUM_YEARS} ans}}</translation>
 <translation id="4541810033354695636">Réalité augmentée</translation>
 <translation id="4542971377163063093">Bac 6</translation>
-<translation id="4543072026714825470">Pour accélérer le prochain paiement, enregistrez votre carte et votre adresse de facturation dans votre compte Google</translation>
 <translation id="4546730006268514143">Le transfert a dépassé le délai</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{Créé il y a 1 jour}one{Créé il y a {NUM_DAYS} jour}other{Créé il y a {NUM_DAYS} jours}}</translation>
 <translation id="4550087677305533997">Passager</translation>
@@ -2158,6 +2161,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="459089498662672729">Une politique définie par l'administrateur interdit de coller du contenu provenant de <ph name="ORIGIN_NAME" /> à cet endroit</translation>
 <translation id="4592951414987517459">Votre connexion au domaine <ph name="DOMAIN" /> est protégée par une suite de chiffrement récente.</translation>
 <translation id="4594403342090139922">&amp;Annuler la suppression</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" /> est en mode Plein écran – Pour quitter ce mode et voir le téléchargement, appuyez sur |<ph name="ACCELERATOR" />|</translation>
 <translation id="4598556348158889687">Gestion du stockage</translation>
 <translation id="4599572944836204718">Payez plus rapidement avec Google Pay lorsque votre carte est enregistrée. Les détails de la carte sont chiffrés dans Google Portefeuille.</translation>
 <translation id="4603727370377253901">Réservations de vols</translation>
@@ -2196,6 +2200,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4668929960204016307">,</translation>
 <translation id="4670064810192446073">Réalité virtuelle</translation>
 <translation id="4671339777629075741">Enveloppe DL</translation>
+<translation id="4673368870541813206">Les données sont envoyées par une page Web</translation>
 <translation id="4675391562155186035">Clé d'accès • Votre profil Chrome</translation>
 <translation id="467662567472608290">Impossible de vérifier sur le serveur qu'il s'agit bien du domaine <ph name="DOMAIN" />, car son certificat de sécurité contient des erreurs. Cela peut être dû à une mauvaise configuration ou bien à l'interception de votre connexion par un pirate informatique.</translation>
 <translation id="4677585247300749148">L'URL <ph name="URL" /> veut répondre aux événements d'accessibilité</translation>
@@ -2217,7 +2222,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="4704745399240123930">Les cartes non acceptées par ce marchand, comme les cartes virtuelles, sont désactivées.</translation>
 <translation id="4705573018059932476">Vous avez choisi de procéder à la vérification avec <ph name="AUTHENTICATOR" /> sur les sites qui utilisent <ph name="PROVIDER_ORIGIN" />. Ce fournisseur peut avoir stocké des informations sur la façon dont vous payez, dont vous pouvez <ph name="LINK_TEXT" />.</translation>
 <translation id="4708268264240856090">Votre connexion a été interrompue</translation>
-<translation id="4710249055485272920">Impossible de trouver ces informations</translation>
 <translation id="4711628883879888561">Collaborer sur un groupe d'onglets</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
 <translation id="4714279348049646935">Calcule ma note moyenne en pondérant les unités de cours, les niveaux de difficulté et la valeur des notes</translation>
@@ -2431,7 +2435,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5021557570875267742">Suivre les prix avec Chrome</translation>
 <translation id="502229363433123770">Enregistrer le numéro de recours en toute sécurité</translation>
 <translation id="5023310440958281426">Vérifiez les règles définies par votre administrateur</translation>
-<translation id="5024171724744627792">Payez plus rapidement lorsque votre carte est enregistrée. Les détails de la carte sont chiffrés dans votre compte Google.</translation>
 <translation id="5026121202864677765">Rédige ma lettre de motivation</translation>
 <translation id="5030338702439866405">Délivré par</translation>
 <translation id="503069730517007720">Un certificat racine pour « <ph name="SOFTWARE_NAME" /> » est requis, mais n'est pas installé. Votre administrateur informatique devrait consulter les instructions de configuration de « <ph name="SOFTWARE_NAME" /> » pour corriger ce problème. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2469,6 +2472,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5089810972385038852">État/province</translation>
 <translation id="5093232627742069661">Pli en Z</translation>
 <translation id="5093417502834168387">Problème lors de la connexion? Essayer autrement</translation>
+<translation id="5093569275467863761">Sous-cadre de navigation privée de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">Impossible de vérifier sur le serveur qu'il s'agit bien du domaine <ph name="DOMAIN" />, car son certificat de sécurité n'est pas considéré comme fiable par Chromium. Cela peut être dû à une mauvaise configuration ou bien à l'interception de votre connexion par un pirate informatique.</translation>
 <translation id="5096066272198024688">Enregistrement de vos informations en cours…</translation>
 <translation id="5097099694988056070">Statistiques relatives à l'appareil, comme l'utilisation du processeur ou de la mémoire vive</translation>
@@ -2593,6 +2597,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5286195392366054103">Cette politique comporte plus de <ph name="MAX_URL_PATTERNS_LIMIT" /> formats d'URL. Seuls les <ph name="MAX_URL_PATTERNS_LIMIT" /> premiers formats d'URL seront utilisés.</translation>
 <translation id="5288108484102287882">La validation des valeurs de politique a déclenché des avertissements</translation>
 <translation id="5289384342738547352">Gestion de plusieurs documents</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" /> est en mode Plein écran – Téléchargement commencé. Pour le voir, appuyez sur |<ph name="ACCELERATOR" />|.</translation>
 <translation id="5293160437421672778">Trouve des restaurants appropriés pour les familles qui acceptent les réservations. Ils doivent proposer un menu pour enfants et une ambiance décontractée</translation>
 <translation id="5298618990685278995">Un premier brouillon</translation>
 <translation id="5299298092464848405">Erreur d'analyse de politique</translation>
@@ -2727,6 +2732,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5512381366239323820">fichiers de l'appareil photo</translation>
 <translation id="5513528801833998679">Utiliser la connexion à l'appareil</translation>
 <translation id="5515388687005870733">55 mm x 85 mm</translation>
+<translation id="5517076320656040650">Android dispose de fonctionnalités de sécurité intégrées pour vous protéger pendant votre navigation, comme la Navigation sécurisée Google, qui a récemment <ph name="BEGIN_LINK" />détecté un logiciel nuisible<ph name="END_LINK" /> sur le site que vous avez essayé de visiter.</translation>
 <translation id="5519516356611866228">Avec vos modifications</translation>
 <translation id="5519696598216267194">Papier (préperforé)</translation>
 <translation id="5520105693415771152">Vous ne voyez pas vos renseignements actuels? Communiquez avec votre fournisseur pour les mettre à jour.</translation>
@@ -2747,6 +2753,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5541546772353173584">Ajouter une adresse de courriel</translation>
 <translation id="5543452229212526547">Le texte, le contenu et l'URL de la page sur laquelle vous écrivez seront envoyés à Google. Votre contenu ne sera pas utilisé par des réviseurs humains afin d'améliorer l'IA. Votre organisation peut modifier ces paramètres à tout moment.</translation>
 <translation id="5543722831081909240">180 degrés</translation>
+<translation id="554517701842997186">Processus de rendu</translation>
 <translation id="5546252337258681768">Appareil déverrouillé</translation>
 <translation id="5548606607480005320">Vérification de sécurité</translation>
 <translation id="554868699913876106">Rédige un programme d'entraînement de huit semaines pour une course de 5 km</translation>
@@ -2767,6 +2774,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5572434905385510939">22 po x 28 po</translation>
 <translation id="5573090972398558474">Votre organisation a bloqué cette page en mode Navigation privée.</translation>
 <translation id="5573641252776268565">Modifier le passeport</translation>
+<translation id="5575473780076478375">Extension en mode de navigation privée : <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">Vérifiez le mois d'expiration et réessayez</translation>
 <translation id="5582453333200265572">Mettre à jour la carte d'identité</translation>
 <translation id="5583442610070676234">Plus d'actions pour le tableau de comparaison <ph name="COMPARE_SET_NAME" /></translation>
@@ -2838,7 +2846,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5701381305118179107">Centrer</translation>
 <translation id="57094364128775171">Suggérer un mot de passe fort…</translation>
 <translation id="570953204696852961">Rouge 3</translation>
-<translation id="5710907191777451677">Demander plutôt à Gemini dans Chrome</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">Supprimer les codes de sécurité enregistrés?</translation>
 <translation id="5715918316982363436"><ph name="TAB_COUNT" /> de <ph name="WINDOW_COUNT" /> sur cet appareil</translation>
@@ -2855,7 +2862,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="5725797473946373607">Ne plus afficher cette boîte de dialogue la prochaine fois</translation>
 <translation id="5728246486828755318">Peut demander d'utiliser des fonctionnalités avancées de l'imprimante</translation>
 <translation id="5730040223043577876">Chrome recommande de réinitialiser votre mot de passe si vous l'avez réutilisé sur d'autres sites.</translation>
-<translation id="5731983613206445054">Vous contribuez à l'amélioration du remplissage automatique amélioré</translation>
 <translation id="5735174108294025227">Les adresses courriel validées s'afficheront ici</translation>
 <translation id="573555826359077410">Bouton Créer un formulaire, activez-le pour créer rapidement un nouveau formulaire dans Google Formulaires</translation>
 <translation id="5738385766833540397">Gérez la façon dont vous recevez des alertes de réduction pour les produits que vous suivez</translation>
@@ -3011,6 +3017,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6008122969617370890">Ordre N sur 1</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Le chiffrement Google protège vos informations</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" /> est en mode Plein écran – Téléchargement commencé. Pour le voir, faites glisser le curseur à partir du haut de l'écran et touchez le bouton Précédent</translation>
 <translation id="6014801569448771146">Vérifier vos mots de passe</translation>
 <translation id="6014851866995737824">Ignoré parce que la liste « activer » ou « désactiver » est manquante.</translation>
 <translation id="6015796118275082299">Année</translation>
@@ -3052,6 +3059,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6060009363608157444">Mode DnsOverHttps incorrect.</translation>
 <translation id="6062405040252994646">Outil</translation>
 <translation id="6062937464449575061">Annuler le suivi du prix</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">Poser des questions sur cet onglet avec le mode IA</translation>
 <translation id="6070432475334343308">Un ou plusieurs fichiers n'ont pas été téléversés dans le dossier <ph name="FOLDER_NAME" /> sur <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="6071503852498277813">Service d'analyseur de signets de contenu</translation>
@@ -3156,7 +3164,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6246382863801034910">Véhicule</translation>
 <translation id="6246868321321344665">Votre organisation peut consulter les données de navigation, comme les mots de passe et l'historique dans les profils professionnels et personnels</translation>
 <translation id="6247135136978128662">Appareil joint</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" /> a modifié cet onglet, <ph name="TAB_TITLE" /></translation>
 <translation id="6248988683584659830">Rechercher dans les paramètres</translation>
 <translation id="6251906504834538140">{0,plural, =1{Le déplacement du fichier a été bloqué}one{Le déplacement de <ph name="FILE_COUNT" /> fichier a été bloqué}other{Le déplacement de <ph name="FILE_COUNT" /> fichiers a été bloqué}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, appuyez sur la touche Tabulation, puis sur la touche Entrée pour gérer les fichiers que vous avez téléchargés dans Chrome</translation>
@@ -3183,6 +3190,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6287497864845330943">Fenêtre <ph name="WINDOW_NUMBER" /> · <ph name="NUM_TABS" /> onglets</translation>
 <translation id="628877850550444614">Rabais trouvé</translation>
 <translation id="6289939620939689042">Couleur de la page</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" /> est en mode Plein écran – Téléchargement commencé. Pour le voir, maintenez le doigt sur |<ph name="ACCELERATOR" />|.</translation>
 <translation id="6292819926564202163">Votre moteur de recherche dans Chrome</translation>
 <translation id="6293309776179964942">JIS B5</translation>
 <translation id="6295618774959045776">Code CVC :</translation>
@@ -3193,6 +3201,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6305205051461490394">Impossible d'accéder à <ph name="URL" />.</translation>
 <translation id="6306713302480826305">Cette adresse sera supprimée de cet appareil et des autres appareils sur lesquels vous êtes connecté</translation>
 <translation id="6307968763353904914">Votre banque ne propose pas de cartes virtuelles de ce mode de paiement pour le moment, mais vous pouvez toujours utiliser votre carte <ph name="CARD_LABEL" /> pour payer en ligne.</translation>
+<translation id="6308458746221711905">Des pirates informatiques qui se trouvent sur le site que vous avez essayé de visiter pourraient installer un logiciel nuisible qui vole ou supprime des éléments tels que vos mots de passe, vos photos, vos messages ou vos numéros de cartes de crédit. Android vous recommande fortement de revenir en lieu sûr. <ph name="BEGIN_LEARN_MORE_LINK" />En savoir plus sur cet avertissement<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">Pose-moi des questions sur un sujet</translation>
 <translation id="6311410654831092784">Papier cartonné</translation>
 <translation id="6311642842034740437">Lieu-dit</translation>
@@ -3239,7 +3248,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6366710531182496394">Double agrafe à gauche</translation>
 <translation id="6367196786591004737">Supprimer l'entrée</translation>
 <translation id="6370022303958842211">Actions du programme Accès aux appareils telles que les connexions (y compris les raisons des échecs de la connexion), les déconnexions, les verrouillages et les déverrouillages</translation>
-<translation id="6374469231428023295">Réessayer</translation>
 <translation id="6374865374745447009">gestion des fenêtres</translation>
 <translation id="6376881782310775282">Impossible d'accéder au serveur de développement de cette application</translation>
 <translation id="6377268785556383139">1 résultat trouvé pour « <ph name="SEARCH_TEXT" /> »</translation>
@@ -3289,6 +3297,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6446608382365791566">Ajouter plus de renseignements</translation>
 <translation id="6447842834002726250">Témoins</translation>
 <translation id="6448371595882710519">En savoir plus sur les contrôles de données</translation>
+<translation id="6449111415641327648">Poser votre propre question</translation>
 <translation id="6450077999570164268">In-quarto</translation>
 <translation id="6450212216969386944">Enveloppe Chou nᵒ 40</translation>
 <translation id="6451458296329894277">Confirmer le nouvel envoi du formulaire</translation>
@@ -3321,6 +3330,7 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6506936645890046535">Peut demander à accéder aux témoins</translation>
 <translation id="6506959208958864820">Enveloppe</translation>
 <translation id="6507117483253822672">Rédigez avec plus de confiance partout sur le Web</translation>
+<translation id="6508261954199872201">Application : <ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Redémarrer Google Chrome</translation>
 <translation id="6513005815064132016">Les sites peuvent demander à suivre la position de votre appareil photo</translation>
 <translation id="6516242269547757923">Payez dans Chrome sans utiliser l'appli de votre banque</translation>
@@ -3368,7 +3378,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6595495738567740002">Pour supprimer les témoins Google de cet appareil, <ph name="BEGIN_LINK" />déconnectez-vous de Chrome<ph name="END_LINK" />.</translation>
 <translation id="6596816719288285829">Adresse IP</translation>
 <translation id="6597665340361269064">90 degrés</translation>
-<translation id="6599642189720630047">Produits suivis</translation>
 <translation id="6613742613135780554">suivi des mains</translation>
 <translation id="6613866251791999074">En savoir plus sur votre moteur de recherche dans Chrome</translation>
 <translation id="6615297766614333076">Empileur 2</translation>
@@ -3430,7 +3439,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6704458454638854812">La propriété « Taille_personnalisée » est définie, le nom doit être « Personnalisé ».</translation>
 <translation id="670477556876354552">Un redémarrage est requis</translation>
 <translation id="6706210727756204531">Portée</translation>
-<translation id="6706678697074905703">Cet IBAN n'a pas pu être enregistré dans votre compte Google. Il est plutôt enregistré dans Chrome sur cet appareil.</translation>
 <translation id="6707388108229299854">Pour obtenir cette adresse sur tous vos appareils, confirmez qu'il s'agit bien de vous</translation>
 <translation id="6710213216561001401">Précédent</translation>
 <translation id="6710594484020273272">&lt;Entrez un terme de recherche&gt;</translation>
@@ -3483,7 +3491,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6798066466127540426">La liste ne contient aucun moteur de recherche valide.</translation>
 <translation id="6798460514924505775">Enveloppe Chou nᵒ 3</translation>
 <translation id="6799145206637008376">Entrez le code CVC pour cette carte virtuelle</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" /> a ajouté cet onglet, <ph name="TAB_TITLE" /></translation>
 <translation id="6801920212017470190">Restez informé de toutes les baisses de prix en déplacement</translation>
 <translation id="6805030849054648206">Enveloppe B6/C4</translation>
 <translation id="6808579246645021886">Onglets et fichiers partagés</translation>
@@ -3510,7 +3517,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6849023911358004088">Bouton Gérer les paramètres de sécurité, activez-le pour gérer votre navigation sécurisée et plus dans les paramètres de Chrome</translation>
 <translation id="6850286078059909152">Couleur du texte</translation>
 <translation id="6852204201400771460">Actualiser l'application?</translation>
-<translation id="6854691830678097752">Pour un paiement plus rapide, enregistrez ce code CVC dans votre compte, <ph name="ACCOUNT_EMAIL" /></translation>
 <translation id="6858034839887287663">A2 x 4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" /> (ce navigateur)</translation>
 <translation id="6860888819347870819">Peut demander à entrer l'Incrustation d'image</translation>
@@ -3561,7 +3567,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="6935077351544118151">Vous pouvez maintenant remplir automatiquement les cartes de fidélité à partir de Google Wallet</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />. Certains sites peuvent prendre plus de temps à charger lors de votre prochaine visite.</translation>
 <translation id="6936976777388162184">Il s'agit d'un appareil lié, il ne peut donc pas être inscrit avec la mise à niveau de Kiosk et Signage.</translation>
-<translation id="6942444979237658241">Commentaires : <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304">Vous avez entré votre mot de passe sur un site non géré par <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" />. Pour protéger votre compte, ne réutilisez pas votre mot de passe dans d'autres applications ni sur d'autres sites.</translation>
 <translation id="6945116087771548601">Accéder aux téléchargements</translation>
 <translation id="6948051842255602737">Partie terminée, votre pointage est de <ph name="SCORE" />.</translation>
@@ -3612,7 +3617,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="7011763495818914549">Carte d'identité</translation>
 <translation id="7012363358306927923">China UnionPay</translation>
 <translation id="7013835112918108252">Peut demander de verrouiller et d'utiliser votre souris</translation>
-<translation id="7013844825046560088">Chrome enregistre la façon dont vous utilisez cette fonctionnalité, notamment vos demandes et votre comportement lorsque vous acceptez ou ignorez les suggestions;</translation>
 <translation id="7014741021609395734">Niveau de zoom</translation>
 <translation id="7016016144157344115">Fenêtre <ph name="WINDOW_NUMBER" /> · 1 onglet</translation>
 <translation id="7016992613359344582">Ces frais peuvent être ponctuels ou récurrents, et peuvent ne pas être évidents.</translation>
@@ -3725,7 +3729,6 @@ Vous pouvez également communiquer avec le propriétaire du site et lui suggére
 <translation id="721197778055552897"><ph name="BEGIN_LINK" />En apprendre davantage<ph name="END_LINK" /> au sujet de ce problème.</translation>
 <translation id="7213191991901907140">Parlez-nous de votre expérience</translation>
 <translation id="7219179957768738017">La connexion utilise <ph name="SSL_VERSION" />.</translation>
-<translation id="7219197639442810756">Suggéré par Gemini</translation>
 <translation id="7220786058474068424">Traitement en cours</translation>
 <translation id="7221855153210829124">Afficher les notifications</translation>
 <translation id="7222232353993864120">Adresse de courrier électronique</translation>
@@ -3785,6 +3788,7 @@ Détails supplémentaires :
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">Aide pour la connexion</translation>
 <translation id="7328315434053660512">Ouvrir une fenêtre isolée</translation>
+<translation id="7332053360324989309">Traitement dédié : <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">Ignorer le compte local de l'appareil</translation>
 <translation id="7334320624316649418">&amp;Rétablir la réorganisation</translation>
 <translation id="7335157162773372339">Les sites peuvent demander à utiliser votre appareil photo</translation>
@@ -3858,6 +3862,7 @@ Détails supplémentaires :
 <translation id="742435751935045381">Applis et extensions installées dans votre profil professionnel</translation>
 <translation id="7425037327577270384">Aide à la rédaction</translation>
 <translation id="7426745633088095666">Onglets partagés</translation>
+<translation id="7427348830195639090">Page en arrière-plan : <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">Dirigeant</translation>
 <translation id="7430649113830485349">Examiner les actions clés</translation>
 <translation id="7432774160230062882">Vérifiez qu'il s'agit bien de vous afin que Chromium puisse remplir vos infos de paiement.</translation>
@@ -3982,6 +3987,7 @@ Détails supplémentaires :
 <translation id="7627785503571172573">Photo (film)</translation>
 <translation id="762844065391966283">Un à la fois</translation>
 <translation id="7629058630148860366">Adresse professionnelle</translation>
+<translation id="7629827748548208700">Onglet : <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">L'URL doit suivre le schéma https.</translation>
 <translation id="7633909222644580952">Données de performance et rapports de plantage</translation>
 <translation id="7634963626477752453">Enregistré dans le dossier <ph name="FOLDER_NAME" /></translation>
@@ -4149,6 +4155,7 @@ Détails supplémentaires :
 <translation id="7892865709991296481">paramètres des paiements</translation>
 <translation id="7894280532028510793">S'il n'y a pas d'erreur, <ph name="BEGIN_LINK" />essayez d'exécuter les diagnostics de réseau<ph name="END_LINK" />.</translation>
 <translation id="7901831439558593470">Enveloppe 7 x 9 po</translation>
+<translation id="7903925330883316394">Utilitaire : <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">Lorsque vous utilisez un mot de passe, Chromium vous avertit s'il a été publié en ligne. Lors de cette opération, vos mots de passe et vos noms d'utilisateur sont chiffrés pour que personne ne puisse les consulter, y compris Google.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{Créé il y a 1 heure}one{Créé il y a {NUM_HOURS} heure}other{Créé il y a {NUM_HOURS} heures}}</translation>
 <translation id="7908648876066812348">Activation de la carte virtuelle en cours…</translation>
@@ -4198,7 +4205,6 @@ Détails supplémentaires :
 <translation id="7968982339740310781">Afficher les détails</translation>
 <translation id="7972714317346275248">PKCS #1 SHA-384 avec chiffrement RSA</translation>
 <translation id="7976214039405368314">Trop de demandes</translation>
-<translation id="7977029776654598145">Lorsqu'elle est utilisée</translation>
 <translation id="7977538094055660992">Appareil de sortie</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{Il y a <ph name="TIME_COUNT" /> min}=1{Il y a <ph name="TIME_COUNT" /> h}one{Il y a <ph name="TIME_COUNT" /> j}other{Il y a <ph name="TIME_COUNT" /> j}}</translation>
 <translation id="798134797138789862">Les sites peuvent demander à utiliser des données et des appareils de réalité virtuelle</translation>
@@ -4229,6 +4235,7 @@ Détails supplémentaires :
 <translation id="8028993641010258682">Taille</translation>
 <translation id="8029829038322015001">Rouge 1</translation>
 <translation id="8032546467100845887">Transparence</translation>
+<translation id="8035059678007243127">Page de navigation privée de la mise en cache complète bidirectionnelle : <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">Stylo</translation>
 <translation id="803703704549420287">Supprimer les filtres</translation>
 <translation id="8037117624646282037">Qui a utilisé cet appareil récemment</translation>
@@ -4247,6 +4254,7 @@ Détails supplémentaires :
 <translation id="8075588646978457437">Papier autocollant</translation>
 <translation id="8075736640322370409">Créer rapidement une feuille Google</translation>
 <translation id="8075898834294118863">Gérer les paramètres de site</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" /> est en mode Plein écran – Pour quitter ce mode et voir le téléchargement, faites glisser le curseur à partir du haut de l'écran et touchez le bouton Précédent</translation>
 <translation id="8076492880354921740">Onglets</translation>
 <translation id="8077465698530018904">Retirer la région sélectionnée</translation>
 <translation id="8077669823243888800">Enveloppe chinoise nᵒ 8</translation>
@@ -4394,6 +4402,7 @@ Détails supplémentaires :
 <translation id="8312841338723044391">EN DIRECT</translation>
 <translation id="8314036873065514376">Nom du marchand</translation>
 <translation id="8316555157357957253">Utiliser maintenant</translation>
+<translation id="8318680582681577962">Sous-cadre de fichier PDF en mode Navigation privée : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">Utilisation étendue de la clé</translation>
 <translation id="831997045666694187">Soirée</translation>
 <translation id="8321448084834652864">Vous pouvez modifier votre moteur de recherche à tout moment dans les paramètres de Chromium.</translation>
@@ -4452,6 +4461,7 @@ Détails supplémentaires :
 <translation id="8406071103346257942">arrêtez d'utiliser le verrouillage de l'écran pour remplir les mots de passe</translation>
 <translation id="8407618705357144341">Connexion à Microsoft Entra :</translation>
 <translation id="8409413588194360210">Modules de traitement des paiements</translation>
+<translation id="8410622133567216434">Le contenu envoyé par les pages que vous visitez sur certains sites Web, comme les requêtes en arrière-plan, les entrées de formulaire ou les requêtes, est envoyé à Google Cloud ou à des tiers aux fins d'analyse. En fonction des politiques de votre organisation, les données peuvent être analysées pour détecter du contenu de nature délicate ou stockées pour être examinées par un administrateur.</translation>
 <translation id="8410956920192583322">Mensuel ou en quatre versements</translation>
 <translation id="8412145213513410671">Plantages (<ph name="CRASH_COUNT" />)</translation>
 <translation id="8412392972487953978">Vous devez entrer deux fois la même phrase de passe.</translation>
@@ -4534,6 +4544,7 @@ Détails supplémentaires :
 <translation id="854892890027593466">Enveloppe C6/C5</translation>
 <translation id="8554010658308662631">Afficher plus</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{Réinitialiser l'autorisation}one{Réinitialiser l'autorisation}other{Réinitialiser les autorisations}}</translation>
+<translation id="8556453936280060080">Vous ne pouvez pas consulter <ph name="SITE" /> pour le moment parce que son certificat utilise une clé faible. Les erreurs et les attaques de réseau sont généralement temporaires; cette page fonctionnera donc probablement plus tard.</translation>
 <translation id="8557066899867184262">Le code de vérification de carte (CVC) se trouve au dos de votre carte</translation>
 <translation id="8558347880669160417">L'appareil photo et le microphone sont autorisés cette fois</translation>
 <translation id="8559762987265718583">Impossible d'établir une connexion privée à <ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" />, car la date et l'heure de votre appareil (<ph name="DATE_AND_TIME" />) sont incorrectes.</translation>
@@ -4559,6 +4570,7 @@ Détails supplémentaires :
 <translation id="8601206103050338563">Authentification du client WWW TLS</translation>
 <translation id="8604103095921958091">L'écran des conditions d'utilisation d'Acheter maintenant, payer plus tard est ouvert à pleine hauteur.</translation>
 <translation id="8605014984308506350">Vous voyez cet avertissement parce que ce site ne prend pas en charge HTTPS et que vous êtes en mode Isolé. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">Application en mode de navigation privée : <ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">votre utilisation de l'appareil</translation>
 <translation id="8619130384334725124">Appli par défaut actuelle</translation>
 <translation id="8620276786115098679">Enveloppe Kaku nᵒ 7</translation>
@@ -4616,7 +4628,6 @@ Détails supplémentaires :
 <translation id="8719528812645237045">Multiple perforation en haut</translation>
 <translation id="8722929331701811374">Papeterie (papier à en-tête)</translation>
 <translation id="8724824364712796726">Enveloppe B6</translation>
-<translation id="8725066075913043281">Réessayer</translation>
 <translation id="8726549941689275341">Taille de la page :</translation>
 <translation id="8730621377337864115">Terminé</translation>
 <translation id="8731268612289859741">Code de sécurité</translation>
@@ -4699,6 +4710,7 @@ Détails supplémentaires :
 <translation id="885730110891505394">Partage avec Google</translation>
 <translation id="8858065207712248076">Chrome recommande de réinitialiser votre mot de passe <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> si vous l'avez réutilisé sur d'autres sites.</translation>
 <translation id="885906927438988819">S'il n'y a pas d'erreur, <ph name="BEGIN_LINK" />essayez d'exécuter Diagnostics réseau de Windows<ph name="END_LINK" />.</translation>
+<translation id="8859174528519900719">Sous-cadre : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">Impossible d'enregistrer ces renseignements dans votre Google Portefeuille. Ils seront plutôt enregistrés dans Chrome sur cet appareil. Chrome vous proposera de les enregistrer dans Portefeuille la prochaine fois que vous l'utiliserez.</translation>
 <translation id="8863218129525348270">Pour payer plus rapidement la prochaine fois, enregistrez votre carte sur votre appareil</translation>
 <translation id="8866481888320382733">Erreur d'analyse des paramètres de la règle</translation>
@@ -4732,6 +4744,7 @@ Détails supplémentaires :
 <translation id="8910898109640902752">8 x 10 po</translation>
 <translation id="8912362522468806198">Compte Google</translation>
 <translation id="8914504000324227558">Relancer Google Chrome</translation>
+<translation id="8916476537757519021">Sous-cadre de navigation privée : <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">Code CVC pour carte virtuelle</translation>
 <translation id="8919895429178014996">Masquer tous les éléments</translation>
 <translation id="8919989290032064330">Vérifier qu'il s'agit bien de vous lors du remplissage automatique des modes de paiement?</translation>

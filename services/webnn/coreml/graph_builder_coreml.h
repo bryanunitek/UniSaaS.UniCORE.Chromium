@@ -119,7 +119,6 @@ class GraphBuilderCoreml {
   CreateAndBuild(
       const mojom::GraphInfo& graph_info,
       ContextProperties context_properties,
-      mojom::Device device,
       const base::flat_map<OperandId, std::unique_ptr<WebNNConstantOperand>>&
           constant_operands,
       const base::FilePath& working_directory);
@@ -203,7 +202,6 @@ class GraphBuilderCoreml {
   GraphBuilderCoreml(
       const mojom::GraphInfo& graph_info,
       ContextProperties context_properties,
-      mojom::Device device,
       const base::flat_map<OperandId, std::unique_ptr<WebNNConstantOperand>>&
           constant_operands,
       base::FilePath ml_package_dir,
@@ -504,6 +502,20 @@ class GraphBuilderCoreml {
   [[nodiscard]] base::expected<void, mojom::ErrorPtr> AddOperationForReduce(
       const mojom::Reduce& operation,
       std::vector<CoreML::Specification::MILSpec::Operation>& block);
+  [[nodiscard]] base::expected<void, mojom::ErrorPtr> AddOperationForReduce(
+      mojom::Reduce::Kind kind,
+      OperandId input_operand_id,
+      OperandId output_operand_id,
+      base::span<const uint32_t> axes,
+      bool keep_dimensions,
+      std::vector<CoreML::Specification::MILSpec::Operation>& block);
+  [[nodiscard]] base::expected<void, mojom::ErrorPtr>
+  AddOperationForReduceLogSumExp(
+      OperandId input_operand_id,
+      OperandId output_operand_id,
+      base::span<const uint32_t> axes,
+      bool keep_dimensions,
+      std::vector<CoreML::Specification::MILSpec::Operation>& block);
   [[nodiscard]] base::expected<void, mojom::ErrorPtr> AddOperationForResample2d(
       const mojom::Resample2d& operation,
       std::vector<CoreML::Specification::MILSpec::Operation>& block);
@@ -586,7 +598,8 @@ class GraphBuilderCoreml {
       std::vector<CoreML::Specification::MILSpec::Operation>& block);
   [[nodiscard]] base::expected<void, mojom::ErrorPtr> AddOperationForWhere(
       OperandId condition_operand_id,
-      OperandId true_value_operand_id,
+      std::variant<OperandId, CoreML::Specification::MILSpec::Value>
+          true_value_operand,
       OperandId false_value_operand_id,
       OperandId output_operand_id,
       std::vector<CoreML::Specification::MILSpec::Operation>& block);
@@ -704,7 +717,6 @@ class GraphBuilderCoreml {
       constant_operands_;
 
   const ContextProperties context_properties_;
-  const mojom::Device device_;
 
   // Used to generate unique names for internal operands generated for WebNN
   // operations that need to be decomposed into multiple CoreML operations.

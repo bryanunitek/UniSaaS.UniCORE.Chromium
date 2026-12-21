@@ -59,6 +59,8 @@ component("views_examples_lib") {
     "example_combobox_model.h",
     "example_descriptor.cc",
     "example_descriptor.h",
+    "example_layout.cc",
+    "example_layout.h",
     "examples_action_id.h",
     "examples_color_id.h",
     "examples_color_mixer.cc",
@@ -160,10 +162,6 @@ component("views_examples_lib") {
     "//ui/base/mojom",
     "//ui/base/mojom:ui_base_types",
   ]
-
-  if (is_win) {
-    deps += [ "//third_party/wtl" ]
-  }
 
   if (use_aura) {
     deps += [ "//ui/aura" ]
@@ -498,9 +496,11 @@ test("views_examples_unittests") {
   sources = [
     "dialog_example_unittest.cc",
     "example_descriptor_unittest.cc",
+    "example_layout_unittest.cc",
     "examples_unittest.cc",
     "examples_unittest_main.cc",
     "examples_window_unittest.cc",
+    "label_example_unittest.cc",
   ]
 
   deps = [
@@ -512,6 +512,7 @@ test("views_examples_unittests") {
     "//components/viz/host",
     "//components/viz/service",
     "//mojo/core/embedder",
+    "//ui/actions",
     "//ui/base",
     "//ui/base/ime/init",
     "//ui/color",

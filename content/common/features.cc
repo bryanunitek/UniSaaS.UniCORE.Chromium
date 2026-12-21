@@ -48,11 +48,6 @@ BASE_FEATURE(kAncestorThrottleEvaluateRedirectSource,
 // Enables desktop-style scrollbars.
 BASE_FEATURE(kAndroidDesktopStyleScrollbars, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Allows Blink to request fonts from the Android Downloadable Fonts API through
-// the service implemented on the Java side.
-BASE_FEATURE(kAndroidDownloadableFontsMatching,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 #if BUILDFLAG(IS_ANDROID)
 // Restarts input before showing the keyboard when a previous restartInput()
 // was skipped while the keyboard was hidden. Kill switch for b/500230096.
@@ -204,8 +199,31 @@ BASE_FEATURE(kClearClientCertCacheWithCookies,
 BASE_FEATURE(kClearPendingUrlOnNonEmptyCompositorFrame,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Kill switch for crbug.com/581007260. When the frame that clipboard data was
+// copied from is gone, e.g. because its tab was closed,
+// `GetSourceClipboardEndpoint()` still attributes the data to the
+// `BrowserContext` of that frame while that `BrowserContext` is alive, by
+// returning `ClipboardEndpoint::ForUnloadedTab()`. If disabled, such data is
+// treated as coming from outside Chrome.
+BASE_FEATURE(kClipboardSourceForClosedTab, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // When enabled, code cache does not use a browsing_data filter for deletions.
 BASE_FEATURE(kCodeCacheDeletionWithoutFilter, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Umbrella feature for startup optimizations in //content. Individual
+// optimizations are controlled via default-true boolean parameters on this
+// feature.
+BASE_FEATURE(kContentStartupOptimizations, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Omits `Cache-Control: no-cache` on unmodified static bundled `.pak` WebUI
+// resources in `LocalResourceURLLoaderFactory` so Blink's `MemoryCache` can
+// reuse them (including decoded scripts and attached cached bytecode) across
+// documents in the same renderer, for WebUI sources opted in via
+// `WebUIDataSource::EnableStaticResourceCaching()`.
+BASE_FEATURE_PARAM(bool,
+                   kWebUICacheStaticResources,
+                   &kContentStartupOptimizations,
+                   true);
 
 // Turn on a bug fix for crbug.com/456537756, ensuring that the callback passed
 // to RenderWidgetHostView::CopyFromSurface() is always called.
@@ -352,8 +370,16 @@ BASE_FEATURE(kFocusRenderWidgetHostViewAndroidOnMouseDown,
 BASE_FEATURE(kFontDataManagerCacheResolvedTypefaces,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_WIN)
 // Enables speculative font family prewarming through FontDataManager.
 BASE_FEATURE(kFontDataManagerPrewarming, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
+// Controls whether renderers on Android use `FontDataManager` to fetch fonts
+// from the browser's `FontDataService`. See crbug.com/593527816.
+BASE_FEATURE(kFontDataServiceAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif
 
 // When enabled, route CSS local() font lookups through FontDataService.
 BASE_FEATURE(kFontDataServiceForCSSLocalFonts,
@@ -362,6 +388,8 @@ BASE_FEATURE(kFontDataServiceForCSSLocalFonts,
 bool IsFontDataServiceEnabled() {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
   return true;
+#elif BUILDFLAG(IS_ANDROID)
+  return base::FeatureList::IsEnabled(features::kFontDataServiceAndroid);
 #else
   return false;
 #endif
@@ -372,6 +400,13 @@ bool IsFontDataServiceEnabled() {
 BASE_FEATURE(kFrameRoutingCache, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<int> kFrameRoutingCacheResponseSize{
     &kFrameRoutingCache, "responseSize", 4};
+
+// Kill switch for giving in-memory storage partitions no GPU shader disk
+// caches. When disabled, the ones that aren't off-the-record use the caches of
+// the on-disk partition with the same domain and name again.
+// TODO(b/567004953): Remove once this has been on stable for a few milestones.
+BASE_FEATURE(kGpuShaderDiskCacheOnlyForOnDiskPartitions,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Group network isolation key(NIK) by storage interest group joining origin to
 // improve privacy and performance -- IGs of the same joining origin can reuse
@@ -453,6 +488,17 @@ BASE_FEATURE(kLocalNetworkAccessForWorkers, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kLocalNetworkAccessForWorkersWarningOnly,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Enables Local Network Access checks for navigational preloading, e.g.
+// Speculation Rules prefetch.
+//
+// Depends on `kLocalNetworkAccessChecks`. These requests are blocked without a
+// permission prompt and there is no `WarningOnly` variant: preloading never
+// needs local network access to work, because the navigation fetches the
+// document itself if the preload is blocked. No-state prefetch is handled the
+// same way.
+BASE_FEATURE(kLocalNetworkAccessForNavigationalPreloading,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables Local Network Access checks for main frame navigations.
 //
 // The exact checks run are the same as for other document subresources, and
@@ -488,29 +534,6 @@ BASE_FEATURE(kLocalNetworkAccessForSubframeNavigations,
 // enabled, then subframe navigations that qualify as LNA requests do not
 // require a permission, but simply display a warning in DevTools.
 BASE_FEATURE(kLocalNetworkAccessForSubframeNavigationsWarningOnly,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables Local Network Access checks for subframe navigations.
-//
-// The same checks are run as for other document subresources, and depends on
-// the state of the main Local Network Access feature flags
-//`kLocalNetworkAccessChecks`, however when enabled these navigations are
-// blocked without triggering a permission prompt.
-//
-// See crbug.com/409303581 for more discussion of Fenced Frames and LNA.
-BASE_FEATURE(kLocalNetworkAccessForFencedFrameNavigations,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Enables Local Network Access checks in warning mode for fenced frame
-// navigations.
-//
-// Does nothing if `kLocalNetworkAccessForFencedFrameNavigations`
-// is disabled.
-//
-// If both this and `kLocalNetworkAccessChecksForFencedFrameNavigations` are
-// enabled, then fenced frame navigations that qualify as LNA requests are not
-// blocked, but simply display a warning in DevTools.
-BASE_FEATURE(kLocalNetworkAccessForFencedFrameNavigationsWarningOnly,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Schedules worker GPU streams (kGpuStreamIdWorker) at
@@ -565,6 +588,11 @@ BASE_FEATURE(kNavigationFastFetchDryRun, base::FEATURE_ENABLED_BY_DEFAULT);
 // When enabled, NavigationThrottleRunner2 is used instead of the original
 // NavigationThrottleRunner. See https://crbug.com/422003056.
 BASE_FEATURE(kNavigationThrottleRunner2, base::FEATURE_DISABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+// Binds the default Android TextToSpeech service off the browser UI thread.
+BASE_FEATURE(kOffThreadAndroidTtsBinding, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 // When enabled, precomputes SiteInfo once in BrowsingInstance entry-points
 // and passes it down to avoid redundant calculations.
@@ -730,6 +758,15 @@ BASE_FEATURE(kPreferWarmRendererProcess, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kReusePrerenderingProcessForMainFrames,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, with sharded site isolation at the renderer process limit,
+// navigations from an unused process reuse a process that is already used for
+// the destination's shard instead of turning the unused process into another
+// process of that shard. Kill switch for b/597054870.
+// TODO(crbug.com/589639909): Remove this and the global-limit path in
+// RenderProcessHostImpl::GetExistingProcessHostForShardAtLimit() once the
+// per-shard process limit (WebViewRendererProcessLimitPerShard) has launched.
+BASE_FEATURE(kReuseShardProcessAtLimit, base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Allows a reload to replace the initial navigation entry if it is
 // the first navigation to commit. This fixes the case where a browser-initiated
 // reload occurs before the first navigation has committed, resulting in
@@ -764,12 +801,6 @@ BASE_FEATURE(kScrollFocusedNodeOnOSKViewportReshrink,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 
-// Controls whether redirect Location headers are sanitized during navigation
-// to only include the origin when cross-origin to the final URL.
-// See https://crbug.com/495463654.
-BASE_FEATURE(kSanitizeLocationHeadersDuringNavigation,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Controls whether the final URL of a failed subframe navigation is sanitized
 // when committing an error page in the initiator's process.
 // See https://crbug.com/517156678.
@@ -780,6 +811,18 @@ BASE_FEATURE(kSanitizeFailedSubframeNavigationUrls,
 // sanitized origin when sent to the renderer on commit.
 // See https://crbug.com/495463654.
 BASE_FEATURE(kSanitizeOriginalUrlDuringNavigation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for allowlist-based sanitization of redirect commit parameters
+// before sending them to the renderer.
+BASE_FEATURE(kSanitizeRedirectParamsDuringNavigation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Killswitch for restricting child frame size seeding during CommitPending and
+// CreateRenderFrame so outgoing out-of-process frames cannot overwrite or seed
+// frame sizes with untrusted FrameSizeChanged values. See
+// https://crbug.com/553142287.
+BASE_FEATURE(kSeedChildFrameSizeFromEmbedderOnly,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kServiceWorkerAvoidMainThreadForInitialization,
@@ -874,6 +917,15 @@ BASE_FEATURE(kServiceWorkerSoftUpdateOnFunctionalEvent,
 // ServiceWorker start checks and message event dispatching.
 BASE_FEATURE(kServiceWorkerStrictContextValidation,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, a same-document navigation keeps the initiator origin and base
+// URL of the document's FrameNavigationEntry, instead of recording the
+// same-document navigation's initiator. This acts as a kill switch for
+// https://crbug.com/590513449.
+// Owner: rizvis@google.com
+// TODO(crbug.com/590513449): Expires after the M164 branch cut. Remove it then.
+BASE_FEATURE(kSessionHistoryKeepInitiatorOnSameDocument,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, NavigationControllerImpl reads a frame's FrameNavigationEntry
 // from its own last_committed_frame_entry() instead of from

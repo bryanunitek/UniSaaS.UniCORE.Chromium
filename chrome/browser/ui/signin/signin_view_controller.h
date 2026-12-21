@@ -202,11 +202,12 @@ class SigninViewController {
       base::OnceClosure explicit_dismissal_callback = base::NullCallback());
 
   // Shows the Smart Account Switching prompt bubble offering to switch from
-  // `bubble_data.primary` to `bubble_data.target`, anchored to the profile
-  // avatar button. Invokes `callback` once with the outcome (including
-  // `kNotDisplayedNoAvatarButton` if no visible avatar button is available, or
-  // `kNotDisplayed` if aborted before display). Returns a scoped handle that
-  // closes or cancels this bubble session when run or destroyed.
+  // `bubble_data.primary_account` to `bubble_data.target_account`, anchored to
+  // the profile avatar button. Invokes `callback` once with the outcome
+  // (including `kNotDisplayedNoAvatarButton` if no visible avatar button is
+  // available, or `kNotDisplayedOther` if aborted before display). Returns a
+  // scoped handle that closes or cancels this bubble session when run or
+  // destroyed.
   [[nodiscard]] base::ScopedClosureRunner ShowAccountSwitchingBubble(
       const AccountSwitchingBubbleData& bubble_data,
       base::OnceCallback<void(signin::AccountSwitchingPromoResult)> callback);
@@ -218,6 +219,14 @@ class SigninViewController {
   // no eligible primary account or visible avatar button is available.
   void ShowAccountSwitchingConfirmationBubble(
       const AccountInfo& previous_account);
+
+  // Shows the Smart Account Switching browser-modal confirmation dialog before
+  // switching the profile's primary account back to `target_account`. Invokes
+  // `on_confirm` only when the user accepts the dialog. Does nothing if the
+  // browser window, primary account, or `target_account` is not eligible.
+  void ShowAccountSwitchingSwitchBackConfirmationDialog(
+      const CoreAccountInfo& target_account,
+      base::OnceClosure on_confirm);
 
   // Shows the Dice web sign-in interception bubble and returns a handle that
   // closes the bubble when destroyed. Replaces any existing interception
@@ -383,6 +392,7 @@ class SigninViewController {
 
   void OnAccountSwitchingBubbleAnchorResolved(
       const AccountSwitchingBubbleData& bubble_data,
+      base::ScopedClosureRunner reset_pending,
       views::BubbleAnchor anchor,
       base::ScopedClosureRunner keep_visible);
 

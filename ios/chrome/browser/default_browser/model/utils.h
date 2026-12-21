@@ -179,16 +179,18 @@ void RecordDefaultBrowserBlueDotFirstDisplay();
 bool ShouldTriggerDefaultBrowserHighlightFeature(
     feature_engagement::Tracker* tracker);
 
-// Returns true if the default browser promo should be shown in the
-// overflow menu. Uses FET and tracks active menus using `UserData` in a
-// multi-window environment.
+// Returns true if the default browser promo placement `type` should be shown
+// in the overflow menu. Uses FET and tracks active menus per placement using
+// `UserData` in a multi-window environment.
 bool ShouldShowDefaultBrowserPromoOverflowMenu(
     DefaultBrowserPromoOverflowMenuType type,
     feature_engagement::Tracker* tracker);
 
-// Dismisses the default browser promo overflow menu FET feature and cleans up
-// active tracking data across windows if no active menus remain.
+// Dismisses the default browser promo overflow menu FET feature for placement
+// `type` and cleans up active tracking data across windows if no active menus
+// remain.
 void DismissDefaultBrowserPromoOverflowMenu(
+    DefaultBrowserPromoOverflowMenuType type,
     feature_engagement::Tracker* tracker);
 
 // Returns the number of times the user has seen and interacted with the
@@ -286,6 +288,19 @@ std::optional<IOSDefaultBrowserPromoAction> DefaultBrowserPromoLastAction();
 // `kActionButton` ("Open Settings"), or `IOSDefaultBrowserPromoSurface::kNone`
 // if `kActionButton` has not been tapped on any promo.
 IOSDefaultBrowserPromoSurface DefaultBrowserPromoLastActionSurface();
+
+// Duration after showing the Default Browser First Run (or Deferred First Run)
+// promo during which post-FRE signal metrics are recorded. Set to 30 days to
+// provide a small buffer past `IOS.IsDefaultBrowser28`.
+extern const base::TimeDelta kDefaultBrowserFREPromoWindow;
+
+// Records the current time as when the Default Browser First Run (or Deferred
+// First Run) promo was shown.
+void RecordDefaultBrowserFREPromoShown();
+
+// Returns whether the Default Browser First Run (or Deferred First Run) promo
+// was shown at most `window` ago.
+bool WasDefaultBrowserFREPromoShownRecently(base::TimeDelta window);
 
 // Opens the appropriate iOS settings to set Chromium as default browser. If
 // the relevant feature flags are enabled or if

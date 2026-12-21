@@ -7,7 +7,6 @@ package org.chromium.chrome.browser.omnibox;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -50,6 +49,7 @@ import org.robolectric.shadows.ShadowToast;
 
 import org.chromium.base.MathUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
@@ -1116,34 +1116,46 @@ public class LocationBarTabletUnitTest {
     }
 
     @Test
+    public void testSetAiModeButtonState_inactiveSend_visibleAndUnactivated() {
+        ChipView chip = mLocationBarTablet.getActivationChip();
+
+        mLocationBarTablet.setAiModeButtonState(AiModeButtonState.VISIBLE_INACTIVE_SEND);
+        assertEquals(View.VISIBLE, chip.getVisibility());
+        assertFalse(chip.isActivated());
+
+        mLocationBarTablet.setAiModeButtonState(AiModeButtonState.VISIBLE_ACTIVE_SEND);
+        assertEquals(View.VISIBLE, chip.getVisibility());
+        assertTrue(chip.isActivated());
+
+        mLocationBarTablet.setAiModeButtonState(AiModeButtonState.HIDDEN);
+        assertEquals(View.GONE, chip.getVisibility());
+        assertFalse(chip.isActivated());
+    }
+
+    @Test
     public void testSetAiModeButtonIcons() {
         ChipView chip = mLocationBarTablet.getActivationChip();
         ImageView startIcon = chip.findViewById(R.id.chip_view_start_icon);
         Drawable aiModeIcon = mActivity.getDrawable(R.drawable.ic_search_24dp);
+        Drawable closeIcon = mActivity.getDrawable(R.drawable.material_ic_close_24dp);
 
-        mLocationBarTablet.setAiModeButtonIcons(
-                aiModeIcon, /* tintWithTextColor= */ true, /* isSend= */ false);
+        mLocationBarTablet.setAiModeButtonStartIcon(aiModeIcon, /* tintWithTextColor= */ true);
+        mLocationBarTablet.setAiModeButtonEndIcon(null);
         assertEquals(View.VISIBLE, startIcon.getVisibility());
         assertEquals(aiModeIcon, startIcon.getDrawable());
         assertNull(chip.findViewById(R.id.chip_view_end_icon));
 
-        mLocationBarTablet.setAiModeButtonIcons(
-                aiModeIcon, /* tintWithTextColor= */ true, /* isSend= */ true);
+        mLocationBarTablet.setAiModeButtonStartIcon(
+                /* icon= */ null, /* tintWithTextColor= */ false);
+        mLocationBarTablet.setAiModeButtonEndIcon(closeIcon);
         ImageView endIcon = chip.findViewById(R.id.chip_view_end_icon);
         assertEquals(View.GONE, startIcon.getVisibility());
-        assertNotNull(endIcon.getDrawable());
+        assertEquals(closeIcon, endIcon.getDrawable());
         assertEquals(View.VISIBLE, ((View) endIcon.getParent()).getVisibility());
 
-        mLocationBarTablet.setActivationChipCompact(true);
-        mLocationBarTablet.setAiModeButtonIcons(
-                aiModeIcon, /* tintWithTextColor= */ true, /* isSend= */ true);
+        mLocationBarTablet.setAiModeButtonStartIcon(aiModeIcon, /* tintWithTextColor= */ true);
+        mLocationBarTablet.setAiModeButtonEndIcon(null);
         assertEquals(View.VISIBLE, startIcon.getVisibility());
-        assertNotNull(startIcon.getDrawable());
-        assertNotEquals(aiModeIcon, startIcon.getDrawable());
-        assertNull(endIcon.getDrawable());
-
-        mLocationBarTablet.setAiModeButtonIcons(
-                aiModeIcon, /* tintWithTextColor= */ true, /* isSend= */ false);
         assertEquals(aiModeIcon, startIcon.getDrawable());
         assertNull(endIcon.getDrawable());
     }
@@ -1336,7 +1348,7 @@ public class LocationBarTabletUnitTest {
 
     private void setupContainerAndMeasure(int containerWidth, int prefocusWidth, int leftPosition) {
         mContainerView = new View(mActivity);
-        resizeContainer(containerWidth);
+        RobolectricUtil.measureAndLayout(mContainerView, containerWidth, 100);
 
         mLocationBarTablet.setHolderAndContainer(mHolderView, mContainerView);
         measureHolder(prefocusWidth);
@@ -1344,13 +1356,6 @@ public class LocationBarTabletUnitTest {
         mLocationBarTablet.setOutlineProvider(mOutlineProvider);
 
         mHolderView.setLeft(leftPosition);
-    }
-
-    private void resizeContainer(int containerWidth) {
-        mContainerView.measure(
-                MeasureSpec.makeMeasureSpec(containerWidth, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(100, MeasureSpec.EXACTLY));
-        mContainerView.layout(0, 0, containerWidth, 100);
     }
 
     // Measuring mHolderView (FrameLayout) automatically measures child mLocationBarTablet.

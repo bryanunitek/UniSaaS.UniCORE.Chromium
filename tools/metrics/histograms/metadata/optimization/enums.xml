@@ -148,6 +148,38 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/on_device_model_names.h:OnDeviceBaseModelEnum) -->
 
+<!-- LINT.IfChange(OnDeviceAiNoticeBubbleAction) -->
+
+<enum name="OnDeviceAiNoticeBubbleAction">
+  <int value="0" label="Settings clicked"/>
+  <int value="1" label="Got it clicked"/>
+  <int value="2" label="Dismissed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ai/ai_page_action_controller.h:OnDeviceAiNoticeBubbleAction) -->
+
+<!-- LINT.IfChange(OnDeviceAiUserSettingState) -->
+
+<enum name="OnDeviceAiUserSettingState">
+  <int value="0" label="Disabled by enterprise policy"/>
+  <int value="1" label="Enabled by default"/>
+  <int value="2" label="Enabled by user"/>
+  <int value="3" label="Disabled by default"/>
+  <int value="4" label="Disabled by user"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/optimization_guide/model_execution/on_device_model_metrics_provider.h:OnDeviceAiUserSettingState) -->
+
+<!-- LINT.IfChange(OnDeviceAiUserSettingToggleAction) -->
+
+<enum name="OnDeviceAiUserSettingToggleAction">
+  <int value="0" label="Enabled"/>
+  <int value="1" label="Disabled (had installed model)"/>
+  <int value="2" label="Disabled (no installed model)"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/ui/webui/settings/on_device_ai_settings_handler.h:OnDeviceAiUserSettingToggleAction) -->
+
 <!-- LINT.IfChange(OnDeviceModelManifestLoadOutcome) -->
 
 <enum name="OnDeviceModelManifestLoadOutcome">
@@ -158,6 +190,7 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="MissingIdentifier"/>
   <int value="5" label="ConflictingComponent"/>
   <int value="6" label="InvalidUiMetadata"/>
+  <int value="7" label="InvalidTargetVersion"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/manifest_broker/manifest_monitor.h:OnDeviceModelManifestLoadOutcome) -->
@@ -185,6 +218,8 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager.h:OnDeviceModelMidSessionLowDiskRecoveryTime) -->
 
+<!-- LINT.IfChange(OnDeviceModelPerformanceClass) -->
+
 <enum name="OnDeviceModelPerformanceClass">
   <int value="0" label="Unknown"/>
   <int value="1" label="Error"/>
@@ -196,7 +231,23 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="Service Crash"/>
   <int value="8" label="GPU blocked"/>
   <int value="9" label="Failed to load library"/>
+  <int value="10" label="GPU blocked (CPU adapter)"/>
+  <int value="11" label="GPU config error"/>
 </enum>
+
+<!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/performance_class.h:OnDeviceModelPerformanceClass) -->
+
+<!-- LINT.IfChange(OnDeviceModelPerformanceClassStartupState) -->
+
+<enum name="OnDeviceModelPerformanceClassStartupState">
+  <int value="0" label="Cached classification reused"/>
+  <int value="1" label="No cached classification"/>
+  <int value="2" label="Browser version changed"/>
+  <int value="3" label="Forced re-fetch on every startup"/>
+  <int value="4" label="Overridden by switch or testing"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/optimization_guide/core/model_execution/performance_class.h:OnDeviceModelPerformanceClassStartupState) -->
 
 <!-- LINT.IfChange(OnDeviceModelRegistrationMode) -->
 
@@ -1001,6 +1052,26 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="ContentsDeletedOnTabClose"/>
   <int value="6" label="ContentsDeletedOnTabUpdate"/>
 </enum>
+
+<!-- LINT.IfChange(PageContentExtractionCachedContentCompressionResult) -->
+
+<enum name="PageContentExtractionCachedContentCompressionResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="SerializationFailed"/>
+  <int value="2" label="CompressionFailed"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/page_content_annotations/content/annotate_page_content_request.h:CachedContentCompressionResult) -->
+
+<!-- LINT.IfChange(PageContentExtractionCachedContentDecompressionResult) -->
+
+<enum name="PageContentExtractionCachedContentDecompressionResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="DecompressionFailed"/>
+  <int value="2" label="ParseFailed"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/page_content_annotations/content/annotate_page_content_request.h:CachedContentDecompressionResult) -->
 
 <!-- LINT.IfChange(PageContentExtractionEnablementReason) -->
 

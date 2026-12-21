@@ -42,10 +42,6 @@ BASE_FEATURE_PARAM(std::string,
 BASE_FEATURE(kQuickAnswersSelectionSuggestions,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGlicSelectionSmallChip, base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<bool> kGlicSelectionSmallChipOnTop{
-    &kGlicSelectionSmallChip, "on_top", true};
-
 BASE_FEATURE(kGlicSuggestionContextMenu, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSmartSelectionInlineCue, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicSmartSelectionToolbarButton,
@@ -61,18 +57,6 @@ BASE_FEATURE(kGlicInvoke, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicCreateTabAdjacent, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicSummarizeVideoSuggestion, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kGlicContextMenu,
-#if BUILDFLAG(IS_ANDROID)
-             base::FEATURE_DISABLED_BY_DEFAULT
-#else
-             base::FEATURE_ENABLED_BY_DEFAULT
-#endif
-);
-const base::FeatureParam<std::string> kGlicContextMenuArm{&kGlicContextMenu,
-                                                          "variant", "arm3"};
-const base::FeatureParam<bool> kGlicContextMenuWithOnboarding{
-    &kGlicContextMenu, "WithOnboarding", false};
 
 BASE_FEATURE(kGlicContextMenuBelowSearch, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -140,6 +124,14 @@ bool HasAnyEligibleGlicBenefit(
 BASE_FEATURE(kGlicHorizontalTabToolbarButton,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kGlicHorizontalTabToolbarButtonWhitespace,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(bool,
+                   kGlicHorizontalTabToolbarButtonReserveSpace,
+                   &kGlicHorizontalTabToolbarButtonWhitespace,
+                   kGlicHorizontalTabToolbarButtonReserveSpaceParamName,
+                   false);
+
 BASE_FEATURE(kGlicToolbarButtonLocation, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<GlicToolbarButtonLocation>::Option
     kGlicButtonLocationOptions[] = {
@@ -158,25 +150,9 @@ const base::FeatureParam<GlicToolbarButtonLocation>
 
 BASE_FEATURE(kGlicGetTabFaviconById, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kGlicSkipCookieSyncOnOpen, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicCookieSyncOnTokenChange, base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<base::TimeDelta> kGlicCookieSyncOnTokenChangeDelay{
-    &kGlicCookieSyncOnTokenChange, "delay", base::Seconds(10)};
-const base::FeatureParam<bool> kGlicCookieSyncOnTokenChangeOnlyWhenFreCompleted{
-    &kGlicCookieSyncOnTokenChange, "only_when_fre_completed", true};
-BASE_FEATURE(kGlicCookieSyncOnError, base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<base::TimeDelta> kGlicCookieSyncOnErrorMinInterval{
-    &kGlicCookieSyncOnError, "min_interval", base::Minutes(5)};
-BASE_FEATURE(kGlicCookieSyncOnOpenEvenIfNoSyncNeeded,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicCookieSyncEarlyNoStartup, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicReuseCookies, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicWebClientLoadTimes, base::FEATURE_ENABLED_BY_DEFAULT);
-const base::FeatureParam<int> kGlicPreLoadingTimeMs{
-    &kGlicWebClientLoadTimes, "glic-pre-loading-time-ms", 200};
-const base::FeatureParam<int> kGlicMinLoadingTimeMs{
-    &kGlicWebClientLoadTimes, "glic-min-loading-time-ms", 1000};
 const base::FeatureParam<int> kGlicMaxLoadingTimeMs{
     &kGlicWebClientLoadTimes, "glic-max-loading-time-ms", 20000};
 
@@ -187,6 +163,7 @@ BASE_FEATURE(kGlicContextualCuesHandleShopping,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicContextualCuesHandleTravel,
              base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGlicContextualCuesWebMcp, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicContextualCueV2ActiveUserBackoff,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -231,6 +208,16 @@ bool IsGlicNativeLoadingPlaceholderEnabled() {
          !base::FeatureList::IsEnabled(kGlicNoWebUiLoader);
 }
 
+BASE_FEATURE(kGlicSyncGuestSizeBeforeReveal,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
+const base::FeatureParam<base::TimeDelta> kGlicSyncGuestSizeBeforeRevealTimeout{
+    &kGlicSyncGuestSizeBeforeReveal, "timeout", base::Milliseconds(500)};
+
 BASE_FEATURE(kGeic,
 #if BUILDFLAG(IS_ANDROID)
              base::FEATURE_DISABLED_BY_DEFAULT
@@ -274,7 +261,13 @@ BASE_FEATURE(kGeicResetAssistantSelectionOnPolicyRemoval,
 #endif
 );
 
-BASE_FEATURE(kGeicSidePanelAssistantChoice, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGeicSidePanelAssistantChoice,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 
 BASE_FEATURE(kGeicAnchorEntryPointForOnboardedUsers,
 #if BUILDFLAG(IS_ANDROID)
@@ -292,17 +285,9 @@ const base::FeatureParam<std::string> kGeicSelectableStages{
 
 BASE_FEATURE(kGeicAllowAssistantSwitch, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Default-enabled platforms: all (gates FRE completion whenever GEiC is
-// active).
-BASE_FEATURE(kGeicFre, base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kGlicHotkeyLocalScope,
-#if BUILDFLAG(IS_ANDROID)
-             base::FEATURE_ENABLED_BY_DEFAULT
-#else
-             base::FEATURE_DISABLED_BY_DEFAULT
-#endif
-);
+// Default-enabled platforms: all (launched on desktop; already enabled by
+// default on Android).
+BASE_FEATURE(kGlicHotkeyLocalScope, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Default-enabled platforms: desktop only (print shortcut not enabled on
 // Android). Enables printing Glic (both Floaty and Side Panel) via the print
@@ -324,16 +309,10 @@ BASE_FEATURE(kGlicTabGroups, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicStructuredYieldMetadata, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Runs the glic client in a PrivilegedWebContents instead of a webview.
-// See b/534807813.
-BASE_FEATURE(kGlicNoWebview,
-             // Enabled on all platforms including BUILDFLAG(IS_ANDROID);
-             // cpp_feature_parser requires a literal FeatureState constant.
-             base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicDisableHfcr, base::FEATURE_DISABLED_BY_DEFAULT);
-// Default-enabled platforms: all (appends authuser to the NoWebview guest URL).
+// Default-enabled platforms: all (appends authuser to the guest URL).
 BASE_FEATURE(kGlicSetAuthUser, base::FEATURE_ENABLED_BY_DEFAULT);
-// Default-enabled platforms: all (sets initial guest size in NoWebview mode).
+// Default-enabled platforms: all (sets initial guest size).
 BASE_FEATURE(kGlicGuestInitialSize, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicShakeTrigger, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<bool> kGlicShakeTriggerOnlyOnSidePanel{
@@ -397,6 +376,10 @@ BASE_FEATURE(kGlicSsr, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<bool> kGlicShowLoaderUntilMainPageOnload{
     &kGlicSsr, "show_loader_until_main_page_onload", false};
 
+BASE_FEATURE(kGlicFreSsr, base::FEATURE_DISABLED_BY_DEFAULT);
+const base::FeatureParam<bool> kGlicFreSsrShowLoaderUntilMainPageOnload{
+    &kGlicFreSsr, "show_loader_until_main_page_onload", true};
+
 // Default-enabled platforms: all (client data storage API for the Glic guest).
 BASE_FEATURE(kGlicClientDataStorage, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -458,6 +441,31 @@ BASE_FEATURE_PARAM(bool,
                    &kGlicAskGeminiWayfinding,
                    "show_ui",
                    true);
+namespace {
+constexpr base::FeatureParam<GlicWayfindingTipVariant>::Option
+    kGlicWayfindingTipVariantOptions[] = {
+        {GlicWayfindingTipVariant::kClickOrShortcut, "click_or_shortcut"},
+        {GlicWayfindingTipVariant::kOneClickAway, "one_click_away"}};
+constexpr base::FeatureParam<GlicWayfindingEntryPoints>::Option
+    kGlicWayfindingEntryPointsOptions[] = {
+        {GlicWayfindingEntryPoints::kRightClick, "right_click"},
+        {GlicWayfindingEntryPoints::kPromotionPage, "promotion_page"},
+        {GlicWayfindingEntryPoints::kRightClickAndPromotionPage,
+         "right_click_and_promotion_page"},
+};
+}  // namespace
+BASE_FEATURE_ENUM_PARAM(GlicWayfindingTipVariant,
+                        kGlicAskGeminiWayfindingTipVariant,
+                        &kGlicAskGeminiWayfinding,
+                        "tip_variant",
+                        GlicWayfindingTipVariant::kClickOrShortcut,
+                        &kGlicWayfindingTipVariantOptions);
+BASE_FEATURE_ENUM_PARAM(GlicWayfindingEntryPoints,
+                        kGlicAskGeminiWayfindingEntryPoints,
+                        &kGlicAskGeminiWayfinding,
+                        "entry_points",
+                        GlicWayfindingEntryPoints::kRightClick,
+                        &kGlicWayfindingEntryPointsOptions);
 
 BASE_FEATURE(kGlicExperimentalTriggeringKeepInstanceOnUnbind,
              // Enabled on all platforms including BUILDFLAG(IS_ANDROID);

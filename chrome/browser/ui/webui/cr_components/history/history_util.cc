@@ -84,12 +84,15 @@ content::WebUIDataSource* HistoryUtil::PopulateCommonSourceForHistory(
       {"reviewGeminiActivity", IDS_HISTORY_REVIEW_GEMINI_ACTIVITY},
       {"geminiKeyBrowsingActionsTitle",
        IDS_HISTORY_GEMINI_KEY_BROWSING_ACTIONS_TITLE},
-      {"criticalActionLinkoutA11yLabel",
+      {"criticalActionServiceLinkoutA11yLabel",
        IDS_HISTORY_CRITICAL_ACTION_LINKOUT_A11Y_LABEL},
       // TODO(crbug.com/595528329): Remove once separate visits are no longer
       // merged into one entry.
       {"criticalActionNoActionsLogged",
        IDS_HISTORY_CRITICAL_ACTION_NO_ACTIONS_LOGGED},
+      {"criticalActionOpenChat", IDS_HISTORY_CRITICAL_ACTION_OPEN_CHAT},
+      {"criticalActionOpenChatA11yLabel",
+       IDS_HISTORY_CRITICAL_ACTION_OPEN_CHAT_A11Y_LABEL},
       {"searchPrompt", IDS_HISTORY_SEARCH_PROMPT},
       {"searchResult", IDS_HISTORY_SEARCH_RESULT},
       {"searchResults", IDS_HISTORY_SEARCH_RESULTS},
@@ -136,7 +139,8 @@ content::WebUIDataSource* HistoryUtil::PopulateCommonSourceForHistory(
       prefs->GetInteger(history_clusters::prefs::kLastSelectedTab));
 
   webui::SetupWebUIDataSource(source, kHistoryResources,
-                              IDR_HISTORY_HISTORY_HTML);
+                              IDR_HISTORY_HISTORY_HTML,
+                              /*enable_replace_i18n_in_js=*/false);
 
   content::URLDataSource::Add(
       profile, std::make_unique<FaviconSource>(

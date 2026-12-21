@@ -16,7 +16,6 @@ import androidx.annotation.RequiresApi;
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -42,6 +41,7 @@ import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
+import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modaldialog.ModalDialogUtils;
 
@@ -55,7 +55,7 @@ public class TabUiUtils {
      * Closes a tab group and maybe shows a confirmation dialog.
      *
      * @param tabModel The {@link TabModel} to act on.
-     * @param tabGroupId The {@link Token} of the tab group to close.
+     * @param tabGroupId The {@link TabGroupId} of the tab group to close.
      * @param tabClosingSource The tab closing source, e.g. the tablet tab strip.
      * @param allowUndo Whether to allow undo of the tab group closure.
      * @param hideTabGroups Whether to hide or delete the tab group.
@@ -63,7 +63,7 @@ public class TabUiUtils {
      */
     public static void closeTabGroup(
             TabModel tabModel,
-            @Nullable Token tabGroupId,
+            @Nullable TabGroupId tabGroupId,
             @TabClosingSource int tabClosingSource,
             boolean allowUndo,
             boolean hideTabGroups,
@@ -73,8 +73,7 @@ public class TabUiUtils {
             return;
         }
 
-        TabClosureParams.Builder builder =
-                TabClosureParams.forCloseTabGroup(tabModel, TabGroupId.fromRawToken(tabGroupId));
+        TabClosureParams.Builder builder = TabClosureParams.forCloseTabGroup(tabModel, tabGroupId);
         if (builder == null) {
             Callback.runNullSafe(didCloseCallback, false);
             return;
@@ -123,34 +122,29 @@ public class TabUiUtils {
      * @param tabModel The {@link TabModel} to act on.
      * @param tabGroupId The id of the tab group.
      */
-    public static void ungroupTabGroup(TabModel tabModel, Token tabGroupId) {
-        if (!tabModel.containsTabGroup(TabGroupId.fromOptionalToken(tabGroupId))) return;
+    public static void ungroupTabGroup(TabModel tabModel, TabGroupId tabGroupId) {
+        if (!tabModel.containsTabGroup(tabGroupId)) return;
 
         tabModel.getTabUngrouper()
-                .ungroupTabGroup(
-                        TabGroupId.fromRawToken(tabGroupId),
-                        /* trailing= */ false,
-                        /* allowDialog= */ true);
+                .ungroupTabGroup(tabGroupId, /* trailing= */ false, /* allowDialog= */ true);
     }
 
     /**
      * Reorders an entire tab group in the given direction (up/previous or down/next).
      *
      * @param tabModel The active {@link TabModel}.
-     * @param groupId The {@link Token} ID of the tab group.
+     * @param groupId The {@link TabGroupId} of the tab group.
      * @param toPrevious Whether to move to previous (up) or next (down).
      * @return Whether the group was successfully reordered.
      */
     public static boolean reorderTabGroup(
-            @Nullable TabModel tabModel, Token groupId, boolean toPrevious) {
+            @Nullable TabModel tabModel, TabGroupId groupId, boolean toPrevious) {
         if (tabModel == null) return false;
         int newIndex =
                 getIndexPastAdjacentTabOrGroup(
-                        tabModel,
-                        tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)),
-                        toPrevious);
+                        tabModel, tabModel.getTabsInGroup(groupId), toPrevious);
         if (newIndex == TabModel.INVALID_TAB_INDEX) return false;
-        tabModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), newIndex);
+        tabModel.moveGroupToIndex(groupId, newIndex);
         return true;
     }
 
@@ -198,12 +192,12 @@ public class TabUiUtils {
      * @return Whether the tab group color is updated.
      */
     public static boolean updateTabGroupColor(
-            TabModel tabModel, Token tabGroupId, @TabGroupColorId int newGroupColor) {
-        if (!tabModel.containsTabGroup(TabGroupId.fromOptionalToken(tabGroupId))) return false;
+            TabModel tabModel, TabGroupId tabGroupId, @TabGroupColorId int newGroupColor) {
+        if (!tabModel.containsTabGroup(tabGroupId)) return false;
 
-        int curGroupColor = tabModel.getTabGroupColor(TabGroupId.fromRawToken(tabGroupId));
+        int curGroupColor = tabModel.getTabGroupColor(tabGroupId);
         if (curGroupColor != newGroupColor) {
-            tabModel.setTabGroupColor(TabGroupId.fromRawToken(tabGroupId), newGroupColor);
+            tabModel.setTabGroupColor(tabGroupId, newGroupColor);
             return true;
         }
         return false;
@@ -218,13 +212,13 @@ public class TabUiUtils {
      * @return Whether the tab group title is updated.
      */
     public static boolean updateTabGroupTitle(
-            TabModel tabModel, Token tabGroupId, String newGroupTitle) {
+            TabModel tabModel, TabGroupId tabGroupId, String newGroupTitle) {
         assert newGroupTitle != null;
-        if (!tabModel.containsTabGroup(TabGroupId.fromOptionalToken(tabGroupId))) return false;
+        if (!tabModel.containsTabGroup(tabGroupId)) return false;
 
-        String curGroupTitle = tabModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId));
+        String curGroupTitle = tabModel.getTabGroupTitle(tabGroupId);
         if (!newGroupTitle.equals(curGroupTitle)) {
-            tabModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), newGroupTitle);
+            tabModel.setTabGroupTitle(tabGroupId, newGroupTitle);
             return true;
         }
         return false;
@@ -238,12 +232,11 @@ public class TabUiUtils {
      * @return Whether to show Tab Group Sync IPH.
      */
     public static boolean shouldShowIphForSync(
-            @Nullable TabGroupSyncService tabGroupSyncService, @Nullable Token tabGroupId) {
+            @Nullable TabGroupSyncService tabGroupSyncService, @Nullable TabGroupId tabGroupId) {
         if (tabGroupSyncService == null || tabGroupId == null) return false;
 
         @Nullable SavedTabGroup savedTabGroup =
-                tabGroupSyncService.getGroup(
-                        new LocalTabGroupId(TabGroupId.fromRawToken(tabGroupId)));
+                tabGroupSyncService.getGroup(new LocalTabGroupId(tabGroupId));
         // Don't try to show the IPH if the group is:
         // 1) Not in TabGroupSyncService for some reason.
         // 2) A shared tab group.
@@ -290,21 +283,21 @@ public class TabUiUtils {
      * @param tabModel The {@link TabModel} to act on.
      * @param dataSharingTabManager The {@link DataSharingTabManager} managing communication between
      *     UI and DataSharing services.
-     * @param tabGroupId The {@link Token} of the tab group.
+     * @param tabGroupId The {@link TabGroupId} of the tab group.
      * @param entry The entry point for the share flow.
      */
     public static void startShareTabGroupFlow(
             TabModel tabModel,
             DataSharingTabManager dataSharingTabManager,
-            @Nullable Token tabGroupId,
+            @Nullable TabGroupId tabGroupId,
             @CollaborationServiceShareOrManageEntryPoint int entry) {
         // The tab group may have been closed in parallel with the share starting. Skip if this
         // happens.
-        if (tabGroupId == null || !tabModel.containsTabGroup(TabGroupId.fromRawToken(tabGroupId))) {
+        if (tabGroupId == null || !tabModel.containsTabGroup(tabGroupId)) {
             return;
         }
 
-        LocalTabGroupId localTabGroupId = new LocalTabGroupId(TabGroupId.fromRawToken(tabGroupId));
+        LocalTabGroupId localTabGroupId = new LocalTabGroupId(tabGroupId);
         dataSharingTabManager.createOrManageFlow(
                 EitherGroupId.createLocalId(localTabGroupId), entry, CallbackUtils.emptyCallback());
     }
@@ -440,6 +433,18 @@ public class TabUiUtils {
     public static boolean isDataSharingFunctionalityEnabled() {
         return ChromeFeatureList.isEnabled(ChromeFeatureList.DATA_SHARING)
                 || ChromeFeatureList.isEnabled(ChromeFeatureList.DATA_SHARING_JOIN_ONLY);
+    }
+
+    /**
+     * Returns whether the Tab Search overlay can be used in the window that {@code context} belongs
+     * to. This requires a tablet-sized display and the TabSearchForDesktop feature.
+     *
+     * <p>The display is checked first so that the feature, and with it the Finch study, is never
+     * queried on phone-sized displays such as flip phones or the outer screen of a folded device.
+     */
+    public static boolean isTabSearchForDesktopEligible(Context context) {
+        return DeviceFormFactor.isNonMultiDisplayContextOnTablet(context)
+                && ChromeFeatureList.sTabSearchForDesktop.isEnabled();
     }
 
     /**

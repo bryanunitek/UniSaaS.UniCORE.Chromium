@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/desktop_capture/desktop_media_picker_views.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -56,7 +57,6 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/background.h"
-#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/tabbed_pane/tabbed_pane.h"
@@ -345,6 +345,41 @@ DesktopMediaID::AudioType GetWindowCaptureAudioType(
   return DesktopMediaID::AudioType::kNone;
 }
 
+std::u16string ComputeWindowTitle(
+    const DesktopMediaPicker::Params& params,
+    std::optional<DesktopMediaList::Type> single_source_type) {
+  if (params.request_source == RequestSource::kGetDisplayMedia) {
+    return l10n_util::GetStringFUTF16(IDS_DISPLAY_MEDIA_PICKER_TITLE,
+                                      params.app_name);
+  }
+  if (params.request_source == RequestSource::kGlic) {
+    return l10n_util::GetStringUTF16(IDS_GLIC_SCREEN_PICKER_HEADLINE);
+  }
+  if (params.request_source == RequestSource::kSearchbox) {
+    return l10n_util::GetStringUTF16(IDS_SEARCHBOX_PICKER_HEADLINE);
+  }
+
+  int title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE;
+
+  if (single_source_type.has_value()) {
+    switch (*single_source_type) {
+      case DesktopMediaList::Type::kScreen:
+        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_SCREEN_ONLY;
+        break;
+      case DesktopMediaList::Type::kWindow:
+        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_WINDOW_ONLY;
+        break;
+      case DesktopMediaList::Type::kWebContents:
+        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_WEB_CONTENTS_ONLY;
+        break;
+      default:
+        break;
+    }
+  }
+
+  return l10n_util::GetStringUTF16(title_id);
+}
+
 }  // namespace
 
 bool DesktopMediaPickerDialogView::AudioSupported(
@@ -419,8 +454,8 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
     : web_contents_(params.web_contents),
       request_source_(params.request_source),
       audio_selection_preferred_(params.audio_selection_preferred),
-      app_name_(params.app_name),
       audio_requested_(params.request_audio),
+      force_audio_on_(params.force_audio_on),
       screen_exclude_system_audio_requested_(params.exclude_system_audio),
       is_screen_audio_offered_(audio_requested_ &&
                                !params.exclude_system_audio &&
@@ -440,8 +475,7 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
       parent_(parent),
       dialog_open_time_(base::TimeTicks::Now()),
       on_picker_destroying_(std::move(params.on_picker_destroying)) {
-  CHECK(!params.force_audio_checkboxes_to_default_checked ||
-        !params.exclude_system_audio);
+  CHECK(!force_audio_on_ || audio_requested_);
   RecordAction(base::UserMetricsAction("GetDisplayMedia.ShowDialog"));
 
 #if BUILDFLAG(IS_MAC)
@@ -497,8 +531,6 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
 
   std::vector<std::pair<std::u16string, std::unique_ptr<View>>> panes;
 
-  // This command-line switch takes precedence over
-  // params.force_audio_checkboxes_to_default_checked.
   const bool tab_capture_audio_default_unchecked =
       base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kTabCaptureAudioDefaultUnchecked);
@@ -536,9 +568,7 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
         std::unique_ptr<views::View> pane = SetupPane(
             DesktopMediaList::Type::kScreen, std::move(list_controller),
             /*audio_offered=*/is_screen_audio_offered_,
-            /*audio_checked=*/
-            params.force_audio_checkboxes_to_default_checked ||
-                system_audio_capture_default_checked,
+            /*audio_checked=*/system_audio_capture_default_checked,
             supports_reselect_button, std::move(screen_scroll_view));
         panes.emplace_back(screen_title_text, std::move(pane));
         break;
@@ -571,9 +601,7 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
         std::unique_ptr<views::View> pane = SetupPane(
             DesktopMediaList::Type::kWindow, std::move(list_controller),
             /*audio_offered=*/IsWindowAudioOffered(),
-            /*audio_checked=*/
-            params.force_audio_checkboxes_to_default_checked ||
-                system_audio_capture_default_checked,
+            /*audio_checked=*/system_audio_capture_default_checked,
             supports_reselect_button, std::move(window_scroll_view));
         panes.emplace_back(window_title_text, std::move(pane));
         break;
@@ -650,6 +678,14 @@ DesktopMediaPickerDialogView::DesktopMediaPickerDialogView(
 
   previously_selected_category_ = GetSelectedTabIndex();
   ConfigureUIForNewPane(previously_selected_category_);
+
+  const std::u16string title = ComputeWindowTitle(
+      params, tabbed_pane_ ? std::nullopt
+                           : std::make_optional(categories_.front().type));
+  SetTitle(title);
+  // Allow breaking the title over multiple lines in order to handle long domain
+  // names.
+  SetTitleView(CreateTitleOriginLabel(title));
 
   bool modal_dialog = MediaPickerCanShowAsWebModal(params.web_contents);
   // Pass `params.context` or fallback to `params.parent` (which Mac callers
@@ -769,16 +805,14 @@ void DesktopMediaPickerDialogView::ConfigureUIForNewPane(int index) {
     return;
   }
 
-  if (audio_requested_ && category.audio_offered) {
+  if (category.pane->AudioOffered()) {
     category.pane->SetAudioSharingApprovedByUser(category.audio_checked);
     if (IsAudioSelectionFeatureEnabled()) {
       category.controller->OnAudioShareToggled(category.audio_checked);
     }
-#if BUILDFLAG(IS_MAC)
-    UpdateAudioPermissionsWarningState(index);
-#endif
   }
 #if BUILDFLAG(IS_MAC)
+  UpdateAudioPermissionsWarningState(index);
   if (category.pane->IsPermissionPaneVisible()) {
     RecordPermissionButtonOpenedAction(category.type);
   }
@@ -834,24 +868,24 @@ void DesktopMediaPickerDialogView::MaybeCreateReselectButtonForPane(
 }
 
 int DesktopMediaPickerDialogView::GetLabelForShareSystemAudioToggle() const {
-  if (IsAudioSelectionFeatureEnabled()) {
-    return suppress_local_audio_playback_
-               ? IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_WITH_MUTE_WARNING_CHECKBOX
-               : IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_CHECKBOX;
-  }
-  if (suppress_local_audio_playback_) {
-    return IDS_DESKTOP_MEDIA_PICKER_AUDIO_SHARE_SCREEN_WITH_MUTE_WARNING;
-  }
 #if BUILDFLAG(IS_WIN)
-  // Due to an API limitation on Windows we must share all output audio
-  // devices when restrict_own_audio_ is used. We use another string for that
-  // scenario.
-  return restrict_own_audio_
-             ? IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_ALL_AUDIO_OUTPUT
-             : IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_SYSTEM_AUDIO;
-#else
-  return IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_SYSTEM_AUDIO;
+  // Due to an API limitation on Windows, all audio output devices are shared
+  // when `restrict_own_audio_` is used. We use a different string for this
+  // scenario than for the others.
+  if (restrict_own_audio_) {
+    return IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_ALL_AUDIO_OUTPUT;
+  }
 #endif
+  const bool audio_selection = IsAudioSelectionFeatureEnabled();
+  if (suppress_local_audio_playback_) {
+    return audio_selection
+               ? IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_WITH_MUTE_WARNING_CHECKBOX
+               : IDS_DESKTOP_MEDIA_PICKER_AUDIO_SHARE_SCREEN_WITH_MUTE_WARNING;
+  }
+  // Default string: `suppress_local_audio_playback_` is false, and
+  // `restrict_own_audio_` is either false or not on Windows.
+  return audio_selection ? IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_CHECKBOX
+                         : IDS_DESKTOP_MEDIA_PICKER_ALSO_SHARE_SYSTEM_AUDIO;
 }
 
 int DesktopMediaPickerDialogView::GetLabelForWindowPaneAudioToggle() const {
@@ -940,25 +974,30 @@ std::unique_ptr<views::View> DesktopMediaPickerDialogView::SetupPane(
     }
   }
 
-  const bool show_audio_recommendation = IsAudioSelectionFeatureEnabled() &&
-                                         audio_selection_preferred_ &&
-                                         audio_offered;
+  const bool show_audio_toggle = audio_requested_ && !force_audio_on_;
+  const bool show_audio_recommendation =
+      show_audio_toggle && IsAudioSelectionFeatureEnabled() &&
+      audio_selection_preferred_ && audio_offered;
 
   const AudioSharingToggleStyle style_audio_toggle =
       IsAudioSelectionFeatureEnabled() ? AudioSharingToggleStyle::kBoxed
                                        : AudioSharingToggleStyle::kDefault;
 
   auto share_audio_view =
-      audio_requested_
+      show_audio_toggle
           ? std::make_unique<ShareAudioView>(
                 GetLabelForAudioToggle(category), category.audio_offered,
                 style_audio_toggle, trigger_audio_permission_check)
           : nullptr;
 
+  const bool enable_audio_permission_warning =
+      audio_requested_ && category.audio_offered;
+
   auto pane = std::make_unique<DesktopMediaPaneView>(
       category.type, std::move(content_view), std::move(share_audio_view),
-      show_audio_recommendation, style_audio_toggle);
-  if (audio_requested_ && audio_offered) {
+      show_audio_recommendation, style_audio_toggle,
+      enable_audio_permission_warning);
+  if (pane->AudioOffered()) {
     pane->SetAudioSharingApprovedByUser(audio_checked);
     pane->SetAudioRecommendationVisible(show_audio_recommendation &&
                                         !audio_checked);
@@ -994,6 +1033,9 @@ bool DesktopMediaPickerDialogView::IsAudioSharingApprovedByUser() const {
   const int index = GetSelectedTabIndex();
   CHECK_GE(index, 0);
   CHECK_LT(static_cast<size_t>(index), categories_.size());
+  if (force_audio_on_) {
+    return categories_[index].audio_offered;
+  }
   return categories_[index].pane &&
          categories_[index].pane->IsAudioSharingApprovedByUser();
 }
@@ -1181,53 +1223,6 @@ gfx::Size DesktopMediaPickerDialogView::CalculatePreferredSize(
   return gfx::Size(
       kDialogViewWidth,
       GetLayoutManager()->GetPreferredHeightForWidth(this, kDialogViewWidth));
-}
-
-void DesktopMediaPickerDialogView::AddedToWidget() {
-  // Allow breaking the title over multiple lines if
-  // DesktopMediaPickerDialogView has a BubbleFrameView in order to handle long
-  // domain names. DesktopMediaPickerDialogView is not guaranteed to have a
-  // BubbleFrameView so this check is needed, but in practice it uses one on all
-  // desktop platforms.
-  //
-  // TODO(420734141): Make DesktopMediaPickerDialogView always have a
-  // BubbleFrameView.
-  if (GetBubbleFrameView()) {
-    SetTitleView(CreateTitleOriginLabel(GetWindowTitle()));
-  }
-}
-
-std::u16string DesktopMediaPickerDialogView::GetWindowTitle() const {
-  if (request_source_ == RequestSource::kGetDisplayMedia) {
-    return l10n_util::GetStringFUTF16(IDS_DISPLAY_MEDIA_PICKER_TITLE,
-                                      app_name_);
-  }
-  if (request_source_ == RequestSource::kGlic) {
-    return l10n_util::GetStringUTF16(IDS_GLIC_SCREEN_PICKER_HEADLINE);
-  }
-  if (request_source_ == RequestSource::kSearchbox) {
-    return l10n_util::GetStringUTF16(IDS_SEARCHBOX_PICKER_HEADLINE);
-  }
-
-  int title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE;
-
-  if (!tabbed_pane_) {
-    switch (categories_.front().type) {
-      case DesktopMediaList::Type::kScreen:
-        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_SCREEN_ONLY;
-        break;
-      case DesktopMediaList::Type::kWindow:
-        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_WINDOW_ONLY;
-        break;
-      case DesktopMediaList::Type::kWebContents:
-        title_id = IDS_DESKTOP_MEDIA_PICKER_TITLE_WEB_CONTENTS_ONLY;
-        break;
-      default:
-        break;
-    }
-  }
-
-  return l10n_util::GetStringUTF16(title_id);
 }
 
 bool DesktopMediaPickerDialogView::IsDialogButtonEnabled(
@@ -1434,7 +1429,11 @@ void DesktopMediaPickerDialogView::UpdateAudioPermissionsWarningState(
     return;
   }
 
-  if (category.pane->IsAudioSharingApprovedByUser()) {
+  const bool audio_will_be_captured =
+      force_audio_on_ ? category.audio_offered
+                      : category.pane->IsAudioSharingApprovedByUser();
+
+  if (audio_will_be_captured) {
     switch (audio_capture_permission_checker_->GetState()) {
       case AudioCapturePermissionChecker::State::kUnknown:
         audio_capture_permission_checker_->RunCheck();

@@ -810,7 +810,11 @@ public class LocationBarMediator
                                     assertNonNull(mProfileSupplier.get()), service);
                         });
             }
-            hintZeroSuggestRefresh();
+            if (shouldSkipDuplicateZeroSuggestPrefetch()) {
+                maybeStartPrewarm();
+            } else {
+                hintZeroSuggestRefresh();
+            }
         }
     }
 
@@ -828,6 +832,10 @@ public class LocationBarMediator
                             Profile profile = mProfileSupplier.get();
                             assert profile != null;
                             templateUrlService.addObserver(this);
+                            if (mIsLensOnOmniboxEnabled != null) {
+                                onTemplateURLServiceChanged();
+                                updateLensButtonVisibility(/* notifyEmbedder= */ true);
+                            }
                             GeolocationHeader.primeLocationForGeoHeaderIfEnabled(
                                     profile, templateUrlService);
                         }));
@@ -1181,13 +1189,10 @@ public class LocationBarMediator
             if (!mNavigator.loadUrl(omniboxLoadUrlParams)) {
                 mIsLoadingUrlFromCurrentInput = false;
             } else {
-                // Without the following postDelayedTask, focusCurrentTab runs on the critical path
-                // of navigation. The following code postpones running focusCurrentTab and
-                // prioritizes running navigation code.
-                PostTask.postDelayedTask(
-                        TaskTraits.UI_USER_VISIBLE,
-                        this::endInputAndFocusCurrentTab,
-                        OmniboxFeatures.sPostDelayedTaskFocusTabTimeMillis.getValue());
+                // Without posting this task, focusCurrentTab runs on the critical path of
+                // navigation. Post it to postpone running focusCurrentTab and prioritize running
+                // navigation code.
+                PostTask.postTask(TaskTraits.UI_USER_VISIBLE, this::endInputAndFocusCurrentTab);
             }
         }
     }
@@ -2411,7 +2416,6 @@ public class LocationBarMediator
     }
 
     private void onHasAttachmentsChanged(boolean hasAttachments) {
-        updateNavigateButtonVisibility();
         updateActivationChip();
     }
 
@@ -2437,13 +2441,13 @@ public class LocationBarMediator
     private void updateNavigateButtonVisibility() {
         boolean isExpandedFusebox =
                 mFuseboxCoordinator.getFuseboxStateSupplier().get() == FuseboxState.EXPANDED;
-        // The navigate button is the original send button. In VISIBLE_SEND, the stateful AI Mode
-        // button takes its place.
+        // The navigate button is the original send button. In a send state, the AI Mode button
+        // takes its place.
         boolean navigateButtonVisible =
                 mUrlHasFocus
                         && isExpandedFusebox
                         && hasTextOrAttachments()
-                        && computeAiModeButtonState() != AiModeButtonState.VISIBLE_SEND;
+                        && !isSendState(computeAiModeButtonState());
         mLocationBarLayout.setNavigateButtonVisibility(navigateButtonVisible);
     }
 
@@ -2705,7 +2709,6 @@ public class LocationBarMediator
         }
         mLocationBarLayout.onFulfillmentModeChanged(fulfillmentMode);
         updateDeleteButtonVisibility();
-        updateNavigateButtonVisibility();
         updateActivationChip();
     }
 
@@ -2872,10 +2875,8 @@ public class LocationBarMediator
             if (fuseboxHandled) return true;
         }
 
-        boolean isTypedStateConventionalRequest =
-                mCurrentInput != null
-                        && !mCurrentInput.isInZeroPrefixContext()
-                        && mCurrentInput.isConventionalRequestType();
+        boolean isFirstItemSelectedByDefault =
+                mAutocompleteCoordinator.isFirstItemSelectedByDefault();
         if (mSelectionController.isAutocompleteListSelected()) {
             if (isActivation) {
                 return mAutocompleteCoordinator.handleKeyEvent(keyCode, event);
@@ -2884,19 +2885,27 @@ public class LocationBarMediator
             Integer positionBeforeHandle = mAutocompleteCoordinator.getSelectedIndex();
             boolean autocompleteHandled = mAutocompleteCoordinator.handleKeyEvent(keyCode, event);
             Integer positionAfterHandle = mAutocompleteCoordinator.getSelectedIndex();
-            boolean autocompleteSelectionMovedFromSecondToFirst =
+            boolean autocompleteSelectionMovedToFirst =
                     Objects.requireNonNullElse(positionAfterHandle, -1) == 0
-                            && Objects.requireNonNullElse(positionBeforeHandle, -1) == 1;
+                            && Objects.requireNonNullElse(positionBeforeHandle, -1) > 0;
             if (!autocompleteHandled) {
                 mAutocompleteCoordinator.resetSelection();
                 if (mCurrentInput != null && mCurrentInput.isInZeroPrefixContext()) {
                     mCurrentInput.setUserText("");
                     pushUrlBarDataFromCurrentInput();
+                    mCurrentInput.setPreviewMatchUrl(null);
+                    updateButtonVisibility();
                 }
-            } else if (isTypedStateConventionalRequest
+            } else if (isFirstItemSelectedByDefault
                     && isBackwardsTab
-                    && autocompleteSelectionMovedFromSecondToFirst) {
+                    && autocompleteSelectionMovedToFirst) {
+                // Ensure default-match preview state (e.g. previewMatchUrl / AIM chip visibility)
+                // is synchronized before moving selection if view 0 was scrolled offscreen.
+                mAutocompleteCoordinator.resetSelection();
                 mSelectionController.selectPreviousItem();
+                if (mSelectionController.getSelectedView() == mFuseboxAttachmentsSelectableView) {
+                    mFuseboxCoordinator.selectLastAttachment();
+                }
             }
 
             if (autocompleteHandled) return true;
@@ -2927,14 +2936,17 @@ public class LocationBarMediator
                 // We just moved backwards to the autocomplete list. The last item of that list
                 // should be selected.
                 boolean autocompleteHasSelectableItems = mAutocompleteCoordinator.selectLastItem();
-                // Special case to avoid selecting an empty suggestions list: move past it if it's
-                // empty.
+                // Move past the autocomplete list if it is empty, or if it only contains the first
+                // item when that item is already selected simultaneously with the URL bar.
                 if (!autocompleteHasSelectableItems) {
                     mSelectionController.selectPreviousItem();
+                } else if (isFirstItemSelectedByDefault
+                        && mAutocompleteCoordinator.isFirstItemSelected()) {
+                    mAutocompleteCoordinator.resetSelection();
+                    mSelectionController.selectPreviousItem();
                 }
-                mAutocompleteCoordinator.selectLastItem();
-            } else if (mSelectionController.getSelectedView()
-                    == mFuseboxAttachmentsSelectableView) {
+            }
+            if (mSelectionController.getSelectedView() == mFuseboxAttachmentsSelectableView) {
                 mFuseboxCoordinator.selectLastAttachment();
             }
         } else if (isForwardTab) {
@@ -2947,14 +2959,14 @@ public class LocationBarMediator
                 // empty.
                 if (!autocompleteHasSelectableItems) {
                     mSelectionController.selectNextItem();
-                } else if (isTypedStateConventionalRequest) {
-                    // Special case for the typed state, where we support nested, simultaneous
-                    // selection. The first item of the autocomplete list is selected at the same
-                    // time
-                    // as the url bar. To avoid needing to tab an extra time to go past this view or
-                    // to
-                    // its own nested selection, we re-handle the event.
-                    mAutocompleteCoordinator.handleKeyEvent(keyCode, event);
+                } else if (isFirstItemSelectedByDefault) {
+                    // Special case when the first item of the autocomplete list is selected
+                    // simultaneously with the url bar. To avoid needing to tab an extra time to go
+                    // past this view or to its own nested selection, we re-handle the event.
+                    if (!mAutocompleteCoordinator.handleKeyEvent(keyCode, event)) {
+                        mAutocompleteCoordinator.resetSelection();
+                        mSelectionController.selectNextItem();
+                    }
                 }
             } else if (mSelectionController.getSelectedView()
                     == mFuseboxAttachmentsSelectableView) {
@@ -3167,6 +3179,23 @@ public class LocationBarMediator
         if (mAutocompleteCoordinator == null || !mNativeInitialized) return;
         AutocompleteCoordinator.prefetchZeroSuggestResults(
                 assumeNonNull(mProfileSupplier.get()), mLocationBarDataProvider);
+    }
+
+    private void maybeStartPrewarm() {
+        if (mAutocompleteCoordinator == null || !mNativeInitialized) return;
+        AutocompleteCoordinator.maybeStartPrewarm(
+                assumeNonNull(mProfileSupplier.get()), mLocationBarDataProvider);
+    }
+
+    /**
+     * Returns whether the duplicate focus-time zero-suggest prefetch should be skipped because the
+     * on-focus zero-suggest request is already running.
+     */
+    private boolean shouldSkipDuplicateZeroSuggestPrefetch() {
+        return OmniboxFeatures.isSkipDuplicateZpsPrefetchEnabled()
+                && mCurrentInput != null
+                && mCurrentInput.getAutocompleteState() == AutocompleteState.ENABLED
+                && mCurrentInput.isInZeroPrefixContext();
     }
 
     // TemplateUrlService.TemplateUrlServiceObserver implementation
@@ -3404,9 +3433,7 @@ public class LocationBarMediator
      */
     @VisibleForTesting
     /* package */ boolean userInputDiffersFromInitial() {
-        return mCurrentInput != null
-                && (mCurrentInput.getSiteSearchData() != null
-                        || !mCurrentInput.getUserText().equals(mCurrentInput.getInitialUserText()));
+        return mCurrentInput != null && mCurrentInput.userInputDiffersFromInitial();
     }
 
     /** Clear focus from the url bar if we haven't already. */
@@ -3686,6 +3713,7 @@ public class LocationBarMediator
         return mLensController.isLensEnabled(
                 new LensQueryParams.Builder(
                                 lensEntryPoint, mLocationBarDataProvider.isIncognito(), mIsTablet)
+                        .withTemplateUrlService(mTemplateUrlServiceSupplier.get())
                         .build());
     }
 
@@ -3917,10 +3945,30 @@ public class LocationBarMediator
         updateAiModeButtonIcons(computeAiModeButtonState());
     }
 
+    private static boolean isSendState(@AiModeButtonState int state) {
+        return state == AiModeButtonState.VISIBLE_ACTIVE_SEND
+                || state == AiModeButtonState.VISIBLE_INACTIVE_SEND;
+    }
+
     private void updateAiModeButtonIcons(@AiModeButtonState int state) {
         if (mAiModeButtonIcon == null) return;
-        mLocationBarLayout.setAiModeButtonIcons(
-                mAiModeButtonIcon, mTintAiModeButtonIcon, state == AiModeButtonState.VISIBLE_SEND);
+        boolean isCompact = mLocationBarLayout.isActivationChipCompact();
+        if (isSendState(state)) {
+            Drawable sendIcon =
+                    mResourceProvider.getDrawable(R.drawable.ic_arrow_forward_accent1_24dp);
+            mLocationBarLayout.setAiModeButtonStartIcon(
+                    isCompact ? sendIcon.mutate() : null, /* tintWithTextColor= */ true);
+            mLocationBarLayout.setAiModeButtonEndIcon(isCompact ? null : sendIcon);
+        } else if (state == AiModeButtonState.VISIBLE_ACTIVE
+                && !isCompact
+                && OmniboxFeatures.isStatefulAiModeButtonExitIconEnabled()) {
+            mLocationBarLayout.setAiModeButtonStartIcon(null, /* tintWithTextColor= */ false);
+            mLocationBarLayout.setAiModeButtonEndIcon(
+                    mResourceProvider.getDrawable(R.drawable.material_ic_close_24dp));
+        } else {
+            mLocationBarLayout.setAiModeButtonStartIcon(mAiModeButtonIcon, mTintAiModeButtonIcon);
+            mLocationBarLayout.setAiModeButtonEndIcon(null);
+        }
     }
 
     /* package */ void updateActivationChip() {
@@ -3931,13 +3979,16 @@ public class LocationBarMediator
         mActivationChipVisibilitySupplier.set(state != AiModeButtonState.HIDDEN);
         updateUrlBarAccessibilityOrder(state != AiModeButtonState.HIDDEN);
         updateActivationChipCompact();
+        // The navigate button is hidden while the AI Mode button is in a send state.
+        updateNavigateButtonVisibility();
     }
 
     /**
      * Derives how the AI Mode button should be presented from where the current query will be
      * fulfilled and whether there is content to submit. Without {@link
-     * OmniboxFeatures#isStatefulAiModeButtonEnabled()}, the button is only ever {@link
-     * AiModeButtonState#HIDDEN} or {@link AiModeButtonState#VISIBLE_INACTIVE}.
+     * OmniboxFeatures#isStatefulAiModeButtonEnabled()}, the button is hidden during AI Mode
+     * fulfillment. During SRP fulfillment it stays unpressed, and shows the send arrow when {@link
+     * #canSubmitToAiModeFromSrp()}.
      */
     /* package */ @AiModeButtonState
     int computeAiModeButtonState() {
@@ -3948,15 +3999,17 @@ public class LocationBarMediator
                 return AiModeButtonState.HIDDEN;
             }
             return hasTextOrAttachments()
-                    ? AiModeButtonState.VISIBLE_SEND
+                    ? AiModeButtonState.VISIBLE_ACTIVE_SEND
                     : AiModeButtonState.VISIBLE_ACTIVE;
         }
         // Queries fulfilled on the SRP keep the button unpressed, even for implicit AI Mode or
-        // SRP-routed tools.
+        // SRP-routed tools. Like desktop, it shows the send arrow once there is content to submit.
         @AutocompleteRequestType int requestType = mCurrentInput.getRequestType();
         if (requestType == AutocompleteRequestType.SEARCH
                 || ToolModeUtils.isAimRequest(requestType)) {
-            return AiModeButtonState.VISIBLE_INACTIVE;
+            return canSubmitToAiModeFromSrp()
+                    ? AiModeButtonState.VISIBLE_INACTIVE_SEND
+                    : AiModeButtonState.VISIBLE_INACTIVE;
         }
         return AiModeButtonState.HIDDEN;
     }
@@ -3993,13 +4046,29 @@ public class LocationBarMediator
     }
 
     /**
+     * Returns whether the unpressed AI Mode button submits the SRP-fulfilled query to AI Mode, like
+     * desktop. This needs Google's Fusebox with dynamic fulfillment, and text the user entered or
+     * attachments. The unchanged page URL does not count, and third party engines keep navigating
+     * to their own AI Mode destination.
+     */
+    private boolean canSubmitToAiModeFromSrp() {
+        if (!mIsFuseboxEligible || !OmniboxFeatures.isDynamicAimFulfillmentEnabled()) {
+            return false;
+        }
+        boolean hasEnteredText =
+                !isUrlBarTextUnchanged()
+                        && !TextUtils.isEmpty(mUrlCoordinator.getTextWithAutocomplete());
+        return hasEnteredText || mFuseboxCoordinator.getHasAttachmentsSupplier().get();
+    }
+
+    /**
      * Updates the AI Mode button's accessibility label and tooltip to describe its click action.
      */
     private void updateAiModeButtonLabels(@AiModeButtonState int state) {
         @Nullable String label;
         @Nullable String tooltip;
         switch (state) {
-            case AiModeButtonState.VISIBLE_SEND -> {
+            case AiModeButtonState.VISIBLE_ACTIVE_SEND -> {
                 label = mResourceProvider.getString(R.string.ntp_compose_send_a11y_label);
                 tooltip = label;
             }
@@ -4007,6 +4076,7 @@ public class LocationBarMediator
                 label = mResourceProvider.getString(R.string.ntp_compose_exit_a11y_label);
                 tooltip = label;
             }
+            // Like desktop, the unpressed send state keeps the enter AI Mode label.
             default -> {
                 label = mAiModeButtonUiConfig != null ? mAiModeButtonUiConfig.a11yLabel : null;
                 tooltip = mAiModeButtonUiConfig != null ? mAiModeButtonUiConfig.tooltip : null;
@@ -4073,14 +4143,26 @@ public class LocationBarMediator
 
         switch (computeAiModeButtonState()) {
             case AiModeButtonState.VISIBLE_INACTIVE -> enterAiMode(viaKeyboard);
+            case AiModeButtonState.VISIBLE_INACTIVE_SEND -> {
+                activateExplicitAiMode(viaKeyboard);
+                mSelectionController.reset();
+                mUrlCoordinator.dispatchGoEvent();
+            }
             // Unlike the delete button, exits even with a custom tool active, matching desktop.
             case AiModeButtonState.VISIBLE_ACTIVE -> exitAiMode();
-            case AiModeButtonState.VISIBLE_SEND -> mUrlCoordinator.dispatchGoEvent();
+            case AiModeButtonState.VISIBLE_ACTIVE_SEND -> {
+                mSelectionController.reset();
+                mUrlCoordinator.dispatchGoEvent();
+            }
         }
     }
 
+    /**
+     * Records the AI Mode entrypoint metrics, switches the session to explicit AI Mode, and routes
+     * the request to AI Mode.
+     */
     @RequiresNonNull("mCurrentInput")
-    private void enterAiMode(boolean viaKeyboard) {
+    private void activateExplicitAiMode(boolean viaKeyboard) {
         boolean userTextPresent =
                 !isUrlBarTextUnchanged()
                         && (!TextUtils.isEmpty(mCurrentInput.getUserText())
@@ -4100,6 +4182,11 @@ public class LocationBarMediator
             mCurrentInput.setRequestType(AutocompleteRequestType.AI_MODE);
         }
         FuseboxMetrics.notifyAiModeActivated(AiModeActivationSource.DEDICATED_BUTTON);
+    }
+
+    @RequiresNonNull("mCurrentInput")
+    private void enterAiMode(boolean viaKeyboard) {
+        activateExplicitAiMode(viaKeyboard);
 
         if (maybeLoadAiModeNavigationUrl()) return;
 

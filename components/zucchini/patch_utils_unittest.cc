@@ -9,11 +9,14 @@
 #include <iterator>
 #include <vector>
 
+#include "base/check_op.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace zucchini {
 
-constexpr int RADIUS = 4;
+namespace {
+
+constexpr int kRadius = 4;
 
 template <class T, class EncodeFunc, class DecodeFunc>
 void TestEncodeDecodeImpl(const std::vector<T>& centers,
@@ -24,8 +27,8 @@ void TestEncodeDecodeImpl(const std::vector<T>& centers,
   std::vector<T> values;
   for (T center : centers) {
     // Test the neighborhood values |centers|.
-    T start = center - RADIUS;
-    for (int inc = 0; inc <= (RADIUS * 2); ++inc) {
+    T start = center - kRadius;
+    for (int inc = 0; inc <= (kRadius * 2); ++inc) {
       T value = start + inc;
       encode_func(value, std::back_inserter(buffer));
       values.push_back(value);
@@ -34,7 +37,7 @@ void TestEncodeDecodeImpl(const std::vector<T>& centers,
 
   auto it = buffer.begin();
   for (T expected : values) {
-    T value = T(-1);  // Fill with 1-bits to ensure proper overwrite.
+    T value = static_cast<T>(-1);  // All 1-bits, to catch missed writes.
     auto res = decode_func(it, buffer.end(), &value);
     EXPECT_NE(0, res);
     EXPECT_EQ(expected, value);
@@ -42,10 +45,10 @@ void TestEncodeDecodeImpl(const std::vector<T>& centers,
   }
   EXPECT_EQ(it, buffer.end());
 
-  T value = T(-1);
+  T value = static_cast<T>(-1);
   auto res = decode_func(it, buffer.end(), &value);
   EXPECT_EQ(0, res);
-  EXPECT_EQ(T(-1), value);
+  EXPECT_EQ(static_cast<T>(-1), value);
 }
 
 template <class T>
@@ -73,97 +76,99 @@ void PushPowersOf2AndNegations(int lo_bit,
                                std::vector<T>* out) {
   for (int bit = lo_bit; bit <= hi_bit; ++bit) {
     T v = static_cast<T>(1) << bit;
-    DCHECK_GT(v, static_cast<T>(RADIUS));
+    DCHECK_GT(v, static_cast<T>(kRadius));
     out->push_back(v);
     out->push_back(subtract_from - v);
   }
 }
 
+}  // namespace
+
 // "Center" values of EncodeDecode*() tests are chosen to avoid underflow /
-// overflow when shifted by [-RADIUS, RADIUS].
+// overflow when shifted by [-kRadius, kRadius].
 TEST(PatchUtilsTest, EncodeDecodeVarUInt32) {
-  std::vector<uint32_t> centers = {RADIUS, UINT32_MAX - RADIUS};
+  std::vector<uint32_t> centers = {kRadius, UINT32_MAX - kRadius};
   PushPowersOf2AndNegations<uint32_t>(3, 30, UINT32_MAX, &centers);
   centers.push_back(UINT32_MAX >> 1);
   TestEncodeDecodeVarUInt<uint32_t>(centers);
 }
 
 TEST(PatchUtilsTest, EncodeDecodeVarInt32) {
-  std::vector<int32_t> centers = {RADIUS, -1 - RADIUS};
+  std::vector<int32_t> centers = {kRadius, -1 - kRadius};
   PushPowersOf2AndNegations<int32_t>(3, 30, 0, &centers);
-  centers.push_back(INT32_MIN + RADIUS);
-  centers.push_back(INT32_MAX - RADIUS);
+  centers.push_back(INT32_MIN + kRadius);
+  centers.push_back(INT32_MAX - kRadius);
   TestEncodeDecodeVarInt<int32_t>(centers);
 }
 
 TEST(PatchUtilsTest, EncodeDecodeVarUInt64) {
-  std::vector<uint64_t> centers = {RADIUS, UINT64_MAX - RADIUS};
+  std::vector<uint64_t> centers = {kRadius, UINT64_MAX - kRadius};
   PushPowersOf2AndNegations<uint64_t>(3, 62, UINT64_MAX, &centers);
   centers.push_back(UINT64_MAX >> 1);
   TestEncodeDecodeVarUInt<uint64_t>(centers);
 }
 
 TEST(PatchUtilsTest, EncodeDecodeVarInt64) {
-  std::vector<int64_t> centers = {RADIUS, -1LL - RADIUS};
-  PushPowersOf2AndNegations<int64_t>(3, 62, 0LL, &centers);
-  centers.push_back(INT64_MIN + RADIUS);
-  centers.push_back(INT64_MAX - RADIUS);
+  std::vector<int64_t> centers = {kRadius, -1 - kRadius};
+  PushPowersOf2AndNegations<int64_t>(3, 62, 0, &centers);
+  centers.push_back(INT64_MIN + kRadius);
+  centers.push_back(INT64_MAX - kRadius);
   TestEncodeDecodeVarInt<int64_t>(centers);
 }
 
 TEST(PatchUtilsTest, DecodeVarUInt32Malformed) {
-  constexpr uint32_t kUninit = static_cast<uint32_t>(-1LL);
+  constexpr uint32_t kUninit = static_cast<uint32_t>(-1);
 
   // Output variable to ensure that on failure, the output variable is not
   // written to.
-  uint32_t value = uint32_t(-1);
+  uint32_t value = kUninit;
 
-  auto TestDecodeVarInt = [&value](const std::vector<uint8_t>& buffer) {
+  auto test_decode_var_int = [&value](const std::vector<uint8_t>& buffer) {
     value = kUninit;
     return DecodeVarUInt(buffer.begin(), buffer.end(), &value);
   };
 
   // Exhausted.
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>{}));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>{}));
   EXPECT_EQ(kUninit, value);
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>(4, 128)));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>(4, 128)));
   EXPECT_EQ(kUninit, value);
 
   // Overflow.
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>(6, 128)));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>(6, 128)));
   EXPECT_EQ(kUninit, value);
-  EXPECT_EQ(0, TestDecodeVarInt({128, 128, 128, 128, 128, 42}));
+  EXPECT_EQ(0, test_decode_var_int({128, 128, 128, 128, 128, 42}));
   EXPECT_EQ(kUninit, value);
 
   // Following are pathological cases that are not handled for simplicity,
   // hence decoding is expected to be successful.
-  EXPECT_NE(0, TestDecodeVarInt({128, 128, 128, 128, 16}));
-  EXPECT_EQ(uint32_t(0), value);
-  EXPECT_NE(0, TestDecodeVarInt({128, 128, 128, 128, 32}));
-  EXPECT_EQ(uint32_t(0), value);
-  EXPECT_NE(0, TestDecodeVarInt({128, 128, 128, 128, 64}));
-  EXPECT_EQ(uint32_t(0), value);
+  EXPECT_NE(0, test_decode_var_int({128, 128, 128, 128, 16}));
+  EXPECT_EQ(0U, value);
+  EXPECT_NE(0, test_decode_var_int({128, 128, 128, 128, 32}));
+  EXPECT_EQ(0U, value);
+  EXPECT_NE(0, test_decode_var_int({128, 128, 128, 128, 64}));
+  EXPECT_EQ(0U, value);
 }
 
 TEST(PatchUtilsTest, DecodeVarUInt64Malformed) {
   constexpr uint64_t kUninit = static_cast<uint64_t>(-1);
 
   uint64_t value = kUninit;
-  auto TestDecodeVarInt = [&value](const std::vector<uint8_t>& buffer) {
+  auto test_decode_var_int = [&value](const std::vector<uint8_t>& buffer) {
     value = kUninit;
     return DecodeVarUInt(buffer.begin(), buffer.end(), &value);
   };
 
   // Exhausted.
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>{}));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>{}));
   EXPECT_EQ(kUninit, value);
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>(9, 128)));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>(9, 128)));
   EXPECT_EQ(kUninit, value);
 
   // Overflow.
-  EXPECT_EQ(0, TestDecodeVarInt(std::vector<uint8_t>(10, 128)));
+  EXPECT_EQ(0, test_decode_var_int(std::vector<uint8_t>(10, 128)));
   EXPECT_EQ(kUninit, value);
-  EXPECT_EQ(0, TestDecodeVarInt(
+  EXPECT_EQ(0, test_decode_var_int(
                    {128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 42}));
   EXPECT_EQ(kUninit, value);
 }

@@ -25,6 +25,7 @@
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/ui/profiles/profile_picker_flow_delegate.h"
+#include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/webui/signin/signin_ui_error.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/profile_waiter.h"
@@ -34,6 +35,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/primary_account_mutator.h"
+#include "components/subscription_eligibility/ai_subscription_tier_names.h"
 #include "components/supervised_user/core/browser/supervised_user_test_environment.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_web_contents_factory.h"
@@ -62,12 +64,22 @@ void VerifyProfileEntry(const base::DictValue& dict,
   EXPECT_EQ(dict.FindString("avatarBadge")->empty(),
             entry->GetIsManaged() != signin::Tribool::kTrue &&
                 !entry->IsSupervised());
+  std::u16string expected_label = l10n_util::GetStringFUTF16(
+      entry->IsSupervised() ? IDS_PROFILE_PICKER_PROFILE_CARD_LABEL_SUPERVISED
+                            : IDS_PROFILE_PICKER_PROFILE_CARD_LABEL,
+      entry->GetLocalProfileName());
+  // Profiles with an AI subscription tier show a gradient avatar ring, and
+  // their label mentions the membership.
+  const bool expect_ring =
+      GetAvatarAiDecorationForTier(entry->GetAiSubscriptionTier())
+          .show_decoration;
+  EXPECT_EQ(*dict.FindBool("hasAvatarRing"), expect_ring);
+  if (expect_ring) {
+    expected_label = l10n_util::GetStringFUTF16(
+        IDS_PROFILE_AVATAR_NAME_WITH_AI_MEMBERSHIP, expected_label);
+  }
   EXPECT_EQ(*dict.FindString("profileCardButtonLabel"),
-            base::UTF16ToUTF8(l10n_util::GetStringFUTF16(
-                (entry->IsSupervised()
-                     ? IDS_PROFILE_PICKER_PROFILE_CARD_LABEL_SUPERVISED
-                     : IDS_PROFILE_PICKER_PROFILE_CARD_LABEL),
-                entry->GetLocalProfileName())));
+            base::UTF16ToUTF8(expected_label));
 }
 
 }  // namespace
@@ -458,6 +470,28 @@ TEST_F(SupervisedProfilePickerHandlerTest,
   // The method contains checks for the avatar badge.
   VerifyProfileListWasPushed({profile});
   web_ui()->ClearTrackedCalls();
+}
+
+TEST_F(SupervisedProfilePickerHandlerTest, SupervisedProfileWithAiRing) {
+  base::test::ScopedFeatureList feature_list{
+      switches::kEnableAiSubscriptionAvatarRing};
+  ProfileAttributesEntry* profile = CreateTestingProfile("A");
+  supervised_user::SupervisedUserTestEnvironment::EnableSupervisedAccount(
+      GetIdentityManagerForProfile(profile));
+
+  InitializeMainViewAndVerifyProfileList({profile});
+  web_ui()->ClearTrackedCalls();
+
+  // A supervised profile with an AI subscription shows both the supervision
+  // badge and the AI ring, and its label mentions both.
+  profile->SetAiSubscriptionTier(1);
+  // Checks the supervised + AI membership label, badge and ring state.
+  VerifyProfileListWasPushed({profile});
+
+  // Make sure this test actually covers the AI ring.
+  const base::DictValue& profile_state =
+      web_ui()->call_data().back()->arg2()->GetList()[0].GetDict();
+  EXPECT_TRUE(*profile_state.FindBool("hasAvatarRing"));
 }
 
 TEST_F(ProfilePickerHandlerTest, UpdateProfileOrder) {
@@ -1016,9 +1050,9 @@ TEST_F(ProfilePickerHandlerTest, DispatchesActionsToBoundFlowDelegate) {
 
   // Without a bound delegate, flow messages are safe no-ops and do not record
   // profile launch metrics.
-  ASSERT_EQ(
-      ProfilePickerFlowDelegate::FromWebContents(web_ui()->GetWebContents()),
-      nullptr);
+  ASSERT_EQ(ProfilePickerFlowDelegate::FromWebContentsForTesting(
+                web_ui()->GetWebContents()),
+            nullptr);
   {
     base::HistogramTester histogram_tester;
     base::ListValue args;

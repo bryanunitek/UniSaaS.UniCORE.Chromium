@@ -65,6 +65,7 @@
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
 #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
 #include "third_party/omnibox_proto/groups.pb.h"
+#include "third_party/omnibox_proto/suggest_template_info.pb.h"
 #include "ui/base/device_form_factor.h"
 #include "ui/base/l10n/l10n_util.h"
 
@@ -95,11 +96,89 @@ bool IsDesktopAndroidNtpComposebox(
           page_classification == OmniboxEventProto::NTP_COMPOSEBOX_PREFETCH);
 }
 
+// Applies per-arm section header and shortcut label rules for mobile contextual
+// suggestions on Android web zero-prefix results, keeping the shortcut and
+// server suggestions in a single visual section card.
+void FinalizeMobileContextualSection(
+    ACMatches& matches,
+    omnibox::GroupConfigMap& suggestion_groups_map) {
+  const auto& config =
+      omnibox_feature_configs::MobileContextualSuggestions::Get();
+  if (config.AskShortcutLimit() == 0) {
+    return;
+  }
+
+  bool has_contextual_suggestions = false;
+  bool has_contextual_action = false;
+  for (const auto& match : matches) {
+    if (match.suggestion_group_id == omnibox::GROUP_CONTEXTUAL_SEARCH) {
+      has_contextual_suggestions = true;
+    } else if (match.suggestion_group_id ==
+               omnibox::GROUP_CONTEXTUAL_SEARCH_ACTION) {
+      has_contextual_action = true;
+    }
+  }
+  if (!has_contextual_suggestions && !has_contextual_action) {
+    return;
+  }
+
+  const bool show_header =
+      config.ShowSectionTitle() && has_contextual_suggestions;
+
+  auto& action_group =
+      suggestion_groups_map[omnibox::GROUP_CONTEXTUAL_SEARCH_ACTION];
+  action_group.clear_header_text();
+  if (has_contextual_suggestions) {
+    auto& suggestions_group =
+        suggestion_groups_map[omnibox::GROUP_CONTEXTUAL_SEARCH];
+    action_group.set_section(suggestions_group.section());
+    suggestions_group.clear_header_text();
+    if (show_header) {
+      auto& header_group = (config.AskShortcutFirst() && has_contextual_action)
+                               ? action_group
+                               : suggestions_group;
+      header_group.set_header_text(l10n_util::GetStringUTF8(
+          IDS_CONTEXTUAL_SEARCH_OPEN_LENS_ACTION_LABEL));
+    }
+  }
+
+  const std::u16string shortcut_label = l10n_util::GetStringUTF16(
+      show_header ? IDS_CONTEXTUAL_SEARCH_ASK_OWN_QUESTION
+                  : IDS_CONTEXTUAL_SEARCH_OPEN_LENS_ACTION_LABEL);
+  for (auto& match : matches) {
+    if (match.suggestion_group_id == omnibox::GROUP_CONTEXTUAL_SEARCH_ACTION) {
+      match.contents = shortcut_label;
+      match.contents_class = {{0, ACMatchClassification::NONE}};
+      match.description.clear();
+      match.description_class.clear();
+      match.fill_into_edit = shortcut_label;
+      if (!match.suggest_template) {
+        match.suggest_template.emplace();
+      }
+      match.suggest_template->set_type_icon(
+          omnibox::SuggestTemplateInfo::SEARCH_LOOP_WITH_SPARKLE);
+    } else if (match.suggestion_group_id == omnibox::GROUP_CONTEXTUAL_SEARCH) {
+      match.description.clear();
+      match.description_class.clear();
+      if (!match.suggest_template) {
+        match.suggest_template.emplace();
+      }
+      if (!match.suggest_template->has_type_icon() ||
+          match.suggest_template->type_icon() ==
+              omnibox::SuggestTemplateInfo::ICON_TYPE_UNSPECIFIED) {
+        match.suggest_template->set_type_icon(
+            omnibox::SuggestTemplateInfo::SUB_ARROW_RIGHT);
+      }
+    }
+  }
+}
+
 // Rotates |it| to be in the front of |matches|.
 // |it| must be a valid iterator of |matches| or equal to |matches->end()|.
 void RotateMatchToFront(ACMatches::iterator it, ACMatches* matches) {
-  if (it == matches->end())
+  if (it == matches->end()) {
     return;
+  }
 
   auto next = std::next(it);
   std::rotate(matches->begin(), it, next);
@@ -172,8 +251,9 @@ size_t AutocompleteResult::GetMaxMatches(
 
 // When the user types '@', show 9, instead of the usual 8, matches on desktop.
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-  if (featured_keyword_mode == AutocompleteInput::FeaturedKeywordMode::kExact)
+  if (featured_keyword_mode == AutocompleteInput::FeaturedKeywordMode::kExact) {
     return kMaxFeaturedKeywordAutocompleteMatches;
+  }
 #endif
 
   // If we're interested in the zero suggest match limit, return it.
@@ -194,8 +274,9 @@ size_t AutocompleteResult::GetMaxMatches(
 // static
 size_t AutocompleteResult::GetDynamicMaxMatches() {
   constexpr const int kDynamicMaxMatchesLimit = is_android_mobile ? 15 : 10;
-  if (!base::FeatureList::IsEnabled(omnibox::kDynamicMaxAutocomplete))
+  if (!base::FeatureList::IsEnabled(omnibox::kDynamicMaxAutocomplete)) {
     return AutocompleteResult::GetMaxMatches();
+  }
   return base::GetFieldTrialParamByFeatureAsInt(
       omnibox::kDynamicMaxAutocomplete,
       OmniboxFieldTrial::kDynamicMaxAutocompleteIncreasedLimitParam,
@@ -252,14 +333,16 @@ void AutocompleteResult::TransferOldMatches(const AutocompleteInput& input,
            old_match.type == omnibox::AutocompleteMatchType::kTileSuggestion;
   });
 
-  if (old_matches->empty())
+  if (old_matches->empty()) {
     return;
+  }
 
   if (empty()) {
     // If we've got no matches we can copy everything from the last result.
     SwapMatchesWith(old_matches);
-    for (auto& match : *this)
+    for (auto& match : *this) {
       match.from_previous = true;
+    }
     return;
   }
 
@@ -305,8 +388,9 @@ void AutocompleteResult::TransferOldMatches(const AutocompleteInput& input,
   // `SetAllowedToBeDefault()` here is only intended to make
   // `allowed_to_be_default` more conservative (true -> false, not vice versa).
   for (auto& m : matches_) {
-    if (!m.from_previous)
+    if (!m.from_previous) {
       continue;
+    }
     if (input.prevent_inline_autocomplete() && m.allowed_to_be_default_match) {
       m.SetAllowedToBeDefault(input);
     } else {
@@ -342,11 +426,11 @@ void AutocompleteResult::AppendMatches(const ACMatches& matches) {
     // IPH matches intentionally append trailing whitespace to their `contents`
     // in order to visually space it from their `iph_link_text`.
     if (match.iph_type == IphType::kNone) {
-      DCHECK_EQ(AutocompleteMatch::SanitizeString(match.contents),
+      DCHECK_EQ(AutocompleteInput::SanitizeString(match.contents),
                 match.contents)
           << debug_stream.str();
     }
-    DCHECK_EQ(AutocompleteMatch::SanitizeString(match.description),
+    DCHECK_EQ(AutocompleteInput::SanitizeString(match.description),
               match.description)
         << debug_stream.str();
     const bool valid_destination_url =
@@ -370,8 +454,9 @@ void AutocompleteResult::Sort(
     const AutocompleteInput& input,
     TemplateURLService* template_url_service,
     std::optional<AutocompleteMatch> default_match_to_preserve) {
-  if (!is_ios)
+  if (!is_ios) {
     DemoteOnDeviceSearchSuggestions();
+  }
 
   const auto& page_classification = input.current_page_classification();
   CompareWithDemoteByType<AutocompleteMatch> comparing_object(
@@ -409,8 +494,9 @@ void AutocompleteResult::Sort(
                      GetMatchComparisonFields(match, is_composebox_aim) &&
                  match.allowed_to_be_default_match;
         });
-    if (preserved_default_match != matches_.end())
+    if (preserved_default_match != matches_.end()) {
       top_match = preserved_default_match;
+    }
   }
 
   // URL paths may be case sensitive, so let the URL-what-you-typed match be
@@ -520,6 +606,7 @@ void AutocompleteResult::SortAndCull(
   // If at zero suggest or `kGroupingFrameworkForNonZPS` is enabled and the
   // current input & platform are supported, delegate to the framework.
   if (is_zero_suggest) {
+    bool finalize_mobile_contextual_section = false;
     PSections sections;
     if (is_android_any &&
         page_classification == metrics::OmniboxEventProto::ANDROID_HUB) {
@@ -532,8 +619,8 @@ void AutocompleteResult::SortAndCull(
           std::make_unique<AndroidTabSearchZPSSection>(suggestion_groups_map_));
     } else if (is_android_any &&
                omnibox::IsAndroidWidget(page_classification)) {
-      sections.push_back(
-          std::make_unique<AndroidWebZpsSection>(suggestion_groups_map_));
+      sections.push_back(std::make_unique<AndroidWidgetZpsSection>(
+          suggestion_groups_map_, mia_enabled));
     } else if (is_android_any && omnibox::IsComposebox(page_classification) &&
                !IsDesktopAndroidNtpComposebox(page_classification)) {
 #if BUILDFLAG(IS_ANDROID)
@@ -572,6 +659,7 @@ void AutocompleteResult::SortAndCull(
             mobile_contextual.arm !=
                 omnibox_feature_configs::MobileContextualSuggestions::Arm::
                     kMvtAblation) {
+          finalize_mobile_contextual_section = true;
           if (mobile_contextual.AskShortcutFirst()) {
             sections.push_back(
                 std::make_unique<AndroidWebZpsContextualAskTopSection>(
@@ -795,6 +883,9 @@ void AutocompleteResult::SortAndCull(
       }
     }
     matches_ = Section::GroupMatches(std::move(sections), matches_);
+    if (finalize_mobile_contextual_section) {
+      FinalizeMobileContextualSection(matches_, suggestion_groups_map_);
+    }
   } else if (use_grouping_for_non_zps) {
     PSections sections;
     if (is_android_any &&
@@ -1079,10 +1170,11 @@ void AutocompleteResult::DemoteOnDeviceSearchSuggestions() {
       int relevance_offset =
           (on_device_search_suggestion_max_relevance -
            search_provider_search_suggestion_min_relevance + 1);
-      for (auto* m : on_device_search_suggestions)
+      for (auto* m : on_device_search_suggestions) {
         m->relevance = m->relevance > relevance_offset
                            ? m->relevance - relevance_offset
                            : 0;
+      }
     }
   }
 }
@@ -1251,8 +1343,9 @@ void AutocompleteResult::ConvertOpenTabMatches(
 
 bool AutocompleteResult::HasCopiedMatches() const {
   for (const auto& i : *this) {
-    if (i.from_previous)
+    if (i.from_previous) {
       return true;
+    }
   }
   return false;
 }
@@ -1292,8 +1385,9 @@ AutocompleteMatch* AutocompleteResult::match_at(size_t index) {
 }
 
 const AutocompleteMatch* AutocompleteResult::default_match() const {
-  if (begin() != end() && begin()->allowed_to_be_default_match)
+  if (begin() != end() && begin()->allowed_to_be_default_match) {
     return &(*begin());
+  }
 
   return nullptr;
 }
@@ -1359,8 +1453,9 @@ size_t AutocompleteResult::CalculateNumMatches(
   while (num_matches < matches.size() &&
          comparing_object.GetDemotedRelevance(matches[num_matches]) > 0) {
     // Don't increment if at loose limit.
-    if (num_matches >= max_matches_by_policy)
+    if (num_matches >= max_matches_by_policy) {
       break;
+    }
     ++num_matches;
   }
   return num_matches;
@@ -1382,8 +1477,9 @@ size_t AutocompleteResult::CalculateNumMatchesPerUrlCount(
   size_t num_unscoped_extension_matches = 0;
   for (const auto& match : matches) {
     // Matches scored less than 0 won't be shown anyways, so we can break early.
-    if (comparing_object.GetDemotedRelevance(matches[num_matches]) <= 0)
+    if (comparing_object.GetDemotedRelevance(matches[num_matches]) <= 0) {
       break;
+    }
     // Skip unscoped extension provider matches. This match limit will be
     // adjusted to include these matches.
     if (match.provider && match.provider->type() ==
@@ -1391,11 +1487,13 @@ size_t AutocompleteResult::CalculateNumMatchesPerUrlCount(
       num_unscoped_extension_matches++;
       continue;
     }
-    if (!AutocompleteMatch::IsSearchType(match.type))
+    if (!AutocompleteMatch::IsSearchType(match.type)) {
       num_url_matches++;
+    }
     size_t limit = num_url_matches <= url_cutoff ? increased_limit : base_limit;
-    if (num_matches >= limit)
+    if (num_matches >= limit) {
       break;
+    }
     num_matches++;
   }
 
@@ -1451,8 +1549,9 @@ void AutocompleteResult::SwapMatchesWith(AutocompleteResult* other) {
 }
 
 void AutocompleteResult::CopyMatchesFrom(const AutocompleteResult& other) {
-  if (this == &other)
+  if (this == &other) {
     return;
+  }
 
   matches_ = other.matches_;
   suggestion_groups_map_ = other.suggestion_groups_map_;
@@ -1476,8 +1575,9 @@ AutocompleteResult AutocompleteResult::CopyForSnapshot() const {
 
 #if DCHECK_IS_ON()
 void AutocompleteResult::Validate() const {
-  for (const auto& i : *this)
+  for (const auto& i : *this) {
     i.Validate();
+  }
 }
 #endif  // DCHECK_IS_ON()
 
@@ -1498,8 +1598,9 @@ GURL AutocompleteResult::ComputeAlternateNavUrl(
                       "input", input, "match", match,
                       "policy_allows_alternate_navs",
                       policy_allows_alternate_navs);
-  if (!policy_allows_alternate_navs)
+  if (!policy_allows_alternate_navs) {
     return GURL();
+  }
 
   return ((input.type() == metrics::OmniboxInputType::UNKNOWN) &&
           (AutocompleteMatch::IsSearchType(match.type)) &&
@@ -1611,8 +1712,9 @@ size_t AutocompleteResult::EstimateMemoryUsage() const {
 std::vector<AutocompleteResult::MatchDedupComparator>
 AutocompleteResult::GetMatchDedupComparators() const {
   std::vector<AutocompleteResult::MatchDedupComparator> comparators;
-  for (const auto& match : *this)
+  for (const auto& match : *this) {
     comparators.push_back(GetMatchComparisonFields(match));
+  }
   return comparators;
 }
 
@@ -1667,8 +1769,9 @@ void AutocompleteResult::MergeSuggestionGroupsMap(
 bool AutocompleteResult::HasMatchByDestination(const AutocompleteMatch& match,
                                                const ACMatches& matches) {
   for (const auto& m : matches) {
-    if (m.destination_url == match.destination_url)
+    if (m.destination_url == match.destination_url) {
       return true;
+    }
   }
   return false;
 }
@@ -1693,26 +1796,30 @@ void AutocompleteResult::MaybeCullTailSuggestions(
   bool any_tails = false;
   bool any_history_clusters = false;
   for (const auto& match : *matches) {
-    if (comparing_object.GetDemotedRelevance(match) == 0)
+    if (comparing_object.GetDemotedRelevance(match) == 0) {
       continue;
+    }
     if (is_tail(match)) {
       any_tails = true;
-      if (!default_tail && match.allowed_to_be_default_match)
+      if (!default_tail && match.allowed_to_be_default_match) {
         default_tail = true;
+      }
     } else if (is_history_cluster(match)) {
       any_history_clusters = true;
     } else {
       any_normals = true;
-      if (!default_normal && match.allowed_to_be_default_match)
+      if (!default_normal && match.allowed_to_be_default_match) {
         default_normal = true;
-      else
+      } else {
         other_normals = true;
+      }
     }
   }
 
   // If there are only non-tail or only tail suggestions, then cull none.
-  if (!any_normals || !any_tails)
+  if (!any_normals || !any_tails) {
     return;
+  }
 
   // Cull non-tail suggestions when the default is a tail suggestion.
   if (!default_normal && default_tail) {
@@ -1727,24 +1834,27 @@ void AutocompleteResult::MaybeCullTailSuggestions(
   }
 
   // If showing tail suggestions, hide history cluster suggestions.
-  if (any_history_clusters)
+  if (any_history_clusters) {
     std::erase_if(*matches, is_history_cluster);
+  }
 
   // If showing tail suggestions with a default non-tail, make sure the tail
   // suggestions are not defaulted.
   if (default_tail) {
     DCHECK(default_normal);
     for (auto& match : *matches) {
-      if (is_tail(match))
+      if (is_tail(match)) {
         match.allowed_to_be_default_match = false;
+      }
     }
   }
 }
 
 // static
 bool AutocompleteResult::UndedupeTopSearchEntityMatch(ACMatches* matches) {
-  if (matches->empty())
+  if (matches->empty()) {
     return false;
+  }
 
   auto top_match = matches->begin();
   if (top_match->type != AutocompleteMatchType::kSearchSuggestEntity) {
@@ -1865,20 +1975,23 @@ void AutocompleteResult::ArrangeInlineLocationSignalingMatch() {
 
 void AutocompleteResult::BuildProviderToMatchesCopy(
     ProviderToMatches* provider_to_matches) const {
-  for (const auto& match : *this)
+  for (const auto& match : *this) {
     (*provider_to_matches)[match.provider].push_back(match);
+  }
 }
 
 void AutocompleteResult::BuildProviderToMatchesMove(
     ProviderToMatches* provider_to_matches) {
-  for (auto& match : *this)
+  for (auto& match : *this) {
     (*provider_to_matches)[match.provider].push_back(std::move(match));
+  }
 }
 
 void AutocompleteResult::MergeMatchesByProvider(ACMatches* old_matches,
                                                 const ACMatches& new_matches) {
-  if (new_matches.size() >= old_matches->size())
+  if (new_matches.size() >= old_matches->size()) {
     return;
+  }
 
   // Prevent old matches from this provider from outranking new ones and
   // becoming the default match by capping old matches' scores to be less than
@@ -1890,8 +2003,9 @@ void AutocompleteResult::MergeMatchesByProvider(ACMatches* old_matches,
   // cap scores below the global allowed-to-be-default match.
   // AutocompleteResult maintains the invariant that the first item in
   // |matches_| is always such a match.
-  if (i == new_matches.end())
+  if (i == new_matches.end()) {
     i = matches_.begin();
+  }
 
   const int max_relevance = i->relevance - 1;
 
@@ -1958,8 +2072,10 @@ void AutocompleteResult::LimitNumberOfUrlsShown(
   // to replace them. Avoid signed math.
 
   size_t max_url_count = max_url_matches_;
-  if (max_matches > search_count && max_matches - search_count > max_url_count)
+  if (max_matches > search_count &&
+      max_matches - search_count > max_url_count) {
     max_url_count = max_matches - search_count;
+  }
   size_t url_count = 0;
   // Erase URL suggestions past the count of allowed ones, or anything past
   // maximum.
@@ -1978,8 +2094,9 @@ void AutocompleteResult::GroupSuggestionsBySearchVsURL(iterator begin,
     ++begin;
   }
 
-  if (begin == end)
+  if (begin == end) {
     return;
+  }
 
   std::ranges::stable_sort(begin, end, {},
                            [](const auto& m) { return m.GetSortingOrder(); });

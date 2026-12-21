@@ -128,6 +128,7 @@
 <translation id="1437543266176261764"><ph name="APP_NAME" /> ஆப்ஸில் இயங்குகிறது</translation>
 <translation id="1452651021404174820">சாதனத்தைத் தேர்வுசெய்யுங்கள்</translation>
 <translation id="1455845192930279203">இருப்பினும், <ph name="DOWNLOAD_DOMAIN" /> இல் இருந்து "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />) ஃபைலைப் பதிவிறக்க விரும்புகிறீர்களா?</translation>
+<translation id="1458392174670503936">Chromeமைப் பிரத்தியேகமாக்கி எங்கும் பயன்படுத்துங்கள்</translation>
 <translation id="1460751212339734034">டைப் செய்யும் நேரத்தைச் சேமியுங்கள்</translation>
 <translation id="146522654774760805">கடவுச்சொல் &amp; தானாக நிரப்புதல்</translation>
 <translation id="1466383950273130737">Chromeமிற்கான மொழியைத் தேர்வுசெய்யுங்கள்</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">சாளரத்தை மூடுக</translation>
 <translation id="1780023393214832643"><ph name="USERNAME" /> என்ற கணக்கில் கடவுச்சொற்கள் சேமிக்கப்பட்டுள்ளன</translation>
 <translation id="1789543093145556097">எப்போதும் மறை</translation>
-<translation id="1791662854739702043">நிறுவப்பட்டது</translation>
 <translation id="1792959175193046959">எப்போது வேண்டுமானாலும் இயல்புப் பதிவிறக்க இடத்தை மாற்றலாம்</translation>
 <translation id="1796666869097395659">பிறகு வந்து பார்க்கும் வகையில் பக்கத்தைச் சிறிதாக்கலாம்</translation>
 <translation id="1799920918471566157">Chrome உதவிக்குறிப்புகள்</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">ஹைலைட் செய்யப்பட்ட உரைக்கான இணைப்பை நகலெடு</translation>
 <translation id="2163089732491971196">உங்கள் Google கணக்கில் உள்ள Chrome தரவைப் பயன்படுத்தவும் சேமிக்கவும் உங்கள் கடவுச்சொற்றொடரை டைப் செய்யவும்</translation>
 <translation id="2164015935042801524">பக்கங்களைச் செங்குத்தாகக் காட்ட இங்கே வலது கிளிக் செய்யுங்கள்</translation>
+<translation id="216428714472334158">இப்போது கருவிப்பட்டியில் இருந்தே Geminiயிடம் எதையும் கேட்கலாம்</translation>
 <translation id="2166228530126694506">பதிப்பு <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">'பட விளக்கங்கள்' முடக்கப்பட்டது</translation>
 <translation id="2172905120685242547">சாளரத்தை மூட வேண்டுமா?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385">“<ph name="GROUP_NAME" />” பக்கக் குழுவிற்கான இணைப்பை <ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) உடனே இழப்பார். அத்துடன், Google சேவைகளில் உங்களை இனி அவர் தொடர்புகொள்ள முடியாது.</translation>
 <translation id="2581165646603367611">முக்கியமில்லை என்று Chrome கருதும் குக்கீகள், தற்காலிகச் சேமிப்பு, தளங்களின் பிற தரவு ஆகியவற்றை இது அழிக்கும்.</translation>
 <translation id="2587052924345400782">புதிய பதிப்பு உள்ளது</translation>
-<translation id="2593272815202181319">மோனோஸ்பேஸ்</translation>
 <translation id="2604138917550693049">Google Lens மூலம் படத்தைத் தேடு</translation>
 <translation id="2604446170045642109">தளங்களுக்கான டார்க் தீமினை அமைப்புகளுக்குச் சென்று முடக்கலாம்.</translation>
 <translation id="2605017215201958293">இந்தப் பக்கத்தை AI படித்துக் காட்டும்</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">மொழிபெயர்ப்பு அமைப்புகள்</translation>
 <translation id="3738139272394829648">தேடத் தொடவும்</translation>
 <translation id="3739455665973395693">உங்கள் Google கணக்கில் களவாடப்பட்ட கடவுச்சொற்கள் எதுவுமில்லை</translation>
-<translation id="3739899004075612870"><ph name="PRODUCT_NAME" /> இல் புத்தகக்குறியிடப்பட்டது</translation>
 <translation id="3740290940447881599">இந்தத் தளம் நம்பகமானது என்பதை உறுதிசெய்துகொள்ளுங்கள்</translation>
 <translation id="3740525748616366977">இந்தச் சாதனத்தில் குரல் தேடலைப் பயன்படுத்த முடியாது</translation>
 <translation id="3749289110408117711">ஃபைல் பெயர்</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">நிர்வகி</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> பதிவிறக்கங்கள் உள்ளன</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">ஃபைல்களை இணை</translation>
 <translation id="38243391581572867">இந்தக் கணக்கின் மூலம் Lensஸைப் பயன்படுத்த முடியாது.</translation>
 <translation id="38258275871320156">சிறிய சாளரங்களுக்கு மட்டுமே கிடைக்கும்</translation>
 <translation id="3826529618131025925">உதவிக்குறிப்பு அறிவிப்புகளுக்கு ஒப்புதல் அளிப்பதற்கான உதவி மற்றும் வழிகாட்டுதலைக் காட்டும் கீழ்ப்புறச் சீட்டு</translation>
 <translation id="3845098929839618392">மறைநிலைத் தாவலில் திற</translation>
-<translation id="3847319713229060696">வலையைப் பயன்படுத்தும் அனைவருக்கும் பாதுகாப்பை மேம்படுத்த உதவுங்கள்</translation>
 <translation id="385051799172605136">திரும்பு</translation>
 <translation id="3851464569313827017"><ph name="IFRAME_ETLD_PLUS_ONE" /> இல் இருந்து <ph name="SITE_ETLD_PLUS_ONE" /> உள்ளடக்கத்தை உட்பொதிக்கிறது</translation>
 <translation id="3856096718352044181">இது சரியான வழங்குநர்தான் என்பதைச் சரிபார்க்கவும் அல்லது பிறகு முயலவும்</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, தேர்ந்தெடுக்கப்பட்ட ஒலியடக்கப்பட்டுள்ள பக்கம்</translation>
 <translation id="3911609878849982353">Z முதல் A வரை வரிசைப்படுத்துகிறது</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> இயக்கத்தில் உள்ளது</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">கடந்த 4 வாரங்கள்</translation>
 <translation id="393697183122708255">குரல் தேடல் இயக்கப்படவில்லை</translation>
 <translation id="3941718885865495207">Chrome பரிந்துரைக்கான ஒப்புதல் கீழ்ப்புறச் சீட்டு</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{பகிர்ந்த பக்கக் குழுக்களில் புதிய செயல்பாட்டுடன் உள்ள <ph name="TABS_COUNT_ONE" /> வழக்கமான பக்கம்}other{பகிர்ந்த பக்கக் குழுக்களில் புதிய செயல்பாட்டுடன் உள்ள <ph name="TABS_COUNT_MANY" /> வழக்கமான பக்கங்கள்}}</translation>
 <translation id="405365679581583349">Google Play சேவைகளைப் புதுப்பியுங்கள்</translation>
 <translation id="405399507749852140">எந்தத் தளத்திலாவது விலை குறைந்தால் அதுகுறித்து அறிவிப்பைப் பெறுவீர்கள்</translation>
-<translation id="4056223980640387499">செபியா</translation>
 <translation id="4062305924942672200">சட்டப்பூர்வத் தகவல்</translation>
 <translation id="4072805772816336153">பிறகு முயலவும்</translation>
 <translation id="4084682180776658562">புக்மார்க்</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">பயன்பாட்டுத் தரவை நீக்கவா?</translation>
 <translation id="4095483462103784441">புதிய பக்கக் குழுவை உருவாக்கு</translation>
 <translation id="4098552968111329864">Chromeமில் உங்கள் பணியைப் பாதுகாக்க, நீங்கள் Chromeமில் உள்நுழைந்திருக்கும்போது குறிப்பிட்ட சில தகவல்களை உங்கள் நிறுவனத்தால் பார்க்கவோ நிர்வகிக்கவோ முடியும்.</translation>
-<translation id="4105527135143631701">Google Password Manager அறிவிப்பு திறக்கப்பட்டது</translation>
 <translation id="4107207375883769436">உங்கள் பிரவுசிங் பதிவுகள், கடவுச்சொற்கள் போன்ற உங்கள் பணிக் கணக்கில் உள்ள பிரவுசிங் தரவை உங்கள் நிறுவனம் பார்க்கவும் நிர்வகிக்கவும் வேண்டியிருக்கலாம்</translation>
 <translation id="4112868928070921050">Search சேவைகளுடன் Google Workspace சேவையை இணைப்பதற்கான ஒப்புதல்</translation>
 <translation id="4113030288477039509">உங்கள் நிர்வாகியால் நிர்வகிக்கப்படுகிறது</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">எளிய பயன்பாட்டிற்காக உருவாக்கப்பட்ட Chromeமின் புதிய தோற்றத்தைப் பாருங்கள்</translation>
 <translation id="4162867837470729563">பகிர்தல் விருப்பங்களுக்கான பட்டியல் முழுத் திரையில் காட்டப்படுகிறது.</translation>
 <translation id="4165077084524712774">கூடுதல் கருவிகள்</translation>
-<translation id="4169156312706405526">Driveவில் இருந்து ஃபைல்களை இணைக்கலாம்</translation>
 <translation id="4170577491341606575">உங்கள் தரவைப் பெறுகிறது\u2026</translation>
 <translation id="4172051516777682613">எப்போதும் காட்டு</translation>
 <translation id="4176838562184310003">Chrome சரியாக ஷட் டவுன் செய்யப்படவில்லை. நீங்கள் இழந்த சாளரங்களையும் பக்கங்களையும் மீட்டெடுக்க முயற்சிக்கலாம். மீட்டெடுக்கப்படும்போது சில சாளரங்கள் சிறிதாக்கப்படலாம்.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">இணைய இணைப்பு இல்லை</translation>
 <translation id="4326079409704643112">உங்கள் Google கணக்கில் உள்ள Chrome தரவைப் பயன்படுத்தவும் சேமிக்கவும் இது நீங்கள்தான் என்பதை உறுதிப்படுத்தவும்</translation>
 <translation id="4335835283689002019">பாதுகாப்பு உலாவல் முடக்கப்பட்டுள்ளது</translation>
+<translation id="4340891501470176587">எல்லாச் சாதனங்களில் இருந்தும் புக்மார்க்குகள், கடவுச்சொற்கள் போன்ற பலவற்றைப் பெற Chromeமில் உள்நுழையுங்கள்</translation>
 <translation id="4343250402091037179">குறிப்பிட்ட தளம் அல்லது Chrome பகுதியில் தேட, முகவரிப் பட்டியில் ஷார்ட்கட்டை டைப் செய்தபிறகு உங்களுக்கு விருப்பமான கீபோர்டு ஷார்ட்கட்டை டைப் செய்யவும்.</translation>
+<translation id="4349691813584114052">பக்கங்களை மீண்டும் திறக்க முடியவில்லை</translation>
 <translation id="4351244548802238354">அறிவிப்பை மூடு</translation>
 <translation id="4352287748243729941">உங்கள் <ph name="PROVIDER" /> கடவுச்சொல்லைப் பயன்படுத்தவா?</translation>
 <translation id="4355272626458588338">முக்கியமான பக்கங்களை புக்மார்க் செய்வதன் மூலம் எப்போது வேண்டுமானாலும் அவற்றை அணுகலாம்</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 புக்மார்க்}other{# புக்மார்க்குகள்}}</translation>
 <translation id="4464892890754749268">பிரவுசிங் பதிவுகளை ஒரே தட்டலில் நீக்கலாம்</translation>
 <translation id="4478161224666880173">இந்தத் தளத்தில் உங்கள் <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> கணக்கைப் பயன்படுத்தலாம். தொடர <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> கணக்கில் உள்நுழையவும்.</translation>
-<translation id="4479972344484327217">Chromeமுக்கான <ph name="MODULE" />ஐ நிறுவுகிறது…</translation>
 <translation id="4487967297491345095">Chrome இன் எல்லாப் பயன்பாட்டுத் தரவும் நிரந்தரமாக நீக்கப்படும். இதில் அனைத்து ஃபைல்கள், அமைப்புகள், கணக்குகள், தரவுத்தளங்கள், மேலும் பல உள்ளடங்கும்.</translation>
 <translation id="4494806687727322324">கடவுச்சொற்களைச் சேமிப்பதை உங்கள் நிர்வாகி இயக்கியுள்ளார்</translation>
 <translation id="4508528996305412043">ஃபீட் கார்டு மெனு திறந்துள்ளது</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">இந்தப் படம் பற்றி Googleளிடம் கேளுங்கள்</translation>
 <translation id="4594952190837476234"><ph name="CREATION_TIME" /> அன்று இந்த ஆஃப்லைன் பக்கம் உருவாக்கப்பட்டது. இது ஆன்லைன் பதிப்பிலிருந்து வேறுபடலாம்.</translation>
 <translation id="4595237294768457124">புதிய பக்கத்தைத் திறக்கவும்</translation>
-<translation id="4595276580892809760">கேலரியில் இருந்து படங்களை இணைக்கும்</translation>
 <translation id="4595805675102978678">Google கணக்குப் பிழை</translation>
 <translation id="4599585406846903742">ஒரு பக்கக் காட்சி</translation>
 <translation id="4601095002996233687">சந்தேகத்திற்கிடமான பதிவிறக்கங்களை விரிவாக ஸ்கேன் செய்யலாம்.</translation>
@@ -1006,7 +999,6 @@
 <translation id="4850886885716139402">காட்சி</translation>
 <translation id="4860895144060829044">அழை</translation>
 <translation id="4864369630010738180">உள்நுழைகிறீர்கள்...</translation>
-<translation id="4866368707455379617">Chromeமுக்கான <ph name="MODULE" />ஐ நிறுவ முடியவில்லை</translation>
 <translation id="4875775213178255010">உள்ளடக்கப் பரிந்துரைகள்</translation>
 <translation id="4876880121961092787">புக்மார்க் பட்டியை மறை</translation>
 <translation id="4877678010818027629">மறைநிலையில் திறக்கும்</translation>
@@ -1261,7 +1253,6 @@
 <translation id="5865733239029070421">பயன்பாட்டுப் புள்ளிவிவரங்களையும் சிதைவு அறிக்கைகளையும் தானாகவே Googleளுக்கு அனுப்பும்</translation>
 <translation id="5869522115854928033">சேமிக்கப்பட்ட கடவுச்சொற்கள்</translation>
 <translation id="5870416898561279542">நகல் பக்கங்களும் குழுக்களும் அல்லது <ph name="DAYS_INACTIVE" /> நாட்களாகப் பயன்படுத்தப்படாத பக்கங்களும் குழுக்களும் இங்கே நகர்த்தப்பட்டு <ph name="AUTODELETE_SECTION" />. <ph name="DECLUTTER_SETTINGS_TITLE" /> இல் இதை எப்போது வேண்டுமானாலும் மாற்றிக்கொள்ளலாம்.</translation>
-<translation id="5882488054564514114">உங்கள் சாதனங்கள் அனைத்திலும் உங்கள் தரவைப் பெறவும் உங்கள் அனுபவத்தைப் பிரத்தியேகமாக்கவும் உள்நுழையுங்கள்.</translation>
 <translation id="5885378508678660271">அறிவிப்புகள் <ph name="SEPARATOR" /> நீங்கள் சமீபத்தில் இந்தத் தளத்தைப் பார்வையிடாததால் Chrome இந்த அனுமதிகளை அகற்றியது</translation>
 <translation id="5895138241574237353">மறுதொடக்கம்</translation>
 <translation id="5896944002928653773">நிறுவன சமிக்ஞைகளுக்கான பொறுப்புதுறப்பு உள்ள கீழ்ப்புறச் சீட்டு மூடப்பட்டது</translation>
@@ -1291,7 +1282,6 @@
 <translation id="6022659036123304283">Chromeமை உங்களுடையதாக்குங்கள்</translation>
 <translation id="6023820583797130428">பின்செல்ல மெனுவைத் திறக்கவும்</translation>
 <translation id="6026538407078977628">முழுத்திரைக்கு மாறும்</translation>
-<translation id="6027619584715411062">புக்மார்க்குகள், கடவுச்சொற்கள் மற்றும் பலவற்றை உங்கள் சாதனங்கள் அனைத்திலும் பெற உள்நுழையுங்கள்.</translation>
 <translation id="6039379616847168523">அடுத்த தாவலுக்குச் செல்லும்</translation>
 <translation id="6040143037577758943">மூடு</translation>
 <translation id="604124094241169006">தானியங்கு</translation>
@@ -1475,7 +1465,6 @@
 <translation id="6636623428211296678">கூடுதல் அமைப்புகளைக் கீழே கண்டறியலாம் அல்லது இப்போது நிறைவுசெய்யலாம்</translation>
 <translation id="6637100877383020115">ஆப்ஸை மேம்படுத்த உதவுவதற்காக, உபயோகத் தரவையும் சிதைவுத் தரவையும் Googleளுக்கு Chrome அனுப்பும். <ph name="BEGIN_UMA_LINK" />நிர்வகியுங்கள்<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">உங்களுக்குத் தேவையானவை கீழ்ப்பட்டியில் கிடைக்கும். <ph name="BEGIN_LINK" />அமைப்புகளில்<ph name="END_LINK" /> எப்போது வேண்டுமானாலும் முந்தைய தோற்றத்திற்கு மாற்றிக்கொள்ளலாம்.</translation>
-<translation id="6642299196749785472">பக்கங்களை இணைக்கும்</translation>
 <translation id="6647441008198474441">நீங்கள் அடுத்து பார்வையிடக்கூடிய தளங்களைக் கணிப்பதற்காக, நீங்கள் பார்வையிடும் URLகள் Googleளுக்கு அனுப்பப்படும்</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 மற்றும் <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> தொடர்பு}other{<ph name="CONTACT_PREVIEW" />\u2026 மற்றும் <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> தொடர்புகள்}}</translation>
 <translation id="6659594942844771486">Tab</translation>
@@ -1522,7 +1511,6 @@
 <translation id="6815692190508268848">தோற்றத்திற்கான உங்கள் விருப்பத்தேர்வுகள் பயன்படுத்தப்பட்டன</translation>
 <translation id="6817747507826986771">இந்தப் பக்கத்தை உடனடியாகப் பகிரலாம். இந்த ஷார்ட்கட்டை மாற்ற தொட்டுப் பிடித்திருக்கவும்.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Password Manager அறிவிப்பு மூடப்பட்டது</translation>
 <translation id="6824933543577433709">சமீபத்திய செயல்பாடுகளைக் காட்டும் கீழ்ப்புறச் சீட்டு மூடப்பட்டுள்ளது</translation>
 <translation id="6828070228333235514">விலையைக் கண்காணிப்பதை நிறுத்து</translation>
 <translation id="6830728435402077660">பாதுகாப்பற்றது</translation>
@@ -1577,6 +1565,7 @@
 <translation id="6965382102122355670">சரி</translation>
 <translation id="6965978654500191972">சாதனம்</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{பகிர்ந்த பக்கக் குழுக்களில் புதிய செயல்பாடுகளுடன் இருக்கும் <ph name="TABS_COUNT_ONE" /> பக்கத்தைக் காட்டும்}other{பகிர்ந்த பக்கக் குழுக்களில் புதிய செயல்பாடுகளுடன் இருக்கும் <ph name="TABS_COUNT_MANY" /> பக்கங்களைக் காட்டும்}}</translation>
+<translation id="6970220839340059505">பக்கத்தை மீண்டும் திறக்க முடியவில்லை</translation>
 <translation id="6971555615916967190">வாசிப்புப் பயன்முறை விருப்பங்கள் பாதி அளவிற்குத் திறந்துள்ளன</translation>
 <translation id="6971862865055170158">அனுமதிக்காதே</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, புதிய அல்லது புதுப்பிக்கப்பட்ட பக்கம்</translation>
@@ -1928,7 +1917,6 @@
 <translation id="8236917170563564587">இந்தப் பக்கத்தைப் பகிர்</translation>
 <translation id="8243077599929149377">பயனர்பெயரைச் சேர்த்தல்</translation>
 <translation id="8244387390464017490">பக்கத்தைப் பிரத்தியேகமாக்கு</translation>
-<translation id="8244444485683708655">கேமராவில் எடுத்த படங்களை இணைக்கும்</translation>
 <translation id="8250920743982581267">ஆவணங்கள்</translation>
 <translation id="8254205582828322729">அடுத்த முறை உள்நுழையும்போது இந்தக் கடவுச்சொல்லை எளிதாகப் பயன்படுத்த, சேமி என்பதைத் தட்டவும்</translation>
 <translation id="8257429805444572809"><ph name="DOMAIN" /> தளத்தில் இருந்து குழுவிலகிவிட்டீர்கள்</translation>
@@ -2025,7 +2013,6 @@
 <translation id="8570677896027847510">ஃபைலைப் பாதுகாப்பாகப் பதிவிறக்க முடியாது</translation>
 <translation id="8571213806525832805">கடந்த 4 வாரங்கள்</translation>
 <translation id="8580435650274205305">காலாவதித் தேதி அவசியம்</translation>
-<translation id="8584698523080138290">எங்கு சென்றாலும் Chrome எடுத்துச் செல்லுங்கள்</translation>
 <translation id="8585103689515290060">தன்னிரப்பிச் சேவைகள்</translation>
 <translation id="8586116786993312006">Chromeமில் பிரவுசிங் தரவை நீக்க தட்டவும்</translation>
 <translation id="859046281437143747">'மேலும் விருப்பங்கள்' பட்டன் மூலம் விலையைக் கண்காணிக்கலாம்</translation>
@@ -2101,12 +2088,10 @@
 <translation id="8866771569205959287">விருப்பமான மொழிகள், மொழிபெயர்ப்புகள்</translation>
 <translation id="886968456388055613">பிரவுசிங் செய்தவர்களின்படி ஃபில்டர் செய்யுங்கள்</translation>
 <translation id="8872506776304248286">பயன்பாட்டில் திற</translation>
-<translation id="8876112961028111440">புக்மார்க்குகள், கடவுச்சொற்கள், தானியங்கு நிரப்பல் தகவல்கள் மற்றும் பலவற்றை உங்கள் சாதனங்கள் அனைத்திலும் பெற உள்நுழையுங்கள்.</translation>
 <translation id="8880275451109933094">இரு பக்கக் காட்சி</translation>
 <translation id="8890668505403261809">மறைநிலைப் பக்கங்களைத் தேடுங்கள்</translation>
 <translation id="8892234476517513962">ஏற்கெனவே உள்நுழைந்துள்ளீர்கள்</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, தேர்ந்தெடுக்கப்பட்ட ரெக்கார்டு செய்யப்படுகின்ற மறைநிலைப் பக்கம்</translation>
-<translation id="8898822736010347272">இணையத்தில் புதிய அச்சுறுத்தல்களைக் கண்டறிவதற்காகவும் அனைத்துப் பயனர்களையும் பாதுகாப்பதற்காகவும், நீங்கள் பார்வையிடும் சில பக்கங்களின் URLகள், வரையறுக்கப்பட்ட சிஸ்டம் தகவல்கள், சில பக்கங்களின் உள்ளடக்கம் ஆகியவற்றை Googleளுக்கு அனுப்பும்.</translation>
 <translation id="8903921497873541725">பெரிதாக்கு</translation>
 <translation id="8909135823018751308">பகிர்...</translation>
 <translation id="8918299437379122615"><ph name="SEARCH_QUERY" /> என்ற தேடல் வினவலுக்கான தேடல் முடிவுகளின் பக்கத்திற்கான இணைப்பைப் பகிரும். தகவல் ஆதாரம்: <ph name="PAGE_URL" /></translation>

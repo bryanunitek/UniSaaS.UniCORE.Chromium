@@ -4,6 +4,7 @@
 
 #include "chrome/browser/download/download_ui_model.h"
 
+#include <string>
 #include <utility>
 
 #include "base/byte_size.h"
@@ -21,6 +22,7 @@
 #include "chrome/browser/download/offline_item_utils.h"
 #include "chrome/browser/download/status_text_builder_utils.h"
 #include "chrome/browser/enterprise/connectors/common.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/safe_browsing/advanced_protection/advanced_protection_status_manager.h"
 #include "chrome/browser/safe_browsing/advanced_protection/advanced_protection_status_manager_factory.h"
 #include "chrome/browser/ui/chrome_pages.h"
@@ -28,6 +30,7 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/download/public/common/download_danger_type.h"
 #include "components/enterprise/common/proto/connectors.pb.h"
 #include "components/google/core/common/google_util.h"
@@ -527,6 +530,10 @@ bool DownloadUIModel::IsPaused() const {
   return false;
 }
 
+bool DownloadUIModel::IsResuming() const {
+  return false;
+}
+
 download::DownloadDangerType DownloadUIModel::GetDangerType() const {
   return download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS;
 }
@@ -760,7 +767,10 @@ void DownloadUIModel::ExecuteCommand(DownloadCommands* download_commands,
           content::OpenURLParams::CreateBrowserInitiated(
               google_util::AppendGoogleLocaleParam(
                   GURL(chrome::kDownloadBlockedLearnMoreURL),
-                  g_browser_process->GetApplicationLocale()),
+                  std::string(g_browser_process->GetFeatures()
+                                  ->application_locale_storage()
+                                  ->GetTag()
+                                  .tag_string())),
               ui::mojom::WindowOpenDisposition::kNewForegroundTab,
               ui::PAGE_TRANSITION_LINK),
           /*navigation_handle_callback=*/{});
@@ -798,15 +808,18 @@ void DownloadUIModel::ExecuteCommand(DownloadCommands* download_commands,
 #endif
   }
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 DownloadUIModel::TailoredWarningType DownloadUIModel::GetTailoredWarningType()
     const {
   return TailoredWarningType::kNoTailoredWarning;
 }
 
+#if !BUILDFLAG(IS_ANDROID)
 DownloadUIModel::DangerUiPattern DownloadUIModel::GetDangerUiPattern() const {
   return DangerUiPattern::kNormal;
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 bool DownloadUIModel::ShouldShowInUi() const {
   return true;
@@ -814,6 +827,7 @@ bool DownloadUIModel::ShouldShowInUi() const {
 
 void DownloadUIModel::SetShouldShowInUi(bool should_show) {}
 
+#if !BUILDFLAG(IS_ANDROID)
 bool DownloadUIModel::ShouldShowInBubble() const {
   return ShouldShowInUi();
 }
@@ -837,10 +851,10 @@ std::u16string DownloadUIModel::StatusTextBuilder::GetInProgressStatusText()
            base::NotFatalUntil::M161);
 
   base::TimeDelta time_remaining;
-  // time_remaining is only known if the download isn't paused, and it isn't
-  // going to be rerouted to a web drive.
-  bool time_remaining_known =
-      (!model_->IsPaused() && model_->TimeRemaining(&time_remaining));
+  // `time_remaining` is only known if the download isn't paused or resuming,
+  // and it isn't going to be rerouted to a web drive.
+  bool time_remaining_known = (!model_->IsPaused() && !model_->IsResuming() &&
+                               model_->TimeRemaining(&time_remaining));
 
   // Indication of progress. (E.g.:"100/200 MB" or "100MB")
   std::u16string size_ratio = GetProgressSizesString();
@@ -884,8 +898,7 @@ std::u16string DownloadUIModel::StatusTextBuilder::GetInProgressStatusText()
     return l10n_util::GetStringUTF16(IDS_DOWNLOAD_STATUS_STARTING);
   } else if (completed_bytes < total_bytes || total_bytes == 0) {
     // In progress download with no known time left and non-zero completed
-    // bytes: "100/120 MB • Resuming..." or "100 MB • Resuming...", or "100/120
-    // MB" or "100 MB"
+    // bytes: "100/120 MB" or "100 MB"
     return size_ratio;
   } else {
     return std::u16string();
@@ -1039,10 +1052,10 @@ DownloadUIModel::BubbleStatusTextBuilder::GetInProgressStatusText() const {
     return warning_status_text;
 
   base::TimeDelta time_remaining;
-  // time_remaining is only known if the download isn't paused, and it isn't
-  // going to be rerouted to a web drive.
-  bool time_remaining_known =
-      (!model_->IsPaused() && model_->TimeRemaining(&time_remaining));
+  // `time_remaining` is only known if the download isn't paused or resuming,
+  // and it isn't going to be rerouted to a web drive.
+  bool time_remaining_known = (!model_->IsPaused() && !model_->IsResuming() &&
+                               model_->TimeRemaining(&time_remaining));
 
   // Indication of progress. (E.g.:"100/200 MB" or "100MB")
   std::u16string size_ratio = GetProgressSizesString();
@@ -1115,10 +1128,15 @@ DownloadUIModel::BubbleStatusTextBuilder::GetInProgressStatusText() const {
     return get_size_ratio_string(
         l10n_util::GetStringUTF16(IDS_DOWNLOAD_STATUS_STARTING));
   } else if (completed_bytes < total_bytes || total_bytes == 0) {
+    if (model_->IsResuming()) {
+      // Resuming an interrupted download: "100/120 MB • Resuming..." or
+      // "100 MB • Resuming..."
+      return get_size_ratio_string(
+          l10n_util::GetStringUTF16(IDS_DOWNLOAD_BUBBLE_STATUS_RESUMING));
+    }
     // In progress download with no known time left and non-zero completed
-    // bytes: "100/120 MB • Resuming..." or "100 MB • Resuming..."
-    return get_size_ratio_string(
-        l10n_util::GetStringUTF16(IDS_DOWNLOAD_BUBBLE_STATUS_RESUMING));
+    // bytes: "↓ 100/120 MB" or "↓ 100 MB"
+    return get_active_download_size_ratio_string(std::u16string());
   } else {
     if (model_->GetDangerType() ==
         download::DOWNLOAD_DANGER_TYPE_MAYBE_DANGEROUS_CONTENT) {

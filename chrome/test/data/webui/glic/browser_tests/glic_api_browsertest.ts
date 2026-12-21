@@ -301,6 +301,27 @@ class ApiTests extends ApiTestFixtureBase {
         'test_client_data_from_cc', openData.conversationInfo?.clientData);
   }
 
+  async testConversationRestoredAfterHibernation() {
+    if (this.testParams === 'register') {
+      assertDefined(this.host.registerConversation);
+      await this.host.registerConversation({
+        conversationId: 'hibernation_conversation',
+        conversationTitle: 'Hibernation Title',
+      });
+    } else if (this.testParams === 'verify') {
+      // This is a new client, loaded when the instance was awakened.
+      const openData = await observeSequence(this.client.panelOpenData).next();
+      assertEquals('hibernation_conversation', openData.conversationId);
+      assertEquals(
+          'hibernation_conversation',
+          openData.conversationInfo?.conversationId);
+      assertEquals(
+          'Hibernation Title', openData.conversationInfo?.conversationTitle);
+    } else {
+      throw new Error(`Unexpected step: ${this.testParams}`);
+    }
+  }
+
   async testMaybeRefreshUserStatus() {
     assertDefined(this.host.maybeRefreshUserStatus);
     await this.host.maybeRefreshUserStatus();
@@ -1591,10 +1612,10 @@ class ApiTests extends ApiTestFixtureBase {
     } else {
       // When pin-on-bind is disabled, the opened tab is daisy-chained (bound)
       // but not auto-pinned.
-      await observeSequence(this.host.getFocusedTabStateV2())
-          .waitFor(
-              state => state.hasNoFocus?.tabFocusCandidateData?.url ===
-                  'https://www.chromium.org/');
+      await observeSequence(this.host.getFocusedTabStateV2()).waitFor(state => {
+        return state.hasNoFocus?.tabFocusCandidateData?.url ===
+            'https://www.chromium.org/';
+      });
       assertEquals(1, this.host.getPinnedTabs().getCurrentValue()?.length);
     }
 
@@ -1758,6 +1779,37 @@ class ApiTests extends ApiTestFixtureBase {
     assertEquals(data.url, url);
   }
 
+  // Hands off to a new tab, then closes the panel, as the GE web app does when
+  // opening a conversation in the full web app.
+  private async createTabThenClosePanel() {
+    assertDefined(this.host.createTab);
+    assertDefined(this.host.closePanel);
+    const url = location.href + '#handoff';
+    const data = await this.host.createTab(url, {openInBackground: false});
+    assertEquals(data.url, url);
+
+    const closedPromise = Promise.withResolvers<void>();
+    this.client.onNotifyPanelWasClosed = closedPromise.resolve;
+    await this.host.closePanel();
+    await waitFor(closedPromise.promise);
+  }
+
+  async testCreateTabThenClosePanel() {
+    await this.createTabThenClosePanel();
+  }
+
+  async testCreateTabThenClosePanelDetached() {
+    assertDefined(this.host.getPanelState);
+    assertDefined(this.host.detachPanel);
+    const panelStates = observeSequence(this.host.getPanelState());
+    await panelStates.waitFor(state => state.kind === PanelStateKind.ATTACHED);
+    this.host.detachPanel();
+    await panelStates.waitFor(state => state.kind === PanelStateKind.DETACHED);
+
+    await this.createTabThenClosePanel();
+    await panelStates.waitFor(state => state.kind === PanelStateKind.HIDDEN);
+  }
+
   async testActivateTabWithUrl() {
     assertDefined(this.host.createTab);
     assertDefined(this.host.activateTabWithUrl);
@@ -1867,10 +1919,10 @@ class ApiTests extends ApiTestFixtureBase {
     } else {
       // When pin-on-bind is disabled, the opened tab is daisy-chained (bound)
       // but not auto-pinned.
-      await observeSequence(this.host.getFocusedTabStateV2())
-          .waitFor(
-              state => state.hasNoFocus?.tabFocusCandidateData?.url ===
-                  'https://www.chromium.org/');
+      await observeSequence(this.host.getFocusedTabStateV2()).waitFor(state => {
+        return state.hasNoFocus?.tabFocusCandidateData?.url ===
+            'https://www.chromium.org/';
+      });
       assertEquals(1, this.host.getPinnedTabs().getCurrentValue()?.length);
     }
   }
@@ -2399,12 +2451,14 @@ class ApiTests extends ApiTestFixtureBase {
     const {tabId, documentId} = this.testParams;
     const doc =
         (toolNames: string[],
-         overrides: Partial<ScriptToolRejectionDocument> = {}) => ({
-          tabId,
-          documentId,
-          toolNames,
-          ...overrides,
-        });
+         overrides: Partial<ScriptToolRejectionDocument> = {}) => {
+          return {
+            tabId,
+            documentId,
+            toolNames,
+            ...overrides,
+          };
+        };
     this.host.reportScriptToolRejections(
         null as unknown as ScriptToolRejection[]);
     this.host.reportScriptToolRejections([]);
@@ -2617,6 +2671,54 @@ class ApiTests extends ApiTestFixtureBase {
       await this.host.pinTabs([checkDefined(focus.hasFocus?.tabData.tabId)]);
     }
     await getCandidatesEquals({maxCandidates: 1}, '');
+  }
+
+  async testGetPinCandidatesExcludeNonMatches() {
+    assertDefined(this.host.getPinCandidates);
+    assertDefined(this.host.getHostCapabilities);
+
+    assertTrue(this.host.getHostCapabilities().has(
+        HostCapability.PIN_CANDIDATE_SEARCH_FILTERING));
+
+    const getCandidatesEquals =
+        async (options: GetPinCandidatesOptions, expected: string) => {
+      const sequence = observeSequence(this.host.getPinCandidates!(options));
+      const candidates = await sequence.next();
+      sequence.unsubscribe();
+      assertEquals(candidates.map(c => c.tabData.title).join(', '), expected);
+    };
+
+    // Default (excludeNonMatches omitted or false) keeps non-matching tabs.
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: 'Iframe'},
+        'Test Page with Iframe, Test Page');
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: 'zxyzyz', excludeNonMatches: false},
+        'Test Page with Iframe, Test Page');
+
+    // With excludeNonMatches: true, only matching tabs are returned.
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: 'Iframe', excludeNonMatches: true},
+        'Test Page with Iframe');
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: 'Test Page', excludeNonMatches: true},
+        'Test Page with Iframe, Test Page');
+
+    // Zero matches returns an empty list.
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: 'zxyzyz', excludeNonMatches: true}, '');
+
+    // Unset, empty, and whitespace-only queries return all candidates ordered
+    // by recency even with excludeNonMatches: true.
+    await getCandidatesEquals(
+        {maxCandidates: 10, excludeNonMatches: true},
+        'Test Page with Iframe, Test Page');
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: '', excludeNonMatches: true},
+        'Test Page with Iframe, Test Page');
+    await getCandidatesEquals(
+        {maxCandidates: 10, query: '   ', excludeNonMatches: true},
+        'Test Page with Iframe, Test Page');
   }
 
   async testGetPinCandidatesWithPanelClosed() {
@@ -3268,9 +3370,10 @@ class ApiTests extends ApiTestFixtureBase {
 
     // Select the other tab.
     await this.advanceToNextStep();
-    focus = await focusSequence.waitFor(
-        (f) => (!!f.hasFocus && f.hasFocus.tabData.tabId !== tabId) ||
-            (expectNoFocus && !!f.hasNoFocus));
+    focus = await focusSequence.waitFor((f) => {
+      return (!!f.hasFocus && f.hasFocus.tabData.tabId !== tabId) ||
+          (expectNoFocus && !!f.hasNoFocus);
+    });
 
     // Get context and verify we have a screenshot.
     const context = await this.host.getContextFromTab(tabId, {

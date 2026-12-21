@@ -4,13 +4,24 @@
 
 #include "components/zucchini/patch_reader.h"
 
-#include <type_traits>
-#include <utility>
+#include <stddef.h>
+#include <stdint.h>
 
+#include <map>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "base/logging.h"
+#include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
 #include "components/zucchini/algorithm.h"
+#include "components/zucchini/buffer_source.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/crc32.h"
 #include "components/zucchini/element_detection.h"
+#include "components/zucchini/image_utils.h"
+#include "components/zucchini/patch_utils.h"
 #include "components/zucchini/version_info.h"
 
 namespace zucchini {
@@ -270,15 +281,15 @@ std::optional<offset_t> TargetSource::GetNext() {
   }
   // Caveat: |target| will be a valid offset_t, but it's up to the caller to
   // check whether it's a valid offset for an image.
-  return offset_t(target.ValueOrDie());
+  return target.ValueOrDie();
 }
 
 /******** PatchElementReader ********/
 
 PatchElementReader::PatchElementReader() = default;
-PatchElementReader::PatchElementReader(PatchElementReader&&) = default;
-PatchElementReader& PatchElementReader::operator=(PatchElementReader&&) =
-    default;
+PatchElementReader::PatchElementReader(PatchElementReader&&) noexcept = default;
+PatchElementReader& PatchElementReader::operator=(
+    PatchElementReader&&) noexcept = default;
 PatchElementReader::~PatchElementReader() = default;
 
 bool PatchElementReader::Initialize(BufferSource* source) {
@@ -368,9 +379,10 @@ std::optional<EnsemblePatchReader> EnsemblePatchReader::Create(
 }
 
 EnsemblePatchReader::EnsemblePatchReader() = default;
-EnsemblePatchReader::EnsemblePatchReader(EnsemblePatchReader&&) = default;
-EnsemblePatchReader& EnsemblePatchReader::operator=(EnsemblePatchReader&&) =
+EnsemblePatchReader::EnsemblePatchReader(EnsemblePatchReader&&) noexcept =
     default;
+EnsemblePatchReader& EnsemblePatchReader::operator=(
+    EnsemblePatchReader&&) noexcept = default;
 EnsemblePatchReader::~EnsemblePatchReader() = default;
 
 bool EnsemblePatchReader::Initialize(BufferSource* source) {
@@ -385,6 +397,10 @@ bool EnsemblePatchReader::Initialize(BufferSource* source) {
   if (header_.major_version != kMajorVersion) {
     LOG(ERROR) << "Patch major version doesn't match. Expected: "
                << kMajorVersion << ", Actual: " << header_.major_version << ".";
+    return false;
+  }
+  if (!IsImageSizeValid(header_.old_size, "header.old_size") ||
+      !IsImageSizeValid(header_.new_size, "header.new_size")) {
     return false;
   }
   // |header_| is assumed to be safe from this point forward.

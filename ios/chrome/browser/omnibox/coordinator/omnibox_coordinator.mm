@@ -45,17 +45,16 @@
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service_factory.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/qr_scanner_commands.h"
 #import "ios/chrome/browser/shared/public/commands/quick_delete_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
-#import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
@@ -105,9 +104,6 @@
   /// Object handling interactions in the keyboard accessory view.
   OmniboxAssistiveKeyboardMediator* _keyboardMediator;
 
-  // The handler for ToolbarCommands.
-  id<ToolbarCommands> _toolbarHandler;
-
   // The context in which the omnibox is presented.
   OmniboxPresentationContext _presentationContext;
 }
@@ -135,15 +131,11 @@
   ProfileIOS* profile = self.profile;
   Browser* browser = self.browser;
 
-  _toolbarHandler =
-      HandlerForProtocol(browser->GetCommandDispatcher(), ToolbarCommands);
-
   OmniboxViewController* viewController = [[OmniboxViewController alloc]
       initWithPresentationContext:_presentationContext];
   self.viewController = viewController;
   viewController.defaultLeadingImage =
       GetOmniboxSuggestionIcon(OmniboxSuggestionIconType::kDefaultFavicon);
-  viewController.layoutGuideCenter = LayoutGuideCenterForBrowser(browser);
   viewController.searchOnlyUI = self.searchOnlyUI;
 
   BOOL incognito = profile->IsOffTheRecord();
@@ -217,7 +209,8 @@
   _omniboxTextController = [[OmniboxTextController alloc]
       initWithOmniboxClient:_client.get()
            omniboxTextModel:_omniboxTextModel.get()
-        presentationContext:_presentationContext];
+        presentationContext:_presentationContext
+          pasteboardService:PasteboardServiceFactory::GetForProfile(profile)];
   _omniboxTextController.delegate = mediator;
   _omniboxTextController.focusDelegate = self.focusDelegate;
   _omniboxTextController.omniboxAutocompleteController =
@@ -249,7 +242,6 @@
           autocompleteProviderClient:_omniboxAutocompleteController
                                          .autocompleteProviderClient];
   autocompleteResultWrapper.pedalAnnotator = annotator;
-  autocompleteResultWrapper.presentationContext = _presentationContext;
   autocompleteResultWrapper.templateURLService = templateURLService;
   autocompleteResultWrapper.incognito = incognito;
   autocompleteResultWrapper.delegate = _omniboxAutocompleteController;
@@ -293,6 +285,14 @@
   _omniboxTextController = nil;
   [_omniboxMetricsRecorder disconnect];
   _omniboxMetricsRecorder = nil;
+}
+
+- (void)setFocusDelegate:(id<OmniboxFocusDelegate>)focusDelegate {
+  if (_focusDelegate == focusDelegate) {
+    return;
+  }
+  _focusDelegate = focusDelegate;
+  _omniboxTextController.focusDelegate = focusDelegate;
 }
 
 - (void)updateOmniboxState {
@@ -349,10 +349,6 @@
   return self.viewController;
 }
 
-- (id<LocationBarOffsetProvider>)offsetProvider {
-  return self.viewController;
-}
-
 - (void)clearSuggestionsWithRestartAutocomplete:(BOOL)restartAutocomplete {
   [_omniboxTextController removePreEditText];
   if (restartAutocomplete) {
@@ -367,12 +363,8 @@
   [self.popupCoordinator toggleOmniboxDebuggerView];
 }
 
-- (id<EditViewAnimatee>)animatee {
-  return self.viewController;
-}
-
-- (id<ToolbarOmniboxConsumer>)toolbarOmniboxConsumer {
-  return self.popupCoordinator.toolbarOmniboxConsumer;
+- (void)setClearButtonFaded:(BOOL)faded {
+  [self.viewController setClearButtonFaded:faded];
 }
 
 - (UIView<TextFieldViewContaining>*)editView {
@@ -381,17 +373,6 @@
 
 - (void)setThumbnailImage:(UIImage*)image {
   [self.mediator setThumbnailImage:image];
-}
-
-#pragma mark Scribble
-
-- (void)focusOmniboxForScribble {
-  [_omniboxTextController focusOmnibox];
-  [self.viewController prepareOmniboxForScribble];
-}
-
-- (UIResponder<UITextInput>*)scribbleInput {
-  return [self.viewController.textInput scribbleInput];
 }
 
 #pragma mark - OmniboxAssistiveKeyboardMediatorDelegate

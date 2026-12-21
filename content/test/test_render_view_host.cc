@@ -387,16 +387,10 @@ TestRenderViewHost::TestRenderViewHost(
                          std::move(main_browsing_context_state),
                          create_case),
       delete_counter_(nullptr) {
-  if (frame_tree->is_fenced_frame()) {
-    // TestRenderWidgetHostViewChildFrame deletes itself in
-    // RenderWidgetHostViewChildFrame::Destroy.
-    new TestRenderWidgetHostViewChildFrame(GetWidget());
-  } else {
-    // TestRenderWidgetHostView installs itself into this->view_ in
-    // its constructor, and deletes itself when
-    // TestRenderWidgetHostView::Destroy() is called.
-    new TestRenderWidgetHostView(GetWidget());
-  }
+  // TestRenderWidgetHostView installs itself into this->view_ in
+  // its constructor, and deletes itself when
+  // TestRenderWidgetHostView::Destroy() is called.
+  new TestRenderWidgetHostView(GetWidget());
 }
 
 TestRenderViewHost::~TestRenderViewHost() {
@@ -418,8 +412,9 @@ bool TestRenderViewHost::CreateRenderView(
     const std::optional<base::UnguessableToken>& navigation_metrics_token) {
   DCHECK(!IsRenderViewLive());
   // Mark the `blink::WebView` as live, though there's nothing to do here since
-  // we don't yet use mojo to talk to the RenderView.
-  renderer_view_created_ = true;
+  // we don't yet use mojo to talk to the RenderView. The main frame, if any,
+  // is set up below.
+  RenderViewCreated(/*local_main_frame=*/nullptr);
 
   // When the RenderViewHost has a main frame host attached, the RenderView
   // in the renderer creates the main frame along with it. We mimic that here by

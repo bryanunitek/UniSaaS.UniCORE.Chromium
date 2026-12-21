@@ -27,11 +27,11 @@ import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.gesturenav.BackActionDelegate.ActionType;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
@@ -51,7 +51,7 @@ public class HistoryNavigationCoordinatorUnitTest {
     private HistoryNavigationCoordinator mHistoryNavigationCoordinator;
     private ViewGroup mParentView;
 
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Rule
     public OverrideContextWrapperTestRule mAutomotiveContextWrapperTestRule =
@@ -144,21 +144,17 @@ public class HistoryNavigationCoordinatorUnitTest {
         navigationHandler.setTab(mTab);
         when(mBackActionDelegate.getBackActionType(mTab)).thenReturn(ActionType.NONE);
 
-        try (HistogramWatcher watcher =
-                HistogramWatcher.newSingleRecordWatcher(
-                        "Android.BackPress.IncorrectEdgeSwipe", BackGestureEventSwipeEdge.LEFT)) {
-            boolean triggered =
-                    navigationHandler.triggerUi(
-                            BackGestureEventSwipeEdge.LEFT,
-                            NavigationHandler.TriggerUiCallSource.WEBPAGE_OVERSCROLL);
-            assertTrue(triggered);
-            assertFalse(navigationHandler.isActive());
-            verify(mBackActionDelegate).onGestureUnhandled();
-        }
+        boolean triggered =
+                navigationHandler.triggerUi(
+                        BackGestureEventSwipeEdge.LEFT,
+                        NavigationHandler.TriggerUiCallSource.WEBPAGE_OVERSCROLL);
+        assertTrue(triggered);
+        assertFalse(navigationHandler.isActive());
+        verify(mBackActionDelegate).onGestureUnhandled();
     }
 
     @Test
-    public void testTriggerUi_forwardSwipe_recordsIncorrectEdgeSwipeEvenIfBackActionNone() {
+    public void testTriggerUi_forwardSwipe_unhandledEvenIfBackActionNone() {
         initializeHistoryNavigationCoordinator(
                 ObservableSuppliers.createNullable(mTab), mBackActionDelegate);
         NavigationHandler navigationHandler =
@@ -167,19 +163,14 @@ public class HistoryNavigationCoordinatorUnitTest {
         when(mTab.isDestroyed()).thenReturn(false);
         navigationHandler.setTab(mTab);
         when(mTab.canGoForward()).thenReturn(false);
-        when(mBackActionDelegate.getBackActionType(mTab)).thenReturn(ActionType.NONE);
 
-        try (HistogramWatcher watcher =
-                HistogramWatcher.newSingleRecordWatcher(
-                        "Android.BackPress.IncorrectEdgeSwipe", BackGestureEventSwipeEdge.RIGHT)) {
-            boolean triggered =
-                    navigationHandler.triggerUi(
-                            BackGestureEventSwipeEdge.RIGHT,
-                            NavigationHandler.TriggerUiCallSource.WEBPAGE_OVERSCROLL);
-            assertTrue(triggered);
-            assertFalse(navigationHandler.isActive());
-            verify(mBackActionDelegate).onGestureUnhandled();
-        }
+        boolean triggered =
+                navigationHandler.triggerUi(
+                        BackGestureEventSwipeEdge.RIGHT,
+                        NavigationHandler.TriggerUiCallSource.WEBPAGE_OVERSCROLL);
+        assertTrue(triggered);
+        assertFalse(navigationHandler.isActive());
+        verify(mBackActionDelegate).onGestureUnhandled();
     }
 
     @Test

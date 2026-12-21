@@ -15,7 +15,6 @@
 #include "android_webview/browser/permission/permission_request_handler.h"
 #include "android_webview/common/aw_features.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/location.h"
@@ -35,32 +34,53 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/filename_util.h"
+#include "net/base/is_potentially_trustworthy.h"
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "android_webview/browser_jni_headers/AwWebContentsDelegate_jni.h"
 
-using base::android::AttachCurrentThread;
 using base::android::ConvertUTF16ToJavaString;
 using base::android::ConvertUTF8ToJavaString;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
 using blink::mojom::FileChooserFileInfo;
 using blink::mojom::FileChooserFileInfoPtr;
 using blink::mojom::FileChooserParams;
 using content::GlobalRenderFrameHostId;
 using content::WebContents;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace android_webview {
 
-AwWebContentsDelegate::AwWebContentsDelegate(
-    JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& obj)
+namespace {
+
+bool IsMediaAccessOriginPotentiallyTrustworthy(
+    content::RenderFrameHost* render_frame_host,
+    const url::Origin& requesting_origin) {
+  if (!render_frame_host ||
+      !net::IsOriginPotentiallyTrustworthy(requesting_origin)) {
+    return false;
+  }
+  for (content::RenderFrameHost* frame = render_frame_host; frame;
+       frame = frame->GetParentOrOuterDocument()) {
+    if (!net::IsOriginPotentiallyTrustworthy(frame->GetLastCommittedOrigin())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+AwWebContentsDelegate::AwWebContentsDelegate(JNIEnv* env,
+                                             jni_zero::JavaRef<jobject> obj)
     : WebContentsDelegateAndroid(env, obj) {}
 
 AwWebContentsDelegate::~AwWebContentsDelegate() = default;
@@ -226,7 +246,10 @@ void AwWebContentsDelegate::WebContentsCreated(
     const std::string& frame_name,
     const GURL& target_url,
     content::WebContents* new_contents) {
-  // Intentionally left empty to override implementation in superclasses.
+  if (new_contents && base::FeatureList::IsEnabled(
+                          features::kWebViewDeferPendingPopupRequests)) {
+    AwContentsIoThreadClient::MarkPendingPopup(*new_contents);
+  }
 }
 
 void AwWebContentsDelegate::CloseContents(WebContents* source) {
@@ -278,6 +301,19 @@ void AwWebContentsDelegate::RequestMediaAccessPermission(
         nullptr);
     return;
   }
+  if (base::FeatureList::IsEnabled(
+          features::kWebViewMediaAccessRequiresSecureOrigin)) {
+    content::RenderFrameHost* render_frame_host =
+        content::RenderFrameHost::FromID(request.render_process_id,
+                                         request.render_frame_id);
+    if (!IsMediaAccessOriginPotentiallyTrustworthy(render_frame_host,
+                                                   request.url_origin)) {
+      std::move(callback).Run(
+          blink::mojom::StreamDevicesSet(),
+          blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED, nullptr);
+      return;
+    }
+  }
   AwSettings* aw_settings = AwSettings::FromWebContents(web_contents);
   bool allow_file_access_from_file_urls =
       aw_settings->GetAllowFileAccessFromFileURLs();
@@ -296,6 +332,12 @@ bool AwWebContentsDelegate::CheckMediaAccessPermission(
   WebContents* web_contents =
       WebContents::FromRenderFrameHost(render_frame_host);
   if (!web_contents) {
+    return false;
+  }
+  if (base::FeatureList::IsEnabled(
+          features::kWebViewMediaAccessRequiresSecureOrigin) &&
+      !IsMediaAccessOriginPotentiallyTrustworthy(render_frame_host,
+                                                 security_origin)) {
     return false;
   }
   AwSettings* aw_settings = AwSettings::FromWebContents(web_contents);

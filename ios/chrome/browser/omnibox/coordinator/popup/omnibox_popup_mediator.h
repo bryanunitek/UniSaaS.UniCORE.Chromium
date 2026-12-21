@@ -16,7 +16,6 @@
 #import "ios/chrome/browser/omnibox/ui/popup/row/image_retriever.h"
 
 @class BrowserActionFactory;
-@protocol BrowserCoordinatorCommands;
 @class CarouselItem;
 @protocol CarouselItemConsumer;
 @class OmniboxAutocompleteController;
@@ -24,6 +23,7 @@
 @protocol OmniboxPopupConsumer;
 @class OmniboxPopupMediator;
 @class OmniboxPopupPresenter;
+class PasteboardService;
 @protocol SceneCommands;
 @class SceneState;
 @protocol SnackbarCommands;
@@ -70,8 +70,6 @@ class Tracker;
 @property(nonatomic, weak) id<OmniboxPopupConsumer> consumer;
 
 @property(nonatomic, weak) id<SceneCommands> sceneHandler;
-@property(nonatomic, weak) id<BrowserCoordinatorCommands>
-    browserCoordinatorCommandsHandler;
 
 /// Browser scene state to notify about events happening in this popup.
 @property(nonatomic, weak) SceneState* sceneState;
@@ -97,9 +95,10 @@ class Tracker;
 @property(nonatomic, strong) BrowserActionFactory* mostVisitedActionFactory;
 @property(nonatomic, weak) id<CarouselItemConsumer> carouselItemConsumer;
 
-/// Designated initializer.
+/// Designated initializer. `pasteboardService` must be non-null.
 - (instancetype)initWithTracker:(feature_engagement::Tracker*)tracker
             omniboxImageFetcher:(OmniboxImageFetcher*)omniboxImageFetcher
+              pasteboardService:(PasteboardService*)pasteboardService
     NS_DESIGNATED_INITIALIZER;
 
 - (instancetype)init NS_UNAVAILABLE;

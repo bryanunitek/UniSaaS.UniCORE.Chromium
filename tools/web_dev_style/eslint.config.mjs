@@ -6,6 +6,7 @@ import eslintPluginLit from '../../third_party/node/node_modules/eslint-plugin-l
 import stylistic from '../../third_party/node/node_modules/@stylistic/eslint-plugin/dist/index.js';
 import typescriptEslint from '../../third_party/node/node_modules/@typescript-eslint/eslint-plugin/dist/index.js';
 import tsParser from '../../third_party/node/node_modules/@typescript-eslint/parser/dist/index.js';
+import multilineArrowBodyBracesRule from './multiline_arrow_body_braces.mjs';
 
 const noRestrictedSyntaxCases = [
   {
@@ -99,6 +100,10 @@ const noRestrictedImportsPaths = [
     message: 'Use chrome://webui-test/chai_assert.js instead.',
   },
   {
+    name: 'chrome/test/data/webui/chai.js',
+    message: 'Use chrome/test/data/webui/chai_assert.js instead.',
+  },
+  {
     name: 'chrome://resources/cr_components/composebox/composebox.js',
     message:
         'Prevent new composebox usage until it is cleaned up. See crbug.com/497887993.',
@@ -167,9 +172,15 @@ export default [
     },
     plugins: {
       '@stylistic': stylistic,
+      local: {
+        rules: {
+          'multiline-arrow-body-braces': multilineArrowBodyBracesRule,
+        },
+      },
     },
     rules: {
       // Enabled checks.
+      'local/multiline-arrow-body-braces': 'error',
       'brace-style': ['error', '1tbs'],
 
       // https://google.github.io/styleguide/jsguide.html#features-arrays-trailing-comma
@@ -231,11 +242,7 @@ export default [
       'no-var': 'error',
       'prefer-const': 'error',
 
-      quotes: [
-        'error', 'single', {
-          allowTemplateLiterals: true,
-        }
-      ],
+      '@stylistic/quotes': ['error', 'single'],
 
       semi: ['error', 'always'],
 
@@ -556,6 +563,7 @@ export default [
       'no-restricted-imports': [
         'error', {
           paths: [
+            ...noRestrictedImportsPaths,
             {
               name: 'chrome://resources/js/load_time_data.js',
               importNames: ['loadTimeData'],
@@ -565,14 +573,6 @@ export default [
               name: 'ui/webui/resources/js/load_time_data.js',
               importNames: ['loadTimeData'],
               message: 'Import from chrome://settings/settings.js instead.',
-            },
-            {
-              name: 'chrome://webui-test/chai.js',
-              message: 'Use chrome://webui-test/chai_assert.js instead.',
-            },
-            {
-              name: '//webui-test/chai.js',
-              message: 'Use chrome://webui-test/chai_assert.js instead.',
             },
           ],
         }
@@ -631,6 +631,44 @@ export default [
         ...noRestrictedSyntaxCases.filter(
             c => !c.message.includes('Do not use bracket access')),
       ],
+    },
+  },
+  {
+    // Intentionally tests legacy empty template literal alternate handling
+    // without disabling @stylistic/quotes inline (eslint_ts does not load
+    // @stylistic).
+    files: [
+      'ui/webui/resources/tools/tests/eslint_ts/with_webui_plugin_lit_element_template_structure_ternary_violations.html.ts',
+    ],
+    rules: {
+      '@stylistic/quotes': 'off',
+    },
+  },
+  {
+    // TODO(rbpotter): Remove unnecessary template literals in
+    // `chrome/test/data/extensions` and remove this exception.
+    files: ['chrome/test/data/extensions/**/*.[jt]s'],
+    rules: {
+      '@stylistic/quotes': [
+        'error',
+        'single',
+        {
+          allowTemplateLiterals: 'always',
+        },
+      ],
+    },
+  },
+  {
+    // TODO(crbug.com/595052633): Clean up multiline concise arrow bodies in
+    // `ios/`, `components/headless/`, and `chrome/test/data/extensions/` and
+    // remove this exception.
+    files: [
+      'chrome/test/data/extensions/**/*.[jt]s',
+      'components/headless/**/*.[jt]s',
+      'ios/**/*.[jt]s',
+    ],
+    rules: {
+      'local/multiline-arrow-body-braces': 'off',
     },
   },
 ];

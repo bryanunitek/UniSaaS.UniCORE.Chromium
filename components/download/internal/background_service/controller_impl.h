@@ -140,6 +140,7 @@ class ControllerImpl : public Controller,
 
   // NavigationMonitor::Observer implementation.
   void OnNavigationEvent() override;
+  void OnNavigationCompleted() override;
 
   // Checks if initialization is complete and successful.  If so, completes the
   // internal state initialization.
@@ -225,9 +226,23 @@ class ControllerImpl : public Controller,
   void ActivateMoreDownloads();
 
   // Returns whether the download should be paused or postponed while a
-  // navigation is in progress. `already_blocked` avoids querying experiment
-  // flags when another condition already blocks the download.
+  // navigation is in progress, arming a bounded `kMaxNavigationPostponeDelay`
+  // cap timer on first postponement of an unstarted `Priority::HIGH` download.
+  // `already_blocked` avoids querying experiment flags when another condition
+  // already blocks the download.
   bool ShouldBlockDownloadOnNavigation(Entry* entry, bool already_blocked);
+
+  // Resumes downloads postponed by
+  // `kPausePredictionModelDownloadsDuringNavigation` after the short
+  // post-navigation settle delay elapses.
+  void OnNavigationPostponeResume();
+
+  // Releases a single download that reached `kMaxNavigationPostponeDelay`
+  // during continuous navigation.
+  void OnNavigationPostponeTimeout(const std::string& guid);
+
+  // Clears postponement tracking and cancels idle timers for `guid`.
+  void ClearNavigationPostponeState(const std::string& guid);
 
   void RemoveCleanupEligibleDownloads();
 
@@ -297,6 +312,25 @@ class ControllerImpl : public Controller,
   std::map<DownloadTaskType, TaskFinishedCallback> task_finished_callbacks_;
   base::CancelableOnceClosure cancel_downloads_callback_;
   base::CancelableOnceClosure cancel_uploads_callback_;
+  // Post-navigation settle timer; kept cancelled whenever
+  // `navigation_postpone_cap_callbacks_` is empty and checked while idle so
+  // unrelated driver updates do not start postponed entries before it fires.
+  base::CancelableOnceClosure navigation_postpone_resume_callback_;
+  // Active `kMaxNavigationPostponeDelay` timers keyed by postponed entry GUID.
+  // Entries stay here through the post-navigation settle delay until they
+  // start, expire, pause, cancel, or complete so transient gaps preserve the
+  // original deadline.
+  std::map<std::string, base::CancelableOnceClosure>
+      navigation_postpone_cap_callbacks_;
+  // Entries exempt from navigation postponement (expired, restored from a
+  // prior session, exceeded their creation-time budget, or handed off to the
+  // driver awaiting `OnDownloadCreated()`), avoiding re-postponement and
+  // cross-session re-enrollment.
+  std::set<std::string> navigation_postpone_exempt_guids_;
+  // Entries handed off to `driver_->Start()` that have not yet received
+  // `OnDownloadCreated()` or `OnDownloadFailed()`, preventing mid-gap driver
+  // updates from retrying or re-postponing while `driver_->Find()` is empty.
+  std::set<std::string> pending_driver_starts_;
 
   // Only used to post tasks on the same thread.
   base::WeakPtrFactory<ControllerImpl> weak_ptr_factory_{this};

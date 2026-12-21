@@ -4,7 +4,7 @@
 
 /* #css_wrapper_metadata_start
  * #type=style-lit
- * #import=chrome://read-later.top-chrome/shared/sp_shared_style.css.js
+ * #import=/shared/sp_shared_style.css.js
  * #import=chrome://resources/cr_elements/cr_hidden_style_lit.css.js
  * #scheme=relative
  * #include=cr-hidden-style-lit sp-shared-style
@@ -19,11 +19,6 @@
 .sp-scroller {
   flex: 1;
   min-height: 0;
-}
-
-cr-icon-button {
-  --cr-icon-button-icon-size: var(--mwb-icon-size);
-  --cr-icon-button-size: calc(var(--mwb-icon-size) * 1.5);
 }
 
 /* Transition required to ensure focus highlight after button press.

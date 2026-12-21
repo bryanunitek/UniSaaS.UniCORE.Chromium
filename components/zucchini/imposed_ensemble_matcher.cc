@@ -4,16 +4,23 @@
 
 #include "components/zucchini/imposed_ensemble_matcher.h"
 
+#include <stddef.h>
+
 #include <algorithm>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
+#include <vector>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/logging.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/element_detection.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/io_utils.h"
 
 namespace zucchini {
@@ -65,10 +72,9 @@ ImposedMatchParser::Status ImposedMatchParser::Parse(
          {{new_offset, new_size}, kExeTypeUnknown}});  // Assign type later.
   }
   // Sort matches by "new" file offsets. This helps with overlap checks.
-  std::sort(matches_.begin(), matches_.end(),
-            [](const ElementMatch& match_a, const ElementMatch& match_b) {
-              return match_a.new_element.offset < match_b.new_element.offset;
-            });
+  std::ranges::sort(matches_, {}, [](const ElementMatch& match) {
+    return match.new_element.offset;
+  });
 
   // Check for overlaps in "new" file.
   if (std::ranges::adjacent_find(
@@ -125,7 +131,7 @@ ImposedEnsembleMatcher::~ImposedEnsembleMatcher() = default;
 
 bool ImposedEnsembleMatcher::RunMatch(ConstBufferView old_image,
                                       ConstBufferView new_image) {
-  DCHECK(matches_.empty());
+  DCHECK(matches().empty());
   LOG(INFO) << "Start matching.";
   ImposedMatchParser parser;
   ImposedMatchParser::Status status =
@@ -139,8 +145,8 @@ bool ImposedEnsembleMatcher::RunMatch(ConstBufferView old_image,
     LOG(ERROR) << "Imposed match failed with error code " << status << ".";
     return false;
   }
-  num_identical_ = parser.num_identical();
-  matches_ = std::move(*parser.mutable_matches());
+  set_num_identical(parser.num_identical());
+  set_matches(std::move(*parser.mutable_matches()));
   Trim();
   return true;
 }

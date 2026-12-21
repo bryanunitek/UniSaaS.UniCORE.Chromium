@@ -9,6 +9,7 @@
 #import "base/apple/foundation_util.h"
 #import "base/callback_list.h"
 #import "base/check_op.h"
+#import "base/containers/flat_map.h"
 #import "base/functional/bind.h"
 #import "base/ios/block_types.h"
 #import "base/metrics/histogram_functions.h"
@@ -65,6 +66,7 @@
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_availability.h"
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_availability_utils.h"
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_entrypoint.h"
+#import "ios/chrome/browser/level_up/public/level_up_entry_point.h"
 #import "ios/chrome/browser/ntp/shared/metrics/feed_metrics_recorder.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_presenter_observer_bridge.h"
@@ -74,7 +76,6 @@
 #import "ios/chrome/browser/policy/ui_bundled/user_policy_util.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/coordinator/overflow_menu_orderer.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/model/destination_usage_history.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/public/overflow_menu_constants.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/overflow_menu_metrics.h"
 #import "ios/chrome/browser/popup_menu/overflow_menu/ui/ui_swift.h"
@@ -299,10 +300,10 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
   // Whether an action (tap) was taken on the default browser promo shortcut.
   BOOL _defaultBrowserShortcutActionTaken;
 
-  // The default browser promo type shown in this menu, if any. At most one
-  // promo type is shown per menu.
-  std::optional<DefaultBrowserPromoOverflowMenuType>
-      _shownDefaultBrowserPromoType;
+  // Latched eligibility results per default browser promo placement
+  // (`kDestination`, `kShortcuts`) for this menu.
+  base::flat_map<DefaultBrowserPromoOverflowMenuType, BOOL>
+      _defaultBrowserPromoVisibility;
 
   // Whether an action (tap or hide) was taken on the default browser promo
   // destination.
@@ -447,10 +448,12 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
       }
     }
 
-    if (_shownDefaultBrowserPromoType) {
-      DismissDefaultBrowserPromoOverflowMenu(self.engagementTracker);
-      _shownDefaultBrowserPromoType.reset();
+    for (const auto& [type, shown] : _defaultBrowserPromoVisibility) {
+      if (shown) {
+        DismissDefaultBrowserPromoOverflowMenu(type, self.engagementTracker);
+      }
     }
+    _defaultBrowserPromoVisibility.clear();
 
     self.engagementTracker = nullptr;
   }
@@ -488,7 +491,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
 #pragma mark - Property getters/setters
 
 - (OverflowMenuAction*)editActionsAction {
-  if (IsOverflowMenuNTPRefactorEnabled() && [self isCurrentWebPageNTP]) {
+  if ([self isCurrentWebPageNTP]) {
     // NTP does not support the edit actions button.
     return nil;
   }
@@ -1546,7 +1549,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
                                             handler:handlerWithMetrics];
 
   result.destination = static_cast<NSInteger>(destination);
-  if (!IsOverflowMenuNTPRefactorEnabled() || ![self isCurrentWebPageNTP]) {
+  if (![self isCurrentWebPageNTP]) {
     NSMutableArray<OverflowMenuLongPressItem*>* longPressItems =
         [[NSMutableArray alloc] init];
 
@@ -1604,7 +1607,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
                                        handler:newHandler];
   action.actionType = static_cast<NSInteger>(actionType);
 
-  if (!IsOverflowMenuNTPRefactorEnabled() || ![self isCurrentWebPageNTP]) {
+  if (![self isCurrentWebPageNTP]) {
     ActionRanking reorderableActions = [self basePageActions];
     // If this action is not reorderable, then don't add any longpress items.
     bool actionIsReorderable =
@@ -1692,22 +1695,25 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
 
 #pragma mark - Private
 
-// Returns whether the default browser promo of `type` should be shown in this
-// menu. The first promo type that passes
-// `ShouldShowDefaultBrowserPromoOverflowMenu()` is latched for the menu's
-// lifetime, so the promo stays stable across model updates, other promo types
-// are not shown alongside it, and the shared promo refcount is only incremented
-// once per menu.
+// Returns whether the default browser promo placement `type` should be shown
+// in this menu. Once `engagementTracker` is available, each placement's result
+// from `ShouldShowDefaultBrowserPromoOverflowMenu()` is latched for the menu's
+// lifetime so the menu stays stable across model updates, ineligible placements
+// do not re-query the FET, and active cross-window refcounts are incremented
+// only once per menu.
 - (BOOL)shouldShowDefaultBrowserPromoOfType:
     (DefaultBrowserPromoOverflowMenuType)type {
-  if (!_shownDefaultBrowserPromoType) {
-    if (!ShouldShowDefaultBrowserPromoOverflowMenu(type,
-                                                   self.engagementTracker)) {
-      return NO;
-    }
-    _shownDefaultBrowserPromoType = type;
+  if (!self.engagementTracker) {
+    return NO;
   }
-  return *_shownDefaultBrowserPromoType == type;
+  if (auto it = _defaultBrowserPromoVisibility.find(type);
+      it != _defaultBrowserPromoVisibility.end()) {
+    return it->second;
+  }
+  BOOL shouldShow =
+      ShouldShowDefaultBrowserPromoOverflowMenu(type, self.engagementTracker);
+  _defaultBrowserPromoVisibility[type] = shouldShow;
+  return shouldShow;
 }
 
 // Creates an OverflowMenuDestination for the Spotlight debugger.
@@ -1945,16 +1951,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
   NSMutableArray<OverflowMenuAction*>* appActions =
       [[NSMutableArray alloc] init];
 
-  BOOL showReloadStopAction;
-  if (IsChromeNextIaEnabled()) {
-    showReloadStopAction = !CanShowTabStrip(self.baseViewController);
-  } else {
-    // The reload/stop action is only shown when the reload button is not in the
-    // toolbar. The reload button is shown in the toolbar when the toolbar is
-    // not split.
-    showReloadStopAction = IsSplitToolbarMode(self.baseViewController);
-  }
-  if (showReloadStopAction) {
+  if (!CanShowTabStrip(self.baseViewController)) {
     OverflowMenuAction* reloadStopAction =
         ([self isPageLoading]) ? self.stopLoadAction : self.reloadAction;
     [appActions addObject:reloadStopAction];
@@ -2159,7 +2156,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
     return NO;
   }
 
-  if (IsOverflowMenuNTPRefactorEnabled() && [self isCurrentWebPageNTP]) {
+  if ([self isCurrentWebPageNTP]) {
     return NO;
   }
 
@@ -2291,7 +2288,7 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
     return NO;
   }
 
-  if (IsOverflowMenuNTPRefactorEnabled() && [self isCurrentWebPageNTP]) {
+  if ([self isCurrentWebPageNTP]) {
     return NO;
   }
 
@@ -2649,11 +2646,9 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
 - (OverflowMenuAction*)actionForActionType:
     (overflow_menu::ActionType)actionType {
   OverflowMenuAction* action = [self baseActionForActionType:actionType];
-  if (IsOverflowMenuNTPRefactorEnabled()) {
-    if (action && !action.enabled && [self isCurrentWebPageNTP]) {
-      // NTP does not support disabled actions.
-      return nil;
-    }
+  if (action && !action.enabled && [self isCurrentWebPageNTP]) {
+    // NTP does not support disabled actions.
+    return nil;
   }
   return action;
 }
@@ -3035,7 +3030,8 @@ OverflowMenuFooter* CreateOverflowMenuManagedFooter(
 // Dismisses the menu and opens Level Up.
 - (void)openLevelUp {
   [self dismissMenu];
-  [self.levelUpHandler showLevelUp];
+  [self.levelUpHandler
+      showLevelUpFromEntryPoint:LevelUpEntryPoint::kOverflowMenu];
 }
 
 // Dismisses the menu and opens share sheet to share Chrome's app store link

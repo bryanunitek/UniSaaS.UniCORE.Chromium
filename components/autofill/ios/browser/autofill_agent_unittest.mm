@@ -5,9 +5,11 @@
 #import "components/autofill/ios/browser/autofill_agent.h"
 
 #import <cstdint>
+#import <memory>
 #import <optional>
 #import <string>
 #import <string_view>
+#import <utility>
 #import <variant>
 
 #import "base/apple/bundle_locations.h"
@@ -118,6 +120,18 @@ class MockAutofillManager : public autofill::BrowserAutofillManager {
               (const autofill::FormData& form,
                const autofill::FieldGlobalId& field_id,
                base::TimeTicks timestamp,
+               autofill::AutofillManager::RendererEventPassKey pass_key),
+              (override));
+  MOCK_METHOD(void,
+              OnSelectControlSelectionChanged,
+              (const autofill::FormData& form,
+               const autofill::FieldGlobalId& field_id,
+               autofill::AutofillManager::RendererEventPassKey pass_key),
+              (override));
+  MOCK_METHOD(void,
+              OnFormSubmitted,
+              (const autofill::FormData& form,
+               autofill::mojom::SubmissionSource source,
                autofill::AutofillManager::RendererEventPassKey pass_key),
               (override));
 };
@@ -1514,6 +1528,9 @@ class AutofillAgentTestFrameInitializationOrderFrames
 // Both frames available, then page loaded.
 TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
        BothFramesAvailableThenPageLoaded) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      kAutofillProcessFramesWhileLoadingIos);
   fake_web_state_.SetLoading(true);
   std::unique_ptr<web::FakeWebFrame> main_frame_unique = CreateMainWebFrame();
   web::FakeWebFrame* main_frame = main_frame_unique.get();
@@ -1542,6 +1559,9 @@ TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
 // Main frame available, then page loaded, then iframe available.
 TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
        MainFrameAvailableThenPageLoadedThenIframeAvailable) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(
+      kAutofillProcessFramesWhileLoadingIos);
   std::unique_ptr<web::FakeWebFrame> main_frame_unique = CreateMainWebFrame();
   web::FakeWebFrame* main_frame = main_frame_unique.get();
   auto* main_frame_driver =
@@ -1621,6 +1641,53 @@ TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
   EXPECT_FALSE(iframe_driver->is_processed());
   AddWebFrame(std::move(iframe_unique));
   EXPECT_FALSE(main_frame_driver->is_processed());
+  EXPECT_FALSE(iframe_driver->is_processed());
+  AddWebFrame(std::move(main_frame_unique));
+  EXPECT_TRUE(main_frame_driver->is_processed());
+  EXPECT_TRUE(iframe_driver->is_processed());
+  RemoveWebFrame(main_frame->GetFrameId());
+  RemoveWebFrame(iframe->GetFrameId());
+}
+
+// Tests that frames are processed as soon as they become available while the
+// page is still loading.
+TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
+       FramesAvailableWhileLoadingAreProcessed) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kAutofillProcessFramesWhileLoadingIos);
+  std::unique_ptr<web::FakeWebFrame> main_frame_unique = CreateMainWebFrame();
+  web::FakeWebFrame* main_frame = main_frame_unique.get();
+  AutofillDriverIOS* main_frame_driver =
+      AutofillDriverIOS::FromWebStateAndWebFrame(&fake_web_state_, main_frame);
+  std::unique_ptr<web::FakeWebFrame> iframe_unique = CreateChildWebFrame();
+  web::FakeWebFrame* iframe = iframe_unique.get();
+  AutofillDriverIOS* iframe_driver =
+      AutofillDriverIOS::FromWebStateAndWebFrame(&fake_web_state_, iframe);
+  fake_web_state_.SetLoading(true);
+  AddWebFrame(std::move(main_frame_unique));
+  EXPECT_TRUE(main_frame_driver->is_processed());
+  AddWebFrame(std::move(iframe_unique));
+  EXPECT_TRUE(iframe_driver->is_processed());
+  RemoveWebFrame(main_frame->GetFrameId());
+  RemoveWebFrame(iframe->GetFrameId());
+}
+
+// Tests that an iframe available before the main frame while the page is
+// loading is processed once the main frame becomes available.
+TEST_F(AutofillAgentTestFrameInitializationOrderFrames,
+       IframeAvailableWhileLoadingIsProcessedWithMainFrame) {
+  base::test::ScopedFeatureList scoped_feature_list(
+      kAutofillProcessFramesWhileLoadingIos);
+  std::unique_ptr<web::FakeWebFrame> main_frame_unique = CreateMainWebFrame();
+  web::FakeWebFrame* main_frame = main_frame_unique.get();
+  AutofillDriverIOS* main_frame_driver =
+      AutofillDriverIOS::FromWebStateAndWebFrame(&fake_web_state_, main_frame);
+  std::unique_ptr<web::FakeWebFrame> iframe_unique = CreateChildWebFrame();
+  web::FakeWebFrame* iframe = iframe_unique.get();
+  AutofillDriverIOS* iframe_driver =
+      AutofillDriverIOS::FromWebStateAndWebFrame(&fake_web_state_, iframe);
+  fake_web_state_.SetLoading(true);
+  AddWebFrame(std::move(iframe_unique));
   EXPECT_FALSE(iframe_driver->is_processed());
   AddWebFrame(std::move(main_frame_unique));
   EXPECT_TRUE(main_frame_driver->is_processed());
@@ -2768,6 +2835,263 @@ TEST_F(AutofillAgentTest,
   EXPECT_FALSE(completion_called);
 }
 
+// Tests that a completion armed via `setPendingSuggestionHandledCompletion:`
+// runs once JS form filling finishes, and is consumed after one fill.
+TEST_F(AutofillAgentTest, SetPendingSuggestionHandledCompletion_RunsAfterFill) {
+  base::Value result("{\"2\":\"test-username\"}");
+  fake_main_frame_->AddJsResultForFunctionCall(&result, "autofill.fillForm");
+  fake_web_state_.WasShown();
+
+  __block int completion_count = 0;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    ++completion_count;
+  }];
+
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  web::test::WaitForBackgroundTasks();
+  EXPECT_EQ(1, completion_count);
+
+  // A subsequent fill must not re-invoke the already-consumed completion.
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  web::test::WaitForBackgroundTasks();
+  EXPECT_EQ(1, completion_count);
+}
+
+// Tests that a completion armed via `setPendingSuggestionHandledCompletion:`
+// runs once JS single-field filling finishes.
+TEST_F(AutofillAgentTest,
+       SetPendingSuggestionHandledCompletion_RunsAfterFillSpecificFormField) {
+  base::Value result(true);
+  fake_main_frame_->AddJsResultForFunctionCall(
+      &result, "autofill.fillSpecificFormField");
+  fake_web_state_.WasShown();
+
+  __block BOOL completion_called = NO;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    completion_called = YES;
+  }];
+
+  [autofill_agent_
+      fillSpecificFormField:FieldRendererId(2)
+                  withValue:u"test-username"
+                 actionType:autofill::mojom::FieldActionType::kReplaceAll
+                    inFrame:fake_main_frame_];
+  web::test::WaitForBackgroundTasks();
+  EXPECT_TRUE(completion_called);
+}
+
+// Tests that passing `nil` to `setPendingSuggestionHandledCompletion:` clears a
+// previously armed completion so subsequent fills do not invoke it.
+TEST_F(AutofillAgentTest,
+       SetPendingSuggestionHandledCompletion_ClearedWithNilDoesNotRun) {
+  base::Value result("{\"2\":\"test-username\"}");
+  fake_main_frame_->AddJsResultForFunctionCall(&result, "autofill.fillForm");
+  fake_web_state_.WasShown();
+
+  __block BOOL completion_called = NO;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    completion_called = YES;
+  }];
+  [autofill_agent_ setPendingSuggestionHandledCompletion:nil];
+
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  web::test::WaitForBackgroundTasks();
+  EXPECT_FALSE(completion_called);
+}
+
+// Tests that removing the target frame of a pending hidden-WebState fill runs
+// the armed completion under the BAM suggestion flow so callers do not stall.
+TEST_F(AutofillAgentTest,
+       SetPendingSuggestionHandledCompletion_RunsWhenPendingFrameRemoved) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kAutofillSuggestionPipelineIOS,
+      {{kAutofillSuggestionPipelineStageParamName, "1"}});
+
+  web::FakeWebFrame* raw_child_frame = AddChildWebFrame();
+
+  __block BOOL completion_called = NO;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    completion_called = YES;
+  }];
+
+  // WebState is hidden by default, so `fillData:` queues `_pendingFormData`.
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:raw_child_frame
+             withActionType:autofill::mojom::FormActionType::kFill];
+  EXPECT_FALSE(completion_called);
+
+  RemoveWebFrame(web::kChildFakeFrameId);
+  EXPECT_TRUE(completion_called);
+}
+
+// Tests that destroying the WebState invokes an armed completion under the BAM
+// suggestion flow so callers do not stall.
+TEST_F(AutofillAgentTest,
+       PendingSuggestionHandledCompletionRunsOnWebStateDestroyed) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kAutofillSuggestionPipelineIOS,
+      {{kAutofillSuggestionPipelineStageParamName, "1"}});
+
+  auto local_web_state = std::make_unique<web::FakeWebState>();
+  local_web_state->SetBrowserState(GetBrowserState());
+  for (auto content_world : {web::ContentWorld::kIsolatedWorld,
+                             web::ContentWorld::kPageContentWorld}) {
+    local_web_state->SetWebFramesManager(
+        content_world, std::make_unique<web::FakeWebFramesManager>());
+  }
+  AutofillAgent* local_agent =
+      [[AutofillAgent alloc] initWithPrefService:prefs_.get()
+                                        webState:local_web_state.get()];
+
+  __block BOOL completion_called = NO;
+  [local_agent setPendingSuggestionHandledCompletion:^{
+    completion_called = YES;
+  }];
+  EXPECT_FALSE(completion_called);
+
+  local_web_state.reset();
+  EXPECT_TRUE(completion_called);
+}
+
+// Tests that showing the WebState runs and clears an armed completion under the
+// BAM suggestion flow when the pending fill's frame driver has been deleted.
+TEST_F(AutofillAgentTest,
+       SetPendingSuggestionHandledCompletion_RunsOnWasShownWhenDriverMissing) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kAutofillSuggestionPipelineIOS,
+      {{kAutofillSuggestionPipelineStageParamName, "1"}});
+
+  ASSERT_FALSE(fake_web_state_.IsVisible());
+
+  __block int completion_count = 0;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    ++completion_count;
+  }];
+
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  client_->GetAutofillDriverFactory().DeleteDriver(
+      fake_main_frame_->GetFrameId());
+  ASSERT_EQ(nullptr, AutofillDriverIOS::FromWebStateAndWebFrame(
+                         &fake_web_state_, fake_main_frame_));
+  EXPECT_EQ(0, completion_count);
+
+  fake_main_frame_->ClearJavaScriptCallHistory();
+  fake_web_state_.WasShown();
+  EXPECT_EQ(1, completion_count);
+  EXPECT_TRUE(fake_main_frame_->GetLastJavaScriptCall().empty());
+
+  // Showing again must not re-invoke the already-cleared completion.
+  fake_web_state_.WasHidden();
+  fake_web_state_.WasShown();
+  EXPECT_EQ(1, completion_count);
+}
+
+// Tests that pending-frame removal, missing-driver WasShown, and WebState
+// destruction do not flush an armed completion when the BAM suggestion flow is
+// disabled.
+TEST_F(AutofillAgentTest,
+       SetPendingSuggestionHandledCompletion_DoesNotFlushWhenBAMFlowDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kAutofillSuggestionPipelineIOS);
+
+  __block int completion_count = 0;
+  web::FakeWebFrame* raw_child_frame = AddChildWebFrame();
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    ++completion_count;
+  }];
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:raw_child_frame
+             withActionType:autofill::mojom::FormActionType::kFill];
+  RemoveWebFrame(web::kChildFakeFrameId);
+  EXPECT_EQ(0, completion_count);
+
+  // Queue on main frame, delete its driver, and show the WebState.
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  client_->GetAutofillDriverFactory().DeleteDriver(
+      fake_main_frame_->GetFrameId());
+  ASSERT_EQ(nullptr, AutofillDriverIOS::FromWebStateAndWebFrame(
+                         &fake_web_state_, fake_main_frame_));
+  fake_web_state_.WasShown();
+  EXPECT_EQ(0, completion_count);
+
+  // Destroy a separate WebState with an armed completion.
+  auto local_web_state = std::make_unique<web::FakeWebState>();
+  local_web_state->SetBrowserState(GetBrowserState());
+  for (auto content_world : {web::ContentWorld::kIsolatedWorld,
+                             web::ContentWorld::kPageContentWorld}) {
+    local_web_state->SetWebFramesManager(
+        content_world, std::make_unique<web::FakeWebFramesManager>());
+  }
+  AutofillAgent* local_agent =
+      [[AutofillAgent alloc] initWithPrefService:prefs_.get()
+                                        webState:local_web_state.get()];
+  [local_agent setPendingSuggestionHandledCompletion:^{
+    ++completion_count;
+  }];
+  local_web_state.reset();
+  EXPECT_EQ(0, completion_count);
+}
+
+// Tests that main-frame processing resets pending fill data and clears an armed
+// completion without running it.
+TEST_F(
+    AutofillAgentTest,
+    SetPendingSuggestionHandledCompletion_ClearsWithoutRunningOnMainFrameProcessFrame) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kAutofillSuggestionPipelineIOS,
+      {{kAutofillSuggestionPipelineStageParamName, "1"}});
+
+  ASSERT_FALSE(fake_web_state_.IsVisible());
+  AutofillDriverIOS* main_driver = AutofillDriverIOS::FromWebStateAndWebFrame(
+      &fake_web_state_, fake_main_frame_);
+  ASSERT_NE(nullptr, main_driver);
+  ASSERT_FALSE(main_driver->is_processed());
+
+  __block int completion_count = 0;
+  [autofill_agent_ setPendingSuggestionHandledCompletion:^{
+    ++completion_count;
+  }];
+
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  EXPECT_EQ(0, completion_count);
+
+  fake_web_state_.OnPageLoaded(web::PageLoadCompletionStatus::SUCCESS);
+  EXPECT_TRUE(main_driver->is_processed());
+  EXPECT_EQ(0, completion_count);
+
+  // Both `_pendingFormData` and `_suggestionHandledCompletion` were cleared, so
+  // showing the WebState and performing a subsequent fill must not invoke the
+  // completion.
+  fake_main_frame_->ClearJavaScriptCallHistory();
+  fake_web_state_.WasShown();
+  EXPECT_TRUE(fake_main_frame_->GetLastJavaScriptCall().empty());
+  EXPECT_EQ(0, completion_count);
+
+  base::Value result("{\"2\":\"test-username\"}");
+  fake_main_frame_->AddJsResultForFunctionCall(&result, "autofill.fillForm");
+  [autofill_agent_ fillData:MinimalFormFieldDataForFilling()
+                    inFrame:fake_main_frame_
+             withActionType:autofill::mojom::FormActionType::kFill];
+  web::test::WaitForBackgroundTasks();
+  EXPECT_EQ(0, completion_count);
+}
+
 // Test fixture for the form activity that `AutofillAgent` reports to
 // `BrowserAutofillManager`.
 class AutofillAgentFormActivityTest : public AutofillAgentTest {
@@ -2802,7 +3126,8 @@ class AutofillAgentFormActivityTest : public AutofillAgentTest {
   // which form extraction in the main frame then returns.
   void RegisterFormActivity(ActivityType type,
                             FieldType field_type,
-                            std::string_view form_control_type) {
+                            std::string_view form_control_type,
+                            bool has_user_gesture) {
     extracted_forms_ =
         base::Value(ExtractedFormWithFieldJson(form_control_type));
     fake_main_frame_->AddJsResultForFunctionCall(&extracted_forms_,
@@ -2816,7 +3141,7 @@ class AutofillAgentFormActivityTest : public AutofillAgentTest {
     params.field_renderer_id = FieldRendererId(kTestFieldRendererId);
     params.field_type = field_type;
     params.type = type;
-    params.has_user_gesture = true;
+    params.has_user_gesture = has_user_gesture;
     autofill::TestFormActivityTabHelper(&fake_web_state_)
         .FormActivityRegistered(fake_main_frame_, params);
   }
@@ -2837,7 +3162,8 @@ TEST_F(AutofillAgentFormActivityTest, ChangeInTextFieldNotReported) {
       kAutofillSubmissionDetectionIframesIos);
   EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
 
-  RegisterFormActivity(ActivityType::kChange, FieldType::kText, "text");
+  RegisterFormActivity(ActivityType::kChange, FieldType::kText, "text",
+                       /*has_user_gesture=*/true);
   web::test::WaitForBackgroundTasks();
 }
 
@@ -2848,8 +3174,92 @@ TEST_F(AutofillAgentFormActivityTest, InputInDateFieldNotReported) {
       kAutofillSubmissionDetectionIframesIos);
   EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
 
-  RegisterFormActivity(ActivityType::kInput, FieldType::kDate, "date");
+  RegisterFormActivity(ActivityType::kInput, FieldType::kDate, "date",
+                       /*has_user_gesture=*/true);
   web::test::WaitForBackgroundTasks();
+}
+
+// Tests that 'input' events in <select> fields are not reported.
+TEST_F(AutofillAgentFormActivityTest, InputInSelectFieldNotReported) {
+  base::test::ScopedFeatureList feature_list(
+      kAutofillSubmissionDetectionIframesIos);
+  EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
+  EXPECT_CALL(main_frame_manager(), OnSelectControlSelectionChanged).Times(0);
+
+  RegisterFormActivity(ActivityType::kInput, FieldType::kSelectOne,
+                       "select-one", /*has_user_gesture=*/true);
+  web::test::WaitForBackgroundTasks();
+}
+
+// Tests that <select> changes are reported if the feature is enabled.
+TEST_F(AutofillAgentFormActivityTest,
+       SelectionChangeReportedWithFeatureEnabled) {
+  base::test::ScopedFeatureList feature_list(
+      kAutofillSubmissionDetectionIframesIos);
+  base::test::TestFuture<void> selection_changed;
+  EXPECT_CALL(main_frame_manager(), OnSelectControlSelectionChanged(
+                                        testing::_, field_id(), testing::_))
+      .WillOnce(base::test::RunOnceClosure(selection_changed.GetCallback()));
+  EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
+
+  RegisterFormActivity(ActivityType::kChange, FieldType::kSelectOne,
+                       "select-one", /*has_user_gesture=*/true);
+
+  EXPECT_TRUE(selection_changed.Wait());
+}
+
+// Tests that <select> changes are not reported if the feature is disabled.
+TEST_F(AutofillAgentFormActivityTest,
+       SelectionChangeNotReportedWithFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kAutofillSubmissionDetectionIframesIos);
+  EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
+  EXPECT_CALL(main_frame_manager(), OnSelectControlSelectionChanged).Times(0);
+
+  RegisterFormActivity(ActivityType::kChange, FieldType::kSelectOne,
+                       "select-one", /*has_user_gesture=*/true);
+  web::test::WaitForBackgroundTasks();
+}
+
+// Tests that <select> changes without a user gesture are not reported.
+TEST_F(AutofillAgentFormActivityTest,
+       SelectionChangeWithoutUserGestureNotReported) {
+  base::test::ScopedFeatureList feature_list(
+      kAutofillSubmissionDetectionIframesIos);
+  EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
+  EXPECT_CALL(main_frame_manager(), OnSelectControlSelectionChanged).Times(0);
+
+  RegisterFormActivity(ActivityType::kChange, FieldType::kSelectOne,
+                       "select-one", /*has_user_gesture=*/false);
+  web::test::WaitForBackgroundTasks();
+}
+
+// Tests that a `form.removal` message only reporting the last interacted form
+// as hidden triggers a submission detection.
+TEST_F(AutofillAgentFormActivityTest, HiddenLastInteractedFormSubmitted) {
+  base::test::ScopedFeatureList feature_list(
+      kAutofillSubmissionDetectionHiddenFormsIos);
+  base::test::TestFuture<void> text_field_value_changed;
+  EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged)
+      .WillOnce(
+          base::test::RunOnceClosure(text_field_value_changed.GetCallback()));
+  RegisterFormActivity(ActivityType::kInput, FieldType::kText, "text",
+                       /*has_user_gesture=*/true);
+  ASSERT_TRUE(text_field_value_changed.Wait());
+
+  base::test::TestFuture<void> form_submitted;
+  EXPECT_CALL(main_frame_manager(),
+              OnFormSubmitted(testing::_,
+                              autofill::mojom::SubmissionSource::XHR_SUCCEEDED,
+                              testing::_))
+      .WillOnce(base::test::RunOnceClosure(form_submitted.GetCallback()));
+  autofill::FormRemovalParams params;
+  params.frame_id = kTestFrameId;
+  params.hidden_forms = {FormRendererId(1)};
+  autofill::TestFormActivityTabHelper(&fake_web_state_)
+      .FormRemovalRegistered(fake_main_frame_, params);
+
+  EXPECT_TRUE(form_submitted.Wait());
 }
 
 // Test fixture for 'input' events in "text" and "password" fields.
@@ -2871,7 +3281,8 @@ TEST_P(AutofillAgentTextFieldInputTest, ReportedWithFeatureDisabled) {
           base::test::RunOnceClosure(text_field_value_changed.GetCallback()));
 
   RegisterFormActivity(ActivityType::kInput, GetParam().field_type,
-                       GetParam().form_control_type);
+                       GetParam().form_control_type,
+                       /*has_user_gesture=*/true);
 
   EXPECT_TRUE(text_field_value_changed.Wait());
 }
@@ -2903,7 +3314,8 @@ TEST_P(AutofillAgentOtherTextFieldInputTest, ReportedWithFeatureEnabled) {
           base::test::RunOnceClosure(text_field_value_changed.GetCallback()));
 
   RegisterFormActivity(ActivityType::kInput, GetParam().field_type,
-                       GetParam().form_control_type);
+                       GetParam().form_control_type,
+                       /*has_user_gesture=*/true);
 
   EXPECT_TRUE(text_field_value_changed.Wait());
 }
@@ -2917,7 +3329,8 @@ TEST_P(AutofillAgentOtherTextFieldInputTest, NotReportedWithFeatureDisabled) {
   EXPECT_CALL(main_frame_manager(), OnTextFieldValueChanged).Times(0);
 
   RegisterFormActivity(ActivityType::kInput, GetParam().field_type,
-                       GetParam().form_control_type);
+                       GetParam().form_control_type,
+                       /*has_user_gesture=*/true);
   web::test::WaitForBackgroundTasks();
 }
 

@@ -7,6 +7,7 @@
 #import <memory>
 
 #import "base/apple/foundation_util.h"
+#import "base/check.h"
 #import "base/debug/dump_without_crashing.h"
 #import "base/feature_list.h"
 #import "base/memory/raw_ptr.h"
@@ -71,7 +72,7 @@
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/language/model/language_model_manager_factory.h"
 #import "ios/chrome/browser/net/model/crurl.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_password_check_manager.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_password_check_manager_factory.h"
 #import "ios/chrome/browser/passwords/model/password_check_observer_bridge.h"
@@ -94,6 +95,7 @@
 #import "ios/chrome/browser/settings/site_settings/coordinator/site_settings_coordinator_delegate.h"
 #import "ios/chrome/browser/settings/site_settings/public/site_settings_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/about_chrome_table_view_controller.h"
+#import "ios/chrome/browser/settings/ui_bundled/about_chrome_table_view_controller_delegate.h"
 #import "ios/chrome/browser/settings/ui_bundled/address_bar_preference/address_bar_preference_coordinator.h"
 #import "ios/chrome/browser/settings/ui_bundled/bandwidth/bandwidth_management_table_view_controller.h"
 #import "ios/chrome/browser/settings/ui_bundled/bwg/coordinator/gemini_settings_coordinator.h"
@@ -121,6 +123,8 @@
 #import "ios/chrome/browser/settings/ui_bundled/voice_search_table_view_controller.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service_factory.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_backed_boolean.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/profile_attributes_ios.h"
@@ -260,6 +264,7 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
 #pragma mark - SettingsTableViewController
 
 @interface SettingsTableViewController () <
+    AboutChromeTableViewControllerDelegate,
     AddressBarPreferenceCoordinatorDelegate,
     AuthenticationServiceObserving,
     AutofillAndPasswordsCoordinatorDelegate,
@@ -489,7 +494,7 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
                                                               self);
     _subscriptionEligibilityService =
         SubscriptionEligibilityServiceFactory::GetForProfile(_profile);
-    CHECK(_subscriptionEligibilityService, base::NotFatalUntil::M156);
+    CHECK(_subscriptionEligibilityService);
     _subscriptionEligibilityObserverBridge = std::make_unique<
         subscription_eligibility::SubscriptionEligibilityObserverBridge>(
         _subscriptionEligibilityService, self);
@@ -1449,7 +1454,11 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
 
 - (void)tableView:(UITableView*)tableView
     didSelectRowAtIndexPath:(NSIndexPath*)indexPath {
-  if (_settingsAreDismissed) {
+  // Ignore selections if Settings is being dismissed or another view
+  // controller is already pushed on top (e.g. a rapid second tap during a push
+  // transition).
+  if (_settingsAreDismissed ||
+      self.navigationController.topViewController != self) {
     return;
   }
 
@@ -1547,7 +1556,8 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
     case SettingsItemTypeVoiceSearch:
       base::RecordAction(base::UserMetricsAction("Settings.VoiceSearch"));
       controller = [[VoiceSearchTableViewController alloc]
-          initWithPrefs:_profile->GetPrefs()];
+          initWithPrefs:_profile->GetPrefs()
+                 source:VoiceSearchSettingsSource::kChromeSettings];
       break;
     case SettingsItemTypeSafetyCheck:
       base::RecordAction(base::UserMetricsAction("Settings.SafetyCheck"));
@@ -1607,6 +1617,7 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
       base::RecordAction(base::UserMetricsAction("AboutChrome"));
       AboutChromeTableViewController* aboutChromeTableViewController =
           [[AboutChromeTableViewController alloc] init];
+      aboutChromeTableViewController.delegate = self;
       controller = aboutChromeTableViewController;
       break;
     }
@@ -3280,6 +3291,27 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
 - (void)extensionService:(ExtensionService*)service
     didChangeGPCLoadError:(bool)hasGPCLoadError {
   [self updatePrivacyDetailItem];
+}
+
+#pragma mark - AboutChromeTableViewControllerDelegate
+
+// TODO(crbug.com/597755483): Wrap AboutChromeTableViewController in a
+// coordinator and mediator so SettingsTableViewController does not call
+// PasteboardService directly.
+- (BOOL)aboutChromeTableViewController:
+            (AboutChromeTableViewController*)controller
+                    didRequestCopyText:(NSString*)text {
+  if (!_profile) {
+    return NO;
+  }
+  PasteboardService* pasteboardService =
+      PasteboardServiceFactory::GetForProfile(_profile);
+  CHECK(pasteboardService, base::NotFatalUntil::M165);
+  if (!pasteboardService) {
+    return NO;
+  }
+  pasteboardService->StoreText(text);
+  return YES;
 }
 
 #pragma mark - SubscriptionEligibilityServiceObserving

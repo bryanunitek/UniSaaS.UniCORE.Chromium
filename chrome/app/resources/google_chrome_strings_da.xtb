@@ -102,6 +102,7 @@
 <translation id="1896602904211344018">Hent Chrome-appen</translation>
 <translation id="1919130412786645364">Tillad login i Chrome</translation>
 <translation id="1925069572871307609">Hvis du vil have fremtidige Google Chrome-opdateringer, skal du have Windows 10 version 1809 eller nyere. Denne computer anvender en ældre version af Windows 10.</translation>
+<translation id="196082935038228643">Vil du skifte din konto i Chrome tilbage til <ph name="USER_EMAIL" />?</translation>
 <translation id="1975069140856174874">Næste gang du åbner Chrome på din <ph name="DEVICE_TYPE" />, får du en meddelelse, hvor du kan aktivere Chromiums bedste sikkerhedsfunktioner.</translation>
 <translation id="1975400514743766362">Tag Googles sikkerhedsfunktioner med på farten med Chrome-appen på din <ph name="DEVICE_TYPE" /></translation>
 <translation id="1979600810166324878">Øg sikkerheden på farten med Udvidet beskyttet browsing i Chrome til iOS</translation>
@@ -128,6 +129,7 @@
 <translation id="2139300032719313227">Genstart ChromeOS</translation>
 <translation id="2147218225094845757">Skjul sidepanel</translation>
 <translation id="2151406531797534936">Genstart Chrome nu</translation>
+<translation id="2156074900444679177">Søg med Chrome (Canary)</translation>
 <translation id="2163089732491971196">Angiv din adgangssætning for at bruge og gemme Chrome-data på din Google-konto</translation>
 <translation id="2170098639895543546">Markér hvad som helst på siden</translation>
 <translation id="2174917724755363426">Installationen er ikke fuldført. Er du sikker på, at du vil annullere?</translation>
@@ -184,6 +186,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="2747021967398957654">{count,plural, =1{Nogle af dine Chrome-data er endnu ikke gemt på din Google-konto. Prøv at vente et par minutter, før du logger ud. Hvis du logger ud nu, slettes disse data (1 element).}one{Nogle af dine Chrome-data er endnu ikke gemt på din Google-konto. Prøv at vente et par minutter, før du logger ud. Hvis du logger ud nu, slettes disse data ({count} element).}other{Nogle af dine Chrome-data er endnu ikke gemt på din Google-konto. Prøv at vente et par minutter, før du logger ud. Hvis du logger ud nu, slettes disse data ({count} elementer).}}</translation>
 <translation id="2753623023919742414">Klik for at søge</translation>
 <translation id="2757826245013442432">{COUNT,plural, =0{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering}=1{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. Dit inkognitovindue åbnes ikke igen.}one{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. # inkognitovindue åbnes ikke igen.}other{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. # inkognitovinduer åbnes ikke igen.}}</translation>
+<translation id="2774258043933839337">Hvis du stopper med at bruge <ph name="USER_EMAIL" /> som din konto i Chrome, kan du ikke fortsætte, hvor du slap, på din tablet.</translation>
 <translation id="2797864378188255696">Når du logger ind i Google-tjenester som f.eks. Gmail eller YouTube med <ph name="USER_EMAIL" />, kan du automatisk logge ind i Chrome med den samme konto</translation>
 <translation id="2799162042226656283">Dit Chrome</translation>
 <translation id="2799223571221894425">Genstart</translation>
@@ -218,6 +221,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="304285957253771186">Advarsel! Google Chrome kan ikke forhindre udvidelser i at registrere din browserhistorik. Fjern markeringen af denne valgmulighed for at deaktivere denne udvidelse i isoleret tilstand.</translation>
 <translation id="3045032126857188731">Oversat sprog: <ph name="LANGUAGE" /></translation>
 <translation id="3047590466164881923">Luk dialogboks til feedback</translation>
+<translation id="3053451595142418545">Hvis du vil bruge begge konti i Chrome, skal du oprette en ny profil.</translation>
 <translation id="306179102415443347">Brug din genvej til hurtigt at gå til Google Adgangs­kode­admin­istrator. Du kan flytte din genvej til din computers startskærm eller appliste.</translation>
 <translation id="3065168410429928842">Fanen Chrome</translation>
 <translation id="3080151273017101988">Fortsæt med at køre baggrundsapps, når Google Chrome er lukket</translation>
@@ -321,6 +325,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="4103543596018881622">Google Søgning i Chrome er fastgjort til værktøjslinjen.</translation>
 <translation id="4110895483821904099">Konfigurer din nye Chrome-profil</translation>
 <translation id="4111566860456076004">Chrome kan ikke verificere, hvor denne udvidelse kommer fra, og den kan derfor være skadelig. Du bør fjerne udvidelsen fra Chrome, så den ikke længere kan se og ændre dine data på de websites, du besøger, bl.a. dine personlige oplysninger.</translation>
+<translation id="4148337376737923185">Administrer, hvordan browserhistorik bruges sammen med dine øvrige data i Google-tjenester. Aktivér Web- og appaktivitet, og medtag Chrome-historik og -aktivitet for at få en mere personligt tilpasset brugeroplevelse.</translation>
 <translation id="4148957013307229264">Installerer...</translation>
 <translation id="4149882025268051530">Installationsprogrammet kunne ikke pakke arkivet ud. Download Google Chrome igen.</translation>
 <translation id="415112847282352845">For at kunne se dine adresser m.m. på alle dine enheder skal du logge ind i Chrome. Denne adresse gemmes på din Google-konto, når du er logget ind.</translation>
@@ -356,6 +361,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="4440999670272408191">Du kan til enhver tid fjerne dem. Chrome kan automatisk downloade dem igen, når et website eller en funktion har brug for dem.</translation>
 <translation id="4450664632294415862">Chrome – Login på netværk – <ph name="PAGE_TITLE" /></translation>
 <translation id="4458462641685292929">En anden handling i Google Chrome er i gang. Prøv igen senere.</translation>
+<translation id="4486932506039159635">Hvis du stopper med at bruge <ph name="USER_EMAIL" /> som din konto i Chrome, kan du ikke fortsætte, hvor du slap, på dine andre enheder.</translation>
 <translation id="4493028449971051158">Opstartsfejl: Kør installationsprogrammet som administrator.</translation>
 <translation id="4501471624619070934">Installationen mislykkedes, fordi der er begrænset adgang i dette land.</translation>
 <translation id="4501839397124711198">Du kan fastgøre Google Søgning i sidepanelet, så du kan stille spørgsmål, mens du browser</translation>
@@ -368,6 +374,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="4608435347866444037">Søg med dette billede via Google Lens</translation>
 <translation id="4624065194742029982">Inkognitotilstand i Chrome</translation>
 <translation id="4680828127924988555">Annuller installation</translation>
+<translation id="4708752532105362423">Hvis du stopper med at bruge <ph name="USER_EMAIL" /> som din konto i Chrome, kan du ikke fortsætte, hvor du slap, på din telefon.</translation>
 <translation id="4720851490453439956">Google Updater Internal Service</translation>
 <translation id="4724676981607797757">Installationen mislykkedes på grund af en fejl med ikke-understøttet protokol.</translation>
 <translation id="4728575227883772061">Installationen mislykkedes på grund af en ikke-specificeret fejl. Hvis Google Chrome kører, bedes du lukke programmet og prøve igen.</translation>
@@ -401,6 +408,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="5003967926796347400">Klik på "Google Adgangs­kode­admin­istrator"</translation>
 <translation id="5043786843026425788">Få flere oplysninger om at søge med Google Lens i Chrome</translation>
 <translation id="504867494566807945">Åbn links i Chrome fra en hvilken som helst app. Den fastgøres også til proceslinjen, så du nemt kan tilgå den.</translation>
+<translation id="5063105938851626283">Hvis du stopper med at bruge <ph name="USER_EMAIL" /> som din konto i Chrome, kan du ikke fortsætte, hvor du slap, på din anden computer.</translation>
 <translation id="507983337152787026">Start en ny tråd med Google Søgning</translation>
 <translation id="5098698934038952252">{COUNT,plural, =1{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. Der er et åbent inkognitovindue eller isoleret vindue. Det åbnes ikke igen, når du har genstartet.}one{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. Der er # inkognitovindue og isoleret vindue åbent på tværs af profilerne. De åbnes ikke igen, når du har genstartet.}other{Avanceret beskyttelse kræver, at du genstarter Chrome for at anvende en opdatering. Der er # inkognitovinduer og isolerede vinduer åbne på tværs af profilerne. De åbnes ikke igen, når du har genstartet.}}</translation>
 <translation id="5105120510934353742">Hvis du vil have Google Chrome-opdateringer fremover, skal du have macOS 13 eller nyere. Denne computer anvender macOS 12.</translation>
@@ -413,6 +421,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="5152381187352661267">Færdigheder i Chrome</translation>
 <translation id="5163087008893166964">Velkommen til Chrome – Et nyt browservindue er åbnet</translation>
 <translation id="5166439563123238795">Chrome skal have tilladelse til at registrere dine håndbevægelser</translation>
+<translation id="5168954962162525521">Stil spørgsmål om denne side</translation>
 <translation id="5169778651486082413">Brug dine adgangskoder med Chrome på din telefon</translation>
 <translation id="5170938038195470297">Din profil kan ikke bruges, fordi den stammer fra en nyere version af Google Chrome. Nogle funktioner er muligvis ikke tilgængelige. Angiv en anden profilmappe, eller brug en nyere version af Chrome.</translation>
 <translation id="5174969993834422967">Du blokerer som regel notifikationer. Klik på notifikationsikonet i højre hjørne af din adresselinje for at give websitet tilladelse til at sende notifikationer.</translation>
@@ -566,6 +575,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="6532945796722480006">Åbn Gemini i Chrome Canary</translation>
 <translation id="6539493053177300926">Nem adgang til Gemini i Chrome på din enhed, selvom Chrome er minimeret.</translation>
 <translation id="6556755379298048869">Søg med en tastaturgenvej.</translation>
+<translation id="6568596721337235845">Hvis du stopper med at bruge <ph name="USER_EMAIL" /> som din konto i Chrome, kan du ikke fortsætte, hvor du slap, på din anden enhed.</translation>
 <translation id="6585124893636629274">Luk Gemini i Chrome</translation>
 <translation id="659498884637196217">I Google Adgangs­kode­admin­istrator på denne enhed</translation>
 <translation id="6612152958212564387">Du sender ikke brugsstatistik og nedbrudsrapporter til Google. <ph name="BEGIN_LINK" />Administrer<ph name="END_LINK" /></translation>
@@ -634,7 +644,6 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="7140653346177713799">{COUNT,plural, =0{Der er en ny Chrome-opdatering, som anvendes, så snart du genstarter.}=1{Der er en ny Chrome-opdatering, som anvendes, så snart du genstarter. Dit inkognitovindue åbnes ikke igen.}one{Der er en ny Chrome-opdatering, som anvendes, så snart du genstarter. # inkognitovindue åbnes ikke igen.}other{Der er en ny Chrome-opdatering, som anvendes, så snart du genstarter. Dine # inkognitovinduer åbnes ikke igen.}}</translation>
 <translation id="7161904924553537242">Velkommen til Google Chrome</translation>
 <translation id="7193885263065350793">Din organisation lukker Chrome, når browseren ikke har været i brug i <ph name="TIMEOUT_DURATION" />.</translation>
-<translation id="7194833607346290233">Få adgang til flere af dine gemte Chrome-oplysninger</translation>
 <translation id="7274402351400635015">Du kan bruge Chrome, hver gang du klikker på links i beskeder, dokumenter og andre apps. Den fastgøres også til proceslinjen.</translation>
 <translation id="7285616922384953075"><ph name="MANAGER" /> administrerer Chrome</translation>
 <translation id="7285990705317078173">Download Chrome på din telefon for at overvåge priser og få underretninger, når prisen falder på et website</translation>
@@ -652,6 +661,7 @@ Hvis denne side ikke fungerer som forventet, kan du prøve at tillade optimering
 <translation id="7419819959108735624">Vælg det, du vil søge efter med Google Lens</translation>
 <translation id="742463671275348370">{NUM_DEVICES,plural, =0{En eller flere Chrome-udvidelser havde adgang til 1 USB-enhed}=1{En eller flere Chrome-udvidelser har adgang til 1 USB-enhed}one{En eller flere Chrome-udvidelser har adgang til # USB-enhed}other{En eller flere Chrome-udvidelser har adgang til # USB-enheder}}</translation>
 <translation id="7426611252293106642">Google Chrome fungerer muligvis ikke korrekt, da det ikke længere understøttes af denne Linux-distribution</translation>
+<translation id="7428739545490884944">Søg med Chrome (Beta)</translation>
 <translation id="7437998757836447326">Log ud af Chrome</translation>
 <translation id="7449333426561673451">{COUNT,plural, =1{Din organisation lukker automatisk Chrome, når den ikke bruges i 1 minut.}one{Din organisation lukker automatisk Chrome, når den ikke bruges i # minut.}other{Din organisation lukker automatisk Chrome, når den ikke bruges i # minutter.}}</translation>
 <translation id="7450541714075000668">Teksten blev kopieret</translation>
@@ -778,6 +788,7 @@ Nye bogmærker kan ikke gemmes på din konto, før du sletter nogle. Hvis du log
 <translation id="8496177819998570653">Google Adgangs­kode­admin­istrator</translation>
 <translation id="8498858610309223613">En særlig sikkerhedsopdatering til Google Chrome blev netop anvendt. Genstart nu, hvorefter vi gendanner dine faner.</translation>
 <translation id="8502181052659370">Søg på denne fane med Google Lens</translation>
+<translation id="8510716236965023037">Søg med Chrome (Dev)</translation>
 <translation id="8520489851087523435">Genåbn Google Søgning-sidepanelet</translation>
 <translation id="8521348052903287641">Indgående regel for udviklerversionen af Chrome om at tillade mDNS-trafik.</translation>
 <translation id="852529348814672339">Vis Chrome på dette sprog</translation>
@@ -785,7 +796,6 @@ Nye bogmærker kan ikke gemmes på din konto, før du sletter nogle. Hvis du log
 <translation id="8533056045953418157">Angiv Google Chrome som din standard PDF-fremviser</translation>
 <translation id="854593887324189900">Søg i dette billede med Google Lens</translation>
 <translation id="8555465886620020932">Tjenestefejl: <ph name="SERVICE_ERROR" />.</translation>
-<translation id="8563392812123748563">Når du bruger den samme konto i Chrome på alle dine enheder, kan du få adgang til flere af dine data og fortsætte, hvor du slap.</translation>
 <translation id="8564408666201523086">Sådan! Nu kan du nemt stille spørgsmål, mens du browser, med Google Søgning i sidepanelet</translation>
 <translation id="856656450041460113">Søg i sproglisten</translation>
 <translation id="8568499811906962479">Du kan fastgøre panelet Google Søgning for at stille spørgsmål, mens du browser</translation>
@@ -861,6 +871,7 @@ Nye bogmærker kan ikke gemmes på din konto, før du sletter nogle. Hvis du log
 <translation id="93760716455950538">Genstart ChromeOS Flex</translation>
 <translation id="942523836246905265">{NUM_TABS,plural, =1{Stop med at dele fane med Google Søgning}one{Ophæv deling af # fane med Google Søgning}other{Ophæv deling af # faner med Google Søgning}}</translation>
 <translation id="945522503751344254">Send feedback</translation>
+<translation id="977913350136942227">Luk Google Lens</translation>
 <translation id="983803489796659991">Installationen mislykkedes, fordi opdateringsserveren ikke har nogen hash-data for appen.</translation>
 <translation id="989816563149873169"><ph name="SHORTCUT" /> kan skifte mellem Chrome-profiler</translation>
 </translationbundle>

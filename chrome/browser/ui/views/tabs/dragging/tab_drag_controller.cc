@@ -39,7 +39,6 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_base.h"
@@ -52,9 +51,6 @@
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
-#include "chrome/browser/web_applications/web_app_helpers.h"
-#include "chrome/browser/web_applications/web_app_provider.h"
-#include "chrome/browser/web_applications/web_app_registrar.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
@@ -67,6 +63,7 @@
 #include "ui/base/dragdrop/os_exchange_data_provider_factory.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/compositor/compositor.h"
 #include "ui/compositor/presentation_time_recorder.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
@@ -410,8 +407,11 @@ TabDragController::~TabDragController() {
   if (event_source_ == ui::mojom::DragEventSource::kTouch) {
     TabDragContext* capture_context =
         attached_context_ ? attached_context_.get() : source_context_.get();
-    capture_context->GetWidget()->ReleaseCapture();
+    if (capture_context) {
+      capture_context->GetWidget()->ReleaseCapture();
+    }
   }
+  SetAttachedContext(nullptr);
   CHECK(!IsInObserverList());
 
   CloseOrRestoreDeferredEmptyBrowsers(
@@ -967,6 +967,23 @@ void TabDragController::OnWidgetDestroyed(views::Widget* widget) {
   widget_observation_.Reset();
 }
 
+void TabDragController::OnViewIsDeleting(views::View* observed_view) {
+  if (observed_view == attached_context_) {
+    SetAttachedContext(nullptr);
+  }
+}
+
+void TabDragController::SetAttachedContext(TabDragContext* attached_context) {
+  if (attached_context_ == attached_context) {
+    return;
+  }
+  attached_context_observation_.Reset();
+  attached_context_ = attached_context;
+  if (attached_context_) {
+    attached_context_observation_.Observe(attached_context_);
+  }
+}
+
 void TabDragController::OnSourceTabStripEmpty() {
   // NULL out source_context_ so that we don't attempt to add back to it (in
   // the case of a revert).
@@ -1493,7 +1510,7 @@ void TabDragController::StartDrag() {
   // to hand off ownership.
   CHECK_EQ(source_context_->GetDragController(), this);
   CHECK(!current_drag_target_);
-  attached_context_ = source_context_;
+  SetAttachedContext(source_context_);
 
   AttachImpl();
 
@@ -1515,7 +1532,7 @@ void TabDragController::AttachToNewContext(
         owned_tabs_and_collections) {
   // We should already have detached by the time we get here.
   CHECK(!attached_context_);
-  attached_context_ = attached_context;
+  SetAttachedContext(attached_context);
 
   // `this` is owned by `controller`, and not by `attached_context`.
   CHECK_EQ(this, controller.get());
@@ -1807,7 +1824,7 @@ TabDragController::Detach(ReleaseCapture release_capture) {
   }
 
   OnContextDraggedTabsDetached();
-  attached_context_ = nullptr;
+  SetAttachedContext(nullptr);
 
   return std::make_tuple(std::move(me), std::move(owned_tabs_and_collections));
 }
@@ -2930,26 +2947,6 @@ void TabDragController::AdjustTabBoundsForDrag(
                                          drag_bounds);
 }
 
-std::optional<webapps::AppId> TabDragController::GetControllingAppForDrag(
-    BrowserWindowInterface* browser) {
-  content::WebContents* active_contents = drag_data_.source_dragged_contents();
-  if (!base::FeatureList::IsEnabled(
-          features::kTearOffWebAppTabOpensWebAppWindow) ||
-      drag_data_.tab_drag_data_.size() != 1 || !active_contents) {
-    return std::nullopt;
-  }
-  const web_app::WebAppProvider* provider =
-      web_app::WebAppProvider::GetForWebApps(browser->GetProfile());
-  const base::flat_map<webapps::AppId, std::string> all_controlling_apps =
-      provider->registrar_unsafe().GetAllAppsControllingUrl(
-          active_contents->GetLastCommittedURL());
-  if (all_controlling_apps.size() != 1) {
-    return std::nullopt;
-  }
-
-  return all_controlling_apps.begin()->first;
-}
-
 BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
     TabDragContext* source,
     gfx::Size initial_widget_size,
@@ -2966,7 +2963,6 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
           },
           base::TimeTicks::Now()));
 
-  // Find if there's a controlling app, and thus we should open an app window.
   BrowserWindowInterface* from_browser =
       BrowserView::GetBrowserViewForNativeWindow(
           GetAttachedBrowserWidget()->GetNativeWindow())
@@ -2980,25 +2976,10 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
   initial_window_size.Enlarge(-invisible_frame_insets.width(),
                               -invisible_frame_insets.height());
 
-  const std::optional<webapps::AppId> controlling_app =
-      GetControllingAppForDrag(from_browser);
-  const bool open_as_web_app = controlling_app.has_value();
-
-  BrowserWindowCreateParams create_params =
-      open_as_web_app ? BrowserWindowCreateParams::CreateForApp(
-                            web_app::GenerateApplicationNameFromAppId(
-                                controlling_app.value()),
-                            /* trusted_source=*/true, gfx::Rect(),
-                            from_browser->GetProfile(),
-                            /* user_gesture=*/true)
-                      : BrowserInitState::From(from_browser)
-                            ->browser_window_create_params()
-                            .Clone();
-  // Web app windows have their own initial size independent of the source
-  // browser window.
-  if (!open_as_web_app) {
-    create_params.initial_bounds = gfx::Rect(initial_window_size);
-  }
+  BrowserWindowCreateParams create_params = BrowserInitState::From(from_browser)
+                                                ->browser_window_create_params()
+                                                .Clone();
+  create_params.initial_bounds = gfx::Rect(initial_window_size);
   create_params.from_user_gesture = true;
   create_params.in_tab_dragging = true;
 #if BUILDFLAG(IS_CHROMEOS)
@@ -3040,9 +3021,7 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
   // If the window is created maximized then the bounds we supplied are ignored.
   // We need to reset them again so they are honored. On ChromeOS, this is
   // handled in NativeWidgetAura.
-  if (!open_as_web_app) {
-    browser->GetWindow()->SetBounds(gfx::Rect(initial_window_size));
-  }
+  browser->GetWindow()->SetBounds(gfx::Rect(initial_window_size));
 #endif
 
   return browser;

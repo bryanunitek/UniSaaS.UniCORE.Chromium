@@ -90,8 +90,6 @@ luci.gitiles_poller(
 
 _DEFAULT_SISO_EXPERIMENTS = [
     "no-fallback",
-    # TODO(575621006): Remove once auto-restat-content is enabled by default in Siso.
-    "auto-restat-content",
 ]
 
 _WIN_SISO_EXPERIMENTS = _DEFAULT_SISO_EXPERIMENTS + [
@@ -301,6 +299,9 @@ cq_build_perf_builder(
         # Only the baseline clean and incremental build times matter here.
         "enable_missing_deps_check": False,
         "enable_step_weights": False,
+        # Capture Linux perf profiles on sustained Siso stalls.
+        # TODO(crbug.com/575633282): Remove once the investigation finishes.
+        "linux_perf_mode": "stall",
     },
     # Link locally on 384 vCPUs + NVMe RAID-0 instead of downloading linked
     # binaries back from CAS.
@@ -391,10 +392,8 @@ ci_build_perf_builder(
     ),
     siso_configs = ["builder"],
     # TODO(333491525): enable no-fallback once OOM fallback mitigated.
-    # TODO(575621006): Remove once auto-restat-content is enabled by default in Siso.
     # Capture a Windows minidump if Siso hangs during teardown (crbug.com/360961799).
     siso_experiments = [
-        "auto-restat-content",
         "exit-observer",
     ],
     siso_limits = "fastlocal=0",

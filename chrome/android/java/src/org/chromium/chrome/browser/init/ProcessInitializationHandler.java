@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.init;
 
 import static org.chromium.build.NullUtil.assumeNonNull;
 
+import android.content.Context;
 import android.content.Intent;
 import android.icu.text.PluralRules;
 import android.os.Build;
@@ -24,6 +25,7 @@ import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.FileProviderUtils;
+import org.chromium.base.FileUtils;
 import org.chromium.base.Log;
 import org.chromium.base.PathUtils;
 import org.chromium.base.ServiceLoaderUtil;
@@ -72,7 +74,6 @@ import org.chromium.chrome.browser.homepage.HomepageManager;
 import org.chromium.chrome.browser.incognito.IncognitoTabLauncher;
 import org.chromium.chrome.browser.language.GlobalAppLocaleController;
 import org.chromium.chrome.browser.lifetime.ApplicationLifetime;
-import org.chromium.chrome.browser.locale.LocaleManager;
 import org.chromium.chrome.browser.media.MediaCaptureNotificationServiceImpl;
 import org.chromium.chrome.browser.media.MediaViewerUtils;
 import org.chromium.chrome.browser.metrics.LaunchMetrics;
@@ -168,6 +169,11 @@ public class ProcessInitializationHandler {
     private static final Object SNAPSHOT_DATABASE_LOCK = new Object();
 
     private static final String SNAPSHOT_DATABASE_NAME = "snapshots.db";
+
+    /**
+     * Directory name MostVisitedSitesMetadataUtils passed to Context.getDir() for its tile cache.
+     */
+    private static final String TOP_SITES_CACHE_DIRECTORY_NAME = "top_sites";
 
     private static @MonotonicNonNull ProcessInitializationHandler sInstance;
 
@@ -430,11 +436,17 @@ public class ProcessInitializationHandler {
     protected void handlePostNativeInitialization() {
         // Must run before cacheNativeFlags() overwrites this start's cached bottom bar params.
         // TODO(crbug.com/582747594): Remove once AndroidBottomBar is enabled by default.
-        BottomBarConfigUtils.maybePinDefaultUserEnabled();
+        BottomBarConfigUtils.cacheStartupFlags();
         // Triggered early in post native startup to allow any flags that have not be accessed to
         // use the most up to date flag state from the server
         // (see ChromeCachedFlags#cacheNativeFlags for more details).
         ChromeCachedFlags.getInstance().cacheNativeFlags();
+
+        if (ApplicationStatus.hasVisibleActivities()
+                && ChromeFeatureList.isEnabled(
+                        ChromeFeatureList.ANDROID_PREWARM_ACCESSIBILITY_STATE)) {
+            AccessibilityState.warmUp();
+        }
 
         ChromeActivitySessionTracker.getInstance().initializeWithNative();
         ProfileManagerUtils.removeSessionCookiesForAllProfiles();
@@ -592,6 +604,7 @@ public class ProcessInitializationHandler {
                 AccessibilitySettingsBridge.ACCESSIBILITY_CARET_BROWSING_ENABLED_HISTOGRAM,
                 AccessibilitySettingsBridge.isCaretBrowsingEnabled(profile));
         // TODO(crbug.com/582747594): Remove once AndroidBottomBar is enabled by default.
+        BottomBarConfigUtils.maybePinDefaultUserEnabled(profile);
         BottomBarEducationUtils.maybeBackfillEducationSeen(profile);
     }
 
@@ -694,7 +707,6 @@ public class ProcessInitializationHandler {
                     startBindingManagementIfNeeded();
                 });
 
-        tasks.add(() -> LocaleManager.getInstance().recordStartupMetrics());
         tasks.add(() -> NotificationUmaTracker.getInstance().recordStartupMetrics());
 
         tasks.add(
@@ -824,6 +836,7 @@ public class ProcessInitializationHandler {
                     BookmarkWidgetProvider.refreshAllWidgets();
 
                     removeSnapshotDatabase();
+                    removeTopSitesCacheDirectory();
 
                     // Warm up all web app shared prefs. This must be run after the WebappRegistry
                     // instance is initialized.
@@ -978,6 +991,23 @@ public class ProcessInitializationHandler {
                 ContextUtils.getApplicationContext().deleteDatabase(SNAPSHOT_DATABASE_NAME);
                 prefs.writeBoolean(ChromePreferenceKeys.SNAPSHOT_DATABASE_REMOVED, true);
             }
+        }
+    }
+
+    /**
+     * Deletes the most visited tiles cache, which nothing has read since the Instant Start cleanup
+     * and nothing writes since MostVisitedSitesMetadataUtils was removed.
+     */
+    @WorkerThread
+    private void removeTopSitesCacheDirectory() {
+        SharedPreferencesManager prefs = ChromeSharedPreferences.getInstance();
+        if (!prefs.readBoolean(ChromePreferenceKeys.TOP_SITES_CACHE_REMOVED, false)) {
+            // Locates the directory the same way MostVisitedSitesMetadataUtils did.
+            File directory =
+                    ContextUtils.getApplicationContext()
+                            .getDir(TOP_SITES_CACHE_DIRECTORY_NAME, Context.MODE_PRIVATE);
+            FileUtils.recursivelyDeleteFile(directory, FileUtils.DELETE_ALL);
+            prefs.writeBoolean(ChromePreferenceKeys.TOP_SITES_CACHE_REMOVED, true);
         }
     }
 

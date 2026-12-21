@@ -23,6 +23,7 @@
 #import "ios/chrome/browser/shared/coordinator/alert/action_sheet_coordinator.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
 #import "ios/chrome/browser/shared/model/browser/browser_observer_bridge.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service_factory.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/sharing/ui_bundled/sharing_coordinator.h"
 #import "ios/chrome/browser/sharing/ui_bundled/sharing_coordinator_delegate.h"
@@ -63,14 +64,6 @@
 
   ProfileIOS* profile = self.profile;
 
-  // Initialize and set HistoryMediator.
-  _mediator = [[HistoryMediator alloc]
-      initWithFaviconLoader:IOSChromeFaviconLoaderFactory::GetForProfile(
-                                profile)
-                prefService:profile->GetPrefs()];
-  _mediator.consumer = self.viewController;
-  self.viewController.imageDataSource = _mediator;
-
   // Initialize and configure HistoryServices.
   _browsingHistoryDriverDelegate =
       std::make_unique<IOSBrowsingHistoryDriverDelegateBridge>(
@@ -88,6 +81,17 @@
                           : nullptr,
       /*critical_action_provider=*/nullptr);
   self.viewController.historyService = _browsingHistoryService.get();
+
+  // Initialize and set HistoryMediator.
+  _mediator = [[HistoryMediator alloc]
+       initWithFaviconLoader:IOSChromeFaviconLoaderFactory::GetForProfile(
+                                 profile)
+                 prefService:profile->GetPrefs()
+      browsingHistoryService:_browsingHistoryService.get()
+           pasteboardService:PasteboardServiceFactory::GetForProfile(profile)];
+  _mediator.consumer = self.viewController;
+  self.viewController.imageDataSource = _mediator;
+  self.viewController.mutator = _mediator;
 
   self.viewController.presentationDelegate = self.presentationDelegate;
 }

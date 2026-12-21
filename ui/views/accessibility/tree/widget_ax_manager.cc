@@ -739,6 +739,14 @@ void WidgetAXManager::Enable() {
 
   StartObservingFocus();
 
+  if (!widget_->IsClosed()) {
+    // WidgetAXManager observes AXPlatform before Widget::InitAccessibility();
+    // ensure descendant caches are initialized before serializing.
+    for (View* child : widget_->GetRootView()->children()) {
+      child->GetViewAccessibility().CompleteCacheInitialization();
+    }
+  }
+
   // Fully serialize the tree starting from the root immediately.
   pending_data_updates_.insert(
       widget_->GetRootView()->GetViewAccessibility().GetUniqueId());
@@ -1045,12 +1053,22 @@ void WidgetAXManager::SendPendingUpdate() {
     }
   }
 
-  maybe_updates_and_events.emplace();
-  maybe_updates_and_events->ax_tree_id = ax_tree_id_;
-  maybe_updates_and_events->updates = std::move(tree_updates);
-  maybe_updates_and_events->events = std::move(events);
+  ui::AXUpdatesAndEvents updates_and_events;
+  updates_and_events.ax_tree_id = ax_tree_id_;
+  updates_and_events.updates = std::move(tree_updates);
+  updates_and_events.events = std::move(events);
 
-  ax_tree_manager_->OnAccessibilityEvents(*maybe_updates_and_events);
+  if (updates_and_events_callback_for_testing_) {
+    // `OnAccessibilityEvents()` may move `AXNodeData` entries out of
+    // `details.updates`, so snapshot them for the test callback before
+    // dispatch.
+    maybe_updates_and_events.emplace();
+    maybe_updates_and_events->ax_tree_id = updates_and_events.ax_tree_id;
+    maybe_updates_and_events->updates = updates_and_events.updates;
+    maybe_updates_and_events->events = updates_and_events.events;
+  }
+
+  ax_tree_manager_->OnAccessibilityEvents(updates_and_events);
 }
 
 }  // namespace views

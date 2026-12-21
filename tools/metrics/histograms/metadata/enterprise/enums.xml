@@ -704,6 +704,52 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/enterprise/browser/reporting/report_uploader.h:ReportStatus) -->
 
+<!-- LINT.IfChange(EnterpriseContentAreaAccountFallbackReason) -->
+
+<enum name="EnterpriseContentAreaAccountFallbackReason">
+  <summary>
+    Why the og-profile-acct meta tag of a page was not used as the source of the
+    content area account.
+  </summary>
+  <int value="0" label="Tag missing or not reported yet"/>
+  <int value="1" label="Tag content empty"/>
+  <int value="2" label="Tag content too long"/>
+  <int value="3" label="Tag content did not match the email pattern"/>
+  <int value="4" label="Tag account not in cookie jar"/>
+  <int value="5" label="No live page to read the tag from"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/connectors/core/content_area_account_metrics.h:ContentAreaAccountFallbackReason) -->
+
+<!-- LINT.IfChange(EnterpriseContentAreaAccountResult) -->
+
+<enum name="EnterpriseContentAreaAccountResult">
+  <summary>
+    Which source the content area account came from, the og-profile-acct meta
+    tag or the URL heuristic, and how the two compare.
+  </summary>
+  <int value="0" label="Tag used: URL heuristic named the same account"/>
+  <int value="1" label="Tag used: URL heuristic named a different account"/>
+  <int value="2" label="URL heuristic used: tag not usable"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/connectors/core/content_area_account_metrics.h:ContentAreaAccountResult) -->
+
+<!-- LINT.IfChange(EnterpriseContentAreaAccountUrlHeuristicStep) -->
+
+<enum name="EnterpriseContentAreaAccountUrlHeuristicStep">
+  <summary>
+    The step of the URL heuristic that produced the content area account.
+  </summary>
+  <int value="0" label="Single account signed in on the web"/>
+  <int value="1" label="Account index in the tab URL"/>
+  <int value="2" label="Account index in the OneGoogle Bar frame URL"/>
+  <int value="3" label="Account index in a referrer chain URL"/>
+  <int value="4" label="Default (first) account guessed"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/connectors/core/content_area_user_provider.h:ContentAreaAccountUrlHeuristicStep) -->
+
 <enum name="EnterpriseCrdSessionResultCode">
   <summary>Types of CRD sessions connection request result code.</summary>
   <int value="0" label="SUCCESS"/>
@@ -910,6 +956,22 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Files"/>
   <int value="7" label="File download"/>
 </enum>
+
+<!-- LINT.IfChange(EnterpriseDMServerConfigRetryResult) -->
+
+<enum name="EnterpriseDMServerConfigRetryResult">
+  <summary>
+    Final outcome of a DeviceManagementServer request that performed at least
+    one configuration-requested retry (e.g. HTTP 429). Defined in
+    components/policy/core/common/cloud/device_management_service.h.
+  </summary>
+  <int value="0" label="Failed"/>
+  <int value="1" label="Succeeded after 1 retry"/>
+  <int value="2" label="Succeeded after 2 retries"/>
+  <int value="3" label="Succeeded after 3 retries"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/policy/core/common/cloud/device_management_service.h:EnterpriseDMServerConfigRetryResult) -->
 
 <!-- LINT.IfChange(EnterpriseDownloadProtectionEventResult) -->
 
@@ -1263,7 +1325,8 @@ chromium-metrics-reviews@google.com.
     User navigated away from the current webpage.
   </int>
   <int value="2" label="Invalid Tab State">
-    The tab originated the paste event is hidden.
+    The tab that originated the paste event was hidden, destroyed, or its
+    renderer process terminated.
   </int>
   <int value="3" label="Spinning Overlay Dismissed">
     The in-progress spinning overlay is dimissed by other process (alerts, etc.)
@@ -2728,6 +2791,8 @@ chromium-metrics-reviews@google.com.
   <int value="1501"
       label="DeviceSystemNetworkRequestsAutoSelectCertificateForUrls"/>
   <int value="1502" label="WebRtcRtpHeaderEncryptionEnabled"/>
+  <int value="1503" label="ReportClassToolsSessions"/>
+  <int value="1504" label="ThirdPartyAgentsEnabled"/>
 </enum>
 
 <enum name="EnterprisePoliciesSources">
@@ -2844,6 +2909,19 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//components/enterprise/net/core/proxy_provisioning_domain_manager.h:EnterpriseProvisioningDomainRefreshTrigger) -->
+
+<!-- LINT.IfChange(EnterpriseProvisioningDomainUnauthorizedRetryOutcome) -->
+
+<enum name="EnterpriseProvisioningDomainUnauthorizedRetryOutcome">
+  <int value="0" label="Recovered"/>
+  <int value="1" label="Rejected with HTTP 401 again"/>
+  <int value="2" label="Same token returned after invalidation"/>
+  <int value="3" label="Token fetch failed"/>
+  <int value="4" label="Other HTTP or network error"/>
+  <int value="5" label="JSON parse error"/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/net/core/provisioning_domain_fetcher.h:EnterpriseProvisioningDomainUnauthorizedRetryOutcome) -->
 
 <!-- LINT.IfChange(EnterprisePublishedSkillsError) -->
 
@@ -3344,6 +3422,19 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/enterprise/signin/oidc_metrics_utils.h:OidcProfileCreationResult) -->
+
+<!-- LINT.IfChange(OktaSSOChallengeType) -->
+
+<enum name="OktaSSOChallengeType">
+  <int value="0" label="No authentication challenge received."/>
+  <int value="1"
+      label="Received at least one NSURLAuthenticationMethodServerTrust
+             challenge."/>
+  <int value="2"
+      label="Received only non-ServerTrust authentication challenge(s)."/>
+</enum>
+
+<!-- LINT.ThenChange(//components/enterprise/platform_auth/url_session_url_loader.h:SSOChallengeType) -->
 
 <enum name="OktaSSOFailureReason">
   <int value="0" label="An unexpected error has occurred."/>

@@ -289,18 +289,19 @@ chromium-metrics-reviews@google.com.
     the Drive consent dialog. Recorded once per load, when it ends. A load
     starts when the consent flow opens ConsentKit, or when the user clicks
     &quot;Try again&quot; on the error screen. It ends when ConsentKit sends
-    UI_RENDERED_EVENT, or when the dialog stops waiting after 5 seconds and
-    shows the error screen. Any message from ConsentKit stops the wait, so a
-    timeout means ConsentKit sent nothing. In its postMessage mode, which is
-    ConsentKit's default for Chrome, UI_RENDERED_EVENT is its first message;
-    loads where ConsentKit replies without it aren't recorded. Neither are loads
-    cut short by closing the dialog.
+    UI_RENDERED_EVENT, or when the dialog stops waiting after 10 seconds
+    (increased from 5 seconds in M161) and shows the error screen. Any message
+    from ConsentKit stops the wait, so a timeout means ConsentKit sent nothing.
+    In its postMessage mode, which is ConsentKit's default for Chrome,
+    UI_RENDERED_EVENT is its first message; loads where ConsentKit replies
+    without it aren't recorded. Neither are loads cut short by closing the
+    dialog.
   </summary>
 </histogram>
 
 <histogram
     name="ContextualSearch.DuplicateTabTitlesShownCount.{ContextualSearchSource}"
-    units="count" expires_after="2027-04-11">
+    units="count" expires_after="2027-06-13">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -340,7 +341,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualSearch.ErrorPageShown.{ContextualSearchSource}"
-    enum="ContextualSearchErrorPage" expires_after="2027-04-11">
+    enum="ContextualSearchErrorPage" expires_after="2027-06-13">
   <owner>nguyenbryan@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -437,7 +438,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.Inputs.TypeOnSubmission.{ContextualSearchSource}"
-    enum="ContextualSearchAimInputType" expires_after="2027-04-11">
+    enum="ContextualSearchAimInputType" expires_after="2027-06-13">
   <owner>khalidpeer@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -708,7 +709,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.Query.Modality.V2.FunnelMetrics.{ContextualSearchFunnel}.{ContextualSearchSource}"
-    enum="ContextualSearchMultimodalState" expires_after="2027-04-11">
+    enum="ContextualSearchMultimodalState" expires_after="2027-06-13">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -721,7 +722,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextualSearch.Query.Modality.V2.{ContextualSearchSource}"
-    enum="ContextualSearchMultimodalState" expires_after="2027-04-11">
+    enum="ContextualSearchMultimodalState" expires_after="2027-06-13">
   <owner>hujaosonx@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -777,7 +778,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.RichImageSuggest.BatchLoadLatency.{ContextualSearchSource}"
-    units="ms" expires_after="2027-04-08">
+    units="ms" expires_after="2027-06-13">
   <owner>bofengchen@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -794,7 +795,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.RichImageSuggest.BatchLoadStatus.{ContextualSearchSource}"
-    enum="RichImageSuggestBatchLoadStatus" expires_after="2027-04-08">
+    enum="RichImageSuggestBatchLoadStatus" expires_after="2027-06-13">
   <owner>bofengchen@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -810,7 +811,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.RichImageSuggest.Clicked.{ContextualSearchSource}"
-    units="count" expires_after="2027-04-08">
+    units="count" expires_after="2027-06-13">
   <owner>bofengchen@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -824,7 +825,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.RichImageSuggest.Shown.{ContextualSearchSource}"
-    units="count" expires_after="2027-04-08">
+    units="count" expires_after="2027-06-13">
   <owner>bofengchen@google.com</owner>
   <owner>chrome-desktop-ntp@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
@@ -858,7 +859,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.Session.Duration.{Status}.{ContextualSearchSource}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -1133,7 +1134,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.Session.File.DeletedCount.{ContextualSearchFileTypes}.{FileState}.{ContextualSearchSource}"
-    units="count" expires_after="2027-04-11">
+    units="count" expires_after="2027-06-13">
   <owner>hujasonx@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -1535,7 +1536,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="ContextualSearch.TypedSuggestNavigation.IsVerbatim.{ContextualSearchSource}"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>niharm@google.com</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>

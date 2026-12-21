@@ -72,22 +72,98 @@ class PathMappingsTest(unittest.TestCase):
     self._assert_output(gen_dir, 'trusted_mappings_expected.json')
 
   def testUntrusted(self):
-    self._additional_flags = ['--webui_context_type', 'untrusted']
+    self._additional_flags = ['--import_urls_type', 'untrusted']
     self._out_folder = tempfile.mkdtemp(dir=_CWD)
     gen_dir = self._build_path_map()
     self._assert_output(gen_dir, 'untrusted_mappings_expected.json')
 
   def testRelative(self):
-    self._additional_flags = ['--webui_context_type', 'relative']
+    self._additional_flags = ['--import_urls_type', 'relative']
     self._out_folder = tempfile.mkdtemp(dir=_CWD)
     gen_dir = self._build_path_map()
     self._assert_output(gen_dir, 'relative_only_mappings_expected.json')
 
   def testTrustedOnly(self):
-    self._additional_flags = ['--webui_context_type', 'trusted_only']
+    self._additional_flags = ['--import_urls_type', 'trusted_only']
     self._out_folder = tempfile.mkdtemp(dir=_CWD)
     gen_dir = self._build_path_map()
     self._assert_output(gen_dir, 'trusted_only_mappings_expected.json')
+
+  def testRepoPaths(self):
+    self._additional_flags = ['--import_urls_type', 'repo_paths']
+    self._out_folder = tempfile.mkdtemp(dir=_CWD)
+    gen_dir = self._build_path_map()
+    self._assert_output(gen_dir, 'repo_paths_mappings_expected.json')
+
+  def testChromeOsAsh(self):
+    self._additional_flags = ['--platform', 'chromeos_ash']
+    self._out_folder = tempfile.mkdtemp(dir=_CWD)
+    gen_dir = self._build_path_map()
+    output_file = os.path.join(gen_dir, 'path_mappings_test_mappings.json')
+    with open(output_file, 'r', encoding='utf-8') as f:
+      actual = json.load(f)
+
+    self.assertEqual(
+      [
+        './../../../../../tests/third_party/polymer/v3_0/components-chromium/'
+        'polymer/polymer.d.ts'
+      ],
+      actual['chrome://resources/polymer/v3_0/polymer/polymer_bundled.min.js'],
+    )
+    self.assertEqual(
+      [
+        './../../../../../tests/third_party/polymer/v3_0/components-chromium/'
+        'polymer/polymer.d.ts'
+      ],
+      actual['//resources/polymer/v3_0/polymer/polymer_bundled.min.js'],
+    )
+    self.assertEqual(
+      ['./../../../../../tests/third_party/polymer/v3_0/components-chromium/*'],
+      actual['chrome://resources/polymer/v3_0/*'],
+    )
+    self.assertEqual(
+      ['./../../../../../tests/third_party/polymer/v3_0/components-chromium/*'],
+      actual['//resources/polymer/v3_0/*'],
+    )
+
+  def testChromeOsAshUntrusted(self):
+    self._additional_flags = [
+      '--platform',
+      'chromeos_ash',
+      '--import_urls_type',
+      'untrusted',
+    ]
+    self._out_folder = tempfile.mkdtemp(dir=_CWD)
+    gen_dir = self._build_path_map()
+    output_file = os.path.join(gen_dir, 'path_mappings_test_mappings.json')
+    with open(output_file, 'r', encoding='utf-8') as f:
+      actual = json.load(f)
+
+    self.assertEqual(
+      [
+        './../../../../../tests/third_party/polymer/v3_0/components-chromium/'
+        'polymer/polymer.d.ts'
+      ],
+      actual[
+        'chrome-untrusted://resources/polymer/v3_0/polymer/'
+        'polymer_bundled.min.js'
+      ],
+    )
+    self.assertEqual(
+      [
+        './../../../../../tests/third_party/polymer/v3_0/components-chromium/'
+        'polymer/polymer.d.ts'
+      ],
+      actual['//resources/polymer/v3_0/polymer/polymer_bundled.min.js'],
+    )
+    self.assertEqual(
+      ['./../../../../../tests/third_party/polymer/v3_0/components-chromium/*'],
+      actual['chrome-untrusted://resources/polymer/v3_0/*'],
+    )
+    self.assertEqual(
+      ['./../../../../../tests/third_party/polymer/v3_0/components-chromium/*'],
+      actual['//resources/polymer/v3_0/*'],
+    )
 
   def testMojoManifests(self):
     self._out_folder = tempfile.mkdtemp(dir=_CWD)
@@ -158,7 +234,7 @@ class PathMappingsTest(unittest.TestCase):
         plain_ts_manifest,
         # Passing a duplicate identical manifest entry should be deduplicated.
         shared_manifest,
-        '--webui_context_type',
+        '--import_urls_type',
         'trusted_only',
         '--output_suffix',
         'test_mappings',
@@ -192,6 +268,43 @@ class PathMappingsTest(unittest.TestCase):
     self.assertEqual(
       ['./../../../../components/bar/tsc/bar.d.ts'],
       actual['bar.js'],
+    )
+
+    # With `repo_paths`, shared Mojo files are mapped only via
+    # `mojo_manifest.json` (no `ui/webui/resources/mojo/*` wildcard).
+    path_mappings.main(
+      [
+        '--root_gen_dir',
+        os.path.relpath(self._out_folder, gen_dir),
+        '--root_src_dir',
+        os.path.relpath(os.path.join(_HERE_DIR, 'tests'), gen_dir),
+        '--gen_dir',
+        os.path.relpath(gen_dir, _CWD),
+        '--raw_deps',
+        '//ui/webui/resources/mojo:build_ts',
+        '--manifest_files',
+        shared_manifest,
+        '--import_urls_type',
+        'repo_paths',
+        '--output_suffix',
+        'test_mappings_repo_paths',
+        '--pretty_print',
+      ]
+    )
+    repo_paths_output = os.path.join(
+      gen_dir, 'path_mappings_test_mappings_repo_paths.json'
+    )
+    with open(repo_paths_output, 'r', encoding='utf-8') as f:
+      repo_paths_actual = json.load(f)
+    self.assertNotIn('ui/webui/resources/mojo/*', repo_paths_actual)
+    self.assertNotIn('chrome://resources/mojo/*', repo_paths_actual)
+    self.assertNotIn('//resources/mojo/*', repo_paths_actual)
+    self.assertEqual(
+      [
+        './../../../../ui/webui/resources/tsc/mojo/'
+        'url/mojom/url.mojom-webui.d.ts'
+      ],
+      repo_paths_actual['url/mojom/url.mojom-webui.js'],
     )
 
   def testConflictingManifestMappingsFails(self):

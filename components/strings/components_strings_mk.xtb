@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">Вчитај ја страницата подоцна</translation>
 <translation id="1010225406377140704">Контактирајте со испраќачот за да побарате нов линк</translation>
 <translation id="1011206368273183593">Се подготвуваат датотеките</translation>
+<translation id="1014131330798096362">Се чини дека шемава не се совпаѓа со важечки домен на адреса на е-пошта. Корисниците можеби нема да може да се најават или може да се одјават.</translation>
 <translation id="1014509239502131234">Резултатот се враќа</translation>
 <translation id="1015730422737071372">Дајте дополнителни детали</translation>
 <translation id="1016671033299705843">Додајте возачка дозвола безбедно</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504">Изберете дозвола за <ph name="PERMISSION_NAME" /></translation>
 <translation id="1113000785583998331">Да се зачува IBAN?</translation>
 <translation id="1113869188872983271">&amp;Врати преуредување</translation>
+<translation id="1118223006730336949">Не се евидентирани дејства</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, притиснете Tab, па Enter за да управувате со податоците од Chrome што ги зачувувате во вашата сметка на Google</translation>
 <translation id="1121990216147052230">Состави ми список со задачи</translation>
 <translation id="1123753900084781868">„Автоматски титлови“ не е достапна во моментов</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">Тип хартија</translation>
 <translation id="1142965388643537393">Информации за патувањето</translation>
 <translation id="1143142264369994168">Потписник на сертификат</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" /> е на цел екран – за да излезете и да го видите преземањето, притиснете и задржете |<ph name="ACCELERATOR" />|</translation>
 <translation id="1149617035358809955">да го потврди вашиот идентитет за да може да ги пополни вашите податоци за плаќање</translation>
 <translation id="1150979032973867961">Серверот не може да докаже дека е <ph name="DOMAIN" />; oперативниот систем на компјутерот не му верува на неговиот безбедносен сертификат. Тоа може да се должи на погрешна конфигурација или на напаѓач што го пресретнува поврзувањето.</translation>
 <translation id="1151858212483238980">Може да ги пополнувате автоматски картичките што се зачувани во Google Wallet</translation>
@@ -121,6 +124,7 @@
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" /> ја отстрани картичката „<ph name="WEBSITE_TITLE" />“</translation>
 <translation id="1201402288615127009">Следно</translation>
 <translation id="1201895884277373915">Повеќе од оваа локација</translation>
+<translation id="1203942045716040624">Споделен работник: <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{Датотеката е блокирана за копирање}one{<ph name="FILE_COUNT" /> датотека се блокирани за копирање}other{<ph name="FILE_COUNT" /> датотеки се блокирани за копирање}}</translation>
 <translation id="1205344127823614428">Може да ги пополнувате автоматски картичките што се зачувани во Google Wallet.</translation>
 <translation id="1206967143813997005">Лош почетен потпис</translation>
@@ -244,7 +248,6 @@
 <translation id="1406812885827747674">Дозволи овој пат</translation>
 <translation id="14070772729708640">Датотеките се прикачија успешно во <ph name="FOLDER_NAME" /> во <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="1407135791313364759">Отвори ги сите</translation>
-<translation id="1408696301184924537">За да го пополните автоматски овој IBAN следниот пат, зачувајте го во вашата сметка на Google</translation>
 <translation id="1408787208417187241">Тројно спојување горе</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" />. <ph name="MATCH_POSITION" /> од <ph name="NUM_MATCHES_IN_GROUP" /> во групата <ph name="GROUP_HEADER" />.</translation>
 <translation id="1410365862999780287">Другите коишто го користат уредов нема да ја гледаат вашата активност, па може да прелистувате поприватни работи. Ова нема да промени како прибираат податоци веб-сајтовите што ги отворате и услугите што ги користат, меѓу кои и Google. Ќе се зачувуваат преземањата, обележувачите и ставките во „Списокот за читање“.</translation>
@@ -284,7 +287,6 @@
 <translation id="1461041542809785877">Изведба</translation>
 <translation id="1462245070427461050">JIS B9</translation>
 <translation id="1462951478840426066">Користете ги фонтовите на компјутерот за да создавате содржини со висока верност</translation>
-<translation id="1465457928007067810">IBAN е зачуван во вашата сметка на Google</translation>
 <translation id="1467432559032391204">Лево</translation>
 <translation id="1468664791493211953">Понуди</translation>
 <translation id="1472675084647422956">Прикажи повеќе</translation>
@@ -343,6 +345,7 @@
 <translation id="1569487616857761740">Внесете датум на истекување</translation>
 <translation id="1569694109004336106">Google Chrome се обидува да вклучи Windows Hello за пополнување лозинки.</translation>
 <translation id="1569905000953679183">Вчитување на правилата за инсталирање екстензии</translation>
+<translation id="1571727024875938018">Напаѓачите на сајтот што се обидовте да го посетите може да ве измамат да инсталирате штетен софтвер што влијае на тоа како прелистувате, на пример, со променување на вашата почетна страница или прикажување дополнителни реклами на сајтовите што ги посетувате. Android силно препорачува да се вратите на безбедно за да се избегнат штети. <ph name="BEGIN_LEARN_MORE_LINK" />Дознајте повеќе за предупредувањево<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">Ажурирајте го KTN безбедно</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" /> x <ph name="HEIGHT" /> in</translation>
 <translation id="1574714699824202614">Се потврдува начинот на плаќање</translation>
@@ -407,12 +410,14 @@
 <translation id="1664389769577564606">Флексибилен фотополимер</translation>
 <translation id="1667730174533834274">да потврди дека сте вие пред да ги промените поставките</translation>
 <translation id="1668071460721346172">Добијте е-порака</translation>
+<translation id="1670070366970670971">Подрамка на PDF: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">Зачувајте го возилото</translation>
 <translation id="1674504678466460478">Од <ph name="SOURCE_LANGUAGE" /> на <ph name="TARGET_LANGUAGE" /></translation>
 <translation id="1682696192498422849">Прво краткиот раб</translation>
 <translation id="1683083957814090281">Ажурирајте го возилото безбедно</translation>
 <translation id="168693727862418163">Вредноста на правилото не може да се потврди според неговата шема и ќе биде игнорирана.</translation>
 <translation id="168841957122794586">Сертификатот на серверот содржи слаб криптографски клуч.</translation>
+<translation id="1688473540025662423">Отстрани <ph name="ATTACHMENT_TITLE" /></translation>
 <translation id="1688718429648938412">Зачувајте ја картичката за лојалност во Wallet</translation>
 <translation id="1689333818294560261">Прекар</translation>
 <translation id="1699651774646344471">Сега може да користите адреси од вашата сметка на Google</translation>
@@ -437,7 +442,6 @@
 <translation id="1723636263173393300">Правилово не треба да има повеќе од <ph name="MAX_ITEMS_LIMIT" /> кратенки.</translation>
 <translation id="1725591448053514783">Плик You 6</translation>
 <translation id="172754119609519423"><ph name="FIELD_1" />, <ph name="FIELD_2" /> или <ph name="FIELD_3" /> е задолжително поле</translation>
-<translation id="1727613060316725209">Сертификатот е важечки</translation>
 <translation id="1728677426644403582">Го гледате кодот на веб-страницата</translation>
 <translation id="173080396488393970">Овој тип картичка не е поддржан</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -687,6 +691,7 @@
 <translation id="2154144347038514978">Автоматско стартување на вашиот уред</translation>
 <translation id="2154484045852737596">Уредете ја картичката</translation>
 <translation id="2155260325161282517">5 x 7 инчи</translation>
+<translation id="2156294658807918600">Услужен работник: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">Може да ги користите зачуваните адреси во производите на Google. Ова нема да ја промени вашата постојна адреса на работа. Ќе се зачува во вашата сметка на Google, <ph name="ACCOUNT" />.</translation>
 <translation id="2157640075051554492">Известувања за следење на цените</translation>
 <translation id="2161656808144014275">Текст</translation>
@@ -703,6 +708,7 @@
 <translation id="2174875517416416684">Вашата трансакција не се изврши. Не се повлечени средства од вашата сметка.</translation>
 <translation id="2175630235841878061">Датотеките поголеми од 100 MB не се достапни за преземање</translation>
 <translation id="217631816678106981">Не залепувај</translation>
+<translation id="2177950615300672361">Инкогнито картичка: <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">Копче за ажурирање на Chrome, активирајте го за да го ажурирате Chrome од поставките за Chrome</translation>
 <translation id="2178904466768126352">Напаѓачите на сајтот што се обидовте да го отворите може да инсталираат штетен софтвер што краде или брише работи како вашите лозинки, фотографии, пораки или броеви на кредитни картички.</translation>
 <translation id="2179003720612888584"><ph name="SITE_TITLE" /> на <ph name="SITE_DOMAIN_NAME" /></translation>
@@ -770,6 +776,7 @@
 <translation id="2277949605527755300"><ph name="URL" /> сака да ги следи вашите раце</translation>
 <translation id="22792995594807632">Потребен е преглед пред преземањето</translation>
 <translation id="2279607542590042584">Криптографски клуч • Apple Passwords</translation>
+<translation id="2282146716419988068">Процес на ГПУ</translation>
 <translation id="2283340219607151381">Зачувувај и пополнувај адреси</translation>
 <translation id="2283447177162560884">Избришано: „<ph name="PAGE_TITLE" />“</translation>
 <translation id="2283599456633275070">Патување</translation>
@@ -796,7 +803,6 @@
 <translation id="2318594867107319532">Временски печат за последното освежување на правилото:</translation>
 <translation id="2321291402658100099">Управувајте со податоците</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{1 прозорец}one{# прозорец}other{# прозорци}}</translation>
-<translation id="232390861414237658">Автоматско пополнување на картичкава за купувањата извршени во Chrome кога е зачувана за да се користи со Google Pay</translation>
 <translation id="2325722389016720813">Притиснете ја стрелката нагоре или стрелката надолу за автоматски довршувања. Пишувајте за да се доврши автоматски.</translation>
 <translation id="2326283484705860548">Отсега може да пополнувате автоматски повеќе податоци од Google Wallet</translation>
 <translation id="2326747055382936979">Управувајте со „Подобрено автоматско пополнување“</translation>
@@ -845,7 +851,6 @@
 <translation id="2392959068659972793">Прикажи правила без поставени вредности</translation>
 <translation id="239429038616798445">Овој метод на испорака не е достапен. Изберете друг.</translation>
 <translation id="2396249848217231973">&amp;Врати бришење</translation>
-<translation id="2399344929880464793">Овој IBAN е зачуван во вашата сметка на Google за да може да го користите на услугите на Google.</translation>
 <translation id="2399868464369312507">Google Chrome се обидува да ги измени начините на плаќање.</translation>
 <translation id="2400263725572336749">Додајте пасош</translation>
 <translation id="2400271059665846158">Управувајте со картичките за лојалност во Google Wallet</translation>
@@ -858,10 +863,10 @@
 <translation id="2413528052993050574">Серверот не може да докаже дека е <ph name="DOMAIN" />; можеби неговиот безбедносен сертификат е повлечен. Тоа може да се должи на погрешна конфигурација или на напаѓач што го пресретнува поврзувањето.</translation>
 <translation id="2414676293664737497">Markdown</translation>
 <translation id="2414886740292270097">Темна</translation>
+<translation id="2425492359998362660">Непотпишано</translation>
 <translation id="2429702686644080813">Најавете се за да го зачувате видеото</translation>
 <translation id="2429716554270894715">Ткаенина (водоотпорна)</translation>
 <translation id="2436186046335138073">Ќе дозволите <ph name="HANDLER_HOSTNAME" /> да ги отвори сите врски на <ph name="PROTOCOL" />?</translation>
-<translation id="243815215670139125">Картичкава не можеше да се зачува во вашата сметка на Google. Наместо тоа, се зачува на Chrome на уредов.</translation>
 <translation id="2438874542388153331">Четири дупки десно</translation>
 <translation id="2442033148418774391">Известувањето за попаметна и приватна „Автоматско пополнување“ е затворено</translation>
 <translation id="2442865686365739754">Chrome <ph name="BEGIN_EMPHASIS" />нема да ги зачувува следниве работи<ph name="END_EMPHASIS" />:
@@ -900,6 +905,7 @@
 <translation id="2482878487686419369">Известувања</translation>
 <translation id="248348093745724435">Правила на уредот</translation>
 <translation id="248395913932153421">Ден</translation>
+<translation id="2484466472376869486">Вашата историја ќе се појави овде</translation>
 <translation id="2491120439723279231">Сертификатот на серверот содржи грешки.</translation>
 <translation id="2491414235131909199">Страницава е блокирана од екстензија</translation>
 <translation id="2493122313108999546">Големината е променета</translation>
@@ -973,14 +979,12 @@
 <translation id="2595719060046994702">Со уредов и со сметкава не управува компанија или друга организација.</translation>
 <translation id="2596415276201385844">За воспоставување безбедна врска, вашиот часовник треба да биде правилно поставен. Ова е така затоа што сертификатите кои веб-локациите ги користат за да се идентификуваат важат само определени периоди на време. Бидејќи часовникот на вашиот уред не е точен, Chrome не може да ги потврди овие сертификати.</translation>
 <translation id="2597378329261239068">Овој документ е заштитен со лозинка. Внесете лозинка.</translation>
-<translation id="2600083925285092409">Автоматско пополнување на картичкава за купувањата извршени во Chromium кога е зачувана за да се користи со Google Pay</translation>
 <translation id="2602283642570832995">Дејствово може да ги прекршува правилата на <ph name="DOMAIN" /></translation>
 <translation id="2605979593348332811">Фонетско име</translation>
 <translation id="2606760465469169465">Автоматска потврда</translation>
 <translation id="2607101320794533334">Информации за јавен клуч на субјект</translation>
 <translation id="2610561535971892504">Кликнете за копирање</translation>
 <translation id="2612676031748830579">Број на картичка</translation>
-<translation id="2612993535136743634">Ќе се избришат сите безбедносни кодови што се зачувани на уредот и сметката на Google</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{Активност пред 1 минута}one{Активност пред # минута}other{Активност пред # минути}}</translation>
 <translation id="2614835674900828050">Недостапно за ова купување</translation>
 <translation id="2619052155095999743">Вметни</translation>
@@ -1007,6 +1011,7 @@
 <translation id="2656194288057285221">Копче за отфрлање совет за Chrome, притиснете го копчето Enter за да отфрлите</translation>
 <translation id="2657637947725373811">{0,plural, =1{Да се префрли доверлива датотека?}one{Да се префрлат доверливи датотеки?}other{Да се префрлат доверливи датотеки?}}</translation>
 <translation id="2660779039299703961">Настан</translation>
+<translation id="2661315027005813059">Страница за кеш за движење наназад/нанапред: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{Ниедна}=1{1 лозинка (за <ph name="DOMAIN_LIST" />)}=2{2 лозинки (за <ph name="DOMAIN_LIST" />)}one{# лозинка (за <ph name="DOMAIN_LIST" />)}other{# лозинки (за <ph name="DOMAIN_LIST" />-}}</translation>
 <translation id="2666092431469916601">Горе</translation>
 <translation id="2666117266261740852">Затворете ги другите картички или апликации</translation>
@@ -1018,9 +1023,11 @@
 <translation id="26774279487328902"><ph name="GROUP_COUNT" /> групи картички веќе не се достапни</translation>
 <translation id="2677748264148917807">Напушти</translation>
 <translation id="2679216653373462289">Ги користи сензорите за движење и светлина</translation>
+<translation id="2679292132982805454">Android има вградени безбедносни функции за да ве штитат додека прелистувате, како „Безбедно прелистување со Google“, што <ph name="BEGIN_LINK" />неодамна најде злонамерен софтвер<ph name="END_LINK" /> на сајтот што се обидовте да го посетите.</translation>
 <translation id="2679659833697380">Вашите податоци се зачувани на уредот</translation>
 <translation id="2683195745483370038">Најдени се други резултати</translation>
 <translation id="2686919536310834199">Испратете повратни информации за „Помогни ми да напишам“</translation>
+<translation id="2687416458665007743">Дознајте повеќе и управувајте во поставките</translation>
 <translation id="2687555958734450033">Најдобро вклопување</translation>
 <translation id="2688186765492306706">500 x 760 mm</translation>
 <translation id="2688969097326701645">Да, продолжи</translation>
@@ -1150,7 +1157,6 @@
 <translation id="2931453528659195355">Управувајте со податоците за купување</translation>
 <translation id="2933624813161016821">Фолија за гравирање</translation>
 <translation id="2935726091208500473">споделувањето на вашите картички</translation>
-<translation id="293796669683825859">Коментари</translation>
 <translation id="2938225289965773019">Отвори <ph name="PROTOCOL" /> врски</translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" /> – за да се прикаже курсорот, сменете ја апликацијата, вчитајте ја страницата повторно или вратете се назад</translation>
 <translation id="2940418897281183211">PNG‑слика</translation>
@@ -1171,16 +1177,16 @@
 <translation id="2962073860865348475">12 x 18 инчи</translation>
 <translation id="2965779286557330949">Само уште неколку секунди…</translation>
 <translation id="2967098518029543669">зачувајте ја во вашата сметка на Google</translation>
+<translation id="2970246374182665350">Додека сте најавени, <ph name="DOMAIN" /> може да ја потврдува <ph name="EMAIL" /> на поддржаните сајтови за да не мора да го проверувате приемното сандаче. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;Повтори</translation>
-<translation id="2974468223369775963">Овој IBAN не можеше да се зачува во вашата сметка на Google. Наместо тоа, се зачува во Chrome на уредов. Chrome ќе ве праша повторно следниот пат кога ќе го користите овој IBAN.</translation>
 <translation id="297667759942911166">Соработувајте во групи картички</translation>
 <translation id="2977665033722899841">Моментално избрано: <ph name="ROW_NAME" />. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">За побрзо плаќање, CVC на картичкава ќе се шифрира и зачува во вашата сметка на Google</translation>
 <translation id="2983666748527428214">Отвори картичка „Инкогнито“</translation>
 <translation id="2985398929374701810">Внесете важечка адреса</translation>
 <translation id="2985848978986605722">Користете ги копчињата со стрелка налево или стрелка надесно за да се движите низ линковите до изворите.</translation>
 <translation id="2986485254770343131">Датотеките од камерата се зачувуваат</translation>
 <translation id="2987034854559945715">Нема функции што одговараат на пребарувањето</translation>
+<translation id="2988018669686457659">Резервен прикажувач</translation>
 <translation id="2989742184762224133">Двојно спојување горе</translation>
 <translation id="2991174974383378012">Споделување со веб-сајтови</translation>
 <translation id="299122504639061328">Управувајте со стандардниот пребарувач и пребарувањето сајтови</translation>
@@ -1325,6 +1331,7 @@
 <translation id="3218181027817787318">Релативна</translation>
 <translation id="3218388919950135939">Одете на <ph name="BEGIN_LINK" />овој небезбеден сајт<ph name="END_LINK" /> само ако сте сигурни дека ги разбирате ризиците.</translation>
 <translation id="3219056262712778751">Видеото е изгубено поради непозната грешка</translation>
+<translation id="3222066309010235055">Претприкажувач: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">Анимирана икона за стартување апликација</translation>
 <translation id="3223425961342298674">Локацијата не е дозволена</translation>
 <translation id="3225277284238802910"><ph name="FIELD_1" /> или <ph name="FIELD_2" /> е задолжително поле</translation>
@@ -1388,7 +1395,6 @@
 <translation id="3308006649705061278">Организациска единица (ОУ)</translation>
 <translation id="3310946375819654151">Chrome се обидува да пополни ваши чувствителни податоци во апликацијата <ph name="APP_NAME" />.</translation>
 <translation id="3312952471765023168">Прикачувањето е успешно</translation>
-<translation id="3323135197619890621">Вклучете „Автоматско пополнување“ за да го олесните купувањето</translation>
 <translation id="3324687287337751929">4 x 6 инчи</translation>
 <translation id="3325568918769906282">по опаѓачки редослед</translation>
 <translation id="3325662270238538525">неодамнешен пристап до датотеките и измени во нив, вклучувајќи имиња на датотеки, дигитални отпечатоци на содржините на датотеките, извор на преземање и метаподатоци</translation>
@@ -1599,6 +1605,7 @@
 <translation id="3676592649209844519">ID на уред:</translation>
 <translation id="3677008721441257057">Дали мислевте на &lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt;?</translation>
 <translation id="3678029195006412963">Барањето не може да се потпише</translation>
+<translation id="3678156199662914018">Наставка: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">Отворете ја страницата во нов инкогнито прозорец (Ctrl-Shift-N)</translation>
 <translation id="3678914302246317895">Внесете го <ph name="OTP_LENGTH" />-цифрениот код за потврда</translation>
 <translation id="3681007416295224113">Информации за сертификат</translation>
@@ -1635,6 +1642,7 @@
 <translation id="372429172604983730">Апликациите што може да ја предизвикаат грешкава опфаќаат антивируси, заштитни ѕидови и веб-филтри или прокси-софтвери.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, притиснете го копчето Tab, а потоа копчето Enter за да набрзина создадете нова презентација на Google Slides</translation>
 <translation id="3727309136762649052">Поле за име</translation>
+<translation id="3727473233247516571">Подрамка за кеш за движење наназад/нанапред: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">За да користите Google Password Manager со macOS Keychain, рестартирајте го Chrome и дозволете пристап до Keychain. Вашите картички ќе се отворат повторно по рестартирањето.</translation>
 <translation id="3728173127485570463">Прелистувачот Chrome веќе нема да го бара вашиот отпечаток за да ги пополнува лозинките автоматски</translation>
 <translation id="3729811201279509483">Рачно додавање картички</translation>
@@ -1732,6 +1740,7 @@
 <translation id="388632593194507180">Откриен е надзор</translation>
 <translation id="3886948180919384617">Фиока за складирање 3</translation>
 <translation id="3890664840433101773">Додајте е-пошта</translation>
+<translation id="3892361780508447729">Android има вградени безбедносни функции за да ве штитат додека прелистувате, како „Безбедно прелистување со Google“, што <ph name="BEGIN_LINK" />неодамна најде фишинг<ph name="END_LINK" /> на сајтот што се обидовте да го посетите. Сајтовите за фишинг се преправаат дека се други сајтови за да ве измамат.<ph name="NEW_LINE" />Дури и сајтовите што обично се безбедни понекогаш се компромитирани од напаѓачи. <ph name="BEGIN_ERROR_LINK" />Известете нѐ<ph name="END_ERROR_LINK" /> ако сметате дека сме погрешиле и дека сајтов не е опасен.</translation>
 <translation id="3892626428170730309">Зачувајте го пасошот безбедно</translation>
 <translation id="3897092660631435901">Мени</translation>
 <translation id="3901925938762663762">Картичката е истечена</translation>
@@ -1749,7 +1758,6 @@
 <translation id="3928806096717999469">Изменете, се отвора во нов прозорец</translation>
 <translation id="393417216277380082">Сензори за движење и светлина</translation>
 <translation id="3937640725563832867">Алтернативно име на издавач на сертификат</translation>
-<translation id="3938243129430544357">Плаќајте безбедно со „Автоматско пополнување“</translation>
 <translation id="3939773374150895049">Да се користи WebAuthn наместо CVC?</translation>
 <translation id="3941630233824954464">Овозможете задолжителна повторна автентикација</translation>
 <translation id="3942048175062210325">Обидете се да ги отворите датотеките повторно</translation>
@@ -1812,7 +1820,6 @@
 <translation id="4042611013811262481">Состави ми список со намирници според рецепт или план за исхрана</translation>
 <translation id="4045070493270310437">Отворете ги картичките повторно</translation>
 <translation id="4045226534284799755">Пред да се обидете повторно, најавете се на вашата сметка на Microsoft</translation>
-<translation id="4045441967987592849">Отвори повторно</translation>
 <translation id="4047351652147966654">18 x 24 инчи</translation>
 <translation id="404831776305217138">URL-адресата за ажурирање екстензија со ID „<ph name="EXTENSION_ID" />“ е неважечка или користи неподдржана шема. Поддржани се следниве шеми: <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" /> и <ph name="FILE_SCHEME" />.</translation>
 <translation id="4050392779074832022">Ќе може да ја користите на производите на Google</translation>
@@ -1840,7 +1847,6 @@
 <translation id="4084219288110917128">Плик C1</translation>
 <translation id="4085326869263783566">Помош при пишување. Допрете и притиснете Enter за да се отвори</translation>
 <translation id="4085778582400064057">Сина 2</translation>
-<translation id="4085859451613666999">Вашата картичка е зачувана во вашата сметка на Google за да може да ја пополнувате автоматски за идните купувања</translation>
 <translation id="4088981014127559358">Промена на страната 1 на сликата Y</translation>
 <translation id="4089152113577680600">Фиока 14</translation>
 <translation id="4092349052316400070">Пополнете ја адресата</translation>
@@ -1901,6 +1907,7 @@
 <translation id="4176463684765177261">Оневозможено</translation>
 <translation id="4178863275556660738">Плаќајте со начини на плаќање што не се картичка</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">Напаѓачите на сајтот што се обидовте да го посетите може да ве измамат да инсталирате софтвер или да откриете нешта како вашите лозинки, телефонски броеви или броеви на кредитни картички. Android силно препорачува да се вратите на безбедно. <ph name="BEGIN_LEARN_MORE_LINK" />Дознајте повеќе за предупредувањево<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">Ажурирајте го бројот за ревизија безбедно</translation>
 <translation id="4186035307311647330">Отследи ја цената</translation>
 <translation id="4191334393248735295">Должина</translation>
@@ -2136,7 +2143,6 @@
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{Создадено пред 1 година}one{Создадено пред {NUM_YEARS} година}other{Создадено пред {NUM_YEARS} години}}</translation>
 <translation id="4541810033354695636">проширена реалност</translation>
 <translation id="4542971377163063093">Фиока 6</translation>
-<translation id="4543072026714825470">За да платите побрзо следниот пат, зачувајте ги картичката и адресата за наплата во вашата сметка на Google</translation>
 <translation id="4546730006268514143">Времето за префрлање истече</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{Создадено пред 1 ден}one{Создадено пред {NUM_DAYS} ден}other{Создадено пред {NUM_DAYS} дена}}</translation>
 <translation id="4550087677305533997">Патник</translation>
@@ -2155,6 +2161,7 @@
 <translation id="459089498662672729">Правилото на администраторот не препорачува лепење од <ph name="ORIGIN_NAME" /> на оваа локација</translation>
 <translation id="4592951414987517459">Поврзувањето со <ph name="DOMAIN" /> е шифрирано со користење модерна група шифри.</translation>
 <translation id="4594403342090139922">&amp;Врати бришење</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" /> е на цел екран – за да излезете и да го видите преземањето, притиснете |<ph name="ACCELERATOR" />|</translation>
 <translation id="4598556348158889687">Управување со меморијата</translation>
 <translation id="4599572944836204718">Плаќајте побрзо со Google Pay кога вашата картичка е зачувана. Податоците за картичката се шифрирани во Google Wallet.</translation>
 <translation id="4603727370377253901">Резервации на летови</translation>
@@ -2193,6 +2200,7 @@
 <translation id="4668929960204016307">,</translation>
 <translation id="4670064810192446073">Виртуелна реалност</translation>
 <translation id="4671339777629075741">Плик DL</translation>
+<translation id="4673368870541813206">Веб-страница испраќа податоци</translation>
 <translation id="4675391562155186035">Криптографски клуч • Вашиот профил на Chrome</translation>
 <translation id="467662567472608290">Серверот не може да докаже дека е <ph name="DOMAIN" />; неговиот безбедносен сертификат содржи грешки. Тоа може да се должи на погрешна конфигурација или на напаѓач што го пресретнува поврзувањето.</translation>
 <translation id="4677585247300749148"><ph name="URL" /> сака да одговара на настани за пристапност</translation>
@@ -2214,7 +2222,6 @@
 <translation id="4704745399240123930">Картичките што не ги прифаќа трговецов, како што се виртуелните картички, се оневозможени.</translation>
 <translation id="4705573018059932476">Избравте да потврдувате со <ph name="AUTHENTICATOR" /> на сајтовите што користат <ph name="PROVIDER_ORIGIN" />. Давателов на услуги може да ги зачувал податоците за начинот на плаќање, што може <ph name="LINK_TEXT" />.</translation>
 <translation id="4708268264240856090">Врската беше прекината</translation>
-<translation id="4710249055485272920">Не можеше да се најдат податоциве</translation>
 <translation id="4711628883879888561">Соработувајте на група картички</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
 <translation id="4714279348049646935">Пресметај го мојот GPA со пондерирање на кредитните часови, нивоата на курсот и бројот на поените за оценки</translation>
@@ -2428,7 +2435,6 @@
 <translation id="5021557570875267742">Следете ги цените со Chrome</translation>
 <translation id="502229363433123770">Зачувајте го бројот за ревизија безбедно</translation>
 <translation id="5023310440958281426">Проверете ги правилата на вашиот администратор</translation>
-<translation id="5024171724744627792">Плаќајте побрзо кога вашата картичка е зачувана. Деталите за картичката се шифрирани во вашата сметка на Google.</translation>
 <translation id="5026121202864677765">Напиши ми мотивациско писмо</translation>
 <translation id="5030338702439866405">Издадено од</translation>
 <translation id="503069730517007720">Потребен е основен сертификат за „<ph name="SOFTWARE_NAME" />“, но не е инсталиран. Вашиот IT-администратор треба да погледне во упатствата за конфигурација за „<ph name="SOFTWARE_NAME" />“ за да го реши проблемот. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2466,6 +2472,7 @@
 <translation id="5089810972385038852">Држава</translation>
 <translation id="5093232627742069661">Z-превиткување</translation>
 <translation id="5093417502834168387">Се соочувате со проблем при најавувањето? Обидете се на друг начин</translation>
+<translation id="5093569275467863761">Подрамка за инкогнито за кеш за движење наназад/нанапред: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">Серверот не може да докаже дека е <ph name="DOMAIN" />; Chromium не му верува на неговиот безбедносен сертификат. Тоа може да се должи на погрешна конфигурација или на напаѓач што го пресретнува поврзувањето.</translation>
 <translation id="5096066272198024688">Се зачувуваат вашите податоци…</translation>
 <translation id="5097099694988056070">Статистички податоци за уредот, како на пример, користење CPU/RAM</translation>
@@ -2590,6 +2597,7 @@
 <translation id="5286195392366054103">Правилово има повеќе од <ph name="MAX_URL_PATTERNS_LIMIT" /> шеми на URL-адреси. Ќе се користат само првите <ph name="MAX_URL_PATTERNS_LIMIT" /> шеми на URL-адреси.</translation>
 <translation id="5288108484102287882">Проверката на вредностите на правилото покажа предупредувања</translation>
 <translation id="5289384342738547352">Постапување со повеќе документи</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" /> е на цел екран – преземањето започна. За да го видите, притиснете |<ph name="ACCELERATOR" />|.</translation>
 <translation id="5293160437421672778">Најди ресторани соодветни за семејства што примаат резервации. Мора да има мени за деца и опуштена атмосфера</translation>
 <translation id="5298618990685278995">првичен нацрт</translation>
 <translation id="5299298092464848405">Грешка при разложување на правилото</translation>
@@ -2724,6 +2732,7 @@
 <translation id="5512381366239323820">датотеки од камерата</translation>
 <translation id="5513528801833998679">Користете најавување на уредот</translation>
 <translation id="5515388687005870733">55 x 85 mm</translation>
+<translation id="5517076320656040650">Android има вградени безбедносни функции за да ве штитат додека прелистувате, како „Безбедно прелистување со Google“, што неодамна <ph name="BEGIN_LINK" />најде штетен софтвер<ph name="END_LINK" /> на сајтот што се обидовте да го посетите.</translation>
 <translation id="5519516356611866228">Со промените</translation>
 <translation id="5519696598216267194">Хартија (со отвори за поврзување)</translation>
 <translation id="5520105693415771152">Ова не се вашите тековни податоци? Контактирајте со издавачот на картичката за да ги ажурирате.</translation>
@@ -2744,6 +2753,7 @@
 <translation id="5541546772353173584">Додајте е-пошта</translation>
 <translation id="5543452229212526547">Текстот и содржините, како и URL-адресата на страницата на којашто пишувате ќе се испратат до Google. Вашите содржини нема да ги користат прегледувачи за да ја подобруваат AI. Вашата организација може да ги променува поставкиве кога било.</translation>
 <translation id="5543722831081909240">180 степени</translation>
+<translation id="554517701842997186">Прикажувач</translation>
 <translation id="5546252337258681768">Уредот е отклучен</translation>
 <translation id="5548606607480005320">Безбедносна проверка</translation>
 <translation id="554868699913876106">Подготви распоред на тренирање од 8 седмици за трка од 5 km.</translation>
@@ -2764,6 +2774,7 @@
 <translation id="5572434905385510939">22 x 28 инчи</translation>
 <translation id="5573090972398558474">Вашата организација ја блокира страницава во режим „Инкогнито“.</translation>
 <translation id="5573641252776268565">Изменете го пасошот</translation>
+<translation id="5575473780076478375">Наставка на таен идентитет: <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">Проверете го месецот на истекување и обидете се повторно</translation>
 <translation id="5582453333200265572">Ажурирајте го документот за идентификација</translation>
 <translation id="5583442610070676234">Повеќе дејства за табелата за споредба <ph name="COMPARE_SET_NAME" /></translation>
@@ -2835,7 +2846,6 @@
 <translation id="5701381305118179107">Центар</translation>
 <translation id="57094364128775171">Предложи силна лозинка…</translation>
 <translation id="570953204696852961">Црвена 3</translation>
-<translation id="5710907191777451677">Наместо тоа, прашајте го Gemini во Chrome</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">Да се избришат зачуваните безбедносни кодови?</translation>
 <translation id="5715918316982363436"><ph name="TAB_COUNT" /> од <ph name="WINDOW_COUNT" /> на уредов</translation>
@@ -2852,7 +2862,6 @@
 <translation id="5725797473946373607">Не прикажувај го дијалогов следниот пат</translation>
 <translation id="5728246486828755318">Може да бараат да ги користат напредните функции за печатачи</translation>
 <translation id="5730040223043577876">Chrome препорачува ресетирање на лозинката ако повторно сте ја употребиле на други сајтови.</translation>
-<translation id="5731983613206445054">Помагате да се подобри „Подобрено автоматско пополнување“</translation>
 <translation id="5735174108294025227">Потврдените адреси на е-пошта ќе се појават овде</translation>
 <translation id="573555826359077410">Копче за создавање формулар, активирајте го за да набрзина создадете нов формулар на Google Forms</translation>
 <translation id="5738385766833540397">Управувајте како ќе добивате известувања за намалени цени за производите што ги следите</translation>
@@ -3008,6 +3017,7 @@
 <translation id="6008122969617370890">Редослед N-до-1</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Шифрирањето на Google ги штити вашите податоци</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" /> е на цел екран – преземањето започна. За да го видите, повлечете одозгора и допрете го копчето за назад</translation>
 <translation id="6014801569448771146">Проверете ги лозинките</translation>
 <translation id="6014851866995737824">Игнорирано бидејќи недостасува списокот на „овозможени“ или „оневозможени“.</translation>
 <translation id="6015796118275082299">Година</translation>
@@ -3049,6 +3059,7 @@
 <translation id="6060009363608157444">Погрешен режим на DnsOverHttps</translation>
 <translation id="6062405040252994646">Алатка</translation>
 <translation id="6062937464449575061">Престани со следење на цената</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">Поставувајте прашања за картичкава со „AI-режимот“</translation>
 <translation id="6070432475334343308">Една или повеќе датотеки не се прикачија во <ph name="FOLDER_NAME" /> во <ph name="CLOUD_PROVIDER" /></translation>
 <translation id="6071503852498277813">Услуга за анализирање обележувачи на содржини</translation>
@@ -3153,7 +3164,6 @@
 <translation id="6246382863801034910">Возило</translation>
 <translation id="6246868321321344665">Вашата организација може да ги гледа податоците од прелистување, како лозинките и историјата и на работниот и на личниот профил</translation>
 <translation id="6247135136978128662">Уредот е придружен</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" /> ја промени картичкава, <ph name="TAB_TITLE" /></translation>
 <translation id="6248988683584659830">Пребарувајте низ поставките</translation>
 <translation id="6251906504834538140">{0,plural, =1{Датотеката е блокирана за преместување}one{<ph name="FILE_COUNT" /> датотека се блокирани за преместување}other{<ph name="FILE_COUNT" /> датотеки се блокирани за преместување}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, притиснете го копчето Tab, а потоа Enter за да управувате со датотеките што сте ги презеле во Chrome</translation>
@@ -3180,6 +3190,7 @@
 <translation id="6287497864845330943">Прозорец <ph name="WINDOW_NUMBER" /> · <ph name="NUM_TABS" /> картички</translation>
 <translation id="628877850550444614">Најден е попуст</translation>
 <translation id="6289939620939689042">Боја на страницата</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" /> е на цел екран – преземањето започна. За да го видите, притиснете и задржете |<ph name="ACCELERATOR" />|.</translation>
 <translation id="6292819926564202163">Вашиот пребарувач во Chrome</translation>
 <translation id="6293309776179964942">JIS B5</translation>
 <translation id="6295618774959045776">CVC:</translation>
@@ -3190,6 +3201,7 @@
 <translation id="6305205051461490394"><ph name="URL" /> е недостапна.</translation>
 <translation id="6306713302480826305">Адресава ќе биде избришана од овој и од другите ваши најавени уреди</translation>
 <translation id="6307968763353904914">Банката не може да понуди виртуелни картички за овој начин на плаќање, но сѐ уште може да плаќате онлајн со картичката <ph name="CARD_LABEL" />.</translation>
+<translation id="6308458746221711905">Напаѓачите на сајтот што се обидовте да го посетите може да инсталираат штетен софтвер што краде или брише нешта како вашите лозинки, фотографии, пораки или броеви на кредитни картички. Android силно препорачува да се вратите на безбедно. <ph name="BEGIN_LEARN_MORE_LINK" />Дознајте повеќе за предупредувањево<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">Испрашај ме за некоја тема</translation>
 <translation id="6311410654831092784">Пакет картички</translation>
 <translation id="6311642842034740437">Именувана локација</translation>
@@ -3236,7 +3248,6 @@
 <translation id="6366710531182496394">Двојно спојување лево</translation>
 <translation id="6367196786591004737">Избриши го записот</translation>
 <translation id="6370022303958842211">Дејства за пристап до уредот како најавувања (вклучително со причините за неуспешни најавувања), одјавувања, заклучувања и отклучувања</translation>
-<translation id="6374469231428023295">Обидете се повторно</translation>
 <translation id="6374865374745447009">управување со прозорци</translation>
 <translation id="6376881782310775282">Не може да се поврзе со серверот за програмери за апликацијава</translation>
 <translation id="6377268785556383139">1 резултат за „<ph name="SEARCH_TEXT" />“</translation>
@@ -3286,6 +3297,7 @@
 <translation id="6446608382365791566">Додајте повеќе информации</translation>
 <translation id="6447842834002726250">Колачиња</translation>
 <translation id="6448371595882710519">Дознајте повеќе за контролите на податоци</translation>
+<translation id="6449111415641327648">Поставете ваше прашање</translation>
 <translation id="6450077999570164268">Кварто</translation>
 <translation id="6450212216969386944">Плик Chou 40</translation>
 <translation id="6451458296329894277">Потврди повторно поднесување на формулар</translation>
@@ -3318,6 +3330,7 @@
 <translation id="6506936645890046535">Може да бара пристап до колачиња</translation>
 <translation id="6506959208958864820">Коверт</translation>
 <translation id="6507117483253822672">Пишувајте посамоуверено каде било на интернет</translation>
+<translation id="6508261954199872201">Апликација: <ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Рестартирајте го Chrome</translation>
 <translation id="6513005815064132016">Може да прашува за да ја следи положбата на камерата</translation>
 <translation id="6516242269547757923">Плаќајте во Chrome без користење на апликацијата на вашата банка</translation>
@@ -3365,7 +3378,6 @@
 <translation id="6595495738567740002">За да ги избришете колачињата на Google од уредов, <ph name="BEGIN_LINK" />одјавете се од Chrome<ph name="END_LINK" />.</translation>
 <translation id="6596816719288285829">IP-адреса</translation>
 <translation id="6597665340361269064">90 степени</translation>
-<translation id="6599642189720630047">Следени производи</translation>
 <translation id="6613742613135780554">следење раце</translation>
 <translation id="6613866251791999074">Дознајте повеќе за вашиот пребарувач во Chrome</translation>
 <translation id="6615297766614333076">Фиока за складирање 2</translation>
@@ -3427,7 +3439,6 @@
 <translation id="6704458454638854812">Својството „custom_size“ е поставено, се очекува името да е „custom“.</translation>
 <translation id="670477556876354552">Потребно е рестартирање</translation>
 <translation id="6706210727756204531">Опсег</translation>
-<translation id="6706678697074905703">Овој IBAN не можеше да се зачува во вашата сметка на Google. Наместо тоа, се зачува во Chrome на уредов.</translation>
 <translation id="6707388108229299854">За да ја добиете адресава на сите ваши уреди, потврдете го вашиот идентитет</translation>
 <translation id="6710213216561001401">Претходно</translation>
 <translation id="6710594484020273272">&lt;Внесете поим за пребарување&gt;</translation>
@@ -3480,7 +3491,6 @@
 <translation id="6798066466127540426">Списокот не содржи важечки оператор за пребарување.</translation>
 <translation id="6798460514924505775">Плик Chou 3</translation>
 <translation id="6799145206637008376">Пополнете го полето за CVC за оваа виртуелна картичка</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" /> ја додаде картичкава, <ph name="TAB_TITLE" /></translation>
 <translation id="6801920212017470190">Бидете во тек со сите намалувања на цените во движење</translation>
 <translation id="6805030849054648206">Плик B6/C4</translation>
 <translation id="6808579246645021886">Споделени картички и датотеки</translation>
@@ -3507,7 +3517,6 @@
 <translation id="6849023911358004088">Копче за управување со безбедносните поставки, активирајте го за да управувате со „Безбедното прелистување“ и друго во поставките за Chrome</translation>
 <translation id="6850286078059909152">Боја на текст</translation>
 <translation id="6852204201400771460">Дали да се вчита апликацијата повторно?</translation>
-<translation id="6854691830678097752">За побрзо плаќање, зачувајте го овој CVC во вашата сметка (<ph name="ACCOUNT_EMAIL" />)</translation>
 <translation id="6858034839887287663">A2x4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" /> (овој прелистувач)</translation>
 <translation id="6860888819347870819">Може да побара да влезе во „Слика во слика“</translation>
@@ -3558,7 +3567,6 @@
 <translation id="6935077351544118151">Отсега може да ги пополнувате картичките за лојалност автоматски од Google Wallet</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />. Некои сајтови можеби ќе се вчитуваат побавно при вашата следна посета.</translation>
 <translation id="6936976777388162184">Ова е уред од група и не може да се регистрира со надградба за киоск или уред за сигнализација.</translation>
-<translation id="6942444979237658241">Коментари – <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304">Ја внесовте лозинката на сајт што не е управуван од <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" />. За да ја заштитите сметката, не користете ја лозинката повторно на други апликации и сајтови.</translation>
 <translation id="6945116087771548601">Одете во „Преземања“</translation>
 <translation id="6948051842255602737">Играта заврши, вашиот резултат е <ph name="SCORE" />.</translation>
@@ -3609,7 +3617,6 @@
 <translation id="7011763495818914549">Документ за идентификација</translation>
 <translation id="7012363358306927923">China UnionPay</translation>
 <translation id="7013835112918108252">Може да побара да го заклучи и користи глувчето</translation>
-<translation id="7013844825046560088">Chrome евидентира како ја користите функцијата, на пример, вашите барања и вашето однесување кога прифаќате или игнорирате предлози</translation>
 <translation id="7014741021609395734">Ниво на зумирање</translation>
 <translation id="7016016144157344115">Прозорец <ph name="WINDOW_NUMBER" /> · 1 картичка</translation>
 <translation id="7016992613359344582">Овие трошоци може да бидат еднократни или повторливи и може нема да бидат очигледни.</translation>
@@ -3722,7 +3729,6 @@
 <translation id="721197778055552897"><ph name="BEGIN_LINK" />Дознај повеќе<ph name="END_LINK" /> за овој проблем.</translation>
 <translation id="7213191991901907140">Кажете ни за вашето доживување</translation>
 <translation id="7219179957768738017">Оваа врска користи <ph name="SSL_VERSION" />.</translation>
-<translation id="7219197639442810756">Предложено од Gemini</translation>
 <translation id="7220786058474068424">Се обработува</translation>
 <translation id="7221855153210829124">Прикажи известувања</translation>
 <translation id="7222232353993864120">Адреса на е-пошта</translation>
@@ -3782,6 +3788,7 @@
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">Помош за поврзување</translation>
 <translation id="7328315434053660512">Отвори изолиран прозорец</translation>
+<translation id="7332053360324989309">Доделен работник: <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">Отфрлање на локалната сметка на уредот</translation>
 <translation id="7334320624316649418">&amp;Повтори преуредување</translation>
 <translation id="7335157162773372339">Може да прашува за да ја користи камерата</translation>
@@ -3855,6 +3862,7 @@
 <translation id="742435751935045381">инсталирани апликации и екстензии во работниот профил</translation>
 <translation id="7425037327577270384">Помогни ми да напишам</translation>
 <translation id="7426745633088095666">Споделени картички</translation>
+<translation id="7427348830195639090">Страница во заднина: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">Спална соба и соба за дневен простој</translation>
 <translation id="7430649113830485349">Прегледајте ги клучните дејства</translation>
 <translation id="7432774160230062882">Потврдете го вашиот идентитет за да може Chromium да ги пополни вашите податоци за плаќање.</translation>
@@ -3979,6 +3987,7 @@
 <translation id="7627785503571172573">Фотографија (филм)</translation>
 <translation id="762844065391966283">Еден по еден</translation>
 <translation id="7629058630148860366">Адреса на работа</translation>
+<translation id="7629827748548208700">Картичка: <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">URL-адресата мора да биде https.</translation>
 <translation id="7633909222644580952">Податоци за изведбата и извештаи за падовите</translation>
 <translation id="7634963626477752453">Зачувано во вашата папка <ph name="FOLDER_NAME" /></translation>
@@ -4146,6 +4155,7 @@
 <translation id="7892865709991296481">поставките за плаќање</translation>
 <translation id="7894280532028510793">Ако правописот е точен, <ph name="BEGIN_LINK" />извршете дијагностика на мрежата<ph name="END_LINK" />.</translation>
 <translation id="7901831439558593470">Плик 7 x 9 in</translation>
+<translation id="7903925330883316394">Услужна програма: <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">Кога користите лозинка, Chromium ве предупредува ако е објавена онлајн. Кога го прави ова, вашите лозинки и кориснички имиња се шифрирани така што не може да ги прочита никој, па дури ни Google.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{Создадено пред 1 час}one{Создадено пред {NUM_HOURS} час}other{Создадено пред {NUM_HOURS} часа}}</translation>
 <translation id="7908648876066812348">Се вклучува виртуелна картичка</translation>
@@ -4195,7 +4205,6 @@
 <translation id="7968982339740310781">Погледнете детали</translation>
 <translation id="7972714317346275248">PKCS #1 SHA-384 со шифрирање RSA</translation>
 <translation id="7976214039405368314">Премногу барања</translation>
-<translation id="7977029776654598145">Кога се користи</translation>
 <translation id="7977538094055660992">Излезен уред</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{Пред <ph name="TIME_COUNT" /> м.}=1{Пред <ph name="TIME_COUNT" /> ч.}one{Пред <ph name="TIME_COUNT" /> д.}other{Пред <ph name="TIME_COUNT" /> д.}}</translation>
 <translation id="798134797138789862">Може да прашува за да ги користи податоците и уредите со виртуелна реалност</translation>
@@ -4226,6 +4235,7 @@
 <translation id="8028993641010258682">Големина</translation>
 <translation id="8029829038322015001">Црвена 1</translation>
 <translation id="8032546467100845887">Транспарентност</translation>
+<translation id="8035059678007243127">Инкогнито страница за кеш за движење наназад/нанапред: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">Пенкало</translation>
 <translation id="803703704549420287">Избриши ги филтрите</translation>
 <translation id="8037117624646282037">Кој го користел уредот неодамна</translation>
@@ -4244,6 +4254,7 @@
 <translation id="8075588646978457437">Самолеплива хартија</translation>
 <translation id="8075736640322370409">Набрзина создајте нова табела на Google</translation>
 <translation id="8075898834294118863">Управувај со поставките за сајтови</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" /> е на цел екран – за да излезете и да го видите преземањето, повлечете одозгора и допрете го копчето за назад</translation>
 <translation id="8076492880354921740">Картички</translation>
 <translation id="8077465698530018904">Отстрани го избраниот регион</translation>
 <translation id="8077669823243888800">Плик Chinese #8</translation>
@@ -4391,6 +4402,7 @@
 <translation id="8312841338723044391">ВО ЖИВО</translation>
 <translation id="8314036873065514376">Име на трговецот</translation>
 <translation id="8316555157357957253">Се користи сега</translation>
+<translation id="8318680582681577962">Инкогнито подрамка на PDF: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">Користење продолжен клуч</translation>
 <translation id="831997045666694187">Приквечер</translation>
 <translation id="8321448084834652864">Вашиот пребарувач може да го промените во поставките за Chromium.</translation>
@@ -4449,6 +4461,7 @@
 <translation id="8406071103346257942">престане да го користи заклучувањето екран за пополнување лозинки</translation>
 <translation id="8407618705357144341">Придружување во Microsoft Entra:</translation>
 <translation id="8409413588194360210">ракувачи со плаќања</translation>
+<translation id="8410622133567216434">Содржините што ги испраќаат страниците што ги посетувате на одредени вебсајтови, како барањата во заднина, записите во формулари или барањата, се испраќаат до Google Cloud или до трети страни за анализа. Според правилата на вашата организација, податоците може да се проверуваат за чувствителни содржини или да се складираат за да ги прегледа администратор.</translation>
 <translation id="8410956920192583322">Плаќање на месечно ниво или на 4 рати</translation>
 <translation id="8412145213513410671">Падови (<ph name="CRASH_COUNT" />)</translation>
 <translation id="8412392972487953978">Мора да ја внесете истата лозинка двапати.</translation>
@@ -4531,6 +4544,7 @@
 <translation id="854892890027593466">Плик C6/C5</translation>
 <translation id="8554010658308662631">Вчитај повеќе</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{Ресетирај ја дозволата}one{Ресетирај ги дозволите}other{Ресетирај ги дозволите}}</translation>
+<translation id="8556453936280060080">Не може да го посетите сајтот <ph name="SITE" /> во моментов бидејќи неговиот сертификат користи слаб клуч. Мрежните грешки и напади обично се привремени, па страницава веројатно ќе функционира подоцна.</translation>
 <translation id="8557066899867184262">CVC-бројот се наоѓа на задната страна на картичката.</translation>
 <translation id="8558347880669160417">Камерата и микрофонот се дозволени овој пат</translation>
 <translation id="8559762987265718583">Не може да се воспостави приватна врска до <ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" /> бидејќи датумот и времето на вашиот уред (<ph name="DATE_AND_TIME" />) се погрешни.</translation>
@@ -4556,6 +4570,7 @@
 <translation id="8601206103050338563">Автентикација на клиент за TLS WWW</translation>
 <translation id="8604103095921958091">Екранот со условите за користење на „Купете сега, платете подоцна“ е отворен на целосна висина.</translation>
 <translation id="8605014984308506350">Го гледате предупредувањево бидејќи сајтов не поддржува HTTPS, а вие сте во „Изолиран режим“. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">Инкогнито апликација: <ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">користење на уредот</translation>
 <translation id="8619130384334725124">Стандарден пребарувач во моментов</translation>
 <translation id="8620276786115098679">Плик Kaku 7</translation>
@@ -4613,7 +4628,6 @@
 <translation id="8719528812645237045">Повеќе дупки горе</translation>
 <translation id="8722929331701811374">Канцелариски материјали (меморандум)</translation>
 <translation id="8724824364712796726">Плик B6</translation>
-<translation id="8725066075913043281">Обидете се повторно</translation>
 <translation id="8726549941689275341">Големина на страницата:</translation>
 <translation id="8730621377337864115">Готово</translation>
 <translation id="8731268612289859741">Безбедносен код</translation>
@@ -4696,6 +4710,7 @@
 <translation id="885730110891505394">Споделување со Google</translation>
 <translation id="8858065207712248076">Chrome препорачува ресетирање на лозинката за <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" /> ако повторно сте ја употребиле на други сајтови.</translation>
 <translation id="885906927438988819">Ако правописот е точен, <ph name="BEGIN_LINK" />извршете дијагностика на мрежата на Windows<ph name="END_LINK" />.</translation>
+<translation id="8859174528519900719">Подрамка: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">Не можеше да се зачуваат податоциве во вашата Google Wallet. Наместо тоа, се зачуваа во Chrome на уредов. Chrome ќе предложи да ги зачува во Wallet следниот пат кога ќе ја користите.</translation>
 <translation id="8863218129525348270">За да платите побрзо следниот пат, зачувајте ја картичката на вашиот уред</translation>
 <translation id="8866481888320382733">Грешка при разложување поставки на политиката</translation>
@@ -4729,6 +4744,7 @@
 <translation id="8910898109640902752">8 x 10 in</translation>
 <translation id="8912362522468806198">Сметка на Google</translation>
 <translation id="8914504000324227558">Рестартирајте го Chrome</translation>
+<translation id="8916476537757519021">Инкогнито подрамка: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">CVC за виртуелна картичка</translation>
 <translation id="8919895429178014996">Скриј ги сите ставки</translation>
 <translation id="8919989290032064330">Да се потврди вашиот идентитет за да се пополнуваат автоматски начините на плаќање?</translation>

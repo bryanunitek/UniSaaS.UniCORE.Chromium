@@ -8,7 +8,7 @@
 #include "chrome/browser/actor/tools/one_time_token/attempt_otp_filling_tool_request.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/gmail_otp_backend_factory.h"
-#include "chrome/browser/glic/actor/new_glic_actor_functional_browsertest.h"
+#include "chrome/browser/glic/actor/glic_actor_functional_browsertest.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
@@ -75,8 +75,10 @@ struct TypeConverter<base::Value, glic::mojom::TabContextOptions> {
     out.Set("pdfSizeLimit", static_cast<int>(in.pdf_size_limit));
     out.Set("annotatedPageContentMode",
             static_cast<int>(in.annotated_page_content_mode));
-    out.Set("screenshotCollectionOptions",
-            ConvertToValue(in.screenshot_collection_options));
+    if (in.screenshot_collection_options) {
+      out.Set("screenshotCollectionOptions",
+              ConvertToValue(*in.screenshot_collection_options));
+    }
     return raw_out;
   }
 };
@@ -389,6 +391,11 @@ IN_PROC_BROWSER_TEST_F(GlicActorTaskLifecycleFunctionalBrowserTest,
   TaskId task_id = ExtractTaskIdFromStepData();
   completion_subscription =
       CreateTaskCompletionSubscription(task_id, task_completion_state);
+
+  ActorTask* task = actor_keyed_service()->GetTask(task_id);
+  ASSERT_TRUE(task);
+  EXPECT_TRUE(task->ui_options().show_browser_ui);
+  EXPECT_TRUE(task->ui_options().show_in_task_activity_ui);
 
   ContinueJsTest();
 

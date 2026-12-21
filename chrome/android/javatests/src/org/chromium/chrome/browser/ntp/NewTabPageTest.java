@@ -17,7 +17,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import android.content.ComponentCallbacks2;
 import android.content.res.Resources;
 import android.graphics.Point;
 import android.graphics.drawable.Drawable;
@@ -45,9 +44,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
-import org.chromium.base.MemoryPressureListener;
 import org.chromium.base.ThreadUtils;
-import org.chromium.base.memory.MemoryPressureCallback;
 import org.chromium.base.test.transit.Triggers;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
@@ -181,7 +178,8 @@ public class NewTabPageTest {
         ComposeboxQueryControllerBridgeJni.setInstanceForTesting(mComposeboxBridgeJni);
         when(mComposeboxBridgeJni.isFuseboxEligibleForProfile(any())).thenReturn(true);
         WebPageStation blankPage = mActivityTestRule.startOnBlankPage();
-        NewTabPageTestUtils.fakeGoogleAiModeButtonUiConfig();
+        NewTabPageTestUtils.fakeGoogleAiModeButtonUiConfig(
+                mActivityTestRule.getProfile(/* incognito= */ false));
         TemplateUrlService originalService =
                 ThreadUtils.runOnUiThreadBlocking(
                         () ->
@@ -490,29 +488,6 @@ public class NewTabPageTest {
                             .onTemplateURLServiceChangedForTesting();
                     Assert.assertEquals(View.VISIBLE, logoContainerView.getVisibility());
                 });
-    }
-
-    @Test
-    @SmallTest
-    @Feature({"NewTabPage", "FeedNewTabPage"})
-    public void testMemoryPressure() throws Exception {
-        // TODO(twellington): This test currently just checks that sending a memory pressure
-        // signal doesn't crash. Enhance the test to also check whether certain behaviors are
-        // performed.
-        CallbackHelper callback = new CallbackHelper();
-        MemoryPressureCallback pressureCallback = pressure -> callback.notifyCalled();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    MemoryPressureListener.addCallback(pressureCallback);
-                    mActivityTestRule
-                            .getActivity()
-                            .getApplication()
-                            .onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_MODERATE);
-                });
-
-        callback.waitForCallback(0);
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> MemoryPressureListener.removeCallback(pressureCallback));
     }
 
     @Test

@@ -99,7 +99,15 @@
 #include "chrome/updater/util/win_util.h"
 #include "chrome/updater/win/test/test_executables.h"
 #include "chrome/updater/win/win_constants.h"
-#elif BUILDFLAG(IS_LINUX)
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+#elif BUILDFLAG(IS_POSIX)
+#include <errno.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+
+#if BUILDFLAG(IS_LINUX)
 #include "chrome/updater/util/linux_util.h"
 #include "chrome/updater/util/posix_util.h"
 #endif
@@ -163,6 +171,11 @@ GURL GetDownloadURL(std::string_view codebase,
       base::StrCat({codebase, "/", update_file.BaseName().AsUTF8Unsafe()}));
 }
 
+// Builds a V4 update response for `app_id`. When `file_hash` is `std::nullopt`,
+// computes both `download.out` and `crx3.in` hashes from disk; a non-nullopt
+// `file_hash` overrides both. When `use_xz` is true without `file_hash`,
+// `crx3.in` hashes `update_file` without its `.xz` extension (which must exist
+// next to it).
 std::string GetUpdateResponseForAppV4(const std::string& app_id,
                                       const std::string& install_data_index,
                                       const std::string& codebase,
@@ -173,7 +186,11 @@ std::string GetUpdateResponseForAppV4(const std::string& app_id,
                                       std::optional<std::string> file_hash,
                                       std::optional<std::string> status,
                                       bool use_xz) {
-  const std::string hash = file_hash ? *file_hash : GetHashHex(update_file);
+  const std::string download_hash =
+      file_hash ? *file_hash : GetHashHex(update_file);
+  const std::string crx_hash =
+      (file_hash || !use_xz) ? download_hash
+                             : GetHashHex(update_file.RemoveFinalExtension());
   return absl::StrFormat(
       R"(    {)"
       R"(      "appid":"%s",)"
@@ -206,10 +223,10 @@ std::string GetUpdateResponseForAppV4(const std::string& app_id,
                 install_data_index.c_str(), install_data_index.c_str())
                 .c_str(),
       version.GetString().c_str(),
-      GetDownloadURL(codebase, update_file).spec().c_str(), hash.c_str(),
-      base::GetFileSize(update_file).value_or(10),
+      GetDownloadURL(codebase, update_file).spec().c_str(),
+      download_hash.c_str(), base::GetFileSize(update_file).value_or(10),
       use_xz ? R"({"type":"xz"},)" : "", arguments.c_str(), run_action.c_str(),
-      hash.c_str());
+      crx_hash.c_str());
 }
 
 // Formats the package fingerprint as `<app_id>.1.<hash>` so it remains unique
@@ -291,7 +308,7 @@ std::string GetUpdateResponse(const std::string& app_id,
                               const base::FilePath& update_file,
                               const std::string& run_action,
                               const std::string& arguments,
-                              const std::string& file_hash,
+                              std::optional<std::string> file_hash,
                               bool use_xz,
                               ProtocolVersion protocol_version) {
   const bool is_v4 = protocol_version == ProtocolVersion::kV4;
@@ -300,7 +317,7 @@ std::string GetUpdateResponse(const std::string& app_id,
       is_v4 ? GetUpdateResponseForAppV4 : GetUpdateResponseForAppV3;
   return ResponseFunc({ResponseFuncApp(
       app_id, install_data_index, codebase, version, update_file, run_action,
-      arguments, file_hash, std::nullopt, use_xz)});
+      arguments, std::move(file_hash), std::nullopt, use_xz)});
 }
 
 void RunUpdaterWithSwitches(const base::Version& version,
@@ -365,8 +382,8 @@ void ExpectUpdateCheckSequence(UpdaterScope scope,
        request::GetUpdaterEnableUpdatesMatcher()},
       base::BindRepeating(&GetUpdateResponse, app_id, "",
                           test_server.download_url().spec(), to_version,
-                          crx_path, kDoNothingCRXRun, "", GetHashHex(crx_path),
-                          false));
+                          crx_path, kDoNothingCRXRun, "",
+                          /*file_hash=*/std::nullopt, /*use_xz=*/false));
 
   // Second request: event ping with an error because the update check response
   // is ignored by the client:
@@ -418,8 +435,8 @@ void ExpectUpdateSequence(UpdaterScope scope,
        request::GetUpdaterEnableUpdatesMatcher()},
       base::BindRepeating(&GetUpdateResponse, app_id, install_data_index,
                           test_server.download_url().spec(), to_version,
-                          crx_path, run_action, arguments, GetHashHex(crx_path),
-                          use_xz));
+                          crx_path, run_action, arguments,
+                          /*file_hash=*/std::nullopt, use_xz));
   // Second request: update download.
   if (!skip_download) {
     if (do_fault_injection) {
@@ -428,7 +445,11 @@ void ExpectUpdateSequence(UpdaterScope scope,
     std::string crx_bytes;
     base::ReadFileToString(crx_path, &crx_bytes);
     test_server.ExpectOnce(
-        {request::GetUpdaterUserAgentMatcher(updater_version)}, crx_bytes);
+        {request::GetPathMatcher(re2::RE2::QuoteMeta(
+             GetDownloadURL(test_server.download_url().spec(), crx_path)
+                 .path())),
+         request::GetUpdaterUserAgentMatcher(updater_version)},
+        crx_bytes);
   }
 
   // Third request: event ping.
@@ -477,49 +498,161 @@ json::ValueMatcher HasTrueOrLacksKey(std::string key, bool value) {
                : json::LacksKey(std::move(key));
 }
 
+// Waits up to 2 * `TestTimeouts::action_max_timeout()` for `process` to exit
+// and stores its exit code in `*exit_code`. On timeout, terminates `process`
+// and fails the test with `command_line` in the assertion message.
+void WaitForProcessExitOrTerminate(UpdaterScope scope,
+                                   const base::CommandLine& command_line,
+                                   const base::Process& process,
+                                   int* exit_code) {
+  // macOS requires a larger timeout value for --install.
+  const base::TimeDelta timeout = 2 * TestTimeouts::action_max_timeout();
+  const bool exited = process.WaitForExitWithTimeout(timeout, exit_code);
+  VLOG_IF(0, exited) << "Exit code: " << *exit_code;
+  if (!exited) {
+    VLOG(0) << "Process " << process.Pid() << " ("
+            << command_line.GetCommandLineString() << ") did not exit within "
+            << timeout << "; terminating.";
+    TerminateTimedOutProcess(scope, process);
+  }
+  ASSERT_TRUE(exited) << "Process " << process.Pid() << " ("
+                      << command_line.GetCommandLineString()
+                      << ") did not exit within " << timeout;
+}
+
 }  // namespace
 
-AppUpdateExpectation::AppUpdateExpectation(
-    const std::string& args,
-    const std::string& app_id,
-    const base::Version& from_version,
-    const base::Version& to_version,
-    bool is_install,
-    bool should_update,
-    bool allow_rollback,
-    const std::string& target_version_prefix,
-    const std::string& target_channel,
-    const base::FilePath& crx_relative_path,
-    bool always_serve_crx,
-    const UpdateService::ErrorCategory error_category,
-    const int error_code,
-    const int event_type,
-    const std::string& custom_app_response,
-    const std::string& response_status,
-    bool update_disabled)
-    : args(args),
-      app_id(app_id),
-      from_version(from_version),
-      to_version(to_version),
-      is_install(is_install),
-      should_update(should_update),
-      allow_rollback(allow_rollback),
-      target_version_prefix(target_version_prefix),
-      target_channel(target_channel),
-      crx_relative_path(crx_relative_path),
-      always_serve_crx(always_serve_crx),
-      error_category(error_category),
-      error_code(error_code),
-      event_type(event_type),
-      custom_app_response(custom_app_response),
-      response_status(response_status.empty() ? "ok" : response_status),
-      update_disabled(update_disabled) {
-  CHECK(!update_disabled || !should_update)
-      << "An app with updates disabled cannot update: " << app_id;
+bool TerminateTimedOutProcess(
+    [[maybe_unused]] UpdaterScope scope,
+    const base::Process& process,
+    [[maybe_unused]] base::TimeDelta sigterm_wait_timeout) {
+  if (!process.IsValid()) {
+    return false;
+  }
+  static constexpr base::TimeDelta kTerminateWaitTimeout = base::Seconds(5);
+#if BUILDFLAG(IS_WIN)
+  const bool terminated = process.Terminate(/*exit_code=*/-1, /*wait=*/false);
+  VPLOG_IF(0, !terminated) << "Failed to terminate process " << process.Pid();
+  if (!process.WaitForExitWithTimeout(kTerminateWaitTimeout, nullptr)) {
+    VLOG(0) << "Process " << process.Pid() << " did not exit within "
+            << kTerminateWaitTimeout << " after Terminate().";
+    return false;
+  }
+  return true;
+#elif BUILDFLAG(IS_POSIX)
+  const pid_t pid = process.Pid();
+  if (pid <= 0) {
+    return false;
+  }
+
+  // `kKillTimedOut`: a launched `/bin/kill` did not exit in time and may still
+  // deliver its signal later.
+  enum class SignalResult { kSent, kAlreadyGone, kFailed, kKillTimedOut };
+  auto send_signal = [scope, pid](int sig,
+                                  std::string_view sig_name) -> SignalResult {
+    if (!IsSystemInstall(scope)) {
+      if (kill(pid, sig) == 0) {
+        return SignalResult::kSent;
+      }
+      if (errno == ESRCH) {
+        return SignalResult::kAlreadyGone;
+      }
+      VPLOG(0) << "Failed to send SIG" << sig_name << " to process " << pid;
+      return SignalResult::kFailed;
+    }
+
+    // On macOS/Linux system tests, `MakeElevated()` wraps the command in
+    // setuid-root `/usr/bin/sudo`, so `pid` is the sudo wrapper. Unprivileged
+    // `kill()` cannot signal it (`EPERM`), and on Linux, sudo before 1.9.13
+    // ignores signals sent from its own process group, which includes this
+    // process. So send the signal with `/bin/kill`, via non-interactive
+    // `sudo -n` unless already root, launched in a new process group. sudo
+    // relays SIGTERM to the command, but SIGKILL reaches only the sudo wrapper
+    // and can leave the elevated command running.
+    const bool use_sudo = geteuid() != 0;
+    std::vector<std::string> kill_argv;
+    if (use_sudo) {
+      kill_argv = {"/usr/bin/sudo", "-n"};
+    }
+    kill_argv.insert(kill_argv.end(),
+                     {"/bin/kill", base::StrCat({"-", sig_name}),
+                      base::NumberToString(pid)});
+    const std::string kill_command = base::JoinString(kill_argv, " ");
+    // `LaunchOptionsForTest()` sets `allow_new_privs` on Linux, so that the
+    // setuid sudo can elevate.
+    base::LaunchOptions options = base::LaunchOptionsForTest();
+    options.new_process_group = true;
+#if BUILDFLAG(IS_LINUX)
+    if (!use_sudo) {
+      // Without setuid `sudo`, `PR_SET_PDEATHSIG` survives `execve`, ensuring a
+      // stalled `/bin/kill` does not outlive this test process (whose exit
+      // releases the PID reservation on an unreaped `process`).
+      options.kill_on_parent_death = true;
+    }
+#endif
+    base::Process kill_process = base::LaunchProcess(kill_argv, options);
+    if (!kill_process.IsValid()) {
+      VPLOG(0) << "Failed to launch `" << kill_command << "`";
+      return SignalResult::kFailed;
+    }
+    int kill_exit_code = -1;
+    if (!kill_process.WaitForExitWithTimeout(kTerminateWaitTimeout,
+                                             &kill_exit_code)) {
+      VLOG(0) << "Timed out waiting for `" << kill_command << "`";
+      if (!use_sudo && kill_process.Pid() > 0) {
+        // Already root and exec'd `/bin/kill` directly: kill and reap the
+        // stalled helper so it cannot deliver a late signal after test exit.
+        kill(kill_process.Pid(), SIGKILL);
+        if (kill_process.WaitForExitWithTimeout(kTerminateWaitTimeout,
+                                                nullptr)) {
+          return SignalResult::kFailed;
+        }
+      }
+      return SignalResult::kKillTimedOut;
+    }
+    if (kill_exit_code != 0) {
+      VLOG(0) << "`" << kill_command << "` exited with code " << kill_exit_code;
+      return SignalResult::kFailed;
+    }
+    return SignalResult::kSent;
+  };
+
+  // After `kKillTimedOut`, return without reaping `process`: while this test
+  // process stays alive, keeping `process` unreaped reserves its PID so a late
+  // signal cannot hit a reused PID. (When `use_sudo` is true, an unprivileged
+  // parent cannot signal a stalled setuid `sudo` and Linux clears
+  // `PR_SET_PDEATHSIG` across setuid `execve`, so PID reservation holds only
+  // until this test process exits.)
+  SignalResult result = send_signal(SIGTERM, "TERM");
+  if (result == SignalResult::kKillTimedOut) {
+    return false;
+  }
+  if (result != SignalResult::kSent) {
+    // Still attempt a non-blocking reap in case the process already exited.
+    return process.WaitForExitWithTimeout(base::TimeDelta(), nullptr) ||
+           result == SignalResult::kAlreadyGone;
+  }
+  if (process.WaitForExitWithTimeout(sigterm_wait_timeout, nullptr)) {
+    return true;
+  }
+  result = send_signal(SIGKILL, "KILL");
+  if (result == SignalResult::kKillTimedOut) {
+    return false;
+  }
+  if (result != SignalResult::kSent) {
+    return process.WaitForExitWithTimeout(base::TimeDelta(), nullptr) ||
+           result == SignalResult::kAlreadyGone;
+  }
+  if (!process.WaitForExitWithTimeout(kTerminateWaitTimeout, nullptr)) {
+    VLOG(0) << "Process " << pid << " did not exit within "
+            << kTerminateWaitTimeout << " after SIGKILL.";
+    return false;
+  }
+  return true;
+#else
+  return false;
+#endif
 }
-AppUpdateExpectation::AppUpdateExpectation(const AppUpdateExpectation&) =
-    default;
-AppUpdateExpectation::~AppUpdateExpectation() = default;
 
 void ExitTestMode(UpdaterScope scope) {
   DeleteFileAndEmptyParentDirectories(GetOverrideFilePath(scope));
@@ -571,7 +704,6 @@ void EnterTestMode(const GURL& update_url,
                    const GURL& event_logging_url,
                    base::TimeDelta idle_timeout,
                    base::TimeDelta server_keep_alive_time,
-                   base::TimeDelta ceca_connection_timeout,
                    std::optional<EventLoggingPermissionProvider>
                        event_logging_permission_provider) {
   ASSERT_TRUE(
@@ -590,7 +722,7 @@ void EnterTestMode(const GURL& update_url,
           .SetCrxPublicKeyHash(std::nullopt)
           .SetOverinstallTimeout(GetOverinstallTimeoutForEnterTestMode())
           .SetIdleCheckPeriod(idle_timeout)
-          .SetCecaConnectionTimeout(ceca_connection_timeout)
+          .SetCecaConnectionTimeout(TestTimeouts::action_timeout())
           .Modify());
 }
 
@@ -676,12 +808,17 @@ void InstallUpdaterAndApp(UpdaterScope scope,
 #if BUILDFLAG(IS_WIN)
     ASSERT_TRUE(wait_for_the_installer);
     base::Process process;
-    ASSERT_NO_FATAL_FAILURE(
-        Run(scope, command_line, /*exit_code=*/nullptr,
-            [&process](const base::CommandLine& command_line) {
-              process = base::LaunchProcess(command_line, {});
-              return process.Duplicate();
-            }));
+    absl::Cleanup terminate_on_early_exit = [&] {
+      TerminateTimedOutProcess(scope, process);
+    };
+    base::CommandLine launched_command_line(base::CommandLine::NO_PROGRAM);
+    ASSERT_NO_FATAL_FAILURE(Run(
+        scope, command_line, /*exit_code=*/nullptr,
+        [&process, &launched_command_line](const base::CommandLine& cmd_line) {
+          launched_command_line = cmd_line;
+          process = base::LaunchProcess(cmd_line, {});
+          return process.Duplicate();
+        }));
 
     std::u16string bundle_name;
     std::wstring lang;
@@ -696,11 +833,10 @@ void InstallUpdaterAndApp(UpdaterScope scope,
         bundle_name, lang, base::UTF8ToWide(child_window_text_to_find),
         verify_app_logo_loaded));
 
-    // The same timeout as `Run()` uses when it waits for the install.
-    const base::TimeDelta timeout = 2 * TestTimeouts::action_max_timeout();
+    std::move(terminate_on_early_exit).Cancel();
     int exit_code = -1;
-    ASSERT_TRUE(process.WaitForExitWithTimeout(timeout, &exit_code))
-        << "Process " << process.Pid() << " did not exit within " << timeout;
+    ASSERT_NO_FATAL_FAILURE(WaitForProcessExitOrTerminate(
+        scope, launched_command_line, process, &exit_code));
     ASSERT_EQ(exit_code, expected_exit_code);
 #else
     ADD_FAILURE();
@@ -854,7 +990,20 @@ void ExpectAppsUpdateSequence(UpdaterScope scope,
   }
   std::vector<ScopedServer::ResponseBodyProvider> app_response_providers;
   for (const AppUpdateExpectation& app : apps) {
+    ASSERT_TRUE(!app.update_disabled || !app.should_update)
+        << "An app with updates disabled cannot update: " << app.app_id;
+    ASSERT_FALSE(app.app_id.empty());
+    ASSERT_FALSE(app.response_status.empty()) << app.app_id;
     ASSERT_TRUE(app.from_version.IsValid()) << app.app_id;
+    if (app.custom_app_response.empty() || app.should_update ||
+        app.always_serve_crx) {
+      ASSERT_TRUE(app.to_version.IsValid()) << app.app_id;
+    }
+    if (app.custom_app_response.empty() ||
+        ((app.should_update || app.always_serve_crx) &&
+         app.from_version != app.to_version)) {
+      ASSERT_FALSE(app.crx_relative_path.empty()) << app.app_id;
+    }
     content_matchers.push_back(json::HasApp(
         app.app_id,
         testing::AllOf(
@@ -1413,12 +1562,7 @@ void Run(
     return;
   }
 
-  // macOS requires a larger timeout value for --install.
-  const base::TimeDelta timeout = 2 * TestTimeouts::action_max_timeout();
-  const bool exited = process.WaitForExitWithTimeout(timeout, exit_code);
-  VLOG_IF(0, exited) << "Exit code: " << *exit_code;
-  ASSERT_TRUE(exited) << "Process " << process.Pid() << " did not exit within "
-                      << timeout;
+  WaitForProcessExitOrTerminate(scope, command_line, process, exit_code);
 }
 
 void RunDeElevated(UpdaterScope scope,
@@ -1466,7 +1610,8 @@ void ExpectCliResult(base::CommandLine command_line,
 
 std::vector<TestUpdaterVersion> GetRealUpdaterVersions() {
   std::vector<TestUpdaterVersion> v = GetRealUpdaterLowerVersions();
-  v.push_back({GetSetupExecutablePath(), base::Version(kUpdaterVersion)});
+  v.push_back({.updater_setup_path = GetSetupExecutablePath(),
+               .version = base::Version(kUpdaterVersion)});
   return v;
 }
 
@@ -1561,7 +1706,7 @@ void ExpectSelfUpdateSequence(UpdaterScope scope, ScopedServer& test_server) {
           test_server.download_url().spec(), base::Version(kUpdaterVersion),
           crx_path, kSelfUpdateCRXRun,
           base::StrCat({"--update", IsSystemInstall(scope) ? " --system" : ""}),
-          GetHashHex(crx_path), false));
+          /*file_hash=*/std::nullopt, /*use_xz=*/false));
 
   // Second request: update download.
   std::string crx_bytes;
@@ -1654,7 +1799,8 @@ void ExpectUpdateSequenceBadHash(UpdaterScope scope,
           &GetUpdateResponse, app_id, install_data_index,
           test_server.download_url().spec(), to_version, crx_path,
           kDoNothingCRXRun, "",
-          "badbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbadbad1",
+          std::optional<std::string>("badbadbadbadbadbadbadbadbadbadbadbadbadba"
+                                     "dbadbadbadbadbadbadbad1"),
           false));
   // Second request: update download.
   std::string crx_bytes;
@@ -1872,7 +2018,17 @@ std::set<base::FilePath::StringType> GetTestProcessNames() {
       }(),
   };
 #else
-  return {GetExecutableRelativePath().BaseName().value(), kLauncherName};
+  // On Linux, `/proc/<pid>/exe` (and thus `base::ProcessEntry::exe_file()`)
+  // gains a " (deleted)" suffix once a running binary is unlinked, so include
+  // suffixed names to still match exiting children such as `--crash-handler`.
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+  return {
+      updater_name,
+      base::StrCat({updater_name, kDeletedExeSuffix}),
+      kLauncherName,
+      base::StrCat({kLauncherName, kDeletedExeSuffix}),
+  };
 #endif
 }
 
@@ -1926,6 +2082,9 @@ void CleanProcesses() {
 #if BUILDFLAG(IS_WIN)
   VersionProcessFilter version_filter;
   filter = &version_filter;
+#elif BUILDFLAG(IS_LINUX)
+  UpdaterProcessFilter updater_filter;
+  filter = &updater_filter;
 #endif
 
   for (const base::FilePath::StringType& process_name : GetTestProcessNames()) {
@@ -1942,6 +2101,9 @@ void ExpectCleanProcesses() {
 #if BUILDFLAG(IS_WIN)
   VersionProcessFilter version_filter;
   filter = &version_filter;
+#elif BUILDFLAG(IS_LINUX)
+  UpdaterProcessFilter updater_filter;
+  filter = &updater_filter;
 #endif
 
   for (const base::FilePath::StringType& process_name : GetTestProcessNames()) {
@@ -1992,19 +2154,22 @@ void DMPushEnrollmentToken(const std::string& enrollment_token) {
 }
 
 void DMDeregisterDevice(UpdaterScope scope) {
-  if (!IsSystemInstall(GetUpdaterScopeForTesting())) {
-    return;
-  }
-  EXPECT_TRUE(
-      device_management_storage::GetDefaultDMStorage()->InvalidateDMToken());
-}
-
-void DMCleanup(UpdaterScope scope) {
-  if (!IsSystemInstall(GetUpdaterScopeForTesting())) {
+  if (!IsSystemInstall(scope)) {
     return;
   }
   scoped_refptr<device_management_storage::DMStorage> storage =
       device_management_storage::GetDefaultDMStorage();
+  ASSERT_NE(storage, nullptr);
+  EXPECT_TRUE(storage->InvalidateDMToken());
+}
+
+void DMCleanup(UpdaterScope scope) {
+  if (!IsSystemInstall(scope)) {
+    return;
+  }
+  scoped_refptr<device_management_storage::DMStorage> storage =
+      device_management_storage::GetDefaultDMStorage();
+  ASSERT_NE(storage, nullptr);
   EXPECT_TRUE(storage->DeleteEnrollmentToken());
   EXPECT_TRUE(storage->DeleteDMToken());
   EXPECT_TRUE(base::DeletePathRecursively(storage->policy_cache_folder()));
@@ -2015,6 +2180,26 @@ void DMCleanup(UpdaterScope scope) {
   RegDeleteKey(HKEY_LOCAL_MACHINE, UPDATER_POLICIES_KEY);
   RegDeleteKey(HKEY_LOCAL_MACHINE, COMPANY_POLICIES_KEY);
 #endif
+}
+
+void ExpectDMClean(UpdaterScope scope) {
+  if (!IsSystemInstall(scope)) {
+    return;
+  }
+  scoped_refptr<device_management_storage::DMStorage> storage =
+      device_management_storage::GetDefaultDMStorage();
+  ASSERT_NE(storage, nullptr);
+#if !BUILDFLAG(IS_MAC)
+  // On macOS, `GetEnrollmentToken()` also reads read-only MDM-forced
+  // `CFPreferences` that test cleanup cannot remove.
+  EXPECT_EQ(storage->GetEnrollmentToken(), "");
+#endif
+  // Check `IsValidDMToken()` rather than `GetDmToken().empty()` because
+  // `IntegrationTest::SetUp()` calls `DMDeregisterDevice()` (storing an
+  // invalid token) before `TearDown()` invokes `ExpectClean()`.
+  EXPECT_FALSE(storage->IsValidDMToken()) << storage->GetDmToken();
+  EXPECT_FALSE(base::PathExists(storage->policy_cache_folder()))
+      << storage->policy_cache_folder();
 }
 
 void InstallEnterpriseCompanionApp() {

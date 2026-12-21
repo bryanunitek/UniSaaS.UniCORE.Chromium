@@ -40,6 +40,7 @@
 #import "ios/chrome/browser/recent_tabs/coordinator/recent_tabs_coordinator_delegate.h"
 #import "ios/chrome/browser/recent_tabs/coordinator/recent_tabs_mediator.h"
 #import "ios/chrome/browser/recent_tabs/coordinator/recent_tabs_menu_helper.h"
+#import "ios/chrome/browser/recent_tabs/model/recently_closed_reopen_util.h"
 #import "ios/chrome/browser/recent_tabs/ui/recent_tabs_menu_provider.h"
 #import "ios/chrome/browser/recent_tabs/ui/recent_tabs_presentation_delegate.h"
 #import "ios/chrome/browser/recent_tabs/ui/recent_tabs_table_view_controller.h"
@@ -117,8 +118,8 @@
   CHECK(!_authenticationService);
   CHECK(!_syncService);
   CHECK(!_reauthCoordinator);
-  CHECK(!_signinCoordinator, base::NotFatalUntil::M156);
-  CHECK(!_signinPromoViewMediator, base::NotFatalUntil::M156);
+  CHECK(!_signinCoordinator);
+  CHECK(!_signinPromoViewMediator);
 }
 
 #pragma mark - ChromeCoordinator
@@ -299,12 +300,17 @@
   }
   base::RecordAction(
       base::UserMetricsAction("MobileRecentTabManagerRecentTabOpened"));
+  ProfileIOS* profile = self.profile;
+  bool isOffTheRecord = profile->IsOffTheRecord();
+  if (!isOffTheRecord) {
+    RecordRecentlyClosedTabReopen(profile->GetPrefs());
+  }
   WebStateList* webStateList = self.browser->GetWebStateList();
   web::WebState* activeWebState = webStateList->GetActiveWebState();
   bool is_ntp =
       activeWebState && activeWebState->GetVisibleURL() == kChromeUINewTabURL;
   new_tab_page_uma::RecordNTPAction(
-      self.profile->IsOffTheRecord(), is_ntp,
+      isOffTheRecord, is_ntp,
       new_tab_page_uma::ACTION_OPENED_RECENTLY_CLOSED_ENTRY);
 
   ui::mojom::WindowOpenDisposition disposition =
@@ -325,9 +331,8 @@
   sync_sessions::OpenTabsUIDelegate* openTabs =
       SessionSyncServiceFactory::GetForProfile(self.profile)
           ->GetOpenTabsUIDelegate();
-  const sessions::SessionTab* toLoad = nullptr;
-  if (openTabs->GetForeignTab(distantTab->session_tag, distantTab->tab_id,
-                              &toLoad)) {
+  if (const sessions::SessionTab* toLoad = openTabs->GetForeignTab(
+          distantTab->session_tag, distantTab->tab_id)) {
     base::TimeDelta time_since_last_use = base::Time::Now() - toLoad->timestamp;
     base::UmaHistogramCustomTimes("IOS.DistantTab.TimeSinceLastUse",
                                   time_since_last_use, base::Minutes(1),
@@ -457,7 +462,8 @@
 - (void)shareURL:(const GURL&)URL
            title:(NSString*)title
         scenario:(SharingScenario)scenario
-        fromView:(UIView*)view {
+        fromView:(UIView*)view
+       incognito:(BOOL)incognito {
   SharingParams* params = [[SharingParams alloc] initWithURL:URL
                                                        title:title
                                                     scenario:scenario];

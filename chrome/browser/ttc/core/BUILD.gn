@@ -6,6 +6,7 @@ import("//build/buildflag_header.gni")
 import("//build/config/ozone.gni")
 import("//chrome/browser/ttc/core/buildflags.gni")
 import("//chrome/services/speech/buildflags/buildflags.gni")
+import("//extensions/buildflags/buildflags.gni")
 import("//mojo/public/tools/bindings/mojom.gni")
 
 buildflag_header("buildflags") {
@@ -96,6 +97,7 @@ source_set("core") {
     "ttc_keyed_service_factory.h",
     "ttc_page_context_monitor.h",
     "voice_focused_contents_tracker.h",
+    "warning_codes.h",
   ]
   public_deps = [
     ":buildflags",
@@ -117,6 +119,7 @@ source_set("core") {
     "//components/ttc/app/public",
     "//content/public/browser",
     "//media",
+    "//third_party/blink/public/mojom:mojom_platform_headers",
     "//ui/gfx/geometry",
     "//url",
   ]
@@ -137,6 +140,10 @@ source_set("impl") {
   sources = [
     "actor_task_holder.cc",
     "actor_task_holder.h",
+    "apc_node_resolver.cc",
+    "apc_node_resolver.h",
+    "audio_ducking_controller.cc",
+    "audio_ducking_controller.h",
     "click_link_policy.cc",
     "click_link_policy.h",
     "eval_audio_controller.cc",
@@ -162,6 +169,8 @@ source_set("impl") {
     "pointer_snapshot_cache.h",
     "pointer_tracker.cc",
     "pointer_tracker.h",
+    "search_input_policy.cc",
+    "search_input_policy.h",
     "session_controller_impl.cc",
     "session_controller_impl.h",
     "session_end_condition_detector.cc",
@@ -187,6 +196,7 @@ source_set("impl") {
     "ttc_keyed_service_factory.cc",
     "ttc_page_context_monitor.cc",
     "voice_focused_contents_tracker.cc",
+    "warning_codes.cc",
   ]
   if (enable_ttc_webui) {
     sources += [
@@ -199,6 +209,7 @@ source_set("impl") {
   public_deps = [
     ":core",
     "//chrome/browser/actor",
+    "//extensions/buildflags",
   ]
   deps = [
     ":open_url_policy",
@@ -229,6 +240,7 @@ source_set("impl") {
     "//components/lookalikes/core",
     "//components/optimization_guide/content/browser",
     "//components/optimization_guide/content/browser:page_context_eligibility",
+    "//components/optimization_guide/content/browser:page_context_eligibility_api",
     "//components/page_content_annotations/content",
     "//components/page_content_annotations/core:features",
     "//components/pdf/common:constants",
@@ -241,9 +253,11 @@ source_set("impl") {
     "//content/public/browser",
     "//content/public/common",
     "//mojo/public/cpp/bindings",
+    "//services/network/public/mojom:mojom_web_sandbox_flags",
     "//third_party/abseil-cpp:absl",
     "//third_party/blink/public/common:headers",
     "//third_party/blink/public/mojom:mojom_platform_headers",
+    "//third_party/icu",
     "//ui/base",
     "//ui/base/idle",
     "//ui/gfx",
@@ -254,12 +268,22 @@ source_set("impl") {
   if (enable_ttc_debug_tools) {
     deps += [ "//chrome/browser/ttc/debug" ]
   }
+  if (enable_extensions_core) {
+    deps += [ "//extensions/common" ]
+  }
+  if (enable_extensions) {
+    deps += [ "//chrome/browser/agent_provider" ]
+  }
   if (enable_speech_service) {
     sources += [
       "hotl/soda_hotl_installer.cc",
       "hotl/soda_hotl_installer.h",
       "hotl/soda_hotl_speech_recognizer.cc",
       "hotl/soda_hotl_speech_recognizer.h",
+      "speech/soda_speech_installer.cc",
+      "speech/soda_speech_installer.h",
+      "speech/soda_speech_source.cc",
+      "speech/soda_speech_source.h",
     ]
     deps += [
       "//chrome/browser/speech",
@@ -305,6 +329,7 @@ source_set("impl") {
     deps += [
       ":prefs",
       "//chrome/browser/lifetime",
+      "//chrome/browser/signin",
       "//chrome/browser/ui:browser_element_identifiers",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/actions:actions_headers",
@@ -318,6 +343,9 @@ source_set("impl") {
       "//chrome/browser/ui/views/interaction",
       "//chrome/browser/ui/views/toolbar",
       "//components/prefs",
+      "//components/signin/public/base",
+      "//components/signin/public/identity_manager",
+      "//services/media_session/public/mojom",
       "//ui/actions:actions_headers",
       "//ui/base",
       "//ui/views",
@@ -391,12 +419,15 @@ source_set("test_support") {
   deps = [
     ":impl",
     "//base/test:test_support",
+    "//components/optimization_guide/content/browser:page_context_eligibility",
+    "//components/optimization_guide/content/browser:page_context_eligibility_api",
   ]
 }
 
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "apc_node_resolver_unittest.cc",
     "click_link_policy_unittest.cc",
     "hotl/hotl_manager_unittest.cc",
     "hotl/hotl_transcript_matcher_unittest.cc",
@@ -406,6 +437,7 @@ source_set("unit_tests") {
     "page_context_util_unittest.cc",
     "pointer_snapshot_cache_unittest.cc",
     "pointer_tracker_unittest.cc",
+    "search_input_policy_unittest.cc",
     "session_controller_impl_unittest.cc",
     "session_end_condition_detector_unittest.cc",
     "session_journal_impl_unittest.cc",
@@ -448,6 +480,7 @@ source_set("unit_tests") {
     "//mojo/public/cpp/bindings",
     "//testing/gmock",
     "//testing/gtest",
+    "//third_party/blink/public/mojom:mojom_platform_headers",
     "//ui/base",
     "//ui/events:event_constants",
     "//ui/events:events_base",
@@ -469,6 +502,9 @@ source_set("unit_tests") {
     sources += [
       "hotl/soda_hotl_installer_unittest.cc",
       "hotl/soda_hotl_speech_recognizer_unittest.cc",
+      "speech/session_controller_soda_unittest.cc",
+      "speech/soda_speech_installer_unittest.cc",
+      "speech/soda_speech_source_unittest.cc",
     ]
     deps += [
       "//chrome/browser:browser_process",
@@ -528,6 +564,7 @@ source_set("unit_tests") {
     if (is_chromeos) {
       sources += [ "output_volume_monitor_chromeos_unittest.cc" ]
       deps += [
+        "//ash/constants",
         "//chromeos/ash/components/audio",
         "//chromeos/ash/components/dbus/audio",
         "//components/session_manager:base",
@@ -548,24 +585,33 @@ source_set("browser_test_support") {
     ":core",
     ":test_support",
     "//base",
+    "//base/test:test_support",
     "//chrome/test:test_support",
+    "//components/optimization_guide/proto:optimization_guide_proto",
+    "//components/ttc/app/public:test_support",
     "//content/public/browser",
     "//testing/gmock",
+    "//testing/gtest",
   ]
   deps = [
     ":impl",
-    "//base/test:test_support",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/tab_list",
+    "//chrome/services/speech/buildflags",
     "//chrome/test/base:chrome_test_utils",
     "//components/keyed_service/core",
     "//components/tabs:public",
     "//content/public/common",
     "//content/test:test_support",
     "//net:test_support",
-    "//testing/gtest",
     "//url",
   ]
+  if (enable_speech_service) {
+    deps += [
+      "//components/soda",
+      "//components/soda:utils",
+    ]
+  }
   if (is_android) {
     deps += [ "//chrome/test/base:android_ui_test_utils" ]
   }
@@ -617,8 +663,7 @@ source_set("browser_tests") {
     "//components/bookmarks/browser",
     "//components/bookmarks/test",
     "//components/optimization_guide/content/browser",
-    "//components/optimization_guide/content/browser:page_context_eligibility",
-    "//components/optimization_guide/content/browser:page_context_eligibility_api",
+    "//components/optimization_guide/content/browser:test_support",
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/search_engines",
     "//components/tabs:public",
@@ -637,6 +682,7 @@ source_set("browser_tests") {
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/blink/public/common",
+    "//third_party/blink/public/mojom:mojom_platform_headers",
     "//ui/base",
     "//ui/gfx:test_support",
     "//ui/gfx/codec",
@@ -648,6 +694,7 @@ source_set("browser_tests") {
   }
   if (!is_android) {
     sources += [
+      "audio_ducking_controller_browsertest.cc",
       "hotl/hotl_click_confirmation_browsertest.cc",
       "voice_focused_contents_tracker_browsertest.cc",
     ]
@@ -657,6 +704,9 @@ source_set("browser_tests") {
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/views/ttc",
+      "//mojo/public/cpp/bindings",
+      "//services/media_session/public/cpp/test:test_support",
+      "//services/media_session/public/mojom",
       "//ui/base/interaction",
       "//ui/views",
       "//ui/views:test_support",
@@ -664,6 +714,15 @@ source_set("browser_tests") {
   }
   if (use_ozone) {
     deps += [ "//ui/ozone" ]
+  }
+  if (enable_extensions_core) {
+    deps += [ "//extensions/common" ]
+  }
+  if (enable_extensions) {
+    deps += [
+      "//chrome/browser/extensions:test_support",
+      "//extensions:test_support",
+    ]
   }
 }
 
@@ -690,6 +749,7 @@ if (!is_android) {
       "//chrome/browser/actor",
       "//chrome/browser/actor:test_support",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/signin",
       "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_element_identifiers",
@@ -710,6 +770,9 @@ if (!is_android) {
       "//components/actor/core:journal",
       "//components/keyed_service/core",
       "//components/prefs",
+      "//components/signin/public/base",
+      "//components/signin/public/identity_manager",
+      "//components/signin/public/identity_manager:test_support",
       "//components/tabs:public",
       "//components/ttc/app/public",
       "//content/public/browser",

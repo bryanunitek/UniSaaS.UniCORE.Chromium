@@ -19,7 +19,6 @@
 #include <vector>
 
 #include "base/functional/callback.h"
-#include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
@@ -155,7 +154,7 @@ class CONTENT_EXPORT MediaStreamManager
 
   // Adds |message| to native logs for outstanding device requests, for use by
   // render processes hosts whose corresponding render processes are requesting
-  // logging from webrtcLoggingPrivate API. Safe to call from any thread.
+  // WebRTC diagnostic logging. Safe to call from any thread.
   static void SendMessageToNativeLog(const std::string& message);
 
   // Returns the current MediaStreamManager instance. This is used to get access
@@ -341,8 +340,8 @@ class CONTENT_EXPORT MediaStreamManager
   void WillDestroyCurrentMessageLoop() override;
 
   // Sends log messages to the render process hosts whose corresponding render
-  // processes are making device requests, to be used by the
-  // webrtcLoggingPrivate API if requested.
+  // processes are making device requests, to be used for WebRTC diagnostic
+  // logging if requested.
   void AddLogMessageOnIOThread(const std::string& message);
 
   // Called by the tests to specify a factory for creating
@@ -457,7 +456,8 @@ class CONTENT_EXPORT MediaStreamManager
                                       bool is_from_timer);
 #endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE)
 
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if BUILDFLAG(ENABLE_SCREEN_CAPTURE) && !BUILDFLAG(IS_ANDROID) && \
+    !BUILDFLAG(IS_IOS)
   // Captured Surface Control APIs.
   void SendWheel(
       GlobalRenderFrameHostId capturer_rfh_id,
@@ -479,25 +479,26 @@ class CONTENT_EXPORT MediaStreamManager
       base::OnceCallback<void(blink::mojom::CapturedSurfaceControlResult)>
           callback);
 
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE) && !BUILDFLAG(IS_ANDROID) &&
+        // !BUILDFLAG(IS_IOS)
 
-  // Registers `host` for `receiver`, optionally associated with
-  // `document_token`. `cancel_requests_callback` must cancel the requests that
-  // `host` holds itself; it is run by `CancelAllRequestsForDocument()` for
-  // hosts registered with a matching `document_token`.
+  // Registers `host` for `receiver`, associated with `document_token`.
+  // `cancel_requests_callback` must cancel the requests that `host` holds
+  // itself; it is run by `CancelAllRequestsForDocument()` for hosts registered
+  // with a matching `document_token`.
   void RegisterDispatcherHost(
       std::unique_ptr<blink::mojom::MediaStreamDispatcherHost> host,
       mojo::PendingReceiver<blink::mojom::MediaStreamDispatcherHost> receiver,
-      std::optional<blink::DocumentToken> document_token = std::nullopt,
-      base::RepeatingClosure cancel_requests_callback = base::NullCallback());
+      const blink::DocumentToken& document_token,
+      base::RepeatingClosure cancel_requests_callback);
   size_t num_dispatcher_hosts() const { return dispatcher_hosts_.size(); }
 
-  // Registers `host` for `receiver`, optionally associated with
-  // `document_token` so `CloseHostsAndRequestsForDocument()` closes it.
+  // Registers `host` for `receiver`, associated with `document_token` so
+  // `CloseHostsAndRequestsForDocument()` closes it.
   void RegisterVideoCaptureHost(
       std::unique_ptr<media::mojom::VideoCaptureHost> host,
       mojo::PendingReceiver<media::mojom::VideoCaptureHost> receiver,
-      std::optional<blink::DocumentToken> document_token = std::nullopt);
+      const blink::DocumentToken& document_token);
   size_t num_video_capture_hosts() const { return video_capture_hosts_.size(); }
 
   bool IsSessionAllowedOnLockScreen(const base::UnguessableToken& session_id);
@@ -566,7 +567,7 @@ class CONTENT_EXPORT MediaStreamManager
 
   // Per-receiver context of `dispatcher_hosts_`.
   struct DispatcherHostContext {
-    std::optional<blink::DocumentToken> document_token;
+    blink::DocumentToken document_token;
     base::RepeatingClosure cancel_requests_callback;
   };
 
@@ -656,12 +657,14 @@ class CONTENT_EXPORT MediaStreamManager
                        const GlobalRenderFrameHostId& render_frame_host_id,
                        SessionType expected_type) const;
 
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#if BUILDFLAG(ENABLE_SCREEN_CAPTURE) && !BUILDFLAG(IS_ANDROID) && \
+    !BUILDFLAG(IS_IOS)
   CapturedSurfaceController* GetCapturedSurfaceController(
       GlobalRenderFrameHostId capturer_rfh_id,
       const base::UnguessableToken& session_id,
       blink::mojom::CapturedSurfaceControlResult& result);
-#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#endif  // BUILDFLAG(ENABLE_SCREEN_CAPTURE) && !BUILDFLAG(IS_ANDROID) &&
+        // !BUILDFLAG(IS_IOS)
 
   // Clones an existing device identified by |existing_device_session_id| and
   // returns it. If no such device is found, it returns std::nullopt.
@@ -962,8 +965,7 @@ class CONTENT_EXPORT MediaStreamManager
   mojo::UniqueReceiverSet<blink::mojom::MediaStreamDispatcherHost,
                           DispatcherHostContext>
       dispatcher_hosts_;
-  mojo::UniqueReceiverSet<media::mojom::VideoCaptureHost,
-                          std::optional<blink::DocumentToken>>
+  mojo::UniqueReceiverSet<media::mojom::VideoCaptureHost, blink::DocumentToken>
       video_capture_hosts_;
 
   GenerateStreamTestCallback generate_stream_test_callback_;

@@ -4,9 +4,14 @@
 
 #import "components/autofill/ios/browser/autofill_util.h"
 
+#import <stddef.h>
+
+#import <algorithm>
+#import <optional>
 #import <utility>
 
 #import "base/apple/foundation_util.h"
+#import "base/check.h"
 #import "base/functional/bind.h"
 #import "base/functional/callback.h"
 #import "base/json/json_reader.h"
@@ -27,11 +32,12 @@
 #import "components/autofill/core/common/signatures.h"
 #import "components/autofill/ios/common/features.h"
 #import "components/autofill/ios/common/javascript_feature_util.h"
+#import "components/security_state/core/security_state.h"
+#import "components/security_state/ios/security_state_utils.h"
 #import "ios/web/public/js_messaging/web_frames_manager.h"
-#import "ios/web/public/navigation/navigation_item.h"
-#import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/security/ssl_status.h"
 #import "ios/web/public/web_state.h"
+#import "net/base/url_util.h"
 #import "url/gurl.h"
 #import "url/origin.h"
 
@@ -102,9 +108,11 @@ std::optional<FrameTokenWithPredecessor> ExtractRemoteFrameToken(
 }
 
 // Extracts the child frames from the JSON dictionary. Returns an empty vector
-// if the data could not be extracted.
+// if the data could not be extracted or is invalid for a form with
+// `num_fields` fields.
 std::vector<FrameTokenWithPredecessor> ExtractChildFrames(
-    const base::DictValue& form) {
+    const base::DictValue& form,
+    size_t num_fields) {
   std::vector<FrameTokenWithPredecessor> child_frames;
   if (const base::ListValue* child_frames_list =
           form.FindList("child_frames")) {
@@ -123,30 +131,45 @@ std::vector<FrameTokenWithPredecessor> ExtractChildFrames(
                               &FrameTokenWithPredecessor::predecessor)) {
     child_frames.clear();
   }
+  // Validate that every predecessor is either -1 or the index of a field of
+  // the form. The mojo traits of FormData enforce the same on other platforms.
+  if (std::ranges::any_of(
+          child_frames,
+          [&](int predecessor) {
+            return std::cmp_greater_equal(predecessor, num_fields);
+          },
+          &FrameTokenWithPredecessor::predecessor)) {
+    child_frames.clear();
+  }
   return child_frames;
 }
 
 }  // namespace
 
-bool IsContextSecureForWebState(web::WebState* web_state) {
+bool IsContextSecureForWebState(const web::WebState* web_state) {
   // This implementation differs slightly from other platforms. Other platforms'
   // implementations check for the presence of active mixed content, but because
   // the iOS web view blocks active mixed content without an option to run it,
   // there is no need to check for active mixed content here.
-  web::NavigationManager* manager = web_state->GetNavigationManager();
-  const web::NavigationItem* nav_item = manager->GetLastCommittedItem();
-  if (!nav_item) {
+  CHECK(web_state, base::NotFatalUntil::M165);
+  const std::optional<security_state::CommittedSecurityContext> context =
+      security_state::GetCommittedSecurityContextForWebState(web_state);
+  if (!context || context->malicious_content_status !=
+                      security_state::MALICIOUS_CONTENT_STATUS_NONE) {
     return false;
   }
 
-  const GURL& url = nav_item->GetURL();
-  if (net::IsLocalhost(url)) {
+  if (net::IsLocalhost(context->url)) {
     return true;
   }
 
-  const web::SSLStatus& ssl = nav_item->GetSSL();
-  return url.SchemeIsCryptographic() && ssl.certificate &&
-         !net::IsCertStatusError(ssl.cert_status);
+  if (context->security_level == security_state::DANGEROUS) {
+    return false;
+  }
+
+  return context->url.SchemeIsCryptographic() &&
+         context->ssl_status.certificate &&
+         !net::IsCertStatusError(context->ssl_status.cert_status);
 }
 
 std::unique_ptr<base::Value> ParseJson(NSString* json_string) {
@@ -305,8 +328,6 @@ base::expected<FormData, ExtractFormDataFailure> ExtractFormData(
     form_data.set_id_attribute(base::UTF8ToUTF16(*id_attribute));
   }
 
-  form_data.set_child_frames(ExtractChildFrames(form));
-
   // Field list (mandatory) is extracted.
   const base::ListValue* fields_list = form.FindList("fields");
   if (!fields_list) {
@@ -331,6 +352,11 @@ base::expected<FormData, ExtractFormDataFailure> ExtractFormData(
     }
   }
   form_data.set_fields(std::move(fields));
+
+  // The child frames are extracted after the fields because their validation
+  // depends on the number of fields.
+  form_data.set_child_frames(
+      ExtractChildFrames(form, form_data.fields().size()));
 
   FormSignature form_signature = CalculateFormSignature(form_data);
   FormSignature structural_form_signature =
@@ -545,8 +571,9 @@ web::WebFramesManager* GetWebFramesManagerForAutofill(
 }
 
 std::vector<FrameTokenWithPredecessor> ExtractChildFramesForTest(  // IN-TEST
-    const base::DictValue& form) {
-  return ExtractChildFrames(form);
+    const base::DictValue& form,
+    size_t num_fields) {
+  return ExtractChildFrames(form, num_fields);
 }
 
 std::optional<FrameTokenWithPredecessor>

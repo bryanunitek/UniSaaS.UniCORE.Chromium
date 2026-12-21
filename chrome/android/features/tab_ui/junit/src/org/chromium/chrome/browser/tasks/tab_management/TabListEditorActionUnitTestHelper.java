@@ -8,8 +8,8 @@ import static org.mockito.Mockito.when;
 
 import androidx.annotation.Nullable;
 
-import org.chromium.base.Token;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListLayoutType;
 import org.chromium.chrome.test.util.browser.tabmodel.MockTabModel;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
@@ -32,6 +32,7 @@ public class TabListEditorActionUnitTestHelper {
         private final boolean mIsGroup;
         private final boolean mSelected;
         private final boolean mIsCollaboration;
+        private final @Nullable TabGroupId mTabGroupId;
 
         /**
          * @param tabIds the tab ids.
@@ -44,6 +45,7 @@ public class TabListEditorActionUnitTestHelper {
             mIsGroup = isGroup;
             mSelected = selected;
             mIsCollaboration = isCollaboration;
+            mTabGroupId = isGroup ? TabGroupId.generateNew() : null;
         }
 
         boolean isSelected() {
@@ -61,7 +63,7 @@ public class TabListEditorActionUnitTestHelper {
 
         @Nullable
         TabGroupId getTabGroupId() {
-            return mIsGroup ? TabGroupId.fromRawToken(new Token(1L, mTabIds[0])) : null;
+            return mTabGroupId;
         }
 
         int[] getTabIds() {
@@ -80,14 +82,20 @@ public class TabListEditorActionUnitTestHelper {
     public static class TabListHolder {
         private final List<Tab> mSelectedTabs;
         private final List<Tab> mSelectedAndRelatedTabs;
+        private final List<TabListEditorItemSelectionId> mSelectedItemIds;
 
         /**
          * @param selectedTabs the selected tabs in the TabListEditor.
          * @param selectedAndRelatedTabs the selected tabs and their related tabs.
+         * @param selectedItemIds the selection IDs for selected items.
          */
-        TabListHolder(List<Tab> selectedTabs, List<Tab> selectedAndRelatedTabs) {
+        TabListHolder(
+                List<Tab> selectedTabs,
+                List<Tab> selectedAndRelatedTabs,
+                List<TabListEditorItemSelectionId> selectedItemIds) {
             mSelectedTabs = selectedTabs;
             mSelectedAndRelatedTabs = selectedAndRelatedTabs;
+            mSelectedItemIds = selectedItemIds;
         }
 
         List<Tab> getSelectedTabs() {
@@ -99,11 +107,7 @@ public class TabListEditorActionUnitTestHelper {
         }
 
         List<TabListEditorItemSelectionId> getSelectedItemIds() {
-            List<TabListEditorItemSelectionId> itemIds = new ArrayList<>();
-            for (Tab tab : mSelectedTabs) {
-                itemIds.add(TabListEditorItemSelectionId.createTabId(tab.getId()));
-            }
-            return itemIds;
+            return mSelectedItemIds;
         }
     }
 
@@ -115,6 +119,7 @@ public class TabListEditorActionUnitTestHelper {
      * @param tabGroupSyncService a mocked {@link TabGroupSyncService}.
      * @param selectionDelegate a mocked {@link SelectionDelegate}.
      * @param tabIdGroups defining the tab structure.
+     * @param layoutType the {@link TabListLayoutType} for the editor.
      * @param deterministicSetOrder allow arbitrary selection order.
      */
     public static TabListHolder configureTabs(
@@ -122,7 +127,9 @@ public class TabListEditorActionUnitTestHelper {
             TabGroupSyncService tabGroupSyncService,
             SelectionDelegate<TabListEditorItemSelectionId> selectionDelegate,
             List<TabIdGroup> tabIdGroups,
+            @TabListLayoutType int layoutType,
             boolean deterministicSetOrder) {
+        boolean useGroupIds = layoutType == TabListLayoutType.GROUPED;
         List<Tab> selectedTabs = new ArrayList<>();
         List<Tab> selectedAndRelatedTabs = new ArrayList<>();
         Set<TabListEditorItemSelectionId> selectedItemIds =
@@ -144,12 +151,18 @@ public class TabListEditorActionUnitTestHelper {
                 savedTab.localId = tabId;
                 savedTabs.add(savedTab);
             }
+            TabGroupId tabGroupId = group.getTabGroupId();
             if (group.isSelected()) {
-                selectedItemIds.add(TabListEditorItemSelectionId.createTabId(group.getTabIdAt(0)));
+                selectedItemIds.add(
+                        useGroupIds && tabGroupId != null
+                                ? TabListEditorItemSelectionId.createTabGroupId(tabGroupId)
+                                : TabListEditorItemSelectionId.createTabId(group.getTabIdAt(0)));
                 selectedAndRelatedTabs.addAll(groupTabs);
             }
-            when(tabModel.getRelatedTabList(group.getTabIdAt(0))).thenReturn(groupTabs);
-            when(tabModel.getTabCountForGroup(group.getTabGroupId())).thenReturn(groupTabs.size());
+            if (tabGroupId != null) {
+                when(tabModel.getTabsInGroup(tabGroupId)).thenReturn(groupTabs);
+                when(tabModel.getTabCountForGroup(tabGroupId)).thenReturn(groupTabs.size());
+            }
 
             if (!group.isGroup() || tabGroupSyncService == null) continue;
 
@@ -162,6 +175,7 @@ public class TabListEditorActionUnitTestHelper {
             when(tabGroupSyncService.getGroup(localTabGroupId)).thenReturn(savedGroup);
         }
         when(selectionDelegate.getSelectedItems()).thenReturn(selectedItemIds);
-        return new TabListHolder(selectedTabs, selectedAndRelatedTabs);
+        return new TabListHolder(
+                selectedTabs, selectedAndRelatedTabs, new ArrayList<>(selectedItemIds));
     }
 }

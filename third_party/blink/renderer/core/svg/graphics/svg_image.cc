@@ -27,6 +27,8 @@
 
 #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
 
+#include <optional>
+
 #include "base/check.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
@@ -70,6 +72,7 @@
 #include "third_party/blink/renderer/platform/scheduler/public/main_thread_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/thread_scheduler.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_view.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/size_conversions.h"
@@ -221,7 +224,8 @@ gfx::Size SVGImage::SizeWithConfig(SizeConfig) const {
   return ToRoundedSize(intrinsic_size_);
 }
 
-const SVGImageViewInfo* SVGImage::CreateViewInfo(const String& fragment) const {
+const SVGImageViewInfo* SVGImage::CreateViewInfo(
+    const StringView& fragment) const {
   if (fragment.empty()) {
     return nullptr;
   }
@@ -387,11 +391,6 @@ void SVGImage::DrawPatternForContainer(const DrawInfo& draw_info,
   cc::PaintFlags flags = base_flags;
   flags.setColor(tile_shader ? SK_ColorBLACK : SK_ColorTRANSPARENT);
   flags.setShader(std::move(tile_shader));
-  if (!RuntimeEnabledFeatures::
-          SvgAvoidResettingFilterQualityForTiledPatternEnabled()) {
-    // Reset filter quality.
-    flags.setFilterQuality(cc::PaintFlags::FilterQuality::kNone);
-  }
 
   context.DrawRect(gfx::RectFToSkRect(dst_rect), flags,
                    PaintAutoDarkMode(DarkModeFilter::ElementRole::kSVG,
@@ -502,6 +501,11 @@ std::optional<PaintRecord> SVGImage::PaintRecordForCurrentFrame(
   // Temporarily disable the image observer to prevent ChangeInRect() calls due
   // re-laying out the image.
   ImageObserverDisabler disable_image_observer(this);
+
+  std::optional<ScriptForbiddenScope> forbid_script;
+  if (RuntimeEnabledFeatures::PreserveScriptForbiddenInLifecycleEnabled()) {
+    forbid_script.emplace();
+  }
 
   if (LayoutSVGRoot* layout_root = LayoutRoot()) {
     layout_root->SetContainerSize(
@@ -888,6 +892,10 @@ void SVGImage::UpdateLifecycleForUse(
   // Temporarily disable change notifications triggered by the lifecycle
   // update.
   ImageObserverDisabler disable_image_observer(this);
+  std::optional<ScriptForbiddenScope> forbid_script;
+  if (RuntimeEnabledFeatures::PreserveScriptForbiddenInLifecycleEnabled()) {
+    forbid_script.emplace();
+  }
   SlotAssignmentRecalcForbiddenScope::AllowForSVGImage allow_slot_recalc(
       base::PassKey<SVGImage>(), *GetFrame()->GetDocument());
   GetFrame()->View()->UpdateAllLifecyclePhasesExceptPaint(

@@ -15,7 +15,6 @@
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_availability.h"
 #import "ios/chrome/browser/lens_overlay/public/lens_overlay_entrypoint.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
@@ -221,8 +220,6 @@ TEST_F(LensOverlayAvailabilityUtilsTest,
 // Tests that OverflowMenu entrypoint is unavailable on the NTP.
 TEST_F(LensOverlayAvailabilityUtilsTest,
        IsLensOverlayEntrypointAvailable_OverflowMenu_UnavailableOnNTP) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({kOverflowMenuNTPRefactor, kChromeNextIa}, {});
   auto ntp_web_state = CreateWebStateWithURL(GURL(kChromeUINewTabURL));
   EXPECT_FALSE(IsLensOverlayEntrypointAvailable(
       LensOverlayEntrypoint::kOverflowMenu, profile_->GetPrefs(),

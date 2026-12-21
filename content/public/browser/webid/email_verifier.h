@@ -5,6 +5,10 @@
 #ifndef CONTENT_PUBLIC_BROWSER_WEBID_EMAIL_VERIFIER_H_
 #define CONTENT_PUBLIC_BROWSER_WEBID_EMAIL_VERIFIER_H_
 
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "base/functional/callback.h"
 #include "base/supports_user_data.h"
 #include "base/time/time.h"
@@ -38,8 +42,10 @@ class EmailVerifier : public base::SupportsUserData::Data {
     // The JWKS URI to fetch public keys.
     GURL jwks_uri;
 
-    // The signing algorithms supported by the issuer.
-    std::vector<std::string> signing_alg_values_supported;
+    // The fully-specified signing algorithm (RFC 9864, e.g. "ML-DSA-44",
+    // "RS256", "ES256", "Ed25519") negotiated by `CheckIfVerifiable()` from
+    // the intersection of browser, issuer, and relying party support.
+    std::string signing_alg;
 
     // The issuer's logo, if any.
     gfx::Image brand_icon;
@@ -63,28 +69,53 @@ class EmailVerifier : public base::SupportsUserData::Data {
   // destroyed.
   ~EmailVerifier() override = default;
 
+  // Desired dimensions (in pixels) for the issuer brand icon selected from
+  // `.well-known/web-identity`'s `branding.icons`. If either dimension is
+  // non-positive (including the default `{0, 0}`), selecting and downloading
+  // an issuer logo is skipped.
+  struct BrandIconSize {
+    int ideal_size = 0;
+    int minimum_size = 0;
+
+    bool operator==(const BrandIconSize& other) const = default;
+  };
+
   // Phase 1: Pre-Prompt Validation
   // Performs a silent background check to determine if an email address can be
   // verified automatically. This triggers network discovery (DNS lookups and
   // .well-known fetches and the accounts list fetch) to confirm that:
   //   1) The email domain supports EVP.
   //   2) The user is actively logged into that issuer.
+  //   3) The browser, the issuer, and (if provided) the relying party share a
+  //      signing algorithm, which is returned in `Result::signing_alg`.
   //
   // Embedders MUST call this before showing a permission prompt to ensure
   // the browser only requests permission for flows it is confident it can
   // fulfill.
+  // `brand_icon_size` specifies the ideal and minimum dimensions (in pixels)
+  // for selecting the issuer's logo from `.well-known/web-identity`; if either
+  // dimension is non-positive (including the default `{0, 0}`), logo selection
+  // and download are skipped.
   // `on_dns_resolved_callback` may be null; if non-null, it is invoked
   // immediately after DNS TXT record lookup confirms the domain supports EVP,
   // before well-known and account metadata fetches begin.
   // `is_verifiable_duration` measures the elapsed time from when
   // `CheckIfVerifiable()` was initiated until discovery completed or failed.
+  // `relying_party_accepted_algs` is the list of fully-specified signing
+  // algorithms (RFC 9864) accepted by the relying party, or `std::nullopt` if
+  // omitted (no RP-side algorithm restriction). Entries not supported by the
+  // browser are ignored, so an explicit empty list or a list containing only
+  // unsupported entries fails algorithm negotiation.
   using IsVerifiableCallback = base::OnceCallback<void(
       std::optional<Result> result,
       blink::mojom::EmailVerificationRequestResult status,
       base::TimeDelta is_verifiable_duration)>;
-  virtual void CheckIfVerifiable(const std::string& email,
-                                 base::OnceClosure on_dns_resolved_callback,
-                                 IsVerifiableCallback callback) = 0;
+  virtual void CheckIfVerifiable(
+      const std::string& email,
+      std::optional<std::vector<std::string>> relying_party_accepted_algs,
+      const BrandIconSize& brand_icon_size,
+      base::OnceClosure on_dns_resolved_callback,
+      IsVerifiableCallback callback) = 0;
 
   // Phase 2: Post-Prompt Execution
   // Generates and fetches the signed cryptographic verification token.

@@ -4,14 +4,19 @@
 
 #include "third_party/blink/renderer/platform/media/web_media_player_impl.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
@@ -20,6 +25,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/gmock_callback_support.h"
@@ -35,6 +41,11 @@
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/record_paint_canvas.h"
 #include "components/viz/test/test_context_provider.h"
+#include "media/base/audio_bus.h"
+#include "media/base/audio_glitch_info.h"
+#include "media/base/audio_parameters.h"
+#include "media/base/audio_renderer_sink.h"
+#include "media/base/channel_layout.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/key_systems_impl.h"
 #include "media/base/media_content_type.h"
@@ -45,6 +56,7 @@
 #include "media/base/mock_audio_renderer_sink.h"
 #include "media/base/mock_filters.h"
 #include "media/base/mock_media_log.h"
+#include "media/base/renderer.h"
 #include "media/base/test_data_util.h"
 #include "media/base/test_helpers.h"
 #include "media/cdm/clear_key_cdm_common.h"
@@ -65,6 +77,7 @@
 #include "third_party/blink/public/platform/cross_variant_mojo_util.h"
 #include "third_party/blink/public/platform/media/web_media_player_builder.h"
 #include "third_party/blink/public/platform/media/web_media_player_delegate.h"
+#include "third_party/blink/public/platform/web_audio_source_provider_impl.h"
 #include "third_party/blink/public/platform/web_fullscreen_video_status.h"
 #include "third_party/blink/public/platform/web_media_player.h"
 #include "third_party/blink/public/platform/web_media_player_encrypted_media_client.h"
@@ -371,6 +384,85 @@ class MockVideoFrameCompositor : public VideoFrameCompositor {
                void(const viz::SurfaceId&, media::VideoTransformation, bool));
 };
 
+class TestAudioSourceProviderClient : public WebAudioSourceProviderClient {
+ public:
+  // WebAudioSourceProviderClient:
+  void SetFormat(uint32_t /*number_of_channels*/,
+                 float /*sample_rate*/) override {
+    is_format_set_ = true;
+    format_run_loop_.Quit();
+  }
+
+  bool WaitForFormat() {
+    format_run_loop_.Run();
+    return is_format_set_;
+  }
+
+ private:
+  bool is_format_set_ = false;
+  base::RunLoop format_run_loop_;
+};
+
+class FixedSamplesRenderCallback
+    : public media::AudioRendererSink::RenderCallback {
+ public:
+  explicit FixedSamplesRenderCallback(base::span<const float> samples)
+      : samples_(samples) {}
+
+  // media::AudioRendererSink::RenderCallback:
+  int Render(base::TimeDelta /*delay*/,
+             base::TimeTicks /*delay_timestamp*/,
+             const media::AudioGlitchInfo& /*glitch_info*/,
+             media::AudioBus* dest) override {
+    const size_t dest_frames = static_cast<size_t>(dest->frames());
+    EXPECT_EQ(dest->channels(), 1);
+    EXPECT_GE(dest_frames, samples_.size());
+    if (dest->channels() != 1 || dest_frames < samples_.size()) {
+      return 0;
+    }
+    dest->channel(0).copy_prefix_from(base::span(samples_));
+    return static_cast<int>(samples_.size());
+  }
+
+  void OnRenderError() override {}
+
+ private:
+  Vector<float> samples_;
+};
+
+constexpr auto kTestAudioSamples =
+    std::to_array<float>({0.25f, -0.5f, 0.75f, -0.25f});
+
+std::array<float, kTestAudioSamples.size()> ProvideAudioInput(
+    WebAudioSourceProviderImpl* provider) {
+  alignas(media::AudioBus::kChannelAlignment)
+      std::array<float, kTestAudioSamples.size()>
+          captured = {};
+  auto output_spans = std::to_array<base::span<float>>({base::span(captured)});
+  provider->ProvideInput(output_spans, kTestAudioSamples.size());
+  return captured;
+}
+
+media::AudioParameters CreateTestAudioParameters() {
+  return media::AudioParameters(media::AudioParameters::AUDIO_PCM_LINEAR,
+                                media::ChannelLayoutConfig::Mono(), 48000,
+                                kTestAudioSamples.size());
+}
+
+void ExpectAllZero(base::span<const float> samples) {
+  for (float sample : samples) {
+    EXPECT_EQ(sample, 0.0f);
+  }
+}
+
+void ExpectSamplesEqual(base::span<const float> actual,
+                        base::span<const float> expected) {
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_FLOAT_EQ(actual[i], expected[i]);
+  }
+}
+
 }  // namespace
 
 class WebMediaPlayerImplTest
@@ -420,7 +512,8 @@ class WebMediaPlayerImplTest
 
  protected:
   void InitializeWebMediaPlayerImpl(
-      std::unique_ptr<media::Demuxer> demuxer_override = nullptr) {
+      std::unique_ptr<media::Demuxer> demuxer_override = nullptr,
+      WebContentDecryptionModule* initial_cdm = nullptr) {
     // We want to avoid the "Uninteresting mock function call" warning.
     EXPECT_CALL(*this, IsShuttingDown())
         .Times(AnyNumber())
@@ -497,7 +590,7 @@ class WebMediaPlayerImplTest
         std::move(factory_selector), url_index_.get(), std::move(compositor),
         std::move(media_log), player_id, WebMediaPlayerBuilder::DeferLoadCB(),
         audio_sink_, media_thread_.task_runner(), media_thread_.task_runner(),
-        media_thread_.task_runner(), media_thread_.task_runner(), nullptr,
+        media_thread_.task_runner(), media_thread_.task_runner(), initial_cdm,
         media::RequestRoutingTokenCallback(), mock_observer_.AsWeakPtr(), false,
         provider.Unbind(),
         blink::BindOnce(&WebMediaPlayerImplTest::CreateMockSurfaceLayerBridge,
@@ -547,6 +640,25 @@ class WebMediaPlayerImplTest
   void SetWasSuspendedForFrameClosed(bool is_suspended) {
     wmpi_->was_suspended_for_frame_closed_or_frozen_ = is_suspended;
   }
+
+#if BUILDFLAG(ENABLE_HLS_DEMUXER)
+  scoped_refptr<UrlData> GetUrlDataForCorsMode(
+      WebMediaPlayer::CorsMode player_cors_mode,
+      const GURL& url,
+      media::DataSource::CorsMode request_cors_mode) {
+    wmpi_->cors_mode_ = player_cors_mode;
+    scoped_refptr<UrlData> result;
+    wmpi_->GetUrlData(
+        url, media::DataSource::CacheMode::kBypassCache,
+        media::DataSource::EncodingMode::kIdentity, request_cors_mode,
+        base::BindOnce(
+            [](scoped_refptr<UrlData>* out, scoped_refptr<UrlData> data) {
+              *out = std::move(data);
+            },
+            &result));
+    return result;
+  }
+#endif
 
   void SetFullscreen(bool is_fullscreen) {
     wmpi_->overlay_enabled_ = is_fullscreen;
@@ -935,6 +1047,24 @@ class WebMediaPlayerImplTest
 
   void OnProgress() { wmpi_->OnProgress(); }
 
+  bool HasPendingSuspendResumeCycle() const {
+    return wmpi_->pending_suspend_resume_cycle_;
+  }
+
+  bool AttemptingSuspendedStart() const {
+    return wmpi_->attempting_suspended_start_;
+  }
+
+  void OnFirstFrame() {
+    wmpi_->OnFirstFrame(base::TimeTicks::Now(), /*is_frame_readable=*/true);
+  }
+
+  void OnRendererSwitchRequired() { wmpi_->OnRendererSwitchRequired(); }
+
+  media::RendererType GetRendererType() const { return wmpi_->renderer_type_; }
+
+  bool HasCdmContextRef() const { return !!wmpi_->cdm_context_ref_; }
+
   void NotifyDownloading(bool is_downloading) {
     wmpi_->NotifyDownloading(is_downloading);
   }
@@ -944,8 +1074,7 @@ class WebMediaPlayerImplTest
                                    false};
 
     if (!key_systems_) {
-      key_systems_ =
-          std::make_unique<media::KeySystemsImpl>(base::NullCallback());
+      key_systems_ = std::make_unique<media::KeySystemsImpl>();
     }
     web_cdm_ = WebContentDecryptionModuleImpl::CreateForTesting(
         mock_cdm_, cdm_config, key_systems_.get());
@@ -1735,6 +1864,30 @@ TEST_F(WebMediaPlayerImplTest, ComputePlayState_PausedSeek) {
   EXPECT_TRUE(state.is_memory_reporting_enabled);
 }
 
+TEST_F(WebMediaPlayerImplTest, PausedSeekCompletionRestoresIdleState) {
+  InitializeWebMediaPlayerImpl();
+  LoadAndWaitForReadyState(kVideoOnlyTestFile,
+                           WebMediaPlayer::kReadyStateHaveFutureData);
+  wmpi_->SetRate(1.0);
+  Play();
+
+  const int player_id = delegate_.player_id();
+  EXPECT_CALL(*client_, DidPlayerPaused(false)).Times(1);
+  Pause(WebMediaPlayer::PauseReason::kPauseCalled);
+  ASSERT_TRUE(delegate_.IsIdle(player_id));
+
+  base::RunLoop seek_loop;
+  EXPECT_CALL(*client_, TimeChanged())
+      .WillOnce(RunClosure(seek_loop.QuitClosure()));
+  wmpi_->Seek(0.5);
+  EXPECT_FALSE(delegate_.IsIdle(player_id));
+  seek_loop.Run();
+
+  EXPECT_TRUE(wmpi_->Paused());
+  EXPECT_FALSE(wmpi_->Seeking());
+  EXPECT_TRUE(delegate_.IsIdle(player_id));
+}
+
 TEST_F(WebMediaPlayerImplTest, ComputePlayState_Ended) {
   InitializeWebMediaPlayerImpl();
   SetMetadata(true, true);
@@ -2084,6 +2237,9 @@ TEST_F(WebMediaPlayerImplTest, Encrypted) {
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .Times(AnyNumber())
       .WillRepeatedly(Return(nullptr));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .Times(AnyNumber())
+      .WillRepeatedly(Return(std::nullopt));
 
   {
     // Wait for kNetworkStateFormatError caused by Renderer initialization
@@ -2096,6 +2252,167 @@ TEST_F(WebMediaPlayerImplTest, Encrypted) {
     SetCdm();
     run_loop.Run();
   }
+}
+
+class WebMediaPlayerImplAudioSourceTest : public WebMediaPlayerImplTest {
+ protected:
+  // testing::Test:
+  void TearDown() override {
+    if (provider_) {
+      provider_->ClearCopyAudioCallback();
+      provider_->Stop();
+      provider_->SetClient(nullptr);
+      provider_.reset();
+    }
+    WebMediaPlayerImplTest::TearDown();
+  }
+
+  void InitAudioSourceFeature(bool enabled) {
+    feature_list_.InitWithFeatureState(
+        media::kEncryptedMediaWebAudioRestriction, enabled);
+  }
+
+  void InitMediaSourcePlayer(
+      WebContentDecryptionModule* initial_cdm = nullptr) {
+    InitializeWebMediaPlayerImpl(/*demuxer_override=*/nullptr, initial_cdm);
+    SetLoadType(WebMediaPlayer::kLoadTypeMediaSource);
+    SetMetadata(/*has_audio=*/true, /*has_video=*/true);
+    provider_ = wmpi_->GetAudioSourceProvider();
+    ASSERT_TRUE(provider_);
+  }
+
+  void AttachCdm() {
+    EXPECT_CALL(mock_cdm_context_, GetDecryptor())
+        .WillRepeatedly(Return(nullptr));
+    CreateCdm();
+    SetCdm();
+  }
+
+  void StartProvider(bool attach_client = false) {
+    ASSERT_TRUE(provider_);
+    params_ = CreateTestAudioParameters();
+    provider_->Initialize(params_, &render_callback_);
+    if (attach_client) {
+      AttachAudioClient();
+    }
+    provider_->Start();
+    provider_->Play();
+  }
+
+  void AttachAudioClient() {
+    ASSERT_TRUE(provider_);
+    provider_->SetClient(&audio_client_);
+    EXPECT_TRUE(audio_client_.WaitForFormat());
+  }
+
+  void AttachCopyAudioCallback() {
+    ASSERT_TRUE(provider_);
+    provider_->SetCopyAudioCallback(base::BindLambdaForTesting(
+        [this](std::unique_ptr<media::AudioBus> bus,
+               uint32_t /*frames_delayed*/,
+               int /*sample_rate*/) { copied_bus_ = std::move(bus); }));
+  }
+
+  base::test::ScopedFeatureList feature_list_;
+  media::AudioParameters params_;
+  FixedSamplesRenderCallback render_callback_{kTestAudioSamples};
+  TestAudioSourceProviderClient audio_client_;
+  scoped_refptr<WebAudioSourceProviderImpl> provider_;
+  std::unique_ptr<media::AudioBus> copied_bus_;
+};
+
+TEST_F(WebMediaPlayerImplAudioSourceTest, MutedWhenCdmAttachedBeforeClient) {
+  InitAudioSourceFeature(/*enabled=*/true);
+  InitMediaSourcePlayer();
+  AttachCdm();
+  CycleThreads();
+  StartProvider();
+
+  // Regular playback without a WebAudio client remains unmuted after CDM
+  // attachment.
+  auto sink_bus = media::AudioBus::Create(params_);
+  sink_bus->Zero();
+  EXPECT_EQ(provider_->RenderForTesting(sink_bus.get()),
+            static_cast<int>(kTestAudioSamples.size()));
+  ExpectSamplesEqual(sink_bus->channel(0), kTestAudioSamples);
+
+  AttachAudioClient();
+  ExpectAllZero(ProvideAudioInput(provider_.get()));
+}
+
+TEST_F(WebMediaPlayerImplAudioSourceTest, NotMutedWhenFeatureDisabled) {
+  InitAudioSourceFeature(/*enabled=*/false);
+  InitMediaSourcePlayer();
+  AttachCdm();
+  CycleThreads();
+  StartProvider(/*attach_client=*/true);
+
+  ExpectSamplesEqual(ProvideAudioInput(provider_.get()), kTestAudioSamples);
+}
+
+TEST_F(WebMediaPlayerImplAudioSourceTest, MutedOnSetCdm) {
+  InitAudioSourceFeature(/*enabled=*/true);
+  InitMediaSourcePlayer();
+  StartProvider(/*attach_client=*/true);
+
+  ExpectSamplesEqual(ProvideAudioInput(provider_.get()), kTestAudioSamples);
+
+  AttachCdm();
+  ExpectAllZero(ProvideAudioInput(provider_.get()));
+
+  CycleThreads();
+  ExpectAllZero(ProvideAudioInput(provider_.get()));
+}
+
+TEST_F(WebMediaPlayerImplAudioSourceTest, MutedWithInitialCdm) {
+  InitAudioSourceFeature(/*enabled=*/true);
+  CreateCdm();
+  EXPECT_CALL(*mock_cdm_, GetCdmContext())
+      .WillRepeatedly(Return(&mock_cdm_context_));
+  EXPECT_CALL(mock_cdm_context_, GetDecryptor())
+      .WillRepeatedly(Return(nullptr));
+
+  InitMediaSourcePlayer(web_cdm_.get());
+  StartProvider(/*attach_client=*/true);
+
+  ExpectAllZero(ProvideAudioInput(provider_.get()));
+  CycleThreads();
+}
+
+TEST_F(WebMediaPlayerImplAudioSourceTest, CopyAudioMutedOnSetCdm) {
+  InitAudioSourceFeature(/*enabled=*/true);
+  InitMediaSourcePlayer();
+  StartProvider();
+  AttachCopyAudioCallback();
+
+  auto sink_bus = media::AudioBus::Create(params_);
+  provider_->RenderForTesting(sink_bus.get());
+  ASSERT_TRUE(copied_bus_);
+  ExpectSamplesEqual(copied_bus_->channel(0), kTestAudioSamples);
+
+  AttachCdm();
+
+  copied_bus_.reset();
+  provider_->RenderForTesting(sink_bus.get());
+  ExpectSamplesEqual(sink_bus->channel(0), kTestAudioSamples);
+  ASSERT_TRUE(copied_bus_);
+  ExpectAllZero(copied_bus_->channel(0));
+  CycleThreads();
+}
+
+TEST_F(WebMediaPlayerImplAudioSourceTest,
+       CopyAudioNotMutedWhenFeatureDisabled) {
+  InitAudioSourceFeature(/*enabled=*/false);
+  InitMediaSourcePlayer();
+  AttachCdm();
+  CycleThreads();
+  StartProvider();
+  AttachCopyAudioCallback();
+
+  auto sink_bus = media::AudioBus::Create(params_);
+  provider_->RenderForTesting(sink_bus.get());
+  ASSERT_TRUE(copied_bus_);
+  ExpectSamplesEqual(copied_bus_->channel(0), kTestAudioSamples);
 }
 
 TEST_F(WebMediaPlayerImplTest, Waiting_NoDecryptionKey) {
@@ -2134,6 +2451,11 @@ ACTION(ReportHardwareContextReset) {
   arg0->OnError(media::PIPELINE_ERROR_HARDWARE_CONTEXT_RESET);
 }
 
+ACTION_P2(CaptureInitCallback, out_cb, quit_closure) {
+  *out_cb = base::BindPostTaskToCurrentDefault(std::move(arg2));
+  quit_closure.Run();
+}
+
 #if BUILDFLAG(IS_WIN)
 
 // Tests that for encrypted media, when a CDM is attached that requires
@@ -2166,8 +2488,8 @@ TEST_F(WebMediaPlayerImplTest, FallbackToMediaFoundationRenderer) {
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2307,8 +2629,8 @@ TEST_F(WebMediaPlayerImplTest,
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2380,8 +2702,8 @@ TEST_F(WebMediaPlayerImplTest,
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2505,8 +2827,8 @@ TEST_F(WebMediaPlayerImplTest,
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2624,8 +2946,8 @@ TEST_F(WebMediaPlayerImplTest,
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2769,8 +3091,8 @@ TEST_F(WebMediaPlayerImplTest,
   // Foundation Renderer.
   EXPECT_CALL(mock_cdm_context_, GetDecryptor())
       .WillRepeatedly(Return(nullptr));
-  EXPECT_CALL(mock_cdm_context_, RequiresMediaFoundationRenderer())
-      .WillRepeatedly(Return(true));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
 
   CreateCdm();
   SetCdm();
@@ -2860,6 +3182,103 @@ TEST_F(WebMediaPlayerImplTest,
       kTimeDeltaSinceLastHardwareContextResetUmaName, base::Milliseconds(1), 1);
 }
 #endif  // BUILDFLAG(IS_WIN)
+
+TEST_F(WebMediaPlayerImplTest, LateSetCdmSwitchesRenderer) {
+  InitializeWebMediaPlayerImpl();
+  wmpi_->SetPreload(WebMediaPlayer::kPreloadAuto);
+
+  base::RunLoop switch_loop;
+  auto mock_renderer = std::make_unique<NiceMock<media::MockRenderer>>(
+      media::RendererType::kMediaFoundation);
+  EXPECT_CALL(*mock_renderer, OnSetCdm(&mock_cdm_context_, _))
+      .WillOnce(RunOnceCallback<1>(true));
+  EXPECT_CALL(*mock_renderer, OnInitialize(_, _, _))
+      .WillOnce(DoAll(RunOnceCallback<2>(media::PIPELINE_OK),
+                      WithArg<1>(ReportHaveEnough()),
+                      RunClosure(switch_loop.QuitClosure())));
+
+  auto mock_renderer_factory = std::make_unique<media::MockRendererFactory>();
+  EXPECT_CALL(*mock_renderer_factory, CreateRenderer(_, _, _, _, _, _))
+      .WillOnce(Return(std::move(mock_renderer)));
+  renderer_factory_selector_->AddFactory(media::RendererType::kMediaFoundation,
+                                         std::move(mock_renderer_factory));
+
+  // Start clear playback on the default renderer.
+  LoadAndWaitForReadyState(kVideoOnlyTestFile,
+                           WebMediaPlayer::kReadyStateHaveEnoughData);
+  Play();
+  CycleThreads();
+  EXPECT_EQ(media::RendererType::kRendererImpl, GetRendererType());
+
+  // Attach a CDM that requires a different renderer while playback is active.
+  EXPECT_CALL(mock_cdm_context_, GetDecryptor())
+      .WillRepeatedly(Return(nullptr));
+  EXPECT_CALL(mock_cdm_context_, GetRequiredRendererType())
+      .WillRepeatedly(Return(media::RendererType::kMediaFoundation));
+  EXPECT_CALL(*client_, DidUseAudioServiceChange(/*uses_audio_service=*/false));
+
+  CreateCdm();
+  SetCdm();
+
+  switch_loop.Run();
+  CycleThreads();
+  EXPECT_EQ(media::RendererType::kMediaFoundation, GetRendererType());
+  EXPECT_TRUE(HasCdmContextRef());
+  EXPECT_FALSE(IsSuspended());
+  EXPECT_FALSE(HasPendingSuspendResumeCycle());
+  EXPECT_EQ(WebMediaPlayer::kNetworkStateLoaded, wmpi_->GetNetworkState());
+}
+
+TEST_F(WebMediaPlayerImplTest,
+       OnRendererSwitchRequiredDuringPreloadMetadataStartup) {
+  InitializeWebMediaPlayerImpl();
+  EXPECT_CALL(*client_, CouldPlayIfEnoughData()).WillRepeatedly(Return(false));
+  wmpi_->SetPreload(WebMediaPlayer::kPreloadMetaData);
+  wmpi_->OnBecameVisible();
+
+  // Pause the initial renderer's Initialize() so OnRendererSwitchRequired() can
+  // run while Start() is still in progress, then complete on the resumed one.
+  base::RunLoop init_started_loop;
+  media::PipelineStatusCallback init_cb;
+  auto initial_renderer = std::make_unique<NiceMock<media::MockRenderer>>(
+      media::RendererType::kTest);
+  EXPECT_CALL(*initial_renderer, OnInitialize(_, _, _))
+      .WillOnce(CaptureInitCallback(&init_cb, init_started_loop.QuitClosure()));
+
+  base::RunLoop resume_loop;
+  auto resumed_renderer = std::make_unique<NiceMock<media::MockRenderer>>(
+      media::RendererType::kTest);
+  EXPECT_CALL(*resumed_renderer, OnInitialize(_, _, _))
+      .WillOnce(DoAll(RunOnceCallback<2>(media::PIPELINE_OK),
+                      WithArg<1>(ReportHaveEnough()),
+                      RunClosure(resume_loop.QuitClosure())));
+
+  auto test_renderer_factory = std::make_unique<media::MockRendererFactory>();
+  EXPECT_CALL(*test_renderer_factory, CreateRenderer(_, _, _, _, _, _))
+      .WillOnce(Return(std::move(initial_renderer)))
+      .WillOnce(Return(std::move(resumed_renderer)));
+  renderer_factory_selector_->AddFactory(media::RendererType::kTest,
+                                         std::move(test_renderer_factory));
+  renderer_factory_selector_->SetBaseRendererType(media::RendererType::kTest);
+
+  Load(kVideoOnlyTestFile);
+  init_started_loop.Run();
+  CycleThreads();
+  EXPECT_TRUE(AttemptingSuspendedStart());
+
+  // Trigger a renderer switch during startup and simulate frame 0 rendering
+  // before Start() finishes and runs the queued Suspend().
+  OnRendererSwitchRequired();
+  EXPECT_FALSE(AttemptingSuspendedStart());
+  OnFirstFrame();
+  std::move(init_cb).Run(media::PIPELINE_OK);
+
+  resume_loop.Run();
+  CycleThreads();
+  EXPECT_FALSE(wmpi_->DidLazyLoad());
+  EXPECT_FALSE(IsSuspended());
+  EXPECT_FALSE(HasPendingSuspendResumeCycle());
+}
 
 TEST_F(WebMediaPlayerImplTest, VideoConfigChange) {
   InitializeWebMediaPlayerImpl();
@@ -3580,6 +3999,38 @@ TEST_F(WebMediaPlayerImplTest, FullscreenPlayersAreNotCleanedUp) {
       WebFullscreenVideoStatus::kFullscreenAndPictureInPictureEnabled);
   EXPECT_FALSE(delegate_.ExpireForTesting());
 }
+
+#if BUILDFLAG(ENABLE_HLS_DEMUXER)
+TEST_F(WebMediaPlayerImplTest, GetUrlDataRequiresCorsOnlyWhenRequested) {
+  InitializeWebMediaPlayerImpl();
+  const GURL manifest_url("https://cross-origin.example/manifest.m3u8");
+  const GURL segment_url("https://cross-origin.example/segment.ts");
+
+  auto manifest_url_data =
+      GetUrlDataForCorsMode(WebMediaPlayer::kCorsModeUnspecified, manifest_url,
+                            media::DataSource::CorsMode::kRequireCors);
+  ASSERT_TRUE(manifest_url_data);
+  EXPECT_EQ(manifest_url_data->cors_mode(), UrlData::CORS_ANONYMOUS);
+
+  auto segment_url_data =
+      GetUrlDataForCorsMode(WebMediaPlayer::kCorsModeUnspecified, segment_url,
+                            media::DataSource::CorsMode::kDefault);
+  ASSERT_TRUE(segment_url_data);
+  EXPECT_EQ(segment_url_data->cors_mode(), UrlData::CORS_UNSPECIFIED);
+
+  auto credentialed_url_data = GetUrlDataForCorsMode(
+      WebMediaPlayer::kCorsModeUseCredentials, manifest_url,
+      media::DataSource::CorsMode::kRequireCors);
+  ASSERT_TRUE(credentialed_url_data);
+  EXPECT_EQ(credentialed_url_data->cors_mode(), UrlData::CORS_USE_CREDENTIALS);
+
+  auto anonymous_url_data =
+      GetUrlDataForCorsMode(WebMediaPlayer::kCorsModeAnonymous, segment_url,
+                            media::DataSource::CorsMode::kDefault);
+  ASSERT_TRUE(anonymous_url_data);
+  EXPECT_EQ(anonymous_url_data->cors_mode(), UrlData::CORS_ANONYMOUS);
+}
+#endif
 
 class WebMediaPlayerImplBackgroundBehaviorTest
     : public WebMediaPlayerImplTest,

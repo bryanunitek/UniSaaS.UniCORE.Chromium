@@ -6,7 +6,6 @@
 
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/check_deref.h"
 #include "base/functional/bind.h"
 #include "chrome/browser/android/tab_android.h"
@@ -63,7 +62,7 @@ base::ScopedClosureRunner GlicCoBrowseViews::Configure(Params params) {
                      weak_ptr_factory_.GetWeakPtr(), generation));
 }
 
-base::android::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<jobject>
 GlicCoBrowseViews::GetOrCreateJavaCoBrowseViews() {
   EnsureBridgeCreated();
   if (!views_bridge_) {
@@ -139,7 +138,7 @@ bool GlicCoBrowseViews::HasFocus() const {
   return HasContainerFocus();
 }
 
-base::android::ScopedJavaLocalRef<jobject> GlicCoBrowseViews::GetContainerView()
+jni_zero::ScopedJavaLocalRef<jobject> GlicCoBrowseViews::GetContainerView()
     const {
   if (!views_bridge_) {
     return nullptr;
@@ -153,8 +152,8 @@ bool GlicCoBrowseViews::RequestContainerFocus() {
   if (!container_view) {
     return false;
   }
-  return Java_GlicUiUtils_requestContainerFocus(
-      base::android::AttachCurrentThread(), container_view);
+  return Java_GlicUiUtils_requestContainerFocus(jni_zero::AttachCurrentThread(),
+                                                container_view);
 }
 
 bool GlicCoBrowseViews::HasContainerFocus() const {
@@ -162,8 +161,8 @@ bool GlicCoBrowseViews::HasContainerFocus() const {
   if (!container_view) {
     return false;
   }
-  return Java_GlicUiUtils_hasContainerFocus(
-      base::android::AttachCurrentThread(), container_view);
+  return Java_GlicUiUtils_hasContainerFocus(jni_zero::AttachCurrentThread(),
+                                            container_view);
 }
 
 void GlicCoBrowseViews::ClearContainerFocus() {
@@ -171,13 +170,14 @@ void GlicCoBrowseViews::ClearContainerFocus() {
   if (!container_view) {
     return;
   }
-  Java_GlicUiUtils_clearContainerFocus(base::android::AttachCurrentThread(),
+  Java_GlicUiUtils_clearContainerFocus(jni_zero::AttachCurrentThread(),
                                        container_view);
 }
 
 void GlicCoBrowseViews::PrepareForShow(bool show_native_fre) {
   if (is_bottom_sheet_ && show_native_fre) {
     showing_native_fre_ = true;
+    ClearContainerFocus();
   }
   UpdateJavaNativeFre();
 }
@@ -191,6 +191,13 @@ void GlicCoBrowseViews::OnNativeFreAccepted() {
   }
 }
 
+void GlicCoBrowseViews::DidChangeCloseSignalInterceptStatus() {
+  ++close_signal_intercept_status_change_count_for_testing_;
+  if (views_bridge_) {
+    views_bridge_->DidChangeCloseSignalInterceptStatus();
+  }
+}
+
 bool GlicCoBrowseViews::HasJavaWebContentsForTesting() const {
   return views_bridge_ &&
          views_bridge_->HasJavaWebContentsForTesting();  // IN-TEST
@@ -201,7 +208,7 @@ bool GlicCoBrowseViews::HasJavaNativeFreForTesting() const {
     return false;
   }
   return Java_GlicBottomSheetComponentProvider_isNativeFreShowingForTesting(  // IN-TEST
-      base::android::AttachCurrentThread(), component_provider_);
+      jni_zero::AttachCurrentThread(), component_provider_);
 }
 
 bool GlicCoBrowseViews::IsShowingNativeFreForTesting() const {
@@ -227,7 +234,7 @@ void GlicCoBrowseViews::EnsureBridgeCreated() {
   if (!tab_android) {
     return;
   }
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   if (!component_provider_) {
     if (is_bottom_sheet_) {
       component_provider_ =
@@ -243,7 +250,7 @@ void GlicCoBrowseViews::EnsureBridgeCreated() {
                        : context_sharing::CoBrowseContainerType::kSidePanel;
   views_bridge_ = std::make_unique<context_sharing::CoBrowseViewsBridge>(
       *tab_, context_sharing::TabBottomSheetClientType::kGlic, container_type,
-      base::android::ScopedJavaLocalRef<jobject>(env, component_provider_),
+      jni_zero::ScopedJavaLocalRef<jobject>(env, component_provider_),
       /*enable_pinch_to_zoom=*/false, kColorGlicBackground,
       kColorGlicPlaceholderElem,
       base::BindRepeating(&GlicCoBrowseViews::OnCloseRequested,
@@ -308,7 +315,7 @@ void GlicCoBrowseViews::UpdateJavaNativeFre() {
     return;
   }
   Java_GlicBottomSheetComponentProvider_configureNativeFre(
-      base::android::AttachCurrentThread(), component_provider_,
+      jni_zero::AttachCurrentThread(), component_provider_,
       /*showNativeFre=*/true);
 }
 
@@ -316,7 +323,7 @@ void GlicCoBrowseViews::ResetNativeFre() {
   if (std::exchange(showing_native_fre_, false) && component_provider_ &&
       is_bottom_sheet_) {
     Java_GlicBottomSheetComponentProvider_configureNativeFre(
-        base::android::AttachCurrentThread(), component_provider_,
+        jni_zero::AttachCurrentThread(), component_provider_,
         /*showNativeFre=*/false);
   }
   UpdateJavaIsLoading();

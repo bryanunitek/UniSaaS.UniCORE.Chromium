@@ -7,8 +7,6 @@
 #include <memory>
 #include <utility>
 
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "cc/slim/layer.h"
 #include "components/thin_webview/compositor_view.h"
@@ -17,6 +15,7 @@
 #include "content/public/test/test_renderer_host.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
 
@@ -47,7 +46,7 @@ class MockThinWebViewInitializer : public ThinWebViewInitializer {
               (override));
   MOCK_METHOD(void,
               SetContextMenuPopulatorFactory,
-              (content::WebContents*, const base::android::JavaRef<jobject>&),
+              (content::WebContents*, jni_zero::JavaRef<jobject>),
               (override));
 };
 
@@ -70,10 +69,8 @@ class ThinWebViewTest : public content::RenderViewHostTestHarness {
 
  protected:
   std::unique_ptr<ThinWebView> CreateThinWebView() {
-    return std::make_unique<ThinWebView>(
-        base::android::AttachCurrentThread(),
-        base::android::ScopedJavaLocalRef<jobject>(), &compositor_view_,
-        thin_webview_window_->get());
+    return std::make_unique<ThinWebView>(&compositor_view_,
+                                         thin_webview_window_->get());
   }
 
   std::unique_ptr<content::WebContents> CreateWebContentsInWindow(

@@ -68,7 +68,6 @@ class ReloadButton;
 class WebUIToolbarWebView;
 class PinnedToolbarActionsContainer;
 class ToolbarButton;
-class AvatarToolbarButtonBrowserTest;
 class ToolbarController;
 class ToolbarDivider;
 class OverflowButton;
@@ -396,6 +395,11 @@ class ToolbarView : public views::AccessiblePaneView,
   // icon.
   void ShowActivityListBubbleAt(views::BubbleAnchor anchor);
   void UpdateGlicButtonVisibility();
+  // Keeps the toolbar and horizontal tab strip agent button containers mutually
+  // exclusive, transfers active side-panel state when their location flips, and
+  // updates omnibox-relative positioning and flyout arrow alignment.
+  void UpdateAgentButtonsVisibility();
+  bool ShouldShowAgentsInTabStrip() const;
   void SetGlicSecondaryButtonShowState(bool show);
   void UpdateGlicActorButtonContainerBorders();
 
@@ -465,8 +469,6 @@ class ToolbarView : public views::AccessiblePaneView,
   // container.
   std::unique_ptr<views::MouseWatcher> mouse_watcher_;
 
-  raw_ptr<ToolbarButton> ai_overlay_dialog_button_ = nullptr;
-
   const raw_ptr<BrowserWindowInterface> browser_;
   const raw_ptr<BrowserView> browser_view_;
   base::WeakPtr<glic::GlicSplitButtonController> glic_split_button_controller_;
@@ -490,6 +492,8 @@ class ToolbarView : public views::AccessiblePaneView,
   BooleanPrefMember show_home_button_;
 
   BooleanPrefMember show_chrome_labs_button_;
+
+  IntegerPrefMember agent_entry_point_position_;
 
   // The display mode used when laying out the toolbar.
   const DisplayMode display_mode_;

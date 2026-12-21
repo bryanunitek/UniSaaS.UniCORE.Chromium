@@ -2,21 +2,20 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {CrCheckboxElement, NativeInitialSettings, PolicyObjectEntry, PrintPreviewAppElement, SerializedSettings} from 'chrome://print/print_preview.js';
-import {BackgroundGraphicsModeRestriction, NativeLayerImpl, PluginProxyImpl} from 'chrome://print/print_preview.js';
-import {assertEquals, assertFalse} from 'chrome://webui-test/chai_assert.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {NativeLayerStub} from './native_layer_stub.js';
-import {getDefaultInitialSettings} from './print_preview_test_utils.js';
-import {TestPluginProxy} from './test_plugin_proxy.js';
+import type {CrCheckboxElement, NativeInitialSettings, PolicyObjectEntry, PrintPreviewAppElement} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {BackgroundGraphicsModeRestriction, NativeLayerImpl, PluginProxyImpl} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertFalse} from 'chrome/test/data/webui/chai_assert.js';
+import {NativeLayerStub} from 'chrome/test/data/webui/print_preview/native_layer_stub.js';
+import {getDefaultInitialSettings} from 'chrome/test/data/webui/print_preview/print_preview_test_utils.js';
+import {TestPluginProxy} from 'chrome/test/data/webui/print_preview/test_plugin_proxy.js';
+import {microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 
 interface AllowedDefaultModePolicySetup {
   settingName: string;
   serializedSettingName?: string;
-  allowedMode: any;
-  defaultMode: any;
+  allowedMode: unknown;
+  defaultMode: unknown;
 }
 
 suite('PolicyTest', function() {
@@ -60,7 +59,7 @@ suite('PolicyTest', function() {
       policies: AllowedDefaultModePolicySetup[],
       isPdf: boolean = false): Promise<void> {
     const initialSettings = getDefaultInitialSettings(isPdf);
-    const appState: SerializedSettings = {version: 2};
+    const appState: Record<string, unknown> = {version: 2};
     let setSerializedAppState = false;
 
     initialSettings.policies = {};
@@ -74,14 +73,13 @@ suite('PolicyTest', function() {
         if (setup.defaultMode !== undefined) {
           policy.defaultMode = setup.defaultMode;
         }
-        (initialSettings.policies as {[key: string]: any})[setup.settingName] =
-            policy;
+        (initialSettings.policies as
+         Record<string, unknown>)[setup.settingName] = policy;
       }
       if (setup.defaultMode !== undefined &&
           setup.serializedSettingName !== undefined) {
         // We want to make sure sticky settings get overridden.
-        (appState as {[key: string]: any})[setup.serializedSettingName] =
-            !setup.defaultMode;
+        appState[setup.serializedSettingName] = !setup.defaultMode;
         setSerializedAppState = true;
       }
     });

@@ -7,6 +7,7 @@
 
 #include <string>
 
+#include "base/containers/span.h"
 #include "base/time/time.h"
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/common/dense_set.h"
@@ -17,7 +18,6 @@
 namespace autofill {
 
 class FormData;
-class FormStructure;
 class AutofillDriver;
 
 // Reusable mock of AutofillManager. Note that only the pure virtual methods are
@@ -77,10 +77,6 @@ class MockAutofillManager : public AutofillManager {
                const FieldGlobalId& field_id,
                const base::TimeTicks timestamp),
               (override));
-  MOCK_METHOD(void,
-              OnTextFieldDidScrollImpl,
-              (const FormData& form, const FieldGlobalId& field_id),
-              (override));
   MOCK_METHOD(
       void,
       OnAskForValuesToFillImpl,
@@ -100,7 +96,12 @@ class MockAutofillManager : public AutofillManager {
               (const FormData& form, const FieldGlobalId& field_id),
               (override));
   MOCK_METHOD(bool, ShouldParseForms, (), (override));
-  MOCK_METHOD(void, OnFormProcessed, (const FormStructure& form), (override));
+  MOCK_METHOD(void,
+              OnFieldTypesDeterminedImpl,
+              (base::span<const FormGlobalId> forms,
+               FieldTypeSource source,
+               bool triggered_by_forms_seen),
+              (override));
   MOCK_METHOD(void,
               FillOrPreviewField,
               (mojom::ActionPersistence action_persistence,

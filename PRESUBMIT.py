@@ -62,7 +62,8 @@ _EXCLUDED_PATHS = (
     r'tools/perf/page_sets/maps_perf_test.*',
     # Test pages for WebRTC telemetry tests.
     r'tools/perf/page_sets/webrtc_cases.*',
-    # Test file compared with generated output.
+    # Test files compared with generated output.
+    r'tools/polymer/tests/css_to_wrapper/.*\.css\.ts$',
     r'tools/polymer/tests/html_to_wrapper/.*.html.ts$',
     # Third-party dependency frozen at a fixed version.
     r'chrome/test/data/webui/chromeos/chai_v4.js$',
@@ -582,10 +583,10 @@ _BANNED_IOS_OBJC_FUNCTIONS = (
         ),
     ),
     BanRule(
-        r'public (RefCounted)?BrowserStateKeyedServiceFactory',
+        r'/public (Refcounted)?BrowserStateKeyedServiceFactory',
         (
             'KeyedService factories in //ios/chrome/browser should inherit from',
-            '(Refcounted)?ProfileKeyedServieFactoryIOS, not directory from',
+            '(Refcounted)?ProfileKeyedServiceFactoryIOS, not directly from',
             '(Refcounted)?BrowserStateKeyedServiceFactory.',
         ),
         treat_as_error=True,
@@ -632,21 +633,6 @@ _BANNED_CPP_TEST_FUNCTIONS: Sequence[BanRule] = (
 )
 
 _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
-    BanRule(
-        r'/\b(TimeTicks::UnixEpoch|SetSharedUnixEpoch)\b',
-        (
-            'base::TimeTicks::UnixEpoch() and base::TimeTicks::SetSharedUnixEpoch()',
-            'are deprecated and being removed (crbug.com/355423207). TimeTicks can',
-            'be suspended while a process is suspended, so it has no stable relation',
-            'to wall-clock time. Use base::Time instead.',
-        ),
-        True,
-        excluded_paths=(
-            r'base/time/time\.(h|cc)',
-            r'base/allocator/partition_allocator/.*/time/time\.(h|cc)',
-            _THIRD_PARTY_EXCEPT_BLINK,
-        ),
-    ),
     BanRule(
         '%#0',
         (
@@ -1004,7 +990,6 @@ _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
             r'chromeos/ash/components/memory/userspace_swap/swap_storage_unittest\.cc',
             r'chromeos/ash/components/memory/userspace_swap/userspace_swap\.cc',
             r'components/omnibox/browser/history_quick_provider_performance_unittest\.cc',
-            r'components/zucchini/disassembler_elf_unittest\.cc',
             r'components/regional_capabilities/regional_capabilities_utils.cc',
             # Do not add new entries to this list. If you have a use case which is
             # not satisfied by the current APIs (i.e. you need an explicitly-seeded
@@ -1936,21 +1921,6 @@ _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
         ),
     ),
     BanRule(
-        'std::random_shuffle',
-        (
-            'std::random_shuffle is deprecated in C++14, and removed in C++17. Use',
-            'base::RandomShuffle instead.',
-        ),
-        True,
-        (),
-    ),
-    BanRule(
-        'ios/web/public/test/http_server',
-        ('web::HTTPserver is deprecated use net::EmbeddedTestServer instead.',),
-        False,
-        (),
-    ),
-    BanRule(
         'GetAddressOf',
         (
             'Improper use of Microsoft::WRL::ComPtr<T>::GetAddressOf() has been ',
@@ -2548,17 +2518,6 @@ _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
         treat_as_error=False,
     ),
     BanRule(
-        pattern='TestWithBrowserView',
-        explanation=(
-            'Do not use TestWithBrowserView. See '
-            'docs/chrome_browser_design_principles.md for details. If you want '
-            'to write a test that has both a Browser and a BrowserView, create '
-            'a browser_test. If you want to write a unit_test, your code must '
-            'not reference Browser*.',
-        ),
-        treat_as_error=False,
-    ),
-    BanRule(
         pattern='CreateBrowserWithTestWindow',
         explanation=(
             'Do not use CreateBrowserWithTestWindow. See '
@@ -2609,6 +2568,7 @@ _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
         ),
         treat_as_error=True,
         excluded_paths=(
+            _THIRD_PARTY_EXCEPT_BLINK,
             # Various tests or test helpers that embed NUL in strings or
             # string_views.
             r'^base/strings/string_util_unittest\.cc',
@@ -2694,14 +2654,6 @@ _BANNED_CPP_FUNCTIONS: Sequence[BanRule] = (
         treat_as_error=False,
         surface_as_gerrit_lint=True,
         excluded_paths=(r'.*test\.cc$',),
-    ),
-    BanRule(
-        pattern='PageActionIconView',
-        explanation=(
-            'PageActionIconView will soon be removed. Use PageActionView instead. '
-            'See chrome/browser/ui/views/page_action/README.md for details.',
-        ),
-        treat_as_error=False,
     ),
     BanRule(
         pattern=(r'/\bkIgnoreCertificateErrors\b'),
@@ -3324,17 +3276,19 @@ _SKIP_FULL_CHECKDEPS_ENV = 'PRESUBMIT_SKIP_FULL_CHECKDEPS'
 
 def _ShouldRunFullCheckdepsOnUpload(input_api):
     """Returns True if full-repository checkdeps.py runs for this presubmit."""
-    if not input_api.platform.startswith('linux') or input_api.is_committing:
+    if input_api.is_committing:
         return False
     # On single-CPU hosts, checkdeps.py runs single-threaded (~25s); keep
     # using incremental CheckUnwantedDependencies instead.
     if input_api.cpu_count <= 1:
         return False
-    if input_api.environ.get(_SKIP_FULL_CHECKDEPS_ENV, '').lower() not in (
-        '',
-        '0',
-        'false',
-    ):
+    skip_env = input_api.environ.get(_SKIP_FULL_CHECKDEPS_ENV, '').lower()
+    if input_api.platform.startswith('linux'):
+        if skip_env not in ('', '0', 'false'):
+            return False
+    elif skip_env != '0':
+        # Off by default on non-Linux (Windows/macOS); opt in only when
+        # explicitly set to '0'.
         return False
     root = input_api.os_path.normpath(input_api.PresubmitLocalPath())
     # Sub-repositories (e.g. clank) are separate git checkouts that
@@ -3361,12 +3315,13 @@ def _ShouldRunFullCheckdepsOnUpload(input_api):
 
 
 def CheckFullCheckdepsOnUpload(input_api, output_api):
-    """Runs full-repository checkdeps.py on Linux uploads.
+    """Runs full-repository checkdeps.py on uploads.
 
-    Catches violations introduced by DEPS edits or deletions, uncommented
-    includes, and moved files that CheckUnwantedDependencies' added-lines check
-    misses. Placed near the top of the file so it runs concurrently with alint
-    and the in-process checks.
+    Enabled by default on Linux and opt-in on Windows/macOS via
+    PRESUBMIT_SKIP_FULL_CHECKDEPS=0. Catches violations introduced by DEPS edits
+    or deletions, uncommented includes, and moved files that
+    CheckUnwantedDependencies' added-lines check misses. Placed near the top of
+    the file so it runs concurrently with alint and the in-process checks.
     """
     if not _ShouldRunFullCheckdepsOnUpload(input_api):
         return []
@@ -3380,11 +3335,21 @@ def CheckFullCheckdepsOnUpload(input_api, output_api):
     def parse_output(returncode, output):
         if returncode == 0:
             return None
-        return [
-            output_api.PresubmitError(
+        if input_api.platform.startswith('linux'):
+            message = (
                 'checkdeps.py failed. Full checkdeps now runs by default on '
                 'Linux uploads; to opt out and fall back to incremental '
-                f'checking, set {_SKIP_FULL_CHECKDEPS_ENV}=1:',
+                f'checking, set {_SKIP_FULL_CHECKDEPS_ENV}=1:'
+            )
+        else:
+            message = (
+                'checkdeps.py failed (enabled via '
+                f'{_SKIP_FULL_CHECKDEPS_ENV}=0; unset it to fall back to '
+                'incremental checking):'
+            )
+        return [
+            output_api.PresubmitError(
+                message,
                 long_text=output.strip(),
             )
         ]
@@ -4551,8 +4516,9 @@ def CheckUnwantedDependencies(input_api, output_api):
     change. Breaking - rules is an error, breaking ! rules is a
     warning.
 
-    On Linux uploads, CheckFullCheckdepsOnUpload runs full-repository
-    checkdeps.py for C++ and Proto, so C++/Proto DISALLOW errors are skipped
+    When CheckFullCheckdepsOnUpload runs full-repository checkdeps.py for C++
+    and Proto (Linux uploads by default, or non-Linux uploads with
+    PRESUBMIT_SKIP_FULL_CHECKDEPS=0), C++/Proto DISALLOW errors are skipped
     here to avoid duplicates; ! (TEMP_ALLOW) warnings and Java imports (which
     full checkdeps.py does not check) are still checked here.
     """
@@ -6975,6 +6941,10 @@ def CheckNoDeprecatedCss(input_api, output_api):
             r'ui/webui/resources/cr_components/most_visited/.*\.css$',
             r'ui/webui/resources/cr_components/composebox/composebox_match.css$',
             r'ui/webui/resources/cr_components/searchbox/searchbox_match.css$',
+            (
+                r'^chrome/browser/resources/lens/overlay/side_panel/'
+                r'side_panel_app\.css$'
+            ),
             r'^chrome/browser/resources/new_tab_page/action_chips/action_chips\.css$',
             # Related Settings buttons clamp labels to 3 lines with an
             # ellipsis per UX spec, which requires -webkit-box.

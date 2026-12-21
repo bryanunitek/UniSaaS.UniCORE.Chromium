@@ -43,7 +43,6 @@ import org.chromium.base.Callback;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.SysUtils;
 import org.chromium.base.TimeUtils.UptimeMillisTimer;
-import org.chromium.base.Token;
 import org.chromium.base.TraceEvent;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordHistogram;
@@ -90,6 +89,8 @@ import org.chromium.chrome.browser.tasks.tab_management.TabListCoordinator.DragO
 import org.chromium.chrome.browser.tasks.tab_management.TabListEditorCoordinator.TabListEditorController;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListItemOnClickListenerProvider;
 import org.chromium.chrome.browser.tasks.tab_management.TabListMediator.TabListLayoutType;
+import org.chromium.chrome.browser.tasks.tab_management.TabProperties.UiType;
+import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageType;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManager.MessageUpdateObserver;
 import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherPaneMediator.TabIndexLookup;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.GroupedTabListDataProvider;
@@ -224,6 +225,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
     private final TabListEditorManager mTabListEditorManager;
     private final ViewGroup mParentView;
     private final TabSwitcherMessageManager mMessageManager;
+    private final MessageHostDelegate<@MessageType Integer, @UiType Integer> mMessageHostDelegate;
     private final ModalDialogManager mModalDialogManager;
     private final BottomSheetController mBottomSheetController;
     private final Runnable mOnDestroyed;
@@ -432,7 +434,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                                 }
 
                                 @Override
-                                public int getIndexFromTabGroupId(Token tabGroupId) {
+                                public int getIndexFromTabGroupId(TabGroupId tabGroupId) {
                                     return TabSwitcherPaneCoordinator.this.getIndexFromTabGroupId(
                                             tabGroupId);
                                 }
@@ -478,7 +480,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                             /* ungroupBarStatusHandler= */ null,
                             TabProperties.TabActionState.CLOSABLE,
                             /* selectionDelegateProvider= */ null,
-                            this::getPriceWelcomeMessageController,
+                            messageManager::getPriceWelcomeMessageController,
                             parentView,
                             /* attachToParent= */ false,
                             TabComponentId.GRID_TAB_SWITCHER,
@@ -646,8 +648,8 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
                     mTabListEditorManager.getControllerSupplier());
 
             mMessageManager = messageManager;
-            mMessageManager.registerMessageHostDelegate(
-                    MessageHostDelegateFactory.build(tabListCoordinator));
+            mMessageHostDelegate = MessageHostDelegateFactory.build(tabListCoordinator);
+            mMessageManager.registerMessageHostDelegate(mMessageHostDelegate);
 
             CollaborationService collaborationService =
                     CollaborationServiceFactory.getForProfile(profile);
@@ -717,6 +719,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
             priceWelcomeMessageController.removeObserver(mPriceMessageUpdateObserver);
         }
         mMessageManager.unbind(mTabListCoordinator);
+        mMessageManager.unregisterMessageHostDelegate(mMessageHostDelegate);
         mMediator.destroy();
         mTabListCoordinator.onDestroy();
         if (mDataProvider != null) mDataProvider.destroy();
@@ -968,7 +971,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
      *
      * @param tabGroupId The tab group ID of the group.
      */
-    public void requestOpenTabGroupDialog(Token tabGroupId) {
+    public void requestOpenTabGroupDialog(TabGroupId tabGroupId) {
         mMediator.openTabGroupDialog(tabGroupId, /* shouldScroll= */ true);
     }
 
@@ -1032,7 +1035,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
 
         ViewRectProvider viewRectProvider =
                 new ViewRectProvider(cardView, TabGridViewRectUpdater::new);
-        Token groupId = TabGroupId.toOptionalToken(tab.getTabGroupId());
+        TabGroupId groupId = tab.getTabGroupId();
         boolean focusable = mIsContextMenuFocusableSupplier.get();
         if (groupId != null) {
             tabListGroupMenuCoordinator.showMenu(viewRectProvider, groupId, focusable);
@@ -1083,7 +1086,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
     }
 
     @VisibleForTesting
-    @Nullable View getTabGridDialogAnimationSourceView(Token tabGroupId) {
+    @Nullable View getTabGridDialogAnimationSourceView(TabGroupId tabGroupId) {
         // Returning null causes the animation to be a fade.
         // Do so if we are animating to show or hide the HubLayout or this is a low end device.
         if (mIsAnimatingSupplier.get() || SysUtils.isLowEndDevice()) return null;
@@ -1183,9 +1186,9 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
      * at that index is not a tab group.
      *
      * @param viewIndex The view index in the recycler view.
-     * @return The {@link Token} tab group ID or null.
+     * @return The {@link TabGroupId}, or null.
      */
-    @Nullable Token getTabGroupIdForIndex(int viewIndex) {
+    @Nullable TabGroupId getTabGroupIdForIndex(int viewIndex) {
         return mTabListCoordinator.getTabGroupIdForIndex(viewIndex);
     }
 
@@ -1193,7 +1196,7 @@ public class TabSwitcherPaneCoordinator implements BackPressHandler {
         return mTabListCoordinator.getIndexFromTabId(tabId);
     }
 
-    private int getIndexFromTabGroupId(Token tabGroupId) {
+    private int getIndexFromTabGroupId(TabGroupId tabGroupId) {
         return mTabListCoordinator.getIndexFromTabGroupId(tabGroupId);
     }
 

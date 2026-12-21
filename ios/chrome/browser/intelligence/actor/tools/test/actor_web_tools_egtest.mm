@@ -2,7 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#import <cmath>
+#import <optional>
 #import <string>
+#import <utility>
 
 #import "base/strings/stringprintf.h"
 #import "base/strings/sys_string_conversions.h"
@@ -14,12 +17,14 @@
 #import "ios/chrome/browser/infobars/ui_bundled/banners/infobar_banner_constants.h"
 #import "ios/chrome/browser/intelligence/actor/tools/test/actor_app_interface.h"
 #import "ios/chrome/browser/intelligence/actor/tools/test/actor_tools_base_test_case.h"
+#import "ios/chrome/browser/overlays/model/public/web_content_area/alert_constants.h"
 #import "ios/chrome/test/earl_grey/chrome_actions.h"
 #import "ios/chrome/test/earl_grey/chrome_earl_grey.h"
 #import "ios/chrome/test/earl_grey/chrome_matchers.h"
 #import "ios/testing/earl_grey/earl_grey_test.h"
 #import "ios/web/public/test/element_selector.h"
 #import "url/gurl.h"
+#import "url/origin.h"
 
 namespace {
 
@@ -41,9 +46,18 @@ void AssertKeyboardStaysHidden() {
 
 @implementation ActorWebToolsTestCase
 
-- (void)tearDownHelper {
-  [ActorAppInterface stopAllTasks];
-  [super tearDownHelper];
+// Builds a single left-click action targeting the element matching `selector`
+// in the current tab.
+- (optimization_guide::proto::Action)clickActionForSelector:
+    (const std::string&)selector {
+  optimization_guide::proto::Action action;
+  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
+  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
+  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
+  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
+  [self setCoordinatesOnTarget:clickAction->mutable_target()
+                  withSelector:selector];
+  return action;
 }
 
 #pragma mark - ClickTool Tests
@@ -57,13 +71,8 @@ void AssertKeyboardStaysHidden() {
       waitForWebStateContainingElement:[ElementSelector
                                            selectorWithElementID:"username"]];
 
-  optimization_guide::proto::Action action;
-  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
-  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
-  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
-  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
-  [self setCoordinatesOnTarget:clickAction->mutable_target()
-                  withSelector:"#otherstuff"];
+  optimization_guide::proto::Action action =
+      [self clickActionForSelector:"#otherstuff"];
 
   // Tap into the text input so the software keyboard appears.
   [[EarlGrey selectElementWithMatcher:chrome_test_util::WebViewMatcher()]
@@ -104,13 +113,8 @@ void AssertKeyboardStaysHidden() {
 
   // Build the click action targeting the initial tab before moving it to the
   // background.
-  optimization_guide::proto::Action action;
-  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
-  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
-  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
-  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
-  [self setCoordinatesOnTarget:clickAction->mutable_target()
-                  withSelector:"#otherstuff"];
+  optimization_guide::proto::Action action =
+      [self clickActionForSelector:"#otherstuff"];
 
   // Open a new foreground tab and focus an `<input>` so the software keyboard
   // appears.
@@ -153,6 +157,78 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey waitForKeyboardToAppear];
 }
 
+// Tests that JavaScript dialogs (`alert`, `confirm`, and `prompt`) triggered
+// by an actor click are automatically canceled without displaying modal
+// overlays during actuation.
+- (void)testClickTool_suppressesJavaScriptDialogsDuringActuation {
+  const std::string pageHTML =
+      R"(
+      <button id='alertButton'
+              onclick='alert("Test Alert");
+                       document.getElementById("status").innerText =
+                           "AlertDismissed";'>
+        Alert
+      </button>
+      <button id='confirmButton'
+              onclick='const res = confirm("Test Confirm");
+                       document.getElementById("status").innerText =
+                           res ? "ConfirmOK" : "ConfirmCancelled";'>
+        Confirm
+      </button>
+      <button id='promptButton'
+              onclick='const res = prompt("Test Prompt", "default");
+                       document.getElementById("status").innerText =
+                           res === null ? "PromptCancelled" : "PromptOK";'>
+        Prompt
+      </button>
+      <p id='status'>Ready</p>
+      )";
+
+  [ChromeEarlGrey loadURL:[self URLForHTML:pageHTML]];
+  [ChromeEarlGrey waitForWebStateContainingElement:
+                      [ElementSelector selectorWithElementID:"alertButton"]];
+
+  // 1. Click the "Alert" button.
+  GREYAssertNil(
+      [self executeAction:[self clickActionForSelector:"#alertButton"]],
+      @"Alert action failed.");
+  [ChromeEarlGrey waitForWebStateContainingText:"AlertDismissed"];
+
+  // Verify that no dialog overlay was displayed.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kJavaScriptDialogAccessibilityIdentifier)]
+      assertWithMatcher:grey_nil()];
+
+  // 2. Click the "Confirm" button.
+  GREYAssertNil(
+      [self executeAction:[self clickActionForSelector:"#confirmButton"]],
+      @"Confirm action failed.");
+  // Confirm dialog callback is auto-canceled with `false`, so status becomes
+  // "ConfirmCancelled".
+  [ChromeEarlGrey waitForWebStateContainingText:"ConfirmCancelled"];
+
+  // Verify that no dialog overlay was displayed.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kJavaScriptDialogAccessibilityIdentifier)]
+      assertWithMatcher:grey_nil()];
+
+  // 3. Click the "Prompt" button.
+  GREYAssertNil(
+      [self executeAction:[self clickActionForSelector:"#promptButton"]],
+      @"Prompt action failed.");
+  // Prompt dialog callback is auto-canceled with `nil`, so status becomes
+  // "PromptCancelled".
+  [ChromeEarlGrey waitForWebStateContainingText:"PromptCancelled"];
+
+  // Verify that no dialog overlay was displayed.
+  [[EarlGrey
+      selectElementWithMatcher:grey_accessibilityID(
+                                   kJavaScriptDialogAccessibilityIdentifier)]
+      assertWithMatcher:grey_nil()];
+}
+
 // Tests that the click tool successfully clicks an element using its
 // coordinates.
 - (void)testClickTool_clicksByCoordinates {
@@ -162,16 +238,8 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:buttonHTML]];
   [ChromeEarlGrey waitForWebStateContainingText:"Click Me"];
 
-  optimization_guide::proto::Action action;
-  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
-  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
-  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
-  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
-
-  [self setCoordinatesOnTarget:clickAction->mutable_target()
-                  withSelector:"button"];
-
-  GREYAssertNil([self executeAction:action], @"Action execution failed.");
+  GREYAssertNil([self executeAction:[self clickActionForSelector:"button"]],
+                @"Action execution failed.");
 
   [ChromeEarlGrey waitForWebStateContainingText:"Clicked"];
 }
@@ -188,7 +256,7 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:iframeHTML]];
   [ChromeEarlGrey waitForWebStateFrameContainingText:"Click Me"];
 
-  NSData* apc_data = [ActorAppInterface fetchLatestAPC];
+  NSData* apc_data = [self fetchLatestAPC];
   optimization_guide::proto::PageContext page_context;
   GREYAssertTrue(
       page_context.ParseFromArray([apc_data bytes], [apc_data length]),
@@ -232,7 +300,7 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:iframeHTML]];
   [ChromeEarlGrey waitForWebStateFrameContainingText:"Click Me"];
 
-  NSData* apc_data = [ActorAppInterface fetchLatestAPC];
+  NSData* apc_data = [self fetchLatestAPC];
   optimization_guide::proto::PageContext page_context;
   GREYAssertTrue(
       page_context.ParseFromArray([apc_data bytes], [apc_data length]),
@@ -314,15 +382,8 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:linkHTML]];
   [ChromeEarlGrey waitForWebStateContainingText:"View Deal"];
 
-  optimization_guide::proto::Action action;
-  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
-  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
-  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
-  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
-  [self setCoordinatesOnTarget:clickAction->mutable_target()
-                  withSelector:"#deal"];
-
-  GREYAssertNil([self executeAction:action], @"Action execution failed.");
+  GREYAssertNil([self executeAction:[self clickActionForSelector:"#deal"]],
+                @"Action execution failed.");
 
   [ChromeEarlGrey waitForWebStateContainingText:"You've arrived"];
   [ChromeEarlGrey waitForMainTabCount:1];
@@ -342,15 +403,10 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:windowOpenURL];
   [ChromeEarlGrey waitForWebStateContainingText:"Expected result"];
 
-  optimization_guide::proto::Action action;
-  optimization_guide::proto::ClickAction* clickAction = action.mutable_click();
-  clickAction->set_tab_id([ChromeEarlGrey currentTabID].intValue);
-  clickAction->set_click_type(optimization_guide::proto::ClickAction::LEFT);
-  clickAction->set_click_count(optimization_guide::proto::ClickAction::SINGLE);
-  [self setCoordinatesOnTarget:clickAction->mutable_target()
-                  withSelector:"#webScenarioWindowOpenRegularLink"];
-
-  GREYAssertNil([self executeAction:action], @"Action execution failed.");
+  GREYAssertNil(
+      [self executeAction:[self clickActionForSelector:
+                                    "#webScenarioWindowOpenRegularLink"]],
+      @"Action execution failed.");
 
   [ChromeEarlGrey waitForMainTabCount:1];
   GREYAssertEqual(windowOpenURL, [ChromeEarlGrey webStateLastCommittedURL],
@@ -403,7 +459,7 @@ void AssertKeyboardStaysHidden() {
       waitForWebStateContainingElement:[ElementSelector
                                            selectorWithCSSSelector:"iframe"]];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -559,7 +615,7 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:scrollableHTML]];
   [ChromeEarlGrey waitForWebStateContainingText:"Target"];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -616,7 +672,7 @@ void AssertKeyboardStaysHidden() {
       waitForWebStateContainingElement:[ElementSelector
                                            selectorWithCSSSelector:"#big-div"]];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -711,7 +767,7 @@ void AssertKeyboardStaysHidden() {
   [ChromeEarlGrey loadURL:[self URLForHTML:scrollableHTML]];
   [ChromeEarlGrey waitForWebStateContainingText:"Target"];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -808,7 +864,7 @@ void AssertKeyboardStaysHidden() {
       waitForWebStateContainingElement:[ElementSelector
                                            selectorWithCSSSelector:"select"]];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -902,7 +958,7 @@ void AssertKeyboardStaysHidden() {
       waitForWebStateContainingElement:[ElementSelector
                                            selectorWithCSSSelector:"#slider"]];
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
                  @"Failed to parse PageContext");
@@ -959,11 +1015,39 @@ void AssertKeyboardStaysHidden() {
 
 #pragma mark - Tab Observation Tests
 
-// Tests that `fetchLatestAPC` (using the tab observation config) redacts a
-// cross-site iframe, records it in `ScreenshotInfo.iframe_info` for screenshot
-// redaction, and populates `coarse_autofill_field_type` on recognized address
-// form fields.
-- (void)testFetchLatestAPC_redactsCrossSiteIframeAndExtractsAutofill {
+// Tests that a tab observation screenshot is encoded as JPEG, like desktop.
+- (void)testObserveTab_screenshotIsJPEG {
+  [ChromeEarlGrey loadURL:[self URLForHTML:"<p>Observed page</p>"]];
+  [ChromeEarlGrey waitForWebStateContainingText:"Observed page"];
+
+  __block NSData* screenshot = nil;
+  __block BOOL completed = NO;
+  [ActorAppInterface observeCurrentTabScreenshotWithCompletion:^(NSData* data) {
+    screenshot = data;
+    completed = YES;
+  }];
+  GREYAssertTrue(
+      [[GREYCondition conditionWithName:@"Wait for tab observation"
+                                  block:^BOOL {
+                                    return completed;
+                                  }]
+          waitWithTimeout:base::test::ios::kWaitForActionTimeout.InSecondsF()],
+      @"Tab observation timed out.");
+  GREYAssertNotNil(screenshot, @"Failed to observe the tab screenshot.");
+  NSData* JPEGMagic = [NSData dataWithBytes:"\xFF\xD8\xFF" length:3];
+  GREYAssertTrue(
+      screenshot.length > JPEGMagic.length &&
+          [[screenshot subdataWithRange:NSMakeRange(0, JPEGMagic.length)]
+              isEqualToData:JPEGMagic],
+      @"Expected a JPEG tab observation screenshot.");
+}
+
+// Tests that `fetchLatestAPC` (using the tab observation config) grafts a
+// cross-site iframe with its content under the iframe node, lists the iframe in
+// `ScreenshotInfo.iframe_info` with its committed origin and node box for
+// server-side screenshot blackout, and populates `coarse_autofill_field_type`
+// on recognized address form fields.
+- (void)testFetchLatestAPC_graftsCrossSiteIframeAndExtractsAutofill {
   const std::string iframeText = "Cross-site iframe text";
   GURL crossSiteIframeURL =
       [self URLForHTML:base::StringPrintf("<p>%s</p>", iframeText.c_str())
@@ -1001,7 +1085,7 @@ void AssertKeyboardStaysHidden() {
   GREYAssertTrue([AutofillAppInterface waitForFormToBeCachedInMainFrame],
                  @"Address form was not cached by Autofill.");
 
-  NSData* apcData = [ActorAppInterface fetchLatestAPC];
+  NSData* apcData = [self fetchLatestAPC];
   GREYAssertNotNil(apcData, @"Failed to fetch APC.");
   optimization_guide::proto::PageContext pageContext;
   GREYAssertTrue(pageContext.ParseFromArray([apcData bytes], [apcData length]),
@@ -1013,7 +1097,8 @@ void AssertKeyboardStaysHidden() {
   const std::string mainFrameToken =
       apc.main_frame_data().document_identifier().serialized_token();
 
-  // The cross-site iframe is redacted, and none of its content is extracted.
+  // The cross-site iframe is grafted: its node carries the child frame data,
+  // with the committed origin and the child `document.URL`.
   FindNodeResult iframeResult = FindNodeWithPredicate(
       rootNode,
       [](const optimization_guide::proto::ContentNode& node) {
@@ -1023,22 +1108,87 @@ void AssertKeyboardStaysHidden() {
       mainFrameToken);
   GREYAssertTrue(iframeResult.node != nullptr,
                  @"Expected an iframe node in the APC tree.");
-  GREYAssertEqual(iframeResult.node->content_attributes()
-                      .iframe_data()
-                      .redacted_frame_metadata()
-                      .reason(),
-                  optimization_guide::proto::
-                      IframeData_RedactedFrameMetadata_Reason_REASON_CROSS_SITE,
-                  @"Expected the cross-site iframe to be redacted.");
-  GREYAssertTrue(
-      FindNodeWithText(rootNode, iframeText, mainFrameToken).node == nullptr,
-      @"Cross-site iframe content must not be extracted.");
+  const optimization_guide::proto::IframeData& iframeData =
+      iframeResult.node->content_attributes().iframe_data();
+  GREYAssertTrue(iframeData.has_frame_data(),
+                 @"Expected `frame_data` on the cross-site iframe.");
+  GREYAssertFalse(iframeData.has_redacted_frame_metadata(),
+                  @"The cross-site iframe must not be redacted.");
+  const optimization_guide::proto::FrameData& iframeFrameData =
+      iframeData.frame_data();
+  const std::string crossSiteOrigin =
+      url::Origin::Create(crossSiteIframeURL).Serialize();
+  GREYAssertEqual(iframeFrameData.security_origin().value(), crossSiteOrigin,
+                  @"Expected the committed cross-site origin in the iframe "
+                  @"`frame_data`.");
+  GREYAssertEqual(iframeFrameData.url(), crossSiteIframeURL.spec(),
+                  @"Expected the child document URL in the iframe "
+                  @"`frame_data`.");
+  const std::string iframeToken =
+      iframeFrameData.document_identifier().serialized_token();
+  GREYAssertFalse(iframeToken.empty(),
+                  @"Expected a document token on the cross-site iframe.");
 
-  // The redacted iframe is recorded for server-side screenshot redaction.
-  GREYAssertTrue(apc.gemini_in_chrome_page_metadata()
-                         .screenshot_info()
-                         .iframe_info_size() > 0,
-                 @"Expected `iframe_info` for the cross-site iframe.");
+  // The iframe content is grafted under the iframe node, in the iframe
+  // document. Searching from the root resets the frame token at each IFRAME
+  // node, so the token proves which frame holds the text.
+  FindNodeResult textResult =
+      FindNodeWithText(rootNode, iframeText, mainFrameToken);
+  GREYAssertTrue(textResult.node != nullptr,
+                 @"Expected the cross-site iframe text in the APC tree.");
+  GREYAssertEqual(textResult.frame_token, iframeToken,
+                  @"Expected the iframe text in the iframe document.");
+
+  // The iframe is listed for server-side screenshot blackout with its node box.
+  // `PageContextWrapper` scales the box by the zoom scale to match the
+  // screenshot, and this page has no viewport tag, so it may render below 1x.
+  // `window.visualViewport.scale` gives that zoom scale: production reads
+  // `scrollViewProxy.zoomScale`, and WKWebView reports that same scroll view
+  // zoom scale as the main frame's page scale. They can differ only during a
+  // zoom gesture or animation, and this test does not zoom. The tolerance
+  // covers outward rounding (floor on min edges, ceil on max edges) to whole
+  // points and the float precision of the scale.
+  const optimization_guide::proto::BoundingRect& iframeBox =
+      iframeResult.node->content_attributes().geometry().visible_bounding_box();
+  GREYAssertTrue(iframeBox.width() > 0 && iframeBox.height() > 0,
+                 @"Expected a non-empty visible box on the iframe node.");
+  const optimization_guide::proto::ScreenshotInfo& screenshotInfo =
+      apc.gemini_in_chrome_page_metadata().screenshot_info();
+  GREYAssertEqual(screenshotInfo.iframe_info_size(), 1,
+                  @"Expected exactly one `iframe_info` entry.");
+  const optimization_guide::proto::IframeInfo& crossSiteIframeInfo =
+      screenshotInfo.iframe_info(0);
+  GREYAssertEqual(crossSiteIframeInfo.security_origin().value(),
+                  crossSiteOrigin,
+                  @"Expected the committed cross-site origin in "
+                  @"`iframe_info`.");
+  GREYAssertEqual(crossSiteIframeInfo.url(), crossSiteIframeURL.spec(),
+                  @"Expected the child document URL in `iframe_info`.");
+  const optimization_guide::proto::BoundingRect& infoBox =
+      crossSiteIframeInfo.bounding_box();
+  GREYAssertTrue(infoBox.width() > 0 && infoBox.height() > 0,
+                 @"Expected a non-empty `iframe_info` box.");
+  std::optional<double> zoomScale =
+      [ChromeEarlGrey evaluateJavaScript:@"window.visualViewport.scale"]
+          .GetIfDouble();
+  GREYAssertTrue(zoomScale.has_value() && *zoomScale > 0,
+                 @"Expected a positive `window.visualViewport.scale`.");
+  constexpr double kBoxTolerance = 2;
+  const std::pair<int, int> infoAndNodeValues[] = {
+      {infoBox.x(), iframeBox.x()},
+      {infoBox.y(), iframeBox.y()},
+      {infoBox.width(), iframeBox.width()},
+      {infoBox.height(), iframeBox.height()},
+  };
+  for (const std::pair<int, int>& values : infoAndNodeValues) {
+    const int infoValue = values.first;
+    const int nodeValue = values.second;
+    GREYAssertTrue(
+        std::abs(infoValue - nodeValue * *zoomScale) <= kBoxTolerance,
+        @"Expected the `iframe_info` box to be the node box scaled by %f: "
+        @"got %d for %d.",
+        *zoomScale, infoValue, nodeValue);
+  }
 
   // The address field carries its Autofill coarse type.
   FindNodeResult addressFieldResult = FindNodeWithPredicate(

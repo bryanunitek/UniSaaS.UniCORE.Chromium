@@ -12,7 +12,6 @@ class AutocompleteController;
 @protocol OmniboxKeyboardDelegate;
 @protocol OmniboxPopupPresenterDelegate;
 enum class OmniboxPresentationContext;
-@protocol ToolbarOmniboxConsumer;
 
 /// Coordinator for the Omnibox Popup.
 @interface OmniboxPopupCoordinator : ChromeCoordinator
@@ -32,16 +31,10 @@ enum class OmniboxPresentationContext;
 
 /// Positioner for the popup.
 @property(nonatomic, weak) id<OmniboxPopupPresenterDelegate> presenterDelegate;
-/// Whether this coordinator has results to show.
-@property(nonatomic, assign, readonly) BOOL hasResults;
-/// Whether the popup is open.
-@property(nonatomic, assign, readonly) BOOL isOpen;
 
 /// Object implementing OmniboxKeyboardDelegate in OmniboxPopupCoordinator.
 @property(nonatomic, weak, readonly) id<OmniboxKeyboardDelegate>
     KeyboardDelegate;
-/// Returns the toolbar omnibox consumer.
-- (id<ToolbarOmniboxConsumer>)toolbarOmniboxConsumer;
 
 /// Toggle visibility of the omnibox debugger view.
 - (void)toggleOmniboxDebuggerView;

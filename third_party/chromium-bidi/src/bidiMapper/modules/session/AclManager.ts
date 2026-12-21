@@ -139,11 +139,6 @@ interface AclCommandRule {
   readonly level: RequestableTabAccessLevel;
   /** Target browsing context ID, or `undefined` if `params` names none. */
   getTargetContext(params: object): BrowsingContext.BrowsingContext | undefined;
-  /**
-   * Extra parameter check for restricted sessions. Throws an exception with a
-   * detailed message if the command is not allowed with `params`.
-   */
-  assertParamsAllowed?(params: unknown): void;
 }
 
 /** How a command names its target; shared by commands of both levels. */
@@ -196,8 +191,8 @@ const GET_TREE_RULE: AclTargetRule = {
   },
 };
 
-/** For `script` commands, with `params.target` and a required `sandbox`. */
-const SANDBOXED_SCRIPT_TARGET_RULE: AclTargetRule = {
+/** For `script` commands, with `params.target`. */
+const SCRIPT_TARGET_RULE: AclTargetRule = {
   // Scripts run in the navigable of `target.context`.
   grantScope: 'navigable',
   getTargetContext(params) {
@@ -206,22 +201,6 @@ const SANDBOXED_SCRIPT_TARGET_RULE: AclTargetRule = {
       return context;
     }
     return undefined;
-  },
-  assertParamsAllowed(params) {
-    // An empty or missing `sandbox` runs in the page's default realm, while a
-    // named `sandbox` runs in an isolated world.
-    const target = (
-      params as {target?: {context?: unknown; sandbox?: unknown}} | null
-    )?.target;
-    if (
-      typeof target?.context !== 'string' ||
-      typeof target?.sandbox !== 'string' ||
-      target.sandbox === ''
-    ) {
-      throw new UnsupportedOperationException(
-        "Restricted sessions require a browsing context target with a non-empty 'sandbox'.",
-      );
-    }
   },
 };
 
@@ -251,12 +230,13 @@ const SUPPORTED_ACL_COMMAND_RULES: ReadonlyMap<
   ['browsingContext.reload', write(CONTEXT_TARGET_RULE)],
   ['browsingContext.traverseHistory', write(CONTEXT_TARGET_RULE)],
   ['goog:browsingContext.getAccessibilityTree', read(CONTEXT_TARGET_RULE)],
+  ['goog:webmcp.cancelInvocation', write(CONTEXT_TARGET_RULE)],
+  ['goog:webmcp.getTools', read(CONTEXT_TARGET_RULE)],
+  ['goog:webmcp.invokeTool', write(CONTEXT_TARGET_RULE)],
   ['input.performActions', write(CONTEXT_TARGET_RULE)],
   ['input.releaseActions', write(CONTEXT_TARGET_RULE)],
-  // Require a named sandbox for `script.callFunction` too, because default or
-  // `{realm}` targets share globals with the page.
-  ['script.callFunction', write(SANDBOXED_SCRIPT_TARGET_RULE)],
-  ['script.evaluate', write(SANDBOXED_SCRIPT_TARGET_RULE)],
+  ['script.callFunction', read(SCRIPT_TARGET_RULE)],
+  ['script.evaluate', read(SCRIPT_TARGET_RULE)],
   // keep-sorted end
 ]);
 
@@ -297,6 +277,12 @@ export const SUPPORTED_ACL_EVENTS: ReadonlySet<string> = new Set<string>([
   ChromiumBidi.BrowsingContext.EventNames.NavigationCommitted,
   ChromiumBidi.BrowsingContext.EventNames.UserPromptClosed,
   ChromiumBidi.BrowsingContext.EventNames.UserPromptOpened,
+  // The `goog:webmcp` events carry only data of the tab that they belong to:
+  // its tools, and the input and output of their invocations.
+  ChromiumBidi.GoogWebmcp.EventNames.ToolInvoked,
+  ChromiumBidi.GoogWebmcp.EventNames.ToolResponded,
+  ChromiumBidi.GoogWebmcp.EventNames.ToolsAdded,
+  ChromiumBidi.GoogWebmcp.EventNames.ToolsRemoved,
   ChromiumBidi.Log.EventNames.LogEntryAdded,
   // keep-sorted end
 ]);
@@ -622,6 +608,32 @@ export class AclManager {
     return false;
   }
 
+  /**
+   * Checks whether an active write-level grant exists for the top-level
+   * navigable containing `contextId`. Always returns `true` when ACL
+   * enforcement is disabled.
+   */
+  hasWriteAccess(contextId: BrowsingContext.BrowsingContext): boolean {
+    if (!this.#enabled) {
+      return true;
+    }
+    const topLevelContextId =
+      this.#browsingContextStorage.findTopLevelContextId(contextId);
+    if (topLevelContextId === null) {
+      return false;
+    }
+    for (const grant of this.#grants.values()) {
+      if (
+        grant.active &&
+        grant.context === topLevelContextId &&
+        AclManager.#getRequiredAccessLevel(grant) === 'write'
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Throws if no grant allows `command` with the given unvalidated `params`. */
   assertCommandAllowed(command: string, params: unknown): void {
     if (!this.#enabled || ACL_EXEMPT_COMMANDS.has(command)) {
@@ -652,7 +664,6 @@ export class AclManager {
         `Command '${command}' is not allowed by the session ACL for browsing context '${contextId}'.`,
       );
     }
-    rule.assertParamsAllowed?.(params);
   }
 
   /**

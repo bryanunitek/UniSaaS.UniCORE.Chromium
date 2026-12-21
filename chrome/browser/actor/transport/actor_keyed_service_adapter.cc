@@ -6,37 +6,44 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "base/check.h"
 #include "base/check_deref.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
-#include "base/location.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
-#include "base/task/sequenced_task_runner.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/types/optional_util.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_options.h"
+#include "chrome/browser/actor/actor_util.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/transport/actuation_yield_coordinator.h"
+#include "chrome/browser/actor/transport/tab_context_item_uploader.h"
+#include "chrome/browser/actor/transport/yield_screenshot_capturer.h"
 #include "chrome/browser/actor/ui/actor_ui_state_manager.h"
+#include "chrome/browser/critical_actions/critical_action_factory.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/common/actor/action_result.h"
 #include "chrome/common/actor_webui.mojom.h"
 #include "components/actor/core/actor_surface.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/task_source_info.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/actor/transport/proto/actuation_transport.pb.h"
+#include "components/critical_actions/core/browser/critical_action_service.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
-#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace actor {
 namespace {
@@ -54,6 +61,24 @@ ActorTask::StoppedReason ToStoppedReason(
     case proto::StopTaskRequest::TASK_COMPLETED:
     default:
       return ActorTask::StoppedReason::kTaskComplete;
+  }
+}
+
+bool CanKeepPauseYieldScreenshot(const ActorTask& task) {
+  return task.GetState() == ActorTask::State::kPausedByActor ||
+         task.GetState() == ActorTask::State::kWaitingOnUser;
+}
+
+bool ShouldCaptureYieldScreenshotForPauseReason(
+    proto::PauseTaskRequest::Reason reason) {
+  switch (reason) {
+    case proto::PauseTaskRequest::YIELD_TO_USER:
+    case proto::PauseTaskRequest::AWAITING_USER_CONFIRMATION:
+      return true;
+    case proto::PauseTaskRequest::REASON_UNSPECIFIED:
+    case proto::PauseTaskRequest::USER_REQUESTED:
+    default:
+      return false;
   }
 }
 
@@ -266,7 +291,7 @@ TaskSourceInfo BuildTaskSourceInfo(const proto::StartTaskRequest& request) {
           conversation_context.gemini().conversation_id();
       if (!conversation_id.empty()) {
         return TaskSourceInfo(
-            TaskSourceInfo::Client::kBrowserActuator, /*id=*/std::nullopt,
+            TaskSourceInfo::Client::kBrowserActuator,
             TaskSourceInfo::Conversation{
                 TaskSourceInfo::Conversation::Provider::kGemini,
                 conversation_id});
@@ -276,8 +301,36 @@ TaskSourceInfo BuildTaskSourceInfo(const proto::StartTaskRequest& request) {
     case proto::ConversationContext::SOURCE_NOT_SET:
       break;
   }
-  return TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator,
-                        /*id=*/std::nullopt);
+  return TaskSourceInfo(TaskSourceInfo::Client::kBrowserActuator);
+}
+
+// Anchors critical actions logged for `task_id` to the Gemini turn that started
+// the task, if `request` has one.
+void SetConversationAnchor(Profile* profile,
+                           TaskId task_id,
+                           const proto::StartTaskRequest& request) {
+  const proto::ConversationContext& conversation_context =
+      request.conversation_context();
+  switch (conversation_context.source_case()) {
+    case proto::ConversationContext::kGemini:
+      break;
+    case proto::ConversationContext::SOURCE_NOT_SET:
+      return;
+  }
+  const proto::ConversationContext::GeminiConversation& gemini_conversation =
+      conversation_context.gemini();
+  // Linkouts need both IDs, so skip anchoring when either is missing.
+  if (gemini_conversation.conversation_id().empty() ||
+      gemini_conversation.turn_id().empty()) {
+    return;
+  }
+  critical_actions::CriticalActionService* critical_action_service =
+      critical_actions::CriticalActionFactory::GetForProfile(profile);
+  if (!critical_action_service) {
+    return;
+  }
+  critical_action_service->SetActorTaskConversationAnchorId(
+      base::NumberToString(task_id.value()), gemini_conversation.turn_id());
 }
 
 }  // namespace
@@ -285,11 +338,45 @@ TaskSourceInfo BuildTaskSourceInfo(const proto::StartTaskRequest& request) {
 ActorKeyedServiceAdapter::ActorKeyedServiceAdapter(
     ActorKeyedService* actor_service,
     const EnterprisePolicyChecker* enterprise_policy_checker,
-    std::string transport_session_id)
+    std::string transport_session_id,
+    ActuationFlowLogger::FlowSink flow_log_sink,
+    std::unique_ptr<TabContextItemUploader> tab_context_item_uploader)
+    : ActorKeyedServiceAdapter(
+          actor_service,
+          enterprise_policy_checker,
+          std::move(transport_session_id),
+          std::move(flow_log_sink),
+          std::move(tab_context_item_uploader),
+          YieldScreenshotCapturer::FetchScreenshotCallback()) {}
+
+ActorKeyedServiceAdapter::ActorKeyedServiceAdapter(
+    ActorKeyedService* actor_service,
+    const EnterprisePolicyChecker* enterprise_policy_checker,
+    std::string transport_session_id,
+    ActuationFlowLogger::FlowSink flow_log_sink,
+    std::unique_ptr<TabContextItemUploader> tab_context_item_uploader,
+    YieldScreenshotCapturer::FetchScreenshotCallback fetch_screenshot)
     : actor_service_(&CHECK_DEREF(actor_service)),
       enterprise_policy_checker_(enterprise_policy_checker),
       transport_session_id_(std::move(transport_session_id)),
-      flow_delegate_(*actor_service_) {
+      flow_log_sink_(std::move(flow_log_sink)),
+      flow_delegate_(*actor_service_),
+      // `base::Unretained(this)` is safe: `yield_coordinator_` is destroyed
+      // before `actor_service_` and `flow_log_sink_` (see the member order in
+      // the header).
+      yield_coordinator_(
+          base::BindRepeating(&ActorKeyedServiceAdapter::OnYieldBegan,
+                              base::Unretained(this)),
+          base::BindRepeating(&ActorKeyedServiceAdapter::OnYieldResolved,
+                              base::Unretained(this)),
+          base::BindRepeating(&ActorKeyedServiceAdapter::OnYieldCancelled,
+                              base::Unretained(this))),
+      tab_context_item_uploader_(std::move(tab_context_item_uploader)),
+      yield_screenshot_capturer_(tab_context_item_uploader_.get(),
+                                 std::move(fetch_screenshot)),
+      task_delegate_(actor_service_,
+                     &yield_coordinator_,
+                     tab_context_item_uploader_.get()) {
   CHECK(enterprise_policy_checker_);
   CHECK(!transport_session_id_.empty());
   task_state_changed_subscription_ =
@@ -308,6 +395,9 @@ void ActorKeyedServiceAdapter::StartTask(const proto::StartTaskRequest& request,
     options.webui_task_options->title = request.task_title();
   }
 
+  const int32_t initial_turn_index = StartNextSessionTurn();
+  const TaskSourceInfo source_info = BuildTaskSourceInfo(request);
+
   proto::StartTaskResponse response;
   // TODO(crbug.com/576384635): Support binding multiple initial target surfaces
   // and failing task creation on unbindable tabs in ActorKeyedService.
@@ -319,11 +409,28 @@ void ActorKeyedServiceAdapter::StartTask(const proto::StartTaskRequest& request,
     // the registry lookup below finds no surface.
     if (surface.tab_id() == 0 &&
         surface.execution_mode() == proto::TargetSurface::HEADLESS) {
+      if (!SupportsHeadlessSurfaceCreation()) {
+        response.set_status(
+            proto::StartTaskResponse::STATUS_TARGET_TAB_NOT_FOUND);
+        std::move(callback).Run(TaskId(), std::move(response));
+        return;
+      }
       options.execution_mode = proto::TargetSurface::HEADLESS;
     } else {
+      // Caller specified a target surface (tab or headless); validate it
+      // exists.
       const proto::StartTaskResponse::Status status = ValidateExistingSurface(
           *actor_service_, ActorSurfaceHandle::FromRawValue(surface.tab_id()));
       if (status != proto::StartTaskResponse::STATUS_OK) {
+        // No task exists yet, so log the failed creation with a temporary
+        // logger.
+        if (auto flow_logger = ActuationFlowLogger::MaybeCreate(
+                source_info, transport_session_id_, /*task_id=*/std::nullopt,
+                flow_log_sink_)) {
+          flow_logger->LogCreateTask(initial_turn_index);
+          flow_logger->LogActuationFailed(
+              ActuationFlowLogger::ActuationTurnMetadata::CREATE_TASK_FAILED);
+        }
         response.set_status(status);
         std::move(callback).Run(TaskId(), std::move(response));
         return;
@@ -332,17 +439,20 @@ void ActorKeyedServiceAdapter::StartTask(const proto::StartTaskRequest& request,
     }
   }
 
-  options.delegate = weak_ptr_factory_.GetWeakPtr();
+  options.delegate = task_delegate_.GetWeakPtr();
   options.flow_delegate = flow_delegate_.GetWeakPtr();
   // Transport tasks currently have no UI to prompt the user to focus a tab.
   options.can_interrupt_for_focus = false;
   options.transport_session_id = transport_session_id_;
+  options.initial_flow_turn_index = initial_turn_index;
+  options.flow_log_sink = flow_log_sink_;
+  options.skip_history_recording = request.skip_history_recording();
   if (request.has_agent_container_config()) {
     options.agent_container_config = request.agent_container_config();
   }
 
   TaskId task_id = actor_service_->CreateTaskWithOptions(
-      BuildTaskSourceInfo(request), enterprise_policy_checker_,
+      source_info, enterprise_policy_checker_,
       ui::ActorUiStateManager::Get(actor_service_->GetProfile()),
       std::move(options));
 
@@ -355,6 +465,11 @@ void ActorKeyedServiceAdapter::StartTask(const proto::StartTaskRequest& request,
     const ActorSurface* bound_actor_surface =
         actor_service_->GetSurfaceRegistry().Get(bound_handle);
     if (!bound_actor_surface) {
+      if (ActuationFlowLogger* flow_logger = task->flow_logger()) {
+        flow_logger->SetPendingFailure(ActuationFlowLogger::FailureDetails{
+            .reason = ActuationFlowLogger::ActuationTurnMetadata::
+                CREATE_TASK_FAILED});
+      }
       actor_service_->StopTask(task_id,
                                ActorTask::StoppedReason::kChromeFailure);
       response.set_status(
@@ -370,6 +485,11 @@ void ActorKeyedServiceAdapter::StartTask(const proto::StartTaskRequest& request,
                                           : proto::TargetSurface::HEADLESS);
   }
 
+  if (request.capture_yield_screenshots()) {
+    yield_screenshot_enabled_tasks_.insert(task_id);
+  }
+
+  SetConversationAnchor(actor_service_->GetProfile(), task_id, request);
   response.set_status(proto::StartTaskResponse::STATUS_OK);
   std::move(callback).Run(task_id, std::move(response));
 }
@@ -382,6 +502,7 @@ void ActorKeyedServiceAdapter::StopTask(TaskId task_id,
     return;
   }
 
+  yield_screenshot_enabled_tasks_.erase(task_id);
   actor_service_->StopTask(task_id, ToStoppedReason(request.reason()));
   std::move(callback).Run(true);
 }
@@ -391,25 +512,55 @@ void ActorKeyedServiceAdapter::PauseTask(TaskId task_id,
                                          PauseTaskCallback callback) {
   proto::PauseTaskResponse response;
   ActorTask* task = actor_service_->GetTask(task_id);
-  if (!task || task->IsCompleted() || task->IsUnderUserControl()) {
+  // Reject duplicate confirmation waits (or interrupting an already-waiting
+  // task), while still allowing other pause reasons such as `USER_REQUESTED`
+  // to pause a waiting task.
+  if (!task || task->IsCompleted() || task->IsUnderUserControl() ||
+      (request.reason() ==
+           proto::PauseTaskRequest::AWAITING_USER_CONFIRMATION &&
+       task->GetState() == ActorTask::State::kWaitingOnUser)) {
     response.set_status(proto::PauseTaskResponse::STATUS_FAILED);
     std::move(callback).Run(std::move(response));
     return;
   }
 
+  const bool should_capture_screenshot =
+      ShouldCaptureYieldScreenshotForPauseReason(request.reason()) &&
+      yield_screenshot_enabled_tasks_.contains(task_id);
+  const bool can_capture_screenshot =
+      should_capture_screenshot &&
+      base::FeatureList::IsEnabled(kActorYieldScreenshotUpload) &&
+      tab_context_item_uploader_ && tab_context_item_uploader_->CanUpload();
+  ActorSurfaceHandle surface_handle;
+  base::WeakPtr<content::WebContents> weak_web_contents;
+  base::ScopedClosureRunner capture_count_lock;
+  if (can_capture_screenshot) {
+    surface_handle = task->GetLastActuatedActorSurface();
+    if (task->HasActorSurface(surface_handle)) {
+      const ActorSurface* actor_surface =
+          actor_service_->GetSurfaceRegistry().Get(surface_handle);
+      content::WebContents* web_contents =
+          actor_surface ? actor_surface->GetWebContents() : nullptr;
+      if (web_contents && !web_contents->IsCrashed() &&
+          !web_contents->IsBeingDestroyed()) {
+        weak_web_contents = web_contents->GetWeakPtr();
+        // Acquire a capturer count lock before `task->Pause()` /
+        // `task->Interrupt()` drops actor tab-keeping so backgrounded tabs stay
+        // copyable through capture.
+        capture_count_lock = web_contents->IncrementCapturerCount(
+            gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/false,
+            /*is_activity=*/false);
+      }
+    }
+  }
+
+  base::WeakPtr<ActorKeyedServiceAdapter> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   switch (request.reason()) {
     case proto::PauseTaskRequest::USER_REQUESTED:
       task->Pause(/*from_actor=*/false);
       break;
     case proto::PauseTaskRequest::AWAITING_USER_CONFIRMATION:
-      // Reject duplicate confirmation waits (or interrupting an already-waiting
-      // task), while still allowing other pause reasons such as
-      // `USER_REQUESTED` to pause a waiting task.
-      if (task->GetState() == ActorTask::State::kWaitingOnUser) {
-        response.set_status(proto::PauseTaskResponse::STATUS_FAILED);
-        std::move(callback).Run(std::move(response));
-        return;
-      }
       // The server sends `AWAITING_USER_CONFIRMATION` between actions while
       // waiting for a caller-collected confirmation; `Interrupt()` pauses
       // rather than cancels any in-flight action.
@@ -423,20 +574,51 @@ void ActorKeyedServiceAdapter::PauseTask(TaskId task_id,
       break;
   }
   response.set_status(proto::PauseTaskResponse::STATUS_OK);
-  std::move(callback).Run(std::move(response));
+  if (weak_this) {
+    CancelPendingPauseYieldScreenshot(task_id);
+  }
+  if (!should_capture_screenshot) {
+    std::move(callback).Run(std::move(response));
+    return;
+  }
+  if (!weak_this) {
+    return;
+  }
+
+  // Re-validate the task state, surface ownership, and target `WebContents`
+  // after `Pause()` / `Interrupt()`, since synchronous observers may have
+  // destroyed or detached the surface or stopped/resumed the task before
+  // `pending_pause_yield_screenshots_` is populated.
+  ActorTask* paused_task = actor_service_->GetTask(task_id);
+  content::WebContents* capture_contents =
+      (paused_task && CanKeepPauseYieldScreenshot(*paused_task) &&
+       paused_task->HasActorSurface(surface_handle))
+          ? weak_web_contents.get()
+          : nullptr;
+  const YieldScreenshotCapturer::RequestId request_id =
+      yield_screenshot_capturer_.CaptureAndUpload(
+          capture_contents,
+          base::BindOnce(
+              &ActorKeyedServiceAdapter::OnPauseYieldScreenshotFinished,
+              weak_this, task_id, std::move(response), std::move(callback)),
+          std::move(capture_count_lock));
+  if (weak_this && request_id != YieldScreenshotCapturer::kInvalidRequestId) {
+    pending_pause_yield_screenshots_[task_id] = request_id;
+  }
 }
 
 void ActorKeyedServiceAdapter::ResumeTask(
     TaskId task_id,
     const proto::ResumeTaskRequest& request,
     ResumeTaskCallback callback) {
+  // The actuation transport reuses `PauseTask`/`ResumeTask` for both full
+  // pauses (`Pause()`/`Resume()`) and confirmation waits
+  // (`Interrupt()`/`Uninterrupt()`, server wiring tracked in
+  // crbug.com/596037710). Only uninterrupt confirmation waits; tool-initiated
+  // waits (such as login reauthentication, including those with
+  // `retain_user_control = true`) keep failing on a stray `ResumeTask()`.
   ActorTask* task = actor_service_->GetTask(task_id);
-  const bool is_paused =
-      task && (task->GetState() == ActorTask::State::kPausedByActor ||
-               task->GetState() == ActorTask::State::kPausedByUser);
-  // Only uninterrupt confirmation waits; tool-initiated waits (such as login
-  // reauthentication, including those with `retain_user_control = true`) keep
-  // failing on a stray `ResumeTask()`.
+  const bool is_paused = task && task->IsPaused();
   const bool is_waiting_for_confirmation =
       task && task->GetState() == ActorTask::State::kWaitingOnUser &&
       task->GetInterruptReason() ==
@@ -448,13 +630,19 @@ void ActorKeyedServiceAdapter::ResumeTask(
     return;
   }
 
+  base::WeakPtr<ActorKeyedServiceAdapter> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
   // Clear before resuming: state-change observers run synchronously inside
-  // `Uninterrupt()`/`Resume()` and may stop or destroy `task`.
+  // `Uninterrupt()`/`Resume()` and may stop or destroy `task` or tear down
+  // this adapter.
   task->GetExecutionEngine().set_user_take_over_result(std::nullopt);
   if (is_waiting_for_confirmation) {
     task->Uninterrupt(std::nullopt);
   } else {
     task->Resume();
+  }
+  if (!weak_this) {
+    return;
   }
 
   std::optional<proto::ObservationConfig> observation_config;
@@ -467,12 +655,8 @@ void ActorKeyedServiceAdapter::ResumeTask(
   actor_keyed_service_proto_wrapper_.CollectObservations(
       task_id, skip_async_observation_collection,
       base::BindOnce(
-          [](std::optional<proto::ObservationConfig> observation_config,
-             ResumeTaskCallback callback,
-             optimization_guide::proto::ActionsResult result) {
-            std::move(callback).Run(BuildResumeTaskResponse(
-                std::move(result), base::OptionalToPtr(observation_config)));
-          },
+          &ActorKeyedServiceAdapter::OnObservationsCollectedForResume,
+          weak_ptr_factory_.GetWeakPtr(), task_id, base::TimeTicks::Now(),
           std::move(observation_config), std::move(callback)));
 }
 
@@ -515,24 +699,18 @@ void ActorKeyedServiceAdapter::Act(TaskId task_id,
       },
       weak_ptr_factory_.GetWeakPtr(), task_id, generation);
 
+  const bool turn_started = LogTurnStart(task_id, request.actions_size());
+
   actor_keyed_service_proto_wrapper_.PerformActions(
       BuildActionsProto(task_id, request),
       /*on_actions_accepted=*/base::OnceClosure(),
       std::move(post_action_observation_mode_callback),
       base::BindOnce(
-          [](base::WeakPtr<ActorKeyedServiceAdapter> self,
-             ActuationYieldCoordinator::StartedAct started_act,
-             optimization_guide::proto::ActionsResult result) {
-            if (!self) {
-              return;
-            }
-            self->yield_coordinator_.CompleteAct(
-                std::move(started_act),
-                base::BindOnce(
-                    &ActorKeyedServiceAdapter::BuildPerformActionsResponse,
-                    std::move(result)));
-          },
-          weak_ptr_factory_.GetWeakPtr(), std::move(*started)));
+          &ActorKeyedServiceAdapter::OnActionsPerformed,
+          weak_ptr_factory_.GetWeakPtr(), task_id, base::TimeTicks::Now(),
+          turn_started,
+          turn_started ? request.actions() : ActuationFlowLogger::Actions(),
+          std::move(*started)));
 }
 
 void ActorKeyedServiceAdapter::ResolveYield(
@@ -553,6 +731,12 @@ optimization_guide::proto::Actions ActorKeyedServiceAdapter::BuildActionsProto(
     *actions.mutable_task_metadata()
          ->mutable_security()
          ->mutable_agent_container_config() = request.agent_container_config();
+  }
+  if (!request.added_writable_mainframe_origins().empty()) {
+    *actions.mutable_task_metadata()
+         ->mutable_security()
+         ->mutable_added_writable_mainframe_origins() =
+        request.added_writable_mainframe_origins();
   }
   return actions;
 }
@@ -594,137 +778,207 @@ proto::ResumeTaskResponse ActorKeyedServiceAdapter::BuildResumeTaskResponse(
   return response;
 }
 
-void ActorKeyedServiceAdapter::OnTabAddedToTask(
-    TaskId task_id,
-    const tabs::TabInterface::Handle& tab_handle) {}
-
-void ActorKeyedServiceAdapter::OnTaskTabsVisibilityChanged(
-    TaskId task_id,
-    bool has_visible_tab) {}
-
-void ActorKeyedServiceAdapter::RequestToShowCredentialSelectionDialog(
-    TaskId task_id,
-    const base::flat_map<std::string, gfx::Image>& icons,
-    const std::vector<actor_login::Credential>& credentials,
-    CredentialSelectedCallback callback) {
-  // TODO(crbug.com/591850687): Forward credential selection request over
-  // transport instead of failing the task.
-  auto response = webui::mojom::SelectCredentialDialogResponse::New();
-  response->task_id = task_id.value();
-  FailTaskForUnsupportedRequest(
-      task_id, base::BindOnce(std::move(callback), std::move(response)));
+ActuationFlowLogger* ActorKeyedServiceAdapter::GetFlowLogger(
+    TaskId task_id) const {
+  ActorTask* task = actor_service_->GetTask(task_id);
+  return task ? task->flow_logger() : nullptr;
 }
 
-void ActorKeyedServiceAdapter::RequestToShowUserConfirmationDialog(
+int32_t ActorKeyedServiceAdapter::StartNextSessionTurn() {
+  if (has_started_any_turn_) {
+    ++session_turn_index_;
+  }
+  has_started_any_turn_ = true;
+  return session_turn_index_;
+}
+
+bool ActorKeyedServiceAdapter::LogTurnStart(TaskId task_id,
+                                            int32_t action_count) {
+  ActorTask* task = actor_service_->GetTask(task_id);
+  // ActorTask rejects actions while it is completed, under user control, or
+  // waiting on the user, so such requests start no turn.
+  if (!task || !task->flow_logger() || task->IsCompleted() ||
+      task->IsUnderUserControl() ||
+      task->GetState() == ActorTask::State::kWaitingOnUser) {
+    return false;
+  }
+  ActuationFlowLogger* flow_logger = task->flow_logger();
+  const bool has_previous_turn =
+      flow_logger->has_started_turn_beyond_creation();
+  // A task's first actions continue the turn that created it.
+  const int32_t turn_index =
+      has_previous_turn
+          ? StartNextSessionTurn()
+          : flow_logger->current_turn_index().value_or(session_turn_index_);
+  flow_logger->LogModelResponseWithBrowserActionsReceived(
+      has_previous_turn, turn_index, action_count);
+  return true;
+}
+
+void ActorKeyedServiceAdapter::OnObservationsCollectedForResume(
     TaskId task_id,
-    const url::Origin& navigation_origin,
-    bool for_blocklisted_origin,
-    UserConfirmationDialogCallback callback) {
-  // TODO(crbug.com/591851144): Forward user confirmation request over
-  // transport instead of failing the task.
-  FailTaskForUnsupportedRequest(
-      task_id,
-      base::BindOnce(
-          std::move(callback),
-          webui::mojom::UserConfirmationDialogResponse::New(
-              webui::mojom::ConfirmationRequestResult::NewPermissionGranted(
-                  false))));
-}
+    base::TimeTicks start_time,
+    std::optional<proto::ObservationConfig> observation_config,
+    ResumeTaskCallback callback,
+    optimization_guide::proto::ActionsResult result) {
+  const proto::ObservationConfig* config =
+      base::OptionalToPtr(observation_config);
+  bool upload_started = false;
+  ActorTask* task = actor_service_->GetTask(task_id);
+  if (task && !task->IsCompleted() && !task->IsUnderUserControl()) {
+    if (ActuationFlowLogger* flow_logger = task->flow_logger()) {
+      // A resume performs no actions, so `result` holds only capture steps.
+      flow_logger->LogLatencyInfo(result, start_time,
+                                  ActuationFlowLogger::Actions());
+      flow_logger->SetPendingFailure(
+          ActuationFlowLogger::ClassifyActionsResultFailure(result, config));
+      const proto::ObservationConfig::ObservationLevel level =
+          config ? config->level()
+                 : proto::ObservationConfig::OBSERVATION_LEVEL_FULL;
+      upload_started = result.action_result() ==
+                           static_cast<int32_t>(mojom::ActionResultCode::kOk) &&
+                       ShouldIncludeObservations(level) &&
+                       !result.tabs().empty();
+      if (upload_started) {
+        flow_logger->LogApcScreenshotUploadStart();
+      }
+    }
+  }
 
-void ActorKeyedServiceAdapter::RequestToConfirmNavigation(
-    TaskId task_id,
-    const url::Origin& navigation_origin,
-    NavigationConfirmationCallback callback) {
-  // TODO(crbug.com/591850700): Forward navigation confirmation request over
-  // transport. Until then, auto-approve without stopping the task so
-  // navigations can complete, and revisit the `Actor.NavigationGating` metrics
-  // this records. The response is posted so the requesting tool is never
-  // re-entered.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(
-          std::move(callback),
-          webui::mojom::NavigationConfirmationResponse::New(
-              webui::mojom::ConfirmationRequestResult::NewPermissionGranted(
-                  true))));
-}
+  base::WeakPtr<ActorKeyedServiceAdapter> weak_self =
+      weak_ptr_factory_.GetWeakPtr();
+  std::move(callback).Run(BuildResumeTaskResponse(std::move(result), config));
 
-void ActorKeyedServiceAdapter::RequestToShowAutofillSuggestionsDialog(
-    TaskId task_id,
-    std::vector<autofill::ActorFormFillingRequest> requests,
-    base::WeakPtr<AutofillSelectionDialogEventHandler> event_handler,
-    AutofillSuggestionSelectedCallback callback) {
-  // TODO(crbug.com/591851968): Forward autofill suggestions request over
-  // transport instead of failing the task.
-  FailTaskForUnsupportedRequest(
-      task_id,
-      base::BindOnce(
-          std::move(callback),
-          webui::mojom::SelectAutofillSuggestionsDialogResponse::New(
-              task_id.value(),
-              webui::mojom::SelectAutofillSuggestionsDialogResult::
-                  NewErrorReason(
-                      webui::mojom::SelectAutofillSuggestionsDialogErrorReason::
-                          kNoActorTaskDelegate))));
-}
-
-void ActorKeyedServiceAdapter::RequestToShowGmailOtpOptInDialog(
-    TaskId task_id,
-    GmailOtpOptInCallback callback) {
-  // TODO(crbug.com/591851224): Forward Gmail OTP opt-in request over transport
-  // instead of failing the task.
-  FailTaskForUnsupportedRequest(
-      task_id,
-      base::BindOnce(
-          std::move(callback),
-          webui::mojom::GmailOtpOptInResult::NewErrorReason(
-              webui::mojom::GmailOtpErrorReason::kRequestPromiseNoSubscriber)));
-}
-
-void ActorKeyedServiceAdapter::RequestToShowGmailOtpConfirmationDialog(
-    TaskId task_id,
-    const std::string& verification_code,
-    const std::string& sender_address,
-    GmailOtpConfirmationCallback callback) {
-  // TODO(crbug.com/591850809): Forward Gmail OTP confirmation request over
-  // transport instead of failing the task.
-  FailTaskForUnsupportedRequest(
-      task_id,
-      base::BindOnce(
-          std::move(callback),
-          webui::mojom::GmailOtpConfirmationResult::NewErrorReason(
-              webui::mojom::GmailOtpErrorReason::kRequestPromiseNoSubscriber)));
-}
-
-void ActorKeyedServiceAdapter::FailTaskForUnsupportedRequest(
-    TaskId task_id,
-    base::OnceClosure respond) {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&ActorKeyedServiceAdapter::RespondAndStopTask,
-                                weak_ptr_factory_.GetWeakPtr(), task_id,
-                                std::move(respond)));
-}
-
-void ActorKeyedServiceAdapter::RespondAndStopTask(TaskId task_id,
-                                                  base::OnceClosure respond) {
-  std::move(respond).Run();
-  actor_service_->StopTask(task_id, ActorTask::StoppedReason::kChromeFailure);
-}
-
-void ActorKeyedServiceAdapter::OnTaskStateChanged(ActorTask& task) {
-  if (task.IsCompleted() ||
-      task.GetState() == ActorTask::State::kPausedByActor ||
-      task.GetState() == ActorTask::State::kPausedByUser) {
-    yield_coordinator_.InvalidatePendingYield(task.id());
+  if (upload_started && weak_self) {
+    ActorTask* post_task = weak_self->actor_service_->GetTask(task_id);
+    if (post_task && !post_task->IsCompleted() &&
+        !post_task->IsUnderUserControl()) {
+      if (ActuationFlowLogger* flow_logger = post_task->flow_logger()) {
+        flow_logger->LogApcScreenshotUploadEnd();
+      }
+    }
   }
 }
 
-void ActorKeyedServiceAdapter::DidToolValidation(
+void ActorKeyedServiceAdapter::OnActionsPerformed(
     TaskId task_id,
-    const ToolRequest& request,
-    ToolValidationCallback callback) {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(std::move(callback), MakeOkResult()));
+    base::TimeTicks start_time,
+    bool turn_started,
+    ActuationFlowLogger::Actions actions,
+    ActuationYieldCoordinator::StartedAct started_act,
+    optimization_guide::proto::ActionsResult result) {
+  // A pause, a deleted task, or a rejected turn has no active turn flow, so
+  // the response is neither staged as a turn failure nor logged as an upload.
+  const auto code =
+      static_cast<mojom::ActionResultCode>(result.action_result());
+  ActorTask* task = actor_service_->GetTask(task_id);
+  const bool log_upload = turn_started && task && !task->IsCompleted() &&
+                          !task->IsUnderUserControl() &&
+                          code != mojom::ActionResultCode::kTaskPaused &&
+                          code != mojom::ActionResultCode::kTaskWentAway;
+
+  // `CompleteAct()` runs the response builder and turn callback synchronously,
+  // and the callback may destroy `this`. The builder only runs when a response
+  // is sent, so latency, failure staging, and upload steps are logged only for
+  // a sent response.
+  bool upload_started = false;
+  base::WeakPtr<ActorKeyedServiceAdapter> weak_self =
+      weak_ptr_factory_.GetWeakPtr();
+  yield_coordinator_.CompleteAct(
+      std::move(started_act),
+      [&](const proto::ObservationConfig* observation_config) {
+        if (log_upload) {
+          if (ActuationFlowLogger* flow_logger = GetFlowLogger(task_id)) {
+            flow_logger->LogLatencyInfo(result, start_time, actions);
+            flow_logger->SetPendingFailure(
+                ActuationFlowLogger::ClassifyActionsResultFailure(
+                    result, observation_config));
+            // Unlike a resume, a failed action still returns observations, so
+            // the upload steps depend only on whether the response carries
+            // observations (see `PopulateBrowserObservations()`).
+            const proto::ObservationConfig::ObservationLevel level =
+                observation_config
+                    ? observation_config->level()
+                    : proto::ObservationConfig::OBSERVATION_LEVEL_FULL;
+            if (ShouldIncludeObservations(level) && !result.tabs().empty()) {
+              flow_logger->LogApcScreenshotUploadStart();
+              upload_started = true;
+            }
+          }
+        }
+        return BuildPerformActionsResponse(std::move(result),
+                                           observation_config);
+      });
+
+  if (upload_started && weak_self) {
+    ActorTask* post_task = weak_self->actor_service_->GetTask(task_id);
+    if (post_task && !post_task->IsCompleted() &&
+        !post_task->IsUnderUserControl()) {
+      if (ActuationFlowLogger* flow_logger = post_task->flow_logger()) {
+        flow_logger->LogApcScreenshotUploadEnd();
+      }
+    }
+  }
 }
 
+void ActorKeyedServiceAdapter::CancelPendingPauseYieldScreenshot(
+    TaskId task_id) {
+  auto it = pending_pause_yield_screenshots_.find(task_id);
+  if (it == pending_pause_yield_screenshots_.end()) {
+    return;
+  }
+  const YieldScreenshotCapturer::RequestId request_id = it->second;
+  pending_pause_yield_screenshots_.erase(it);
+  yield_screenshot_capturer_.Cancel(request_id);
+}
+
+void ActorKeyedServiceAdapter::OnPauseYieldScreenshotFinished(
+    TaskId task_id,
+    proto::PauseTaskResponse response,
+    PauseTaskCallback callback,
+    proto::YieldScreenshot screenshot) {
+  pending_pause_yield_screenshots_.erase(task_id);
+  *response.mutable_yield_screenshot() = std::move(screenshot);
+  std::move(callback).Run(std::move(response));
+}
+
+void ActorKeyedServiceAdapter::OnTaskStateChanged(ActorTask& task) {
+  const TaskId task_id = task.id();
+  const bool is_completed = task.IsCompleted();
+  const bool can_keep_pause_screenshot = CanKeepPauseYieldScreenshot(task);
+  const bool should_invalidate_pending_yield = is_completed || task.IsPaused();
+
+  if (is_completed) {
+    yield_screenshot_enabled_tasks_.erase(task_id);
+  }
+  base::WeakPtr<ActorKeyedServiceAdapter> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
+  if (!can_keep_pause_screenshot) {
+    CancelPendingPauseYieldScreenshot(task_id);
+    if (!weak_this) {
+      return;
+    }
+  }
+  if (should_invalidate_pending_yield) {
+    yield_coordinator_.InvalidatePendingYield(task_id);
+  }
+}
+
+void ActorKeyedServiceAdapter::OnYieldBegan(TaskId task_id) {
+  if (ActuationFlowLogger* flow_logger = GetFlowLogger(task_id)) {
+    flow_logger->LogUserConfirmationRequired();
+  }
+}
+
+void ActorKeyedServiceAdapter::OnYieldResolved(TaskId task_id) {
+  if (ActuationFlowLogger* flow_logger = GetFlowLogger(task_id)) {
+    flow_logger->LogUserProvidedResponse();
+  }
+}
+
+void ActorKeyedServiceAdapter::OnYieldCancelled(TaskId task_id) {
+  if (ActuationFlowLogger* flow_logger = GetFlowLogger(task_id)) {
+    flow_logger->CancelUserConfirmation();
+  }
+}
 }  // namespace actor

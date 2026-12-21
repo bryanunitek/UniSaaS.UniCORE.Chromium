@@ -4,11 +4,16 @@
 
 #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 
+#include <algorithm>
+#include <array>
+
+#include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
+#include "chrome/browser/agents/agent_service_factory.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
@@ -33,6 +38,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/dragging/tab_drag_controller.h"
+#include "chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/new_tab_button.h"
 #include "chrome/browser/ui/views/tabs/shared/new_tab_button.h"
@@ -61,9 +67,9 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/views/accessible_pane_view.h"
-#include "ui/views/actions/action_view_controller.h"
 #include "ui/views/border.h"
 #include "ui/views/cascading_property.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/interaction/view_subregion_anchor.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/layout/flex_layout_types.h"
@@ -101,15 +107,28 @@ class FrameGrabHandle : public views::View {
 
   void RemovedFromWidget() override { dialog_anchor_.reset(); }
 
+  void SetExtraWidth(int extra_width) {
+    CHECK_GE(extra_width, 0);
+    if (extra_width_ == extra_width) {
+      return;
+    }
+    extra_width_ = extra_width;
+    PreferredSizeChanged();
+  }
+
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override {
     // Reserve some space for the frame to be grabbed by, even if the tabstrip
     // is full.
     // TODO(tbergquist): Define this relative to the NTB insets again.
-    return gfx::Size(42, 0);
+    return gfx::Size(kDefaultWidth + extra_width_, 0);
   }
 
  private:
+  static constexpr int kDefaultWidth = 42;
+
+  int extra_width_ = 0;
+
   // Anchor point for help bubbles and other dialogs that lies in an empty
   // region of the tabstrip.
   std::unique_ptr<views::ViewSubregionAnchor> dialog_anchor_;
@@ -171,8 +190,7 @@ std::unique_ptr<TabStrip> CreateTabStrip(
 
 HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
     BrowserView* browser_view)
-    : browser_view_(browser_view),
-      action_view_controller_(std::make_unique<views::ActionViewController>()) {
+    : browser_view_(browser_view) {
   views::SetCascadingColorProviderColor(
       this, views::kCascadingBackgroundColor,
       kColorTabBackgroundInactiveFrameInactive);
@@ -201,10 +219,14 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
       (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL)) {
     // The Glic button visibility is dynamic and depends on profile state
     // (e.g., sign-in status, enterprise policies, recoverable errors).
-    // We instantiate the action container if the profile is eligible (even if
-    // the button is not currently shown, e.g. when signed out) so that it can
-    // dynamically update its visibility when the profile state changes.
-    if (glic::GlicEnabling::IsProfileEligible(browser_view->GetProfile())) {
+    // We instantiate the action container if the profile is Glic-eligible (even
+    // if the Glic button is not currently shown, e.g. when signed out) so that
+    // it can dynamically update its visibility when profile state changes, or
+    // when `AgentServiceFactory::GetForProfile()` is non-null so agent buttons
+    // can live in the tab strip independently of Glic eligibility.
+    if (glic::GlicEnabling::IsProfileEligible(browser_view->GetProfile()) ||
+        agents::AgentServiceFactory::GetForProfile(
+            browser_view->GetProfile())) {
       tab_strip_action_container =
           std::make_unique<TabStripActionContainer>(browser);
       tab_strip_action_container->SetProperty(views::kCrossAxisAlignmentKey,
@@ -230,7 +252,7 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
             features::IsRoundedIconsEnabled()
                 ? vector_icons::kAddWeight500CustomIcon
                 : vector_icons::kAddOldIcon,
-            Edge::kNone, Edge::kNone, browser);
+            browser);
 
     new_tab_button_ = AddChildView(std::move(tab_strip_control_button));
 
@@ -248,8 +270,9 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
 #endif
   }
 
-  reserved_grab_handle_space_ =
-      AddChildView(std::make_unique<FrameGrabHandle>());
+  auto grab_handle = std::make_unique<FrameGrabHandle>();
+  FrameGrabHandle* const grab_handle_ptr = grab_handle.get();
+  reserved_grab_handle_space_ = AddChildView(std::move(grab_handle));
   reserved_grab_handle_space_->SetProperty(
       views::kFlexBehaviorKey,
       views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
@@ -261,11 +284,20 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
   if (tab_strip_action_container) {
     tab_strip_action_container_ =
         AddChildView(std::move(tab_strip_action_container));
+    reserved_glic_width_subscription_ =
+        tab_strip_action_container_->RegisterReservedGlicWidthChangedCallback(
+            base::BindRepeating(&FrameGrabHandle::SetExtraWidth,
+                                base::Unretained(grab_handle_ptr)));
   }
   UpdateTabStripMargin();
+  if (tab_strip_action_container_) {
+    grab_handle_ptr->SetExtraWidth(
+        tab_strip_action_container_->reserved_glic_width());
+  }
 }
 
 HorizontalTabStripRegionViewOld::~HorizontalTabStripRegionViewOld() {
+  reserved_glic_width_subscription_ = {};
   // These objects have pointers to TabStripController, which is also destoroyed
   // by this class. Remove child views that hold raw_ptr to TabStripController.
   if (tab_strip_action_container_) {
@@ -552,11 +584,6 @@ views::View* HorizontalTabStripRegionViewOld::GetViewForDrop() {
   return tab_strip_;
 }
 
-void HorizontalTabStripRegionViewOld::SetTabStripObserver(
-    TabStripObserver* observer) {
-  tab_strip_->SetTabStripObserver(observer);
-}
-
 views::View* HorizontalTabStripRegionViewOld::GetTabStripView() {
   return tab_strip_;
 }
@@ -566,10 +593,37 @@ HorizontalTabStripRegionViewOld::GetHoverCardController() {
   return tab_strip_ ? tab_strip_->hover_card_controller() : nullptr;
 }
 
+int HorizontalTabStripRegionViewOld::GetShowDelayWidth(
+    const HoverCardAnchorTarget* anchor_target) const {
+  int tab_width =
+      anchor_target ? anchor_target->GetHoverCardAnchorBoundsInScreen().width()
+                    : 0;
+  if (tab_strip_) {
+    for (int i = 0; i < tab_strip_->GetTabCount(); ++i) {
+      if (const Tab* tab = tab_strip_->tab_at(i)) {
+        tab_width = std::max(tab_width, tab->width());
+      }
+    }
+  }
+  return tab_width;
+}
+
+bool HorizontalTabStripRegionViewOld::IsTabStripFocused() const {
+  return tab_strip_ && tab_strip_->GetFocusManager() &&
+         tab_strip_->Contains(tab_strip_->GetFocusManager()->GetFocusedView());
+}
+
 std::unique_ptr<ExpandOnHoverLock>
 HorizontalTabStripRegionViewOld::GetExpandOnHoverLock(
     ExpandOnHoverLockType lock_type) {
   return nullptr;
+}
+
+agents::AgentToolbarButtonsContainer*
+HorizontalTabStripRegionViewOld::GetAgentToolbarButtonsContainer() {
+  return tab_strip_action_container_
+             ? tab_strip_action_container_->agent_buttons_container()
+             : nullptr;
 }
 
 bool HorizontalTabStripRegionViewOld::HasLeadingButtons() const {
@@ -720,7 +774,6 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
           browser_view,
           BrowserActions::From(browser_view->browser())->root_action_item(),
           TabStripOrientation::kHorizontal),
-      action_view_controller_(std::make_unique<views::ActionViewController>()),
       subscription_(
           ui::TouchUiController::Get()->RegisterCallback(base::BindRepeating(
               &HorizontalTabStripRegionViewNew::UpdateButtonBorders,
@@ -746,7 +799,9 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
     // when it reports a preferred size of 0. See b/567198990.
     combo_button_->SetProperty(views::kViewIgnoredByLayoutKey, true);
 
-    if (glic::GlicEnabling::IsProfileEligible(browser_view->GetProfile())) {
+    if (glic::GlicEnabling::IsProfileEligible(browser_view->GetProfile()) ||
+        agents::AgentServiceFactory::GetForProfile(
+            browser_view->GetProfile())) {
       tab_strip_action_container =
           std::make_unique<TabStripActionContainer>(browser);
       tab_strip_action_container->SetProperty(views::kCrossAxisAlignmentKey,
@@ -776,8 +831,9 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
     new_tab_button_->SetProperty(views::kViewIgnoredByLayoutKey, true);
   }
 
-  reserved_grab_handle_space_ =
-      AddChildView(std::make_unique<FrameGrabHandle>());
+  auto grab_handle = std::make_unique<FrameGrabHandle>();
+  FrameGrabHandle* const grab_handle_ptr = grab_handle.get();
+  reserved_grab_handle_space_ = AddChildView(std::move(grab_handle));
   reserved_grab_handle_space_->SetProperty(
       views::kFlexBehaviorKey,
       views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
@@ -789,12 +845,21 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
   if (tab_strip_action_container) {
     tab_strip_action_container_ =
         AddChildView(std::move(tab_strip_action_container));
+    reserved_glic_width_subscription_ =
+        tab_strip_action_container_->RegisterReservedGlicWidthChangedCallback(
+            base::BindRepeating(&FrameGrabHandle::SetExtraWidth,
+                                base::Unretained(grab_handle_ptr)));
   }
 
   UpdateButtonBorders();
+  if (tab_strip_action_container_) {
+    grab_handle_ptr->SetExtraWidth(
+        tab_strip_action_container_->reserved_glic_width());
+  }
 }
 
 HorizontalTabStripRegionViewNew::~HorizontalTabStripRegionViewNew() {
+  reserved_glic_width_subscription_ = {};
   if (tab_strip_action_container_) {
     RemoveChildViewT(std::exchange(tab_strip_action_container_, nullptr));
   }
@@ -831,26 +896,29 @@ bool HorizontalTabStripRegionViewNew::IsPositionInWindowCaption(
 }
 
 views::View::Views HorizontalTabStripRegionViewNew::GetChildrenInZOrder() {
-  views::View::Views children;
-  if (tab_strip_view()) {
-    children.emplace_back(tab_strip_view());
+  const std::array<views::View*, 6> ordered_views = {
+      tab_strip_view(),
+      GetDragContext(),
+      new_tab_button_.get(),
+      combo_button_.get(),
+      reserved_grab_handle_space_.get(),
+      tab_strip_action_container_.get()};
+
+  // Children not in `ordered_views` paint first. This includes the tab strip
+  // and the drag context while they are being removed, as their members are
+  // cleared before the removal notifications go out.
+  views::View::Views result;
+  for (views::View* child : children()) {
+    if (!std::ranges::contains(ordered_views, child)) {
+      result.push_back(child);
+    }
   }
-  if (GetDragContext()) {
-    children.emplace_back(GetDragContext());
+  for (views::View* view : ordered_views) {
+    if (view && view->parent() == this) {
+      result.push_back(view);
+    }
   }
-  if (new_tab_button_) {
-    children.emplace_back(new_tab_button_.get());
-  }
-  if (combo_button_) {
-    children.emplace_back(combo_button_.get());
-  }
-  if (reserved_grab_handle_space_) {
-    children.emplace_back(reserved_grab_handle_space_.get());
-  }
-  if (tab_strip_action_container_) {
-    children.emplace_back(tab_strip_action_container_.get());
-  }
-  return children;
+  return result;
 }
 
 void HorizontalTabStripRegionViewNew::ChildPreferredSizeChanged(
@@ -1039,6 +1107,13 @@ void HorizontalTabStripRegionViewNew::AddTabStripView(
   const size_t index = combo_button_ ? 1 : 0;
   AddChildViewAt(std::move(view), index);
   UpdateTabStripMargin();
+}
+
+agents::AgentToolbarButtonsContainer*
+HorizontalTabStripRegionViewNew::GetAgentToolbarButtonsContainer() {
+  return tab_strip_action_container_
+             ? tab_strip_action_container_->agent_buttons_container()
+             : nullptr;
 }
 
 void HorizontalTabStripRegionViewNew::UpdateButtonBorders() {

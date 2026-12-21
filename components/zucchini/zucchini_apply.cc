@@ -10,13 +10,19 @@
 #include <optional>
 #include <vector>
 
+#include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
+#include "components/zucchini/buffer_view.h"
 #include "components/zucchini/disassembler.h"
 #include "components/zucchini/element_detection.h"
 #include "components/zucchini/equivalence_map.h"
-#include "components/zucchini/image_index.h"
+#include "components/zucchini/image_utils.h"
+#include "components/zucchini/patch_reader.h"
+#include "components/zucchini/patch_utils.h"
+#include "components/zucchini/target_pool.h"
+#include "components/zucchini/zucchini.h"
 
 namespace zucchini {
 
@@ -200,6 +206,11 @@ bool ApplyElement(ExecutableType exe_type,
 status::Code ApplyBuffer(ConstBufferView old_image,
                          const EnsemblePatchReader& patch_reader,
                          MutableBufferView new_image) {
+  if (new_image.size() != patch_reader.header().new_size) {
+    LOG(ERROR) << "Invalid new_image: size " << new_image.size()
+               << " != expected " << patch_reader.header().new_size << ".";
+    return status::kStatusInvalidNewImage;
+  }
   if (!patch_reader.CheckOldFile(old_image)) {
     LOG(ERROR) << "Invalid old_image.";
     return status::kStatusInvalidOldImage;

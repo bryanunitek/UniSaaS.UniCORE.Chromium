@@ -128,6 +128,7 @@
 <translation id="1437543266176261764">Изпълнява се в(ъв) <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Избиране на устройство</translation>
 <translation id="1455845192930279203">Искате ли да изтеглите „<ph name="FILE_NAME" />“ (<ph name="FILE_SIZE" />) от <ph name="DOWNLOAD_DOMAIN" /> въпреки това?</translation>
+<translation id="1458392174670503936">Персонализирайте Chrome и имайте достъп до всичко</translation>
 <translation id="1460751212339734034">Пестете време, въвеждайте по-малко</translation>
 <translation id="146522654774760805">Пароли и автоматично попълване</translation>
 <translation id="1466383950273130737">Изберете език за Chrome</translation>
@@ -202,7 +203,6 @@
 <translation id="1779766957982586368">Затваряне на прозореца</translation>
 <translation id="1780023393214832643">Пароли, запазени в профила <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Винаги скрито</translation>
-<translation id="1791662854739702043">Инсталиран</translation>
 <translation id="1792959175193046959">Променете стандартното местоположение за изтегляне по всяко време</translation>
 <translation id="1796666869097395659">Намалете раздела, за да се върнете към него по-късно</translation>
 <translation id="1799920918471566157">Съвети за Chrome</translation>
@@ -298,6 +298,7 @@
 <translation id="2158475082070321257">Копиране на връзката към откроения текст</translation>
 <translation id="2163089732491971196">Въведете пропуска си, за да използвате и запазвате данните от Chrome в профила си в Google</translation>
 <translation id="2164015935042801524">Кликнете с десния бутон тук, за да видите разделите вертикално</translation>
+<translation id="216428714472334158">Попитайте Gemini каквото и да е – вече от лентата с инструменти</translation>
 <translation id="2166228530126694506">Версия <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Функцията за описания на изображенията е изключена</translation>
 <translation id="2172905120685242547">Да се затвори ли прозорецът?</translation>
@@ -422,7 +423,6 @@
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) незабавно ще загуби достъп до групата раздели „<ph name="GROUP_NAME" />“ и вече няма да може да взаимодейства с вас в услугите на Google.</translation>
 <translation id="2581165646603367611">Така ще се изчистят „бисквитките“, кешът и другата информация от сайтове, която не е важна за Chrome.</translation>
 <translation id="2587052924345400782">Налице е по-нова версия</translation>
-<translation id="2593272815202181319">Непропорционален</translation>
 <translation id="2604138917550693049">Търсене на изображението с Google Обектив</translation>
 <translation id="2604446170045642109">От настройките можете да изключите тъмната тема за сайтовете.</translation>
 <translation id="2605017215201958293">Слушане на тази страница с AI</translation>
@@ -700,7 +700,6 @@
 <translation id="3737319253362202215">Настройки за превод</translation>
 <translation id="3738139272394829648">Търсене чрез докосване</translation>
 <translation id="3739455665973395693">В профила ви в Google няма компрометирани пароли</translation>
-<translation id="3739899004075612870">Отметката бе запазена в/ъв <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Уверете се, че имате доверие на този сайт</translation>
 <translation id="3740525748616366977">На това устройство не може да се търси с глас</translation>
 <translation id="3749289110408117711">Име на файла</translation>
@@ -722,12 +721,10 @@
 <translation id="3810973564298564668">Управление</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> изтегляния бяха изтрити</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Прикачване на файлове</translation>
 <translation id="38243391581572867">Обектив не е налице за този профил.</translation>
 <translation id="38258275871320156">Налице само за малки прозорци</translation>
 <translation id="3826529618131025925">Долен лист с помощ и указания за включване на известията със съвети</translation>
 <translation id="3845098929839618392">Отваряне в раздел „инкогнито“</translation>
-<translation id="3847319713229060696">Помогнете за всеобщото подобряване на сигурността в мрежата</translation>
 <translation id="385051799172605136">Назад</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> вгражда съдържание от <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Моля, проверете дали този доставчик е валиден или опитайте отново по-късно</translation>
@@ -747,7 +744,6 @@
 <translation id="3908347685661140825"><ph name="TAB_TITLE" /> – избран раздел, чийто звук е спрян</translation>
 <translation id="3911609878849982353">Сортиране от Я до А</translation>
 <translation id="3924911262913579434">Режимът „<ph name="SAFE_BROWSING_MODE" />“ е включен</translation>
-<translation id="3927692899758076493">Безсерифен</translation>
 <translation id="3931947361983910192">последните 4 седмици</translation>
 <translation id="393697183122708255">Не е налице активирано гласово търсене</translation>
 <translation id="3941718885865495207">Долен лист за включване в Chrome Finds</translation>
@@ -782,7 +778,6 @@
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> стандартен раздел с нова активност в споделените групи раздели}other{<ph name="TABS_COUNT_MANY" /> стандартни раздела с нова активност в споделените групи раздели}}</translation>
 <translation id="405365679581583349">Актуализиране на услугите за Google Play</translation>
 <translation id="405399507749852140">Получаване на сигнали при понижение на цената в който и да е сайт</translation>
-<translation id="4056223980640387499">Сепия</translation>
 <translation id="4062305924942672200">Правна информация</translation>
 <translation id="4072805772816336153">Опитайте отново по-късно</translation>
 <translation id="4084682180776658562">Отметка</translation>
@@ -791,7 +786,6 @@
 <translation id="4095146165863963773">Да се изтрият ли данните на приложенията?</translation>
 <translation id="4095483462103784441">Създаване на нова група раздели</translation>
 <translation id="4098552968111329864">За да защити работата ви в Chrome, организацията ви ще може да преглежда или управлява определена информация, когато сте влезли в профила си в браузъра</translation>
-<translation id="4105527135143631701">Предупреждението за актуализиране на Google Мениджър на пароли е отворено</translation>
 <translation id="4107207375883769436">Може да е необходимо организацията ви да вижда и управлява данните за сърфирането в служебния ви потребителски профил, като например историята на сърфиране и паролите ви</translation>
 <translation id="4112868928070921050">Подкана за даване на съгласие за свързване на Google Workspace с услугите на Търсене</translation>
 <translation id="4113030288477039509">Управлява се от администратора ви</translation>
@@ -807,7 +801,6 @@
 <translation id="4150903149492129817">Вижте новия облик на Chrome, създаден с цел удобство</translation>
 <translation id="4162867837470729563">Списъкът с опции за споделяне е отворен върху целия екран.</translation>
 <translation id="4165077084524712774">Още инструменти</translation>
-<translation id="4169156312706405526">Прикачване на файлове от Диск</translation>
 <translation id="4170577491341606575">Нещата ви се извличат…</translation>
 <translation id="4172051516777682613">Показване винаги</translation>
 <translation id="4176838562184310003">Chrome не се затвори правилно и може да опита да възстанови загубените ви прозорци и раздели. Някои прозорци може да бъдат намалени при възстановяването.</translation>
@@ -862,7 +855,9 @@
 <translation id="4320177379694898372">Няма връзка с интернет</translation>
 <translation id="4326079409704643112">Потвърдете, че сте вие, за да използвате и запазвате данните от Chrome в профила си в Google</translation>
 <translation id="4335835283689002019">„Безопасно сърфиране“ е изключено</translation>
+<translation id="4340891501470176587">Влезте в профила си в Chrome, за да получите своите отметки, пароли и др. на всичките си устройства</translation>
 <translation id="4343250402091037179">За да търсите в конкретен сайт или в част от Chrome, въведете съответния пряк път в адресната лента и натиснете предпочитаната от вас клавишна комбинация.</translation>
+<translation id="4349691813584114052">Разделите не могат да се отворят отново</translation>
 <translation id="4351244548802238354">Затваряне на диалоговия прозорец</translation>
 <translation id="4352287748243729941">Да се използва ли паролата ви за <ph name="PROVIDER" />?</translation>
 <translation id="4355272626458588338">Можете да се върнете на важна за вас страница, като добавите отметка</translation>
@@ -902,7 +897,6 @@
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 отметка}other{# отметки}}</translation>
 <translation id="4464892890754749268">Изтрийте историята си на сърфиране с едно докосване</translation>
 <translation id="4478161224666880173">Можете да използвате профила си в(ъв) <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> на този сайт. За да продължите, влезте в(ъв) <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Модулът „<ph name="MODULE" />“ за Chrome се инсталира…</translation>
 <translation id="4487967297491345095">Всички данни на приложението Chrome ще се изтрият за постоянно. Това включва всички файлове, настройки, профили, бази от данни и др.</translation>
 <translation id="4494806687727322324">Запазването на паролите е включено от администратора ви</translation>
 <translation id="4508528996305412043">Менюто на картата за емисията е отворено</translation>
@@ -931,7 +925,6 @@
 <translation id="4592634244097223647">Попитайте Google за това изображение</translation>
 <translation id="4594952190837476234">Тази офлайн страница е от <ph name="CREATION_TIME" /> и може да се различава от онлайн версията.</translation>
 <translation id="4595237294768457124">Отворете нов раздел в браузъра.</translation>
-<translation id="4595276580892809760">Прикачване на изображения от галерията</translation>
 <translation id="4595805675102978678">Грешка в профила в Google</translation>
 <translation id="4599585406846903742">Изглед на една страница</translation>
 <translation id="4601095002996233687">Задълбочено сканиране за подозрителни изтегляния.</translation>
@@ -942,6 +935,7 @@
 <translation id="4628972300801601502">360-градусово стереоскопично</translation>
 <translation id="4634124774493850572">Използване на паролата</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{1 парола и други елементи са запазени само на това устройство. За да ги използвате на другите си устройства, запазете ги в профила си в Google.}other{# пароли и други елементи са запазени само на това устройство. За да ги използвате на другите си устройства, запазете ги в профила си в Google.}}</translation>
+<translation id="4634967805680719927">Gemini и Chrome се нуждаят от разрешение, за да използват камерата ви</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{1 компрометирана парола}other{# компрометирани пароли}}</translation>
 <translation id="4641919525231168205">Към следващата страница</translation>
 <translation id="4642472735733036929">Проследяването на цената спря</translation>
@@ -1005,7 +999,6 @@
 <translation id="4850886885716139402">Изглед</translation>
 <translation id="4860895144060829044">Обаждане</translation>
 <translation id="4864369630010738180">Извършва се влизане...</translation>
-<translation id="4866368707455379617">Модулът „<ph name="MODULE" />“ за Chrome не може да се инсталира</translation>
 <translation id="4875775213178255010">Предложения за съдържание</translation>
 <translation id="4876880121961092787">Скриване на лентата на отметките</translation>
 <translation id="4877678010818027629">Влизане в режим „инкогнито“</translation>
@@ -1044,6 +1037,7 @@
 <translation id="4996042648402406470">Получаване</translation>
 <translation id="4996095658297597226">Искате ли да използвате предложената парола?</translation>
 <translation id="4996275162531289114">Най-надеждната защита от Google при сърфиране</translation>
+<translation id="4999530514893182271">Промяна на снимката на потребителския профил</translation>
 <translation id="5007392906805964215">Преглед</translation>
 <translation id="5010886807652684893">Детайлен изглед</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> иска да се свърже</translation>
@@ -1259,7 +1253,6 @@
 <translation id="5865733239029070421">Автоматично изпраща до Google статистически данни за използването на Chrome и сигнали за сривове</translation>
 <translation id="5869522115854928033">Запазени пароли</translation>
 <translation id="5870416898561279542">Дублираните раздели и групи или тези, които не са използвани от <ph name="DAYS_INACTIVE" /> дни, се преместват тук<ph name="AUTODELETE_SECTION" />. Можете да промените това по всяко време от „<ph name="DECLUTTER_SETTINGS_TITLE" />“.</translation>
-<translation id="5882488054564514114">Влезте в профила си, за да получите достъп до данните си на всичките си устройства и да персонализирате практическата си работа.</translation>
 <translation id="5885378508678660271">Известия <ph name="SEPARATOR" /> Chrome премахна тези разрешения, защото сайтът е опасен</translation>
 <translation id="5895138241574237353">Рестартиране</translation>
 <translation id="5896944002928653773">Долният лист с отказ от отговорност за корпоративните сигнали е затворен</translation>
@@ -1289,7 +1282,6 @@
 <translation id="6022659036123304283">Персонализирайте Chrome според вкуса си</translation>
 <translation id="6023820583797130428">Отворете менюто, за да се върнете назад</translation>
 <translation id="6026538407078977628">Разгъване на цял екран</translation>
-<translation id="6027619584715411062">Влезте в профила си, за да имате достъп до своите отметки, пароли и др. на всичките си устройства.</translation>
 <translation id="6039379616847168523">Преминаване към следващия раздел</translation>
 <translation id="6040143037577758943">Затваряне</translation>
 <translation id="604124094241169006">Автоматично</translation>
@@ -1473,7 +1465,6 @@
 <translation id="6636623428211296678">Разгледайте още настройки по-долу или завършете сега</translation>
 <translation id="6637100877383020115">С цел подобряване на приложението Chrome изпраща до Google данни за употребата и сривовете. <ph name="BEGIN_UMA_LINK" />Управление<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Най-важните ви неща, достъпни директно в лентата с инструменти в долната част. Можете да превключите обратно по всяко време от <ph name="BEGIN_LINK" />настройките<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Прикачване на разделите</translation>
 <translation id="6647441008198474441">Посещаваните от вас URL адреси се изпращат до Google с цел предвиждане на следващите страници, които е възможно да посетите</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 и още <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}other{<ph name="CONTACT_PREVIEW" />\u2026 и още <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" />}}</translation>
 <translation id="6659594942844771486">Tab</translation>
@@ -1520,7 +1511,6 @@
 <translation id="6815692190508268848">Предпочитанията ви за облика са приложени</translation>
 <translation id="6817747507826986771">Бързо споделяне на страницата. За да редактирате този пряк път, докоснете и задръжте.</translation>
 <translation id="6820686453637990663">Код за сигурност</translation>
-<translation id="6820942662346226299">Предупреждението за актуализиране на Google Мениджър на пароли е затворено</translation>
 <translation id="6824933543577433709">Долният лист със скорошна активност е затворен</translation>
 <translation id="6828070228333235514">Проследяване на цената: Спиране</translation>
 <translation id="6830728435402077660">Няма защита</translation>
@@ -1575,6 +1565,7 @@
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Устройство</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Вижте <ph name="TABS_COUNT_ONE" /> раздел с нова активност в споделените групи раздели}other{Вижте <ph name="TABS_COUNT_MANY" /> раздела с нова активност в споделените групи раздели}}</translation>
+<translation id="6970220839340059505">Разделът не може да се отвори отново</translation>
 <translation id="6971555615916967190">Листът с предпочитания за режима на четене е отворен на половината височина</translation>
 <translation id="6971862865055170158">Отхвърляне</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" /> – нов или актуализиран раздел</translation>
@@ -1926,7 +1917,6 @@
 <translation id="8236917170563564587">Споделяне на този раздел</translation>
 <translation id="8243077599929149377">Добавете потребителското си име</translation>
 <translation id="8244387390464017490">Персонализ. на новия раздел</translation>
-<translation id="8244444485683708655">Прикачване на снимка от камерата</translation>
 <translation id="8250920743982581267">Документи</translation>
 <translation id="8254205582828322729">Докоснете „Запазване“, за да използвате лесно тази парола следващия път, когато влезете в профила си.</translation>
 <translation id="8257429805444572809">Отписахте се от <ph name="DOMAIN" /></translation>
@@ -2023,7 +2013,6 @@
 <translation id="8570677896027847510">Файлът не може да бъде изтеглен по сигурен начин</translation>
 <translation id="8571213806525832805">Последните 4 седмици</translation>
 <translation id="8580435650274205305">Дата на валидност, задължителна</translation>
-<translation id="8584698523080138290">Вземете Chrome със себе си</translation>
 <translation id="8585103689515290060">Услуги за автоматично попълване</translation>
 <translation id="8586116786993312006">Докоснете, за да изтриете данните за сърфирането в Chrome</translation>
 <translation id="859046281437143747">Проследявайте цени от бутона „Още опции“</translation>
@@ -2099,12 +2088,10 @@
 <translation id="8866771569205959287">Предпочитани езици, преводи</translation>
 <translation id="886968456388055613">Филтриране по потребител, който е сърфирал</translation>
 <translation id="8872506776304248286">Отваряне в прилож.</translation>
-<translation id="8876112961028111440">Влезте в профила си, за да получите достъп до отметките, паролите, информацията си за автоматично попълване и др. на всичките си устройства.</translation>
 <translation id="8880275451109933094">Изглед на две страници</translation>
 <translation id="8890668505403261809">Търсете в разделите си в режим „инкогнито“</translation>
 <translation id="8892234476517513962">Вече сте влезли в профила си</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" /> – избран раздел в режим „инкогнито“, който записва</translation>
-<translation id="8898822736010347272">Изпраща до Google URL адресите на някои от посетените от вас страници, ограничена системна информация и част от съдържанието на страниците, за да помага за откриването на нови заплахи и да защитава всички потребители на мрежата.</translation>
 <translation id="8903921497873541725">Увеличаване на мащаба</translation>
 <translation id="8909135823018751308">Споделяне…</translation>
 <translation id="8918299437379122615">Споделяне на връзка към страницата с резултати от търсенето за следната заявка: „<ph name="SEARCH_QUERY" />“. Източник: <ph name="PAGE_URL" /></translation>

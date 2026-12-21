@@ -36,9 +36,7 @@ function addPrivacyChildRoutes(r: Partial<SettingsRoutes>) {
       r.PRIVACY.createChild('/clearBrowserData', 'cr:delete');
   r.CLEAR_BROWSER_DATA.isNavigableDialog = true;
 
-  const visibility = pageVisibility || {};
-
-  if (visibility.safetyHub !== false) {
+  if (pageVisibility.safetyHub) {
     r.SAFETY_HUB = r.PRIVACY.createChild('/safetyCheck');
   }
 
@@ -238,13 +236,11 @@ function createRoutes(): SettingsRoutes {
     r.SEARCH_ENGINES = r.SEARCH.createChild('/searchEngines');
   }
 
-  const visibility = pageVisibility || {};
-
   if (isSettingsRefresh2026Enabled) {
-    if (visibility.home !== false) {
+    if (pageVisibility.home) {
       addSharedPeopleRoutes(r, r.BASIC);
     }
-  } else if (visibility.people !== false) {
+  } else if (pageVisibility.people) {
     let peopleIcon = 'settings:person';
     // <if expr="_google_chrome">
     peopleIcon = 'settings-internal:google-g';
@@ -255,7 +251,7 @@ function createRoutes(): SettingsRoutes {
     addSharedPeopleRoutes(r, r.PEOPLE);
   }
 
-  if (visibility.ai !== false && loadTimeData.getBoolean('showAiPage')) {
+  if (pageVisibility.ai && loadTimeData.getBoolean('showAiPage')) {
     r.AI = r.BASIC.createSection(
         '/ai', 'ai', loadTimeData.getString('aiPageTitle'),
         'settings20:button-magic');
@@ -295,14 +291,23 @@ function createRoutes(): SettingsRoutes {
           r.AI.createChild('/ai/suggestions', 'settings20:button-auto');
     }
     if (loadTimeData.getBoolean('showInlineCueMenuControl')) {
-      r.INLINE_CUE_MENU =
-          r.AI.createChild('/ai/inlineCueMenu', 'settings20:text-select-end');
+      r.INLINE_CUE_MENU = r.AI.createChild(
+          '/ai/inlineCueMenu',
+          isSettingsRefresh2026Enabled ? 'settings20:text-analysis' :
+                                         'settings20:text-select-end');
     }
     if (loadTimeData.getBoolean('showSkillsSettingPage')) {
       r.SKILLS = r.AI.createChild('/ai/skills', 'settings20:flash-on-filled');
     }
-    if (loadTimeData.getBoolean('showDictationControl')) {
+    if (loadTimeData.getBoolean('showDictationPage')) {
       r.DICTATION = r.AI.createChild('/ai/dictation', 'privacy:mic');
+    }
+    if (loadTimeData.getBoolean('showVoiceFeaturesPage')) {
+      let voiceFeaturesIcon = 'privacy:mic';
+      // <if expr="_google_chrome">
+      voiceFeaturesIcon = 'settings-internal:audio-spark';
+      // </if>
+      r.VOICE_FEATURES = r.AI.createChild('/ai/voice', voiceFeaturesIcon);
     }
     if (loadTimeData.getBoolean('showAgentsSettings')) {
       // TODO(crbug.com/593046030): Use a dedicated Agents icon once finalized.
@@ -316,7 +321,7 @@ function createRoutes(): SettingsRoutes {
     // </if>
   }
 
-  if (visibility.appearance !== false) {
+  if (pageVisibility.appearance) {
     r.APPEARANCE = r.BASIC.createSection(
         '/appearance', 'appearance',
         loadTimeData.getString('appearancePageTitle'), 'settings:palette');
@@ -325,7 +330,7 @@ function createRoutes(): SettingsRoutes {
     }
   }
 
-  if (visibility.yourSavedInfo !== false) {
+  if (pageVisibility.yourSavedInfo) {
     r.AUTOFILL = r.BASIC.createSection(
         '/autofill', 'yourSavedInfo',
         loadTimeData.getString('autofillPageTitle'),
@@ -358,7 +363,7 @@ function createRoutes(): SettingsRoutes {
     // </if>
   }
 
-  if (visibility.privacy !== false) {
+  if (pageVisibility.privacy) {
     r.PRIVACY = r.BASIC.createSection(
         '/privacy', 'privacy', loadTimeData.getString('privacyPageTitle'),
         'settings:security');
@@ -366,14 +371,14 @@ function createRoutes(): SettingsRoutes {
   }
 
   // <if expr="not is_chromeos">
-  if (!isSettingsRefresh2026Enabled && visibility.defaultBrowser !== false) {
+  if (!isSettingsRefresh2026Enabled && pageVisibility.defaultBrowser) {
     r.DEFAULT_BROWSER = r.BASIC.createSection(
         '/defaultBrowser', 'defaultBrowser',
         loadTimeData.getString('defaultBrowser'), 'settings:web-asset');
   }
   // </if>
 
-  if (!isSettingsRefresh2026Enabled && visibility.onStartup !== false) {
+  if (!isSettingsRefresh2026Enabled && pageVisibility.onStartup) {
     r.ON_STARTUP = r.BASIC.createSection(
         '/onStartup', 'onStartup', loadTimeData.getString('onStartup'),
         'settings:power-settings-new');
@@ -382,7 +387,7 @@ function createRoutes(): SettingsRoutes {
   // Advanced Routes
   r.ADVANCED = new Route('/advanced');
 
-  if (visibility.languages !== false) {
+  if (pageVisibility.languages) {
     r.LANGUAGES = r.ADVANCED.createSection(
         '/languages', 'languages', loadTimeData.getString('languagesPageTitle'),
         'settings:translate');
@@ -391,13 +396,13 @@ function createRoutes(): SettingsRoutes {
     // </if>
   }
 
-  if (!isSettingsRefresh2026Enabled && visibility.downloads !== false) {
+  if (!isSettingsRefresh2026Enabled && pageVisibility.downloads) {
     r.DOWNLOADS = r.ADVANCED.createSection(
         '/downloads', 'downloads', loadTimeData.getString('downloadsPageTitle'),
         'settings:download');
   }
 
-  if (visibility.a11y !== false) {
+  if (pageVisibility.a11y) {
     r.ACCESSIBILITY = r.ADVANCED.createSection(
         '/accessibility', 'a11y', loadTimeData.getString('a11yPageTitle'),
         'settings:accessibility');
@@ -411,7 +416,7 @@ function createRoutes(): SettingsRoutes {
     }
   }
 
-  if (isSettingsRefresh2026Enabled && visibility.general !== false) {
+  if (isSettingsRefresh2026Enabled && pageVisibility.general) {
     r.GENERAL = r.ADVANCED.createSection(
         '/general', 'general', loadTimeData.getString('generalPageTitle'),
         'cr:settings-filled');
@@ -423,14 +428,14 @@ function createRoutes(): SettingsRoutes {
   }
 
   // <if expr="not is_chromeos">
-  if (!isSettingsRefresh2026Enabled && visibility.system !== false) {
+  if (!isSettingsRefresh2026Enabled && pageVisibility.system) {
     r.SYSTEM = r.ADVANCED.createSection(
         '/system', 'system', loadTimeData.getString('systemPageTitle'),
         'settings:build');
   }
   // </if>
 
-  if (!isSettingsRefresh2026Enabled && visibility.reset !== false) {
+  if (!isSettingsRefresh2026Enabled && pageVisibility.reset) {
     r.RESET = r.ADVANCED.createSection(
         '/reset', 'reset', loadTimeData.getString('resetPageTitle'),
         'settings:restart-alt');
@@ -441,7 +446,7 @@ function createRoutes(): SettingsRoutes {
     r.TRIGGERED_RESET_DIALOG.isNavigableDialog = true;
   }
 
-  if (visibility.performance !== false) {
+  if (pageVisibility.performance) {
     r.PERFORMANCE = r.BASIC.createSection(
         '/performance', 'performance',
         loadTimeData.getString('performancePageTitle'), 'settings:speed');

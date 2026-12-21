@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-const INLINE_UPLOAD_MAX_BYTES = 1_048_576;  // 1 MiB
-const CACHE_TTL_MS = 5 * 60 * 1000;         // 5 minutes
+const MAX_UPLOAD_RESPONSE_BYTES = 1_048_576;  // 1 MiB
+const CACHE_TTL_MS = 5 * 60 * 1000;           // 5 minutes
 const DEFAULT_UPLOAD_FETCH_TIMEOUT_MS = 10_000;
 const DEFAULT_CREATE_CONTEXT_DEADLINE_MS = 15_000;
 const SESSION_KEY_PREFIX = 'glic_tab_ctx:';
@@ -16,8 +16,12 @@ const TINK_AES_GCM_TYPE_URL =
 // assistant.lamda enum values:
 const FILE_TYPE_ANNOTATED_PAGE_CONTENT = 18;
 const FILE_SOURCE_BROWSER_CONTEXT = 7;
+const PROCESSING_STATUS_UNSPECIFIED = 0;
 const PROCESSING_STATUS_SUCCESS = 1;
 const PROCESSING_STATUS_IN_PROGRESS = 2;
+
+// google.rpc.Code values:
+const RPC_STATUS_UNAUTHENTICATED = 16;
 
 // Scotty Multiverse Push headers for bard-storage uploads.
 const SCOTTY_PUSH_ID = 'feeds/mcudyrk2a4khkz';
@@ -31,10 +35,10 @@ export interface SharedTabAttachmentContent {
     serializedKeyset: string,
   };
   blob: {
-    blobId?: string,
-          fileType: 'FILE_TYPE_ANNOTATED_PAGE_CONTENT',
-          mimeType: typeof APC_MIME_TYPE,
-          fileSource: 'FILE_SOURCE_BROWSER_CONTEXT',
+    blobId: string,
+    fileType: 'FILE_TYPE_ANNOTATED_PAGE_CONTENT',
+    mimeType: typeof APC_MIME_TYPE,
+    fileSource: 'FILE_SOURCE_BROWSER_CONTEXT',
     cacheKey?: string,
   };
 }
@@ -62,7 +66,7 @@ interface CachedTabUploadEntry {
   sha256Hex: string;
   referenceId?: string;
   cacheKey?: string;
-  blobId?: string;
+  blobId: string;
   serializedKeyset: string;
   uploadedAtMs: number;
 }
@@ -360,9 +364,8 @@ async function encryptApcWithTinkAesGcm(apcBytes: Uint8Array): Promise<{
 }
 
 function buildWebProcessFileRequest(params: {
-  encryptedBytes: Uint8Array,
   serializedKeysetBytes: Uint8Array,
-  scottyBlobId?: string,
+  scottyBlobId: string,
 }): Uint8Array {
   // EncryptionMetadata: is_encrypted = 1 (true), serialized_keyset = 2.
   const encryptionMetadata = concatBytes([
@@ -370,44 +373,22 @@ function buildWebProcessFileRequest(params: {
     encodeBytesField(2, params.serializedKeysetBytes),
   ]);
 
-  const attachmentFields: Uint8Array[] = [];
-  if (params.scottyBlobId) {
-    // Blob: blob_id = 1, file_type = 2 (18), file_source = 3 (7), mime_type
-    // = 4.
-    const blobProto = concatBytes([
-      encodeStringField(1, params.scottyBlobId),
-      encodeVarintField(2, FILE_TYPE_ANNOTATED_PAGE_CONTENT),
-      encodeVarintField(3, FILE_SOURCE_BROWSER_CONTEXT),
-      encodeStringField(4, APC_MIME_TYPE),
-    ]);
-    attachmentFields.push(encodeBytesField(1, blobProto));
-  }
-  attachmentFields.push(encodeStringField(2, APC_ATTACHMENT_NAME));
-  attachmentFields.push(encodeBytesField(10, encryptionMetadata));
+  // Blob: blob_id = 1, file_type = 2 (18), file_source = 3 (7), mime_type = 4.
+  const blobProto = concatBytes([
+    encodeStringField(1, params.scottyBlobId),
+    encodeVarintField(2, FILE_TYPE_ANNOTATED_PAGE_CONTENT),
+    encodeVarintField(3, FILE_SOURCE_BROWSER_CONTEXT),
+    encodeStringField(4, APC_MIME_TYPE),
+  ]);
 
-  if (!params.scottyBlobId) {
-    // FileRawContents: file_bytes = 1, mime_type = 2, file_source = 3 (7).
-    const fileRawContents = concatBytes([
-      encodeBytesField(1, params.encryptedBytes),
-      encodeStringField(2, APC_MIME_TYPE),
-      encodeVarintField(3, FILE_SOURCE_BROWSER_CONTEXT),
-    ]);
-    attachmentFields.push(encodeBytesField(11, fileRawContents));
-  }
+  const attachmentFields: Uint8Array[] = [
+    encodeBytesField(1, blobProto),
+    encodeStringField(2, APC_ATTACHMENT_NAME),
+    encodeBytesField(10, encryptionMetadata),
+  ];
 
   // WebProcessFileRequest: attachment = 1.
   return encodeBytesField(1, concatBytes(attachmentFields));
-}
-
-function frameGrpcWebPayload(payload: Uint8Array): Uint8Array {
-  const framed = new Uint8Array(5 + payload.length);
-  framed[0] = 0x00;
-  framed[1] = (payload.length >>> 24) & 0xff;
-  framed[2] = (payload.length >>> 16) & 0xff;
-  framed[3] = (payload.length >>> 8) & 0xff;
-  framed[4] = payload.length & 0xff;
-  framed.set(payload, 5);
-  return framed;
 }
 
 class AuthRequiredError extends Error {
@@ -424,25 +405,40 @@ interface ProtoField {
   bytesValue?: Uint8Array;
 }
 
+// Decodes an unsigned 64-bit protobuf varint into its low 32 bits. Tracks
+// `overflowUint32` separately so callers can reject >32-bit tags and lengths
+// while still allowing 10-byte sign-extended negative `int32` varints (such as
+// `google.rpc.Status.code`) to be narrowed back via `| 0`.
 function readVarint(buf: Uint8Array, start: number): {
   value: number,
+  overflowUint32: boolean,
   nextOffset: number,
 } {
   let result = 0;
+  let overflowUint32 = false;
   let shift = 0;
   let offset = start;
   while (offset < buf.length) {
     const byte = buf[offset++]!;
-    if (shift < 32) {
+    if (shift < 28) {
       result = (result | ((byte & 0x7f) << shift)) >>> 0;
+    } else if (shift === 28) {
+      if ((byte & 0x70) !== 0) {
+        overflowUint32 = true;
+      }
+      result = (result | ((byte & 0x0f) << 28)) >>> 0;
+    } else {
+      if (shift === 63 && (byte & 0xfe) !== 0) {
+        throw new Error('Malformed protobuf varint');
+      }
+      if ((byte & 0x7f) !== 0) {
+        overflowUint32 = true;
+      }
     }
     if ((byte & 0x80) === 0) {
-      return {value: result, nextOffset: offset};
+      return {value: result, overflowUint32, nextOffset: offset};
     }
     shift += 7;
-    if (shift > 64) {
-      throw new Error('Malformed protobuf varint');
-    }
   }
   throw new Error('Truncated protobuf varint');
 }
@@ -455,8 +451,8 @@ function decodeProtoFields(buf: Uint8Array): ProtoField[] {
     offset = tagInfo.nextOffset;
     const fieldNumber = tagInfo.value >>> 3;
     const wireType = tagInfo.value & 0x07;
-    if (fieldNumber === 0) {
-      throw new Error('Invalid protobuf field number 0');
+    if (tagInfo.overflowUint32 || fieldNumber === 0) {
+      throw new Error('Invalid protobuf field tag');
     }
     if (wireType === 0) {
       const valInfo = readVarint(buf, offset);
@@ -470,10 +466,10 @@ function decodeProtoFields(buf: Uint8Array): ProtoField[] {
     } else if (wireType === 2) {
       const lenInfo = readVarint(buf, offset);
       offset = lenInfo.nextOffset;
-      const end = offset + lenInfo.value;
-      if (end > buf.length) {
+      if (lenInfo.overflowUint32 || lenInfo.value > buf.length - offset) {
         throw new Error('Truncated length-delimited protobuf field');
       }
+      const end = offset + lenInfo.value;
       fields.push({
         fieldNumber,
         wireType,
@@ -492,103 +488,193 @@ function decodeProtoFields(buf: Uint8Array): ProtoField[] {
   return fields;
 }
 
-function checkGrpcStatusValue(statusVal: string): void {
-  if (statusVal === '16') {
-    throw new AuthRequiredError('gRPC UNAUTHENTICATED (16)');
+function isProtobufContentType(contentType: string|null): boolean {
+  const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+  return mediaType === 'application/x-protobuf';
+}
+
+async function readResponseBytesWithLimit(
+    response: Response, maxBytes: number): Promise<Uint8Array> {
+  if (!response.body) {
+    const buf = new Uint8Array(await response.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new Error('Upload response exceeded size limit');
+    }
+    return buf;
   }
-  if (statusVal !== '0') {
-    throw new Error(`gRPC error status: ${statusVal}`);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Upload response exceeded size limit');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return concatBytes(chunks);
+}
+
+// Decodes `google.rpc.Status.code` (field 1, signed int32 varint) from a
+// serialized `google.rpc.Status` message. Returns `undefined` if field 1 is
+// omitted (proto3 default OK = 0). Validates wire types on known `Status`
+// fields (`code = 1`, `message = 2`, `details = 3`).
+function parseRpcStatusCode(buf: Uint8Array): number|undefined {
+  let code: number|undefined;
+  for (const field of decodeProtoFields(buf)) {
+    if (field.fieldNumber === 1) {
+      if (field.wireType !== 0 || field.varintValue === undefined) {
+        throw new Error('Invalid google.rpc.Status code wire type');
+      }
+      code = field.varintValue | 0;
+    } else if (field.fieldNumber === 2 || field.fieldNumber === 3) {
+      if (field.wireType !== 2) {
+        throw new Error('Invalid google.rpc.Status field wire type');
+      }
+    }
+  }
+  return code;
+}
+
+// Best-effort extraction of `google.rpc.Status.code` from a non-200
+// OnePlatform ESF `application/x-protobuf` error body, which may be either a
+// bare `google.rpc.Status` (field 1 varint) or a `google.rpc.StreamBody`
+// carrying `status` (field 2 bytes).
+function tryExtractErrorRpcStatusCode(body: Uint8Array): number|undefined {
+  if (body.length === 0) {
+    return undefined;
+  }
+  try {
+    const fields = decodeProtoFields(body);
+    let bareStatusCode: number|undefined;
+    let hasStreamBodyField = false;
+    let hasStatusDetailsField = false;
+    let streamStatusCode: number|undefined;
+    for (const field of fields) {
+      if (field.fieldNumber === 1) {
+        if (field.wireType === 0 && field.varintValue !== undefined) {
+          bareStatusCode = field.varintValue | 0;
+        } else if (field.wireType === 2) {
+          hasStreamBodyField = true;
+        } else {
+          return undefined;
+        }
+      } else if (field.fieldNumber === 2) {
+        // Field 2 is length-delimited in both `google.rpc.Status` (`message`)
+        // and `google.rpc.StreamBody` (`status`).
+        if (field.wireType !== 2) {
+          return undefined;
+        }
+      } else if (field.fieldNumber === 3) {
+        if (field.wireType !== 2) {
+          return undefined;
+        }
+        hasStatusDetailsField = true;
+      } else if (field.fieldNumber === 15) {
+        if (field.wireType !== 2) {
+          return undefined;
+        }
+        hasStreamBodyField = true;
+      }
+    }
+    if (bareStatusCode !== undefined) {
+      // Reject conflicting wire shapes that mix bare Status and StreamBody.
+      return hasStreamBodyField ? undefined : bareStatusCode;
+    }
+    if (hasStatusDetailsField) {
+      // Either a bare `google.rpc.Status` with omitted `code` (OK = 0) and
+      // `details`, or a conflicting shape mixing `Status` and `StreamBody`.
+      return undefined;
+    }
+    for (const field of fields) {
+      if (field.fieldNumber === 2 && field.wireType === 2 && field.bytesValue) {
+        const code = parseRpcStatusCode(field.bytesValue);
+        if (code !== undefined) {
+          streamStatusCode = code;
+        }
+      }
+    }
+    return streamStatusCode;
+  } catch {
+    return undefined;
   }
 }
 
-function parseWebProcessFileResponseFrames(
-    body: Uint8Array, sawHeaderGrpcOk: boolean): {
+// Parses a OnePlatform ESF `$rpc` server-streaming `google.rpc.StreamBody`
+// response containing serialized `WebProcessFileResponse` messages:
+//   field 1 (repeated bytes): `messages` (serialized `WebProcessFileResponse`)
+//   field 2 (bytes): optional trailing/mid-stream `google.rpc.Status`
+//   field 15 (repeated bytes): ESF `noop` keepalive/padding (ignored)
+function parseWebProcessFileStreamBody(body: Uint8Array): {
   referenceId?: string,
   cacheKey?: string,
-  blobId?: string,
 } {
-  let offset = 0;
+  const messages: Uint8Array[] = [];
+  let streamStatusCode: number|undefined;
+
+  for (const field of decodeProtoFields(body)) {
+    if (field.fieldNumber === 1) {
+      if (field.wireType !== 2 || !field.bytesValue) {
+        throw new Error('Invalid StreamBody messages field wire type');
+      }
+      messages.push(field.bytesValue);
+    } else if (field.fieldNumber === 2) {
+      if (field.wireType !== 2 || !field.bytesValue) {
+        throw new Error('Invalid StreamBody status field wire type');
+      }
+      const code = parseRpcStatusCode(field.bytesValue);
+      if (code !== undefined) {
+        streamStatusCode = code;
+      }
+    }
+    // Ignore field 15 (`noop` keepalive/padding) and any unknown fields.
+  }
+
+  if (streamStatusCode === RPC_STATUS_UNAUTHENTICATED) {
+    throw new AuthRequiredError('ProcessFile StreamBody UNAUTHENTICATED (16)');
+  }
+  if (streamStatusCode !== undefined && streamStatusCode !== 0) {
+    throw new Error(`ProcessFile StreamBody error status: ${streamStatusCode}`);
+  }
+
   let referenceId: string|undefined;
   let cacheKey: string|undefined;
-  let blobId: string|undefined;
-  let sawDataMessage = false;
   let sawSuccessStatus = false;
-  let sawGrpcStatusZero = sawHeaderGrpcOk;
 
-  while (offset < body.length) {
-    if (offset + 5 > body.length) {
-      throw new Error('Truncated gRPC-Web frame header');
-    }
-    const flag = body[offset]!;
-    const frameLen =
-        (((body[offset + 1]! << 24) >>> 0) + (body[offset + 2]! << 16) +
-         (body[offset + 3]! << 8) + body[offset + 4]!) >>>
-        0;
-    offset += 5;
-    if (offset + frameLen > body.length) {
-      throw new Error('Truncated gRPC-Web frame payload');
-    }
-    const frameBytes = body.subarray(offset, offset + frameLen);
-    offset += frameLen;
-
-    if (flag === 0x80) {
-      const trailerText = utf8Decoder.decode(frameBytes);
-      for (const rawLine of trailerText.split(/\r?\n/)) {
-        const colonIdx = rawLine.indexOf(':');
-        if (colonIdx <= 0) {
-          continue;
-        }
-        const key = rawLine.slice(0, colonIdx).trim().toLowerCase();
-        const val = rawLine.slice(colonIdx + 1).trim();
-        if (key === 'grpc-status') {
-          checkGrpcStatusValue(val);
-          sawGrpcStatusZero = true;
-        }
-      }
-      continue;
-    }
-
-    if (flag !== 0x00) {
-      throw new Error(`Unsupported gRPC-Web frame flag: ${flag}`);
-    }
-
-    sawDataMessage = true;
-    for (const field of decodeProtoFields(frameBytes)) {
+  for (const messageBytes of messages) {
+    for (const field of decodeProtoFields(messageBytes)) {
       if (field.fieldNumber === 1 && field.bytesValue) {
-        // FileAttachment: file_id = 1 (FileID: blob_id = 11 -> BlobID:
-        // blob_id = 1), status = 5 (util.StatusProto), reference_id = 6.
+        // FileAttachment: status = 5 (util.StatusProto), reference_id = 6.
         for (const attField of decodeProtoFields(field.bytesValue)) {
-          if (attField.fieldNumber === 1 && attField.bytesValue) {
-            for (const fileIdField of decodeProtoFields(attField.bytesValue)) {
-              if (fileIdField.fieldNumber === 11 && fileIdField.bytesValue) {
-                for (const blobIdField of decodeProtoFields(
-                         fileIdField.bytesValue)) {
-                  if (blobIdField.fieldNumber === 1 && blobIdField.bytesValue) {
-                    const decoded = utf8Decoder.decode(blobIdField.bytesValue);
-                    if (decoded) {
-                      blobId = decoded;
-                    }
-                  }
-                }
-              }
-            }
-          } else if (attField.fieldNumber === 5 && attField.bytesValue) {
+          if (attField.fieldNumber === 5 && attField.bytesValue) {
             // util.StatusProto: code = 1, canonical_code = 6.
             let statusCode = 0;
             let canonicalCode = 0;
             for (const statusField of decodeProtoFields(attField.bytesValue)) {
               if (statusField.fieldNumber === 1 &&
                   statusField.varintValue !== undefined) {
-                statusCode = statusField.varintValue;
+                statusCode = statusField.varintValue | 0;
               } else if (
                   statusField.fieldNumber === 6 &&
                   statusField.varintValue !== undefined) {
-                canonicalCode = statusField.varintValue;
+                canonicalCode = statusField.varintValue | 0;
               }
             }
             if (statusCode !== 0 || canonicalCode !== 0) {
               throw new Error(
-                  `ProcessFile FileAttachment error status: ${statusCode}`);
+                  'ProcessFile FileAttachment error status: ' +
+                  `${statusCode || canonicalCode}`);
             }
           } else if (attField.fieldNumber === 6 && attField.bytesValue) {
             const decoded = utf8Decoder.decode(attField.bytesValue);
@@ -598,11 +684,15 @@ function parseWebProcessFileResponseFrames(
           }
         }
       } else if (field.fieldNumber === 3 && field.varintValue !== undefined) {
+        // The backend emits intermediate stream messages with `UNSPECIFIED` (0)
+        // or `IN_PROGRESS` (2) before the terminal `SUCCESS` (1) message.
         if (field.varintValue === PROCESSING_STATUS_SUCCESS) {
           sawSuccessStatus = true;
-        } else if (field.varintValue !== PROCESSING_STATUS_IN_PROGRESS) {
+        } else if (
+            field.varintValue !== PROCESSING_STATUS_IN_PROGRESS &&
+            field.varintValue !== PROCESSING_STATUS_UNSPECIFIED) {
           throw new Error(
-              `ProcessFile returned unexpected ProcessingStatus: ` +
+              'ProcessFile returned unexpected ProcessingStatus: ' +
               `${field.varintValue}`);
         }
       } else if (field.fieldNumber === 4 && field.bytesValue) {
@@ -619,11 +709,10 @@ function parseWebProcessFileResponseFrames(
     }
   }
 
-  if (!sawDataMessage || !sawSuccessStatus || !sawGrpcStatusZero ||
-      (!referenceId && !cacheKey && !blobId)) {
-    throw new Error('Incomplete gRPC-Web ProcessFile response');
+  if (!sawSuccessStatus || (!referenceId && !cacheKey)) {
+    throw new Error('Incomplete ProcessFile StreamBody response');
   }
-  return {referenceId, cacheKey, blobId};
+  return {referenceId, cacheKey};
 }
 
 function assertHttpsUploadUrl(rawUrl: string): void {
@@ -709,58 +798,78 @@ async function uploadToScottyOnce(
     body: encryptedBytes as BodyInit,
   });
   if (response.status === 401) {
+    await response.body?.cancel().catch(() => {});
     throw new AuthRequiredError('Scotty HTTP 401');
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`Scotty upload failed with HTTP ${response.status}`);
   }
-  const bodyText = await response.text();
-  return parseScottyBlobId(response, bodyText);
+  const responseBytes =
+      await readResponseBytesWithLimit(response, MAX_UPLOAD_RESPONSE_BYTES);
+  return parseScottyBlobId(response, utf8Decoder.decode(responseBytes));
 }
 
 async function sendProcessFileOnce(
-    grpcUrl: string, authToken: string, requestProto: Uint8Array,
+    rpcUrl: string, authToken: string, requestProto: Uint8Array,
     outerSignal?: AbortSignal): Promise<{
   referenceId?: string,
   cacheKey?: string,
-  blobId?: string,
 }> {
-  assertHttpsUploadUrl(grpcUrl);
-  const framedBody = frameGrpcWebPayload(requestProto);
-  const response = await fetch(grpcUrl, {
+  assertHttpsUploadUrl(rpcUrl);
+  const response = await fetch(rpcUrl, {
     method: 'POST',
     credentials: 'omit',
     redirect: 'error',
     signal: buildFetchSignal(outerSignal),
     headers: {
       'Authorization': `Bearer ${authToken}`,
-      'Content-Type': 'application/grpc-web+proto',
-      'X-Grpc-Web': '1',
-      'X-User-Agent': 'grpc-web-javascript/0.1',
+      'Content-Type': 'application/x-protobuf',
+      'Accept': 'application/x-protobuf',
     },
-    body: framedBody as BodyInit,
+    body: requestProto as BodyInit,
   });
   if (response.status === 401) {
+    await response.body?.cancel().catch(() => {});
     throw new AuthRequiredError('ProcessFile HTTP 401');
   }
-  const headerGrpcStatus = response.headers.get('grpc-status')?.trim();
-  if (headerGrpcStatus !== undefined && headerGrpcStatus.length > 0) {
-    checkGrpcStatusValue(headerGrpcStatus);
-  }
+  const contentType = response.headers.get('content-type');
+  const isProtoResponse = isProtobufContentType(contentType);
   if (!response.ok) {
-    throw new Error(`ProcessFile failed with HTTP ${response.status}`);
+    if (!isProtoResponse) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`ProcessFile failed with HTTP ${response.status}`);
+    }
+    const responseBytes =
+        await readResponseBytesWithLimit(response, MAX_UPLOAD_RESPONSE_BYTES);
+    const errorCode = tryExtractErrorRpcStatusCode(responseBytes);
+    if (errorCode === RPC_STATUS_UNAUTHENTICATED) {
+      throw new AuthRequiredError(
+          `ProcessFile HTTP ${response.status} UNAUTHENTICATED (16)`);
+    }
+    throw new Error(
+        errorCode !== undefined && errorCode !== 0 ?
+            `ProcessFile failed with HTTP ${response.status} ` +
+                `(rpc status ${errorCode})` :
+            `ProcessFile failed with HTTP ${response.status}`);
   }
-  const responseBytes = new Uint8Array(await response.arrayBuffer());
-  return parseWebProcessFileResponseFrames(
-      responseBytes, headerGrpcStatus === '0');
+  // Allow an omitted Content-Type on HTTP 200 (some test/proxy responses omit
+  // it), whereas non-200 above requires an explicit `application/x-protobuf`
+  // header so HTML/plain-text error pages are never parsed as protobuf.
+  if (contentType !== null && !isProtoResponse) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Unexpected ProcessFile Content-Type');
+  }
+  const responseBytes =
+      await readResponseBytesWithLimit(response, MAX_UPLOAD_RESPONSE_BYTES);
+  return parseWebProcessFileStreamBody(responseBytes);
 }
 
 async function executeUploadWithAuthRetry(
     documentId: string, encryptedBytes: Uint8Array,
     serializedKeysetBytes: Uint8Array, outerSignal?: AbortSignal): Promise<{
   referenceId?: string,
-  cacheKey?: string,
-  blobId?: string,
+  cacheKey?: string, blobId: string,
 }> {
   let scottyBlobId: string|undefined;
   let failedToken: string|undefined;
@@ -776,14 +885,17 @@ async function executeUploadWithAuthRetry(
           new DOMException('Upload aborted', 'AbortError');
     }
     try {
-      if (!scottyBlobId &&
-          encryptedBytes.byteLength > INLINE_UPLOAD_MAX_BYTES) {
+      if (!scottyBlobId) {
         scottyBlobId = await uploadToScottyOnce(
             config.uploadScottyUrl, config.authToken, encryptedBytes,
             outerSignal);
       }
+      // The browser omits `uploadGrpcUrl` when `skip_process_file` is enabled,
+      // so return the Scotty `blobId` directly without calling `ProcessFile`.
+      if (config.uploadGrpcUrl === undefined) {
+        return {blobId: scottyBlobId};
+      }
       const requestProto = buildWebProcessFileRequest({
-        encryptedBytes,
         serializedKeysetBytes,
         scottyBlobId,
       });
@@ -792,7 +904,7 @@ async function executeUploadWithAuthRetry(
       return {
         referenceId: result.referenceId,
         cacheKey: result.cacheKey,
-        blobId: result.blobId ?? scottyBlobId,
+        blobId: scottyBlobId,
       };
     } catch (err) {
       if (attempt === 0 && err instanceof AuthRequiredError &&
@@ -803,7 +915,7 @@ async function executeUploadWithAuthRetry(
       throw err;
     }
   }
-  throw new Error('Exhausted ProcessFile auth retries');
+  throw new Error('Exhausted upload auth retries');
 }
 
 function getSessionCacheKey(documentId: string, tabId: string): string {
@@ -872,6 +984,8 @@ async function readValidCachedUpload(
     return null;
   }
   if (candidate['sha256Hex'] !== sha256Hex ||
+      typeof candidate['blobId'] !== 'string' ||
+      candidate['blobId'].length === 0 ||
       typeof candidate['serializedKeyset'] !== 'string' ||
       typeof candidate['uploadedAtMs'] !== 'number') {
     return null;
@@ -888,9 +1002,7 @@ async function readValidCachedUpload(
     ...(typeof candidate['cacheKey'] === 'string' ?
             {cacheKey: candidate['cacheKey']} :
             {}),
-    ...(typeof candidate['blobId'] === 'string' ?
-            {blobId: candidate['blobId']} :
-            {}),
+    blobId: candidate['blobId'],
     serializedKeyset: candidate['serializedKeyset'],
     uploadedAtMs: candidate['uploadedAtMs'],
   };
@@ -967,7 +1079,7 @@ async function uploadOrReuseSingleTab(
         sha256Hex,
         ...(uploaded.referenceId ? {referenceId: uploaded.referenceId} : {}),
         ...(uploaded.cacheKey ? {cacheKey: uploaded.cacheKey} : {}),
-        ...(uploaded.blobId ? {blobId: uploaded.blobId} : {}),
+        blobId: uploaded.blobId,
         serializedKeyset: serializedKeysetBase64,
         uploadedAtMs: Date.now(),
       };
@@ -1024,7 +1136,7 @@ function toAttachmentContent(entry: CachedTabUploadEntry):
       serializedKeyset: entry.serializedKeyset,
     },
     blob: {
-      ...(entry.blobId ? {blobId: entry.blobId} : {}),
+      blobId: entry.blobId,
       fileType: 'FILE_TYPE_ANNOTATED_PAGE_CONTENT',
       mimeType: APC_MIME_TYPE,
       fileSource: 'FILE_SOURCE_BROWSER_CONTEXT',

@@ -10,12 +10,14 @@
 #include <map>
 #include <memory>
 #include <ranges>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "base/containers/circular_deque.h"
 #include "base/containers/queue.h"
 #include "base/containers/span.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -104,7 +106,14 @@ class MockDelegate : public DownloadItemImplDelegate {
   }
   MOCK_METHOD2(ShouldOpenDownload_,
                bool(DownloadItemImpl*, ShouldOpenDownloadCallback&));
-  MOCK_METHOD1(ShouldOpenFileBasedOnExtension, bool(const base::FilePath&));
+  MOCK_METHOD(bool,
+              ShouldAutomaticallyOpenFile,
+              (const GURL&, const base::FilePath&, const std::string&),
+              (override));
+  MOCK_METHOD(bool,
+              ShouldAutomaticallyOpenFileByPolicy,
+              (const GURL&, const base::FilePath&, const std::string&),
+              (override));
   MOCK_METHOD1(CheckForFileRemoval, void(DownloadItemImpl*));
 
   void ResumeInterruptedDownload(
@@ -115,7 +124,7 @@ class MockDelegate : public DownloadItemImplDelegate {
   MOCK_METHOD1(MockResumeInterruptedDownload,
                void(DownloadUrlParameters* params));
 
-  MOCK_METHOD1(DownloadOpened, void(DownloadItemImpl*));
+  MOCK_METHOD(void, OpenDownload, (DownloadItemImpl*), (override));
   MOCK_METHOD1(DownloadRemoved, void(DownloadItemImpl*));
   MOCK_CONST_METHOD0(IsOffTheRecord, bool());
   MOCK_METHOD(bool, IsActiveNetworkMetered, (), (const override));
@@ -143,7 +152,9 @@ class MockDelegate : public DownloadItemImplDelegate {
 
  private:
   void SetDefaultExpectations() {
-    EXPECT_CALL(*this, ShouldOpenFileBasedOnExtension(_))
+    EXPECT_CALL(*this, ShouldAutomaticallyOpenFile(_, _, _))
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(*this, ShouldAutomaticallyOpenFileByPolicy(_, _, _))
         .WillRepeatedly(Return(false));
     EXPECT_CALL(*this, ShouldOpenDownload_(_, _)).WillRepeatedly(Return(true));
     EXPECT_CALL(*this, IsOffTheRecord()).WillRepeatedly(Return(false));
@@ -320,7 +331,9 @@ class DownloadItemTest : public testing::Test {
     // So that we don't have a function writing to a stack variable
     // lying around if the above failed.
     mock_delegate()->VerifyAndClearExpectations();
-    EXPECT_CALL(*mock_delegate(), ShouldOpenFileBasedOnExtension(_))
+    EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFile(_, _, _))
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFileByPolicy(_, _, _))
         .WillRepeatedly(Return(false));
     EXPECT_CALL(*mock_delegate(), ShouldOpenDownload_(_, _))
         .WillRepeatedly(Return(true));
@@ -329,23 +342,27 @@ class DownloadItemTest : public testing::Test {
   }
 
   // Perform the intermediate rename for |item|. The target path for the
-  // download will be set to kDummyTargetPath. Returns the MockDownloadFile*
+  // download will be set to `target_path`. Returns the MockDownloadFile*
   // that was added to the DownloadItem.
-  MockDownloadFile* DoIntermediateRename(DownloadItemImpl* item,
-                                         DownloadDangerType danger_type) {
+  MockDownloadFile* DoIntermediateRename(
+      DownloadItemImpl* item,
+      DownloadDangerType danger_type,
+      const base::FilePath& target_path = base::FilePath(kDummyTargetPath)) {
     EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
     EXPECT_TRUE(item->GetTargetFilePath().empty());
     download::DownloadTargetCallback callback;
     MockDownloadFile* file = CallDownloadItemStart(item, &callback);
-    DoRenameAndRunTargetCallback(item, file, std::move(callback), danger_type);
+    DoRenameAndRunTargetCallback(item, file, std::move(callback), danger_type,
+                                 target_path);
     return file;
   }
 
-  void DoRenameAndRunTargetCallback(DownloadItemImpl* item,
-                                    MockDownloadFile* download_file,
-                                    download::DownloadTargetCallback callback,
-                                    DownloadDangerType danger_type) {
-    base::FilePath target_path(kDummyTargetPath);
+  void DoRenameAndRunTargetCallback(
+      DownloadItemImpl* item,
+      MockDownloadFile* download_file,
+      download::DownloadTargetCallback callback,
+      DownloadDangerType danger_type,
+      const base::FilePath& target_path = base::FilePath(kDummyTargetPath)) {
     base::FilePath intermediate_path(kDummyIntermediatePath);
     auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
     SetRenameExpectation(download_file, task_runner, intermediate_path,
@@ -373,11 +390,12 @@ class DownloadItemTest : public testing::Test {
         }));
   }
 
-  void DoDestinationComplete(DownloadItemImpl* item,
-                             MockDownloadFile* download_file) {
+  void DoDestinationComplete(
+      DownloadItemImpl* item,
+      MockDownloadFile* download_file,
+      const base::FilePath& final_path = base::FilePath(kDummyTargetPath)) {
     EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(_, _))
         .WillOnce(Return(true));
-    base::FilePath final_path(kDummyTargetPath);
     auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
     EXPECT_CALL(*download_file, RenameAndAnnotate(_, _, _, _, _, _, _))
         .WillOnce(WithArg<6>([&task_runner, &final_path](
@@ -388,7 +406,7 @@ class DownloadItemTest : public testing::Test {
                              final_path));
         }));
     EXPECT_CALL(*download_file, FullPath())
-        .WillRepeatedly(ReturnRefOfCopy(base::FilePath(kDummyTargetPath)));
+        .WillRepeatedly(ReturnRefOfCopy(final_path));
     EXPECT_CALL(*download_file, Detach());
 
     item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
@@ -421,6 +439,41 @@ class DownloadItemTest : public testing::Test {
                               const base::FilePath& path) {
     *return_path = path;
   }
+
+#if BUILDFLAG(IS_ANDROID)
+  MockDownloadFile* ResolveTargetForAutoOpenTest(
+      DownloadItemImpl* item,
+      const base::FilePath& target_path,
+      const base::FilePath& intermediate_path,
+      const base::FilePath& display_name,
+      const std::string& mime_type) {
+    download::DownloadTargetCallback target_callback;
+    MockDownloadFile* download_file =
+        CallDownloadItemStart(item, &target_callback);
+    auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+    base::RepeatingClosure quit_closure = task_environment_.QuitClosure();
+    EXPECT_CALL(*download_file, RenameAndUniquify(_, _))
+        .WillOnce(
+            WithArg<1>([task_runner, intermediate_path, quit_closure](
+                           DownloadFile::RenameCompletionCallback callback) {
+              task_runner->PostTask(
+                  FROM_HERE, base::BindOnce(std::move(callback),
+                                            DOWNLOAD_INTERRUPT_REASON_NONE,
+                                            intermediate_path)
+                                 .Then(quit_closure));
+            }));
+    download::DownloadTargetInfo target_info;
+    target_info.target_path = target_path;
+    target_info.intermediate_path = intermediate_path;
+    target_info.display_name = display_name;
+    target_info.danger_type = DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS;
+    target_info.mime_type = mime_type;
+    std::move(target_callback).Run(std::move(target_info));
+    task_environment_.RunUntilQuit();
+    EXPECT_EQ(intermediate_path, item->GetFullPath());
+    return download_file;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
 
   DownloadCreateInfo* create_info() { return create_info_.get(); }
 
@@ -1232,6 +1285,51 @@ TEST_F(DownloadItemTest, DisplayName) {
   item->SetDisplayName(base::FilePath(FILE_PATH_LITERAL("new.name")));
   EXPECT_EQ(FILE_PATH_LITERAL("new.name"),
             item->GetFileNameToReportUser().value());
+  CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+
+TEST_F(DownloadItemTest, GetDisplayName) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  download::DownloadTargetCallback callback;
+  MockDownloadFile* download_file = CallDownloadItemStart(item, &callback);
+  const base::FilePath target_path(
+      FILE_PATH_LITERAL("content://media/external/downloads/123"));
+  const base::FilePath intermediate_path(
+      FILE_PATH_LITERAL("content://media/external/downloads/123.crdownload"));
+  EXPECT_TRUE(item->GetDisplayName().empty());
+  EXPECT_TRUE(item->GetFileNameToReportUser().empty());
+
+  auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  base::RepeatingClosure quit_closure = task_environment_.QuitClosure();
+  EXPECT_CALL(*download_file, RenameAndUniquify(intermediate_path, _))
+      .WillOnce(WithArg<1>([task_runner, intermediate_path, quit_closure](
+                               DownloadFile::RenameCompletionCallback cb) {
+        task_runner->PostTask(
+            FROM_HERE,
+            base::BindOnce(std::move(cb), DOWNLOAD_INTERRUPT_REASON_NONE,
+                           intermediate_path)
+                .Then(quit_closure));
+      }));
+  download::DownloadTargetInfo target_info;
+  target_info.target_path = target_path;
+  target_info.intermediate_path = intermediate_path;
+  std::move(callback).Run(std::move(target_info));
+  task_environment_.RunUntilQuit();
+
+  // Even when `GetFileNameToReportUser()` falls back to the target path's
+  // basename, `GetDisplayName()` remains empty until explicitly set.
+  EXPECT_TRUE(item->GetDisplayName().empty());
+  EXPECT_EQ(FILE_PATH_LITERAL("123"), item->GetFileNameToReportUser().value());
+
+  item->SetDisplayName(base::FilePath(FILE_PATH_LITERAL("report.pdf")));
+  EXPECT_EQ(FILE_PATH_LITERAL("report.pdf"), item->GetDisplayName().value());
+  EXPECT_EQ(FILE_PATH_LITERAL("report.pdf"),
+            item->GetFileNameToReportUser().value());
+
+  item->SetDisplayName(base::FilePath());
+  EXPECT_TRUE(item->GetDisplayName().empty());
+  EXPECT_EQ(FILE_PATH_LITERAL("123"), item->GetFileNameToReportUser().value());
+
   CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
 }
 
@@ -2846,6 +2944,35 @@ TEST_F(DownloadItemTest, ResumeOfNetworkFetchedDownloadSkipsServiceWorker) {
   EXPECT_EQ(100, captured_offset);
 }
 
+TEST_F(DownloadItemTest,
+       ResumePropagatesDisallowParentSymlinksForTransientDownloads) {
+  for (bool is_transient : {false, true}) {
+    create_info()->transient = is_transient;
+    DownloadItemImpl* item = CreateDownloadItem();
+    MockDownloadFile* download_file =
+        DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+    ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+
+    bool captured_disallow = !is_transient;
+    base::RunLoop run_loop;
+    EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_))
+        .WillOnce(
+            [&captured_disallow, &run_loop](DownloadUrlParameters* params) {
+              captured_disallow = params->disallow_parent_symlinks();
+              run_loop.Quit();
+            });
+
+    EXPECT_CALL(*download_file, Detach()).Times(AnyNumber());
+    EXPECT_CALL(*download_file, FullPath())
+        .WillRepeatedly(ReturnRefOfCopy(base::FilePath()));
+    item->DestinationObserverAsWeakPtr()->DestinationError(
+        DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100, std::nullopt);
+    run_loop.Run();
+
+    EXPECT_EQ(is_transient, captured_disallow);
+  }
+}
+
 // On resume of a Service-Worker-fetched download, the resume must restart
 // from offset 0 (SW responses can't be range-served) and re-dispatch the
 // fetch event — i.e. NOT skip SW interception.
@@ -3073,6 +3200,326 @@ TEST_F(DownloadItemTest,
     ASSERT_TRUE(resumed_isolation_info.has_value());
     EXPECT_TRUE(kIsolationInfoB.IsEqualForTesting(*resumed_isolation_info));
   }
+}
+
+TEST_F(DownloadItemTest, AutoOpenSetsFlagBeforeOpenDownload) {
+  class AutoOpenObserver : public DownloadItem::Observer {
+   public:
+    explicit AutoOpenObserver(DownloadItem* item) : item_(item) {
+      item_->AddObserver(this);
+    }
+    ~AutoOpenObserver() override {
+      if (item_) {
+        item_->RemoveObserver(this);
+      }
+    }
+
+    bool opened_called() const { return opened_called_; }
+    bool auto_opened_in_callback() const { return auto_opened_in_callback_; }
+
+   private:
+    // DownloadItem::Observer:
+    void OnDownloadOpened(DownloadItem* download) override {
+      opened_called_ = true;
+      auto_opened_in_callback_ = download->GetAutoOpened();
+    }
+    void OnDownloadDestroyed(DownloadItem* download) override {
+      item_->RemoveObserver(this);
+      item_ = nullptr;
+    }
+
+    raw_ptr<DownloadItem> item_;
+    bool opened_called_ = false;
+    bool auto_opened_in_callback_ = false;
+  };
+
+  const base::FilePath target_path =
+      base::FilePath(kDummyTargetPath).AddExtensionASCII("txt");
+  create_info()->mime_type = "text/plain";
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file = DoIntermediateRename(
+      item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS, target_path);
+  AutoOpenObserver observer(item);
+
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFile(
+                                    item->GetURL(), target_path, "text/plain"))
+      .WillOnce(Return(true));
+  EXPECT_CALL(*mock_delegate(), CheckForFileRemoval(item));
+  EXPECT_CALL(*mock_delegate(), OpenDownload(item));
+
+  DoDestinationComplete(item, download_file, target_path);
+
+  EXPECT_TRUE(observer.opened_called());
+  EXPECT_TRUE(observer.auto_opened_in_callback());
+  EXPECT_TRUE(item->GetAutoOpened());
+}
+
+TEST_F(DownloadItemTest, AutoOpenHandlesSynchronousRemovalInOpenDownload) {
+  const base::FilePath target_path =
+      base::FilePath(kDummyTargetPath).AddExtensionASCII("txt");
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file = DoIntermediateRename(
+      item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS, target_path);
+  TestDownloadItemObserver observer(item);
+
+  EXPECT_CALL(*mock_delegate(),
+              ShouldAutomaticallyOpenFile(item->GetURL(), target_path, _))
+      .WillOnce(Return(true));
+  EXPECT_CALL(*mock_delegate(), CheckForFileRemoval(item));
+  EXPECT_CALL(*mock_delegate(), OpenDownload(item))
+      .WillOnce([](DownloadItemImpl* d) { d->Remove(); });
+  EXPECT_CALL(*mock_delegate(), DownloadRemoved(item))
+      .WillOnce([&](DownloadItemImpl* d) { DestroyDownloadItem(d); });
+
+  DoDestinationComplete(item, download_file, target_path);
+
+  EXPECT_TRUE(observer.download_removed());
+  EXPECT_TRUE(observer.download_destroyed());
+}
+
+#if BUILDFLAG(IS_ANDROID)
+TEST_F(DownloadItemTest, AutoOpenCheckUsesDisplayNameForContentUriTarget) {
+  const base::FilePath kContentUri(
+      FILE_PATH_LITERAL("content://media/external/downloads/42"));
+  const base::FilePath kIntermediatePath(
+      FILE_PATH_LITERAL("content://media/external/downloads/42.crdownload"));
+  const base::FilePath kDisplayName(FILE_PATH_LITERAL("report.txt"));
+
+  create_info()->mime_type = "text/plain";
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file = ResolveTargetForAutoOpenTest(
+      item, kContentUri, kIntermediatePath, kDisplayName, "text/plain");
+
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFile(
+                                    item->GetURL(), kDisplayName, "text/plain"))
+      .WillOnce(Return(true));
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFileByPolicy(
+                                    item->GetURL(), kDisplayName, "text/plain"))
+      .WillOnce(Return(true));
+
+  EXPECT_TRUE(item->ShouldOpenFileBasedOnExtension());
+  EXPECT_TRUE(item->ShouldOpenFileByPolicyBasedOnExtension());
+  CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+
+TEST_F(DownloadItemTest,
+       AutoOpenCheckFailsClosedForDottedContentUriWithoutDisplayName) {
+  const base::FilePath kDottedUri(
+      FILE_PATH_LITERAL("content://provider/com.example.doc"));
+  const base::FilePath kIntermediatePath(
+      FILE_PATH_LITERAL("content://provider/com.example.doc.crdownload"));
+
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file = ResolveTargetForAutoOpenTest(
+      item, kDottedUri, kIntermediatePath, base::FilePath(), std::string());
+
+  EXPECT_CALL(*mock_delegate(),
+              ShouldAutomaticallyOpenFile(item->GetURL(), base::FilePath(), ""))
+      .WillOnce(Return(false));
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFileByPolicy(
+                                    item->GetURL(), base::FilePath(), ""))
+      .WillOnce(Return(false));
+
+  EXPECT_FALSE(item->ShouldOpenFileBasedOnExtension());
+  EXPECT_FALSE(item->ShouldOpenFileByPolicyBasedOnExtension());
+  CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+
+TEST_F(DownloadItemTest, TransientDownloadIsNeverAutoOpenedByExtension) {
+  const base::FilePath kPdfPath(FILE_PATH_LITERAL("/tmp/report.pdf"));
+  const base::FilePath kIntermediatePath(
+      FILE_PATH_LITERAL("/tmp/report.pdf.crdownload"));
+
+  create_info()->transient = true;
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file = ResolveTargetForAutoOpenTest(
+      item, kPdfPath, kIntermediatePath, base::FilePath(), "application/pdf");
+
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFile(_, _, _)).Times(0);
+  EXPECT_CALL(*mock_delegate(), ShouldAutomaticallyOpenFileByPolicy(_, _, _))
+      .Times(0);
+
+  EXPECT_FALSE(item->ShouldOpenFileBasedOnExtension());
+  EXPECT_FALSE(item->ShouldOpenFileByPolicyBasedOnExtension());
+  CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+#endif  // BUILDFLAG(IS_ANDROID)
+
+TEST_F(DownloadItemTest, IsResuming) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  TestDownloadItemObserver observer(item);
+  EXPECT_FALSE(item->IsResuming());
+
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  observer.CheckAndResetDownloadUpdated();
+
+  // Pausing and unpausing an in-progress download does not enter the resuming
+  // state.
+  EXPECT_CALL(*download_file, Pause());
+  item->Pause();
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_CALL(*download_file, Resume());
+  item->Resume(/*user_resume=*/true);
+  EXPECT_FALSE(item->IsResuming());
+  observer.CheckAndResetDownloadUpdated();
+
+  // Interrupt with a user-continuable error (does not auto-resume).
+  EXPECT_CALL(*download_file, FullPath())
+      .WillOnce(ReturnRefOfCopy(base::FilePath()));
+  EXPECT_CALL(*download_file, Detach());
+  item->DestinationObserverAsWeakPtr()->DestinationError(
+      DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE, 100, std::nullopt);
+  EXPECT_EQ(DownloadItem::INTERRUPTED, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_TRUE(item->CanResume());
+  observer.CheckAndResetDownloadUpdated();
+
+  // Resuming an interrupted download enters the resuming state until the
+  // server response arrives and Start() is called.
+  EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_));
+  item->Resume(/*user_resume=*/true);
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_TRUE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+
+  // Once the resumed response starts, IsResuming() becomes false.
+  download::DownloadTargetCallback target_callback;
+  MockDownloadFile* resumed_file =
+      CallDownloadItemStart(item, &target_callback);
+  EXPECT_FALSE(item->IsResuming());
+  ASSERT_TRUE(target_callback);
+  download::DownloadTargetInfo target_info;
+  target_info.target_path = base::FilePath(kDummyTargetPath);
+  target_info.intermediate_path = base::FilePath(kDummyIntermediatePath);
+  std::move(target_callback).Run(std::move(target_info));
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+
+  CleanupItem(item, resumed_file, DownloadItem::IN_PROGRESS);
+}
+
+TEST_F(DownloadItemTest, IsResuming_AutoResumeAndFailedResumption) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  TestDownloadItemObserver observer(item);
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+  observer.CheckAndResetDownloadUpdated();
+
+  // A transient continuable error triggers auto-resumption into
+  // RESUMING_INTERNAL.
+  EXPECT_CALL(*download_file, FullPath())
+      .WillOnce(ReturnRefOfCopy(base::FilePath()));
+  EXPECT_CALL(*download_file, Detach());
+  EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_));
+  item->DestinationObserverAsWeakPtr()->DestinationError(
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100, std::nullopt);
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_TRUE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+
+  // A failed resumption response clears IsResuming() and returns to
+  // INTERRUPTED.
+  create_info()->result = DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED;
+  create_info()->save_info->file_path = base::FilePath(kDummyIntermediatePath);
+  create_info()->save_info->offset = 100;
+  download::DownloadTargetCallback target_callback;
+  CallDownloadItemStart(item, &target_callback);
+  EXPECT_FALSE(item->IsResuming());
+  ASSERT_TRUE(target_callback);
+  download::DownloadTargetInfo target_info;
+  target_info.target_path = base::FilePath(kDummyTargetPath);
+  target_info.intermediate_path = base::FilePath(kDummyIntermediatePath);
+  std::move(target_callback).Run(std::move(target_info));
+  EXPECT_EQ(DownloadItem::INTERRUPTED, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+}
+
+TEST_F(DownloadItemTest, IsResuming_PauseAndCancelWhileResuming) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  TestDownloadItemObserver observer(item);
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+
+  EXPECT_CALL(*download_file, FullPath())
+      .WillOnce(ReturnRefOfCopy(base::FilePath()));
+  EXPECT_CALL(*download_file, Detach());
+  item->DestinationObserverAsWeakPtr()->DestinationError(
+      DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE, 100, std::nullopt);
+  EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_));
+  item->Resume(/*user_resume=*/true);
+  EXPECT_TRUE(item->IsResuming());
+  observer.CheckAndResetDownloadUpdated();
+
+  // Pausing while resuming keeps the item in RESUMING_INTERNAL until canceled
+  // or resumed.
+  item->Pause();
+  EXPECT_TRUE(item->IsPaused());
+  EXPECT_TRUE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+
+  // Canceling while resuming transitions out of RESUMING_INTERNAL.
+  item->Cancel(/*user_cancel=*/true);
+  EXPECT_EQ(DownloadItem::CANCELLED, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_TRUE(observer.CheckAndResetDownloadUpdated());
+}
+
+TEST_F(DownloadItemTest, IsResuming_CurrentSpeedAndTimeRemainingZeroOnRestart) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+
+  constexpr int64_t kTotalBytes = 1000;
+  constexpr int64_t kReceivedBytes = 100;
+  constexpr int64_t kSpeedBytesPerSec = 50;
+  item->SetTotalBytes(kTotalBytes);
+  item->DestinationObserverAsWeakPtr()->DestinationUpdate(
+      kReceivedBytes, kSpeedBytesPerSec,
+      std::vector<DownloadItem::ReceivedSlice>());
+  EXPECT_EQ(kSpeedBytesPerSec, item->CurrentSpeed());
+  base::TimeDelta remaining;
+  EXPECT_TRUE(item->TimeRemaining(&remaining));
+
+  // Interrupt with a restart-required error, which discards the partial file
+  // and clears `bytes_per_sec_`.
+  EXPECT_CALL(*download_file, Cancel());
+  item->DestinationObserverAsWeakPtr()->DestinationError(
+      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, kReceivedBytes, std::nullopt);
+  EXPECT_EQ(DownloadItem::INTERRUPTED, item->GetState());
+  EXPECT_EQ(0, item->CurrentSpeed());
+  EXPECT_FALSE(item->TimeRemaining(&remaining));
+
+  // While resuming, CurrentSpeed() must report 0 and TimeRemaining() false.
+  EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_));
+  item->Resume(/*user_resume=*/true);
+  EXPECT_TRUE(item->IsResuming());
+  EXPECT_EQ(0, item->CurrentSpeed());
+  EXPECT_FALSE(item->TimeRemaining(&remaining));
+
+  // Once Start() transitions out of RESUMING_INTERNAL (and through target
+  // resolution into IN_PROGRESS_INTERNAL) before any new DestinationUpdate()
+  // arrives, stale pre-interruption speed must not be resurrected.
+  download::DownloadTargetCallback target_callback;
+  MockDownloadFile* resumed_file =
+      CallDownloadItemStart(item, &target_callback);
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_EQ(0, item->CurrentSpeed());
+  EXPECT_FALSE(item->TimeRemaining(&remaining));
+
+  ASSERT_TRUE(target_callback);
+  DoRenameAndRunTargetCallback(item, resumed_file, std::move(target_callback),
+                               DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_FALSE(item->IsResuming());
+  EXPECT_EQ(0, item->CurrentSpeed());
+  EXPECT_FALSE(item->TimeRemaining(&remaining));
+
+  CleanupItem(item, resumed_file, DownloadItem::IN_PROGRESS);
 }
 
 }  // namespace

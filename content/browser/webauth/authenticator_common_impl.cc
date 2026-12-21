@@ -38,6 +38,7 @@
 #include "base/metrics/user_metrics_action.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -79,6 +80,7 @@
 #include "device/fido/authenticator_data.h"
 #include "device/fido/authenticator_get_assertion_response.h"
 #include "device/fido/authenticator_make_credential_response.h"
+#include "device/fido/cose_algorithm_inference.h"
 #include "device/fido/ctap_get_assertion_request.h"
 #include "device/fido/ctap_make_credential_request.h"
 #include "device/fido/fido_authenticator.h"
@@ -624,6 +626,74 @@ webauthn::CredentialRequestResult CredentialRequestResultFromCode(
   }
 }
 
+std::optional<std::string_view> AuthenticatorNameForAlgorithmMetric(
+    device::AuthenticatorType type,
+    std::optional<device::FidoTransportProtocol> transport_used) {
+  switch (type) {
+    case device::AuthenticatorType::kOther:
+      return "SecurityKey";
+    case device::AuthenticatorType::kICloudKeychain:
+      return "ICloudKeychain";
+    case device::AuthenticatorType::kEnclave:
+      return "GPM";
+    case device::AuthenticatorType::kPhone:
+      return "Phone";
+    case device::AuthenticatorType::kWinNative:
+      if (!transport_used) {
+        return std::nullopt;
+      }
+      switch (*transport_used) {
+        case device::FidoTransportProtocol::kInternal:
+          return "WindowsHello";
+        case device::FidoTransportProtocol::kUsbHumanInterfaceDevice:
+        case device::FidoTransportProtocol::kNearFieldCommunication:
+        case device::FidoTransportProtocol::kBluetoothLowEnergy:
+        case device::FidoTransportProtocol::kSmartCard:
+          return "SecurityKey";
+        case device::FidoTransportProtocol::kHybrid:
+          return "Phone";
+        case device::FidoTransportProtocol::kDeprecatedAoa:
+          return std::nullopt;
+      }
+    case device::AuthenticatorType::kChromeOS:
+    case device::AuthenticatorType::kTouchID:
+      return std::nullopt;
+  }
+}
+
+void RecordMakeCredentialAlgorithm(
+    device::AuthenticatorType type,
+    std::optional<device::FidoTransportProtocol> transport_used,
+    int32_t public_key_algo) {
+  base::UmaHistogramSparse(
+      "WebAuthentication.MakeCredential.CredentialAlgorithm", public_key_algo);
+  if (std::optional<std::string_view> authenticator =
+          AuthenticatorNameForAlgorithmMetric(type, transport_used)) {
+    base::UmaHistogramSparse(
+        base::StrCat({"WebAuthentication.MakeCredential.", *authenticator,
+                      ".CredentialAlgorithm"}),
+        public_key_algo);
+  }
+}
+
+void RecordGetAssertionAlgorithm(
+    device::AuthenticatorType type,
+    std::optional<device::FidoTransportProtocol> transport_used,
+    base::span<const uint8_t> signature) {
+  const std::optional<device::CoseAlgorithmIdentifier> algo =
+      device::InferCoseAlgorithmFromSignature(signature);
+  const int32_t sample = algo ? static_cast<int32_t>(*algo) : 0;
+  base::UmaHistogramSparse("WebAuthentication.GetAssertion.AssertionAlgorithm",
+                           sample);
+  if (std::optional<std::string_view> authenticator =
+          AuthenticatorNameForAlgorithmMetric(type, transport_used)) {
+    base::UmaHistogramSparse(
+        base::StrCat({"WebAuthentication.GetAssertion.", *authenticator,
+                      ".AssertionAlgorithm"}),
+        sample);
+  }
+}
+
 void RecordRegisterOutcomeMetric(
     std::optional<webauthn::AuthenticationRequestMode> mode,
     ukm::SourceId source_id,
@@ -684,8 +754,8 @@ std::vector<blink::mojom::WebAuthnClientCapabilityPtr> InsertIsPPAACapability(
 void DeleteUnacceptedVirtualAuthenticatorCreds(
     RenderFrameHost* render_frame_host,
     std::string_view relying_party_id,
-    base::span<uint8_t> user_id,
-    base::span<std::vector<uint8_t>> all_accepted_credentials_ids) {
+    base::span<const uint8_t> user_id,
+    base::span<const std::vector<uint8_t>> all_accepted_credentials_ids) {
   FrameTreeNode* frame_tree_node =
       static_cast<RenderFrameHostImpl*>(render_frame_host)->frame_tree_node();
   VirtualAuthenticatorManagerImpl* virtual_authenticator_manager =
@@ -696,23 +766,8 @@ void DeleteUnacceptedVirtualAuthenticatorCreds(
   }
   for (VirtualAuthenticator* authenticator :
        virtual_authenticator_manager->GetAuthenticators()) {
-    std::vector<std::vector<uint8_t>> credential_ids_to_remove;
-    for (const auto& [cred_id, registration] :
-         authenticator->GetRegistrations()) {
-      if (registration->user && registration->rp &&
-          registration->rp->id == relying_party_id &&
-          registration->user->id == user_id &&
-          !std::ranges::any_of(
-              all_accepted_credentials_ids,
-              [&cred_id](const std::vector<uint8_t>& accepted_id) {
-                return std::ranges::equal(accepted_id, cred_id);
-              })) {
-        credential_ids_to_remove.push_back(base::ToVector(cred_id));
-      }
-    }
-    for (const std::vector<uint8_t>& credential_id : credential_ids_to_remove) {
-      authenticator->RemoveRegistration(credential_id);
-    }
+    authenticator->SignalAllAcceptedCredentials(relying_party_id, user_id,
+                                                all_accepted_credentials_ids);
   }
 }
 
@@ -738,7 +793,7 @@ void UpdateVirtualAuthenticatorUserCreds(RenderFrameHost* render_frame_host,
 
 void DeleteVirtualAuthenticatorCreds(
     RenderFrameHost* render_frame_host,
-    const std::vector<uint8_t>& passkey_credential_id,
+    base::span<const uint8_t> passkey_credential_id,
     std::string_view relying_party_id) {
   FrameTreeNode* frame_tree_node =
       static_cast<RenderFrameHostImpl*>(render_frame_host)->frame_tree_node();
@@ -750,13 +805,8 @@ void DeleteVirtualAuthenticatorCreds(
   }
   for (VirtualAuthenticator* authenticator :
        virtual_authenticator_manager->GetAuthenticators()) {
-    if (const device::VirtualFidoDevice::RegistrationData* registration =
-            authenticator->FindRegistration(passkey_credential_id);
-        registration && registration->rp &&
-        registration->rp->id == relying_party_id) {
-      authenticator->RemoveRegistration(passkey_credential_id);
-      return;
-    }
+    authenticator->SignalUnknownCredential(relying_party_id,
+                                           passkey_credential_id);
   }
 }
 
@@ -1594,7 +1644,9 @@ void AuthenticatorCommonImpl::ContinueMakeCredentialAfterIsUvpaaOverrideCheck(
     return;
   }
   is_uvpaa_override_ = is_uvpaa_override;
-  StartMakeCredentialRequest(/*allow_skipping_pin_touch=*/true);
+  StartMakeCredentialRequest(
+      /*allow_skipping_pin_touch=*/base::FeatureList::IsEnabled(
+          device::kWebAuthnAllowSkippingPinTouch));
 }
 
 void AuthenticatorCommonImpl::GetCredential(
@@ -2287,7 +2339,9 @@ void AuthenticatorCommonImpl::ContinueGetAssertionAfterIsUvpaaOverrideCheck(
     return;
   }
   is_uvpaa_override_ = is_uvpaa_override;
-  StartGetAssertionRequest(/*allow_skipping_pin_touch=*/true);
+  StartGetAssertionRequest(
+      /*allow_skipping_pin_touch=*/base::FeatureList::IsEnabled(
+          device::kWebAuthnAllowSkippingPinTouch));
 }
 
 void AuthenticatorCommonImpl::GetClientCapabilities(
@@ -2903,11 +2957,20 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     attestation_erasure = AttestationErasureOption::kIncludeAttestation;
   }
 
-  CompleteMakeCredentialRequest(
-      blink::mojom::AuthenticatorStatus::SUCCESS,
+  const std::optional<device::FidoTransportProtocol> transport_used =
+      response_data->transport_used;
+  blink::mojom::MakeCredentialAuthenticatorResponsePtr response =
       CreateMakeCredentialResponse(std::move(*response_data),
-                                   *attestation_erasure),
-      nullptr, Focus::kDoCheck);
+                                   *attestation_erasure);
+  if (!AuthenticatorEnvironment::GetInstance()
+           ->MaybeGetVirtualAuthenticatorManager(
+               static_cast<RenderFrameHostImpl*>(GetRenderFrameHost())
+                   ->frame_tree_node())) {
+    RecordMakeCredentialAlgorithm(authenticator->GetType(), transport_used,
+                                  response->public_key_algo);
+  }
+  CompleteMakeCredentialRequest(blink::mojom::AuthenticatorStatus::SUCCESS,
+                                std::move(response), nullptr, Focus::kDoCheck);
 }
 
 void AuthenticatorCommonImpl::OnSignResponse(
@@ -3079,7 +3142,8 @@ void AuthenticatorCommonImpl::OnSignResponse(
     if (!req_state_->discoverable_credential_request ||
         response.user_selected || !response.user_entity ||
         !response.user_entity->name || !response.user_entity->display_name) {
-      OnAccountSelected(std::move(response_data->at(0)));
+      OnAccountSelected(authenticator->GetType(),
+                        std::move(response_data->at(0)));
       return;
     }
   }
@@ -3096,11 +3160,19 @@ void AuthenticatorCommonImpl::OnSignResponse(
   req_state_->request_delegate->SelectAccount(
       std::move(*response_data),
       base::BindOnce(&AuthenticatorCommonImpl::OnAccountSelected,
-                     weak_factory_.GetWeakPtr()));
+                     weak_factory_.GetWeakPtr(), authenticator->GetType()));
 }
 
 void AuthenticatorCommonImpl::OnAccountSelected(
+    device::AuthenticatorType authenticator_type,
     device::AuthenticatorGetAssertionResponse response) {
+  if (!AuthenticatorEnvironment::GetInstance()
+           ->MaybeGetVirtualAuthenticatorManager(
+               static_cast<RenderFrameHostImpl*>(GetRenderFrameHost())
+                   ->frame_tree_node())) {
+    RecordGetAssertionAlgorithm(authenticator_type, response.transport_used,
+                                response.signature);
+  }
   CompleteGetAssertionRequest(blink::mojom::AuthenticatorStatus::SUCCESS,
                               CreateGetAssertionResponse(std::move(response)));
 }

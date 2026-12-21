@@ -9,15 +9,11 @@
 
 #import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_element.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_consumer.h"
-#import "ios/chrome/browser/orchestrator/ui_bundled/location_bar_animatee.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 
-@protocol ActivityServiceCommands;
 @protocol BadgeViewVisibilityDelegate;
 @protocol BrowserCoordinatorCommands;
 @protocol ContextualPanelEntrypointVisibilityDelegate;
-@protocol FakeboxButtonsSnapshotProvider;
 @protocol GeminiCommands;
 @protocol HelpCommands;
 @protocol IncognitoBadgeViewVisibilityDelegate;
@@ -26,14 +22,11 @@
 @protocol LensOverlayCommands;
 @protocol LocationBarContentSizeDelegate;
 @protocol LocationBarMutator;
-@protocol LocationBarOffsetProvider;
 @class LocationBarViewController;
 @protocol PageActionMenuCommands;
-@protocol PageActionMenuEntryPointCommands;
 class PrefService;
 @protocol ReaderModeChipVisibilityDelegate;
 @protocol SceneCommands;
-@protocol TextFieldViewContaining;
 @protocol VoiceSearchCommands;
 namespace feature_engagement {
 class Tracker;
@@ -43,18 +36,6 @@ class Tracker;
 
 // Notifies the delegate about a tap on the steady-state location bar.
 - (void)locationBarSteadyViewTapped;
-
-// Notifies the delegate about a tap on the Copy entry in the editing menu.
-- (void)locationBarCopyTapped;
-
-// Returns the target that location bar scribble events should be forwarded to.
-- (UIResponder<UITextInput>*)omniboxScribbleForwardingTarget;
-
-// Request the scribble target to be focused.
-- (void)locationBarRequestScribbleTargetFocus;
-
-// Notifies the delegate about a tap on the share button to record metrics.
-- (void)recordShareButtonPressed;
 
 // Notifies the delegate about a tap on the Visit Copied Link context menu
 // action.
@@ -74,12 +55,6 @@ class Tracker;
 // view will always be hidden. However, if it is YES, it will only be unhidden
 // if it should currently be displayed.
 - (void)displayContextualPanelEntrypointView:(BOOL)display;
-
-// Handles AI Hub "New" badge being tapped in the location bar.
-- (void)locationBarDidTapAIHubNewBadge;
-
-// Decides if AI Hub new badge should show.
-- (BOOL)shouldShowAIHubNewFeatureBadge;
 
 // Notifies the delegate about a tap on the Hide Toolbar context menu action.
 - (void)locationBarHideToolbarTapped;
@@ -105,7 +80,6 @@ enum class CustomLeadingViewType;
 @interface LocationBarViewController
     : UIViewController <ContextMenuTransitionStateProviding,
                         FullscreenUIElement,
-                        LocationBarAnimatee,
                         LocationBarConsumer>
 
 @property(nonatomic, assign) BOOL incognito;
@@ -115,12 +89,10 @@ enum class CustomLeadingViewType;
 // necessary info, e.g. via a property `BOOL isLensOverlayAvailable`.
 @property(nonatomic, assign) PrefService* profilePrefs;
 
-// The dispatcher for the share button, voice search, and long press actions.
-@property(nonatomic, weak) id<ActivityServiceCommands,
-                              BrowserCoordinatorCommands,
+// The dispatcher for voice search and long press actions.
+@property(nonatomic, weak) id<BrowserCoordinatorCommands,
                               LensCommands,
                               LensOverlayCommands,
-                              OmniboxCommands,
                               SceneCommands,
                               VoiceSearchCommands>
     dispatcher;
@@ -134,9 +106,6 @@ enum class CustomLeadingViewType;
 
 // Mutator for this location bar view controller.
 @property(nonatomic, weak) id<LocationBarMutator> mutator;
-
-// The offset provider for the edit/steady transition animation.
-@property(nonatomic, weak) id<LocationBarOffsetProvider> offsetProvider;
 
 // The layout guide center to use to refer to the first suggestion label.
 @property(nonatomic, strong) LayoutGuideCenter* layoutGuideCenter;
@@ -160,17 +129,6 @@ enum class CustomLeadingViewType;
 // The Gemini command handler.
 @property(nonatomic, weak) id<GeminiCommands> geminiHandler;
 
-// The page action menu entry point handler. Returns the page action menu entry
-// point view for direct communication between a command dispatched and the page
-// action button.
-@property(nonatomic, weak, readonly) id<PageActionMenuEntryPointCommands>
-    pageActionMenuEntryPointHandler;
-
-// An object to provide a snapshot of the fakebox buttons to be used during
-// focus and defocus transitions.
-@property(nonatomic, weak) id<FakeboxButtonsSnapshotProvider>
-    fakeboxButtonsSnapshotProvider;
-
 // Whether Lens overlay is currently visible.
 @property(nonatomic, assign) BOOL lensOverlayVisible;
 
@@ -192,15 +150,6 @@ enum class CustomLeadingViewType;
 - (instancetype)initWithNibName:(NSString*)nibNameOrNil
                          bundle:(NSBundle*)nibBundleOrNil NS_UNAVAILABLE;
 
-// Sets the edit view to use in the editing state. This must be set before the
-// view of this view controller is initialized. This must only be called once.
-- (void)setEditView:(UIView<TextFieldViewContaining>*)editView;
-
-// Sets the incognito badge view to display the incognito badge. This must
-// be called only once and set before the view of this view controller is
-// initialized.
-- (void)setIncognitoBadgeView:(UIView*)incognitoBadgeView;
-
 // Sets the badge view to display badges. This must be set before the
 // view of this view controller is initialized. This must only be called once.
 - (void)setBadgeView:(UIView*)badgeView;
@@ -219,11 +168,6 @@ enum class CustomLeadingViewType;
 // the view of this view controller is initialized.
 - (void)setReaderModeChipView:(UIView*)readerModeChipView;
 
-// Switches between the two states of the location bar:
-// - editing state, with the textfield;
-// - non-editing state, with location icon and text.
-- (void)switchToEditing:(BOOL)editing;
-
 // Updates the location icon to become `icon` and use the new `statusText` for
 // a11y labeling.
 - (void)updateLocationIcon:(UIImage*)icon
@@ -233,16 +177,8 @@ enum class CustomLeadingViewType;
 // location text is too long.
 - (void)updateLocationText:(NSString*)text clipTail:(BOOL)clipTail;
 // Updates the location view to show a fake placeholder in the steady location
-// view and hides the trailing button if `isNTP`. Otherwise, shows the
-// location text and the button as normal.
+// view if `isNTP`. Otherwise, shows the location text as normal.
 - (void)updateForNTP:(BOOL)isNTP;
-// Sets `enabled` of the share button.
-- (void)setShareButtonEnabled:(BOOL)enabled;
-
-// Updates `kShareButtonGuide` to reference the share button when this location
-// bar shows an enabled one, e.g. after a hidden toolbar share button released
-// the guide.
-- (void)updateShareButtonGuide;
 
 // Whether the location bar is currently in a state where the large Contextual
 // Panel entrypoint can be shown (i.e. it is not hidden).
@@ -269,12 +205,6 @@ enum class CustomLeadingViewType;
 
 // Attempts to show the lens overlay IPH.
 - (void)attemptShowingLensOverlayIPH;
-
-// Records the lens overlay entrypoint availability in the location bar.
-- (void)recordLensOverlayAvailability;
-
-// Updates the visibility of the AI Hub "New" feature badge.
-- (void)updateAIHubNewBadgeVisibility;
 
 // Moves the focus of VoiceOver to the steady view.
 - (void)focusSteadyViewForVoiceOver;

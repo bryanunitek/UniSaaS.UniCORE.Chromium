@@ -138,27 +138,19 @@ public class ActorTask {
     /** Get set of tabs it is acting on. */
     public Set<Integer> getTabs() {
         if (mNativeTask == 0) return new HashSet<>();
-        int[] tabIds = ActorTaskJni.get().getTabs(mNativeTask);
-        Set<Integer> tabs = new HashSet<>();
-        if (tabIds != null) {
-            for (int id : tabIds) {
-                tabs.add(id);
-            }
-        }
-        return tabs;
+        return toTabIdSet(ActorTaskJni.get().getTabs(mNativeTask));
+    }
+
+    /** Returns the set of tab IDs pinned as context in the task's Glic instance. */
+    public Set<Integer> getGlicPinnedTabs() {
+        if (mNativeTask == 0) return new HashSet<>();
+        return toTabIdSet(ActorTaskJni.get().getGlicPinnedTabs(mNativeTask));
     }
 
     /** Get set of tabs it acted on by the last call to Act. */
     public Set<Integer> getLastActedTabs() {
         if (mNativeTask == 0) return new HashSet<>();
-        int[] tabIds = ActorTaskJni.get().getLastActedTabs(mNativeTask);
-        Set<Integer> tabs = new HashSet<>();
-        if (tabIds != null) {
-            for (int id : tabIds) {
-                tabs.add(id);
-            }
-        }
-        return tabs;
+        return toTabIdSet(ActorTaskJni.get().getLastActedTabs(mNativeTask));
     }
 
     /**
@@ -200,6 +192,12 @@ public class ActorTask {
         return ActorTaskJni.get().isActingOnTab(mNativeTask, tabId);
     }
 
+    /** Returns true if the task is currently associated with any headless surface. */
+    public boolean hasHeadlessSurface() {
+        if (mNativeTask == 0) return false;
+        return ActorTaskJni.get().hasHeadlessSurface(mNativeTask);
+    }
+
     /**
      * @return The {@link Profile} associated with this task.
      */
@@ -218,6 +216,16 @@ public class ActorTask {
                     (tabIds == null || tabIds.length == 0) ? Tab.INVALID_TAB_ID : tabIds[0];
         }
         mNativeTask = 0;
+    }
+
+    private static Set<Integer> toTabIdSet(int @Nullable [] tabIds) {
+        Set<Integer> tabs = new HashSet<>();
+        if (tabIds != null) {
+            for (int id : tabIds) {
+                tabs.add(id);
+            }
+        }
+        return tabs;
     }
 
     /** Native methods for ActorTask. */
@@ -244,10 +252,15 @@ public class ActorTask {
         int[] getTabs(long nativeActorTaskAndroid);
 
         @JniType("std::vector<int32_t>")
+        int[] getGlicPinnedTabs(long nativeActorTaskAndroid);
+
+        @JniType("std::vector<int32_t>")
         int[] getLastActedTabs(long nativeActorTaskAndroid);
 
         int getLastActuatedTabId(long nativeActorTaskAndroid);
 
         boolean isActingOnTab(long nativeActorTaskAndroid, int tabId);
+
+        boolean hasHeadlessSurface(long nativeActorTaskAndroid);
     }
 }

@@ -12,8 +12,8 @@ import {getHtml} from './lhs_ghost_loader.html.js';
 
 /**
  * @fileoverview Skeleton of the expanded LHS that <cr-left-hand-side> shows
- * in hybrid mode while the expanded LHS iframe loads. The markup, styles and
- * thread line timings are copied from Search. Keep in sync. Mapping doc:
+ * while the expanded LHS iframe loads. The markup, styles and thread line
+ * timings are copied from Search. Keep in sync. Mapping doc:
  * go/ntp-lhs-ghost-loader.
  */
 
@@ -106,16 +106,10 @@ export class LhsGhostLoaderElement extends CrLitElement {
   static override get properties() {
     return {
       hideLogo: {type: Boolean},
-      isDark: {
-        type: Boolean,
-        reflect: true,
-      },
     };
   }
 
   accessor hideLogo: boolean = false;
-  // Selects the dark fallback colors in lhs_ghost_loader.css.
-  accessor isDark: boolean = false;
   protected readonly ghostLoadingBars_: GhostLoadingBar[] = GHOST_LOADING_BARS;
   protected readonly shimmerDelaysMs_: GhostShimmerDelays =
       GHOST_SHIMMER_DELAYS;

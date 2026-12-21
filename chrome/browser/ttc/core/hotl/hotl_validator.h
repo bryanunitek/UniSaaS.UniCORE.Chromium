@@ -38,9 +38,18 @@ class HotlValidator {
   enum class Result {
     kApproved,
     kDenied,
+    kAmbiguous,
     kTimedOut,
   };
-  using ResultCallback = base::OnceCallback<void(Result)>;
+  struct Outcome {
+    Result result = Result::kDenied;
+    // Sanitized, non-empty UTF-8 spoken transcript when a spoken denial or
+    // ambiguous utterance produced `result`.
+    std::optional<std::string> transcript;
+
+    bool operator==(const Outcome&) const = default;
+  };
+  using ResultCallback = base::OnceCallback<void(Outcome)>;
 
   // Configuration for accepting voice answers in addition to buttons and the
   // timeout. `recognizer` listens for `locale` (a non-empty BCP-47 tag matching
@@ -61,7 +70,7 @@ class HotlValidator {
     std::string locale;
   };
 
-  // Starts a confirmation and runs `callback` once with its result. Accepts
+  // Starts a confirmation and runs `callback` once with its outcome. Accepts
   // button answers and the timeout, plus voice answers when
   // `recognizer_options` is set. `journal` must outlive `this`.
   HotlValidator(
@@ -98,19 +107,27 @@ class HotlValidator {
   void StopSpeech();
   void OnCapturedAudio(base::span<const int16_t> pcm_data,
                        const media::AudioParameters& params);
-  void OnTranscript(std::u16string_view transcript);
+  void OnTranscript(std::u16string_view transcript, bool is_final);
+  void AppendAmbiguousTranscript(std::string_view segment);
+  void OnAmbiguousDebounceTimeout();
   void OnSpeechError();
   void OnTimeout();
 
   // Stops speech and the timer, ends the async journal slice, and runs
-  // `callback_` with `result`. `callback_` may destroy `this`.
-  void Resolve(Result result, Source source);
+  // `callback_` with the resulting outcome. `callback_` may destroy `this`.
+  void Resolve(Result result,
+               Source source,
+               std::optional<std::string> transcript = std::nullopt);
 
   const raw_ref<SessionJournal> journal_;
   std::unique_ptr<SessionJournal::PendingAsyncEvent> journal_event_;
   raw_ptr<Conversation> conversation_ = nullptr;
   ResultCallback callback_;
   base::OneShotTimer timeout_;
+  base::OneShotTimer ambiguous_debounce_timer_;
+  // Sanitized, length-bounded ambiguous speech accumulated while
+  // `ambiguous_debounce_timer_` waits for follow-up speech.
+  std::string pending_ambiguous_transcript_;
   // Non-null while voice answers are active, which is also while the
   // conversation's audio sink points to `this`.
   std::unique_ptr<HotlSpeechRecognizer> recognizer_;

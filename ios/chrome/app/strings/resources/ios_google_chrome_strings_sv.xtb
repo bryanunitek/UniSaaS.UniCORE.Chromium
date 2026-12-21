@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="sv">
+<translation id="1074351264807130949">Gemini i Chrome använder automatisk webbsökning för att jobba i dina flikar och hjälpa dig att få saker gjorda, som att boka möten, lägga saker i kundvagnar med mera. Den visar vilka åtgärder den vidtar och försöker bekräfta innan den gör något känsligt. Du kan stoppa eller ta över när som helst.</translation>
 <translation id="1076643793026027628">Chrome öppnar automatiskt inkognitolänkar till YouTube i inkognitoläget.</translation>
 <translation id="1081114897601629648">Följande lösenord importerades inte till Google Lösenordshantering eftersom de inte uppfyller kraven.</translation>
 <translation id="1086486568852410168">Sök med Google Lens</translation>
@@ -142,6 +143,7 @@ Nya bokmärken kan inte sparas i ditt konto förrän du har raderat några. Om d
 <translation id="3901001113120561395">Få ut mesta möjliga av Chrome.</translation>
 <translation id="3913386780052199712">Inloggad i Chrome</translation>
 <translation id="3913747277937572860">Använd Chrome som standardwebbläsare och öppna webbinnehåll automatiskt.</translation>
+<translation id="3921132130819999051">Låt Chrome surfa åt dig</translation>
 <translation id="3984746313391923992">Organisationen kräver att du inte loggar in i Chrome.</translation>
 <translation id="3988789688219830639">Google Chrome har inte åtkomst till dina foton eller videor. Aktivera åtkomst i iOS-inställningar &gt; Integritet &gt; Foton.</translation>
 <translation id="4064699917955374540">Verifiera din identitet om du vill använda och spara Chrome-data i ditt Google-konto.</translation>
@@ -163,6 +165,7 @@ Nya bokmärken kan inte sparas i ditt konto förrän du har raderat några. Om d
 <translation id="4647910807533196601">Öppna min senaste flik i Chrome.</translation>
 <translation id="4693084815234024320">Du använder Chromes inkognitoläge</translation>
 <translation id="4713740144985377441">Återgå till Chrome för att ladda upp filen</translation>
+<translation id="472030797110265740">Gemini i Chrome använder automatisk webbsökning för att arbeta i dina flikar och utföra uppgifter du ger den. <ph name="BEGIN_LINK" />Läs mer<ph name="END_LINK" />.</translation>
 <translation id="4724297637870447613">Använd Chrome överallt</translation>
 <translation id="4733290155432110050">Öppna Chrome direkt</translation>
 <translation id="4738647308035481133">Google Chrome-sida</translation>
@@ -244,6 +247,7 @@ Testa att vänta några minuter innan du byter konto. Om du byter konto nu rader
 <translation id="6373751563207403289">Med säkerhetskontrollen skyddas du från dataintrång, osäkra webbplatser med mera. Få varningar om integritets- eller säkerhetsproblem som identifieras av Chrome.</translation>
 <translation id="6389317667633680932">Utforska nya funktioner som hjälper dig att få ut så mycket som möjligt av Chrome.</translation>
 <translation id="6427126399757991875">Organisationen konfigurerar Chrome …</translation>
+<translation id="6453685805545451386">Få saker gjorda med automatisk webbsökning i Chrome</translation>
 <translation id="6481963882741794338">Länka Chrome och andra tjänster från Google för anpassning och andra syften</translation>
 <translation id="6484712497741564393">Inloggad som <ph name="EMAIL" />.
 

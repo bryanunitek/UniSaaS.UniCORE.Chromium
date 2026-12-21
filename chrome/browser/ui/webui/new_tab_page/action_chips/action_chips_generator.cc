@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom-forward.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom-shared.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom.h"
+#include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips_eligibility.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips_metrics.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/remote_suggestions_service_simple.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/tab_id_generator.h"
@@ -47,8 +48,6 @@
 #include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/omnibox_proto/groups.pb.h"
-#include "third_party/omnibox_proto/input_type.pb.h"
-#include "third_party/omnibox_proto/input_type_config.pb.h"
 #include "third_party/omnibox_proto/page_vertical.pb.h"
 #include "third_party/omnibox_proto/suggest_inventory.pb.h"
 #include "third_party/omnibox_proto/suggest_template_info.pb.h"
@@ -73,15 +72,14 @@ using ::tabs::TabInterface;
 const size_t kMaxActionChips = 3;
 
 size_t GetMaxNumChips() {
-  return static_cast<size_t>(
-      base::FeatureList::IsEnabled(ntp_features::kNtpScaledActionChipsSmall)
-          ? ntp_features::kNtpMaxSmallChips.Get()
-          : kMaxActionChips);
+  return static_cast<size_t>(action_chips::IsScaledActionChipsSmallEnabled()
+                                 ? ntp_features::kNtpMaxSmallChips.Get()
+                                 : kMaxActionChips);
 }
 
 bool IsScaledChipsEnabled() {
-  return base::FeatureList::IsEnabled(ntp_features::kNtpScaledActionChips) ||
-         base::FeatureList::IsEnabled(ntp_features::kNtpScaledActionChipsSmall);
+  return action_chips::IsScaledActionChipsEnabled() ||
+         action_chips::IsScaledActionChipsSmallEnabled();
 }
 
 // Creates a SuggestTemplateInfoPtr with the given icon and unstyled text. The
@@ -332,34 +330,6 @@ std::optional<ActionChipPtr> CreateWriteChipIfEligible(
   return CreateWriteChip();
 }
 
-std::vector<omnibox::ToolMode> GetAllowedTools(
-    const AimEligibilityService* aim_eligibility_service) {
-  std::vector<omnibox::ToolMode> tools;
-  if (aim_eligibility_service == nullptr) {
-    return tools;
-  }
-  const omnibox::SearchboxConfig* searchbox_config =
-      aim_eligibility_service->GetSearchboxConfig();
-  for (const auto& tool_config : searchbox_config->tool_configs()) {
-    tools.push_back(tool_config.tool());
-  }
-  return tools;
-}
-
-std::vector<omnibox::InputType> GetAllowedInputs(
-    const AimEligibilityService* aim_eligibility_service) {
-  std::vector<omnibox::InputType> inputs;
-  if (aim_eligibility_service == nullptr) {
-    return inputs;
-  }
-  const omnibox::SearchboxConfig* searchbox_config =
-      aim_eligibility_service->GetSearchboxConfig();
-  for (const auto& input_type_config : searchbox_config->input_type_configs()) {
-    inputs.push_back(input_type_config.input_type());
-  }
-  return inputs;
-}
-
 TabInfoPtr CreateTabInfo(const TabIdGenerator& tab_id_generator,
                          const TabInterface& tab) {
   TabInfoPtr tab_info = TabInfo::New();
@@ -518,7 +488,8 @@ void ActionChipsGeneratorImpl::GenerateActionChips(
   loader_.reset();
 
   if (ntp_features::kNtpNextShowStaticTextParam.Get() ||
-      ntp_features::kNtpScaledActionChipsShowFallback.Get()) {
+      (action_chips::IsScaledActionChipsEnabled() &&
+       ntp_features::kNtpScaledActionChipsShowFallback.Get())) {
     std::move(callback).Run(CreateChipsForSteadyState(
         CreateTabInfo(*tab_id_generator_, tab), aim_eligibility_service_));
     return;
@@ -537,8 +508,8 @@ void ActionChipsGeneratorImpl::GenerateActionChipsFromNewEndpoint(
   auto [title, url] = GetTitleAndUrl(tab);
   const base::TimeTicks request_start_time = base::TimeTicks::Now();
   loader_ = remote_suggestions_service_simple_->GetActionChipSuggestions(
-      title, url, GetAllowedTools(aim_eligibility_service_),
-      GetAllowedInputs(aim_eligibility_service_), page_vertical,
+      title, url, action_chips::GetAllowedTools(aim_eligibility_service_),
+      action_chips::GetAllowedInputs(aim_eligibility_service_), page_vertical,
       base::BindOnce(
           &ActionChipsGeneratorImpl::GenerateActionChipsFromRemoteResponse,
           this->weak_factory_.GetWeakPtr(), request_start_time,

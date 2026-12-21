@@ -25,6 +25,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "chrome/browser/ttc/debug/ttc_debug.mojom-shared.h"
 #include "chrome/browser/ttc/debug/ttc_session_audio_recorder.h"
 #include "components/ttc/app/public/debug_sink.h"
 
@@ -134,6 +135,7 @@ class TtcDebugSession final : public DebugSink {
     kTransport,
     kCaptureMuted,
     kError,
+    kSessionWarning,
     kSessionStarted,
     kAudioCapReached,
     kItemsTruncated,
@@ -176,7 +178,8 @@ class TtcDebugSession final : public DebugSink {
 
   // State of a tab a tool acted on.
   struct TabSnapshot {
-    int tab_id = -1;
+    // Not set if the contents are not in a tab.
+    std::optional<int> tab_id;
     std::string url;
     std::string title;
     bool visible = false;
@@ -184,16 +187,8 @@ class TtcDebugSession final : public DebugSink {
     bool active_in_window = false;
   };
 
-  enum class ToolStatus {
-    kPending,
-    kRunning,
-    kOk,
-    kError,
-    kRejected,
-    // The session ended before the tool call finished.
-    kInterrupted,
-  };
-  enum class ToolEffect { kNotChecked, kChecking, kVerified, kNoEffect };
+  using ToolStatus = ttc_debug::mojom::ToolStatus;
+  using ToolEffect = ttc_debug::mojom::ToolEffect;
 
   // One tool call, traced from the server's request to the model's follow-up.
   struct ToolCall {
@@ -207,10 +202,11 @@ class TtcDebugSession final : public DebugSink {
     std::string name;
     std::string arguments_json;
     int turn_index = 0;
-    double received_ms = 0;
-    std::optional<double> dispatched_ms;
-    std::optional<double> finished_ms;
-    std::optional<double> response_sent_ms;
+    // When each step happened: the time since the session started.
+    base::TimeDelta received_time;
+    std::optional<base::TimeDelta> dispatched_time;
+    std::optional<base::TimeDelta> finished_time;
+    std::optional<base::TimeDelta> response_sent_time;
     ToolStatus status = ToolStatus::kPending;
     ToolEffect effect = ToolEffect::kNotChecked;
     std::string effect_detail;
@@ -294,16 +290,21 @@ class TtcDebugSession final : public DebugSink {
   static constexpr float kSpeechOffLevel = 0.01f;
   static constexpr float kDigitalSilenceLevel = 1e-4f;
   // Duration of one mic level / audio input chunk.
-  static constexpr base::TimeDelta kChunkDuration = base::Milliseconds(100);
-  static constexpr int kSpeechOnChunks = 3;   // 300 ms at 100 ms chunks.
-  static constexpr int kSpeechOffChunks = 8;  // 800 ms.
+  static constexpr base::TimeDelta kChunkDuration = base::Milliseconds(40);
+  static constexpr base::TimeDelta kSpeechOnDuration = base::Milliseconds(320);
+  static constexpr base::TimeDelta kSpeechOffDuration = base::Milliseconds(800);
+  static constexpr int kSpeechOnChunks =
+      static_cast<int>(kSpeechOnDuration.IntDiv(kChunkDuration));
+  static constexpr int kSpeechOffChunks =
+      static_cast<int>(kSpeechOffDuration.IntDiv(kChunkDuration));
   static constexpr base::TimeDelta kNoResponseTimeout = base::Seconds(6);
   static constexpr base::TimeDelta kFlushInterval = base::Milliseconds(100);
 
   // Memory bounds. The frequent events (IsFrequentEvent()), several a second
   // while audio flows, have a cap of their own, so that they can't crowd out
   // the others in a long session.
-  static constexpr size_t kMaxFrequentEvents = 200000;
+  // ~2.8 hours at 40 ms audio chunks (~50 frequent events/s).
+  static constexpr size_t kMaxFrequentEvents = 500000;
   static constexpr size_t kMaxOtherEvents = 50000;
   // Total bytes of event labels; further events are dropped like past their
   // cap.
@@ -337,10 +338,14 @@ class TtcDebugSession final : public DebugSink {
   // Detector thresholds.
   static constexpr base::TimeDelta kToolTimeout = base::Seconds(15);
   static constexpr base::TimeDelta kModelFollowUpTimeout = base::Seconds(10);
-  static constexpr int kMicSilenceIssueChunks = 30;  // 3 s.
+  static constexpr base::TimeDelta kMicSilenceIssueDuration = base::Seconds(3);
+  static constexpr int kMicSilenceIssueChunks =
+      static_cast<int>(kMicSilenceIssueDuration.IntDiv(kChunkDuration));
   static constexpr base::TimeDelta kPlaybackStallTimeout = base::Seconds(2);
   static constexpr base::TimeDelta kDetectorInterval = base::Milliseconds(250);
+  // LINT.IfChange(MaxActorSteps)
   static constexpr size_t kMaxActorStepsPerTool = 60;
+  // LINT.ThenChange(//chrome/browser/ttc/debug/resources/ttc_internals.ts:MaxActorSteps)
 
   // `journal` is optional and is detached when the session ends. `clock` must
   // outlive this object.
@@ -403,6 +408,10 @@ class TtcDebugSession final : public DebugSink {
   // The session reported an error. `error` is the name of its
   // ErrorCode, e.g. "SetupTimeout".
   void OnError(std::string_view error);
+
+  // The session warned the user. `warning` is the name of its WarningCode,
+  // e.g. "SpeakerMuted".
+  void OnWarning(std::string_view warning);
 
   // The response to a tool call. A call that never ran (e.g. it was rejected
   // as busy, cancelled after an earlier call failed, or had malformed

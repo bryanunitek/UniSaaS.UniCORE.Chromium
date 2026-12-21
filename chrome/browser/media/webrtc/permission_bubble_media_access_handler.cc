@@ -38,6 +38,12 @@
 #include "chrome/browser/permissions/system/system_media_capture_permissions_mac.h"
 #endif
 
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/media/webrtc/capture_policy_utils.h"
+#include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
+#include "components/session_manager/core/session_manager.h"
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
 using content::BrowserThread;
 
 using MediaResponseCallback =
@@ -103,6 +109,26 @@ void UpdatePageSpecificContentSettings(
       microphone_camera_state);
 }
 
+// Returns true if a capture request from `web_contents` may proceed in the
+// current session. On ChromeOS, this is the case if
+// `capture_policy::IsActiveUserSessionOrNotRequired()` returns true, or if the
+// request comes from the Shimless RMA diagnostics app while the session is in
+// the `RMA` state.
+bool IsCaptureAllowedForSession(content::WebContents* web_contents) {
+#if BUILDFLAG(IS_CHROMEOS)
+  if (capture_policy::IsActiveUserSessionOrNotRequired(web_contents)) {
+    return true;
+  }
+  const auto* session_manager = session_manager::SessionManager::Get();
+  return web_contents && session_manager &&
+         session_manager->session_state() ==
+             session_manager::SessionState::RMA &&
+         ash::IsShimlessRmaAppBrowserContext(web_contents->GetBrowserContext());
+#else
+  return true;
+#endif  // BUILDFLAG(IS_CHROMEOS)
+}
+
 }  // namespace
 
 struct PermissionBubbleMediaAccessHandler::PendingAccessRequest {
@@ -164,6 +190,14 @@ void PermissionBubbleMediaAccessHandler::HandleRequest(
     content::MediaResponseCallback callback,
     const extensions::Extension* extension) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+
+  if (!IsCaptureAllowedForSession(web_contents)) {
+    std::move(callback).Run(
+        blink::mojom::StreamDevicesSet(),
+        blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM,
+        /*ui=*/nullptr);
+    return;
+  }
 
   // Ensure we are observing the deletion of |web_contents|.
   web_contents_collection_.StartObserving(web_contents);
@@ -245,6 +279,14 @@ void PermissionBubbleMediaAccessHandler::ProcessQueuedAccessRequest(
   DCHECK(!it->second.empty());
 
   const int64_t request_id = it->second.begin()->first;
+  if (!IsCaptureAllowedForSession(web_contents)) {
+    OnAccessRequestResponse(
+        web_contents, request_id, blink::mojom::StreamDevicesSet(),
+        blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM,
+        /*ui=*/nullptr);
+    return;
+  }
+
   const content::MediaStreamRequest& request =
       it->second.begin()->second.request;
 
@@ -295,6 +337,15 @@ void PermissionBubbleMediaAccessHandler::OnMediaStreamRequestResponse(
     ContentSetting video_setting) {
   if (pending_requests_.find(web_contents) == pending_requests_.end()) {
     // WebContents has been destroyed. Don't need to do anything.
+    return;
+  }
+
+  if (result == blink::mojom::MediaStreamRequestResult::OK &&
+      !IsCaptureAllowedForSession(web_contents)) {
+    OnAccessRequestResponse(
+        web_contents, request_id, blink::mojom::StreamDevicesSet(),
+        blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM,
+        /*ui=*/nullptr);
     return;
   }
 
@@ -361,13 +412,15 @@ void PermissionBubbleMediaAccessHandler::OnAccessRequestResponse(
     return;
 
   // Automatically resolve any other pending requests in the queue that are from
-  // the same origin and request the same media device types (e.g.
+  // the same frame and request the same media device types (e.g.
   // microphone/camera). This avoids duplicate permission prompts when WebUI
   // pages (like voice search) generate concurrent media access and stream
   // generation requests. One case is when `SpeechRecognitionManagerImpl`
   // requests permission when speech API is used, but the usual mojo microphone
   // is requested when the browser uses the microphone (for the speech API),
   // causing duplicate permission prompts if not handled.
+  // Requests from other frames, even same-origin ones, are not resolved here
+  // since they need to go through the permission checks for their own frame.
   std::vector<MediaResponseCallback> callbacks_to_run;
   const GURL& target_origin = request_it->second.request.security_origin;
   bool target_audio = request_it->second.request.audio_type !=
@@ -379,6 +432,10 @@ void PermissionBubbleMediaAccessHandler::OnAccessRequestResponse(
   // de-duplicate pending requests.
   for (auto it = requests_map.begin(); it != requests_map.end();) {
     if (it->first != request_id &&
+        it->second.request.render_process_id ==
+            request_it->second.request.render_process_id &&
+        it->second.request.render_frame_id ==
+            request_it->second.request.render_frame_id &&
         it->second.request.security_origin == target_origin) {
       bool it_audio = it->second.request.audio_type !=
                       blink::mojom::MediaStreamType::NO_SERVICE;

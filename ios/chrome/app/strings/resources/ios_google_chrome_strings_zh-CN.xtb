@@ -1,6 +1,7 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="zh-CN">
+<translation id="1074351264807130949">Chrome 中的 Gemini 可在标签页中运行自动浏览功能，帮助您轻松完成各种任务，例如预约、创建购物车等。它会显示处理步骤，并在执行敏感操作前请您确认。您可以随时停止或接管操作。</translation>
 <translation id="1076643793026027628">Chrome 会自动在无痕模式下打开 YouTube 无痕式链接。</translation>
 <translation id="1081114897601629648">以下密码不符合要求，因此未导入到 Google 密码管理工具。</translation>
 <translation id="1086486568852410168">使用 Google 智能镜头搜索</translation>
@@ -138,9 +139,11 @@
 <translation id="384394811301901750">Google Chrome 目前无法使用您的相机</translation>
 <translation id="3863841106411295595">将所输入的网址添加到 Chrome 中的阅读清单。</translation>
 <translation id="3878515067127964393">无需复制。将 Chrome 设为默认 iOS 浏览器即可。</translation>
+<translation id="3894841891831283994">试用 Chrome 中的 Gemini</translation>
 <translation id="3901001113120561395">最大限度利用 Chrome。</translation>
 <translation id="3913386780052199712">已登录 Chrome</translation>
 <translation id="3913747277937572860">将 Chrome 设为默认浏览器，即可自动打开 Web 内容。</translation>
+<translation id="3921132130819999051">让 Chrome 代您浏览</translation>
 <translation id="3984746313391923992">贵组织要求您保持已退出 Chrome 的状态。</translation>
 <translation id="3988789688219830639">Google Chrome 无权访问您的照片或视频。请依次点按 iOS 中的“设置”&gt;“隐私”&gt;“照片”，授予其访问权限。</translation>
 <translation id="4064699917955374540">如要将 Chrome 数据保存在您的 Google 账号中并使用这些数据，请确认是您本人在操作。</translation>
@@ -162,6 +165,7 @@
 <translation id="4647910807533196601">在 Chrome 中打开我最近打开的标签页。</translation>
 <translation id="4693084815234024320">您正在使用 Chrome 无痕模式</translation>
 <translation id="4713740144985377441">返回到 Chrome 以上传文件</translation>
+<translation id="472030797110265740">Chrome 中的 Gemini 会使用自动浏览功能在标签页中运行，完成您交代的各种任务。<ph name="BEGIN_LINK" />了解详情<ph name="END_LINK" /></translation>
 <translation id="4724297637870447613">随时随地使用 Chrome</translation>
 <translation id="4733290155432110050">直接跳转到 Chrome</translation>
 <translation id="4738647308035481133">Google Chrome 页面</translation>
@@ -243,6 +247,7 @@
 <translation id="6373751563207403289">安全检查可保护您免受数据泄露、不安全网站等问题的影响。Chrome 检测到隐私或安全问题时会发送提醒。</translation>
 <translation id="6389317667633680932">探索可帮助您充分利用 Chrome 的新功能。</translation>
 <translation id="6427126399757991875">贵组织正在设置 Chrome…</translation>
+<translation id="6453685805545451386">使用 Chrome 自动浏览功能处理各种事务</translation>
 <translation id="6481963882741794338">关联 Chrome 和其他 Google 服务，以便获得个性化体验和实现其他用途</translation>
 <translation id="6484712497741564393">目前登录的账号是 <ph name="EMAIL" />。您的数据已使用您的口令加密。请输入该口令，以便将 Chrome 数据保存在您的 Google 账号中并使用这些数据。</translation>
 <translation id="6533470733797826516">使用 Chrome 自动填充功能更快地登录</translation>

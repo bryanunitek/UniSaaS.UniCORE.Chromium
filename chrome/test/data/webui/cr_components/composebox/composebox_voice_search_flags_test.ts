@@ -60,11 +60,11 @@ suite('ComposeboxVoiceSearchFlags', () => {
       androidSpeechRecognition: false,
     });
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    handler = installMock(
-        PageHandlerRemote,
-        mock => ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
-            mock, new SearchboxPageHandlerRemote(),
-            new SearchboxPageCallbackRouter())));
+    handler = installMock(PageHandlerRemote, mock => {
+      ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
+          mock, new SearchboxPageHandlerRemote(),
+          new SearchboxPageCallbackRouter()));
+    });
     assertTrue(!!handler);
     searchboxHandler = installMock(
         SearchboxPageHandlerRemote,
@@ -293,8 +293,7 @@ suite('ComposeboxVoiceSearchFlags', () => {
         voiceSearchButton.click();
         await microtasksFinished();
 
-        const voiceSearchElement =
-            getVoiceSearchElement(composeboxElement) as any;
+        const voiceSearchElement = getVoiceSearchElement(composeboxElement);
 
         // Listen for speech-received event to prove onSpeechStart_ was manually
         // called.
@@ -317,7 +316,10 @@ suite('ComposeboxVoiceSearchFlags', () => {
         // event.
         assertTrue(speechReceivedFired);
         // Assert: The result should be processed normally.
-        assertEquals('test1', voiceSearchElement.transcript_);
+        const transcriptText =
+            voiceSearchElement.shadowRoot.querySelector('#transcript-text');
+        assertTrue(!!transcriptText);
+        assertEquals('test1', transcriptText.textContent.trim());
       });
 
   test('recovers from AUDIO_RECEIVED state missing speech event', async () => {
@@ -326,7 +328,7 @@ suite('ComposeboxVoiceSearchFlags', () => {
     voiceSearchButton.click();
     await microtasksFinished();
 
-    const voiceSearchElement = getVoiceSearchElement(composeboxElement) as any;
+    const voiceSearchElement = getVoiceSearchElement(composeboxElement);
 
     // Simulate audiostart event so the state becomes AUDIO_RECEIVED.
     mockSpeechRecognition.onaudiostart!(new Event('audiostart'));
@@ -348,7 +350,10 @@ suite('ComposeboxVoiceSearchFlags', () => {
     // Assert: Fallback logic should manually trigger the missing speech
     // event.
     assertTrue(speechReceivedFired);
-    assertEquals('test2', voiceSearchElement.transcript_);
+    const transcriptText =
+        voiceSearchElement.shadowRoot.querySelector('#transcript-text');
+    assertTrue(!!transcriptText);
+    assertEquals('test2', transcriptText.textContent.trim());
   });
 
   test(
@@ -359,8 +364,7 @@ suite('ComposeboxVoiceSearchFlags', () => {
         voiceSearchButton.click();
         await microtasksFinished();
 
-        const voiceSearchElement =
-            getVoiceSearchElement(composeboxElement) as any;
+        const voiceSearchElement = getVoiceSearchElement(composeboxElement);
 
         // Simulate a network error so the state becomes ERROR_RECEIVED.
         mockSpeechRecognition.onerror!(new SpeechRecognitionErrorEvent(
@@ -386,7 +390,9 @@ suite('ComposeboxVoiceSearchFlags', () => {
         // Assert: The result should be completely ignored (default switch
         // case).
         assertFalse(transcriptUpdateFired);
-        assertEquals('', voiceSearchElement.transcript_);
+        const input = voiceSearchElement.shadowRoot.querySelector('#input');
+        assertTrue(!!input);
+        assertTrue(input.classList.contains('empty'));
       });
 
   test(
@@ -463,9 +469,9 @@ suite('ComposeboxVoiceSearchFlags', () => {
         let finalResultFired = false;
         let submittedResult = '';
         voiceSearchElement.addEventListener(
-            'voice-search-final-result', (e: any) => {
+            'voice-search-final-result', (e: Event) => {
               finalResultFired = true;
-              submittedResult = e.detail;
+              submittedResult = (e as CustomEvent<string>).detail;
             });
 
         // Construct a long string exceeding the set 120 character limit.

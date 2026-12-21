@@ -10,7 +10,6 @@
 #import "components/feature_engagement/public/tracker.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/bwg/first_run/coordinator/gemini_first_run_mediator.h"
 #import "ios/chrome/browser/intelligence/bwg/first_run/coordinator/gemini_first_run_mediator_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/first_run/ui/gemini_consent_configuration.h"
@@ -30,9 +29,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
-#import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
@@ -60,20 +57,17 @@
   // Type of Gemini First Run.
   GeminiFirstRunType _firstRunType;
 
-  // The completion block passed from Mediator when consent UI is dismissed.
-  void (^_consentCompletion)(void);
-
-  // Handler for sending IPH commands.
-  id<HelpCommands> _helpCommandsHandler;
-
   // Pref service.
   raw_ptr<PrefService> _prefService;
 
   // The feature engagement tracker.
   raw_ptr<feature_engagement::Tracker> _tracker;
 
-  // Completion block to be called when the FRE flow finishes.
+  // Completion block to be handed off to `_mediator` in `-start`.
   void (^_completion)(BOOL success);
+
+  // The completion block passed from mediator when consent UI is dismissed.
+  void (^_consentCompletion)(BOOL success);
 
   // The outcome of the Gemini Live FRE flow, if applicable.
   IOSGeminiLiveFREOutcome _liveFREOutcome;
@@ -117,7 +111,6 @@
 
   CommandDispatcher* dispatcher = self.browser->GetCommandDispatcher();
   _geminiHandler = HandlerForProtocol(dispatcher, GeminiCommands);
-  _helpCommandsHandler = HandlerForProtocol(dispatcher, HelpCommands);
 
   _mediator = [[GeminiFirstRunMediator alloc]
         initWithPrefService:_prefService
@@ -130,12 +123,12 @@
                  entryPoint:_entryPoint
                firstRunType:_firstRunType
           completionHandler:_completion];
+  // Reset after passing the completion handler to the mediator.
+  _completion = nil;
   _mediator.sceneHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
 
   _mediator.delegate = self;
-
-  [self prepareAIHubIPH];
 
   GeminiConsentConfiguration* consentConfig =
       [_mediator consentConfigurationForFirstRunType:_firstRunType];
@@ -158,10 +151,15 @@
                      return;
                    }
                    [strongSelf scopeVoiceOverToFirstRunSheet];
-                   if (strongSelf->_firstRunType ==
-                       GeminiFirstRunType::kNewUser) {
-                     // Record the First Run was shown.
-                     RecordFirstRunShown();
+                   switch (strongSelf->_firstRunType) {
+                     case GeminiFirstRunType::kNewUser:
+                       RecordFirstRunShown();
+                       break;
+                     case GeminiFirstRunType::kActor:
+                       RecordActorFirstRunShown();
+                       break;
+                     case GeminiFirstRunType::kLive:
+                       break;
                    }
                  }];
   [super start];
@@ -185,55 +183,51 @@
     if (geminiTabHelper) {
       geminiTabHelper->SetPreventContextualPanelEntryPoint(NO);
     }
-    [strongSelf presentPageActionMenuIPH];
   } else {
     GeminiTabHelper* geminiTabHelper = [self activeWebStateGeminiTabHelper];
     if (geminiTabHelper) {
       geminiTabHelper->SetPreventContextualPanelEntryPoint(NO);
     }
-    [self presentPageActionMenuIPH];
   }
 
   _viewController = nil;
   _geminiHandler = nil;
-  _helpCommandsHandler = nil;
+  [self invokeConsentCompletionWithSuccess:NO];
   [_mediator disconnect];
   _mediator = nil;
   _prefService = nil;
   _tracker = nil;
   _completion = nil;
-  if (!_consentCompletion) {
-    if (strongSelf) {
-      [strongSelf dismissPresentedViewWithCompletion:completion];
-    } else {
-      [self dismissPresentedViewWithCompletion:completion];
-    }
+  if (strongSelf) {
+    [strongSelf dismissPresentedViewWithCompletion:completion];
+  } else {
+    [self dismissPresentedViewWithCompletion:completion];
   }
   [super stop];
 }
 
 #pragma mark - GeminiFirstRunMediatorDelegate
 
-- (void)dismissGeminiConsentUIWithCompletion:(void (^)())completion {
-  BOOL hasConsented = _prefService->GetBoolean(prefs::kIOSGeminiLiveConsent);
+- (void)geminiFirstRunMediator:(GeminiFirstRunMediator*)mediator
+    dismissFirstRunUIWithConsent:(BOOL)consented
+                      completion:(void (^)(BOOL success))completion {
   if (_firstRunType == GeminiFirstRunType::kLive) {
-    if (hasConsented) {
+    if (consented) {
       if (completion) {
         _consentCompletion = completion;
       }
       [self handleLiveMicPermission];
       return;
-    } else {
-      [self logLiveFREOutcome];
     }
+    [self logLiveFREOutcome];
   }
 
+  _viewController = nil;
   [self dismissPresentedViewWithCompletion:^{
     if (completion) {
-      completion();
+      completion(consented);
     }
   }];
-  _viewController = nil;
 }
 
 - (void)dismissGeminiFlowForLinkClick {
@@ -254,11 +248,6 @@
     [self logLiveFREOutcome];
   }
   [_mediator disconnect];
-  if (_completion) {
-    void (^completion)(BOOL) = _completion;
-    _completion = nil;
-    completion(NO);
-  }
 }
 
 #pragma mark - Private
@@ -326,39 +315,27 @@
 - (void)handleLiveMicPermissionResult:(BOOL)granted {
   if (granted) {
     _liveFREOutcome = IOSGeminiLiveFREOutcome::kSuccess;
-    [self logLiveFREOutcome];
-    __weak __typeof(self) weakSelf = self;
-    [self dismissPresentedViewWithCompletion:^{
-      __strong __typeof(weakSelf) strongSelf = weakSelf;
-      if (!strongSelf) {
-        return;
-      }
-      if (strongSelf->_consentCompletion) {
-        strongSelf->_consentCompletion();
-      }
-      strongSelf->_consentCompletion = nil;
-    }];
-    _viewController = nil;
   } else {
     AVAuthorizationStatus status =
         [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
-    if (status == AVAuthorizationStatusAuthorized) {
-      _liveFREOutcome = IOSGeminiLiveFREOutcome::kDeniedChromeMicPermission;
-    } else {
-      _liveFREOutcome = IOSGeminiLiveFREOutcome::kDeniedOSMicPermission;
-    }
-    [self logLiveFREOutcome];
-    _consentCompletion = nil;
-    __weak __typeof(self) weakSelf = self;
-    [self dismissPresentedViewWithCompletion:^{
-      __strong __typeof(weakSelf) strongSelf = weakSelf;
-      if (strongSelf && strongSelf->_completion) {
-        void (^completion)(BOOL) = strongSelf->_completion;
-        strongSelf->_completion = nil;
-        completion(NO);
-      }
-    }];
-    _viewController = nil;
+    _liveFREOutcome = status == AVAuthorizationStatusAuthorized
+                          ? IOSGeminiLiveFREOutcome::kDeniedChromeMicPermission
+                          : IOSGeminiLiveFREOutcome::kDeniedOSMicPermission;
+  }
+  [self logLiveFREOutcome];
+  _viewController = nil;
+  __weak __typeof(self) weakSelf = self;
+  [self dismissPresentedViewWithCompletion:^{
+    [weakSelf invokeConsentCompletionWithSuccess:granted];
+  }];
+}
+
+// Invokes and clears `_consentCompletion`.
+- (void)invokeConsentCompletionWithSuccess:(BOOL)success {
+  void (^completion)(BOOL) = _consentCompletion;
+  _consentCompletion = nil;
+  if (completion) {
+    completion(success);
   }
 }
 
@@ -409,36 +386,6 @@
   }
 
   return GeminiTabHelper::FromWebState(activeWebState);
-}
-
-// Attempts to present the entry point IPH if the user hasn't used the AI Hub
-// entry point yet.
-- (void)presentPageActionMenuIPH {
-  if (IsChromeNextIaEnabled()) {
-    return;
-  }
-
-  if (_entryPoint == gemini::EntryPoint::ExternalAppStoreEvent) {
-    [_helpCommandsHandler presentInProductHelpWithType:
-                              InProductHelpType::kGeminiExternalAppStoreEvent];
-  } else if (_entryPoint != gemini::EntryPoint::AIHub) {
-    [_helpCommandsHandler
-        presentInProductHelpWithType:InProductHelpType::kPageActionMenu];
-  }
-}
-
-// Prepares UI for AI Hub In-Product Help (IPH) bubble.
-- (void)prepareAIHubIPH {
-  if (IsChromeNextIaEnabled()) {
-    return;
-  }
-
-  if (_mediator.shouldShowAIHubIPH) {
-    // Ensures toolbar is expanded. If the toolbar is not fully expanded, the AI
-    // Hub In-Product Help (IPH) bubble will be misaligned from using anchor
-    // points relative to a partially expanded toolbar.
-    FullscreenController::FromBrowser(self.browser)->ExitFullscreen();
-  }
 }
 
 // Logs the final outcome of the Live FRE flow.

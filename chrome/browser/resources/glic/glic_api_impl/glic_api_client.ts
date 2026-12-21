@@ -18,6 +18,7 @@ import {                                               //
   TabFaviconHandlerReceiver,                           //
   TooltipImpressionType as TooltipImpressionTypeMojo,  //
   WebClientHandlerRemote,                              //
+  WebClientMode as WebClientModeMojo,                  //
   WebClientReceiver,                                   //
 } from '../glic.mojom-webui.js';
 import type {                                                          //
@@ -92,6 +93,7 @@ import type {                                  //
              PromptType,                       //
              ResizeWindowOptions,              //
              ScriptToolRejection,              //
+             ScriptToolRejectionDocument,      //
              SendTabToSelfDevice,              //
              SendTabToSelfRequest,             //
              SwitchAssistantOptions,           //
@@ -115,17 +117,17 @@ import {                                     //
   actuationLocalityStateToClient,            //
   additionalContextToClient,                 //
   bitmapN32ToRGBAImage,                      //
-  captureRegionParamsFromClientBase,         //
+  captureRegionParamsFromClient,             //
   captureRegionResultToClient,               //
+  clampPdfSizeLimit,                         //
   conversationInfoFromClient,                //
-  conversationStatusToMojo,                  //
+  conversationStatusFromClient,              //
   conversionSettings,                        //
   counterAbuseVerdictFromClient,             //
   createTabOptionsFromClient,                //
   dataTransferActionsBlockedNoticeToClient,  //
   drivePickerOptionsFromClient,              //
   drivePickerResultToClient,                 //
-  fileUploadPolicyStateToClient,             //
   focusedTabDataToClient,                    //
   geminiEnterpriseSettingsToClient,          //
   getPinCandidatesOptionsFromClient,         //
@@ -133,16 +135,14 @@ import {                                     //
   idToClient,                                //
   imageBytesResultToClient,                  //
   invokeOptionsToClient,                     //
-  microphoneStatusToMojo,                    //
   openPinnedTabPickerOptionsFromClient,      //
   openSettingsOptionsFromClient,             //
   optionalFromClient,                        //
   pageMetadataToClient,                      //
   panelOpeningDataToClient,                  //
   panelStateToClient,                        //
-  pinCandidateToClient,                      //
   pinTabsOptionsFromClient,                  //
-  scriptToolRejectionsFromClient,            //
+  scriptToolRejectionFromClient,             //
   sendTabToSelfDeviceToClient,               //
   sendTabToSelfRequestFromClient,            //
   switchAssistantOptionsFromClient,          //
@@ -152,9 +152,7 @@ import {                                     //
   tabDataToClient,                           //
   timeDeltaFromClient,                       //
   unpinTabsOptionsFromClient,                //
-  urlFromClient,                             //
   userProfileInfoToClientBase,               //
-  webClientModeToMojo,                       //
   zeroStateSuggestionsToClient,              //
 } from './conversions.js';
 import {GlicBrowserHostExperimentalTriggering} from './experimental_triggering/experimental_triggering_client.js';
@@ -172,6 +170,67 @@ enum PanelOpenState {
   CLOSED,
 }
 
+const UNGUESSABLE_TOKEN_REGEX = /^[0-9A-F]{32}$/;
+const ZERO_UNGUESSABLE_TOKEN = '0'.repeat(32);
+const MAX_INT32 = 0x7fffffff;
+
+// Validates and normalizes an UnguessableToken hex string before Mojo
+// serialization. `UnguessableTokenConverter` throws on non-uppercase / invalid
+// tokens, and an all-zero token fails C++ StructTraits::Read and disconnects
+// the Mojo pipe.
+function normalizeUnguessableToken(token: unknown): string|null {
+  if (typeof token !== 'string' || token.length !== 32) {
+    return null;
+  }
+  const normalized = token.toUpperCase();
+  if (!UNGUESSABLE_TOKEN_REGEX.test(normalized) ||
+      normalized === ZERO_UNGUESSABLE_TOKEN) {
+    return null;
+  }
+  return normalized;
+}
+
+function sanitizeScriptToolRejections(rejections: ScriptToolRejection[]):
+    ScriptToolRejection[] {
+  const sanitized: ScriptToolRejection[] = [];
+  for (const rejection of rejections) {
+    if (!rejection || typeof rejection !== 'object' ||
+        typeof rejection.reason !== 'number' ||
+        !Number.isInteger(rejection.reason) || rejection.reason < 0 ||
+        rejection.reason > MAX_INT32 || !Array.isArray(rejection.documents)) {
+      continue;
+    }
+    const documents: ScriptToolRejectionDocument[] = [];
+    for (const doc of rejection.documents) {
+      if (!doc || typeof doc !== 'object' || !Array.isArray(doc.toolNames)) {
+        continue;
+      }
+      const documentId = normalizeUnguessableToken(doc.documentId);
+      if (documentId === null) {
+        continue;
+      }
+      const toolNames = doc.toolNames.filter(
+          (name): name is string => typeof name === 'string');
+      if (toolNames.length === 0) {
+        continue;
+      }
+      documents.push({
+        tabId: typeof doc.tabId === 'string' ? doc.tabId : undefined,
+        documentId,
+        toolNames,
+      });
+    }
+    if (documents.length === 0) {
+      continue;
+    }
+    sanitized.push({
+      reason: rejection.reason,
+      documents,
+    });
+  }
+  return sanitized;
+}
+
 // Web client side of the Glic API.
 
 export class GlicHostRegistryImpl implements GlicHostRegistry {
@@ -184,7 +243,7 @@ export class GlicHostRegistryImpl implements GlicHostRegistry {
       const target = (e.target as HTMLElement)?.closest?.('a');
       if (target && target.getAttribute('target') === '_blank' && target.href) {
         e.preventDefault();
-        this.host?.getHandler().createTab(urlFromClient(target.href), {
+        this.host?.getHandler().createTab(target.href, {
           openInBackground: false,
           windowId: null,
         });
@@ -416,7 +475,7 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.actuationOnWebState.assignAndSignal(
         state.actuationOnWebSettingEnabled);
     this.fileUploadAllowedState.assignAndSignal(
-        fileUploadPolicyStateToClient(state.fileUploadPolicyState));
+        enumToClient(state.fileUploadPolicyState));
     for (const capability of state.hostCapabilities) {
       this.hostCapabilities.add(enumToClient(capability));
     }
@@ -538,7 +597,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     }
 
     const openPanelInfoMojo: OpenPanelInfoMojo = {
-      webClientMode: webClientModeToMojo(openPanelInfo?.startingMode),
+      webClientMode: enumFromClient(openPanelInfo?.startingMode) ??
+          WebClientModeMojo.kUnknown,
       panelSize: null,
       resizeDuration:
           timeDeltaFromClient(openPanelInfo?.resizeParams?.options?.durationMs),
@@ -628,8 +688,7 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
   }
 
   notifyFileUploadStateChanged(state: FileUploadPolicyStateMojo): void {
-    this.fileUploadAllowedState.assignAndSignal(
-        fileUploadPolicyStateToClient(state));
+    this.fileUploadAllowedState.assignAndSignal(enumToClient(state));
   }
 
   notifyZoomLevelChanged(zoomFactor: number): void {
@@ -734,8 +793,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
 
   async createTab(url: string, options: CreateTabOptions = {}):
       Promise<TabData> {
-    const response = await this.handler.createTab(
-        urlFromClient(url), createTabOptionsFromClient(options));
+    const response =
+        await this.handler.createTab(url, createTabOptionsFromClient(options));
     if (!response.tabData) {
       throw new Error('createTab: failed');
     }
@@ -745,7 +804,7 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
   async activateTabWithUrl(exactUrl: string, options: ActivateTabOptions = {}):
       Promise<TabData> {
     const response = await this.handler.activateTabWithUrl(
-        urlFromClient(exactUrl), activateTabOptionsFromClient(options));
+        exactUrl, activateTabOptionsFromClient(options));
     if (!response.tabData) {
       throw new Error('activateTabWithUrl: failed');
     }
@@ -779,11 +838,12 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     if (!Array.isArray(rejections)) {
       return;
     }
-    const converted = scriptToolRejectionsFromClient(rejections);
-    if (converted.length === 0) {
+    const sanitized = sanitizeScriptToolRejections(rejections);
+    if (sanitized.length === 0) {
       return;
     }
-    this.handler.reportScriptToolRejections(converted);
+    this.handler.reportScriptToolRejections(
+        sanitized.map(r => scriptToolRejectionFromClient(r)));
   }
 
   async closePanel(): Promise<void> {
@@ -822,8 +882,15 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
   }
 
   async sendTabToSelf?(request: SendTabToSelfRequest): Promise<void> {
-    const {errorReason} = await this.handler.sendTabToSelf(
-        sendTabToSelfRequestFromClient(request));
+    // Invalid non-empty GURL closes the Mojo pipe; map to '' so C++ returns
+    // kInvalidUrl.
+    const {errorReason} =
+        await this.handler.sendTabToSelf(sendTabToSelfRequestFromClient({
+          ...request,
+          url: request.url !== undefined && !URL.canParse(request.url) ?
+              '' :
+              request.url,
+        }));
     if (errorReason !== null) {
       throw new ErrorWithReasonImpl('sendTabToSelf', errorReason.valueOf());
     }
@@ -864,14 +931,18 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
   }
 
   updateConversationStatus(status: ConversationStatus): void {
-    this.handler.updateConversationStatus(conversationStatusToMojo(status));
+    const converted = conversationStatusFromClient(status);
+    if (!converted) {
+      console.error('Invalid ConversationStatus', status);
+    }
+    this.handler.updateConversationStatus(converted ?? {idle: {}});
   }
 
   async getContextFromFocusedTab(options: TabContextOptions):
       Promise<TabContextResult> {
     const {result: {errorReason, tabContext}} =
         await this.handler.getContextFromFocusedTab(
-            tabContextOptionsFromClient(options));
+            tabContextOptionsFromClient(clampPdfSizeLimit(options)));
     if (!tabContext) {
       throw new Error(`getContextFromFocusedTab failed: ${errorReason}`);
     }
@@ -888,7 +959,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
       (tabId: string, options: TabContextOptions): Promise<TabContextResult> {
     const {result: {errorReason, tabContext}} =
         await this.handler.getContextFromTab(
-            idFromClient(tabId), tabContextOptionsFromClient(options));
+            idFromClient(tabId),
+            tabContextOptionsFromClient(clampPdfSizeLimit(options)));
     if (!tabContext) {
       throw new Error(`getContextFromTab failed: ${errorReason}`);
     }
@@ -924,11 +996,12 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
   }
 
   onModeChange?(newMode: WebClientMode): void {
-    this.handler.onModeChange(webClientModeToMojo(newMode));
+    this.handler.onModeChange(
+        enumFromClient(newMode) ?? WebClientModeMojo.kUnknown);
   }
 
   onMicrophoneStatusChange?(status: MicrophoneStatus): void {
-    this.handler.onMicrophoneStatusChange(microphoneStatusToMojo(status));
+    this.handler.onMicrophoneStatusChange(enumFromClient(status));
   }
 
   setErrorDialogState?(shownDialogType?: ClientErrorDialogType): void {
@@ -1301,9 +1374,9 @@ class GlicBrowserHostMetricsImpl implements GlicBrowserHostMetrics {
     this.handler.onInputFocused();
   }
 
-  onUserInputSubmitted(mode: number, promptType?: PromptType): void {
+  onUserInputSubmitted(mode: WebClientMode, promptType?: PromptType): void {
     this.handler.onUserInputSubmitted(
-        webClientModeToMojo(mode),
+        enumFromClient(mode) ?? WebClientModeMojo.kUnknown,
         enumFromClient(promptType) ?? PromptTypeMojo.kUnspecified);
   }
 
@@ -1513,10 +1586,10 @@ export class CaptureRegionObservable extends
       const remote = this.receiver.$.bindNewPipeAndPassRemote();
       this.handler.captureRegion(
           remote,
-          this.params ? {
-            ...captureRegionParamsFromClientBase(this.params),
-            options: tabContextOptionsFromClient(this.params.options),
-          } :
+          this.params ? captureRegionParamsFromClient({
+            ...this.params,
+            options: clampPdfSizeLimit(this.params.options),
+          }) :
                         null);
     } else {
       this.complete();
@@ -1616,7 +1689,8 @@ class PinCandidatesObservable extends ObservableValueImpl<PinCandidate[]>
   }
 
   onPinCandidatesChanged(candidates: PinCandidateMojo[]): void {
-    this.assignAndSignal(candidates.map(c => pinCandidateToClient(c)));
+    this.assignAndSignal(
+        candidates.map(c => ({tabData: tabDataToClient(c.tabData)})));
   }
 
   // Mark this observable as obsolete. It should not be used any further.

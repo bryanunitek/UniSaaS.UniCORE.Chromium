@@ -74,7 +74,7 @@ import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.ephemeraltab.EphemeralTabCoordinator;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ActivityType;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.fullscreen.BrowserControlsManager;
 import org.chromium.chrome.browser.fullscreen.FullscreenManager;
 import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthCoordinatorFactory;
@@ -145,6 +145,7 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
     private final Supplier<@Nullable CustomTabMinimizeDelegate> mMinimizeDelegateSupplier;
 
     private @MonotonicNonNull CustomTabHeightStrategy mCustomTabHeightStrategy;
+    private @Nullable PartialCustomTabTabObserver mPartialCustomTabTabObserver;
 
     private @Nullable BrandingController mBrandingController;
 
@@ -348,7 +349,7 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
         mMinimizeDelegateSupplier = minimizeDelegateSupplier;
         mOpenInBrowserRunnable = openInBrowserRunnable;
         // TODO(crbug.com/41481778): move this RootUiCoordinator once this flag is removed.
-        if (ChromeFeatureList.sCctTabModalDialog.isEnabled()) {
+        if (ChromeFeatures.CCTTabModalDialog.isEnabled()) {
             getAppBrowserControlsVisibilityDelegate()
                     .addDelegate(browserControlsManager.getBrowserVisibilityDelegate());
         }
@@ -473,7 +474,8 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
                     ((PartialCustomTabDisplayManager) mCustomTabHeightStrategy)::onShowSoftInput;
 
             var tabController = mTabController.get();
-            tabController.registerTabObserver(new PartialCustomTabTabObserver(softInputCallback));
+            mPartialCustomTabTabObserver = new PartialCustomTabTabObserver(softInputCallback);
+            tabController.registerActivityTabObserver(mPartialCustomTabTabObserver);
             var csManager = mContextualSearchManagerSupplier.get();
             if (csManager != null) {
                 tabController.registerTabObserver(
@@ -1019,6 +1021,11 @@ public class BaseCustomTabRootUiCoordinator extends RootUiCoordinator {
         if (mReadAloudIphController != null) {
             mReadAloudIphController.destroy();
             mReadAloudIphController = null;
+        }
+
+        if (mPartialCustomTabTabObserver != null) {
+            mTabController.get().unregisterActivityTabObserver(mPartialCustomTabTabObserver);
+            mPartialCustomTabTabObserver = null;
         }
 
         mCustomTabHeightStrategy.destroy();

@@ -6,15 +6,18 @@
 
 #include <memory>
 
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/time/time.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/dino/dino_features.h"
+#include "chrome/browser/dino/dino_metrics.h"
 #include "chrome/browser/dino/dino_prefs.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/browser/bookmark_node.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
 #include "components/prefs/pref_service.h"
@@ -90,6 +93,26 @@ TEST_F(DinoBookmarkIphControllerTest, SavesBookmarkToBookmarkBarWhenEnabled) {
 
   EXPECT_TRUE(SaveDinoBookmarkFromPromo(profile()));
   EXPECT_TRUE(bookmark_model()->IsBookmarked(GURL(kDinoUrl)));
+  const bookmarks::BookmarkNode* node =
+      bookmark_model()->GetMostRecentlyAddedUserNodeForURL(GURL(kDinoUrl));
+  ASSERT_TRUE(node);
+  EXPECT_EQ(bookmark_model()->bookmark_bar_node(), node->parent());
+}
+
+TEST_F(DinoBookmarkIphControllerTest,
+       SavesBookmarkToAccountBookmarkBarWhenAvailable) {
+  base::test::ScopedFeatureList scoped_feature_list(kDinoDelight);
+  bookmark_model()->CreateAccountPermanentFolders();
+  ASSERT_TRUE(bookmark_model()->account_bookmark_bar_node());
+  ASSERT_FALSE(bookmark_model()->IsBookmarked(GURL(kDinoUrl)));
+
+  EXPECT_TRUE(SaveDinoBookmarkFromPromo(profile()));
+  EXPECT_TRUE(bookmark_model()->IsBookmarked(GURL(kDinoUrl)));
+  const bookmarks::BookmarkNode* node =
+      bookmark_model()->GetMostRecentlyAddedUserNodeForURL(GURL(kDinoUrl));
+  ASSERT_TRUE(node);
+  EXPECT_EQ(bookmark_model()->account_bookmark_bar_node(), node->parent());
+  EXPECT_TRUE(bookmark_model()->bookmark_bar_node()->children().empty());
 }
 
 TEST_F(DinoBookmarkIphControllerTest, DoesNotSaveWhenDinoDelightDisabled) {
@@ -240,6 +263,14 @@ TEST_F(DinoBookmarkIphControllerTest, CanShowWhenMaxTimesShownReached) {
   EXPECT_TRUE(CanShowDinoBookmarkPrompt(tab()));
 }
 
+TEST_F(DinoBookmarkIphControllerTest,
+       CannotShowWhenAllowDinosaurEasterEggDisabled) {
+  profile()->GetPrefs()->SetBoolean(::prefs::kAllowDinosaurEasterEgg, false);
+  NavigateToOfflineErrorPage(web_contents());
+
+  EXPECT_FALSE(CanShowDinoBookmarkPrompt(tab()));
+}
+
 TEST_F(DinoBookmarkIphControllerTest, CannotShowWhenAlreadyBookmarked) {
   base::test::ScopedFeatureList scoped_feature_list(kDinoDelight);
   bookmark_model()->AddURL(bookmark_model()->bookmark_bar_node(), 0,
@@ -247,6 +278,44 @@ TEST_F(DinoBookmarkIphControllerTest, CannotShowWhenAlreadyBookmarked) {
   NavigateToOfflineErrorPage(web_contents());
 
   EXPECT_FALSE(CanShowDinoBookmarkPrompt(tab()));
+}
+
+TEST_F(DinoBookmarkIphControllerTest, RecordsEligibleWhenDinoDelightDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kDinoDelight);
+  NavigateToOfflineErrorPage(web_contents());
+
+  base::HistogramTester histogram_tester;
+  MaybeTriggerDinoBookmarkPrompt(tab());
+
+  histogram_tester.ExpectUniqueSample(kDinoBookmarkPromptEligibleHistogram,
+                                      true, 1);
+}
+
+TEST_F(DinoBookmarkIphControllerTest, RecordsEligibleWhenMaxTimesShownReached) {
+  base::test::ScopedFeatureList scoped_feature_list(kDinoDelight);
+  profile()->GetPrefs()->SetInteger(
+      prefs::kDinoBookmarkPromptMaxTimesShownCounter,
+      kDinoBookmarkPromptMaxTimesShown);
+  NavigateToOfflineErrorPage(web_contents());
+
+  base::HistogramTester histogram_tester;
+  MaybeTriggerDinoBookmarkPrompt(tab());
+
+  histogram_tester.ExpectUniqueSample(kDinoBookmarkPromptEligibleHistogram,
+                                      true, 1);
+}
+
+TEST_F(DinoBookmarkIphControllerTest, DoesNotRecordEligibleWhenNotEligible) {
+  base::test::ScopedFeatureList scoped_feature_list(kDinoDelight);
+  bookmark_model()->AddURL(bookmark_model()->bookmark_bar_node(), 0,
+                           u"Dino Game", GURL(kDinoUrl));
+  NavigateToOfflineErrorPage(web_contents());
+
+  base::HistogramTester histogram_tester;
+  MaybeTriggerDinoBookmarkPrompt(tab());
+
+  histogram_tester.ExpectTotalCount(kDinoBookmarkPromptEligibleHistogram, 0);
 }
 
 }  // namespace

@@ -15,8 +15,10 @@
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/history_clusters/history_clusters_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/omnibox/chrome_omnibox_client.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
@@ -45,6 +47,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/message.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/ime/input_method.h"
 #include "ui/base/ime/text_input_type.h"
@@ -83,25 +86,31 @@ OmniboxPopupHandler::OmniboxPopupHandler(
 
 OmniboxPopupHandler::~OmniboxPopupHandler() = default;
 
-void OmniboxPopupHandler::DetachFromOmniboxController() {
-  controller_ = nullptr;
-  // These describe the text in the old window's omnibox. The page reports new
-  // values on its next edit in the new window.
-  latest_selection_ = gfx::Range();
-  show_full_url_ = false;
-  can_undo_ = false;
-  can_redo_ = false;
-}
-
-void OmniboxPopupHandler::AttachToOmniboxController(
-    OmniboxController* controller) {
-  CHECK(controller);
-  controller_ = controller;
-}
-
 void OmniboxPopupHandler::ShowContextMenu(const gfx::Point& point) {
   if (embedder_) {
     embedder_->ShowContextMenu(point, nullptr);
+  }
+}
+
+void OmniboxPopupHandler::ExecuteContextMenuAction(
+    omnibox_popup::mojom::ContextMenuActionPtr action) {
+  // Don't expose the WebUI context menu's browser-side actions unless the
+  // menu is enabled.
+  if (!base::FeatureList::IsEnabled(
+          omnibox::kWebUIOmniboxPopupWebUIContextMenu)) {
+    mojo::ReportBadMessage(
+        "ExecuteContextMenuAction requires the WebUI context menu feature.");
+    return;
+  }
+  if ((action->is_tool() && action->get_tool() < 0) ||
+      (action->is_model() && action->get_model() < 0)) {
+    mojo::ReportBadMessage(
+        "ExecuteContextMenuAction requires non-negative tool/model keys.");
+    return;
+  }
+  if (auto* helper =
+          OmniboxPopupWebContentsHelper::FromWebContents(web_contents_)) {
+    helper->ExecuteContextMenuAction(std::move(action));
   }
 }
 
@@ -517,6 +526,18 @@ void OmniboxPopupHandler::OnCutOrCopy(uint32_t sequence_number,
           controller_->autocomplete_controller() &&
               controller_->autocomplete_controller()->input().IsZeroSuggest(),
           controller_->edit_model()->GetPageClassification());
+    }
+
+    if (write_url && url.is_valid() && controller_->client() &&
+        controller_->client()->IsChromeOmniboxClient()) {
+      if (auto* browser =
+              static_cast<ChromeOmniboxClient*>(controller_->client())
+                  ->browser()) {
+        if (auto* browser_elements = BrowserElements::From(browser)) {
+          browser_elements->NotifyEvent(kBrowserViewElementId,
+                                        kOmniboxUrlCopiedEventId);
+        }
+      }
     }
 
     if (web_contents_) {

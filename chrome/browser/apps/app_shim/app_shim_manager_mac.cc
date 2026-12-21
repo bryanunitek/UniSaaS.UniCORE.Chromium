@@ -21,7 +21,6 @@
 #include "base/apple/scoped_cftyperef.h"
 #include "base/barrier_closure.h"
 #include "base/debug/dump_without_crashing.h"
-#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
@@ -72,7 +71,6 @@
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
-#include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/mac/app_mode_common.h"
 #include "chrome/services/mac_notifications/public/mojom/mac_notifications.mojom.h"
@@ -85,7 +83,6 @@
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
-#include "net/base/filename_util.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -245,6 +242,19 @@ void IsAcceptablyAdHocCodeSigned(
       app_shim_code, std::move(on_verify_cd_hash).Then(std::move(callback)));
 }
 
+// Retrieve the list of last-active profiles. If there are no last-active
+// profiles (which is rare -- e.g, when the last-active profiles were
+// removed), then use all profiles for which the app is installed.
+std::set<base::FilePath> GetLastActiveOrInstalledProfiles(
+    const webapps::AppId& app_id) {
+  auto* registry = AppShimRegistry::Get();
+  auto paths = registry->GetLastActiveProfilesForApp(app_id);
+  if (paths.empty()) {
+    return registry->GetInstalledProfilesForApp(app_id);
+  }
+  return paths;
+}
+
 bool ProfileMenuItemComparator(const chrome::mojom::ProfileMenuItemPtr& a,
                                const chrome::mojom::ProfileMenuItemPtr& b) {
   return a->menu_index < b->menu_index;
@@ -377,27 +387,6 @@ bool AppShimManager::AppState::IsMultiProfile() const {
 }
 
 bool AppShimManager::AppState::ShouldDeleteAppState() const {
-  // The new behavior for multi-profile apps is to not close the app based on
-  // which windows are open. Rather, the app must be explicitly closed via
-  // the Quit menu, which will terminate the app (and the browser will be
-  // notified of the closed mojo pipe). The app is closed automatically when
-  // it has been uninstalled for all profiles.
-  // https://crbug.com/40130206 for new behavior.
-  // https://crbug.com/40725912,1132223 for closing when profiles close.
-  if (IsMultiProfile() &&
-      base::FeatureList::IsEnabled(features::kAppShimNewCloseBehavior)) {
-    // This might get called late enough during shutdown for ProfileManager to
-    // no longer exist. GetInstalledProfilesForApp requires ProfileManager to
-    // still exist, so if we're shutting down, just return true.
-    if (g_browser_process->IsShuttingDown()) {
-      return true;
-    }
-    return profiles.empty() &&
-           AppShimRegistry::Get()->GetInstalledProfilesForApp(app_id).empty();
-  }
-
-  // The old behavior, and the behavior for single-profile apps, is to close
-  // only when all profiles are closed.
   return profiles.empty() && keep_alive_count == 0;
 }
 
@@ -994,39 +983,21 @@ void AppShimManager::LoadAndLaunchApp(
     return;
   }
 
-  // Retrieve the list of last-active profiles. If there are no last-active
-  // profiles (which is rare -- e.g, when the last-active profiles were
-  // removed), then use all profiles for which the app is installed.
-  std::set<base::FilePath> last_active_profile_paths =
-      AppShimRegistry::Get()->GetLastActiveProfilesForApp(params.app_id);
-  if (last_active_profile_paths.empty()) {
-    last_active_profile_paths =
-        AppShimRegistry::Get()->GetInstalledProfilesForApp(params.app_id);
-  }
-
-  // If a non-empty `profile_path` was specified, use that as first preferred
-  // profile. If this is a file or protocol handler launch subsequently use the
-  // best match from `profiles_with_handlers`. Otherwise append all profiles
-  // from `last_active_profile_paths` to the list of profiles to launch.
+  // Try the requested profile first. Then use the best matching handler or
+  // restore the profiles recorded for this app.
   std::vector<base::FilePath> profile_paths_to_launch;
   if (!profile_path.empty()) {
     profile_paths_to_launch.push_back(profile_path);
   }
   if (!profiles_with_handlers.empty()) {
-    int best_score = 0;
-    base::FilePath best_path;
-    for (const auto& [profile, score] : profiles_with_handlers) {
-      if (score > best_score) {
-        best_score = score;
-        best_path = profile;
-      }
-    }
-    CHECK(!best_path.empty(), base::NotFatalUntil::M161);
-    profile_paths_to_launch.push_back(best_path);
+    const auto best = std::ranges::max_element(
+        profiles_with_handlers, {},
+        [](const auto& entry) { return entry.second; });
+    CHECK(!best->first.empty(), base::NotFatalUntil::M161);
+    profile_paths_to_launch.push_back(best->first);
   } else {
-    profile_paths_to_launch.insert(profile_paths_to_launch.end(),
-                                   last_active_profile_paths.begin(),
-                                   last_active_profile_paths.end());
+    profile_paths_to_launch.append_range(
+        GetLastActiveOrInstalledProfiles(params.app_id));
   }
 
   // Attempt load all of the profiles in |profile_paths_to_launch|, and once
@@ -1623,15 +1594,17 @@ void AppShimManager::OnShimReopen(AppShimHost* host) {
       params, base::DoNothing());
 }
 
-void AppShimManager::OnShimOpenedFiles(
+void AppShimManager::OnShimOpenedFilesAndUrls(
     AppShimHost* host,
-    const std::vector<base::FilePath>& files) {
+    const std::vector<base::FilePath>& files,
+    const std::vector<GURL>& urls) {
   auto found_app = apps_.find(host->GetAppId());
   CHECK(found_app != apps_.end());
   AppState* app_state = found_app->second.get();
   LoadAndLaunchAppParams params;
   params.app_id = host->GetAppId();
   params.files = files;
+  params.urls = urls;
   LoadAndLaunchApp(
       app_state->IsMultiProfile() ? base::FilePath() : host->GetProfilePath(),
       params, base::DoNothing());
@@ -1653,21 +1626,14 @@ void AppShimManager::LaunchAppInProfile(const webapps::AppId& app_id,
 }
 
 void AppShimManager::OnShimOpenedAppSettings(AppShimHost* host) {
-  // Retrieve the list of last-active profiles. If there are no last-active
-  // profiles (which is rare -- e.g, when the last-active profiles were
-  // removed), then use all profiles for which the app is installed.
-  std::set<base::FilePath> last_active_profile_paths =
-      AppShimRegistry::Get()->GetLastActiveProfilesForApp(host->GetAppId());
-  if (last_active_profile_paths.empty()) {
-    last_active_profile_paths =
-        AppShimRegistry::Get()->GetInstalledProfilesForApp(host->GetAppId());
-  }
-  if (last_active_profile_paths.empty()) {
+  webapps::AppId app_id = host->GetAppId();
+  const auto profile_paths = GetLastActiveOrInstalledProfiles(app_id);
+  if (profile_paths.empty()) {
     return;
   }
   // Open settings in the first of these profiles.
   LoadProfileAsync(
-      *last_active_profile_paths.begin(),
+      *profile_paths.begin(),
       base::BindOnce(
           [](const webapps::AppId& app_id, Profile* profile) {
             if (profile) {
@@ -1676,23 +1642,7 @@ void AppShimManager::OnShimOpenedAppSettings(AppShimHost* host) {
                   web_app::AppSettingsPageEntryPoint::kBrowserCommand);
             }
           },
-          host->GetAppId()));
-}
-
-void AppShimManager::OnShimOpenedUrls(AppShimHost* host,
-                                      const std::vector<GURL>& urls) {
-  auto found_app = apps_.find(host->GetAppId());
-  CHECK(found_app != apps_.end());
-  AppState* app_state = found_app->second.get();
-  LoadAndLaunchAppParams params;
-  params.app_id = host->GetAppId();
-  params.urls = urls;
-  LoadAndLaunchApp(
-      app_state->IsMultiProfile() ? base::FilePath() : host->GetProfilePath(),
-      params, base::DoNothing());
-  if (app_shim_observer_) {
-    app_shim_observer_->OnShimOpenedURLs(host->GetAppShimPid());
-  }
+          std::move(app_id)));
 }
 
 void AppShimManager::OnShimOpenAppWithOverrideUrl(AppShimHost* host,
@@ -2145,21 +2095,11 @@ std::map<base::FilePath, int> AppShimManager::GetProfilesWithMatchingHandlers(
   }
   std::map<base::FilePath, int> result;
 
-  // Files can be passed both as files or as file:// URLs, so gather all
-  // the files from both.
-  std::vector<base::FilePath> files = params.files;
   GURL protocol_handler_url;
   for (const GURL& url : params.urls) {
-    // Ignore invalid URLs.
-    if (!url.is_valid() || !url.has_scheme()) {
-      continue;
-    }
-
-    if (url.SchemeIsFile()) {
-      base::FilePath file_path;
-      if (net::FileURLToFilePath(url, &file_path)) {
-        files.push_back(file_path);
-      }
+    // Ignore invalid URLs and file:// URLs (the shim passes local files in
+    // `params.files`).
+    if (!url.is_valid() || !url.has_scheme() || url.SchemeIsFile()) {
       continue;
     }
 
@@ -2172,7 +2112,7 @@ std::map<base::FilePath, int> AppShimManager::GetProfilesWithMatchingHandlers(
       AppShimRegistry::Get()->GetHandlersForApp(params.app_id);
   for (const auto& [profile, handler_info] : handlers) {
     int count = std::ranges::count_if(
-        files, [&handler_info](const base::FilePath& file_path) {
+        params.files, [&handler_info](const base::FilePath& file_path) {
           std::string file_extension =
               base::FilePath(file_path.Extension()).AsUTF8Unsafe();
           return file_extension.length() > 1 &&

@@ -27,6 +27,7 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.view.View.OnClickListener;
 
@@ -102,6 +103,7 @@ import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.base.AccountInfo;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.components.signin.metrics.SigninPromoAction;
+import org.chromium.components.signin.test.util.AccountCapabilitiesBuilder;
 import org.chromium.components.signin.test.util.FakeAccountManagerFacade;
 import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.sync.SyncService;
@@ -136,6 +138,8 @@ public class AccountMenuMediatorTest {
     // tier.
     private static final int AI_SUBSCRIPTION_TIER = 1;
     private static final String FIRST_PROFILE_NAME = "Person 1";
+    private static final String PROFILE_1 = "Profile 1";
+    private static final String PROFILE_2 = "Profile 2";
 
     private final FakeAccountManagerFacade mFakeAccountManagerFacade =
             spy(new FakeAccountManagerFacade());
@@ -946,6 +950,65 @@ public class AccountMenuMediatorTest {
         ChromeFeatureList.ANDROID_MULTIPROFILE,
         SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
     })
+    public void testMultiprofile_supervisedAccount_hidesOtherProfilesAndAddProfile() {
+        // Creates the "Default" and "Profile 1" profiles.
+        mProfileAttributesStorage.setPrimaryAccountIds(
+                List.of(TestAccounts.CHILD_ACCOUNT.getId(), TestAccounts.ACCOUNT2.getId()));
+        signInAndUpdateMenu(TestAccounts.CHILD_ACCOUNT);
+
+        assertMultiprofileItemsHidden();
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
+    })
+    public void testMultiprofile_unknownSupervisionAccount_hidesOtherProfilesAndAddProfile() {
+        AccountInfo unknownSupervisionAccount =
+                new AccountInfo.Builder(TestAccounts.ACCOUNT1)
+                        .accountCapabilities(new AccountCapabilitiesBuilder().build())
+                        .build();
+        // Creates the "Default" and "Profile 1" profiles.
+        mProfileAttributesStorage.setPrimaryAccountIds(
+                List.of(unknownSupervisionAccount.getId(), TestAccounts.ACCOUNT2.getId()));
+        signInAndUpdateMenu(unknownSupervisionAccount);
+
+        assertMultiprofileItemsHidden();
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
+    })
+    public void testMultiprofile_nonSupervisedAccount_showsOtherProfilesAndAddProfile() {
+        AccountInfo nonSupervisedAccount =
+                new AccountInfo.Builder(TestAccounts.ACCOUNT1)
+                        .accountCapabilities(
+                                new AccountCapabilitiesBuilder()
+                                        .setIsSubjectToParentalControls(false)
+                                        .build())
+                        .build();
+        // Creates the "Default" and "Profile 1" profiles.
+        mProfileAttributesStorage.setPrimaryAccountIds(
+                List.of(nonSupervisedAccount.getId(), TestAccounts.ACCOUNT2.getId()));
+        signInAndUpdateMenu(nonSupervisedAccount);
+
+        ListItem headerItem = mModelList.get(mModelList.size() - 3);
+        assertEquals(ItemType.SECTION_HEADER, headerItem.type);
+        ListItem profileRow = mModelList.get(mModelList.size() - 2);
+        assertEquals(ItemType.PROFILE_ROW, profileRow.type);
+        assertEquals(PROFILE_1, profileRow.model.get(ProfileRowProperties.NAME));
+        assertEquals(
+                mModelList.size() - 1, findMenuItemIndex(R.string.account_menu_add_chrome_profile));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
+    })
     public void testBrowseAs_showsOtherProfiles() {
         // TODO(crbug.com/589721784): Add a render test for the profile rows once the account menu
         // render tests land.
@@ -968,13 +1031,13 @@ public class AccountMenuMediatorTest {
 
         ListItem firstRow = mModelList.get(mModelList.size() - 3);
         assertEquals(ItemType.PROFILE_ROW, firstRow.type);
-        assertEquals("Profile 1", firstRow.model.get(ProfileRowProperties.NAME));
+        assertEquals(PROFILE_1, firstRow.model.get(ProfileRowProperties.NAME));
         assertTrue(firstRow.model.get(ProfileRowProperties.IS_SECTION_TOP));
         assertFalse(firstRow.model.get(ProfileRowProperties.IS_SECTION_BOTTOM));
 
         ListItem secondRow = mModelList.get(mModelList.size() - 2);
         assertEquals(ItemType.PROFILE_ROW, secondRow.type);
-        assertEquals("Profile 2", secondRow.model.get(ProfileRowProperties.NAME));
+        assertEquals(PROFILE_2, secondRow.model.get(ProfileRowProperties.NAME));
         assertFalse(secondRow.model.get(ProfileRowProperties.IS_SECTION_TOP));
         assertTrue(secondRow.model.get(ProfileRowProperties.IS_SECTION_BOTTOM));
     }
@@ -984,7 +1047,30 @@ public class AccountMenuMediatorTest {
         ChromeFeatureList.ANDROID_MULTIPROFILE,
         SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
     })
-    public void testBrowseAs_clickProfileRow_opensProfileInNewWindow() {
+    public void testBrowseAs_updatesProfileAvatarOnChange() {
+        // Creates the "Default" and "Profile 1" profiles.
+        mProfileAttributesStorage.setPrimaryAccountIds(
+                List.of(TestAccounts.ACCOUNT1.getId(), TestAccounts.ACCOUNT2.getId()));
+        mMediator.updateMenuItems(/* recordShownMetrics= */ false);
+
+        ListItem profileRow = mModelList.get(mModelList.size() - 2);
+        assertEquals(PROFILE_1, profileRow.model.get(ProfileRowProperties.NAME));
+        assertNull(profileRow.model.get(ProfileRowProperties.AVATAR));
+
+        Bitmap avatar = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+        mProfileAttributesStorage.setAvatar(PROFILE_1, avatar);
+
+        profileRow = mModelList.get(mModelList.size() - 2);
+        assertEquals(PROFILE_1, profileRow.model.get(ProfileRowProperties.NAME));
+        assertNotNull(profileRow.model.get(ProfileRowProperties.AVATAR));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_MULTIPROFILE,
+        SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
+    })
+    public void testBrowseAs_clickProfileRow_focusesExistingOrOpensNewWindow() {
         doReturn(new WeakReference<>(mActivity)).when(mWindowAndroid).getActivity();
         // Creates the "Default" and "Profile 1" profiles.
         mProfileAttributesStorage.setPrimaryAccountIds(
@@ -999,12 +1085,8 @@ public class AccountMenuMediatorTest {
                 .resolveProfileFromBytes(any(), mProfileCallbackCaptor.capture());
         mProfileCallbackCaptor.getValue().onResult(mProfile2);
         verify(mOrchestrator)
-                .createNewWindow(
-                        eq(mActivity),
-                        eq(mProfile2),
-                        isNull(),
-                        isNull(),
-                        eq(NewWindowAppSource.ACCOUNT_MENU));
+                .focusExistingWindowOrCreateNewForProfile(
+                        eq(mActivity), eq(mProfile2), eq(NewWindowAppSource.ACCOUNT_MENU));
     }
 
     @Test
@@ -1025,7 +1107,8 @@ public class AccountMenuMediatorTest {
         verify(mProfileResolverNatives)
                 .resolveProfileFromBytes(any(), mProfileCallbackCaptor.capture());
         mProfileCallbackCaptor.getValue().onResult(null);
-        verify(mOrchestrator, never()).createNewWindow(any(), any(), any(), any(), anyInt());
+        verify(mOrchestrator, never())
+                .focusExistingWindowOrCreateNewForProfile(any(), any(), anyInt());
     }
 
     @Test
@@ -1046,7 +1129,8 @@ public class AccountMenuMediatorTest {
         verify(mProfileResolverNatives)
                 .resolveProfileFromBytes(any(), mProfileCallbackCaptor.capture());
         mProfileCallbackCaptor.getValue().onResult(mProfile2);
-        verify(mOrchestrator, never()).createNewWindow(any(), any(), any(), any(), anyInt());
+        verify(mOrchestrator, never())
+                .focusExistingWindowOrCreateNewForProfile(any(), any(), anyInt());
     }
 
     @Test
@@ -1068,7 +1152,8 @@ public class AccountMenuMediatorTest {
                 .resolveProfileFromBytes(any(), mProfileCallbackCaptor.capture());
         mMediator.destroy();
         mProfileCallbackCaptor.getValue().onResult(mProfile2);
-        verify(mOrchestrator, never()).createNewWindow(any(), any(), any(), any(), anyInt());
+        verify(mOrchestrator, never())
+                .focusExistingWindowOrCreateNewForProfile(any(), any(), anyInt());
     }
 
     @Test
@@ -1300,6 +1385,18 @@ public class AccountMenuMediatorTest {
 
         verify(mDismissCallback).run();
         verify(mTrustedVaultBackend).createRecoverabilityDegradedIntent(TestAccounts.ACCOUNT1);
+    }
+
+    private void assertMultiprofileItemsHidden() {
+        for (ListItem item : mModelList) {
+            assertNotEquals(ItemType.SECTION_HEADER, item.type);
+            assertNotEquals(ItemType.PROFILE_ROW, item.type);
+            if (item.type == ItemType.MENU_ITEM) {
+                assertNotEquals(
+                        R.string.account_menu_add_chrome_profile,
+                        item.model.get(MenuItemProperties.TITLE_ID));
+            }
+        }
     }
 
     private void setAccountManaged(AccountInfo account, boolean isManaged) {

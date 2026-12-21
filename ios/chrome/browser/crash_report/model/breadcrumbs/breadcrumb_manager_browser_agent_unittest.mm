@@ -4,8 +4,11 @@
 
 #import "ios/chrome/browser/crash_report/model/breadcrumbs/breadcrumb_manager_browser_agent.h"
 
+#import <utility>
+
 #import "base/containers/circular_deque.h"
 #import "base/functional/bind.h"
+#import "base/test/scoped_feature_list.h"
 #import "components/breadcrumbs/core/breadcrumb_manager.h"
 #import "ios/chrome/browser/crash_report/model/breadcrumbs/breadcrumb_manager_tab_helper.h"
 #import "ios/chrome/browser/download/model/confirm_download_replacing_overlay.h"
@@ -17,17 +20,21 @@
 #import "ios/chrome/browser/overlays/model/public/web_content_area/java_script_alert_dialog_overlay.h"
 #import "ios/chrome/browser/overlays/model/public/web_content_area/java_script_confirm_dialog_overlay.h"
 #import "ios/chrome/browser/overlays/model/public/web_content_area/java_script_prompt_dialog_overlay.h"
+#import "ios/chrome/browser/overlays/model/public/web_content_area/permissions_dialog_overlay.h"
 #import "ios/chrome/browser/overlays/model/public/web_content_area/spinning_overlay_request_config.h"
 #import "ios/chrome/browser/overlays/model/test/fake_overlay_presentation_context.h"
+#import "ios/chrome/browser/permissions/model/permissions.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_opener.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "ios/web/public/web_state.h"
 #import "testing/platform_test.h"
+#import "url/gurl.h"
 
 namespace {
 
@@ -45,12 +52,39 @@ const base::circular_deque<std::string>& GetEvents() {
   return breadcrumbs::BreadcrumbManager::GetInstance().GetEvents();
 }
 
+// Inserts a WebState, creates `BreadcrumbManagerBrowserAgent`, and triggers a
+// permissions dialog overlay request.
+void TriggerPermissionsOverlay(Browser* browser) {
+  InsertWebState(browser);
+  BreadcrumbManagerBrowserAgent::CreateForBrowser(browser);
+
+  OverlayRequestQueue* queue = OverlayRequestQueue::FromWebState(
+      browser->GetWebStateList()->GetWebStateAt(0),
+      OverlayModality::kWebContentArea);
+  queue->AddRequest(OverlayRequest::CreateWithConfig<PermissionsDialogRequest>(
+      GURL("https://example.com"),
+      @[ @(std::to_underlying(ContentPermission::kMicrophone)) ]));
+  queue->CancelAllRequests();
+}
+
 }  // namespace
 
 // Test fixture for testing BreadcrumbManagerBrowserAgent class.
 class BreadcrumbManagerBrowserAgentTest : public PlatformTest {
  protected:
-  BreadcrumbManagerBrowserAgentTest() {
+  BreadcrumbManagerBrowserAgentTest() { SetUpBrowser(); }
+
+  explicit BreadcrumbManagerBrowserAgentTest(
+      const base::Feature& enable_feature)
+      : scoped_feature_list_(enable_feature) {
+    SetUpBrowser();
+  }
+
+  ~BreadcrumbManagerBrowserAgentTest() override {
+    overlay_presenter_->SetPresentationContext(nullptr);
+  }
+
+  void SetUpBrowser() {
     TestProfileIOS::Builder test_profile_builder;
     profile_ = std::move(test_profile_builder).Build();
     browser_ = std::make_unique<TestBrowser>(profile_.get());
@@ -60,10 +94,9 @@ class BreadcrumbManagerBrowserAgentTest : public PlatformTest {
     overlay_presenter_->SetPresentationContext(&presentation_context_);
   }
 
-  ~BreadcrumbManagerBrowserAgentTest() override {
-    overlay_presenter_->SetPresentationContext(nullptr);
-  }
-
+  // Declared before `task_env_` so feature overrides outlive task environment
+  // teardown.
+  base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_env_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   std::unique_ptr<TestProfileIOS> profile_;
@@ -324,5 +357,40 @@ TEST_F(BreadcrumbManagerBrowserAgentTest, SpinningOverlay) {
 
   EXPECT_TRUE(events.back().contains(kBreadcrumbOverlay)) << events.back();
   EXPECT_TRUE(events.back().contains(kBreadcrumbOverlayLoading))
+      << events.back();
+}
+
+// Tests that `kBreadcrumbOverlayPermissions` is logged for a permissions dialog
+// when `kDomainLevelSitePermissions` is disabled.
+TEST_F(BreadcrumbManagerBrowserAgentTest, PermissionsOverlayLegacy) {
+  scoped_feature_list_.InitAndDisableFeature(kDomainLevelSitePermissions);
+  TriggerPermissionsOverlay(browser_.get());
+
+  const auto& events = GetEvents();
+  ASSERT_EQ(1u, events.size());
+
+  EXPECT_TRUE(events.back().contains(kBreadcrumbOverlay)) << events.back();
+  EXPECT_TRUE(events.back().contains(kBreadcrumbOverlayPermissions))
+      << events.back();
+}
+
+// Test fixture with `kDomainLevelSitePermissions` enabled.
+class PermissionsBreadcrumbManagerBrowserAgentTest
+    : public BreadcrumbManagerBrowserAgentTest {
+ protected:
+  PermissionsBreadcrumbManagerBrowserAgentTest()
+      : BreadcrumbManagerBrowserAgentTest(kDomainLevelSitePermissions) {}
+};
+
+// Tests that `kBreadcrumbOverlayPermissions` is logged for a permissions dialog
+// when `kDomainLevelSitePermissions` is enabled.
+TEST_F(PermissionsBreadcrumbManagerBrowserAgentTest, PermissionsOverlay) {
+  TriggerPermissionsOverlay(browser_.get());
+
+  const auto& events = GetEvents();
+  ASSERT_EQ(1u, events.size());
+
+  EXPECT_TRUE(events.back().contains(kBreadcrumbOverlay)) << events.back();
+  EXPECT_TRUE(events.back().contains(kBreadcrumbOverlayPermissions))
       << events.back();
 }

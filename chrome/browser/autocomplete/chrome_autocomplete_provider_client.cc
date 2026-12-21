@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,7 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/contextual_search/contextual_search_service.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/history/core/browser/history_service.h"
 #include "components/history/core/browser/top_sites.h"
@@ -101,7 +103,12 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/permissions/permission_status.mojom.h"
+#include "ui/webui/buildflags.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(ENABLE_WEBUI_NTP)
+#include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips_eligibility.h"
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ash/app_list/search/essential_search/essential_search_manager.h"
@@ -113,13 +120,19 @@
 #include "chrome/browser/autocomplete/keyword_extensions_delegate_impl.h"
 #include "chrome/browser/autocomplete/unscoped_extension_provider_delegate_impl.h"
 #include "extensions/common/extension_features.h"
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/common/extensions/api/agent/agent_info.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/common/extension.h"
+#endif
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_bridge.h"
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_omnibox_query_helper.h"
 #include "chrome/browser/lens/jni_headers/LensSupportStatusHelper_jni.h"
+#include "third_party/jni_zero/jni_zero.h"
+#include "ui/base/device_form_factor.h"
 #else  // BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
@@ -134,11 +147,16 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/side_panel/history_clusters/history_clusters_side_panel_coordinator.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
-#include "components/contextual_search/contextual_search_service.h"
 #include "components/lens/lens_overlay_invocation_source.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace {
+
+content::WebContents* GetWebContents(
+    const ChromeAutocompleteProviderClient::WebContentsGetter&
+        web_contents_getter) {
+  return web_contents_getter ? web_contents_getter.Run() : nullptr;
+}
 
 #if !BUILDFLAG(IS_ANDROID)
 // This list should be kept in sync with chrome/common/webui_url_constants.h.
@@ -162,12 +180,6 @@ constexpr auto kChromeSettingsSubPages = std::to_array<base::cstring_view>({
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 });
 
-content::WebContents* GetWebContents(
-    const ChromeAutocompleteProviderClient::WebContentsGetter&
-        web_contents_getter) {
-  return web_contents_getter ? web_contents_getter.Run() : nullptr;
-}
-
 LensSearchController* GetLensSearchController(
     content::WebContents* web_contents) {
   return web_contents ? LensSearchController::FromTabWebContents(web_contents)
@@ -182,6 +194,42 @@ lens::LensSearchboxController* GetLensSearchboxController(
   return nullptr;
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_ANDROID)
+// Returns whether `profile` and `web_contents` can use mobile contextual
+// suggestions, which are fulfilled in AI Mode within the omnibox.
+bool SupportsMobileContextualSuggestions(Profile* profile,
+                                         content::WebContents* web_contents) {
+  const ui::DeviceFormFactor form_factor = ui::GetDeviceFormFactor();
+  if (form_factor != ui::DEVICE_FORM_FACTOR_PHONE &&
+      form_factor != ui::DEVICE_FORM_FACTOR_TABLET &&
+      form_factor != ui::DEVICE_FORM_FACTOR_FOLDABLE) {
+    return false;
+  }
+  if (!base::FeatureList::IsEnabled(omnibox::kOmniboxMultimodalInput)) {
+    return false;
+  }
+  if (profile->IsOffTheRecord() ||
+      !search::DefaultSearchProviderIsGoogle(profile)) {
+    return false;
+  }
+  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
+          profile->GetPrefs())) {
+    return false;
+  }
+  AimEligibilityService* aim_service =
+      AimEligibilityServiceFactory::GetForProfile(profile);
+  if (!aim_service || !aim_service->IsAimEligible() ||
+      !aim_service->IsFuseboxEligible()) {
+    return false;
+  }
+  if (!web_contents ||
+      !web_contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  return true;
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 // Whether the given contextual search `feature` is enabled.
 bool IsContextualSearchFeatureEnabled(
@@ -369,6 +417,29 @@ ChromeAutocompleteProviderClient::GetKeywordExtensionsDelegate(
                                                          keyword_provider);
 #else
   return nullptr;
+#endif
+}
+
+bool ChromeAutocompleteProviderClient::IsAgentExtensionEnabled(
+    const std::string& extension_id) const {
+  // Android Omnibox UI does not yet support keyword mode for featured agent
+  // extensions, and AgentService is only available for regular profiles when
+  // features::kAgents is enabled.
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
+  if (profile_->IsOffTheRecord() ||
+      !base::FeatureList::IsEnabled(features::kAgents)) {
+    return false;
+  }
+  const extensions::ExtensionRegistry* registry =
+      extensions::ExtensionRegistry::Get(profile_);
+  if (!registry) {
+    return false;
+  }
+  const extensions::Extension* extension =
+      registry->enabled_extensions().GetByID(extension_id);
+  return extension && extensions::AgentInfo::IsAgent(*extension);
+#else
+  return false;
 #endif
 }
 
@@ -612,7 +683,7 @@ bool ChromeAutocompleteProviderClient::IsIncognitoModeAvailable() const {
 bool ChromeAutocompleteProviderClient::IsLensEnabled() const {
 #if BUILDFLAG(IS_ANDROID)
   if (base::FeatureList::IsEnabled(lens::features::kLensOverlayAndroid)) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = jni_zero::AttachCurrentThread();
     return Java_LensSupportStatusHelper_isLensSearchSupported(
         env, profile_->GetJavaObject(),
         profile_->IsPrimaryOTRProfileWithRegularParent());
@@ -650,6 +721,14 @@ bool ChromeAutocompleteProviderClient::AreLensEntrypointsVisible() const {
 
 bool ChromeAutocompleteProviderClient::CanOpenCoBrowsePanelWithoutLens() const {
 #if BUILDFLAG(IS_ANDROID)
+  // TODO(crbug.com/593174189): Rename this method to reflect non-panel AI Mode
+  // fulfillment on mobile.
+  if (omnibox_feature_configs::MobileContextualSuggestions::Get()
+              .AskShortcutLimit() > 0 &&
+      SupportsMobileContextualSuggestions(
+          profile_, GetWebContents(web_contents_getter_))) {
+    return true;
+  }
   // On Desktop Android the "Ask Google about this page" action opens the
   // Contextual Tasks side panel, so it does not depend on Lens.
   return web_contents_getter_ &&
@@ -664,6 +743,12 @@ bool ChromeAutocompleteProviderClient::CanOpenCoBrowsePanelWithoutLens() const {
 bool ChromeAutocompleteProviderClient::
     CanFulfillContextualSuggestionsWithoutLens() const {
 #if BUILDFLAG(IS_ANDROID)
+  if (omnibox_feature_configs::MobileContextualSuggestions::Get()
+              .EffectiveContextualSuggestionsLimit() > 0 &&
+      SupportsMobileContextualSuggestions(
+          profile_, GetWebContents(web_contents_getter_))) {
+    return true;
+  }
   return web_contents_getter_ &&
          contextual_tasks::ContextualTasksOmniboxQueryHelper::IsEligible(
              web_contents_getter_.Run());
@@ -797,7 +882,8 @@ bool ChromeAutocompleteProviderClient::ShouldOpenCoBrowsePanel() const {
   return omnibox::kAskGCoBrowse.Get() ||
          omnibox::kAskGCoBrowseWithVisualSelection.Get();
 #else
-  return CanOpenCoBrowsePanelWithoutLens();
+  return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_DESKTOP &&
+         CanOpenCoBrowsePanelWithoutLens();
 #endif
 }
 
@@ -808,10 +894,15 @@ void ChromeAutocompleteProviderClient::OpenCoBrowsePanel() {
                   ? tabs::TabInterface::MaybeGetFromContents(web_contents)
                   : nullptr;
   if (auto* lens_controller = LensSearchController::From(tab)) {
+    const bool open_lens_overlay =
+        omnibox::kAskGCoBrowseWithVisualSelection.Get();
     lens_controller->StartZeroStateSessionInSidePanel(
         omnibox::ChromeAimEntryPoint::DESKTOP_CHROME_COBROWSE_OMNIBOX_ACTION,
         lens::LensOverlayInvocationSource::kOmniboxPageAction,
-        /*open_lens_overlay=*/omnibox::kAskGCoBrowseWithVisualSelection.Get());
+        LensSearchController::ZeroStateSidePanelOptions{
+            .open_lens_overlay = open_lens_overlay,
+            .upload_active_tab_context_immediately = !open_lens_overlay,
+        });
 
     // Focus the side panel so that focus is not left on the omnibox.
     BrowserWindowInterface* bwi =
@@ -904,3 +995,18 @@ bool ChromeAutocompleteProviderClient::ShouldOpenComposeboxForAskG() const {
 
 // This is implemented in OmniboxEditModelActionClient.
 void ChromeAutocompleteProviderClient::OpenComposeboxForAskG() {}
+
+std::optional<AutocompleteProviderClient::ActionChipsPrefetchParams>
+ChromeAutocompleteProviderClient::GetActionChipsPrefetchParams() const {
+#if !BUILDFLAG(ENABLE_WEBUI_NTP)
+  return std::nullopt;
+#else
+  content::WebContents* web_contents = nullptr;
+#if !BUILDFLAG(IS_ANDROID)
+  web_contents = GetWebContents(web_contents_getter_);
+#endif  // !BUILDFLAG(IS_ANDROID)
+
+  return action_chips::GetActionChipsPrefetchParams(profile_, this,
+                                                    web_contents);
+#endif  // !BUILDFLAG(ENABLE_WEBUI_NTP)
+}

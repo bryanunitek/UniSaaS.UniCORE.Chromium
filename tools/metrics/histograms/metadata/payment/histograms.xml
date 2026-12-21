@@ -158,7 +158,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PaymentRequest.IsCanMakePaymentAllowedByPref.PaymentRequestConstruction.Once"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>smcgruer@chromium.org</owner>
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
@@ -195,7 +195,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PaymentRequest.IsCanMakePaymentAllowedByPref.Startup"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>smcgruer@chromium.org</owner>
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
@@ -454,6 +454,11 @@ chromium-metrics-reviews@google.com.
     Environment (TEE). Recorded each time AndroidKeyStore key generation is
     attempted.
 
+    Below Android 12, KeyInfo exposes only whether a key is inside secure
+    hardware, not its security level, so non-StrongBox keys reported as
+    hardware-backed on Android 10-11 are recorded as unknown secure hardware
+    rather than as TEE.
+
     This complements
     PaymentRequest.SecurePaymentConfirmation.BrowserBoundKeyStoreCreate by
     splitting creation outcomes per store. Totals can differ, since that
@@ -704,15 +709,20 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="PaymentRequest.WindowSizeCheckRejectionReason"
-    enum="PaymentRequestWindowSizeCheckRejectionReason"
+<histogram name="PaymentRequest.WindowSizeCheckRejectionReason2"
+    enum="PaymentRequestWindowSizeCheckRejectionReason2"
     expires_after="2027-04-18">
   <owner>smcgruer@chromium.org</owner>
   <owner>chrome-payments-eng@google.com</owner>
   <summary>
     Records the reason why a Payment Request or Payment Handler dialog was
-    rejected or closed due to the browser window being too small. This is only
-    recorded on desktop platforms.
+    rejected or closed due to the browser window being too small, or that it was
+    not rejected. Recorded once per PaymentRequest whose dialog ran the browser
+    window size check, when the request finishes. Requests that never ran the
+    check (show() was never called or failed before opening the dialog, or flows
+    like Secure Payment Confirmation that do not use this dialog) are not
+    recorded. Only recorded when the PaymentRequestRejectTooSmallWindows feature
+    is enabled. This is only recorded on desktop platforms.
   </summary>
 </histogram>
 

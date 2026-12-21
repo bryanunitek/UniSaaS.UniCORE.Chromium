@@ -24,6 +24,7 @@ import com.google.android.material.color.HarmonizedColors;
 import com.google.android.material.color.HarmonizedColorsOptions;
 
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.ui.actions.ActionId;
@@ -44,9 +45,18 @@ public final class BottomBarEducationUtils {
     private BottomBarEducationUtils() {}
 
     /**
-     * Backfills whether the user has seen the bottom bar onboarding flow from the Feature
-     * Engagement Tracker once initialized. Because the saved default is app-wide while the Tracker
-     * is per profile, the first regular profile Tracker to answer resolves the saved default.
+     * Returns the original profile for {@code profile} if neither {@code profile} nor its original
+     * profile has started shutting down, or null otherwise.
+     */
+    static @Nullable Profile getAliveOriginalProfile(@Nullable Profile profile) {
+        if (profile == null || profile.shutdownStarted()) return null;
+        Profile originalProfile = profile.getOriginalProfile();
+        return originalProfile.shutdownStarted() ? null : originalProfile;
+    }
+
+    /**
+     * Backfills whether the user has seen the bottom bar onboarding flow for {@code profile} from
+     * its Feature Engagement Tracker once initialized.
      *
      * <p>Runs from post-native initialization for each regular profile, usually waiting for the
      * Tracker's posted init callback. The opt-in dialog and {@link
@@ -55,33 +65,36 @@ public final class BottomBarEducationUtils {
      */
     // TODO(crbug.com/582747594): Remove once AndroidBottomBar is enabled by default.
     public static void maybeBackfillEducationSeen(Profile profile) {
-        if (!BottomBarConfigUtils.shouldBackfillEducationSeen()) return;
-        Tracker tracker = TrackerFactory.getTrackerForProfile(profile.getOriginalProfile());
+        Profile originalProfile = getAliveOriginalProfile(profile);
+        if (originalProfile == null) return;
+        if (!BottomBarConfigUtils.shouldBackfillEducationSeen(originalProfile)) return;
+        Tracker tracker = TrackerFactory.getTrackerForProfile(originalProfile);
         if (tracker.isInitialized()) {
-            backfillEducationSeenFromTracker(tracker);
+            backfillEducationSeenFromTracker(originalProfile, tracker);
         } else {
             tracker.addOnInitializedCallback(
                     success -> {
-                        if (success) backfillEducationSeenFromTracker(tracker);
+                        if (success && !originalProfile.shutdownStarted()) {
+                            backfillEducationSeenFromTracker(originalProfile, tracker);
+                        }
                     });
         }
     }
 
-    private static void backfillEducationSeenFromTracker(Tracker tracker) {
-        // Re-check in case education showed or another profile's Tracker answered while waiting
-        // for Feature Engagement to initialize.
-        if (!BottomBarConfigUtils.shouldBackfillEducationSeen()) return;
+    private static void backfillEducationSeenFromTracker(Profile profile, Tracker tracker) {
+        // Re-check in case education showed while waiting for Feature Engagement to initialize.
+        if (!BottomBarConfigUtils.shouldBackfillEducationSeen(profile)) return;
         if (tracker.hasEverTriggered(
                 FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION, /* fromWindow= */ true)) {
-            BottomBarConfigUtils.backfillEducationSeen(/* seen= */ true);
+            BottomBarConfigUtils.backfillEducationSeen(profile, /* seen= */ true);
             return;
         }
         // Only release a pending default when education is enabled and allowed to show so the
         // user gets onboarding for the new default. Otherwise keep PENDING_* and check again on
         // the next start.
-        if (BottomBarConfigUtils.isEducationEnabled()
+        if (BottomBarConfigUtils.isEducationEnabled(profile)
                 && tracker.wouldTriggerHelpUi(FeatureConstants.ANDROID_BOTTOM_BAR_EDUCATION)) {
-            BottomBarConfigUtils.backfillEducationSeen(/* seen= */ false);
+            BottomBarConfigUtils.backfillEducationSeen(profile, /* seen= */ false);
         }
     }
 
@@ -90,8 +103,10 @@ public final class BottomBarEducationUtils {
      * Finch parameter and that Gemini (GLIC) is the eligible extra action for the given profile.
      */
     static boolean shouldUseGlicVariant(Profile profile) {
-        return BottomBarConfigUtils.isEducationGeminiFocused()
-                && BottomBarActionEligibility.getCandidateExtraAction(profile.getOriginalProfile())
+        if (!BottomBarConfigUtils.isEducationGeminiFocused()) return false;
+        Profile originalProfile = getAliveOriginalProfile(profile);
+        return originalProfile != null
+                && BottomBarActionEligibility.getCandidateExtraAction(originalProfile)
                         == ActionId.GLIC;
     }
 

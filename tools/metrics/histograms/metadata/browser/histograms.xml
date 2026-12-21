@@ -30,12 +30,10 @@ chromium-metrics-reviews@google.com.
   <variant name="NotYetCreated"/>
   <variant name="NotYetCreatedAfterWarmup"/>
   <variant name="NotYetCreatedFirstLaunch"/>
-  <variant name="OnceBackgrounded"/>
   <variant name="ProcessExited"/>
   <variant name="ProcessHostDestroyed"/>
   <variant name="ProcessLimit"/>
   <variant name="TakenByPreviousNavigation"/>
-  <variant name="Timeout"/>
 </variants>
 
 <!-- LINT.ThenChange(//content/browser/renderer_host/spare_render_process_host_manager_impl.h:NoSpareRendererReason) -->
@@ -55,9 +53,9 @@ chromium-metrics-reviews@google.com.
 <variants name="SidePanelEntry">
   <variant name="AboutThisSite" summary="about this site"/>
   <variant name="ActorTask" summary="actor task"/>
+  <variant name="AgentPane" summary="agent pane"/>
   <variant name="Assistant" summary="assistant"/>
   <variant name="Bookmarks" summary="bookmarks"/>
-  <variant name="Comments" summary="comments"/>
   <variant name="Companion" summary="companion"/>
   <variant name="ContextualTasks" summary="contextual tasks"/>
   <variant name="CustomizeChrome" summary="customize chrome"/>
@@ -95,7 +93,6 @@ chromium-metrics-reviews@google.com.
 <!-- LINT.IfChange(SpareProcessMaybeTakeAction) -->
 
 <variants name="SpareProcessMaybeTakeAction">
-  <variant name="CannotAddThrottle"/>
   <variant name="MismatchedBrowserContext"/>
   <variant name="MismatchedStoragePartition"/>
   <variant name="NoSparePresent"/>
@@ -104,7 +101,6 @@ chromium-metrics-reviews@google.com.
   <variant name="RefusedForJitMismatch"/>
   <variant name="RefusedForPdfContent"/>
   <variant name="RefusedForV8OptimizationMismatch"/>
-  <variant name="RefusedNonNavigation"/>
   <variant name="SpareTaken"/>
 </variants>
 
@@ -839,7 +835,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Browser.MainThreadsCongestion{UsageScenario}" units="janks"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>pmonette@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -1011,7 +1007,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Browser.PaintPreview.Player.TimeToFirstBitmap" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>ckitagawa@chromium.org</owner>
   <owner>fredmello@chromium.org</owner>
   <owner>chrome-fdt@google.com</owner>
@@ -1091,7 +1087,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Browser.PaintPreview.TabbedPlayer.UpTime{TabbedPaintPreviewPlayerUptime}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>ckitagawa@chromium.org</owner>
   <owner>fredmello@chromium.org</owner>
   <owner>chrome-fdt@google.com</owner>
@@ -1308,7 +1304,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Browser.Tabs.TotalIncompleteSwitchDuration3{TabSwitchingType}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>fdoray@chromium.org</owner>
   <owner>jonross@chromium.org</owner>
   <owner>joenotcharles@google.com</owner>
@@ -1373,8 +1369,79 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Browser.Window.ListenerObservation.ActiveChanged.IsActive"
+    enum="Boolean" expires_after="2027-06-01">
+  <owner>musalmaan@chromium.org</owner>
+  <owner>top-chrome-desktop-ui@google.com</owner>
+  <summary>
+    Recorded whenever BrowserActiveStateManager transitions a browser window
+    between active (true) and inactive (false). Tracks active-state transition
+    volume across the window listener-observation framework.
+  </summary>
+</histogram>
+
+<histogram
+    name="Browser.Window.ListenerObservation.DispatchDuration.{EventType}"
+    units="microseconds" expires_after="2027-06-01">
+  <owner>musalmaan@chromium.org</owner>
+  <owner>top-chrome-desktop-ui@google.com</owner>
+  <summary>
+    UI-thread duration spent fanning out {EventType} notifications to registered
+    window-scoped listener callbacks. Used to verify that listener-style
+    dispatching does not introduce main-thread regressions as consumers migrate.
+    Only reported for users with high-resolution clocks.
+  </summary>
+  <token key="EventType">
+    <variant name="ActiveChanged"
+        summary="BrowserActiveStateManager active-state transition"/>
+    <variant name="ThemeChanged"
+        summary="BrowserWindowThemeObserver theme change"/>
+    <variant name="ZoomChanged"
+        summary="BrowserWindowZoomObserver active-tab zoom change"/>
+  </token>
+</histogram>
+
+<histogram name="Browser.Window.ListenerObservation.ThemeChanged.Type"
+    enum="BrowserThemeChangeType" expires_after="2027-06-01">
+  <owner>musalmaan@chromium.org</owner>
+  <owner>top-chrome-desktop-ui@google.com</owner>
+  <summary>
+    Recorded whenever BrowserWindowThemeObserver dispatches a theme change
+    notification to registered callbacks, bucketed by BrowserThemeChangeType.
+  </summary>
+</histogram>
+
+<histogram name="Browser.Window.ListenerObservation.ZoomChanged.Source"
+    enum="BrowserWindowZoomChangeSource" expires_after="2027-06-01">
+  <owner>musalmaan@chromium.org</owner>
+  <owner>top-chrome-desktop-ui@google.com</owner>
+  <summary>
+    Recorded whenever BrowserWindowZoomObserver dispatches a zoom change
+    notification to registered callbacks, indicating whether the notification
+    was triggered by a zoom change on the active tab or by switching tabs.
+  </summary>
+</histogram>
+
+<histogram name="Browser.Window.ThemeChange.{Type}.Duration"
+    units="microseconds" expires_after="2027-06-01">
+  <owner>musalmaan@chromium.org</owner>
+  <owner>top-chrome-desktop-ui@google.com</owner>
+  <summary>
+    Duration of BrowserWidget::UserChangedTheme() on the UI thread when a
+    browser window processes a {Type} theme change. Recorded in both control and
+    enabled arms of kBrowserWindowListenerObservation to detect duplicate or
+    dropped theme notifications and theme-update latency regressions. Only
+    reported for users with high-resolution clocks.
+  </summary>
+  <token key="Type">
+    <variant name="BrowserTheme" summary="browser"/>
+    <variant name="NativeTheme" summary="OS native"/>
+    <variant name="WebAppTheme" summary="web app"/>
+  </token>
+</histogram>
+
 <histogram name="Browser.WindowCount.EnterpriseIsolated" units="units"
-    expires_after="2027-03-21">
+    expires_after="2027-06-13">
   <owner>szpotekagata@google.com</owner>
   <owner>cec-growth@google.com</owner>
   <summary>
@@ -1386,7 +1453,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Browser.WindowCount.Guest" units="units"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>rhalavati@chromium.org</owner>
   <owner>chrome-privacy-core@google.com</owner>
   <summary>
@@ -1689,7 +1756,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BrowserRenderProcessHost.SpareProcessEvictedOtherSpare"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>jam@chromium.org</owner>
   <owner>cduvall@chromium.org</owner>
   <summary>
@@ -1700,7 +1767,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BrowserRenderProcessHost.SpareProcessMaybeTakeAction"
-    enum="SpareProcessMaybeTakeAction" expires_after="2027-04-11">
+    enum="SpareProcessMaybeTakeAction" expires_after="2027-06-13">
   <owner>alexmos@chromium.org</owner>
   <owner>lukasza@chromium.org</owner>
   <summary>
@@ -1737,7 +1804,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="BrowserRenderProcessHost.SpareProcessMaybeTakeTime.{SpareProcessMaybeTakeAction}"
-    units="seconds" expires_after="2027-04-11">
+    units="seconds" expires_after="2027-06-13">
   <owner>gjc@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -2391,7 +2458,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="{SidePanelType}.OpenDuration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>corising@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -2529,7 +2596,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="{SidePanelType}.{SidePanelEntry}.ShowTriggered"
-    enum="SidePanelOpenTrigger" expires_after="2027-04-11">
+    enum="SidePanelOpenTrigger" expires_after="2027-06-13">
   <owner>corising@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>

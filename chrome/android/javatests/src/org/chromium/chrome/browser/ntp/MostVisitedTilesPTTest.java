@@ -159,9 +159,7 @@ public class MostVisitedTilesPTTest {
                                         ToolbarPositionAndSource.BOTTOM_SETTINGS);
                                 NtpCustomizationConfigManager.getInstance()
                                         .onBackgroundDataChanged(
-                                                activity,
                                                 new NtpBackgroundDataColor(
-                                                        activity,
                                                         PlatformType.ANDROID,
                                                         NtpThemeColorId.NTP_COLORS_BLUE,
                                                         /* isChromeColorDailyRefreshEnabled= */ false),
@@ -221,7 +219,6 @@ public class MostVisitedTilesPTTest {
                     () -> {
                         NtpCustomizationConfigManager.getInstance()
                                 .onBackgroundDataChanged(
-                                        activity,
                                         /* backgroundData= */ null,
                                         /* shouldNotifySyncedThemeManager= */ false);
                         AddressBarPreference.setToolbarPositionAndSource(

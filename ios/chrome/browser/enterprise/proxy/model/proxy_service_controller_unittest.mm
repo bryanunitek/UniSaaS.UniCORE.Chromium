@@ -230,14 +230,15 @@ class FakeEnterpriseProxyService
   ProxyAuthChallengeMatch ClassifyProxyAuthChallenge(
       const net::AuthChallengeInfo& auth_info,
       const GURL& destination_url,
-      const scoped_refptr<net::HttpResponseHeaders>& response_headers)
-      override {
+      const scoped_refptr<net::HttpResponseHeaders>& response_headers,
+      bool first_auth_attempt) override {
     last_auth_info_ = auth_info;
     last_destination_url_ = destination_url;
     last_response_headers_ = response_headers;
 
     ProxyAuthChallengeMatch match;
     match.decision = decision_;
+    match.first_auth_attempt = first_auth_attempt;
     return match;
   }
 
@@ -1308,16 +1309,17 @@ TEST_F(ProxyServiceControllerStartupGateTest, NoStartupGateWithoutValidPolicy) {
   EXPECT_EQ(CreateController().GetStartupGate(), nullptr);
 }
 
-// Tests that `kEnterpriseProxyStartupGate` is disabled by default until the
-// full startup gate chain is enabled.
+// Tests that `kEnterpriseProxyStartupGate` is enabled by default without
+// feature overrides.
 TEST_F(ProxyServiceControllerDefaultStartupGateTest,
-       NoStartupGateByDefaultBeforeFeatureEnabled) {
+       StartupGateEnabledByDefault) {
   EXPECT_CALL(mock_proxy_service_, GetDynamicRoutingConfig())
       .WillOnce(
           Return(CreateInProgressRoutingConfig(kFirstDestinationPattern)));
-  EXPECT_CALL(mock_proxy_service_, HasDomainsPendingInitialRules()).Times(0);
+  EXPECT_CALL(mock_proxy_service_, HasDomainsPendingInitialRules())
+      .WillOnce(Return(false));
 
-  EXPECT_EQ(CreateController().GetStartupGate(), nullptr);
+  EXPECT_NE(CreateController().GetStartupGate(), nullptr);
   ASSERT_EQ(gate_provider_.rules().size(), 1u);
   EXPECT_EQ(gate_provider_.rules()[0].match_domains,
             std::vector<std::string>{std::string(kFirstDestinationPattern)});

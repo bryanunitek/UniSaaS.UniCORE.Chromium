@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "base/feature_list.h"
+#include "base/functional/function_ref.h"
 #include "content/common/content_export.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "url/gurl.h"
@@ -20,11 +21,12 @@ namespace content {
 
 class BrowserContext;
 class RenderProcessHost;
+class SiteInfo;
 
 // Preserves the creator's origin and BrowsingInstance process-isolation state
 // when allocating non-cross-origin-isolated SharedWorker SiteInstances, and
-// verifies worker process eligibility before locking subresource factories to
-// the creator's origin.
+// verifies creator and worker process eligibility before allocating a worker
+// SiteInstance or locking subresource factories to the creator's origin.
 CONTENT_EXPORT BASE_DECLARE_FEATURE(kSharedWorkerSiteInstanceFromCreatorOrigin);
 // Returns the StorageKey that should be used for a worker (dedicated or shared)
 // with the given `script_url`.
@@ -66,12 +68,15 @@ CONTENT_EXPORT url::Origin CalculateWorkerRendererOrigin(
 // This is allowed only when `creator_origin` is a file URL and at least one of
 // the following conditions is met:
 // - The --allow-file-access-from-files command-line switch is present.
-// - `web_preferences` allows file access from file URLs or universal access
-//   from file URLs.
-// - `creator_worker_has_file_url_support` is true.
+// - `get_web_preferences` returns WebPreferences that allow file access from
+//   file URLs or universal access from file URLs.
+// - `get_web_preferences` returns nullptr and
+//   `creator_worker_has_file_url_support` is true.
+// `get_web_preferences` is invoked lazily only when needed.
 CONTENT_EXPORT bool DoesCreatorAllowFileUrlSupport(
     const url::Origin& creator_origin,
-    const blink::web_pref::WebPreferences* web_preferences,
+    base::FunctionRef<const blink::web_pref::WebPreferences*()>
+        get_web_preferences,
     bool creator_worker_has_file_url_support = false);
 
 // Returns whether `web_preferences` grants cross-origin worker script access
@@ -137,12 +142,30 @@ CONTENT_EXPORT bool IsCrossOriginWorkerResponseAllowed(
 CONTENT_EXPORT std::optional<url::Origin> GetNonOpaqueOrPrecursorOrigin(
     const url::Origin& origin);
 
-// Returns true if `process_host` has a valid ProcessLock and is permitted by
-// ChildProcessSecurityPolicy (excluding sandboxed, PDF, and unused
+// Returns true if non-null `process_host` has a valid ProcessLock and either
+// `origin` has no non-data origin or precursor (i.e.,
+// `GetNonOpaqueOrPrecursorOrigin` returns `std::nullopt`) or `process_host` is
+// permitted by ChildProcessSecurityPolicy (excluding sandboxed, PDF,
+// error-page, opaque-locked, opaque cross-origin-isolation key, and unused
 // allows-any-site locks) to commit `origin` (or its precursor when `origin` is
 // opaque). Must be called on the UI thread.
 CONTENT_EXPORT bool CanWorkerProcessHostOrigin(RenderProcessHost* process_host,
                                                const url::Origin& origin);
+
+// Returns true if non-null `creator_process` (with its `creator_site_info`)
+// is eligible to create or connect to a SharedWorker for `creator_origin`.
+// Rejects precursorless opaque origins and synthetic `data:` origins, invalid,
+// sandboxed, PDF, error-page, opaque-locked (e.g. data: or blob:null/), unused
+// allows-any-site, and opaque cross-origin-isolation key locks—as well as
+// sandboxed, PDF, error-page, or opaque cross-origin-isolation key
+// `creator_site_info` states—and verifies that `creator_process` is authorized
+// for the non-opaque creator origin or opaque precursor (requiring a committed
+// non-opaque precursor origin when `creator_origin` is opaque). Must be called
+// on the UI thread.
+CONTENT_EXPORT bool CanCreatorProcessCreateSharedWorker(
+    RenderProcessHost* creator_process,
+    const SiteInfo& creator_site_info,
+    const url::Origin& creator_origin);
 
 }  // namespace content
 

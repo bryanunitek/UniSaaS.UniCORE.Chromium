@@ -72,6 +72,8 @@
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_test_util.h"
 #include "components/autofill/core/common/form_data.h"
+#include "components/autofill/core/common/form_data_test_api.h"
+#include "components/autofill/core/common/password_generation_util.h"
 #include "components/autofill/core/common/signatures.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
@@ -83,6 +85,7 @@
 #include "components/device_reauth/mock_device_auth_availability_checker.h"
 #include "components/device_reauth/mock_device_authenticator.h"
 #include "components/enterprise/buildflags/buildflags.h"
+#include "components/password_manager/content/browser/bad_message.h"
 #include "components/password_manager/content/browser/content_password_manager_driver.h"
 #include "components/password_manager/content/browser/password_manager_log_router_factory.h"
 #include "components/password_manager/core/browser/credential_cache.h"
@@ -95,6 +98,7 @@
 #include "components/password_manager/core/browser/password_store/mock_password_store_interface.h"
 #include "components/password_manager/core/browser/password_store/password_form_converters.h"
 #include "components/password_manager/core/browser/password_store/password_store_consumer.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/password_suggestion_generator.h"
 #include "components/password_manager/core/common/browser_assisted_login_type.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
@@ -864,8 +868,6 @@ TEST_F(ChromePasswordManagerClientTest, OnNonPasswordLoginDetectedOpenerCycle) {
       "PasswordManager.FederatedLogin.SavePromptPrevented", false, 1);
 }
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
 // Test for the PasswordManagerBlocklist policy.
 TEST_F(ChromePasswordManagerClientTest, PasswordManagerBlocklistPolicy) {
   // Make sure saving passwords is enabled.
@@ -907,8 +909,6 @@ TEST_F(ChromePasswordManagerClientTest, PasswordManagerBlocklistPolicy) {
   EXPECT_TRUE(GetClient()->IsSavingAndFillingEnabled(
       url::Origin::Create(GURL("https://example.com"))));
 }
-#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
-        // BUILDFLAG(IS_CHROMEOS)
 
 TEST_F(ChromePasswordManagerClientTest,
        PasswordManagerReceivesAutofillPredictions) {
@@ -934,8 +934,7 @@ TEST_F(ChromePasswordManagerClientTest,
   using Observer = autofill::AutofillManager::Observer;
   autofill_driver->GetAutofillManager().NotifyObservers(
       &Observer::OnFieldTypesDetermined, form.global_id(),
-      Observer::FieldTypeSource::kAutofillServer,
-      /*small_forms_were_parsed=*/false);
+      Observer::FieldTypeSource::kAutofillServer);
 
   ContentPasswordManagerDriver* password_driver =
       ContentPasswordManagerDriver::GetForRenderFrameHost(main_rfh());
@@ -981,8 +980,7 @@ TEST_F(ChromePasswordManagerClientTest,
   using Observer = autofill::AutofillManager::Observer;
   autofill_driver->GetAutofillManager().NotifyObservers(
       &Observer::OnFieldTypesDetermined, form.global_id(),
-      Observer::FieldTypeSource::kHeuristicsOrAutocomplete,
-      /*small_forms_were_parsed=*/false);
+      Observer::FieldTypeSource::kHeuristicsOrAutocomplete);
 
   auto received_predictions =
       static_cast<const password_manager::PasswordManager*>(
@@ -1050,8 +1048,7 @@ TEST_F(ChromePasswordManagerClientTest,
   using Observer = autofill::AutofillManager::Observer;
   main_driver->GetAutofillManager().NotifyObservers(
       &Observer::OnFieldTypesDetermined, main_form.global_id(),
-      Observer::FieldTypeSource::kAutofillServer,
-      /*small_forms_were_parsed=*/false);
+      Observer::FieldTypeSource::kAutofillServer);
 
   // Even though `OnFieldTypesDetermined` was only called for a single form (the
   // browser form that is the result of merging both forms), password manager
@@ -1123,8 +1120,7 @@ TEST_F(ChromePasswordManagerClientTest,
   using Observer = autofill::AutofillManager::Observer;
   main_driver->GetAutofillManager().NotifyObservers(
       &Observer::OnFieldTypesDetermined, main_form.global_id(),
-      Observer::FieldTypeSource::kAutofillServer,
-      /*small_forms_were_parsed=*/false);
+      Observer::FieldTypeSource::kAutofillServer);
 
   ContentPasswordManagerDriver* main_password_driver =
       ContentPasswordManagerDriver::GetForRenderFrameHost(main_rfh());
@@ -3008,6 +3004,207 @@ TEST_F(ChromePasswordManagerClientTest,
   EXPECT_FALSE(generation_driver.is_connected());
 }
 
+class ChromePasswordManagerClientPresaveTest
+    : public ChromePasswordManagerClientTest {
+ protected:
+  void SetUp() override {
+    ChromePasswordManagerClientTest::SetUp();
+    ON_CALL(settings_service(),
+            IsSettingEnabled(PasswordManagerSetting::kOfferToSavePasswords))
+        .WillByDefault(Return(true));
+  }
+
+  password_manager::MockPasswordStoreInterface& profile_store() {
+    return *static_cast<password_manager::MockPasswordStoreInterface*>(
+        GetClient()->GetProfilePasswordStore());
+  }
+
+  FormData ParseSignUpForm(content::RenderFrameHost* rfh,
+                           std::u16string username) {
+    return ParseSignUpForm(rfh, CreateLoginFormDataForFrame(rfh),
+                           std::move(username));
+  }
+
+  FormData ParseSignUpForm(content::RenderFrameHost* rfh,
+                           std::u16string username,
+                           autofill::FormRendererId id) {
+    FormData form = CreateLoginFormDataForFrame(rfh);
+    form.set_renderer_id(id);
+    return ParseSignUpForm(rfh, std::move(form), std::move(username));
+  }
+
+  mojo::AssociatedRemote<autofill::mojom::PasswordGenerationDriver>
+  BindGenerationDriver(content::RenderFrameHost* rfh) {
+    mojo::AssociatedRemote<autofill::mojom::PasswordGenerationDriver> remote;
+    ChromePasswordManagerClient::BindPasswordGenerationDriver(
+        remote.BindNewEndpointAndPassDedicatedReceiver(), rfh);
+    return remote;
+  }
+
+  void AcceptGeneration(content::RenderFrameHost* rfh,
+                        const FormData& form,
+                        std::u16string password) {
+    ContentPasswordManagerDriver::GetForRenderFrameHost(rfh)
+        ->GeneratedPasswordAccepted(
+            form, form.fields()[1].renderer_id(),
+            password_manager::PasswordString(std::move(password)));
+  }
+
+ private:
+  FormData ParseSignUpForm(content::RenderFrameHost* rfh,
+                           FormData form,
+                           std::u16string username) {
+    test_api(form).field(0).set_value(std::move(username));
+    test_api(form).field(1).set_autocomplete_attribute("new-password");
+    GetClient()->GetPasswordManager()->OnPasswordFormsParsed(
+        ContentPasswordManagerDriver::GetForRenderFrameHost(rfh), {form});
+    return form;
+  }
+};
+
+TEST_F(ChromePasswordManagerClientPresaveTest, RejectedWithoutAcceptance) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  FormData form = ParseSignUpForm(main_rfh(), u"mallory");
+  auto generation_driver = BindGenerationDriver(main_rfh());
+
+  // Offering generation alone does not authorize presaving.
+  GetClient()->GetPasswordManager()->SetGenerationElementAndTypeForForm(
+      ContentPasswordManagerDriver::GetForRenderFrameHost(main_rfh()),
+      form.renderer_id(), form.fields()[1].renderer_id(),
+      autofill::password_generation::PasswordGenerationType::kAutomatic);
+
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  generation_driver->PresaveGeneratedPassword(form, u"AttackerPassword!123");
+  generation_driver.FlushForTesting();
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest, AcceptedEditedAndRevoked) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  FormData form = ParseSignUpForm(main_rfh(), u"alice");
+  auto generation_driver = BindGenerationDriver(main_rfh());
+
+  AcceptGeneration(main_rfh(), form, u"GeneratedPass!123");
+
+  EXPECT_CALL(profile_store(), AddLogin);
+  generation_driver->PresaveGeneratedPassword(form, u"GeneratedPass!123");
+  generation_driver.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&profile_store());
+
+  EXPECT_CALL(profile_store(), UpdateLoginWithPrimaryKey);
+  generation_driver->PresaveGeneratedPassword(form, u"EditedPass!456");
+  generation_driver.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&profile_store());
+
+  EXPECT_CALL(profile_store(), RemoveLogin);
+  generation_driver->PasswordNoLongerGenerated(form);
+  generation_driver.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&profile_store());
+
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  generation_driver->PresaveGeneratedPassword(form, u"AfterRollback!789");
+  generation_driver.FlushForTesting();
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest, EmptyPasswordReportsBadMessage) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  FormData form = ParseSignUpForm(main_rfh(), u"alice");
+  auto generation_driver = BindGenerationDriver(main_rfh());
+  AcceptGeneration(main_rfh(), form, u"GeneratedPass!123");
+
+  base::HistogramTester histogram_tester;
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  generation_driver->PresaveGeneratedPassword(form, u"");
+  generation_driver.FlushForTesting();
+
+  histogram_tester.ExpectUniqueSample(
+      "Stability.BadMessageTerminated.PasswordManager",
+      password_manager::BadMessageReason::
+          CPMD_BAD_ORIGIN_NO_GENERATED_PASSWORD_TO_PRESAVE,
+      1);
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest,
+       RejectedForUnacceptedSiblingForm) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  FormData accepted_form = ParseSignUpForm(main_rfh(), u"alice");
+  FormData sibling_form = ParseSignUpForm(main_rfh(), u"mallory");
+  auto generation_driver = BindGenerationDriver(main_rfh());
+
+  AcceptGeneration(main_rfh(), accepted_form, u"GeneratedPass!123");
+
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  generation_driver->PresaveGeneratedPassword(sibling_form,
+                                              u"AttackerOtherForm!123");
+  generation_driver.FlushForTesting();
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest, RevokedAfterNavigation) {
+  NavigateAndCommit(GURL("https://www.example.com/signup"));
+  FormData form = ParseSignUpForm(main_rfh(), u"alice");
+  AcceptGeneration(main_rfh(), form, u"GeneratedPass!123");
+
+  // Navigate and parse a form with the same FormRendererId.
+  NavigateAndCommit(GURL("https://www.example.com/other"));
+  FormData after_nav =
+      ParseSignUpForm(main_rfh(), u"alice", form.renderer_id());
+  auto generation_driver = BindGenerationDriver(main_rfh());
+
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  generation_driver->PresaveGeneratedPassword(after_nav, u"AfterNavPass!123");
+  generation_driver.FlushForTesting();
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest, CrossFrameRejected) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  content::RenderFrameHost* subframe =
+      content::NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://www.example.com/subframe.html"),
+          content::RenderFrameHostTester::For(main_rfh())
+              ->AppendChild("subframe"));
+
+  FormData subframe_form = ParseSignUpForm(subframe, u"alice");
+  FormData main_form =
+      ParseSignUpForm(main_rfh(), u"mallory", subframe_form.renderer_id());
+  AcceptGeneration(subframe, subframe_form, u"GeneratedPass!123");
+
+  // Presaving from the main frame with the same FormRendererId is rejected.
+  auto main_remote = BindGenerationDriver(main_rfh());
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  main_remote->PresaveGeneratedPassword(main_form, u"CrossFramePass!123");
+  main_remote.FlushForTesting();
+}
+
+TEST_F(ChromePasswordManagerClientPresaveTest, RevokedAfterSubframeNavigation) {
+  NavigateAndCommit(GURL("https://www.example.com/"));
+  content::RenderFrameHost* subframe =
+      content::NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://www.example.com/subframe1.html"),
+          content::RenderFrameHostTester::For(main_rfh())
+              ->AppendChild("subframe"));
+
+  FormData subframe_form = ParseSignUpForm(subframe, u"alice");
+  AcceptGeneration(subframe, subframe_form, u"GeneratedPass!123");
+
+  // Positive control: presaving in the accepted subframe succeeds before nav.
+  auto subframe_remote = BindGenerationDriver(subframe);
+  EXPECT_CALL(profile_store(), AddLogin);
+  subframe_remote->PresaveGeneratedPassword(subframe_form,
+                                            u"GeneratedPass!123");
+  subframe_remote.FlushForTesting();
+  testing::Mock::VerifyAndClearExpectations(&profile_store());
+
+  // Cross-document navigation in the subframe invalidates its authorization.
+  subframe = content::NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("https://www.example.com/subframe2.html"), subframe);
+  FormData after_nav =
+      ParseSignUpForm(subframe, u"alice", subframe_form.renderer_id());
+  auto after_nav_remote = BindGenerationDriver(subframe);
+  EXPECT_CALL(profile_store(), AddLogin).Times(0);
+  after_nav_remote->PresaveGeneratedPassword(after_nav,
+                                             u"AfterSubframeNav!123");
+  after_nav_remote.FlushForTesting();
+}
+
 #if BUILDFLAG(IS_ANDROID)
 TEST_F(ChromePasswordManagerClientTest,
        ShowAndAcceptCrossDomainConfirmationPopup) {
@@ -3503,8 +3700,11 @@ class ChromePasswordManagerClientEnterpriseLoginTest
         actor::ActorKeyedService::Get(profile());
     actor::TaskId task_id = actor_service->CreateTaskForTesting(
         actor::ui::NewMockUiEventDispatcher(),
-        actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
-                              kConversationId),
+        actor::TaskSourceInfo(
+            actor::TaskSourceInfo::Client::kGlic,
+            actor::TaskSourceInfo::Conversation{
+                actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                kConversationId}),
         &policy_checker_);
     actor_service->GetTask(task_id)->AddActorSurface(
         actor::ActorSurfaceHandle::From(mock_tab_.GetHandle()),
@@ -3592,8 +3792,7 @@ class ChromePasswordManagerClientActorTaskTest
         actor::ActorKeyedService::Get(profile());
     actor::TaskId task_id = actor_service->CreateTaskForTesting(
         actor::ui::NewMockUiEventDispatcher(),
-        actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
-                              /*id=*/std::nullopt),
+        actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic),
         &policy_checker_);
     actor_service->GetTask(task_id)->AddActorSurface(
         actor::ActorSurfaceHandle::From(mock_tab_.GetHandle()),

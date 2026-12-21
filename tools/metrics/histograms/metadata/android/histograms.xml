@@ -160,6 +160,7 @@ chromium-metrics-reviews@google.com.
 
 <variants name="MessageIdentifiers">
   <variant name=".AboutThisSite"/>
+  <variant name=".ActorNotificationOptIn"/>
   <variant name=".AddToHomescreenIPH"/>
   <variant name=".AdsBlocked"/>
   <variant name=".ArCoreUpgrade"/>
@@ -211,7 +212,6 @@ chromium-metrics-reviews@google.com.
   <variant name=".PromptHatsMicrophoneGenericInvitation"/>
   <variant name=".ReaderMode"/>
   <variant name=".ReloadPage"/>
-  <variant name=".ResurrectChurnedUsers"/>
   <variant name=".SafetyTip"/>
   <variant name=".SaveAddressProfile"/>
   <variant name=".SaveCard"/>
@@ -402,6 +402,7 @@ chromium-metrics-reviews@google.com.
   <variant name="FeedRefresh" summary="FeedRefresh"/>
   <variant name="FeedV2Refresh" summary="FeedV2Refresh"/>
   <variant name="Gcm" summary="Gcm"/>
+  <variant name="GlicNetworkWarmup" summary="GlicNetworkWarmup"/>
   <variant name="InAppUpdateRestart" summary="InAppUpdateRestart"/>
   <variant name="NotificationScheduler" summary="NotificationScheduler"/>
   <variant name="NotificationService" summary="NotificationService"/>
@@ -476,7 +477,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ActivityStop.NumberOfPinnedTabsUsed" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>madhavpruthi@google.com</owner>
   <owner>ckitagawa@google.com</owner>
   <owner>clank-tab-dev@google.com</owner>
@@ -489,7 +490,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ActivityStop.NumberOfTabsUsed" units="count"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>gauravjj@google.com</owner>
   <owner>skavuluru@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -684,7 +685,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.ApplicationState.TimeInBackgroundBeforeForegroundedAgain"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>lizeb@google.com</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -708,7 +709,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AppRatingPrompt.InteractionDuration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>agazal@google.com</owner>
   <owner>jhimawan@google.com</owner>
   <owner>twellington@google.com</owner>
@@ -722,7 +723,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AppRatingPrompt.ShowAttempted" enum="Boolean"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>agazal@google.com</owner>
   <owner>jhimawan@google.com</owner>
   <owner>twellington@google.com</owner>
@@ -735,7 +736,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AppRatingPrompt.Status" enum="AppRatingPromptStatus"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>agazal@google.com</owner>
   <owner>jhimawan@google.com</owner>
   <owner>twellington@google.com</owner>
@@ -1140,17 +1141,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.BackPress.Backfalsing2" enum="NavigationDirection"
-    expires_after="2026-08-09">
-  <owner>eleanorlee@google.com</owner>
-  <owner>clank-app-team@google.com</owner>
-  <summary>
-    Recorded when a user navigates to a URL by a navigation gesture or a
-    navigation button and then a backfalsing event happens. Recorded for both
-    swipes and clicks in both 3-button mode and gesture navigation mode.
-  </summary>
-</histogram>
-
 <histogram name="Android.BackPress.Failure" enum="BackPressConsumer"
     expires_after="2027-05-23">
   <owner>adelm@google.com</owner>
@@ -1162,31 +1152,6 @@ chromium-metrics-reviews@google.com.
     to operate as expected, (e.g. it does nothing). May be recorded multiple
     times for a single back press event if there are multiple failed handlers.
     Android only.
-  </summary>
-</histogram>
-
-<histogram name="Android.BackPress.IncorrectEdgeSwipe" enum="SwipeEdge"
-    expires_after="2026-10-25">
-  <owner>eleanorlee@google.com</owner>
-  <owner>clank-app-team@google.com</owner>
-  <summary>
-    Records any incorrect edge swipes the user tries to perform. Recorded in
-    3-button mode when the user tries to swipe from the forward edge and the
-    page is not navigable, such as when the forward stack is empty. Android
-    only.
-  </summary>
-</histogram>
-
-<histogram name="Android.BackPress.IncorrectEdgeSwipe.CountChained"
-    units="count" expires_after="2026-04-05">
-  <owner>eleanorlee@google.com</owner>
-  <owner>clank-app-team@google.com</owner>
-  <summary>
-    Records the consecutive number of incorrect edge swipes the user tries to
-    perform if the number of incorrect edge swipes are greater than zero.
-    Recorded in 3-button mode when the user makes a correct edge swipe, which is
-    when the user swipes from either the right edge or the left edge and the
-    page is navigable. Android only.
   </summary>
 </histogram>
 
@@ -1232,21 +1197,8 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
-<histogram name="Android.BackPress.StrictBackfalsing"
-    enum="NavigationDirection" expires_after="2027-01-03">
-  <owner>eleanorlee@google.com</owner>
-  <owner>clank-app-team@google.com</owner>
-  <summary>
-    Another version of Android.BackPress.Backfalsing2 with strict definition of
-    &quot;Backfalsing&quot;. Recorded when a user navigates to a URL by a
-    navigation gesture or a navigation button and then a backfalsing event
-    happens within **3 seconds**. Recorded for both swipes and clicks in both
-    3-button mode and gesture navigation mode.
-  </summary>
-</histogram>
-
 <histogram name="Android.BackPress.SwipeEdge{Type}" enum="SwipeEdge"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mschillaci@google.com</owner>
   <owner>adelm@google.com</owner>
   <owner>src/chrome/browser/back_press/android/OWNERS</owner>
@@ -1283,18 +1235,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.BookmarkAllTabs.Result"
-    enum="AndroidBookmarkAllTabsResult" expires_after="2027-01-26">
-  <owner>mklw@google.com</owner>
-  <owner>clank-large-form-factors@google.com</owner>
-  <summary>
-    Records the result of the 'Bookmark all tabs' action from either the tab
-    strip context menu or keyboard shortcut. Recorded when the user activates
-    the action. We track this to monitor the failure rate of this action and the
-    reason of failure (null tab model, empty tab list).
-  </summary>
-</histogram>
-
 <histogram name="Android.BottomBar.DefaultPinState.OnStartup"
     enum="AndroidBottomBarDefaultPinState" expires_after="2027-05-26">
   <owner>polardz@google.com</owner>
@@ -1303,14 +1243,14 @@ chromium-metrics-reviews@google.com.
   <summary>
     Shows how many users keep a saved bottom bar default across a launch, and
     when no pending defaults are left so the saved-default state can be retired.
-    Records the default saved for the user before this start
-    (BottomBarConfigUtils.DefaultPinState), once per full browser process start
-    while AndroidBottomBar is enabled. Users with an explicit Settings or
-    education choice are not recorded, since the saved default does not apply to
-    them. Includes Custom Tab and other non-tabbed starts and all form factors,
-    and excludes activity recreation, so read it by user count rather than by
-    sample. A default saved on this start is counted in
-    Android.BottomBar.DefaultPinState.Transition as PinnedOff or PinnedOn
+    Records the default saved for the profile before this start
+    (BottomBarConfigUtils.DefaultPinState), once per regular profile loaded in a
+    full browser process start while AndroidBottomBar is enabled. Users with an
+    explicit Settings or education choice are not recorded, since the saved
+    default does not apply to them. Includes Custom Tab and other non-tabbed
+    starts and all form factors, and excludes activity recreation, so read it by
+    user count rather than by sample. A default saved on this start is counted
+    in Android.BottomBar.DefaultPinState.Transition as PinnedOff or PinnedOn
     instead, so PendingOff and PendingOn only count defaults carried over from
     an earlier run.
   </summary>
@@ -1322,7 +1262,7 @@ chromium-metrics-reviews@google.com.
   <owner>ckitagawa@chromium.org</owner>
   <owner>madhavpruthi@google.com</owner>
   <summary>
-    Recorded each time the saved bottom bar default
+    Recorded each time a profile's saved bottom bar default
     (BottomBarConfigUtils.DefaultPinState) is written, on all form factors.
     PinnedOff, PinnedOn, KeptOffOnEducation and KeptOnOnEducation skip users
     with an explicit Settings or education choice. The Feature Engagement check
@@ -1751,7 +1691,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.BinderIPC.{Type}.Count"
-    units="calls" expires_after="2027-04-11">
+    units="calls" expires_after="2027-06-13">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1805,7 +1745,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.ChildProcessBinding.{ChildProcessConnectionMetricsBindingState}BindingCount"
-    units="connections" expires_after="2027-04-11">
+    units="connections" expires_after="2027-06-13">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1956,7 +1896,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ComposeboxQueryController.AddTabContextDuration"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>ckitagawa@chromium.org</owner>
   <owner>clank-tab-dev@google.com</owner>
   <summary>
@@ -2366,9 +2306,10 @@ chromium-metrics-reviews@google.com.
     Android desktop: from the first time the button appears until it hides (e.g.
     on auto-hide, cancellation, or removal). Each window records separately, so
     N open windows record N times, and opening a new window or recreating an
-    activity while a download is active records immediately. Tracked in memory
-    only, so it resets across process restarts. Temporary hides from switching
-    between incognito and regular tabs do not double-count the same show cycle.
+    activity while a download is active or lingering records immediately. Also
+    records on a cold start if a download completed within the auto-hide
+    interval. Temporary hides from switching between incognito and regular tabs
+    do not double-count the same show cycle.
   </summary>
 </histogram>
 
@@ -2534,7 +2475,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DragDrop{TabObjectType}.FromStrip.Result"
-    enum="DragDropResult" expires_after="2027-04-11">
+    enum="DragDropResult" expires_after="2027-06-13">
   <owner>shuyng@google.com</owner>
   <owner>zheliooo@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -2580,7 +2521,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DragDrop{TabObjectType}.Type" enum="DragDropType"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>shuyng@google.com</owner>
   <owner>zheliooo@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -3207,7 +3148,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InAppUpdate.Discovery.Event"
-    enum="InAppUpdateDiscoveryEvent" expires_after="2027-03-10">
+    enum="InAppUpdateDiscoveryEvent" expires_after="2027-06-13">
   <owner>anunoy@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -3232,7 +3173,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InAppUpdate.Discovery.StalenessDays2" units="days"
-    expires_after="2027-03-10">
+    expires_after="2027-06-13">
   <owner>anunoy@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -3266,7 +3207,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InAppUpdate.RestartSnackbar.Event"
-    enum="InAppUpdateSnackbarEvent" expires_after="2027-03-10">
+    enum="InAppUpdateSnackbarEvent" expires_after="2027-06-13">
   <owner>vakh@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -3293,7 +3234,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.IncognitoReauth.AuthResult"
-    enum="DeviceAuthFinalResult" expires_after="2027-04-11">
+    enum="DeviceAuthFinalResult" expires_after="2027-06-13">
   <owner>roagarwal@chromium.org</owner>
   <owner>chrome-incognito@google.com</owner>
   <summary>
@@ -3492,7 +3433,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InputOnViz.Browser.TouchMovesSeenAfterTransfer"
-    units="counts" expires_after="2027-04-11">
+    units="counts" expires_after="2027-06-13">
   <owner>kartarsingh@google.com</owner>
   <owner>woa-performance-team@google.com</owner>
   <summary>
@@ -3505,7 +3446,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InputOnViz.Browser.TransferInputToVizResult2"
-    enum="TransferInputToVizResult" expires_after="2027-04-11">
+    enum="TransferInputToVizResult" expires_after="2027-06-13">
   <owner>kartarsingh@google.com</owner>
   <owner>amanvr@google.com</owner>
   <owner>woa-performance-team@google.com</owner>
@@ -3533,7 +3474,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InputOnViz.Viz.DroppedKeyEvent.Type"
-    enum="AInputEventType" expires_after="2027-02-14">
+    enum="AInputEventType" expires_after="2027-06-13">
   <owner>kartarsingh@google.com</owner>
   <owner>woa-performance-team@google.com</owner>
   <summary>
@@ -3715,7 +3656,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Intent.MainFrameIntentLaunch"
-    enum="MainFrameIntentLaunch" expires_after="2027-04-11">
+    enum="MainFrameIntentLaunch" expires_after="2027-06-13">
   <owner>mthiesse@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -3945,7 +3886,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Messages.Dismissed{MessageIdentifier}"
-    enum="MessageDismissReason" expires_after="2027-04-11">
+    enum="MessageDismissReason" expires_after="2027-06-13">
   <owner>aishwaryarj@google.com</owner>
   <owner>src/components/messages/OWNERS</owner>
   <summary>
@@ -4002,7 +3943,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Messages.TimeToAction{MessageIdentifier}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>aishwaryarj@google.com</owner>
   <owner>src/components/messages/OWNERS</owner>
   <summary>
@@ -4018,7 +3959,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Messages.TimeToFullyShow{MessageIdentifier}"
-    units="ms" expires_after="2027-02-07">
+    units="ms" expires_after="2027-06-13">
   <owner>aishwaryarj@google.com</owner>
   <owner>src/components/messages/OWNERS</owner>
   <summary>
@@ -4053,7 +3994,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.MaxInstanceCount" units="instances"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>jinsukkim@chromium.org</owner>
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
@@ -4424,7 +4365,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindowMode.CloseWindow.AppSource3"
-    enum="CloseWindowAppSource" expires_after="2027-04-11">
+    enum="CloseWindowAppSource" expires_after="2027-06-13">
   <owner>aishwaryarj@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4500,8 +4441,8 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="Android.MultiWindowMode.PopupBoundsAdjustment.Delta{Axis}.Outcome.{CrossDisplay}"
     enum="Boolean" expires_after="2027-05-09">
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+  <owner>jthiesen@chromium.org</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     After a contextual popup is spawned we may adjust its bounds so that size of
     the website viewport is as requested by the caller in the |window.open()|
@@ -4522,8 +4463,8 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="Android.MultiWindowMode.PopupBoundsAdjustment.Delta{Axis}.Positive.{CrossDisplay}"
     units="dips" expires_after="2027-05-09">
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+  <owner>jthiesen@chromium.org</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     After a contextual popup is spawned we may adjust its bounds so that size of
     the website viewport is as requested by the caller in the |window.open()|
@@ -4543,10 +4484,9 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.MultiWindowMode.PopupLaunch.Outcome.{PopupLaunchSource}"
-    enum="PopupLaunchOutcome" expires_after="2026-12-31">
+    enum="PopupLaunchOutcome" expires_after="2027-06-30">
   <owner>jthiesen@chromium.org</owner>
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     Records the outcome of attempting to launch a popup window created
     {PopupLaunchSource}.
@@ -4562,9 +4502,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindowMode.PopupOpensInNewWindow" enum="Boolean"
-    expires_after="2026-12-31">
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+    expires_after="2027-06-30">
+  <owner>jthiesen@chromium.org</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     Records the outcome of a |window.open()| JavaScript call that should open a
     new popup window. Recorded only when the |window.open()| call is guaranteed
@@ -4594,7 +4534,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Navigation.JavaObserverDuration.DidFinishNavigation"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -4698,7 +4638,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Omnibox.InputToNavigationControllerStart.Intent"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>gjc@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <owner>chrome-brapp-loading@google.com</owner>
@@ -4711,7 +4651,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Omnibox.InputToNavigationControllerStart.UserInput"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>gjc@google.com</owner>
   <owner>chrome-loading@google.com</owner>
   <owner>chrome-brapp-loading@google.com</owner>
@@ -4915,23 +4855,27 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.Omnibox.SuggestionList.FocusToImeAnimationStart"
+<histogram name="Android.Omnibox.SuggestionList.FocusToImeAnimationStart2"
     units="ms" expires_after="2027-10-01">
   <owner>pnoland@chromium.org</owner>
   <owner>ender@google.com</owner>
   <owner>chrome-mobile-search@google.com</owner>
   <summary>
-    Records the wall time elapsed between focusing the omnibox and invocation of
-    the onPrepare method signalling the start of an IME (soft keyboard)
-    animation.
+    Replacement for Android.Omnibox.SuggestionList.FocusToImeAnimationStart
+    recorded via DeferredIMEWindowInsetApplicationCallback rather than
+    SuggestionsListAnimationDriver. Records the wall time elapsed between
+    attaching DeferredIMEWindowInsetApplicationCallback on omnibox focus and
+    invocation of the onPrepare method signalling the start of an IME (soft
+    keyboard) animation.
 
-    Recorded once per omnibox focus on devices when suggestion list animation is
-    enabled, which requires API level 30+ and &quot;controllable&quot; IME
-    insets (which excludes, e.g. most devices with a hardware keyboard
-    attached). This metric is recorded even if the animation is cancelled due to
-    timeout, but is not recorded if the onPrepare method is never called.
-
-    Note: There is a recording gap between: 2025.09-2026.08.
+    Recorded once per active omnibox focus (or STANDBY_NO_FOCUS -&gt; ENABLED
+    transition) across phones and tablets where WindowInsetsAnimationCompat
+    dispatches onPrepare (including API 29 compat callbacks) when the IME is
+    initially hidden. Not armed during STANDBY / STANDBY_NO_FOCUS sessions or
+    STANDBY -&gt; ENABLED transitions that do not request the soft IME, and
+    discarded if the omnibox loses focus, enters STANDBY / DRAFTING_NO_FOCUS, or
+    the IME appears without an animation before onPrepare is called. Starts
+    after Profile availability on cold start.
   </summary>
 </histogram>
 
@@ -5452,7 +5396,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.Omnibox.{AndroidSearchPrefetch}.TouchDownPrefetchResult.{AndroidNavigationPrefetchOnly}"
-    enum="SearchPrefetchTouchDownPrefetchResult" expires_after="2027-04-11">
+    enum="SearchPrefetchTouchDownPrefetchResult" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>ryansturm@chromium.org</owner>
   <owner>curranmax@chromium.org</owner>
@@ -5472,7 +5416,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.Omnibox.{AndroidSearchPrefetch}.TouchDownProcessTime.{AndroidNavigationPrefetchOnly}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>ryansturm@chromium.org</owner>
   <owner>curranmax@chromium.org</owner>
@@ -5562,7 +5506,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.OverscrollFromBottom.DidTriggerOverscroll"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>wenyufu@chromium.org</owner>
   <owner>src/chrome/browser/ui/android/edge_to_edge/OWNERS</owner>
   <summary>
@@ -5692,7 +5636,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.DocumentLoadTime.FirstPaired" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -5943,7 +5887,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.RequestDesktopSite.DomainSettingChanged"
-    enum="Boolean" expires_after="2027-03-28">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>shuyng@google.com</owner>
   <owner>twellington@chromium.org</owner>
   <summary>
@@ -6047,6 +5991,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.RestoreTabsOnFRE.DuplicateTabsAfterRestoreCount"
+    units="tabs" expires_after="2027-06-06">
+  <owner>madhavpruthi@google.com</owner>
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>bjfong@google.com</owner>
+  <summary>
+    The number of excess duplicate HTTP(S) tab URLs present in the regular tab
+    model immediately after restoring tabs from the Restore Tabs promo. Recorded
+    once per promo accept when the regular tab model is available.
+  </summary>
+</histogram>
+
 <histogram name="Android.RestoreTabsOnFRE.EligibleTabsForRestoreCount"
     units="count" expires_after="2027-04-01">
   <owner>ckitagawa@chromium.org</owner>
@@ -6103,6 +6059,19 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.RestoreTabsOnFRE.SavedTabGuidMatchedTabsPercentage"
+    units="%" expires_after="2027-06-06">
+  <owner>madhavpruthi@google.com</owner>
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>bjfong@google.com</owner>
+  <summary>
+    The percentage of unpinned tabs in the selected foreign session whose saved
+    tab GUID matched an eligible synced tab group. Recorded once per promo
+    accept when RestoreTabGroupsOnFre is enabled, Tab Group Sync is initialized,
+    and at least one eligible synced tab group and unpinned tab exist.
+  </summary>
+</histogram>
+
 <histogram name="Android.RestoreTabsOnFRE.SyncedDevicesCount" units="count"
     expires_after="2027-04-01">
   <owner>ckitagawa@chromium.org</owner>
@@ -6111,6 +6080,32 @@ chromium-metrics-reviews@google.com.
   <summary>
     The total count of synced devices on the user logged in account. Recorded
     once per user interaction with the entire workflow.
+  </summary>
+</histogram>
+
+<histogram name="Android.RestoreTabsOnFRE.TabGroupRestoreOutcome"
+    enum="RestoreTabsOnFRETabGroupRestoreOutcome" expires_after="2027-06-06">
+  <owner>madhavpruthi@google.com</owner>
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>bjfong@google.com</owner>
+  <summary>
+    The restore outcome for each matched tab group during a Restore Tabs promo
+    accept when RestoreTabGroupsOnFre is enabled, including already-open groups
+    skipped on the review list. Recorded once per selected or already-open
+    matched group at accept time.
+  </summary>
+</histogram>
+
+<histogram name="Android.RestoreTabsOnFRE.TabGroupsRestoredCount"
+    units="groups" expires_after="2027-06-06">
+  <owner>madhavpruthi@google.com</owner>
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>bjfong@google.com</owner>
+  <summary>
+    The number of synced tab groups successfully opened via Tab Group Sync on a
+    single Restore Tabs promo accept when RestoreTabGroupsOnFre is enabled.
+    Recorded once per promo accept when the feature is enabled, including 0 when
+    no groups are opened.
   </summary>
 </histogram>
 
@@ -6137,6 +6132,53 @@ chromium-metrics-reviews@google.com.
     selected device calculated as a percentage. Recorded once per user attempt
     to restore tabs from the selected device.
   </summary>
+</histogram>
+
+<histogram name="Android.SameOriginMinimization.NavigationType"
+    enum="SameOriginMinimizationNavigationType" expires_after="2027-11-23">
+  <owner>ksukh@chromium.org</owner>
+  <owner>pwa-team@google.com</owner>
+  <summary>
+    Classifies a committed main-frame navigation by its origin relation to the
+    previous page and by whether the top toolbar was scrolled off screen when
+    the navigation started. Recorded once when a main frame navigation commits,
+    with the same rule for all clients, in and outside the omnibox minimization
+    study. The slow-load fallback value is recorded only with
+    arm=hide_on_same_origin_nav and fallback_show_after_ms &gt; 0. A same-origin
+    navigation that starts while the load lock holds the toolbar visible is
+    recorded as value 1 (from visible toolbar). A navigation that starts while a
+    lock other than load-lock holds the toolbar visible is recorded as value 4
+    (not a candidate). Not recorded for tabs outside the browser app (Custom
+    Tabs, TWAs, WebAPKs) or on automotive, TV and XR devices.
+  </summary>
+</histogram>
+
+<histogram name="Android.SameOriginMinimization.PostNavTimeTo{Action}"
+    units="ms" expires_after="2027-11-23">
+  <owner>ksukh@chromium.org</owner>
+  <owner>pwa-team@google.com</owner>
+  <summary>
+    Time from the commit of a same-origin main-frame navigation until {Action}.
+    Measured for navigations that Android.SameOriginMinimization.NavigationType
+    records as value 1 or 2 (from visible or from hidden toolbar), for all
+    clients, in and outside the omnibox minimization study. Recorded when the
+    action happens, if it is the first measured action on the page and less than
+    15 seconds have passed since the commit. A page without such an action
+    records nothing; use the count of NavigationType values 1 and 2 as the
+    denominator. AppBackgrounded also counts the screen turning off and another
+    Chrome screen covering the tab. It is not recorded while the tab is already
+    hidden, for example behind the tab switcher. Not measured if the tab is
+    hidden or detached at the commit; NavigationType still counts such a page. A
+    tab switch, the tab switcher, detaching from its activity or a renderer
+    crash ends the measurement without a sample.
+  </summary>
+  <token key="Action">
+    <variant name="AppBackgrounded"
+        summary="the activity of the tab is stopped"/>
+    <variant name="Back"
+        summary="the user starts a back navigation from the browser UI,
+                 whether or not it commits"/>
+  </token>
 </histogram>
 
 <histogram name="Android.ScreenshotContentProvider.Events"
@@ -6874,7 +6916,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabListEditorIphController.ResolvedAnchorView"
-    enum="Boolean" expires_after="2027-04-01">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>jkoblinsky@google.com</owner>
   <owner>chrome-omnibox-team@google.com</owner>
   <summary>
@@ -6942,6 +6984,16 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.TabMultiSelectV2.PinTabsCount" units="tabs"
+    expires_after="2027-06-09">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>clank-tab-dev@google.com</owner>
+  <summary>
+    Records the number of tabs pinned (at least 1) once per pin action in the
+    Tab Selection Editor.
+  </summary>
+</histogram>
+
 <histogram name="Android.TabMultiSelectV2.SharingState"
     enum="TabListEditorShareActionState" expires_after="2027-11-03">
   <owner>ckitagawa@chromium.org</owner>
@@ -6965,6 +7017,16 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.TabMultiSelectV2.UnpinTabsCount" units="tabs"
+    expires_after="2027-06-09">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>clank-tab-dev@google.com</owner>
+  <summary>
+    Records the number of tabs unpinned (at least 1) once per unpin action in
+    the Tab Selection Editor.
+  </summary>
+</histogram>
+
 <histogram name="Android.TabNavigationIntercept.Scheme"
     enum="NavigationInterceptScheme" expires_after="2027-05-02">
   <owner>rbyers@chromium.org</owner>
@@ -6976,7 +7038,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.TabNavigationInterceptResult.For{ProtocolType}"
-    enum="NavigationInterceptResult" expires_after="2027-04-11">
+    enum="NavigationInterceptResult" expires_after="2027-06-13">
   <owner>blundell@chromium.org</owner>
   <owner>mthiesse@chromium.org</owner>
   <owner>tedchoc@chromium.org</owner>
@@ -7340,7 +7402,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Toolbar.StaleCapturedUrlOnScroll.Subsampled"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>peilinwang@google.com</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -7523,7 +7585,7 @@ chromium-metrics-reviews@google.com.
 <histogram name="Android.VerticalTabs.DragDropResult"
     enum="AndroidVerticalTabsDragDropResult" expires_after="2027-07-22">
   <owner>agazal@google.com</owner>
-  <owner>kije@chromium.org</owner>
+  <owner>jthiesen@chromium.org</owner>
   <summary>
     Tracks the outcome of a drag-and-drop interaction session in Vertical Tabs.
     Recorded when the drag interaction ends (finger is lifted).
@@ -7533,7 +7595,7 @@ chromium-metrics-reviews@google.com.
 <histogram name="Android.VerticalTabs.DragDropTimeToUngroup" units="ms"
     expires_after="2027-07-22">
   <owner>agazal@google.com</owner>
-  <owner>kije@chromium.org</owner>
+  <owner>jthiesen@chromium.org</owner>
   <summary>
     Records the duration (in milliseconds) between when a tab was grouped via
     drag and drop and when it was subsequently ungrouped (dragged back out) in
@@ -7544,7 +7606,7 @@ chromium-metrics-reviews@google.com.
 <histogram name="Android.VerticalTabs.DropRegion.{WindowRelation}"
     enum="AndroidVerticalTabsDropRegion" expires_after="2027-07-22">
   <owner>agazal@google.com</owner>
-  <owner>kije@chromium.org</owner>
+  <owner>jthiesen@chromium.org</owner>
   <summary>
     Records where on the vertical tabs rail a drop landed, when the drag started
     {WindowRelation}. Recorded once per ACTION_DROP delivered to the rail. The
@@ -7607,6 +7669,25 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.VerticalTabs.TabCountOnToggle.{Direction}"
+    units="tabs" expires_after="2027-07-22">
+  <owner>jthiesen@chromium.org</owner>
+  <owner>agazal@google.com</owner>
+  <summary>
+    Records the number of regular (non-incognito) tabs in the window where the
+    user toggled Vertical Tabs {Direction}. Recorded once per toggle from any
+    entry point (app menu, tab context menu, tab strip context menu, settings),
+    only in the most recently used Chrome window. Not recorded in incognito-only
+    windows. Used to correlate Vertical Tabs adoption and retention with tab
+    count. Buckets are exact for 0-99 tabs; 100 or more tabs are recorded in the
+    overflow bucket.
+  </summary>
+  <token key="Direction">
+    <variant name="Disable" summary="off (reverting to horizontal tabs)"/>
+    <variant name="Enable" summary="on (switching to vertical tabs)"/>
+  </token>
+</histogram>
+
 <histogram name="Android.VerticalTabs.TabGroupCollapsed" enum="Boolean"
     expires_after="2027-07-22">
   <owner>agazal@google.com</owner>
@@ -7616,6 +7697,25 @@ chromium-metrics-reviews@google.com.
     it in Vertical Tabs. True if the user is collapsing a group and false if a
     user is expanding it.
   </summary>
+</histogram>
+
+<histogram name="Android.VerticalTabs.TabGroupCountOnToggle.{Direction}"
+    units="groups" expires_after="2027-07-22">
+  <owner>jthiesen@chromium.org</owner>
+  <owner>agazal@google.com</owner>
+  <summary>
+    Records the number of regular (non-incognito) tab groups in the window where
+    the user toggled Vertical Tabs {Direction}. Recorded once per toggle from
+    any entry point (app menu, tab context menu, tab strip context menu,
+    settings), only in the most recently used Chrome window. Not recorded in
+    incognito-only windows. Used to correlate Vertical Tabs adoption and
+    retention with tab group count. Buckets are exact for 0-49 groups; 50 or
+    more groups are recorded in the overflow bucket.
+  </summary>
+  <token key="Direction">
+    <variant name="Disable" summary="off (reverting to horizontal tabs)"/>
+    <variant name="Enable" summary="on (switching to vertical tabs)"/>
+  </token>
 </histogram>
 
 <histogram name="Android.VerticalTabs.TabLayoutAvailable" units="ms"
@@ -10949,9 +11049,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.TimeToAcquireWindowBounds" units="ms"
-    expires_after="2026-12-27">
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+    expires_after="2027-06-27">
+  <owner>jthiesen@chromium.org</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     Records the time it takes to acquire on-screen bounds of the browser window
     by the `WindowAndroid::GetBoundsInScreenCoordinates()` method.
@@ -10959,9 +11059,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Window.TimeToUpdateWindowBounds" units="ms"
-    expires_after="2026-12-27">
-  <owner>chominskib@google.com</owner>
-  <owner>lt-web-apps-team@google.com</owner>
+    expires_after="2027-06-27">
+  <owner>jthiesen@chromium.org</owner>
+  <owner>clank-large-form-factors@google.com</owner>
   <summary>
     Records the time it takes to process a window bounds change event received
     from the OS, including notifying native counterparts and sending new bounds
@@ -11090,7 +11190,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ContextMenu.Shown{Type}" enum="BooleanPresent"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
@@ -11134,7 +11234,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="GestureNavigation.Completed2"
-    enum="GestureNavigationDirection" expires_after="2027-03-21">
+    enum="GestureNavigationDirection" expires_after="2027-06-13">
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
   <summary>

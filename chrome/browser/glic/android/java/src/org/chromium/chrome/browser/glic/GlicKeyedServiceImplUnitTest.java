@@ -24,6 +24,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -31,14 +32,18 @@ import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicKeyedService.GlicInvocationSource;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.TestProfile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarPrefs;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.chrome.browser.ui.browser_window.NativeBrowserWindowInterface;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.url.GURL;
 
@@ -51,7 +56,8 @@ public class GlicKeyedServiceImplUnitTest {
     private static final long NATIVE_PTR = 12345L;
     private static final long BROWSER_WINDOW_PTR = 67890L;
 
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
 
     @Mock private GlicKeyedServiceImpl.Natives mNativesMock;
     @Mock private Profile mProfileMock;
@@ -67,11 +73,12 @@ public class GlicKeyedServiceImplUnitTest {
         GlicKeyedServiceImplJni.setInstanceForTesting(mNativesMock);
         TrackerFactory.setTrackerForTests(mTrackerMock);
         mService = new GlicKeyedServiceImpl(NATIVE_PTR);
+        UserPrefs.setPrefServiceForTesting(
+                mProfileMock, AdaptiveToolbarPrefs.createPrefServiceForTesting());
     }
 
-    private static void setAdaptiveToolbarButton(@AdaptiveToolbarButtonVariant int variant) {
-        ChromeSharedPreferences.getInstance()
-                .writeInt(ChromePreferenceKeys.ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS, variant);
+    private void setAdaptiveToolbarButton(@AdaptiveToolbarButtonVariant int variant) {
+        AdaptiveToolbarPrefs.saveToolbarButtonManualOverride(mProfileMock, variant);
     }
 
     @Test
@@ -90,6 +97,7 @@ public class GlicKeyedServiceImplUnitTest {
 
     @Test
     public void testIsGlicShortcutActive_AdaptiveToolbarSelection() {
+        when(mProfileMock.getOriginalProfile()).thenReturn(mProfileMock);
         setAdaptiveToolbarButton(AdaptiveToolbarButtonVariant.GLIC);
         assertTrue(mService.isGlicShortcutActive(mProfileMock));
 
@@ -100,9 +108,28 @@ public class GlicKeyedServiceImplUnitTest {
     @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testIsGlicShortcutActive_FalseWhenBottomBarEnabled() {
+        when(mProfileMock.getOriginalProfile()).thenReturn(mProfileMock);
+        when(mProfileMock.getBaseName()).thenReturn("Default");
         setAdaptiveToolbarButton(AdaptiveToolbarButtonVariant.GLIC);
         assertFalse(mService.isGlicShortcutActive(mProfileMock));
-        assertTrue(mService.isBottomBarEnabled());
+        assertTrue(mService.isBottomBarEnabled(mProfileMock));
+    }
+
+    @Test
+    @EnableFeatures({ChromeFeatureList.ANDROID_BOTTOM_BAR, ChromeFeatureList.ANDROID_MULTIPROFILE})
+    public void testIsBottomBarEnabled_PerProfile() {
+        when(mProfileMock.getOriginalProfile()).thenReturn(mProfileMock);
+        when(mProfileMock.getBaseName()).thenReturn("Default");
+        Profile secondProfile = TestProfile.createRegular("Profile 1");
+        try {
+            BottomBarConfigUtils.setBottomBarUserEnabled(secondProfile, /* enabled= */ false);
+
+            assertTrue(mService.isBottomBarEnabled(mProfileMock));
+            assertFalse(mService.isBottomBarEnabled(secondProfile));
+        } finally {
+            ProfileSharedPreferences.get(secondProfile)
+                    .removeKey(ProfilePreferenceKeys.BOTTOM_BAR_ENABLED);
+        }
     }
 
     @Test

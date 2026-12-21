@@ -6,7 +6,6 @@ include_rules = [
   "+ios/chrome/browser/autocomplete/model/autocomplete_scheme_classifier_impl.h",
   "+ios/chrome/browser/badges/ui_bundled",
   "+ios/chrome/browser/cobrowse/model/cobrowse_context.h",
-  "+ios/chrome/browser/composebox/coordinator",
   "+ios/chrome/browser/composebox/menu/coordinator",
   "+ios/chrome/browser/composebox/public",
   "+ios/chrome/browser/content_suggestions/ui/content_suggestions_collection_utils.h",
@@ -36,11 +35,8 @@ include_rules = [
   "+ios/chrome/browser/menu/public",
   "+ios/chrome/browser/menu/ui_bundled",
   "+ios/chrome/browser/ntp/model",
-  "+ios/chrome/browser/ntp/ui_bundled/new_tab_page_util.h",
   "+ios/chrome/browser/omnibox/model",
   "+ios/chrome/browser/omnibox/public",
-  "+ios/chrome/browser/omnibox/ui",
-  "+ios/chrome/browser/orchestrator/ui_bundled",
   "+ios/chrome/browser/overlays/model/public",
   "+ios/chrome/browser/reader_mode/coordinator",
   "+ios/chrome/browser/reader_mode/model/reader_mode_web_state_utils.h",
@@ -53,3 +49,9 @@ include_rules = [
   "+ios/chrome/browser/url_loading/model",
   # keep-sorted end
 ]
+
+specific_include_rules = {
+  "^location_bar_view_controller\\.mm": [
+    "+ios/chrome/browser/voice/model/voice_search_metrics_constants.h",
+  ],
+}

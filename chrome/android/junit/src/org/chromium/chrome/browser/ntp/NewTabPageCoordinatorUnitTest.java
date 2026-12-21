@@ -35,7 +35,6 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import androidx.annotation.ColorInt;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.IdRes;
 import androidx.annotation.StringRes;
@@ -111,7 +110,11 @@ import org.chromium.chrome.browser.omnibox.SearchEngineService;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridge;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridgeJni;
 import org.chromium.chrome.browser.omnibox.status.StatusProperties.StatusIconResource;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.TestProfile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelper;
 import org.chromium.chrome.browser.segmentation_platform.client_util.HomeModulesRankingHelperJni;
@@ -224,6 +227,7 @@ public class NewTabPageCoordinatorUnitTest {
     @Mock private BrowserControlsVisibilityManager mBrowserControlsVisibilityManager;
     @Mock private SideUiStateProvider mSideUiStateProvider;
     @Captor private ArgumentCaptor<DisplayStyleObserver> mDisplayStyleObserverCaptor;
+    @Captor private ArgumentCaptor<LoadUrlParams> mLoadUrlParamsCaptor;
     @Captor private ArgumentCaptor<SideUiObserver> mSideUiObserverCaptor;
 
     private Activity mActivity;
@@ -315,6 +319,7 @@ public class NewTabPageCoordinatorUnitTest {
         when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
 
         NtpCustomizationConfigManager.setInstanceForTesting(new NtpCustomizationConfigManager());
+        NtpCustomizationPromoManager.resetForTesting();
         createCoordinator();
     }
 
@@ -516,13 +521,45 @@ public class NewTabPageCoordinatorUnitTest {
     @Test
     @Config(sdk = Build.VERSION_CODES.R)
     public void testMaybeTriggerCustomizationBottomSheet_deferredWhenEducationShown() {
-        var customizationCoordinator = setUpThemeTipTrigger();
-        BottomBarEducationCoordinator.setEducationShownThisSessionForTesting();
+        NtpCustomizationCoordinator customizationCoordinator = setUpThemeTipTrigger();
+        BottomBarEducationCoordinator.setEducationShownThisSessionForTesting(mProfile);
 
         mCoordinator.maybeTriggerCustomizationBottomSheet();
 
         verify(customizationCoordinator, never()).showBottomSheet();
         assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void
+            testMaybeTriggerCustomizationBottomSheet_notDeferredWhenEducationShownForOtherProfile() {
+        NtpCustomizationCoordinator customizationCoordinator = setUpThemeTipTrigger();
+        TestProfile otherProfile = TestProfile.createRegular("Profile 1");
+        BottomBarEducationCoordinator.setEducationShownThisSessionForTesting(otherProfile);
+
+        mCoordinator.maybeTriggerCustomizationBottomSheet();
+
+        verify(customizationCoordinator).showBottomSheet();
+        assertTrue(NtpCustomizationUtils.isThemeTipBottomSheetShown(mProfile));
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testMaybeTriggerCustomizationBottomSheet_triggersFromSecondNtp() {
+        NtpCustomizationCoordinator customizationCoordinator = setUpThemeTipTrigger();
+        ChromeFeatureList.sNewTabPageCustomizationThemeDebugForceShowTipBottomSheet.setForTesting(
+                false);
+        // Drops the counts of the NTPs created during the setup.
+        NtpCustomizationPromoManager.resetForTesting();
+
+        createCoordinator();
+        mCoordinator.maybeTriggerCustomizationBottomSheet();
+        verify(customizationCoordinator, never()).showBottomSheet();
+
+        createCoordinator();
+        mCoordinator.maybeTriggerCustomizationBottomSheet();
+        verify(customizationCoordinator).showBottomSheet();
     }
 
     @Test
@@ -1377,7 +1414,18 @@ public class NewTabPageCoordinatorUnitTest {
 
         verify(mManager, never())
                 .focusSearchBox(anyBoolean(), eq(AutocompleteRequestType.AI_MODE), anyInt(), any());
-        verify(mManager).loadUrl(any(LoadUrlParams.class), eq(false));
+        verifyLoadComposeplateUrlWithNtpAiModeInitiator(JUnitTestGURLs.URL_1);
+    }
+
+    @Test
+    @DisableFeatures({ChromeFeatureList.NTP_AURORA_V2})
+    public void testComposeplateButtonClicked_NullComposeplateUrl_DoesNotLoadUrl() {
+        when(mTemplateUrlService.getComposeplateUrl()).thenReturn(null);
+
+        View composeplateButton = mNewTabPageLayout.findViewById(R.id.composeplate_button);
+        composeplateButton.performClick();
+
+        verify(mManager, never()).loadUrl(any(), anyBoolean());
     }
 
     @Test
@@ -1427,6 +1475,25 @@ public class NewTabPageCoordinatorUnitTest {
                 R.id.trailing_button, ModuleTypeOnStartAndNtp.COMPOSEPLATE_VIEW_INCOGNITO_BUTTON);
 
         verify(mManager).loadUrl(any(LoadUrlParams.class), /* incognito= */ eq(true));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/1"
+    })
+    public void testIncognitoButtonClicked_disabledAfterCreation_doesNotOpenIncognitoTab() {
+        View incognitoButton = mNewTabPageLayout.findViewById(R.id.trailing_button);
+
+        // While incognito mode is enabled, a click opens an incognito tab.
+        incognitoButton.performClick();
+        verify(mManager).loadUrl(any(LoadUrlParams.class), /* incognito= */ eq(true));
+
+        clearInvocations(mManager);
+        IncognitoUtils.setEnabledForTesting(/* enabled= */ false);
+        incognitoButton.performClick();
+
+        verify(mManager, never()).loadUrl(any(LoadUrlParams.class), /* incognito= */ eq(true));
     }
 
     @Test
@@ -1660,8 +1727,8 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     private void recreateCoordinatorWithIncognitoDisabled() {
-        // Incognito availability is read when the coordinator is created, so recreate it after
-        // disabling incognito mode.
+        // Incognito availability is read when the composeplate flags are initialized, so recreate
+        // the coordinator after disabling incognito mode.
         mCoordinator.destroy();
         IncognitoUtils.setEnabledForTesting(/* enabled= */ false);
         createCoordinator();
@@ -1903,6 +1970,9 @@ public class NewTabPageCoordinatorUnitTest {
     private void testComposeplateButtonClickedImpl(boolean expectedFocusSearchBox) {
         // The composeplate is created in setUp() since the default search engine is Google.
         assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
+        if (!expectedFocusSearchBox) {
+            when(mTemplateUrlService.getComposeplateUrl()).thenReturn(JUnitTestGURLs.URL_1);
+        }
         View composeplateButton = mNewTabPageLayout.findViewById(R.id.composeplate_button);
 
         composeplateButton.performClick();
@@ -1914,11 +1984,25 @@ public class NewTabPageCoordinatorUnitTest {
                             AutocompleteRequestType.AI_MODE,
                             OmniboxFocusReason.NTP_AI_MODE,
                             /* pastedText= */ null);
+            verify(mManager, never()).loadUrl(any(), anyBoolean());
         } else {
             verify(mManager, never())
                     .focusSearchBox(
                             anyBoolean(), eq(AutocompleteRequestType.AI_MODE), anyInt(), any());
+            verifyLoadComposeplateUrlWithNtpAiModeInitiator(JUnitTestGURLs.URL_1);
         }
+    }
+
+    private void verifyLoadComposeplateUrlWithNtpAiModeInitiator(GURL expectedUrl) {
+        verify(mManager).loadUrl(mLoadUrlParamsCaptor.capture(), eq(false));
+        LoadUrlParams params = mLoadUrlParamsCaptor.getValue();
+        assertEquals(expectedUrl.getSpec(), params.getUrl());
+        assertTrue(params.getNavigationUIDataSupplier() instanceof ChromeNavigationUiData);
+        ChromeNavigationUiData uiData =
+                (ChromeNavigationUiData) params.getNavigationUIDataSupplier();
+        assertEquals(
+                Integer.valueOf(ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE),
+                uiData.getNavigationInitiatorForTesting());
     }
 
     private void testSwitchSearchEngineImpl(
@@ -2709,7 +2793,6 @@ public class NewTabPageCoordinatorUnitTest {
                     @Override
                     public void onBackgroundColorChanged(
                             NtpThemeColorInfo ntpThemeColorInfo,
-                            @ColorInt int backgroundColor,
                             boolean fromInitialization,
                             @NtpBackgroundType int oldType,
                             @NtpBackgroundType int newType) {
@@ -2729,7 +2812,7 @@ public class NewTabPageCoordinatorUnitTest {
                         observedTopInsetInEarlyListener.add(mCoordinator.getTopInset());
                     }
                 };
-        configManager.addListener(earlyListener, mActivity, /* skipNotify= */ true);
+        configManager.addListener(earlyListener, /* skipNotify= */ true);
 
         createCoordinator(/* isLff= */ false);
 
@@ -2740,9 +2823,7 @@ public class NewTabPageCoordinatorUnitTest {
 
         // 1. Live switch: DEFAULT -> CHROME_COLOR.
         configManager.onBackgroundDataChanged(
-                mActivity,
-                createBlueChromeColorData(),
-                /* shouldNotifySyncedThemeManager= */ false);
+                createBlueChromeColorData(), /* shouldNotifySyncedThemeManager= */ false);
 
         assertEquals(List.of(true), observedSupportsEdgeToEdgeInEarlyListener);
         assertEquals(List.of(systemTopInset), observedTopInsetInEarlyListener);
@@ -2754,7 +2835,7 @@ public class NewTabPageCoordinatorUnitTest {
         observedSupportsEdgeToEdgeInEarlyListener.clear();
         observedTopInsetInEarlyListener.clear();
         configManager.onBackgroundDataChanged(
-                mActivity, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
+                /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
 
         assertEquals(List.of(false), observedSupportsEdgeToEdgeInEarlyListener);
         assertEquals(List.of(0), observedTopInsetInEarlyListener);
@@ -2778,9 +2859,10 @@ public class NewTabPageCoordinatorUnitTest {
                         imageInfo,
                         bitmap,
                         /* primaryColor= */ Color.BLUE,
-                        /* fileIdHash= */ "test_file_id_hash");
+                        /* fileIdHash= */ "test_file_id_hash",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         configManager.onBackgroundDataChanged(
-                mActivity, uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
+                uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
 
         assertEquals(List.of(true), observedSupportsEdgeToEdgeInEarlyListener);
         assertEquals(List.of(systemTopInset), observedTopInsetInEarlyListener);
@@ -2792,7 +2874,7 @@ public class NewTabPageCoordinatorUnitTest {
         observedSupportsEdgeToEdgeInEarlyListener.clear();
         observedTopInsetInEarlyListener.clear();
         configManager.onBackgroundDataChanged(
-                mActivity, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
+                /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
 
         assertEquals(List.of(false), observedSupportsEdgeToEdgeInEarlyListener);
         assertEquals(List.of(0), observedTopInsetInEarlyListener);
@@ -2806,7 +2888,7 @@ public class NewTabPageCoordinatorUnitTest {
         mCoordinator.destroy();
         assertEquals(0, configManager.getListenersSizeForTesting());
         configManager.onBackgroundDataChanged(
-                mActivity, uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
+                uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
         assertFalse(mCoordinator.useLightIconTint());
     }
 
@@ -2832,17 +2914,15 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     @Config(sdk = Build.VERSION_CODES.R)
-    public void testSupportsEdgeToEdgeOnTop_InitializesConfigManagerOnConstruction() {
+    public void testSupportsEdgeToEdgeOnTop_InvalidColorFromHexFallsBackToDefault() {
         mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
 
-        // Persist COLOR_FROM_HEX without primaryColorLight so ensureInitialized() (triggered by
-        // initHomepageStateListener()) falls back to DEFAULT before observers query
-        // supportsEdgeToEdgeOnTop().
+        // Persist COLOR_FROM_HEX without primaryColorLight so initialization falls back to DEFAULT
+        // before observers query supportsEdgeToEdgeOnTop().
         NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(
                 NtpBackgroundType.COLOR_FROM_HEX);
         NtpCustomizationConfigManager configManager = new NtpCustomizationConfigManager();
         NtpCustomizationConfigManager.setInstanceForTesting(configManager);
-        assertEquals(NtpBackgroundType.COLOR_FROM_HEX, configManager.getBackgroundType());
 
         createCoordinator(/* isLff= */ false);
 
@@ -2941,7 +3021,6 @@ public class NewTabPageCoordinatorUnitTest {
 
     private NtpBackgroundDataColor createBlueChromeColorData() {
         return new NtpBackgroundDataColor(
-                mActivity,
                 PlatformType.ANDROID,
                 NtpThemeColorId.NTP_COLORS_BLUE,
                 /* isChromeColorDailyRefreshEnabled= */ false);
@@ -2949,11 +3028,8 @@ public class NewTabPageCoordinatorUnitTest {
 
     private void applyChromeColorTheme() {
         NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
-        configManager.ensureInitialized(mActivity);
         configManager.onBackgroundDataChanged(
-                mActivity,
-                createBlueChromeColorData(),
-                /* shouldNotifySyncedThemeManager= */ false);
+                createBlueChromeColorData(), /* shouldNotifySyncedThemeManager= */ false);
     }
 
     private void clickButtonAndVerifyClickMetric(

@@ -13,7 +13,7 @@
 #import "components/translate/core/browser/translate_pref_names.h"
 #import "ios/chrome/browser/browser_content/ui_bundled/browser_edit_menu_utils.h"
 #import "ios/chrome/browser/browser_content/ui_bundled/edit_menu_alert_delegate.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
+#import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
@@ -105,20 +105,20 @@ const NSUInteger kPartialTranslateCharactersLimit = 1000;
   // The Browser's WebStateList.
   base::WeakPtr<WebStateList> _webStateList;
 
-  // The fullscreen controller to offset sourceRect depending on fullscreen
-  // status.
-  raw_ptr<FullscreenController> _fullscreenController;
+  // The fullscreen browser agent used to offset `sourceRect` by viewport
+  // insets.
+  raw_ptr<FullscreenBrowserAgent> _fullscreenBrowserAgent;
 }
 
 - (instancetype)initWithBaseViewController:(UIViewController*)baseViewController
                                prefService:(PrefService*)prefs
-                      fullscreenController:
-                          (FullscreenController*)fullscreenController
+                    fullscreenBrowserAgent:
+                        (FullscreenBrowserAgent*)fullscreenBrowserAgent
                                  incognito:(BOOL)incognito {
   if ((self = [super init])) {
     DCHECK(baseViewController);
     _baseViewController = baseViewController;
-    _fullscreenController = fullscreenController;
+    _fullscreenBrowserAgent = fullscreenBrowserAgent;
     _incognito = incognito;
     _translateEnabled.Init(translate::prefs::kOfferTranslateEnabled, prefs);
   }
@@ -127,7 +127,7 @@ const NSUInteger kPartialTranslateCharactersLimit = 1000;
 
 - (void)shutdown {
   _translateEnabled.Destroy();
-  _fullscreenController = nullptr;
+  _fullscreenBrowserAgent = nullptr;
 }
 
 - (void)handlePartialTranslateSelectionForTestingInWebState:
@@ -339,9 +339,10 @@ const NSUInteger kPartialTranslateCharactersLimit = 1000;
   }
 
   CGRect sourceRect = response.sourceRect;
-  if (_fullscreenController && !CGRectEqualToRect(sourceRect, CGRectZero)) {
-    UIEdgeInsets fullscreenInset =
-        _fullscreenController->GetCurrentViewportInsets();
+  // `response.sourceRect` is in page coordinates relative to the unobscured
+  // viewport; skip `CGRectZero` because it is a sentinel for no rect.
+  if (_fullscreenBrowserAgent && !CGRectEqualToRect(sourceRect, CGRectZero)) {
+    UIEdgeInsets fullscreenInset = _fullscreenBrowserAgent->insets();
     sourceRect.origin.y += fullscreenInset.top;
     sourceRect.origin.x += fullscreenInset.left;
   }

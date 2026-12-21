@@ -107,6 +107,7 @@
 #include "third_party/blink/renderer/core/page/autoscroll_controller.h"
 #include "third_party/blink/renderer/core/page/chrome_client.h"
 #include "third_party/blink/renderer/core/page/page.h"
+#include "third_party/blink/renderer/core/paint/border_shape_utils.h"
 #include "third_party/blink/renderer/core/paint/box_paint_invalidator.h"
 #include "third_party/blink/renderer/core/paint/object_paint_invalidator.h"
 #include "third_party/blink/renderer/core/paint/outline_painter.h"
@@ -719,6 +720,8 @@ void LayoutBox::StyleDidChange(StyleDifference diff,
     // recomputation.
     if ((new_style.HasBorderShape() || old_style->HasBorderShape()) &&
         (diff.needs_recompute_visual_overflow ||
+         (RuntimeEnabledFeatures::BorderShapeRenderingAdjustmentsEnabled() &&
+          diff.border_shape_changed) ||
          !base::ValuesEquivalent(old_style->BoxShadow(),
                                  new_style.BoxShadow()))) {
       SetNeedsPaintPropertyUpdate();
@@ -4488,6 +4491,11 @@ const GCedHeapVector<Member<Node>>& LayoutBox::ReadingFlowNodes() const {
   static base::NoDestructor<Persistent<GCedHeapVector<Member<Node>>>>
       empty_vector(MakeGarbageCollected<GCedHeapVector<Member<Node>>>());
   return *empty_vector->Get();
+}
+
+PhysicalRect LayoutBox::PhysicalShapedBorderRect() const {
+  NOT_DESTROYED();
+  return ComputeBorderShapeBoundingRect(Style(), PhysicalBorderBoxRect(), this);
 }
 
 }  // namespace blink

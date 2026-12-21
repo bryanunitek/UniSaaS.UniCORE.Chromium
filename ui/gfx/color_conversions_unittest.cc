@@ -9,7 +9,9 @@
 #include <optional>
 #include <tuple>
 
+#include "skia/ext/skcms_ext.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
 
 namespace gfx {
 
@@ -352,6 +354,53 @@ TEST(ColorConversions, HWBToSRGB) {
         << input_h << ' ' << input_w << ' ' << input_b << " to " << expected_r
         << ' ' << expected_g << ' ' << expected_b << " produced " << fR << ' '
         << fG << ' ' << fB;
+  }
+}
+
+TEST(ColorConversions, OklabGamutMap) {
+  // Colors inside sRGB and Rec.2020 stay inside the double-cone verbatim.
+  const skcms::Vector3 rec2020_red = skcms::Matrix3x3_apply(
+      SkNamedGamut::kRec2020, skcms::Vector3{{1.0f, 0.0f, 0.0f}});
+  const skcms::Vector3 rec2020_green = skcms::Matrix3x3_apply(
+      SkNamedGamut::kRec2020, skcms::Vector3{{0.0f, 1.0f, 0.0f}});
+  const skcms::Vector3 rec2020_blue = skcms::Matrix3x3_apply(
+      SkNamedGamut::kRec2020, skcms::Vector3{{0.0f, 0.0f, 1.0f}});
+  const std::tuple<float, float, float> in_volume_inputs[] = {
+      {0.0f, 0.0f, 0.0f},
+      {1.0f, 0.0f, 0.0f},
+      {0.627955f, 0.224863f, 0.125846f},
+      XYZD50ToOklab(rec2020_red.vals[0], rec2020_red.vals[1],
+                    rec2020_red.vals[2]),
+      XYZD50ToOklab(rec2020_green.vals[0], rec2020_green.vals[1],
+                    rec2020_green.vals[2]),
+      XYZD50ToOklab(rec2020_blue.vals[0], rec2020_blue.vals[1],
+                    rec2020_blue.vals[2]),
+  };
+  for (const auto& [l, a, b] : in_volume_inputs) {
+    EXPECT_EQ(OklabToXYZD50(l, a, b, /*gamut_map=*/true),
+              OklabToXYZD50(l, a, b, /*gamut_map=*/false));
+  }
+
+  // Out-of-volume colors attenuate (a, b) at constant L onto the double-cone.
+  const ColorTest out_of_volume[] = {
+      {{0.5f, 0.5f, 0.5f}, {0.5f, 0.117778f, 0.117778f}},
+      {{0.5f, -0.5f, 0.2f}, {0.5f, -0.308219f, 0.123288f}},
+      {{0.9f, 0.4f, -0.4f}, {0.9f, 0.066839f, -0.066839f}},
+      // Exceeds both cones; upper cone is tighter.
+      {{0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, -0.316752f}},
+      // L outside (0, 1) clamps to white or black regardless of chroma.
+      {{1.2f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
+      {{0.0f, 0.5f, -0.5f}, {0.0f, 0.0f, 0.0f}},
+      {{-0.2f, 0.5f, -0.5f}, {0.0f, 0.0f, 0.0f}},
+  };
+  for (const auto& test : out_of_volume) {
+    const auto [l, a, b] = test.input;
+    const auto [el, ea, eb] = test.expected;
+    const auto [x, y, z] = OklabToXYZD50(l, a, b, /*gamut_map=*/true);
+    const auto [al, aa, ab] = XYZD50ToOklab(x, y, z);
+    EXPECT_NEAR(al, el, 0.0001f);
+    EXPECT_NEAR(aa, ea, 0.0001f);
+    EXPECT_NEAR(ab, eb, 0.0001f);
   }
 }
 

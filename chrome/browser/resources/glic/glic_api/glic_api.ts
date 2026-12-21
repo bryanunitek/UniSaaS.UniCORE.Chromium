@@ -34,6 +34,7 @@ import * as generated from './glic_api_generated.js';
 export import ActionFirstSuggestions = generated.ActionFirstSuggestions;
 export import ActivateTabOptions = generated.ActivateTabOptions;
 export import AdditionalContext = generated.AdditionalContext;
+export import AdditionalContextPart = generated.AdditionalContextPart;
 export import AnnotatedPageData = generated.AnnotatedPageData;
 export import AutofillSuggestion = generated.AutofillSuggestion;
 export import CaptureRegionParams = generated.CaptureRegionParams;
@@ -76,9 +77,14 @@ export import GmailOtpOptInRequest = generated.GmailOtpOptInRequest;
 export import GmailOtpOptInResponse = generated.GmailOtpOptInResponse;
 export import ImageBytesResult = generated.ImageBytesResult;
 export import ImageInfo = generated.ImageInfo;
+export import ImageOriginAnnotations = generated.ImageOriginAnnotations;
 export import InvocationPayload = generated.InvocationPayload;
 export import InvokeOptions = generated.InvokeOptions;
+export import Journal = generated.Journal;
 export import MetaTag = generated.MetaTag;
+export import NavigateToTurnRequest = generated.NavigateToTurnRequest;
+export import NavigationConfirmationRequest =
+    generated.NavigationConfirmationRequest;
 export import OnResponseStoppedDetails = generated.OnResponseStoppedDetails;
 export import OpenAuthTabOptions = generated.OpenAuthTabOptions;
 export import OpenAuthTabResponse = generated.OpenAuthTabResponse;
@@ -209,46 +215,18 @@ export import WebUseCounter = generated.WebUseCounter;
 export * from './geic_api.js';
 import type {GeicBrowserHost} from './geic_api.js';
 
-/** Allows the Glic web client to register with the host WebUI. */
+/** Allows the Glic web client to register with the browser host. */
 export declare interface GlicHostRegistry {
   /**
    * Registers the GlicWebClient instance with the browser. On success, the
    * browser will follow up with a call to `GlicWebClient#initialize`. A
    * rejection of the promise indicates a browser side failure.
    *
-   * The web client must call this once when its webview on-load event is fired.
+   * The web client must call this once when it finishes loading.
    *
    * This should only be called once! Subsequent calls will break.
    */
   registerWebClient(webClient: GlicWebClient): Promise<void>;
-}
-
-/** Part of an additional context object. Only one field will be present. */
-export declare interface AdditionalContextPart {
-  /**
-   * The context data. The MIME type is available from the `type` property.
-   * Callers can use `arrayBuffer()` to get the data as a buffer, or `stream()`
-   * to read it as a stream if the data is large.
-   */
-  data?: Blob;
-  /** The filename of the data, if available. */
-  filename?: string;
-  /**
-   * The following four fields can be contained by `tabContext` and are
-   * deprecated
-   */
-  screenshot?: Screenshot;
-  webPageData?: WebPageData;
-  annotatedPageData?: AnnotatedPageData;
-  pdf?: PdfDocumentData;
-  tabContext?: TabContextResult;
-  /**
-   * @deprecated Chrome no longer sends `region`. Use `pendingRegion`
-   * instead.
-   */
-  region?: CapturedRegion;
-  pendingRegion?: PendingCapturedRegion;
-  parentConversationMetadata?: ParentConversationMetadata;
 }
 
 /**
@@ -972,7 +950,7 @@ export declare interface GlicBrowserHost {
   getDefaultTabContextPermissionState?(): ObservableValue<boolean>;
 
   /**
-   * Returns the zoom level of the Glic webview.
+   * Returns the zoom level of the Glic guest contents.
    * The client should subscribe to this to be notified of zoom level changes.
    * The value is a float representing the zoom factor (e.g., 1.5 for 150%).
    */
@@ -1175,8 +1153,13 @@ export declare interface GlicBrowserHost {
    * list of candidates changes. The results are sorted by string match and then
    * last active time.
    *
-   * If a query is provided, it currently returns all top sorted results, even
-   * if entries don't match the query.
+   * By default, if a query is provided, all top sorted results are returned
+   * even if entries don't match the query. When `options.excludeNonMatches` is
+   * true and `options.query` is non-empty (after trimming whitespace),
+   * non-matching candidates are omitted; when the query is unset, empty, or
+   * whitespace-only, all candidates are still returned ordered by recency.
+   * Check `HostCapability.PIN_CANDIDATE_SEARCH_FILTERING` to detect whether the
+   * host honors `options.excludeNonMatches`.
    *
    * Calling this function will invalidate any previously returned
    * `ObservableValue` instances. So if a previous one existed, it will stop
@@ -1442,8 +1425,10 @@ export declare interface GlicBrowserHost {
   isOnboardingCompleted?(): ObservableValue<boolean>;
 
   /**
-   * Returns the set of tools available from Chrome for this session.
-   * Only available when `HostCapability.CHROME_TOOLS` is supported by the host.
+   * Returns the host interface for executing Chrome tools or waking a transport
+   * session. Available when `HostCapability.CHROME_TOOLS` is supported by the
+   * host (desktop) or when waking transport sessions is enabled (desktop and
+   * Android).
    */
   tools?(): GlicToolsHost;
 
@@ -1680,22 +1665,26 @@ export declare interface ChromeToolExecutionResult {
 }
 
 /**
- * Interface providing access to Chrome tools.
+ * Interface providing access to Chrome tools and transport session waking.
  */
 export declare interface GlicToolsHost {
   /**
    * Returns the set of tools available from Chrome for this session.
    *
    * @return A Promise resolving to the list of available Chrome tools, or
-   *     undefined if tools are not supported.
+   *     undefined if `HostCapability.CHROME_TOOLS` is not supported.
    */
   getChromeTools?(): Promise<ChromeTool[]|undefined>;
 
   /**
-   * Asks the host to execute a previously declared tool by name.
+   * Asks the host to execute a tool by name.
    *
-   * @param toolName The name of the tool to invoke (matching a declared
-   *     ChromeTool).
+   * Accepts declared `ChromeTool` names when `HostCapability.CHROME_TOOLS` is
+   * supported, and `'wake_transport_session'` (with a `session_id` string
+   * argument) on desktop and Android when transport session waking is enabled.
+   *
+   * @param toolName The name of the tool to invoke (a declared `ChromeTool` or
+   *     `'wake_transport_session'`).
    * @param jsonArguments A JSON string containing the arguments for the tool.
    * @return A Promise resolving to a ChromeToolExecutionResult containing the
    *     result and scheduling.
@@ -1892,12 +1881,6 @@ export type SerializedOrigin = string;
  */
 export type LegacyOrigin = string;
 
-/** An encoded journal. */
-export declare interface Journal {
-  /** Encoded journal data. */
-  data: ArrayBuffer;
-}
-
 /**
  * Provides journal related functionality to the Glic web client.
  * This allows the web client to log entries into the journal and
@@ -2064,15 +2047,6 @@ export declare interface ActuationLocalityState {
   actuationTabId?: string;
 }
 
-/**
- * Annotates an image, providing security relevant information about the origins
- * from which image is composed.
- *
- * Note: This will be updated in the future when we have a solution worked out
- * for annotating the captured screenshots.
- */
-export declare interface ImageOriginAnnotations {}
-
 /** Maps the ErrorWithReason.reasonType to the type of reason. */
 export declare interface ErrorReasonTypes {
   captureRegion: CaptureRegionErrorReason;
@@ -2090,7 +2064,7 @@ export declare interface ErrorReasonTypes {
 export enum WebClientInitializeErrorReason {
   /**
    * Unknown reason. The user can manually retry loading, which reloads the
-   * entire webview.
+   * Glic guest page.
    */
   UNKNOWN = 0,
   /** This list will be expanded later. */
@@ -2277,18 +2251,6 @@ export declare interface UserConfirmationDialogRequest {
 export declare interface UserConfirmationDialogResponse {
   // The verdict of the user confirmation dialog.
   permissionGranted: boolean;
-}
-
-export declare interface NavigationConfirmationRequest {
-  // ID of the actor's task.
-  taskId: number;
-  // Origin to request the actor navigate to.
-  navigationOrigin: LegacyOrigin;
-
-  // The WebClient must call this function to respond back to the browser when
-  // the confirmation request has a decision.
-  onConfirmationDecision(result: {response: NavigationConfirmationResponse}):
-      void;
 }
 
 export declare interface NavigationConfirmationResponse {

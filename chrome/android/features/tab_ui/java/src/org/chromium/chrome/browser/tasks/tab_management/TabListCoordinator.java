@@ -32,7 +32,6 @@ import androidx.recyclerview.widget.RecyclerView.OnItemTouchListener;
 import org.chromium.base.Callback;
 import org.chromium.base.Log;
 import org.chromium.base.ObserverList;
-import org.chromium.base.Token;
 import org.chromium.base.TraceEvent;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.NullableObservableSupplier;
@@ -47,7 +46,6 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabFavicon;
 import org.chromium.chrome.browser.tab.TabId;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_ui.RecyclerViewPosition;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider;
 import org.chromium.chrome.browser.tab_ui.TabListMode;
@@ -135,7 +133,6 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
     private final boolean mAllowDragAndDrop;
     private final boolean mAllowDetachingTabsToCreateNewWindows;
     private final @Nullable TabSwitcherDragHandler mTabSwitcherDragHandler;
-    private final NullableObservableSupplier<TabModel> mTabModelSupplier;
     private final ObserverList<DragObserver> mDragObserverList = new ObserverList<>();
     private final TabListHighlighter mTabListHighlighter;
     private final TabListMergeAnimationManager mTabListMergeAnimationManager;
@@ -246,7 +243,6 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
                 };
         mAllowDragAndDrop = allowDragAndDrop;
         mTabSwitcherDragHandler = tabSwitcherDragHandler;
-        mTabModelSupplier = tabModelSupplier;
         mAllowDetachingTabsToCreateNewWindows =
                 MultiWindowUtils.isMultiInstanceApi31Enabled()
                         && ChromeFeatureList.isEnabled(
@@ -574,7 +570,7 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
     Size getThumbnailSize() {
         Size size = mMediator.getDefaultGridCardSize();
         assert size != null;
-        return TabUtils.deriveThumbnailSize(size, mActivity);
+        return TabGridCardUtils.deriveThumbnailSize(size, mActivity);
     }
 
     void waitForLayoutWithTab(int tabId, Runnable r) {
@@ -640,7 +636,7 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
                 // Override default ItemTouchHelper's long press listener to handle drag start.
                 ItemTouchHelper2.LongPressHandler longPressHandler = null;
                 if (mAllowDetachingTabsToCreateNewWindows && mTabSwitcherDragHandler != null) {
-                    longPressHandler = new LongPressHandler();
+                    longPressHandler = this::handleLongPress;
                 }
 
                 // Detects if inputs are coming from a mouse or not. This is used to modify
@@ -693,7 +689,7 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
                 ((viewWidth - mRecyclerView.getPaddingStart() - mRecyclerView.getPaddingEnd())
                         / layoutManager.getSpanCount());
         final int cardHeightPx =
-                TabUtils.deriveGridCardHeight(
+                TabGridCardUtils.deriveGridCardHeight(
                         cardWidthPx, mActivity, mBrowserControlsStateProvider);
 
         final Size oldDefaultSize = mMediator.getDefaultGridCardSize();
@@ -956,7 +952,7 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
     }
 
     /** Returns the tab group ID of the tab group card at the given view index, or null. */
-    @Nullable Token getTabGroupIdForIndex(int index) {
+    @Nullable TabGroupId getTabGroupIdForIndex(int index) {
         return mModelList.getTabGroupIdForIndex(index);
     }
 
@@ -1102,7 +1098,7 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
     }
 
     /** Maps a tab group ID to an index in the model list. */
-    int getIndexFromTabGroupId(Token tabGroupId) {
+    int getIndexFromTabGroupId(TabGroupId tabGroupId) {
         return mMediator.getIndexFromTabGroupId(tabGroupId);
     }
 
@@ -1110,41 +1106,37 @@ public class TabListCoordinator implements PriceWelcomeMessageProvider, DestroyO
      * This is used to handle a long press event coming from the ItemTouchHelper, and allows us to
      * trigger an external drag start by using the initial touch point position.
      */
-    private class LongPressHandler implements ItemTouchHelper2.LongPressHandler {
-        @Override
-        public boolean handleLongPress(MotionEvent event) {
-            boolean res = false;
-            View view = mRecyclerView.findChildViewUnder(event.getX(), event.getY());
-            if (view instanceof TabGridView) {
-                int selectedIndex = mRecyclerView.getChildAdapterPosition(view);
-                if (selectedIndex != -1) {
-                    PropertyModel model = mModelList.get(selectedIndex).model;
-                    int tabId = model.get(TabProperties.TAB_ID);
-                    TabModel tabModel = mTabModelSupplier.get();
-                    assumeNonNull(tabModel);
-                    Tab tab = tabModel.getTabById(tabId);
-                    assumeNonNull(tab);
-                    Token groupToken = TabGroupId.toOptionalToken(tab.getTabGroupId());
+    boolean handleLongPress(MotionEvent event) {
+        boolean res = false;
+        View view = mRecyclerView.findChildViewUnder(event.getX(), event.getY());
+        if (view instanceof TabGridView) {
+            int selectedIndex = mRecyclerView.getChildAdapterPosition(view);
+            if (selectedIndex != -1) {
+                Tab tab = mMediator.getTabForIndex(selectedIndex);
+                if (tab == null) return false;
+                @Nullable TabGroupId tabGroupId = tab.getTabGroupId();
 
-                    FrameLayout colorViewContainer =
-                            view.findViewById(R.id.tab_group_color_view_container);
-                    PointF touchPoint = new PointF(event.getX(), event.getY());
-                    boolean isGroupTile = colorViewContainer.getChildCount() > 0;
+                FrameLayout colorViewContainer =
+                        view.findViewById(R.id.tab_group_color_view_container);
+                PointF touchPoint = new PointF(event.getX(), event.getY());
+                boolean isGroupTile = colorViewContainer.getChildCount() > 0;
 
-                    assumeNonNull(mTabSwitcherDragHandler);
-                    if (isGroupTile && groupToken != null) {
-                        res =
-                                mTabSwitcherDragHandler.startGroupDragAction(
-                                        view, groupToken, touchPoint, /* dragShadowView= */ null);
-                    } else if (!isGroupTile) {
-                        res =
-                                mTabSwitcherDragHandler.startTabDragAction(
-                                        view, tab, touchPoint, /* dragShadowView= */ null);
-                    }
+                // Wired only alongside getItemTouchHelperCallback(), which requires
+                // supportsReorder() (single-model), matching TabDragHandlerBase's
+                // getCurrentModel() assumption.
+                assumeNonNull(mTabSwitcherDragHandler);
+                if (isGroupTile && tabGroupId != null) {
+                    res =
+                            mTabSwitcherDragHandler.startGroupDragAction(
+                                    view, tabGroupId, touchPoint, /* dragShadowView= */ null);
+                } else if (!isGroupTile) {
+                    res =
+                            mTabSwitcherDragHandler.startTabDragAction(
+                                    view, tab, touchPoint, /* dragShadowView= */ null);
                 }
             }
-            return res;
         }
+        return res;
     }
 
     TabListHighlighter getTabListHighlighter() {

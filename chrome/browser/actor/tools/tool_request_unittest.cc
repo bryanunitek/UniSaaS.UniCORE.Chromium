@@ -30,13 +30,13 @@
 #include "chrome/browser/actor/tools/page_tool_request.h"
 #include "chrome/browser/actor/tools/password_manager/attempt_login/attempt_login_tool_request.h"
 #include "chrome/browser/actor/tools/password_manager/change_password/change_password_tool_request.h"
-#include "chrome/browser/actor/tools/perform_search_tool_request.h"
 #include "chrome/browser/actor/tools/script_tool_request.h"
 #include "chrome/browser/actor/tools/scroll_to_tool_request.h"
 #include "chrome/browser/actor/tools/scroll_tool_request.h"
 #include "chrome/browser/actor/tools/select_tool_request.h"
 #include "chrome/browser/actor/tools/site_based_search_tool_request.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
+#include "chrome/browser/actor/tools/template_url_search_tool_request.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/translate_page_tool_request.h"
 #include "chrome/browser/actor/tools/type_tool_request.h"
@@ -170,8 +170,6 @@ TEST_F(ToolRequestTest, SubclassSurfaceConstructorsStoreTarget) {
       /*new_password_field=*/std::nullopt,
       /*confirm_new_password_field=*/std::nullopt,
       /*confirm_button=*/std::nullopt));
-  expect_targets_surface(
-      PerformSearchToolRequest(actor_surface_handle_, "query"));
   expect_targets_surface(ScriptToolRequest(
       actor_surface_handle_, base::UnguessableToken::Create(), "name", "{}"));
   expect_targets_surface(ScrollToToolRequest(actor_surface_handle_, target));
@@ -182,6 +180,10 @@ TEST_F(ToolRequestTest, SubclassSurfaceConstructorsStoreTarget) {
       SelectToolRequest(actor_surface_handle_, target, "value"));
   expect_targets_surface(SiteBasedSearchToolRequest(
       actor_surface_handle_, GURL("https://example.com"), "query"));
+  expect_targets_surface(TemplateUrlSearchToolRequest(
+      actor_surface_handle_, GURL("https://example.com"), "query"));
+  expect_targets_surface(TemplateUrlSearchToolRequest(actor_surface_handle_,
+                                                      std::nullopt, "query"));
 #if !BUILDFLAG(SKIP_ANDROID_UNMIGRATED_ACTOR_FILES)
   expect_targets_surface(ActivateTabToolRequest(actor_surface_handle_));
   expect_targets_surface(CloseTabToolRequest(actor_surface_handle_));
@@ -261,10 +263,14 @@ TEST_F(ToolRequestTest, ActsOnWebContents) {
   non_web_contents_tools.push_back(std::make_unique<OpenUrlToolRequest>(
       actor_surface_handle_, GURL("https://example.com"),
       OpenUrlToolRequest::TargetTab::kExistingTab));
-  non_web_contents_tools.push_back(std::make_unique<PerformSearchToolRequest>(
-      actor_surface_handle_, "test query"));
   non_web_contents_tools.push_back(std::make_unique<SiteBasedSearchToolRequest>(
       actor_surface_handle_, GURL("https://example.com"), "test query"));
+  non_web_contents_tools.push_back(
+      std::make_unique<TemplateUrlSearchToolRequest>(
+          actor_surface_handle_, GURL("https://example.com"), "test query"));
+  non_web_contents_tools.push_back(
+      std::make_unique<TemplateUrlSearchToolRequest>(
+          actor_surface_handle_, std::nullopt, "test query"));
 #if !BUILDFLAG(SKIP_ANDROID_UNMIGRATED_ACTOR_FILES)
   non_web_contents_tools.push_back(
       std::make_unique<ActivateTabToolRequest>(actor_surface_handle_));

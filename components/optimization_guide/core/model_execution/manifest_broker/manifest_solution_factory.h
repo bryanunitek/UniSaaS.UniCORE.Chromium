@@ -36,19 +36,12 @@ namespace optimization_guide {
 // Feature and parameter controlling the idle timeout before loaded on-device
 // models (base models and adaptations) disconnect and unload.
 // NOTE: This feature and parameter are actively used by automated benchmarks
-// and tests (e.g. Web-Workloads blink-ai, see crbug.com/562517320) via
+// and tests (e.g. Web-Workloads ChiaPerf, see crbug.com/562517320) via
 // `--enable-features=OnDeviceModelIdleTimeout:on_device_model_idle_timeout/10s`
 // to lower model offload latency between test runs. Do not remove as a dead
 // feature.
 BASE_DECLARE_FEATURE(kOnDeviceModelIdleTimeout);
 extern const base::FeatureParam<base::TimeDelta> kOnDeviceModelIdleTimeoutParam;
-
-// Feature and parameter controlling deletion of a model's compiled caches when
-// none of the use cases that need the model were used within the period. The
-// model weights are kept; the caches are rebuilt on the next load.
-BASE_DECLARE_FEATURE(kOnDeviceModelCacheEviction);
-extern const base::FeatureParam<base::TimeDelta>
-    kOnDeviceModelCacheEvictionUnusedPeriod;
 
 // Returns the fingerprint used to validate weight caches for a model recipe
 // with `backend_type`. Weight cache files are shared across backends, so this
@@ -57,6 +50,7 @@ extern const base::FeatureParam<base::TimeDelta>
 const char* GetWeightCacheFingerprint(
     proto::BaseModelRecipe::BackendType backend_type);
 
+struct SolutionStates;
 class UsageTracker;
 
 class ManifestSolutionFactory {
@@ -84,7 +78,7 @@ class ManifestSolutionFactory {
 
     mojo::Remote<on_device_model::mojom::OnDeviceModel> remote_;
     mojo::Remote<on_device_model::mojom::DecisionModel> decision_remote_;
-    std::optional<bool> has_caches;
+    bool has_caches = false;
   };
 
   struct AdaptationState {
@@ -110,25 +104,8 @@ class ManifestSolutionFactory {
     mojo::Remote<on_device_model::mojom::OnDeviceModel> remote_;
   };
 
-  struct SolutionState {
-    SolutionState();
-    ~SolutionState();
-    SolutionState(const SolutionState& other) = delete;
-    SolutionState& operator=(const SolutionState& other) = delete;
-    SolutionState(SolutionState&& other);
-    SolutionState& operator=(SolutionState&& other);
-
-    enum Status {
-      kNotLoaded,
-      kLoading,
-      kFailed,
-      kReady,
-    };
-    Status status_ = kNotLoaded;
-    proto::SolutionConfig config_;
-  };
-
-  ManifestSolutionFactory(Manifest manifest,
+  ManifestSolutionFactory(const Manifest& manifest,
+                          SolutionStates& solutions,
                           ModelBrokerImpl& broker_impl,
                           UsageTracker& usage_tracker,
                           on_device_model::ServiceClient& service_client,
@@ -155,14 +132,32 @@ class ManifestSolutionFactory {
   // currently has an active loaded model remote.
   bool HasLoadedModel() const;
 
-  const Manifest& manifest() const { return manifest_; }
-
  private:
   class Solution;
 
   // Finishes handling an asset state update and notifies `on_asset_init_` if
   // this was the asset's initial state transition.
   void OnAssetStateUpdated(bool is_initial_state);
+
+  // Returns whether all required assets for `solution_id` are available.
+  bool AreAllAssetsAvailable(
+      const Manifest::SolutionRecipeId& solution_id) const;
+
+  // Returns true if `solution_id`'s config is ready and all required assets
+  // are available. Does not apply Quarantine checks.
+  bool IsSolutionReady(const Manifest::SolutionRecipeId& solution_id) const;
+
+  // Attempts to construct a Solution for `solution_id` implementing
+  // `use_case_name`.
+  ModelBrokerImpl::MaybeSolution TryCreateSolutionForRecipe(
+      const std::string& use_case_name,
+      const Manifest::SolutionRecipeId& solution_id);
+
+  // Checks asset readiness/errors for `solution_id`, returning the eligibility
+  // reason if any asset is unavailable or nullopt if all are ready.
+  std::optional<OnDeviceModelEligibilityReason> GetUnavailableAssetsReason(
+      const std::string& use_case_name,
+      const Manifest::SolutionRecipeId& solution_id) const;
 
   // Unloads models and resets state associated with the given asset.
   void UnloadAsset(const std::string& asset_id);
@@ -221,26 +216,22 @@ class ManifestSolutionFactory {
       const proto::BaseModelRecipe& recipe) const;
   void CheckCachesExist(const std::string& asset_id,
                         base::OnceClosure on_complete);
-  // Returns whether the caches built from `asset_id` should be deleted because
-  // no use case requiring it was used recently.
-  bool ShouldEvictCaches(const std::string& asset_id) const;
   void OnCachesExistChecked(const std::string& model_id,
                             base::OnceClosure on_complete,
                             bool caches_exist);
 
+  const raw_ref<const Manifest> manifest_;
+  const raw_ref<SolutionStates> solutions_;
   const raw_ref<ModelBrokerImpl> broker_impl_;
   const raw_ref<on_device_model::ServiceClient> service_client_;
   const raw_ref<UsageTracker> usage_tracker_;
   const raw_ref<OnDeviceModelAccessController> access_controller_;
   const raw_ref<PerformanceClassifier> performance_classifier_;
 
-  const Manifest manifest_;
-
   base::flat_map<std::string, AssetState> assets_;
   base::flat_map<std::string, BaseModelState> base_models_;
   base::flat_map<std::string, AdaptationState> adaptations_;
   base::flat_map<std::string, PostprocessedModelState> postprocessed_models_;
-  base::flat_map<std::string, SolutionState> solutions_;
 
   base::RepeatingClosure on_asset_init_;
   base::RepeatingClosure on_solutions_updated_;

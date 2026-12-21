@@ -11,11 +11,11 @@
 #include "base/android/callback_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "components/visited_url_ranking/public/url_grouping/group_suggestions.h"
 #include "components/visited_url_ranking/public/url_grouping/group_suggestions_delegate.h"
 #include "components/visited_url_ranking/public/url_grouping/group_suggestions_service.h"
 #include "components/visited_url_ranking/public/url_grouping/tab_event_tracker.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "url/android/gurl_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -26,10 +26,10 @@
 #include "components/visited_url_ranking/public/jni_headers/GroupSuggestions_jni.h"
 #include "components/visited_url_ranking/public/jni_headers/UserResponseMetadata_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaGlobalRef;
+using jni_zero::ScopedJavaLocalRef;
 
 namespace visited_url_ranking {
 namespace {
@@ -100,7 +100,7 @@ ScopedJavaLocalRef<jobject> GetJavaSuggestionFrom(
 ScopedJavaLocalRef<jobject> GetJavaSuggestionsFrom(
     JNIEnv* env,
     const GroupSuggestions& group_suggestions) {
-  std::vector<base::android::ScopedJavaLocalRef<jobject>> suggestions;
+  std::vector<ScopedJavaLocalRef<jobject>> suggestions;
   suggestions.reserve(group_suggestions.suggestions.size());
   for (const auto& group_suggestion : group_suggestions.suggestions) {
     suggestions.emplace_back(GetJavaSuggestionFrom(env, group_suggestion));
@@ -110,29 +110,31 @@ ScopedJavaLocalRef<jobject> GetJavaSuggestionsFrom(
 
 }  // namespace
 
+}  // namespace visited_url_ranking
+
+namespace jni_zero {
+
 // static
-UserResponseMetadata GroupSuggestionsServiceAndroid::ToNativeUserResponse(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_metadata) {
-  UserResponseMetadata data;
+visited_url_ranking::UserResponseMetadata FromJniTrait<
+    visited_url_ranking::UserResponseMetadata,
+    JUserResponseMetadata>::Convert(JNIEnv* env,
+                                    JavaRef<JUserResponseMetadata> j_metadata) {
+  visited_url_ranking::UserResponseMetadata data;
   int suggestion_id_int = static_cast<int>(
       Java_UserResponseMetadata_getSuggestionId(env, j_metadata));
   data.suggestion_id =
-      UrlGroupingSuggestionId::FromUnsafeValue(suggestion_id_int);
+      visited_url_ranking::UrlGroupingSuggestionId::FromUnsafeValue(
+          suggestion_id_int);
   int response_int = static_cast<int>(
       Java_UserResponseMetadata_getUserResponse(env, j_metadata));
-  data.user_response = ConvertIntToUserResponse(response_int);
+  data.user_response =
+      visited_url_ranking::ConvertIntToUserResponse(response_int);
   return data;
 }
 
-ScopedJavaLocalRef<jobject>
-GroupSuggestionsServiceAndroid::FromNativeUserResponse(
-    JNIEnv* env,
-    const UserResponseMetadata& metadata) {
-  return Java_UserResponseMetadata_create(
-      env, static_cast<int32_t>(metadata.suggestion_id.GetUnsafeValue()),
-      static_cast<int32_t>(metadata.user_response));
-}
+}  // namespace jni_zero
+
+namespace visited_url_ranking {
 
 // Native counterpart of Java DelegateBridge. Observes the native service and
 // sends events to the Java bridge.
@@ -182,7 +184,8 @@ void GroupSuggestionsServiceAndroid::SuggestionDelegateBridge::ShowSuggestion(
   JNIEnv* env = AttachCurrentThread();
   Java_DelegateBridge_showSuggestion(
       env, java_obj_, GetJavaSuggestionsFrom(env, group_suggestions),
-      base::android::ToJniCallback(env, std::move(response_callback)));
+      base::android::ToJniCallback<JUserResponseMetadata>(
+          std::move(response_callback)));
 }
 
 void GroupSuggestionsServiceAndroid::SuggestionDelegateBridge::
@@ -215,13 +218,13 @@ GroupSuggestionsServiceAndroid::GroupSuggestionsServiceAndroid(
     GroupSuggestionsService* group_suggestions_service)
     : group_suggestions_service_(group_suggestions_service) {
   DCHECK(group_suggestions_service_);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   java_obj_.Reset(env, Java_GroupSuggestionsServiceImpl_create(
                            env, reinterpret_cast<int64_t>(this)));
 }
 
 GroupSuggestionsServiceAndroid::~GroupSuggestionsServiceAndroid() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   Java_GroupSuggestionsServiceImpl_clearNativePtr(env, java_obj_);
 }
 
@@ -234,7 +237,7 @@ void GroupSuggestionsServiceAndroid::DidAddTab(JNIEnv* env,
 
 void GroupSuggestionsServiceAndroid::DidSelectTab(JNIEnv* env,
                                                   int tab_id,
-                                                  const JavaRef<jobject>& url,
+                                                  JavaRef<jobject> url,
                                                   int tab_selection_cause,
                                                   int last_id) {
   group_suggestions_service_->GetTabEventTracker()->DidSelectTab(
@@ -267,7 +270,7 @@ void GroupSuggestionsServiceAndroid::DidEnterTabSwitcher(JNIEnv* env) {
   group_suggestions_service_->GetTabEventTracker()->DidEnterTabSwitcher();
 }
 
-base::android::ScopedJavaLocalRef<jobject>
+ScopedJavaLocalRef<jobject>
 GroupSuggestionsServiceAndroid::GetCachedSuggestions(JNIEnv* env,
                                                      int32_t window_id) {
   // TODO(ssid): Correctly map window_id to Scope.
@@ -284,8 +287,8 @@ GroupSuggestionsServiceAndroid::GetCachedSuggestions(JNIEnv* env,
 
   return visited_url_ranking::Java_CachedSuggestions_create(
       env, java_group_suggestions,
-      base::android::ToJniCallback(
-          env, std::move(cpp_cached_suggestions->response_callback)));
+      base::android::ToJniCallback<JUserResponseMetadata>(
+          std::move(cpp_cached_suggestions->response_callback)));
 }
 
 ScopedJavaLocalRef<jobject> GroupSuggestionsServiceAndroid::GetJavaObject() {
@@ -294,7 +297,7 @@ ScopedJavaLocalRef<jobject> GroupSuggestionsServiceAndroid::GetJavaObject() {
 
 ScopedJavaLocalRef<jobject>
 GroupSuggestionsServiceAndroid::GetJavaDelegateBridge() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = AttachCurrentThread();
   return Java_GroupSuggestionsServiceImpl_getDelegateBridge(env,
                                                             GetJavaObject());
 }

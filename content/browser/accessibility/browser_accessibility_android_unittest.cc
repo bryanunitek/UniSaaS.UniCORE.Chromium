@@ -9,11 +9,13 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/android/device_info.h"
+#include "base/feature_list.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
-#include "content/browser/accessibility/ax_style_data.h"
 #include "content/browser/accessibility/browser_accessibility_manager_android.h"
 #include "content/browser/accessibility/web_contents_accessibility_base.h"
 #include "content/common/features.h"
@@ -24,8 +26,10 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/android/accessibility_state.h"
+#include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_enums.mojom-shared.h"
 #include "ui/accessibility/platform/ax_android_constants.h"
+#include "ui/accessibility/platform/ax_style_data.h"
 #include "ui/accessibility/platform/ax_unique_id.h"
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
 #include "ui/accessibility/platform/test_ax_node_id_delegate.h"
@@ -64,6 +68,19 @@ class UniqueAXNodeIdDelegate : public ui::AXNodeIdDelegate {
 class FocusedTestDelegate : public ui::TestAXPlatformTreeManagerDelegate {
  public:
   bool AccessibilityViewHasFocus() override { return true; }
+};
+
+class RecordingActionDelegate : public ui::TestAXPlatformTreeManagerDelegate {
+ public:
+  void AccessibilityPerformAction(const ui::AXActionData& data) override {
+    actions_.push_back(data);
+  }
+
+  const std::vector<ui::AXActionData>& actions() const { return actions_; }
+  void clear_actions() { actions_.clear(); }
+
+ private:
+  std::vector<ui::AXActionData> actions_;
 };
 
 // Helper class for building test AXNodeData.
@@ -107,9 +124,40 @@ void SetChildDependencyChain(
   }
 }
 
+void ExpectTextChangeTriple(const BrowserAccessibilityAndroid& node,
+                            int expected_from,
+                            int expected_added,
+                            int expected_removed,
+                            const std::u16string& expected_before,
+                            const std::u16string& expected_after) {
+  const std::u16string before = node.GetTextChangeBeforeText();
+  const std::u16string after = node.GetTextContentUTF16();
+  const int from = node.GetTextChangeFromIndex();
+  const int added = node.GetTextChangeAddedCount();
+  const int removed = node.GetTextChangeRemovedCount();
+
+  EXPECT_EQ(expected_before, before);
+  EXPECT_EQ(expected_after, after);
+  EXPECT_EQ(expected_from, from);
+  EXPECT_EQ(expected_added, added);
+  EXPECT_EQ(expected_removed, removed);
+
+  // Verify the diff indices stay in bounds and the lengths add up.
+  EXPECT_GE(from, 0);
+  EXPECT_LE(from, static_cast<int>(before.length()));
+  EXPECT_LE(from, static_cast<int>(after.length()));
+  EXPECT_GE(added, 0);
+  EXPECT_GE(removed, 0);
+  EXPECT_LE(from + added, static_cast<int>(after.length()));
+  EXPECT_LE(from + removed, static_cast<int>(before.length()));
+  EXPECT_EQ(static_cast<int>(before.length()) - removed + added,
+            static_cast<int>(after.length()));
+}
+
 }  // namespace
 
 using RetargetEventType = ui::AXTreeManager::RetargetEventType;
+using ui::AXStyleData;
 using RangePairs = AXStyleData::RangePairs;
 
 using ::testing::Eq;
@@ -147,10 +195,18 @@ class MockContentClient : public TestContentClient {
         return u"multiselectable, none selected.";
       case IDS_AX_ROLE_BANNER:
         return u"banner";
+      case IDS_AX_ROLE_COMPLEMENTARY:
+        return u"complementary";
       case IDS_AX_ROLE_CONTENT_INFO:
         return u"content information";
       case IDS_AX_ROLE_FOOTER:
         return u"footer";
+      case IDS_AX_ROLE_MAIN_CONTENT:
+        return u"main";
+      case IDS_AX_ROLE_NOTE:
+        return u"note";
+      case IDS_AX_ROLE_DESCRIPTION_TERM:
+        return u"term";
       default:
         return std::u16string();
     }
@@ -160,8 +216,17 @@ class MockContentClient : public TestContentClient {
 class MockWebContentsAccessibilityBase : public WebContentsAccessibilityBase {
  public:
   MockWebContentsAccessibilityBase() {}
-  explicit MockWebContentsAccessibilityBase(int64_t ax_tree_update_ptr)
-      : WebContentsAccessibilityBase(ax_tree_update_ptr) {}
+  explicit MockWebContentsAccessibilityBase(
+      const ui::AXTreeUpdate* ax_tree_snapshot)
+      : WebContentsAccessibilityBase(ax_tree_snapshot) {}
+  MockWebContentsAccessibilityBase(
+      const ui::AXTreeUpdate& update,
+      ui::AXPlatformTreeManagerDelegate* delegate) {
+    snapshot_root_manager_ =
+        std::make_unique<BrowserAccessibilityManagerAndroid>(
+            update, GetWeakPtr(), *this, delegate);
+    snapshot_root_manager_->BuildAXTreeHitTestCache();
+  }
 
   MOCK_METHOD(void,
               HandleWindowContentChange,
@@ -187,6 +252,10 @@ class MockWebContentsAccessibilityBase : public WebContentsAccessibilityBase {
       int32_t unique_id) const {
     return GetAXFromUniqueID(unique_id);
   }
+
+  void CallBaseHandleNavigate(int32_t root_id) {
+    WebContentsAccessibilityBase::HandleNavigate(root_id);
+  }
 };
 
 class BrowserAccessibilityAndroidTest : public ::testing::Test {
@@ -206,6 +275,173 @@ class BrowserAccessibilityAndroidTest : public ::testing::Test {
         BrowserAccessibilityManagerAndroid::Create(
             tree_update, node_id_delegate_,
             test_browser_accessibility_delegate_.get()));
+  }
+
+  // Creates a `contenteditable` tree with `initial_text`, applies an update to
+  // `updated_text`, and returns the manager owning the node at ID 2.
+  std::unique_ptr<ui::BrowserAccessibilityManager>
+  CreateContentEditableWithTextUpdate(const std::u16string& initial_text,
+                                      const std::u16string& updated_text,
+                                      int updated_sel_offset = -1,
+                                      int committed_text_length = 0) {
+    ui::AXNodeData static_text;
+    static_text.id = 3;
+    static_text.role = ax::mojom::Role::kStaticText;
+    static_text.AddState(ax::mojom::State::kEditable);
+    static_text.AddState(ax::mojom::State::kRichlyEditable);
+    static_text.SetName(initial_text);
+
+    ui::AXNodeData editable;
+    editable.id = 2;
+    editable.role = ax::mojom::Role::kGenericContainer;
+    editable.AddState(ax::mojom::State::kEditable);
+    editable.AddState(ax::mojom::State::kRichlyEditable);
+    editable.AddState(ax::mojom::State::kFocusable);
+    editable.AddBoolAttribute(ax::mojom::BoolAttribute::kNonAtomicTextFieldRoot,
+                              true);
+    editable.child_ids = {static_text.id};
+
+    ui::AXNodeData root;
+    root.id = 1;
+    root.role = ax::mojom::Role::kRootWebArea;
+    root.child_ids = {editable.id};
+
+    ui::AXTreeUpdate initial_update =
+        MakeAXTreeUpdateForTesting(root, editable, static_text);
+    initial_update.has_tree_data = true;
+    initial_update.tree_data.focus_id = editable.id;
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateManager(initial_update);
+
+    ui::AXNodeData updated_static_text = static_text;
+    updated_static_text.SetName(updated_text);
+
+    ui::AXNodeData updated_editable = editable;
+    if (committed_text_length > 0) {
+      updated_editable.AddIntAttribute(
+          ax::mojom::IntAttribute::kCommittedTextLength, committed_text_length);
+    }
+
+    ui::AXUpdatesAndEvents updates_and_events;
+    updates_and_events.updates.resize(1);
+    updates_and_events.updates[0].nodes = {updated_editable,
+                                           updated_static_text};
+    if (updated_sel_offset >= 0) {
+      updates_and_events.updates[0].has_tree_data = true;
+      updates_and_events.updates[0].tree_data = manager->GetTreeData();
+      updates_and_events.updates[0].tree_data.sel_anchor_object_id =
+          static_text.id;
+      updates_and_events.updates[0].tree_data.sel_anchor_offset =
+          updated_sel_offset;
+      updates_and_events.updates[0].tree_data.sel_focus_object_id =
+          static_text.id;
+      updates_and_events.updates[0].tree_data.sel_focus_offset =
+          updated_sel_offset;
+    }
+    manager->OnAccessibilityEvents(updates_and_events);
+    return manager;
+  }
+
+  // Creates an atomic `kTextField` with `initial_value`, applies an update to
+  // `updated_value` with `updated_sel_start` and `committed_text_length`, and
+  // returns the manager owning the node at ID 2.
+  std::unique_ptr<ui::BrowserAccessibilityManager>
+  CreateAtomicTextFieldWithUpdate(const std::u16string& initial_value,
+                                  const std::u16string& updated_value,
+                                  int updated_sel_start,
+                                  int committed_text_length) {
+    ui::AXNodeData text_field;
+    text_field.id = 2;
+    text_field.role = ax::mojom::Role::kTextField;
+    text_field.AddState(ax::mojom::State::kEditable);
+    text_field.AddState(ax::mojom::State::kFocusable);
+    text_field.SetValue(initial_value);
+    text_field.AddIntAttribute(ax::mojom::IntAttribute::kTextSelStart,
+                               static_cast<int>(initial_value.length()));
+    text_field.AddIntAttribute(ax::mojom::IntAttribute::kTextSelEnd,
+                               static_cast<int>(initial_value.length()));
+
+    ui::AXNodeData root;
+    root.id = 1;
+    root.role = ax::mojom::Role::kRootWebArea;
+    root.child_ids = {text_field.id};
+
+    ui::AXTreeUpdate initial_update =
+        MakeAXTreeUpdateForTesting(root, text_field);
+    initial_update.has_tree_data = true;
+    initial_update.tree_data.focus_id = text_field.id;
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateManager(initial_update);
+
+    ui::AXNodeData updated_field = text_field;
+    updated_field.SetValue(updated_value);
+    updated_field.AddIntAttribute(ax::mojom::IntAttribute::kTextSelStart,
+                                  updated_sel_start);
+    updated_field.AddIntAttribute(ax::mojom::IntAttribute::kTextSelEnd,
+                                  updated_sel_start);
+    if (committed_text_length > 0) {
+      updated_field.AddIntAttribute(
+          ax::mojom::IntAttribute::kCommittedTextLength, committed_text_length);
+    }
+
+    ui::AXUpdatesAndEvents updates_and_events;
+    updates_and_events.updates.resize(1);
+    updates_and_events.updates[0].nodes = {updated_field};
+    manager->OnAccessibilityEvents(updates_and_events);
+    return manager;
+  }
+
+  // Verifies all four combinations of a className mapping feature and its
+  // paired roleDescription deprecation feature for a node with `role`.
+  void ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role role,
+      const base::Feature& map_feature,
+      const base::Feature& deprecate_feature,
+      const char* expected_class_name,
+      const std::u16string& expected_role_description) {
+    ui::AXNodeData target;
+    target.id = 2;
+    target.role = role;
+
+    ui::AXNodeData root;
+    root.id = 1;
+    root.role = ax::mojom::Role::kRootWebArea;
+    root.child_ids = {target.id};
+
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateManager(MakeAXTreeUpdateForTesting(root, target));
+    auto* node =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, node);
+
+    {
+      SCOPED_TRACE("Both flags disabled");
+      base::test::ScopedFeatureList features;
+      features.InitWithFeatures({}, {map_feature, deprecate_feature});
+      EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
+      EXPECT_EQ(expected_role_description, node->GetAndroidRoleDescription());
+    }
+    {
+      SCOPED_TRACE("Only map feature enabled");
+      base::test::ScopedFeatureList features;
+      features.InitWithFeatures({map_feature}, {deprecate_feature});
+      EXPECT_STREQ(expected_class_name, node->GetClassName());
+      EXPECT_EQ(expected_role_description, node->GetAndroidRoleDescription());
+    }
+    {
+      SCOPED_TRACE("Both flags enabled");
+      base::test::ScopedFeatureList features;
+      features.InitWithFeatures({map_feature, deprecate_feature}, {});
+      EXPECT_STREQ(expected_class_name, node->GetClassName());
+      EXPECT_EQ(u"", node->GetAndroidRoleDescription());
+    }
+    {
+      SCOPED_TRACE("Only deprecate feature enabled");
+      base::test::ScopedFeatureList features;
+      features.InitWithFeatures({deprecate_feature}, {map_feature});
+      EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
+      EXPECT_EQ(expected_role_description, node->GetAndroidRoleDescription());
+    }
   }
 
  protected:
@@ -2419,10 +2655,8 @@ TEST_F(BrowserAccessibilityAndroidTest, SnapshotIdsDoNotCollideWithLiveTree) {
   snapshot_root.id = 1;  // Same Blink ID
   snapshot_root.role = ax::mojom::Role::kRootWebArea;
 
-  auto* update =
-      new ui::AXTreeUpdate(MakeAXTreeUpdateForTesting(snapshot_root));
-  MockWebContentsAccessibilityBase snapshot_wcax(
-      reinterpret_cast<intptr_t>(update));
+  ui::AXTreeUpdate update = MakeAXTreeUpdateForTesting(snapshot_root);
+  MockWebContentsAccessibilityBase snapshot_wcax(&update);
 
   int32_t snapshot_unique_id = snapshot_wcax.GetRootId(nullptr);
 
@@ -2448,16 +2682,16 @@ TEST_F(BrowserAccessibilityAndroidTest, TwoSnapshotsDoNotCollide) {
   root1.id = 1;
   root1.role = ax::mojom::Role::kRootWebArea;
 
-  auto* update1 = new ui::AXTreeUpdate(MakeAXTreeUpdateForTesting(root1));
-  MockWebContentsAccessibilityBase wcax1(reinterpret_cast<intptr_t>(update1));
+  ui::AXTreeUpdate update1 = MakeAXTreeUpdateForTesting(root1);
+  MockWebContentsAccessibilityBase wcax1(&update1);
   int32_t unique_id1 = wcax1.GetRootId(nullptr);
 
   ui::AXNodeData root2;
   root2.id = 1;  // Same Blink ID
   root2.role = ax::mojom::Role::kRootWebArea;
 
-  auto* update2 = new ui::AXTreeUpdate(MakeAXTreeUpdateForTesting(root2));
-  MockWebContentsAccessibilityBase wcax2(reinterpret_cast<intptr_t>(update2));
+  ui::AXTreeUpdate update2 = MakeAXTreeUpdateForTesting(root2);
+  MockWebContentsAccessibilityBase wcax2(&update2);
   int32_t unique_id2 = wcax2.GetRootId(nullptr);
 
   // They should have different unique IDs.
@@ -3429,9 +3663,9 @@ TEST_F(BrowserAccessibilityAndroidTest,
   root.role = ax::mojom::Role::kRootWebArea;
   root.child_ids = {button_outside.id, dialog_container.id};
 
-  auto* update = new ui::AXTreeUpdate(MakeAXTreeUpdateForTesting(
-      root, button_outside, dialog_container, button_inside));
-  MockWebContentsAccessibilityBase wcax(reinterpret_cast<intptr_t>(update));
+  ui::AXTreeUpdate update = MakeAXTreeUpdateForTesting(
+      root, button_outside, dialog_container, button_inside);
+  MockWebContentsAccessibilityBase wcax(&update);
 
   BrowserAccessibilityAndroid* root_node =
       wcax.GetAXFromUniqueIDForTesting(wcax.GetRootId(nullptr));
@@ -3490,9 +3724,9 @@ TEST_F(BrowserAccessibilityAndroidTest,
   root.role = ax::mojom::Role::kRootWebArea;
   root.child_ids = {dialog_container.id};
 
-  auto* update = new ui::AXTreeUpdate(
-      MakeAXTreeUpdateForTesting(root, dialog_container, button_inside));
-  MockWebContentsAccessibilityBase wcax(reinterpret_cast<intptr_t>(update));
+  ui::AXTreeUpdate update =
+      MakeAXTreeUpdateForTesting(root, dialog_container, button_inside);
+  MockWebContentsAccessibilityBase wcax(&update);
 
   BrowserAccessibilityAndroid* root_node =
       wcax.GetAXFromUniqueIDForTesting(wcax.GetRootId(nullptr));
@@ -3548,10 +3782,10 @@ TEST_F(BrowserAccessibilityAndroidTest, TestDialogPaneOpenedDeduplication) {
   root.child_ids = {button_outside_1.id, button_outside_2.id,
                     dialog_container.id};
 
-  auto* update = new ui::AXTreeUpdate(
+  ui::AXTreeUpdate update =
       MakeAXTreeUpdateForTesting(root, button_outside_1, button_outside_2,
-                                 dialog_container, button_inside));
-  MockWebContentsAccessibilityBase wcax(reinterpret_cast<intptr_t>(update));
+                                 dialog_container, button_inside);
+  MockWebContentsAccessibilityBase wcax(&update);
 
   BrowserAccessibilityAndroid* root_node =
       wcax.GetAXFromUniqueIDForTesting(wcax.GetRootId(nullptr));
@@ -3987,10 +4221,10 @@ TEST_F(BrowserAccessibilityAndroidTest,
       .Times(testing::AtLeast(1));
 
   // The child frame's renderer sends an update. Once it is unserialized,
-  // OnAccessibilityEvents calls EnsureParentConnectionIfNotRootManager, which
-  // looks for the node hosting this tree in the parent tree. Finding one
-  // connects the two trees through ParentConnectionChanged, which is what
-  // fires the event expected above.
+  // OnAccessibilityEvents calls AttemptParentTreeConnection, which looks for
+  // the node hosting this tree in the parent tree. Finding one connects the
+  // two trees through NotifyParentHostOfConnectionChange, which is what fires
+  // the event expected above.
   child_manager->OnAccessibilityEvents(updates_and_events);
 }
 
@@ -4070,12 +4304,16 @@ TEST_F(BrowserAccessibilityAndroidTest,
       manager->GetFromID(combobox.id));
   ASSERT_NE(nullptr, combobox_node);
   int32_t combobox_uid = combobox_node->GetUniqueId();
+  auto* option2_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(option2.id));
+  ASSERT_NE(nullptr, option2_node);
+  int32_t option2_uid = option2_node->GetUniqueId();
 
   // Case 1: Active descendant changes to `option2` while value and selection
   // also update in the same atomic update -> fire only
   // `HandleActiveDescendantChanged()`.
   {
-    EXPECT_CALL(combobox_wcax, HandleActiveDescendantChanged(combobox_uid))
+    EXPECT_CALL(combobox_wcax, HandleActiveDescendantChanged(option2_uid))
         .Times(1);
     EXPECT_CALL(combobox_wcax,
                 HandleEditableTextChanged(combobox_uid, testing::_))
@@ -4327,6 +4565,152 @@ TEST_F(BrowserAccessibilityAndroidTest,
   testing::Mock::VerifyAndClearExpectations(&text_wcax);
 }
 
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestTextChangeNbspNormalizationInContentEditable) {
+  struct Case {
+    std::u16string before;
+    std::u16string after;
+    int expected_from;
+    int expected_added;
+    int expected_removed;
+  };
+  const Case cases[] = {
+      // Typing after a trailing NBSP normalizes NBSP to ASCII space without
+      // reporting the space as removed.
+      {u"Testing\u00A0", u"Testing T", 8, 1, 0},
+      // Backspacing a trailing NBSP still reports the space as removed.
+      {u"Testing\u00A0", u"Testing", 7, 0, 1},
+      // Inserting a second space after a trailing NBSP reports only the new
+      // space as added.
+      {u"Testing\u00A0", u"Testing \u00A0", 8, 1, 0},
+      // Backspacing after a space turns the remaining trailing space into NBSP
+      // without reporting the space as replaced.
+      {u"a b", u"a\u00A0", 2, 0, 1},
+      // Mid-string insertion before an NBSP that normalizes to ASCII space
+      // matches through the suffix as well.
+      {u"foo\u00A0bar", u"foox bar", 3, 1, 0},
+      // Identical-length NBSP-to-ASCII-space normalization is a zero-delta
+      // change.
+      {u"a\u00A0", u"a ", 2, 0, 0},
+      // Replacing a non-space character with a space still reports a
+      // replacement.
+      {u"abc", u"a c", 1, 1, 1},
+  };
+
+  for (const Case& c : cases) {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateContentEditableWithTextUpdate(c.before, c.after);
+    auto* editable =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, editable);
+    ExpectTextChangeTriple(*editable, c.expected_from, c.expected_added,
+                           c.expected_removed, c.before, c.after);
+  }
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestTextChangeImeCommitValidAndNbspPrefix) {
+  // Valid CJKV IME commit replaces the full composition span ("はn" -> "はな")
+  // rather than a minimal character diff ("n" -> "な").
+  {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateAtomicTextFieldWithUpdate(u"ab\u306Fncd", u"ab\u306F\u306Acd",
+                                        /*updated_sel_start=*/4,
+                                        /*committed_text_length=*/2);
+    auto* field =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, field);
+    ExpectTextChangeTriple(*field, /*expected_from=*/2, /*expected_added=*/2,
+                           /*expected_removed=*/2, u"ab\u306Fncd",
+                           u"ab\u306F\u306Acd");
+  }
+
+  // Valid IME commit after a trailing NBSP normalized to ASCII space in
+  // `contenteditable`.
+  {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateContentEditableWithTextUpdate(u"hi\u00A0", u"hi test",
+                                            /*updated_sel_offset=*/7,
+                                            /*committed_text_length=*/4);
+    auto* editable =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, editable);
+    ExpectTextChangeTriple(*editable, /*expected_from=*/3, /*expected_added=*/4,
+                           /*expected_removed=*/0, u"hi\u00A0", u"hi test");
+  }
+
+  // Valid IME commit of unchanged composition text when `old_value_` is empty.
+  {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateAtomicTextFieldWithUpdate(u"", u"test",
+                                        /*updated_sel_start=*/4,
+                                        /*committed_text_length=*/4);
+    auto* field =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, field);
+    ExpectTextChangeTriple(*field, /*expected_from=*/0, /*expected_added=*/4,
+                           /*expected_removed=*/0, u"", u"test");
+  }
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestTextChangeCoalescedImeCommitFallsBackConsistently) {
+  struct Case {
+    std::u16string before;
+    std::u16string after;
+    int sel_start;
+    int committed_len;
+    int expected_from;
+    int expected_added;
+    int expected_removed;
+  };
+  const Case cases[] = {
+      // Earlier keystrokes (" flow") coalesced before a 1-char IME commit (".")
+      // would make `old_len - (new_len - committed_len)` negative (-5); fall
+      // back to prefix/suffix diffing across all three getters.
+      {u"Testing TalkBack compose", u"Testing TalkBack compose flow.", 30, 1,
+       24, 6, 0},
+      // Coalesced prefix deletion plus trailing commit where
+      // `old_len >= new_len - committed_len` still holds, but prefix outside
+      // the commit does not match `old_value_`.
+      {u"hello world", u"worldab.", 8, 1, 0, 8, 11},
+      // Coalesced suffix change outside the committed span.
+      {u"abc", u"ab", 1, 1, 2, 0, 1},
+      // Selection before `committed_text_length` (including undefined `-1`).
+      {u"abc", u"abxy", 1, 3, 2, 2, 1},
+      {u"abc", u"abxy", -1, 2, 2, 2, 1},
+      // Selection beyond `new_value_.length()`.
+      {u"abc", u"abxy", 10, 2, 2, 2, 1},
+  };
+
+  for (const Case& c : cases) {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateAtomicTextFieldWithUpdate(c.before, c.after, c.sel_start,
+                                        c.committed_len);
+    auto* field =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, field);
+    ExpectTextChangeTriple(*field, c.expected_from, c.expected_added,
+                           c.expected_removed, c.before, c.after);
+  }
+
+  // Combined case in `contenteditable`: coalesced commit after trailing NBSP
+  // falls back to NBSP-aware prefix/suffix diffing with zero removed count.
+  {
+    std::unique_ptr<ui::BrowserAccessibilityManager> manager =
+        CreateContentEditableWithTextUpdate(u"Testing\u00A0",
+                                            u"Testing compose flow.",
+                                            /*updated_sel_offset=*/21,
+                                            /*committed_text_length=*/1);
+    auto* editable =
+        static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
+    ASSERT_NE(nullptr, editable);
+    ExpectTextChangeTriple(*editable, /*expected_from=*/8,
+                           /*expected_added=*/13, /*expected_removed=*/0,
+                           u"Testing\u00A0", u"Testing compose flow.");
+  }
+}
+
 // Verifies that when `kAccessibilityDeferDocumentSelectionChanged` is enabled,
 // a focus change and selection change in the same update batch emit
 // `HandleFocusChanged()` before `HandleTextSelectionChanged()`.
@@ -4421,8 +4805,12 @@ TEST_F(BrowserAccessibilityAndroidTest,
       manager->GetFromID(combobox.id));
   ASSERT_NE(nullptr, combobox_node);
   int32_t combobox_uid = combobox_node->GetUniqueId();
+  auto* option2_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(option2.id));
+  ASSERT_NE(nullptr, option2_node);
+  int32_t option2_uid = option2_node->GetUniqueId();
 
-  EXPECT_CALL(combobox_wcax, HandleActiveDescendantChanged(combobox_uid))
+  EXPECT_CALL(combobox_wcax, HandleActiveDescendantChanged(option2_uid))
       .Times(1);
   EXPECT_CALL(combobox_wcax,
               HandleEditableTextChanged(combobox_uid, testing::_))
@@ -4531,214 +4919,393 @@ TEST_F(BrowserAccessibilityAndroidTest, TestIsLeafIgnoredListBoxWithChildren) {
 
 TEST_F(BrowserAccessibilityAndroidTest,
        LandmarkBannerClassNameAndRoleDescription) {
-  ui::AXNodeData banner;
-  banner.id = 2;
-  banner.role = ax::mojom::Role::kBanner;
-
-  ui::AXNodeData root;
-  root.id = 1;
-  root.role = ax::mojom::Role::kRootWebArea;
-  root.child_ids = {banner.id};
-
-  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
-      BrowserAccessibilityManagerAndroid::Create(
-          MakeAXTreeUpdateForTesting(root, banner), node_id_delegate_,
-          test_browser_accessibility_delegate_.get()));
-  auto* node = static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
-  ASSERT_NE(nullptr, node);
-
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {}, {features::kAccessibilityMapToNewLandmarkClassNames,
-             features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames},
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXBannerClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames,
-         features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {});
-    EXPECT_STREQ(ui::kAXBannerClassname, node->GetClassName());
-    EXPECT_EQ(u"", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {features::kAccessibilityMapToNewLandmarkClassNames});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kBanner,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXBannerClassname, u"banner");
 }
 
 TEST_F(BrowserAccessibilityAndroidTest,
        LandmarkContentInfoClassNameAndRoleDescription) {
-  ui::AXNodeData contentinfo;
-  contentinfo.id = 2;
-  contentinfo.role = ax::mojom::Role::kContentInfo;
-
-  ui::AXNodeData root;
-  root.id = 1;
-  root.role = ax::mojom::Role::kRootWebArea;
-  root.child_ids = {contentinfo.id};
-
-  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
-      BrowserAccessibilityManagerAndroid::Create(
-          MakeAXTreeUpdateForTesting(root, contentinfo), node_id_delegate_,
-          test_browser_accessibility_delegate_.get()));
-  auto* node = static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
-  ASSERT_NE(nullptr, node);
-
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {}, {features::kAccessibilityMapToNewLandmarkClassNames,
-             features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"content information", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames},
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXContentInfoClassname, node->GetClassName());
-    EXPECT_EQ(u"content information", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames,
-         features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {});
-    EXPECT_STREQ(ui::kAXContentInfoClassname, node->GetClassName());
-    EXPECT_EQ(u"", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {features::kAccessibilityMapToNewLandmarkClassNames});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"content information", node->GetAndroidRoleDescription());
-  }
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kContentInfo,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXContentInfoClassname, u"content information");
 }
 
 TEST_F(BrowserAccessibilityAndroidTest,
        LandmarkHeaderClassNameAndRoleDescription) {
-  ui::AXNodeData header;
-  header.id = 2;
-  header.role = ax::mojom::Role::kHeader;
-
-  ui::AXNodeData root;
-  root.id = 1;
-  root.role = ax::mojom::Role::kRootWebArea;
-  root.child_ids = {header.id};
-
-  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
-      BrowserAccessibilityManagerAndroid::Create(
-          MakeAXTreeUpdateForTesting(root, header), node_id_delegate_,
-          test_browser_accessibility_delegate_.get()));
-  auto* node = static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
-  ASSERT_NE(nullptr, node);
-
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {}, {features::kAccessibilityMapToNewLandmarkClassNames,
-             features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames},
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXBannerClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames,
-         features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {});
-    EXPECT_STREQ(ui::kAXBannerClassname, node->GetClassName());
-    EXPECT_EQ(u"", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {features::kAccessibilityMapToNewLandmarkClassNames});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"banner", node->GetAndroidRoleDescription());
-  }
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kHeader,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXBannerClassname, u"banner");
 }
 
 TEST_F(BrowserAccessibilityAndroidTest,
        LandmarkFooterClassNameAndRoleDescription) {
-  ui::AXNodeData footer;
-  footer.id = 2;
-  footer.role = ax::mojom::Role::kFooter;
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kFooter,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXContentInfoClassname, u"footer");
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       LandmarkComplementaryClassNameAndRoleDescription) {
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kComplementary,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXComplementaryClassname, u"complementary");
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       LandmarkMainClassNameAndRoleDescription) {
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kMain,
+      features::kAccessibilityMapToNewLandmarkClassNames,
+      features::kAccessibilityDeprecateLandmarkRoleDescriptions,
+      ui::kAXMainContentClassname, u"main");
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       DocumentStructureNoteClassNameAndRoleDescription) {
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kNote,
+      features::kAccessibilityMapToNewDocumentStructureClassNames,
+      features::kAccessibilityDeprecateDocumentStructureRoleDescriptions,
+      ui::kAXNoteClassname, u"note");
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       DocumentStructureTermClassNameAndRoleDescription) {
+  ExpectClassNameAndRoleDescriptionForFeatureMatrix(
+      ax::mojom::Role::kTerm,
+      features::kAccessibilityMapToNewDocumentStructureClassNames,
+      features::kAccessibilityDeprecateDocumentStructureRoleDescriptions,
+      ui::kAXTermClassname, u"term");
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestHideTooltipFallbackAndLifecycleResets) {
+  ui::AXNodeData button1;
+  button1.id = 2;
+  button1.role = ax::mojom::Role::kButton;
+
+  ui::AXNodeData button2;
+  button2.id = 3;
+  button2.role = ax::mojom::Role::kButton;
+
+  ui::AXNodeData button3;
+  button3.id = 4;
+  button3.role = ax::mojom::Role::kButton;
 
   ui::AXNodeData root;
   root.id = 1;
   root.role = ax::mojom::Role::kRootWebArea;
-  root.child_ids = {footer.id};
+  root.child_ids = {button1.id, button2.id, button3.id};
+
+  RecordingActionDelegate delegate;
+  MockWebContentsAccessibilityBase wcax(
+      MakeAXTreeUpdateForTesting(root, button1, button2, button3), &delegate);
+
+  int32_t root_uid = wcax.GetRootId(nullptr);
+  BrowserAccessibilityAndroid* root_node =
+      wcax.GetAXFromUniqueIDForTesting(root_uid);
+  ASSERT_NE(nullptr, root_node);
+  auto get_uid = [&](ui::AXNodeID id) {
+    auto* node = static_cast<BrowserAccessibilityAndroid*>(
+        root_node->manager()->GetFromID(id));
+    EXPECT_NE(nullptr, node);
+    return node ? node->GetUniqueId() : ui::kAXAndroidInvalidViewId;
+  };
+  const int32_t button1_uid = get_uid(button1.id);
+  const int32_t button2_uid = get_uid(button2.id);
+  const int32_t button3_uid = get_uid(button3.id);
+
+  // Invalid and untracked IDs return false without dispatching actions.
+  EXPECT_FALSE(wcax.HideTooltip(nullptr, ui::kAXAndroidInvalidViewId));
+  EXPECT_FALSE(wcax.HideTooltip(nullptr, 999999));
+  EXPECT_TRUE(delegate.actions().empty());
+
+  auto remove_child = [&](std::vector<ui::AXNodeID> remaining_ids) {
+    ui::AXNodeData updated_root = root;
+    updated_root.child_ids = std::move(remaining_ids);
+    ui::AXUpdatesAndEvents updates;
+    updates.updates.resize(1);
+    updates.updates[0].nodes = {updated_root};
+    return root_node->manager()->OnAccessibilityEvents(updates);
+  };
+
+  // Show tooltip on `button1`, remove `button1`, and confirm `HideTooltip()`
+  // falls back to the root node once and clears tracked state.
+  ASSERT_TRUE(wcax.ShowTooltip(nullptr, button1_uid));
+  delegate.clear_actions();
+  ASSERT_TRUE(remove_child({button2.id, button3.id}));
+  ASSERT_EQ(nullptr, wcax.GetAXFromUniqueIDForTesting(button1_uid));
+  EXPECT_TRUE(wcax.HideTooltip(nullptr, button1_uid));
+  ASSERT_EQ(1u, delegate.actions().size());
+  EXPECT_EQ(ax::mojom::Action::kHideTooltip, delegate.actions()[0].action);
+  EXPECT_EQ(root.id, delegate.actions()[0].target_node_id);
+
+  delegate.clear_actions();
+  EXPECT_FALSE(wcax.HideTooltip(nullptr, button1_uid));
+  EXPECT_TRUE(delegate.actions().empty());
+
+  // `HandleNavigate()` clears tracked tooltip state.
+  ASSERT_TRUE(wcax.ShowTooltip(nullptr, button2_uid));
+  wcax.CallBaseHandleNavigate(root_uid);
+  delegate.clear_actions();
+  ASSERT_TRUE(remove_child({button3.id}));
+  ASSERT_EQ(nullptr, wcax.GetAXFromUniqueIDForTesting(button2_uid));
+  EXPECT_FALSE(wcax.HideTooltip(nullptr, button2_uid));
+  EXPECT_TRUE(delegate.actions().empty());
+
+  // `UpdateBrowserAccessibilityManager()` clears tracked tooltip state.
+  ASSERT_TRUE(wcax.ShowTooltip(nullptr, button3_uid));
+  wcax.UpdateBrowserAccessibilityManager();
+  delegate.clear_actions();
+  ASSERT_TRUE(remove_child({}));
+  ASSERT_EQ(nullptr, wcax.GetAXFromUniqueIDForTesting(button3_uid));
+  EXPECT_FALSE(wcax.HideTooltip(nullptr, button3_uid));
+  EXPECT_TRUE(delegate.actions().empty());
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestCanFireEventsReturnsFalseForIgnoredNodes) {
+  testing::NiceMock<MockWebContentsAccessibilityBase> wcax;
+  ui::TestAXPlatformTreeManagerDelegate delegate;
+  delegate.SetWebContentsAccessibility(&wcax);
+
+  ui::AXNodeData ignored_menu;
+  ignored_menu.id = 2;
+  ignored_menu.role = ax::mojom::Role::kMenu;
+  ignored_menu.AddState(ax::mojom::State::kIgnored);
+
+  ui::AXNodeData button;
+  button.id = 3;
+  button.role = ax::mojom::Role::kButton;
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {ignored_menu.id, button.id};
 
   std::unique_ptr<ui::BrowserAccessibilityManager> manager(
       BrowserAccessibilityManagerAndroid::Create(
-          MakeAXTreeUpdateForTesting(root, footer), node_id_delegate_,
-          test_browser_accessibility_delegate_.get()));
-  auto* node = static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(2));
-  ASSERT_NE(nullptr, node);
+          MakeAXTreeUpdateForTesting(root, ignored_menu, button),
+          node_id_delegate_, &delegate));
+  ASSERT_NE(nullptr, manager.get());
 
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {}, {features::kAccessibilityMapToNewLandmarkClassNames,
-             features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"footer", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames},
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions});
-    EXPECT_STREQ(ui::kAXContentInfoClassname, node->GetClassName());
-    EXPECT_EQ(u"footer", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityMapToNewLandmarkClassNames,
-         features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {});
-    EXPECT_STREQ(ui::kAXContentInfoClassname, node->GetClassName());
-    EXPECT_EQ(u"", node->GetAndroidRoleDescription());
-  }
-  {
-    base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        {features::kAccessibilityDeprecateLandmarkRoleDescriptions},
-        {features::kAccessibilityMapToNewLandmarkClassNames});
-    EXPECT_STREQ(ui::kAXViewClassname, node->GetClassName());
-    EXPECT_EQ(u"footer", node->GetAndroidRoleDescription());
-  }
+  ui::BrowserAccessibility* ignored_menu_node =
+      manager->GetFromID(ignored_menu.id);
+  ASSERT_NE(nullptr, ignored_menu_node);
+  ui::BrowserAccessibility* button_node = manager->GetFromID(button.id);
+  ASSERT_NE(nullptr, button_node);
+  EXPECT_FALSE(ignored_menu_node->CanFireEvents());
+  EXPECT_TRUE(button_node->CanFireEvents());
+
+  // Direct `FireGeneratedEvent()` calls (such as `OnNodeWillBeDeleted()` on an
+  // ignored menu) bypass `CanFireEvents()` and must safely return early.
+  EXPECT_CALL(wcax, HandleContentChanged(testing::_, testing::_)).Times(0);
+  manager->FireGeneratedEvent(ui::AXEventGenerator::Event::MENU_POPUP_END,
+                              manager->ax_tree()->GetFromId(ignored_menu.id));
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestActiveDescendantChangedFallsBackWhenIgnoredOrInvisible) {
+  testing::NiceMock<MockEventOrderWebContentsAccessibility> wcax;
+  ui::TestAXPlatformTreeManagerDelegate delegate;
+  delegate.SetWebContentsAccessibility(&wcax);
+
+  ui::AXNodeData ignored_option;
+  ignored_option.id = 3;
+  ignored_option.role = ax::mojom::Role::kListBoxOption;
+  ignored_option.AddState(ax::mojom::State::kIgnored);
+
+  ui::AXNodeData invisible_option;
+  invisible_option.id = 4;
+  invisible_option.role = ax::mojom::Role::kListBoxOption;
+  invisible_option.AddState(ax::mojom::State::kInvisible);
+
+  ui::AXNodeData listbox;
+  listbox.id = 2;
+  listbox.role = ax::mojom::Role::kListBox;
+  listbox.child_ids = {ignored_option.id, invisible_option.id};
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {listbox.id};
+
+  ui::AXTreeUpdate initial_update = MakeAXTreeUpdateForTesting(
+      root, listbox, ignored_option, invisible_option);
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(initial_update,
+                                                 node_id_delegate_, &delegate));
+  ASSERT_NE(nullptr, manager.get());
+  auto* listbox_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(listbox.id));
+  ASSERT_NE(nullptr, listbox_node);
+  int32_t listbox_uid = listbox_node->GetUniqueId();
+
+  auto update_active_descendant = [&](ui::AXNodeID active_id,
+                                      ui::AXNodeID focus_id) {
+    ui::AXNodeData updated = listbox;
+    updated.AddIntAttribute(ax::mojom::IntAttribute::kActivedescendantId,
+                            active_id);
+    ui::AXUpdatesAndEvents updates_and_events;
+    updates_and_events.updates.resize(1);
+    updates_and_events.updates[0].has_tree_data = true;
+    updates_and_events.updates[0].tree_data = manager->GetTreeData();
+    updates_and_events.updates[0].tree_data.focus_id = focus_id;
+    updates_and_events.updates[0].nodes = {updated};
+    return manager->OnAccessibilityEvents(updates_and_events);
+  };
+
+  // Ignored active descendant -> falls back to `listbox_uid`.
+  EXPECT_CALL(wcax, HandleActiveDescendantChanged(listbox_uid)).Times(1);
+  ASSERT_TRUE(update_active_descendant(ignored_option.id, listbox.id));
+  testing::Mock::VerifyAndClearExpectations(&wcax);
+
+  // Invisible active descendant -> falls back to `listbox_uid`.
+  EXPECT_CALL(wcax, HandleActiveDescendantChanged(listbox_uid)).Times(1);
+  ASSERT_TRUE(update_active_descendant(invisible_option.id, listbox.id));
+  testing::Mock::VerifyAndClearExpectations(&wcax);
+
+  // Focused-and-ignored active descendant (`IsInvisibleOrIgnored()` returns
+  // false for `focus_id`) -> still falls back to `listbox_uid`.
+  EXPECT_CALL(wcax, HandleActiveDescendantChanged(listbox_uid)).Times(1);
+  ASSERT_TRUE(update_active_descendant(ignored_option.id, ignored_option.id));
+  ui::BrowserAccessibility* ignored_node =
+      manager->GetFromID(ignored_option.id);
+  ASSERT_NE(nullptr, ignored_node);
+  EXPECT_TRUE(ignored_node->IsIgnored());
+  EXPECT_FALSE(ignored_node->IsInvisibleOrIgnored());
+  testing::Mock::VerifyAndClearExpectations(&wcax);
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestActiveDescendantChangedFallsBackForComboBoxSelectLeafChild) {
+  testing::NiceMock<MockEventOrderWebContentsAccessibility> wcax;
+  ui::TestAXPlatformTreeManagerDelegate delegate;
+  delegate.SetWebContentsAccessibility(&wcax);
+
+  ui::AXNodeData option;
+  option.id = 4;
+  option.role = ax::mojom::Role::kMenuListOption;
+
+  ui::AXNodeData popup;
+  popup.id = 3;
+  popup.role = ax::mojom::Role::kMenuListPopup;
+  popup.child_ids = {option.id};
+  popup.AddIntAttribute(ax::mojom::IntAttribute::kActivedescendantId,
+                        option.id);
+
+  ui::AXNodeData combobox;
+  combobox.id = 2;
+  combobox.role = ax::mojom::Role::kComboBoxSelect;
+  combobox.child_ids = {popup.id};
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {combobox.id};
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, combobox, popup, option),
+          node_id_delegate_, &delegate));
+  ASSERT_NE(nullptr, manager.get());
+
+  auto* combobox_node = static_cast<BrowserAccessibilityAndroid*>(
+      manager->GetFromID(combobox.id));
+  auto* option_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(option.id));
+  ASSERT_NE(nullptr, combobox_node);
+  ASSERT_NE(nullptr, option_node);
+  ASSERT_TRUE(combobox_node->IsLeaf());
+  ASSERT_FALSE(option_node->CanFireEvents());
+  ASSERT_EQ(option_node, manager->GetActiveDescendant(combobox_node));
+
+  const int32_t combobox_uid = combobox_node->GetUniqueId();
+  EXPECT_CALL(wcax, HandleActiveDescendantChanged(combobox_uid)).Times(1);
+  manager->FireGeneratedEvent(
+      ui::AXEventGenerator::Event::ACTIVE_DESCENDANT_CHANGED,
+      manager->ax_tree()->GetFromId(combobox.id));
+}
+
+TEST_F(BrowserAccessibilityAndroidTest,
+       TestSortChangedOnlyFiresForTableHeader) {
+  class MockSortWebContentsAccessibility
+      : public MockWebContentsAccessibilityBase {
+   public:
+    MOCK_METHOD(void,
+                HandleSortDirectionChanged,
+                (int32_t unique_id),
+                (override));
+  };
+
+  testing::NiceMock<MockSortWebContentsAccessibility> wcax;
+  ui::TestAXPlatformTreeManagerDelegate delegate;
+  delegate.SetWebContentsAccessibility(&wcax);
+
+  ui::AXNodeData header;
+  header.id = 2;
+  header.role = ax::mojom::Role::kColumnHeader;
+
+  ui::AXNodeData nested_header;
+  nested_header.id = 4;
+  nested_header.role = ax::mojom::Role::kColumnHeader;
+
+  ui::AXNodeData button;
+  button.id = 3;
+  button.role = ax::mojom::Role::kButton;
+  button.child_ids = {nested_header.id};
+
+  ui::AXNodeData root;
+  root.id = 1;
+  root.role = ax::mojom::Role::kRootWebArea;
+  root.child_ids = {header.id, button.id};
+
+  std::unique_ptr<ui::BrowserAccessibilityManager> manager(
+      BrowserAccessibilityManagerAndroid::Create(
+          MakeAXTreeUpdateForTesting(root, header, button, nested_header),
+          node_id_delegate_, &delegate));
+  ASSERT_NE(nullptr, manager.get());
+  auto* header_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(header.id));
+  auto* button_node =
+      static_cast<BrowserAccessibilityAndroid*>(manager->GetFromID(button.id));
+  auto* nested_header_node = static_cast<BrowserAccessibilityAndroid*>(
+      manager->GetFromID(nested_header.id));
+  ASSERT_NE(nullptr, header_node);
+  ASSERT_NE(nullptr, button_node);
+  ASSERT_NE(nullptr, nested_header_node);
+  ASSERT_TRUE(button_node->IsLeaf());
+
+  const int32_t header_uid = header_node->GetUniqueId();
+  const int32_t button_uid = button_node->GetUniqueId();
+  const int32_t nested_header_uid = nested_header_node->GetUniqueId();
+  EXPECT_CALL(wcax, HandleSortDirectionChanged(header_uid)).Times(1);
+  EXPECT_CALL(wcax, HandleSortDirectionChanged(button_uid)).Times(0);
+  EXPECT_CALL(wcax, HandleSortDirectionChanged(nested_header_uid)).Times(0);
+
+  ui::AXNodeData updated_header = header;
+  updated_header.AddIntAttribute(
+      ax::mojom::IntAttribute::kSortDirection,
+      static_cast<int32_t>(ax::mojom::SortDirection::kAscending));
+  ui::AXNodeData updated_nested = nested_header;
+  updated_nested.AddIntAttribute(
+      ax::mojom::IntAttribute::kSortDirection,
+      static_cast<int32_t>(ax::mojom::SortDirection::kAscending));
+  ui::AXUpdatesAndEvents updates_and_events;
+  updates_and_events.updates.resize(1);
+  updates_and_events.updates[0].nodes = {updated_header, updated_nested};
+  ASSERT_TRUE(manager->OnAccessibilityEvents(updates_and_events));
 }
 
 }  // namespace content

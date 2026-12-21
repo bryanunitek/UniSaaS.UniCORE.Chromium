@@ -11,38 +11,6 @@
 // tab groups.
 namespace tab_groups::saved_tab_groups::metrics {
 
-// Types of Recall UI actions a user can trigger.
-// These values are persisted to logs. Entries should not be renumbered and
-// number values should never be reused.
-// LINT.IfChange(SharedTabGroupRecallTypeDesktop)
-enum class SharedTabGroupRecallTypeDesktop {
-  kOpenedFromBookmarksBar = 0,
-  kOpenedFromEverythingMenu = 1,
-  kOpenedFromSubmenu = 2,  // Replaced by the submenu options below.
-  kClosed = 3,
-  kOpenedFromSubmenuFromBookmarksBar = 4,
-  kOpenedFromSubmenuFromEverythingMenu = 5,
-  kOpenedFromSubmenuFromAppMenu = 6,
-  // kOpenedFromSubmenuFromMacSystemMenu = 7,  // Obsolete: Mac menu removed.
-  kOpenedFromSubmenuFromOrganizerPanel = 8,
-  kMaxValue = kOpenedFromSubmenuFromOrganizerPanel
-};
-// LINT.ThenChange(//tools/metrics/histograms/metadata/tab/enums.xml:SharedTabGroupRecallTypeDesktop)
-
-// Types of Manage UI actions a user can trigger.
-// These values are persisted to logs. Entries should not be renumbered and
-// number values should never be reused.
-// LINT.IfChange(SharedTabGroupManageTypeDesktop)
-enum class SharedTabGroupManageTypeDesktop {
-  kShareGroup = 0,
-  kManageGroup = 1,
-  kDeleteGroup = 2,
-  kRecentActivity = 3,
-  kManageGroupFromUserJoinNotification = 4,
-  kMaxValue = kManageGroupFromUserJoinNotification
-};
-// LINT.ThenChange(//tools/metrics/histograms/metadata/tab/enums.xml:SharedTabGroupManageTypeDesktop)
-
 // Different ways a user can open a saved tab group from a submenu.
 // These values are persisted to logs. Entries should not be renumbered and
 // number values should never be reused.
@@ -66,11 +34,11 @@ enum class TabGroupEditorBubbleAction {
   kUngroup = 1,
   kCloseGroup = 2,
   kDeleteGroup = 3,
-  kLeaveGroup = 4,
+  // kLeaveGroup = 4,  // Obsolete: Shared Tab Groups was unlaunched.
   kMoveGroupToNewWindow = 5,
   kFocusOrUnfocusGroup = 6,
-  kShareOrManageGroup = 7,
-  kRecentActivity = 8,
+  // kShareOrManageGroup = 7,  // Obsolete: Shared Tab Groups was unlaunched.
+  // kRecentActivity = 8,  // Obsolete: Shared Tab Groups was unlaunched.
   kAskGemini = 9,
   // kHome = 10,  // Obsolete: Tab Group Home was never launched.
   kNameChanged = 11,
@@ -80,8 +48,6 @@ enum class TabGroupEditorBubbleAction {
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/tab/enums.xml:TabGroupEditorBubbleAction)
 
-void RecordSharedTabGroupRecallType(SharedTabGroupRecallTypeDesktop action);
-void RecordSharedTabGroupManageType(SharedTabGroupManageTypeDesktop action);
 void RecordSavedTabGroupOpenedSubmenu(
     SavedTabGroupOpenedSubmenuDesktop submenu_type);
 void RecordTabGroupContextMenuAccessed(

@@ -225,8 +225,6 @@ static_library("test_support") {
     "../public/test/fake_service_worker_context.h",
     "../public/test/fake_speech_recognition_manager.cc",
     "../public/test/fake_speech_recognition_manager.h",
-    "../public/test/fenced_frame_reporter_observer.cc",
-    "../public/test/fenced_frame_reporter_observer.h",
     "../public/test/file_system_chooser_test_helpers.cc",
     "../public/test/file_system_chooser_test_helpers.h",
     "../public/test/find_test_utils.cc",
@@ -757,6 +755,7 @@ static_library("test_support") {
       "../public/test/system_media_controls_bridge_test_utils.cc",
       "../public/test/system_media_controls_bridge_test_utils.h",
       "../public/test/text_input_test_utils_mac.mm",
+      "browser_test_utils_internal_mac.h",
       "run_inside_nsapplication_run_mac.h",
       "run_inside_nsapplication_run_mac.mm",
     ]
@@ -771,6 +770,7 @@ static_library("test_support") {
       "../browser/renderer_host/test_render_widget_host_view_ios_factory.h",
       "../browser/renderer_host/test_render_widget_host_view_ios_factory.mm",
     ]
+    deps += [ "//ui/display:test_support" ]
   }
 
   if (use_ozone) {
@@ -1582,7 +1582,6 @@ test("content_browsertests") {
     "../browser/loader/prefetch_browsertest_base.h",
     "../browser/loader/reload_cache_control_browsertest.cc",
     "../browser/loader/renderer_side_content_decoding_browsertest.cc",
-    "../browser/loader/resource_scheduler_browsertest.cc",
     "../browser/loader/send_beacon_browsertest.cc",
     "../browser/locks/lock_manager_browsertest.cc",
     "../browser/manifest/manifest_browsertest.cc",
@@ -1772,10 +1771,10 @@ test("content_browsertests") {
     "../browser/webid/document_metadata_browsertest.cc",
     "../browser/webid/idp_signin_status_browsertest.cc",
     "../browser/webid/navigation_interceptor_browsertest.cc",
+    "../browser/webid/test/mock_dialog_controller.cc",
+    "../browser/webid/test/mock_dialog_controller.h",
     "../browser/webid/test/mock_digital_identity_provider.cc",
     "../browser/webid/test/mock_digital_identity_provider.h",
-    "../browser/webid/test/mock_identity_request_dialog_controller.cc",
-    "../browser/webid/test/mock_identity_request_dialog_controller.h",
     "../browser/webid/test/mock_modal_dialog_view_delegate.cc",
     "../browser/webid/test/mock_modal_dialog_view_delegate.h",
     "../browser/webid/test/webid_test_content_browser_client.cc",
@@ -1790,7 +1789,6 @@ test("content_browsertests") {
     "../browser/webrtc/webrtc_content_browsertest_base.cc",
     "../browser/webrtc/webrtc_content_browsertest_base.h",
     "../browser/webrtc/webrtc_data_browsertest.cc",
-    "../browser/webrtc/webrtc_datachannel_browsertest.cc",
     "../browser/webrtc/webrtc_getusermedia_browsertest.cc",
     "../browser/webrtc/webrtc_image_capture_browsertest.cc",
     "../browser/webrtc/webrtc_internals_browsertest.cc",
@@ -1830,7 +1828,6 @@ test("content_browsertests") {
     "../renderer/render_thread_impl_browsertest.cc",
     "../renderer/render_view_browsertest.cc",
     "../renderer/render_widget_browsertest.cc",
-    "../renderer/visual_state_browsertest.cc",
     "../renderer/webclipboard_impl_browsertest.cc",
     "../shell/browser/mojo_bindings_test_browsertest.cc",
     "../shell/browser/rust_mojo_test_browsertest.cc",
@@ -1867,7 +1864,6 @@ test("content_browsertests") {
       "../browser/gpu/gpu_background_kill_android_browsertest.cc",
       "../browser/navigation_transitions/back_forward_transition_animation_manager_android_browsertest.cc",
       "../browser/network/quic_connection_migration_android_browsertest.cc",
-      "../browser/renderer_host/android_spare_renderer_navigation_throttle_browsertest.cc",
       "../browser/renderer_host/render_widget_host_view_android_browsertest.cc",
 
       # TODO(crbug.com/40267166): move out of Android once we can capture
@@ -1950,6 +1946,7 @@ test("content_browsertests") {
     "//components/ukm:test_support",
     "//components/ukm/content",
     "//components/url_formatter",
+    "//components/viz/client",
     "//components/viz/host",
     "//components/viz/test:test_support",
     "//components/web_package",
@@ -2236,6 +2233,7 @@ test("content_browsertests") {
     data_deps += [ "//services/test/echo:echo_preload_library" ]
 
     libs = [
+      "comctl32.lib",
       "dbghelp.lib",
       "uiautomationcore.lib",
     ]
@@ -2406,16 +2404,21 @@ test("content_browsertests") {
       "../browser/keyboard_lock_browsertest_mac.mm",
       "../browser/media/capture/screen_capture_kit_device_mac_browsertest.mm",
       "../browser/pointer_lock_browsertest_mac.mm",
+      "../browser/renderer_host/input/interaction_mq_dynamic_browsertest_mac.mm",
       "../browser/renderer_host/render_frame_host_impl_mac_browsertest.mm",
       "../browser/renderer_host/render_widget_host_view_mac_browsertest.mm",
       "../browser/renderer_host/unbounded_element_mac_browsertest.mm",
       "../browser/scheduler/responsiveness/native_event_observer_browsertest.mm",
       "../browser/site_per_process_mac_browsertest.mm",
+      "../browser/speech/tts_mac_browsertest.mm",
       "../renderer/render_view_browsertest_mac.mm",
     ]
     deps += [
       "//components/remote_cocoa/app_shim",
+      "//content/services/tts_mac/public/mojom",
       "//third_party/ocmock",
+      "//ui/base:features",
+      "//ui/events/devices",
       "//ui/gfx:native_ui_types",
     ]
     data_deps += [ "//content/shell:content_shell" ]
@@ -2647,6 +2650,7 @@ test("content_unittests") {
     "../browser/bluetooth/frame_connected_bluetooth_devices_unittest.cc",
     "../browser/bluetooth/web_bluetooth_pairing_manager_impl_unittest.cc",
     "../browser/bluetooth/web_bluetooth_service_impl_unittest.cc",
+    "../browser/browser_context_impl_unittest.cc",
     "../browser/browser_main_loop_unittest.cc",
     "../browser/browser_thread_unittest.cc",
     "../browser/browser_url_handler_impl_unittest.cc",
@@ -2663,7 +2667,6 @@ test("content_unittests") {
     "../browser/btm/cookie_access_filter_unittest.cc",
     "../browser/btm/persistent_repeating_timer_unittest.cc",
     "../browser/buckets/bucket_manager_host_unittest.cc",
-    "../browser/buckets/bucket_utils_unittest.cc",
     "../browser/byte_stream_unittest.cc",
     "../browser/cache_storage/cache_storage_blob_to_disk_cache_unittest.cc",
     "../browser/cache_storage/cache_storage_cache_unittest.cc",
@@ -2908,6 +2911,7 @@ test("content_unittests") {
     "../browser/renderer_host/navigation_controller_impl_unittest.cc",
     "../browser/renderer_host/navigation_entry_impl_unittest.cc",
     "../browser/renderer_host/navigation_policy_container_builder_unittest.cc",
+    "../browser/renderer_host/navigation_redirect_sanitizer_unittest.cc",
     "../browser/renderer_host/navigation_request_unittest.cc",
     "../browser/renderer_host/navigation_throttle_runner_unittest.cc",
     "../browser/renderer_host/navigator_unittest.cc",
@@ -2922,6 +2926,7 @@ test("content_unittests") {
     "../browser/renderer_host/render_frame_host_permissions_policy_unittest.cc",
     "../browser/renderer_host/render_process_host_unittest.cc",
     "../browser/renderer_host/render_view_host_unittest.cc",
+    "../browser/renderer_host/render_widget_helper_unittest.cc",
     "../browser/renderer_host/render_widget_host_input_event_router_unittest.cc",
     "../browser/renderer_host/render_widget_host_unittest.cc",
     "../browser/renderer_host/render_widget_host_view_aura_unittest.cc",
@@ -3020,6 +3025,7 @@ test("content_unittests") {
     "../browser/webid/delegation/email_verifier_impl_unittest.cc",
     "../browser/webid/delegation/email_verifier_network_request_manager_unittest.cc",
     "../browser/webid/delegation/evt_verifier_unittest.cc",
+    "../browser/webid/delegation/http_message_signature_unittest.cc",
     "../browser/webid/delegation/jwt_signer_unittest.cc",
     "../browser/webid/delegation/sd_jwt_unittest.cc",
     "../browser/webid/disconnect_request_unittest.cc",
@@ -3044,12 +3050,12 @@ test("content_unittests") {
     "../browser/webid/test/mock_api_permission_delegate.h",
     "../browser/webid/test/mock_auto_reauthn_permission_delegate.cc",
     "../browser/webid/test/mock_auto_reauthn_permission_delegate.h",
+    "../browser/webid/test/mock_dialog_controller.cc",
+    "../browser/webid/test/mock_dialog_controller.h",
     "../browser/webid/test/mock_digital_identity_provider.cc",
     "../browser/webid/test/mock_digital_identity_provider.h",
     "../browser/webid/test/mock_identity_registry.cc",
     "../browser/webid/test/mock_identity_registry.h",
-    "../browser/webid/test/mock_identity_request_dialog_controller.cc",
-    "../browser/webid/test/mock_identity_request_dialog_controller.h",
     "../browser/webid/test/mock_idp_network_request_manager.cc",
     "../browser/webid/test/mock_idp_network_request_manager.h",
     "../browser/webid/test/mock_modal_dialog_view_delegate.cc",
@@ -3103,6 +3109,7 @@ test("content_unittests") {
     "../common/input/synthetic_gesture_controller_unittest.cc",
     "../common/input/synthetic_pointer_action_unittest.cc",
     "../common/memory_coordinator/background_policy_unittest.cc",
+    "../common/memory_coordinator/forwarding_memory_consumer_registry_unittest.cc",
     "../common/memory_coordinator/memory_consumer_registry_unittest.cc",
     "../common/memory_coordinator/memory_coordinator_policy_manager_unittest.cc",
     "../common/memory_coordinator/memory_pressure_policy_unittest.cc",
@@ -3129,7 +3136,9 @@ test("content_unittests") {
     "../public/test/permission_type_unittest.cc",
     "../public/test/referrer_unittest.cc",
     "../public/test/test_utils_unittest.cc",
+    "../public/test/url_loader_interceptor_unittest.cc",
     "../renderer/accessibility/annotations/ax_image_stopwords_unittest.cc",
+    "../renderer/chrome_object_extensions_utils_unittest.cc",
     "../renderer/client_navigation_throttler_unittest.cc",
     "../renderer/content_security_policy_util_unittest.cc",
     "../renderer/lazy_shared_url_loader_factory_unittest.cc",
@@ -3174,6 +3183,7 @@ test("content_unittests") {
       "../browser/renderer_host/text_input_client_mac_unittest.mm",
       "../browser/sandbox_mac_unittest.mm",
       "../browser/speech/tts_mac_unittest.mm",
+      "../browser/speech/tts_synthesizer_host_mac_unittest.cc",
       "../browser/web_contents/web_contents_view_mac_unittest.mm",
       "../browser/web_contents/web_drag_dest_mac_unittest.mm",
       "../browser/web_contents/web_drag_source_mac_unittest.mm",
@@ -3210,7 +3220,6 @@ test("content_unittests") {
 
   if (is_android) {
     sources += [
-      "../browser/accessibility/ax_style_data_unittest.cc",
       "../browser/accessibility/browser_accessibility_android_unittest.cc",
       "../browser/accessibility/text_formatting_metrics_android_unittest.cc",
       "../browser/android/nfc_host_unittest.cc",
@@ -3541,6 +3550,10 @@ test("content_unittests") {
   }
 
   if (is_mac) {
+    deps += [
+      "//content/services/tts_mac:tests",
+      "//content/services/tts_mac/public/mojom",
+    ]
     data_deps += [ "//device/fido/strings:fido_test_strings" ]
   }
 
@@ -3589,6 +3602,10 @@ test("content_unittests") {
       "../browser/media/cdm_storage_manager_unittest.cc",
       "../browser/media/key_system_support_impl_unittest.cc",
     ]
+  }
+
+  if (enable_library_cdms || is_win) {
+    sources += [ "../browser/media/service_factory_unittest.cc" ]
   }
 
   if (enable_screen_ai_service) {
@@ -3653,7 +3670,7 @@ test("content_unittests") {
   }
 
   # Platforms with FontDataManager enabled
-  if (is_win || is_linux || is_chromeos) {
+  if (is_win || is_linux || is_chromeos || is_android) {
     sources += [ "../child/font_data/font_data_manager_unittest.cc" ]
     deps += [ "//components/services/font_data/public/mojom" ]
   }
@@ -3692,8 +3709,10 @@ test("content_unittests") {
   if (is_mac) {
     deps += [
       "//components/remote_cocoa/app_shim",
+      "//components/remote_cocoa/common:mojo",
       "//device/fido:icloud_keychain_test_support",
       "//sandbox/mac:seatbelt",
+      "//sandbox/mac:system_services",
       "//third_party/ocmock",
       "//ui/accelerated_widget_mac",
       "//ui/base",

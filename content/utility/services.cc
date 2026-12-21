@@ -39,13 +39,17 @@
 #include "services/network/network_service.h"
 #include "services/on_device_model/on_device_model_service.h"
 #include "services/on_device_model/public/mojom/on_device_model_service.mojom.h"
+#include "services/tracing/public/mojom/trace_json_exporter.mojom.h"
 #include "services/tracing/public/mojom/tracing_service.mojom.h"
+#include "services/tracing/trace_json_exporter_service.h"
 #include "services/tracing/tracing_service.h"
 #include "services/video_capture/public/mojom/video_capture_service.mojom.h"
 #include "services/video_capture/video_capture_service_impl.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/mach_logging.h"
+#include "content/services/tts_mac/public/mojom/tts_mac.mojom.h"
+#include "content/services/tts_mac/tts_service_mac.h"
 #include "sandbox/mac/system_services.h"
 #include "sandbox/policy/sandbox.h"
 #endif
@@ -94,7 +98,7 @@ extern sandbox::TargetServices* g_utility_target_services;
 
 #if BUILDFLAG(IS_WIN)
 #include "media/mojo/mojom/media_foundation_service.mojom.h"  // nogncheck
-#include "media/mojo/services/media_foundation_service_broker.h"  // nogncheck
+#include "media/mojo/services/win/media_foundation_service_broker.h"  // nogncheck
 #endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE)
@@ -319,6 +323,16 @@ auto RunResourceBroker(
       std::move(receiver));
 }
 
+#if BUILDFLAG(IS_MAC)
+auto RunTtsServiceMac(
+    mojo::PendingReceiver<tts_mac::mojom::TtsService> receiver) {
+  if (sandbox::policy::Sandbox::IsProcessSandboxed()) {
+    sandbox::DisableLaunchServices();
+  }
+  return std::make_unique<TtsServiceMac>(std::move(receiver));
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 auto RunStorageService(
     mojo::PendingReceiver<storage::mojom::StorageService> receiver) {
   return std::make_unique<storage::StorageServiceImpl>(
@@ -328,6 +342,12 @@ auto RunStorageService(
 auto RunTracing(
     mojo::PendingReceiver<tracing::mojom::TracingService> receiver) {
   return std::make_unique<tracing::TracingService>(std::move(receiver));
+}
+
+auto RunTraceJsonExporter(
+    mojo::PendingReceiver<tracing::mojom::TraceJsonExporter> receiver) {
+  return std::make_unique<tracing::TraceJsonExporterService>(
+      std::move(receiver));
 }
 
 auto RunVideoCapture(
@@ -439,6 +459,7 @@ void RegisterMainThreadServices(mojo::ServiceFactory& services) {
   }
   services.Add(RunStorageService);
   services.Add(RunTracing);
+  services.Add(RunTraceJsonExporter);
   services.Add(RunVideoCapture);
 
 #if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
@@ -446,6 +467,10 @@ void RegisterMainThreadServices(mojo::ServiceFactory& services) {
 #endif
 
   services.Add(RunOnDeviceModel);
+
+#if BUILDFLAG(IS_MAC)
+  services.Add(RunTtsServiceMac);
+#endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_APPLE)
   services.Add(RunWebNNCompilerService);

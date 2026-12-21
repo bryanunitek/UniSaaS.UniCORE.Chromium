@@ -4,6 +4,8 @@
 
 #include "net/base/features.h"
 
+#include <stddef.h>
+
 #include <string>
 #include <vector>
 
@@ -81,15 +83,6 @@ BASE_FEATURE_PARAM(size_t,
                    kAddressSorterConnectCacheMaxPredictionsPerPartition,
                    &kAddressSorterConnectCache,
                    1024);
-
-BASE_FEATURE(kDnsTransactionDynamicTimeouts, base::FEATURE_DISABLED_BY_DEFAULT);
-
-const base::FeatureParam<double> kDnsTransactionTimeoutMultiplier{
-    &kDnsTransactionDynamicTimeouts, "DnsTransactionTimeoutMultiplier", 7.5};
-
-const base::FeatureParam<base::TimeDelta> kDnsMinTransactionTimeout{
-    &kDnsTransactionDynamicTimeouts, "DnsMinTransactionTimeout",
-    base::Seconds(12)};
 
 BASE_FEATURE(kDnsPlatformFailFastAndRetry, base::FEATURE_DISABLED_BY_DEFAULT);
 const base::FeatureParam<bool> kDnsPlatformCancelPreviousAttemptOnRetry{
@@ -368,6 +361,8 @@ BASE_FEATURE(kCookieSameSiteConsidersRedirectChain,
 
 BASE_FEATURE(kStaticKeyPinningEnforcement, base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kEnforceStrongKeysPreloadList, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kCookieDomainRejectNonASCII, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCookieRequireCompliantHost, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -392,6 +387,12 @@ BASE_FEATURE_PARAM(int,
                    &kTcpPortRandomizationWin,
                    "TcpPortRandomizationWinVersionMinimum",
                    static_cast<int>(base::win::Version::WIN11_22H2));
+
+BASE_FEATURE(kRetryRandomPortConnectWin, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(size_t,
+                   kRetryRandomPortConnectWinMaxAttempts,
+                   &kRetryRandomPortConnectWin,
+                   3);
 
 BASE_FEATURE(kTcpPortReuseMetricsWin, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -606,6 +607,8 @@ BASE_FEATURE(kDeviceBoundSessionsPersistExpiryOnRefresh,
 
 BASE_FEATURE(kDeviceBoundSessionsIncludeAudienceClaim,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kDeviceBoundSessionsEs384, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDeviceBoundSessionsDrainDeferredOnAllCanceled,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -835,10 +838,6 @@ BASE_FEATURE(kUseCertTransparencyAwareApiForOsCertVerify,
 BASE_FEATURE(kSelfSignedLocalNetworkInterstitial,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-#if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
-BASE_FEATURE(kVerifyQWACs, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
-
 BASE_FEATURE(kRestrictAbusePorts, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kRestrictAbusePortsOnLocalhost, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1052,7 +1051,7 @@ BASE_FEATURE(kEnableBootstrapIPRandomizationForDoh,
 #if BUILDFLAG(IS_APPLE)
 BASE_FEATURE(kUseNSURLDataForGURLConversion, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kAsyncProxyResolverApple, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAsyncProxyResolverApple, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_APPLE)
 
 BASE_FEATURE(kDrainSpdySessionSynchronouslyOnRemoteEndpointDisconnect,
@@ -1301,5 +1300,12 @@ BASE_FEATURE(kTLSKeyExchangeECCPreferP384, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOptimizedAndroidIPSorting, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSuppressTLS12FalseStart, base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kAsyncCloseUDPSocket, base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
+BASE_FEATURE(kCleanupLegacyNetworkAnonymizationKeys,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace net::features

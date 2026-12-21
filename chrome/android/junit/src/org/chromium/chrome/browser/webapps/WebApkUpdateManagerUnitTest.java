@@ -28,6 +28,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
@@ -42,6 +43,7 @@ import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.CallbackHelper;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.blink.mojom.DisplayMode;
 import org.chromium.chrome.browser.ActivityTabProvider;
 import org.chromium.chrome.browser.ShortcutHelper;
@@ -53,6 +55,7 @@ import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
 import org.chromium.chrome.browser.browserservices.intents.WebappIcon;
 import org.chromium.chrome.browser.browserservices.intents.WebappInfo;
 import org.chromium.chrome.browser.browserservices.intents.WebappIntentUtils;
+import org.chromium.chrome.browser.browserservices.metrics.WebApkUmaRecorder.UpdateReason;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.components.webapk.lib.common.WebApkMetaDataKeys;
@@ -76,7 +79,9 @@ import java.util.Map;
 /** Unit tests for WebApkUpdateManager. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class WebApkUpdateManagerUnitTest {
-    @Rule public final MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule
+    public final MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
+
     @Rule public FakeTimeTestRule mClockRule = new FakeTimeTestRule();
 
     private static final String WEBAPK_PACKAGE_NAME = "org.chromium.webapk.test_package";
@@ -178,7 +183,7 @@ public class WebApkUpdateManagerUnitTest {
                 boolean shareTargetParamIsMethodPost,
                 boolean shareTargetParamIsEncTypeMultipart,
                 String[] shareTargetParamFileNames,
-                Object[] shareTargetParamAccepts,
+                String[][] shareTargetParamAccepts,
                 String[][] shortcuts,
                 byte[][] shortcutIconData,
                 String manifestUrl,
@@ -208,6 +213,7 @@ public class WebApkUpdateManagerUnitTest {
         private String mAppKey;
         private boolean mDestroyedFetcher;
         private Boolean mLastDialogIconChanging;
+        private int mDialogDismissalCause = DialogDismissalCause.POSITIVE_BUTTON_CLICKED;
 
         public TestWebApkUpdateManager(Activity activity) {
             super(
@@ -264,7 +270,12 @@ public class WebApkUpdateManagerUnitTest {
             // This function is overridden because the parent class can't show the dialog (since
             // WindowAndroid is null in this test) so there not much to do besides auto-approving
             // the update.
-            super.onUserApprovedUpdate(DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
+            super.onUserApprovedUpdate(mDialogDismissalCause);
+        }
+
+        /** Sets how the (simulated) app identity update dialog gets dismissed. */
+        public void setDialogDismissalCause(int dismissalCause) {
+            mDialogDismissalCause = dismissalCause;
         }
 
         @Override
@@ -668,11 +679,26 @@ public class WebApkUpdateManagerUnitTest {
      */
     private boolean checkUpdateNeededForFetchedManifest(
             ManifestData androidManifestData, ManifestData fetchedManifestData) {
+        return checkUpdateNeededForFetchedManifest(
+                androidManifestData,
+                fetchedManifestData,
+                DialogDismissalCause.POSITIVE_BUTTON_CLICKED);
+    }
+
+    /**
+     * Same as above, but dismisses the app identity update dialog (if shown) with {@code
+     * dialogDismissalCause}.
+     */
+    private boolean checkUpdateNeededForFetchedManifest(
+            ManifestData androidManifestData,
+            ManifestData fetchedManifestData,
+            int dialogDismissalCause) {
         registerWebApk(
                 WEBAPK_PACKAGE_NAME, androidManifestData, REQUEST_UPDATE_FOR_SHELL_APK_VERSION);
         mClockRule.advanceMillis(WebappDataStorage.UPDATE_INTERVAL);
 
         TestWebApkUpdateManager updateManager = new TestWebApkUpdateManager(mActivity);
+        updateManager.setDialogDismissalCause(dialogDismissalCause);
         updateIfNeeded(WEBAPK_PACKAGE_NAME, updateManager, androidManifestData.shortcuts);
         assertTrue(updateManager.updateCheckStarted());
         updateManager.onGotManifestData(
@@ -1626,7 +1652,7 @@ public class WebApkUpdateManagerUnitTest {
 
         // Change the app name (and pre-approve the update).
         fetchedData.name = "foo";
-        String hash = "foo|Short Name|3|NotAdaptive";
+        String hash = identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH);
         storage.updateLastWebApkUpdateHashAccepted(hash);
         assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 0);
@@ -1638,7 +1664,7 @@ public class WebApkUpdateManagerUnitTest {
 
         // Now change the short name (and pre-approve the update).
         fetchedData.shortName = "bar";
-        hash = "Long Name|bar|3|NotAdaptive";
+        hash = identityHash(NAME, "bar", PRIMARY_ICON_MURMUR2_HASH);
         storage.updateLastWebApkUpdateHashAccepted(hash);
         assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 0);
@@ -1651,7 +1677,7 @@ public class WebApkUpdateManagerUnitTest {
         // Also change the icon hash (and pre-approve the update), but don't allow updates of the
         // icon (which will cause the old info to be used).
         fetchedData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL, "42");
-        hash = "Long Name|Short Name|3|NotAdaptive";
+        hash = identityHash(NAME, SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH);
         storage.updateLastWebApkUpdateHashAccepted(hash);
         assertFalse(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 0);
@@ -1661,7 +1687,7 @@ public class WebApkUpdateManagerUnitTest {
         WebApkUpdateManager.setIconThresholdForTesting(101);
 
         // Now try again, but with icon updates allowed.
-        hash = "Long Name|Short Name|42|NotAdaptive";
+        hash = identityHash(NAME, SHORT_NAME, "42");
         storage.updateLastWebApkUpdateHashAccepted(hash);
         assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 0);
@@ -1671,12 +1697,335 @@ public class WebApkUpdateManagerUnitTest {
         // Now try with both name and icon updates.
         fetchedData.name = "foo";
         fetchedData.shortName = "bar";
-        hash = "foo|bar|42|NotAdaptive";
+        hash = identityHash("foo", "bar", "42");
         storage.updateLastWebApkUpdateHashAccepted(hash);
         assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 0);
         verifyHistograms(HISTOGRAM_SHOWING, 0);
         verifyHistograms(HISTOGRAM_PRE_APPROVED, 4);
+    }
+
+    private static String identityHash(String name, String shortName, String iconHash) {
+        return WebApkUpdateManager.encodeAppIdentityHash(
+                name, shortName, iconHash, /* isIconAdaptive= */ false);
+    }
+
+    /** Field boundaries in the app identity hash must not be shiftable via embedded delimiters. */
+    @Test
+    public void testAppIdentityHashIsUnambiguous() {
+        assertNotEquals(
+                identityHash("Calculator", "Calculator|Bank", "3"),
+                identityHash("Calculator|Calculator", "Bank", "3"));
+        assertNotEquals(
+                identityHash("a", "b|3|NotAdaptive", "3"), identityHash("a|b", "3", "NotAdaptive"));
+    }
+
+    /**
+     * Updates that don't show the app identity dialog (e.g. only the background color changes) must
+     * not record an "accepted" app identity.
+     */
+    @Test
+    public void testSilentUpdateDoesNotRecordAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.backgroundColor = DIFFERENT_BACKGROUND_COLOR;
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_NOT_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_SHOWING, 0);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+    }
+
+    /** Approving the dialog records the same hash that is later used for the pre-approval check. */
+    @Test
+    public void testDialogApprovalRecordsAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertEquals(
+                identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH),
+                storage.getLastWebApkUpdateHashAccepted());
+
+        // The same update is now treated as pre-approved.
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 1);
+    }
+
+    /**
+     * Rejecting the dialog (or otherwise not approving it) must not record an accepted hash, and
+     * clears any previously accepted one.
+     */
+    @Test
+    public void testDialogRejectionClearsAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        // Seed a previously accepted (different) identity, which the rejection must clear.
+        storage.updateLastWebApkUpdateHashAccepted(
+                identityHash("bar", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH));
+
+        assertFalse(
+                checkUpdateNeededForFetchedManifest(
+                        androidData, fetchedData, DialogDismissalCause.NEGATIVE_BUTTON_CLICKED));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+
+        // The rejected identity is not treated as pre-approved on the next check.
+        assertFalse(
+                checkUpdateNeededForFetchedManifest(
+                        androidData, fetchedData, DialogDismissalCause.NEGATIVE_BUTTON_CLICKED));
+        verifyHistograms(HISTOGRAM_SHOWING, 2);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+    }
+
+    /**
+     * Dismissing the dialog via Back or by touching outside lets the update proceed and records the
+     * accepted hash (so the user isn't stuck on an old version of the app).
+     */
+    @Test
+    public void testDialogDismissalRecordsAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+
+        fetchedData.name = "foo";
+        assertTrue(
+                checkUpdateNeededForFetchedManifest(
+                        androidData, fetchedData, DialogDismissalCause.NAVIGATE_BACK));
+        assertEquals(
+                identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH),
+                storage.getLastWebApkUpdateHashAccepted());
+
+        fetchedData.name = "bar";
+        assertTrue(
+                checkUpdateNeededForFetchedManifest(
+                        androidData, fetchedData, DialogDismissalCause.TOUCH_OUTSIDE));
+        assertEquals(
+                identityHash("bar", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH),
+                storage.getLastWebApkUpdateHashAccepted());
+        verifyHistograms(HISTOGRAM_SHOWING, 2);
+    }
+
+    /** Approving an icon change via the dialog records the new icon hash. */
+    @Test
+    public void testDialogApprovalRecordsNewIconHash() {
+        WebApkUpdateManager.setIconThresholdForTesting(101);
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        fetchedData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL, "42");
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertEquals(
+                identityHash("foo", SHORT_NAME, "42"), storage.getLastWebApkUpdateHashAccepted());
+    }
+
+    /**
+     * An approved update whose (unchanged) primary icon URL differs from the installed one only by
+     * its fragment is treated as pre-approved on the next check (see crbug.com/40816239).
+     */
+    @Test
+    public void testApprovalWithIconUrlFragmentIsPreApprovedOnRecheck() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        String fragmentIconUrl = PRIMARY_ICON_URL + "#frag";
+        fetchedData.iconUrlToMurmur2HashMap.remove(PRIMARY_ICON_URL);
+        fetchedData.iconUrlToMurmur2HashMap.put(fragmentIconUrl, PRIMARY_ICON_MURMUR2_HASH);
+        fetchedData.primaryIconUrl = fragmentIconUrl;
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertEquals(
+                identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH),
+                storage.getLastWebApkUpdateHashAccepted());
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 1);
+    }
+
+    /**
+     * If the primary icon hash can't be determined, no update is treated as pre-approved, even if
+     * an identity with an unknown icon was stored previously.
+     */
+    @Test
+    public void testUnknownIconHashIsNeverPreApproved() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        fetchedData.primaryIconUrl = "https://www.example.com/unknown.png";
+        storage.updateLastWebApkUpdateHashAccepted(identityHash("foo", SHORT_NAME, "null"));
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+        // Approving the dialog clears the previously accepted hash.
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+
+        // Nothing new is recorded, so the dialog is shown again on the next check.
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 2);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+    }
+
+    /**
+     * Approving a dialog whose app identity hash can't be computed must not leave a previously
+     * accepted identity in place, so that switching back to it later still shows the dialog.
+     */
+    @Test
+    public void testEmptyHashApprovalClearsStaleAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        androidData.name = "B";
+        String staleHash = identityHash("B", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH);
+        storage.updateLastWebApkUpdateHashAccepted(staleHash);
+
+        // Rename B -> C while the primary icon hash can't be determined.
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "C";
+        fetchedData.primaryIconUrl = "https://www.example.com/unknown.png";
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+
+        // Switching back from C to B shows the dialog again.
+        androidData.name = "C";
+        ManifestData revertedData = defaultManifestData();
+        revertedData.name = "B";
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, revertedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 2);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+    }
+
+    /** A silent update supersedes any pending approved identity update and forgets its hash. */
+    @Test
+    public void testSilentUpdateClearsAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        storage.updateLastWebApkUpdateHashAccepted(
+                identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH));
+
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.backgroundColor = DIFFERENT_BACKGROUND_COLOR;
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_NOT_SHOWING, 1);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+    }
+
+    /**
+     * When the icon is changing, the hash of the exact primary icon URL in the fetched icon map is
+     * used, even if sibling entries differ from it only by their fragment (both an unhashed sibling
+     * and a sibling hashed as the splash icon).
+     */
+    @Test
+    public void testFetchedIconMapFragmentSiblingsDoNotShadowPrimaryIcon() {
+        WebApkUpdateManager.setIconThresholdForTesting(101);
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        fetchedData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL, "42");
+        fetchedData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL + "#unhashed", null);
+        fetchedData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL + "#splash", "77");
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertEquals(
+                identityHash("foo", SHORT_NAME, "42"), storage.getLastWebApkUpdateHashAccepted());
+
+        // The same update is now treated as pre-approved.
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 1);
+    }
+
+    /**
+     * If multiple entries in the installed icon map match the primary icon URL (ignoring fragments)
+     * but disagree on their hash, no identity is treated as pre-approved.
+     */
+    @Test
+    public void testAmbiguousInstalledIconHashIsNeverPreApproved() {
+        // Block all icon updates, so the installed icon map is used.
+        WebApkUpdateManager.setIconThresholdForTesting(-1);
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        ManifestData androidData = defaultManifestData();
+        androidData.iconUrlToMurmur2HashMap.clear();
+        androidData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL + "#a", "3");
+        androidData.iconUrlToMurmur2HashMap.put(PRIMARY_ICON_URL + "#b", "4");
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        storage.updateLastWebApkUpdateHashAccepted(identityHash("foo", SHORT_NAME, "3"));
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+    }
+
+    /** Successfully completing an approved update forgets its accepted hash. */
+    @Test
+    public void testSuccessfulUpdateClearsAcceptedHash() {
+        WebappDataStorage storage = getStorage(WEBAPK_PACKAGE_NAME);
+        mClockRule.advanceMillis(WebappDataStorage.UPDATE_INTERVAL);
+        TestWebApkUpdateManager updateManager = new TestWebApkUpdateManager(mActivity);
+        updateIfNeeded(WEBAPK_PACKAGE_NAME, updateManager);
+        assertTrue(updateManager.updateCheckStarted());
+
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = "foo";
+        onGotManifestData(updateManager, fetchedData);
+        assertTrue(updateManager.updateRequested());
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        assertEquals(
+                identityHash("foo", SHORT_NAME, PRIMARY_ICON_MURMUR2_HASH),
+                storage.getLastWebApkUpdateHashAccepted());
+
+        tryCompletingUpdate(updateManager, storage, WebApkInstallResult.SUCCESS);
+        assertTrue(TextUtils.isEmpty(storage.getLastWebApkUpdateHashAccepted()));
+    }
+
+    /**
+     * Regression test for a dialog bypass: a silent update followed by a name/short name update
+     * which moves the '|' delimiter between the fields and adds a fragment to the icon URL must
+     * still show the app identity dialog.
+     */
+    @Test
+    public void testDialogNotBypassedByDelimiterShiftAndIconFragment() {
+        ManifestData androidData = defaultManifestData();
+        androidData.name = "Calculator";
+        androidData.shortName = "Calculator|Bank";
+
+        // Step 1: only a non-identity field changes.
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = androidData.name;
+        fetchedData.shortName = androidData.shortName;
+        fetchedData.backgroundColor = DIFFERENT_BACKGROUND_COLOR;
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 0);
+
+        // Step 2: shift the delimiter and add a fragment to the (unchanged) icon.
+        fetchedData.name = "Calculator|Calculator";
+        fetchedData.shortName = "Bank";
+        String fragmentIconUrl = PRIMARY_ICON_URL + "#v2";
+        fetchedData.iconUrlToMurmur2HashMap.remove(PRIMARY_ICON_URL);
+        fetchedData.iconUrlToMurmur2HashMap.put(fragmentIconUrl, PRIMARY_ICON_MURMUR2_HASH);
+        fetchedData.primaryIconUrl = fragmentIconUrl;
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        verifyHistograms(HISTOGRAM_SHOWING, 1);
+        verifyHistograms(HISTOGRAM_PRE_APPROVED, 0);
     }
 
     @Test
@@ -1831,5 +2180,91 @@ public class WebApkUpdateManagerUnitTest {
         assertEquals(Boolean.FALSE, nameChangeUpdateManager.lastDialogIconChanging());
         verifyHistograms(HISTOGRAM_SHOWING, 1);
         verifyHistograms(HISTOGRAM_NOT_SHOWING, 1);
+    }
+
+    @Test
+    public void testUpdateReasonHistogramNoChanges() {
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.TOTAL)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.NONE)
+                        .build();
+
+        assertFalse(
+                checkUpdateNeededForFetchedManifest(defaultManifestData(), defaultManifestData()));
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void testUpdateReasonHistogramMultipleReasons() {
+        ManifestData androidData = defaultManifestData();
+        ManifestData fetchedData = defaultManifestData();
+        fetchedData.name = DIFFERENT_NAME;
+        fetchedData.shareTargetAction = "/action2.html";
+        fetchedData.darkThemeColor = 99L;
+        fetchedData.orientation = ScreenOrientationLockType.LANDSCAPE;
+        fetchedData.shortcuts.add(
+                new WebApkExtras.ShortcutItem(
+                        "name", "shortName", "launchUrl", "iconUrl", "iconHash", new WebappIcon()));
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.TOTAL)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.UPDATE_NEEDED)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.NAME_DIFFERS)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.ORIENTATION_DIFFERS)
+                        .expectIntRecord(
+                                "WebApk.Update.Reason", UpdateReason.WEB_SHARE_TARGET_DIFFERS)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.SHORTCUTS_DIFFER)
+                        .expectIntRecord(
+                                "WebApk.Update.Reason", UpdateReason.DARK_THEME_COLOR_DIFFERS)
+                        .build();
+
+        assertTrue(checkUpdateNeededForFetchedManifest(androidData, fetchedData));
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void testUpdateReasonHistogramFailedManifestFetch() {
+        ManifestData androidManifestData = defaultManifestData();
+        registerWebApk(
+                WEBAPK_PACKAGE_NAME, androidManifestData, REQUEST_UPDATE_FOR_SHELL_APK_VERSION);
+        mClockRule.advanceMillis(WebappDataStorage.UPDATE_INTERVAL);
+
+        TestWebApkUpdateManager updateManager = new TestWebApkUpdateManager(mActivity);
+        updateIfNeeded(WEBAPK_PACKAGE_NAME, updateManager, androidManifestData.shortcuts);
+        assertTrue(updateManager.updateCheckStarted());
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder().expectNoRecords("WebApk.Update.Reason").build();
+        updateManager.onGotManifestData(
+                /* fetchedIntentDataProvider= */ null,
+                /* primaryIconUrl= */ null,
+                /* splashIconUrl= */ null);
+        watcher.assertExpected();
+    }
+
+    @Test
+    public void testUpdateReasonHistogramFailedManifestFetchOldShellApk() {
+        ManifestData androidManifestData = defaultManifestData();
+        registerWebApk(
+                WEBAPK_PACKAGE_NAME, androidManifestData, REQUEST_UPDATE_FOR_SHELL_APK_VERSION - 1);
+        mClockRule.advanceMillis(WebappDataStorage.UPDATE_INTERVAL);
+
+        TestWebApkUpdateManager updateManager = new TestWebApkUpdateManager(mActivity);
+        updateIfNeeded(WEBAPK_PACKAGE_NAME, updateManager, androidManifestData.shortcuts);
+        assertTrue(updateManager.updateCheckStarted());
+
+        HistogramWatcher watcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.TOTAL)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.UPDATE_NEEDED)
+                        .expectIntRecord("WebApk.Update.Reason", UpdateReason.OLD_SHELL_APK)
+                        .build();
+        updateManager.onGotManifestData(
+                /* fetchedIntentDataProvider= */ null,
+                /* primaryIconUrl= */ null,
+                /* splashIconUrl= */ null);
+        watcher.assertExpected();
     }
 }

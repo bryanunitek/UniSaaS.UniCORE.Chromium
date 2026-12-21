@@ -18,6 +18,7 @@
 #import "base/test/test_future.h"
 #import "components/enterprise/connectors/core/cloud_content_scanning/binary_upload_service.h"
 #import "components/strings/grit/components_strings.h"
+#import "ios/chrome/browser/enterprise/cloud_content_scanning/model/pasteboard_content_handler_ios.h"
 #import "ios/chrome/browser/enterprise/data_controls/model/data_controls_pasteboard_manager_observer.h"
 #import "ios/chrome/browser/enterprise/data_controls/model/data_controls_test_utils.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
@@ -94,6 +95,16 @@ class DataControlsPasteboardManagerTest : public PlatformTest {
     ASSERT_TRUE(WaitForKnownPasteboardSource());
 
     manager_->RestorePlaceholderToGeneralPasteboardIfNeeded();
+  }
+
+  // Flushes pending thread-pool tasks and runs the main sequence until
+  // previously posted replies have executed.
+  void FlushThreadPoolAndMainSequence() {
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
   }
 
   base::test::TaskEnvironment task_environment_;
@@ -236,6 +247,34 @@ TEST_F(DataControlsPasteboardManagerTest, ReplaceItems) {
 
   EXPECT_TRUE(WaitForStringInPasteboard(l10n_util::GetNSString(
       IDS_ENTERPRISE_DATA_CONTROLS_COPY_PREVENTION_WARNING_MESSAGE)));
+}
+
+// Tests that protected items are still replaced with a placeholder and tracked
+// as a known source when the app resigns active immediately after copying.
+TEST_F(DataControlsPasteboardManagerTest,
+       ReplaceItemsWhenWillResignActiveFollowsCopy) {
+  GURL source_url(kSourceURL);
+  manager_->SetNextPasteboardItemsSource(source_url, profile_,
+                                         /*os_clipboard_allowed=*/false);
+  UIPasteboard.generalPasteboard.string = @(kPasteboardString);
+  [[NSNotificationCenter defaultCenter]
+      postNotificationName:UIApplicationWillResignActiveNotification
+                    object:nil
+                  userInfo:nil];
+
+  EXPECT_TRUE(WaitForStringInPasteboard(l10n_util::GetNSString(
+      IDS_ENTERPRISE_DATA_CONTROLS_COPY_PREVENTION_WARNING_MESSAGE)));
+  ASSERT_TRUE(WaitForKnownPasteboardSource());
+
+  // Flush the thread pool and main sequence so any trailing
+  // `UIPasteboardChangedNotification` reply from writing the placeholder runs
+  // and is verified to be deduplicated without invalidating the known source.
+  FlushThreadPoolAndMainSequence();
+
+  PasteboardSource pasteboard_source =
+      manager_->GetCurrentPasteboardItemsSource();
+  EXPECT_EQ(source_url, pasteboard_source.source_url);
+  EXPECT_EQ(profile_, pasteboard_source.source_profile);
 }
 
 // Tests that protected items are restored to the pasteboard.
@@ -389,10 +428,11 @@ TEST_F(DataControlsPasteboardManagerTest, MultipleObserversNotified) {
 TEST_F(DataControlsPasteboardManagerTest, GetEmptyStringFromEmptyPasteboard) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->text.empty());
@@ -402,13 +442,14 @@ TEST_F(DataControlsPasteboardManagerTest, GetEmptyStringFromEmptyPasteboard) {
 // Tests that GetPasteboardTextAndImage invokes the callback with the correct
 // text string and empty image string.
 TEST_F(DataControlsPasteboardManagerTest, GetPasteboardText) {
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   // Set the pasteboard string.
   UIPasteboard.generalPasteboard.string = @(kPasteboardString);
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(result->text, kPasteboardString);
@@ -421,7 +462,8 @@ TEST_F(DataControlsPasteboardManagerTest,
        GetCorrectPasteboardTextWhenReplacedWithPlaceholder) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   GURL source_url(kSourceURL);
   manager_->SetNextPasteboardItemsSource(source_url, profile_,
@@ -432,7 +474,7 @@ TEST_F(DataControlsPasteboardManagerTest,
   EXPECT_TRUE(WaitForKnownPasteboardSource());
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(result->text, kPasteboardString);
@@ -445,7 +487,8 @@ TEST_F(DataControlsPasteboardManagerTest,
 TEST_F(DataControlsPasteboardManagerTest, GetPasteboardImage) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   UIImage* test_image = ui::test::uiimage_utils::UIImageWithSizeAndSolidColor(
       CGSizeMake(10, 10), [UIColor greenColor]);
@@ -457,7 +500,7 @@ TEST_F(DataControlsPasteboardManagerTest, GetPasteboardImage) {
   std::string expected_image = base::SysNSStringToUTF8(image_string);
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->text.empty());
@@ -470,7 +513,8 @@ TEST_F(DataControlsPasteboardManagerTest, GetPasteboardImage) {
 TEST_F(DataControlsPasteboardManagerTest, GetPasteboardMultiTextAndImage) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   UIImage* test_image = ui::test::uiimage_utils::UIImageWithSizeAndSolidColor(
       CGSizeMake(10, 10), [UIColor greenColor]);
@@ -487,7 +531,7 @@ TEST_F(DataControlsPasteboardManagerTest, GetPasteboardMultiTextAndImage) {
   std::string expected_image = base::SysNSStringToUTF8(image_string);
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   std::string expected_text =
@@ -501,7 +545,8 @@ TEST_F(DataControlsPasteboardManagerTest, GetPasteboardMultiTextAndImage) {
 TEST_F(DataControlsPasteboardManagerTest, GetCorrectPasteboardFirstImageOnly) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   UIImage* test_image_green =
       ui::test::uiimage_utils::UIImageWithSizeAndSolidColor(
@@ -527,7 +572,7 @@ TEST_F(DataControlsPasteboardManagerTest, GetCorrectPasteboardFirstImageOnly) {
   std::string expected_image_blue = base::SysNSStringToUTF8(image_string_blue);
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->text.empty());
@@ -542,7 +587,8 @@ TEST_F(DataControlsPasteboardManagerTest,
        GetPasteboardImageExceedsLimitReturnsEmptyImage) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   NSData* large_image_data =
       [NSMutableData dataWithLength:enterprise_connectors::BinaryUploadService::
@@ -552,7 +598,7 @@ TEST_F(DataControlsPasteboardManagerTest,
       @[ @{UTTypePNG.identifier : large_image_data} ];
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->text.empty());
@@ -566,7 +612,8 @@ TEST_F(DataControlsPasteboardManagerTest,
        GetPasteboardTextExceedsLimitReturnsNullopt) {
   // Clear the pasteboard.
   UIPasteboard.generalPasteboard.items = @[];
-  base::test::TestFuture<std::optional<PasteboardContentDLP>> future;
+  base::test::TestFuture<std::optional<enterprise_connectors::PasteboardInfo>>
+      future;
 
   std::string large_string(kMaxPasteboardContentSizeToProcess + 1, 'a');
   NSString* large_nsstring = base::SysUTF8ToNSString(large_string);
@@ -575,7 +622,7 @@ TEST_F(DataControlsPasteboardManagerTest,
       @[ @{UTTypeUTF8PlainText.identifier : large_nsstring} ];
 
   manager_->GetPasteboardTextAndImage(future.GetCallback());
-  std::optional<PasteboardContentDLP> result = future.Take();
+  std::optional<enterprise_connectors::PasteboardInfo> result = future.Take();
 
   EXPECT_FALSE(result.has_value());
 }
@@ -644,11 +691,7 @@ TEST_F(DataControlsPasteboardManagerTest, ResetForTestingStopsObserving) {
   UIPasteboard.generalPasteboard.string = @(kNewPasteboardString);
 
   // Flush the thread pool and main sequence to confirm no callback fires.
-  base::ThreadPoolInstance::Get()->FlushForTesting();
-  base::RunLoop run_loop;
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, run_loop.QuitClosure());
-  run_loop.Run();
+  FlushThreadPoolAndMainSequence();
   EXPECT_FALSE(observer.Notified());
 
   observation.Reset();

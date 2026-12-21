@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_number_conversions.h"
@@ -19,6 +18,7 @@
 #include "components/security_state/core/security_state.h"
 #include "components/url_formatter/elide_url.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
@@ -60,18 +60,20 @@ base::OnceClosure HidChooserDialogAndroid::CreateInternal(
     CreateJavaDialogCallback create_java_dialog_callback) {
   content::WebContents* web_contents =
       content::WebContents::FromRenderFrameHost(render_frame_host);
-  if (!web_contents || !web_contents->GetNativeView() ||
+  if (!web_contents ||
+      web_contents->GetVisibility() != content::Visibility::VISIBLE ||
+      !web_contents->GetNativeView() ||
       !web_contents->GetNativeView()->GetWindowAndroid()) {
     return base::OnceClosure();
   }
 
-  base::android::ScopedJavaLocalRef<jobject> window_android =
+  jni_zero::ScopedJavaLocalRef<jobject> window_android =
       web_contents->GetNativeView()->GetWindowAndroid()->GetJavaObject();
   if (window_android.is_null()) {
     return base::OnceClosure();
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   const auto origin = url::Origin::Create(
       permissions::PermissionUtil::GetLastCommittedOriginAsURL(
           render_frame_host->GetMainFrame()));
@@ -83,7 +85,7 @@ base::OnceClosure HidChooserDialogAndroid::CreateInternal(
       Profile::FromBrowserContext(render_frame_host->GetBrowserContext());
   CHECK(profile);
 
-  base::android::ScopedJavaLocalRef<jobject> j_profile_android =
+  jni_zero::ScopedJavaLocalRef<jobject> j_profile_android =
       profile->GetJavaObject();
   CHECK(!j_profile_android.is_null());
 
@@ -115,10 +117,12 @@ HidChooserDialogAndroid::HidChooserDialogAndroid(
 HidChooserDialogAndroid::~HidChooserDialogAndroid() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!java_dialog_.is_null()) {
-    Java_HidChooserDialog_closeDialog(base::android::AttachCurrentThread(),
+    Java_HidChooserDialog_closeDialog(jni_zero::AttachCurrentThread(),
                                       java_dialog_);
   }
-  controller_->set_view(nullptr);
+  if (controller_) {
+    controller_->set_view(nullptr);
+  }
 }
 
 void HidChooserDialogAndroid::OnOptionsInitialized() {
@@ -127,13 +131,13 @@ void HidChooserDialogAndroid::OnOptionsInitialized() {
     OnOptionAdded(i);
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   Java_HidChooserDialog_setIdleState(env, java_dialog_);
 }
 
 void HidChooserDialogAndroid::OnOptionAdded(size_t index) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   CHECK_LE(index, item_id_map_.size());
   int item_id = next_item_id_++;
@@ -146,7 +150,7 @@ void HidChooserDialogAndroid::OnOptionAdded(size_t index) {
 
 void HidChooserDialogAndroid::OnOptionRemoved(size_t index) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
 
   CHECK_LT(index, item_id_map_.size());
   std::string item_id = item_id_map_[index];
@@ -201,10 +205,14 @@ void HidChooserDialogAndroid::Cancel() {
   }
   item_selected_ = true;
   if (!java_dialog_.is_null()) {
-    Java_HidChooserDialog_closeDialog(base::android::AttachCurrentThread(),
+    Java_HidChooserDialog_closeDialog(jni_zero::AttachCurrentThread(),
                                       java_dialog_);
   }
-  controller_->Cancel();
+  if (controller_) {
+    controller_->Cancel();
+    controller_->set_view(nullptr);
+    controller_.reset();
+  }
 }
 
 DEFINE_JNI(HidChooserDialog)

@@ -37,6 +37,8 @@
 #include "chrome/browser/actor/transport/test_support/fake_transport_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/test/test_browser_ui.h"
 #include "chrome/browser/ui/views/side_panel/actor_task/actor_task_side_panel_coordinator.h"
@@ -106,6 +108,12 @@ class ActorTaskSidePanelUiTest : public UiBrowserTest {
     } else if (name == "TaskCompleted") {
       ASSERT_NO_FATAL_FAILURE(
           StopServerTask(actor::proto::StopTaskRequest::TASK_COMPLETED));
+    } else if (name == "TaskCancelled") {
+      ASSERT_NO_FATAL_FAILURE(
+          StopServerTask(actor::proto::StopTaskRequest::USER_CANCELLED));
+    } else if (name == "PolicyAborted") {
+      ASSERT_NO_FATAL_FAILURE(
+          StopServerTask(actor::proto::StopTaskRequest::POLICY_ABORT));
     } else if (name == "FullJourney" && !IsInteractiveUi()) {
       // On CQ, execute all transitions synchronously with no timer.
       ASSERT_NO_FATAL_FAILURE(
@@ -117,14 +125,20 @@ class ActorTaskSidePanelUiTest : public UiBrowserTest {
 
     auto* coordinator = ActorTaskSidePanelCoordinator::From(browser());
     ASSERT_TRUE(coordinator);
+    auto* side_panel_ui = SidePanelUI::From(browser());
+    ASSERT_TRUE(side_panel_ui);
     coordinator->Show();
-    ASSERT_TRUE(
-        base::test::RunUntil([&]() { return coordinator->IsShowing(); }));
+    ASSERT_TRUE(base::test::RunUntil([&]() {
+      return side_panel_ui->IsSidePanelEntryShowing(
+          SidePanelEntryKey(SidePanelEntryId::kActorTask));
+    }));
   }
 
   bool VerifyUi() override {
-    auto* coordinator = ActorTaskSidePanelCoordinator::From(browser());
-    if (!coordinator || !coordinator->IsShowing()) {
+    auto* side_panel_ui = SidePanelUI::From(browser());
+    if (!side_panel_ui ||
+        !side_panel_ui->IsSidePanelEntryShowing(
+            SidePanelEntryKey(SidePanelEntryId::kActorTask))) {
       ADD_FAILURE() << "Expected actor task side panel to be showing.";
       return false;
     }
@@ -166,6 +180,14 @@ class ActorTaskSidePanelUiTest : public UiBrowserTest {
       EXPECT_EQ(task.lifecycle, Lifecycle::kSucceeded);
       EXPECT_FALSE(task.user_request.has_value());
       EXPECT_TRUE(task.allowed_controls.empty());
+    } else if (current_scenario_ == "TaskCancelled") {
+      EXPECT_EQ(task.lifecycle, Lifecycle::kCancelled);
+      EXPECT_FALSE(task.user_request.has_value());
+      EXPECT_TRUE(task.allowed_controls.empty());
+    } else if (current_scenario_ == "PolicyAborted") {
+      EXPECT_EQ(task.lifecycle, Lifecycle::kFailed);
+      EXPECT_FALSE(task.user_request.has_value());
+      EXPECT_TRUE(task.allowed_controls.empty());
     } else if (current_scenario_ == "FullJourney" && IsInteractiveUi()) {
       EXPECT_EQ(task.lifecycle, Lifecycle::kStarting);
     } else {
@@ -191,9 +213,15 @@ class ActorTaskSidePanelUiTest : public UiBrowserTest {
   }
 
  protected:
+  // Starts a server task from a Gemini conversation, so its client allows
+  // every control.
   void StartServerTask(std::string_view title) {
     actor::proto::ServerToBrowserPayload payload;
     payload.mutable_start_task()->set_task_title(std::string(title));
+    payload.mutable_start_task()
+        ->mutable_conversation_context()
+        ->mutable_gemini()
+        ->set_conversation_id("conversation");
     const auto* reply = SendFromServer(std::move(payload));
     ASSERT_TRUE(reply);
     ASSERT_EQ(reply->start_task().status(),
@@ -310,6 +338,14 @@ IN_PROC_BROWSER_TEST_F(ActorTaskSidePanelUiTest, InvokeUi_TaskCompleted) {
 }
 
 IN_PROC_BROWSER_TEST_F(ActorTaskSidePanelUiTest, InvokeUi_FullJourney) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_F(ActorTaskSidePanelUiTest, InvokeUi_TaskCancelled) {
+  ShowAndVerifyUi();
+}
+
+IN_PROC_BROWSER_TEST_F(ActorTaskSidePanelUiTest, InvokeUi_PolicyAborted) {
   ShowAndVerifyUi();
 }
 

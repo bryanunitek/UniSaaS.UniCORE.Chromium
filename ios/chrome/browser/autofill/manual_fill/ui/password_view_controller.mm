@@ -6,6 +6,7 @@
 
 #import "base/apple/foundation_util.h"
 #import "base/feature_list.h"
+#import "base/i18n/language_tag.h"
 #import "base/ios/ios_util.h"
 #import "base/metrics/histogram_macros.h"
 #import "base/strings/sys_string_conversions.h"
@@ -155,6 +156,11 @@ enum ManualFallbackItemType : NSInteger {
   [self presentDataItems:credentials];
 }
 
+- (void)clearCredentials {
+  self.noRegularDataItemsToShowHeaderItem = nil;
+  [self presentDataItems:@[]];
+}
+
 - (void)presentActions:(NSArray<ManualFillActionItem*>*)actions {
   [self presentActionItems:actions];
 }
@@ -214,10 +220,9 @@ enum ManualFallbackItemType : NSInteger {
   headerItem.urls = @[ [[CrURL alloc]
       initWithGURL:google_util::AppendGoogleLocaleParam(
                        GURL(password_manager::kPasswordManagerHelpCenteriOSURL),
-                       std::string(GetApplicationContext()
-                                       ->GetApplicationLocaleStorage()
-                                       ->GetTag()
-                                       .tag_string()))] ];
+                       GetApplicationContext()
+                           ->GetApplicationLocaleStorage()
+                           ->GetTag())] ];
 
   [self presentHeaderItem:headerItem];
 }

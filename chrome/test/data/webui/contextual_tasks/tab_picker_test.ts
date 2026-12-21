@@ -558,11 +558,10 @@ suite('TabPickerTest', () => {
           'host',
       async () => {
         const initialHostScrollTop = 200;
-        const manyTabs = Array.from(
-            {length: 20},
-            (_, i) => createTabInfo(
-                i + 1, `Tab ${i + 1}`, `https://example.com/${i + 1}`,
-                i === 0));
+        const manyTabs = Array.from({length: 20}, (_, i) => {
+          return createTabInfo(
+              i + 1, `Tab ${i + 1}`, `https://example.com/${i + 1}`, i === 0);
+        });
         testProxy.setRecentTabs(manyTabs);
 
         // Place `app` inside a scrollable host container shorter than the
@@ -695,11 +694,10 @@ suite('TabPickerTest', () => {
       'Resets tab menu scroll to top when focusing first item under Smart ' +
           'Tab Sharing header',
       async () => {
-        const manyTabs = Array.from(
-            {length: 20},
-            (_, i) => createTabInfo(
-                i + 1, `Tab ${i + 1}`, `https://example.com/${i + 1}`,
-                i === 0));
+        const manyTabs = Array.from({length: 20}, (_, i) => {
+          return createTabInfo(
+              i + 1, `Tab ${i + 1}`, `https://example.com/${i + 1}`, i === 0);
+        });
         testProxy.setRecentTabs(manyTabs);
 
         extensionBrowserProxy.callbackRouterRemote.onTabContextUpdated(
@@ -1398,27 +1396,31 @@ suite('TabPickerTest', () => {
           items[expectedPosition]!.click();
           await microtasksFinished();
 
-          const position = recordedMetrics.find(
-              m => m.metricName ===
-                  'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension');
+          const position = recordedMetrics.find(m => {
+            return m.metricName ===
+                'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension';
+          });
           assertTrue(!!position);
           assertEquals(expectedPosition, position.value);
           assertEquals(21, position.enumSize);
 
           // No active tab candidate exists in suggestions, so
           // SelectedTabIsActive is omitted.
-          assertFalse(!!recordedBooleans.find(
-              m => m.metricName ===
-                  'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension'));
+          assertFalse(!!recordedBooleans.find(m => {
+            return m.metricName ===
+                'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension';
+          }));
 
-          const tabSelectedAction = recordedBooleans.find(
-              m => m.metricName ===
-                  'ContextualTasks.TabPicker.UserAction.TabSelected');
+          const tabSelectedAction = recordedBooleans.find(m => {
+            return m.metricName ===
+                'ContextualTasks.TabPicker.UserAction.TabSelected';
+          });
           assertTrue(!!tabSelectedAction);
           assertTrue(tabSelectedAction.value);
-          assertFalse(!!recordedBooleans.find(
-              m => m.metricName ===
-                  'ContextualTasks.TabPicker.UserAction.TabDeselected'));
+          assertFalse(!!recordedBooleans.find(m => {
+            return m.metricName ===
+                'ContextualTasks.TabPicker.UserAction.TabDeselected';
+          }));
         }
 
         // Deselecting a tab should not record ContextualSearch.TabPicker.*,
@@ -1432,14 +1434,16 @@ suite('TabPickerTest', () => {
             m => m.metricName.startsWith('ContextualSearch.TabPicker.')));
         assertFalse(!!recordedBooleans.find(
             m => m.metricName.startsWith('ContextualSearch.TabPicker.')));
-        const tabDeselectedAction = recordedBooleans.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.UserAction.TabDeselected');
+        const tabDeselectedAction = recordedBooleans.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.UserAction.TabDeselected';
+        });
         assertTrue(!!tabDeselectedAction);
         assertTrue(tabDeselectedAction.value);
-        assertFalse(!!recordedBooleans.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.UserAction.TabSelected'));
+        assertFalse(!!recordedBooleans.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.UserAction.TabSelected';
+        }));
       });
 
   test(
@@ -1472,17 +1476,19 @@ suite('TabPickerTest', () => {
         items[0]!.click();
         await microtasksFinished();
 
-        let isActive = recordedBooleans.find(
-            m => m.metricName ===
-                'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension');
+        let isActive = recordedBooleans.find(m => {
+          return m.metricName ===
+              'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension';
+        });
         assertTrue(!!isActive);
         assertFalse(isActive.value);
         assertEquals(
             0,
             recordedMetrics
-                .find(
-                    m => m.metricName ===
-                        'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension')
+                .find(m => {
+                  return m.metricName ===
+                      'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension';
+                })
                 ?.value);
 
         // Position 1, and it is the active tab.
@@ -1491,17 +1497,19 @@ suite('TabPickerTest', () => {
         items[1]!.click();
         await microtasksFinished();
 
-        isActive = recordedBooleans.find(
-            m => m.metricName ===
-                'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension');
+        isActive = recordedBooleans.find(m => {
+          return m.metricName ===
+              'ContextualSearch.TabPicker.SelectedTabIsActive.ContextualTasksExtension';
+        });
         assertTrue(!!isActive);
         assertTrue(isActive.value);
         assertEquals(
             1,
             recordedMetrics
-                .find(
-                    m => m.metricName ===
-                        'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension')
+                .find(m => {
+                  return m.metricName ===
+                      'ContextualSearch.TabPicker.SelectedTabPosition.ContextualTasksExtension';
+                })
                 ?.value);
       });
 
@@ -1892,9 +1900,10 @@ suite('TabPickerTest', () => {
         await app.openTabMenuForTesting();
         await shownPromise;
 
-        const resultMetric = recordedMetrics.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.UnboundedPresentationResult');
+        const resultMetric = recordedMetrics.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.UnboundedPresentationResult';
+        });
         assertTrue(!!resultMetric);
         assertEquals(
             TabPickerUnboundedPresentationResult.SHOWN_UNBOUNDED,
@@ -1926,18 +1935,20 @@ suite('TabPickerTest', () => {
           recordedTimes = [];
           await unsuppApp.openTabMenuForTesting();
 
-          const resultMetric = recordedMetrics.find(
-              m => m.metricName ===
-                  'ContextualTasks.TabPicker.UnboundedPresentationResult');
+          const resultMetric = recordedMetrics.find(m => {
+            return m.metricName ===
+                'ContextualTasks.TabPicker.UnboundedPresentationResult';
+          });
           assertTrue(!!resultMetric);
           assertEquals(
               TabPickerUnboundedPresentationResult.FALLBACK_API_UNSUPPORTED,
               resultMetric.value);
           assertEquals(3, resultMetric.enumSize);
 
-          const latencyMetric = recordedTimes.find(
-              m => m.metricName ===
-                  'ContextualTasks.TabPicker.MenuOpenLatencyMs');
+          const latencyMetric = recordedTimes.find(m => {
+            return m.metricName ===
+                'ContextualTasks.TabPicker.MenuOpenLatencyMs';
+          });
           assertTrue(!!latencyMetric);
           assertTrue(latencyMetric.value >= 0);
 
@@ -1968,9 +1979,10 @@ suite('TabPickerTest', () => {
           console.error = originalConsoleError;
         }
 
-        const resultMetric = recordedMetrics.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.UnboundedPresentationResult');
+        const resultMetric = recordedMetrics.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.UnboundedPresentationResult';
+        });
         assertTrue(!!resultMetric);
         assertEquals(
             TabPickerUnboundedPresentationResult.SHOW_UNBOUNDED_ELEMENT_FAILED,
@@ -2000,9 +2012,10 @@ suite('TabPickerTest', () => {
         recordedTimes = [];
         await abortApp.openTabMenuForTesting();
 
-        const resultMetric = recordedMetrics.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.UnboundedPresentationResult');
+        const resultMetric = recordedMetrics.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.UnboundedPresentationResult';
+        });
         assertFalse(!!resultMetric);
 
         const latencyMetric = recordedTimes.find(
@@ -2016,15 +2029,17 @@ suite('TabPickerTest', () => {
   test(
       'Records IframeRenderLatencyMs and SuggestionsLoadLatencyMs once on load',
       async () => {
-        const renderMetrics = recordedTimes.filter(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.IframeRenderLatencyMs');
+        const renderMetrics = recordedTimes.filter(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.IframeRenderLatencyMs';
+        });
         assertEquals(1, renderMetrics.length);
         assertTrue(renderMetrics[0]!.value >= 0);
 
-        const suggestionsMetrics = recordedTimes.filter(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.SuggestionsLoadLatencyMs');
+        const suggestionsMetrics = recordedTimes.filter(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.SuggestionsLoadLatencyMs';
+        });
         assertEquals(1, suggestionsMetrics.length);
         assertTrue(suggestionsMetrics[0]!.value >= renderMetrics[0]!.value);
 
@@ -2048,15 +2063,17 @@ suite('TabPickerTest', () => {
         document.body.appendChild(errorApp);
         await microtasksFinished();
 
-        const renderMetric = recordedTimes.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.IframeRenderLatencyMs');
+        const renderMetric = recordedTimes.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.IframeRenderLatencyMs';
+        });
         assertTrue(!!renderMetric);
         assertTrue(renderMetric.value >= 0);
 
-        const suggestionsMetric = recordedTimes.find(
-            m => m.metricName ===
-                'ContextualTasks.TabPicker.SuggestionsLoadLatencyMs');
+        const suggestionsMetric = recordedTimes.find(m => {
+          return m.metricName ===
+              'ContextualTasks.TabPicker.SuggestionsLoadLatencyMs';
+        });
         assertFalse(!!suggestionsMetric);
 
         errorApp.remove();
@@ -2113,9 +2130,10 @@ suite('TabPickerTest', () => {
         assertTrue(isVisible(stsItem));
         assertEquals('false', stsItem!.getAttribute('aria-checked'));
 
-        const optionShownMetric = recordedMetrics.find(
-            m => m.metricName ===
-                'ContextualSearch.SmartTabSharing.MenuOptionShown');
+        const optionShownMetric = recordedMetrics.find(m => {
+          return m.metricName ===
+              'ContextualSearch.SmartTabSharing.MenuOptionShown';
+        });
         assertTrue(!!optionShownMetric);
         assertEquals(1, optionShownMetric.value);
 
@@ -2365,9 +2383,10 @@ suite('TabPickerTest', () => {
           assert(triggerLabel);
           assertEquals('Sharing 1 tab', triggerLabel.textContent.trim());
 
-          const singleTabSelectMetric = recordedMetrics.find(
-              m => m.metricName ===
-                  'ContextualSearch.SingleTabMenuItem.Action.ContextualTasks');
+          const singleTabSelectMetric = recordedMetrics.find(m => {
+            return m.metricName ===
+                'ContextualSearch.SingleTabMenuItem.Action.ContextualTasks';
+          });
           assertTrue(Boolean(singleTabSelectMetric));
           assertEquals(
               SingleTabMenuItemAction.CURRENT_TAB_SELECTED,
@@ -2392,9 +2411,10 @@ suite('TabPickerTest', () => {
           assertFalse(isVisible(item.querySelector('.share-tabs-check')));
           assertEquals('Add tabs', triggerLabel.textContent.trim());
 
-          const singleTabDeselectMetric = recordedMetrics.find(
-              m => m.metricName ===
-                  'ContextualSearch.SingleTabMenuItem.Action.ContextualTasks');
+          const singleTabDeselectMetric = recordedMetrics.find(m => {
+            return m.metricName ===
+                'ContextualSearch.SingleTabMenuItem.Action.ContextualTasks';
+          });
           assertTrue(Boolean(singleTabDeselectMetric));
           assertEquals(
               SingleTabMenuItemAction.CURRENT_TAB_DESELECTED,
@@ -2609,4 +2629,70 @@ suite('TabPickerTest', () => {
           assertEquals(app.$.shareTabsTrigger, app.shadowRoot.activeElement);
         });
   });
+
+  test(
+      'Renders debug UI border on host and flyout dialog when root ' +
+          'attribute is set',
+      () => {
+        assertEquals('none', getComputedStyle(app, '::after').content);
+        assertEquals(
+            'none', getComputedStyle(app.$.tabMenu.getDialog()).outlineStyle);
+
+        try {
+          document.documentElement.setAttribute('debug-ui-borders', '');
+          const afterStyle = getComputedStyle(app, '::after');
+          assertEquals('2px', afterStyle.borderTopWidth);
+          assertEquals('dashed', afterStyle.borderTopStyle);
+          assertEquals('rgb(255, 0, 0)', afterStyle.borderTopColor);
+          assertEquals('0px', afterStyle.borderRadius);
+          assertEquals('none', afterStyle.pointerEvents);
+          assertEquals('fixed', afterStyle.position);
+
+          const dialogStyle = getComputedStyle(app.$.tabMenu.getDialog());
+          assertEquals('2px', dialogStyle.outlineWidth);
+          assertEquals('dashed', dialogStyle.outlineStyle);
+          assertEquals('rgb(255, 0, 0)', dialogStyle.outlineColor);
+          assertEquals('-2px', dialogStyle.outlineOffset);
+        } finally {
+          document.documentElement.removeAttribute('debug-ui-borders');
+        }
+      });
+
+  test(
+      'Applies debug UI borders on documentElement and flyout dialog when ' +
+          'enabled',
+      async () => {
+        assertFalse(document.documentElement.hasAttribute('debug-ui-borders'));
+        assertEquals(
+            'none', getComputedStyle(app.$.tabMenu.getDialog()).outlineStyle);
+
+        app.remove();
+        loadTimeData.overrideValues({debugUiBordersEnabled: true});
+        const enabledApp = document.createElement('tab-picker-app');
+        try {
+          document.body.appendChild(enabledApp);
+          await microtasksFinished();
+          assertTrue(document.documentElement.hasAttribute('debug-ui-borders'));
+
+          const afterStyle = getComputedStyle(enabledApp, '::after');
+          assertEquals('2px', afterStyle.borderTopWidth);
+          assertEquals('dashed', afterStyle.borderTopStyle);
+          assertEquals('rgb(255, 0, 0)', afterStyle.borderTopColor);
+          assertEquals('0px', afterStyle.borderRadius);
+
+          const dialogStyle =
+              getComputedStyle(enabledApp.$.tabMenu.getDialog());
+          assertEquals('2px', dialogStyle.outlineWidth);
+          assertEquals('dashed', dialogStyle.outlineStyle);
+          assertEquals('rgb(255, 0, 0)', dialogStyle.outlineColor);
+          assertEquals('-2px', dialogStyle.outlineOffset);
+
+          enabledApp.remove();
+          assertFalse(
+              document.documentElement.hasAttribute('debug-ui-borders'));
+        } finally {
+          enabledApp.remove();
+          loadTimeData.overrideValues({debugUiBordersEnabled: false});
+        }
+      });
 });

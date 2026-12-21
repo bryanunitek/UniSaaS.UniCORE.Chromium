@@ -248,6 +248,7 @@
 <translation id="1689333818294560261">别名</translation>
 <translation id="169048873465870056">要移除该标签页并删除该分组吗？</translation>
 <translation id="1692115862433274081">使用其他账号</translation>
+<translation id="1692775886887472370">查看自动浏览方案</translation>
 <translation id="1698090540708020240">导入密码…</translation>
 <translation id="1700629756560807968">已选中<ph name="NUMBER_OF_SELECTED_BOOKMARKS" />项</translation>
 <translation id="1702583479431863204">网站已取消固定</translation>
@@ -382,7 +383,6 @@
 <translation id="2096716221239095980">删除所有数据</translation>
 <translation id="2097502812000646256">您离开 <ph name="SITE_DOMAIN" /> 后，此网站的权限将重置为停用</translation>
 <translation id="2102396546234652240">不允许网站使用您的麦克风</translation>
-<translation id="2104436223719117661">热搜</translation>
 <translation id="21133533946938348">固定标签页</translation>
 <translation id="2113761902638026426">要允许 Gemini 访问 <ph name="SITE_DOMAIN" /> 吗？</translation>
 <translation id="2117650889962717098">切换到无痕模式，让浏览不留痕迹</translation>
@@ -392,13 +392,13 @@
 <translation id="2122754583996902531">您的浏览器处于受管理状态。<ph name="BEGIN_LINK" />了解详情<ph name="END_LINK" /></translation>
 <translation id="2139867232736819575">搜索您复制的文字</translation>
 <translation id="2140913838150159519">固定标签页</translation>
-<translation id="2147127444698817042">仅适用于 iPhone</translation>
 <translation id="2148799636999124959">使用已保存的密码快速登录网站和应用。</translation>
 <translation id="2149968176347646218">连接不安全</translation>
 <translation id="2149973817440762519">修改书签</translation>
 <translation id="2155663190508912427">1 个月后删除</translation>
 <translation id="2161446265348023004">切换到另一个已打开的窗口</translation>
 <translation id="2164946989711475905">登录…</translation>
+<translation id="2169879829959363619">Gemini 会选择用来完成该任务的网站，并可能会共享您的个人信息。您需要为 Gemini 在执行任务期间采取的操作负责。</translation>
 <translation id="2175927920773552910">二维码</translation>
 <translation id="2180338296831857171">删除地址</translation>
 <translation id="218350106843433823">自动填充密码和通行密钥</translation>
@@ -466,7 +466,6 @@
 <translation id="2362083820973145409">您已使用<ph name="USER_NAME" />的身份登录。<ph name="USER_EMAIL" />。打开设置。</translation>
 <translation id="2367025302166767427">填写信息时遇到问题</translation>
 <translation id="2371084566192454134">标签页和标签页分组</translation>
-<translation id="2371303771137626249">新建</translation>
 <translation id="2375947780110007467">Google 会使用共享标签页的内容和网址。开启新对话将共享当前标签页。你可以随时更改此设置。</translation>
 <translation id="2381405137052800939">基本</translation>
 <translation id="2384692388811649784">隐藏无痕式标签页</translation>
@@ -481,10 +480,12 @@
 <translation id="2424805048070062787">继续浏览此标签页</translation>
 <translation id="2426805022920575512">选择其他账号</translation>
 <translation id="2428543302546523788">在阅读模式开启时显示链接</translation>
+<translation id="2429624843405543691"><ph name="TAB_TITLE" />，Gemini 正在处理此标签页</translation>
 <translation id="243275146591958220">取消下载</translation>
 <translation id="2434405374328098816">您已经在 <ph name="WEBSITE" /> 上保存了“<ph name="USERNAME" />”的密码</translation>
 <translation id="2434918313224755415">向左滚动即可在无痕模式下浏览内容。</translation>
 <translation id="2435457462613246316">显示密码</translation>
+<translation id="245307875355990880">继续任务</translation>
 <translation id="2458827363789845126">{count,plural, =1{{count} 项历史记录}other{{count} 项历史记录}}</translation>
 <translation id="2461070143328828326">密码设置</translation>
 <translation id="2462736546165239215">您可在此处找到您的所有浏览记录。</translation>
@@ -647,6 +648,7 @@
 <translation id="2965594942405840553">此操作无法撤销</translation>
 <translation id="2969979262385602596">登录失败，请稍后重试。</translation>
 <translation id="2975761176769946178">必须提供网址</translation>
+<translation id="2976021065742004496">购物、规划，以及就网页内容提问</translation>
 <translation id="297667759942911166">在标签页分组中协作</translation>
 <translation id="2986080119218811913">返回 <ph name="ACTOR_NAME" /></translation>
 <translation id="298696743524648170">如需使用 Chrome 中的 Gemini，请使用您的 Google 账号登录 Chrome</translation>
@@ -737,6 +739,7 @@
 <translation id="3254806613790954367">同步显示您在所有设备上最后打开的标签页</translation>
 <translation id="325717987950204592">点按“隐私与安全”</translation>
 <translation id="3259451381796379533">此账号无法使用 Gemini。请换个 Google 账号登录。</translation>
+<translation id="3265340268770723962">批准方案</translation>
 <translation id="3265736395246760288">在任何已同步的设备上更快地登录。</translation>
 <translation id="3268166994745151153">这意味着您将丢失当前进度</translation>
 <translation id="3272527697863656322">取消</translation>
@@ -770,7 +773,6 @@
 <translation id="3380352560400387991">此网站正在尝试打开某款应用。这会使您退出无痕模式。</translation>
 <translation id="3391765987934722383">别错过降价</translation>
 <translation id="3404232721752787413">保存到 Google 相册</translation>
-<translation id="3406506285180498376">分享页面…</translation>
 <translation id="340669334496430859">上次修改时间</translation>
 <translation id="3407832712016477396">Gemini 可以使用 Google 密码管理工具为您登录账号</translation>
 <translation id="3409785640040772790">地图</translation>
@@ -825,6 +827,7 @@
 <translation id="3565012355885596568">无法加载图片</translation>
 <translation id="3565930036634619844">标签页。第 <ph name="NUMBER_OF_TABS" /> 个，共 <ph name="TAB_INDEX" /> 个。</translation>
 <translation id="3567168891086460374">换一种方式保存</translation>
+<translation id="3570112771874223231">Gemini 在执行任务期间使用的网页内容和网址会分享给 Google，并可能会接受安全审核。</translation>
 <translation id="3572607909481582402">在您的 Google 账号中</translation>
 <translation id="3575234738189584619">使用智能镜头搜索</translation>
 <translation id="3575426792457739946">此列表包含所有已加载的个人资料。</translation>
@@ -997,6 +1000,7 @@
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />，<ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google 相册</translation>
 <translation id="4152011295694446843">您的书签会显示在此处</translation>
+<translation id="4154323711269699738">任务已暂停</translation>
 <translation id="4154753961803534698">拍照搜索</translation>
 <translation id="4158491215857439601">密码管理工具</translation>
 <translation id="4159430626587776301">查看您最近浏览过的商品的评价</translation>
@@ -1008,6 +1012,7 @@
 <translation id="417138788035229076">管理分组</translation>
 <translation id="4172051516777682613">一律显示</translation>
 <translation id="417273154673973994">{count,plural, =1{已关闭并保存 1 个标签页分组}other{已关闭并保存 {count} 个标签页分组}}</translation>
+<translation id="4173129130568053653">Gemini 可帮您预约、创建购物车，或执行您交给它的其他任务。</translation>
 <translation id="4180726336228139707">仅在此设备上</translation>
 <translation id="4181841719683918333">语言</translation>
 <translation id="4182186201916145900">如果您关闭此标签页，任务将会结束。如要在访问其他网站时继续执行此任务，请打开新标签页。</translation>
@@ -1022,6 +1027,7 @@
 <translation id="422477017457571619">根据系统向 Google 发送的浏览数据，实时提供 AI 赋能的保护，防范危险的网站、下载内容和扩展程序</translation>
 <translation id="4231395118547300571">安全检查通知已开启</translation>
 <translation id="4232817129213135694">为此设备设置通行密钥</translation>
+<translation id="4235373062340853035">就网页内容提问</translation>
 <translation id="4237377247299956313">点按<ph name="BEGIN_BOLD" />默认浏览器应用<ph name="END_BOLD" /></translation>
 <translation id="424063167283213501">保存已知旅客编号</translation>
 <translation id="4241893428331130998">未保存密码和通行密钥</translation>
@@ -1053,7 +1059,6 @@
 <translation id="4302061870579014542">设置位置</translation>
 <translation id="4304713468139749426">密码管理工具</translation>
 <translation id="4309403553630140242">点按两次可了解详情</translation>
-<translation id="4310738531374808763">自定义首页</translation>
 <translation id="4320848494125124980">最近用过</translation>
 <translation id="4322394346347055525">关闭其他标签页</translation>
 <translation id="4323122584592971322">OID.</translation>
@@ -1066,6 +1071,7 @@
 <translation id="4338258232580025606">无法登录</translation>
 <translation id="4338650699862464074">将您访问的网页网址发送给 Google。</translation>
 <translation id="4342946437867096381">您已在 Google 账号中保存了一个用于登录此网站的密码。Google 可为您选择保存最新的密码。</translation>
+<translation id="4352287748243729941">要使用您的 <ph name="PROVIDER" /> 密码吗？</translation>
 <translation id="4355702523442402731">跨应用浏览，顺畅无阻</translation>
 <translation id="4365121137632832185">标签页分组，已展开。</translation>
 <translation id="4365685757967464989">允许 Gemini 使用摄像头拍照</translation>
@@ -1119,9 +1125,7 @@
 <translation id="452750746583162491">查看您已同步的数据</translation>
 <translation id="4532845899244822526">选择文件夹</translation>
 <translation id="454217142158335225">您可以从最近打开的标签页或标签页分组部分重新打开已关闭的项。固定标签页不会关闭。</translation>
-<translation id="4547181496285029457">返回到最近打开的标签页</translation>
 <translation id="4552042254369397518">正在复制…</translation>
-<translation id="4552089082226364758">Flash</translation>
 <translation id="4553044860350038560">更多通行密钥</translation>
 <translation id="4564893319561643483">隐藏“<ph name="TITLE" />”</translation>
 <translation id="456502772933839252">正在分享“<ph name="PAGE_TITLE" />”</translation>
@@ -1132,6 +1136,7 @@
 <translation id="4580716718466706433">前往“密码管理工具”</translation>
 <translation id="4585751637295612750">打开新标签页，并将其添加到问题中</translation>
 <translation id="4587589328781138893">网站</translation>
+<translation id="4589197033939192905"><ph name="PASSWORD_DOMAIN" /> 和 <ph name="DOMAIN" /> 似乎相关。请先确认您信任 <ph name="DOMAIN" />，然后再使用此密码。</translation>
 <translation id="4592672037257622855">{count,plural, =1{此页面已添加到您的阅读清单中}other{{count} 个页面已添加到您的阅读清单中}}</translation>
 <translation id="459644946100970322">开启票价变更提醒？</translation>
 <translation id="4597892826846980979">接收标签页通知</translation>
@@ -1220,7 +1225,6 @@
 <translation id="483689884442613745">保存…</translation>
 <translation id="4840495572919996524">您的书签、历史记录、密码和其他信息将不再同步到您的 Google 账号中。</translation>
 <translation id="484280513275854557">您已退出账号；浏览数据已被删除</translation>
-<translation id="484462545196658690">自动</translation>
 <translation id="4850669014075537160">滚动</translation>
 <translation id="4850886885716139402">查看</translation>
 <translation id="4854068532375923088">允许“Gemini”使用摄像头</translation>
@@ -1398,6 +1402,7 @@
 <translation id="5355191726083956201">已开启增强型保护</translation>
 <translation id="5359436665022446585">更快捷的链接打开方式</translation>
 <translation id="536067926684072644">显示书签</translation>
+<translation id="5363863932842622610">包含可能涉及敏感信息的网站</translation>
 <translation id="5364647308446127983">{count,plural, =1{无法导入 {count} 个通行密钥}other{无法导入 {count} 个通行密钥}}</translation>
 <translation id="5371112366564891538">放大文字</translation>
 <translation id="5376135254804080693">取消全选</translation>
@@ -1435,7 +1440,6 @@
 <translation id="5501346139932663133">Google 应用</translation>
 <translation id="5506763544823940561">将图片保存到…</translation>
 <translation id="5511959326926949696">这是一种可选的浏览器保护措施，较为极端。除非您认为自己可能会遭受极其复杂的网络攻击，否则不建议使用此选项。</translation>
-<translation id="5513681519188741830"><ph name="TIME" /> 小时前</translation>
 <translation id="5520668942302483373">退出分组</translation>
 <translation id="5524590039848017563">已收起主工具栏按钮</translation>
 <translation id="553151287733286479">{COUNT,plural, =1{有 {COUNT} 个安全系数低的密码}other{有 {COUNT} 个安全系数低的密码}}</translation>
@@ -1470,6 +1474,7 @@
 <translation id="5613297089029360427">按新近度排序</translation>
 <translation id="561349411957324076">已完成</translation>
 <translation id="5614553682702429503">要保存密码吗？</translation>
+<translation id="5614666236296939157">自动搜索</translation>
 <translation id="5617769621178348890">在“文件”应用中打开</translation>
 <translation id="5619871095170816857">此卡片会显示过去 24 小时内您在所有同步设备上最后使用的处于打开状态的标签页。</translation>
 <translation id="5624120631404540903">管理密码</translation>
@@ -1495,6 +1500,7 @@
 <translation id="5669528293118408608">www</translation>
 <translation id="5676124785522323481">管理关联的应用</translation>
 <translation id="567881659373499783">版本 <ph name="PRODUCT_VERSION" /></translation>
+<translation id="5681317534997853121">请谨慎<ph name="BEGIN_LINK" />安全地<ph name="END_LINK" />使用 Gemini。Gemini 在执行任务过程中采取的所有操作，包括错误和<ph name="BEGIN_LINK" />非预期结果<ph name="END_LINK" />（例如购买交易），均由您自行承担责任。</translation>
 <translation id="5683499062697987550">要使用 Google 账号中的密码或将密码保存到 Google 账号，请验证是您本人在操作。</translation>
 <translation id="5684761169742812828">此密码已在互联网上遭遇数据泄露。如果您现在没有时间更改密码，Google 建议您保留此警告，以便之后继续提醒自己。</translation>
 <translation id="5691020463738411542">在各设备间同步“安全浏览”偏好设置</translation>
@@ -1550,6 +1556,7 @@
 <translation id="5857770089550859117">必须输入密码才能开始同步。</translation>
 <translation id="5859715514067755465">前进</translation>
 <translation id="5860491529813859533">开启</translation>
+<translation id="5866363217037791319">结束任务</translation>
 <translation id="5868644772996939262">自动填充密码和通行密钥</translation>
 <translation id="5887400589839399685">已保存卡片</translation>
 <translation id="5888889603768021126">所用登录身份</translation>
@@ -1573,10 +1580,9 @@
 <translation id="5948605885471592910">查看和管理所有已打开的页面</translation>
 <translation id="5952641243319721872">确定要舍弃您所做的选择吗？</translation>
 <translation id="5956112131836209882">标签页分组标签页。第 <ph name="NUMBER_OF_TABS_IN_GROUP" /> 个，共 <ph name="TAB_INDEX_IN_GROUP" /> 个。</translation>
-<translation id="595662449352471176">开始任务</translation>
+<translation id="595662449352471176">启动任务</translation>
 <translation id="595769230373966252">使用 <ph name="SEARCH_PROVIDER" /> 进行搜索</translation>
 <translation id="5963694076845073027">下次从此处打开链接</translation>
-<translation id="5963939892571022323">无法创建指向突出显示的内容的链接。</translation>
 <translation id="5968400720580217226">AI 模式</translation>
 <translation id="5971459446352190251">二维码搜索</translation>
 <translation id="5971872012779224351">{count,plural, =1{已删除 1 个书签}other{已删除 {count} 个书签}}</translation>
@@ -1714,15 +1720,16 @@
 <translation id="6351147166808964033">进入标签页切换器</translation>
 <translation id="63519665078626091">如需使用网页检查器，请使用数据线连接到计算机上的 Safari，并从“开发”菜单中访问 iPad。您可在计算机上 Safari 设置中的“高级”部分内启用“开发”菜单。</translation>
 <translation id="6354695695659930684">正在填充密码</translation>
+<translation id="6355632359041940003">接管任务</translation>
 <translation id="6355820183143562453">隐藏“价格跟踪”卡片</translation>
 <translation id="6355820205320395730">安全系数低的密码容易被人猜到。请务必创建安全系数高的密码。<ph name="BEGIN_LINK" />查看更多安全提示<ph name="END_LINK" />。</translation>
 <translation id="6357455205205567365">登录后即可获取您的所有内容，例如密码、书签等。</translation>
 <translation id="6364268785720100355">登录后即可将密码等信息同步到您的所有设备上。</translation>
+<translation id="6367853307713830174">Gemini 会显示处理步骤，并在执行敏感操作之前请您确认。您可以随时停止或接管操作。</translation>
 <translation id="6368038301482806847">从列表中选择搜索引擎。</translation>
 <translation id="6368102751067608420">删除所有密码管理工具数据</translation>
 <translation id="6372558618707314581">前往您喜欢的任何页面</translation>
 <translation id="6374469231428023295">重试</translation>
-<translation id="6374514103145916800">提问</translation>
 <translation id="6381241974485088375">随时从此处自定义新标签页</translation>
 <translation id="6383719166112032471">打开位置信息…</translation>
 <translation id="6387994324662817823">系统会将密码仅保存到此设备上的 Google 密码管理工具中。</translation>
@@ -1877,6 +1884,7 @@
 <translation id="6815692190508268848">已应用外观偏好设置</translation>
 <translation id="681631578600400068">保存驾照信息</translation>
 <translation id="6825078212112407882">{count,plural, =1{书签已保存到您的 Google 账号 {email}}other{{count} 个书签已保存到您的 Google 账号 {email}}}</translation>
+<translation id="6825385364789506352">Gemini 目前无法完成您的任务。请稍后重试。</translation>
 <translation id="6830728435402077660">不安全</translation>
 <translation id="6831043979455480757">翻译</translation>
 <translation id="6842136130964845393">若要确保您能随时访问自己的已保存密码，请验证是您本人在操作</translation>
@@ -1922,7 +1930,6 @@
 <translation id="693761253105515415">设置密码</translation>
 <translation id="6938212956536472404">无法分享此标签页</translation>
 <translation id="6945221475159498467">选择</translation>
-<translation id="6946722113367118030">做思考状</translation>
 <translation id="6950522403736391608">已隐藏</translation>
 <translation id="6957084631403333422">试试专注模式新标签页</translation>
 <translation id="695965663642079255">保存并管理支付信息，结账更快捷</translation>
@@ -1980,6 +1987,7 @@
 <translation id="7154417656353909837">移除地址</translation>
 <translation id="715826717368497238">Better together</translation>
 <translation id="7161230316646448869">将您的书签、历史记录等信息同步到所有设备上</translation>
+<translation id="7164359352230417740">跨多个标签页比较和总结</translation>
 <translation id="7165323152084385463">车辆识别码</translation>
 <translation id="7171738306460065883">每当您访问 <ph name="SITE_DOMAIN" /> 时，此网站都可以使用您的摄像头</translation>
 <translation id="7173114856073700355">打开“设置”</translation>
@@ -2030,7 +2038,6 @@
 <translation id="7336264872878993241">已下载<ph name="PERCENT" />%</translation>
 <translation id="7345061034321640811">不得导入</translation>
 <translation id="7346922058131593019"><ph name="USER_FIRST_NAME" />，您想处理点什么？</translation>
-<translation id="7347998088283246662">导入密码、历史记录、书签等</translation>
 <translation id="7352651011704765696">出了点问题</translation>
 <translation id="736564850024123010">更换地址栏的位置，获享个性化体验。</translation>
 <translation id="7366909168761621528">浏览数据</translation>
@@ -2092,7 +2099,6 @@
 <translation id="7506817096924591340"><ph name="FILENAME" /> (<ph name="FILESIZE" />)。</translation>
 <translation id="7508728395076009983">如需锁定您的无痕式标签页，请设置触控 ID、面容 ID 或密码。</translation>
 <translation id="750886945254958667">您可以保留此分组，以便日后添加标签页；如果不再想访问它，也可以退出分组</translation>
-<translation id="7511099437872594216">标签页</translation>
 <translation id="7511727374778217603">{COUNT,plural, =1{最多只能添加 1 个标签页}other{最多只能添加 {COUNT} 个标签页}}</translation>
 <translation id="7512909159512473473">输入口令…</translation>
 <translation id="7514365320538308">下载</translation>
@@ -2201,6 +2207,7 @@
 <translation id="7846161022626028328">出错了，请重试。</translation>
 <translation id="784623644169604270">近期无活动</translation>
 <translation id="7846296061357476882">Google 服务</translation>
+<translation id="7848926355794727168">自动浏览</translation>
 <translation id="784934925303690534">时间范围</translation>
 <translation id="7851858861565204677">其他设备的同步内容</translation>
 <translation id="7853202427316060426">活动</translation>
@@ -2236,7 +2243,6 @@
 <translation id="7938254975914653459">FaceTime</translation>
 <translation id="7939856641500914040">删除浏览数据…</translation>
 <translation id="7941578031639087549">{count,plural, =1{此页面已添加到您的账号 {email} 内的阅读清单中}other{{count} 个页面已添加到您的账号 {email} 内的阅读清单中}}</translation>
-<translation id="7948579849190819732">当前标签页</translation>
 <translation id="7952353944614086413">标签页和分组一览</translation>
 <translation id="7952670906562503188">您即将删除 {passkey_count} 个通行密钥以及您选择一律不保存登录信息的网站和应用列表。您为网站和应用创建的任何账号都不会被删除。</translation>
 <translation id="7958575506592576831">网页安全信息</translation>
@@ -2322,6 +2328,7 @@
 <translation id="8189615296021678665">点按“保存”即可在下次登录时轻松访问此密码。</translation>
 <translation id="8195191503358432289">添加密码</translation>
 <translation id="8195936400946057039">有效防范在线威胁</translation>
+<translation id="8200772114523450471">继续</translation>
 <translation id="8205564605687841303">取消</translation>
 <translation id="8206354486702514201">此设置是由您的管理员执行的。</translation>
 <translation id="8209050860603202033">打开图片</translation>
@@ -2336,6 +2343,7 @@
 <translation id="8233237502828137700">关闭横幅宣传内容</translation>
 <translation id="823339794112333264">开启麦克风</translation>
 <translation id="8244387390464017490">自定义新标签页页面</translation>
+<translation id="824542549449245880">关闭 Gemini</translation>
 <translation id="8250920743982581267">文档</translation>
 <translation id="8258734532103758067">数据已导出</translation>
 <translation id="8258999165172757081">已添加</translation>
@@ -2414,7 +2422,6 @@
 <translation id="8487700953926739672">可离线使用</translation>
 <translation id="8488065047914929586">自完成“保存密码”以来</translation>
 <translation id="8488923644885757471">打开新窗口</translation>
-<translation id="8490629238792920282">无法创建链接</translation>
 <translation id="8501469528283376592">自动删除下载内容</translation>
 <translation id="8503813439785031346">用户名</translation>
 <translation id="8505361906966222822">保存到…</translation>
@@ -2471,7 +2478,6 @@
 <translation id="8639963783467694461">自动填充设置</translation>
 <translation id="8642417828095157370">系统会共享标签页以提供更相关的回答</translation>
 <translation id="8643403533759285912">删除标签页组</translation>
-<translation id="8646357898207744479">智能镜头</translation>
 <translation id="8654802032646794042">取消</translation>
 <translation id="8655861111558401309">选择“删除浏览数据”</translation>
 <translation id="8659875081143553823">请稍候</translation>
@@ -2511,8 +2517,6 @@
 <translation id="8739546376441802490">已经固定过该网站</translation>
 <translation id="8741627442233023406">{count,plural, =1{查看标签页…}other{查看所有标签页…}}</translation>
 <translation id="8741995161408053644">您的 Google 账号在 <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> 上可能有其他形式的浏览记录。</translation>
-<translation id="874599634440689554">创建链接</translation>
-<translation id="8746155870861185046">分享突出显示的内容</translation>
 <translation id="8748678031495824833">打开网页上的 AI 工具</translation>
 <translation id="8750037785291841318">您打开的标签页会显示在此处</translation>
 <translation id="8751126814549746156">您的历史记录会在保留 18 个月后自动删除。您可以在“设置”中更改此期限。由服务提供商审核的对话会与您的账号解除关联，且最多会保留 3 年。您可以随时<ph name="BEGIN_LINK" />关闭<ph name="END_LINK" />历史记录设置。</translation>
@@ -2564,6 +2568,7 @@
 <translation id="8900845556227858314">浏览器应用</translation>
 <translation id="8903042868629070803">如果您年满 18 周岁，Google 还会使用您的历史记录<ph name="BEGIN_LINK" />训练生成式 AI 模型<ph name="END_LINK" />。您可以随时<ph name="BEGIN_LINK" />关闭此功能<ph name="END_LINK" />，让日后的对话不再用于训练。</translation>
 <translation id="890565330728586731">返回</translation>
+<translation id="8907218563710492903">始终</translation>
 <translation id="8907722425137681851">在当前页面中查找…</translation>
 <translation id="8909135823018751308">分享…</translation>
 <translation id="8909459547399237818">选择“密码管理工具”，然后点按“添加小组件”</translation>
@@ -2573,7 +2578,6 @@
 <translation id="892185197271200809">所有人将立即失去对标签页分组“<ph name="GROUP_NAME" />”的访问权限，并且该分组将从所有设备中删除</translation>
 <translation id="8923178205567790913">密码</translation>
 <translation id="8926498511977337209">试试无痕浏览</translation>
-<translation id="892776311701544612">了解详情…</translation>
 <translation id="8928133177108699615">桌面版</translation>
 <translation id="8928426232677696166">目前选择的是 <ph name="EMAIL" />，该账号由组织管理。请选择一个账号。</translation>
 <translation id="894191600409472540">创建安全系数高的密码</translation>
@@ -2629,7 +2633,6 @@
 <translation id="9099821309562615674">请确保要翻译的文字清晰可辨且位于画面内。</translation>
 <translation id="9100610230175265781">必须提供密码</translation>
 <translation id="91023216973987714">支付方式</translation>
-<translation id="9106655997975673326">来自“<ph name="SOURCE_DEVICE" />”</translation>
 <translation id="9107664647686727385">检查是否有已泄露的密码</translation>
 <translation id="9115035712231910133">已附加图片“{title}”</translation>
 <translation id="9119764377203471454">无法添加附件</translation>
@@ -2644,7 +2647,6 @@
 <translation id="914781932147356857">全部标为…</translation>
 <translation id="9148126808321036104">重新登录</translation>
 <translation id="9149866541089851383">编辑...</translation>
-<translation id="9152637745605628097">选择主题、颜色，或上传图片</translation>
 <translation id="9153159728062222866">无需复制和粘贴</translation>
 <translation id="9162412286847966593">我们不会使用组织的数据和录音来改进生成式 AI 模型。<ph name="BEGIN_LINK" />您的隐私权与 Gemini<ph name="END_LINK" /></translation>
 <translation id="9162432979321511934">开启“自动填充密码”</translation>
@@ -2654,7 +2656,6 @@
 <translation id="9183733013282108610">无痕搜索</translation>
 <translation id="9186762474139509529">开始日志记录</translation>
 <translation id="9191031968346938109">添加到…</translation>
-<translation id="9200875785104711666"><ph name="TIME" /> 天前</translation>
 <translation id="9203093465376646297">任务继续</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">您可以将地址栏从顶部移至底部，获享个性化的浏览体验。</translation>
@@ -2667,7 +2668,6 @@
 <translation id="9223358826628549784">已发送崩溃报告。</translation>
 <translation id="926455622548529175">切换并删除</translation>
 <translation id="927648083916327561"><ph name="USER_NAME" />，<ph name="EMAIL" />。<ph name="MANAGED_STATUS" />。<ph name="AI_TIER" />。</translation>
-<translation id="929748059769569925">突出显示的文字</translation>
 <translation id="932305336591073205">{count,plural, =1{关闭标签页}other{关闭标签页}}</translation>
 <translation id="939472100615258482">当前网站</translation>
 <translation id="939598580284253335">输入口令</translation>

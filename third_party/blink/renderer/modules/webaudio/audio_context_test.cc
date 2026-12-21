@@ -27,6 +27,7 @@
 #include "mojo/public/cpp/bindings/remote_set.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/frame/lifecycle.mojom-blink.h"
 #include "third_party/blink/public/mojom/media/capture_handle_config.mojom-blink.h"
@@ -65,7 +66,10 @@
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
+#include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/performance.h"
+#include "third_party/blink/renderer/core/timing/window_performance.h"
+#include "third_party/blink/renderer/core/timing/worklet_performance.h"
 #include "third_party/blink/renderer/core/workers/worker_thread.h"
 #include "third_party/blink/renderer/modules/mediastream/sub_capture_target.h"
 #include "third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h"
@@ -498,6 +502,26 @@ v8::Local<v8::Promise> SetSinkIdPromise(AudioContext* context,
                   ASSERT_NO_EXCEPTION)
       .V8Promise();
 }
+
+class ChainSetSinkId final : public ThenCallable<IDLUndefined, ChainSetSinkId> {
+ public:
+  ChainSetSinkId(AudioContext* context, String sink_id)
+      : context_(context), sink_id_(std::move(sink_id)) {}
+
+  void React(ScriptState* script_state) {
+    EXPECT_EQ(context_->ContextState(), V8AudioContextState::Enum::kSuspended);
+    SetSinkIdPromise(context_, script_state, sink_id_);
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(context_);
+    ThenCallable<IDLUndefined, ChainSetSinkId>::Trace(visitor);
+  }
+
+ private:
+  Member<AudioContext> context_;
+  String sink_id_;
+};
 
 // Runs `callback` once on the first promise rejected without a handler.
 class ScopedPromiseRejectCallback {
@@ -2111,6 +2135,52 @@ TEST_F(AudioContextTest, AudioWorkletTerminatedOnClose) {
   proxy->GetBackingWorkerThread()->WaitForShutdownForTesting();
 }
 
+// Verifies WindowPerformance::timeOrigin() propagates through
+// ThreadedWorkletMessagingProxy::Initialize() to WorkletPerformance.
+TEST_F(AudioContextTest, AudioWorkletPerformanceTimeOrigin) {
+  ScopedAudioWorkletPerformanceForTest scoped_performance(true);
+  ScopedAudioWorkletPerformanceTimeOriginForTest scoped_time_origin(true);
+
+  AudioContext* audio_context =
+      AudioContext::Create(GetFrame().DomWindow(),
+                           AudioContextOptions::Create(), ASSERT_NO_EXCEPTION);
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+
+  auto* audio_worklet = audio_context->audioWorklet();
+  audio_worklet->proxies_.push_back(audio_worklet->CreateGlobalScope());
+  WorkerThread* worker_thread =
+      audio_worklet->GetMessagingProxy()->GetBackingWorkerThread();
+  ASSERT_TRUE(worker_thread);
+
+  DOMHighResTimeStamp worklet_time_origin = 0.0;
+  base::WaitableEvent done;
+  PostCrossThreadTask(
+      *worker_thread->GetTaskRunner(TaskType::kInternalTest), FROM_HERE,
+      CrossThreadBindOnce(
+          [](WorkerThread* thread, DOMHighResTimeStamp* out_time_origin,
+             base::WaitableEvent* event) {
+            absl::Cleanup signal_on_exit = [event] { event->Signal(); };
+            auto* global_scope =
+                To<AudioWorkletGlobalScope>(thread->GlobalScope());
+            ASSERT_NE(global_scope->performance(), nullptr);
+            *out_time_origin = global_scope->performance()->timeOrigin();
+          },
+          CrossThreadUnretained(worker_thread),
+          CrossThreadUnretained(&worklet_time_origin),
+          CrossThreadUnretained(&done)));
+  done.Wait();
+
+  EXPECT_GT(worklet_time_origin, 0.0);
+  EXPECT_EQ(
+      worklet_time_origin,
+      DOMWindowPerformance::performance(*GetFrame().DomWindow())->timeOrigin());
+
+  DummyExceptionStateForTesting exception_state;
+  audio_context->closeContext(script_state, exception_state);
+  worker_thread->WaitForShutdownForTesting();
+}
+
 // Test that releasing the last reference to an AudioWorkletHandler during
 // CreateProcessor teardown safely executes on the main thread instead of
 // running ~AudioHandler on the AudioWorklet thread (which triggers
@@ -2442,6 +2512,42 @@ TEST_F(AudioContextTest, SetSinkIdRunning) {
   EXPECT_TRUE(context->destinationNode()
                   ->GetAudioDestinationHandler()
                   .get_platform_destination_is_playing_for_testing());
+}
+
+// Consecutive setSinkId() calls on a running AudioContext must wait for the
+// pending sinkchange task to restore running state.
+TEST_F(AudioContextTest, SetSinkIdConsecutiveWhileRunning) {
+  ScriptState* script_state = ToScriptStateForMainWorld(&GetFrame());
+  ScriptState::Scope scope(script_state);
+  AudioContext* context = CreateAudioContextWithSecurityOrigin();
+  ExpectContextBecomesRunningAsync(context);
+  ExpectContextRunning(context);
+
+  // Back-to-back queued calls.
+  v8::Local<v8::Promise> first =
+      SetSinkIdPromise(context, script_state, kFakeAudioOutput1);
+  v8::Local<v8::Promise> second =
+      SetSinkIdPromise(context, script_state, kFakeAudioOutput2);
+  FlushMediaDevicesDispatcherHost();
+  test::RunPendingTasks();
+  EXPECT_EQ(first->State(), v8::Promise::kFulfilled);
+  EXPECT_EQ(second->State(), v8::Promise::kFulfilled);
+  EXPECT_EQ(context->GetSinkDescriptor().SinkId(), kFakeAudioOutput2);
+  ExpectContextRunning(context);
+
+  // Calling setSinkId() from a fulfillment microtask (before the pending
+  // sinkchange task restores running state).
+  context
+      ->setSinkId(script_state,
+                  MakeGarbageCollected<V8UnionAudioSinkOptionsOrString>(
+                      kFakeAudioOutput1),
+                  ASSERT_NO_EXCEPTION)
+      .Then(script_state, MakeGarbageCollected<ChainSetSinkId>(
+                              context, String(kFakeAudioOutput2)));
+  test::RunPendingTasks();
+  EXPECT_EQ(context->GetSinkDescriptor().SinkId(), kFakeAudioOutput2);
+  EXPECT_TRUE(context->GetSetSinkIdResolver().empty());
+  ExpectContextRunning(context);
 }
 
 TEST_F(AudioContextTest, SetSinkIdSuspended) {

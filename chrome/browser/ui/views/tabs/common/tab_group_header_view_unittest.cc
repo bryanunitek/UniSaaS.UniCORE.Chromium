@@ -10,6 +10,8 @@
 #include <string>
 #include <tuple>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/i18n/language_tag.h"
 #include "base/i18n/message_formatter.h"
 #include "base/i18n/test/scoped_rtl_for_testing.h"
@@ -19,6 +21,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/tab_group_data.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
@@ -32,16 +35,31 @@
 #include "components/tabs/public/mock_tab_group.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/l10n/test/scoped_application_locale.h"
+#include "ui/base/models/image_model.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/color/color_mixer.h"
+#include "ui/color/color_provider.h"
+#include "ui/color/color_provider_key.h"
+#include "ui/color/color_provider_manager.h"
+#include "ui/color/color_recipe.h"
+#include "ui/color/color_variant.h"
 #include "ui/events/test/event_generator.h"
 #include "ui/events/types/event_type.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_unittest_util.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/background.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/test/views_test_base.h"
 #include "ui/views/test/views_test_utils.h"
+#include "ui/views/vector_icons.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -313,7 +331,6 @@ TEST_F(TabGroupHeaderViewTest, FocusModeVisibility) {
 
   tabs::TabGroupData data;
   data.visual_data = visual_data;
-  data.is_sharing_group = true;
   EXPECT_CALL(delegate, GetTabGroupData())
       .WillRepeatedly(testing::ReturnRef(data));
   header->OnDataChanged(data);
@@ -840,45 +857,6 @@ TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_LongTabTitleElided) {
   std::u16string expected_acc_text =
       u" group Group Title - 1 tab, \u2022  Very Long Tab Title "
       u"01234567890123456789012345\u2026 - Expanded";
-#endif
-
-  EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
-}
-
-TEST_F(TabGroupHeaderViewTest, HoverCardAccessibilityText_SharedGroup) {
-  MockDelegate delegate;
-  tab_groups::TabGroupVisualData visual_data(
-      u"Group Title", tab_groups::TabGroupColorId::kBlue, false);
-
-  auto header = std::make_unique<TabGroupHeaderView>(
-      delegate, TabStripOrientation::kVertical, nullptr, &visual_data);
-
-  tab_groups::TabGroupId group_id = tab_groups::TabGroupId::GenerateNew();
-  tabs::MockTabGroup mock_tab_group(nullptr, group_id, visual_data);
-
-  EXPECT_CALL(delegate, GetTabGroup())
-      .WillRepeatedly(testing::ReturnRef(mock_tab_group));
-
-  tabs::TabGroupData data;
-  data.visual_data = visual_data;
-  data.num_tabs_in_group = 1;
-  data.is_sharing_group = true;
-
-  tabs::TabGroupTabData tab;
-  tab.title = u"Tab 1";
-  tab.last_committed_url = GURL("https://google.com");
-  data.tab_data.push_back(tab);
-
-  EXPECT_CALL(delegate, GetTabGroupData())
-      .WillRepeatedly(testing::ReturnRef(data));
-  header->OnDataChanged(data);
-
-#if BUILDFLAG(IS_MAC)
-  std::u16string expected_acc_text =
-      u"Shared group Group Title - 1 Tab, \u2022  Tab 1 - Expanded";
-#else
-  std::u16string expected_acc_text =
-      u"Shared group Group Title - 1 tab, \u2022  Tab 1 - Expanded";
 #endif
 
   EXPECT_EQ(header->GetViewAccessibility().GetCachedName(), expected_acc_text);
@@ -1644,6 +1622,7 @@ TEST_F(TabGroupHeaderViewTest,
 
   tab_groups::TabGroupVisualData visual_data(
       u"\U0001F60A", tab_groups::TabGroupColorId::kBlue, false);
+  delegate.default_tab_group_data_.visual_data = visual_data;
   auto header = std::make_unique<TabGroupHeaderView>(
       delegate, TabStripOrientation::kHorizontal, nullptr, &visual_data);
 
@@ -1771,4 +1750,265 @@ TEST_F(TabGroupHeaderViewTest, HeaderAccessibilityProperties) {
   EXPECT_TRUE(collapsed_node_data.HasState(ax::mojom::State::kEditable));
   EXPECT_TRUE(collapsed_node_data.HasState(ax::mojom::State::kCollapsed));
   EXPECT_FALSE(collapsed_node_data.HasState(ax::mojom::State::kExpanded));
+}
+
+TEST_F(TabGroupHeaderViewTest, AgentIconRenderedInHorizontalAndVerticalModes) {
+  for (TabStripOrientation orientation :
+       {TabStripOrientation::kHorizontal, TabStripOrientation::kVertical}) {
+    MockDelegate delegate;
+    tab_groups::TabGroupVisualData visual_data(
+        u"Agent", tab_groups::TabGroupColorId::kBlue, /*is_collapsed=*/false);
+    tabs::MockTabGroup mock_tab_group(
+        nullptr, tab_groups::TabGroupId::GenerateNew(), visual_data);
+    ON_CALL(delegate, GetTabGroup())
+        .WillByDefault(testing::ReturnRef(mock_tab_group));
+
+    std::unique_ptr<views::Widget> widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+        delegate, orientation, nullptr, &visual_data));
+    widget->Show();
+
+    tabs::TabGroupData data;
+    data.visual_data = visual_data;
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+
+    views::ImageView* icon = header->sync_icon_for_testing();
+    ASSERT_NE(nullptr, icon);
+    EXPECT_FALSE(icon->GetVisible());
+    const int width_without_icon = header->CalculatePreferredSize({}).width();
+
+    // Setting a raster agent icon makes it visible at 16x16 and expands the
+    // preferred width.
+    SkBitmap raster_bitmap;
+    raster_bitmap.allocN32Pixels(24, 24);
+    raster_bitmap.eraseColor(SK_ColorBLUE);
+    data.agent_icon = ui::ImageModel::FromImageSkia(
+        gfx::ImageSkia::CreateFrom1xBitmap(raster_bitmap));
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_FALSE(icon->GetImageModel().IsVectorIcon());
+    EXPECT_EQ(gfx::Size(16, 16), icon->GetImageBounds().size());
+    EXPECT_GT(header->CalculatePreferredSize({}).width(), width_without_icon);
+
+    // Focus-switch animations apply `content_opacity` to raster agent icons.
+    header->SetFocusAnimationState(
+        {.content_opacity = 0.5f,
+         .blend_color_id = tab_groups::TabGroupColorId::kBlue});
+    const gfx::ImageSkia faded_image =
+        icon->GetImageModel().Rasterize(header->GetColorProvider());
+    ASSERT_FALSE(faded_image.isNull());
+    EXPECT_LT(SkColorGetA(faded_image.bitmap()->getColor(0, 0)),
+              SK_AlphaOPAQUE);
+    header->SetFocusAnimationState({});
+
+    // Untitled horizontal headers drop trailing margin on the leading icon.
+    if (orientation == TabStripOrientation::kHorizontal) {
+      data.visual_data = tab_groups::TabGroupVisualData(
+          u"", tab_groups::TabGroupColorId::kBlue, /*is_collapsed=*/false);
+      delegate.default_tab_group_data_ = data;
+      header->OnDataChanged(data);
+      const auto* margins = icon->GetProperty(views::kMarginsKey);
+      ASSERT_NE(nullptr, margins);
+      EXPECT_EQ(0, margins->right());
+      data.visual_data = visual_data;
+    }
+
+    // Vector icons (e.g. placeholder extension icon) are resolved at 16x16 and
+    // recolored to the chip's foreground color.
+    data.agent_icon =
+        ui::ImageModel::FromVectorIcon(views::kCloseIcon, ui::kColorIcon);
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+    EXPECT_TRUE(icon->GetVisible());
+    EXPECT_TRUE(icon->GetImageModel().IsVectorIcon());
+    EXPECT_EQ(gfx::Size(16, 16), icon->GetImageModel().Size());
+    EXPECT_NE(ui::ColorVariant(ui::kColorIcon),
+              icon->GetImageModel().GetVectorIcon().color());
+    EXPECT_EQ(header->title_label_for_testing()->GetEnabledColor(),
+              icon->GetImageModel().GetVectorIcon().color().ResolveToSkColor(
+                  header->GetColorProvider()));
+
+    // Ephemeral Focus Mode groups omit the agent icon even when set in data.
+    mock_tab_group.SetIsEphemeral(true);
+    header->OnDataChanged(data);
+    EXPECT_FALSE(icon->GetVisible());
+    mock_tab_group.SetIsEphemeral(false);
+    header->OnDataChanged(data);
+    EXPECT_TRUE(icon->GetVisible());
+
+    // Clearing the agent icon hides the view and restores preferred width.
+    data.agent_icon = ui::ImageModel();
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+    EXPECT_FALSE(icon->GetVisible());
+    EXPECT_EQ(width_without_icon, header->CalculatePreferredSize({}).width());
+  }
+}
+
+TEST_F(TabGroupHeaderViewTest, AgentGroupUsesBlueGradientBackground) {
+  base::ScopedClosureRunner reset_color_provider(
+      base::BindOnce(&ui::ColorProviderManager::ResetForTesting));
+  ui::ColorProviderManager::Get().AppendColorProviderInitializer(
+      base::BindRepeating(
+          [](ui::ColorProvider* provider, const ui::ColorProviderKey&) {
+            ui::ColorMixer& mixer = provider->AddMixer();
+            mixer[kColorTabGroupAgentHeaderBackgroundGradientStart] = {
+                SkColorSetRGB(0x7C, 0xAC, 0xF8)};
+            mixer[kColorTabGroupAgentHeaderBackgroundGradientEnd] = {
+                SkColorSetRGB(0xA8, 0xC7, 0xFA)};
+            mixer[kColorTabGroupAgentHeaderForeground] = {
+                SkColorSetRGB(0x20, 0x21, 0x24)};
+            mixer[kColorTabGroupTabStripFrameActiveRed] = {
+                SkColorSetRGB(0xB3, 0x26, 0x1E)};
+            mixer[kColorTabGroupTabStripFrameInactiveRed] = {
+                SkColorSetRGB(0xB3, 0x26, 0x1E)};
+          }));
+
+  for (TabStripOrientation orientation :
+       {TabStripOrientation::kHorizontal, TabStripOrientation::kVertical}) {
+    MockDelegate delegate;
+    tab_groups::TabGroupVisualData visual_data(
+        u"Q4 Launch", tab_groups::TabGroupColorId::kRed,
+        /*is_collapsed=*/false);
+
+    std::unique_ptr<views::Widget> widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    auto* header = widget->SetContentsView(std::make_unique<TabGroupHeaderView>(
+        delegate, orientation, nullptr, &visual_data));
+    header->SetBounds(0, 0, 120, 24);
+
+    tabs::TabGroupData data;
+    data.visual_data = visual_data;
+    data.agent_icon = ui::ImageModel::FromImage(gfx::test::CreateImage(16, 16));
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+
+    ASSERT_NE(nullptr, header->background());
+    const ui::ColorProvider* cp = header->GetColorProvider();
+    ASSERT_NE(nullptr, cp);
+    const SkColor start_color =
+        cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart);
+    const SkColor end_color =
+        cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientEnd);
+    ASSERT_NE(start_color, end_color);
+    EXPECT_EQ(cp->GetColor(kColorTabGroupAgentHeaderForeground),
+              header->title_label_for_testing()->GetEnabledColor());
+
+    {
+      gfx::Canvas canvas(header->size(), 1.0f, /*is_opaque=*/false);
+      header->background()->Paint(&canvas, header);
+      const SkBitmap bitmap = canvas.GetBitmap();
+      EXPECT_EQ(start_color, bitmap.getColor(8, 3));
+      EXPECT_EQ(end_color, bitmap.getColor(111, 20));
+      const SkColor mid_color = bitmap.getColor(60, 12);
+      EXPECT_NE(start_color, mid_color);
+      EXPECT_NE(end_color, mid_color);
+    }
+
+    // Focus color-blend animations fall back to a blended solid background
+    // and matching max-contrast foreground.
+    TabGroupFocusAnimationState blend_state;
+    blend_state.blend_color_id = tab_groups::TabGroupColorId::kRed;
+    blend_state.color_blend = 1.0f;
+    header->SetFocusAnimationState(blend_state);
+    {
+      gfx::Canvas canvas(header->size(), 1.0f, /*is_opaque=*/false);
+      header->background()->Paint(&canvas, header);
+      const SkBitmap bitmap = canvas.GetBitmap();
+      EXPECT_EQ(bitmap.getColor(8, 3), bitmap.getColor(111, 20));
+      EXPECT_NE(start_color, bitmap.getColor(8, 3));
+      EXPECT_NE(cp->GetColor(kColorTabGroupAgentHeaderForeground),
+                header->title_label_for_testing()->GetEnabledColor());
+    }
+    header->SetFocusAnimationState(TabGroupFocusAnimationState{});
+
+    // Clearing the agent icon restores the solid group color background.
+    data.agent_icon = ui::ImageModel();
+    delegate.default_tab_group_data_ = data;
+    header->OnDataChanged(data);
+    {
+      gfx::Canvas canvas(header->size(), 1.0f, /*is_opaque=*/false);
+      header->background()->Paint(&canvas, header);
+      const SkBitmap bitmap = canvas.GetBitmap();
+      EXPECT_EQ(bitmap.getColor(8, 3), bitmap.getColor(111, 20));
+      EXPECT_NE(start_color, bitmap.getColor(8, 3));
+    }
+
+    // Blending a regular group toward an agent group resolves the target color
+    // to the agent gradient start rather than the agent group's underlying
+    // TabGroupColorId.
+    TabGroupFocusAnimationState blend_to_agent;
+    blend_to_agent.blend_color_id = tab_groups::TabGroupColorId::kRed;
+    blend_to_agent.blend_is_agent = true;
+    blend_to_agent.color_blend = 1.0f;
+    header->SetFocusAnimationState(blend_to_agent);
+    {
+      gfx::Canvas canvas(header->size(), 1.0f, /*is_opaque=*/false);
+      header->background()->Paint(&canvas, header);
+      const SkBitmap bitmap = canvas.GetBitmap();
+      EXPECT_EQ(start_color, bitmap.getColor(8, 3));
+      EXPECT_EQ(start_color, bitmap.getColor(111, 20));
+    }
+    header->SetFocusAnimationState(TabGroupFocusAnimationState{});
+  }
+}
+
+TEST_F(TabGroupHeaderViewTest, UnfocusButtonMatchesAgentGroupColor) {
+  base::ScopedClosureRunner reset_color_provider(
+      base::BindOnce(&ui::ColorProviderManager::ResetForTesting));
+  ui::ColorProviderManager::Get().AppendColorProviderInitializer(
+      base::BindRepeating(
+          [](ui::ColorProvider* provider, const ui::ColorProviderKey&) {
+            ui::ColorMixer& mixer = provider->AddMixer();
+            mixer[kColorTabGroupAgentHeaderBackgroundGradientStart] = {
+                SkColorSetRGB(0x7C, 0xAC, 0xF8)};
+            mixer[kColorTabGroupAgentHeaderForeground] = {
+                SkColorSetRGB(0x20, 0x21, 0x24)};
+            mixer[kColorTabGroupTabStripFrameActiveRed] = {
+                SkColorSetRGB(0xB3, 0x26, 0x1E)};
+            mixer[kColorTabGroupTabStripFrameInactiveRed] = {
+                SkColorSetRGB(0xB3, 0x26, 0x1E)};
+          }));
+
+  MockDelegate unfocus_delegate;
+  std::unique_ptr<views::Widget> widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  views::View* container =
+      widget->SetContentsView(std::make_unique<views::View>());
+  container->SetBounds(0, 0, 200, 100);
+  auto* button =
+      container->AddChildView(std::make_unique<TabGroupUnfocusButton>(
+          unfocus_delegate, TabStripOrientation::kHorizontal));
+  // Position away from (0, 0) so the default test cursor does not hover it.
+  button->SetBounds(50, 50, 80, 24);
+  EXPECT_FALSE(button->IsMouseHovered());
+
+  button->SetGroupColorData(tab_groups::TabGroupColorId::kRed,
+                            /*is_ephemeral=*/false, /*is_agent=*/true);
+  ASSERT_NE(nullptr, button->background());
+  const ui::ColorProvider* cp = button->GetColorProvider();
+  ASSERT_NE(nullptr, cp);
+  EXPECT_EQ(cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart),
+            button->background()->color().ResolveToSkColor(cp));
+  EXPECT_EQ(cp->GetColor(kColorTabGroupAgentHeaderForeground),
+            button->GetCurrentTextColor());
+
+  button->SetGroupColorData(tab_groups::TabGroupColorId::kRed,
+                            /*is_ephemeral=*/false, /*is_agent=*/false);
+  EXPECT_NE(cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart),
+            button->background()->color().ResolveToSkColor(cp));
+
+  // Blending a regular group's Unfocus button toward an agent group resolves
+  // the blend target to the agent color rather than the hidden red color.
+  TabGroupFocusAnimationState blend_to_agent;
+  blend_to_agent.blend_color_id = tab_groups::TabGroupColorId::kRed;
+  blend_to_agent.blend_is_agent = true;
+  blend_to_agent.color_blend = 1.0f;
+  button->SetFocusAnimationState(blend_to_agent);
+  EXPECT_EQ(cp->GetColor(kColorTabGroupAgentHeaderBackgroundGradientStart),
+            button->background()->color().ResolveToSkColor(cp));
+  button->SetFocusAnimationState(TabGroupFocusAnimationState{});
 }

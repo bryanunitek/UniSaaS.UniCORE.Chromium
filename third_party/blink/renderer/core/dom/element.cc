@@ -34,6 +34,7 @@
 #include <ranges>
 #include <utility>
 
+#include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
 #include "cc/input/snap_selection_strategy.h"
@@ -112,6 +113,7 @@
 #include "third_party/blink/renderer/core/css/resolver/style_resolver_state.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver_stats.h"
 #include "third_party/blink/renderer/core/css/scroll_target_group_scope.h"
+#include "third_party/blink/renderer/core/css/selector_checker.h"
 #include "third_party/blink/renderer/core/css/selector_query.h"
 #include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/css/style_containment_scope.h"
@@ -340,6 +342,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/text/text_position.h"
+#include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "ui/accessibility/ax_mode.h"
 #include "ui/gfx/geometry/rect_conversions.h"
@@ -348,6 +351,38 @@
 namespace blink {
 
 namespace {
+
+// Returns true if changing `name` (an element-reflection attribute) on an
+// element with `interestfor` can affect accessibility issue checks.
+bool IsInterestForAccessibilityIssueReflectionAttr(const QualifiedName& name) {
+  return name == html_names::kCommandforAttr ||
+         name == html_names::kPopovertargetAttr ||
+         name == html_names::kAriaDetailsAttr;
+}
+
+// Returns true if changing `name` (a non-reflection attribute) on an element
+// with `interestfor` can affect accessibility issue checks.
+bool IsInterestForAccessibilityIssueOtherAttr(const QualifiedName& name) {
+  return name == html_names::kCommandAttr ||
+         name == html_names::kAriaExpandedAttr ||
+         name == html_names::kDisabledAttr || name == html_names::kHrefAttr;
+}
+
+void ScheduleInterestForAccessibilityIssueCheck(Element& element) {
+  const bool has_popover_invoker_attr =
+      element.FastHasAttribute(html_names::kCommandforAttr) ||
+      element.FastHasAttribute(html_names::kPopovertargetAttr);
+  if (!element.isConnected() ||
+      !element.FastHasAttribute(html_names::kInterestforAttr) ||
+      !has_popover_invoker_attr) {
+    return;
+  }
+  if (auto* invoker_data = element.GetInvokerData();
+      invoker_data && invoker_data->DidReportInterestForPopoverInvokerIssue()) {
+    return;
+  }
+  element.GetDocument().ScheduleAccessibilityIssueCheck(element);
+}
 
 class [[nodiscard]] DisplayLockStyleScope {
   STACK_ALLOCATED();
@@ -359,13 +394,10 @@ class [[nodiscard]] DisplayLockStyleScope {
   }
 
   ~DisplayLockStyleScope() {
-    if (auto* context = element_->GetDisplayLockContext()) {
-      if (did_update_children_) {
-        context->DidStyleChildren();
-        if (auto* document_rules = DocumentSpeculationRules::FromIfExists(
-                element_->GetDocument())) {
-          document_rules->DidStyleChildren(element_);
-        }
+    if (did_update_children_ && element_->GetDisplayLockContext()) {
+      if (auto* document_rules =
+              DocumentSpeculationRules::FromIfExists(element_->GetDocument())) {
+        document_rules->DidStyleChildren(element_);
       }
     }
   }
@@ -375,6 +407,11 @@ class [[nodiscard]] DisplayLockStyleScope {
     // state may changes after self-style calculation ShouldStyle(children).
     auto* context = element_->GetDisplayLockContext();
     return !context || context->ShouldStyleChildren();
+  }
+  void WillUpdateChildStyle() {
+    if (auto* context = element_->GetDisplayLockContext()) {
+      context->WillStyleChildren();
+    }
   }
   void DidUpdateChildStyle() { did_update_children_ = true; }
   // Returns true if the element was force unlocked due to missing requirements.
@@ -1506,6 +1543,12 @@ void Element::SetElementAttribute(const QualifiedName& name, Element* element) {
   }
   result.stored_value->value->insert(element);
 
+  if (name == html_names::kInterestforAttr ||
+      (IsInterestForAccessibilityIssueReflectionAttr(name) &&
+       FastHasAttribute(html_names::kInterestforAttr))) {
+    ScheduleInterestForAccessibilityIssueCheck(*this);
+  }
+
   if (isConnected()) {
     if (AXObjectCache* cache = GetDocument().ExistingAXObjectCache()) {
       cache->HandleAttributeChanged(name, this);
@@ -2231,7 +2274,19 @@ void Element::HandleFocusEventsForInterestFor(FocusEvent* focus_event) {
   }
   const AtomicString& type = focus_event->type();
   if (type == event_type_names::kFocusin) {
-    HandleInterestForHoverOrFocus(InterestSource::kFocus);
+    bool is_focus_visible = true;
+    if (RuntimeEnabledFeatures::InterestForFocusVisibleOnlyEnabled()) {
+      const Element* focused_element =
+          focus_event->RawTarget()
+              ? DynamicTo<Element>(focus_event->RawTarget()->ToNode())
+              : nullptr;
+      is_focus_visible =
+          focused_element &&
+          SelectorChecker::MatchesFocusVisiblePseudoClass(*focused_element);
+    }
+    HandleInterestForHoverOrFocus(is_focus_visible
+                                      ? InterestSource::kFocus
+                                      : InterestSource::kFocusNonVisible);
   } else if (type == event_type_names::kFocusout) {
     HandleInterestForHoverOrFocus(InterestSource::kBlur);
   }
@@ -4074,7 +4129,16 @@ void Element::AttributeChanged(const AttributeModificationParams& params) {
         // ensure it doesn't have interest.
         ChangeInterestState(InterestForElement(), InterestState::kNoInterest);
       }
+      if (!params.new_value.IsNull()) {
+        ScheduleInterestForAccessibilityIssueCheck(*this);
+      }
+    } else if (IsInterestForAccessibilityIssueReflectionAttr(name) &&
+               FastHasAttribute(html_names::kInterestforAttr)) {
+      ScheduleInterestForAccessibilityIssueCheck(*this);
     }
+  } else if (IsInterestForAccessibilityIssueOtherAttr(name) &&
+             FastHasAttribute(html_names::kInterestforAttr)) {
+    ScheduleInterestForAccessibilityIssueCheck(*this);
   }
 }
 
@@ -4401,6 +4465,9 @@ Node::InsertionNotificationRequest Element::InsertedInto(
   }
 
   if (isConnected()) {
+    if (FastHasAttribute(html_names::kInterestforAttr)) {
+      ScheduleInterestForAccessibilityIssueCheck(*this);
+    }
     if (NodeRareData* rare_data = RareData()) {
       if (ElementIntersectionObserverData* observer_data =
               rare_data->IntersectionObserverData()) {
@@ -4582,7 +4649,13 @@ const gfx::Transform* Element::GetCanvasTransform() const {
 
 const gfx::Transform* Element::GetUsedCanvasTransform() const {
   const gfx::Transform* transform = GetCanvasTransform();
-  return transform && CanvasForDrawing() ? transform : nullptr;
+  if (!transform) {
+    return nullptr;
+  }
+  const LayoutObject* layout_object = GetLayoutObject();
+  return layout_object && layout_object->CanvasForDrawingLayoutObject()
+             ? transform
+             : nullptr;
 }
 
 void Element::SetCanvasTransform(const gfx::Transform& transform) {
@@ -4612,8 +4685,16 @@ FloatClipRect Element::GetCanvasClip() const {
 }
 
 FloatClipRect Element::GetUsedCanvasClip() const {
+  // Fast-path when no clip is set to avoid walking ancestors in
+  // `CanvasForDrawingLayoutObject()`.
   FloatClipRect clip = GetCanvasClip();
-  return !clip.IsInfinite() && CanvasForDrawing() ? clip : FloatClipRect();
+  if (clip.IsInfinite()) {
+    return clip;
+  }
+  const LayoutObject* layout_object = GetLayoutObject();
+  return layout_object && layout_object->CanvasForDrawingLayoutObject()
+             ? clip
+             : FloatClipRect();
 }
 
 void Element::SetCanvasClip(const FloatClipRect& clip) {
@@ -4793,16 +4874,24 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
 
 void Element::AttachColumnPseudoElements(AttachContext& context) {
   if (const ColumnPseudoElementsVector* columns = GetColumnPseudoElements()) {
+    const auto* initial_data = columns->data();
+    const wtf_size_t initial_size = columns->size();
     for (ColumnPseudoElement* column : *columns) {
       column->AttachLayoutTree(context);
+      CHECK_EQ(columns->data(), initial_data);
+      CHECK_EQ(columns->size(), initial_size);
     }
   }
 }
 
 void Element::DetachColumnPseudoElements(DetachReason reason) {
   if (const ColumnPseudoElementsVector* columns = GetColumnPseudoElements()) {
+    const auto* initial_data = columns->data();
+    const wtf_size_t initial_size = columns->size();
     for (ColumnPseudoElement* column : *columns) {
       column->DetachLayoutTree(reason);
+      CHECK_EQ(columns->data(), initial_data);
+      CHECK_EQ(columns->size(), initial_size);
     }
   }
 }
@@ -5090,6 +5179,17 @@ void Element::AttachLayoutTree(AttachContext& context) {
 
 void Element::DetachLayoutTree(DetachReason reason) {
   const bool is_removing = reason == DetachReason::kRemove;
+  const bool is_removing_or_moving =
+      reason != DetachReason::kReattach ||
+      !RuntimeEnabledFeatures::MoveBeforeEagerDetachLayoutTreeEnabled();
+  if (is_removing_or_moving) {
+    if (const ComputedStyle* old_style = GetComputedStyle()) {
+      if (old_style->GetCounterDirectives() || old_style->ContainsStyle() ||
+          PseudoElementStylesAffectCounters()) {
+        GetDocument().GetStyleEngine().MarkCountersDirty();
+      }
+    }
+  }
   // Pseudo-elements that may have child pseudo-elements (such as ::column) must
   // be cleared before clearing the rare data vector below.
   ClearColumnPseudoElements();
@@ -5098,6 +5198,8 @@ void Element::DetachLayoutTree(DetachReason reason) {
     if (is_removing) {
       DetachOverscroll();
       data->ClearPseudoElements();
+      // Re-fetch RareData() in case ClearPseudoElements() reallocated it.
+      data = RareData();
       if (ContainerQueryData* cq_data = data->GetContainerQueryData()) {
         if (cq_data->SkippedStyleRecalc()) {
           // We may not revisit a skipped container style recalc if a
@@ -5110,7 +5212,6 @@ void Element::DetachLayoutTree(DetachReason reason) {
         data->ClearContainerQueryData();
       }
       data->ClearOutOfFlowData();
-      data->RemoveScrollMarkerGroupData();
     } else if (data->GetOutOfFlowData()) {
       GetDocument()
           .GetStyleEngine()
@@ -5167,6 +5268,26 @@ void Element::DetachLayoutTree(DetachReason reason) {
   DetachSucceedingPseudoElements(reason);
   DetachTransitionPseudoElements(reason);
 
+  if (is_removing_or_moving) {
+    if (const ComputedStyle* old_style = GetComputedStyle()) {
+      if (old_style->ContainsStyle()) {
+        if (StyleContainmentScopeTree* tree =
+                GetDocument().GetStyleEngine().GetStyleContainmentScopeTree()) {
+          tree->RemoveScopeForElement(*this);
+        }
+      }
+      if (!old_style->ScrollTargetGroupNone()) {
+        if (ScrollTargetGroupScopeTree* tree =
+                GetDocument()
+                    .GetStyleEngine()
+                    .GetScrollTargetGroupScopeTree()) {
+          tree->RemoveScopeForElement(*this);
+        }
+      }
+    }
+    RemoveScrollTargetGroupData();
+  }
+
   if (is_removing) {
     UpdateCallbackSelectors(GetComputedStyle(), nullptr);
     NotifyIfMatchedDocumentRulesSelectorsChanged(GetComputedStyle(), nullptr);
@@ -5184,7 +5305,7 @@ void Element::DetachLayoutTree(DetachReason reason) {
   }
 
   if (context) {
-    context->DetachLayoutTree();
+    context->DetachLayoutTree(reason);
   }
 }
 
@@ -5290,6 +5411,9 @@ const ComputedStyle* Element::StyleForLayoutObject(
     // animated property flipped back to the old style with no change as the
     // result.
     DCHECK(GetDocument().GetStyleEngine().InInterleavedStyleRecalc() ||
+           GetDocument()
+               .GetDisplayLockDocumentState()
+               .InContainmentValidationRetry() ||
            PostStyleUpdateScope::InPendingPseudoUpdate() ||
            (GetDocument().View() && GetDocument().View()->IsBeingAutoSized()) ||
            element_animations->CssAnimations().PendingUpdate().IsEmpty());
@@ -5608,6 +5732,7 @@ void Element::RecalcStyle(const StyleRecalcChange change,
       MarkAncestorsWithChildNeedsReattachLayoutTree();
     }
   }
+  display_lock_style_scope.WillUpdateChildStyle();
   StyleRecalcContext layout_sibling_recalc_context = child_recalc_context;
   if (!IsDocumentElement()) {
     // The ::scroll-marker-group/::scroll-button() box is a sibling of its
@@ -6361,8 +6486,9 @@ StyleRecalcChange Element::RecalcOwnStyle(
     //
     // This means that during LayoutObject::SetStyle the parent may be null, but
     // typically we only need some additional nullptr checks to make this safe.
+    const ComputedStyle& old_layout_style = layout_object->Style();
     const bool needs_reinsert =
-        ComputedStyle::NeedsReinsertLayoutTree(*old_style, *layout_style);
+        ComputedStyle::NeedsReinsertLayoutTree(old_layout_style, *layout_style);
     if (needs_reinsert) {
       CHECK_EQ(apply_changes, LayoutObject::ApplyStyleChanges::kYes);
       layout_object->Remove();
@@ -6372,7 +6498,7 @@ StyleRecalcChange Element::RecalcOwnStyle(
       LayoutTreeBuilderTraversal::ParentLayoutObject(*this)->AddChild(
           layout_object,
           LayoutTreeBuilderTraversal::NextSiblingLayoutObject(*this));
-      layout_object->UpdateAfterReinsert(*old_style);
+      layout_object->UpdateAfterReinsert(old_layout_style);
     }
   }
 
@@ -6530,8 +6656,12 @@ void Element::RebuildPseudoElementLayoutTree(
 void Element::RebuildColumnLayoutTrees(
     WhitespaceAttacher& whitespace_attacher) {
   if (const ColumnPseudoElementsVector* columns = GetColumnPseudoElements()) {
+    const auto* initial_data = columns->data();
+    const wtf_size_t initial_size = columns->size();
     for (ColumnPseudoElement* column : *columns) {
       RebuildLayoutTreeForChild(column, whitespace_attacher);
+      CHECK_EQ(columns->data(), initial_data);
+      CHECK_EQ(columns->size(), initial_size);
     }
   }
 }
@@ -7068,13 +7198,19 @@ void Element::UpdateAncestorWithDirAuto(UpdateAncestorTraversal traversal) {
     // Directionality mostly operates on the node tree rather than the
     // flat tree.  However, a <slot>'s dir=auto is affected by its
     // assigned nodes.
-    if (HTMLSlotElement* slot = element_to_adjust->AssignedSlot()) {
-      if (slot->HasDirectionAuto() &&
-          slot->CalculateAndAdjustAutoDirectionality()) {
-        SetNeedsStyleRecalc(kLocalStyleChange,
-                            StyleChangeReasonForTracing::Create(
-                                style_change_reason::kPseudoClass));
-        slot->PseudoStateChanged(CSSSelector::kPseudoDir);
+    // Defer when slot assignment is dirty so DOM insertion does not trigger
+    // recalc; SlotAssignment::ApplySideEffects() updates slot dir=auto later.
+    if (ShadowRoot* shadow_root = element_to_adjust->ShadowRootOfParent();
+        shadow_root && !shadow_root->NeedsSlotAssignmentRecalc()) {
+      if (HTMLSlotElement* slot =
+              element_to_adjust->AssignedSlotWithoutRecalc()) {
+        if (slot->HasDirectionAuto() &&
+            slot->CalculateAndAdjustAutoDirectionality()) {
+          SetNeedsStyleRecalc(kLocalStyleChange,
+                              StyleChangeReasonForTracing::Create(
+                                  style_change_reason::kPseudoClass));
+          slot->PseudoStateChanged(CSSSelector::kPseudoDir);
+        }
       }
     }
     // And the values of many text form controls influence dir=auto on
@@ -13599,6 +13735,29 @@ Element* InterestAncestor(Element& element) {
   return nullptr;
 }
 
+// Returns true if `node` is `ancestor` or a descendant of `ancestor` along the
+// `InterestAncestor()` chain (crossing flat-tree and iframe boundaries).
+bool IsInterestDescendantOf(Element& node, const Element& ancestor) {
+  for (Element* el = &node; el; el = InterestAncestor(*el)) {
+    if (el == &ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Returns true if interest in `invoker` is currently maintained by focus on
+// `invoker` or within its active interest target chain.
+bool HasActiveFocusInterest(Element& invoker) {
+  if (invoker.HasFocusWithin()) {
+    return true;
+  }
+  if (Element* focused = invoker.GetDocument().FocusedElement()) {
+    return AllSourceInterestInvokers(*focused).Contains(&invoker);
+  }
+  return false;
+}
+
 }  // namespace
 
 // Mechanics of `interestfor` invokers ("interest invokers"):
@@ -13638,6 +13797,32 @@ void Element::HandleInterestForHoverOrFocus(InterestSource source,
       break;
     }
     element->ScheduleInterestChangesIfNeeded(source);
+    if (source == InterestSource::kHover) {
+      // If hovering moves between an [interestfor] element and its
+      // ::interest-button while an interest-invoked popover is already open
+      // and anchored to one of them, re-anchor the popover to whichever of
+      // the two is currently hovered. Skip re-anchoring when hovering inside
+      // a descendant popover so moving onto the popover keeps its anchor.
+      if (Element* interest_button =
+              element->GetPseudoElement(kPseudoIdInterestButton)) {
+        if (auto* popover =
+                DynamicTo<HTMLElement>(element->InterestForElement());
+            popover && popover->popoverOpen() &&
+            popover->SourceInterestInvoker() == element &&
+            popover->GetPopoverData()->invokedVia() ==
+                PopoverInvokedVia::kInterest) {
+          Element* desired_anchor =
+              this == interest_button ? interest_button : element;
+          Element* current_anchor = popover->implicitAnchor();
+          if ((current_anchor == element ||
+               current_anchor == interest_button) &&
+              (this == interest_button ||
+               !IsInterestDescendantOf(*this, *popover))) {
+            popover->SetImplicitAnchor(desired_anchor);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -13651,6 +13836,15 @@ void Element::ScheduleInterestChangesIfNeeded(InterestSource source) {
           upstream_data->ActiveInterestTarget() == this &&
           upstream_invoker->GetInvokerData()->GetInterestState() !=
               InterestState::kNoInterest));
+  if (source == InterestSource::kFocusNonVisible) {
+    if (invoker_data) [[unlikely]] {
+      invoker_data->SetSuppressNextFocusInterest(false);
+    }
+    for (Member<Element> upstream : AllSourceInterestInvokers(*this)) {
+      upstream->GetInvokerData()->CancelInterestLostTask();
+    }
+    return;
+  }
   if (source == InterestSource::kHover || source == InterestSource::kFocus) {
     bool suppress_focus_interest = false;
     if (invoker_data) [[unlikely]] {
@@ -13681,13 +13875,21 @@ void Element::ScheduleInterestChangesIfNeeded(InterestSource source) {
     if (invoker_data) [[unlikely]] {
       // This is an interest invoker which was just de-hovered or blurred.
       // Cancel any pending InterestGained tasks, and (if the invoker already
-      // has interest) schedule an InterestLost task.
+      // has interest) schedule an InterestLost task, unless focus still
+      // maintains interest when de-hovering.
       invoker_data->CancelInterestGainedTask();
-      if (invoker_data->GetInterestState() == InterestState::kFullInterest) {
+      if (invoker_data->GetInterestState() == InterestState::kFullInterest &&
+          (source != InterestSource::kDeHover ||
+           !HasActiveFocusInterest(*this))) {
         ScheduleInterestLostTask();
       }
     }
     for (Member<Element> upstream : AllSourceInterestInvokers(*this)) {
+      if (upstream->GetInterestState() != InterestState::kFullInterest ||
+          (source == InterestSource::kDeHover &&
+           HasActiveFocusInterest(*upstream))) {
+        continue;
+      }
       // This is the target of an interest invoker, which was just de-hovered or
       // blurred. Schedule an InterestLost task.
       upstream->ScheduleInterestLostTask();
@@ -13816,10 +14018,25 @@ void Element::UpdateTransitionPseudoElements(
     return;
   }
 
+  // Intervening UpdatePseudoElement() / UpdateTransitionPseudoElements() calls
+  // can trigger re-entrant work that ends the transition, so re-validate before
+  // continuing to sibling or child pseudo-elements.
+  auto ShouldStopUpdatingPseudos = [&]() {
+    return ViewTransitionUtils::GetTransition(*this) != transition ||
+           !transition->IsGeneratingPseudo(*transition_pseudo);
+  };
+
   switch (GetPseudoId()) {
     case kPseudoIdViewTransition: {
-      for (const AtomicString& name :
-           transition_pseudo->GetViewTransitionNames()) {
+      // Snapshot the names before iterating in case re-entrant work during
+      // UpdatePseudoElement() ends the transition and frees
+      // `view_transition_names_`.
+      const Vector<AtomicString> names(
+          transition_pseudo->GetViewTransitionNames());
+      for (const AtomicString& name : names) {
+        if (ShouldStopUpdatingPseudos()) {
+          break;
+        }
         bool had_group = !!GetPseudoElement(kPseudoIdViewTransitionGroup, name);
         const AtomicString& containing_group_name =
             transition_pseudo->GetContainingGroupName(name);
@@ -13842,8 +14059,12 @@ void Element::UpdateTransitionPseudoElements(
     }
 
     case kPseudoIdViewTransitionGroupChildren: {
-      for (const AtomicString& name :
-           transition_pseudo->GetViewTransitionNames()) {
+      const Vector<AtomicString> names(
+          transition_pseudo->GetViewTransitionNames());
+      for (const AtomicString& name : names) {
+        if (ShouldStopUpdatingPseudos()) {
+          break;
+        }
         if (transition_pseudo->GetContainingGroupName(name) ==
             transition_pseudo->view_transition_name()) {
           bool had_group =
@@ -13871,6 +14092,9 @@ void Element::UpdateTransitionPseudoElements(
       if (image_pair && !had_image_pair) {
         image_pair->UpdateTransitionPseudoElements(style_recalc_change,
                                                    style_recalc_context);
+      }
+      if (ShouldStopUpdatingPseudos()) {
+        break;
       }
       bool has_nested_groups = false;
       for (const AtomicString& name :
@@ -13902,6 +14126,9 @@ void Element::UpdateTransitionPseudoElements(
           transition_pseudo->view_transition_name();
       UpdatePseudoElement(kPseudoIdViewTransitionOld, style_recalc_change,
                           style_recalc_context, group_name);
+      if (ShouldStopUpdatingPseudos()) {
+        break;
+      }
       UpdatePseudoElement(kPseudoIdViewTransitionNew, style_recalc_change,
                           style_recalc_context, group_name);
       break;

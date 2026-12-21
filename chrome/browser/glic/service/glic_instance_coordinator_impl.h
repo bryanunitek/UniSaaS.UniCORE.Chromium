@@ -114,7 +114,8 @@ class GlicInstanceCoordinatorImpl
   void CancelInvokesOnPanelClose(GlicInstanceImpl* instance,
                                  GlicInvokeError error) override;
   void OnInvoked(mojom::InvocationSource source) override;
-  void OnUserLeftPanel(BrowserWindowInterface& window) override;
+  void OnUserLeftPanel(BrowserWindowInterface& window,
+                       bool closed_by_user) override;
   std::unique_ptr<GlicWebContentsManager> CreateWebContentsManager() override;
   bool SwitchWebTabConversation(GlicInstanceImpl& source_instance,
                                 GlicWebHost& web_host,
@@ -142,9 +143,6 @@ class GlicInstanceCoordinatorImpl
   bool IsAnyPanelShowing() const override;
   bool IsConversationPresent(const std::string& conversation_id) const override;
   bool HasActiveActuationTab(const std::string& conversation_id) const override;
-  bool IsConversationPanelShowingForTab(
-      const std::string& conversation_id,
-      const tabs::TabInterface* tab) const override;
   GlicInstanceCoordinator::ActivateTabResult ActivateTabWithConversation(
       const std::string& conversation_id) override;
   // GlicInstanceCoordinator implementation
@@ -252,7 +250,8 @@ class GlicInstanceCoordinatorImpl
  private:
   // Tells the Wayfinding controller the user left Glic, unless Glic is showing
   // on `window`'s active tab or the window has closed.
-  void MaybeReportUserLeftPanel(base::WeakPtr<BrowserWindowInterface> window);
+  void MaybeReportUserLeftPanel(base::WeakPtr<BrowserWindowInterface> window,
+                                bool closed_by_user);
   void OnProfileReadyStateChanged();
   void RemoveAllInstances(InstanceRemovalReason reason);
   void TransferTabGroupBinding(GlicInstanceImpl& source_instance,
@@ -273,9 +272,9 @@ class GlicInstanceCoordinatorImpl
   // if no such instance exists.
   GlicInstanceImpl* GetInstanceImplForConversationId(
       const std::string& conversation_id) const;
+  // Returns the instance for `conversation_id`, creating it if needed.
   GlicInstanceImpl* GetOrCreateInstanceImplForConversationId(
-      const std::string& conversation_id,
-      const std::optional<std::string>& turn_id);
+      const std::string& conversation_id);
   GlicInstanceImpl* GetOrCreateGlicInstanceImplForTab(tabs::TabInterface* tab);
   GlicInstanceImpl* GetOrCreateInstanceImplForFloaty();
   GlicInstanceImpl* CreateGlicInstance(
@@ -320,7 +319,8 @@ class GlicInstanceCoordinatorImpl
   // `target_total_awake_count`. Instances that are currently showing or
   // actuating are not eligible for hibernation, so if they exceed the target,
   // the limit may be temporarily exceeded.
-  void TrimAwakeInstancesTo(size_t target_total_awake_count);
+  void TrimAwakeInstancesTo(size_t target_total_awake_count,
+                            GlicHibernationReason reason);
 
   // Returns the current count of unhibernated (awake) Glic instances.
   size_t GetAwakeInstancesCount() const;

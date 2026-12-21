@@ -20,8 +20,6 @@
 #include "chrome/browser/glic/host/glic_panel_interaction_util.h"
 #include "chrome/browser/glic/host/glic_theme_util.h"
 #include "chrome/browser/glic/host/guest_util.h"
-#include "chrome/browser/glic/public/features.h"
-#include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/prefs/prefs_tab_helper.h"
@@ -63,36 +61,19 @@ content::WebContents::CreateParams MakeOverlayCreateParams(
 GlicOverlayContentsManager::GlicOverlayContentsManager(
     Profile* profile,
     Delegate* delegate,
-    ObservableValueView<std::optional<mojom::ErrorPanelType>>& error_type,
-    ObservableValueView<GuestState>& guest_state,
-    ObservableValueView<bool>& guest_main_page_loaded)
+    ObservableValueView<std::optional<GuestError>>& blocking_error,
+    ObservableValueView<GuestStatus>& guest_status)
     : profile_(profile),
       delegate_(CHECK_DEREF(delegate)),
-      error_type_(
-          error_type.Observe(this,
-                             &GlicOverlayContentsManager::UpdateOverlayState)),
-      guest_state_(
-          guest_state.Observe(this,
-                              &GlicOverlayContentsManager::UpdateOverlayState)),
-      guest_main_page_loaded_(guest_main_page_loaded.Observe(
+      blocking_error_(blocking_error.Observe(
+          this,
+          &GlicOverlayContentsManager::UpdateOverlayState)),
+      guest_status_(guest_status.Observe(
           this,
           &GlicOverlayContentsManager::UpdateOverlayState)) {}
 
 GlicOverlayContentsManager::~GlicOverlayContentsManager() {
   Observe(nullptr);
-}
-
-// static
-bool GlicOverlayContentsManager::ShouldDisableLoadingOverlay(
-    Profile* profile,
-    bool guest_main_page_loaded) {
-  if (!GetGlicProviderSpec(profile).SupportsSsr()) {
-    return false;
-  }
-  if (features::kGlicShowLoaderUntilMainPageOnload.Get()) {
-    return guest_main_page_loaded;
-  }
-  return true;
 }
 
 content::WebContents* GlicOverlayContentsManager::EnsureWebContents() {
@@ -104,6 +85,8 @@ content::WebContents* GlicOverlayContentsManager::EnsureWebContents() {
   web_contents_ = content::WebContents::Create(
       MakeOverlayCreateParams(profile_, /*initially_hidden=*/false));
   CHECK(web_contents_);
+
+  SetProfileColorProviderSource(profile_, web_contents_.get());
 
   SkColor glic_bg_color =
       GetGlicBackgroundColor(profile_, web_contents_->GetColorProvider());
@@ -177,7 +160,7 @@ mojom::OverlayStatePtr GlicOverlayContentsManager::DetermineOverlayState(
   // overlay is disabled, the guest WebContents is shown and no overlay is
   // needed.
   if (guest_state != GuestState::kLoading ||
-      ShouldDisableLoadingOverlay(profile, guest_main_page_loaded)) {
+      ShouldDisableLoadingOverlayForSsr(profile, guest_main_page_loaded)) {
     return nullptr;
   }
 
@@ -191,13 +174,25 @@ mojom::OverlayStatePtr GlicOverlayContentsManager::DetermineOverlayState(
   return mojom::OverlayState::NewLoading(loading_style);
 }
 
+std::optional<mojom::ErrorPanelType>
+GlicOverlayContentsManager::effective_error_type() const {
+  if (blocking_error_->has_value()) {
+    return (*blocking_error_)->panel_type;
+  }
+  if (guest_status_->error.has_value()) {
+    return guest_status_->error->panel_type;
+  }
+  return std::nullopt;
+}
+
 mojom::OverlayStatePtr GlicOverlayContentsManager::DetermineOverlayState() {
   std::optional<mojom::PanelStateKind> panel_state_kind;
   if (panel_state_) {
     panel_state_kind = (*panel_state_)->kind;
   }
-  return DetermineOverlayState(*error_type_, *guest_state_, panel_state_kind,
-                               profile_, *guest_main_page_loaded_);
+  return DetermineOverlayState(effective_error_type(), guest_status_->state,
+                               panel_state_kind, profile_,
+                               guest_status_->main_page_loaded);
 }
 
 void GlicOverlayContentsManager::UpdateOverlayState() {
@@ -245,7 +240,7 @@ void GlicOverlayContentsManager::DidFinishNavigation(
 
 void GlicOverlayContentsManager::PrimaryMainFrameWasResized(
     bool width_changed) {
-  if (guest_state_ != GuestState::kLoading || !web_contents_ ||
+  if (guest_status_->state != GuestState::kLoading || !web_contents_ ||
       !web_contents_->GetRenderWidgetHostView()) {
     return;
   }
@@ -315,7 +310,7 @@ void GlicOverlayContentsManager::OnClosePanelClicked() {
 }
 
 void GlicOverlayContentsManager::OnShowErrorClicked() {
-  if (error_type_ != mojom::ErrorPanelType::kError ||
+  if (effective_error_type() != mojom::ErrorPanelType::kError ||
       !GlicOverlayUI::IsShowErrorAllowed(profile_)) {
     return;
   }
@@ -331,14 +326,14 @@ void GlicOverlayContentsManager::OnProviderSwitchNoticeContinueClicked() {
 }
 
 void GlicOverlayContentsManager::OnAssistantChoiceAcceptClicked() {
-  if (error_type_ != mojom::ErrorPanelType::kAssistantChoice) {
+  if (effective_error_type() != mojom::ErrorPanelType::kAssistantChoice) {
     return;
   }
   delegate_->OnOverlayAssistantChoiceAcceptClicked();
 }
 
 void GlicOverlayContentsManager::OnAssistantChoiceDeclineClicked() {
-  if (error_type_ != mojom::ErrorPanelType::kAssistantChoice) {
+  if (effective_error_type() != mojom::ErrorPanelType::kAssistantChoice) {
     return;
   }
   delegate_->OnOverlayAssistantChoiceDeclineClicked();

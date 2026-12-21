@@ -53,12 +53,12 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.Callback;
-import org.chromium.base.Token;
 import org.chromium.base.supplier.NonNullObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -188,6 +188,9 @@ public class TabSwitcherPaneCoordinatorUnitTest {
     @Mock private TabWindowManager mTabWindowManager;
     @Mock private WindowAndroid mWindowAndroid;
     @Mock private KeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
+
+    @Captor
+    private ArgumentCaptor<MessageHostDelegate<Integer, Integer>> mMessageHostDelegateCaptor;
 
     private final SettableNonNullObservableSupplier<Boolean> mHubSearchBoxVisibilitySupplier =
             ObservableSuppliers.createNonNull(false);
@@ -321,7 +324,7 @@ public class TabSwitcherPaneCoordinatorUnitTest {
 
         mIsVisibleSupplier.set(true);
 
-        verify(mMessageManager).registerMessageHostDelegate(any());
+        verify(mMessageManager).registerMessageHostDelegate(mMessageHostDelegateCaptor.capture());
         verify(mMessageManager).bind(any(), any(), any(), any());
 
         ArgumentCaptor<TabModelObserver> tabModelObserverCaptor =
@@ -646,10 +649,10 @@ public class TabSwitcherPaneCoordinatorUnitTest {
         View cardView = new View(mActivity);
 
         @TabId int tabId = 1;
-        Token groupId = Token.createRandom();
+        TabGroupId groupId = TabGroupId.generateNew();
 
         MockTab tab = MockTab.createAndInitialize(tabId, mProfile);
-        tab.setTabGroupId(TabGroupId.fromOptionalToken(groupId));
+        tab.setTabGroupId(groupId);
         mTabModel.addTab(tab, 0, TabLaunchType.FROM_CHROME_UI, TabCreationState.LIVE_IN_FOREGROUND);
 
         mCoordinator.onLongPressOnTabCard(
@@ -839,10 +842,8 @@ public class TabSwitcherPaneCoordinatorUnitTest {
 
     @Test
     public void testGetTabGridDialogAnimationSourceView_UnknownGroup_ReturnsNull() {
-        Token unknownGroupId = new Token(123L, 456L);
-        doReturn(Collections.emptyList())
-                .when(mTabModel)
-                .getTabsInGroup(TabGroupId.fromOptionalToken(unknownGroupId));
+        TabGroupId unknownGroupId = TabGroupId.generateNew();
+        doReturn(Collections.emptyList()).when(mTabModel).getTabsInGroup(unknownGroupId);
 
         assertNull(mCoordinator.getTabGridDialogAnimationSourceView(unknownGroupId));
     }
@@ -853,7 +854,7 @@ public class TabSwitcherPaneCoordinatorUnitTest {
         TabGroupId tabGroupId = TabGroupId.generateNew();
         setUpTabInGroup(tabGroupId);
 
-        assertNull(mCoordinator.getTabGridDialogAnimationSourceView(tabGroupId.getToken()));
+        assertNull(mCoordinator.getTabGridDialogAnimationSourceView(tabGroupId));
     }
 
     @Test
@@ -868,7 +869,7 @@ public class TabSwitcherPaneCoordinatorUnitTest {
         recyclerView.measure(0, 0);
         recyclerView.layout(0, 0, 100, 1000);
         assertEquals(1, recyclerView.getChildCount());
-        assertNotNull(mCoordinator.getTabGridDialogAnimationSourceView(tabGroupId.getToken()));
+        assertNotNull(mCoordinator.getTabGridDialogAnimationSourceView(tabGroupId));
 
         mIsVisibleSupplier.set(false);
     }
@@ -959,6 +960,17 @@ public class TabSwitcherPaneCoordinatorUnitTest {
 
         // Must recreate the coordinator to satisfy the #tearDown() assertions.
         mTabModelSupplier.set(mTabModel);
+        reset(mMessageManager);
+        onActivityCreated(mActivity);
+    }
+
+    @Test
+    public void testDestroyUnregistersMessageHostDelegate() {
+        MessageHostDelegate<Integer, Integer> delegate = mMessageHostDelegateCaptor.getValue();
+        mCoordinator.destroy();
+        verify(mMessageManager).unregisterMessageHostDelegate(delegate);
+
+        // Must recreate the coordinator to satisfy the #tearDown() assertions.
         reset(mMessageManager);
         onActivityCreated(mActivity);
     }

@@ -28,10 +28,8 @@ source_set("ui") {
     "//ios/chrome/browser/app_bar/ui",
     "//ios/chrome/browser/app_bar/ui:constants",
     "//ios/chrome/browser/assistant/ui",
-    "//ios/chrome/browser/fullscreen/ui_bundled:ui",
     "//ios/chrome/browser/shared/coordinator/scene/state",
     "//ios/chrome/browser/shared/public/commands",
-    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/shared/ui/chrome_overlay_window",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
@@ -57,5 +55,6 @@ source_set("unit_tests") {
     "//ios/chrome/test:test_support",
     "//ios/chrome/test/app:test_support",
     "//testing/gtest",
+    "//third_party/ocmock",
   ]
 }

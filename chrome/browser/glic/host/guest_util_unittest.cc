@@ -4,26 +4,32 @@
 
 #include "chrome/browser/glic/host/guest_util.h"
 
+#include <memory>
 #include <optional>
 #include <vector>
 
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/metrics/field_trial.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/host/context/glic_pin_candidate_search.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/glic_features.mojom-features.h"
 #include "chrome/browser/glic/host/glic_webui.mojom.h"
 #include "chrome/browser/glic/host/guest_util_internal.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_fre_store.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/provider_features.h"
 #include "chrome/browser/prefs/browser_prefs.h"
@@ -37,7 +43,10 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/actor/core/actor_features.h"
+#include "components/browser_actuator/public/features.h"
 #include "components/page_content_annotations/content/page_context_fetcher.h"
+#include "components/policy/core/common/management/management_service.h"
+#include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
@@ -91,11 +100,25 @@ class GuestUtilMultiInstanceTest : public testing::Test {
                                                        disabled_features);
   }
 
-  void SetUp() override { ASSERT_TRUE(profile_manager_.SetUp()); }
+  void SetUp() override {
+    ASSERT_TRUE(profile_manager_.SetUp());
+    // Override platform management to NONE so tests behave consistently on
+    // managed developer machines.
+    platform_management_override_ =
+        std::make_unique<policy::ScopedManagementServiceOverrideForTesting>(
+            policy::ManagementServiceFactory::GetForPlatform(),
+            policy::EnterpriseManagementAuthority::NONE);
+  }
+
+  void TearDown() override {
+    profile_management_overrides_.clear();
+    platform_management_override_.reset();
+  }
 
   TestingProfile* CreateTestingProfile(
       const std::string& name = "test_profile") {
-    return profile_manager_.CreateTestingProfile(name);
+    return OverrideProfileManagementToNone(
+        profile_manager_.CreateTestingProfile(name));
   }
 
   TestingProfile* CreateTestingProfileWithPrimaryAccount(
@@ -110,8 +133,9 @@ class GuestUtilMultiInstanceTest : public testing::Test {
                     ChromeSigninClientFactory::GetInstance(),
                     base::BindRepeating(&BuildChromeSigninClientWithURLLoader,
                                         &test_url_loader_factory_)}});
-    TestingProfile* profile = profile_manager_.CreateTestingProfile(
-        name, std::move(testing_factories));
+    TestingProfile* profile =
+        OverrideProfileManagementToNone(profile_manager_.CreateTestingProfile(
+            name, std::move(testing_factories)));
     IdentityTestEnvironmentProfileAdaptor adaptor(profile);
     adaptor.identity_test_env()->SetTestURLLoaderFactory(
         &test_url_loader_factory_);
@@ -141,18 +165,34 @@ class GuestUtilMultiInstanceTest : public testing::Test {
     RegisterUserProfilePrefs(pref_service->registry());
     pref_service->SetManagedPref(prefs::kGlicGeminiEnterpriseUrl,
                                  base::Value(url));
-    return profile_manager_.CreateTestingProfile(
-        name, std::move(pref_service), base::UTF8ToUTF16(name),
-        /*avatar_id=*/0, /*testing_factories=*/{});
+    return OverrideProfileManagementToNone(
+        profile_manager_.CreateTestingProfile(
+            name, std::move(pref_service), base::UTF8ToUTF16(name),
+            /*avatar_id=*/0, /*testing_factories=*/{}));
   }
 
  protected:
   base::test::ScopedFeatureList scoped_feature_list_;
 
  private:
+  TestingProfile* OverrideProfileManagementToNone(TestingProfile* profile) {
+    // Override profile management to NONE so tests behave consistently on
+    // machines with machine-level policies or CBCM enrollment.
+    profile_management_overrides_.push_back(
+        std::make_unique<policy::ScopedManagementServiceOverrideForTesting>(
+            policy::ManagementServiceFactory::GetForProfile(profile),
+            policy::EnterpriseManagementAuthority::NONE));
+    return profile;
+  }
+
   content::BrowserTaskEnvironment task_environment_;
   TestingProfileManager profile_manager_;
   network::TestURLLoaderFactory test_url_loader_factory_;
+  std::unique_ptr<policy::ScopedManagementServiceOverrideForTesting>
+      platform_management_override_;
+  std::vector<
+      std::unique_ptr<policy::ScopedManagementServiceOverrideForTesting>>
+      profile_management_overrides_;
 };
 
 TEST_F(GuestUtilTest, GetLocalizedGuestURLDoesNotChangeLanguageParameter) {
@@ -755,6 +795,82 @@ TEST_F(GuestUtilMultiInstanceTest,
 }
 
 TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_ExecuteJsBlockedOnManagedProfile) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeaturesAndParameters(
+      {{actor::kActorExecuteJsTool, {}}},
+      {actor::kActorExecuteJsForEnterprise});
+  base::FieldTrial* trial =
+      base::FeatureList::GetFieldTrial(actor::kActorExecuteJsTool);
+  ASSERT_TRUE(trial);
+  ASSERT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+  TestingProfile* profile = CreateTestingProfile();
+  policy::ScopedManagementServiceOverrideForTesting management_override(
+      policy::ManagementServiceFactory::GetForProfile(profile),
+      policy::EnterpriseManagementAuthority::CLOUD);
+
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kExecuteJs)));
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+  base::test::ScopedFeatureList enterprise_feature_list(
+      actor::kActorExecuteJsForEnterprise);
+  auto enabled_state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(enabled_state.get(), profile);
+  EXPECT_THAT(enabled_state->host_capabilities,
+              Contains(mojom::HostCapability::kExecuteJs));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_ExecuteJsBlockedOnManagedDevice) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({actor::kActorExecuteJsTool},
+                                {actor::kActorExecuteJsForEnterprise});
+
+  policy::ScopedManagementServiceOverrideForTesting platform_override(
+      policy::ManagementServiceFactory::GetForPlatform(),
+      policy::EnterpriseManagementAuthority::DOMAIN_LOCAL);
+
+  TestingProfile* profile = CreateTestingProfile();
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kExecuteJs)));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_PinCandidateSearchFilteringDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kGlicPinCandidateRankedSearch);
+
+  TestingProfile* profile = CreateTestingProfile();
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_THAT(
+      state->host_capabilities,
+      Not(Contains(mojom::HostCapability::kPinCandidateSearchFiltering)));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_PinCandidateSearchFilteringEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kGlicPinCandidateRankedSearch);
+
+  TestingProfile* profile = CreateTestingProfile();
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_THAT(state->host_capabilities,
+              Contains(mojom::HostCapability::kPinCandidateSearchFiltering));
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
        PopulateGlobalClientInitialState_DrivePickerEnabled) {
   base::test::ScopedFeatureList feature_list;
 #if !BUILDFLAG(IS_ANDROID)
@@ -854,6 +970,52 @@ TEST_F(GuestUtilMultiInstanceTest,
   EXPECT_TRUE(state->enable_action_first_suggestions);
 }
 
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_WakeTransportSessionDisabled) {
+  TestingProfile* profile = CreateTestingProfile();
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({}, {features::kGlicWakeTransportSession,
+                                       browser_actuator::kBrowserActuator});
+
+    auto state = mojom::WebClientInitialState::New();
+    PopulateGlobalClientInitialState(state.get(), profile);
+    EXPECT_FALSE(state->enable_wake_transport_session);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicWakeTransportSession},
+                                  {browser_actuator::kBrowserActuator});
+
+    auto state = mojom::WebClientInitialState::New();
+    PopulateGlobalClientInitialState(state.get(), profile);
+    EXPECT_FALSE(state->enable_wake_transport_session);
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({browser_actuator::kBrowserActuator},
+                                  {features::kGlicWakeTransportSession});
+
+    auto state = mojom::WebClientInitialState::New();
+    PopulateGlobalClientInitialState(state.get(), profile);
+    EXPECT_FALSE(state->enable_wake_transport_session);
+  }
+}
+
+TEST_F(GuestUtilMultiInstanceTest,
+       PopulateGlobalClientInitialState_WakeTransportSessionEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      {features::kGlicWakeTransportSession, browser_actuator::kBrowserActuator},
+      {});
+
+  TestingProfile* profile = CreateTestingProfile();
+  auto state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(state.get(), profile);
+
+  EXPECT_TRUE(state->enable_wake_transport_session);
+}
+
 TEST_F(GuestUtilTest, IsOriginAllowedGlicApiWildcardMatching) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeaturesAndParameters(
@@ -951,6 +1113,115 @@ TEST_F(GuestUtilTest, GetGuestOriginBlockedReason) {
   EXPECT_EQ(GetGuestOriginBlockedReason(
                 GURL("https://login.microsoftonline.com/"), &profile_),
             ClientLoadErrorReason::kGuestOriginBlocked);
+}
+
+TEST_F(GuestUtilTest, ClassifyBlockedGoogleDomain) {
+  // Invalid and non-HTTP(S) URLs fall back to kOther.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL()), BlockedGoogleDomain::kOther);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("about:blank")),
+            BlockedGoogleDomain::kOther);
+
+  // Workforce Auth Portal hosts (checked before general .google / GEiC hosts).
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://auth.cloud.google/signin")),
+      BlockedGoogleDomain::kWorkforceAuthPortal);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://auth.business.gemini.google/account-chooser")),
+            BlockedGoogleDomain::kWorkforceAuthPortal);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://auth-staging.corp.cloud.google/signin")),
+            BlockedGoogleDomain::kWorkforceAuthPortal);
+
+  // Allowed Gemini Enterprise prod and pre-production hosts (checked before
+  // general Cloud/Workspace hosts).
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://enterprise.gemini.google.com/side-panel")),
+            BlockedGoogleDomain::kGeminiEnterpriseHost);
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://business.gemini.google/home")),
+      BlockedGoogleDomain::kGeminiEnterpriseHost);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://gemini.cloud.google/side-panel")),
+            BlockedGoogleDomain::kGeminiEnterpriseHost);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://business-staging.gemini.google/side-panel")),
+            BlockedGoogleDomain::kGeminiEnterpriseHost);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://gemini-autopush.corp.cloud.google/work/")),
+            BlockedGoogleDomain::kGeminiEnterpriseHost);
+
+  // Gaia regional and cross-domain account hops.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://accounts.youtube.com/accounts/SetSID")),
+            BlockedGoogleDomain::kAccounts);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://accounts.google.de/ServiceLogin")),
+            BlockedGoogleDomain::kAccounts);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://accounts.google.co.uk/CheckCookie")),
+            BlockedGoogleDomain::kAccounts);
+
+  // Consent and data-sharing gates.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://consent.google.com/m")),
+            BlockedGoogleDomain::kConsentOrDataSharing);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://consent.google.de/m")),
+            BlockedGoogleDomain::kConsentOrDataSharing);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://consent.youtube.com/m")),
+            BlockedGoogleDomain::kConsentOrDataSharing);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://gds.google.com/web")),
+            BlockedGoogleDomain::kConsentOrDataSharing);
+
+  // Account management, activity, family, and billing/subscription pages.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://myaccount.google.com/")),
+            BlockedGoogleDomain::kAccountOrBilling);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(
+                GURL("https://myactivity.google.com/product/gemini")),
+            BlockedGoogleDomain::kAccountOrBilling);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://families.google.com/")),
+            BlockedGoogleDomain::kAccountOrBilling);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://one.google.com/ai")),
+            BlockedGoogleDomain::kAccountOrBilling);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://payments.google.com/")),
+            BlockedGoogleDomain::kAccountOrBilling);
+
+  // Support and policy pages.
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://support.google.com/gemini")),
+      BlockedGoogleDomain::kSupportOrPolicies);
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://policies.google.com/privacy")),
+      BlockedGoogleDomain::kSupportOrPolicies);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://safety.google/")),
+            BlockedGoogleDomain::kSupportOrPolicies);
+
+  // Regional Google Search and /sorry/ hosts.
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://www.google.co.uk/sorry/index")),
+      BlockedGoogleDomain::kGoogleSearchOrSorry);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://google.com/")),
+            BlockedGoogleDomain::kGoogleSearchOrSorry);
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://ipv4.google.com/sorry/index")),
+      BlockedGoogleDomain::kGoogleSearchOrSorry);
+
+  // Other Cloud, Workspace, and Gemini .google hosts.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://console.cloud.google/")),
+            BlockedGoogleDomain::kCloudOrWorkspace);
+  EXPECT_EQ(
+      ClassifyBlockedGoogleDomain(GURL("https://console.cloud.google.com/")),
+      BlockedGoogleDomain::kCloudOrWorkspace);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://workspace.google.com/")),
+            BlockedGoogleDomain::kCloudOrWorkspace);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://gemini.google/")),
+            BlockedGoogleDomain::kCloudOrWorkspace);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://docs.google.com/")),
+            BlockedGoogleDomain::kCloudOrWorkspace);
+
+  // Uncategorized Google-associated domains fall back to kOther.
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://www.youtube.com/")),
+            BlockedGoogleDomain::kOther);
+  EXPECT_EQ(ClassifyBlockedGoogleDomain(GURL("https://oauth2.googleapis.com/")),
+            BlockedGoogleDomain::kOther);
 }
 
 TEST_F(GuestUtilTest, IsOriginAllowedGlicApiPortMatching) {
@@ -1170,14 +1441,15 @@ TEST_F(GuestUtilMultiInstanceTest,
   }
 }
 
-// The capture region (selection overlay), Chrome tools, and live mode are
-// consumer-only.
+// The capture region (selection overlay), Chrome tools, live mode, and waking
+// transport sessions are consumer-only.
 TEST_F(GuestUtilMultiInstanceTest,
        PopulateGlobalClientInitialState_NoConsumerOnlyCapabilitiesForGeic) {
   base::test::ScopedFeatureList feature_list;
   feature_list.InitWithFeatures(
       {features::kGeic, features::kGlicCaptureRegion,
-       features::kGlicDynamicChromeTools, features::kGlicLiveMode},
+       features::kGlicDynamicChromeTools, features::kGlicLiveMode,
+       features::kGlicWakeTransportSession, browser_actuator::kBrowserActuator},
       {});
   TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
       "https://business.gemini.google/home/cid/abc123");
@@ -1188,6 +1460,7 @@ TEST_F(GuestUtilMultiInstanceTest,
   PopulateGlobalClientInitialState(state.get(), profile);
 
   EXPECT_FALSE(state->enable_capture_region);
+  EXPECT_FALSE(state->enable_wake_transport_session);
   EXPECT_THAT(state->host_capabilities,
               Not(Contains(mojom::HostCapability::kChromeTools)));
   EXPECT_THAT(state->host_capabilities,
@@ -1262,7 +1535,7 @@ TEST_F(GuestUtilMultiInstanceTest,
        glic::mojom::features::kGlicActorTabContext,
        features::kGlicActorAutofillOneTimePassword,
        features::kFedCmEmbedderInitiatedLogin, actor::kActorExecuteJsTool},
-      {});
+      {actor::kActorExecuteJsForEnterprise});
   TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
       "https://business.gemini.google/home/cid/abc123",
       "geic_actuation_profile");
@@ -1281,7 +1554,16 @@ TEST_F(GuestUtilMultiInstanceTest,
               Contains(mojom::HostCapability::kAutoLoginSignInWithGoogle));
   EXPECT_THAT(state->host_capabilities,
               Contains(mojom::HostCapability::kAttemptOtpFilling));
+  // GEiC-latched profiles are treated as enterprise, so `kExecuteJs` requires
+  // `kActorExecuteJsForEnterprise` even when the browser/device is unmanaged.
   EXPECT_THAT(state->host_capabilities,
+              Not(Contains(mojom::HostCapability::kExecuteJs)));
+
+  base::test::ScopedFeatureList enterprise_feature_list(
+      actor::kActorExecuteJsForEnterprise);
+  auto enabled_state = mojom::WebClientInitialState::New();
+  PopulateGlobalClientInitialState(enabled_state.get(), profile);
+  EXPECT_THAT(enabled_state->host_capabilities,
               Contains(mojom::HostCapability::kExecuteJs));
 }
 
@@ -1373,6 +1655,176 @@ TEST_F(GuestUtilMultiInstanceTest, ClassifyBlockedGuestNavigation) {
     BlockedGuestNavigation blocked = ClassifyBlockedGuestNavigation(handle);
     EXPECT_EQ(blocked.page_type, mojom::GuestPageType::kSignInRequired);
     EXPECT_EQ(blocked.blocked_url, workforce_auth_url);
+  }
+}
+
+TEST_F(GuestUtilTest, GetSsrMode_NullProfileIsDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({features::kGlicSsr, features::kGlicFreSsr},
+                                {});
+
+  EXPECT_EQ(GetSsrMode(/*profile=*/nullptr), SsrMode::kDisabled);
+  EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(
+      /*profile=*/nullptr, /*guest_main_page_loaded=*/false));
+  EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(
+      /*profile=*/nullptr, /*guest_main_page_loaded=*/true));
+}
+
+TEST_F(GuestUtilTest, GetSsrMode_IndependentConsentedAndFreSsrFlags) {
+  auto set_consented = [&](bool consented) {
+    profile_.GetPrefs()->SetInteger(
+        prefs::kGlicCompletedFre,
+        static_cast<int>(consented ? prefs::FreStatus::kCompleted
+                                   : prefs::FreStatus::kNotStarted));
+    ASSERT_EQ(GlicEnabling::HasConsentedForProfile(&profile_), consented);
+  };
+
+  // Both flags disabled.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({},
+                                  {features::kGlicSsr, features::kGlicFreSsr});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+
+  // kGlicSsr alone (default show_loader_until_main_page_onload=false).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicSsr},
+                                  {features::kGlicFreSsr});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisableLoaderImmediately);
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+
+  // kGlicSsr alone with show_loader_until_main_page_onload=true.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kGlicSsr,
+          {{features::kGlicShowLoaderUntilMainPageOnload.name, "true"}}}},
+        {features::kGlicFreSsr});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kShowLoaderUntilMainPageOnload);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+
+  // kGlicFreSsr alone (default show_loader_until_main_page_onload=true).
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicFreSsr},
+                                  {features::kGlicSsr});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kShowLoaderUntilMainPageOnload);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+
+  // kGlicFreSsr alone with show_loader_until_main_page_onload=false.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kGlicFreSsr,
+          {{features::kGlicFreSsrShowLoaderUntilMainPageOnload.name,
+            "false"}}}},
+        {features::kGlicSsr});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisabled);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisableLoaderImmediately);
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+
+  // Both flags enabled with independent loader params: consented uses
+  // kGlicShowLoaderUntilMainPageOnload and unconsented uses
+  // kGlicFreSsrShowLoaderUntilMainPageOnload.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kGlicSsr,
+          {{features::kGlicShowLoaderUntilMainPageOnload.name, "true"}}},
+         {features::kGlicFreSsr,
+          {{features::kGlicFreSsrShowLoaderUntilMainPageOnload.name,
+            "false"}}}},
+        {});
+    set_consented(true);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kShowLoaderUntilMainPageOnload);
+    EXPECT_FALSE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+
+    set_consented(false);
+    EXPECT_EQ(GetSsrMode(&profile_), SsrMode::kDisableLoaderImmediately);
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, false));
+    EXPECT_TRUE(ShouldDisableLoadingOverlayForSsr(&profile_, true));
+  }
+}
+
+TEST_F(GuestUtilMultiInstanceTest, GetSsrMode_GeicProviderRespectsGeicSsrOnly) {
+  base::test::ScopedFeatureList geic_feature_list(features::kGeic);
+  TestingProfile* profile = CreateTestingProfileWithGeicPolicyUrl(
+      "https://business.gemini.google/home/cid/abc123", "geic_ssr_profile");
+  ASSERT_EQ(GetGlicProviderSpec(profile).GetSettingsSectionId(),
+            kGeminiEnterpriseSettingsSectionId);
+
+  // Consumer flags do not enable SSR for GEiC.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGlicSsr, features::kGlicFreSsr},
+                                  {features::kGeicSsr});
+    EXPECT_EQ(GetSsrMode(profile), SsrMode::kDisabled);
+  }
+
+  // Unconsented GEiC stays disabled even with kGeicSsr and kGlicFreSsr enabled
+  // because GEiC does not support FRE SSR.
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatures({features::kGeicSsr, features::kGlicFreSsr},
+                                  {});
+    ASSERT_FALSE(GlicEnabling::HasConsentedForProfile(profile));
+    EXPECT_EQ(GetSsrMode(profile), SsrMode::kDisabled);
+  }
+
+  // Consented GEiC follows kGeicSsr.
+  GetGlicProviderSpec(profile).GetFreStore().SetStatus(
+      profile, prefs::FreStatus::kCompleted);
+  ASSERT_TRUE(GlicEnabling::HasConsentedForProfile(profile));
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeaturesAndParameters(
+        {{features::kGeicSsr, {}},
+         {features::kGlicSsr,
+          {{features::kGlicShowLoaderUntilMainPageOnload.name, "true"}}}},
+        {});
+    EXPECT_EQ(GetSsrMode(profile), SsrMode::kShowLoaderUntilMainPageOnload);
   }
 }
 }  // namespace

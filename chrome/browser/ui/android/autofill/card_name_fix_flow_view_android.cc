@@ -16,9 +16,6 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/android/chrome_jni_headers/AutofillNameFixFlowBridge_jni.h"
 
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
-
 namespace autofill {
 
 CardNameFixFlowViewAndroid::CardNameFixFlowViewAndroid(
@@ -41,18 +38,16 @@ void CardNameFixFlowViewAndroid::Show() {
     return;
   }
 
-  java_object_.Reset(java_object);
-
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   ui::ViewAndroid* view_android = web_contents_->GetNativeView();
 
   Java_AutofillNameFixFlowBridge_show(
-      env, java_object_, view_android->GetWindowAndroid()->GetJavaObject());
+      env, java_object, view_android->GetWindowAndroid()->GetJavaObject());
 }
 
 void CardNameFixFlowViewAndroid::ControllerGone() {
   controller_ = nullptr;
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   if (java_object_internal_) {
     // Don't create an object just for dismiss.
     Java_AutofillNameFixFlowBridge_dismiss(env, java_object_internal_);
@@ -65,7 +60,7 @@ CardNameFixFlowViewAndroid::~CardNameFixFlowViewAndroid() {
   }
 }
 
-base::android::ScopedJavaGlobalRef<jobject>
+jni_zero::ScopedJavaGlobalRef<jobject>
 CardNameFixFlowViewAndroid::GetOrCreateJavaObject() {
   if (java_object_internal_) {
     return java_object_internal_;
@@ -76,7 +71,7 @@ CardNameFixFlowViewAndroid::GetOrCreateJavaObject() {
     return nullptr;  // No window attached (yet or anymore).
   }
 
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   ui::ViewAndroid* view_android = web_contents_->GetNativeView();
 
   return java_object_internal_ = Java_AutofillNameFixFlowBridge_create(

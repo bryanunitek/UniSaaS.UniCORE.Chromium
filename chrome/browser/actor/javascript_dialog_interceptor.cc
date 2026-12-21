@@ -15,10 +15,14 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
+#include "chrome/browser/actor/actor_enterprise_policy_checker.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
+#include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_util.h"
+#include "chrome/browser/actor/execution_engine.h"
+#include "chrome/browser/profiles/profile.h"
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/aggregated_journal.h"
 #include "components/actor/core/journal_details_builder.h"
@@ -102,14 +106,32 @@ JavaScriptDialogInterceptor::~JavaScriptDialogInterceptor() = default;
 content::JavaScriptDialogManager*
 JavaScriptDialogInterceptor::MaybeGetForWebContents(
     content::WebContents* web_contents) {
-  // Check for an active actor task before querying the feature flag so regular
-  // non-actor Chrome dialogs do not prematurely activate the
-  // `kActorInterceptJavaScriptDialogs` Finch field trial.
-  if (!HaveActiveTaskForContents(web_contents)) {
+  // Check for an active actor task currently invoking a dialog-intercepting
+  // tool on `web_contents` before querying the feature flag so non-actor
+  // dialogs, idle/reflecting periods, sibling tabs, and other actor actions do
+  // not prematurely activate the `kActorInterceptJavaScriptDialogs` Finch field
+  // trial.
+  if (!web_contents) {
+    return nullptr;
+  }
+  ActorKeyedService* actor_service =
+      ActorKeyedService::Get(web_contents->GetBrowserContext());
+  if (!actor_service) {
+    return nullptr;
+  }
+  const ActorTask* task =
+      actor_service->GetActingActorTaskForWebContents(web_contents);
+  if (!task || !task->GetExecutionEngine().IsInterceptingJavaScriptDialogs(
+                   *web_contents)) {
     return nullptr;
   }
 
-  if (!base::FeatureList::IsEnabled(kActorInterceptJavaScriptDialogs)) {
+  // Check enterprise eligibility before querying the feature flag so blocked
+  // managed/enterprise clients do not activate the bundled
+  // `kActorInterceptJavaScriptDialogs` field trial.
+  if (!ActorEnterprisePolicyChecker::IsExecuteJsAllowed(
+          Profile::FromBrowserContext(web_contents->GetBrowserContext())) ||
+      !base::FeatureList::IsEnabled(kActorInterceptJavaScriptDialogs)) {
     return nullptr;
   }
 
@@ -141,14 +163,17 @@ void JavaScriptDialogInterceptor::ClearInterceptedDialogs(
 void JavaScriptDialogInterceptor::DismissExistingTabModalDialog(
     content::WebContents& web_contents) {
   // Check whether a tab-modal or pending dialog actually exists before querying
-  // the feature flag so dialog-free actor tabs and headless surfaces do not
-  // prematurely activate `kActorInterceptJavaScriptDialogs`.
+  // the feature flag so dialog-free `execute_js` invocations and headless
+  // surfaces do not prematurely activate `kActorInterceptJavaScriptDialogs`.
   javascript_dialogs::TabModalDialogManager* tab_modal_manager =
       javascript_dialogs::TabModalDialogManager::FromWebContents(&web_contents);
   if (!tab_modal_manager || !tab_modal_manager->HasDialogOrPendingDialog() ||
+      !ActorEnterprisePolicyChecker::IsExecuteJsAllowed(
+          Profile::FromBrowserContext(web_contents.GetBrowserContext())) ||
       !base::FeatureList::IsEnabled(kActorInterceptJavaScriptDialogs)) {
     return;
   }
+  RecordExistingJavaScriptDialogDismissed();
   tab_modal_manager->CloseDialogWithReason(
       javascript_dialogs::TabModalDialogManager::DismissalCause::
           kCancelDialogsCalled);
@@ -186,6 +211,8 @@ void JavaScriptDialogInterceptor::RunJavaScriptDialog(
             kSubsequentDialogShown);
   }
 
+  const JavaScriptDialogType type = ToDialogType(dialog_type);
+
   // Non-MPArch guest views (e.g. MimeHandlerViewGuest for the non-OOPIF PDF
   // viewer) borrow their owner tab's JavaScriptDialogManager and pass the guest
   // WebContents as `web_contents`. Auto-dismiss those dialogs so the guest
@@ -194,7 +221,6 @@ void JavaScriptDialogInterceptor::RunJavaScriptDialog(
   if (web_contents == &GetWebContents() &&
       ShouldRecordDialog(&GetWebContents(), render_frame_host) &&
       intercepted_dialogs_.size() < kMaxInterceptedDialogs) {
-    const JavaScriptDialogType type = ToDialogType(dialog_type);
     // Bound UTF-16 -> UTF-8 conversion cost on arbitrarily large page strings:
     // each UTF-16 code unit encodes to at least 1 UTF-8 byte (and surrogate
     // pairs of 2 units encode to 4 bytes), so kMaxDialogMessageBytes + 1 code
@@ -232,8 +258,7 @@ void JavaScriptDialogInterceptor::RunJavaScriptDialog(
   // - confirm / prompt: dismiss (false) so confirm() returns false and
   //   prompt() returns null rather than auto-accepting a potentially
   //   destructive confirmation.
-  // TODO(b/586647124): Log UMA by dialog type to measure how often dialogs
-  // (especially confirm/prompt) are auto-dismissed during actuation.
+  RecordJavaScriptDialogIntercepted(type);
   *did_suppress_message = false;
   const bool accept = (dialog_type == content::JAVASCRIPT_DIALOG_TYPE_ALERT);
   std::move(callback).Run(accept, std::u16string());

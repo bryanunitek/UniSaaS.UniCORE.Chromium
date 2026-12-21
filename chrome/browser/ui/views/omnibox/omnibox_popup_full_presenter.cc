@@ -382,13 +382,7 @@ void OmniboxPopupFullPresenter::DeactivateAndKillFocus() {
 }
 
 OmniboxPopupState OmniboxPopupFullPresenter::GetSharedPopupKind() const {
-  // With `kWebUISearchboxWithoutModelController`, `OmniboxPopupUI` builds a
-  // `WebuiOmniboxFullHandler` whose `ChromeOmniboxClient` is permanently bound
-  // to the window that loaded the page (see
-  // `OmniboxPopupUI::DetachFromWindow()`, which CHECKs against it), instead of
-  // the detachable `WebuiOmniboxHandler`.
-  return omnibox::ShouldUseWebUIOmniboxFullHandler() ? OmniboxPopupState::kNone
-                                                     : OmniboxPopupState::kFull;
+  return OmniboxPopupState::kFull;
 }
 
 std::unique_ptr<RoundedOmniboxResultsFrame>
@@ -735,6 +729,11 @@ void OmniboxPopupFullPresenter::OnWidgetWindowModalVisibilityChanged(
 }
 
 void OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactive() {
+#if BUILDFLAG(IS_LINUX)
+  // Set up again below while the omnibox is kept focused. Reset first, as
+  // releasing this presenter's lock below may notify it.
+  deferred_blur_subscriptions_.clear();
+#endif  // BUILDFLAG(IS_LINUX)
   if (IsBrowserOrPopupActive()) {
     return;
   }
@@ -763,6 +762,32 @@ void OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactive() {
     return;
   }
 #endif  // BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_LINUX)
+  // The popup is inactive here, so this presenter's own lock mustn't keep the
+  // browser window painting as active.
+  ReleaseBrowserPaintAsActiveLockIfPopupInactive();
+  // On Wayland, a compositor grab, such as GNOME Shell's input source switcher
+  // on Super+Space, takes keyboard focus, which deactivates the browser window,
+  // while `xdg_toplevel::activated` keeps it painting as active. Keep the
+  // omnibox focused and refocus the popup once the window is reactivated, and
+  // check again if it stops painting as active, e.g. after switching windows,
+  // or if a widget in its tree, such as a bubble, takes activation. A modal
+  // dialog still closes the popup (see `OnModalDialogShown()`).
+  if (!had_focus_before_modal_dialog_ &&
+      OmniboxPopupViewFullWebUI::ShouldDeferBlurForBrowserPaintAsActive(
+          *controller(), GetBrowserWidget())) {
+    refocus_on_activation_ = true;
+    // Bound to a weak pointer: destroying `browser_paint_as_active_lock_` may
+    // notify while `this` is being destroyed.
+    deferred_blur_subscriptions_ =
+        OmniboxPopupViewFullWebUI::RegisterDeferredBlurCallbacks(
+            *GetBrowserWidget(),
+            base::BindRepeating(
+                &OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactiveSoon,
+                weak_factory_.GetWeakPtr()));
+    return;
+  }
+#endif  // BUILDFLAG(IS_LINUX)
   BlurForWindowDeactivation();
 }
 
@@ -965,16 +990,16 @@ void OmniboxPopupFullPresenter::OnModalDialogShown() {
   // refocused once the dialog closes. A draft keeps the popup open while the
   // omnibox isn't focused; it's reopened, still unfocused, instead.
   had_focus_before_modal_dialog_ = controller()->edit_model()->has_focus();
-  BlurIfBrowserOrPopupInactiveSoon();
-}
-
-void OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactiveSoon() {
   // The dialog normally takes activation from the browser window or the popup,
   // which then calls `BlurIfBrowserOrPopupInactive()`. If another window, such
   // as a bubble, already held activation, neither is deactivated, so check once
   // activation settles. If the dialog never takes activation, e.g. a file
   // dialog blocked by policy, the browser window stays active and this does
   // nothing.
+  BlurIfBrowserOrPopupInactiveSoon();
+}
+
+void OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactiveSoon() {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&OmniboxPopupFullPresenter::BlurIfBrowserOrPopupInactive,
@@ -1230,12 +1255,6 @@ void OmniboxPopupFullPresenter::OnWebUIContentsAdopted() {
   if (CompletedFirstVisuallyNonEmptyPaint()) {
     delegate().OnPopupFirstVisuallyNonEmptyPaint();
   }
-  // Posted so that the focus hand-off to WebUI that this triggers doesn't run
-  // inside the `Show()` or focus change that adopted the page.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&OmniboxPopupFullPresenter::NotifyPopupHandlerReadyIfBound,
-                     weak_factory_.GetWeakPtr()));
 }
 
 void OmniboxPopupFullPresenter::OnWebUIContentsReleased() {
@@ -1265,13 +1284,6 @@ void OmniboxPopupFullPresenter::StopForwardingEvents() {
             views::AsViewClass<FullWebUIOmniboxFrame>(GetResultsFrame())) {
       results_frame->SetForwardMouseEvents(false);
     }
-  }
-}
-
-void OmniboxPopupFullPresenter::NotifyPopupHandlerReadyIfBound() {
-  OmniboxPopupView* popup_view = controller()->edit_model()->popup_view();
-  if (popup_view && popup_view->IsPopupHandlerReady()) {
-    popup_view->OnPopupHandlerReady();
   }
 }
 

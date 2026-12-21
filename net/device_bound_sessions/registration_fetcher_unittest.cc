@@ -41,6 +41,7 @@
 #include "components/unexportable_keys/unexportable_key_task_manager.h"
 #include "crypto/scoped_fake_unexportable_key_provider.h"
 #include "crypto/sign.h"
+#include "net/base/auth.h"
 #include "net/base/features.h"
 #include "net/base/host_port_pair.h"
 #include "net/base/network_anonymization_key.h"
@@ -59,14 +60,20 @@
 #include "net/device_bound_sessions/session_service.h"
 #include "net/device_bound_sessions/test_support.h"
 #include "net/dns/mock_host_resolver.h"
+#include "net/http/http_auth.h"
+#include "net/http/http_auth_cache.h"
+#include "net/http/http_network_session.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
+#include "net/http/http_transaction_factory.h"
 #include "net/log/test_net_log.h"
 #include "net/socket/socket_test_util.h"
+#include "net/test/embedded_test_server/default_handlers.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "net/test/embedded_test_server/register_basic_auth_handler.h"
 #include "net/test/test_with_task_environment.h"
 #include "net/test/url_request/url_request_failed_job.h"
 #include "net/url_request/url_request_context.h"
@@ -81,6 +88,7 @@
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/scheme_host_port.h"
 
 namespace net::device_bound_sessions {
 
@@ -207,6 +215,15 @@ constexpr unexportable_keys::BackgroundTaskOrigin kTaskOrigin =
 
 std::vector<crypto::sign::SignatureKind> CreateAlgArray() {
   return {crypto::sign::ECDSA_SHA256, crypto::sign::RSA_PKCS1_SHA256};
+}
+
+GURL WithCredentials(const GURL& url,
+                     std::string_view username,
+                     std::string_view password) {
+  GURL::Replacements replacements;
+  replacements.SetUsernameStr(username);
+  replacements.SetPasswordStr(password);
+  return url.ReplaceComponents(replacements);
 }
 
 struct InvokeCallbackArgumentAction {};
@@ -348,6 +365,22 @@ class RegistrationTest : public TestWithTaskEnvironment {
             /*original_request_initiator=*/std::nullopt,
             unexportable_keys::BackgroundTaskPriority::kBestEffort);
     fetcher->StartFetchWithExistingKey(param, key, future.GetCallback());
+    return std::get<1>(future.Take());
+  }
+
+  RegistrationResult RunRegistration(RegistrationRequestParam param) {
+    base::test::TestFuture<RegistrationFetcher*, RegistrationResult> future;
+    std::unique_ptr<RegistrationFetcher> fetcher =
+        RegistrationFetcher::CreateFetcher(
+            param, session_service(), unexportable_key_service(),
+            context_.get(),
+            IsolationInfo::CreateTransient(/*nonce=*/std::nullopt),
+            SiteForCookies(),
+            /*net_log_source=*/std::nullopt,
+            /*original_request_initiator=*/std::nullopt,
+            unexportable_keys::BackgroundTaskPriority::kBestEffort);
+    fetcher->StartCreateTokenAndFetch(param, CreateAlgArray(),
+                                      future.GetCallback());
     return std::get<1>(future.Take());
   }
 
@@ -677,6 +710,33 @@ TEST_F(RegistrationTest, BasicSuccess) {
           "auth_cookie", "Domain=.a.test; Path=/; Secure; SameSite=None")));
   histogram_tester.ExpectUniqueSample(
       "Net.DeviceBoundSessions.Registration.Network.Result", HTTP_OK, 1);
+}
+
+TEST_F(RegistrationTest, BasicSuccess_Es384) {
+  server_.RegisterRequestHandler(
+      base::BindRepeating([](const test_server::HttpRequest& request) {
+        EXPECT_TRUE(VerifyEs384Jwt(CHECK_DEREF(
+            base::FindOrNull(request.headers, kSessionResponseHeaderName))));
+        return ReturnResponse(HTTP_OK, kSiteScopedValidJson, request);
+      }));
+  ASSERT_TRUE(server_.Start());
+
+  TestRegistrationCallback callback;
+
+  RegistrationRequestParam param = GetBasicParam();
+  std::unique_ptr<RegistrationFetcher> fetcher =
+      RegistrationFetcher::CreateFetcher(
+          param, session_service(), unexportable_key_service(), context_.get(),
+          IsolationInfo::CreateTransient(/*nonce=*/std::nullopt),
+          SiteForCookies(),
+          /*net_log_source=*/std::nullopt,
+          /*original_request_initiator=*/std::nullopt,
+          unexportable_keys::BackgroundTaskPriority::kBestEffort);
+  fetcher->StartCreateTokenAndFetch(
+      param, {crypto::sign::ECDSA_SHA384, crypto::sign::ECDSA_SHA256},
+      callback.callback());
+  callback.WaitForCall();
+  EXPECT_FALSE(callback.outcome().SessionErrorForTesting());
 }
 
 TEST_F(RegistrationTest, BasicSuccess_AudienceClaimEnabled) {
@@ -2283,6 +2343,261 @@ TEST_F(RegistrationTest, Registration_RedirectToCrossOrigin_Fails) {
             SessionError::kCrossOriginRegistrationSiteNotIncluded);
 }
 
+// A valid config that any host on b.test can serve. The session is for the
+// serving origin only (no scope origin, `include_site: false`), so no
+// .well-known check runs.
+constexpr char kCrossSiteOriginScopedJson[] = R"json({
+  "session_identifier": "session_id",
+  "scope": {"include_site": false},
+  "credentials": [{
+    "type": "cookie",
+    "name": "auth_cookie",
+    "attributes": "Domain=b.test; Path=/; Secure; SameSite=None"
+  }]
+})json";
+
+// Registers a session at https://a.test/redirect, where each test decides
+// where the redirect leads. b.test is a different site from a.test.
+class RegistrationRedirectTest : public RegistrationTest {
+ protected:
+  // A valid config for a session that includes all of b.test. Served by
+  // b.test itself, it skips the .well-known check because the serving host is
+  // the scope origin's host.
+  static constexpr char kCrossSiteSiteScopedJson[] = R"json({
+    "session_identifier": "session_id",
+    "refresh_url": "/refresh",
+    "scope": {"origin": "https://b.test", "include_site": true},
+    "credentials": [{
+      "type": "cookie",
+      "name": "auth_cookie",
+      "attributes": "Domain=b.test; Path=/; Secure; SameSite=None"
+    }]
+  })json";
+
+  GURL RegistrationUrl() { return server_.GetURL("a.test", "/redirect"); }
+
+  void AddRedirect(std::string_view from_host,
+                   std::string_view from_path,
+                   std::string_view to_host,
+                   std::string_view to_path) {
+    server_.RegisterRequestHandler(base::BindRepeating(
+        &ReturnForHostAndPath, from_host, from_path,
+        base::BindRepeating(&ReturnRedirect, to_host, to_path)));
+  }
+
+  // Serves `body` at `host` + `path` and counts requests in `hits`.
+  void AddTarget(std::string_view host,
+                 std::string_view path,
+                 std::string body,
+                 std::atomic<int>* hits) {
+    server_.RegisterRequestHandler(base::BindRepeating(
+        &ReturnForHostAndPath, host, path,
+        base::BindRepeating(
+            &CountRequest, hits,
+            base::BindRepeating(&ReturnResponse, HTTP_OK, std::move(body)))));
+  }
+
+  RegistrationResult Fetch() {
+    base::test::TestFuture<RegistrationFetcher*, RegistrationResult> future;
+    RegistrationRequestParam param = GetBasicParam(RegistrationUrl());
+    std::unique_ptr<RegistrationFetcher> fetcher =
+        RegistrationFetcher::CreateFetcher(
+            param, session_service(), unexportable_key_service(),
+            context_.get(),
+            IsolationInfo::CreateTransient(/*nonce=*/std::nullopt),
+            SiteForCookies(),
+            /*net_log_source=*/std::nullopt,
+            /*original_request_initiator=*/std::nullopt,
+            unexportable_keys::BackgroundTaskPriority::kBestEffort);
+    fetcher->StartCreateTokenAndFetch(param, CreateAlgArray(),
+                                      future.GetCallback());
+    return std::get<1>(future.Take());
+  }
+
+  // Expects `result` to reject the session config that another site served.
+  void ExpectCrossSiteConfigRejected(const RegistrationResult& result) {
+    const SessionError* error = result.SessionErrorForTesting();
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->type, SessionError::kCrossSiteRegistrationSessionConfig);
+  }
+
+  base::HistogramTester histogram_tester_;
+};
+
+// A registration may not create a session for another site, so a session
+// config that another site serves after a redirect is rejected.
+TEST_F(RegistrationRedirectTest, CrossSiteConfigRejected) {
+  std::atomic<int> target_hits = 0;
+  AddRedirect("a.test", "/redirect", "b.test", "/reg");
+  AddTarget("b.test", "/reg", kCrossSiteSiteScopedJson, &target_hits);
+  ASSERT_TRUE(server_.Start());
+
+  ExpectCrossSiteConfigRejected(Fetch());
+  EXPECT_EQ(target_hits.load(), 1);
+}
+
+// The same holds for a session scoped to the origin that serves its config.
+TEST_F(RegistrationRedirectTest, CrossSiteOriginScopedConfigRejected) {
+  std::atomic<int> target_hits = 0;
+  AddRedirect("a.test", "/redirect", "b.test", "/reg");
+  AddTarget("b.test", "/reg", kCrossSiteOriginScopedJson, &target_hits);
+  ASSERT_TRUE(server_.Start());
+
+  ExpectCrossSiteConfigRejected(Fetch());
+  EXPECT_EQ(target_hits.load(), 1);
+}
+
+// Like a refresh, a registration may bounce through another site as long as
+// the registering site serves the session config.
+TEST_F(RegistrationRedirectTest, CrossSiteBounceBackAllowed) {
+  std::atomic<int> bounce_hits = 0;
+  std::atomic<int> target_hits = 0;
+  AddRedirect("a.test", "/redirect", "b.test", "/bounce");
+  server_.RegisterRequestHandler(base::BindRepeating(
+      &ReturnForHostAndPath, "b.test", "/bounce",
+      base::BindRepeating(
+          &CountRequest, &bounce_hits,
+          base::BindRepeating(&ReturnRedirect, "a.test", "/reg"))));
+  AddTarget("a.test", "/reg", kSiteScopedValidJson, &target_hits);
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = Fetch();
+  ASSERT_EQ(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(SchemefulSite(result.SessionForTesting().origin()),
+            SchemefulSite(RegistrationUrl()));
+  EXPECT_EQ(bounce_hits.load(), 1);
+  EXPECT_EQ(target_hits.load(), 1);
+}
+
+// Redirects to another origin on the same site are still followed, and the
+// session config is validated against the URL that served it.
+TEST_F(RegistrationRedirectTest, SameSiteCrossOriginFollowed) {
+  std::atomic<int> target_hits = 0;
+  AddRedirect("a.test", "/redirect", "sub.a.test", "/reg");
+  AddTarget("sub.a.test", "/reg", kOriginScopedValidJson, &target_hits);
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = Fetch();
+  ASSERT_EQ(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionForTesting().origin(),
+            url::Origin::Create(server_.GetURL("sub.a.test", "/")));
+  EXPECT_EQ(target_hits.load(), 1);
+  histogram_tester_.ExpectUniqueSample(
+      "Net.DeviceBoundSessions.Registration.Network.Result", HTTP_OK, 1);
+}
+
+// The kill switch restores accepting session configs that other sites serve.
+TEST_F(RegistrationRedirectTest, CrossSiteAllowedWhenKillSwitchDisabled) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      kDeviceBoundSessionsRequireSameSiteRegistration);
+  std::atomic<int> target_hits = 0;
+  AddRedirect("a.test", "/redirect", "b.test", "/reg");
+  AddTarget("b.test", "/reg", kCrossSiteOriginScopedJson, &target_hits);
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = Fetch();
+  ASSERT_EQ(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionForTesting().origin(),
+            url::Origin::Create(server_.GetURL("b.test", "/")));
+  EXPECT_EQ(target_hits.load(), 1);
+}
+
+TEST_F(RegistrationTest, ServerAuthFromCacheUsedDespiteUrlCredentials) {
+  test_server::RegisterBasicAuthHandler(server_, "cached_user", "secret");
+  server_.RegisterRequestHandler(
+      base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
+  ASSERT_TRUE(server_.Start());
+
+  // `SelectPreemptiveAuth()` skips URLs with a username, so the initial POST
+  // hits the 401 challenge. Without `LOAD_DO_NOT_USE_EMBEDDED_IDENTITY`, the
+  // URL identity would overwrite and evict the cached entry and fail with 401.
+  const GURL reg_url =
+      WithCredentials(server_.GetURL("a.test", "/reg"), "url_user", "wrong");
+  const url::SchemeHostPort scheme_host_port(reg_url);
+  HttpAuthCache* auth_cache =
+      context_->http_transaction_factory()->GetSession()->http_auth_cache();
+  ASSERT_NE(auth_cache, nullptr);
+  auth_cache->Add(scheme_host_port, HttpAuth::AUTH_SERVER, "TestServer",
+                  HttpAuth::AUTH_SCHEME_BASIC, NetworkAnonymizationKey(),
+                  "Basic realm=\"TestServer\"",
+                  AuthCredentials(u"cached_user", u"secret"), "/");
+
+  RegistrationResult result = RunRegistration(GetBasicParam(reg_url));
+
+  EXPECT_EQ(result.SessionForTesting().id(), Session::Id(kSessionIdentifier));
+  HttpAuthCache::Entry* entry =
+      auth_cache->LookupByPath(scheme_host_port, HttpAuth::AUTH_SERVER,
+                               NetworkAnonymizationKey(), "/reg");
+  ASSERT_NE(entry, nullptr);
+  EXPECT_EQ(entry->credentials().username(), u"cached_user");
+  EXPECT_EQ(entry->credentials().password(), u"secret");
+}
+
+TEST_F(RegistrationTest,
+       RedirectToUrlWithCredentialsDoesNotUseEmbeddedIdentity) {
+  test_server::RegisterDefaultHandlers(&server_);
+  ASSERT_TRUE(server_.Start());
+
+  const GURL b_target = WithCredentials(server_.GetURL("b.test", "/auth-basic"),
+                                        "sample_user", "secret");
+  const GURL redirect_url = server_.GetURL(
+      "a.test", base::StrCat({"/server-redirect-307?", b_target.spec()}));
+
+  RegistrationResult result = RunRegistration(GetBasicParam(redirect_url));
+
+  const SessionError* error = result.SessionErrorForTesting();
+  ASSERT_NE(error, nullptr);
+  EXPECT_EQ(error->type, SessionError::kPersistentHttpError);
+  ASSERT_TRUE(error->failed_request.has_value());
+  EXPECT_EQ(error->failed_request->response_error, HTTP_UNAUTHORIZED);
+  EXPECT_EQ(context_->http_transaction_factory()
+                ->GetSession()
+                ->http_auth_cache()
+                ->GetEntriesSizeForTesting(),
+            0u);
+}
+
+TEST_F(RegistrationTest, DirectUrlWithCredentialsDoesNotUseEmbeddedIdentity) {
+  test_server::RegisterBasicAuthHandler(server_, "sample_user", "secret");
+  server_.RegisterRequestHandler(
+      base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
+  ASSERT_TRUE(server_.Start());
+
+  const GURL a_target = WithCredentials(server_.GetURL("a.test", "/reg"),
+                                        "sample_user", "secret");
+
+  RegistrationResult result = RunRegistration(GetBasicParam(a_target));
+
+  const SessionError* error = result.SessionErrorForTesting();
+  ASSERT_NE(error, nullptr);
+  EXPECT_EQ(error->type, SessionError::kPersistentHttpError);
+  ASSERT_TRUE(error->failed_request.has_value());
+  EXPECT_EQ(error->failed_request->response_error, HTTP_UNAUTHORIZED);
+  EXPECT_EQ(context_->http_transaction_factory()
+                ->GetSession()
+                ->http_auth_cache()
+                ->GetEntriesSizeForTesting(),
+            0u);
+}
+
+TEST_F(RegistrationTest,
+       DirectUrlWithCredentialsUsesEmbeddedIdentityWhenDisabled) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      kDeviceBoundSessionsIgnoreUrlCredentials);
+
+  test_server::RegisterBasicAuthHandler(server_, "sample_user", "secret");
+  server_.RegisterRequestHandler(
+      base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
+  ASSERT_TRUE(server_.Start());
+
+  const GURL a_target = WithCredentials(server_.GetURL("a.test", "/reg"),
+                                        "sample_user", "secret");
+
+  RegistrationResult result = RunRegistration(GetBasicParam(a_target));
+
+  EXPECT_EQ(result.SessionForTesting().id(), Session::Id(kSessionIdentifier));
+}
+
 TEST_F(RegistrationTest, FailOnSslErrorExpired) {
   server_.RegisterRequestHandler(
       base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
@@ -3084,7 +3399,6 @@ TEST_F(RegistrationTest, RefreshCachesSignedChallenge) {
       base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
   ASSERT_TRUE(server_.Start());
 
-
   // No cached challenge initially.
   EXPECT_CALL(session_service(), GetLatestSignedRefreshChallenge(_))
       .WillOnce(Return(nullptr));
@@ -3170,7 +3484,6 @@ TEST_F(RegistrationTest, RefreshCachedSignedChallengeDoesNotMatch) {
   server_.RegisterRequestHandler(
       base::BindRepeating(&ReturnResponse, HTTP_OK, kSiteScopedValidJson));
   ASSERT_TRUE(server_.Start());
-
 
   // Add cached signed challenge that doesn't match (the challenge used is
   // different).
@@ -4771,6 +5084,33 @@ TEST_F(RegistrationFederatedRedirectTest,
   EXPECT_EQ(target_hits.load(), 1);
   histogram_tester_.ExpectUniqueSample(kFederatedRedirectHistogram,
                                        kSameOriginBucket, 1);
+}
+
+// The provider only lets rp.a.test use its key. With
+// `kDeviceBoundSessionsFederatedRegistrationBlockRedirects` disabled, a
+// federated registration at rp.a.test follows a redirect to rp.b.test, which
+// serves a config valid for rp.b.test. The same-site registration check must
+// still reject it, or rp.b.test would get a session bound to the provider's
+// key.
+TEST_F(RegistrationFederatedRedirectTest,
+       CrossSiteConfigRejectedWithoutBlockRedirects) {
+  DisableBlockRedirects();
+  std::atomic<int> target_hits = 0;
+  AddRedirect("rp.a.test", "/redirect", "rp.b.test", "/reg");
+  server_.RegisterRequestHandler(base::BindRepeating(
+      &ReturnForHostAndPath, "rp.b.test", "/reg",
+      base::BindRepeating(&CountRequest, &target_hits,
+                          base::BindRepeating(&ReturnResponse, HTTP_OK,
+                                              kCrossSiteOriginScopedJson))));
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = Fetch();
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kCrossSiteRegistrationSessionConfig);
+  EXPECT_EQ(target_hits.load(), 1);
+  histogram_tester_.ExpectUniqueSample(kFederatedRedirectHistogram,
+                                       kCrossOriginBucket, 1);
 }
 
 // The registration endpoint answers directly, so the request is recorded as

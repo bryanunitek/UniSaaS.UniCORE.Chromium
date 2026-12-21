@@ -5,20 +5,42 @@
 #import "ios/chrome/browser/autofill/form_input_accessory/coordinator/form_input_accessory_mediator.h"
 
 #import <optional>
+#import <string>
 
+#import "base/apple/foundation_util.h"
+#import "base/check.h"
+#import "base/check_op.h"
 #import "base/containers/fixed_flat_set.h"
+#import "base/containers/flat_map.h"
 #import "base/feature_list.h"
+#import "base/functional/bind.h"
 #import "base/ios/block_types.h"
 #import "base/ios/ios_util.h"
+#import "base/location.h"
 #import "base/memory/raw_ptr.h"
+#import "base/memory/weak_ptr.h"
 #import "base/metrics/histogram_functions.h"
+#import "base/not_fatal_until.h"
+#import "base/numerics/safe_conversions.h"
+#import "base/strings/string_util.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
+#import "base/time/time.h"
+#import "base/unguessable_token.h"
 #import "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
 #import "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #import "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #import "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #import "components/autofill/core/browser/data_model/payments/credit_card.h"
+#import "components/autofill/core/browser/filling/filling_product.h"
+#import "components/autofill/core/browser/metrics/autofill_metrics.h"
+#import "components/autofill/core/common/unique_ids.h"
+#import "components/autofill/ios/browser/autofill_agent.h"
+#import "components/autofill/ios/browser/autofill_suggestion_controller_ios.h"
+#import "components/autofill/ios/browser/autofill_suggestion_controller_observer_bridge.h"
+#import "components/autofill/ios/browser/autofill_util.h"
 #import "components/autofill/ios/browser/form_suggestion.h"
+#import "components/autofill/ios/browser/form_suggestion_conversion.h"
 #import "components/autofill/ios/browser/form_suggestion_provider.h"
 #import "components/autofill/ios/browser/personal_data_manager_observer_bridge.h"
 #import "components/autofill/ios/common/features.h"
@@ -35,16 +57,21 @@
 #import "components/webauthn/ios/ios_webauthn_credentials_delegate.h"
 #import "components/webauthn/ios/ios_webauthn_credentials_delegate_factory.h"
 #import "components/webauthn/ios/passkey_suggestion_utils.h"
+#import "ios/chrome/app/tests_hook.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/coordinator/form_input_accessory_mediator_handler.h"
+#import "ios/chrome/browser/autofill/form_input_accessory/coordinator/form_suggestion_early_tap_guard.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/public/form_input_accessory_chromium_text_data.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/ui/form_input_accessory_consumer.h"
 #import "ios/chrome/browser/autofill/form_input_accessory/ui/form_suggestion_view.h"
+#import "ios/chrome/browser/autofill/model/autofill_tab_helper.h"
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_observer_bridge.h"
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_tab_helper.h"
 #import "ios/chrome/browser/autofill/model/features.h"
 #import "ios/chrome/browser/autofill/model/form_input_accessory_view_handler.h"
 #import "ios/chrome/browser/autofill/model/form_input_suggestions_provider.h"
+#import "ios/chrome/browser/autofill/model/form_suggestion_default_icons.h"
 #import "ios/chrome/browser/autofill/model/form_suggestion_tab_helper.h"
+#import "ios/chrome/browser/autofill/ui_bundled/chrome_autofill_client_ios.h"
 #import "ios/chrome/browser/default_browser/model/default_browser_interest_signals.h"
 #import "ios/chrome/browser/passwords/model/password_counter_delegate_bridge.h"
 #import "ios/chrome/browser/passwords/model/password_tab_helper.h"
@@ -70,11 +97,18 @@
 #import "url/gurl.h"
 
 using ActivityType = autofill::FormActivityParams::ActivityType;
+using autofill::AutofillSuggestionControllerIOS;
 using autofill::Suggestion;
 using autofill::SuggestionType;
 using base::UmaHistogramEnumeration;
 
 namespace {
+
+// Identifies the form field that last received a valid focus or typing event.
+struct FocusedField {
+  std::string frame_id;
+  autofill::FieldRendererId field_renderer_id;
+};
 
 // Returns whether the input field type triggers the keyboard to open. If the
 // field type isn't recognized, it returns the provided default value.
@@ -134,17 +168,51 @@ bool IsSuggestionRefreshAllowed() {
              : true;
 }
 
+// Returns true if keyboard accessory state and form activity event handling
+// are scoped to the active focused field.
+bool IsScopeFormActivityToFocusedFieldEnabled() {
+  return base::FeatureList::IsEnabled(
+      kAutofillScopeFormActivityToFocusedFieldIos);
+}
+
+// Delay before posting the VoiceOver acceptance announcement so standard
+// VoiceOver utterances aren't interrupted.
+constexpr base::TimeDelta kA11yAnnouncementQueueDelay = base::Seconds(1);
+
+// Returns true if `controller` is showing suggestions for the field of
+// `params`.
+bool IsShowingSuggestionsForField(
+    const AutofillSuggestionControllerIOS& controller,
+    const autofill::FormActivityParams& params) {
+  if (!controller.is_showing()) {
+    return false;
+  }
+  std::optional<base::UnguessableToken> frame_token =
+      autofill::DeserializeJavaScriptFrameId(params.frame_id);
+  return frame_token &&
+         controller.field_id() ==
+             autofill::FieldGlobalId(autofill::LocalFrameToken(*frame_token),
+                                     params.field_renderer_id);
+}
+
+// Returns the active protection window duration, using the test hook override
+// when configured.
+base::TimeDelta EffectiveIgnoreEarlyTapsDuration() {
+  return tests_hook::GetOverrideIgnoreEarlyTapsOnSuggestionsDuration().value_or(
+      kIgnoreEarlyTapsOnSuggestionsDuration);
+}
+
 }  // namespace
 
-@interface FormInputAccessoryMediator () <
-    AutofillBottomSheetObserving,
-    BooleanObserver,
-    CRWWebStateObserver,
-    FormActivityObserver,
-    FormInputAccessoryViewDelegate,
-    PasswordCounterObserver,
-    PersonalDataManagerObserver,
-    WebStateListObserving>
+@interface FormInputAccessoryMediator () <AutofillBottomSheetObserving,
+                                          AutofillSuggestionControllerObserving,
+                                          BooleanObserver,
+                                          CRWWebStateObserver,
+                                          FormActivityObserver,
+                                          FormInputAccessoryViewDelegate,
+                                          PasswordCounterObserver,
+                                          PersonalDataManagerObserver,
+                                          WebStateListObserving>
 
 // The main consumer for this mediator.
 @property(nonatomic, weak) id<FormInputAccessoryConsumer> consumer;
@@ -166,22 +234,12 @@ bool IsSuggestionRefreshAllowed() {
 // accessory.
 @property(nonatomic, assign) BOOL validActivityForAccessoryView;
 
-// The WebState this instance is observing. Can be null.
-@property(nonatomic, assign) web::WebState* webState;
-
 // Reauthentication Module used for re-authentication.
 @property(nonatomic, strong) id<ReauthenticationProtocol>
     reauthenticationModule;
 
 // Used to present alerts.
 @property(nonatomic, weak) id<SecurityAlertCommands> securityAlertHandler;
-
-// ID of the latest query to get suggestions. Using a uint to handle overflow
-// which will realistically never happen, but just in case.
-@property(nonatomic, assign) uint latestQueryId;
-
-// Feature engagement tracker for notifying promo events.
-@property(nonatomic, assign) feature_engagement::Tracker* engagementTracker;
 
 @end
 
@@ -224,11 +282,19 @@ bool IsSuggestionRefreshAllowed() {
   // If YES `_lastSeenParams` is valid.
   BOOL _hasLastSeenParams;
 
+  // The form field that last received a valid focus or typing event, or
+  // `std::nullopt` when no field is focused.
+  std::optional<FocusedField> _focusedField;
+
   // Pref tracking if bottom omnibox is enabled.
   PrefBackedBoolean* _bottomOmniboxEnabled;
 
   // Whether the keyboard height change notifications are enabled.
   BOOL _keyboardHeightChangeNotificationsEnabled;
+
+  // True while `reloadInputViews` runs on the first responder to guard against
+  // synchronous recursive `UIKeyboardWillShowNotification` re-renders.
+  BOOL _reloadingInputViews;
 
   // The current FormSuggestionProvider that matches the current suggestions.
   // Set to nil if there are no current suggestions.
@@ -236,6 +302,38 @@ bool IsSuggestionRefreshAllowed() {
 
   // Whether the mediator has been disconnected.
   BOOL _isDisconnected;
+  // The WebState this instance is observing. Can be null.
+  raw_ptr<web::WebState> _webState;
+
+  // Feature engagement tracker for notifying promo events.
+  raw_ptr<feature_engagement::Tracker> _engagementTracker;
+
+  // ID of the latest query to get suggestions. Using a uint to handle overflow
+  // which will realistically never happen, but just in case.
+  uint _latestQueryId;
+
+  // Bridge observing the `AutofillSuggestionControllerIOS` of `_webState`.
+  // Only set when the BAM suggestion flow is enabled.
+  std::unique_ptr<autofill::AutofillSuggestionControllerObserverBridge>
+      _suggestionControllerObserverBridge;
+
+  // Session ID for which shown side effects (Default Browser FET signal and
+  // suggestion IPH) already ran, avoiding duplicates on re-render.
+  std::optional<autofill::AutofillClient::SuggestionUiSessionId>
+      _lastNotifiedSuggestionUiSessionId;
+
+  // Guard ignoring early taps right after suggestions appear or change.
+  // TODO(crbug.com/580920448): Delegate to `AutofillSuggestionControllerIOS`
+  // once it owns keyboard accessory suggestions, and remove this guard once
+  // legacy providers are retired.
+  std::optional<FormSuggestionEarlyTapGuard> _earlyTapGuard;
+
+  // Touch-down timestamps keyed by suggestion index so completion metrics and
+  // guard checks measure physical touch-down without exposing time to views.
+  base::flat_map<NSInteger, base::TimeTicks> _touchBeganTimesByIndex;
+
+  // Optional test override for `UIAccessibilityPostNotification`.
+  void (^_accessibilityNotificationPoster)(UIAccessibilityNotifications, id);
 }
 
 - (instancetype)
@@ -254,6 +352,9 @@ bool IsSuggestionRefreshAllowed() {
          engagementTracker:(feature_engagement::Tracker*)engagementTracker {
   self = [super init];
   if (self) {
+    if (IsFormInputAccessoryIgnoreEarlyTapsEnabled()) {
+      _earlyTapGuard.emplace(EffectiveIgnoreEarlyTapsDuration());
+    }
     _consumer = consumer;
     _consumer.navigationDelegate = self;
     _handler = handler;
@@ -279,6 +380,7 @@ bool IsSuggestionRefreshAllowed() {
         _webStateObserverBridge =
             std::make_unique<web::WebStateObserverBridge>(self);
         webState->AddObserver(_webStateObserverBridge.get());
+        [self observeSuggestionController];
       }
     }
     _formNavigationHandler = [[FormInputAccessoryViewHandler alloc] init];
@@ -362,10 +464,16 @@ bool IsSuggestionRefreshAllowed() {
 
 - (void)disconnect {
   _isDisconnected = YES;
+  _suggestionControllerObserverBridge.reset();
+  [self clearEarlyTapState];
+  if (_earlyTapGuard.has_value()) {
+    _earlyTapGuard->SetSurfaceVisible(false);
+  }
   _formActivityObserverBridge.reset();
   _autofillBottomSheetObserverBridge.reset();
   _personalDataManagerObserver = nullptr;
   _personalDataManager = nullptr;
+  _engagementTracker = nullptr;
   self.formNavigationHandler.webState = nullptr;
   if (_webState) {
     _webState->RemoveObserver(_webStateObserverBridge.get());
@@ -377,6 +485,7 @@ bool IsSuggestionRefreshAllowed() {
     _webStateListObserver.reset();
     _webStateList = nullptr;
   }
+  self.provider = nil;
   [_bottomOmniboxEnabled stop];
   [_bottomOmniboxEnabled setObserver:nil];
   _bottomOmniboxEnabled = nil;
@@ -385,6 +494,7 @@ bool IsSuggestionRefreshAllowed() {
 - (void)detachFromWebState {
   [self reset];
   self.formNavigationHandler.webState = nullptr;
+  _suggestionControllerObserverBridge.reset();
   if (_webState) {
     _webState->RemoveObserver(_webStateObserverBridge.get());
     _webStateObserverBridge.reset();
@@ -392,6 +502,7 @@ bool IsSuggestionRefreshAllowed() {
     _formActivityObserverBridge.reset();
     _autofillBottomSheetObserverBridge.reset();
   }
+  self.provider = nil;
 }
 
 - (BOOL)lastFocusedFieldWasObfuscated {
@@ -417,13 +528,18 @@ bool IsSuggestionRefreshAllowed() {
 
   // Ensure the object is valid and still in a window.
   UIView* responder = GetFirstResponderView();
-  if (responder && responder.window) {
-    [responder reloadInputViews];
+  if (!responder || !responder.window ||
+      (_reloadingInputViews && IsAutofillBAMSuggestionFlowEnabled())) {
+    return;
   }
+  _reloadingInputViews = YES;
+  [responder reloadInputViews];
+  _reloadingInputViews = NO;
 }
 
 - (void)resetSuggestions {
   _suggestionsHaveBeenShown = NO;
+  [self clearEarlyTapState];
   [self.consumer showAccessorySuggestions:@[]];
   [self updateSuggestionsIfNeeded];
 }
@@ -433,6 +549,11 @@ bool IsSuggestionRefreshAllowed() {
 - (void)keyboardWillShow:(NSNotification*)notification {
   _keyboardHeightChangeNotificationsEnabled = YES;
 
+  // Skip re-rendering when the notification is posted by this mediator's own
+  // `reloadInputViews` call under the BAM suggestion flow.
+  if (_reloadingInputViews && IsAutofillBAMSuggestionFlowEnabled()) {
+    return;
+  }
   [self updateSuggestionsIfNeeded];
 }
 
@@ -467,13 +588,19 @@ bool IsSuggestionRefreshAllowed() {
 
 - (void)willShowPaymentsBottomSheetWithParams:
     (const autofill::FormActivityParams&)params {
+  [self clearSuggestionState];
+  [self.consumer showAccessorySuggestions:@[]];
+  if (params.frame_id.empty()) {
+    self.validActivityForAccessoryView = NO;
+    [self clearFocusedField];
+    return;
+  }
   // Update params in this mediator because -keyboardWillShow will be called
   // before the bottom sheet is being notified to show and that will call
   // -retrieveSuggestionsForForm with the last seen params. Depending on what
   // the current page is auto focused on, it could be the incorrect params and
   // we need to update it.
-  _lastSeenParams = params;
-  _hasLastSeenParams = YES;
+  [self updateFocusedFieldAndLastSeenParams:params frameID:params.frame_id];
   [self updateSuggestionsIfNeeded];
 }
 
@@ -484,10 +611,44 @@ bool IsSuggestionRefreshAllowed() {
                     inFrame:(web::WebFrame*)frame {
   DCHECK_EQ(_webState, webState);
 
-  // Ignore form_changed events to prevent gestureless form changes from
-  // invalidating the accessory view or overwriting the active keyboard
-  // accessory's target web frame ID.
-  if (params.type == ActivityType::kFormChanged) {
+  const BOOL scopeToFocusedField = IsScopeFormActivityToFocusedFieldEnabled();
+  BOOL canSetFocusedField = NO;
+  if (scopeToFocusedField) {
+    // Only focus and typing (`input`, `keyup`) events are processed when
+    // scoping is enabled. Ignore all other events (`form_changed`, `blur`,
+    // `change`, `unknown`) before mutating any state so unrelated events
+    // cannot invalidate the accessory view or overwrite the target frame ID.
+    const BOOL isFocusEvent = params.type == ActivityType::kFocus;
+    const BOOL isTypingEvent = params.type == ActivityType::kInput ||
+                               params.type == ActivityType::kKeyUp;
+    if ((!isFocusEvent && !isTypingEvent) ||
+        (isTypingEvent && params.input_missing)) {
+      return;
+    }
+
+    using Outcome = autofill::FormInputAccessoryActivityOutcome;
+    const Outcome outcome = [self evaluateFormActivityWithParams:params
+                                                         inFrame:frame];
+    UmaHistogramEnumeration(
+        autofill::kFormInputAccessoryActivityOutcomeHistogram, outcome);
+    switch (outcome) {
+      case Outcome::kAcceptedFocus:
+      case Outcome::kAcceptedTypingUpdatedFocus:
+        canSetFocusedField = YES;
+        break;
+      case Outcome::kAcceptedTypingMatchedField:
+        break;
+      case Outcome::kUntrustedFocus:
+      case Outcome::kTypingWithNullFieldId:
+      case Outcome::kTypingWithoutFocusedField:
+      case Outcome::kTypingForOtherFieldInFocusedFrame:
+      case Outcome::kTypingFromOtherFrame:
+        return;
+    }
+  } else if (params.type == ActivityType::kFormChanged) {
+    // Ignore form_changed events to prevent gestureless form changes from
+    // invalidating the accessory view or overwriting the active keyboard
+    // accessory's target web frame ID.
     return;
   }
 
@@ -512,8 +673,8 @@ bool IsSuggestionRefreshAllowed() {
     return;
   }
 
-  // Return early and reset if frame is missing or can't call JS.
-  if (!frame) {
+  // Return early and reset if frame is missing or has an empty ID.
+  if (!frame || frame->GetFrameId().empty()) {
     [self reset];
     return;
   }
@@ -534,17 +695,29 @@ bool IsSuggestionRefreshAllowed() {
   }
 
   self.validActivityForAccessoryView = YES;
-  [self setLastFocusFormActivityWebFrameID:frame];
+  if (!scopeToFocusedField) {
+    [self.formNavigationHandler
+        setLastFocusFormActivityWebFrameID:base::SysUTF8ToNSString(
+                                               frame->GetFrameId())];
+  }
 
   if (isSelectOne && isDefaultViewEnabled) {
-    _suggestionsHaveBeenShown = NO;
+    if (scopeToFocusedField) {
+      if (canSetFocusedField) {
+        [self setFocusedFieldWithParams:params frameID:frame->GetFrameId()];
+      }
+      [self clearSuggestionState];
+    } else {
+      _suggestionsHaveBeenShown = NO;
+      [self clearEarlyTapState];
+    }
     [self.consumer showNavigationButtons];
     return;
   }
 
   // Skip retrieving suggestions for blur or change events.
-  if (params.type == ActivityType::kBlur ||
-      params.type == ActivityType::kChange) {
+  if (!scopeToFocusedField && (params.type == ActivityType::kBlur ||
+                               params.type == ActivityType::kChange)) {
     return;
   }
 
@@ -552,13 +725,41 @@ bool IsSuggestionRefreshAllowed() {
   // require the keyboard accessory to show up, or if the accessory view was
   // previously inactive. Err on the side of calling `reloadInputViews` if the
   // input field types are unrecognized.
-  if ((!hadValidActivity || !InputTriggersKeyboard(_lastSeenParams.field_type,
-                                                   /*default_value=*/false)) &&
-      InputTriggersKeyboard(params.field_type, /*default_value=*/true)) {
-    [self reloadFirstResponderInputViews];
+  // Under BAM, reload on `kFocus` for keyboard inputs (chip updates on `kInput`
+  // update the attached accessory via `showAccessorySuggestions:`).
+  const BOOL shouldReload =
+      IsAutofillBAMSuggestionFlowEnabled()
+          ? (params.type == ActivityType::kFocus &&
+             InputTriggersKeyboard(params.field_type, /*default_value=*/true))
+          : ((!hadValidActivity ||
+              !InputTriggersKeyboard(_lastSeenParams.field_type,
+                                     /*default_value=*/false)) &&
+             InputTriggersKeyboard(params.field_type, /*default_value=*/true));
+  // Update `_focusedField` and `_lastSeenParams` before reloading input views
+  // because `-reloadFirstResponderInputViews` can synchronously post
+  // `UIKeyboardWillShowNotification` (which reads `_lastSeenParams` and issues
+  // a suggestion query) or trigger a reset, navigation, or re-entrant activity
+  // that invalidates the accessory view. Bail out if re-entrancy changed the
+  // active WebState, cleared params, invalidated the accessory view, or already
+  // started/invalidated a suggestion query.
+  if (canSetFocusedField) {
+    [self updateFocusedFieldAndLastSeenParams:params
+                                      frameID:frame->GetFrameId()];
+  } else {
+    [self updateLastSeenParams:params];
   }
-  _lastSeenParams = params;
-  _hasLastSeenParams = YES;
+  if (shouldReload) {
+    const uint queryIDBeforeReload = _latestQueryId;
+    [self reloadFirstResponderInputViews];
+    if (_webState != webState || !_hasLastSeenParams ||
+        !self.validActivityForAccessoryView ||
+        _latestQueryId != queryIDBeforeReload) {
+      return;
+    }
+  }
+  if (IsAutofillBAMSuggestionFlowEnabled()) {
+    [self renderAccessory];
+  }
   [self retrieveSuggestionsForForm:params webState:webState];
 }
 
@@ -608,6 +809,13 @@ bool IsSuggestionRefreshAllowed() {
 - (void)fromInputAccessoryViewDidTapOmniboxTypingShield:
     (FormInputAccessoryView*)sender {
   [self.formNavigationHandler closeKeyboardWithOmniboxTypingShield];
+}
+
+#pragma mark - AutofillSuggestionControllerObserving
+
+- (void)suggestionControllerDidChange:
+    (AutofillSuggestionControllerIOS*)controller {
+  [self renderAccessory];
 }
 
 #pragma mark - CRWWebStateObserver
@@ -660,12 +868,20 @@ bool IsSuggestionRefreshAllowed() {
   // call above.
   _keyboardHeightChangeNotificationsEnabled = NO;
 
-  BOOL enabledBeforeUpdate = _suggestionsEnabled;
+  const BOOL enabledBeforeUpdate = _suggestionsEnabled;
   _suggestionsEnabled = enabled;
+  const BOOL didDisableSuggestions = enabledBeforeUpdate && !enabled;
+  const BOOL didEnableSuggestions = !enabledBeforeUpdate && enabled;
   if (!enabled) {
+    if (didDisableSuggestions && IsAutofillBAMSuggestionFlowEnabled()) {
+      if (autofill::ChromeAutofillClientIOS* client =
+              [self chromeAutofillClient]) {
+        client->suggestion_controller().OnSurfaceHidden();
+      }
+    }
     return;
   }
-  if (!enabledBeforeUpdate || !_suggestionsHaveBeenShown ||
+  if (didEnableSuggestions || !_suggestionsHaveBeenShown ||
       !base::FeatureList::IsEnabled(
           kThrottleFormInputAccessorySuggestionRefresh)) {
     // Only update suggestions if the suggestions went from disabled to
@@ -711,6 +927,13 @@ bool IsSuggestionRefreshAllowed() {
   if (!_webState || !_webState->IsVisible()) {
     return;
   }
+  // Re-render pushed suggestions on UI events instead of pulling again.
+  if (IsAutofillBAMSuggestionFlowEnabled()) {
+    [self renderAccessory];
+    if ([self hasPushedSuggestionsForLastSeenField]) {
+      return;
+    }
+  }
   if (_hasLastSeenParams && _webState && IsSuggestionRefreshAllowed()) {
     [self retrieveSuggestionsForForm:_lastSeenParams webState:_webState];
   }
@@ -722,7 +945,7 @@ bool IsSuggestionRefreshAllowed() {
 - (void)updateWithNewWebState:(web::WebState*)webState {
   [self detachFromWebState];
   if (webState) {
-    self.webState = webState;
+    _webState = webState;
     _webStateObserverBridge =
         std::make_unique<web::WebStateObserverBridge>(self);
     webState->AddObserver(_webStateObserverBridge.get());
@@ -738,8 +961,9 @@ bool IsSuggestionRefreshAllowed() {
       self.provider = tabHelper->GetAccessoryViewProvider();
     }
     _formNavigationHandler.webState = webState;
+    [self observeSuggestionController];
   } else {
-    self.webState = nullptr;
+    _webState = nullptr;
     self.provider = nil;
     self.consumer.contentEditable = NO;
   }
@@ -748,25 +972,23 @@ bool IsSuggestionRefreshAllowed() {
 // Resets the current provider, the consumer view and the navigation handler. As
 // well as reenables suggestions.
 - (void)reset {
-  _lastSeenParams = autofill::FormActivityParams();
-  _hasLastSeenParams = NO;
-  _suggestionsHaveBeenShown = NO;
+  [self clearSuggestionState];
+  [self clearFocusedField];
   self.consumer.contentEditable = NO;
   [self.consumer showAccessorySuggestions:@[]];
 
   [self.handler resetFormInputView];
 
   self.suggestionsEnabled = YES;
-  self.currentProvider = nil;
-  _currentSuggestionProvider = nil;
 }
 
 // Asynchronously queries the providers for an accessory view. Sends it to
 // the consumer if found.
 - (void)retrieveSuggestionsForForm:(const autofill::FormActivityParams&)params
                           webState:(web::WebState*)webState {
-  DCHECK_EQ(webState, self.webState);
+  DCHECK_EQ(webState, _webState);
   DCHECK(_hasLastSeenParams);
+  [self checkFocusedFieldMatchesLastSeenParams];
 
   __weak id<FormInputSuggestionsProvider> weakProvider = self.provider;
   __weak __typeof(self) weakSelf = self;
@@ -776,7 +998,7 @@ bool IsSuggestionRefreshAllowed() {
 
   [weakProvider
       retrieveSuggestionsForForm:params
-                        webState:self.webState
+                        webState:_webState
         accessoryViewUpdateBlock:^(NSArray<FormSuggestion*>* suggestions,
                                    id<FormInputSuggestionsProvider> provider) {
           [weakSelf onSuggestionsRetrieved:suggestions
@@ -802,7 +1024,253 @@ bool IsSuggestionRefreshAllowed() {
     return;
   }
 
+  // Ignore pulled results: `BrowserAutofillManager` pushes suggestions
+  // through the controller.
+  // TODO(crbug.com/580915440): Keep pulled password suggestions (Stage 1).
+  if (IsAutofillBAMSuggestionFlowEnabled()) {
+    return;
+  }
+
   [self updateWithProvider:provider suggestions:suggestions];
+}
+
+// Returns true if the suggestion controller is showing pushed suggestions for
+// the last seen field.
+- (BOOL)hasPushedSuggestionsForLastSeenField {
+  autofill::ChromeAutofillClientIOS* client = [self chromeAutofillClient];
+  return client && _hasLastSeenParams &&
+         IsShowingSuggestionsForField(client->suggestion_controller(),
+                                      _lastSeenParams);
+}
+
+// Returns the `ChromeAutofillClientIOS` of `_webState`, or null.
+- (autofill::ChromeAutofillClientIOS*)chromeAutofillClient {
+  if (!_webState) {
+    return nullptr;
+  }
+  AutofillTabHelper* autofillTabHelper =
+      AutofillTabHelper::FromWebState(_webState);
+  return autofillTabHelper ? autofillTabHelper->chrome_autofill_client()
+                           : nullptr;
+}
+
+// Starts observing the suggestion controller of `_webState`, replacing any
+// previous observation.
+- (void)observeSuggestionController {
+  _suggestionControllerObserverBridge.reset();
+  autofill::ChromeAutofillClientIOS* client = [self chromeAutofillClient];
+  if (!client || !IsAutofillBAMSuggestionFlowEnabled()) {
+    return;
+  }
+  _suggestionControllerObserverBridge =
+      std::make_unique<autofill::AutofillSuggestionControllerObserverBridge>(
+          self, &client->suggestion_controller());
+}
+
+// Renders pushed controller suggestions to the consumer; never mutates
+// controller data (cleared only via `HideSuggestions`).
+- (void)renderAccessory {
+  if (!_webState || !_webState->IsVisible() ||
+      !self.validActivityForAccessoryView || !_hasLastSeenParams) {
+    return;
+  }
+
+  autofill::ChromeAutofillClientIOS* client = [self chromeAutofillClient];
+  AutofillSuggestionControllerIOS* controller =
+      client ? &client->suggestion_controller() : nullptr;
+  const bool hasPushedSuggestions = [self hasPushedSuggestionsForLastSeenField];
+  autofill::FillingProduct mainFillingProduct =
+      hasPushedSuggestions ? controller->GetMainFillingProduct()
+                           : autofill::FillingProduct::kNone;
+
+  if (!self.suggestionsEnabled) {
+    [self.formInputInteractionDelegate
+        focusDidChangeWithFillingProduct:mainFillingProduct];
+    return;
+  }
+
+  NSArray<FormSuggestion*>* suggestions =
+      hasPushedSuggestions ? [self pushedSuggestionsFromController:*controller]
+                           : @[];
+  if (suggestions.count == 0) {
+    mainFillingProduct = autofill::FillingProduct::kNone;
+  }
+  // Keep `currentProvider` bound so suggestions the controller cannot accept
+  // fall back to it.
+  self.currentProvider = self.provider;
+  _currentSuggestionProvider = suggestions.firstObject.provider;
+
+  self.consumer.mainFillingProduct = mainFillingProduct;
+  // Clear `currentFieldId` when empty so `FormInputAccessoryViewController`
+  // does not record `lastAnnouncedFieldId` before pushed suggestions arrive.
+  self.consumer.currentFieldId = suggestions.count > 0
+                                     ? _lastSeenParams.field_renderer_id
+                                     : autofill::FieldRendererId();
+  [self updateEarlyTapGuardWithSuggestions:suggestions];
+  [self.consumer showAccessorySuggestions:suggestions];
+  if (suggestions.count > 0) {
+    std::optional<autofill::AutofillClient::SuggestionUiSessionId> sessionId =
+        controller->GetUiSessionId();
+    // Notify the controller on actual render so the tapjacking timer starts
+    // only once suggestions become visible (not while `suggestionsEnabled` is
+    // NO).
+    if (sessionId) {
+      controller->NotifyShown(*sessionId);
+    }
+    [self notifyPushedSuggestionsShown:suggestions sessionId:sessionId];
+  }
+}
+
+// Converts `controller`'s suggestions for display, applying default icons,
+// provider, and params so selection, IPH, and metrics keep working.
+- (NSArray<FormSuggestion*>*)pushedSuggestionsFromController:
+    (const AutofillSuggestionControllerIOS&)controller {
+  NSArray<FormSuggestion*>* convertedSuggestions =
+      autofill::FormSuggestionsFromAutofillSuggestions(
+          controller.suggestions(), controller.GetDelegate(),
+          controller.form_id(), controller.field_id());
+  id<FormSuggestionProvider> autofillProvider =
+      AutofillTabHelper::FromWebState(_webState)->GetSuggestionProvider();
+  const std::optional<autofill::AutofillClient::SuggestionUiSessionId>
+      sessionId = controller.GetUiSessionId();
+  NSMutableArray<FormSuggestion*>* suggestions =
+      [NSMutableArray arrayWithCapacity:convertedSuggestions.count];
+  for (FormSuggestion* suggestion in CopyFormSuggestionsWithDefaultIcons(
+           convertedSuggestions, _webState)) {
+    FormSuggestionMetadata metadata = suggestion.metadata;
+    metadata.ui_session_id = sessionId;
+    FormSuggestion* suggestionWithSessionId = [FormSuggestion copy:suggestion
+                                                      withMetadata:metadata];
+    [suggestions addObject:[FormSuggestion copy:suggestionWithSessionId
+                                   andSetParams:_lastSeenParams
+                                       provider:autofillProvider]];
+  }
+  return suggestions;
+}
+
+// Runs the "Autofill suggestions shown" side effects once per suggestion UI
+// session `sessionId`.
+- (void)
+    notifyPushedSuggestionsShown:(NSArray<FormSuggestion*>*)suggestions
+                       sessionId:
+                           (std::optional<
+                               autofill::AutofillClient::SuggestionUiSessionId>)
+                               sessionId {
+  FormSuggestion* firstSuggestion = suggestions.firstObject;
+  if (!firstSuggestion || !sessionId ||
+      sessionId == _lastNotifiedSuggestionUiSessionId) {
+    return;
+  }
+  _lastNotifiedSuggestionUiSessionId = sessionId;
+  [self notifyAutofillSuggestionsShownForSuggestion:firstSuggestion];
+}
+
+// Notifies the engagement tracker and triggers any IPH attached to
+// `suggestion`.
+- (void)notifyAutofillSuggestionsShownForSuggestion:
+    (FormSuggestion*)suggestion {
+  default_browser::NotifyAutofillSuggestionsShown(_engagementTracker);
+  if (suggestion.featureForIPH != SuggestionFeatureForIPH::kUnknown) {
+    [self.handler
+        showAutofillSuggestionIPHIfNeededFor:suggestion.featureForIPH];
+  }
+}
+
+// Closes the keyboard when `targetWebState` is still the active, visible,
+// live WebState for this mediator.
+- (void)closeKeyboardIfActiveForWebState:(web::WebState*)targetWebState {
+  if (!_isDisconnected && targetWebState &&
+      !targetWebState->IsBeingDestroyed() && _webState == targetWebState &&
+      _webState->IsVisible()) {
+    [self.formNavigationHandler closeKeyboardWithoutButtonPress];
+  }
+}
+
+// Accepts `formSuggestion` via the suggestion controller if pushed; returns
+// `YES` if handled (accepted or dropped as stale), `NO` to fall back.
+- (BOOL)acceptPushedSuggestion:(FormSuggestion*)formSuggestion
+                    completion:(ProceduralBlock)completion {
+  const FormSuggestionMetadata metadata = formSuggestion.metadata;
+  if (!metadata.popup_suggestion_index || !metadata.ui_session_id ||
+      formSuggestion.provider.type == SuggestionProviderTypePassword ||
+      autofill::GetFillingProductFromSuggestionType(formSuggestion.type) ==
+          autofill::FillingProduct::kPassword ||
+      !IsAutofillBAMSuggestionFlowEnabled()) {
+    return NO;
+  }
+  autofill::ChromeAutofillClientIOS* client = [self chromeAutofillClient];
+  if (!_hasLastSeenParams || !client ||
+      client->suggestion_controller().GetUiSessionId() !=
+          metadata.ui_session_id ||
+      !IsShowingSuggestionsForField(client->suggestion_controller(),
+                                    _lastSeenParams)) {
+    if (completion) {
+      completion();
+    }
+    return YES;
+  }
+  const int suggestionIndex =
+      base::checked_cast<int>(*metadata.popup_suggestion_index);
+  if (!client->suggestion_controller().CanAcceptSuggestion(suggestionIndex)) {
+    if (completion) {
+      completion();
+    }
+    return YES;
+  }
+  AutofillTabHelper* autofillTabHelper =
+      AutofillTabHelper::FromWebState(_webState);
+  CHECK(autofillTabHelper);
+  AutofillAgent* autofillAgent = base::apple::ObjCCastStrict<AutofillAgent>(
+      autofillTabHelper->GetSuggestionProvider());
+  base::WeakPtr<web::WebState> targetWebState = _webState->GetWeakPtr();
+  if (autofillAgent) {
+    __weak __typeof(self) weakSelf = self;
+    [autofillAgent setPendingSuggestionHandledCompletion:^{
+      [weakSelf closeKeyboardIfActiveForWebState:targetWebState.get()];
+      if (completion) {
+        completion();
+      }
+    }];
+  }
+  const bool accepted = client->suggestion_controller().AcceptSuggestion(
+      suggestionIndex,
+      autofill::AutofillMetrics::SuggestionAcceptedMethod::kTap);
+  CHECK(accepted);
+  if (formSuggestion.featureForIPH != SuggestionFeatureForIPH::kUnknown) {
+    [self.handler
+        notifyAutofillSuggestionWithIPHSelectedFor:formSuggestion
+                                                       .featureForIPH];
+  }
+  [UIDevice.currentDevice playInputClick];
+  NSString* announcement = [formSuggestion.acceptanceA11yAnnouncement copy];
+  if (announcement.length > 0) {
+    void (^poster)(UIAccessibilityNotifications, id) =
+        [_accessibilityNotificationPoster copy];
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(^{
+          NSAttributedString* message = [[NSAttributedString alloc]
+              initWithString:announcement
+                  attributes:@{
+                    UIAccessibilitySpeechAttributeQueueAnnouncement : @YES
+                  }];
+          if (poster) {
+            poster(UIAccessibilityAnnouncementNotification, message);
+          } else {
+            UIAccessibilityPostNotification(
+                UIAccessibilityAnnouncementNotification, message);
+          }
+        }),
+        kA11yAnnouncementQueueDelay);
+  }
+  if (!autofillAgent) {
+    // Close keyboard and run `completion` directly when no `AutofillAgent`
+    // owns JS fill completion.
+    [self closeKeyboardIfActiveForWebState:targetWebState.get()];
+    if (completion) {
+      completion();
+    }
+  }
+  return YES;
 }
 
 // Posts the passed `suggestions` to the consumer.
@@ -833,15 +1301,11 @@ bool IsSuggestionRefreshAllowed() {
   self.consumer.mainFillingProduct = mainFillingProduct;
   self.consumer.currentFieldId = _lastSeenParams.field_renderer_id;
   _suggestionsHaveBeenShown = suggestions.count > 0;
+  [self updateEarlyTapGuardWithSuggestions:suggestions];
   [self.consumer showAccessorySuggestions:suggestions];
   if (firstSuggestion &&
       firstSuggestion.provider.type == SuggestionProviderTypeAutofill) {
-    default_browser::NotifyAutofillSuggestionsShown(self.engagementTracker);
-
-    if (firstSuggestion.featureForIPH != SuggestionFeatureForIPH::kUnknown) {
-      [self.handler
-          showAutofillSuggestionIPHIfNeededFor:firstSuggestion.featureForIPH];
-    }
+    [self notifyAutofillSuggestionsShownForSuggestion:firstSuggestion];
   }
 }
 
@@ -859,9 +1323,11 @@ bool IsSuggestionRefreshAllowed() {
 - (void)handleSuggestion:(FormSuggestion*)formSuggestion
                  atIndex:(NSInteger)index
               completion:(ProceduralBlock)completion {
+  if ([self acceptPushedSuggestion:formSuggestion completion:completion]) {
+    return;
+  }
   if (formSuggestion.provider.type == SuggestionProviderTypePassword) {
-    default_browser::NotifyPasswordAutofillSuggestionUsed(
-        self.engagementTracker);
+    default_browser::NotifyPasswordAutofillSuggestionUsed(_engagementTracker);
   } else if (formSuggestion.featureForIPH !=
              SuggestionFeatureForIPH::kUnknown) {
     [self.handler
@@ -873,11 +1339,114 @@ bool IsSuggestionRefreshAllowed() {
                                  completion:completion];
 }
 
-// Sets the last focused form activity web frame ID with the given `frame`.
-- (void)setLastFocusFormActivityWebFrameID:(web::WebFrame*)frame {
-  NSString* frameID =
-      frame ? base::SysUTF8ToNSString(frame->GetFrameId()) : nil;
-  [self.formNavigationHandler setLastFocusFormActivityWebFrameID:frameID];
+// Evaluates whether a focus or typing (`input`, `keyup`) form activity in
+// `frame` should be accepted or dropped when form-activity scoping is enabled.
+- (autofill::FormInputAccessoryActivityOutcome)
+    evaluateFormActivityWithParams:(const autofill::FormActivityParams&)params
+                           inFrame:(web::WebFrame*)frame {
+  using Outcome = autofill::FormInputAccessoryActivityOutcome;
+
+  // Ignore synthetic (untrusted) focus events dispatched via script (e.g.
+  // `dispatchEvent(new Event('focus'))`). User focus as well as legitimate
+  // programmatic focus (`autofocus` and `element.focus()`) dispatch trusted
+  // events (`has_user_gesture == true`).
+  if (params.type == ActivityType::kFocus) {
+    return params.has_user_gesture ? Outcome::kAcceptedFocus
+                                   : Outcome::kUntrustedFocus;
+  }
+
+  CHECK(params.type == ActivityType::kInput ||
+        params.type == ActivityType::kKeyUp);
+  if (params.field_renderer_id.is_null()) {
+    return Outcome::kTypingWithNullFieldId;
+  }
+
+  if (!_focusedField.has_value()) {
+    if (params.has_user_gesture && frame &&
+        (params.type == ActivityType::kKeyUp || frame->IsMainFrame())) {
+      return Outcome::kAcceptedTypingUpdatedFocus;
+    }
+    return Outcome::kTypingWithoutFocusedField;
+  }
+
+  if (!frame || !base::EqualsCaseInsensitiveASCII(frame->GetFrameId(),
+                                                  _focusedField->frame_id)) {
+    return Outcome::kTypingFromOtherFrame;
+  }
+
+  if (params.field_renderer_id == _focusedField->field_renderer_id) {
+    return Outcome::kAcceptedTypingMatchedField;
+  }
+
+  return params.has_user_gesture ? Outcome::kAcceptedTypingUpdatedFocus
+                                 : Outcome::kTypingForOtherFieldInFocusedFrame;
+}
+
+// Updates `_focusedField` and the navigation handler's target frame ID.
+- (void)setFocusedFieldWithParams:(const autofill::FormActivityParams&)params
+                          frameID:(const std::string&)frameID {
+  CHECK(!frameID.empty());
+  const std::string normalizedFrameID = base::ToLowerASCII(frameID);
+  _focusedField = FocusedField{
+      .frame_id = normalizedFrameID,
+      .field_renderer_id = params.field_renderer_id,
+  };
+  [self.formNavigationHandler
+      setLastFocusFormActivityWebFrameID:base::SysUTF8ToNSString(
+                                             normalizedFrameID)];
+}
+
+// Clears `_focusedField` and the navigation handler's target frame ID.
+- (void)clearFocusedField {
+  _focusedField.reset();
+  [self.formNavigationHandler setLastFocusFormActivityWebFrameID:nil];
+}
+
+// Invalidates in-flight suggestion queries and clears cached suggestion and
+// provider state without modifying `_focusedField` or navigation UI.
+- (void)clearSuggestionState {
+  ++_latestQueryId;
+  _lastSeenParams = autofill::FormActivityParams();
+  _hasLastSeenParams = NO;
+  _suggestionsHaveBeenShown = NO;
+  [self clearEarlyTapState];
+  self.currentProvider = nil;
+  _currentSuggestionProvider = nil;
+}
+
+// Updates `_focusedField` and `_lastSeenParams` together so they stay aligned
+// across synchronous re-entrancy, then verifies the invariant.
+- (void)updateFocusedFieldAndLastSeenParams:
+            (const autofill::FormActivityParams&)params
+                                    frameID:(const std::string&)frameID {
+  [self setFocusedFieldWithParams:params frameID:frameID];
+  [self updateLastSeenParams:params];
+}
+
+// Updates `_lastSeenParams` and verifies that `_focusedField` stays aligned
+// with it.
+- (void)updateLastSeenParams:(const autofill::FormActivityParams&)params {
+  _lastSeenParams = params;
+  _hasLastSeenParams = YES;
+  [self checkFocusedFieldMatchesLastSeenParams];
+}
+
+// Verifies that `_focusedField` matches the field location in
+// `_lastSeenParams` when form-activity scoping is enabled.
+- (void)checkFocusedFieldMatchesLastSeenParams {
+  if (!IsScopeFormActivityToFocusedFieldEnabled()) {
+    return;
+  }
+  CHECK(_focusedField.has_value(), base::NotFatalUntil::M164);
+  if (!_focusedField.has_value()) {
+    return;
+  }
+  CHECK_EQ(_focusedField->field_renderer_id, _lastSeenParams.field_renderer_id,
+           base::NotFatalUntil::M164);
+  CHECK(_lastSeenParams.frame_id.empty() ||
+            base::EqualsCaseInsensitiveASCII(_focusedField->frame_id,
+                                             _lastSeenParams.frame_id),
+        base::NotFatalUntil::M164);
 }
 
 #pragma mark - Boolean Observer
@@ -886,6 +1455,50 @@ bool IsSuggestionRefreshAllowed() {
   if (observableBoolean == _bottomOmniboxEnabled) {
     [self.consumer newOmniboxPositionIsBottom:_bottomOmniboxEnabled.value];
   }
+}
+
+#pragma mark - FormInputAccessoryMutator
+
+- (void)suggestionsVisibilityDidChange:(BOOL)visible {
+  if (_isDisconnected || !_earlyTapGuard.has_value()) {
+    return;
+  }
+  _earlyTapGuard->SetSurfaceVisible(visible);
+  if (!visible) {
+    _touchBeganTimesByIndex.clear();
+  }
+}
+
+- (BOOL)shouldIgnoreTapOnSuggestionAtIndex:(NSInteger)index {
+  if (_isDisconnected) {
+    return YES;
+  }
+  if (!_earlyTapGuard.has_value()) {
+    return NO;
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  _touchBeganTimesByIndex[index] = now;
+  return _earlyTapGuard->ShouldIgnoreTap(now);
+}
+
+- (BOOL)shouldIgnoreCompletedTapOnSuggestionAtIndex:(NSInteger)index
+                              wasIgnoredAtTouchDown:
+                                  (BOOL)wasIgnoredAtTouchDown {
+  if (_isDisconnected) {
+    return YES;
+  }
+  if (!_earlyTapGuard.has_value()) {
+    return NO;
+  }
+  const std::optional<base::TimeTicks> touchBeganTime =
+      [self consumeTouchBeganTimeForIndex:index];
+  // Re-evaluate as defense in depth so a touch that began before a mid-touch
+  // visibility toggle (which clears `_touchBeganTimesByIndex` and restarts the
+  // window) fails closed instead of accepting on release.
+  const bool ignored =
+      wasIgnoredAtTouchDown || _earlyTapGuard->ShouldIgnoreTap(touchBeganTime);
+  _earlyTapGuard->RecordCompletedTap(ignored, touchBeganTime);
+  return ignored;
 }
 
 #pragma mark - FormSuggestionClient
@@ -1029,6 +1642,7 @@ bool IsSuggestionRefreshAllowed() {
   _formActivityObserverBridge =
       std::make_unique<autofill::FormActivityObserverBridge>(_webState, self);
   self.formNavigationHandler.webState = _webState;
+  [self observeSuggestionController];
 }
 
 - (void)injectProvider:(id<FormInputSuggestionsProvider>)provider {
@@ -1039,7 +1653,60 @@ bool IsSuggestionRefreshAllowed() {
   self.currentProvider = provider;
 }
 
+- (void)injectFormNavigationHandler:
+    (FormInputAccessoryViewHandler*)formNavigationHandler {
+  self.formNavigationHandler = formNavigationHandler;
+}
+
+- (void)injectAccessibilityNotificationPoster:
+    (void (^)(UIAccessibilityNotifications, id))poster {
+  _accessibilityNotificationPoster = [poster copy];
+}
+
 #pragma mark - Private
+
+// Updates `_earlyTapGuard` with `suggestions` about to be sent to the consumer.
+- (void)updateEarlyTapGuardWithSuggestions:
+    (NSArray<FormSuggestion*>*)suggestions {
+  if (!_earlyTapGuard.has_value()) {
+    return;
+  }
+  if (suggestions.count == 0) {
+    [self clearEarlyTapState];
+    return;
+  }
+  std::optional<FormSuggestionEarlyTapGuard::TargetField> targetField;
+  if (_hasLastSeenParams) {
+    targetField = FormSuggestionEarlyTapGuard::TargetField{
+        .frame_id = _lastSeenParams.frame_id,
+        .form_renderer_id = _lastSeenParams.form_renderer_id,
+        .field_renderer_id = _lastSeenParams.field_renderer_id,
+    };
+  }
+  _earlyTapGuard->OnSuggestionsUpdated(std::move(targetField), suggestions);
+}
+
+// Clears the displayed suggestions from the early-tap guard and drops any
+// pending touch-down timestamps.
+- (void)clearEarlyTapState {
+  if (_earlyTapGuard.has_value()) {
+    _earlyTapGuard->OnSuggestionsUpdated(std::nullopt, @[]);
+  }
+  _touchBeganTimesByIndex.clear();
+}
+
+// Returns and removes the recorded touch-down timestamp for `index`, or
+// `std::nullopt` when no touch-down was recorded.
+- (std::optional<base::TimeTicks>)consumeTouchBeganTimeForIndex:
+    (NSInteger)index {
+  auto it = _touchBeganTimesByIndex.find(index);
+  if (it == _touchBeganTimesByIndex.end()) {
+    return std::nullopt;
+  }
+  base::TimeTicks touchBeganTime = it->second;
+  _touchBeganTimesByIndex.erase(it);
+  return touchBeganTime;
+}
 
 // Handles the reauthentication result of a selected suggestion.
 - (void)handleReauthenticationResult:(ReauthenticationResult)result
@@ -1086,11 +1753,10 @@ bool IsSuggestionRefreshAllowed() {
 
 // Returns the WebAuthn credentials delegate for the active frame.
 - (webauthn::IOSWebAuthnCredentialsDelegate*)webAuthnCredentialsDelegate {
-  if (!self.webState) {
+  if (!_webState) {
     return nullptr;
   }
-  return webauthn::IOSWebAuthnCredentialsDelegateFactory::GetFactory(
-             self.webState)
+  return webauthn::IOSWebAuthnCredentialsDelegateFactory::GetFactory(_webState)
       ->GetDelegateForFrameId(_lastSeenParams.frame_id);
 }
 

@@ -7,6 +7,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/rand_util.h"
+#include "base/task/bind_post_task.h"
 #include "base/trace_event/trace_event.h"
 #include "base/types/expected.h"
 #include "base/types/expected_macros.h"
@@ -16,6 +17,7 @@
 #include "services/webnn/public/cpp/ml_tensor_usage.h"
 #include "services/webnn/public/cpp/operand_descriptor.h"
 #include "services/webnn/public/mojom/webnn_tensor.mojom-blink.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_arraybufferallowshared_arraybufferviewallowshared.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_ml_tensor_descriptor.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
@@ -26,6 +28,8 @@
 #include "third_party/blink/renderer/modules/webgpu/gpu_buffer.h"
 #include "third_party/blink/renderer/modules/webgpu/gpu_device.h"
 #include "third_party/blink/renderer/platform/graphics/gpu/webgpu_mailbox_buffer.h"
+#include "third_party/blink/renderer/platform/heap/cross_thread_handle.h"
+#include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 
 namespace blink {
 
@@ -97,7 +101,7 @@ void MLTensor::Dispose() {
 void MLTensor::Trace(Visitor* visitor) const {
   visitor->Trace(ml_context_);
   visitor->Trace(remote_tensor_);
-  visitor->Trace(pending_resolvers_);
+  visitor->Trace(pending_reads_);
   visitor->Trace(pending_byob_resolvers_);
   visitor->Trace(gpu_buffer_);
   visitor->Trace(gpu_device_);
@@ -175,20 +179,35 @@ ScriptPromise<DOMArrayBuffer> MLTensor::ReadTensorImpl(
 
   auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<DOMArrayBuffer>>(
       script_state, exception_state.GetContext());
-  pending_resolvers_.insert(resolver);
 
+  const perfetto::Track track = scoped_trace.track();
   base::ElapsedTimer read_tensor_timer;
   if (in_renderer_handle_) {
-    in_renderer_handle_->BeginReadTensor(blink::BindOnce(
-        &MLTensor::OnReadyToReadTensorFast, WrapPersistent(this),
-        std::move(scoped_trace), WrapPersistent(resolver),
-        std::move(read_tensor_timer)));
+    in_renderer_handle_->BeginReadTensor(base::BindPostTask(
+        ml_context_->task_runner(),
+        ConvertToBaseOnceCallback(CrossThreadBindOnce(
+            &MLTensor::OnReadyToReadTensorFast,
+            MakeUnwrappingCrossThreadHandle(this), std::move(scoped_trace),
+            MakeUnwrappingCrossThreadHandle(resolver),
+            std::move(read_tensor_timer)))));
   } else {
+    scoped_trace.AddStep("post mojo message: ReadTensor");
     remote_tensor_->ReadTensor(
         blink::BindOnce(&MLTensor::OnDidReadTensor, WrapPersistent(this),
                         std::move(scoped_trace), WrapPersistent(resolver),
                         std::move(read_tensor_timer)));
   }
+
+  // Allocate the result after the read is requested so the allocation
+  // overlaps with backend work instead of delaying the promise resolution
+  // once the data arrives.
+  TRACE_EVENT("webnn", "allocate result buffer", track);
+  pending_reads_.insert(
+      resolver,
+      ArrayBufferContents(
+          descriptor_.PackedByteLength(), 1, ArrayBufferContents::kNotShared,
+          ArrayBufferContents::kDontInitialize,
+          ArrayBufferContents::AllocationFailureBehavior::kCrash));
 
   return resolver->Promise();
 }
@@ -223,10 +242,14 @@ ScriptPromise<IDLUndefined> MLTensor::ReadTensorImpl(
 
   base::ElapsedTimer read_tensor_timer;
   if (in_renderer_handle_) {
-    in_renderer_handle_->BeginReadTensor(blink::BindOnce(
-        &MLTensor::OnReadyToReadTensorByobFast, WrapPersistent(this),
-        std::move(scoped_trace), WrapPersistent(resolver),
-        WrapPersistent(dst_data), std::move(read_tensor_timer)));
+    in_renderer_handle_->BeginReadTensor(base::BindPostTask(
+        ml_context_->task_runner(),
+        ConvertToBaseOnceCallback(CrossThreadBindOnce(
+            &MLTensor::OnReadyToReadTensorByobFast,
+            MakeUnwrappingCrossThreadHandle(this), std::move(scoped_trace),
+            MakeUnwrappingCrossThreadHandle(resolver),
+            MakeUnwrappingCrossThreadHandle(dst_data),
+            std::move(read_tensor_timer)))));
   } else {
     remote_tensor_->ReadTensor(blink::BindOnce(
         &MLTensor::OnDidReadTensorByob, WrapPersistent(this),
@@ -237,12 +260,21 @@ ScriptPromise<IDLUndefined> MLTensor::ReadTensorImpl(
   return resolver->Promise();
 }
 
+ArrayBufferContents MLTensor::TakeReadResultBuffer(
+    ScriptPromiseResolver<DOMArrayBuffer>* resolver) {
+  auto it = pending_reads_.find(resolver);
+  CHECK_NE(it, pending_reads_.end());
+  ArrayBufferContents contents = std::move(it->value);
+  pending_reads_.erase(it);
+  return contents;
+}
+
 void MLTensor::OnDidReadTensor(
     webnn::ScopedTrace scoped_trace,
     ScriptPromiseResolver<DOMArrayBuffer>* resolver,
     base::ElapsedTimer read_tensor_timer,
     webnn::mojom::blink::ReadTensorResultPtr result) {
-  pending_resolvers_.erase(resolver);
+  ArrayBufferContents contents = TakeReadResultBuffer(resolver);
 
   if (result->is_error()) {
     const webnn::mojom::blink::Error& read_tensor_error = *result->get_error();
@@ -259,10 +291,6 @@ void MLTensor::OnDidReadTensor(
           "ReadTensor(): No data pipe to read tensor data.");
       return;
     }
-    ArrayBufferContents contents(
-        descriptor_.PackedByteLength(), 1, ArrayBufferContents::kNotShared,
-        ArrayBufferContents::kDontInitialize,
-        ArrayBufferContents::AllocationFailureBehavior::kCrash);
     size_t bytes_read = 0;
     if (ml_context_->read_tensor_consumer()->ReadData(
             MOJO_READ_DATA_FLAG_ALL_OR_NONE, contents.ByteSpan(), bytes_read) !=
@@ -277,7 +305,8 @@ void MLTensor::OnDidReadTensor(
   } else {
     CHECK_EQ(result->get_buffer().size(), descriptor_.PackedByteLength());
 
-    resolver->Resolve(DOMArrayBuffer::Create(result->get_buffer()));
+    contents.ByteSpan().copy_from(result->get_buffer());
+    resolver->Resolve(DOMArrayBuffer::Create(std::move(contents)));
   }
 
   RecordReadTensorTime(std::move(read_tensor_timer));
@@ -350,6 +379,8 @@ void MLTensor::OnReadyToReadTensorFast(
     base::ElapsedTimer read_tensor_timer,
     base::span<const uint8_t> src,
     base::OnceClosure read_complete) {
+  CHECK(ml_context_->task_runner()->RunsTasksInCurrentSequence());
+
   // Releases the tensor's read lock on every exit path.
   base::ScopedClosureRunner read_complete_runner(std::move(read_complete));
 
@@ -358,7 +389,14 @@ void MLTensor::OnReadyToReadTensorFast(
   if (!in_renderer_handle_) {
     return;
   }
-  pending_resolvers_.erase(resolver);
+  ArrayBufferContents contents = TakeReadResultBuffer(resolver);
+
+  ExecutionContext* execution_context = resolver->GetExecutionContext();
+  if (!IsInParallelAlgorithmRunnable(execution_context,
+                                     resolver->GetScriptState())) {
+    return;
+  }
+  CHECK(!execution_context->IsContextFrozenOrPaused());
 
   if (src.size() != descriptor_.PackedByteLength()) {
     resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
@@ -366,13 +404,12 @@ void MLTensor::OnReadyToReadTensorFast(
     return;
   }
 
-  // Copy directly out of the backend's buffer into a freshly allocated
-  // `DOMArrayBuffer`. `src` is only valid until `read_complete` is run, so
-  // copy before releasing the tensor's lock.
-  DOMArrayBuffer* buffer = DOMArrayBuffer::Create(src);
+  // `src` is only valid until `read_complete` is run, so copy before
+  // releasing the tensor's lock.
+  contents.ByteSpan().copy_from(src);
   read_complete_runner.RunAndReset();
 
-  resolver->Resolve(buffer);
+  resolver->Resolve(DOMArrayBuffer::Create(std::move(contents)));
 
   RecordReadTensorTime(std::move(read_tensor_timer));
 }
@@ -384,6 +421,8 @@ void MLTensor::OnReadyToReadTensorByobFast(
     base::ElapsedTimer read_tensor_timer,
     base::span<const uint8_t> src,
     base::OnceClosure read_complete) {
+  CHECK(ml_context_->task_runner()->RunsTasksInCurrentSequence());
+
   // Releases the tensor's read lock on every exit path.
   base::ScopedClosureRunner read_complete_runner(std::move(read_complete));
 
@@ -392,6 +431,13 @@ void MLTensor::OnReadyToReadTensorByobFast(
     return;
   }
   pending_byob_resolvers_.erase(resolver);
+
+  ExecutionContext* execution_context = resolver->GetExecutionContext();
+  if (!IsInParallelAlgorithmRunnable(execution_context,
+                                     resolver->GetScriptState())) {
+    return;
+  }
+  CHECK(!execution_context->IsContextFrozenOrPaused());
 
   if (src.size() != descriptor_.PackedByteLength()) {
     resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
@@ -468,15 +514,19 @@ void MLTensor::OnConnectionError() {
   // resolvers out of the members before rejecting any of them so a re-entrant
   // call finds the members empty and cannot free a backing store that is still
   // being iterated.
-  HeapHashSet<Member<ScriptPromiseResolver<DOMArrayBuffer>>> resolvers;
-  resolvers.swap(pending_resolvers_);
+  HeapHashMap<Member<ScriptPromiseResolver<DOMArrayBuffer>>,
+              ArrayBufferContents>
+      reads;
+  reads.swap(pending_reads_);
   HeapHashSet<Member<ScriptPromiseResolver<IDLUndefined>>> byob_resolvers;
   byob_resolvers.swap(pending_byob_resolvers_);
 
-  for (const auto& resolver : resolvers) {
+  for (const auto& resolver : reads.Keys()) {
     resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
                                      kTensorDestroyedError);
   }
+  // Free the preallocated buffers now rather than at the next GC.
+  reads.clear();
   for (const auto& resolver : byob_resolvers) {
     resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
                                      kTensorDestroyedError);

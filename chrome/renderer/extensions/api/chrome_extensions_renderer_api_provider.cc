@@ -9,7 +9,7 @@
 #include "base/containers/fixed_flat_map.h"
 #include "build/chromeos_buildflags.h"
 #include "chrome/grit/renderer_resources_resources.h"
-#include "chrome/renderer/extensions/api/experimental_ai_data_hooks_delegate.h"
+#include "chrome/renderer/extensions/api/apc_private_hooks_delegate.h"
 #include "chrome/renderer/extensions/api/extension_hooks_delegate.h"
 #include "chrome/renderer/extensions/api/identity_hooks_delegate.h"
 #include "chrome/renderer/extensions/api/notifications_native_handler.h"
@@ -111,9 +111,8 @@ void ChromeExtensionsRendererAPIProvider::AddBindingsSystemHooks(
                                   std::make_unique<DriverHooksDelegate>(
                                       bindings_system->messaging_service()));
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS) && BUILDFLAG(ENABLE_BIDI_MAPPER)
-  bindings->RegisterHooksDelegate(
-      "experimentalAiData",
-      std::make_unique<ExperimentalAiDataHooksDelegate>());
+  bindings->RegisterHooksDelegate("apcPrivate",
+                                  std::make_unique<ApcPrivateHooksDelegate>());
   bindings->RegisterHooksDelegate(
       "extension", std::make_unique<extensions::ExtensionHooksDelegate>(
                        bindings_system->messaging_service()));
@@ -174,8 +173,6 @@ void ChromeExtensionsRendererAPIProvider::PopulateSourceMap(
       {"omnibox", IDR_RENDERER_RESOURCES_EXTENSIONS_OMNIBOX_CUSTOM_BINDINGS_JS},
       {"pageAction",
        IDR_RENDERER_RESOURCES_EXTENSIONS_PAGE_ACTION_CUSTOM_BINDINGS_JS},
-      {"pageCapture",
-       IDR_RENDERER_RESOURCES_EXTENSIONS_PAGE_CAPTURE_CUSTOM_BINDINGS_JS},
       {"syncFileSystem",
        IDR_RENDERER_RESOURCES_EXTENSIONS_SYNC_FILE_SYSTEM_CUSTOM_BINDINGS_JS},
       {"tabCapture",
@@ -253,8 +250,6 @@ void ChromeExtensionsRendererAPIProvider::PopulateSourceMap(
 
       {"webrtcDesktopCapturePrivate",
        IDR_RENDERER_RESOURCES_EXTENSIONS_WEBRTC_DESKTOP_CAPTURE_PRIVATE_CUSTOM_BINDINGS_JS},
-      {"webrtcLoggingPrivate",
-       IDR_RENDERER_RESOURCES_EXTENSIONS_WEBRTC_LOGGING_PRIVATE_CUSTOM_BINDINGS_JS},
 
       // Platform app sources that are not API-specific..
       {"chromeWebViewContextMenusApiMethods",

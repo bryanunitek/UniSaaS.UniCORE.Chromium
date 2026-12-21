@@ -108,8 +108,8 @@ class DesktopPaymentsWindowManagerInteractiveUiTest : public UiBrowserTest {
               });
       window_manager().InitVcn3dsAuthentication(std::move(context));
     } else if (name.find("Bnpl") != std::string::npos) {
-      PaymentsWindowManager::BnplContext context;
-      context.issuer_id = BnplIssuer::IssuerId::kBnplAffirm;
+      PaymentsWindowManager::BnplContext context(
+          BnplIssuer::IssuerId::kBnplAffirm);
       context.success_url_prefix = GURL(kBnplSuccessUrlPrefix);
       context.failure_url_prefix = GURL(kBnplFailureUrlPrefix);
       context.initial_url = GURL(kBnplInitialUrl);
@@ -371,7 +371,7 @@ IN_PROC_BROWSER_TEST_F(DesktopPaymentsWindowManagerInteractiveUiTest,
   EXPECT_EQ(unmask_request->redirect_completion_result.value(),
             "sometesttoken");
   EXPECT_EQ(unmask_request->last_committed_primary_main_frame_origin,
-            client()->GetLastCommittedPrimaryMainFrameOrigin().GetURL());
+            client()->GetLastCommittedPrimaryMainFrameOrigin());
 
   // Simulate a response for the UnmaskCardRequest and ensure the callback is
   // run with the correct information.
@@ -532,7 +532,7 @@ IN_PROC_BROWSER_TEST_F(DesktopPaymentsWindowManagerInteractiveUiTest,
   EXPECT_EQ(unmask_request->redirect_completion_result.value(),
             "sometesttoken");
   EXPECT_EQ(unmask_request->last_committed_primary_main_frame_origin,
-            client()->GetLastCommittedPrimaryMainFrameOrigin().GetURL());
+            client()->GetLastCommittedPrimaryMainFrameOrigin());
 
   // Simulate a response for the UnmaskCardRequest and ensure the callback is
   // run with the correct information.

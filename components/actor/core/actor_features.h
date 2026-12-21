@@ -155,10 +155,9 @@ extern const base::FeatureParam<int> kActorGetPointerToolMaxResults;
 // How long get_pointer waits for the page to be captured before it gives up.
 extern const base::FeatureParam<base::TimeDelta>
     kActorGetPointerToolCaptureTimeout;
-// Whether the client listens on-device for deictic words ("this", "that", etc.)
-// and captures where the user pointed when each word was spoken.
-extern const base::FeatureParam<bool> kActorGetPointerToolSpeechCapture;
-// Look-back subtracted from a hypothesis's arrival time when the speech source
+// The client listens on-device for deictic words ("this", "that", etc.) and
+// captures where the user pointed when each word was spoken. This is the
+// look-back subtracted from a hypothesis's arrival time when the speech source
 // does not report audio timing (for example, Android's recognizer).
 extern const base::FeatureParam<base::TimeDelta> kActorGetPointerToolSpeechLag;
 // Maximum number of speech-triggered snapshots kept per turn.
@@ -218,15 +217,40 @@ BASE_DECLARE_FEATURE(kActorScriptToolTransientUserActivation);
 BASE_DECLARE_FEATURE(kActorScriptToolIdValidation);
 
 BASE_DECLARE_FEATURE(kActorExecuteJsTool);
+// When enabled, allows `kActorExecuteJsTool` and the bundled
+// `kActorInterceptJavaScriptDialogs` on enterprise-managed browsers, managed
+// devices, Gemini Enterprise (GEiC) profiles, enterprise accounts, and
+// signed-in primary accounts with unknown managed state (still subject to those
+// feature flags and actor enterprise policies). Do not bundle this feature in
+// the same field-trial study as `kActorExecuteJsTool` or
+// `kActorInterceptJavaScriptDialogs` (even as disabled) when targeting
+// non-enterprise populations, or querying it will activate that study on
+// blocked enterprise clients.
+BASE_DECLARE_FEATURE(kActorExecuteJsForEnterprise);
 // When enabled, JavaScript dialogs (`alert`, `confirm`, `prompt`) triggered on
-// WebContents controlled by an active actor task are intercepted and
-// auto-dismissed at the browser layer, and their type and message are recorded
-// on the action result.
+// the target WebContents during an `ExecuteJsTool` (`execute_js`) invocation
+// (while controlled by an active actor task) are intercepted and auto-dismissed
+// at the browser layer, and their type and message are recorded on the action
+// result. Pre-existing active or pending tab-modal dialogs on the target
+// WebContents are also dismissed (without being recorded) immediately before an
+// `execute_js` invocation runs or when a task interrupted mid-`execute_js` is
+// uninterrupted under actor control.
 BASE_DECLARE_FEATURE(kActorInterceptJavaScriptDialogs);
 
 // When enabled, the isolated world that `ExecuteJsTool` runs scripts in gets a
 // restrictive Content Security Policy. Checked in the renderer.
 BASE_DECLARE_FEATURE(kActorExecuteJsIsolatedWorldCsp);
+
+// When enabled, the isolated world that `ExecuteJsTool` runs scripts in
+// enforces Trusted Types (`require-trusted-types-for 'script';
+// trusted-types 'none';`), blocking raw string assignments to HTML/script DOM
+// sinks (such as `innerHTML` and `iframe.srcdoc`). Checked in the renderer.
+// Independent of `kActorExecuteJsIsolatedWorldCsp` for separate rollout and
+// rollback. Note: enabling `kActorExecuteJsIsolatedWorldCsp` without this flag
+// registers an isolated-world CSP that omits `require-trusted-types-for`, so
+// Blink bypasses host-page Trusted Types in the actor world instead of
+// inheriting them (unlike when both flags are disabled).
+BASE_DECLARE_FEATURE(kActorExecuteJsIsolatedWorldTrustedTypes);
 
 // Guards the new Actor Task invocation source completion metrics.
 BASE_DECLARE_FEATURE(kActorRecordInvocationSourceCompletionMetrics);
@@ -276,6 +300,11 @@ BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kActorOffscreenFrameInterval);
 // Enables the chrome://actor-internals/tasks-viewer debug page for inspecting
 // actor tasks. For developers only.
 BASE_DECLARE_FEATURE(kActorTaskViewerDebugUI);
+
+// Killswitch for yielding credential selection dialogs over actuation transport
+// via encrypted TabContext storage (also requires `kSyncEncryptedTabContext`
+// and `kActorTabContextUpload`).
+BASE_DECLARE_FEATURE(kActorTransportCredentialSelectionYield);
 
 }  // namespace actor
 

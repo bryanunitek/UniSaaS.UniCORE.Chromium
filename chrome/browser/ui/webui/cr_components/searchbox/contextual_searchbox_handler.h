@@ -40,6 +40,7 @@
 #include "components/contextual_tasks/public/query_contextualizer.h"
 #include "components/lens/contextual_input.h"
 #include "components/omnibox/browser/searchbox.mojom.h"
+#include "components/omnibox/common/input_state.h"
 #include "components/omnibox/composebox/composebox_query.mojom.h"
 #include "components/sessions/core/session_id.h"
 #include "components/signin/public/base/signin_buildflags.h"
@@ -369,24 +370,11 @@ class ContextualSearchboxHandler
   // Resets `input_state_model_`.
   void ResetInputStateModel();
 
-  // Drops the state tied to the browser window that embeds the WebUI: its tab
-  // observations, tab underlines and pending tab context, the Drive picker,
-  // and the input state model of its active tab. Called before the WebUI's
-  // WebContents moves to another browser window, while the old window still
-  // embeds it.
-  void DetachFromBrowserWindow();
-
-  // Observes the tabs of the browser window that now embeds the WebUI and
-  // creates the input state model for its active tab. Called after the WebUI's
-  // WebContents moved to that window.
-  void AttachToBrowserWindow();
-
   void OnAimEligibilityChanged();
-  void SetActiveToolMode(omnibox::ToolMode tool, bool is_set_by_aim) override;
-  void RecordToolSelectionAction(omnibox::ToolMode tool) override;
-  void SetActiveModelMode(omnibox::ModelMode model,
-                          bool is_set_by_aim) override;
-  void RecordModelSelectionAction(omnibox::ModelMode model) override;
+  void SetActiveToolMode(omnibox::ToolKey tool, bool is_set_by_aim) override;
+  void RecordToolSelectionAction(omnibox::ToolKey tool) override;
+  void SetActiveModelMode(omnibox::ModelKey model, bool is_set_by_aim) override;
+  void RecordModelSelectionAction(omnibox::ModelKey model) override;
   void ActivateMetricsFunnel(const std::string& funnel_name) override;
 
   void OnInputStateChangedForTesting(
@@ -409,6 +397,12 @@ class ContextualSearchboxHandler
       content::WebContents* web_contents,
       contextual_search::ContextualSearchSessionHandle& session_handle);
 
+  // Returns the current input state, lazily initializing the underlying
+  // `InputStateModel` if missing (e.g. if its weak pointer was invalidated
+  // after window startup) or refreshing its identity state if present. Returns
+  // a default `omnibox::InputState` when no model is available.
+  omnibox::InputState GetValidInputState();
+
   // Map of context tokens (frontend) to tab IDs (backend);
   // used for determining which tabs to underline based on frontend changes, and
   // for sending `tabID`s to cobrowsing when going from an AIM entrypoint to
@@ -418,10 +412,6 @@ class ContextualSearchboxHandler
  protected:
   // SearchboxHandler:
   omnibox::InputState GetInputState() const override;
-  // Returns the current input state, re-initializing the underlying model if
-  // its weak pointer was invalidated after window startup. Use this instead of
-  // `GetInputState() const` when calling from non-const C++ operations.
-  omnibox::InputState GetValidInputState();
   std::string GetPreviousQuery() override;
 
   virtual void ProcessContextAndOpenUrl(
@@ -514,10 +504,13 @@ class ContextualSearchboxHandler
   // Resolves `tab_id` and returns the tab only if it belongs to `profile_`.
   tabs::TabInterface* GetTabForProfile(int32_t tab_id);
 
+  // Like `GetTabForProfile()`, but also returns null if the tab shows an
+  // internal page. Use this to gate reads of the tab's contents (screenshots
+  // and page context).
+  tabs::TabInterface* GetShareableTabForProfile(int32_t tab_id);
+
   base::WeakPtr<contextual_search::InputStateModel>
   GetOrCreateInputStateModel();
-
-  void UpdateTabListObservation(TabListInterface* tab_list);
 
   base::WeakPtr<contextual_search::InputStateModel> input_state_model_;
 
@@ -586,9 +579,6 @@ class ContextualSearchboxHandler
 
   class AllTabNavigationObserver;
   std::vector<std::unique_ptr<AllTabNavigationObserver>> all_tab_nav_observers_;
-  // Observes the tab list and the active tab of the browser window that
-  // embeds the WebUI, if any.
-  void ObserveEmbeddingWindowTabs();
   void UpdateAllTabNavigationObservers();
   void OnAnyTabNavigated(content::WebContents* web_contents);
 
@@ -649,7 +639,7 @@ class ContextualSearchboxHandler
 #if BUILDFLAG(IS_ANDROID)
   // Callback invoked when the user finishes picking files in the Android Drive
   // picker.
-  void OnDriveFilesPicked(const jni_zero::JavaRef<jobject>& j_files);
+  void OnDriveFilesPicked(jni_zero::JavaRef<jobject> j_files);
   // Registers picked Drive files for upload and replies to the WebUI callback.
   void ProcessPickedDriveFiles(
       const std::vector<

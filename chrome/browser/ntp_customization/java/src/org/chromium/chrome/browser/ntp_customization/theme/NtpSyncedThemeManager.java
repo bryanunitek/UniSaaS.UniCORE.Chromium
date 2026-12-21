@@ -59,23 +59,18 @@ public class NtpSyncedThemeManager
 
     // The application context. Sync callbacks can arrive while no Activity exists, so this is the
     // only context available. It must not be used to derive a color from the theme, e.g. via
-    // NtpThemeColorUtils#getDefaultBackgroundColor(). Building synced background data with it is
-    // fine for now: an NtpBackgroundDataColor is only consumed by its color id and
-    // primaryColorResId, and an NtpBackgroundDataCustomizedColor arrives from sync with all four
-    // colors already generated natively (see CrossDeviceThemeTracker#createCustomizedColorData).
-    // TODO(crbug.com/488439751): Build the synced background data with the Activity context it
-    // is applied with, so that this doesn't depend on how the data is consumed.
+    // NtpThemeColorUtils#getDefaultBackgroundColor().
     private final Context mContext;
     private final NtpCustomizationConfigManager mNtpCustomizationConfigManager;
-    // The profile this manager is attached to. Only used to skip re-attaching to the same profile.
+    // The profile this manager is attached to.
     private @Nullable Profile mProfile;
     private @Nullable ImageFetcher mImageFetcher;
     private @Nullable NtpSyncedThemeBridge mNtpSyncedThemeBridge;
     // Cancels the callback of the in-flight download when a newer download starts or the current
-    // download is invalidated (by a local theme commit, a synced Chrome color, a default theme
-    // reset, or destroy), so that any stale result is dropped when it arrives. Sync wins over a
-    // pre-fetch: a sync update replaces an in-flight pre-fetch, while a pre-fetch is ignored
-    // during a sync download.
+    // download is invalidated (by a local theme commit, a synced Chrome color or custom color, a
+    // default theme reset, or destroy), so that any stale result is dropped when it arrives. Sync
+    // wins over a pre-fetch: a sync update replaces an in-flight pre-fetch, while a pre-fetch is
+    // ignored during a sync download.
     private @Nullable CallbackController mDownloadCallbackController;
     // Whether a synced theme collection image is actively downloading via mImageFetcher, i.e. a
     // synced theme is about to be applied, rather than the next image pre-fetched for the local
@@ -243,7 +238,8 @@ public class NtpSyncedThemeManager
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         primaryColor,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        getProfileBaseName());
         if (NtpCustomizationUtils.isSyncedBackgroundPersisted(candidate)) {
             // Native sends its stored theme again at startup. Skip it if this device already uses
             // that theme. With daily refresh, native's copy holds the next image it pre-fetched,
@@ -311,9 +307,35 @@ public class NtpSyncedThemeManager
         invalidateInFlightDownload();
 
         NtpBackgroundDataColor colorData =
-                new NtpBackgroundDataColor(
-                        mContext, PlatformType.ANDROID, colorId, isDailyRefreshEnabled);
-        mNtpCustomizationConfigManager.onSyncedChromeColorChanged(mContext, colorData);
+                new NtpBackgroundDataColor(PlatformType.ANDROID, colorId, isDailyRefreshEnabled);
+        mNtpCustomizationConfigManager.onSyncedChromeColorChanged(colorData);
+        maybeNotifyReadinessCallbacks();
+    }
+
+    /**
+     * Called when a custom color has arrived from sync, or was replayed from native preferences.
+     *
+     * @param primaryColorLight The primary color in light mode.
+     * @param primaryColorDark The primary color in dark mode.
+     * @param backgroundColorLight The background color in light mode.
+     * @param backgroundColorDark The background color in dark mode.
+     */
+    @Override
+    public void onCustomColorSynced(
+            @ColorInt int primaryColorLight,
+            @ColorInt int primaryColorDark,
+            @ColorInt int backgroundColorLight,
+            @ColorInt int backgroundColorDark) {
+        invalidateInFlightDownload();
+
+        NtpBackgroundDataCustomizedColor customizedColorData =
+                new NtpBackgroundDataCustomizedColor(
+                        PlatformType.ANDROID,
+                        primaryColorLight,
+                        primaryColorDark,
+                        backgroundColorLight,
+                        backgroundColorDark);
+        mNtpCustomizationConfigManager.onSyncedCustomizedColorChanged(customizedColorData);
         maybeNotifyReadinessCallbacks();
     }
 
@@ -321,7 +343,7 @@ public class NtpSyncedThemeManager
     @Override
     public void onDefaultThemeSynced() {
         invalidateInFlightDownload();
-        mNtpCustomizationConfigManager.onSyncedDefaultThemeReset(mContext);
+        mNtpCustomizationConfigManager.onSyncedDefaultThemeReset();
         maybeNotifyReadinessCallbacks();
     }
 
@@ -463,9 +485,9 @@ public class NtpSyncedThemeManager
                         bitmap,
                         syncedPrimaryColor,
                         /* fileIdHash= */ NtpCustomizationUtils.getFileIdHashFromUrl(
-                                info.backgroundUrl));
-        mNtpCustomizationConfigManager.onSyncedThemeCollectionImageChanged(
-                mContext, themeCollectionData);
+                                info.backgroundUrl),
+                        getProfileBaseName());
+        mNtpCustomizationConfigManager.onSyncedThemeCollectionImageChanged(themeCollectionData);
         maybeNotifyReadinessCallbacks();
     }
 
@@ -481,7 +503,17 @@ public class NtpSyncedThemeManager
         NtpCustomizationUtils.saveDailyRefreshBackgroundInfo(
                 info,
                 bitmap,
-                NtpCustomizationUtils.getDefaultBackgroundImageInfo(mContext, bitmap));
+                NtpCustomizationUtils.getDefaultBackgroundImageInfo(mContext, bitmap),
+                getProfileBaseName());
+    }
+
+    /**
+     * Returns the base name of the attached profile. Only called while attached, i.e. from the
+     * {@link NtpSyncedThemeBridge} observer or a download callback, which are both released in
+     * {@link #destroy()}.
+     */
+    private String getProfileBaseName() {
+        return assumeNonNull(mProfile).getBaseName();
     }
 
     /**

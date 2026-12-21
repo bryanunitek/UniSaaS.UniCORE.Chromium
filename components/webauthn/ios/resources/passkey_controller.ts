@@ -22,35 +22,58 @@ const GPM_AAGUID = new Uint8Array([
   // clang-format on
 ]);
 
-// The algorithm supported for passkey registration or assertion.
+// LINT.IfChange(IsSupportedAlgorithm)
+// The COSE algorithm identifiers supported for passkey registration.
 const ES256: COSEAlgorithmIdentifier = -7;
+const ES384: COSEAlgorithmIdentifier = -35;
+
+// Returns whether `algorithm` is supported for passkey registration.
+function isSupportedAlgorithm(algorithm: COSEAlgorithmIdentifier): boolean {
+  return algorithm === ES256 ||
+      (algorithm === ES384 && shouldSupportP384PasskeyCreation());
+}
+// LINT.ThenChange(//components/webauthn/core/browser/passkey_model_utils.cc:IsSupportedAlgorithm)
 
 // The supported AuthenticatorAttachment is 'platform'.
 const PLATFORM: AuthenticatorAttachment = 'platform';
 
+// The cross-platform AuthenticatorAttachment value, which excludes platform
+// authenticators such as GPM.
+const CROSS_PLATFORM: AuthenticatorAttachment = 'cross-platform';
+
 // The supported PublicKeyCredentialType is 'public-key'.
 const PUBLIC_KEY: PublicKeyCredentialType = 'public-key';
 
-// Checks whether the provided pubKeyCredParams contains at least one algorithm
-// supported by the browser passkey provider.
-function hasSupportedAlgorithm(
-    pubKeyCredParams?: PublicKeyCredentialParameters[]): boolean {
+// Selects the first algorithm from `pubKeyCredParams` (in relying-party
+// preference order) that is supported by the browser passkey provider, or
+// returns null if none are supported.
+function selectSupportedAlgorithm(
+    pubKeyCredParams?: PublicKeyCredentialParameters[]):
+    COSEAlgorithmIdentifier|null {
   // If pubKeyCredParams is not present or empty, the default is ES256 (-7)
   // and RS256 (-257) (https://w3c.github.io/webauthn/#sctn-createCredential).
-  // Since ES256 is supported by the browser, return true.
-  if (!pubKeyCredParams ||
+  // Since ES256 is supported by the browser, return ES256.
+  if (pubKeyCredParams === undefined ||
       (Array.isArray(pubKeyCredParams) && pubKeyCredParams.length === 0)) {
-    return true;
+    return ES256;
   }
 
   // If pubKeyCredParams is not an Array (e.g. a non-array iterable like a Set,
   // or malformed data), defer to WebKit to handle WebIDL sequence conversion.
   if (!Array.isArray(pubKeyCredParams)) {
-    return false;
+    return null;
   }
 
-  return pubKeyCredParams.some(
-      param => param && param.type === PUBLIC_KEY && param.alg === ES256);
+  for (const param of pubKeyCredParams) {
+    if (!param || param.type !== PUBLIC_KEY) {
+      continue;
+    }
+    const alg = param.alg;
+    if (isSupportedAlgorithm(alg)) {
+      return alg;
+    }
+  }
+  return null;
 }
 
 // Checks whether provided aaguid is equal to Google Password Manager's aaguid.
@@ -89,6 +112,11 @@ declare const shouldHandleConditionalPasskeyRequests: () => boolean;
 // It will be called to determine whether to shim
 // PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable.
 declare const shouldShimIsUVPAA: () => boolean;
+
+// A function will be defined here by the placeholder replacement.
+// It will be called to determine whether ECDSA P-384 (ES384) passkey creation
+// is supported.
+declare const shouldSupportP384PasskeyCreation: () => boolean;
 
 /*! {{PLACEHOLDER_HANDLE_PASSKEY_REQUESTS}} */
 
@@ -346,20 +374,13 @@ class PublicKeyCredentialOverrider {
     return false;
   }
 
-  // Checks whether the conditional get or conditional create capability was
-  // originally supported by the renderer.
+  // Checks whether the given capability key was originally reported as
+  // supported by the renderer's `getClientCapabilities()`.
   private async checkOriginalCapability(
       key: 'conditionalGet'|'conditionalCreate'): Promise<boolean> {
-    if (this.originalIsConditionalMediationAvailable) {
-      const isAvailable = await this.originalIsConditionalMediationAvailable();
-      if (isAvailable) {
-        return true;
-      }
-    }
-
     if (this.originalGetClientCapabilities) {
       const capabilities = await this.originalGetClientCapabilities();
-      if (capabilities[key]) {
+      if (capabilities?.[key]) {
         return true;
       }
     }
@@ -369,6 +390,12 @@ class PublicKeyCredentialOverrider {
 
   // Returns whether conditional get was originally supported.
   async checkOriginalConditionalGetCapability(): Promise<boolean> {
+    if (this.originalIsConditionalMediationAvailable) {
+      const isAvailable = await this.originalIsConditionalMediationAvailable();
+      if (isAvailable) {
+        return true;
+      }
+    }
     return this.checkOriginalCapability('conditionalGet');
   }
 
@@ -463,8 +490,8 @@ function arrayBufferToBase64URL(buffer: ArrayBufferLike): string {
   return urlSafeBase64;
 }
 
-// Converts a string to array buffer.
-function stringToArrayBuffer(str: string): ArrayBuffer {
+// Converts a binary string (each code unit in 0..255) to an ArrayBuffer.
+function binaryStringToArrayBuffer(str: string): ArrayBuffer {
   const len = str.length;
   const bytes = new Uint8Array(len);
 
@@ -473,6 +500,11 @@ function stringToArrayBuffer(str: string): ArrayBuffer {
   }
 
   return bytes.buffer;
+}
+
+// Encodes a string as UTF-8 into an ArrayBuffer.
+function utf8StringToArrayBuffer(str: string): ArrayBuffer {
+  return new TextEncoder().encode(str).buffer;
 }
 
 // Converts a base 64 encoded string (strict policy) to an array buffer.
@@ -487,7 +519,7 @@ function decodeBase64URLToArrayBuffer(base64: string): ArrayBuffer {
   const paddingLength = (4 - standardBase64.length % 4) % 4;
   standardBase64 += '==='.substring(0, paddingLength);
 
-  return stringToArrayBuffer(atob(standardBase64));
+  return binaryStringToArrayBuffer(atob(standardBase64));
 }
 
 // Converts a buffer source to a base 64 URL encoded string.
@@ -845,10 +877,11 @@ function isValidCredential(credential: Credential|null): boolean {
 function createAuthenticatorAttestationResponse(
     attestationObj: ArrayBuffer, authenticatorData: ArrayBuffer,
     publicKeySpkiDer: ArrayBuffer|null,
+    publicKeyAlgorithm: COSEAlgorithmIdentifier,
     clientDataJson: string): AuthenticatorAttestationResponse {
   const response = {
     attestationObject: attestationObj,
-    clientDataJSON: stringToArrayBuffer(clientDataJson),
+    clientDataJSON: utf8StringToArrayBuffer(clientDataJson),
     getAuthenticatorData(): ArrayBuffer {
       return authenticatorData;
     },
@@ -857,7 +890,7 @@ function createAuthenticatorAttestationResponse(
           return publicKeySpkiDer;
         },
     getPublicKeyAlgorithm(): COSEAlgorithmIdentifier {
-      return ES256;
+      return publicKeyAlgorithm;
     },
     getTransports(): AuthenticatorTransport[] {
       // Passkeys created by GPM have the 'hybrid' and 'internal' transports.
@@ -1062,7 +1095,8 @@ function createPassthroughAssertionRequest(
 // Creates a registration request from the provided parameters.
 function createRegistrationRequest(
     publicKeyOptions: PublicKeyCredentialCreationOptions,
-    isConditional: boolean, signal?: AbortSignal): PasskeyRequestResult {
+    algorithm: COSEAlgorithmIdentifier, isConditional: boolean,
+    signal?: AbortSignal): PasskeyRequestResult {
   if (signal?.aborted) {
     return {
       promise: Promise.reject(getAbortError()),
@@ -1084,6 +1118,7 @@ function createRegistrationRequest(
     'request': extractRequestInformation(publicKeyOptions, isConditional),
     'rpEntity': extractRelyingPartyEntity(publicKeyOptions),
     'userEntity': extractUserEntity(publicKeyOptions.user),
+    'algorithm': algorithm,
     'excludeCredentials': publicKeyCredentialDescriptorAsSerializedDescriptors(
         publicKeyOptions.excludeCredentials),
     'extensions': serializeExtensions(publicKeyOptions.extensions),
@@ -1290,12 +1325,17 @@ const credentialsContainer: CredentialsContainer = {
     hasPendingRequest = true;
 
     let promise: Promise<Credential|null>;
-    if (shouldHandlePasskeyRequests(isConditional) &&
+    const canHandleRequest = shouldHandlePasskeyRequests(isConditional) &&
         options.publicKey.challenge && options.publicKey.user &&
         options.publicKey.user.id &&
-        hasSupportedAlgorithm(options.publicKey.pubKeyCredParams)) {
+        options.publicKey.authenticatorSelection?.authenticatorAttachment !==
+            CROSS_PLATFORM;
+    const selectedAlgorithm = canHandleRequest ?
+        selectSupportedAlgorithm(options.publicKey.pubKeyCredParams) :
+        null;
+    if (selectedAlgorithm !== null) {
       const browserRegistrationRequest = createRegistrationRequest(
-          options.publicKey, isConditional, options.signal);
+          options.publicKey, selectedAlgorithm, isConditional, options.signal);
       promise = browserRegistrationRequest.promise.then(result => {
         if (result === null) {
           return null;
@@ -1404,7 +1444,7 @@ function resolveAssertionRequest(
     extensions: AuthenticationExtensionsClientOutputsJSON): void {
   const response: AuthenticatorAssertionResponse = {
     authenticatorData: decodeBase64URLToArrayBuffer(authenticatorData64),
-    clientDataJSON: stringToArrayBuffer(clientDataJson),
+    clientDataJSON: utf8StringToArrayBuffer(clientDataJson),
     signature: decodeBase64URLToArrayBuffer(signature64),
     userHandle: userHandle64 ? decodeBase64URLToArrayBuffer(userHandle64) :
                                null,
@@ -1419,7 +1459,7 @@ function resolveAssertionRequest(
 function resolveAttestationRequest(
     requestId: string, id64: string, attestationObject64: string,
     authenticatorData64: string, publicKeySpkiDer64: string,
-    clientDataJson: string,
+    publicKeyAlgorithm: COSEAlgorithmIdentifier, clientDataJson: string,
     extensions: AuthenticationExtensionsClientOutputsJSON): void {
   const response: AuthenticatorAttestationResponse =
       createAuthenticatorAttestationResponse(
@@ -1428,7 +1468,7 @@ function resolveAttestationRequest(
           publicKeySpkiDer64 ?
               decodeBase64URLToArrayBuffer(publicKeySpkiDer64) :
               null,
-          clientDataJson);
+          publicKeyAlgorithm, clientDataJson);
 
   resolveCredentialPromise(requestId, id64, response, extensions);
 }

@@ -232,7 +232,6 @@ class LiveNodeListBase;
 class LocalDOMWindow;
 class LocalFrame;
 class LocalFrameView;
-class LocalSVGResource;
 class Locale;
 class Location;
 class MediaQueryListListener;
@@ -254,7 +253,6 @@ class Resource;
 class ResourceFetcher;
 class RootScrollerController;
 class SVGDocumentExtensions;
-class SVGTreeScopeResources;
 class SVGUseElement;
 class ScriptElementBase;
 class ScriptRegexp;
@@ -293,6 +291,10 @@ template <typename EventType>
 class EventWithHitTestResults;
 
 enum class CSSPropertyID;
+
+namespace html_names {
+enum class HTMLTag;
+}
 
 struct DraggableRegionValue;
 struct FocusParams;
@@ -628,6 +630,12 @@ class CORE_EXPORT Document : public ContainerNode,
   Element* CreateRawElement(const QualifiedName&,
                             const CreateElementFlags = CreateElementFlags());
 
+  // Creates a built-in HTML element without custom element processing when the
+  // caller already resolved an HTMLTag. `tag` must not be
+  // `html_names::HTMLTag::kUnknown`.
+  Element* CreateRawHTMLElement(html_names::HTMLTag tag,
+                                CreateElementFlags = CreateElementFlags());
+
   Range* caretRangeFromPoint(int x, int y);
 
   // Returns a |CaretPosition| from given point. If the point is inside a shadow
@@ -837,12 +845,6 @@ class CORE_EXPORT Document : public ContainerNode,
   void ScheduleUseShadowTreeUpdate(SVGUseElement&);
   void UnscheduleUseShadowTreeUpdate(SVGUseElement&);
   void UpdateUseShadowTreesIfNeeded();
-
-  void ScheduleSVGResourceInvalidation(LocalSVGResource&);
-  void InvalidatePendingSVGResources();
-  void RegisterSVGTreeScopeResources(SVGTreeScopeResources&);
-  void UnregisterSVGTreeScopeResources(SVGTreeScopeResources&);
-  void NotifyDisplayLockChangedForSVGResources(const Element& element);
 
   void EvaluateMediaQueryList();
 
@@ -1320,6 +1322,7 @@ class CORE_EXPORT Document : public ContainerNode,
   void UpdateHoverActiveState(bool is_active,
                               bool update_active_chain,
                               Element*);
+  void ClearActiveState();
 
   // Updates for :target (CSS3 selector).
   void SetCSSTarget(Element*);
@@ -1706,6 +1709,7 @@ class CORE_EXPORT Document : public ContainerNode,
   void RemoveAllEventListeners() final;
 
   const SVGDocumentExtensions* SvgExtensions() const;
+  SVGDocumentExtensions* SvgExtensions();
   SVGDocumentExtensions& AccessSVGExtensions();
 
   bool AllowInlineEventHandler(Node*,
@@ -1939,6 +1943,18 @@ class CORE_EXPORT Document : public ContainerNode,
     return elements_with_interest_;
   }
 
+  // Schedules a deferred post-lifecycle accessibility issue check for
+  // `element`.
+  void ScheduleAccessibilityIssueCheck(Element& element);
+  // Returns true if any elements are pending deferred accessibility issue
+  // checks.
+  bool HasPendingAccessibilityIssueChecks() const {
+    return !pending_accessibility_issue_checks_.empty();
+  }
+  // Runs scheduled accessibility issue checks after layout and paint lifecycle
+  // updates have completed.
+  void FlushAccessibilityIssueChecks();
+
   MenuSafeTriangle* GetMenuSafeTriangle();
   void SetMenuSafeTriangle(MenuSafeTriangle*);
   // TODO(https://crbug.com/406566432): For now the menu stack is just the
@@ -2108,6 +2124,9 @@ class CORE_EXPORT Document : public ContainerNode,
   // true if any element's state actually changed. Called from the document
   // lifecycle, before paint.
   bool ClearScheduledSensitiveStateForCanvas();
+  bool HasScheduledSensitiveStateClearForCanvas() const {
+    return !elements_needing_canvas_sensitive_state_clear_.empty();
+  }
 
 #if EXPENSIVE_DCHECKS_ARE_ON()
   void AssertLayoutTreeUpdatedAfterLayout();
@@ -3223,6 +3242,9 @@ class CORE_EXPORT Document : public ContainerNode,
   // `interestfor`), in the order they were opened.
   HeapLinkedHashSet<Member<Element>> elements_with_interest_;
 
+  // Elements pending deferred post-lifecycle accessibility issue checks.
+  HeapLinkedHashSet<WeakMember<Element>> pending_accessibility_issue_checks_;
+
   // This flag is used to indicate whether the capture phase of event
   // dispatching can be skipped. When an event listener is added to this
   // document with the capture flag set, then this flag is set to true. Once
@@ -3273,16 +3295,6 @@ class CORE_EXPORT Document : public ContainerNode,
   Member<Document> template_document_host_;
 
   HeapHashSet<Member<SVGUseElement>> use_elements_needing_update_;
-  // SVG resources ("resource elements") for which NotifyContentChanged() needs
-  // to be called to notify any clients about a change in layout attachment
-  // state. Should be populated during layout detach or style recalc, and be
-  // empty before and after those operations.
-  HeapHashSet<Member<LocalSVGResource>> svg_resources_needing_invalidation_;
-  // Per-TreeScope SVG resource maps belonging to this Document (including
-  // ShadowRoots), tracked so LocalSVGResource clients can be invalidated when
-  // display-lock state changes.
-  HeapHashSet<WeakMember<SVGTreeScopeResources>> svg_tree_scope_resources_;
-
   ParserSynchronizationPolicy parser_sync_policy_ = kAllowDeferredParsing;
 
   Member<CanvasFontCache> canvas_font_cache_;

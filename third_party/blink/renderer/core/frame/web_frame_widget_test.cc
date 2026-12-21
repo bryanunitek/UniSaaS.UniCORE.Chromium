@@ -21,6 +21,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/synthetic_web_input_event_builders.h"
+#include "third_party/blink/public/common/widget/device_emulation_params.h"
 #include "third_party/blink/public/mojom/frame/fullscreen.mojom-blink.h"
 #include "third_party/blink/public/mojom/page/widget.mojom-shared.h"
 #include "third_party/blink/public/web/web_plugin_params.h"
@@ -65,6 +66,7 @@
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "ui/base/mojom/window_show_state.mojom-blink.h"
 #include "ui/display/screen_info.h"
+#include "ui/gfx/geometry/insets.h"
 
 #if BUILDFLAG(IS_WIN)
 #include "components/stylus_handwriting/win/features.h"
@@ -107,6 +109,28 @@ class CountingEventListener final : public NativeEventListener {
 
  private:
   int count_ = 0;
+};
+
+// Records, when the event is dispatched, whether the window's document is
+// active and its frame has transient user activation.
+class ActivationStateListener final : public NativeEventListener {
+ public:
+  void Invoke(ExecutionContext* context, Event*) override {
+    auto* window = To<LocalDOMWindow>(context);
+    fired_ = true;
+    document_active_ = window->document()->IsActive();
+    has_transient_activation_ =
+        LocalFrame::HasTransientUserActivation(window->GetFrame());
+  }
+
+  bool fired() const { return fired_; }
+  bool document_active() const { return document_active_; }
+  bool has_transient_activation() const { return has_transient_activation_; }
+
+ private:
+  bool fired_ = false;
+  bool document_active_ = false;
+  bool has_transient_activation_ = false;
 };
 
 // A LocalFrameHost that holds on to the EnterFullscreen() callback, so that
@@ -403,9 +427,10 @@ TEST_F(WebFrameWidgetSimTest,
   EXPECT_EQ(nullptr, Fullscreen::FullscreenElementFrom(document));
 }
 
-// Tests for requesting fullscreen on a new element while the exit from a
-// previous fullscreen element is still in flight to the browser. See
-// crbug.com/556640930.
+// Tests that control when, and whether, the browser replies to
+// EnterFullscreen(). Originally added for requesting fullscreen on a new
+// element while the exit from a previous fullscreen element is still in flight
+// to the browser. See crbug.com/556640930.
 class WebFrameWidgetFullscreenReenterTest : public WebFrameWidgetSimTest {
  protected:
   void SetUp() override {
@@ -607,6 +632,63 @@ TEST_F(WebFrameWidgetFullscreenReenterTest,
   EXPECT_EQ(1, fullscreen_error_listener_->count());
 }
 
+// The browser can reply to EnterFullscreen() after the WebView, and its
+// FullscreenController, are gone. The reply must be ignored.
+// See crbug.com/590054354.
+TEST_F(WebFrameWidgetFullscreenReenterTest, ReplyAfterWebViewClosed) {
+  // Keep the frame, which owns the remote that receives the reply, alive.
+  Persistent<LocalFrame> frame = GetDocument().GetFrame();
+  RequestFullscreen(*first_);
+
+  WebViewHelper().Reset();
+
+  // Deny: only the denial path touches FullscreenController. Use `frame_host_`
+  // directly, since ResolveEnterFullscreen() uses the closed WebView.
+  frame_host_.ResolveEnterFullscreen(/*granted=*/false);
+  test::RunPendingTasks();
+}
+
+// Script that runs while the WebView is closing (here a pagehide handler, run
+// when the main frame is detached) must not send an EnterFullscreen() request
+// to the browser.
+TEST_F(WebFrameWidgetFullscreenReenterTest, RequestWhileWebViewClosing) {
+  // Native listeners registered around the script handler, so that the test
+  // can tell that the handler really ran and could request fullscreen.
+  Persistent<ActivationStateListener> before =
+      MakeGarbageCollected<ActivationStateListener>();
+  Window().addEventListener(event_type_names::kPagehide, before, false);
+  MainFrame().ExecuteScript(
+      WebScriptSource("window.onpagehide = () => "
+                      "document.getElementById('first').requestFullscreen();"));
+  Persistent<ActivationStateListener> after =
+      MakeGarbageCollected<ActivationStateListener>();
+  Window().addEventListener(event_type_names::kPagehide, after, false);
+  LocalFrame::NotifyUserActivation(
+      GetDocument().GetFrame(),
+      mojom::blink::UserActivationNotificationType::kTest);
+
+  WebViewHelper().Reset();
+  test::RunPendingTasks();
+
+  // The handler ran with an active document and transient user activation...
+  ASSERT_TRUE(before->fired());
+  EXPECT_TRUE(before->document_active());
+  EXPECT_TRUE(before->has_transient_activation());
+  // ...and requestFullscreen() passed its checks, since it consumes the
+  // activation only after asking the WebView to enter fullscreen.
+  ASSERT_TRUE(after->fired());
+  EXPECT_FALSE(after->has_transient_activation());
+
+  EXPECT_FALSE(frame_host_.HasPendingEnterFullscreen());
+  // If a request was sent anyway, resolve it so the test fails on the
+  // expectation above rather than on the mojo DCHECK for a dropped reply
+  // callback at teardown.
+  if (frame_host_.HasPendingEnterFullscreen()) {
+    frame_host_.ResolveEnterFullscreen(/*granted=*/false);
+    test::RunPendingTasks();
+  }
+}
+
 TEST_F(WebFrameWidgetSimTest, FrameSinkIdHitTestAPI) {
   SimRequest request("https://example.com/test.html", "text/html");
   LoadURL("https://example.com/test.html");
@@ -718,6 +800,50 @@ TEST_F(WebFrameWidgetPluginHitTestTest, GetFrameSinkIdAtPointPlugin) {
   EXPECT_EQ(WebView().MainFrameViewWidget()->GetFrameSinkId(),
             frame_sink_id_outside);
   EXPECT_EQ(gfx::PointF(250.0f, 150.0f), point);
+}
+
+// Widget points arrive scaled by the device emulation scale; hit testing
+// must remove that scale to find the frame sink under the point.
+// crbug.com/358119252
+TEST_F(WebFrameWidgetPluginHitTestTest,
+       GetFrameSinkIdAtPointWithDeviceEmulationScale) {
+  WebView().GetPage()->GetSettings().SetPluginsEnabled(true);
+
+  SimRequest request("https://example.com/test.html", "text/html");
+  LoadURL("https://example.com/test.html");
+  request.Complete(
+      R"HTML(
+      <style>
+      html, body {
+        margin: 0px;
+        padding: 0px;
+      }
+      #plugin {
+        position: absolute;
+        left: 100px;
+        top: 100px;
+        width: 200px;
+        height: 100px;
+      }
+      </style>
+      <embed id='plugin' type='application/x-webkit-test-webplugin'></embed>
+      )HTML");
+
+  Compositor().BeginFrame();
+  test::RunPendingTasks();
+
+  DeviceEmulationParams params;
+  params.scale = 0.5f;
+  WebView().EnableDeviceEmulation(params);
+
+  // The widget point (60, 60) is (120, 120) in content coordinates, inside
+  // the plugin.
+  gfx::PointF point;
+  viz::FrameSinkId frame_sink_id =
+      WebView().MainFrameViewWidget()->GetFrameSinkIdAtPoint(
+          gfx::PointF(60.0f, 60.0f), &point);
+  EXPECT_EQ(plugin_frame_sink_id_, frame_sink_id);
+  EXPECT_EQ(gfx::PointF(20.0f, 20.0f), point);
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -3716,6 +3842,62 @@ class WebFrameWidgetUnboundedSimTest : public SimTest {
         Compositor().LayerTreeHost()->GetSettings().enable_unbounded_element);
   }
 
+ protected:
+  // Enables unbounded elements with `privilege`, sets up a 400x300 viewport on
+  // a 1000x800 screen, shows the element with id `id` (with a user activation
+  // unless privileged) and runs a frame. Returns the element, or null.
+  HTMLElement* ShowUnboundedElementWithId(
+      const char* id,
+      WebV8Features::UnboundedElementPrivilege privilege) {
+    ContextFeatureSettings::From(
+        MainFrame().GetFrame()->DomWindow(),
+        ContextFeatureSettings::CreationMode::kCreateIfNotExists)
+        ->EnableUnboundedElement(privilege);
+
+    VisualProperties visual_properties;
+    visual_properties.screen_infos =
+        display::ScreenInfos(display::ScreenInfo());
+    visual_properties.screen_infos.mutable_current().rect =
+        gfx::Rect(0, 0, 1000, 800);
+    visual_properties.screen_infos.mutable_current().available_rect =
+        gfx::Rect(0, 0, 1000, 800);
+    visual_properties.new_size_device_px = gfx::Size(400, 300);
+    visual_properties.compositor_viewport_pixel_rect = gfx::Rect(400, 300);
+    GetWebFrameWidget().ApplyVisualProperties(visual_properties);
+    GetWebFrameWidget().widget_base_for_testing()->UpdateScreenRects(
+        gfx::Rect(0, 0, 400, 300), gfx::Rect(0, 0, 400, 300),
+        base::DoNothing());
+    Compositor().BeginFrame();
+
+    auto* element =
+        To<HTMLElement>(GetDocument().getElementById(AtomicString(id)));
+    if (!element) {
+      return nullptr;
+    }
+    if (privilege != WebV8Features::UnboundedElementPrivilege::kPrivileged) {
+      LocalFrame::NotifyUserActivation(
+          MainFrame().GetFrame(),
+          mojom::blink::UserActivationNotificationType::kTest);
+    }
+    ScriptState* script_state =
+        ToScriptStateForMainWorld(MainFrame().GetFrame());
+    ScriptState::Scope scope(script_state);
+    element->showUnboundedElement(script_state,
+                                  ShowUnboundedElementOptions::Create());
+    // Sends the ink overflow insets.
+    Compositor().BeginFrame();
+    return element;
+  }
+
+  // Returns the last sent bounds of `element` inset by the last sent ink
+  // overflow insets.
+  gfx::Rect LastSentBoundsWithoutInkOverflow(const HTMLElement& element) {
+    gfx::Rect bounds = element.LastSentUnboundedBounds();
+    bounds.Inset(
+        GetWebFrameWidget().LastSentUnboundedInkOverflowInsetsForTesting());
+    return bounds;
+  }
+
  private:
   ScopedUnboundedElementForTest scoped_unbounded_{true};
 };
@@ -4134,6 +4316,239 @@ TEST_F(WebFrameWidgetUnboundedSimTest,
   ASSERT_TRUE(Compositor().NeedsBeginFrame());
   Compositor().BeginFrame();
   EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(30, 10, 80, 120));
+}
+
+TEST_F(WebFrameWidgetUnboundedSimTest, UnboundedBoundsWithoutInkOverflow) {
+  SimRequest request("https://example.com/shadow.html", "text/html");
+  LoadURL("https://example.com/shadow.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #menu {
+        position: fixed;
+        left: 50px;
+        top: 60px;
+        width: 100px;
+        height: 80px;
+        box-shadow: 0 0 0 20px rgba(0, 0, 0, 0.2);
+      }
+      #child {
+        position: relative;
+        left: 70px;
+        top: 20px;
+        width: 50px;
+        height: 30px;
+        box-shadow: 0 0 0 15px rgba(0, 0, 0, 0.2);
+      }
+    </style>
+    <div id="menu" unbounded></div>
+  )HTML");
+
+  HTMLElement* menu = ShowUnboundedElementWithId(
+      "menu", WebV8Features::UnboundedElementPrivilege::kPrivileged);
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(menu->IsUnboundedElementActive());
+
+  // Visual bounds include the box-shadow; hit-test bounds don't.
+  EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(30, 40, 140, 120));
+  EXPECT_EQ(LastSentBoundsWithoutInkOverflow(*menu),
+            gfx::Rect(50, 60, 100, 80));
+
+  // A child's border box counts, but not its box-shadow.
+  auto* child = GetDocument().CreateRawElement(html_names::kDivTag);
+  child->setAttribute(html_names::kIdAttr, AtomicString("child"));
+  menu->AppendChild(child);
+  Compositor().BeginFrame();
+  EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(30, 40, 155, 120));
+  EXPECT_EQ(LastSentBoundsWithoutInkOverflow(*menu),
+            gfx::Rect(50, 60, 120, 80));
+
+  // Clipped overflow doesn't count.
+  menu->SetInlineStyleProperty(CSSPropertyID::kOverflow, "hidden");
+  Compositor().BeginFrame();
+  EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(30, 40, 140, 120));
+  EXPECT_EQ(LastSentBoundsWithoutInkOverflow(*menu),
+            gfx::Rect(50, 60, 100, 80));
+
+  // Nor does a drop-shadow filter.
+  menu->SetInlineStyleProperty(CSSPropertyID::kBoxShadow, "none");
+  menu->SetInlineStyleProperty(CSSPropertyID::kFilter,
+                               "drop-shadow(10px 10px 0px black)");
+  Compositor().BeginFrame();
+  EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(50, 60, 110, 90));
+  EXPECT_EQ(LastSentBoundsWithoutInkOverflow(*menu),
+            gfx::Rect(50, 60, 100, 80));
+
+  // clip-path clips both.
+  menu->SetInlineStyleProperty(CSSPropertyID::kFilter, "none");
+  menu->SetInlineStyleProperty(CSSPropertyID::kClipPath, "inset(10px)");
+  Compositor().BeginFrame();
+  EXPECT_EQ(menu->LastSentUnboundedBounds(), gfx::Rect(60, 70, 80, 60));
+  EXPECT_EQ(LastSentBoundsWithoutInkOverflow(*menu), gfx::Rect(60, 70, 80, 60));
+}
+
+// Unprivileged documents send no ink overflow insets.
+TEST_F(WebFrameWidgetUnboundedSimTest,
+       UnboundedInkOverflowInsetsEmptyWithoutPrivilege) {
+  ScopedUnsafeUnboundedElementOnTheOpenWebForTest open_web(true);
+
+  SimRequest request("https://example.com/shadow.html", "text/html");
+  LoadURL("https://example.com/shadow.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #menu {
+        position: fixed;
+        left: 50px;
+        top: 60px;
+        width: 100px;
+        height: 80px;
+        box-shadow: 0 0 0 20px rgba(0, 0, 0, 0.2);
+      }
+    </style>
+    <div id="menu" unbounded></div>
+  )HTML");
+
+  HTMLElement* menu = ShowUnboundedElementWithId(
+      "menu", WebV8Features::UnboundedElementPrivilege::kNone);
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(menu->IsUnboundedElementActive());
+
+  // Force another bounds update.
+  menu->SetInlineStyleProperty(CSSPropertyID::kBoxShadow,
+                               "0 0 0 30px rgba(0, 0, 0, 0.2)");
+  Compositor().BeginFrame();
+
+  EXPECT_EQ(menu, GetWebFrameWidget().GetActiveUnboundedElement());
+  const gfx::Rect bounds = menu->LastSentUnboundedBounds();
+  EXPECT_GT(bounds.width(), 100);
+  EXPECT_GT(bounds.height(), 80);
+  EXPECT_EQ(gfx::Insets(),
+            GetWebFrameWidget().LastSentUnboundedInkOverflowInsetsForTesting());
+}
+
+// Overflow into an `overflow-clip-margin` takes input; overflow beyond doesn't.
+TEST_F(WebFrameWidgetUnboundedSimTest,
+       UnboundedBoundsWithoutInkOverflowIncludeOverflowClipMargin) {
+  SimRequest request("https://example.com/clip.html", "text/html");
+  LoadURL("https://example.com/clip.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #menu {
+        position: fixed;
+        left: 50px;
+        top: 60px;
+        width: 100px;
+        height: 80px;
+        overflow: clip;
+        overflow-clip-margin: 20px;
+      }
+      #child {
+        width: 140px;
+        height: 30px;
+      }
+    </style>
+    <div id="menu" unbounded><div id="child"></div></div>
+  )HTML");
+
+  HTMLElement* menu = ShowUnboundedElementWithId(
+      "menu", WebV8Features::UnboundedElementPrivilege::kPrivileged);
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(menu->IsUnboundedElementActive());
+
+  // 40px of overflow, of which the 20px margin shows.
+  EXPECT_EQ(gfx::Rect(50, 60, 120, 80),
+            LastSentBoundsWithoutInkOverflow(*menu));
+}
+
+// The content of an `overflow: visible` `<svg>` outside of its box takes input.
+TEST_F(WebFrameWidgetUnboundedSimTest,
+       UnboundedBoundsWithoutInkOverflowIncludeSvgOverflow) {
+  SimRequest request("https://example.com/svg.html", "text/html");
+  LoadURL("https://example.com/svg.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #menu {
+        position: fixed;
+        left: 50px;
+        top: 60px;
+        width: 100px;
+        height: 80px;
+      }
+      svg {
+        display: block;
+        overflow: visible;
+      }
+    </style>
+    <div id="menu" unbounded>
+      <svg width="100" height="80"><rect width="140" height="30"/></svg>
+    </div>
+  )HTML");
+
+  HTMLElement* menu = ShowUnboundedElementWithId(
+      "menu", WebV8Features::UnboundedElementPrivilege::kPrivileged);
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(menu->IsUnboundedElementActive());
+
+  // The rect overflows the 100px wide box by 40px to the right.
+  EXPECT_EQ(gfx::Rect(50, 60, 140, 80), menu->LastSentUnboundedBounds());
+  EXPECT_EQ(gfx::Rect(50, 60, 140, 80),
+            LastSentBoundsWithoutInkOverflow(*menu));
+}
+
+// What an `<svg>` clips of its content doesn't take input, also with an
+// `overflow-clip-margin` or when it clips along one axis only. The box-shadow
+// makes the window larger than what the `<svg>` shows.
+TEST_F(WebFrameWidgetUnboundedSimTest,
+       UnboundedBoundsWithoutInkOverflowExcludeClippedSvgOverflow) {
+  SimRequest request("https://example.com/svg.html", "text/html");
+  LoadURL("https://example.com/svg.html");
+  request.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>
+      body { margin: 0; }
+      #menu {
+        position: fixed;
+        left: 50px;
+        top: 60px;
+        width: 100px;
+        height: 80px;
+        box-shadow: 0 0 0 50px rgba(0, 0, 0, 0.2);
+      }
+      svg {
+        display: block;
+        overflow: clip;
+        overflow-clip-margin: 10px;
+      }
+    </style>
+    <div id="menu" unbounded>
+      <svg width="100" height="80"><rect width="140" height="120"/></svg>
+    </div>
+  )HTML");
+
+  HTMLElement* menu = ShowUnboundedElementWithId(
+      "menu", WebV8Features::UnboundedElementPrivilege::kPrivileged);
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(menu->IsUnboundedElementActive());
+
+  // The rect overflows the 100x80 box by 40px on each axis, of which the 10px
+  // margin shows.
+  EXPECT_EQ(gfx::Rect(50, 60, 110, 90),
+            LastSentBoundsWithoutInkOverflow(*menu));
+
+  // Clipped along x only, all of the overflow along y shows.
+  Element* svg = GetDocument().QuerySelector(AtomicString("svg"));
+  ASSERT_TRUE(svg);
+  svg->SetInlineStyleProperty(CSSPropertyID::kOverflowY, "visible");
+  Compositor().BeginFrame();
+  EXPECT_EQ(gfx::Rect(50, 60, 100, 120),
+            LastSentBoundsWithoutInkOverflow(*menu));
 }
 
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)

@@ -174,7 +174,6 @@ include_rules = [
   "+components/history/core/test",
   "+components/history/metrics",
   "+components/history_clusters",
-  "+components/history_clusters/history_clusters_internals",
   "+components/image_fetcher/core",
   "+components/infobars/android",
   "+components/infobars/content",
@@ -248,6 +247,7 @@ include_rules = [
   "+components/os_crypt/async",
   "+components/ownership",
   "+components/page_content_annotations",
+  "+components/page_content_sharing",
   "+components/page_image_service",
   "+components/page_info",
   "+components/page_load_metrics/browser",
@@ -368,6 +368,7 @@ include_rules = [
   "+components/sync_user_events",
   "+components/tab_groups",
   "+components/tabs",
+  "+components/task_manager",
   "+components/themes",
   "+components/thin_webview",
   "+components/touch_to_search/core/browser",
@@ -539,15 +540,11 @@ include_rules = [
   # Ensure flags are usable anywhere.
   "+chrome/browser/flags",
 
-  # Do not use these legacy test fixtures in new tests.
+  # Do not use this legacy test fixture in new tests.
   # Use chrome/browser/glic/test_support/glic_browser_test.h,
   # chrome/browser/glic/test_support/glic_api_test.h, or
-  # chrome/browser/glic/actor/new_glic_actor_functional_browsertest.h instead.
-  "!chrome/browser/glic/actor/glic_actor_functional_browsertest.h",
+  # chrome/browser/glic/actor/glic_actor_functional_browsertest.h instead.
   "!chrome/browser/glic/actor/glic_actor_interactive_uitest_common.h",
-  "!chrome/browser/glic/test_support/glic_functional_browsertest.h",
-  "!chrome/browser/glic/test_support/interactive_glic_test.h",
-  "!chrome/browser/glic/test_support/non_interactive_glic_test.h",
 
   # geic_enabling is a GLiC-internal helper rather than a general purpose
   # enablement check; see the comment in geic_enabling.h. Callers should go
@@ -602,6 +599,8 @@ specific_include_rules = {
       "+chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java",
     ],
   r"platform_util_ash\.cc": [
+    "+ash/shell.h",
+    "+ash/wm/screen_pinning_controller.h",
     "+ash/wm/window_pin_util.h",
   ],
   r"platform_util_linux(_unittest)?\.cc": [
@@ -635,6 +634,7 @@ specific_include_rules = {
   ],
   r"chrome_content_browser_client\.cc" : [
     "+ash/shell.h",
+    "+chrome/windows_services/elevated_tracing_service/public/mojom/elevated_tracing_service.mojom.h",
     "+content/public/browser/tts_controller.h",
   ],
   "chrome_navigation_browsertest.cc" : [

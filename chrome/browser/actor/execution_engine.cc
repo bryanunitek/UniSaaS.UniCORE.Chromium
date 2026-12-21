@@ -99,6 +99,8 @@
 #include "components/origin_gating/core/origin_gating_cache.h"
 #include "components/origin_gating/core/origin_gating_configuration.h"
 #include "components/origin_gating/core/origin_gating_service.h"
+#include "components/origin_gating/core/task_policy_config.h"
+#include "components/origin_gating/core/task_policy_config_slot.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_service.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_service_impl.h"
 #include "components/password_manager/core/browser/actor_login/actor_login_types.h"
@@ -124,11 +126,6 @@
 #include "ui/event_dispatcher.h"
 #include "url/gurl.h"
 #include "url/origin.h"
-
-#if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
-#include "chrome/browser/actor/android/jni_headers/ActorUtils_jni.h"
-#endif
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
@@ -365,15 +362,30 @@ std::optional<std::string> ExtractMimeType(
              : std::nullopt;
 }
 
+// Kill switch for ignoring error document origins (and uncommitted replacement
+// WebContents after discard) when computing the source origin for navigation
+// gating and safety-list checks. Can be removed after rolling out to Stable
+// with no issues (target: M163).
+BASE_FEATURE(kActorIgnoreErrorDocumentSourceOrigin,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 CustomPredicate CreateSafetyListPredicate() {
   return CustomPredicate(
       base::BindRepeating(
           [](origin_gating::GatingDecisionContext*, const GateableEvent& event,
              base::OnceCallback<void(origin_gating::Decision)> callback) {
             const GURL& destination_url = event.destination();
+            // For page actions (`event.source() == nullptr`), evaluate the
+            // destination against itself. For navigations with an empty source
+            // (e.g., an error document or opaque origin), preserve the empty
+            // source so host-specific `from` rules do not match while wildcard
+            // `"*"` rules still apply.
             const GURL& effective_source =
-                event.source() && !event.source()->is_empty() ? *event.source()
-                                                              : destination_url;
+                event.source() && (!event.source()->is_empty() ||
+                                   base::FeatureList::IsEnabled(
+                                       kActorIgnoreErrorDocumentSourceOrigin))
+                    ? *event.source()
+                    : destination_url;
             SafetyListManager::GetInstance()->Find(
                 effective_source, destination_url,
                 base::BindOnce([](SafetyListManager::Decision decision) {
@@ -1010,6 +1022,7 @@ std::string ExecutionEngine::StateToString(State state) {
 void ExecutionEngine::ShouldNavigationCommit(
     content::NavigationHandle& navigation_handle,
     ExecutionEngine::NavigationDecisionCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!IsNavigationGatingEnabled()) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -1026,8 +1039,27 @@ void ExecutionEngine::ShouldNavigationCommit(
   base::ScopedUmaHistogramTimer timer(
       "Actor.NavigationGating.TimeElapsedForGating2");
 
-  const url::Origin source_origin = OriginOrPrecursorIfOpaque(
-      GetPrimaryMainFrame(navigation_handle)->GetLastCommittedOrigin());
+  content::RenderFrameHost* primary_main_frame =
+      GetPrimaryMainFrame(navigation_handle);
+  // Error documents commit with an opaque origin carrying the failed
+  // destination URL as precursor even though that destination did not pass
+  // navigation gating. Legacy desktop tab discards also replace the tab's
+  // WebContents with an uncommitted empty document (`IsErrorDocument() ==
+  // false`, empty URL, opaque origin). In both cases, use the last committed
+  // non-error origin tracked for this tab (or a fresh opaque origin if none
+  // was observed) so subsequent reloads remain subject to gating and
+  // source-scoped rules.
+  const bool use_tracked_non_error_origin =
+      primary_main_frame->IsErrorDocument() ||
+      (primary_main_frame->GetLastCommittedURL().is_empty() &&
+       primary_main_frame->GetLastCommittedOrigin().opaque());
+  const url::Origin source_origin =
+      (use_tracked_non_error_origin &&
+       base::FeatureList::IsEnabled(kActorIgnoreErrorDocumentSourceOrigin))
+          ? OriginOrPrecursorIfOpaque(task_->GetLastCommittedNonErrorOrigin(
+                navigation_handle.GetWebContents()))
+          : OriginOrPrecursorIfOpaque(
+                primary_main_frame->GetLastCommittedOrigin());
   const GURL destination_url = GetEffectiveUrlForGating(
       navigation_handle.GetURL(),
       url::Origin::Resolve(
@@ -1042,7 +1074,7 @@ void ExecutionEngine::ShouldNavigationCommit(
   GateableEvent::Type event_type = event.type();
   GetOriginGatingChecker().ComputeGatingDecision(
       std::make_unique<NavigationResponseContext>(
-          GetPrimaryMainFrame(navigation_handle)->GetPageUkmSourceId(),
+          primary_main_frame->GetPageUkmSourceId(),
           navigation_handle.IsInPrerenderedMainFrame(), std::move(timer),
           ExtractMimeType(navigation_handle)),
       std::move(event),
@@ -1371,6 +1403,19 @@ void ExecutionEngine::RemoveObserver(StateObserver* observer) {
 }
 
 void ExecutionEngine::DidUninterruptTask() {
+  if (task_->IsUnderActorControl() &&
+      javascript_dialog_interception_contents_ && tool_controller_ &&
+      tool_controller_->IsInvoking()) {
+    // Dismissing a dialog runs callbacks synchronously, which may cancel the
+    // ongoing act (e.g. via Stop() or Pause()) or re-interrupt the task.
+    base::WeakPtr<ExecutionEngine> weak_this = GetActSequenceWeakPtr();
+    JavaScriptDialogInterceptor::DismissExistingTabModalDialog(
+        *javascript_dialog_interception_contents_);
+    if (!weak_this || !task_->IsUnderActorControl() ||
+        task_->GetState() == ActorTask::State::kWaitingOnUser) {
+      return;
+    }
+  }
   if (pending_async_completions_ == 0 && deferred_finish_tool_invoke_) {
     std::move(deferred_finish_tool_invoke_).Run();
   }
@@ -1379,6 +1424,12 @@ void ExecutionEngine::DidUninterruptTask() {
 bool ExecutionEngine::TabsCanOpenNewWebContents() const {
   return state() == State::kToolInvoke && !is_settling_pending_observation_ &&
          GetInProgressToolRequest().RequiresOpeningWebContents();
+}
+
+bool ExecutionEngine::IsInterceptingJavaScriptDialogs(
+    const content::WebContents& web_contents) const {
+  return javascript_dialog_interception_contents_.get() == &web_contents &&
+         tool_controller_ && tool_controller_->IsInvoking();
 }
 
 base::WeakPtr<ExecutionEngine> ExecutionEngine::GetWeakPtr() {
@@ -1391,6 +1442,10 @@ void ExecutionEngine::CancelOngoingAct(mojom::ActionResultCode reason) {
   inter_action_delay_timer_.Stop();
   pending_async_completions_ = 0;
   is_settling_pending_observation_ = false;
+  if (base::WeakPtr<content::WebContents> dialog_contents =
+          std::exchange(javascript_dialog_interception_contents_, nullptr)) {
+    JavaScriptDialogInterceptor::ClearInterceptedDialogs(*dialog_contents);
+  }
   CHECK(tool_controller_);
   tool_controller_->Cancel();
 
@@ -1543,6 +1598,7 @@ void ExecutionEngine::ProcessNextFromDispatcher() {
   executing_request_.reset();
   ++executing_request_id_;
   external_tool_failure_reason_.reset();
+  javascript_dialog_interception_contents_.reset();
 
   ExecutionEngineDispatcher::NextAction next =
       CurrentDispatcher().GetNext(*this);
@@ -1595,6 +1651,26 @@ void ExecutionEngine::StartExecutingNewRequest() {
   SetState(State::kStartAction);
   if (!GetInProgressToolRequest().IsFollowup()) {
     current_request_start_time_ = base::TimeTicks::Now();
+  }
+
+  // Gate observe-only requests (e.g. WaitAction with `observe_tab_id`) before
+  // crashed-tab checks, URL safety checks, or tool validation can touch or
+  // register the surface for observation.
+  if (const ToolRequest& action = GetInProgressToolRequest();
+      action.GetActorSurfaceHandle().is_null() &&
+      !action.GetActorSurfaceForValidation().is_null() && task_->delegate() &&
+      !task_->delegate()->CanObserveActorSurface(
+          task_->id(), action.GetActorSurfaceForValidation())) {
+    journal_->Log(GURL::EmptyGURL(), task_->id(), "Act Failed",
+                  JournalDetailsBuilder()
+                      .AddError("Observed surface is not allowed by delegate")
+                      .Add("tool", action.JournalEvent())
+                      .Build());
+    ReportResultAndStartNext(ToolResult::FromDeprecatedActionResult(
+        MakeResult(mojom::ActionResultCode::kArgumentsInvalid,
+                   /*requires_page_stabilization=*/false,
+                   "Observed surface is not allowed.")));
+    return;
   }
 
   // TODO(b/467984847): ActorTask::AddTab isn't the best way to track a crashed
@@ -1849,18 +1925,25 @@ void ExecutionEngine::FinishedUiPreInvoke(mojom::ActionResultPtr result) {
         contents->GetPrimaryMainFrame()->GetNavigationId();
   }
 
-  // Discard any dialogs buffered between actions (for example while reflecting
-  // or during an earlier action that failed validation) so this action only
-  // reports dialogs fired during its own invocation.
+  // For requests that intercept JavaScript dialogs, discard any stale buffered
+  // dialogs and pin the target WebContents for this invocation. Interception is
+  // gated on `tool_controller_->IsInvoking()`, so failed target/TOCTOU checks
+  // never open the window and it closes synchronously when the tool finishes.
+  CHECK(!javascript_dialog_interception_contents_);
   if (content::WebContents* dialog_contents =
           GetWebContentsForDialogAttachment(current_action)) {
     JavaScriptDialogInterceptor::ClearInterceptedDialogs(*dialog_contents);
+    javascript_dialog_interception_contents_ = dialog_contents->GetWeakPtr();
   }
 
   SetState(State::kToolInvoke);
+  base::WeakPtr<ExecutionEngine> weak_this = GetActSequenceWeakPtr();
   tool_controller_->Invoke(base::BindOnce(&ExecutionEngine::FinishedToolInvoke,
                                           GetActSequenceWeakPtr()),
                            GetDeferredObservation());
+  if (!weak_this) {
+    return;
+  }
 
   if (tool_invoke_callback_for_testing_) {
     std::move(tool_invoke_callback_for_testing_).Run();
@@ -1878,7 +1961,7 @@ void ExecutionEngine::FinishedToolInvoke(ToolResult tool_result) {
   // so dialogs fired while waiting on the user are not attributed to the
   // already-finished tool.
   std::vector<InterceptedJavaScriptDialog> javascript_dialogs =
-      TakeInterceptedJavaScriptDialogs(GetInProgressToolRequest());
+      TakeInterceptedJavaScriptDialogs();
 
   if (tool_invoke_complete_callback_for_testing_) {
     std::move(tool_invoke_complete_callback_for_testing_).Run();
@@ -2398,13 +2481,13 @@ void ExecutionEngine::OnDeferredActionCompletionFinished(
     uint64_t expected_request_id,
     std::optional<mojom::ActionResultCode> failure_reason) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (pending_async_completions_ == 0) {
+  if (executing_request_id_ != expected_request_id ||
+      pending_async_completions_ == 0) {
     return;
   }
   --pending_async_completions_;
   if (failure_reason.has_value() &&
       *failure_reason != mojom::ActionResultCode::kOk && executing_request_ &&
-      executing_request_id_ == expected_request_id &&
       !external_tool_failure_reason_.has_value()) {
     external_tool_failure_reason_ = *failure_reason;
   }
@@ -2416,12 +2499,17 @@ void ExecutionEngine::OnDeferredActionCompletionFinished(
 }
 
 bool ExecutionEngine::SupportsOffscreenTabCreation() const {
-#if BUILDFLAG(IS_ANDROID)
-  return Java_ActorUtils_isBackgroundActuationEnabled(
-      base::android::AttachCurrentThread());
-#else
-  return false;
-#endif
+  return IsBackgroundActuationEnabled();
+}
+
+base::optional_ref<const origin_gating::TaskPolicyConfig>
+ExecutionEngine::GetTaskPolicyConfig() const {
+  const origin_gating::TaskPolicyConfigSlot& slot =
+      GetOriginGatingChecker().task_policy_config_slot();
+  if (!slot.has_value()) {
+    return std::nullopt;
+  }
+  return slot.value();
 }
 
 void ExecutionEngine::OnActionTargetFrameResolved(
@@ -2567,6 +2655,9 @@ ActorSurface* ExecutionEngine::GetSurfaceForValidation(
 
 content::WebContents* ExecutionEngine::GetWebContentsForDialogAttachment(
     const ToolRequest& request) {
+  if (!request.InterceptsJavaScriptDialogs()) {
+    return nullptr;
+  }
   ActorSurfaceHandle surface_handle = request.GetActorSurfaceForValidation();
   if (surface_handle.is_null()) {
     surface_handle = task_->GetLastActuatedActorSurface();
@@ -2576,9 +2667,9 @@ content::WebContents* ExecutionEngine::GetWebContentsForDialogAttachment(
 }
 
 std::vector<InterceptedJavaScriptDialog>
-ExecutionEngine::TakeInterceptedJavaScriptDialogs(const ToolRequest& request) {
-  content::WebContents* web_contents =
-      GetWebContentsForDialogAttachment(request);
+ExecutionEngine::TakeInterceptedJavaScriptDialogs() {
+  base::WeakPtr<content::WebContents> web_contents =
+      std::exchange(javascript_dialog_interception_contents_, nullptr);
   if (!web_contents) {
     return {};
   }

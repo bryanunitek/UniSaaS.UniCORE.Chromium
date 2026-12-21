@@ -104,9 +104,9 @@ void ForeignTabsPageHandler::OpenTab(const std::string& session_tag,
   if (!open_tabs) {
     return;
   }
-  const sessions::SessionTab* session_tab = nullptr;
-  if (!open_tabs->GetForeignTab(session_tag, tab_id, &session_tab) ||
-      !session_tab || session_tab->navigations.empty()) {
+  const sessions::SessionTab* session_tab =
+      open_tabs->GetForeignTab(session_tag, tab_id);
+  if (!session_tab || session_tab->navigations.empty()) {
     return;
   }
   if (auto* controller = OrganizerPanelController::From(browser)) {
@@ -131,10 +131,12 @@ void ForeignTabsPageHandler::GetForeignTabs(GetForeignTabsCallback callback) {
 
   sync_sessions::OpenTabsUIDelegate* open_tabs =
       session_sync_service->GetOpenTabsUIDelegate();
-  std::vector<const sync_sessions::SyncedSession*> sessions;
-  if (!open_tabs || !open_tabs->GetAllForeignSessions(
-                        &sessions, sync_sessions::OpenTabsUIDelegate::
-                                       ForeignSessionFilter::kPresentable)) {
+  std::vector<const sync_sessions::SyncedSession*> sessions =
+      open_tabs ? open_tabs->GetAllForeignSessions(
+                      sync_sessions::OpenTabsUIDelegate::ForeignSessionFilter::
+                          kPresentable)
+                : std::vector<const sync_sessions::SyncedSession*>();
+  if (sessions.empty()) {
     std::move(callback).Run(std::move(result),
                             CanShowCrossDeviceSignInPromo(/*has_tabs=*/false));
     return;
@@ -149,9 +151,9 @@ void ForeignTabsPageHandler::GetForeignTabs(GetForeignTabsCallback callback) {
   std::vector<TabData> all_tabs;
   for (const sync_sessions::SyncedSession* session : sessions) {
     const std::string& session_tag = session->GetSessionTag();
-    std::vector<const sessions::SessionTab*> tabs_in_session;
-    if (!open_tabs->GetForeignSessionTabs(session_tag, &tabs_in_session) ||
-        tabs_in_session.empty()) {
+    std::vector<const sessions::SessionTab*> tabs_in_session =
+        open_tabs->GetForeignSessionTabs(session_tag);
+    if (tabs_in_session.empty()) {
       continue;
     }
 

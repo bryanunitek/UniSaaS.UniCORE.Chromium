@@ -4,6 +4,9 @@
 
 #include "components/pdf/browser/pdf_document_helper.h"
 
+#include <stdint.h>
+
+#include <optional>
 #include <utility>
 
 #include "base/callback_list.h"
@@ -22,13 +25,14 @@
 #include "content/public/common/referrer_type_converters.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "pdf/mojom/pdf.mojom.h"
-#include "pdf/pdf_features.h"
 #include "services/network/public/mojom/referrer_policy.mojom-shared.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/selection_bound.h"
 #include "ui/touch_selection/touch_editing_controller.h"
 
 namespace pdf {
@@ -56,6 +60,35 @@ class PDFDocumentHelperCreationTracker
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PDFDocumentHelperCreationTracker);
+
+// Clamps a vertical selection edge (`edge_start` with `height`) to `view`'s
+// local bounds, transforms it into root-view coordinates, and marks it visible
+// only if the edge intersects those bounds.
+gfx::SelectionBound BuildSelectionBound(content::RenderWidgetHostView& view,
+                                        const gfx::PointF& edge_start,
+                                        int32_t height,
+                                        gfx::SelectionBound::Type type) {
+  const gfx::RectF local_bounds(view.GetViewBounds().size());
+  const float edge_bottom = edge_start.y() + height;
+  const gfx::PointF root_start = view.TransformPointToRootCoordSpaceF(
+      local_bounds.ClosestPoint(edge_start));
+  const gfx::PointF root_end = view.TransformPointToRootCoordSpaceF(
+      local_bounds.ClosestPoint(gfx::PointF(edge_start.x(), edge_bottom)));
+
+  const bool is_visible = edge_start.x() >= local_bounds.x() &&
+                          edge_start.x() <= local_bounds.right() &&
+                          edge_start.y() < local_bounds.bottom() &&
+                          edge_bottom > local_bounds.y();
+
+  gfx::SelectionBound bound;
+  bound.SetEdge(root_start, root_end);
+  // TouchSelectionControllerClientAura needs these visible edges of selection
+  // to show the quick menu and context menu.
+  bound.SetVisibleEdge(root_start, root_end);
+  bound.set_visible(is_visible);
+  bound.set_type(type);
+  return bound;
+}
 
 }  // namespace
 
@@ -100,10 +133,9 @@ PDFDocumentHelper* PDFDocumentHelper::MaybeGetForWebContents(
     content::WebContents& contents) {
   PDFDocumentHelper* pdf_helper = nullptr;
 
-  // Iterate through each of the render frame hosts, because the frame
-  // associated to a PDFDocumentHelper is not guaranteed to be a specific frame.
-  // For example, if kPdfOopif feature is enabled, the frame is the top frame.
-  // If kPdfOopif is disabled, it is a child frame.
+  // Iterate through each of the render frame hosts, because the PDF content
+  // frame associated with a PDFDocumentHelper can be at any depth > 1 in the
+  // frame tree (under the embedder frame and the PDF extension frame).
   contents.ForEachRenderFrameHostWithAction(
       [&pdf_helper](content::RenderFrameHost* rfh) {
         auto* possible_pdf_helper =
@@ -136,10 +168,6 @@ PDFDocumentHelper::PDFDocumentHelper(
       client_(std::move(client)) {}
 
 PDFDocumentHelper::~PDFDocumentHelper() {
-  if (pdf_rwh_) {
-    pdf_rwh_->RemoveObserver(this);
-  }
-
   if (!touch_selection_controller_client_manager_) {
     return;
   }
@@ -156,50 +184,27 @@ void PDFDocumentHelper::SetListener(
     mojo::PendingRemote<mojom::PdfListener> listener) {
   remote_pdf_client_.reset();
   remote_pdf_client_.Bind(std::move(listener));
-
-  if (pdf_rwh_) {
-    pdf_rwh_->RemoveObserver(this);
-  }
-
-  content::RenderFrameHost* pdf_host;
-  if (chrome_pdf::features::IsOopifPdfEnabled()) {
-    pdf_host = &render_frame_host();
-  } else {
-    content::RenderFrameHost* main_frame =
-        GetWebContents().GetPrimaryMainFrame();
-    content::RenderFrameHost* pdf_frame =
-        pdf_frame_util::FindPdfChildFrame(main_frame);
-    pdf_host = pdf_frame ? pdf_frame : main_frame;
-  }
-
-  pdf_rwh_ = pdf_host->GetRenderWidgetHost();
-  pdf_rwh_->AddObserver(this);
 }
 
-gfx::PointF PDFDocumentHelper::ConvertHelper(const gfx::PointF& point,
-                                             float scale) {
-  if (!pdf_rwh_) {
-    return point;
-  }
-
-  content::RenderWidgetHostView* view = pdf_rwh_->GetView();
+std::optional<gfx::PointF> PDFDocumentHelper::ConvertFromRoot(
+    const gfx::PointF& point) const {
+  content::RenderWidgetHostView* view = render_frame_host().GetView();
   if (!view) {
-    return point;
+    return std::nullopt;
   }
 
-  gfx::Vector2dF offset =
-      view->TransformPointToRootCoordSpaceF(gfx::PointF()).OffsetFromOrigin();
-  offset.Scale(scale);
+  const gfx::RectF local_bounds(view->GetViewBounds().size());
+  if (local_bounds.IsEmpty()) {
+    return std::nullopt;
+  }
 
-  return point + offset;
-}
+  std::optional<gfx::PointF> transformed_point =
+      view->TryTransformRootPointToViewCoordSpace(point);
+  if (!transformed_point.has_value()) {
+    return std::nullopt;
+  }
 
-gfx::PointF PDFDocumentHelper::ConvertFromRoot(const gfx::PointF& point) {
-  return ConvertHelper(point, -1.f);
-}
-
-gfx::PointF PDFDocumentHelper::ConvertToRoot(const gfx::PointF& point) {
-  return ConvertHelper(point, +1.f);
+  return local_bounds.ClosestPoint(transformed_point.value());
 }
 
 void PDFDocumentHelper::SelectionChanged(const gfx::PointF& left,
@@ -208,6 +213,9 @@ void PDFDocumentHelper::SelectionChanged(const gfx::PointF& left,
                                          int32_t right_height) {
   if (!IsClientFocused()) {
     ClearUnfocusedSelection();
+    return;
+  }
+  if (left_height < 0 || right_height < 0) {
     return;
   }
   selection_left_ = left;
@@ -267,7 +275,7 @@ bool PDFDocumentHelper::IsFocused() const {
     focused_frame = web_contents->GetPrimaryMainFrame();
   }
   content::RenderWidgetHost* expected_rwh =
-      pdf_rwh_ ? pdf_rwh_.get() : render_frame_host().GetRenderWidgetHost();
+      render_frame_host().GetRenderWidgetHost();
   return focused_frame && expected_rwh &&
          focused_frame->GetRenderWidgetHost() == expected_rwh;
 }
@@ -284,42 +292,28 @@ void PDFDocumentHelper::DidScroll() {
     }
   }
 
+  // Equal edges represent no selection since PDFium does not support text
+  // editing.
+  has_selection_ = selection_left_ != selection_right_ ||
+                   selection_left_height_ != selection_right_height_;
+
   gfx::SelectionBound start;
   gfx::SelectionBound end;
-  start.SetEdgeStart(ConvertToRoot(selection_left_));
-  start.SetEdgeEnd(ConvertToRoot(gfx::PointF(
-      selection_left_.x(), selection_left_.y() + selection_left_height_)));
-  end.SetEdgeStart(ConvertToRoot(selection_right_));
-  end.SetEdgeEnd(ConvertToRoot(gfx::PointF(
-      selection_right_.x(), selection_right_.y() + selection_right_height_)));
-
-  // TouchSelectionControllerClientAura needs these visible edges of selection
-  // to show the quick menu and context menu. Set the visible edges by the
-  // edges of |start| and |end|.
-  start.SetVisibleEdge(start.edge_start(), start.edge_end());
-  end.SetVisibleEdge(end.edge_start(), end.edge_end());
-
-  // Don't do left/right comparison after setting type.
-  // TODO(wjmaclean): When PDFium supports editing, we'll need to detect
-  // start == end as *either* no selection, or an insertion point.
-  has_selection_ = start != end;
-  start.set_visible(has_selection_);
-  end.set_visible(has_selection_);
-  start.set_type(has_selection_ ? gfx::SelectionBound::LEFT
-                                : gfx::SelectionBound::EMPTY);
-  end.set_type(has_selection_ ? gfx::SelectionBound::RIGHT
-                              : gfx::SelectionBound::EMPTY);
+  content::RenderWidgetHostView* view = render_frame_host().GetView();
+  if (has_selection_ && view && !view->GetViewBounds().IsEmpty()) {
+    start = BuildSelectionBound(*view, selection_left_, selection_left_height_,
+                                gfx::SelectionBound::LEFT);
+    end = BuildSelectionBound(*view, selection_right_, selection_right_height_,
+                              gfx::SelectionBound::RIGHT);
+    if (!start.visible() && !end.visible()) {
+      start = gfx::SelectionBound();
+      end = gfx::SelectionBound();
+    }
+  }
 
   touch_selection_controller_client_manager_->UpdateClientSelectionBounds(
       start, end, this, this);
   client_->OnDidScroll(start, end);
-}
-
-void PDFDocumentHelper::RenderWidgetHostDestroyed(
-    content::RenderWidgetHost* widget_host) {
-  if (pdf_rwh_ == widget_host) {
-    pdf_rwh_ = nullptr;
-  }
 }
 
 bool PDFDocumentHelper::SupportsAnimation() const {
@@ -336,7 +330,11 @@ void PDFDocumentHelper::MoveCaret(const gfx::PointF& position) {
   if (!remote_pdf_client_) {
     return;
   }
-  remote_pdf_client_->SetCaretPosition(ConvertFromRoot(position));
+  std::optional<gfx::PointF> local_position = ConvertFromRoot(position);
+  if (!local_position.has_value()) {
+    return;
+  }
+  remote_pdf_client_->SetCaretPosition(local_position.value());
 }
 
 void PDFDocumentHelper::MoveRangeSelectionExtent(const gfx::PointF& extent) {
@@ -347,7 +345,11 @@ void PDFDocumentHelper::MoveRangeSelectionExtent(const gfx::PointF& extent) {
   if (!remote_pdf_client_) {
     return;
   }
-  remote_pdf_client_->MoveRangeSelectionExtent(ConvertFromRoot(extent));
+  std::optional<gfx::PointF> local_extent = ConvertFromRoot(extent);
+  if (!local_extent.has_value()) {
+    return;
+  }
+  remote_pdf_client_->MoveRangeSelectionExtent(local_extent.value());
 }
 
 void PDFDocumentHelper::SelectBetweenCoordinates(
@@ -360,9 +362,13 @@ void PDFDocumentHelper::SelectBetweenCoordinates(
   if (!remote_pdf_client_) {
     return;
   }
+  std::optional<gfx::PointF> local_base = ConvertFromRoot(base);
+  if (!local_base.has_value()) {
+    return;
+  }
   // The PDF text is already selected, so only `base` is needed to anchor the
   // selection for subsequent extent movements.
-  remote_pdf_client_->SetSelectionBase(ConvertFromRoot(base));
+  remote_pdf_client_->SetSelectionBase(local_base.value());
 }
 
 void PDFDocumentHelper::GetPdfBytes(
@@ -542,17 +548,7 @@ void PDFDocumentHelper::RunContextMenu() {
   if (!IsClientFocused()) {
     return;
   }
-  content::RenderFrameHost* focused_frame;
-  if (chrome_pdf::features::IsOopifPdfEnabled()) {
-    focused_frame = &render_frame_host();
-  } else {
-    focused_frame = GetWebContents().GetFocusedFrame();
-    if (!focused_frame) {
-      return;
-    }
-  }
-
-  content::RenderWidgetHost* widget = focused_frame->GetRenderWidgetHost();
+  content::RenderWidgetHost* widget = render_frame_host().GetRenderWidgetHost();
   if (!widget || !widget->GetView()) {
     return;
   }
@@ -637,12 +633,7 @@ void PDFDocumentHelper::OnPdfFirstContentPainted(base::TimeTicks paint_time) {
   }
   did_report_first_content_paint_ = true;
 
-  // `GetWebContents()` is the contents the PDF frame lives in, which under the
-  // MimeHandlerView guest architecture is the guest rather than the tab. The
-  // responsible contents is the tab in both architectures, and is what a
-  // subscriber can recognize.
-  NotifyPdfFirstContentPainted(GetWebContents().GetResponsibleWebContents(),
-                               paint_time);
+  NotifyPdfFirstContentPainted(&GetWebContents(), paint_time);
 }
 
 void PDFDocumentHelper::SavePdf() {
@@ -650,9 +641,7 @@ void PDFDocumentHelper::SavePdf() {
 
   // Save using the PDF embedder host.
   content::RenderFrameHost* rfh =
-      chrome_pdf::features::IsOopifPdfEnabled()
-          ? pdf_frame_util::GetEmbedderHost(&render_frame_host())
-          : GetWebContents().GetOuterWebContentsFrame();
+      pdf_frame_util::GetEmbedderHost(&render_frame_host());
   if (!rfh) {
     return;
   }

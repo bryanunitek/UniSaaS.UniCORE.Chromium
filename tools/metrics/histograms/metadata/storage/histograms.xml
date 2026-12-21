@@ -92,18 +92,6 @@ chromium-metrics-reviews@google.com.
   <variant name="Under100KB" summary="DB size under 100KB."/>
 </variants>
 
-<histogram name="API.StorageAccess.DocumentInheritedStorageAccess"
-    enum="BooleanInherited" expires_after="2027-01-26">
-  <owner>cfredric@chromium.org</owner>
-  <owner>johannhof@chromium.org</owner>
-  <summary>
-    Records whether or not a document inherited the `has_storage_access` bit
-    from the previous document.
-
-    Recorded once at document commit, for every document.
-  </summary>
-</histogram>
-
 <histogram name="API.StorageAccess.GrantIsImplicit" enum="BooleanAvailable"
     expires_after="2023-03-12">
   <owner>mkwst@chromium.org</owner>
@@ -114,20 +102,6 @@ chromium-metrics-reviews@google.com.
 
     Warning: this histogram was expired from 2020-11-27 to 08-12-2022; data may
     be missing.
-  </summary>
-</histogram>
-
-<histogram name="API.StorageAccessHeader.StorageAccessStatusOutcome"
-    enum="StorageAccessStatusOutcome" expires_after="2027-01-24">
-  <owner>sledoux@chromium.org</owner>
-  <owner>cfredric@chromium.org</owner>
-  <summary>
-    Records whether an HTTP request contains the `Sec-Fetch-Storage-Access`
-    header. If the request did contain the header, it also logs what value of
-    the header was; if the request did not contain the header, it logs why the
-    header was omitted.
-
-    Recorded whenever an HTTP request is sent.
   </summary>
 </histogram>
 
@@ -506,7 +480,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="IndexedDB.NumConnections.OnCreateAbove10k" units="connections"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -518,7 +492,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="IndexedDB.NumPendingConnections.OnCreateAbove10k"
-    units="connections" expires_after="2027-04-11">
+    units="connections" expires_after="2027-06-13">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -544,7 +518,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="IndexedDB.NumTransactionsInIDBDatabaseOnTransactionCreated.10kTransactions"
-    units="transactions" expires_after="2027-04-11">
+    units="transactions" expires_after="2027-06-13">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -798,7 +772,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="IndexedDB.TransactionTimeout.{TransactionCount}IsAborted"
-    enum="IDBTransactionMode" expires_after="2027-04-11">
+    enum="IDBTransactionMode" expires_after="2027-06-13">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -1834,7 +1808,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Storage.{DomStorageType}.{Operation}.{DomStorageBackingStoreLifetime}"
-    enum="DomStorageDbStatusType" expires_after="2027-04-11">
+    enum="DomStorageDbStatusType" expires_after="2027-06-13">
   <owner>leimy@chromium.org</owner>
   <owner>fergal@chromium.org</owner>
   <owner>rahsin@microsoft.com</owner>

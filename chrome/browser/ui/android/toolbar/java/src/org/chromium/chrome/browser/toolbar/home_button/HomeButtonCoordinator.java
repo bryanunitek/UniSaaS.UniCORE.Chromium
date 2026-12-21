@@ -25,8 +25,10 @@ import org.chromium.chrome.browser.toolbar.top.ToolbarChildButton;
 import org.chromium.chrome.browser.ui.actions.ActionId;
 import org.chromium.chrome.browser.ui.actions.ActionRegistry;
 import org.chromium.chrome.browser.ui.actions.HomeActionProperties;
+import org.chromium.chrome.browser.ui.interaction.ElementIdentifiers;
 import org.chromium.components.browser_ui.widget.BrowserUiListMenuUtils;
 import org.chromium.components.browser_ui.widget.ListItemBuilder;
+import org.chromium.ui.interaction.TrackedElementViews;
 import org.chromium.ui.listmenu.ListMenu;
 import org.chromium.ui.listmenu.ListMenuDelegate;
 import org.chromium.ui.modelutil.MVCListAdapter;
@@ -82,12 +84,20 @@ public class HomeButtonCoordinator extends ToolbarChildButton implements TintObs
         mHomeButton = (HomeButton) homeButton;
         mOnMenuClickCallback = onMenuClickCallback;
         mIsHomeButtonMenuDisabled = isHomepageMenuDisabledSupplier;
-        mClickCallback = clickCallback;
         mHomeActionModelSupplier =
                 actionRegistry != null ? actionRegistry.get(ActionId.HOME_BUTTON) : null;
 
+        // Set element identifier and hook up activated event.
+        TrackedElementViews.setTrackedElementIdentifier(
+                homeButton, ElementIdentifiers.TOOLBAR_HOME_BUTTON_ELEMENT_ID);
+        mClickCallback =
+                (int metaState, int buttonState) -> {
+                    TrackedElementViews.maybeSendActivatedEvent(mHomeButton);
+                    clickCallback.onClickWithMeta(metaState, buttonState);
+                };
+
         mHomeButton.setOnLongClickListener(this::onLongClickHomeButton);
-        mHomeButton.setClickCallback(clickCallback);
+        mHomeButton.setClickCallback(mClickCallback);
 
         initializeMenuDelegate();
         if (mHomeActionModelSupplier != null) {
@@ -174,6 +184,16 @@ public class HomeButtonCoordinator extends ToolbarChildButton implements TintObs
             float unfocusedAlpha,
             int brandedColorScheme) {
         ImageViewCompat.setImageTintList(mHomeButton, tint);
+    }
+
+    /**
+     * Cleans up coordinator resources and unsubscribes from external events. An instance can't be
+     * used after this method is called.
+     */
+    @Override
+    public void destroy() {
+        super.destroy();
+        TrackedElementViews.setTrackedElementIdentifier(mHomeButton, /* nativeIdentifier= */ null);
     }
 
     public MVCListAdapter.@Nullable ModelList getMenuForTesting() {

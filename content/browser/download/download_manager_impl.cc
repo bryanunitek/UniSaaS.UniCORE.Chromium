@@ -6,6 +6,7 @@
 
 #include <iterator>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "base/debug/alias.h"
@@ -435,7 +436,7 @@ CreatePendingSharedURLLoaderFactory(StoragePartitionImpl* storage_partition,
     devtools_instrumentation::WillCreateURLLoaderFactoryParams::ForFrame(
         static_cast<RenderFrameHostImpl*>(rfh))
         .Run(/*is_navigation=*/true,
-             /*is_download=*/true, factory_builder,
+             /*is_download=*/true, {.is_trusted = true}, factory_builder,
              nullptr /* factory_override */, /*header_client=*/nullptr);
 
     // Also allow the Content embedder to inject itself if it wants to.
@@ -716,20 +717,22 @@ bool DownloadManagerImpl::ShouldCompleteDownload(
 
 bool DownloadManagerImpl::ShouldAutomaticallyOpenFile(
     const GURL& url,
-    const base::FilePath& path) {
+    const base::FilePath& path,
+    const std::string& mime_type) {
   if (!delegate_)
     return false;
 
-  return delegate_->ShouldAutomaticallyOpenFile(url, path);
+  return delegate_->ShouldAutomaticallyOpenFile(url, path, mime_type);
 }
 
 bool DownloadManagerImpl::ShouldAutomaticallyOpenFileByPolicy(
     const GURL& url,
-    const base::FilePath& path) {
+    const base::FilePath& path,
+    const std::string& mime_type) {
   if (!delegate_)
     return false;
 
-  return delegate_->ShouldAutomaticallyOpenFileByPolicy(url, path);
+  return delegate_->ShouldAutomaticallyOpenFileByPolicy(url, path, mime_type);
 }
 
 bool DownloadManagerImpl::ShouldOpenDownload(

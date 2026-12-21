@@ -23,7 +23,6 @@
 #import "google_apis/gaia/google_service_auth_error.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/intelligence/bwg/model/fake_gemini_service.h"
@@ -49,7 +48,6 @@
 #import "ios/chrome/browser/shared/public/commands/qr_scanner_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
@@ -59,6 +57,8 @@
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_buttons_consumer.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_tab_grid_menu_consumer.h"
+#import "ios/chrome/browser/url_loading/model/fake_url_loading_browser_agent.h"
+#import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_navigation_browser_agent.h"
 #import "ios/chrome/browser/web/model/web_navigation_util.h"
 #import "ios/chrome/grit/ios_strings.h"
@@ -132,7 +132,6 @@ constexpr ButtonUserActions kButtonUserActions[] = {
 class ToolbarButtonsMediatorTest : public PlatformTest {
  protected:
   ToolbarButtonsMediatorTest() {
-    scoped_feature_list_.InitAndEnableFeature(kChromeNextIa);
     SetLocationEligible(true);
 
     TestProfileIOS::Builder builder;
@@ -163,8 +162,9 @@ class ToolbarButtonsMediatorTest : public PlatformTest {
     browser_ = std::make_unique<TestBrowser>(profile_.get());
     WebNavigationBrowserAgent::CreateForBrowser(browser_.get());
     // The Gemini browser agent observes fullscreen.
-    TestFullscreenController::CreateForBrowser(browser_.get());
     FullscreenBrowserAgent::CreateForBrowser(browser_.get());
+    UrlLoadingNotifierBrowserAgent::CreateForBrowser(browser_.get());
+    FakeUrlLoadingBrowserAgent::InjectForBrowser(browser_.get());
     GeminiBrowserAgent::CreateForBrowser(
         browser_.get(), IdentityManagerFactory::GetForProfile(profile_.get()),
         AuthenticationServiceFactory::GetForProfile(profile_.get()),
@@ -360,7 +360,6 @@ class ToolbarButtonsMediatorTest : public PlatformTest {
   }
 
   web::WebTaskEnvironment task_environment_;
-  base::test::ScopedFeatureList scoped_feature_list_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   IOSChromeScopedTestingVariationsService scoped_variations_service_;
   std::unique_ptr<TestProfileIOS> profile_;
@@ -425,7 +424,7 @@ TEST_F(ToolbarButtonsMediatorTest, TestTabCountAndGroupUpdates) {
 // Tests that selecting a web state updates the consumer.
 TEST_F(ToolbarButtonsMediatorTest, TestWebStateSelectionUpdatesConsumer) {
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:NO animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:NO]);
   OCMExpect([consumer_ setShareEnabled:YES]);
   OCMExpect([consumer_ setNTPVisible:NO isLoading:NO loadingProgress:0.0]);
   InsertActiveWebState();
@@ -482,25 +481,25 @@ TEST_F(ToolbarButtonsMediatorTest, TestWebStateUpdates) {
 
   web_navigation_util::GoBack(fake_web_state);
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:YES]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   fake_web_state->OnBackForwardStateChanged();
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   web_navigation_util::GoBack(fake_web_state);
   OCMExpect([consumer_ setCanGoBack:NO]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:YES]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   fake_web_state->OnBackForwardStateChanged();
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   web_navigation_util::GoForward(fake_web_state);
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:YES]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   fake_web_state->OnBackForwardStateChanged();
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   web_navigation_util::GoForward(fake_web_state);
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:NO animated:YES]);
+  OCMExpect([consumer_ setCanGoForward:NO]);
   fake_web_state->OnBackForwardStateChanged();
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
@@ -524,7 +523,7 @@ TEST_F(ToolbarButtonsMediatorTest, TestActivationSyncsConsumer) {
 
   id consumer = OCMProtocolMock(@protocol(ToolbarButtonsConsumer));
   OCMExpect([consumer setCanGoBack:YES]);
-  OCMExpect([consumer setCanGoForward:NO animated:NO]);
+  OCMExpect([consumer setCanGoForward:NO]);
   OCMExpect([consumer setShareEnabled:YES]);
   OCMExpect([consumer setNewTabEnabled:YES]);
   OCMExpect([consumer setNTPVisible:NO isLoading:NO loadingProgress:0.0]);
@@ -560,7 +559,7 @@ TEST_F(ToolbarButtonsMediatorTest, TestRemoveAndAddBackConsumer) {
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
 
-// Tests that `-updateConsumer:withWebState:animated:` only updates the given
+// Tests that `-updateConsumer:withWebState:` only updates the given
 // consumer, so that snapshotting a toolbar with another WebState doesn't update
 // the other active consumers or the tab grid menu.
 TEST_F(ToolbarButtonsMediatorTest, TestUpdateConsumerOnlyUpdatesThatConsumer) {
@@ -586,15 +585,13 @@ TEST_F(ToolbarButtonsMediatorTest, TestUpdateConsumerOnlyUpdatesThatConsumer) {
   OCMReject([other_consumer setShareEnabled:OCMOCK_ANY]);
   OCMReject([other_consumer setMenu:[OCMArg any]
                       forButtonType:ToolbarButtonTypeBack]);
-  [mediator_ updateConsumer:consumer_
-               withWebState:snapshot_web_state.get()
-                   animated:NO];
+  [mediator_ updateConsumer:consumer_ withWebState:snapshot_web_state.get()];
   EXPECT_OCMOCK_VERIFY(consumer_);
   EXPECT_OCMOCK_VERIFY(other_consumer);
   EXPECT_OCMOCK_VERIFY(tab_grid_menu_consumer);
 }
 
-// Tests that `-updateConsumer:withWebState:animated:` does nothing for a
+// Tests that `-updateConsumer:withWebState:` does nothing for a
 // consumer that isn't active.
 TEST_F(ToolbarButtonsMediatorTest, TestUpdateConsumerIgnoresInactiveConsumer) {
   InsertActiveWebState();
@@ -605,8 +602,7 @@ TEST_F(ToolbarButtonsMediatorTest, TestUpdateConsumerIgnoresInactiveConsumer) {
   OCMReject([consumer_ setMenu:[OCMArg any]
                  forButtonType:ToolbarButtonTypeBack]);
   [mediator_ updateConsumer:consumer_
-               withWebState:browser_->GetWebStateList()->GetActiveWebState()
-                   animated:NO];
+               withWebState:browser_->GetWebStateList()->GetActiveWebState()];
   EXPECT_OCMOCK_VERIFY(consumer_);
 }
 
@@ -700,7 +696,7 @@ TEST_F(ToolbarButtonsMediatorTest,
   ASSERT_NE(nullptr, actor_tab_helper);
 
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   OCMExpect([consumer_ setCanReload:YES]);
   OCMExpect([consumer_ setCanStop:YES]);
   browser_->GetWebStateList()->InsertWebState(
@@ -709,7 +705,7 @@ TEST_F(ToolbarButtonsMediatorTest,
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   OCMExpect([consumer_ setCanGoBack:NO]);
-  OCMExpect([consumer_ setCanGoForward:NO animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:NO]);
   OCMExpect([consumer_ setCanReload:NO]);
   OCMExpect([consumer_ setCanStop:NO]);
   actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
@@ -735,21 +731,21 @@ TEST_F(ToolbarButtonsMediatorTest,
   // Pausing (`kUserControlled`) re-enables the navigation, reload, and stop
   // buttons on the consumer.
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   OCMExpect([consumer_ setCanReload:YES]);
   OCMExpect([consumer_ setCanStop:YES]);
   actor_tab_helper->SetControlState(actor::ActorControlState::kUserControlled);
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   OCMExpect([consumer_ setCanGoBack:NO]);
-  OCMExpect([consumer_ setCanGoForward:NO animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:NO]);
   OCMExpect([consumer_ setCanReload:NO]);
   OCMExpect([consumer_ setCanStop:NO]);
   actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);
   EXPECT_OCMOCK_VERIFY(consumer_);
 
   OCMExpect([consumer_ setCanGoBack:YES]);
-  OCMExpect([consumer_ setCanGoForward:YES animated:NO]);
+  OCMExpect([consumer_ setCanGoForward:YES]);
   OCMExpect([consumer_ setCanReload:YES]);
   OCMExpect([consumer_ setCanStop:YES]);
   actor_tab_helper->SetControlState(actor::ActorControlState::kInactive);
@@ -781,7 +777,7 @@ TEST_F(ToolbarButtonsMediatorTest, TestActorControlDoesNotUpdateInactive) {
 
   OCMReject([consumer_ setActorControlled:OCMOCK_ANY]);
   OCMReject([consumer_ setCanGoBack:OCMOCK_ANY]);
-  OCMReject([consumer_ setCanGoForward:OCMOCK_ANY animated:OCMOCK_ANY]);
+  OCMReject([consumer_ setCanGoForward:OCMOCK_ANY]);
   OCMReject([consumer_ setCanReload:OCMOCK_ANY]);
   OCMReject([consumer_ setCanStop:OCMOCK_ANY]);
   actor_tab_helper->SetControlState(actor::ActorControlState::kActorControlled);

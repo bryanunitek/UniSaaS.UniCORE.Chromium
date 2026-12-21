@@ -38,6 +38,7 @@
 #include "chrome/updater/win/ui/ui_util.h"
 #include "chrome/updater/win/ui/webview2_progress_model.h"
 #include "chrome/updater/win/ui/webview2ui.h"
+#include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "third_party/webview2/include/WebView2.h"
 #include "ui/gfx/geometry/rect.h"
 
@@ -127,7 +128,8 @@ HRESULT WebView2ProgressWnd::Initialize() {
   if (const HRESULT hr =
           ::GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
       FAILED(hr)) {
-    LOG(ERROR) << "WebView2 runtime is not available: " << std::hex << hr;
+    LOG(ERROR) << "WebView2 runtime is not available: "
+               << absl::StreamFormat("%#x", hr);
     return hr;
   }
   if (!version.get() || !*version.get()) {
@@ -187,6 +189,7 @@ base::DictValue WebView2ProgressWnd::GetUIUpdate() const {
   update.Set("progress", presentation.progress);
   update.Set("isMarquee", presentation.is_marquee);
   update.Set("complete", presentation.is_complete);
+  update.Set("canceling", presentation.is_canceling);
   update.Set("appName", std::move(presentation.app_name));
   return update;
 }
@@ -303,6 +306,18 @@ void WebView2ProgressWnd::OnPause() {
 
 void WebView2ProgressWnd::OnComplete(
     const ObserverCompletionInfo& observer_info) {
+  // Only dismiss cancellations requested in this window. Other clients can
+  // cancel installs too, in which case the user should see the error.
+  if (lifecycle_ != Lifecycle::kSuperseded && is_canceling() &&
+      !IsCompletionCodeSuccess(GetBundleCompletionCode(observer_info)) &&
+      AreAllAppsCanceled(observer_info.apps_info)) {
+    // Suppress page updates and pending fallback before notifying the model.
+    lifecycle_ = Lifecycle::kClosing;
+    if (::IsWindow(hwnd())) {
+      StopTimeouts();
+      ::PostMessage(hwnd(), WM_CLOSE, 0, 0);
+    }
+  }
   model_.OnComplete(observer_info);
 }
 
@@ -329,7 +344,8 @@ LRESULT WebView2ProgressWnd::OnCreate(UINT, WPARAM, LPARAM) {
   }
   const HRESULT hr = CreateBrowser();
   if (FAILED(hr)) {
-    LOG(ERROR) << "Could not start WebView2 creation: " << std::hex << hr;
+    LOG(ERROR) << "Could not start WebView2 creation: "
+               << absl::StreamFormat("%#x", hr);
     ScheduleFallback(hr);
   }
   return 0;
@@ -411,7 +427,8 @@ void WebView2ProgressWnd::OnWebViewCreated(HRESULT result) {
     return;
   }
   if (FAILED(result)) {
-    LOG(ERROR) << "WebView2 creation failed: " << std::hex << result;
+    LOG(ERROR) << "WebView2 creation failed: "
+               << absl::StreamFormat("%#x", result);
     ScheduleFallback(result);
     return;
   }
@@ -423,6 +440,15 @@ void WebView2ProgressWnd::OnWebViewCreated(HRESULT result) {
 }
 
 void WebView2ProgressWnd::OnWebMessageReceived(const std::wstring& message) {
+  // Keep a Cancel that arrives just before the native UI takes over.
+  if (message == L"cancel_installation" &&
+      (CanUseWebView() || lifecycle_ == Lifecycle::kFallbackPending)) {
+    // The page may have sent Cancel before it received the completion update.
+    if (!model_.is_complete()) {
+      HandleCancelRequest();
+    }
+    return;
+  }
   if (!CanUseWebView()) {
     return;
   }
@@ -435,14 +461,6 @@ void WebView2ProgressWnd::OnWebMessageReceived(const std::wstring& message) {
     }
     lifecycle_ = Lifecycle::kClosing;
     StopTimeouts();
-    ::PostMessage(hwnd(), WM_CLOSE, 0, 0);
-  } else if (message == L"cancel_installation") {
-    lifecycle_ = Lifecycle::kClosing;
-    StopTimeouts();
-    VLOG(2) << "User clicked cancel in the HTML UI.";
-    if (events_ && !model_.is_complete()) {
-      events_->DoCancel();
-    }
     ::PostMessage(hwnd(), WM_CLOSE, 0, 0);
   } else if (message == L"ui_failed") {
     LOG(ERROR) << "WebView2 page reported a script error";
@@ -471,6 +489,30 @@ LRESULT WebView2ProgressWnd::OnSize(UINT, WPARAM, LPARAM) {
 
 LRESULT WebView2ProgressWnd::OnDpiChanged(UINT, WPARAM, LPARAM lparam) {
   ApplySuggestedWindowRect(hwnd(), lparam);
+  return 0;
+}
+
+void WebView2ProgressWnd::HandleCancelRequest() {
+  if (is_canceling()) {
+    return;
+  }
+  model_.SetCanceling();
+  if (events_) {
+    events_->DoCancel();
+  }
+}
+
+LRESULT WebView2ProgressWnd::OnClose(UINT, WPARAM, LPARAM) {
+  if (lifecycle_ != Lifecycle::kSuperseded && !model_.is_complete()) {
+    HandleCancelRequest();
+    return 0;
+  }
+  // Superseded windows must still close without ending the replacement UI.
+  if (lifecycle_ != Lifecycle::kSuperseded) {
+    lifecycle_ = Lifecycle::kClosing;
+  }
+  StopTimeouts();
+  SetMsgHandled(FALSE);
   return 0;
 }
 

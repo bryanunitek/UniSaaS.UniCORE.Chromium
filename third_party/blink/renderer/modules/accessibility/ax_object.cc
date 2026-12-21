@@ -87,6 +87,7 @@
 #include "third_party/blink/renderer/core/html/forms/html_range_group_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_text_area_element.h"
+#include "third_party/blink/renderer/core/html/forms/listed_element.h"
 #include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_area_element.h"
 #include "third_party/blink/renderer/core/html/html_body_element.h"
@@ -114,6 +115,7 @@
 #include "third_party/blink/renderer/core/html/media/html_media_element.h"
 #include "third_party/blink/renderer/core/html/parser/html_parser_idioms.h"
 #include "third_party/blink/renderer/core/html/shadow/shadow_element_names.h"
+#include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/input/context_menu_allowed_scope.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
 #include "third_party/blink/renderer/core/input_type_names.h"
@@ -122,6 +124,7 @@
 #include "third_party/blink/renderer/core/layout/layout_box_model_object.h"
 #include "third_party/blink/renderer/core/layout/layout_embedded_content.h"
 #include "third_party/blink/renderer/core/layout/layout_image.h"
+#include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/core/mathml_names.h"
 #include "third_party/blink/renderer/core/overscroll/overscroll_area_tracker.h"
@@ -132,6 +135,7 @@
 #include "third_party/blink/renderer/core/page/page_popup_client.h"
 #include "third_party/blink/renderer/core/page/scrolling/top_document_root_scroller_controller.h"
 #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
+#include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
 #include "third_party/blink/renderer/core/svg/svg_desc_element.h"
 #include "third_party/blink/renderer/core/svg/svg_element.h"
@@ -141,7 +145,6 @@
 #include "third_party/blink/renderer/core/svg/svg_title_element.h"
 #include "third_party/blink/renderer/modules/accessibility/aria_notification.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_enums.h"
-#include "third_party/blink/renderer/modules/accessibility/ax_image_map_link.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_inline_text_box.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object-inl.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
@@ -156,9 +159,11 @@
 #include "third_party/blink/renderer/platform/text/platform_locale.h"
 #include "third_party/blink/renderer/platform/text/text_break_iterator.h"
 #include "third_party/blink/renderer/platform/wtf/hash_set.h"
+#include "third_party/blink/renderer/platform/wtf/size_assertions.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder_stream.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_to_number.h"
 #include "third_party/blink/renderer/platform/wtf/text/unicode.h"
@@ -183,6 +188,33 @@
 #endif
 
 namespace blink {
+
+struct SameSizeAsAXObject : public GarbageCollected<SameSizeAsAXObject> {
+  virtual ~SameSizeAsAXObject() = default;
+  AXID id;
+  Member<void*> parent;
+  AXObject::AXObjectVector children;
+  ax::mojom::blink::Role role;
+  Member<void*> cached_live_region_root;
+  gfx::RectF cached_local_bounding_box;
+  Member<void*> ax_object_cache;
+#if BUILDFLAG(IS_ANDROID)
+  int paint_order;
+#endif
+  // 23 bitfields (3 bytes) + 1-byte TreeUpdateReason.
+  uint32_t bitfields_and_dirty_reason;
+#if !defined(NDEBUG)
+  String detached_object_debug_info;
+#endif
+#if DCHECK_IS_ON()
+  bool dcheck_flags[3];
+#endif
+#if AX_FAIL_FAST_BUILD()
+  bool fail_fast_flags[2];
+#endif
+};
+
+ASSERT_SIZE(AXObject, SameSizeAsAXObject);
 
 using mojom::blink::FormControlType;
 
@@ -234,16 +266,22 @@ bool IsValidRole(ax::mojom::blink::Role role) {
 
 void AddIntListAttributeFromObjects(ax::mojom::blink::IntListAttribute attr,
                                     const AXObject::AXObjectVector& objects,
-                                    ui::AXNodeData* node_data) {
+                                    ui::AXNodeData* node_data,
+                                    bool include_ignored = false) {
   DCHECK(node_data);
+  if (objects.empty()) {
+    return;
+  }
   std::vector<int32_t> ids;
-  for (const auto& obj : objects) {
-    if (!obj->IsIgnored()) {
+  ids.reserve(objects.size());
+  for (const Member<AXObject>& obj : objects) {
+    if (include_ignored || !obj->IsIgnored()) {
       ids.push_back(obj->AXObjectID());
     }
   }
-  if (!ids.empty())
+  if (!ids.empty()) {
     node_data->AddIntListAttribute(attr, ids);
+  }
 }
 
 // Returns true if |target| satisfies the Author MUST requirements for
@@ -507,13 +545,18 @@ const AXObject* FindAncestorWithAriaHidden(const AXObject* start) {
 unsigned AXObject::number_of_live_ax_objects_ = 0;
 
 AXObject::AXObject(AXObjectCacheImpl& ax_object_cache, bool is_node_object)
-    : id_(0),
-      parent_(nullptr),
+    : parent_(nullptr),
       role_(ax::mojom::blink::Role::kUnknown),
-      is_node_object_(is_node_object),
+      id_(ui::AXNodeData::kInvalidAXID),
       cached_live_region_root_(nullptr),
-      ax_object_cache_(&ax_object_cache) {
+      ax_object_cache_(&ax_object_cache),
+      is_node_object_(is_node_object) {
   ++number_of_live_ax_objects_;
+}
+
+AXObject::AXObject(AXObjectCacheImpl& ax_object_cache, ValidationMessageTag)
+    : AXObject(ax_object_cache, /*is_node_object=*/false) {
+  is_validation_message_ = true;
 }
 
 AXObject::~AXObject() {
@@ -685,7 +728,7 @@ void AXObject::Detach() {
   may_have_attached_children_ = false;
   child_cached_values_need_update_ = false;
   has_dirty_descendants_ = false;
-  id_ = 0;
+  id_ = ui::AXNodeData::kInvalidAXID;
 }
 
 bool AXObject::IsRoot() const {
@@ -1222,8 +1265,11 @@ void AXObject::SetCachedValuesNeedUpdate(
   if (cached_values_need_update) {
     is_cached_local_bounding_box_valid_ = false;
   }
-  cached_values_dirty_reason_ =
-      cached_values_need_update ? reason : std::nullopt;
+  has_cached_values_dirty_reason_ =
+      cached_values_need_update && reason.has_value();
+  if (has_cached_values_dirty_reason_) {
+    cached_values_dirty_reason_ = *reason;
+  }
 #if AX_FAIL_FAST_BUILD()
   CHECK(ax_object_cache_);
   if (cached_values_need_update) {
@@ -1579,17 +1625,207 @@ void AXObject::SerializeChildTreeID(ui::AXNodeData* node_data) const {
   node_data->AddChildTreeId(child_tree_id);
 }
 
-void AXObject::SerializeChooserPopupAttributes(ui::AXNodeData* node_data) const {
-  AXObject* chooser_popup = ChooserPopup();
-  if (!chooser_popup)
-    return;
+ax::mojom::blink::HasPopup AXObject::ComputeHasPopupForSerialization() const {
+  ax::mojom::blink::HasPopup has_popup = HasPopup();
+  if (has_popup != ax::mojom::blink::HasPopup::kFalse) {
+    return has_popup;
+  }
+  const ax::mojom::blink::Role role = RoleValue();
+  if (role == ax::mojom::blink::Role::kPopUpButton ||
+      role == ax::mojom::blink::Role::kComboBoxSelect) {
+    return ax::mojom::blink::HasPopup::kMenu;
+  }
+  if (ui::IsComboBox(role)) {
+    return ax::mojom::blink::HasPopup::kListbox;
+  }
+  return ax::mojom::blink::HasPopup::kFalse;
+}
 
-  int32_t chooser_popup_id = chooser_popup->AXObjectID();
-  auto controls_ids = base::ToVector(node_data->GetIntListAttribute(
-      ax::mojom::blink::IntListAttribute::kControlsIds));
-  controls_ids.push_back(chooser_popup_id);
-  node_data->AddIntListAttribute(
-      ax::mojom::blink::IntListAttribute::kControlsIds, controls_ids);
+void AXObject::CollectImplicitActions(AXObjectVector& actions_out) const {
+  // Serialize implicit actions for the following roles only.
+  const ax::mojom::blink::Role role = RoleValue();
+  if (role != ax::mojom::blink::Role::kMenuItem &&
+      role != ax::mojom::blink::Role::kListBoxOption &&
+      role != ax::mojom::blink::Role::kMenuListOption) {
+    return;
+  }
+
+  // Sometimes the children of these elements are nested in a generic container,
+  // skip the container to reach the actions we wish to surface.
+  const AXObjectVector& children = ChildrenIncludingIgnored();
+  const AXObject* only_child =
+      children.size() == 1 ? children[0].Get() : nullptr;
+  const ax::mojom::blink::Role only_child_role =
+      only_child ? only_child->RoleValue() : ax::mojom::blink::Role::kUnknown;
+  const bool has_container =
+      only_child_role == ax::mojom::blink::Role::kGenericContainer ||
+      only_child_role == ax::mojom::blink::Role::kNone;
+  const AXObjectVector& potential_actions =
+      has_container ? only_child->ChildrenIncludingIgnored() : children;
+
+  for (const Member<AXObject>& child : potential_actions) {
+    const ax::mojom::blink::Role child_role = child->RoleValue();
+    if ((child_role == ax::mojom::blink::Role::kButton ||
+         child_role == ax::mojom::blink::Role::kLink) &&
+        IsValidAriaActionsTarget(*child)) {
+      actions_out.push_back(child);
+    }
+  }
+}
+
+AXObject::AXObjectVector AXObject::ActionsForSerialization() const {
+  AXObjectVector actions;
+  const Element* element = GetElement();
+  const ax::mojom::blink::Role role = RoleValue();
+  if (RuntimeEnabledFeatures::AriaActionsEnabled() && element &&
+      RoleSupportsAriaAttribute(role, html_names::kAriaActionsAttr)) {
+    AXObjectVector action_targets =
+        RelationVectorFromAria(html_names::kAriaActionsAttr);
+    if (!action_targets.empty()) {
+      HeapHashSet<Member<AXObject>> seen_targets;
+      for (const Member<AXObject>& target : action_targets) {
+        if (seen_targets.insert(target).is_new_entry &&
+            IsValidAriaActionsTarget(*target) && !target->IsIgnored()) {
+          actions.push_back(target);
+        }
+      }
+    }
+  }
+
+  // Author-defined actions should take precedence over implicit ones.
+  if (RuntimeEnabledFeatures::AccessibilityImplicitActionsEnabled() &&
+      (!element || !HasAriaAttribute(*element, html_names::kAriaActionsAttr))) {
+    CollectImplicitActions(actions);
+  }
+
+  return actions;
+}
+
+AXObject::AXObjectVector AXObject::ControlsForSerialization() const {
+  AXObjectVector controls;
+  if (GetElement()) {
+    controls = RelationVectorFromAria(html_names::kAriaControlsAttr);
+    EraseIf(controls,
+            [](const Member<AXObject>& obj) { return obj->IsIgnored(); });
+  }
+
+  // Try to get an aria-controls listbox for an <input role="combobox">.
+  if (controls.empty()) {
+    if (AXObject* combobox_listbox = GetControlsListboxForTextfieldCombobox()) {
+      controls.push_back(combobox_listbox);
+    } else if (AXObject* scroller = GetControlsForOverflowNavigation()) {
+      controls.push_back(scroller);
+    } else if (AXObject* filter_listbox =
+                   GetControlsListboxForFilterableSelect()) {
+      controls.push_back(filter_listbox);
+    }
+  }
+
+  if (AXObject* chooser_popup = ChooserPopup()) {
+    controls.push_back(chooser_popup);
+  }
+
+  return controls;
+}
+
+AXObject::AXObjectVector AXObject::DetailsForSerialization(
+    std::optional<ax::mojom::blink::DetailsFrom>* details_from_out,
+    bool* has_interest_for_out) const {
+  if (details_from_out) {
+    *details_from_out = std::nullopt;
+  }
+  if (has_interest_for_out) {
+    *has_interest_for_out = false;
+  }
+
+  AXObjectVector details;
+  const Element* element = GetElement();
+  if (!element) {
+    return details;
+  }
+
+  details = RelationVectorFromAria(html_names::kAriaDetailsAttr);
+  EraseIf(details,
+          [](const Member<AXObject>& obj) { return obj->IsIgnored(); });
+
+  // An interest invoker exposes that it has a rich hint, even while the hint is
+  // hidden, and regardless of whether a details relation is set below. See
+  // https://open-ui.org/components/interest-invokers.explainer/#rich-hints-aka-hovercards-or-other
+  AXObject* rich_hint = GetRichHintTargetPopover();
+  if (rich_hint && has_interest_for_out) {
+    *has_interest_for_out = true;
+  }
+
+  // aria-details was used -- it may have set a relation, unless the attribute
+  // value did not point to valid elements (e.g aria-details=""). Whether it
+  // actually set the relation or not, the author's intent in using the
+  // aria-details attribute is understood to mean that no automatic relation
+  // should be set.
+  if (HasAriaAttribute(*element, html_names::kAriaDetailsAttr)) {
+    if (!details.empty() && details_from_out) {
+      *details_from_out = ax::mojom::blink::DetailsFrom::kAriaDetails;
+    }
+    return details;
+  }
+
+  AXObject* computed_target = nullptr;
+  std::optional<ax::mojom::blink::DetailsFrom> computed_details_from;
+
+  // Add aria-details for an interest invoker while its rich hint is open. As
+  // with the expanded state (see AXNodeObject::IsExpanded()), a rich hint
+  // interest invoker takes precedence over commandfor and popovertarget
+  // (combining them is an authoring error), even when the rich hint is closed.
+  if (rich_hint) {
+    auto* popover = To<HTMLElement>(rich_hint->GetElement());
+    if (popover->popoverOpen()) {
+      computed_target = GetPopoverForDetailsRelation(
+          *popover, /*exclude_plain_content=*/false);
+      computed_details_from = ax::mojom::blink::DetailsFrom::kInterestFor;
+    }
+  } else if (AXObject* command_for = GetCommandForElementForDetailsRelation()) {
+    // Add aria-details for a command invoker.
+    computed_target = command_for;
+    computed_details_from = ax::mojom::blink::DetailsFrom::kCommandfor;
+  } else if (AXObject* popover = GetPopoverTargetForInvoker()) {
+    // Add aria-details for a popover invoker.
+    computed_target = popover;
+    computed_details_from = ax::mojom::blink::DetailsFrom::kPopoverTarget;
+  } else if (AXObject* marker_target = GetScrollMarkerTarget()) {
+    // Add aria-details for a scroll marker pseudo-element.
+    computed_target = marker_target;
+    computed_details_from =
+        ax::mojom::blink::DetailsFrom::kCssScrollMarkerPseudoElement;
+  }
+
+  if (computed_target) {
+    details.clear();
+    details.push_back(computed_target);
+    if (details_from_out) {
+      *details_from_out = computed_details_from;
+    }
+  }
+
+  return details;
+}
+
+AXObject::AXObjectVector AXObject::FlowtoForSerialization() const {
+  if (!GetElement()) {
+    return AXObjectVector();
+  }
+  AXObjectVector flowto = RelationVectorFromAria(html_names::kAriaFlowtoAttr);
+  EraseIf(flowto, [](const Member<AXObject>& obj) { return obj->IsIgnored(); });
+  return flowto;
+}
+
+AXObject::AXObjectVector AXObject::ErrorMessageForSerialization(
+    ax::mojom::blink::InvalidState invalid_state) const {
+  if (invalid_state == ax::mojom::blink::InvalidState::kFalse) {
+    return AXObjectVector();
+  }
+  AXObjectVector error_messages = ErrorMessage();
+  EraseIf(error_messages,
+          [](const Member<AXObject>& obj) { return obj->IsIgnored(); });
+  return error_messages;
 }
 
 void AXObject::SerializeColorAttributes(ui::AXNodeData* node_data) const {
@@ -1599,41 +1835,8 @@ void AXObject::SerializeColorAttributes(ui::AXNodeData* node_data) const {
                                bg_color);
   }
 
-  if (RGBA32 color = GetColor())
+  if (RGBA32 color = GetColor()) {
     node_data->AddIntAttribute(ax::mojom::blink::IntAttribute::kColor, color);
-}
-
-void AXObject::SerializeImplicitActions(ui::AXNodeData* node_data) const {
-  // Serialize implicit actions for the following roles only.
-  if (RoleValue() != ax::mojom::blink::Role::kMenuItem &&
-      RoleValue() != ax::mojom::blink::Role::kListBoxOption &&
-      RoleValue() != ax::mojom::blink::Role::kMenuListOption) {
-    return;
-  }
-
-  // Sometimes the children of these elements are nested in a generic container,
-  // skip the container to reach the actions we wish to surface.
-  const AXObjectVector& children = ChildrenIncludingIgnored();
-  bool hasContainer =
-      children.size() == 1 &&
-      (children[0]->RoleValue() == ax::mojom::blink::Role::kGenericContainer ||
-       children[0]->RoleValue() == ax::mojom::blink::Role::kNone);
-  const AXObjectVector& potential_actions =
-      hasContainer ? children[0]->ChildrenIncludingIgnored() : children;
-
-  auto actions_ids = base::ToVector(node_data->GetIntListAttribute(
-      ax::mojom::blink::IntListAttribute::kActionsIds));
-  for (const auto& child : potential_actions) {
-    if ((child->RoleValue() == ax::mojom::blink::Role::kButton ||
-         child->RoleValue() == ax::mojom::blink::Role::kLink) &&
-        IsValidAriaActionsTarget(*child)) {
-      actions_ids.push_back(child->AXObjectID());
-    }
-  }
-
-  if (!actions_ids.empty()) {
-    node_data->AddIntListAttribute(
-        ax::mojom::blink::IntListAttribute::kActionsIds, actions_ids);
   }
 }
 
@@ -1798,16 +2001,10 @@ void AXObject::SerializeInlineTextBox(ui::AXNodeData* node_data) const {
         ax::mojom::blink::IntListAttribute::kWordEnds, word_ends, node_data);
   }
 
-  DCHECK(parent_);
-  DCHECK(parent_->GetLayoutObject()->IsText());
-  if (IsOnlyChild()) {
-    auto* layout_text = To<LayoutText>(parent_->GetLayoutObject());
-    String visible_text = layout_text->PlainText();
-    if (name == visible_text) {
-      // The text of an only-child inline text box can be inferred directly
-      // from the parent. No need to serialize redundant data.
-      return;
-    }
+  if (ShouldOmitInlineTextBoxName(name)) {
+    // The text of an only-child inline text box can be inferred directly
+    // from the parent. No need to serialize redundant data.
+    return;
   }
 
   TruncateAndAddStringAttribute(node_data,
@@ -1903,28 +2100,21 @@ void AXObject::SerializeNameAndDescriptionAttributes(
     ui::AXNodeData* node_data) const {
   ax::mojom::blink::NameFrom name_from;
   AXObjectVector name_objects;
-  String name = GetName(name_from, &name_objects, nullptr);
+  std::string serialized_name = SerializedName(&name_from, &name_objects);
 
   if (name_from == ax::mojom::blink::NameFrom::kAttributeExplicitlyEmpty) {
     node_data->AddStringAttribute(ax::mojom::blink::StringAttribute::kName,
                                   std::string());
     node_data->SetNameFrom(
         ax::mojom::blink::NameFrom::kAttributeExplicitlyEmpty);
-  } else if (!name.empty()) {
-    DCHECK_NE(name_from, ax::mojom::blink::NameFrom::kProhibited);
-    int max_length = node_data->role == ax::mojom::blink::Role::kStaticText
-                         ? kMaxStaticTextLength
-                         : kMaxStringAttributeLength;
-    if (TruncateAndAddStringAttribute(node_data,
-                                      ax::mojom::blink::StringAttribute::kName,
-                                      name, max_length)) {
-      node_data->SetNameFrom(name_from);
-      AddIntListAttributeFromObjects(
-          ax::mojom::blink::IntListAttribute::kLabelledbyIds, name_objects,
-          node_data);
-    }
+  } else if (!serialized_name.empty()) {
+    node_data->AddStringAttribute(ax::mojom::blink::StringAttribute::kName,
+                                  serialized_name);
+    node_data->SetNameFrom(name_from);
+    AddIntListAttributeFromObjects(
+        ax::mojom::blink::IntListAttribute::kLabelledbyIds, name_objects,
+        node_data);
   } else if (name_from == ax::mojom::blink::NameFrom::kProhibited) {
-    DCHECK(name.empty());
     node_data->SetNameFrom(ax::mojom::blink::NameFrom::kProhibited);
   }
 
@@ -2116,14 +2306,10 @@ void AXObject::SerializeOtherScreenReaderAttributes(
     node_data->SetDefaultActionVerb(action);
   }
 
-  if (invalid_state != ax::mojom::blink::InvalidState::kFalse) {
-    AXObjectVector error_messages = ErrorMessage();
-    if (error_messages.size() > 0) {
-      AddIntListAttributeFromObjects(
-          ax::mojom::blink::IntListAttribute::kErrormessageIds, error_messages,
-          node_data);
-    }
-  }
+  AddIntListAttributeFromObjects(
+      ax::mojom::blink::IntListAttribute::kErrormessageIds,
+      ErrorMessageForSerialization(invalid_state), node_data,
+      /*include_ignored=*/true);
 
   if (ui::SupportsHierarchicalLevel(node_data->role) && HierarchicalLevel()) {
     node_data->AddIntAttribute(
@@ -2226,48 +2412,6 @@ void AXObject::SerializeScrollAttributes(ui::AXNodeData* node_data) const {
                              max_scroll_offset.x());
   node_data->AddIntAttribute(ax::mojom::blink::IntAttribute::kScrollYMax,
                              max_scroll_offset.y());
-}
-
-void AXObject::SerializeRelationAttributes(ui::AXNodeData* node_data) const {
-  // No need to call this for objects without an element, as relations are
-  // only possible between elements.
-  DCHECK(GetElement());
-
-  // TODO(accessibility) Consider checking role before serializing
-  // aria-activedescendant, aria-errormessage.
-
-  if (AXObject* active_descendant = ActiveDescendant()) {
-    node_data->AddIntAttribute(
-        ax::mojom::blink::IntAttribute::kActivedescendantId,
-        active_descendant->AXObjectID());
-  }
-
-  if (RuntimeEnabledFeatures::AriaActionsEnabled() &&
-      RoleSupportsAriaAttribute(RoleValue(), html_names::kAriaActionsAttr)) {
-    AXObjectVector action_targets =
-        RelationVectorFromAria(html_names::kAriaActionsAttr);
-    AXObjectVector valid_targets;
-    HeapHashSet<Member<AXObject>> seen_targets;
-    for (const auto& target : action_targets) {
-      if (seen_targets.insert(target).is_new_entry &&
-          IsValidAriaActionsTarget(*target)) {
-        valid_targets.push_back(target);
-      }
-    }
-    AddIntListAttributeFromObjects(
-        ax::mojom::blink::IntListAttribute::kActionsIds, valid_targets,
-        node_data);
-  }
-
-  AddIntListAttributeFromObjects(
-      ax::mojom::blink::IntListAttribute::kControlsIds,
-      RelationVectorFromAria(html_names::kAriaControlsAttr), node_data);
-  AddIntListAttributeFromObjects(
-      ax::mojom::blink::IntListAttribute::kDetailsIds,
-      RelationVectorFromAria(html_names::kAriaDetailsAttr), node_data);
-  AddIntListAttributeFromObjects(
-      ax::mojom::blink::IntListAttribute::kFlowtoIds,
-      RelationVectorFromAria(html_names::kAriaFlowtoAttr), node_data);
 }
 
 void AXObject::SerializeStyleAttributes(ui::AXNodeData* node_data) const {
@@ -2491,14 +2635,9 @@ void AXObject::SerializeUnignoredAttributes(ui::AXNodeData* node_data,
       node_data->AddState(ax::mojom::blink::State::kExpanded);
   }
 
-  ax::mojom::blink::HasPopup has_popup = HasPopup();
+  ax::mojom::blink::HasPopup has_popup = ComputeHasPopupForSerialization();
   if (has_popup != ax::mojom::blink::HasPopup::kFalse) {
     node_data->SetHasPopup(has_popup);
-  } else if (role == ax::mojom::blink::Role::kPopUpButton ||
-             role == ax::mojom::blink::Role::kComboBoxSelect) {
-    node_data->SetHasPopup(ax::mojom::blink::HasPopup::kMenu);
-  } else if (ui::IsComboBox(role)) {
-    node_data->SetHasPopup(ax::mojom::blink::HasPopup::kListbox);
   }
 
   ax::mojom::blink::IsPopup is_popup = IsPopup();
@@ -2579,7 +2718,16 @@ void AXObject::SerializeUnignoredAttributes(ui::AXNodeData* node_data,
 
   Element* element = GetElement();
   if (element) {
-    SerializeRelationAttributes(node_data);
+    // TODO(accessibility) Consider checking role before serializing
+    // aria-activedescendant, aria-errormessage.
+    if (AXObject* active_descendant = ActiveDescendant()) {
+      node_data->AddIntAttribute(
+          ax::mojom::blink::IntAttribute::kActivedescendantId,
+          active_descendant->AXObjectID());
+    }
+    AddIntListAttributeFromObjects(
+        ax::mojom::blink::IntListAttribute::kFlowtoIds,
+        FlowtoForSerialization(), node_data, /*include_ignored=*/true);
 
     TruncateAndAddStringAttribute(
         node_data, ax::mojom::blink::StringAttribute::kAriaBrailleLabel,
@@ -2659,31 +2807,28 @@ void AXObject::SerializeUnignoredAttributes(ui::AXNodeData* node_data,
     }
   }
 
-  SerializeComputedDetailsRelation(node_data);
-  // Try to get an aria-controls listbox for an <input role="combobox">.
-  if (!node_data->HasIntListAttribute(
-          ax::mojom::blink::IntListAttribute::kControlsIds)) {
-    if (AXObject* combobox_listbox = GetControlsListboxForTextfieldCombobox()) {
-      node_data->AddIntListAttribute(
-          ax::mojom::blink::IntListAttribute::kControlsIds,
-          {static_cast<int32_t>(combobox_listbox->AXObjectID())});
-    } else if (AXObject* scroller = GetControlsForOverflowNavigation()) {
-      node_data->AddIntListAttribute(
-          ax::mojom::blink::IntListAttribute::kControlsIds,
-          {static_cast<int32_t>(scroller->AXObjectID())});
-    } else if (AXObject* filter_listbox =
-                   GetControlsListboxForFilterableSelect()) {
-      node_data->AddIntListAttribute(
-          ax::mojom::blink::IntListAttribute::kControlsIds,
-          {static_cast<int32_t>(filter_listbox->AXObjectID())});
-    }
+  std::optional<ax::mojom::blink::DetailsFrom> details_from;
+  bool has_interest_for = false;
+  AXObjectVector details =
+      DetailsForSerialization(&details_from, &has_interest_for);
+  if (has_interest_for) {
+    node_data->AddState(ax::mojom::blink::State::kHasInterestFor);
+  }
+  AddIntListAttributeFromObjects(
+      ax::mojom::blink::IntListAttribute::kDetailsIds, details, node_data,
+      /*include_ignored=*/true);
+  if (details_from.has_value()) {
+    node_data->SetDetailsFrom(*details_from);
   }
 
-  // Author-defined actions should take precedence over implicit ones.
-  if (RuntimeEnabledFeatures::AccessibilityImplicitActionsEnabled() &&
-      (!element || !HasAriaAttribute(*element, html_names::kAriaActionsAttr))) {
-    SerializeImplicitActions(node_data);
-  }
+  AddIntListAttributeFromObjects(
+      ax::mojom::blink::IntListAttribute::kControlsIds,
+      ControlsForSerialization(), node_data, /*include_ignored=*/true);
+
+  AXObjectVector actions = ActionsForSerialization();
+  AddIntListAttributeFromObjects(
+      ax::mojom::blink::IntListAttribute::kActionsIds, actions, node_data,
+      /*include_ignored=*/true);
 
   // Expose kHasActions in two cases:
   //   1. The aria-actions attribute is set on a role that supports it
@@ -2693,23 +2838,19 @@ void AXObject::SerializeUnignoredAttributes(ui::AXNodeData* node_data,
   //      whenever aria-actions is set, even when all referenced targets
   //      fail the Author MUSTs in IsValidAriaActionsTarget and
   //      kActionsIds is therefore empty.
-  //   2. SerializeImplicitActions populated kActionsIds for a
-  //      menuitem-like role. That path is gated by
-  //      AccessibilityImplicitActionsEnabled() at the call site above,
-  //      so kActionsIds can be non-empty even when AriaActionsEnabled()
-  //      is off.
+  //   2. `ActionsForSerialization()` populated `kActionsIds` via implicit
+  //      actions for a menuitem-like role. That path is gated by
+  //      `AccessibilityImplicitActionsEnabled()`, so `kActionsIds` can be
+  //      non-empty even when `AriaActionsEnabled()` is off.
   if ((RuntimeEnabledFeatures::AriaActionsEnabled() &&
        RoleSupportsAriaAttribute(role, html_names::kAriaActionsAttr) &&
        element && HasAriaAttribute(*element, html_names::kAriaActionsAttr)) ||
-      node_data->HasIntListAttribute(
-          ax::mojom::blink::IntListAttribute::kActionsIds)) {
+      !actions.empty()) {
     node_data->AddState(ax::mojom::blink::State::kHasActions);
   }
 
   if (IsScrollableContainer())
     SerializeScrollAttributes(node_data);
-
-  SerializeChooserPopupAttributes(node_data);
 
   if (element) {
     SerializeElementAttributes(node_data);
@@ -2731,77 +2872,6 @@ void AXObject::SerializeUnignoredAttributes(ui::AXNodeData* node_data,
             node_data, ax::mojom::blink::StringAttribute::kDateTime, datetime);
       }
     }
-  }
-}
-
-void AXObject::SerializeComputedDetailsRelation(
-    ui::AXNodeData* node_data) const {
-  // An interest invoker exposes that it has a rich hint, even while the hint is
-  // hidden, and regardless of whether a details relation is set below. See
-  // https://open-ui.org/components/interest-invokers.explainer/#rich-hints-aka-hovercards-or-other
-  AXObject* rich_hint = GetRichHintTargetPopover();
-  if (rich_hint) {
-    node_data->AddState(ax::mojom::blink::State::kHasInterestFor);
-  }
-
-  // aria-details was used -- it may have set a relation, unless the attribute
-  // value did not point to valid elements (e.g aria-details=""). Whether it
-  // actually set the relation or not, the author's intent in using the
-  // aria-details attribute is understood to mean that no automatic relation
-  // should be set.
-  if (HasAriaAttribute(html_names::kAriaDetailsAttr)) {
-    if (!node_data
-             ->GetIntListAttribute(ax::mojom::IntListAttribute::kDetailsIds)
-             .empty()) {
-      node_data->SetDetailsFrom(ax::mojom::blink::DetailsFrom::kAriaDetails);
-    }
-    return;
-  }
-
-  // Add aria-details for an interest invoker while its rich hint is open. As
-  // with the expanded state (see AXNodeObject::IsExpanded()), a rich hint
-  // interest invoker takes precedence over commandfor and popovertarget
-  // (combining them is an authoring error), even when the rich hint is closed.
-  if (rich_hint) {
-    auto* popover = To<HTMLElement>(rich_hint->GetElement());
-    if (popover->popoverOpen()) {
-      if (AXObject* details = GetPopoverForDetailsRelation(
-              *popover, /*exclude_plain_content=*/false)) {
-        node_data->AddIntListAttribute(
-            ax::mojom::blink::IntListAttribute::kDetailsIds,
-            {static_cast<int32_t>(details->AXObjectID())});
-        node_data->SetDetailsFrom(ax::mojom::blink::DetailsFrom::kInterestFor);
-      }
-    }
-    return;
-  }
-
-  // Add aria-details for a command invoker.
-  if (AXObject* command_for = GetCommandForElementForDetailsRelation()) {
-    node_data->AddIntListAttribute(
-        ax::mojom::blink::IntListAttribute::kDetailsIds,
-        {static_cast<int32_t>(command_for->AXObjectID())});
-    node_data->SetDetailsFrom(ax::mojom::blink::DetailsFrom::kCommandfor);
-    return;
-  }
-
-  // Add aria-details for a popover invoker.
-  if (AXObject* popover = GetPopoverTargetForInvoker()) {
-    node_data->AddIntListAttribute(
-        ax::mojom::blink::IntListAttribute::kDetailsIds,
-        {static_cast<int32_t>(popover->AXObjectID())});
-    node_data->SetDetailsFrom(ax::mojom::blink::DetailsFrom::kPopoverTarget);
-    return;
-  }
-
-  // Add aria-details for a scroll marker pseudo-element.
-  if (AXObject* marker_target = GetScrollMarkerTarget()) {
-    node_data->AddIntListAttribute(
-        ax::mojom::blink::IntListAttribute::kDetailsIds,
-        {static_cast<int32_t>(marker_target->AXObjectID())});
-    node_data->SetDetailsFrom(
-        ax::mojom::blink::DetailsFrom::kCssScrollMarkerPseudoElement);
-    return;
   }
 }
 
@@ -3195,23 +3265,36 @@ bool AXObject::IsAXInlineTextBox() const {
   return false;
 }
 
-bool AXObject::IsList() const {
-  return ui::IsList(RoleValue());
-}
-
-bool AXObject::IsProgressIndicator() const {
-  return false;
-}
-
 bool AXObject::IsSlider() const {
   return false;
 }
 
-bool AXObject::IsValidationMessage() const {
-  return false;
-}
-
 namespace {
+
+ListedElement* RelatedValidationMessageFormControlIfVisible(
+    const AXObjectCacheImpl& ax_object_cache) {
+  AXObject* focused_object = ax_object_cache.FocusedObject();
+  if (!focused_object) {
+    return nullptr;
+  }
+
+  Element* element = focused_object->GetElement();
+  if (!element) {
+    return nullptr;
+  }
+
+  ListedElement* form_control = ListedElement::From(*element);
+  if (!form_control || !form_control->IsValidationMessageVisible()) {
+    return nullptr;
+  }
+
+  // The method IsValidationMessageVisible() is a superset of
+  // IsNotCandidateOrValid(), but has the benefit of not being true until user
+  // has tried to submit data. Waiting until the error message is visible
+  // before presenting to screen reader is preferable over hearing about the
+  // error while the user is still attempting to input data in the first place.
+  return form_control;
+}
 
 // Returns the ARIA role implied for a focusgroup item, or kUnknown when no
 // role should be inferred. This encapsulates the accessibility policy for
@@ -3514,10 +3597,6 @@ bool AXObject::IsLink() const {
   return ui::IsLink(RoleValue());
 }
 
-bool AXObject::IsImageMapLink() const {
-  return false;
-}
-
 bool AXObject::IsCheckable() const {
   switch (RoleValue()) {
     case ax::mojom::blink::Role::kCheckBox:
@@ -3633,10 +3712,6 @@ bool AXObject::IsNativeCheckboxInMixedState(const Node* node) {
   if (inputType != input_type_names::kCheckbox)
     return false;
   return input->ShouldAppearIndeterminate();
-}
-
-bool AXObject::IsNativeImage() const {
-  return false;
 }
 
 bool AXObject::IsNativeSpinButton() const {
@@ -4154,6 +4229,9 @@ void AXObject::OnInheritedCachedValuesChanged() {
 
 bool AXObject::ComputeIsIgnored(
     IgnoredReasons* ignored_reasons) const {
+  if (is_validation_message_) {
+    return false;
+  }
   return ShouldIgnoreForHiddenOrInert(ignored_reasons);
 }
 
@@ -4411,7 +4489,67 @@ bool AXObject::IsBlockedByAriaModalDialog(
   return true;
 }
 
+Document* AXObject::GetDocument() const {
+  CHECK(is_validation_message_);
+  return &AXObjectCache().GetDocument();
+}
+
+ax::mojom::blink::Role AXObject::NativeRoleIgnoringAria() const {
+  CHECK(is_validation_message_);
+  return ax::mojom::blink::Role::kAlert;
+}
+
+void AXObject::AddChildren() {
+  CHECK(is_validation_message_);
+}
+
+String AXObject::TextAlternative(bool recursive,
+                                 const AXObject* aria_label_or_description_root,
+                                 AXObjectSet& visited,
+                                 ax::mojom::blink::NameFrom& name_from,
+                                 AXRelatedObjectVector* related_objects,
+                                 NameSources* name_sources,
+                                 const AXObject* name_root) const {
+  if (!is_validation_message_) {
+    return String();
+  }
+  // If nameSources is non-null, relatedObjects is used in filling it in, so it
+  // must be non-null as well.
+  if (name_sources) {
+    DCHECK(related_objects);
+  }
+
+  ListedElement* form_control_element =
+      RelatedValidationMessageFormControlIfVisible(AXObjectCache());
+  if (!form_control_element) {
+    return String();
+  }
+
+  StringBuilder message;
+  message.Append(form_control_element->validationMessage());
+  if (const String sub_message = form_control_element->ValidationSubMessage()) {
+    message.Append(' ');
+    message.Append(sub_message);
+  }
+
+  String message_string = message.ReleaseString();
+  if (name_sources) {
+    name_sources->push_back(NameSource(true));
+    name_sources->back().type = ax::mojom::blink::NameFrom::kContents;
+    name_sources->back().text = message_string;
+  }
+
+  return message_string;
+}
+
 bool AXObject::IsVisible() const {
+  if (is_validation_message_) {
+    bool is_visible =
+        RelatedValidationMessageFormControlIfVisible(AXObjectCache());
+    DCHECK(!is_visible || ParentObject() == AXObjectCache().Root())
+        << "A visible validation message's parent must be the root object'.";
+    return is_visible;
+  }
   // TODO(accessibility) Consider exposing inert objects as visible, since they
   // are visible. It should be fine, since the objexcts are ignored.
   return !IsDetached() && !IsAriaHidden() && !IsInert() && !IsHiddenViaStyle();
@@ -5115,6 +5253,43 @@ String AXObject::ComputedName(ax::mojom::blink::NameFrom* name_from_out) const {
                  nullptr);
 }
 
+bool AXObject::ShouldOmitInlineTextBoxName(const StringView& name) const {
+  DCHECK_EQ(RoleValue(), ax::mojom::blink::Role::kInlineTextBox);
+  DCHECK(parent_);
+  DCHECK(parent_->GetLayoutObject()->IsText());
+  if (!IsOnlyChild()) {
+    return false;
+  }
+  auto* layout_text = To<LayoutText>(parent_->GetLayoutObject());
+  return name == layout_text->PlainText();
+}
+
+std::string AXObject::SerializedName(ax::mojom::blink::NameFrom* name_from_out,
+                                     AXObjectVector* name_objects_out) const {
+  ax::mojom::blink::NameFrom local_name_from;
+  ax::mojom::blink::NameFrom& name_from =
+      name_from_out ? *name_from_out : local_name_from;
+  String name = GetName(name_from, name_objects_out, nullptr);
+
+  if (RoleValue() == ax::mojom::blink::Role::kInlineTextBox) {
+    if (ShouldOmitInlineTextBoxName(name)) {
+      return std::string();
+    }
+    return TruncateString(name);
+  }
+
+  if (name_from == ax::mojom::blink::NameFrom::kAttributeExplicitlyEmpty ||
+      name.empty()) {
+    return std::string();
+  }
+
+  DCHECK_NE(name_from, ax::mojom::blink::NameFrom::kProhibited);
+  const uint32_t max_length = RoleValue() == ax::mojom::blink::Role::kStaticText
+                                  ? kMaxStaticTextLength
+                                  : kMaxStringAttributeLength;
+  return TruncateString(name, max_length);
+}
+
 bool AXObject::IsNameProhibited() const {
   if (CanSetFocusAttribute() &&
       !RuntimeEnabledFeatures::AccessibilityMinRoleTabbableEnabled()) {
@@ -5743,8 +5918,6 @@ AccessibilityOrientation AXObject::Orientation() const {
   return kAccessibilityOrientationUndefined;
 }
 
-AXObject* AXObject::GetChildFigcaption() const { return nullptr; }
-
 bool AXObject::IsDescendantOfLandmarkDisallowedElement() const {
   return false;
 }
@@ -5829,6 +6002,7 @@ void AXObject::TextCharacterOffsets(Vector<int>&) const {}
 void AXObject::GetWordBoundaries(Vector<int>& word_starts,
                                  Vector<int>& word_ends) const {}
 
+// LINT.IfChange(AXWordBoundaries)
 // static
 void AXObject::GetWordBoundariesForText(Vector<int>& word_starts,
                                         Vector<int>& word_ends,
@@ -5915,6 +6089,7 @@ void AXObject::GetWordBoundariesForText(Vector<int>& word_starts,
     word_start = std::nullopt;
   }
 }
+// LINT.ThenChange(//ui/accessibility/ax_text_utils.cc:AXWordBoundaries)
 
 int AXObject::TextOffsetInFormattingContext(int offset) const {
   DCHECK_GE(offset, 0);
@@ -6162,6 +6337,12 @@ bool AXObject::IsActiveLiveRegionRoot() const {
 }
 
 const AtomicString& AXObject::LiveRegionStatus() const {
+  if (is_validation_message_) {
+    static const base::NoDestructor<AtomicString> live_region_status_assertive(
+        AtomicString::FromLiteral<"assertive">());
+    return *live_region_status_assertive;
+  }
+
   static const base::NoDestructor<AtomicString> live_region_status_undefined(
       AtomicString::FromLiteral<"undefined">());
 
@@ -6182,6 +6363,13 @@ const AtomicString& AXObject::LiveRegionStatus() const {
 }
 
 const AtomicString& AXObject::LiveRegionRelevant() const {
+  if (is_validation_message_) {
+    static const base::NoDestructor<AtomicString>
+        live_region_relevant_additions(
+            AtomicString::FromLiteral<"additions">());
+    return *live_region_relevant_additions;
+  }
+
   static const base::NoDestructor<AtomicString> default_live_region_relevant(
       AtomicString::FromLiteral<"additions text">());
   const AtomicString& relevant =
@@ -6737,7 +6925,7 @@ AXObject* AXObject::ElementAccessibilityHitTest(const gfx::Point& point) const {
     return const_cast<AXObject*>(this);
   }
   for (const auto& child : ChildrenIncludingIgnored()) {
-    if (child->IsValidationMessage() &&
+    if (child->is_validation_message_ &&
         child->GetBoundsInFrameCoordinates().Contains(physical_point)) {
       return child->ElementAccessibilityHitTest(point);
     }
@@ -6920,29 +7108,6 @@ AXObject* AXObject::PreviousSiblingIncludingIgnored() const {
   const int index_in_parent = IndexInParent();
   if (index_in_parent > 0)
     return parent_in_tree->ChildAtIncludingIgnored(index_in_parent - 1);
-  return nullptr;
-}
-
-AXObject* AXObject::CachedPreviousSiblingIncludingIgnored() const {
-  if (!IsIncludedInTree()) {
-    NOTREACHED() << "We don't support iterating children of objects excluded "
-                    "from the accessibility tree: "
-                 << this;
-  }
-
-  const AXObject* included_parent = ParentObjectIncludedInTree();
-  if (!included_parent) {
-    return nullptr;
-  }
-
-  const AXObjectVector& siblings =
-      included_parent->CachedChildrenIncludingIgnored();
-
-  for (wtf_size_t count = 0; count < siblings.size(); count++) {
-    if (siblings[count] == this) {
-      return count > 0 ? siblings[count - 1] : nullptr;
-    }
-  }
   return nullptr;
 }
 
@@ -7362,9 +7527,8 @@ bool AXObject::ShouldDestroyWhenDetachingFromParent() const {
   }
 
   // Destroy all pseudo-elements that can't compute their parents, because we
-  // are only able to re-attach them via top-down tree walk and not via
-  // RepairMissingParent. See GetParentNodeForComputeParent for more
-  // commentary.
+  // are only able to re-attach them via top-down tree walk. See
+  // GetParentNodeForComputeParent for more commentary.
   auto* layout_object = GetLayoutObject();
   if (layout_object) {
     Node* closest_node =
@@ -7951,20 +8115,38 @@ bool AXObject::IsInCanvasSubtreeWithoutCanvasTransform() const {
   if (!IsNodeInCanvasSubtree(node)) {
     return false;
   }
-  for (const Node* curr = node; curr; curr = GetParentNodeAcrossFrames(curr)) {
+  const Element* nearest_drawable = nullptr;
+  const Node* curr = node;
+  while (curr) {
     if (curr != node) {
       if (const auto* canvas = DynamicTo<HTMLCanvasElement>(curr)) {
-        return canvas->IsContentDrawable();
+        return canvas->IsContentDrawable() &&
+               (!nearest_drawable || !nearest_drawable->GetCanvasTransform());
       }
     }
     if (const Element* curr_elem = DynamicTo<Element>(curr)) {
-      if (curr_elem->CanvasForDrawing()) {
-        return !curr_elem->GetCanvasTransform();
+      if (!curr_elem->GetDocument().TopLayerElements().empty()) {
+        if (const ComputedStyle* style = curr_elem->GetComputedStyle();
+            style && style->IsRenderedInTopLayer(*curr_elem)) {
+          // Top-layer elements escape any enclosing <canvas> in the same
+          // document. Discard any drawable encountered inside the top-layer
+          // subtree and jump to the enclosing frame owner (if any) so
+          // top-layer elements inside an iframe under an outer <canvas> remain
+          // governed by that outer <canvas>.
+          nearest_drawable = nullptr;
+          curr = curr_elem->GetDocument().LocalOwner();
+          continue;
+        }
+      }
+      if (!nearest_drawable && curr_elem->CanvasForDrawing()) {
+        nearest_drawable = curr_elem;
       }
     }
+    curr = GetParentNodeAcrossFrames(curr);
   }
   // Style can be stale (e.g., under a display-locked ancestor moved out of a
-  // `<canvas>` subtree, or before style recalc).
+  // `<canvas>` subtree, or before style recalc), or the node escaped into the
+  // top layer.
   return false;
 }
 
@@ -7975,6 +8157,28 @@ void AXObject::GetRelativeBounds(AXObject** out_container,
   *out_container = nullptr;
   out_bounds_in_container = gfx::RectF();
   out_container_transform.MakeIdentity();
+
+  if (is_validation_message_) {
+    // TODO(accessibility): Currently returns the bounds of the focused form
+    // control. If this becomes an issue, return the bounds of the alert itself.
+    if (clips_children) {
+      *clips_children = false;
+    }
+    ListedElement* listed_element =
+        RelatedValidationMessageFormControlIfVisible(AXObjectCache());
+    if (!listed_element) {
+      return;
+    }
+    HTMLElement& form_control = listed_element->ToHTMLElement();
+    LayoutObject* layout_object = form_control.GetLayoutObject();
+    if (!layout_object) {
+      return;
+    }
+    *out_container = ParentObject();
+    out_bounds_in_container =
+        gfx::RectF(layout_object->AbsoluteBoundingBoxRect());
+    return;
+  }
 
   if (IsInCanvasSubtreeWithoutCanvasTransform()) {
     return;
@@ -8292,12 +8496,16 @@ bool AXObject::PerformAction(const ui::AXActionData& action_data) {
     case ax::mojom::blink::Action::kHideTooltip:
       return RequestHideTooltipAction();
     case ax::mojom::blink::Action::kAnnotatePageImages:
+    case ax::mojom::blink::Action::kCopy:
     case ax::mojom::blink::Action::kCustomAction:
+    case ax::mojom::blink::Action::kCut:
     case ax::mojom::blink::Action::kGetImageData:
     case ax::mojom::blink::Action::kGetTextLocation:
     case ax::mojom::blink::Action::kHitTest:
+    case ax::mojom::blink::Action::kImeEnter:
     case ax::mojom::blink::Action::kInternalInvalidateTree:
     case ax::mojom::blink::Action::kNone:
+    case ax::mojom::blink::Action::kPaste:
     case ax::mojom::blink::Action::kReplaceSelectedText:
     case ax::mojom::blink::Action::kSetSelection:
     case ax::mojom::blink::Action::kSignalEndOfTest:
@@ -8428,10 +8636,6 @@ bool AXObject::RequestScrollToMakeVisibleWithSubFocusAction(
                       target_rect, horizontal_scroll_alignment,
                       vertical_scroll_alignment)
                 : false;
-}
-
-bool AXObject::RequestSetSelectedAction(bool selected) {
-  return OnNativeSetSelectedAction(selected);
 }
 
 bool AXObject::RequestSetSequentialFocusNavigationStartingPointAction() {
@@ -8841,10 +9045,6 @@ bool AXObject::OnNativeSetValueAction(const String&) {
   return false;
 }
 
-bool AXObject::OnNativeSetSelectedAction(bool) {
-  return false;
-}
-
 bool AXObject::OnNativeShowContextMenuAction() {
   Element* element = GetElement();
   if (!element)
@@ -9242,6 +9442,28 @@ bool AXObject::SupportsARIAReadOnly() const {
   return false;
 }
 
+bool AXObject::SupportsARIARequired() const {
+  if (RoleSupportsAriaAttribute(RoleValue(), html_names::kAriaRequiredAttr)) {
+    return true;
+  }
+
+  // TODO(accessibility): The ARIA spec says `aria-required` is supported on
+  // radiogroup, not individual radio buttons. However, the
+  // `aria-required-changed.html` test uses `aria-required` directly on a radio
+  // button and expects it to be supported.
+  // See https://github.com/w3c/aria/issues/2669.
+  return RoleValue() == ax::mojom::blink::Role::kRadioButton;
+}
+
+bool AXObject::SupportsRequired() const {
+  if (auto* form_control = DynamicTo<HTMLFormControlElement>(GetNode());
+      form_control && form_control->SupportsRequired()) {
+    return true;
+  }
+
+  return SupportsARIARequired();
+}
+
 ax::mojom::blink::Role AXObject::ButtonRoleType() const {
   // If aria-pressed is present, then it should be exposed as a toggle button.
   // http://www.w3.org/TR/wai-aria/states_and_properties#aria-pressed
@@ -9340,8 +9562,8 @@ void AXObject::PreSerializationConsistencyCheck() const {
   CHECK(!IsDetached()) << "Do not serialize detached nodes: " << this;
   CHECK(AXObjectCache().IsFrozen());
   if (NeedsToUpdateCachedValues()) [[unlikely]] {
-    int reason_val = cached_values_dirty_reason_.has_value()
-                         ? static_cast<int>(cached_values_dirty_reason_.value())
+    int reason_val = has_cached_values_dirty_reason_
+                         ? static_cast<int>(cached_values_dirty_reason_)
                          : -1;
     SCOPED_CRASH_KEY_NUMBER("AXObject", "DirtyReason", reason_val);
     NOTREACHED() << "Stale values on: " << this;
@@ -9396,7 +9618,8 @@ String AXObject::ToString(bool verbose) const {
   // Build a friendly name for debugging the object.
   // If verbose, build a longer name name in the form of:
   // CheckBox axid#28 <input.someClass#cbox1> name="checkbox"
-  if (role_ == ax::mojom::blink::Role::kUnknown && id_ == 0) {
+  if (role_ == ax::mojom::blink::Role::kUnknown &&
+      id_ == ui::AXNodeData::kInvalidAXID) {
     return "Uninitialized object";
   }
 
@@ -9635,42 +9858,6 @@ bool operator==(const AXObject& first, const AXObject& second) {
     return true;
   }
   return false;
-}
-
-bool operator<(const AXObject& first, const AXObject& second) {
-  if (first.IsDetached() || second.IsDetached())
-    return false;
-
-  int index_in_ancestor1, index_in_ancestor2;
-  const AXObject* ancestor = AXObject::LowestCommonAncestor(
-      first, second, &index_in_ancestor1, &index_in_ancestor2);
-  DCHECK_GE(index_in_ancestor1, -1);
-  DCHECK_GE(index_in_ancestor2, -1);
-  if (!ancestor)
-    return false;
-  return index_in_ancestor1 < index_in_ancestor2;
-}
-
-bool operator<=(const AXObject& first, const AXObject& second) {
-  return first == second || first < second;
-}
-
-bool operator>(const AXObject& first, const AXObject& second) {
-  if (first.IsDetached() || second.IsDetached())
-    return false;
-
-  int index_in_ancestor1, index_in_ancestor2;
-  const AXObject* ancestor = AXObject::LowestCommonAncestor(
-      first, second, &index_in_ancestor1, &index_in_ancestor2);
-  DCHECK_GE(index_in_ancestor1, -1);
-  DCHECK_GE(index_in_ancestor2, -1);
-  if (!ancestor)
-    return false;
-  return index_in_ancestor1 > index_in_ancestor2;
-}
-
-bool operator>=(const AXObject& first, const AXObject& second) {
-  return first == second || first > second;
 }
 
 std::ostream& operator<<(std::ostream& stream, const AXObject* obj) {

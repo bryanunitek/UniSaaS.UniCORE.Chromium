@@ -257,6 +257,10 @@ inline constexpr char kIosCredentialProviderPromoStopPromo[] =
 inline constexpr char kIosDefaultBrowserBlueDotPromoFirstDisplay[] =
     "ios.default_browser_blue_dot_promo.first_display";
 
+// The timestamp of when the Default Browser First Run promo was shown.
+inline constexpr char kIosDefaultBrowserFREPromoShownTime[] =
+    "ios.default_browser_promo.fre_shown_time";
+
 // The last action that the user took when a Default Browser promo was
 // presented.
 inline constexpr char kIosDefaultBrowserPromoLastAction[] =
@@ -369,6 +373,11 @@ inline constexpr char kIosPromosManagerSingleDisplayPendingPromos[] =
 // campaigns.
 inline constexpr char kIosPromosManagerSingleDisplayActivePromos[] =
     "ios.promos_manager.single_display_active_promos";
+
+// Time preference containing the last time the user reopened a recently closed
+// tab from Recent Tabs.
+inline constexpr char kIosRecentlyClosedLastReopenTime[] =
+    "ios.recently_closed.last_reopen_time";
 
 // Time preference containing the last run time of the Safety Check.
 inline constexpr char kIosSafetyCheckManagerLastRunTime[] =
@@ -582,10 +591,6 @@ inline constexpr char kNTPContentSuggestionsForSupervisedUserEnabled[] =
 inline constexpr char kNTPCustomBackgroundEnabledByPolicy[] =
     "ios.ntp.custom_background_enabled_by_policy";
 
-// Preference that determines if the user changed the Following feed sort type.
-inline constexpr char kDefaultFollowingFeedSortTypeChanged[] =
-    "ios.ntp.following_feed_default_sort_type_changed";
-
 // Boolean that is true when OS Lockdown Mode is enabled for their entire device
 // through native iOS settings.
 inline constexpr char kOSLockdownModeEnabled[] = "ios.os_lockdown_mode_enabled";
@@ -599,11 +604,6 @@ inline constexpr char kOverflowMenuDestinationUsageHistory[] =
 // is enabled on the overflow menu.
 extern inline constexpr char kOverflowMenuDestinationUsageHistoryEnabled[] =
     "overflow_menu.destination_usage_history_enabled";
-
-// List preference which tracks new destinations added to the overflow menu
-// carousel.
-inline constexpr char kOverflowMenuNewDestinations[] =
-    "overflow_menu.new_destinations";
 
 // List preference which tracks the current order of the overflow menu's
 // destinations.
@@ -745,6 +745,15 @@ inline constexpr char kAutofillBrandingIconAnimationRemainingCount[] =
 inline constexpr char kAutofillBrandingIconDisplayCount[] =
     "ios.autofill.branding.display_count";
 
+// Profile pref (non-synced, cleared on sign-out) recording whether the Ambient
+// Autofill notice was explicitly acknowledged ("OK" or "Settings") on iOS. Used
+// by `MigrateObsoleteProfilePrefs()` to avoid re-showing the notice after
+// post-fix explicit acknowledgments.
+// TODO(crbug.com/595765896): Remove once the re-show migration is no longer
+// needed.
+inline constexpr char kAmbientAutofillNoticeExplicitlyAcknowledged[] =
+    "ios.autofill.ambient_autofill_notice_explicitly_acknowledged";
+
 // A boolean used for the automatically open tab groups from other devices
 // setting.
 inline constexpr char kAutomaticallyOpenTabGroupsEnabled[] =
@@ -870,11 +879,20 @@ inline constexpr char kIOSGeminiCameraSetting[] = "ios.gemini.camera.setting";
 inline constexpr char kIOSGeminiSuggestionsSetting[] =
     "ios.gemini.suggestions.setting";
 
+// A boolean specifying whether the Gemini Auto Browse setting is enabled.
+inline constexpr char kIOSGeminiAutoBrowseSetting[] =
+    "ios.gemini.auto_browse.setting";
+
 // A dictionary storing per-vertical UI state (consecutive Message ignores,
 // whether a Message was accepted, and whether the vertical permanently switched
 // from Message UI to Omnibox Chip UI) for contextual cueing.
 inline constexpr char kIOSContextualCueingVerticalUiState[] =
     "ios.contextual_cueing.vertical_ui_state";
+
+// A dictionary storing persisted global frequency cap timestamps, backoff
+// cooldown end times, and exponential backoff counters for contextual cueing.
+inline constexpr char kIOSContextualCueingCapState[] =
+    "ios.contextual_cueing.cap_state";
 
 // A boolean specifying whether the Gemini Live closed captioning setting is
 // enabled.
@@ -944,10 +962,6 @@ inline constexpr char kGeminiSparkSettings[] = "ios.gemini_spark_settings";
 // 0 or 1 means all covered generative AI features are enabled, while 2 means
 // that they are disabled.
 inline constexpr char kGenAiEnabledByPolicy[] = "ios.gen_ai_enabled_by_policy";
-
-// A boolean specifying whether the user has ever been eligible for AI Hub.
-inline constexpr char kAIHubEligibilityTriggered[] =
-    "ios.ai_hub_eligibility_triggered";
 
 // A boolean specifying if the multi-profile force-migration is done.
 inline constexpr char kMultiProfileForcedMigrationDone[] =

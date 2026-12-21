@@ -59,6 +59,7 @@
 #include "chrome/browser/active_use_util.h"
 #include "chrome/browser/browser_features.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/component_updater/platform_runtime_component_installer.h"
 #include "chrome/browser/device_reauth/win/authenticator_win.h"
 #include "chrome/browser/device_reauth/win/device_auth_availability_checker_win.h"
 #include "chrome/browser/first_run/first_run.h"
@@ -99,6 +100,7 @@
 #include "chrome/common/env_vars.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/win/core_dlls.h"
+#include "chrome/common/win/launch_switches.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/install_static/install_details.h"
@@ -733,6 +735,8 @@ void ChromeBrowserMainPartsWin::PreProfileInit() {
         device::SystemGeolocationSourceWin::
             CreateGeolocationSystemPermissionManager());
   }
+
+  component_updater::MaybeLoadInstalledPlatformRuntimeComponent();
 }
 
 void ChromeBrowserMainPartsWin::PostProfileInit(Profile* profile,
@@ -1002,6 +1006,14 @@ base::CommandLine ChromeBrowserMainPartsWin::GetRestartCommandLine(
   // when launching an isolated child browser process, and never when launching
   // directly from the shell.
   switches.erase(switches::kIsolated);
+  // One-off initial launch switches should not persist across an OS restart,
+  // where they would replay single-launch actions or misclassify subsequent
+  // auto-relaunches.
+  switches.erase(switches::kFocus);
+  switches.erase(switches::kNotificationLaunchId);
+  switches.erase(switches::kOmniboxEverywhere);
+  switches.erase(switches::kSilentLaunch);
+  switches.erase(switches::kStartupForegroundLaunch);
 
   // Add remaining switches, but not non-switch arguments.
   for (const auto& it : switches)
@@ -1017,6 +1029,37 @@ base::CommandLine ChromeBrowserMainPartsWin::GetRestartCommandLine(
   // TODO(crbug.com/41459588): Remove other unneeded switches, including
   // duplicates, perhaps harmonize with switches::RemoveSwitchesForAutostart.
   return restart_command;
+}
+
+// static
+base::CommandLine ChromeBrowserMainPartsWin::FilterRendezvousCommandLine(
+    const base::CommandLine& command_line) {
+  base::CommandLine filtered_command_line(command_line.GetProgram());
+  filtered_command_line.CopySwitchesFrom(command_line,
+                                         chrome::kAllowedRendezvousSwitches);
+
+  // Preserve single-argument provenance from either the fast-notify path
+  // (`--single-argument`) or a secondary process that already converted it to
+  // `--source-single-argument`. The verbatim argument itself is preserved in
+  // `GetArgs()` below.
+  if (command_line.HasSingleArgumentSwitch() ||
+      command_line.HasSwitch(switches::kSourceSingleArgument)) {
+    filtered_command_line.AppendSwitch(switches::kSourceSingleArgument);
+  }
+
+  // Copy positional arguments behind `--` so switch-like tokens (including
+  // anything captured after `--single-argument` or `--`) cannot be re-parsed
+  // as switches if downstream code calls `AppendArguments()` or re-serializes
+  // the command line. `GetArgs()` strips only this first `--`.
+  const base::CommandLine::StringVector args = command_line.GetArgs();
+  if (!args.empty()) {
+    filtered_command_line.AppendArgNative(L"--");
+    for (const auto& arg : args) {
+      filtered_command_line.AppendArgNative(arg);
+    }
+  }
+
+  return filtered_command_line;
 }
 
 // Used as the callback for ModuleWatcher events in this process. Dispatches

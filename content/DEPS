@@ -24,7 +24,6 @@ include_rules = [
   # settings, packaging details, installation or crash reporting.
 
   "+components/app_launch_prefetch",
-  "+components/attribution_reporting",
   "+components/content_settings/core/common",
   "+components/input",
   "+components/memory_pressure",
@@ -130,6 +129,7 @@ include_rules = [
   # For generated JNI includes.
   "+content/public/android/content_jni_headers",
   "+content/public/android/content_main_dex_jni",
+  "+content/public/android/content_public_browser_jni",
   "+content/public/android/jar_jni",
 ]
 

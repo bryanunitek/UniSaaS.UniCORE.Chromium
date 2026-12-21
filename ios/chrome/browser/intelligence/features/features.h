@@ -25,13 +25,14 @@ BASE_DECLARE_FEATURE(kEnhancedCalendar);
 bool IsEnhancedCalendarEnabled();
 
 // Page action menu feature flag, used to roll out and toggle in chrome://flags.
-BASE_DECLARE_FEATURE(kPageActionMenu);
+BASE_DECLARE_FEATURE_WITH_COUNTRY_RESTRICTIONS(kPageActionMenu);
 
 // Gemini killswitch, used to disable the feature in any locale, including
 // launched ones.
 BASE_DECLARE_FEATURE(kGeminiKillSwitch);
 
-// Returns true if the page action menu is enabled.
+// Returns true if the page action menu is enabled. Must be called on the main
+// sequence.
 bool IsPageActionMenuEnabled();
 
 // Feature flag controlling the Ask Gemini auth flow in the Page Action Menu.
@@ -74,10 +75,6 @@ BASE_DECLARE_FEATURE(kGeminiPreciseLocation);
 
 // Returns true if the precise location setting is enabled.
 bool IsGeminiPreciseLocationEnabled();
-
-// Feature flag to show the AI Hub new badge.
-BASE_DECLARE_FEATURE(kAIHubNewBadge);
-bool IsAIHubNewBadgeEnabled();
 
 // Whether the Gemini consent pref should be deleted on account change.
 bool ShouldDeleteGeminiConsentPref();
@@ -160,17 +157,8 @@ BASE_DECLARE_FEATURE(kZeroStateSuggestionsWCGD);
 bool IsZeroStateSuggestionsWCGDEnabled();
 
 // Feature flag to enable centralization of zero-state suggestions.
+// Deprecated: no-op pending removal from Finch studies.
 BASE_DECLARE_FEATURE(kZeroStateSuggestionsCentralization);
-
-// Returns true if centralization of zero-state suggestions is enabled.
-bool IsZeroStateSuggestionsCentralizationEnabled();
-
-// Feature flag to use the new refactored version of the page context extractor.
-// Acts as a killswitch where the feature is enabled by default.
-BASE_DECLARE_FEATURE(kPageContextExtractorRefactored);
-
-// Returns true if the refactored page context extractor is enabled.
-bool IsPageContextExtractorRefactoredEnabled();
 
 // Feature flag for enabling the Gemini eligibility ablation experiment.
 BASE_DECLARE_FEATURE(kGeminiEligibilityAblation);
@@ -323,6 +311,19 @@ bool IsActorSuppressDialogsEnabled();
 inline constexpr char kActorSuppressDialogsPermissionsParam[] = "permissions";
 BASE_DECLARE_FEATURE_PARAM(bool, kActorSuppressDialogsPermissionsFeatureParam);
 
+// Feature parameter for `kActorSuppressDialogs` controlling whether
+// pre-existing blocking web dialogs are dismissed when a tab enters actuation.
+inline constexpr char kActorSuppressDialogsPreExistingDialogsParam[] =
+    "pre_existing_dialogs";
+BASE_DECLARE_FEATURE_PARAM(bool,
+                           kActorSuppressDialogsPreExistingDialogsFeatureParam);
+
+// Feature parameter for `kActorSuppressDialogs` controlling whether JavaScript
+// dialogs (alerts, confirms, and prompts) triggered during actuation are
+// automatically canceled.
+inline constexpr char kActorSuppressDialogsJsDialogsParam[] = "js_dialogs";
+BASE_DECLARE_FEATURE_PARAM(bool, kActorSuppressDialogsJsDialogsFeatureParam);
+
 // Feature flag for the sustained page mode of tabs controlled by
 // the actor.
 BASE_DECLARE_FEATURE(kActorSustainedPageMode);
@@ -374,18 +375,17 @@ bool IsGeminiAureusForegroundQuotaRefreshEnabled();
 // Feature flag for enabling Gemini actor.
 BASE_DECLARE_FEATURE(kGeminiActor);
 
+// Feature flag for enabling Gemini actor on all form factors (including iPad
+// and iPhone Duo).
+BASE_DECLARE_FEATURE(kGeminiActorAllFormFactors);
+
 // Returns true if the device's form factor supports Gemini actor (non-Duo
-// iPhone only).
+// iPhone by default, or all form factors when `kGeminiActorAllFormFactors` is
+// enabled).
 bool IsGeminiActorFormFactorSupported();
 
-// Returns true if Gemini actor is enabled (non-Duo iPhone only).
+// Returns true if Gemini actor is enabled.
 bool IsGeminiActorEnabled();
-
-// Feature flag for enabling the Gemini Actor First Run Experience (FRE).
-BASE_DECLARE_FEATURE(kGeminiActorFRE);
-
-// Returns true if the Gemini Actor First Run Experience (FRE) is enabled.
-bool IsGeminiActorFREEnabled();
 
 // Parameter to enable or disable backgrounding in Gemini Actor.
 extern const char kGeminiActorBackgroundingParam[];
@@ -418,6 +418,17 @@ base::TimeDelta GetGeminiActorBackgroundProgressHeartbeatInterval();
 // The timeout for Page Context extraction during an Actor tab observation,
 // the "ActorTabObservationPageContextTimeout" parameter of `kGeminiActor`.
 base::TimeDelta GetActorTabObservationPageContextTimeout();
+
+// Kill switch. When enabled together with
+// `kPageContextScreenshotIframeInfoForAllFrames`, Actor tab observations graft
+// cross-site frames, like desktop, instead of redacting them. Disabling either
+// switch restores the same-site-only observation config.
+BASE_DECLARE_FEATURE(kActorTabObservationIncludeCrossSiteFrames);
+
+// Returns true if `kActorTabObservationIncludeCrossSiteFrames` is enabled.
+// Also requires `kPageContextScreenshotIframeInfoForAllFrames`, so that
+// `ScreenshotInfo.iframe_info` lists the grafted cross-site frames.
+bool IsActorTabObservationIncludeCrossSiteFramesEnabled();
 
 // Enables the GeminiUnaryMigration feature.
 BASE_DECLARE_FEATURE(kGeminiUnaryMigration);
@@ -500,11 +511,62 @@ BASE_DECLARE_FEATURE(kBWGPromoConsent);
 BASE_DECLARE_FEATURE(kActorServiceLogging);
 bool IsActorServiceLoggingEnabled();
 
+// Feature flag to force showing the Gemini Actor First Run Experience (FRE)
+// regardless of prior consent, for debugging and testing.
+BASE_DECLARE_FEATURE(kForceGeminiActorFRE);
+
+// Returns true if the Gemini Actor FRE should be forced regardless of prior
+// consent.
+bool ShouldForceGeminiActorFRE();
+
 // Feature flag to enable the iOS bottom sheet migration.
 BASE_DECLARE_FEATURE(kIOSGeminiBottomSheetMigration);
 
+// Controls when `kIOSGeminiBottomSheetMigration` focuses the input plate on
+// initial container invocation.
+enum class GeminiBottomSheetInitialInputPlateFocus {
+  // Never focuses the input plate on initial invocation (default).
+  kNever,
+  // Focuses the input plate on initial invocation whenever the container starts
+  // expanded with a visible input plate (not minimized, e.g. auto-submit, or
+  // hidden, e.g. actuation).
+  kAlways,
+  // Focuses the input plate on initial invocation only when starting with an
+  // existing conversation ID and a visible input plate in an expanded
+  // container.
+  kWithConversation,
+  // Focuses the input plate on initial invocation only when starting in zero
+  // state (without an existing conversation ID) and a visible input plate in an
+  // expanded container.
+  kZeroStateOnly,
+};
+
+// Parameter name and values for `kIOSGeminiBottomSheetMigration` controlling
+// initial input plate focus behavior.
+inline constexpr char
+    kIOSGeminiBottomSheetMigrationInitialInputPlateFocusParam[] =
+        "initial_input_plate_focus";
+inline constexpr char
+    kIOSGeminiBottomSheetMigrationInitialInputPlateFocusNever[] = "never";
+inline constexpr char
+    kIOSGeminiBottomSheetMigrationInitialInputPlateFocusAlways[] = "always";
+inline constexpr char
+    kIOSGeminiBottomSheetMigrationInitialInputPlateFocusWithConversation[] =
+        "with_conversation";
+inline constexpr char
+    kIOSGeminiBottomSheetMigrationInitialInputPlateFocusZeroStateOnly[] =
+        "zero_state_only";
+
 // Helper function to check if `kIOSGeminiBottomSheetMigration` is enabled.
 bool IsIOSGeminiBottomSheetMigrationEnabled();
+
+// Returns the initial input plate focus mode configured for
+// `kIOSGeminiBottomSheetMigration`. Returns `kNever` when
+// `IsIOSGeminiBottomSheetMigrationEnabled()` is false (including when
+// `kAssistantContainer` is disabled) or when the parameter is unset or
+// unrecognized.
+GeminiBottomSheetInitialInputPlateFocus
+GetIOSGeminiBottomSheetInitialInputPlateFocus();
 
 // Enables the GeminiQuizzes feature.
 BASE_DECLARE_FEATURE(kGeminiQuizzes);
@@ -587,6 +649,30 @@ BASE_DECLARE_FEATURE(kPageContextScreenshotPasswordRedaction);
 // Returns true if `kPageContextScreenshotPasswordRedaction` is enabled.
 bool IsPageContextScreenshotPasswordRedactionEnabled();
 
+// Kill switch. When enabled, `ScreenshotInfo.iframe_info` in `PageContext`
+// lists every iframe node with a visible box, not only redacted cross-site
+// iframe placeholders. Aligns with desktop's `PageContextFetcher`, which lists
+// every visible iframe. When disabled, extractions that take a tab screenshot
+// list only the redacted placeholders again. In both states, `screenshot_info`
+// is sent only with a tab screenshot, like desktop.
+// Non-actionable callers (Gemini tab helper, Composebox, non-actionable AI
+// prototyping) get IFRAME boxes from the JS extractor only while a screenshot
+// redaction is on (`shouldExtractGeometryForRedaction()`). Of those flags, only
+// `kPageContextScreenshotPasswordRedaction` is enabled by default.
+BASE_DECLARE_FEATURE(kPageContextScreenshotIframeInfoForAllFrames);
+
+// Returns true if `kPageContextScreenshotIframeInfoForAllFrames` is enabled.
+bool IsPageContextScreenshotIframeInfoForAllFramesEnabled();
+
+// Kill switch. When enabled, rich `PageContext` extraction emits rendered
+// whitespace, `<br>` elements as `"\n"`, `TextStyle.preserves_whitespace`, and
+// `AnnotatedPageContent.emits_rendered_whitespace`, matching Blink's
+// `AIPageContentPreserveRenderedWhitespace` behavior.
+BASE_DECLARE_FEATURE(kPageContextPreserveRenderedWhitespace);
+
+// Returns true if `kPageContextPreserveRenderedWhitespace` is enabled.
+bool IsPageContextPreserveRenderedWhitespaceEnabled();
+
 // When enabled, the "Get insights with Gemini chip" is disabled.
 BASE_DECLARE_FEATURE(kGeminiInsightsChipAblation);
 
@@ -620,5 +706,29 @@ BASE_DECLARE_FEATURE(kGeminiActuationScreenshotEncryption);
 
 // Returns true if `kGeminiActuationScreenshotEncryption` is enabled.
 bool IsGeminiActuationScreenshotEncryptionEnabled();
+
+// Feature flag gating Chrome on iOS BrowserActuator / StreamTransport
+// integration so iOS can roll out independently from other platforms'
+// `kBrowserActuator`.
+BASE_DECLARE_FEATURE(kIOSBrowserActuator);
+
+// Returns true if both `kIOSBrowserActuator` and
+// `browser_actuator::kBrowserActuator` are enabled.
+bool IsIOSBrowserActuatorEnabled();
+
+// Killswitch (enabled by default) controlling JPEG encoding of actor tab
+// observation screenshots, as desktop does. When disabled, they are PNG.
+BASE_DECLARE_FEATURE(kActorTabObservationScreenshotJpeg);
+
+// Returns true if `kActorTabObservationScreenshotJpeg` is enabled.
+bool IsActorTabObservationScreenshotJpegEnabled();
+
+// Feature flag to hide the Gemini container on dismissal without ending the
+// session.
+BASE_DECLARE_FEATURE(kGeminiHideContainerOnDismiss);
+
+// Returns true if both `kGeminiHideContainerOnDismiss` and
+// `kIOSGeminiBottomSheetMigration` are enabled.
+bool IsGeminiHideContainerOnDismissEnabled();
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_

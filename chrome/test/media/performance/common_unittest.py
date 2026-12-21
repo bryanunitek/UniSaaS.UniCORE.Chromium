@@ -106,7 +106,9 @@ class TeardownTest(fakes.SenderTestCase):
         self.assertIn(fakes.SKIP_LOG, logs.output)
 
     def test_teardown_warns_on_nonzero_rc(self):
-        self.ssh.responses['rm -f /tmp/*.zip'] = completed(255, stderr=NO_ROUTE)
+        self.ssh.responses["sh -c 'rm -f /tmp/*.zip'"] = completed(
+            255, stderr=NO_ROUTE
+        )
         with self.assertLogs(level='INFO') as logs:
             common.teardown_test_environment(None, None, make_args())
         self.assertFalse(
@@ -180,9 +182,11 @@ class DumpRemoteLogsTest(fakes.SenderTestCase):
                 'tail -n 200 /usr/local/tmp/chromedriver_*.log '
                 '2>/dev/null || true'
             ),
-            'win': 'powershell -Command "Get-Content -Path '
-            'C:/cft_temp/chromedriver-win*/chromedriver_*.log '
-            '-Tail 200 -ErrorAction SilentlyContinue"',
+            'win': 'powershell -Command "Get-ChildItem -Path '
+            "'C:/cft_temp/cft_cache/*/chromedriver-win*' "
+            "-Filter 'chromedriver_*.log' -ErrorAction SilentlyContinue | "
+            'Sort-Object LastWriteTime -Descending | Select-Object -First 2 | '
+            'Get-Content -Tail 200"',
         }
         for sender_os, command in cases.items():
             with self.subTest(sender_os=sender_os):
@@ -523,6 +527,36 @@ class MediaMetricsTest(unittest.TestCase):
             [c.args[0] for c in record.call_args_list],
             [25.0, 15.0],
         )
+
+    def test_cros_power_log_is_microwatts_of_soc_power(self):
+        with (
+            mock.patch('os.path.exists', return_value=True),
+            mock.patch(
+                'builtins.open',
+                mock.mock_open(read_data='1000000\n3000000\n\n'),
+            ),
+            mock.patch('media_metrics.measures') as mock_measures,
+        ):
+            with self.assertLogs(level='INFO'):
+                media_metrics.parse_glances_csv_and_record(
+                    'v', '/out/p.txt', 'cros'
+                )
+        mock_measures.average.assert_called_once_with(
+            'v', 'video_perf', 'soc_power_watts'
+        )
+        mock_measures.average.return_value.record.assert_called_once_with(2.0)
+
+    def test_empty_cros_power_log_records_nothing(self):
+        with (
+            mock.patch('os.path.exists', return_value=True),
+            mock.patch('builtins.open', mock.mock_open(read_data='')),
+            mock.patch('media_metrics.measures') as mock_measures,
+        ):
+            with self.assertLogs(level='WARNING'):
+                media_metrics.parse_glances_csv_and_record(
+                    'v', '/out/p.txt', 'cros'
+                )
+        mock_measures.average.assert_not_called()
 
 
 if __name__ == '__main__':

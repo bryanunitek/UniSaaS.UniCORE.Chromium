@@ -321,6 +321,12 @@ public class AccessibilityState {
         return getAnimatorDurationScale() == 0.0;
     }
 
+    /** Returns whether the user settings specify bold text. */
+    @CalledByNative
+    public static boolean prefersBoldText() {
+        return getDelegate().prefersBoldText();
+    }
+
     public static Set<Integer> relevantEventTypesForCurrentServices() {
         Set<Integer> relevantEventTypes = new HashSet<>();
         int eventTypeBit;
@@ -366,6 +372,13 @@ public class AccessibilityState {
 
     public static void initializeOnStartup(AccessibilityStateVisibilityManager visibilityManager) {
         getDelegate().initializeOnStartup(visibilityManager);
+    }
+
+    /**
+     * Must be called on the UI thread. Prewarms accessibility extra state on a background thread.
+     */
+    public static void warmUp() {
+        getDelegate().warmUp();
     }
 
     @NativeMethods

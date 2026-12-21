@@ -9,6 +9,7 @@ import {EventTracker} from 'chrome://resources/js/event_tracker.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
+import {loadTimeData} from '../../i18n_setup.js';
 import {WindowProxy} from '../../window_proxy.js';
 import type {ModuleInstance, ModuleWrapperElement, WidgetSpanChangedEvent} from '../module_wrapper.js';
 import type {WidgetSpan} from '../widget_resize_controller.js';
@@ -35,7 +36,7 @@ import {getHtml} from './widget_platform.html.js';
 
 export const GRID_GAP_WIDTH = 8;
 export const GRID_NARROW_COLUMN_WIDTH = 312;
-export const GRID_ROW_HEIGHT = 276;
+export const GRID_ROW_HEIGHT = 360;
 
 const MARGIN_WIDTH = 48;
 
@@ -120,6 +121,10 @@ export class WidgetPlatformElement extends CrLitElement {
   private pendingCommitOrder_: string[]|null = null;
 
   private activeColumnCount_: number = 0;
+  private readonly defaultRowHeight_: number =
+      loadTimeData.valueExists('widgetPlatformRowHeight') ?
+      loadTimeData.getInteger('widgetPlatformRowHeight') :
+      GRID_ROW_HEIGHT;
   // Where cards were painted before a layout-changing resize or post-drop
   // repack. Non-null only until they start gliding to their new positions.
   private resizeFlipRects_: Map<HTMLElement, DOMRect>|null = null;
@@ -139,9 +144,10 @@ export class WidgetPlatformElement extends CrLitElement {
     getRowHeight:
         () => {
           return parseFloat(getComputedStyle(this.$.grid).gridAutoRows) ||
-              GRID_ROW_HEIGHT;
+              this.defaultRowHeight_;
         },
     getUpdateComplete: () => this.updateComplete,
+    onBeforeDragLift: () => this.cancelResizeFlip_(),
     onDragStateChanged: (state: DragState) => this.onDragStateChanged_(state),
     onOrderCommitted: (order: string[], movedKey: string) =>
         this.onOrderCommitted_(order, movedKey),
@@ -149,9 +155,16 @@ export class WidgetPlatformElement extends CrLitElement {
 
   override connectedCallback() {
     super.connectedCallback();
+    if (!this.style.getPropertyValue('--ntp-grid-row-height')) {
+      this.style.setProperty(
+          '--ntp-grid-row-height', `${this.defaultRowHeight_}px`);
+    }
     this.eventTracker_.add(window, 'resize', () => {
       if (this.containerWidth === null) {
-        this.recomputeLayout_();
+        const rects = this.captureResizeFlipRects_();
+        if (this.recomputeLayout_() && rects) {
+          void this.playPendingFlip_(rects);
+        }
       }
     });
   }
@@ -182,11 +195,16 @@ export class WidgetPlatformElement extends CrLitElement {
         changedProperties.has('containerWidth')) {
       const dropRects = this.pendingDropFlipRects_;
       this.pendingDropFlipRects_ = null;
+      const rects = dropRects ??
+          (changedProperties.has('containerWidth') ?
+               this.captureResizeFlipRects_() :
+               null);
       const colsChanged = this.recomputeLayout_();
-      if (colsChanged && dropRects && this.resizeFlipRects_ === null &&
+      // `dropRects` are captured without pre-checking `resizeFlipRects_` or
+      // reduced motion (unlike `captureResizeFlipRects_`), so guard both here.
+      if (colsChanged && rects && this.resizeFlipRects_ === null &&
           !this.prefersReducedMotion_()) {
-        this.resizeFlipRects_ = dropRects;
-        void this.playPendingFlip_(dropRects);
+        void this.playPendingFlip_(rects);
       }
     }
   }
@@ -385,8 +403,6 @@ export class WidgetPlatformElement extends CrLitElement {
     if (this.draggedKey_ === null && state.draggedKey !== null) {
       this.pendingCommitOrder_ = null;
       this.pendingDropFlipRects_ = null;
-      // Stop any in-flight resize glide before measuring/lifting a card.
-      this.cancelResizeFlip_();
       // Freeze the DOM order at lift time so Lit never moves the lifted card.
       this.stableEntries_ = [...this.visibleEntries_];
     }
@@ -464,20 +480,27 @@ export class WidgetPlatformElement extends CrLitElement {
     return Math.max(GRID_NARROW_COLUMN_WIDTH, rawWidth - 2 * MARGIN_WIDTH);
   }
 
-  private recomputeLayout_(): boolean {
+  private computeBreakpointCols_(): number {
     const avail = this.computeRawAvailableWidth_();
-    const breakpointCols = Math.max(
+    return Math.max(
         1,
         Math.floor(
             (avail + GRID_GAP_WIDTH) /
             (GRID_NARROW_COLUMN_WIDTH + GRID_GAP_WIDTH)));
+  }
+
+  private recomputeLayout_(): boolean {
+    const breakpointCols = this.computeBreakpointCols_();
     // Of the columns that fit, use as many as pack the cards best: a single
     // row of cards is centered without empty trailing tracks, and several
-    // rows leave as few holes as possible. When trailing slotted elements are
-    // present, keep the full breakpoint width so the final slotted element can
-    // span any remaining columns. Cards can still be resized across all columns
-    // that fit, since the column count follows their spans. All tracks share
-    // the same width so spans are exact multiples of a cell;
+    // rows leave as few holes as possible. Below several rows of cards,
+    // trailing slotted elements never add columns of their own: they flow into
+    // the columns the cards use, so that they never sit in a column that holds
+    // no card. After a single row of cards, each one adds a single column to
+    // that row, as long as it fits, and with no cards at all, they get every
+    // column that fits. Cards can still be resized across all columns that
+    // fit, since the column count follows their spans. All tracks share the
+    // same width so spans are exact multiples of a cell;
     // `<ntp-module-wrapper>` sizes each module and sets its `format` from its
     // span.
     let cols: number;
@@ -485,12 +508,19 @@ export class WidgetPlatformElement extends CrLitElement {
       // Keep the column count stable while dragging, so that the cached drag
       // geometry stays valid, unless fewer columns fit now.
       cols = Math.min(this.activeColumnCount_, breakpointCols);
-    } else if (this.getSlottedElements_().length > 0) {
-      cols = breakpointCols;
+    } else if (this.visibleEntries_.length === 0) {
+      cols = this.getSlottedElements_().length > 0 ? breakpointCols : 0;
     } else {
-      cols = pickOptimalColumns(
-          this.visibleEntries_.map(entry => entry.key), breakpointCols,
-          this.getCardSpans_(breakpointCols));
+      const order = this.visibleEntries_.map(entry => entry.key);
+      const spans = this.getCardSpans_(breakpointCols);
+      cols = pickOptimalColumns(order, breakpointCols, spans);
+      const totalColSpan =
+          [...spans.values()].reduce((sum, span) => sum + span.colSpan, 0);
+      // The cards fit a single row.
+      if (totalColSpan <= breakpointCols) {
+        cols =
+            Math.min(breakpointCols, cols + this.getSlottedElements_().length);
+      }
     }
 
     // Skip no-op recomputations, e.g. `resize` events that do not cross a
@@ -528,12 +558,30 @@ export class WidgetPlatformElement extends CrLitElement {
   private captureCardRects_(skip?: HTMLElement): Map<HTMLElement, DOMRect> {
     const rects = new Map<HTMLElement, DOMRect>();
     const cards = this.shadowRoot.querySelectorAll<HTMLElement>('.grid-item');
-    for (const card of cards) {
+    for (const card of [...cards, ...this.getSlottedElements_()]) {
       if (card !== skip) {
         rects.set(card, card.getBoundingClientRect());
       }
     }
     return rects;
+  }
+
+  /**
+   * Returns where cards are painted if a viewport resize is about to cross a
+   * column breakpoint and they should glide to their new positions, or null.
+   */
+  private captureResizeFlipRects_(): Map<HTMLElement, DOMRect>|null {
+    // Skip the initial layout, active drags (the drag controller owns card
+    // transforms and lifting cancels resize glides), pending glides (which
+    // already glide from the layout they started at), and resizes within a
+    // breakpoint, so no layout is forced while the column count holds.
+    if (!this.hasUpdated || this.draggedKey_ !== null ||
+        this.resizeFlipRects_ !== null ||
+        this.computeBreakpointCols_() === this.breakpointCols_ ||
+        this.prefersReducedMotion_()) {
+      return null;
+    }
+    return this.captureCardRects_();
   }
 
   private recomputeLayoutWithFlip_() {
@@ -545,7 +593,6 @@ export class WidgetPlatformElement extends CrLitElement {
     if (this.recomputeLayout_()) {
       // Defer until `updateComplete` so `.drag-placeholder` is removed and
       // `syncCardOrderStyles_()` has run before measuring destination rects.
-      this.resizeFlipRects_ = rects;
       void this.playPendingFlip_(rects);
     }
   }
@@ -560,24 +607,35 @@ export class WidgetPlatformElement extends CrLitElement {
     // If a glide is already pending, the layout it started from is the one to
     // glide from.
     if (this.resizeFlipRects_ === null && !this.prefersReducedMotion_()) {
-      const rects = this.captureCardRects_(card);
-      this.resizeFlipRects_ = rects;
-      void this.playPendingFlip_(rects, card);
+      void this.playPendingFlip_(this.captureCardRects_(card));
     }
     this.recomputeLayout_();
     this.applySlottedStyles_();
   }
 
+  private getPendingCards_(): ModuleWrapperElement[] {
+    return Array
+        .from(this.shadowRoot.querySelectorAll<ModuleWrapperElement>(
+            '.grid-item'))
+        .filter(item => item.isUpdatePending);
+  }
+
   /**
-   * Glides the cards of `rects` to their new positions once `card` (if any)
-   * and this host have finished updating.
+   * Glides the cards of `rects` to their new positions once this host and any
+   * updating child cards have finished rendering.
    */
-  private async playPendingFlip_(
-      rects: Map<HTMLElement, DOMRect>, card?: ModuleWrapperElement) {
-    if (card) {
-      await card.updateComplete;
-    }
-    await this.updateComplete;
+  private async playPendingFlip_(rects: Map<HTMLElement, DOMRect>) {
+    this.resizeFlipRects_ = rects;
+    do {
+      await this.updateComplete;
+      // Cards render span or clamped `maxColSpan` changes in their own update,
+      // so wait for any pending child updates to settle before measuring.
+      const pendingCards = this.getPendingCards_();
+      if (pendingCards.length > 0) {
+        await Promise.all(pendingCards.map(item => item.updateComplete));
+      }
+    } while (this.resizeFlipRects_ === rects &&
+             (this.isUpdatePending || this.getPendingCards_().length > 0));
     // Skip if the glide was dropped, e.g. because this element was removed or
     // a drag lift started.
     if (this.resizeFlipRects_ !== rects) {

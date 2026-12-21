@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
 #include "base/check.h"
@@ -36,7 +35,6 @@
 #include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/subscription_eligibility/subscription_eligibility_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/autofill/autofill_ai/autofill_ai_import_string_utils.h"
 #include "components/account_settings/account_setting_service.h"
@@ -59,7 +57,6 @@
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/consent_auditor/consent_auditor.h"
 #include "components/optimization_guide/core/feature_registry/enterprise_policy_registry.h"
-#include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/personal_context/core/personal_context_eligibility_service.h"
 #include "components/personal_context/core/personal_context_prefs.h"
 #include "components/personal_context/core/personal_context_types.h"
@@ -75,7 +72,7 @@ namespace autofill {
 
 EntityDataManagerAndroid::EntityDataManagerAndroid(
     JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& obj,
+    jni_zero::JavaRef<jobject> obj,
     const GoogleGroupsManager* google_groups_manager,
     PrefService* prefs,
     signin::IdentityManager* identity_manager,
@@ -84,8 +81,6 @@ EntityDataManagerAndroid::EntityDataManagerAndroid(
     consent_auditor::ConsentAuditor* consent_auditor,
     personal_context::PersonalContextEligibilityService*
         personal_context_eligibility_service,
-    subscription_eligibility::SubscriptionEligibilityService*
-        subscription_eligibility_service,
     bool is_off_the_record,
     WalletPassAccessManager* wallet_pass_access_manager,
     EntityDataManager* entity_data_manager)
@@ -98,7 +93,6 @@ EntityDataManagerAndroid::EntityDataManagerAndroid(
       consent_auditor_(consent_auditor),
       personal_context_eligibility_service_(
           personal_context_eligibility_service),
-      subscription_eligibility_service_(subscription_eligibility_service),
       is_off_the_record_(is_off_the_record),
       wallet_pass_access_manager_(wallet_pass_access_manager),
       entity_data_manager_(CHECK_DEREF(entity_data_manager)) {
@@ -112,7 +106,7 @@ bool EntityDataManagerAndroid::IsPersonalContextPreferenceVisible(JNIEnv* env) {
       google_groups_manager_, prefs_, &entity_data_manager(), identity_manager_,
       sync_service_, IsWalletPublicPassStorageEnabledHelper(),
       is_off_the_record_, entity_data_manager_->GetVariationCountryCode(),
-      personal_context_eligibility_service_, subscription_eligibility_service_);
+      personal_context_eligibility_service_);
 }
 
 bool EntityDataManagerAndroid::IsPersonalContextEnabled(JNIEnv* env) {
@@ -126,7 +120,7 @@ bool EntityDataManagerAndroid::IsPersonalContextEnabled(JNIEnv* env) {
 bool EntityDataManagerAndroid::IsPersonalContextDisabledByEnterprisePolicy(
     JNIEnv* env) const {
   const PrefService::Preference* policy_pref = prefs_->FindPreference(
-      optimization_guide::prefs::kFindAndFillWithGeminiSettings);
+      personal_context::prefs::kFindAndFillWithGeminiSettings);
   if (!policy_pref) {
     return false;
   }
@@ -150,7 +144,7 @@ JNI_EntityDataManager_GetPersonalContextManageConnectedAppsUrl(JNIEnv* env) {
   return personal_context::kPersonalContextConnectedAppsURL;
 }
 
-static base::android::ScopedJavaLocalRef<jobject>
+static jni_zero::ScopedJavaLocalRef<jobject>
 JNI_EntityDataManager_GetWalletSaveEntityNotice(
     JNIEnv* env,
     int32_t entity_type,
@@ -164,7 +158,7 @@ JNI_EntityDataManager_GetWalletSaveEntityNotice(
 }
 
 static int64_t JNI_EntityDataManager_Init(JNIEnv* env,
-                                          const jni_zero::JavaRef<jobject>& obj,
+                                          jni_zero::JavaRef<jobject> obj,
                                           Profile* profile) {
   CHECK(profile);
   EntityDataManager* entity_data_manager =
@@ -181,8 +175,6 @@ static int64_t JNI_EntityDataManager_Init(JNIEnv* env,
           AccountSettingServiceFactory::GetForBrowserContext(profile),
           ConsentAuditorFactory::GetForProfile(profile),
           PersonalContextEligibilityServiceFactory::GetForProfile(profile),
-          subscription_eligibility::SubscriptionEligibilityServiceFactory::
-              GetForProfile(profile),
           profile->IsOffTheRecord(),
           WalletPassAccessManagerFactory::GetForProfile(profile),
           entity_data_manager);
@@ -267,10 +259,10 @@ void EntityDataManagerAndroid::RemoveEntityInstance(JNIEnv* env,
 
 void EntityDataManagerAndroid::AddOrUpdateEntityInstance(
     JNIEnv* env,
-    const jni_zero::JavaRef<jobject>& jEntity,
+    jni_zero::JavaRef<jobject> jEntity,
     base::span<const int32_t> description_string_ids,
     int32_t accept_button_string_id,
-    const jni_zero::JavaRef<jbyteArray>& j_legal_message_token,
+    jni_zero::JavaRef<jbyteArray> j_legal_message_token,
     base::OnceClosure on_local_save_fallback) {
   EntityInstanceAndroid entity_android =
       EntityInstanceAndroid::FromJavaEntityInstance(env, jEntity);
@@ -470,7 +462,7 @@ EntityDataManagerAndroid::GetSortedEntityTypesForListDisplay(
 }
 
 void EntityDataManagerAndroid::OnEntityInstancesChanged() {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   auto java_obj = weak_java_obj_.get(env);
   if (java_obj.is_null()) {
     return;

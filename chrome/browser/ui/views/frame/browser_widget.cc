@@ -5,11 +5,13 @@
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "build/build_config.h"
 #include "chrome/browser/app_mode/app_mode_utils.h"
@@ -22,8 +24,10 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window_state.h"
+#include "chrome/browser/ui/browser_window_theme_observer/browser_window_theme_observer.h"
 #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
 #include "chrome/browser/ui/sessions/session_service_browser_helper.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "chrome/browser/ui/views/frame/browser_native_widget.h"
@@ -43,6 +47,7 @@
 #include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/color/color_provider_utils.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/input_protection/widget_stationarity_monitor.h"
 #include "ui/views/widget/native_widget.h"
@@ -98,6 +103,17 @@ bool IsUsingLinuxSystemTheme(Profile* profile) {
 #else
   return false;
 #endif
+}
+
+std::string_view ThemeChangeTypeToHistogramName(BrowserThemeChangeType type) {
+  switch (type) {
+    case BrowserThemeChangeType::kBrowserTheme:
+      return "Browser.Window.ThemeChange.BrowserTheme.Duration";
+    case BrowserThemeChangeType::kNativeTheme:
+      return "Browser.Window.ThemeChange.NativeTheme.Duration";
+    case BrowserThemeChangeType::kWebAppTheme:
+      return "Browser.Window.ThemeChange.WebAppTheme.Duration";
+  }
 }
 
 }  // namespace
@@ -300,6 +316,10 @@ bool BrowserWidget::HandleKeyboardEvent(
 }
 
 void BrowserWidget::UserChangedTheme(BrowserThemeChangeType theme_change_type) {
+  base::ScopedUmaHistogramTimer timer(
+      ThemeChangeTypeToHistogramName(theme_change_type),
+      base::ScopedUmaHistogramTimer::ScopedHistogramTiming::kMicrosecondTimes);
+
   if (theme_change_type != BrowserThemeChangeType::kNativeTheme ||
       !base::FeatureList::IsEnabled(features::kThemeChangeOptimization)) {
     web_contents_color_provider_source_.ResetLastColorProviderKey();
@@ -553,6 +573,16 @@ base::CallbackListSubscription BrowserWidget::RegisterTabDraggingStatusChanged(
 }
 
 void BrowserWidget::OnNativeThemeUpdated(ui::NativeTheme* observed_theme) {
+  if (features::IsBrowserWindowListenerObservationEnabled() && browser_view_) {
+    if (auto* theme_observer =
+            BrowserWindowThemeObserver::From(browser_view_->browser());
+        theme_observer &&
+        theme_observer->IsObservingNativeTheme(observed_theme)) {
+      // Already delivered via `BrowserWindowThemeObserver` ->
+      // `BrowserView::UserChangedTheme()`.
+      return;
+    }
+  }
   UserChangedTheme(BrowserThemeChangeType::kNativeTheme);
 }
 
@@ -687,21 +717,27 @@ void BrowserWidget::SelectNativeTheme() {
   // Use the regular NativeTheme instance if running incognito mode or
   // enterprise isolated mode, regardless of system theme (gtk, qt etc).
   ui::NativeTheme* native_theme = ui::NativeTheme::GetInstanceForNativeUi();
-  if (IsIncognitoBrowser() || IsEnterpriseIsolatedModeBrowser()) {
-    SetNativeTheme(native_theme);
-    return;
+  if (!IsIncognitoBrowser() && !IsEnterpriseIsolatedModeBrowser()) {
+    // Ignore the system theme for web apps with window-controls-overlay as the
+    // display_override so the web contents can blend with the overlay by using
+    // the developer-provided theme color for a better experience. Context:
+    // https://crbug.com/40771982.
+    const auto* linux_ui_theme =
+        ThemeServiceAuraLinux::GetLinuxUiThemeForProfile(
+            browser_view_->GetProfile());
+    if (linux_ui_theme && !browser_view_->AppUsesWindowControlsOverlay()) {
+      native_theme = linux_ui_theme->GetNativeTheme();
+    }
   }
-
-  // Ignore the system theme for web apps with window-controls-overlay as the
-  // display_override so the web contents can blend with the overlay by using
-  // the developer-provided theme color for a better experience. Context:
-  // https://crbug.com/40771982.
-  const auto* linux_ui_theme = ThemeServiceAuraLinux::GetLinuxUiThemeForProfile(
-      browser_view_->GetProfile());
-  SetNativeTheme(linux_ui_theme &&
-                         !browser_view_->AppUsesWindowControlsOverlay()
-                     ? linux_ui_theme->GetNativeTheme()
-                     : native_theme);
+  // Sync before `SetNativeTheme()` so any synchronous `OnNativeThemeUpdated()`
+  // fired during a Linux Classic <-> GTK/Qt theme swap (while
+  // `UserChangedTheme(kBrowserTheme)` is already in progress) is suppressed
+  // instead of re-entering `UserChangedTheme(kNativeTheme)`.
+  if (auto* theme_observer =
+          BrowserWindowThemeObserver::From(browser_view_->browser())) {
+    theme_observer->SetNativeTheme(native_theme);
+  }
+  SetNativeTheme(native_theme);
 #endif
 }
 

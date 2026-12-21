@@ -507,7 +507,8 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
     autofill::test_api(*form_structure).AssignSections();
     autofill::test_api(*GetAutofillManager())
         .AddSeenFormStructure(std::move(form_structure));
-    autofill::test_api(*GetAutofillManager()).OnFormsParsed({form});
+    autofill::test_api(*GetAutofillManager())
+        .OnFieldTypesDeterminedImpl({form.global_id()});
 
     ASSERT_TRUE(
         GetAutofillManager()->FindCachedFormById(form.fields()[0].global_id()));
@@ -518,8 +519,7 @@ class PasswordChangeBrowserTest : public base::test::WithFeatureOverride,
         &TestAutofillManager::Observer::OnFieldTypesDetermined,
         form.global_id(),
         TestAutofillManager::Observer::FieldTypeSource::
-            kHeuristicsOrAutocomplete,
-        /*small_forms_were_parsed=*/false);
+            kHeuristicsOrAutocomplete);
   }
 
  private:

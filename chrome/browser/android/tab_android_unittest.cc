@@ -11,8 +11,6 @@
 #include <vector>
 
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "base/files/file_path.h"
 #include "base/memory/raw_ptr.h"
@@ -20,6 +18,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/values.h"
 #include "cc/slim/layer.h"
 #include "chrome/android/chrome_jni_headers/TabAndroidTestHelper_jni.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
@@ -42,8 +41,10 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/actor/core/actor_features.h"
+#include "components/content_settings/core/common/pref_names.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "components/sync_sessions/synced_tab_delegate.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/async_web_contents_destroyer_data.h"
@@ -76,8 +77,12 @@
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace {
 constexpr int kTabId = 1;
@@ -89,7 +94,7 @@ class TabAndroidTest : public testing::Test {
   ~TabAndroidTest() override = default;
 
   void SetUp() override {
-    env_ = base::android::AttachCurrentThread();
+    env_ = jni_zero::AttachCurrentThread();
 
     testing_profile_manager_ = std::make_unique<TestingProfileManager>(
         TestingBrowserProcess::GetGlobal());
@@ -112,7 +117,7 @@ class TabAndroidTest : public testing::Test {
 
  protected:
   TabAndroid* CreateTab() {
-    base::android::ScopedJavaLocalRef<jobject> java_tab =
+    jni_zero::ScopedJavaLocalRef<jobject> java_tab =
         Java_TabAndroidTestHelper_createAndInitializeTabImpl(
             env_, next_tab_id_++, profile_->GetJavaObject(),
             static_cast<int32_t>(TabModel::TabLaunchType::FROM_LINK));
@@ -126,7 +131,7 @@ class TabAndroidTest : public testing::Test {
   void DestroyTab(TabAndroid* tab_android) {
     CHECK(tab_android);
 
-    base::android::ScopedJavaLocalRef<jobject> java_tab =
+    jni_zero::ScopedJavaLocalRef<jobject> java_tab =
         tab_android->GetJavaObject();
     CHECK(!java_tab.is_null()) << "Java tab is null";
 
@@ -372,7 +377,7 @@ class TabWebContentsDelegateBeforeUnloadTest : public TabAndroidTest {
   void SetUp() override {
     TabAndroidTest::SetUp();
     delegate_ = std::make_unique<android::TabWebContentsDelegateAndroid>(
-        env_, base::android::ScopedJavaLocalRef<jobject>(), nullptr);
+        env_, jni_zero::ScopedJavaLocalRef<jobject>(), nullptr);
   }
 
   void TearDown() override {
@@ -608,6 +613,85 @@ class GlicTabAndroidTest : public TabAndroidTest {
         /*disabled_features=*/{});
   }
 
+ protected:
+  struct TestTabWithDelegate {
+    TestTabWithDelegate() = default;
+    TestTabWithDelegate(TestTabWithDelegate&&) = default;
+    TestTabWithDelegate& operator=(TestTabWithDelegate&&) = default;
+    ~TestTabWithDelegate() {
+      if (owned_web_contents) {
+        owned_web_contents->SetDelegate(nullptr);
+      }
+      delegate.reset();
+      java_delegate.Reset();
+      owned_web_contents.reset();
+    }
+
+    content::WebContents* web_contents() const {
+      return owned_web_contents.get();
+    }
+
+    raw_ptr<TabAndroid> tab = nullptr;
+    std::unique_ptr<content::WebContents> owned_web_contents;
+    jni_zero::ScopedJavaGlobalRef<jobject> java_delegate;
+    std::unique_ptr<android::TabWebContentsDelegateAndroid> delegate;
+  };
+
+  TestTabWithDelegate CreateTabWithDelegate() {
+    TestTabWithDelegate result;
+    result.tab = tab_android_;
+    result.owned_web_contents = content::WebContents::Create(
+        content::WebContents::CreateParams(profile_.get()));
+    tabs::TabLookupFromWebContents::CreateForWebContents(result.web_contents(),
+                                                         result.tab);
+
+    // Use a non-null Java delegate so
+    // WebContentsDelegateAndroid::OpenURLFromTab executes LoadURLWithParams
+    // and returns `web_contents` on kCurrentTab.
+    result.java_delegate.Reset(
+        Java_TabAndroidTestHelper_createWebContentsDelegateForTesting(
+            env_, result.tab->GetJavaObject()));
+    result.delegate = std::make_unique<android::TabWebContentsDelegateAndroid>(
+        env_, result.java_delegate, result.web_contents());
+    result.web_contents()->SetDelegate(result.delegate.get());
+    return result;
+  }
+
+  void AttachTabToNewActorTask(
+      TabAndroid* tab,
+      std::unique_ptr<actor::ui::MockActorUiTabController>* out_controller) {
+    actor::ActorKeyedService* service =
+        actor::ActorKeyedService::Get(profile_.get());
+    ASSERT_NE(nullptr, service);
+    actor::TaskId task_id = service->CreateTask(
+        actor::TestTaskSourceInfo(), actor::NoEnterprisePolicyChecker());
+    actor::ActorTask* task = service->GetTask(task_id);
+    ASSERT_NE(nullptr, task);
+
+    *out_controller =
+        std::make_unique<actor::ui::MockActorUiTabController>(*tab);
+    service->GetSurfaceRegistry().OnTabCreated(*tab);
+    actor::AddTabToTask(*tab, *task);
+  }
+
+  content::OpenURLParams MakeNewTabOpenURLParams(
+      content::RenderFrameHost* source_rfh,
+      bool is_renderer_initiated,
+      const GURL& target_url = GURL("https://target.example.com")) {
+    content::OpenURLParams params(
+        target_url, content::Referrer(),
+        ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+        ui::PAGE_TRANSITION_LINK, is_renderer_initiated);
+    params.source_render_process_id =
+        source_rfh->GetProcess()->GetID().GetUnsafeValue();
+    params.source_render_frame_id = source_rfh->GetRoutingID();
+    if (is_renderer_initiated) {
+      params.initiator_origin = source_rfh->GetLastCommittedOrigin();
+      params.source_site_instance = source_rfh->GetSiteInstance();
+    }
+    return params;
+  }
+
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
@@ -629,7 +713,7 @@ TEST_F(GlicTabAndroidTest, IsWebContentsCreationOverridden_GlicSandboxCheck) {
 
   // Create the delegate with a null Java reference.
   auto delegate = std::make_unique<android::TabWebContentsDelegateAndroid>(
-      env_, base::android::ScopedJavaLocalRef<jobject>(), raw_web_contents);
+      env_, jni_zero::ScopedJavaLocalRef<jobject>(), raw_web_contents);
 
   // Set the delegate on the web contents.
   raw_web_contents->SetDelegate(delegate.get());
@@ -685,6 +769,202 @@ TEST_F(GlicTabAndroidTest, IsWebContentsCreationOverridden_GlicSandboxCheck) {
   EXPECT_FALSE(delegate->IsWebContentsCreationOverridden(
       sandboxed_frame, nullptr, content::mojom::WindowContainerType::NORMAL,
       GURL(), "", GURL()));
+}
+
+TEST_F(GlicTabAndroidTest, OpenURLFromTab_GlicActorForcesSameTab) {
+  TestTabWithDelegate test_tab = CreateTabWithDelegate();
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      test_tab.web_contents(), GURL("https://example.com"));
+  content::RenderFrameHost* main_frame =
+      test_tab.web_contents()->GetPrimaryMainFrame();
+
+  // Without an active actor task, kNewForegroundTab goes to the popup path.
+  EXPECT_EQ(nullptr,
+            test_tab.delegate->OpenURLFromTab(
+                test_tab.web_contents(),
+                MakeNewTabOpenURLParams(main_frame,
+                                        /*is_renderer_initiated=*/true),
+                {}));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+
+  std::unique_ptr<actor::ui::MockActorUiTabController> mock_controller;
+  ASSERT_NO_FATAL_FAILURE(
+      AttachTabToNewActorTask(test_tab.tab, &mock_controller));
+  ASSERT_TRUE(actor::HasActorTaskPreventingNewWebContents(main_frame));
+
+  // Browser-initiated kNewForegroundTab is not forced into the same tab.
+  EXPECT_EQ(nullptr,
+            test_tab.delegate->OpenURLFromTab(
+                test_tab.web_contents(),
+                MakeNewTabOpenURLParams(main_frame,
+                                        /*is_renderer_initiated=*/false),
+                {}));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+
+  // Renderer-initiated kNewForegroundTab from an unsandboxed frame under actor
+  // control is forced into the same tab.
+  EXPECT_EQ(test_tab.web_contents(),
+            test_tab.delegate->OpenURLFromTab(
+                test_tab.web_contents(),
+                MakeNewTabOpenURLParams(main_frame,
+                                        /*is_renderer_initiated=*/true),
+                {}));
+  ASSERT_NE(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+  EXPECT_EQ(
+      GURL("https://target.example.com"),
+      test_tab.web_contents()->GetController().GetPendingEntry()->GetURL());
+
+  test_tab.web_contents()->GetController().DiscardNonCommittedEntries();
+
+  // A subframe navigation with a non-empty frame_tree_node_id must redirect
+  // the main tab rather than only navigating the subframe, and must clear
+  // should_replace_current_entry so it appends a new history entry.
+  content::RenderFrameHost* child_rfh =
+      content::RenderFrameHostTester::For(main_frame)->AppendChild("child");
+  child_rfh = content::NavigationSimulator::NavigateAndCommitFromDocument(
+      GURL("https://example.com/child"), child_rfh);
+  ASSERT_NE(nullptr, child_rfh);
+
+  content::OpenURLParams subframe_params =
+      MakeNewTabOpenURLParams(child_rfh, /*is_renderer_initiated=*/true,
+                              GURL("https://example.com/subframe-target"));
+  subframe_params.frame_tree_node_id = child_rfh->GetFrameTreeNodeId();
+  subframe_params.should_replace_current_entry = true;
+  EXPECT_EQ(test_tab.web_contents(),
+            test_tab.delegate->OpenURLFromTab(test_tab.web_contents(),
+                                              subframe_params, {}));
+  ASSERT_NE(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+  EXPECT_EQ(
+      GURL("https://example.com/subframe-target"),
+      test_tab.web_contents()->GetController().GetPendingEntry()->GetURL());
+  task_environment_.RunUntilIdle();
+  content::NavigationSimulator::CreateFromPending(
+      test_tab.web_contents()->GetController())
+      ->Commit();
+  ASSERT_EQ(2, test_tab.web_contents()->GetController().GetEntryCount());
+  EXPECT_EQ(GURL("https://example.com/"),
+            test_tab.web_contents()
+                ->GetController()
+                .GetEntryAtIndex(0)
+                ->GetURL());
+  EXPECT_EQ(GURL("https://example.com/subframe-target"),
+            test_tab.web_contents()
+                ->GetController()
+                .GetEntryAtIndex(1)
+                ->GetURL());
+
+  // Drain async OriginGatingChecker journal tasks before profile teardown.
+  task_environment_.RunUntilIdle();
+}
+
+TEST_F(GlicTabAndroidTest, OpenURLFromTab_GlicActorRespectsTopNavSandbox) {
+  TestTabWithDelegate test_tab = CreateTabWithDelegate();
+
+  auto simulator = content::NavigationSimulator::CreateBrowserInitiated(
+      GURL("https://sandboxed.example.com"), test_tab.web_contents());
+  auto headers =
+      base::MakeRefCounted<net::HttpResponseHeaders>("HTTP/1.1 200 OK");
+  headers->AddHeader("Content-Security-Policy", "sandbox allow-popups");
+  simulator->SetResponseHeaders(headers);
+  simulator->Commit();
+
+  content::RenderFrameHost* sandboxed_frame =
+      test_tab.web_contents()->GetPrimaryMainFrame();
+  ASSERT_TRUE(sandboxed_frame->IsSandboxed(
+      network::mojom::WebSandboxFlags::kTopNavigation));
+
+  std::unique_ptr<actor::ui::MockActorUiTabController> mock_controller;
+  ASSERT_NO_FATAL_FAILURE(
+      AttachTabToNewActorTask(test_tab.tab, &mock_controller));
+  ASSERT_TRUE(actor::HasActorTaskPreventingNewWebContents(sandboxed_frame));
+
+  EXPECT_EQ(nullptr,
+            test_tab.delegate->OpenURLFromTab(
+                test_tab.web_contents(),
+                MakeNewTabOpenURLParams(sandboxed_frame,
+                                        /*is_renderer_initiated=*/true),
+                {}));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+
+  EXPECT_EQ(nullptr,
+            test_tab.delegate->CreateCustomWebContents(
+                sandboxed_frame, sandboxed_frame->GetSiteInstance(),
+                /*is_new_browsing_instance=*/false,
+                GURL("https://sandboxed.example.com"), "",
+                GURL("https://target.example.com"),
+                ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+                blink::mojom::WindowFeatures(),
+                content::StoragePartitionConfig::CreateDefault(profile_.get()),
+                nullptr));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+}
+
+TEST_F(GlicTabAndroidTest, OpenURLFromTab_GlicActorRespectsSandboxedSubframe) {
+  TestTabWithDelegate test_tab = CreateTabWithDelegate();
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      test_tab.web_contents(), GURL("https://example.com"));
+  content::RenderFrameHost* main_frame =
+      test_tab.web_contents()->GetPrimaryMainFrame();
+  ASSERT_FALSE(
+      main_frame->IsSandboxed(network::mojom::WebSandboxFlags::kTopNavigation));
+
+  content::RenderFrameHost* child_rfh =
+      content::RenderFrameHostTester::For(main_frame)->AppendChild("child");
+  auto child_simulator = content::NavigationSimulator::CreateRendererInitiated(
+      GURL("https://sandboxed-subframe.example.com"), child_rfh);
+  auto headers =
+      base::MakeRefCounted<net::HttpResponseHeaders>("HTTP/1.1 200 OK");
+  headers->AddHeader("Content-Security-Policy", "sandbox allow-popups");
+  child_simulator->SetResponseHeaders(headers);
+  child_simulator->Commit();
+  child_rfh = child_simulator->GetFinalRenderFrameHost();
+  ASSERT_TRUE(
+      child_rfh->IsSandboxed(network::mojom::WebSandboxFlags::kTopNavigation));
+
+  std::unique_ptr<actor::ui::MockActorUiTabController> mock_controller;
+  ASSERT_NO_FATAL_FAILURE(
+      AttachTabToNewActorTask(test_tab.tab, &mock_controller));
+  ASSERT_TRUE(actor::HasActorTaskPreventingNewWebContents(child_rfh));
+
+  EXPECT_EQ(nullptr,
+            test_tab.delegate->OpenURLFromTab(
+                test_tab.web_contents(),
+                MakeNewTabOpenURLParams(child_rfh,
+                                        /*is_renderer_initiated=*/true),
+                {}));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
+}
+
+TEST_F(GlicTabAndroidTest,
+       OpenURLFromTab_GlicActorInvalidSourceFrameIdDoesNotForceSameTab) {
+  TestTabWithDelegate test_tab = CreateTabWithDelegate();
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      test_tab.web_contents(), GURL("https://example.com"));
+  content::RenderFrameHost* main_frame =
+      test_tab.web_contents()->GetPrimaryMainFrame();
+
+  std::unique_ptr<actor::ui::MockActorUiTabController> mock_controller;
+  ASSERT_NO_FATAL_FAILURE(
+      AttachTabToNewActorTask(test_tab.tab, &mock_controller));
+  ASSERT_TRUE(actor::HasActorTaskPreventingNewWebContents(main_frame));
+
+  content::OpenURLParams params =
+      MakeNewTabOpenURLParams(main_frame, /*is_renderer_initiated=*/true);
+  params.source_render_frame_id = 0;
+  EXPECT_EQ(nullptr, test_tab.delegate->OpenURLFromTab(test_tab.web_contents(),
+                                                       params, {}));
+  EXPECT_EQ(nullptr,
+            test_tab.web_contents()->GetController().GetPendingEntry());
 }
 
 TEST_F(TabAndroidTest, Getters) {
@@ -889,7 +1169,7 @@ class TabAndroidOpenFileTest : public TabAndroidTest {
         content::WebContents::Create(
             content::WebContents::CreateParams(profile));
     FileCapturingDelegate delegate(
-        env_, base::android::ScopedJavaLocalRef<jobject>(), web_contents.get());
+        env_, jni_zero::ScopedJavaLocalRef<jobject>(), web_contents.get());
     web_contents->SetDelegate(&delegate);
 
     Java_TabAndroidTestHelper_openFile(env_, web_contents.get());
@@ -1009,8 +1289,7 @@ class TabAndroidMediaAccessTest : public TabAndroidTest {
     web_contents_ = content::WebContents::Create(
         content::WebContents::CreateParams(profile_.get()));
     delegate_ = std::make_unique<android::TabWebContentsDelegateAndroid>(
-        env_, base::android::ScopedJavaLocalRef<jobject>(),
-        web_contents_.get());
+        env_, jni_zero::ScopedJavaLocalRef<jobject>(), web_contents_.get());
     AttachWebContents(web_contents_.get(), tab_android_);
   }
 
@@ -1234,6 +1513,104 @@ TEST_F(TabAndroidMediaAccessTest, SetMediaCaptureBlockedRejectsMediaAccess) {
       web_contents_.get()));
   EXPECT_FALSE(TabAndroid::IsWebContentsClosing(web_contents_.get()));
   EXPECT_TRUE(CheckAudio(web_contents_.get()));
+}
+
+class TabWebContentsDelegateInsecureContentTest : public TabAndroidTest {
+ protected:
+  void SetUp() override {
+    TabAndroidTest::SetUp();
+    delegate_ = std::make_unique<android::TabWebContentsDelegateAndroid>(
+        env_, jni_zero::ScopedJavaLocalRef<jobject>(), nullptr);
+  }
+
+  void TearDown() override {
+    delegate_.reset();
+    TabAndroidTest::TearDown();
+  }
+
+  std::unique_ptr<content::WebContents> CreateWebContentsForProfile(
+      Profile* profile) {
+    std::unique_ptr<content::WebContents> web_contents =
+        content::WebContents::Create(
+            content::WebContents::CreateParams(profile));
+    web_contents->SetDelegate(delegate_.get());
+    return web_contents;
+  }
+
+  std::unique_ptr<android::TabWebContentsDelegateAndroid> delegate_;
+};
+
+TEST_F(TabWebContentsDelegateInsecureContentTest,
+       AllowsPerPrefsAndGuardsNullWebContents) {
+  const GURL kResourceUrl("http://b.com/script.js");
+  const url::Origin kOrigin = url::Origin::Create(GURL("https://a.com/"));
+
+  EXPECT_TRUE(delegate_->ShouldAllowRunningInsecureContent(
+      /*web_contents=*/nullptr, /*allowed_per_prefs=*/true, kOrigin,
+      kResourceUrl));
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      /*web_contents=*/nullptr, /*allowed_per_prefs=*/false, kOrigin,
+      kResourceUrl));
+}
+
+TEST_F(TabWebContentsDelegateInsecureContentTest,
+       RespectsManagedPrefAndOffTheRecordInheritance) {
+  const GURL kAllowedPage("https://a.com/");
+  const GURL kBlockedPage("https://b.com/");
+  const GURL kResourceUrl("http://c.com/script.js");
+
+  std::unique_ptr<content::WebContents> web_contents =
+      CreateWebContentsForProfile(profile_.get());
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(web_contents.get(),
+                                                             kAllowedPage);
+
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      web_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kAllowedPage), kResourceUrl));
+
+  base::ListValue allowlist;
+  allowlist.Append("https://a.com");
+  profile_->GetTestingPrefService()->SetManagedPref(
+      prefs::kManagedInsecureContentAllowedForUrls, std::move(allowlist));
+
+  EXPECT_TRUE(delegate_->ShouldAllowRunningInsecureContent(
+      web_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kAllowedPage), kResourceUrl));
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(web_contents.get(),
+                                                             kBlockedPage);
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      web_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kBlockedPage), kResourceUrl));
+
+  Profile* otr_profile =
+      profile_->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  std::unique_ptr<content::WebContents> otr_contents =
+      CreateWebContentsForProfile(otr_profile);
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(otr_contents.get(),
+                                                             kAllowedPage);
+  EXPECT_TRUE(delegate_->ShouldAllowRunningInsecureContent(
+      otr_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kAllowedPage), kResourceUrl));
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(otr_contents.get(),
+                                                             kBlockedPage);
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      otr_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kBlockedPage), kResourceUrl));
+
+  profile_->GetTestingPrefService()->RemoveManagedPref(
+      prefs::kManagedInsecureContentAllowedForUrls);
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(web_contents.get(),
+                                                             kAllowedPage);
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(otr_contents.get(),
+                                                             kAllowedPage);
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      web_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kAllowedPage), kResourceUrl));
+  EXPECT_FALSE(delegate_->ShouldAllowRunningInsecureContent(
+      otr_contents.get(), /*allowed_per_prefs=*/false,
+      url::Origin::Create(kAllowedPage), kResourceUrl));
 }
 
 DEFINE_JNI(TabAndroidTestHelper)

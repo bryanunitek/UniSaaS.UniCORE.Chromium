@@ -34,7 +34,6 @@ import org.chromium.base.test.transit.ViewElement;
 import org.chromium.base.test.transit.ViewSpec;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.omnibox.LocationBarLayout;
 import org.chromium.chrome.browser.omnibox.UrlBar;
 import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionView;
@@ -42,6 +41,7 @@ import org.chromium.chrome.browser.searchwidget.SearchActivity;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.OmniboxTestUtils.InputMethodManagerIsActiveCondition;
 import org.chromium.chrome.test.util.OmniboxTestUtils.SuggestionsNotShownCondition;
+import org.chromium.chrome.test.util.OmniboxTestUtils.SuggestionsReceivedForTextCondition;
 import org.chromium.chrome.test.util.OmniboxTestUtils.SuggestionsShownCondition;
 import org.chromium.chrome.test.util.OmniboxTestUtils.UrlBarHasFocusCondition;
 import org.chromium.components.omnibox.OmniboxCapabilities;
@@ -77,21 +77,21 @@ public class TabSwitcherSearchStation extends Station<SearchActivity> {
         return mIsIncognito;
     }
 
-    public RegularTabSwitcherStation pressBackToRegularTabSwitcher(ChromeTabbedActivity activity) {
+    public RegularTabSwitcherStation pressBackToRegularTabSwitcher() {
         assert !mIsIncognito;
-        return backButtonElement
-                .clickTo()
-                .arriveAt(RegularTabSwitcherStation.from(activity.getTabModelSelector()));
+        return backButtonElement.clickTo().arriveAt(new RegularTabSwitcherStation());
     }
 
-    public IncognitoTabSwitcherStation pressBackToIncognitoTabSwitcher(
-            ChromeTabbedActivity activity) {
+    public IncognitoTabSwitcherStation pressBackToIncognitoTabSwitcher() {
         assert mIsIncognito;
-        return backButtonElement
-                .clickTo()
-                .arriveAt(IncognitoTabSwitcherStation.from(activity.getTabModelSelector()));
+        return backButtonElement.clickTo().arriveAt(new IncognitoTabSwitcherStation());
     }
 
+    /**
+     * Types the given query into the search box and waits for the suggestions for that query to be
+     * received and shown. Zero-prefix suggestions that were already showing do not count. Expects
+     * the search box to be empty.
+     */
     public void typeInOmnibox(String query) {
         noopTo().waitFor(
                         new UrlBarHasFocusCondition(urlBarElement.value()),
@@ -99,7 +99,10 @@ public class TabSwitcherSearchStation extends Station<SearchActivity> {
         urlBarElement
                 .typeTextTo(query)
                 .withPossiblyAlreadyFulfilled()
-                .waitFor(new SuggestionsShownCondition(locationBarElement.value()));
+                .waitFor(
+                        new SuggestionsShownCondition(locationBarElement.value()),
+                        new SuggestionsReceivedForTextCondition(
+                                locationBarElement.value(), urlBarElement.value(), query));
     }
 
     public void checkSuggestionsShown() {
@@ -198,9 +201,8 @@ public class TabSwitcherSearchStation extends Station<SearchActivity> {
         }
 
         public Pair<RegularTabSwitcherStation, TabGroupDialogFacility> openTabGroup(
-                ChromeTabbedActivity activity, List<Integer> tabIdsInGroup, String title) {
-            RegularTabSwitcherStation tabSwitcher =
-                    RegularTabSwitcherStation.from(activity.getTabModelSelector());
+                List<Integer> tabIdsInGroup, String title) {
+            RegularTabSwitcherStation tabSwitcher = new RegularTabSwitcherStation();
             TabGroupDialogFacility dialog =
                     new TabGroupDialogFacility<>(tabIdsInGroup, title, null);
             suggestionElement.clickTo().arriveAtAnd(tabSwitcher).enterFacility(dialog);

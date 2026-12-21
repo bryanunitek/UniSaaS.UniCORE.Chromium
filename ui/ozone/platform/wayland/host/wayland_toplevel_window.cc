@@ -229,28 +229,14 @@ void WaylandToplevelWindow::Hide() {
 }
 
 void WaylandToplevelWindow::HideNow() {
-  if (!xdg_toplevel_ || hiding_) {
+  if (!xdg_toplevel_ || hiding_children()) {
     return;
   }
 
   auto weak_this = AsWeakPtr();
-  // Reject bubble activation and re-entrant hiding while hiding children so
-  // that hiding child bubbles runs no delegate code.
-  hiding_ = true;
-  SetActiveBubble(nullptr);
-  if (!weak_this) {
+  if (!HideChildWindows()) {
     return;
   }
-  HideChildPopups();
-  if (!weak_this) {
-    return;
-  }
-  set_child_popup(nullptr);
-  for (WaylandBubble* bubble : child_bubbles()) {
-    bubble->Hide();
-  }
-  hiding_ = false;
-  CHECK(xdg_toplevel_);
 
   // Note that the xdg_toplevel object should be destroyed before we touch
   // anything else in order to provide the compositor a good reference point
@@ -301,7 +287,7 @@ void WaylandToplevelWindow::HideNow() {
 bool WaylandToplevelWindow::IsVisible() const {
   // X and Windows return true if the window is minimized. For consistency, do
   // the same.
-  return xdg_toplevel_ && !hide_deferred_ && !hiding_;
+  return xdg_toplevel_ && !hide_deferred_ && !hiding_children();
 }
 
 void WaylandToplevelWindow::OnDeferredHide() {
@@ -679,18 +665,6 @@ void WaylandToplevelWindow::OnDecorationInsetsChanged() {
   RequestStateFromClient(state);
 }
 
-void WaylandToplevelWindow::SetOpaqueRegion(
-    std::optional<std::vector<gfx::Rect>> region_px) {
-  opaque_region_px_ = region_px;
-  root_surface()->set_opaque_region(region_px);
-}
-
-void WaylandToplevelWindow::SetInputRegion(
-    std::optional<std::vector<gfx::Rect>> region_px) {
-  input_region_px_ = region_px;
-  root_surface()->set_input_region(region_px);
-}
-
 void WaylandToplevelWindow::UpdateWindowScale(bool update_bounds) {
   auto old_scale = applied_state().window_scale;
   auto old_ui_scale = applied_state().ui_scale;
@@ -717,102 +691,22 @@ const WaylandToplevelWindow* WaylandToplevelWindow::AsWaylandToplevelWindow()
   return this;
 }
 
-void WaylandToplevelWindow::SetActiveBubble(WaylandBubble* new_bubble) {
-  // Like Aura activation, a bubble may become active within an unfocused
-  // toplevel (e.g. one shown before the compositor activates the toplevel).
-  const auto can_activate = [this]() {
-    return !shutting_down() && IsVisible();
-  };
-  if (new_bubble) {
-    CHECK(new_bubble->activatable());
-    CHECK_EQ(new_bubble->GetRootParentWindow(), this);
-    if (!can_activate() || !new_bubble->IsVisible() ||
-        new_bubble->shutting_down()) {
-      return;
-    }
-  }
-  if (active_bubble_ == new_bubble) {
-    return;
-  }
-
-  const uint64_t epoch = ++bubble_activation_epoch_;
-  auto weak_this = weak_ptr_factory_.GetWeakPtr();
-  base::WeakPtr<WaylandWindow> weak_new =
-      new_bubble ? new_bubble->AsWeakPtr() : nullptr;
-
-  if (WaylandBubble* prev = std::exchange(active_bubble_, nullptr)) {
-    if (!prev->shutting_down()) {
-      prev->delegate()->OnActivationChanged(false);
-    }
-  } else if (new_bubble) {
-    delegate()->OnActivationChanged(false);
-  }
-  if (!weak_this || bubble_activation_epoch_ != epoch || !can_activate()) {
-    return;
-  }
-
-  if (weak_new && new_bubble->IsVisible() && !new_bubble->shutting_down() &&
-      new_bubble->GetRootParentWindow() == this) {
-    active_bubble_ = new_bubble;
-    new_bubble->delegate()->OnActivationChanged(true);
-  } else if (is_active_) {
-    delegate()->OnActivationChanged(true);
-  }
+bool WaylandToplevelWindow::SupportsBubbleActivation() const {
+  return true;
 }
 
-bool WaylandToplevelWindow::IsInBubbleAncestry(
-    const WaylandWindow* window) const {
-  for (const WaylandWindow* cur = active_bubble_; cur;
-       cur = cur->parent_window()) {
-    if (cur == window) {
-      return true;
-    }
-  }
-  return false;
+bool WaylandToplevelWindow::GetFallbackActivationState() const {
+  // The xdg-shell "activated" state is the only other hint the compositor
+  // provides on whether the window is considered active.
+  return is_xdg_active_;
 }
 
-void WaylandToplevelWindow::UpdateActivationState() {
-  bool prev_is_active = is_active_;
+bool WaylandToplevelWindow::CanBeXdgPopupParent() const {
+  return true;
+}
 
-  // Determine active state from keyboard focus. If keyboard is unavailable,
-  // determine it from zwp_text_input_v3::{enter,leave}.
-  // If neither of those are available, use xdg-shell "activated" state as
-  // that's the only other hint the compositor provides us on whether our window
-  // is considered active.
-  if (connection()->IsKeyboardAvailable()) {
-    auto* keyboard_focused_window =
-        connection()->window_manager()->GetCurrentKeyboardFocusedWindow();
-    is_active_ = keyboard_focused_window &&
-                 keyboard_focused_window->GetRootParentWindow() == this;
-  } else if (connection()->SupportsTextInputFocus()) {
-    // Note: Some compositors (sway, niri, cosmic etc.) may not send
-    // text-input-v3 enter/leave events if an IM framework is not
-    // installed/running. So text input focus cannot be used always instead of
-    // keyboard focus above. However, if there is no physical keyboard, there
-    // should be an IM framework to facilitate inputting text in some way, e.g.
-    // using a virtual keyboard, and so it should be okay to expect focus to be
-    // received from text-input in that case if text-input-v3 is available.
-    auto* text_input_focused_window =
-        connection()->window_manager()->GetCurrentTextInputFocusedWindow();
-    is_active_ = text_input_focused_window &&
-                 text_input_focused_window->GetRootParentWindow() == this;
-  } else {
-    is_active_ = is_xdg_active_;
-  }
-
-  if (prev_is_active != is_active_) {
-    ++bubble_activation_epoch_;
-    // `active_bubble_` is kept across OS deactivation, so that it rather than
-    // this toplevel is reactivated when the toplevel regains activation, e.g.
-    // after a file chooser opened from the bubble closes.
-    if (active_bubble_) {
-      if (!active_bubble_->shutting_down()) {
-        active_bubble_->delegate()->OnActivationChanged(is_active_);
-      }
-    } else {
-      delegate()->OnActivationChanged(is_active_);
-    }
-  }
+struct xdg_surface* WaylandToplevelWindow::GetXdgSurface() const {
+  return xdg_toplevel_ ? xdg_toplevel_->xdg_surface() : nullptr;
 }
 
 void WaylandToplevelWindow::HandleToplevelConfigure(
@@ -1046,7 +940,7 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
 
   if (ShouldSetBounds(window_state)) {
     const gfx::Rect adjusted_bounds_dip =
-        AdjustBoundsToConstraintsDIP(bounds_dip);
+        AdjustBoundsToConstraintsDIP(bounds_dip, applied_state().ui_scale);
     if (adjusted_bounds_dip.size() != bounds_dip.size()) {
       // Derived from the adjusted bounds in RequestState().
       pending_configure_state_.geometry_size_dip.reset();
@@ -1131,21 +1025,6 @@ uint32_t WaylandToplevelWindow::DispatchEvent(const PlatformEvent& event) {
     return POST_DISPATCH_STOP_PROPAGATION;
   }
   return WaylandWindow::DispatchEvent(event);
-}
-
-void WaylandToplevelWindow::OnSequencePoint(int64_t seq) {
-  if (!IsVisible()) {
-    return;
-  }
-
-  // `ProcessSequencePoint()` may call `OnStateUpdate()`, which may destroy
-  // `this`.
-  auto weak_this = AsWeakPtr();
-  ProcessSequencePoint(seq);
-  if (!weak_this) {
-    return;
-  }
-  MaybeApplyLatestStateRequest(/*force=*/false);
 }
 
 void WaylandToplevelWindow::OnFrameCommitted(int64_t seq) {
@@ -1236,10 +1115,6 @@ bool WaylandToplevelWindow::OnInitialize(
   }
 
   return true;
-}
-
-bool WaylandToplevelWindow::IsActive() const {
-  return is_active_;
 }
 
 bool WaylandToplevelWindow::IsSuspended() const {
@@ -1448,7 +1323,7 @@ void WaylandToplevelWindow::SetSystemModal(bool modal) {
 void WaylandToplevelWindow::DumpState(std::ostream& out) const {
   WaylandWindow::DumpState(out);
   out << ", title=" << window_title_
-      << ", is_active=" << ToBoolString(is_active_)
+      << ", is_active=" << ToBoolString(IsActive())
       << ", system_modal=" << ToBoolString(system_modal_);
 }
 
@@ -1790,17 +1665,6 @@ void WaylandToplevelWindow::OnDecorationModeChanged() {
   } else {
     xdg_toplevel_->SetDecoration(XdgToplevel::DecorationMode::kClientSide);
   }
-}
-
-void WaylandToplevelWindow::UpdateWindowMask() {
-  std::vector<gfx::Rect> region{gfx::Rect({}, latched_state().size_px)};
-  root_surface()->set_opaque_region(
-      opaque_region_px_.has_value()
-          ? opaque_region_px_
-          : (IsOpaqueWindow() ? std::optional<std::vector<gfx::Rect>>(region)
-                              : std::nullopt));
-  root_surface()->set_input_region(input_region_px_ ? input_region_px_
-                                                    : region);
 }
 
 void WaylandToplevelWindow::UpdateSessionStateIfNeeded() {

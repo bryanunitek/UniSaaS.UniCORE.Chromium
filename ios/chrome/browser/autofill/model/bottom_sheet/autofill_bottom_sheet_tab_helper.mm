@@ -25,6 +25,7 @@
 #import "components/autofill/core/browser/form_structure.h"
 #import "components/autofill/core/browser/foundations/autofill_client.h"
 #import "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"
+#import "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
 #import "components/autofill/core/browser/payments/card_unmask_challenge_option.h"
 #import "components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.h"
 #import "components/autofill/core/browser/suggestions/suggestion.h"
@@ -38,7 +39,6 @@
 #import "components/autofill/ios/form_util/form_activity_params.h"
 #import "components/password_manager/core/common/password_manager_features.h"
 #import "components/password_manager/ios/password_manager_java_script_feature.h"
-#import "components/personal_context/first_run/personal_context_first_run_service.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/browser/autofill/model/autofill_ai_save_entity_prompt_model.h"
 #import "ios/chrome/browser/autofill/model/bottom_sheet/autofill_bottom_sheet_java_script_feature.h"
@@ -93,7 +93,6 @@ bool HasAnyCreditCardSuggestion(NSArray<FormSuggestion*>* suggestions) {
 
 // Returns true if the first suggestion is the save-and-fill suggestion.
 bool HasScanCardSaveAndFillSuggestion(NSArray<FormSuggestion*>* suggestions) {
-  // AtMemory appends an additional suggestion whenever other suggestions exist.
   return [suggestions count] >= 1 &&
          suggestions[0].type ==
              autofill::SuggestionType::kSaveAndFillCreditCardEntry;
@@ -821,7 +820,8 @@ void AutofillBottomSheetTabHelper::WebFrameBecameAvailable(
 
 void AutofillBottomSheetTabHelper::WebFrameBecameUnavailable(
     web::WebFramesManager* web_frames_manager,
-    const std::string& frame_id) {
+    const std::string& frame_id,
+    bool removing_all_frames) {
   // Drop tracked renderer IDs for detached or navigated frames; the frame's DOM
   // is already being torn down, so no JavaScript detach call is needed.
   registered_password_renderer_ids_.erase(frame_id);
@@ -943,9 +943,8 @@ void AutofillBottomSheetTabHelper::UpdateListenersForAmbientAutofillForm(
   if (!form_structure) {
     return;
   }
-  personal_context::PersonalContextFirstRunService* service =
-      manager.client().GetPersonalContextFirstRunService();
-  if (!service || !service->ShouldShowPersonalContextAmbientAutofillNotice()) {
+  if (!autofill::ShouldShowPersonalContextAmbientAutofillNotice(
+          manager.client())) {
     return;
   }
 
@@ -982,8 +981,7 @@ void AutofillBottomSheetTabHelper::UpdateListenersForAmbientAutofillForm(
 void AutofillBottomSheetTabHelper::OnFieldTypesDetermined(
     autofill::AutofillManager& manager,
     autofill::FormGlobalId form_id,
-    FieldTypeSource source,
-    bool small_forms_were_parsed) {
+    FieldTypeSource source) {
   UpdateListenersForPaymentsForm(manager, form_id, /*only_new=*/true);
   UpdateListenersForAmbientAutofillForm(manager, form_id, /*only_new=*/true);
 }

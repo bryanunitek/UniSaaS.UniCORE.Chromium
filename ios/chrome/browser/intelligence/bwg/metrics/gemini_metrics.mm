@@ -283,6 +283,9 @@ const char kContextualCueingDecisionHistogram[] =
 const char kGeminiSuggestionsSettingEnabledHistogram[] =
     "IOS.Gemini.Suggestions.Settings.Enabled";
 
+const char kGeminiAutoBrowseSettingEnabledHistogram[] =
+    "IOS.Gemini.AutoBrowse.Settings.Enabled";
+
 const char kContextualCueFormFactorShownHistogram[] =
     "IOS.ContextualCueing.CueFormFactor.Shown";
 
@@ -330,6 +333,10 @@ void RecordFirstRunConsentAction(IOSGeminiFirstRunAction action,
       break;
   }
   base::UmaHistogramEnumeration(kFirstRunConsentActionHistogram, action);
+}
+
+void RecordActorFirstRunConsentAction(IOSGeminiFirstRunAction action) {
+  base::UmaHistogramEnumeration(kActorFirstRunConsentActionHistogram, action);
 }
 
 void RecordLiveFREOutcome(IOSGeminiLiveFREOutcome outcome) {
@@ -511,6 +518,10 @@ void RecordGeminiQuotaReached() {
 
 void RecordFirstRunShown() {
   base::RecordAction(base::UserMetricsAction("MobileGeminiFREShown"));
+}
+
+void RecordActorFirstRunShown() {
+  base::RecordAction(base::UserMetricsAction("MobileGeminiActorFREShown"));
 }
 
 void RecordFirstResponseReceived() {
@@ -723,14 +734,6 @@ void RecordGeminiRegenerateButtonTapped(gemini::RegenerateOptionType option) {
   base::RecordAction(
       base::UserMetricsAction("MobileGeminiRegenerateButtonTapped"));
   base::UmaHistogramEnumeration(kRegenerateButtonTappedHistogram, option);
-}
-
-void RecordAIHubNewBadgeTapped() {
-  base::RecordAction(base::UserMetricsAction("MobileAIHubNewBadgeTapped"));
-}
-
-void RecordAIHubIconTapped() {
-  base::RecordAction(base::UserMetricsAction("MobileAIHubIconTapped"));
 }
 
 void RecordGeminiPromptSent(bool is_nano_banana_enabled,
@@ -973,6 +976,10 @@ void RecordGeminiAppSwitcherAccountStatus(
 
 void RecordGeminiSuggestionsSettingEnabled(bool enabled) {
   base::UmaHistogramBoolean(kGeminiSuggestionsSettingEnabledHistogram, enabled);
+}
+
+void RecordGeminiAutoBrowseSettingEnabled(bool enabled) {
+  base::UmaHistogramBoolean(kGeminiAutoBrowseSettingEnabledHistogram, enabled);
 }
 
 void RecordContextualCueShown(

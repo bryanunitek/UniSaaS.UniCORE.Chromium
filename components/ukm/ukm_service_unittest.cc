@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/containers/flat_map.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/hash/hash.h"
@@ -25,6 +26,7 @@
 #include "base/test/test_simple_task_runner.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
+#include "base/time/time_override.h"
 #include "components/metrics/cloned_install_detector.h"
 #include "components/metrics/log_decoder.h"
 #include "components/metrics/metrics_features.h"
@@ -38,7 +40,9 @@
 #include "components/metrics/ukm_demographic_metrics_provider.h"
 #include "components/metrics/unsent_log_store.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/ukm/debug/ukm_debug_data_extractor.h"
 #include "components/ukm/observers/ukm_consent_state_observer.h"
+#include "components/ukm/ukm_consent_state.h"
 #include "components/ukm/ukm_pref_names.h"
 #include "components/ukm/ukm_recorder_impl.h"
 #include "components/ukm/unsent_log_store_metrics_impl.h"
@@ -262,6 +266,56 @@ class UkmServiceTest : public testing::Test {
     return ConvertToSourceId(id, SourceIdType::DEFAULT);
   }
 
+  struct SchemeTestCase {
+    const char* url;
+    bool expected_kept;
+  };
+
+  // Records an entry for a NAVIGATION_ID source of each URL in `test_cases`,
+  // with `consent_state` granted, and verifies which source URLs are reported.
+  void VerifySupportedSchemes(UkmConsentState consent_state,
+                              base::span<const SchemeTestCase> test_cases) {
+    ScopedUkmFeatureParams params({});
+    UkmService service(&prefs_, &client_,
+                       std::make_unique<MockDemographicMetricsProvider>());
+    TestRecordingHelper recorder(&service);
+    service.SetIsWebstoreExtensionCallback(
+        base::BindRepeating(&TestIsWebstoreExtension));
+
+    EXPECT_EQ(GetPersistedLogCount(), 0);
+    service.Initialize();
+    task_runner_->RunUntilIdle();
+    service.UpdateRecording(consent_state);
+    service.EnableReporting();
+
+    int64_t id_counter = 1;
+    int expected_kept_count = 0;
+    for (const auto& test : test_cases) {
+      auto source_id = GetAllowlistedSourceId(id_counter++);
+      recorder.UpdateSourceURL(source_id, GURL(test.url));
+      TestEvent1(source_id).Record(&service);
+      if (test.expected_kept) {
+        ++expected_kept_count;
+      }
+    }
+
+    service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+    EXPECT_EQ(GetPersistedLogCount(), 1);
+    Report proto_report = GetPersistedReport();
+
+    EXPECT_EQ(expected_kept_count, proto_report.sources_size());
+    for (const auto& test : test_cases) {
+      bool found = false;
+      for (int i = 0; i < proto_report.sources_size(); ++i) {
+        if (proto_report.sources(i).urls(0).url() == test.url) {
+          found = true;
+          break;
+        }
+      }
+      EXPECT_EQ(test.expected_kept, found) << test.url;
+    }
+  }
+
  protected:
   TestingPrefServiceSimple prefs_;
   metrics::TestMetricsServiceClient client_;
@@ -347,9 +401,9 @@ TEST_F(UkmServiceTest, ClientIdClonedInstall) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
 
-  EXPECT_FALSE(client_.ShouldResetClientIdsOnClonedInstall());
-  client_.set_should_reset_client_ids_on_cloned_install(true);
-  EXPECT_TRUE(client_.ShouldResetClientIdsOnClonedInstall());
+  EXPECT_FALSE(client_.ShouldResetUkmClientIdOnClonedInstall());
+  client_.set_should_reset_ukm_client_id_on_cloned_install(true);
+  EXPECT_TRUE(client_.ShouldResetUkmClientIdOnClonedInstall());
 
   uint64_t original_id = prefs_.GetUint64(prefs::kUkmClientId);
   service.Initialize();
@@ -419,6 +473,43 @@ TEST_F(UkmServiceTest, Purge) {
   service.Purge();
   service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   EXPECT_EQ(0, GetPersistedLogCount());
+}
+
+TEST_F(UkmServiceTest, PurgeIncrementsDebugPurgeCount) {
+  auto get_purge_count = [](const UkmService& service) {
+    base::Value data =
+        debug::UkmDebugDataExtractor::GetStructuredData(&service);
+    const std::string* purge_count = data.GetDict().FindString("purge_count");
+    EXPECT_NE(purge_count, nullptr);
+    return purge_count ? *purge_count : std::string();
+  };
+
+  int callback_count = 0;
+  base::CallbackListSubscription subscription;
+  base::WeakPtr<UkmService> weak_service;
+  {
+    UkmService service(&prefs_, &client_,
+                       std::make_unique<MockDemographicMetricsProvider>());
+    weak_service = service.GetWeakPtr();
+    subscription = service.RegisterLogsClearedCallback(base::BindRepeating(
+        [](int* count) { ++(*count); }, base::Unretained(&callback_count)));
+    EXPECT_EQ(get_purge_count(service), "0");
+
+    service.Purge();
+    EXPECT_EQ(get_purge_count(service), "1");
+    service.PurgeInMemoryRecordings();
+    EXPECT_EQ(get_purge_count(service), "2");
+    service.PurgeExtensionsData();
+    EXPECT_EQ(get_purge_count(service), "3");
+    service.PurgeAppsData();
+    EXPECT_EQ(get_purge_count(service), "4");
+    service.PurgeMsbbData();
+    EXPECT_EQ(get_purge_count(service), "5");
+    EXPECT_EQ(callback_count, 5);
+  }
+  // Destroying UkmService before the subscription invalidates weak pointers and
+  // allows the subscription to be destroyed safely afterwards.
+  EXPECT_FALSE(weak_service);
 }
 
 TEST_F(UkmServiceTest, PurgeExtensionDataFromUnsentLogStore) {
@@ -833,6 +924,326 @@ TEST_F(UkmServiceTest, PurgeAppDataLogMetadataUpdate) {
             metrics::UkmLogSourceType::UKM_ONLY);
 }
 
+TEST_F(UkmServiceTest, BuildAndStoreLogPopulatesAbsentSourceFlags) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  service.SetIsWebstoreExtensionCallback(
+      base::BindRepeating(&TestIsWebstoreExtension));
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording(
+      {UkmConsentType::MSBB, UkmConsentType::EXTENSIONS, UkmConsentType::APPS});
+  service.EnableReporting();
+
+  // MSBB only: extensions and apps are verified absent.
+  SourceId msbb_id = GetAllowlistedSourceId(1);
+  recorder.UpdateSourceURL(msbb_id, GURL("https://google.com/page"));
+  TestEvent1(msbb_id).Record(&service);
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(GetPersistedLogMetadata().ukm_absent_source_flags,
+            static_cast<int>(UkmConsentState{UkmConsentType::EXTENSIONS,
+                                             UkmConsentType::APPS}
+                                 .ToEnumBitmask()));
+
+  // MSBB + extension + app: no categories are absent.
+  service.reporting_service()->ukm_log_store()->Purge();
+  SourceId nav_id = GetAllowlistedSourceId(2);
+  recorder.UpdateSourceURL(nav_id, GURL("https://google.com/page2"));
+  TestEvent1(nav_id).Record(&service);
+  SourceId ext_id = GetAllowlistedSourceId(3);
+  recorder.UpdateSourceURL(
+      ext_id, GURL("chrome-extension://bhcnanendmgjjeghamaccjnochlnhcgj/"));
+  TestEvent1(ext_id).Record(&service);
+  SourceId app_id = GetAppIDSourceId(4);
+  recorder.UpdateSourceURL(app_id, GURL("app://google.com/foobar"));
+  TestEvent1(app_id).Record(&service);
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(GetPersistedLogMetadata().ukm_absent_source_flags, 0);
+}
+
+TEST_F(UkmServiceTest,
+       BuildAndStoreLogLeavesAbsentFlagsZeroWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording({UkmConsentType::MSBB});
+  service.EnableReporting();
+
+  SourceId msbb_id = GetAllowlistedSourceId(1);
+  recorder.UpdateSourceURL(msbb_id, GURL("https://google.com/page"));
+  TestEvent1(msbb_id).Record(&service);
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(GetPersistedLogMetadata().ukm_absent_source_flags, 0);
+}
+
+TEST_F(UkmServiceTest, SkipPurgeWhenMetadataMarksCategoryAbsent) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  // Store a valid report containing all three source categories, but mark
+  // EXTENSIONS and APPS verified absent while leaving MSBB unset (unknown).
+  Report report;
+  report.set_client_id(1);
+  report.set_session_id(1);
+  report.set_report_id(1);
+  AddSourceToReport(report, 1, SourceIdType::NAVIGATION_ID,
+                    "https://www.google.ca");
+  AddSourceToReport(
+      report, 2, SourceIdType::NAVIGATION_ID,
+      "chrome-extension://bmnlcjabgnpnenekpadlanbbkooimhnj/manifest.json");
+  AddSourceToReport(report, 3, SourceIdType::APP_ID,
+                    "app://mgndgikekgjfcpckkfioiadnlibdjbkf");
+  std::string serialized_log;
+  report.SerializeToString(&serialized_log);
+  ASSERT_TRUE(UkmService::LogCanBeParsed(serialized_log));
+
+  metrics::LogMetadata metadata;
+  metadata.ukm_absent_source_flags = static_cast<int>(
+      UkmConsentState{UkmConsentType::EXTENSIONS, UkmConsentType::APPS}
+          .ToEnumBitmask());
+  unsent_log_store->StoreLog(
+      serialized_log, metadata,
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  const std::string original_compressed = unsent_log_store->GetLogAtIndex(0);
+
+  service.PurgeExtensionsData();
+  service.PurgeAppsData();
+
+  ASSERT_EQ(1U, unsent_log_store->size());
+  EXPECT_EQ(original_compressed, unsent_log_store->GetLogAtIndex(0));
+
+  // Unset bits must still decode and purge. Both NAVIGATION_ID sources (page
+  // and extension) require MSBB consent, leaving only the APP_ID source.
+  service.PurgeMsbbData();
+  Report after_report;
+  ASSERT_TRUE(metrics::DecodeLogDataToProto(unsent_log_store->GetLogAtIndex(0),
+                                            &after_report));
+  ASSERT_EQ(1, after_report.sources_size());
+  EXPECT_EQ(ConvertToSourceId(3, SourceIdType::APP_ID),
+            after_report.sources(0).id());
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            static_cast<int>(UkmConsentState{UkmConsentType::MSBB,
+                                             UkmConsentType::EXTENSIONS}
+                                 .ToEnumBitmask()));
+}
+
+TEST_F(UkmServiceTest, PurgeDecodesAndResetsFlagsWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  // Simulate a persisted log whose metadata was populated before rollback with
+  // all categories marked absent, even though the report still holds an
+  // extension source.
+  Report report;
+  report.set_client_id(1);
+  report.set_session_id(1);
+  report.set_report_id(1);
+  AddSourceToReport(report, 1, SourceIdType::NAVIGATION_ID,
+                    "https://www.google.ca");
+  AddSourceToReport(
+      report, 2, SourceIdType::NAVIGATION_ID,
+      "chrome-extension://bmnlcjabgnpnenekpadlanbbkooimhnj/manifest.json");
+  std::string serialized_log;
+  report.SerializeToString(&serialized_log);
+  ASSERT_TRUE(UkmService::LogCanBeParsed(serialized_log));
+
+  metrics::LogMetadata metadata;
+  metadata.ukm_absent_source_flags =
+      static_cast<int>(UkmConsentState::All().ToEnumBitmask());
+  unsent_log_store->StoreLog(
+      serialized_log, metadata,
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+
+  service.PurgeExtensionsData();
+
+  ASSERT_EQ(1U, unsent_log_store->size());
+  EXPECT_EQ(0,
+            unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags);
+  Report after_report;
+  ASSERT_TRUE(metrics::DecodeLogDataToProto(unsent_log_store->GetLogAtIndex(0),
+                                            &after_report));
+  ASSERT_EQ(1, after_report.sources_size());
+  EXPECT_EQ(ConvertToSourceId(1, SourceIdType::NAVIGATION_ID),
+            after_report.sources(0).id());
+}
+
+TEST_F(UkmServiceTest, PurgeUpdatesAbsentSourceFlags) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  Report report;
+  report.set_client_id(1);
+  report.set_session_id(1);
+  report.set_report_id(1);
+  report.mutable_system_profile()->set_app_version(client_.GetVersionString());
+  AddSourceToReport(report, 1, SourceIdType::NAVIGATION_ID,
+                    "https://www.google.ca");
+  AddSourceToReport(
+      report, 2, SourceIdType::NAVIGATION_ID,
+      "chrome-extension://bmnlcjabgnpnenekpadlanbbkooimhnj/manifest.json");
+  // Use `SourceIdObj::FromOtherId()` directly because `ConvertToSourceId()`
+  // DCHECKs against `IWA_BUNDLE_ID`.
+  SourceId iwa_source_id =
+      SourceIdObj::FromOtherId(3, SourceIdType::IWA_BUNDLE_ID).ToInt64();
+  Source* iwa_source = report.add_sources();
+  iwa_source->set_id(iwa_source_id);
+  iwa_source->add_urls()->set_url("isolated-app://abc/");
+  report.add_entries()->set_source_id(iwa_source_id);
+
+  std::string serialized_log;
+  report.SerializeToString(&serialized_log);
+  ASSERT_TRUE(UkmService::LogCanBeParsed(serialized_log));
+  metrics::LogMetadata metadata;
+  unsent_log_store->StoreLog(
+      serialized_log, metadata,
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+
+  service.PurgeExtensionsData();
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            static_cast<int>(
+                UkmConsentState{UkmConsentType::EXTENSIONS}.ToEnumBitmask()));
+
+  service.PurgeAppsData();
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            static_cast<int>(UkmConsentState{UkmConsentType::EXTENSIONS,
+                                             UkmConsentType::APPS}
+                                 .ToEnumBitmask()));
+
+  service.PurgeMsbbData();
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            static_cast<int>(UkmConsentState::All().ToEnumBitmask()));
+
+  unsent_log_store->StageNextLog();
+  Report filtered_report;
+  ASSERT_TRUE(metrics::DecodeLogDataToProto(unsent_log_store->staged_log(),
+                                            &filtered_report));
+  EXPECT_EQ(0, filtered_report.sources_size());
+}
+
+TEST_F(UkmServiceTest, LegacyLogCachesAbsentFlagsAfterFirstPurge) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  Report report;
+  report.set_client_id(1);
+  report.set_session_id(1);
+  report.set_report_id(1);
+  AddSourceToReport(report, 1, SourceIdType::NAVIGATION_ID,
+                    "https://www.google.ca");
+
+  std::string serialized_log;
+  report.SerializeToString(&serialized_log);
+  ASSERT_TRUE(UkmService::LogCanBeParsed(serialized_log));
+  metrics::LogMetadata legacy_metadata;
+  unsent_log_store->StoreLog(
+      serialized_log, legacy_metadata,
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  ASSERT_EQ(0,
+            unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags);
+
+  service.PurgeExtensionsData();
+  static constexpr int kExpectedAbsentFlags = static_cast<int>(
+      UkmConsentState{UkmConsentType::EXTENSIONS, UkmConsentType::APPS}
+          .ToEnumBitmask());
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            kExpectedAbsentFlags);
+
+  unsent_log_store->TrimAndPersistUnsentLogs(
+      /*overwrite_in_memory_store=*/true);
+  EXPECT_EQ(GetPersistedLogMetadata().ukm_absent_source_flags,
+            kExpectedAbsentFlags);
+}
+
+TEST_F(UkmServiceTest, PurgeDecodesOutOfRangeAbsentSourceFlags) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  Report report;
+  report.set_client_id(1);
+  report.set_session_id(1);
+  report.set_report_id(1);
+  AddSourceToReport(report, 1, SourceIdType::NAVIGATION_ID,
+                    "https://www.google.ca");
+  AddSourceToReport(
+      report, 2, SourceIdType::NAVIGATION_ID,
+      "chrome-extension://bmnlcjabgnpnenekpadlanbbkooimhnj/manifest.json");
+
+  std::string serialized_log;
+  report.SerializeToString(&serialized_log);
+  ASSERT_TRUE(UkmService::LogCanBeParsed(serialized_log));
+
+  metrics::LogMetadata metadata;
+  // Set an unknown bit outside `UkmConsentState::All()` alongside valid bits
+  // so corrupt values fall back to decoding rather than trusting the bitmask.
+  metadata.ukm_absent_source_flags =
+      static_cast<int>((UkmConsentState::All().ToEnumBitmask() << 1) |
+                       UkmConsentState::All().ToEnumBitmask());
+  unsent_log_store->StoreLog(
+      serialized_log, metadata,
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+
+  service.PurgeExtensionsData();
+
+  EXPECT_EQ(unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags,
+            static_cast<int>(UkmConsentState{UkmConsentType::EXTENSIONS,
+                                             UkmConsentType::APPS}
+                                 .ToEnumBitmask()));
+  Report after_report;
+  ASSERT_TRUE(metrics::DecodeLogDataToProto(unsent_log_store->GetLogAtIndex(0),
+                                            &after_report));
+  ASSERT_EQ(1, after_report.sources_size());
+  EXPECT_EQ(ConvertToSourceId(1, SourceIdType::NAVIGATION_ID),
+            after_report.sources(0).id());
+}
+
+TEST_F(UkmServiceTest, PurgeSkipsCorruptLogWithoutMarkingCategoriesAbsent) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kSkipRedundantUkmLogPurge);
+
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  auto* unsent_log_store = service.reporting_service()->ukm_log_store();
+
+  unsent_log_store->StoreLog(
+      "corrupt-compressed-log-data", metrics::LogMetadata(),
+      metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+
+  service.PurgeExtensionsData();
+
+  ASSERT_EQ(1U, unsent_log_store->size());
+  EXPECT_EQ(0,
+            unsent_log_store->GetLogMetadataAtIndex(0).ukm_absent_source_flags);
+}
+
 TEST_F(UkmServiceTest, SourceSerialization) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
@@ -877,6 +1288,7 @@ TEST_F(UkmServiceTest, SourceSerializationForAllowlistedButNonNavigationType) {
 
   SourceId id = ConvertToSourceId(0, SourceIdType::NOTIFICATION_ID);
   recorder.UpdateSourceURL(id, kURL);
+  TestEvent1(id).Record(&service);
 
   service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   EXPECT_EQ(GetPersistedLogCount(), 1);
@@ -887,7 +1299,8 @@ TEST_F(UkmServiceTest, SourceSerializationForAllowlistedButNonNavigationType) {
   const Source& proto_source = proto_report.sources(0);
 
   EXPECT_EQ(id, proto_source.id());
-  EXPECT_EQ(static_cast<int>(SourceIdType::NOTIFICATION_ID), proto_source.type());
+  EXPECT_EQ(static_cast<int>(SourceIdType::NOTIFICATION_ID),
+            proto_source.type());
   ASSERT_EQ(1, proto_source.urls_size());
   EXPECT_EQ(kURL.spec(), proto_source.urls(0).url());
 }
@@ -1656,10 +2069,7 @@ TEST_F(UkmServiceTest, AllowlistIdType) {
 }
 
 TEST_F(UkmServiceTest, SupportedSchemes) {
-  struct {
-    const char* url;
-    bool expected_kept;
-  } test_cases[] = {
+  static constexpr SchemeTestCase kTestCases[] = {
       {"http://google.ca/", true},
       {"https://google.ca/", true},
       {"about:blank", true},
@@ -1677,59 +2087,22 @@ TEST_F(UkmServiceTest, SupportedSchemes) {
       {"abc://google.ca/", false},
       {"www.google.ca/", false},
   };
-
-  ScopedUkmFeatureParams params({});
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  TestRecordingHelper recorder(&service);
-  service.SetIsWebstoreExtensionCallback(
-      base::BindRepeating(&TestIsWebstoreExtension));
-
-  EXPECT_EQ(GetPersistedLogCount(), 0);
-  service.Initialize();
-  task_runner_->RunUntilIdle();
-  service.UpdateRecording({UkmConsentType::MSBB, UkmConsentType::EXTENSIONS});
-  service.EnableReporting();
-
-  int64_t id_counter = 1;
-  int expected_kept_count = 0;
-  for (const auto& test : test_cases) {
-    auto source_id = GetAllowlistedSourceId(id_counter++);
-    recorder.UpdateSourceURL(source_id, GURL(test.url));
-    TestEvent1(source_id).Record(&service);
-    if (test.expected_kept) {
-      ++expected_kept_count;
-    }
-  }
-
-  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
-  EXPECT_EQ(GetPersistedLogCount(), 1);
-  Report proto_report = GetPersistedReport();
-
-  EXPECT_EQ(expected_kept_count, proto_report.sources_size());
-  for (const auto& test : test_cases) {
-    bool found = false;
-    for (int i = 0; i < proto_report.sources_size(); ++i) {
-      if (proto_report.sources(i).urls(0).url() == test.url) {
-        found = true;
-        break;
-      }
-    }
-    EXPECT_EQ(test.expected_kept, found) << test.url;
-  }
+  VerifySupportedSchemes(
+      {UkmConsentType::MSBB, UkmConsentType::EXTENSIONS, UkmConsentType::APPS},
+      kTestCases);
 }
 
-TEST_F(UkmServiceTest, SupportedSchemesNoExtensions) {
-  struct {
-    const char* url;
-    bool expected_kept;
-  } test_cases[] = {
+TEST_F(UkmServiceTest, SupportedSchemesMsbbOnly) {
+  static constexpr SchemeTestCase kTestCases[] = {
       {"http://google.ca/", true},
       {"https://google.ca/", true},
       {"about:blank", true},
       {"chrome://version/", true},
       // app:// URLs are only supported for APP_ID sources.
       {"app://play/abcdefghijklmnopqrstuvwxyzabcdef/", false},
+      {"isolated-app://"
+       "pl2ctdpnkf7ltse22mpjdb376etd3ydo7s72lgspuopgzcwl5tkqaaic/",
+       false},
       {"chrome-extension://bhcnanendmgjjeghamaccjnochlnhcgj/", false},
       {"chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef/", false},
       {"ftp://google.ca/", false},
@@ -1737,44 +2110,23 @@ TEST_F(UkmServiceTest, SupportedSchemesNoExtensions) {
       {"abc://google.ca/", false},
       {"www.google.ca/", false},
   };
+  VerifySupportedSchemes({UkmConsentType::MSBB}, kTestCases);
+}
 
-  ScopedUkmFeatureParams params({});
-  UkmService service(&prefs_, &client_,
-                     std::make_unique<MockDemographicMetricsProvider>());
-  TestRecordingHelper recorder(&service);
-
-  EXPECT_EQ(GetPersistedLogCount(), 0);
-  service.Initialize();
-  task_runner_->RunUntilIdle();
-  service.UpdateRecording({UkmConsentType::MSBB});
-  service.EnableReporting();
-
-  int64_t id_counter = 1;
-  int expected_kept_count = 0;
-  for (const auto& test : test_cases) {
-    auto source_id = GetAllowlistedSourceId(id_counter++);
-    recorder.UpdateSourceURL(source_id, GURL(test.url));
-    TestEvent1(source_id).Record(&service);
-    if (test.expected_kept) {
-      ++expected_kept_count;
-    }
-  }
-
-  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
-  EXPECT_EQ(GetPersistedLogCount(), 1);
-  Report proto_report = GetPersistedReport();
-
-  EXPECT_EQ(expected_kept_count, proto_report.sources_size());
-  for (const auto& test : test_cases) {
-    bool found = false;
-    for (int i = 0; i < proto_report.sources_size(); ++i) {
-      if (proto_report.sources(i).urls(0).url() == test.url) {
-        found = true;
-        break;
-      }
-    }
-    EXPECT_EQ(test.expected_kept, found) << test.url;
-  }
+TEST_F(UkmServiceTest, SupportedSchemesNoApps) {
+  static constexpr SchemeTestCase kTestCases[] = {
+      {"https://google.ca/", true},
+      {"chrome-extension://bhcnanendmgjjeghamaccjnochlnhcgj/", true},
+      // app:// URLs are only supported for APP_ID sources. isolated-app://
+      // URLs require APPS consent, even when recorded with a source type that
+      // only requires MSBB consent.
+      {"app://play/abcdefghijklmnopqrstuvwxyzabcdef/", false},
+      {"isolated-app://"
+       "pl2ctdpnkf7ltse22mpjdb376etd3ydo7s72lgspuopgzcwl5tkqaaic/",
+       false},
+  };
+  VerifySupportedSchemes({UkmConsentType::MSBB, UkmConsentType::EXTENSIONS},
+                         kTestCases);
 }
 
 TEST_F(UkmServiceTest, SanitizeUrlAuthParams) {
@@ -1889,72 +2241,284 @@ TEST_F(UkmServiceTest, MarkSourceForDeletion) {
   EXPECT_EQ(id2, proto_report.sources(1).id());
 }
 
-// Verifies that sources of some types are deleted at the end of reporting
-// cycle.
+namespace {
+
+constexpr SourceIdType kSingleReportUrlSourceTypes[] = {
+    SourceIdType::HISTORY_ID,      SourceIdType::WEBAPK_ID,
+    SourceIdType::PAYMENT_APP_ID,  SourceIdType::REDIRECT_ID,
+    SourceIdType::WEB_IDENTITY_ID, SourceIdType::CHROMEOS_WEBSITE_ID,
+    SourceIdType::EXTENSION_ID,    SourceIdType::NOTIFICATION_ID,
+    SourceIdType::CDM_ID,
+};
+
+GURL TestUrlForSourceType(SourceIdType type, int index) {
+  switch (type) {
+    case SourceIdType::EXTENSION_ID:
+      return GURL("chrome-extension://bhcnanendmgjjeghamaccjnochlnhcgj");
+    case SourceIdType::IWA_BUNDLE_ID:
+      return GURL(
+          "isolated-app://"
+          "pl2ctdpnkf7ltse22mpjdb376etd3ydo7s72lgspuopgzcwl5tkqaaic/");
+    default:
+      return GURL("https://www.example" + base::NumberToString(index) +
+                  ".com/");
+  }
+}
+
+}  // namespace
+
+// Verifies that single-report allowlisted sources are deleted at the end of
+// the reporting cycle while long-lived allowlisted sources are carried over.
 TEST_F(UkmServiceTest, PurgeNonCarriedOverSources) {
   UkmService service(&prefs_, &client_,
                      std::make_unique<MockDemographicMetricsProvider>());
   TestRecordingHelper recorder(&service);
   EXPECT_EQ(0, GetPersistedLogCount());
   service.Initialize();
-  task_runner_->RunUntilIdle();
+  task_runner_->RunPendingTasks();
   service.UpdateRecording(
       {UkmConsentType::MSBB, UkmConsentType::APPS, UkmConsentType::EXTENSIONS});
   service.EnableReporting();
   service.SetIsWebstoreExtensionCallback(
       base::BindRepeating(&TestIsWebstoreExtension));
 
-  // Seed some fake sources.
-  SourceId ukm_id = ConvertToSourceId(0, SourceIdType::DEFAULT);
-  recorder.UpdateSourceURL(ukm_id, GURL("https://www.example0.com/"));
-  SourceId navigation_id =
-      ConvertSourceIdToAllowlistedType(1, SourceIdType::NAVIGATION_ID);
-  recorder.UpdateSourceURL(navigation_id, GURL("https://www.example1.com/"));
-  SourceId app_id = ConvertSourceIdToAllowlistedType(2, SourceIdType::APP_ID);
-  recorder.UpdateSourceURL(app_id, GURL("https://www.example2.com/"));
-  SourceId history_id =
-      ConvertSourceIdToAllowlistedType(3, SourceIdType::HISTORY_ID);
-  recorder.UpdateSourceURL(history_id, GURL("https://www.example3.com/"));
-  SourceId webapk_id =
-      ConvertSourceIdToAllowlistedType(4, SourceIdType::WEBAPK_ID);
-  recorder.UpdateSourceURL(webapk_id, GURL("https://www.example4.com/"));
-  SourceId payment_app_id =
-      ConvertSourceIdToAllowlistedType(5, SourceIdType::PAYMENT_APP_ID);
-  recorder.UpdateSourceURL(payment_app_id, GURL("https://www.example5.com/"));
-  SourceId web_identity_id =
-      ConvertSourceIdToAllowlistedType(6, SourceIdType::WEB_IDENTITY_ID);
-  recorder.UpdateSourceURL(web_identity_id, GURL("https://www.example6.com/"));
-  SourceId extension_id =
-      ConvertSourceIdToAllowlistedType(7, SourceIdType::EXTENSION_ID);
+  // Seed one non-allowlisted DEFAULT source, the 3 long-lived allowlisted
+  // types, and all 9 URL-bearing single-report allowlisted types (with events).
+  int next_id = 1;
   recorder.UpdateSourceURL(
-      extension_id,
-      GURL("chrome-extension://bhcnanendmgjjeghamaccjnochlnhcgj"));
+      ConvertToSourceId(next_id, SourceIdType::DEFAULT),
+      TestUrlForSourceType(SourceIdType::DEFAULT, next_id));
+  ++next_id;
+
+  std::vector<SourceId> expected_first_report_ids;
+  std::vector<SourceId> expected_kept_ids;
+  for (SourceIdType type : {SourceIdType::NAVIGATION_ID, SourceIdType::APP_ID,
+                            SourceIdType::IWA_BUNDLE_ID}) {
+    SourceId id = ConvertSourceIdToAllowlistedType(next_id, type);
+    recorder.UpdateSourceURL(id, TestUrlForSourceType(type, next_id));
+    expected_first_report_ids.push_back(id);
+    expected_kept_ids.push_back(id);
+    ++next_id;
+  }
+  for (SourceIdType type : kSingleReportUrlSourceTypes) {
+    SourceId id = ConvertSourceIdToAllowlistedType(next_id, type);
+    recorder.UpdateSourceURL(id, TestUrlForSourceType(type, next_id));
+    TestEvent1(id).Record(&service);
+    expected_first_report_ids.push_back(id);
+    ++next_id;
+  }
 
   service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   int logs_count = 0;
   EXPECT_EQ(++logs_count, GetPersistedLogCount());
 
-  // All sources are present except ukm_id of non-allowlisted UKM type.
+  // All 12 allowlisted URL-bearing sources are serialized (excluding DEFAULT),
+  // and only the 3 long-lived sources are deferred to the next cycle.
   Report proto_report = GetPersistedReport();
-  ASSERT_EQ(7, proto_report.sources_size());
-  EXPECT_EQ(navigation_id, proto_report.sources(0).id());
-  EXPECT_EQ(app_id, proto_report.sources(1).id());
-  EXPECT_EQ(history_id, proto_report.sources(2).id());
-  EXPECT_EQ(webapk_id, proto_report.sources(3).id());
-  EXPECT_EQ(payment_app_id, proto_report.sources(4).id());
-  EXPECT_EQ(web_identity_id, proto_report.sources(5).id());
-  EXPECT_EQ(extension_id, proto_report.sources(6).id());
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAreArray(expected_first_report_ids));
+  EXPECT_EQ(3, proto_report.source_counts().deferred_sources());
 
   service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
   EXPECT_EQ(++logs_count, GetPersistedLogCount());
 
-  // Sources of HISTORY_ID, WEBAPK_ID, PAYMENT_APP_ID, WEB_IDENTITY_ID,and
-  // EXTENSION_ID types are not kept between reporting cycles, thus only 2
-  // sources remain.
+  // Only NAVIGATION_ID, APP_ID, and IWA_BUNDLE_ID are retained across cycles.
   proto_report = GetPersistedReport();
-  ASSERT_EQ(2, proto_report.sources_size());
-  EXPECT_EQ(navigation_id, proto_report.sources(0).id());
-  EXPECT_EQ(app_id, proto_report.sources(1).id());
+  EXPECT_EQ(3, proto_report.source_counts().carryover_sources());
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAreArray(expected_kept_ids));
+}
+
+TEST_F(UkmServiceTest, EntrylessSingleReportSourcesNotUploaded) {
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  EXPECT_EQ(0, GetPersistedLogCount());
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording({UkmConsentType::MSBB, UkmConsentType::EXTENSIONS});
+  service.EnableReporting();
+  service.SetIsWebstoreExtensionCallback(
+      base::BindRepeating(&TestIsWebstoreExtension));
+
+  // Register entryless sources for all 9 URL-bearing single-report types.
+  std::vector<SourceId> single_report_ids;
+  int next_id = 1;
+  for (SourceIdType type : kSingleReportUrlSourceTypes) {
+    SourceId id = ConvertSourceIdToAllowlistedType(next_id, type);
+    recorder.UpdateSourceURL(id, TestUrlForSourceType(type, next_id));
+    single_report_ids.push_back(id);
+    ++next_id;
+  }
+
+  // BuildAndStoreLog persists a log when sources() was non-empty before
+  // StoreRecordingsInReport(), but zero entryless single-report sources are
+  // serialized or deferred.
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(1, GetPersistedLogCount());
+  Report proto_report = GetPersistedReport();
+  EXPECT_EQ(static_cast<int>(single_report_ids.size()),
+            proto_report.source_counts().observed());
+  EXPECT_EQ(0, proto_report.source_counts().deferred_sources());
+  EXPECT_EQ(0, proto_report.sources_size());
+  EXPECT_EQ(0, proto_report.entries_size());
+
+  // A follow-up idle flush creates no log once the entryless sources are gone.
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(1, GetPersistedLogCount());
+
+  // Recording events on any of those IDs after the first flush must not upload
+  // their URLs because all single-report sources were auto-deleted.
+  for (SourceId id : single_report_ids) {
+    TestEvent1(id).Record(&service);
+  }
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(2, GetPersistedLogCount());
+  proto_report = GetPersistedReport();
+  EXPECT_EQ(static_cast<int>(single_report_ids.size()),
+            proto_report.entries_size());
+  EXPECT_EQ(0, proto_report.sources_size());
+}
+
+TEST_F(UkmServiceTest, SingleReportSourceWithWebDXFeaturesUploadedAndDeleted) {
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  EXPECT_EQ(0, GetPersistedLogCount());
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording({UkmConsentType::MSBB});
+  service.EnableReporting();
+
+  SourceId webdx_redirect_id =
+      ConvertSourceIdToAllowlistedType(1, SourceIdType::REDIRECT_ID);
+  recorder.UpdateSourceURL(webdx_redirect_id,
+                           GURL("https://webdx.example.com/"));
+  recorder.RecordWebDXFeatures(webdx_redirect_id, {kWebDXFeature1},
+                               kWebDXFeatureNumberOfFeaturesForTesting);
+
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(1, GetPersistedLogCount());
+  Report proto_report = GetPersistedReport();
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAre(webdx_redirect_id));
+  EXPECT_EQ(1, proto_report.web_features_size());
+  EXPECT_EQ(0, proto_report.source_counts().deferred_sources());
+}
+
+TEST_F(UkmServiceTest, SingleReportSourceUrlAllowlisting) {
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  EXPECT_EQ(0, GetPersistedLogCount());
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording({UkmConsentType::MSBB});
+  service.EnableReporting();
+
+  const GURL kDownloadUrl("https://download.example.com/file?token=secret");
+
+  // An entryless single-report source must not allowlist a DEFAULT source
+  // sharing its URL.
+  SourceId entryless_redirect_id =
+      ConvertSourceIdToAllowlistedType(1, SourceIdType::REDIRECT_ID);
+  recorder.UpdateSourceURL(entryless_redirect_id, kDownloadUrl);
+  SourceId default_id_1 = ConvertToSourceId(2, SourceIdType::DEFAULT);
+  recorder.UpdateSourceURL(default_id_1, kDownloadUrl);
+  TestEvent1(default_id_1).Record(&service);
+
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(1, GetPersistedLogCount());
+  Report proto_report = GetPersistedReport();
+  EXPECT_EQ(0, proto_report.sources_size());
+  EXPECT_EQ(1, proto_report.source_counts().unmatched_sources());
+
+  // A single-report source with an entry allowlists a DEFAULT source in the
+  // same cycle, but is deleted before carryover_urls_allowlist is populated.
+  SourceId active_redirect_id =
+      ConvertSourceIdToAllowlistedType(3, SourceIdType::REDIRECT_ID);
+  recorder.UpdateSourceURL(active_redirect_id, kDownloadUrl);
+  TestEvent1(active_redirect_id).Record(&service);
+  SourceId default_id_2 = ConvertToSourceId(4, SourceIdType::DEFAULT);
+  recorder.UpdateSourceURL(default_id_2, kDownloadUrl);
+  TestEvent1(default_id_2).Record(&service);
+
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(2, GetPersistedLogCount());
+  proto_report = GetPersistedReport();
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAre(active_redirect_id, default_id_2));
+  EXPECT_EQ(0, proto_report.source_counts().unmatched_sources());
+  EXPECT_EQ(0, proto_report.source_counts().deferred_sources());
+
+  // The deleted single-report URL does not carry over to the next cycle.
+  SourceId default_id_3 = ConvertToSourceId(5, SourceIdType::DEFAULT);
+  recorder.UpdateSourceURL(default_id_3, kDownloadUrl);
+  TestEvent1(default_id_3).Record(&service);
+
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(3, GetPersistedLogCount());
+  proto_report = GetPersistedReport();
+  EXPECT_EQ(0, proto_report.sources_size());
+  EXPECT_EQ(1, proto_report.source_counts().unmatched_sources());
+}
+
+TEST_F(UkmServiceTest, EntrylessRedirectSourcesDoNotEvictNavigationSources) {
+  ScopedUkmFeatureParams params({{"MaxKeptSources", "2"}});
+  UkmService service(&prefs_, &client_,
+                     std::make_unique<MockDemographicMetricsProvider>());
+  TestRecordingHelper recorder(&service);
+  EXPECT_EQ(0, GetPersistedLogCount());
+  service.Initialize();
+  task_runner_->RunPendingTasks();
+  service.UpdateRecording({UkmConsentType::MSBB});
+  service.EnableReporting();
+
+  // Register two live NAVIGATION_ID sources first so they are older than the
+  // subsequent REDIRECT_ID sources.
+  SourceId nav1 =
+      ConvertSourceIdToAllowlistedType(1, SourceIdType::NAVIGATION_ID);
+  recorder.UpdateSourceURL(nav1, GURL("https://www.example1.com/"));
+  SourceId nav2 =
+      ConvertSourceIdToAllowlistedType(2, SourceIdType::NAVIGATION_ID);
+  recorder.UpdateSourceURL(nav2, GURL("https://www.example2.com/"));
+
+  // Advance TimeTicks deterministically so the REDIRECT_ID sources are strictly
+  // newer than nav1 and nav2.
+  base::subtle::ScopedTimeClockOverrides time_override(
+      nullptr,
+      []() {
+        return base::subtle::TimeTicksNowIgnoringOverride() + base::Seconds(1);
+      },
+      nullptr);
+
+  // Register three newer entryless REDIRECT_ID sources (> MaxKeptSources).
+  for (int i = 3; i <= 5; ++i) {
+    SourceId redirect_id =
+        ConvertSourceIdToAllowlistedType(i, SourceIdType::REDIRECT_ID);
+    recorder.UpdateSourceURL(redirect_id,
+                             GURL("https://redirect.example.com/"));
+  }
+
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(1, GetPersistedLogCount());
+  Report proto_report = GetPersistedReport();
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAre(nav1, nav2));
+  EXPECT_EQ(2, proto_report.source_counts().deferred_sources());
+
+  // Both NAVIGATION_ID sources remain retained in the next reporting cycle.
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_EQ(2, GetPersistedLogCount());
+  proto_report = GetPersistedReport();
+  EXPECT_EQ(2, proto_report.source_counts().carryover_sources());
+  EXPECT_EQ(2, proto_report.source_counts().deferred_sources());
+  EXPECT_THAT(base::ToVector(proto_report.sources(), &Source::id),
+              testing::UnorderedElementsAre(nav1, nav2));
+
+  // Disable reporting before `time_override` is destroyed so `~UkmService()`
+  // does not observe `TimeTicks` stepping backward.
+  service.DisableReporting();
 }
 
 TEST_F(UkmServiceTest, PruneOldSources) {
@@ -2047,7 +2611,8 @@ TEST_F(UkmServiceTest, PruneOldSources) {
   EXPECT_EQ(ids[4], proto_report.sources(2).id());
 }
 
-// Verifies that when a cloned install is detected, logs are purged.
+// Verifies that when a cloned install is detected, both persisted logs and
+// in-memory recordings are purged.
 TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
   TestMetricsServiceClientWithClonedInstallDetector client;
   UkmService service(&prefs_, &client,
@@ -2055,7 +2620,15 @@ TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
   metrics::MetricsServiceObserver logs_observer(
       metrics::MetricsServiceObserver::MetricsServiceType::UKM);
   service.AddLogsObserver(&logs_observer);
+  TestRecordingHelper recorder(&service);
   service.Initialize();
+  task_runner_->RunUntilIdle();
+  service.UpdateRecording({UkmConsentType::MSBB});
+
+  // Record in-memory data that has not been flushed into a log yet.
+  SourceId id = GetAllowlistedSourceId(0);
+  recorder.UpdateSourceURL(id, GURL("https://google.com/foobar"));
+  TestEvent1(id).Record(&service);
 
   // Store various logs.
   metrics::UnsentLogStore* test_log_store =
@@ -2080,20 +2653,36 @@ TEST_F(UkmServiceTest, PurgeLogsOnClonedInstallDetected) {
   static constexpr int kTestHashedId = 2216819;
 
   // Save a machine id that will not cause a clone to be detected.
+  uint64_t original_client_id = service.client_id();
   prefs_.SetInteger(metrics::prefs::kMetricsMachineId, kTestHashedId);
   cloned_install_detector->SaveMachineIdForTesting(&prefs_, kTestRawId);
-  // Verify that the logs are still present.
+  // Verify that the logs and client ID are still unchanged.
   EXPECT_TRUE(test_log_store->has_staged_log());
   EXPECT_TRUE(test_log_store->has_unsent_logs());
   EXPECT_EQ(logs_observer.logs_for_testing()->size(), 2U);
+  EXPECT_EQ(*debug::UkmDebugDataExtractor::GetStructuredData(&service)
+                 .GetDict()
+                 .FindString("purge_count"),
+            "0");
+  EXPECT_EQ(original_client_id, service.client_id());
 
   // Save a machine id that will cause a clone to be detected.
   prefs_.SetInteger(metrics::prefs::kMetricsMachineId, kTestHashedId + 1);
   cloned_install_detector->SaveMachineIdForTesting(&prefs_, kTestRawId);
-  // Verify that the logs were purged and log observers were notified.
+  // Verify that the logs were purged, log observers were notified, and the UKM
+  // client ID was reset immediately.
   EXPECT_FALSE(test_log_store->has_staged_log());
   EXPECT_FALSE(test_log_store->has_unsent_logs());
   EXPECT_TRUE(logs_observer.logs_for_testing()->empty());
+  EXPECT_EQ(*debug::UkmDebugDataExtractor::GetStructuredData(&service)
+                 .GetDict()
+                 .FindString("purge_count"),
+            "1");
+  EXPECT_NE(original_client_id, service.client_id());
+
+  // Verify that in-memory recordings were also purged.
+  service.Flush(metrics::MetricsLogsEventManager::CreateReason::kUnknown);
+  EXPECT_FALSE(test_log_store->has_unsent_logs());
 
   service.RemoveLogsObserver(&logs_observer);
 }

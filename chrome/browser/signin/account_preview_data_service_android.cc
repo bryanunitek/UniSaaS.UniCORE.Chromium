@@ -11,9 +11,7 @@
 #include <vector>
 
 #include "base/android/callback_android.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/containers/to_vector.h"
 #include "base/functional/callback.h"
 #include "base/time/time.h"
@@ -22,6 +20,7 @@
 #include "components/sync/base/data_type.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 // Must come after type headers used by JNI generated code.
 #include "chrome/browser/signin/services/android/jni_headers/AccountPreviewDataService_jni.h"
@@ -29,10 +28,9 @@
 
 namespace jni_zero {
 
-template <>
-ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    signin::AccountPreviewDataService* service) {
+ScopedJavaLocalRef<JAccountPreviewDataService>
+ToJniTrait<JAccountPreviewDataService, signin::AccountPreviewDataService*>::
+    Convert(JNIEnv* env, signin::AccountPreviewDataService* service) {
   if (!service) {
     return nullptr;
   }
@@ -41,19 +39,22 @@ ScopedJavaLocalRef<jobject> ToJniType(
 }
 
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    const signin::AccountPreviewDataService::AccountPreviewPreference&
-        preference) {
-  // TODO(crbug.com/530144650): Add `signin::SyncDataQuartile` support.
-  std::vector<syncer::DataType> data_types =
-      base::ToVector(preference.preferred_data_types,
-                     &signin::PreferredDataTypeInfo::data_type);
+struct ToJniTrait<JAccountPreviewPreference,
+                  signin::AccountPreviewDataService::AccountPreviewPreference> {
+  static ScopedJavaLocalRef<JAccountPreviewPreference> Convert(
+      JNIEnv* env,
+      const signin::AccountPreviewDataService::AccountPreviewPreference&
+          preference) {
+    // TODO(crbug.com/530144650): Add `signin::SyncDataQuartile` support.
+    std::vector<syncer::DataType> data_types =
+        base::ToVector(preference.preferred_data_types,
+                       &signin::PreferredDataTypeInfo::data_type);
 
-  return signin::Java_AccountPreviewPreference_Constructor(
-      env, preference.gaia_id, data_types,
-      preference.other_device_info.form_factor);
-}
+    return AccountPreviewPreferenceJni::New(
+        env, preference.gaia_id, data_types,
+        preference.other_device_info.form_factor);
+  }
+};
 
 }  // namespace jni_zero
 

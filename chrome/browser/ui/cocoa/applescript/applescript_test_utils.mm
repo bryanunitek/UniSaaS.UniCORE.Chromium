@@ -4,13 +4,22 @@
 
 #import "chrome/browser/ui/cocoa/applescript/applescript_test_utils.h"
 
+#include <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 
-#include "base/apple/foundation_util.h"
+#include <vector>
+
+#import "base/apple/foundation_util.h"
 #import "base/apple/scoped_objc_class_swizzler.h"
 #include "base/base_paths.h"
 #include "base/files/file_path.h"
 #include "base/path_service.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#import "chrome/browser/ui/cocoa/applescript/constants_applescript.h"
+#import "chrome/browser/ui/cocoa/applescript/tab_applescript.h"
+#import "chrome/browser/ui/cocoa/applescript/window_applescript.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "testing/gtest/include/gtest/gtest.h"
 
 // SPI to load a script suite from a raw .sdef file.
 @interface NSScriptSuiteRegistry (SPI)
@@ -79,13 +88,10 @@
 namespace AppleScript {
 
 bool EnsureAppleScriptSuiteLoaded() {
-  // A randomly-selected class from the Chromium .sdef file to verify that it
-  // was correctly loaded.
-  constexpr FourCharCode kTabClass = 'CrTb';
-
-  // If this was already loaded, great!
+  // Look up a class from the Chromium .sdef file to verify that it was
+  // correctly loaded. If it was already loaded, great!
   if ([NSScriptSuiteRegistry.sharedScriptSuiteRegistry
-          classDescriptionWithAppleEventCode:kTabClass]) {
+          classDescriptionWithAppleEventCode:kTabClassCode]) {
     return true;
   }
 
@@ -105,7 +111,126 @@ bool EnsureAppleScriptSuiteLoaded() {
       [[TestSDEFRegistry alloc] initWithSDEFData:sdef_data];
   [NSScriptSuiteRegistry setSharedScriptSuiteRegistry:registry];
 
-  return [registry classDescriptionWithAppleEventCode:kTabClass] != nil;
+  return [registry classDescriptionWithAppleEventCode:kTabClassCode] != nil;
+}
+
+NSAppleEventDescriptor* DispatchAppleEvent(NSAppleEventDescriptor* event) {
+  AppleEvent raw_reply = {typeNull, nullptr};
+  OSErr create_err =
+      AECreateAppleEvent(kCoreEventClass, kAEAnswer,
+                         NSAppleEventDescriptor.currentProcessDescriptor.aeDesc,
+                         kAutoGenerateReturnID, kAnyTransactionID, &raw_reply);
+  EXPECT_EQ(noErr, create_err);
+  if (create_err != noErr) {
+    return nil;
+  }
+
+  // `handlerRefCon` is annotated nonnull in Foundation's headers, though the
+  // built-in Cocoa Scripting dispatcher ignores it.
+  int unused_refcon = 0;
+  OSErr dispatch_err = [NSAppleEventManager.sharedAppleEventManager
+      dispatchRawAppleEvent:event.aeDesc
+               withRawReply:&raw_reply
+              handlerRefCon:&unused_refcon];
+  // Wrap `raw_reply` unconditionally so `NSAppleEventDescriptor` takes
+  // ownership and disposes it on dealloc even if dispatch failed.
+  NSAppleEventDescriptor* reply =
+      [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&raw_reply];
+  EXPECT_EQ(noErr, dispatch_err);
+  return dispatch_err == noErr ? reply : nil;
+}
+
+AppleEventResult DispatchAppleEventWithResult(NSAppleEventDescriptor* event) {
+  AppleEventResult result;
+  NSAppleEventDescriptor* reply = DispatchAppleEvent(event);
+  if (!reply) {
+    return result;
+  }
+  NSAppleEventDescriptor* err_desc =
+      [reply paramDescriptorForKeyword:keyErrorNumber];
+  result.error_number = err_desc ? err_desc.int32Value : 0;
+  NSAppleEventDescriptor* err_str_desc =
+      [reply paramDescriptorForKeyword:keyErrorString];
+  result.error_string = err_str_desc ? err_str_desc.stringValue : nil;
+  result.descriptor = [reply paramDescriptorForKeyword:keyDirectObject];
+  return result;
+}
+
+NSAppleEventDescriptor* MakeInsertionLocationDescriptor(
+    NSAppleEventDescriptor* object_descriptor,
+    OSType position) {
+  NSAppleEventDescriptor* record = [NSAppleEventDescriptor recordDescriptor];
+  [record setDescriptor:object_descriptor forKeyword:keyAEObject];
+  [record setDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:position]
+             forKeyword:keyAEPosition];
+  return [record coerceToDescriptorType:typeInsertionLoc];
+}
+
+TabAppleScript* ResolveTabFromDescriptor(NSAppleEventDescriptor* desc) {
+  if (!desc || desc.descriptorType != typeObjectSpecifier) {
+    return nil;
+  }
+  NSScriptObjectSpecifier* spec =
+      [NSScriptObjectSpecifier objectSpecifierWithDescriptor:desc];
+  if (!spec) {
+    return nil;
+  }
+  return base::apple::ObjCCast<TabAppleScript>(
+      spec.objectsByEvaluatingSpecifier);
+}
+
+NSArray<TabAppleScript*>* ResolveTabListFromDescriptor(
+    NSAppleEventDescriptor* desc) {
+  if (!desc || desc.descriptorType != typeAEList) {
+    return nil;
+  }
+  NSMutableArray<TabAppleScript*>* tabs =
+      [NSMutableArray arrayWithCapacity:desc.numberOfItems];
+  for (NSInteger i = 1; i <= desc.numberOfItems; ++i) {
+    TabAppleScript* tab = ResolveTabFromDescriptor([desc descriptorAtIndex:i]);
+    if (!tab) {
+      return nil;
+    }
+    [tabs addObject:tab];
+  }
+  return tabs;
+}
+
+NSIndexSpecifier* MakeTabIndexSpecifier(WindowAppleScript* window,
+                                        NSInteger index) {
+  NSScriptObjectSpecifier* window_spec = window.objectSpecifier;
+  return [[NSIndexSpecifier alloc]
+      initWithContainerClassDescription:window_spec.keyClassDescription
+                     containerSpecifier:window_spec
+                                    key:AppleScript::kTabsProperty
+                                  index:index];
+}
+
+NSPropertySpecifier* MakeTabsPropertySpecifier(WindowAppleScript* window) {
+  NSScriptObjectSpecifier* window_spec = window.objectSpecifier;
+  return [[NSPropertySpecifier alloc]
+      initWithContainerClassDescription:window_spec.keyClassDescription
+                     containerSpecifier:window_spec
+                                    key:AppleScript::kTabsProperty];
+}
+
+NSPropertySpecifier* MakeActiveTabSpecifier(WindowAppleScript* window) {
+  NSScriptObjectSpecifier* window_spec = window.objectSpecifier;
+  return [[NSPropertySpecifier alloc]
+      initWithContainerClassDescription:window_spec.keyClassDescription
+                     containerSpecifier:window_spec
+                                    key:AppleScript::kActiveTabProperty];
+}
+
+std::vector<content::WebContents*> GetTabWebContentsOrder(
+    BrowserWindowInterface* browser) {
+  TabStripModel* tab_strip = browser->GetTabStripModel();
+  std::vector<content::WebContents*> contents;
+  contents.reserve(tab_strip->count());
+  for (int i = 0; i < tab_strip->count(); ++i) {
+    contents.push_back(tab_strip->GetWebContentsAt(i));
+  }
+  return contents;
 }
 
 }  // namespace AppleScript

@@ -679,45 +679,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Navigation.AndroidSpareRendererNavigationThrottle.DeferTime"
-    units="microseconds" expires_after="2026-08-02">
-  <owner>gjc@google.com</owner>
-  <owner>chrome-loading@google.com</owner>
-  <summary>
-    Records the deferred time caused by the
-    AndroidSpareRendererNavigaionThrottle. The UMA is recorded each time
-    AndroidSpareRendererNavigationThrottle::WillStartRequest resumes the
-    navigation. The UMA will only be sent if the Android spare renderer feature
-    and the navigation throttle for the Android spare renderer are enabled. The
-    UMA only records metrics on machines with high-resolution clocks.
-  </summary>
-</histogram>
-
 <histogram
-    name="Navigation.AndroidSpareRendererNavigationThrottle.ProcessAliveWhenResume"
-    enum="Boolean" expires_after="2026-08-02">
-  <owner>gjc@google.com</owner>
-  <owner>chrome-loading@google.com</owner>
+    name="Navigation.AdScriptMainFrameNavigation.WithoutUserGesture.StartVisibility"
+    enum="BooleanForeground" expires_after="2027-08-14">
+  <owner>jkarlin@chromium.org</owner>
+  <owner>chrome-ads-histograms@google.com</owner>
   <summary>
-    Records whether the renderer process for the navigation is still alive when
-    resuming the navigation in AndroidSpareRendererNavigaionThrottle. The UMA is
-    recorded each time AndroidSpareRendererNavigationThrottle::WillStartRequest
-    resumes the navigation. The UMA will only be sent if the Android spare
-    renderer feature and the navigation throttle for the Android spare renderer
-    are enabled.
-  </summary>
-</histogram>
-
-<histogram name="Navigation.AndroidSpareRendererNavigationThrottle.WillDefer"
-    enum="Boolean" expires_after="2026-08-02">
-  <owner>gjc@google.com</owner>
-  <owner>chrome-loading@google.com</owner>
-  <summary>
-    Records if a navigation is deferred by the
-    AndroidSpareRendererNavigaionThrottle. The UMA is recorded each time
-    AndroidSpareRendererNavigationThrottle::WillStartRequest is called. The UMA
-    will only be sent if the Android spare renderer feature and the navigation
-    throttle for the Android spare renderer are enabled.
+    Recorded during response processing (WillProcessResponse) when an ungestured
+    cross-site main-frame navigation initiated by an ad script is processed by
+    AdScriptNavigationThrottle, regardless of whether
+    kBlockAdScriptMainFrameNavigationsWithoutUserGesture is enabled. Tracks
+    whether the tab was in the foreground or background when the navigation
+    started.
   </summary>
 </histogram>
 
@@ -849,18 +822,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Navigation.BrowserMappedUrnUuidInIframeOrFencedFrame"
-    enum="NavigationBrowserMappedUrnUuidInIframeOrFencedFrame"
-    expires_after="2026-07-11">
-  <owner>xiaochenzh@chromium.org</owner>
-  <owner>shivanisha@chromium.org</owner>
-  <summary>
-    For navigation requests with browser-mapped urn:uuid, record whether it is
-    rendered in a fenced frame or iframe. Recorded when navigation requests
-    begin (i.e. during NavigationRequest::BeginNavigation()).
-  </summary>
-</histogram>
-
 <histogram
     name="Navigation.CommitNavigationWithParams.Time.IsStandardLoadType.IsHTTPOrHTTPS"
     units="microseconds" expires_after="2028-01-20">
@@ -888,7 +849,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Navigation.CommitRenderFrame.OutermostMainFrame.NewNavigation.IsHTTPOrHTTPS"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -900,7 +861,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.CommitRenderFrame.{FrameType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -1218,20 +1179,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Navigation.FencedFrameBeaconReportingCountSameOrigin"
-    units="beacons" expires_after="2026-06-30">
-  <owner>xiaochenzh@chromium.org</owner>
-  <owner>shivanisha@chromium.org</owner>
-  <owner>chrome-fenced-frames-core@google.com</owner>
-  <summary>
-    Records how many beacons were sent through window.fence.reportEvent() from a
-    document that is same-origin to the mapped URL of the FencedFrameConfig
-    during the lifetime of the FencedFrameConfig object. This is recorded when
-    the FencedFrameConfig object is destroyed and is recorded once per
-    FencedFrameConfig instance.
-  </summary>
-</histogram>
-
 <histogram name="Navigation.GestureTransition.CacheHitOrMissReason"
     enum="NavigationTransitionCacheHitOrMissReason" expires_after="2027-02-28">
   <owner>liuwilliam@google.com</owner>
@@ -1256,7 +1203,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.GestureTransition.Screenshot.SharedImageReceived"
-    enum="BooleanReceived" expires_after="2027-01-24">
+    enum="BooleanReceived" expires_after="2027-06-24">
   <owner>acondor@google.com</owner>
   <owner>clank-performance-team@google.com</owner>
   <summary>
@@ -1382,7 +1329,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.InitiatorType.All" enum="NavigationInitiatorType"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>robertlin@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -1393,7 +1340,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.InitiatorType.SRP" enum="NavigationInitiatorType"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>robertlin@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -1870,24 +1817,6 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram
-    name="Navigation.Prefetch.IsPrefetchingSRPUrl.{PreloadingEmbedderType}"
-    enum="Boolean" expires_after="2026-09-27">
-  <owner>robertlin@chromium.org</owner>
-  <owner>chrome-prerendering@google.com</owner>
-  <summary>
-    To record whether a prefetching attempt initiated by
-    {PreloadingEmbedderType} trigger is trying to prefetch a SRP url or not.
-
-    This is recorded when
-    {PreloadingEmbedderType}PreloadPipelineManager::StartPrefetch is called to
-    initiate a SPR url.
-  </summary>
-  <token key="PreloadingEmbedderType">
-    <variant name="Embedder_BookmarkBar" summary="BookmarkBar"/>
-  </token>
-</histogram>
-
-<histogram
     name="Navigation.Prerender.ActivationCommitDeferTime{PreloadingTriggerType}"
     units="ms" expires_after="2027-07-08">
   <owner>nhiroki@chromium.org</owner>
@@ -1960,7 +1889,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.QueueTime.{Method}.{FrameType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>yyanagisawa@chromium.org</owner>
   <summary>
@@ -2144,7 +2073,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.RendererCommitDelay.{FrameType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>jam@chromium.org</owner>
   <summary>
@@ -2159,7 +2088,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.RendererCommitProcessWaitTime.{FrameType}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>jam@chromium.org</owner>
   <summary>
@@ -2512,7 +2441,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.ThrottleCount" units="throttles"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>toyoshim@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -2537,7 +2466,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.ThrottleDeferTime.{Event}" units="ms"
-    expires_after="2026-12-07">
+    expires_after="2027-06-30">
   <owner>cduvall@chromium.org</owner>
   <owner>toyoshim@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
@@ -2552,7 +2481,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.ThrottleEventDurationTime.{Event}" units="ms"
-    expires_after="2026-12-07">
+    expires_after="2027-06-30">
   <owner>toyoshim@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -2766,7 +2695,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.Timeline.{DurationFromTo}.Duration" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>alexmos@chromium.org</owner>
   <owner>creis@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2882,7 +2811,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.TimeToActivatePrerender{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>sreejakshetty@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
@@ -2898,7 +2827,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Navigation.TimeToReadyToCommit2{NavigationProcessOrFrameType}{NavigationTypeTiming}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>clamy@chromium.org</owner>
   <owner>nasko@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2912,7 +2841,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.UnknownInitiator.PageTransition.{Scope}"
-    enum="NavigationPageTransitionDecodedType" expires_after="2027-04-11">
+    enum="NavigationPageTransitionDecodedType" expires_after="2027-06-13">
   <owner>robertlin@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3100,7 +3029,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Navigation.{InitiatorType}.WastedSpeculativeRFH.CrossOriginIsolationDiffers"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>rakina@chromium.org</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>
@@ -3140,7 +3069,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Navigation.{InitiatorType}.WastedSpeculativeRFH.ReplacementRFHCreatedNewProcess"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>rakina@chromium.org</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>
@@ -3160,7 +3089,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Navigation.{InitiatorType}.WastedSpeculativeRFH.WastedRFHLikelyCreatedNewProcess"
-    enum="Boolean" expires_after="2027-04-11">
+    enum="Boolean" expires_after="2027-06-13">
   <owner>rakina@chromium.org</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>
@@ -3179,7 +3108,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.{InitiatorType}.WastedSpeculativeRFHCase"
-    enum="WastedSpeculativeRFHCase" expires_after="2027-04-11">
+    enum="WastedSpeculativeRFHCase" expires_after="2027-06-13">
   <owner>rakina@chromium.org</owner>
   <owner>chrome-security-architecture@google.com</owner>
   <summary>
@@ -3195,7 +3124,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Navigation.{Stage}.{FrameType}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>cduvall@chromium.org</owner>
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
@@ -3585,7 +3514,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.CanceledForInactivePageRestriction.DisallowActivationReason{PreloadingTriggerType}"
-    enum="InactiveFrameDisallowActivationReason" expires_after="2027-04-11">
+    enum="InactiveFrameDisallowActivationReason" expires_after="2027-06-13">
   <owner>lingqi@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3613,7 +3542,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.ActivationHeadersMismatch{PreloadingTriggerType}"
-    enum="PrerenderActivationHeaderMismatchType" expires_after="2027-04-11">
+    enum="PrerenderActivationHeaderMismatchType" expires_after="2027-06-13">
   <owner>lingqi@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3640,7 +3569,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.ActivationIPCDelay{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>lingqi@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3655,7 +3584,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.ActivationNavigationParamsMatch{PreloadingTriggerType}"
-    enum="PrerenderActivationNavigationParamsMatch" expires_after="2027-04-11">
+    enum="PrerenderActivationNavigationParamsMatch" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3745,7 +3674,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.PrefetchAheadOfPrerenderFailed.PrefetchStatus{PreloadingTriggerType}"
-    enum="PrefetchProxyPrefetchStatus" expires_after="2027-04-11">
+    enum="PrefetchProxyPrefetchStatus" expires_after="2027-06-13">
   <owner>kenoss@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3761,7 +3690,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.PrerenderCancelledInterface{PreloadingTriggerType}"
-    enum="PrerenderCancelledInterface" expires_after="2027-04-11">
+    enum="PrerenderCancelledInterface" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>toyoshim@chromium.org</owner>
   <owner>lingqi@chromium.org</owner>
@@ -3775,7 +3704,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.PrerenderCancelledUnknownInterface{PreloadingTriggerType}"
-    enum="PrerenderCancelledUnknownInterface" expires_after="2027-04-11">
+    enum="PrerenderCancelledUnknownInterface" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>toyoshim@chromium.org</owner>
   <owner>lingqi@chromium.org</owner>
@@ -3827,7 +3756,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.PrerenderHostFinalStatus{PreloadingTriggerType}"
-    enum="PrerenderHostFinalStatus" expires_after="2027-04-11">
+    enum="PrerenderHostFinalStatus" expires_after="2027-06-13">
   <owner>nhiroki@chromium.org</owner>
   <owner>toyoshim@chromium.org</owner>
   <owner>lingqi@chromium.org</owner>
@@ -3841,7 +3770,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Prerender.Experimental.PrerenderLoadingFailureError{PreloadingTriggerType}"
-    enum="NetErrorCodes" expires_after="2027-04-11">
+    enum="NetErrorCodes" expires_after="2027-06-13">
   <owner>lingqi@chromium.org</owner>
   <owner>chrome-prerendering@google.com</owner>
   <summary>
@@ -3870,7 +3799,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Prerender.Experimental.PrewarmDecision"
-    enum="PrerenderPrewarmDecision" expires_after="2027-04-11">
+    enum="PrerenderPrewarmDecision" expires_after="2027-06-13">
   <owner>toyoshim@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3983,7 +3912,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Prerender.PrerenderLoadComplete" enum="BooleanSuccess"
-    expires_after="2027-01-05">
+    expires_after="2027-12-15">
   <owner>gambard@chromium.org</owner>
   <owner>justincohen@chromium.org</owner>
   <summary>
@@ -4014,16 +3943,11 @@ chromium-metrics-reviews@google.com.
   </summary>
   <token key="PrerenderSource">
     <variant name="" summary="All prerenders."/>
-    <variant name="gws_" summary="GWS triggered prerender."/>
-    <variant name="navigationpredictor_"
-        summary="Triggered by the NavigationPredictor."/>
     <variant name="none_"
         summary="No origin; in the case of prefetch TTFCP this is when no
                  prefetch was involved."/>
-    <variant name="web_" summary="Link triggered prerender."/>
     <variant name="webcross_"
         summary="Link triggered prerender, rel=prerender, cross domain."/>
-    <variant name="webnext_" summary="Link triggered prerender, rel=next."/>
     <variant name="websame_"
         summary="Link triggered prerender, rel=prerender, same domain."/>
   </token>

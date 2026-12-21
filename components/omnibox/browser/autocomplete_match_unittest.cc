@@ -1140,7 +1140,7 @@ TEST_F(AutocompleteMatchTest, BetterDuplicate) {
       create_match(featured_search_provider, 100,
                    omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch)));
 
-  // Prefer stater pack matches over other matches.
+  // Prefer starter pack matches over other matches.
   EXPECT_TRUE(AutocompleteMatch::BetterDuplicate(
       create_match(featured_search_provider, 100,
                    omnibox::AutocompleteMatchType::kStarterPack),
@@ -1150,6 +1150,31 @@ TEST_F(AutocompleteMatchTest, BetterDuplicate) {
       create_match(bookmark_provider, 500),
       create_match(featured_search_provider, 100,
                    omnibox::AutocompleteMatchType::kStarterPack)));
+
+  // Prefer featured agent extension search matches over non-featured matches,
+  // and yield to featured enterprise search and starter packs.
+  EXPECT_TRUE(AutocompleteMatch::BetterDuplicate(
+      create_match(
+          featured_search_provider, 100,
+          omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch),
+      create_match(bookmark_provider, 500)));
+  EXPECT_FALSE(AutocompleteMatch::BetterDuplicate(
+      create_match(bookmark_provider, 500),
+      create_match(
+          featured_search_provider, 100,
+          omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch)));
+  EXPECT_TRUE(AutocompleteMatch::BetterDuplicate(
+      create_match(featured_search_provider, 100,
+                   omnibox::AutocompleteMatchType::kFeaturedEnterpriseSearch),
+      create_match(
+          featured_search_provider, 500,
+          omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch)));
+  EXPECT_TRUE(AutocompleteMatch::BetterDuplicate(
+      create_match(featured_search_provider, 100,
+                   omnibox::AutocompleteMatchType::kStarterPack),
+      create_match(
+          featured_search_provider, 500,
+          omnibox::AutocompleteMatchType::kFeaturedAgentExtensionSearch)));
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 
   // Prefer entity matches.
@@ -1656,6 +1681,52 @@ TEST_F(AutocompleteMatchTest, GetKeywordUiState) {
 #else
     EXPECT_EQ(keyword_placeholder, u"Enter a question");
 #endif
+  }
+
+  {
+    SCOPED_TRACE("Ask-type Extension keyword mode");
+    TemplateURLData ask_ext_data;
+    ask_ext_data.SetShortName(u"Agent");
+    ask_ext_data.SetKeyword(u"agent");
+    ask_ext_data.SetURL("chrome-extension://ext_ask/?q={searchTerms}");
+    template_url_service->Add(std::make_unique<TemplateURL>(
+        ask_ext_data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_ask",
+        base::Time::FromSecondsSinceUnixEpoch(100), false,
+        /*is_agent_extension=*/true));
+
+    AutocompleteMatch match;
+    match.keyword = u"agent";
+    match.transition = ui::PAGE_TRANSITION_KEYWORD;
+    match.GetKeywordUiState(template_url_service, &keyword_state, &keyword,
+                            &keyword_placeholder);
+    EXPECT_EQ(keyword, u"agent");
+    EXPECT_EQ(keyword_state, KeywordState::kKeyword);
+#if BUILDFLAG(IS_IOS)
+    EXPECT_TRUE(keyword_placeholder.empty());
+#else
+    EXPECT_EQ(keyword_placeholder, u"Enter a question");
+#endif
+  }
+
+  {
+    SCOPED_TRACE("Non-ask Extension keyword mode");
+    TemplateURLData ext_data;
+    ext_data.SetShortName(u"Ext");
+    ext_data.SetKeyword(u"ext");
+    ext_data.SetURL("chrome-extension://ext_plain/?q={searchTerms}");
+    template_url_service->Add(std::make_unique<TemplateURL>(
+        ext_data, TemplateURL::OMNIBOX_API_EXTENSION, "ext_plain",
+        base::Time::FromSecondsSinceUnixEpoch(100), false,
+        /*is_agent_extension=*/false));
+
+    AutocompleteMatch match;
+    match.keyword = u"ext";
+    match.transition = ui::PAGE_TRANSITION_KEYWORD;
+    match.GetKeywordUiState(template_url_service, &keyword_state, &keyword,
+                            &keyword_placeholder);
+    EXPECT_EQ(keyword, u"ext");
+    EXPECT_EQ(keyword_state, KeywordState::kKeyword);
+    EXPECT_TRUE(keyword_placeholder.empty());
   }
 }
 

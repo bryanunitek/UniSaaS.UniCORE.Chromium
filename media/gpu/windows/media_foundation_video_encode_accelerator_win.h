@@ -25,6 +25,7 @@
 #include "base/threading/thread.h"
 #include "base/win/shlwapi.h"
 #include "base/win/windows_types.h"
+#include "gpu/command_buffer/service/sequence_id.h"
 #include "gpu/command_buffer/service/shared_image/shared_image_representation.h"
 #include "gpu/config/gpu_driver_bug_workarounds.h"
 #include "gpu/config/gpu_preferences.h"
@@ -43,6 +44,10 @@
 #include "media/gpu/windows/mf_video_processor_accelerator.h"
 #include "media/video/video_encode_accelerator.h"
 #include "ui/gfx/color_space.h"
+
+namespace gpu {
+class Scheduler;
+}  // namespace gpu
 
 namespace media {
 
@@ -68,7 +73,8 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   explicit MediaFoundationVideoEncodeAccelerator(
       const gpu::GpuPreferences& gpu_preferences,
       const gpu::GpuDriverBugWorkarounds& gpu_workarounds,
-      CHROME_LUID luid);
+      CHROME_LUID luid,
+      gpu::Scheduler* gpu_scheduler = nullptr);
 
   MediaFoundationVideoEncodeAccelerator(
       const MediaFoundationVideoEncodeAccelerator&) = delete;
@@ -140,6 +146,10 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   void TriggerMediaEventForTesting(MediaEventType event_type,
                                    HRESULT status = S_OK);
 
+  void set_gop_length_for_testing(uint32_t gop_length) {
+    gop_length_ = gop_length;
+  }
+
  private:
   // Holds output buffers coming from the client ready to be filled.
   struct BitstreamBufferRef;
@@ -157,11 +167,13 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   struct OutOfBandMetadata {
     gfx::ColorSpace color_space;
     bool discard_output = false;
+    bool dropped_frame = false;
     std::optional<int> qp;
     uint32_t frame_id;
     base::TimeDelta timestamp;
     base::TimeTicks frame_encode_start_time;
     bool keyframe_request = false;
+    bool implicit_first_frame = false;
   };
 
   // Encoder state.
@@ -212,12 +224,12 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   // Initializes encoder parameters for real-time use.
   bool SetEncoderModes();
 
-  // Returns true when encoding H.264 CBR via AMD's HMFT without SW BRC, where
-  // excessive CBR bitrates must be clamped to raw NV12 frame size.
-  bool ShouldClampAmdH264CbrBitrate() const;
+  // Returns true when encoding CBR via AMD's HMFT without SW BRC, where
+  // excessive CBR bitrates must be clamped.
+  bool ShouldClampAmdCbrBitrate() const;
 
   // Computes the effective bitrate to configure on the HMFT after scaling for
-  // dynamic framerate changes and applying any AMD H.264 CBR limits.
+  // dynamic framerate changes and applying any AMD CBR limits.
   uint32_t GetAdjustedBitrate(uint32_t bitrate_bps,
                               uint32_t configured_framerate) const;
 
@@ -231,6 +243,7 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   void SendOutputBuffer(const BitstreamBufferMetadata& metadata,
                         base::span<uint8_t> output_buffer_span);
 
+  void MaybeSendDroppedFrames();
   void DropFrame(base::TimeDelta timestamp);
 
   // Processes the input video frame for the encoder.
@@ -239,6 +252,10 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   // Feed as many frames from |pending_input_queue_| to ProcessInput()
   // as possible.
   void FeedInputs();
+
+  // Feeds pending inputs and drains the encoder if pre-flushing and none
+  // remain.
+  void FeedInputsAndMaybeDrain();
 
   // Populates input sample buffer with contents of a video frame
   HRESULT PopulateInputSampleBuffer(PendingInput& input,
@@ -329,6 +346,8 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
 
   // Helper for accessing shared textures
   scoped_refptr<CommandBufferHelper> command_buffer_helper_;
+  const raw_ptr<gpu::Scheduler> gpu_scheduler_;
+  gpu::SequenceId wait_sequence_id_;
 
   // Bitstream buffers ready to be used to return encoded output as a FIFO.
   base::circular_deque<std::unique_ptr<BitstreamBufferRef>>
@@ -449,7 +468,7 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
 
   // Queue of metadata whose meaning should be carried over from input to
   // output. Every input pushes back a new entry, and outputs consumes entries
-  // from the front.
+  // from the front. Dropped frames are also included in the queue.
   base::circular_deque<OutOfBandMetadata> sample_metadata_queue_;
   gpu::GpuPreferences gpu_preferences_;
   gpu::GpuDriverBugWorkarounds workarounds_;
@@ -486,6 +505,16 @@ class MEDIA_GPU_EXPORT MediaFoundationVideoEncodeAccelerator
   // FeedInputs() skips stale `discard_output` padding frames queued before the
   // restart and forces a keyframe on the first real frame.
   bool force_keyframe_after_color_space_restart_ = false;
+
+  // True until the first non-dropped frame is accepted by `encoder_` after
+  // initialization or resize. Used strictly for read-only telemetry to exclude
+  // implicit initial keyframes.
+  bool expect_implicit_keyframe_ = true;
+
+  // Per-session telemetry for Intel VP9 unsolicited keyframes (outputs with
+  // MFSampleExtension_CleanPoint set when no keyframe was expected).
+  bool has_intel_vp9_non_keyframe_output_ = false;
+  int intel_vp9_unsolicited_keyframe_count_ = 0;
 
   // Max supported framerate and resolution combinations.
   std::vector<FramerateAndResolution> max_framerate_and_resolutions_;

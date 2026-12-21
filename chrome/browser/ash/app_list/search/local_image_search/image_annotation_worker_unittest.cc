@@ -14,6 +14,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
@@ -67,10 +68,12 @@ class MockOpticalCharacterRecognizer
   }
 
   MockOpticalCharacterRecognizer()
-      : OpticalCharacterRecognizer(/*profile=*/nullptr,
+      : OpticalCharacterRecognizer(/*handler=*/nullptr,
                                    screen_ai::mojom::OcrClientType::kTest) {
     ready_ = true;
   }
+
+  void set_ready(bool ready) { ready_ = ready; }
 
   MOCK_METHOD(void,
               PerformOCR,
@@ -104,7 +107,7 @@ class ImageAnnotationWorkerTest : public testing::Test {
         test_directory_.AppendASCII("TrashBin")};
     annotation_worker_ = std::make_unique<ImageAnnotationWorker>(
         test_directory_, std::move(excluded_paths),
-        /*profile=*/nullptr,
+        /*browser_context=*/nullptr,
         /*use_file_watchers=*/false,
         /*use_ocr=*/false,
         /*use_ica=*/false);
@@ -383,7 +386,7 @@ TEST_F(ImageAnnotationWorkerTest, IgnoreWhenLimitReachedTest) {
   std::vector<base::FilePath> excluded_paths = {
       test_directory_.AppendASCII("TrashBin")};
   annotation_worker_ = std::make_unique<ImageAnnotationWorker>(
-      test_directory_, std::move(excluded_paths), /*profile=*/nullptr,
+      test_directory_, std::move(excluded_paths), /*browser_context=*/nullptr,
       /*use_file_watchers=*/false,
       /*use_ocr=*/false,
       /*use_ica=*/false);
@@ -407,6 +410,52 @@ TEST_F(ImageAnnotationWorkerTest, IgnoreWhenLimitReachedTest) {
   EXPECT_TRUE(storage_->GetAllAnnotationsForTest().empty());
 
   task_environment_.RunUntilIdle();
+}
+
+// Once the indexing limit is reached, the worker indexes no more images. It
+// still removes the entry of an image that has changed since it was indexed,
+// and keeps the entry of an image that has not changed.
+TEST_F(ImageAnnotationWorkerTest, RemoveOutdatedImageWhenLimitReachedTest) {
+  // Overwrite the indexing limit to 0, so that no indexing is allowed.
+  base::test::ScopedFeatureList scoped_feature_list;
+  base::FieldTrialParams params;
+  params["indexing_limit"] = "0";
+  scoped_feature_list.InitAndEnableFeatureWithParameters(
+      search_features::kLauncherImageSearchIndexingLimit, params);
+  // Re-construct the annotation worker with the new param. Without a
+  // processing delay for testing, it skips the images that have not changed.
+  std::vector<base::FilePath> excluded_paths = {
+      test_directory_.AppendASCII("TrashBin")};
+  annotation_worker_ = std::make_unique<ImageAnnotationWorker>(
+      test_directory_, std::move(excluded_paths), /*browser_context=*/nullptr,
+      /*use_file_watchers=*/false,
+      /*use_ocr=*/false,
+      /*use_ica=*/false);
+
+  storage_->Initialize();
+  annotation_worker_->Initialize(storage_.get());
+
+  // `foo.jpg` has not changed since it was indexed, and `bar.jpg` has.
+  const base::FilePath foo_image_path = test_directory_.AppendASCII("foo.jpg");
+  const base::Time image_time = base::Time::Now();
+  ASSERT_TRUE(base::WriteFile(foo_image_path, kJpeg_image));
+  ASSERT_TRUE(base::TouchFile(foo_image_path, image_time, image_time));
+  ASSERT_TRUE(base::WriteFile(bar_image_path_, kJpeg_image));
+  ASSERT_TRUE(base::TouchFile(bar_image_path_, image_time, image_time));
+  ImageInfo foo_image({"foo"}, foo_image_path, image_time, /*file_size=*/16);
+  storage_->Insert(foo_image);
+  storage_->Insert(ImageInfo({"bar"}, bar_image_path_,
+                             image_time - base::Hours(1), /*file_size=*/16));
+
+  // Neither image is decoded, so the worker is done with each one before the
+  // call returns.
+  annotation_worker_->TriggerOnFileChangeForTests(foo_image_path,
+                                                  /*error=*/false);
+  annotation_worker_->TriggerOnFileChangeForTests(bar_image_path_,
+                                                  /*error=*/false);
+
+  EXPECT_THAT(storage_->GetAllAnnotationsForTest(),
+              testing::ElementsAreArray({foo_image}));
 }
 
 // Test the scenario that when processing images for less than a full batch
@@ -648,6 +697,58 @@ TEST_F(ImageAnnotationWorkerTest,
 
   // check the process resumes after the pause
   task_environment_.RunUntilQuit();
+}
+
+// The recognizer stops being ready when the profile shuts down, and then it
+// answers with an empty result. The worker does not store that answer, so the
+// image is processed again in the next session. It does not send the second
+// image to the recognizer, but it still goes through its queue, and it logs no
+// status.
+TEST_F(ImageAnnotationWorkerTest,
+       DoesNotStoreAnswerOfRecognizerThatIsNotReady) {
+  storage_->Initialize();
+  annotation_worker_->Initialize(storage_.get());
+  task_environment_.FastForwardBy(base::Seconds(1));
+  // Count only what the worker logs from here on. Its first scan has already
+  // run at this point, and logged `Status::kOk` and a queue processing time.
+  base::HistogramTester histogram_tester;
+
+  scoped_refptr<MockOpticalCharacterRecognizer> mock_ocr =
+      MockOpticalCharacterRecognizer::Create();
+  annotation_worker_->set_optical_character_recognizer_for_testing(mock_ocr);
+
+  EXPECT_CALL(*mock_ocr, SetOCRLightMode(true)).Times(1);
+  EXPECT_CALL(*mock_ocr, PerformOCR)
+      .WillOnce(
+          [&mock_ocr, this](
+              const SkBitmap& bitmap,
+              base::OnceCallback<void(screen_ai::mojom::VisualAnnotationPtr)>
+                  callback) {
+            mock_ocr->set_ready(false);
+            std::move(callback).Run(screen_ai::mojom::VisualAnnotation::New());
+            quit_closure_.Run();
+          });
+
+  // Create fake images, and we don't care about the contents.
+  for (int i = 0; i < 2; i++) {
+    auto jpg_path = test_directory_.AppendASCII(
+        base::StrCat({"bar", base::NumberToString(i), ".jpg"}));
+    base::WriteFile(jpg_path, kJpeg_image);
+  }
+  annotation_worker_->TriggerOnFileChangeForTests(test_directory_,
+                                                  /*error=*/false);
+  task_environment_.RunUntilQuit();
+  // Give the worker the time to go on with the second image, if it would.
+  task_environment_.FastForwardBy(base::Seconds(1));
+
+  EXPECT_TRUE(storage_->GetAllFiles().empty());
+  // The worker went through its queue to the end.
+  histogram_tester.ExpectTotalCount(
+      "Apps.AppList.AnnotationStorage.ImageAnnotationWorker."
+      "QueueProcessingTime",
+      1);
+  histogram_tester.ExpectTotalCount(
+      "Apps.AppList.AnnotationStorage.ImageAnnotationWorker.Status", 0);
 }
 
 }  // namespace app_list

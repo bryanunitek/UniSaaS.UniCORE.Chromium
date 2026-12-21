@@ -43,13 +43,10 @@ import java.util.List;
 @NullMarked
 public final class ChromePreferenceKeys {
 
-    /** Whether the current adaptive toolbar customization is enabled. */
-    public static final String ADAPTIVE_TOOLBAR_CUSTOMIZATION_ENABLED =
-            "Chrome.AdaptiveToolbarCustomization.Enabled";
-
-    /** The current adaptive toolbar customization setting in the preferences. */
-    public static final String ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS =
-            "Chrome.AdaptiveToolbarCustomization.Settings";
+    public static final String ACTOR_NOTIFICATION_OPT_IN_MESSAGE_IMPRESSION_COUNT =
+            "Chrome.Actor.NotificationOptInMessageImpressionCount";
+    public static final String ACTOR_NOTIFICATION_OPT_IN_MESSAGE_LAST_SHOWN_TIME_MS =
+            "Chrome.Actor.NotificationOptInMessageLastShownTimeMs";
 
     /** The language code to override application language with. */
     public static final String APPLICATION_OVERRIDE_LANGUAGE =
@@ -67,13 +64,11 @@ public final class ChromePreferenceKeys {
 
     /**
      * Whether the default search engine had a logo when #onStop was called. This is used with
-     * |Chrome.AppLaunch.LastKnownActiveTabState| to predict if we are going to show NTP with a
-     * logo on startup.
+     * |Chrome.AppLaunch.LastKnownActiveTabState| to predict if we are going to show NTP with a logo
+     * on startup.
      */
     public static final String APP_LAUNCH_SEARCH_ENGINE_HAD_LOGO =
             "Chrome.AppLaunch.SearchEngineHadLogo";
-
-    public static final String APP_LOCALE = "locale";
 
     /** Whether the Tabs sharing schema has been set. */
     public static final String AUXILIARY_SEARCH_IS_SCHEMA_SET =
@@ -103,17 +98,6 @@ public final class ChromePreferenceKeys {
     public static final String BACKUP_FAILURE_COUNT = "android_backup_failure_count";
     public static final String BACKUP_RESTORE_STATUS = "android_restore_status";
     public static final String BACKUP_RESTORE_STATUS_RECORDED = "android_restore_status_recorded";
-
-    /**
-     * Saved {@code BottomBarConfigUtils.DefaultPinState} for AndroidBottomBar experiment users
-     * (both their saved default_user_enabled value and whether they saw the onboarding flow).
-     * Stored in SharedPreferences because bottom bar visibility is read before native loads, and
-     * kept defaults must outlive Feature Engagement's 360-day storage window.
-     */
-    public static final String BOTTOM_BAR_DEFAULT_PIN_STATE = "Chrome.BottomBar.DefaultPinState";
-
-    /** Whether the bottom bar is enabled by the user. Default value is true. */
-    public static final String BOTTOM_BAR_ENABLED = "Chrome.BottomBar.Enabled";
 
     /** Whether Chrome is set as the default browser. Default value is false. */
     public static final String CHROME_DEFAULT_BROWSER = "applink.chrome_default_browser";
@@ -450,6 +434,10 @@ public final class ChromePreferenceKeys {
     public static final String LOCALE_MANAGER_WAS_IN_SPECIAL_LOCALE =
             "LocaleManager_WAS_IN_SPECIAL_LOCALE";
 
+    /**
+     * App-wide: IDs of active WebRTC media capture notifications (derived from globally unique tab
+     * IDs), used to cancel stale system-tray notifications across all profiles after a crash.
+     */
     public static final String MEDIA_WEBRTC_NOTIFICATION_IDS = "WebRTCNotificationIds";
 
     public static final String METRICS_MAIN_INTENT_LAUNCH_COUNT = "MainIntent.LaunchCount";
@@ -495,22 +483,6 @@ public final class ChromePreferenceKeys {
             "Chrome.OfflineIndicatorV2.WallTimeShownMs";
 
     /**
-     * Used to divide the duration that the offline indicator is shown between when Chrome is in the
-     * foreground and the background.
-     */
-    public static final String OFFLINE_INDICATOR_V2_LAST_UPDATE_WALL_TIME_MS =
-            "Chrome.OfflineIndicatorV2.LastUpdateWallTimeMs";
-
-    public static final String OFFLINE_INDICATOR_V2_TIME_IN_FOREGROUND_MS =
-            "Chrome.OfflineIndicatorV2.TimeInForegroundMs";
-    public static final String OFFLINE_INDICATOR_V2_TIME_IN_BACKGROUND_MS =
-            "Chrome.OfflineIndicatorV2.TimeInBackgroundMs";
-    public static final String OFFLINE_INDICATOR_V2_FIRST_TIME_IN_FOREGROUND_MS =
-            "Chrome.OfflineIndicatorV2.FirstTimeInForegroundMs";
-    public static final String OFFLINE_INDICATOR_V2_NUM_TIMES_BACKGROUNDED =
-            "Chrome.OfflineIndicatorV2.NumTimesBackgrounded";
-
-    /**
      * Prefix of the preferences to persist pushed notifications when native is not initialized.
      * Each suffix pertains to a specific OptimizationType. All entries are cleared when native is
      * initialized.
@@ -521,16 +493,9 @@ public final class ChromePreferenceKeys {
     /** The accounts Password Protection should protect. */
     public static final String PASSWORD_PROTECTION_ACCOUNTS = "Chrome.PasswordProtection.Accounts";
 
-    /** Prefix of the preferences to persist use count of the payment instruments. */
-    public static final KeyPrefix PAYMENTS_PAYMENT_INSTRUMENT_USE_COUNT =
-            new KeyPrefix("payment_instrument_use_count_*");
-
-    /** Prefix of the preferences to persist last use date of the payment instruments. */
-    public static final KeyPrefix PAYMENTS_PAYMENT_INSTRUMENT_USE_DATE =
-            new KeyPrefix("payment_instrument_use_date_*");
-
-    /** Preference to indicate whether payment request has been completed successfully once. */
-    public static final String PAYMENTS_PAYMENT_COMPLETE_ONCE = "payment_complete_once";
+    /** The version of the ActiveTabCache. */
+    public static final String TAB_PERSISTENCE_ACTIVE_TAB_CACHE_VERSION =
+            "Chrome.TabPersistence.ActiveTabCacheVersion";
 
     /** Represents the current authoritative store type for a given window. */
     public static final KeyPrefix TAB_PERSISTENCE_CURRENT_AUTHORITATIVE_STORE =
@@ -555,16 +520,6 @@ public final class ChromePreferenceKeys {
     public static final String PERSISTENT_OFFLINE_CONTENT_AVAILABILITY_STATUS =
             "Chrome.OfflineIndicatorV2.HasPersistentOfflineContent";
 
-    /** Whether NTP magic stack cards are enabled (if false, no cards can show). */
-    public static final String HOME_MODULE_CARDS_ENABLED = "Chrome.HomeModules.Enabled";
-
-    /**
-     * The number at the end should be consistent with {@link
-     * org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType}
-     */
-    public static final KeyPrefix HOME_MODULES_MODULE_TYPE =
-            new KeyPrefix("Chrome.HomeModules.ModuleType.*");
-
     /**
      * The number at the end should be consistent with {@link
      * org.chromium.chrome.browser.ntp_customization.theme_sync.data. PlatformType}
@@ -580,13 +535,6 @@ public final class ChromePreferenceKeys {
             new KeyPrefix("Chrome.HomeModules.ImpressionCountBeforeInteraction.*");
 
     public static final String POLICY_USER_FEEDBACK_ALLOWED = "Chrome.Policy.UserFeedbackAllowed";
-
-    /**
-     * Save the timestamp of the last time that we record metrics on whether user enables the price
-     * tracking annotations.
-     */
-    public static final String PRICE_TRACKING_ANNOTATIONS_ENABLED_METRICS_TIMESTAMP =
-            "Chrome.PriceTracking.AnnotationsEnabledMetricsTimestamp";
 
     /** Is this client in a metrics reporting group. */
     public static final String PRIVACY_IN_SAMPLE_FOR_METRICS = "in_metrics_sample";
@@ -630,11 +578,21 @@ public final class ChromePreferenceKeys {
     public static final String SEARCH_ENGINE_CHOICE_CHROME_VERSION =
             "search_engine_choice_chrome_version";
 
-    /** Key used to store the default Search Engine Type before choice is presented. */
+    /**
+     * Key used to store the default Search Engine Type before choice is presented.
+     *
+     * <p>App-wide: only used by the legacy snackbar flow pinned to the initial profile.
+     * TODO(crbug.com/403497259): Remove with the legacy flow.
+     */
     public static final String SEARCH_ENGINE_CHOICE_DEFAULT_TYPE_BEFORE =
             "search_engine_choice_default_type_before";
 
-    /** Key used to store the version of Chrome in which the choice was presented. */
+    /**
+     * Key used to store the version of Chrome in which the choice was presented.
+     *
+     * <p>App-wide: only used by the legacy snackbar flow pinned to the initial profile.
+     * TODO(crbug.com/403497259): Remove with the legacy flow.
+     */
     public static final String SEARCH_ENGINE_CHOICE_PRESENTED_VERSION =
             "search_engine_choice_presented_version";
 
@@ -645,7 +603,12 @@ public final class ChromePreferenceKeys {
     public static final String SEARCH_ENGINE_CHOICE_PROPAGATED_PACKAGE_NAME =
             "search_engine_choice_propagated_package_name";
 
-    /** Key used to store the date of when search engine choice was requested. */
+    /**
+     * Key used to store the date of when search engine choice was requested.
+     *
+     * <p>App-wide: written by a process-wide broadcast receiver for the legacy snackbar flow
+     * pinned to the initial profile. TODO(crbug.com/403497259): Remove with the legacy flow.
+     */
     public static final String SEARCH_ENGINE_CHOICE_REQUESTED_TIMESTAMP =
             "search_engine_choice_requested_timestamp";
 
@@ -759,8 +722,6 @@ public final class ChromePreferenceKeys {
             "org.chromium.chrome.browser.tabmodel.TabPersistentStore.ACTIVE_TAB_ID";
     public static final String TABMODEL_HAS_COMPUTED_MAX_ID =
             "org.chromium.chrome.browser.tabmodel.TabPersistentStore.HAS_COMPUTED_MAX_ID";
-    public static final String TABMODEL_HAS_RUN_FILE_MIGRATION =
-            "org.chromium.chrome.browser.tabmodel.TabPersistentStore.HAS_RUN_FILE_MIGRATION";
     public static final String TABMODEL_HAS_RUN_MULTI_INSTANCE_FILE_MIGRATION =
             "org.chromium.chrome.browser.tabmodel.TabPersistentStore."
                     + "HAS_RUN_MULTI_INSTANCE_FILE_MIGRATION";
@@ -810,6 +771,10 @@ public final class ChromePreferenceKeys {
     // If the toolbar should be shown on top.
     public static final String TOOLBAR_TOP_ANCHORED = "Chrome.Toolbar.TopAnchored";
 
+    /** Whether the unused most visited tiles cache directory was deleted. */
+    public static final String TOP_SITES_CACHE_REMOVED =
+            "Chrome.MostVisitedTiles.TopSitesCacheRemoved";
+
     public static final String TWA_DISCLOSURE_ACCEPTED_PACKAGES =
             "trusted_web_activity_disclosure_accepted_packages";
     public static final String TWA_DISCLOSURE_SEEN_PACKAGES =
@@ -829,35 +794,8 @@ public final class ChromePreferenceKeys {
 
     public static final String VERIFIED_DIGITAL_ASSET_LINKS = "verified_digital_asset_links";
 
-    /** Stores whether the vertical tabs rail is collapsed. */
-    public static final String VERTICAL_TABS_COLLAPSED = "Chrome.VerticalTabs.Collapsed";
-
-    /** Stores the user preference for displaying vertical tabs. */
-    public static final String VERTICAL_TABS_ENABLED = "Chrome.VerticalTabs.Enabled";
-
-    /** Stores the timestamp when vertical tabs were enabled. */
-    public static final String VERTICAL_TABS_ENABLED_TIMESTAMP =
-            "Chrome.VerticalTabs.EnabledTimestamp";
-
-    /**
-     * Stores the user preference for expanding the collapsed vertical tabs rail when the pointer
-     * hovers over it.
-     */
-    public static final String VERTICAL_TABS_EXPAND_ON_HOVER = "Chrome.VerticalTabs.ExpandOnHover";
-
-    /**
-     * Stores the expanded vertical tabs rail width, in dp, that the user last chose by dragging the
-     * rail's resize handle. Unset (or non-positive) means the user has never resized the rail, so
-     * its width is determined automatically from the window size.
-     */
-    public static final String VERTICAL_TABS_USER_RESIZED_WIDTH_DP =
-            "Chrome.VerticalTabs.UserResizedWidthDp";
-
     /** Key for deferred recording of list of uninstalled WebAPK packages. */
     public static final String WEBAPK_UNINSTALLED_PACKAGES = "webapk_uninstalled_packages";
-
-    public static final String WEB_SIGNIN_ACCOUNT_PICKER_ACTIVE_DISMISSAL_COUNT =
-            "Chrome.AccountPickerBottomSheet.ConsecutiveActiveDismissalCount";
 
     /**
      * Key used to track the names of client packages that requested the Window Controls Overlay
@@ -879,8 +817,12 @@ public final class ChromePreferenceKeys {
     @CheckDiscard("Validation is performed in tests and in debug builds.")
     static List<String> getKeysInUse() {
         return Arrays.asList(
-                ADAPTIVE_TOOLBAR_CUSTOMIZATION_ENABLED,
-                ADAPTIVE_TOOLBAR_CUSTOMIZATION_SETTINGS,
+                ACTOR_NOTIFICATION_OPT_IN_MESSAGE_IMPRESSION_COUNT,
+                ACTOR_NOTIFICATION_OPT_IN_MESSAGE_LAST_SHOWN_TIME_MS,
+                // Migrated 12/2026 to prefs::kAdaptiveToolbarCustomizationEnabled.
+                "Chrome.AdaptiveToolbarCustomization.Enabled",
+                // Migrated 12/2026 to prefs::kAdaptiveToolbarCustomizationSetting.
+                "Chrome.AdaptiveToolbarCustomization.Settings",
                 AUTOFILL_THIRD_PARTY_MODE_STATE,
                 AUXILIARY_SEARCH_CONSUMER_SCHEMA_FOUND,
                 AUXILIARY_SEARCH_IS_SCHEMA_SET,
@@ -898,8 +840,6 @@ public final class ChromePreferenceKeys {
                 "Chrome.Bookmarks.BookmarkRowSortOrder",
                 // Migrated 12/2026 to bookmarks::prefs::kBookmarksRowDisplay.
                 "Chrome.Bookmarks.BookmarkRowDisplay",
-                BOTTOM_BAR_DEFAULT_PIN_STATE,
-                BOTTOM_BAR_ENABLED,
                 // Migrated 12/2026 to prefs::kBottomBarGlicButtonEnabled.
                 "Chrome.BottomBar.GlicButtonEnabled",
                 CLIPBOARD_SHARED_URI,
@@ -977,8 +917,10 @@ public final class ChromePreferenceKeys {
                 "Chrome.Glic.PromoAccepted",
                 // Migrated 12/2026 to prefs::kHistoryAppSpecificInfoSeen.
                 "Chrome.History.AppSpecificInfoSeen",
-                HOME_MODULE_CARDS_ENABLED,
-                HOME_MODULES_MODULE_TYPE.pattern(),
+                // Migrated 12/2026 to ntp_tiles::prefs::kMagicStackHomeModuleEnabled.
+                "Chrome.HomeModules.Enabled",
+                // Migrated 12/2026 to the home module prefs, see GetMigratedPrefs().
+                "Chrome.HomeModules.ModuleType.*",
                 NTP_CUSTOMIZATION_SYNC_HISTORY_DATA.pattern(),
                 HOMEPAGE_CUSTOM_GURL,
                 HOMEPAGE_LOCATION_POLICY_GURL,
@@ -1009,18 +951,15 @@ public final class ChromePreferenceKeys {
                 NOTIFICATION_PERMISSION_REQUEST_COUNT,
                 NTP_LOCATION_POLICY_ENABLED,
                 OFFLINE_INDICATOR_V2_WALL_TIME_SHOWN_MS,
-                OFFLINE_INDICATOR_V2_LAST_UPDATE_WALL_TIME_MS,
-                OFFLINE_INDICATOR_V2_TIME_IN_FOREGROUND_MS,
-                OFFLINE_INDICATOR_V2_TIME_IN_BACKGROUND_MS,
-                OFFLINE_INDICATOR_V2_FIRST_TIME_IN_FOREGROUND_MS,
-                OFFLINE_INDICATOR_V2_NUM_TIMES_BACKGROUNDED,
                 OPTIMIZATION_GUIDE_PUSH_NOTIFICATION_CACHE.pattern(),
                 OS_ADVANCED_PROTECTION_SETTING,
                 OS_ADVANCED_PROTECTION_SETTING_UPDATED_TIME,
                 PASSWORD_PROTECTION_ACCOUNTS,
                 PERSISTENT_OFFLINE_CONTENT_AVAILABILITY_STATUS,
                 POLICY_USER_FEEDBACK_ALLOWED,
-                PRICE_TRACKING_ANNOTATIONS_ENABLED_METRICS_TIMESTAMP,
+                // Migrated 12/2026 to
+                // commerce::kPriceTrackingAnnotationsEnabledMetricsTimestamp.
+                "Chrome.PriceTracking.AnnotationsEnabledMetricsTimestamp",
                 // Migrated 12/2026 to prefs::kPriceTrackingChromeManagedNotificationsTimestamps.
                 "Chrome.PriceTracking.ChromeManagedNotificationsTimestamps",
                 // Migrated 12/2026 to prefs::kPriceTrackingPriceWelcomeMessageCardEnabled.
@@ -1082,6 +1021,7 @@ public final class ChromePreferenceKeys {
                 TAB_DECLUTTER_DIALOG_IPH_DISMISS_COUNT,
                 TAB_OR_GROUP_TEARING_MAX_INSTANCES_FAILURE_START_TIME_MS,
                 TAB_OR_GROUP_TEARING_MAX_INSTANCES_FAILURE_COUNT,
+                TAB_PERSISTENCE_ACTIVE_TAB_CACHE_VERSION,
                 TAB_PERSISTENCE_CURRENT_AUTHORITATIVE_STORE.pattern(),
                 TAB_PERSISTENCE_SHADOW_WRITTEN_STORE.pattern(),
                 TAB_PERSISTENCE_STORE_MANAGER_VERSION,
@@ -1091,17 +1031,22 @@ public final class ChromePreferenceKeys {
                 TIPS_NOTIFICATIONS_OPT_IN_PROMO_SHOW_COUNT,
                 TIPS_NOTIFICATIONS_OPT_IN_PROMO_LAST_SHOWN_TIMESTAMP,
                 TOOLBAR_TOP_ANCHORED,
+                TOP_SITES_CACHE_REMOVED,
                 TWA_DISCLOSURE_SEEN_PACKAGES,
                 UMA_ON_POSTCREATE_COUNTER,
                 UMA_ON_RESUME_COUNTER,
                 USB_NOTIFICATION_IDS,
                 USER_ENABLED_DESKTOP_SITE_GLOBAL_SETTING_PREFERENCE_KEY,
-                VERTICAL_TABS_COLLAPSED,
-                VERTICAL_TABS_ENABLED,
-                VERTICAL_TABS_ENABLED_TIMESTAMP,
-                VERTICAL_TABS_EXPAND_ON_HOVER,
-                VERTICAL_TABS_USER_RESIZED_WIDTH_DP,
-                WEB_SIGNIN_ACCOUNT_PICKER_ACTIVE_DISMISSAL_COUNT,
+                // Migrated 12/2026 to prefs::kVerticalTabsCollapsedState.
+                "Chrome.VerticalTabs.Collapsed",
+                // Migrated 12/2026 to prefs::kVerticalTabsEnabledTimestamp.
+                "Chrome.VerticalTabs.EnabledTimestamp",
+                // Migrated 12/2026 to prefs::kVerticalTabsExpandOnHoverEnabled.
+                "Chrome.VerticalTabs.ExpandOnHover",
+                // Migrated 12/2026 to prefs::kVerticalTabsUncollapsedWidth.
+                "Chrome.VerticalTabs.UserResizedWidthDp",
+                // Migrated 12/2026 to prefs::kWebSigninAccountPickerActiveDismissalCount.
+                "Chrome.AccountPickerBottomSheet.ConsecutiveActiveDismissalCount",
                 WINDOW_CONTROLS_OVERLAY_ENABLED_PACKAGES);
     }
 
@@ -1116,7 +1061,8 @@ public final class ChromePreferenceKeys {
     @CheckDiscard("Validation is performed in tests and in debug builds.")
     static List<String> getLegacyKeysInUse() {
         return Arrays.asList(
-                APP_LOCALE,
+                // Migrated 12/2026 to prefs::kLastSystemLocale.
+                "locale",
                 BACKUP_FAILURE_COUNT,
                 BACKUP_FIRST_BACKUP_DONE,
                 BACKUP_RESTORE_STATUS,
@@ -1169,7 +1115,8 @@ public final class ChromePreferenceKeys {
                 NOTIFICATIONS_NEXT_TRIGGER,
                 OFFLINE_AUTO_FETCH_SHOWING_IN_PROGRESS,
                 OFFLINE_AUTO_FETCH_USER_CANCEL_ACTION_IN_PROGRESS,
-                PAYMENTS_PAYMENT_COMPLETE_ONCE,
+                // Migrated 12/2026 to payments::kPaymentsFirstTransactionCompleted.
+                "payment_complete_once",
                 PRIVACY_IN_SAMPLE_FOR_METRICS,
                 PROFILES_BOOT_TIMESTAMP,
                 PROMOS_SKIPPED_ON_FIRST_START,
@@ -1199,7 +1146,6 @@ public final class ChromePreferenceKeys {
                 TABBED_ACTIVITY_LAST_BACKGROUNDED_TIME_MS_PREF,
                 TABMODEL_ACTIVE_TAB_ID,
                 TABMODEL_HAS_COMPUTED_MAX_ID,
-                TABMODEL_HAS_RUN_FILE_MIGRATION,
                 TABMODEL_HAS_RUN_MULTI_INSTANCE_FILE_MIGRATION,
                 TAB_ID_MANAGER_NEXT_ID,
                 TWA_DISCLOSURE_ACCEPTED_PACKAGES,
@@ -1218,8 +1164,10 @@ public final class ChromePreferenceKeys {
     @CheckDiscard("Validation is performed in tests and in debug builds.")
     static List<KeyPrefix> getLegacyPrefixesInUse() {
         return Arrays.asList(
-                PAYMENTS_PAYMENT_INSTRUMENT_USE_COUNT,
-                PAYMENTS_PAYMENT_INSTRUMENT_USE_DATE);
+                // Migrated 12/2026 to payments::kPaymentsAppUseCounts.
+                new KeyPrefix("payment_instrument_use_count_*"),
+                // Migrated 12/2026 to payments::kPaymentsAppUseDates.
+                new KeyPrefix("payment_instrument_use_date_*"));
     }
 
     private ChromePreferenceKeys() {}

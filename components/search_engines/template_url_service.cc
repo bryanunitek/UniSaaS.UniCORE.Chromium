@@ -57,6 +57,7 @@
 #include "components/search_engines/search_engine_split_metrics.h"
 #include "components/search_engines/search_engine_type.h"
 #include "components/search_engines/search_engines_pref_names.h"
+#include "components/search_engines/search_engines_switches.h"
 #include "components/search_engines/search_terms_data.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data.h"
@@ -628,7 +629,7 @@ void TemplateURLService::RegisterProfilePrefs(
 }
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject> TemplateURLService::GetJavaObject() {
+jni_zero::ScopedJavaLocalRef<jobject> TemplateURLService::GetJavaObject() {
   if (!template_url_service_android_) {
     template_url_service_android_ =
         std::make_unique<TemplateUrlServiceAndroid>(this);
@@ -977,7 +978,8 @@ void TemplateURLService::RegisterExtensionControlledTURL(
     const std::string& keyword,
     const std::string& template_url_string,
     const base::Time& extension_install_time,
-    const bool unscoped_mode_allowed) {
+    const bool unscoped_mode_allowed,
+    const bool is_agent_extension) {
   DCHECK(loaded_);
 
   if (FindTemplateURLForExtension(extension_id,
@@ -994,8 +996,8 @@ void TemplateURLService::RegisterExtensionControlledTURL(
   data.SetKeyword(base::UTF8ToUTF16(keyword));
   data.SetURL(template_url_string);
   Add(std::make_unique<TemplateURL>(data, TemplateURL::OMNIBOX_API_EXTENSION,
-                                    extension_id, extension_install_time,
-                                    false));
+                                    extension_id, extension_install_time, false,
+                                    is_agent_extension));
 }
 
 TemplateURLService::TemplateURLVector TemplateURLService::GetTemplateURLs() {
@@ -1888,7 +1890,8 @@ void TemplateURLService::OnWebDataServiceRequestDone(
   if (default_search_provider_) {
     SearchEngineType engine_type =
         default_search_provider_->GetEngineType(search_terms_data());
-    // Check for search engines types not present in prepopulated_engines.json.
+    // Check for search engines types not present in
+    // third_party/search_engines_data/resources/definitions/prepopulated_engines.json.
     // TODO(https://issues.chromium.org/405167888): Remove this check once it is
     // no longer necessary to track these additional search engine types.
     if (engine_type == SEARCH_ENGINE_OTHER) {
@@ -2871,7 +2874,10 @@ void TemplateURLService::UpdateKeywordSearchTermsForURL(
       // later after iteration.
       // Note: Update() will replace the entry from the container of this
       // iterator, so update here directly will cause an error about it.
-      if (!IsCreatedByExtension(template_url)) {
+      if (!IsCreatedByExtension(template_url) &&
+          !(IsPrepopulatedOrDefaultProviderByPolicy(&template_url) &&
+            base::FeatureList::IsEnabled(
+                switches::kSkipPrepopulatedTemplateURLVisitTimeUpdate))) {
         visited_url = &template_url;
       }
     }

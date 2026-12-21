@@ -4,28 +4,21 @@
 
 #import "ios/chrome/browser/toolbar/coordinator/main_toolbar_coordinator.h"
 
-#import "base/apple/foundation_util.h"
 #import "base/metrics/user_metrics.h"
 #import "base/metrics/user_metrics_action.h"
-#import "components/omnibox/browser/omnibox_pref_names.h"
-#import "components/omnibox/common/omnibox_features.h"
 #import "components/prefs/pref_service.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/browser/banner_promo/model/default_browser_banner_promo_app_agent.h"
 #import "ios/chrome/browser/bubble/model/tab_based_iph_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent_observer_bridge.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h"
-#import "ios/chrome/browser/fullscreen/ui_bundled/fullscreen_ui_updater.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/location_bar_coordinator.h"
 #import "ios/chrome/browser/menu/ui_bundled/browser_action_factory.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
-#import "ios/chrome/browser/orchestrator/ui_bundled/omnibox_focus_orchestrator.h"
-#import "ios/chrome/browser/overlays/model/public/overlay_presentation_context.h"
-#import "ios/chrome/browser/prerender/model/prerender_browser_agent.h"
+#import "ios/chrome/browser/reader_mode/model/reader_mode_browser_agent.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
@@ -33,9 +26,7 @@
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
-#import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
-#import "ios/chrome/browser/shared/model/url/url_util.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/public/commands/activity_service_commands.h"
 #import "ios/chrome/browser/shared/public/commands/actor_overlay_commands.h"
@@ -46,11 +37,8 @@
 #import "ios/chrome/browser/shared/public/commands/find_in_page_commands.h"
 #import "ios/chrome/browser/shared/public/commands/fullscreen_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
-#import "ios/chrome/browser/shared/public/commands/guided_tour_commands.h"
-#import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/location_bar_badge_commands.h"
 #import "ios/chrome/browser/shared/public/commands/new_tab_page_commands.h"
-#import "ios/chrome/browser/shared/public/commands/page_action_menu_entry_point_commands.h"
 #import "ios/chrome/browser/shared/public/commands/popup_menu_commands.h"
 #import "ios/chrome/browser/shared/public/commands/reader_mode_chip_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
@@ -59,6 +47,7 @@
 #import "ios/chrome/browser/shared/public/commands/text_zoom_commands.h"
 #import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
+#import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_button_style.h"
 #import "ios/chrome/browser/shared/ui/elements/vertical_sidebar_view.h"
 #import "ios/chrome/browser/shared/ui/util/layout_guide_names.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
@@ -68,18 +57,12 @@
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/identity_manager_factory.h"
 #import "ios/chrome/browser/toolbar/coordinator/buttons/toolbar_buttons_mediator.h"
+#import "ios/chrome/browser/toolbar/coordinator/content_background_color_mediator.h"
 #import "ios/chrome/browser/toolbar/coordinator/main_toolbar_mediator.h"
 #import "ios/chrome/browser/toolbar/coordinator/toolbar_mediator.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/adaptive_toolbar_view_controller.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/legacy_toolbar_mediator.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/primary_toolbar_coordinator.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/primary_toolbar_view_controller_delegate.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_constants.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_omnibox_consumer.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_type.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_utils.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/secondary_toolbar_coordinator.h"
-#import "ios/chrome/browser/toolbar/legacy/ui_bundled/toolbar_coordinatee.h"
 #import "ios/chrome/browser/toolbar/tab_group/coordinator/tab_group_indicator_coordinator.h"
 #import "ios/chrome/browser/toolbar/tab_group/ui/tab_group_indicator_constants.h"
 #import "ios/chrome/browser/toolbar/ui/buttons/toolbar_button_actions.h"
@@ -92,18 +75,8 @@
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
 #import "ios/chrome/grit/ios_strings.h"
-#import "ios/components/webui/web_ui_url_constants.h"
 #import "ios/web/public/web_state.h"
 #import "ui/base/l10n/l10n_util.h"
-
-namespace layout_state {
-class MainToolbarCoordinatorPassKeyFactory {
- public:
-  static base::PassKey<MainToolbarCoordinatorPassKeyFactory> CreateKey() {
-    return base::PassKey<MainToolbarCoordinatorPassKeyFactory>();
-  }
-};
-}  // namespace layout_state
 
 namespace {
 // Extra vertical spacing when the banner promo is active on split mode.
@@ -175,43 +148,20 @@ UIImage* PadImageWithEdgeStretching(UIImage* snapshot,
     }
   }];
 }
-
-// Helper function to return the domain passkey used to mutate the layout state.
-inline LayoutStateToolbarPassKey PassKey() {
-  return layout_state::MainToolbarCoordinatorPassKeyFactory::CreateKey();
-}
 }  // namespace
 
 @interface MainToolbarCoordinator () <BrowserLayoutStateObserver,
                                       ContextualPanelEntrypointCommands,
                                       FullscreenBrowserAgentObserving,
-                                      GuidedTourCommands,
                                       LocationBarBadgeCommands,
-                                      PageActionMenuEntryPointCommands,
-                                      PrimaryToolbarViewControllerDelegate,
+                                      MainToolbarMediatorDelegate,
                                       ReaderModeChipCommands,
-                                      LegacyToolbarMediatorDelegate,
                                       ToolbarButtonsMediatorDelegate,
                                       ToolbarCommands,
                                       ToolbarMediatorDelegate>
 
 /// Whether this coordinator has been started.
 @property(nonatomic, assign) BOOL started;
-/// Coordinator for the location bar containing the omnibox.
-@property(nonatomic, strong) LocationBarCoordinator* locationBarCoordinator;
-/// Coordinator for the primary toolbar at the top of the screen.
-@property(nonatomic, strong)
-    PrimaryToolbarCoordinator* primaryToolbarCoordinator;
-/// Coordinator for the secondary toolbar at the bottom of the screen.
-@property(nonatomic, strong)
-    SecondaryToolbarCoordinator* secondaryToolbarCoordinator;
-
-/// Mediator observing WebStateList for toolbars.
-@property(nonatomic, strong) LegacyToolbarMediator* legacyToolbarMediator;
-/// Orchestrator for the omnibox focus animation.
-@property(nonatomic, strong) OmniboxFocusOrchestrator* orchestrator;
-/// Whether the omnibox is currently focused.
-@property(nonatomic, assign) BOOL locationBarFocused;
 
 @end
 
@@ -220,24 +170,8 @@ inline LayoutStateToolbarPassKey PassKey() {
   MainToolbarMediator* _mainToolbarMediator;
   // The layout state for the browser.
   __weak BrowserLayoutState* _browserLayoutState;
-  /// Type of toolbar containing the omnibox. Unlike
-  /// `_steadyStateOmniboxPosition`, this tracks the omnibox position at all
-  /// time.
-  ToolbarType _omniboxPosition;
-  /// Type of the toolbar that contains the omnibox when it's not focused. The
-  /// animation of focusing/defocusing the omnibox changes depending on this
-  /// position.
-  ToolbarType _steadyStateOmniboxPosition;
-  //// Indicates whether the focus came from a tap on the NTP's fakebox.
-  BOOL _focusedFromFakebox;
-  /// Indicates whether the fakebox was pinned on last signal to focus from
-  /// the fakebox.
-  BOOL _fakeboxPinned;
-  /// Command handler for showing the IPH.
-  id<HelpCommands> _helpHandler;
   /// Mediator for the state of the toolbars' control buttons, shared by the
-  /// surfaces showing them. Only used by the vertical sidebar in the Legacy
-  /// IA, so only created on iPhone Duo there.
+  /// surfaces showing them.
   ToolbarButtonsMediator* _toolbarButtonsMediator;
   /// Actions of the toolbars' control buttons, shared by the surfaces showing
   /// them.
@@ -245,12 +179,15 @@ inline LayoutStateToolbarPassKey PassKey() {
   /// Vertical sidebar showing the toolbars' control buttons in the system
   /// vertical bar column (iPhone Duo folded), or nil elsewhere.
   VerticalSidebarViewController* _verticalSidebarViewController;
+  /// Mediator tracking the content's background color so the vertical sidebar
+  /// can adapt its style to the brightness underneath it while active. Created
+  /// only on iPhone Duo when `kDuoVerticalSidebarPageColor` is enabled, and
+  /// `nil` elsewhere.
+  ContentBackgroundColorMediator* _contentBackgroundColorMediator;
   /// Top toolbar mediator.
   ToolbarMediator* _topToolbarMediator;
   /// Top toolbar view controller.
   ToolbarViewController* _topToolbarViewController;
-  /// Fullscreen UI Updater for the top toolbar.
-  std::unique_ptr<FullscreenUIUpdater> _topToolbarFullscreenUIUpdater;
   /// Top location bar coordinator.
   LocationBarCoordinator* _topLocationBarCoordinator;
   /// Top text-only location bar coordinator.
@@ -263,30 +200,21 @@ inline LayoutStateToolbarPassKey PassKey() {
   ToolbarViewController* _bottomToolbarViewController;
   /// Observer for fullscreen layout calculations.
   std::unique_ptr<FullscreenBrowserAgentObserverBridge> _fullscreenObserver;
-  std::unique_ptr<FullscreenUIUpdater> _bottomToolbarFullscreenUIUpdater;
   /// Bottom location bar coordinator.
   LocationBarCoordinator* _bottomLocationBarCoordinator;
   /// Bottom text-only location bar coordinator.
   LocationBarCoordinator* _bottomTextOnlyLocationBarCoordinator;
 }
 
+@synthesize baseViewController = _baseViewController;
+
 - (instancetype)initWithBrowser:(Browser*)browser {
   CHECK(browser);
   self = [super initWithBaseViewController:nil browser:browser];
   if (self) {
-    // Initialize both coordinators here as they might be referenced before
-    // `start`.
-    _primaryToolbarCoordinator =
-        [[PrimaryToolbarCoordinator alloc] initWithBrowser:browser];
-    _secondaryToolbarCoordinator =
-        [[SecondaryToolbarCoordinator alloc] initWithBrowser:browser];
-
     [self.browser->GetCommandDispatcher()
         startDispatchingToTarget:self
                      forProtocol:@protocol(ToolbarCommands)];
-
-    _helpHandler =
-        HandlerForProtocol(browser->GetCommandDispatcher(), HelpCommands);
   }
   return self;
 }
@@ -295,175 +223,103 @@ inline LayoutStateToolbarPassKey PassKey() {
   if (self.started) {
     return;
   }
-  // Set a default position, overridden by `setInitialOmniboxPosition` below.
-  _omniboxPosition = ToolbarType::kPrimary;
-  const bool nextIAEnabled = IsChromeNextIaEnabled();
-
   Browser* browser = self.browser;
   _browserLayoutState = browser->GetBrowserLayoutState();
   [_browserLayoutState addObserver:self];
-  [browser->GetCommandDispatcher()
-      startDispatchingToTarget:self
-                   forProtocol:@protocol(FakeboxFocuser)];
-
-  if (IsBestOfAppGuidedTourEnabled() && !nextIAEnabled) {
-    [self.browser->GetCommandDispatcher()
-        startDispatchingToTarget:self
-                     forProtocol:@protocol(GuidedTourCommands)];
-  }
-
-  self.legacyToolbarMediator = [[LegacyToolbarMediator alloc]
-      initWithWebStateList:browser->GetWebStateList()
-               isIncognito:browser->GetProfile()->IsOffTheRecord()];
-  self.legacyToolbarMediator.delegate = self;
 
   _mainToolbarMediator = [[MainToolbarMediator alloc]
-      initWithPrefService:GetApplicationContext()->GetLocalState()
-       browserLayoutState:_browserLayoutState];
+         initWithPrefService:GetApplicationContext()->GetLocalState()
+          browserLayoutState:_browserLayoutState
+                webStateList:browser->GetWebStateList()
+      readerModeBrowserAgent:ReaderModeBrowserAgent::FromBrowser(browser)];
+  _mainToolbarMediator.delegate = self;
   [browser->GetCommandDispatcher()
       startDispatchingToTarget:self
                    forProtocol:@protocol(ReaderModeChipCommands)];
   BOOL isToolbarAtBottom = [self isToolbarPositionBottom];
-  const bool duoVerticalBarSupported = IsDuoVerticalBarSupported();
 
-  // The Legacy toolbars have their own pipeline for their buttons, so only the
-  // vertical sidebar needs this one in the Legacy IA.
-  if (nextIAEnabled || duoVerticalBarSupported) {
-    [self createToolbarButtonsMediatorAndActions];
-  }
+  [self createToolbarButtonsMediatorAndActions];
   // On iPhone Duo, the vertical sidebar shows the control buttons whenever the
   // device is folded, so it's part of the app for its whole lifetime.
-  if (duoVerticalBarSupported) {
+  if (IsDuoVerticalBarSupported()) {
+    // Created with the vertical sidebar when `kDuoVerticalSidebarPageColor` is
+    // enabled, inactive until the sidebar shows. Also created in incognito,
+    // where the clear column reflects the page too.
+    if (IsDuoVerticalSidebarPageColorEnabled()) {
+      _contentBackgroundColorMediator = [[ContentBackgroundColorMediator alloc]
+          initWithWebStateList:browser->GetWebStateList()];
+    }
     _verticalSidebarViewController = [self createVerticalSidebarViewController];
+    _contentBackgroundColorMediator.consumer = _verticalSidebarViewController;
   }
 
-  if (nextIAEnabled) {
-    _topLocationBarCoordinator =
+  _topLocationBarCoordinator =
+      [self createLocationBarCoordinatorActive:!isToolbarAtBottom
+                                   topPosition:YES
+                                      textOnly:NO];
+  if (IsGlassToolbarEnabled()) {
+    _topTextOnlyLocationBarCoordinator =
         [self createLocationBarCoordinatorActive:!isToolbarAtBottom
                                      topPosition:YES
+                                        textOnly:YES];
+  }
+  _topToolbarMediator = [self createToolbarMediatorTopPosition:YES];
+  _topToolbarViewController = [self
+      createToolbarViewControllerForMediator:_topToolbarMediator
+                                 locationBar:_topLocationBarCoordinator
+                         textOnlyLocationBar:_topTextOnlyLocationBarCoordinator
+                                 topPosition:YES];
+  _tabGroupIndicatorCoordinator = [[TabGroupIndicatorCoordinator alloc]
+      initWithBaseViewController:self.baseViewController
+                         browser:browser];
+  _tabGroupIndicatorCoordinator.toolbarHeightDelegate =
+      self.toolbarHeightDelegate;
+  [_tabGroupIndicatorCoordinator start];
+  [_topToolbarMediator
+      setUICurrentlySupportsPromo:!_tabGroupIndicatorCoordinator.viewVisible];
+  [_topToolbarViewController
+      setTabGroupIndicatorView:_tabGroupIndicatorCoordinator.view];
+
+  _fullscreenObserver = std::make_unique<FullscreenBrowserAgentObserverBridge>(
+      self, FullscreenBrowserAgent::FromBrowser(browser));
+
+  if (!IsLocationBarPerformanceImprovementsEnabled() ||
+      IsBottomOmniboxAvailable()) {
+    _bottomLocationBarCoordinator =
+        [self createLocationBarCoordinatorActive:isToolbarAtBottom
+                                     topPosition:NO
                                         textOnly:NO];
     if (IsGlassToolbarEnabled()) {
-      _topTextOnlyLocationBarCoordinator =
-          [self createLocationBarCoordinatorActive:!isToolbarAtBottom
-                                       topPosition:YES
-                                          textOnly:YES];
-    }
-    _topToolbarMediator = [self createToolbarMediatorTopPosition:YES];
-    _topToolbarViewController =
-        [self createToolbarViewControllerForMediator:_topToolbarMediator
-                                         locationBar:_topLocationBarCoordinator
-                                 textOnlyLocationBar:
-                                     _topTextOnlyLocationBarCoordinator
-                                         topPosition:YES];
-    _tabGroupIndicatorCoordinator = [[TabGroupIndicatorCoordinator alloc]
-        initWithBaseViewController:self.baseViewController
-                           browser:browser];
-    _tabGroupIndicatorCoordinator.toolbarHeightDelegate =
-        self.toolbarHeightDelegate;
-    [_tabGroupIndicatorCoordinator start];
-    [_topToolbarMediator
-        setUICurrentlySupportsPromo:!_tabGroupIndicatorCoordinator.viewVisible];
-    [_topToolbarViewController
-        setTabGroupIndicatorView:_tabGroupIndicatorCoordinator.view];
-
-    if (!IsFullscreenRefactoringEnabled()) {
-      _topToolbarFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-          FullscreenController::FromBrowser(browser),
-          _topToolbarViewController);
-    } else {
-      _fullscreenObserver =
-          std::make_unique<FullscreenBrowserAgentObserverBridge>(
-              self, FullscreenBrowserAgent::FromBrowser(browser));
-    }
-
-    if (!IsLocationBarPerformanceImprovementsEnabled() ||
-        IsBottomOmniboxAvailable()) {
-      _bottomLocationBarCoordinator =
+      _bottomTextOnlyLocationBarCoordinator =
           [self createLocationBarCoordinatorActive:isToolbarAtBottom
                                        topPosition:NO
-                                          textOnly:NO];
-      if (IsGlassToolbarEnabled()) {
-        _bottomTextOnlyLocationBarCoordinator =
-            [self createLocationBarCoordinatorActive:isToolbarAtBottom
-                                         topPosition:NO
-                                            textOnly:YES];
-      }
+                                          textOnly:YES];
     }
-    _bottomToolbarMediator = [self createToolbarMediatorTopPosition:NO];
-    _bottomToolbarViewController = [self
-        createToolbarViewControllerForMediator:_bottomToolbarMediator
-                                   locationBar:_bottomLocationBarCoordinator
-                           textOnlyLocationBar:
-                               _bottomTextOnlyLocationBarCoordinator
-                                   topPosition:NO];
-    if (!IsFullscreenRefactoringEnabled()) {
-      _bottomToolbarFullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
-          FullscreenController::FromBrowser(browser),
-          _bottomToolbarViewController);
-    }
-
-    LayoutGuideCenter* layoutGuideCenter = LayoutGuideCenterForBrowser(browser);
-    [layoutGuideCenter referenceView:_topToolbarViewController.view
-                           underName:kPrimaryToolbarGuide];
-    [layoutGuideCenter
-        referenceView:_topLocationBarCoordinator.locationBarViewController.view
-            underName:kTopOmniboxGuide];
-    [layoutGuideCenter referenceView:_bottomToolbarViewController.view
-                           underName:kSecondaryToolbarGuide];
-
-    [self.browser->GetCommandDispatcher()
-        startDispatchingToTarget:self
-                     forProtocol:@protocol(ContextualPanelEntrypointCommands)];
-    [self.browser->GetCommandDispatcher()
-        startDispatchingToTarget:self
-                     forProtocol:@protocol(LocationBarBadgeCommands)];
-    if (IsPageActionMenuEnabled()) {
-      [browser->GetCommandDispatcher()
-          startDispatchingToTarget:self
-                       forProtocol:@protocol(PageActionMenuEntryPointCommands)];
-    }
-    [self updateLayoutForToolbarPosition:_browserLayoutState.toolbarPosition];
-    self.started = YES;
-    return;
   }
+  _bottomToolbarMediator = [self createToolbarMediatorTopPosition:NO];
+  _bottomToolbarViewController =
+      [self createToolbarViewControllerForMediator:_bottomToolbarMediator
+                                       locationBar:_bottomLocationBarCoordinator
+                               textOnlyLocationBar:
+                                   _bottomTextOnlyLocationBarCoordinator
+                                       topPosition:NO];
 
-  self.locationBarCoordinator =
-      [[LocationBarCoordinator alloc] initWithBrowser:browser];
-  self.locationBarCoordinator.delegate = self.omniboxFocusDelegate;
-  self.locationBarCoordinator.popupPresenterDelegate =
-      self.popupPresenterDelegate;
-  [self.locationBarCoordinator start];
+  LayoutGuideCenter* layoutGuideCenter = LayoutGuideCenterForBrowser(browser);
+  [layoutGuideCenter referenceView:_topToolbarViewController.view
+                         underName:kPrimaryToolbarGuide];
+  [layoutGuideCenter
+      referenceView:_topLocationBarCoordinator.locationBarViewController.view
+          underName:kTopOmniboxGuide];
+  [layoutGuideCenter referenceView:_bottomToolbarViewController.view
+                         underName:kSecondaryToolbarGuide];
 
-  self.primaryToolbarCoordinator.viewControllerDelegate = self;
-  self.primaryToolbarCoordinator.toolbarHeightDelegate =
-      self.toolbarHeightDelegate;
-  [self.primaryToolbarCoordinator start];
-  self.secondaryToolbarCoordinator.toolbarHeightDelegate =
-      self.toolbarHeightDelegate;
-  [self.secondaryToolbarCoordinator start];
-
-  self.orchestrator = [[OmniboxFocusOrchestrator alloc] init];
-  [self updateOrchestratorAnimatee];
-
-  if (IsBottomOmniboxAvailable()) {
-    [self.legacyToolbarMediator setInitialOmniboxPosition];
-  } else {
-    [self.primaryToolbarCoordinator
-        setLocationBarViewController:self.locationBarCoordinator
-                                         .locationBarViewController];
-  }
-
-  // Force the initial layout setup to ensure the view hierarchy is constructed
-  // and the location bar view is loaded before setting up the command
-  // dispatchers.
+  [self.browser->GetCommandDispatcher()
+      startDispatchingToTarget:self
+                   forProtocol:@protocol(ContextualPanelEntrypointCommands)];
+  [self.browser->GetCommandDispatcher()
+      startDispatchingToTarget:self
+                   forProtocol:@protocol(LocationBarBadgeCommands)];
   [self updateLayoutForToolbarPosition:_browserLayoutState.toolbarPosition];
-
-  if (IsPageActionMenuEnabled()) {
-    [self.locationBarCoordinator setPageActionMenuEntryPointDispatcher];
-  }
-
-  [self updateToolbarsLayout];
-
   self.started = YES;
 }
 
@@ -475,52 +331,31 @@ inline LayoutStateToolbarPassKey PassKey() {
   [_toolbarButtonsMediator disconnect];
   _toolbarButtonsMediator = nil;
   _toolbarButtonActions = nil;
+  [_contentBackgroundColorMediator disconnect];
+  _contentBackgroundColorMediator = nil;
   _verticalSidebarViewController = nil;
 
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarMediator disconnect];
-    _topToolbarMediator = nil;
-    [_topLocationBarCoordinator stop];
-    _topLocationBarCoordinator = nil;
-    [_topTextOnlyLocationBarCoordinator stop];
-    _topTextOnlyLocationBarCoordinator = nil;
-    _topToolbarViewController = nil;
-    _fullscreenObserver = nullptr;
-    _topToolbarFullscreenUIUpdater = nullptr;
+  [_topToolbarMediator disconnect];
+  _topToolbarMediator = nil;
+  [_topLocationBarCoordinator stop];
+  _topLocationBarCoordinator = nil;
+  [_topTextOnlyLocationBarCoordinator stop];
+  _topTextOnlyLocationBarCoordinator = nil;
+  _topToolbarViewController = nil;
+  _fullscreenObserver = nullptr;
 
-    [_tabGroupIndicatorCoordinator stop];
+  [_tabGroupIndicatorCoordinator stop];
 
-    [_bottomToolbarMediator disconnect];
-    _bottomToolbarMediator = nil;
-    [_bottomLocationBarCoordinator stop];
-    _bottomLocationBarCoordinator = nil;
-    [_bottomTextOnlyLocationBarCoordinator stop];
-    _bottomTextOnlyLocationBarCoordinator = nil;
-    _bottomToolbarViewController = nil;
-    _bottomToolbarFullscreenUIUpdater = nullptr;
-  }
-
-  self.orchestrator.editViewAnimatee = nil;
-  self.orchestrator.locationBarAnimatee = nil;
-  self.orchestrator = nil;
-
-  [self.primaryToolbarCoordinator stop];
-  self.primaryToolbarCoordinator.viewControllerDelegate = nil;
-  self.primaryToolbarCoordinator = nil;
-
-  [self.secondaryToolbarCoordinator stop];
-  self.secondaryToolbarCoordinator = nil;
-
-  [self.locationBarCoordinator stop];
-  self.locationBarCoordinator.popupPresenterDelegate = nil;
-  self.locationBarCoordinator = nil;
-
-  [self.legacyToolbarMediator disconnect];
-  self.legacyToolbarMediator.omniboxConsumer = nil;
-  self.legacyToolbarMediator.delegate = nil;
-  self.legacyToolbarMediator = nil;
+  [_bottomToolbarMediator disconnect];
+  _bottomToolbarMediator = nil;
+  [_bottomLocationBarCoordinator stop];
+  _bottomLocationBarCoordinator = nil;
+  [_bottomTextOnlyLocationBarCoordinator stop];
+  _bottomTextOnlyLocationBarCoordinator = nil;
+  _bottomToolbarViewController = nil;
 
   [_mainToolbarMediator disconnect];
+  _mainToolbarMediator.delegate = nil;
   _mainToolbarMediator = nil;
 
   [_browserLayoutState removeObserver:self];
@@ -531,35 +366,16 @@ inline LayoutStateToolbarPassKey PassKey() {
 
 #pragma mark - Public
 
-- (UIViewController*)baseViewController {
-  return self.primaryToolbarCoordinator.baseViewController;
-}
-
-- (void)setBaseViewController:(UIViewController*)baseViewController {
-  self.primaryToolbarCoordinator.baseViewController = baseViewController;
-  self.secondaryToolbarCoordinator.baseViewController = baseViewController;
-}
-
 - (UIViewController*)verticalSidebarViewController {
   return _verticalSidebarViewController;
 }
 
 - (UIViewController*)primaryToolbarViewController {
-  if (IsChromeNextIaEnabled()) {
-    return _topToolbarViewController;
-  }
-  return self.primaryToolbarCoordinator.viewController;
+  return _topToolbarViewController;
 }
 
 - (UIViewController*)secondaryToolbarViewController {
-  if (IsChromeNextIaEnabled()) {
-    return _bottomToolbarViewController;
-  }
-  return self.secondaryToolbarCoordinator.viewController;
-}
-
-- (UIView*)shareButton {
-  return self.primaryToolbarCoordinator.shareButton;
+  return _bottomToolbarViewController;
 }
 
 - (void)setVerticalSidebarActive:(BOOL)active {
@@ -573,13 +389,6 @@ inline LayoutStateToolbarPassKey PassKey() {
   // releases them before the toolbars show their buttons again.
   if (active) {
     [self setToolbarControlButtonsHiddenForVerticalSidebar:YES];
-    if (!IsChromeNextIaEnabled()) {
-      // The Legacy toolbar's hidden share button may have released the share
-      // guide, which the omnibox's share button, shown while folded, takes
-      // back. The Next IA toolbar hides its share button whenever the omnibox
-      // shows one, so the guide is never contested there.
-      [self.locationBarCoordinator updateShareButtonGuide];
-    }
     // Activating the sidebar loads its view, so it must happen before the
     // sidebar is synced as a consumer.
     sidebar.active = YES;
@@ -589,6 +398,7 @@ inline LayoutStateToolbarPassKey PassKey() {
     [self setToolbarControlButtonsHiddenForVerticalSidebar:NO];
     [_toolbarButtonsMediator removeConsumer:sidebar];
   }
+  _contentBackgroundColorMediator.active = active;
 }
 
 - (void)setVerticalSidebarOuterEdge:(UIRectEdge)outerEdge {
@@ -604,18 +414,6 @@ inline LayoutStateToolbarPassKey PassKey() {
     return;
   }
 
-  // Please note, this notion of isLoading is slightly different from WebState's
-  // IsLoading().
-  BOOL isToolbarLoading =
-      webState->IsLoading() &&
-      !webState->GetLastCommittedURL().SchemeIs(kChromeUIScheme);
-
-  if (self.isLoadingPrerenderer && isToolbarLoading) {
-    for (id<ToolbarCoordinatee> coordinator in self.coordinators) {
-      [coordinator showPrerenderingAnimation];
-    }
-  }
-
   id<FindInPageCommands> findInPageCommandsHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), FindInPageCommands);
   [findInPageCommandsHandler showFindUIIfActive];
@@ -623,37 +421,6 @@ inline LayoutStateToolbarPassKey PassKey() {
   id<TextZoomCommands> textZoomCommandsHandler = HandlerForProtocol(
       self.browser->GetCommandDispatcher(), TextZoomCommands);
   [textZoomCommandsHandler showTextZoomUIIfActive];
-
-  BOOL isNTP = IsVisibleURLNewTabPage(webState);
-  BOOL isOffTheRecord = self.isOffTheRecord;
-  BOOL canShowTabStrip = CanShowTabStrip(self.traitEnvironment);
-
-  if (!IsChromeNextIaEnabled()) {
-    // Hide the toolbar when displaying content suggestions without the tab
-    // strip, without the focused omnibox, only when in split toolbar mode.
-    BOOL hideToolbar = isNTP && !isOffTheRecord && ![self inEditState] &&
-                       !canShowTabStrip &&
-                       IsSplitToolbarMode(self.traitEnvironment);
-
-    self.primaryToolbarViewController.view.hidden = hideToolbar;
-  }
-}
-
-- (void)updateToolbarPositionForActiveBrowser {
-  if (IsChromeNextIaEnabled()) {
-    return;
-  }
-  [self.legacyToolbarMediator setInitialOmniboxPosition];
-}
-
-- (BOOL)isLoadingPrerenderer {
-  if (!_started) {
-    return NO;
-  }
-
-  PrerenderBrowserAgent* prerenderBrowserAgent =
-      PrerenderBrowserAgent::FromBrowser(self.browser);
-  return prerenderBrowserAgent && prerenderBrowserAgent->IsInsertingPrerender();
 }
 
 - (void)setToolbarHeightDelegate:(id<ToolbarHeightDelegate>)delegate {
@@ -662,534 +429,212 @@ inline LayoutStateToolbarPassKey PassKey() {
   _bottomToolbarViewController.toolbarHeightDelegate = delegate;
 }
 
-#pragma mark Omnibox and LocationBar
-
-- (void)transitionToLocationBarFocusedState:(BOOL)focused
-                                 completion:(ProceduralBlock)completion {
-  CHECK(!IsChromeNextIaEnabled());
-  // Disable infobarBanner overlays when focusing the omnibox as they overlap
-  // with primary toolbar.
-  OverlayPresentationContext* infobarBannerContext =
-      OverlayPresentationContext::FromBrowser(self.browser,
-                                              OverlayModality::kInfobarBanner);
-  if (infobarBannerContext) {
-    infobarBannerContext->SetUIDisabled(focused);
-  }
-
-  if (self.traitEnvironment.traitCollection.verticalSizeClass ==
-      UIUserInterfaceSizeClassUnspecified) {
-    return;
-  }
-  [self.legacyToolbarMediator locationBarFocusChangedTo:focused];
-
-  BOOL animateTransition =
-      (_steadyStateOmniboxPosition == ToolbarType::kPrimary);
-
-  BOOL toolbarExpanded = focused && !CanShowTabStrip(self.traitEnvironment);
-  [self.orchestrator transitionToStateOmniboxFocused:focused
-                                     toolbarExpanded:toolbarExpanded
-                                             trigger:[self omniboxFocusTrigger]
-                                            animated:animateTransition
-                                          completion:completion];
-
-  [self.primaryToolbarCoordinator.viewController setLocationBarFocused:focused];
-  [self.secondaryToolbarCoordinator.viewController
-      setLocationBarFocused:focused];
-  self.locationBarFocused = focused;
-}
-
-- (BOOL)isOmniboxFirstResponder {
-  CHECK(!IsChromeNextIaEnabled());
-  return [self.locationBarCoordinator isOmniboxFirstResponder];
-}
-
-- (BOOL)showingOmniboxPopup {
-  CHECK(!IsChromeNextIaEnabled());
-  return [self.locationBarCoordinator showingOmniboxPopup];
-}
-
-- (void)setBottomOmniboxOffsetForPopup:(CGFloat)bottomOffset {
-  [self.legacyToolbarMediator setBottomOmniboxOffsetForPopup:bottomOffset];
-}
-
 #pragma mark ToolbarHeightProviding
 
 - (CGFloat)collapsedPrimaryToolbarHeight {
-  if (IsChromeNextIaEnabled()) {
-    if ([self isToolbarHidden:_topToolbarViewController.view]) {
-      // TODO(crbug.com/40279063): Find out why primary toolbar height cannot be
-      // zero. This is a temporary fix for the pdf bug.
-      return IsFullscreenRefactoringEnabled() ? 0.0 : 1.0;
-    }
-    if ([self isToolbarPositionBottom]) {
-      // TODO(crbug.com/40279063): Find out why primary toolbar height cannot be
-      // zero. This is a temporary fix for the pdf bug.
-      return IsFullscreenRefactoringEnabled() ? 0 : 1;
-    }
-    if (CanShowTabStrip(self.traitEnvironment)) {
-      return kTopToolbarIPadHeightFullscreen;
-    }
-    if (IsGlassToolbarEnabled()) {
-      return kGlassCollapsedHeight + 2 * kGlassFullscreenMargin;
-    }
-    if (!IsSplitToolbarMode(self.traitEnvironment)) {
+  if ([self isToolbarHidden:_topToolbarViewController.view]) {
+    return 0.0;
+  }
+  if ([self isToolbarPositionBottom]) {
+    return 0;
+  }
+  if (CanShowTabStrip(self.traitEnvironment)) {
+    // `kTopToolbarIPadHeightFullscreen` assumes the status bar safe area
+    // gives the collapsed location bar room above the toolbar. In the
+    // status band (iPhone Duo unfolded), fullscreen collapses the band and
+    // hides the status bar, so the toolbar collapses to the top of the
+    // screen and needs the full collapsed height.
+    if (_browserLayoutState.statusBandActive) {
       return kToolbarHeightFullscreen;
     }
-    return kTopToolbarIPhonePortraitHeightFullscreen;
+    return kTopToolbarIPadHeightFullscreen;
   }
-  if (_omniboxPosition == ToolbarType::kSecondary) {
-    // TODO(crbug.com/40279063): Find out why primary toolbar height cannot be
-    // zero. This is a temporary fix for the pdf bug.
-    return IsFullscreenRefactoringEnabled() ? 0.0 : 1.0;
+  if (IsGlassToolbarEnabled()) {
+    return kGlassCollapsedHeight + 2 * kGlassFullscreenMargin;
   }
-
-  return ToolbarCollapsedHeight(
-      self.traitEnvironment.traitCollection.preferredContentSizeCategory);
+  if (ShouldHaveFullHeightTopToolbar(self.traitEnvironment)) {
+    return kToolbarHeightFullscreen;
+  }
+  return kTopToolbarIPhonePortraitHeightFullscreen;
 }
 
 - (CGFloat)expandedPrimaryToolbarHeight {
-  if (IsChromeNextIaEnabled()) {
-    if ([self isToolbarHidden:_topToolbarViewController.view]) {
-      // TODO(crbug.com/40279063): Find out why primary toolbar height cannot be
-      // zero. This is a temporary fix for the pdf bug.
-      return IsFullscreenRefactoringEnabled() ? 0.0 : 1.0;
-    }
-    BOOL isOmniboxInBottomPosition = [self isToolbarPositionBottom];
-    CGFloat height = 0;
-    if (_tabGroupIndicatorCoordinator.viewVisible) {
-      height += kTabGroupIndicatorHeight;
-      if (isOmniboxInBottomPosition) {
-        height -= kTopToolbarUnsplitMargin;
-      }
-    }
-    if (_topToolbarViewController.bannerPromoVisible) {
-      height += kToolbarPromoBannerHeight;
-      if (IsSplitToolbarMode(_topToolbarViewController) &&
-          !isOmniboxInBottomPosition) {
-        height += kBannerPromoVerticalSpacing;
-      }
-    }
+  if ([self isToolbarHidden:_topToolbarViewController.view]) {
+    return 0.0;
+  }
+  BOOL isOmniboxInBottomPosition = [self isToolbarPositionBottom];
+  CGFloat height = 0;
+  if (_tabGroupIndicatorCoordinator.viewVisible) {
+    height += kTabGroupIndicatorHeight;
     if (isOmniboxInBottomPosition) {
-      // TODO(crbug.com/40279063): Find out why primary toolbar height cannot be
-      // zero. This is a temporary fix for the pdf bug.
-      if (IsFullscreenRefactoringEnabled()) {
-        return height;
-      } else {
-        return height > 0 ? height : 1;
-      }
+      height -= kTopToolbarUnsplitMargin;
     }
-    if (IsGlassToolbarEnabled()) {
-      return height + kGlassExpandedHeight + 2 * kGlassToolbarMargin;
-    }
-    if (ShouldHaveFullHeightTopToolbar(self.traitEnvironment)) {
-      return height + kToolbarHeight;
-    }
-    return height + kTopToolbarIPhonePortraitHeight;
   }
-  CGFloat height =
-      self.primaryToolbarViewController.view.intrinsicContentSize.height;
-  if (!IsSplitToolbarMode(self.traitEnvironment) ||
-      CanShowTabStrip(self.traitEnvironment)) {
-    // When the adaptive toolbar is unsplit or the tab strip is visible, add a
-    // margin.
-    height += kTopToolbarUnsplitMargin;
+  if (_topToolbarViewController.bannerPromoVisible) {
+    height += kToolbarPromoBannerHeight;
+    if (!ShouldHaveFullHeightTopToolbar(_topToolbarViewController) &&
+        !isOmniboxInBottomPosition) {
+      height += kBannerPromoVerticalSpacing;
+    }
   }
-  return height;
+  if (isOmniboxInBottomPosition) {
+    return height;
+  }
+  if (IsGlassToolbarEnabled()) {
+    return height + kGlassExpandedHeight + 2 * kGlassToolbarMargin;
+  }
+  if (ShouldHaveFullHeightTopToolbar(self.traitEnvironment)) {
+    return height + kToolbarHeight;
+  }
+  return height + kTopToolbarIPhonePortraitHeight;
 }
 
 - (CGFloat)collapsedSecondaryToolbarHeight {
-  if (IsChromeNextIaEnabled()) {
-    if ([self isToolbarHidden:_bottomToolbarViewController.view]) {
-      return 0.0;
-    }
-    if ([self isToolbarPositionBottom]) {
-      if (self.browser->GetSceneState().layoutState.appBarPosition ==
-          AppBarPosition::kBottom) {
-        return ToolbarCollapsedHeight(
-            self.traitEnvironment.traitCollection.preferredContentSizeCategory);
-      }
-      if (IsGlassToolbarEnabled()) {
-        return kGlassCollapsedHeight + 2 * kGlassFullscreenMargin;
-      }
-      return kToolbarHeightFullscreen;
-    }
+  if ([self isToolbarHidden:_bottomToolbarViewController.view]) {
     return 0.0;
   }
-  if (_omniboxPosition == ToolbarType::kSecondary) {
+  if (![self isToolbarPositionBottom]) {
+    return 0.0;
+  }
+  if (self.browser->GetSceneState().layoutState.appBarPosition ==
+      AppBarPosition::kBottom) {
     return ToolbarCollapsedHeight(
         self.traitEnvironment.traitCollection.preferredContentSizeCategory);
   }
-  return 0.0;
+  if (IsGlassToolbarEnabled()) {
+    return kGlassCollapsedHeight + 2 * kGlassFullscreenMargin;
+  }
+  return kToolbarHeightFullscreen;
 }
 
 - (CGFloat)expandedSecondaryToolbarHeight {
-  if (IsChromeNextIaEnabled()) {
-    if ([self isToolbarHidden:_bottomToolbarViewController.view]) {
-      return 0.0;
-    }
-    if ([self isToolbarPositionBottom]) {
-      if (IsGlassToolbarEnabled()) {
-        return kGlassExpandedHeight + 2 * kGlassToolbarMargin;
-      }
-      return kToolbarHeight;
-    }
+  if ([self isToolbarHidden:_bottomToolbarViewController.view]) {
     return 0.0;
   }
-  if (!IsSplitToolbarMode(self.traitEnvironment)) {
+  if (![self isToolbarPositionBottom]) {
     return 0.0;
   }
-  CGFloat height =
-      self.secondaryToolbarViewController.view.intrinsicContentSize.height;
-  if (_omniboxPosition == ToolbarType::kSecondary) {
-    height += ToolbarExpandedHeight(
-        self.traitEnvironment.traitCollection.preferredContentSizeCategory);
+  if (IsGlassToolbarEnabled()) {
+    return kGlassExpandedHeight + 2 * kGlassToolbarMargin;
   }
-  return height;
-}
-
-#pragma mark - FakeboxFocuser
-
-- (void)focusOmniboxFromFakebox:(BOOL)fromFakebox
-                            pinned:(BOOL)pinned
-    fakeboxButtonsSnapshotProvider:
-        (id<FakeboxButtonsSnapshotProvider>)provider {
-  CHECK(!IsChromeNextIaEnabled());
-  _focusedFromFakebox = fromFakebox;
-  _fakeboxPinned = pinned;
-  [self.locationBarCoordinator setFakeboxButtonsSnapshotProvider:provider];
-  [self.locationBarCoordinator focusOmniboxFromFakebox];
-}
-
-- (void)onFakeboxBlur {
-  CHECK(!IsChromeNextIaEnabled());
-  // Hide the toolbar if the NTP is currently displayed.
-  web::WebState* webState =
-      self.browser->GetWebStateList()->GetActiveWebState();
-  if (webState && IsVisibleURLNewTabPage(webState)) {
-    self.primaryToolbarViewController.view.hidden =
-        IsSplitToolbarMode(self.traitEnvironment) &&
-        !CanShowTabStrip(self.traitEnvironment);
-  }
-}
-
-- (void)onFakeboxAnimationComplete {
-  CHECK(!IsChromeNextIaEnabled());
-  self.primaryToolbarViewController.view.hidden = NO;
+  return kToolbarHeight;
 }
 
 #pragma mark - NewTabPageControllerDelegate
 
 - (void)setScrollProgressForTabletOmnibox:(CGFloat)progress {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController setNTPScrollProgress:progress];
-    [_bottomToolbarViewController setNTPScrollProgress:progress];
-    return;
-  }
-
-  for (id<NewTabPageControllerDelegate> coordinator in self.coordinators) {
-    [coordinator setScrollProgressForTabletOmnibox:progress];
-  }
-}
-
-- (UIResponder<UITextInput>*)fakeboxScribbleForwardingTarget {
-  return self.locationBarCoordinator.omniboxScribbleForwardingTarget;
-}
-
-#pragma mark - OmniboxStateProvider
-
-- (BOOL)isOmniboxFocused {
-  CHECK(!IsChromeNextIaEnabled());
-  return [self.locationBarCoordinator isOmniboxFocused];
+  [_topToolbarViewController setNTPScrollProgress:progress];
+  [_bottomToolbarViewController setNTPScrollProgress:progress];
 }
 
 #pragma mark - PopupMenuUIUpdating
 
 - (void)updateUIForOverflowMenuIPHDisplayed {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController updateUIForOverflowMenuIPHDisplayed];
-    [_bottomToolbarViewController updateUIForOverflowMenuIPHDisplayed];
-  }
-  for (id<ToolbarCoordinatee> coordinator in self.coordinators) {
-    [coordinator.popupMenuUIUpdater updateUIForOverflowMenuIPHDisplayed];
-  }
-  [_verticalSidebarViewController updateUIForOverflowMenuIPHDisplayed];
+  [_topToolbarViewController updateUIForOverflowMenuIPHDisplayed];
+  [_bottomToolbarViewController updateUIForOverflowMenuIPHDisplayed];
 }
 
 - (void)updateUIForIPHDismissed {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController updateUIForIPHDismissed];
-    [_bottomToolbarViewController updateUIForIPHDismissed];
-  }
-  for (id<ToolbarCoordinatee> coordinator in self.coordinators) {
-    [coordinator.popupMenuUIUpdater updateUIForIPHDismissed];
-  }
-  [_verticalSidebarViewController updateUIForIPHDismissed];
+  [_topToolbarViewController updateUIForIPHDismissed];
+  [_bottomToolbarViewController updateUIForIPHDismissed];
 }
 
 - (void)setOverflowMenuBlueDot:(BOOL)hasBlueDot {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController setOverflowMenuBlueDot:hasBlueDot];
-    [_bottomToolbarViewController setOverflowMenuBlueDot:hasBlueDot];
-    [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                        NewTabPageCommands) setNTPBlueDotVisible:hasBlueDot];
-  }
-  for (id<ToolbarCoordinatee> coordinator in self.coordinators) {
-    [coordinator.popupMenuUIUpdater setOverflowMenuBlueDot:hasBlueDot];
-  }
-  [_verticalSidebarViewController setOverflowMenuBlueDot:hasBlueDot];
-}
-
-#pragma mark - PrimaryToolbarViewControllerDelegate
-
-- (void)viewControllerTraitCollectionDidChange:
-    (UITraitCollection*)previousTraitCollection {
-  CHECK(!IsChromeNextIaEnabled());
-  if (!_started) {
-    return;
-  }
-  [self updateToolbarsLayout];
-}
-
-- (void)close {
-  CHECK(!IsChromeNextIaEnabled());
-  if (self.locationBarFocused) {
-    id<SceneCommands> sceneHandler =
-        HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-    [sceneHandler dismissModalDialogsWithCompletion:nil];
-  }
-}
-
-- (void)locationBarExpandedInViewController:
-    (PrimaryToolbarViewController*)viewController {
-  CHECK(!IsChromeNextIaEnabled());
-  // Do nothing.
-}
-- (void)locationBarContractedInViewController:
-    (PrimaryToolbarViewController*)viewController {
-  CHECK(!IsChromeNextIaEnabled());
-  // Do nothing.
-}
-
-- (void)viewController:(PrimaryToolbarViewController*)viewController
-    tabGroupIndicatorVisibilityUpdated:(BOOL)visible {
-  CHECK(!IsChromeNextIaEnabled());
-  // Do nothing.
+  [_topToolbarViewController setOverflowMenuBlueDot:hasBlueDot];
+  [_bottomToolbarViewController setOverflowMenuBlueDot:hasBlueDot];
+  [HandlerForProtocol(self.browser->GetCommandDispatcher(), NewTabPageCommands)
+      setNTPBlueDotVisible:hasBlueDot];
 }
 
 #pragma mark - SideSwipeToolbarInteracting
 
 - (BOOL)isInsideToolbar:(CGPoint)point {
-  if (IsChromeNextIaEnabled()) {
-    return
-        [self isPoint:point insideViewController:_topToolbarViewController] ||
-        [self isPoint:point insideViewController:_bottomToolbarViewController];
-  }
-  for (id<ToolbarCoordinatee> coordinator in self.coordinators) {
-    if ([self isPoint:point
-            insideViewController:[coordinator viewController]]) {
-      return YES;
-    }
-  }
-  return NO;
+  return [self isPoint:point insideViewController:_topToolbarViewController] ||
+         [self isPoint:point insideViewController:_bottomToolbarViewController];
 }
 
 #pragma mark - SideSwipeToolbarSnapshotProviding
 
 - (UIImage*)toolbarSideSwipeSnapshotForWebState:(web::WebState*)webState
                                 withToolbarType:(ToolbarType)toolbarType {
-  if (IsChromeNextIaEnabled()) {
-    ToolbarViewController* toolbar;
-    ToolbarMediator* mediator;
-    switch (toolbarType) {
-      case ToolbarType::kPrimary:
-        toolbar = _topToolbarViewController;
-        mediator = _topToolbarMediator;
-        break;
-      case ToolbarType::kSecondary:
-        toolbar = _bottomToolbarViewController;
-        mediator = _bottomToolbarMediator;
-        break;
-    }
-
-    [mediator updateConsumerWithWebState:webState];
-    // Does nothing if `toolbar` doesn't show the button state (i.e. doesn't
-    // have the omnibox).
-    [_toolbarButtonsMediator updateConsumer:toolbar
-                               withWebState:webState
-                                   animated:NO];
-
-    UIView* toolbarView = toolbar.view;
-    // The toolbar must be in the view hierarchy to be snapshotted.
-    if (!toolbarView.window) {
-      return nil;
-    }
-    UIImage* toolbarSnapshot = CaptureViewWithOption(
-        toolbarView, toolbarView.window.screen.scale, kClientSideRendering);
-
-    // If the toolbar doesn't span the full width of the window (e.g. because of
-    // the App Bar in landscape), pad the snapshot so it matches the full screen
-    // width.
-    CGFloat windowWidth = toolbarView.window.bounds.size.width;
-    CGFloat toolbarHeight = toolbarView.bounds.size.height;
-    if (toolbarSnapshot && toolbarView.bounds.size.width < windowWidth &&
-        toolbarHeight > 0) {
-      CGRect imageRect = [toolbarView convertRect:toolbarView.bounds
-                                           toView:toolbarView.window];
-      toolbarSnapshot = PadImageWithEdgeStretching(
-          toolbarSnapshot, imageRect.origin.x, windowWidth);
-    }
-
-    web::WebState* activeWebState =
-        self.browser->GetWebStateList()->GetActiveWebState();
-    [mediator updateConsumerWithWebState:activeWebState];
-    [_toolbarButtonsMediator updateConsumer:toolbar
-                               withWebState:activeWebState
-                                   animated:NO];
-
-    return toolbarSnapshot;
+  ToolbarViewController* toolbar;
+  ToolbarMediator* mediator;
+  switch (toolbarType) {
+    case ToolbarType::kPrimary:
+      toolbar = _topToolbarViewController;
+      mediator = _topToolbarMediator;
+      break;
+    case ToolbarType::kSecondary:
+      toolbar = _bottomToolbarViewController;
+      mediator = _bottomToolbarMediator;
+      break;
   }
 
-  AdaptiveToolbarCoordinator* adaptiveToolbarCoordinator =
-      [self coordinatorWithToolbarType:toolbarType];
+  [mediator updateConsumerWithWebState:webState];
+  // Does nothing if `toolbar` doesn't show the button state (i.e. doesn't
+  // have the omnibox).
+  [_toolbarButtonsMediator updateConsumer:toolbar withWebState:webState];
 
-  [adaptiveToolbarCoordinator updateToolbarForSideSwipeSnapshot:webState];
-
-  UIView* toolbarView = adaptiveToolbarCoordinator.viewController.view;
+  UIView* toolbarView = toolbar.view;
   // The toolbar must be in the view hierarchy to be snapshotted.
   if (!toolbarView.window) {
     return nil;
   }
   UIImage* toolbarSnapshot = CaptureViewWithOption(
-      toolbarView, toolbarView.traitCollection.displayScale,
-      kClientSideRendering);
+      toolbarView, toolbarView.window.screen.scale, kClientSideRendering);
 
-  [adaptiveToolbarCoordinator resetToolbarAfterSideSwipeSnapshot];
+  // If the toolbar doesn't span the full width of the window (e.g. because of
+  // the App Bar in landscape), pad the snapshot so it matches the full screen
+  // width.
+  CGFloat windowWidth = toolbarView.window.bounds.size.width;
+  CGFloat toolbarHeight = toolbarView.bounds.size.height;
+  if (toolbarSnapshot && toolbarView.bounds.size.width < windowWidth &&
+      toolbarHeight > 0) {
+    CGRect imageRect = [toolbarView convertRect:toolbarView.bounds
+                                         toView:toolbarView.window];
+    toolbarSnapshot = PadImageWithEdgeStretching(
+        toolbarSnapshot, imageRect.origin.x, windowWidth);
+  }
+
+  web::WebState* activeWebState =
+      self.browser->GetWebStateList()->GetActiveWebState();
+  [mediator updateConsumerWithWebState:activeWebState];
+  [_toolbarButtonsMediator updateConsumer:toolbar withWebState:activeWebState];
 
   return toolbarSnapshot;
-}
-
-#pragma mark SideSwipeToolbarSnapshotProviding Private
-
-/// Returns the coordinator coresponding to `toolbarType`.
-- (AdaptiveToolbarCoordinator*)coordinatorWithToolbarType:
-    (ToolbarType)toolbarType {
-  CHECK(!IsChromeNextIaEnabled());
-  switch (toolbarType) {
-    case ToolbarType::kPrimary:
-      return self.primaryToolbarCoordinator;
-    case ToolbarType::kSecondary:
-      return self.secondaryToolbarCoordinator;
-  }
-}
-
-/// Prepares location bar for a side swipe snapshot with`webState`.
-- (void)updateLocationBarForSideSwipeSnapshot:(web::WebState*)webState {
-  CHECK(!IsChromeNextIaEnabled());
-  // Hide LocationBarView when taking a snapshot on a web state that is not the
-  // active one, as the URL is not updated.
-  if (webState != self.browser->GetWebStateList()->GetActiveWebState()) {
-    [self.locationBarCoordinator.locationBarViewController.view setHidden:YES];
-  }
-}
-
-/// Resets location bar after a side swipe snapshot.
-- (void)resetLocationBarAfterSideSwipeSnapshot {
-  CHECK(!IsChromeNextIaEnabled());
-  [self.locationBarCoordinator.locationBarViewController.view setHidden:NO];
-}
-
-#pragma mark - GuidedTourCommands
-
-- (void)highlightViewInStep:(GuidedTourStep)step {
-  CHECK(!IsChromeNextIaEnabled());
-  for (id<GuidedTourCommands> coordinator in self.coordinators) {
-    [coordinator highlightViewInStep:step];
-  }
-}
-
-- (void)stepCompleted:(GuidedTourStep)step {
-  CHECK(!IsChromeNextIaEnabled());
-  for (id<GuidedTourCommands> coordinator in self.coordinators) {
-    [coordinator stepCompleted:step];
-  }
 }
 
 #pragma mark - ComposeboxAnimationBase
 
 - (void)setEntrypointViewHidden:(BOOL)hidden {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController setLocationBarHidden:hidden];
-    [_bottomToolbarViewController setLocationBarHidden:hidden];
-    return;
-  }
-  AdaptiveToolbarCoordinator* adaptiveToolbarCoordinator =
-      [self coordinatorWithToolbarType:_omniboxPosition];
-  adaptiveToolbarCoordinator.viewController.locationBarContainer.hidden =
-      hidden;
+  [_topToolbarViewController setLocationBarHidden:hidden];
+  [_bottomToolbarViewController setLocationBarHidden:hidden];
 }
 
 - (UIView*)entrypointViewVisualCopy {
-  if (IsChromeNextIaEnabled()) {
-    if ([self isToolbarPositionBottom] || [self isNTP]) {
-      return nil;
-    }
-
-    UIView* entrypointCopy =
-        [_topToolbarViewController locationBarContainerCopy];
-    UIView* locationBarSteadyViewVisualCopy =
-        _topLocationBarCoordinator.locationBarSteadyViewVisualCopy;
-    [entrypointCopy addSubview:locationBarSteadyViewVisualCopy];
-    locationBarSteadyViewVisualCopy.translatesAutoresizingMaskIntoConstraints =
-        NO;
-
-    AddSameConstraints(entrypointCopy, locationBarSteadyViewVisualCopy);
-    return entrypointCopy;
-  }
-
-  if (_omniboxPosition == ToolbarType::kSecondary || [self isNTP]) {
+  if ([self isToolbarPositionBottom] || [self isNTP]) {
     return nil;
   }
 
-  AdaptiveToolbarCoordinator* adaptiveToolbarCoordinator =
-      [self coordinatorWithToolbarType:_omniboxPosition];
-  UIView* locationBarContainer =
-      adaptiveToolbarCoordinator.viewController.locationBarContainer;
-
-  UIView* entrypointCopy = [[UIView alloc] init];
-  entrypointCopy.frame =
-      [locationBarContainer convertRect:locationBarContainer.bounds toView:nil];
-  entrypointCopy.layer.cornerRadius = locationBarContainer.layer.cornerRadius;
-  entrypointCopy.backgroundColor = locationBarContainer.backgroundColor;
+  UIView* entrypointCopy = [_topToolbarViewController locationBarContainerCopy];
   UIView* locationBarSteadyViewVisualCopy =
-      self.locationBarCoordinator.locationBarSteadyViewVisualCopy;
+      _topLocationBarCoordinator.locationBarSteadyViewVisualCopy;
   [entrypointCopy addSubview:locationBarSteadyViewVisualCopy];
   locationBarSteadyViewVisualCopy.translatesAutoresizingMaskIntoConstraints =
       NO;
 
-  [NSLayoutConstraint activateConstraints:@[
-    [locationBarSteadyViewVisualCopy.centerXAnchor
-        constraintEqualToAnchor:entrypointCopy.centerXAnchor],
-    [locationBarSteadyViewVisualCopy.centerYAnchor
-        constraintEqualToAnchor:entrypointCopy.centerYAnchor],
-    [locationBarSteadyViewVisualCopy.widthAnchor
-        constraintEqualToAnchor:entrypointCopy.widthAnchor],
-    [locationBarSteadyViewVisualCopy.heightAnchor
-        constraintEqualToAnchor:entrypointCopy.heightAnchor],
-  ]];
-
+  AddSameConstraints(entrypointCopy, locationBarSteadyViewVisualCopy);
   return entrypointCopy;
 }
 
 #pragma mark - LocationBarBadgeCommands
 
 - (void)updateBadgeConfig:(LocationBarBadgeConfiguration*)config {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator updateBadgeConfig:config];
   [_bottomLocationBarCoordinator updateBadgeConfig:config];
 }
 
 - (void)updateColorForIPH {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator updateColorForIPH];
   [_bottomLocationBarCoordinator updateColorForIPH];
 }
@@ -1200,13 +645,11 @@ inline LayoutStateToolbarPassKey PassKey() {
 }
 
 - (void)markDisplayedBadgeAsUnread:(BOOL)read {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator markDisplayedBadgeAsUnread:read];
   [_bottomLocationBarCoordinator markDisplayedBadgeAsUnread:read];
 }
 
 - (void)setBadgeCustomLeadingViewType:(CustomLeadingViewType)type {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator setBadgeCustomLeadingViewType:type];
   [_bottomLocationBarCoordinator setBadgeCustomLeadingViewType:type];
 }
@@ -1214,107 +657,45 @@ inline LayoutStateToolbarPassKey PassKey() {
 #pragma mark - ReaderModeChipCommands
 
 - (void)showReaderModeChip {
-  if (IsChromeNextIaEnabled()) {
-    [_topLocationBarCoordinator.readerModeChipHandler showReaderModeChip];
-    [_bottomLocationBarCoordinator.readerModeChipHandler showReaderModeChip];
-  } else {
-    [self.locationBarCoordinator.readerModeChipHandler showReaderModeChip];
-  }
+  [_topLocationBarCoordinator.readerModeChipHandler showReaderModeChip];
+  [_bottomLocationBarCoordinator.readerModeChipHandler showReaderModeChip];
 }
 
 - (void)hideReaderModeChip {
-  if (IsChromeNextIaEnabled()) {
-    [_topLocationBarCoordinator.readerModeChipHandler hideReaderModeChip];
-    [_bottomLocationBarCoordinator.readerModeChipHandler hideReaderModeChip];
-  } else {
-    [self.locationBarCoordinator.readerModeChipHandler hideReaderModeChip];
-  }
+  [_topLocationBarCoordinator.readerModeChipHandler hideReaderModeChip];
+  [_bottomLocationBarCoordinator.readerModeChipHandler hideReaderModeChip];
 }
 
 #pragma mark - ContextualPanelEntrypointCommands
 
 - (void)notifyContextualPanelEntrypointIPHDismissed {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator notifyContextualPanelEntrypointIPHDismissed];
   [_bottomLocationBarCoordinator notifyContextualPanelEntrypointIPHDismissed];
 }
 
 - (void)cancelContextualPanelEntrypointLoudMoment {
-  CHECK(IsChromeNextIaEnabled());
   [_topLocationBarCoordinator cancelContextualPanelEntrypointLoudMoment];
   [_bottomLocationBarCoordinator cancelContextualPanelEntrypointLoudMoment];
-}
-
-#pragma mark - PageActionMenuEntryPointCommands
-
-- (void)toggleEntryPointHighlight:(BOOL)highlight {
-  CHECK(IsChromeNextIaEnabled());
-  CHECK(IsPageActionMenuEnabled());
-  [_topLocationBarCoordinator
-      togglePageActionMenuEntryPointHighlight:highlight];
-  [_bottomLocationBarCoordinator
-      togglePageActionMenuEntryPointHighlight:highlight];
 }
 
 #pragma mark - ToolbarCommands
 
 - (void)triggerToolbarSlideInAnimation {
-  if (IsChromeNextIaEnabled()) {
-    [_topToolbarViewController triggerToolbarSlideInAnimation];
-    [_bottomToolbarViewController triggerToolbarSlideInAnimation];
-    return;
-  }
-  for (id<ToolbarCommands> coordinator in self.coordinators) {
-    [coordinator triggerToolbarSlideInAnimation];
-  }
+  [_topToolbarViewController triggerToolbarSlideInAnimation];
+  [_bottomToolbarViewController triggerToolbarSlideInAnimation];
 }
 
 - (void)indicateLensOverlayVisible:(BOOL)lensOverlayVisible {
-  if (IsChromeNextIaEnabled()) {
-    [_topLocationBarCoordinator setLensOverlayVisible:lensOverlayVisible];
-    [_bottomLocationBarCoordinator setLensOverlayVisible:lensOverlayVisible];
-    return;
-  } else {
-    [self.locationBarCoordinator setLensOverlayVisible:lensOverlayVisible];
-  }
-
-  for (id<ToolbarCommands> coordinator in self.coordinators) {
-    [coordinator indicateLensOverlayVisible:lensOverlayVisible];
-  }
+  [_topLocationBarCoordinator setLensOverlayVisible:lensOverlayVisible];
+  [_bottomLocationBarCoordinator setLensOverlayVisible:lensOverlayVisible];
 }
 
 - (void)focusLocationBarForVoiceOver {
-  if (IsChromeNextIaEnabled()) {
-    if (_topToolbarViewController.hasOmnibox) {
-      [_topLocationBarCoordinator focusOmniboxForVoiceOver];
-    } else {
-      [_bottomLocationBarCoordinator focusOmniboxForVoiceOver];
-    }
+  if (_topToolbarViewController.hasOmnibox) {
+    [_topLocationBarCoordinator focusOmniboxForVoiceOver];
   } else {
-    id<OmniboxCommands> omniboxHandler = HandlerForProtocol(
-        self.browser->GetCommandDispatcher(), OmniboxCommands);
-    [omniboxHandler focusOmniboxForVoiceOver];
+    [_bottomLocationBarCoordinator focusOmniboxForVoiceOver];
   }
-}
-
-#pragma mark - LegacyToolbarMediatorDelegate
-
-- (void)transitionOmniboxToToolbarType:(ToolbarType)toolbarType {
-  if (IsChromeNextIaEnabled()) {
-    return;
-  }
-
-  ToolbarPosition position = (toolbarType == ToolbarType::kSecondary)
-                                 ? ToolbarPosition::kBottom
-                                 : ToolbarPosition::kTop;
-  // When Chrome Next is disabled, the active toolbar position changes
-  // dynamically during focus/NTP transitions (managed by
-  // LegacyToolbarMediator). Update the BrowserLayoutState to keep it in sync.
-  [self updateLayoutStateToolbarPosition:position];
-}
-
-- (void)transitionSteadyStateOmniboxToToolbarType:(ToolbarType)toolbarType {
-  _steadyStateOmniboxPosition = toolbarType;
 }
 
 #pragma mark - ToolbarMediatorDelegate
@@ -1402,88 +783,9 @@ inline LayoutStateToolbarPassKey PassKey() {
 
 #pragma mark - Private
 
-/// Whether the omnibox is currently in edit state.
-- (BOOL)inEditState {
-  CHECK(!IsChromeNextIaEnabled());
-  return [self isOmniboxFirstResponder] || [self showingOmniboxPopup];
-}
-
-/// Returns primary and secondary coordinator in a array. Helper to call method
-/// on both coordinators.
-- (NSArray<id<ToolbarCoordinatee>>*)coordinators {
-  return @[ self.primaryToolbarCoordinator, self.secondaryToolbarCoordinator ];
-}
-
 /// Returns the trait environment of the toolbars.
 - (id<UITraitEnvironment>)traitEnvironment {
-  return self.primaryToolbarViewController;
-}
-
-/// Updates toolbars layout whith current omnibox focus state and trait
-/// collection.
-- (void)updateToolbarsLayout {
-  CHECK(!IsChromeNextIaEnabled());
-  [self.legacyToolbarMediator
-      toolbarTraitCollectionChangedTo:self.traitEnvironment.traitCollection];
-  BOOL omniboxFocused = [self inEditState];
-  [self.orchestrator
-      transitionToStateOmniboxFocused:omniboxFocused
-                      toolbarExpanded:omniboxFocused &&
-                                      !CanShowTabStrip(self.traitEnvironment)
-                              trigger:[self omniboxFocusTrigger]
-                             animated:NO
-                           completion:nil];
-}
-
-/// Returns the appropriate `OmniboxFocusTrigger` depending on whether this is
-/// an incognito browser, the NTP is displayed, and whether the fakebox was
-/// pinned if it was selected.
-- (OmniboxFocusTrigger)omniboxFocusTrigger {
-  web::WebState* webState =
-      self.browser->GetWebStateList()->GetActiveWebState();
-  if (!webState) {
-    return OmniboxFocusTrigger::kOther;
-  }
-  if (!IsVisibleURLNewTabPage(webState)) {
-    return OmniboxFocusTrigger::kOther;
-  }
-
-  // (De)focusing on NTP.
-
-  if (self.isOffTheRecord || !IsSplitToolbarMode(self.traitEnvironment)) {
-    return _focusedFromFakebox ? OmniboxFocusTrigger::kUnpinnedFakebox
-                               : OmniboxFocusTrigger::kNTPOmnibox;
-  }
-
-  return _fakeboxPinned ? OmniboxFocusTrigger::kPinnedFakebox
-                        : OmniboxFocusTrigger::kUnpinnedFakebox;
-}
-
-- (void)updateOrchestratorAnimatee {
-  CHECK(!IsChromeNextIaEnabled());
-  id<ToolbarAnimatee> updatedToolbarAnimatee =
-      _omniboxPosition == ToolbarType::kPrimary
-          ? self.primaryToolbarCoordinator.toolbarAnimatee
-          : self.secondaryToolbarCoordinator.toolbarAnimatee;
-  BOOL willChangeToolbarAnimatee =
-      updatedToolbarAnimatee != self.orchestrator.toolbarAnimatee;
-
-  // If a change occurs, clear any previous animation effects to prevent the
-  // toolbar from remaining expanded
-  if (willChangeToolbarAnimatee) {
-    [self.orchestrator
-        transitionToStateOmniboxFocused:NO
-                        toolbarExpanded:NO
-                                trigger:OmniboxFocusTrigger::kOther
-                               animated:NO
-                             completion:nil];
-  }
-
-  self.orchestrator.toolbarAnimatee = updatedToolbarAnimatee;
-  self.orchestrator.locationBarAnimatee =
-      [self.locationBarCoordinator locationBarAnimatee];
-  self.orchestrator.editViewAnimatee =
-      [self.locationBarCoordinator editViewAnimatee];
+  return _topToolbarViewController;
 }
 
 - (BOOL)isNTP {
@@ -1502,8 +804,6 @@ inline LayoutStateToolbarPassKey PassKey() {
                        textOnlyLocationBar:
                            (LocationBarCoordinator*)textOnlyLocationBar
                                topPosition:(BOOL)topPosition {
-  CHECK(IsChromeNextIaEnabled());
-
   BOOL incognito = self.profile->IsOffTheRecord();
 
   Browser* browser = self.browser;
@@ -1514,7 +814,9 @@ inline LayoutStateToolbarPassKey PassKey() {
                                          topPosition:topPosition];
   toolbarViewController.layoutGuideCenter =
       LayoutGuideCenterForBrowser(browser);
-  toolbarViewController.buttonFactory = [self createToolbarButtonFactory];
+  toolbarViewController.buttonFactory =
+      [self configuredToolbarButtonFactory:[[ToolbarButtonFactory alloc]
+                                               initWithIncognito:incognito]];
   toolbarViewController.buttonActions = _toolbarButtonActions;
   toolbarViewController.mutator = mediator;
   toolbarViewController.browserCoordinatorHandler =
@@ -1611,14 +913,11 @@ inline LayoutStateToolbarPassKey PassKey() {
   _toolbarButtonsMediator.tabGridMenuConsumer = _toolbarButtonActions;
 }
 
-// Creates a factory for the buttons of the Next IA toolbars and of the vertical
-// sidebar. Outside incognito, the buttons hide the Gemini floaty while their
-// context menu shows.
-- (ToolbarButtonFactory*)createToolbarButtonFactory {
-  BOOL incognito = self.profile->IsOffTheRecord();
-  ToolbarButtonFactory* factory =
-      [[ToolbarButtonFactory alloc] initWithIncognito:incognito];
-  if (!incognito) {
+// Gives `factory` the Gemini handler outside incognito, so the buttons hide
+// the Gemini floaty while their context menu shows, and returns it.
+- (ToolbarButtonFactory*)configuredToolbarButtonFactory:
+    (ToolbarButtonFactory*)factory {
+  if (!self.profile->IsOffTheRecord()) {
     factory.geminiHandler = HandlerForProtocol(
         self.browser->GetCommandDispatcher(), GeminiCommands);
   }
@@ -1628,14 +927,18 @@ inline LayoutStateToolbarPassKey PassKey() {
 // Creates the vertical sidebar, with the shared buttons' actions.
 - (VerticalSidebarViewController*)createVerticalSidebarViewController {
   BOOL incognito = self.profile->IsOffTheRecord();
+  // The sidebar's buttons have the system vertical bar's symbol size.
+  ToolbarButtonFactory* factory =
+      [self configuredToolbarButtonFactory:
+                [[ToolbarButtonFactory alloc]
+                    initWithIncognito:incognito
+                      symbolPointSize:kVerticalSidebarSymbolPointSize]];
   VerticalSidebarViewController* sidebar =
       [[VerticalSidebarViewController alloc]
-          initWithButtonFactory:[self createToolbarButtonFactory]
+          initWithButtonFactory:factory
                         actions:_toolbarButtonActions
-              layoutGuideCenter:LayoutGuideCenterForBrowser(self.browser)
-           // In the Legacy IA, the omnibox has the assistant entry point.
-           showsAssistantButton:IsChromeNextIaEnabled()];
-  if (incognito) {
+              layoutGuideCenter:LayoutGuideCenterForBrowser(self.browser)];
+  if (incognito && !IsDuoVerticalSidebarPageColorEnabled()) {
     sidebar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
   }
   return sidebar;
@@ -1644,27 +947,15 @@ inline LayoutStateToolbarPassKey PassKey() {
 // Hides the toolbars' control buttons while the vertical sidebar shows them, or
 // shows them again.
 - (void)setToolbarControlButtonsHiddenForVerticalSidebar:(BOOL)hidden {
-  if (IsChromeNextIaEnabled()) {
-    // Both toolbars hide their buttons, so the sidebar doesn't depend on which
-    // one has the omnibox, which can change while the sidebar is shown.
-    [_topToolbarViewController
-        setControlButtonsHiddenForVerticalSidebar:hidden];
-    [_bottomToolbarViewController
-        setControlButtonsHiddenForVerticalSidebar:hidden];
-    return;
-  }
-  // The sidebar shows the secondary toolbar's buttons, which the primary
-  // toolbar also has when the toolbar isn't split (e.g. folded landscape).
-  [self.primaryToolbarCoordinator
-      setControlButtonsHiddenForVerticalSidebar:hidden];
-  [self.secondaryToolbarCoordinator
+  // Both toolbars hide their buttons, so the sidebar doesn't depend on which
+  // one has the omnibox, which can change while the sidebar is shown.
+  [_topToolbarViewController setControlButtonsHiddenForVerticalSidebar:hidden];
+  [_bottomToolbarViewController
       setControlButtonsHiddenForVerticalSidebar:hidden];
 }
 
 // Creates a new toolbar mediator.
 - (ToolbarMediator*)createToolbarMediatorTopPosition:(BOOL)topPosition {
-  CHECK(IsChromeNextIaEnabled());
-
   Browser* browser = self.browser;
   DefaultBrowserBannerPromoAppAgent* agent = nil;
   if (topPosition && !self.profile->IsOffTheRecord()) {
@@ -1674,16 +965,16 @@ inline LayoutStateToolbarPassKey PassKey() {
 
   ToolbarMediator* toolbarMediator = [[ToolbarMediator alloc]
               initWithWebStateList:browser->GetWebStateList()
-              fullscreenController:FullscreenController::FromBrowser(browser)
             fullscreenBrowserAgent:FullscreenBrowserAgent::FromBrowser(browser)
                        topPosition:topPosition
       defaultBrowserBannerAppAgent:agent];
-  if (IsFullscreenRefactoringEnabled()) {
-    toolbarMediator.fullscreenCommands =
-        HandlerForProtocol(browser->GetCommandDispatcher(), FullscreenCommands);
-  }
+  CommandDispatcher* dispatcher = browser->GetCommandDispatcher();
+  toolbarMediator.fullscreenCommands =
+      HandlerForProtocol(dispatcher, FullscreenCommands);
+  toolbarMediator.findInPageHandler =
+      HandlerForProtocol(dispatcher, FindInPageCommands);
   toolbarMediator.settingsHandler =
-      HandlerForProtocol(browser->GetCommandDispatcher(), SettingsCommands);
+      HandlerForProtocol(dispatcher, SettingsCommands);
   toolbarMediator.delegate = self;
   toolbarMediator.browserLayoutState = _browserLayoutState;
 
@@ -1709,42 +1000,14 @@ inline LayoutStateToolbarPassKey PassKey() {
   return CGRectContainsPoint(toolbarBounds, pointInToolbarCoordinates);
 }
 
-// Updates the BrowserLayoutState's toolbarPosition property.
-- (void)updateLayoutStateToolbarPosition:(ToolbarPosition)position {
-  CHECK(!IsChromeNextIaEnabled());
-  [_browserLayoutState setToolbarPosition:position passKey:PassKey()];
-}
-
 // Updates the visual layout and child coordinators to match the given position.
 - (void)updateLayoutForToolbarPosition:(ToolbarPosition)toolbarPosition {
   BOOL isToolbarAtBottom = toolbarPosition == ToolbarPosition::kBottom;
-  _omniboxPosition =
-      isToolbarAtBottom ? ToolbarType::kSecondary : ToolbarType::kPrimary;
-
-  if (!IsChromeNextIaEnabled()) {
-    [self updateOrchestratorAnimatee];
-  }
-
-  if (IsChromeNextIaEnabled()) {
-    [_topLocationBarCoordinator setLocationBarActive:!isToolbarAtBottom];
-    [_topTextOnlyLocationBarCoordinator
-        setLocationBarActive:!isToolbarAtBottom];
-    [_bottomLocationBarCoordinator setLocationBarActive:isToolbarAtBottom];
-    [_bottomTextOnlyLocationBarCoordinator
-        setLocationBarActive:isToolbarAtBottom];
-  } else {
-    if (isToolbarAtBottom) {
-      [self.secondaryToolbarCoordinator
-          setLocationBarViewController:self.locationBarCoordinator
-                                           .locationBarViewController];
-      [self.primaryToolbarCoordinator setLocationBarViewController:nil];
-    } else {
-      [self.primaryToolbarCoordinator
-          setLocationBarViewController:self.locationBarCoordinator
-                                           .locationBarViewController];
-      [self.secondaryToolbarCoordinator setLocationBarViewController:nil];
-    }
-  }
+  [_topLocationBarCoordinator setLocationBarActive:!isToolbarAtBottom];
+  [_topTextOnlyLocationBarCoordinator setLocationBarActive:!isToolbarAtBottom];
+  [_bottomLocationBarCoordinator setLocationBarActive:isToolbarAtBottom];
+  [_bottomTextOnlyLocationBarCoordinator
+      setLocationBarActive:isToolbarAtBottom];
 
   [self.toolbarHeightDelegate toolbarsHeightChanged];
 }
@@ -1755,7 +1018,6 @@ inline LayoutStateToolbarPassKey PassKey() {
 // `isHidden == YES` before the layout pass finishes, so `NO` is returned
 // immediately to lay out the webpage with full toolbar content insets.
 - (BOOL)isToolbarHidden:(UIView*)toolbarView {
-  CHECK(IsChromeNextIaEnabled());
   if (!toolbarView) {
     return YES;
   }

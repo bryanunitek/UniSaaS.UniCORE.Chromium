@@ -12,6 +12,7 @@
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/time/time.h"
+#include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/tab_interface.h"
 #include "extensions/common/extension_id.h"
 #include "ui/base/models/image_model.h"
@@ -20,8 +21,32 @@
 
 namespace agents {
 
-// Computed profile-wide UI state for a tab aggregated across all active tasks
-// (returned by `AgentService::GetTabActivityState()`).
+// Identifies who granted permission for an agent to navigate to an origin.
+enum class OriginPermissionSource {
+  // Explicitly granted by the user (for example, via a permission prompt or
+  // browser settings).
+  kUser,
+  // Granted automatically by Chrome (for example, via auto-approve settings).
+  kChrome,
+  // Granted by the agent's own self-critic review.
+  kAgent,
+  // Granted by an enterprise policy.
+  kEnterprisePolicy,
+};
+
+// An origin an agent task is allowed to navigate to together with who granted
+// permission.
+struct AllowedOriginEntry {
+  url::Origin origin;
+  OriginPermissionSource granted_by = OriginPermissionSource::kUser;
+
+  friend bool operator==(const AllowedOriginEntry&,
+                         const AllowedOriginEntry&) = default;
+};
+
+// Computed profile-wide UI state for a tab aggregated across all agents
+// (returned by `AgentService::GetTabActivityState()` and
+// `AgentService::GetTabIndicatorInfo()`).
 enum class TabActivityState {
   // No active agent activity on the tab.
   kIdle,
@@ -35,6 +60,29 @@ enum class TabActivityState {
   // An active agent task has write access to the tab, and the agent paused
   // actuation on it.
   kPausedByAgent,
+  // An agent needs human input or attention on the tab.
+  kNeedsHumanInput,
+  // An agent finished working on the tab (unseen by the user).
+  kDone,
+};
+
+// Resolved per-tab indicator state and owning agent metadata returned by
+// `AgentService::GetTabIndicatorInfo()`.
+struct TabIndicatorInfo {
+  TabIndicatorInfo();
+  TabIndicatorInfo(const TabIndicatorInfo&);
+  TabIndicatorInfo& operator=(const TabIndicatorInfo&);
+  TabIndicatorInfo(TabIndicatorInfo&&);
+  TabIndicatorInfo& operator=(TabIndicatorInfo&&);
+  ~TabIndicatorInfo();
+
+  friend bool operator==(const TabIndicatorInfo&,
+                         const TabIndicatorInfo&) = default;
+
+  TabActivityState state = TabActivityState::kIdle;
+  extensions::ExtensionId extension_id;
+  std::u16string agent_name;
+  ui::ImageModel agent_icon;
 };
 
 // Represents a single agent, backed by an extension.
@@ -66,12 +114,18 @@ struct Agent {
 
       friend bool operator==(const Permissions&, const Permissions&) = default;
 
+      bool IsEmpty() const;
+
       // Tabs the agent may capture screenshots from.
       base::flat_set<tabs::TabHandle> allowed_read_tabs;
       // Tabs the agent may actuate.
       base::flat_set<tabs::TabHandle> allowed_write_tabs;
       // Origins to which the agent may navigate.
       base::flat_set<url::Origin> allowed_origins;
+      // Optional provenance for origins in `allowed_origins`. Entries omitted
+      // here default to `OriginPermissionSource::kUser`.
+      base::flat_map<url::Origin, OriginPermissionSource>
+          allowed_origin_sources;
     };
 
     // An active task within a conversation, representing the high-level
@@ -85,6 +139,7 @@ struct Agent {
         kReading,
         kWorking,
         kPaused,
+        kNeedsHumanInput,
       };
 
       Task();
@@ -122,9 +177,21 @@ struct Agent {
     Status status = Status::kOngoing;
     // The currently active task in this conversation, if any.
     std::optional<Task> active_task;
-    // Whether this completed (`kFinished`) conversation has not yet been seen
-    // by the user. Managed by `AgentService`.
+    // Whether this completed (`kFinished`) or failed (`kFailed`) conversation
+    // has not yet been seen by the user. Managed by `AgentService`.
     bool unseen = false;
+    // Tab group collection associated with this conversation, if one has been
+    // created. At most one group is tracked per conversation; managed by
+    // `AgentService`.
+    tabs::TabCollectionHandle tab_group_handle;
+    // Active task write tabs that could not be pulled into `tab_group_handle`
+    // (for example, pinned, split, already grouped, or in another window) and
+    // are tracked individually instead. Managed by `AgentService`.
+    base::flat_set<tabs::TabHandle> standalone_tabs;
+    // Tabs marked as done when this conversation's task stopped, cleared when
+    // the user activates or closes the tab or when a new task starts. Managed
+    // by `AgentService`.
+    base::flat_set<tabs::TabHandle> done_tabs;
   };
 
   // An additional item shown in the agent's flyout menu.
@@ -147,7 +214,8 @@ struct Agent {
   // Highest-priority status across an agent's conversations, used to drive
   // toolbar iconography and notifications.
   enum class Status {
-    // No active work, pending user input, or unseen completed requests.
+    // No failed conversations, active work, pending user input, or unseen
+    // completed requests.
     kIdle,
     // At least one completed conversation has not yet been seen by the user.
     kUnseenCompleted,
@@ -155,6 +223,8 @@ struct Agent {
     kOngoing,
     // At least one conversation is blocked waiting for user input.
     kNeedsHumanInput,
+    // At least one conversation has failed.
+    kFailed,
   };
 
   // Returns the placeholder icon used while an agent's extension icon is
@@ -169,13 +239,13 @@ struct Agent {
   ~Agent();
 
   // Returns the highest-priority status across `conversations`:
-  // kNeedsHumanInput > kOngoing > kUnseenCompleted > kIdle.
+  // kFailed > kNeedsHumanInput > kOngoing > kUnseenCompleted > kIdle.
   Status GetStatus() const;
 
   extensions::ExtensionId extension_id;
   ui::ImageModel icon = GetPlaceholderIcon();
   std::u16string title;
-  // The website opened when the user left-clicks the agent.
+  // The agent's homepage URL derived from its manifest (if any).
   GURL website_url;
   std::vector<Conversation> conversations;
   std::vector<Shortcut> shortcuts;

@@ -2,17 +2,18 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import 'chrome://settings/settings.js';
 import 'chrome://settings/lazy_load.js';
 
+import {agentsBrowserProxyFactory} from 'chrome://settings/lazy_load.js';
 // <if expr="_google_chrome">
 import {OnDeviceAiBrowserProxyImpl} from 'chrome://settings/lazy_load.js';
 // </if>
-import type {SettingsAiPageIndexElement} from 'chrome://settings/settings.js';
+import type {SettingsAiPageIndexElement, SettingsGlicPageElement} from 'chrome://settings/settings.js';
 import {AiSettingsSection, loadTimeData, PrefService, resetRouterForTesting, Router, routes} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertGT, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
+import {TestAgentsBrowserProxy} from './test_agents_browser_proxy.js';
 // <if expr="_google_chrome">
 import {TestOnDeviceAiBrowserProxy} from './test_on_device_ai_browser_proxy.js';
 // </if>
@@ -38,26 +39,44 @@ suite('AiPageIndex', function() {
   }
 
   setup(function() {
+    const {instance} =
+        agentsBrowserProxyFactory.createForTest(new TestAgentsBrowserProxy());
+    agentsBrowserProxyFactory.setInstance(instance);
     // <if expr="_google_chrome">
     OnDeviceAiBrowserProxyImpl.setInstance(new TestOnDeviceAiBrowserProxy());
     // </if>
     loadTimeData.overrideValues({
+      settingsRefresh2026: '',
       showAiPage: true,
       showAiPageAiFeatureSection: true,
       showComposeControl: true,
       aiSettingsSection: AiSettingsSection.GEMINI,
       enableAiModeSearchSetting: true,
+      showGoogleSearchAiModeWorkspaceControl: false,
       actorLoginFederatedLoginSupportEnabled: true,
       showAiSuggestionsControl: true,
       showInlineCueMenuControl: true,
-      showDictationControl: true,
+      showDictationPage: true,
+      showVoiceFeaturesPage: false,
       showAgentsSettings: true,
       // <if expr="_google_chrome">
       showOnDeviceAiAdvancedSettings: true,
       // </if>
     });
+    document.documentElement.toggleAttribute('settings-refresh-2026', false);
     resetRouterForTesting();
     return createAiPageIndex();
+  });
+
+  teardown(function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: '',
+      aiSettingsSection: AiSettingsSection.GEMINI,
+      enableAiModeSearchSetting: true,
+      showGoogleSearchAiModeWorkspaceControl: false,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', false);
+    resetRouterForTesting();
   });
 
   test('Routing', async function() {
@@ -186,14 +205,42 @@ suite('AiPageIndex', function() {
 
   test('dictationSectionVisibility', async function() {
     assertTrue(!!index.$.viewManager.querySelector('#dictation[slot=view]'));
+    assertFalse(
+        !!index.$.viewManager.querySelector('#voiceFeatures[slot=view]'));
 
     loadTimeData.overrideValues({
       showAiPage: true,
-      showDictationControl: false,
+      showDictationPage: false,
     });
     resetRouterForTesting();
     await createAiPageIndex();
     assertFalse(!!index.$.viewManager.querySelector('#dictation[slot=view]'));
+  });
+
+  test('voiceFeaturesRoutingAndVisibility', async function() {
+    loadTimeData.overrideValues({
+      showAiPage: true,
+      showDictationPage: false,
+      showVoiceFeaturesPage: true,
+    });
+    resetRouterForTesting();
+    await createAiPageIndex();
+    assertFalse(!!index.$.viewManager.querySelector('#dictation[slot=view]'));
+    assertTrue(!!index.$.viewManager.querySelector(
+        '#voiceFeatures[slot=view][data-parent-view-id=parent]'));
+
+    Router.getInstance().navigateTo(routes.VOICE_FEATURES);
+    await microtasksFinished();
+    assertActiveViews(['voiceFeatures']);
+
+    loadTimeData.overrideValues({
+      showAiPage: true,
+      showVoiceFeaturesPage: false,
+    });
+    resetRouterForTesting();
+    await createAiPageIndex();
+    assertFalse(
+        !!index.$.viewManager.querySelector('#voiceFeatures[slot=view]'));
   });
 
   test('agentsSectionVisibility', async function() {
@@ -283,5 +330,114 @@ suite('AiPageIndex', function() {
           'glic',
         ],
         []);
+  });
+
+  test('aiModeSearchSectionVisibilityRefresh2026', async function() {
+    // With SettingsRefresh2026 disabled, #aiModeSearch is hidden when
+    // enableAiModeSearchSetting is false even if the workspace control is
+    // enabled.
+    loadTimeData.overrideValues({
+      settingsRefresh2026: '',
+      showAiPage: true,
+      enableAiModeSearchSetting: false,
+      showGoogleSearchAiModeWorkspaceControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', false);
+    resetRouterForTesting();
+    await createAiPageIndex();
+    assertFalse(
+        !!index.$.viewManager.querySelector('#aiModeSearch[slot=view]'));
+
+    // With SettingsRefresh2026 enabled, #aiModeSearch is hidden when both
+    // flags are false.
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      enableAiModeSearchSetting: false,
+      showGoogleSearchAiModeWorkspaceControl: false,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    await createAiPageIndex();
+    assertFalse(
+        !!index.$.viewManager.querySelector('#aiModeSearch[slot=view]'));
+
+    // With SettingsRefresh2026 enabled, #aiModeSearch is included in default
+    // views when only showGoogleSearchAiModeWorkspaceControl is true.
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      enableAiModeSearchSetting: false,
+      showGoogleSearchAiModeWorkspaceControl: true,
+      aiSettingsSection: AiSettingsSection.GEMINI,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    await createAiPageIndex();
+
+    Router.getInstance().navigateTo(routes.AI);
+    await microtasksFinished();
+    assertActiveViews(['aiInfoCard', 'aiModeSearch', 'glic', 'parent']);
+  });
+
+  test('InlineCueMenuDataParentViewIdRefresh2026Gemini', async function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      aiSettingsSection: AiSettingsSection.GEMINI,
+      showInlineCueMenuControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    await createAiPageIndex();
+
+    assertTrue(!!index.$.viewManager.querySelector(
+        '#inlineCueMenu[slot=view][data-parent-view-id=glic]'));
+    assertFalse(!!index.$.viewManager.querySelector(
+        '#inlineCueMenu[slot=view][data-parent-view-id=parent]'));
+  });
+
+  test('InlineCueMenuDataParentViewIdRefresh2026None', async function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      aiSettingsSection: AiSettingsSection.NONE,
+      showInlineCueMenuControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    await createAiPageIndex();
+
+    assertTrue(!!index.$.viewManager.querySelector(
+        '#inlineCueMenu[slot=view][data-parent-view-id=parent]'));
+    assertFalse(!!index.$.viewManager.querySelector(
+        '#inlineCueMenu[slot=view][data-parent-view-id=glic]'));
+  });
+
+  test('SearchRefresh2026InlineCueMenu', async function() {
+    loadTimeData.overrideValues({
+      settingsRefresh2026: 'settings-refresh-2026',
+      showAiPage: true,
+      aiSettingsSection: AiSettingsSection.GEMINI,
+      showInlineCueMenuControl: true,
+    });
+    document.documentElement.toggleAttribute('settings-refresh-2026', true);
+    resetRouterForTesting();
+    await createAiPageIndex();
+
+    const result = await index.searchContents('text actions');
+    assertFalse(result.canceled);
+    assertGT(result.matchCount, 0);
+    assertFalse(result.wasClearSearch);
+
+    const glic =
+        index.$.viewManager.querySelector<SettingsGlicPageElement>('#glic');
+    assertTrue(!!glic);
+    assertTrue(isVisible(glic));
+    assertFalse(isVisible(index.$.viewManager.querySelector('#parent')));
+
+    const inlineCueMenuRow = glic.shadowRoot.querySelector('#inlineCueMenuRow');
+    assertTrue(!!inlineCueMenuRow);
+    assertTrue(!!inlineCueMenuRow.querySelector('.search-bubble'));
   });
 });

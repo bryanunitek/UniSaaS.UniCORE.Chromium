@@ -34,6 +34,8 @@
 #include "chrome/browser/glic/widget/glic_inactive_side_panel_ui_android.h"
 #include "chrome/browser/glic/widget/glic_media_permission_helper_android.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/pwc/privileged_web_contents.h"
+#include "chrome/browser/pwc/pwc_component_policy.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
@@ -47,6 +49,7 @@
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/media_stream_request.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/common/drop_data.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_renderer_host.h"
@@ -136,6 +139,11 @@ class FakeGlicSidePanelCoordinator : public GlicSidePanelCoordinator {
                             : nullptr;
   }
 
+  void NotifyStateChanged(State state) {
+    state_ = state;
+    state_callbacks_.Notify(state_);
+  }
+
  private:
   State state_ = State::kShown;
   std::unique_ptr<GlicCoBrowseViews> co_browse_views_;
@@ -156,13 +164,20 @@ class FakeGlicUiEmbedderDelegate : public GlicUiEmbedder::Delegate {
       mojom::WebClientHandler::SwitchConversationCallback callback) override {}
   void DidCloseFor(EmbedderKey key, EmbedderCloseReason reason) override {}
   Host& host() override { return *host_; }
-  void Show(ShowOptions options) override {}
+  void Show(ShowOptions options) override { ++show_count_; }
+  bool IsAutomaticActivationSuppressed() const override {
+    return automatic_activation_suppressed_;
+  }
   void Detach(tabs::TabInterface& tab) override {}
   void Attach(tabs::TabHandle tab) override {}
   void UpdatePanelState() override {}
   void AcceptNativeFre() override { ++accept_count_; }
 
   int accept_count() const { return accept_count_; }
+  int show_count() const { return show_count_; }
+  void set_automatic_activation_suppressed(bool suppressed) {
+    automatic_activation_suppressed_ = suppressed;
+  }
 
   const std::vector<bool>& activation_changes() const {
     return activation_changes_;
@@ -176,6 +191,8 @@ class FakeGlicUiEmbedderDelegate : public GlicUiEmbedder::Delegate {
   raw_ref<Host> host_;
   std::vector<bool> activation_changes_;
   int accept_count_ = 0;
+  int show_count_ = 0;
+  bool automatic_activation_suppressed_ = false;
 };
 
 // Minimal ui::BaseWindow stub. Only activation is meaningful here; everything
@@ -844,6 +861,62 @@ TEST_F(GlicSidePanelUiAndroidTest, RoutesNativeFreAccept) {
   EXPECT_EQ(delegate().accept_count(), 1);
 }
 
+// <webview> mode: the WebContents delegate is `GlicSidePanelUi` itself.
+TEST_F(GlicSidePanelUiAndroidTest,
+       ForwardsCloseSignalInterceptStatusToCoBrowseViews_Webview) {
+  AttachBrowserWindowToTab();
+  FakeGlicSidePanelCoordinator coordinator(tab().get());
+  auto side_panel_ui = std::make_unique<GlicSidePanelUi>(
+      profile(), tab(), delegate(), instance_metrics());
+  GlicCoBrowseViews* views = coordinator.GetCoBrowseViews();
+  ASSERT_TRUE(views);
+
+  std::unique_ptr<content::WebContents> web_contents =
+      content::WebContentsTester::CreateTestWebContents(profile(), nullptr);
+  side_panel_ui->ActiveWebContentsChanged(web_contents.get());
+  ASSERT_TRUE(web_contents->GetDelegate());
+  EXPECT_EQ(views->close_signal_intercept_status_change_count_for_testing(), 0);
+
+  web_contents->GetDelegate()->DidChangeCloseSignalInterceptStatus();
+  EXPECT_EQ(views->close_signal_intercept_status_change_count_for_testing(), 1);
+
+  // Destroy the WebContents before its delegate.
+  web_contents.reset();
+}
+
+// NoWebview mode: `PrivilegedWebContents` owns the WebContents delegate and
+// forwards to `GlicSidePanelUi` as its embedder delegate.
+TEST_F(GlicSidePanelUiAndroidTest,
+       ForwardsCloseSignalInterceptStatusToCoBrowseViews_NoWebview) {
+  AttachBrowserWindowToTab();
+  FakeGlicSidePanelCoordinator coordinator(tab().get());
+  auto side_panel_ui = std::make_unique<GlicSidePanelUi>(
+      profile(), tab(), delegate(), instance_metrics());
+  GlicCoBrowseViews* views = coordinator.GetCoBrowseViews();
+  ASSERT_TRUE(views);
+
+  const url::Origin origin =
+      url::Origin::Create(GURL("https://pwc-test.example.com"));
+  std::unique_ptr<pwc::PrivilegedWebContents> privileged_web_contents =
+      pwc::PrivilegedWebContents::Create(
+          pwc::PrivilegedComponent::kGlic, profile(),
+          std::make_unique<pwc::FixedPwcPolicyDelegate>(
+              std::vector<url::Origin>{origin},
+              std::vector<url::Origin>{origin}));
+  side_panel_ui->ActiveWebContentsChanged(
+      privileged_web_contents->web_contents());
+  ASSERT_EQ(privileged_web_contents->embedder_delegate(), side_panel_ui.get());
+  EXPECT_EQ(views->close_signal_intercept_status_change_count_for_testing(), 0);
+
+  privileged_web_contents->web_contents()
+      ->GetDelegate()
+      ->DidChangeCloseSignalInterceptStatus();
+  EXPECT_EQ(views->close_signal_intercept_status_change_count_for_testing(), 1);
+
+  // Destroy the PrivilegedWebContents before its embedder delegate.
+  privileged_web_contents.reset();
+}
+
 TEST_F(GlicSidePanelUiAndroidTest,
        CoBrowseViewsPreservedAcrossActiveInactiveTransitions) {
   AttachBrowserWindowToTab();
@@ -905,6 +978,23 @@ TEST_F(GlicSidePanelUiAndroidTest, NativeFreLatchSurvivesActiveInactiveReshow) {
   // Consenting cleared the latch rather than only masking it.
   SetFreCompleted(false);
   EXPECT_FALSE(coordinator.GetCoBrowseViews()->IsShowingNativeFreForTesting());
+}
+
+TEST_F(GlicSidePanelUiAndroidTest,
+       InactiveSidePanelRespectsAutomaticActivationSuppression) {
+  AttachBrowserWindowToTab();
+  FakeGlicSidePanelCoordinator coordinator(tab().get());
+
+  auto inactive_ui =
+      GlicInactiveSidePanelUi::CreateForBackgroundTab(tab(), delegate());
+
+  delegate().set_automatic_activation_suppressed(true);
+  coordinator.NotifyStateChanged(GlicSidePanelCoordinator::State::kShown);
+  EXPECT_EQ(delegate().show_count(), 0);
+
+  delegate().set_automatic_activation_suppressed(false);
+  coordinator.NotifyStateChanged(GlicSidePanelCoordinator::State::kShown);
+  EXPECT_EQ(delegate().show_count(), 1);
 }
 
 class GlicSidePanelUiAndroidConsentTest : public GlicSidePanelUiAndroidTest {

@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
@@ -14,6 +15,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
 #include "build/buildflag.h"
 #include "components/input/timeout_monitor.h"
 #include "components/ukm/test_ukm_recorder.h"
@@ -64,8 +66,10 @@
 #include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/cors/origin_access_list.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/mojom/client_security_state.mojom.h"
 #include "services/network/public/mojom/cors.mojom.h"
 #include "services/network/public/mojom/cors_origin_pattern.mojom.h"
+#include "services/network/public/mojom/source_location.mojom.h"
 #include "services/network/public/mojom/trust_tokens.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -78,11 +82,16 @@
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom.h"
+#include "third_party/blink/public/mojom/frame/remote_frame.mojom.h"
+#include "third_party/blink/public/mojom/frame/triggering_event_info.mojom-shared.h"
+#include "third_party/blink/public/mojom/loader/referrer.mojom.h"
 #include "third_party/blink/public/mojom/notifications/notification_service.mojom.h"
 #include "third_party/blink/public/mojom/webauthn/authenticator.mojom.h"
+#include "third_party/blink/public/mojom/webid/digital_identity_request.mojom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "third_party/blink/public/mojom/worker/dedicated_worker_host_factory.mojom.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
+#include "ui/base/scoped_time.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/vector2d.h"
@@ -1480,6 +1489,12 @@ class MockWebContentsDelegate : public WebContentsDelegate {
   MOCK_METHOD(void,
               OnTextCopiedToClipboard,
               (RenderFrameHost*, std::u16string));
+  MOCK_METHOD(WebContents*,
+              OpenURLFromTab,
+              (WebContents*,
+               const OpenURLParams&,
+               base::OnceCallback<void(NavigationHandle&)>),
+              (override));
 #if BUILDFLAG(IS_ANDROID)
   MOCK_METHOD(void, UpdateUserGestureCarryoverInfo, (WebContents*), (override));
 #endif
@@ -1894,6 +1909,56 @@ TEST_F(RenderFrameHostImplTest, DedicatedWorkerBlockedForPdfProcess) {
       bad_message::RFH_DEDICATED_WORKER_HOST_FACTORY_PDF_PROCESS_BLOCKED, 1);
 }
 
+// Verifies that binding DigitalIdentityRequest is allowed for standard non-PDF
+// frames and blocked for both PDF SiteInstances and PDF renderer processes.
+TEST_F(RenderFrameHostImplTest, DigitalIdentityRequestBlockedForPdf) {
+  auto expect_blocked = [](TestRenderFrameHost* rfh,
+                           bad_message::BadMessageReason expected_reason) {
+    const int initial_bad_msg_count = rfh->GetProcess()->bad_msg_count();
+    base::HistogramTester histograms;
+    mojo::Remote<blink::mojom::DigitalIdentityRequest> blocked_request;
+    rfh->BindDigitalIdentityRequestReceiver(
+        blocked_request.BindNewPipeAndPassReceiver());
+    blocked_request.FlushForTesting();
+    EXPECT_FALSE(blocked_request.is_connected());
+    EXPECT_EQ(initial_bad_msg_count + 1, rfh->GetProcess()->bad_msg_count());
+    histograms.ExpectUniqueSample("Stability.BadMessageTerminated.Content",
+                                  expected_reason, 1);
+  };
+
+  // Positive control: a standard non-PDF HTTPS frame can bind.
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("https://foo.com/page.html"));
+  {
+    mojo::Remote<blink::mojom::DigitalIdentityRequest> allowed_request;
+    main_test_rfh()->BindDigitalIdentityRequestReceiver(
+        allowed_request.BindNewPipeAndPassReceiver());
+    allowed_request.FlushForTesting();
+    EXPECT_EQ(0, main_test_rfh()->GetProcess()->bad_msg_count());
+    EXPECT_TRUE(allowed_request.is_connected());
+  }
+
+  // Case 1: a frame in a PDF SiteInstance is rejected.
+  UrlInfo pdf_url_info(
+      UrlInfoInit(GURL("https://foo.com/document.pdf"))
+          .WithEmbedderIsolationInfo(EmbedderIsolationInfo::CreateForPdf()));
+  scoped_refptr<SiteInstanceImpl> pdf_instance =
+      SiteInstanceImpl::CreateForUrlInfo(GetBrowserContext(), pdf_url_info,
+                                         /*is_guest=*/false,
+                                         /*is_fenced=*/false,
+                                         /*is_fixed_storage_partition=*/false);
+  std::unique_ptr<TestWebContents> pdf_web_contents =
+      TestWebContents::Create(GetBrowserContext(), pdf_instance);
+  expect_blocked(pdf_web_contents->GetPrimaryMainFrame(),
+                 bad_message::RFH_DIGITAL_IDENTITY_REQUEST_PDF_PROCESS_BLOCKED);
+
+  // Case 2: a non-PDF SiteInstance frame sharing a PDF renderer process is
+  // rejected.
+  main_test_rfh()->GetProcess()->SetIsPdf(true);
+  expect_blocked(main_test_rfh(),
+                 bad_message::RFH_DIGITAL_IDENTITY_REQUEST_PDF_PROCESS_BLOCKED);
+}
+
 class RenderFrameHostImplCookieChangeListenerTest
     : public RenderFrameHostImplTest,
       public testing::WithParamInterface<bool> {
@@ -2147,12 +2212,12 @@ TEST_F(RenderFrameHostImplMimeHandlerTest,
                 .top_frame_origin());
 }
 
-// During the extension frame's own navigation, `IsExtensionHost` matches
-// by frame tree node id (set before the navigation commits), so the
-// override fires with `effective_top == this` while
-// `GetLastCommittedOrigin()` still returns the initial about:blank
-// inherited from the embedder. The override must use the pending
-// `frame_origin` instead.
+// During the extension frame's own navigation,
+// `GetEffectiveTopFrameForPartitioning()` matches by frame tree node id (set
+// before the navigation commits), so the override fires with
+// `effective_top == this` while `GetLastCommittedOrigin()` still returns the
+// initial about:blank inherited from the embedder. The override must use the
+// pending `frame_origin` instead.
 TEST_F(RenderFrameHostImplMimeHandlerTest,
        IsolationInfoMimeHandlerSelfFramePendingCommit) {
   TestRenderFrameHost* embedder = CommitEmbedder(GURL(kEmbedderUrl));
@@ -2634,8 +2699,10 @@ class BypassRedirectChecksContentBrowserClient : public ContentBrowserClient {
 
 class ScopedBoundsTrackingDelegate : public WebContentsDelegate {
  public:
-  explicit ScopedBoundsTrackingDelegate(WebContents* web_contents)
-      : web_contents_(web_contents) {
+  explicit ScopedBoundsTrackingDelegate(WebContents* web_contents,
+                                        bool is_always_on_top_popup = false)
+      : web_contents_(web_contents),
+        is_always_on_top_popup_(is_always_on_top_popup) {
     web_contents_->SetDelegate(this);
   }
   ~ScopedBoundsTrackingDelegate() override {
@@ -2646,6 +2713,7 @@ class ScopedBoundsTrackingDelegate : public WebContentsDelegate {
                          const gfx::Rect& bounds) override {
     recorded_bounds_.push_back(bounds);
   }
+  bool GetIsAlwaysOnTopPopup() override { return is_always_on_top_popup_; }
   const std::vector<gfx::Rect>& recorded_bounds() const {
     return recorded_bounds_;
   }
@@ -2653,6 +2721,7 @@ class ScopedBoundsTrackingDelegate : public WebContentsDelegate {
 
  private:
   raw_ptr<WebContents> web_contents_;
+  const bool is_always_on_top_popup_;
   std::vector<gfx::Rect> recorded_bounds_;
 };
 
@@ -2870,6 +2939,125 @@ TEST_F(RenderFrameHostImplTest,
   EXPECT_EQ(2u, delegate.recorded_bounds().size());
 }
 
+// Regression test for crbug.com/546631275: verifies that always-on-top popup
+// window resize IPCs require and consume transient user activation in the
+// browser process, and that move IPCs (and legacy SetWindowRect calls when
+// kMoveResizeWindowToIPCs is enabled) are ignored.
+TEST_F(RenderFrameHostImplTest,
+       AlwaysOnTopPopupWindowResizeRequiresUserActivation) {
+  ScopedBoundsTrackingDelegate delegate(contents(),
+                                        /*is_always_on_top_popup=*/true);
+
+  TestRenderFrameHost* rfh = contents()->GetPrimaryMainFrame();
+  ASSERT_TRUE(rfh->IsRenderFrameLive());
+  ASSERT_FALSE(rfh->HasTransientUserActivation());
+  ASSERT_NE(nullptr, rfh->GetView());
+
+  auto* main_frame_host = static_cast<blink::mojom::LocalMainFrameHost*>(rfh);
+
+  // Without transient user activation, SetWindowRect, ResizeWindowTo, and
+  // MoveWindowTo must all be dropped (while still running their ack callbacks).
+  bool set_window_rect_acked = false;
+  main_frame_host->SetWindowRect(
+      gfx::Rect(50, 60, 200, 150),
+      base::BindLambdaForTesting([&] { set_window_rect_acked = true; }));
+  EXPECT_TRUE(set_window_rect_acked);
+
+  bool resize_window_to_acked = false;
+  main_frame_host->ResizeWindowTo(
+      gfx::Size(200, 150),
+      base::BindLambdaForTesting([&] { resize_window_to_acked = true; }));
+  EXPECT_TRUE(resize_window_to_acked);
+
+  bool move_window_to_acked = false;
+  main_frame_host->MoveWindowTo(
+      gfx::Point(10, 10),
+      base::BindLambdaForTesting([&] { move_window_to_acked = true; }));
+  EXPECT_TRUE(move_window_to_acked);
+  EXPECT_THAT(delegate.recorded_bounds(), testing::IsEmpty());
+
+  // With kMoveResizeWindowToIPCs enabled (default), SetWindowRect is dropped
+  // for always-on-top popups even with transient user activation (and does not
+  // consume activation).
+  rfh->SimulateUserActivation();
+  ASSERT_TRUE(rfh->HasTransientUserActivation());
+  main_frame_host->SetWindowRect(gfx::Rect(50, 60, 200, 150),
+                                 base::DoNothing());
+  EXPECT_THAT(delegate.recorded_bounds(), testing::IsEmpty());
+  EXPECT_TRUE(rfh->HasTransientUserActivation());
+
+  // ResizeWindowTo succeeds once with activation and consumes it so a
+  // subsequent call without new activation is dropped. Size is kept within
+  // mobile work-area bounds (e.g. 256dp wide).
+  main_frame_host->ResizeWindowTo(gfx::Size(200, 150), base::DoNothing());
+  EXPECT_FALSE(rfh->HasTransientUserActivation());
+  ASSERT_EQ(1u, delegate.recorded_bounds().size());
+  EXPECT_EQ(gfx::Size(200, 150), delegate.recorded_bounds()[0].size());
+
+  main_frame_host->ResizeWindowTo(gfx::Size(220, 180), base::DoNothing());
+  EXPECT_EQ(1u, delegate.recorded_bounds().size());
+  delegate.Clear();
+
+  // MoveWindowTo is always disallowed for always-on-top popups, even with
+  // transient user activation (and does not consume activation).
+  rfh->SimulateUserActivation();
+  ASSERT_TRUE(rfh->HasTransientUserActivation());
+  main_frame_host->MoveWindowTo(gfx::Point(20, 20), base::DoNothing());
+  EXPECT_THAT(delegate.recorded_bounds(), testing::IsEmpty());
+  EXPECT_TRUE(rfh->HasTransientUserActivation());
+}
+
+// Regression test for crbug.com/546631275: verifies the legacy SetWindowRect
+// fallback for always-on-top popups when the kMoveResizeWindowToIPCs kill
+// switch is disabled.
+TEST_F(RenderFrameHostImplTest,
+       AlwaysOnTopPopupWindowResizeLegacySetWindowRect) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(blink::features::kMoveResizeWindowToIPCs);
+
+  ScopedBoundsTrackingDelegate delegate(contents(),
+                                        /*is_always_on_top_popup=*/true);
+
+  TestRenderFrameHost* rfh = contents()->GetPrimaryMainFrame();
+  ASSERT_TRUE(rfh->IsRenderFrameLive());
+  ASSERT_FALSE(rfh->HasTransientUserActivation());
+  ASSERT_NE(nullptr, rfh->GetView());
+
+  auto* main_frame_host = static_cast<blink::mojom::LocalMainFrameHost*>(rfh);
+
+  // Dropped without activation.
+  main_frame_host->SetWindowRect(gfx::Rect(50, 60, 200, 150),
+                                 base::DoNothing());
+  EXPECT_THAT(delegate.recorded_bounds(), testing::IsEmpty());
+
+  // Empty-size SetWindowRect is dropped even with activation.
+  rfh->SimulateUserActivation();
+  ASSERT_TRUE(rfh->HasTransientUserActivation());
+  main_frame_host->SetWindowRect(gfx::Rect(50, 60, 0, 0), base::DoNothing());
+  EXPECT_THAT(delegate.recorded_bounds(), testing::IsEmpty());
+  EXPECT_TRUE(rfh->HasTransientUserActivation());
+
+  gfx::Rect expected_bounds(rfh->GetView()->GetBoundsInScreen().origin(),
+                            gfx::Size(200, 150));
+  expected_bounds.AdjustToFit(display::Screen::Get()
+                                  ->GetDisplayNearestView(rfh->GetNativeView())
+                                  .work_area());
+
+  // Non-empty SetWindowRect succeeds once, ignores the requested origin, and
+  // consumes activation.
+  const gfx::Point requested_origin =
+      expected_bounds.origin() + gfx::Vector2d(50, 60);
+  main_frame_host->SetWindowRect(
+      gfx::Rect(requested_origin, gfx::Size(200, 150)), base::DoNothing());
+  EXPECT_FALSE(rfh->HasTransientUserActivation());
+  ASSERT_EQ(1u, delegate.recorded_bounds().size());
+  EXPECT_EQ(expected_bounds, delegate.recorded_bounds()[0]);
+
+  main_frame_host->SetWindowRect(gfx::Rect(50, 60, 220, 180),
+                                 base::DoNothing());
+  EXPECT_EQ(1u, delegate.recorded_bounds().size());
+}
+
 namespace {
 
 // Makes `simulator` commit its response as an MHTML archive.
@@ -3006,4 +3194,131 @@ TEST_F(RenderFrameHostImplTest,
       net::CookieSettingOverride::kStorageAccessGrantEligible));
 }
 
+namespace {
+
+// Returns `policy_override_` from
+// `ShouldOverrideLocalNetworkAccessRequestPolicy()` for every origin.
+class LocalNetworkAccessOverrideContentBrowserClient
+    : public ContentBrowserClient {
+ public:
+  void set_policy_override(
+      LocalNetworkAccessRequestPolicyOverride policy_override) {
+    policy_override_ = policy_override;
+  }
+
+  // ContentBrowserClient:
+  LocalNetworkAccessRequestPolicyOverride
+  ShouldOverrideLocalNetworkAccessRequestPolicy(
+      BrowserContext* browser_context,
+      const url::Origin& origin) override {
+    return policy_override_;
+  }
+
+ private:
+  LocalNetworkAccessRequestPolicyOverride policy_override_ =
+      LocalNetworkAccessRequestPolicyOverride::kDefault;
+};
+
+}  // namespace
+
+// Navigational preloading has no surface for a permission prompt or a warning,
+// so Local Network Access requests from it are blocked outright.
+TEST_F(RenderFrameHostImplTest,
+       BuildClientSecurityStateForNavigationalPreloadingBlocks) {
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("https://example.test/"));
+
+  network::mojom::ClientSecurityStatePtr client_security_state =
+      main_test_rfh()->BuildClientSecurityStateForNavigationalPreloading();
+  ASSERT_TRUE(client_security_state);
+  EXPECT_EQ(client_security_state->local_network_access_request_policy,
+            network::mojom::LocalNetworkAccessRequestPolicy::kBlock);
+}
+
+// Embedder overrides for the initiator origin, e.g. enterprise opt-outs, still
+// apply to navigational preloading.
+TEST_F(RenderFrameHostImplTest,
+       BuildClientSecurityStateForNavigationalPreloadingAppliesOverrides) {
+  using PolicyOverride =
+      ContentBrowserClient::LocalNetworkAccessRequestPolicyOverride;
+  using Policy = network::mojom::LocalNetworkAccessRequestPolicy;
+
+  LocalNetworkAccessOverrideContentBrowserClient browser_client;
+  ScopedContentBrowserClientSetting browser_client_setting(&browser_client);
+  NavigationSimulator::NavigateAndCommitFromBrowser(
+      contents(), GURL("https://example.test/"));
+
+  const struct {
+    PolicyOverride policy_override;
+    Policy expected_policy;
+  } kTestCases[] = {
+      {PolicyOverride::kDefault, Policy::kBlock},
+      {PolicyOverride::kForceAllow, Policy::kAllow},
+      {PolicyOverride::kBlockInsteadOfWarn, Policy::kBlock},
+      {PolicyOverride::kWarnInsteadOfBlock, Policy::kWarn},
+  };
+  for (const auto& test_case : kTestCases) {
+    browser_client.set_policy_override(test_case.policy_override);
+    EXPECT_EQ(main_test_rfh()
+                  ->BuildClientSecurityStateForNavigationalPreloading()
+                  ->local_network_access_request_policy,
+              test_case.expected_policy)
+        << "policy_override: " << static_cast<int>(test_case.policy_override);
+  }
+}
+
+TEST_F(RenderFrameHostImplTest, OpenURLValidatesInputStart) {
+  using enum blink::mojom::TriggeringEventInfo;
+  NavigateAndCommit(GURL("https://initial.example.test/"));
+
+  MockWebContentsDelegate delegate;
+  contents()->SetDelegate(&delegate);
+
+  TestRenderFrameHost* rfh = main_test_rfh();
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const base::TimeTicks valid_time = now - base::Milliseconds(25);
+  const struct {
+    const char* name;
+    base::TimeTicks input_start;
+    bool user_gesture;
+    blink::mojom::TriggeringEventInfo event_info;
+    bool expect_valid;
+  } kCases[] = {
+      {"valid", valid_time, true, kFromTrustedEvent, true},
+      {"untrusted_event", valid_time, true, kFromUntrustedEvent, false},
+      {"no_user_gesture", valid_time, false, kFromTrustedEvent, false},
+      {"future", now + base::Seconds(10), true, kFromTrustedEvent, false},
+      {"null", base::TimeTicks(), true, kFromTrustedEvent, false},
+      {"negative", base::TimeTicks::Min(), true, kFromTrustedEvent, false},
+  };
+
+  for (const auto& tc : kCases) {
+    SCOPED_TRACE(tc.name);
+    auto params = blink::mojom::OpenURLParams::New();
+    params->url = GURL("https://target.example.test/");
+    params->initiator_origin = rfh->GetLastCommittedOrigin();
+    params->initiator_frame_token = rfh->GetFrameToken();
+    params->initiator_document_token = rfh->GetDocumentToken();
+    params->initiator_state_token = rfh->current_initiator_state_token();
+    params->referrer = blink::mojom::Referrer::New();
+    params->source_location = network::mojom::SourceLocation::New();
+    params->disposition = ui::mojom::WindowOpenDisposition::kNewWindow;
+    params->user_gesture = tc.user_gesture;
+    params->triggering_event_info = tc.event_info;
+    params->input_start = tc.input_start;
+
+    base::TimeTicks captured;
+    EXPECT_CALL(delegate, OpenURLFromTab(contents(), testing::_, testing::_))
+        .WillOnce([&](WebContents*, const OpenURLParams&,
+                      base::OnceCallback<void(NavigationHandle&)>) {
+          captured = ui::ScopedTime::GetCurrent(ui::kInputEventTime);
+          return nullptr;
+        });
+    static_cast<mojom::FrameHost*>(rfh)->OpenURL(std::move(params));
+    testing::Mock::VerifyAndClearExpectations(&delegate);
+    EXPECT_EQ(tc.expect_valid ? tc.input_start : base::TimeTicks(), captured);
+  }
+
+  contents()->SetDelegate(nullptr);
+}
 }  // namespace content

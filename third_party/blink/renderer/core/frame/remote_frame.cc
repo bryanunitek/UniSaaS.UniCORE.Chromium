@@ -4,10 +4,13 @@
 
 #include "third_party/blink/renderer/core/frame/remote_frame.h"
 
+#include <optional>
+
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/trace_event/trace_event.h"
 #include "base/types/optional_util.h"
 #include "cc/layers/surface_layer.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy_declaration.h"
@@ -71,17 +74,23 @@
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher_properties.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_request.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/weborigin/security_policy.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
 #include "third_party/blink/renderer/platform/wtf/wtf.h"
 #include "third_party/perfetto/include/perfetto/tracing/track_event_args.h"
-#include "ui/base/window_open_disposition.h"
+#include "ui/base/mojom/window_open_disposition.mojom-blink.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 
 namespace blink {
 
 namespace {
+
+// Killswitch for consuming transient user activation when navigating a remote
+// main frame.
+BASE_FEATURE(kConsumeUserActivationOnRemoteMainFrameNavigation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Maintain a global (statically-allocated) hash map indexed by the the result
 // of hashing the |frame_token| passed on creation of a RemoteFrame object.
@@ -178,9 +187,6 @@ void RemoteFrame::Trace(Visitor* visitor) const {
 
 void RemoteFrame::Navigate(FrameLoadRequest& frame_request,
                            WebFrameLoadType frame_load_type) {
-  // RemoteFrame::Navigate doesn't support policies like
-  // kNavigationPolicyNewForegroundTab - such policies need to be handled via
-  // local frames.
   DCHECK_EQ(kNavigationPolicyCurrentTab, frame_request.GetNavigationPolicy());
 
   if (HTMLFrameOwnerElement* element = DeprecatedLocalOwner())
@@ -209,6 +215,12 @@ void RemoteFrame::Navigate(FrameLoadRequest& frame_request,
         mojom::blink::ConsoleMessageSource::kSecurity,
         mojom::blink::ConsoleMessageLevel::kError,
         StrCat({"Not allowed to load local resource: ", url.ElidedString()})));
+    return;
+  }
+
+  if (RuntimeEnabledFeatures::
+          BlockDanglingMarkupInRemoteAndNewWindowEnabled() &&
+      frame_request.IsBlockedByDanglingMarkup()) {
     return;
   }
 
@@ -332,6 +344,17 @@ void RemoteFrame::Navigate(FrameLoadRequest& frame_request,
           frame_request.JavascriptWorld())
           ? network::mojom::CSPDisposition::DO_NOT_CHECK
           : network::mojom::CSPDisposition::CHECK;
+
+  // Match FrameLoader::StartNavigation() by consuming transient user activation
+  // when navigating the initiating frame's own top-level frame so an OOPIF
+  // cannot both navigate `top` and open a popup from the same gesture. Limit to
+  // the same frame tree so cross-page navigations (e.g. `opener.location`) do
+  // not consume the initiator's own page activation.
+  if (window->GetFrame() && &window->GetFrame()->Tree().Top() == this &&
+      base::FeatureList::IsEnabled(
+          kConsumeUserActivationOnRemoteMainFrameNavigation)) {
+    LocalFrame::ConsumeTransientUserActivation(window->GetFrame());
+  }
 
   GetRemoteFrameHostRemote().OpenURL(std::move(params));
 }
@@ -798,7 +821,12 @@ void RemoteFrame::ScrollRectToVisible(
     const gfx::RectF& rect_to_scroll,
     mojom::blink::ScrollIntoViewParamsPtr params) {
   Element* owner_element = DeprecatedLocalOwner();
-  LayoutObject* owner_object = owner_element->GetLayoutObject();
+  if (!owner_element) {
+    return;
+  }
+  owner_element->GetDocument().UpdateStyleAndLayout(
+      DocumentUpdateReason::kScroll);
+  LayoutEmbeddedContent* owner_object = OwnerLayoutObject();
   if (!owner_object) {
     // The LayoutObject could be nullptr by the time we get here. For instance
     // <iframe>'s style might have been set to 'display: none' right after
@@ -806,13 +834,19 @@ void RemoteFrame::ScrollRectToVisible(
     return;
   }
 
-  scroll_into_view_util::ConvertParamsToParentFrame(
-      params, rect_to_scroll, *owner_object, *owner_object->View());
+  // Clamp unconditionally to the live frame content extent so a compromised
+  // child renderer can never scroll ancestor containers beyond its own bounds.
+  PhysicalRect content_rect = owner_object->ReplacedContentRect();
+  content_rect.Intersect(owner_object->PhysicalContentBoxRect());
+  std::optional<PhysicalRect> absolute_rect =
+      scroll_into_view_util::ClampAndMapRectToParentFrame(
+          rect_to_scroll, gfx::RectF(gfx::SizeF(content_rect.size)), params,
+          *owner_object, *owner_object->View());
+  if (!absolute_rect.has_value()) {
+    return;
+  }
 
-  PhysicalRect absolute_rect = owner_object->LocalToAncestorRect(
-      PhysicalRect::EnclosingRect(rect_to_scroll), owner_object->View());
-
-  scroll_into_view_util::ScrollRectToVisible(*owner_object, absolute_rect,
+  scroll_into_view_util::ScrollRectToVisible(*owner_object, *absolute_rect,
                                              std::move(params),
                                              /*container=*/nullptr,
                                              /*from_remote_frame=*/true);

@@ -37,6 +37,7 @@ import static org.chromium.ui.listmenu.ListMenuItemProperties.CLICK_LISTENER;
 import static org.chromium.ui.listmenu.ListMenuItemProperties.ENABLED;
 import static org.chromium.ui.listmenu.ListMenuItemProperties.START_ICON_DRAWABLE;
 import static org.chromium.ui.listmenu.ListMenuItemProperties.START_ICON_WIDTH;
+import static org.chromium.ui.listmenu.ListMenuItemProperties.TEXT_APPEARANCE_ID;
 import static org.chromium.ui.listmenu.ListMenuItemProperties.TITLE;
 import static org.chromium.ui.listmenu.ListMenuSubmenuItemProperties.SUBMENU_PROVIDER;
 import static org.chromium.ui.listmenu.ListSectionDividerProperties.COLOR_ID;
@@ -79,6 +80,7 @@ import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeCommandIds;
@@ -103,9 +105,10 @@ import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestrator;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceOrchestratorFactory;
 import org.chromium.chrome.browser.multiwindow.MultiWindowTestUtils;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.share.send_tab_to_self.EntryPointDisplayReason;
 import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
@@ -132,6 +135,7 @@ import org.chromium.chrome.browser.tabwindow.ProfileTabWindowLookup;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupListBottomSheetCoordinator;
 import org.chromium.chrome.browser.tasks.tab_management.TabOverflowMenuCoordinator.OnItemClickedCallback;
+import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataProvider;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
 import org.chromium.chrome.test.util.browser.tabmodel.MockTabModel;
@@ -320,6 +324,7 @@ public class TabContextMenuCoordinatorUnitTest {
     private TabContextMenuCoordinator mTabContextMenuCoordinator;
     private OnItemClickedCallback<AnchorInfo> mOnItemClickedCallback;
     private MockTabModel mTabModel;
+    private UserActionTester mUserActionTester;
     private final LocalTabGroupId mLocalId = new LocalTabGroupId(TAB_GROUP_ID);
     private final SavedTabGroup mSavedTabGroup = new SavedTabGroup();
     private final SavedTabGroupTab mSavedTabGroupTab = new SavedTabGroupTab();
@@ -334,6 +339,7 @@ public class TabContextMenuCoordinatorUnitTest {
     @Mock private TabWindowManager mTabWindowManager;
     @Mock private ProfileTabWindowLookup mProfileTabWindowLookup;
     @Mock private TabUngrouper mTabUngrouper;
+    @Mock private TabListDataProvider mDataProvider;
     @Mock private SendTabToSelfAndroidBridge.Natives mSendTabToSelfAndroidBridgeNatives;
     @Mock private ExtensionTabContextMenuBridge.Native mExtensionTabContextMenuBridgeJniMock;
     @Mock private KeyboardShortcuts.Natives mKeyboardShortcutsJniMock;
@@ -372,6 +378,7 @@ public class TabContextMenuCoordinatorUnitTest {
 
     @Before
     public void setUp() {
+        mUserActionTester = new UserActionTester();
         TrackerFactory.setTrackerForTests(mTracker);
         SendTabToSelfAndroidBridgeJni.setInstanceForTesting(mSendTabToSelfAndroidBridgeNatives);
         ExtensionTabContextMenuBridgeJni.setInstanceForTesting(
@@ -469,7 +476,9 @@ public class TabContextMenuCoordinatorUnitTest {
 
     @After
     public void tearDown() {
-        ChromeSharedPreferences.getInstance().removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED);
+        mUserActionTester.tearDown();
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
         DeviceInfo.resetIsDesktopForTesting();
     }
 
@@ -481,6 +490,11 @@ public class TabContextMenuCoordinatorUnitTest {
     }
 
     private void initializeCoordinatorForTesting(@TabStripLayoutType int layout) {
+        initializeCoordinatorWithDataProviderForTesting(layout, /* dataProvider= */ null);
+    }
+
+    private void initializeCoordinatorWithDataProviderForTesting(
+            @TabStripLayoutType int layout, @Nullable TabListDataProvider dataProvider) {
         mOnItemClickedCallback =
                 TabContextMenuCoordinator.getMenuItemClickedCallback(
                         () -> mTabModel,
@@ -495,7 +509,8 @@ public class TabContextMenuCoordinatorUnitTest {
                         mActivityResultTracker,
                         mModalDialogManager,
                         TabClosingSource.TABLET_TAB_STRIP,
-                        layout);
+                        layout,
+                        dataProvider);
         mTabContextMenuCoordinator =
                 TabContextMenuCoordinator.createContextMenuCoordinator(
                         () -> mTabModel,
@@ -514,7 +529,15 @@ public class TabContextMenuCoordinatorUnitTest {
                         /* canActivateTabLayoutToggleMenuSupplier= */ null,
                         layout,
                         /* tabGroupUiActionHandler= */ null,
-                        /* onMenuDismissedCallback= */ null);
+                        /* onMenuDismissedCallback= */ null,
+                        dataProvider);
+    }
+
+    private void initializeWithDataProvider(int tabId, Tab tab) {
+        initializeCoordinatorWithDataProviderForTesting(
+                TabStripLayoutType.HORIZONTAL, mDataProvider);
+        doReturn(null).when(mTabModel).getTabById(anyInt());
+        when(mDataProvider.getTabById(tabId)).thenReturn(tab);
     }
 
     @Test
@@ -537,6 +560,19 @@ public class TabContextMenuCoordinatorUnitTest {
     @Test
     public void testAnchor_offset_incognito() {
         setupWithIncognito(/* incognito= */ true);
+        StripLayoutContextMenuCoordinatorTestUtils.testAnchor_offset_incognito(
+                (rectProvider) ->
+                        mTabContextMenuCoordinator.showMenu(
+                                rectProvider,
+                                new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID))),
+                mTabContextMenuCoordinator::destroyMenuForTesting);
+    }
+
+    @Test
+    public void testShowMenu_incognitoFromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+        when(mDataProvider.isIncognitoBranded()).thenReturn(true);
+
         StripLayoutContextMenuCoordinatorTestUtils.testAnchor_offset_incognito(
                 (rectProvider) ->
                         mTabContextMenuCoordinator.showMenu(
@@ -1088,6 +1124,54 @@ public class TabContextMenuCoordinatorUnitTest {
     }
 
     @Test
+    public void testListMenuItems_incognitoFromProvider() {
+        initializeWithDataProvider(TAB_OUTSIDE_OF_GROUP_ID, mTabOutsideOfGroup);
+        when(mDataProvider.isIncognitoBranded()).thenReturn(true);
+        when(mDataProvider.isOffTheRecord()).thenReturn(true);
+
+        var modelList = new ModelList();
+        mTabContextMenuCoordinator.configureMenuItemsForTesting(
+                modelList,
+                new AnchorInfo(
+                        TAB_OUTSIDE_OF_GROUP_ID,
+                        Collections.singletonList(TAB_OUTSIDE_OF_GROUP_ID)));
+
+        ListItem newTabItem = findItemByMenuId(modelList, R.id.new_tab_to_the_right_menu_id);
+        assertNotNull(newTabItem);
+        assertEquals(
+                R.style.TextAppearance_DensityAdaptive_TextLarge_Primary_Baseline_Light,
+                newTabItem.model.get(ListMenuItemProperties.TEXT_APPEARANCE_ID));
+        assertNull(findItemByMenuId(modelList, R.id.add_tab_to_reading_list_menu_id));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_gemini_on_tab_strip/true")
+    public void testListMenuItems_nonIncognitoOtrFromProvider() {
+        when(mTabModel.isIncognitoBranded()).thenReturn(false);
+        when(mProfile.isOffTheRecord()).thenReturn(false);
+        initializeWithDataProvider(TAB_OUTSIDE_OF_GROUP_ID, mTabOutsideOfGroup);
+        when(mDataProvider.isIncognitoBranded()).thenReturn(false);
+        when(mDataProvider.isOffTheRecord()).thenReturn(true);
+        enableGlic();
+
+        var modelList = new ModelList();
+        mTabContextMenuCoordinator.configureMenuItemsForTesting(
+                modelList,
+                new AnchorInfo(
+                        TAB_OUTSIDE_OF_GROUP_ID,
+                        Collections.singletonList(TAB_OUTSIDE_OF_GROUP_ID)));
+
+        assertNull(findItemByMenuId(modelList, R.id.add_tab_to_reading_list_menu_id));
+        assertNull(findItemByMenuId(modelList, R.id.send_to_your_device_menu_id));
+        assertGlicShareAndUnshareAbsent(modelList, "in non-Incognito OTR from provider");
+        ListItem newTabItem = findItemByMenuId(modelList, R.id.new_tab_to_the_right_menu_id);
+        assertNotNull(newTabItem);
+        assertNotEquals(
+                R.style.TextAppearance_DensityAdaptive_TextLarge_Primary_Baseline_Light,
+                newTabItem.model.get(ListMenuItemProperties.TEXT_APPEARANCE_ID));
+    }
+
+    @Test
     @SuppressWarnings("DirectInvocationOnMock")
     public void testListMenuItems_incognito_multipleTabs() {
         setupWithIncognito(/* incognito= */ true);
@@ -1214,7 +1298,7 @@ public class TabContextMenuCoordinatorUnitTest {
                 COLLABORATION_ID,
                 /* listViewTouchTracker= */ null);
         verify(mTabModel, times(1)).createSingleTabGroup(mTab1);
-        verify(mTabGroupCreationCallback, times(1)).onTabGroupCreated(TAB_GROUP_ID.getToken());
+        verify(mTabGroupCreationCallback, times(1)).onTabGroupCreated(TAB_GROUP_ID);
     }
 
     @Test
@@ -1230,7 +1314,7 @@ public class TabContextMenuCoordinatorUnitTest {
                         eq(List.of(mTab1, mTab2)),
                         eq(mTab1),
                         eq(TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP));
-        verify(mTabGroupCreationCallback, times(1)).onTabGroupCreated(TAB_GROUP_ID.getToken());
+        verify(mTabGroupCreationCallback, times(1)).onTabGroupCreated(TAB_GROUP_ID);
     }
 
     @Test
@@ -1566,6 +1650,41 @@ public class TabContextMenuCoordinatorUnitTest {
 
     @Test
     @Feature("Tab Strip Context Menu")
+    public void testAddToGroup_fromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+
+        SavedTabGroup group1 = new SavedTabGroup();
+        group1.localId = new LocalTabGroupId(TAB_GROUP_ID);
+        group1.savedTabs = List.of(new SavedTabGroupTab());
+        group1.title = "Group 1";
+
+        TabGroupId tabGroupId2 = TabGroupId.generateNew();
+        SavedTabGroup group2 = new SavedTabGroup();
+        group2.localId = new LocalTabGroupId(tabGroupId2);
+        group2.savedTabs = List.of(new SavedTabGroupTab());
+        group2.title = "Group 2";
+
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"sync1", "sync2"});
+        when(mTabGroupSyncService.getGroup("sync1")).thenReturn(group1);
+        when(mTabGroupSyncService.getGroup("sync2")).thenReturn(group2);
+
+        var modelList = new ModelList();
+        mTabContextMenuCoordinator.configureMenuItemsForTesting(
+                modelList, new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)));
+
+        ListItem addToGroupItem = modelList.get(1);
+        assertEquals(MENU_ITEM_WITH_SUBMENU, addToGroupItem.type);
+        List<ListItem> subMenu = addToGroupItem.model.get(SUBMENU_PROVIDER).get();
+        assertNotNull(subMenu);
+        // Only "Add to new group" and "Group 2" are kept because Group 1 matches mTab1's group.
+        assertEquals(2, subMenu.size());
+
+        subMenu.get(0).model.get(ListMenuItemProperties.CLICK_LISTENER).onClick(mView);
+        verify(mTabModel).createSingleTabGroup(mTab1);
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
     public void testAddToGroup_nullProfile_returnsOnlyNewGroupItem() {
         doReturn(null).when(mTabModel).getProfile();
         var modelList = new ModelList();
@@ -1859,6 +1978,33 @@ public class TabContextMenuCoordinatorUnitTest {
 
     @Test
     @Feature("Tab Strip Context Menu")
+    public void testMoveToWindow_fromProvider() {
+        initializeWithDataProvider(TAB_OUTSIDE_OF_GROUP_ID, mTabOutsideOfGroup);
+
+        AnchorInfo anchorInfo =
+                new AnchorInfo(
+                        TAB_OUTSIDE_OF_GROUP_ID,
+                        Collections.singletonList(TAB_OUTSIDE_OF_GROUP_ID));
+        mTabContextMenuCoordinator.moveToNewWindow(anchorInfo);
+        verify(mMultiInstanceOrchestrator)
+                .moveTabsToNewWindow(
+                        mActivity,
+                        Collections.singletonList(mTabOutsideOfGroup),
+                        /* finalizeCallback= */ null,
+                        NewWindowAppSource.MENU);
+
+        mTabContextMenuCoordinator.moveToWindow(INSTANCE_INFO_2, anchorInfo);
+        verify(mMultiInstanceOrchestrator)
+                .moveTabsToWindowByIdChecked(
+                        INSTANCE_ID_2,
+                        Collections.singletonList(mTabOutsideOfGroup),
+                        /* destTabIndex= */ TabList.INVALID_TAB_INDEX,
+                        /* destGroupTabId= */ TabList.INVALID_TAB_INDEX,
+                        /* bringToFront= */ true);
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
     @SuppressWarnings("DirectInvocationOnMock")
     public void testMoveToWindowSubmenu_multipleWindows() {
         MultiWindowUtils.setInstanceCountForTesting(3);
@@ -1978,6 +2124,42 @@ public class TabContextMenuCoordinatorUnitTest {
                 Collections.singletonList(INCOGNITO_WINDOW_TITLE),
                 mActivity,
                 /* isIncognito= */ true);
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
+    public void
+            testMoveToWindowSubmenu_nonIncognitoOtr_filtersRegularWindowsWithUnbrandedStyling() {
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(true);
+        when(mTabModel.isIncognitoBranded()).thenReturn(false);
+        when(mProfile.isOffTheRecord()).thenReturn(true);
+        when(mTabOutsideOfGroup.isOffTheRecord()).thenReturn(true);
+        initializeCoordinatorForTesting(TabStripLayoutType.HORIZONTAL);
+        MultiWindowUtils.setInstanceCountForTesting(3);
+        when(mMultiInstanceManager.getInstanceInfo(ACTIVE | OFF_THE_RECORD))
+                .thenReturn(List.of(INSTANCE_INFO_1, INSTANCE_INFO_INCOGNITO));
+
+        var modelList = new ModelList();
+        mTabContextMenuCoordinator.configureMenuItemsForTesting(
+                modelList,
+                new AnchorInfo(
+                        TAB_OUTSIDE_OF_GROUP_ID,
+                        Collections.singletonList(TAB_OUTSIDE_OF_GROUP_ID)));
+
+        verify(mMultiInstanceManager).getInstanceInfo(ACTIVE | OFF_THE_RECORD);
+        verify(mMultiInstanceManager, never()).getInstanceInfo(ACTIVE | REGULAR);
+        ListItem moveItem = findItemByPluralsId(modelList, R.plurals.move_tab_to_another_window);
+        assertNotNull(moveItem);
+        assertNotEquals(
+                R.style.TextAppearance_DensityAdaptive_TextLarge_Primary_Baseline_Light,
+                moveItem.model.get(TEXT_APPEARANCE_ID));
+        StripLayoutContextMenuCoordinatorTestUtils.verifyAddToWindowSubmenu(
+                modelList,
+                modelList.indexOf(moveItem),
+                R.plurals.move_tab_to_another_window,
+                Collections.singletonList(INCOGNITO_WINDOW_TITLE),
+                mActivity,
+                /* isIncognito= */ false);
     }
 
     @Test
@@ -2823,6 +3005,42 @@ public class TabContextMenuCoordinatorUnitTest {
 
     @Test
     @Feature("Tab Strip Context Menu")
+    public void testGetCollaborationIdOrNull_fromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+        when(mTabGroupSyncService.getGroup(mLocalId)).thenReturn(mSavedTabGroup);
+
+        assertEquals(
+                COLLABORATION_ID,
+                mTabContextMenuCoordinator.getCollaborationIdOrNull(
+                        new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID))));
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
+    public void testShareTab_closingAndLiveFromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+        when(mTab1.isClosing()).thenReturn(true);
+
+        AnchorInfo anchorInfo = new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID));
+        mOnItemClickedCallback.onClick(
+                R.id.share_tab,
+                anchorInfo,
+                /* collaborationId= */ null,
+                /* listViewTouchTracker= */ null);
+        verify(mShareDelegate, never()).share(any(), Mockito.anyBoolean(), anyInt());
+
+        when(mTab1.isClosing()).thenReturn(false);
+        mOnItemClickedCallback.onClick(
+                R.id.share_tab,
+                anchorInfo,
+                /* collaborationId= */ null,
+                /* listViewTouchTracker= */ null);
+        verify(mShareDelegate, times(1))
+                .share(mTab1, /* shareDirectly= */ false, TAB_STRIP_CONTEXT_MENU);
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
     @SuppressWarnings("DirectInvocationOnMock")
     public void testShareTab_hiddenForNonShareableUrl() {
         MultiWindowUtils.setInstanceCountForTesting(1);
@@ -2906,9 +3124,7 @@ public class TabContextMenuCoordinatorUnitTest {
         verify(mTabModel, times(1)).duplicateTab(mTab2);
     }
 
-    @Test
-    @Feature("Tab Strip Context Menu")
-    public void testSendToYourDevice() {
+    private SendTabToSelfCoordinator setUpMockSendTabToSelfCoordinator() {
         SendTabToSelfCoordinator mockSttsCoordinator = Mockito.mock(SendTabToSelfCoordinator.class);
         TabContextMenuCoordinator.setSendTabToSelfCreatorForTesting(
                 (context,
@@ -2943,8 +3159,30 @@ public class TabContextMenuCoordinatorUnitTest {
         DeviceLockActivityLauncherSupplier.attach(
                 unownedUserDataHost,
                 ObservableSuppliers.createMonotonic(mockDeviceLockActivityLauncher));
+        return mockSttsCoordinator;
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
+    public void testSendToYourDevice() {
+        SendTabToSelfCoordinator mockSttsCoordinator = setUpMockSendTabToSelfCoordinator();
 
         // Click on the menu action item
+        mOnItemClickedCallback.onClick(
+                R.id.send_to_your_device_menu_id,
+                new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)),
+                /* collaborationId= */ null,
+                /* listViewTouchTracker= */ null);
+
+        verify(mockSttsCoordinator, times(1)).show();
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
+    public void testSendToYourDevice_fromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+        SendTabToSelfCoordinator mockSttsCoordinator = setUpMockSendTabToSelfCoordinator();
+
         mOnItemClickedCallback.onClick(
                 R.id.send_to_your_device_menu_id,
                 new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)),
@@ -3068,6 +3306,7 @@ public class TabContextMenuCoordinatorUnitTest {
                 R.id.copy_links_menu_id, new AnchorInfo(TAB_ID, List.of(TAB_ID)), null, null);
         verify(mClipboard)
                 .copyUrlsToClipboard(List.of(EXAMPLE_URL), /* isSensitive= */ false, "Link copied");
+        assertEquals(1, mUserActionTester.getActionCount("MobileToolbarTabMenu.CopyLinks"));
     }
 
     @Test
@@ -3078,6 +3317,23 @@ public class TabContextMenuCoordinatorUnitTest {
 
         mOnItemClickedCallback.onClick(
                 R.id.copy_links_menu_id, new AnchorInfo(TAB_ID, List.of(TAB_ID)), null, null);
+        verify(mClipboard)
+                .copyUrlsToClipboard(List.of(EXAMPLE_URL), /* isSensitive= */ true, "Link copied");
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_COPY_LINKS)
+    public void testCopyLinks_incognitoFromProvider() {
+        Clipboard.setInstanceForTesting(mClipboard);
+        initializeWithDataProvider(TAB_ID, mTab1);
+        when(mTabModel.isOffTheRecord()).thenReturn(false);
+        when(mDataProvider.isOffTheRecord()).thenReturn(true);
+
+        mOnItemClickedCallback.onClick(
+                R.id.copy_links_menu_id,
+                new AnchorInfo(TAB_ID, List.of(TAB_ID)),
+                /* collaborationId= */ null,
+                /* listViewTouchTracker= */ null);
         verify(mClipboard)
                 .copyUrlsToClipboard(List.of(EXAMPLE_URL), /* isSensitive= */ true, "Link copied");
     }
@@ -3104,6 +3360,8 @@ public class TabContextMenuCoordinatorUnitTest {
         verify(mClipboard)
                 .copyUrlsToClipboard(
                         List.of(EXAMPLE_URL, otherUrl), /* isSensitive= */ false, "Links copied");
+        assertEquals(
+                1, mUserActionTester.getActionCount("MobileToolbarTabMenu.CopyLinks.MultiTab"));
     }
 
     @Test
@@ -3165,6 +3423,28 @@ public class TabContextMenuCoordinatorUnitTest {
                 R.id.copy_links_menu_id, new AnchorInfo(TAB_ID, List.of(TAB_ID)), null, null);
         verify(mClipboard)
                 .copyUrlsToClipboard(List.of(EXAMPLE_URL), /* isSensitive= */ false, "Link copied");
+        assertEquals(1, mUserActionTester.getActionCount("MobileToolbarTabMenu.CopyLinks"));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_COPY_LINKS)
+    public void testCopyLinks_verticalTabs_recordsUserActions() {
+        Clipboard.setInstanceForTesting(mClipboard);
+        initializeCoordinatorForTesting(TabStripLayoutType.VERTICAL);
+
+        mOnItemClickedCallback.onClick(
+                R.id.copy_links_menu_id, new AnchorInfo(TAB_ID, List.of(TAB_ID)), null, null);
+        assertEquals(1, mUserActionTester.getActionCount("Android.VerticalTabs.TabMenu.CopyLinks"));
+
+        mOnItemClickedCallback.onClick(
+                R.id.copy_links_menu_id,
+                new AnchorInfo(TAB_ID, List.of(TAB_ID, TAB_ID_2)),
+                null,
+                null);
+        assertEquals(
+                1,
+                mUserActionTester.getActionCount(
+                        "Android.VerticalTabs.TabMenu.CopyLinks.MultiTab"));
     }
 
     @Test
@@ -3831,7 +4111,7 @@ public class TabContextMenuCoordinatorUnitTest {
     }
 
     private void prepareVerticalTabsCoordinatorWithTabs() {
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(mActivity, true);
 
         initializeCoordinatorForTesting(TabStripLayoutType.VERTICAL);
         mTabModel.addTab(
@@ -3852,8 +4132,8 @@ public class TabContextMenuCoordinatorUnitTest {
     }
 
     private void runToggleLayoutMenuTest(boolean isVerticalTabsEnabled, int expectedTitleRes) {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, isVerticalTabsEnabled);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, isVerticalTabsEnabled);
 
         @TabStripLayoutType
         int layout =
@@ -3878,7 +4158,8 @@ public class TabContextMenuCoordinatorUnitTest {
                         mActivityResultTracker,
                         mModalDialogManager,
                         TabClosingSource.TABLET_TAB_STRIP,
-                        layout);
+                        layout,
+                        /* dataProvider= */ null);
 
         mTabModel.addTab(
                 mTab1,
@@ -3947,7 +4228,8 @@ public class TabContextMenuCoordinatorUnitTest {
                         () -> false,
                         TabStripLayoutType.HORIZONTAL,
                         /* tabGroupUiActionHandler= */ null,
-                        /* onMenuDismissedCallback= */ null);
+                        /* onMenuDismissedCallback= */ null,
+                        /* dataProvider= */ null);
 
         mTabModel.addTab(
                 mTab1,
@@ -4012,23 +4294,26 @@ public class TabContextMenuCoordinatorUnitTest {
         verify(createdPtrs.get(0)).destroy();
     }
 
-    @Test
-    public void buildMenuActionItems_WithExtensionItems_MultipleTabs_UsesAnchorTab() {
-        WebContents webContents2 = Mockito.mock(WebContents.class);
-        when(mTab2.getWebContents()).thenReturn(webContents2);
-
-        when(mExtensionTabContextMenuBridgeJniMock.init(webContents2))
+    private void stubSingleExtensionMenuItem(WebContents webContents, String title) {
+        when(mExtensionTabContextMenuBridgeJniMock.init(webContents))
                 .thenAnswer(inv -> JniUniquePtr.createForTesting(12345L));
         when(mExtensionTabContextMenuBridgeJniMock.getMenuModelBridge(any()))
                 .thenReturn(mMenuModelBridge);
 
         var itemModel =
                 new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
-                        .with(TITLE, "Extension Multi Item")
+                        .with(TITLE, title)
                         .build();
         var extensionItems = new ModelList();
         extensionItems.add(new ListItem(ListItemType.MENU_ITEM, itemModel));
         when(mMenuModelBridge.populateModelList()).thenReturn(extensionItems);
+    }
+
+    @Test
+    public void buildMenuActionItems_WithExtensionItems_MultipleTabs_UsesAnchorTab() {
+        WebContents webContents2 = Mockito.mock(WebContents.class);
+        when(mTab2.getWebContents()).thenReturn(webContents2);
+        stubSingleExtensionMenuItem(webContents2, "Extension Multi Item");
 
         mTabModel.addTab(
                 mTab1,
@@ -4051,6 +4336,22 @@ public class TabContextMenuCoordinatorUnitTest {
         // Verify init was called for the anchor tab's WebContents (mTab2), not mTab1.
         verify(mExtensionTabContextMenuBridgeJniMock).init(webContents2);
         verify(mExtensionTabContextMenuBridgeJniMock, never()).init(mWebContents);
+
+        mTabContextMenuCoordinator.onMenuDismissed();
+    }
+
+    @Test
+    public void buildMenuActionItems_WithExtensionItems_fromProvider() {
+        initializeWithDataProvider(TAB_ID, mTab1);
+        stubSingleExtensionMenuItem(mWebContents, "Extension Provider Item");
+
+        var modelList = new ModelList();
+        mTabContextMenuCoordinator.configureMenuItemsForTesting(
+                modelList, new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)));
+
+        ListItem extensionItem = findItemByTitle(modelList, "Extension Provider Item");
+        assertNotNull("Extension item should be present in menu", extensionItem);
+        verify(mExtensionTabContextMenuBridgeJniMock).init(mWebContents);
 
         mTabContextMenuCoordinator.onMenuDismissed();
     }
@@ -4219,6 +4520,43 @@ public class TabContextMenuCoordinatorUnitTest {
                 modelList, new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)));
 
         assertGlicShareAndUnshareAbsent(modelList, "in incognito");
+    }
+
+    @Test
+    @Feature("Tab Strip Context Menu")
+    @EnableFeatures(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU + ":show_gemini_on_tab_strip/true")
+    public void testNonIncognitoOtr_hidesReadingListSendTabToSelfAndGlicWithUnbrandedStyling() {
+        when(mTabModel.isIncognitoBranded()).thenReturn(false);
+        when(mProfile.isOffTheRecord()).thenReturn(true);
+        initializeCoordinatorForTesting(TabStripLayoutType.HORIZONTAL);
+        enableGlic();
+        addSingleTab();
+        mTabModel.addTab(
+                mTab2,
+                TabModel.INVALID_TAB_INDEX,
+                TabLaunchType.FROM_CHROME_UI,
+                TabCreationState.LIVE_IN_FOREGROUND);
+
+        for (AnchorInfo anchorInfo :
+                List.of(
+                        new AnchorInfo(TAB_ID, Collections.singletonList(TAB_ID)),
+                        new AnchorInfo(TAB_ID, List.of(TAB_ID, TAB_ID_2)))) {
+            var modelList = new ModelList();
+            mTabContextMenuCoordinator.configureMenuItemsForTesting(modelList, anchorInfo);
+
+            assertNull(
+                    "Reading List should be hidden in non-Incognito OTR",
+                    findItemByMenuId(modelList, R.id.add_tab_to_reading_list_menu_id));
+            assertNull(
+                    "Send Tab to Self should be hidden in non-Incognito OTR",
+                    findItemByMenuId(modelList, R.id.send_to_your_device_menu_id));
+            assertGlicShareAndUnshareAbsent(modelList, "in non-Incognito OTR");
+            ListItem closeItem = findItemByMenuId(modelList, R.id.close_tab);
+            assertNotNull(closeItem);
+            assertNotEquals(
+                    R.style.TextAppearance_DensityAdaptive_TextLarge_Primary_Baseline_Light,
+                    closeItem.model.get(TEXT_APPEARANCE_ID));
+        }
     }
 
     @Test
@@ -4574,6 +4912,7 @@ public class TabContextMenuCoordinatorUnitTest {
                 /* canActivateTabLayoutToggleMenuSupplier= */ null,
                 TabStripLayoutType.HORIZONTAL,
                 mTabGroupUiActionHandler,
-                /* onMenuDismissedCallback= */ null);
+                /* onMenuDismissedCallback= */ null,
+                /* dataProvider= */ null);
     }
 }

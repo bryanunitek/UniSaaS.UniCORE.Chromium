@@ -2,14 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {NativeInitialSettings, PrintPreviewAppElement, SerializedSettings, Settings, SettingsMixinInterface} from 'chrome://print/print_preview.js';
-import {getInstance, MarginsType, NativeLayerImpl, PluginProxyImpl, ScalingType} from 'chrome://print/print_preview.js';
-import {assertEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {NativeLayerStub} from './native_layer_stub.js';
-import {getCddTemplateWithAdvancedSettings, getDefaultInitialSettings} from './print_preview_test_utils.js';
-import {TestPluginProxy} from './test_plugin_proxy.js';
+import type {NativeInitialSettings, PrintPreviewAppElement, SerializedSettings, Settings, SettingsMixinInterface} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {getInstance, MarginsType, NativeLayerImpl, PluginProxyImpl, ScalingType} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {NativeLayerStub} from 'chrome/test/data/webui/print_preview/native_layer_stub.js';
+import {getCddTemplateWithAdvancedSettings, getDefaultInitialSettings} from 'chrome/test/data/webui/print_preview/print_preview_test_utils.js';
+import {TestPluginProxy} from 'chrome/test/data/webui/print_preview/test_plugin_proxy.js';
+import {microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 suite('RestoreStateTest', function() {
   let page: PrintPreviewAppElement;
@@ -43,10 +42,10 @@ suite('RestoreStateTest', function() {
         stickySettings.mediaSize!.width_microns,
         page.getSetting('mediaSize').value.width_microns);
     assertEquals(
-        (stickySettings.vendorOptions! as {[key: string]: any})['paperType'],
+        (stickySettings.vendorOptions! as Record<string, unknown>)['paperType'],
         page.getSetting('vendorItems').value['paperType']);
     assertEquals(
-        (stickySettings.vendorOptions! as {[key: string]: any})['printArea'],
+        (stickySettings.vendorOptions! as Record<string, unknown>)['printArea'],
         page.getSetting('vendorItems').value['printArea']);
 
     ([
@@ -59,11 +58,9 @@ suite('RestoreStateTest', function() {
       ['scaling', 'scaling'],
       ['scalingType', 'scalingType'],
       ['scalingTypePdf', 'scalingTypePdf'],
-    ] as Array<[keyof Settings, string]>)
+    ] as Array<[keyof Settings, keyof SerializedSettings]>)
         .forEach(keys => {
-          assertEquals(
-              (stickySettings as {[key: string]: any})[keys[1]],
-              page.getSetting(keys[0]).value);
+          assertEquals(stickySettings[keys[1]], page.getSetting(keys[0]).value);
         });
   }
 
@@ -177,7 +174,7 @@ suite('RestoreStateTest', function() {
       section: string;
       settingName: keyof Settings;
       key: string;
-      value: any;
+      value: unknown;
     }
 
     /**
@@ -309,13 +306,15 @@ suite('RestoreStateTest', function() {
           page.shadowRoot.querySelector('print-preview-sidebar')!.shadowRoot
               .querySelector<SettingsMixinInterface&HTMLElement>(
                   testValue.section)!;
-      element.setSetting(testValue.settingName, testValue.value);
+      element.setSetting(
+          testValue.settingName,
+          testValue.value as Settings[keyof Settings]['value']);
     });
     // Wait on only the last call to saveAppState, which should
     // contain all the update settings values.
     const serializedSettingsStr = await nativeLayer.whenCalled('saveAppState');
     const serializedSettings =
-        JSON.parse(serializedSettingsStr) as {[key: string]: any};
+        JSON.parse(serializedSettingsStr) as Record<string, unknown>;
     // Validate serialized state.
     testData.forEach(testValue => {
       assertEquals(

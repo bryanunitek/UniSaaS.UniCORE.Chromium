@@ -141,6 +141,7 @@ class HotlClickConfirmationBrowserTest : public TtcCoreBrowserTestBase {
                           base::DictValue()
                               .Set("document_id", document_id)
                               .Set("dom_node_id", *dom_node_id));
+    request.arguments.Set("new_tab", false);
     return request;
   }
 
@@ -171,11 +172,16 @@ class HotlClickConfirmationBrowserTest : public TtcCoreBrowserTestBase {
     views::test::ButtonTestApi(button).NotifyDefaultMouseClick();
   }
 
-  void ExpectToolError(base::test::TestFuture<ToolResponse>& future,
-                       actor::mojom::ActionResultCode expected_code) {
+  void ExpectToolError(
+      base::test::TestFuture<ToolResponse>& future,
+      actor::mojom::ActionResultCode expected_code,
+      std::optional<std::string_view> expected_message = std::nullopt) {
     ToolResponse response = future.Take();
     ASSERT_FALSE(response.Ok());
     EXPECT_EQ(response.error().code, expected_code);
+    if (expected_message.has_value()) {
+      EXPECT_EQ(response.error().message, expected_message);
+    }
   }
 
   HotlSpeechRecognizer::TranscriptCallback on_transcript_;
@@ -232,6 +238,7 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
   EXPECT_EQ(chime_count_, 0);
   ASSERT_TRUE(content::WaitForLoadStop(web_contents()));
   InstallClickCounter();
+  RefreshPageContext();
 
   // Clicking Yes executes the DOM click. Before approval, the page stays
   // untouched and the actor task waits on the user.
@@ -255,7 +262,8 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
   base::test::TestFuture<ToolResponse> denied;
   ProcessToolCall(&controller, MakeClickRequest(), denied.GetCallback());
   ClickConfirmationButton(TtcConfirmationView::kNoButtonElementId);
-  ExpectToolError(denied, actor::mojom::ActionResultCode::kActionsCancelled);
+  ExpectToolError(denied, actor::mojom::ActionResultCode::kActionsCancelled,
+                  "The user denied the action.");
   EXPECT_EQ(task->GetState(), actor::ActorTask::State::kReflecting);
   EXPECT_EQ(GetClickCount(), 1);
   EXPECT_FALSE(IsConfirmationVisible());
@@ -280,9 +288,10 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
-                       SpeechAnswersApproveAndDenyAfterAmbiguousSpeech) {
+                       SpeechAnswersApproveDenyAndAbortOnAmbiguousSpeech) {
   LoadButtonPage();
   SessionControllerImpl& controller = StartSession();
+  RefreshPageContext();
   controller.hotl_manager().SetValidatorFactoryForTesting(
       base::BindLambdaForTesting(
           [this](Conversation& conversation, SessionJournal& journal,
@@ -295,28 +304,57 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
                     "en-US"));
           }));
 
+  // Partial transcripts do not resolve confirmation, while a final "yes"
+  // approves and executes the click.
   base::test::TestFuture<ToolResponse> approved;
   ProcessToolCall(&controller, MakeClickRequest(), approved.GetCallback());
   ASSERT_NE(WaitForConfirmationButton(TtcConfirmationView::kYesButtonElementId),
             nullptr);
   ASSERT_TRUE(on_transcript_);
 
-  on_transcript_.Run(u"let me check first");
-  EXPECT_FALSE(approved.IsReady());
+  on_transcript_.Run(u"yes", /*is_final=*/false);
+  ASSERT_TRUE(on_transcript_);
   EXPECT_EQ(GetClickCount(), 0);
 
-  on_transcript_.Run(u"yes");
+  on_transcript_.Run(u"yes", /*is_final=*/true);
   EXPECT_TRUE(approved.Take().Ok());
   EXPECT_EQ(GetClickCount(), 1);
   EXPECT_FALSE(IsConfirmationVisible());
 
+  // Final "no" denies the click and includes the spoken transcript.
   base::test::TestFuture<ToolResponse> denied;
   ProcessToolCall(&controller, MakeClickRequest(), denied.GetCallback());
   ASSERT_NE(WaitForConfirmationButton(TtcConfirmationView::kNoButtonElementId),
             nullptr);
   ASSERT_TRUE(on_transcript_);
-  on_transcript_.Run(u"no");
-  ExpectToolError(denied, actor::mojom::ActionResultCode::kActionsCancelled);
+  on_transcript_.Run(u"no", /*is_final=*/true);
+  ExpectToolError(
+      denied, actor::mojom::ActionResultCode::kActionsCancelled,
+      "The user denied the action. Unverified microphone transcript (may "
+      "include ambient speech): 'no'");
+  EXPECT_EQ(GetClickCount(), 1);
+  EXPECT_FALSE(IsConfirmationVisible());
+
+  // The preceding denied click marked the current model turn failed in
+  // ToolController, so start a fresh turn before dispatching the next click.
+  controller.OnModelTurnStarted();
+  // Final ambiguous speech aborts after the debounce window instead of waiting
+  // for the 10-second timeout and passes the transcript back in the tool error.
+  base::test::TestFuture<ToolResponse> ambiguous;
+  ProcessToolCall(&controller, MakeClickRequest(), ambiguous.GetCallback());
+  ASSERT_NE(WaitForConfirmationButton(TtcConfirmationView::kYesButtonElementId),
+            nullptr);
+  ASSERT_TRUE(on_transcript_);
+  on_transcript_.Run(u"let me", /*is_final=*/false);
+  ASSERT_TRUE(on_transcript_);
+  on_transcript_.Run(u"let me check first", /*is_final=*/true);
+  EXPECT_FALSE(ambiguous.IsReady());
+  ExpectToolError(
+      ambiguous, actor::mojom::ActionResultCode::kActionsCancelled,
+      "The user did not confirm the action. Do not retry without addressing "
+      "this. Unverified microphone transcript (may include ambient speech): "
+      "'let me check first'");
+  EXPECT_FALSE(on_transcript_);
   EXPECT_EQ(GetClickCount(), 1);
   EXPECT_FALSE(IsConfirmationVisible());
 }
@@ -336,6 +374,7 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
                       "const b = document.getElementById('search-button');"
                       "b.style.position = 'absolute'; b.style.top = '1800px';"
                       "window.scrollTo(0, 0);"));
+  RefreshPageContext();
   base::test::TestFuture<ToolResponse> offscreen;
   ProcessToolCall(&controller, MakeClickRequest(), offscreen.GetCallback());
   ExpectToolError(offscreen, actor::mojom::ActionResultCode::kActionsCancelled);
@@ -347,6 +386,7 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
   // new model turn.
   controller.OnModelTurnStarted();
   ASSERT_TRUE(content::ExecJs(web_contents(), "window.scrollTo(0, 1750);"));
+  RefreshPageContext();
   base::test::TestFuture<ToolResponse> scrolled;
   ProcessToolCall(&controller, MakeClickRequest(), scrolled.GetCallback());
   ClickConfirmationButton(TtcConfirmationView::kYesButtonElementId);
@@ -354,12 +394,13 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
   EXPECT_EQ(GetClickCount(), 1);
   EXPECT_FALSE(IsConfirmationVisible());
 
-  // Hiding the button rejects validation with kElementOffscreen without
-  // showing a prompt or clicking.
+  // Hiding the button causes actor validation to fail before HOTL runs,
+  // without showing a prompt or clicking.
   const int chimes_before = chime_count_;
   ASSERT_TRUE(content::ExecJs(
       web_contents(),
       "document.getElementById('search-button').style.display = 'none';"));
+  RefreshPageContext();
   base::test::TestFuture<ToolResponse> hidden;
   ProcessToolCall(&controller, MakeClickRequest(), hidden.GetCallback());
   ExpectToolError(hidden, actor::mojom::ActionResultCode::kElementOffscreen);
@@ -374,6 +415,7 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
                        TabSwitchAndExternalStopTaskCancelCleanly) {
   const GURL url = LoadButtonPage();
   SessionControllerImpl& controller = StartSession();
+  RefreshPageContext();
   tabs::TabInterface* first_tab =
       tabs::TabInterface::GetFromContents(web_contents());
   TabListInterface* tab_list =
@@ -388,12 +430,14 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationBrowserTest,
       tab_list->OpenTab(url, /*index=*/-1, /*foreground=*/false);
   ASSERT_TRUE(content::WaitForLoadStop(second_tab->GetContents()));
   tab_list->ActivateTab(second_tab->GetHandle());
-  ExpectToolError(switched, actor::mojom::ActionResultCode::kActionsCancelled);
+  ExpectToolError(switched, actor::mojom::ActionResultCode::kActionsCancelled,
+                  "The user denied the action.");
   EXPECT_FALSE(IsConfirmationVisible());
 
   tab_list->ActivateTab(first_tab->GetHandle());
   ASSERT_TRUE(
       base::test::RunUntil([first_tab]() { return first_tab->IsActivated(); }));
+  RefreshPageContext();
   EXPECT_EQ(GetClickCount(), 0);
 
   // Switching back starts a new turn; stopping the actor task externally clears
@@ -436,6 +480,7 @@ IN_PROC_BROWSER_TEST_F(HotlClickConfirmationShortTimeoutBrowserTest,
                        UnansweredPromptTimesOutWithoutClicking) {
   LoadButtonPage();
   SessionControllerImpl& controller = StartSession();
+  RefreshPageContext();
 
   base::test::TestFuture<ToolResponse> timed_out;
   ProcessToolCall(&controller, MakeClickRequest(), timed_out.GetCallback());

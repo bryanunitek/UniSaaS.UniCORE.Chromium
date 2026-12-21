@@ -109,6 +109,7 @@ class CrossOriginFileDataSourceWrapper : public CrossOriginDataSource {
     static const std::string kEmptyMimeType;
     return kEmptyMimeType;
   }
+  bool HasNoSniff() const override { return false; }
   void Initialize(base::OnceCallback<void(bool)> init_cb) override {
     std::move(init_cb).Run(true);
   }
@@ -184,6 +185,7 @@ class TestDataSourceFactory : public CrossOriginDataSource::Factory {
   void Create(const GURL& uri,
               DataSource::CacheMode,
               DataSource::EncodingMode,
+              DataSource::CorsMode,
               base::OnceCallback<void(std::unique_ptr<CrossOriginDataSource>)>
                   callback) override {
     auto file_data_source =
@@ -403,6 +405,10 @@ void PipelineIntegrationTestBase::OnError(PipelineStatus status) {
 
 void PipelineIntegrationTestBase::OnFallback(PipelineStatus status) {
   DCHECK(status != PIPELINE_OK);
+}
+
+void PipelineIntegrationTestBase::OnRendererSwitchRequired() {
+  // Integration tests do not exercise late renderer switching.
 }
 
 void PipelineIntegrationTestBase::SetCreateRendererCB(
@@ -777,6 +783,9 @@ std::unique_ptr<Renderer> PipelineIntegrationTestBase::CreateRendererImpl(
     if (webaudio_attached_ || hashing_enabled_) {
       clockless_audio_sink_->SetIsOptimizedForHardwareParametersForTesting(
           false);
+    }
+    if (webaudio_attached_) {
+      clockless_audio_sink_->SetPrefersStreamChannelLayoutForTesting(true);
     }
   }
 

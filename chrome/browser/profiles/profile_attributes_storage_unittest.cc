@@ -22,6 +22,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/gtest_util.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/with_feature_override.h"
 #include "base/values.h"
@@ -59,6 +60,10 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_unittest_util.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/flags/android/chrome_feature_list.h"
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/profiles/profile_colors_util.h"
@@ -1575,9 +1580,9 @@ TEST_F(ProfileAttributesStorageTest, DownloadHighResAvatarTest) {
       base::BindOnce(&ProfileAttributesStorage::SaveAvatarImageAtPathNoCallback,
                      base::Unretained(storage()), entry->GetPath()));
 
-  // Put a real bitmap into "bitmap": a 2x2 bitmap of green 32 bit pixels.
+  // Use a bitmap larger than the toolbar icon.
   SkBitmap bitmap;
-  bitmap.allocN32Pixels(2, 2);
+  bitmap.allocN32Pixels(64, 64);
   bitmap.eraseColor(SK_ColorGREEN);
 
   avatar_downloader.OnFetchComplete(GURL("http://www.google.com/avatar.png"),
@@ -1605,9 +1610,26 @@ TEST_F(ProfileAttributesStorageTest, DownloadHighResAvatarTest) {
   content::RunAllTasksUntilIdle();
   VerifyAndResetCallExpectations();
 
-  // Clean up.
   EXPECT_NE(std::string::npos, icon_path.MaybeAsASCII().find(icon_filename));
   ASSERT_TRUE(base::PathExists(icon_path));
+  // Reload the default avatar from disk, as on restart.
+  storage()->cached_avatar_images_.erase(icon_filename);
+  EXPECT_CALL(observer(), OnProfileHighResAvatarLoaded(profile_path)).Times(1);
+  EXPECT_FALSE(entry->GetHighResAvatar());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return entry->GetHighResAvatar() != nullptr; }));
+  VerifyAndResetCallExpectations();
+  const gfx::Image* original = entry->GetHighResAvatar();
+  ASSERT_TRUE(original);
+  const auto [image, type] =
+      entry->GetAvatarIconWithType(24, /*use_high_res_file=*/true);
+  EXPECT_EQ(AvatarIconType::kNonPlaceholder, type);
+  ASSERT_EQ(*original, image);
+  const auto thumbnail =
+      profiles::GetSizedAvatarIcon(image, 24, 24, profiles::SHAPE_CIRCLE);
+  EXPECT_EQ(SK_ColorGREEN, thumbnail.AsBitmap().getColor(12, 12));
+  EXPECT_FALSE(original->HasRepresentation(gfx::Image::kImageRepSkia));
+
   EXPECT_TRUE(base::DeleteFile(icon_path));
   EXPECT_FALSE(base::PathExists(icon_path));
 }
@@ -1938,6 +1960,36 @@ TEST_F(ProfileAttributesStorageTest, PersistGAIAPicture) {
 
   EXPECT_TRUE(gfx::test::AreImagesEqual(gaia_image, *entry->GetGAIAPicture()));
 }
+
+#if BUILDFLAG(IS_ANDROID)
+TEST_F(ProfileAttributesStorageTest,
+       LoadGAIAPictureOnStartupWithAndroidMultiprofile) {
+  base::test::ScopedFeatureList feature_list(
+      chrome::android::kAndroidMultiprofile);
+
+  base::FilePath profile_path = AddTestingProfile();
+  ProfileAttributesEntry* entry =
+      storage()->GetProfileAttributesWithPath(profile_path);
+  gfx::Image gaia_image(gfx::test::CreateImage(100, 50));
+
+  EXPECT_CALL(observer(), OnProfileAvatarChanged(profile_path)).Times(1);
+  EXPECT_CALL(observer(), OnProfileHighResAvatarLoaded(profile_path)).Times(1);
+  entry->SetGAIAPicture("GAIA_IMAGE_URL_WITH_SIZE_0", gaia_image);
+  content::RunAllTasksUntilIdle();
+  VerifyAndResetCallExpectations();
+
+  // Recreate storage so its constructor runs LoadGAIAPictureIfNeeded().
+  DisableObserver();
+  ResetProfileAttributesStorage();
+  entry = storage()->GetProfileAttributesWithPath(profile_path);
+  content::RunAllTasksUntilIdle();
+
+  EXPECT_TRUE(entry->IsGAIAPictureLoaded());
+  const gfx::Image* loaded_image = entry->GetGAIAPicture();
+  ASSERT_NE(nullptr, loaded_image);
+  EXPECT_TRUE(gfx::test::AreImagesEqual(gaia_image, *loaded_image));
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 TEST_F(ProfileAttributesStorageTest, RemoveProfileClearsCachedGAIAPicture) {
   const base::FilePath path_0 = AddTestingProfile();

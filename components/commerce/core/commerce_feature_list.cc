@@ -42,8 +42,11 @@ const CountryLocaleMap& GetAllowedCountryToLocaleMap() {
 
 #if BUILDFLAG(IS_ANDROID)
     map[&kCommerceMerchantViewer] = {{"us", {"en-us"}}};
-    map[&kPriceAnnotations] = {{"us", {"en-us"}}};
 #endif  // BUILDFLAG(IS_ANDROID)
+
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+    map[&kPriceAnnotations] = {{"us", {"en-us"}}};
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 
 #if BUILDFLAG(IS_IOS)
     map[&kTabResumptionShopCard] = {{"us", {"en-us"}}};
@@ -75,11 +78,6 @@ constexpr base::FeatureParam<std::string> kRulePartnerMerchantPattern{
     // This regex does not match anything.
     "\\b\\B"};
 
-constexpr base::FeatureParam<std::string> kCouponPartnerMerchantPattern{
-    &commerce::kRetailCoupons, "coupon-partner-merchant-pattern",
-    // This regex does not match anything.
-    "\\b\\B"};
-
 const re2::RE2& GetRulePartnerMerchantPattern() {
 #if !BUILDFLAG(IS_ANDROID)
   auto* pattern_from_component =
@@ -97,24 +95,6 @@ const re2::RE2& GetRulePartnerMerchantPattern() {
   return *instance;
 }
 
-const re2::RE2& GetCouponPartnerMerchantPattern() {
-#if !BUILDFLAG(IS_ANDROID)
-  auto* pattern_from_component =
-      commerce_heuristics::CommerceHeuristicsData::GetInstance()
-          .GetCouponDiscountPartnerMerchantPattern();
-  if (pattern_from_component &&
-      kCouponPartnerMerchantPattern.Get() ==
-          kCouponPartnerMerchantPattern.default_value) {
-    return *pattern_from_component;
-  }
-#endif  // !BUILDFLAG(IS_ANDROID)
-  re2::RE2::Options options;
-  options.set_case_sensitive(false);
-  static base::NoDestructor<re2::RE2> instance(
-      kCouponPartnerMerchantPattern.Get(), options);
-  return *instance;
-}
-
 }  // namespace
 
 BASE_FEATURE(kCommerceAllowLocalImages, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -123,8 +103,6 @@ BASE_FEATURE(kCommerceAllowOnDemandBookmarkUpdates,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCommerceMerchantViewer, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kCommerceLocalPDPDetection, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPriceAnnotations, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -218,10 +196,6 @@ BASE_FEATURE(kInStockNotification, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kShoppingPageTypes, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kRetailCoupons, base::FEATURE_ENABLED_BY_DEFAULT);
-
-const char kRetailCouponsWithCodeParam[] = "RetailCouponsWithCodeParam";
-
 const char kRevertIconOnFailureParam[] =
     "shopping-list-revert-page-action-icon-on-failure";
 const base::FeatureParam<bool> kRevertIconOnFailure{
@@ -237,18 +211,20 @@ bool IsRuleDiscountPartnerMerchant(const GURL& url) {
 }
 
 bool IsCouponDiscountPartnerMerchant(const GURL& url) {
-  return RE2::PartialMatch(url.spec(), GetCouponPartnerMerchantPattern());
+#if !BUILDFLAG(IS_ANDROID)
+  if (auto* pattern_from_component =
+          commerce_heuristics::CommerceHeuristicsData::GetInstance()
+              .GetCouponDiscountPartnerMerchantPattern()) {
+    return RE2::PartialMatch(url.spec(), *pattern_from_component);
+  }
+#endif  // !BUILDFLAG(IS_ANDROID)
+  return false;
 }
 
 bool IsCartDiscountFeatureEnabled() {
   return base::GetFieldTrialParamByFeatureAsBool(
       ntp_features::kNtpChromeCartModule,
       ntp_features::kNtpChromeCartModuleAbandonedCartDiscountParam, false);
-}
-
-bool IsCouponWithCodeEnabled() {
-  return base::GetFieldTrialParamByFeatureAsBool(
-      kRetailCoupons, kRetailCouponsWithCodeParam, true);
 }
 
 bool IsFakeDataEnabled() {

@@ -4,10 +4,12 @@
 
 package org.chromium.ui.interaction;
 
+import android.app.Activity;
 import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewParent;
 
+import org.chromium.base.ContextUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.ui.R;
@@ -65,8 +67,26 @@ public class TrackedElementViews extends TrackedElement
     }
 
     @Override
+    protected @Nullable Activity getActivity() {
+        // Try to get the `Activity` from the view's context. If that doesn't work, walk up the
+        // view chain.
+        Activity activity = ContextUtils.activityFromContext(mView.getContext());
+        ViewParent parent = mView.getParent();
+        while (activity == null && parent != null) {
+            if (parent instanceof View parentView) {
+                activity = ContextUtils.activityFromContext(parentView.getContext());
+                if (activity != null) {
+                    break;
+                }
+            }
+            parent = parent.getParent();
+        }
+        return activity;
+    }
+
+    @Override
     protected boolean canRegister() {
-        return mView.isAttachedToWindow();
+        return mView.isAttachedToWindow() && getActivity() != null;
     }
 
     /** Gets the associated Android Views `View`. */
@@ -89,6 +109,9 @@ public class TrackedElementViews extends TrackedElement
 
     /**
      * Computes the visibility based on the attached `View` and its ancestor chain.
+     *
+     * <p>In tests, if visibility is being forced, this will not be called; see {@link
+     * ElementTracker#setForceElementVisibilityForTesting}.
      *
      * <p>TODO(https://crbug.com/595594761): Does not (yet) consider window visibility.
      */
@@ -113,6 +136,9 @@ public class TrackedElementViews extends TrackedElement
     public void onViewAttachedToWindow(View view) {
         assert view == mView;
         if (getNativeIdentifier() != null) {
+            // It is assumed that when a view is attached to a window it has a valid Activity.
+            // If that's not a valid assumption, this will catch it.
+            assert canRegister();
             register();
         }
     }
@@ -133,7 +159,7 @@ public class TrackedElementViews extends TrackedElement
      * <p>The element returned may not be registered with the tracker if it has no native identifier
      * or if it is not in the Views hierarchy.
      */
-    public static @Nullable TrackedElementViews getFromView(View view) {
+    public static @Nullable TrackedElementViews getFromView(@Nullable View view) {
         if (view != null) {
             Object tag = view.getTag(R.id.view_tracked_element);
             if (tag instanceof TrackedElementViews) {
@@ -155,7 +181,7 @@ public class TrackedElementViews extends TrackedElement
      * dynamically in response to UI events.
      */
     public static void setTrackedElementIdentifier(View view, @Nullable String nativeIdentifier) {
-        @Nullable TrackedElement trackedElement = getFromView(view);
+        TrackedElement trackedElement = getFromView(view);
         if (trackedElement != null) {
             trackedElement.setNativeIdentifier(nativeIdentifier);
             return;
@@ -164,5 +190,44 @@ public class TrackedElementViews extends TrackedElement
         if (nativeIdentifier != null) {
             new TrackedElementViews(view, nativeIdentifier);
         }
+    }
+
+    /**
+     * Sends an "activated" event on `view` if it is valid and has an identifier associated with it.
+     * (Convenience method; returns true if the event is sent.)
+     */
+    public static boolean maybeSendActivatedEvent(@Nullable View view) {
+        if (view != null) {
+            TrackedElement trackedElement = getFromView(view);
+            if (trackedElement != null) {
+                trackedElement.sendActivatedEvent();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sends custom `event` on `view` if it is valid and has an identifier associated with it.
+     * (Convenience method; returns true if the event is sent.)
+     */
+    public static boolean maybeSendCustomEvent(@Nullable View view, String event) {
+        if (view != null) {
+            TrackedElement trackedElement = getFromView(view);
+            if (trackedElement != null) {
+                trackedElement.sendCustomEvent(event);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Simulate a click on the view; it must be clickable. */
+    @Override
+    public boolean clickForTesting(boolean forceVisible) {
+        if (!forceVisible && (!mView.isClickable() || !mView.isEnabled())) {
+            return false;
+        }
+        return mView.performClick();
     }
 }

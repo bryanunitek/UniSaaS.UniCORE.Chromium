@@ -7,8 +7,9 @@
 // found in the LICENSE file.
 import 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
 
-import {TextSegmenter} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
-import {assertEquals} from 'chrome-untrusted://webui-test/chai_assert.js';
+import type {JoinedText} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {groupOpeningPunctuationWithNextSentence, groupSuperscriptsWithPreviousSentence, textEndsWithOpeningPunctuation, TextSegmenter} from 'chrome-untrusted://read-anything-side-panel.top-chrome/read_anything.js';
+import {assertDeepEquals, assertEquals, assertNull} from 'chrome-untrusted://webui-test/chai_assert.js';
 
 import {setupTestEnvironment} from './common.js';
 import type {TestAudioBrowserProxy} from './test_audio_browser_proxy.js';
@@ -20,6 +21,164 @@ suite('TextSegmenter', () => {
     audioBrowserProxy = setupTestEnvironment().audioBrowserProxy;
   });
 
+  suite('groupSuperscriptsWithPreviousSentence', () => {
+    interface FakeNode {
+      text: string;
+      isSuperscript: boolean;
+    }
+
+    // Combines the nodes' text, marking nodes given as [text] as superscripts.
+    function join(nodes: Array<string|[string]>): JoinedText<FakeNode> {
+      const joined: JoinedText<FakeNode> = {text: '', nodeOffsets: []};
+      for (const node of nodes) {
+        const isSuperscript = Array.isArray(node);
+        const text = isSuperscript ? node[0] : node;
+        joined.nodeOffsets.push(
+            {node: {text, isSuperscript}, startOffset: joined.text.length});
+        joined.text += text;
+      }
+      return joined;
+    }
+
+    function group(nodes: Array<string|[string]>) {
+      const joined = join(nodes);
+      const sentences = TextSegmenter.getInstance().getSentences(joined.text);
+      return groupSuperscriptsWithPreviousSentence(
+          sentences, joined, node => node.isSuperscript, node => node.text);
+    }
+
+    test('moves a leading superscript to the previous sentence', () => {
+      assertDeepEquals(
+          [
+            {text: 'This is a fact. [1]', index: 0},
+            {text: ' And another.', index: 19},
+          ],
+          group(['This is a fact. ', ['[1]'], ' And another.']));
+    });
+
+    test('moves a superscript with no space before it', () => {
+      assertDeepEquals(
+          [
+            {text: 'This is a fact.[1]', index: 0},
+            {text: ' And another.', index: 18},
+          ],
+          group(['This is a fact.', ['[1]'], ' And another.']));
+    });
+
+    test('moves several superscripts in a row', () => {
+      assertDeepEquals(
+          [
+            {text: 'This is a fact. [1][2]', index: 0},
+            {text: ' And another.', index: 22},
+          ],
+          group(['This is a fact. ', ['[1]'], ['[2]'], ' And another.']));
+    });
+
+    test('removes a sentence that is only a superscript', () => {
+      assertDeepEquals(
+          [{text: 'The end. [Note]', index: 0}],
+          group(['The end. ', ['[Note]']]));
+    });
+
+    test('leaves superscripts after other text in the sentence', () => {
+      assertDeepEquals(
+          [
+            {text: 'One fact. ', index: 0},
+            {text: 'As shown[2] here.', index: 10},
+          ],
+          group(['One fact. ', 'As shown', ['[2]'], ' here.']));
+    });
+
+    test('keeps grouping after a sentence that was only a superscript', () => {
+      assertDeepEquals(
+          [
+            {text: 'The end. [Note]', index: 0},
+            {text: 'Next one. [2]', index: 16},
+            {text: ' Last.', index: 29},
+          ],
+          group([
+            'The end. ',
+            ['[Note]'],
+            '\n',
+            'Next one. ',
+            ['[2]'],
+            ' Last.',
+          ]));
+    });
+  });
+
+  test('textEndsWithOpeningPunctuation', () => {
+    assertNull(textEndsWithOpeningPunctuation(' '));
+    assertNull(textEndsWithOpeningPunctuation('how()'));
+    assertEquals('[', textEndsWithOpeningPunctuation('[')![0]);
+    assertEquals('[', textEndsWithOpeningPunctuation('hello[')![0]);
+    assertEquals('{', textEndsWithOpeningPunctuation('goodbye{')![0]);
+    assertEquals('<', textEndsWithOpeningPunctuation('where?<')![0]);
+    assertEquals('(', textEndsWithOpeningPunctuation('why(')![0]);
+    assertEquals('((', textEndsWithOpeningPunctuation('when((')![0]);
+  });
+
+  test(
+      'groupOpeningPunctuationWithNextSentence moves opening punctuation',
+      () => {
+        assertDeepEquals(
+            [
+              {text: 'Hello', index: 0},
+              {text: '(Goodbye)', index: 5},
+            ],
+            groupOpeningPunctuationWithNextSentence([
+              {text: 'Hello(', index: 0},
+              {text: 'Goodbye)', index: 6},
+            ]));
+
+        assertDeepEquals(
+            [
+              {text: 'First. ', index: 0},
+              {text: '[[Second]]', index: 7},
+              {text: ' Third.', index: 17},
+            ],
+            groupOpeningPunctuationWithNextSentence([
+              {text: 'First. [[', index: 0},
+              {text: 'Second]]', index: 9},
+              {text: ' Third.', index: 17},
+            ]));
+      });
+
+  test(
+      'groupOpeningPunctuationWithNextSentence leaves other sentences as-is',
+      () => {
+        assertDeepEquals(
+            [
+              {text: 'First sentence. ', index: 0},
+              {text: 'Second sentence.', index: 16},
+            ],
+            groupOpeningPunctuationWithNextSentence([
+              {text: 'First sentence. ', index: 0},
+              {text: 'Second sentence.', index: 16},
+            ]));
+
+        // Trailing opening punctuation on the last sentence has no next
+        // sentence to attach to and is stripped.
+        assertDeepEquals(
+            [{text: 'Trailing', index: 0}],
+            groupOpeningPunctuationWithNextSentence([
+              {text: 'Trailing(', index: 0},
+            ]));
+      });
+
+  test('getWords returns each word and where it starts', () => {
+    const segmenter = TextSegmenter.getInstance();
+    assertDeepEquals([], segmenter.getWords(', .'));
+    assertDeepEquals(
+        [
+          {text: 'Dolphins', index: 0},
+          {text: 'live', index: 9},
+          {text: 'in', index: 14},
+          {text: 'pods', index: 17},
+        ],
+        segmenter.getWords('Dolphins live in pods.'));
+  });
+
   test('getWordCount returns expected word count', () => {
     const segmenter = TextSegmenter.getInstance();
     assertEquals(0, segmenter.getWordCount(''));
@@ -29,6 +188,14 @@ suite('TextSegmenter', () => {
     assertEquals(4, segmenter.getWordCount(', heels, nails, blade , mascara'));
     assertEquals(5, segmenter.getWordCount('ready for my napalm era'));
     assertEquals(8, segmenter.getWordCount('do-re-mi-fa-so-la-ti-do'));
+    assertEquals(5, segmenter.getWordCount('Nothing but the truth now'));
+    assertEquals(
+        8, segmenter.getWordCount('Nothing but the\nproof of\n what I am'));
+    assertEquals(1, segmenter.getWordCount('TheworstofwhatIcamefrom'));
+    assertEquals(
+        4,
+        segmenter.getWordCount(
+            'patterns           I\'m ashamed\n\n\n\n\n\n   of'));
   });
 
   // The purpose of this test is intended to verify that

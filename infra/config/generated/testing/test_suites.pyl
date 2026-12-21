@@ -2000,7 +2000,19 @@
       'base_unittests': {},
     },
 
-    'gpu_metal_passthrough_graphite_telemetry_tests': {
+    'gpu_noop_sleep_telemetry_test': {
+      'noop_sleep_tests': {
+        'test_common': {
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'noop_sleep',
+        'mixins': [
+          'gpu_integration_test_common_args',
+        ],
+      },
+    },
+
+    'legacy_context_lost_metal_passthrough_graphite_tests': {
       'context_lost_metal_passthrough_graphite_tests': {
         'test_common': {
           'mixins': [
@@ -2014,289 +2026,6 @@
         },
         'telemetry_test_name': 'context_lost',
       },
-      'expected_color_pixel_metal_passthrough_graphite_test': {
-        'test_common': {
-          'mixins': [
-            'skia_gold_test',
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_integration_test_expected_color_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'expected_color',
-      },
-      'gpu_process_launch_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'gpu_process',
-      },
-      'hardware_accelerated_feature_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'hardware_accelerated_feature',
-      },
-      'pixel_skia_gold_metal_passthrough_graphite_test': {
-        'test_common': {
-          'mixins': [
-            'skia_gold_test',
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_integration_test_pixel_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'pixel',
-      },
-      'screenshot_sync_metal_passthrough_graphite_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_integration_test_screenshot_sync_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'screenshot_sync',
-      },
-    },
-
-    'gpu_noop_sleep_telemetry_test': {
-      'noop_sleep_tests': {
-        'test_common': {
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'noop_sleep',
-        'mixins': [
-          'gpu_integration_test_common_args',
-        ],
-      },
-    },
-
-    'gpu_passthrough_telemetry_tests': {
-      'context_lost_passthrough_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'context_lost',
-      },
-      'expected_color_pixel_passthrough_test': {
-        'test_common': {
-          'mixins': [
-            'skia_gold_test',
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_integration_test_expected_color_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'expected_color',
-      },
-      'gpu_process_launch_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'gpu_process',
-      },
-      'hardware_accelerated_feature_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'hardware_accelerated_feature',
-      },
-      'pixel_skia_gold_passthrough_test': {
-        'test_common': {
-          'mixins': [
-            'skia_gold_test',
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_integration_test_pixel_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'pixel',
-      },
-      'screenshot_sync_passthrough_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_integration_test_screenshot_sync_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'screenshot_sync',
-      },
-    },
-
-    'gpu_webcodecs_metal_passthrough_graphite_telemetry_test': {
-      'webcodecs_metal_passthrough_graphite_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webcodecs',
-      },
-    },
-
-    'gpu_webgl2_conformance_d3d11_passthrough_telemetry_tests': {
-      'webgl2_conformance_d3d11_passthrough_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_d3d11',
-            'gpu_force_high_performance_gpu',
-            'gpu_integration_test_webgl2_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webgl2_conformance',
-        'swarming': {
-          'shards': 20,
-        },
-      },
-    },
-
-    'gpu_webgl2_conformance_metal_passthrough_graphite_telemetry_tests': {
-      'webgl2_conformance_metal_passthrough_graphite_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_force_high_performance_gpu_for_webgl_metal',
-            'gpu_enable_metal_debug_layers',
-            'gpu_integration_test_webgl2_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webgl2_conformance',
-        'swarming': {
-          'shards': 20,
-        },
-      },
-    },
-
-    'gpu_webgl_conformance_d3d11_passthrough_telemetry_tests': {
-      'webgl_conformance_d3d11_passthrough_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_d3d11',
-            'gpu_force_high_performance_gpu',
-            'gpu_integration_test_webgl1_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webgl1_conformance',
-        'swarming': {
-          'shards': 2,
-        },
-      },
-    },
-
-    'gpu_webgl_conformance_metal_passthrough_graphite_telemetry_tests': {
-      'webgl_conformance_metal_passthrough_graphite_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_force_high_performance_gpu_for_webgl_metal',
-            'gpu_enable_metal_debug_layers',
-            'gpu_integration_test_webgl1_args',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webgl1_conformance',
-      },
-    },
-
-    'gpu_webgl_conformance_swangle_passthrough_representative_telemetry_tests': {
-      'webgl_conformance_swangle_passthrough_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_swiftshader',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webgl1_conformance',
-        'args': [
-          '--extra-browser-args=--force_high_performance_gpu',
-          '--test-filter=conformance/rendering/gl-drawelements.html',
-        ],
-        'swarming': {
-          'shards': 1,
-        },
-      },
-    },
-
-    'gpu_webrtc_metal_passthrough_graphite_telemetry_test': {
-      'webrtc_metal_passthrough_graphite_tests': {
-        'test_common': {
-          'mixins': [
-            'has_native_resultdb_integration',
-            'gpu_force_command_decoder_passthrough',
-            'gpu_force_angle_metal',
-            'gpu_force_skia_graphite',
-            'gpu_integration_test_common_args',
-          ],
-          'module_scheme': 'flat',
-        },
-        'telemetry_test_name': 'webrtc',
-      },
     },
 
     'legacy_context_lost_passthrough_graphite_tests': {
@@ -2306,6 +2035,20 @@
             'has_native_resultdb_integration',
             'gpu_force_command_decoder_passthrough',
             'gpu_force_skia_graphite',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'context_lost',
+      },
+    },
+
+    'legacy_context_lost_passthrough_tests': {
+      'context_lost_passthrough_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
             'gpu_integration_test_common_args',
           ],
           'module_scheme': 'flat',
@@ -2328,6 +2071,24 @@
       },
     },
 
+    'legacy_expected_color_pixel_metal_passthrough_graphite_test': {
+      'expected_color_pixel_metal_passthrough_graphite_test': {
+        'test_common': {
+          'mixins': [
+            'skia_gold_test',
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_integration_test_expected_color_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'expected_color',
+      },
+    },
+
     'legacy_expected_color_pixel_passthrough_graphite_test': {
       'expected_color_pixel_passthrough_graphite_test': {
         'test_common': {
@@ -2336,6 +2097,22 @@
             'has_native_resultdb_integration',
             'gpu_force_command_decoder_passthrough',
             'gpu_force_skia_graphite',
+            'gpu_integration_test_expected_color_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'expected_color',
+      },
+    },
+
+    'legacy_expected_color_pixel_passthrough_test': {
+      'expected_color_pixel_passthrough_test': {
+        'test_common': {
+          'mixins': [
+            'skia_gold_test',
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
             'gpu_integration_test_expected_color_args',
             'gpu_integration_test_common_args',
           ],
@@ -2405,6 +2182,24 @@
       },
     },
 
+    'legacy_pixel_skia_gold_metal_passthrough_graphite_test': {
+      'pixel_skia_gold_metal_passthrough_graphite_test': {
+        'test_common': {
+          'mixins': [
+            'skia_gold_test',
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_integration_test_pixel_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'pixel',
+      },
+    },
+
     'legacy_pixel_skia_gold_passthrough_graphite_test': {
       'pixel_skia_gold_passthrough_graphite_test': {
         'test_common': {
@@ -2413,6 +2208,22 @@
             'has_native_resultdb_integration',
             'gpu_force_command_decoder_passthrough',
             'gpu_force_skia_graphite',
+            'gpu_integration_test_pixel_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'pixel',
+      },
+    },
+
+    'legacy_pixel_skia_gold_passthrough_test': {
+      'pixel_skia_gold_passthrough_test': {
+        'test_common': {
+          'mixins': [
+            'skia_gold_test',
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
             'gpu_integration_test_pixel_args',
             'gpu_integration_test_common_args',
           ],
@@ -2438,6 +2249,23 @@
       },
     },
 
+    'legacy_screenshot_sync_metal_passthrough_graphite_tests': {
+      'screenshot_sync_metal_passthrough_graphite_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_integration_test_screenshot_sync_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'screenshot_sync',
+      },
+    },
+
     'legacy_screenshot_sync_passthrough_graphite_tests': {
       'screenshot_sync_passthrough_graphite_tests': {
         'test_common': {
@@ -2445,6 +2273,21 @@
             'has_native_resultdb_integration',
             'gpu_force_command_decoder_passthrough',
             'gpu_force_skia_graphite',
+            'gpu_integration_test_screenshot_sync_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'screenshot_sync',
+      },
+    },
+
+    'legacy_screenshot_sync_passthrough_tests': {
+      'screenshot_sync_passthrough_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
             'gpu_integration_test_screenshot_sync_args',
             'gpu_integration_test_common_args',
           ],
@@ -2498,6 +2341,22 @@
       },
     },
 
+    'legacy_webcodecs_metal_passthrough_graphite_tests': {
+      'webcodecs_metal_passthrough_graphite_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webcodecs',
+      },
+    },
+
     'legacy_webcodecs_tests': {
       'webcodecs_tests': {
         'test_common': {
@@ -2529,6 +2388,44 @@
       },
     },
 
+    'legacy_webgl2_conformance_metal_passthrough_graphite_tests': {
+      'webgl2_conformance_metal_passthrough_graphite_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_force_high_performance_gpu_for_webgl_metal',
+            'gpu_enable_metal_debug_layers',
+            'gpu_integration_test_webgl2_args',
+            'gpu_integration_test_common_args',
+            'legacy_gpu_webgl2_conformance_metal_shards',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webgl2_conformance',
+      },
+    },
+
+    'legacy_webgl_conformance_d3d11_passthrough_tests': {
+      'webgl_conformance_d3d11_passthrough_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_d3d11',
+            'gpu_force_high_performance_gpu',
+            'gpu_integration_test_webgl1_args',
+            'gpu_integration_test_common_args',
+            'legacy_gpu_webgl_conformance_shards',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webgl1_conformance',
+      },
+    },
+
     'legacy_webgl_conformance_gles_passthrough_tests': {
       'webgl_conformance_gles_passthrough_tests': {
         'test_common': {
@@ -2540,6 +2437,44 @@
             'gpu_integration_test_webgl1_args',
             'gpu_integration_test_common_args',
             'legacy_gpu_webgl_conformance_shards',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webgl1_conformance',
+      },
+    },
+
+    'legacy_webgl_conformance_metal_passthrough_graphite_tests': {
+      'webgl_conformance_metal_passthrough_graphite_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_force_high_performance_gpu_for_webgl_metal',
+            'gpu_enable_metal_debug_layers',
+            'gpu_integration_test_webgl1_args',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webgl1_conformance',
+      },
+    },
+
+    'legacy_webgl_conformance_swangle_passthrough_representative_tests': {
+      'webgl_conformance_swangle_passthrough_representative_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_swiftshader',
+            'gpu_force_high_performance_gpu',
+            'gpu_integration_test_common_args',
+          ],
+          'args': [
+            '--test-filter=conformance/rendering/gl-drawelements.html',
           ],
           'module_scheme': 'flat',
         },
@@ -2577,6 +2512,22 @@
           'module_scheme': 'flat',
         },
         'telemetry_test_name': 'webgl1_conformance',
+      },
+    },
+
+    'legacy_webrtc_metal_passthrough_graphite_tests': {
+      'webrtc_metal_passthrough_graphite_tests': {
+        'test_common': {
+          'mixins': [
+            'has_native_resultdb_integration',
+            'gpu_force_command_decoder_passthrough',
+            'gpu_force_angle_metal',
+            'gpu_force_skia_graphite',
+            'gpu_integration_test_common_args',
+          ],
+          'module_scheme': 'flat',
+        },
+        'telemetry_test_name': 'webrtc',
       },
     },
 
@@ -3194,14 +3145,19 @@
     ],
 
     'gpu_fyi_only_mac_release_telemetry_tests': [
-      'gpu_metal_passthrough_graphite_telemetry_tests',
-      'gpu_webcodecs_metal_passthrough_graphite_telemetry_test',
-      'gpu_webgl2_conformance_metal_passthrough_graphite_telemetry_tests',
-      'gpu_webgl_conformance_metal_passthrough_graphite_telemetry_tests',
-      'gpu_webgl_conformance_swangle_passthrough_representative_telemetry_tests',
-      'gpu_webrtc_metal_passthrough_graphite_telemetry_test',
+      'legacy_context_lost_metal_passthrough_graphite_tests',
+      'legacy_expected_color_pixel_metal_passthrough_graphite_test',
+      'legacy_gpu_process_launch_tests',
+      'legacy_hardware_accelerated_feature_tests',
       'legacy_info_collection_tests',
+      'legacy_pixel_skia_gold_metal_passthrough_graphite_test',
+      'legacy_screenshot_sync_metal_passthrough_graphite_tests',
       'legacy_trace_test',
+      'legacy_webcodecs_metal_passthrough_graphite_tests',
+      'legacy_webgl2_conformance_metal_passthrough_graphite_tests',
+      'legacy_webgl_conformance_metal_passthrough_graphite_tests',
+      'legacy_webgl_conformance_swangle_passthrough_representative_tests',
+      'legacy_webrtc_metal_passthrough_graphite_tests',
     ],
 
     'gpu_telemetry_tests_v8': [
@@ -3218,22 +3174,31 @@
     ],
 
     'gpu_v8_win_release_telemetry_tests': [
-      'gpu_passthrough_telemetry_tests',
-      'gpu_webgl2_conformance_d3d11_passthrough_telemetry_tests',
-      'gpu_webgl_conformance_d3d11_passthrough_telemetry_tests',
       'legacy_context_lost_passthrough_graphite_tests',
+      'legacy_context_lost_passthrough_tests',
       'legacy_expected_color_pixel_passthrough_graphite_test',
+      'legacy_expected_color_pixel_passthrough_test',
+      'legacy_gpu_process_launch_tests',
+      'legacy_hardware_accelerated_feature_tests',
       'legacy_info_collection_tests',
       'legacy_pixel_skia_gold_passthrough_graphite_test',
+      'legacy_pixel_skia_gold_passthrough_test',
       'legacy_screenshot_sync_passthrough_graphite_tests',
+      'legacy_screenshot_sync_passthrough_tests',
       'legacy_trace_test',
       'legacy_webcodecs_tests',
+      'legacy_webgl_conformance_d3d11_passthrough_tests',
       'legacy_webrtc_tests',
     ],
 
     'legacy_gpu_all_linux_release_telemetry_tests': [
-      'gpu_passthrough_telemetry_tests',
+      'legacy_context_lost_passthrough_tests',
+      'legacy_expected_color_pixel_passthrough_test',
+      'legacy_gpu_process_launch_tests',
+      'legacy_hardware_accelerated_feature_tests',
       'legacy_info_collection_tests',
+      'legacy_pixel_skia_gold_passthrough_test',
+      'legacy_screenshot_sync_passthrough_tests',
       'legacy_trace_test',
       'legacy_vulkan_pixel_skia_gold_test',
       'legacy_webcodecs_tests',

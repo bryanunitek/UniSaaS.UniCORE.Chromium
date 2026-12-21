@@ -487,6 +487,7 @@ static bool StopPropagateTextDecorations(const ComputedStyleBuilder& builder,
 void StyleAdjuster::AdjustStyleForEditing(ComputedStyleBuilder& builder,
                                           Element* element,
                                           StyleResolverState* state) {
+  CHECK(!element || !element->IsPseudoElement());
   if (element && element->editContext()) {
     // If an element is associated with an EditContext, it should
     // become editable and should have -webkit-user-modify set to
@@ -1371,6 +1372,27 @@ void StyleAdjuster::AdjustComputedStyle(StyleResolverState& state,
         containment |= kContainsSize;
       }
       builder.SetContain(containment);
+    } else if (builder.StyleType() == kPseudoIdScrollMarker) {
+      // For ::scroll-marker, fall back to block / inline for list-item display
+      // types.
+      //
+      // TODO(crbug.com/596011746): This is not from any spec, but
+      // ::scroll-marker pseudo-elements don't allow an associated ::marker
+      // pseudo-element, so no marker would be displayed anyway. If there's an
+      // enclosing ordered <ol> list element, attaching scroll markers would
+      // otherwise cause all preceding or succeeding items (depending on <ol>
+      // order) to be marked for layout, which would be a bad thing to do in the
+      // middle of layout (which is when ::scroll-marker pseudo-elements are
+      // attached). That's also fixable (by forcing style containment), but not
+      // meaningful as long as ::scroll-marker::marker isn't supported (if
+      // that's even something we want).
+      if (builder.Display() == EDisplay::kListItem) {
+        builder.SetDisplay(EDisplay::kBlock);
+      } else if (builder.Display() == EDisplay::kFlowRootListItem) {
+        builder.SetDisplay(EDisplay::kFlowRoot);
+      } else if (builder.Display() == EDisplay::kInlineListItem) {
+        builder.SetDisplay(EDisplay::kInline);
+      }
     }
 
     // If this is a child of a LayoutCustom, we need the name of the parent
@@ -1610,7 +1632,10 @@ void StyleAdjuster::RunUncacheableStyleAdjustment(
                 ScopedViewTransitionSizeContainmentEnabled()) {
           builder.SetHasSizeContainmentForViewTransitionScope(true);
         }
-        builder.SetViewTransitionScope(EViewTransitionScope::kAll);
+        if (!RuntimeEnabledFeatures::
+                ViewTransitionEnforceScopingDuringCaptureEnabled()) {
+          builder.SetViewTransitionScope(EViewTransitionScope::kAll);
+        }
       }
       builder.SetForcesStackingContext(true);
     }
@@ -1624,25 +1649,24 @@ void StyleAdjuster::RunUncacheableStyleAdjustment(
     }
   }
 
-  // File selector buttons must inherent appearance base from
-  // their parents. This cannot be done via a UA style rule
-  // because both auto and none appearance file inputs must
-  // have auto appearance buttons.
-  if (RuntimeEnabledFeatures::AppearanceBaseEnabled()) {
+  // File selector buttons and ::interest-button pseudo-elements inherit
+  // appearance: base from their parents/originating elements when their own
+  // appearance is auto. This cannot be done via a UA style rule because both
+  // auto and none appearance parents must still have auto appearance buttons.
+  if (RuntimeEnabledFeatures::AppearanceBaseEnabled() &&
+      builder.Appearance() == AppearanceValue::kAuto && parent_style) {
     const AtomicString& pseudo_id = element.ShadowPseudoId();
-
-    if (pseudo_id == shadow_element_names::kPseudoFileUploadButton &&
-        builder.Appearance() == AppearanceValue::kAuto) {
-      if (parent_style) {
-        AppearanceValue parent_appearance = parent_style->EffectiveAppearance();
-
-        if (parent_appearance == AppearanceValue::kNone ||
-            parent_appearance == AppearanceValue::kAuto) {
-          builder.SetAppearance(AppearanceValue::kAuto);
-        } else if (parent_appearance == AppearanceValue::kBase) {
-          builder.SetAppearance(AppearanceValue::kBase);
-        }
+    if (pseudo_id == shadow_element_names::kPseudoFileUploadButton) {
+      AppearanceValue parent_appearance = parent_style->EffectiveAppearance();
+      if (parent_appearance == AppearanceValue::kNone ||
+          parent_appearance == AppearanceValue::kAuto) {
+        builder.SetAppearance(AppearanceValue::kAuto);
+      } else if (parent_appearance == AppearanceValue::kBase) {
+        builder.SetAppearance(AppearanceValue::kBase);
       }
+    } else if (builder.StyleType() == kPseudoIdInterestButton &&
+               parent_style->InBaseAppearance()) {
+      builder.SetAppearance(AppearanceValue::kBase);
     }
   }
 
@@ -1669,17 +1693,25 @@ void StyleAdjuster::RunUncacheableStyleAdjustment(
     builder.MutableBackgroundInternal().ClearImage();
   }
 
+  const Element& appearance_element =
+      element_or_pseudo_element ? *element_or_pseudo_element : element;
+  const bool is_interest_button =
+      builder.StyleType() == kPseudoIdInterestButton;
   if (builder.HasBaseAppearance() &&
-      element.SupportsBaseAppearance(builder.Appearance())) {
+      ((is_interest_button && RuntimeEnabledFeatures::AppearanceBaseEnabled() &&
+        builder.Appearance() == AppearanceValue::kBase) ||
+       appearance_element.SupportsBaseAppearance(builder.Appearance()))) {
     builder.SetInBaseAppearance(true);
   }
   if (builder.InBaseAppearance() && !builder.HasBaseAppearance()) {
     // Don't allow base appearance to be inherited to elements which actually
     // support the appearance property, other than for file selector buttons
     // which must inherit base appearance from the input element.
-    if ((element.SupportsBaseAppearance(AppearanceValue::kBase) ||
-         element.SupportsBaseAppearance(AppearanceValue::kBaseSelect)) &&
-        element.ShadowPseudoId() !=
+    if ((is_interest_button ||
+         appearance_element.SupportsBaseAppearance(AppearanceValue::kBase) ||
+         appearance_element.SupportsBaseAppearance(
+             AppearanceValue::kBaseSelect)) &&
+        appearance_element.ShadowPseudoId() !=
             shadow_element_names::kPseudoFileUploadButton) {
       builder.SetInBaseAppearance(false);
     }
@@ -1707,8 +1739,8 @@ bool StyleAdjuster::IsCacheCompatible(
   if (layout_parent_style_a.Display() != layout_parent_style_b.Display() ||
       layout_parent_style_a.BlockifiesChildren() !=
           layout_parent_style_b.BlockifiesChildren() ||
-      layout_parent_style_a.IsInInlinifyingDisplay() !=
-          layout_parent_style_b.IsInInlinifyingDisplay() ||
+      layout_parent_style_a.InlinifiesChildren() !=
+          layout_parent_style_b.InlinifiesChildren() ||
       layout_parent_style_a.IsInZIndexAllowingDisplay() !=
           layout_parent_style_b.IsInZIndexAllowingDisplay()) {
     // The layout parent style's display style affects blockification,

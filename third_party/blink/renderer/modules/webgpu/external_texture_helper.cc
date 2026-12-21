@@ -4,6 +4,8 @@
 
 #include "third_party/blink/renderer/modules/webgpu/external_texture_helper.h"
 
+#include <optional>
+
 #include "base/debug/crash_logging.h"
 #include "base/types/expected.h"
 #include "cc/paint/paint_recorder.h"
@@ -12,6 +14,7 @@
 #include "media/base/video_transformation.h"
 #include "media/base/video_util.h"
 #include "media/gfx/paint_canvas_video_renderer.h"
+#include "third_party/angle/include/GLES2/gl2.h"
 #include "third_party/blink/renderer/core/html/media/html_video_element.h"
 #include "third_party/blink/renderer/modules/webcodecs/video_frame.h"
 #include "third_party/blink/renderer/modules/webgpu/dawn_conversions.h"
@@ -31,6 +34,7 @@
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/skia/include/effects/SkColorMatrix.h"
 #include "third_party/skia/modules/skcms/skcms.h"
+#include "ui/gfx/color_space.h"
 
 namespace blink {
 namespace {
@@ -61,79 +65,6 @@ bool DstColorSpaceSupportedByZeroCopy(
       break;
   }
   return false;
-}
-
-struct ExternalImageException {
-  DOMExceptionCode code;
-  const char* message;
-};
-
-ExternalImageException GetExternalImageException(ExternalImageError error) {
-  switch (error) {
-    case ExternalImageError::kDetachedImageBitmap:
-      return {
-          DOMExceptionCode::kInvalidStateError,
-          "ImageBitmap has been detached.",
-      };
-
-    case ExternalImageError::kDetachedImageData:
-      return {
-          DOMExceptionCode::kInvalidStateError,
-          "The source data has been detached.",
-      };
-
-    case ExternalImageError::kMissingVideoFrame:
-      return {
-          DOMExceptionCode::kOperationError,
-          "Failed to import texture from video source that doesn't have "
-          "back resource.",
-      };
-
-    case ExternalImageError::kMissingVideoSource:
-      return {
-          DOMExceptionCode::kOperationError,
-          "Missing video source.",
-      };
-
-    case ExternalImageError::kNoRenderingContext:
-      return {
-          DOMExceptionCode::kOperationError,
-          "copyExternalImageToTexture() doesn't support canvas without "
-          "rendering context.",
-      };
-
-    case ExternalImageError::kOutOfMemory:
-    case ExternalImageError::kUnexpectedError:
-      return {
-          DOMExceptionCode::kOperationError,
-          "Could not get the source image.",
-      };
-
-    case ExternalImageError::kPlaceholderCanvas:
-      return {
-          DOMExceptionCode::kInvalidStateError,
-          "Cannot copy from a canvas that has had "
-          "transferControlToOffscreen() called.",
-      };
-
-    case ExternalImageError::kTaintedOrigin:
-      return {
-          DOMExceptionCode::kSecurityError,
-          "The external image is tainted by cross-origin data.",
-      };
-
-    case ExternalImageError::kTransferredOffscreenCanvas:
-      return {
-          DOMExceptionCode::kInvalidStateError,
-          "OffscreenCanvas has been transferred.",
-      };
-
-    case ExternalImageError::kZeroSizedVideoFrame:
-      return {
-          DOMExceptionCode::kOperationError,
-          "Cannot import from zero sized video frame.",
-      };
-  }
 }
 
 }  // namespace
@@ -218,13 +149,98 @@ bool IsSameGamutAndGamma(gfx::ColorSpace src_color_space,
   return false;
 }
 
+ExternalImageErrorMapping GetExternalImageErrorMapping(
+    ExternalImageError error) {
+  switch (error) {
+    case ExternalImageError::kDetachedImageBitmap:
+      return {
+          DOMExceptionCode::kInvalidStateError,
+          GL_INVALID_VALUE,
+          "ImageBitmap has been detached.",
+      };
+
+    case ExternalImageError::kDetachedImageData:
+      return {
+          DOMExceptionCode::kInvalidStateError,
+          GL_INVALID_VALUE,
+          "The source data has been detached.",
+      };
+
+    case ExternalImageError::kMissingVideoFrame:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_NO_ERROR,
+          "Failed to import texture from video source that doesn't have "
+          "back resource.",
+      };
+
+    case ExternalImageError::kMissingVideoSource:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_NO_ERROR,
+          "Missing video source.",
+      };
+
+    case ExternalImageError::kNoRenderingContext:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_NO_ERROR,
+          "copyExternalImageToTexture() doesn't support canvas without "
+          "rendering context.",
+      };
+
+    case ExternalImageError::kOutOfMemory:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_OUT_OF_MEMORY,
+          "Could not get the source image.",
+      };
+
+    case ExternalImageError::kPlaceholderCanvas:
+      return {
+          DOMExceptionCode::kInvalidStateError,
+          GL_NO_ERROR,
+          "Cannot copy from a canvas that has had "
+          "transferControlToOffscreen() called.",
+      };
+
+    case ExternalImageError::kTaintedOrigin:
+      return {
+          DOMExceptionCode::kSecurityError,
+          GL_NO_ERROR,
+          "The external image is tainted by cross-origin data.",
+      };
+
+    case ExternalImageError::kTransferredOffscreenCanvas:
+      return {
+          DOMExceptionCode::kInvalidStateError,
+          GL_INVALID_VALUE,
+          "OffscreenCanvas has been transferred.",
+      };
+
+    case ExternalImageError::kUnexpectedError:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_INVALID_VALUE,
+          "Could not get the source image.",
+      };
+
+    case ExternalImageError::kZeroSizedVideoFrame:
+      return {
+          DOMExceptionCode::kOperationError,
+          GL_NO_ERROR,
+          "Cannot import from zero sized video frame.",
+      };
+  }
+}
+
 void ThrowExternalImageError(ExternalImageError error,
                              ExceptionState& exception_state) {
-  ExternalImageException exception = GetExternalImageException(error);
-  if (exception.code == DOMExceptionCode::kSecurityError) {
-    exception_state.ThrowSecurityError(exception.message);
+  ExternalImageErrorMapping mapping = GetExternalImageErrorMapping(error);
+  if (mapping.dom_exception == DOMExceptionCode::kSecurityError) {
+    exception_state.ThrowSecurityError(mapping.message);
   } else {
-    exception_state.ThrowDOMException(exception.code, exception.message);
+    exception_state.ThrowDOMException(mapping.dom_exception, mapping.message);
   }
 }
 
@@ -296,6 +312,12 @@ std::optional<ExternalTexture> CreateExternalTexture(
   if (!src_color_space.IsValid()) {
     src_color_space = gfx::ColorSpace::CreateREC709();
   }
+
+  // The source color space passed to Dawn's color space conversion to
+  // `dst_color_space`. This may not exactly match the frame's color space
+  // (e.g., if reinterpreting BT709_APPLE as sRGB).
+  const gfx::ColorSpace conversion_src_color_space =
+      src_color_space.GetWithCompatSRGB(gfx::ColorSpace::CompatSRGB::kTransfer);
 
   // Note that the feature is checked on the adapter and not the device, because
   // we assume that the GPU-process side automatically adds
@@ -400,10 +422,11 @@ std::optional<ExternalTexture> CreateExternalTexture(
     }
     // Decide whether color space conversion could be skipped.
     external_texture_desc.doYuvToRgbConversionOnly =
-        IsSameGamutAndGamma(src_color_space, dst_color_space);
+        IsSameGamutAndGamma(conversion_src_color_space, dst_color_space);
 
     ColorSpaceConversionConstants color_space_conversion_constants =
-        GetColorSpaceConversionConstants(src_color_space, dst_color_space);
+        GetColorSpaceConversionConstants(conversion_src_color_space,
+                                         dst_color_space);
 
     external_texture_desc.gamutConversionMatrix =
         color_space_conversion_constants.gamut_conversion_matrix.data();
@@ -452,16 +475,10 @@ std::optional<ExternalTexture> CreateExternalTexture(
       video_renderer->CanUseCopyVideoFrameToSharedImage(*media_video_frame) &&
       visible_rect.size() == natural_size;
 
-  gfx::ColorSpace resource_color_space = src_color_space.GetAsRGB();
-
-  // We need to workaround issue crbug.com/1407112. It requires no color space
-  // conversion when drawing the video frame to the shared image.
-  // Leverage Dawn to do the color space conversion.
-  // TODO(crbug.com/1407112): Don't use compatRgbColorSpace but the
-  // exact color space after fixing this issue.
-  if (!use_copy_to_shared_image) {
-    resource_color_space = media_video_frame->CompatRGBColorSpace();
-  }
+  // Keep original primaries and transfer so neither
+  // CopyVideoFrameToSharedImage() nor Paint() converts RGB before Dawn.
+  const gfx::ColorSpace resource_color_space =
+      src_color_space.GetAsFullRangeRGB();
 
   // High bit depth formats should also use F16, but do not yet.
   auto format = GetN32FormatForCanvas();
@@ -512,6 +529,9 @@ std::optional<ExternalTexture> CreateExternalTexture(
 
     media::PaintCanvasVideoRenderer::PaintParams params;
     params.dest_rect = gfx::RectF(shared_image->size());
+    // The Paint call should not do gamut or transfer conversion (only YUV to
+    // RGB); Dawn handles conversion to `dst_color_space` when sampling.
+    params.compat_srgb = std::nullopt;
     cc::PaintRecorder recorder;
     video_renderer->Paint(media_video_frame.get(), recorder.beginRecording(),
                           media_flags, params, raster_context_provider);
@@ -557,11 +577,12 @@ std::optional<ExternalTexture> CreateExternalTexture(
 
   // Decide whether color space conversion could be skipped.
   external_texture_desc.doYuvToRgbConversionOnly =
-      IsSameGamutAndGamma(resource_color_space, dst_color_space);
+      IsSameGamutAndGamma(conversion_src_color_space, dst_color_space);
 
   // Set color space transformation metas for ExternalTexture
   ColorSpaceConversionConstants color_space_conversion_constants =
-      GetColorSpaceConversionConstants(resource_color_space, dst_color_space);
+      GetColorSpaceConversionConstants(conversion_src_color_space,
+                                       dst_color_space);
 
   external_texture_desc.gamutConversionMatrix =
       color_space_conversion_constants.gamut_conversion_matrix.data();

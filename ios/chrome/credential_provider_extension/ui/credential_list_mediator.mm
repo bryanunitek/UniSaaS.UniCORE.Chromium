@@ -39,6 +39,10 @@
 @property(nonatomic, weak) id<CredentialResponseHandler>
     credentialResponseHandler;
 
+// When `YES`, suppresses password creation options because the user is choosing
+// existing text to insert.
+@property(nonatomic, assign, readonly) BOOL forTextToInsert;
+
 @end
 
 @implementation CredentialListMediator
@@ -49,7 +53,8 @@
               serviceIdentifiers:
                   (NSArray<ASCredentialServiceIdentifier*>*)serviceIdentifiers
        credentialResponseHandler:
-           (id<CredentialResponseHandler>)credentialResponseHandler {
+           (id<CredentialResponseHandler>)credentialResponseHandler
+                 forTextToInsert:(BOOL)forTextToInsert {
   self = [super init];
   if (self) {
     _serviceIdentifiers = serviceIdentifiers ?: @[];
@@ -58,6 +63,7 @@
     _consumer.delegate = self;
     _credentialStore = credentialStore;
     _credentialResponseHandler = credentialResponseHandler;
+    _forTextToInsert = forTextToInsert;
   }
   return self;
 }
@@ -88,7 +94,7 @@
 - (void)updateResultsWithFilter:(NSString*)filter {
   // TODO(crbug.com/40215043): Remove the serviceIdentifier check once the
   // new password screen properly supports user url entry.
-  BOOL showNewPasswordOption = !filter.length &&
+  BOOL showNewPasswordOption = !self.forTextToInsert && !filter.length &&
                                IsPasswordCreationUserEnabled() &&
                                self.serviceIdentifiers.count > 0;
   if (!filter.length) {
@@ -172,10 +178,10 @@
                (includePasskeys && isValidPasskey);
       }]];
 
-  // Only sort if there's no relying party identifier. Otherwise, it means that
-  // the `credentials` list only contains passkeys, and hence there's no need to
-  // sort as they all have the same `rpId`.
-  if (!relyingPartyIdentifier) {
+  // Only sort if passwords are included. Otherwise, the `credentials` list only
+  // contains passkeys, and hence there's no need to sort as they all have the
+  // same `rpId`.
+  if (includePasswords) {
     credentials = [credentials sortedArrayUsingComparator:^NSComparisonResult(
                                    id<Credential> obj1, id<Credential> obj2) {
       NSString* firstIdentifier = obj1.isPasskey ? obj1.rpId : obj1.serviceName;
@@ -272,9 +278,9 @@
 - (void)presentCredentials {
   // TODO(crbug.com/40215043): Remove the serviceIdentifier check once the
   // new password screen properly supports user url entry.
-  BOOL canCreatePassword = ![self.UIHandler relyingPartyIdentifier] &&
-                           IsPasswordCreationUserEnabled() &&
-                           self.serviceIdentifiers.count > 0;
+  BOOL canCreatePassword =
+      !self.forTextToInsert && ![self.UIHandler relyingPartyIdentifier] &&
+      IsPasswordCreationUserEnabled() && self.serviceIdentifiers.count > 0;
   if (!canCreatePassword && !self.allCredentials.count) {
     [self.UIHandler showEmptyCredentials];
     return;

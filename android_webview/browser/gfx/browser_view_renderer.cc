@@ -18,6 +18,7 @@
 #include "android_webview/common/aw_features.h"
 #include "base/auto_reset.h"
 #include "base/check_op.h"
+#include "base/feature_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/numerics/clamped_math.h"
 #include "base/numerics/safe_conversions.h"
@@ -38,6 +39,7 @@
 #include "third_party/skia/include/core/SkCanvas.h"
 #include "third_party/skia/include/core/SkPicture.h"
 #include "third_party/skia/include/core/SkPictureRecorder.h"
+#include "third_party/skia/include/core/SkRect.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -318,8 +320,7 @@ bool BrowserViewRenderer::OnDrawHardware() {
   scoped_refptr<content::SynchronousCompositor::FrameFuture> future =
       compositor_->DemandDrawHwAsync(
           size_, viewport_rect_for_tile_priority_in_view_space,
-          external_draw_constraints_.transform,
-          /*top_controls_visible_height=*/std::nullopt);
+          external_draw_constraints_.transform, top_controls_visible_height_);
   CopyOutputRequestQueue requests;
   copy_requests_.swap(requests);
   for (auto& copy_request_ptr : requests) {
@@ -331,7 +332,7 @@ bool BrowserViewRenderer::OnDrawHardware() {
       external_draw_constraints_.transform, offscreen_pre_raster_, dip_scale_,
       std::move(requests), did_invalidate,
       begin_frame_source_->LastDispatchedBeginFrameArgs(), renderer_threads_,
-      browser_io_thread_id_);
+      browser_io_thread_id_, top_controls_visible_height_);
 
   ReturnUnusedResource(
       current_compositor_frame_consumer_->SetFrameOnUI(std::move(child_frame)));
@@ -420,7 +421,27 @@ void BrowserViewRenderer::ReturnUsedResources(
 
 bool BrowserViewRenderer::OnDrawSoftware(SkCanvas* canvas) {
   did_invalidate_since_last_draw_ = false;
-  return CanOnDraw() && CompositeSW(canvas, /*software_canvas=*/true);
+  if (!CanOnDraw()) {
+    return false;
+  }
+
+  // The canvas moves no further than the view is high. The compositor gets the
+  // height as it is, as in a hardware draw.
+  const int top_offset =
+      std::clamp(top_controls_visible_height_, 0, size_.height());
+  if (top_offset == 0) {
+    return CompositeSW(canvas, /*software_canvas=*/true);
+  }
+
+  // The page goes below the visible part of the app's top controls, as in a
+  // hardware draw. The renderer draws inside this call, for the height that
+  // goes with it, and fills the rows that this uncovers with the page's
+  // background. The clip keeps the moved page inside the view, whatever the
+  // renderer draws.
+  SkAutoCanvasRestore auto_restore(canvas, /*doSave=*/true);
+  canvas->clipRect(SkRect::MakeIWH(size_.width(), size_.height()));
+  canvas->translate(0, top_offset);
+  return CompositeSW(canvas, /*software_canvas=*/true);
 }
 
 float BrowserViewRenderer::GetVelocityInPixelsPerSecond() {
@@ -438,8 +459,9 @@ sk_sp<SkPicture> BrowserViewRenderer::CapturePicture(int width,
                                                      int height) {
   TRACE_EVENT0("android_webview", "BrowserViewRenderer::CapturePicture");
 
-  // Return empty Picture objects for empty SkPictures.
-  if (width <= 0 || height <= 0) {
+  // Return empty Picture objects for empty SkPictures, or while top controls
+  // are visible (CapturePicture is deprecated and unsupported with them).
+  if (width <= 0 || height <= 0 || top_controls_visible_height_ > 0) {
     SkPictureRecorder emptyRecorder;
     emptyRecorder.beginRecording(0, 0);
     return emptyRecorder.finishRecordingAsPicture();
@@ -619,6 +641,7 @@ void BrowserViewRenderer::DidInitializeCompositor(
     root_frame_sink_proxy_->AddChildFrameSinkId(frame_sink_id);
 
   compositor->SetBeginFrameSource(begin_frame_source_.get());
+  compositor->SetBeginFrameMode(begin_frame_mode_);
 
   // At this point, the RVHChanged event for the new RVH that contains the
   // |compositor| might have been fired already, in which case just set the
@@ -675,6 +698,12 @@ void BrowserViewRenderer::SetActiveCompositor(
       existing_compositor->OnCompositorHidden();
     }
   }
+}
+
+void BrowserViewRenderer::SetTopControlsVisibleHeight(int visible_height) {
+  DCHECK_GE(visible_height, 0);
+  // Goes to the compositor with the next draw of the view.
+  top_controls_visible_height_ = visible_height;
 }
 
 void BrowserViewRenderer::SetDipScale(float dip_scale) {
@@ -897,6 +926,16 @@ void BrowserViewRenderer::SetOverscrollCallback(OverscrollCallback callback) {
   overscroll_callback_ = std::move(callback);
 }
 
+void BrowserViewRenderer::SetAsyncScrollingEnabled(bool enabled) {
+  begin_frame_mode_ =
+      enabled && base::FeatureList::IsEnabled(features::kWebViewAsyncScrolling)
+          ? content::SynchronousCompositor::BeginFrameMode::kAsynchronous
+          : content::SynchronousCompositor::BeginFrameMode::kSynchronous;
+  for (const auto& [frame_sink_id, compositor] : compositor_map_) {
+    compositor->SetBeginFrameMode(begin_frame_mode_);
+  }
+}
+
 ui::TouchHandleDrawable* BrowserViewRenderer::CreateDrawable() {
   return client_->CreateDrawable();
 }
@@ -962,8 +1001,8 @@ void BrowserViewRenderer::PostInvalidate(
 
 bool BrowserViewRenderer::CompositeSW(SkCanvas* canvas, bool software_canvas) {
   DCHECK(compositor_);
-  return compositor_->DemandDrawSw(
-      canvas, software_canvas, /*top_controls_visible_height=*/std::nullopt);
+  return compositor_->DemandDrawSw(canvas, software_canvas,
+                                   top_controls_visible_height_);
 }
 
 std::string BrowserViewRenderer::ToString() const {

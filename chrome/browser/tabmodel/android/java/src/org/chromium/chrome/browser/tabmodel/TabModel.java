@@ -23,8 +23,10 @@ import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabmodel.NextTabPolicy.NextTabPolicySupplier;
 import org.chromium.chrome.browser.tabmodel.undo.UndoClosureSnapshot;
+import org.chromium.chrome.browser.ui.browser_window.NativeBrowserWindowInterface;
 import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.split_tabs.SplitTabVisualData;
+import org.chromium.components.split_tabs.SplitUpdateType;
 import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
@@ -78,6 +80,18 @@ public interface TabModel extends TabList {
     @Nullable Profile getProfile();
 
     /**
+     * Returns the original (non-off-the-record) profile that owns this model, or {@code null} if
+     * unavailable (e.g. {@link EmptyTabModel}). Unlike {@link #getProfile()}, an empty incognito
+     * model may still return its owning original profile without creating an off-the-record
+     * profile.
+     */
+    default @Nullable Profile getOriginalProfile() {
+        Profile profile = getProfile();
+        if (profile == null) return null;
+        return profile.isOffTheRecord() ? profile.getOriginalProfile() : profile;
+    }
+
+    /**
      * Returns the {@link UserDataHost} associated with this {@link TabModel}, or {@code null} if
      * this model does not support per-model user data (e.g., {@link EmptyTabModel}) or has been
      * destroyed.
@@ -98,7 +112,8 @@ public interface TabModel extends TabList {
      *
      * @param nativeAndroidBrowserWindow The native AndroidBrowserWindow pointer.
      */
-    void associateWithBrowserWindow(long nativeAndroidBrowserWindow);
+    void associateWithBrowserWindow(
+            JniPtr<NativeBrowserWindowInterface> nativeAndroidBrowserWindow);
 
     /**
      * Dissociates this tab model from a native {@code AndroidBrowserWindow}. This should be called
@@ -541,8 +556,8 @@ public interface TabModel extends TabList {
      *
      * @deprecated Do not rely on mutable last-shown representative tab state for tab groups.
      *     Operate on {@link TabGroupId} {@code tabGroupId} and {@link #getTabsInGroup(TabGroupId)}
-     *     directly, or use {@link TabGroupUtils#getSelectedOrFirstTabInGroup(TabModel, Token)} or
-     *     {@link TabGroupUtils#getFirstTabIdInGroup(TabModel, Token)}.
+     *     directly, or use {@link TabGroupUtils#getSelectedOrFirstTabInGroup(TabModel, TabGroupId)}
+     *     or {@link TabGroupUtils#getFirstTabIdInGroup(TabModel, TabGroupId)}.
      */
     // TODO(crbug.com/517544602): Delete once sAndroidTabUiRefactor launches.
     @Deprecated
@@ -733,9 +748,40 @@ public interface TabModel extends TabList {
     void unsplit(SplitTabId splitTabId);
 
     /**
+     * Updates a {@link Tab} in an existing Split View.
+     *
+     * <p>Moves {@code tabToMove} into {@code tabInSplit}'s pane slot (inheriting {@code
+     * tabInSplit}'s tab group membership and pinned state), preserves the Split View's ID and
+     * visual data, and activates {@code tabToMove} if {@code tabInSplit} was active.
+     *
+     * <p>With {@link SplitUpdateType#REPLACE}, closes {@code tabInSplit} without undo.
+     *
+     * <p>With {@link SplitUpdateType#SWAP}, moves {@code tabInSplit} to {@code tabToMove}'s former
+     * tab-strip position (inheriting {@code tabToMove}'s tab group membership and pinned state),
+     * keeping both tabs open.
+     *
+     * <p>No-op if either tab is not in this {@link TabModel}. Otherwise, {@code tabInSplit} must
+     * belong to a Split View and {@code tabToMove} must not belong to any Split View.
+     *
+     * @param tabInSplit The {@link Tab} currently in a Split View.
+     * @param tabToMove The {@link Tab} to be moved into {@code tabInSplit}'s pane slot.
+     * @param updateType How to update the Split View. See {@link SplitUpdateType}.
+     */
+    void updateTabInSplit(Tab tabInSplit, Tab tabToMove, @SplitUpdateType int updateType);
+
+    /**
+     * Reverses the pane order of the {@link Tab}s in the Split View identified by {@code
+     * splitTabId}, preserving the active {@link Tab}.
+     *
+     * <p>{@code splitTabId} must exist in this {@link TabModel}.
+     */
+    void reverseSplit(SplitTabId splitTabId);
+
+    /**
      * Updates the {@link SplitTabVisualData} for the Split View identified by {@code splitTabId}.
-     * {@code splitTabId} must exist in this {@link TabModel}. No-op if its visual data already
-     * equals {@code visualData}.
+     * No-op if its visual data already equals {@code visualData}.
+     *
+     * <p>{@code splitTabId} must exist in this {@link TabModel}.
      */
     void setSplitTabVisualData(SplitTabId splitTabId, SplitTabVisualData visualData);
 

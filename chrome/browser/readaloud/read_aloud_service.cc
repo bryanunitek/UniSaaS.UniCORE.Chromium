@@ -16,6 +16,7 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/unguessable_token.h"
@@ -97,6 +98,8 @@ std::string SanitizeMetadata(std::string_view value) {
 constexpr char kOverviewOutcomeHistogram[] = "ReadAloud.Overview.Outcome";
 constexpr char kOverviewTotalDurationHistogram[] =
     "ReadAloud.Overview.TotalDuration";
+constexpr char kOverviewTimeToCancelHistogram[] =
+    "ReadAloud.Overview.TimeToCancel";
 constexpr char kStandardPlaybackOutcomeHistogram[] =
     "ReadAloud.StandardPlayback.Outcome";
 constexpr char kStandardPlaybackTimeToFirstAudioHistogram[] =
@@ -173,7 +176,10 @@ bool IsFeedbackAllowed(const Profile* profile) {
 std::string RedactFeedbackText(std::string raw_text) {
   redaction::RedactionTool redactor;
   redactor.EnableCreditCardRedaction(true);
-  return redactor.Redact(raw_text);
+  // Pad with delimiters so boundary-anchored credit card and IBAN regexes
+  // still match at the start or end of a trimmed comment.
+  std::string redacted = redactor.Redact(base::StrCat({"  ", raw_text, "\n"}));
+  return std::string(base::TrimWhitespaceASCII(redacted, base::TRIM_ALL));
 }
 #endif
 
@@ -285,13 +291,13 @@ void ReadAloudService::ResetPlayback() {
 
   // Cancel any ongoing page distillation request and reset timing metrics.
   viewer_handle_.reset();
+  MaybeRecordOverviewCancellation();
   if (overview_generation_broker_) {
     overview_generation_broker_->InvalidatePendingRequests();
   }
   overview_script_loaded_ = false;
   ai_playback_feedback_reports_ = 0;
   distillation_start_time_ = base::TimeTicks();
-  overview_generation_start_time_ = base::TimeTicks();
   article_title_.clear();
   current_publisher_.clear();
   highlight_text_length_ = 0;
@@ -380,6 +386,9 @@ void ReadAloudService::ResetVoicePreview() {
 }
 void ReadAloudService::SetPlaybackMode(PlaybackMode mode) {
   if (playback_mode_ != mode) {
+    if (playback_mode_ == PlaybackMode::kOverview) {
+      MaybeRecordOverviewCancellation();
+    }
     ClearStartupTrackingState();
     first_audio_emitted_ = false;
   }
@@ -688,9 +697,7 @@ void ReadAloudService::OnOverviewGenerated(mojo_base::BigBuffer response_bytes,
   }
 
   if (!success || response_bytes.size() == 0) {
-    overview_generation_start_time_ = base::TimeTicks();
-    base::UmaHistogramEnumeration(kOverviewOutcomeHistogram,
-                                  OverviewOutcome::kGenerationFailed);
+    RecordOverviewOutcome(OverviewOutcome::kGenerationFailed);
     HandlePlaybackError("Overview generation failed");
     return;
   }
@@ -717,9 +724,7 @@ void ReadAloudService::OnOverviewContentSet(bool success,
   }
 
   if (!success) {
-    overview_generation_start_time_ = base::TimeTicks();
-    base::UmaHistogramEnumeration(kOverviewOutcomeHistogram,
-                                  OverviewOutcome::kContentParsingFailed);
+    RecordOverviewOutcome(OverviewOutcome::kContentParsingFailed);
     HandlePlaybackError("Overview content parsing failed");
     return;
   }
@@ -736,25 +741,40 @@ void ReadAloudService::OnOverviewContentSet(bool success,
     media_session_->SetCustomMetadata(effective_title, current_publisher_);
   }
 
-  // overview_generation_start_time_ is set in RequestOverviewGeneration(). It
-  // may only be null if the request was cancelled (e.g., via
-  // InvalidatePendingRequests() or a state reset during navigation) before the
-  // callback fired, or in isolated unit test setups where
-  // OnOverviewContentSet() is invoked directly without prior overview
-  // generation.
-  if (!overview_generation_start_time_.is_null()) {
-    base::UmaHistogramMediumTimes(
-        kOverviewTotalDurationHistogram,
-        base::TimeTicks::Now() - overview_generation_start_time_);
-    overview_generation_start_time_ = base::TimeTicks();
-  }
-  base::UmaHistogramEnumeration(kOverviewOutcomeHistogram,
-                                OverviewOutcome::kSuccess);
+  RecordOverviewOutcome(OverviewOutcome::kSuccess);
   overview_script_loaded_ = true;
 }
 
 bool ReadAloudService::IsWaitingForOverviewContent() const {
   return playback_mode_ == PlaybackMode::kOverview && !overview_script_loaded_;
+}
+
+bool ReadAloudService::IsOverviewGenerationInFlight() const {
+  return !overview_generation_start_time_.is_null();
+}
+
+void ReadAloudService::RecordOverviewOutcome(OverviewOutcome outcome) {
+  if (!overview_generation_start_time_.is_null()) {
+    const base::TimeDelta elapsed =
+        base::TimeTicks::Now() - overview_generation_start_time_;
+    if (outcome == OverviewOutcome::kSuccess) {
+      base::UmaHistogramMediumTimes(kOverviewTotalDurationHistogram, elapsed);
+    } else if (outcome == OverviewOutcome::kCancelled) {
+      base::UmaHistogramMediumTimes(kOverviewTimeToCancelHistogram, elapsed);
+    }
+    overview_generation_start_time_ = base::TimeTicks();
+  }
+  base::UmaHistogramEnumeration(kOverviewOutcomeHistogram, outcome);
+}
+
+void ReadAloudService::MaybeRecordOverviewCancellation() {
+  if (!IsOverviewGenerationInFlight()) {
+    return;
+  }
+  if (overview_generation_broker_) {
+    overview_generation_broker_->InvalidatePendingRequests();
+  }
+  RecordOverviewOutcome(OverviewOutcome::kCancelled);
 }
 
 bool ReadAloudService::Initialize(content::WebContents* new_web_contents) {
@@ -891,6 +911,8 @@ void ReadAloudService::OnUtilityDisconnect() {
 }
 
 void ReadAloudService::HandlePlaybackError(std::string_view error_message) {
+  // Clear before Stop() so playback errors are not misclassified.
+  overview_generation_start_time_ = base::TimeTicks();
   Stop();
   if (delegate_) {
     delegate_->OnPlaybackError(error_message);

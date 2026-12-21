@@ -14,8 +14,11 @@
 #include "base/check.h"
 #include "base/containers/map_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
+#include "base/types/pass_key.h"
+#include "ui/base/interaction/element_identifier.h"
 #include "ui/base/interaction/element_tracker.h"
 #include "ui/base/interaction/tracked_element_android.h"
 #include "ui/gfx/geometry/rect.h"
@@ -149,14 +152,29 @@ ElementTrackerAndroid::SetProxyForTesting(
       base::Unretained(this)));
 }
 
+base::ScopedClosureRunner
+ElementTrackerAndroid::ForceElementVisibilityForTesting(
+    ui::ElementIdentifier id) {
+  CHECK_NE(nullptr, proxy_);
+  return proxy_->ForceElementVisibilityForTesting(id);  // IN-TEST
+}
+
 ElementTrackerAndroid::ElementTrackerAndroid() = default;
 ElementTrackerAndroid::~ElementTrackerAndroid() = default;
 
 void ElementTrackerAndroid::InstallProxy(
+    base::PassKey<ElementTrackerAndroidJniProxy>,
     internal::ElementTrackerAndroidProxy* proxy) {
   CHECK_EQ(nullptr, proxy_);
   proxy_ = proxy;
   proxy_->set_delegate(this);
+}
+
+bool ElementTrackerAndroid::ClickElementForTesting(TrackedElementAndroid* el) {
+  CHECK(proxy_);
+  CHECK(el);
+  return proxy_->ClickElementForTesting(  // IN-TEST
+      el->identifier(), el->GetSecondaryIdentifier());
 }
 
 void ElementTrackerAndroid::OnElementRegistered(

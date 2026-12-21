@@ -23,7 +23,6 @@ import android.view.ViewGroup.MarginLayoutParams;
 import android.view.ViewStub;
 import android.widget.FrameLayout;
 
-import androidx.annotation.ColorInt;
 import androidx.test.core.app.ApplicationProvider;
 
 import org.junit.Before;
@@ -40,6 +39,7 @@ import org.robolectric.annotation.Config;
 import org.chromium.base.Callback;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.logo.LogoBridge.Logo;
 import org.chromium.chrome.browser.logo.LogoUtils.DoodleSize;
@@ -51,8 +51,6 @@ import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThem
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo.NtpThemeColorId;
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorUtils;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
-import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataColor;
-import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.content_public.browser.LoadUrlParams;
 
 import java.util.function.Supplier;
@@ -94,14 +92,14 @@ public class LogoCoordinatorUnitTest {
         when(policyManager.isNtpCustomBackgroundEnabled()).thenReturn(false);
 
         createLogoCoordinator();
-        verify(mNtpCustomizationConfigManager, never()).addListener(any(), any(), anyBoolean());
+        verify(mNtpCustomizationConfigManager, never()).addListener(any(), anyBoolean());
     }
 
     @Test
     public void testMaybeInitHomepageStateListener_enabledByPolicy() {
         createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
     }
 
     @Test
@@ -112,7 +110,7 @@ public class LogoCoordinatorUnitTest {
         when(mLogoMediator.isDefaultGoogleLogoShown()).thenReturn(false);
         createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
 
         mHomepageStateListenerCaptor
                 .getValue()
@@ -134,7 +132,7 @@ public class LogoCoordinatorUnitTest {
         when(mLogoMediator.isDefaultGoogleLogoShown()).thenReturn(true);
         createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
 
         mHomepageStateListenerCaptor
                 .getValue()
@@ -165,27 +163,16 @@ public class LogoCoordinatorUnitTest {
     public void testHomepageStateListener_onBackgroundColorChanged() {
         when(mLogoMediator.isDefaultGoogleLogoShown()).thenReturn(true);
         @NtpThemeColorId int colorInfoId = NtpThemeColorId.NTP_COLORS_BLUE;
-        NtpThemeColorInfo colorInfo =
-                NtpThemeColorUtils.createNtpThemeColorInfo(mContext, colorInfoId);
-        NtpBackgroundDataColor dataColor =
-                new NtpBackgroundDataColor(
-                        PlatformType.ANDROID,
-                        /* isChromeColorDailyRefreshEnabled= */ false,
-                        colorInfo);
-        @ColorInt
-        int backgroundColor =
-                NtpThemeColorUtils.getBackgroundColorFromNtpBackgroundData(mContext, dataColor);
-
+        NtpThemeColorInfo colorInfo = NtpThemeColorUtils.createNtpThemeColorInfo(colorInfoId);
         createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
 
         // Test case that a new color is selected.
         mHomepageStateListenerCaptor
                 .getValue()
                 .onBackgroundColorChanged(
                         colorInfo,
-                        backgroundColor,
                         false,
                         NtpBackgroundType.CHROME_COLOR,
                         NtpBackgroundType.DEFAULT);
@@ -198,7 +185,6 @@ public class LogoCoordinatorUnitTest {
                 .getValue()
                 .onBackgroundColorChanged(
                         colorInfo,
-                        backgroundColor,
                         false,
                         NtpBackgroundType.CHROME_COLOR,
                         NtpBackgroundType.CHROME_COLOR);
@@ -206,14 +192,7 @@ public class LogoCoordinatorUnitTest {
         verify(mLogoMediator, never()).updateDefaultGoogleLogo(any(Drawable.class));
 
         colorInfoId = NtpThemeColorId.NTP_COLORS_VIOLET;
-        colorInfo = NtpThemeColorUtils.createNtpThemeColorInfo(mContext, colorInfoId);
-        dataColor =
-                new NtpBackgroundDataColor(
-                        PlatformType.ANDROID,
-                        /* isChromeColorDailyRefreshEnabled= */ false,
-                        colorInfo);
-        backgroundColor =
-                NtpThemeColorUtils.getBackgroundColorFromNtpBackgroundData(mContext, dataColor);
+        colorInfo = NtpThemeColorUtils.createNtpThemeColorInfo(colorInfoId);
 
         // Test case that the newly selected color doesn't match the old logo color.
         clearInvocations(mLogoMediator);
@@ -221,7 +200,6 @@ public class LogoCoordinatorUnitTest {
                 .getValue()
                 .onBackgroundColorChanged(
                         colorInfo,
-                        backgroundColor,
                         false,
                         NtpBackgroundType.CHROME_COLOR,
                         NtpBackgroundType.CHROME_COLOR);
@@ -237,7 +215,7 @@ public class LogoCoordinatorUnitTest {
         when(mLogoMediator.isDefaultGoogleLogoShown()).thenReturn(true);
         createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
 
         mHomepageStateListenerCaptor
                 .getValue()
@@ -266,7 +244,7 @@ public class LogoCoordinatorUnitTest {
     public void testDestroyRemovesListener() {
         mLogoCoordinator = createLogoCoordinator();
         verify(mNtpCustomizationConfigManager)
-                .addListener(mHomepageStateListenerCaptor.capture(), eq(mContext), eq(true));
+                .addListener(mHomepageStateListenerCaptor.capture(), eq(true));
         mLogoCoordinator.destroy();
         verify(mNtpCustomizationConfigManager)
                 .removeListener(mHomepageStateListenerCaptor.getValue());
@@ -349,6 +327,7 @@ public class LogoCoordinatorUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA)
     public void testConstructor_auroraPaddingStyleMediumOrLarge_onPhones() {
         verifyLogoTopPadding(PaddingStyle.MEDIUM, /* expectPaddingSet= */ true);
         verifyLogoTopPadding(PaddingStyle.LARGE, /* expectPaddingSet= */ true);

@@ -11,8 +11,11 @@
 
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
-#include "base/metrics/histogram_functions.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/location.h"
 #include "base/strings/strcat.h"
+#include "base/task/task_runner.h"
 #include "base/types/expected.h"
 #include "components/optimization_guide/core/model_execution/configs/summarize_solution_config.h"
 #include "components/optimization_guide/core/model_execution/on_device_features.h"
@@ -75,8 +78,18 @@ AndroidManifest::AndroidManifest(AndroidManifest&&) = default;
 AndroidManifest& AndroidManifest::operator=(AndroidManifest&&) = default;
 AndroidManifest::~AndroidManifest() = default;
 
-base::expected<proto::AndroidSolutionConfig, AndroidManifest::LoadResult>
-AndroidManifest::Load(const base::FilePath& directory) {
+void AndroidManifest::Load(
+    base::TaskRunner& task_runner,
+    const base::FilePath& directory,
+    base::OnceCallback<void(base::expected<AndroidManifest, LoadResult>)>
+        callback) {
+  task_runner.PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&AndroidManifest::LoadOnBackground, directory),
+      std::move(callback));
+}
+
+base::expected<AndroidManifest, AndroidManifest::LoadResult>
+AndroidManifest::LoadOnBackground(const base::FilePath& directory) {
   if (directory.empty()) {
     return base::unexpected(LoadResult::kReadFailed);
   }
@@ -98,7 +111,10 @@ AndroidManifest::Load(const base::FilePath& directory) {
       proto::MODEL_EXECUTION_FEATURE_SUMMARIZE) {
     return base::unexpected(LoadResult::kFeatureMismatch);
   }
-  return config;
+  AndroidManifest manifest = CreateFromBuiltin();
+  manifest.component_configs_.emplace(
+      ToUseCaseName(mojom::OnDeviceFeature::kSummarize), std::move(config));
+  return manifest;
 }
 
 AndroidManifest AndroidManifest::CreateFromBuiltin() {
@@ -107,14 +123,6 @@ AndroidManifest AndroidManifest::CreateFromBuiltin() {
   *config.mutable_solution_config() = BuildAndroidSummarizeSolutionConfig();
   manifest.builtin_configs_.emplace(
       ToUseCaseName(mojom::OnDeviceFeature::kSummarize), std::move(config));
-  return manifest;
-}
-
-AndroidManifest AndroidManifest::CreateFromComponent(
-    ConfigMap component_configs) {
-  // Keep built-in fallbacks for missing or incompatible component configs.
-  auto manifest = CreateFromBuiltin();
-  manifest.component_configs_ = std::move(component_configs);
   return manifest;
 }
 
@@ -127,29 +135,33 @@ AndroidManifest::GetFeatureRoutingConfigs() {
   return configs;
 }
 
-const proto::SolutionConfig* AndroidManifest::SelectConfig(
+AndroidManifest AndroidManifest::CreateManifestForTesting(
+    ConfigMap component_configs) {
+  AndroidManifest manifest = CreateFromBuiltin();
+  manifest.component_configs_ = std::move(component_configs);
+  return manifest;
+}
+
+AndroidManifest::SelectedConfig AndroidManifest::SelectConfig(
     const std::string& use_case_name,
     const AICoreModelSpec& model_spec) const {
+  SelectedConfig selected;
   // Prefer a compatible component config over the built-in fallback.
-  auto component = component_configs_.find(use_case_name);
+  const auto component = component_configs_.find(use_case_name);
   if (component != component_configs_.end()) {
-    auto compatibility =
+    selected.compatibility =
         GetCompatibility(component->second.model_requirements(), model_spec);
-    // TODO(crbug.com/592051714): Record compatibility only when the selection
-    // changes.
-    base::UmaHistogramEnumeration(
-        "OptimizationGuide.ModelExecution.AndroidConfigCompatibility",
-        compatibility);
-    if (compatibility == ConfigCompatibility::kCompatible) {
-      return &component->second.solution_config();
+    if (*selected.compatibility == ConfigCompatibility::kCompatible) {
+      selected.config = &component->second.solution_config();
+      return selected;
     }
   }
 
-  auto builtin = builtin_configs_.find(use_case_name);
+  const auto builtin = builtin_configs_.find(use_case_name);
   if (builtin != builtin_configs_.end()) {
-    return &builtin->second.solution_config();
+    selected.config = &builtin->second.solution_config();
   }
-  return nullptr;
+  return selected;
 }
 
 }  // namespace optimization_guide

@@ -4,13 +4,11 @@
 
 #include "chrome/test/chromedriver/session.h"
 
-#include <algorithm>
 #include <list>
 #include <utility>
 
 #include "base/containers/flat_map.h"
-#include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
+#include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -20,7 +18,9 @@
 #include "chrome/test/chromedriver/chrome/status.h"
 #include "chrome/test/chromedriver/chrome/web_view.h"
 #include "chrome/test/chromedriver/logging.h"
+#include "chrome/test/chromedriver/net/sync_websocket.h"
 #include "chrome/test/chromedriver/net/timeout.h"
+#include "chrome/test/chromedriver/session_abort_controller.h"
 
 namespace {
 
@@ -89,19 +89,6 @@ InputCancelListEntry::InputCancelListEntry(InputCancelListEntry&& other) =
     default;
 
 InputCancelListEntry::~InputCancelListEntry() = default;
-
-BidiConnection::BidiConnection(int connection_id,
-                               SendTextFunc send_response,
-                               CloseFunc close_connection)
-    : connection_id(connection_id),
-      send_response(std::move(send_response)),
-      close_connection(std::move(close_connection)) {}
-
-BidiConnection::BidiConnection(BidiConnection&& other) = default;
-
-BidiConnection::~BidiConnection() = default;
-
-BidiConnection& BidiConnection::operator=(BidiConnection&& other) = default;
 
 // The default timeout values came from W3C spec.
 const base::TimeDelta Session::kDefaultImplicitWaitTimeout = base::Seconds(0);
@@ -214,86 +201,14 @@ void Session::SwitchFrameInternal(bool for_top_frame) {
   }
 }
 
-Status Session::OnBidiResponse(base::DictValue payload) {
-  std::string* channel = payload.FindString("goog:channel");
-  if (!channel) {
-    return Status{kUnknownError,
-                  "goog:channel is missing in the BiDi response"};
-  }
-
-  int connection_id = -1;
-  std::string suffix;
-  Status status = internal::SplitChannel(channel, &connection_id, &suffix);
-  if (status.IsError()) {
-    return status;
-  }
-
-  if (channel->empty()) {
-    payload.Remove("goog:channel");
-  } else if (suffix != kChannelSuffix) {
-    return Status{kUnknownError,
-                  "unexpected channel name in the BiDi response"};
-  }
-
-  std::string message;
-  // `OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION` is needed to keep the BiDi format.
-  // crbug.com/chromedriver/4297.
-  if (!base::JSONWriter::WriteWithOptions(
-          payload, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION,
-          &message)) {
-    return Status{kUnknownError, "unable to serialize a BiDi response"};
-  }
-
-  auto it = std::ranges::find(bidi_connections_, connection_id,
-                              &BidiConnection::connection_id);
-  if (it == bidi_connections_.end()) {
-    // It can happen that we receive a message from the mapper designated to the
-    // channel that has recently been closed.
-    LOG(INFO) << "BiDi connection is closed. Skipping the BiDiMapper message: "
-              << message;
-    return Status{kOk};
-  }
-
-  it->send_response.Run(std::move(message));
-  return Status{kOk};
-}
-
-void Session::AddBidiConnection(int connection_id,
-                                SendTextFunc send_response,
-                                CloseFunc close_connection) {
-  bidi_connections_.emplace_back(connection_id, std::move(send_response),
-                                 std::move(close_connection));
-}
-
-void Session::RemoveBidiConnection(int connection_id) {
-  // As connections can be closed by both remote and local ends
-  // we don't treat an attempt to close a non-existing (presumably closed)
-  // connection as an error.
-  // Reallistically we will not have many connections, therefore linear search
-  // is optimal.
-  auto it = std::ranges::find(bidi_connections_, connection_id,
-                              &BidiConnection::connection_id);
-  if (it != bidi_connections_.end()) {
-    bidi_connections_.erase(it);
-  }
-}
-
-void Session::CloseAllConnections() {
-  for (BidiConnection& conn : bidi_connections_) {
-    // If the callback fails (asynchronously) because the connection was
-    // terminated we simply ignore this - it is already closed.
-    conn.close_connection.Run();
-  }
-  bidi_connections_.clear();
-}
-
 void Session::Terminate() {
   Session* s = session;
   if (s == nullptr) {
     return;
   }
-  s->CloseAllConnections();
   SetThreadLocalSession(std::unique_ptr<Session>());
+  // The command thread removes the session from the BidiRouter, which closes
+  // the client WebSockets of the session.
   if (s->terminate_on_cmd) {
     s->cmd_task_runner->PostTask(FROM_HERE, std::move(s->terminate_on_cmd));
   }
@@ -301,6 +216,7 @@ void Session::Terminate() {
 }
 
 Status Session::SendBidiSessionEnd() {
+  // Do not wait for a response if the BiDi Mapper tab is gone.
   WebView* web_view = nullptr;
   Status status =
       chrome->GetActivePageByWebViewId(bidi_mapper_web_view_id, &web_view,
@@ -315,13 +231,38 @@ Status Session::SendBidiSessionEnd() {
   bidi_cmd.Set("params", base::DictValue());
   base::DictValue response;
   Timeout timeout(base::Seconds(20));
-  return web_view->SendBidiCommand(std::move(bidi_cmd), timeout, response);
+  // The BiDi Mapper sends its responses only to the CDP session that the
+  // BidiRouter owns. Send the command through the router and wait.
+  return bidi_router.SendInternalCommand(id, std::move(bidi_cmd), timeout,
+                                         GetIsTransportConnectedCallback(),
+                                         &response);
+}
+
+BidiRouterHandle::IsConnectedCallback Session::GetIsTransportConnectedCallback()
+    const {
+  DevToolsClient* browser_client = chrome ? chrome->Client() : nullptr;
+  SyncWebSocket* socket =
+      browser_client ? browser_client->GetSyncWebSocket() : nullptr;
+  if (!socket) {
+    return BidiRouterHandle::IsConnectedCallback();
+  }
+  // base::Unretained is safe: the callback runs on the session thread during
+  // a blocking call of this session, and the browser client owns the
+  // transport until the session quits.
+  return base::BindRepeating(&SyncWebSocket::IsConnected,
+                             base::Unretained(socket));
 }
 
 void Session::HandleMessagesAndTerminateIfNecessary() {
   if (!session || !session->web_socket_url) {
     return;
   }
+
+  // Mark the session thread as busy. The command thread aborts the browser
+  // transport if session teardown starts while event handling blocks.
+  // The object keeps its own reference to the controller, because Terminate()
+  // can delete the session before this function returns.
+  ScopedSessionCommand scoped_session_command(session->abort_controller);
 
   Status status = session->chrome->Client()->HandleReceivedEvents();
 

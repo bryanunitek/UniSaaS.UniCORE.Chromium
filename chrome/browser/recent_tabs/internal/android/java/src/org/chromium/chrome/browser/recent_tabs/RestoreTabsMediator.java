@@ -12,10 +12,13 @@ import org.chromium.build.annotations.Initializer;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSession;
 import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSessionTab;
-import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper.ForeignSessionWindow;
+import org.chromium.chrome.browser.recent_tabs.RestoreTabsGroupListBuilder.BuildResult;
+import org.chromium.chrome.browser.recent_tabs.RestoreTabsGroupListBuilder.ReviewEntry;
+import org.chromium.chrome.browser.recent_tabs.RestoreTabsGroupRestorer.RestoreItem;
 import org.chromium.chrome.browser.recent_tabs.RestoreTabsMetricsHelper.RestoreTabsOnFREBackPressType;
 import org.chromium.chrome.browser.recent_tabs.RestoreTabsMetricsHelper.RestoreTabsOnFREDeviceRestoredFrom;
 import org.chromium.chrome.browser.recent_tabs.RestoreTabsMetricsHelper.RestoreTabsOnFRERestoredTabsResult;
@@ -24,24 +27,36 @@ import org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.DetailItemT
 import org.chromium.chrome.browser.recent_tabs.ui.ForeignSessionItemProperties;
 import org.chromium.chrome.browser.recent_tabs.ui.RestoreTabsDetailScreenCoordinator;
 import org.chromium.chrome.browser.recent_tabs.ui.RestoreTabsPromoScreenCoordinator;
+import org.chromium.chrome.browser.recent_tabs.ui.TabGroupItemProperties;
 import org.chromium.chrome.browser.recent_tabs.ui.TabItemProperties;
+import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncFeatures;
+import org.chromium.chrome.browser.tab_group_sync.TabGroupSyncServiceFactory;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
+import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelType;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.ShowContentResult;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
 import org.chromium.components.feature_engagement.EventConstants;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
+import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Contains the logic to set the state of the model and react to events like clicks. */
 @NullMarked
 public class RestoreTabsMediator {
+    private final Map<PropertyModel, ReviewEntry> mGroupEntries = new HashMap<>();
+
     // These fields are all effectively final and are set in initialize().
     private PropertyModel mModel;
     private Profile mProfile;
@@ -114,6 +129,12 @@ public class RestoreTabsMediator {
     }
 
     public void destroy() {
+        if (mBottomSheetController != null) {
+            mBottomSheetController.removeObserver(mBottomSheetDismissedObserver);
+        }
+        mDelegate = null;
+        mForeignSessionHelper = null;
+        mGroupEntries.clear();
         mModel.set(RestoreTabsProperties.VISIBLE, false);
     }
 
@@ -153,7 +174,6 @@ public class RestoreTabsMediator {
         mDelegate = delegate;
         mForeignSessionHelper = foreignSessionHelper;
         setDeviceListItems(sessions);
-        setTabListItems();
 
         // On initialization, the current screen is not set to prevent re-setting the home screen at
         // this call site. Some property keys like HOME_SCREEN_DELEGATE are set after initialization
@@ -205,11 +225,12 @@ public class RestoreTabsMediator {
     }
 
     /**
-     * Sets the device items and creates the corresponding models for the
-     * device item entries on the device profiles page.
-     * If there is a selected device profile prior to calling this method, the device
-     * with the same tag will remain selected. If no prior selection was made or this
-     * tag no longer exists, the first device is selected.
+     * Sets the device items and creates the corresponding models for the device item entries on the
+     * device profiles page. If there is a selected device profile prior to calling this method, the
+     * device with the same tag remains selected. If no prior selection was made or this tag no
+     * longer exists, the most recent device with restorable tabs is selected (falling back to the
+     * most recent device).
+     *
      * @param sessions The list of ForeignSession to set as device profiles.
      */
     @VisibleForTesting
@@ -223,20 +244,39 @@ public class RestoreTabsMediator {
                 sessions,
                 (ForeignSession s1, ForeignSession s2) ->
                         Long.compare(s2.modifiedTime, s1.modifiedTime));
-        ForeignSession newSelection = sessions.get(0);
-        // Set the default selected session for metrics collection to the last used session.
-        mDefaultSelectedSession = sessions.get(0);
 
-        // Populate all model entries.
+        // Load synced tab groups once for all sessions and reuse each session's BuildResult.
+        List<SavedTabGroup> savedGroups =
+                RestoreTabsGroupListBuilder.getSavedGroupsForMatching(mProfile, sessions);
+
+        // Populate all model entries and prefer the most recent session with restorable tabs as
+        // the default selection when no previous selection matches.
+        ForeignSession firstRestorableSession = null;
+        BuildResult firstRestorableBuildResult = null;
+        ForeignSession matchedPreviousSelection = null;
+        BuildResult matchedPreviousBuildResult = null;
+        BuildResult firstSessionBuildResult = null;
         ModelList sessionItems = mModel.get(RestoreTabsProperties.DEVICE_MODEL_LIST);
         sessionItems.clear();
         for (ForeignSession session : sessions) {
+            BuildResult buildResult =
+                    RestoreTabsGroupListBuilder.buildForSession(session, savedGroups);
+            if (firstSessionBuildResult == null) {
+                firstSessionBuildResult = buildResult;
+            }
+            int restorableTabCount = buildResult.restorableTabCount;
+            if (firstRestorableSession == null && restorableTabCount > 0) {
+                firstRestorableSession = session;
+                firstRestorableBuildResult = buildResult;
+            }
             if (previousSelection != null && session.tag.equals(previousSelection.tag)) {
-                newSelection = session;
+                matchedPreviousSelection = session;
+                matchedPreviousBuildResult = buildResult;
             }
             PropertyModel model =
                     ForeignSessionItemProperties.create(
                             /* session= */ session,
+                            /* numRestorableTabs= */ restorableTabCount,
                             /* isSelected= */ false,
                             /* onClickListener= */ () -> {
                                 setSelectedDeviceItem(session);
@@ -250,16 +290,38 @@ public class RestoreTabsMediator {
             sessionItems.add(new ListItem(DetailItemType.DEVICE, model));
         }
 
-        setSelectedDeviceItem(newSelection);
+        // Set the default selected session for metrics collection to the most recent session with
+        // restorable tabs, falling back to the most recent session if none has restorable tabs.
+        mDefaultSelectedSession =
+                firstRestorableSession != null ? firstRestorableSession : sessions.get(0);
+        ForeignSession newSelection;
+        BuildResult newSelectionBuildResult;
+        if (matchedPreviousSelection != null) {
+            newSelection = matchedPreviousSelection;
+            newSelectionBuildResult = matchedPreviousBuildResult;
+        } else if (firstRestorableSession != null) {
+            newSelection = firstRestorableSession;
+            newSelectionBuildResult = firstRestorableBuildResult;
+        } else {
+            newSelection = sessions.get(0);
+            newSelectionBuildResult = firstSessionBuildResult;
+        }
+        setSelectedDeviceItem(newSelection, newSelectionBuildResult);
     }
 
     /**
-     * Sets the selected device profile and updates the IS_SELECTED entry in the models
-     * of the device item entries on the device profiles page.
+     * Sets the selected device profile and updates the IS_SELECTED entry in the models of the
+     * device item entries on the device profiles page.
+     *
      * @param selectedSession The device that is to be selected.
      */
     @VisibleForTesting
     public void setSelectedDeviceItem(ForeignSession selectedSession) {
+        setSelectedDeviceItem(selectedSession, /* prebuiltResult= */ null);
+    }
+
+    private void setSelectedDeviceItem(
+            ForeignSession selectedSession, @Nullable BuildResult prebuiltResult) {
         assert selectedSession != null;
         mModel.set(RestoreTabsProperties.SELECTED_DEVICE, selectedSession);
 
@@ -272,8 +334,7 @@ public class RestoreTabsMediator {
         }
 
         // After selecting a device, rebuild all the tab list items for the new selection.
-        setTabListItems();
-        mModel.set(RestoreTabsProperties.NUM_TABS_DESELECTED, 0);
+        setTabListItems(prebuiltResult);
     }
 
     /**
@@ -282,39 +343,105 @@ public class RestoreTabsMediator {
      */
     @VisibleForTesting
     public void setTabListItems() {
+        setTabListItems(/* prebuiltResult= */ null);
+    }
+
+    private void setTabListItems(@Nullable BuildResult prebuiltResult) {
         // TODO(crbug.com/40262659): Refactor ForeignSessionHelper to retrieve only the
         // necessary data instead of preloading all the sessions.
         ForeignSession session = mModel.get(RestoreTabsProperties.SELECTED_DEVICE);
         assert session != null;
 
-        List<ForeignSessionWindow> windows = session.windows;
-        List<ForeignSessionTab> tabs = new ArrayList<>();
-
-        // Flatten all tabs in every window into one list
-        for (ForeignSessionWindow window : windows) {
-            tabs.addAll(window.tabs);
-        }
-
         // Populate all model entries.
         ModelList tabItems = mModel.get(RestoreTabsProperties.REVIEW_TABS_MODEL_LIST);
         tabItems.clear();
-        for (ForeignSessionTab tab : tabs) {
-            PropertyModel model = TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
-            model.set(
-                    TabItemProperties.ON_CLICK_LISTENER,
-                    () -> {
-                        toggleTabSelectedState(model);
-                    });
-            tabItems.add(new ListItem(DetailItemType.TAB, model));
+        mGroupEntries.clear();
+        mModel.set(RestoreTabsProperties.NUM_TABS_DESELECTED, 0);
+
+        BuildResult result =
+                prebuiltResult != null
+                        ? prebuiltResult
+                        : RestoreTabsGroupListBuilder.buildForSession(mProfile, session);
+        for (ReviewEntry entry : result.entries) {
+            if (entry.isGroup()) {
+                tabItems.add(createGroupListItem(entry));
+            } else {
+                tabItems.add(createTabListItem(entry.tabs.get(0)));
+            }
         }
+        mModel.set(RestoreTabsProperties.NUM_RESTORABLE_TABS, result.restorableTabCount);
+    }
+
+    private ListItem createTabListItem(ForeignSessionTab tab) {
+        PropertyModel model = TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
+        model.set(TabItemProperties.ON_CLICK_LISTENER, () -> toggleTabSelectedState(model));
+        return new ListItem(DetailItemType.TAB, model);
+    }
+
+    private ListItem createGroupListItem(ReviewEntry entry) {
+        PropertyModel model =
+                TabGroupItemProperties.create(
+                        entry.title,
+                        entry.colorId,
+                        entry.tabs.size(),
+                        entry.alreadyOpen,
+                        /* isSelected= */ !entry.alreadyOpen,
+                        /* onExpandClickListener= */ this::toggleGroupExpanded,
+                        /* onSelectClickListener= */ this::toggleGroupSelectedState);
+        mGroupEntries.put(model, entry);
+        return new ListItem(DetailItemType.TAB_GROUP, model);
+    }
+
+    private void toggleGroupExpanded(PropertyModel groupModel) {
+        ReviewEntry entry = mGroupEntries.get(groupModel);
+        if (entry == null) return;
+
+        ModelList tabItems = mModel.get(RestoreTabsProperties.REVIEW_TABS_MODEL_LIST);
+        int headerIndex = findItemIndex(tabItems, groupModel);
+        if (headerIndex == -1) return;
+
+        boolean wasExpanded = groupModel.get(TabGroupItemProperties.IS_EXPANDED);
+        groupModel.set(TabGroupItemProperties.IS_EXPANDED, !wasExpanded);
+        if (!wasExpanded) {
+            List<ListItem> children = new ArrayList<>(entry.tabs.size());
+            for (ForeignSessionTab tab : entry.tabs) {
+                children.add(
+                        new ListItem(
+                                DetailItemType.TAB_GROUP_CHILD,
+                                TabItemProperties.createGroupChild(tab)));
+            }
+            tabItems.addAll(children, headerIndex + 1);
+        } else {
+            tabItems.removeRange(headerIndex + 1, entry.tabs.size());
+        }
+    }
+
+    private void toggleGroupSelectedState(PropertyModel groupModel) {
+        ReviewEntry entry = mGroupEntries.get(groupModel);
+        if (entry == null || entry.alreadyOpen) return;
+
+        boolean wasSelected = groupModel.get(TabGroupItemProperties.IS_SELECTED);
+        groupModel.set(TabGroupItemProperties.IS_SELECTED, !wasSelected);
+        int delta = wasSelected ? entry.tabs.size() : -entry.tabs.size();
+        mModel.set(
+                RestoreTabsProperties.NUM_TABS_DESELECTED,
+                mModel.get(RestoreTabsProperties.NUM_TABS_DESELECTED) + delta);
+    }
+
+    private static int findItemIndex(ModelList list, PropertyModel targetModel) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).model == targetModel) return i;
+        }
+        return -1;
     }
 
     /**
      * Toggles the selected tab and updates the IS_SELECTED entry in the models of the tab entries
      * on the tab list page. Also updates the NUM_TABS_DESELECTED entry in the general model to
      * track the deselect/select option
+     *
      * @param model The property model from TabItemProperties that is associated with the tab that
-     * is having its selection toggled.
+     *     is having its selection toggled.
      */
     @VisibleForTesting
     public void toggleTabSelectedState(PropertyModel model) {
@@ -372,16 +499,24 @@ public class RestoreTabsMediator {
             // present a select all option.
             @Override
             public void onChangeSelectionStateForAllTabs() {
+                int numRestorableTabs = mModel.get(RestoreTabsProperties.NUM_RESTORABLE_TABS);
+                if (numRestorableTabs == 0) return;
+
                 ModelList allItems = mModel.get(RestoreTabsProperties.REVIEW_TABS_MODEL_LIST);
                 boolean allTabsSelected =
                         mModel.get(RestoreTabsProperties.NUM_TABS_DESELECTED) == 0;
                 for (ListItem item : allItems) {
-                    item.model.set(TabItemProperties.IS_SELECTED, !allTabsSelected);
+                    if (item.type == DetailItemType.TAB) {
+                        item.model.set(TabItemProperties.IS_SELECTED, !allTabsSelected);
+                    } else if (item.type == DetailItemType.TAB_GROUP
+                            && !item.model.get(TabGroupItemProperties.ALREADY_OPEN)) {
+                        item.model.set(TabGroupItemProperties.IS_SELECTED, !allTabsSelected);
+                    }
                 }
 
                 // If all tabs are currently selected, then they will be deselected and vice versa.
                 if (allTabsSelected) {
-                    mModel.set(RestoreTabsProperties.NUM_TABS_DESELECTED, allItems.size());
+                    mModel.set(RestoreTabsProperties.NUM_TABS_DESELECTED, numRestorableTabs);
                 } else {
                     mModel.set(RestoreTabsProperties.NUM_TABS_DESELECTED, 0);
                 }
@@ -401,37 +536,81 @@ public class RestoreTabsMediator {
         }
 
         List<ForeignSessionTab> tabs = new ArrayList<>();
+        List<RestoreItem> restoreItems = new ArrayList<>();
+        int alreadyOpenGroupCount = 0;
         ModelList selectedTabs = mModel.get(RestoreTabsProperties.REVIEW_TABS_MODEL_LIST);
         for (ListItem item : selectedTabs) {
-            if (item.model.get(TabItemProperties.IS_SELECTED)) {
-                tabs.add(item.model.get(TabItemProperties.FOREIGN_SESSION_TAB));
+            if (item.type == DetailItemType.TAB && item.model.get(TabItemProperties.IS_SELECTED)) {
+                ForeignSessionTab tab = item.model.get(TabItemProperties.FOREIGN_SESSION_TAB);
+                tabs.add(tab);
+                restoreItems.add(RestoreItem.forTab(tab));
+            } else if (item.type == DetailItemType.TAB_GROUP) {
+                if (item.model.get(TabGroupItemProperties.ALREADY_OPEN)) {
+                    alreadyOpenGroupCount++;
+                } else if (item.model.get(TabGroupItemProperties.IS_SELECTED)) {
+                    ReviewEntry entry = mGroupEntries.get(item.model);
+                    if (entry != null) {
+                        tabs.addAll(entry.tabs);
+                        restoreItems.add(
+                                RestoreItem.forGroup(assumeNonNull(entry.groupSyncId), entry.tabs));
+                    }
+                }
             }
         }
 
         // Get the tab switcher's current tab list model size.
-        assumeNonNull(mDelegate);
-        int currentGTSTabListModelSize = mDelegate.getGTSTabListModelSize();
+        RestoreTabsControllerDelegate delegate = assumeNonNull(mDelegate);
+        int currentGTSTabListModelSize = delegate.getGTSTabListModelSize();
 
         // TODO(crbug.com/464253696): Consider adding a spinner if restoring the tabs becomes
         // a batched process.
         assert tabs.size() > 0 && mForeignSessionHelper != null;
-        mForeignSessionHelper.openForeignSessionTabsAsBackgroundTabs(
-                tabs, mModel.get(RestoreTabsProperties.SELECTED_DEVICE), mTabCreatorManager);
+        ForeignSession selectedDevice = mModel.get(RestoreTabsProperties.SELECTED_DEVICE);
+        TabModel regularTabModel = delegate.getRegularTabModel();
+        boolean hasStandardRegularTabModel =
+                regularTabModel != null
+                        && regularTabModel.getTabModelType() == TabModelType.STANDARD;
+        if (ChromeFeatureList.sRestoreTabGroupsOnFre.isEnabled() && hasStandardRegularTabModel) {
+            TabGroupSyncService service =
+                    TabGroupSyncFeatures.isTabGroupSyncEnabled(mProfile)
+                            ? TabGroupSyncServiceFactory.getForProfile(mProfile)
+                            : null;
+            TabGroupSyncService initializedService =
+                    service != null && service.isInitialized() ? service : null;
+            TabGroupUiActionHandler actionHandler = delegate.getTabGroupUiActionHandler();
+            RestoreTabsGroupRestorer restorer =
+                    new RestoreTabsGroupRestorer(
+                            mForeignSessionHelper,
+                            assumeNonNull(regularTabModel),
+                            initializedService,
+                            actionHandler);
+            RestoreTabsGroupRestorer.Result result = restorer.restore(selectedDevice, restoreItems);
+            RestoreTabsGroupMetricsHelper.recordTabGroupRestorationMetrics(
+                    selectedDevice, initializedService, result, alreadyOpenGroupCount);
+        } else {
+            mForeignSessionHelper.openForeignSessionTabsAsBackgroundTabs(
+                    tabs, selectedDevice, mTabCreatorManager);
+        }
+
+        if (hasStandardRegularTabModel) {
+            RestoreTabsGroupMetricsHelper.recordDuplicateTabsAfterRestore(
+                    assumeNonNull(regularTabModel));
+        }
 
         TrackerFactory.getTrackerForProfile(mProfile)
                 .notifyEvent(EventConstants.RESTORE_TABS_PROMO_USED);
 
-        recordTabRestorationMetrics(tabs, selectedTabs);
+        recordTabRestorationMetrics(tabs, mModel.get(RestoreTabsProperties.NUM_RESTORABLE_TABS));
         mModel.set(RestoreTabsProperties.VISIBLE, false);
 
         // After restoration scroll GTS to the first restored tab in the tab list.
-        mDelegate.scrollGTSToRestoredTabs(currentGTSTabListModelSize);
+        delegate.scrollGTSToRestoredTabs(currentGTSTabListModelSize);
     }
 
-    private void recordTabRestorationMetrics(List<ForeignSessionTab> tabs, ModelList selectedTabs) {
-        assert selectedTabs.size() != 0;
-        float tabsRestoredPercentage = (float) tabs.size() / (float) selectedTabs.size() * 100;
-        RestoreTabsMetricsHelper.recordEligibleTabsForRestoreCountHistogram(selectedTabs.size());
+    private void recordTabRestorationMetrics(List<ForeignSessionTab> tabs, int eligibleTabCount) {
+        assert eligibleTabCount != 0;
+        float tabsRestoredPercentage = (float) tabs.size() / (float) eligibleTabCount * 100;
+        RestoreTabsMetricsHelper.recordEligibleTabsForRestoreCountHistogram(eligibleTabCount);
         RestoreTabsMetricsHelper.recordTabsRestoredCountHistogram(tabs.size());
         RestoreTabsMetricsHelper.recordTabsRestoredPercentageHistogram(
                 Math.round(tabsRestoredPercentage));
@@ -449,7 +628,7 @@ public class RestoreTabsMediator {
                     RestoreTabsOnFREDeviceRestoredFrom.NON_DEFAULT);
         }
 
-        if (tabs.size() == selectedTabs.size()) {
+        if (tabs.size() == eligibleTabCount) {
             RestoreTabsMetricsHelper.recordRestoredTabsResultHistogram(
                     RestoreTabsOnFRERestoredTabsResult.ALL);
         } else {

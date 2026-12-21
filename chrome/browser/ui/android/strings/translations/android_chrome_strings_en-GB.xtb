@@ -128,6 +128,7 @@ For more settings that use data to improve your Chrome experience, go to <ph nam
 <translation id="1437543266176261764">Running in <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Choose a device</translation>
 <translation id="1455845192930279203">Do you want to download '<ph name="FILE_NAME" />' (<ph name="FILE_SIZE" />) from <ph name="DOWNLOAD_DOMAIN" /> anyway?</translation>
+<translation id="1458392174670503936">Make Chrome yours and take it with you</translation>
 <translation id="1460751212339734034">Save time, type less</translation>
 <translation id="146522654774760805">Passwords and autofill</translation>
 <translation id="1466383950273130737">Pick Chrome’s language</translation>
@@ -176,7 +177,7 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="164269334534774161">You are viewing an offline copy of this page from <ph name="CREATION_TIME" /></translation>
 <translation id="1644574205037202324">History</translation>
 <translation id="1645262572857218659">Sign in with <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /></translation>
-<translation id="1649481188309591322">Chrome needs permission to use your camera so that you can take photos and share them with Gemini. You can also manage this in <ph name="BEGIN_LINK" />settings<ph name="END_LINK" />.</translation>
+<translation id="1649481188309591322">Chrome needs permission to use your camera so that you can take photos and share them with Gemini. You can also manage this in <ph name="BEGIN_LINK" />Settings<ph name="END_LINK" />.</translation>
 <translation id="1650979352027263879">Removed your appearance preferences</translation>
 <translation id="1671236975893690980">Download pending...</translation>
 <translation id="1672586136351118594">Don‘t show again</translation>
@@ -202,7 +203,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="1779766957982586368">Close window</translation>
 <translation id="1780023393214832643">Passwords saved to <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Always hide</translation>
-<translation id="1791662854739702043">Installed</translation>
 <translation id="1792959175193046959">Change the default download location at any time</translation>
 <translation id="1796666869097395659">Minimise tab to return to it later</translation>
 <translation id="1799920918471566157">Chrome tips</translation>
@@ -298,6 +298,7 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="2158475082070321257">Copy link to highlight</translation>
 <translation id="2163089732491971196">To use and save Chrome data in your Google Account, enter your passphrase</translation>
 <translation id="2164015935042801524">Right-click here to show tabs vertically</translation>
+<translation id="216428714472334158">Ask Gemini anything, now from the toolbar</translation>
 <translation id="2166228530126694506">Version <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Image descriptions are off</translation>
 <translation id="2172905120685242547">Close window?</translation>
@@ -422,7 +423,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) will immediately lose access to the '<ph name="GROUP_NAME" />' tab group, and will no longer be able to interact with you across Google services.</translation>
 <translation id="2581165646603367611">This will clear cookies, cache and other data of sites Chrome doesn't think is important.</translation>
 <translation id="2587052924345400782">Newer version is available</translation>
-<translation id="2593272815202181319">Monospace</translation>
 <translation id="2604138917550693049">Search image with Google Lens</translation>
 <translation id="2604446170045642109">You can turn off Dark theme for sites in your settings.</translation>
 <translation id="2605017215201958293">Listen to this page with AI</translation>
@@ -700,7 +700,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="3737319253362202215">Translation settings</translation>
 <translation id="3738139272394829648">Touch to Search</translation>
 <translation id="3739455665973395693">No compromised passwords in your Google Account</translation>
-<translation id="3739899004075612870">Bookmarked in <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Make sure that you trust this site</translation>
 <translation id="3740525748616366977">Voice search is not available on this device</translation>
 <translation id="3749289110408117711">File name</translation>
@@ -722,12 +721,10 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="3810973564298564668">Manage</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> downloads deleted</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Attach files</translation>
 <translation id="38243391581572867">Lens is not available on this account.</translation>
 <translation id="38258275871320156">Only available for small windows</translation>
 <translation id="3826529618131025925">Tips notifications opt-in help and guidance bottom sheet</translation>
 <translation id="3845098929839618392">Open in Incognito tab</translation>
-<translation id="3847319713229060696">Help improve security on the web for everyone</translation>
 <translation id="385051799172605136">Back</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> embeds content from <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Please verify that this is a valid provider or try again later</translation>
@@ -747,7 +744,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, selected muted tab</translation>
 <translation id="3911609878849982353">Sorting from Z to A</translation>
 <translation id="3924911262913579434"><ph name="SAFE_BROWSING_MODE" /> is on</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">last 4 weeks</translation>
 <translation id="393697183122708255">No enabled voice search available</translation>
 <translation id="3941718885865495207">Chrome finds opt-in bottom sheet</translation>
@@ -782,7 +778,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> standard tab with new activity in shared tab groups}other{<ph name="TABS_COUNT_MANY" /> standard tabs with new activity in shared tab groups}}</translation>
 <translation id="405365679581583349">Update Google Play services</translation>
 <translation id="405399507749852140">Get alerts if the price drops on any site</translation>
-<translation id="4056223980640387499">Sepia</translation>
 <translation id="4062305924942672200">Legal information</translation>
 <translation id="4072805772816336153">Try again later</translation>
 <translation id="4084682180776658562">Bookmark</translation>
@@ -791,7 +786,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="4095146165863963773">Delete app data?</translation>
 <translation id="4095483462103784441">Create new tab group</translation>
 <translation id="4098552968111329864">To secure your work on Chrome, your organisation will be able to view or manage certain information when you’re signed-in to Chrome</translation>
-<translation id="4105527135143631701">Google Password Manager update opened</translation>
 <translation id="4107207375883769436">Your organisation may need to see and manage browsing data in your work profile, such as your browsing history and passwords</translation>
 <translation id="4112868928070921050">Consent to connect Google Workspace to Search services</translation>
 <translation id="4113030288477039509">Managed by your administrator</translation>
@@ -807,7 +801,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="4150903149492129817">Preview Chrome's new look, built for convenience</translation>
 <translation id="4162867837470729563">List of sharing options at full height.</translation>
 <translation id="4165077084524712774">More tools</translation>
-<translation id="4169156312706405526">Attach files from Drive</translation>
 <translation id="4170577491341606575">Getting your stuff\u2026</translation>
 <translation id="4172051516777682613">Always show</translation>
 <translation id="4176838562184310003">Chrome didn't shut down correctly and can try to restore your lost windows and tabs. Some windows may be minimised when restored.</translation>
@@ -862,7 +855,9 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="4320177379694898372">No internet connection</translation>
 <translation id="4326079409704643112">To use and save Chrome data in your Google Account, verify that it's you</translation>
 <translation id="4335835283689002019">Safe Browsing is off</translation>
+<translation id="4340891501470176587">Sign in to Chrome to get your bookmarks, passwords and more on all your devices</translation>
 <translation id="4343250402091037179">To search a specific site or part of Chrome, type its shortcut in the address bar, followed by your preferred keyboard shortcut.</translation>
+<translation id="4349691813584114052">Can't reopen tabs</translation>
 <translation id="4351244548802238354">Close dialogue</translation>
 <translation id="4352287748243729941">Use your <ph name="PROVIDER" /> password?</translation>
 <translation id="4355272626458588338">You can get back to a page that's important to you by adding a bookmark</translation>
@@ -902,7 +897,6 @@ Only someone with your passphrase can read your encrypted data. The passphrase i
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 bookmark}other{# bookmarks}}</translation>
 <translation id="4464892890754749268">Delete your browsing history with one tap</translation>
 <translation id="4478161224666880173">You can use your <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> account on this site. To continue, sign in to <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Installing <ph name="MODULE" /> for Chrome…</translation>
 <translation id="4487967297491345095">All Chrome’s app data will be deleted permanently. This includes all files, settings, accounts, databases, etc.</translation>
 <translation id="4494806687727322324">Password saving has been turned on by your administrator</translation>
 <translation id="4508528996305412043">Feed card menu is opened</translation>
@@ -931,7 +925,6 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="4592634244097223647">Ask Google about this image</translation>
 <translation id="4594952190837476234">This offline page is from <ph name="CREATION_TIME" /> and may differ from the online version.</translation>
 <translation id="4595237294768457124">Open a New tab page</translation>
-<translation id="4595276580892809760">Attach images from gallery</translation>
 <translation id="4595805675102978678">Google Account error</translation>
 <translation id="4599585406846903742">Single-page view</translation>
 <translation id="4601095002996233687">In-depth scans for suspicious downloads.</translation>
@@ -942,6 +935,7 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="4628972300801601502">360° stereoscopic</translation>
 <translation id="4634124774493850572">Use password</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{1 password and other items are saved only to this device. To use them on your other devices, save them in your Google Account.}other{# passwords and other items are saved only to this device. To use them on your other devices, save them in your Google Account.}}</translation>
+<translation id="4634967805680719927">Gemini and Chrome need permission to use your camera</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{1 compromised password}other{# compromised passwords}}</translation>
 <translation id="4641919525231168205">Go to next page</translation>
 <translation id="4642472735733036929">Price tracking stopped</translation>
@@ -1005,7 +999,6 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="4850886885716139402">View</translation>
 <translation id="4860895144060829044">Call</translation>
 <translation id="4864369630010738180">Signing in...</translation>
-<translation id="4866368707455379617">Unable to install <ph name="MODULE" /> for Chrome</translation>
 <translation id="4875775213178255010">Content Suggestions</translation>
 <translation id="4876880121961092787">Hide bookmarks bar</translation>
 <translation id="4877678010818027629">Enter Incognito mode</translation>
@@ -1044,6 +1037,7 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="4996042648402406470">Get</translation>
 <translation id="4996095658297597226">Use suggested password?</translation>
 <translation id="4996275162531289114">Google's most secure browsing experience</translation>
+<translation id="4999530514893182271">Change profile picture</translation>
 <translation id="5007392906805964215">Review</translation>
 <translation id="5010886807652684893">Visual view</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> wants to connect</translation>
@@ -1259,7 +1253,6 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="5865733239029070421">Automatically sends usage statistics and crash reports to Google</translation>
 <translation id="5869522115854928033">Saved passwords</translation>
 <translation id="5870416898561279542">Duplicate tabs and groups or those unused for <ph name="DAYS_INACTIVE" /> days are moved here<ph name="AUTODELETE_SECTION" />. You can change this at any time in <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Sign in to get your data across your devices and personalise your experience.</translation>
 <translation id="5885378508678660271">Notifications <ph name="SEPARATOR" /> Chrome removed these permissions because this site is dangerous</translation>
 <translation id="5895138241574237353">Restart</translation>
 <translation id="5896944002928653773">Enterprise signals disclaimer bottom sheet is closed</translation>
@@ -1289,7 +1282,6 @@ Your Google Account may have other forms of browsing history such as searches an
 <translation id="6022659036123304283">Make Chrome your own</translation>
 <translation id="6023820583797130428">Open the menu to go back</translation>
 <translation id="6026538407078977628">Expand to full screen</translation>
-<translation id="6027619584715411062">Sign in to get your bookmarks, passwords and more on all your devices.</translation>
 <translation id="6039379616847168523">Jump to the next tab</translation>
 <translation id="6040143037577758943">Close</translation>
 <translation id="604124094241169006">Automatic</translation>
@@ -1473,7 +1465,6 @@ For example, some websites may respond to this request by showing you ads that a
 <translation id="6636623428211296678">Explore more settings below or finish now</translation>
 <translation id="6637100877383020115">To help improve the app, Chrome sends usage and crash data to Google. <ph name="BEGIN_UMA_LINK" />Manage<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Your essentials, right on the bottom toolbar. You can switch back at any time in <ph name="BEGIN_LINK" />settings<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Attach tabs</translation>
 <translation id="6647441008198474441">URLs that you visit are sent to Google to predict what sites you might visit next</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 and <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> more}other{<ph name="CONTACT_PREVIEW" />\u2026 and <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> more}}</translation>
 <translation id="6659594942844771486">Tab</translation>
@@ -1520,7 +1511,6 @@ For example, some websites may respond to this request by showing you ads that a
 <translation id="6815692190508268848">Applied your appearance preferences</translation>
 <translation id="6817747507826986771">Quickly share this page. To edit this shortcut, touch and hold.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Google Password Manager update closed</translation>
 <translation id="6824933543577433709">Recent activity bottom sheet closed</translation>
 <translation id="6828070228333235514">Stop tracking price</translation>
 <translation id="6830728435402077660">Not secure</translation>
@@ -1575,6 +1565,7 @@ For example, some websites may respond to this request by showing you ads that a
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Device</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{See <ph name="TABS_COUNT_ONE" /> tab with new activity in shared tab groups}other{See <ph name="TABS_COUNT_MANY" /> tabs with new activity in shared tab groups}}</translation>
+<translation id="6970220839340059505">Can't reopen tab</translation>
 <translation id="6971555615916967190">Reading mode preferences opened at half height</translation>
 <translation id="6971862865055170158">Don’t approve</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, new or updated tab</translation>
@@ -1926,7 +1917,6 @@ To change this setting, <ph name="BEGIN_LINK" />delete the Chrome data in your a
 <translation id="8236917170563564587">Share this tab instead</translation>
 <translation id="8243077599929149377">Add your username</translation>
 <translation id="8244387390464017490">Customise new tab page</translation>
-<translation id="8244444485683708655">Attach camera picture</translation>
 <translation id="8250920743982581267">Documents</translation>
 <translation id="8254205582828322729">Tap Save to easily use this password the next time that you sign in</translation>
 <translation id="8257429805444572809">Unsubscribed from <ph name="DOMAIN" /></translation>
@@ -2023,7 +2013,6 @@ To change this setting, <ph name="BEGIN_LINK" />delete the Chrome data in your a
 <translation id="8570677896027847510">File can’t be downloaded securely</translation>
 <translation id="8571213806525832805">Last 4 weeks</translation>
 <translation id="8580435650274205305">Expiry date required</translation>
-<translation id="8584698523080138290">Take Chrome with you</translation>
 <translation id="8585103689515290060">Autofill services</translation>
 <translation id="8586116786993312006">Tap to delete browsing data in Chrome</translation>
 <translation id="859046281437143747">Track price from the 'More options' button</translation>
@@ -2099,12 +2088,10 @@ To change this setting, <ph name="BEGIN_LINK" />delete the Chrome data in your a
 <translation id="8866771569205959287">Preferred languages, translations</translation>
 <translation id="886968456388055613">Filter by who browsed</translation>
 <translation id="8872506776304248286">Open in app</translation>
-<translation id="8876112961028111440">Sign in to get your bookmarks, passwords, Autofill information and more across all your devices.</translation>
 <translation id="8880275451109933094">Two-page view</translation>
 <translation id="8890668505403261809">Search your Incognito tabs</translation>
 <translation id="8892234476517513962">You're already signed in</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, selected recording Incognito tab</translation>
-<translation id="8898822736010347272">Sends URLs of some pages that you visit, limited system information and some page content to Google, to help discover new threats and protect everyone on the web.</translation>
 <translation id="8903921497873541725">Zoom in</translation>
 <translation id="8909135823018751308">Share…</translation>
 <translation id="8918299437379122615">Share link to search results page for: <ph name="SEARCH_QUERY" />. Source: <ph name="PAGE_URL" /></translation>

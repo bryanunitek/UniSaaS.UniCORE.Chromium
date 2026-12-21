@@ -8,6 +8,7 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.components.embedder_support.util.UrlUtilities;
+import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.url.GURL;
 
@@ -56,6 +57,8 @@ public class NextTabSelectionUtil {
      *   <li>If closing a tab in a non-active model, return current tab of active model.
      *   <li>If the current tab is not closing, stay on the current tab.
      *   <li>If closing upon exit, return the most recent active tab.
+     *   <li>If the closing current tab is in a Split View, prefer a non-closing tab in the same
+     *       Split View.
      *   <li>If hierarchical next tab policy is active, prefer the hierarchical next tab.
      *   <li>Prefer a non-closing tab in the same expanded tab group as the closing tab.
      *   <li>Fall back to finding the nearest expanded non-closing tab (or collapsed if no expanded
@@ -95,6 +98,15 @@ public class NextTabSelectionUtil {
             }
         }
 
+        // At this point, the current tab is closing. If it is in a Split View, select the other tab
+        // in the same Split View.
+        if (tabCloseType != TabCloseType.ALL) {
+            Tab tabInSameSplitView = findNotClosingTabInSameSplit(model, currentTab, closingTabs);
+            if (tabInSameSplitView != null) {
+                return tabInSameSplitView;
+            }
+        }
+
         // Select the hierarchical next tab if policy is active.
         if (closingTabs.size() == 1
                 && NextTabPolicy.HIERARCHICAL == model.getNextTabPolicySupplier().get()) {
@@ -120,8 +132,8 @@ public class NextTabSelectionUtil {
             }
         }
 
-        // If closing the last incognito tab, select the current normal tab.
-        if (modelDelegate != null && model.isIncognitoBranded()) {
+        // If closing the last off-the-record tab, select the current normal tab.
+        if (modelDelegate != null && model.isOffTheRecord()) {
             Tab regularCurrentTab = TabModelUtils.getCurrentTab(modelDelegate.getModel(false));
             if (validNextTab(regularCurrentTab)) {
                 return regularCurrentTab;
@@ -218,6 +230,33 @@ public class NextTabSelectionUtil {
 
         // Ultimate fallback to the first closing tab if all else fails.
         return model.indexOf(closingTabs.get(0));
+    }
+
+    /**
+     * Returns a non-closing tab that shares a Split View with {@code tab}.
+     *
+     * @param model The {@link TabModel} to act on.
+     * @param tab The {@link Tab} whose Split View to search.
+     * @param closingTabs The list of tabs that are closing.
+     * @return A non-closing partner tab in the same Split View, or null if {@code tab} is not in a
+     *     Split View or all tabs in the Split View are closing.
+     */
+    private static @Nullable Tab findNotClosingTabInSameSplit(
+            TabModel model, @Nullable Tab tab, List<Tab> closingTabs) {
+        if (tab == null) return null;
+
+        SplitTabId splitTabId = tab.getSplitTabId();
+        if (splitTabId == null) return null;
+
+        SplitTabData splitTabData = model.getSplitTabData(splitTabId);
+        if (splitTabData == null) return null;
+
+        for (Tab splitTab : splitTabData.tabs) {
+            if (splitTab != tab && validNextTab(splitTab, closingTabs)) {
+                return splitTab;
+            }
+        }
+        return null;
     }
 
     /**

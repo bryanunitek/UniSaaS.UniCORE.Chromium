@@ -271,6 +271,9 @@ IN_PROC_BROWSER_TEST_F(GlicGeicSwitchAssistantApiBrowserTest,
   ASSERT_TRUE(resolved_url.has_value());
   ASSERT_TRUE(geic::ShouldLatchToGeminiEnterprise(
       GetProfile(), base::OptionalToPtr(resolved_url)));
+  GetProfile()->GetPrefs()->SetInteger(
+      prefs::kGlicAssistantSelection,
+      std::to_underlying(prefs::AssistantSelection::kEnterprise));
   GetProfile()->GetPrefs()->SetString(
       prefs::kGlicProviderSwitchNoticeKnownProviderKey,
       resolved_url->url().spec());
@@ -325,15 +328,11 @@ IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest, testSignInPauseStateGeic) {
 class GlicGeicFreApiBrowserTest : public GlicGeicApiBrowserTest {
  public:
   GlicGeicFreApiBrowserTest() {
-    geic_fre_feature_list_.InitAndEnableFeature(features::kGeicFre);
     // Start with neither FRE completed. The GEiC FRE ignores this, since it
     // can only be completed.
     glic_test_environment().SetFreStatusForNewProfiles(
         prefs::FreStatus::kNotStarted);
   }
-
- private:
-  base::test::ScopedFeatureList geic_fre_feature_list_;
 };
 
 // The onboarding API completes the GEiC FRE and skips the consumer-only
@@ -541,6 +540,9 @@ IN_PROC_BROWSER_TEST_F(GlicGeicAllowAssistantSwitchApiBrowserTest,
   ASSERT_TRUE(resolved_url.has_value());
   ASSERT_TRUE(geic::ShouldLatchToGeminiEnterprise(
       GetProfile(), base::OptionalToPtr(resolved_url)));
+  GetProfile()->GetPrefs()->SetInteger(
+      prefs::kGlicAssistantSelection,
+      std::to_underlying(prefs::AssistantSelection::kEnterprise));
   GetProfile()->GetPrefs()->SetString(
       prefs::kGlicProviderSwitchNoticeKnownProviderKey,
       resolved_url->url().spec());

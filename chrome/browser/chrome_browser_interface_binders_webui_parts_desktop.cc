@@ -18,6 +18,7 @@
 #include "chrome/browser/history_clusters/history_clusters_service_factory.h"
 #include "chrome/browser/launchpad/features.h"
 #include "chrome/browser/launchpad/mojom/launchpad.mojom.h"
+#include "chrome/browser/new_tab_page/modules/chrome_shortcuts/chrome_shortcuts.mojom.h"
 #include "chrome/browser/new_tab_page/modules/file_suggestion/microsoft_files.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/calendar/outlook_calendar.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/tab_groups/tab_groups.mojom.h"
@@ -27,6 +28,11 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/webui/access_code_cast/access_code_cast.mojom.h"
 #include "chrome/browser/ui/webui/access_code_cast/access_code_cast_ui.h"
+#include "chrome/browser/ui/webui/actor_task/shared/actor_task.mojom.h"
+#include "chrome/browser/ui/webui/actor_task/side_panel/actor_task_side_panel.mojom.h"
+#include "chrome/browser/ui/webui/actor_task/side_panel/actor_task_side_panel_ui.h"
+#include "chrome/browser/ui/webui/agent_permission_prompt/agent_permission_prompt.mojom.h"
+#include "chrome/browser/ui/webui/agent_permission_prompt/agent_permission_prompt_ui.h"
 #include "chrome/browser/ui/webui/agents_flyout/agents_flyout.mojom.h"
 #include "chrome/browser/ui/webui/agents_flyout/agents_flyout_ui.h"
 #include "chrome/browser/ui/webui/app_service_internals/app_service_internals.mojom.h"
@@ -39,8 +45,6 @@
 #include "chrome/browser/ui/webui/customize_buttons/customize_buttons.mojom.h"
 #include "chrome/browser/ui/webui/data_sharing/data_sharing.mojom.h"
 #include "chrome/browser/ui/webui/data_sharing/data_sharing_ui.h"
-#include "chrome/browser/ui/webui/downloads/downloads.mojom.h"
-#include "chrome/browser/ui/webui/downloads/downloads_ui.h"
 #include "chrome/browser/ui/webui/drive_picker_host/drive_picker_host.mojom.h"
 #include "chrome/browser/ui/webui/drive_picker_host/drive_picker_host_ui.h"
 #include "chrome/browser/ui/webui/drive_picker_host/untrusted/drive_picker_host_untrusted.mojom.h"
@@ -76,13 +80,10 @@
 #include "chrome/browser/ui/webui/password_manager/password_manager_ui.h"
 #include "chrome/browser/ui/webui/search_engine_choice/search_engine_choice.mojom.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/ui/webui/search_engine_choice/search_engine_choice_ui.h"
+#include "chrome/browser/ui/webui/settings/agents/mojom/agents.mojom.h"
 #include "chrome/browser/ui/webui/settings/search/mojom/settings_search.mojom.h"
 #include "chrome/browser/ui/webui/settings/settings_ui.h"
-#include "chrome/browser/ui/webui/side_panel/actor_task/actor_task.mojom.h"
-#include "chrome/browser/ui/webui/side_panel/actor_task/actor_task_side_panel_ui.h"
 #include "chrome/browser/ui/webui/side_panel/bookmarks/bookmarks_side_panel_ui.h"
-#include "chrome/browser/ui/webui/side_panel/comments/comments.mojom.h"
-#include "chrome/browser/ui/webui/side_panel/comments/comments_side_panel_ui.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome.mojom.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/customize_chrome_ui.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search.mojom.h"
@@ -176,7 +177,6 @@
 #endif  // BUILDFLAG(IS_MAC)
 
 #if !BUILDFLAG(IS_CHROMEOS)
-#include "chrome/browser/default_browser/default_browser_features.h"
 #include "chrome/browser/ui/webui/default_browser/default_browser_modal.mojom.h"
 #include "chrome/browser/ui/webui/default_browser/default_browser_modal_ui.h"
 #endif
@@ -221,9 +221,6 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
   RegisterWebUIControllerInterfaceBinder<
       search_engine_choice::mojom::PageHandlerFactory, SearchEngineChoiceUI>(
       map);
-
-  RegisterWebUIControllerInterfaceBinder<downloads::mojom::PageHandlerFactory,
-                                         DownloadsUI>(map);
 
   if (lens::features::IsLensOverlayEnabled()) {
     RegisterWebUIControllerInterfaceBinder<
@@ -347,6 +344,12 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
                                            NewTabPageUI>(map);
   }
 
+  if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+      ntp_features::kNtpWidgetPlatformChromeShortcutsParam.Get()) {
+    RegisterWebUIControllerInterfaceBinder<
+        ntp::chrome_shortcuts::mojom::PageHandler, NewTabPageUI>(map);
+  }
+
   if (base::FeatureList::IsEnabled(launchpad::features::kLaunchpad)) {
     if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
         ntp_features::kNtpWidgetPlatformLaunchpadParam.Get()) {
@@ -378,12 +381,10 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
       map);
   RegisterWebUIControllerInterfaceBinder<bookmarks_api::mojom::BookmarksService,
                                          BookmarksUI>(map);
-  RegisterWebUIControllerInterfaceBinder<comments::mojom::PageHandlerFactory,
-                                         CommentsSidePanelUI>(map);
 
   RegisterWebUIControllerInterfaceBinder<
       shopping_service::mojom::ShoppingServiceHandlerFactory,
-      BookmarksSidePanelUI, ShoppingInsightsSidePanelUI>(map);
+      ShoppingInsightsSidePanelUI>(map);
 
   RegisterWebUIControllerInterfaceBinder<
       commerce::price_tracking::mojom::PriceTrackingHandlerFactory,
@@ -501,24 +502,12 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
 #endif  // BUILDFLAG(IS_MAC)
 
 #if !BUILDFLAG(IS_CHROMEOS)
-  // The DefaultBrowserModalUI is only displayed for modal default browser
-  // prompts. Only expose this Mojo interface when the modal dialog prompt
-  // surface (with or without settings illustration) is enabled. The raw
-  // surface param is checked rather than `GetDefaultBrowserPromptSurface()` to
-  // avoid enrolling clients in the `kDefaultBrowserStickyModal` experiment
-  // before a prompt is shown.
-  if (default_browser::IsDefaultBrowserPromptSurfacesEnabled()) {
-    auto prompt_surface =
-        default_browser::kDefaultBrowserPromptSurfaceParam.Get();
-    if (prompt_surface == default_browser::DefaultBrowserPromptSurface::
-                              kModalDialogWithoutSettingsIllustration ||
-        prompt_surface == default_browser::DefaultBrowserPromptSurface::
-                              kModalDialogWithSettingsIllustration) {
-      RegisterWebUIControllerInterfaceBinder<
-          default_browser_modal::mojom::PageHandlerFactory,
-          DefaultBrowserModalUI>(map);
-    }
-  }
+  // Register unconditionally so prompt surface flags are not evaluated on every
+  // RenderFrameHost; `DefaultBrowserModalUI::BindInterface()` enforces the
+  // feature check via `mojo::ReportBadMessage()`.
+  RegisterWebUIControllerInterfaceBinder<
+      default_browser_modal::mojom::PageHandlerFactory, DefaultBrowserModalUI>(
+      map);
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -567,6 +556,10 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
       .Add<drive_picker_host::mojom::DrivePickerHostHandler>();
 
   if (base::FeatureList::IsEnabled(features::kAgents)) {
+    if (base::FeatureList::IsEnabled(features::kAgentsPermissionElement)) {
+      registry.ForWebUI<AgentPermissionPromptUI>()
+          .Add<agent_permission_prompt::mojom::PageHandlerFactory>();
+    }
     registry.ForWebUI<AgentsFlyoutUI>()
         .Add<agents_flyout::mojom::PageHandlerFactory>();
   }
@@ -581,6 +574,7 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
       .Add<customize_color_scheme_mode::mojom::
                CustomizeColorSchemeModeHandlerFactory>()
       .Add<help_bubble::mojom::HelpBubbleHandlerFactory>()
+      .Add<settings_agents::mojom::AgentsHandlerFactory>()
       .Add<settings_search::mojom::SettingsSearchHandlerFactory>();
 
   if (webui_browser::IsWebUIBrowserEnabled()) {
@@ -605,7 +599,8 @@ void PopulateChromeWebUIFrameInterfaceBrokersTrustedPartsDesktop(
 
   if (base::FeatureList::IsEnabled(features::kActorTaskUi)) {
     registry.ForWebUI<ActorTaskSidePanelUI>()
-        .Add<actor_task::mojom::PageHandlerFactory>();
+        .Add<actor_task_side_panel::mojom::PageHandlerFactory>()
+        .Add<actor_task::mojom::TaskListHandlerFactory>();
   }
 
   if (base::FeatureList::IsEnabled(features::kTabsFromOtherDevicesSidePanel)) {

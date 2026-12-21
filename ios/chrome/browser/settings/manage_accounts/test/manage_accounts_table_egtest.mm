@@ -10,7 +10,7 @@
 #import "ios/chrome/browser/authentication/test/signin_earl_grey_ui_test_util.h"
 #import "ios/chrome/browser/authentication/test/signin_matchers.h"
 #import "ios/chrome/browser/metrics/model/metrics_app_interface.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/settings/manage_accounts/public/manage_accounts_table_view_controller_constants.h"
 #import "ios/chrome/browser/settings/manage_sync/public/manage_sync_settings_constants.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
@@ -186,6 +186,44 @@ using chrome_test_util::SettingsSignInRowMatcher;
 
   [[EarlGrey selectElementWithMatcher:SettingsDoneButton()]
       performAction:grey_tap()];
+}
+
+// Tests that the Manage Accounts screen is dismissed and the user is signed out
+// when the primary account is removed from the Manage Accounts dialog opened
+// directly from the web.
+- (void)testDismissOnRemovePrimaryAccountFromWebManageAccounts {
+  FakeSystemIdentity* fakeIdentity1 = [FakeSystemIdentity fakeIdentity1];
+
+  // Sign in `fakeIdentity1`, then trigger the Manage Accounts dialog as from
+  // the web.
+  [SigninEarlGrey signinWithFakeIdentity:fakeIdentity1];
+  [SigninEarlGrey triggerManageAccountsDialog];
+  [ChromeEarlGrey
+      waitForSufficientlyVisibleElementWithMatcher:
+          grey_accessibilityID(kSettingsEditAccountListTableViewId)];
+
+  // Tap on the remove `fakeIdentity1` button.
+  [[EarlGrey
+      selectElementWithMatcher:
+          grey_accessibilityID(
+              [kSettingsAccountsRemoveAccountButtonAccessibilityIdentifier
+                  stringByAppendingString:fakeIdentity1.userEmail])]
+      performAction:grey_tap()];
+
+  // Tap on the confirm remove button.
+  [ChromeEarlGrey waitForUIElementToAppearWithMatcher:
+                      chrome_test_util::ActionSheetItemWithAccessibilityLabelId(
+                          IDS_IOS_REMOVE_ACCOUNT_LABEL)];
+  [[EarlGrey selectElementWithMatcher:
+                 chrome_test_util::ActionSheetItemWithAccessibilityLabelId(
+                     IDS_IOS_REMOVE_ACCOUNT_LABEL)] performAction:grey_tap()];
+
+  // Check that the Manage Accounts dialog is dismissed and the user is signed
+  // out.
+  [ChromeEarlGrey
+      waitForUIElementToDisappearWithMatcher:
+          grey_accessibilityID(kSettingsEditAccountListTableViewId)];
+  [SigninEarlGrey verifySignedOut];
 }
 
 // Tests opening the remove identity confirmation dialog once, and cancel the

@@ -11,9 +11,6 @@ per-file *android*=file://content/public/test/android/OWNERS
 # For FakeSpeechRecognitionManager, used by the a11y Dictation feature.
 per-file fake_speech_recognition_manager*=file://ui/accessibility/OWNERS
 
-# For Attribution Reporting API.
-per-file attribution_*=file://content/browser/attribution_reporting/OWNERS
-
 # Network Service
 per-file network_service_test_helper.*=file://services/network/OWNERS
 
@@ -32,9 +29,6 @@ per-file *file_system*=file://content/browser/file_system_access/OWNERS
 # For security presubmit checks, though test mojom really don't need review.
 per-file *.mojom=set noparent
 per-file *.mojom=file://ipc/SECURITY_OWNERS
-
-## For fenced frames changes.
-per-file fenced_frame*=file://third_party/blink/renderer/core/html/fenced_frame/OWNERS
 
 # For Service Worker tests support review.
 per-file embedded_worker_instance_test_harness.*=file://content/browser/service_worker/OWNERS

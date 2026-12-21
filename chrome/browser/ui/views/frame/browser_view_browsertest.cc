@@ -14,6 +14,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -80,9 +81,6 @@
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
 #include "chrome/browser/ui/views/tab_modal_confirm_dialog_views.h"
-#include "chrome/browser/ui/views/tabs/common/tab_view.h"
-#include "chrome/browser/ui/views/tabs/tab.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
@@ -114,6 +112,7 @@
 #include "components/search/ntp_features.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/split_tabs/split_update_type.h"
 #include "components/tabs/public/split_tab_collection.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/desktop_capture_pip_utils.h"
@@ -400,7 +399,7 @@ class TestWebContentsObserver : public content::WebContentsObserver {
  public:
   TestWebContentsObserver(content::WebContents* source,
                           content::WebContents* other)
-      : content::WebContentsObserver(source), other_(other) {}
+      : content::WebContentsObserver(source), other_(other->GetWeakPtr()) {}
 
   TestWebContentsObserver(const TestWebContentsObserver&) = delete;
   TestWebContentsObserver& operator=(const TestWebContentsObserver&) = delete;
@@ -408,12 +407,15 @@ class TestWebContentsObserver : public content::WebContentsObserver {
   ~TestWebContentsObserver() override = default;
 
   void WebContentsDestroyed() override {
-    other_->NotifyNavigationStateChanged(static_cast<content::InvalidateTypes>(
-        content::INVALIDATE_TYPE_URL | content::INVALIDATE_TYPE_LOAD));
+    if (other_) {
+      other_->NotifyNavigationStateChanged(
+          static_cast<content::InvalidateTypes>(content::INVALIDATE_TYPE_URL |
+                                                content::INVALIDATE_TYPE_LOAD));
+    }
   }
 
  private:
-  raw_ptr<content::WebContents, DanglingUntriaged> other_;
+  base::WeakPtr<content::WebContents> other_;
 };
 
 // Waits for a view matching (or contained within) the specified
@@ -1160,22 +1162,10 @@ IN_PROC_BROWSER_TEST_F(BrowserViewIsolatedTest,
 #endif  // !BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(BrowserViewTest, WindowTitleOmitsLowMemoryUsage) {
-  scoped_refptr<TabResourceUsage> tab_resource_usage =
-      base::MakeRefCounted<TabResourceUsage>();
-  tab_resource_usage->SetMemoryUsage(base::ByteSize(100));
-
-  tabs::TabData memory_usage;
-  memory_usage.tab_resource_usage = tab_resource_usage;
-
-  views::View* anchor_view = browser_view()->tab_strip_view()->GetTabAnchorView(
-      browser()->GetTabStripModel()->GetTabAtIndex(0)->GetHandle());
-  if (TabView* tab_view = views::AsViewClass<TabView>(anchor_view)) {
-    tab_view->SetDataForTesting(std::move(memory_usage));
-  } else {
-    Tab* tab = views::AsViewClass<Tab>(anchor_view);
-    ASSERT_TRUE(tab);
-    tab->SetDataForTesting(std::move(memory_usage));
-  }
+  auto* helper = TabResourceUsageTabHelper::From(
+      browser()->GetTabStripModel()->GetTabAtIndex(0));
+  ASSERT_TRUE(helper);
+  helper->SetMemoryUsage(base::ByteSize(100));
 
   // Expect that low memory usage isn't in the accessible window title.
   EXPECT_FALSE(browser_view()->GetAccessibleWindowTitle().contains(
@@ -1183,7 +1173,7 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest, WindowTitleOmitsLowMemoryUsage) {
 
   base::ByteSize memory_used =
       TabResourceUsage::kHighMemoryUsageThreshold + base::ByteSize(1);
-  tab_resource_usage->SetMemoryUsage(memory_used);
+  helper->SetMemoryUsage(memory_used);
 
   // Expect that high memory usage is in the accessible window title.
   EXPECT_TRUE(browser_view()->GetAccessibleWindowTitle().contains(
@@ -2004,7 +1994,7 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest, ScrimForTabModalInSplitView) {
   browser()->GetTabStripModel()->UpdateTabInSplit(
       browser()->GetTabStripModel()->GetTabAtIndex(1)->GetHandle(),
       browser()->GetTabStripModel()->GetTabAtIndex(2)->GetHandle(),
-      TabStripModel::SplitUpdateType::kSwap);
+      split_tabs::SplitUpdateType::kSwap);
   EXPECT_EQ(0, browser()->GetTabStripModel()->active_index());
   EXPECT_TRUE(
       inactive_contents_container_view()->contents_scrim_view()->GetVisible());

@@ -12,8 +12,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/component_export.h"
 #include "base/containers/span.h"
 #include "base/functional/callback_forward.h"
@@ -45,12 +45,15 @@ class ClipboardAndroid : public Clipboard {
   void OnPrimaryClipTimestampInvalidated(JNIEnv* env,
                                          const int64_t j_timestamp_ms);
 
-  // Called by Java on window focus regain when `getPrimaryClipDescription()`
-  // returns null (e.g. cleared OS clipboard or Android OS DLP pre-check).
-  // Lazily marks the local clipboard cache out of date without reading the
-  // system clipboard or notifying `ClipboardMonitor`.
+  // Called by Java when `getPrimaryClipDescription()` returns null (e.g.
+  // cleared OS clipboard, unfocused app, or Android OS DLP pre-check). Lazily
+  // marks the local clipboard cache out of date without reading the system
+  // clipboard, advancing `last_modified_time_`, or notifying
+  // `ClipboardMonitor`. When `clip_changed` is true (from
+  // `onPrimaryClipChanged`), always bumps `sequence_number_` unless a native
+  // commit is in progress.
   COMPONENT_EXPORT(UI_BASE_CLIPBOARD)
-  void OnPrimaryClipUnavailable();
+  void OnPrimaryClipUnavailable(bool clip_changed);
 
   // Drops formats cached only in `ClipboardMap` (those without an Android
   // clipboard representation, such as SVG or source URL) when a newer clip
@@ -160,6 +163,10 @@ class ClipboardAndroid : public Clipboard {
 
 COMPONENT_EXPORT(UI_BASE_CLIPBOARD)
 void SetCustomClipDataForTesting(std::optional<std::string> data);
+
+COMPONENT_EXPORT(UI_BASE_CLIPBOARD)
+void SetGetPngDataCallbackForTesting(
+    base::RepeatingCallback<std::vector<uint8_t>()> callback);
 
 }  // namespace ui
 

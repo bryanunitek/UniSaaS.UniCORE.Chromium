@@ -33,9 +33,11 @@
 #include "chrome/browser/ash/app_list/search/local_image_search/annotation_storage.h"
 #include "chrome/browser/ash/app_list/search/local_image_search/search_utils.h"
 #include "chrome/browser/ash/app_list/search/search_features.h"
-#include "chrome/browser/screen_ai/public/optical_character_recognizer.h"
 #include "chromeos/ash/components/string_matching/tokenized_string.h"
 #include "chromeos/services/machine_learning/public/mojom/image_content_annotation.mojom.h"
+#include "components/accessibility/ocr/ocr_service_handler_factory.h"
+#include "components/accessibility/ocr/optical_character_recognizer.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "services/screen_ai/public/mojom/screen_ai_service.mojom.h"
 #include "ui/gfx/image/image_skia_operations.h"
@@ -199,7 +201,7 @@ base::TimeDelta SuggestedWaitTimeBeforeReAttempt(uint32_t reattempt_number) {
 ImageAnnotationWorker::ImageAnnotationWorker(
     const base::FilePath& root_path,
     const std::vector<base::FilePath>& excluded_paths,
-    Profile* profile,
+    content::BrowserContext* browser_context,
     bool use_file_watchers,
     bool use_ocr,
     bool use_ica)
@@ -218,11 +220,13 @@ ImageAnnotationWorker::ImageAnnotationWorker(
   DETACH_FROM_SEQUENCE(sequence_checker_);
 
   if (use_ocr_) {
-    CHECK(profile);
+    CHECK(browser_context);
     // `OpticalCharacterRecognizer` should be created on the UI thread.
     optical_character_recognizer_ =
         screen_ai::OpticalCharacterRecognizer::Create(
-            profile, screen_ai::mojom::OcrClientType::kLocalSearch);
+            screen_ai::OcrServiceHandlerFactory::GetForBrowserContext(
+                browser_context),
+            screen_ai::mojom::OcrClientType::kLocalSearch);
   }
 }
 
@@ -478,6 +482,22 @@ bool ImageAnnotationWorker::ProcessNextImage(const base::FilePath& image_path) {
     return false;
   }
 
+  // Skip the image without reading it if:
+  // 1. Reaching the indexing limit.
+  // 2. Reaching the maximum ica disconnection event.
+  // 3. Reaching the maximum ocr disconnection event.
+  // Remove its outdated entry, if any, from the database. No more image
+  // processing is expected, so disconnect the annotators. Continue the process
+  // as we still need to deal with deleted images.
+  if ((search_features::IsLauncherImageSearchIndexingLimitEnabled() &&
+       num_indexing_images_ >= indexing_limit_) ||
+      num_ica_disconnection_ >= kMaxDisconnection ||
+      num_ocr_disconnection_ >= kMaxDisconnection) {
+    annotation_storage_->Remove(image_path);
+    DisconnectAnnotators();
+    return false;
+  }
+
   base::MappedReadOnlyRegion mapped_region =
       base::ReadOnlySharedMemoryRegion::Create(
           static_cast<size_t>(file_info.size));
@@ -499,26 +519,8 @@ bool ImageAnnotationWorker::ProcessNextImage(const base::FilePath& image_path) {
                        file_info.size);
   image_info.region = std::move(mapped_region.region);
 
-  // Early return if:
-  // 1. Reaching the indexing limit.
-  // 2. Reaching the maximum ica disconnection event.
-  // 3. Reaching the maximum ocr disconnection event.
-  // Continue the process as we still need to deal with deleted images.
   if (search_features::IsLauncherImageSearchIndexingLimitEnabled()) {
-    if (num_indexing_images_ >= indexing_limit_) {
-      // When reaching indexing limit, no more image processing is expected.
-      // Thus, disconnects annotators.
-      DisconnectAnnotators();
-      return false;
-    }
     num_indexing_images_ += 1;
-  }
-  if (num_ica_disconnection_ >= kMaxDisconnection ||
-      num_ocr_disconnection_ >= kMaxDisconnection) {
-    // When reaching disconnection limit, no more image processing is
-    // expected. Thus, disconnects annotators.
-    DisconnectAnnotators();
-    return false;
   }
 
   // The fake logic should only work in tests. In tests, always skip the image
@@ -628,6 +630,22 @@ void ImageAnnotationWorker::OnDecodeImageFile(
 void ImageAnnotationWorker::OnPerformOcr(
     ImageInfo image_info,
     screen_ai::mojom::VisualAnnotationPtr visual_annotation) {
+  // A recognizer stops being ready when its OCR service handler shuts down
+  // with the profile, and it does not get ready again. The answer may be
+  // empty, so do not store it. As after the last allowed OCR disconnection,
+  // send no more images to OCR or ICA, but go on with the queue, which also
+  // removes deleted images from the database. A shutdown is not an OCR
+  // failure, so log no status.
+  if (!optical_character_recognizer_->is_ready()) {
+    ocr_in_use_ = false;
+    ocr_batch_count_ = 0;
+    num_ocr_disconnection_ = kMaxDisconnection;
+    main_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&ImageAnnotationWorker::ProcessItems,
+                                  weak_ptr_factory_.GetWeakPtr()));
+    return;
+  }
+
   LogIndexingUma(IndexingStatus::kOcrSucceed);
   LogIcaUma(IcaStatus::kOcrSucceed);
   ocr_in_use_ = false;

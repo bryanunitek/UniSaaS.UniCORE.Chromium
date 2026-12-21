@@ -29,8 +29,10 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
+#include "third_party/jni_zero/jni_zero.h"
+
+// Must come after headers that provide symbols used by @JniType.
 #include "components/autofill/android/main_autofill_jni_headers/AutofillAiPayload_jni.h"
 #include "components/autofill/android/main_autofill_jni_headers/AutofillProfilePayload_jni.h"
 #include "components/autofill/android/main_autofill_jni_headers/PaymentsPayload_jni.h"
@@ -193,8 +195,6 @@ std::string_view ConvertIconToPrintableString(Suggestion::Icon icon) {
       return "kCardGeneric";
     case Suggestion::Icon::kCardGenericSpark:
       return "kCardGenericSpark";
-    case Suggestion::Icon::kCardGenericVector:
-      return "kCardGenericVector";
     case Suggestion::Icon::kCardAmericanExpress:
       return "kCardAmericanExpress";
     case Suggestion::Icon::kCardDiners:
@@ -333,9 +333,9 @@ Suggestion::AutofillAiPayload& Suggestion::AutofillAiPayload::operator=(
 Suggestion::AutofillAiPayload::~AutofillAiPayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<jobject>
 Suggestion::AutofillAiPayload::CreateJavaObject() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return Java_AutofillAiPayload_Constructor(env, guid.value(),
                                             requires_server_fetch);
 }
@@ -362,9 +362,9 @@ Suggestion::AutofillProfilePayload::operator=(AutofillProfilePayload&&) =
 Suggestion::AutofillProfilePayload::~AutofillProfilePayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<jobject>
 Suggestion::AutofillProfilePayload::CreateJavaObject() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return Java_AutofillProfilePayload_Constructor(env, guid.value());
 }
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -417,9 +417,9 @@ Suggestion::PaymentsPayload& Suggestion::PaymentsPayload::operator=(
 Suggestion::PaymentsPayload::~PaymentsPayload() = default;
 
 #if BUILDFLAG(IS_ANDROID)
-base::android::ScopedJavaLocalRef<jobject>
+jni_zero::ScopedJavaLocalRef<jobject>
 Suggestion::PaymentsPayload::CreateJavaObject() const {
-  JNIEnv* env = base::android::AttachCurrentThread();
+  JNIEnv* env = jni_zero::AttachCurrentThread();
   return Java_PaymentsPayload_Constructor(env, main_text_content_description,
                                           should_display_terms_available,
                                           guid.value());
@@ -515,7 +515,7 @@ bool Suggestion::IsAcceptable() const {
   // LINT.IfChange(UnacceptableSuggestionTypes)
   static constexpr auto kUnacceptableItemIds =
       DenseSet({kSeparator, kInsecureContextPaymentDisabledMessage, kTitle,
-                kAtMemorySourceAttribution, kAutofillAiSourceAttribution});
+                kAutofillAiSourceAttribution});
   // LINT.ThenChange(/components/autofill/android/java/src/org/chromium/components/autofill/AutofillSuggestion.java:UnacceptableSuggestionTypes)
   if (kUnacceptableItemIds.contains(type)) {
     return false;

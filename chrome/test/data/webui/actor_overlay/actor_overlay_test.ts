@@ -208,11 +208,11 @@ function flushTasks(): Promise<void> {
   return new Promise(resolve => realSetTimeout(resolve, 0));
 }
 
-// Long enough to reach the 200px max width of #cursorChip and #dockedChip.
+// Long enough to reach the 240px max width of #cursorChip and #dockedChip.
 const LONG_CHIP_TEXT =
     'Scrolling down to view more product details on the page';
 
-// Long enough to wrap to more than 2 lines at the 200px max width.
+// Long enough to wrap to more than 2 lines at the 240px max width.
 const OVER_TWO_LINES_CHIP_TEXT =
     'Checking every seller for the best price on wireless noise cancelling ' +
     'headphones, then adding the cheapest one with free two day shipping to ' +
@@ -228,7 +228,16 @@ suite('MagicCursor', function() {
   const originalMatchMedia = window.matchMedia;
   const originalDir = document.documentElement.dir;
 
+  let defaultMagicCursorSpeed: number;
+  let defaultMagicCursorMinDurationMs: number;
+  let defaultMagicCursorMaxDurationMs: number;
+
   suiteSetup(function() {
+    defaultMagicCursorSpeed = Number(loadTimeData.getValue('magicCursorSpeed'));
+    defaultMagicCursorMinDurationMs =
+        loadTimeData.getInteger('magicCursorMinDurationMs');
+    defaultMagicCursorMaxDurationMs =
+        loadTimeData.getInteger('magicCursorMaxDurationMs');
     loadTimeData.overrideValues({
       isMagicCursorEnabled: true,
       magicCursorSpeed: 0.667,
@@ -306,6 +315,26 @@ suite('MagicCursor', function() {
     return cursorChip;
   }
 
+  function getCursorImageOpacity(): number {
+    page.$.cursorImage.getAnimations()
+        .filter(
+            (a):
+                a is CSSTransition => {
+                  return a instanceof CSSTransition &&
+                      a.transitionProperty === 'opacity';
+                })
+        .forEach(a => a.finish());
+    return (page.$.cursorImage.computedStyleMap().get('opacity') as
+            CSSUnitValue)
+        .value;
+  }
+
+  function getChipVisibility(selector: string = '#cursorChip'): string {
+    const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+    assertTrue(!!chip);
+    return (chip.computedStyleMap().get('visibility') as CSSKeywordValue).value;
+  }
+
   // #cursorChip is a child of #magicCursor, so a running cursor glide moves
   // them together and keeps their relative position. The 24px #magicCursor box
   // is used because the click animation scales #cursorImage. The chip keeps an
@@ -346,18 +375,26 @@ suite('MagicCursor', function() {
         Math.round(targetY + cursorChip.offsetTop + cursorChip.offsetHeight));
   }
 
-  // Checks that #cursorChip sits 8px below #magicCursor and lands at
+  // Checks that #cursorChip sits 8px above or below #magicCursor and lands at
   // [expectedLeft, expectedRight] once #magicCursor reaches targetX.
-  function assertCursorChipBelow(
-      targetX: number, expectedLeft: number, expectedRight: number) {
+  function assertCursorChipVertical(
+      side: 'above'|'below', targetX: number, expectedLeft: number,
+      expectedRight: number) {
     const cursorChip = getCursorChip();
     const chipRect = cursorChip.getBoundingClientRect();
     const cursorRect = page.$.magicCursor.getBoundingClientRect();
-    assertEquals(8, Math.round(chipRect.top - cursorRect.bottom));
+    const gap = side === 'below' ? chipRect.top - cursorRect.bottom :
+                                   cursorRect.top - chipRect.bottom;
+    assertEquals(8, Math.round(gap));
     assertEquals(expectedLeft, Math.round(targetX + cursorChip.offsetLeft));
     assertEquals(
         expectedRight,
         Math.round(targetX + cursorChip.offsetLeft + cursorChip.offsetWidth));
+  }
+
+  function assertCursorChipBelow(
+      targetX: number, expectedLeft: number, expectedRight: number) {
+    assertCursorChipVertical('below', targetX, expectedLeft, expectedRight);
   }
 
   test('MoveCursorAndVerifyLocation_StandardDPI', async function() {
@@ -460,6 +497,13 @@ suite('MagicCursor', function() {
     assertEquals(
         'transform',
         (style.get('transition-property') as CSSKeywordValue).value);
+  });
+
+  test('DefaultTimingValues', function() {
+    assertFalse(loadTimeData.getBoolean('isMagicCursorChipEnabled'));
+    assertEquals(1.5, defaultMagicCursorSpeed);
+    assertEquals(50, defaultMagicCursorMinDurationMs);
+    assertEquals(300, defaultMagicCursorMaxDurationMs);
   });
 
   test('DynamicDurationCalculation', async function() {
@@ -744,27 +788,27 @@ suite('MagicCursor', function() {
     const shortChip = page.shadowRoot.querySelector<HTMLElement>('#cursorChip');
     assertTrue(!!shortChip);
     const shortChipRect = shortChip.getBoundingClientRect();
-    assertTrue(shortChipRect.width < 200);
+    assertTrue(shortChipRect.width < 240);
 
     testRemote.setCursorChip(LONG_CHIP_TEXT);
     await microtasksFinished();
     const longChip = page.shadowRoot.querySelector<HTMLElement>('#cursorChip');
     assertTrue(!!longChip);
     const longChipRect = longChip.getBoundingClientRect();
-    assertEquals(200, longChipRect.width);
+    assertEquals(240, longChipRect.width);
     assertTrue(longChipRect.height > shortChipRect.height);
   });
 
   test('LongCursorChipUrlWrapsAtMaxWidth', async function() {
     // The part of the URL after '?' has no line break point and is wider than
-    // the 200px chip, so the URL fits only if overflow-wrap on .chip-text
+    // the 240px chip, so the URL fits only if overflow-wrap on .chip-text
     // breaks it inside a word.
     testRemote.setCursorChip(
         'amazon.com/s?k=mens+waterproof+hiking+shoes&crid=2M3XYZABCDEF');
     await microtasksFinished();
     const chip = page.shadowRoot.querySelector<HTMLElement>('#cursorChip');
     assertTrue(!!chip);
-    assertEquals(200, chip.getBoundingClientRect().width);
+    assertEquals(240, chip.getBoundingClientRect().width);
     const chipText = chip.querySelector<HTMLElement>('.chip-text');
     assertTrue(!!chipText);
     assertTrue(chipText.scrollWidth <= chipText.clientWidth);
@@ -778,8 +822,8 @@ suite('MagicCursor', function() {
     for (const selector of ['#cursorChip', '#dockedChip']) {
       const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
       assertTrue(!!chip, selector);
-      // 4px top padding, 2 lines of 18px, and 4px bottom padding.
-      assertEquals(44, chip.getBoundingClientRect().height, selector);
+      // 8px top padding, 2 lines of 18px, and 8px bottom padding.
+      assertEquals(52, chip.getBoundingClientRect().height, selector);
       const chipText = chip.querySelector<HTMLElement>('.chip-text');
       assertTrue(!!chipText, selector);
       // Unpadded span clips at 2 lines (36px), keeping line 3 out of padding.
@@ -791,6 +835,146 @@ suite('MagicCursor', function() {
           selector);
       assertTrue(chipText.scrollHeight > chipText.clientHeight, selector);
     }
+  });
+
+  function assertChipLayout(
+      chip: HTMLElement, blockPx: number, inlinePx: number, heightPx: number,
+      label: string) {
+    const style = chip.computedStyleMap();
+    assertEquals(
+        blockPx, (style.get('padding-top') as CSSUnitValue).value, label);
+    assertEquals(
+        blockPx, (style.get('padding-bottom') as CSSUnitValue).value, label);
+    assertEquals(
+        inlinePx, (style.get('padding-left') as CSSUnitValue).value, label);
+    assertEquals(
+        inlinePx, (style.get('padding-right') as CSSUnitValue).value, label);
+    assertEquals(heightPx, chip.getBoundingClientRect().height, label);
+  }
+
+  function assertSingleLineChipLayout(chip: HTMLElement, label: string) {
+    assertChipLayout(chip, 4, 12, 26, label);
+  }
+
+  function assertMultilineChipLayout(chip: HTMLElement, label: string) {
+    assertChipLayout(chip, 8, 20, 52, label);
+  }
+
+  test('SingleLineAndMultilineChipPadding', async function() {
+    // Before the first move, both #cursorChip and #dockedChip render the text.
+    testRemote.setCursorChip('Searching compatibility table');
+    await microtasksFinished();
+    for (const selector of ['#cursorChip', '#dockedChip']) {
+      const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+      assertTrue(!!chip, selector);
+      assertSingleLineChipLayout(chip, `${selector} 1-line`);
+      assertTrue(chip.getBoundingClientRect().width < 240, selector);
+    }
+
+    testRemote.setCursorChip(LONG_CHIP_TEXT);
+    await microtasksFinished();
+    for (const selector of ['#cursorChip', '#dockedChip']) {
+      const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+      assertTrue(!!chip, selector);
+      assertMultilineChipLayout(chip, `${selector} 2-line`);
+      assertEquals(240, chip.getBoundingClientRect().width, selector);
+    }
+
+    // Switching back to 1-line text restores compact padding on both chips.
+    testRemote.setCursorChip('Searching compatibility table');
+    await microtasksFinished();
+    for (const selector of ['#cursorChip', '#dockedChip']) {
+      const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+      assertTrue(!!chip, selector);
+      assertSingleLineChipLayout(chip, `${selector} restored 1-line`);
+    }
+  });
+
+  test('BorderlineSingleLineChipClearsMultilinePadding', async function() {
+    // Find a 1-line label that makes the chip over 224px wide (up to 240px).
+    // The label fits with 12px inline padding, but wraps with 20px padding.
+    let borderlineText = 'a'.repeat(24);
+    for (let i = 0; i < 30; i++) {
+      testRemote.setCursorChip(borderlineText);
+      await microtasksFinished();
+      const width = getCursorChip().getBoundingClientRect().width;
+      if (width > 224) {
+        break;
+      }
+      borderlineText += 'a';
+    }
+    const rect = getCursorChip().getBoundingClientRect();
+    assertTrue(rect.width > 224 && rect.width <= 240);
+    assertEquals(26, rect.height);
+
+    // Enter multiline padding first, then switch back to the borderline label.
+    testRemote.setCursorChip(LONG_CHIP_TEXT);
+    await microtasksFinished();
+    for (const selector of ['#cursorChip', '#dockedChip']) {
+      const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+      assertTrue(!!chip, selector);
+      assertMultilineChipLayout(chip, `${selector} multiline`);
+    }
+
+    testRemote.setCursorChip(borderlineText);
+    await microtasksFinished();
+    for (const selector of ['#cursorChip', '#dockedChip']) {
+      const chip = page.shadowRoot.querySelector<HTMLElement>(selector);
+      assertTrue(!!chip, selector);
+      assertSingleLineChipLayout(chip, `${selector} borderline 1-line`);
+    }
+  });
+
+  test('DockedChipPaddingUpdatesOnNarrowOverlayResize', async function() {
+    // Set layout containment on page so page.style.width sizes #dockedChip.
+    page.style.contain = 'layout';
+    page.style.width = '300px';
+    setInnerWidth(300);
+    setInnerHeight(600);
+    testRemote.setCursorChip('Searching compatibility table');
+    await microtasksFinished();
+    const dockedChip =
+        page.shadowRoot.querySelector<HTMLElement>('#dockedChip');
+    assertTrue(!!dockedChip);
+    assertSingleLineChipLayout(dockedChip, 'docked wide');
+    const wideWidth = dockedChip.getBoundingClientRect().width;
+    assertTrue(wideWidth + 4 <= 240);
+
+    page.style.width = '150px';
+    setInnerWidth(150);
+    window.dispatchEvent(new Event('resize'));
+    assertMultilineChipLayout(dockedChip, 'docked narrow');
+
+    // Widen to 1-line width + 4px (plus 32px docked margins). The label fits
+    // with 12px inline padding, but still wraps under 20px multiline padding.
+    const borderlineWidth = Math.ceil(wideWidth) + 32 + 4;
+    page.style.width = `${borderlineWidth}px`;
+    setInnerWidth(borderlineWidth);
+    window.dispatchEvent(new Event('resize'));
+    assertSingleLineChipLayout(dockedChip, 'docked borderline');
+  });
+
+  test('CursorChipPaddingUpdatesOnNarrowOverlayResize', async function() {
+    setInnerWidth(1000);
+    setInnerHeight(600);
+    testRemote.setCursorChip('Searching compatibility table');
+    await microtasksFinished();
+    await moveCursorAndWait(10, 100);
+    const cursorChip = getCursorChip();
+    assertSingleLineChipLayout(cursorChip, 'cursor wide');
+    const wideWidth = cursorChip.getBoundingClientRect().width;
+    assertTrue(wideWidth + 4 <= 240);
+
+    setInnerWidth(150);
+    window.dispatchEvent(new Event('resize'));
+    assertMultilineChipLayout(cursorChip, 'cursor narrow');
+
+    // Widen to 1-line width + 4px (plus 12px edge margins). The label fits
+    // with 12px inline padding, but still wraps under 20px multiline padding.
+    const borderlineWidth = Math.ceil(wideWidth) + 12 + 4;
+    setInnerWidth(borderlineWidth);
+    window.dispatchEvent(new Event('resize'));
+    assertSingleLineChipLayout(cursorChip, 'cursor borderline');
   });
 
   test('CursorChipMovesBelowCursorNearRightEdge', async function() {
@@ -811,12 +995,12 @@ suite('MagicCursor', function() {
     // transitionend fires, because the chip moves below when the glide starts.
     const movePromise = testRemote.moveCursorTo({x: breakEvenX + 1, y: 100});
     await microtasksFinished();
-    assertCursorChipBelow(breakEvenX + 1, 794, 994);
+    assertCursorChipBelow(breakEvenX + 1, 754, 994);
     page.$.magicCursor.dispatchEvent(new Event('transitionend'));
     await movePromise;
 
     await moveCursorAndWait(950, 100);
-    assertCursorChipBelow(950, 794, 994);
+    assertCursorChipBelow(950, 754, 994);
 
     await moveCursorAndWait(100, 100);
     assertCursorChipSide('right');
@@ -843,7 +1027,7 @@ suite('MagicCursor', function() {
     assertCursorChipCentered();
 
     await moveCursorAndWait(3 * breakEvenX + 2, 300);
-    assertCursorChipBelow(breakEvenX + 1, 794, 994);
+    assertCursorChipBelow(breakEvenX + 1, 754, 994);
   });
 
   test('CursorChipMovesBelowCursorWhenLongerTextOverflows', async function() {
@@ -857,7 +1041,7 @@ suite('MagicCursor', function() {
 
     testRemote.setCursorChip(LONG_CHIP_TEXT);
     await microtasksFinished();
-    assertCursorChipBelow(800, 794, 994);
+    assertCursorChipBelow(800, 754, 994);
   });
 
   test('CursorChipMovesBelowAndClampsInNarrowOverlay', async function() {
@@ -866,13 +1050,20 @@ suite('MagicCursor', function() {
     testRemote.setCursorChip(LONG_CHIP_TEXT);
     await microtasksFinished();
     await moveCursorAndWait(100, 100);
-    assertCursorChipBelow(100, 94, 294);
+    assertCursorChipBelow(100, 54, 294);
+    assertEquals('visible', getChipVisibility());
 
-    // When the overlay is narrower than the 200px chip, clamp the left edge to
-    // 0 instead of pushing the chip past the left edge.
+    // When the overlay is narrower than 252px (240px chip + 12px horizontal
+    // margins), cap the chip width so it fits inside the 6px margins.
     setInnerWidth(150);
     await moveCursorAndWait(100, 120);
-    assertCursorChipBelow(100, 0, 200);
+    assertCursorChipBelow(100, 6, 144);
+    assertEquals('visible', getChipVisibility());
+
+    // Growing the overlay back clears the narrow max-width cap.
+    setInnerWidth(300);
+    window.dispatchEvent(new Event('resize'));
+    assertCursorChipBelow(100, 54, 294);
   });
 
   test('CursorChipMovesBelowCursorAfterResize', async function() {
@@ -884,16 +1075,12 @@ suite('MagicCursor', function() {
     assertCursorChipSide('right');
     assertCursorChipCentered();
 
-    // Opening the side panel narrows the overlay. The chip updates when the
-    // 250ms resize timer ends.
-    const mockTimer = new MockTimer();
-    mockTimer.install();
+    // Opening the side panel narrows the overlay while keeping the cursor
+    // clear of the border, so the chip repositions immediately on resize.
     setInnerWidth(800);
     window.dispatchEvent(new Event('resize'));
-    mockTimer.tick(250);
-    mockTimer.uninstall();
-    await microtasksFinished();
-    assertCursorChipBelow(700, 594, 794);
+    assertCursorChipBelow(700, 554, 794);
+    assertEquals('visible', getChipVisibility());
   });
 
   test('CursorChipMovesLeftOfCursorNearBottomRightCorner', async function() {
@@ -904,7 +1091,7 @@ suite('MagicCursor', function() {
     const breakEvenY = 600 - 6 - 32 - getCursorChip().offsetHeight;
 
     await moveCursorAndWait(900, breakEvenY);
-    assertCursorChipBelow(900, 794, 994);
+    assertCursorChipBelow(900, 754, 994);
 
     // One pixel lower, below-cursor enters the 6px bottom margin while beside
     // the cursor still fits vertically, so the chip falls back to left of
@@ -916,27 +1103,59 @@ suite('MagicCursor', function() {
 
   test('CursorChipMovesLeftOfCursorWhenLeftHasMoreRoom', async function() {
     // Near the bottom, the chip does not fit below the cursor. The cursor at
-    // 214px is left of the middle of the 430px overlay, but the chip right of
-    // the cursor would span 246-446px and enter the 6px right margin, while
-    // the chip left of the cursor spans 6-206px and fits.
-    setInnerWidth(430);
+    // 254px is left of the middle of the 510px overlay, but the chip right of
+    // the cursor would span 286-526px and enter the 6px right margin, while
+    // the chip left of the cursor spans 6-246px and fits.
+    setInnerWidth(510);
     setInnerHeight(600);
     testRemote.setCursorChip(LONG_CHIP_TEXT);
     await microtasksFinished();
-    await moveCursorAndWait(214, 580);
+    await moveCursorAndWait(254, 580);
     assertCursorChipSide('left');
     assertCursorChipBottom(580, 594);
   });
 
-  test('CursorChipStaysRightNearBottomWhenLeftHasLessRoom', async function() {
-    setInnerWidth(300);
-    setInnerHeight(600);
-    testRemote.setCursorChip(LONG_CHIP_TEXT);
-    await microtasksFinished();
-    await moveCursorAndWait(100, 580);
-    assertCursorChipSide('right');
-    assertCursorChipBottom(580, 594);
-  });
+  test(
+      'CursorChipMovesAboveCursorNearBottomWhenNeitherSideFits',
+      async function() {
+        setInnerWidth(300);
+        setInnerHeight(600);
+        testRemote.setCursorChip(LONG_CHIP_TEXT);
+        await microtasksFinished();
+
+        // Near the bottom of a 300px overlay, right (132-372), below
+        // (612-664), and left (-148-92) all overflow the 6px margins, so the
+        // chip moves 8px above the cursor and aligns inside the right margin.
+        await moveCursorAndWait(100, 580);
+        assertCursorChipVertical('above', 100, 54, 294);
+        assertEquals('visible', getChipVisibility());
+
+        // Widening and moving away from the bottom clears above-cursor.
+        setInnerWidth(1000);
+        await moveCursorAndWait(100, 100);
+        assertCursorChipSide('right');
+        assertCursorChipCentered();
+      });
+
+  test(
+      'CursorChipFallsBackToRoomierSideWhenAboveAndBelowOverflow',
+      async function() {
+        setInnerWidth(300);
+        setInnerHeight(80);
+        testRemote.setCursorChip(LONG_CHIP_TEXT);
+        await microtasksFinished();
+
+        // In a 300x80 overlay, below (72-124) and above (-20-32) both overflow
+        // the 6px margin, so the chip chooses the horizontal side with less
+        // overflow and stays visible if that side clears the 3px border.
+        await moveCursorAndWait(252, 40);
+        assertCursorChipSide('left');
+        assertEquals('visible', getChipVisibility());
+
+        await moveCursorAndWait(25, 40);
+        assertCursorChipSide('right');
+        assertEquals('visible', getChipVisibility());
+      });
 
   test('CursorChipClampsNearBottomEdge', async function() {
     setInnerWidth(1000);
@@ -1018,14 +1237,129 @@ suite('MagicCursor', function() {
     assertCursorChipSide('right');
     assertCursorChipTop(0, 3);
     assertCursorChipBottom(0, chipHeight + 3);
+    assertEquals('visible', getChipVisibility());
 
-    // When the overlay is shorter than the chip plus the 6px bottom margin,
-    // clamp the top edge to 0 instead of pushing the chip past the top edge.
-    setInnerHeight(20);
+    // Exact 3px top and bottom border clearance still keeps the chip visible.
+    setInnerHeight(chipHeight + 6);
     await moveCursorAndWait(100, 5);
     assertCursorChipSide('right');
-    assertCursorChipTop(5, 0);
+    assertCursorChipTop(5, 3);
+    assertEquals('visible', getChipVisibility());
+
+    // One pixel shorter cannot clear both 3px borders, so the chip hides
+    // instead of being cut off, and restores when the overlay grows back.
+    setInnerHeight(chipHeight + 5);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+    assertEquals('hidden', getChipVisibility());
+
+    setInnerHeight(chipHeight + 6);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals('visible', getChipVisibility());
   });
+
+  test(
+      'CursorChipHidesWhenOverlayTooSmallAndRestoresOnResize',
+      async function() {
+        setInnerWidth(24);
+        setInnerHeight(600);
+        testRemote.setCursorChip(LONG_CHIP_TEXT);
+        await microtasksFinished();
+
+        // At 24px wide, the 40px-padded multiline chip crosses the 3px border,
+        // so the chip hides while the cursor stays visible after a move.
+        await moveCursorAndWait(3, 100);
+        assertEquals(1, getCursorImageOpacity());
+        assertEquals('hidden', getChipVisibility());
+
+        setInnerWidth(150);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility());
+
+        // In a 300x80 overlay at (100, 40), all four placements miss the 6px
+        // margins. The right fallback (132-372) crosses the 3px border at 297,
+        // so the chip hides until height grows to 200.
+        setInnerWidth(300);
+        setInnerHeight(80);
+        await moveCursorAndWait(100, 40);
+        assertEquals(1, getCursorImageOpacity());
+        assertEquals('hidden', getChipVisibility());
+
+        setInnerHeight(200);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility());
+        assertCursorChipBelow(100, 54, 294);
+      });
+
+  test(
+      'DockedChipHidesWhenTouchingBorderAndRestoresOnResize', async function() {
+        testRemote.setCursorChip(LONG_CHIP_TEXT);
+        await microtasksFinished();
+        const dockedChip =
+            page.shadowRoot.querySelector<HTMLElement>('#dockedChip');
+        assertTrue(!!dockedChip);
+        const minHeight = dockedChip.offsetTop + dockedChip.offsetHeight + 3;
+
+        setInnerHeight(minHeight);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        setInnerHeight(minHeight - 1);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('hidden', getChipVisibility('#dockedChip'));
+
+        setInnerHeight(minHeight);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        // Updating chip text re-evaluates clipping without waiting for a
+        // resize: 2-line text hides #dockedChip and 1-line text restores it.
+        setInnerHeight(minHeight - 1);
+        testRemote.setCursorChip('');
+        await microtasksFinished();
+        testRemote.setCursorChip(LONG_CHIP_TEXT);
+        await microtasksFinished();
+        assertEquals('hidden', getChipVisibility('#dockedChip'));
+
+        testRemote.setCursorChip('Searching');
+        await microtasksFinished();
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        // Layout containment makes the host #dockedChip's containing block
+        // (host width drives CSS layout; setInnerWidth() drives the border
+        // check). At 59px, the 40px multiline chip clears the 3px border in LTR
+        // (left=3) and RTL (right=56); at 58px it touches the border and hides.
+        setInnerHeight(600);
+        page.style.contain = 'layout';
+        page.style.width = '59px';
+        setInnerWidth(59);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        page.style.width = '58px';
+        setInnerWidth(58);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('hidden', getChipVisibility('#dockedChip'));
+
+        page.style.width = '59px';
+        setInnerWidth(59);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        document.documentElement.dir = 'rtl';
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+
+        page.style.width = '58px';
+        setInnerWidth(58);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('hidden', getChipVisibility('#dockedChip'));
+
+        page.style.width = '59px';
+        setInnerWidth(59);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals('visible', getChipVisibility('#dockedChip'));
+      });
 
   test('CursorChipClampsNearBottomAfterResize', async function() {
     setInnerWidth(1000);
@@ -1035,17 +1369,13 @@ suite('MagicCursor', function() {
     await microtasksFinished();
     assertCursorChipCentered();
 
-    // A shorter overlay clamps the chip 6px above the bottom edge when the
-    // 250ms resize timer ends.
-    const mockTimer = new MockTimer();
-    mockTimer.install();
-    setInnerHeight(520);
+    // Shrink height while keeping the 24px cursor clear of the 3px bottom
+    // border; the chip clamps 6px above the bottom edge on resize.
+    setInnerHeight(530);
     window.dispatchEvent(new Event('resize'));
-    mockTimer.tick(250);
-    mockTimer.uninstall();
-    await microtasksFinished();
     assertCursorChipSide('right');
-    assertCursorChipBottom(500, 514);
+    assertCursorChipBottom(500, 524);
+    assertEquals('visible', getChipVisibility());
   });
 
   test('CursorChipMovesLeftAndClampsNearBottomRightCorner', async function() {
@@ -1076,30 +1406,37 @@ suite('MagicCursor', function() {
 
     // Leaving the corner clears left-of-cursor and vertical clamping.
     await moveCursorAndWait(900, 100);
-    assertCursorChipBelow(900, 794, 994);
+    assertCursorChipBelow(900, 754, 994);
 
     await moveCursorAndWait(100, 100);
     assertCursorChipSide('right');
     assertCursorChipCentered();
   });
 
-  test('ResizeHidesCursorChip', async function() {
+  test('ResizeHidesCursorChipOnlyWhenCursorTouchesBorder', async function() {
+    setInnerWidth(1000);
+    setInnerHeight(600);
     await moveCursorAndWait(100, 100);
     testRemote.setCursorChip('Searching');
     await microtasksFinished();
-    const cursorChip =
-        page.shadowRoot.querySelector<HTMLElement>('#cursorChip');
-    assertTrue(!!cursorChip);
-    assertEquals(
-        'visible',
-        (cursorChip.computedStyleMap().get('visibility') as CSSKeywordValue)
-            .value);
+    assertEquals('visible', getChipVisibility());
 
+    // Resizing while the cursor stays clear of the border keeps the chip
+    // visible.
+    setInnerWidth(800);
     window.dispatchEvent(new Event('resize'));
-    assertEquals(
-        'hidden',
-        (cursorChip.computedStyleMap().get('visibility') as CSSKeywordValue)
-            .value);
+    assertEquals('visible', getChipVisibility());
+
+    // Shrinking below 127px (100 + 24px cursor + 3px border) hides both the
+    // cursor and chip.
+    setInnerWidth(126);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals('hidden', getChipVisibility());
+
+    // Growing back so the cursor clears the 3px border restores the chip.
+    setInnerWidth(127);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals('visible', getChipVisibility());
   });
 
   test('DockedChipShowsTextBeforeFirstMove', async function() {
@@ -1189,7 +1526,7 @@ suite('MagicCursor', function() {
     const dockedChip =
         page.shadowRoot.querySelector<HTMLElement>('#dockedChip');
     assertTrue(!!dockedChip);
-    assertEquals(200, dockedChip.getBoundingClientRect().width);
+    assertEquals(240, dockedChip.getBoundingClientRect().width);
     const chipText = dockedChip.querySelector<HTMLElement>('.chip-text');
     assertTrue(!!chipText);
     assertTrue(chipText.scrollWidth <= chipText.clientWidth);
@@ -1736,60 +2073,227 @@ suite('MagicCursor', function() {
     mockTimer.uninstall();
   });
 
-  test('ResizeIgnoredWhenCursorUninitialized', async function() {
-    assertFalse(page.classList.contains('is-resizing'));
+  test('ResizeDoesNotClipUninitializedCursor', function() {
+    setInnerWidth(10);
+    setInnerHeight(10);
     window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+  });
+
+  test('ResizeKeepsCursorVisibleWhenClearOfBorder', async function() {
+    setInnerWidth(1000);
+    setInnerHeight(600);
+    await moveCursorAndWait(100, 100);
+    assertEquals(1, getCursorImageOpacity());
+
+    setInnerWidth(800);
+    setInnerHeight(500);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+  });
+
+  test('ResizeHidesCursorAtBorderAndRestoresOnGrow', async function() {
+    setInnerWidth(1000);
+    setInnerHeight(600);
+
+    // Right edge: 24px cursor at x=773 ends at 797, clear of the 3px border in
+    // an 800px overlay, and touches it at 799px.
+    await moveCursorAndWait(773, 100);
+    setInnerWidth(800);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    const mockTimer = new MockTimer();
+    mockTimer.install();
+    try {
+      setInnerWidth(799);
+      window.dispatchEvent(new Event('resize'));
+      assertEquals(0, getCursorImageOpacity());
+      // Stays hidden after resize stops rather than reappearing clipped.
+      mockTimer.tick(500);
+      assertEquals(0, getCursorImageOpacity());
+    } finally {
+      mockTimer.uninstall();
+    }
+
+    setInnerWidth(800);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    // Bottom edge: 24px cursor at y=573 ends at 597, clear of the 3px border
+    // in a 600px overlay, and touches it at 599px.
+    await moveCursorAndWait(100, 573);
+    setInnerHeight(600);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    setInnerHeight(599);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(0, getCursorImageOpacity());
+
+    setInnerHeight(600);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    // Left and top edges: x=3, y=3 clears the 3px border; x=2 or y=2 touches
+    // it.
+    await moveCursorAndWait(3, 3);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    await moveCursorAndWait(2, 100);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(0, getCursorImageOpacity());
+
+    await moveCursorAndWait(100, 2);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(0, getCursorImageOpacity());
+  });
+
+  test('ResizeHidesCursorUsingRoundedDprCoordinates', async function() {
+    Object.defineProperty(window, 'devicePixelRatio', {
+      writable: true,
+      configurable: true,
+      value: 3,
+    });
+    setInnerWidth(800);
+    setInnerHeight(600);
+
+    // At 3x DPR, 773 + 1/3px rounds down to 773 (ends at 797, clear of the 3px
+    // right border); 773 + 2/3px rounds up to 774 (ends at 798, touching the
+    // border).
+    await moveCursorAndWait(3 * 773 + 1, 300);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(1, getCursorImageOpacity());
+
+    await moveCursorAndWait(3 * 773 + 2, 300);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(0, getCursorImageOpacity());
+  });
+
+  test(
+      'ResizeClippedCursorRestoresOnNewMoveButNotDuplicateMove',
+      async function() {
+        setInnerWidth(1000);
+        setInnerHeight(600);
+        await moveCursorAndWait(790, 100);
+        testRemote.setCursorChip('Searching');
+        await microtasksFinished();
+
+        setInnerWidth(800);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals(0, getCursorImageOpacity());
+        assertEquals('hidden', getChipVisibility());
+
+        // ActorUiTabController::OnViewBoundsChanged() re-sends the current
+        // mouse_target on resize; a duplicate move must not unhide the clipped
+        // cursor.
+        await testRemote.moveCursorTo({x: 790, y: 100});
+        await microtasksFinished();
+        assertEquals(0, getCursorImageOpacity());
+        assertEquals('hidden', getChipVisibility());
+
+        // Moving to a new position restores both the cursor and chip.
+        await moveCursorAndWait(200, 100);
+        assertEquals(1, getCursorImageOpacity());
+        assertEquals('visible', getChipVisibility());
+
+        // Reduced-motion moves to a new position also restore a clipped cursor.
+        setInnerWidth(220);
+        window.dispatchEvent(new Event('resize'));
+        assertEquals(0, getCursorImageOpacity());
+        assertEquals('hidden', getChipVisibility());
+
+        setReducedMotion(true);
+        await testRemote.moveCursorTo({x: 50, y: 100});
+        await microtasksFinished();
+        assertEquals(1, getCursorImageOpacity());
+        assertEquals('visible', getChipVisibility());
+      });
+
+  test('ResizeDuringGlideChecksDestinationBorder', async function() {
+    setInnerWidth(1000);
+    setInnerHeight(600);
+    await moveCursorAndWait(100, 100);
+
+    // currentX_/currentY_ update to the glide target when the glide starts,
+    // so shrinking to clip the destination hides the cursor mid-glide.
+    const movePromise = testRemote.moveCursorTo({x: 790, y: 100});
+    await flushTasks();
+    setInnerWidth(800);
+    window.dispatchEvent(new Event('resize'));
+    assertEquals(0, getCursorImageOpacity());
+
+    page.$.magicCursor.dispatchEvent(new Event('transitionend'));
+    await movePromise;
+    assertEquals(0, getCursorImageOpacity());
+  });
+});
+
+suite('MagicCursorChipGlide', function() {
+  let page: ActorOverlayAppElement;
+  let testRemote: ActorOverlayPageRemote;
+  const originalDpr = window.devicePixelRatio;
+
+  suiteSetup(function() {
+    const handler = new TestActorOverlayPageHandler();
+    const {instance, remote} = browserProxyFactory.createForTest(handler);
+    browserProxyFactory.setInstance(instance);
+    testRemote = remote;
+  });
+
+  setup(function() {
+    Object.defineProperty(window, 'devicePixelRatio', {
+      writable: true,
+      configurable: true,
+      value: 1.0,
+    });
+    document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    page = document.createElement('actor-overlay-app');
+    document.body.appendChild(page);
+  });
+
+  teardown(function() {
+    page.remove();
+    Object.defineProperty(window, 'devicePixelRatio', {
+      writable: true,
+      configurable: true,
+      value: originalDpr,
+    });
+  });
+
+  async function moveCursorAndWait(x: number, y: number) {
+    const movePromise = testRemote.moveCursorTo({x, y});
     await microtasksFinished();
-    assertFalse(page.classList.contains('is-resizing'));
-  });
+    page.$.magicCursor.dispatchEvent(new Event('transitionend'));
+    await movePromise;
+  }
 
-  test('ResizeHidesCursorAndRestoresAfterDelay', async function() {
-    const mockTimer = new MockTimer();
-    mockTimer.install();
-    // Initialize the cursor
+  test('UsesChipTimingAndCurve', async function() {
+    assertTrue(loadTimeData.getBoolean('isMagicCursorChipEnabled'));
+    assertEquals(0.5, Number(loadTimeData.getValue('magicCursorSpeed')));
+    assertEquals(400, loadTimeData.getInteger('magicCursorMinDurationMs'));
+    assertEquals(800, loadTimeData.getInteger('magicCursorMaxDurationMs'));
+
+    const magicCursor = page.$.magicCursor;
+    const style = magicCursor.computedStyleMap();
+    assertEquals(
+        'cubic-bezier(0.25, 1, 0.5, 1)',
+        (style.get('transition-timing-function') as CSSStyleValue).toString());
+
+    // (0, 0) -> (100, 100): ~141px / 0.5px/ms = ~283ms, clamped to 400ms.
     await moveCursorAndWait(100, 100);
-    assertFalse(page.classList.contains('is-resizing'));
+    assertEquals('400ms', magicCursor.style.transitionDuration);
+    assertEquals(
+        'cubic-bezier(0.25, 1, 0.5, 1)',
+        (style.get('transition-timing-function') as CSSStyleValue).toString());
 
-    window.dispatchEvent(new Event('resize'));
-    await page.updateComplete;
+    // (100, 100) -> (400, 100): 300px / 0.5px/ms = 600ms.
+    await moveCursorAndWait(400, 100);
+    assertEquals('600ms', magicCursor.style.transitionDuration);
 
-    assertTrue(page.classList.contains('is-resizing'));
-    mockTimer.tick(100);
-    await page.updateComplete;
-    assertTrue(page.classList.contains('is-resizing'));
-    // Wait another 160ms (100 + 160 > 250ms)
-    mockTimer.tick(160);
-    await page.updateComplete;
-
-    assertFalse(page.classList.contains('is-resizing'));
-    mockTimer.uninstall();
-  });
-
-  test('ContinuousResizeKeepsCursorHidden', async function() {
-    const mockTimer = new MockTimer();
-    mockTimer.install();
-    // Initialize the cursor
-    await moveCursorAndWait(100, 100);
-    assertFalse(page.classList.contains('is-resizing'));
-
-    window.dispatchEvent(new Event('resize'));
-    await page.updateComplete;
-    assertTrue(page.classList.contains('is-resizing'));
-
-    mockTimer.tick(150);
-    await page.updateComplete;
-    window.dispatchEvent(new Event('resize'));
-    await page.updateComplete;
-    assertTrue(page.classList.contains('is-resizing'));
-
-    mockTimer.tick(150);
-    await page.updateComplete;
-    assertTrue(page.classList.contains('is-resizing'));
-
-    // Wait past the final 250ms timer (150ms + 110ms = 260ms)
-    mockTimer.tick(110);
-    await page.updateComplete;
-    assertFalse(page.classList.contains('is-resizing'));
-    mockTimer.uninstall();
+    // (400, 100) -> (900, 100): 500px / 0.5px/ms = 1000ms, capped at 800ms.
+    await moveCursorAndWait(900, 100);
+    assertEquals('800ms', magicCursor.style.transitionDuration);
   });
 });

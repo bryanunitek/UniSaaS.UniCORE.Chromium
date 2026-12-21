@@ -166,6 +166,22 @@ static inline bool IsAllWhitespaceOrReplacementCharacters(
       .IsAllSpecialCharacters<IsHTMLSpaceOrReplacementCharacter>();
 }
 
+// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody
+// In the "in body" insertion mode, the tokenizer has already dropped U+0000
+// characters (ShouldSkipNullCharacters in Data/RCDATA/RAWTEXT), so any
+// U+FFFD reaching here came from the source literally or from a character
+// reference and must clear frameset-ok. Foreign content takes a separate
+// path (see
+// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inforeign)
+// because its tokenizer converts U+0000 to U+FFFD and the two origins are
+// indistinguishable without extra tracking.
+inline bool ClearsFramesetOkInBody(const StringView& characters) {
+  if (RuntimeEnabledFeatures::HTMLParserFramesetOkSpaceOnlyEnabled()) {
+    return !IsAllWhitespace(characters);
+  }
+  return !IsAllWhitespaceOrReplacementCharacters(characters);
+}
+
 // The following macros are used in switch statements for some common types.
 // They are defined so that they can look like a normal case statement, e.g.:
 //   case FOO_CASES:
@@ -505,7 +521,7 @@ void HTMLTreeBuilder::UpdateTokenizerFlags() {
   bool in_foreign_content = false;
   if (!tree_.IsEmpty()) {
     HTMLStackItem* adjusted_current_node = AdjustedCurrentStackItem();
-    in_non_html_namespace = !adjusted_current_node->IsInHTMLNamespace();
+    in_non_html_namespace = !adjusted_current_node->IsInHTMLParserNamespace();
     in_foreign_content =
         in_non_html_namespace &&
         !HTMLElementStack::IsHTMLIntegrationPoint(adjusted_current_node) &&
@@ -1298,8 +1314,16 @@ void HTMLTreeBuilder::ProcessTemplateStartTag(AtomicHTMLToken* token) {
                  !is_fragment_context && parser_ &&
                      parser_->WasCreatedByDocumentOpen()));
   frameset_ok_ = false;
-  template_insertion_modes_.push_back(kTemplateContentsMode);
-  SetInsertionMode(kTemplateContentsMode);
+  // https://html.spec.whatwg.org/C/#push-a-template-insertion-mode
+  InsertionMode template_insertion_mode = kTemplateContentsMode;
+  if (auto* template_element =
+          DynamicTo<HTMLTemplateElement>(tree_.CurrentNode());
+      template_element && template_element->TemplateContentNamespace() !=
+                              html_names::xhtmlNamespaceURI) {
+    template_insertion_mode = kInBodyMode;
+  }
+  template_insertion_modes_.push_back(template_insertion_mode);
+  SetInsertionMode(template_insertion_mode);
 }
 
 bool HTMLTreeBuilder::ProcessTemplateEndTag(AtomicHTMLToken* token,
@@ -1679,11 +1703,6 @@ void HTMLTreeBuilder::ProcessStartTag(AtomicHTMLToken* token) {
           return;
         }
         case HTMLTag::kHead:
-          if (!RuntimeEnabledFeatures::
-                  HTMLParserIgnoreHeadInNoscriptEnabled()) {
-            break;
-          }
-          [[fallthrough]];
         case HTMLTag::kNoscript:
           ParseError(token);
           return;
@@ -2927,8 +2946,9 @@ void HTMLTreeBuilder::ProcessCharacterBufferForInBody(
   tree_.ReconstructTheActiveFormattingElements();
   StringView characters = buffer.TakeRemaining();
   tree_.InsertTextNode(characters);
-  if (frameset_ok_ && !IsAllWhitespaceOrReplacementCharacters(characters))
+  if (frameset_ok_ && ClearsFramesetOkInBody(characters)) {
     frameset_ok_ = false;
+  }
 }
 
 void HTMLTreeBuilder::ProcessEndOfFile(AtomicHTMLToken* token) {
@@ -3168,8 +3188,9 @@ bool HTMLTreeBuilder::ShouldProcessTokenInForeignContent(
     return false;
   HTMLStackItem* adjusted_current_node = AdjustedCurrentStackItem();
 
-  if (adjusted_current_node->IsInHTMLNamespace())
+  if (adjusted_current_node->IsInHTMLParserNamespace()) {
     return false;
+  }
   if (HTMLElementStack::IsMathMLTextIntegrationPoint(adjusted_current_node)) {
     if (token->GetType() == HTMLToken::kStartTag &&
         token->GetName() != mathml_names::kMglyphTag &&
@@ -3193,12 +3214,22 @@ bool HTMLTreeBuilder::ShouldProcessTokenInForeignContent(
   return true;
 }
 
+bool HTMLTreeBuilder::ShouldIgnoreForeignContentBreakout() const {
+  // https://html.spec.whatwg.org/C/#parsing-main-inforeign
+  const HTMLStackItem* target =
+      tree_.OpenElements()->ForeignContentScopeMarker();
+  CHECK(target);
+  return target->MatchesHTMLTag(HTMLTag::kTemplate) &&
+         target->ParserNamespace() != html_names::xhtmlNamespaceURI;
+}
+
 void HTMLTreeBuilder::ProcessTokenInForeignContent(AtomicHTMLToken* token) {
   if (token->GetType() == HTMLToken::kCharacter) {
     const String& characters = token->Characters();
     tree_.InsertTextNode(characters);
-    if (frameset_ok_ && !IsAllWhitespaceOrReplacementCharacters(characters))
+    if (frameset_ok_ && !IsAllWhitespaceOrReplacementCharacters(characters)) {
       frameset_ok_ = false;
+    }
     return;
   }
 
@@ -3218,6 +3249,9 @@ void HTMLTreeBuilder::ProcessTokenInForeignContent(AtomicHTMLToken* token) {
       const HTMLTag tag = token->GetHTMLTag();
       if (IsForeignContentBreakoutStartTag(tag, *token)) {
         ParseError(token);
+        if (ShouldIgnoreForeignContentBreakout()) {
+          return;
+        }
         tree_.OpenElements()->PopUntilForeignContentScopeMarker();
         ProcessStartTag(token);
         return;
@@ -3226,7 +3260,7 @@ void HTMLTreeBuilder::ProcessTokenInForeignContent(AtomicHTMLToken* token) {
         script_to_process_start_position_ = parser_->GetTextPosition();
       }
       const AtomicString& current_namespace =
-          adjusted_current_node->NamespaceURI();
+          adjusted_current_node->ParserNamespace();
       if (current_namespace == mathml_names::kNamespaceURI)
         AdjustMathMLAttributes(token);
       if (current_namespace == svg_names::kNamespaceURI) {
@@ -3248,8 +3282,10 @@ void HTMLTreeBuilder::ProcessTokenInForeignContent(AtomicHTMLToken* token) {
       break;
     }
     case HTMLToken::kEndTag: {
-      if (adjusted_current_node->NamespaceURI() == svg_names::kNamespaceURI)
+      if (adjusted_current_node->ParserNamespace() ==
+          svg_names::kNamespaceURI) {
         AdjustSVGTagNameCase(token);
+      }
 
       if (token->GetName() == svg_names::kScriptTag &&
           tree_.CurrentStackItem()->HasTagName(svg_names::kScriptTag)) {
@@ -3261,25 +3297,43 @@ void HTMLTreeBuilder::ProcessTokenInForeignContent(AtomicHTMLToken* token) {
       const HTMLTag tag = token->GetHTMLTag();
       if (tag == HTMLTag::kBr || tag == HTMLTag::kP) {
         ParseError(token);
+        if (ShouldIgnoreForeignContentBreakout()) {
+          return;
+        }
         tree_.OpenElements()->PopUntilForeignContentScopeMarker();
         ProcessEndTag(token);
         return;
       }
-      if (!tree_.CurrentStackItem()->IsInHTMLNamespace()) {
-        // FIXME: This code just wants an Element* iterator, instead of an
-        // HTMLStackItem*
-        HTMLStackItem* item = tree_.OpenElements()->TopStackItem();
-        if (!item->HasLocalName(token->GetName())) {
-          ParseError(token);
+      HTMLStackItem* item = tree_.OpenElements()->TopStackItem();
+      if (!item->HasLocalName(token->GetName())) {
+        ParseError(token);
+      }
+      // https://html.spec.whatwg.org/C/#parsing-main-inforeign
+      //
+      // Stop foreign end-tag recovery at <template> boundaries while still
+      // handling </template>.
+      if (item->MatchesHTMLTag(HTMLTag::kTemplate) &&
+          RuntimeEnabledFeatures::ForeignContentPatchingEnabled()) {
+        if (tag == HTMLTag::kTemplate) {
+          ProcessTemplateEndTag(token);
         }
+        return;
+      }
+      if (!item->IsInHTMLNamespace()) {
         while (true) {
           if (item->HasLocalName(token->GetName())) {
             tree_.OpenElements()->PopUntilPopped(item->GetElement());
             return;
           }
           item = item->NextItemInStack();
-
           if (item->IsInHTMLNamespace()) {
+            if (item->MatchesHTMLTag(HTMLTag::kTemplate) &&
+                RuntimeEnabledFeatures::ForeignContentPatchingEnabled()) {
+              if (tag == HTMLTag::kTemplate) {
+                ProcessTemplateEndTag(token);
+              }
+              return;
+            }
             break;
           }
         }

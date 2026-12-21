@@ -8,6 +8,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyBoolean;
@@ -39,6 +40,7 @@ import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.BaseJUnit4ClassRunner;
 import org.chromium.base.test.util.CriteriaHelper;
 import org.chromium.base.test.util.DoNotBatch;
+import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
@@ -64,6 +66,7 @@ import org.chromium.components.prefs.PrefService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
 import org.chromium.components.signin.identitymanager.IdentityManagerImpl;
+import org.chromium.components.signin.identitymanager.PrimaryAccountEligibility;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.components.signin.metrics.SignoutReason;
 import org.chromium.components.signin.test.util.TestAccounts;
@@ -71,6 +74,7 @@ import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.test.NativeLibraryTestUtils;
 import org.chromium.url.GURL;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -130,6 +134,7 @@ public class SigninManagerImplTest {
                 () -> {
                     mSigninManager.removeSignInStateObserver(mSignInStateObserver);
                     LocalStatePrefs.get().clearPref(Pref.FORCE_BROWSER_SIGNIN);
+                    LocalStatePrefs.get().clearPref(Pref.GOOGLE_SERVICES_USERNAME_PATTERN);
                     UserPrefs.get(mActivityTestRule.getProfile(false))
                             .setBoolean(Pref.SIGNIN_ALLOWED, true);
                 });
@@ -156,6 +161,7 @@ public class SigninManagerImplTest {
 
     @Test
     @MediumTest
+    @Feature("Multi-Profile")
     @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
     public void testSigninAbortedIfAccountIsPrimaryAccountOfOtherProfile() {
         mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
@@ -175,6 +181,168 @@ public class SigninManagerImplTest {
         verify(callback).onSignInAborted();
         verify(callback, never()).onSignInComplete();
         assertNull(mSigninTestRule.getPrimaryAccount());
+    }
+
+    @Test
+    @MediumTest
+    public void testSigninAbortsWhenSigninDisallowedByPref() {
+        mSigninTestRule.addAccount(TestAccounts.MANAGED_ACCOUNT);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        UserPrefs.get(mActivityTestRule.getProfile(false))
+                                .setBoolean(Pref.SIGNIN_ALLOWED, false));
+        HistogramWatcher histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Signin.SigninAbortedAccessPoint", SigninAccessPoint.WEB_SIGNIN)
+                        // Recorded when the account is registered for user policy.
+                        .expectNoRecords(
+                                "Signin.Android.AccountManagementAcceptedBeforeUserPolicyFetch")
+                        .build();
+
+        SigninManager.SignInCallback callback = mock(SigninManager.SignInCallback.class);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mSigninManager.signin(
+                                TestAccounts.MANAGED_ACCOUNT,
+                                SigninAccessPoint.WEB_SIGNIN,
+                                callback));
+
+        verify(callback).onSignInAborted();
+        verify(callback, never()).onSignInComplete();
+        histogramWatcher.assertExpected();
+        assertNull(mSigninTestRule.getPrimaryAccount());
+
+        // No sign-in was left in progress.
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    UserPrefs.get(mActivityTestRule.getProfile(false))
+                            .setBoolean(Pref.SIGNIN_ALLOWED, true);
+                    assertTrue(mSigninManager.isSigninAllowed());
+                });
+    }
+
+    @Test
+    @MediumTest
+    public void testSigninAbortsWhenAlreadySignedIn() {
+        mSigninTestRule.addAccountThenSignin(TestAccounts.ACCOUNT1);
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT2);
+        HistogramWatcher histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Signin.SigninAbortedAccessPoint", SigninAccessPoint.WEB_SIGNIN);
+        SigninManagerImpl.Natives natives = SigninManagerImplJni.get();
+        SigninManagerImplJni.setInstanceForTesting(mNativeMock);
+
+        SigninManager.SignInCallback callback = mock(SigninManager.SignInCallback.class);
+        try {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () ->
+                            mSigninManager.signin(
+                                    TestAccounts.ACCOUNT2, SigninAccessPoint.WEB_SIGNIN, callback));
+        } finally {
+            SigninManagerImplJni.setInstanceForTesting(natives);
+        }
+
+        verify(callback).onSignInAborted();
+        verify(callback, never()).onSignInComplete();
+        histogramWatcher.assertExpected();
+        // No user policy was fetched for the new account, and the signed-in account's user policy
+        // was left in place.
+        verify(mNativeMock, never()).fetchAndApplyCloudPolicy(anyLong(), any(), any());
+        verify(mNativeMock, never()).stopApplyingCloudPolicy(anyLong());
+        assertEquals(TestAccounts.ACCOUNT1.getId(), mSigninTestRule.getPrimaryAccount().getId());
+    }
+
+    @Test
+    @MediumTest
+    @Feature("Multi-Profile")
+    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
+    public void testSigninAbortedAfterPolicyFetchStopsApplyingCloudPolicy() {
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    var storage = new FakeProfileAttributesStorage();
+                    storage.setPrimaryAccountIds(List.of(TestAccounts.ACCOUNT1.getId()));
+                    ProfileAttributesStorage.setInstanceForTesting(storage);
+                });
+        SigninManagerImpl.Natives natives = SigninManagerImplJni.get();
+        SigninManagerImplJni.setInstanceForTesting(mNativeMock);
+
+        SigninManager.SignInCallback callback = mock(SigninManager.SignInCallback.class);
+        ArgumentCaptor<Runnable> policyCallback = ArgumentCaptor.forClass(Runnable.class);
+        try {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () ->
+                            mSigninManager.signin(
+                                    TestAccounts.ACCOUNT1, SigninAccessPoint.WEB_SIGNIN, callback));
+            verify(mNativeMock)
+                    .fetchAndApplyCloudPolicy(anyLong(), any(), policyCallback.capture());
+            // The account is the primary account of another profile, so sign-in aborts once the
+            // policy step finishes.
+            ThreadUtils.runOnUiThreadBlocking(policyCallback.getValue());
+        } finally {
+            SigninManagerImplJni.setInstanceForTesting(natives);
+        }
+
+        verify(callback).onSignInAborted();
+        verify(callback, never()).onSignInComplete();
+        verify(mNativeMock).stopApplyingCloudPolicy(anyLong());
+        assertNull(mSigninTestRule.getPrimaryAccount());
+    }
+
+    @Test
+    @MediumTest
+    public void testSigninAbortsWhenGooglePlayServicesMissing() {
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
+        mExternalAuthUtils.setGooglePlayServicesMissing(true);
+
+        SigninManager.SignInCallback callback = mock(SigninManager.SignInCallback.class);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mSigninManager.signin(
+                                TestAccounts.ACCOUNT1, SigninAccessPoint.WEB_SIGNIN, callback));
+
+        verify(callback).onSignInAborted();
+        verify(callback, never()).onSignInComplete();
+        assertNull(mSigninTestRule.getPrimaryAccount());
+    }
+
+    @Test
+    @MediumTest
+    public void testConcurrentSigninThrows() {
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT2);
+        SigninManagerImpl.Natives natives = SigninManagerImplJni.get();
+        // The mock doesn't run the policy callback, so the first sign-in stays in progress.
+        SigninManagerImplJni.setInstanceForTesting(mNativeMock);
+
+        SigninManager.SignInCallback firstCallback = mock(SigninManager.SignInCallback.class);
+        SigninManager.SignInCallback secondCallback = mock(SigninManager.SignInCallback.class);
+        ArgumentCaptor<Runnable> policyCallback = ArgumentCaptor.forClass(Runnable.class);
+        try {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        mSigninManager.signin(
+                                TestAccounts.ACCOUNT1, SigninAccessPoint.WEB_SIGNIN, firstCallback);
+                        assertThrows(
+                                IllegalStateException.class,
+                                () ->
+                                        mSigninManager.signin(
+                                                TestAccounts.ACCOUNT2,
+                                                SigninAccessPoint.WEB_SIGNIN,
+                                                secondCallback));
+                    });
+            verify(mNativeMock)
+                    .fetchAndApplyCloudPolicy(anyLong(), any(), policyCallback.capture());
+        } finally {
+            SigninManagerImplJni.setInstanceForTesting(natives);
+        }
+        verifyNoInteractions(secondCallback);
+
+        // The first sign-in is unaffected and completes once its policy step finishes.
+        ThreadUtils.runOnUiThreadBlocking(policyCallback.getValue());
+        verify(firstCallback).onSignInComplete();
+        assertEquals(TestAccounts.ACCOUNT1.getId(), mSigninTestRule.getPrimaryAccount().getId());
     }
 
     @Test
@@ -737,6 +905,193 @@ public class SigninManagerImplTest {
 
     @Test
     @MediumTest
+    @EnableFeatures(SigninFeatures.SUPPORT_RESTRICT_SIGNIN_TO_PATTERN_POLICY)
+    public void testPrimaryAccountEligibility() {
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
+        mSigninTestRule.addAccount(TestAccounts.MANAGED_ACCOUNT);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    // Without a pattern, every account is eligible, even if unknown.
+                    assertFalse(mSigninManager.isPrimaryAccountEligibilityRestrictedByPolicy());
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT1.getId()));
+                    assertNull(
+                            mIdentityManager.findExtendedAccountInfoByAccountId(
+                                    TestAccounts.ACCOUNT2.getId()));
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT2.getId()));
+
+                    // With a pattern, only matching known accounts are eligible.
+                    LocalStatePrefs.get()
+                            .setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@example\\.com");
+                    assertTrue(mSigninManager.isPrimaryAccountEligibilityRestrictedByPolicy());
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.MANAGED_ACCOUNT.getId()));
+                    assertEquals(
+                            PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT1.getId()));
+                    assertEquals(
+                            PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT2.getId()));
+
+                    // Unknown accounts aren't eligible even under a catch-all pattern.
+                    LocalStatePrefs.get().setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*");
+                    assertEquals(
+                            PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT2.getId()));
+
+                    // An invalid pattern blocks even known accounts.
+                    LocalStatePrefs.get().setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, "[");
+                    assertEquals(
+                            PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.MANAGED_ACCOUNT.getId()));
+                });
+
+        // A previously eligible account stops being eligible once removed from IdentityManager.
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        LocalStatePrefs.get()
+                                .setString(
+                                        Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@example\\.com"));
+        mSigninTestRule.removeAccount(TestAccounts.MANAGED_ACCOUNT.getId());
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    assertNull(
+                            mIdentityManager.findExtendedAccountInfoByAccountId(
+                                    TestAccounts.MANAGED_ACCOUNT.getId()));
+                    assertEquals(
+                            PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.MANAGED_ACCOUNT.getId()));
+
+                    LocalStatePrefs.get().clearPref(Pref.GOOGLE_SERVICES_USERNAME_PATTERN);
+                    assertFalse(mSigninManager.isPrimaryAccountEligibilityRestrictedByPolicy());
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.MANAGED_ACCOUNT.getId()));
+                });
+    }
+
+    @Test
+    @MediumTest
+    @DisableFeatures(SigninFeatures.SUPPORT_RESTRICT_SIGNIN_TO_PATTERN_POLICY)
+    public void testPrimaryAccountEligibility_featureDisabled() {
+        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    LocalStatePrefs.get()
+                            .setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@example\\.com");
+                    assertFalse(mSigninManager.isPrimaryAccountEligibilityRestrictedByPolicy());
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT1.getId()));
+                    assertNull(
+                            mIdentityManager.findExtendedAccountInfoByAccountId(
+                                    TestAccounts.ACCOUNT2.getId()));
+                    assertEquals(
+                            PrimaryAccountEligibility.ELIGIBLE,
+                            mSigninManager.getPrimaryAccountEligibility(
+                                    TestAccounts.ACCOUNT2.getId()));
+                });
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.SUPPORT_RESTRICT_SIGNIN_TO_PATTERN_POLICY)
+    public void testSignInStateObserverCalledOnUsernamePatternChange() {
+        mSigninTestRule.addAccount(TestAccounts.MANAGED_ACCOUNT);
+        final List<Boolean> restrictedStatesObserved = new ArrayList<>();
+        final List<Integer> eligibilitiesObserved = new ArrayList<>();
+        // Each call adds one entry to both lists, so the lists also show how often the observer
+        // was called. mSignInStateObserver isn't stubbed for this, because SigninManager calls it
+        // from tasks posted to the UI thread, and such a call can race with the stubbing.
+        final SigninManager.SignInStateObserver observer =
+                new SigninManager.SignInStateObserver() {
+                    @Override
+                    public void onPrimaryAccountEligibilityChanged() {
+                        restrictedStatesObserved.add(
+                                mSigninManager.isPrimaryAccountEligibilityRestrictedByPolicy());
+                        eligibilitiesObserved.add(
+                                mSigninManager.getPrimaryAccountEligibility(
+                                        TestAccounts.MANAGED_ACCOUNT.getId()));
+                    }
+                };
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    mSigninManager.addSignInStateObserver(observer);
+
+                    LocalStatePrefs.get()
+                            .setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@example\\.com");
+                    assertEquals(List.of(true), restrictedStatesObserved);
+                    assertEquals(
+                            List.of(PrimaryAccountEligibility.ELIGIBLE), eligibilitiesObserved);
+
+                    // A change from one pattern to another also notifies the observer.
+                    LocalStatePrefs.get()
+                            .setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@other\\.com");
+                    assertEquals(List.of(true, true), restrictedStatesObserved);
+                    assertEquals(
+                            List.of(
+                                    PrimaryAccountEligibility.ELIGIBLE,
+                                    PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY),
+                            eligibilitiesObserved);
+
+                    LocalStatePrefs.get().clearPref(Pref.GOOGLE_SERVICES_USERNAME_PATTERN);
+                    assertEquals(List.of(true, true, false), restrictedStatesObserved);
+                    assertEquals(
+                            List.of(
+                                    PrimaryAccountEligibility.ELIGIBLE,
+                                    PrimaryAccountEligibility.NOT_ALLOWED_BY_POLICY,
+                                    PrimaryAccountEligibility.ELIGIBLE),
+                            eligibilitiesObserved);
+
+                    mSigninManager.removeSignInStateObserver(observer);
+                });
+    }
+
+    @Test
+    @MediumTest
+    @DisableFeatures(SigninFeatures.SUPPORT_RESTRICT_SIGNIN_TO_PATTERN_POLICY)
+    public void testSignInStateObserverNotCalledOnUsernamePatternChange_featureDisabled() {
+        final AtomicInteger eligibilityChangeCount = new AtomicInteger();
+        final SigninManager.SignInStateObserver observer =
+                new SigninManager.SignInStateObserver() {
+                    @Override
+                    public void onPrimaryAccountEligibilityChanged() {
+                        eligibilityChangeCount.incrementAndGet();
+                    }
+                };
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    mSigninManager.addSignInStateObserver(observer);
+
+                    LocalStatePrefs.get()
+                            .setString(Pref.GOOGLE_SERVICES_USERNAME_PATTERN, ".*@example\\.com");
+                    assertEquals(0, eligibilityChangeCount.get());
+
+                    mSigninManager.removeSignInStateObserver(observer);
+                });
+    }
+
+    @Test
+    @MediumTest
     @SigninTestRule.BlockGetAccounts
     @EnableFeatures(SigninFeatures.MAKE_IDENTITY_MANAGER_SOURCE_OF_ACCOUNTS)
     public void testAccountFetchFailedSetsRefreshTokensLoadingFailed() {
@@ -821,7 +1176,7 @@ public class SigninManagerImplTest {
 
     private BookmarkId addBookmark(String title, GURL url) {
         BookmarkTestUtil.readPartnerBookmarks(mActivityTestRule.getActivityTestRule());
-        BookmarkTestUtil.waitForBookmarkModelLoaded();
+        BookmarkTestUtil.waitForBookmarkModelLoaded(mBookmarkModel);
         return ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         mBookmarkModel.addBookmark(

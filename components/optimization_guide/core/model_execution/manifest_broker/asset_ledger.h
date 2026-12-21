@@ -47,7 +47,8 @@ class AssetLedger {
     kRegistered,
     // ManifestAssetManagerDelegate::RequestUpdate called, actively downloading.
     kOnDemandDownloading,
-    // Component is fully downloaded and verified.
+    // Component is fully downloaded and verified; `install_dir_` and `version_`
+    // are always populated in this state.
     kReady,
     // ManifestAssetManagerDelegate::Uninstall called, waiting for completion.
     kUninstalling,
@@ -100,9 +101,6 @@ class AssetLedger {
     // Whether `requested_version_` holds a real version string rather than
     // being empty or holding the "uninstalling" cleanup sentinel.
     bool HasValidRequestedVersion() const;
-    // Whether the component is in a settled state where the factory should be
-    // notified of its current `AssetState`.
-    bool ShouldNotifyFactory() const;
     // Returns an AssetState for whether we have the target_version.
     ManifestSolutionFactory::AssetState AsAssetState(
         const std::string& target_version) const;
@@ -136,14 +134,13 @@ class AssetLedger {
     void SetBaseModel(OnDeviceBaseModel base_model);
 
     // ComponentState transitions methods:
-    // Resets the context after the component was uninstalled (or unregistered by
-    // the component updater). A registration in flight is left to complete.
+    // Resets the context after the component was uninstalled (or unregistered
+    // by the component updater). A registration in flight is left to complete.
     // Returns whether `install_state_` transitioned out of `kInstalled`.
     bool SetUninstallComplete();
     void SetRegistering(const std::string& target_version);
     void SetRegistered();
     void SetOnDemandDownloading();
-    void SetReadySoon();
     ModelInstallState SetReady(const base::FilePath& install_dir,
                                const base::Version& version);
     void SetUninstalling(Manifest::UninstallReason reason);
@@ -155,13 +152,15 @@ class AssetLedger {
     OnDeviceBaseModel base_model_ = OnDeviceBaseModel::kUnknown;
     std::string requested_version_;
     ModelInstallState install_state_ = ModelInstallState::kNeverInstalled;
+    // Whether an in-progress or interrupted uninstall (when
+    // `requested_version_ == "uninstalling"`) should transition
+    // `install_state_` to `kUninstalledObsolete` upon completion.
+    bool pending_uninstall_obsolete_ = false;
 
     // Transient state (in memory)
     ComponentState state_ = ComponentState::kNotRegistered;
     std::optional<base::FilePath> install_dir_;
     std::optional<base::Version> version_;
-    Manifest::UninstallReason uninstall_reason_ =
-        Manifest::UninstallReason::kUnknown;
     // Bitmask of `ManifestAssetManager::RegistrationMode` values logged since
     // the last `SetRegistering()` to prevent duplicate histogram emissions
     // across retries or `UpdateRegistrations()` passes.
@@ -193,8 +192,25 @@ class AssetLedger {
   // Flush the contexts for the given public keys to prefs.
   void SaveContexts(const std::vector<std::string>& public_keys);
 
+  // Ensures the ledger tracks all on-demand components in `manifest` and
+  // persists updated asset IDs and base models for contexts with existing
+  // install/cleanup state.
+  void TrackAssets(const Manifest& manifest);
+
   static ModelInstallState GetModelInstallState(const PrefService& local_state,
                                                 OnDeviceBaseModel model);
+
+  // Returns whether any asset in `kManifestAssetLedger` is currently installed
+  // and not in the process of uninstalling. Ignores legacy download timestamps,
+  // which are never cleared after uninstall.
+  static bool HasAnyInstalledModel(const PrefService& local_state);
+
+  // Returns whether the client currently has or previously had an on-device
+  // model installed (via either `kManifestAssetLedger` or the legacy
+  // `kLastTimeEligibleForOnDeviceModelDownload` pref). Retaining previously
+  // uninstalled entries keeps opted-out clients in install-exposed metric
+  // slices after disabling the setting triggers uninstall.
+  static bool HasEverInstalledModel(const PrefService& local_state);
 
  private:
   ComponentContext* GetContextImpl(const std::string& public_key,

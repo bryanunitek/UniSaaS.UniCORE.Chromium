@@ -22,7 +22,7 @@ import type {BigBuffer} from '//resources/mojo/mojo/public/mojom/base/big_buffer
 import type {UnguessableToken} from '//resources/mojo/mojo/public/mojom/base/unguessable_token.mojom-webui.js';
 import type {Url} from '//resources/mojo/url/mojom/url.mojom-webui.js';
 
-import {ComposeboxFile, ComposeboxFileValidationError, ComposeboxInputModel, ContextType, ContextualSearchInputStateDeletionType, FILE_VALIDATION_ERRORS_MAP, getFileMimeType, getLoadTimeBoolean, getLoadTimeInteger, hasAllowedInputs, isContextUploadStatusTerminal, isHeifImage, isValidTabId, mapUploadErrorToProcessFilesError, ProcessFilesError, recordBoolean, recordContextAdditionMethod, recordContextualElementClickedMetric, recordEnumerationValue, recordInputTypeShown, recordModelModeSelection, recordModelModeShown, recordRichImageSuggestClicked, recordSingleTabMenuItemAction, recordToolModeSelection, recordToolModeShown, recordUserAction, SingleTabMenuItemAction, SingleTabType, SubmitButtonIconType, TabSuggestionsState, VoiceSearchAction} from './common.js';
+import {ComposeboxFile, ComposeboxFileValidationError, ComposeboxInputModel, ContextType, ContextualSearchInputStateDeletionType, FILE_VALIDATION_ERRORS_MAP, getFileMimeType, getLoadTimeBoolean, getLoadTimeInteger, hasAllowedInputs, isContextUploadStatusTerminal, isHeifImage, isValidTabId, mapUploadErrorToProcessFilesError, ProcessFilesError, recordBoolean, recordContextAdditionMethod, recordContextualElementClickedMetric, recordEnumerationValue, recordInputTypeShown, recordModelModeSelection, recordModelModeShown, recordRichImageSuggestClicked, recordSingleTabMenuItemAction, recordToolModeSelection, recordToolModeShown, recordUserAction, SingleTabMenuItemAction, SingleTabType, SubmitButtonIconType, TabSuggestionsState} from './common.js';
 import type {BrowserFileUpload, ComposeboxFuseboxActionRequest, ComposeboxState, ContextualUpload, DriveUpload, TabUpload} from './common.js';
 import type {PageHandlerRemote} from './composebox.mojom-webui.js';
 import {AimButtonMode} from './composebox_aim_button.js';
@@ -99,8 +99,8 @@ export const ComposeboxEmbedderMixin =
               type: Boolean,
             },
             showMenuOnClick: {type: Boolean},
+            unboundedMenuEnabled: {type: Boolean},
             submitButtonIconType: {type: String},
-            isCanvasQuerySubmitted: {type: Boolean},
             canSubmitFilesAndInput: {
               type: Boolean,
               reflect: true,
@@ -236,7 +236,7 @@ export const ComposeboxEmbedderMixin =
         accessor showContextMenuDescription: boolean =
             this.contextMenuDescriptionEnabled;
         accessor showMenuOnClick: boolean = true;
-        accessor isCanvasQuerySubmitted: boolean = false;
+        accessor unboundedMenuEnabled: boolean = false;
         accessor recentTabId: number|null = null;
         // If voice search error scrim is showing:
         accessor hasVoiceSearchError: boolean = false;
@@ -255,9 +255,6 @@ export const ComposeboxEmbedderMixin =
         accessor willFulfillInAim: boolean = !this.dynamicAimFulfillmentEnabled;
 
         browserTabContextAdded: boolean = false;
-        pendingAutomaticActiveTabUrl: string = '';
-        pendingAutomaticActiveTabTitle: string = '';
-        automaticActiveTab: ComposeboxFile|null = null;
         earlyTerminalUploads: Map<UnguessableToken, ContextUploadStatus> =
             new Map();
         dragAndDropEnabled: boolean =
@@ -460,15 +457,7 @@ export const ComposeboxEmbedderMixin =
                     this.smartTabSharingUpdateGeneration_++;
                     this.smartTabSharingActive = active;
                     if (this.smartTabSharingVisible && !active) {
-                      this.addedTabsIds = this.automaticActiveTab?.tabId ?
-                          new Map([[
-                            this.automaticActiveTab.tabId,
-                            this.automaticActiveTab.uuid,
-                          ]]) :
-                          new Map();
-                      if (this.shouldResetRestoredTabs()) {
-                        this.resetRestoredTabs();
-                      }
+                      this.onSmartTabSharingDeactivated();
                     }
                   });
           this.searchboxListenerIds.push(listenerId);
@@ -1399,11 +1388,11 @@ export const ComposeboxEmbedderMixin =
           this.inputPlaceholder = this.getDefaultComposePlaceholder_();
         }
 
-        isTogglingOff(tool: ToolMode): boolean {
+        isTogglingOff(tool: number): boolean {
           return this.inputState?.activeTool === tool;
         }
 
-        onToolClick(e: CustomEvent<{toolMode: ToolMode}>) {
+        onToolClick(e: CustomEvent<{toolMode: number}>) {
           if (!this.isTogglingOff(e.detail.toolMode)) {
             recordToolModeSelection(
                 e.detail.toolMode, this.composeboxSource, 'AimPopup');
@@ -1411,7 +1400,7 @@ export const ComposeboxEmbedderMixin =
           this.handleToolClick(e.detail.toolMode);
         }
 
-        handleToolClick(tool: ToolMode, allowToggleOff: boolean = true) {
+        handleToolClick(tool: number, allowToggleOff: boolean = true) {
           const isTogglingOff = allowToggleOff && this.isTogglingOff(tool);
 
           const newToolMode = isTogglingOff ? ToolMode.kUnspecified : tool;
@@ -1433,7 +1422,7 @@ export const ComposeboxEmbedderMixin =
           }
           this.handleToolModeUpdate(newToolMode);
         }
-        handleToolModeUpdate(newTool: ToolMode, isSetByAim: boolean = false) {
+        handleToolModeUpdate(newTool: number, isSetByAim: boolean = false) {
           // If it is canvas added/removed, browser process will notify
           // AIM webpage (client side) so it can respond to these changes.
           // Server is not notified of these changes; side effects are local.
@@ -1442,32 +1431,36 @@ export const ComposeboxEmbedderMixin =
           this.updateInputPlaceholder();
         }
 
-        onModelClick(e: CustomEvent<{model: ModelMode}>) {
+        onModelClick(e: CustomEvent<{model: number}>) {
           recordModelModeSelection(
               e.detail.model, this.composeboxSource, 'AimPopup');
           this.selectModelMode(e.detail.model);
         }
 
         // Records and applies a tool the user selected.
-        selectToolMode(tool: ToolMode) {
+        selectToolMode(tool: number) {
           this.getSearchboxHandler().recordToolSelectionAction(tool);
           this.handleToolModeUpdate(tool);
         }
 
         // Records and applies a model the user selected.
-        selectModelMode(model: ModelMode) {
+        selectModelMode(model: number) {
           this.getSearchboxHandler().recordModelSelectionAction(model);
           this.getSearchboxHandler().setActiveModelMode(
               model, /*isSetByAim=*/ false);
           this.updateInputPlaceholder();
         }
 
-        onOpenImageUpload() {
+        onContextMenuEntrypointClick(_e?: CustomEvent<{
+          anchorRect?: {x: number, y: number, width: number, height: number},
+        }>) {}
+
+        onOpenImageUpload(_e?: Event) {
           recordContextualElementClickedMetric(
               this.composeboxSource, 'AimPopup', ContextType.IMAGE);
         }
 
-        onOpenFileUpload() {
+        onOpenFileUpload(_e?: Event) {
           recordContextualElementClickedMetric(
               this.composeboxSource, 'AimPopup', ContextType.FILE);
         }
@@ -1507,23 +1500,22 @@ export const ComposeboxEmbedderMixin =
           // </if>
         }
 
-        clearContextForSmartTabSharingActive() {
-          this.clearManualTabs();
-          if (this.automaticActiveTab) {
-            const uuid = this.automaticActiveTab.uuid;
-            this.automaticActiveTab = null;
-            this.pendingAutomaticActiveTabUrl = '';
-            this.pendingAutomaticActiveTabTitle = '';
-            this.deleteFile(uuid, /*fromUserAction=*/ false);
+        onSmartTabSharingDeactivated() {
+          this.addedTabsIds = new Map();
+          if (this.shouldResetRestoredTabs()) {
+            this.resetRestoredTabs();
           }
         }
 
-        clearManualTabs() {
+        clearContextForSmartTabSharingActive() {
+          this.clearManualTabs();
+        }
+
+        clearManualTabs(excludedUuid?: UnguessableToken) {
           const fileMap = new Map(this.files);
           for (const [uuid, file] of fileMap.entries()) {
             if ((file.type === 'tab' || !!file.tabId) &&
-                (!this.automaticActiveTab ||
-                 file.uuid !== this.automaticActiveTab.uuid)) {
+                uuid !== excludedUuid) {
               this.deleteFile(uuid, /*fromUserAction=*/ false);
             }
           }
@@ -1626,7 +1618,7 @@ export const ComposeboxEmbedderMixin =
         }
 
         async addTabContextHandleCallback(
-            tabUpload: TabUpload, _replaceAutoActiveTabToken: boolean = false,
+            tabUpload: TabUpload,
             onBeforeUpdateFiles?: (attachment: ComposeboxFile) =>
                 void): Promise<ComposeboxFile|null> {
           if (tabUpload.origin !== TabAttachmentSource.kAutoActive) {
@@ -1886,15 +1878,13 @@ export const ComposeboxEmbedderMixin =
                 if (file.origin === TabAttachmentSource.kContextMenu) {
                   this.keepMenuOpenForMultiSelection();
                 }
-                this.addTabContextHandleCallback(
-                    {
-                      tabId: file.tabId,
-                      title: file.title,
-                      url: file.url,
-                      delayUpload: file.delayUpload,
-                      origin: file.origin,
-                    },
-                    /*replaceAutoActiveTabToken=*/ false);
+                this.addTabContextHandleCallback({
+                  tabId: file.tabId,
+                  title: file.title,
+                  url: file.url,
+                  delayUpload: file.delayUpload,
+                  origin: file.origin,
+                });
               } else if ('mimeType' in file) {
                 driveUploads.push(file);
               } else if (isBrowserFileUpload(file)) {
@@ -1989,14 +1979,14 @@ export const ComposeboxEmbedderMixin =
             });
 
             const {allowedTools, disabledTools} = this.inputState;
-            allowedTools.forEach((tool: ToolMode) => {
+            allowedTools.forEach((tool: number) => {
               if (!disabledTools.includes(tool)) {
                 recordToolModeShown(tool, this.composeboxSource, 'AimPopup');
               }
             });
 
             const {allowedModels, disabledModels} = this.inputState;
-            allowedModels.forEach((model: ModelMode) => {
+            allowedModels.forEach((model: number) => {
               if (!disabledModels.includes(model)) {
                 recordModelModeShown(model, this.composeboxSource, 'AimPopup');
               }
@@ -2011,14 +2001,15 @@ export const ComposeboxEmbedderMixin =
           this.inVoiceSearchMode = true;
           this.hasVoiceSearchError = false;
           this.animationState = GlowAnimationState.LISTENING;
-          this.fire('voice-search-action', {value: VoiceSearchAction.ACTIVATE});
-          // For contextual tasks composebox voice metrics.
-          this.fire('composebox-voice-search-start');
+          this.onVoiceSearchStarted();
           this.shadowRoot
               ?.querySelector<ComposeboxVoiceSearchElement>(
                   'cr-composebox-voice-search')
               ?.start();
         }
+
+        // Overridable hook called when voice search starts.
+        onVoiceSearchStarted() {}
 
         onFileChange(e: CustomEvent<{files: FileList}>) {
           this.processFiles(e.detail.files);
@@ -2179,18 +2170,16 @@ export const ComposeboxEmbedderMixin =
         }
 
         deleteFileContext(
-            uuidToDelete: UnguessableToken,
-            fromAutoSuggestedChip: boolean = false) {
+            uuidToDelete: UnguessableToken, _fromUserAction?: boolean) {
           this.attachedContext =
               new Map([...this.attachedContext.entries()].filter(
                   ([uuid, _]) => uuid !== uuidToDelete));
           this.getSearchboxHandler().deleteContext(
-              uuidToDelete, fromAutoSuggestedChip);
+              uuidToDelete, /*fromAutoSuggestedChip=*/ false);
         }
 
-        deleteFile(
-            uuidToDelete: UnguessableToken, fromUserAction?: boolean,
-            fromAutoSuggestedChip: boolean = false): ComposeboxFile|null {
+        deleteFile(uuidToDelete: UnguessableToken, fromUserAction?: boolean):
+            ComposeboxFile|null {
           const file =
               uuidToDelete ? this.attachedContext.get(uuidToDelete) : null;
 
@@ -2222,7 +2211,7 @@ export const ComposeboxEmbedderMixin =
             recordUserAction(userActionName);
           }
 
-          this.deleteFileContext(uuidToDelete, fromAutoSuggestedChip);
+          this.deleteFileContext(uuidToDelete, fromUserAction);
           this.focusInput();
           return file;
         }
@@ -2240,35 +2229,6 @@ export const ComposeboxEmbedderMixin =
           this.activeQueryId = -1;
           this.lastQueriedInput = '';
           this.getDropdownElement().unselect();
-        }
-
-        clearInputsForNewThread() {
-          this.clearInput();
-          this.getInputElement().resetHeight();
-          this.resetModes();
-          this.resetSmartComposeStats();
-
-          // Delete all manually added files/tabs, keeping the auto-suggested
-          // tab.
-          const fileMap = new Map(this.files);
-          for (const [uuid, file] of fileMap.entries()) {
-            if (!this.automaticActiveTab ||
-                file.uuid !== this.automaticActiveTab.uuid) {
-              this.deleteFile(uuid, /*fromUserAction=*/ false);
-            }
-          }
-
-          // Restored tabs are the tabs submitted in the previous thread. A new
-          // thread starts with no submitted context, so drop them regardless of
-          // `shouldResetRestoredTabs()`.
-          const hadRestoredTabs = this.aimThreadRestoredTabs.length > 0;
-          this.resetRestoredTabs();
-          if (hadRestoredTabs &&
-              this.tabSuggestionsState === TabSuggestionsState.LOADED) {
-            // Restored tabs are merged into (and deduped against) the tab
-            // suggestions, so recompute them without the stale entries.
-            this.refreshTabSuggestions(/*forceRefresh=*/ true);
-          }
         }
 
         clearAllInputs(
@@ -2442,7 +2402,7 @@ export const ComposeboxEmbedderMixin =
         // Returns the default model if one should be selected: always without
         // dynamic AIM fulfillment, otherwise only to enter AI Mode (e.g. from
         // the AI Mode button).
-        private getDefaultModel_(enterAimMode: boolean = false): ModelMode {
+        private getDefaultModel_(enterAimMode: boolean = false): number {
           if (!this.dynamicAimFulfillmentEnabled || enterAimMode) {
             if (this.inputState && this.inputState.allowedModels.length > 0) {
               return this.inputState.allowedModels[0]!;
@@ -2462,9 +2422,9 @@ export const ComposeboxEmbedderMixin =
         // Re-applies the active model, or selects the default if one should be
         // auto-selected (not with dynamic AIM fulfillment).
         setDefaultModel() {
-          const model = (this.inputState?.activeModel &&
-                         (this.inputState.activeModel as ModelMode) !==
-                             ModelMode.kUnspecified) ?
+          const model =
+              (this.inputState?.activeModel &&
+               this.inputState.activeModel !== ModelMode.kUnspecified) ?
               this.inputState.activeModel :
               this.getDefaultModel_();
           if (model !== ModelMode.kUnspecified) {
@@ -3343,6 +3303,10 @@ export const ComposeboxEmbedderMixin =
           this.clearVoicePermissionPromptState_();
         }
 
+        // Overridable hook called right before a transcribed voice query is
+        // submitted.
+        onVoiceSearchQuerySubmitted() {}
+
         onVoiceSearchFinalResult(e: CustomEvent<string>) {
           e.stopPropagation();
           this.voiceSearchEndCleanup();
@@ -3352,14 +3316,7 @@ export const ComposeboxEmbedderMixin =
             this.input = e.detail;
             return;
           }
-          // For contextual tasks composebox voice metrics.
-          // TODO(crbug.com/466412331): Don't only fire this for composebox,
-          // this should be recorded for all.
-          this.fire('composebox-voice-search-transcription-success');
-          // TODO(crbug.com/466412331): Remove, only recorded for the NTP.
-          this.fire(
-              'voice-search-action',
-              {value: VoiceSearchAction.QUERY_SUBMITTED});
+          this.onVoiceSearchQuerySubmitted();
           this.input = e.detail;
           const metricName = `ContextualSearch.UserAction.SubmitVoiceQuery.${
               this.composeboxSource}`;
@@ -3372,26 +3329,13 @@ export const ComposeboxEmbedderMixin =
           this.submitCleanup();
         }
 
-        onVoiceSearchCancel(e: CustomEvent<boolean>) {
-          // If closing was the user canceling voice search:
-          if (e.detail) {
-            // For contextual tasks composebox voice metrics.
-            this.fire('composebox-voice-search-user-canceled');
-          }
+        onVoiceSearchCancel(_e: CustomEvent<boolean>) {
           this.voiceSearchEndCleanup();
           this.receivedSpeech = false;
         }
 
         onVoiceSearchError(e: CustomEvent<boolean>) {
           this.hasVoiceSearchError = !e.detail;
-          // For contextual tasks composebox voice metrics:
-          if (e.detail) {
-            // An error that canceled voice search.
-            this.fire('composebox-voice-search-error-and-canceled');
-          } else {
-            // An error that did not cancel voice search.
-            this.fire('composebox-voice-search-error');
-          }
           // Do not call `voiceSearchEndCleanup()` here since
           // error scrim should stay open, or close itself based on timer.
           // When scrim does that, it will call `onVoiceSearchCancel` in this
@@ -3558,7 +3502,7 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   contextMenuDescriptionEnabled: boolean;
   showContextMenuDescription: boolean;
   showMenuOnClick: boolean;
-  isCanvasQuerySubmitted: boolean;
+  unboundedMenuEnabled: boolean;
   browserTabContextAdded: boolean;
   readonly pendingUploads: Set<UnguessableToken>;
   earlyTerminalUploads: Map<UnguessableToken, ContextUploadStatus>;
@@ -3635,20 +3579,16 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   dynamicAimFulfillmentEnabled: boolean;
   willFulfillInAim: boolean;
   updateComplete: Promise<boolean>;
-  pendingAutomaticActiveTabUrl: string;
-  pendingAutomaticActiveTabTitle: string;
-  automaticActiveTab: ComposeboxFile|null;
+  onSmartTabSharingDeactivated(): void;
   clearContextForSmartTabSharingActive(): void;
-  clearManualTabs(): void;
+  clearManualTabs(excludedUuid?: UnguessableToken): void;
 
   // Embedder-provided methods for DOM and Mojo access
   updateInputPlaceholder(): void;
-  // TODO(crbug.com/486705728): Remove fromAutoSuggestedChip usages.
-  deleteFile(
-      uuidToDelete: UnguessableToken, fromUserAction?: boolean,
-      fromAutoSuggestedChip?: boolean): ComposeboxFile|null;
-  deleteFileContext(
-      uuidToDelete: UnguessableToken, fromAutoSuggestedChip?: boolean): void;
+  deleteFile(uuidToDelete: UnguessableToken, fromUserAction?: boolean):
+      ComposeboxFile|null;
+  deleteFileContext(uuidToDelete: UnguessableToken, fromUserAction?: boolean):
+      void;
   closeMenu(): void;
   closeComposebox(afterSubmit?: boolean): void;
   submitQuery(e?: KeyboardEvent|MouseEvent): void;
@@ -3667,7 +3607,7 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   shouldHandleSuggestionFuseboxActions(): boolean;
   shouldWaitForDelayedTabContext(): boolean;
   addTabContextHandleCallback(
-      tabUpload: TabUpload, replaceAutoActiveTabToken?: boolean,
+      tabUpload: TabUpload,
       onBeforeUpdateFiles?: (attachment: ComposeboxFile) => void):
       Promise<ComposeboxFile|null>;
   getFilteredCarouselFiles(): ComposeboxFile[];
@@ -3695,10 +3635,12 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   onContextMenuOpened(): void;
   onRequestTabSuggestionsLoad(): void;
   onVoiceSearchButtonClick(): void;
+  onVoiceSearchStarted(): void;
   onVoicePermissionChanged(e: CustomEvent<VoicePermissionPromptState>): void;
   onFileContextAdded(file: ComposeboxFile): void;
   addFileContextForTesting(file: ComposeboxFile): void;
   voiceSearchEndCleanup(): void;
+  onVoiceSearchQuerySubmitted(): void;
   onVoiceSearchFinalResult(e: CustomEvent<string>): void;
   onVoiceSearchCancel(e: CustomEvent<boolean>): void;
   onVoiceSearchError(e: CustomEvent<boolean>): void;
@@ -3725,15 +3667,18 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   onRecordingStopped(e: CustomEvent<string>): void;
   onKeydown(e: KeyboardEvent): void;
   handleEscapeKeyLogic(): void;
-  isTogglingOff(tool: ToolMode): boolean;
-  onToolClick(e: CustomEvent<{toolMode: ToolMode}>): void;
-  handleToolClick(tool: ToolMode, allowToggleOff?: boolean): void;
-  handleToolModeUpdate(newTool: ToolMode, isSetByAim?: boolean): void;
-  onModelClick(e: CustomEvent<{model: ModelMode}>): void;
-  selectToolMode(tool: ToolMode): void;
-  selectModelMode(model: ModelMode): void;
-  onOpenImageUpload(): void;
-  onOpenFileUpload(): void;
+  isTogglingOff(tool: number): boolean;
+  onToolClick(e: CustomEvent<{toolMode: number}>): void;
+  handleToolClick(tool: number, allowToggleOff?: boolean): void;
+  handleToolModeUpdate(newTool: number, isSetByAim?: boolean): void;
+  onModelClick(e: CustomEvent<{model: number}>): void;
+  selectToolMode(tool: number): void;
+  selectModelMode(model: number): void;
+  onContextMenuEntrypointClick(e?: CustomEvent<{
+    anchorRect?: {x: number, y: number, width: number, height: number},
+  }>): void;
+  onOpenImageUpload(e?: Event): void;
+  onOpenFileUpload(e?: Event): void;
   onOpenDriveUpload(): void;
   onSmartTabSharingActiveChanged(e: CustomEvent<{active: boolean}>): void;
   onFileChange(e: CustomEvent<{files: FileList}>): void;
@@ -3752,7 +3697,6 @@ export interface ComposeboxEmbedderMixinInterface extends I18nMixinLitInterface,
   focusInput(): void;
   hasContent(ignoreAutoTab?: boolean): boolean;
   clearInput(): void;
-  clearInputsForNewThread(): void;
   clearAllInputs(
       querySubmitted: boolean, shouldBlockAutoSuggestedTabs: boolean): void;
   handleProcessFilesError(error: ProcessFilesError): void;

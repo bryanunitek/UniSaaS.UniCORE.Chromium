@@ -66,6 +66,7 @@
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "content/public/android/content_public_browser_jni/WebContents_shared_jni.h"
 #include "content/public/browser/android/child_process_importance.h"
 #include "content/public/browser/android/selection_popup_delegate.h"
 #include "third_party/jni_zero/jni_zero.h"
@@ -146,6 +147,7 @@ class SurfaceEmbedConnector;
 class UnownedInnerWebContentsClient;
 class WebContentsDelegate;
 class WebUI;
+struct ContextMenuParams;
 struct DropData;
 struct GlobalDOMNodeId;
 struct MHTMLGenerationParams;
@@ -351,7 +353,7 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
     // Same as `creator_location`, for WebContents created via Java. This
     // java.lang.Throwable contains the entire
     // WebContentsCreator.createWebContents() stack trace.
-    base::android::ScopedJavaGlobalRef<jthrowable> java_creator_location;
+    jni_zero::ScopedJavaGlobalRef<jthrowable> java_creator_location;
 #endif  // BUILDFLAG(IS_ANDROID)
 
     // Enables contents to hold wake locks, for example, to keep the screen on
@@ -1256,12 +1258,15 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
   // Replaces the misspelling in the current selection.
   virtual void ReplaceMisspelling(const std::u16string& word) = 0;
 
-  // Let the renderer know that the menu has been closed.
-  virtual void NotifyContextMenuClosed(const GURL& link_followed) = 0;
+  // Notifies the originating document's renderer that the context menu
+  // identified by `params` has been closed.
+  virtual void NotifyContextMenuClosed(const ContextMenuParams& params) = 0;
 
-  // Executes custom context menu action that was provided from Blink.
-  virtual void ExecuteCustomContextMenuCommand(int action,
-                                               const GURL& link_followed) = 0;
+  // Executes a custom context menu action provided from Blink on the
+  // originating document's renderer identified by `params`.
+  virtual void ExecuteCustomContextMenuCommand(
+      int action,
+      const ContextMenuParams& params) = 0;
 
   // Views and focus -----------------------------------------------------------
 
@@ -1674,12 +1679,11 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
 
 #if BUILDFLAG(IS_ANDROID)
   CONTENT_EXPORT static WebContents* FromJavaWebContents(
-      const base::android::JavaRef<jobject>& jweb_contents_android);
-  virtual base::android::ScopedJavaLocalRef<jobject> GetJavaWebContents() = 0;
+      jni_zero::JavaRef<jobject> jweb_contents_android);
+  virtual jni_zero::ScopedJavaLocalRef<jobject> GetJavaWebContents() = 0;
 
   // Returns the value from CreateParams::java_creator_location.
-  virtual base::android::ScopedJavaLocalRef<jthrowable>
-  GetJavaCreatorLocation() = 0;
+  virtual jni_zero::ScopedJavaLocalRef<jthrowable> GetJavaCreatorLocation() = 0;
 
   // Selects and zooms to the find result nearest to the point (x,y) defined in
   // find-in-page coordinates.
@@ -2006,21 +2010,20 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
 #if BUILDFLAG(IS_ANDROID)
 namespace jni_zero {
 
-// @JniType conversion function.
+// @JniType conversion traits.
 template <>
-inline content::WebContents* FromJniType<content::WebContents*>(
-    JNIEnv* env,
-    const JavaRef<jobject>& j_obj) {
-  return content::WebContents::FromJavaWebContents(j_obj);
-}
-template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(JNIEnv* env,
-                                             content::WebContents* obj) {
-  if (!obj) {
-    return nullptr;
+struct FromJniTrait<content::WebContents*, JWebContents> {
+  static content::WebContents* Convert(JavaRef<JWebContents> j_obj) {
+    return content::WebContents::FromJavaWebContents(j_obj);
   }
-  return obj->GetJavaWebContents();
-}
+};
+
+template <>
+struct ToJniTrait<JWebContents, content::WebContents*> {
+  static ScopedJavaLocalRef<JWebContents> Convert(content::WebContents* obj) {
+    return obj ? obj->GetJavaWebContents() : nullptr;
+  }
+};
 
 }  // namespace jni_zero
 #endif

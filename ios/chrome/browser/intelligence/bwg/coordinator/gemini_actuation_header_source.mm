@@ -134,6 +134,21 @@ IntelligenceHeaderConfiguration* ConfigurationForDetent(
     }
     return;
   }
+  if ([identifier
+          isEqualToString:kActuationHeaderInterventionActionItemIdentifier]) {
+    // Only the minimized header offers the item. The action handler ignores
+    // actions of an intervention that is no longer pending.
+    ActuationHeaderContent* content = [_dataSource.state.headerContent
+        contentForDisplayMode:ActuationWorklogDisplayModeMinimized];
+    [_actionHandler resolveInterventionWithAction:content.interventionAction];
+    // Returns to the medium detent to show the task continuing. Expands after
+    // resolving so the worklog no longer shows the resolved intervention.
+    if (_dataSource) {
+      [self.containerHandler
+          animateAssistantContainerToDetent:AssistantContainerDetent::kMedium];
+    }
+    return;
+  }
   NOTREACHED();
 }
 

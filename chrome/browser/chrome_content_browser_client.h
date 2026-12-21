@@ -62,6 +62,10 @@
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/mojom/window_open_disposition.mojom-forward.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "base/callback_list.h"
+#endif
+
 class ChromeContentBrowserClientParts;
 #if !BUILDFLAG(IS_ANDROID)
 class FetchKeepAliveProcessManager;
@@ -72,6 +76,7 @@ class ScopedKeepAlive;
 namespace base {
 class CommandLine;
 class ResponsivenessCalculatorDelegate;
+class ScopedClosureRunner;
 }  // namespace base
 
 #if BUILDFLAG(IS_WIN)
@@ -336,7 +341,8 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   bool ShouldDisableSiteIsolation(
       content::SiteIsolationMode site_isolation_mode) override;
   bool ShouldDisableOriginIsolation() override;
-  std::vector<std::string> GetAdditionalSiteIsolationModes() override;
+  std::vector<std::string> GetAdditionalSiteIsolationModes(
+      content::BrowserContext* browser_context) override;
   void PersistIsolatedOrigin(
       content::BrowserContext* context,
       const url::Origin& origin,
@@ -345,7 +351,7 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   bool ShouldUrlUseApplicationIsolationLevel(
       content::BrowserContext* browser_context,
       const GURL& url) override;
-  bool IsTopChromeWebUIURL(const GURL& url) override;
+  bool ShouldUseTopChromeWebUIProcess(const GURL& site_url) override;
   bool IsMultiCaptureAllowed(
       content::RenderFrameHost* render_frame_host) override;
   bool IsVideoCaptureAllowedWhileScreenLocked(
@@ -966,6 +972,10 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
 
   bool IsClipboardAllowedForServiceWorker(const url::Origin& origin) override;
 
+#if BUILDFLAG(IS_CHROMEOS)
+  bool CanUseFileSystemCustomData(const url::Origin& origin) const override;
+#endif
+
   std::optional<GURL> MaybeOverrideSourceURLForClipboardAccess(
       content::RenderFrameHost* render_frame_host,
       const GURL& original_url) override;
@@ -1027,9 +1037,7 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   void OnKeepaliveRequestStarted(
       content::BrowserContext* browser_context) override;
   void OnKeepaliveRequestFinished() override;
-  void OnFetchKeepAliveRequestCreated(
-      content::BrowserContext& browser_context) override;
-  void OnFetchKeepAliveRequestDestroyed(
+  base::ScopedClosureRunner AcquireFetchKeepAliveRequestHold(
       content::BrowserContext& browser_context) override;
 
   void SuppressXSLTDeprecationBanner(
@@ -1047,7 +1055,7 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
 
   StartupData* startup_data() { return &startup_data_; }
 
-  std::unique_ptr<content::IdentityRequestDialogController>
+  std::unique_ptr<content::webid::DialogController>
   CreateIdentityRequestDialogController(
       content::WebContents* web_contents) override;
 
@@ -1495,7 +1503,10 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   // construction so `PreSpawnChild()` can safely read it on the
   // PROCESS_LAUNCHER thread while UI-thread methods also read it.
   const bool launched_from_main_dll_loader_ = false;
-  std::unique_ptr<WindowsSystemTracingClient> windows_system_tracing_client_;
+  scoped_refptr<WindowsSystemTracingClient> windows_system_tracing_client_;
+  // Cancels the `WaitForLaunch()` callback on reset or destruction even if
+  // another subsystem still holds a ref to `windows_system_tracing_client_`.
+  base::CallbackListSubscription windows_system_tracing_launch_subscription_;
 #endif
 
   base::WeakPtrFactory<ChromeContentBrowserClient> weak_factory_{this};

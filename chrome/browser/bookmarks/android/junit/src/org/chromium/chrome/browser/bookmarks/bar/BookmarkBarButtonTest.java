@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.bookmarks.bar;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -23,6 +24,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup.MarginLayoutParams;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 
@@ -295,6 +297,28 @@ public class BookmarkBarButtonTest {
     }
 
     @Test
+    public void testContentDescriptionProperty_RebindClearsStaleDescription() {
+        PropertyModel folderModel =
+                new PropertyModel.Builder(BookmarkBarButtonProperties.ALL_KEYS)
+                        .with(BookmarkBarButtonProperties.CONTENT_DESCRIPTION, "Foo folder")
+                        .build();
+        PropertyModelChangeProcessor processor =
+                PropertyModelChangeProcessor.create(
+                        folderModel, mButton, BookmarkBarButtonViewBinder::bind);
+        assertEquals("Foo folder", mButton.getContentDescription());
+        processor.destroy();
+
+        // A recycled button bound to a named bookmark must not keep the folder's description.
+        PropertyModel bookmarkModel =
+                new PropertyModel.Builder(BookmarkBarButtonProperties.ALL_KEYS)
+                        .with(BookmarkBarButtonProperties.CONTENT_DESCRIPTION, null)
+                        .build();
+        PropertyModelChangeProcessor.create(
+                bookmarkModel, mButton, BookmarkBarButtonViewBinder::bind);
+        assertNull(mButton.getContentDescription());
+    }
+
+    @Test
     public void testOnKey_ConfirmKeys_ShortPressClicksWithoutStrayLongPress() {
         mButton.setOnLongClickListener(mLongClickListener);
         long delayMs = ViewConfiguration.getLongPressTimeout() + 100L;
@@ -373,6 +397,29 @@ public class BookmarkBarButtonTest {
                 TimeUnit.MILLISECONDS);
         verify(mClickCallback).onClickWithMeta(KeyEvent.META_CTRL_ON, /* buttonState= */ 0);
         verify(mLongClickListener, never()).onLongClick(any());
+    }
+
+    @Test
+    public void testSetTitle_EmptyTitleRemovesIconMarginEnd() {
+        int titledIconMarginEnd =
+                mActivity
+                        .getResources()
+                        .getDimensionPixelSize(R.dimen.bookmark_bar_button_icon_margin_end);
+        assertTrue(titledIconMarginEnd > 0);
+
+        mButton.setTitle("");
+        assertEquals(0, getIconMarginEnd());
+
+        mButton.setTitle("Title");
+        assertEquals(titledIconMarginEnd, getIconMarginEnd());
+
+        mButton.setTitle(null);
+        assertEquals(0, getIconMarginEnd());
+    }
+
+    private int getIconMarginEnd() {
+        View icon = mButton.findViewById(R.id.bookmark_bar_button_icon);
+        return ((MarginLayoutParams) icon.getLayoutParams()).getMarginEnd();
     }
 
     private boolean dispatchKey(int action, int keyCode, int metaState) {

@@ -67,6 +67,10 @@ BASE_DECLARE_FEATURE(kApiContextualTasksPrivate);
 // journeys.
 BASE_DECLARE_FEATURE(kApiContextualTasksPrivateAba);
 
+// Controls the availability of the Annotated Page Content (apcPrivate) private
+// debugging API for the allowlisted APC Debugging Extension.
+BASE_DECLARE_FEATURE(kApiApcPrivateForTesting);
+
 // Controls the availability of the glicPrivate API.
 BASE_DECLARE_FEATURE(kApiGlicPrivate);
 
@@ -86,6 +90,9 @@ extern const base::FeatureParam<std::string> kGlicTabSharingUploadGrpcUrlParam;
 // Scotty blob upload endpoint URL for uploading page context payloads.
 extern const base::FeatureParam<std::string>
     kGlicTabSharingUploadScottyUrlParam;
+// Whether to skip the ProcessFile RPC after uploading encrypted tab payloads to
+// Scotty, returning only the Scotty blob ID.
+extern const base::FeatureParam<bool> kGlicTabSharingSkipProcessFileParam;
 // Comma- or newline-separated URL substrings (with optional leading `*.`)
 // blocked from tab sharing and context extraction.
 extern const base::FeatureParam<std::string>
@@ -158,6 +165,9 @@ BASE_DECLARE_FEATURE(kApiSidebar);
 // Controls the availability of the `agent` manifest key and the `chrome.agent`
 // API.
 BASE_DECLARE_FEATURE(kApiAgent);
+
+// Controls the availability of the experimental `chrome.agentProvider` API.
+BASE_DECLARE_FEATURE(kApiAgentProvider);
 
 ///////////////////////////////////////////////////////////////////////////////
 // Other Features
@@ -264,6 +274,12 @@ BASE_DECLARE_FEATURE(kExtensionLocalizationGuid);
 // A replacement key for declaring icons, in addition to supporting dark mode.
 BASE_DECLARE_FEATURE(kExtensionIconVariants);
 
+// Enables the `IsolatedModeForceInstalledExtensionsSettings` and
+// `IsolatedModeUserInstalledExtensionsSettings` policies in Enterprise Isolated
+// Mode. When disabled, extensions default to off and can be toggled by the
+// user, matching Incognito behavior.
+BASE_DECLARE_FEATURE(kExtensionIsolatedModeSettings);
+
 // Enables the "Allow site access" section in the extension install dialog which
 // lets the user choose site permissions.
 BASE_DECLARE_FEATURE(kExtensionInstallSiteAccessOptions);
@@ -281,6 +297,11 @@ BASE_DECLARE_FEATURE(kExtensionOpenTabSetInitiatorOrigin);
 // the 'registerProtocolHandler' Web API, defined in the Custom Handlers
 // section of the HTML specification.
 BASE_DECLARE_FEATURE(kExtensionProtocolHandlers);
+
+// If enabled, the response to a storage.get() call on an area backed by a
+// ValueStore is built and serialized to JSON on the backend task runner,
+// instead of being built and serialized as a base::Value on the UI thread.
+BASE_DECLARE_FEATURE(kExtensionStorageGetOffThread);
 
 // Enables extension support for the "tab" context menu, allowing extensions
 // to add custom items when right-clicking a tab.

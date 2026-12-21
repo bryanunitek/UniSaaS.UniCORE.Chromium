@@ -43,6 +43,7 @@ import org.chromium.chrome.browser.omnibox.suggestions.SuggestionListViewBinder.
 import org.chromium.chrome.browser.omnibox.suggestions.action.OmniboxActionDelegateImpl;
 import org.chromium.chrome.browser.omnibox.suggestions.base.BaseSuggestionViewBinder;
 import org.chromium.chrome.browser.omnibox.suggestions.basic.BasicSuggestionProcessor.BookmarkState;
+import org.chromium.chrome.browser.omnibox.suggestions.omt_prefetch.SuggestionsOmtOverlayView;
 import org.chromium.chrome.browser.omnibox.voice.VoiceRecognitionIntentHandler;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
@@ -554,6 +555,14 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
     }
 
     /**
+     * Whether the first item of the suggestions list is selected by default simultaneously with the
+     * URL bar (i.e. the dropdown is in {@link SelectionController.TraversalMode#WRAPPING} mode).
+     */
+    public boolean isFirstItemSelectedByDefault() {
+        return mMediator.isFirstItemSelectedByDefault();
+    }
+
+    /**
      * Whether the first item of the suggestions list is currently keyboard selected. False if
      * parked at the sentinel.
      */
@@ -573,6 +582,7 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
     public void resetSelection() {
         if (mDropdown == null) return;
         mDropdown.resetSelection();
+        mMediator.onSelectionReset(mDropdown.getSelectedIndex());
     }
 
     /**
@@ -665,6 +675,18 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
     public static void prefetchZeroSuggestResults(
             Profile profile, LocationBarDataProvider dataProvider) {
         AutocompleteMediator.startPrefetch(profile, dataProvider);
+    }
+
+    /**
+     * Triggers prewarming on focus when focus-time zero-suggest prefetch is skipped.
+     *
+     * <p>This call is static to guarantee no dependency on AutocompleteMediator's internal state.
+     *
+     * @param profile The profile to prewarm for.
+     * @param dataProvider Context describing page to prewarm for.
+     */
+    public static void maybeStartPrewarm(Profile profile, LocationBarDataProvider dataProvider) {
+        AutocompleteMediator.maybeStartPrewarm(profile, dataProvider);
     }
 
     /** Stop current suggestions requests and clear the suggestions list. */

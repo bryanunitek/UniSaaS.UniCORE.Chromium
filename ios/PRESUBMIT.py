@@ -41,6 +41,15 @@ _NON_FRAMEWORK_HEADER_DIRS = frozenset(
     }
 )
 UNITTEST_FILE_PATTERN = r'_unittests?\.(mm|cc)$'
+OCMOCK_VERIFY_TEST_FILE_PATTERN = r'_(?:unittests?|inttests?)\.mm$'
+# Matches standalone `[mock verify];` calls (including multiline calls ending
+# with `verify];`, inline bodies like `void TearDown() { [mock verify]; }`, and
+# calls followed by trailing `/* ... */` comments) while excluding
+# verify-after-running chains like `[[mock verify] someMethod:]`,
+# `[mock verifyWithDelay:...]`, and selector arguments like
+# `[obj setSomething:verify];`.
+BARE_OCMOCK_VERIFY_PATTERN = r'(?:^|\s)verify\s*\]\s*;(?:\s|\}|$)'
+OCM_VERIFY_ALL_PATTERN = r'\bOCMVerifyAll\s*\('
 CHROME_COORDINATOR_SUBCLASSING_IMPORT_PATTERN = (
     r'^\s*#\s*(import|include)\s+"ios/chrome/browser/shared/coordinator/'
     r'chrome_coordinator/chrome_coordinator\+subclassing\.h"'
@@ -49,6 +58,19 @@ SYSTEM_COLORS_PATTERN = (
     r'\[UIColor (?!white|black|clear)[a-z][a-zA-Z]*Color\]|'
     r'UIColor\.(?!white|black|clear)[a-z][a-zA-Z]*Color'
 )
+# Best-effort heuristics for raw GCD calls; intentionally simple line-based
+# patterns (won't match arbitrary Swift receiver names or multi-line chains).
+GCD_DISPATCH_PATTERN = (
+    r'\bdispatch_(?:async|after|sync|barrier_async|barrier_sync|'
+    r'group_async|group_notify|async_f|after_f|sync_f|'
+    r'barrier_async_f|barrier_sync_f|group_async_f|group_notify_f)\s*\('
+)
+SWIFT_GCD_DISPATCH_PATTERN = (
+    r'(?:\bDispatchQueue\b[^\n]*\.(?:async|asyncAfter|sync)\s*[({]|'
+    r'\b\w*[Qq]ueue\.(?:async|sync)\s*[({]|'
+    r'\.asyncAfter\s*\(|\.notify\s*\([^)\n]*\bqueue:)'
+)
+GCD_EXTENSION_PATH_PATTERN = r'^ios/chrome/[^/]*extension/'
 
 # Color management constants
 COLOR_SHARED_DIR = 'ios/chrome/common/ui/colors/'
@@ -270,6 +292,46 @@ def _CheckCanImproveTestUsingExpectNSEQ(input_api, output_api):
     )
 
     return [output_api.PresubmitPromptWarning(warning_message)]
+
+
+def _CheckExpectOCMockVerify(input_api, output_api):
+    """Checks that unit/integration tests use EXPECT_OCMOCK_VERIFY."""
+    test_file_regex = input_api.re.compile(OCMOCK_VERIFY_TEST_FILE_PATTERN)
+    bare_verify_regex = input_api.re.compile(BARE_OCMOCK_VERIFY_PATTERN)
+    verify_all_regex = input_api.re.compile(OCM_VERIFY_ALL_PATTERN)
+
+    errors = []
+    for f in input_api.AffectedFiles(include_deletes=False):
+        local_path = f.LocalPath().replace('\\', '/')
+        if not local_path.startswith('ios/') or local_path.startswith(
+            'ios/third_party/'
+        ):
+            continue
+        if not test_file_regex.search(local_path):
+            continue
+        for line_num, line in f.ChangedContents():
+            code_line = line.split('//', 1)[0].rstrip()
+            if code_line.lstrip().startswith(('/*', '*')):
+                continue
+            if bare_verify_regex.search(code_line) or verify_all_regex.search(
+                code_line
+            ):
+                errors.append('%s:%s' % (f.LocalPath(), line_num))
+
+    if not errors:
+        return []
+
+    error_message = (
+        'Use `EXPECT_OCMOCK_VERIFY(mock)` (for test outcomes) or '
+        '`ASSERT_OCMOCK_VERIFY(mock)` (when the test must stop on '
+        'precondition/invariant failure, e.g. before invoking a captured '
+        'callback) from `third_party/ocmock/gtest_support.h` instead of '
+        '`[mock verify]` or `OCMVerifyAll(mock)` in GTest unit and '
+        'integration tests. Bare `[mock verify]` and `OCMVerifyAll` throw an '
+        'uncaught `NSException` in GTest, aborting the test process and '
+        'skipping `TearDown()`.'
+    )
+    return [output_api.PresubmitError(error_message, items=errors)]
 
 
 def _IsInIosPackage(input_api, path):
@@ -1146,6 +1208,105 @@ def _CheckRemovedTestsInExpectations(input_api, output_api):
     )
 
 
+def _CheckGrandCentralDispatchUsage(input_api, output_api):
+    """Warns on new raw Grand Central Dispatch calls under ios/."""
+    gcd_regex = input_api.re.compile(GCD_DISPATCH_PATTERN)
+    swift_gcd_regex = input_api.re.compile(SWIFT_GCD_DISPATCH_PATTERN)
+    extension_path_regex = input_api.re.compile(GCD_EXTENSION_PATH_PATTERN)
+
+    chrome_warnings = []
+    other_warnings = []
+    for f in input_api.AffectedFiles(include_deletes=False):
+        local_path = f.LocalPath()
+        if not _IsInIosPackage(input_api, local_path):
+            continue
+        if local_path.startswith(
+            (
+                'ios/third_party/',
+                'ios/testing/',
+                'ios/chrome/test/',
+                'ios/chrome/browser/shared/public/tracing/traced_dispatch',
+                'ios/chrome/common/',
+                'ios/components/credential_provider_extension/',
+                'ios/components/order_file/',
+                'ios/web_view/shell/',
+            )
+        ) or extension_path_regex.search(local_path):
+            continue
+        if any(
+            token in local_path
+            for token in (
+                '_unittest.',
+                '_unittests.',
+                '_unittest_helper.',
+                '_egtest.',
+                '_inttest.',
+                '_app_interface.',
+                '_test.',
+            )
+        ):
+            continue
+
+        is_swift = local_path.endswith('.swift')
+        is_c_family = local_path.endswith(('.h', '.m', '.mm', '.cc'))
+        if not is_swift and not is_c_family:
+            continue
+
+        pattern = swift_gcd_regex if is_swift else gcd_regex
+        is_chrome_app = local_path.startswith(
+            ('ios/chrome/app/', 'ios/chrome/browser/')
+        )
+        for line_num, line in f.ChangedContents():
+            stripped = line.lstrip()
+            if stripped.startswith(('//', '/*', '*')):
+                continue
+            code_part = line.split('//', 1)[0]
+            if pattern.search(code_part):
+                entry = '%s:%s' % (local_path, line_num)
+                if is_chrome_app:
+                    chrome_warnings.append(entry)
+                else:
+                    other_warnings.append(entry)
+
+    results = []
+    if chrome_warnings:
+        chrome_message = (
+            'Found raw Grand Central Dispatch call(s). Prefer Chromium task '
+            'runners (`base::SequencedTaskRunner` / `base::ThreadPool`) so '
+            'tasks use Chromium scheduling and Perfetto tracing. When GCD is '
+            'required (e.g. system APIs taking `dispatch_queue_t`, '
+            'pre-message-loop startup, or Swift), use the traced helpers in '
+            '`ios/chrome/browser/shared/public/tracing/traced_dispatch.h` '
+            '(`TracedDispatchAsync` / `TracedDispatchAfter` / '
+            '`TracedDispatchSync`; add a helper rather than dropping barrier '
+            'or group semantics) or '
+            '`//ios/chrome/browser/shared/public/tracing:'
+            'traced_dispatch_swift` '
+            '(`DispatchQueue.tracedAsync` / `DispatchQueue.tracedMainAsync` / '
+            '`DispatchGroup.tracedNotify`), and add a comment explaining why '
+            'GCD is needed.'
+        )
+        results.append(
+            output_api.PresubmitPromptWarning(
+                chrome_message, items=chrome_warnings
+            )
+        )
+    if other_warnings:
+        other_message = (
+            'Found raw Grand Central Dispatch call(s). Prefer Chromium task '
+            'runners (`base::SequencedTaskRunner`, `base::ThreadPool`, or '
+            '`web::GetUIThreadTaskRunner`) so tasks use Chromium scheduling '
+            'and Perfetto tracing. If GCD is genuinely required, add a comment '
+            'explaining why.'
+        )
+        results.append(
+            output_api.PresubmitNotifyResult(
+                other_message, items=other_warnings
+            )
+        )
+    return results
+
+
 def CheckChange(input_api, output_api):
     results = []
     results.extend(_CheckBugInToDo(input_api, output_api))
@@ -1155,6 +1316,7 @@ def CheckChange(input_api, output_api):
     results.extend(_CheckHasNoBoxedBOOL(input_api, output_api))
     results.extend(_CheckNoTearDownEGTest(input_api, output_api))
     results.extend(_CheckCanImproveTestUsingExpectNSEQ(input_api, output_api))
+    results.extend(_CheckExpectOCMockVerify(input_api, output_api))
     results.extend(_CheckOrderedStringFile(input_api, output_api))
     results.extend(_CheckOrderedFlagsFile(input_api, output_api))
     results.extend(_CheckNotUsingNSUserDefaults(input_api, output_api))
@@ -1176,6 +1338,7 @@ def CheckChange(input_api, output_api):
     results.extend(_CheckSvgHasUpdatedPng(input_api, output_api))
     results.extend(_CheckEarlGreyHeaderDocstrings(input_api, output_api))
     results.extend(_CheckRemovedTestsInExpectations(input_api, output_api))
+    results.extend(_CheckGrandCentralDispatchUsage(input_api, output_api))
     results.extend(input_api.canned_checks.RunRuff(input_api, output_api))
     results.extend(
         input_api.canned_checks.CheckPatchFormatted(

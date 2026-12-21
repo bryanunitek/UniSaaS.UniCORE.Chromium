@@ -2,29 +2,31 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "base/memory/raw_ptr.h"
-#include "content/browser/sms/webotp_service.h"
+#include "content/browser/sms/sms_provider_gms.h"
 
 #include <string>
 
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/command_line.h"
+#include "base/memory/raw_ptr.h"
 #include "base/test/scoped_feature_list.h"
 #include "content/browser/sms/sms_provider.h"
-#include "content/browser/sms/sms_provider_gms.h"
+#include "content/browser/sms/webotp_service.h"
 #include "content/public/browser/sms_fetcher.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/test_renderer_host.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
+#include "ui/android/view_android.h"
 #include "ui/android/window_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "content/test/content_unittests_jni_headers/SmsProviderFakes_jni.h"
 
-using base::android::AttachCurrentThread;
+using jni_zero::AttachCurrentThread;
 using ::testing::_;
 using ::testing::InvokeWithoutArgs;
 using ::testing::Mock;
@@ -71,6 +73,7 @@ class SmsProviderGmsBaseTest : public RenderViewHostTestHarness {
         switches::kWebOtpBackend, GetSwitch());
 
     window_ = ui::WindowAndroid::CreateForTesting();
+    window_->get()->AddChild(web_contents()->GetNativeView());
 
     provider_ = std::make_unique<SmsProviderGms>();
 
@@ -94,21 +97,21 @@ class SmsProviderGmsBaseTest : public RenderViewHostTestHarness {
   }
 
   void TriggerSmsForUserConsent(const std::string& sms) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     Java_FakeSmsRetrieverClient_triggerUserConsentSms(
         env, j_fake_sms_retriever_client_,
         base::android::ConvertUTF8ToJavaString(env, sms));
   }
 
   void TriggerSmsForVerification(const std::string& sms) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     Java_FakeSmsRetrieverClient_triggerVerificationSms(
         env, j_fake_sms_retriever_client_,
         base::android::ConvertUTF8ToJavaString(env, sms));
   }
 
   void TriggerTimeout() {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     if (GetSwitch() == switches::kWebOtpBackendUserConsent) {
       Java_FakeSmsRetrieverClient_triggerUserConsentTimeout(
           env, j_fake_sms_retriever_client_);
@@ -120,21 +123,21 @@ class SmsProviderGmsBaseTest : public RenderViewHostTestHarness {
 
   void TriggerUserDeniesPermission(
       SmsFetchType fetch_type = SmsFetchType::kLocal) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     Java_FakeSmsRetrieverClient_triggerUserDeniesPermission(
         env, j_fake_sms_retriever_client_, fetch_type == SmsFetchType::kLocal);
   }
 
   void TriggerUserGrantsPermission(
       SmsFetchType fetch_type = SmsFetchType::kLocal) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     Java_FakeSmsRetrieverClient_triggerUserGrantsPermission(
         env, j_fake_sms_retriever_client_, fetch_type == SmsFetchType::kLocal);
   }
 
   void TriggerAPIFailure(const std::string& failure_type,
                          SmsFetchType fetch_type = SmsFetchType::kLocal) {
-    JNIEnv* env = base::android::AttachCurrentThread();
+    JNIEnv* env = AttachCurrentThread();
     Java_FakeSmsRetrieverClient_triggerFailure(
         env, j_fake_sms_retriever_client_,
         base::android::ConvertUTF8ToJavaString(env, failure_type),
@@ -150,7 +153,7 @@ class SmsProviderGmsBaseTest : public RenderViewHostTestHarness {
  private:
   std::unique_ptr<SmsProviderGms> provider_;
   NiceMock<MockObserver> observer_;
-  base::android::ScopedJavaGlobalRef<jobject> j_fake_sms_retriever_client_;
+  jni_zero::ScopedJavaGlobalRef<jobject> j_fake_sms_retriever_client_;
   base::test::ScopedFeatureList feature_list_;
   std::unique_ptr<ui::WindowAndroid::ScopedWindowAndroidForTesting> window_;
 };
@@ -276,6 +279,8 @@ TEST_F(SmsProviderGmsAutoTest, ExpectedFailuresShouldFallback) {
         OnReceive(SmsProvider::OriginList{Origin::Create(GURL(test_url))},
                   "ABC123", _));
 
+    provider()->Retrieve(main_rfh(), SmsFetchType::kLocal);
+
     TriggerAPIFailure("API_NOT_CONNECTED");
     TriggerSmsForUserConsent("Hi\n@example.com #ABC123");
 
@@ -319,7 +324,7 @@ TEST_F(SmsProviderGmsAutoTest, FailureOnRemoteRequestShouldNotFallback) {
                 OnFailure(SmsFetchFailureType::kBackendNotAvailable))
         .Times(1);
 
-    provider()->Retrieve(main_rfh(), SmsFetchType::kRemote);
+    provider()->Retrieve(nullptr, SmsFetchType::kRemote);
     TriggerAPIFailure("API_NOT_CONNECTED", SmsFetchType::kRemote);
 
     Mock::VerifyAndClearExpectations(observer());
@@ -330,7 +335,7 @@ TEST_F(SmsProviderGmsAutoTest, FailureOnRemoteRequestShouldNotFallback) {
                 OnFailure(SmsFetchFailureType::kBackendNotAvailable))
         .Times(1);
 
-    provider()->Retrieve(main_rfh(), SmsFetchType::kRemote);
+    provider()->Retrieve(nullptr, SmsFetchType::kRemote);
     TriggerAPIFailure("PLATFORM_NOT_SUPPORTED", SmsFetchType::kRemote);
 
     Mock::VerifyAndClearExpectations(observer());
@@ -341,7 +346,7 @@ TEST_F(SmsProviderGmsAutoTest, FailureOnRemoteRequestShouldNotFallback) {
                 OnFailure(SmsFetchFailureType::kBackendNotAvailable))
         .Times(1);
 
-    provider()->Retrieve(main_rfh(), SmsFetchType::kRemote);
+    provider()->Retrieve(nullptr, SmsFetchType::kRemote);
     TriggerAPIFailure("API_NOT_AVAILABLE", SmsFetchType::kRemote);
 
     Mock::VerifyAndClearExpectations(observer());

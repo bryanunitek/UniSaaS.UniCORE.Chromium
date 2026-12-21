@@ -507,6 +507,9 @@ crbug.com/446181110 [ android android-pixel-10 android-webview-instrumentation ]
 crbug.com/446181110 [ android android-pixel-10 android-webview-instrumentation ] Pixel_CanvasLowLatency2DDrawImage [ Failure ]
 crbug.com/446181110 [ android android-pixel-10 android-webview-instrumentation ] Pixel_CanvasLowLatency2DImageData [ Failure ]
 crbug.com/446861923 [ android android-pixel-10 android-webview-instrumentation passthrough renderer-skia-gl ] Pixel_Video_Context_Loss_VP9 [ Failure ]
+crbug.com/446861923 [ android android-pixel-10 android-chromium passthrough renderer-skia-gl ] Pixel_Video_Context_Loss_VP9 [ RetryOnFailure ]
+crbug.com/597875115 [ android android-pixel-10 android-chromium angle-vulkan passthrough renderer-skia-vulkan ] Pixel_ScissorTestWithPreserveDrawingBuffer [ Failure ]
+crbug.com/597875115 [ android android-pixel-10 android-chromium angle-vulkan passthrough renderer-skia-vulkan ] Pixel_WebGL2_BlitFramebuffer_Result_Displayed [ Failure ]
 
 # Pixel 11 Pro XL failures
 crbug.com/558993697 [ android android-pixel-11-pro-xl android-webview-instrumentation ] Pixel_2DCanvasWebGL [ Failure ]
@@ -546,7 +549,6 @@ crbug.com/466128059 [ mac apple-angle-metal-renderer:-apple-m3 no-clang-coverage
 crbug.com/579078928 [ win target-cpu-32 ] Pixel_MeetEffects_web_gpu_background_blur_gpu_mid [ Failure ]
 crbug.com/579078928 [ win target-cpu-32 ] Pixel_MeetEffects_center_me [ RetryOnFailure ]
 crbug.com/579078928 [ win target-cpu-32 ] Pixel_MeetEffects_background_replace_modern_indian_living_room [ RetryOnFailure ]
-crbug.com/351923375 [ win renderer-graphite-dawn-d3d11 ] Pixel_MeetEffects_ar_effect_rainbow_wig_and_eyelashes [ Failure Slow ]
 
 # Mac AMD flaky directory failures
 crbug.com/444653106 [ mac amd-0x7340 renderer-graphite-dawn-metal ] Pixel_CSSFilterEffects [ Slow ]
@@ -562,6 +564,8 @@ crbug.com/536977902 [ mac apple-angle-metal-renderer:-apple-m2 asan ] * [ RetryO
 
 crbug.com/544795245 [ mac apple-angle-metal-renderer:-apple-m2 asan ] Pixel_ViewTransitionsCapture [ Failure ]
 crbug.com/544795245 [ mac amd-0x7340 angle-metal debug ] Pixel_ViewTransitionsCapture [ Failure ]
+crbug.com/544795245 [ debug win ] Pixel_ViewTransitionsCapture_TreesInViz [ RetryOnFailure ]
+crbug.com/544795245 [ android android-sm-a137f ] Pixel_ViewTransitionsCapture [ RetryOnFailure ]
 
 # 32-bit GPU process virtual address space exhaustion (E_OUTOFMEMORY)
 crbug.com/417782068 [ win nvidia-0x2184 target-cpu-32 ] Pixel_MediaFoundationClearDirectComposition [ Failure ]
@@ -576,6 +580,10 @@ crbug.com/579448963 [ amd-0x67ef arch-x86_64 memory_ge_16gb no-asan no-clang-cov
 crbug.com/582552066 [ android android-pixel-4 ] Pixel_Video_HEVC [ RetryOnFailure ]
 
 crbug.com/590209754 [ android android-pixel-6 passthrough ] Pixel_WebGLFloat [ RetryOnFailure ]
+
+# Gold comparison failures on Fuchsia
+crbug.com/597431229 [ fuchsia ] Pixel_WebGLCopyImage [ Failure ]
+crbug.com/597431229 [ fuchsia ] Pixel_WebGLDisplayP3 [ Failure ]
 
 #######################################################################
 # Automated Entries After This Point - Do Not Manually Add Below Here #

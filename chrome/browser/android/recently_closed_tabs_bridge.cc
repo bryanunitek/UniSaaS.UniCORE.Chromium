@@ -9,6 +9,7 @@
 
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
+#include "base/check_op.h"
 #include "base/containers/span.h"
 #include "base/numerics/safe_conversions.h"
 #include "chrome/browser/android/tab_android.h"
@@ -34,13 +35,14 @@
 #include "chrome/browser/recent_tabs/jni_headers/RecentlyClosedBridge_jni.h"
 #include "chrome/browser/recent_tabs/jni_headers/RecentlyClosedTab_jni.h"
 
-using base::android::AttachCurrentThread;
-using base::android::JavaRef;
-using base::android::ScopedJavaGlobalRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::JavaRef;
+using jni_zero::ScopedJavaGlobalRef;
 
 namespace recent_tabs {
 namespace {
+
+using RestoreResult = sessions::TabRestoreService::RestoreResult;
 
 bool TabEntryWithIdExists(const sessions::TabRestoreService::Entries& entries,
                           SessionID session_id) {
@@ -88,7 +90,7 @@ std::vector<jni_zero::ScopedJavaLocalRef<jobject>> PrepareTabs(
 // Add a tab entry to the main entries list.
 void AddTabToEntries(JNIEnv* env,
                      const sessions::tab_restore::Tab& tab,
-                     const JavaRef<jobject>& jentries) {
+                     JavaRef<jobject> jentries) {
   auto jtab = CreateJavaRecentlyClosedTab(env, tab);
   if (!jtab) {
     return;
@@ -101,7 +103,7 @@ void AddGroupToEntries(
     TabIterator& it,
     const sessions::TabRestoreService::Entries::const_iterator& current_entry,
     const sessions::tab_restore::Group& group,
-    const JavaRef<jobject>& jentries) {
+    JavaRef<jobject> jentries) {
   std::vector<jni_zero::ScopedJavaLocalRef<jobject>> tabs =
       PrepareTabs(env, it, current_entry, group.tabs.size());
 
@@ -116,7 +118,7 @@ void AddBulkEventToEntries(
     TabIterator& it,
     const sessions::TabRestoreService::Entries::const_iterator& current_entry,
     const sessions::tab_restore::Window& window,
-    const JavaRef<jobject>& jentries) {
+    JavaRef<jobject> jentries) {
   std::vector<jni_zero::ScopedJavaLocalRef<jobject>> tabs =
       PrepareTabs(env, it, current_entry, window.tabs.size());
 
@@ -140,7 +142,7 @@ void AddBulkEventToEntries(
 // Add `entries` to `jentries`.
 void AddEntriesToList(JNIEnv* env,
                       const sessions::TabRestoreService::Entries& entries,
-                      const JavaRef<jobject>& jentries,
+                      JavaRef<jobject> jentries,
                       int max_entry_count) {
   int added_count = 0;
   for (auto it = TabIterator::begin(entries);
@@ -291,15 +293,11 @@ RecentlyClosedTabsBridge::RecentlyClosedTabsBridge(
       profile_(profile),
       tab_restore_service_(nullptr) {}
 
-RecentlyClosedTabsBridge::~RecentlyClosedTabsBridge() {
-  if (tab_restore_service_) {
-    tab_restore_service_->RemoveObserver(this);
-  }
-}
+RecentlyClosedTabsBridge::~RecentlyClosedTabsBridge() = default;
 
 bool RecentlyClosedTabsBridge::GetRecentlyClosedEntries(
     JNIEnv* env,
-    const JavaRef<jobject>& jentries_list,
+    JavaRef<jobject> jentries_list,
     int32_t max_entry_count) {
   EnsureTabRestoreService();
   if (!tab_restore_service_) {
@@ -314,7 +312,7 @@ bool RecentlyClosedTabsBridge::GetRecentlyClosedEntries(
 bool RecentlyClosedTabsBridge::OpenRecentlyClosedTab(TabModel* model,
                                                      int32_t tab_session_id,
                                                      int32_t j_disposition) {
-  if (!tab_restore_service_) {
+  if (!EnsureTabRestoreServiceForModel(model)) {
     return false;
   }
 
@@ -324,16 +322,12 @@ bool RecentlyClosedTabsBridge::OpenRecentlyClosedTab(TabModel* model,
     return false;
   }
 
-  if (model == nullptr) {
-    return false;
-  }
-
   AndroidLiveTabContextRestoreWrapper restore_context(model);
-  std::optional<std::vector<sessions::LiveTab*>> restored_tabs =
-      tab_restore_service_->RestoreEntryById(
-          &restore_context, entry_id,
-          static_cast<ui::mojom::WindowOpenDisposition>(j_disposition));
-  return !restored_tabs.value_or({}).empty();
+  RestoreResult result = tab_restore_service_->RestoreEntryById(
+      &restore_context, entry_id,
+      static_cast<ui::mojom::WindowOpenDisposition>(j_disposition));
+  return result.status == RestoreResult::Status::kRestored &&
+         !result.restored_tabs.empty();
 }
 
 bool RecentlyClosedTabsBridge::OpenRecentlyClosedEntry(
@@ -342,21 +336,17 @@ bool RecentlyClosedTabsBridge::OpenRecentlyClosedEntry(
     int32_t entry_session_id) {
   // This should only be called when in bulk restore mode otherwise per-tab
   // restore should always be used.
-  if (!tab_restore_service_) {
-    return false;
-  }
-
-  if (model == nullptr) {
+  if (!EnsureTabRestoreServiceForModel(model)) {
     return false;
   }
 
   AndroidLiveTabContextRestoreWrapper restore_context(model);
-  std::optional<std::vector<sessions::LiveTab*>> restored_tabs =
-      tab_restore_service_->RestoreEntryById(
-          &restore_context, SessionID::FromSerializedValue(entry_session_id),
-          ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
+  RestoreResult result = tab_restore_service_->RestoreEntryById(
+      &restore_context, SessionID::FromSerializedValue(entry_session_id),
+      ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
   RestoreAndroidTabGroups(env, model, restore_context.GetTabGroups());
-  return !restored_tabs.value_or({}).empty();
+  return result.status == RestoreResult::Status::kRestored &&
+         !result.restored_tabs.empty();
 }
 
 std::vector<int32_t> RecentlyClosedTabsBridge::RestoreForUndo(
@@ -366,9 +356,7 @@ std::vector<int32_t> RecentlyClosedTabsBridge::RestoreForUndo(
     const std::vector<int32_t>& tab_ids,
     const std::vector<int32_t>& indices,
     const std::vector<bool>& pinned) {
-  EnsureTabRestoreService();
-  if (!tab_restore_service_ || !model) {
-    // Return an empty vector if there is no service or model.
+  if (!EnsureTabRestoreServiceForModel(model)) {
     return {};
   }
 
@@ -383,27 +371,22 @@ std::vector<int32_t> RecentlyClosedTabsBridge::RestoreForUndo(
 
   AndroidLiveTabContextUndoRestoreWrapper restore_context(
       model, std::move(closed_tabs));
-  std::optional<std::vector<sessions::LiveTab*>> restored_tabs =
-      tab_restore_service_->RestoreEntryById(
-          &restore_context, SessionID::FromSerializedValue(entry_id),
-          ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
+  RestoreResult result = tab_restore_service_->RestoreEntryById(
+      &restore_context, SessionID::FromSerializedValue(entry_id),
+      ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
 
-  if (!restored_tabs.has_value()) {
-    // Return an empty vector if the entry does not exist.
+  if (result.status == RestoreResult::Status::kEntryNotFound) {
     return {};
   }
 
+  // An existing entry gets one ID per placement, even if none were restored.
   return restore_context.GetRestoredIdsByPlacementIndex();
 }
 
 bool RecentlyClosedTabsBridge::OpenMostRecentlyClosedEntry(JNIEnv* env,
                                                            TabModel* model) {
-  EnsureTabRestoreService();
-  if (!tab_restore_service_ || tab_restore_service_->entries().empty()) {
-    return false;
-  }
-
-  if (model == nullptr) {
+  if (!EnsureTabRestoreServiceForModel(model) ||
+      tab_restore_service_->entries().empty()) {
     return false;
   }
 
@@ -415,12 +398,12 @@ bool RecentlyClosedTabsBridge::OpenMostRecentlyClosedEntry(JNIEnv* env,
   // AndroidLiveTabContext. `restore_context` is required to rebuild groups
   // information. To avoid this just use the first entry in entries when
   // restoring.
-  std::optional<std::vector<sessions::LiveTab*>> restored_tabs =
-      tab_restore_service_->RestoreEntryById(
-          &restore_context, tab_restore_service_->entries().front()->id,
-          ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
+  RestoreResult result = tab_restore_service_->RestoreEntryById(
+      &restore_context, tab_restore_service_->entries().front()->id,
+      ui::mojom::WindowOpenDisposition::kNewBackgroundTab);
   RestoreAndroidTabGroups(env, model, restore_context.GetTabGroups());
-  return !restored_tabs.value_or({}).empty();
+  return result.status == RestoreResult::Status::kRestored &&
+         !result.restored_tabs.empty();
 }
 
 void RecentlyClosedTabsBridge::ClearRecentlyClosedEntries() {
@@ -448,7 +431,10 @@ void RecentlyClosedTabsBridge::TabRestoreServiceChanged(
 
 void RecentlyClosedTabsBridge::TabRestoreServiceDestroyed(
     sessions::TabRestoreService* service) {
+  tab_restore_service_observation_.Reset();
   tab_restore_service_ = nullptr;
+  // Do not reset `bridge_` here: TabRestoreServiceFactory::ResetForProfile()
+  // can destroy and recreate the service while the Profile remains alive.
 }
 
 void RecentlyClosedTabsBridge::EnsureTabRestoreService() {
@@ -464,8 +450,17 @@ void RecentlyClosedTabsBridge::EnsureTabRestoreService() {
     // This does nothing if the tabs have already been loaded or they
     // shouldn't be loaded.
     tab_restore_service_->LoadTabsFromLastSession();
-    tab_restore_service_->AddObserver(this);
+    tab_restore_service_observation_.Observe(tab_restore_service_.get());
   }
+}
+
+bool RecentlyClosedTabsBridge::EnsureTabRestoreServiceForModel(
+    TabModel* model) {
+  if (!model || model->GetProfile() != profile_) {
+    return false;
+  }
+  EnsureTabRestoreService();
+  return tab_restore_service_ != nullptr;
 }
 
 void RecentlyClosedTabsBridge::RestoreAndroidTabGroups(
@@ -482,8 +477,7 @@ void RecentlyClosedTabsBridge::RestoreAndroidTabGroups(
 }
 
 static jni_zero::JniUniquePtr<RecentlyClosedTabsBridge>
-JNI_RecentlyClosedBridge_Init(const JavaRef<jobject>& jbridge,
-                              Profile* profile) {
+JNI_RecentlyClosedBridge_Init(JavaRef<jobject> jbridge, Profile* profile) {
   return jni_zero::MakeUnique<RecentlyClosedTabsBridge>(
       ScopedJavaGlobalRef<jobject>(jbridge), profile);
 }

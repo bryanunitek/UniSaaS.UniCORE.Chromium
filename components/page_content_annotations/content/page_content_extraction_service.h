@@ -26,7 +26,7 @@
 #include "components/page_content_annotations/content/producer.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
+#include "third_party/jni_zero/jni_zero.h"
 #endif  // BUILDFLAG(IS_ANDROID)
 
 namespace base {
@@ -170,7 +170,7 @@ class PageContentExtractionService : public KeyedService,
 
 #if BUILDFLAG(IS_ANDROID)
   // Returns a Java object for the given service.
-  static base::android::ScopedJavaLocalRef<jobject> GetJavaObject(
+  static jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(
       PageContentExtractionService* service);
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -206,6 +206,12 @@ class PageContentExtractionService : public KeyedService,
   // - When the initial extraction is not complete (e.g., the triggering mode
   //   is 'on hidden' and the page is still visible).
   // - The request object lacks observers.
+  //
+  // When `kPageContentExtractionCompressCache` is enabled, the cache is kept
+  // compressed, so each call inflates and parses it synchronously on the UI
+  // thread (a few milliseconds for a text-heavy page) and returns a fresh
+  // object; callers that need the content repeatedly should keep the result
+  // rather than call this again.
   // Virtual for testing.
   virtual std::optional<ExtractedPageContentResult>
   GetExtractedPageContentAndEligibilityForPage(content::Page& page);
@@ -225,6 +231,11 @@ class PageContentExtractionService : public KeyedService,
   // If the initial extraction has not been triggered, it will be iff
   // `trigger_if_not_cached` is true. (This is not available for
   // GetServerUploadEligibilityForPageAsync.)
+  //
+  // When `kPageContentExtractionCompressCache` is enabled and content is
+  // already cached, `GetExtractedPageContentAndEligibilityForPageAsync()`
+  // currently inflates and parses it synchronously on the UI thread (see
+  // `GetExtractedPageContentAndEligibilityForPage()`).
   // Virtual for testing.
   virtual void GetExtractedPageContentAndEligibilityForPageAsync(
       content::Page& page,

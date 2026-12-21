@@ -35,6 +35,8 @@
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/check.h"
+#include "base/check_op.h"
 #include "base/containers/span.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/metrics/histogram_functions.h"
@@ -62,7 +64,7 @@ FileReaderLoader::FileReaderLoader(
                       task_runner),
       task_runner_(std::move(task_runner)) {
   CHECK(client);
-  DCHECK(task_runner_);
+  CHECK(task_runner_, base::NotFatalUntil::M164);
 }
 
 FileReaderLoader::~FileReaderLoader() = default;
@@ -77,10 +79,9 @@ void FileReaderLoader::StartSync(scoped_refptr<BlobDataHandle> blob_data) {
 
 void FileReaderLoader::StartInternal(scoped_refptr<BlobDataHandle> blob_data,
                                      bool is_sync) {
-#if DCHECK_IS_ON()
-  DCHECK(!started_loading_) << "FileReaderLoader can only be used once";
+  CHECK(!started_loading_, base::NotFatalUntil::M164)
+      << "FileReaderLoader can only be used once";
   started_loading_ = true;
-#endif  // DCHECK_IS_ON()
 
   // This sets up the `IsSyncLoad` mechanism for the lifetime of this method.
   base::AutoReset<bool> scoped_is_sync(&is_sync_, is_sync);
@@ -95,7 +96,14 @@ void FileReaderLoader::StartInternal(scoped_refptr<BlobDataHandle> blob_data,
   mojo::ScopedDataPipeProducerHandle producer_handle;
   MojoResult rv = CreateDataPipe(&options, producer_handle, consumer_handle_);
   if (rv != MOJO_RESULT_OK) {
-    Failed(FileErrorCode::kNotReadableErr, FailureType::kMojoPipeCreation);
+    auto fail = BindOnce(&FileReaderLoader::Failed, WrapWeakPersistent(this),
+                         FileErrorCode::kNotReadableErr,
+                         FailureType::kMojoPipeCreation);
+    if (IsSyncLoad()) {
+      std::move(fail).Run();
+    } else {
+      task_runner_->PostTask(FROM_HERE, std::move(fail));
+    }
     return;
   }
 
@@ -238,8 +246,8 @@ void FileReaderLoader::OnDataPipeReadable(MojoResult result) {
       return;
     }
 
-    DCHECK(buffer.data());
-    DCHECK_EQ(error_code_, FileErrorCode::kOK);
+    CHECK(buffer.data(), base::NotFatalUntil::M164);
+    CHECK_EQ(error_code_, FileErrorCode::kOK, base::NotFatalUntil::M164);
 
     bytes_loaded_ += buffer.size();
 

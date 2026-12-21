@@ -8,98 +8,43 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "ash/public/cpp/login_accelerators.h"
+#include "base/callback_list.h"
 #include "base/containers/flat_map.h"
+#include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
-#include "base/scoped_observation.h"
-#include "chrome/browser/ash/login/choobe_flow_controller.h"
-#include "chrome/browser/ash/login/demo_mode/demo_session.h"
-#include "chrome/browser/ash/login/enrollment/auto_enrollment_check_screen.h"
-#include "chrome/browser/ash/login/enrollment/enrollment_screen.h"
 #include "chrome/browser/ash/login/fjord_oobe/proto/fjord_oobe_state.pb.h"
-#include "chrome/browser/ash/login/oobe_metrics_helper.h"
 #include "chrome/browser/ash/login/oobe_screen.h"
-#include "chrome/browser/ash/login/quickstart_controller.h"
 #include "chrome/browser/ash/login/screen_manager.h"
-#include "chrome/browser/ash/login/screens/add_child_screen.h"
-#include "chrome/browser/ash/login/screens/ai_intro_screen.h"
-#include "chrome/browser/ash/login/screens/categories_selection_screen.h"
-#include "chrome/browser/ash/login/screens/choobe_screen.h"
-#include "chrome/browser/ash/login/screens/consolidated_consent_screen.h"
-#include "chrome/browser/ash/login/screens/consumer_update_screen.h"
-#include "chrome/browser/ash/login/screens/demo_preferences_screen.h"
-#include "chrome/browser/ash/login/screens/demo_setup_screen.h"
-#include "chrome/browser/ash/login/screens/display_size_screen.h"
-#include "chrome/browser/ash/login/screens/drive_pinning_screen.h"
-#include "chrome/browser/ash/login/screens/edu_coexistence_login_screen.h"
-#include "chrome/browser/ash/login/screens/enable_adb_sideloading_screen.h"
-#include "chrome/browser/ash/login/screens/enable_debugging_screen.h"
-#include "chrome/browser/ash/login/screens/family_link_notice_screen.h"
-#include "chrome/browser/ash/login/screens/fingerprint_setup_screen.h"
-#include "chrome/browser/ash/login/screens/fjord_image_selection_screen.h"
-#include "chrome/browser/ash/login/screens/gaia_info_screen.h"
-#include "chrome/browser/ash/login/screens/gaia_screen.h"
-#include "chrome/browser/ash/login/screens/gemini_intro_screen.h"
-#include "chrome/browser/ash/login/screens/gesture_navigation_screen.h"
-#include "chrome/browser/ash/login/screens/guest_tos_screen.h"
-#include "chrome/browser/ash/login/screens/hardware_data_collection_screen.h"
-#include "chrome/browser/ash/login/screens/hid_detection_screen.h"
-#include "chrome/browser/ash/login/screens/locale_switch_screen.h"
-#include "chrome/browser/ash/login/screens/marketing_opt_in_screen.h"
-#include "chrome/browser/ash/login/screens/multidevice_setup_screen.h"
-#include "chrome/browser/ash/login/screens/network_screen.h"
-#include "chrome/browser/ash/login/screens/offline_login_screen.h"
-#include "chrome/browser/ash/login/screens/online_authentication_screen.h"
-#include "chrome/browser/ash/login/screens/os_install_screen.h"
-#include "chrome/browser/ash/login/screens/os_trial_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/apply_online_password_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/cryptohome_recovery_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/cryptohome_recovery_setup_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/enter_old_password_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/factor_setup_success_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/local_data_loss_warning_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/local_password_setup_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/osauth_error_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/password_selection_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/recovery_eligibility_screen.h"
-#include "chrome/browser/ash/login/screens/osauth/remove_local_auth_factors_screen.h"
-#include "chrome/browser/ash/login/screens/packaged_license_screen.h"
-#include "chrome/browser/ash/login/screens/parental_handoff_screen.h"
-#include "chrome/browser/ash/login/screens/perks_discovery_screen.h"
-#include "chrome/browser/ash/login/screens/personalized_recommend_apps_screen.h"
-#include "chrome/browser/ash/login/screens/pin_setup_screen.h"
-#include "chrome/browser/ash/login/screens/quick_start_screen.h"
-#include "chrome/browser/ash/login/screens/recommend_apps_screen.h"
-#include "chrome/browser/ash/login/screens/remote_activity_notification_screen.h"
-#include "chrome/browser/ash/login/screens/saml_confirm_password_screen.h"
-#include "chrome/browser/ash/login/screens/signin_fatal_error_screen.h"
-#include "chrome/browser/ash/login/screens/smart_privacy_protection_screen.h"
-#include "chrome/browser/ash/login/screens/split_modifier_keyboard_info_screen.h"
-#include "chrome/browser/ash/login/screens/sync_consent_screen.h"
-#include "chrome/browser/ash/login/screens/terms_of_service_screen.h"
-#include "chrome/browser/ash/login/screens/theme_selection_screen.h"
-#include "chrome/browser/ash/login/screens/touchpad_scroll_screen.h"
-#include "chrome/browser/ash/login/screens/update_screen.h"
-#include "chrome/browser/ash/login/screens/user_allowlist_check_screen.h"
-#include "chrome/browser/ash/login/screens/user_creation_screen.h"
-#include "chrome/browser/ash/login/screens/welcome_screen.h"
 #include "chrome/browser/ash/policy/enrollment/enrollment_config.h"
-#include "chrome/browser/ui/webui/ash/login/online_authentication_screen_handler.h"
-#include "chrome/browser/ui/webui/ash/login/oobe_ui.h"
-#include "chrome/browser/ui/webui/ash/login/user_allowlist_check_screen_handler.h"
-#include "components/account_id/account_id.h"
 
 class ApplicationLocaleStorage;
 class PrefService;
-struct AccessibilityStatusEventDetails;
+
+namespace base {
+class DictValue;
+class TimeDelta;
+}  // namespace base
+
+namespace component_updater {
+class ComponentManagerAsh;
+}  // namespace component_updater
 
 namespace metrics {
 class MetricsService;
 }  // namespace metrics
+
+namespace network {
+class SharedURLLoaderFactory;
+}  // namespace network
 
 namespace policy {
 class AutoEnrollmentController;
@@ -113,12 +58,18 @@ class MultiUserSignInPolicyController;
 
 namespace ash {
 
+namespace quick_start {
+class QuickStartController;
+}  // namespace quick_start
+
 namespace system {
 class SystemClock;
 class TimeZoneResolverManager;
 }  // namespace system
 
+struct AccessibilityStatusEventDetails;
 class BaseScreen;
+class ChoobeFlowController;
 class DemoSetupController;
 class ErrorScreen;
 class FjordImageDownloader;
@@ -127,11 +78,20 @@ class KioskApp;
 class SystemLocationProvider;
 class TimeZoneProvider;
 struct TimeZoneResponseData;
+class UserContext;
+class WizardContext;
+enum class CompletedPreLoginOobeFlowType;
+enum class CryptohomeRecoveryScreenResult;
+enum class DemoModeConfig : int;
+enum class EduCoexistenceLoginScreenResult;
+enum class EnrollmentScreenResult;
 enum class KioskAppType;
+enum class NetworkScreenResult;
+enum class SignInFatalError;
 
 // Class that manages control flow between wizard screens. Wizard controller
 // interacts with screen controllers to move the user between screens.
-class WizardController : public OobeUI::Observer {
+class WizardController {
  public:
   class ScreenObserver : public base::CheckedObserver {
    public:
@@ -169,7 +129,7 @@ class WizardController : public OobeUI::Observer {
   WizardController(const WizardController&) = delete;
   WizardController& operator=(const WizardController&) = delete;
 
-  ~WizardController() override;
+  ~WizardController();
 
   // Returns the default wizard controller if it has been created. This is a
   // helper for LoginDisplayHost::default_host()->GetWizardController();
@@ -177,9 +137,7 @@ class WizardController : public OobeUI::Observer {
 
   // Whether to skip any screens that may normally be shown after login
   // (registration, Terms of Service, user image selection).
-  bool skip_post_login_screens() {
-    return wizard_context_->skip_post_login_screens_for_tests;
-  }
+  bool skip_post_login_screens() const;
 
   // Whether to skip any prompts that may be normally shown during enrollment.
   static bool skip_enrollment_prompts_for_testing() {
@@ -237,14 +195,12 @@ class WizardController : public OobeUI::Observer {
   // is explicitly set on DemoSetupController and going through demo settings
   // screens can be skipped.
   void SimulateDemoModeSetupForTesting(
-      std::optional<DemoSession::DemoModeConfig> demo_config = std::nullopt);
+      std::optional<DemoModeConfig> demo_config = std::nullopt);
 
   // Advances to login/update screen. Should be used in for testing only.
   void SkipToLoginForTesting();
 
-  OobeScreenId get_screen_after_managed_tos_for_testing() {
-    return wizard_context_->screen_after_managed_tos;
-  }
+  OobeScreenId get_screen_after_managed_tos_for_testing() const;
 
   // Returns current DemoSetupController if demo setup flow is in progress or
   // nullptr otherwise.
@@ -295,7 +251,7 @@ class WizardController : public OobeUI::Observer {
       scoped_refptr<network::SharedURLLoaderFactory> factory);
 
   // Configure and show the signin fatal error screen.
-  void ShowSignInFatalErrorScreen(SignInFatalErrorScreen::Error error,
+  void ShowSignInFatalErrorScreen(SignInFatalError error,
                                   base::DictValue params);
 
   // Show Family Link notice screen.
@@ -324,10 +280,6 @@ class WizardController : public OobeUI::Observer {
 
   void AddObserver(ScreenObserver* obs);
   void RemoveObserver(ScreenObserver* obs);
-
-  // OobeUI::Observer
-  void OnCurrentScreenChanged(OobeScreenId, OobeScreenId) override {}
-  void OnDestroyingOobeUI() override;
 
   // Sets the current screen to nullptr so the next time WizardController
   // will be started it will call `Show()` on the first screen.
@@ -360,6 +312,11 @@ class WizardController : public OobeUI::Observer {
   friend class WizardControllerScreenPriorityTest;
   friend class WizardControllerManagementTransitionOobeTest;
   friend class WizardControllerRemoteActivityNotificationTest;
+
+  // Private implementation details (such as screen exit handlers and
+  // OobeUI::Observer) that do not need to expose heavy header dependencies in
+  // wizard_controller.h.
+  class Impl;
 
   // Create BaseScreen instances. These are owned by `screen_manager_`.
   std::vector<std::pair<OobeScreenId, std::unique_ptr<BaseScreen>>>
@@ -442,54 +399,23 @@ class WizardController : public OobeUI::Observer {
   // screen.
   bool CanNavigateTo(OobeScreenId screen_id);
 
-  // Shows default screen depending on device ownership.
-  void OnOwnershipStatusCheckDone(
-      DeviceSettingsService::OwnershipStatus status);
-
   // Shared actions to be performed on a screen exit.
   // `exit_reason` is the screen specific exit reason reported by the screen.
   void OnScreenExit(OobeScreenId screen, const std::string& exit_reason);
 
   // Exit handlers:
   void OnWrongHWIDScreenExit();
-  void OnHidDetectionScreenExit(HIDDetectionScreen::Result result);
-  void OnWelcomeScreenExit(WelcomeScreen::Result result);
-  void OnQuickStartScreenExit(QuickStartScreen::Result result);
-  void OnNetworkScreenExit(NetworkScreen::Result result);
-  void OnUpdateScreenExit(UpdateScreen::Result result);
+  void OnNetworkScreenExit(NetworkScreenResult result);
   void OnUpdateCompleted();
-  void OnAutoEnrollmentCheckScreenExit(
-      AutoEnrollmentCheckScreen::Result result);
-  void OnEnrollmentScreenExit(EnrollmentScreen::Result result);
+  void OnEnrollmentScreenExit(EnrollmentScreenResult result);
   void OnEnrollmentDone();
   void OnEnableAdbSideloadingScreenExit();
   void OnEnableDebuggingScreenExit();
-  void OnDemoPreferencesScreenExit(DemoPreferencesScreen::Result result);
-  void OnDemoSetupScreenExit(DemoSetupScreen::Result result);
-  void OnUserCreationScreenExit(UserCreationScreen::Result result);
-  // Start of online authentication sub-group
-  void OnGaiaScreenExit(GaiaScreen::Result result);
-  void OnSamlConfirmPasswordScreenExit(
-      SamlConfirmPasswordScreen::Result result);
-  // End of online authentication sub-group
-  void OnLocaleSwitchScreenExit(LocaleSwitchScreen::Result result);
-  void OnRecoveryEligibilityScreenExit(
-      RecoveryEligibilityScreen::Result result);
-  void OnTermsOfServiceScreenExit(TermsOfServiceScreen::Result result);
-  void OnSyncConsentScreenExit(SyncConsentScreen::Result result);
   // Start of Local authentication setup sub-group
   // Authentication part
-  void OnCryptohomeRecoveryScreenExit(CryptohomeRecoveryScreen::Result result);
-  void OnEnterOldPasswordScreenExit(EnterOldPasswordScreen::Result result);
-  void OnLocalDataLossWarningScreenExit(
-      LocalDataLossWarningScreen::Result result);
+  void OnCryptohomeRecoveryScreenExit(CryptohomeRecoveryScreenResult result);
   // Factor setup part
   void StartAuthFactorsSetup();
-  void OnCryptohomeRecoverySetupScreenExit(
-      CryptohomeRecoverySetupScreen::Result result);
-  void OnPasswordSelectionScreenExit(PasswordSelectionScreen::Result result);
-  void OnFingerprintSetupScreenExit(FingerprintSetupScreen::Result result);
-  void OnPinSetupScreenExit(PinSetupScreen::Result result);
   void ObtainContextAndLoginAuthenticated();
   void LoginAuthenticatedWithContext(std::unique_ptr<UserContext> user_context);
   void ObtainContextAndAttemptLocalAuthentication();
@@ -500,72 +426,28 @@ class WizardController : public OobeUI::Observer {
   void FinalizeAuthWithContext(std::unique_ptr<UserContext> user_context);
   void CompleteLogin();
   // End of Local authentication setup sub-group
-  void OnRecommendAppsScreenExit(RecommendAppsScreen::Result result);
   void OnRemoteActivityNotificationScreenExit();
   void OnAppDownloadingScreenExit();
-  void OnAiIntroScreenExit(AiIntroScreen::Result result);
-  void OnGeminiIntroScreenExit(GeminiIntroScreen::Result result);
 
-  void OnMultiDeviceSetupScreenExit(MultiDeviceSetupScreen::Result result);
-  void OnGestureNavigationScreenExit(GestureNavigationScreen::Result result);
-  void OnMarketingOptInScreenExit(MarketingOptInScreen::Result result);
   void OnResetScreenExit();
   void OnDeviceModificationCanceled();
   void OnManagementTransitionScreenExit();
   void OnUpdateRequiredScreenExit();
   void OnOobeFlowFinished();
-  void OnPackagedLicenseScreenExit(PackagedLicenseScreen::Result result);
-  void OnFamilyLinkNoticeScreenExit(FamilyLinkNoticeScreen::Result result);
-  void OnOnlineAuthenticationScreenExit(OnlineAuthenticationScreen::Result);
-  void OnUserAllowlistCheckScreenExit(UserAllowlistCheckScreen::Result);
   void OnSignInFatalErrorScreenExit();
-  void OnEduCoexistenceLoginScreenExit(
-      EduCoexistenceLoginScreen::Result result);
-  void OnParentalHandoffScreenExit(ParentalHandoffScreen::Result result);
-  void OnOfflineLoginScreenExit(OfflineLoginScreen::Result result);
+  void OnEduCoexistenceLoginScreenExit(EduCoexistenceLoginScreenResult result);
   void OnOsInstallScreenExit();
-  void OnOsTrialScreenExit(OsTrialScreen::Result result);
-  void OnConsolidatedConsentScreenExit(
-      ConsolidatedConsentScreen::Result result);
-  void OnGuestTosScreenExit(GuestTosScreen::Result result);
-  void OnHWDataCollectionScreenExit(HWDataCollectionScreen::Result result);
-  void OnSmartPrivacyProtectionScreenExit(
-      SmartPrivacyProtectionScreen::Result result);
-  void OnThemeSelectionScreenExit(ThemeSelectionScreen::Result result);
-  void OnChoobeScreenExit(ChoobeScreen::Result result);
-  void OnTouchpadScreenExit(TouchpadScrollScreen::Result result);
-  void OnDisplaySizeScreenExit(DisplaySizeScreen::Result result);
-  void OnDrivePinningScreenExit(DrivePinningScreen::Result result);
-  void OnGaiaInfoScreenExit(GaiaInfoScreen::Result result);
-  void OnAddChildScreenExit(AddChildScreen::Result result);
-  void OnConsumerUpdateScreenExit(ConsumerUpdateScreen::Result result);
-  void OnLocalPasswordSetupScreenExit(LocalPasswordSetupScreen::Result result);
-  void OnApplyOnlinePasswordScreenExit(
-      ApplyOnlinePasswordScreen::Result result);
-  void OnOSAuthErrorScreenExit(OSAuthErrorScreen::Result result);
-  void OnFactorSetupSuccessScreenExit(FactorSetupSuccessScreen::Result result);
-  void OnCategoriesSelectionScreenExit(
-      CategoriesSelectionScreen::Result result);
-  void OnPersonalizedRecomendAppsScreenExit(
-      PersonalizedRecommendAppsScreen::Result result);
-  void OnPerksDiscoveryScreenExit(PerksDiscoveryScreen::Result result);
   void OnAppLaunchSplashScreenExit();
-  void OnFjordImageSelectionScreenExit(
-      FjordImageSelectionScreen::Result result);
   void OnFjordImageDownloadScreenExit();
   void OnFjordImageDownloadCompleted(bool success,
                                      const std::string& error_message);
   void OnFjordTouchControllerScreenExit();
   void OnFjordStationSetupScreenExit();
   void OnFjordFwUpdateScreenExit();
-  void OnRemoveLocalAuthFactorsScreenExit(
-      RemoveLocalAuthFactorsScreen::Result result);
 
   // Callback invoked once it has been determined whether the device is disabled
   // or not.
   void OnDeviceDisabledChecked(bool device_disabled);
-  void OnSplitModifierKeyboardInfoScreenExit(
-      SplitModifierKeyboardInfoScreen::Result result);
 
   // Shows update screen and starts update process.
   void InitiateOOBEUpdate();
@@ -581,8 +463,7 @@ class WizardController : public OobeUI::Observer {
   // Actions that should be done after OOBE flow is finished.
   // If this is called, future boots before the device is owned will start in
   // the first sign-in screen.
-  void PerformOOBECompletedActions(
-      OobeMetricsHelper::CompletedPreLoginOobeFlowType flow_type);
+  void PerformOOBECompletedActions(CompletedPreLoginOobeFlowType flow_type);
 
   ErrorScreen* GetErrorScreen();
 
@@ -656,10 +537,6 @@ class WizardController : public OobeUI::Observer {
   // `nullptr`.
   void ResetCurrentScreen();
 
-  // Aborts Quick Start if the flow is ongoing.
-  void MaybeAbortQuickStartFlow(
-      quick_start::QuickStartController::AbortFlowReason reason);
-
   // Tries to enable pre-choice metrics.
   void MaybeEnablePreChoiceMetrics();
 
@@ -691,7 +568,7 @@ class WizardController : public OobeUI::Observer {
 
   // The `BaseScreen*` here point to the objects owned by the `screen_manager_`.
   // So it should be safe to store the pointers.
-  base::flat_map<BaseScreen*, raw_ptr<BaseScreen, DanglingUntriaged>>
+  base::flat_map<raw_ptr<BaseScreen>, raw_ptr<BaseScreen, DanglingUntriaged>>
       previous_screens_;
 
   raw_ptr<WizardContext> wizard_context_;
@@ -731,9 +608,9 @@ class WizardController : public OobeUI::Observer {
 
   bool is_initialized_ = false;
 
-  base::ScopedObservation<OobeUI, OobeUI::Observer> oobe_ui_observation_{this};
-
   base::ObserverList<ScreenObserver> screen_observers_;
+
+  std::unique_ptr<Impl> impl_;
 
   base::WeakPtrFactory<WizardController> weak_factory_{this};
 };

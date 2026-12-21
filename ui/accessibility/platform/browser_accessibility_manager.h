@@ -30,7 +30,6 @@
 #include "ui/accessibility/ax_node_id_forward.h"
 #include "ui/accessibility/ax_node_position.h"
 #include "ui/accessibility/ax_range.h"
-#include "ui/accessibility/ax_serializable_tree.h"
 #include "ui/accessibility/ax_tree.h"
 #include "ui/accessibility/ax_tree_manager.h"
 #include "ui/accessibility/ax_tree_observer.h"
@@ -292,7 +291,8 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibilityManager
 
   // Called when the renderer process has notified us of tree changes. Returns
   // false in fatal-error conditions, in which case the caller should destroy
-  // the manager.
+  // the manager. Note: `details.updates` entries may be moved out during
+  // dispatch.
   virtual bool OnAccessibilityEvents(AXUpdatesAndEvents& details);
 
   // Allows derived classes to do event pre-processing
@@ -429,10 +429,6 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibilityManager
   virtual void UpdateDeviceScaleFactor();
 
   float device_scale_factor() const;
-
-  AXSerializableTree* ax_serializable_tree() const {
-    return static_cast<AXSerializableTree*>(ax_tree());
-  }
 
   // AXTreeObserver implementation.
   void OnNodeCreated(AXTree* tree, AXNode* node) override;
@@ -594,8 +590,8 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibilityManager
   // True if the user has initiated a navigation to another page.
   bool user_is_navigating_away_;
 
-  // If the load complete event is suppressed due to CanFireEvents() returning
-  // false, this is set to true and the event will be fired later.
+  // True if a kLoadComplete event was suppressed because `CanFireEvents()` was
+  // false, and should be fired once `CanFireEvents()` becomes true.
   bool defer_load_complete_event_ = false;
 
   // If the load complete has been received in a previous serialization, this
@@ -679,6 +675,20 @@ class COMPONENT_EXPORT(AX_PLATFORM) BrowserAccessibilityManager
   // the new focus.
   void UpdateAccessibilityFocus(BrowserAccessibilityManager* manager,
                                 const BrowserAccessibility& node);
+
+  // Returns true if this tree or any descendant child tree is unconnected to
+  // its parent host or has a deferred `kLoadComplete` event waiting to flush.
+  bool HasWaitingChildTreeOrDeferredLoadComplete(int max_depth = 64) const;
+
+  // Attempts to connect already-serialized child trees whose host node in this
+  // tree now exposes their `kChildTreeId`, flushing any deferred load-complete
+  // events once reachable from the root (cascading to any descendant subtrees
+  // with waiting connections or deferred load-complete events).
+  void AttemptChildTreeConnections();
+
+  // Fires a previously suppressed `kLoadComplete` event if
+  // `defer_load_complete_event_` is set. Returns true if fired.
+  bool FireDeferredLoadCompleteIfNeeded();
 
   // Only used on the root node for AXTree hit testing as an alternative to
   // ApproximateHitTest when used without a renderer.

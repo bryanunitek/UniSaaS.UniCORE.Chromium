@@ -8,6 +8,7 @@
 
 :host {
   box-sizing: border-box;
+  cursor: default;
   display: block;
   margin-bottom: 8px;
   padding-top: 4px;
@@ -21,16 +22,40 @@
   width: 100%;
 }
 
+.day-divider {
+  background-color: var(--color-side-panel-divider);
+  bottom: 0;
+  inset-inline-start: var(--divider-position);
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  width: 1px;
+}
+
 .event-block {
+  --lane-gap: 2px;
+  --track-padding: 4px;
+  --lane-height: calc(
+      (100% - (2 * var(--track-padding)) -
+          ((var(--lane-count, 1) - 1) * var(--lane-gap))) /
+      var(--lane-count, 1));
   background-color: color-mix(
       in srgb, var(--color-new-tab-page-link) 28%, transparent);
   border-radius: 24px;
-  bottom: 4px;
+  height: var(--lane-height);
   inset-inline-start: calc(var(--event-left) + 1.5px);
   max-width: calc(100% - var(--event-left) - 1.5px);
   position: absolute;
-  top: 4px;
+  top: calc(
+      var(--track-padding) +
+      var(--lane-index, 0) * (var(--lane-height) + var(--lane-gap)));
+  transition: background-color 120ms ease;
   width: max(8px, calc(var(--event-width) - 3px));
+}
+
+.event-block:hover {
+  background-color: color-mix(
+      in srgb, var(--color-new-tab-page-link) 46%, transparent);
 }
 
 .event-block[past] {
@@ -38,8 +63,62 @@
       in srgb, var(--color-new-tab-page-secondary-foreground) 22%, transparent);
 }
 
+.event-block[past]:hover {
+  background-color: color-mix(
+      in srgb, var(--color-new-tab-page-secondary-foreground) 38%, transparent);
+}
+
 .event-block[expanded] {
   background-color: var(--color-new-tab-page-link);
+}
+
+.event-block[expanded]:hover {
+  background-color: color-mix(
+      in srgb, var(--color-new-tab-page-link) 88%,
+      var(--color-new-tab-page-primary-foreground));
+}
+
+#hoverLabel {
+  background-color: var(--color-new-tab-page-background);
+  border: 1px solid var(--color-side-panel-divider);
+  border-radius: 8px;
+  box-shadow: var(--cr-elevation-2);
+  box-sizing: border-box;
+  color: var(--color-new-tab-page-primary-foreground);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  inset: auto;
+  left: var(--hover-label-left, 0);
+  margin: 0;
+  max-width: 220px;
+  overflow: hidden;
+  padding: 6px 10px;
+  pointer-events: none;
+  position: fixed;
+  top: var(--hover-label-top, 0);
+}
+
+#hoverLabel:popover-open {
+  display: flex;
+}
+
+#hoverLabelTitle {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#hoverLabelTime {
+  color: var(--color-new-tab-page-secondary-foreground);
+  font-size: var(--ntp-module-secondary-text-size);
+  line-height: var(--ntp-module-secondary-line-height);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #nowLine {
@@ -88,31 +167,36 @@
 .label {
   inset-inline-start: var(--label-position);
   position: absolute;
+  transform: translateX(-50%);
   white-space: nowrap;
 }
 
-.label:not(:first-child):not(:last-child) {
-  transform: translateX(-50%);
-}
-
-:host-context([dir='rtl']) .label:not(:first-child):not(:last-child) {
+:host-context([dir='rtl']) .label {
   transform: translateX(50%);
 }
 
-.label:last-child {
+.label[edge-start],
+:host-context([dir='rtl']) .label[edge-start] {
+  transform: none;
+}
+
+.label[edge-end] {
   transform: translateX(-100%);
 }
 
-:host-context([dir='rtl']) .label:last-child {
+:host-context([dir='rtl']) .label[edge-end] {
   transform: translateX(100%);
 }
 
-.label:nth-child(even) {
-  display: none;
+.label[day-boundary] {
+  color: var(--color-new-tab-page-primary-foreground);
+  font-weight: 500;
 }
 
-:host-context([format='wide']) .label:nth-child(even) {
-  display: block;
+@media (prefers-reduced-motion: reduce) {
+  .event-block {
+    transition: none;
+  }
 }
 
 @media (forced-colors: active) {
@@ -131,6 +215,13 @@
     border-color: Highlight;
   }
 
+  #hoverLabel {
+    background-color: Canvas;
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .day-divider,
   #nowLine,
   #nowLine::before {
     background-color: CanvasText;

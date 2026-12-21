@@ -446,6 +446,7 @@ class PLATFORM_EXPORT WebMediaPlayerImpl
   void OnVideoAverageKeyframeDistanceUpdate() override;
   void OnAudioPipelineInfoChange(const media::AudioPipelineInfo& info) override;
   void OnVideoPipelineInfoChange(const media::VideoPipelineInfo& info) override;
+  void OnRendererSwitchRequired() override;
 
   // media::DemuxerManager::Client overrides.
   void OnChunkDemuxerOpened(media::ChunkDemuxer* demuxer) override;
@@ -466,6 +467,7 @@ class PLATFORM_EXPORT WebMediaPlayerImpl
   void GetUrlData(const GURL& gurl,
                   media::DataSource::CacheMode cache_mode,
                   media::DataSource::EncodingMode encoding_mode,
+                  media::DataSource::CorsMode request_cors_mode,
                   base::OnceCallback<void(scoped_refptr<UrlData>)> cb);
   base::SequenceBound<media::HlsDataSourceProvider> GetHlsDataSourceProvider()
       override;

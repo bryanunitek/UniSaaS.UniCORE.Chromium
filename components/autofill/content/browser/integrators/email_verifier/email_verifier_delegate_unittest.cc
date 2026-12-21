@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/i18n/language_tag.h"
 #include "base/json/values_util.h"
 #include "base/memory/raw_ref.h"
@@ -37,6 +38,7 @@
 #include "components/autofill/core/browser/strike_databases/evp/email_verification_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/payments/test_strike_database.h"
 #include "components/autofill/core/browser/test_utils/autofill_form_test_util.h"
+#include "components/autofill/core/common/email_verification_params.h"
 #include "components/autofill/core/common/form_field_data.h"
 #include "components/page_load_metrics/browser/metrics_web_contents_observer.h"
 #include "components/page_load_metrics/browser/test_metrics_web_contents_observer_embedder.h"
@@ -78,7 +80,11 @@ class MockEmailVerifier : public EmailVerifier {
  public:
   MOCK_METHOD(void,
               CheckIfVerifiable,
-              (const std::string&, base::OnceClosure, IsVerifiableCallback),
+              (const std::string&,
+               std::optional<std::vector<std::string>>,
+               const BrandIconSize&,
+               base::OnceClosure,
+               IsVerifiableCallback),
               (override));
   MOCK_METHOD(void,
               Verify,
@@ -89,11 +95,12 @@ class MockEmailVerifier : public EmailVerifier {
 class MockAutofillDriver : public TestContentAutofillDriver {
  public:
   using TestContentAutofillDriver::TestContentAutofillDriver;
-  MOCK_METHOD(void,
-              GetNonceForEmailVerification,
-              (FieldGlobalId email_field_id,
-               base::OnceCallback<void(const std::optional<std::string>&)>),
-              (override));
+  MOCK_METHOD(
+      void,
+      GetEmailVerificationParams,
+      (FieldGlobalId email_field_id,
+       base::OnceCallback<void(const std::optional<EmailVerificationParams>&)>),
+      (override));
   MOCK_METHOD(void,
               SendEmailVerificationToken,
               (FieldGlobalId email_field_id,
@@ -163,9 +170,23 @@ class MockAutofillClient : public TestContentAutofillClient {
 
   EmailVerifierDelegate& delegate() { return *delegate_; }
 
+  void set_brand_icon_size(content::webid::EmailVerifier::BrandIconSize size) {
+    brand_icon_size_ = size;
+  }
+
  private:
+  content::webid::EmailVerifier::BrandIconSize brand_icon_size_{
+      .ideal_size = 40,
+      .minimum_size = 20,
+  };
   std::unique_ptr<EmailVerifierDelegate> delegate_ =
-      std::make_unique<EmailVerifierDelegate>(this);
+      std::make_unique<EmailVerifierDelegate>(
+          this,
+          base::BindRepeating(
+              [](const MockAutofillClient* client) {
+                return client->brand_icon_size_;
+              },
+              base::Unretained(this)));
 };
 
 namespace {
@@ -216,8 +237,9 @@ class EmailVerifierDelegateTestBase
     content::RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
         main_rfh(), TestRuntimeFeatureStateContext());
 
-    ON_CALL(driver(), GetNonceForEmailVerification(_, _))
-        .WillByDefault(RunOnceCallbackRepeatedly<1>("test_nonce"));
+    ON_CALL(driver(), GetEmailVerificationParams(_, _))
+        .WillByDefault(RunOnceCallbackRepeatedly<1>(
+            EmailVerificationParams("test_nonce")));
     log_receiver_.emplace(client().log_router());
   }
 
@@ -349,12 +371,14 @@ class EmailVerifierDelegateTestBase
           AutofillClient::EmailVerificationPermissionUiStatus::kAllowed,
       const testing::ExpectationSet& after = {}) {
     EXPECT_CALL(driver(),
-                GetNonceForEmailVerification(form.field(0)->global_id(), _))
+                GetEmailVerificationParams(form.field(0)->global_id(), _))
         .After(after)
-        .WillOnce(RunOnceCallback<1>("test_nonce"));
-    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+        .WillOnce(RunOnceCallback<1>(EmailVerificationParams("test_nonce")));
+    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
         .After(after)
         .WillOnce([this](const std::string& email_arg,
+                         std::optional<std::vector<std::string>>,
+                         const EmailVerifier::BrandIconSize&,
                          base::OnceClosure on_dns_resolved,
                          EmailVerifier::IsVerifiableCallback callback) {
           std::move(on_dns_resolved).Run();
@@ -688,7 +712,7 @@ TEST_F(EmailVerifierDelegateTest, NoNonce) {
   form->field(0)->set_autofilled_type(EMAIL_ADDRESS);
 
   EXPECT_CALL(driver(),
-              GetNonceForEmailVerification(form->field(0)->global_id(), _))
+              GetEmailVerificationParams(form->field(0)->global_id(), _))
       .WillOnce(RunOnceCallback<1>(std::nullopt));
 
   EXPECT_CALL(email_verifier(), Verify).Times(0);
@@ -735,8 +759,9 @@ TEST_F(EmailVerifierDelegateTest, VerificationFails) {
 
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("test@example.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("test@example.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult("test@example.com"),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -831,7 +856,8 @@ TEST_F(EmailVerifierDelegateTestBase, ThirdPartyOriginTrialEnabled) {
 
   // With test@example.com matching the 3P OT token origin https://example.com,
   // CheckIfVerifiable should be called.
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("test@example.com", _, _));
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("test@example.com", _, _, _, _));
 
   AutofillProfile profile = test::GetFullProfile();
   profile.SetRawInfo(EMAIL_ADDRESS, u"test@example.com");
@@ -1054,8 +1080,8 @@ TEST_F(EmailVerifierDelegateTest, NotSignedInAddsStrike) {
   FormStructure* form = SetUpValidForm();
 
   std::string email_utf8 = "johndoe@hades.com";
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email_utf8, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email_utf8, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           std::nullopt,
           blink::mojom::EmailVerificationRequestResult::kUserLoggedOut,
           base::Milliseconds(100)));
@@ -1089,8 +1115,8 @@ TEST_F(EmailVerifierDelegateTest,
   FormStructure* form = SetUpValidForm();
 
   std::string email_utf8 = "johndoe@hades.com";
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email_utf8, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email_utf8, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           std::nullopt,
           blink::mojom::EmailVerificationRequestResult::kDnsFetchFailed,
           base::Milliseconds(100)));
@@ -1204,8 +1230,8 @@ TEST_F(EmailVerifierDelegateTest, ClearsNotSignedInStrikesWhenAlreadyAllowed) {
                 EmailVerificationNotSignedInStrikeDatabase::GetId(email)),
             2);
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(email),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1241,8 +1267,8 @@ TEST_F(EmailVerifierDelegateTest,
 
   SetEmailVerificationAllowed(email, "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(email),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1286,8 +1312,8 @@ TEST_F(EmailVerifierDelegateTest, NullStrikeDatabase_Safe) {
   // 1. Logged out response is safe with null strike database.
   {
     base::HistogramTester histogram_tester;
-    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
-        .WillOnce(RunOnceCallback<2>(
+    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
+        .WillOnce(RunOnceCallback<4>(
             std::nullopt,
             blink::mojom::EmailVerificationRequestResult::kUserLoggedOut,
             base::Milliseconds(100)));
@@ -1303,8 +1329,8 @@ TEST_F(EmailVerifierDelegateTest, NullStrikeDatabase_Safe) {
   // 2. Permission prompt Decline is safe with null strike database.
   {
     base::HistogramTester histogram_tester;
-    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
-        .WillOnce(RunOnceCallback<2>(
+    EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
+        .WillOnce(RunOnceCallback<4>(
             CreateVerifiableResult(email),
             blink::mojom::EmailVerificationRequestResult::kSuccess,
             base::Milliseconds(100)));
@@ -1354,8 +1380,9 @@ TEST_F(EmailVerifierDelegateTest,
        Regression_ShowPopupReceivesValidIssuerOrigin) {
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1388,8 +1415,9 @@ TEST_F(EmailVerifierDelegateTest, ShowPopupReceivesIssuerLogo) {
 
   EmailVerifier::Result result = CreateVerifiableResult();
   result.brand_icon = kLogo;
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           result, blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
 
@@ -1403,6 +1431,19 @@ TEST_F(EmailVerifierDelegateTest, ShowPopupReceivesIssuerLogo) {
   TriggerDefaultFormFill(*form);
 
   run_loop.Run();
+}
+
+TEST_F(EmailVerifierDelegateTest, ForwardsBrandIconSizeToVerifier) {
+  FormStructure* form = SetUpValidForm();
+  const content::webid::EmailVerifier::BrandIconSize kBrandIconSize{
+      .ideal_size = 96,
+      .minimum_size = 32,
+  };
+  client().set_brand_icon_size(kBrandIconSize);
+
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, kBrandIconSize, _, _));
+  TriggerDefaultFormFill(*form);
 }
 
 TEST_F(EmailVerifierDelegateTest, TokenFieldHasNoNonce) {
@@ -1432,8 +1473,8 @@ TEST_F(EmailVerifierDelegateTest, TokenFieldHasNoNonce) {
   form->field(0)->set_autofilled_type(EMAIL_ADDRESS);
 
   EXPECT_CALL(driver(),
-              GetNonceForEmailVerification(form->field(0)->global_id(), _))
-      .WillOnce(RunOnceCallback<1>(""));
+              GetEmailVerificationParams(form->field(0)->global_id(), _))
+      .WillOnce(RunOnceCallback<1>(EmailVerificationParams("")));
 
   EXPECT_CALL(email_verifier(), Verify).Times(0);
   EXPECT_CALL(client(), ShowEmailVerificationPopup).Times(0);
@@ -1478,8 +1519,10 @@ TEST_F(EmailVerifierDelegateTest, DriverInactiveBeforeIsVerifiable) {
 
   // Capture the callback to run it asynchronously.
   EmailVerifier::IsVerifiableCallback saved_callback;
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce([&](const std::string&, base::OnceClosure,
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce([&](const std::string&, std::optional<std::vector<std::string>>,
+                    const EmailVerifier::BrandIconSize&, base::OnceClosure,
                     EmailVerifier::IsVerifiableCallback callback) {
         saved_callback = std::move(callback);
       });
@@ -1514,8 +1557,9 @@ TEST_F(EmailVerifierDelegateTest, DriverInactiveBeforeDecision) {
   base::HistogramTester histogram_tester;
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1558,8 +1602,9 @@ TEST_F(EmailVerifierDelegateTest, DriverInactiveBeforeResponse) {
   base::HistogramTester histogram_tester;
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1608,8 +1653,10 @@ TEST_F(EmailVerifierDelegateTest, PageNavigatedDuringCheckIfVerifiable) {
 
   // Capture the CheckIfVerifiable callback and keep it in-flight.
   EmailVerifier::IsVerifiableCallback saved_is_verifiable_callback;
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce([&](const std::string&, base::OnceClosure,
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce([&](const std::string&, std::optional<std::vector<std::string>>,
+                    const EmailVerifier::BrandIconSize&, base::OnceClosure,
                     EmailVerifier::IsVerifiableCallback callback) {
         saved_is_verifiable_callback = std::move(callback);
       });
@@ -1664,8 +1711,9 @@ TEST_F(EmailVerifierDelegateTest, PageNavigatedDuringVerification) {
   ukm::TestAutoSetUkmRecorder ukm_recorder;
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1731,8 +1779,11 @@ TEST_F(EmailVerifierDelegateTest, PageNavigatedDuringDnsLookup) {
 
   base::OnceClosure saved_dns_callback;
   EmailVerifier::IsVerifiableCallback saved_is_verifiable_callback;
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce([&](const std::string&, base::OnceClosure on_dns_resolved,
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce([&](const std::string&, std::optional<std::vector<std::string>>,
+                    const EmailVerifier::BrandIconSize&,
+                    base::OnceClosure on_dns_resolved,
                     EmailVerifier::IsVerifiableCallback callback) {
         saved_dns_callback = std::move(on_dns_resolved);
         saved_is_verifiable_callback = std::move(callback);
@@ -1791,7 +1842,7 @@ TEST_F(EmailVerifierDelegateTest, NoTokenField_NoMetricsOnNavigation) {
   form->field(0)->set_autofilled_type(EMAIL_ADDRESS);
 
   EXPECT_CALL(driver(),
-              GetNonceForEmailVerification(form->field(0)->global_id(), _))
+              GetEmailVerificationParams(form->field(0)->global_id(), _))
       .WillOnce(RunOnceCallback<1>(std::nullopt));
 
   EXPECT_CALL(email_verifier(), CheckIfVerifiable).Times(0);
@@ -1817,8 +1868,9 @@ TEST_F(EmailVerifierDelegateTest, FlowResultLoggedOutOrUnsupported) {
   base::HistogramTester histogram_tester;
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           std::nullopt,
           blink::mojom::EmailVerificationRequestResult::kUserLoggedOut,
           base::Milliseconds(100)));
@@ -1836,8 +1888,11 @@ TEST_F(EmailVerifierDelegateTest, FlowResultFailed) {
   base::HistogramTester histogram_tester;
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -1890,8 +1945,8 @@ TEST_F(EmailVerifierDelegateTest,
 
   // 1. Fill mixed-case email (u"MixedCase@Example.COM") and decline prompt
   // (which displays normalized email).
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(raw_email),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -1970,8 +2025,8 @@ TEST_F(EmailVerifierDelegateTest,
 
   SetEmailVerificationAllowed(normalized_email, "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(raw_email),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -2015,8 +2070,8 @@ TEST_F(EmailVerifierDelegateTest,
   std::string normalized_email = "mixedcase@example.com";
   std::string raw_email = "MixedCase@Example.COM";
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(raw_email, _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(raw_email),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -2105,8 +2160,10 @@ TEST_F(EmailVerifierDelegateTest,
 
   SetEmailVerificationAllowed(email, "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2147,11 +2204,13 @@ TEST_F(EmailVerifierDelegateTest,
   // Mark email as already allowed in prefs.
   SetEmailVerificationAllowed(email, "https://example.com");
 
-  EXPECT_CALL(driver(), GetNonceForEmailVerification(field_id, _))
-      .WillOnce(RunOnceCallback<1>("test_nonce"));
+  EXPECT_CALL(driver(), GetEmailVerificationParams(field_id, _))
+      .WillOnce(RunOnceCallback<1>(EmailVerificationParams("test_nonce")));
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2193,8 +2252,10 @@ TEST_F(EmailVerifierDelegateTest, AlreadyAllowedForDifferentIssuerShowsPopup) {
   const std::string email = "johndoe@hades.com";
   SetEmailVerificationAllowed(email, "https://other.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2223,8 +2284,10 @@ TEST_F(EmailVerifierDelegateTest, AlreadyAllowedWithoutIssuerSiteShowsPopup) {
   const std::string email = "johndoe@hades.com";
   SetEmailVerificationAllowed(email, /*issuer_site=*/std::nullopt);
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2355,8 +2418,10 @@ TEST_F(EmailVerifierDelegateTest, SubsequentRunBackfillsIssuerLogoUrl) {
       initial_entry->Find("timestamp")->Clone();
   verifiable_result_logo_url_ = GURL("https://example.com/logo.png#frag");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2391,8 +2456,10 @@ TEST_F(EmailVerifierDelegateTest, SubsequentRunUpdatesChangedIssuerLogoUrl) {
                               "https://example.com/old-logo.png");
   verifiable_result_logo_url_ = GURL("https://example.com/new-logo.png");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2426,8 +2493,10 @@ TEST_F(EmailVerifierDelegateTest, SubsequentRunPreservesStoredLogoWhenAbsent) {
   SetEmailVerificationAllowed(email, "https://example.com",
                               "https://example.com/logo.png");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2461,8 +2530,10 @@ TEST_F(EmailVerifierDelegateTest,
   const std::string email = "johndoe@hades.com";
   SetEmailVerificationAllowed(email, "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _))
+  EXPECT_CALL(email_verifier(), CheckIfVerifiable(email, _, _, _, _))
       .WillOnce([](const std::string& email_arg,
+                   std::optional<std::vector<std::string>>,
+                   const EmailVerifier::BrandIconSize&,
                    base::OnceClosure on_dns_resolved,
                    EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2505,11 +2576,14 @@ TEST_F(EmailVerifierDelegateTest, HideEmailVerificationPopupOnTokenFailure) {
   FormStructure* form = SetUpValidForm();
   FieldGlobalId field_id = form->field(0)->global_id();
 
-  EXPECT_CALL(driver(), GetNonceForEmailVerification(field_id, _))
-      .WillOnce(RunOnceCallback<1>("test_nonce"));
+  EXPECT_CALL(driver(), GetEmailVerificationParams(field_id, _))
+      .WillOnce(RunOnceCallback<1>(EmailVerificationParams("test_nonce")));
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
       .WillOnce([this](const std::string& email_arg,
+                       std::optional<std::vector<std::string>>,
+                       const EmailVerifier::BrandIconSize&,
                        base::OnceClosure on_dns_resolved,
                        EmailVerifier::IsVerifiableCallback callback) {
         std::move(on_dns_resolved).Run();
@@ -2542,15 +2616,15 @@ TEST_F(EmailVerifierDelegateTest, HideEmailVerificationPopupOnTokenFailure) {
 TEST_F(EmailVerifierDelegateTest, FormSubmittedDuringNonceQuery) {
   FormStructure* form = SetUpValidForm();
 
-  base::OnceCallback<void(const std::optional<std::string>&)>
+  base::OnceCallback<void(const std::optional<EmailVerificationParams>&)>
       saved_nonce_callback;
   EXPECT_CALL(driver(),
-              GetNonceForEmailVerification(form->field(0)->global_id(), _))
-      .WillOnce(
-          [&](FieldGlobalId,
-              base::OnceCallback<void(const std::optional<std::string>&)> cb) {
-            saved_nonce_callback = std::move(cb);
-          });
+              GetEmailVerificationParams(form->field(0)->global_id(), _))
+      .WillOnce([&](FieldGlobalId,
+                    base::OnceCallback<void(
+                        const std::optional<EmailVerificationParams>&)> cb) {
+        saved_nonce_callback = std::move(cb);
+      });
 
   EXPECT_CALL(email_verifier(), CheckIfVerifiable).Times(0);
   EXPECT_CALL(client(), ShowEmailVerificationPopup).Times(0);
@@ -2562,7 +2636,7 @@ TEST_F(EmailVerifierDelegateTest, FormSubmittedDuringNonceQuery) {
 
   // When the renderer replies with the nonce after form submission, it should
   // be a no-op because weak pointers were invalidated.
-  std::move(saved_nonce_callback).Run("test_nonce");
+  std::move(saved_nonce_callback).Run(EmailVerificationParams("test_nonce"));
 }
 
 // Verifies that when the form is submitted while an Autofill-triggered
@@ -2573,8 +2647,10 @@ TEST_F(EmailVerifierDelegateTest, FormSubmittedDuringCheckIfVerifiable) {
   FormStructure* form = SetUpValidForm();
 
   EmailVerifier::IsVerifiableCallback saved_is_verifiable_callback;
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce([&](const std::string&, base::OnceClosure,
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce([&](const std::string&, std::optional<std::vector<std::string>>,
+                    const EmailVerifier::BrandIconSize&, base::OnceClosure,
                     EmailVerifier::IsVerifiableCallback callback) {
         saved_is_verifiable_callback = std::move(callback);
       });
@@ -2611,8 +2687,9 @@ TEST_F(EmailVerifierDelegateTest, CancelVerificationInFlight) {
 
   SetEmailVerificationAllowed("johndoe@hades.com", "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillOnce(RunOnceCallback<2>(
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
           CreateVerifiableResult(),
           blink::mojom::EmailVerificationRequestResult::kSuccess,
           base::Milliseconds(100)));
@@ -2677,8 +2754,12 @@ TEST_F(EmailVerifierDelegateTest,
 
   SetEmailVerificationAllowed("johndoe@hades.com", "https://example.com");
 
-  EXPECT_CALL(email_verifier(), CheckIfVerifiable("johndoe@hades.com", _, _))
-      .WillRepeatedly([this](const std::string& email_arg, base::OnceClosure,
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", _, _, _, _))
+      .WillRepeatedly([this](const std::string& email_arg,
+                             std::optional<std::vector<std::string>>,
+                             const EmailVerifier::BrandIconSize&,
+                             base::OnceClosure,
                              EmailVerifier::IsVerifiableCallback callback) {
         std::move(callback).Run(
             CreateVerifiableResult(email_arg),
@@ -2754,7 +2835,7 @@ TEST_F(EmailVerifierDelegateTest, DoesNotTriggerInOffTheRecordMode) {
   client().set_is_off_the_record(true);
   FormStructure* form = SetUpValidForm();
 
-  EXPECT_CALL(driver(), GetNonceForEmailVerification).Times(0);
+  EXPECT_CALL(driver(), GetEmailVerificationParams).Times(0);
   EXPECT_CALL(email_verifier(), CheckIfVerifiable).Times(0);
   EXPECT_CALL(client(), ShowEmailVerificationPopup).Times(0);
 
@@ -2765,6 +2846,68 @@ TEST_F(EmailVerifierDelegateTest, DoesNotTriggerInOffTheRecordMode) {
 
   histogram_tester.ExpectTotalCount("Blink.Evp.Autofill.FlowResult", 0);
   ExpectNoFlowResultLogged();
+}
+
+// Verifies that `accepted_algs` parsed from the document's `<meta>` tag in
+// `<head>` is forwarded to `EmailVerifier::CheckIfVerifiable()`.
+TEST_F(EmailVerifierDelegateTest, ForwardsAcceptedAlgsToCheckIfVerifiable) {
+  FormStructure* form = SetUpValidForm();
+  const FieldGlobalId field_id = form->field(0)->global_id();
+  const std::optional<std::vector<std::string>> kAcceptedAlgs =
+      std::vector<std::string>{"ML-DSA-44", "RS256"};
+
+  EXPECT_CALL(driver(), GetEmailVerificationParams(field_id, _))
+      .WillOnce(RunOnceCallback<1>(
+          EmailVerificationParams("test_nonce", kAcceptedAlgs)));
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", kAcceptedAlgs, _, _, _))
+      .WillOnce(RunOnceCallback<4>(
+          CreateVerifiableResult(),
+          blink::mojom::EmailVerificationRequestResult::kSuccess,
+          base::Milliseconds(100)));
+  EXPECT_CALL(client(), ShowEmailVerificationPopup)
+      .WillOnce(RunOnceCallback<4>(
+          AutofillClient::EmailVerificationPermissionUiStatus::kAllowed));
+  EXPECT_CALL(email_verifier(), Verify(_, "test_nonce", _))
+      .WillOnce(RunOnceCallback<2>(
+          std::optional<std::string>("test_token"),
+          blink::mojom::EmailVerificationRequestResult::kSuccess,
+          base::Milliseconds(200)));
+  EXPECT_CALL(driver(), SendEmailVerificationToken(
+                            field_id, "johndoe@hades.com", "test_token"));
+
+  TriggerDefaultFormFill(*form);
+}
+
+// Verifies that when `CheckIfVerifiable()` fails due to incompatible
+// algorithms (e.g. an empty
+// `<meta http-equiv="Email-Verification-Accepted-Alg-Values" content="">`),
+// no permission prompt is shown and `Verify()` is not invoked.
+TEST_F(EmailVerifierDelegateTest,
+       UnsupportedAcceptedAlgsFailsPrePromptWithoutShowingPopup) {
+  base::HistogramTester histogram_tester;
+  FormStructure* form = SetUpValidForm();
+  const FieldGlobalId field_id = form->field(0)->global_id();
+  const std::optional<std::vector<std::string>> kEmptyAlgs =
+      std::vector<std::string>{};
+
+  EXPECT_CALL(driver(), GetEmailVerificationParams(field_id, _))
+      .WillOnce(RunOnceCallback<1>(
+          EmailVerificationParams("test_nonce", kEmptyAlgs)));
+  EXPECT_CALL(email_verifier(),
+              CheckIfVerifiable("johndoe@hades.com", kEmptyAlgs, _, _, _))
+      .WillOnce(
+          RunOnceCallback<4>(std::nullopt,
+                             blink::mojom::EmailVerificationRequestResult::
+                                 kWellKnownUnsupportedSigningAlgorithm,
+                             base::Milliseconds(5)));
+  EXPECT_CALL(client(), ShowEmailVerificationPopup).Times(0);
+  EXPECT_CALL(email_verifier(), Verify).Times(0);
+
+  TriggerDefaultFormFill(*form);
+
+  histogram_tester.ExpectUniqueSample("Blink.Evp.Autofill.FlowResult",
+                                      EvpAutofillFlowResult::kNotVerifiable, 1);
 }
 
 }  // namespace autofill

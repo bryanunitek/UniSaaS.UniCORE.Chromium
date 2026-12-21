@@ -1811,11 +1811,12 @@ typedef NS_ENUM(NSInteger, DragEntrySide) {
   cell.layoutType =
       [self layoutTypeForContainerSize:self.collectionView.bounds.size
                             isGridCell:NO];
+  id<BaseGridMediatorItemProvider> gridProvider = self.gridProvider;
   cell.facePileProvider =
-      [self.gridProvider facePileProviderForItem:groupItemIdentifier];
+      [gridProvider facePileProviderForItem:groupItemIdentifier];
 
   if (self.mode == TabGridMode::kSelection) {
-    if ([self.gridProvider isItemSelected:groupItemIdentifier]) {
+    if ([gridProvider isItemSelected:groupItemIdentifier]) {
       cell.state = GridCellStateEditingSelected;
     } else {
       cell.state = GridCellStateEditingUnselected;
@@ -1825,7 +1826,8 @@ typedef NS_ENUM(NSInteger, DragEntrySide) {
   }
 
   cell.activityLabelData =
-      [self.gridProvider activityLabelDataForItem:groupItemIdentifier];
+      [gridProvider activityLabelDataForItem:groupItemIdentifier];
+  cell.underActorControl = [gridProvider isItemActuated:groupItemIdentifier];
 
   if (_highlightedGroupIndexPath) {
     NSUInteger newGroupIndexPath = _highlightedGroupIndexPath.item;
@@ -1858,8 +1860,8 @@ typedef NS_ENUM(NSInteger, DragEntrySide) {
                                   tabIndex:tabIndex];
     }
   };
-  [self.gridProvider fetchTabGroupItemSnapshotsAndFavicons:item
-                                                completion:completionBlock];
+  [gridProvider fetchTabGroupItemSnapshotsAndFavicons:item
+                                           completion:completionBlock];
 }
 
 // Configures `cell`'s identifier and title synchronously, and favicon and
@@ -1881,8 +1883,9 @@ typedef NS_ENUM(NSInteger, DragEntrySide) {
   cell.layoutType =
       [self layoutTypeForContainerSize:self.collectionView.bounds.size
                             isGridCell:YES];
+  id<BaseGridMediatorItemProvider> gridProvider = self.gridProvider;
   if (self.mode == TabGridMode::kSelection) {
-    if ([self.gridProvider isItemSelected:itemIdentifier]) {
+    if ([gridProvider isItemSelected:itemIdentifier]) {
       cell.state = GridCellStateEditingSelected;
     } else {
       cell.state = GridCellStateEditingUnselected;
@@ -1931,7 +1934,8 @@ typedef NS_ENUM(NSInteger, DragEntrySide) {
   }
 
   cell.activityLabelData =
-      [self.gridProvider activityLabelDataForItem:itemIdentifier];
+      [gridProvider activityLabelDataForItem:itemIdentifier];
+  cell.underActorControl = [gridProvider isItemActuated:itemIdentifier];
 
   if (![self.pointerInteractionCells containsObject:cell]) {
     [cell addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]];

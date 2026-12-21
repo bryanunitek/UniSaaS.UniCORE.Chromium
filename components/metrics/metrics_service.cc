@@ -126,6 +126,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/command_line.h"
@@ -140,6 +141,7 @@
 #include "base/metrics/histogram_macros_local.h"
 #include "base/metrics/histogram_samples.h"
 #include "base/metrics/persistent_histogram_allocator.h"
+#include "base/metrics/persistent_memory_allocator.h"
 #include "base/metrics/statistics_recorder.h"
 #include "base/metrics/user_metrics.h"
 #include "base/process/process_handle.h"
@@ -459,7 +461,13 @@ void MetricsService::StartUpdatingLastLiveTimestamp() {
 void MetricsService::Stop() {
   HandleIdleSinceLastTransmission(false);
   DisableReporting();
-  DisableRecording();
+  DisableRecording(/*discard_logs=*/false);
+}
+
+void MetricsService::StopAndDiscardLogs() {
+  HandleIdleSinceLastTransmission(false);
+  DisableReporting();
+  DisableRecording(/*discard_logs=*/true);
 }
 
 void MetricsService::EnableReporting() {
@@ -484,7 +492,12 @@ int MetricsService::GetLowEntropySource() {
 
 void MetricsService::Purge() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  ++recording_generation_;
   reporting_service_.metrics_log_store()->Purge();
+  EnvironmentRecorder(local_state_).ClearEnvironmentFromPrefs();
+  if (state_ >= INITIALIZED) {
+    delegating_provider_.OnClientStateCleared();
+  }
 }
 
 // static
@@ -543,7 +556,19 @@ void MetricsService::EnableRecording() {
   }
 
   if (!current_log_) {
-    OpenNewLog();
+    OpenNewLog(/*call_providers=*/!pending_ongoing_log_);
+  }
+
+  // If recording is being re-enabled after an opt-out earlier in the session,
+  // PrepareProviderMetricsTask() stopped rescheduling itself while inactive.
+  // Restart it here so independent logs can be collected again.
+  if (state_ > INITIALIZED && !provider_metrics_task_scheduled_) {
+    provider_metrics_task_scheduled_ = true;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(&MetricsService::PrepareProviderMetricsTask,
+                       self_ptr_factory_.GetWeakPtr()),
+        2 * GetInitializationDelay());
   }
 
   delegating_provider_.OnRecordingEnabled();
@@ -561,16 +586,25 @@ void MetricsService::EnableRecording() {
   base::AddActionCallback(action_callback_);
 }
 
-void MetricsService::DisableRecording() {
+void MetricsService::DisableRecording(bool discard_logs) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  if (discard_logs) {
+    current_log_.reset();
+  }
 
   if (recording_state_ == INACTIVE)
     return;
   recording_state_ = INACTIVE;
+  ++recording_generation_;
 
   base::RemoveActionCallback(action_callback_);
 
   delegating_provider_.OnRecordingDisabled();
+
+  if (discard_logs) {
+    return;
+  }
 
   base::UmaHistogramBoolean("UMA.MetricsService.PendingOngoingLogOnDisable",
                             pending_ongoing_log_);
@@ -789,12 +823,16 @@ void MetricsService::SetUserLogStore(
   }
 
   if (state_ >= SENDING_LOGS) {
-    // Closes the current log so that a new log can be opened in the user log
-    // store.
-    PushPendingLogsToPersistentStorage(
-        MetricsLogsEventManager::CreateReason::kAlternateOngoingLogStoreSet);
+    if (recording_active()) {
+      // Closes the current log so that a new log can be opened in the user log
+      // store.
+      PushPendingLogsToPersistentStorage(
+          MetricsLogsEventManager::CreateReason::kAlternateOngoingLogStoreSet);
+    }
     log_store()->SetAlternateOngoingLogStore(std::move(user_log_store));
-    OpenNewLog();
+    if (recording_active()) {
+      OpenNewLog();
+    }
     RecordUserLogStoreState(kSetPostSendLogsState);
   } else {
     // Initial log has not yet been created and flushing now would result in
@@ -816,10 +854,14 @@ void MetricsService::UnsetUserLogStore() {
   }
 
   if (state_ >= SENDING_LOGS) {
-    PushPendingLogsToPersistentStorage(
-        MetricsLogsEventManager::CreateReason::kAlternateOngoingLogStoreUnset);
+    if (recording_active()) {
+      PushPendingLogsToPersistentStorage(
+          MetricsLogsEventManager::CreateReason::kAlternateOngoingLogStoreUnset);
+    }
     log_store()->UnsetAlternateOngoingLogStore();
-    OpenNewLog();
+    if (recording_active()) {
+      OpenNewLog();
+    }
     RecordUserLogStoreState(kUnsetPostSendLogsState);
     return;
   }
@@ -837,10 +879,10 @@ void MetricsService::UnsetUserLogStore() {
       /*required_flags=*/base::Histogram::kUmaTargetedHistogramFlag,
       &histogram_snapshot_manager);
 
-  // Discard the current log, don't store it and stop recording.
-  CHECK(current_log_);
+  // Discard the current log, don't store it and stop recording. `current_log_`
+  // may already be null if recording was stopped via StopAndDiscardLogs().
   current_log_.reset();
-  DisableRecording();
+  DisableRecording(/*discard_logs=*/true);
 
   log_store()->UnsetAlternateOngoingLogStore();
   RecordUserLogStoreState(kUnsetPreSendLogsState);
@@ -1024,6 +1066,7 @@ void MetricsService::OpenNewLog(bool call_providers) {
                        self_ptr_factory_.GetWeakPtr()),
         initialization_delay);
 
+    provider_metrics_task_scheduled_ = true;
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(&MetricsService::PrepareProviderMetricsTask,
@@ -1131,7 +1174,7 @@ void MetricsService::StartInitTask() {
 void MetricsService::CloseCurrentLog(
     bool async,
     MetricsLogsEventManager::CreateReason reason,
-    base::OnceClosure log_stored_callback) {
+    base::OnceCallback<void(bool)> log_stored_callback) {
   if (!current_log_) {
     return;
   }
@@ -1199,9 +1242,10 @@ void MetricsService::CloseCurrentLog(
                        std::move(log_histogram_writer), std::move(current_log),
                        /*truncate_events=*/true, std::move(close_time),
                        std::move(current_app_version), std::move(signing_key));
-    auto reply_task = base::BindOnce(&MetricsService::StoreFinalizedLog,
-                                     self_ptr_factory_.GetWeakPtr(), log_type,
-                                     reason, std::move(log_stored_callback));
+    auto reply_task = base::BindOnce(
+        &MetricsService::StoreAsyncFinalizedLog,
+        self_ptr_factory_.GetWeakPtr(), recording_generation_, log_type, reason,
+        std::move(log_stored_callback));
 
 #if !BUILDFLAG(IS_ANDROID)
     // Prevent the browser from shutting down while creating the log in the
@@ -1230,9 +1274,28 @@ void MetricsService::CloseCurrentLog(
         std::move(log_histogram_writer), std::move(current_log),
         /*truncate_events=*/true, std::move(close_time),
         std::move(current_app_version), std::move(signing_key));
-    StoreFinalizedLog(log_type, reason, std::move(log_stored_callback),
-                      std::move(finalized_log));
+    StoreFinalizedLog(
+        log_type, reason,
+        base::BindOnce(std::move(log_stored_callback), /*log_stored=*/true),
+        std::move(finalized_log));
   }
+}
+
+void MetricsService::StoreAsyncFinalizedLog(
+    uint64_t generation,
+    MetricsLog::LogType log_type,
+    MetricsLogsEventManager::CreateReason reason,
+    base::OnceCallback<void(bool)> done_callback,
+    FinalizedLog finalized_log) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!recording_active() || generation != recording_generation_) {
+    std::move(done_callback).Run(/*log_stored=*/false);
+    return;
+  }
+  StoreFinalizedLog(
+      log_type, reason,
+      base::BindOnce(std::move(done_callback), /*log_stored=*/true),
+      std::move(finalized_log));
 }
 
 void MetricsService::StoreFinalizedLog(
@@ -1401,7 +1464,7 @@ void MetricsService::OnFinalLogInfoCollectionDone() {
   DCHECK(!pending_ongoing_log_);
   pending_ongoing_log_ = true;
 
-  base::OnceClosure log_stored_callback =
+  base::OnceCallback<void(bool)> log_stored_callback =
       base::BindOnce(&MetricsService::OnAsyncPeriodicOngoingLogStored,
                      self_ptr_factory_.GetWeakPtr());
   CloseCurrentLog(/*async=*/true,
@@ -1410,8 +1473,17 @@ void MetricsService::OnFinalLogInfoCollectionDone() {
   OpenNewLog(/*call_providers=*/false);
 }
 
-void MetricsService::OnAsyncPeriodicOngoingLogStored() {
+void MetricsService::OnAsyncPeriodicOngoingLogStored(bool log_stored) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   pending_ongoing_log_ = false;
+
+  // Do not re-schedule if metrics were turned off while finalizing the log.
+  if (!recording_active()) {
+    CHECK(!log_stored);
+    rotation_scheduler_->Stop();
+    rotation_scheduler_->RotationFinished();
+    return;
+  }
 
   // Call OnDidCreateMetricsLog() after storing a log instead of directly after
   // opening a log. Otherwise, the async log that was created would potentially
@@ -1419,26 +1491,22 @@ void MetricsService::OnAsyncPeriodicOngoingLogStored() {
   // log.
   delegating_provider_.OnDidCreateMetricsLog();
 
-  // Trim and store unsent logs, including the log that was just closed, so that
-  // they're not lost in case of a crash before upload time. However, the
-  // in-memory log store is unchanged. I.e., logs that are trimmed will still be
-  // available in memory. This is to give the log that was just created a chance
-  // to be sent in case it is trimmed. After uploading (whether successful or
-  // not), the log store is trimmed and stored again, and at that time, the
-  // in-memory log store will be updated.
-  log_store()->TrimAndPersistUnsentLogs(/*overwrite_in_memory_store=*/false);
-
-  // Do not re-schedule if metrics were turned off while finalizing the log.
-  if (!recording_active()) {
-    rotation_scheduler_->Stop();
-    rotation_scheduler_->RotationFinished();
-  } else {
-    // Only re-schedule |rotation_scheduler_| *after* the log was stored to
-    // ensure that only one log is created asynchronously at a time.
+  if (log_stored) {
+    // Trim and store unsent logs, including the log that was just closed, so
+    // that they're not lost in case of a crash before upload time. However, the
+    // in-memory log store is unchanged. I.e., logs that are trimmed will still
+    // be available in memory. This is to give the log that was just created a
+    // chance to be sent in case it is trimmed. After uploading (whether
+    // successful or not), the log store is trimmed and stored again, and at
+    // that time, the in-memory log store will be updated.
+    log_store()->TrimAndPersistUnsentLogs(/*overwrite_in_memory_store=*/false);
     reporting_service_.Start();
-    rotation_scheduler_->RotationFinished();
     HandleIdleSinceLastTransmission(true);
   }
+
+  // Only re-schedule |rotation_scheduler_| *after* the log was stored to
+  // ensure that only one log is created asynchronously at a time.
+  rotation_scheduler_->RotationFinished();
 }
 
 bool MetricsService::PrepareInitialStabilityLog(
@@ -1510,10 +1578,6 @@ void MetricsService::RegisterMetricsProvider(
 
 void MetricsService::CheckForClonedInstall() {
   state_manager_->CheckForClonedInstall();
-}
-
-bool MetricsService::ShouldResetClientIdsOnClonedInstall() {
-  return state_manager_->ShouldResetClientIdsOnClonedInstall();
 }
 
 std::unique_ptr<MetricsLog> MetricsService::CreateLog(
@@ -1591,47 +1655,63 @@ void MetricsService::RecordCurrentEnvironment(
   }
 
   // The call to SetPersistentSystemProfile() above will have written the
-  // current system profile to persistent memory. Because it may span over
-  // multiple pages, it is possible that the system profile may become corrupted
-  // if only certain pages were flushed to disk. For example, say we overwrite
-  // the persistent memory's system profile with a newer one, and that it spans
-  // over two pages. Then, the OS flushes the second page, but not the first
-  // page. If the device is shut down unexpectedly, e.g. due to a power outage,
-  // then the first page will contain the beginning of the old system profile,
-  // while the second page will contain the ending of the new system profile,
-  // resulting in an unparsable system profile and rendering the whole file
-  // useless. So, manually schedule a flush every time we overwrite the system
-  // profile with a new one to ensure we don't ever get a corrupted one.
+  // current system profile into the persistent memory's active system-profile
+  // segment(s). Schedule a targeted flush of only those segment(s) rather than
+  // the entire allocator prefix so the system profile is persisted to disk
+  // without stalling on unrelated histogram pages.
   if (flush_persistent_system_profile &&
       base::FeatureList::IsEnabled(
           features::kFlushPersistentSystemProfileOnWrite)) {
-    base::ThreadPool::PostTask(
-        FROM_HERE,
-        {base::TaskPriority::BEST_EFFORT, base::MayBlock(),
-         // CONTINUE_ON_SHUTDOWN is safe because GlobalHistogramAllocator is
-         // intentionally leaked for the lifetime of the process, and avoids
-         // blocking shutdown on a synchronous flush of the .pma file.
-         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-        base::BindOnce([]() {
-          if (auto* allocator = base::GlobalHistogramAllocator::Get()) {
-            // Ideally, we'd just call Flush() with the |sync| parameter set to
-            // false on the main thread, but Windows does not support async
-            // flushing, so do this synchronously on a background thread
-            // instead.
-            allocator->memory_allocator()->Flush(/*sync=*/true);
-          }
-        }));
+    if (base::PersistentHistogramAllocator* allocator =
+            base::GlobalHistogramAllocator::Get()) {
+      std::vector<base::PersistentMemoryAllocator::Reference> flush_refs =
+          GlobalPersistentSystemProfile::GetInstance()->GetFlushRefs(
+              allocator->memory_allocator());
+      if (!flush_refs.empty()) {
+        if (!persistent_system_profile_flush_task_runner_) {
+          persistent_system_profile_flush_task_runner_ =
+              base::ThreadPool::CreateSequencedTaskRunner(
+                  {base::TaskPriority::BEST_EFFORT, base::MayBlock(),
+                   // CONTINUE_ON_SHUTDOWN is safe because
+                   // GlobalHistogramAllocator is intentionally leaked for the
+                   // lifetime of the process, and avoids blocking shutdown on a
+                   // synchronous flush of the .pma file.
+                   base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN});
+        }
+        persistent_system_profile_flush_task_runner_->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                [](std::vector<base::PersistentMemoryAllocator::Reference>
+                       refs) {
+                  if (base::PersistentHistogramAllocator* global_allocator =
+                          base::GlobalHistogramAllocator::Get()) {
+                    // Ideally, we'd just call FlushBlock() with `sync` set to
+                    // false on the main thread, but Windows does not support
+                    // async flushing, so do this synchronously on a background
+                    // thread instead.
+                    base::PersistentMemoryAllocator* mem_allocator =
+                        global_allocator->memory_allocator();
+                    for (base::PersistentMemoryAllocator::Reference ref :
+                         refs) {
+                      mem_allocator->FlushBlock(ref, /*sync=*/true);
+                    }
+                  }
+                },
+                std::move(flush_refs)));
+      }
+    }
   }
 }
 
 void MetricsService::PrepareProviderMetricsLogDone(
+    uint64_t generation,
     std::unique_ptr<IndependentMetricsLoader> loader,
     bool success) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(independent_loader_active_);
   DCHECK(loader);
 
-  if (success) {
+  if (success && recording_active() && generation == recording_generation_) {
     // If not already done, finalize the log that was created independently by
     // the metrics provider.
     if (!loader->HasFinalizedLog()) {
@@ -1651,6 +1731,10 @@ void MetricsService::PrepareProviderMetricsLogDone(
 
 bool MetricsService::PrepareProviderMetricsLog() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+  if (!recording_active()) {
+    return false;
+  }
 
   // If something is still pending, stop now and indicate that there is
   // still work to do.
@@ -1682,7 +1766,8 @@ bool MetricsService::PrepareProviderMetricsLog() {
       IndependentMetricsLoader* loader_ptr = loader.get();
       loader_ptr->Run(
           base::BindOnce(&MetricsService::PrepareProviderMetricsLogDone,
-                         self_ptr_factory_.GetWeakPtr(), std::move(loader)),
+                         self_ptr_factory_.GetWeakPtr(), recording_generation_,
+                         std::move(loader)),
           provider.get());
 
       // Something was found so there may still be more work to do.
@@ -1696,8 +1781,13 @@ bool MetricsService::PrepareProviderMetricsLog() {
 
 void MetricsService::PrepareProviderMetricsTask() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  provider_metrics_task_scheduled_ = false;
+  if (!recording_active()) {
+    return;
+  }
   bool found = PrepareProviderMetricsLog();
   base::TimeDelta next_check = found ? base::Seconds(5) : base::Minutes(15);
+  provider_metrics_task_scheduled_ = true;
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,
       base::BindOnce(&MetricsService::PrepareProviderMetricsTask,

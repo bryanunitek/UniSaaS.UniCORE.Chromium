@@ -13,6 +13,7 @@
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/views/chrome_views_test_base.h"
 #include "components/omnibox/common/omnibox_features.h"
+#include "components/web_modal/test_web_contents_modal_dialog_host.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -26,12 +27,18 @@
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/compositor/layer.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "ui/display/test/test_screen.h"
+#endif
 
 namespace {
 
@@ -83,6 +90,14 @@ class DrivePickerHostViewTest : public ChromeViewsTestBase {
   }
 
  private:
+#if BUILDFLAG(IS_MAC)
+  // `ChromeViewsTestBase` uses the host's real display on macOS instead of an
+  // 800x600 test screen; register a deterministic 800x600 `TestScreen` before
+  // `ChromeViewsTestBase::SetUp()` so work-area clamping tests do not depend on
+  // the bot's display resolution.
+  display::test::TestScreen test_screen_{/*create_display=*/true,
+                                         /*register_screen=*/true};
+#endif
   std::unique_ptr<TestingProfile> profile_;
   MockBrowserWindowInterface mock_browser_window_interface_;
 
@@ -275,6 +290,69 @@ TEST_F(DrivePickerHostViewTest, OnTransitionToConsentRestoresConsentSize) {
   EXPECT_NE(consent_widget_size, picker_widget_size);
   view_ptr->OnTransitionToConsent();
   EXPECT_EQ(picker_widget_size, widget->GetClientAreaBoundsInScreen().size());
+}
+
+TEST_F(DrivePickerHostViewTest, ConsentDialogClampsHeightToWorkAreaAndParent) {
+  auto view = std::make_unique<DrivePickerHostView>(
+      profile(), browser_window_interface(),
+      drive_picker_host::DrivePickerHostRequest::RequestType::kConsentDialog);
+
+  // Test screen is 800x600, shorter than `kConsentDialogSize.height()` (780),
+  // so preferred height is clamped below the work area height while width stays
+  // at `kConsentDialogSize.width()`.
+  const gfx::Size unclamped = DrivePickerHostView::kConsentDialogSize;
+  ASSERT_LT(display::Screen::Get()->GetPrimaryDisplay().work_area().height(),
+            unclamped.height());
+  const gfx::Size work_area_clamped = view->GetPreferredSize();
+  EXPECT_EQ(work_area_clamped.width(), unclamped.width());
+  EXPECT_LT(work_area_clamped.height(), unclamped.height());
+
+  // When parented to a shorter browser window's modal dialog host, height
+  // clamps further to fit inside the browser window.
+  auto browser_parent =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  browser_parent->SetBounds(gfx::Rect(0, 0, 700, 400));
+  browser_parent->Show();
+
+  web_modal::TestWebContentsModalDialogHost dialog_host(
+      browser_parent->GetNativeView());
+  dialog_host.set_max_dialog_size(gfx::Size(700, 320));
+  ON_CALL(*browser_window_interface(), GetWebContentsModalDialogHostForWindow())
+      .WillByDefault(testing::Return(&dialog_host));
+
+  auto widget = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  params.parent = browser_parent->GetNativeView();
+  widget->Init(std::move(params));
+  DrivePickerHostView* view_ptr = widget->SetContentsView(std::move(view));
+
+  const gfx::Size browser_clamped = view_ptr->GetPreferredSize();
+  EXPECT_EQ(browser_clamped.width(), unclamped.width());
+  EXPECT_LT(browser_clamped.height(), 400);
+
+  // When parented to a smaller standalone anchor widget (e.g., Omnibox
+  // Everywhere popup) rather than the browser modal dialog host, height must
+  // not clamp to the small anchor widget.
+  auto small_anchor =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  small_anchor->SetBounds(gfx::Rect(0, 0, 600, 120));
+  small_anchor->Show();
+
+  auto anchored_view = std::make_unique<DrivePickerHostView>(
+      profile(), browser_window_interface(),
+      drive_picker_host::DrivePickerHostRequest::RequestType::kConsentDialog);
+  auto anchored_widget = std::make_unique<views::Widget>();
+  views::Widget::InitParams anchored_params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  anchored_params.parent = small_anchor->GetNativeView();
+  anchored_widget->Init(std::move(anchored_params));
+  DrivePickerHostView* anchored_view_ptr =
+      anchored_widget->SetContentsView(std::move(anchored_view));
+
+  EXPECT_EQ(anchored_view_ptr->GetPreferredSize(), work_area_clamped);
 }
 
 TEST_F(DrivePickerHostViewTest, OpenURLFromTab_ForwardsToBrowserWindow) {

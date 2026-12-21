@@ -30,6 +30,8 @@ enum class ScreenshotCaptureStatus;
 
 namespace actor {
 
+enum class JavaScriptDialogType;
+
 // The source or feature that triggered an Annotated Page Content (APC) fetch.
 enum class ApcSource {
   kActor,
@@ -259,6 +261,29 @@ void RecordSplitModeTimeOfUseFrameStatus(SplitModeTimeOfUseFrameStatus status);
 
 // Records whether target observation succeeded during TimeOfUseValidation.
 void RecordTimeOfUseObservationSuccess(bool success);
+
+// Histogram for tracking the type of JavaScript dialog intercepted and
+// auto-dismissed while an `execute_js` action is being invoked on a WebContents
+// controlled by an active actor task.
+inline constexpr char kActorJavaScriptDialogInterceptedType[] =
+    "Actor.JavaScriptDialog.InterceptedType2";
+
+// Histogram for tracking pre-existing tab-modal JavaScript dialogs dismissed
+// immediately before an `execute_js` action is invoked on a WebContents, or
+// when a task interrupted mid-`execute_js` is uninterrupted under actor
+// control.
+inline constexpr char kActorJavaScriptDialogExistingDialogDismissed[] =
+    "Actor.JavaScriptDialog.ExistingDialogDismissed2";
+
+// Records the type of a JavaScript dialog intercepted and auto-dismissed by
+// `JavaScriptDialogInterceptor` during an `execute_js` invocation.
+void RecordJavaScriptDialogIntercepted(JavaScriptDialogType type);
+
+// Records that a pre-existing active or pending tab-modal JavaScript dialog was
+// dismissed immediately before an `execute_js` action was invoked on a
+// WebContents, or when a task interrupted mid-`execute_js` was uninterrupted
+// under actor control.
+void RecordExistingJavaScriptDialogDismissed();
 
 }  // namespace actor
 #endif  // CHROME_BROWSER_ACTOR_ACTOR_METRICS_H_

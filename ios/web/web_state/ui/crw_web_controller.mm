@@ -28,6 +28,7 @@
 #import "base/trace_event/trace_event.h"
 #import "build/branding_buildflags.h"
 #import "build/config/ios/buildflags.h"
+#import "ios/public/provider/web/sustained_page_api.h"
 #import "ios/public/provider/web/zoom_api.h"
 #import "ios/web/common/annotations_utils.h"
 #import "ios/web/common/crw_edit_menu_builder.h"
@@ -59,6 +60,7 @@
 #import "ios/web/public/js_messaging/web_frames_manager.h"
 #import "ios/web/public/navigation/referrer.h"
 #import "ios/web/public/permissions/permissions.h"
+#import "ios/web/public/sustained_page_mode.h"
 #import "ios/web/public/ui/crw_web_view_scroll_view_proxy.h"
 #import "ios/web/public/web_client.h"
 #import "ios/web/public/web_state.h"
@@ -188,6 +190,35 @@ JavaScriptCompletionBlock WrapCompletionBlock(
   };
 }
 
+// Calls `completion` with `snapshot`, or with nil if `error` is set or
+// `current_web_view` is not `expected_web_view` anymore (removed, replaced, or
+// controller deallocated). Assumes `completion` is non-nil.
+void CompleteWebViewSnapshot(WKWebView* current_web_view,
+                             WKWebView* expected_web_view,
+                             UIImage* snapshot,
+                             NSError* error,
+                             void (^completion)(UIImage*)) {
+  DCHECK([NSThread isMainThread]);
+  DCHECK(completion);
+  if (error) {
+    DLOG(ERROR) << "WKWebView snapshot error: "
+                << base::SysNSStringToUTF8(error.description);
+    completion(nil);
+    return;
+  }
+
+  // `snapshot` can be corrupt when it is sent because the `WKWebView` is being
+  // deallocated, and shows another page once the web view was replaced.
+  const bool is_current_web_view =
+      current_web_view && current_web_view == expected_web_view;
+  if (!is_current_web_view) {
+    completion(nil);
+    return;
+  }
+
+  completion(snapshot);
+}
+
 }  // namespace
 
 @interface CRWWebController () <CRWDataControlsDelegate,
@@ -238,6 +269,10 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
   // State of user interaction with web content.
   web::UserInteractionState _userInteractionState;
+
+  // Whether `_webView` was created in `SustainedPageMode::kActive`. Always set
+  // together with `_webView`.
+  BOOL _webViewCreatedInSustainedPageMode;
 }
 
 // The WKNavigationDelegate handler class.
@@ -318,7 +353,11 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
 @end
 
-@implementation CRWWebController
+@implementation CRWWebController {
+  // Registration for `_webView`'s color-appearance trait changes.
+  id<UITraitChangeRegistration> _webViewColorAppearanceRegistration
+      API_AVAILABLE(ios(17.0));
+}
 
 // Synthesize as it is readonly.
 @synthesize touchTrackingRecognizer = _touchTrackingRecognizer;
@@ -483,7 +522,17 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 #pragma mark - Private properties accessors
 
 - (void)setWebView:(CRWWebView*)webView {
+  // Only `-ensureWebViewCreatedWithConfiguration:forSustainedPageMode:`
+  // sets a web view created in `SustainedPageMode::kActive`.
+  [self setWebView:webView createdInSustainedPageMode:NO];
+}
+
+// Sets the web view and performs basic setup. `createdInSustainedPageMode` is
+// whether `webView` was created in `SustainedPageMode::kActive`.
+- (void)setWebView:(CRWWebView*)webView
+    createdInSustainedPageMode:(BOOL)createdInSustainedPageMode {
   DCHECK_NE(_webView, webView);
+  const BOOL hadWebView = _webView != nil;
 
   // Unwind the old web view.
 
@@ -493,6 +542,12 @@ JavaScriptCompletionBlock WrapCompletionBlock(
   [_webView setUIDelegate:nil];
   for (NSString* keyPath in self.WKWebViewObservers) {
     [_webView removeObserver:self forKeyPath:keyPath];
+  }
+  if (@available(iOS 17.0, *)) {
+    if (_webViewColorAppearanceRegistration) {
+      [_webView unregisterForTraitChanges:_webViewColorAppearanceRegistration];
+      _webViewColorAppearanceRegistration = nil;
+    }
   }
   self.webViewNavigationObserver.webView = nil;
 
@@ -509,6 +564,7 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
     [_webView stopLoading];
     [_webView removeFromSuperview];
+    [self.navigationHandler resetErrorPageState];
 
     // Since the WKWebView is about to be released, the kvo for the `loading`
     // state will not be received. Without manually setting loading to false,
@@ -519,12 +575,26 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
   // Set up the new web view.
   _webView = webView;
+  _webViewCreatedInSustainedPageMode = createdInSustainedPageMode;
 
   if (_webView) {
     [_webView setNavigationDelegate:self.navigationHandler];
     [_webView setUIDelegate:self.UIHandler];
     for (NSString* keyPath in self.WKWebViewObservers) {
       [_webView addObserver:self forKeyPath:keyPath options:0 context:nullptr];
+    }
+    // `underPageBackgroundColor` is resolved against the web view's color
+    // appearance traits, but WebKit sends no KVO notification when only traits
+    // change, e.g. when an ancestor view or window's overridden dark style is
+    // lifted.
+    if (@available(iOS 17.0, *)) {
+      _webViewColorAppearanceRegistration = [_webView
+          registerForTraitChanges:UITraitCollection
+                                      .systemTraitsAffectingColorAppearance
+                       withTarget:self
+                           action:
+                               @selector(
+                                   webViewUnderPageBackgroundColorDidChange)];
     }
 
     _webView.allowsBackForwardNavigationGestures =
@@ -540,6 +610,16 @@ JavaScriptCompletionBlock WrapCompletionBlock(
   self.webViewNavigationObserver.webView = _webView;
 
   [self setDocumentURL:_defaultURL context:nullptr];
+
+  // Removing the web view (e.g. when web usage is disabled) resets the color
+  // to nil without KVO. Creation intentionally does not notify (even though a
+  // new WKWebView starts with WebKit's default background color rather than
+  // nil, and WebKit skips KVO if a loaded page matches that default), because
+  // creation can happen during session restoration before observers learn the
+  // WebState is realized.
+  if (hadWebView && !_webView) {
+    [self webViewUnderPageBackgroundColorDidChange];
+  }
 }
 
 - (UIScrollView*)webScrollView {
@@ -554,6 +634,8 @@ JavaScriptCompletionBlock WrapCompletionBlock(
         @"title" : @"webViewTitleDidChange",
         @"cameraCaptureState" : @"webViewCameraCaptureStateDidChange",
         @"microphoneCaptureState" : @"webViewMicrophoneCaptureStateDidChange",
+        @"underPageBackgroundColor" :
+            @"webViewUnderPageBackgroundColorDidChange",
       }];
 
   if (web::GetWebClient()->EnableFullscreenAPI()) {
@@ -901,7 +983,8 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
 - (void)takeSnapshotWithRect:(CGRect)rect
                   completion:(void (^)(UIImage*))completion {
-  if (!self.webView) {
+  WKWebView* webView = self.webView;
+  if (!webView) {
     dispatch_async(dispatch_get_main_queue(), ^{
       completion(nil);
     });
@@ -910,36 +993,34 @@ JavaScriptCompletionBlock WrapCompletionBlock(
 
   WKSnapshotConfiguration* configuration =
       [[WKSnapshotConfiguration alloc] init];
-  CGRect convertedRect = [self.webView convertRect:rect fromView:self.view];
-  if (self.webView.scrollView.contentSize.height < convertedRect.size.height) {
+  CGRect convertedRect = [webView convertRect:rect fromView:self.view];
+  const CGFloat contentHeight = webView.scrollView.contentSize.height;
+  if (contentHeight < convertedRect.size.height) {
     // Adjust the area of the web view to capture, otherwise the snapshot image
     // outside the content will be black. See crbug.com/399702753 as an example
     // case.
-    convertedRect.size.height =
-        floorf(self.webView.scrollView.contentSize.height);
+    convertedRect.size.height = floorf(contentHeight);
   }
   configuration.rect = convertedRect;
+
   __weak CRWWebController* weakSelf = self;
-  [self.webView
-      takeSnapshotWithConfiguration:configuration
-                  completionHandler:^(UIImage* snapshot, NSError* error) {
-                    // Pass nil to the completion block if there is an error
-                    // or if the web view has been removed before the
-                    // snapshot is finished.  `snapshot` can sometimes be
-                    // corrupt if it's sent due to the WKWebView's
-                    // deallocation, so callbacks received after
-                    // `-removeWebView` are ignored to prevent crashing.
-                    if (error || !weakSelf.webView) {
-                      if (error) {
-                        DLOG(ERROR)
-                            << "WKWebView snapshot error: "
-                            << base::SysNSStringToUTF8(error.description);
-                      }
-                      completion(nil);
-                    } else {
-                      completion(snapshot);
-                    }
-                  }];
+  __weak WKWebView* weakWebView = webView;
+  void (^snapshotCompletion)(UIImage*, NSError*) =
+      ^(UIImage* snapshot, NSError* error) {
+        CompleteWebViewSnapshot(weakSelf.webView, weakWebView, snapshot, error,
+                                completion);
+      };
+
+  if (_webViewCreatedInSustainedPageMode) {
+    const BOOL providerTookSnapshot = web::provider::TakeSustainedPageSnapshot(
+        webView, configuration, snapshotCompletion);
+    if (providerTookSnapshot) {
+      return;
+    }
+  }
+
+  [webView takeSnapshotWithConfiguration:configuration
+                       completionHandler:snapshotCompletion];
 }
 
 - (void)createPDFWithDocumentRect:(std::optional<CGRect>)documentRect
@@ -1526,9 +1607,35 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
 // Creates a web view if it's not yet created.
 - (WKWebView*)ensureWebViewCreated {
   TRACE_EVENT("ui", "-[CRWWebController ensureWebViewCreated]");
-  WKWebViewConfiguration* config =
-      [self webViewConfigurationProvider].GetWebViewConfiguration();
-  return [self ensureWebViewCreatedWithConfiguration:config];
+  // A configuration is only needed to create a web view.
+  WKWebViewConfiguration* config = nil;
+  BOOL forSustainedPageMode = NO;
+  if (!self.webView) {
+    config = [self webViewConfigurationProvider].GetWebViewConfiguration();
+
+    // Whether the web view is created in `SustainedPageMode::kActive`; see
+    // `WebState::SetSustainedPageMode()`.
+    web::WebStateImpl* webState = self.webStateImpl;
+    const BOOL sustainedPageModeActive =
+        webState->GetSustainedPageMode() == web::SustainedPageMode::kActive &&
+        !webState->HasOpener() && web::IsSustainedPageModeSupported();
+    if (sustainedPageModeActive) {
+      // If the provider cannot prepare `config`, the web view is created in
+      // `SustainedPageMode::kDefault`.
+      forSustainedPageMode =
+          web::provider::PrepareWebViewConfigurationForSustainedPage(config);
+    }
+  }
+
+  WKWebView* webView =
+      [self ensureWebViewCreatedWithConfiguration:config
+                             forSustainedPageMode:forSustainedPageMode];
+  if (forSustainedPageMode) {
+    // `webView` was just created in `SustainedPageMode::kActive`.
+    web::provider::UpdateSustainedPage(webView);
+  }
+
+  return webView;
 }
 
 // Returns the WKWebView instance if it exists.
@@ -1542,18 +1649,22 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
   [_webView setUIDelegate:_webView.UIDelegate];
 }
 
-// Creates a web view with given `config`. No-op if web view is already created.
+// Creates a web view with given `config`. `forSustainedPageMode` is whether the
+// web view is created in `SustainedPageMode::kActive`. No-op if web view is
+// already created.
 - (WKWebView*)ensureWebViewCreatedWithConfiguration:
-    (WKWebViewConfiguration*)config {
-  TRACE_EVENT("ui",
-              "-[CRWWebController ensureWebViewCreatedWithConfiguration:]");
+                  (WKWebViewConfiguration*)config
+                               forSustainedPageMode:(BOOL)forSustainedPageMode {
+  TRACE_EVENT("ui", "-[CRWWebController ensureWebViewCreatedWithConfiguration:"
+                    "forSustainedPageMode:]");
   if (!self.webView) {
     // This has to be called to ensure the container view of `self.webView` is
     // created. Otherwise `self.webView.frame.size` will be CGSizeZero which
     // fails a DCHECK later.
     [self ensureContainerViewCreated];
 
-    [self setWebView:[self webViewWithConfiguration:config]];
+    [self setWebView:[self webViewWithConfiguration:config]
+        createdInSustainedPageMode:forSustainedPageMode];
     // The following is not called in -setWebView: as the latter used in unit
     // tests with fake web view, which cannot be added to view hierarchy.
     CHECK(_webUsageEnabled) << "Tried to create a web view while suspended!";
@@ -1666,7 +1777,12 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
       web::WebStateImpl::FromWebState(webState)->GetWebController();
   DCHECK(!webController || webState->HasOpener());
 
-  [webController ensureWebViewCreatedWithConfiguration:configuration];
+  // The web view must be created with `configuration` from WebKit, a copy of
+  // the configuration of the opener's web view. It is treated as created in
+  // `SustainedPageMode::kDefault` even if that configuration was prepared for
+  // `kActive`, as for any `WebState` opened by another page.
+  [webController ensureWebViewCreatedWithConfiguration:configuration
+                                  forSustainedPageMode:NO];
   return webController.webView;
 }
 
@@ -1813,6 +1929,15 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
   self.webStateImpl->OnStateChangedForPermission(web::PermissionMicrophone);
 }
 
+// Called when WKWebView underPageBackgroundColor property has changed, or may
+// have changed with the web view's color-appearance traits or removal.
+- (void)webViewUnderPageBackgroundColorDidChange {
+  if (_isBeingDestroyed) {
+    return;
+  }
+  self.webStateImpl->OnUnderPageBackgroundColorChanged();
+}
+
 - (void)fullscreenStateDidChange {
   if (@available(iOS 16.0, *)) {
     CrFullscreenState fullScreenState =
@@ -1894,7 +2019,7 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
   // It is OK, but very brittle, to call `didFinishNavigation:` here because the
   // gating condition is mutually exclusive with the condition below. A planned
   // refactoring was abandoned. See crbug.com/41359661 for context.
-  if (newContext->GetWKNavigationType() == WKNavigationTypeBackForward) {
+  if (newContext->GetNavigationType() == web::NavigationType::kBackForward) {
     [self didFinishNavigation:newContext.get()];
   }
 }
@@ -2015,6 +2140,13 @@ CrFullscreenState CrFullscreenStateFromWKFullscreenState(
 - (void)navigationHandlerDisplayWebView:
     (CRWWKNavigationHandler*)navigationHandler {
   [self displayWebView];
+}
+
+- (void)navigationHandlerDidCommitNavigation:
+    (CRWWKNavigationHandler*)navigationHandler {
+  if (_webViewCreatedInSustainedPageMode) {
+    web::provider::UpdateSustainedPage(self.webView);
+  }
 }
 
 - (void)navigationHandlerDidStartLoading:

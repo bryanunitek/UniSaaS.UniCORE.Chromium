@@ -243,11 +243,6 @@
             "cpu": "x86-64",
             "os": "Windows-10-19045"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
           "shards": 66
         },
@@ -933,13 +928,8 @@
             "cpu": "x86-64",
             "os": "Windows-10-19045"
           },
-          "optional_dimensions": {
-            "30": {
-              "cpu": "x86-64-e4"
-            }
-          },
           "service_account": "chromium-tester@chops-service-accounts.iam.gserviceaccount.com",
-          "shards": 22
+          "shards": 25
         },
         "test": "interactive_ui_tests",
         "test_id_prefix": "ninja://chrome/test:interactive_ui_tests/"

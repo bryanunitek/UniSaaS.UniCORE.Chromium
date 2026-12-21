@@ -27,7 +27,9 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.chrome.browser.page_load_metrics.ChromeNavigationInitiator;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.renderer_host.ChromeNavigationUiData;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
@@ -73,7 +75,10 @@ public class SuggestionsNavigationDelegateUnitTest {
     public void testNavigateToSuggestionUrl() {
         // WindowOpenDisposition.CURRENT_TAB:
         mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
-                WindowOpenDisposition.CURRENT_TAB, JUnitTestGURLs.URL_1.getSpec(), false);
+                WindowOpenDisposition.CURRENT_TAB,
+                JUnitTestGURLs.URL_1.getSpec(),
+                false,
+                ChromeNavigationInitiator.NEW_TAB_PAGE);
         verify(mHost).loadUrl(mLoadUrlParamsCaptor.capture(), eq(IS_INCOGNITO_SELECTED));
         Assert.assertEquals(
                 JUnitTestGURLs.URL_1.getSpec(),
@@ -81,7 +86,10 @@ public class SuggestionsNavigationDelegateUnitTest {
 
         // WindowOpenDisposition.NEW_FOREGROUND_TAB:
         mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
-                WindowOpenDisposition.NEW_FOREGROUND_TAB, JUnitTestGURLs.URL_2.getSpec(), false);
+                WindowOpenDisposition.NEW_FOREGROUND_TAB,
+                JUnitTestGURLs.URL_2.getSpec(),
+                false,
+                ChromeNavigationInitiator.NEW_TAB_PAGE);
         verify(mTabModelSelector)
                 .openNewTab(
                         mLoadUrlParamsCaptor.capture(),
@@ -94,7 +102,10 @@ public class SuggestionsNavigationDelegateUnitTest {
 
         // WindowOpenDisposition.NEW_BACKGROUND_TAB:
         mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
-                WindowOpenDisposition.NEW_BACKGROUND_TAB, JUnitTestGURLs.URL_3.getSpec(), false);
+                WindowOpenDisposition.NEW_BACKGROUND_TAB,
+                JUnitTestGURLs.URL_3.getSpec(),
+                false,
+                ChromeNavigationInitiator.NEW_TAB_PAGE);
         verify(mTabModelSelector)
                 .openNewTab(
                         mLoadUrlParamsCaptor.capture(),
@@ -107,13 +118,60 @@ public class SuggestionsNavigationDelegateUnitTest {
 
         // WindowOpenDisposition.OFF_THE_RECORD:
         mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
-                WindowOpenDisposition.OFF_THE_RECORD, JUnitTestGURLs.RED_1.getSpec(), false);
+                WindowOpenDisposition.OFF_THE_RECORD,
+                JUnitTestGURLs.RED_1.getSpec(),
+                false,
+                ChromeNavigationInitiator.NEW_TAB_PAGE);
         verify(mHost).loadUrl(mLoadUrlParamsCaptor.capture(), eq(true));
         Assert.assertEquals(
                 JUnitTestGURLs.RED_1.getSpec(),
                 mLoadUrlParamsCaptor.getAllValues().get(3).getUrl());
 
+        for (LoadUrlParams capturedParams : mLoadUrlParamsCaptor.getAllValues()) {
+            assertNavigationInitiatorAttached(
+                    capturedParams, ChromeNavigationInitiator.NEW_TAB_PAGE);
+        }
+
         // Skip WindowOpenDisposition.{NEW_WINDOW,SAVE_TO_DISK}, which are difficult to mock.
+    }
+
+    @Test
+    public void testNavigateToSuggestionUrl_InGroupAttachesNavigationInitiator() {
+        mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
+                WindowOpenDisposition.NEW_BACKGROUND_TAB,
+                JUnitTestGURLs.URL_1.getSpec(),
+                true,
+                ChromeNavigationInitiator.NEW_TAB_PAGE);
+        verify(mTabModelSelector)
+                .openNewTab(
+                        mLoadUrlParamsCaptor.capture(),
+                        eq(TabLaunchType.FROM_LONGPRESS_BACKGROUND_IN_GROUP),
+                        eq(mTab),
+                        eq(false));
+        LoadUrlParams capturedParams = mLoadUrlParamsCaptor.getValue();
+        Assert.assertEquals(JUnitTestGURLs.URL_1.getSpec(), capturedParams.getUrl());
+        assertNavigationInitiatorAttached(capturedParams, ChromeNavigationInitiator.NEW_TAB_PAGE);
+    }
+
+    @Test
+    public void testNavigateToSuggestionUrl_AttachesAiModeInitiator() {
+        mSuggestionsNavigationDelegate.navigateToSuggestionUrl(
+                WindowOpenDisposition.CURRENT_TAB,
+                JUnitTestGURLs.URL_1.getSpec(),
+                false,
+                ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE);
+        verify(mHost).loadUrl(mLoadUrlParamsCaptor.capture(), eq(IS_INCOGNITO_SELECTED));
+        assertNavigationInitiatorAttached(
+                mLoadUrlParamsCaptor.getValue(), ChromeNavigationInitiator.NEW_TAB_PAGE_AI_MODE);
+    }
+
+    private static void assertNavigationInitiatorAttached(
+            LoadUrlParams params, @ChromeNavigationInitiator int expectedInitiator) {
+        Assert.assertTrue(params.getNavigationUIDataSupplier() instanceof ChromeNavigationUiData);
+        ChromeNavigationUiData uiData =
+                (ChromeNavigationUiData) params.getNavigationUIDataSupplier();
+        Assert.assertEquals(
+                Integer.valueOf(expectedInitiator), uiData.getNavigationInitiatorForTesting());
     }
 
     @Test

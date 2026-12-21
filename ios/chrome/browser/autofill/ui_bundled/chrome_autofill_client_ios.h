@@ -22,6 +22,7 @@
 #import "components/autofill/core/browser/foundations/autofill_client.h"
 #import "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"
 #import "components/autofill/core/browser/integrators/password_form_classification.h"
+#import "components/autofill/core/browser/integrators/personal_context/personal_context_notice_tracker.h"
 #import "components/autofill/core/browser/metrics/form_interactions_ukm_logger.h"
 #import "components/autofill/core/browser/payments/card_unmask_delegate.h"
 #import "components/autofill/core/browser/single_field_fillers/autocomplete/autocomplete_history_manager.h"
@@ -151,6 +152,7 @@ class ChromeAutofillClientIOS : public AutofillClientIOS,
   SingleFieldFillRouter& GetSingleFieldFillRouter() override;
   personal_context::PersonalContextFirstRunService*
   GetPersonalContextFirstRunService() override;
+  PersonalContextNoticeTracker* GetPersonalContextNoticeTracker() override;
   AutocompleteHistoryManager* GetAutocompleteHistoryManager() override;
   void GetAiPageContent(GetAiPageContentCallback callback) override;
   AutofillAiManager* GetAutofillAiManager() override;
@@ -180,7 +182,6 @@ class ChromeAutofillClientIOS : public AutofillClientIOS,
   ukm::UkmRecorder* GetUkmRecorder() override;
   AddressNormalizer* GetAddressNormalizer() override;
   const GURL& GetLastCommittedPrimaryMainFrameURL() const override;
-  url::Origin GetLastCommittedPrimaryMainFrameOrigin() const override;
   security_state::SecurityLevel GetSecurityLevelForUmaHistograms() override;
   const translate::LanguageState* GetLanguageState() override;
   translate::TranslateDriver* GetTranslateDriver() override;
@@ -218,7 +219,6 @@ class ChromeAutofillClientIOS : public AutofillClientIOS,
   bool IsAutocompleteEnabled() const override;
   bool IsPasswordManagerEnabled() const override;
   bool UsesPlatformAutofill() const override;
-  bool IsGlicEnabled() const override;
   bool IsContextSecure() const override;
   LogManager* GetCurrentLogManager() override;
   autofill_metrics::FormInteractionsUkmLogger& GetFormInteractionsUkmLogger()
@@ -323,6 +323,10 @@ class ChromeAutofillClientIOS : public AutofillClientIOS,
   SingleFieldFillRouter single_field_fill_router_{
       autocomplete_history_manager_, payments_autofill_client_.GetIbanManager(),
       payments_autofill_client_.GetMerchantPromoCodeManager()};
+
+  // Per-tab tracker recording Personal Context notice impressions in
+  // `pref_service_`.
+  PersonalContextNoticeTracker personal_context_notice_tracker_{pref_service_};
 
   // A weak reference to the view controller used to present UI.
   __weak UIViewController* base_view_controller_;

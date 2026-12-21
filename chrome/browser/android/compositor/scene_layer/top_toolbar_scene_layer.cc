@@ -4,7 +4,6 @@
 
 #include "chrome/browser/android/compositor/scene_layer/top_toolbar_scene_layer.h"
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "cc/input/android/offset_tag_android.h"
 #include "cc/slim/solid_color_layer.h"
@@ -13,16 +12,16 @@
 #include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/resources/resource_manager.h"
 #include "ui/gfx/android/java_bitmap.h"
+#include "ui/gfx/geometry/rect.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "chrome/browser/ui/android/toolbar/jni_headers/TopToolbarSceneLayer_jni.h"
 
-using base::android::JavaRef;
+using jni_zero::JavaRef;
 
 namespace android {
 
-TopToolbarSceneLayer::TopToolbarSceneLayer(JNIEnv* env,
-                                           const JavaRef<jobject>& jobj)
+TopToolbarSceneLayer::TopToolbarSceneLayer(JNIEnv* env, JavaRef<jobject> jobj)
     : SceneLayer(env, jobj),
       should_show_background_(false),
       background_color_(SK_ColorWHITE),
@@ -35,7 +34,7 @@ TopToolbarSceneLayer::~TopToolbarSceneLayer() = default;
 
 void TopToolbarSceneLayer::UpdateToolbarLayer(
     JNIEnv* env,
-    const JavaRef<jobject>& jresource_manager,
+    JavaRef<jobject> jresource_manager,
     int32_t toolbar_resource_id,
     int32_t toolbar_background_color,
     int32_t url_bar_resource_id,
@@ -46,7 +45,16 @@ void TopToolbarSceneLayer::UpdateToolbarLayer(
     bool show_shadow,
     bool visible,
     bool anonymize,
-    const JavaRef<jobject>& joffset_tag) {
+    bool draw_without_capture,
+    int32_t toolbar_left,
+    int32_t toolbar_top,
+    int32_t toolbar_right,
+    int32_t toolbar_bottom,
+    int32_t location_bar_left,
+    int32_t location_bar_top,
+    int32_t location_bar_right,
+    int32_t location_bar_bottom,
+    JavaRef<jobject> joffset_tag) {
   // If the toolbar layer has not been created yet, create it.
   if (!toolbar_layer_) {
     ui::ResourceManager* resource_manager =
@@ -62,10 +70,22 @@ void TopToolbarSceneLayer::UpdateToolbarLayer(
   }
 
   viz::OffsetTag offset_tag = cc::android::FromJavaOffsetTag(env, joffset_tag);
-  toolbar_layer_->PushResource(toolbar_resource_id, toolbar_background_color,
-                               anonymize, url_bar_color, url_bar_resource_id,
-                               x_offset, y_offset, legacy_content_offset, false,
-                               !show_shadow, offset_tag);
+
+  if (draw_without_capture) {
+    toolbar_layer_->PushWithoutResource(
+        gfx::Rect(toolbar_left, toolbar_top, toolbar_right - toolbar_left,
+                  toolbar_bottom - toolbar_top),
+        gfx::Rect(location_bar_left, location_bar_top,
+                  location_bar_right - location_bar_left,
+                  location_bar_bottom - location_bar_top),
+        toolbar_background_color, url_bar_color, url_bar_resource_id, x_offset,
+        y_offset, legacy_content_offset, offset_tag);
+  } else {
+    toolbar_layer_->PushResource(toolbar_resource_id, toolbar_background_color,
+                                 anonymize, url_bar_color, url_bar_resource_id,
+                                 x_offset, y_offset, legacy_content_offset,
+                                 false, !show_shadow, offset_tag);
+  }
 }
 
 void TopToolbarSceneLayer::UpdateProgressBar(
@@ -125,7 +145,7 @@ bool TopToolbarSceneLayer::ShouldShowBackground() {
 
 static jni_zero::JniRawPtr<TopToolbarSceneLayer> JNI_TopToolbarSceneLayer_Init(
     JNIEnv* env,
-    const JavaRef<jobject>& jobj) {
+    JavaRef<jobject> jobj) {
   // This will automatically bind to the Java object and pass ownership there.
   return jni_zero::MakeRaw(new TopToolbarSceneLayer(env, jobj));
 }

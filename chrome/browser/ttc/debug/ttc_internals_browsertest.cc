@@ -81,7 +81,7 @@ class TtcInternalsBrowserTestBase : public PlatformBrowserTest {
   // e.g. Chrome's page for disabled internal debugging pages.
   bool ShowsTtcInternals() {
     return content::EvalJs(web_contents(),
-                           "!!document.getElementById('transport-chip')")
+                           "!!document.getElementById('timeline')")
         .ExtractBool();
   }
 };
@@ -129,11 +129,14 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, ShowsEmptyStateWithoutSession) {
     const exportDisabled =
         ['export-json', 'export-input-wav', 'export-output-wav'].every(
             id => document.getElementById(id).disabled);
-    return [document.title, shown('empty-state'), shown('problems-badge'),
-            shown('events-empty'), shown('copy-session-id'),
-            exportDisabled].join(',');
+    return [document.title, shown('empty-state'),
+            shown('problems-badge'), shown('turns-empty'), shown('turns'),
+            shown('transcript-empty'), shown('tool-calls-empty'),
+            shown('tool-calls'), shown('events-empty'),
+            shown('copy-session-id'), exportDisabled].join(',');
   })())"),
-            "TTC internals,true,false,true,false,true");
+            "TTC internals,true,false,true,false,true,true,false,true,false,"
+            "true");
   // Without a session the hidden elements include buttons.
   EXPECT_EQ(RenderedHiddenElements(web_contents()), "");
   EXPECT_TRUE(console.messages().empty()) << console.GetMessageAt(0u);
@@ -200,10 +203,14 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, RendersLiveSession) {
       document.querySelectorAll('.stage').length === 6 &&
       [...document.querySelectorAll('.stage.ok .name')].some(
           name => name.textContent === 'Send') &&
+      document.querySelector('#turns tbody tr') !== null &&
+      document.getElementById('transcript').textContent.includes(
+          'hello there') &&
       document.getElementById('session-id').textContent.includes('srv-dev') &&
       document.querySelector(
           '#problems .problem.sev-error[data-key="tool_no_effect:1"]') !==
           null &&
+      document.querySelector('#tool-calls tbody tr') !== null &&
       document.getElementById('problems-badge').textContent.includes(
           '1 error'))"));
 
@@ -215,12 +222,51 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, RendersLiveSession) {
           .join(', '))"),
             "Chunks sent: 5, Audio chunks received: 20");
 
+  // The turn's "Reply" button fetches exactly the received audio. The two
+  // seconds of reply audio (96 KB) are large enough for GetAudio() to return
+  // them in shared memory. The page records what it fetched before it
+  // touches audio output, so this doesn't need an audio device.
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((() => {
+    const buttons = document.querySelectorAll('#turns tbody button');
+    if (buttons.length !== 2 || buttons[1].disabled) {
+      return 'missing buttons';
+    }
+    buttons[1].click();
+    return 'clicked';
+  })())"),
+            "clicked");
+  ASSERT_TRUE(WaitForJsCondition(web_contents(), "!!window.ttcLastPlayback"));
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((() => {
+    const p = window.ttcLastPlayback;
+    return [p.samples, p.sampleRate, p.first].join(',');
+  })())"),
+            "48000,24000,1000");
+
+  // A problem links to its tool call, which expands to show the details.
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((() => {
+    const problem = document.querySelector(
+        '#problems .problem[data-key="tool_no_effect:1"]');
+    const link = [...problem.querySelectorAll('button')].find(
+        b => b.textContent.includes('tool call #1'));
+    if (!link) {
+      return 'no tool call link';
+    }
+    link.click();
+    const details = document.querySelector('#tool-calls tr.expanded');
+    return details ? details.textContent.includes('not visible') : 'no details';
+  })())"),
+            true);
+
   // Ending the session keeps it on the page.
   service->EndSession(session);
   ASSERT_TRUE(WaitForJsCondition(
       web_contents(),
       "document.getElementById('transport-chip').textContent === "
       "'Session ended'"));
+  EXPECT_EQ(content::EvalJs(web_contents(),
+                            "document.querySelector('#turns tbody tr') !== "
+                            "null"),
+            true);
 
   EXPECT_TRUE(console.messages().empty()) << console.GetMessageAt(0u);
 }
@@ -257,6 +303,207 @@ void RecordSampleSession(TtcDebugSession& session) {
   session.OnServerFrame(DebugSink::TurnComplete());
 }
 
+// The mouse wheel scrolls the page; the timeline is zoomed and panned with
+// its buttons.
+IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, TimelineZoomsWithButtonsOnly) {
+  TtcDebugToolsService* service = TtcDebugToolsService::Get(profile());
+  TtcDebugSession* session = service->BeginSession(/*journal=*/nullptr);
+  RecordSampleSession(*session);
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kTtcInternalsURL)));
+  // The session has arrived once its transcript is shown.
+  ASSERT_TRUE(WaitForJsCondition(
+      web_contents(), "document.querySelector('#transcript .line') !== null"));
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((() => {
+    const label = () => document.getElementById('zoom-label').textContent;
+    const results = [label()];
+    const wheel = new WheelEvent(
+        'wheel', {deltaY: 120, bubbles: true, cancelable: true});
+    document.getElementById('timeline').dispatchEvent(wheel);
+    results.push(wheel.defaultPrevented, label());
+    document.getElementById('zoom-in').click();
+    results.push(label());
+    document.getElementById('zoom-out').click();
+    document.getElementById('zoom-out').click();
+    results.push(label());
+    // A short live session fits in the view: nothing to pan to.
+    results.push(document.getElementById('pan-left').disabled,
+                 document.getElementById('pan-right').disabled);
+    // Fit shows the whole (short) session: a span of a few seconds, with
+    // nothing to pan to.
+    document.getElementById('zoom-fit').click();
+    results.push(/^\d+(\.\d)? s$/.test(label()) && label() !== '45 s',
+                 document.getElementById('pan-left').disabled,
+                 document.getElementById('pan-right').disabled);
+    return results.join(',');
+  })())"),
+            "30 s,false,30 s,20 s,45 s,true,true,true,true,true");
+  service->EndSession(session);
+}
+
+// Panning, the scrollbar and the axis stay within the session: the view
+// never starts before 0:00 or ends after the session.
+IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, TimelineStaysWithinSession) {
+  TtcDebugToolsService* service = TtcDebugToolsService::Get(profile());
+  service->SetTickClockForTesting(&clock_);
+  TtcDebugSession* session = service->BeginSession(/*journal=*/nullptr);
+  session->OnTransportStateChanged(true);
+  clock_.Advance(base::Seconds(120));
+  session->OnMicLevel(0.1f);
+  service->EndSession(session);
+  // Time goes on after the end; the page still shows the session as it ended.
+  clock_.Advance(base::Seconds(600));
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kTtcInternalsURL)));
+  ASSERT_TRUE(WaitForJsCondition(
+      web_contents(),
+      "document.getElementById('transport-chip').textContent === "
+      "'Session ended'"));
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((async () => {
+    const $ = id => document.getElementById(id);
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const bar = $('timeline-scrollbar');
+    const view = () => [Number(bar.getAttribute('aria-valuenow')),
+                        Number(bar.getAttribute('aria-valuemax'))];
+    const results = [];
+    // An ended session shows its end: nothing later to pan to.
+    await frame();
+    let [now, max] = view();
+    results.push(now === max && max === 90000, $('pan-right').disabled);
+    // Panning earlier stops at 0:00.
+    for (let i = 0; i < 10 && !$('pan-left').disabled; ++i) {
+      $('pan-left').click();
+    }
+    await frame();
+    [now, max] = view();
+    results.push(now, $('pan-left').disabled, $('pan-right').disabled);
+    // Clicking the track right of the thumb pages later.
+    const rect = bar.getBoundingClientRect();
+    bar.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, clientX: rect.right - 2,
+      clientY: rect.top + rect.height / 2}));
+    await frame();
+    [now, max] = view();
+    results.push(now);
+    // The End key goes back to the end.
+    bar.dispatchEvent(new KeyboardEvent('keydown', {key: 'End', bubbles: true}));
+    await frame();
+    [now, max] = view();
+    results.push(now === max, $('pan-right').disabled);
+    return results.join(',');
+  })())"),
+            "true,true,0,true,false,30000,true,true");
+}
+
+// No card spills out of its box, from wide desktop windows down to phone
+// widths. Wide tables scroll inside their card instead. Checks overflow and
+// computed styles rather than pixel sizes, which depend on fonts and DPI.
+IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, LayoutFitsNarrowPages) {
+  TtcDebugToolsService* service = TtcDebugToolsService::Get(profile());
+  TtcDebugSession* session = service->BeginSession(/*journal=*/nullptr);
+  RecordSampleSession(*session);
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kTtcInternalsURL)));
+  ASSERT_TRUE(WaitForJsCondition(web_contents(), R"(
+      document.querySelector('#turns tbody tr') !== null &&
+      document.querySelector('#tool-calls tbody tr') !== null)"));
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const page = document.getElementById('page');
+    const columns = document.querySelector('.columns');
+    const problems = [];
+    // Show a tool call's details, which span the shown columns.
+    document.querySelector('#tool-calls tr.summary').click();
+    const toolCalls = document.getElementById('tool-calls');
+    for (const width of [1400, 1000, 820, 600, 400]) {
+      page.style.width = `${width}px`;
+      await frame();
+      await frame();
+      for (const card of document.querySelectorAll('.card')) {
+        if (card.scrollWidth > card.clientWidth + 1) {
+          problems.push(`${width}: #${card.id || card.className} overflows ` +
+                        `(${card.scrollWidth} > ${card.clientWidth})`);
+        }
+      }
+      // Cells stay on one line (columns are never squeezed into wrapping).
+      for (const cell of document.querySelectorAll(
+               '#turns td, #tool-calls tr.summary td')) {
+        if (getComputedStyle(cell).whiteSpace !== 'nowrap') {
+          problems.push(`${width}: ${cell.closest('table').id} cells wrap`);
+          break;
+        }
+      }
+      // Every shown column has room for its header, so headers never run
+      // into each other.
+      for (const th of document.querySelectorAll('#turns th, #tool-calls th')) {
+        if (th.getClientRects().length === 0) {
+          continue;
+        }
+        if (th.clientWidth < 32 || th.scrollWidth > th.clientWidth + 1) {
+          problems.push(`${width}: ${th.closest('table').id} column ` +
+                        `"${th.textContent}" is too narrow ` +
+                        `(${th.scrollWidth} > ${th.clientWidth})`);
+        }
+      }
+      // The details row adds no columns: the last header ends at the table's
+      // edge.
+      const shown = [...toolCalls.querySelectorAll('th')].filter(
+          th => th.getClientRects().length > 0);
+      if (shown.at(-1).getBoundingClientRect().right <
+          toolCalls.getBoundingClientRect().right - 1) {
+        problems.push(`${width}: tool-calls has columns without a header`);
+      }
+      // Turns and Transcript sit side by side on wide pages only.
+      const columnCount =
+          getComputedStyle(columns).gridTemplateColumns.split(' ').length;
+      if (width <= 1000 && columnCount !== 1) {
+        problems.push(`${width}: turns and transcript not stacked`);
+      }
+      if (width >= 1400 && columnCount !== 2) {
+        problems.push(`${width}: turns and transcript stacked`);
+      }
+    }
+    return problems.join('\n') || 'ok';
+  })())"),
+            "ok");
+  service->EndSession(session);
+}
+
+// Text before and after a tool call gets separate transcript lines, with the
+// tool call in between, even when the same side speaks in the same turn. So
+// does text before and after the end of a turn.
+IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, TranscriptSeparatesTurns) {
+  TtcDebugToolsService* service = TtcDebugToolsService::Get(profile());
+  TtcDebugSession* session = service->BeginSession(/*journal=*/nullptr);
+  session->OnServerFrame(
+      DebugSink::Transcript{.is_input = true, .text = "Open google.com"});
+  session->OnServerFrame(
+      DebugSink::Transcript{.is_input = false, .text = "Opening it now."});
+  session->OnServerFrame(
+      DebugSink::ToolCall{.call_id = "call-1",
+                          .name = "navigate",
+                          .arguments_json = R"({"url":"https://google.com"})"});
+  session->OnServerFrame(
+      DebugSink::Transcript{.is_input = false, .text = "Done."});
+  session->OnServerFrame(DebugSink::TurnComplete());
+  session->OnServerFrame(
+      DebugSink::Transcript{.is_input = false, .text = "Anything else?"});
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kTtcInternalsURL)));
+  ASSERT_TRUE(WaitForJsCondition(
+      web_contents(),
+      "document.querySelectorAll('#transcript .line').length >= 5"));
+  EXPECT_EQ(content::EvalJs(web_contents(), R"((() => {
+    const lines = () => [...document.querySelectorAll('#transcript .line')];
+    return lines().map(line =>
+        line.querySelector('.who').textContent + ': ' +
+        line.lastElementChild.textContent.replace(/\s+/g, ' ').trim())
+        .join('|');
+  })())"),
+            "You: Open google.com|"
+            "TTC: Opening it now.|"
+            R"(Tool call: navigate {"url":"https://google.com"} pending|)"
+            "TTC: Done.|"
+            "TTC: Anything else?");
+  service->EndSession(session);
+}
+
 // Checkboxes are centered on their text, controls share one height, and card
 // headers center their contents. Checks computed styles rather than pixel
 // positions, which depend on fonts and DPI.
@@ -290,7 +537,7 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, ControlsAreAligned) {
       }
     }
     for (const button of document.querySelectorAll(
-             'header button:not(.chip)')) {
+             '.timeline-controls button, header button:not(.chip)')) {
       const style = getComputedStyle(button);
       if (style.minHeight !== controlHeight) {
         problems.push(`${describe(button)} is ${style.minHeight} high`);
@@ -300,7 +547,7 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, ControlsAreAligned) {
       }
     }
     for (const node of document.querySelectorAll(
-             '.card-header')) {
+             '.card-header, .timeline-controls')) {
       if (getComputedStyle(node).alignItems !== 'center') {
         problems.push(`${node.className} doesn't center its contents`);
       }
@@ -386,6 +633,7 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, ListsEvents) {
   session->OnServerFrame(
       DebugSink::SessionStatus{.server_session_id = "srv-events"});
   session->OnFrameDropped();
+  session->OnWarning("SpeakerMuted");
   // Raises an error problem, whose event is labelled "error: <title>".
   session->OnError("boom");
   ASSERT_TRUE(std::ranges::any_of(
@@ -419,6 +667,12 @@ IN_PROC_BROWSER_TEST_F(TtcInternalsBrowserTest, ListsEvents) {
       problems.push('the error problem is not listed');
     } else if (!issue.classList.contains('error')) {
       problems.push('the error problem is not highlighted');
+    }
+    const warning = lines().find(line => kind(line) === 'session_warning');
+    if (!warning) {
+      problems.push('the session warning is not listed');
+    } else if (warning.className) {
+      problems.push('the session warning is highlighted');
     }
     if (lines().some(line => kind(line) === 'server_frame' &&
                              line.classList.contains('error'))) {

@@ -4,6 +4,8 @@
 
 #include "third_party/blink/renderer/modules/webaudio/audio_worklet_global_scope.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -35,6 +37,7 @@
 #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_param_descriptor.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_worklet_node_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_automation_rate.h"
+#include "third_party/blink/renderer/core/dom/dom_high_res_time_stamp.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/inspector/worker_devtools_params.h"
@@ -48,6 +51,7 @@
 #include "third_party/blink/renderer/core/testing/page_test_base.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/time_clamper.h"
+#include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/core/timing/worklet_performance.h"
 #include "third_party/blink/renderer/core/workers/global_scope_creation_params.h"
 #include "third_party/blink/renderer/core/workers/worker_backing_thread.h"
@@ -124,7 +128,8 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
 
   std::unique_ptr<OfflineAudioWorkletThread> CreateAudioWorkletThread(
       bool cross_origin_isolated_capability = false,
-      base::TimeTicks time_origin = base::TimeTicks()) {
+      base::TimeTicks time_origin = base::TimeTicks(),
+      DOMHighResTimeStamp time_origin_timestamp = 0.0) {
     std::unique_ptr<OfflineAudioWorkletThread> thread =
         std::make_unique<OfflineAudioWorkletThread>(*reporting_proxy_);
     LocalDOMWindow* window = GetFrame().DomWindow();
@@ -148,6 +153,7 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
         window->GetAgentClusterID(), ukm::kInvalidSourceId,
         window->GetExecutionContextToken(), cross_origin_isolated_capability,
         /*parent_is_isolated_context=*/false, time_origin);
+    creation_params->time_origin_timestamp = time_origin_timestamp;
     thread->Start(std::move(creation_params), std::nullopt,
                   std::make_unique<WorkerDevToolsParams>());
     return thread;
@@ -207,6 +213,18 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
             CrossThreadUnretained(this), CrossThreadUnretained(thread),
             CrossThreadUnretained(&waitable_event)));
     waitable_event.Wait();
+  }
+
+  void RunDetachedOutputArrayBufferTest(WorkerThread* thread) {
+    base::WaitableEvent wait_event;
+    PostCrossThreadTask(
+        *thread->GetTaskRunner(TaskType::kInternalTest), FROM_HERE,
+        CrossThreadBindOnce(&AudioWorkletGlobalScopeTest::
+                                RunDetachedOutputArrayBufferTestOnWorkletThread,
+                            CrossThreadUnretained(this),
+                            CrossThreadUnretained(thread),
+                            CrossThreadUnretained(&wait_event)));
+    wait_event.Wait();
   }
 
   void RunAudioParamProcessTest(WorkerThread* thread) {
@@ -354,10 +372,15 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
       bool enabled,
       Callback callback,
       bool cross_origin_isolated_capability = false,
-      base::TimeTicks time_origin = base::TimeTicks()) {
+      base::TimeTicks time_origin = base::TimeTicks(),
+      DOMHighResTimeStamp time_origin_timestamp = 0.0,
+      bool time_origin_enabled = false) {
     ScopedAudioWorkletPerformanceForTest scoped_feature(enabled);
+    ScopedAudioWorkletPerformanceTimeOriginForTest scoped_time_origin(
+        enabled && time_origin_enabled);
     std::unique_ptr<OfflineAudioWorkletThread> thread =
-        CreateAudioWorkletThread(cross_origin_isolated_capability, time_origin);
+        CreateAudioWorkletThread(cross_origin_isolated_capability, time_origin,
+                                 time_origin_timestamp);
     base::WaitableEvent waitable_event;
     PostCrossThreadTask(
         *thread->GetTaskRunner(TaskType::kInternalTest), FROM_HERE,
@@ -702,6 +725,72 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
     wait_event->Signal();
   }
 
+  void RunDetachedOutputArrayBufferTestOnWorkletThread(
+      WorkerThread* thread,
+      base::WaitableEvent* wait_event) {
+    EXPECT_TRUE(thread->IsCurrentThread());
+
+    auto* global_scope = To<AudioWorkletGlobalScope>(thread->GlobalScope());
+    ScriptState* script_state =
+        global_scope->ScriptController()->GetScriptState();
+    ScriptState::Scope scope(script_state);
+
+    String source_code =
+        R"JS(
+          class DetachOutputProcessor extends AudioWorkletProcessor {
+            constructor() {
+              super();
+              this.quantum = 0;
+            }
+            process(inputs, outputs) {
+              const output = outputs[0][0];
+              if (this.quantum === 0) {
+                output.fill(0.5);
+                output.buffer.transfer();
+              } else {
+                output.fill(0.25);
+              }
+              this.quantum++;
+              return true;
+            }
+          }
+          registerProcessor('detachOutputProcessor', DetachOutputProcessor);
+        )JS";
+    ExpectEvaluateScriptModule(global_scope, source_code, true);
+
+    auto* channel = MakeGarbageCollected<MessageChannel>(thread->GlobalScope());
+    MessagePortChannel dummy_port_channel = channel->port2()->Disentangle();
+    AudioWorkletProcessor* processor =
+        global_scope
+            ->CreateProcessor("detachOutputProcessor", dummy_port_channel,
+                              SerializedScriptValue::NullValue())
+            .value();
+
+    Vector<scoped_refptr<AudioBus>> input_buses;
+    Vector<scoped_refptr<AudioBus>> output_buses;
+    scoped_refptr<AudioBus> output_bus =
+        AudioBus::Create(1, kRenderQuantumFrames);
+    output_buses.push_back(output_bus.get());
+    HashMap<String, base::span<const float>> param_data_map;
+
+    // Quantum 1: Processor transfers outputs[0][0].buffer.
+    // CopyArrayBuffersToPort should silence the destination bus.
+    std::ranges::fill(output_bus->Channel(0)->MutableSpan(), 1.0f);
+    EXPECT_TRUE(processor->Process(input_buses, output_buses, param_data_map));
+    for (float sample : output_bus->Channel(0)->Span()) {
+      EXPECT_EQ(sample, 0.0f);
+    }
+
+    // Quantum 2: AudioWorkletProcessor should detect the detached buffer,
+    // reallocate outputs, and copy the newly written samples.
+    EXPECT_TRUE(processor->Process(input_buses, output_buses, param_data_map));
+    for (float sample : output_bus->Channel(0)->Span()) {
+      EXPECT_EQ(sample, 0.25f);
+    }
+
+    wait_event->Signal();
+  }
+
   void RunAudioParamProcessTestOnWorkletThread(
       WorkerThread* thread,
       base::WaitableEvent* wait_event) {
@@ -790,6 +879,9 @@ class AudioWorkletGlobalScopeTest : public PageTestBase, public ModuleTestBase {
     EXPECT_EQ(meta_channel->Span()[1], 5.0f);
     EXPECT_EQ(meta_channel->Span()[2], 1.0f);
     EXPECT_EQ(value_channel->Span()[0], 42.0f);
+    for (size_t i = 1; i < kRenderQuantumFrames; ++i) {
+      EXPECT_EQ(value_channel->Span()[i], 0.0f);
+    }
 
     // Quantum 3: Transition aRateParam back from length 1 to 128.
     output_bus->Zero();
@@ -1112,6 +1204,14 @@ TEST_F(AudioWorkletGlobalScopeTest, AudioParamProcessing) {
   thread->WaitForShutdownForTesting();
 }
 
+TEST_F(AudioWorkletGlobalScopeTest, DetachedOutputArrayBuffer) {
+  std::unique_ptr<OfflineAudioWorkletThread> thread =
+      CreateAudioWorkletThread();
+  RunDetachedOutputArrayBufferTest(thread.get());
+  thread->Terminate();
+  thread->WaitForShutdownForTesting();
+}
+
 TEST_F(AudioWorkletGlobalScopeTest, AudioWorkletHandlerParamSizing) {
   std::unique_ptr<OfflineAudioWorkletThread> thread =
       CreateAudioWorkletThread();
@@ -1183,7 +1283,8 @@ TEST_F(AudioWorkletGlobalScopeTest, MalformedOptionsDeserializationError) {
   // Wire format version 9 (0xff, 0x09) predates the Blink trailer, so
   // CanDeserializeIn() passes; deserializing invalid tag 0xfe fails and sets
   // HasDeserializationError().
-  static constexpr uint8_t kInvalidWireData[] = {0xff, 0x09, 0xfe, 0x00};
+  static constexpr auto kInvalidWireData =
+      std::to_array<uint8_t>({0xff, 0x09, 0xfe, 0x00});
   scoped_refptr<SerializedScriptValue> options =
       SerializedScriptValue::Create(kInvalidWireData);
   ASSERT_TRUE(options->CanDeserializeIn(GetFrame().DomWindow()));
@@ -1273,6 +1374,69 @@ TEST_F(AudioWorkletGlobalScopeTest, WorkletPerformanceDisabled) {
             global->Has(context, V8AtomicString(isolate, "WorkletPerformance"))
                 .FromMaybe(true));
       });
+}
+
+TEST_F(AudioWorkletGlobalScopeTest, WorkletPerformanceTimeOriginExposed) {
+  WindowPerformance* window_perf =
+      DOMWindowPerformance::performance(*GetFrame().DomWindow());
+  const base::TimeTicks origin = window_perf->GetTimeOriginInternal();
+  const DOMHighResTimeStamp expected_time_origin = window_perf->timeOrigin();
+  ASSERT_FALSE(origin.is_null());
+  ASSERT_GT(expected_time_origin, 0.0);
+
+  RunWithWorkletPerformance(
+      /*enabled=*/true,
+      [expected_time_origin](AudioWorkletGlobalScope* global_scope,
+                             ScriptState* script_state) {
+        WorkletPerformance* cpp_perf = global_scope->performance();
+        ASSERT_NE(cpp_perf, nullptr);
+        EXPECT_EQ(cpp_perf->timeOrigin(), expected_time_origin);
+        EXPECT_TRUE(std::isfinite(cpp_perf->timeOrigin() + cpp_perf->now()));
+
+        v8::Isolate* isolate = script_state->GetIsolate();
+        v8::Local<v8::Context> context = script_state->GetContext();
+        v8::Local<v8::Value> js_perf_val;
+        ASSERT_TRUE(context->Global()
+                        ->Get(context, V8AtomicString(isolate, "performance"))
+                        .ToLocal(&js_perf_val));
+        ASSERT_TRUE(js_perf_val->IsObject());
+        v8::Local<v8::Object> js_perf = js_perf_val.As<v8::Object>();
+        EXPECT_FALSE(
+            js_perf
+                ->HasOwnProperty(context, V8AtomicString(isolate, "timeOrigin"))
+                .FromMaybe(true));
+        v8::Local<v8::Value> js_time_origin;
+        ASSERT_TRUE(js_perf->Get(context, V8AtomicString(isolate, "timeOrigin"))
+                        .ToLocal(&js_time_origin));
+        ASSERT_TRUE(js_time_origin->IsNumber());
+        EXPECT_EQ(js_time_origin.As<v8::Number>()->Value(),
+                  expected_time_origin);
+      },
+      /*cross_origin_isolated_capability=*/false, origin, expected_time_origin,
+      /*time_origin_enabled=*/true);
+}
+
+TEST_F(AudioWorkletGlobalScopeTest, WorkletPerformanceTimeOriginDisabled) {
+  RunWithWorkletPerformance(
+      /*enabled=*/true,
+      [](AudioWorkletGlobalScope* global_scope, ScriptState* script_state) {
+        ASSERT_NE(global_scope->performance(), nullptr);
+        v8::Isolate* isolate = script_state->GetIsolate();
+        v8::Local<v8::Context> context = script_state->GetContext();
+        v8::Local<v8::Value> js_perf_val;
+        ASSERT_TRUE(context->Global()
+                        ->Get(context, V8AtomicString(isolate, "performance"))
+                        .ToLocal(&js_perf_val));
+        ASSERT_TRUE(js_perf_val->IsObject());
+        v8::Local<v8::Object> js_perf = js_perf_val.As<v8::Object>();
+        EXPECT_TRUE(js_perf->Has(context, V8AtomicString(isolate, "now"))
+                        .FromMaybe(false));
+        EXPECT_FALSE(
+            js_perf->Has(context, V8AtomicString(isolate, "timeOrigin"))
+                .FromMaybe(true));
+      },
+      /*cross_origin_isolated_capability=*/false, base::TimeTicks(), 0.0,
+      /*time_origin_enabled=*/false);
 }
 
 }  // namespace blink

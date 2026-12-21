@@ -85,8 +85,6 @@ gfx::Insets ChromeLayoutProvider::GetInsetsMetric(int metric) const {
       // label button because it behaves like a menu control.
       return gfx::Insets::VH(insets.height(), horizontal_padding);
     }
-    case INSETS_RECENT_ACTIVITY_IMAGE_MARGIN:
-      return gfx::Insets::TLBR(0, 12, 0, 16);
     case INSETS_TASK_MANAGER:
       return gfx::Insets::TLBR(4, 20, 20, 20);
     case INSETS_PAGE_INFO_FOOTER_BUTTON:
@@ -94,13 +92,13 @@ gfx::Insets ChromeLayoutProvider::GetInsetsMetric(int metric) const {
     case INSETS_ACTION_APP_MENU_ITEM:
       return gfx::Insets::VH(0, 24);
     case INSETS_ACTION_APP_MENU_SEARCH_BAR_MARGIN:
-      return gfx::Insets::TLBR(0, 12, 6, 12);
+      return gfx::Insets::VH(7, 12);
     case INSETS_ACTION_APP_MENU_BLOCK_MARGIN:
-      return gfx::Insets::TLBR(0, 12, 8, 12);
+      return gfx::Insets::TLBR(0, 12, 10, 12);
     case INSETS_ACTION_APP_MENU_HEADER:
       return gfx::Insets::VH(0, 12);
     case INSETS_ACTION_APP_MENU_FOOTER_MARGIN:
-      return gfx::Insets::TLBR(4, 12, 6, 12);
+      return gfx::Insets::VH(6, 12);
     case INSETS_ACTION_APP_MENU_FOOTER_BOTTOM_CONTAINER:
       return gfx::Insets::TLBR(0, 0, 4, 0);
     case INSETS_ACTION_APP_MENU_FOOTER_BUTTON:
@@ -227,28 +225,8 @@ int ChromeLayoutProvider::GetDistanceMetric(int metric) const {
       return 10;
     case DISTANCE_TOAST_BUBBLE_MARGIN_RIGHT_LABEL:
       return 16;
-    case DISTANCE_RECENT_ACTIVITY_AVATAR_SIZE:
-      return 32;
-    case DISTANCE_RECENT_ACTIVITY_AVATAR_FALLBACK_SIZE:
-      return 24;
-    case DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_BORDER_WIDTH:
-      return 2;
-    case DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_PADDING:
-      return 4;
-    case DISTANCE_RECENT_ACTIVITY_FAVICON_CONTAINER_OFFSET_FROM_AVATAR:
-      return 2;
-    case DISTANCE_RECENT_ACTIVITY_CONTAINER_VERTICAL_MARGIN:
-      return 10;
-    case DISTANCE_RECENT_ACTIVITY_CONTAINER_VERTICAL_PADDING:
-      return 6;
-    case DISTANCE_RECENT_ACTIVITY_ROW_VERTICAL_PADDING:
-      return 6;
     case DISTANCE_ACCOUNT_INFO_ROW_AVATAR_EMAIL:
       return 8;
-    case DISTANCE_COLLABORATION_MESSAGING_AVATAR_FALLBACK_ICON_PADDING:
-      return 2;
-    case DISTANCE_COLLABORATION_MESSAGING_AVATAR_FALLBACK_ICON_BORDER_SIZE:
-      return 1;
     case DISTANCE_TEXTFIELD_ACCOUNT_CARD_VERTICAL:
       return 4;
     case DISTANCE_FEATURE_FIRST_RUN_INFO_BOX_VERTICAL:
@@ -259,8 +237,6 @@ int ChromeLayoutProvider::GetDistanceMetric(int metric) const {
       return 12;
     case DISTANCE_ACTION_APP_MENU_DEFAULT_ICON_SIZE:
       return 16;
-    case DISTANCE_ACTION_APP_MENU_NOTIFICATION_ICON_SIZE:
-      return 18;
     case DISTANCE_ACTION_APP_MENU_FULL_ITEM_HEIGHT:
       return 30;
     case DISTANCE_ACTION_APP_MENU_MEDIUM_ITEM_HEIGHT:
@@ -285,13 +261,15 @@ int ChromeLayoutProvider::GetDistanceMetric(int metric) const {
       return 8;
     case DISTANCE_ACTION_APP_MENU_FOOTER_SEPARATOR_BOTTOM_MARGIN:
     case DISTANCE_ACTION_APP_MENU_CONTAINER_VERTICAL_PADDING:
-    case DISTANCE_ACTION_APP_MENU_HEADER_BOTTOM_MARGIN:
       return 4;
+    case DISTANCE_ACTION_APP_MENU_HEADER_BOTTOM_MARGIN:
+      return 5;
     case DISTANCE_ACTION_APP_MENU_CONTAINER_MARGIN:
     case DISTANCE_ACTION_APP_MENU_NOTIFICATION_MARGIN:
       return 12;
-    case DISTANCE_ACTION_APP_MENU_FOOTER_BUTTON_BETWEEN_CHILD_SPACING:
     case DISTANCE_ACTION_APP_MENU_HEADER_VERTICAL_MARGIN:
+      return 9;
+    case DISTANCE_ACTION_APP_MENU_FOOTER_BUTTON_BETWEEN_CHILD_SPACING:
     case DISTANCE_ACTION_APP_MENU_BLOCK_ROW_SPACING:
     case DISTANCE_ACTION_APP_MENU_SEARCH_SEPARATOR_BOTTOM_MARGIN:
     case DISTANCE_ACTION_APP_MENU_SEARCH_ICON_TEXT_SPACING:
@@ -340,7 +318,6 @@ views::ShapeSysTokens GetShapeSysToken(views::ShapeContextToken id) {
           {kExtensionsMenuButtonRadius, views::ShapeSysTokens::kXSmall},
           {kFindBarViewRadius, views::ShapeSysTokens::kSmall},
           {kSidePanelContentRadius, views::ShapeSysTokens::kSmall},
-          {kRecentActivityContainerRadius, views::ShapeSysTokens::kSmall},
           {kFeatureFirstRunInfoBoxRoundedBorderRadius,
            views::ShapeSysTokens::kMediumSmall},
           {kActionAppMenuContainerCornerRadius,
@@ -365,7 +342,6 @@ int ChromeLayoutProvider::GetCornerRadiusMetric(views::ShapeContextToken token,
 
   switch (token) {
     case kSidePanelContentRadius:
-    case kRecentActivityContainerRadius:
     case kFeatureFirstRunInfoBoxRoundedBorderRadius:
     case kActionAppMenuContainerCornerRadius:
     case kActionAppMenuBlockEntryCornerRadius:
@@ -373,8 +349,6 @@ int ChromeLayoutProvider::GetCornerRadiusMetric(views::ShapeContextToken token,
     case kFindBarViewRadius:
     case kOmniboxExpandedRadius:
       return GetCornerRadiusMetric(GetShapeSysToken(token));
-    case kRecentActivityFaviconContainerRadius:
-      return 9;
     case kActionAppMenuDividerAdjacentCornerRadius:
       return 2;
   }

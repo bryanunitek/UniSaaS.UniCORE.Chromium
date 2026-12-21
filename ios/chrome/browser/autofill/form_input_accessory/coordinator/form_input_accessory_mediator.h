@@ -6,20 +6,60 @@
 #define IOS_CHROME_BROWSER_AUTOFILL_FORM_INPUT_ACCESSORY_COORDINATOR_FORM_INPUT_ACCESSORY_MEDIATOR_H_
 
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 #import "components/password_manager/core/browser/password_store/password_store_interface.h"
+#import "ios/chrome/browser/autofill/form_input_accessory/ui/form_input_accessory_mutator.h"
 #import "ios/chrome/browser/autofill/manual_fill/coordinator/form_input_interaction_delegate.h"
 #import "ios/chrome/browser/autofill/model/form_suggestion_client.h"
 
 @protocol FormInputAccessoryConsumer;
 @protocol FormInputAccessoryMediatorHandler;
+@class FormInputAccessoryViewHandler;
 @protocol FormInputSuggestionsProvider;
 @protocol ReauthenticationProtocol;
 @protocol SecurityAlertCommands;
 
 namespace autofill {
 class PersonalDataManager;
-}
+
+inline constexpr char kFormInputAccessoryActivityOutcomeHistogram[] =
+    "Autofill.iOS.FormInputAccessory.FormActivityOutcome";
+
+// Outcomes of evaluating a focus or typing form activity in
+// `FormInputAccessoryMediator` when
+// `kAutofillScopeFormActivityToFocusedFieldIos` is enabled.
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(AutofillFormInputAccessoryActivityOutcome)
+enum class FormInputAccessoryActivityOutcome {
+  // Accepted: trusted `focus` event (`has_user_gesture == true`); updates the
+  // focused field.
+  kAcceptedFocus = 0,
+  // Accepted: `input` or `keyup` event matching the currently focused frame
+  // and field; keeps the focused field unchanged.
+  kAcceptedTypingMatchedField = 1,
+  // Accepted: trusted `keyup` or main-frame `input` claiming an empty focused
+  // field, or trusted `input`/`keyup` targeting another field in the focused
+  // frame; updates the focused field.
+  kAcceptedTypingUpdatedFocus = 2,
+  // Dropped: untrusted `focus` event (`has_user_gesture == false`).
+  kUntrustedFocus = 3,
+  // Dropped: `input` or `keyup` event with a null `field_renderer_id`.
+  kTypingWithNullFieldId = 4,
+  // Dropped: `input` or `keyup` event when no field is focused and it cannot
+  // claim focus (untrusted, null frame, or subframe `input`).
+  kTypingWithoutFocusedField = 5,
+  // Dropped: untrusted `input` or `keyup` event targeting a different field in
+  // the focused frame.
+  kTypingForOtherFieldInFocusedFrame = 6,
+  // Dropped: `input` or `keyup` event from a null frame or a frame other than
+  // the focused frame.
+  kTypingFromOtherFrame = 7,
+  kMaxValue = kTypingFromOtherFrame,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/autofill/enums.xml:AutofillFormInputAccessoryActivityOutcome)
+}  // namespace autofill
 
 namespace feature_engagement {
 class Tracker;
@@ -34,7 +74,8 @@ class WebStateList;
 // This class contains all the logic to get and provide keyboard input accessory
 // views to its consumer. As well as telling the consumer when the default
 // accessory view should be restored to the system default.
-@interface FormInputAccessoryMediator : NSObject <FormSuggestionClient>
+@interface FormInputAccessoryMediator
+    : NSObject <FormInputAccessoryMutator, FormSuggestionClient>
 
 // Returns a mediator observing the passed `WebStateList` and associated with
 // the passed consumer. `webSateList` can be nullptr and `consumer` can be nil.
@@ -104,6 +145,14 @@ class WebStateList;
 
 // Replaces the current provider selected by the mediator.
 - (void)injectCurrentProvider:(id<FormInputSuggestionsProvider>)provider;
+
+// Replaces the object in charge of form navigation.
+- (void)injectFormNavigationHandler:
+    (FormInputAccessoryViewHandler*)formNavigationHandler;
+
+// Replaces the poster invoked for `UIAccessibilityPostNotification` calls.
+- (void)injectAccessibilityNotificationPoster:
+    (void (^)(UIAccessibilityNotifications, id))poster;
 
 @end
 

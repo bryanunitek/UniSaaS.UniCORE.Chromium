@@ -20,7 +20,7 @@
 #import "ios/chrome/browser/content_suggestions/ui/content_suggestions_collection_utils.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_item_type.h"
 #import "ios/chrome/browser/ntp/model/set_up_list_prefs.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_palette.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_color_palette.h"
 #import "ios/chrome/browser/ntp_tiles/model/ios_custom_links_manager_factory.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
@@ -65,10 +65,6 @@ UIView* SubviewWithAccessibilityIdentifier(NSString* accessibilityID,
                                                traitCollection);
 }
 
-+ (UIView*)NTPView {
-  return ntp_home::NTPView();
-}
-
 + (UICollectionView*)collectionView {
   return ntp_home::CollectionView();
 }
@@ -97,10 +93,6 @@ UIView* SubviewWithAccessibilityIdentifier(NSString* accessibilityID,
                                   unknown);
   set_up_list_prefs::SetItemState(localState, SetUpListItemType::kNotifications,
                                   unknown);
-  set_up_list_prefs::SetItemState(localState, SetUpListItemType::kSafariImport,
-                                  unknown);
-  set_up_list_prefs::SetItemState(
-      localState, SetUpListItemType::kBackgroundCustomization, unknown);
 }
 
 + (BOOL)setUpListItemDefaultBrowserInMagicStackIsComplete {
@@ -110,9 +102,9 @@ UIView* SubviewWithAccessibilityIdentifier(NSString* accessibilityID,
   return view.complete;
 }
 
-+ (BOOL)setUpListItemSafariImportInMagicStackIsComplete {
++ (BOOL)setUpListItemAutofillInMagicStackIsComplete {
   return ntp_home::SetUpListItemViewInMagicStackWithAccessibilityId(
-             set_up_list::kSafariImportItemID)
+             set_up_list::kAutofillItemID)
       .complete;
 }
 

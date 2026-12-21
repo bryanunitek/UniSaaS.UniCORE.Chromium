@@ -38,6 +38,7 @@
 <translation id="1330562121671411446">Wykryj język</translation>
 <translation id="1344429655882689538">{COUNT,plural, =1{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. Masz otwarte okno incognito lub przeglądania prywatnego. Nie otworzy się po ponownym uruchomieniu przeglądarki.}few{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. W profilach są otwarte # okna incognito lub przeglądania prywatnego. Nie otworzą się po ponownym uruchomieniu przeglądarki.}many{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. W profilach jest otwartych # okien incognito lub przeglądania prywatnego. Nie otworzą się po ponownym uruchomieniu przeglądarki.}other{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. W profilach jest otwarte # okna incognito lub przeglądania prywatnego. Nie otworzy się po ponownym uruchomieniu przeglądarki.}}</translation>
 <translation id="1345251407431278948">Przypięto. Możesz ponownie uzyskać dostęp do wyszukiwania obrazów za pomocą nowego przycisku na pasku narzędzi</translation>
+<translation id="1371721670344140302">Jeśli przestaniesz używać konta <ph name="USER_EMAIL" /> w Chromium, nie będzie można kontynuować przeglądania na telefonie.</translation>
 <translation id="1383876407941801731">Szukaj</translation>
 <translation id="141901961143729572">Podziel się swoimi wrażeniami</translation>
 <translation id="1465192221147974788">Aby udostępnić okno, pozwól Chromium na nagrywanie ekranu w ustawieniach systemu.</translation>
@@ -116,7 +117,6 @@
 <translation id="2174917724755363426">Instalacja nie została ukończona. Czy na pewno chcesz ją anulować?</translation>
 <translation id="2185166961232948079">Chromium – logowanie do sieci – <ph name="PAGE_TITLE" /></translation>
 <translation id="2190166659037789668">Błąd sprawdzania aktualizacji: <ph name="UPDATE_CHECK_ERROR" />.</translation>
-<translation id="2197044454642338662">Gdy używasz tego samego konta w Chromium na wszystkich urządzeniach, możesz uzyskać dostęp do większej ilości swoich danych i kontynuować przeglądanie tam, gdzie zostało przerwane.</translation>
 <translation id="2199210295479376551">Usuń konto z Chromium</translation>
 <translation id="2199625713624030299">Zamknij wyszukiwarkę w Chrome</translation>
 <translation id="2209877494277346829">Izoluj Chromium od innych aplikacji</translation>
@@ -163,6 +163,7 @@
 <translation id="2635452620547538388">Potwierdź swoją tożsamość, aby móc zapisywać dane z Chromium na koncie <ph name="ACCOUNT_EMAIL" /> i ich używać</translation>
 <translation id="2637732208198500597">{COUNT,plural, =0{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację}=1{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. Okno incognito nie otworzy się ponownie.}few{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. # okna incognito nie otworzą się ponownie.}many{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. # okien incognito nie otworzy się ponownie.}other{Ochrona zaawansowana wymaga ponownego uruchomienia Chromium, aby zastosować aktualizację. # okna incognito nie otworzy się ponownie.}}</translation>
 <translation id="263863604136125912">Uruchom Chromium</translation>
+<translation id="2640178793698001348">Jeśli przestaniesz używać konta <ph name="USER_EMAIL" /> w Chromium, nie będzie można kontynuować przeglądania na innym urządzeniu.</translation>
 <translation id="2648074677641340862">Podczas instalacji wystąpił błąd systemu operacyjnego. Pobierz Chromium ponownie.</translation>
 <translation id="2676569452213089702">Łatwy dostęp do Gemini w Chromium na całym urządzeniu, nawet gdy przeglądarka Chromium jest zminimalizowana.</translation>
 <translation id="2711502716910134313">Karta Chromium</translation>
@@ -254,6 +255,7 @@
 <translation id="3728124580182886854">Połącz Chromium i inne usługi Google na potrzeby personalizacji i innych celów</translation>
 <translation id="3729187154190517324">Aby pogłębić wyszukiwanie, dodaj kilka kart, plików i narzędzi za pomocą przycisku „Dodaj kartę i inne elementy”.</translation>
 <translation id="3751920144677881410">Klikając przycisk „Panel boczny wyszukiwarki” na pasku narzędzi, możesz ponownie otworzyć panel boczny wyszukiwarki i zadawać pytania podczas przeglądania stron</translation>
+<translation id="3752825155028161026">Określ sposób wykorzystywania historii przeglądania w połączeniu z innymi danymi w usługach Google Aby korzystać z bardziej spersonalizowanych funkcji, włącz Aktywność w internecie i aplikacjach oraz uwzględnij historię i aktywność w Chromium.</translation>
 <translation id="3788675262216168505">Zarządzaj profilami Chromium</translation>
 <translation id="3790262771324122253">Dlaczego Chromium blokuje pobieranie niektórych plików</translation>
 <translation id="3793196697433239004">Korzysta z pamięci urządzenia. Chromium usuwa nieużywane modele AI po 45 dniach lub gdy kończy się miejsce na dane</translation>
@@ -332,6 +334,7 @@
 <translation id="4549180975214802957">Zgłoś witrynę, która Twoim zdaniem jest szkodliwa, aby zwiększyć bezpieczeństwo online wszystkich użytkowników.</translation>
 <translation id="4570813286784708942">Pobieranie zostało zablokowane przez Chromium, ponieważ masz wyłączone Bezpieczne przeglądanie i nie można zweryfikować pliku</translation>
 <translation id="4583692638088316420">Wypróbuj Obiektyw Google w Chromium na telefonie</translation>
+<translation id="4585792140112663256">Aby korzystać z obu kont w Chromium, utwórz nowy profil.</translation>
 <translation id="4594305310729380060">W Menedżerze haseł na tym urządzeniu</translation>
 <translation id="459535195905078186">Aplikacje Chromium</translation>
 <translation id="4598116752460667024">Wyszukaj dowolny proces na liście.</translation>
@@ -345,6 +348,7 @@
 <translation id="4673151026126227699">Jeśli udostępnisz też raporty o użytkowaniu Chromium, będą one zawierały odwiedzane przez Ciebie adresy URL.</translation>
 <translation id="4673710618874938871">Zalogowano jako <ph name="USER_NAME" />, subskrypcja. Otwórz menu konta</translation>
 <translation id="4677944499843243528">Wygląda na to, że profil jest używany przez inny proces Chromium (<ph name="PROCESS_ID" />) na innym komputerze (<ph name="HOST_NAME" />). Chromium zablokowało profil, by zapobiec jego uszkodzeniu. Jeśli masz pewność, że żadne inne procesy nie używają tego profilu, możesz go odblokować i ponownie uruchomić Chromium.</translation>
+<translation id="4678301364380025386">Jeśli przestaniesz używać konta <ph name="USER_EMAIL" /> w Chromium, nie będzie można kontynuować przeglądania na tablecie.</translation>
 <translation id="4680828127924988555">Anuluj instalację</translation>
 <translation id="4708193446201257833">Po zalogowaniu się w Chromium możesz używać haseł i innych danych z konta Google. Aby zmienić swoje ustawienia usług Google, możesz nacisnąć <ph name="SHORTCUT" />.</translation>
 <translation id="4708774505295300557">Ktoś zalogował się wcześniej w Chromium na tym komputerze jako <ph name="ACCOUNT_EMAIL_LAST" />. Utwórz nowego użytkownika Chromium, by Twoje informacje były przechowywane oddzielnie.</translation>
@@ -352,7 +356,6 @@
 <translation id="4746050847053251315">Zamknąć Chromium mimo to?</translation>
 <translation id="4748217263233248895">Właśnie została zastosowana specjalna aktualizacja zabezpieczeń Chromium. Uruchom ponownie Chromium teraz. Karty zostaną przywrócone.</translation>
 <translation id="4771701986670315895">Od jakiegoś czasu nie odwiedzasz tej witryny. Przeglądarka Chromium usunęła te uprawnienia: <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" /> i jeszcze <ph name="COUNT" />.</translation>
-<translation id="4780594963498128279">Dostęp do większej ilości danych zapisanych w Chromium</translation>
 <translation id="4786083865378785874">Jeśli Gemini w Chromium jest otwarty, panel boczny pozostaje otwarty podczas tworzenia nowych kart</translation>
 <translation id="479167709087336770">Będzie stosowany ten sam mechanizm sprawdzania pisowni, który jest używany w wyszukiwarce Google. Tekst wpisywany w przeglądarce jest wysyłany do Google. Zawsze możesz to zmienić w ustawieniach.</translation>
 <translation id="4814736265800133385">Używaj Chromium bez konta</translation>
@@ -368,6 +371,7 @@
 <translation id="5088350632679445418">Rozpocznij nowy wątek z wyszukiwarką</translation>
 <translation id="5123973130450702873">Chromium potrzebuje uprawnień do śledzenia rąk</translation>
 <translation id="5141988424377517949">Od jakiegoś czasu nie odwiedzasz tej witryny. Przeglądarka Chromium usunęła te uprawnienia: <ph name="PERMISSION_1" />, <ph name="PERMISSION_2" />, <ph name="PERMISSION_3" />.</translation>
+<translation id="5168954962162525521">Zapytaj o tę stronę</translation>
 <translation id="5171868502429358653">Zaloguj się w Chromium</translation>
 <translation id="5174969993834422967">Zazwyczaj blokujesz powiadomienia. Aby zezwolić tej stronie na wysyłanie powiadomień, kliknij ikonę powiadomienia w prawym rogu paska lokalizacji.</translation>
 <translation id="5174983315706567306">Za mało miejsca na dysku.</translation>
@@ -383,6 +387,7 @@
 <translation id="5289287148052354622">Pobierz aplikację Chromium</translation>
 <translation id="5294316920224716406">Podczas przeglądania w trybie incognito Chromium będzie Cię ostrzegać przed wczytaniem strony korzystającej z niezabezpieczonego połączenia</translation>
 <translation id="5296581118566748922">Wyszukaj w Chromium</translation>
+<translation id="5296599232588824197">Jeśli przestaniesz używać konta <ph name="USER_EMAIL" /> w Chromium, nie będzie można kontynuować przeglądania na drugim komputerze.</translation>
 <translation id="5313228254328109263">Wewnętrzna usługa aktualizatora Chromium</translation>
 <translation id="5324450571874973775">Używaj ich razem z innymi funkcjami Gemini w Chromium</translation>
 <translation id="5346389065299425353">Pogłębiaj wyszukiwanie, dodając kilka kart, plików i narzędzi</translation>
@@ -534,6 +539,7 @@ Jeśli ta strona nie działa zgodnie z oczekiwaniami, spróbuj zezwolić na opt
 <translation id="6637855549677695722">Gdy następnym razem otworzysz Chromium na urządzeniu <ph name="DEVICE_TYPE" />, zobaczysz propozycję włączenia najlepszych funkcji bezpieczeństwa Chromium.</translation>
 <translation id="6637908313088374648">Chromium uruchamia się teraz po uruchomieniu systemu Windows, dzięki czemu możesz od razu zacząć przeglądać strony. Możesz to wyłączyć w ustawieniach.</translation>
 <translation id="6644846457769259194">Aktualizuję Twoje urządzenie (<ph name="PROGRESS_PERCENT" />)</translation>
+<translation id="6651251230970242022">Zmienić konto w Chromium z powrotem na <ph name="USER_EMAIL" />?</translation>
 <translation id="665732753414869868">Aby utworzyć mapę 3D Twojego otoczenia, Chromium potrzebuje dostępu do aparatu</translation>
 <translation id="6669284030132180248">Jeśli zapisujesz też zakładki na koncie Google, możesz śledzić ceny produktów w Chromium i otrzymywać powiadomienia o obniżkach</translation>
 <translation id="6676384891291319759">Skorzystaj z internetu</translation>
@@ -604,6 +610,7 @@ Dopóki nie usuniesz niektórych zakładek, nie będzie można zapisywać nowych
 <translation id="7252276985725323153">Zacznij przeglądać od razu: Chromium może się teraz uruchamiać po uruchomieniu systemu Windows.</translation>
 <translation id="7274695763216404502">Przypięto. Używaj wyszukiwania obrazów z poziomu paska narzędzi</translation>
 <translation id="7288567540154601580">Karty i rozszerzenia</translation>
+<translation id="7292471077214270524">Jeśli przestaniesz używać konta <ph name="USER_EMAIL" /> w Chromium, nie będzie można kontynuować przeglądania na innych urządzeniach.</translation>
 <translation id="7295544978856094497">{NUM_EXTENSIONS,plural, =1{Chromium zaleca jego usunięcie}few{Chromium zaleca ich usunięcie}many{Chromium zaleca ich usunięcie}other{Chromium zaleca ich usunięcie}}</translation>
 <translation id="7296334833518879294">Aby udostępnić dźwięk systemowy, otwórz ustawienia systemu i zezwól Chromium na „Nagrywanie tylko dźwięku systemowego”. Następnie musisz ponownie uruchomić Chromium.</translation>
 <translation id="7299899569525778554">Wyszukuj na komputerze</translation>
@@ -702,6 +709,7 @@ Chromium nie może odzyskać ustawień.</translation>
 <translation id="81770708095080097">Ten plik jest niebezpieczny, dlatego został zablokowany przez Chromium.</translation>
 <translation id="8177354974561647890">Aby używać tego profilu w funkcji Wyszukaj w Chromium, otwórz Chromium i zaloguj się</translation>
 <translation id="8177472873527554730">Nie można znaleźć treści na stronie</translation>
+<translation id="8177569936387833594">Zamknij wyszukiwanie obrazów</translation>
 <translation id="8200109504272824693">Wpisz hasło, aby móc zapisywać dane z Chromium na koncie <ph name="USER_EMAIL" /> i ich używać</translation>
 <translation id="820759916613250543">Wyszukaj ten obraz za pomocą wyszukiwania obrazów</translation>
 <translation id="8221491193165283816">Zazwyczaj blokujesz powiadomienia. Aby zezwolić tej stronie na ich wysyłanie, kliknij tutaj.</translation>
@@ -738,6 +746,7 @@ Chromium nie może odzyskać ustawień.</translation>
 <translation id="850264194101621529">Dziękujemy za wybranie Chromium jako przeglądarki domyślnej.</translation>
 <translation id="8522801943730206384">Chromium może sprawdzać Twoje hasła, gdy je zapiszesz</translation>
 <translation id="8525579356836940628">Instalacja zatrzymana</translation>
+<translation id="8531279116333753983">Wykorzystaj AI w Chromium</translation>
 <translation id="8555465886620020932">Błąd usługi: <ph name="SERVICE_ERROR" /></translation>
 <translation id="8556055872671007529">Niektóre funkcje i rozszerzenia Chromium mają skróty. Możesz je ponownie włączyć.</translation>
 <translation id="8556420416730706394">Możesz przypiąć wyszukiwanie obrazów, aby mieć do niego łatwy dostęp. Kliknij przycisk Przypnij u góry panelu bocznego</translation>

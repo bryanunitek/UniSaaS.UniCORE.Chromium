@@ -42,8 +42,7 @@ enum class EntryPoint {
   Toolbar = 12,
   // Gemini was opened via App Switcher AI Summarization entry point.
   AppSwitcherAISummarization = 13,
-  // Gemini was opened from an unsupported query in AtMemory search.
-  AtMemorySearch = 14,
+  // AtMemorySearch = 14, // Deprecated, no longer used.
   // Gemini was opened from the contextual cue chip in the omnibox.
   ContextualCueChip = 15,
   // Gemini was opened from the contextual cue infobar banner.
@@ -231,7 +230,10 @@ enum class InputType {
   // Prompt suggested by a contextual cue (infobar banner or omnibox chip),
   // submitted without being edited.
   kContextualCue = 29,
-  kMaxValue = kContextualCue,
+  // Prompt auto-submitted when the user taps the Start Task actuation
+  // confirmation card.
+  kActuationConfirmationCard = 30,
+  kMaxValue = kActuationConfirmationCard,
 };
 // LINT.ThenChange(
 //   /ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h:IOSGeminiFirstPromptSubmissionMethod,
@@ -380,5 +382,8 @@ extern NSString* const kGeminiModalContentCloseButtonAccessibilityIdentifier;
 // The accessibility ID of the card Gemini shows before it starts a browsing
 // task.
 extern NSString* const kGeminiConfirmationCardAccessibilityIdentifier;
+
+// The accessibility ID of the persistent header in the Gemini container.
+extern NSString* const kGeminiContainerHeaderAccessibilityIdentifier;
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_BWG_UTILS_GEMINI_CONSTANTS_H_

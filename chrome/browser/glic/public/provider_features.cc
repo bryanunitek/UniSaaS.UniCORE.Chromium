@@ -17,7 +17,13 @@
 
 namespace features {
 
-BASE_FEATURE(kGlicExperimentalTriggering, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kGlicExperimentalTriggering,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
 glic::GlicExperimentalTriggeringFeatureParams
 PopulateExperimentalTriggeringFeatureParams(const base::Feature& feature) {
   glic::GlicExperimentalTriggeringFeatureParams params;
@@ -59,9 +65,17 @@ PopulateSelectionInlineCueFeatureParams(const base::Feature& feature) {
       feature, kGlicSelectionCtaParam, params.cta);
   std::string sites_str = base::GetFieldTrialParamByFeatureAsString(
       feature, kGlicSelectionDefaultBlockedSitesParam, "");
-  params.default_blocked_sites = base::flat_set<std::string>(
-      base::SplitString(sites_str, ",", base::TRIM_WHITESPACE,
-                        base::SPLIT_WANT_NONEMPTY));
+  params.default_blocked_sites = base::flat_set<std::string>(base::SplitString(
+      sites_str, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY));
+  return params;
+}
+
+BASE_FEATURE(kGlicSelectionSmallChip, base::FEATURE_DISABLED_BY_DEFAULT);
+glic::GlicSelectionSmallChipFeatureParams
+PopulateSelectionSmallChipFeatureParams(const base::Feature& feature) {
+  glic::GlicSelectionSmallChipFeatureParams params;
+  params.on_top = base::GetFieldTrialParamByFeatureAsBool(
+      feature, kGlicSelectionSmallChipOnTopParam, params.on_top);
   return params;
 }
 
@@ -81,6 +95,21 @@ PopulateTextSelectionContextMenuFeatureParams(const base::Feature& feature) {
   params.auto_submit = base::GetFieldTrialParamByFeatureAsBool(
       feature, kGlicTextSelectionContextMenuAutoSubmitParam,
       params.auto_submit);
+  return params;
+}
+
+BASE_FEATURE(kGlicContextMenu,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT
+#endif
+);
+glic::GlicContextMenuFeatureParams PopulateContextMenuFeatureParams(
+    const base::Feature& feature) {
+  glic::GlicContextMenuFeatureParams params;
+  params.variant = base::GetFieldTrialParamByFeatureAsString(
+      feature, kGlicContextMenuVariantParam, params.variant);
   return params;
 }
 
@@ -175,9 +204,14 @@ glic::GlicNetworkWarmupFeatureParams PopulateNetworkWarmupFeatureParams(
       feature, kGlicNetworkWarmupStartupDelayParam, params.startup_delay);
   params.allow_cellular = base::GetFieldTrialParamByFeatureAsBool(
       feature, kGlicNetworkWarmupAllowCellularParam, params.allow_cellular);
+  params.allow_without_fre = base::GetFieldTrialParamByFeatureAsBool(
+      feature, kGlicNetworkWarmupAllowWithoutFreParam,
+      params.allow_without_fre);
   params.use_performance_manager = base::GetFieldTrialParamByFeatureAsBool(
       feature, kGlicNetworkWarmupUsePerformanceManagerParam,
       params.use_performance_manager);
   return params;
 }
+
+BASE_FEATURE(kGlicWakeTransportSession, base::FEATURE_DISABLED_BY_DEFAULT);
 }  // namespace features

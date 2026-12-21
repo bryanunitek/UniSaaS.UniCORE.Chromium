@@ -147,9 +147,11 @@ class VirtualCtap2DeviceTest : public ::testing::Test {
 
   std::optional<AuthenticatorGetAssertionResponse> GetAssertion(
       const std::string& rp_id,
-      std::vector<PublicKeyCredentialDescriptor> allow_list) {
+      std::vector<PublicKeyCredentialDescriptor> allow_list,
+      bool clean_up_allowed) {
     CtapGetAssertionRequest request(rp_id, test_data::kClientDataJson);
     request.allow_list = std::move(allow_list);
+    request.clean_up_allowed = clean_up_allowed;
 
     TestFuture future;
     SendCommand(device_.get(), ToCTAP2Command(AsCTAPRequestValuePair(request)),
@@ -820,7 +822,8 @@ TEST_F(VirtualCtap2DeviceTest, GetAssertionSelection) {
   // Empty allow list returns only the most recent credential (cred2).
   {
     std::optional<AuthenticatorGetAssertionResponse> assertion =
-        GetAssertion(test_data::kRelyingPartyId, /*allow_list=*/{});
+        GetAssertion(test_data::kRelyingPartyId, /*allow_list=*/{},
+                     /*clean_up_allowed=*/false);
     ASSERT_TRUE(assertion.has_value());
     ASSERT_TRUE(assertion->credential.has_value());
     EXPECT_EQ(assertion->credential->id, cred2);
@@ -833,7 +836,8 @@ TEST_F(VirtualCtap2DeviceTest, GetAssertionSelection) {
     std::optional<AuthenticatorGetAssertionResponse> assertion = GetAssertion(
         test_data::kRelyingPartyId,
         {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1),
-         PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred2)});
+         PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred2)},
+        /*clean_up_allowed=*/false);
     ASSERT_TRUE(assertion.has_value());
     ASSERT_TRUE(assertion->credential.has_value());
     EXPECT_EQ(assertion->credential->id, cred2);
@@ -844,7 +848,8 @@ TEST_F(VirtualCtap2DeviceTest, GetAssertionSelection) {
   {
     std::optional<AuthenticatorGetAssertionResponse> assertion = GetAssertion(
         test_data::kRelyingPartyId,
-        {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1)});
+        {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1)},
+        /*clean_up_allowed=*/false);
     ASSERT_TRUE(assertion.has_value());
     ASSERT_TRUE(assertion->credential.has_value());
     EXPECT_EQ(assertion->credential->id, cred1);
@@ -879,7 +884,8 @@ TEST_F(VirtualCtap2DeviceTest,
         GetAssertion(
             test_data::kRelyingPartyId,
             {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1),
-             PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred2)});
+             PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred2)},
+            /*clean_up_allowed=*/false);
     ASSERT_TRUE(assertion.has_value());
     ASSERT_TRUE(assertion->credential.has_value());
     EXPECT_EQ(assertion->credential->id, cred1);
@@ -887,8 +893,191 @@ TEST_F(VirtualCtap2DeviceTest,
 
   // Without UV, an empty allow list only considers the primary credential
   // (cred2) and does not fall back to cred1.
-  EXPECT_FALSE(
-      GetAssertion(test_data::kRelyingPartyId, /*allow_list=*/{}).has_value());
+  EXPECT_FALSE(GetAssertion(test_data::kRelyingPartyId, /*allow_list=*/{},
+                            /*clean_up_allowed=*/false)
+                   .has_value());
+}
+
+TEST_F(VirtualCtap2DeviceTest, GetAssertionCleanUpAllowed) {
+  auto state = base::MakeRefCounted<VirtualFidoDevice::State>();
+  MockObserver observer;
+  state->AddObserver(&observer);
+
+  VirtualCtap2Device::Config config;
+  config.resident_key_support = true;
+  config.resident_credential_storage = 10;
+  config.maximum_credential_count_per_rp_and_user = 2;
+  config.include_credential_in_assertion_response =
+      VirtualCtap2Device::Config::IncludeCredential::ALWAYS;
+  MakeDevice(state, config);
+
+  EXPECT_TRUE(device_->device_info()->options.supports_restoring_credentials);
+
+  const std::vector<uint8_t> kUserId = {1, 2, 3, 4};
+  std::vector<uint8_t> cred1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserId);
+  std::vector<uint8_t> cred2 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserId);
+
+  // With clean_up_allowed=false, asserting cred1 preserves cred2.
+  {
+    std::optional<AuthenticatorGetAssertionResponse> assertion = GetAssertion(
+        test_data::kRelyingPartyId,
+        {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1)},
+        /*clean_up_allowed=*/false);
+    ASSERT_TRUE(assertion.has_value());
+    ASSERT_TRUE(assertion->credential.has_value());
+    EXPECT_EQ(assertion->credential->id, cred1);
+    EXPECT_EQ(state->NumResidentRegistrations(), 2u);
+  }
+
+  // With clean_up_allowed=true, asserting cred1 restores it and erases cred2.
+  {
+    std::optional<AuthenticatorGetAssertionResponse> assertion = GetAssertion(
+        test_data::kRelyingPartyId,
+        {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred1)},
+        /*clean_up_allowed=*/true);
+    ASSERT_TRUE(assertion.has_value());
+    ASSERT_TRUE(assertion->credential.has_value());
+    EXPECT_EQ(assertion->credential->id, cred1);
+    EXPECT_EQ(state->NumResidentRegistrations(), 1u);
+    EXPECT_NE(state->FindRegistration(cred1), nullptr);
+    EXPECT_EQ(state->FindRegistration(cred2), nullptr);
+    EXPECT_THAT(observer.deleted_credential_ids, testing::ElementsAre(cred2));
+  }
+
+  // Subsequent empty allow-list assertion returns the restored cred1.
+  {
+    std::optional<AuthenticatorGetAssertionResponse> assertion =
+        GetAssertion(test_data::kRelyingPartyId, /*allow_list=*/{},
+                     /*clean_up_allowed=*/false);
+    ASSERT_TRUE(assertion.has_value());
+    ASSERT_TRUE(assertion->credential.has_value());
+    EXPECT_EQ(assertion->credential->id, cred1);
+  }
+
+  // Create cred3 (backing up cred1), then assert cred3 with
+  // clean_up_allowed=true to clean up cred1.
+  observer.deleted_credential_ids.clear();
+  std::vector<uint8_t> cred3 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserId);
+  EXPECT_EQ(state->NumResidentRegistrations(), 2u);
+  {
+    std::optional<AuthenticatorGetAssertionResponse> assertion = GetAssertion(
+        test_data::kRelyingPartyId,
+        {PublicKeyCredentialDescriptor(CredentialType::kPublicKey, cred3)},
+        /*clean_up_allowed=*/true);
+    ASSERT_TRUE(assertion.has_value());
+    ASSERT_TRUE(assertion->credential.has_value());
+    EXPECT_EQ(assertion->credential->id, cred3);
+    EXPECT_EQ(state->NumResidentRegistrations(), 1u);
+    EXPECT_EQ(state->FindRegistration(cred1), nullptr);
+    EXPECT_NE(state->FindRegistration(cred3), nullptr);
+    EXPECT_THAT(observer.deleted_credential_ids, testing::ElementsAre(cred1));
+  }
+
+  state->RemoveObserver(&observer);
+}
+
+TEST_F(VirtualCtap2DeviceTest, EvictsBackedUpCredentialWhenStorageFull) {
+  auto state = base::MakeRefCounted<VirtualFidoDevice::State>();
+  MockObserver observer;
+  state->AddObserver(&observer);
+
+  VirtualCtap2Device::Config config;
+  config.resident_key_support = true;
+  config.resident_credential_storage = 3;
+  config.maximum_credential_count_per_rp_and_user = 2;
+  MakeDevice(state, config);
+
+  const std::vector<uint8_t> kUserA = {1};
+  const std::vector<uint8_t> kUserB = {2};
+  const std::vector<uint8_t> kUserC = {3};
+  const std::vector<uint8_t> kUserD = {4};
+
+  // Fill storage with User A's [cred_a1, cred_a2] and User B's [cred_b1].
+  const std::vector<uint8_t> cred_a1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserA);
+  const std::vector<uint8_t> cred_a2 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserA);
+  const std::vector<uint8_t> cred_b1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserB);
+  EXPECT_EQ(state->NumResidentRegistrations(), 3u);
+  EXPECT_TRUE(observer.deleted_credential_ids.empty());
+
+  // Creating a credential for User C evicts User A's backed-up cred_a1 to
+  // make space, while keeping all primary credentials.
+  const std::vector<uint8_t> cred_c1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserC);
+  EXPECT_EQ(state->NumResidentRegistrations(), 3u);
+  EXPECT_EQ(state->FindRegistration(cred_a1), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_a2), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_b1), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_c1), nullptr);
+  EXPECT_THAT(observer.deleted_credential_ids, testing::ElementsAre(cred_a1));
+
+  // Now all 3 slots hold primary credentials with no backups left. Creating a
+  // credential for a new User D fails with kCtap2ErrKeyStoreFull.
+  observer.deleted_credential_ids.clear();
+  MakeResidentCredential(test_data::kRelyingPartyId, kUserD,
+                         /*exclude_list=*/{},
+                         CtapDeviceResponseCode::kCtap2ErrKeyStoreFull);
+  EXPECT_EQ(state->NumResidentRegistrations(), 3u);
+  EXPECT_TRUE(observer.deleted_credential_ids.empty());
+
+  // Re-registering for User A still succeeds by evicting User A's newly
+  // shadowed credential (cred_a2).
+  const std::vector<uint8_t> cred_a3 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserA);
+  EXPECT_EQ(state->NumResidentRegistrations(), 3u);
+  EXPECT_EQ(state->FindRegistration(cred_a2), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_a3), nullptr);
+  EXPECT_THAT(observer.deleted_credential_ids, testing::ElementsAre(cred_a2));
+
+  state->RemoveObserver(&observer);
+}
+
+TEST_F(VirtualCtap2DeviceTest,
+       EvictsGloballyOldestBackedUpCredentialWhenStorageFull) {
+  auto state = base::MakeRefCounted<VirtualFidoDevice::State>();
+  MockObserver observer;
+  state->AddObserver(&observer);
+
+  VirtualCtap2Device::Config config;
+  config.resident_key_support = true;
+  config.resident_credential_storage = 4;
+  config.maximum_credential_count_per_rp_and_user = 2;
+  MakeDevice(state, config);
+
+  // User B sorts after User A in `resident_registrations`, but creates its
+  // backed-up credential first.
+  const std::vector<uint8_t> kUserA = {1};
+  const std::vector<uint8_t> kUserB = {2};
+  const std::vector<uint8_t> kUserC = {3};
+
+  const std::vector<uint8_t> cred_b1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserB);
+  const std::vector<uint8_t> cred_b2 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserB);
+  const std::vector<uint8_t> cred_a1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserA);
+  const std::vector<uint8_t> cred_a2 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserA);
+  EXPECT_EQ(state->NumResidentRegistrations(), 4u);
+
+  // Creating a credential for User C must evict `cred_b1` (the globally oldest
+  // backed-up credential), not `cred_a1`.
+  const std::vector<uint8_t> cred_c1 =
+      MakeResidentCredential(test_data::kRelyingPartyId, kUserC);
+  EXPECT_EQ(state->NumResidentRegistrations(), 4u);
+  EXPECT_EQ(state->FindRegistration(cred_b1), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_b2), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_a1), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_a2), nullptr);
+  EXPECT_NE(state->FindRegistration(cred_c1), nullptr);
+  EXPECT_THAT(observer.deleted_credential_ids, testing::ElementsAre(cred_b1));
+
+  state->RemoveObserver(&observer);
 }
 
 }  // namespace device

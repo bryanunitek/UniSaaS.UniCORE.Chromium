@@ -61,7 +61,6 @@ import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.printing.PrintingDelegate;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.readaloud.ReadAloudController;
-import org.chromium.chrome.browser.recent_tabs.ForeignSessionHelper;
 import org.chromium.chrome.browser.recent_tabs.RecentlyClosedEntriesManager;
 import org.chromium.chrome.browser.share.ShareUtils;
 import org.chromium.chrome.browser.supervised_user.AndroidParentalControlsBridge;
@@ -277,15 +276,10 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
         return mFaviconHelper;
     }
 
-    void setForeignSessionHelperForTesting(ForeignSessionHelper helper) {
-        mHistoryItemBuilder.setForeignSessionHelperForTesting(helper);
-    }
-
     @Override
     public void destroy() {
         super.destroy();
         mBookmarksItemBuilder.destroy();
-        mHistoryItemBuilder.destroy();
         if (mFaviconHelper != null) {
             mFaviconHelper.destroy();
             mFaviconHelper = null;
@@ -867,6 +861,7 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
             icon = AppCompatResources.getDrawable(mContext, itemState.icon);
         }
         if (icon != null && itemState.iconTintId != Resources.ID_NULL) {
+            icon = icon.mutate();
             DrawableCompat.setTint(icon, mContext.getColor(itemState.iconTintId));
         }
         model.set(AppMenuItemProperties.ICON, icon);
@@ -1813,8 +1808,10 @@ public class TabbedAppMenuPropertiesDelegate extends AppMenuPropertiesDelegateIm
         }
     }
 
-    private @Nullable TabGroupSyncService getTabGroupSyncService() {
-        Profile profile = getProfileFromTabModel();
+    @VisibleForTesting
+    @Nullable TabGroupSyncService getTabGroupSyncService() {
+        if (isIncognitoShowing()) return null;
+        Profile profile = mTabModelSelector.getProfile(/* offTheRecord= */ false);
         if (profile == null || !profile.isNativeInitialized()) {
             return null;
         }

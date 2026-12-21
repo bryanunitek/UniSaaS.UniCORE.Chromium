@@ -374,6 +374,62 @@ suite('SecurityPageHappinessTrackingSurveys', function() {
     const expectedTotalTimeInFocus = t2 - t1 + t4 - t3;
     assertEquals(expectedTotalTimeInFocus, args[2]);
   });
+
+  test('SecurityPageConsecutiveBlurEventsDoNotProduceNaN', async function() {
+    const t1 = 10000;
+    testHatsBrowserProxy.setNow(t1);
+    window.dispatchEvent(new Event('focus'));
+
+    const t2 = 20000;
+    testHatsBrowserProxy.setNow(t2);
+    window.dispatchEvent(new Event('blur'));
+
+    // A second blur without an intervening focus should be ignored rather than
+    // subtracting undefined and corrupting totalTimeInFocus_ to NaN.
+    const t3 = 30000;
+    testHatsBrowserProxy.setNow(t3);
+    window.dispatchEvent(new Event('blur'));
+
+    Router.getInstance().navigateTo(routes.PRIVACY);
+
+    const args =
+        await testHatsBrowserProxy.whenCalled('securityPageHatsRequest');
+    assertEquals(t2 - t1, args[2]);
+  });
+
+  test(
+      'SecurityPageUpdateRouteParamsDoesNotDuplicateListeners',
+      async function() {
+        // Updating query params on the security route (e.g. clicking a search
+        // result on the same page) triggers currentRouteChanged again while
+        // already on routes.SECURITY.
+        Router.getInstance().updateRouteParams(
+            new URLSearchParams({settingId: '123'}));
+
+        const t1 = 10000;
+        testHatsBrowserProxy.setNow(t1);
+        window.dispatchEvent(new Event('focus'));
+
+        const t2 = 20000;
+        testHatsBrowserProxy.setNow(t2);
+        window.dispatchEvent(new Event('blur'));
+
+        window.dispatchEvent(new Event('beforeunload'));
+
+        const args =
+            await testHatsBrowserProxy.whenCalled('securityPageHatsRequest');
+        assertEquals(
+            1, testHatsBrowserProxy.getCallCount('securityPageHatsRequest'));
+        assertEquals(t2 - t1, args[2]);
+      });
+
+  test('SecurityPageDisconnectRemovesWindowListeners', function() {
+    page.remove();
+
+    window.dispatchEvent(new Event('beforeunload'));
+    assertEquals(
+        0, testHatsBrowserProxy.getCallCount('securityPageHatsRequest'));
+  });
 });
 
 suite('FlagsDisabled', function() {
@@ -1176,13 +1232,10 @@ suite('SafeBrowsingLabelsAndToggles', function() {
   // </if>
 
   test(
-      'SafeBrowsingReportingToggleNotVisibleWhenExtendedReportingDeprecatedAndHprtSampled',
-      async function() {
-        // The safeBrowsingReportingToggle should not be visible if the extended
-        // reporting deprecation flag is enabled and HPRT sampled lookup flag is
-        // enabled.
+      'SafeBrowsingReportingToggleNotVisibleWhenHprtSampled', async function() {
+        // The safeBrowsingReportingToggle should not be visible if the HPRT
+        // sampled lookup flag is enabled.
         loadTimeData.overrideValues({
-          extendedReportingRemovePrefDependency: true,
           hashPrefixRealTimeLookupsSamplePing: true,
         });
         resetRouterForTesting();
@@ -1197,13 +1250,10 @@ suite('SafeBrowsingLabelsAndToggles', function() {
       });
 
   test(
-      'SafeBrowsingReportingToggleVisibleWhenExtendedReportingDeprecatedAndHprtNotSampled',
-      async function() {
-        // The safeBrowsingReportingToggle should be visible if the extended
-        // reporting deprecation flag is enabled and HPRT sampled lookup flag is
-        // disabled.
+      'SafeBrowsingReportingToggleVisibleWhenHprtNotSampled', async function() {
+        // The safeBrowsingReportingToggle should be visible if the HPRT sampled
+        // lookup flag is disabled.
         loadTimeData.overrideValues({
-          extendedReportingRemovePrefDependency: true,
           hashPrefixRealTimeLookupsSamplePing: false,
         });
         resetRouterForTesting();

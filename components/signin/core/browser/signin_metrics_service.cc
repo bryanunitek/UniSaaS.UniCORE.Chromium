@@ -216,6 +216,7 @@ void MaybeRecordWebSigninToChromeSigninTimes(
     case signin_metrics::AccessPoint::kAccountSwitchingPromo:
     case signin_metrics::AccessPoint::kProfileMenuSwitchAccount:
     case signin_metrics::AccessPoint::kGeminiMagicStackTip:
+    case signin_metrics::AccessPoint::kTtcEntryPoint:
       return;
   }
 
@@ -329,19 +330,14 @@ void SigninMetricsService::OnPrimaryAccountChanged(
       break;
   }
 
-  switch (event_details.GetEventTypeFor(signin::ConsentLevel::kSync)) {
-    case signin::PrimaryAccountChangeEvent::Type::kNone:
-    case signin::PrimaryAccountChangeEvent::Type::kSet:
-      break;
-    case signin::PrimaryAccountChangeEvent::Type::kCleared:
-      if (pref_service_->HasPrefPath(kSyncPausedStartTimePref)) {
-        RecordPendingResolutionTime(
-            kSyncPausedResolutionTimeBaseHistogram,
-            PendingResolutionSource::kSignout,
-            pref_service_->GetTime(kSyncPausedStartTimePref));
-        pref_service_->ClearPref(kSyncPausedStartTimePref);
-      }
-      break;
+  if (event_details.GetEventTypeFor(signin::ConsentLevel::kSync) ==
+          signin::PrimaryAccountChangeEvent::Type::kCleared &&
+      pref_service_->HasPrefPath(kSyncPausedStartTimePref)) {
+    RecordPendingResolutionTime(
+        kSyncPausedResolutionTimeBaseHistogram,
+        PendingResolutionSource::kSignout,
+        pref_service_->GetTime(kSyncPausedStartTimePref));
+    pref_service_->ClearPref(kSyncPausedStartTimePref);
   }
 }
 

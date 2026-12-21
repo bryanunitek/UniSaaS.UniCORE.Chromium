@@ -128,6 +128,7 @@ Pour voir d'autres paramètres qui utilisent les données pour améliorer votre 
 <translation id="1437543266176261764">Exécution dans <ph name="APP_NAME" /></translation>
 <translation id="1452651021404174820">Sélectionnez un appareil</translation>
 <translation id="1455845192930279203">Voulez-vous quand même télécharger "<ph name="FILE_NAME" />" (<ph name="FILE_SIZE" />) depuis <ph name="DOWNLOAD_DOMAIN" /> ?</translation>
+<translation id="1458392174670503936">Personnalisez Chrome et emportez-le partout</translation>
 <translation id="1460751212339734034">Tapez moins et gagnez du temps</translation>
 <translation id="146522654774760805">Mots de passe et saisie automatique</translation>
 <translation id="1466383950273130737">Choisissez la langue de Chrome</translation>
@@ -202,7 +203,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="1779766957982586368">Fermer la fenêtre</translation>
 <translation id="1780023393214832643">Mots de passe enregistrés dans <ph name="USERNAME" /></translation>
 <translation id="1789543093145556097">Toujours masquer</translation>
-<translation id="1791662854739702043">Installé dans</translation>
 <translation id="1792959175193046959">Modifier à tout moment l'emplacement de téléchargement par défaut</translation>
 <translation id="1796666869097395659">Réduire l'onglet pour y revenir plus tard</translation>
 <translation id="1799920918471566157">Astuces Chrome</translation>
@@ -298,6 +298,7 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="2158475082070321257">Copier le lien vers le texte en surbrillance</translation>
 <translation id="2163089732491971196">Pour utiliser et enregistrer des données Chrome dans votre compte Google, saisissez votre phrase secrète</translation>
 <translation id="2164015935042801524">Effectuer un clic droit ici pour afficher les onglets verticalement</translation>
+<translation id="216428714472334158">Posez toutes vos questions à Gemini, désormais depuis la barre d'outils</translation>
 <translation id="2166228530126694506">Version <ph name="VERSION_NUMBER" /></translation>
 <translation id="2172688499998841696">Les descriptions d'images sont désactivées</translation>
 <translation id="2172905120685242547">Fermer la fenêtre ?</translation>
@@ -422,7 +423,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="2577981599306533385"><ph name="MEMBER_FULL_NAME" /> (<ph name="EMAIL" />) perdra immédiatement l'accès au groupe d'onglets "<ph name="GROUP_NAME" />" et ne pourra plus communiquer avec vous dans les services Google.</translation>
 <translation id="2581165646603367611">Cette action aura pour effet de vider le cache et de supprimer les cookies, ainsi que d'autres données de site que Chrome ne considère pas comme importantes.</translation>
 <translation id="2587052924345400782">Nouvelle version disponible</translation>
-<translation id="2593272815202181319">Monospace</translation>
 <translation id="2604138917550693049">Rechercher l'image avec Google Lens</translation>
 <translation id="2604446170045642109">Vous pouvez désactiver le thème sombre pour les sites dans les paramètres.</translation>
 <translation id="2605017215201958293">Écoutez cette page avec l'IA</translation>
@@ -700,7 +700,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="3737319253362202215">Paramètres de traduction</translation>
 <translation id="3738139272394829648">Appuyer pour rechercher</translation>
 <translation id="3739455665973395693">Aucun mot de passe compromis dans votre compte Google</translation>
-<translation id="3739899004075612870">Favori ajouté dans <ph name="PRODUCT_NAME" /></translation>
 <translation id="3740290940447881599">Vérifiez que ce site est fiable</translation>
 <translation id="3740525748616366977">La recherche vocale n'est pas disponible sur cet appareil</translation>
 <translation id="3749289110408117711">Nom du fichier</translation>
@@ -722,12 +721,10 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="3810973564298564668">Gérer</translation>
 <translation id="3819178904835489326"><ph name="NUMBER_OF_DOWNLOADS" /> téléchargements supprimés</translation>
 <translation id="3823019343150397277">IBAN</translation>
-<translation id="3824259034819781947">Joindre des fichiers</translation>
 <translation id="38243391581572867">Lens n'est pas disponible pour ce compte.</translation>
 <translation id="38258275871320156">Disponible uniquement pour les petites fenêtres</translation>
 <translation id="3826529618131025925">Bottom sheet d'aide et d'instructions sur l'activation des notifications de conseils</translation>
 <translation id="3845098929839618392">Ouvrir en navigation privée</translation>
-<translation id="3847319713229060696">Contribuer à améliorer la sécurité sur le Web pour tous</translation>
 <translation id="385051799172605136">Retour</translation>
 <translation id="3851464569313827017"><ph name="SITE_ETLD_PLUS_ONE" /> intègre du contenu de <ph name="IFRAME_ETLD_PLUS_ONE" /></translation>
 <translation id="3856096718352044181">Veuillez vérifier qu'il s'agit d'un fournisseur valide ou réessayer plus tard</translation>
@@ -747,7 +744,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="3908347685661140825"><ph name="TAB_TITLE" />, onglet sélectionné avec son coupé</translation>
 <translation id="3911609878849982353">Tri de Z à A</translation>
 <translation id="3924911262913579434">Mode <ph name="SAFE_BROWSING_MODE" /> activé</translation>
-<translation id="3927692899758076493">Sans Serif</translation>
 <translation id="3931947361983910192">des quatre dernières semaines</translation>
 <translation id="393697183122708255">Aucune recherche vocale activée dispo.</translation>
 <translation id="3941718885865495207">Bottom sheet d'activation de Chrome Finds</translation>
@@ -782,7 +778,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="4052419222954753986">{NUMBER_OF_TABS,plural, =1{<ph name="TABS_COUNT_ONE" /> onglet standard avec une nouvelle activité dans les groupes d'onglets partagés}one{<ph name="TABS_COUNT_MANY" /> onglet standard avec une nouvelle activité dans les groupes d'onglets partagés}other{<ph name="TABS_COUNT_MANY" /> onglets standards avec une nouvelle activité dans les groupes d'onglets partagés}}</translation>
 <translation id="405365679581583349">Mettre à jour les services Google Play</translation>
 <translation id="405399507749852140">Recevez des alertes si le prix baisse sur un site</translation>
-<translation id="4056223980640387499">Sépia</translation>
 <translation id="4062305924942672200">Informations légales</translation>
 <translation id="4072805772816336153">Réessayez plus tard</translation>
 <translation id="4084682180776658562">Favori</translation>
@@ -791,7 +786,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="4095146165863963773">Supprimer les données de l'application ?</translation>
 <translation id="4095483462103784441">Créer un groupe d'onglets</translation>
 <translation id="4098552968111329864">Pour sécuriser votre travail sur Chrome, votre organisation pourra consulter ou gérer certaines informations lorsque vous serez connecté à Chrome</translation>
-<translation id="4105527135143631701">Mise à jour du Gestionnaire de mots de passe de Google ouverte</translation>
 <translation id="4107207375883769436">Votre organisation peut avoir besoin de voir et gérer les données de navigation de votre profil professionnel, comme votre historique de navigation et vos mots de passe</translation>
 <translation id="4112868928070921050">Autoriser la connexion de Google Workspace aux services de recherche</translation>
 <translation id="4113030288477039509">Géré par votre administrateur</translation>
@@ -807,7 +801,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="4150903149492129817">Découvrez la nouvelle interface pratique de Chrome</translation>
 <translation id="4162867837470729563">Liste des options de partage ouverte à pleine hauteur.</translation>
 <translation id="4165077084524712774">Autres outils</translation>
-<translation id="4169156312706405526">Joindre des fichiers depuis Drive</translation>
 <translation id="4170577491341606575">Chargement de vos données\u2026</translation>
 <translation id="4172051516777682613">Toujours afficher</translation>
 <translation id="4176838562184310003">Chrome ne s'est pas arrêté correctement et peut essayer de restaurer vos fenêtres et onglets perdus. Il est possible que certaines fenêtres soient réduites une fois restaurées.</translation>
@@ -862,7 +855,9 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="4320177379694898372">Aucune connexion Internet.</translation>
 <translation id="4326079409704643112">Pour utiliser et enregistrer des données Chrome dans votre compte Google, confirmez votre identité</translation>
 <translation id="4335835283689002019">La navigation sécurisée est désactivée</translation>
+<translation id="4340891501470176587">Connectez-vous à Chrome pour accéder à vos favoris, vos mots de passe et bien plus sur tous vos appareils</translation>
 <translation id="4343250402091037179">Pour effectuer une recherche sur un site spécifique ou une partie de Chrome, saisissez son raccourci dans la barre d'adresse suivi du raccourci clavier de votre choix.</translation>
+<translation id="4349691813584114052">Impossible de rouvrir les onglets</translation>
 <translation id="4351244548802238354">Fermer la boîte de dialogue</translation>
 <translation id="4352287748243729941">Utiliser votre mot de passe <ph name="PROVIDER" /> ?</translation>
 <translation id="4355272626458588338">Ajoutez les pages qui vous intéressent à vos favoris pour pouvoir y revenir facilement</translation>
@@ -902,7 +897,6 @@ Seule une personne connaissant votre phrase secrète peut lire vos données chif
 <translation id="4460861538906892109">{ITEMS_COUNT,plural, =1{1 favori}one{# favori}other{# favoris}}</translation>
 <translation id="4464892890754749268">Supprimez votre historique de navigation d'un simple geste</translation>
 <translation id="4478161224666880173">Vous pouvez utiliser votre compte <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" /> sur ce site. Pour continuer, connectez-vous à <ph name="IDENTITY_PROVIDER_ETLD_PLUS_ONE" />.</translation>
-<translation id="4479972344484327217">Installation du module <ph name="MODULE" /> pour Chrome…</translation>
 <translation id="4487967297491345095">Toutes les données de l'application Chrome seront supprimées de façon définitive, y compris les fichiers, paramètres, comptes, bases de données, etc.</translation>
 <translation id="4494806687727322324">Votre administrateur a activé l'enregistrement des mots de passe</translation>
 <translation id="4508528996305412043">Le menu de la carte de flux est ouvert</translation>
@@ -927,11 +921,10 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="4585751637295612750">Ouvrez un nouvel onglet pour l'ajouter à votre question</translation>
 <translation id="4585793705637313973">Modifier la page</translation>
 <translation id="4587589328781138893">Sites</translation>
-<translation id="4587590257937792551">Chrome dispose d'une nouvelle barre d'outils inférieure pratique. Vous pouvez revenir à l'ancienne version à tout moment dans les <ph name="BEGIN_LINK" />paramètres<ph name="END_LINK" />.</translation>
+<translation id="4587590257937792551">Chrome se dote d'une nouvelle barre d'outils pratique en bas de l'écran. Vous pouvez revenir à l'ancienne version à tout moment dans les <ph name="BEGIN_LINK" />paramètres<ph name="END_LINK" />.</translation>
 <translation id="4592634244097223647">Demander des infos sur cette image à Google</translation>
 <translation id="4594952190837476234">Cette page hors connexion date du <ph name="CREATION_TIME" /> et peut différer de la version en ligne.</translation>
 <translation id="4595237294768457124">Ouvrez une page "Nouvel onglet"</translation>
-<translation id="4595276580892809760">Joindre des images de la galerie</translation>
 <translation id="4595805675102978678">Erreur liée au compte Google</translation>
 <translation id="4599585406846903742">Vue sur une page</translation>
 <translation id="4601095002996233687">Analyses approfondies pour les téléchargements suspects.</translation>
@@ -942,6 +935,7 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="4628972300801601502">Stéréoscopique à 360°</translation>
 <translation id="4634124774493850572">Utiliser le mot de passe</translation>
 <translation id="463471994228293091">{PASSWORDS_COUNT,plural, =1{1 mot de passe et d'autres éléments ne sont enregistrés que sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}one{# mot de passe et d'autres éléments ne sont enregistrés que sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}other{# mots de passe et d'autres éléments ne sont enregistrés que sur cet appareil. Pour les utiliser sur vos autres appareils, enregistrez-les dans votre compte Google.}}</translation>
+<translation id="4634967805680719927">Gemini et Chrome ont besoin de votre autorisation pour utiliser votre appareil photo</translation>
 <translation id="4640331037679501949">{NUM_PASSWORDS,plural, =1{1 mot de passe compromis}one{# mot de passe compromis}other{# mots de passe compromis}}</translation>
 <translation id="4641919525231168205">Accéder à la page suivante</translation>
 <translation id="4642472735733036929">Suivi des prix interrompu</translation>
@@ -1005,7 +999,6 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="4850886885716139402">Afficher</translation>
 <translation id="4860895144060829044">Appeler</translation>
 <translation id="4864369630010738180">Connexion...</translation>
-<translation id="4866368707455379617">Impossible d'installer le module <ph name="MODULE" /> pour Chrome</translation>
 <translation id="4875775213178255010">Recommandations de contenus</translation>
 <translation id="4876880121961092787">Masquer la barre de favoris</translation>
 <translation id="4877678010818027629">Entrer en mode navigation privée</translation>
@@ -1044,6 +1037,7 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="4996042648402406470">Obtenir</translation>
 <translation id="4996095658297597226">Utiliser le mot de passe suggéré ?</translation>
 <translation id="4996275162531289114">L'expérience de navigation la plus sécurisée de Google</translation>
+<translation id="4999530514893182271">Changer la photo de profil</translation>
 <translation id="5007392906805964215">Afficher</translation>
 <translation id="5010886807652684893">Vue étendue</translation>
 <translation id="5011311129201317034"><ph name="SITE" /> souhaite se connecter</translation>
@@ -1259,7 +1253,6 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="5865733239029070421">Envoie automatiquement des statistiques d'utilisation et des rapports d'erreur à Google</translation>
 <translation id="5869522115854928033">Mots de passe enregistrés</translation>
 <translation id="5870416898561279542">Les onglets et groupes en double ou inutilisés depuis <ph name="DAYS_INACTIVE" /> jours sont déplacés ici<ph name="AUTODELETE_SECTION" />. Vous pouvez modifier cela à tout moment dans les <ph name="DECLUTTER_SETTINGS_TITLE" />.</translation>
-<translation id="5882488054564514114">Connectez-vous pour accéder à vos données sur tous vos appareils et personnaliser votre expérience.</translation>
 <translation id="5885378508678660271">Notifications <ph name="SEPARATOR" /> Chrome a supprimé ces autorisations, car ce site est dangereux</translation>
 <translation id="5895138241574237353">Redémarrer</translation>
 <translation id="5896944002928653773">La bottom sheet de l'avis de non-responsabilité concernant les signaux Enterprise est fermée</translation>
@@ -1289,7 +1282,6 @@ Votre compte Google conserve peut-être d'autres contenus d'historique de naviga
 <translation id="6022659036123304283">Personnalisez Chrome</translation>
 <translation id="6023820583797130428">Ouvrir le menu pour revenir en arrière</translation>
 <translation id="6026538407078977628">Afficher en plein écran</translation>
-<translation id="6027619584715411062">Connectez-vous pour accéder à vos favoris, mots de passe et bien plus sur tous vos appareils.</translation>
 <translation id="6039379616847168523">Accéder à l'onglet suivant</translation>
 <translation id="6040143037577758943">Fermer</translation>
 <translation id="604124094241169006">Automatique</translation>
@@ -1473,7 +1465,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="6636623428211296678">Découvrez d'autres paramètres ci-dessous ou terminez maintenant</translation>
 <translation id="6637100877383020115">Pour améliorer l'appli, Chrome envoie les données d'utilisation et de plantage à Google. <ph name="BEGIN_UMA_LINK" />Gérer<ph name="END_UMA_LINK" /></translation>
 <translation id="6640259500074236510">Vos essentiels, directement dans la barre d'outils inférieure. Vous pouvez revenir à l'ancienne version à tout moment dans les <ph name="BEGIN_LINK" />paramètres<ph name="END_LINK" />.</translation>
-<translation id="6642299196749785472">Associer des onglets</translation>
 <translation id="6647441008198474441">Les URL que vous consultez sont envoyées à Google pour prédire les sites que vous êtes susceptible de visiter plus tard</translation>
 <translation id="6648977384226967773">{CONTACT,plural, =1{<ph name="CONTACT_PREVIEW" />\u2026 et <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> de plus}one{<ph name="CONTACT_PREVIEW" />\u2026 et <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> de plus}other{<ph name="CONTACT_PREVIEW" />\u2026 et <ph name="NUMBER_OF_ADDITIONAL_CONTACTS" /> de plus}}</translation>
 <translation id="6659594942844771486">Tabulation</translation>
@@ -1520,7 +1511,6 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="6815692190508268848">Vos préférences d'apparence ont été appliquées</translation>
 <translation id="6817747507826986771">Partagez rapidement cette page. Pour modifier ce raccourci, appuyez dessus de manière prolongée.</translation>
 <translation id="6820686453637990663">CVC</translation>
-<translation id="6820942662346226299">Mise à jour du Gestionnaire de mots de passe de Google fermée</translation>
 <translation id="6824933543577433709">Bottom sheet d'activité récente fermée</translation>
 <translation id="6828070228333235514">Arrêter le suivi du prix</translation>
 <translation id="6830728435402077660">Non sécurisé</translation>
@@ -1575,6 +1565,7 @@ Par exemple, certains sites Web peuvent répondre à cette demande en diffusant 
 <translation id="6965382102122355670">OK</translation>
 <translation id="6965978654500191972">Appareil</translation>
 <translation id="6968350777423863208">{NUMBER_OF_TABS,plural, =1{Voir <ph name="TABS_COUNT_ONE" /> onglet avec une nouvelle activité dans les groupes d'onglets partagés}one{Voir <ph name="TABS_COUNT_MANY" /> onglet avec une nouvelle activité dans les groupes d'onglets partagés}other{Voir <ph name="TABS_COUNT_MANY" /> onglets avec une nouvelle activité dans les groupes d'onglets partagés}}</translation>
+<translation id="6970220839340059505">Impossible de rouvrir l'onglet</translation>
 <translation id="6971555615916967190">Préférences du mode Lecture ouvertes à mi-hauteur</translation>
 <translation id="6971862865055170158">Ne pas approuver</translation>
 <translation id="6976223255612495095"><ph name="TAB_TITLE" />, nouvel onglet ou onglet mis à jour</translation>
@@ -1671,7 +1662,7 @@ Pour modifier ce paramètre, <ph name="BEGIN_LINK" />supprimez les données Chro
 <translation id="7298319215489933099"><ph name="TAB_TITLE" />, onglet épinglé sélectionné avec partage en cours</translation>
 <translation id="7311244614769792472">Aucun résultat trouvé</translation>
 <translation id="7314734791127433392">Impossible de vérifier les mots de passe</translation>
-<translation id="7324177883197548771">Chrome dispose d'une nouvelle interface pratique. Vous pouvez revenir à l'ancienne version à tout moment dans les <ph name="BEGIN_LINK" />paramètres<ph name="END_LINK" />.</translation>
+<translation id="7324177883197548771">Chrome se dote d'une nouvelle interface pratique. Vous pouvez revenir à l'ancienne version à tout moment dans les <ph name="BEGIN_LINK" />paramètres<ph name="END_LINK" />.</translation>
 <translation id="7324354302972299151">Envoyer une requête "Do Not Track"</translation>
 <translation id="7333041109965360609">Désabonné des notifications</translation>
 <translation id="7335766481146072567">Appuyez sur "Continuer".</translation>
@@ -1926,7 +1917,6 @@ Pour modifier ce paramètre, <ph name="BEGIN_LINK" />supprimez les données Chro
 <translation id="8236917170563564587">Partager cet onglet à la place</translation>
 <translation id="8243077599929149377">Ajouter votre nom d'utilisateur</translation>
 <translation id="8244387390464017490">Personnaliser la page</translation>
-<translation id="8244444485683708655">Joindre une image de la caméra</translation>
 <translation id="8250920743982581267">Documents</translation>
 <translation id="8254205582828322729">Appuyez sur "Enregistrer" pour utiliser facilement ce mot de passe à votre prochaine connexion</translation>
 <translation id="8257429805444572809">Désabonné de <ph name="DOMAIN" /></translation>
@@ -2023,7 +2013,6 @@ Pour modifier ce paramètre, <ph name="BEGIN_LINK" />supprimez les données Chro
 <translation id="8570677896027847510">Impossible de télécharger le fichier de façon sécurisée</translation>
 <translation id="8571213806525832805">4 dernières semaines</translation>
 <translation id="8580435650274205305">Vous devez indiquer une date d'expiration</translation>
-<translation id="8584698523080138290">Emportez Chrome avec vous</translation>
 <translation id="8585103689515290060">Services de saisie automatique</translation>
 <translation id="8586116786993312006">Appuyez pour supprimer les données de navigation dans Chrome</translation>
 <translation id="859046281437143747">Effectuez le suivi du prix via le bouton "Plus d'options"</translation>
@@ -2099,12 +2088,10 @@ Pour modifier ce paramètre, <ph name="BEGIN_LINK" />supprimez les données Chro
 <translation id="8866771569205959287">Langues préférées, traductions</translation>
 <translation id="886968456388055613">Filtrer par acteur</translation>
 <translation id="8872506776304248286">Ouvrir dans l'appli</translation>
-<translation id="8876112961028111440">Connectez-vous pour accéder à vos favoris, vos mots de passe, vos informations de saisie automatique et plus encore sur tous vos appareils.</translation>
 <translation id="8880275451109933094">Vue sur deux pages</translation>
 <translation id="8890668505403261809">Rechercher dans vos onglets de navigation privée</translation>
 <translation id="8892234476517513962">Vous êtes déjà connecté</translation>
 <translation id="8894890673032951011"><ph name="TAB_TITLE" />, onglet de navigation privée sélectionné avec enregistrement en cours</translation>
-<translation id="8898822736010347272">Les URL de certaines pages que vous consultez, ainsi que des informations système limitées et une partie du contenu de certaines pages sont envoyées à Google, à la fois pour identifier les nouvelles menaces et pour protéger tous les utilisateurs sur le Web.</translation>
 <translation id="8903921497873541725">Zoom avant</translation>
 <translation id="8909135823018751308">Partager…</translation>
 <translation id="8918299437379122615">Partager le lien vers la page de résultats de recherche pour : <ph name="SEARCH_QUERY" />. Source : <ph name="PAGE_URL" />.</translation>

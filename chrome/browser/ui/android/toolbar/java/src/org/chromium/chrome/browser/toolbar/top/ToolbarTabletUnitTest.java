@@ -10,6 +10,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.AdditionalMatchers.geq;
 import static org.mockito.AdditionalMatchers.lt;
@@ -45,8 +48,10 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.view.View;
 import android.view.View.MeasureSpec;
 import android.view.ViewGroup.LayoutParams;
@@ -57,6 +62,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.widget.ImageViewCompat;
 
 import org.junit.After;
 import org.junit.Before;
@@ -408,6 +414,17 @@ public final class ToolbarTabletUnitTest {
                 /* wanted= */ false, /* active= */ true, /* onClickListener= */ null);
         assertTrue(ttcButton.isActivated());
         assertNotEquals(defaultBackground, ttcButton.getBackground());
+        assertTrue(ttcButton.getBackground() instanceof LayerDrawable);
+        LayerDrawable activeBackground = (LayerDrawable) ttcButton.getBackground();
+        int expectedSize =
+                ttcButton.getResources().getDimensionPixelSize(R.dimen.large_icon_background_size);
+        assertEquals(expectedSize, activeBackground.getLayerWidth(0));
+        assertEquals(expectedSize, activeBackground.getLayerHeight(0));
+        // Keep the active highlight a centered circle even inside non-square button bounds.
+        activeBackground.setBounds(0, 0, expectedSize + 8, expectedSize + 16);
+        assertEquals(
+                new Rect(4, 8, expectedSize + 4, expectedSize + 8),
+                activeBackground.getDrawable(0).getBounds());
 
         // Back to the default background once the session ends.
         mToolbarTablet.setTtcButtonState(
@@ -1796,6 +1813,85 @@ public final class ToolbarTabletUnitTest {
                         padding + 9 * buttonWidth + locationBarMidWidth, EXACTLY),
                 UNSPECIFIED);
         verify(mDownloadButtonCoordinator).updateVisibility(geq(buttonWidth), anyInt(), anyInt());
+    }
+
+    @Test
+    public void testUpdateBookmarkButton_togglesAndSkipsRedundantUpdates() {
+        ColorStateList normalTint = ColorStateList.valueOf(Color.DKGRAY);
+        when(mThemeColorProvider.getTint()).thenReturn(normalTint);
+        mToolbarTablet.setToolbarDataProviderForTesting(mToolbarDataProvider);
+        mToolbarTablet.setThemeColorProvider(mThemeColorProvider);
+        assertNull(mBookmarkButton.getDrawable());
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ true);
+        Drawable unbookmarked = mBookmarkButton.getDrawable();
+        assertNotNull(unbookmarked);
+        assertSame(normalTint, ImageViewCompat.getImageTintList(mBookmarkButton));
+        assertEquals(
+                mActivity.getString(R.string.accessibility_menu_bookmark),
+                mBookmarkButton.getContentDescription());
+        assertTrue(mBookmarkButton.isEnabled());
+
+        mBookmarkButton.setContentDescription("sentinel");
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ true);
+        assertSame(unbookmarked, mBookmarkButton.getDrawable());
+        assertEquals("sentinel", mBookmarkButton.getContentDescription());
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ false);
+        assertFalse(mBookmarkButton.isEnabled());
+        assertSame(unbookmarked, mBookmarkButton.getDrawable());
+
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ true, /* editingAllowed= */ true);
+        Drawable bookmarked = mBookmarkButton.getDrawable();
+        assertTrue(mBookmarkButton.isEnabled());
+        assertNotSame(unbookmarked, bookmarked);
+        assertEquals(
+                mActivity.getString(R.string.edit_bookmark),
+                mBookmarkButton.getContentDescription());
+        assertBookmarkTintColor(R.color.default_icon_color_accent1_tint_list);
+
+        ColorStateList sentinelTint = ColorStateList.valueOf(Color.MAGENTA);
+        mBookmarkButton.setContentDescription("sentinel");
+        ImageViewCompat.setImageTintList(mBookmarkButton, sentinelTint);
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ true, /* editingAllowed= */ true);
+        assertSame(bookmarked, mBookmarkButton.getDrawable());
+        assertEquals("sentinel", mBookmarkButton.getContentDescription());
+        assertSame(sentinelTint, ImageViewCompat.getImageTintList(mBookmarkButton));
+
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ true);
+        assertSame(normalTint, ImageViewCompat.getImageTintList(mBookmarkButton));
+        // Returning to bookmarked must re-apply accent tint after the unbookmarked reset.
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ true, /* editingAllowed= */ true);
+        assertBookmarkTintColor(R.color.default_icon_color_accent1_tint_list);
+    }
+
+    @Test
+    public void testUpdateBookmarkButton_updatesTintOnIncognitoAndNullTint() {
+        ColorStateList normalTint = ColorStateList.valueOf(Color.DKGRAY);
+        when(mThemeColorProvider.getTint()).thenReturn(null);
+        mToolbarTablet.setToolbarDataProviderForTesting(mToolbarDataProvider);
+        mToolbarTablet.setThemeColorProvider(mThemeColorProvider);
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ true);
+        Drawable unbookmarked = mBookmarkButton.getDrawable();
+        assertNotNull(unbookmarked);
+        assertNull(ImageViewCompat.getImageTintList(mBookmarkButton));
+
+        when(mThemeColorProvider.getTint()).thenReturn(normalTint);
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ false, /* editingAllowed= */ true);
+        assertSame(normalTint, ImageViewCompat.getImageTintList(mBookmarkButton));
+        assertSame(unbookmarked, mBookmarkButton.getDrawable());
+
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ true, /* editingAllowed= */ true);
+        Drawable bookmarked = mBookmarkButton.getDrawable();
+        assertBookmarkTintColor(R.color.default_icon_color_accent1_tint_list);
+        when(mToolbarDataProvider.isIncognitoBranded()).thenReturn(true);
+        mToolbarTablet.updateBookmarkButton(/* isBookmarked= */ true, /* editingAllowed= */ true);
+        assertBookmarkTintColor(R.color.default_icon_color_blue_light);
+        assertSame(bookmarked, mBookmarkButton.getDrawable());
+    }
+
+    private void assertBookmarkTintColor(int colorRes) {
+        assertEquals(
+                mActivity.getColorStateList(colorRes).getDefaultColor(),
+                ImageViewCompat.getImageTintList(mBookmarkButton).getDefaultColor());
     }
 
     private void setToolbarWidth(int width) {

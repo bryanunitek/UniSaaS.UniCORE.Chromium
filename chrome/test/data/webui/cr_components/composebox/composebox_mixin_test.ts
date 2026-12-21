@@ -11,7 +11,7 @@ import {PageHandlerRemote} from 'chrome://resources/cr_components/composebox/com
 import {AimButtonMode} from 'chrome://resources/cr_components/composebox/composebox_aim_button.js';
 import type {ComposeboxEmbedderMixinInterface} from 'chrome://resources/cr_components/composebox/composebox_mixin.js';
 import {ComposeboxProxyImpl} from 'chrome://resources/cr_components/composebox/composebox_proxy.js';
-import type {ComposeboxVoiceSearchElement} from 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
+import type {ComposeboxVoiceSearchElement, VoicePermissionPromptState} from 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
 import type {ContextualEntrypointAndMenuElement} from 'chrome://resources/cr_components/composebox/contextual_entrypoint_and_menu.js';
 import type {ContextualEntrypointButtonElement} from 'chrome://resources/cr_components/composebox/contextual_entrypoint_button.js';
 import type {ComposeboxFileCarouselElement} from 'chrome://resources/cr_components/composebox/file_carousel.js';
@@ -84,10 +84,10 @@ suite('ComposeboxMixinTest', () => {
     const callbackRouter = new SearchboxPageCallbackRouter();
     searchboxCallbackRouterRemote = callbackRouter.$.bindNewPipeAndPassRemote();
 
-    handler = installMock(
-        PageHandlerRemote,
-        mock => ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
-            mock, new SearchboxPageHandlerRemote(), callbackRouter)));
+    handler = installMock(PageHandlerRemote, mock => {
+      ComposeboxProxyImpl.setInstance(new ComposeboxProxyImpl(
+          mock, new SearchboxPageHandlerRemote(), callbackRouter));
+    });
     searchboxHandler = installMock(
         SearchboxPageHandlerRemote,
         mock => ComposeboxProxyImpl.getInstance().searchboxHandler = mock);
@@ -1408,7 +1408,6 @@ suite('ComposeboxMixinTest', () => {
       hintText: 'Hint',
       maxInputsByType: {},
       maxTotalInputs: 5,
-      isCanvasQuerySubmitted: false,
       willFulfillInAim: true,
     } as unknown as InputState;
     element.onInputStateChanged(inputState);
@@ -1575,9 +1574,10 @@ suite('ComposeboxMixinTest', () => {
       input.value = 'line 1\nline 2\nline 3\nline 4\nline 5';
       input.dispatchEvent(new Event('input', {bubbles: true}));
       await microtasksFinished();
-      await pollUntil(
-          () => wrapper.clientHeight > initialHeight &&
-              parseFloat(wrapper.style.minHeight) === wrapper.clientHeight);
+      await pollUntil(() => {
+        return wrapper.clientHeight > initialHeight &&
+            parseFloat(wrapper.style.minHeight) === wrapper.clientHeight;
+      });
       const initialMinHeight = wrapper.style.minHeight;
       const tallHeight = wrapper.clientHeight;
 
@@ -1585,9 +1585,9 @@ suite('ComposeboxMixinTest', () => {
       input.value = 'test';
       input.dispatchEvent(new Event('input', {bubbles: true}));
       await microtasksFinished();
-      await new Promise<void>(
-          resolve => requestAnimationFrame(
-              () => requestAnimationFrame(() => resolve())));
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
       assertEquals(initialMinHeight, wrapper.style.minHeight);
       assertEquals(tallHeight, wrapper.clientHeight);
 
@@ -1625,15 +1625,16 @@ suite('ComposeboxMixinTest', () => {
       assertEquals('test2', element.input);
       assertEquals(1, resetCount);
 
-      await pollUntil(
-          () => wrapper.style.minHeight !== '' &&
-              parseFloat(wrapper.style.minHeight) <
-                  parseFloat(initialMinHeight) &&
-              wrapper.clientHeight < tallHeight);
+      await pollUntil(() => {
+        return wrapper.style.minHeight !== '' &&
+            parseFloat(wrapper.style.minHeight) <
+            parseFloat(initialMinHeight) &&
+            wrapper.clientHeight < tallHeight;
+      });
 
-      await new Promise<void>(
-          resolve => requestAnimationFrame(
-              () => requestAnimationFrame(() => resolve())));
+      await new Promise<void>(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
       assertTrue(
           parseFloat(wrapper.style.minHeight) < parseFloat(initialMinHeight));
       assertTrue(wrapper.clientHeight < tallHeight);
@@ -2444,30 +2445,6 @@ suite('ComposeboxMixinTest', () => {
       });
 
   test(
-      'clearInputsForNewThread resets restored tabs even with' +
-          ' contextManagementInComposeboxEnabled',
-      async () => {
-        element.contextManagementInComposeboxEnabled = true;
-        element.aimThreadRestoredTabs = [{
-          tabId: 1,
-          title: 'Restored Tab',
-          url: 'about:blank?1',
-          showInCurrentTabChip: false,
-          showInPreviousTabChip: false,
-          isLoading: false,
-          recentTab: false,
-          lastActive: {internalValue: 0n},
-        }];
-        element.hasCachedSubmittedTabsThisTurn = true;
-
-        element.clearInputsForNewThread();
-        await microtasksFinished();
-
-        assertEquals(0, element.aimThreadRestoredTabs.length);
-        assertFalse(element.hasCachedSubmittedTabsThisTurn);
-      });
-
-  test(
       'undeletableFiles preserves non-deletable files but' +
           ' after, submitCleanup clears tabs',
       async () => {
@@ -2511,13 +2488,9 @@ suite('ComposeboxMixinTest', () => {
         element.isListening = true;
         await element.updateComplete;
 
-        let eventFired = false;
-        let eventDetail: any = null;
-        element.addEventListener(
-            'voice-permission-prompt-changed', (e: Event) => {
-              eventFired = true;
-              eventDetail = (e as CustomEvent).detail;
-            });
+        let eventPromise =
+            eventToPromise<CustomEvent<VoicePermissionPromptState>>(
+                'voice-permission-prompt-changed', element);
 
         element.onVoicePermissionChanged(
             new CustomEvent('voice-permission-changed', {
@@ -2527,17 +2500,17 @@ suite('ComposeboxMixinTest', () => {
                 width: 100,
               },
             }));
+        const event = await eventPromise;
         await element.updateComplete;
 
-        assertTrue(eventFired);
-        assertEquals(100, eventDetail.height);
-        assertEquals(100, eventDetail.width);
-        assertTrue(eventDetail.isOpened);
+        assertEquals(100, event.detail.height);
+        assertEquals(100, event.detail.width);
+        assertTrue(event.detail.isOpened);
         assertFalse(element.isListening);
 
         // Reset tracker and test closing event:
-        eventFired = false;
-        eventDetail = null;
+        eventPromise = eventToPromise<CustomEvent<VoicePermissionPromptState>>(
+            'voice-permission-prompt-changed', element);
 
         element.onVoicePermissionChanged(
             new CustomEvent('voice-permission-changed', {
@@ -2547,10 +2520,10 @@ suite('ComposeboxMixinTest', () => {
                 width: 0,
               },
             }));
+        const closeEvent = await eventPromise;
         await element.updateComplete;
 
-        assertTrue(eventFired);
-        assertFalse(eventDetail.isOpened);
+        assertFalse(closeEvent.detail.isOpened);
         assertTrue(element.isListening);
       });
 
@@ -2635,13 +2608,12 @@ suite('ComposeboxMixinTest', () => {
             voiceSearch.style.getPropertyValue(
                 '--cr_composebox_minimum_width'));
 
-        let closeEventDetail: any = null;
-        element.addEventListener(
-            'voice-permission-prompt-changed', (e: Event) => {
-              closeEventDetail = (e as CustomEvent).detail;
-            });
+        const closeEventPromise =
+            eventToPromise<CustomEvent<VoicePermissionPromptState>>(
+                'voice-permission-prompt-changed', element);
 
         element.voiceSearchEndCleanup();
+        const closeEvent = await closeEventPromise;
         await element.updateComplete;
 
         assertFalse(
@@ -2657,8 +2629,7 @@ suite('ComposeboxMixinTest', () => {
             voiceSearch.style.getPropertyValue(
                 '--cr_composebox_minimum_width'));
         assertFalse(voiceSearch.isPermissionPromptOpen);
-        assertTrue(!!closeEventDetail);
-        assertFalse(closeEventDetail.isOpened);
+        assertFalse(closeEvent.detail.isOpened);
       });
 
   test('resetSession clears stuck permission prompt state', async () => {
@@ -2685,12 +2656,12 @@ suite('ComposeboxMixinTest', () => {
         }));
     await element.updateComplete;
 
-    let closeEventDetail: any = null;
-    element.addEventListener('voice-permission-prompt-changed', (e: Event) => {
-      closeEventDetail = (e as CustomEvent).detail;
-    });
+    const closeEventPromise =
+        eventToPromise<CustomEvent<VoicePermissionPromptState>>(
+            'voice-permission-prompt-changed', element);
 
     element.resetSession();
+    const closeEvent = await closeEventPromise;
     await element.updateComplete;
 
     assertFalse(voiceSearch.classList.contains('permission-prompt-showing'));
@@ -2703,8 +2674,7 @@ suite('ComposeboxMixinTest', () => {
         '',
         voiceSearch.style.getPropertyValue('--cr_composebox_minimum_width'));
     assertFalse(voiceSearch.isPermissionPromptOpen);
-    assertTrue(!!closeEventDetail);
-    assertFalse(closeEventDetail.isOpened);
+    assertFalse(closeEvent.detail.isOpened);
   });
 
   test('handleFuseboxAction maps state and preserves hint', async () => {
@@ -3086,24 +3056,15 @@ suite('ComposeboxMixinTest', () => {
       });
 
   test(
-      'observeSmartTabSharingActive preserves automaticActiveTab in' +
-          ' addedTabsIds when smartTabSharingVisible is true and active' +
-          ' becomes false',
+      'observeSmartTabSharingActive clears addedTabsIds when' +
+          ' smartTabSharingVisible is true and active becomes false',
       async () => {
         const dummyToken = {
           high: 1n,
           low: 1n,
         } as unknown as UnguessableToken;
-        const autoTab = {
-          uuid: dummyToken,
-          tabId: 10,
-          name: 'Auto Tab',
-          type: 'tab',
-          inputType: InputType.kBrowserTab,
-        } as unknown as ComposeboxFile;
 
         element.smartTabSharingVisible = true;
-        element.automaticActiveTab = autoTab;
         element.addedTabsIds = new Map([[10, dummyToken]]);
 
         searchboxCallbackRouterRemote.updateSmartTabSharingActive(false);
@@ -3111,9 +3072,50 @@ suite('ComposeboxMixinTest', () => {
         await microtasksFinished();
 
         assertFalse(element.smartTabSharingActive);
-        assertEquals(1, element.addedTabsIds.size);
-        assertTrue(element.addedTabsIds.has(10));
-        assertEquals(dummyToken, element.addedTabsIds.get(10));
+        assertEquals(0, element.addedTabsIds.size);
+      });
+
+  test(
+      'clearManualTabs deletes tabs except excludedUuid and keeps non-tab' +
+          ' files',
+      () => {
+        const manualTab = ComposeboxFile.createFromTab(
+            'manual-tab-uuid', 1, 'Manual Tab', 'https://example.com/1');
+        const excludedTab = ComposeboxFile.createFromTab(
+            'excluded-tab-uuid', 2, 'Excluded Tab', 'https://example.com/2');
+        const uploadedFile = ComposeboxFile.createFromFile(
+            'file-uuid', {name: 'doc.pdf', type: 'application/pdf'},
+            ContextUploadStatus.kUploadSuccessful);
+
+        element.attachedContext = new Map([
+          [manualTab.uuid, manualTab],
+          [excludedTab.uuid, excludedTab],
+          [uploadedFile.uuid, uploadedFile],
+        ]);
+        element.addedTabsIds = new Map([
+          [1, manualTab.uuid],
+          [2, excludedTab.uuid],
+        ]);
+        searchboxHandler.resetResolver('deleteContext');
+
+        element.clearManualTabs(excludedTab.uuid);
+
+        assertFalse(element.attachedContext.has(manualTab.uuid));
+        assertTrue(element.attachedContext.has(excludedTab.uuid));
+        assertTrue(element.attachedContext.has(uploadedFile.uuid));
+        assertFalse(element.addedTabsIds.has(1));
+        assertTrue(element.addedTabsIds.has(2));
+        assertEquals(1, searchboxHandler.getCallCount('deleteContext'));
+        assertDeepEquals(
+            [manualTab.uuid, false],
+            searchboxHandler.getArgs('deleteContext')[0]);
+
+        element.clearManualTabs();
+
+        assertFalse(element.attachedContext.has(excludedTab.uuid));
+        assertTrue(element.attachedContext.has(uploadedFile.uuid));
+        assertEquals(0, element.addedTabsIds.size);
+        assertEquals(2, searchboxHandler.getCallCount('deleteContext'));
       });
 
   test(

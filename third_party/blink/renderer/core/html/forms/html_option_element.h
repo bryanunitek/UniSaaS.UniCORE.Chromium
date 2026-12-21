@@ -134,6 +134,20 @@ class CORE_EXPORT HTMLOptionElement final : public HTMLElement {
   // Callback for OptionTextObserver.
   void DidChangeTextContent();
 
+  // When this option is a clone of another option which was created by a
+  // selectedcontent element of a select element with the multiple attribute,
+  // this returns the option it was cloned from. Otherwise, returns null.
+  HTMLOptionElement* SelectedcontentSource() const {
+    return selectedcontent_source_.Get();
+  }
+  // Creates a shallow clone of this option for a selectedcontent element of a
+  // select element with the multiple attribute. The clone remembers this option
+  // as its SelectedcontentSource() and has the same selectedness as this
+  // option. The caller is responsible for cloning this option's children into
+  // the clone, which HTMLSelectedContentElement does in order to omit scripts
+  // and frames.
+  HTMLOptionElement* CloneForSelectedcontent();
+
   bool IsRichlyEditableForAccessibility() const override { return false; }
 
   void UpdateMutationObserver(bool in_style_recalc);
@@ -157,11 +171,6 @@ class CORE_EXPORT HTMLOptionElement final : public HTMLElement {
   // Gets and sets whether this element matches the :filtered pseudo-class.
   bool IsFiltered() const { return is_filtered_; }
   void SetFiltered(bool);
-
-  // Returns true if this option is currently scrolled into view in its
-  // scrollable listbox container, which is the popover for dropdown select
-  // elements or the select element itself for listboxes.
-  bool IsVisibleInViewport();
 
   // This constant is a distance in pixels (post zoom, page-relative). It is
   // used in multiple cases (select popups, submenu popups) where we support
@@ -243,6 +252,9 @@ class CORE_EXPORT HTMLOptionElement final : public HTMLElement {
   // style rules, it is rendered when this option is not inside of a select
   // element with appearance:base-select.
   Member<HTMLElement> label_container_;
+
+  // The option which this option was cloned from by CloneForSelectedcontent().
+  WeakMember<HTMLOptionElement> selectedcontent_source_;
 
   // DidChangeTextContent and UpdateLabel may update copies of the text content
   // of this element into the UA ShadowRoot of this element and the nearest

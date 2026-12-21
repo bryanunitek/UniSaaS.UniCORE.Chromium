@@ -7,6 +7,7 @@
 <translation id="1010200102790553230">გვერდის მოგვიანებით ჩატვირთვა</translation>
 <translation id="1010225406377140704">დაუკავშირდით გამომგზავნს ახალი ბმულის მოსათხოვად</translation>
 <translation id="1011206368273183593">მიმდინარეობს ფაილების მომზადება</translation>
+<translation id="1014131330798096362">როგორც ჩანს, ეს ნიმუში არ შეესაბამება მოქმედი ელფოსტის მისამართის დომენს. შესაძლოა, მომხმარებლებმა ვერ მოახერხონ ავტორიზაცია ან სისტემიდან ავტომატურად გამოვიდნენ.</translation>
 <translation id="1014509239502131234">შედეგების გაუქმება</translation>
 <translation id="1015730422737071372">მიუთითეთ დამატებითი დეტალები</translation>
 <translation id="1016671033299705843">მართვის მოწმობის უსაფრთხოდ დამატება</translation>
@@ -70,6 +71,7 @@
 <translation id="1110994991967754504">აირჩიეთ ნებართვა: <ph name="PERMISSION_NAME" /></translation>
 <translation id="1113000785583998331">გსურთ IBAN-ის შენახვა?</translation>
 <translation id="1113869188872983271">გადალაგების &amp;მოქმედების გაუქმება</translation>
+<translation id="1118223006730336949">მოქმედებები არ არის აღნუსხული</translation>
 <translation id="1119009590493440389"><ph name="MANAGE_SYNC_FOCUSED_FRIENDLY_MATCH_TEXT" />, დააჭირეთ Tab-ს, შემდეგ — Enter-ს, რათა მართოთ, თუ რა ინფორმაციას შეინახავთ Chrome-იდან თქვენს Google ანგარიშში</translation>
 <translation id="1121990216147052230">შემიქმენი დავალებების სია</translation>
 <translation id="1123753900084781868">ავტოსუბტიტრები ამჟამად მიუწვდომელია</translation>
@@ -84,6 +86,7 @@
 <translation id="1142713751288681188">ქაღალდის ტიპი</translation>
 <translation id="1142965388643537393">ტურისტული ინფორმაცია</translation>
 <translation id="1143142264369994168">სერტიფიკატის ხელმომწერი</translation>
+<translation id="1146282384965127227"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — გასასვლელად და ჩამოტვირთვის სანახავად ხანგრძლივად დააჭირეთ ღილაკს |<ph name="ACCELERATOR" />|</translation>
 <translation id="1149617035358809955">თქვენი საგადახდო ინფორმაციის შესავსებად დაადასტურეთ ვინაობა</translation>
 <translation id="1150979032973867961">ეს სერვერი ვერ ამტკიცებს, რომ ის არის <ph name="DOMAIN" />; მისი უსაფრთხოების სერთიფიკატი არ ენდობა თქვენი კომპიუტერის ოპერაციულ სისტემას. ეს შეიძლება იყოს გამოწვეული არასწორი კონფიგურაციით ან თავდამსხმელის მიერ თქვენი კავშირის გადაჭრით.</translation>
 <translation id="1151858212483238980">შეგიძლიათ ავტომატურად შეავსოთ Google საფულეში შენახული ბარათების მონაცემები</translation>
@@ -121,6 +124,7 @@
 <translation id="1198412233443148072"><ph name="MEMBER_FIRST_NAME" />-მა ამოშალა ჩანართი „<ph name="WEBSITE_TITLE" />“</translation>
 <translation id="1201402288615127009">შემდეგი</translation>
 <translation id="1201895884277373915">მეტი ამ საიტიდან</translation>
+<translation id="1203942045716040624">Shared Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="1204184165594298176">{0,plural, =1{ფაილის კოპირების შესაძლებლობა დაიბლოკა}other{<ph name="FILE_COUNT" /> ფაილის კოპირების შესაძლებლობა დაიბლოკა}}</translation>
 <translation id="1205344127823614428">შეგიძლიათ Google საფულეში შენახული ბარათების ინფორმაციის ავტომატური შევსება.</translation>
 <translation id="1206967143813997005">საწყისი ხელმოწერა არასწორია</translation>
@@ -244,7 +248,6 @@
 <translation id="1406812885827747674">ამჯერად დაშვება</translation>
 <translation id="14070772729708640">ფაილები წარმატებით აიტვირთა <ph name="FOLDER_NAME" />-ში, <ph name="CLOUD_PROVIDER" />-ზე</translation>
 <translation id="1407135791313364759">ყველას გახსნა</translation>
-<translation id="1408696301184924537">მომავალში ამ IBAN-ის ავტომატურად შესავსებად შეინახეთ ის თქვენს Google ანგარიშში</translation>
 <translation id="1408787208417187241">სამმაგად დასტეპლერება ზემოთ</translation>
 <translation id="1410306713026702438"><ph name="SUGGESTION_TITLE" />, <ph name="SUGGESTION_DESCRIPTION" />. <ph name="SUGGESTION_TYPE" />. <ph name="NUM_MATCHES_IN_GROUP" />-დან <ph name="MATCH_POSITION" /> ჯგუფში „<ph name="GROUP_HEADER" />“.</translation>
 <translation id="1410365862999780287">ამ მოწყობილობის სხვა მომხმარებლები არ დაინახავენ თქვენს აქტივობას, ამიტომ ვების დათვალიერება უფრო კონფიდენციალურად შეგიძლიათ. ეს მოქმედება არ ცვლის იმას, თუ რა წესით გროვდება მონაცემები თქვენ მიერ მონახულებული ვებსაიტებისა და მათ მიერ გამოყენებული სერვისების, მათ შორის, Google-ის, მიერ. ჩამოტვირთული ფაილები, სანიშნეები და საკითხავი სიის ერთეულები შეინახება.</translation>
@@ -284,7 +287,6 @@
 <translation id="1461041542809785877">ეფექტურობა</translation>
 <translation id="1462245070427461050">JIS B9</translation>
 <translation id="1462951478840426066">თქვენს კომპიუტერზე არსებული შრიფტების გამოყენება, აღწარმოების დიდი სიზუსტის მქონე კონტენტის შექმნა რომ შეძლოთ</translation>
-<translation id="1465457928007067810">IBAN შენახულია თქვენს Google ანგარიშში</translation>
 <translation id="1467432559032391204">მარცხენა</translation>
 <translation id="1468664791493211953">შეთავაზებები</translation>
 <translation id="1472675084647422956">მეტის ჩვენება</translation>
@@ -343,6 +345,7 @@
 <translation id="1569487616857761740">შეიყვანეთ მოქმედების ვადის გასვლის თარიღი</translation>
 <translation id="1569694109004336106">Google Chrome ცდილობს, ჩართოს Windows Hello პაროლების შესავსებად.</translation>
 <translation id="1569905000953679183">გაფართოების ინსტალაციის წესების მოძიება</translation>
+<translation id="1571727024875938018">თავდამსხმელებმა საიტზე, რომლის მონახულებაც ცადეთ, შესაძლოა, მოტყუებით დაგაინსტალირებინონ საზიანო პროგრამული უზრუნველყოფა, რომელიც უარყოფითად აისახება ვების დათვალიერების პროცესზე — მაგალითად, შესაძლოა, შეიცვალოს მთავარი გვერდი ან თქვენ მიერ მონახულებულ საიტებზე გამოჩნდეს მეტი რეკლამა. Android დაბეჯითებით გირჩევთ, დაბრუნდეთ უსაფრთხო გვერდზე, ზიანი თავიდან რომ აიცილოთ. <ph name="BEGIN_LEARN_MORE_LINK" />შეიტყვეთ მეტი ამ გაფრთხილების შესახებ<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="1572383686781055412">KTN-ის უსაფრთხოდ განახლება</translation>
 <translation id="1572765991610098222"><ph name="WIDTH" /> x <ph name="HEIGHT" /> დუიმი</translation>
 <translation id="1574714699824202614">მიმდინარეობს გადახდის მეთოდის დადასტურება</translation>
@@ -407,6 +410,7 @@
 <translation id="1664389769577564606">ფლექსოგრაფიული ფოტოპოლიმერი</translation>
 <translation id="1667730174533834274">პარამეტრების შეცვლამდე დაადასტურეთ თქვენი ვინაობა</translation>
 <translation id="1668071460721346172">ელფოსტის მიღება</translation>
+<translation id="1670070366970670971">PDF ქვეფრეიმი: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="1670861525135254448">ავტომობილის შენახვა</translation>
 <translation id="1674504678466460478"><ph name="SOURCE_LANGUAGE" /> — <ph name="TARGET_LANGUAGE" /></translation>
 <translation id="1682696192498422849">ჯერ მოკლე კიდე</translation>
@@ -438,7 +442,6 @@
 <translation id="1723636263173393300">ამ წესებში <ph name="MAX_ITEMS_LIMIT" />-ზე მეტი მალსახმობი არ უნდა იყოს.</translation>
 <translation id="1725591448053514783">კონვერტი You 6</translation>
 <translation id="172754119609519423">საჭიროა <ph name="FIELD_1" />, <ph name="FIELD_2" /> ან <ph name="FIELD_3" /></translation>
-<translation id="1727613060316725209">სერთიფიკატი ძალაშია</translation>
 <translation id="1728677426644403582">თქვენ ათვალიერებთ ვებგვერდის წყაროს</translation>
 <translation id="173080396488393970">ამ ტიპის ბარათი მხარდაუჭერელია</translation>
 <translation id="1731563515262205847">ML-DSA-65</translation>
@@ -688,6 +691,7 @@
 <translation id="2154144347038514978">ავტომატურად გაშვება თქვენს მოწყობილობაზე</translation>
 <translation id="2154484045852737596">ბარათის რედაქტირება</translation>
 <translation id="2155260325161282517">5 x 7 დუიმი</translation>
+<translation id="2156294658807918600">სერვისის დამმუშავებელი: <ph name="SCRIPT_URL" /></translation>
 <translation id="2156467141257470387">შენახული მისამართების გამოყენება Google-ის სხვადასხვა პროდუქტში შეგიძლიათ. ამით არ შეიცვლება თქვენი სამსახურის არსებული მისამართი. ის შეინახება თქვენს Google ანგარიშში, <ph name="ACCOUNT" />.</translation>
 <translation id="2157640075051554492">შეტყობინებები ფასებისთვის თვალის მიდევნების შესახებ</translation>
 <translation id="2161656808144014275">ტექსტი</translation>
@@ -704,6 +708,7 @@
 <translation id="2174875517416416684">თქვენი ტრანზაქცია ვერ განხორციელდა. თქვენი ანგარიშიდან თანხა არ განაღდებულა.</translation>
 <translation id="2175630235841878061">100 მბაიტზე დიდი ზომის ფაილები მიუწვდომელია ჩამოსატვირთად</translation>
 <translation id="217631816678106981">არ ჩაისვას</translation>
+<translation id="2177950615300672361">ინკოგნიტო ჩანართი: <ph name="TAB_NAME" /></translation>
 <translation id="2178665390943006934">Chrome-ის განახლების ღილაკი, Chrome-ის პარამეტრებიდან Chrome-ის გასაახლებლად გაააქტიურეთ ის</translation>
 <translation id="2178904466768126352">თავდამსხმელებმა საიტზე, რომლის მონახულებაც ცადეთ, შესაძლოა, დააინსტალირონ საზიანო პროგრამული უზრუნველყოფა, რომელიც იპარავს ან შლის თქვენს პაროლებს, ფოტოებს, შეტყობინებებს, საკრედიტო ბარათების ნომრებს ან სხვა მსგავს ინფორმაციას.</translation>
 <translation id="2179003720612888584"><ph name="SITE_TITLE" /> <ph name="SITE_DOMAIN_NAME" />-ზე</translation>
@@ -771,6 +776,7 @@
 <translation id="2277949605527755300"><ph name="URL" />-ს სურს, თვალი ადევნოს თქვენი ხელების მოძრაობას</translation>
 <translation id="22792995594807632">ჩამოტვირთვამდე საჭიროა შემოწმება</translation>
 <translation id="2279607542590042584">წვდომის გასაღები • Apple-ის პაროლები</translation>
+<translation id="2282146716419988068">GPU პროცესი</translation>
 <translation id="2283340219607151381">მისამართების შენახვა და შევსება</translation>
 <translation id="2283447177162560884">„<ph name="PAGE_TITLE" />“ წაიშალა</translation>
 <translation id="2283599456633275070">მოგზაურობა</translation>
@@ -797,7 +803,6 @@
 <translation id="2318594867107319532">წესების ბოლო დროის ანაბეჭდი:</translation>
 <translation id="2321291402658100099">ინფორმაციის მართვა</translation>
 <translation id="2322254345061973671">{COUNT,plural, =1{1 ფანჯარა}other{# ფანჯარა}}</translation>
-<translation id="232390861414237658">ამ ბარათის მონაცემების ავტომატური შევსება Chrome-ში შესყიდვებისთვის, როცა ის შენახულია Google Pay-ში გამოსაყენებლად</translation>
 <translation id="2325722389016720813">ავტომატური შევსების ვარიანტების სანახავად დააჭირეთ კლავიშს ქვემოთ ან ზემოთ მიმართული ისრით. აკრიფეთ ავტომატური დასრულებისთვის.</translation>
 <translation id="2326283484705860548">ახლა უკვე ავტომატურად შეგიძლიათ მეტი ინფორმაციის შევსება Google საფულიდან</translation>
 <translation id="2326747055382936979">გაუმჯობესებული ავტომატური შევსების მართვა</translation>
@@ -846,7 +851,6 @@
 <translation id="2392959068659972793">წესების ჩვენება მნიშვნელობების ნაკრების გარეშე</translation>
 <translation id="239429038616798445">გაგზავნის ეს მეთოდი მიუწვდომელია. ცადეთ სხვა ვარიანტი.</translation>
 <translation id="2396249848217231973">წაშლის &amp;მოქმედების გაუქმება</translation>
-<translation id="2399344929880464793">ეს IBAN შენახულია თქვენს Google ანგარიშში. ასე რომ, შეგიძლიათ გამოიყენოთ ის Google-ის სხვადასხვა სერვისში.</translation>
 <translation id="2399868464369312507">Google Chrome ცდილობს გადახდის მეთოდების რედაქტირებას.</translation>
 <translation id="2400263725572336749">პასპორტის დამატება</translation>
 <translation id="2400271059665846158">მართეთ თქვენი ერთგული კლიენტის ბარათები Google საფულეში</translation>
@@ -863,7 +867,6 @@
 <translation id="2429702686644080813">თქვენი ვიდეოს შესანახად გაიარეთ ავტორიზაცია</translation>
 <translation id="2429716554270894715">ქსოვილი (წყალგაუმტარი)</translation>
 <translation id="2436186046335138073">დავრთოთ ნება <ph name="HANDLER_HOSTNAME" />-ს, გახსნას ყველა <ph name="PROTOCOL" /> ბმული?</translation>
-<translation id="243815215670139125">შეუძლებელია ამ ბარათის თქვენს Google ანგარიშში შენახვა. სანაცვლოდ ის შენახულია Chrome-ში, ამ მოწყობილობაზე.</translation>
 <translation id="2438874542388153331">ოთხმაგად გახვრეტა მარჯვნივ</translation>
 <translation id="2442033148418774391">უფრო გონიერი ავტომატური შევსება, კონფიდენციალურობის დაცვით — შეტყობინება დაიხურა</translation>
 <translation id="2442865686365739754">Chrome-ის მიერ <ph name="BEGIN_EMPHASIS" />არ შეინახება<ph name="END_EMPHASIS" />:
@@ -976,14 +979,12 @@
 <translation id="2595719060046994702">ამ მოწყობილობასა და ანგარიშს არ მართავს კომპანია თუ სხვა ტიპის ორგანიზაცია.</translation>
 <translation id="2596415276201385844">უსაფრთხო კავშირის დასამყარებლად, საჭიროა საათის გასწორება. ამის მიზეზია ის, რომ სერტიფიკატები, რომლებსაც ვებსაიტები იყენებენ იდენტიფიცირების მიზნით, მოქმედებს მხოლოდ გარკვეული პერიოდის განმავლობაში. რადგან თქვენი მოწყობილობის საათი არასწორია, Chrome ვერ დაადასტურებს ამ სერტიფიკატებს.</translation>
 <translation id="2597378329261239068">ეს დოკუმენტი დაცულია პაროლით. შეიყვანეთ პაროლი.</translation>
-<translation id="2600083925285092409">ამ ბარათის მონაცემების ავტომატური შევსება Chromium-ში შესყიდვებისთვის, როცა ის შენახულია Google Pay-ში გამოსაყენებლად</translation>
 <translation id="2602283642570832995">ეს ქმედება შესაძლოა არღვევდეს <ph name="DOMAIN" />-ის წესებს</translation>
 <translation id="2605979593348332811">სახელის ტრანსკრიფცია</translation>
 <translation id="2606760465469169465">ავტომატური დადასტურება</translation>
 <translation id="2607101320794533334">სუბიექტის საჯარო გასაღების ინფორმაცია</translation>
 <translation id="2610561535971892504">დააწკაპუნეთ დასაკოპირებლად</translation>
 <translation id="2612676031748830579">ბარათის ნომერი</translation>
-<translation id="2612993535136743634">თქვენს მოწყობილობასა და Google ანგარიშში შენახული უსაფრთხოების ყველა კოდი წაიშლება</translation>
 <translation id="2613758321247965174">{MINUTES,plural, =1{აქტიური იყო 1 წუთის წინ}other{აქტიური იყო # წუთის წინ}}</translation>
 <translation id="2614835674900828050">მიუწვდომელია ამ შენაძენისთვის</translation>
 <translation id="2619052155095999743">ჩადეთ</translation>
@@ -1010,6 +1011,7 @@
 <translation id="2656194288057285221">Chrome-ის მინიშნების დახურვის ღილაკი, დასახურად დააჭირეთ შეყვანის ღილაკს</translation>
 <translation id="2657637947725373811">{0,plural, =1{გსურთ კონფიდენციალური ფაილის გადაცემა?}other{გსურთ კონფიდენციალური ფაილების გადაცემა?}}</translation>
 <translation id="2660779039299703961">მოვლენა</translation>
+<translation id="2661315027005813059">ქეშირებული გვერდი უკან-წინ გადასვლის შესაძლებლობით: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="2664887757054927933">{COUNT,plural, =0{არცერთი}=1{1 პაროლი (<ph name="DOMAIN_LIST" />-ისთვის)}=2{2 პაროლი (<ph name="DOMAIN_LIST" />-ისთვის)}other{# პაროლი (<ph name="DOMAIN_LIST" />-ისთვის)}}</translation>
 <translation id="2666092431469916601">ზედა</translation>
 <translation id="2666117266261740852">სხვა ჩანართების ან აპების დახურვა</translation>
@@ -1021,6 +1023,7 @@
 <translation id="26774279487328902">ჩანართების <ph name="GROUP_COUNT" /> ჯგუფი აღარ არის ხელმისაწვდომი</translation>
 <translation id="2677748264148917807">დატოვება</translation>
 <translation id="2679216653373462289">თქვენი მოძრაობის და განათების სენსორების გამოყენება</translation>
+<translation id="2679292132982805454">Android-ში ჩაშენებულია უსაფრთხოების ფუნქციები, რომლებიც ვების დათვალიერებისას დაგიცავთ — მაგალითად, Google Safe Browsing, რომელმაც საიტზე, რომლის მონახულებაც ცადეთ, ახლახან <ph name="BEGIN_LINK" />მავნე პროგრამა აღმოაჩინა<ph name="END_LINK" />.</translation>
 <translation id="2679659833697380">თქვენი ინფორმაცია შეინახება თქვენს მოწყობილობაში</translation>
 <translation id="2683195745483370038">ნაპოვნია სხვა შედეგები</translation>
 <translation id="2686919536310834199">გაგზავნეთ გამოხმაურება დაწერაში დახმარებასთან დაკავშირებით.</translation>
@@ -1154,7 +1157,6 @@
 <translation id="2931453528659195355">მიწოდების ინფორმაციის მართვა</translation>
 <translation id="2933624813161016821">აფსკი ცხელი ტვიფვრისთვის</translation>
 <translation id="2935726091208500473">თქვენი ჩანართების გაზიარება</translation>
-<translation id="293796669683825859">კომენტარები</translation>
 <translation id="2938225289965773019"><ph name="PROTOCOL" />-ის ბმულების გახსნა</translation>
 <translation id="2938370569652058706"><ph name="ORIGIN" /> — იმისთვის, რომ გამოაჩინოთ თქვენი კურსორი, გადართოთ აპები, გადატვირთოთ გვერდი ან დაბრუნდეთ უკან</translation>
 <translation id="2940418897281183211">PNG სურათი</translation>
@@ -1177,15 +1179,14 @@
 <translation id="2967098518029543669">შეინახეთ ის თქვენს Google ანგარიშში</translation>
 <translation id="2970246374182665350">სანამ სისტემაში ხართ შესული, <ph name="DOMAIN" />-ს შეუძლია დაადასტუროს <ph name="EMAIL" /> მხარდაჭერილ საიტებზე, რათა არ მოგიწიოთ შემოსულების შემოწმება. <ph name="SETTINGS_LINK" /></translation>
 <translation id="2972581237482394796">&amp;გამეორება</translation>
-<translation id="2974468223369775963">შეუძლებელია ამ IBAN-ის თქვენს Google ანგარიშში შენახვა. სანაცვლოდ ის შენახულია Chrome-ში, ამ მოწყობილობაზე. Chrome კვლავ გკითხავთ, როცა შემდეგ ჯერზე ამ IBAN-ს გამოიყენებთ.</translation>
 <translation id="297667759942911166">ჩანართების ჯგუფებში თანამშრომლობა</translation>
 <translation id="2977665033722899841"><ph name="ROW_NAME" />, ამჟამად არჩეულია. <ph name="ROW_CONTENT" /></translation>
-<translation id="2980742331521553164">უფრო სწრაფი ანგარიშსწორების მიზნით, ამ ბარათის CVC დაიშიფრება და შეინახება თქვენს Google ანგარიშში</translation>
 <translation id="2983666748527428214">ინკოგნიტო ჩანართის გახსნა</translation>
 <translation id="2985398929374701810">შეიყვანეთ სწორი მისამართი</translation>
 <translation id="2985848978986605722">წყაროს ბმულების ნავიგაციისთვის გამოიყენეთ კლავიში მარცხნივ ან მარჯვნივ მიმართული ისრებით.</translation>
 <translation id="2986485254770343131">მიმდინარეობს კამერის ფაილების შენახვა</translation>
 <translation id="2987034854559945715">შესატყვისი ფუნქციები ვერ მოიძებნა</translation>
+<translation id="2988018669686457659">სათადარიგო რენდერერი</translation>
 <translation id="2989742184762224133">ორმაგად დასტეპლერება ზემოთ</translation>
 <translation id="2991174974383378012">ვებსაიტებთან გაზიარება</translation>
 <translation id="299122504639061328">თქვენი ნაგულისხმევი საძიებო სისტემისა და საიტების მეშეობით ძიების პარამეტრების მართვა</translation>
@@ -1330,6 +1331,7 @@
 <translation id="3218181027817787318">ფარდობითი</translation>
 <translation id="3218388919950135939">ეწვიეთ <ph name="BEGIN_LINK" />ამ არაუსაფრთხო საიტს<ph name="END_LINK" /> მხოლოდ იმ შემთხვევაში, თუ კარგად აცნობიერებთ რისკებს.</translation>
 <translation id="3219056262712778751">ვიდეო დაიკარგა უცნობი შეცდომის გამო</translation>
+<translation id="3222066309010235055">პრერენდერი: <ph name="PRERENDER_CONTENTS_NAME" /></translation>
 <translation id="3223287115535306850">აპის გაშვების თრობერი</translation>
 <translation id="3223425961342298674">მდებარეობაზე წვდომა დაშვებულია</translation>
 <translation id="3225277284238802910">საჭიროა <ph name="FIELD_1" /> ან <ph name="FIELD_2" /></translation>
@@ -1393,7 +1395,6 @@
 <translation id="3308006649705061278">ორგანიზაციული ერთეული (OU)</translation>
 <translation id="3310946375819654151">Chrome ცდილობს, შეავსოს თქვენი სენსიტიური ინფორმაცია <ph name="APP_NAME" />-ში.</translation>
 <translation id="3312952471765023168">წარმატებით აიტვირთა</translation>
-<translation id="3323135197619890621">ჩართეთ ავტომატური შევსება, რომ გაიმარტივოთ შოპინგი</translation>
 <translation id="3324687287337751929">4 x 6 დუიმი</translation>
 <translation id="3325568918769906282">კლებადი მიმდევრობით</translation>
 <translation id="3325662270238538525">ფაილებზე ბოლო წვდომა და მოდიფიკაციები, მათ შორის, ფაილების სახელები, ფაილების კონტენტის ციფრული ანაბეჭდები, ჩამოტვირთვის წყარო და მეტამონაცემები</translation>
@@ -1604,6 +1605,7 @@
 <translation id="3676592649209844519">მოწყობილობის ID:</translation>
 <translation id="3677008721441257057">&lt;a href="#" id="dont-proceed-link"&gt;<ph name="DOMAIN" />&lt;/a&gt; ხომ არ იგულისხმეთ?</translation>
 <translation id="3678029195006412963">მოთხოვნის ხელმოწერა ვერ მოხერხდა</translation>
+<translation id="3678156199662914018">გაფართოება: <ph name="EXTENSION_NAME" /></translation>
 <translation id="3678529606614285348">გვერდის ახალ ინკოგნიტო ფანჯარაში გახსნა (Ctrl-Shift-N)</translation>
 <translation id="3678914302246317895">შეიყვანეთ <ph name="OTP_LENGTH" />-ციფრიანი დამადასტურებელი კოდი</translation>
 <translation id="3681007416295224113">სერტიფიკატის ინფორმაცია</translation>
@@ -1640,6 +1642,7 @@
 <translation id="372429172604983730">ამ შეცდომის გამომწვევი აპლიკაციები მოიცავს ანტივირუსულ, ქსელის დაცვისა და ვებ-გაფილტვრის ან პროქსი-სერვერების პროგრამულ უზრუნველყოფას.</translation>
 <translation id="3727101516080730231"><ph name="CREATE_GOOGLE_SLIDE_FOCUSED_FRIENDLY_MATCH_TEXT" />, Slides-ში ახალი Google პრეზენტაციის სწრაფად შესაქმნელად დააჭირეთ კლავიშს Tab, შემდეგ კი Enter-ს</translation>
 <translation id="3727309136762649052">სახელთა სივრცე</translation>
+<translation id="3727473233247516571">ქეშირებული ქვეფრეიმი უკან-წინ გადასვლის შესაძლებლობით: <ph name="BACK_FORWARD_CACHE_PAGE_URL" /></translation>
 <translation id="3727850735097852673">Google პაროლების მმართველი macOS Keychain-თან რომ გამოიყენოთ, ხელახლა გაუშვით Chrome და დაუშვით წვდომა Keychain-ზე. ხელახლა გაშვების შემდეგ თქვენი ჩანართები თავიდან გაიხსნება.</translation>
 <translation id="3728173127485570463">Chrome ბრაუზერი აღარ მოგთხოვთ თითის ანაბეჭდს პაროლების ავტომატური შევსებისთვის</translation>
 <translation id="3729811201279509483">ჩანართების ხელით დამატება</translation>
@@ -1737,6 +1740,7 @@
 <translation id="388632593194507180">აღმოჩენილია მონიტორინგი</translation>
 <translation id="3886948180919384617">სტეკერი 3</translation>
 <translation id="3890664840433101773">ელფოსტის დამატება</translation>
+<translation id="3892361780508447729">Android-ში ჩაშენებულია უსაფრთხოების ფუნქციები, რომლებიც ვების დათვალიერებისას დაგიცავთ — მაგალითად, Google Safe Browsing, რომელმაც საიტზე, რომლის მონახულებაც ცადეთ, ახლახან <ph name="BEGIN_LINK" />ფიშინგი აღმოაჩინა<ph name="END_LINK" />. ფიშინგური საიტები, თქვენი მოტყუების მიზნით, სხვა საიტებად ასაღებს თავს.<ph name="NEW_LINE" />თავდამსხმელები ზოგჯერ ისეთ საიტებსაც ტეხენ, რომლებიც, როგორც წესი, უსაფრთხოა. <ph name="BEGIN_ERROR_LINK" />შეგვატყობინეთ<ph name="END_ERROR_LINK" />, თუ ფიქრობთ, რომ რაღაც შეცდომაა და საიტი არ წარმოადგენს საფრთხეს.</translation>
 <translation id="3892626428170730309">პასპორტის უსაფრთხოდ შენახვა</translation>
 <translation id="3897092660631435901">მენიუ</translation>
 <translation id="3901925938762663762">ბარათი ვადაგასულია</translation>
@@ -1754,7 +1758,6 @@
 <translation id="3928806096717999469">რედაქტირება, გაიხსნება ახალ ფანჯარაში</translation>
 <translation id="393417216277380082">მოძრაობის და განათების სენსორები</translation>
 <translation id="3937640725563832867">სერტიფიკატის გამცემის ალტერნატიული სახელი</translation>
-<translation id="3938243129430544357">უსაფრთხო ანგარიშსწორება ავტომატური შევსებით</translation>
 <translation id="3939773374150895049">გსურთ გამოიყენოთ WebAuthn ნაცვლად CVC-ისა?</translation>
 <translation id="3941630233824954464">სავალდებულო ხელახალი ავტორიზაციის ჩართვა</translation>
 <translation id="3942048175062210325">ცადეთ თქვენი ფაილების ხელახლა გახსნა</translation>
@@ -1817,7 +1820,6 @@
 <translation id="4042611013811262481">შექმენი სასურსათო პროდუქტების სია რეცეპტის ან კვების გეგმის მიხედვით</translation>
 <translation id="4045070493270310437">ჩანართების ხელახლა გახსნა</translation>
 <translation id="4045226534284799755">ხელახლა ცდამდე შედით თქვენს Microsoft ანგარიშში</translation>
-<translation id="4045441967987592849">ხელახლა გახსნა</translation>
 <translation id="4047351652147966654">18 x 24 დუიმი</translation>
 <translation id="404831776305217138">განახლების URL გაფართოებისთვის, რომლის ID არის „<ph name="EXTENSION_ID" />“, არასწორია ან ის იყენებს მხარდაუჭერელ სქემას. მხარდაჭერილი სქემებია <ph name="HTTP_SCHEME" />, <ph name="HTTPS_SCHEME" /> და <ph name="FILE_SCHEME" />.</translation>
 <translation id="4050392779074832022">მის გამოყენებას სხვადასხვა Google პროდუქტში შეძლებთ</translation>
@@ -1845,7 +1847,6 @@
 <translation id="4084219288110917128">კონვერტი C1</translation>
 <translation id="4085326869263783566">ტექსტის შემქმნელი გასახსნელად დააჭირეთ Tab-ს და შემდეგ კი შეყვანას</translation>
 <translation id="4085778582400064057">ლურჯი 2</translation>
-<translation id="4085859451613666999">თქვენი ბარათი შენახულია თქვენს Google ანგარიშში, რომ ავტომატურად შეავსოთ მისი მონაცემები მომავალი შესყიდვებისას</translation>
 <translation id="4088981014127559358">მხარე 1 — სურათის წანაცვლება Y ღერძზე</translation>
 <translation id="4089152113577680600">ლანგარი 14</translation>
 <translation id="4092349052316400070">მისამართის შევსება</translation>
@@ -1906,6 +1907,7 @@
 <translation id="4176463684765177261">გამორთული</translation>
 <translation id="4178863275556660738">გადახდა არასაბარათე გადახდის მეთოდებით</translation>
 <translation id="4179515394835346607"><ph name="ROW_NAME" /> <ph name="ROW_CONTENT" /></translation>
+<translation id="4179882094253302558">თავდამსხმელებმა საიტზე, რომლის მონახულებაც ცადეთ, შესაძლოა, მოტყუებით დაგაინსტალირებინონ პროგრამული უზრუნველყოფა, ან გაგამჟღავნებინონ პაროლები, ტელეფონის ნომრები, საკრედიტო ბარათების ნომრები ან სხვა მსგავსი ინფორმაცია. Android დაბეჯითებით გირჩევთ, უსაფრთხო გვერდზე დაბრუნდეთ. <ph name="BEGIN_LEARN_MORE_LINK" />შეიტყვეთ მეტი ამ გაფრთხილების შესახებ<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="4185037616931963178">Redress Number-ის უსაფრთხოდ განახლება</translation>
 <translation id="4186035307311647330">ფასისთვის თვალის მიდევნების გაუქმება</translation>
 <translation id="4191334393248735295">სიგრძე</translation>
@@ -2141,7 +2143,6 @@
 <translation id="4539931187424170595">{NUM_YEARS,plural, =1{შეიქმნა 1 წლის წინ}other{შეიქმნა {NUM_YEARS} წლის წინ}}</translation>
 <translation id="4541810033354695636">აუგმენტური რეალობა</translation>
 <translation id="4542971377163063093">ლანგარი 6</translation>
-<translation id="4543072026714825470">შემდგომი გადახდების დასაჩქარებლად შეგიძლიათ შეინახოთ თქვენი ბარათის მონაცემები და ბილინგის მისამართი თქვენს Google ანგარიშში</translation>
 <translation id="4546730006268514143">გადაცემის დრო ამოიწურა</translation>
 <translation id="4548974025982531828">{NUM_DAYS,plural, =1{შეიქმნა 1 დღის წინ}other{შეიქმნა {NUM_DAYS} დღის წინ}}</translation>
 <translation id="4550087677305533997">მგზავრი</translation>
@@ -2160,6 +2161,7 @@
 <translation id="459089498662672729"><ph name="ORIGIN_NAME" />-დან აქ ჩასმა არ არის რეკომენდებული ადმინისტრატორის წესების მიხედვით</translation>
 <translation id="4592951414987517459">თქვენი კავშირი <ph name="DOMAIN" />-თან დაშიფრულია შიფრთა თანამედროვე ნაკრებით.</translation>
 <translation id="4594403342090139922">წაშლის &amp;მოქმედების გაუქმება</translation>
+<translation id="4597370299599968859"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — გასასვლელად და ჩამოტვირთვის სანახავად დააჭირეთ კლავიშს |<ph name="ACCELERATOR" />|</translation>
 <translation id="4598556348158889687">მეხსიერების მართვა</translation>
 <translation id="4599572944836204718">გადაიხადეთ უფრო სწრაფად Google Pay-ს მეშვეობით, როცა თქვენი ბარათი შენახულია. ბარათის დეტალები დაშიფრულია Google საფულეში.</translation>
 <translation id="4603727370377253901">ფრენის ჯავშნები</translation>
@@ -2198,6 +2200,7 @@
 <translation id="4668929960204016307">.</translation>
 <translation id="4670064810192446073">ვირტუალური რეალობა</translation>
 <translation id="4671339777629075741">კონვერტი DL</translation>
+<translation id="4673368870541813206">მონაცემები იგზავნება ვებგვერდის მიერ</translation>
 <translation id="4675391562155186035">წვდომის გასაღები • თქვენი Chrome პროფილი</translation>
 <translation id="467662567472608290">ეს სერვერი ვერ ამტკიცებს რომ ის არის <ph name="DOMAIN" />; მისი უსაფრთხოების სერტიფიკატი შეიცავს შეცდომას. ეს შეიძლება გამოწვეული იყოს კონფიგურაციით ან თავდამსხმელის მიერ თქვენი კავშირის გადაჭრით.</translation>
 <translation id="4677585247300749148"><ph name="URL" /> ითხოვს მარტივ წვდომასთან დაკავშირებულ მოვლენებზე რეაგირების ნებართვა</translation>
@@ -2219,7 +2222,6 @@
 <translation id="4704745399240123930">ბარათები, მაგალითად, ვირტუალური ბარათები, რომლებსაც ეს მოვაჭრე არ იღებს, გათიშულია</translation>
 <translation id="4705573018059932476">თქვენ აირჩიეთ <ph name="AUTHENTICATOR" /> დადასტურებისთვის იმ საიტებზე, რომლებზეც <ph name="PROVIDER_ORIGIN" /> გამოიყენება. შესაძლოა ამ პროვაიდერმა შეინახა ინფორმაცია თქვენი გადახდის მეთოდის შესახებ. სურვილისამებრ, შეგიძლიათ <ph name="LINK_TEXT" />.</translation>
 <translation id="4708268264240856090">თქვენი კავშირი შეფერხდა</translation>
-<translation id="4710249055485272920">ეს ინფორმაცია ვერ მოიძებნა</translation>
 <translation id="4711628883879888561">თანამშრომლობა ჩანართების ჯგუფში</translation>
 <translation id="4712404868219726379">Windows Hello</translation>
 <translation id="4714279348049646935">გამომითვალე GPA საკრედიტო საათების, კურსის დონეებისა და ქულების შეწონვით</translation>
@@ -2433,7 +2435,6 @@
 <translation id="5021557570875267742">გააკონტროლეთ ფასები Chrome-ის მეშვეობით</translation>
 <translation id="502229363433123770">Redress Number-ის უსაფრთხოდ შენახვა</translation>
 <translation id="5023310440958281426">შეამოწმეთ ადმინისტრატორის წესები</translation>
-<translation id="5024171724744627792">გადაიხადეთ სწრაფად, როცა თქვენი ბარათი შენახულია. ბარათის დეტალები დაშიფრულია თქვენს Google ანგარიშში.</translation>
 <translation id="5026121202864677765">დამიწერე სამოტივაციო წერილი</translation>
 <translation id="5030338702439866405">გამცემი:</translation>
 <translation id="503069730517007720">საჭიროა „<ph name="SOFTWARE_NAME" />“-ის ძირეული სერტიფიკატი, რომელიც არ არის დაინსტალირებული. ამ პრობლემის მოსაგვარებლად თქვენმა IT ადმინისტრატორმა უნდა გადახედოს „<ph name="SOFTWARE_NAME" />“-ის კონფიგურაციის ინსტრუქციას. <ph name="FURTHER_EXPLANATION" /></translation>
@@ -2471,6 +2472,7 @@
 <translation id="5089810972385038852">შტატი</translation>
 <translation id="5093232627742069661">დაკეცვა Z-ის ფორმით</translation>
 <translation id="5093417502834168387">პრობლემა გაქვთ შესვლისას? სხვა მეთოდით ცდა</translation>
+<translation id="5093569275467863761">ქეშირებული ქვეფრეიმი უკან-წინ გადასვლის შესაძლებლობით: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="5094747076828555589">ეს სერვერი ვერ ამტკიცებს, რომ ის არის <ph name="DOMAIN" />; მისი უსაფრთხოების სერთიფიკატი არ ენდობა Chromium-ს. ეს შეიძლება იყოს გამოწვეული არასწორი კონფიგურაციით ან თავდამსხმელის მიერ თქვენი კავშირის გადაჭრით.</translation>
 <translation id="5096066272198024688">თქვენი ინფორმაცია ინახება...</translation>
 <translation id="5097099694988056070">მოწყობილობის სტატისტიკა, როგორიცაა CPU/RAM-ის გამოყენება</translation>
@@ -2595,6 +2597,7 @@
 <translation id="5286195392366054103">ამ წესს <ph name="MAX_URL_PATTERNS_LIMIT" />-ზე მეტი URL-ის ნიმუში აქვს. გამოყენებული იქნება მხოლოდ პირველი <ph name="MAX_URL_PATTERNS_LIMIT" /> URL-ის ნიმუში</translation>
 <translation id="5288108484102287882">წესების მნიშვნელობების დადასტურებამ გამოავლინა გაფრთხილებები</translation>
 <translation id="5289384342738547352">მრავალი დოკუმენტის დამუშავება</translation>
+<translation id="5289784771247434877"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — ჩამოტვირთვა დაიწყო. მის სანახავად დააჭირეთ კლავიშს |<ph name="ACCELERATOR" />|.</translation>
 <translation id="5293160437421672778">იპოვეთ საოჯახო რესტორნები, რომლებიც იღებს ჯავშნებს. უნდა ჰქონდეს საბავშვო მენიუ და არაფორმალური ატმოსფერო</translation>
 <translation id="5298618990685278995">პირველი მონახაზი</translation>
 <translation id="5299298092464848405">შეცდომის ანალიზის წესი</translation>
@@ -2729,6 +2732,7 @@
 <translation id="5512381366239323820">კამერის ფაილები</translation>
 <translation id="5513528801833998679">მოწყობილობის შესვლის მეთოდის გამოყენება</translation>
 <translation id="5515388687005870733">55 x 85 მმ</translation>
+<translation id="5517076320656040650">Android-ში ჩაშენებულია უსაფრთხოების ფუნქციები, რომლებიც ვების დათვალიერებისას დაგიცავთ — მაგალითად, Google Safe Browsing, რომელმაც საიტზე, რომლის მონახულებაც ცადეთ, ახლახან <ph name="BEGIN_LINK" />საზიანო პროგრამა აღმოაჩინა<ph name="END_LINK" />.</translation>
 <translation id="5519516356611866228">თქვენი ცვლილებებით</translation>
 <translation id="5519696598216267194">ქაღალდი (პერფორირებული)</translation>
 <translation id="5520105693415771152">თქვენი ამჟამინდელი ინფორმაცია არ ჩანს? ინფორმაციის განახლებისთვის დაუკავშირდით თქვენს პროვაიდერს.</translation>
@@ -2749,6 +2753,7 @@
 <translation id="5541546772353173584">დაამატეთ ელფოსტის მისამართი</translation>
 <translation id="5543452229212526547">თქვენი იმ გვერდის ტექსტი, კონტენტი და URL, რომელზეც წერთ, გაეგზავნება Google-ს. თქვენს კონტენტს არ გამოიყენებენ ადამიანი მიმომხილველები ხელოვნური ინტელექტის გაუმჯობესების მიზნით. თქვენმა ორგანიზაციამ, შესაძლოა, ნებისმიერ დროს შეცვალოს ეს პარამეტრები.</translation>
 <translation id="5543722831081909240">180 გრადუსი</translation>
+<translation id="554517701842997186">რენდერერი</translation>
 <translation id="5546252337258681768">მოწყობილობა განბლოკილია</translation>
 <translation id="5548606607480005320">უსაფრთხოების შემოწმება</translation>
 <translation id="554868699913876106">შემიდგინე 8-კვირიანი სავარჯიშო განრიგი 5 კმ-ისთვის</translation>
@@ -2769,6 +2774,7 @@
 <translation id="5572434905385510939">22 x 28 დუიმი</translation>
 <translation id="5573090972398558474">თქვენმა ორგანიზაციამ დაბლოკა ეს გვერდი ინკოგნიტო რეჟიმში.</translation>
 <translation id="5573641252776268565">პასპორტის რედაქტირება</translation>
+<translation id="5575473780076478375">ინკოგნიტო გაფართოება: <ph name="EXTENSION_NAME" /></translation>
 <translation id="5580958916614886209">შეამოწმეთ ვადის გასვლის თვე და ხელახლა ცადეთ</translation>
 <translation id="5582453333200265572">პირადობის მოწმობის განახლება</translation>
 <translation id="5583442610070676234">„<ph name="COMPARE_SET_NAME" />“-ის შედარების ცხრილებზე დამატებითი მოქმედებები</translation>
@@ -2840,7 +2846,6 @@
 <translation id="5701381305118179107">ცენტრირება</translation>
 <translation id="57094364128775171">ძლიერი პაროლის შემოთავაზება…</translation>
 <translation id="570953204696852961">წითელი 3</translation>
-<translation id="5710907191777451677">ამის ნაცვლად ჰკითხეთ Gemini-ს Chrome-ში</translation>
 <translation id="571403275720188526">(arm64)</translation>
 <translation id="5715150588940290235">გსურთ, წაშალოთ უსაფრთხოების შენახული კოდები?</translation>
 <translation id="5715918316982363436"><ph name="WINDOW_COUNT" />-დან <ph name="TAB_COUNT" /> ამ მოწყობილობაზე</translation>
@@ -2857,7 +2862,6 @@
 <translation id="5725797473946373607">აღარ მაჩვენო ეს დიალოგი</translation>
 <translation id="5728246486828755318">შეიძლება მოითხოვოს პრინტერის გაფართოებული ფუნქციების გამოყენება</translation>
 <translation id="5730040223043577876">Chrome გირჩევთ, გადააყენოთ თქვენი პაროლი, თუ მას სხვა საიტებზეც იყენებთ.</translation>
-<translation id="5731983613206445054">თქვენ ხელს უწყობთ გაუმჯობესებული ავტომატური შევსების დახვეწას</translation>
 <translation id="5735174108294025227">დადასტურებული ელფოსტის მისამართები აქ გამოჩნდება</translation>
 <translation id="573555826359077410">ფორმის შექმნის ღილაკი, Google Forms-ში ახალი ფორმის სწრაფად შესაქმნელად გაააქტიურეთ ის</translation>
 <translation id="5738385766833540397">მართეთ, როგორ იღებთ გაფრთხილებებს თქვენ მიერ თვალმიდევნებული პროდუქტების ფასების კლების შესახებ</translation>
@@ -3013,6 +3017,7 @@
 <translation id="6008122969617370890">მიმდევრობა N-დან 1-მდე</translation>
 <translation id="6008256403891681546">JCB</translation>
 <translation id="6012135807160718387">Google-ის დაშიფვრა იცავს თქვენს ინფორმაციას</translation>
+<translation id="6012698719448220237"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — ჩამოტვირთვა დაიწყო. მის სანახავად ჩავლებით გადაიტანეთ ის ზემოდან და შეეხეთ უკან დაბრუნების ღილაკს</translation>
 <translation id="6014801569448771146">შეამოწმეთ თქვენი პაროლები</translation>
 <translation id="6014851866995737824">იგნორირებულია, ვინაიდან „ჩართვის“ ან „გათიშვის“ სია აკლია.</translation>
 <translation id="6015796118275082299">წელი</translation>
@@ -3054,6 +3059,7 @@
 <translation id="6060009363608157444">DnsOverHttps რეჟიმი არასწორია.</translation>
 <translation id="6062405040252994646">ხელსაწყო</translation>
 <translation id="6062937464449575061">ფასისთვის თვალის მიდევნების გაუქმება</translation>
+<translation id="6067868180164676527"><ph name="DOCUMENT_TITLE" />, <ph name="DOCUMENT_DETAILS" />, <ph name="SHORT_URL" /></translation>
 <translation id="6069343053547121389">AI რეჟიმის მეშვეობით დასვით შეკითხვები ამ ჩანართის შესახებ</translation>
 <translation id="6070432475334343308">ერთი ან მეტი ფაილი არ აიტვირთა <ph name="FOLDER_NAME" />-ში, <ph name="CLOUD_PROVIDER" />-ზე</translation>
 <translation id="6071503852498277813">კონტაქტის სანიშნის გარჩევის სერვისი</translation>
@@ -3158,7 +3164,6 @@
 <translation id="6246382863801034910">სატრანსპორტო საშუალება</translation>
 <translation id="6246868321321344665">თქვენი ორგანიზაცია ხედავს დათვალიერების მონაცემებს, მათ შორის, პაროლებსა და ისტორიას როგორც სამსახურის, ისე პირად პროფილში</translation>
 <translation id="6247135136978128662">მოწყობილობა შეერთებულია</translation>
-<translation id="6248479108671123143"><ph name="MEMBER_FIRST_NAME" />-მა შეცვალა ეს ჩანართი <ph name="TAB_TITLE" /></translation>
 <translation id="6248988683584659830">ძიების პარამეტრები</translation>
 <translation id="6251906504834538140">{0,plural, =1{ფაილის გადაადგილების შესაძლებლობა დაიბლოკა}other{<ph name="FILE_COUNT" /> ფაილის გადაადგილების შესაძლებლობა დაიბლოკა}}</translation>
 <translation id="6252613631861574218"><ph name="MANAGE_CHROME_DOWNLOADS_FOCUSED_FRIENDLY_MATCH_TEXT" />, Chrome-ის მეშვეობით ჩამოტვირთული ფაილების სამართავად დააჭირეთ კლავიშს Tab, შემდეგ კი Enter-ს</translation>
@@ -3185,6 +3190,7 @@
 <translation id="6287497864845330943">ფანჯარა <ph name="WINDOW_NUMBER" /> · <ph name="NUM_TABS" /> ჩანართი</translation>
 <translation id="628877850550444614">მოიძებნა ფასდაკლება</translation>
 <translation id="6289939620939689042">გვერდის ფერი</translation>
+<translation id="6292159651417905112"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — ჩამოტვირთვა დაიწყო. მის სანახავად ხანგრძლივად დააჭირეთ ღილაკს |<ph name="ACCELERATOR" />|.</translation>
 <translation id="6292819926564202163">თქვენი საძიებო სისტემა Chrome-ში</translation>
 <translation id="6293309776179964942">JIS B5</translation>
 <translation id="6295618774959045776">ბარათის დადასტურების კოდი (CVC):</translation>
@@ -3195,6 +3201,7 @@
 <translation id="6305205051461490394"><ph name="URL" /> მიუწვდომელია.</translation>
 <translation id="6306713302480826305">ეს მისამართი წაიშლება ამ და სხვა მოწყობილობებიდან, რომლებზეც შესული ხართ სისტემაში</translation>
 <translation id="6307968763353904914">გადახდის ამ მეთოდისთვის თქვენი ბანკი ვირტუალურ ბარათებს ამჟამად ვერ გთავაზობთ, თუმცა კვლავ შეგიძლიათ გამოიყენოთ <ph name="CARD_LABEL" /> ონლაინგადახდისთვის.</translation>
+<translation id="6308458746221711905">თავდამსხმელებმა საიტზე, რომლის მონახულებაც ცადეთ, შესაძლოა, დააინსტალირონ საზიანო პროგრამული უზრუნველყოფა, რომელიც იპარავს ან შლის თქვენს პაროლებს, ფოტოებს, შეტყობინებებს, საკრედიტო ბარათების ნომრებს ან სხვა მსგავს ინფორმაციას. Android დაბეჯითებით გირჩევთ, უსაფრთხო გვერდზე დაბრუნდეთ. <ph name="BEGIN_LEARN_MORE_LINK" />შეიტყვეთ მეტი ამ გაფრთხილების შესახებ<ph name="END_LEARN_MORE_LINK" /></translation>
 <translation id="6309662731179180634">დამისვი შეკითხვები თემაზე</translation>
 <translation id="6311410654831092784">ბარათების დასტა</translation>
 <translation id="6311642842034740437">მდებარეობა</translation>
@@ -3241,7 +3248,6 @@
 <translation id="6366710531182496394">ორმაგად დასტეპლერება მარცხნივ</translation>
 <translation id="6367196786591004737">შენატანის წაშლა</translation>
 <translation id="6370022303958842211">მოწყობილობაზე წვდომასთან დაკავშირებული აქტივობა, მაგალითად, სისტემაში შესვლის (მათ შორის, წარუმატებელი შესვლის მიზეზები), სისტემიდან გასვლის, ჩაკეტვისა და განბლოკვის შემთხვევები</translation>
-<translation id="6374469231428023295">ხელახლა ცდა</translation>
 <translation id="6374865374745447009">ფანჯრების მართვა</translation>
 <translation id="6376881782310775282">ამ აპლიკაციის შემუშავების სერვერთან დაკავშირება ვერ მოხერხდა</translation>
 <translation id="6377268785556383139">მოთხოვნაზე „<ph name="SEARCH_TEXT" />“ მოიძებნა 1 შედეგი</translation>
@@ -3291,6 +3297,7 @@
 <translation id="6446608382365791566">დამატებითი ინფორმაციის მითითება</translation>
 <translation id="6447842834002726250">ქუქი ფაილები</translation>
 <translation id="6448371595882710519">შეიტყვეთ მეტი მონაცემთა მართვის საშუალებების შესახებ</translation>
+<translation id="6449111415641327648">დასვით შეკითხვა</translation>
 <translation id="6450077999570164268">Quarto</translation>
 <translation id="6450212216969386944">კონვერტი Chou 40</translation>
 <translation id="6451458296329894277">დაადასტურეთ ფორმოს ხელმეორედ ჩაბარება</translation>
@@ -3323,6 +3330,7 @@
 <translation id="6506936645890046535">შეიძლება მოითხოვოს ქუქი-ჩანაწერებზე წვდომა</translation>
 <translation id="6506959208958864820">კონვერტი</translation>
 <translation id="6507117483253822672">წერეთ უფრო თავდაჯერებულად ვებსივრცეში</translation>
+<translation id="6508261954199872201">პროგრამა: <ph name="APP_NAME" /></translation>
 <translation id="6508722015517270189">Chrome-ის გადატვირთვა</translation>
 <translation id="6513005815064132016">შეუძლია თქვენი კამერის პოზიციისთვის თვალის მიდევნების თხოვნა</translation>
 <translation id="6516242269547757923">გადაიხადეთ Chrome-ში ბანკის აპის გამოყენების გარეშე</translation>
@@ -3370,7 +3378,6 @@
 <translation id="6595495738567740002">ამ მოწყობილობიდან Google-ის ქუქი-ჩანაწერების წასაშლელად <ph name="BEGIN_LINK" />გამოდით Chrome-იდან<ph name="END_LINK" />.</translation>
 <translation id="6596816719288285829">IP მისამართი</translation>
 <translation id="6597665340361269064">90 გრადუსი</translation>
-<translation id="6599642189720630047">თვალმიდევნებული პროდუქტები</translation>
 <translation id="6613742613135780554">ხელების მოძრაობაზე თვალის დევნება</translation>
 <translation id="6613866251791999074">შეიტყვეთ მეტი Chrome-ში თქვენი საძიებო სისტემის შესახებ</translation>
 <translation id="6615297766614333076">სტეკერი 2</translation>
@@ -3432,7 +3439,6 @@
 <translation id="6704458454638854812">თვისება „custom_size“ განსაზღვრულია, მოსალოდნელი სახელია „custom“.</translation>
 <translation id="670477556876354552">საჭიროა გადატვირთვა</translation>
 <translation id="6706210727756204531">არეალი</translation>
-<translation id="6706678697074905703">შეუძლებელია ამ IBAN-ის თქვენს Google ანგარიშში შენახვა. სანაცვლოდ ის შენახულია Chrome-ში, ამ მოწყობილობაზე.</translation>
 <translation id="6707388108229299854">ამ მისამართის თქვენს ყველა მოწყობილობაში მისაღებად საჭიროა ვინაობის დადასტურება</translation>
 <translation id="6710213216561001401">წინა</translation>
 <translation id="6710594484020273272">&lt;აკრიფეთ საძიებო ფრაზა&gt;</translation>
@@ -3485,7 +3491,6 @@
 <translation id="6798066466127540426">სია არ შეიცავს ძიების სწორ პროვაიდერს.</translation>
 <translation id="6798460514924505775">კონვერტი Chou 3</translation>
 <translation id="6799145206637008376">ამ ვირტუალური ბარათის CVC-ს შევსება</translation>
-<translation id="6800773453940486492"><ph name="MEMBER_FIRST_NAME" />-მა დაამატა ეს ჩანართი <ph name="TAB_TITLE" /></translation>
 <translation id="6801920212017470190">თვალი ადევნეთ ფასების შემცირებას ნებისმიერი ადგილიდან</translation>
 <translation id="6805030849054648206">კონვერტი B6/C4</translation>
 <translation id="6808579246645021886">გაზიარებული ჩანართები და ფაილები</translation>
@@ -3512,7 +3517,6 @@
 <translation id="6849023911358004088">უსაფრთხოების პარამეტრების მართვის ღილაკი, Safe Browsing-ისა და სხვა ფუნქციების Chrome-ის პარამეტრებიდან სამართავად გაააქტიურეთ ის</translation>
 <translation id="6850286078059909152">ტექსტის ფერი</translation>
 <translation id="6852204201400771460">გსურთ აპის გადატვირთვა?</translation>
-<translation id="6854691830678097752">სწრაფი ანგარიშსწორებისთვის შეინახეთ ბარათის დადასტურების კოდი (CVC) თქვენს ანგარიშში (<ph name="ACCOUNT_EMAIL" />)</translation>
 <translation id="6858034839887287663">A2x4</translation>
 <translation id="6858341433205161172"><ph name="DEVICE_NAME" /> (ეს ბრაუზერი)</translation>
 <translation id="6860888819347870819">შეუძლია რეჟიმში „ეკრანი ეკრანში“ შესვლის თხოვნა</translation>
@@ -3563,7 +3567,6 @@
 <translation id="6935077351544118151">ახლა უკვე შესაძლებელია ერთგული კლიენტის ბარათების მონაცემების ავტომატური შევსება Google საფულიდან</translation>
 <translation id="6935179587384421592"><ph name="SIZE" />. შესაძლოა, ზოგიერთი საიტი შემდეგ ვიზიტზე უფრო ნელა ჩაიტვირთოს.</translation>
 <translation id="6936976777388162184">ეს მოწყობილობა მოწოდებულია ნაკრებში, ამიტომ მოწყობილობა-ჯიხურის ან მიმთითებელი მოწყობილობის სახით მისი რეგისტრაცია ვერ მოხერხდება.</translation>
-<translation id="6942444979237658241">კომენტარები - <ph name="GROUP_NAME" /></translation>
 <translation id="6944692733090228304">თქვენ შეიყვანეთ პაროლი საიტზე, რომელსაც არ მართავს <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" />. თქვენი ანგარიშის დასაცავად არ გამოიყენოთ იგივე პაროლი სხვა აპებსა და საიტებზე.</translation>
 <translation id="6945116087771548601">ჩამოტვირთვებზე გადასვლა</translation>
 <translation id="6948051842255602737">თამაში დასრულდა, თქვენი ქულაა <ph name="SCORE" />.</translation>
@@ -3614,7 +3617,6 @@
 <translation id="7011763495818914549">პირადობის მოწმობა</translation>
 <translation id="7012363358306927923">ჩინეთის UnionPay</translation>
 <translation id="7013835112918108252">შეიძლება მოითხოვოს დაბლოკვა და თქვენი მაუსის გამოყენება</translation>
-<translation id="7013844825046560088">Chrome აღრიცხავს, თუ როგორ იყენებთ ამ ფუნქციას, მათ შორის, თქვენს მოთხოვნებსა და ქმედებებს შემოთავაზებების მიღებისას ან უგულებელყოფისას</translation>
 <translation id="7014741021609395734">მასშტაბის დონე</translation>
 <translation id="7016016144157344115">ფანჯარა <ph name="WINDOW_NUMBER" /> · 1 ჩანართი</translation>
 <translation id="7016992613359344582">აღნიშნული გადახდები შეიძლება განხორციელდეს ერთჯერადად ან პერიოდულად და არ იყოს ადვილად შესამჩნევი.</translation>
@@ -3727,7 +3729,6 @@
 <translation id="721197778055552897"><ph name="BEGIN_LINK" />გაიგეთ მეტი<ph name="END_LINK" /> ამ პრობლემის შესახებ.</translation>
 <translation id="7213191991901907140">გვიამბეთ თქვენი გამოცდილების შესახებ</translation>
 <translation id="7219179957768738017">კავშირი იყენებს <ph name="SSL_VERSION" />-ს.</translation>
-<translation id="7219197639442810756">გთავაზობთ Gemini</translation>
 <translation id="7220786058474068424">მუშავდება</translation>
 <translation id="7221855153210829124">შეტყობინებების ჩვენება</translation>
 <translation id="7222232353993864120">ელფოსტის მისამართი</translation>
@@ -3787,6 +3788,7 @@
 <translation id="7319430975418800333">A3</translation>
 <translation id="7320336641823683070">კავშირთან დაკავშირებული დახმარება</translation>
 <translation id="7328315434053660512">იზოლირებული ფანჯრის გახსნა</translation>
+<translation id="7332053360324989309">Dedicated Worker: <ph name="SCRIPT_URL" /></translation>
 <translation id="733354035281974745">მოწყობილობის ადგილობრივი ანგარიშის უგულებელყოფა</translation>
 <translation id="7334320624316649418">გადალაგების &amp;გამეორება</translation>
 <translation id="7335157162773372339">შეუძლია თქვენი კამერის გამოყენების თხოვნა</translation>
@@ -3860,6 +3862,7 @@
 <translation id="742435751935045381">დაინსტალირებული აპები და გაფართოებები თქვენს სამსახურის პროფილში</translation>
 <translation id="7425037327577270384">დამეხმარეთ დაწერაში</translation>
 <translation id="7426745633088095666">გაზიარებული ჩანართები</translation>
+<translation id="7427348830195639090">ფონის გვერდი: <ph name="BACKGROUND_PAGE_URL" /></translation>
 <translation id="7429429656042611765">Executive</translation>
 <translation id="7430649113830485349">ძირითადი მოქმედებების მიმოხილვა</translation>
 <translation id="7432774160230062882">Chromium-მა თქვენი საგადახდო ინფორმაცია რომ შეავსოს, დაადასტურეთ ვინაობა.</translation>
@@ -3984,6 +3987,7 @@
 <translation id="7627785503571172573">ფოტო (აფსკი)</translation>
 <translation id="762844065391966283">ერთ ჯერზე ერთი</translation>
 <translation id="7629058630148860366">სამსახურის მისამართი</translation>
+<translation id="7629827748548208700">ჩანართი: <ph name="TAB_NAME" /></translation>
 <translation id="7631072086707140121">URL უნდა იყოს https.</translation>
 <translation id="7633909222644580952">წარმადობის მონაცემები და ავარიულად გათიშვის ანგარიშები</translation>
 <translation id="7634963626477752453">შენახულია თქვენს საქაღალდეში „<ph name="FOLDER_NAME" />“</translation>
@@ -4151,6 +4155,7 @@
 <translation id="7892865709991296481">გადახდის პარამეტრები</translation>
 <translation id="7894280532028510793">თუ სწორად არის აკრეფილი, <ph name="BEGIN_LINK" />ცადეთ ქსელის დიაგნოსტიკა<ph name="END_LINK" />.</translation>
 <translation id="7901831439558593470">კონვერტი 7 x 9 დუიმი</translation>
+<translation id="7903925330883316394">უტილიტა: <ph name="UTILITY_TYPE" /></translation>
 <translation id="7905064834449738336">პაროლის გამოყენებისას Chromium გაგაფრთხილებთ ხოლმე, თუ აღმოჩნდება, რომ ის ონლაინ გამოქვეყნდა. აღნიშნული ქმედებისას თქვენი პაროლები და მომხმარებლის სახელები დაშიფრული იქნება, რაც ნიშნავს, რომ მათ ვერავინ (მათ შორის, ვერც Google) წაიკითხავს.</translation>
 <translation id="7906177144646315659">{NUM_HOURS,plural, =1{შეიქმნა 1 საათის წინ}other{შეიქმნა {NUM_HOURS} საათის წინ}}</translation>
 <translation id="7908648876066812348">მიმდინარეობს ვირტუალური ბარათის გააქტიურება</translation>
@@ -4200,7 +4205,6 @@
 <translation id="7968982339740310781">დეტალების დათვალიერება</translation>
 <translation id="7972714317346275248">PKCS #1 SHA-384 RSA დაშიფვრით</translation>
 <translation id="7976214039405368314">ზედმეტად ბევრი მოთხოვნაა</translation>
-<translation id="7977029776654598145">გამოყენებისას</translation>
 <translation id="7977538094055660992">გამოტანის მოწყობილობა</translation>
 <translation id="7979463492896063081">{TIME_DIMENSION,plural, =0{<ph name="TIME_COUNT" /> წთ-ის წინ}=1{<ph name="TIME_COUNT" /> სთ-ის წინ}other{<ph name="TIME_COUNT" /> დღის წინ}}</translation>
 <translation id="798134797138789862">შეუძლია ვირტუალური რეალობის მოწყობილობებისა და მონაცემების გამოყენების თხოვნა</translation>
@@ -4231,6 +4235,7 @@
 <translation id="8028993641010258682">ზომა</translation>
 <translation id="8029829038322015001">წითელი 1</translation>
 <translation id="8032546467100845887">გამჭვირვალობა</translation>
+<translation id="8035059678007243127">ქეშირებული ინკოგნიტო გვერდი უკან-წინ გადასვლის შესაძლებლობით: <ph name="BACK_FORWARD_CACHE_INCOGNITO_PAGE_URL" /></translation>
 <translation id="8035152190676905274">კალამი</translation>
 <translation id="803703704549420287">ფილტრების გასუფთავება</translation>
 <translation id="8037117624646282037">მოწყობილობის ბოლოდროინდელი მომხმარებლები</translation>
@@ -4249,6 +4254,7 @@
 <translation id="8075588646978457437">თვითმწებვარე ქაღალდი</translation>
 <translation id="8075736640322370409">ახალი Google Sheet-ის სწრაფად შექმნა</translation>
 <translation id="8075898834294118863">საიტების პარამეტრების მართვა</translation>
+<translation id="8075956941117599811"><ph name="ORIGIN" /> სრულეკრანიან რეჟიმშია — გასასვლელად და ჩამოტვირთვის სანახავად ჩავლებით გადაიტანეთ ის ზემოდან და შეეხეთ უკან დაბრუნების ღილაკს</translation>
 <translation id="8076492880354921740">ჩანართები</translation>
 <translation id="8077465698530018904">არჩეული რეგიონის ამოშლა</translation>
 <translation id="8077669823243888800">კონვერტი Chinese 8</translation>
@@ -4396,6 +4402,7 @@
 <translation id="8312841338723044391">პირდაპირი</translation>
 <translation id="8314036873065514376">მოვაჭრის სახელი</translation>
 <translation id="8316555157357957253">გამოიყენება ახლა</translation>
+<translation id="8318680582681577962">ინკოგნიტო PDF ქვეფრეიმი: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8319414634934645341">გაფართოებული კოდის გამოყენება</translation>
 <translation id="831997045666694187">საღამო</translation>
 <translation id="8321448084834652864">საძიებო სისტემის შეცვლას ნებისმიერ დროს შეძლებთ Chromium-ის პარამეტრებიდან.</translation>
@@ -4454,6 +4461,7 @@
 <translation id="8406071103346257942">პაროლების შევსებისთვის თქვენი ეკრანის დაბლოკვის მეთოდის გამოყენების შეწყვეტა</translation>
 <translation id="8407618705357144341">Microsoft Entra-სთან დაკავშირება:</translation>
 <translation id="8409413588194360210">გადახდის დამმუშავებლები</translation>
+<translation id="8410622133567216434">კონტენტი, რომელსაც თქვენ მიერ მონახულებული გარკვეული ვებსაიტების გვერდები აგზავნის (მაგალითად, ფონური მოთხოვნები, ფორმებში შეყვანილი მონაცემები ან მითითებები), ანალიზისთვის გადაეცემა Google Cloud-ს ან მესამე მხარეებს. თქვენი ორგანიზაციის წესების შესაბამისად, მონაცემები შეიძლება შემოწმდეს სენსიტიური კონტენტის გამოსავლენად ან შეინახოს ადმინისტრატორის მიერ განსახილველად.</translation>
 <translation id="8410956920192583322">ყოველთვიური ან 4 გადახდა</translation>
 <translation id="8412145213513410671">შეცდომები (<ph name="CRASH_COUNT" />)</translation>
 <translation id="8412392972487953978">ერთი და იგივე პაროლის ფრაზა ორჯერ უნდა შეიყვანოთ.</translation>
@@ -4536,6 +4544,7 @@
 <translation id="854892890027593466">კონვერტი C6/C5</translation>
 <translation id="8554010658308662631">მეტის ჩატვირთვა</translation>
 <translation id="8554912124839363479">{NUM_PERMISSIONS,plural, =1{ნებართვის გადაყენება}other{ნებართვების გადაყენება}}</translation>
+<translation id="8556453936280060080"><ph name="SITE" />-ის მონახულება ამჟამად შეუძლებელია, რადგან მისი სერტიფიკატი სუსტ გასაღებს იყენებს. ქსელის შეცდომები და შეტევები, როგორც წესი, დროებითია, ამიტომ ეს გვერდი მოგვიანებით აღადგენს მუშაობას.</translation>
 <translation id="8557066899867184262">CVC მითითებულია თქვენი ბარათის უკანა ნაწილზე.</translation>
 <translation id="8558347880669160417">კამერა და მიკროფონი დაშვებულია ამჯერად</translation>
 <translation id="8559762987265718583"><ph name="BEGIN_BOLD" /><ph name="DOMAIN" /><ph name="END_BOLD" />-თან პირადი კავშირის დამყარება შეუძლებელია, რადგან თქვენი მოწყობილობის თარიღი და დრო (<ph name="DATE_AND_TIME" />) არასწორია.</translation>
@@ -4561,6 +4570,7 @@
 <translation id="8601206103050338563">TLS WWW კლიენტის ავთენტიფიკაცია</translation>
 <translation id="8604103095921958091">„იყიდეთ ახლა, გადაიხადეთ მოგვიანებით“ მომსახურების პირობების ეკრანი გახსნილია სრულ სიმაღლეზე.</translation>
 <translation id="8605014984308506350">ამ გაფრთხილებას ხედავთ იმიტომ, რომ ამ საიტს არ აქვს HTTPS მხარდაჭერა, თქვენ კი იზოლირებულ რეჟიმში ხართ. <ph name="LEARN_MORE" /></translation>
+<translation id="8615618338313291042">ინკოგნიტო პროგრამა: <ph name="APP_NAME" /></translation>
 <translation id="8617269623452051934">თქვენი მოწყობილობის გამოყენება</translation>
 <translation id="8619130384334725124">ამჟამინდელი ნაგულისხმევი პარამეტრები</translation>
 <translation id="8620276786115098679">კონვერტი Kaku 7</translation>
@@ -4618,7 +4628,6 @@
 <translation id="8719528812645237045">მრავალად გახვრეტა ზემოთ</translation>
 <translation id="8722929331701811374">საწერი ქაღალდი (ბლანკი)</translation>
 <translation id="8724824364712796726">კონვერტი B6</translation>
-<translation id="8725066075913043281">ხელახლა სცადეთ</translation>
 <translation id="8726549941689275341">გვერდის ზომა:</translation>
 <translation id="8730621377337864115">მზადაა</translation>
 <translation id="8731268612289859741">უსაფრთხოების კოდი</translation>
@@ -4701,6 +4710,7 @@
 <translation id="885730110891505394">Google-თან გაზიარება</translation>
 <translation id="8858065207712248076">Chrome გირჩევთ, გადააყენოთ <ph name="BEGIN_BOLD" /><ph name="ORG_NAME" /><ph name="END_BOLD" />-ის პაროლი, თუ მას სხვა საიტებზეც იყენებთ.</translation>
 <translation id="885906927438988819">თუ სწორად არის აკრეფილი, <ph name="BEGIN_LINK" />ცადეთ Windows-ის ქსელის დიაგნოსტიკა<ph name="END_LINK" />.</translation>
+<translation id="8859174528519900719">ქვეკადრი: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8861482055962701239">ვერ მოხერხდა თქვენს Google საფულეში ამ ინფორმაციის შენახვა. სანაცვლოდ ის შენახულია Chrome-ში, ამ მოწყობილობაზე. Chrome შემოგთავაზებთ მის საფულეში შენახვას შემდეგ ჯერზე, როცა მას გამოიყენებთ.</translation>
 <translation id="8863218129525348270">შემდგომი გადახდების დასაჩქარებლად შეინახეთ თქვენი ბარათი თქვენს მოწყობილობაზე</translation>
 <translation id="8866481888320382733">წესის პარამეტრების ანალიზის დროს შეცდომა მოხდა</translation>
@@ -4734,6 +4744,7 @@
 <translation id="8910898109640902752">8 x 10 დუიმი</translation>
 <translation id="8912362522468806198">Google ანგარიში</translation>
 <translation id="8914504000324227558">Chrome-ის ხელახლა გაშვება</translation>
+<translation id="8916476537757519021">ანონიმური ქვეჩარჩო: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8918062451146297192">CVC ვირტუალური ბარათისთვის</translation>
 <translation id="8919895429178014996">ყველა ერთეულის დამალვა</translation>
 <translation id="8919989290032064330">დაადასტურებთ ვინაობას გადახდის მეთოდის ავტომატურად შესავსებად?</translation>

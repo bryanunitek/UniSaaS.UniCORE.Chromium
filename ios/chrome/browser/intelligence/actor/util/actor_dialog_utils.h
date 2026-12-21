@@ -22,7 +22,10 @@ enum class IOSDialogDuringActuation {
   kMicrophonePermission = 1,
   kCameraAndMicrophonePermission = 2,
   kGeolocationPermission = 3,
-  kMaxValue = kGeolocationPermission,
+  kJavaScriptAlert = 4,
+  kJavaScriptConfirm = 5,
+  kJavaScriptPrompt = 6,
+  kMaxValue = kJavaScriptPrompt,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/ios/enums.xml:IOSDialogDuringActuation)
 
@@ -36,6 +39,12 @@ inline constexpr char kActorDialogSuppressedHistogram[] =
 enum class ActorSuppressedDialogType {
   // Permission-gated web API requests.
   kPermissions,
+
+  // Pre-existing blocking web dialogs open when a tab enters actuation.
+  kPreExistingDialogs,
+
+  // JavaScript dialogs (alerts, confirms, and prompts).
+  kJavaScriptDialogs,
 };
 
 // Returns whether dialogs of `type` originating from `web_state` should be

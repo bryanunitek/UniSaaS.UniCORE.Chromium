@@ -46,6 +46,7 @@ import org.mockito.junit.MockitoRule;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Callback;
+import org.chromium.base.ContextUtils;
 import org.chromium.base.FakeTimeTestRule;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
@@ -74,11 +75,14 @@ import org.chromium.chrome.browser.glic.GlicUtils;
 import org.chromium.chrome.browser.glic.settings.GlicNavigationUtils;
 import org.chromium.chrome.browser.metrics.UmaSessionStats;
 import org.chromium.chrome.browser.metrics.UmaSessionStatsJni;
+import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
+import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.chrome.browser.profiles.ProfileSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.segmentation_platform.SegmentationPlatformServiceFactory;
 import org.chromium.chrome.browser.share.send_tab_to_self.EntryPointDisplayReason;
 import org.chromium.chrome.browser.share.send_tab_to_self.SendTabToSelfAndroidBridge;
@@ -143,6 +147,7 @@ public class TabbedRootUiCoordinatorTest {
     @Rule public MockitoRule mockito = MockitoJUnit.rule();
 
     private WebPageStation mPage;
+    private Profile mProfile;
     private TabbedRootUiCoordinator mTabbedRootUiCoordinator;
     private @Nullable Callback<ClassificationResult> mSegmentationCallback;
 
@@ -175,15 +180,13 @@ public class TabbedRootUiCoordinatorTest {
         GlicNavigationUtils.setLauncher(null);
     }
 
-    private static void registerBookmarkBarPrefsResetter() {
+    private void registerBookmarkBarPrefsResetter() {
         ResettersForTesting.register(
                 () -> {
                     ThreadUtils.runOnUiThreadBlocking(
                             () -> {
-                                if (ProfileManager.isInitialized()) {
-                                    PrefService prefService =
-                                            UserPrefs.get(
-                                                    ProfileManager.getLastUsedRegularProfile());
+                                if (mProfile != null) {
+                                    PrefService prefService = UserPrefs.get(mProfile);
                                     prefService.clearPref(Pref.SHOW_BOOKMARK_BAR);
                                     prefService.clearPref(Pref.BOOKMARK_BAR_VISIBILITY_STATE);
                                     prefService.clearPref(
@@ -217,6 +220,7 @@ public class TabbedRootUiCoordinatorTest {
         registerBookmarkBarPrefsResetter();
         BookmarkBarUtils.setBookmarkBarVisibleForTesting(true);
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
@@ -368,9 +372,8 @@ public class TabbedRootUiCoordinatorTest {
                     AppRatingManagerFactory.setInstanceForTesting(null);
                     ThreadUtils.runOnUiThreadBlocking(
                             () -> {
-                                if (ProfileManager.isInitialized()) {
-                                    UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
-                                            .clearPref(Pref.APP_RATING_PROMPT_SHOWN);
+                                if (mProfile != null) {
+                                    UserPrefs.get(mProfile).clearPref(Pref.APP_RATING_PROMPT_SHOWN);
                                 }
                             });
                 });
@@ -407,6 +410,7 @@ public class TabbedRootUiCoordinatorTest {
         HistogramWatcher noRecordWatcher =
                 HistogramWatcher.newBuilder().expectNoRecords(OPTIONAL_PROMO_HISTOGRAM).build();
         mActivityTestRule.startFromLauncherAtNtp();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         CriteriaHelper.pollUiThread(
                 () -> mSegmentationCallback != null, "App Rating never asked for segmentation.");
 
@@ -497,17 +501,19 @@ public class TabbedRootUiCoordinatorTest {
     @Restriction({DeviceFormFactor.ONLY_TABLET})
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testToggleTabStripMetrics() {
+        registerVerticalTabsPrefsResetter();
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
         // Ensure we start with VT disabled.
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    ChromeSharedPreferences.getInstance()
-                            .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false);
-                    ChromeSharedPreferences.getInstance()
-                            .removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED_TIMESTAMP);
+                    ProfileSharedPreferences.getForProfileToken(
+                                    ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                            .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+                    UserPrefs.get(mProfile).clearPref(Pref.VERTICAL_TABS_ENABLED_TIMESTAMP);
                 });
 
         // 1. Toggle ON: HT -> VT.
@@ -515,11 +521,14 @@ public class TabbedRootUiCoordinatorTest {
 
         // Verify preference is set to true, and timestamp is stored.
         assertTrue(
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false));
+                ProfileSharedPreferences.getForProfileToken(
+                                ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                        .readBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false));
         long startTime =
-                ChromeSharedPreferences.getInstance()
-                        .readLong(ChromePreferenceKeys.VERTICAL_TABS_ENABLED_TIMESTAMP, 0);
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                UserPrefs.get(mProfile)
+                                        .getLong(Pref.VERTICAL_TABS_ENABLED_TIMESTAMP));
         assertTrue(startTime > 0);
 
         var histogramWatcher =
@@ -535,15 +544,149 @@ public class TabbedRootUiCoordinatorTest {
 
         // Verify preference is set to false, and timestamp is cleared.
         assertFalse(
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false));
+                ProfileSharedPreferences.getForProfileToken(
+                                ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                        .readBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false));
         assertEquals(
-                0,
-                ChromeSharedPreferences.getInstance()
-                        .readLong(ChromePreferenceKeys.VERTICAL_TABS_ENABLED_TIMESTAMP, 0));
+                0L,
+                (long)
+                        ThreadUtils.runOnUiThreadBlocking(
+                                () ->
+                                        UserPrefs.get(mProfile)
+                                                .getLong(Pref.VERTICAL_TABS_ENABLED_TIMESTAMP)));
 
         // Verify histogram was logged.
         histogramWatcher.assertExpected();
+    }
+
+    @Test
+    @MediumTest
+    @Restriction({DeviceFormFactor.ONLY_TABLET})
+    @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
+    public void testTabCountOnToggle_ToggleTabStrip() {
+        startWithVerticalTabsDisabledAndTwoTabs();
+        createTabGroupForActivityTab();
+        setThisWindowAsLastAccessed();
+        int tabCount = getRegularTabCount();
+        int tabGroupCount = getRegularTabGroupCount();
+
+        // Toggle ON: HT -> VT.
+        var enableWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabCountOnToggle.Enable", tabCount)
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Disable")
+                        .expectIntRecord(
+                                "Android.VerticalTabs.TabGroupCountOnToggle.Enable", tabGroupCount)
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Disable")
+                        .build();
+        ThreadUtils.runOnUiThreadBlocking(() -> mTabbedRootUiCoordinator.toggleTabStrip());
+        enableWatcher.assertExpected();
+
+        // Toggle OFF: VT -> HT.
+        var disableWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabCountOnToggle.Disable", tabCount)
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Enable")
+                        .expectIntRecord(
+                                "Android.VerticalTabs.TabGroupCountOnToggle.Disable", tabGroupCount)
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Enable")
+                        .build();
+        ThreadUtils.runOnUiThreadBlocking(() -> mTabbedRootUiCoordinator.toggleTabStrip());
+        disableWatcher.assertExpected();
+    }
+
+    @Test
+    @MediumTest
+    @Restriction({DeviceFormFactor.ONLY_TABLET})
+    @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
+    public void testTabCountOnToggle_PrefWrite() {
+        startWithVerticalTabsDisabledAndTwoTabs();
+        createTabGroupForActivityTab();
+        setThisWindowAsLastAccessed();
+        int tabCount = getRegularTabCount();
+        int tabGroupCount = getRegularTabGroupCount();
+
+        // Writing the preference directly, as the settings page does, also records.
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord("Android.VerticalTabs.TabCountOnToggle.Enable", tabCount)
+                        .expectIntRecord(
+                                "Android.VerticalTabs.TabGroupCountOnToggle.Enable", tabGroupCount)
+                        .build();
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> VerticalTabUtils.setVerticalTabsEnabled(mPage.getActivity(), true));
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    @MediumTest
+    @Restriction({DeviceFormFactor.ONLY_TABLET})
+    @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
+    public void testTabCountOnToggle_NotLastAccessedWindow() {
+        startWithVerticalTabsDisabledAndTwoTabs();
+        int currentInstanceId =
+                mPage.getActivity().getMultiInstanceMangerForTesting().getCurrentInstanceId();
+        MultiWindowUtils.setLastAccessedWindowIdForTesting(currentInstanceId + 1);
+
+        // Another window was used more recently, so this window should not record.
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Enable")
+                        .expectNoRecords("Android.VerticalTabs.TabCountOnToggle.Disable")
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Enable")
+                        .expectNoRecords("Android.VerticalTabs.TabGroupCountOnToggle.Disable")
+                        .build();
+        ThreadUtils.runOnUiThreadBlocking(() -> mTabbedRootUiCoordinator.toggleTabStrip());
+        histogramWatcher.assertExpected();
+    }
+
+    /** Starts the activity with Vertical Tabs disabled and two regular tabs open. */
+    private void startWithVerticalTabsDisabledAndTwoTabs() {
+        registerVerticalTabsPrefsResetter();
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+        mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
+        mTabbedRootUiCoordinator =
+                (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
+        mActivityTestRule.loadUrlInNewTab(ContentUrlConstants.ABOUT_BLANK_DISPLAY_URL);
+        CriteriaHelper.pollUiThread(() -> getRegularTabCount() == 2);
+    }
+
+    /** Marks the test activity's window as the most recently accessed Chrome window. */
+    private void setThisWindowAsLastAccessed() {
+        MultiWindowUtils.setLastAccessedWindowIdForTesting(
+                mPage.getActivity().getMultiInstanceMangerForTesting().getCurrentInstanceId());
+    }
+
+    private int getRegularTabCount() {
+        return ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mPage.getActivity()
+                                .getTabModelSelector()
+                                .getModel(/* incognito= */ false)
+                                .getCount());
+    }
+
+    /** Puts the activity's current tab into its own tab group. */
+    private void createTabGroupForActivityTab() {
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    ChromeTabbedActivity activity = mPage.getActivity();
+                    activity.getTabModelSelector()
+                            .getModel(/* incognito= */ false)
+                            .createSingleTabGroup(activity.getActivityTab());
+                });
+        CriteriaHelper.pollUiThread(() -> getRegularTabGroupCount() == 1);
+    }
+
+    private int getRegularTabGroupCount() {
+        return ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mPage.getActivity()
+                                .getTabModelSelector()
+                                .getModel(/* incognito= */ false)
+                                .getTabGroupCount());
     }
 
     @Test
@@ -576,7 +719,7 @@ public class TabbedRootUiCoordinatorTest {
     private void startWithVerticalTabsAndGlic(boolean isSidePanelFormFactor) {
         GlicEnabling.setEnabledForTesting(true);
         GlicUtils.setIsSidePanelFormFactorForTesting(isSidePanelFormFactor);
-        VerticalTabUtils.setVerticalTabsEnabled(true);
+        VerticalTabUtils.setVerticalTabsEnabled(ContextUtils.getApplicationContext(), true);
         ResettersForTesting.register(VerticalTabUtils::resetSharedPrefsForTesting);
 
         mPage = mActivityTestRule.startOnBlankPage();
@@ -601,8 +744,8 @@ public class TabbedRootUiCoordinatorTest {
         UmaSessionStatsJni.setInstanceForTesting(mUmaSessionStatsJniMock);
 
         // Ensure we start with VT disabled.
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
 
         // Start activity. This will trigger onFinishNativeInitialization.
         mPage = mActivityTestRule.startOnBlankPage();
@@ -642,8 +785,8 @@ public class TabbedRootUiCoordinatorTest {
     @Restriction({DeviceFormFactor.ONLY_TABLET})
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testCanActivateTabLayoutToggleMenu_SwitchingInProgress() {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
 
         mPage = mActivityTestRule.startOnBlankPage();
         mTabbedRootUiCoordinator =
@@ -689,8 +832,8 @@ public class TabbedRootUiCoordinatorTest {
     @Restriction({DeviceFormFactor.ONLY_TABLET})
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testCanActivateTabLayoutToggleMenu_NonForegroundActivity() {
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
 
         mPage = mActivityTestRule.startOnBlankPage();
         mTabbedRootUiCoordinator =
@@ -732,9 +875,10 @@ public class TabbedRootUiCoordinatorTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_VERTICAL_TABS)
     public void testToggleVerticalTabs_ShowsTabList() throws TimeoutException {
         registerVerticalTabsPrefsResetter();
-        ChromeSharedPreferences.getInstance()
-                .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, false);
+        ProfileSharedPreferences.getForProfileToken(ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                .writeBoolean(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED, false);
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
         ChromeTabbedActivity activity = mActivityTestRule.getActivity();
@@ -783,6 +927,7 @@ public class TabbedRootUiCoordinatorTest {
     public void testBookmarkBarMenuAction_StateChanges() {
         registerBookmarkBarPrefsResetter();
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
@@ -960,6 +1105,7 @@ public class TabbedRootUiCoordinatorTest {
     public void testBookmarkBarToggleKeyboardShortcut_V1() {
         registerBookmarkBarPrefsResetter();
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
@@ -1001,6 +1147,7 @@ public class TabbedRootUiCoordinatorTest {
     public void testBookmarkBarToggleKeyboardShortcut_V2() {
         registerBookmarkBarPrefsResetter();
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
@@ -1071,6 +1218,7 @@ public class TabbedRootUiCoordinatorTest {
     public void testBookmarkBarVisibility_OnlyShowOnNtp() {
         registerBookmarkBarPrefsResetter();
         mPage = mActivityTestRule.startOnBlankPage();
+        mProfile = mActivityTestRule.getProfile(/* incognito= */ false);
         mTabbedRootUiCoordinator =
                 (TabbedRootUiCoordinator) mPage.getActivity().getRootUiCoordinatorForTesting();
 
@@ -1178,13 +1326,19 @@ public class TabbedRootUiCoordinatorTest {
                 .getEntryPointDisplayReason(any(), eq(url));
     }
 
-    private static void registerVerticalTabsPrefsResetter() {
+    private void registerVerticalTabsPrefsResetter() {
         ResettersForTesting.register(
                 () -> {
-                    ChromeSharedPreferences.getInstance()
-                            .removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED);
-                    ChromeSharedPreferences.getInstance()
-                            .removeKey(ChromePreferenceKeys.VERTICAL_TABS_ENABLED_TIMESTAMP);
+                    ProfileSharedPreferences.getForProfileToken(
+                                    ProfileTokenProvider.DEFAULT_PROFILE_TOKEN)
+                            .removeKey(ProfilePreferenceKeys.VERTICAL_TABS_ENABLED);
+                    ThreadUtils.runOnUiThreadBlocking(
+                            () -> {
+                                if (mProfile != null) {
+                                    UserPrefs.get(mProfile)
+                                            .clearPref(Pref.VERTICAL_TABS_ENABLED_TIMESTAMP);
+                                }
+                            });
                 });
     }
 

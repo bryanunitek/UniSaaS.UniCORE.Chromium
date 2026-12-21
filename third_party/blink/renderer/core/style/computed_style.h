@@ -1425,16 +1425,16 @@ class ComputedStyle final : public ComputedStyleBase {
            BorderBottomWidth() == o.BorderBottomWidth();
   }
 
-  int BorderBlockEndWidth() const {
+  [[nodiscard]] int BorderBlockEndWidth() const {
     return PhysicalBorderWidthToLogical().BlockEnd();
   }
-  int BorderBlockStartWidth() const {
+  [[nodiscard]] int BorderBlockStartWidth() const {
     return PhysicalBorderWidthToLogical().BlockStart();
   }
-  int BorderInlineEndWidth() const {
+  [[nodiscard]] int BorderInlineEndWidth() const {
     return PhysicalBorderWidthToLogical().InlineEnd();
   }
-  int BorderInlineStartWidth() const {
+  [[nodiscard]] int BorderInlineStartWidth() const {
     return PhysicalBorderWidthToLogical().InlineStart();
   }
 
@@ -2234,16 +2234,21 @@ class ComputedStyle final : public ComputedStyleBase {
   }
 
   // Returns |true| if filter should be considered to have non-initial value
-  // for the purposes of containing blocks.
+  // for the purposes of containing blocks. A current filter animation counts,
+  // since it acts as if will-change: filter is set.
   bool HasNonInitialFilter() const {
-    return HasFilter() || HasWillChangeProperty(CSSPropertyID::kFilter);
+    return HasFilter() || HasWillChangeProperty(CSSPropertyID::kFilter) ||
+           (RuntimeEnabledFeatures::AnimationImpliesWillChangeEnabled() &&
+            HasCurrentFilterAnimation());
   }
 
   // Returns |true| if backdrop-filter should be considered to have non-initial
   // value for the purposes of containing blocks.
   bool HasNonInitialBackdropFilter() const {
     return HasBackdropFilter() ||
-           HasWillChangeProperty(CSSPropertyID::kBackdropFilter);
+           HasWillChangeProperty(CSSPropertyID::kBackdropFilter) ||
+           (RuntimeEnabledFeatures::AnimationImpliesWillChangeEnabled() &&
+            HasCurrentBackdropFilterAnimation());
   }
 
   // Returns |true| if opacity should be considered to have non-initial value
@@ -2641,7 +2646,7 @@ class ComputedStyle final : public ComputedStyleBase {
   // Returns true if the element is rendered in the top layer. That is the case
   // when the overlay property computes to 'auto', or when the element is a
   // ::backdrop pseudo.
-  bool IsRenderedInTopLayer(const Element& element) const;
+  CORE_EXPORT bool IsRenderedInTopLayer(const Element& element) const;
 
   static mojom::blink::ColorScheme UsedColorScheme(bool is_dark_color_scheme) {
     return is_dark_color_scheme ? mojom::blink::ColorScheme::kDark

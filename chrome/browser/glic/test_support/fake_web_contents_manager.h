@@ -10,7 +10,7 @@
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/glic/glic_enums.h"
-#include "chrome/browser/glic/host/glic_web_client_manager.h"
+#include "chrome/browser/glic/host/glic_guest_contents_manager.h"
 #include "chrome/browser/glic/host/glic_web_contents_manager.h"
 #include "content/public/browser/visibility.h"
 
@@ -40,12 +40,9 @@ class FakeWebContentsManager : public GlicWebContentsManager {
   content::WebContents* overlay_contents() const override;
   content::WebContents* guest_contents() const override;
   std::optional<GuestState> GetGuestState() const override;
-  void OnActuatingChanged(bool actuating) override;
-  void OnAwaitingResponseChanged(bool awaiting_response) override;
-  void OnTaskTabsVisibilityChanged(bool has_visible_tab) override;
   base::CallbackListSubscription RegisterWebContentsChangedCallback(
       WebContentsChangedCallback callback) override;
-  GlicWebClientManager& web_client_manager() override;
+  GlicGuestContentsManager& guest_contents_manager() override;
   bool ShouldReloadOnShow() const override;
   bool IsCrashed() const override;
   void SetErrorCallback(base::RepeatingClosure callback) override;
@@ -63,18 +60,12 @@ class FakeWebContentsManager : public GlicWebContentsManager {
   }
   Host* host() const { return host_; }
   content::Visibility visibility() const { return visibility_; }
-  bool is_actuating() const { return is_actuating_; }
-  bool is_awaiting_response() const { return is_awaiting_response_; }
-  bool has_visible_task_tabs() const { return has_visible_task_tabs_; }
 
  private:
-  GlicWebClientManager web_client_manager_;
+  GlicGuestContentsManager guest_manager_;
   raw_ptr<content::WebContents> web_contents_ = nullptr;
   raw_ptr<Host> host_ = nullptr;
   content::Visibility visibility_ = content::Visibility::HIDDEN;
-  bool is_actuating_ = false;
-  bool is_awaiting_response_ = false;
-  bool has_visible_task_tabs_ = false;
   bool should_reload_on_show_ = false;
   std::optional<GuestState> guest_state_;
   base::RepeatingClosure error_callback_;

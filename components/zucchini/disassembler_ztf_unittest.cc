@@ -8,14 +8,19 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "components/zucchini/buffer_view.h"
+#include "components/zucchini/disassembler.h"
 #include "components/zucchini/element_detection.h"
+#include "components/zucchini/image_utils.h"
+#include "components/zucchini/type_ztf.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace zucchini {
@@ -143,8 +148,8 @@ size_t CountDistinct(const std::vector<T>& v) {
 }  // namespace
 
 TEST(ZtfTranslatorTest, Translate) {
-  ztf::dim_t kMaxVal = INT16_MAX;
-  ztf::dim_t kMinVal = INT16_MIN;
+  constexpr ztf::dim_t kMaxVal = INT16_MAX;
+  constexpr ztf::dim_t kMinVal = INT16_MIN;
 
   const std::vector<uint8_t> text(StrToData(kOutOfBoundsText));
   ConstBufferView image(text.data(), text.size());
@@ -239,11 +244,11 @@ TEST(DisassemblerZtfTest, ReferenceGroups) {
   constexpr size_t kNumTypes = DisassemblerZtf::kNumTypes;
   EXPECT_EQ(kNumTypes, type_list.size());
   EXPECT_EQ(kNumTypes, CountDistinct(type_list));
-  EXPECT_TRUE(std::is_sorted(type_list.begin(), type_list.end()));
+  EXPECT_TRUE(std::ranges::is_sorted(type_list));
 
   // Check that ReferenceType elements are grouped by ReferencePool. Note that
   // repeats can occur, and pools can be skipped.
-  EXPECT_TRUE(std::is_sorted(pool_list.begin(), pool_list.end()));
+  EXPECT_TRUE(std::ranges::is_sorted(pool_list));
 }
 
 TEST(DisassemblerZtfTest, BadMagic) {

@@ -167,6 +167,21 @@ class AssistantAIMCoordinatorTest : public PlatformTest {
     PlatformTest::TearDown();
   }
 
+  // Expects `closeAssistantWithReason:` with `reason`, verifying that
+  // `url_loader` has not loaded any tab yet before simulating synchronous
+  // coordinator teardown.
+  void ExpectCloseAssistantWithSynchronousTeardown(
+      AssistantAimDismissalReason reason,
+      FakeUrlLoadingBrowserAgent* url_loader) {
+    OCMExpect([mock_scene_handler_ closeAssistantWithReason:reason])
+        .andDo(^(NSInvocation* invocation) {
+          EXPECT_EQ(url_loader->load_current_tab_call_count, 0);
+          EXPECT_EQ(url_loader->load_new_tab_call_count, 0);
+          [coordinator_ stopWithDismissalReason:reason];
+          coordinator_ = nil;
+        });
+  }
+
  protected:
   web::WebTaskEnvironment task_environment_;
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
@@ -187,7 +202,7 @@ TEST_F(AssistantAIMCoordinatorTest, ActivityReporting_SetVisible) {
   // setVisible:NO should report inactive even if _viewController is nil.
   OCMExpect([mockInstance reportInactive]);
   [coordinator_ setVisible:NO];
-  [mockInstance verify];
+  EXPECT_OCMOCK_VERIFY(mockInstance);
 
   // Set up _viewController using KVC.
   id mockViewController = OCMClassMock([AssistantAIMViewController class]);
@@ -196,7 +211,7 @@ TEST_F(AssistantAIMCoordinatorTest, ActivityReporting_SetVisible) {
   // setVisible:YES should report active when _viewController is non-nil.
   OCMExpect([mockInstance reportActive]);
   [coordinator_ setVisible:YES];
-  [mockInstance verify];
+  EXPECT_OCMOCK_VERIFY(mockInstance);
 
   [coordinator_ setValue:nil forKey:@"activityReporter"];
   [mockInstance stopMocking];
@@ -216,25 +231,25 @@ TEST_F(AssistantAIMCoordinatorTest, MetricsReporting_VisibilityAndDetent) {
       [mock_recorder recordDetentChanged:AssistantContainerDetent::kMinimized]);
   OCMExpect([mock_recorder recordVisibilityChanged:YES]);
   [coordinator_ setVisible:YES inMinimizedState:YES];
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
 
   OCMExpect(
       [mock_recorder recordDetentChanged:AssistantContainerDetent::kLarge]);
   [static_cast<id<AssistantContainerDelegate>>(coordinator_)
       assistantContainer:nil
          didChangeDetent:AssistantContainerDetent::kLarge];
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
 
   OCMExpect([mock_recorder recordVisibilityChanged:NO]);
   [coordinator_ setVisible:NO];
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
 
   OCMExpect([mock_recorder
       recordSessionEndedWithDismissalReason:AssistantAimDismissalReason::
                                                 kUnknown
                                      detent:AssistantContainerDetent::kLarge]);
   [coordinator_ stop];
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
 }
 
 // Tests that `stop` forwards a non-large (`kMedium`) detent to
@@ -254,7 +269,7 @@ TEST_F(AssistantAIMCoordinatorTest, MetricsReporting_StopForwardsMediumDetent) {
                                                 kUnknown
                                      detent:AssistantContainerDetent::kMedium]);
   [coordinator_ stop];
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
   [mock_recorder stopMocking];
 }
 
@@ -265,14 +280,6 @@ TEST_F(AssistantAIMCoordinatorTest,
   [coordinator_ setValue:mock_view_controller forKey:@"viewController"];
   id mock_recorder = OCMClassMock([AssistantAIMMetricsRecorder class]);
   [coordinator_ setValue:mock_recorder forKey:@"metricsRecorder"];
-
-  // Set a non-default detent so the close dismissal verifies `_currentDetent`
-  // forwarding.
-  OCMExpect(
-      [mock_recorder recordDetentChanged:AssistantContainerDetent::kLarge]);
-  [static_cast<id<AssistantContainerDelegate>>(coordinator_)
-      assistantContainer:nil
-         didChangeDetent:AssistantContainerDetent::kLarge];
 
   // Expect the container dismissal to be triggered.
   // We want to capture the completion block passed to it.
@@ -289,9 +296,9 @@ TEST_F(AssistantAIMCoordinatorTest,
   [static_cast<id<AssistantAIMViewControllerDelegate>>(coordinator_)
       assistantAIMViewControllerDidTapClose:mock_view_controller];
 
-  [mock_recorder verify];
-  [mock_container_handler_ verify];
-  [mock_snackbar_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
+  EXPECT_OCMOCK_VERIFY(mock_snackbar_handler_);
 
   // Now, the snackbar should be shown when the completion block is executed.
   __block SnackbarMessage* captured_message = nil;
@@ -304,17 +311,16 @@ TEST_F(AssistantAIMCoordinatorTest,
   ASSERT_NE(nil, dismissal_completion);
   dismissal_completion();
 
-  [mock_snackbar_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_snackbar_handler_);
   ASSERT_NE(nil, captured_message);
   ASSERT_NE(nil, captured_message.completionHandler);
 
   OCMExpect([mock_recorder recordClosedSnackbarResolvedWithUndo:NO]);
-  OCMExpect([mock_recorder
-      recordSessionEndedWithDismissalReason:AssistantAimDismissalReason::
-                                                kCloseButton
-                                     detent:AssistantContainerDetent::kLarge]);
+  OCMExpect([mock_scene_handler_
+      closeAssistantWithReason:AssistantAimDismissalReason::kCloseButton]);
   captured_message.completionHandler(YES);
-  [mock_recorder verify];
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler_);
 }
 
 // Tests that the captive portal login page requested from the coordinator's
@@ -621,11 +627,13 @@ TEST_F(AssistantAIMCoordinatorTest,
       [[FakeAssistantContainerCommands alloc] init];
   [coordinator_ setValue:fake_container_handler forKey:@"containerHandler"];
 
-  OCMExpect([mock_scene_handler_ closeAssistant]);
+  ExpectCloseAssistantWithSynchronousTeardown(
+      AssistantAimDismissalReason::kSheetMenuLinkClick, url_loader);
 
   [static_cast<id<AssistantAIMViewControllerDelegate>>(coordinator_)
       assistantAIMViewControllerDidTapMyActivity:nil];
 
+  EXPECT_EQ(url_loader->load_current_tab_call_count, 1);
   EXPECT_EQ(GURL(kMyActivityURL), url_loader->last_params.web_params.url);
   EXPECT_EQ(ui::mojom::WindowOpenDisposition::kCurrentTab,
             url_loader->last_params.disposition);
@@ -654,11 +662,13 @@ TEST_F(AssistantAIMCoordinatorTest,
       [[FakeAssistantContainerCommands alloc] init];
   [coordinator_ setValue:fake_container_handler forKey:@"containerHandler"];
 
-  OCMExpect([mock_scene_handler_ closeAssistant]);
+  ExpectCloseAssistantWithSynchronousTeardown(
+      AssistantAimDismissalReason::kSheetMenuLinkClick, url_loader);
 
   [static_cast<id<AssistantAIMViewControllerDelegate>>(coordinator_)
       assistantAIMViewControllerDidTapHelp:nil];
 
+  EXPECT_EQ(url_loader->load_current_tab_call_count, 1);
   EXPECT_EQ(GURL(kAssistantAIMHelpCenterURL),
             url_loader->last_params.web_params.url);
   EXPECT_EQ(ui::mojom::WindowOpenDisposition::kCurrentTab,
@@ -689,15 +699,55 @@ TEST_F(AssistantAIMCoordinatorTest,
       [[FakeAssistantContainerCommands alloc] init];
   [coordinator_ setValue:fake_container_handler forKey:@"containerHandler"];
 
-  OCMExpect([mock_scene_handler_ closeAssistant]);
+  ExpectCloseAssistantWithSynchronousTeardown(
+      AssistantAimDismissalReason::kSheetMenuLinkClick, url_loader);
 
   [coordinator_ didTapTabSharingConsentLearnMore];
 
+  EXPECT_EQ(url_loader->load_new_tab_call_count, 1);
   EXPECT_EQ(GURL(kAssistantAIMHelpCenterURL),
             url_loader->last_params.web_params.url);
   EXPECT_EQ(ui::mojom::WindowOpenDisposition::kNewForegroundTab,
             url_loader->last_params.disposition);
   EXPECT_FALSE(fake_container_handler.lastAnimatedDetent.has_value());
   EXPECT_FALSE(agent->IsSessionActive());
+  EXPECT_OCMOCK_VERIFY(mock_scene_handler_);
+}
+
+// Tests that `stopWithDismissalReason:` forwards the explicit reason along with
+// the current detent to `AssistantAIMMetricsRecorder`.
+TEST_F(AssistantAIMCoordinatorTest, StopForwardsDismissalReasonAndDetent) {
+  id mock_recorder = OCMClassMock([AssistantAIMMetricsRecorder class]);
+  [coordinator_ setValue:mock_recorder forKey:@"metricsRecorder"];
+
+  OCMExpect(
+      [mock_recorder recordDetentChanged:AssistantContainerDetent::kMedium]);
+  [static_cast<id<AssistantContainerDelegate>>(coordinator_)
+      assistantContainer:nil
+         didChangeDetent:AssistantContainerDetent::kMedium];
+
+  OCMExpect([mock_recorder
+      recordSessionEndedWithDismissalReason:AssistantAimDismissalReason::
+                                                kNewSessionStarted
+                                     detent:AssistantContainerDetent::kMedium]);
+  [coordinator_
+      stopWithDismissalReason:AssistantAimDismissalReason::kNewSessionStarted];
+
+  EXPECT_OCMOCK_VERIFY(mock_recorder);
+  [mock_recorder stopMocking];
+}
+
+// Tests that `assistantContainer:didDisappearAnimated:` closes the assistant
+// with `kContainerDismissalRequest` when not hiding or stopping.
+TEST_F(AssistantAIMCoordinatorTest,
+       ContainerDidDisappear_ClosesAssistantWithContainerDismissalRequest) {
+  OCMExpect([mock_scene_handler_
+      closeAssistantWithReason:AssistantAimDismissalReason::
+                                   kContainerDismissalRequest]);
+
+  [static_cast<id<AssistantContainerDelegate>>(coordinator_)
+        assistantContainer:nil
+      didDisappearAnimated:YES];
+
   EXPECT_OCMOCK_VERIFY(mock_scene_handler_);
 }

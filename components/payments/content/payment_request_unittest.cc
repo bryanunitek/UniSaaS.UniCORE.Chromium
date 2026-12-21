@@ -11,14 +11,20 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/language_tag.h"
+#include "base/memory/self_deleting.h"
+#include "base/memory/weak_ptr.h"
 #include "base/notreached.h"
 #include "base/test/bind.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
 #include "components/autofill/core/browser/data_manager/test_personal_data_manager.h"
 #include "components/payments/content/mock_content_payment_request_delegate.h"
 #include "components/payments/content/payment_request_display_manager.h"
+#include "components/payments/content/payment_request_spec.h"
+#include "components/payments/content/payment_request_state.h"
+#include "components/payments/content/test_payment_app.h"
 #include "components/payments/core/error_strings.h"
 #include "components/payments/core/features.h"
 #include "components/payments/core/payment_prefs.h"
@@ -36,8 +42,11 @@
 #include "net/http/http_response_headers.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/features_generated.h"
 #include "third_party/blink/public/mojom/payments/payment_request.mojom-test-utils.h"
 #include "third_party/blink/public/mojom/payments/payment_request.mojom.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace payments {
 namespace {
@@ -77,6 +86,28 @@ class PaymentRequestTestBase : public content::RenderViewHostTestHarness {
     return delegate;
   }
 
+  // Returns a "secure-payment-confirmation" method that passes validation.
+  static mojom::PaymentMethodDataPtr CreateValidSpcMethodData() {
+    auto spc_method = mojom::PaymentMethodData::New();
+    spc_method->supported_method = "secure-payment-confirmation";
+    spc_method->stringified_data = "{}";
+    spc_method->secure_payment_confirmation =
+        mojom::SecurePaymentConfirmationRequest::New();
+    spc_method->secure_payment_confirmation->credential_ids.push_back(
+        {1, 2, 3, 4});
+    spc_method->secure_payment_confirmation->challenge = {1, 2, 3, 4};
+    spc_method->secure_payment_confirmation->rp_id = "rp.id";
+    spc_method->secure_payment_confirmation->instrument =
+        blink::mojom::PaymentCredentialInstrument::New();
+    spc_method->secure_payment_confirmation->instrument->display_name =
+        "Instrument";
+    spc_method->secure_payment_confirmation->instrument->icon =
+        GURL("https://a.com/icon.png");
+    spc_method->secure_payment_confirmation->payee_origin =
+        url::Origin::Create(GURL("https://merchant.example"));
+    return spc_method;
+  }
+
   mojom::PaymentDetailsPtr CreateDummyDetails() {
     auto details = mojom::PaymentDetails::New();
     details->id = "12345";
@@ -86,6 +117,18 @@ class PaymentRequestTestBase : public content::RenderViewHostTestHarness {
     details->total->amount->currency = "USD";
     details->total->amount->value = "1.00";
     return details;
+  }
+
+  void FinishAppDiscovery(PaymentRequestState* state,
+                          const std::string& method) {
+    ASSERT_TRUE(state);
+    // Register two apps so the single-app skip-UI optimization is not
+    // triggered and PaymentRequest transitions cleanly into Showing.
+    state->OnPaymentAppCreated(std::make_unique<TestPaymentApp>(method));
+    state->OnPaymentAppCreated(std::make_unique<TestPaymentApp>(method));
+    while (!state->is_get_all_apps_finished()) {
+      state->OnDoneCreatingPaymentApps();
+    }
   }
 
   const GURL page_url_{"https://a.com"};
@@ -114,25 +157,12 @@ class PaymentRequestValidationTest : public PaymentRequestTestBase,
   bool IsSecurePaymentConfirmationEnabled() const { return GetParam(); }
 
   mojom::PaymentMethodDataPtr CreateSpcMethodData() {
+    if (IsSecurePaymentConfirmationEnabled()) {
+      return CreateValidSpcMethodData();
+    }
     auto spc_method = mojom::PaymentMethodData::New();
     spc_method->supported_method = "secure-payment-confirmation";
     spc_method->stringified_data = "{}";
-    if (IsSecurePaymentConfirmationEnabled()) {
-      spc_method->secure_payment_confirmation =
-          mojom::SecurePaymentConfirmationRequest::New();
-      spc_method->secure_payment_confirmation->credential_ids.push_back(
-          {1, 2, 3, 4});
-      spc_method->secure_payment_confirmation->challenge = {1, 2, 3, 4};
-      spc_method->secure_payment_confirmation->rp_id = "rp.id";
-      spc_method->secure_payment_confirmation->instrument =
-          blink::mojom::PaymentCredentialInstrument::New();
-      spc_method->secure_payment_confirmation->instrument->display_name =
-          "Instrument";
-      spc_method->secure_payment_confirmation->instrument->icon =
-          GURL("https://a.com/icon.png");
-      spc_method->secure_payment_confirmation->payee_origin =
-          url::Origin::Create(GURL("https://merchant.example"));
-    }
     return spc_method;
   }
 
@@ -385,12 +415,18 @@ class MockObserverForTest : public PaymentRequest::ObserverForTest {
   void OnPayCalled() override {}
   void OnAbortCalled() override {}
   void OnInternalError() override {}
+  void OnPaymentRequestStateInitDone(PaymentRequestState* state) override {
+    state_ = state->AsWeakPtr();
+  }
+
+  base::WeakPtr<PaymentRequestState> state() { return state_; }
 
   base::WeakPtr<MockObserverForTest> GetWeakPtr() {
     return weak_ptr_factory_.GetWeakPtr();
   }
 
  private:
+  base::WeakPtr<PaymentRequestState> state_;
   base::WeakPtrFactory<MockObserverForTest> weak_ptr_factory_{this};
 };
 
@@ -468,6 +504,14 @@ class MockPaymentRequestClient
               (override));
   MOCK_METHOD(void, OnComplete, (), (override));
   MOCK_METHOD(void, OnAbort, (bool aborted_successfully), (override));
+  MOCK_METHOD(void,
+              OnCanMakePayment,
+              (mojom::CanMakePaymentQueryResult result),
+              (override));
+  MOCK_METHOD(void,
+              OnHasEnrolledInstrument,
+              (mojom::HasEnrolledInstrumentQueryResult result),
+              (override));
 };
 
 // Tests that OnPaymentResponseAvailable handles synchronous teardown of the
@@ -517,8 +561,10 @@ INSTANTIATE_TEST_SUITE_P(All, PaymentRequestValidationTest, testing::Bool());
 class PaymentRequestLifecycleTest : public PaymentRequestTestBase {
  protected:
   PaymentRequest* CreatePaymentRequest() {
-    return base::MakeSelfDeleting<PaymentRequest>(
+    PaymentRequest* request = base::MakeSelfDeleting<PaymentRequest>(
         CreateMockDelegate(), payment_request_.BindNewPipeAndPassReceiver());
+    request->set_observer_for_test(observer_.GetWeakPtr());
+    return request;
   }
 
   void Init() {
@@ -544,11 +590,19 @@ class PaymentRequestLifecycleTest : public PaymentRequestTestBase {
                            /*had_user_activation=*/true);
   }
 
+  void FinishAppDiscovery() {
+    ASSERT_TRUE(FlushAndIsConnected());
+    PaymentRequestTestBase::FinishAppDiscovery(observer_.state().get(),
+                                               "https://example.test/pay");
+    ASSERT_TRUE(FlushAndIsConnected());
+  }
+
   bool FlushAndIsConnected() {
     payment_request_.FlushForTesting();
     return payment_request_.is_connected();
   }
 
+  testing::NiceMock<MockObserverForTest> observer_;
   mojo::Remote<mojom::PaymentRequest> payment_request_;
   std::vector<mojo::PendingReceiver<mojom::PaymentRequestClient>>
       client_receivers_;
@@ -557,14 +611,12 @@ class PaymentRequestLifecycleTest : public PaymentRequestTestBase {
 // Positive control for the tests below, which rely on show() alone keeping the
 // connection open while the payment apps are still being looked up.
 TEST_F(PaymentRequestLifecycleTest, InitThenShowStaysConnected) {
-  PaymentRequest* request = CreatePaymentRequest();
+  CreatePaymentRequest();
   Init();
   ASSERT_TRUE(FlushAndIsConnected());
-  EXPECT_FALSE(request->skipped_payment_request_ui());
 
   Show();
   ASSERT_TRUE(FlushAndIsConnected());
-  EXPECT_FALSE(request->skipped_payment_request_ui());
 }
 
 TEST_F(PaymentRequestLifecycleTest, InitTwiceDisconnects) {
@@ -730,16 +782,221 @@ TEST_F(PaymentRequestLifecycleTest,
                        JourneyLogger::Event2::kInitiatedInCrossSiteIframe));
 }
 
+TEST_F(PaymentRequestLifecycleTest, ShowWithoutInitDoesNotRecordShowCalled) {
+  base::HistogramTester histogram_tester;
+  CreatePaymentRequest();
+  Show();
+  EXPECT_FALSE(FlushAndIsConnected());
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 0);
+}
+
+TEST_F(PaymentRequestLifecycleTest, ShowTwiceRecordsShowCalledOnce) {
+  base::HistogramTester histogram_tester;
+  CreatePaymentRequest();
+  Init();
+  Show();
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  Show();
+  EXPECT_FALSE(FlushAndIsConnected());
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 1);
+}
+
+TEST_F(PaymentRequestLifecycleTest,
+       ShowWhileAnotherUiShowingRecordsShowCalled) {
+  base::HistogramTester histogram_tester;
+  auto other_delegate = CreateMockDelegate();
+  std::unique_ptr<PaymentRequestDisplayManager::DisplayHandle> other_ui =
+      display_manager_.TryShow(other_delegate->GetContentWeakPtr());
+  ASSERT_TRUE(other_ui);
+
+  CreatePaymentRequest();
+  testing::NiceMock<MockPaymentRequestClient> client;
+  mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
+  EXPECT_CALL(client, OnError(mojom::PaymentErrorReason::ALREADY_SHOWING,
+                              errors::kAnotherUiShowing))
+      .Times(1);
+  InitWithClient(client_receiver.BindNewPipeAndPassRemote());
+
+  Show();
+  EXPECT_FALSE(FlushAndIsConnected());
+  client_receiver.FlushForTesting();
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 1);
+}
+
+TEST_F(PaymentRequestLifecycleTest, AllowedActivationlessShowIsRecorded) {
+  base::HistogramTester histogram_tester;
+  PaymentRequest* first_request = CreatePaymentRequest();
+  Init();
+
+  payment_request_->Show(/*wait_for_updated_details=*/false,
+                         /*had_user_activation=*/false);
+  ASSERT_TRUE(FlushAndIsConnected());
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 1);
+
+  first_request->OnUserCancelled();
+  ASSERT_FALSE(FlushAndIsConnected());
+
+  payment_request_.reset();
+  CreatePaymentRequest();
+  testing::NiceMock<MockPaymentRequestClient> client;
+  mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
+  EXPECT_CALL(client,
+              OnError(mojom::PaymentErrorReason::USER_ACTIVATION_REQUIRED,
+                      errors::kCannotShowWithoutUserActivation))
+      .Times(1);
+  InitWithClient(client_receiver.BindNewPipeAndPassRemote());
+
+  payment_request_->Show(/*wait_for_updated_details=*/false,
+                         /*had_user_activation=*/false);
+  EXPECT_FALSE(FlushAndIsConnected());
+  client_receiver.FlushForTesting();
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 2);
+}
+
+// A show() without user activation that is rejected for being in a background
+// tab still uses up the tab's only activationless show.
+TEST_F(PaymentRequestLifecycleTest,
+       ActivationlessShowRejectedInBackgroundTabIsRecorded) {
+  base::HistogramTester histogram_tester;
+  auto background_delegate = CreateMockDelegate();
+  ON_CALL(*background_delegate, IsBrowserWindowActive())
+      .WillByDefault(testing::Return(false));
+  base::MakeSelfDeleting<PaymentRequest>(
+      std::move(background_delegate),
+      payment_request_.BindNewPipeAndPassReceiver());
+  testing::NiceMock<MockPaymentRequestClient> background_client;
+  mojo::Receiver<mojom::PaymentRequestClient> background_client_receiver{
+      &background_client};
+  EXPECT_CALL(background_client, OnError(mojom::PaymentErrorReason::USER_CANCEL,
+                                         errors::kCannotShowInBackgroundTab))
+      .Times(1);
+  InitWithClient(background_client_receiver.BindNewPipeAndPassRemote());
+
+  payment_request_->Show(/*wait_for_updated_details=*/false,
+                         /*had_user_activation=*/false);
+  ASSERT_FALSE(FlushAndIsConnected());
+  background_client_receiver.FlushForTesting();
+
+  payment_request_.reset();
+  CreatePaymentRequest();
+  testing::NiceMock<MockPaymentRequestClient> client;
+  mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
+  EXPECT_CALL(client,
+              OnError(mojom::PaymentErrorReason::USER_ACTIVATION_REQUIRED,
+                      errors::kCannotShowWithoutUserActivation))
+      .Times(1);
+  InitWithClient(client_receiver.BindNewPipeAndPassRemote());
+
+  payment_request_->Show(/*wait_for_updated_details=*/false,
+                         /*had_user_activation=*/false);
+  EXPECT_FALSE(FlushAndIsConnected());
+  client_receiver.FlushForTesting();
+  histogram_tester.ExpectBucketCount(
+      "PaymentRequest.CheckoutFunnel",
+      JourneyLogger::CheckoutFunnelStep::kShowCalled, 2);
+}
+
+// Ensures that PaymentRequest stays connected when UpdateWith() is called after
+// Complete() with kPaymentRequestRejectPostCompleteCalls disabled.
+TEST_F(PaymentRequestLifecycleTest, UpdateWithAfterCompleteStaysConnected) {
+  base::test::ScopedFeatureList scoped_features;
+  scoped_features.InitAndDisableFeature(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+
+  CreatePaymentRequest();
+  Init();
+  Show();
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  auto updated_details = mojom::PaymentDetails::New();
+  updated_details->total = mojom::PaymentItem::New();
+  updated_details->total->label = "Total";
+  updated_details->total->amount = mojom::PaymentCurrencyAmount::New();
+  updated_details->total->amount->currency = "USD";
+  updated_details->total->amount->value = "2.00";
+  payment_request_->UpdateWith(std::move(updated_details));
+  EXPECT_TRUE(FlushAndIsConnected());
+}
+
+TEST_F(PaymentRequestLifecycleTest, InitAfterCompleteDisconnects) {
+  base::test::ScopedFeatureList scoped_features(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+  CreatePaymentRequest();
+  Init();
+  Show();
+  FinishAppDiscovery();
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  Init();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
+TEST_F(PaymentRequestLifecycleTest, ShowAfterCompleteDisconnects) {
+  base::test::ScopedFeatureList scoped_features(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+  CreatePaymentRequest();
+  Init();
+  Show();
+  FinishAppDiscovery();
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  Show();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
+TEST_F(PaymentRequestLifecycleTest, LateAppDiscoveryAfterCompleteIsIgnored) {
+  base::test::ScopedFeatureList scoped_features(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+  CreatePaymentRequest();
+  Init();
+  Show();
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  FinishAppDiscovery();
+  payment_request_->CanMakePayment();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
 struct MojoCallCase {
   const char* name;
   void (*invoke)(mojom::PaymentRequest*);
 };
 
-class PaymentRequestEarlyCallTest
+// Parameterized lifecycle tests for PaymentRequest methods that are only valid
+// after Show() (e.g., UpdateWith, Retry).
+class PaymentRequestCallsRequiringShowTest
     : public PaymentRequestLifecycleTest,
-      public testing::WithParamInterface<MojoCallCase> {};
+      public testing::WithParamInterface<MojoCallCase> {
+ protected:
+  void InvokeCallRequiringShow() { GetParam().invoke(payment_request_.get()); }
+};
 
-TEST_P(PaymentRequestEarlyCallTest, DisconnectsEarlyCallTo) {
+TEST_P(PaymentRequestCallsRequiringShowTest, DisconnectsEarlyCallBeforeInit) {
+  CreatePaymentRequest();
+  InvokeCallRequiringShow();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
+TEST_P(PaymentRequestCallsRequiringShowTest, DisconnectsEarlyCallTo) {
   testing::StrictMock<MockPaymentRequestClient> client;
   EXPECT_CALL(client, AllowConnectToSource).Times(testing::AnyNumber());
   mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
@@ -747,15 +1004,15 @@ TEST_P(PaymentRequestEarlyCallTest, DisconnectsEarlyCallTo) {
   InitWithClient(client_receiver.BindNewPipeAndPassRemote());
   ASSERT_TRUE(FlushAndIsConnected());
 
-  GetParam().invoke(payment_request_.get());
+  InvokeCallRequiringShow();
   EXPECT_FALSE(FlushAndIsConnected());
   client_receiver.FlushForTesting();
 }
 
-// Verifies that running the identical .invoke payload after Show() does not
+// Verifies that calling each Show()-requiring method after Show() does not
 // disconnect the pipe, ensuring none of the test inputs (such as Retry's
 // PaymentValidationErrors) trigger a secondary argument-validation rejection.
-TEST_P(PaymentRequestEarlyCallTest, AcceptedAfterShow) {
+TEST_P(PaymentRequestCallsRequiringShowTest, AcceptedAfterShow) {
   testing::NiceMock<MockPaymentRequestClient> client;
   mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
   EXPECT_CALL(client, OnError).Times(0);
@@ -764,14 +1021,29 @@ TEST_P(PaymentRequestEarlyCallTest, AcceptedAfterShow) {
   Show();
   ASSERT_TRUE(FlushAndIsConnected());
 
-  GetParam().invoke(payment_request_.get());
+  InvokeCallRequiringShow();
   EXPECT_TRUE(FlushAndIsConnected());
   client_receiver.FlushForTesting();
 }
 
+// Ensures that calls requiring Show() disconnect after Complete() with
+// kPaymentRequestRejectPostCompleteCalls enabled.
+TEST_P(PaymentRequestCallsRequiringShowTest, DisconnectsAfterComplete) {
+  base::test::ScopedFeatureList scoped_features(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+  CreatePaymentRequest();
+  Init();
+  Show();
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  InvokeCallRequiringShow();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
 INSTANTIATE_TEST_SUITE_P(
     All,
-    PaymentRequestEarlyCallTest,
+    PaymentRequestCallsRequiringShowTest,
     testing::Values(
         MojoCallCase{.name = "UpdateWith",
                      .invoke =
@@ -809,19 +1081,22 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.name;
     });
 
-// Queries (CanMakePayment, HasEnrolledInstrument) require Init() but are valid
-// both before and after Show().
-class PaymentRequestQueryCallTest
+// Parameterized lifecycle tests for PaymentRequest methods that require Init()
+// and are valid both before and after Show() (e.g., CanMakePayment).
+class PaymentRequestCallsRequiringInitTest
     : public PaymentRequestLifecycleTest,
-      public testing::WithParamInterface<MojoCallCase> {};
+      public testing::WithParamInterface<MojoCallCase> {
+ protected:
+  void InvokeCallRequiringInit() { GetParam().invoke(payment_request_.get()); }
+};
 
-TEST_P(PaymentRequestQueryCallTest, DisconnectsBeforeInit) {
+TEST_P(PaymentRequestCallsRequiringInitTest, DisconnectsBeforeInit) {
   CreatePaymentRequest();
-  GetParam().invoke(payment_request_.get());
+  InvokeCallRequiringInit();
   EXPECT_FALSE(FlushAndIsConnected());
 }
 
-TEST_P(PaymentRequestQueryCallTest, AcceptedAfterInit) {
+TEST_P(PaymentRequestCallsRequiringInitTest, AcceptedAfterInit) {
   testing::NiceMock<MockPaymentRequestClient> client;
   mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
   EXPECT_CALL(client, OnError).Times(0);
@@ -829,12 +1104,12 @@ TEST_P(PaymentRequestQueryCallTest, AcceptedAfterInit) {
   InitWithClient(client_receiver.BindNewPipeAndPassRemote());
   ASSERT_TRUE(FlushAndIsConnected());
 
-  GetParam().invoke(payment_request_.get());
+  InvokeCallRequiringInit();
   EXPECT_TRUE(FlushAndIsConnected());
   client_receiver.FlushForTesting();
 }
 
-TEST_P(PaymentRequestQueryCallTest, AcceptedAfterShow) {
+TEST_P(PaymentRequestCallsRequiringInitTest, AcceptedAfterShow) {
   testing::NiceMock<MockPaymentRequestClient> client;
   mojo::Receiver<mojom::PaymentRequestClient> client_receiver{&client};
   EXPECT_CALL(client, OnError).Times(0);
@@ -843,14 +1118,29 @@ TEST_P(PaymentRequestQueryCallTest, AcceptedAfterShow) {
   Show();
   ASSERT_TRUE(FlushAndIsConnected());
 
-  GetParam().invoke(payment_request_.get());
+  InvokeCallRequiringInit();
   EXPECT_TRUE(FlushAndIsConnected());
   client_receiver.FlushForTesting();
 }
 
+// Ensures that calls requiring Init() disconnect after Complete() with
+// kPaymentRequestRejectPostCompleteCalls enabled.
+TEST_P(PaymentRequestCallsRequiringInitTest, DisconnectsAfterComplete) {
+  base::test::ScopedFeatureList scoped_features(
+      blink::features::kPaymentRequestRejectPostCompleteCalls);
+  CreatePaymentRequest();
+  Init();
+  Show();
+  payment_request_->Complete(mojom::PaymentComplete::FAIL);
+  ASSERT_TRUE(FlushAndIsConnected());
+
+  InvokeCallRequiringInit();
+  EXPECT_FALSE(FlushAndIsConnected());
+}
+
 INSTANTIATE_TEST_SUITE_P(
     All,
-    PaymentRequestQueryCallTest,
+    PaymentRequestCallsRequiringInitTest,
     testing::Values(MojoCallCase{.name = "CanMakePayment",
                                  .invoke =
                                      [](mojom::PaymentRequest* request) {
@@ -864,6 +1154,221 @@ INSTANTIATE_TEST_SUITE_P(
     [](const testing::TestParamInfo<MojoCallCase>& info) {
       return info.param.name;
     });
+
+// Pins down the places where PaymentRequest treats a Secure Payment
+// Confirmation (SPC) request differently from a normal PaymentRequest (PR)
+// request. Each rule has one test per flow. If one of these tests fails, an SPC
+// rule has changed, which must only happen on purpose.
+class PaymentRequestFlowRulesTest : public PaymentRequestTestBase {
+ protected:
+  PaymentRequestFlowRulesTest() {
+    scoped_features_.InitAndEnableFeature(
+        ::features::kSecurePaymentConfirmation);
+  }
+
+  static std::vector<mojom::PaymentMethodDataPtr> PaymentRequestMethodData() {
+    std::vector<mojom::PaymentMethodDataPtr> method_data;
+    auto method = mojom::PaymentMethodData::New();
+    method->supported_method = "https://example.test/pay";
+    method->stringified_data = "{}";
+    method_data.push_back(std::move(method));
+    return method_data;
+  }
+
+  static std::vector<mojom::PaymentMethodDataPtr>
+  SecurePaymentConfirmationMethodData() {
+    std::vector<mojom::PaymentMethodDataPtr> method_data;
+    method_data.push_back(CreateValidSpcMethodData());
+    return method_data;
+  }
+
+  // Creates a request with `delegate`, bound to `payment_request_`. Returns a
+  // weak pointer, because the request deletes itself.
+  base::WeakPtr<PaymentRequest> CreateRequest(
+      std::unique_ptr<MockContentPaymentRequestDelegate> delegate) {
+    return base::MakeSelfDeleting<PaymentRequest>(
+               std::move(delegate),
+               payment_request_.BindNewPipeAndPassReceiver())
+        ->GetWeakPtr();
+  }
+
+  // Calls Init() with `method_data`, with `client_` as the client.
+  void Init(std::vector<mojom::PaymentMethodDataPtr> method_data) {
+    payment_request_->Init(client_receiver_.BindNewPipeAndPassRemote(),
+                           std::move(method_data), CreateDummyDetails(),
+                           mojom::PaymentOptions::New());
+  }
+
+  // Creates a request for `method_data`, then calls Init(), Show() and
+  // UpdateWith() with a total of `new_total`, in that order, and flushes. The
+  // three calls are sent together, so the request is still showing when
+  // UpdateWith() arrives. Returns the request, which is null if it was torn
+  // down.
+  base::WeakPtr<PaymentRequest> ShowThenUpdateWith(
+      std::vector<mojom::PaymentMethodDataPtr> method_data,
+      const std::string& new_total) {
+    base::WeakPtr<PaymentRequest> request = CreateRequest(CreateMockDelegate());
+    Init(std::move(method_data));
+    payment_request_->Show(/*wait_for_updated_details=*/false,
+                           /*had_user_activation=*/true);
+    auto details = mojom::PaymentDetails::New();
+    details->total = mojom::PaymentItem::New();
+    details->total->label = "Total";
+    details->total->amount = mojom::PaymentCurrencyAmount::New();
+    details->total->amount->currency = "USD";
+    details->total->amount->value = new_total;
+    payment_request_->UpdateWith(std::move(details));
+    payment_request_.FlushForTesting();
+    return request;
+  }
+
+  // Turns the kCanMakePaymentEnabled pref off, then creates a request for
+  // `method_data` and inits it. Service worker payment apps are turned off
+  // first, so that the SPC app factory is the only factory. The mock delegate
+  // has no authenticator, so that factory finishes synchronously without
+  // creating an app, and the list of payment apps is final, and empty, once
+  // Init() is done. Stores the request in `request_` and returns the delegate.
+  MockContentPaymentRequestDelegate& InitWithPrefDisabled(
+      std::vector<mojom::PaymentMethodDataPtr> method_data) {
+    app_factory_features_.InitAndDisableFeature(
+        ::features::kServiceWorkerPaymentApps);
+    pref_service_.SetBoolean(kCanMakePaymentEnabled, false);
+    std::unique_ptr<MockContentPaymentRequestDelegate> delegate =
+        CreateMockDelegate();
+    MockContentPaymentRequestDelegate& delegate_ref = *delegate;
+    request_ = CreateRequest(std::move(delegate));
+    Init(std::move(method_data));
+    payment_request_.FlushForTesting();
+    return delegate_ref;
+  }
+
+  // Calls canMakePayment() and returns the answer.
+  mojom::CanMakePaymentQueryResult CanMakePayment() {
+    base::test::TestFuture<mojom::CanMakePaymentQueryResult> future;
+    ON_CALL(client_, OnCanMakePayment)
+        .WillByDefault(base::test::InvokeFuture(future));
+    payment_request_->CanMakePayment();
+    return future.Take();
+  }
+
+  // Calls hasEnrolledInstrument() and returns the answer.
+  mojom::HasEnrolledInstrumentQueryResult HasEnrolledInstrument() {
+    base::test::TestFuture<mojom::HasEnrolledInstrumentQueryResult> future;
+    ON_CALL(client_, OnHasEnrolledInstrument)
+        .WillByDefault(base::test::InvokeFuture(future));
+    payment_request_->HasEnrolledInstrument();
+    return future.Take();
+  }
+
+  base::test::ScopedFeatureList scoped_features_;
+  base::test::ScopedFeatureList app_factory_features_;
+  base::WeakPtr<PaymentRequest> request_;
+  mojo::Remote<mojom::PaymentRequest> payment_request_;
+  testing::NiceMock<MockPaymentRequestClient> client_;
+  mojo::Receiver<mojom::PaymentRequestClient> client_receiver_{&client_};
+};
+
+// PR accepts updateWith() after the payment details are initialized.
+TEST_F(PaymentRequestFlowRulesTest,
+       PaymentRequestAcceptsUpdateWithAfterDetailsInitialized) {
+  mojo::test::BadMessageObserver bad_message_observer;
+
+  base::WeakPtr<PaymentRequest> request =
+      ShowThenUpdateWith(PaymentRequestMethodData(), "5000.00");
+
+  EXPECT_FALSE(bad_message_observer.got_bad_message());
+  // The PR payment app lookup doesn't finish in this test, so the request
+  // stays alive and showing.
+  ASSERT_TRUE(request);
+  EXPECT_EQ("5000.00", request->spec()->details().total->amount->value);
+}
+
+// SPC rejects updateWith() after the payment details are initialized. The SPC
+// dialog shows a snapshot of the details and doesn't refresh, so otherwise the
+// amount could change after the user has seen it.
+TEST_F(PaymentRequestFlowRulesTest,
+       SecurePaymentConfirmationRejectsUpdateWithAfterDetailsInitialized) {
+  mojo::test::BadMessageObserver bad_message_observer;
+
+  base::WeakPtr<PaymentRequest> request =
+      ShowThenUpdateWith(SecurePaymentConfirmationMethodData(), "5000.00");
+
+  // Check the message, so that a bad message from Init() or Show() can't make
+  // this pass.
+  ASSERT_TRUE(bad_message_observer.got_bad_message());
+  EXPECT_EQ(errors::kSecurePaymentConfirmationUpdateWithNotAllowed,
+            bad_message_observer.WaitForBadMessage());
+  EXPECT_FALSE(request);
+}
+
+// With the kCanMakePaymentEnabled pref off, PR doesn't check its payment apps
+// and canMakePayment() always answers true, so the site can't learn whether the
+// user can pay. It records that the pref blocked the call.
+TEST_F(PaymentRequestFlowRulesTest,
+       PaymentRequestCanMakePaymentIsTrueWithPrefDisabled) {
+  base::HistogramTester histogram_tester;
+  InitWithPrefDisabled(PaymentRequestMethodData());
+
+  EXPECT_EQ(mojom::CanMakePaymentQueryResult::CAN_MAKE_PAYMENT,
+            CanMakePayment());
+  histogram_tester.ExpectUniqueSample(
+      "PaymentRequest.CanMakePayment.CallAllowedByPref", false, 1);
+}
+
+// SPC's canMakePayment() is only feature detection and doesn't talk to payment
+// apps, so it ignores the kCanMakePaymentEnabled pref.
+TEST_F(PaymentRequestFlowRulesTest,
+       SecurePaymentConfirmationCanMakePaymentIgnoresPref) {
+  base::HistogramTester histogram_tester;
+  MockContentPaymentRequestDelegate& delegate =
+      InitWithPrefDisabled(SecurePaymentConfirmationMethodData());
+  EXPECT_CALL(delegate, GetPrefService()).Times(0);
+
+  // The answer comes from the payment apps. There is no SPC app, because the
+  // mock delegate has no authenticator, so the answer is "false". With the pref
+  // applied, it would have been "true".
+  EXPECT_EQ(mojom::CanMakePaymentQueryResult::CANNOT_MAKE_PAYMENT,
+            CanMakePayment());
+  histogram_tester.ExpectTotalCount(
+      "PaymentRequest.CanMakePayment.CallAllowedByPref", 0);
+}
+
+// With the kCanMakePaymentEnabled pref off, PR doesn't check its payment apps
+// and hasEnrolledInstrument() always answers false. It records that the pref
+// blocked the call.
+TEST_F(PaymentRequestFlowRulesTest,
+       PaymentRequestHasEnrolledInstrumentIsFalseWithPrefDisabled) {
+  base::HistogramTester histogram_tester;
+  InitWithPrefDisabled(PaymentRequestMethodData());
+  // Make the state answer "true" even though there are no apps, so that the
+  // "false" answer can only come from the pref.
+  ASSERT_TRUE(request_);
+  request_->state()->SetCanMakePaymentEvenWithoutApps();
+
+  EXPECT_EQ(mojom::HasEnrolledInstrumentQueryResult::HAS_NO_ENROLLED_INSTRUMENT,
+            HasEnrolledInstrument());
+  histogram_tester.ExpectUniqueSample(
+      "PaymentRequest.HasEnrolledInstrument.CallAllowedByPref", false, 1);
+}
+
+// SPC's hasEnrolledInstrument() is only feature detection and doesn't talk to
+// payment apps, so it ignores the kCanMakePaymentEnabled pref.
+TEST_F(PaymentRequestFlowRulesTest,
+       SecurePaymentConfirmationHasEnrolledInstrumentIgnoresPref) {
+  base::HistogramTester histogram_tester;
+  MockContentPaymentRequestDelegate& delegate =
+      InitWithPrefDisabled(SecurePaymentConfirmationMethodData());
+  EXPECT_CALL(delegate, GetPrefService()).Times(0);
+  // Make the state answer "true" even though there are no apps. With the pref
+  // applied, the answer would have been "false".
+  ASSERT_TRUE(request_);
+  request_->state()->SetCanMakePaymentEvenWithoutApps();
+
+  EXPECT_EQ(mojom::HasEnrolledInstrumentQueryResult::HAS_ENROLLED_INSTRUMENT,
+            HasEnrolledInstrument());
+  histogram_tester.ExpectTotalCount(
+      "PaymentRequest.HasEnrolledInstrument.CallAllowedByPref", 0);
+}
 
 class PaymentRequestDiscardTest : public PaymentRequestTestBase {
  protected:

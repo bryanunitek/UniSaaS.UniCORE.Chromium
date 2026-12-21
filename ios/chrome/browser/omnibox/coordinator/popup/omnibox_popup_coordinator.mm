@@ -36,11 +36,10 @@
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
+#import "ios/chrome/browser/shared/model/pasteboard/pasteboard_service_factory.h"
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
-#import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/quick_delete_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
@@ -99,8 +98,7 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
   if (self) {
     DCHECK(autocompleteController);
     _autocompleteController = autocompleteController;
-    _popupViewController = [[OmniboxPopupViewController alloc]
-        initWithPresentationContext:presentationContext];
+    _popupViewController = [[OmniboxPopupViewController alloc] init];
     _KeyboardDelegate = _popupViewController;
     _omniboxAutocompleteController = omniboxAutocompleteController;
     _presentationContext = presentationContext;
@@ -109,25 +107,27 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
 }
 
 - (void)start {
+  ProfileIOS* profile = self.profile;
   std::unique_ptr<image_fetcher::ImageDataFetcher> imageFetcher =
       std::make_unique<image_fetcher::ImageDataFetcher>(
-          self.profile->GetSharedURLLoaderFactory());
+          profile->GetSharedURLLoaderFactory());
   imageFetcher->SetImageDownloadLimit(kMaxFaviconDownloadBytes);
 
   _omniboxImageFetcher = [[OmniboxImageFetcher alloc]
       initWithFaviconLoader:IOSChromeFaviconLoaderFactory::GetForProfile(
-                                self.profile)
+                                profile)
                imageFetcher:std::move(imageFetcher)];
 
-  BOOL isIncognito = self.profile->IsOffTheRecord();
+  BOOL isIncognito = profile->IsOffTheRecord();
 
   self.mediator = [[OmniboxPopupMediator alloc]
           initWithTracker:feature_engagement::TrackerFactory::GetForProfile(
-                              self.profile)
-      omniboxImageFetcher:_omniboxImageFetcher];
+                              profile)
+      omniboxImageFetcher:_omniboxImageFetcher
+        pasteboardService:PasteboardServiceFactory::GetForProfile(profile)];
 
   TemplateURLService* templateURLService =
-      ios::TemplateURLServiceFactory::GetForProfile(self.profile);
+      ios::TemplateURLServiceFactory::GetForProfile(profile);
   self.mediator.defaultSearchEngineIsGoogle =
       templateURLService && templateURLService->GetDefaultSearchProvider() &&
       templateURLService->GetDefaultSearchProvider()->GetEngineType(
@@ -145,9 +145,9 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
   self.popupViewController.mutator = self.mediator;
   self.popupViewController.incognito = isIncognito;
   favicon::LargeIconService* largeIconService =
-      IOSChromeLargeIconServiceFactory::GetForProfile(self.profile);
+      IOSChromeLargeIconServiceFactory::GetForProfile(profile);
   LargeIconCache* cache =
-      IOSChromeLargeIconCacheFactory::GetForProfile(self.profile);
+      IOSChromeLargeIconCacheFactory::GetForProfile(profile);
   self.popupViewController.largeIconService = largeIconService;
   self.popupViewController.largeIconCache = cache;
   self.popupViewController.carouselMenuProvider = self.mediator;
@@ -157,20 +157,17 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
   self.mediator.consumer = self.popupViewController;
   self.mediator.carouselItemConsumer = self.popupViewController;
   self.mediator.allowIncognitoActions =
-      !IsIncognitoModeDisabled(self.profile->GetPrefs());
+      !IsIncognitoModeDisabled(profile->GetPrefs());
 
   _omniboxAutocompleteController.delegate = self.mediator;
 
   self.mediator.sceneHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-  self.mediator.browserCoordinatorCommandsHandler = HandlerForProtocol(
-      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
   self.mediator.incognito = isIncognito;
   self.mediator.sceneState = self.browser->GetSceneState();
   self.mediator.presenter = [[OmniboxPopupPresenter alloc]
       initWithPopupPresenterDelegate:self.presenterDelegate
                  popupViewController:self.popupViewController
-                   layoutGuideCenter:LayoutGuideCenterForBrowser(self.browser)
                            incognito:isIncognito
                  presentationContext:_presentationContext];
 
@@ -193,14 +190,6 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
   _omniboxImageFetcher = nil;
 }
 
-- (BOOL)isOpen {
-  return _omniboxAutocompleteController.hasSuggestions;
-}
-
-- (id<ToolbarOmniboxConsumer>)toolbarOmniboxConsumer {
-  return self.mediator.presenter;
-}
-
 - (void)toggleOmniboxDebuggerView {
   CHECK(experimental_flags::IsOmniboxDebuggingEnabled());
   [self.popupViewController toggleOmniboxDebuggerView];
@@ -215,10 +204,6 @@ const int64_t kMaxFaviconDownloadBytes = 1024 * 1024 * 5;
 - (void)setAutocompleteController:
     (AutocompleteController*)autocompleteController {
   _autocompleteController = autocompleteController;
-}
-
-- (BOOL)hasResults {
-  return _omniboxAutocompleteController.hasSuggestions;
 }
 
 #pragma mark - OmniboxPopupMediatorProtocolProvider

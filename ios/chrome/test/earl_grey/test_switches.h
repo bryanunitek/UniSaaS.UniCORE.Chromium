@@ -19,6 +19,11 @@ extern const char kForceRealSystemIdentityManager[];
 // Ignored if kForceRealSystemIdentityManager is used.
 extern const char kAddFakeIdentitiesAtStartup[];
 
+// Sets the Gaia ID of the preferred account for switching returned by the test
+// `signin::AccountPreviewDataService`.
+inline constexpr char kPreferredAccountForSwitchingGaiaId[] =
+    "preferred-account-for-switching-gaia-id";
+
 // Switch used to simulate a post device restore in EG tests.
 extern const char kSimulatePostDeviceRestore[];
 
@@ -27,6 +32,18 @@ extern const char kEnableFakeTabGroupSyncService[];
 
 // Switch used to enable FakeExtensionService for testing.
 extern const char kEnableFakeExtensionService[];
+
+// Switch used to install `crypto::ScopedFakeUnexportableKeyProvider` globally
+// for the entire app process (affecting all callers of
+// `crypto::GetUnexportableKeyProvider()`, not only client certificates) and
+// configure a test keychain access group for client certificate provisioning
+// in EarlGrey tests (iOS Simulator has no Secure Enclave). Note: software keys
+// hit `NOTREACHED()` in `GetSecKeyRef()`, so this switch only supports
+// provisioning and status inspection (`GetCurrentStatus()` /
+// `chrome://connectors-internals`), not `SecIdentityRef` creation
+// (`GetManagedIdentityIOS()` / mTLS client auth).
+inline constexpr char kEnableFakeUnexportableKeyProvider[] =
+    "enable-fake-unexportable-key-provider";
 
 // Switch used to enable FakeChromeLensViewFinderController for testing.
 extern const char kEnableFakeLensViewFinder[];
@@ -47,6 +64,11 @@ extern const char kLoadMinimalAppUI[];
 
 // Switch to use the default infobar duration instead a longer one for EGTests.
 extern const char kUseDefaultInfobarDuration[];
+
+// Switch used to override the delay before taps on autofill suggestions are
+// accepted in EGTests, in milliseconds. Omit the value to use the production
+// default delay.
+extern const char kOverrideIgnoreEarlyTapsOnSuggestionsDurationMs[];
 
 // Switch used to pause the application startup sequence at the background
 // initialization stage (AppInitStage::kBrowserObjectsForBackgroundHandlers),

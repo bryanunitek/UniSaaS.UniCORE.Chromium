@@ -53,7 +53,9 @@ class SequenceEnforcingTabModelObserver : public TabModelObserver {
   SequenceEnforcingTabModelObserver() = default;
   ~SequenceEnforcingTabModelObserver() override = default;
 
-  void DidSelectTab(TabAndroid* tab) override { did_select_tab_called_ = true; }
+  void DidSelectTab(TabAndroid* tab, TabModel::TabSelectionType type) override {
+    did_select_tab_called_ = true;
+  }
 
   void TabRemoved(TabAndroid* tab) override {
     EXPECT_TRUE(did_select_tab_called_);
@@ -185,7 +187,7 @@ class AutoOpenSidePanelTabModelObserver : public TabModelObserver {
     registry->SetActiveEntry(entry_ptr);
   }
 
-  void DidSelectTab(TabAndroid* tab) override {
+  void DidSelectTab(TabAndroid* tab, TabModel::TabSelectionType type) override {
     // Simulates features like GLiC explicitly calling `Show()` on tab
     // activation (see `GlicInstanceImpl::OnBoundTabActivated()`), in addition
     // to `SidePanelCoordinatorAndroid` handling the active tab change.
@@ -2347,7 +2349,7 @@ IN_PROC_BROWSER_TEST_F(
       CreateBrowserWindowAsync(src_window->GetProfile());
   SetUpSidePanelEntriesForWindow(
       dst_window, /*window_scoped_entry_id=*/std::nullopt,
-      {SidePanelEntryId::kComments}, /*active_tab_index=*/0);
+      {SidePanelEntryId::kReadingList}, /*active_tab_index=*/0);
   auto* dst_coordinator = SidePanelCoordinatorAndroid::From(dst_window);
 
   src_tab_list->MoveTabToWindow(src_tab_list->GetTab(1)->GetHandle(),
@@ -2421,7 +2423,7 @@ IN_PROC_BROWSER_TEST_F(
       CreateBrowserWindowAsync(src_window->GetProfile());
   SetUpSidePanelEntriesForWindow(
       dst_window, /*window_scoped_entry_id=*/std::nullopt,
-      {SidePanelEntryId::kComments}, /*active_tab_index=*/0);
+      {SidePanelEntryId::kReadingList}, /*active_tab_index=*/0);
   auto* dst_coordinator = SidePanelCoordinatorAndroid::From(dst_window);
 
   src_tab_list->MoveTabToWindow(src_tab_list->GetTab(1)->GetHandle(),
@@ -2491,7 +2493,7 @@ IN_PROC_BROWSER_TEST_F(
       CreateBrowserWindowAsync(src_window->GetProfile());
   SetUpSidePanelEntriesForWindow(
       dst_window, /*window_scoped_entry_id=*/std::nullopt,
-      {SidePanelEntryId::kComments}, /*active_tab_index=*/0);
+      {SidePanelEntryId::kReadingList}, /*active_tab_index=*/0);
   auto* dst_coordinator = SidePanelCoordinatorAndroid::From(dst_window);
 
   src_tab_list->MoveTabToWindow(src_tab_list->GetTab(1)->GetHandle(),

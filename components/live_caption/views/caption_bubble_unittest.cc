@@ -35,6 +35,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_enums.mojom.h"
+#include "ui/base/hit_test.h"
 #include "ui/compositor/canvas_painter.h"
 #include "ui/compositor/layer.h"
 #include "ui/events/base_event_utils.h"
@@ -44,8 +45,10 @@
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/accessibility/ax_virtual_view.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/button/md_text_button.h"
@@ -290,6 +293,29 @@ TEST_F(CaptionBubbleTest, LiveCaptionLanguageChangeResetsAllModels) {
   EXPECT_EQ(u"Spanish", source_language_button->GetText());
   controller.OnTranscription(/*rfh=*/nullptr, &context_, result);
   EXPECT_EQ(u"Spanish", source_language_button->GetText());
+}
+
+// Pressing Escape while the caption bubble is focused must not close or destroy
+// the bubble. Regression test for b/595188435.
+TEST_F(CaptionBubbleTest, EscapeKeyDoesNotCloseBubble) {
+  pref_service_.SetBoolean(prefs::kLiveCaptionEnabled, true);
+  AddLine("Caption text");
+  ASSERT_TRUE(widget_->IsVisible());
+
+  base::HistogramTester histogram_tester;
+  widget_->Activate();
+  for (int i = 0; i < 2; ++i) {
+    ui::KeyEvent esc_event(ui::EventType::kKeyPressed, ui::VKEY_ESCAPE,
+                           ui::EF_NONE);
+    widget_->OnKeyEvent(&esc_event);
+    EXPECT_TRUE(esc_event.handled());
+    EXPECT_FALSE(widget_->IsClosed());
+    EXPECT_TRUE(widget_->IsVisible());
+    EXPECT_FALSE(model_->IsClosed());
+    EXPECT_TRUE(pref_service_.GetBoolean(prefs::kLiveCaptionEnabled));
+  }
+  histogram_tester.ExpectBucketCount("Accessibility.LiveCaption.Session2",
+                                     SessionEvent::kCloseButtonClicked, 0);
 }
 
 // With Live Translate enabled, switching between models must update both the
@@ -1025,6 +1051,30 @@ TEST_F(CaptionBubbleTest, TruncatesAtDefault250Lines) {
   EXPECT_EQ(std::u16string::npos, label->GetText().find(u"Trunc line 009"));
   EXPECT_NE(std::u16string::npos, label->GetText().find(u"Trunc line 010"));
   EXPECT_NE(std::u16string::npos, label->GetText().find(u"Trunc line 259"));
+}
+
+TEST_F(CaptionBubbleTest, NonClientHitTest) {
+  AddLine("Caption text");
+  bubble_->UpdateControlsVisibility(true);
+  SyncWidgetSizeAndLayout();
+
+  views::BubbleFrameView* frame_view = bubble_->GetBubbleFrameView();
+  ASSERT_TRUE(frame_view);
+  EXPECT_EQ(views::BubbleBorder::FLOAT, frame_view->GetArrow());
+  EXPECT_EQ(gfx::RoundedCornersF(kCornerRadiusDip),
+            frame_view->GetRoundedCorners());
+
+  gfx::Point label_point =
+      bubble_->GetLabelForTesting()->GetBoundsInScreen().CenterPoint();
+  views::View::ConvertPointFromScreen(frame_view, &label_point);
+  EXPECT_EQ(HTCAPTION, frame_view->NonClientHitTest(label_point));
+
+  gfx::Point close_point =
+      bubble_->GetCloseButtonForTesting()->GetBoundsInScreen().CenterPoint();
+  views::View::ConvertPointFromScreen(frame_view, &close_point);
+  EXPECT_EQ(HTCLIENT, frame_view->NonClientHitTest(close_point));
+
+  EXPECT_EQ(HTNOWHERE, frame_view->NonClientHitTest(gfx::Point(-1, -1)));
 }
 
 // Updating caption style after the bubble widget has been destroyed must not

@@ -26,10 +26,13 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_HTML_PARSER_HTML_STACK_ITEM_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_HTML_PARSER_HTML_STACK_ITEM_H_
 
+#include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/dcheck_is_on.h"
 #include "third_party/blink/renderer/core/dom/document_fragment.h"
 #include "third_party/blink/renderer/core/dom/element.h"
+#include "third_party/blink/renderer/core/html/html_template_element.h"
 #include "third_party/blink/renderer/core/html/parser/atomic_html_token.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/mathml_names.h"
@@ -99,6 +102,18 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
     }
   }
 
+  // You cannot call this constructor directly (but it must be public
+  // so that MakeGarbageCollected() can); use CreateWithoutAttributes() below
+  // instead.
+  HTMLStackItem(base::PassKey<HTMLStackItem>,
+                ContainerNode* node,
+                const HTMLTokenName& token_name,
+                const AtomicString& namespace_uri)
+      : node_(node),
+        token_name_(token_name),
+        namespace_uri_(namespace_uri),
+        is_document_fragment_node_(false) {}
+
   ~HTMLStackItem() {
     // We need to clean up the attributes we initialized in the constructor
     // manually, since they are not stored in a regular member.
@@ -116,6 +131,18 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
     return MakeGarbageCollected<HTMLStackItem>(
         AdditionalBytes(token->Attributes().size() * sizeof(Attribute)),
         base::PassKey<HTMLStackItem>(), node, token, namespace_uri);
+  }
+
+  // Creates a stack item without copying token attributes. Only valid for
+  // elements whose attributes are never read back from the stack item (i.e.,
+  // non-formatting elements that are not MathML `<annotation-xml>` elements).
+  static HTMLStackItem* CreateWithoutAttributes(
+      ContainerNode* node,
+      const AtomicHTMLToken* token,
+      const AtomicString& namespace_uri = html_names::xhtmlNamespaceURI) {
+    return MakeGarbageCollected<HTMLStackItem>(base::PassKey<HTMLStackItem>(),
+                                               node, token->GetTokenName(),
+                                               namespace_uri);
   }
 
   static HTMLStackItem* CreateForDocumentFragment(
@@ -138,6 +165,14 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
   bool IsElementNode() const { return !is_document_fragment_node_; }
 
   const AtomicString& NamespaceURI() const { return namespace_uri_; }
+
+  // https://html.spec.whatwg.org/C/#parser-namespace
+  const AtomicString& ParserNamespace() const {
+    if (MatchesHTMLTag(html_names::HTMLTag::kTemplate)) {
+      return To<HTMLTemplateElement>(node_.Get())->TemplateContentNamespace();
+    }
+    return namespace_uri_;
+  }
   const AtomicString& LocalName() const { return token_name_.GetLocalName(); }
 
   const HTMLTokenName& GetTokenName() const { return token_name_; }
@@ -162,6 +197,15 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
   Attribute* GetAttributeItem(const QualifiedName& attribute_name) {
     DCHECK(LocalName());
     return FindAttributeInVector(Attributes(), attribute_name);
+  }
+  const Attribute* GetAttributeItem(const QualifiedName& attribute_name) const {
+    DCHECK(LocalName());
+    for (const Attribute& attr : Attributes()) {
+      if (attr.GetName().Matches(attribute_name)) {
+        return &attr;
+      }
+    }
+    return nullptr;
   }
 
   html_names::HTMLTag GetHTMLTag() const { return token_name_.GetHTMLTag(); }
@@ -213,6 +257,12 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
     return NamespaceURI() == html_names::xhtmlNamespaceURI ||
            IsDocumentFragmentNode();  // FIXME: Does this also apply to
                                       // ShadowRoot?
+  }
+
+  // DocumentFragment stands in for <html> during fragment parsing.
+  bool IsInHTMLParserNamespace() const {
+    return ParserNamespace() == html_names::xhtmlNamespaceURI ||
+           IsDocumentFragmentNode();
   }
 
   bool IsNumberedHeaderElement() const {
@@ -297,6 +347,10 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
         case html_names::HTMLTag::kPlaintext:
         case html_names::HTMLTag::kPre:
         case html_names::HTMLTag::kScript:
+          return true;
+        case html_names::HTMLTag::kSearch:
+          return RuntimeEnabledFeatures::
+              HTMLParserSearchIsSpecialElementEnabled();
         case html_names::HTMLTag::kSection:
         case html_names::HTMLTag::kSelect:
         case html_names::HTMLTag::kStyle:
@@ -332,6 +386,9 @@ class HTMLStackItem final : public GarbageCollected<HTMLStackItem> {
   }
 
   HTMLStackItem* NextItemInStack() { return next_item_in_stack_.Get(); }
+  const HTMLStackItem* NextItemInStack() const {
+    return next_item_in_stack_.Get();
+  }
 
   bool IsAboveItemInStack(const HTMLStackItem* item) const {
     DCHECK(item);

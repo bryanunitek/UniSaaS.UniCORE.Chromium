@@ -40,21 +40,30 @@ const DeviceInfo* LocalDeviceInfoProviderImpl::GetLocalDeviceInfo() const {
   }
 
   // Pull new values for settings that aren't automatically updated.
-  local_device_info_->set_glic_experimental_triggering_state(
-      sync_client_->GetGlicExperimentalTriggeringState());
-  local_device_info_->set_glic_experimental_triggering_version(
-      sync_client_->GetGlicExperimentalTriggeringVersion());
-  local_device_info_->set_glic_experimental_triggering_capabilities(
-      sync_client_->GetGlicExperimentalTriggeringCapabilities());
   local_device_info_->set_send_tab_to_self_receiving_type(
       sync_client_->GetSendTabToSelfReceivingType());
-  local_device_info_->set_sharing_info(sync_client_->GetLocalSharingInfo());
   local_device_info_->set_browser_actuator_info(
       sync_client_->GetLocalBrowserActuatorInfo());
 
   // Do not update previous values if the service is not fully initialized.
-  // std::nullopt means that the value is unknown yet and the previous value
-  // should be kept.
+  // `std::nullopt` / `NotReady` means that the value is unknown yet and the
+  // previous value should be kept.
+  DeviceInfo::GlicExperimentalTriggeringInfo::StatusOrInfo
+      glic_triggering_status =
+          sync_client_->GetGlicExperimentalTriggeringInfo();
+  if (std::get_if<DeviceInfo::GlicExperimentalTriggeringInfo::NotReady>(
+          &glic_triggering_status)) {
+    // `sync_client_` will call `RefreshLocalDeviceInfo()` when it's ready.
+  } else if (DeviceInfo::GlicExperimentalTriggeringInfo* info =
+                 std::get_if<DeviceInfo::GlicExperimentalTriggeringInfo>(
+                     &glic_triggering_status)) {
+    local_device_info_->set_glic_experimental_triggering_state(info->state);
+    local_device_info_->set_glic_experimental_triggering_version(info->version);
+    local_device_info_->set_glic_experimental_triggering_capabilities(
+        std::move(info->capabilities));
+  } else {
+    NOTREACHED();
+  }
   const std::optional<std::string> fcm_token =
       sync_client_->GetFCMRegistrationToken();
   if (fcm_token) {
@@ -65,6 +74,17 @@ const DeviceInfo* LocalDeviceInfoProviderImpl::GetLocalDeviceInfo() const {
       sync_client_->GetInterestedDataTypes();
   if (interested_data_types) {
     local_device_info_->set_interested_data_types(*interested_data_types);
+  }
+
+  DeviceInfo::SharingInfo::StatusOrInfo sharing_info_status =
+      sync_client_->GetLocalSharingInfo();
+  if (std::get_if<DeviceInfo::SharingInfo::NotReady>(&sharing_info_status)) {
+    // `sync_client_` will call `RefreshLocalDeviceInfo()` when it's ready.
+  } else if (auto* info = std::get_if<std::optional<DeviceInfo::SharingInfo>>(
+                 &sharing_info_status)) {
+    local_device_info_->set_sharing_info(std::move(*info));
+  } else {
+    NOTREACHED();
   }
 
   DeviceInfo::PhoneAsASecurityKeyInfo::StatusOrInfo paask_status =
@@ -148,19 +168,33 @@ void LocalDeviceInfoProviderImpl::Initialize(
   // become ready by then.
   std::string last_fcm_registration_token;
   DataTypeSet last_interested_data_types;
+  std::optional<DeviceInfo::SharingInfo> sharing_info;
   std::optional<DeviceInfo::PhoneAsASecurityKeyInfo> paask_info;
   std::optional<base::Time> auto_sign_out_last_signin_timestamp;
   std::optional<DeviceInfo::PersonalContextInfo> personal_context_info;
+  DeviceInfo::GlicExperimentalTriggeringState
+      last_glic_experimental_triggering_state =
+          DeviceInfo::GlicExperimentalTriggeringState::kUnavailable;
+  std::optional<int> last_glic_experimental_triggering_version;
+  base::flat_set<std::string> last_glic_experimental_triggering_capabilities;
   if (device_info_restored_from_store) {
     last_fcm_registration_token =
         device_info_restored_from_store->fcm_registration_token();
     last_interested_data_types =
         device_info_restored_from_store->interested_data_types();
+    sharing_info = device_info_restored_from_store->sharing_info();
     paask_info = device_info_restored_from_store->paask_info();
     auto_sign_out_last_signin_timestamp =
         device_info_restored_from_store->auto_sign_out_last_signin_timestamp();
     personal_context_info =
         device_info_restored_from_store->personal_context_info();
+    last_glic_experimental_triggering_state =
+        device_info_restored_from_store->glic_experimental_triggering_state();
+    last_glic_experimental_triggering_version =
+        device_info_restored_from_store->glic_experimental_triggering_version();
+    last_glic_experimental_triggering_capabilities =
+        device_info_restored_from_store
+            ->glic_experimental_triggering_capabilities();
   }
 
   // The local device doesn't have a last updated timestamps. It will be set in
@@ -172,16 +206,15 @@ void LocalDeviceInfoProviderImpl::Initialize(
       /*server_determined_model_name=*/std::nullopt, full_hardware_class,
       /*last_updated_timestamp=*/base::Time(),
       DeviceInfoUtil::GetPulseInterval(),
-      sync_client_->GetSendTabToSelfReceivingType(),
-      sync_client_->GetLocalSharingInfo(), paask_info,
+      sync_client_->GetSendTabToSelfReceivingType(), sharing_info, paask_info,
       last_fcm_registration_token, last_interested_data_types,
       /*auto_sign_out_last_signin_timestamp=*/
       auto_sign_out_last_signin_timestamp,
       sync_client_->GetDesktopToIOSPromoReceivingEnabled(),
       sync_client_->GetDesktopToIOSPromoReceivingTypes(),
-      sync_client_->GetGlicExperimentalTriggeringState(),
-      sync_client_->GetGlicExperimentalTriggeringVersion(),
-      sync_client_->GetGlicExperimentalTriggeringCapabilities(),
+      last_glic_experimental_triggering_state,
+      last_glic_experimental_triggering_version,
+      std::move(last_glic_experimental_triggering_capabilities),
       android_os_build_fingerprint_prefix, personal_context_info,
       sync_client_->GetLocalBrowserActuatorInfo());
 

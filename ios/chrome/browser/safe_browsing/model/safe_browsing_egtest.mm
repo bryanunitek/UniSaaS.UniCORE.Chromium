@@ -36,7 +36,6 @@
 #import "ios/chrome/browser/policy/model/policy_earl_grey_utils.h"
 #import "ios/chrome/browser/safe_browsing/model/safe_browsing_app_interface.h"
 #import "ios/chrome/browser/settings/ui_bundled/privacy/privacy_constants.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/earl_grey/chrome_earl_grey.h"
 #import "ios/chrome/test/earl_grey/chrome_matchers.h"
@@ -331,8 +330,6 @@ void EnableEnterpriseUrlFilteringPrefs() {
   config.additional_args.push_back(
       std::string("--mark_as_allowlisted_for_real_time=") + _safeURL1.spec());
   config.relaunch_policy = ForceRelaunchByCleanShutdown;
-  config.features_enabled.push_back(kChromeNextIa);
-  config.features_enabled.push_back(kFullscreenRefactoring);
   return config;
 }
 
@@ -519,6 +516,30 @@ void EnableEnterpriseUrlFilteringPrefs() {
   GREYAssertErrorNil([MetricsAppInterface
       expectTotalCount:0
           forHistogram:@"Enterprise.ReportingEventUploadFailure"]);
+}
+
+// Waits for the enterprise warning's `#proceed-button` to become interactive,
+// taps it, and waits for the interstitial to unload and the target content to
+// load.
+- (void)proceedThroughEnterpriseWarningPage {
+  // Wait for `setupEvents()` in `interstitial_large.js` to unhide
+  // `#proceed-button` and for the interstitial's clickjacking delay to elapse
+  // before tapping.
+  [ChromeEarlGrey
+      waitForJavaScriptCondition:
+          @"(function() {"
+           "  const btn = document.getElementById('proceed-button');"
+           "  return !!btn && !btn.classList.contains('hidden') &&"
+           "         typeof clickjackingDelayHasPassed === 'function' &&"
+           "         clickjackingDelayHasPassed();"
+           "})()"];
+  [ChromeEarlGrey tapWebStateElementWithID:@"proceed-button"];
+  // Wait for the interstitial to unload before checking
+  // `_enterpriseWarnContent`, since the injected error-page script
+  // (`error_page_injected.html`) embeds the full target URL (including
+  // `"echo_warn_page"`) in `document.body.textContent`.
+  [ChromeEarlGrey waitForWebStateNotContainingText:kEnterpriseWarningPage];
+  [ChromeEarlGrey waitForWebStateContainingText:_enterpriseWarnContent];
 }
 
 - (void)assertInterstitialEvent:(const UploadEventsRequest&)request
@@ -1309,8 +1330,7 @@ TAG_SMOKE_TEST(SafeBrowsingTestCase, testPhishingPage);
                                  threatType:UrlFilteringInterstitialEvent::
                                                 ENTERPRISE_WARNED_SEEN];
 
-  [ChromeEarlGrey tapWebStateElementWithID:@"proceed-button"];
-  [ChromeEarlGrey waitForWebStateContainingText:_enterpriseWarnContent];
+  [self proceedThroughEnterpriseWarningPage];
 
   // Verify the server is notified about the user bypassing a flagged a
   // navigation.
@@ -1371,8 +1391,7 @@ TAG_SMOKE_TEST(SafeBrowsingTestCase, testPhishingPage);
                                  threatType:UrlFilteringInterstitialEvent::
                                                 ENTERPRISE_WARNED_SEEN];
 
-  [ChromeEarlGrey tapWebStateElementWithID:@"proceed-button"];
-  [ChromeEarlGrey waitForWebStateContainingText:_enterpriseWarnContent];
+  [self proceedThroughEnterpriseWarningPage];
 
   // Verify the server is notified about the user bypassing a flagged a
   // navigation.

@@ -4,6 +4,8 @@
 
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_session_handler.h"
 
+#import <vector>
+
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/metrics/user_action_tester.h"
 #import "base/test/scoped_feature_list.h"
@@ -52,13 +54,13 @@ NSString* const kTestServerID = @"server_id";
 
 class GeminiSessionHandlerTest : public PlatformTest {
  protected:
-  GeminiSessionHandlerTest()
-      : task_environment_(base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
+  explicit GeminiSessionHandlerTest(
+      const std::vector<base::test::FeatureRef>& enabled_features = {},
+      const std::vector<base::test::FeatureRef>& disabled_features = {})
+      : scoped_feature_list_(enabled_features, disabled_features) {}
 
   void SetUp() override {
     PlatformTest::SetUp();
-    scoped_feature_list_.InitAndEnableFeature(
-        kZeroStateSuggestionsCentralization);
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         OptimizationGuideServiceFactory::GetInstance(),
@@ -115,8 +117,11 @@ class GeminiSessionHandlerTest : public PlatformTest {
                                               .identifier()];
   }
 
-  web::WebTaskEnvironment task_environment_;
+  // Declared before `task_environment_` so feature state stays fixed across
+  // fixture setup and teardown.
   base::test::ScopedFeatureList scoped_feature_list_;
+  web::WebTaskEnvironment task_environment_{
+      base::test::TaskEnvironment::TimeSource::MOCK_TIME};
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   std::unique_ptr<TestProfileIOS> profile_;
   raw_ptr<feature_engagement::test::MockTracker> mock_tracker_;
@@ -393,6 +398,25 @@ TEST_F(GeminiSessionHandlerTest, TestContextualCueInputTypeRecorded) {
       IOSGeminiFirstPromptSubmissionMethod::kContextualCue, 1);
 }
 
+// Tests that an actuation confirmation card prompt is recorded with its own
+// submission method.
+TEST_F(GeminiSessionHandlerTest,
+       TestActuationConfirmationCardInputTypeRecorded) {
+  [session_handler_
+      didSendQueryWithInputType:gemini::InputType::kActuationConfirmationCard
+       isNanoBananaToolSelected:NO
+            imagesAttachedCount:0
+                 longPressImage:NO
+            pageContextAttached:YES];
+
+  histogram_tester_.ExpectUniqueSample(
+      kFirstPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kActuationConfirmationCard, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kPromptSubmissionMethodHistogram,
+      IOSGeminiFirstPromptSubmissionMethod::kActuationConfirmationCard, 1);
+}
+
 // Tests that updateSessionWithClientID handles invalid client IDs gracefully.
 TEST_F(GeminiSessionHandlerTest, TestUpdateSessionWithInvalidClientID) {
   NSString* invalid_client_id = @"invalid_id_999";
@@ -536,7 +560,7 @@ TEST_F(GeminiSessionHandlerTest, TestNewChatButtonNotifiesViewStateDelegate) {
   [session_handler_ didTapNewChatButtonWithSessionID:@"session_123"
                                       conversationID:@"conv_123"];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that `didTapNewChatButtonWithSessionID:conversationID:` notifies the
@@ -566,7 +590,7 @@ TEST_F(GeminiSessionHandlerTest,
                                       sessionID:@"session_123"
                                  conversationID:@"conv_123"];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that didTapFeedbackButton records the correct metrics.
@@ -594,6 +618,10 @@ TEST_F(GeminiSessionHandlerTest, TestFeedbackMetricsRecorded) {
 // Gemini Do is tapped.
 TEST_F(GeminiSessionHandlerTest,
        OnSuggestionTappedWhatCanGeminiDoNotifiesTracker) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kIOSGeminiBottomSheetMigration}, {});
+
   EXPECT_CALL(
       *mock_tracker_,
       NotifyEvent(feature_engagement::events::kIOSGeminiWhatCanGeminiDoTapped))
@@ -611,6 +639,10 @@ TEST_F(GeminiSessionHandlerTest,
 // suggestion types.
 TEST_F(GeminiSessionHandlerTest,
        OnSuggestionTappedOtherTypesDoNotNotifyTracker) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kIOSGeminiBottomSheetMigration}, {});
+
   EXPECT_CALL(*mock_tracker_, NotifyEvent(testing::_)).Times(0);
 
   [session_handler_ didSendQueryWithInputType:gemini::InputType::kText
@@ -650,7 +682,7 @@ TEST_F(GeminiSessionHandlerTest,
   EXPECT_TRUE(callback_invoked);
   EXPECT_EQ(ios::provider::GetCurrentMode(),
             ios::provider::GeminiViewMode::kFloaty);
-  [mock_gemini_handler_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_gemini_handler_);
 }
 
 // Tests that receiving a response logs the quota reached metric when quota is
@@ -1083,7 +1115,7 @@ TEST_F(GeminiSessionHandlerTest,
 
   [session_handler_ didFinishLoadingConversationWithID:@"conv_123" error:error];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that tab attachment and detachment events notify
@@ -1102,7 +1134,7 @@ TEST_F(GeminiSessionHandlerTest,
   OCMExpect([mock_delegate didDetachTabWithID:@"tab_3"]);
   [session_handler_ didDetachTabWithID:@"tab_3"];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that input plate attachment events notify `geminiViewStateDelegate`.
@@ -1117,7 +1149,7 @@ TEST_F(GeminiSessionHandlerTest,
   OCMExpect([mock_delegate inputPlateDidChangeNanoBananaAttachment:YES]);
   [session_handler_ inputPlateDidChangeNanoBananaAttachment:YES];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that `didSendQueryWithInputType:` queries `attachedTabsCount` and
@@ -1140,7 +1172,7 @@ TEST_F(GeminiSessionHandlerTest, TestQueryMetricsRecorded_WithMultiTabContext) {
                           pageContextAttached:YES];
 
   histogram_tester_.ExpectUniqueSample(kPromptTabsAttachedCountHistogram, 3, 1);
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
 }
 
 // Tests that `showSnackbar:` presents a `SnackbarMessage` via
@@ -1291,4 +1323,287 @@ TEST_F(GeminiSessionHandlerTest, TestRecordSessionDismissedRecordsMetricsOnce) {
   histogram_tester_.ExpectTotalCount(kGeminiSessionTimeHistogram, 1);
   histogram_tester_.ExpectTotalCount(kSessionPromptCountHistogram, 1);
   histogram_tester_.ExpectTotalCount(kSessionFirstPromptHistogram, 1);
+}
+
+// Tests that sent queries and Live prompt submissions notify
+// `chatMessageHandler` with the reported `InputType`.
+TEST_F(GeminiSessionHandlerTest,
+       TestSentQueriesNotifyChatMessageHandlerWithInputType) {
+  id mock_handler = OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+  session_handler_.chatMessageHandler = mock_handler;
+
+  OCMExpect([mock_handler
+      didSendChatMessageWithInputType:gemini::InputType::kSuggestedReply]);
+  [session_handler_ didSendQueryWithInputType:gemini::InputType::kSuggestedReply
+                     isNanoBananaToolSelected:NO
+                          imagesAttachedCount:0
+                               longPressImage:NO
+                          pageContextAttached:NO];
+
+  OCMExpect(
+      [mock_handler didSendChatMessageWithInputType:gemini::InputType::kText]);
+  [session_handler_ didSendQueryWithInputType:gemini::InputType::kText
+                     isNanoBananaToolSelected:NO
+                          imagesAttachedCount:0
+                               longPressImage:NO
+                          pageContextAttached:NO];
+
+  // Live voice prompt transition (`kListening` -> `kThinking`) notifies with
+  // `kLivePrompt`.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kListening
+                      sessionID:GetClientID()
+                 conversationID:kTestServerID];
+  OCMExpect([mock_handler
+      didSendChatMessageWithInputType:gemini::InputType::kLivePrompt]);
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kThinking
+                      sessionID:GetClientID()
+                 conversationID:kTestServerID];
+
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+}
+
+// Tests that turn completion, cancellation, regenerate, session/conversation
+// transitions, dismissal, and dormant errors invalidate pending per-turn state
+// on `chatMessageHandler`.
+TEST_F(GeminiSessionHandlerTest,
+       TestTurnEndAndSessionChangesInvalidatePendingTurn) {
+  id mock_handler = OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+  session_handler_.chatMessageHandler = mock_handler;
+
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ responseReceivedWithClientID:GetClientID()
+                                        serverID:kTestServerID
+                        isNanoBananaToolSelected:NO
+                                isImageGenerated:NO];
+
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ responseCancelledWithReason:GeminiCancelTypeStopButtonTapped
+                                      sessionID:GetClientID()
+                                 conversationID:kTestServerID];
+
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ didRetryLastRequestWithRegenerateOptionType:
+                        gemini::RegenerateOptionType::kNoChanges
+                                                      sessionID:GetClientID()
+                                                 conversationID:kTestServerID];
+
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ newSessionCreatedWithClientID:GetClientID()
+                                         serverID:kTestServerID];
+
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ didFinishLoadingConversationWithID:kTestServerID error:nil];
+
+  // Non-error dormant transitions should not invalidate pending turn state.
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kDormant
+                  dormantReason:ios::provider::GeminiDormantReason::kUserPause
+                          error:nil
+                      errorCode:ios::provider::GeminiErrorCode::kNone
+                      sessionID:GetClientID()
+                 conversationID:kTestServerID];
+
+  // Dormant transition with an `NSError` invalidates pending turn state.
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  NSError* dormant_error = [NSError errorWithDomain:@"TestDomain"
+                                               code:1
+                                           userInfo:nil];
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kDormant
+                  dormantReason:ios::provider::GeminiDormantReason::kUnknown
+                          error:dormant_error
+                      errorCode:ios::provider::GeminiErrorCode::kNone
+                      sessionID:GetClientID()
+                 conversationID:kTestServerID];
+
+  // Dormant transition with a non-`kNone` `GeminiErrorCode` invalidates pending
+  // turn state.
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kDormant
+                  dormantReason:ios::provider::GeminiDormantReason::kUnknown
+                          error:nil
+                      errorCode:ios::provider::GeminiErrorCode::kNetworkError
+                      sessionID:GetClientID()
+                 conversationID:kTestServerID];
+
+  // Dismissal invalidates pending turn state even before a session appears
+  // (when `_sessionStartTime` is null) as well as during an active session.
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ recordSessionDismissed];
+
+  [session_handler_ UIDidAppearWithClientID:GetClientID()
+                                   serverID:kTestServerID];
+  OCMExpect([mock_handler didInvalidatePendingTurn]);
+  [session_handler_ recordSessionDismissed];
+
+  EXPECT_OCMOCK_VERIFY(mock_handler);
+}
+
+// Fixture for testing `GeminiSessionHandler` with Gemini Actor disabled.
+class GeminiSessionHandlerActorDisabledTest : public GeminiSessionHandlerTest {
+ protected:
+  GeminiSessionHandlerActorDisabledTest()
+      : GeminiSessionHandlerTest({}, {kGeminiActor}) {}
+};
+
+// Tests that `didReceiveError:` does not notify `chatMessageHandler` when
+// `kGeminiActor` is disabled.
+TEST_F(GeminiSessionHandlerActorDisabledTest,
+       TestDidReceiveErrorIgnoredWhenGeminiActorDisabled) {
+  id mock_chat_handler =
+      OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+  session_handler_.chatMessageHandler = mock_chat_handler;
+
+  NSError* error = [NSError errorWithDomain:@"GeminiErrorDomain"
+                                       code:504
+                                   userInfo:nil];
+  [session_handler_
+      didReceiveError:error
+            errorCode:ios::provider::GeminiErrorCode::kServerTimeout
+       grpcStatusCode:4
+            sessionID:@"session_123"
+       conversationID:@"conv_123"];
+
+  EXPECT_OCMOCK_VERIFY(mock_chat_handler);
+}
+
+// Fixture for testing `GeminiSessionHandler` with Gemini Actor enabled.
+class GeminiSessionHandlerActorTest : public GeminiSessionHandlerTest {
+ protected:
+  GeminiSessionHandlerActorTest()
+      : GeminiSessionHandlerTest({kPageActionMenu, kActorTools, kGeminiActor},
+                                 {}) {}
+
+  void SetUp() override {
+    GeminiSessionHandlerTest::SetUp();
+    if (!IsGeminiActorEnabled()) {
+      GTEST_SKIP() << "Gemini actor is not supported on this form factor.";
+    }
+  }
+};
+
+// Tests that `didReceiveError:` notifies `chatMessageHandler` for non-Live
+// error codes (and `kNone` with a non-nil `NSError`) while ignoring `kNone`
+// without an `NSError` and Live audio/camera/voice errors.
+TEST_F(GeminiSessionHandlerActorTest, TestDidReceiveErrorCodesFiltering) {
+  using ios::provider::GeminiErrorCode;
+  struct ErrorCodeCase {
+    GeminiErrorCode error_code;
+    bool with_error;
+    bool should_notify;
+  };
+  const ErrorCodeCase kCases[] = {
+      {GeminiErrorCode::kNone, /*with_error=*/false, /*should_notify=*/false},
+      {GeminiErrorCode::kNone, /*with_error=*/true, /*should_notify=*/true},
+      {GeminiErrorCode::kTermsOfServiceNotAccepted, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kServerTimeout, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kServerTimeout, /*with_error=*/false,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kUnspecified, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kGenericServerError, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kNotEligible, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kQuotaExceeded, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kNetworkError, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kNoGeminiModeId, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kGenericError, /*with_error=*/true,
+       /*should_notify=*/true},
+      {GeminiErrorCode::kVolumeIsTooLow, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kNoMicPermission, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kNoSpeechDetected, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kLivePausedDueToExternalAudio, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kNoCameraPermission, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kAudioSessionError, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kEncoderError, /*with_error=*/true,
+       /*should_notify=*/false},
+      {GeminiErrorCode::kAudioRechunkerError, /*with_error=*/true,
+       /*should_notify=*/false},
+  };
+
+  NSError* error = [NSError errorWithDomain:@"GeminiErrorDomain"
+                                       code:504
+                                   userInfo:nil];
+  for (const auto& test_case : kCases) {
+    SCOPED_TRACE(testing::Message()
+                 << "error_code=" << static_cast<int>(test_case.error_code)
+                 << ", with_error=" << test_case.with_error);
+    id mock_chat_handler =
+        OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+    session_handler_.chatMessageHandler = mock_chat_handler;
+    if (test_case.should_notify) {
+      OCMExpect(
+          [mock_chat_handler didReceiveErrorForConversationID:@"conv_123"]);
+    }
+
+    NSError* delivered_error = test_case.with_error ? error : nil;
+    [session_handler_ didReceiveError:delivered_error
+                            errorCode:test_case.error_code
+                       grpcStatusCode:NSNotFound
+                            sessionID:@"session_123"
+                       conversationID:@"conv_123"];
+
+    EXPECT_OCMOCK_VERIFY(mock_chat_handler);
+  }
+}
+
+// Tests that a nil `conversationID` is forwarded to `chatMessageHandler` on
+// `didReceiveError:`.
+TEST_F(GeminiSessionHandlerActorTest,
+       TestDidReceiveErrorWithNilConversationIDForwardsNil) {
+  id mock_chat_handler =
+      OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+  session_handler_.chatMessageHandler = mock_chat_handler;
+
+  NSError* error = [NSError errorWithDomain:@"GeminiErrorDomain"
+                                       code:504
+                                   userInfo:nil];
+  OCMExpect([mock_chat_handler didReceiveErrorForConversationID:nil]);
+
+  [session_handler_
+      didReceiveError:error
+            errorCode:ios::provider::GeminiErrorCode::kServerTimeout
+       grpcStatusCode:NSNotFound
+            sessionID:@"session_123"
+       conversationID:nil];
+
+  EXPECT_OCMOCK_VERIFY(mock_chat_handler);
+}
+
+// Tests that `didUpdateProcessingStatus:` with an error only invalidates the
+// pending turn and does not call `didReceiveErrorForConversationID:`.
+TEST_F(GeminiSessionHandlerActorTest,
+       TestDormantStatusUpdateDoesNotNotifyActuationError) {
+  id mock_chat_handler =
+      OCMStrictProtocolMock(@protocol(GeminiChatMessageHandler));
+  session_handler_.chatMessageHandler = mock_chat_handler;
+  OCMExpect([mock_chat_handler didInvalidatePendingTurn]);
+
+  NSError* error = [NSError errorWithDomain:@"GeminiErrorDomain"
+                                       code:504
+                                   userInfo:nil];
+  [session_handler_
+      didUpdateProcessingStatus:ios::provider::GeminiClientMode::kDormant
+                  dormantReason:ios::provider::GeminiDormantReason::kUnknown
+                          error:error
+                      errorCode:ios::provider::GeminiErrorCode::kServerTimeout
+                      sessionID:@"session_123"
+                 conversationID:@"conv_123"];
+
+  EXPECT_OCMOCK_VERIFY(mock_chat_handler);
 }

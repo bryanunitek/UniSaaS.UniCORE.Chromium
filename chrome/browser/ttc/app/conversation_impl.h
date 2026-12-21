@@ -8,7 +8,9 @@
 #include <stdint.h>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/containers/span.h"
@@ -16,6 +18,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ttc/app/audio_logger.h"
 #include "chrome/browser/ttc/app/playback_status_reporter.h"
 #include "chrome/browser/ttc/app/public/audio_controller.h"
@@ -24,6 +27,7 @@
 #include "chrome/browser/ttc/core/states.h"
 #include "components/ttc/app/public/conversation.h"
 #include "components/ttc/app/public/page_context_types.h"
+#include "components/ttc/app/public/tool_types.h"
 #include "components/ttc/app/ttc_backend.h"
 
 namespace media {
@@ -98,6 +102,21 @@ class ConversationImpl : public Conversation,
   Speaker speaker() const { return speaker_tracker_.speaker(); }
 
  private:
+  enum class HotlDrainState {
+    kIdle,
+    kDraining,
+    kTailGuard,
+  };
+
+  bool IsHotlRoutingActive() const;
+  void FinishHotlPlaybackDrain(std::string_view reason);
+  void ActivatePendingHotlAudioSink(std::string_view reason);
+  static ToolResponse OnToolResponseSending(
+      base::WeakPtr<ConversationImpl> weak_this,
+      std::optional<int64_t> generation_id,
+      ToolResponse response);
+  void ClearAudioSuppressionForToolResponse(
+      std::optional<int64_t> generation_id);
   void OnSpeakerChanged(Speaker old_speaker, Speaker new_speaker);
   void SendPlaybackStatusReport(base::TimeDelta playback_progress,
                                 bool playback_complete,
@@ -119,10 +138,23 @@ class ConversationImpl : public Conversation,
   std::unique_ptr<PlaybackStatusReporter> playback_status_reporter_;
 
   HotlAudioSinkCallback hotl_audio_sink_;
+  // Non-null while waiting for already-queued model playback to drain and for
+  // the post-drain tail guard before activating `hotl_audio_sink_`. Mutually
+  // exclusive with `hotl_audio_sink_`.
+  HotlAudioSinkCallback pending_hotl_audio_sink_;
+  HotlDrainState hotl_drain_state_ = HotlDrainState::kIdle;
+  base::OneShotTimer hotl_playback_drain_timer_;
+  // Tracks whether incoming model audio for the active turn was suppressed by
+  // HOTL routing so clearing the sink early (for example, on a speech error or
+  // drain cancellation) does not resume playback mid-sentence or over an open
+  // confirmation. Cleared when a matching tool response is sent, on turn
+  // boundaries, or on Stop().
+  bool suppressed_current_turn_audio_ = false;
   AudioCaptureTapCallback audio_capture_tap_;
 
   base::ScopedObservation<AudioController, AudioController::Observer>
       audio_controller_observation_{this};
+  base::WeakPtrFactory<ConversationImpl> weak_ptr_factory_{this};
 };
 
 }  // namespace ttc

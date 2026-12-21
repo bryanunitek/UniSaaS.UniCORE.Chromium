@@ -2,12 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import type {PrintPreviewMarginsSettingsElement, PrintPreviewModelElement} from 'chrome://print/print_preview.js';
-import {MarginsType, State} from 'chrome://print/print_preview.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-
-import {selectOption} from './print_preview_test_utils.js';
+import type {PrintPreviewMarginsSettingsElement, PrintPreviewModelElement} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {MarginsType, State} from 'chrome/browser/resources/print_preview/print_preview.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
+import {selectOption} from 'chrome/test/data/webui/print_preview/print_preview_test_utils.js';
+import {microtasksFinished} from 'chrome/test/data/webui/test_util.js';
 
 suite('MarginsSettingsTest', function() {
   let marginsSection: PrintPreviewMarginsSettingsElement;
@@ -94,7 +93,7 @@ suite('MarginsSettingsTest', function() {
     assertEquals(MarginsType.CUSTOM, marginsSection.getSettingValue('margins'));
 
     // Changing media size clears custom margins.
-    model.setSetting('mediaSize', '{height_microns: 400, width_microns: 300}');
+    model.setSetting('mediaSize', {height_microns: 400, width_microns: 300});
     await microtasksFinished();
     assertEquals(
         MarginsType.DEFAULT, marginsSection.getSettingValue('margins'));

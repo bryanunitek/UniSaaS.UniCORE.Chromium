@@ -1046,11 +1046,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
   if (kIPHFuseboxPlusButtonHintFeature.name == feature->name) {
     // Shows the IPH callout on the fusebox (+) button for users who have
-    // not yet engaged with the fusebox attachment menu (at most 3 times in
-    // its lifetime, with a 7-day cooldown between impressions).
+    // not yet engaged with the fusebox attachment menu (after a 7-day
+    // availability delay, at most 3 times in its lifetime, with a 7-day
+    // cooldown between impressions).
     FeatureConfig config;
     config.valid = true;
-    config.availability = kAlwaysAvailable;
+    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 7);
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig(
         "fusebox_plus_button_hint_trigger", Comparator(LESS_THAN, 3),
@@ -1192,6 +1193,30 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.used =
         EventConfig("incognito_indicator_close_all_windows_used",
                     Comparator(EQUAL, 0), /*window=*/360, /*storage=*/360);
+    return config;
+  }
+
+  if (kIPHTabGroupSyncAppMenuFeature.name == feature->name) {
+    // Allows an IPH telling the user they can find all their tab groups in
+    // the "Tab groups" app menu entry:
+    // * Only when no other session IPHs have been shown.
+    // * At most once every 14 days, up to 2 times total.
+    // * Only if the user has never opened the "Tab groups" app menu submenu.
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
+    config.trigger =
+        EventConfig("tab_group_sync_app_menu_iph_triggered",
+                    Comparator(LESS_THAN, 2), /*window=*/kMaxWindowPeriod,
+                    /*storage=*/kMaxStoragePeriod);
+    config.event_configs.insert(
+        EventConfig("tab_group_sync_app_menu_iph_triggered",
+                    Comparator(EQUAL, 0), /*window=*/14,
+                    /*storage=*/kMaxStoragePeriod));
+    config.used = EventConfig("tab_group_sync_app_menu_opened",
+                              Comparator(EQUAL, 0), /*window=*/kMaxWindowPeriod,
+                              /*storage=*/kMaxStoragePeriod);
     return config;
   }
 
@@ -1939,11 +1964,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   }
   if (kIPHTabPickerSelectTabsFeature.name == feature->name) {
     // Shows an educational callout inside the Tab Picker prompting first-time
-    // users to select one or more tabs to attach to their query (at most 3
-    // times in its lifetime, with a 7-day cooldown between impressions).
+    // users to select one or more tabs to attach to their query (after a 7-day
+    // availability delay, at most 3 times in its lifetime, with a 7-day
+    // cooldown between impressions).
     FeatureConfig config;
     config.valid = true;
-    config.availability = kAlwaysAvailable;
+    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 7);
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("tab_picker_select_tabs_iph_triggered",
                                  Comparator(LESS_THAN, 3), kMaxStoragePeriod,
@@ -3028,9 +3054,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.event_configs.insert(EventConfig("default_browser_promo_shown",
                                             Comparator(EQUAL, 0), /*window=*/14,
                                             /*storage=*/360));
-    config.event_configs.insert(EventConfig(events::kIOSDefaultBrowserFREShown,
-                                            Comparator(EQUAL, 0), /*window=*/21,
-                                            /*storage=*/360));
+    // Read First Run cooldown events from device storage so they apply across
+    // profiles, and gate on `kIOSFirstRunComplete` in addition to
+    // `kIOSDefaultBrowserFREShown` so clients whose initial default browser
+    // promo was skipped or deferred still wait 21 days.
+    config.event_configs.insert(EventConfig(
+        events::kIOSDefaultBrowserFREShown, Comparator(EQUAL, 0), /*window=*/21,
+        /*storage=*/360, StorageType::DEVICE));
+    config.event_configs.insert(EventConfig(
+        events::kIOSFirstRunComplete, Comparator(EQUAL, 0), /*window=*/21,
+        /*storage=*/360, StorageType::DEVICE));
     config.event_configs.insert(
         EventConfig(events::kDefaultBrowserPromosGroupTrigger,
                     Comparator(EQUAL, 0), /*window=*/14, /*storage=*/360));
@@ -3542,44 +3575,6 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.event_configs.insert(EventConfig(
         events::kIOSGeminiImageRemixIPHTrigger, Comparator(EQUAL, 0),
         /*window=*/3, /*storage=*/kMaxStoragePeriod));
-    return config;
-  }
-
-  if (kIPHiOSAIHubNewBadge.name == feature->name) {
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = kAlwaysAvailable;
-    config.session_rate = kNoRestrictions;
-
-    // This promo impacts/blocks the Gemini Image Remix IPH in the same session.
-    config.session_rate_impact.type = SessionRateImpact::Type::EXPLICIT;
-    config.session_rate_impact.affected_features.emplace();
-    config.session_rate_impact.affected_features->push_back(
-        kIPHiOSGeminiImageRemixFeature.name);
-
-    // This promo is blocked by the Gemini Image Remix IPH being shown at the
-    // same time.
-    config.blocked_by.type = BlockedBy::Type::EXPLICIT;
-    config.blocked_by.affected_features.emplace();
-    config.blocked_by.affected_features->push_back(
-        kIPHiOSGeminiImageRemixFeature.name);
-    config.blocking.type = Blocking::Type::NONE;
-
-    // Feature should show as long as the AI Hub was never used.
-    config.used =
-        EventConfig(events::kIOSAIHubNewBadgeUsed, Comparator(EQUAL, 0),
-                    /*window=*/kMaxWindowPeriod, /*storage=*/kMaxStoragePeriod);
-
-    // Should trigger no matter how many impressions there are.
-    config.trigger =
-        EventConfig(events::kIOSAIHubNewBadgeTriggered, kAlwaysTrue,
-                    kMaxStoragePeriod, kMaxStoragePeriod);
-
-    // This feature should show for 2 weeks after the client was first
-    // considered eligible for the AI Hub.
-    config.event_configs.insert(EventConfig(events::kIOSGeminiEligiblity,
-                                            Comparator(EQUAL, 1), /*window=*/14,
-                                            /*storage=*/kMaxStoragePeriod));
     return config;
   }
 

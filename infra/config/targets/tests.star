@@ -1089,6 +1089,13 @@ targets.tests.isolated_script_test(
 )
 
 targets.tests.isolated_script_test(
+    name = "devtools_for_agents_tests",
+    mixins = [
+        "has_native_resultdb_integration",
+    ],
+)
+
+targets.tests.isolated_script_test(
     name = "devtools_node_unit_tests",
     mixins = [
         "has_native_resultdb_integration",
@@ -1336,9 +1343,20 @@ targets.tests.gtest_test(
     name = "gl_tests_passthrough",
     mixins = [
         "gpu_gtest_common_args",
+        targets.mixin(
+            chromeos_args = [
+                "--stop-ui",
+                targets.magic_args.CROS_GTEST_FILTER_FILE,
+            ],
+            desktop_args = [
+                "--use-gpu-in-tests",
+            ],
+        ),
+        "no_xvfb_for_real_hardware",
     ],
     args = [
         "--use-cmd-decoder=passthrough",
+        "--use-gl=angle",
     ],
     binary = "gl_tests",
 )
@@ -1347,6 +1365,16 @@ targets.tests.gtest_test(
     name = "gl_tests_validating",
     mixins = [
         "gpu_gtest_common_args",
+        targets.mixin(
+            chromeos_args = [
+                "--stop-ui",
+                targets.magic_args.CROS_GTEST_FILTER_FILE,
+            ],
+            desktop_args = [
+                "--use-gpu-in-tests",
+            ],
+        ),
+        "no_xvfb_for_real_hardware",
     ],
     args = [
         "--use-cmd-decoder=validating",
@@ -1358,6 +1386,17 @@ targets.tests.gtest_test(
     name = "gl_unittests",
     mixins = [
         "gpu_gtest_common_args",
+        targets.mixin(
+            chromeos_args = [
+                "--stop-ui",
+                "--test-launcher-filter-file=../../testing/buildbot/filters/chromeos.gl_unittests.filter",
+            ],
+            desktop_args = [
+                "--use-gpu-in-tests",
+            ],
+        ),
+        "no_xvfb_for_real_hardware",
+        "skia_gold_test",
     ],
 )
 
@@ -2447,6 +2486,15 @@ targets.tests.gpu_telemetry_test(
     module_scheme = "flat",
 )
 
+targets.tests.gtest_test(
+    name = "services_detection_unittests",
+    args = [
+        "--gtest_filter=*Detection*",
+        "--use-gpu-in-tests",
+    ],
+    binary = "services_unittests",
+)
+
 targets.tests.isolated_script_test(
     name = "services_junit_tests",
 )
@@ -2459,6 +2507,7 @@ targets.tests.gtest_test(
     name = "services_webnn_unittests",
     args = [
         "--gtest_filter=WebNN*",
+        "--use-gpu-in-tests",
     ],
     binary = "services_unittests",
 )
@@ -3036,6 +3085,13 @@ targets.tests.gpu_telemetry_test(
         "gpu_force_high_performance_gpu",
         "gpu_integration_test_webgl2_args",
         "gpu_integration_test_common_args",
+        targets.mixin(
+            swarming = targets.swarming(
+                # These tests currently take about an hour and fifteen minutes
+                # to run. Split them into roughly 5-minute shards.
+                shards = 20,
+            ),
+        ),
     ],
     module_scheme = "flat",
 )
@@ -3097,6 +3153,7 @@ targets.tests.gpu_telemetry_test(
         "gpu_enable_metal_debug_layers",
         "gpu_integration_test_webgl2_args",
         "gpu_integration_test_common_args",
+        "legacy_gpu_webgl2_conformance_metal_shards",
     ],
     module_scheme = "flat",
 )
@@ -3169,6 +3226,7 @@ targets.tests.gpu_telemetry_test(
         "gpu_force_high_performance_gpu",
         "gpu_integration_test_webgl1_args",
         "gpu_integration_test_common_args",
+        "legacy_gpu_webgl_conformance_shards",
     ],
     module_scheme = "flat",
 )
@@ -3254,6 +3312,25 @@ targets.tests.gpu_telemetry_test(
         "gpu_enable_metal_debug_layers",
         "gpu_integration_test_webgl1_args",
         "gpu_integration_test_common_args",
+    ],
+    module_scheme = "flat",
+)
+
+targets.tests.gpu_telemetry_test(
+    name = "webgl_conformance_swangle_passthrough_representative_tests",
+    telemetry_test_name = "webgl1_conformance",
+    mixins = [
+        "has_native_resultdb_integration",
+        "gpu_force_command_decoder_passthrough",
+        "gpu_force_angle_swiftshader",
+        "gpu_force_high_performance_gpu",
+        # Note gpu_integration_test_webgl1_args isn't used here.
+        "gpu_integration_test_common_args",
+    ],
+    args = [
+        # We are only interested in running a 'smoketest' to test swangle
+        # integration, not the full conformance suite.
+        "--test-filter=conformance/rendering/gl-drawelements.html",
     ],
     module_scheme = "flat",
 )

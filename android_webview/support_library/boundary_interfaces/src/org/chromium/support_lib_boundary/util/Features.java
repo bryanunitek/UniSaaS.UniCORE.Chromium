@@ -549,6 +549,9 @@ public class Features {
     // WebChromeClientCompat.onReceivedThemeColor
     public static final String THEME_COLOR_CALLBACK = "THEME_COLOR_CALLBACK";
 
+    // WebChromeClientCompat.onViewportFitChanged
+    public static final String VIEWPORT_FIT_CALLBACK = "VIEWPORT_FIT_CALLBACK";
+
     // WebViewNavigationListener.onNavigationStarted(WebViewNavigationState)
     // WebViewNavigationListener.onNavigationRedirected(WebViewNavigationState)
     // WebViewNavigationListener.onNavigationCompleted(WebViewNavigationState)
@@ -600,4 +603,11 @@ public class Features {
     // WebStorageCompat.getBrowsingDataSites
     public static final String WEB_STORAGE_SELECTIVE_BROWSING_DATA_CLEARING =
             "WEB_STORAGE_SELECTIVE_BROWSING_DATA_CLEARING";
+
+    // WebViewCompat.setInset
+    public static final String INSET_V1 = "INSET_V1";
+
+    // WebSettingsCompat.setWebSearchHandledByApp
+    // WebSettingsCompat.isWebSearchHandledByApp
+    public static final String WEB_SEARCH_HANDLED_BY_APP = "WEB_SEARCH_HANDLED_BY_APP";
 }

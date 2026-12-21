@@ -14,10 +14,10 @@
 #import "ios/chrome/browser/content_suggestions/tab_resumption/public/tab_resumption_constants.h"
 #import "ios/chrome/browser/content_suggestions/tab_resumption/ui/tab_resumption_commands.h"
 #import "ios/chrome/browser/content_suggestions/tab_resumption/ui/tab_resumption_config.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_palette.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_color_updating.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_trait.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_color_palette.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_color_updating.h"
+#import "ios/chrome/browser/ntp/ui/theme/new_tab_page_trait.h"
 #import "ios/chrome/browser/price_notifications/ui_bundled/cells/price_notifications_price_chip_view.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -430,23 +430,6 @@ bool HasPriceDropOnTab(TabResumptionConfig* config) {
     ]];
   }
   return containerView;
-}
-
-// Configures and returns the UILabel that contains the session name.
-- (UILabel*)configuredSessionLabel {
-  NSString* sessionString =
-      l10n_util::GetNSStringF(IDS_IOS_TAB_RESUMPTION_TILE_HOST_LABEL,
-                              base::SysNSStringToUTF16(_config.sessionName));
-
-  UILabel* label = [[UILabel alloc] init];
-  label.text = sessionString.uppercaseString;
-  label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption2];
-  label.numberOfLines = 1;
-  label.lineBreakMode = NSLineBreakByTruncatingTail;
-  label.adjustsFontForContentSizeCategory = YES;
-  label.textColor = [UIColor colorNamed:kTextSecondaryColor];
-
-  return label;
 }
 
 // Configures and returns the UILabel that contains the session name.

@@ -4,7 +4,7 @@
 
 import type {NtpComposeboxElement} from 'chrome://new-tab-page/lazy_load.js';
 import {AimButtonMode, SubmitButtonIconType} from 'chrome://new-tab-page/lazy_load.js';
-import {$$, InputSource, QueryActionOverride, SearchboxTutorial} from 'chrome://new-tab-page/new_tab_page.js';
+import {$$, InputSource, QueryActionOverride, SearchboxTutorial, VoiceAction} from 'chrome://new-tab-page/new_tab_page.js';
 import {GlifAnimationState} from 'chrome://resources/cr_components/composebox/common.js';
 import type {ComposeboxAimButtonElement} from 'chrome://resources/cr_components/composebox/composebox_aim_button.js';
 import {InputType, ModelMode, ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
@@ -131,12 +131,14 @@ suite('NewTabPageComposeboxTest', () => {
           testProxy.element.searchboxLayoutMode = 'Compact';
           await microtasksFinished();
 
-          const getIconContainer = () =>
-              testProxy.element.getInputElement()
-                  .shadowRoot.querySelector<HTMLElement>('#iconContainer')!;
-          const getAimIcon = () =>
-              testProxy.element.getInputElement()
-                  .shadowRoot.querySelector<HTMLElement>('#aimIcon')!;
+          const getIconContainer = () => {
+            return testProxy.element.getInputElement()
+                .shadowRoot.querySelector<HTMLElement>('#iconContainer')!;
+          };
+          const getAimIcon = () => {
+            return testProxy.element.getInputElement()
+                .shadowRoot.querySelector<HTMLElement>('#aimIcon')!;
+          };
 
           // Without attached tabs the `+` button sits in the input row, so the
           // leading icon container stays hidden.
@@ -705,7 +707,7 @@ suite('NewTabPageComposeboxTest', () => {
 
           let chip = testProxy.element.shadowRoot
                          .querySelector<ComposeboxToolChipElement>(
-                             '#toolChipsContainer cr-composebox-tool-chip');
+                             '#contextMenuContainer cr-composebox-tool-chip');
           assertTrue(
               !!chip!.shadowRoot.querySelector('#leftCloseIcon'),
               'ImageGen should render the legacy layout when isAndroid is' +
@@ -725,7 +727,7 @@ suite('NewTabPageComposeboxTest', () => {
 
           chip = testProxy.element.shadowRoot
                      .querySelector<ComposeboxToolChipElement>(
-                         '#toolChipsContainer cr-composebox-tool-chip');
+                         '#contextMenuContainer cr-composebox-tool-chip');
           assertTrue(
               !!chip!.shadowRoot.querySelector('.chip-close-icon'),
               'ImageGen should render the Clank close icon when isAndroid is' +
@@ -744,7 +746,7 @@ suite('NewTabPageComposeboxTest', () => {
 
           chip = testProxy.element.shadowRoot
                      .querySelector<ComposeboxToolChipElement>(
-                         '#toolChipsContainer cr-composebox-tool-chip');
+                         '#contextMenuContainer cr-composebox-tool-chip');
           assertTrue(
               !!chip!.shadowRoot.querySelector('.chip-close-icon'),
               'Canvas should render the Clank close icon when isAndroid is' +
@@ -782,6 +784,21 @@ suite('NewTabPageComposeboxTest', () => {
       createComposeboxElement(testProxy);
       testProxy.element.showVoiceSearch = true;
       await testProxy.element.updateComplete;
+    });
+
+    test('fires voice-search-action ACTIVATE once on voice start', async () => {
+      const voiceActions: VoiceAction[] = [];
+      testProxy.element.addEventListener('voice-search-action', (e: Event) => {
+        voiceActions.push(
+            (e as CustomEvent<{value: VoiceAction}>).detail.value);
+      });
+
+      await enterVoiceSearchMode();
+      // Clicking again while already in voice search mode should not re-fire.
+      testProxy.element.onVoiceSearchButtonClick();
+      await microtasksFinished();
+
+      assertDeepEquals([VoiceAction.ACTIVATE], voiceActions);
     });
 
     test(

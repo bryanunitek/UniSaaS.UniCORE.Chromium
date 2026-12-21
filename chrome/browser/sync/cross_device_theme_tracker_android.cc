@@ -8,7 +8,6 @@
 #include <optional>
 #include <variant>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
 #include "chrome/browser/ntp_customization/jni_headers/CrossDeviceThemeTracker_jni.h"
 #include "chrome/browser/profiles/profile.h"
@@ -22,7 +21,7 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/mojom/themes.mojom-shared.h"
 
-using base::android::AttachCurrentThread;
+using jni_zero::AttachCurrentThread;
 
 namespace themes {
 
@@ -141,11 +140,9 @@ void CrossDeviceThemeTrackerAndroid::OnServiceStatusChanged(
 }
 
 jni_zero::ScopedJavaLocalRef<JList<JNtpBackgroundDataBase>>
-CrossDeviceThemeTrackerAndroid::GetThemes(
-    JNIEnv* env,
-    const jni_zero::JavaRef<JContext>& jcontext) {
+CrossDeviceThemeTrackerAndroid::GetThemes(JNIEnv* env) {
   if (!cached_java_themes_) {
-    RecreateJavaThemes(env, jcontext);
+    RecreateJavaThemes(env);
   }
   return cached_java_themes_.AsLocalRef(env);
 }
@@ -158,7 +155,6 @@ ServiceStatus CrossDeviceThemeTrackerAndroid::GetServiceStatus(JNIEnv* env) {
 jni_zero::ScopedJavaLocalRef<jobject>
 CrossDeviceThemeTrackerAndroid::CreateJavaTheme(
     JNIEnv* env,
-    const jni_zero::JavaRef<JContext>& jcontext,
     const DeviceThemeInfo<sync_pb::ThemeAndroidSpecifics>& theme_info) {
   int32_t platform_type =
       static_cast<int32_t>(MapToPlatformType(theme_info.data_type));
@@ -178,13 +174,11 @@ CrossDeviceThemeTrackerAndroid::CreateJavaTheme(
           },
           [&](const ResolvedChromeColor& color) {
             return CrossDeviceThemeTrackerJni::createColorData(
-                env, jcontext, platform_type, color.color_id,
-                color.is_daily_refresh);
+                env, platform_type, color.color_id, color.is_daily_refresh);
           },
           [&](const ResolvedCustomizedColor& custom) {
             return CrossDeviceThemeTrackerJni::createCustomizedColorData(
-                env, jcontext, platform_type,
-                static_cast<int32_t>(custom.primary_light),
+                env, platform_type, static_cast<int32_t>(custom.primary_light),
                 static_cast<int32_t>(custom.primary_dark),
                 static_cast<int32_t>(custom.background_light),
                 static_cast<int32_t>(custom.background_dark));
@@ -196,7 +190,6 @@ CrossDeviceThemeTrackerAndroid::CreateJavaTheme(
 jni_zero::ScopedJavaLocalRef<jobject>
 CrossDeviceThemeTrackerAndroid::GetThemeForOsTypeAndFormFactor(
     JNIEnv* env,
-    const jni_zero::JavaRef<JContext>& jcontext,
     int32_t os_type_int,
     int32_t form_factor_int) {
   auto other_themes = GetOtherDevicesThemes();
@@ -218,7 +211,7 @@ CrossDeviceThemeTrackerAndroid::GetThemeForOsTypeAndFormFactor(
     if (target_type != syncer::UNSPECIFIED) {
       for (const auto& theme_info : other_themes) {
         if (theme_info.data_type == target_type) {
-          return CreateJavaTheme(env, jcontext, theme_info);
+          return CreateJavaTheme(env, theme_info);
         }
       }
     }
@@ -239,27 +232,23 @@ CrossDeviceThemeTrackerAndroid::GetThemeForOsTypeAndFormFactor(
       break;
     }
   }
-  return CreateJavaTheme(env, jcontext, *best_theme);
+  return CreateJavaTheme(env, *best_theme);
 }
 
-void CrossDeviceThemeTrackerAndroid::RecreateJavaThemes(
-    JNIEnv* env,
-    const jni_zero::JavaRef<JContext>& jcontext) {
+void CrossDeviceThemeTrackerAndroid::RecreateJavaThemes(JNIEnv* env) {
   auto other_themes = GetOtherDevicesThemes();
 
   std::vector<jni_zero::ScopedJavaLocalRef<jobject>> java_themes_vector;
 
   for (const auto& theme_info : other_themes) {
-    auto java_theme = CreateJavaTheme(env, jcontext, theme_info);
+    auto java_theme = CreateJavaTheme(env, theme_info);
     if (java_theme) {
       java_themes_vector.emplace_back(std::move(java_theme));
     }
   }
 
-  auto java_themes = jni_zero::ToJniList(env, java_themes_vector)
-                         .As<JList<JNtpBackgroundDataBase>>();
-
-  cached_java_themes_.Reset(java_themes);
+  cached_java_themes_.Reset(
+      jni_zero::ToJniType<JList<JNtpBackgroundDataBase>>(java_themes_vector));
 }
 
 PlatformType CrossDeviceThemeTrackerAndroid::MapToPlatformType(

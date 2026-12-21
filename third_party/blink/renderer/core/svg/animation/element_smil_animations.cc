@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/core/svg/animation/element_smil_animations.h"
 
 #include "third_party/blink/renderer/core/svg/animation/smil_animation_sandwich.h"
+#include "third_party/blink/renderer/core/svg/animation/smil_animation_update.h"
 #include "third_party/blink/renderer/core/svg/svg_animation_element.h"
 
 namespace blink {
@@ -32,10 +33,10 @@ void ElementSMILAnimations::RemoveAnimation(const QualifiedName& attribute,
     sandwiches_.erase(it);
   }
 
-  // ClearAnimationValue() can re-entrantly mutate `sandwiches_`, so call it
-  // only after erasing `it`.
+  // Clearing the animation value can re-entrantly mutate `sandwiches_`, so
+  // clear only after the sandwich has been removed.
   if (should_clear) {
-    animation->ClearAnimationValue();
+    animation->CreateAnimationUpdate()->Apply(*animation->targetElement());
   }
 }
 
@@ -43,9 +44,12 @@ bool ElementSMILAnimations::Apply(SMILTime elapsed) {
   bool did_apply = false;
   HeapVector<Member<SMILAnimationSandwich>> sandwiches(sandwiches_.Values());
   for (SMILAnimationSandwich* sandwich : sandwiches) {
-    sandwich->UpdateActiveAnimationStack(elapsed);
-    if (sandwich->ApplyAnimationValues())
+    if (!sandwich->UpdateActive(elapsed)) {
+      continue;
+    }
+    if (sandwich->ApplyAnimationValues()) {
       did_apply = true;
+    }
   }
   return did_apply;
 }

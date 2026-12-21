@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
+#import "ios/chrome/browser/intelligence/actor/ui/actor_overlay_constants.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actor_overlay_glow_view.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actor_overlay_glow_view_data.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actor_overlay_scrim_view.h"
@@ -20,6 +21,7 @@
 #import "ios/chrome/test/scoped_key_window.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "testing/gtest/include/gtest/gtest.h"
+#import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "ui/base/device_form_factor.h"
 
@@ -95,6 +97,10 @@ TEST_F(ActorOverlayViewControllerTest, SetupViewAndSubviews) {
 
   EXPECT_TRUE([scrim_view isKindOfClass:[ActorOverlayScrimView class]]);
   EXPECT_TRUE([glow_view isKindOfClass:[ActorOverlayGlowView class]]);
+  EXPECT_NSEQ(scrim_view.accessibilityIdentifier,
+              kActorOverlayScrimAccessibilityIdentifier);
+  EXPECT_NSEQ(glow_view.accessibilityIdentifier,
+              kActorOverlayGlowAccessibilityIdentifier);
 
   // Both scrim and glow views should be visible by default.
   EXPECT_TRUE(view_controller_.scrimVisible);
@@ -209,25 +215,11 @@ TEST_F(ActorOverlayViewControllerTest,
   [layout_state_ setAppBarPosition:AppBarPosition::kBottom
                            passKey:ScenePassKey()];
 
-  EXPECT_EQ(bottom_constraint.constant, -CurrentAppBarHeightPortrait(NO, NO));
+  EXPECT_EQ(bottom_constraint.constant, -AppBarHeightPortrait());
   EXPECT_EQ(leading_constraint.constant, 0.0);
   EXPECT_EQ(trailing_constraint.constant, 0.0);
   ExpectCornerRadii(glow_view, expected_top_left, expected_top_right,
                     kAppBarCornerRadius, kAppBarCornerRadius);
-
-  // Invoking the assistant container or Gemini floaty adjusts the bottom inset.
-  [layout_state_ setAssistantContainerInvoked:YES
-                                      passKey:LayoutStateTestPassKeyFactory::
-                                                  CreateAssistantKey()];
-  EXPECT_EQ(bottom_constraint.constant, -CurrentAppBarHeightPortrait(NO, YES));
-
-  [layout_state_ setAssistantContainerInvoked:NO
-                                      passKey:LayoutStateTestPassKeyFactory::
-                                                  CreateAssistantKey()];
-  [layout_state_ setGeminiFloatyInvoked:YES
-                                passKey:LayoutStateTestPassKeyFactory::
-                                            CreateAssistantKey()];
-  EXPECT_EQ(bottom_constraint.constant, -CurrentAppBarHeightPortrait(YES, NO));
 }
 
 // Test that `LayoutState` `appBarPosition` left and right updates change
@@ -315,7 +307,7 @@ TEST_F(ActorOverlayViewControllerTest,
       ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET
           ? 0.0
           : device_radius;
-  const CGFloat app_bar_height = CurrentAppBarHeightPortrait(NO, NO);
+  const CGFloat app_bar_height = AppBarHeightPortrait();
 
   // Fullscreen (progress = 0.0) extends to the bottom edge with device corners.
   EXPECT_EQ(view_controller_.fullscreenProgress, 0.0);

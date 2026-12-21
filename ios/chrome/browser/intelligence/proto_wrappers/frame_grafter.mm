@@ -5,15 +5,18 @@
 #import "ios/chrome/browser/intelligence/proto_wrappers/frame_grafter.h"
 
 #import <algorithm>
-#import <cstdint>
+#import <string>
+#import <utility>
 #import <vector>
 
 #import "base/check.h"
 #import "base/functional/callback.h"
 #import "base/not_fatal_until.h"
-#import "base/numerics/safe_conversions.h"
 #import "components/autofill/core/common/unique_ids.h"
+#import "components/optimization_guide/core/page_content_proto_serializer.h"
 #import "components/optimization_guide/proto/features/common_quality_data.pb.h"
+#import "url/gurl.h"
+#import "url/origin.h"
 
 // TODO(crbug.com/458081684): Move to using the ios/web frame id system.
 
@@ -195,12 +198,10 @@ namespace {
 
 void TraverseAndCollectFormControlRedactionBoxes(
     const optimization_guide::proto::ContentNode& node,
-    CGPoint accumulated_offset,
     std::vector<RedactionBoxEntry>& redaction_boxes) {
   const auto& attributes = node.content_attributes();
   const auto& geometry = attributes.geometry();
 
-  CGPoint next_offset = accumulated_offset;
   if (attributes.has_form_control_data()) {
     const auto& form_control = attributes.form_control_data();
     if (form_control.redaction_decision() !=
@@ -209,79 +210,112 @@ void TraverseAndCollectFormControlRedactionBoxes(
         geometry.has_visible_bounding_box()) {
       const auto& box = geometry.visible_bounding_box();
       redaction_boxes.push_back({
-          .visible_box = CGRectMake(box.x() + accumulated_offset.x,
-                                    box.y() + accumulated_offset.y, box.width(),
-                                    box.height()),
+          .visible_box =
+              CGRectMake(box.x(), box.y(), box.width(), box.height()),
           .decision = form_control.redaction_decision(),
       });
     }
-  } else if (attributes.attribute_type() ==
-             optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME) {
-    if (!geometry.has_visible_bounding_box()) {
-      return;
-    }
-    const auto& iframe_box = geometry.visible_bounding_box();
-    next_offset.x += iframe_box.x();
-    next_offset.y += iframe_box.y();
   }
 
   for (const auto& child_node : node.children_nodes()) {
-    TraverseAndCollectFormControlRedactionBoxes(child_node, next_offset,
-                                                redaction_boxes);
+    TraverseAndCollectFormControlRedactionBoxes(child_node, redaction_boxes);
   }
+}
+
+// Returns whether `url` is a valid URL that is same-origin with
+// `security_origin`. `about:blank`, `about:srcdoc` and `data:` URLs have no
+// tuple origin, so they never match and lose their url (fail safe).
+bool IsUrlSameOriginWith(
+    const std::string& url,
+    const optimization_guide::proto::SecurityOrigin& security_origin) {
+  const GURL gurl(url);
+  if (!gurl.is_valid() || security_origin.opaque()) {
+    return false;
+  }
+  // `security_origin` was written by `SecurityOriginSerializer`, so serialize
+  // the url's origin the same way and compare.
+  optimization_guide::proto::SecurityOrigin url_origin;
+  optimization_guide::SecurityOriginSerializer::Serialize(
+      url::Origin::Create(gurl), &url_origin);
+  return !url_origin.opaque() && url_origin.value() == security_origin.value();
 }
 
 }  // namespace
 
-void FrameGrafter::TraverseAndCollectCrossSiteIframes(
+void FrameGrafter::TraverseAndCollectIframeInfo(
     const optimization_guide::proto::ContentNode& node,
-    CGPoint accumulated_offset,
     const std::map<const optimization_guide::proto::ContentNode*,
                    const CrossSiteIframeRecord*>& records_by_node,
+    bool all_frames,
     optimization_guide::proto::ScreenshotInfo* screenshot_info) {
   const auto& attributes = node.content_attributes();
   const auto& geometry = attributes.geometry();
 
-  CGPoint next_offset = accumulated_offset;
   if (attributes.attribute_type() ==
       optimization_guide::proto::CONTENT_ATTRIBUTE_IFRAME) {
     if (!geometry.has_visible_bounding_box()) {
       return;
     }
 
-    const optimization_guide::proto::BoundingRect& iframe_box =
-        geometry.visible_bounding_box();
-
     auto it = records_by_node.find(&node);
-    if (it != records_by_node.end()) {
-      const CrossSiteIframeRecord* record = it->second;
-
+    const CrossSiteIframeRecord* record =
+        it != records_by_node.end() ? it->second : nullptr;
+    if (record || all_frames) {
       optimization_guide::proto::IframeInfo* iframe_info =
           screenshot_info->add_iframe_info();
+      const optimization_guide::proto::BoundingRect& iframe_box =
+          geometry.visible_bounding_box();
       optimization_guide::proto::BoundingRect* box =
           iframe_info->mutable_bounding_box();
-      box->set_x(
-          base::saturated_cast<int32_t>(iframe_box.x() + accumulated_offset.x));
-      box->set_y(
-          base::saturated_cast<int32_t>(iframe_box.y() + accumulated_offset.y));
+      box->set_x(iframe_box.x());
+      box->set_y(iframe_box.y());
       box->set_width(iframe_box.width());
       box->set_height(iframe_box.height());
       box->set_is_screenshot_relative(true);
-      if (!record->url.empty()) {
-        iframe_info->set_url(record->url);
+
+      const std::string* url = nullptr;
+      const optimization_guide::proto::SecurityOrigin* security_origin =
+          nullptr;
+      if (record) {
+        // A redacted placeholder lost its `frame_data` to
+        // `redacted_frame_metadata`, so only the record has its url/origin.
+        if (!record->url.empty()) {
+          url = &record->url;
+        }
+        if (record->has_security_origin) {
+          security_origin = &record->security_origin;
+        }
+      } else if (attributes.iframe_data().has_frame_data()) {
+        // Placeholders never keep a DOM-derived url/origin (see
+        // `PopulateAPCNodeFromContentTree()`). A grafted node carries the
+        // child frame's own `frame_data`, an unresolved placeholder carries
+        // its committed `WebFrame` url/origin, and an inline same-origin
+        // iframe carries its parent's origin. Anything else leaves url/origin
+        // unset, and the server treats the frame as cross-site (fail closed).
+        const auto& frame_data = attributes.iframe_data().frame_data();
+        if (frame_data.has_url()) {
+          url = &frame_data.url();
+        }
+        if (frame_data.has_security_origin()) {
+          security_origin = &frame_data.security_origin();
+        }
       }
-      if (record->has_security_origin) {
-        *iframe_info->mutable_security_origin() = record->security_origin;
+
+      if (security_origin) {
+        *iframe_info->mutable_security_origin() = *security_origin;
+        // `security_origin` is the committed origin, but a grafted frame's
+        // url is its renderer-reported `document.URL`. Keep the url only if
+        // it matches the origin, so a frame cannot claim another site's url.
+        if (url && IsUrlSameOriginWith(*url, *security_origin)) {
+          iframe_info->set_url(*url);
+        }
       }
     }
-
-    next_offset.x += iframe_box.x();
-    next_offset.y += iframe_box.y();
   }
 
   for (const auto& child_node : node.children_nodes()) {
-    TraverseAndCollectCrossSiteIframes(child_node, next_offset, records_by_node,
-                                       screenshot_info);
+    TraverseAndCollectIframeInfo(child_node, records_by_node, all_frames,
+                                 screenshot_info);
   }
 }
 
@@ -310,8 +344,10 @@ void FrameGrafter::RecordCrossSiteIframePlaceholder(
 }
 
 void FrameGrafter::PopulateScreenshotInfo(
-    optimization_guide::proto::AnnotatedPageContent* apc) {
-  if (!apc || cross_site_iframe_records_.empty()) {
+    optimization_guide::proto::AnnotatedPageContent* apc,
+    bool all_frames) {
+  if (!apc || (cross_site_iframe_records_.empty() && !all_frames)) {
+    cross_site_iframe_records_.clear();
     return;
   }
 
@@ -324,13 +360,23 @@ void FrameGrafter::PopulateScreenshotInfo(
     }
   }
 
+  optimization_guide::proto::ScreenshotInfo collected;
+  if (apc->has_root_node()) {
+    TraverseAndCollectIframeInfo(apc->root_node(), records_by_node, all_frames,
+                                 &collected);
+  }
+  // Clear records to release raw pointers to placeholder nodes.
+  cross_site_iframe_records_.clear();
+
+  // Translation can clip away the visible box of every recorded iframe. Like
+  // desktop, omit `screenshot_info` when no iframe is listed.
+  if (collected.iframe_info().empty()) {
+    return;
+  }
   auto* screenshot_info =
       apc->mutable_gemini_in_chrome_page_metadata()->mutable_screenshot_info();
-  screenshot_info->clear_iframe_info();
-  if (apc->has_root_node()) {
-    TraverseAndCollectCrossSiteIframes(apc->root_node(), CGPointZero,
-                                       records_by_node, screenshot_info);
-  }
+  *screenshot_info->mutable_iframe_info() =
+      std::move(*collected.mutable_iframe_info());
   if (apc->has_viewport_geometry() && apc->viewport_geometry().width() > 0 &&
       apc->viewport_geometry().height() > 0) {
     screenshot_info->mutable_screenshot_size()->set_width(
@@ -338,9 +384,6 @@ void FrameGrafter::PopulateScreenshotInfo(
     screenshot_info->mutable_screenshot_size()->set_height(
         apc->viewport_geometry().height());
   }
-
-  // Clear records to release raw pointers to placeholder nodes.
-  cross_site_iframe_records_.clear();
 }
 
 void FrameGrafter::CollectFormControlRedactionBoxesFromTree(
@@ -350,5 +393,5 @@ void FrameGrafter::CollectFormControlRedactionBoxesFromTree(
     return;
   }
   TraverseAndCollectFormControlRedactionBoxes(
-      root_node, CGPointZero, universal_bounding_boxes_for_redaction_);
+      root_node, universal_bounding_boxes_for_redaction_);
 }

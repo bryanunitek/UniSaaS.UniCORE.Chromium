@@ -95,6 +95,7 @@
 #include "content/browser/renderer_host/local_network_access_util.h"
 #include "content/browser/renderer_host/navigation_controller_impl.h"
 #include "content/browser/renderer_host/navigation_entry_impl.h"
+#include "content/browser/renderer_host/navigation_redirect_sanitizer.h"
 #include "content/browser/renderer_host/navigation_request_info.h"
 #include "content/browser/renderer_host/navigation_state_keep_alive.h"
 #include "content/browser/renderer_host/navigator.h"
@@ -177,6 +178,7 @@
 #include "net/disk_cache/buildflags.h"
 #include "net/filter/source_stream_type.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
 #include "net/storage_access_api/status.h"
 #include "net/url_request/redirect_info.h"
@@ -241,6 +243,7 @@
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "third_party/blink/public/mojom/fetch/fetch_api_request.mojom.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom.h"
+#include "third_party/blink/public/mojom/frame/frame_replication_state.mojom.h"
 #include "third_party/blink/public/mojom/loader/mixed_content.mojom.h"
 #include "third_party/blink/public/mojom/loader/transferrable_url_loader.mojom.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom.h"
@@ -285,12 +288,6 @@ base::TimeDelta g_commit_timeout = kDefaultCommitTimeout;
 // Timeout for locking the compositor at the beginning of navigation.
 constexpr base::TimeDelta kCompositorLockTimeout = base::Milliseconds(150);
 #endif
-
-// Flag to control whether redirect URLs are being sanitized before sending
-// them to the renderer process as part of the navigation.
-// See https://crbug.com/40095391.
-BASE_FEATURE(kSanitizeRedirectUrlsDuringNavigation,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Killswitch to replace the current NavigationEntry for same-URL navigations
 // recovering from an error document. See https://crbug.com/396645696.
@@ -1858,71 +1855,81 @@ NavigationRequest::NavigationRequest(
   // Whether this is an initial WebUI navigation is only decided below, so the
   // code that created `commit_params_` must have left it unset.
   CHECK(!commit_params_->is_initial_webui);
-  // A navigation is an initial WebUI navigation only in a WebContents that the
-  // embedder created for a specific initial WebUI (see
-  // `WebContents::CreateParams::is_for_initial_webui`) when it loads or reloads
-  // that initial WebUI. In any other WebContents, e.g. a tab navigated to the
-  // same URL, it is a regular navigation. This is decided once here and stored
-  // in `commit_params_`, which is what `IsInitialWebUINavigation()` returns.
+  // A navigation is an initial WebUI navigation only on the outermost main
+  // frame of a WebContents that the embedder created for a specific initial
+  // WebUI (see `WebContents::CreateParams::is_for_initial_webui`) when it loads
+  // or reloads that initial WebUI. Subframe navigations inside an initial WebUI
+  // WebContents are not supported yet and are explicitly cancelled below. In
+  // any other WebContents (e.g. a tab navigated to the same URL), it is a
+  // regular navigation. This is decided once here and stored in
+  // `commit_params_`, which is what `IsInitialWebUINavigation()` returns.
   if (GetDelegate()->IsForInitialWebUI()) {
-    BrowserContext* const navigation_browser_context =
-        frame_tree_node_->navigator().controller().GetBrowserContext();
-    const GURL& current_site_url = frame_tree_node_->current_frame_host()
-                                       ->GetSiteInstance()
-                                       ->GetSiteInfo()
-                                       .site_url();
-    // Whether the current frame's `SiteInstance` is for an initial WebUI.
-    const bool current_rfh_is_initial_webui =
-        WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
-            navigation_browser_context, current_site_url) != nullptr;
-    // Whether this navigation is an initial WebUI navigation: either a load or
-    // same-origin reload of the `WebContents`'s initial WebUI, or returning to
-    // it after navigating away to `about:blank` under `kDebugTopChromeWebUI`
-    // (which switches to a different BrowsingInstance, making
-    // `current_rfh_is_initial_webui` false).
-    commit_params_->is_initial_webui =
-        WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
-            navigation_browser_context, common_params_->url) != nullptr &&
-        (!current_rfh_is_initial_webui ||
-         url::IsSameOriginWith(common_params_->url, current_site_url));
-
-    // It should not be possible to navigate away from the initial WebUI page,
-    // except to `about:blank` when `kDebugTopChromeWebUI` is enabled so that
-    // DevTools can reload.
-    if (current_rfh_is_initial_webui && !IsInitialWebUINavigation() &&
-        !(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) &&
-          GetURL().IsAboutBlank())) {
-      // TODO(crbug.com/511971445): Turn this into a CHECK again once
-      // investigation on what can cause this is finished.
+    if (frame_tree_node_->GetParentOrOuterDocumentOrEmbedder()) {
+      // Subframes are not supported in initial WebUI `WebContents` yet. Report
+      // via `DumpWithoutCrashing()` and cancel the navigation in
+      // `BeginNavigation()` rather than letting it silently proceed as a
+      // regular navigation.
       base::debug::DumpWithoutCrashing();
-      // We should not allow navigating away from initial WebUI. Mark this
-      // request for cancellation in BeginNavigation().
-      should_cancel_on_leaving_initial_webui_ = true;
-    }
-    if (IsInitialWebUINavigation()) {
-      // Initial WebUI navigations must satisfy all these conditions
-      // - Is browser initiated
-      // - Occur on the outermost main frame
-      // - Have not navigated before, or is navigating away from the initial
-      // WebUI in the cases mentioned above.
-      // TODO(crbug.com/474228715): `browser_initiated` will be used to set the
-      // `is_browser_initiated` field in `commit_params_`, but it might be
-      // overridden by the NTP checks (`OverrideNavigationParams()`). NTP
-      // override should not affect initial WebUI page so it should be
-      // acceptable to ignore that, but we may consider moving the override
-      // logic to a earlier place so that we have as many final values as
-      // possible before we perform all the CHECKs.
-      CHECK(browser_initiated);
-      CHECK(!frame_tree_node_->GetParentOrOuterDocumentOrEmbedder());
-      bool is_navigating_from_initial_empty_document =
-          frame_tree_node_->is_on_initial_empty_document() &&
-          frame_tree_node_->navigator()
-              .controller()
-              .GetLastCommittedEntry()
-              ->IsInitialEntry();
-      CHECK(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) ||
-            is_navigating_from_initial_empty_document ||
-            current_rfh_is_initial_webui);
+      should_cancel_disallowed_initial_webui_navigation_ = true;
+    } else {
+      // True on the initial empty document before the first commit, or once
+      // `CommitNavigation()` has recorded an initial WebUI on the current frame
+      // (including synchronously on an early-swapped frame during
+      // crash-recovery reloads). False after navigating away to `about:blank`
+      // under `kDebugTopChromeWebUI`.
+      const bool is_currently_on_initial_webui =
+          frame_tree_node_->current_frame_host()->is_initial_webui() ||
+          (frame_tree_node_->is_on_initial_empty_document() &&
+           is_initial_nav_entry);
+      // Before the first commit, `WebContentsImpl::Init()` guarantees the
+      // initial `SiteInstance` has the site URL of this `WebContents`'s initial
+      // WebUI.
+      const GURL& current_site_url = frame_tree_node_->current_frame_host()
+                                         ->GetSiteInstance()
+                                         ->GetSiteInfo()
+                                         .site_url();
+      // Whether this navigation is an initial WebUI navigation: either a load
+      // or same-origin reload of the `WebContents`'s initial WebUI, or
+      // returning to it after navigating away to `about:blank` under
+      // `kDebugTopChromeWebUI` (which commits a non-initial-WebUI
+      // `RenderFrameHost`, making `is_currently_on_initial_webui` false).
+      commit_params_->is_initial_webui =
+          WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+              frame_tree_node_->navigator().controller().GetBrowserContext(),
+              common_params_->url) != nullptr &&
+          (!is_currently_on_initial_webui ||
+           url::IsSameOriginWith(common_params_->url, current_site_url));
+
+      // It should not be possible to navigate away from the initial WebUI page,
+      // except to `about:blank` when `kDebugTopChromeWebUI` is enabled so that
+      // DevTools can reload.
+      if (is_currently_on_initial_webui && !IsInitialWebUINavigation() &&
+          !(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) &&
+            GetURL().IsAboutBlank())) {
+        // TODO(crbug.com/511971445): Turn this into a CHECK again once
+        // investigation on what can cause this is finished.
+        base::debug::DumpWithoutCrashing();
+        // We should not allow navigating away from initial WebUI. Mark this
+        // request for cancellation in BeginNavigation().
+        should_cancel_disallowed_initial_webui_navigation_ = true;
+      }
+      if (IsInitialWebUINavigation()) {
+        // Initial WebUI navigations are always browser-initiated, and start
+        // either from the initial empty document (first load) or from the
+        // initial WebUI (reload). The latter can be skipped when
+        // `kDebugTopChromeWebUI` is enabled, since we may be coming back from
+        // `about:blank`.
+        // TODO(crbug.com/474228715): `browser_initiated` will be used to set
+        // the `is_browser_initiated` field in `commit_params_`, but it might be
+        // overridden by the NTP checks (`OverrideNavigationParams()`). NTP
+        // override should not affect initial WebUI page so it should be
+        // acceptable to ignore that, but we may consider moving the override
+        // logic to a earlier place so that we have as many final values as
+        // possible before we perform all the CHECKs.
+        CHECK(browser_initiated);
+        CHECK(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) ||
+              is_currently_on_initial_webui);
+      }
     }
   }
 
@@ -2642,9 +2649,9 @@ void NavigationRequest::BeginNavigation() {
   ScopedCrashKeys crash_keys(*this);
   UpdateNavigationHandleTimingsOnBeginNavigation();
 
-  // Cancel the navigation if it is an invalid attempt to navigate away from
-  // an initial WebUI page.
-  if (should_cancel_on_leaving_initial_webui_) {
+  // Cancel the navigation if it is disallowed in an initial WebUI `WebContents`
+  // (navigating away from the initial WebUI page, or navigating a subframe).
+  if (should_cancel_disallowed_initial_webui_navigation_) {
 #if BUILDFLAG(IS_ANDROID)
     base::WeakPtr<NavigationRequest> this_ptr(weak_factory_.GetWeakPtr());
 #endif
@@ -2738,10 +2745,6 @@ void NavigationRequest::BeginNavigation() {
             "#examples");
       }
     }
-
-    UMA_HISTOGRAM_BOOLEAN(
-        "Navigation.BrowserMappedUrnUuidInIframeOrFencedFrame",
-        !is_fenced_frame);
 
     FencedFrameURLMapping& fenced_frame_urls_map = GetFencedFrameURLMap();
 
@@ -3682,6 +3685,13 @@ void NavigationRequest::ResetForCrossDocumentRestart() {
   // at the beginning of a new navigation. See https://crbug.com/936962.
   CHECK(HasRenderFrameHost());
   render_frame_host_ = std::nullopt;
+
+  // The same-document attempt may have reused the initiator's NavigationClient
+  // for commit. The restarted navigation may commit in a different
+  // RenderFrameHost, so it must not reuse it.
+  // TODO(crbug.com/596804838): Report a bad message and drop the navigation
+  // instead of restarting in this case, then turn this into a CHECK.
+  commit_navigation_client_.reset();
 
   // Convert the navigation type to the appropriate cross-document one.
   common_params_->navigation_type =
@@ -5001,15 +5011,20 @@ UrlInfo NavigationRequest::GetUrlInfo() {
   std::optional<AgentClusterKey::CrossOriginIsolationKey>
       cross_origin_isolation_key = ComputeCrossOriginIsolationKey();
 
-  // If the process model supports SiteInstance switching, pass the
-  // CrossOriginIsolationKey to the URLinfo.
+  // If the process model globally supports SiteInstance switching, pass the
+  // CrossOriginIsolationKey to the URLinfo. Note this only checks global site
+  // isolation for now, see the TODO in
+  // SiteInfo::RequiresDedicatedProcessInternal().
   if (SiteIsolationPolicy::UseDedicatedProcessesForAllSites() ||
-      SiteIsolationPolicy::AreDynamicIsolatedOriginsEnabled() ||
+      SiteIsolationPolicy::IsPartialSiteIsolationEnabledGlobally() ||
       ShouldUseDefaultSiteInstanceGroup()) {
     url_info_init.WithCrossOriginIsolationKey(cross_origin_isolation_key);
   } else if (cross_origin_isolation_key.has_value()) {
-    // On Android WebView, we cannot switch SiteInstances. Instead of passing
-    // the CrossOriginIsolationKey to URLInfo to have it be used to select a
+    // When global SiteInstance switching is not enabled (such as on Android
+    // WebView), we cannot switch SiteInstances for DIP (even if a context
+    // opted into per-BrowserContext partial site isolation, see the TODO in
+    // SiteInfo::RequiresDedicatedProcessInternal()). Instead of passing the
+    // CrossOriginIsolationKey to URLInfo to have it be used to select a
     // SiteInstance, we store it in the PolicyContainer. It will be picked up in
     // DetermineCrossOriginIsolationKey for commit, and sent to the renderer
     // process.
@@ -5135,7 +5150,8 @@ UrlInfo NavigationRequest::GetUrlInfo() {
       !GetURL().IsAboutBlank() ||
       (source_site_instance_ &&
        source_site_instance_->GetSecurityPrincipal().IsSandboxed());
-  if (SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled() &&
+  if (SiteIsolationPolicy::AreIsolatedSandboxedIframesEnabled(
+          *frame_tree_node_->navigator().controller().GetBrowserContext()) &&
       is_eligible_for_sandboxing) {
     // Determine if the frame has the sandbox flag or not.
     bool has_origin_restricted_sandbox_flag = false;
@@ -5678,8 +5694,6 @@ void NavigationRequest::OnResponseStarted(
         url.SchemeIs(url::kDataScheme));
   if (should_enforce_fenced_frame_opt_in &&
       !IsOptedInFencedFrame(*response_head_->headers)) {
-    blink::RecordFencedFrameCreationOutcome(
-        blink::FencedFrameCreationOutcome::kResponseHeaderNotOptIn);
     AddDeferredConsoleMessage(
         blink::mojom::ConsoleMessageLevel::kError,
         "Supports-Loading-Mode HTTP response header 'fenced-frame' is required "
@@ -5755,6 +5769,8 @@ void NavigationRequest::SelectFrameHostForOnResponseStarted(
     CHECK(entry.has_value() && entry.value());
     CHECK(entry.value()->render_frame_host());
     render_frame_host_ = entry.value()->render_frame_host()->GetSafeRef();
+    activation_main_frame_replication_state_ =
+        entry.value()->main_frame_replication_state().Clone();
   } else if (IsPrerenderedPageActivation()) {
     // Prerendering requires changing pages starting at the root node.
     CHECK(IsInMainFrame());
@@ -7447,10 +7463,8 @@ void NavigationRequest::CommitErrorPage(
   isolation_info_for_subresources_ =
       net::IsolationInfo::CreateTransient(/*nonce=*/std::nullopt);
 
-  // Before sending the commit parameters to the renderer process, sanitize
-  // the redirect URLs to avoid leaking potentially sensitive data into
-  // processes which are cross-site. There is no dependency on the
-  // cross-site-ness, therefore just sanitize unilaterally.
+  // Sanitize redirect commit parameters unilaterally before sending the IPC so
+  // intermediate hop data is not exposed to the receiving renderer.
   SanitizeRedirectsForCommit(common_params_, commit_params_);
 
   GetRenderFrameHost()->FailedNavigation(
@@ -7684,17 +7698,20 @@ void NavigationRequest::CommitNavigation() {
       service_worker_container_info;
   blink::mojom::ControllerServiceWorkerInfoPtr controller;
 
-  // The decision to create `service_worker_handle_` was made before the
-  // request was sent, based only on the sandbox flags inherited from the frame
-  // owner element. If the response delivered a `Content-Security-Policy:
-  // sandbox` header without `allow-same-origin`, the document will commit with
-  // an opaque origin and is not eligible to use service workers, so drop the
-  // handle now instead of creating a container host for the committed document.
-  if (service_worker_handle_ &&
+  // `service_worker_handle_`, `early_hints_manager_`, and
+  // `commit_params_->lcpp_hint` are initialized before the final response
+  // arrives, based only on the pre-response origin and inherited sandbox flags.
+  // If the final policies apply an origin sandbox (e.g.
+  // `Content-Security-Policy: sandbox` without `allow-same-origin`), drop them
+  // so the opaque-origin document does not inherit pre-sandbox origin state.
+  const bool is_origin_sandboxed =
       (policy_container_builder_->FinalPolicies().sandbox_flags &
        network::mojom::WebSandboxFlags::kOrigin) ==
-          network::mojom::WebSandboxFlags::kOrigin) {
+      network::mojom::WebSandboxFlags::kOrigin;
+  if (is_origin_sandboxed) {
     service_worker_handle_.reset();
+    early_hints_manager_.reset();
+    commit_params_->lcpp_hint.reset();
   }
 
   // Notify the service worker navigation handle that navigation commit is
@@ -7896,6 +7913,14 @@ void NavigationRequest::CommitNavigation() {
   auto common_params = common_params_->Clone();
   auto commit_params = commit_params_.Clone();
   auto response_head = response_head_.Clone();
+  if (is_origin_sandboxed && response_head) {
+    // Drop service worker response metadata on the renderer-bound copy while
+    // keeping `was_fetched_via_service_worker` for DocumentLoader accounting
+    // and leaving browser-side `response_head_` intact.
+    response_head->url_list_via_service_worker.clear();
+    response_head->cache_storage_cache_name.clear();
+    response_head->service_worker_router_info.reset();
+  }
   // `OnRequestRedirected()`, `OnResponseStarted()`, and
   // `RegisterSubresourceOverride()` clear `request_cookies` on arrival so raw
   // cookies never cross into an untrusted renderer process.
@@ -7914,10 +7939,8 @@ void NavigationRequest::CommitNavigation() {
         std::move(subresource_loader_params_.prefetched_signed_exchanges);
   }
 
-  // Before sending the commit parameters to the renderer process, sanitize
-  // the redirect URLs to avoid leaking potentially sensitive data into
-  // processes which are cross-site. There is no dependency on the
-  // cross-site-ness, therefore just sanitize unilaterally.
+  // Sanitize redirect commit parameters unilaterally before sending the IPC so
+  // intermediate hop data is not exposed to the receiving renderer.
   SanitizeRedirectsForCommit(common_params, commit_params);
 
   GetRenderFrameHost()->CommitNavigation(
@@ -8175,13 +8198,23 @@ void NavigationRequest::CommitPageActivation() {
   // For back/forward cache restores, reuse the `params` built (and
   // pre-validated) above: they can't be built again because
   // `TakeLastCommitParams()` hands over the page's saved params.
-  GetRenderFrameHost()->DidCommitPageActivation(
+  const GlobalRenderFrameHostId rfh_id = GetRenderFrameHost()->GetGlobalId();
+  base::WeakPtr<RenderFrameHostManager> rfhm =
+      frame_tree_node_->render_manager()->GetWeakPtr();
+  bool committed = GetRenderFrameHost()->DidCommitPageActivation(
       this, IsPrerenderedPageActivation()
                 ? MakeDidCommitProvisionalLoadParamsForPrerenderActivation()
                 : std::move(params));
 
-  // DO NOT ADD CODE AFTER THIS, as the NavigationRequest might have been
-  // deleted by the previous call.
+  // `this` is deleted now. Only use locals. If the commit-time validation
+  // rejected the commit, the page is still stored as the speculative
+  // RenderFrameHost and nothing else cleans it up. Ask the
+  // RenderFrameHostManager to discard it here, since it owns the speculative
+  // RenderFrameHost, and the RenderFrameHost can't delete itself in the middle
+  // of DidCommitPageActivation().
+  if (!committed && rfhm) {
+    rfhm->DiscardRejectedPageActivation(rfh_id);
+  }
 }
 
 void NavigationRequest::SetExpectedProcess(
@@ -9183,9 +9216,8 @@ void NavigationRequest::UpdateHistoryParamsInCommitNavigationParams() {
 void NavigationRequest::SanitizeRedirectsForCommit(
     blink::mojom::CommonNavigationParamsPtr& common_params,
     blink::mojom::CommitNavigationParamsPtr& commit_params) {
-  if (!base::FeatureList::IsEnabled(kSanitizeRedirectUrlsDuringNavigation)) {
-    return;
-  }
+  const bool use_allowlist = base::FeatureList::IsEnabled(
+      features::kSanitizeRedirectParamsDuringNavigation);
 
   // TODO(crbug.com/40134629): Remove the sanitization once Subframe Error
   // Pages are isolated.
@@ -9222,54 +9254,62 @@ void NavigationRequest::SanitizeRedirectsForCommit(
     redirect = redirect.DeprecatedGetOriginAsURL();
   }
 
-  // In the redirect_params vector, the last entry contains the URL we are going
-  // to commit after following all redirects. We should not be sanitizing it, as
-  // we need to commit the real URL as part of the navigation. Make an exception
-  // if the error page commits in the initiator's process and the navigation was
-  // redirected before failing, in which case that final URL may be cross-origin
-  // to the receiving process and must be reduced to origin as well.
-  if (!commit_params->redirect_params.empty()) {
-    base::span<blink::mojom::NavigationRedirectParamsPtr> redirect_params_span(
-        commit_params->redirect_params);
-    if (!should_sanitize_final_url_for_error_page) {
-      redirect_params_span =
-          redirect_params_span.first(redirect_params_span.size() - 1);
+  // Read the final referrer from the last redirect entry rather than
+  // `common_params->referrer`, which `UpdateStateFollowingRedirect()` resets to
+  // the un-sanitized `sanitized_referrer_` on client redirects.
+  std::string final_referrer;
+  const size_t redirect_count = commit_params->redirect_params.size();
+  if (use_allowlist && redirect_count > 0) {
+    final_referrer =
+        commit_params->redirect_params.back()->redirect_info.new_referrer;
+    if (should_sanitize_final_url_for_error_page && !final_referrer.empty()) {
+      const GURL referrer_url(final_referrer);
+      if (!url::Origin::Create(referrer_url)
+               .IsSameOriginWith(current_rfh->GetLastCommittedOrigin())) {
+        final_referrer = referrer_url.DeprecatedGetOriginAsURL().spec();
+      }
     }
-    for (auto& redirect_param : redirect_params_span) {
-      redirect_param->redirect_info.new_url =
-          redirect_param->redirect_info.new_url.DeprecatedGetOriginAsURL();
+    if (common_params->referrer) {
+      common_params->referrer->url = GURL(final_referrer);
     }
   }
 
-  if (base::FeatureList::IsEnabled(
-          features::kSanitizeLocationHeadersDuringNavigation)) {
-    // The expected origin of the process that will host the committed document.
-    // We use this to determine if a redirect is cross-origin to the committing
-    // process. For successful navigations, we assume the committing process
-    // will match the origin of the destination URL. For error pages that stay
-    // in `current_rfh`'s process, use `current_rfh`'s committed origin.
-    const url::Origin expected_commit_process_origin =
-        should_sanitize_final_url_for_error_page
-            ? current_rfh->GetLastCommittedOrigin()
-            : url::Origin::Create(common_params->url);
-
-    // Sanitize the "Location" headers for redirects that are cross-origin to
-    // the final committed URL (or receiving process for error pages).
-    // TODO(crbug.com/495463654): Consider if we need to handle cases that
-    // inherit an origin (e.g. about:blank), or if we cross a CSP sandbox
-    // boundary where the origin becomes unique/opaque.
-    for (auto& redirect_param : commit_params->redirect_params) {
-      auto& response_head = redirect_param->response_head;
-      if (!response_head || !response_head->headers ||
-          !response_head->headers->HasHeader("Location")) {
-        continue;
+  std::optional<url::Origin> expected_commit_origin;
+  if (!use_allowlist && redirect_count > 0) {
+    expected_commit_origin = should_sanitize_final_url_for_error_page
+                                 ? current_rfh->GetLastCommittedOrigin()
+                                 : url::Origin::Create(common_params->url);
+  }
+  // In the redirect_params vector, the last entry contains the URL we are going
+  // to commit after following all redirects. We should not be sanitizing its
+  // URL, as we need to commit the real URL as part of the navigation. Make an
+  // exception if the error page commits in the initiator's process and the
+  // navigation was redirected before failing, in which case that final URL may
+  // be cross-origin to the receiving process and must be reduced to origin as
+  // well.
+  for (size_t i = 0; i < redirect_count; ++i) {
+    const bool is_final_entry = (i + 1 == redirect_count);
+    auto& entry = commit_params->redirect_params[i];
+    if (use_allowlist) {
+      entry = BuildSanitizedRedirectParams(
+          *entry, is_final_entry, should_sanitize_final_url_for_error_page,
+          final_referrer, commit_params->prefetched_signed_exchanges);
+    } else {
+      // Preserve prior URL and cross-origin Location sanitization when the
+      // allowlist kill switch is disabled.
+      if (!is_final_entry || should_sanitize_final_url_for_error_page) {
+        entry->redirect_info.new_url =
+            entry->redirect_info.new_url.DeprecatedGetOriginAsURL();
       }
-
-      const GURL& target_url = redirect_param->redirect_info.new_url;
-      const url::Origin target_origin = url::Origin::Create(target_url);
-      if (!target_origin.IsSameOriginWith(expected_commit_process_origin)) {
-        response_head->headers->SetHeader("Location",
-                                          target_origin.GetURL().spec());
+      auto& response_head = entry->response_head;
+      if (response_head && response_head->headers &&
+          response_head->headers->HasHeader("Location")) {
+        const url::Origin target_origin =
+            url::Origin::Create(entry->redirect_info.new_url);
+        if (!target_origin.IsSameOriginWith(*expected_commit_origin)) {
+          response_head->headers->SetHeader("Location",
+                                            target_origin.GetURL().spec());
+        }
       }
     }
   }
@@ -10546,20 +10586,6 @@ void NavigationRequest::ReadyToCommitNavigation(bool is_error) {
         fenced_frame_properties_->mapped_url().has_value()) {
       fenced_frame_properties_->UpdateMappedURL(GetURL());
     }
-
-    // For fenced frames with flexible permissions, pass in information needed
-    // to build a replica of the embedder's permissions policies. This does not
-    // happen for URN iframes as they can get their embedder's permissions
-    // policies directly in the renderer.
-    if (base::FeatureList::IsEnabled(
-            blink::features::kFencedFramesLocalUnpartitionedDataAccess) &&
-        GetNavigatingFrameType() == FrameType::kFencedFrameRoot &&
-        fenced_frame_properties_->effective_enabled_permissions().size() ==
-            0u) {
-      fenced_frame_properties_->UpdateParentParsedPermissionsPolicy(
-          GetParentFrameOrOuterDocument()->GetPermissionsPolicy(),
-          GetParentFrameOrOuterDocument()->GetLastCommittedOrigin());
-    }
   }
 
   if (ready_to_commit_callback_for_testing_) {
@@ -10928,13 +10954,7 @@ void NavigationRequest::SetPrerenderActivationNavigationState(
   prerender_navigation_state_->prerender_navigation_entry =
       std::move(prerender_navigation_entry);
 
-  // Store the replication state of the prerender main frame to copy the
-  // necessary parameters from it during activation commit and compare with the
-  // final replication state after activation to ensure it hasn't changed.
-  // TODO(crbug.com/40192974): This will need to be removed when the
-  // Browsing Instance Frame State is implemented.
-  prerender_navigation_state_->prerender_main_frame_replication_state =
-      replication_state;
+  activation_main_frame_replication_state_ = replication_state.Clone();
 }
 
 void NavigationRequest::RemoveRequestHeader(std::string_view header_name) {
@@ -11044,6 +11064,12 @@ NavigationRequest::MakeDidCommitProvisionalLoadParamsForActivation() {
   params->history_list_was_cleared = false;
   params->request_id = GetGlobalRequestID().request_id;
 
+  // These fields can change after the last commit. Preserve the retained
+  // document's state rather than replaying stale values from that commit.
+  const auto& replication_state = activation_main_frame_replication_state();
+  params->insecure_request_policy = replication_state.insecure_request_policy;
+  params->insecure_navigations_set = replication_state.insecure_navigations_set;
+
   return params;
 }
 
@@ -11094,18 +11120,6 @@ NavigationRequest::MakeDidCommitProvisionalLoadParamsForPrerenderActivation() {
     params->document_sequence_number = frame_entry->document_sequence_number();
   }
 
-  // The insecure_request_policy and insecure_navigations_set fields are set
-  // during navigation commit based on DidCommitProvisionalLoadParams. As
-  // prerendering activates an existing page, copy its main frame replication
-  // state to ensure it doesn't change after activation.
-  // TODO(crbug.com/40192974): replication state should belong to the Browsing
-  // Instance Frame State.
-  params->insecure_request_policy =
-      prerender_navigation_state_->prerender_main_frame_replication_state
-          .insecure_request_policy;
-  params->insecure_navigations_set =
-      prerender_navigation_state_->prerender_main_frame_replication_state
-          .insecure_navigations_set;
   return params;
 }
 
@@ -11175,7 +11189,6 @@ bool NavigationRequest::IsInOutermostMainFrame() const {
     case FrameType::kGuestMainFrame:
       return true;
     case FrameType::kSubframe:
-    case FrameType::kFencedFrameRoot:
       return false;
   }
 }
@@ -11221,26 +11234,83 @@ int64_t NavigationRequest::GetNavigationId() const {
   return navigation_id_;
 }
 
-void NavigationRequest::SetBypassRedirectChecksForNextRedirect(bool bypass) {
-  bypass_redirect_checks_for_next_redirect_ = bypass;
+void NavigationRequest::SetBypassRedirectChecksForNextRedirect(
+    const GURL& from_url,
+    const GURL& target_url) {
+  CHECK(from_url.is_valid());
+  CHECK(target_url.is_valid());
+  bypass_redirect_checks_authorization_.emplace(from_url, target_url);
 }
 
-bool NavigationRequest::ConsumeBypassRedirectChecksForNextRedirect() {
-  bool bypass = bypass_redirect_checks_for_next_redirect_;
-  bypass_redirect_checks_for_next_redirect_ = false;
-  return bypass;
+bool NavigationRequest::ConsumeBypassRedirectChecksForNextRedirect(
+    const GURL& from_url,
+    const GURL& target_url) {
+  std::optional<BypassRedirectChecksAuthorization> authorization =
+      std::exchange(bypass_redirect_checks_authorization_, std::nullopt);
+  if (!authorization.has_value() || !from_url.is_valid() ||
+      !target_url.is_valid()) {
+    return false;
+  }
+  // Ensure the authorization was armed for the current navigation leg rather
+  // than an outliving side request from an earlier redirect hop. Allow a
+  // same-origin, same-path, same-fragment query-only difference because
+  // URLLoaderThrottles (e.g., SafeSearch) may update query parameters via
+  // `FollowRedirect(..., new_url)` without updating
+  // `NavigationURLLoaderImpl::url_`.
+  const bool from_url_matches =
+      authorization->from_url == from_url ||
+      (authorization->from_url.scheme() == from_url.scheme() &&
+       url::IsSameOriginWith(authorization->from_url, from_url) &&
+       authorization->from_url.path() == from_url.path() &&
+       authorization->from_url.has_ref() == from_url.has_ref() &&
+       authorization->from_url.ref() == from_url.ref());
+  if (!from_url_matches) {
+    return false;
+  }
+  if (authorization->target_url == target_url) {
+    return true;
+  }
+  // ServiceWorkerLoaderHelpers::ComputeRedirectInfo() copies `from_url`'s
+  // non-empty fragment onto a fragment-less Location target, whereas proxying
+  // loaders compute RedirectInfo with `copy_fragment = false`. Allow that
+  // exact carried-over fragment while rejecting any other fragment or URL.
+  // Checking `!from_url.ref().empty()` mirrors `net::RedirectInfo`'s
+  // `SetRefStr(original_url.ref())` behavior, which does not append `#` when
+  // the source URL has an empty fragment (`GURL::ComponentStringView` returns
+  // a null-data view for empty components).
+  if (!authorization->target_url.has_ref() && target_url.has_ref() &&
+      !from_url.ref().empty()) {
+    GURL::Replacements replacements;
+    replacements.SetRefStr(from_url.ref());
+    GURL expected_target =
+        authorization->target_url.ReplaceComponents(replacements);
+    return expected_target.is_valid() && expected_target == target_url;
+  }
+  return false;
+}
+
+void NavigationRequest::ClearBypassRedirectChecksForNextRedirect() {
+  bypass_redirect_checks_authorization_.reset();
 }
 
 void NavigationHandle::SetBypassRedirectChecksForNextRedirect(
     FrameTreeNodeId frame_tree_node_id,
-    int64_t navigation_id) {
+    int64_t navigation_id,
+    const GURL& from_url,
+    const GURL& target_url) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI);
+  if (!from_url.is_valid() || !target_url.is_valid() ||
+      IsSafeRedirectTarget(from_url, target_url)) {
+    return;
+  }
   FrameTreeNode* frame_tree_node =
       FrameTreeNode::GloballyFindByID(frame_tree_node_id);
-  if (frame_tree_node && frame_tree_node->navigation_request() &&
-      frame_tree_node->navigation_request()->GetNavigationId() ==
-          navigation_id) {
-    frame_tree_node->navigation_request()
-        ->SetBypassRedirectChecksForNextRedirect(true);
+  if (!frame_tree_node) {
+    return;
+  }
+  if (NavigationRequest* nav_request = frame_tree_node->navigation_request();
+      nav_request && nav_request->GetNavigationId() == navigation_id) {
+    nav_request->SetBypassRedirectChecksForNextRedirect(from_url, target_url);
   }
 }
 
@@ -11342,6 +11412,11 @@ bool NavigationRequest::StartedWithTransientActivation() {
 
 bool NavigationRequest::StartedByAd() {
   return begin_params_->started_by_ad;
+}
+
+const network::mojom::SourceLocation& NavigationRequest::GetSourceLocation()
+    const {
+  return *common_params_->source_location;
 }
 
 ui::PageTransition NavigationRequest::GetPageTransition() {
@@ -11729,18 +11804,13 @@ void NavigationRequest::ForceEnableOriginTrials(
 network::CrossOriginEmbedderPolicy
 NavigationRequest::ComputeCrossOriginEmbedderPolicy() {
   const auto& url = common_params_->url;
-  // Fenced Frames should respect the outer frame's COEP.
   RenderFrameHostImpl* const parent = GetParentFrameOrOuterDocument();
-  bool is_fenced_frame_from_local_scheme =
-      GetNavigatingFrameType() == FrameType::kFencedFrameRoot &&
-      (url.SchemeIsBlob() || url.SchemeIs(url::kDataScheme));
 
   // Some special URLs not loaded using the network inherit the
   // Cross-Origin-Embedder-Policy header from their parent.
-  if (parent && (GetContentClient()
-                     ->browser()
-                     ->ShouldInheritCrossOriginEmbedderPolicyImplicitly(url) ||
-                 is_fenced_frame_from_local_scheme)) {
+  if (parent && GetContentClient()
+                    ->browser()
+                    ->ShouldInheritCrossOriginEmbedderPolicyImplicitly(url)) {
     return parent->cross_origin_embedder_policy();
   }
 
@@ -11756,10 +11826,9 @@ NavigationRequest::ComputeCrossOriginEmbedderPolicy() {
   //        URL.
   //
   // TODO(arthursonzogni): It would be good to clarify what
-  // |topLevelCreationURL| means when loading FencedFrame//GuestView, and how it
+  // |topLevelCreationURL| means when loading GuestView, and how it
   // should affect COEP.
   // Tracking bug:
-  // - FencedFrame: https://crbug.com/1277430
   // - GuestView: XXX or slightly related https://crbug.com/1260747
   const GURL& top_level_creation_url = GetParentFrameOrOuterDocument()
                                            ? GetParentFrameOrOuterDocument()
@@ -12070,39 +12139,6 @@ NavigationRequest::BuildClientSecurityStateForNavigationFetch() {
       }
 
       return state;
-    }
-
-    // Fenced frames can only be navigated in two ways:
-    //
-    // 1. By the embedder document, via the fencedframe.config attribute.
-    //    The implementation uses the parent policies directly, because
-    //    initiator policies are not currently plumbed in this case. This is
-    //    correct anyway because the initiator is the parent.
-    //    Note: contrary to an iframe, the navigation can never happens at
-    //    distance, using e.g. `window.open(url, target)` or `<a target>`.
-    //
-    // 2. By a document in the <fencedframe> frame tree. In this case the
-    //    initiator policies are properly plumbed and should be used.
-    //
-    // TODO(crbug.com/40258851): Use the initiator policies. On can use
-    // `is_embedder_initiated_fenced_frame_navigation_` to discriminate (1) from
-    // (2).
-    //
-    // NOTE: Fenced frames always have an outer document,
-    // `GetParentFrameOrOuterDocument()` is never nullptr.
-    case FrameType::kFencedFrameRoot: {
-      auto client_security_state =
-          GetParentFrameOrOuterDocument()->BuildClientSecurityState();
-
-      // TODO(crbug.com/40258851): Remove COEP from
-      // `client_security_state`, see the reasoning for subframes above.
-      client_security_state->local_network_access_request_policy =
-          DeriveLocalNetworkAccessRequestPolicy(
-              client_security_state->ip_address_space,
-              client_security_state->is_web_secure_context,
-              LocalNetworkAccessRequestContext::kFencedFrameNavigation);
-
-      return client_security_state;
     }
 
     // TODO(crbug.com/40258824): Determine how to treat prerendered
@@ -13171,8 +13207,7 @@ bool NavigationRequest::IsPrerenderHostReused() {
 }
 
 #if BUILDFLAG(IS_ANDROID)
-const base::android::JavaRef<jobject>&
-NavigationRequest::GetJavaNavigationHandle() {
+const jni_zero::JavaRef<jobject>& NavigationRequest::GetJavaNavigationHandle() {
   return navigation_handle_proxy_->java_navigation_handle();
 }
 #endif

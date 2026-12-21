@@ -30,6 +30,7 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/stack_allocated.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom-blink-forward.h"
+#include "third_party/blink/public/web/web_ax_enums.h"
 #include "third_party/blink/renderer/core/accessibility/axid.h"
 #include "third_party/blink/renderer/core/accessibility/blink_ax_event_intent.h"
 #include "third_party/blink/renderer/core/core_export.h"
@@ -194,6 +195,10 @@ class CORE_EXPORT AXObjectCache : public GarbageCollected<AXObjectCache> {
                                      Element*,
                                      const PhysicalRect&) = 0;
 
+  virtual void SetAutofillSuggestionAvailability(
+      const Node& node,
+      WebAXAutofillSuggestionAvailability suggestion_availability) = 0;
+
   virtual void InlineTextBoxesUpdated(LayoutObject*) = 0;
 
   // Called when the scroll offset changes.
@@ -222,6 +227,9 @@ class CORE_EXPORT AXObjectCache : public GarbageCollected<AXObjectCache> {
 
   virtual const AtomicString& ComputedRoleForNode(Node*) = 0;
   virtual String ComputedNameForNode(Node*) = 0;
+  // Returns true if `invoker` is an `interestfor` invoker targeting a rich
+  // (non-plain-content) hint popover.
+  virtual bool HasRichHintTargetPopover(const Element& invoker) = 0;
 
   virtual void OnTouchAccessibilityHover(const gfx::Point&) = 0;
 

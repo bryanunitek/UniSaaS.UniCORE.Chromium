@@ -112,7 +112,13 @@
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
-#include "base/android/jni_android.h"
+#include "chrome/browser/password_manager/android/password_manager_launcher_android.h"
+#include "chrome/browser/signin/android/signin_bridge.h"
+#include "chrome/browser/signin/android/signin_bridge_factory.h"
+#include "components/password_manager/content/common/web_ui_constants.h"  // nogncheck
+#include "components/password_manager/core/browser/manage_passwords_referrer.h"  // nogncheck
+#include "content/public/common/url_constants.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 
 // Must come after all headers that specialize FromJniType() / ToJniType().
@@ -463,8 +469,9 @@ history::mojom::HistoryEntryPtr HistoryEntryToMojom(
        entry.critical_actions) {
     auto action_mojom = history::mojom::CriticalAction::New();
     action_mojom->id = action.critical_action_id;
-    action_mojom->linkout_url = critical_actions::GetCriticalActionLinkoutUrl(
-        action.action_type, entry.url);
+    action_mojom->service_linkout_url =
+        critical_actions::GetCriticalActionServiceLinkoutUrl(action.action_type,
+                                                             entry.url);
     action_mojom->label = action.GetLabel();
     action_mojom->tooltip = action.GetTooltip();
     action_mojom->action_type =
@@ -709,7 +716,7 @@ void BrowsingHistoryHandler::OpenClearBrowsingDataDialog() {
       web_contents_ ? web_contents_->GetTopLevelNativeWindow() : nullptr;
   if (window) {
     Java_SettingsNavigationFactory_showClearBrowsingData(
-        base::android::AttachCurrentThread(), window->GetJavaObject());
+        jni_zero::AttachCurrentThread(), window->GetJavaObject());
   } else {
     DLOG(WARNING)
         << "Cannot open Clear Browsing Data: TopLevelNativeWindow is null";
@@ -725,25 +732,40 @@ void BrowsingHistoryHandler::OpenClearBrowsingDataDialog() {
 
 void BrowsingHistoryHandler::TurnOnHistorySync(
     history::mojom::AccessPoint access_point) {
-#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_ANDROID)
+#if !BUILDFLAG(IS_CHROMEOS)
+  signin_metrics::AccessPoint signin_access_point;
+  switch (access_point) {
+    case history::mojom::AccessPoint::kRecentTabs:
+      signin_access_point = signin_metrics::AccessPoint::kRecentTabs;
+      break;
+    case history::mojom::AccessPoint::kHistoryPage:
+      signin_access_point = signin_metrics::AccessPoint::kHistoryPage;
+      break;
+  }
+#if BUILDFLAG(IS_ANDROID)
+  ui::WindowAndroid* window =
+      web_contents_ ? web_contents_->GetTopLevelNativeWindow() : nullptr;
+  if (!window) {
+    DLOG(WARNING)
+        << "Cannot turn on history sync: TopLevelNativeWindow is null";
+    return;
+  }
+  if (SigninBridge* signin_bridge =
+          SigninBridgeFactory::GetForProfile(profile_)) {
+    signin_bridge->StartSigninAndHistorySyncFlow(window, profile_,
+                                                 signin_access_point);
+  }
+#else
   BrowserWindowInterface* browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents_);
   if (browser) {
-    signin_metrics::AccessPoint signin_access_point;
-    switch (access_point) {
-      case history::mojom::AccessPoint::kRecentTabs:
-        signin_access_point = signin_metrics::AccessPoint::kRecentTabs;
-        break;
-      case history::mojom::AccessPoint::kHistoryPage:
-        signin_access_point = signin_metrics::AccessPoint::kHistoryPage;
-        break;
-    }
     signin_ui_util::SignInAndEnableHistorySync(browser, profile_,
                                                signin_access_point);
   }
+#endif
 #else
-  // This is not expected to be called on Android or ChromeOS as history sync
-  // promos are disabled on those platforms.
+  // This is not expected to be called on ChromeOS as history sync promos are
+  // disabled on that platform.
   NOTREACHED();
 #endif
 }
@@ -775,6 +797,15 @@ void BrowsingHistoryHandler::NavigateToUrl(
     mojo::ReportBadMessage("Invalid URL for NavigateToUrl.");
     return;
   }
+#if BUILDFLAG(IS_ANDROID)
+  // Password Manager has no WebUI or NativePage on Android; open its native
+  // settings UI instead of opening a tab that fails with ERR_INVALID_URL.
+  if (url.SchemeIs(content::kChromeUIScheme) &&
+      url.host() == password_manager::kChromeUIPasswordManagerHost) {
+    ShowPasswordSettings();
+    return;
+  }
+#endif
   ui::mojom::WindowOpenDisposition disposition = ui::DispositionFromClick(
       modifiers->middle_button, modifiers->alt_key, modifiers->ctrl_key,
       modifiers->meta_key, modifiers->shift_key,
@@ -784,6 +815,19 @@ void BrowsingHistoryHandler::NavigateToUrl(
                              url, disposition, ui::PAGE_TRANSITION_LINK),
                          /*navigation_handle_callback=*/{});
 }
+
+#if BUILDFLAG(IS_ANDROID)
+void BrowsingHistoryHandler::ShowPasswordSettings() {
+  if (!web_contents_) {
+    return;
+  }
+  // TODO(crbug.com/579834304): Use a referrer for history once Password
+  // Manager has one.
+  password_manager_launcher::ShowPasswordSettings(
+      web_contents_, password_manager::ManagePasswordsReferrer::kChromeSettings,
+      /*manage_passkeys=*/false);
+}
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 void BrowsingHistoryHandler::OpenHistoryEntry(

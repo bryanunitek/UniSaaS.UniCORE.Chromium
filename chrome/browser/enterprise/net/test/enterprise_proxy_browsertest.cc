@@ -2,6 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <string_view>
+#include <utility>
+
 #include "base/base64.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
@@ -50,6 +53,63 @@ class EnterpriseProxyBrowserTest : public EnterpriseProxyBrowserTestBase {
             .is_cloud_machine_managed = true,
             .affiliated = true,
         }) {}
+
+ protected:
+  // Decodes a `Proxy-Authorization: Basic <base64>` header into
+  // `{username, password}`.
+  std::pair<std::string, std::string> DecodeBasicProxyAuth(
+      const std::string& auth_header) {
+    EXPECT_TRUE(auth_header.starts_with("Basic "));
+    std::string decoded_creds;
+    EXPECT_TRUE(base::Base64Decode(auth_header.substr(6), &decoded_creds));
+    size_t colon_pos = decoded_creds.find(':');
+    EXPECT_NE(std::string::npos, colon_pos);
+    if (colon_pos == std::string::npos) {
+      return {};
+    }
+    return {decoded_creds.substr(0, colon_pos),
+            decoded_creds.substr(colon_pos + 1)};
+  }
+
+  size_t GetResolvedAuthChallengeCount() {
+    return net_log_observer()
+        .GetEntriesWithType(
+            net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED)
+        .size();
+  }
+
+  // Navigates to `kDestinationHost` + `path`, asserts it went through the
+  // authenticated proxy tunnel, and returns the decoded Basic auth credentials.
+  std::pair<std::string, std::string> NavigateThroughAuthenticatedProxy(
+      std::string_view path) {
+    EXPECT_TRUE(chrome_test_utils::NavigateToURL(
+        chrome_test_utils::GetActiveWebContents(this),
+        GetOriginURL(kDestinationHost, path)));
+    EXPECT_TRUE(was_proxy_accessed());
+    EXPECT_FALSE(default_proxy_server().tunneled_targets().empty());
+    EXPECT_TRUE(was_auth_header_received());
+    return DecodeBasicProxyAuth(last_received_auth_header());
+  }
+
+  // Waits for a fresh `kTestPvdDomain` refresh (including any post-refresh
+  // flush) to complete and pushes the resulting proxy config to the network
+  // service.
+  void WaitForPvdRefreshAndFlushMonitor(size_t prior_pvd_requests) {
+    enterprise_net::EnterpriseProxyService* service =
+        GetEnterpriseProxyService();
+    ASSERT_TRUE(service);
+    ASSERT_TRUE(base::test::RunUntil([this, service, prior_pvd_requests]() {
+      return GetPvdRequestCountForDomain(kTestPvdDomain) > prior_pvd_requests &&
+             !service->IsRefreshInProgress() &&
+             service->GetProvisioningDomainConfigs().size() == 1u &&
+             service->GetProvisioningDomainConfigs()[0].state ==
+                 enterprise_net::ProvisioningDomainProxyConfig::State::kValid &&
+             !service->GetDynamicRoutingConfig().routing_rules.empty();
+    }));
+    ProfileNetworkContextServiceFactory::GetForContext(
+        chrome_test_utils::GetProfile(this))
+        ->FlushProxyConfigMonitorForTesting();
+  }
 };
 
 // Verifies the complete E2E happy path with multiple Provisioning Domain
@@ -1158,6 +1218,124 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(was_proxy_accessed());
   EXPECT_TRUE(was_auth_header_received());
   EXPECT_GE(GetTokenFetchRequestCount(), 1u);
+}
+
+// Verifies end-to-end that when a PvD refresh mutates a proxy endpoint's
+// `extra-headers`, `EnterpriseProxyServiceFactory`'s `FlushProxyStateCallback`
+// clears cached proxy credentials (`ClearHttpAuthCache`) and closes active
+// tunnels (`CloseAllConnections`) so subsequent navigations open a fresh
+// CONNECT tunnel carrying the updated header value.
+IN_PROC_BROWSER_TEST_F(
+    EnterpriseProxyBrowserTest,
+    FlushesProxyAuthCacheAndConnectionsOnExtraHeadersUpdate) {
+  auto make_pvd_json = [&](const char* resource_key) {
+    return base::StringPrintf(
+        R"({
+          "identifier": "%s",
+          "proxies": [{
+            "protocol": "https-connect",
+            "identity": "proxy1",
+            "proxy": "%s",
+            "google_chrome": {
+              "auth": {
+                "type": "profile_bearer_token",
+                "scope": "cloud_secure_gateway"
+              },
+              "extra-headers": [{
+                "key": "x-resource-key",
+                "constant": "%s"
+              }]
+            }
+          }],
+          "proxy-match": [{
+            "proxies": ["proxy1"],
+            "domains": ["%s"]
+          }]
+        })",
+        kTestPvdDomain,
+        default_proxy_server().host_port_pair().ToString().c_str(),
+        resource_key, kDestinationHost);
+  };
+
+  SetPvdJsonForDomain(kTestPvdDomain, make_pvd_json("resource-v1"));
+  base::ListValue domains;
+  domains.Append(CreateDomainPolicyEntry(kTestPvdDomain, /*use_oauth=*/false));
+  SetUserProxyProvisioningDomains(std::move(domains));
+  WaitForDynamicRoutesReady();
+
+  auto [username_v1, password_v1] =
+      NavigateThroughAuthenticatedProxy("/simple.html?v=1");
+  EXPECT_EQ("x-resource-key=resource-v1", username_v1);
+  EXPECT_EQ(kExpectedAccessToken, password_v1);
+
+  const size_t initial_resolved_challenges = GetResolvedAuthChallengeCount();
+  ASSERT_GE(initial_resolved_challenges, 1u);
+
+  // Update the PvD response to mutate `x-resource-key` while keeping the same
+  // proxy host/port and destination rule, then refresh and wait until the
+  // post-refresh flush completes (`IsRefreshInProgress()` becomes false).
+  SetPvdJsonForDomain(kTestPvdDomain, make_pvd_json("resource-v2"));
+  const size_t prior_pvd_requests = GetPvdRequestCountForDomain(kTestPvdDomain);
+  default_proxy_server().ResetStats();
+
+  enterprise_net::EnterpriseProxyService* service = GetEnterpriseProxyService();
+  ASSERT_TRUE(service);
+  service->ForceRefreshAllConfigs();
+  WaitForPvdRefreshAndFlushMonitor(prior_pvd_requests);
+
+  // Navigating again to the same destination must open a fresh CONNECT tunnel
+  // (previous keep-alive tunnel closed) and answer a fresh 407 challenge with
+  // the updated `x-resource-key=resource-v2` header (stale HttpAuthCache entry
+  // cleared).
+  auto [username_v2, password_v2] =
+      NavigateThroughAuthenticatedProxy("/simple.html?v=2");
+  EXPECT_EQ("x-resource-key=resource-v2", username_v2);
+  EXPECT_EQ(kExpectedAccessToken, password_v2);
+  EXPECT_GT(GetResolvedAuthChallengeCount(), initial_resolved_challenges);
+}
+
+// Verifies end-to-end that switching the primary account while active proxy
+// endpoints stay unchanged flushes `HttpAuthCache` and closes warm CONNECT
+// tunnels so the new account opens a fresh tunnel carrying its own OAuth bearer
+// token instead of reusing the prior account's cached credentials or tunnel.
+IN_PROC_BROWSER_TEST_F(EnterpriseProxyBrowserTest,
+                       FlushesProxyAuthCacheAndConnectionsOnAccountSwitch) {
+  SetPvdJsonForDomain(
+      kTestPvdDomain,
+      BuildValidPvdJson(kTestPvdDomain,
+                        default_proxy_server().host_port_pair().ToString(),
+                        {kDestinationHost}, /*require_auth=*/true));
+  base::ListValue domains;
+  domains.Append(CreateDomainPolicyEntry(kTestPvdDomain, /*use_oauth=*/false));
+  SetUserProxyProvisioningDomains(std::move(domains));
+  WaitForDynamicRoutesReady();
+
+  EXPECT_EQ(kExpectedAccessToken,
+            NavigateThroughAuthenticatedProxy("/simple.html?v=1").second);
+
+  const size_t initial_resolved_challenges = GetResolvedAuthChallengeCount();
+  ASSERT_GE(initial_resolved_challenges, 1u);
+
+  // Switch primary accounts without changing the PvD endpoint or headers.
+  enterprise_net::EnterpriseProxyService* service = GetEnterpriseProxyService();
+  ASSERT_TRUE(service);
+  ClearPrimaryAccount();
+  ASSERT_TRUE(base::test::RunUntil(
+      [service]() { return !service->IsRefreshInProgress(); }));
+
+  constexpr char kSecondAccountToken[] = "access_token_user2";
+  const size_t prior_pvd_requests = GetPvdRequestCountForDomain(kTestPvdDomain);
+  SignInPrimaryAccount(kSecondaryManagedUserEmail, kManagedHostedDomain,
+                       kSecondAccountToken);
+  WaitForPvdRefreshAndFlushMonitor(prior_pvd_requests);
+
+  // Navigating again to the same destination must open a fresh CONNECT tunnel
+  // (prior keep-alive tunnel closed) and authenticate with User 2's bearer
+  // token (User 1's cached `HttpAuthCache` entry cleared).
+  default_proxy_server().ResetStats();
+  EXPECT_EQ(kSecondAccountToken,
+            NavigateThroughAuthenticatedProxy("/simple.html?v=2").second);
+  EXPECT_GT(GetResolvedAuthChallengeCount(), initial_resolved_challenges);
 }
 
 }  // namespace enterprise::test

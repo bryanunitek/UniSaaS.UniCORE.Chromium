@@ -4,10 +4,10 @@
 
 /* #css_wrapper_metadata_start
  * #type=style-lit
+ * #import=chrome://resources/cr_elements/cr_shared_vars.css.js
  * #css_wrapper_metadata_end */
 
 :host {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -15,5 +15,295 @@
 }
 
 ntp-module-header {
-  margin: 8px 8px 4px;
+  margin: 0;
+}
+
+#shortcutsGrid {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 8px;
+  grid-auto-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(var(--grid-cols, 2), minmax(0, 1fr));
+  margin: 0;
+  min-height: 0;
+}
+
+.shortcut-tile {
+  align-items: stretch;
+  appearance: none;
+  background-color: var(--color-new-tab-page-module-item-background);
+  border: none;
+  border-radius: 12px;
+  box-sizing: border-box;
+  color: var(--color-new-tab-page-primary-foreground);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  font-family: inherit;
+  height: 100%;
+  justify-content: space-between;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px;
+  text-align: start;
+}
+
+.shortcut-tile:hover {
+  background-color: var(--color-new-tab-page-module-item-background-hovered);
+}
+
+:host-context(.focus-outline-visible) .shortcut-tile:focus,
+.shortcut-tile:focus-visible {
+  box-shadow: var(--ntp-focus-shadow);
+  outline: none;
+}
+
+.tile-header {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.icon-badge {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  height: 32px;
+  justify-content: center;
+  position: relative;
+  width: 32px;
+}
+
+.badge-shape {
+  --iron-icon-fill-color: var(--color-new-tab-page-module-background);
+  --iron-icon-height: 32px;
+  --iron-icon-width: 32px;
+  inset: 0;
+  position: absolute;
+}
+
+.tile-icon {
+  --iron-icon-fill-color: var(--color-new-tab-page-primary-foreground);
+  --iron-icon-height: 16px;
+  --iron-icon-width: 16px;
+  position: relative;
+}
+
+.tile-count {
+  color: var(--color-new-tab-page-secondary-foreground);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 16px;
+}
+
+.tile-label {
+  color: var(--color-new-tab-page-primary-foreground);
+  font-size: var(--ntp-module-text-size, 13px);
+  font-weight: 500;
+  line-height: var(--ntp-module-line-height, 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+/* Match the prototype's 56px footer band below the grid (52px .wc-foot + 4px
+ * card bottom padding) with the 18px link centered at 21px above and 17px
+ * below to the card edge, accounting for the wrapper's 16px bottom padding. */
+#footer {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  padding-block: 21px 1px;
+}
+
+#editShortcutsButton {
+  appearance: none;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--color-new-tab-page-link);
+  cursor: pointer;
+  display: inline-block;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  margin: 0;
+  padding: 0;
+}
+
+#editShortcutsButton:hover {
+  text-decoration: underline;
+}
+
+:host-context(.focus-outline-visible) #editShortcutsButton:focus,
+#editShortcutsButton:focus-visible {
+  outline: 2px solid var(--color-new-tab-page-focus-ring);
+  outline-offset: 2px;
+}
+
+#editDialog {
+  background-color: var(--color-new-tab-page-module-item-background);
+  border: none;
+  border-radius: 16px;
+  box-shadow: var(--ntp-menu-shadow, var(--cr-elevation-3));
+  box-sizing: border-box;
+  color: var(--color-new-tab-page-primary-foreground);
+  inset: auto;
+  margin: 0;
+  max-height: calc(100vh - 16px);
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  padding: 0;
+  position: fixed;
+  width: 280px;
+}
+
+#editDialog::backdrop {
+  background: transparent;
+}
+
+#editDialogContent {
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+#editDialogTitle {
+  color: var(--color-new-tab-page-primary-foreground);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  margin: 0 0 8px;
+}
+
+#editShortcutsList {
+  display: flex;
+  flex-direction: column;
+}
+
+.edit-row {
+  align-items: center;
+  border-radius: 10px;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  height: 40px;
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+
+.edit-row:not([disabled]):hover {
+  background-color: var(--color-new-tab-page-control-background-hovered);
+}
+
+.edit-row[disabled] {
+  cursor: default;
+}
+
+.edit-row[disabled] .edit-icon-badge,
+.edit-row[disabled] .edit-row-label {
+  opacity: var(--cr-disabled-opacity, 0.38);
+}
+
+.edit-icon-badge {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  height: 28px;
+  justify-content: center;
+  position: relative;
+  width: 28px;
+}
+
+.edit-icon-badge .badge-shape {
+  --iron-icon-height: 28px;
+  --iron-icon-width: 28px;
+}
+
+.edit-row-icon {
+  --iron-icon-fill-color: var(--color-new-tab-page-primary-foreground);
+  --iron-icon-height: 16px;
+  --iron-icon-width: 16px;
+  position: relative;
+}
+
+.edit-row-label {
+  color: var(--color-new-tab-page-primary-foreground);
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edit-checkbox {
+  flex-shrink: 0;
+}
+
+#editDialogActions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+/* Compact tile density toggled when computed tile height is below 76px (e.g.,
+ * 5-6 shortcuts in a 1x1 card when widget-platform row_height is 276px). */
+#shortcutsGrid[compact] .shortcut-tile {
+  padding: 4px 10px;
+}
+
+#shortcutsGrid[compact] .icon-badge {
+  height: 24px;
+  width: 24px;
+}
+
+#shortcutsGrid[compact] .badge-shape {
+  --iron-icon-height: 24px;
+  --iron-icon-width: 24px;
+}
+
+#shortcutsGrid[compact] .tile-icon {
+  --iron-icon-height: 14px;
+  --iron-icon-width: 14px;
+}
+
+#shortcutsGrid[compact] .tile-label {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+@media (forced-colors: active) {
+  .shortcut-tile {
+    outline: var(--cr-border-hcm);
+    outline-offset: -2px;
+  }
+
+  .badge-shape {
+    display: none;
+  }
+
+  .icon-badge,
+  .edit-icon-badge {
+    border: 1px solid CanvasText;
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+
+  #editShortcutsButton {
+    color: LinkText;
+  }
+
+  #editDialog {
+    border: 1px solid CanvasText;
+  }
 }

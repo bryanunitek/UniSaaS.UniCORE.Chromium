@@ -16,6 +16,7 @@ ${this.enableThreadsRailBrandmarkOverlay_ ? html`
   <ntp-lhs-brandmark id="brandmark"
       .doodle="${this.isDark !== undefined ? this.doodle : null}"
       ?expanded="${this.isExpanded_}" ?is-dark="${!!this.isDark}"
+      @expand-rail="${this.onExpandRail_}"
       @pointerenter="${this.onFoldedPointerenter_}"
       @pointerleave="${this.onFoldedPointerleave_}"
       @focusin="${this.onFoldedFocusin_}" @focusout="${this.onFoldedFocusout_}">
@@ -23,7 +24,7 @@ ${this.enableThreadsRailBrandmarkOverlay_ ? html`
 ` : ''}
 <cr-threads-rail id="folded"
     ?hide-logo="${this.enableThreadsRailBrandmarkOverlay_}"
-    ?inert="${this.view_ !== LhsView.FOLDED}"
+    ?is-dark="${!!this.isDark}" ?inert="${this.view_ !== LhsView.FOLDED}"
     @expand-rail="${this.onExpandRail_}" @click="${this.onFoldedClick_}"
     @pointerenter="${this.onFoldedPointerenter_}"
     @pointerleave="${this.onFoldedPointerleave_}"
@@ -38,7 +39,7 @@ ${this.isExpanded_ && !this.loadError_ ? html`
       style="width: ${this.expandedWidth_}px;">
     <ntp-lhs-ghost-loader
         ?hide-logo="${this.enableThreadsRailBrandmarkOverlay_}"
-        ?is-dark="${!!this.isDark}" @close-rail="${this.onCloseRail_}">
+        @close-rail="${this.onCloseRail_}">
     </ntp-lhs-ghost-loader>
   </div>
 ` : ''}
@@ -54,10 +55,9 @@ ${this.isExpanded_ && this.loadError_ ? html`
   </div>
 ` : ''}
 ${this.preloadStartTime_ !== null ? html`
-  <ntp-iframe id="expanded" class="${this.isExpandedReady_ ? 'ready' : ''}"
-      allow="clipboard-write; unbounded-element" .a11yLabel="${this.lhsLabel_}"
-      style="width: ${this.expandedWidth_}px;" src="${this.expandedLhsUrl_}"
-      ?hidden="${!this.isExpandedReady_}"
+  <ntp-iframe id="expanded" allow="clipboard-write; unbounded-element"
+      .a11yLabel="${this.lhsLabel_}" style="width: ${this.expandedWidth_}px;"
+      src="${this.expandedLhsUrl_}" ?hidden="${!this.isExpandedReady_}"
       ?inert="${this.view_ !== LhsView.EXPANDED}">
   </ntp-iframe>
 ` : ''}

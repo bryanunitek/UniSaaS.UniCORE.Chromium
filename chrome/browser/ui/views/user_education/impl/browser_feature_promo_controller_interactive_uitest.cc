@@ -70,6 +70,7 @@
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/bubble/bubble_frame_view.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/interaction/widget_focus_observer.h"
@@ -812,9 +813,9 @@ class BrowserUserEducationInterfaceWithStartupPromo
         startup_promo_params_(std::move(startup_promo_params)) {}
   ~BrowserUserEducationInterfaceWithStartupPromo() override = default;
 
-  void Init(BrowserView* browser_view) override {
-    CHECK(browser_view->GetWidget());
-    BrowserUserEducationInterfaceImpl::Init(browser_view);
+  void Init(views::Widget* widget) override {
+    CHECK(widget);
+    BrowserUserEducationInterfaceImpl::Init(widget);
     // This is about the same point where startup promos are queued; when the
     // BrowserView is added to the widget, but after browser window features are
     // initialized.

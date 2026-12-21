@@ -34,6 +34,7 @@
 #include "net/http/http_response_headers.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/mojom/loader/referrer.mojom.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
 
@@ -769,7 +770,7 @@ void HistoryTabHelper::SetClearAppIdAfterFirstCommit() {
 static void JNI_HistoryTabHelper_SetAppIdNative(
     JNIEnv* env,
     const std::optional<std::string>& app_id,
-    const base::android::JavaRef<jobject>& jweb_contents) {
+    jni_zero::JavaRef<jobject> jweb_contents) {
   auto* web_contents = content::WebContents::FromJavaWebContents(jweb_contents);
   auto* history_tab_helper = HistoryTabHelper::FromWebContents(web_contents);
   history_tab_helper->SetAppId(app_id);
@@ -777,14 +778,14 @@ static void JNI_HistoryTabHelper_SetAppIdNative(
 static void JNI_HistoryTabHelper_SetAppIdForViewIntentNative(
     JNIEnv* env,
     const std::optional<std::string>& app_id,
-    const base::android::JavaRef<jobject>& jweb_contents) {
+    jni_zero::JavaRef<jobject> jweb_contents) {
   auto* web_contents = content::WebContents::FromJavaWebContents(jweb_contents);
   auto* history_tab_helper = HistoryTabHelper::FromWebContents(web_contents);
   history_tab_helper->SetClearAppIdAfterFirstCommit();
   history_tab_helper->SetAppId(app_id);
 }
 static std::optional<std::string> JNI_HistoryTabHelper_GetAppIdForTestingNative(
-    const jni_zero::JavaRef<jobject>& jweb_contents) {
+    jni_zero::JavaRef<jobject> jweb_contents) {
   auto* web_contents = content::WebContents::FromJavaWebContents(jweb_contents);
   auto* history_tab_helper = HistoryTabHelper::FromWebContents(web_contents);
   return history_tab_helper->GetAppId();

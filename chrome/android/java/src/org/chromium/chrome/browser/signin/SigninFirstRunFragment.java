@@ -33,6 +33,7 @@ import androidx.fragment.app.Fragment;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.Promise;
+import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
@@ -152,16 +153,12 @@ public class SigninFirstRunFragment extends Fragment
 
     @VisibleForTesting
     static @StringRes int getSubtitleStringId() {
-        if (ChromeFeatureList.sFREStringChanges.isEnabled()) {
-            if (ChromeFeatureList.sFREStringChangesPersonalized.getValue()) {
-                return R.string.signin_fre_personalized_subtitle;
-            }
-            if (ChromeFeatureList.sFREStringChangesSafety.getValue()) {
-                return R.string.signin_fre_safety_subtitle;
-            }
-            if (ChromeFeatureList.sFREStringChangesSeamlessness.getValue()) {
-                return R.string.signin_fre_seamlessness_subtitle;
-            }
+        // All FREStringChanges arms share the same subtitle.
+        if (ChromeFeatureList.sFREStringChanges.isEnabled()
+                && (ChromeFeatureList.sFREStringChangesPersonalized.getValue()
+                        || ChromeFeatureList.sFREStringChangesSafety.getValue()
+                        || ChromeFeatureList.sFREStringChangesSeamlessness.getValue())) {
+            return R.string.signin_fre_experiment_subtitle;
         }
         return R.string.signin_fre_subtitle;
     }
@@ -355,7 +352,7 @@ public class SigninFirstRunFragment extends Fragment
 
     /** Implements {@link FullscreenSigninCoordinator.Delegate}. */
     @Override
-    public OneshotSupplier<Boolean> getChildAccountStatusSupplier() {
+    public MonotonicObservableSupplier<Boolean> getChildAccountStatusSupplier() {
         return assumeNonNull(getPageDelegate()).getChildAccountStatusSupplier();
     }
 

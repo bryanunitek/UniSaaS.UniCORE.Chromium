@@ -590,12 +590,6 @@ WebMediaPlayerImpl::WebMediaPlayerImpl(
   media_log_->SetProperty<MediaLogProperty::kFrameTitle>(
       SanitizeUserStringProperty(document_title));
 
-  if (initial_cdm)
-    SetCdmInternal(initial_cdm);
-
-  // Report a false "EncryptedEvent" here as a baseline.
-  RecordEncryptedEvent(false);
-
   auto on_audio_source_provider_set_client_callback =
       ConvertToBaseOnceCallback(CrossThreadBindOnce(
           [](base::WeakPtr<WebMediaPlayerImpl> self,
@@ -613,6 +607,13 @@ WebMediaPlayerImpl::WebMediaPlayerImpl(
   audio_source_provider_ = base::MakeRefCounted<WebAudioSourceProviderImpl>(
       std::move(audio_renderer_sink), media_log_.get(),
       std::move(on_audio_source_provider_set_client_callback));
+
+  if (initial_cdm) {
+    SetCdmInternal(initial_cdm);
+  }
+
+  // Report a false "EncryptedEvent" here as a baseline.
+  RecordEncryptedEvent(false);
 
   if (observer_)
     observer_->SetClient(this);
@@ -1758,12 +1759,17 @@ void WebMediaPlayerImpl::GetUrlData(
     const GURL& gurl,
     media::DataSource::CacheMode cache_mode,
     media::DataSource::EncodingMode encoding_mode,
+    media::DataSource::CorsMode request_cors_mode,
     base::OnceCallback<void(scoped_refptr<UrlData>)> cb) {
   DCHECK(main_task_runner_->BelongsToCurrentThread());
+  auto cors_mode = static_cast<UrlData::CorsMode>(cors_mode_);
+  if (cors_mode == UrlData::CORS_UNSPECIFIED &&
+      request_cors_mode == media::DataSource::CorsMode::kRequireCors) {
+    cors_mode = UrlData::CORS_ANONYMOUS;
+  }
   auto url_data = url_index_->GetByUrl(
-      KURL(gurl), static_cast<UrlData::CorsMode>(cors_mode_),
-      TranslateCacheMode(is_cache_disabled_, cache_mode), security_origin_,
-      encoding_mode);
+      KURL(gurl), cors_mode, TranslateCacheMode(is_cache_disabled_, cache_mode),
+      security_origin_, encoding_mode);
   std::move(cb).Run(std::move(url_data));
 }
 
@@ -1832,6 +1838,14 @@ void WebMediaPlayerImpl::SetCdmInternal(WebContentDecryptionModule* cdm) {
   // Keep the reference to the CDM, as it shouldn't be destroyed until
   // after the pipeline is done with the `cdm_context`.
   pending_cdm_context_ref_ = std::move(cdm_context_ref);
+
+  // Apply W3C EME section 7.6 media element restrictions by tainting audio
+  // output accessible to script once a CDM is set.
+  //
+  // https://w3c.github.io/encrypted-media/#media-element-restrictions
+  if (base::FeatureList::IsEnabled(media::kEncryptedMediaWebAudioRestriction)) {
+    audio_source_provider_->TaintOrigin();
+  }
   pipeline_controller_->SetCdm(
       cdm_context,
       blink::BindOnce(&WebMediaPlayerImpl::OnCdmAttached, weak_this_));
@@ -2642,6 +2656,16 @@ void WebMediaPlayerImpl::OnVideoPipelineInfoChange(
   UpdateSecondaryProperties();
 }
 
+void WebMediaPlayerImpl::OnRendererSwitchRequired() {
+  DVLOG(1) << __func__;
+  DCHECK(main_task_runner_->BelongsToCurrentThread());
+  // A Renderer was already created, so startup did not suspend after metadata.
+  // Clear `attempting_suspended_start_` before ScheduleRestart() queues a
+  // Suspend() that may run before OnPipelineSeeked().
+  attempting_suspended_start_ = false;
+  ScheduleRestart();
+}
+
 void WebMediaPlayerImpl::OnPageHidden() {
   DCHECK(main_task_runner_->BelongsToCurrentThread());
 
@@ -3205,10 +3229,13 @@ void WebMediaPlayerImpl::SetDelegateState(DelegateState new_state,
   DVLOG(2) << __func__ << "(" << static_cast<int>(new_state) << ", " << is_idle
            << ")";
 
-  // Prevent duplicate delegate calls.
+  // Prevent duplicate playback notifications.
   // TODO(sandersd): Move this deduplication into the delegate itself.
-  if (delegate_state_ == new_state)
+  if (delegate_state_ == new_state) {
+    // A seek can change the idle state while the player remains paused.
+    delegate_->SetIdle(delegate_id_, is_idle);
     return;
+  }
   delegate_state_ = new_state;
 
   switch (new_state) {

@@ -88,6 +88,7 @@ ci.builder(
                 "amd64-generic",
             ],
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -139,6 +140,7 @@ ci.builder(
                 "amd64-generic",
             ],
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -199,6 +201,7 @@ ci.builder(
                 "amd64-generic",
             ],
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -256,6 +259,7 @@ ci.builder(
             ],
             cros_boards_with_qemu_images = "amd64-generic-vm",
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -430,6 +434,9 @@ ci.builder(
             "linux_chromeos_gtests",
             "linux_chromeos_isolated_scripts",
         ],
+        additional_compile_targets = [
+            "all",
+        ],
         mixins = [
             "x86-64",
             "linux-jammy",
@@ -570,14 +577,6 @@ ci.builder(
                     dimensions = {
                         "kvm": "1",
                     },
-                    # Move to faster machine types to reduce capacity impact.
-                    # TODO(crbug.com/541675870): Can remove this if/when
-                    # everything's been migrated.
-                    optional_dimensions = {
-                        30: {
-                            "cpu": "x86-64-e4",
-                        },
-                    },
                     shards = 60,
                 ),
             ),
@@ -666,11 +665,6 @@ ci.thin_tester(
                     dimensions = {
                         "kvm": "1",
                     },
-                    optional_dimensions = {
-                        30: {
-                            "cpu": "x86-64-e4",
-                        },
-                    },
                     shards = 14,
                 ),
             ),
@@ -723,6 +717,7 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.CHROMEOS,
         ),
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [

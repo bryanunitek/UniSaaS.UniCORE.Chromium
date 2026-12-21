@@ -4,6 +4,7 @@
 
 #include "chrome/browser/glic/host/glic_web_client_handler.h"
 
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -49,6 +50,7 @@
 #include "chrome/browser/glic/host/glic_script_tool_rejection_handler.h"
 #include "chrome/browser/glic/host/glic_skills_manager.h"
 #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
+#include "chrome/browser/glic/host/glic_transport_session_util.h"
 #include "chrome/browser/glic/host/glic_web_client_access.h"
 #include "chrome/browser/glic/host/glic_web_client_responsiveness_monitor.h"
 #include "chrome/browser/glic/host/guest_util.h"
@@ -61,7 +63,6 @@
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_fre_store.h"
-#include "chrome/browser/glic/public/glic_instance_metrics_backwards_compatibility.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
@@ -99,7 +100,6 @@
 #include "components/subscription_eligibility/ai_subscription_tier_names.h"
 #include "components/sync_device_info/device_info.h"
 #include "components/sync_device_info/remote_device_info.h"
-#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
@@ -393,11 +393,7 @@ class DebouncerDeduper {
 
 }  // namespace
 
-// WARNING: One instance of this class is created per WebUI navigated to
-// chrome://glic. The design and implementation of this class, which plumbs
-// events through GlicKeyedService to other components, relies on the assumption
-// that there is exactly 1 WebUI instance. If this assumption is ever violated
-// then many classes will break.
+// One instance of this class is created per guest WebClient connection.
 class GlicWebClientHandler
     : public mojom::WebClientHandler,
       public GlicWebClientAccess,
@@ -1139,6 +1135,17 @@ class GlicWebClientHandler
 #endif
   }
 
+  void WakeTransportSession(const std::string& session_id,
+                            WakeTransportSessionCallback callback) override {
+    if (!CanWakeTransportSessionForGlic(*profile_)) {
+      receiver_.ReportBadMessage(
+          "Client should not call WakeTransportSession when it is not "
+          "supported.");
+      return;
+    }
+    std::move(callback).Run(WakeTransportSessionForGlic(*profile_, session_id));
+  }
+
   void CreateGeminiEnterpriseHandler(
       mojo::PendingReceiver<mojom::GeminiEnterpriseHandler> receiver) override {
     host().instance_delegate().CreateGeminiEnterpriseHandler(
@@ -1703,8 +1710,7 @@ class GlicWebClientHandler
   void OnUserInputSubmitted(mojom::WebClientMode mode,
                             mojom::PromptType prompt_type) override {
     LogApiRequest(GlicHostApiRequestId::kOnUserInputSubmitted);
-    host().instance_metrics_backwards_compatibility().OnUserInputSubmitted(
-        mode, prompt_type);
+    host().instance_metrics().OnUserInputSubmitted(mode, prompt_type);
 
     // TODO(crbug.com/462769104): move this to a non-metrics API.
     GetSharingManagerInternal().OnConversationTurnSubmitted();
@@ -2005,18 +2011,6 @@ class GlicWebClientHandler
       return;
     }
     glic_service_->enabling().UpdateUserStatusWithThrottling();
-  }
-
-  void IsDebuggerAttached(IsDebuggerAttachedCallback callback) override {
-    content::RenderFrameHost* guest_main_frame = host_->GetGuestMainFrame();
-    if (!guest_main_frame) {
-      std::move(callback).Run(false);
-      return;
-    }
-    content::WebContents* guest_web_contents =
-        content::WebContents::FromRenderFrameHost(guest_main_frame);
-    std::move(callback).Run(
-        content::DevToolsAgentHost::IsDebuggerAttached(guest_web_contents));
   }
 
   void OnOsPermissionSettingChanged(ContentSettingsType content_type,

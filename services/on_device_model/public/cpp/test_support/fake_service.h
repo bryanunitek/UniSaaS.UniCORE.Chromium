@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/functional/callback_forward.h"
@@ -52,6 +53,8 @@ struct FakeOnDeviceServiceSettings final {
   mojom::PerformanceClass performance_class =
       mojom::PerformanceClass::kVeryHigh;
 
+  std::optional<mojom::GpuBlockedReason> gpu_blocked_reason;
+
   // Initialize VRAM high enough to support audio input capability.
   uint64_t vram_mb = kAudioVramMinMb;
 
@@ -66,6 +69,9 @@ struct FakeOnDeviceServiceSettings final {
 
   // Response constraints received by `FakeOnDeviceSession::Generate()`.
   std::vector<mojom::ResponseConstraintPtr> recorded_constraints;
+
+  // Session params received by `FakeOnDeviceModel::StartSession()`.
+  std::vector<mojom::SessionParamsPtr> recorded_session_params;
 
   std::optional<ServiceDisconnectReason> service_disconnect_reason;
 

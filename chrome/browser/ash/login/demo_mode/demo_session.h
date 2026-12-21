@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/functional/callback_forward.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -47,6 +48,23 @@ struct CountryCodeAndFullNamePair {
 
 class DemoComponents;
 
+// Type of demo mode configuration.
+// Warning: DemoModeConfig is stored in local state. Existing entries should
+// not be reordered and new values should be added at the end.
+enum class DemoModeConfig : int {
+  // No demo mode configuration or configuration unknown.
+  kNone = 0,
+  // Online enrollment into demo mode was established with DMServer.
+  // Policies are applied from the cloud.
+  kOnline = 1,
+  // Deprecated: demo mode offline enrollment is not supported.
+  // Offline enrollment into demo mode was established locally.
+  // Offline policy set is applied to the device.
+  kOfflineDeprecated = 2,
+  // Add new entries above this line and make sure to update kLast value.
+  kLast = kOfflineDeprecated,
+};
+
 // Tracks global demo session state, such as whether the demo session has
 // started and the state of demo mode resources.
 class DemoSession : public session_manager::SessionManagerObserver,
@@ -54,22 +72,7 @@ class DemoSession : public session_manager::SessionManagerObserver,
                     public chromeos::PowerManagerClient::Observer,
                     public DemoModeIdleHandler::Observer {
  public:
-  // Type of demo mode configuration.
-  // Warning: DemoModeConfig is stored in local state. Existing entries should
-  // not be reordered and new values should be added at the end.
-  enum class DemoModeConfig : int {
-    // No demo mode configuration or configuration unknown.
-    kNone = 0,
-    // Online enrollment into demo mode was established with DMServer.
-    // Policies are applied from the cloud.
-    kOnline = 1,
-    // Deprecated: demo mode offline enrollment is not supported.
-    // Offline enrollment into demo mode was established locally.
-    // Offline policy set is applied to the device.
-    kOfflineDeprecated = 2,
-    // Add new entries above this line and make sure to update kLast value.
-    kLast = kOfflineDeprecated,
-  };
+  using DemoModeConfig = ash::DemoModeConfig;
 
   // Indicates the source of an app launch when in Demo mode for UMA
   // stat reporting purposes.  Because they are used for a UMA stat,
@@ -156,8 +159,9 @@ class DemoSession : public session_manager::SessionManagerObserver,
   // `value`: The ISO country code.
   // `title`: The display name of the country in the current locale.
   // `selected`: Whether the country is currently selected.
-  static base::ListValue GetCountryList(PrefService& local_state,
-                                        const std::string& application_locale);
+  static base::ListValue GetCountryList(
+      PrefService& local_state,
+      const base::i18n::LanguageTag& application_locale);
 
   // Records the launch of an app in Demo mode from the specified source.
   static void RecordAppLaunchSource(AppLaunchSource source);

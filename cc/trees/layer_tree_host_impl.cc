@@ -2717,7 +2717,6 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
   metadata.page_scale_factor = active_tree_->current_page_scale_factor();
   metadata.surface_backing_size_scale_factor =
       active_tree_->external_page_scale_factor();
-  metadata.scrollable_viewport_size = active_tree_->ScrollableViewportSize();
 
   if (InnerViewportScrollNode()) {
     // Uses InnerViewportScrollNode's container bounds in since it represents
@@ -2738,9 +2737,6 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
   metadata.is_handling_interaction = IsHandlingInteraction();
   metadata.prefers_low_latency = UpdateAndQueryPrefersLowLatency();
 
-  auto active_types = FrameSequenceTrackerActiveTypes();
-  metadata.is_handling_animation = HasMainThreadAnimation(active_types) ||
-                                   HasCompositorThreadAnimation(active_types);
   // TODO(crbug.com/592608024): Propagate is_main_thread_scroll for TreesInViz.
   metadata.is_main_thread_scroll = IsCurrentScrollMainRepainted();
 
@@ -2753,8 +2749,6 @@ viz::CompositorFrameMetadata LayerTreeHostImpl::MakeCompositorFrameMetadata(
   if (last_draw_referenced_surfaces_ != referenced_surfaces) {
     last_draw_referenced_surfaces_ = referenced_surfaces;
   }
-
-  metadata.min_page_scale_factor = active_tree_->min_page_scale_factor();
 
   if (browser_controls_offset_manager_->TopControlsHeight() > 0) {
     float visible_height =
@@ -4050,7 +4044,8 @@ void LayerTreeHostImpl::SetExternalPinchGestureActive(bool active) {
   }
 }
 
-void LayerTreeHostImpl::PushScrollbarOpacitiesFromActiveToPending() {
+void LayerTreeHostImpl::PushScrollbarOpacitiesFromActiveTo(
+    PropertyTrees& target_property_trees) {
   if (!active_tree()) {
     return;
   }
@@ -4062,21 +4057,15 @@ void LayerTreeHostImpl::PushScrollbarOpacitiesFromActiveToPending() {
                   ->effect_tree()
                   .FindNodeFromElementId(scrollbar->element_id())) {
         if (EffectNode* target_effect_node =
-                pending_tree()
-                    ->property_trees()
-                    ->effect_tree_mutable()
+                target_property_trees.effect_tree_mutable()
                     .MutableFindNodeFromElementId(scrollbar->element_id())) {
-          DCHECK(target_effect_node);
           float source_opacity = source_effect_node->opacity;
           float target_opacity = target_effect_node->opacity;
           if (source_opacity == target_opacity) {
             continue;
           }
           target_effect_node->opacity = source_opacity;
-          pending_tree()
-              ->property_trees()
-              ->effect_tree_mutable()
-              .set_needs_update(true);
+          target_property_trees.effect_tree_mutable().set_needs_update(true);
         }
       }
     }
@@ -4111,7 +4100,7 @@ void LayerTreeHostImpl::ActivateSyncTree() {
       active_tree_->set_needs_full_tree_sync(true);
     }
 
-    PushScrollbarOpacitiesFromActiveToPending();
+    PushScrollbarOpacitiesFromActiveTo(*pending_tree_->property_trees());
     pending_tree_->PushPropertyTreesTo(active_tree_.get());
     active_tree_->lifecycle().AdvanceTo(
         LayerTreeLifecycle::kSyncedPropertyTrees);
@@ -5480,9 +5469,7 @@ void LayerTreeHostImpl::RegisterScrollbarAnimationController(
     ElementId scroll_element_id,
     float scrollbar_opacity,
     LayerTreeSettings::ScrollbarAnimator animator) {
-  if (ScrollbarAnimationControllerForElementId(scroll_element_id)) {
-    return;
-  }
+  CHECK(!ScrollbarAnimationControllerForElementId(scroll_element_id));
 
   scrollbar_animation_controllers_[scroll_element_id] =
       active_tree_->CreateScrollbarAnimationController(

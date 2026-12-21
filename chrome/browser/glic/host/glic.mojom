@@ -361,6 +361,8 @@ struct WebClientInitialState {
   bool enable_action_first_suggestions;
   // Current actuation locality for this instance's registered conversation.
   ActuationLocalityState actuation_locality;
+  // Whether `wake_transport_session` is enabled for the profile.
+  bool enable_wake_transport_session;
 };
 
 // @generate glic_api
@@ -413,7 +415,7 @@ struct ScreenshotCollectionOptions {
   // The compression quality of the screenshot. If not set, the screenshot will
   // be returned with medium compression quality.
   // @glic_optional
-  ScreenshotCompressionQuality screenshot_compression_quality;
+  ScreenshotCompressionQuality screenshot_compression_quality = kMedium;
 };
 
 // @generate glic_api
@@ -430,7 +432,7 @@ struct TabContextOptions {
   // Defaults to DEFAULT_INNER_TEXT_BYTES_LIMIT. If it is zero or negative,
   // the innerText will be empty.
   // @glic_optional
-  uint32 inner_text_bytes_limit;
+  uint32 inner_text_bytes_limit = 20000;
 
   // @deprecated Use `screenshotCollectionOptions` instead.
   //
@@ -461,7 +463,7 @@ struct TabContextOptions {
   // Defaults to DEFAULT_PDF_SIZE_LIMIT. If it is zero or negative, PDF bytes
   // will never be returned.
   // @glic_optional
-  uint32 pdf_size_limit;
+  uint32 pdf_size_limit = 67108864;
 
   // The mode of the annotated page content if included in the response. This
   // maps directly to the AnnotatedPageContentMode enum in the proto.
@@ -471,8 +473,7 @@ struct TabContextOptions {
   // If set, the screenshot collection options will be used to capture the
   // screenshot. Otherwise, the screenshot will be captured with the default
   // options.
-  // @glic_optional
-  ScreenshotCollectionOptions screenshot_collection_options;
+  ScreenshotCollectionOptions? screenshot_collection_options;
 };
 
 // @generate glic_api
@@ -482,6 +483,11 @@ struct GetPinCandidatesOptions {
   uint32 max_candidates;
   // An optional query string.
   string? query;
+  // If true, candidates that do not match a non-empty `query` are omitted
+  // instead of being ranked after matches. Has no effect when `query` is
+  // unset, empty, or whitespace-only. Defaults to false.
+  // @glic_optional
+  bool exclude_non_matches = false;
 };
 
 // @generate glic_api
@@ -493,7 +499,7 @@ struct ScrollToParams {
   // Whether we should highlight the content selected. True by default if not
   // specified. If false, the content is scrolled to but not highlighted.
   // @glic_optional
-  bool highlight;
+  bool highlight = true;
 
   // Identifies the document we want to perform the scrollTo operation on. When
   // specified, we verify that the currently focused tab's document matches the
@@ -1275,9 +1281,9 @@ enum TooltipImpressionType {
 
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicTooltipMultiTabImpression)
 
-// Access to the browser from the web client by proxy through the WebUI.
+// Access to the browser from the web client.
 // A single WebClientHandler will provide access to the browser for only
-// a single web client. If the webview navigates or refreshes, a new
+// a single web client. If the guest navigates or refreshes, a new
 // WebClientHandler is created.
 interface WebClientHandler {
   // Reports API request count metrics from the web client.
@@ -1327,6 +1333,17 @@ interface WebClientHandler {
   // handler.
   CreateAiOverlayTools(
       pending_receiver<ai_overlay_dialog.mojom.AiOverlayTools> receiver);
+
+  // Wakes a stream_transport session for the opaque `session_id` on this
+  // profile.
+  // Calling this method when
+  // `WebClientInitialState.enable_wake_transport_session` is false (non-regular
+  // profile, ineligible provider, or disabled feature; immutable for the
+  // profile's lifetime) is a protocol violation and terminates the renderer
+  // (`ReportBadMessage`).
+  // On an enabled profile, returns true on success or false on failure (such
+  // as a signed-out profile or `TransportService::WakeSession()` failure).
+  WakeTransportSession(string session_id) => (bool success);
 
   // Creates a new tab. `url` must have a http or https protocol.
   // `tab_data` is null if the tab could not be created, which may happen if the
@@ -1514,9 +1531,11 @@ interface WebClientHandler {
   // possibly happen during teardown.
   GetUserProfileInfo() => (UserProfileInfo? profile_info);
 
-  // Sync signin cookies to webview. This is the same as
-  // `PageHandler.SyncWebviewCookies()`, except this call originates from the
-  // webview.
+  // Deprecated no-op kept for web client compatibility
+  // (`refreshSignInCookies`). The guest shares the profile's default storage
+  // partition so cookies do not need to be synced; logs the API request and
+  // immediately returns true.
+  // TODO(b/534807813): Remove once refreshSignInCookies() no longer calls this.
   SyncCookies() => (bool success);
 
   // Notifies the browser that the client error dialog state has changed.
@@ -1610,11 +1629,6 @@ interface WebClientHandler {
   // For example, an RPC may have been rejected due to the the service being
   // disabled.
   MaybeRefreshUserStatus();
-
-  // Returns whether the debugger is attached to the webview.
-  // This is useful for debugging the webview without having the responsiveness
-  // check get in the way.
-  IsDebuggerAttached() => (bool is_attached_to_webview);
 
   // Subscribe to be notified when meta tags change. Sends the current state on
   // first call, and then notifies when the state changes. Call with an empty
@@ -1900,6 +1914,16 @@ union InvocationPayload {
 };
 
 // @generate glic_api
+// Request sent from the browser to the web client (via `WebClient.Invoke`) to
+// navigate to a specific turn in the currently open conversation.
+struct NavigateToTurnRequest {
+  // Opaque client-defined identifier of the turn to navigate to. The browser
+  // does not parse this value; it only stores and forwards it back to the web
+  // client.
+  string turn_id;
+};
+
+// @generate glic_api
 // Options for invoking Glic.
 struct InvokeOptions {
   // Source that triggered this invocation.
@@ -1938,8 +1962,11 @@ struct InvokeOptions {
   // union that matches Target::actuation_target in glic_invoke_options.h.
   // The ID of the ActorSurface (which can be a tab or a headless surface), to
   // actuate on, if actuation_target == kTargetSurface.
-  [MinVersion=1]
   int32? actuation_tab_id;
+
+  // Request to navigate to a specific turn in the currently open conversation
+  // (for example, when a linkout targets an already-open conversation).
+  NavigateToTurnRequest? navigate_to_turn;
 };
 
 // @generate glic_api
@@ -2078,20 +2105,29 @@ struct ParentConversationMetadata {
   string? conversation_title;
 };
 
-// Part of an additional context object.
+// @generate glic_api
+// Part of an additional context object. Only one field will be present (except
+// `filename`, which may accompany `data`).
 union AdditionalContextPart {
+  // @glic_type Blob
+  // The context data. The MIME type is available from the `type` property.
+  // Callers can use `arrayBuffer()` to get the data as a buffer, or `stream()`
+  // to read it as a stream if the data is large.
   ContextData data;
-  // The four items below can be contained by TabContextResult and are
+  // The following four fields can be contained by `tabContext` and are
   // deprecated.
   Screenshot screenshot;
   WebPageData web_page_data;
   AnnotatedPageData annotated_page_data;
-  PdfDocumentData pdf_document_data;
+  PdfDocumentData pdf;
   TabContextResult tab_context;
-  // @deprecated Chrome no longer sends `region`. Use `pending_region` instead.
+  // @deprecated Chrome no longer sends `region`. Use `pendingRegion` instead.
   CapturedRegion region;
   PendingCapturedRegion pending_region;
   ParentConversationMetadata parent_conversation_metadata;
+
+  // The filename of the data, if available.
+  // @glic_ts_field filename?: string;
 };
 
 // @generate glic_api
@@ -2550,15 +2586,22 @@ struct AnnotatedPageData {
   blink.mojom.PageMetadata? metadata;
 };
 
+// @generate glic_api
 // Annotates an image, providing security relevant information about the origins
 // from which image is composed.
-// TODO(crbug.com/380495633): Finalize and implement image annotations.
+//
+// Note: This will be updated in the future when we have a solution worked out
+// for annotating the captured screenshots.
+/// TODO(crbug.com/380495633): Finalize and implement image annotations.
 struct ImageOriginAnnotations {};
 
-// An encoded journal. This is an encoded perfetto protobuf.
-// See `chrome/browser/actor/aggregated_journal_serializer.h`
+// @generate glic_api
+// An encoded journal.
+/// This is an encoded perfetto protobuf.
+/// See `components/actor/core/aggregated_journal_serializer.h`.
 struct Journal {
   // Encoded journal data.
+  // @glic_type ArrayBuffer
   array<uint8> data;
 };
 
@@ -2782,6 +2825,8 @@ enum HostCapability {
   kSwitchAssistant = 22,
   // Indicates that the host supports the drive picker.
   kDrivePicker = 23,
+  // Indicates that getPinCandidates() supports `excludeNonMatches` filtering.
+  kPinCandidateSearchFiltering = 24,
 };
 
 // @generate glic_api

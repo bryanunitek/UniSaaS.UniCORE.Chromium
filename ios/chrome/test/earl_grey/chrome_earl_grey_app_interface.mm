@@ -64,8 +64,7 @@
 #import "ios/chrome/browser/intents/model/intents_constants.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_availability.h"
 #import "ios/chrome/browser/ntp/model/new_tab_page_util.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
-#import "ios/chrome/browser/popup_menu/overflow_menu/public/features.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/search_engines/model/search_engines_util.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/sessions/model/session_restoration_service.h"
@@ -106,7 +105,6 @@
 #import "ios/chrome/test/app/window_test_util.h"
 #import "ios/chrome/test/earl_grey/accessibility_util.h"
 #import "ios/chrome/test/earl_grey/duo_simulator_util.h"
-#import "ios/public/provider/chrome/browser/fullscreen/fullscreen_api.h"
 #import "ios/public/provider/chrome/browser/lens/lens_api.h"
 #import "ios/public/provider/chrome/browser/primes/primes_api.h"
 #import "ios/public/provider/chrome/browser/signin/choice_api.h"
@@ -1950,10 +1948,6 @@ UIView* PresentedContainerView(UIView* view) {
   return base::FeatureList::IsEnabled(kTestFeature);
 }
 
-+ (BOOL)isFullscreenSmoothScrollingSupported {
-  return ios::provider::IsFullscreenSmoothScrollingSupported();
-}
-
 + (BOOL)isDemographicMetricsReportingEnabled {
   return base::FeatureList::IsEnabled(metrics::kDemographicMetricsReporting);
 }
@@ -2006,20 +2000,8 @@ UIView* PresentedContainerView(UIView* view) {
   return IsCurrentLayoutBottomOmnibox(chrome_test_util::GetCurrentBrowser());
 }
 
-+ (BOOL)isChromeNextEnabled {
-  return IsChromeNextIaEnabled();
-}
-
-+ (BOOL)isNextOldDesignEnabled {
-  return IsNextOldDesignEnabled();
-}
-
-+ (BOOL)isFiveButtonAppBarLayoutEnabled {
-  return IsFiveButtonAppBarLayoutEnabled();
-}
-
-+ (BOOL)isOverflowMenuNTPRefactorEnabled {
-  return IsOverflowMenuNTPRefactorEnabled();
++ (BOOL)isGlassToolbarEnabled {
+  return IsGlassToolbarEnabled();
 }
 
 + (BOOL)isPinnedTabsEnabled {

@@ -21,8 +21,8 @@
 #include "chrome/browser/lens/core/mojom/lens.mojom.h"
 #include "chrome/browser/lens/core/mojom/overlay_object.mojom.h"
 #include "chrome/browser/lens/core/mojom/text.mojom.h"
-#include "chrome/browser/screen_ai/public/optical_character_recognizer.h"
 #include "chromeos/ash/components/drivefs/mojom/drivefs.mojom-forward.h"
+#include "components/accessibility/ocr/optical_character_recognizer.h"
 #include "components/account_id/account_id.h"
 #include "components/drive/file_errors.h"
 #include "components/lens/proto/server/lens_overlay_response.pb.h"
@@ -126,7 +126,8 @@ class ChromeCaptureModeDelegate : public ash::CaptureModeDelegate {
       base::OnceCallback<void(bool, const base::FilePath&)> callback,
       const base::FilePath& path,
       const gfx::Image& thumbnail,
-      bool for_video) override;
+      bool for_video,
+      const AccountId& account_id) override;
   base::FilePath RedirectFilePath(const base::FilePath& path) override;
   std::unique_ptr<ash::AshWebView> CreateSearchResultsView() const override;
   void DetectTextInImage(const SkBitmap& image,

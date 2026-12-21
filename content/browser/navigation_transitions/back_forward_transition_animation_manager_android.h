@@ -7,10 +7,11 @@
 
 #include <memory>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "content/browser/navigation_transitions/back_forward_transition_animator.h"
+#include "content/public/android/content_public_browser_jni/BackForwardTransitionAnimationManager_shared_jni.h"
 #include "content/public/browser/back_forward_transition_animation_manager.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "ui/android/window_android.h"
 
 namespace ui {
@@ -47,7 +48,7 @@ class CONTENT_EXPORT BackForwardTransitionAnimationManagerAndroid
       const BackForwardTransitionAnimationManagerAndroid&) = delete;
   ~BackForwardTransitionAnimationManagerAndroid() override;
 
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject(JNIEnv* env);
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(JNIEnv* env);
 
   // JNI adapters validate and convert Android input before calling the native
   // interface, which is also used by C++ callers.
@@ -157,7 +158,7 @@ class CONTENT_EXPORT BackForwardTransitionAnimationManagerAndroid
 
   // Keeps the lazily created Java peer alive for this manager's lifetime.
   // The peer's native pointer is invalidated when this manager is destroyed.
-  base::android::ScopedJavaGlobalRef<jobject> java_object_;
+  jni_zero::ScopedJavaGlobalRef<jobject> java_object_;
 
   // The owning `WebContentsViewAndroid`. Guaranteed to outlive `this`.
   const raw_ptr<WebContentsViewAndroid> web_contents_view_android_;
@@ -191,12 +192,17 @@ class CONTENT_EXPORT BackForwardTransitionAnimationManagerAndroid
 }  // namespace content
 
 namespace jni_zero {
+
 template <>
-inline ScopedJavaLocalRef<jobject> ToJniType(
-    JNIEnv* env,
-    content::BackForwardTransitionAnimationManagerAndroid* manager) {
-  return manager ? manager->GetJavaObject(env) : nullptr;
-}
+struct ToJniTrait<JBackForwardTransitionAnimationManager,
+                  content::BackForwardTransitionAnimationManagerAndroid*> {
+  static ScopedJavaLocalRef<JBackForwardTransitionAnimationManager> Convert(
+      JNIEnv* env,
+      content::BackForwardTransitionAnimationManagerAndroid* manager) {
+    return manager ? manager->GetJavaObject(env) : nullptr;
+  }
+};
+
 }  // namespace jni_zero
 
 #endif  // CONTENT_BROWSER_NAVIGATION_TRANSITIONS_BACK_FORWARD_TRANSITION_ANIMATION_MANAGER_ANDROID_H_

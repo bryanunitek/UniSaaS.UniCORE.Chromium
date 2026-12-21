@@ -44,8 +44,6 @@ component("views") {
     "event_utils.h",
     "tab_icon_view_model.h",
     "tab_search_bubble_host_observer.h",
-    "tabs/shared/tab_strip_observer.cc",
-    "tabs/shared/tab_strip_observer.h",
     "tabs/shared/tab_strip_types.h",
   ]
 
@@ -1696,7 +1694,9 @@ source_set("tab_search_bubble_host") {
     "//chrome/browser/ui/views/tabs:base",
     "//chrome/browser/ui/webui/tab_search",
     "//chrome/browser/ui/webui/tab_search:mojo_bindings",
+    "//ui/base/interaction",
     "//ui/base/metadata",
+    "//ui/gfx/geometry",
     "//ui/views",
   ]
   deps = [
@@ -1709,10 +1709,10 @@ source_set("tab_search_bubble_host") {
     "//chrome/browser/ui:view_ids",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/fullscreen",
+    "//chrome/browser/ui/interaction",
     "//chrome/browser/ui/tabs:tab_group",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/tabs/organizer",
-    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/tabs:tab_strip",
     "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/common",
@@ -1862,11 +1862,8 @@ source_set("browser_tests") {
       # Tooltip accessibility event tests rely on Aura APIs
       # (EventGenerator, TooltipControllerTestHelper).
       "tooltip/tooltip_dump_accessibility_events_browsertest.cc",
-      "uninstall_view_browsertest.cc",
     ]
     deps += [
-      ":uninstall_browser_prompt",
-      "//chrome/browser/ui:uninstall_browser_prompt",
       "//chrome/browser/ui/views/accessibility:dump_accessibility_events_views_browsertest_base",
       "//chrome/browser/ui/webui/signin:inline_login",
       "//chrome/browser/ui/webui/signin:test_support_ui",
@@ -2087,6 +2084,7 @@ source_set("unit_tests") {
     "hover_button_unittest.cc",
     "intent_picker_bubble_view_unittest.cc",
     "layout_provider_unittest.cc",
+    "tab_search_bubble_host_unittest.cc",
     "task_manager_search_bar_view_unittest.cc",
   ]
   deps = [
@@ -2098,16 +2096,24 @@ source_set("unit_tests") {
     ":device_chooser_content_view",
     ":intent_picker_bubble_view",
     ":layout_provider",
+    ":tab_search_bubble_host",
     ":task_manager_search_bar_view",
+    ":views",
     "//base/test:test_support",
     "//chrome/browser/apps/link_capturing:test_support",
+    "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui:confirm_bubble",
     "//chrome/browser/ui/browser_window/test:test_support",
+    "//chrome/browser/ui/interaction",
     "//chrome/browser/ui/location_bar",
     "//chrome/browser/ui/test:confirm_bubble",
+    "//chrome/browser/ui/views/bubble",
     "//chrome/browser/ui/views/controls",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/browser/ui/views/permissions/chip",
     "//chrome/browser/ui/webui",
+    "//chrome/browser/ui/webui/tab_search",
+    "//chrome/browser/ui/webui/top_chrome",
     "//chrome/browser/web_applications:features",
     "//chrome/test/base:chrome_render_view_host_test_harness",
     "//chrome/test/base:testing_profile",
@@ -2117,6 +2123,7 @@ source_set("unit_tests") {
     "//content/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
+    "//ui/base:test_support",
     "//ui/base/interaction:test_support",
     "//ui/events:test_support",
     "//ui/views:test_support",

@@ -207,7 +207,7 @@ public class TabGridContextMenuCoordinator extends TabOverflowMenuCoordinator<@T
                 tabBookmarker.addOrEditBookmark(tab, /* anchorView= */ null);
                 recordUserActionWithPrefix("AddBookmark");
             } else if (menuId == R.id.send_tab_to_self) {
-                assert !tab.isIncognitoBranded();
+                assert !tab.isOffTheRecord();
                 assumeNonNull(shareDelegateSupplier.get()).sendTabToSelf(tab);
                 recordUserActionWithPrefix("SendTabToSelf");
             } else if (menuId == R.id.select_tabs) {
@@ -245,8 +245,8 @@ public class TabGridContextMenuCoordinator extends TabOverflowMenuCoordinator<@T
 
         GroupWindowChecker windowChecker =
                 new GroupWindowChecker(mActivity, mTabGroupSyncService, mTabModel);
-        boolean hasTabGroups =
-                windowChecker.hasOtherGroups(TabGroupId.toOptionalToken(tab.getTabGroupId()));
+        TabGroupId tabGroupId = tab.getTabGroupId();
+        boolean hasTabGroups = windowChecker.hasOtherGroups(tabGroupId);
         if (!hasTabGroups) {
             itemList.add(
                     new ListItemBuilder()
@@ -257,9 +257,7 @@ public class TabGridContextMenuCoordinator extends TabOverflowMenuCoordinator<@T
                             .build());
         } else {
             @StringRes
-            int title =
-                    TabGroupUiUtils.getAddToGroupMenuItemString(
-                            TabGroupId.toOptionalToken(tab.getTabGroupId()), hasTabGroups);
+            int title = TabGroupUiUtils.getAddToGroupMenuItemString(tabGroupId, hasTabGroups);
             itemList.add(
                     new ListItemBuilder()
                             .withTitleRes(title)
@@ -297,7 +295,7 @@ public class TabGridContextMenuCoordinator extends TabOverflowMenuCoordinator<@T
                             .build());
         }
 
-        if (!isIncognito) {
+        if (!tab.isOffTheRecord()) {
             Integer sendTabToSelfDisplayReason =
                     SendTabToSelfAndroidBridge.getEntryPointDisplayReason(
                             assumeNonNull(mTabModel.getProfile()), tab.getUrl().getSpec());
@@ -348,8 +346,7 @@ public class TabGridContextMenuCoordinator extends TabOverflowMenuCoordinator<@T
     protected String getCollaborationIdOrNull(Integer id) {
         @Nullable Tab tab = getTabById(() -> mTabModel, id);
         if (tab == null) return null;
-        return TabShareUtils.getCollaborationIdOrNull(
-                TabGroupId.toOptionalToken(tab.getTabGroupId()), mTabGroupSyncService);
+        return TabShareUtils.getCollaborationIdOrNull(tab.getTabGroupId(), mTabGroupSyncService);
     }
 
     @Nullable

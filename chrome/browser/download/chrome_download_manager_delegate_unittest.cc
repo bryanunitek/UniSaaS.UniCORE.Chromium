@@ -28,8 +28,11 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/uuid.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/download/download_confirmation_reason.h"
+#include "chrome/browser/download/download_confirmation_result.h"
 #include "chrome/browser/download/download_core_service_factory.h"
 #include "chrome/browser/download/download_core_service_impl.h"
 #include "chrome/browser/download/download_file_picker.h"
@@ -48,6 +51,7 @@
 #include "chrome/test/base/testing_profile_manager.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/pref_names.h"
 #include "components/download/public/common/download_danger_type.h"
 #include "components/download/public/common/download_features.h"
 #include "components/download/public/common/download_interrupt_reasons.h"
@@ -59,7 +63,6 @@
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/safe_browsing/buildflags.h"
-#include "components/safe_browsing/content/common/file_type_policies/file_type_policies_test_util.h"
 #include "components/safe_search_api/safe_search_util.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "content/public/browser/download_item_utils.h"
@@ -75,18 +78,28 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/shell_dialogs/fake_select_file_dialog.h"
 #include "ui/shell_dialogs/selected_file_info.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+#include "components/safe_browsing/content/common/file_type_policies/file_type_policies_test_util.h"
+#endif
+
 #if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+#include "chrome/browser/enterprise/connectors/analysis/content_analysis_info.h"
 #include "chrome/browser/enterprise/connectors/common.h"
 #include "chrome/browser/enterprise/connectors/test/deep_scanning_test_utils.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
 #include "chrome/browser/safe_browsing/download_protection/download_protection_util.h"
 #include "chrome/browser/safe_browsing/test_safe_browsing_service.h"
-#include "components/enterprise/obfuscation/core/utils.h"
+#include "chrome/browser/signin/chrome_signin_client_factory.h"
+#include "chrome/browser/signin/chrome_signin_client_test_util.h"
+#include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
+#include "components/enterprise/connectors/core/features.h"
 #include "components/safe_browsing/core/common/proto/csd.pb.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#include "services/network/test/test_url_loader_factory.h"
 #endif
 
 #if BUILDFLAG(ENABLE_PLUGINS)
@@ -95,7 +108,10 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/device_info.h"
+#include "chrome/browser/download/android/download_dialog_utils.h"
+#include "chrome/browser/download/android/download_utils.h"
 #include "chrome/browser/download/android/insecure_download_dialog_bridge.h"
+#include "chrome/browser/download/download_dialog_types.h"
 #include "chrome/browser/download/download_prompt_status.h"
 #endif
 
@@ -103,6 +119,11 @@
 #include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "chrome/browser/ash/policy/skyvault/policy_utils.h"
+#endif
+
+#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
+#include "components/enterprise/obfuscation/core/download_obfuscator.h"
+#include "components/enterprise/obfuscation/core/utils.h"
 #endif
 
 using download::DownloadItem;
@@ -549,7 +570,62 @@ void ChromeDownloadManagerDelegateTest::VerifyMixedContentExtensionOverride(
   EXPECT_EQ(insecure_download_status, target_info.insecure_download_status);
 }
 
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+class ChromeDownloadManagerDelegateAccountCaptureTest
+    : public ChromeDownloadManagerDelegateTest {
+ public:
+  // Capturing the account asks the profile's `IdentityManager` for the
+  // accounts signed in on the web, which makes its sign-in client start a
+  // request. The client built here sends it to `test_url_loader_factory_`
+  // instead of the network.
+  TestingProfile::TestingFactories GetTestingFactories() const override {
+    return IdentityTestEnvironmentProfileAdaptor::
+        GetIdentityTestEnvironmentFactoriesWithAppendedFactories(
+            {TestingProfile::TestingFactory{
+                ChromeSigninClientFactory::GetInstance(),
+                base::BindRepeating(&BuildChromeSigninClientWithURLLoader,
+                                    &test_url_loader_factory_)}});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_{
+      enterprise_connectors::kEnterpriseActiveAccountMetaTag};
+  // Mutable so that `GetTestingFactories()`, which is const, can hand it out.
+  mutable network::TestURLLoaderFactory test_url_loader_factory_;
+};
+#endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+
 }  // namespace
+
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+// The content area account is attached to a download when it is created.
+TEST_F(ChromeDownloadManagerDelegateAccountCaptureTest,
+       AttachExtraInfoCapturesAccount) {
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile()->GetPrefs(), enterprise_connectors::FILE_DOWNLOADED,
+      R"({"service_provider": "google",
+          "enable": [{"url_list": ["*"], "tags": ["dlp"]}]})");
+
+  GURL tab_url("https://mail.google.com/mail/u/0/");
+  NavigateAndCommit(tab_url);
+  std::unique_ptr<download::MockDownloadItem> item =
+      CreateActiveDownloadItem(0);
+  ON_CALL(*item, GetTabUrl()).WillByDefault(ReturnRefOfCopy(tab_url));
+  ASSERT_EQ(
+      std::nullopt,
+      enterprise_connectors::DownloadContentAreaAccountData::GetCapturedEmail(
+          *item));
+
+  delegate()->AttachExtraInfo(item.get());
+
+  // No account is signed in on the web in this test, so what is captured is
+  // an empty email.
+  EXPECT_EQ(
+      std::optional<std::string>(""),
+      enterprise_connectors::DownloadContentAreaAccountData::GetCapturedEmail(
+          *item));
+}
+#endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
 
 TEST_F(ChromeDownloadManagerDelegateTest, LastSavePath) {
   GURL download_url("http://example.com/foo.txt");
@@ -661,6 +737,7 @@ TEST_F(ChromeDownloadManagerDelegateTest, ConflictAction) {
   VerifyAndClearExpectations();
 }
 
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 TEST_F(ChromeDownloadManagerDelegateTest, MaybeDangerousContent) {
 #if BUILDFLAG(ENABLE_PLUGINS)
   content::PluginService::GetInstance()->Init();
@@ -749,6 +826,7 @@ TEST_F(ChromeDownloadManagerDelegateTest, DragAndDropDangerous) {
   EXPECT_EQ(DownloadFileType::DANGEROUS,
             DownloadItemModel(download_item.get()).GetDangerLevel());
 }
+#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 
 TEST_F(ChromeDownloadManagerDelegateTest, BlockedByPolicy) {
   const GURL kUrl("http://example.com/foo");
@@ -1421,8 +1499,6 @@ TEST_F(ChromeDownloadManagerDelegateTest, BlockedAsActiveContent_Block) {
       download::DownloadItem::InsecureDownloadStatus::BLOCK);
 }
 
-// MIXEDSCRIPT content setting only applies to Desktop.
-#if !BUILDFLAG(IS_ANDROID)
 TEST_F(ChromeDownloadManagerDelegateTest,
        BlockedAsActiveContent_PolicyOverride) {
   // Verifies that active mixed content download blocking is overridden by the
@@ -1468,6 +1544,66 @@ TEST_F(ChromeDownloadManagerDelegateTest,
       download::DownloadItem::InsecureDownloadStatus::SAFE);
 }
 
+TEST_F(ChromeDownloadManagerDelegateTest,
+       BlockedAsActiveContentManagedPrefOverride) {
+  const GURL kInsecureSilentlyBlockableFile(
+      "http://example.com/foo.silently_blocked_for_testing");
+  const auto kAllowedOrigin = Origin::Create(GURL("https://example.org"));
+  const auto kOtherOrigin = Origin::Create(GURL("https://other.org"));
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+  content::PluginService::GetInstance()->Init();
+#endif
+
+  base::ListValue allowlist;
+  allowlist.Append("https://example.org");
+  profile()->GetTestingPrefService()->SetManagedPref(
+      prefs::kManagedInsecureContentAllowedForUrls, std::move(allowlist));
+
+  std::unique_ptr<download::MockDownloadItem> allowed_item =
+      PrepareDownloadItemForInsecureBlocking(kInsecureSilentlyBlockableFile,
+                                             kAllowedOrigin, std::nullopt);
+  std::unique_ptr<download::MockDownloadItem> other_item =
+      PrepareDownloadItemForInsecureBlocking(kInsecureSilentlyBlockableFile,
+                                             kOtherOrigin, std::nullopt);
+
+  VerifyMixedContentExtensionOverride(
+      allowed_item.get(), {{}}, download::DOWNLOAD_INTERRUPT_REASON_NONE,
+      download::DownloadItem::InsecureDownloadStatus::SAFE);
+  VerifyMixedContentExtensionOverride(
+      other_item.get(), {{}}, download::DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED,
+      download::DownloadItem::InsecureDownloadStatus::SILENT_BLOCK);
+
+  profile()->GetTestingPrefService()->RemoveManagedPref(
+      prefs::kManagedInsecureContentAllowedForUrls);
+  VerifyMixedContentExtensionOverride(
+      allowed_item.get(), {{}},
+      download::DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED,
+      download::DownloadItem::InsecureDownloadStatus::SILENT_BLOCK);
+}
+
+TEST_F(ChromeDownloadManagerDelegateTest,
+       BlockedAsActiveContentNullInitiatorWithPolicyDoesNotCrash) {
+  const GURL kInsecureFile("http://example.com/foo.exe");
+
+#if BUILDFLAG(ENABLE_PLUGINS)
+  content::PluginService::GetInstance()->Init();
+#endif
+
+  base::ListValue allowlist;
+  allowlist.Append("https://example.org");
+  profile()->GetTestingPrefService()->SetManagedPref(
+      prefs::kManagedInsecureContentAllowedForUrls, std::move(allowlist));
+
+  std::unique_ptr<download::MockDownloadItem> download_item =
+      PrepareDownloadItemForInsecureBlocking(kInsecureFile, std::nullopt,
+                                             std::nullopt);
+  VerifyMixedContentExtensionOverride(
+      download_item.get(), {{}}, download::DOWNLOAD_INTERRUPT_REASON_NONE,
+      download::DownloadItem::InsecureDownloadStatus::BLOCK);
+}
+
+#if !BUILDFLAG(IS_ANDROID)
 TEST_F(ChromeDownloadManagerDelegateTest, DownloadBlockedForSyncedTab) {
   GURL download_url = GURL("http://test.com/abc");
   EXPECT_CALL(*web_contents_delegate(), CanDownload(_, _, _))
@@ -3424,18 +3560,21 @@ TEST_F(ChromeDownloadManagerDelegateTest, DeobfuscationBeforeCompletion) {
   EXPECT_CALL(*download_item, RequireSafetyChecks())
       .WillRepeatedly(Return(true));
 
-  // Set up obfuscation data and safebrowsing state, as user validation should
-  // happen after these are set.
+  // Set up obfuscation data, as user validation should happen after it is set.
   auto obfuscation_data =
       std::make_unique<enterprise_obfuscation::DownloadObfuscationData>(true);
   download_item->SetUserData(
       enterprise_obfuscation::DownloadObfuscationData::kUserDataKey,
       std::move(obfuscation_data));
+#if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+  // Avoid starting a new Safe Browsing check when completion resumes after
+  // deobfuscation.
   auto sb_state =
       std::make_unique<ChromeDownloadManagerDelegate::SafeBrowsingState>();
   download_item->SetUserData(&ChromeDownloadManagerDelegate::SafeBrowsingState::
                                  kSafeBrowsingUserDataKey,
                              std::move(sb_state));
+#endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
 
   base::RunLoop run_loop;
   EXPECT_FALSE(delegate()->ShouldCompleteDownload(download_item.get(),
@@ -3524,9 +3663,16 @@ class TestDownloadDialogBridge : public DownloadDialogBridge {
     dialog_type_ = dialog_type;
     if (callback) {
       DownloadDialogResult result;
-      result.location_result = DownloadLocationDialogResult::USER_CANCELED;
+      result.location_result = dialog_result_;
+      result.file_path = dialog_file_path_;
       std::move(callback).Run(std::move(result));
     }
+  }
+
+  void SetDialogResult(DownloadLocationDialogResult location_result,
+                       const base::FilePath& file_path) {
+    dialog_result_ = location_result;
+    dialog_file_path_ = file_path;
   }
 
   // Returns the number of times ShowDialog has been called.
@@ -3539,13 +3685,17 @@ class TestDownloadDialogBridge : public DownloadDialogBridge {
   void ResetStoredVariables() {
     dialog_shown_count_ = 0;
     dialog_type_ = DownloadLocationDialogType::NO_DIALOG;
+    dialog_result_ = DownloadLocationDialogResult::USER_CANCELED;
+    dialog_file_path_.clear();
   }
 
  private:
-  int dialog_shown_count_;
-  DownloadLocationDialogType dialog_type_;
-  DownloadTargetDeterminerDelegate::ConfirmationCallback
-      dialog_complete_callback_;
+  int dialog_shown_count_ = 0;
+  DownloadLocationDialogType dialog_type_ =
+      DownloadLocationDialogType::NO_DIALOG;
+  DownloadLocationDialogResult dialog_result_ =
+      DownloadLocationDialogResult::USER_CANCELED;
+  base::FilePath dialog_file_path_;
 };
 
 }  // namespace
@@ -3976,6 +4126,271 @@ TEST_F(ChromeDownloadManagerDelegateTest,
   std::move(confirm_callback).Run(/*accepted=*/true);
 
   EXPECT_FALSE(future.IsReady());
+}
+
+TEST_F(ChromeDownloadManagerDelegateTest,
+       ShouldAutomaticallyOpenFileRejectsMismatchedNonGenericMimeType) {
+  base::ListValue extensions;
+  extensions.Append("txt");
+  extensions.Append("xml");
+  extensions.Append("ica");
+  extensions.Append("vcf");
+  extensions.Append("sh");
+  pref_service()->SetList(prefs::kDownloadExtensionsToOpenByPolicy,
+                          std::move(extensions));
+
+  const GURL url("https://example.com/download");
+  const base::FilePath txt_path(FILE_PATH_LITERAL("notes.txt"));
+  const base::FilePath xml_path(FILE_PATH_LITERAL("data.xml"));
+  const base::FilePath ica_path(FILE_PATH_LITERAL("session.ica"));
+  const base::FilePath vcf_path(FILE_PATH_LITERAL("contact.vcf"));
+  const base::FilePath sh_path(FILE_PATH_LITERAL("script.sh"));
+
+  auto check_both = [&](const base::FilePath& path, const std::string& mime,
+                        bool expected) {
+    EXPECT_EQ(expected,
+              delegate()->ShouldAutomaticallyOpenFile(url, path, mime))
+        << path.value() << " / " << mime;
+    EXPECT_EQ(expected,
+              delegate()->ShouldAutomaticallyOpenFileByPolicy(url, path, mime))
+        << path.value() << " / " << mime;
+  };
+
+  for (const char* spoofed_or_malformed : {
+           "text/html",
+           "image/svg+xml",
+           "application/x-wifi-config",
+           "application/x-x509-user-cert",
+           "application/vnd.android.package-archive",
+           "application/x-custom",
+           "vnd.android.cursor.item/vnd.example",
+           "vnd.android.cursor.dir/vnd.example",
+           "binary/unknown",
+           "text/*",
+           "TEXT/HTML; charset=utf-8",
+           "; foo",
+           "not-a-mime",
+       }) {
+    check_both(txt_path, spoofed_or_malformed, false);
+  }
+
+  for (const char* spoofed_ica : {
+           "application/vnd.android.package-archive",
+           "text/html",
+           "application/x-wifi-config",
+           "application/x-x509-user-cert",
+           "image/x-adobe-dng",
+           "application/x-pem-file",
+           "text/vcard",
+           "application/java-archive",
+           "application/x-sh",
+           "vnd.android.cursor.item/vnd.example",
+           "vnd.android.cursor.dir/vnd.example",
+       }) {
+    check_both(ica_path, spoofed_ica, false);
+  }
+
+  for (const char* benign_txt : {
+           "text/plain",
+           "text/plain; charset=utf-8",
+           "text/plain ; charset=utf-8",
+           "application/octet-stream",
+           "binary/octet-stream",
+           "BINARY/OCTET-STREAM ; charset=utf-8",
+           "binary/data",
+           "octet/stream",
+           "",
+       }) {
+    check_both(txt_path, benign_txt, true);
+  }
+
+  check_both(base::FilePath(FILE_PATH_LITERAL("notes.")), "text/plain", false);
+
+  check_both(xml_path, "application/xml", true);
+  check_both(xml_path, "text/xml", true);
+  check_both(vcf_path, "text/vcard", true);
+  check_both(sh_path, "application/x-sh", true);
+
+  for (const char* benign_ica : {
+           "application/x-ica",
+           "application/octet-stream",
+           "",
+       }) {
+    check_both(ica_path, benign_ica, true);
+  }
+}
+
+TEST_F(ChromeDownloadManagerDelegateTest,
+       IsMimeTypeConsistentWithExtensionRejectsMissingAndTrailingDot) {
+  for (const base::FilePath& invalid_path : {
+           base::FilePath(FILE_PATH_LITERAL("notes")),
+           base::FilePath(FILE_PATH_LITERAL("notes.")),
+       }) {
+    for (const char* mime : {
+             "",
+             "text/plain",
+             "application/octet-stream",
+             "application/octet-stream; charset=utf-8",
+             "application/x-unknown-custom",
+         }) {
+      EXPECT_FALSE(
+          DownloadUtils::IsMimeTypeConsistentWithExtension(invalid_path, mime))
+          << invalid_path.value() << " / " << mime;
+    }
+  }
+
+  const base::FilePath txt_path(FILE_PATH_LITERAL("notes.txt"));
+  EXPECT_TRUE(DownloadUtils::IsMimeTypeConsistentWithExtension(txt_path, ""));
+  EXPECT_TRUE(
+      DownloadUtils::IsMimeTypeConsistentWithExtension(txt_path, "text/plain"));
+  EXPECT_TRUE(DownloadUtils::IsMimeTypeConsistentWithExtension(
+      txt_path, "application/octet-stream"));
+  EXPECT_FALSE(
+      DownloadUtils::IsMimeTypeConsistentWithExtension(txt_path, "text/html"));
+}
+
+TEST(DownloadDialogUtilsTest, CreateNewFileDone) {
+  const base::FilePath kContentUri(
+      FILE_PATH_LITERAL("content://org.chromium.test.provider/files/safe.txt"));
+  ASSERT_EQ(FILE_PATH_LITERAL("safe.txt"),
+            ui::SelectedFileInfo(kContentUri).display_name);
+
+  {
+    base::test::TestFuture<DownloadConfirmationResult,
+                           const ui::SelectedFileInfo&>
+        future;
+    DownloadDialogUtils::CreateNewFileDone(
+        future.GetCallback(), PathValidationResult::SUCCESS, kContentUri);
+    ASSERT_TRUE(future.IsReady());
+    EXPECT_EQ(DownloadConfirmationResult::CONFIRMED, future.Get<0>());
+    EXPECT_EQ(kContentUri, future.Get<1>().path());
+    EXPECT_TRUE(future.Get<1>().display_name.empty());
+  }
+
+  {
+    base::test::TestFuture<DownloadConfirmationResult,
+                           const ui::SelectedFileInfo&>
+        future;
+    DownloadDialogUtils::CreateNewFileDone(
+        future.GetCallback(), PathValidationResult::SUCCESS_RESOLVED_CONFLICT,
+        kContentUri);
+    ASSERT_TRUE(future.IsReady());
+    EXPECT_EQ(DownloadConfirmationResult::CONFIRMED, future.Get<0>());
+    EXPECT_EQ(kContentUri, future.Get<1>().path());
+    EXPECT_TRUE(future.Get<1>().display_name.empty());
+  }
+
+  {
+    const base::FilePath kRegularPath(FILE_PATH_LITERAL("/tmp/safe.txt"));
+    base::test::TestFuture<DownloadConfirmationResult,
+                           const ui::SelectedFileInfo&>
+        future;
+    DownloadDialogUtils::CreateNewFileDone(
+        future.GetCallback(), PathValidationResult::SUCCESS, kRegularPath);
+    ASSERT_TRUE(future.IsReady());
+    EXPECT_EQ(DownloadConfirmationResult::CONFIRMED, future.Get<0>());
+    EXPECT_EQ(kRegularPath, future.Get<1>().path());
+    EXPECT_EQ(FILE_PATH_LITERAL("safe.txt"), future.Get<1>().display_name);
+  }
+
+  {
+    base::test::TestFuture<DownloadConfirmationResult,
+                           const ui::SelectedFileInfo&>
+        future;
+    DownloadDialogUtils::CreateNewFileDone(
+        future.GetCallback(), PathValidationResult::CONFLICT, kContentUri);
+    ASSERT_TRUE(future.IsReady());
+    EXPECT_EQ(DownloadConfirmationResult::FAILED, future.Get<0>());
+    EXPECT_EQ(ui::SelectedFileInfo(), future.Get<1>());
+  }
+}
+
+TEST_F(ChromeDownloadManagerDelegateTest,
+       RequestConfirmation_AndroidContentUriClearsDisplayName) {
+  DeleteContents();
+  SetContents(CreateTestWebContents());
+
+  const base::FilePath kContentUri(
+      FILE_PATH_LITERAL("content://org.chromium.test.provider/files/safe.txt"));
+  ASSERT_EQ(FILE_PATH_LITERAL("safe.txt"),
+            ui::SelectedFileInfo(kContentUri).display_name);
+  const base::FilePath regular_path =
+      GetPathInDownloadDir(FILE_PATH_LITERAL("safe.txt"));
+
+  struct TestCase {
+    DownloadLocationDialogResult dialog_result;
+    base::FilePath dialog_file_path;
+    DownloadConfirmationResult expected_confirmation_result;
+    base::FilePath expected_path;
+    base::FilePath::StringType expected_display_name;
+  };
+  const TestCase test_cases[] = {
+      {DownloadLocationDialogResult::USER_CONFIRMED, kContentUri,
+       DownloadConfirmationResult::CONFIRMED_WITH_DIALOG, kContentUri,
+       FILE_PATH_LITERAL("")},
+      {DownloadLocationDialogResult::CONFIRMED_WITHOUT_USER_INPUT, kContentUri,
+       DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION, kContentUri,
+       FILE_PATH_LITERAL("")},
+      {DownloadLocationDialogResult::DUPLICATE_DIALOG, kContentUri,
+       DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION, kContentUri,
+       FILE_PATH_LITERAL("")},
+      {DownloadLocationDialogResult::USER_CANCELED, kContentUri,
+       DownloadConfirmationResult::CANCELED, base::FilePath(),
+       FILE_PATH_LITERAL("")},
+      {DownloadLocationDialogResult::USER_CONFIRMED, regular_path,
+       DownloadConfirmationResult::CONFIRMED_WITH_DIALOG, regular_path,
+       FILE_PATH_LITERAL("safe.txt")},
+      {DownloadLocationDialogResult::CONFIRMED_WITHOUT_USER_INPUT, regular_path,
+       DownloadConfirmationResult::CONTINUE_WITHOUT_CONFIRMATION, regular_path,
+       FILE_PATH_LITERAL("safe.txt")},
+  };
+
+  EXPECT_CALL(*delegate(), RequestConfirmation_(_, _, _, _))
+      .WillRepeatedly(Invoke(
+          delegate(),
+          &TestChromeDownloadManagerDelegate::RequestConfirmationConcrete));
+  base::FilePath fake_path = GetPathInDownloadDir(FILE_PATH_LITERAL("foo.txt"));
+  GURL url("http://example.com");
+  TestDownloadDialogBridge* dialog_bridge = new TestDownloadDialogBridge();
+  delegate()->SetDownloadDialogBridgeForTesting(dialog_bridge);
+
+  int next_id = 1;
+  size_t case_index = 0;
+  for (const TestCase& test_case : test_cases) {
+    SCOPED_TRACE(testing::Message() << "Dialog result case " << case_index++);
+    std::unique_ptr<download::MockDownloadItem> download_item =
+        CreateActiveDownloadItem(next_id++);
+    EXPECT_CALL(*download_item, GetURL()).WillRepeatedly(ReturnRef(url));
+
+    dialog_bridge->ResetStoredVariables();
+    dialog_bridge->SetDialogResult(test_case.dialog_result,
+                                   test_case.dialog_file_path);
+
+    base::test::TestFuture<DownloadConfirmationResult,
+                           const ui::SelectedFileInfo&>
+        future;
+    delegate()->RequestConfirmation(download_item.get(), fake_path,
+                                    DownloadConfirmationReason::TARGET_NO_SPACE,
+                                    future.GetCallback());
+    ASSERT_TRUE(future.IsReady());
+    EXPECT_EQ(test_case.expected_confirmation_result, future.Get<0>());
+    const ui::SelectedFileInfo& file_info = future.Get<1>();
+    if (test_case.expected_confirmation_result ==
+        DownloadConfirmationResult::CANCELED) {
+      EXPECT_EQ(ui::SelectedFileInfo(), file_info);
+    } else {
+      EXPECT_EQ(test_case.expected_path, file_info.path());
+      EXPECT_EQ(test_case.expected_display_name, file_info.display_name);
+    }
+
+    EXPECT_EQ(1, dialog_bridge->GetDialogShownCount());
+    EXPECT_EQ(DownloadLocationDialogType::LOCATION_FULL,
+              dialog_bridge->GetDialogType());
+
+    EXPECT_CALL(*download_item, GetState())
+        .WillRepeatedly(Return(DownloadItem::COMPLETE));
+    download_item->NotifyObserversDownloadUpdated();
+  }
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 

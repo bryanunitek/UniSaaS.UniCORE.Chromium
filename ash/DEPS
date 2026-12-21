@@ -16,7 +16,6 @@ include_rules = [
   "+components/discardable_memory/public",
   "+components/discardable_memory/service/discardable_shared_memory_manager.h",
   "+components/feedback",
-  "+components/fullscreen_control",
   "+components/global_media_controls",
   "+components/language/core/browser/pref_names.h",
   "+components/language/core/common/locale_util.h",
@@ -217,12 +216,6 @@ specific_include_rules = {
   "shell\\.cc": [
     "+ash/host/ash_window_tree_host_init_params.h",
     "+chromeos/ash/components/fwupd",
-  ],
-  # See the TODO(crbug.com/546860700) comment on capture_mode_controller.cc
-  # above: this test drives the real SessionManager because AshTestHelper's
-  # SimulateUserLogin() only updates ash's SessionController.
-  "sunfish_unittest\\.cc": [
-    "+components/session_manager/core/session_manager.h",
   ],
   # See the TODO(crbug.com/546860700) comment on capture_mode_controller.cc
   # above.

@@ -88,7 +88,8 @@ inline constexpr char kNtpMostVisitedTileNavigationCount[] =
 
 // Tracks the user's NTP widget platform presets and active preset selection
 // as a dictionary containing the active preset id, per-preset widget layouts
-// (order, grid spans, and enabled/disabled state), and the `previewing` flag.
+// (order, grid spans, and enabled/disabled state), and the `previewing` and
+// `onboarding_preset_selected` flags.
 inline constexpr char kNtpWidgetPlatformPresets[] =
     "ntp.widget_platform_presets";
 
@@ -103,6 +104,11 @@ inline constexpr char kNtpFocusModeEnabled[] = "ntp.focus_mode_enabled";
 // Tracks whether the user has dismissed the browse widgets card on the NTP.
 inline constexpr char kNtpWidgetPlatformBrowseWidgetsDismissed[] =
     "ntp.widget_platform_browse_widgets_dismissed";
+
+// Ordered list of enabled shortcut keys (e.g. "bookmarks", "downloads")
+// displayed in the Chrome Shortcuts NTP widget. Empty means default shortcuts.
+inline constexpr char kNtpChromeShortcutsEnabledTypes[] =
+    "ntp.chrome_shortcuts_enabled_types";
 
 #if BUILDFLAG(IS_ANDROID)
 // Boolean that is true once the NTP content suggestions surface has been shown,

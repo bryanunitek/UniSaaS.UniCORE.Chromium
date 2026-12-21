@@ -31,7 +31,6 @@
 #include "chrome/browser/ui/webui/omnibox_popup/full_webui_omnibox_layout_helper.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_handler.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
-#include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_window_context.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_window_session.h"
 #include "chrome/browser/ui/webui/sanitized_image/sanitized_image_source.h"
 #include "chrome/browser/ui/webui/theme_colors_source_manager.h"
@@ -191,6 +190,9 @@ OmniboxPopupUI::OmniboxPopupUI(content::WebUI* web_ui)
   source->AddBoolean("omniboxDogfoodFeedbackEnabled",
                      omnibox::internal::IsWebUIOmniboxFullPopupEnabled() &&
                          omnibox::kWebUIOmniboxFullPopupDogfoodFeedback.Get());
+  source->AddBoolean("webuiContextMenuEnabled",
+                     base::FeatureList::IsEnabled(
+                         omnibox::kWebUIOmniboxPopupWebUIContextMenu));
   source->AddBoolean("webuiOmniboxPopupSelectionControlEnabled",
                      base::FeatureList::IsEnabled(
                          omnibox::kWebUIOmniboxPopupSelectionControl));
@@ -200,6 +202,11 @@ OmniboxPopupUI::OmniboxPopupUI(content::WebUI* web_ui)
                      omnibox::ShouldDrawFullPopupShadowInWebUI());
   source->AddBoolean("useUnbounded",
                      omnibox::ShouldHostUnboundedOmniboxInLocationBar());
+  // Popup pages that move between windows get their handlers through a
+  // `WindowSessionClient`.
+  source->AddBoolean("omniboxPopupShareAcrossWindows",
+                     base::FeatureList::IsEnabled(
+                         omnibox::kOmniboxWebUIPopupShareAcrossWindows));
   source->AddBoolean("searchboxMultiline",
                      omnibox::internal::IsWebUIOmniboxFullPopupEnabled() &&
                          omnibox::kWebUIOmniboxFullPopupMultiline.Get());
@@ -466,7 +473,7 @@ void OmniboxPopupUI::ConnectWindowSessionClient(
   popup_session_client_.set_disconnect_handler(
       base::BindOnce(&OmniboxPopupUI::OnWindowSessionClientDisconnected,
                      base::Unretained(this)));
-  CreateHandlersForWindowSessionClient(/*notify_popup_handler_ready=*/true);
+  CreateHandlersForWindowSessionClient();
 }
 
 void OmniboxPopupUI::BindInterface(
@@ -498,7 +505,7 @@ void OmniboxPopupUI::ConnectWindowSessionClient(
   aim_session_client_.set_disconnect_handler(
       base::BindOnce(&OmniboxPopupUI::OnWindowSessionClientDisconnected,
                      base::Unretained(this)));
-  CreateHandlersForWindowSessionClient(/*notify_popup_handler_ready=*/false);
+  CreateHandlersForWindowSessionClient();
 }
 
 void OmniboxPopupUI::BindInterface(
@@ -595,7 +602,7 @@ void OmniboxPopupUI::AttachToWindow(content::WebContents* web_contents,
   OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(web_contents)
       ->AttachToWindow(context);
   if (OmniboxPopupUI* popup_ui = GetPopupUI(web_contents)) {
-    popup_ui->OnAttachedToWindow(context);
+    popup_ui->OnAttachedToWindow();
   }
 }
 
@@ -610,45 +617,27 @@ void OmniboxPopupUI::DetachFromWindow(content::WebContents* web_contents) {
       ->DetachFromWindow();
 }
 
-void OmniboxPopupUI::OnAttachedToWindow(
-    const OmniboxPopupWindowContext& context) {
-  if (HasWindowSessionClient()) {
-    // A page in a tab that moves to another window attaches to it without
-    // detaching from the previous one.
-    if (window_session_->has_handlers()) {
-      ResetWindowSession();
-    }
-    CreateHandlersForWindowSessionClient(/*notify_popup_handler_ready=*/false);
-    return;
+void OmniboxPopupUI::OnAttachedToWindow() {
+  // A page in a tab that moves to another window attaches to it without
+  // detaching from the previous one.
+  if (window_session_->has_handlers()) {
+    ResetWindowSession();
   }
-  window_session_->AttachToWindow(context);
+  if (HasWindowSessionClient()) {
+    CreateHandlersForWindowSessionClient();
+  }
 }
 
 void OmniboxPopupUI::OnDetachedFromWindow() {
-  if (HasWindowSessionClient()) {
-    // The page gets new handlers in the next window.
-    ResetWindowSession();
-    return;
-  }
-  window_session_->DetachFromWindow();
+  ResetWindowSession();
 }
 
 void OmniboxPopupUI::OnTabWindowChanged(OmniboxController* omnibox_controller) {
-  if (omnibox::ShouldUseWebUIOmniboxFullHandler()) {
-    // The full WebUI popup's handler is bound to one window and can't be
-    // rebound, so drop it rather than leave it pointing into the old window.
-    window_session_->ResetOmniboxHandler();
-  }
   if (!omnibox_controller) {
     OnDetachedFromWindow();
     return;
   }
-  OnAttachedToWindow(
-      {.omnibox_controller = omnibox_controller,
-       .searchbox_delegate =
-           OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(
-               web_ui()->GetWebContents())
-               ->searchbox_delegate()});
+  OnAttachedToWindow();
 }
 
 bool OmniboxPopupUI::CanMoveToAnotherWindow() const {
@@ -688,16 +677,14 @@ bool OmniboxPopupUI::CanConnectWindowSessionClient(bool for_aim_page) {
   return true;
 }
 
-void OmniboxPopupUI::CreateHandlersForWindowSessionClient(
-    bool notify_popup_handler_ready) {
+void OmniboxPopupUI::CreateHandlersForWindowSessionClient() {
   if (!OmniboxPopupWebContentsHelper::GetOrCreateForWebContents(
            web_ui()->GetWebContents())
            ->get_omnibox_controller()) {
     return;
   }
   if (popup_session_client_) {
-    window_session_->CreateHandlersFor(*popup_session_client_,
-                                       notify_popup_handler_ready);
+    window_session_->CreateHandlersFor(*popup_session_client_);
   }
   if (aim_session_client_) {
     window_session_->CreateHandlersFor(*aim_session_client_);
@@ -712,8 +699,6 @@ void OmniboxPopupUI::ResetWindowSession() {
 void OmniboxPopupUI::OnWindowSessionClientDisconnected() {
   popup_session_client_.reset();
   aim_session_client_.reset();
-  // The handlers serve the page that had the client. Without a client they
-  // would be rebound on the next move, which `WebuiOmniboxFullHandler` can't
-  // be.
+  // The handlers serve the page that had the client.
   ResetWindowSession();
 }

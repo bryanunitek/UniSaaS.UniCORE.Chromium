@@ -35,6 +35,7 @@
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager_delegate.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_monitor.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_solution_factory.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/per_manifest_state.h"
 #include "components/optimization_guide/core/model_execution/on_device_capability.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_download_progress_manager.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_names.h"
@@ -127,16 +128,19 @@ class ManifestAssetManager : public UsageTracker::Observer,
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/optimization/enums.xml:OnDeviceModelMidSessionLowDiskRecoveryTime)
 
-  // Constructs a ManifestAssetManager, and begins provide assets to the given
-  // `factory`. `model_observers` (and other referenced objects) are retained
-  // and must outlive `ManifestAssetManager`.
+  // Constructs a ManifestAssetManager, and begins providing assets for the
+  // given `manifest_state`. `ledger`, `disk_space_status`, `model_observers`,
+  // and other referenced objects are retained and must outlive
+  // `ManifestAssetManager`.
   ManifestAssetManager(
       PrefService& local_state,
       UsageTracker& usage_tracker,
+      AssetLedger& ledger,
+      DiskSpaceStatus& disk_space_status,
       ManifestAssetManagerDelegate& delegate,
       component_updater::ComponentUpdateService* component_update_service,
       base::ObserverList<OnDeviceModelControl::Observer>& model_observers,
-      std::unique_ptr<ManifestSolutionFactory> factory);
+      std::unique_ptr<PerManifestState> manifest_state);
   ~ManifestAssetManager() override;
 
   ManifestAssetManager(const ManifestAssetManager&) = delete;
@@ -152,22 +156,21 @@ class ManifestAssetManager : public UsageTracker::Observer,
       const std::string& asset_name,
       mojo::PendingRemote<on_device_model::mojom::DownloadObserver> observer);
 
-  // Tells the manager to begin providing assets to a new solution factory.
-  // The `solution_factory` must not be null.
+  // Tells the manager to switch to a new per-manifest state.
+  // The `manifest_state` must not be null.
   // The asset manager will take the following actions in order, potentially
   // asynchronously.
   //  1. Stop any prior factory from providing new Solutions.  It *may* defer
   //     this action until some work completes.
-  //  2. Provide the new factory with an initial state by for each asset
+  //  2. Provide the new factory with an initial state for each asset
   //     via UpdateAssetState.
-  void UpdateSolutionFactory(std::unique_ptr<ManifestSolutionFactory> factory);
+  void UpdateManifestState(std::unique_ptr<PerManifestState> manifest_state);
 
-  // Refreshes all solutions for the current factory, if any.
+  // Refreshes all solutions for the current manifest state, if any.
   void RefreshSolutions();
 
-  // Ensures disk space status is fresh and registrations are updated before
-  // running `on_complete`.
-  void EnsureDiskSpaceEvaluated(base::OnceClosure on_complete);
+  // Called when `disk_space_status_` finishes an evaluation.
+  void OnDiskSpaceEvaluated();
 
   // Returns a list of assets for the broker state info.
   std::vector<mojom::BrokerAssetInfoPtr> GetBrokerAssets() const;
@@ -182,19 +185,13 @@ class ManifestAssetManager : public UsageTracker::Observer,
   std::vector<std::pair<OnDeviceModelControl::ModelInfo, base::FilePath>>
   GetCapabilities() const;
 
-  // Returns the ledger-tracked installation status for `base_model`.
-  static OnDeviceModelControl::ModelInstallState GetModelInstallState(
-      const PrefService& local_state,
-      OnDeviceBaseModel base_model);
-
   // ManifestAssetManagerDelegate::AssetManager:
   void OnAssetReady(const std::string& public_key,
                     const base::Version& version,
                     const base::FilePath& install_dir) override;
   void OnAssetUninstalled(const std::string& public_key) override;
   void InstallerRegistered(const std::string& public_key,
-                           const std::string& version,
-                           bool is_already_installed) override;
+                           const std::string& version) override;
   void OnUpdateRequestComplete(const std::string& public_key,
                                update_client::Error error) override;
   void OnMeteredConnectionChanged() override;
@@ -251,10 +248,6 @@ class ManifestAssetManager : public UsageTracker::Observer,
   std::optional<base::flat_set<std::string>> GetRequiredComponentIdsForUseCase(
       const std::string& use_case) const;
 
-  // Updates free disk space on the solution factory and calls
-  // `UpdateRegistrations()`.
-  void OnDiskSpaceEvaluated();
-
   // Records staging directory free disk space for a to-be-installed
   // foundational base model when registration completes.
   void MaybeRecordDemandedInstallStagingFreeDiskSpace(
@@ -278,14 +271,24 @@ class ManifestAssetManager : public UsageTracker::Observer,
   void PollDiskSpaceForLowDiskRecovery();
   void OnLowDiskRecoveryPollEvaluated(std::optional<base::ByteSize> free_space);
 
+  // Decision returned by `EvaluateInstallOrRetain()` for an asset during
+  // `UpdateRegistrations()`.
+  enum class InstallOrRetainDecision {
+    kInstallOrRetain,
+    kBlockedByDiskSpace,
+    kDoNotInstall,
+  };
+
   // Policy predicates governing component installation, retention, and
   // foreground updates.
   // Assuming the component is already registered for (or has installed) the
   // target version, returns whether it should be retained rather than evicted.
   bool ShouldRetain(const ComponentContext& context) const;
-  bool ShouldRegisterNewVersion(const ComponentContext& context) const;
-  bool ShouldInstallOrRetain(const ComponentContext& context,
-                             const proto::OnDemandComponent* component) const;
+  InstallOrRetainDecision EvaluateNewVersionRegistration(
+      const ComponentContext& context) const;
+  InstallOrRetainDecision EvaluateInstallOrRetain(
+      const ComponentContext& context,
+      const proto::OnDemandComponent* component) const;
   // Returns whether `context` is already retained at `target_version` or has
   // enough free disk space to register and download on demand, ignoring usage
   // priority and power state. Returns `false` if `component` is null.
@@ -325,6 +328,23 @@ class ManifestAssetManager : public UsageTracker::Observer,
       const ComponentContext* context,
       const proto::OnDemandComponent& component) const;
 
+  const Manifest& manifest() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return manifest_state_->manifest();
+  }
+  const AssetPriorities& asset_priorities() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return manifest_state_->asset_priorities();
+  }
+  ManifestSolutionFactory& solution_factory() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return manifest_state_->solution_factory();
+  }
+  const ManifestSolutionFactory& solution_factory() const {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    return manifest_state_->solution_factory();
+  }
+
   const raw_ref<PrefService> local_state_;
   const raw_ref<UsageTracker> usage_tracker_;
   const raw_ref<ManifestAssetManagerDelegate> delegate_;
@@ -332,18 +352,20 @@ class ManifestAssetManager : public UsageTracker::Observer,
   const raw_ref<base::ObserverList<OnDeviceModelControl::Observer>>
       model_observers_ GUARDED_BY_CONTEXT(sequence_checker_);
 
-  // Tracks the state of all components known to the manager. Keyed by the
-  // component public key hex and computed for the union of components in the
-  // manifest and persisted contexts.
-  AssetLedger ledger_ GUARDED_BY_CONTEXT(sequence_checker_);
+  // Tracks the state of all components known to the broker, owned by
+  // `ManifestBrokerState`. Keyed by the component public key hex and computed
+  // for the union of components in the manifest and persisted contexts.
+  const raw_ref<AssetLedger> ledger_ GUARDED_BY_CONTEXT(sequence_checker_);
+
+  // Tracks the available free disk space, owned by `ManifestBrokerState`.
+  const raw_ref<DiskSpaceStatus> disk_space_status_
+      GUARDED_BY_CONTEXT(sequence_checker_);
 
   std::unordered_map<std::string, UseCaseProgressManager> progress_managers_
       GUARDED_BY_CONTEXT(sequence_checker_);
 
   std::map<std::string, std::unique_ptr<ComponentDownloadObserver>>
       asset_download_observers_ GUARDED_BY_CONTEXT(sequence_checker_);
-
-  DiskSpaceStatus disk_space_status_ GUARDED_BY_CONTEXT(sequence_checker_);
 
   // Most recent non-empty free disk space observation used to detect
   // mid-session downward crossings into the low-disk band.
@@ -367,15 +389,17 @@ class ManifestAssetManager : public UsageTracker::Observer,
       GUARDED_BY_CONTEXT(sequence_checker_) =
           MidSessionLowDiskRecoveryTime::kWithin10Minutes;
 
-  // The solution factory to provide assets to. This provides the manifest.
-  std::unique_ptr<ManifestSolutionFactory> factory_
+  // Per-manifest state (manifest, solutions, priorities, and solution
+  // factory). Always non-null after construction.
+  std::unique_ptr<PerManifestState> manifest_state_
       GUARDED_BY_CONTEXT(sequence_checker_);
 
-  AssetPriorities asset_priorities_ GUARDED_BY_CONTEXT(sequence_checker_);
   base::OneShotTimer retry_timer_ GUARDED_BY_CONTEXT(sequence_checker_);
   std::optional<base::TimeTicks> scheduled_retry_time_
       GUARDED_BY_CONTEXT(sequence_checker_);
 
+  bool logged_insufficient_disk_space_ GUARDED_BY_CONTEXT(sequence_checker_) =
+      false;
   PrefChangeRegistrar pref_change_registrar_;
   base::ScopedObservation<UsageTracker, UsageTracker::Observer>
       usage_tracker_observation_{this};

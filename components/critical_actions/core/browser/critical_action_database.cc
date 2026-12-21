@@ -23,6 +23,7 @@
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/time/time_override.h"
+#include "components/critical_actions/core/browser/critical_action_types.h"
 #include "sql/error_delegate_util.h"
 #include "sql/sqlite_result_code.h"
 #include "sql/sqlite_result_code_values.h"
@@ -39,6 +40,9 @@ namespace {
 // SQLite's parameter limits (SQLITE_MAX_VARIABLE_NUMBER) and minimizing
 // parser memory.
 constexpr size_t kMaxBatchSize = 500;
+// TODO(b/596860011): When bumping to version 5, fold pre-existing orphan
+// cleanup for CriticalActionConversations and CriticalActionVisits into
+// MigrateFromV4ToV5().
 constexpr int kCurrentVersion = 4;
 // Version 3 remains compatible because version 4 only adds the nullable
 // `conversation_anchor_id` TEXT column, and v3 statements name columns
@@ -351,6 +355,9 @@ bool CriticalActionDatabase::MigrateToVersion(int version) {
       return MigrateFromV2ToV3();
     case 4:
       return MigrateFromV3ToV4();
+    // TODO(b/596860011): Include pre-existing orphan cleanup for
+    // CriticalActionConversations and CriticalActionVisits in
+    // MigrateFromV4ToV5() when adding case 5.
     default:
       return true;
   }
@@ -470,7 +477,21 @@ bool CriticalActionDatabase::AddCriticalAction(
   stmt_entry.BindString(0, entry.critical_action_id);
   stmt_entry.BindTime(1, entry.timestamp);
   stmt_entry.BindInt(2, static_cast<int>(entry.action_type));
-  stmt_entry.BindString(3, entry.metadata);
+  // Enforce IsValidMetadata() here so storage stays bounded and structurally
+  // valid regardless of the caller. Invalid or oversized metadata is dropped
+  // (stored as "") without failing the insertion, so the action itself is
+  // still recorded. CriticalActionService already drops invalid metadata on
+  // the UI thread, so this is the last line of defense for other callers.
+  std::string_view metadata = entry.metadata;
+  if (!IsValidMetadata(metadata)) {
+    RecordMetadataDropped(metadata.size() > kMaxMetadataLength
+                              ? MetadataDropReason::kDatabaseWriteTooLong
+                              : MetadataDropReason::kDatabaseWriteInvalidJson);
+    DLOG(WARNING) << "Dropping invalid or oversized metadata (length="
+                  << metadata.size() << ")";
+    metadata = std::string_view();
+  }
+  stmt_entry.BindString(3, metadata);
   stmt_entry.BindString(4, entry.actor_task_id);
   // Enforce kMaxConversationAnchorIdLength here so storage stays bounded
   // regardless of the caller. Oversized anchors are dropped (stored as NULL)
@@ -730,7 +751,16 @@ CriticalActionEntry CriticalActionDatabase::StatementToEntry(
        raw_action_type <= static_cast<int>(ActionType::kMaxValue))
           ? static_cast<ActionType>(raw_action_type)
           : ActionType::kUnknown;
-  entry.metadata = statement.ColumnString(6);
+  // Bound metadata read from disk so legacy or corrupted oversized rows are
+  // never copied into memory, forwarded over Mojo, or parsed on the UI thread.
+  std::string_view metadata = statement.ColumnStringView(6);
+  if (metadata.size() <= kMaxMetadataLength) {
+    entry.metadata = std::string(metadata);
+  } else {
+    RecordMetadataDropped(MetadataDropReason::kDatabaseReadTooLong);
+    DLOG(WARNING) << "Dropping oversized metadata on read (length="
+                  << metadata.size() << ")";
+  }
   entry.conversation_anchor_id = statement.ColumnString(7);
   return entry;
 }
@@ -844,9 +874,8 @@ bool CriticalActionDatabase::DeleteCriticalActionsByVisitIds(
     return false;
   }
 
-  // Table deletion order matters, we must delete from the
-  // CriticalActionVisits table last to avoid foreign key constraint
-  // violations.
+  // Table deletion order matters: CriticalActionVisits must be deleted last
+  // because the preceding DELETE statements subquery it.
   static constexpr std::string_view kDeleteByVisitIdsTableNames[] = {
       "CriticalActionConversations",
       "CriticalActionEntries",

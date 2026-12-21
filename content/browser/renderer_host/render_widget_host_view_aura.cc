@@ -64,6 +64,7 @@
 #include "content/public/common/content_features.h"
 #include "content/public/common/page_visibility_state.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
+#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/widget/record_content_to_visible_time_request.mojom.h"
 #include "ui/accessibility/aura/aura_window_properties.h"
@@ -131,7 +132,6 @@
 #include "content/browser/renderer_host/input/stylus_handwriting_controller_win.h"
 #include "content/browser/renderer_host/legacy_render_widget_host_win.h"
 #include "ui/accessibility/platform/ax_fragment_root_win.h"
-#include "ui/accessibility/platform/browser_accessibility_manager_win.h"
 #include "ui/accessibility/platform/browser_accessibility_win.h"
 #include "ui/base/ime/virtual_keyboard_controller.h"
 #include "ui/base/ime/virtual_keyboard_controller_observer.h"
@@ -143,7 +143,6 @@
 #endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_LINUX)
-#include "ui/accessibility/platform/browser_accessibility_auralinux.h"
 #include "ui/base/ime/linux/text_edit_command_auralinux.h"
 #include "ui/base/ime/text_input_flags.h"
 #include "ui/linux/linux_ui.h"
@@ -256,8 +255,13 @@ void WriteSelectionClipboard(TextInputManager* text_input_manager,
   }
   const TextInputManager::TextSelection* selection =
       text_input_manager->GetTextSelection(view);
-  // Don't publish the text of a password-like selection.
+  // Don't publish the text of a password-like selection. Like
+  // views::Textfield, only publish selections made by the user, not by script
+  // (e.g. inline autocompletion).
   if (selection && !selection->is_masked() &&
+      (!selection->set_by_script() ||
+       !base::FeatureList::IsEnabled(
+           blink::features::kPrimarySelectionIgnoresScript)) &&
       selection->selected_text().length()) {
     ui::ScopedClipboardWriter clipboard_writer(ui::ClipboardBuffer::kSelection);
     clipboard_writer.WriteText(selection->selected_text());
@@ -3544,7 +3548,7 @@ void RenderWidgetHostViewAura::CreateDelegatedFrameHostClient() {
 
 aura::Window* RenderWidgetHostViewAura::GetUnboundedSurfaceNativeWindow()
     const {
-  UnboundedSurfaceWindow* surface = GetUnboundedSurfaceWindow();
+  UnboundedSurfaceWindow* surface = unbounded_surface_controller().GetWindow();
   return surface ? surface->GetNativeWindow() : nullptr;
 }
 
@@ -4329,7 +4333,8 @@ void RenderWidgetHostViewAura::OnTextSelectionChanged(
   // Focus may have changed, or `updated_view` may have been destroyed, inside
   // the IME callout. Only publish the focused view's own selection.
   focused_view = GetFocusedViewForTextSelection();
-  if (!weak_updated_view || weak_updated_view.get() != focused_view) {
+  if (!weak_updated_view || weak_updated_view.get() != focused_view ||
+      !IsShowing()) {
     return;
   }
 
@@ -4348,7 +4353,7 @@ void RenderWidgetHostViewAura::FlushPendingSelectionClipboard() {
   base::WeakPtr<RenderWidgetHostViewBase> view =
       std::exchange(pending_selection_clipboard_view_, nullptr);
   // Skip the write if focus moved to another frame during the drag.
-  if (view && view.get() == GetFocusedViewForTextSelection()) {
+  if (view && view.get() == GetFocusedViewForTextSelection() && IsShowing()) {
     WriteSelectionClipboard(GetTextInputManager(), view.get());
   }
 }
@@ -4431,11 +4436,12 @@ void RenderWidgetHostViewAura::DidNavigate() {
   has_pre_navigation_content_ = true;
 }
 
-void RenderWidgetHostViewAura::CreateUnboundedSurface(
+std::unique_ptr<UnboundedSurfaceWindow>
+RenderWidgetHostViewAura::CreateUnboundedSurfaceWindow(
     const gfx::Rect& bounds_in_screen,
     base::WeakPtr<RenderWidgetHostViewBase> subframe_view) {
-  unbounded_surface_window_ = UnboundedSurfaceWindowAura::Create(
-      this, bounds_in_screen, std::move(subframe_view));
+  return UnboundedSurfaceWindowAura::Create(this, bounds_in_screen,
+                                            std::move(subframe_view));
 }
 
 MouseWheelPhaseHandler* RenderWidgetHostViewAura::GetMouseWheelPhaseHandler() {

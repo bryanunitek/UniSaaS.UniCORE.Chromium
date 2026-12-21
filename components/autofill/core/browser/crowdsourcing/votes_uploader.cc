@@ -436,9 +436,7 @@ void VotesUploader::UploadVote(
   // If the form is submitted, we don't need to send pending votes from blur
   // (un-focus) events.
   const DenseSet<FormParsingPermission> parsing_permissions =
-      GetFormParsingPermissions(
-          *submitted_form,
-          /*ignore_small_forms=*/!client_->IsTabInActorMode());
+      GetFormParsingPermissions(*submitted_form);
   if (parsing_permissions.contains_any(
           {FormParsingPermission::kHeuristics,
            FormParsingPermission::kSingleFieldHeuristics,
@@ -447,7 +445,7 @@ void VotesUploader::UploadVote(
         *submitted_form, submitted_form->form_parsed_timestamp(),
         initial_interaction_timestamp, submission_timestamp,
         client_->GetFormInteractionsUkmLogger(), ukm_source_id,
-        observed_submission, GetAcUnrecognizedBehavior(*client_));
+        observed_submission);
   }
   if (!parsing_permissions.contains(FormParsingPermission::kServerUpload)) {
     return;

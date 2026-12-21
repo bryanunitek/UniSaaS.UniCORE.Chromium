@@ -11,10 +11,10 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/win/scoped_handle.h"
-#include "base/win/windows_version.h"
 #include "components/winhttp/net_util.h"
 #include "components/winhttp/proxy_info.h"
 #include "components/winhttp/scoped_winhttp_proxy_info.h"
+#include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "url/gurl.h"
 
 namespace winhttp {
@@ -29,7 +29,8 @@ void SetProxyForRequest(
   HRESULT hr = SetOption(request_handle, WINHTTP_OPTION_PROXY,
                          winhttp_proxy_info->get());
   if (FAILED(hr)) {
-    PLOG(ERROR) << "Failed to set WINHTTP_OPTION_PROXY: 0x" << std::hex << hr;
+    PLOG(ERROR) << "Failed to set WINHTTP_OPTION_PROXY: "
+                << absl::StreamFormat("%#x", hr);
   }
 }
 

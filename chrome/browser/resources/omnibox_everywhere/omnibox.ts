@@ -295,29 +295,6 @@ export class OmniboxEverywhereOmniboxElement extends
     this.callbackRouter_ = browserProxy.callbackRouter;
     this.dragAndDropHandler =
         new DragAndDropHandler(this, this.fileContextEnabled_);
-
-    // Intercept action execution (e.g., "Switch to this tab", Chrome Pedals)
-    // to ensure that the searchbox input and dropdown results are cleared when
-    // an action is triggered. Since Omnibox Everywhere keeps its WebContents
-    // alive in the background across hide/show cycles, un-cleared input would
-    // otherwise linger into subsequent invocations.
-    //
-    // Note: `originalExecuteAction` MUST be dispatched before calling
-    // `clearAutocompleteMatches()`. `clearAutocompleteMatches()` issues
-    // `stopAutocomplete(/*clearResult=*/ true)` which invalidates the result
-    // list in C++ `AutocompleteController`; dispatching `originalExecuteAction`
-    // first guarantees the browser processes the action against valid matches.
-    //
-    // TODO(b/565416805): Consider moving executeAction to the mixin
-    // and overriding from there.
-    const originalExecuteAction =
-        this.pageHandler_.executeAction.bind(this.pageHandler_);
-    this.pageHandler_.executeAction = (...args) => {
-      const result = originalExecuteAction(...args);
-      this.setInputText('');
-      this.clearAutocompleteMatches();
-      return result;
-    };
   }
 
   override connectedCallback() {
@@ -539,6 +516,19 @@ export class OmniboxEverywhereOmniboxElement extends
     this.setInputText('');
   }
 
+  override executeAction(
+      matchIndex: number, actionIndex: number,
+      destinationUrl: AutocompleteMatch['destinationUrl'],
+      e: KeyboardEvent|MouseEvent) {
+    // Note: `super.executeAction` MUST be dispatched before
+    // `clearAutocompleteMatches()`, which issues
+    // `stopAutocomplete(/*clearResult=*/ true)` and invalidates the result
+    // list in C++ `AutocompleteController`.
+    super.executeAction(matchIndex, actionIndex, destinationUrl, e);
+    this.setInputText('');
+    this.clearAutocompleteMatches();
+  }
+
   //========================================================================
   // Event handlers
   //========================================================================
@@ -670,6 +660,27 @@ export class OmniboxEverywhereOmniboxElement extends
       return true;
     }
     return super.handleVirtualFocusEnter(e);
+  }
+
+  override async handleKeyNavigation(e: KeyboardEvent) {
+    // Unlike Realbox (which has no collapsed-pill cap), Omnibox Everywhere
+    // treats Shift+Enter on an empty/whitespace-only input as a no-op:
+    // `cr-searchbox-input` trims text for `searchbox-input-empty-changed` so
+    // `has-user-input` stays false, while `SearchboxMixin` clears matches so
+    // `dropdown-is-visible` becomes false. With both false, `omnibox.css`'s
+    // collapsed-pill rule (`height: 44px; white-space: nowrap`) remains active
+    // and prevents `field-sizing: content` from growing the `<textarea>`,
+    // trapping it in a 44px-locked `\n` state. Once non-whitespace text is
+    // present, `has-user-input` unlocks multiline growth and Shift+Enter
+    // delegates to `SearchboxMixin` as usual.
+    const inputEl = this.getInputElement()?.inputElement;
+    if (this.multiLineEnabled && e.key === 'Enter' && e.shiftKey &&
+        !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && inputEl &&
+        e.composedPath().includes(inputEl) && inputEl.value.trim() === '') {
+      e.preventDefault();
+      return;
+    }
+    await super.handleKeyNavigation(e);
   }
 
   protected searchboxIcon_(): string {
@@ -1074,8 +1085,8 @@ export class OmniboxEverywhereOmniboxElement extends
   }
 
   private openComposebox_(
-      uploads: ContextualUpload[] = [], mode: ToolMode = ToolMode.kUnspecified,
-      model: ModelMode = ModelMode.kUnspecified, error?: DriveUploadError) {
+      uploads: ContextualUpload[] = [], mode: number = ToolMode.kUnspecified,
+      model: number = ModelMode.kUnspecified, error?: DriveUploadError) {
     if (this.omniboxEverywhereUnboundedEnabled) {
       // Close the context and screenshot menus before hiding the searchbox,
       // otherwise an open menu remains in the DOM and intercepts clicks to the
@@ -1095,7 +1106,7 @@ export class OmniboxEverywhereOmniboxElement extends
     this.setInputText('');
   }
 
-  private async openComposeboxWithMode_(mode?: ToolMode, model?: ModelMode) {
+  private async openComposeboxWithMode_(mode?: number, model?: number) {
     this.animationState = GlowAnimationState.NONE;
     await this.updateComplete;
     this.animationState = GlowAnimationState.LISTENING;
@@ -1128,13 +1139,13 @@ export class OmniboxEverywhereOmniboxElement extends
     this.openComposebox_([attachment]);
   }
 
-  protected onToolClick_(e: CustomEvent<{toolMode: ToolMode}>) {
+  protected onToolClick_(e: CustomEvent<{toolMode: number}>) {
     const toolMode = e.detail.toolMode;
     recordToolModeSelection(toolMode, this.entrypointName, 'ClassicPopup');
     this.openComposeboxWithMode_(toolMode);
   }
 
-  protected onModelClick_(e: CustomEvent<{model: ModelMode}>) {
+  protected onModelClick_(e: CustomEvent<{model: number}>) {
     recordModelModeSelection(
         e.detail.model, this.entrypointName, 'ClassicPopup');
     this.openComposeboxWithMode_(ToolMode.kUnspecified, e.detail.model);

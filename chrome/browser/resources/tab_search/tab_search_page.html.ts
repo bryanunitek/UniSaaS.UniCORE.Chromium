@@ -4,16 +4,21 @@
 
 import {html, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 
+import type {SelectableLazyListElement} from './selectable_lazy_list.js';
 import type {SplitViewData, TabData, TabGroupData} from './tab_data.js';
 import {tokenToString} from './tab_data.js';
 import type {TabSearchPageElement} from './tab_search_page.js';
 import type {TitleItem} from './title_item.js';
 
+export interface TemplatizedDomNodes {
+  tabsList:
+      SelectableLazyListElement<TitleItem|TabData|TabGroupData|SplitViewData>;
+}
+
 export function getHtml(this: TabSearchPageElement) {
   return html`<!--_html_template_start_-->
 <div id="tabSearchPage">
-  <div id="searchField" @keydown="${this.onSearchKeydown_}"
-      clear-label="$i18n{clearSearch}">
+  <div id="searchField" @keydown="${this.onSearchKeydown_}">
     <cr-icon id="searchIcon"
         icon="${this.webuiRoundedIconsEnabled_ ? 'tab-search:search' :
                                                  'tab-search:search-old'}">

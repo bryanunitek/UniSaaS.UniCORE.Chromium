@@ -12,6 +12,7 @@
 #include "base/numerics/clamped_math.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "cc/base/math_util.h"
 #include "gpu/command_buffer/client/shared_image_interface.h"
 #include "gpu/command_buffer/common/shared_image_usage.h"
 #include "gpu/config/gpu_feature_info.h"
@@ -580,7 +581,11 @@ void ImageBitmap::RasterizeImageOnBackgroundThread(
   sk_sp<SkSurface> surface = SkSurfaces::Raster(info, &props);
   sk_sp<SkImage> skia_image;
   if (surface) {
-    paint_record.Playback(surface->getCanvas());
+    {
+      // Disable subnormal floats for performance and security reasons.
+      cc::ScopedSubnormalFloatDisabler disabler;
+      paint_record.Playback(surface->getCanvas());
+    }
     skia_image = surface->makeImageSnapshot();
   }
   PostCrossThreadTask(
@@ -744,6 +749,11 @@ scoped_refptr<Image> ImageBitmap::GetSourceImageForCanvas(
 gfx::SizeF ImageBitmap::ElementSize(
     const gfx::SizeF&,
     const RespectImageOrientationEnum respect_orientation) const {
+  // `image_` can be null if the `ImageBitmap` was closed or transferred
+  // re-entrantly (e.g. during style/layout updates before `ElementSize()`).
+  if (!image_) {
+    return gfx::SizeF();
+  }
   return gfx::SizeF(image_->Size(respect_orientation));
 }
 

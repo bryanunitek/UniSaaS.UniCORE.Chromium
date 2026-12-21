@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "base/check.h"
+#include "base/check_is_test.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/user_metrics.h"
@@ -32,7 +33,7 @@
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
-#include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
+#include "chrome/browser/ui/tabs/tab_accessibility.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -48,7 +49,6 @@
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
 #include "chrome/browser/ui/views/tabs/tab/alert_indicator_button.h"
 #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
-#include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_close_button.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
@@ -254,6 +254,7 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
   }
 
   bool IsPinned() const override { return tab_->data().pinned; }
+  bool HasAgentActivityEffect() const override { return false; }
 
   bool ShouldPaintTabBackgroundColor() const override {
     return tab_->should_fill_background_tab_color();
@@ -1003,11 +1004,11 @@ void Tab::SetSplit(std::optional<split_tabs::SplitTabId> split) {
 
 // This function updates the accessible name for the tab whenever any of the
 // parameters that influence the accessible name change. It ultimately calls
-// BrowserView::GetAccessibleTabLabel to get the updated accessible name.
+// tabs::GetAccessibleTabLabel to get the updated accessible name.
 //
 // Note: If any new parameters are added or existing ones are removed that
 // affect the accessible name, ensure that the corresponding logic in
-// BrowserView::GetAccessibleTabLabel is updated accordingly to maintain
+// tabs::GetAccessibleTabLabel is updated accordingly to maintain
 // consistency.
 void Tab::UpdateAccessibleName() {
   std::u16string name = controller_->GetAccessibleTabName(this);
@@ -1046,8 +1047,7 @@ std::optional<SkColor> Tab::GetGroupColor() const {
     return std::nullopt;
   }
 
-  return controller_->GetPaintedGroupColor(
-      controller_->GetGroupColorId(group().value()));
+  return controller_->GetPaintedGroupColorForGroup(group().value());
 }
 
 bool Tab::NeedsToShowThumbnail() const {
@@ -1127,33 +1127,6 @@ void Tab::StepLoadingAnimation(const base::TimeDelta& elapsed_time) {
   // frequent enough in other cases since the state can be updated and the tab
   // painted before the animation is stepped.
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());
-}
-
-void Tab::CreateFreezingVote(FreezingVoteReason reason,
-                             content::WebContents* contents) {
-  auto& vote = GetFreezingVote(reason);
-  if (!vote.has_value()) {
-    vote.emplace(contents);
-  }
-}
-
-void Tab::ReleaseFreezingVote(FreezingVoteReason reason) {
-  GetFreezingVote(reason).reset();
-}
-
-bool Tab::HasFreezingVote(FreezingVoteReason reason) const {
-  switch (reason) {
-    case FreezingVoteReason::kCollapsedGroup:
-      return collapsed_freezing_vote_.has_value();
-    case FreezingVoteReason::kFocusedGroup:
-      return focus_mode_freezing_vote_.has_value();
-  }
-  NOTREACHED();
-}
-
-bool Tab::HasFreezingVote() const {
-  return collapsed_freezing_vote_.has_value() ||
-         focus_mode_freezing_vote_.has_value();
 }
 
 void Tab::ShowHover(TabStyle::ShowHoverStyle style) {
@@ -1313,7 +1286,7 @@ void Tab::UpdateIconVisibility() {
   const bool has_favicon = data().should_display_favicon;
   bool has_alert_icon =
       (alert_indicator_button_ ? alert_indicator_button_->showing_alert_state()
-                               : data().alert_state)
+                               : data().GetAlertStateForIndicator())
           .has_value();
   std::optional<tabs::TabAlert> current_alert_state =
       alert_indicator_button_->showing_alert_state();
@@ -1534,7 +1507,8 @@ void Tab::CloseButtonPressed(const ui::Event& event) {
   const tabs::TabData& tab_data = tab_data_observer_->tab_data();
   if (!alert_indicator_button_ || !alert_indicator_button_->GetVisible()) {
     base::RecordAction(UserMetricsAction("CloseTab_NoAlertIndicator"));
-  } else if (auto alert_state = tab_data.alert_state; alert_state.has_value()) {
+  } else if (auto alert_state = tab_data.GetAlertStateForIndicator();
+             alert_state.has_value()) {
     tabs::TabAlertController::RecordCloseTabMetrics(alert_state.value());
   }
 
@@ -1594,9 +1568,12 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   }
 
   const bool did_alert_state_change = previous_alert_state != data_.alert_state;
-  if (did_alert_state_change) {
-    alert_indicator_button_->TransitionToAlertState(data_.alert_state);
+  const std::optional<tabs::TabAlert> indicator_alert_state =
+      data_.GetAlertStateForIndicator();
+  if (old.GetAlertStateForIndicator() != indicator_alert_state) {
+    alert_indicator_button_->TransitionToAlertState(indicator_alert_state);
   }
+  alert_indicator_button_->SetAgentIcon(data_.agent_icon);
 
   const bool did_pin_state_change = was_pinned != data_.pinned;
   if (did_pin_state_change) {
@@ -1636,17 +1613,6 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
 // static
 std::unique_ptr<TabStyleViewDelegate> Tab::CreateStyleDelegate(const Tab* tab) {
   return std::make_unique<TabStyleViewDelegateImpl>(tab);
-}
-
-std::optional<performance_manager::freezing::FreezingVote>&
-Tab::GetFreezingVote(FreezingVoteReason reason) {
-  switch (reason) {
-    case FreezingVoteReason::kCollapsedGroup:
-      return collapsed_freezing_vote_;
-    case FreezingVoteReason::kFocusedGroup:
-      return focus_mode_freezing_vote_;
-  }
-  NOTREACHED();
 }
 
 BEGIN_METADATA(Tab)

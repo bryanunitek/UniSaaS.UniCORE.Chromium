@@ -4,30 +4,34 @@
 
 #include "components/zucchini/zucchini_integration.h"
 
-#include <stdint.h>
-
+#include <optional>
 #include <utility>
 
-#include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/files/file.h"
+#include "base/files/file_path.h"
 #include "base/logging.h"
 #include "build/build_config.h"
 #include "components/zucchini/buffer_view.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/mapped_file.h"
 #include "components/zucchini/patch_reader.h"
+#include "components/zucchini/patch_utils.h"
+#include "components/zucchini/patch_writer.h"
+#include "components/zucchini/zucchini.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <ntstatus.h>
 
 #include "components/zucchini/exception_filter_helper_win.h"
-#endif
+#endif  // BUILDFLAG(IS_WIN)
 
 namespace zucchini {
 
 namespace {
 
 struct FileNames {
-  FileNames() : is_dummy(true) {
+  FileNames() {
     // Use fake names.
     old_name = old_name.AppendASCII("old_name");
     new_name = new_name.AppendASCII("new_name");
@@ -37,17 +41,11 @@ struct FileNames {
   FileNames(const base::FilePath& old_name,
             const base::FilePath& new_name,
             const base::FilePath& patch_name)
-      : old_name(old_name),
-        new_name(new_name),
-        patch_name(patch_name),
-        is_dummy(false) {}
+      : old_name(old_name), new_name(new_name), patch_name(patch_name) {}
 
   base::FilePath old_name;
   base::FilePath new_name;
   base::FilePath patch_name;
-
-  // A flag to decide whether the filenames are only for error output.
-  const bool is_dummy;
 };
 
 status::Code GenerateCommon(base::File old_file,
@@ -68,6 +66,15 @@ status::Code GenerateCommon(base::File old_file,
     LOG(ERROR) << "Error with file " << names.new_name.value() << ": "
                << mapped_new.error();
     return status::kStatusFileReadError;
+  }
+
+  // `GenerateBuffer()` also checks sizes, but the `EnsemblePatchWriter`
+  // constructor below casts them to `uint32_t` and hashes both files first.
+  if (!IsImageSizeValid(mapped_old.region().size(), "old_file")) {
+    return status::kStatusInvalidOldImage;
+  }
+  if (!IsImageSizeValid(mapped_new.region().size(), "new_file")) {
+    return status::kStatusInvalidNewImage;
   }
 
   EnsemblePatchWriter patch_writer(mapped_old.region(), mapped_new.region());

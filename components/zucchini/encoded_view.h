@@ -32,8 +32,8 @@ namespace zucchini {
 // - The projected values for "old" and "new" are used to build the equivalence
 //   map.
 
-constexpr size_t kReferencePaddingProjection = 256;
-constexpr size_t kBaseReferenceProjection = 257;
+inline constexpr size_t kReferencePaddingProjection = 256;
+inline constexpr size_t kBaseReferenceProjection = 257;
 
 // A Range (providing begin and end iterators) that adapts ImageIndex to make
 // image data appear as an Encoded Image, that is encoded data under a higher
@@ -156,19 +156,19 @@ class EncodedView {
   const ImageIndex& image_index() const { return *image_index_; }
 
   // Range functions.
-  size_type size() const { return size_type(image_index_->size()); }
-  const_iterator begin() const {
-    return const_iterator{this, difference_type(0)};
+  size_type size() const {
+    return static_cast<size_type>(image_index_->size());
   }
+  const_iterator begin() const { return const_iterator{this, 0}; }
   const_iterator end() const {
-    return const_iterator{this, difference_type(size())};
+    return const_iterator{this, static_cast<difference_type>(size())};
   }
 
  private:
   struct PoolInfo {
     PoolInfo();
-    PoolInfo(PoolInfo&&);
-    PoolInfo& operator=(PoolInfo&&);
+    PoolInfo(PoolInfo&&) noexcept;
+    PoolInfo& operator=(PoolInfo&&) noexcept;
     ~PoolInfo();
 
     // |labels| translates IndirectReference target_key to label.

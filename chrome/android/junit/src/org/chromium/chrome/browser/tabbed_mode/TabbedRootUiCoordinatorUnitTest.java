@@ -11,7 +11,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doNothing;
@@ -49,6 +51,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowContextImpl;
 import org.robolectric.shadows.ShadowLooper;
@@ -129,6 +132,8 @@ import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager;
 import org.chromium.chrome.browser.ui.edge_to_edge.TopInsetProvider;
+import org.chromium.chrome.browser.ui.favicon.FaviconHelper;
+import org.chromium.chrome.browser.ui.favicon.FaviconHelperJni;
 import org.chromium.chrome.browser.ui.system.StatusBarColorController.StatusBarColorProvider;
 import org.chromium.components.browser_ui.accessibility.PageZoomBarCoordinator;
 import org.chromium.components.browser_ui.adaptive_ui.AdaptiveUiController;
@@ -137,13 +142,17 @@ import org.chromium.components.browser_ui.bottomsheet.ManagedBottomSheetControll
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
 import org.chromium.components.browser_ui.widget.loading.LoadingFullscreenCoordinator;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+import org.chromium.components.browser_ui.widget.textbubble.TextBubble;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.components.tab_group_sync.SavedTabGroup;
+import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.ukm.UkmRecorder;
 import org.chromium.components.ukm.UkmRecorderJni;
 import org.chromium.components.user_prefs.UserPrefs;
@@ -156,12 +165,15 @@ import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.IntentRequestTracker;
 import org.chromium.ui.base.TestActivity;
+import org.chromium.ui.base.UiAndroidFeatures;
 import org.chromium.ui.edge_to_edge.EdgeToEdgeManager;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.modaldialog.ModalDialogManager;
+import org.chromium.url.JUnitTestGURLs;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -213,6 +225,7 @@ public class TabbedRootUiCoordinatorUnitTest {
     @Mock private PdfPage mPdfPage;
     @Mock private WebContents mWebContents;
     @Mock private UkmRecorder.Natives mUkmRecorderJniMock;
+    @Mock private FaviconHelper.Natives mFaviconHelperJni;
     @Mock private PageZoomBarCoordinator mPageZoomBarCoordinator;
 
     @Captor private ArgumentCaptor<Runnable> mRunnableCaptor;
@@ -231,6 +244,7 @@ public class TabbedRootUiCoordinatorUnitTest {
     private OneshotSupplierImpl<ToolbarIntentMetadata> mIntentMetadataOneshotSupplier;
     private OneshotSupplierImpl<LayoutStateProvider> mLayoutStateProviderSupplier;
     private final AtomicBoolean mIsWarmOnResume = new AtomicBoolean(true);
+    private boolean mIsInOverviewMode;
 
     @Before
     public void setUp() {
@@ -815,6 +829,114 @@ public class TabbedRootUiCoordinatorUnitTest {
         verify(mSyncReadyCallback, never()).onResult(any());
     }
 
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true"
+    })
+    public void testHasTabGroupsForIph_zeroGroups_returnsFalse() {
+        TabbedRootUiCoordinator coordinator = setUpHasTabGroupsForIphTest();
+        assertFalse(coordinator.hasTabGroupsForIph(mOriginalProfile));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true"
+    })
+    public void testHasTabGroupsForIph_withSyncedGroup_returnsTrue() {
+        TabbedRootUiCoordinator coordinator = setUpHasTabGroupsForIphTest();
+        SavedTabGroup group = new SavedTabGroup();
+        group.syncId = "sync1";
+        group.savedTabs.add(new SavedTabGroupTab());
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"sync1"});
+        when(mTabGroupSyncService.getGroup("sync1")).thenReturn(group);
+
+        assertTrue(coordinator.hasTabGroupsForIph(mOriginalProfile));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true"
+    })
+    public void testHasTabGroupsForIph_withLocalGroup_returnsTrue() {
+        TabbedRootUiCoordinator coordinator = setUpHasTabGroupsForIphTest();
+        when(mTabModel.getAllTabGroupIds()).thenReturn(Set.of(TabGroupId.generateNew()));
+
+        assertTrue(coordinator.hasTabGroupsForIph(mOriginalProfile));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true"
+    })
+    public void testHasTabGroupsForIph_incognitoOrDisabled_returnsFalse() {
+        TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJni);
+        TabGroupSyncServiceFactory.setForTesting(mTabGroupSyncService);
+        TabbedRootUiCoordinator coordinator =
+                createCoordinator(/* bottomBarHostManager= */ null, mTabModelSelectorSupplier);
+
+        when(mTabGroupSyncFeaturesJni.isTabGroupSyncEnabled(mOriginalProfile)).thenReturn(true);
+        assertFalse(coordinator.hasTabGroupsForIph(mOriginalProfile));
+
+        mTabModelSelectorSupplier.set(mTabModelSelector);
+        when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
+        when(mTabModel.getAllTabGroupIds()).thenReturn(Set.of(TabGroupId.generateNew()));
+        assertTrue(coordinator.hasTabGroupsForIph(mOriginalProfile));
+
+        when(mOriginalProfile.isOffTheRecord()).thenReturn(true);
+        assertFalse(coordinator.hasTabGroupsForIph(mOriginalProfile));
+        when(mOriginalProfile.isOffTheRecord()).thenReturn(false);
+        assertTrue(coordinator.hasTabGroupsForIph(mOriginalProfile));
+
+        when(mTabGroupSyncFeaturesJni.isTabGroupSyncEnabled(mOriginalProfile)).thenReturn(false);
+        assertFalse(coordinator.hasTabGroupsForIph(mOriginalProfile));
+    }
+
+    @Test
+    public void testGetPreviewBitmap_incognitoSelected_usesOriginalProfile() {
+        when(mCurrentProfile.getOriginalProfile()).thenReturn(mOriginalProfile);
+        TabGroupSyncServiceFactory.setForTesting(mTabGroupSyncService);
+        SavedTabGroupTab savedTab = new SavedTabGroupTab();
+        savedTab.url = JUnitTestGURLs.URL_1;
+        SavedTabGroup savedTabGroup = new SavedTabGroup();
+        savedTabGroup.collaborationId = "collaboration-id";
+        savedTabGroup.savedTabs.add(savedTab);
+        when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[] {"sync-id"});
+        when(mTabGroupSyncService.getGroup("sync-id")).thenReturn(savedTabGroup);
+        FaviconHelperJni.setInstanceForTesting(mFaviconHelperJni);
+        // Non-zero so that FaviconHelper#destroy() passes its assert.
+        when(mFaviconHelperJni.init()).thenReturn(1L);
+
+        AtomicBoolean called = new AtomicBoolean();
+        mCoordinator
+                .createDataSharingTabGroupsDelegate()
+                .getPreviewBitmap("collaboration-id", /* size= */ 0, _ -> called.set(true));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue(called.get());
+        verify(mOriginalProfile).isOffTheRecord();
+        verify(mCurrentProfile, never()).isOffTheRecord();
+        verify(mFaviconHelperJni)
+                .getForeignFaviconImageForURL(
+                        anyLong(),
+                        eq(mOriginalProfile),
+                        eq(JUnitTestGURLs.URL_1),
+                        anyInt(),
+                        anyBoolean(),
+                        any());
+    }
+
+    private TabbedRootUiCoordinator setUpHasTabGroupsForIphTest() {
+        TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJni);
+        TabGroupSyncServiceFactory.setForTesting(mTabGroupSyncService);
+        when(mTabGroupSyncFeaturesJni.isTabGroupSyncEnabled(mOriginalProfile)).thenReturn(true);
+        when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
+        lenient().when(mTabModel.getAllTabGroupIds()).thenReturn(Set.of());
+        lenient().when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
+        mTabModelSelectorSupplier.set(mTabModelSelector);
+        return createCoordinator(/* bottomBarHostManager= */ null, mTabModelSelectorSupplier);
+    }
+
     private void setUpTabGroupSyncEnabled() {
         TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJni);
         UserPrefsJni.setInstanceForTesting(mUserPrefsJni);
@@ -872,7 +994,7 @@ public class TabbedRootUiCoordinatorUnitTest {
                     /* systemBarColorHelperSupplier= */ new OneshotSupplierImpl<>(),
                     /* topScalpColorHelperSupplier= */ new OneshotSupplierImpl<>(),
                     ActivityType.TABBED,
-                    /* isInOverviewModeSupplier= */ () -> false,
+                    /* isInOverviewModeSupplier= */ () -> mIsInOverviewMode,
                     mAppMenuDelegate,
                     mStatusBarColorProvider,
                     /* ephemeralTabCoordinatorSupplier= */ ObservableSuppliers.createMonotonic(),
@@ -940,7 +1062,9 @@ public class TabbedRootUiCoordinatorUnitTest {
     @Test
     @EnableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
     public void testActionRegistry_nullHostManager_settingEnabled_noRegistry() {
-        BottomBarConfigUtils.setBottomBarUserEnabled(true);
+        when(mOriginalProfile.getOriginalProfile()).thenReturn(mOriginalProfile);
+        when(mOriginalProfile.getBaseName()).thenReturn("Default");
+        BottomBarConfigUtils.setBottomBarUserEnabled(mOriginalProfile, true);
         mCoordinator =
                 createCoordinator(
                         /* bottomBarHostManager= */ null, ObservableSuppliers.alwaysNull());
@@ -1080,6 +1204,66 @@ public class TabbedRootUiCoordinatorUnitTest {
         verify(mPageZoomBarCoordinator).show(mWebContents);
     }
 
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.KEYBOARD_ESC_BACK_NAVIGATION,
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS
+    })
+    public void testHandleMenuOrKeyboardAction_escKey_dismissesOverlayBeforeStoppingLoad() {
+        setActiveTab();
+        when(mTab.isLoading()).thenReturn(true);
+
+        // Overlay handled by BackPressManager takes precedence over stopping the load.
+        when(mBackPressManager.processEscapeKeyEvent()).thenReturn(true);
+        assertTrue(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mTab, never()).stopLoading();
+
+        // Once no overlay handles Escape, fall back to stopping the loading tab.
+        when(mBackPressManager.processEscapeKeyEvent()).thenReturn(null);
+        assertTrue(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mTab).stopLoading();
+
+        clearInvocations(mTab);
+        when(mBackPressManager.processEscapeKeyEvent()).thenReturn(false);
+        assertTrue(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mTab).stopLoading();
+
+        // Not loading or null tab should not consume Escape.
+        clearInvocations(mTab);
+        when(mTab.isLoading()).thenReturn(false);
+        assertFalse(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mTab, never()).stopLoading();
+
+        mActivityTabProvider.setForTesting(null);
+        assertFalse(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mTab, never()).stopLoading();
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.KEYBOARD_ESC_BACK_NAVIGATION)
+    @EnableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testHandleMenuOrKeyboardAction_escKey_escBackNavDisabled_stopsLoadingTab() {
+        setActiveTab();
+        when(mTab.isLoading()).thenReturn(true);
+
+        assertTrue(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mBackPressManager, never()).processEscapeKeyEvent();
+        verify(mTab).stopLoading();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.KEYBOARD_ESC_BACK_NAVIGATION)
+    @DisableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testHandleMenuOrKeyboardAction_escKey_unifiedShortcutsDisabled_doesNotStopLoad() {
+        setActiveTab();
+        lenient().when(mTab.isLoading()).thenReturn(true);
+        when(mBackPressManager.processEscapeKeyEvent()).thenReturn(null);
+
+        assertFalse(mCoordinator.handleMenuOrKeyboardAction(R.id.esc_key, /* fromMenu= */ false));
+        verify(mBackPressManager).processEscapeKeyEvent();
+        verify(mTab, never()).stopLoading();
+    }
+
     private void setActiveTab() {
         when(mTab.getContext()).thenReturn(mActivity);
         when(mTab.getUserDataHost()).thenReturn(new UserDataHost());
@@ -1214,6 +1398,356 @@ public class TabbedRootUiCoordinatorUnitTest {
     }
 
     @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_tabletLffSubmenus_triggers() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verifyTabGroupSyncAppMenuIphTriggeredAndDismissed();
+    }
+
+    @Test
+    @Config(qualifiers = "sw320dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU
+    })
+    public void testMaybeShowTabGroupSyncAppMenuIph_forcedSubmenus_triggers() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verifyTabGroupSyncAppMenuIphTriggeredAndDismissed();
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_finishingActivity_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        mActivity.finish();
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_nullCurrentTab_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        mActivityTabProvider.setForTesting(null);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF})
+    @DisableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS,
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU
+    })
+    public void testMaybeShowTabGroupSyncAppMenuIph_crossWindowDisabled_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/false",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_remoteGroupOperationsDisabled_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw320dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_phoneFormFactor_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true"
+    })
+    @DisableFeatures({
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU,
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    public void testMaybeShowTabGroupSyncAppMenuIph_submenusDisabled_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_tabGroupSyncDisabled_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        when(mTabGroupSyncFeaturesJni.isTabGroupSyncEnabled(mOriginalProfile)).thenReturn(false);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_incognitoTab_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        when(mTab.isIncognitoBranded()).thenReturn(true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_offTheRecordTab_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        when(mTab.isOffTheRecord()).thenReturn(true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_offTheRecordProfile_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        when(mOriginalProfile.isOffTheRecord()).thenReturn(true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_inOverviewMode_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        mIsInOverviewMode = true;
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_appMenuShowing_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ true);
+        when(mAppMenuHandler.isAppMenuShowing()).thenReturn(true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_zeroGroups_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ true, /* hasTabGroups= */ false);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_deferredUntilTabGroupSyncReady_triggers() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ false, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+        verify(mTracker, never()).addOnInitializedCallback(any());
+
+        mTabGroupSyncObserverCaptor.getValue().onInitialized();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        verifyTabGroupSyncAppMenuIphTriggeredAndDismissed();
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_deferredZeroGroups_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ false, /* hasTabGroups= */ false);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+        verify(mTracker, never()).addOnInitializedCallback(any());
+
+        mTabGroupSyncObserverCaptor.getValue().onInitialized();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_destroyedBeforeSyncReady_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ false, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+        verify(mTracker, never()).addOnInitializedCallback(any());
+
+        mTabGroupSyncObserverCaptor.getValue().onInitialized();
+        mCoordinator.onDestroy();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures({
+        ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS + ":remote_group_operations/true",
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    @DisableFeatures({ChromeFeatureList.SUBMENUS_IN_APP_MENU})
+    public void testMaybeShowTabGroupSyncAppMenuIph_finishingBeforeSyncReady_skips() {
+        View menuButtonView =
+                setUpTabGroupSyncAppMenuIphTest(/* syncReady= */ false, /* hasTabGroups= */ true);
+
+        mCoordinator.maybeShowTabGroupSyncAppMenuIph(
+                mOriginalProfile, menuButtonView, mAppMenuHandler);
+        verify(mTracker, never()).addOnInitializedCallback(any());
+
+        mActivity.finish();
+        mTabGroupSyncObserverCaptor.getValue().onInitialized();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
     public void testMaybeInitOfflineIndicatorController_respectsCommandLineSwitches() {
         NetworkChangeNotifier.init();
         ResettersForTesting.register(() -> NetworkChangeNotifier.resetInstanceForTests(null));
@@ -1290,6 +1824,68 @@ public class TabbedRootUiCoordinatorUnitTest {
                     i, "https://example.com", /* tabCount= */ 2, MultiWindowUtils.INVALID_TASK_ID);
         }
         return mockActivityManager;
+    }
+
+    private View setUpTabGroupSyncAppMenuIphTest(boolean syncReady, boolean hasTabGroups) {
+        DeviceInfo.setIsFoldableForTesting(false);
+        // Drain posted startup tasks (including waitForTrackerInit()) before asserting on mTracker.
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        clearInvocations(mTracker);
+        TextBubble.setSkipShowCheckForTesting(true);
+
+        TabGroupSyncFeaturesJni.setInstanceForTesting(mTabGroupSyncFeaturesJni);
+        UserPrefsJni.setInstanceForTesting(mUserPrefsJni);
+        TabGroupSyncServiceFactory.setForTesting(mTabGroupSyncService);
+
+        mTabModelSelectorSupplier.set(mTabModelSelector);
+        setActiveTab();
+
+        when(mTabGroupSyncFeaturesJni.isTabGroupSyncEnabled(mOriginalProfile)).thenReturn(true);
+        when(mUserPrefsJni.get(mOriginalProfile)).thenReturn(mPrefService);
+        when(mTabModelSelector.getModel(false)).thenReturn(mTabModel);
+        when(mTabModelSelector.isTabStateInitialized()).thenReturn(true);
+        when(mTabModelSelector.getCurrentTabModelSupplier())
+                .thenReturn(ObservableSuppliers.createMonotonic(mTabModel));
+        when(mTabModel.getTabCreator()).thenReturn(mTabCreator);
+        when(mTabModel.iterator()).thenAnswer(inv -> Collections.emptyIterator());
+        doNothing().when(mTabGroupSyncService).addObserver(mTabGroupSyncObserverCaptor.capture());
+
+        lenient().when(mOriginalProfile.isOffTheRecord()).thenReturn(false);
+        lenient().when(mOriginalProfile.getOriginalProfile()).thenReturn(mOriginalProfile);
+        lenient().when(mTab.isOffTheRecord()).thenReturn(false);
+        lenient().when(mTab.isIncognitoBranded()).thenReturn(false);
+        lenient().when(mAppMenuHandler.isAppMenuShowing()).thenReturn(false);
+        lenient()
+                .when(mTabModel.getAllTabGroupIds())
+                .thenReturn(hasTabGroups ? Set.of(TabGroupId.generateNew()) : Set.of());
+        lenient().when(mTabGroupSyncService.getAllGroupIds()).thenReturn(new String[0]);
+
+        mCoordinator.initTabGroupSyncController(mOriginalProfile);
+        if (syncReady) {
+            mTabGroupSyncObserverCaptor.getValue().onInitialized();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        return new View(mActivity);
+    }
+
+    private void verifyTabGroupSyncAppMenuIphTriggeredAndDismissed() {
+        when(mTracker.shouldTriggerHelpUi(FeatureConstants.TAB_GROUP_SYNC_APP_MENU_FEATURE))
+                .thenReturn(true);
+
+        verify(mTracker).addOnInitializedCallback(mBooleanCallbackCaptor.capture());
+        mBooleanCallbackCaptor.getValue().onResult(true);
+
+        verify(mTracker).shouldTriggerHelpUi(FeatureConstants.TAB_GROUP_SYNC_APP_MENU_FEATURE);
+        verify(mAppMenuHandler).setMenuHighlight(R.id.tab_groups_parent_menu_id);
+        assertEquals(1, TextBubble.getTextBubbleSetForTesting().size());
+
+        TextBubble bubble = TextBubble.getTextBubbleSetForTesting().iterator().next();
+        bubble.onDismissForTesting(/* byInsideTouch= */ false);
+        Shadows.shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+
+        verify(mTracker).dismissed(FeatureConstants.TAB_GROUP_SYNC_APP_MENU_FEATURE);
+        verify(mAppMenuHandler).clearMenuHighlight();
+        assertTrue(TextBubble.getTextBubbleSetForTesting().isEmpty());
     }
 
     private AtomicInteger attachLoadingStub() {

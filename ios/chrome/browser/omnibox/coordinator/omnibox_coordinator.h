@@ -11,12 +11,9 @@
 #import "ios/chrome/browser/shared/coordinator/chrome_coordinator/chrome_coordinator.h"
 
 class OmniboxClientIOS;
-@protocol EditViewAnimatee;
 @class OmniboxPopupCoordinator;
-@protocol LocationBarOffsetProvider;
 @protocol OmniboxPopupPresenterDelegate;
 @protocol TextFieldViewContaining;
-@protocol ToolbarOmniboxConsumer;
 @protocol OmniboxFocusDelegate;
 
 /// The coordinator for the omnibox.
@@ -36,8 +33,6 @@ class OmniboxClientIOS;
 /// Created and started at `start` and stopped & destroyed at `stop`.
 @property(nonatomic, strong, readonly)
     OmniboxPopupCoordinator* popupCoordinator;
-/// Returns the animatee for the omnibox focus orchestrator.
-@property(nonatomic, strong, readonly) id<EditViewAnimatee> animatee;
 
 /// Positioner for the popup. Has to be configured before calling `start`.
 @property(nonatomic, weak) id<OmniboxPopupPresenterDelegate> presenterDelegate;
@@ -57,9 +52,6 @@ class OmniboxClientIOS;
 /// coordinator is expected to add it to the responder chain.
 - (UIViewController*)managedViewController;
 
-/// Offset provider for location bar animations.
-- (id<LocationBarOffsetProvider>)offsetProvider;
-
 /// Starts this coordinator. When it starts, it expects to have `textField` and
 /// `locationBar`.
 - (void)start;
@@ -78,10 +70,6 @@ class OmniboxClientIOS;
 - (void)updateOmniboxState;
 /// Makes the omnibox first responder.
 - (void)focusOmnibox;
-/// Prepares the omnibox for scribbling.
-- (void)focusOmniboxForScribble;
-/// Targets input for scribble targeting the omnibox.
-- (UIResponder<UITextInput>*)scribbleInput;
 
 /// Resigns `textField` as the first responder.
 - (void)endEditing;
@@ -93,8 +81,8 @@ class OmniboxClientIOS;
 /// thumbnail.
 - (void)setThumbnailImage:(UIImage*)image;
 
-/// Returns the toolbar omnibox consumer.
-- (id<ToolbarOmniboxConsumer>)toolbarOmniboxConsumer;
+/// Fades or unfades the clear button in the omnibox.
+- (void)setClearButtonFaded:(BOOL)faded;
 
 // Clears the omnibox suggestions and optionally restarts autocomplete.
 - (void)clearSuggestionsWithRestartAutocomplete:(BOOL)restartAutocomplete;

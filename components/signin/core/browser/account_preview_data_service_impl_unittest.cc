@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/functional/callback_forward.h"
@@ -33,7 +34,10 @@
 #include "components/signin/core/browser/account_preview_data_fetcher.h"
 #include "components/signin/core/browser/account_preview_data_service.h"
 #include "components/signin/core/browser/account_preview_data_test_util.h"
+#include "components/signin/core/browser/account_preview_metrics_recorder.h"
 #include "components/signin/public/base/consent_level.h"
+#include "components/signin/public/base/signin_buildflags.h"
+#include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/base/signin_pref_names.h"
 #include "components/signin/public/base/signin_prefs.h"
 #include "components/signin/public/base/signin_switches.h"
@@ -41,6 +45,7 @@
 #include "components/signin/public/identity_manager/account_info.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
+#include "components/signin/public/identity_manager/primary_account_mutator.h"
 #include "components/signin/public/identity_manager/signin_constants.h"
 #include "components/signin/public/identity_manager/tribool.h"
 #include "components/sync/base/data_type.h"
@@ -124,20 +129,30 @@ class MockNetworkContext : public network::TestNetworkContext {
 
 class AccountPreviewDataServiceTest : public testing::Test {
  public:
-  AccountPreviewDataServiceTest()
+  // On Android, the username pattern is applied only when
+  // `switches::kSupportRestrictSigninToPatternPolicy` is enabled.
+  // `enable_restrict_signin_to_pattern` has no effect on other platforms.
+  explicit AccountPreviewDataServiceTest(
+      bool enable_restrict_signin_to_pattern = true)
       : identity_test_env_(&test_url_loader_factory_) {
-    feature_list_.InitWithFeatures(
-        {switches::kEnableAccountPreviewData,
-         switches::kEnableAccountPreviewDataFetchOptimizations,
-         switches::kEnableAccountPreviewEntityPreviews,
-         switches::kEnableAccountPreviewPreferredAccount,
-         switches::kEnableAccountPreviewSwitchingAccount
+    std::vector<base::test::FeatureRef> enabled_features = {
+        switches::kEnableAccountPreviewData,
+        switches::kEnableAccountPreviewDataFetchOptimizations,
+        switches::kEnableAccountPreviewEntityPreviews,
+        switches::kEnableAccountPreviewPreferredAccount,
+        switches::kEnableAccountPreviewSwitchingAccount};
+    std::vector<base::test::FeatureRef> disabled_features;
 #if BUILDFLAG(IS_ANDROID)
-         ,
-         switches::kEnableAccountPreviewUseAppAccount
+    enabled_features.push_back(switches::kEnableAccountPreviewUseAppAccount);
+    if (enable_restrict_signin_to_pattern) {
+      enabled_features.push_back(
+          switches::kSupportRestrictSigninToPatternPolicy);
+    } else {
+      disabled_features.push_back(
+          switches::kSupportRestrictSigninToPatternPolicy);
+    }
 #endif
-        },
-        {});
+    feature_list_.InitWithFeatures(enabled_features, disabled_features);
   }
 
   void SetUp() override {
@@ -211,6 +226,53 @@ class AccountPreviewDataServiceTest : public testing::Test {
         identity_test_env_.CreateAccountAvailabilityOptionsBuilder()
             .AsPrimary(consent_level)
             .Build(email));
+  }
+
+  void MaybeSetCookieAccounts(const std::vector<AccountInfo>& accounts) {
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+    std::vector<signin::CookieParamsForTest> cookie_accounts;
+    for (const AccountInfo& account : accounts) {
+      cookie_accounts.push_back(
+          {std::string(account.GetEmail()), account.GetGaiaId()});
+    }
+    identity_test_env_.SetCookieAccounts(cookie_accounts);
+#endif
+  }
+
+  void SetPreferredAccount(const GaiaId& gaia_id) {
+    base::DictValue dict;
+    dict.Set("gaia_id", gaia_id.ToString());
+    prefs_.SetDict(prefs::kAccountPreviewPreference, std::move(dict));
+  }
+
+  std::pair<AccountInfo, AccountInfo> MakeTwoRegularCookieAccounts() {
+    signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+    AccountInfo account1 = MakeRegularAccountAvailable("account1@gmail.com");
+    AccountInfo account2 = MakeRegularAccountAvailable("account2@gmail.com");
+    MaybeSetCookieAccounts({account1, account2});
+    return {account1, account2};
+  }
+
+  void SetPrimaryAccountWithAccessPoint(
+      const AccountInfo& account,
+      signin_metrics::AccessPoint access_point) {
+    EXPECT_EQ(identity_test_env_.identity_manager()
+                  ->GetPrimaryAccountMutator()
+                  ->SetPrimaryAccount(account.GetAccountId(),
+                                      ConsentLevel::kSignin, access_point),
+              PrimaryAccountMutator::PrimaryAccountError::kNoError);
+  }
+
+  static void ExpectBlessedAccountStatus(
+      const base::HistogramTester& histogram_tester,
+      std::string_view expected_status,
+      signin_metrics::AccessPoint access_point) {
+    const std::string status_name =
+        base::StrCat({"Signin.BlessedAccount.SigninStatus.", expected_status});
+    EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                    "Signin.BlessedAccount.SigninStatus."),
+                testing::ElementsAre(testing::Pair(status_name, 1)));
+    histogram_tester.ExpectUniqueSample(status_name, access_point, 1);
   }
 
   // Recreates `service_` while preserving `prefs_` and marking the periodic
@@ -597,6 +659,39 @@ TEST_F(AccountPreviewDataServiceTest,
               testing::Optional(testing::Field(
                   &AccountPreviewPreference::gaia_id, account2.GetGaiaId())));
 }
+
+#if BUILDFLAG(IS_ANDROID)
+class AccountPreviewDataServiceRestrictSigninToPatternDisabledTest
+    : public AccountPreviewDataServiceTest {
+ public:
+  AccountPreviewDataServiceRestrictSigninToPatternDisabledTest()
+      : AccountPreviewDataServiceTest(
+            /*enable_restrict_signin_to_pattern=*/false) {}
+};
+
+// Verifies that username-pattern filtering is skipped on Android when
+// `switches::kSupportRestrictSigninToPatternPolicy` is disabled.
+TEST_F(AccountPreviewDataServiceRestrictSigninToPatternDisabledTest,
+       GetPreferredAccountForSigninIgnoresUsernamePattern) {
+  local_state_.SetString(prefs::kGoogleServicesUsernamePattern, "*@gmail.com");
+
+  MockSuccessfulFetch(&test_url_loader_factory_);
+  MockSuccessfulFetch(&test_url_loader_factory_);
+
+  AllDataAvailableWaiter waiter(service_.get());
+
+  AccountInfo account1 =
+      identity_test_env_.MakeAccountAvailable("account1@example.com");
+  AccountInfo account2 =
+      identity_test_env_.MakeAccountAvailable("account2@gmail.com");
+
+  waiter.Wait();
+
+  EXPECT_THAT(service_->GetPreferredAccountForSignin(),
+              testing::Optional(testing::Field(
+                  &AccountPreviewPreference::gaia_id, account1.GetGaiaId())));
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 #endif
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -1232,6 +1327,220 @@ TEST_F(AccountPreviewDataServiceTest,
       "Signin.SelectionHeuristic.Reason",
       AccountPreviewSelectionReason::kSyncDataScore, 1);
 }
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsDailyBlessedAccountStateWhenFeaturesDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{
+          switches::kEnableAccountPreviewPreferredAccount,
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+          switches::kEnableAccountPreviewPreferredAccountFRE,
+#endif
+          switches::kEnableAccountPreviewSwitchingAccount,
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+          switches::kMeasureGoogleWebAccountAlignment,
+#endif
+      });
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+
+  base::HistogramTester histogram_tester;
+  AllDataAvailableWaiter waiter(service_.get());
+  AccountInfo primary = MakeRegularPrimaryAccountAvailable(
+      "primary@gmail.com", ConsentLevel::kSignin);
+  AccountInfo secondary = MakeRegularAccountAvailable("secondary@gmail.com");
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+  identity_test_env_.SetCookieAccounts(
+      {{std::string(primary.GetEmail()), primary.GetGaiaId()},
+       {std::string(secondary.GetEmail()), secondary.GetGaiaId()}});
+#endif
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  SimulateSuccessfulFetch(
+      &test_url_loader_factory_, {.password_count = 50},
+      {DevicePreview{
+          .cache_guid = "other_device",
+          .last_updated = base::Time::Now(),
+          .os_type = sync_pb::SyncEnums_OsType_OS_TYPE_ANDROID,
+          .form_factor =
+              sync_pb::SyncEnums_DeviceFormFactor_DEVICE_FORM_FACTOR_PHONE}});
+  waiter.Wait();
+
+  EXPECT_EQ(service_->GetPreferredAccountForSignin(), std::nullopt);
+  EXPECT_EQ(service_->GetPreferredAccountForSwitching(), std::nullopt);
+  histogram_tester.ExpectUniqueSample(
+      "Signin.BlessedAccount.DailyState.SignedIn",
+      AccountPreviewMetricsRecorder::BlessedAccountDailyState::
+          kOtherAccountWithSwitchingEligible,
+      1);
+}
+
+#if !BUILDFLAG(IS_CHROMEOS)
+// On ChromeOS the primary account is the device account set once at login, so
+// there is no sign-in account choice to measure.
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsBlessedAccountStatusWhenSigningInWithBlessedAccount) {
+  auto [account1, account2] = MakeTwoRegularCookieAccounts();
+  SetPreferredAccount(account1.GetGaiaId());
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account1, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "BlessedAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsBlessedAccountStatusWhenSigningInWithOtherAccount) {
+  auto [account1, account2] = MakeTwoRegularCookieAccounts();
+  SetPreferredAccount(account1.GetGaiaId());
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(account2,
+                                   signin_metrics::AccessPoint::kSettings);
+
+  ExpectBlessedAccountStatus(histogram_tester,
+                             "OtherAccountWithBlessedAvailable",
+                             signin_metrics::AccessPoint::kSettings);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       DoesNotRecordBlessedAccountStatusWhenFeatureDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{
+          switches::kEnableAccountPreviewPreferredAccount,
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+          switches::kEnableAccountPreviewPreferredAccountFRE,
+#endif
+      });
+  auto [account1, account2] = MakeTwoRegularCookieAccounts();
+  SetPreferredAccount(account1.GetGaiaId());
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account1, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "Signin.BlessedAccount.SigninStatus."),
+              testing::IsEmpty());
+}
+
+TEST_F(AccountPreviewDataServiceTest, RecordsNoBlessedAccountWhenUnset) {
+  auto [account1, account2] = MakeTwoRegularCookieAccounts();
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account1, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "NoBlessedAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsNoBlessedAccountWhenPreferredAccountIsNonRegular) {
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+  AllDataAvailableWaiter waiter(service_.get());
+  AccountInfo managed =
+      identity_test_env_.MakeAccountAvailable("user@managed.com");
+  identity_test_env_.UpdateAccountInfoForAccount(
+      AccountInfo::Builder(managed).SetHostedDomain("managed.com").Build());
+  AccountInfo regular = MakeRegularAccountAvailable("regular@gmail.com");
+  MaybeSetCookieAccounts({managed, regular});
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  waiter.Wait();
+  // `kNonRegularDefault` persists the managed default in prefs for UI.
+  ASSERT_THAT(service_->GetPreferredAccountForSignin(),
+              testing::Optional(testing::Field(
+                  &AccountPreviewPreference::gaia_id, managed.GetGaiaId())));
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      managed, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "NoBlessedAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsNoBlessedAccountWhenDefaultAccountTypeIsUnknown) {
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+  AllDataAvailableWaiter waiter(service_.get());
+  // Leave the default account's management and child status as `kUnknown`.
+  AccountInfo unknown_default =
+      identity_test_env_.MakeAccountAvailable("unknown@gmail.com");
+  ASSERT_EQ(unknown_default.IsManaged(), signin::Tribool::kUnknown);
+  ASSERT_EQ(unknown_default.IsChildAccount(), signin::Tribool::kUnknown);
+  AccountInfo regular = MakeRegularAccountAvailable("regular@gmail.com");
+  MaybeSetCookieAccounts({unknown_default, regular});
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  waiter.Wait();
+  // `kNonRegularDefault` persists the unknown-type default in prefs for UI.
+  ASSERT_THAT(
+      service_->GetPreferredAccountForSignin(),
+      testing::Optional(testing::Field(&AccountPreviewPreference::gaia_id,
+                                       unknown_default.GetGaiaId())));
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      regular, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "NoBlessedAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsNoBlessedAccountWhenPreferredAccountIsNotAvailable) {
+  auto [account1, account2] = MakeTwoRegularCookieAccounts();
+  SetPreferredAccount(GaiaId("removed_gaia_id"));
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account1, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "NoBlessedAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsBlessedAccountStatusWithSingleAccount) {
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+  AccountInfo account = MakeRegularAccountAvailable("account@gmail.com");
+  MaybeSetCookieAccounts({account});
+  SetPreferredAccount(account.GetGaiaId());
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "SingleAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+// On Desktop, an account with a refresh token that is not in the Gaia cookie
+// jar is not a promo candidate.
+TEST_F(AccountPreviewDataServiceTest,
+       RecordsSingleAccountWhenOtherAccountIsNotInCookieJar) {
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+  AccountInfo account1 = MakeRegularAccountAvailable("account1@gmail.com");
+  AccountInfo account2 = MakeRegularAccountAvailable("account2@gmail.com");
+  MaybeSetCookieAccounts({account2});
+  SetPreferredAccount(account2.GetGaiaId());
+
+  base::HistogramTester histogram_tester;
+  SetPrimaryAccountWithAccessPoint(
+      account2, signin_metrics::AccessPoint::kBookmarkBubble);
+
+  ExpectBlessedAccountStatus(histogram_tester, "SingleAccount",
+                             signin_metrics::AccessPoint::kBookmarkBubble);
+}
+#endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 constexpr base::TimeDelta kDefaultAsyncFetchTimeout = base::Seconds(10);
@@ -1941,8 +2250,14 @@ TEST_F(AccountPreviewDataServiceTest,
   base::HistogramTester histogram_tester;
 
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndDisableFeature(
-      switches::kEnableAccountPreviewSwitchingAccount);
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{switches::kEnableAccountPreviewSwitchingAccount
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+                             ,
+                             switches::kMeasureGoogleWebAccountAlignment
+#endif
+      });
 
   signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
 
@@ -5112,6 +5427,9 @@ TEST_F(AccountPreviewDataServiceTest,
   EXPECT_THAT(future.Take(),
               testing::Optional(testing::Field(
                   &AccountPreviewPreference::gaia_id, secondary.GetGaiaId())));
+  EXPECT_THAT(service_->GetPreferredAccountForSwitching(),
+              testing::Optional(testing::Field(
+                  &AccountPreviewPreference::gaia_id, secondary.GetGaiaId())));
 }
 
 TEST_F(AccountPreviewDataServiceTest,
@@ -5182,8 +5500,14 @@ TEST_F(AccountPreviewDataServiceTest,
   // Feature disabled resolves asynchronously with nullopt even while fetching.
   {
     base::test::ScopedFeatureList disabled_feature;
-    disabled_feature.InitAndDisableFeature(
-        switches::kEnableAccountPreviewSwitchingAccount);
+    disabled_feature.InitWithFeatures(
+        /*enabled_features=*/{},
+        /*disabled_features=*/{switches::kEnableAccountPreviewSwitchingAccount
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+                               ,
+                               switches::kMeasureGoogleWebAccountAlignment
+#endif
+        });
     base::test::TestFuture<std::optional<AccountPreviewPreference>> future;
     service_->GetPreferredAccountForSwitchingWhenReady(future.GetCallback(),
                                                        base::Seconds(5));
@@ -5202,5 +5526,49 @@ TEST_F(AccountPreviewDataServiceTest,
   EXPECT_FALSE(pending_future.IsReady());
   EXPECT_EQ(pending_future.Take(), std::nullopt);
 }
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+TEST_F(AccountPreviewDataServiceTest,
+       GetPreferredAccountForSwitchingWhenReadyEnabledByAlignmentFlag) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{switches::kMeasureGoogleWebAccountAlignment},
+      /*disabled_features=*/{switches::kEnableAccountPreviewSwitchingAccount});
+
+  signin::WaitForRefreshTokensLoaded(identity_test_env_.identity_manager());
+
+  network_delay_helper_->SetNetworkCallsDelayed(true);
+  AccountInfo primary = MakeRegularPrimaryAccountAvailable(
+      "primary@gmail.com", ConsentLevel::kSignin);
+  AccountInfo secondary = MakeRegularAccountAvailable("secondary@gmail.com");
+  identity_test_env_.SetCookieAccounts(
+      {{std::string(primary.GetEmail()), primary.GetGaiaId()},
+       {std::string(secondary.GetEmail()), secondary.GetGaiaId()}});
+
+  base::test::TestFuture<std::optional<AccountPreviewPreference>> future;
+  service_->GetPreferredAccountForSwitchingWhenReady(future.GetCallback(),
+                                                     base::Seconds(10));
+  EXPECT_FALSE(future.IsReady());
+
+  network_delay_helper_->SetNetworkCallsDelayed(false);
+  SimulateSuccessfulFetch(&test_url_loader_factory_);
+  SimulateSuccessfulFetch(
+      &test_url_loader_factory_, {.password_count = 50},
+      {DevicePreview{
+          .cache_guid = "other_device",
+          .last_updated = base::Time::Now(),
+          .os_type = sync_pb::SyncEnums_OsType_OS_TYPE_ANDROID,
+          .form_factor =
+              sync_pb::SyncEnums_DeviceFormFactor_DEVICE_FORM_FACTOR_PHONE}});
+
+  ASSERT_TRUE(future.Wait());
+  EXPECT_THAT(future.Take(),
+              testing::Optional(testing::Field(
+                  &AccountPreviewPreference::gaia_id, secondary.GetGaiaId())));
+  EXPECT_THAT(service_->GetPreferredAccountForSwitching(),
+              testing::Optional(testing::Field(
+                  &AccountPreviewPreference::gaia_id, secondary.GetGaiaId())));
+}
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 }  // namespace signin

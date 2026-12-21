@@ -15,6 +15,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -55,7 +56,6 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.embedder_support.util.UrlUtilities;
-import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.WebContents;
@@ -185,7 +185,8 @@ public class LocationBarNavigatorUnitTest {
                 mLoadUrlParamsCaptor.getValue().getTransitionType());
     }
 
-    private void testLoadUrl_base() {
+    @Test
+    public void testLoadUrl() {
         doReturn(mTab).when(mLocationBarDataProvider).getTab();
         mNavigator.loadUrl(
                 new OmniboxLoadUrlParams.Builder(TEST_URL, PageTransition.TYPED)
@@ -201,18 +202,7 @@ public class LocationBarNavigatorUnitTest {
     }
 
     @Test
-    @DisableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrlNoPostDelayedTaskFocusTab() {
-        testLoadUrl_base();
-    }
-
-    @Test
-    @EnableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrlPostDelayedTaskFocusTab() {
-        testLoadUrl_base();
-    }
-
-    private void testLoadUrlWithAutocompleteLoadCallback_base() {
+    public void testLoadUrlWithAutocompleteLoadCallback() {
         doReturn(mTab).when(mLocationBarDataProvider).getTab();
 
         mNavigator.loadUrl(
@@ -232,18 +222,6 @@ public class LocationBarNavigatorUnitTest {
         mTabObserverCaptor.getValue().onLoadUrl(mTab, mLoadUrlParams, mLoadUrlResult);
         verify(mTab).removeObserver(mTabObserverCaptor.getValue());
         verify(mAutocompleteLoadCallback).onLoadUrl(mLoadUrlParams, mLoadUrlResult);
-    }
-
-    @Test
-    @DisableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrlWithAutocompleteLoadCallbackNoPostDelayedTaskFocusTab() {
-        testLoadUrlWithAutocompleteLoadCallback_base();
-    }
-
-    @Test
-    @EnableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrlWithAutocompleteLoadCallbackPostDelayedTaskFocusTab() {
-        testLoadUrlWithAutocompleteLoadCallback_base();
     }
 
     @Test
@@ -321,9 +299,35 @@ public class LocationBarNavigatorUnitTest {
         assertTrue(mLoadUrlParamsCaptor.getValue().getRemoveExtraHeadersOnCrossOriginRedirect());
     }
 
-    private void testLoadUrl_openInNewTab_base() {
+    @Test
+    public void testLoadUrl_openInNewWindow_offTheRecord() {
         doReturn(mTab).when(mLocationBarDataProvider).getTab();
-        doReturn(false).when(mTab).isIncognitoBranded();
+        doReturn(mActivity).when(mTab).getContext();
+        doReturn(1).when(mTab).getParentId();
+        doReturn(true).when(mTab).isOffTheRecord();
+        TabModel otrTabModel = mock(TabModel.class);
+        doReturn(otrTabModel).when(mTabModelSelector).getModel(true);
+
+        mNavigator.loadUrl(
+                new OmniboxLoadUrlParams.Builder(TEST_URL, PageTransition.TYPED)
+                        .setOpenInNewWindow(true)
+                        .build());
+
+        verify(mTabModelSelector).getModel(true);
+        verify(otrTabModel).addObserver(any());
+        verify(mMultiInstanceOrchestrator)
+                .openUrlInOtherWindow(
+                        eq(mActivity),
+                        any(),
+                        eq(1),
+                        /* preferNew= */ eq(true),
+                        /* isIncognito= */ eq(true));
+    }
+
+    @Test
+    public void testLoadUrl_openInNewTab() {
+        doReturn(mTab).when(mLocationBarDataProvider).getTab();
+        doReturn(false).when(mTab).isOffTheRecord();
 
         mNavigator.loadUrl(
                 new OmniboxLoadUrlParams.Builder(TEST_URL, PageTransition.TYPED)
@@ -344,21 +348,28 @@ public class LocationBarNavigatorUnitTest {
     }
 
     @Test
-    @DisableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrl_openInNewTabNoPostDelayedTaskFocusTab() {
-        testLoadUrl_openInNewTab_base();
-    }
+    public void testLoadUrl_openInNewTab_offTheRecord() {
+        doReturn(mTab).when(mLocationBarDataProvider).getTab();
+        doReturn(true).when(mTab).isOffTheRecord();
+        TabModel otrTabModel = mock(TabModel.class);
+        doReturn(otrTabModel).when(mTabModelSelector).getModel(true);
 
-    @Test
-    @EnableFeatures({OmniboxFeatureList.POST_DELAYED_TASK_FOCUS_TAB})
-    public void testLoadUrl_openInNewTabPostDelayedTaskFocusTab() {
-        testLoadUrl_openInNewTab_base();
+        mNavigator.loadUrl(
+                new OmniboxLoadUrlParams.Builder(TEST_URL, PageTransition.TYPED)
+                        .setOpenInNewTab(/* openInNewTab= */ true)
+                        .build());
+
+        verify(mTabModelSelector).getModel(true);
+        verify(otrTabModel).addObserver(any());
+        verify(mTabModelSelector)
+                .openNewTab(
+                        any(), eq(TabLaunchType.FROM_OMNIBOX), eq(mTab), /* incognito= */ eq(true));
     }
 
     @Test
     public void testLoadUrl_openInBackground() {
         doReturn(mTab).when(mLocationBarDataProvider).getTab();
-        doReturn(false).when(mTab).isIncognitoBranded();
+        doReturn(false).when(mTab).isOffTheRecord();
 
         mNavigator.loadUrl(
                 new OmniboxLoadUrlParams.Builder(TEST_URL, PageTransition.TYPED)

@@ -95,12 +95,12 @@ class TtcDebugSessionTest : public testing::Test {
         &journal_, 1 << 20, task_environment_.GetMockTickClock());
   }
 
-  // Feeds `count` 100 ms mic chunks at `level`, as the pipeline would: the
+  // Feeds `count` 40 ms mic chunks at `level`, as the pipeline would: the
   // level, then the audio sent to the server.
   void Speak(int count, float level) {
-    const std::vector<int16_t> pcm(1600, level > 0.01f ? 2000 : 0);
+    const std::vector<int16_t> pcm(640, level > 0.01f ? 2000 : 0);
     for (int i = 0; i < count; ++i) {
-      task_environment_.FastForwardBy(base::Milliseconds(100));
+      task_environment_.FastForwardBy(base::Milliseconds(40));
       session_->OnMicLevel(level);
       session_->OnClientFrame(DebugSink::AudioInput{.pcm = pcm});
     }
@@ -236,10 +236,10 @@ class TtcDebugSessionTest : public testing::Test {
 
 TEST_F(TtcDebugSessionTest, DetectsSpeechAndOpensTurn) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
+  Speak(10, 0.1f);
   EXPECT_TRUE(session_->GetSnapshot().speaking);
   EXPECT_TRUE(HasEvent(EventKind::kSpeechStart));
-  Speak(10, 0.0f);
+  Speak(22, 0.0f);
   EXPECT_FALSE(session_->GetSnapshot().speaking);
   EXPECT_TRUE(HasEvent(EventKind::kSpeechEnd));
   ASSERT_EQ(session_->turns().size(), 1u);
@@ -249,8 +249,8 @@ TEST_F(TtcDebugSessionTest, DetectsSpeechAndOpensTurn) {
 
 TEST_F(TtcDebugSessionTest, SuccessfulTurnRecordsLatencies) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   task_environment_.FastForwardBy(base::Milliseconds(300));
   session_->OnServerFrame(
       DebugSink::Transcript{.is_input = true, .text = "open my calendar"});
@@ -278,14 +278,14 @@ TEST_F(TtcDebugSessionTest, SuccessfulTurnRecordsLatencies) {
 
 TEST_F(TtcDebugSessionTest, WatchdogFlagsMissingResponse) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   task_environment_.FastForwardBy(TtcDebugSession::kNoResponseTimeout);
 
   TtcDebugSession::Snapshot snapshot = session_->GetSnapshot();
   EXPECT_TRUE(snapshot.no_response_suspected);
   EXPECT_THAT(snapshot.no_response_detail,
-              testing::HasSubstr("Chunks sent: 15"));
+              testing::HasSubstr("Chunks sent: 32"));
   EXPECT_TRUE(HasEvent(EventKind::kNoResponseSuspected));
   EXPECT_EQ(session_->turns()[0].status, TurnStatus::kNoResponse);
   EXPECT_EQ(StageHealth(Stage::kServer), Health::kWarning);
@@ -294,8 +294,8 @@ TEST_F(TtcDebugSessionTest, WatchdogFlagsMissingResponse) {
 
 TEST_F(TtcDebugSessionTest, ServerActivityCancelsWatchdog) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   task_environment_.FastForwardBy(base::Seconds(1));
   session_->OnServerFrame(
       DebugSink::Transcript{.is_input = true, .text = "hi"});
@@ -304,8 +304,8 @@ TEST_F(TtcDebugSessionTest, ServerActivityCancelsWatchdog) {
 }
 
 TEST_F(TtcDebugSessionTest, TurnCompleteWithoutAudio) {
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   session_->OnServerFrame(
       DebugSink::Transcript{.is_input = true, .text = "hi"});
   session_->OnServerFrame(DebugSink::TurnComplete());
@@ -313,8 +313,8 @@ TEST_F(TtcDebugSessionTest, TurnCompleteWithoutAudio) {
 }
 
 TEST_F(TtcDebugSessionTest, InterruptionClosesTurn) {
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   ReceiveAudio(1);
   session_->OnServerFrame(DebugSink::Interrupted());
   EXPECT_EQ(session_->turns()[0].status, TurnStatus::kInterrupted);
@@ -322,8 +322,8 @@ TEST_F(TtcDebugSessionTest, InterruptionClosesTurn) {
 
 // The turn's reply only covers what played before the interruption.
 TEST_F(TtcDebugSessionTest, InterruptionClipsTheTurnsReply) {
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   // 300 ms of reply audio, placed from 100 ms before it arrived.
   ReceiveAudio(3);
   const double arrived = session_->GetSnapshot().now_ms;
@@ -343,13 +343,13 @@ TEST_F(TtcDebugSessionTest, StageHealth) {
 
   session_->OnCaptureFormat({.sample_rate = 48000, .channels = 2});
   session_->OnTransportStateChanged(true);
-  Speak(3, 0.1f);
+  Speak(8, 0.1f);
   EXPECT_EQ(StageHealth(Stage::kMic), Health::kOk);
   EXPECT_EQ(StageHealth(Stage::kSend), Health::kOk);
   EXPECT_EQ(StageHealth(Stage::kServer), Health::kOk);
 
   // Digital silence for 3 s.
-  Speak(30, 0.0f);
+  Speak(75, 0.0f);
   EXPECT_EQ(StageHealth(Stage::kMic), Health::kWarning);
 
   // Dropped frames.
@@ -451,7 +451,7 @@ TEST_F(TtcDebugSessionTest, CountsClientFrames) {
 
   const TtcDebugSession::Snapshot snapshot = session_->GetSnapshot();
   EXPECT_EQ(snapshot.chunks_sent, 2);
-  EXPECT_EQ(snapshot.bytes_sent, 2 * 1600 * 2);
+  EXPECT_EQ(snapshot.bytes_sent, 2 * 640 * 2);
   EXPECT_EQ(snapshot.audio_chunks_played, 1);
 }
 
@@ -463,6 +463,15 @@ TEST_F(TtcDebugSessionTest, ServerErrorsAreTheLastError) {
   session_->OnServerFrame(
       DebugSink::ServerError{.code = "UnparsableServerFrame"});
   EXPECT_EQ(session_->GetSnapshot().last_error, "UnparsableServerFrame");
+}
+
+TEST_F(TtcDebugSessionTest, WarningsAreTimelineEvents) {
+  session_->OnWarning("SpeakerMuted");
+  session_->OnWarning("SpeakerMuted");
+  EXPECT_THAT(EventLabels(EventKind::kSessionWarning),
+              ElementsAre("SpeakerMuted", "SpeakerMuted"));
+  EXPECT_TRUE(session_->issues().empty());
+  EXPECT_TRUE(session_->GetSnapshot().last_error.empty());
 }
 
 TEST_F(TtcDebugSessionTest, ObserversGetBatchedUpdates) {
@@ -486,8 +495,8 @@ TEST_F(TtcDebugSessionTest, ObserversGetBatchedUpdates) {
 }
 
 TEST_F(TtcDebugSessionTest, EndClosesOpenTurnAndDetachesJournal) {
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   ReceiveAudio(1);
   session_->End();
   EXPECT_TRUE(session_->ended());
@@ -520,7 +529,7 @@ TEST_F(TtcDebugSessionTest, EndInterruptsToolCallsInFlight) {
 }
 
 TEST_F(TtcDebugSessionTest, ExportOmitsVerboseEvents) {
-  Speak(5, 0.1f);
+  Speak(10, 0.1f);
   session_->OnServerFrame(
       DebugSink::Transcript{.is_input = true, .text = "hello"});
   ReceiveAudio(1);
@@ -531,7 +540,7 @@ TEST_F(TtcDebugSessionTest, ExportOmitsVerboseEvents) {
   base::DictValue value = session_->ToValue();
   const base::DictValue* snapshot = value.FindDict("snapshot");
   ASSERT_TRUE(snapshot);
-  EXPECT_EQ(snapshot->FindDouble("bytes_sent"), 5 * 1600 * 2);
+  EXPECT_EQ(snapshot->FindDouble("bytes_sent"), 10 * 640 * 2);
   EXPECT_TRUE(snapshot->FindDouble("audio_bytes"));
   EXPECT_TRUE(snapshot->FindInt("open_errors"));
   EXPECT_TRUE(snapshot->FindDouble("dropped_items"));
@@ -638,6 +647,26 @@ TEST_F(TtcDebugSessionTest, ToolErrorExplainsMissingEffect) {
             TtcDebugSession::ToolEffect::kNotChecked);
 }
 
+// A tool call's times count from the start of the session. The export has them
+// in milliseconds.
+TEST_F(TtcDebugSessionTest, ToolCallTimesCountFromTheSessionStart) {
+  task_environment_.FastForwardBy(base::Seconds(2));
+  session_->OnServerFrame(DebugSink::ToolCall{
+      .call_id = "c1", .name = "navigate", .arguments_json = "{}"});
+  task_environment_.FastForwardBy(base::Milliseconds(300));
+  session_->OnToolDispatched("c1", "navigate", "{}");
+
+  const TtcDebugSession::ToolCall& tool_call = session_->tool_calls()[0];
+  EXPECT_EQ(tool_call.received_time, base::Seconds(2));
+  EXPECT_EQ(tool_call.dispatched_time, base::Milliseconds(2300));
+  const base::DictValue value = session_->ToValue();
+  const base::ListValue* exported = value.FindList("tool_calls");
+  ASSERT_TRUE(exported);
+  const base::DictValue& call = exported->front().GetDict();
+  EXPECT_THAT(call.FindDouble("received_ms"), testing::Optional(2000.0));
+  EXPECT_THAT(call.FindDouble("dispatched_ms"), testing::Optional(2300.0));
+}
+
 // A call the browser never ran (e.g. rejected as busy) is recorded as rejected
 // with the error from its response, rather than left pending.
 TEST_F(TtcDebugSessionTest, ResponseToCallThatNeverRanIsARejection) {
@@ -653,7 +682,7 @@ TEST_F(TtcDebugSessionTest, ResponseToCallThatNeverRanIsARejection) {
   const TtcDebugSession::ToolCall& tool_call = session_->tool_calls()[0];
   EXPECT_EQ(tool_call.status, ToolStatus::kRejected);
   EXPECT_EQ(tool_call.result_code, "kExecutorBusy");
-  EXPECT_TRUE(tool_call.finished_ms.has_value());
+  EXPECT_TRUE(tool_call.finished_time.has_value());
   const TtcDebugSession::Issue* issue = OpenIssue("tool_rejected:1");
   ASSERT_TRUE(issue);
   EXPECT_THAT(issue->detail, HasSubstr("kExecutorBusy"));
@@ -929,6 +958,7 @@ TEST_F(TtcDebugSessionTest, EndedSessionIgnoresFurtherInput) {
   session_->OnServerFrame(
       DebugSink::ServerError{.code = "INTERNAL", .message = "boom"});
   session_->OnCaptureMuted(true);
+  session_->OnWarning("SpeakerMuted");
   task_environment_.FastForwardBy(base::Seconds(5));
   EXPECT_EQ(session_->events().size(), events);
   EXPECT_EQ(session_->recorder().bytes(), 0u);
@@ -1099,8 +1129,8 @@ TEST_F(TtcDebugSessionTest, ObserverAddedAfterEndGetsOneUpdate) {
 
 TEST_F(TtcDebugSessionTest, LateReplyResolvesNoResponse) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   task_environment_.FastForwardBy(TtcDebugSession::kNoResponseTimeout);
   ASSERT_TRUE(OpenIssue("no_response:1"));
   EXPECT_EQ(session_->GetSnapshot().open_errors, 1);
@@ -1125,12 +1155,12 @@ TEST_F(TtcDebugSessionTest, LateReplyResolvesNoResponse) {
 
 TEST_F(TtcDebugSessionTest, LateReplyAfterNewSpeechStartsNewTurn) {
   session_->OnTransportStateChanged(true);
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   task_environment_.FastForwardBy(TtcDebugSession::kNoResponseTimeout);
   // The user tries again before anything comes back.
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   session_->OnServerFrame(
       DebugSink::Transcript{.is_input = true, .text = "hello"});
   EXPECT_FALSE(OpenIssue("no_response:1"));
@@ -1169,8 +1199,8 @@ TEST_F(TtcDebugSessionTest, GoAwayRaisesWarning) {
 }
 
 TEST_F(TtcDebugSessionTest, PlaybackAfterTurnClosedIsRecorded) {
-  Speak(5, 0.1f);
-  Speak(10, 0.0f);
+  Speak(10, 0.1f);
+  Speak(22, 0.0f);
   ReceiveAudio(2);
   session_->OnServerFrame(DebugSink::TurnComplete());
   ASSERT_EQ(session_->turns()[0].status, TurnStatus::kOk);

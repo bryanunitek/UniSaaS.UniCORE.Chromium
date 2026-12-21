@@ -99,12 +99,12 @@
 -WebRtcGetUserMediaBrowserTest.TestGetUserMediaAspectRatio4To3
 
 # TODO(crbug.com/41482069): these flakily timeout.
--All/BackForwardCacheNetworkLimitBrowserTest.ImageStillLoading*
+-BackForwardCacheNetworkLimitBrowserTest.ImageStillLoading*
 
 # TODO(crbug.com/40276556): unexpected `fallback_after_restore` ID.
 # Resize-while-hidden should give the `DelegatedFrameHost` a new primary ID
 # and fallback ID.
--BFCachedRenderWidgetHostViewBrowserTest.BFCachedPageResizedWhileHiddenShouldNotHavePreservedFallback
+-All/BFCachedRenderWidgetHostViewBrowserTest.BFCachedPageResizedWhileHiddenShouldNotHavePreservedFallback*
 
 # TODO(crbug.com/40278487): `WCImpl::GetSize()` should be replaced by
 # `WC::GetRenderWidgetHostView()->GetViewBounds()`; `ui::GrabViewSnapshot` isn't
@@ -234,7 +234,6 @@
 -CrossSiteTransferTest.MaliciousPostWithFileData
 -DataDecoderBrowserTest.NoCallbackAfterDestruction_Gzip
 -DataDecoderBrowserTest.NoCallbackAfterDestruction_Xml
--FencedFrameSecurityExploitBrowserTestWithTrustTokensEnabled.BrowserForbidsTrustTokenParamsOnFencedFrameNav
 -IndexedDBBrowserTest.DoesntHangTest
 -IndexedDBBrowserTest.NegativeDBDataVersion
 -IndexedDBBrowserTest.NegativeDBSchemaVersion
@@ -255,7 +254,6 @@
 -NetworkServiceNetLogBrowserTest.LogCreated
 -PowerMonitorTest.TestRendererProcess
 -PrivateNetworkAccessBrowserTestRespectPreflightResultsForWorkers.FetchSharedWorkerFromSecureTreatAsPublicToLocal
--RenderFrameDevToolsAgentHostFencedFrameBrowserTest.PageCrashInFencedFrame
 -RenderFrameDevToolsAgentHostBrowserTest.CancelCrossOriginNavigationAfterReadyToCommit
 -RenderWidgetHostDelegatedInkMetadataTest.FlagGetsSetFromRenderFrameMetadata
 -SandboxedHttpCacheBrowserTest.CreateSimpleCacheOnParentDirectory
@@ -337,6 +335,11 @@
 -All/SitePerProcessWithMainFrameThresholdTest.ReuseProcessUpToThreshold/1
 -All/SitePerProcessWithMainFrameThresholdWithTotalLimitTest.ExcessiveAllocation/0
 -All/SitePerProcessWithMainFrameThresholdWithTotalLimitTest.ExcessiveAllocation/1
+
+# TODO(crbug.com/596675593):
+# SitePerProcessWithMainFrameThresholdDevToolsTest.PassiveDevToolsEnumerationAllowsReuse
+# has been failing on iOS Blink since https://crrev.com/c/8913924.
+-SitePerProcessWithMainFrameThresholdDevToolsTest.PassiveDevToolsEnumerationAllowsReuse
 
 # TODO(crbug.com/373461927): This test has been failing since
 # https://crrev.com/c/5716290.
@@ -421,10 +424,6 @@
 # document.
 -BlobUrlBrowserTest.NoPartitioningForMediaBlobUrlNavigations
 
-# TODO(crbug.com/431553196): The test has been failing since
-# #935 build on the bot(https://ci.chromium.org/ui/p/chromium/builders/ci/ios-blink-rel-fyi/935/blamelist).
--FencedFrameNestedModesTest/FencedFrameNestedModesTest.NestedModes/ParentModeOpaqueAds_ChildModeOpaqueAds
-
 # # TODO(crbug.com/437738588): The test has been failing since
 # https://crrev.com/c/6777074.
 -All/IndexedDBBrowserTest.SchedulingPriority/WithLevelDb
@@ -452,6 +451,10 @@
 -FileSystemChooserBrowserTest.DontShowWhileHidden
 -FileSystemChooserBrowserTest.ShowThenHide
 -FileSystemChooserBrowserTest.ShowThenResizeSmall
+
+# TODO(crbug.com/596675592): FileSystemChooserMinWindowSizeBrowserTest has been
+# failing on iOS Blink since https://crrev.com/c/8950576.
+-FileSystemChooserMinWindowSizeBrowserTest.ShowThenResizeSmall
 
 # TODO(crbug.com/454067890): The test has been failing since
 # https://crrev.com/c/6734221.

@@ -15,14 +15,17 @@
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/extensions/extensions_container.h"
 #include "chrome/browser/ui/extensions/settings_api_bubble_helpers.h"
 #include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toolbar/toolbar_action_hover_card_types.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
 #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
+#include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/common/extension_features.h"
 #include "mojo/public/cpp/bindings/clone_traits.h"
@@ -30,6 +33,7 @@
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+#include "ui/views/view.h"
 
 WebUIToolbarExtensionsContainerWrapper::WebUIToolbarExtensionsContainerWrapper(
     WebUIToolbarControlDelegate* delegate)
@@ -146,7 +150,8 @@ WebUIToolbarExtensionsContainerWrapper::GetExtensionsButton() {
       delegate_->GetIconTable().RegisterImageModelTryReuse(
           ui::ImageModel::FromVectorIcon(
               ExtensionsToolbarViewModel::GetToolbarButtonIcon(
-                  extensions_button_state_)),
+                  extensions_button_state_),
+              kColorToolbarButtonIcon),
           extensions_button_icon_);
   button->accessible_name =
       ExtensionsToolbarViewModel::GetToolbarButtonAccessibleText(
@@ -221,7 +226,10 @@ void WebUIToolbarExtensionsContainerWrapper::OnActionRemoved(
 void WebUIToolbarExtensionsContainerWrapper::OnActionPoppedOut(
     const std::string& action_id,
     base::OnceClosure callback) {
-  if (!extensions_container_) {
+  // If the toolbar isn't drawn (e.g. in fullscreen on platforms without
+  // immersive mode), the WebUI won't report its tracked elements as shown, so
+  // don't wait for them.
+  if (!extensions_container_ || !delegate_->GetView()->IsDrawn()) {
     std::move(callback).Run();
     return;
   }
@@ -372,6 +380,27 @@ void WebUIToolbarExtensionsContainerWrapper::ShowContextMenu(
   if (extensions_container_) {
     extensions_container_->ShowContextMenu(source, std::move(id));
   }
+}
+
+void WebUIToolbarExtensionsContainerWrapper::UpdateHoverCard(
+    const std::optional<std::string>& extension_id,
+    toolbar_ui_api::mojom::ExtensionHoverCardUpdateType update_type) {
+  if (!extensions_container_) {
+    return;
+  }
+  ToolbarActionHoverCardUpdateType mapped_type;
+  switch (update_type) {
+    case toolbar_ui_api::mojom::ExtensionHoverCardUpdateType::kHover:
+      mapped_type = ToolbarActionHoverCardUpdateType::kHover;
+      break;
+    case toolbar_ui_api::mojom::ExtensionHoverCardUpdateType::kFocus:
+      mapped_type = ToolbarActionHoverCardUpdateType::kFocus;
+      break;
+    case toolbar_ui_api::mojom::ExtensionHoverCardUpdateType::kEvent:
+      mapped_type = ToolbarActionHoverCardUpdateType::kEvent;
+      break;
+  }
+  extensions_container_->UpdateHoverCard(extension_id, mapped_type);
 }
 
 void WebUIToolbarExtensionsContainerWrapper::MoveExtension(

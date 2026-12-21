@@ -1316,20 +1316,23 @@ void WebViewImpl::OnLargestContentfulPaint(
   local_main_frame_host_remote_->OnLargestContentfulPaint(presentation_time);
 }
 
-void WebViewImpl::UpdateICBAndResizeViewport(
-    const gfx::Size& visible_viewport_size) {
-  // We'll keep the initial containing block size from changing when the top
-  // controls hide so that the ICB will always be the same size as the
-  // viewport with the browser controls shown.
-  gfx::Size icb_size = size_;
+gfx::Size WebViewImpl::ContentViewportSize() {
+  // Keep the content viewport size from changing when the top controls hide so
+  // that it always matches the viewport with the browser controls shown.
+  gfx::Size viewport_size = size_;
   if (GetBrowserControls().PermittedState() ==
           cc::BrowserControlsState::kBoth &&
       !GetBrowserControls().ShrinkViewport()) {
-    icb_size.Enlarge(0, -(GetBrowserControls().TotalHeight() -
-                          GetBrowserControls().TotalMinHeight()));
+    viewport_size.Enlarge(0, -(GetBrowserControls().TotalHeight() -
+                               GetBrowserControls().TotalMinHeight()));
   }
+  return viewport_size;
+}
 
-  GetPageScaleConstraintsSet().DidChangeInitialContainingBlockSize(icb_size);
+void WebViewImpl::UpdateICBAndResizeViewport(
+    const gfx::Size& visible_viewport_size) {
+  GetPageScaleConstraintsSet().DidChangeInitialContainingBlockSize(
+      ContentViewportSize());
 
   UpdatePageDefinedViewportConstraints(MainFrameImpl()
                                            ->GetFrame()
@@ -1504,9 +1507,15 @@ void WebViewImpl::ResizeWithBrowserControls(
     // so that it can be used for initialization if the main frame gets
     // swapped to a LocalFrame at a later time.
     size_ = main_frame_widget_size;
-    GetPageScaleConstraintsSet().DidChangeInitialContainingBlockSize(size_);
-    GetPage()->GetVisualViewport().SetSize(size_);
     GetPage()->GetBrowserControls().SetParams(browser_controls_params);
+    // The widget is not resized again if the main frame becomes local with the
+    // same size and browser controls, so this has to be the size that a local
+    // main frame would get.
+    GetPageScaleConstraintsSet().DidChangeInitialContainingBlockSize(
+        RuntimeEnabledFeatures::RemoteMainFrameContentViewportSizeEnabled()
+            ? ContentViewportSize()
+            : size_);
+    GetPage()->GetVisualViewport().SetSize(size_);
     return;
   }
 
@@ -2075,6 +2084,13 @@ void WebViewImpl::ThemeChanged() {
 void WebViewImpl::EnterFullscreen(LocalFrame& frame,
                                   const FullscreenOptions* options,
                                   FullscreenRequestType request_type) {
+  if (is_closing_) {
+    // Like OpenPagePopup(), don't start new work from script run during
+    // Close() (e.g. a pagehide handler). The browser-side frame may still be
+    // alive and would otherwise act on a request from a view that is going
+    // away.
+    return;
+  }
   fullscreen_controller_->EnterFullscreen(frame, options, request_type);
 }
 
@@ -2391,7 +2407,7 @@ void WebViewImpl::ComputeScaleAndScrollForEditableElementRects(
             caret_bounds_in_root_frame);
   }
 
-  if (!zoom_into_legible_scale) {
+  if (!zoom_into_legible_scale || caret_bounds_in_content.height() <= 0) {
     new_scale = PageScaleFactor();
   } else {
     // Pick a scale which is reasonably readable. This is the scale at which

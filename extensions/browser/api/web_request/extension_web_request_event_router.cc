@@ -65,6 +65,7 @@
 #include "extensions/common/event_args.h"
 #include "extensions/common/extension_id.h"
 #include "extensions/common/mojom/event_dispatcher.mojom.h"
+#include "net/base/net_errors.h"
 
 #if BUILDFLAG(ENABLE_GUEST_VIEW)
 #include "extensions/browser/guest_view/guest_view_events.h"
@@ -502,7 +503,7 @@ class CrossContextData {
 
  private:
   using CrossContextMap =
-      std::map<content::BrowserContext*,
+      std::map<raw_ptr<content::BrowserContext, DanglingUntriaged>,
                raw_ptr<content::BrowserContext, DanglingUntriaged>>;
 
   // For each on-the-record context that has an off-the-record context, this

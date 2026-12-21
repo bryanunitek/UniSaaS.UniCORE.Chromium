@@ -25,6 +25,7 @@
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/user_browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "media/base/media_switches.h"
 #include "third_party/blink/public/common/features_generated.h"
@@ -319,6 +320,9 @@ bool CapturerRestrictedToSameOrigin(const url::Origin& request_origin,
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
+BASE_FEATURE(kDesktopCaptureRequireActiveUserSession,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 bool IsActiveUserSession(content::BrowserContext* browser_context) {
   if (!browser_context) {
     return false;
@@ -345,5 +349,17 @@ bool IsActiveUserSession(content::BrowserContext* browser_context) {
          active_user;
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+bool IsActiveUserSessionOrNotRequired(content::WebContents* web_contents) {
+#if BUILDFLAG(IS_CHROMEOS)
+  if (!base::FeatureList::IsEnabled(kDesktopCaptureRequireActiveUserSession)) {
+    return true;
+  }
+  return web_contents &&
+         IsActiveUserSession(content::GetUserBrowserContext(*web_contents));
+#else
+  return true;
+#endif  // BUILDFLAG(IS_CHROMEOS)
+}
 
 }  // namespace capture_policy

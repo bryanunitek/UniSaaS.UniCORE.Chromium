@@ -65,6 +65,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/window_proxy.h"
 #include "third_party/blink/renderer/bindings/core/v8/window_proxy_manager.h"
 #include "third_party/blink/renderer/core/accessibility/ax_context.h"
+#include "third_party/blink/renderer/core/clipboard/system_clipboard.h"
 #include "third_party/blink/renderer/core/css/css_computed_style_declaration.h"
 #include "third_party/blink/renderer/core/css/css_rule_list.h"
 #include "third_party/blink/renderer/core/css/dom_window_css.h"
@@ -138,11 +139,12 @@
 #include "third_party/blink/renderer/core/scheduler/scripted_idle_task_controller.h"
 #include "third_party/blink/renderer/core/scheduler/task_attribution_util.h"
 #include "third_party/blink/renderer/core/script/modulator.h"
+#include "third_party/blink/renderer/core/script_tools/tool_source_manager.h"
 #include "third_party/blink/renderer/core/scroll/scroll_promise_resolver.h"
 #include "third_party/blink/renderer/core/scroll/scroll_types.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
-#include "third_party/blink/renderer/core/timing/event_timing.h"
+#include "third_party/blink/renderer/core/timing/event_timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/soft_navigation_heuristics.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/core/trustedtypes/trusted_type_policy_factory.h"
@@ -287,9 +289,20 @@ void LocalDOMWindow::ClearForReuse() {
   }
   document_ = nullptr;
 
+  if (system_clipboard_) {
+    system_clipboard_->OnWindowReused();
+  }
+
   // TODO(crbug.com/580495627): Avoid force-allocating WindowPerformance if it
   // hasn't been created yet.
   DOMWindowPerformance::performance(*this)->ClearForWindowReuse();
+}
+
+SystemClipboard* LocalDOMWindow::GetSystemClipboard() {
+  if (!system_clipboard_) {
+    system_clipboard_ = MakeGarbageCollected<SystemClipboard>(this);
+  }
+  return system_clipboard_.Get();
 }
 
 void LocalDOMWindow::ResetWindowAgent(WindowAgent* agent) {
@@ -334,9 +347,23 @@ TrustedTypePolicyFactory* LocalDOMWindow::GetTrustedTypesForWorld(
   auto add_result = trusted_types_map_.insert(&world, nullptr);
   if (add_result.is_new_entry) {
     add_result.stored_value->value =
-        MakeGarbageCollected<TrustedTypePolicyFactory>(GetExecutionContext());
+        MakeGarbageCollected<TrustedTypePolicyFactory>(GetExecutionContext(),
+                                                       &world);
   }
   return add_result.stored_value->value.Get();
+}
+
+bool LocalDOMWindow::RequireTrustedTypesForWorld(
+    const DOMWrapperWorld& world) const {
+  ContentSecurityPolicy* csp =
+      const_cast<LocalDOMWindow*>(this)->GetContentSecurityPolicyForWorld(
+          &world);
+  // The main world and isolated worlds without a registered CSP share the
+  // window's CSP, whose requirement is tracked by RequireTrustedTypes().
+  if (!csp || csp == GetContentSecurityPolicy()) {
+    return RequireTrustedTypes();
+  }
+  return csp->TrustedTypesRequired();
 }
 
 bool LocalDOMWindow::IsCrossSiteSubframe() const {
@@ -541,20 +568,19 @@ String LocalDOMWindow::CheckAndGetJavascriptUrl(
     return String();
   }
 
-  // TODO(crbug.com/896041): Investigate how trusted type checks can be
-  // implemented for isolated worlds.
-  if (ContentSecurityPolicy::ShouldBypassMainWorldDeprecated(world)) {
-    return script_source;
-  }
-
   // Sanity check: If we're here, AllowInlineJavascriptUrl would have also
   // allowed this URL to proceed.
   DCHECK(AllowInlineJavascriptUrl(world, url, element));
 
   // https://w3c.github.io/trusted-types/dist/spec/#require-trusted-types-for-pre-navigation-check
   // 4.9.1.1. require-trusted-types-for Pre-Navigation check
+  // Enforce Trusted Types against the initiating world's policy (so an
+  // isolated world's own `require-trusted-types-for` is respected, while an
+  // isolated world whose CSP does not require Trusted Types still bypasses the
+  // main world's Trusted Types requirement).
   script_source = TrustedTypesCheckForJavascriptURLinNavigation(
-      script_source, initiator_context ? initiator_context : this);
+      script_source, initiator_context ? initiator_context : this,
+      world ? *world : DOMWrapperWorld::MainWorld(GetIsolate()));
 
   return script_source;
 }
@@ -922,6 +948,12 @@ Document* LocalDOMWindow::InstallNewDocument(const DocumentInit& init) {
       GetFrame()->IsCrossOriginToNearestMainFrame());
 
   GetFrame()->GetPage()->GetChromeClient().InstallSupplements(*GetFrame());
+
+  if (is_dom_window_reused_) {
+    if (auto* tool_source_manager = ToolSourceManager::FromIfExists(*this)) {
+      tool_source_manager->OnDidInstallNewDocument();
+    }
+  }
 
   UpdateEventListenerCountsToDocumentForReuseIfNeeded();
 
@@ -1654,7 +1686,8 @@ bool LocalDOMWindow::offscreenBuffering() const {
 }
 
 bool LocalDOMWindow::alwaysOnTopPopup() const {
-  return GetFrame() && GetFrame()->GetPage()->AlwaysOnTopPopup();
+  return GetFrame() && GetFrame()->IsOutermostMainFrame() &&
+         GetFrame()->GetPage() && GetFrame()->GetPage()->AlwaysOnTopPopup();
 }
 
 int LocalDOMWindow::outerHeight() const {
@@ -2629,6 +2662,7 @@ void LocalDOMWindow::Trace(Visitor* visitor) const {
   visitor->Trace(crash_report_storage_);
   visitor->Trace(closewatcher_stack_);
   visitor->Trace(soft_navigation_heuristics_);
+  visitor->Trace(system_clipboard_);
   UniversalGlobalScope::Trace(visitor);
   DOMWindow::Trace(visitor);
   ExecutionContext::Trace(visitor);
@@ -2766,7 +2800,7 @@ bool LocalDOMWindow::CanResizeWindow(const char* method_name,
     return false;
   }
 
-  if (IsPictureInPictureWindow()) {
+  if (IsPictureInPictureWindow() || alwaysOnTopPopup()) {
     // Only consume locally in the renderer so the browser-side handler
     // (WebContentsImpl::SetWindowRect / ResizeWindowTo) can authoritatively
     // check and consume transient user activation.
@@ -2774,17 +2808,12 @@ bool LocalDOMWindow::CanResizeWindow(const char* method_name,
             GetFrame(), UserActivationUpdateScope::kCurrentRenderer)) {
       exception_state.ThrowDOMException(
           DOMExceptionCode::kNotAllowedError,
-          StrCat({method_name,
-                  "() requires user activation in document "
-                  "picture-in-picture"}));
-      return false;
-    }
-  } else if (alwaysOnTopPopup()) {
-    if (!LocalFrame::ConsumeTransientUserActivation(GetFrame())) {
-      exception_state.ThrowDOMException(
-          DOMExceptionCode::kNotAllowedError,
-          StrCat({method_name,
-                  "() requires user activation in always-on-top popups"}));
+          StrCat(
+              {method_name,
+               IsPictureInPictureWindow()
+                   ? "() requires user activation in document "
+                     "picture-in-picture"
+                   : "() requires user activation in always-on-top popups"}));
       return false;
     }
   }

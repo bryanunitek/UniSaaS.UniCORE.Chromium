@@ -8,11 +8,13 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/auto_reset.h"
 #include "base/feature_list.h"
 #include "base/functional/callback.h"
+#include "base/types/expected.h"
 #include "build/config/linux/dbus/buildflags.h"
 #include "ui/gfx/image/image_family.h"
 #include "url/gurl.h"
@@ -34,9 +36,10 @@ BASE_DECLARE_FEATURE(kWebAppsUseDynamicLauncherPortal);
 
 // Returns whether web app launchers are installed through the XDG
 // DynamicLauncher portal. This requires kWebAppsUseDynamicLauncherPortal and
-// running in an app sandbox such as Flatpak or Snap.
+// running inside a Flatpak sandbox.
 bool ShouldUseDynamicLauncherPortal();
 
+enum class PrepareInstallError;
 struct ShortcutInfo;
 struct ShortcutLocations;
 
@@ -127,14 +130,15 @@ std::vector<base::FilePath> GetShortcutLocations(
 std::vector<uint8_t> GetShortcutIconBytes(const gfx::ImageFamily& icon_family);
 
 // Pre-flight XDG Dynamic Launcher portal installation check on the UI thread.
-// Prompts the OS dialog before DB commit. Returns std::nullopt if the user
-// cancels, or a token string on approval (or empty string if portal is
-// disabled/unavailable).
+// Prompts the OS dialog before DB commit. Runs `callback` with the portal
+// install token on approval, or a PrepareInstallError if the user cancelled or
+// the portal was unavailable or failed.
 void PreparePortalInstallOnUIThread(
     std::string display_name,
     std::vector<uint8_t> icon_bytes,
     GURL target_url,
-    base::OnceCallback<void(std::optional<std::string> token)> callback);
+    base::OnceCallback<void(base::expected<std::string, PrepareInstallError>)>
+        callback);
 
 // Runs `callback` on the calling sequence with whether shortcuts created on the
 // desktop are shown to the user. They aren't if the desktop directory doesn't
@@ -167,6 +171,11 @@ std::string StripNameAndIconFromDesktopFile(std::string_view contents);
 
 std::string GetPortalDesktopFileId(base::Environment* env,
                                    const base::FilePath& shortcut_filename);
+
+// Returns the .directory file name used for the apps submenu by a browser
+// whose desktop file is `desktop_name`.
+base::FilePath GetDirectoryFilenameForDesktopNameForTesting(
+    std::string_view desktop_name);
 
 // Completes an applications menu install after the DynamicLauncher portal's
 // Install call returned `portal_success`. On failure, records

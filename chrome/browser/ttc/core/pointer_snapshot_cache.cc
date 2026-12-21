@@ -5,6 +5,7 @@
 #include "chrome/browser/ttc/core/pointer_snapshot_cache.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/ptr_util.h"
@@ -23,7 +25,9 @@
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/mojom/content_extraction/ai_page_content_metadata.mojom.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "url/gurl.h"
 
 namespace ttc {
@@ -34,6 +38,41 @@ void RecordSnapshotDisposition(
     PointerSnapshotCache::SnapshotDisposition disposition) {
   base::UmaHistogramEnumeration("Ttc.GetPointer.Speech.SnapshotDisposition",
                                 disposition);
+}
+
+// Ignore tiny word-timing refinements below 50 ms so sub-frame SODA rounding
+// cannot cause churn.
+constexpr base::TimeDelta kMinWordTimeUpdateDelta = base::Milliseconds(50);
+
+bool IsWithinThreshold(const gfx::PointF& a,
+                       const gfx::PointF& b,
+                       float threshold_dip) {
+  const float effective_threshold =
+      std::isfinite(threshold_dip) ? std::max(0.0f, threshold_dip) : 0.0f;
+  return (a - b).LengthSquared() <= effective_threshold * effective_threshold;
+}
+
+bool IsSameTarget(const gfx::PointF& old_point,
+                  std::optional<gfx::RectF> old_area,
+                  const PointerTracker::ResolvedTarget& next,
+                  float threshold_dip) {
+  if (old_area.has_value() != next.is_area ||
+      !IsWithinThreshold(old_point, next.point, threshold_dip)) {
+    return false;
+  }
+  if (!old_area.has_value()) {
+    return true;
+  }
+  const float effective_threshold =
+      std::isfinite(threshold_dip) ? std::max(0.0f, threshold_dip) : 0.0f;
+  return std::abs(old_area->x() - next.area_bounds.x()) <=
+             effective_threshold &&
+         std::abs(old_area->y() - next.area_bounds.y()) <=
+             effective_threshold &&
+         std::abs(old_area->right() - next.area_bounds.right()) <=
+             effective_threshold &&
+         std::abs(old_area->bottom() - next.area_bounds.bottom()) <=
+             effective_threshold;
 }
 
 }  // namespace
@@ -58,7 +97,8 @@ PointerSnapshotCache::PointerSnapshotCache(
              const GURL& url,
              base::OnceCallback<void(std::optional<PageRestrictionReason>)>
                  callback) {
-            GetPageRestrictionForUrl(url, checker, std::move(callback));
+            GetPageRestrictionForUrl(url, checker, /*page_metadata=*/nullptr,
+                                     std::move(callback));
           },
           base::Unretained(enterprise_policy_checker))),
       capture_callback_(
@@ -121,11 +161,12 @@ void PointerSnapshotCache::OnWordDetected(uint64_t slot_id,
       config_.max_snapshots == 0 || !pending_take_callbacks_.empty()) {
     return;
   }
-  PruneExpired(base::TimeTicks::Now());
+  const base::TimeTicks now = base::TimeTicks::Now();
+  PruneExpired(now);
 
-  const std::optional<gfx::PointF> point =
-      pointer_tracker_->PositionAt(word_time);
-  if (!point) {
+  const std::optional<PointerTracker::ResolvedTarget> resolved =
+      pointer_tracker_->ResolveAt(word_time, now);
+  if (!resolved) {
     return;
   }
 
@@ -136,33 +177,115 @@ void PointerSnapshotCache::OnWordDetected(uint64_t slot_id,
     return;
   }
 
+  Entry& entry = entries_.emplace_back(slot_id, word_time);
+  entry.resolved_point = resolved->point;
+  if (resolved->is_area) {
+    entry.resolved_area_bounds = resolved->area_bounds;
+  }
+  StartCaptureForSlot(slot_id, word);
+}
+
+void PointerSnapshotCache::OnWordTimeUpdated(
+    uint64_t slot_id,
+    std::string_view word,
+    base::TimeTicks refined_word_time) {
+  if (!web_contents() || web_contents()->IsCrashed() ||
+      web_contents()->GetPrimaryMainFrame()->IsErrorDocument() ||
+      !pending_take_callbacks_.empty()) {
+    return;
+  }
+  auto it = std::ranges::find(entries_, slot_id, &Entry::slot_id);
+  if (it == entries_.end()) {
+    return;
+  }
+  if ((refined_word_time - it->word_time).magnitude() <
+      kMinWordTimeUpdateDelta) {
+    return;
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  if (now - refined_word_time >= config_.max_age) {
+    if (it->capture_started) {
+      RecordSnapshotDisposition(SnapshotDisposition::kExpired);
+    }
+    entries_.erase(it);
+    ScheduleExpiryTimer();
+    return;
+  }
+  const std::optional<PointerTracker::ResolvedTarget> resolved =
+      pointer_tracker_->ResolveAt(refined_word_time, now);
+  if (!resolved) {
+    return;
+  }
+  if (IsSameTarget(it->resolved_point, it->resolved_area_bounds, *resolved,
+                   config_.target_update_threshold_dip)) {
+    it->word_time = refined_word_time;
+    ScheduleExpiryTimer();
+    return;
+  }
+
+  it->word_time = refined_word_time;
+  it->resolved_point = resolved->point;
+  it->resolved_area_bounds = resolved->is_area
+                                 ? std::make_optional(resolved->area_bounds)
+                                 : std::nullopt;
+  StartCaptureForSlot(slot_id, word);
+}
+
+void PointerSnapshotCache::StartCaptureForSlot(uint64_t slot_id,
+                                               std::string_view word) {
   // Bound concurrent in-flight work to `max_snapshots` while still allowing
   // later words in a turn (e.g. self-corrections) to capture and replace older
-  // entries.
-  while (PendingEntryCount() >= config_.max_snapshots) {
-    auto oldest_pending = std::ranges::find_if(
-        entries_,
-        [](const Entry& entry) { return !entry.snapshot.has_value(); });
+  // entries. Re-capturing an entry leaves any completed `snapshot` intact until
+  // the replacement capture lands, so bound concurrent pending captures to
+  // `max_snapshots` (excluding `slot_id` itself) before flagging it pending.
+  const size_t max_other_pending =
+      config_.max_snapshots > 0 ? config_.max_snapshots - 1 : 0;
+  auto other_pending_count = [this, slot_id]() {
+    return static_cast<size_t>(
+        std::ranges::count_if(entries_, [slot_id](const Entry& e) {
+          return e.slot_id != slot_id && e.capture_pending;
+        }));
+  };
+  while (other_pending_count() > max_other_pending) {
+    auto oldest_pending =
+        std::ranges::find_if(entries_, [slot_id](const Entry& e) {
+          return e.slot_id != slot_id && e.capture_pending;
+        });
     if (oldest_pending == entries_.end()) {
       break;
     }
-    if (oldest_pending->capture_started) {
-      RecordSnapshotDisposition(SnapshotDisposition::kEvicted);
+    if (oldest_pending->snapshot.has_value()) {
+      // Cancel only the in-flight re-capture and keep its completed snapshot.
+      oldest_pending->capture_pending = false;
+      ++oldest_pending->capture_generation;
+      oldest_pending->resolved_point = oldest_pending->snapshot->point;
+      oldest_pending->resolved_area_bounds =
+          oldest_pending->snapshot->area_bounds;
+    } else {
+      if (oldest_pending->capture_started) {
+        RecordSnapshotDisposition(SnapshotDisposition::kEvicted);
+      }
+      entries_.erase(oldest_pending);
     }
-    entries_.erase(oldest_pending);
   }
 
-  entries_.emplace_back(slot_id, word_time);
+  auto entry_it = std::ranges::find(entries_, slot_id, &Entry::slot_id);
+  CHECK(entry_it != entries_.end());
+  ++entry_it->capture_generation;
+  entry_it->capture_pending = true;
+  const uint64_t generation = entry_it->capture_generation;
   ScheduleExpiryTimer();
 
+  actor::PointerSnapshotTarget target{
+      .word = std::string(word),
+      .point = entry_it->resolved_point,
+      .area_bounds = entry_it->resolved_area_bounds};
   content::Page& page = web_contents()->GetPrimaryPage();
   page_check_callback_.Run(
       page.GetMainDocument().GetLastCommittedURL(),
       base::BindOnce(&PointerSnapshotCache::OnPageChecked,
-                     capture_weak_factory_.GetWeakPtr(), slot_id,
-                     page.GetWeakPtr(),
-                     actor::PointerSnapshotTarget{.word = std::string(word),
-                                                  .point = *point}));
+                     capture_weak_factory_.GetWeakPtr(), slot_id, generation,
+                     page.GetWeakPtr(), std::move(target)));
 }
 
 void PointerSnapshotCache::OnWordRetracted(uint64_t slot_id) {
@@ -244,13 +367,12 @@ size_t PointerSnapshotCache::CompletedSnapshotCount() const {
 
 size_t PointerSnapshotCache::PendingEntryCount() const {
   return static_cast<size_t>(std::ranges::count_if(
-      entries_,
-      [](const Entry& entry) { return !entry.snapshot.has_value(); }));
+      entries_, [](const Entry& entry) { return entry.capture_pending; }));
 }
 
 bool PointerSnapshotCache::HasPendingEntries() const {
   return std::ranges::any_of(
-      entries_, [](const Entry& entry) { return !entry.snapshot.has_value(); });
+      entries_, [](const Entry& entry) { return entry.capture_pending; });
 }
 
 void PointerSnapshotCache::PruneExpired(base::TimeTicks now) {
@@ -337,11 +459,12 @@ void PointerSnapshotCache::EraseSlot(uint64_t slot_id) {
 
 void PointerSnapshotCache::OnPageChecked(
     uint64_t slot_id,
+    uint64_t capture_generation,
     base::WeakPtr<content::Page> target_page,
     actor::PointerSnapshotTarget target,
     std::optional<PageRestrictionReason> restriction) {
   auto it = std::ranges::find(entries_, slot_id, &Entry::slot_id);
-  if (it == entries_.end()) {
+  if (it == entries_.end() || it->capture_generation != capture_generation) {
     return;
   }
   // Every way the page or tab changes goes through ClearWithReason(), which
@@ -351,6 +474,11 @@ void PointerSnapshotCache::OnPageChecked(
   // come in.
   if (restriction.has_value() || !web_contents() || !target_page ||
       &*target_page != &web_contents()->GetPrimaryPage()) {
+    if (it->capture_started) {
+      RecordSnapshotDisposition(restriction.has_value()
+                                    ? SnapshotDisposition::kCaptureFailed
+                                    : SnapshotDisposition::kPageOrTabChanged);
+    }
     entries_.erase(it);
     ScheduleExpiryTimer();
     MaybeFlushPendingTakes();
@@ -363,12 +491,16 @@ void PointerSnapshotCache::OnPageChecked(
   capture_callback_.Run(
       web_contents(), std::move(target),
       base::BindOnce(&PointerSnapshotCache::OnSnapshotCaptured, weak_this,
-                     slot_id));
+                     slot_id, capture_generation));
   // The capture can fail before Run() returns, e.g. for a tab that has
   // crashed. That drops the entry, and can answer a waiting TakeSnapshots()
   // caller, whose callback may destroy the cache.
-  if (!weak_this ||
-      !std::ranges::contains(entries_, slot_id, &Entry::slot_id)) {
+  if (!weak_this) {
+    return;
+  }
+  auto post_run_it = std::ranges::find(entries_, slot_id, &Entry::slot_id);
+  if (post_run_it == entries_.end() ||
+      post_run_it->capture_generation != capture_generation) {
     return;
   }
   // Run last: the callback is the owner's code.
@@ -379,21 +511,34 @@ void PointerSnapshotCache::OnPageChecked(
 
 void PointerSnapshotCache::OnSnapshotCaptured(
     uint64_t slot_id,
+    uint64_t capture_generation,
     std::optional<actor::PointerSnapshot> snapshot) {
   auto it = std::ranges::find(entries_, slot_id, &Entry::slot_id);
-  if (it == entries_.end()) {
+  if (it == entries_.end() || it->capture_generation != capture_generation) {
     return;
   }
+  it->capture_pending = false;
   if (!snapshot.has_value()) {
-    RecordSnapshotDisposition(SnapshotDisposition::kCaptureFailed);
-    entries_.erase(it);
+    // If this was a re-capture of an already-completed slot, keep the prior
+    // snapshot rather than dropping it.
+    if (!it->snapshot.has_value()) {
+      RecordSnapshotDisposition(SnapshotDisposition::kCaptureFailed);
+      entries_.erase(it);
+    } else {
+      it->resolved_point = it->snapshot->point;
+      it->resolved_area_bounds = it->snapshot->area_bounds;
+    }
     ScheduleExpiryTimer();
     MaybeFlushPendingTakes();
     return;
   }
-  base::UmaHistogramTimes(
-      "Ttc.GetPointer.Speech.WordToCaptureLatency",
-      std::max(base::TimeDelta(), base::TimeTicks::Now() - it->word_time));
+  // Measure speech-to-capture latency only for initial captures so re-captures
+  // triggered later by final hypotheses do not skew the distribution.
+  if (capture_generation == 1u) {
+    base::UmaHistogramTimes(
+        "Ttc.GetPointer.Speech.WordToCaptureLatency",
+        std::max(base::TimeDelta(), base::TimeTicks::Now() - it->word_time));
+  }
   it->snapshot = std::move(*snapshot);
 
   // Enforce the snapshot cap on completed snapshots so a failed check or

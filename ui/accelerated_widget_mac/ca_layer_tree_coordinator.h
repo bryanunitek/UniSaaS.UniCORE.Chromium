@@ -18,8 +18,13 @@
 @class CALayer;
 @protocol MTLDevice;
 
+namespace gfx {
+struct CALayerParams;
+}  // namespace gfx
+
 namespace ui {
 class CARendererLayerTree;
+class DisplayLinkMac;
 
 using BufferPresentedCallback =
     base::RepeatingCallback<void(gl::Presenter::PresentationCallback callback,
@@ -101,9 +106,11 @@ class ACCELERATED_WIDGET_MAC_EXPORT CALayerTreeCoordinator {
   void ApplyBackpressure();
 
   // Commit the presented frame's OpenGL backbuffer or CALayer tree to be
-  // attached to the root CALayer.
+  // attached to the root CALayer. `display_link_mac` may be null and is not
+  // retained.
   virtual void CommitPresentedFrameToCA(base::TimeDelta frame_interval,
-                                        base::TimeTicks display_time);
+                                        base::TimeTicks display_time,
+                                        const DisplayLinkMac* display_link_mac);
 
   void SetMaxCALayerTrees(int cap_max_ca_layer_trees);
 
@@ -114,12 +121,34 @@ class ACCELERATED_WIDGET_MAC_EXPORT CALayerTreeCoordinator {
  private:
   void EnsureCAContextAndRootLayer();
 
+  // Populates `params` and invokes `frame.completion_callback` (moving it out
+  // of `frame`) if set.
+  void RunSwapCompletionCallback(PresentedFrame& frame,
+                                 gfx::CALayerParams params);
+
+  // Builds presentation feedback and invokes `buffer_presented_callback_` with
+  // `frame.presentation_callback` (moved out of `frame`). `display_link_mac`
+  // may be null and is not retained.
+  void RunPresentationCallback(PresentedFrame& frame,
+                               base::TimeDelta frame_interval,
+                               base::TimeTicks display_time,
+                               const DisplayLinkMac* display_link_mac);
+
+  // Commits `frame.layer_tree` to `root_ca_layer_` (or clears sublayers if
+  // null) and marks `frame` as committed. `current_tree` is the previously
+  // committed tree (may be null); when non-null, its CALayers are reused where
+  // possible, and `current_tree` is destroyed before returning. Caller must
+  // hold a ScopedCAActionDisabler.
+  void CommitLayerTree(PresentedFrame& frame,
+                       std::unique_ptr<CARendererLayerTree> current_tree);
+
   const bool allow_remote_layers_ = true;
   const bool allow_av_sample_buffer_display_layer_ = true;
   gfx::Size pixel_size_;
   float scale_factor_ = 1;
 #if BUILDFLAG(IS_MAC)
   bool has_resized_since_last_swap_ = false;
+  const bool supports_ca_display_link_in_gpu_;
 #endif  // BUILDFLAG(IS_MAC)
 
   gfx::CALayerResult ca_layer_error_code_ = gfx::kCALayerSuccess;

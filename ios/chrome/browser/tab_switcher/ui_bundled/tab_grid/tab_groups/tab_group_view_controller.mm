@@ -20,7 +20,6 @@
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_group.h"
 #import "ios/chrome/browser/shared/public/commands/tab_groups_commands.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/extended_touch_target_button.h"
 #import "ios/chrome/browser/shared/ui/elements/gradient/gradient_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -71,7 +70,6 @@ constexpr CGFloat kSpace = 8;
 
 // Container constraints.
 constexpr CGFloat kContainerMargin = 12;
-constexpr CGFloat kDefaultContainerMultiplier = 0.8;
 constexpr CGFloat kContainerMultiplier = 0.75;
 constexpr CGFloat kContainerCornerRadius = 24;
 
@@ -329,30 +327,35 @@ UIButton* TopToolbarButton(Symbol symbol,
   _container.layer.cornerRadius = kContainerCornerRadius;
   _container.layer.masksToBounds = YES;
 
+  UILayoutGuide* safeArea = self.view.safeAreaLayoutGuide;
   _narrowWidthConstraints = @[
-    [self.view.trailingAnchor constraintEqualToAnchor:_container.trailingAnchor
-                                             constant:kContainerMargin],
-    [self.view.leadingAnchor constraintEqualToAnchor:_container.leadingAnchor
-                                            constant:-kContainerMargin],
+    [safeArea.trailingAnchor constraintEqualToAnchor:_container.trailingAnchor
+                                            constant:kContainerMargin],
+    [safeArea.leadingAnchor constraintEqualToAnchor:_container.leadingAnchor
+                                           constant:-kContainerMargin],
   ];
+  // Preserve the proportional width relative to the full view (so symmetric
+  // insets like landscape iPhone don't shrink the card), while capping and
+  // centering it within the horizontal safe area and keeping a long group
+  // title from expanding the card past its preferred width.
+  NSLayoutConstraint* preferredLargeWidth =
+      [_container.widthAnchor constraintEqualToAnchor:self.view.widthAnchor
+                                           multiplier:kContainerMultiplier];
+  preferredLargeWidth.priority = UILayoutPriorityRequired - 1;
   _largeWidthConstraints = @[
+    preferredLargeWidth,
     [_container.widthAnchor
-        constraintEqualToAnchor:self.view.widthAnchor
-                     multiplier:IsChromeNextIaEnabled()
-                                    ? kContainerMultiplier
-                                    : kDefaultContainerMultiplier],
+        constraintLessThanOrEqualToAnchor:safeArea.widthAnchor
+                                 constant:-2 * kContainerMargin],
+    [safeArea.centerXAnchor constraintEqualToAnchor:_container.centerXAnchor],
   ];
 
   [self updateContainerConstraints];
 
   [NSLayoutConstraint activateConstraints:@[
-    [self.view.centerXAnchor constraintEqualToAnchor:_container.centerXAnchor],
     [self.view.centerYAnchor constraintEqualToAnchor:_container.centerYAnchor],
-    [_container.heightAnchor
-        constraintEqualToAnchor:self.view.heightAnchor
-                     multiplier:IsChromeNextIaEnabled()
-                                    ? kContainerMultiplier
-                                    : kDefaultContainerMultiplier],
+    [_container.heightAnchor constraintEqualToAnchor:self.view.heightAnchor
+                                          multiplier:kContainerMultiplier],
   ]];
 
   _topToolbar = [self configuredTopToolbar];

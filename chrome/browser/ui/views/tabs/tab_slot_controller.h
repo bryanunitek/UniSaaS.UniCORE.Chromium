@@ -228,9 +228,6 @@ class TabSlotController {
   // Returns the currently focused tab group ID, if any.
   virtual std::optional<tab_groups::TabGroupId> GetFocusedGroup() const = 0;
 
-  // Enters focus mode for the given tab `group`.
-  virtual void EnterFocusMode(const tab_groups::TabGroupId& group) = 0;
-
   // Exits focus mode.
   virtual void ExitFocusMode(std::optional<TabGroupFocusExitReason> reason) = 0;
 
@@ -238,6 +235,11 @@ class TabSlotController {
   // current theme.
   virtual SkColor GetPaintedGroupColor(
       const tab_groups::TabGroupColorId& color_id) const = 0;
+
+  // Returns the painted color for a specific `group`, allowing group-specific
+  // overrides (such as agent tab groups).
+  virtual SkColor GetPaintedGroupColorForGroup(
+      const tab_groups::TabGroupId& group) const = 0;
 
   // Attempts to move the specified group to the left.
   virtual void ShiftGroupLeft(const tab_groups::TabGroupId& group) = 0;

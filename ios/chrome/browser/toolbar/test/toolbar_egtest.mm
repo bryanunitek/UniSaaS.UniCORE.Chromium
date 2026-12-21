@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 #import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_constants.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/earl_grey/chrome_earl_grey.h"
@@ -14,6 +13,28 @@
 #import "net/test/embedded_test_server/embedded_test_server.h"
 #import "ui/base/l10n/l10n_util.h"
 
+namespace {
+
+// Returns a matcher for a button with `identifier` inside the primary toolbar.
+id<GREYMatcher> PrimaryToolbarButton(NSString* identifier) {
+  return grey_allOf(grey_accessibilityID(identifier),
+                    grey_ancestor(chrome_test_util::PrimaryToolbar()), nil);
+}
+
+// Returns a matcher for a `UIView` whose `CALayer` is hidden.
+id<GREYMatcher> LayerHidden() {
+  return [GREYElementMatcherBlock
+      matcherWithMatchesBlock:^BOOL(id element) {
+        return [element respondsToSelector:@selector(layer)] &&
+               [element layer].hidden;
+      }
+      descriptionBlock:^(id<GREYDescription> description) {
+        [description appendText:@"layer hidden"];
+      }];
+}
+
+}  // namespace
+
 @interface ToolbarTestCase : ChromeTestCase
 @end
 
@@ -21,7 +42,6 @@
 
 - (AppLaunchConfiguration)appConfigurationForTestCase {
   AppLaunchConfiguration config = [super appConfigurationForTestCase];
-  config.features_enabled.push_back(kChromeNextIa);
   if ([self isRunningTest:@selector(testLandscapeBackButtonInRTL)]) {
     // Launch the app in Arabic to enable an RTL layout.
     config.language = "ar";
@@ -50,8 +70,8 @@
 // expected actions.
 - (void)testTabGridButtonLongPress {
   if (![ChromeEarlGrey isIPadIdiom]) {
-    EARL_GREY_TEST_DISABLED(@"This test is only supported on iPad as the tab "
-                            @"grid button is iPad-only under Next IA.");
+    EARL_GREY_TEST_SKIPPED(@"This test is only supported on iPad as the tab "
+                           @"grid button is iPad-only.");
   }
 
   GREYAssertTrue(self.testServer->Start(), @"Test server failed to start.");
@@ -152,6 +172,61 @@
         assertWithMatcher:grey_interactable()];
     [[EarlGrey selectElementWithMatcher:backButton] performAction:grey_tap()];
     [ChromeEarlGrey waitForWebStateVisibleURL:firstURL];
+  }
+}
+
+// Tests that folding an iPhone Duo on the NTP, rotating, scrolling to reveal
+// the toolbar, and unfolding keeps toolbar buttons visible and their layers in
+// sync (workaround for a UIKit `UIStackView` bug).
+- (void)testDuoToolbarButtonsStayInSyncAfterFoldedRotationAndUnfold {
+  if (![ChromeEarlGrey isDuoSimulator]) {
+    EARL_GREY_TEST_SKIPPED(@"Test only supported on iPhone Duo simulator.");
+  }
+
+  if (@available(iOS 27.1, *)) {
+    [ChromeEarlGrey setSimulatedDuoHingeStatus:UIHingeStatusFullyOpen];
+    [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                        PrimaryToolbarButton(kToolbarTabGridButtonIdentifier)];
+
+    // Fold on the NTP (hiding the toolbar), then rotate landscape and back.
+    [ChromeEarlGrey setSimulatedDuoHingeStatus:UIHingeStatusClosed];
+    [ChromeEarlGrey
+        setSimulatedDuoOrientation:UIDeviceOrientationLandscapeLeft];
+    [ChromeEarlGrey setSimulatedDuoOrientation:UIDeviceOrientationPortrait];
+
+    // Scroll the NTP to reveal the folded toolbar and verify hidden wide-layout
+    // buttons do not leave ghost layers visible.
+    [[EarlGrey selectElementWithMatcher:chrome_test_util::NTPCollectionView()]
+        performAction:grey_swipeFastInDirection(kGREYDirectionUp)];
+    [ChromeEarlGreyUI waitForAppToIdle];
+    [ChromeEarlGrey
+        waitForSufficientlyVisibleElementWithMatcher:
+            grey_allOf(PrimaryToolbarButton(kToolbarShareButtonIdentifier),
+                       grey_sufficientlyVisible(), nil)];
+    [[EarlGrey
+        selectElementWithMatcher:grey_allOf(PrimaryToolbarButton(
+                                                kToolbarShareButtonIdentifier),
+                                            grey_hidden(YES), nil)]
+        assertWithMatcher:LayerHidden()];
+    [[EarlGrey selectElementWithMatcher:PrimaryToolbarButton(
+                                            kToolbarReloadButtonIdentifier)]
+        assertWithMatcher:grey_allOf(grey_hidden(YES), LayerHidden(), nil)];
+
+    // Unfold and verify regular-regular toolbar buttons unhide cleanly.
+    [ChromeEarlGrey setSimulatedDuoHingeStatus:UIHingeStatusFullyOpen];
+    for (NSString* identifier in @[
+           kToolbarBackButtonIdentifier,
+           kToolbarForwardButtonIdentifier,
+           kToolbarReloadButtonIdentifier,
+           kToolbarTabGridButtonIdentifier,
+           kToolbarToolsMenuButtonIdentifier,
+         ]) {
+      [ChromeEarlGrey
+          waitForSufficientlyVisibleElementWithMatcher:PrimaryToolbarButton(
+                                                           identifier)];
+    }
+  } else {
+    EARL_GREY_TEST_SKIPPED(@"Duo hinge simulation requires iOS 27.1+.");
   }
 }
 

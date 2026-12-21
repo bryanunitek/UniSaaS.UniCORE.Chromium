@@ -4,7 +4,6 @@
 
 #include "chrome/browser/glic/common/instance_independent_hotkey_manager.h"
 
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,15 +26,14 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "components/prefs/pref_service.h"
+#include "ui/base/accelerators/accelerator.h"
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/glic/glic_selection_observer.h"
+#include "chrome/browser/background/glic/glic_background_mode_manager.h"
 #include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
-#include "chrome/browser/glic/selection/selection_overlay.mojom.h"
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
-#include "ui/gfx/geometry/rect.h"
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -52,6 +50,15 @@ namespace {
 bool SupportsOsEntryPoints(Profile* profile) {
   return GetGlicProviderSpec(profile).SupportsFeature(
       GlicFeature::kOsEntryPoints);
+}
+
+// Whether instance-independent hotkeys can be registered for `profile` once
+// Glic is enabled and consented: always for providers without OS-level entry
+// points, otherwise only with local hotkey scope or the launcher icon on.
+bool IsHotkeyRegistrationAllowed(Profile* profile) {
+  return !SupportsOsEntryPoints(profile) ||
+         base::FeatureList::IsEnabled(features::kGlicHotkeyLocalScope) ||
+         GlicLauncherConfiguration::IsLauncherIconEnabled();
 }
 
 // Whether `profile`'s panel toggle hotkey is scoped globally, i.e. registered
@@ -144,12 +151,25 @@ bool InstanceIndependentHotkeyManager::IsGlobalHotkeySupported() {
 #endif
 }
 
+// static
+ui::Accelerator InstanceIndependentHotkeyManager::GetActiveToggleHotkey(
+    Profile* profile) {
+  if (!IsHotkeyRegistrationAllowed(profile) ||
+      !GlicEnabling::IsEnabledAndConsentForProfile(profile)) {
+    return ui::Accelerator();
+  }
+#if !BUILDFLAG(IS_ANDROID)
+  if (IsPanelToggleHotkeyGlobal(profile)) {
+    GlicBackgroundModeManager* manager =
+        GlicBackgroundModeManager::GetInstance();
+    return manager ? manager->GetHotkeyToShow() : ui::Accelerator();
+  }
+#endif
+  return GlicLauncherConfiguration::GetToggleHotkey();
+}
+
 void InstanceIndependentHotkeyManager::UpdateHotkeyRegistration() {
-  const bool registration_allowed =
-      !SupportsOsEntryPoints(profile_) ||
-      base::FeatureList::IsEnabled(features::kGlicHotkeyLocalScope) ||
-      GlicLauncherConfiguration::IsLauncherIconEnabled();
-  if (registration_allowed &&
+  if (IsHotkeyRegistrationAllowed(profile_) &&
       GlicEnabling::IsEnabledAndConsentForProfile(profile_)) {
     if (!hotkey_manager_) {
       std::vector<LocalHotkeyManager::Command> supported_commands = {
@@ -200,26 +220,11 @@ void InstanceIndependentHotkeyManager::RequestCaptureRegion() {
     return;
   }
 
-  auto* controller =
-      SelectionOverlayController::FromTabWebContents(active_tab->GetContents());
-  if (!controller) {
-    return;
+  if (auto* controller = SelectionOverlayController::FromTabWebContents(
+          active_tab->GetContents())) {
+    controller->ShowAndPreselectText(
+        ::selection::EntryPoint::kKeyboardShortcut);
   }
-  if (auto* selection_observer = GlicSelectionObserver::From(active_tab)) {
-    if (std::optional<gfx::Rect> bounds =
-            selection_observer->GetCurrentSelectionBounds()) {
-      selection_observer->DismissUI(
-          GlicSelectionObserver::DismissReason::kActionTaken);
-      controller->ShowWithSelection(
-          selection_observer->GetSelectedFrame(), *bounds,
-          selection::InteractionOptions::New(
-              /*hide_handles=*/true, /*skip_intro_animation=*/true),
-          ::selection::EntryPoint::kKeyboardShortcut);
-      return;
-    }
-  }
-  controller->Show(/*options=*/nullptr,
-                   ::selection::EntryPoint::kKeyboardShortcut);
 }
 #endif
 

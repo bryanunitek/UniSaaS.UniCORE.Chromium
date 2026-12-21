@@ -120,9 +120,10 @@ class FormFiller {
     //
     // To avoid unexpectedly filling more specific user data during a refill
     // (e.g., filling only a country should not refill a street address), every
-    // type in `field_types_of_field` must belong to a `FieldTypeGroup` that was
-    // filled initially, and sensitive types may only be refilled if a
-    // qualifying sensitive type in that group was also filled initially.
+    // type in `field_types_of_field` must belong to a refillable
+    // `FieldTypeGroup` that was filled initially, and sensitive types may only
+    // be refilled if a qualifying sensitive type in that group was also filled
+    // initially.
     bool may_refill(const FieldTypeSet& field_types_of_field) const;
 
     // Returns the trigger reason for a refill, or `std::nullopt` if
@@ -153,8 +154,7 @@ class FormFiller {
       base::flat_map<FieldType, size_t>& type_count,
       const base::flat_set<FieldGlobalId>& blocked_fields,
       FillingProduct filling_product,
-      AutofillTriggerSource trigger_source,
-      AutocompleteUnrecognizedBehavior ac_unrecognized_behavior);
+      AutofillTriggerSource trigger_source);
 
   // Resets states that FormFiller holds and maintains, and cancels pending
   // `OnAfterFillForm()` tasks.

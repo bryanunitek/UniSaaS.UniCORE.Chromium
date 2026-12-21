@@ -96,8 +96,8 @@
 #import "ios/chrome/browser/crash_report/model/crash_loop_detection_util.h"
 #import "ios/chrome/browser/crash_report/model/crash_report_helper.h"
 #import "ios/chrome/browser/credential_provider/model/credential_provider_buildflags.h"
+#import "ios/chrome/browser/default_browser/default_status/model/default_browser_api_manager.h"
 #import "ios/chrome/browser/default_browser/install_attribution/model/install_attribution_helper.h"
-#import "ios/chrome/browser/default_browser/model/features.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/device_orientation/ui_bundled/scoped_force_portrait_orientation.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_app_agent.h"
@@ -111,7 +111,7 @@
 #import "ios/chrome/browser/metrics/model/incognito_usage_app_state_agent.h"
 #import "ios/chrome/browser/metrics/model/tab_usage_recorder_browser_agent.h"
 #import "ios/chrome/browser/metrics/model/window_configuration_recorder.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_feature.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_feature.h"
 #import "ios/chrome/browser/omaha/model/omaha_service.h"
 #import "ios/chrome/browser/passwords/model/password_manager_util_ios.h"
 #import "ios/chrome/browser/passwords/model/remote_actor/remote_actor_app_agent.h"
@@ -183,10 +183,6 @@
 #import "ios/chrome/browser/rlz/rlz_tracker_delegate_impl.h"  // nogncheck
 #endif
 
-#if !BUILDFLAG(IS_IOS_MACCATALYST)
-#import "ios/chrome/browser/default_browser/default_status/model/default_browser_api_manager.h"
-#endif  // !BUILDFLAG(IS_IOS_MACCATALYST)
-
 namespace {
 
 // Constants for deferring memory debugging tools startup.
@@ -251,10 +247,7 @@ void RegisterComponentsForUpdate() {
       GetApplicationContext()->GetComponentUpdateService();
   DCHECK(cus);
   RegisterOnDeviceHeadSuggestComponent(
-      cus, std::string(GetApplicationContext()
-                           ->GetApplicationLocaleStorage()
-                           ->GetTag()
-                           .tag_string()));
+      cus, GetApplicationContext()->GetApplicationLocaleStorage()->GetTag());
   RegisterSafetyTipsComponent(cus);
   RegisterOptimizationHintsComponent(cus);
   if (IsActorEnabled()) {
@@ -1547,12 +1540,10 @@ std::string GetProfileNameForChoice(ProfileChoice choice,
 }
 
 - (void)scheduleDefaultBrowserStatusCheck {
-#if !BUILDFLAG(IS_IOS_MACCATALYST)
   [_appState.deferredRunner enqueueBlockNamed:kDefaultBrowserStatusCheck
                                         block:^{
                                           TriggerDefaultStatusCheck();
                                         }];
-#endif  // !BUILDFLAG(IS_IOS_MACCATALYST)
 }
 
 - (void)scheduleLogInstallAttribution {

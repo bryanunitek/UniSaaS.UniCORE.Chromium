@@ -29,7 +29,6 @@
 #include "content/public/browser/initiator_navigation_state.h"
 #include "content/public/browser/preloading_data.h"
 #include "content/public/browser/render_process_host_observer.h"
-#include "third_party/blink/public/mojom/prerender/prerender.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -110,7 +109,6 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
       int process_id,
       int route_id,
       const GURL& url,
-      blink::mojom::PrerenderTriggerType trigger_type,
       const content::Referrer& referrer,
       const url::Origin& initiator_origin,
       scoped_refptr<content::InitiatorNavigationState>
@@ -152,7 +150,7 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
   GetAllNoStatePrefetchingContentsForTesting() const;
 
   // Checks whether |url| has been recently navigated to.
-  bool HasRecentlyBeenNavigatedTo(Origin origin, const GURL& url);
+  bool HasRecentlyBeenNavigatedTo(const GURL& url);
 
   // Returns a `base::DictValue` object containing the active pages being
   // prerendered, and a history of pages which were prerendered.
@@ -161,8 +159,9 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
   // Clears the data indicated by which bits of clear_flags are set.
   //
   // If the CLEAR_PRERENDER_CONTENTS bit is set, all active prerenders are
-  // cancelled and then deleted, and any WebContents queued for destruction are
-  // destroyed as well.
+  // cancelled and then deleted, any WebContents queued for destruction are
+  // destroyed, and the records of recent prefetches used to suppress
+  // duplicate prefetches are cleared.
   //
   // If the CLEAR_PRERENDER_HISTORY bit is set, the prerender history is
   // cleared, including any entries newly created by destroying them in
@@ -302,9 +301,6 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
   // Same as base::SysInfo::IsLowEndDevice(), overridden in tests.
   virtual bool IsLowEndDevice() const;
 
-  // Whether network prediction is enabled for prefetch origin, |origin|.
-  bool IsPredictionEnabled(Origin origin);
-
  private:
   friend class test_utils::PrerenderInProcessBrowserTest;
   friend class NoStatePrefetchContents;
@@ -355,7 +351,7 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
   // automatically be cancelled.
   void PostCleanupTask();
 
-  base::TimeTicks GetExpiryTimeForNewPrerender(Origin origin) const;
+  base::TimeTicks GetExpiryTimeForNewPrerender() const;
   base::TimeTicks GetExpiryTimeForNavigatedAwayPrerender() const;
 
   void DeleteOldEntries();
@@ -386,7 +382,7 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
   NoStatePrefetchDataVector::iterator FindIteratorForNoStatePrefetchContents(
       NoStatePrefetchContents* no_state_prefetch_contents);
 
-  bool DoesRateLimitAllowPrefetch(Origin origin) const;
+  bool DoesRateLimitAllowPrefetch() const;
 
   // Deletes old WebContents that have been replaced by prerendered ones.  This
   // is needed because they're replaced in a callback from the old WebContents,
@@ -425,8 +421,8 @@ class NoStatePrefetchManager : public content::RenderProcessHostObserver,
       Origin origin,
       FinalStatus final_status) const;
 
-  // May initiate a preconnect to |url_arg| based on |origin|.
-  void MaybePreconnect(Origin origin, const GURL& url_arg) const;
+  // May initiate a preconnect to |url_arg|.
+  void MaybePreconnect(const GURL& url_arg) const;
 
   // The configuration.
   NoStatePrefetchConfig config_;

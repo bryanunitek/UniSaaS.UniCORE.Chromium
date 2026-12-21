@@ -50,7 +50,6 @@
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
-#include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/url_constants.h"
 #include "net/http/http_cache.h"
@@ -61,7 +60,6 @@ using content::BrowserThread;
 using content::PreloadingAttempt;
 using content::PreloadingEligibility;
 using content::PreloadingFailureReason;
-using content::PreloadingHoldbackStatus;
 using content::PreloadingTriggeringOutcome;
 using content::RenderViewHost;
 using content::SessionStorageNamespaceHandle;
@@ -200,20 +198,11 @@ NoStatePrefetchManager::StartPrefetchingFromLinkRelPrerender(
     int process_id,
     int route_id,
     const GURL& url,
-    blink::mojom::PrerenderTriggerType trigger_type,
     const content::Referrer& referrer,
     const url::Origin& initiator_origin,
     scoped_refptr<content::InitiatorNavigationState> initiator_navigation_state,
     const gfx::Size& size) {
   Origin origin = ORIGIN_LINK_REL_PRERENDER_CROSSDOMAIN;
-  switch (trigger_type) {
-    case blink::mojom::PrerenderTriggerType::kLinkRelPrerender:
-      origin = ORIGIN_LINK_REL_PRERENDER_CROSSDOMAIN;
-      break;
-    case blink::mojom::PrerenderTriggerType::kLinkRelNext:
-      origin = ORIGIN_LINK_REL_NEXT;
-      break;
-  }
 
   SessionStorageNamespaceHandle* session_storage_namespace = nullptr;
   PreloadingAttempt* attempt = nullptr;
@@ -230,8 +219,7 @@ NoStatePrefetchManager::StartPrefetchingFromLinkRelPrerender(
     if (!source_web_contents) {
       return nullptr;
     }
-    if (origin == ORIGIN_LINK_REL_PRERENDER_CROSSDOMAIN &&
-        source_web_contents->GetVisibleURL().host() == url.host()) {
+    if (source_web_contents->GetVisibleURL().host() == url.host()) {
       origin = ORIGIN_LINK_REL_PRERENDER_SAMEDOMAIN;
     }
     // TODO(ajwong): This does not correctly handle storage for isolated apps.
@@ -349,8 +337,7 @@ NoStatePrefetchManager::GetAllNoStatePrefetchingContentsForTesting() const {
   return result;
 }
 
-bool NoStatePrefetchManager::HasRecentlyBeenNavigatedTo(Origin origin,
-                                                        const GURL& url) {
+bool NoStatePrefetchManager::HasRecentlyBeenNavigatedTo(const GURL& url) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
   CleanUpOldNavigations(&navigations_,
@@ -381,6 +368,10 @@ void NoStatePrefetchManager::ClearData(int clear_flags) {
   DCHECK_LT(clear_flags, CLEAR_MAX);
   if (clear_flags & CLEAR_PRERENDER_CONTENTS) {
     DestroyAllContents(FINAL_STATUS_CACHE_OR_HISTORY_CLEARED);
+    // `prefetches_` records recently prefetched URLs whose responses are
+    // assumed to still be in the HTTP cache, so clear it along with cached
+    // contents while leaving `prefetch_history_` intact.
+    prefetches_.clear();
   }
   // This has to be second, since destroying prerenders can add to the history.
   if (clear_flags & CLEAR_PRERENDER_HISTORY) {
@@ -477,25 +468,7 @@ bool NoStatePrefetchManager::IsLowEndDevice() const {
   return base::SysInfo::IsLowEndDevice();
 }
 
-bool NoStatePrefetchManager::IsPredictionEnabled(Origin origin) {
-  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-
-  // <link rel=prerender> and <link rel=next> origins ignore the network state
-  // and the privacy
-  // settings. Web developers should be able prefetch with all possible privacy
-  // settings. This would avoid web devs coming up with creative ways to
-  // prefetch in cases they are not allowed to do so.
-  if (origin == ORIGIN_LINK_REL_PRERENDER_SAMEDOMAIN ||
-      origin == ORIGIN_LINK_REL_PRERENDER_CROSSDOMAIN ||
-      origin == ORIGIN_LINK_REL_NEXT) {
-    return true;
-  }
-
-  return delegate_->IsNetworkPredictionPreferenceEnabled();
-}
-
-void NoStatePrefetchManager::MaybePreconnect(Origin origin,
-                                             const GURL& url_arg) const {
+void NoStatePrefetchManager::MaybePreconnect(const GURL& url_arg) const {
   delegate_->MaybePreconnect(url_arg);
 }
 
@@ -520,16 +493,6 @@ NoStatePrefetchManager::StartPrefetchingWithPreconnectFallback(
     return nullptr;
   }
 
-  // Disallow NSPing link-rel:next URLs.
-  // See https://bugs.chromium.org/p/chromium/issues/detail?id=1158209.
-  if (origin == ORIGIN_LINK_REL_NEXT) {
-    SkipNoStatePrefetchContentsAndMaybePreconnect(
-        url_arg, origin, FINAL_STATUS_LINK_REL_NEXT_NOT_ALLOWED);
-    SetPreloadingEligibility(attempt.get(),
-                             PreloadingEligibility::kLinkRelNext);
-    return nullptr;
-  }
-
   // Disallow prerendering on low end devices.
   if (IsLowEndDevice()) {
     SkipNoStatePrefetchContentsAndMaybePreconnect(url_arg, origin,
@@ -548,16 +511,13 @@ NoStatePrefetchManager::StartPrefetchingWithPreconnectFallback(
     return nullptr;
   }
 
-  if (!IsPredictionEnabled(origin)) {
-    FinalStatus final_status = FINAL_STATUS_PRERENDERING_DISABLED;
-    SkipNoStatePrefetchContentsAndMaybePreconnect(url, origin, final_status);
-    SetPreloadingEligibility(attempt.get(),
-                             PreloadingEligibility::kPreloadingDisabled);
-    return nullptr;
-  }
+  // <link rel=prerender> origins ignore the network state and the privacy
+  // settings. Web developers should be able to prefetch with all possible
+  // privacy settings. This would avoid web devs coming up with creative ways to
+  // prefetch in cases they are not allowed to do so.
 
   // Check if enough time has passed since the last prefetch.
-  if (!DoesRateLimitAllowPrefetch(origin)) {
+  if (!DoesRateLimitAllowPrefetch()) {
     // Cancel the prefetch. We could add it to the pending prefetch list but
     // this doesn't make sense as the next prefetch request will be triggered
     // by a navigation and is unlikely to be the same site.
@@ -572,14 +532,6 @@ NoStatePrefetchManager::StartPrefetchingWithPreconnectFallback(
   // NoStatePrefetch is now eligible to be triggered.
   SetPreloadingEligibility(attempt.get(), PreloadingEligibility::kEligible);
 
-  // In addition to the globally-controlled preloading config, check for the
-  // feature-specific holdback. We disable the feature if the user is in either
-  // of those holdbacks.
-  if (base::FeatureList::IsEnabled(features::kNoStatePrefetchHoldback)) {
-    if (attempt) {
-      attempt->SetHoldbackStatus(PreloadingHoldbackStatus::kHoldback);
-    }
-  }
   if (attempt && attempt->ShouldHoldback()) {
     SetPrefetchFinalStatusForUrl(url, FINAL_STATUS_PREFETCH_HOLDBACK);
     SkipNoStatePrefetchContentsAndMaybePreconnect(
@@ -646,7 +598,7 @@ NoStatePrefetchManager::StartPrefetchingWithPreconnectFallback(
       no_state_prefetch_contents.get();
   active_prefetches_.push_back(std::make_unique<NoStatePrefetchData>(
       this, std::move(no_state_prefetch_contents),
-      GetExpiryTimeForNewPrerender(origin)));
+      GetExpiryTimeForNewPrerender()));
   if (!no_state_prefetch_contents_ptr->Init()) {
     DCHECK(active_prefetches_.end() == FindIteratorForNoStatePrefetchContents(
                                            no_state_prefetch_contents_ptr));
@@ -729,8 +681,7 @@ void NoStatePrefetchManager::PostCleanupTask() {
                                 weak_factory_.GetWeakPtr()));
 }
 
-base::TimeTicks NoStatePrefetchManager::GetExpiryTimeForNewPrerender(
-    Origin origin) const {
+base::TimeTicks NoStatePrefetchManager::GetExpiryTimeForNewPrerender() const {
   return GetCurrentTimeTicks() + config_.time_to_live;
 }
 
@@ -826,13 +777,9 @@ NoStatePrefetchManager::FindIteratorForNoStatePrefetchContents(
   return active_prefetches_.end();
 }
 
-bool NoStatePrefetchManager::DoesRateLimitAllowPrefetch(Origin origin) const {
+bool NoStatePrefetchManager::DoesRateLimitAllowPrefetch() const {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
-  // Allow navigation predictor to manage its own rate limit.
-  if (origin == ORIGIN_NAVIGATION_PREDICTOR) {
-    return true;
-  }
   base::TimeDelta elapsed_time =
       GetCurrentTimeTicks() - last_prefetch_start_time_;
   if (!config_.rate_limit_enabled) {
@@ -963,14 +910,10 @@ void NoStatePrefetchManager::SkipNoStatePrefetchContentsAndMaybePreconnect(
   prefetch_history_->AddEntry(entry);
   histograms_->RecordFinalStatus(origin, final_status);
 
-  if (origin == ORIGIN_LINK_REL_NEXT) {
-    return;
-  }
-
   if (final_status == FINAL_STATUS_LOW_END_DEVICE ||
       final_status == FINAL_STATUS_DUPLICATE ||
       final_status == FINAL_STATUS_TOO_MANY_PROCESSES) {
-    MaybePreconnect(origin, url);
+    MaybePreconnect(url);
   }
 
   static_assert(

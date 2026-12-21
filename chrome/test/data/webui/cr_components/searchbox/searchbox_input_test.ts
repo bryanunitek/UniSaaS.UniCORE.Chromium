@@ -4,6 +4,7 @@
 
 import {adjustUrlEmphasisForEdit} from 'chrome://resources/cr_components/searchbox/searchbox_input.js';
 import type {SearchboxInputElement} from 'chrome://resources/cr_components/searchbox/searchbox_input.js';
+import {afterNextPaint} from 'chrome://resources/cr_components/searchbox/utils.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {KeywordType, UrlDeemphasisMode} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertNotEquals, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -326,6 +327,54 @@ suite('SearchboxInputTest', () => {
     input.blur();
     commit();
     assertEquals(1, updates.length);
+  });
+
+  // Text updates report the text from before the edit, without any inline
+  // autocompletion the edit replaced.
+  test('Reports previous text with text updates', async () => {
+    loadTimeData.overrideValues({reportMetrics: false});
+    input = await createInput();
+    let previousText: string|null = null;
+    input.addEventListener('searchbox-input-text-updated', (e: Event) => {
+      previousText =
+          (e as CustomEvent<{previousText: string}>).detail.previousText;
+    });
+
+    // Typing.
+    input.setInput({text: 'hel', inline: ''});
+    input.inputElement.value = 'help';
+    input.inputElement.dispatchEvent(new InputEvent('input'));
+    assertEquals('hel', previousText);
+
+    // Typing over inline autocompletion.
+    input.setInput({text: 'wor', inline: 'ld'});
+    previousText = null;
+    input.inputElement.dispatchEvent(
+        new KeyboardEvent('keydown', {key: 'l', cancelable: true}));
+    assertEquals('worl', input.lastInput().text);
+    assertEquals('wor', previousText);
+
+    // Committing a composition.
+    input.setInput({text: 'にほん', inline: ''});
+    previousText = null;
+    input.inputElement.dispatchEvent(
+        new CompositionEvent('compositionend', {data: 'にほん'}));
+    assertEquals('にほん', previousText);
+
+    // Cutting a URL match.
+    input.setInput({text: 'hello', inline: 'world.com'});
+    input.selectedMatch = createUrlMatch({
+      allowedToBeDefaultMatch: true,
+      inlineAutocompletion: 'world.com',
+    });
+    input.inputHasMatches = true;
+    input.setSelectionRange(0, input.inputElement.value.length);
+    previousText = null;
+    const cutEvent = createClipboardEvent('cut');
+    input.inputElement.dispatchEvent(cutEvent);
+    assertTrue(cutEvent.defaultPrevented);
+    assertEquals('', input.inputElement.value);
+    assertEquals('hello', previousText);
   });
 
   test('allows empty string placeholder without fallback', async () => {
@@ -1487,6 +1536,50 @@ suite('SearchboxInputTest', () => {
         window.getComputedStyle(input.inputElement, '::selection').color);
   });
 
+  // Blink paints the default composition underline in the input's text color,
+  // so the input must paint its own text while composing.
+  test('Input paints its own text while composing', async () => {
+    for (const multiLineEnabled of [false, true]) {
+      const message = `multiLineEnabled: ${multiLineEnabled}`;
+      input = await createInput({urlEmphasisEnabled: true, multiLineEnabled});
+      const textColor = 'rgb(1, 2, 3)';
+      input.style.setProperty('--color-omnibox-text', textColor);
+      input.setInput({text: 'https://example.com/', inline: ''});
+      await input.updateComplete;
+      const mirror = input.shadowRoot.querySelector<HTMLElement>('#mirror');
+      assertTrue(!!mirror);
+      function assertInputPaintsText(paintsText: boolean) {
+        assertEquals(
+            paintsText ? textColor : 'rgba(0, 0, 0, 0)',
+            window.getComputedStyle(input.inputElement).color, message);
+        assertEquals(
+            paintsText ? 'hidden' : 'visible',
+            window.getComputedStyle(mirror!).visibility, message);
+      }
+      assertInputPaintsText(false);
+
+      input.inputElement.dispatchEvent(
+          new CompositionEvent('compositionstart', {data: ''}));
+      await input.updateComplete;
+      assertInputPaintsText(true);
+
+      input.inputElement.dispatchEvent(
+          new CompositionEvent('compositionend', {data: 'に'}));
+      await input.updateComplete;
+      assertInputPaintsText(false);
+
+      // Setting the input's value drops the composition, without a
+      // 'compositionend' event.
+      input.inputElement.dispatchEvent(
+          new CompositionEvent('compositionstart', {data: ''}));
+      await input.updateComplete;
+      assertInputPaintsText(true);
+      input.setInput({text: 'https://example.org/', inline: ''});
+      await input.updateComplete;
+      assertInputPaintsText(false);
+    }
+  });
+
   test('Input background never covers the mirror element', async () => {
     for (const multiLineEnabled of [false, true]) {
       input = await createInput({urlEmphasisEnabled: true, multiLineEnabled});
@@ -1562,5 +1655,345 @@ suite('SearchboxInputTest', () => {
     input.setInput({text: '', inline: ''});
     await input.updateComplete;
     assertNotEquals('none', window.getComputedStyle(slot).display);
+  });
+
+  test('Scrolls to end when setInput sets long RTL text', async () => {
+    input = await createInput({urlEmphasisEnabled: true});
+    input.style.width = '200px';
+    await input.updateComplete;
+
+    const inputEl = input.inputElement;
+    const mirror = input.shadowRoot.querySelector<HTMLElement>('#mirror');
+    assertTrue(!!mirror);
+    const longRtl = 'مرحبا بالعالم '.repeat(25) + 'مرحبا chrome world 123';
+
+    // While unfocused, the input stays at its start, where the #mirror elides
+    // the text.
+    input.setInput({text: longRtl, inline: '', moveCursorToEnd: true});
+    await input.updateComplete;
+    assertEquals('rtl', getComputedStyle(inputEl).direction);
+    assertTrue(inputEl.scrollWidth > inputEl.clientWidth);
+    assertEquals(0, inputEl.scrollLeft);
+    assertEquals(0, mirror.scrollLeft);
+
+    // While focused, it scrolls to the caret at the end, on the left.
+    input.focus();
+    input.setInput({text: longRtl, inline: '', moveCursorToEnd: true});
+    await input.updateComplete;
+    assertTrue(inputEl.scrollLeft < 0);
+    assertTrue(
+        Math.abs(
+            inputEl.scrollLeft -
+            -(inputEl.scrollWidth - inputEl.clientWidth)) <= 1);
+    assertTrue(
+        Math.abs(
+            mirror.scrollLeft - -(mirror.scrollWidth - mirror.clientWidth)) <=
+        1);
+  });
+
+  test('Keeps caret in view when edit flips direction to RTL', async () => {
+    input = await createInput({urlEmphasisEnabled: true});
+    input.style.width = '200px';
+    await input.updateComplete;
+
+    const inputEl = input.inputElement;
+    const mirror = input.shadowRoot.querySelector<HTMLElement>('#mirror');
+    assertTrue(!!mirror);
+    const longRtl = 'مرحبا بالعالم '.repeat(25) + 'مرحبا chrome world 123';
+
+    // Inserting long RTL text into an empty focused input (where dir=""
+    // inherits LTR) flips the input's direction to RTL during the input event.
+    input.focus();
+    assertEquals('', inputEl.dir);
+    document.execCommand('insertText', false, longRtl);
+    await input.updateComplete;
+
+    assertEquals('auto', inputEl.dir);
+    assertEquals('rtl', getComputedStyle(inputEl).direction);
+    assertEquals(longRtl.length, inputEl.selectionStart);
+    assertEquals(longRtl.length, inputEl.selectionEnd);
+    assertTrue(inputEl.scrollWidth > inputEl.clientWidth);
+    assertTrue(inputEl.scrollLeft < 0);
+    assertTrue(
+        Math.abs(
+            inputEl.scrollLeft -
+            -(inputEl.scrollWidth - inputEl.clientWidth)) <= 1);
+    assertTrue(
+        Math.abs(
+            mirror.scrollLeft - -(mirror.scrollWidth - mirror.clientWidth)) <=
+        1);
+
+    // Replacing a focused selected URL (dir="ltr") with long RTL text also
+    // flips direction to RTL and must keep the caret at the end in view.
+    input.setInput({text: 'https://example.com', inline: ''});
+    input.urlEmphasis = {
+      textIsUrl: true,
+      deemphasisMode: UrlDeemphasisMode.kAllButHost,
+      schemeRange: {start: 0, end: 5},
+      hostRange: {start: 8, end: 19},
+      schemeStrikeThrough: false,
+      schemeDangerous: false,
+    };
+    await input.updateComplete;
+    assertEquals('ltr', inputEl.dir);
+    input.select();
+
+    document.execCommand('insertText', false, longRtl);
+    await input.updateComplete;
+
+    assertEquals('auto', inputEl.dir);
+    assertEquals('rtl', getComputedStyle(inputEl).direction);
+    assertEquals(longRtl.length, inputEl.selectionStart);
+    assertEquals(longRtl.length, inputEl.selectionEnd);
+    assertTrue(inputEl.scrollLeft < 0);
+    assertTrue(
+        Math.abs(
+            inputEl.scrollLeft -
+            -(inputEl.scrollWidth - inputEl.clientWidth)) <= 1);
+    assertTrue(
+        Math.abs(
+            mirror.scrollLeft - -(mirror.scrollWidth - mirror.clientWidth)) <=
+        1);
+
+    // Flipping direction while unfocused must not scroll away from the start
+    // (where the #mirror elides the overflowing end with an ellipsis).
+    input.blur();
+    inputEl.scrollLeft = 0;
+    input.urlEmphasis = {
+      textIsUrl: true,
+      deemphasisMode: UrlDeemphasisMode.kNothing,
+      schemeRange: {start: 0, end: 0},
+      hostRange: {start: 0, end: 0},
+      schemeStrikeThrough: false,
+      schemeDangerous: false,
+    };
+    await input.updateComplete;
+    assertEquals('ltr', getComputedStyle(inputEl).direction);
+    assertEquals(0, inputEl.scrollLeft);
+    assertEquals(0, mirror.scrollLeft);
+  });
+
+  test(
+      'Keeps caret in view when edit flips direction to LTR in RTL UI',
+      async () => {
+        input = await createInput({urlEmphasisEnabled: true});
+        input.dir = 'rtl';
+        input.style.width = '200px';
+        await input.updateComplete;
+
+        const inputEl = input.inputElement;
+        const mirror = input.shadowRoot.querySelector<HTMLElement>('#mirror');
+        assertTrue(!!mirror);
+        const longLtr = 'hello world '.repeat(30);
+
+        input.focus();
+        assertEquals('', inputEl.dir);
+        assertEquals('rtl', getComputedStyle(inputEl).direction);
+        document.execCommand('insertText', false, longLtr);
+        await input.updateComplete;
+
+        assertEquals('auto', inputEl.dir);
+        assertEquals('ltr', getComputedStyle(inputEl).direction);
+        assertEquals(longLtr.length, inputEl.selectionStart);
+        assertEquals(longLtr.length, inputEl.selectionEnd);
+        assertTrue(inputEl.scrollWidth > inputEl.clientWidth);
+        assertTrue(inputEl.scrollLeft > 0);
+        assertTrue(
+            Math.abs(
+                inputEl.scrollLeft -
+                (inputEl.scrollWidth - inputEl.clientWidth)) <= 1);
+        assertTrue(
+            Math.abs(
+                mirror.scrollLeft -
+                (mirror.scrollWidth - mirror.clientWidth)) <= 1);
+      });
+
+  test(
+      'Keeps caret in view when dir=auto flips LTR to RTL on insertText',
+      async () => {
+        input = await createInput({urlEmphasisEnabled: true});
+        input.style.width = '200px';
+        await input.updateComplete;
+
+        const inputEl = input.inputElement;
+        const mirror = input.shadowRoot.querySelector<HTMLElement>('#mirror');
+        assertTrue(!!mirror);
+        const longRtl = 'مرحبا بالعالم '.repeat(25) + 'مرحبا chrome world 123';
+
+        input.focus();
+        input.setInput({text: 'hello', inline: ''});
+        await input.updateComplete;
+        assertEquals('auto', inputEl.dir);
+        assertEquals('ltr', getComputedStyle(inputEl).direction);
+        input.select();
+
+        document.execCommand('insertText', false, longRtl);
+        await input.updateComplete;
+
+        assertEquals('auto', inputEl.dir);
+        assertEquals('rtl', getComputedStyle(inputEl).direction);
+        assertEquals(longRtl.length, inputEl.selectionStart);
+        assertEquals(longRtl.length, inputEl.selectionEnd);
+        assertTrue(inputEl.scrollLeft < 0);
+        assertTrue(
+            Math.abs(
+                inputEl.scrollLeft -
+                -(inputEl.scrollWidth - inputEl.clientWidth)) <= 1);
+        assertTrue(
+            Math.abs(
+                mirror.scrollLeft -
+                -(mirror.scrollWidth - mirror.clientWidth)) <= 1);
+      });
+
+  test('Each selection label is narrated by a new labeled option', async () => {
+    input = await createInput();
+    const inputElement = input.inputElement;
+    const listbox = input.$.selectionListbox;
+    const paintFinished = () => {
+      return new Promise<void>(resolve => afterNextPaint(resolve));
+    };
+    // Screen readers narrate a focus change onto the new option, and some
+    // narrate changes to the focused option's name too, so options must not
+    // change once added, except for replaced ones being unselected: a name
+    // change would be narrated on top of the focus change by some screen
+    // readers, and not at all by VoiceOver.
+    const optionMutations: MutationRecord[] = [];
+    const isReplacedOptionUnselected = (record: MutationRecord) => {
+      return record.attributeName === 'aria-selected' &&
+          (record.target as Element).getAttribute('aria-selected') === 'false';
+    };
+    const observer = new MutationObserver(records => {
+      optionMutations.push(...records.filter(record => {
+        return record.target !== listbox && !isReplacedOptionUnselected(record);
+      }));
+    });
+    observer.observe(listbox, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    // Nothing is notified on top of the focus change.
+    const notifications: string[] = [];
+    document.ariaNotify = (message: string) => {
+      notifications.push(message);
+    };
+    function assertActiveOption(label: string): Element {
+      const option = inputElement.ariaActiveDescendantElement;
+      assertTrue(!!option);
+      assertEquals(listbox, option.parentElement);
+      assertEquals('option', option.getAttribute('role'));
+      assertEquals('true', option.getAttribute('aria-selected'));
+      assertEquals('1', option.getAttribute('aria-posinset'));
+      assertEquals('1', option.getAttribute('aria-setsize'));
+      assertEquals(label, option.textContent);
+      assertFalse(listbox.hidden);
+      // It is the only selected option, even while replaced ones remain, so
+      // screen readers that follow the listbox's selection stay on it.
+      assertDeepEquals(
+          [option],
+          Array.from(listbox.querySelectorAll('[aria-selected=true]')));
+      for (const replaced of listbox.children) {
+        if (replaced !== option) {
+          assertEquals('false', replaced.getAttribute('aria-selected'));
+        }
+      }
+      return option;
+    }
+
+    try {
+      // The first selection moves screen readers onto an option holding its
+      // label, which braille and "read current item" present while it lasts.
+      input.setSelectionA11yLabel('cats, search suggestion, 2 of 10');
+      const first = assertActiveOption('cats, search suggestion, 2 of 10');
+
+      // A later selection, e.g. of a button, moves them onto a new option,
+      // rather than changing the focused option's name. The replaced option
+      // stays until after the next paint, so they don't see the option they
+      // are on disappear.
+      input.setSelectionA11yLabel('Switch to this tab');
+      const second = assertActiveOption('Switch to this tab');
+      assertNotEquals(first, second);
+      assertDeepEquals([first, second], Array.from(listbox.children));
+      await paintFinished();
+      assertDeepEquals([second], Array.from(listbox.children));
+
+      // The same label again is still a new option, so it is narrated again.
+      input.setSelectionA11yLabel('Switch to this tab');
+      const third = assertActiveOption('Switch to this tab');
+      assertNotEquals(second, third);
+
+      // Rapid selections leave only the last one's option.
+      input.setSelectionA11yLabel('one');
+      input.setSelectionA11yLabel('two');
+      const two = assertActiveOption('two');
+      await paintFinished();
+      assertDeepEquals([two], Array.from(listbox.children));
+
+      // Clearing the label returns screen readers to the input, silently.
+      input.setSelectionA11yLabel('');
+      assertEquals(null, inputElement.ariaActiveDescendantElement);
+      assertTrue(listbox.hidden);
+      assertEquals(0, listbox.children.length);
+
+      await microtasksFinished();
+      assertDeepEquals([], optionMutations);
+      assertDeepEquals([], notifications);
+    } finally {
+      observer.disconnect();
+      // Remove the stub of the native ariaNotify().
+      delete document.ariaNotify;
+    }
+  });
+
+  test(
+      'Replaced options stay until the paint after their replacement',
+      async () => {
+        input = await createInput();
+        const listbox = input.$.selectionListbox;
+        input.setSelectionA11yLabel('zero');
+        input.setSelectionA11yLabel('one');
+        const [zero, one] = Array.from(listbox.children);
+        assertTrue(!!zero);
+        assertTrue(!!one);
+
+        // The next selection comes after the frame that is to remove `zero`,
+        // but before the removal itself, as a quick key press may.
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        input.setSelectionA11yLabel('two');
+        const two = input.inputElement.ariaActiveDescendantElement;
+        assertTrue(!!two);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        // Only `zero` is removed: `one` stays until the paint that follows its
+        // own replacement, so screen readers don't see it disappear in the
+        // update that moves them off it.
+        assertDeepEquals([one, two], Array.from(listbox.children));
+
+        await new Promise<void>(resolve => afterNextPaint(resolve));
+        assertDeepEquals([two], Array.from(listbox.children));
+      });
+
+  test('Clearing the label with a removal pending', async () => {
+    input = await createInput();
+    const listbox = input.$.selectionListbox;
+    input.setSelectionA11yLabel('a');
+    input.setSelectionA11yLabel('b');
+    // Clearing removes every option right away, including the one whose
+    // removal is pending, and the next label starts afresh.
+    input.setSelectionA11yLabel('');
+    assertEquals(0, listbox.children.length);
+    assertTrue(listbox.hidden);
+    input.setSelectionA11yLabel('c');
+    const c = input.inputElement.ariaActiveDescendantElement;
+    assertTrue(!!c);
+    assertEquals('c', c.textContent);
+    assertEquals('true', c.getAttribute('aria-selected'));
+    assertFalse(listbox.hidden);
+
+    // The pending removal leaves the new option alone.
+    await new Promise<void>(resolve => afterNextPaint(resolve));
+    assertDeepEquals([c], Array.from(listbox.children));
+    assertEquals(c, input.inputElement.ariaActiveDescendantElement);
+    assertEquals('true', c.getAttribute('aria-selected'));
   });
 });

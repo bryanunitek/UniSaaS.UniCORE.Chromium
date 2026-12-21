@@ -16,6 +16,7 @@
 #import "base/functional/callback.h"
 #import "base/i18n/language_tag.h"
 #import "base/memory/ptr_util.h"
+#import "base/not_fatal_until.h"
 #import "base/notreached.h"
 #import "base/strings/string_util.h"
 #import "base/strings/sys_string_conversions.h"
@@ -59,6 +60,9 @@
 #import "components/personal_context/core/personal_context_eligibility_service.h"
 #import "components/personal_context/first_run/personal_context_first_run_service.h"
 #import "components/security_state/ios/security_state_utils.h"
+#import "components/signin/public/base/consent_level.h"
+#import "components/signin/public/identity_manager/account_info.h"
+#import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/subscription_eligibility/subscription_eligibility_service.h"
 #import "components/sync/service/sync_service.h"
 #import "components/translate/core/browser/translate_manager.h"
@@ -96,7 +100,6 @@
 #import "ios/chrome/browser/infobars/model/infobar_utils.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
-#import "ios/chrome/browser/intelligence/bwg/utils/gemini_availability.h"
 #import "ios/chrome/browser/metrics/model/google_groups_manager_factory.h"
 #import "ios/chrome/browser/metrics/model/ios_profile_metrics_service_factory.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
@@ -334,6 +337,11 @@ ChromeAutofillClientIOS::GetPersonalContextFirstRunService() {
   return IOSPersonalContextFirstRunServiceFactory::GetForProfile(profile_);
 }
 
+PersonalContextNoticeTracker*
+ChromeAutofillClientIOS::GetPersonalContextNoticeTracker() {
+  return &personal_context_notice_tracker_;
+}
+
 AutocompleteHistoryManager*
 ChromeAutofillClientIOS::GetAutocompleteHistoryManager() {
   return autocomplete_history_manager_;
@@ -490,14 +498,9 @@ const GURL& ChromeAutofillClientIOS::GetLastCommittedPrimaryMainFrameURL()
   return web_state()->GetLastCommittedURL();
 }
 
-url::Origin ChromeAutofillClientIOS::GetLastCommittedPrimaryMainFrameOrigin()
-    const {
-  return url::Origin::Create(GetLastCommittedPrimaryMainFrameURL());
-}
-
 security_state::SecurityLevel
 ChromeAutofillClientIOS::GetSecurityLevelForUmaHistograms() {
-  return security_state::GetSecurityLevelForWebState(web_state());
+  return security_state::GetCommittedSecurityLevelForWebState(web_state());
 }
 
 const translate::LanguageState* ChromeAutofillClientIOS::GetLanguageState() {
@@ -776,11 +779,6 @@ bool ChromeAutofillClientIOS::UsesPlatformAutofill() const {
   return false;
 }
 
-bool ChromeAutofillClientIOS::IsGlicEnabled() const {
-  return gemini::IsGeminiAvailable(gemini::EntryPoint::AtMemorySearch, profile_)
-      .enabled;
-}
-
 bool ChromeAutofillClientIOS::IsContextSecure() const {
   return consider_as_secure_for_testing_ ||
          IsContextSecureForWebState(web_state());
@@ -855,12 +853,16 @@ ChromeAutofillClientIOS::GetDeviceAuthAvailabilityChecker() const {
 }
 
 std::optional<std::u16string> ChromeAutofillClientIOS::GetUserEmail() {
-  AuthenticationService* authenticationService =
-      AuthenticationServiceFactory::GetForProfile(profile_);
-  DCHECK(authenticationService);
-  id<SystemIdentity> identity = authenticationService->GetPrimaryIdentity();
-  if (identity) {
-    return base::SysNSStringToUTF16(identity.userEmail);
+  signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile_);
+  CHECK(identity_manager, base::NotFatalUntil::M167);
+  if (!identity_manager) {
+    return std::nullopt;
+  }
+  CoreAccountInfo account_info =
+      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
+  if (!account_info.IsEmpty()) {
+    return base::UTF8ToUTF16(account_info.email);
   }
   return std::nullopt;
 }

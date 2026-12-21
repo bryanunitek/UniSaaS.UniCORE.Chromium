@@ -107,6 +107,7 @@
 #include "components/personal_context/core/mock_personal_context_eligibility_service.h"
 #include "components/personal_context/core/personal_context_prefs.h"
 #include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/pref_service.h"
 #include "components/strings/grit/components_strings.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -425,9 +426,18 @@ class TestExternalDelegate : public AutofillExternalDelegate {
     DidAcceptSuggestion(suggestion, metadata, form_id_, field_id_);
   }
 
+  bool HasActiveScreenReader() const override {
+    return has_active_screen_reader_;
+  }
+
+  void set_has_active_screen_reader(bool has_active_screen_reader) {
+    has_active_screen_reader_ = has_active_screen_reader;
+  }
+
  private:
   FormGlobalId form_id_;
   FieldGlobalId field_id_;
+  bool has_active_screen_reader_ = false;
 };
 
 class MockBrowserAutofillManager : public TestBrowserAutofillManager {
@@ -1864,6 +1874,115 @@ TEST_F(AutofillExternalDelegateTest,
           mojom::AutofillSuggestionAvailability::kAutocompleteAvailable));
 
   external_delegate().OnSuggestionsShown(suggestions, /*metadata=*/{});
+}
+
+// Tests that `kNoSuggestions` is not sent when no popup was ever shown (empty
+// suggestions, aborted show, or focus leaving the form).
+TEST_F(AutofillExternalDelegateTest,
+       AutofillSuggestionAvailability_NotSentWhenPopupNotShown) {
+  external_delegate().set_has_active_screen_reader(true);
+  IssueOnQuery();
+
+  EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability)
+      .Times(0);
+  OnSuggestionsReturned(queried_field(), {});
+  external_delegate().OnSuggestionsHidden(
+      SuggestionHidingReason::kNoFrameHasFocus);
+  autofill_manager().OnFocusOnNonFormField(AutofillManagerTestApi::pass_key());
+}
+
+// Tests that `kNoSuggestions` is sent once when a shown popup hides or focus
+// leaves the form, and that subsequent hides are no-ops.
+TEST_F(AutofillExternalDelegateTest,
+       AutofillSuggestionAvailability_ClearedOnceOnHideOrFocusLoss) {
+  using enum mojom::AutofillSuggestionAvailability;
+  external_delegate().set_has_active_screen_reader(true);
+  IssueOnQuery();
+  const FieldGlobalId field_id = queried_field().global_id();
+  const std::vector<Suggestion> suggestions = {
+      Suggestion(u"Address", SuggestionType::kAddressEntry)};
+
+  {
+    InSequence s;
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kAutofillAvailable));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kNoSuggestions));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kAutofillAvailable));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kNoSuggestions));
+  }
+
+  external_delegate().OnSuggestionsShown(suggestions, /*metadata=*/{});
+  external_delegate().OnSuggestionsHidden(SuggestionHidingReason::kUserAborted);
+  external_delegate().OnSuggestionsHidden(SuggestionHidingReason::kUserAborted);
+
+  external_delegate().OnSuggestionsShown(suggestions, /*metadata=*/{});
+  autofill_manager().OnFocusOnNonFormField(AutofillManagerTestApi::pass_key());
+  autofill_manager().OnFocusOnNonFormField(AutofillManagerTestApi::pass_key());
+}
+
+// Tests that updating an open popup to suggestions that don't announce
+// autofill or autocomplete availability (e.g. datalist) or to an empty list
+// clears the field's availability.
+TEST_F(AutofillExternalDelegateTest,
+       AutofillSuggestionAvailability_ClearedOnUnannouncedOrEmptyUpdate) {
+  using enum mojom::AutofillSuggestionAvailability;
+  IssueOnQuery();
+  const FieldGlobalId field_id = queried_field().global_id();
+  const std::vector<Suggestion> address = {
+      Suggestion(u"Address", SuggestionType::kAddressEntry)};
+  const std::vector<Suggestion> datalist = {
+      Suggestion(u"Datalist", SuggestionType::kDatalistEntry)};
+
+  {
+    InSequence s;
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kAutofillAvailable));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kNoSuggestions));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kAutofillAvailable));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       field_id, kNoSuggestions));
+  }
+
+  external_delegate().OnSuggestionsShown(address, /*metadata=*/{});
+  external_delegate().OnSuggestionsShown(datalist, /*metadata=*/{});
+  external_delegate().OnSuggestionsShown({}, /*metadata=*/{});
+  external_delegate().OnSuggestionsShown(address, /*metadata=*/{});
+  external_delegate().OnSuggestionsShown({}, /*metadata=*/{});
+}
+
+// Tests that when a recycled popup switches directly to a new field without
+// hiding in between, the previous field's availability is cleared first.
+TEST_F(AutofillExternalDelegateTest,
+       AutofillSuggestionAvailability_RecycledPopupClearsPreviousField) {
+  using enum mojom::AutofillSuggestionAvailability;
+  const std::vector<Suggestion> suggestions = {
+      Suggestion(u"Address", SuggestionType::kAddressEntry)};
+
+  IssueOnQuery();
+  const FieldGlobalId first_field = queried_field().global_id();
+  EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                     first_field, kAutofillAvailable));
+  external_delegate().OnSuggestionsShown(suggestions, /*metadata=*/{});
+
+  IssueOnQuery();
+  const FieldGlobalId second_field = queried_field().global_id();
+  ASSERT_NE(first_field, second_field);
+  {
+    InSequence s;
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       first_field, kNoSuggestions));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       second_field, kAutofillAvailable));
+    EXPECT_CALL(autofill_driver(), RendererShouldSetSuggestionAvailability(
+                                       second_field, kNoSuggestions));
+  }
+  external_delegate().OnSuggestionsShown(suggestions, /*metadata=*/{});
+  external_delegate().OnSuggestionsHidden(SuggestionHidingReason::kUserAborted);
 }
 
 // Test that an accepted autofill suggestion will fill the form.
@@ -5036,9 +5155,10 @@ TEST_F(AutofillExternalDelegateTest, OnSuggestionsShown_PersonalContextNotice) {
   IssueOnQuery();
   ON_CALL(autofill_client(), GetSessionIdForCurrentAutofillSuggestions)
       .WillByDefault(Return(AutofillClient::SuggestionUiSessionId(1)));
-  EXPECT_EQ(autofill_client()
-                .GetPersonalContextFirstRunService()
-                ->ambient_autofill_notice_impressions(),
+  PrefService* prefs = autofill_client().GetPrefs();
+  EXPECT_EQ(prefs->GetInteger(
+                personal_context::prefs::
+                    kPersonalContextAmbientAutofillNoticeImpressionCount),
             0);
 
   external_delegate().OnSuggestionsShown(
@@ -5046,9 +5166,9 @@ TEST_F(AutofillExternalDelegateTest, OnSuggestionsShown_PersonalContextNotice) {
           Suggestion(SuggestionType::kPersonalContextNotice)},
       /*metadata=*/{});
 
-  EXPECT_EQ(autofill_client()
-                .GetPersonalContextFirstRunService()
-                ->ambient_autofill_notice_impressions(),
+  EXPECT_EQ(prefs->GetInteger(
+                personal_context::prefs::
+                    kPersonalContextAmbientAutofillNoticeImpressionCount),
             1);
 
   // Showing suggestions again in the same session should not increment.
@@ -5057,9 +5177,9 @@ TEST_F(AutofillExternalDelegateTest, OnSuggestionsShown_PersonalContextNotice) {
           Suggestion(SuggestionType::kPersonalContextNotice)},
       /*metadata=*/{});
 
-  EXPECT_EQ(autofill_client()
-                .GetPersonalContextFirstRunService()
-                ->ambient_autofill_notice_impressions(),
+  EXPECT_EQ(prefs->GetInteger(
+                personal_context::prefs::
+                    kPersonalContextAmbientAutofillNoticeImpressionCount),
             1);
 
   // Hiding and showing again should increment if we generate a new session ID.
@@ -5071,23 +5191,24 @@ TEST_F(AutofillExternalDelegateTest, OnSuggestionsShown_PersonalContextNotice) {
           Suggestion(SuggestionType::kPersonalContextNotice)},
       /*metadata=*/{});
 
-  EXPECT_EQ(autofill_client()
-                .GetPersonalContextFirstRunService()
-                ->ambient_autofill_notice_impressions(),
+  EXPECT_EQ(prefs->GetInteger(
+                personal_context::prefs::
+                    kPersonalContextAmbientAutofillNoticeImpressionCount),
             2);
 }
 
 // Tests that the personal context notice is removed and the pref is updated for
 // ambient autofill.
 TEST_F(AutofillExternalDelegateTest, RemoveSuggestion_PersonalContextNotice) {
-  EXPECT_FALSE(autofill_client()
-                   .GetPersonalContextFirstRunService()
-                   ->is_ambient_autofill_notice_acknowledged());
+  PrefService* prefs = autofill_client().GetPrefs();
+  EXPECT_TRUE(prefs->GetBoolean(
+      personal_context::prefs::
+          kPersonalContextAmbientAutofillNoticeShouldBeShown));
   EXPECT_TRUE(external_delegate().RemoveSuggestion(
       Suggestion(SuggestionType::kPersonalContextNotice)));
-  EXPECT_TRUE(autofill_client()
-                  .GetPersonalContextFirstRunService()
-                  ->is_ambient_autofill_notice_acknowledged());
+  EXPECT_FALSE(prefs->GetBoolean(
+      personal_context::prefs::
+          kPersonalContextAmbientAutofillNoticeShouldBeShown));
 }
 
 TEST_F(AutofillExternalDelegateTest,

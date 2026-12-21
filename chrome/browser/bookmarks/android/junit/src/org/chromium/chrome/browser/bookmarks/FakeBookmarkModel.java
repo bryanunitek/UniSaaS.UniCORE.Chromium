@@ -84,7 +84,7 @@ public class FakeBookmarkModel extends BookmarkModel {
 
     private static Profile createMockProfile() {
         Profile profile = Mockito.mock(Profile.class);
-        Mockito.when(profile.getOriginalProfile()).thenReturn(profile);
+        Mockito.lenient().when(profile.getOriginalProfile()).thenReturn(profile);
         UserPrefs.setPrefServiceForTesting(profile, PrefService.createForTesting());
         return profile;
     }
@@ -532,12 +532,6 @@ public class FakeBookmarkModel extends BookmarkModel {
             return areAccountBookmarkFoldersActive(nativeBookmarkBridge)
                     ? mAccountMobileFolderId
                     : mMobileFolderId;
-        }
-
-        @Override
-        public void getAllFoldersWithDepths(
-                long nativeBookmarkBridge, List<BookmarkId> folderList, List<Integer> depthList) {
-            assert false : "Not implemented!";
         }
 
         @Override

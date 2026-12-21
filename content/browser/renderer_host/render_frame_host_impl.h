@@ -154,7 +154,7 @@
 #include "third_party/blink/public/mojom/blob/file_backed_blob_factory.mojom-forward.h"
 #include "third_party/blink/public/mojom/broadcastchannel/broadcast_channel.mojom.h"
 #include "third_party/blink/public/mojom/buckets/bucket_manager_host.mojom.h"
-#include "third_party/blink/public/mojom/content_extraction/script_tools.mojom-forward.h"
+#include "third_party/blink/public/mojom/content_extraction/model_context.mojom-forward.h"
 #include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
 #include "third_party/blink/public/mojom/feature_observer/feature_observer.mojom-forward.h"
 #include "third_party/blink/public/mojom/file_system_access/file_system_access_manager.mojom-forward.h"
@@ -231,6 +231,10 @@
 #if BUILDFLAG(ENABLE_MEDIA_REMOTING)
 #include "media/mojo/mojom/remoting.mojom-forward.h"
 #endif
+
+namespace base {
+class ScopedClosureRunner;
+}  // namespace base
 
 namespace blink {
 class AssociatedInterfaceRegistry;
@@ -390,6 +394,18 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   static RenderFrameHostImpl* FromID(GlobalRenderFrameHostId id);
   static RenderFrameHostImpl* FromID(ChildProcessId process_id, int routing_id);
+
+  // Returns true if the browser created `devtools_frame_token` as the DevTools
+  // token of a frame. This is true if a RenderFrameHostImpl has the token. It
+  // is also true if a renderer got the token for a child frame that it did not
+  // create yet (see RenderProcessHostImpl::TakeStoredDataForFrameToken()).
+  //
+  // The DevTools token of a frame is the ID of the DevTools agent host of the
+  // frame, but the browser creates that agent host only when DevTools needs
+  // it. DevTools uses this function to reject an ID from a renderer that is
+  // equal to the ID that the agent host of a frame can get later.
+  static bool IsDevToolsFrameTokenAllocated(
+      const base::UnguessableToken& devtools_frame_token);
   // Returns the `RenderFrameHostImpl` with the given `blink::LocalFrameToken`,
   // or `nullptr` if no such `RenderFrameHostImpl` exists.
   //
@@ -742,8 +758,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Returns the current WebPreferences for the WebContents associated with this
   // RenderFrameHost. Will create one if it does not exist (and update all the
-  // renderers with the newly computed value).
-  blink::web_pref::WebPreferences GetOrCreateWebPreferences();
+  // renderers with the newly computed value). The returned reference aliases
+  // the WebContentsImpl's cached WebPreferences and is invalidated if
+  // preferences are replaced or recomputed (e.g., via SetWebPreferences() or
+  // OnWebPreferencesChanged()).
+  const blink::web_pref::WebPreferences& GetOrCreateWebPreferences();
 
   // IPC::Listener
   void OnAssociatedInterfaceRequest(
@@ -865,6 +884,27 @@ class CONTENT_EXPORT RenderFrameHostImpl
     return MediaStreamType::kPlayingAudibleAudioStream;
 #endif
   }
+
+  // Ensures that this frame's outermost primary `FrameTree` is no longer
+  // treated as an unmodified blank tab. Call this from browser-side handlers of
+  // IPCs or signals (e.g., popup widgets, JavaScript/beforeunload dialogs,
+  // permission requests, audio/media streams) that an honest renderer should
+  // not trigger without first modifying the initial empty document (and
+  // therefore sending `DidAccessInitialMainDocument()`).
+  //
+  // This prevents Omnibox spoofs when a newly opened window/tab shows a
+  // renderer-initiated pending URL above an initial empty document and a
+  // compromised renderer suppresses `DidAccessInitialMainDocument()`.
+  //
+  // Note: This marks the initial document as accessed (clearing the pending
+  // Omnibox URL) without rejecting the request or terminating the renderer,
+  // because there are known non-malicious cases where
+  // `DidAccessInitialMainDocument()` is not sent before content is modified or
+  // painted (see https://crbug.com/594465366).
+  //
+  // See also https://crbug.com/40055319, https://crbug.com/563435067, and
+  // https://crbug.com/590266577.
+  void EnsureNotUnmodifiedBlankTab();
 
   // Called when this frame has added a child. This is a continuation of an IPC
   // that was partially handled on the IO thread (to allocate |new_routing_id|,
@@ -1607,6 +1647,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void BindInputInjectorReceiver(
       mojo::PendingReceiver<mojom::InputInjector> receiver);
 
+  // Binds blink.mojom.DigitalIdentityRequest for the current document.
+  // Terminates the renderer process with a bad message if invoked from a PDF
+  // SiteInstance or process.
   void BindDigitalIdentityRequestReceiver(
       mojo::PendingReceiver<blink::mojom::DigitalIdentityRequest> receiver);
 
@@ -1695,7 +1738,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHost() override;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaRenderFrameHost() override;
   service_manager::InterfaceProvider* GetJavaInterfaces() override;
 #endif
 
@@ -2261,9 +2304,12 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
   // This function mimics DidCommitProvisionalLoad for page activation
-  // (back-forward cache restore or prerender activation).
-  void DidCommitPageActivation(NavigationRequest* committing_navigation_request,
-                               mojom::DidCommitProvisionalLoadParamsPtr params);
+  // (back-forward cache restore or prerender activation). Returns false if the
+  // commit was rejected or `this` was deleted. The caller is responsible for
+  // discarding a rejected page.
+  [[nodiscard]] bool DidCommitPageActivation(
+      NavigationRequest* committing_navigation_request,
+      mojom::DidCommitProvisionalLoadParamsPtr params);
 
   // Utility function used to validate potentially harmful parameters sent by
   // the renderer during the commit notification (or synthesized for a page
@@ -2281,6 +2327,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
   bool has_committed_any_navigation() const {
     return has_committed_any_navigation_;
   }
+
+  // See member declaration for details.
+  bool is_initial_webui() const { return is_initial_webui_; }
 
   // Whether the document in this frame currently has a navigate event handler
   // registered.
@@ -2461,7 +2510,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void TextSelectionChanged(const std::u16string& text,
                             uint32_t offset,
                             const gfx::Range& range,
-                            bool has_selection) override;
+                            bool has_selection,
+                            bool set_by_script) override;
   void ShowPopupMenu(
       mojo::PendingRemote<blink::mojom::PopupMenuClient> popup_client,
       const gfx::Rect& bounds,
@@ -2821,6 +2871,11 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // For worker script fetches/updates or fetches within workers.
   network::mojom::ClientSecurityStatePtr BuildClientSecurityStateForWorkers()
       const;
+  // For navigational preloading fetches initiated by this document, e.g.
+  // Speculation Rules prefetch. See
+  // `LocalNetworkAccessRequestContext::kNavigationalPreloading`.
+  network::mojom::ClientSecurityStatePtr
+  BuildClientSecurityStateForNavigationalPreloading() const;
 
   void OnDidRunInsecureContent(
       const GURL& target_url,
@@ -3040,12 +3095,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // should migrate to another way of getting this information such as having a
   // caller pass it or through `owner_`.
   bool is_initial_empty_document() const;
-
-  enum class FencedFrameStatus {
-    kNotNestedInFencedFrame,
-    kFencedFrameRoot,
-    kIframeNestedWithinFencedFrame
-  };
 
   // See comment on the member declaration.
   const base::UnguessableToken& devtools_frame_token() const {
@@ -3276,8 +3325,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
       LifecycleStateImpl lifecycle_state,
       scoped_refptr<BrowsingContextState> browsing_context_state,
       blink::FrameOwnerElementType frame_owner_element_type,
-      RenderFrameHostImpl* parent,
-      FencedFrameStatus fenced_frame_status);
+      RenderFrameHostImpl* parent);
 
   // The SendCommit* functions below are wrappers for commit calls
   // made to mojom::NavigationClient.
@@ -4152,9 +4200,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
                            JavaScriptDialogCallback callback);
 
   // Callback function used to handle the dialog being closed. It will reset
-  // the state in the associated RenderFrameHostImpl and call the associated
-  // callback when done.
-  void JavaScriptDialogClosed(JavaScriptDialogCallback response_callback,
+  // `process_block` and call `response_callback` when done.
+  void JavaScriptDialogClosed(base::ScopedClosureRunner process_block,
+                              JavaScriptDialogCallback response_callback,
                               bool success,
                               const std::u16string& user_input);
 
@@ -4955,6 +5003,16 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // whereas this field is updated at CommitNavigation() time.
   bool has_committed_any_navigation_ = false;
 
+  // Set to true at `CommitNavigation()` time once this RenderFrameHost commits
+  // an initial WebUI navigation (mirroring
+  // `RenderFrameImpl::is_initial_webui_`). Once set, this RenderFrameHost must
+  // not be reused to commit a non-initial-WebUI document. Unlike
+  // `has_committed_any_navigation_` above and
+  // `RenderFrameImpl::is_initial_webui_`, this survives renderer crashes so
+  // reloading a crashed initial WebUI frame remains an initial WebUI
+  // navigation.
+  bool is_initial_webui_ = false;
+
   // True if the RenderFrameHost should be replaced because the renderer process
   // has crashed.
   // TODO(crbug.com/40228869): After crrev.com/c/5321191 lands, we can commbine
@@ -5441,11 +5499,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // CodeCacheHost processes requests to fetch / write generated code for
   // JavaScript / WebAssembly resources.
   CodeCacheHostImpl::ReceiverSet code_cache_host_receivers_;
-
-  // This indicates whether `this` is not nested in a fenced frame, or `this` is
-  // associated with a fenced frame root, or `this` is associated with an iframe
-  // nested within a fenced frame.
-  const FencedFrameStatus fenced_frame_status_;
 
   // Manages a transient affordance for this frame or subframes to open a popup.
   TransientAllowPopup transient_allow_popup_;

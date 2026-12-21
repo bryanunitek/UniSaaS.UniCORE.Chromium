@@ -112,7 +112,6 @@ constexpr bool SupportsRefills(FillingProduct filling_product) {
     case FillingProduct::kMerchantPromoCode:
     case FillingProduct::kIdentityCredential:
     case FillingProduct::kOneTimePassword:
-    case FillingProduct::kAtMemory:
     case FillingProduct::kPasskey:
     case FillingProduct::kPassword:
     case FillingProduct::kDataList:
@@ -123,8 +122,8 @@ constexpr bool SupportsRefills(FillingProduct filling_product) {
 }
 
 // Returns the `FieldType`s of which at least one must have been filled
-// initially to permit refilling `field_type`, or an empty set if any type in
-// `GroupTypeOfFieldType(field_type)` is sufficient.
+// initially to permit refilling `field_type`, or an empty set if `field_type`
+// must never be refilled.
 //
 // Refills handle forms that dynamically reveal or re-render fields after an
 // initial fill (e.g., a country selector revealing city/state, or a credit card
@@ -141,22 +140,28 @@ constexpr bool SupportsRefills(FillingProduct filling_product) {
 //   initially.
 // - Non-sensitive credit card fields (name, expiration date, card type) may be
 //   refilled whenever any credit card field was filled initially.
+//
+// Groups whose `FillingProduct` does not support refills (e.g.,
+// `FieldTypeGroup::kAutofillAi`, `FieldTypeGroup::kIban`,
+// `FieldTypeGroup::kPasswordField`, `FieldTypeGroup::kOneTimePassword`) are
+// never refillable.
 constexpr FieldTypeSet GetRequiredInitialTypesForRefill(FieldType field_type) {
+  const FieldTypeGroup group = GroupTypeOfFieldType(field_type);
   // Returns which fields must have been filled in order to fill `field_type` in
   // a refill (just like `GetRequiredInitialTypesForRefill`). But to improve
   // readability, we express the set of `sensitive` fields for a group as the
   // complement to the `non_sensitive` fields: All field types associated with
   // `group` are considered sensitive unless they are listed in `non_sensitive`.
-  auto required_if_sensitive = [field_type](FieldTypeGroup group,
-                                            FieldTypeSet non_sensitive) {
-    FieldTypeSet sensitive = FieldTypesOfGroup(group);
+  auto required_if_sensitive = [&](FieldTypeSet non_sensitive) {
+    const FieldTypeSet all_types = FieldTypesOfGroup(group);
+    FieldTypeSet sensitive = all_types;
     sensitive.erase_all(non_sensitive);
     // If a sensitive field needs to be filled in the refill, at least one
     // sensitive field of the same field type group must have been filled in the
-    // original fill.
-    return sensitive.contains(field_type) ? sensitive : FieldTypeSet{};
+    // original fill; otherwise any field of the group is sufficient.
+    return sensitive.contains(field_type) ? sensitive : all_types;
   };
-  switch (GroupTypeOfFieldType(field_type)) {
+  switch (group) {
     case FieldTypeGroup::kCreditCard:
       if (field_type == CREDIT_CARD_NUMBER) {
         return {CREDIT_CARD_NUMBER};
@@ -164,7 +169,7 @@ constexpr FieldTypeSet GetRequiredInitialTypesForRefill(FieldType field_type) {
       if (field_type == CREDIT_CARD_VERIFICATION_CODE) {
         return {CREDIT_CARD_NUMBER, CREDIT_CARD_VERIFICATION_CODE};
       }
-      return {};
+      return FieldTypesOfGroup(FieldTypeGroup::kCreditCard);
     case FieldTypeGroup::kStandaloneCvcField:
       // `CREDIT_CARD_STANDALONE_VERIFICATION_CODE` is the sole type in this
       // group, so group membership already requires it to have been filled
@@ -176,8 +181,7 @@ constexpr FieldTypeSet GetRequiredInitialTypesForRefill(FieldType field_type) {
       constexpr FieldTypeSet kNonSensitiveAddressTypes = {
           ADDRESS_HOME_COUNTRY, ADDRESS_HOME_STATE, ADDRESS_HOME_ADMIN_LEVEL2,
           ADDRESS_HOME_CITY};
-      return required_if_sensitive(FieldTypeGroup::kAddress,
-                                   kNonSensitiveAddressTypes);
+      return required_if_sensitive(kNonSensitiveAddressTypes);
     }
     case FieldTypeGroup::kPhone: {
       // Country/area codes and extensions are non-sensitive; subscriber/local
@@ -185,8 +189,7 @@ constexpr FieldTypeSet GetRequiredInitialTypesForRefill(FieldType field_type) {
       constexpr FieldTypeSet kNonSensitivePhoneTypes = {
           PHONE_HOME_COUNTRY_CODE, PHONE_HOME_CITY_CODE,
           PHONE_HOME_CITY_CODE_WITH_TRUNK_PREFIX, PHONE_HOME_EXTENSION};
-      return required_if_sensitive(FieldTypeGroup::kPhone,
-                                   kNonSensitivePhoneTypes);
+      return required_if_sensitive(kNonSensitivePhoneTypes);
     }
     case FieldTypeGroup::kName: {
       // First name, initials, prefixes/suffixes, and conjunctions are
@@ -195,11 +198,11 @@ constexpr FieldTypeSet GetRequiredInitialTypesForRefill(FieldType field_type) {
           NAME_HONORIFIC_PREFIX, NAME_SUFFIX,
           NAME_MIDDLE_INITIAL,   NAME_FIRST,
           NAME_LAST_CONJUNCTION, ALTERNATIVE_GIVEN_NAME};
-      return required_if_sensitive(FieldTypeGroup::kName,
-                                   kNonSensitiveNameTypes);
+      return required_if_sensitive(kNonSensitiveNameTypes);
     }
     case FieldTypeGroup::kEmail:
     case FieldTypeGroup::kCompany:
+      return FieldTypesOfGroup(group);
     case FieldTypeGroup::kNoGroup:
     case FieldTypeGroup::kPasswordField:
     case FieldTypeGroup::kTransaction:
@@ -623,31 +626,20 @@ bool FormFiller::RefillOptions::may_refill(
   if (field_types_of_field.empty()) {
     return false;
   }
-  const FieldTypeGroupSet originally_filled_groups(*originally_filled_,
-                                                   &GroupTypeOfFieldType);
 
   // A field can hold multiple types (e.g., from both address and payments
   // predictions); every type must satisfy its group's refill rule.
   return std::ranges::all_of(field_types_of_field, [&](FieldType field_type) {
-    const FieldTypeGroup group = GroupTypeOfFieldType(field_type);
-    // A field cannot be refilled if no field of its group has been filled in
-    // the original filling. This ensures that no new entity types are filled in
-    // the refill.
-    if (!originally_filled_groups.contains(group)) {
-      return false;
-    }
     // TODO(crbug.com/41482260): Temporary kill switch to disable the filtering
-    // of non-credit card fields.
-    if (group != FieldTypeGroup::kCreditCard &&
-        group != FieldTypeGroup::kStandaloneCvcField &&
+    // of address, phone, and name fields.
+    if (IsAddressType(field_type) &&
         !base::FeatureList::IsEnabled(
             features::kAutofillRestrictRefillFieldTypes)) {
-      return true;
+      return originally_filled_->contains_any(
+          FieldTypesOfGroup(GroupTypeOfFieldType(field_type)));
     }
-    const FieldTypeSet required_initial_types =
-        GetRequiredInitialTypesForRefill(field_type);
-    return required_initial_types.empty() ||
-           originally_filled_->contains_any(required_initial_types);
+    return originally_filled_->contains_any(
+        GetRequiredInitialTypesForRefill(field_type));
   });
 }
 
@@ -658,8 +650,7 @@ DenseSet<FieldFillingSkipReason> FormFiller::GetFillingSkipReasonsForField(
     base::flat_map<FieldType, size_t>& type_count,
     const base::flat_set<FieldGlobalId>& blocked_fields,
     FillingProduct filling_product,
-    AutofillTriggerSource trigger_source,
-    AutocompleteUnrecognizedBehavior ac_unrecognized_behavior) {
+    AutofillTriggerSource trigger_source) {
   DenseSet<FieldFillingSkipReason> skip_reasons;
   const bool is_trigger_field = field.global_id() == trigger_field.global_id();
 
@@ -686,8 +677,7 @@ DenseSet<FieldFillingSkipReason> FormFiller::GetFillingSkipReasonsForField(
   // An address fields with unrecognized autocomplete attribute is only filled
   // when it is the field triggering the filling operation.
   add_if(
-      !is_trigger_field && field.ShouldSuppressSuggestionsAndFillingByDefault(
-                               ac_unrecognized_behavior),
+      !is_trigger_field && field.ShouldSuppressSuggestionsAndFillingByDefault(),
       FieldFillingSkipReason::kUnrecognizedAutocompleteAttribute);
 
   // Don't fill unfocusable fields, with the exception of native <select>
@@ -808,9 +798,9 @@ FormFiller::GetFieldFillingSkipReasons(
     // Log events when the fields on the form are filled by autofill
     // suggestion.
     DenseSet<FieldFillingSkipReason> field_skip_reasons =
-        GetFillingSkipReasonsForField(
-            *field, trigger_field, refill_options, type_count, blocked_fields,
-            filling_product, trigger_source, GetAcUnrecognizedBehavior(client));
+        GetFillingSkipReasonsForField(*field, trigger_field, refill_options,
+                                      type_count, blocked_fields,
+                                      filling_product, trigger_source);
 
     // Usually, `skip_reasons[field_id].empty()` before executing the line
     // below. It may not be the case though because FieldGlobalIds may not be
@@ -993,7 +983,8 @@ void FormFiller::FillOrPreviewField(mojom::ActionPersistence action_persistence,
                                     std::optional<FieldType> field_type_used) {
   CHECK(!field || field->global_id() == field_id);
   if ((filling_product == FillingProduct::kCreditCard ||
-       filling_product == FillingProduct::kIban) &&
+       filling_product == FillingProduct::kIban ||
+       filling_product == FillingProduct::kOneTimePassword) &&
       !manager_->client().IsContextSecure()) {
     return;
   }
@@ -1031,8 +1022,9 @@ void FormFiller::FillOrPreviewForm(
     FillId fill_id,
     const std::map<FieldGlobalId, FillingValueAndType>& forced_fill_values,
     RefillOptions refill_options) {
-  if (filling_product == FillingProduct::kCreditCard &&
-      trigger_source != AutofillTriggerSource::kDevtools &&
+  if (((filling_product == FillingProduct::kCreditCard &&
+        trigger_source != AutofillTriggerSource::kDevtools) ||
+       filling_product == FillingProduct::kOneTimePassword) &&
       !manager_->client().IsContextSecure()) {
     return;
   }
@@ -1662,11 +1654,31 @@ FormFiller::GetFieldFillingData(
             return FillingValueAndType(value, field_type);
           },
           [&](const OtpFillData* otp_fill_data) {
-            auto it = otp_fill_data->find(field.global_id());
-            const std::u16string& value =
-                it == otp_fill_data->end() ? u"" : it->second;
-            return FillingValueAndType(value,
-                                       field.Type().GetPasswordManagerType());
+            const std::u16string* value =
+                base::FindOrNull(*otp_fill_data, field.global_id());
+            if (!value) {
+              return FillingValueAndType(u"",
+                                         field.Type().GetPasswordManagerType());
+            }
+            switch (action_persistence) {
+              case mojom::ActionPersistence::kFill:
+                return FillingValueAndType(
+                    *value, field.Type().GetPasswordManagerType());
+              case mojom::ActionPersistence::kPreview:
+                // Mask OTP characters during preview so raw tokens are not
+                // sent to the renderer before user acceptance. Preserve
+                // character length so split multi-field OTP inputs show one
+                // dot per box (unlike fixed-length `GetObfuscatedValue()`),
+                // and return empty for select elements so they are skipped
+                // rather than matched as masked text against `<option>` values.
+                return FillingValueAndType(
+                    field.IsSelectElement()
+                        ? std::u16string()
+                        : std::u16string(value->size(),
+                                         kMidlineEllipsisPlainDot),
+                    field.Type().GetPasswordManagerType());
+            }
+            NOTREACHED();
           }},
       filling_payload.variant);
 

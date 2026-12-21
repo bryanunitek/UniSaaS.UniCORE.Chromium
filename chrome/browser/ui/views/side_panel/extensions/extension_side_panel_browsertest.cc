@@ -19,6 +19,7 @@
 #include "base/threading/thread_restrictions.h"
 #include "base/values.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/agents/agent_prefs.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_api.h"
 #include "chrome/browser/extensions/extension_browsertest.h"
 #include "chrome/browser/extensions/extension_context_menu_model.h"
@@ -75,6 +76,7 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/test_utils.h"
 #include "extensions/browser/api_test_utils.h"
+#include "extensions/browser/extension_function.h"
 #include "extensions/browser/extension_host_test_helper.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/browser/test_event_router_observer.h"
@@ -2003,7 +2005,7 @@ class ExtensionOpenSidePanelBrowserTest : public ExtensionSidePanelBrowserTest {
     std::string args_str =
         base::WriteJson(base::ListValue().Append(std::move(options)))
             .value_or("");
-    function->set_user_gesture(true);
+    ExtensionFunction::ScopedUserGestureForTests scoped_user_gesture;
     EXPECT_TRUE(api_test_utils::RunFunction(function.get(), args_str, profile))
         << function->GetError();
   }
@@ -3869,6 +3871,59 @@ IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
   EXPECT_EQ(RunGetLayoutSide(*agent_ext, incognito_browser->GetProfile()),
             "right");
   EXPECT_EQ(RunGetLayoutSide(*agent_ext, profile()), "left");
+}
+
+IN_PROC_BROWSER_TEST_F(AgentExtensionSidePanelBrowserTest,
+                       SidePanelAlignmentPrefControlsAgentSidePanelAlignment) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  SidePanel* side_panel = browser_view->side_panel();
+  side_panel->DisableAnimationsForTesting();
+
+  PrefService* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, false);
+
+  TestExtensionDir normal_dir;
+  const Extension* normal_ext =
+      LoadSidePanelExtension(normal_dir, "Normal Ext", /*is_agent=*/false);
+  ASSERT_TRUE(normal_ext);
+
+  TestExtensionDir agent_dir;
+  const Extension* agent_ext =
+      LoadSidePanelExtension(agent_dir, "Agent Ext", /*is_agent=*/true);
+  ASSERT_TRUE(agent_ext);
+
+  ShowEntryAndWait(GetKey(agent_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "left");
+
+  // Setting kAgentsSidePanelRightAligned to true moves the open agent side
+  // panel live to the right edge and updates chrome.sidePanel.getLayout().
+  prefs->SetBoolean(agents::prefs::kAgentsSidePanelRightAligned, true);
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kRight);
+  EXPECT_GE(side_panel->bounds().x(),
+            browser_view->contents_container()->bounds().right());
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "right");
+
+  // Switching back to false moves it back to the left edge.
+  prefs->SetBoolean(agents::prefs::kAgentsSidePanelRightAligned, false);
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
+  EXPECT_LE(side_panel->bounds().right(),
+            browser_view->contents_container()->bounds().x());
+  EXPECT_EQ(RunGetLayoutSide(*agent_ext), "left");
+
+  // Non-agent extensions stay controlled by the global side panel pref even
+  // when the agent side panel pref targets the right edge.
+  prefs->SetBoolean(agents::prefs::kAgentsSidePanelRightAligned, true);
+  ShowEntryAndWait(GetKey(normal_ext->id()));
+  browser_view->GetWidget()->LayoutRootViewIfNecessary();
+  EXPECT_EQ(side_panel->horizontal_alignment(),
+            SidePanel::HorizontalAlignment::kLeft);
 }
 
 class AgentExtensionSidePanelViewsToolbarBrowserTest

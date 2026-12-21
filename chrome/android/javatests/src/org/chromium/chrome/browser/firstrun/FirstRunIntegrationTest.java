@@ -916,6 +916,7 @@ public class FirstRunIntegrationTest {
     @Test
     @MediumTest
     @Restriction({DeviceRestriction.RESTRICTION_TYPE_NON_AUTO})
+    @DisabledTest(message = "https://crbug.com/598154248")
     public void signinFunnelPromoShownRecordedAgainWhenGoingBackFromHistorySync() throws Exception {
         mSigninTestRule.addAccount(TestAccounts.AADC_ADULT_ACCOUNT);
         HistogramWatcher histogramWatcher =
@@ -1989,8 +1990,10 @@ public class FirstRunIntegrationTest {
             ensureDefaultSearchEnginePromoIsCurrentPage();
 
             int jumpCallCount = mScopedObserverData.jumpToPageCallback.getCallCount();
+            Profile profile =
+                    ThreadUtils.runOnUiThreadBlocking(mFirstRunActivity::getOriginalProfile);
             DefaultSearchEngineDialogHelperUtils.clickOnFirstEngine(
-                    mFirstRunActivity.findViewById(android.R.id.content));
+                    mFirstRunActivity.findViewById(android.R.id.content), profile);
             mScopedObserverData.jumpToPageCallback.waitForCallback(
                     "Failed trying to move past the search engine fragment", jumpCallCount);
 

@@ -7,13 +7,16 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/containers/flat_map.h"
+#include "base/feature_list.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
@@ -37,6 +40,7 @@
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_window_invocation_tracker.h"
 #include "chrome/browser/glic/service/glic_instance_helper.h"
+#include "chrome/browser/glic/service/glic_native_fre_controller.h"
 #include "chrome/browser/glic/service/glic_offscreen_rendering_controller.h"
 #include "chrome/browser/glic/service/glic_ui_embedder.h"
 #include "chrome/browser/glic/service/glic_ui_types.h"
@@ -56,6 +60,10 @@
 class BrowserWindowInterface;
 class GlobalBrowserCollection;
 class Profile;
+
+namespace base {
+class ScopedClosureRunner;
+}  // namespace base
 
 namespace tabs {
 class TabInterface;
@@ -77,6 +85,9 @@ class GlicZeroStateSuggestionsManager;
 BASE_DECLARE_FEATURE(kGlicRemoveDaisyChainingWhenFreShowing);
 BASE_DECLARE_FEATURE(kGlicRemoveBlankInstancesOnClose);
 BASE_DECLARE_FEATURE(kGlicPreventHibernationBeforeConversationId);
+BASE_DECLARE_FEATURE(kGlicHibernateEmbedderlessInstances);
+extern const base::FeatureParam<base::TimeDelta>
+    kGlicHibernateEmbedderlessGracePeriod;
 
 struct TabGroupBinding {
   tab_groups::TabGroupId id;
@@ -96,6 +107,7 @@ class GlicInstanceImpl : public GlicInstance,
                          public GlicSharingManagerProvider,
                          public GlicUiEmbedder::Delegate,
                          public GlicActorTaskManager::Delegate,
+                         public GlicNativeFreController::Delegate,
                          public GlicOffscreenRenderingController::Delegate {
  public:
   class InstanceCoordinatorDelegate {
@@ -144,7 +156,8 @@ class GlicInstanceImpl : public GlicInstance,
     virtual void OnInvoked(mojom::InvocationSource source) = 0;
     // Called when the user left one of this instance's panels. See
     // `GlicUiEmbedder::Delegate::OnUserLeftPanel()`.
-    virtual void OnUserLeftPanel(BrowserWindowInterface& window) = 0;
+    virtual void OnUserLeftPanel(BrowserWindowInterface& window,
+                                 bool closed_by_user) = 0;
 
     // Called to create a new web contents for the glic instance.
     virtual std::unique_ptr<GlicWebContentsManager>
@@ -205,23 +218,33 @@ class GlicInstanceImpl : public GlicInstance,
   base::TimeDelta GetTimeSinceLastActive() const override;
   base::TimeDelta GetTimeSinceLastPromptSubmission() const override;
   bool IsEligibleForHibernation() const;
-  void Hibernate();
+  void Hibernate(GlicHibernationReason reason);
+  // Outcome returned by `ShowWithResult()`.
+  struct ShowResult {
+    // True when a non-empty `ShowOptions::turn_id` was included in a
+    // `PanelWillOpen` notification (or coalesced into a pending unsent one)
+    // during this show.
+    bool turn_id_delivered = false;
+  };
+
   void Shutdown();
   void CloseInstanceAndShutdown();
   void UnbindTabGroup();
   std::optional<tab_groups::TabGroupId> GetTabGroup() const;
   void BindTabGroup(tab_groups::TabGroupId group_id);
-  void ShowForTabGroup(tab_groups::TabGroupId group_id,
-                       std::optional<ShowOptions> options);
+  ShowResult ShowForTabGroup(tab_groups::TabGroupId group_id,
+                             std::optional<ShowOptions> options);
   void OnTabGroupingChanged(tabs::TabInterface* tab, bool is_added);
   void BindTabWithoutShowing(tabs::TabInterface* tab,
                              GlicPinTrigger pin_trigger,
                              bool pin_on_bind);
   void SuppressShowOnNextTabAddedToTask(bool suppress);
-  // Initializes the instance for a hidden client. No-op if the instance already
-  // has webui contents.
-  void MaybeInitializeHiddenClient(mojom::InvocationSource invocation_source,
-                                   mojom::FreOverride fre_override);
+  // Initializes the instance for a hidden client and sends `PanelWillOpen`
+  // (waking the host if hibernated). Returns whether a non-empty `turn_id` was
+  // included in `PanelWillOpen`.
+  bool MaybeInitializeHiddenClient(mojom::InvocationSource invocation_source,
+                                   mojom::FreOverride fre_override,
+                                   std::optional<std::string> turn_id);
 
   // GlicInstance implementation.
   bool IsShowing() const override;
@@ -245,6 +268,7 @@ class GlicInstanceImpl : public GlicInstance,
   // This method will either show an embedder or create an inactive embedder and
   // bind a tab to conversation.
   void Show(ShowOptions options) override;
+  ShowResult ShowWithResult(ShowOptions options);
 
   // Called when a new tab is created from a source tab that is bound to this
   // instance. This attempts to daisy chain the new tab to the same instance.
@@ -330,6 +354,11 @@ class GlicInstanceImpl : public GlicInstance,
   tabs::TabInterface* GetTabFromEmbedderKey(const EmbedderKey& key) const;
 
   std::optional<Target::Surface> GetLastActiveSurface() const;
+  // Suppresses automatic embedder activation (`OnBrowserActivated`,
+  // `OnBoundTabActivated`, and inactive side-panel state notifications) while
+  // the returned runner is alive. Safe if this instance is destroyed before the
+  // runner.
+  [[nodiscard]] base::ScopedClosureRunner SuppressAutomaticActivation();
   base::CallbackListSubscription AddConversationInfoChangedCallback(
       base::RepeatingCallback<void(const mojom::ConversationInfo&)> callback);
   void CancelTask() override;
@@ -377,8 +406,6 @@ class GlicInstanceImpl : public GlicInstance,
   void OnResponseStopped(mojom::ResponseStopCause cause) override;
   void OnInteractionModeChange(mojom::WebClientMode new_mode) override;
   glic::GlicInstanceMetrics& instance_metrics() override;
-  glic::GlicInstanceMetricsBackwardsCompatibility&
-  instance_metrics_backwards_compatibility() override;
   GlicSkillsManager& skills_manager() override;
 
   std::unique_ptr<GlicWebContentsManager> CreateWebContentsManager() override;
@@ -388,7 +415,8 @@ class GlicInstanceImpl : public GlicInstance,
   void CreateGeminiEnterpriseHandler(
       mojo::PendingReceiver<mojom::GeminiEnterpriseHandler> receiver) override;
   GlicActuationLocalityTracker& actuation_locality_tracker() override;
-  bool HibernateIfEligible() override;
+  bool HibernateIfEligible(GlicHibernationReason reason) override;
+  ObservableValueView<bool>& awaiting_response() override;
   // GlicUiEmbedder::Delegate:
 
   void OnEmbedderWindowActivationChanged(bool has_focus) override;
@@ -399,12 +427,14 @@ class GlicInstanceImpl : public GlicInstance,
   // Notifies that the embedder has closed. Guaranteed to be called for all
   // close sources.
   void DidCloseFor(EmbedderKey key, EmbedderCloseReason reason) override;
-  void OnUserLeftPanel(BrowserWindowInterface& window) override;
+  void OnUserLeftPanel(BrowserWindowInterface& window,
+                       bool closed_by_user) override;
   void UpdatePanelState() override;
   // Opens the floating UI for this instance
   void Detach(tabs::TabInterface& tab) override;
   void Attach(tabs::TabHandle tab) override;
   void AcceptNativeFre() override;
+  bool IsAutomaticActivationSuppressed() const override;
 
   // GlicInstance:
   ObservableValueView<mojom::PanelState>& GetPanelState() const override;
@@ -416,7 +446,6 @@ class GlicInstanceImpl : public GlicInstance,
   void ClientReadyToShow(const mojom::OpenPanelInfo& open_info) override;
   void ContentsCreated() override;
   void WebClientDisconnected() override;
-  void WebUiStateChanged(mojom::WebUiState state) override;
   void ClientLoadErrorOccurred(const ClientLoadError& error) override;
   void ContextAccessIndicatorChanged(bool enabled) override;
   void PanelUserInteraction() override;
@@ -448,8 +477,6 @@ class GlicInstanceImpl : public GlicInstance,
   // GlicActorTaskManager::Delegate:
   void OnTabAddedToTask(actor::TaskId task_id,
                         const tabs::TabInterface::Handle& tab_handle) override;
-  void OnTaskTabsVisibilityChanged(actor::TaskId task_id,
-                                   bool has_visible_tab) override;
   void OnTaskIdChanged(std::optional<int> task_id) override;
 
  private:
@@ -496,11 +523,11 @@ class GlicInstanceImpl : public GlicInstance,
   void CloseInternal(EmbedderKey key,
                      EmbedderEntry& entry,
                      const CloseOptions& options = {});
-  void MaybeShowHostUi(
-      GlicUiEmbedder& embedder,
-      mojom::InvocationSource source,
-      std::optional<std::string> prompt_suggestion,
-      mojom::FreOverride fre_override = mojom::FreOverride::kUnspecified);
+  bool MaybeShowHostUi(GlicUiEmbedder& embedder,
+                       mojom::InvocationSource source,
+                       std::optional<std::string> prompt_suggestion,
+                       mojom::FreOverride fre_override,
+                       std::optional<std::string> turn_id);
   void OnBoundTabDestroyed(tabs::TabInterface* tab);
   void OnBoundTabActivated(tabs::TabInterface* tab);
   void OnBoundTabWillDeactivate(tabs::TabInterface* tab);
@@ -542,10 +569,10 @@ class GlicInstanceImpl : public GlicInstance,
   // For any pinned tab not already bound to a conversation bind it to this one.
   void OnTabPinningStatusEvent(tabs::TabInterface* tab,
                                GlicPinningStatusEvent event);
-  void NotifyPanelWillOpen(
-      mojom::InvocationSource invocation_source,
-      std::optional<std::string> prompt_suggestion,
-      mojom::FreOverride fre_override = mojom::FreOverride::kUnspecified);
+  bool NotifyPanelWillOpen(mojom::InvocationSource invocation_source,
+                           std::optional<std::string> prompt_suggestion,
+                           mojom::FreOverride fre_override,
+                           std::optional<std::string> turn_id);
 
   void MaybeShowShortcutSnoozePromo();
   void MaybeShowCriticalActionFeaturePromo();
@@ -560,7 +587,20 @@ class GlicInstanceImpl : public GlicInstance,
   void OnActuatingChanged(bool actuating);
   void SetAwaitingResponse(bool awaiting_response);
   void UpdateAwaitingResponseTimeoutTimer();
+  void MaybeScheduleEmbedderlessHibernation();
+  void OnEmbedderlessHibernationGracePeriodExpired();
   void OnExperimentalTriggeringSessionChanged(bool active);
+
+  // GlicNativeFreController::Delegate:
+  bool HasPrimaryWebClient() const override;
+  void PromoteActiveEmbedderToNativeFre(
+      mojom::InvocationSource invocation_source,
+      std::optional<std::string> prompt_suggestion) override;
+  void UpdateInactivePendingFreOverride(
+      mojom::InvocationSource invocation_source,
+      std::optional<std::string> prompt_suggestion,
+      mojom::FreOverride fre_override) override;
+
   // GlicOffscreenRenderingController::Delegate:
   bool IsAwaitingResponse() const override;
   content::WebContents* GetOffscreenRenderingContents() const override;
@@ -648,8 +688,12 @@ class GlicInstanceImpl : public GlicInstance,
   bool has_input_submitted_in_current_web_client_ = false;
 
   base::OneShotTimer remove_blank_instance_timer_;
+  // Grace period before hibernating an awake instance with no bound UI
+  // embedders, so quickly switching back to a prior conversation avoids a
+  // web-client reload.
+  base::OneShotTimer embedderless_hibernation_grace_timer_;
   base::OneShotTimer maybe_activate_foreground_embedder_timer_;
-  bool awaiting_response_ = false;
+  ObservableValue<bool> awaiting_response_{false};
 
   // True during the synchronous execution of `CreateTab()`, which is called
   // when the user clicks a link inside the Glic panel.
@@ -659,6 +703,7 @@ class GlicInstanceImpl : public GlicInstance,
   // and suppress automatic activations triggered by synchronous side effects
   // (e.g. window activation changes during embedder transitions).
   bool is_in_show_ = false;
+  int automatic_activation_suppression_count_ = 0;
 
   // True if we should suppress showing the panel when a tab is added to a task.
   bool suppress_show_on_tab_added_to_task_ = false;
@@ -670,6 +715,8 @@ class GlicInstanceImpl : public GlicInstance,
     bool is_active = false;
   };
   base::flat_map<WebHostId, WebTabEntry> web_tabs_;
+
+  GlicNativeFreController native_fre_controller_;
 
   GlicOffscreenRenderingController offscreen_rendering_controller_{*this};
 

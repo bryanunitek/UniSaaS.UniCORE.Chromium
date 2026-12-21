@@ -64,7 +64,6 @@
 #include "components/viz/service/display/output_surface.h"
 #include "components/viz/service/display/overdraw_tracker.h"
 #include "components/viz/service/display/overlay_candidate_factory.h"
-#include "components/viz/service/display/renderer_utils.h"
 #include "components/viz/service/display/skia_output_surface.h"
 #include "components/viz/service/display/skia_renderer.h"
 #include "components/viz/service/display/software_renderer.h"
@@ -836,14 +835,10 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
     FrameIntervalDecider::ScopedAggregate scoped_interval_decider(
         frame_interval_decider_->WrapAggregate(
             *surface_manager_, params.begin_frame_args.frame_time));
-    gfx::Rect target_damage_bounding_rect;
-    if (output_surface_->capabilities().supports_target_damage)
-      target_damage_bounding_rect = renderer_->GetTargetDamageBoundingRect();
-
     // Ensure that the surfaces that were damaged by any delegated ink trail are
     // aggregated again so that the trail exists for a single frame.
-    target_damage_bounding_rect.Union(
-        renderer_->GetDelegatedInkTrailDamageRect());
+    const gfx::Rect target_damage_bounding_rect =
+        renderer_->GetDelegatedInkTrailDamageRect();
     frame = aggregator_->Aggregate(
         current_surface_id_, params.expected_display_time,
         current_display_transform, target_damage_bounding_rect,
@@ -1412,14 +1407,6 @@ void Display::DidReceivePresentationFeedback(
   TRACE_EVENT_INSTANT(
       "benchmark,viz," TRACE_DISABLED_BY_DEFAULT("display.framedisplayed"),
       "Display::FrameDisplayed", copy_feedback.timestamp);
-
-  if (renderer_->CompositeTimeTracingEnabled()) {
-    if (copy_feedback.ready_timestamp.is_null()) {
-      LOG(WARNING) << "Ready Timestamp unavailable";
-    } else {
-      renderer_->AddCompositeTimeTraces(copy_feedback.ready_timestamp);
-    }
-  }
 
   presentation_group_timing.OnPresent(copy_feedback);
   if (scheduler_) {

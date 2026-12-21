@@ -30,7 +30,6 @@ include_rules = [
   "+ios/chrome/browser/intelligence/proto_wrappers/page_context_extractor_java_script_feature.h",
   "+ios/chrome/browser/lens/model/lens_browser_agent.h",
   "+ios/chrome/browser/lens_overlay/public/lens_overlay_availability.h",
-  "+ios/chrome/browser/link_to_text/model",
   "+ios/chrome/browser/mailto_handler/model",
   "+ios/chrome/browser/metrics/model",
   "+ios/chrome/browser/ntp/model",
@@ -87,7 +86,6 @@ specific_include_rules = {
     "+ios/chrome/browser/shared/ui/elements/windowed_container_view.h",
   ],
   "^sad_tab_tab_helper.mm": [
-    "+ios/chrome/browser/fullscreen/ui_bundled/fullscreen_controller.h",
     "+ios/chrome/browser/fullscreen/ui_bundled/scoped_fullscreen_disabler.h",
   ],
   "^web_state_delegate_browser_agent.h": [

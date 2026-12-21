@@ -683,9 +683,6 @@
         Tap to return to the site
       </message>
       <!-- Bookmarks -->
-      <message name="IDS_BOOKMARKS_BAR_EMPTY_MESSAGE" desc="Message shown in a popup menu when a bookmarks bar folder is opened and contains no bookmarks.">
-        This folder is empty
-      </message>
       <message name="IDS_BOOKMARK_BAR_IPH_MESSAGE" desc="IPH text bubble encouraging users to turn on the bookmark bar in settings.">
         You can turn on the bookmark bar in Settings > Appearance
       </message>
@@ -1599,15 +1596,6 @@
           =1 {<ph name="NUM_MONTHS_ONE">%d<ex>1</ex></ph> month ago}
           other {<ph name="NUM_MONTHS_MANY">%d<ex>2</ex></ph> months ago}
         }
-      </message>
-
-      <!-- What's New page strings -->
-      <!-- TODO(crbug.com/390190615): Make the strings translateable. -->
-      <message name="IDS_WHATS_NEW_PAGE_TITLE" translateable="false" desc="Title of the what's new page.">
-        What&apos;s New
-      </message>
-      <message name="IDS_WHATS_NEW_PAGE_DESCRIPTION" translateable="false" desc="Description of the what's new page.">
-        What&apos;s New in Chrome
       </message>
 
       <!-- Android Advanced Protection -->

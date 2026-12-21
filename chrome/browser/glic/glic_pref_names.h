@@ -176,10 +176,8 @@ inline constexpr char kGlicRolloutEligibility[] =
 // Dict pref that records user status.
 inline constexpr char kGlicUserStatus[] = "glic.user_status";
 
-// Integer pref that records the zoom level for the Glic webview as a
-// percentage (e.g. 100 indicates 100%). Note that zoom level is already
-// persisted in the glic webview partition - this pref is only used for
-// recording usage metrics.
+// Integer pref that stores the zoom level for the Glic guest as a percentage
+// (e.g. 100 indicates 100%).
 inline constexpr char kGlicZoomLevel[] = "glic.zoom_level";
 
 // Time pref that records the last time GlicNetworkWarmer successfully warmed
@@ -236,10 +234,6 @@ inline constexpr char kGlicActuationOnWebBlockedForURLs[] =
 // the profile (unless overridden by `--geic-guest-url` or supplemented by
 // `features::kGeicGuestURL`).
 inline constexpr char kGlicGeminiEnterpriseUrl[] = "glic.gemini_enterprise_url";
-
-// Boolean pref that tracks if the Glic partition needs a cookie sync.
-inline constexpr char kGlicPartitionNeedsCookieSync[] =
-    "glic.partition_needs_cookie_sync";
 
 // Deprecated pref that tracked if the Glic local storage keys were copied from
 // the Glic partition to the main partition. Replaced by

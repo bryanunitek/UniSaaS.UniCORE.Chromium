@@ -15,6 +15,7 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
+#include "third_party/blink/renderer/core/paint/timing/effective_visual_size_result.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
 #include "third_party/blink/renderer/core/paint/timing/paint_timing_utils.h"
 #include "third_party/blink/renderer/core/paint/timing/web_vitals_hud_helper.h"
@@ -62,13 +63,13 @@ LargestContentfulPaintManager::LargestContentfulPaintManager(
     LocalDOMWindow* window)
     : window_(window),
       largest_contentful_paint_calculator_(
-          MakeGarbageCollected<LargestContentfulPaintCalculator>(
+          LargestContentfulPaintCalculator::CreateWithMetrics(
               DOMWindowPerformance::performance(*window),
               this)) {}
 
 void LargestContentfulPaintManager::OnLcpMetricsForReportingChanged() {
   const LargestContentfulPaintDetails& lcp_details =
-      largest_contentful_paint_calculator_->LatestLcpDetails();
+      largest_contentful_paint_calculator_->LatestLcpDetailsForMetrics();
   DOMWindowPerformance::performance(*window_.Get())
       ->timingForReporting()
       ->SetLargestContentfulPaintDetailsForMetrics(lcp_details);
@@ -115,7 +116,7 @@ void LargestContentfulPaintManager::OnElementFirstContentfulPaint(
   CHECK(IsRecordingLcp());
   // Inform the `largest_contentful_paint_calculator_` so it can update the
   // largest pending image if needed.
-  largest_contentful_paint_calculator_->OnImageFirstPaint(record);
+  largest_contentful_paint_calculator_->OnImageFirstPaintForMetrics(record);
 }
 
 OptionalPaintTimingCallback LargestContentfulPaintManager::OnPaintFinished(
@@ -139,8 +140,10 @@ OptionalPaintTimingCallback LargestContentfulPaintManager::OnPaintFinished(
                 LargestContentfulPaintCalculator::LcpCandidates>()
           : nullptr;
   for (const auto& record : image_records) {
+    const EffectiveVisualSizeResult& size_result =
+        record->GetEffectiveVisualSizeResult();
     contains_full_viewport_image_ |=
-        record->GetEffectiveVisualSizeResult().is_viewport_covered;
+        size_result.is_viewport_covered && !size_result.is_document_background;
     if (!largest_contentful_paint_calculator_->IsEligibleForLcp(*record)) {
       continue;
     }
@@ -200,15 +203,16 @@ LargestContentfulPaintManager::MaybeUpdateLargestContentfulPaint(
   LargestContentfulPaintCalculator::PendingCandidateData candidate_data =
       largest_contentful_paint_calculator_->MaybeUpdateLargestContentfulPaint(
           candidates);
-  if (!candidate_data.lcp_entry && !candidate_data.metrics_callback) {
+  if (!candidate_data.web_exposed_lcp_entry &&
+      !candidate_data.metrics_callback) {
     return std::nullopt;
   }
 
   return blink::BindOnce(
       &LargestContentfulPaintManager::FlushCandidateAndMetricsOnFramePresented,
       WrapWeakPersistent(this), std::move(candidate_data.metrics_callback),
-      WrapPersistent(candidate_data.lcp_entry),
-      std::move(candidate_data.lcp_trace_data));
+      WrapPersistent(candidate_data.web_exposed_lcp_entry),
+      std::move(candidate_data.web_exposed_lcp_trace_data));
 }
 
 void LargestContentfulPaintManager::FlushCandidateAndMetricsOnFramePresented(
@@ -255,7 +259,8 @@ void LargestContentfulPaintManager::OnImageRemoved(const LayoutObject& object,
   // Notify the lcp calculator so it can clear the largest pending image, if
   // that was removed.
   CHECK(IsRecordingLcp());
-  largest_contentful_paint_calculator_->OnImageRemoved(object, timing);
+  largest_contentful_paint_calculator_->OnImageRemovedForMetrics(object,
+                                                                 timing);
   // Also check if the `largest_ignored_image_` was removed. Compare
   // `LayoutObject`s as well since the `MediaTiming` can be shared.
   ImageRecord* record = GetLargestIgnoredImageIfNotRemoved();
@@ -280,7 +285,7 @@ ImageRecord* LargestContentfulPaintManager::TakeLargestIgnoredImage() {
   if (record) {
     // Notify the `largest_contentful_paint_calculator_` about the image so it
     // can update the largest pending image.
-    largest_contentful_paint_calculator_->OnImageFirstPaint(record);
+    largest_contentful_paint_calculator_->OnImageFirstPaintForMetrics(record);
   }
   largest_ignored_image_ = nullptr;
   return record;

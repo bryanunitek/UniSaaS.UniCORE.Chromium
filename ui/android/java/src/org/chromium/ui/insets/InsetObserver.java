@@ -43,6 +43,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.ui.base.ImmutableWeakReference;
 import org.chromium.ui.base.UiAndroidFeatureList;
 import org.chromium.ui.insets.InsetObserver.WindowInsetsConsumer.InsetConsumerSource;
+import org.chromium.ui.util.TokenHolder;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -109,6 +110,16 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
     // taking window focus and hiding statusBars while Chrome remains visible underneath.
     private boolean mStatusBarsVisibleWhenFocused = true;
 
+    // Whether the insets last forwarded to consumers had their status bars preserved (see
+    // #onApplyWindowInsets).
+    private boolean mLastInsetsPreservedStatusBars;
+
+    // Held by features that hide the status bars themselves (e.g. HTML fullscreen). While a token
+    // is held, hidden status bars are Chrome's own doing and are not preserved, whether or not the
+    // window has focus.
+    private final TokenHolder mStatusBarsHiddenByAppTokenHolder =
+            new TokenHolder(this::onStatusBarsHiddenByAppChanged);
+
     /** Allows observing changes to the window insets from Android system UI. */
     public interface WindowInsetObserver {
         /**
@@ -159,7 +170,6 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
             InsetConsumerSource.WEBXR_OVERLAY,
             InsetConsumerSource.WEB_APP_EDGE_TO_EDGE,
             InsetConsumerSource.EDGE_TO_EDGE_LAYOUT_COORDINATOR,
-            InsetConsumerSource.APP_HEADER_COORDINATOR_BOTTOM,
             InsetConsumerSource.COUNT
         })
         @Retention(RetentionPolicy.SOURCE)
@@ -193,10 +203,9 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
             // EDGE_TO_EDGE_LAYOUT_COORDINATOR.
             int WEB_APP_EDGE_TO_EDGE = 8;
             int EDGE_TO_EDGE_LAYOUT_COORDINATOR = 9;
-            int APP_HEADER_COORDINATOR_BOTTOM = 10;
 
             // Update this whenever a consumer source is added or removed.
-            int COUNT = 11;
+            int COUNT = 10;
         }
     }
 
@@ -429,6 +438,28 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
         return mCurrentSafeArea;
     }
 
+    /**
+     * Declares that the caller itself is hiding the status bars of this window, e.g. for HTML
+     * fullscreen. While any token is held, hidden status bars are forwarded as they are, instead of
+     * being kept visible for an unfocused window (see {@link #onApplyWindowInsets}). Acquire the
+     * token before asking the system to hide the status bars, and release it once they are shown
+     * again.
+     *
+     * @return A token to pass to {@link #releaseStatusBarsHiddenByAppToken(int)}.
+     */
+    public int acquireStatusBarsHiddenByAppToken() {
+        return mStatusBarsHiddenByAppTokenHolder.acquireToken();
+    }
+
+    /**
+     * Releases a token acquired with {@link #acquireStatusBarsHiddenByAppToken()}.
+     *
+     * @param token The token to release.
+     */
+    public void releaseStatusBarsHiddenByAppToken(int token) {
+        mStatusBarsHiddenByAppTokenHolder.releaseToken(token);
+    }
+
     public WindowInsetsAnimationCompat.Callback getInsetAnimationProxyCallbackForTesting() {
         return mWindowInsetsAnimationProxyCallback;
     }
@@ -587,6 +618,33 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
                 .build();
     }
 
+    /**
+     * Returns whether the status bars in {@code insets} should be kept visible for Chrome's layout,
+     * because something other than Chrome hid them while Chrome's window is unfocused.
+     */
+    private boolean shouldPreserveStatusBars(View view, WindowInsetsCompat insets) {
+        return !view.hasWindowFocus()
+                && areStatusBarsHidden(insets)
+                && mStatusBarsVisibleWhenFocused
+                && !mStatusBarsHiddenByAppTokenHolder.hasTokens()
+                && UiAndroidFeatureList.sAndroidPreserveStatusBarInsetsWhenUnfocused.isEnabled();
+    }
+
+    /**
+     * Called when the first {@link #mStatusBarsHiddenByAppTokenHolder} token is acquired or the
+     * last one is released. No insets dispatch need follow, so replay the last insets if the change
+     * flips whether their status bars are preserved.
+     */
+    private void onStatusBarsHiddenByAppChanged() {
+        View rootView = getRootView();
+        WindowInsetsCompat rawInsets = mLastSeenRawWindowInset;
+        if (rootView == null || rawInsets == null) return;
+        if (shouldPreserveStatusBars(rootView, rawInsets) == mLastInsetsPreservedStatusBars) {
+            return;
+        }
+        retriggerOnApplyWindowInsets();
+    }
+
     @Override
     public WindowInsetsCompat onApplyWindowInsets(View view, WindowInsetsCompat insets) {
         mLastSeenRawWindowInset = insets;
@@ -597,15 +655,14 @@ public class InsetObserver implements OnApplyWindowInsetsListener {
 
         // A translucent overlay activity (e.g. Samsung's ChooserActivity) can take window focus and
         // hide the status bars while Chrome is still visible underneath. Keep the status bars
-        // visible for Chrome's layout unless they were already hidden while Chrome had focus
-        // (e.g. fullscreen).
+        // visible for Chrome's layout unless they were already hidden while Chrome had focus, or
+        // Chrome is hiding them itself (e.g. HTML fullscreen entered while unfocused).
         boolean statusBarsHidden = areStatusBarsHidden(insets);
         if (view.hasWindowFocus() || !statusBarsHidden) {
             mStatusBarsVisibleWhenFocused = !statusBarsHidden;
-        } else if (mStatusBarsVisibleWhenFocused
-                && UiAndroidFeatureList.sAndroidPreserveStatusBarInsetsWhenUnfocused.isEnabled()) {
-            insets = withStatusBarsVisible(insets);
         }
+        mLastInsetsPreservedStatusBars = shouldPreserveStatusBars(view, insets);
+        if (mLastInsetsPreservedStatusBars) insets = withStatusBarsVisible(insets);
         mLastAdjustedWindowInsets = insets;
 
         updateDisplayCutoutRect(insets);

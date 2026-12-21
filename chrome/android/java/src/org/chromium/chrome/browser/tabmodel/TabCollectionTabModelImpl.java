@@ -34,7 +34,6 @@ import org.chromium.base.MathUtils;
 import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.UserDataHost;
-import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.process_launcher.ScopedServiceBindingBatch;
 import org.chromium.base.supplier.LazyOneshotSupplier;
@@ -77,6 +76,7 @@ import org.chromium.chrome.browser.tabmodel.undo.UndoClosureSnapshot;
 import org.chromium.chrome.browser.ui.android.split_view.SplitViewEnabledFn;
 import org.chromium.components.split_tabs.SplitTabId;
 import org.chromium.components.split_tabs.SplitTabVisualData;
+import org.chromium.components.split_tabs.SplitUpdateType;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.components.tab_groups.TabGroupColorId;
@@ -731,10 +731,13 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
 
     @Override
     public @RecentlyClosedEntryType int getMostRecentlyClosedEntryType() {
-        if (getProfile() == null || isIncognito()) return RecentlyClosedEntryType.NONE;
+        Profile profile = getProfile();
+        if (profile == null || isIncognito() || profile.shutdownStarted()) {
+            return RecentlyClosedEntryType.NONE;
+        }
 
         RecentlyClosedBridge bridge =
-                new RecentlyClosedBridge(getProfile(), (TabModelSelector) mModelDelegate);
+                new RecentlyClosedBridge(profile, (TabModelSelector) mModelDelegate);
         try {
             List<RecentlyClosedEntry> entries = bridge.getRecentlyClosedEntries(1);
             if (entries == null || entries.isEmpty()) {
@@ -1811,6 +1814,61 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
     }
 
     @Override
+    public void updateTabInSplit(Tab tabInSplit, Tab tabToMove, @SplitUpdateType int updateType) {
+        // TODO(crbug.com/585321774): Implement this.
+    }
+
+    @Override
+    public void reverseSplit(SplitTabId splitTabId) {
+        assertOnUiThread();
+        if (mNativeTabCollectionTabModelImplPtr == null) return;
+
+        try (ScopedStorageBatch ignored = mBatchFactory.get()) {
+            commitPendingClosures(/* notifyIfEmpty= */ false);
+
+            List<Tab> prevTabs = assumeNonNull(getSplitTabData(splitTabId)).tabs;
+            assert prevTabs.size() == 2;
+
+            // Record the first tab's position so that we can notify didMoveTab() for it later.
+            // We don't need to notify didMoveTab() for the second tab because
+            // TabStripCollection::ReverseSplit() moves the first tab past the second tab, so the
+            // second tab's index only shifts left by 1 passively (just like in moveTab()).
+            Tab prevFirstTab = prevTabs.get(0);
+            int prevFirstTabIndex = indexOf(prevFirstTab);
+
+            List<Tab> newTabs =
+                    Collections.unmodifiableList(
+                            TabCollectionTabModelImplJni.get()
+                                    .reverseSplit(
+                                            assertNonNull(mNativeTabCollectionTabModelImplPtr),
+                                            splitTabId));
+            invalidateCache();
+            if (supportsPendingClosures()) mPendingTabClosureManager.resetState();
+
+            int newIndexForPrevFirstTab = indexOf(prevFirstTab);
+
+            // Update foreground tabs before notifying TabModelObservers so observers see the
+            // updated foreground tabs state.
+            mForegroundTabs.updateNow(mForegroundTabs.getActiveTab());
+
+            // Notify didMoveTab() for the previous first tab.
+            //
+            // We should invoke didMoveTab() before onSplitTabContentsChanged() to accurately
+            // reflect how a Split View is reversed: move the first tab past the second tab. This
+            // invocation order also matches that on Windows/Mac/Linux.
+            for (TabModelObserver obs : mTabModelObservers) {
+                obs.didMoveTab(prevFirstTab, newIndexForPrevFirstTab, prevFirstTabIndex);
+            }
+
+            // TODO(crbug.com/585322252): Notify TabGroupObserver#didMoveWithinGroup() once
+            // reversing a grouped Split View is supported.
+            for (TabModelObserver obs : mTabModelObservers) {
+                obs.onSplitTabContentsChanged(splitTabId, prevTabs, newTabs);
+            }
+        }
+    }
+
+    @Override
     public void setSplitTabVisualData(SplitTabId splitTabId, SplitTabVisualData visualData) {
         assertOnUiThread();
         if (mNativeTabCollectionTabModelImplPtr == null) return;
@@ -2296,8 +2354,11 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                         setTabGroupCollapsed(tabGroupId, /* isCollapsed= */ false);
                     }
                 }
-                RecordHistogram.recordBooleanHistogram(
-                        "TabGroups.SelectedTabInTabGroup", isInGroup);
+                if (isInGroup) {
+                    RecordUserAction.record("TabGroups.SelectedTabInTabGroup.All");
+                } else {
+                    RecordUserAction.record("TabGroups.SelectedTabNotInTabGroup.All");
+                }
 
                 for (TabModelObserver obs : mTabModelObservers) {
                     obs.didSelectTab(newSelectedTab, type, lastId);
@@ -2310,6 +2371,11 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                         (newSelectedTab.getId() == lastId && lastId != Tab.INVALID_TAB_ID);
                 if (!wasAlreadySelected && type == TabSelectionType.FROM_USER) {
                     RecordUserAction.record("MobileTabSwitched");
+                    if (isInGroup) {
+                        RecordUserAction.record("TabGroups.SelectedTabInTabGroup.User");
+                    } else {
+                        RecordUserAction.record("TabGroups.SelectedTabNotInTabGroup.User");
+                    }
                 }
             } else if (updateResult == ForegroundTabs.UpdateResult.MULTI_SELECTION_CLEARED) {
                 notifyTabsSelectionChanged();
@@ -3419,6 +3485,11 @@ public class TabCollectionTabModelImpl extends TabModelJniBridge {
                 @JniType("split_tabs::SplitTabVisualData") SplitTabVisualData visualData);
 
         @Nullable SplitTabData unsplit(
+                JniPtr<NativeTabCollectionTabModelImpl> self,
+                @JniType("split_tabs::SplitTabId") SplitTabId splitTabId);
+
+        @JniType("std::vector<TabAndroid*>")
+        List<Tab> reverseSplit(
                 JniPtr<NativeTabCollectionTabModelImpl> self,
                 @JniType("split_tabs::SplitTabId") SplitTabId splitTabId);
 

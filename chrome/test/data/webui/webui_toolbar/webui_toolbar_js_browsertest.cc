@@ -151,12 +151,18 @@ IN_PROC_BROWSER_TEST_F(WebUiToolbarReducedMotionJsTest, PinnedToolbarAction) {
   RunTest("webui_toolbar/pinned_toolbar_action_test.js", "mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, PinnedToolbarActions) {
+// Some tests require animations, so force them to be enabled.
+IN_PROC_BROWSER_TEST_F(WebUiToolbarNoReducedMotionJsTest,
+                       PinnedToolbarActions) {
   RunTest("webui_toolbar/pinned_toolbar_actions_test.js", "mocha.run();");
 }
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, Extensions) {
   RunTest("webui_toolbar/extensions_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ElementMoveObserver) {
+  RunTest("webui_toolbar/element_move_observer_test.js", "mocha.run();");
 }
 
 IN_PROC_BROWSER_TEST_F(WebUiToolbarNoReducedMotionJsTest, LocationBar) {
@@ -246,7 +252,8 @@ IN_PROC_BROWSER_TEST_F(WebUiToolbarForcedColorsJsTest, ToolbarChipButton) {
           "window.expectedForcedColors = true; mocha.run();");
 }
 
-IN_PROC_BROWSER_TEST_F(WebUiToolbarJsTest, ToolbarApp) {
+// Some tests require animations, so force them to be enabled.
+IN_PROC_BROWSER_TEST_F(WebUiToolbarNoReducedMotionJsTest, ToolbarApp) {
   RunTest("webui_toolbar/toolbar_app_test.js", "mocha.run();");
 }
 

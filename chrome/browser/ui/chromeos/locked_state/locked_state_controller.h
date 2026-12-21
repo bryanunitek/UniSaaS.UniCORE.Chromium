@@ -65,6 +65,8 @@ class LockedStateController {
 
   static LockedStateController* From(
       BrowserWindowInterface* browser_window_interface);
+  static const LockedStateController* From(
+      const BrowserWindowInterface* browser_window_interface);
 
   enum class CommandType {
     kUnknown,
@@ -98,7 +100,7 @@ class LockedStateController {
   bool IsLocked() const;
 
   // Returns true if the browser is in extension locked fullscreen.
-  bool IsLockedFullscreen() const;
+  bool IsExtensionLockedFullscreen() const;
 
   LockedState GetState() const;
   const LockedStateCapabilities& GetCapabilities() const;

@@ -5,18 +5,31 @@
 #include "components/zucchini/disassembler_win32.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <algorithm>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "base/check_op.h"
 #include "base/containers/span.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
 #include "components/zucchini/abs32_utils.h"
+#include "components/zucchini/address_translator.h"
 #include "components/zucchini/algorithm.h"
 #include "components/zucchini/buffer_source.h"
+#include "components/zucchini/buffer_view.h"
+#include "components/zucchini/disassembler.h"
+#include "components/zucchini/image_utils.h"
 #include "components/zucchini/rel32_finder.h"
 #include "components/zucchini/rel32_utils.h"
 #include "components/zucchini/reloc_win32.h"
+#include "components/zucchini/type_win_pe.h"
 
 namespace zucchini {
 
@@ -50,7 +63,6 @@ bool ReadWin32Header(ConstBufferView image, BufferSource* source) {
 }
 
 // Decides whether |section| (assumed value) is a section that contains code.
-template <class TRAITS>
 bool IsWin32CodeSection(const pe::ImageSectionHeader& section) {
   return (section.characteristics & kCodeCharacteristics) ==
          kCodeCharacteristics;
@@ -58,48 +70,34 @@ bool IsWin32CodeSection(const pe::ImageSectionHeader& section) {
 
 }  // namespace
 
-/******** Win32X86Traits ********/
-
-// static
-constexpr Bitness Win32X86Traits::kBitness;
-constexpr ExecutableType Win32X86Traits::kExeType;
-const char Win32X86Traits::kExeTypeString[] = "Windows PE x86";
-
-/******** Win32X64Traits ********/
-
-// static
-constexpr Bitness Win32X64Traits::kBitness;
-constexpr ExecutableType Win32X64Traits::kExeType;
-const char Win32X64Traits::kExeTypeString[] = "Windows PE x64";
-
 /******** DisassemblerWin32 ********/
 
 // static.
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::QuickDetect(ConstBufferView image) {
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::QuickDetect(ConstBufferView image) {
   BufferSource source;
   return ReadWin32Header(image, &source);
 }
 
 // |num_equivalence_iterations_| = 2 for reloc -> abs32.
-template <class TRAITS>
-DisassemblerWin32<TRAITS>::DisassemblerWin32() : Disassembler(2) {}
+template <class TraitsT>
+DisassemblerWin32<TraitsT>::DisassemblerWin32() : Disassembler(2) {}
 
-template <class TRAITS>
-DisassemblerWin32<TRAITS>::~DisassemblerWin32() = default;
+template <class TraitsT>
+DisassemblerWin32<TraitsT>::~DisassemblerWin32() = default;
 
-template <class TRAITS>
-ExecutableType DisassemblerWin32<TRAITS>::GetExeType() const {
+template <class TraitsT>
+ExecutableType DisassemblerWin32<TraitsT>::GetExeType() const {
   return Traits::kExeType;
 }
 
-template <class TRAITS>
-std::string DisassemblerWin32<TRAITS>::GetExeTypeString() const {
+template <class TraitsT>
+std::string DisassemblerWin32<TraitsT>::GetExeTypeString() const {
   return Traits::kExeTypeString;
 }
 
-template <class TRAITS>
-std::vector<ReferenceGroup> DisassemblerWin32<TRAITS>::MakeReferenceGroups()
+template <class TraitsT>
+std::vector<ReferenceGroup> DisassemblerWin32<TraitsT>::MakeReferenceGroups()
     const {
   return {
       {ReferenceTypeTraits{2, TypeTag(kReloc), PoolTag(kReloc)},
@@ -111,46 +109,46 @@ std::vector<ReferenceGroup> DisassemblerWin32<TRAITS>::MakeReferenceGroups()
   };
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceReader> DisassemblerWin32<TRAITS>::MakeReadRelocs(
+template <class TraitsT>
+std::unique_ptr<ReferenceReader> DisassemblerWin32<TraitsT>::MakeReadRelocs(
     offset_t lo,
     offset_t hi) {
   if (!ParseAndStoreRelocBlocks()) {
     return std::make_unique<EmptyReferenceReader>();
   }
 
-  RelocRvaReaderWin32 reloc_rva_reader(image_, reloc_region_,
+  RelocRvaReaderWin32 reloc_rva_reader(image(), reloc_region_,
                                        reloc_block_offsets_, lo, hi);
-  CHECK_GE(image_.size(), Traits::kVAWidth);
+  CHECK_GE(image().size(), Traits::kVAWidth);
   offset_t offset_bound =
-      base::checked_cast<offset_t>(image_.size() - Traits::kVAWidth + 1);
+      base::checked_cast<offset_t>(image().size() - Traits::kVAWidth + 1);
   return std::make_unique<RelocReaderWin32>(std::move(reloc_rva_reader),
                                             Traits::kRelocType, offset_bound,
                                             translator_);
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceReader> DisassemblerWin32<TRAITS>::MakeReadAbs32(
+template <class TraitsT>
+std::unique_ptr<ReferenceReader> DisassemblerWin32<TraitsT>::MakeReadAbs32(
     offset_t lo,
     offset_t hi) {
   ParseAndStoreAbs32();
   Abs32RvaExtractorWin32 abs_rva_extractor(
-      image_, {Traits::kBitness, image_base_}, abs32_locations_, lo, hi);
+      image(), {Traits::kBitness, image_base_}, abs32_locations_, lo, hi);
   return std::make_unique<Abs32ReaderWin32>(std::move(abs_rva_extractor),
                                             translator_);
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceReader> DisassemblerWin32<TRAITS>::MakeReadRel32(
+template <class TraitsT>
+std::unique_ptr<ReferenceReader> DisassemblerWin32<TraitsT>::MakeReadRel32(
     offset_t lo,
     offset_t hi) {
   ParseAndStoreRel32();
-  return std::make_unique<Rel32ReaderX86>(image_, lo, hi, &rel32_locations_,
+  return std::make_unique<Rel32ReaderX86>(image(), lo, hi, &rel32_locations_,
                                           translator_);
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceWriter> DisassemblerWin32<TRAITS>::MakeWriteRelocs(
+template <class TraitsT>
+std::unique_ptr<ReferenceWriter> DisassemblerWin32<TraitsT>::MakeWriteRelocs(
     MutableBufferView image) {
   if (!ParseAndStoreRelocBlocks()) {
     return std::make_unique<EmptyReferenceWriter>();
@@ -161,30 +159,30 @@ std::unique_ptr<ReferenceWriter> DisassemblerWin32<TRAITS>::MakeWriteRelocs(
                                             translator_);
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceWriter> DisassemblerWin32<TRAITS>::MakeWriteAbs32(
+template <class TraitsT>
+std::unique_ptr<ReferenceWriter> DisassemblerWin32<TraitsT>::MakeWriteAbs32(
     MutableBufferView image) {
   return std::make_unique<Abs32WriterWin32>(
       image, AbsoluteAddress(Traits::kBitness, image_base_), translator_);
 }
 
-template <class TRAITS>
-std::unique_ptr<ReferenceWriter> DisassemblerWin32<TRAITS>::MakeWriteRel32(
+template <class TraitsT>
+std::unique_ptr<ReferenceWriter> DisassemblerWin32<TraitsT>::MakeWriteRel32(
     MutableBufferView image) {
   return std::make_unique<Rel32WriterX86>(image, translator_);
 }
 
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::Parse(ConstBufferView image) {
-  image_ = image;
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::Parse(ConstBufferView image) {
+  set_image(image);
   return ParseHeader();
 }
 
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::ParseHeader() {
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::ParseHeader() {
   BufferSource source;
 
-  if (!ReadWin32Header(image_, &source)) {
+  if (!ReadWin32Header(image(), &source)) {
     return false;
   }
 
@@ -234,7 +232,7 @@ bool DisassemblerWin32<TRAITS>::ParseHeader() {
   // An exclusive upper bound of all offsets used in the image. This gets
   // updated as sections get visited.
   offset_t offset_bound =
-      base::checked_cast<offset_t>(source.begin() - image_.begin());
+      base::checked_cast<offset_t>(source.begin() - image().begin());
 
   // Extract |sections_|.
   auto sections =
@@ -254,7 +252,7 @@ bool DisassemblerWin32<TRAITS>::ParseHeader() {
   for (size_t i = 0; i < sections_.size(); ++i) {
     const pe::ImageSectionHeader& section = sections_[i];
     // Apply strict checks on section bounds.
-    if (!image_.covers(
+    if (!image().covers(
             {section.file_offset_of_raw_data, section.size_of_raw_data})) {
       return false;
     }
@@ -277,12 +275,12 @@ bool DisassemblerWin32<TRAITS>::ParseHeader() {
     offset_t end_offset =
         section.file_offset_of_raw_data + section.size_of_raw_data;
     offset_bound = std::max(end_offset, offset_bound);
-    if (IsWin32CodeSection<Traits>(section)) {
+    if (IsWin32CodeSection(section)) {
       has_text_section = true;
     }
   }
 
-  if (offset_bound > image_.size()) {
+  if (offset_bound > image().size()) {
     return false;
   }
   if (!has_text_section) {
@@ -298,13 +296,13 @@ bool DisassemblerWin32<TRAITS>::ParseHeader() {
   // Resize |image_| to include only contents claimed by sections. Note that
   // this may miss digital signatures at end of PE files, but for patching this
   // is of minor concern.
-  image_.shrink(offset_bound);
+  shrink_image(offset_bound);
 
   return true;
 }
 
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::ParseAndStoreRelocBlocks() {
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::ParseAndStoreRelocBlocks() {
   if (has_parsed_relocs_) {
     return reloc_region_.lo() != kInvalidOffset;
   }
@@ -318,12 +316,12 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreRelocBlocks() {
   const BufferRegion temp_reloc_region = {relocs_offset, relocs_size};
 
   // Reject bogus relocs. It's possible to have no reloc, so this is non-fatal!
-  if (relocs_offset == kInvalidOffset || !image_.covers(temp_reloc_region)) {
+  if (relocs_offset == kInvalidOffset || !image().covers(temp_reloc_region)) {
     return false;
   }
 
   // Precompute offsets of all reloc blocks.
-  if (!RelocRvaReaderWin32::FindRelocBlocks(image_, temp_reloc_region,
+  if (!RelocRvaReaderWin32::FindRelocBlocks(image(), temp_reloc_region,
                                             &reloc_block_offsets_)) {
     return false;
   }
@@ -332,25 +330,26 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreRelocBlocks() {
   return true;
 }
 
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::ParseAndStoreAbs32() {
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::ParseAndStoreAbs32() {
   if (has_parsed_abs32_) {
     return true;
   }
   has_parsed_abs32_ = true;
 
   // Read reloc targets as preliminary abs32 locations.
-  std::unique_ptr<ReferenceReader> relocs = MakeReadRelocs(0, offset_t(size()));
+  std::unique_ptr<ReferenceReader> relocs =
+      MakeReadRelocs(0, base::checked_cast<offset_t>(size()));
   for (auto ref = relocs->GetNext(); ref.has_value(); ref = relocs->GetNext()) {
     abs32_locations_.push_back(ref->target);
   }
 
-  std::sort(abs32_locations_.begin(), abs32_locations_.end());
+  std::ranges::sort(abs32_locations_);
 
   // Abs32 references must have targets translatable to offsets. Remove those
   // that are unable to do so.
   size_t num_untranslatable = RemoveUntranslatableAbs32(
-      image_, {Traits::kBitness, image_base_}, translator_, &abs32_locations_);
+      image(), {Traits::kBitness, image_base_}, translator_, &abs32_locations_);
   LOG_IF(WARNING, num_untranslatable) << "Removed " << num_untranslatable
                                       << " untranslatable abs32 references.";
 
@@ -365,8 +364,8 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreAbs32() {
   return true;
 }
 
-template <class TRAITS>
-bool DisassemblerWin32<TRAITS>::ParseAndStoreRel32() {
+template <class TraitsT>
+bool DisassemblerWin32<TraitsT>::ParseAndStoreRel32() {
   if (has_parsed_rel32_) {
     return true;
   }
@@ -377,7 +376,7 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreRel32() {
   AddressTranslator::RvaToOffsetCache target_rva_checker(translator_);
 
   for (const pe::ImageSectionHeader& section : sections_) {
-    if (!IsWin32CodeSection<Traits>(section)) {
+    if (!IsWin32CodeSection(section)) {
       continue;
     }
 
@@ -390,10 +389,10 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreRel32() {
     uint32_t size_to_use =
         std::min(section.virtual_size, section.size_of_raw_data);
     ConstBufferView region =
-        image_[{section.file_offset_of_raw_data, size_to_use}];
-    Abs32GapFinder gap_finder(image_, region, abs32_locations_,
+        image()[{section.file_offset_of_raw_data, size_to_use}];
+    Abs32GapFinder gap_finder(image(), region, abs32_locations_,
                               Traits::kVAWidth);
-    typename Traits::RelFinder rel_finder(image_, translator_);
+    typename Traits::RelFinder rel_finder(image(), translator_);
     // Iterate over gaps between abs32 references, to avoid collision.
     while (gap_finder.FindNext()) {
       rel_finder.SetRegion(gap_finder.GetGap());
@@ -412,7 +411,7 @@ bool DisassemblerWin32<TRAITS>::ParseAndStoreRel32() {
   rel32_locations_.shrink_to_fit();
   // |sections_| entries are usually sorted by offset, but there's no guarantee.
   // So sort explicitly, to be sure.
-  std::sort(rel32_locations_.begin(), rel32_locations_.end());
+  std::ranges::sort(rel32_locations_);
   return true;
 }
 

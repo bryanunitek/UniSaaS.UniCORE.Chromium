@@ -46,6 +46,21 @@ float ComputeRedirectConfidence(const predictors::RedirectStat& redirect) {
          (redirect.number_of_hits() + redirect.number_of_misses());
 }
 
+void UpdateOriginCredentialsMode(OriginStat* origin,
+                                 const OriginRequestSummary& summary) {
+  if (!summary.accessed_with_credentials &&
+      !summary.accessed_without_credentials) {
+    return;
+  }
+  origin->set_accessed_with_credentials(summary.accessed_with_credentials ||
+                                        (summary.has_unknown_credentials_mode &&
+                                         origin->accessed_with_credentials()));
+  origin->set_accessed_without_credentials(
+      summary.accessed_without_credentials ||
+      (summary.has_unknown_credentials_mode &&
+       origin->accessed_without_credentials()));
+}
+
 void InitializeOriginStatFromOriginRequestSummary(
     OriginStat* origin,
     const OriginRequestSummary& summary) {
@@ -54,6 +69,7 @@ void InitializeOriginStatFromOriginRequestSummary(
   origin->set_average_position(summary.first_occurrence + 1);
   origin->set_always_access_network(summary.always_access_network);
   origin->set_accessed_network(summary.accessed_network);
+  UpdateOriginCredentialsMode(origin, summary);
 }
 
 void InitializeOnDBSequence(
@@ -176,65 +192,6 @@ bool ResourcePrefetchPredictor::GetRedirectOrigin(
   return true;
 }
 
-bool ResourcePrefetchPredictor::GetRedirectEndpointsForPreconnect(
-    const url::Origin& entry_origin,
-    const RedirectDataMap& redirect_data,
-    PreconnectPrediction* prediction) const {
-  if (!base::FeatureList::IsEnabled(
-          features::kLoadingPreconnectToRedirectTarget)) {
-    return false;
-  }
-  CHECK(!prediction || prediction->requests.empty(), base::NotFatalUntil::M162);
-
-  RedirectData data;
-  if (!redirect_data.TryGetData(entry_origin.host(), &data))
-    return false;
-
-  // The thresholds here are lower than the thresholds used above in
-  // GetRedirectOrigin() method. Here the overhead of a negative prediction is
-  // that the browser preconnects to one incorrectly predicted origin. In
-  // GetRedirectOrigin(), the overhead of wrong prediction is much higher
-  // (multiple incorrect preconnects).
-  const float kMinRedirectConfidenceToTriggerPrefetch = 0.1f;
-
-  bool at_least_one_redirect_endpoint_added = false;
-  for (const auto& redirect : data.redirect_endpoints()) {
-    if (ComputeRedirectConfidence(redirect) <
-        kMinRedirectConfidenceToTriggerPrefetch) {
-      continue;
-    }
-
-    // Assume HTTPS and port 443 by default.
-    std::string redirect_scheme =
-        redirect.url_scheme().empty() ? "https" : redirect.url_scheme();
-    int redirect_port = redirect.has_url_port() ? redirect.url_port() : 443;
-
-    const url::Origin redirect_origin = url::Origin::CreateFromNormalizedTuple(
-        redirect_scheme, redirect.url(), redirect_port);
-
-    if (redirect_origin == entry_origin) {
-      continue;
-    }
-
-    // Add the endpoint to which the predictor has seen redirects to.
-    // Set network anonymization key same as the origin of the redirect target.
-    if (prediction) {
-      prediction->requests.emplace_back(
-          redirect_origin, 1 /* num_sockets */,
-          net::NetworkAnonymizationKey::CreateSameSite(
-              net::SchemefulSite(redirect_origin)));
-    }
-    at_least_one_redirect_endpoint_added = true;
-  }
-
-  if (prediction && prediction->host.empty() &&
-      at_least_one_redirect_endpoint_added) {
-    prediction->host = entry_origin.host();
-  }
-
-  return at_least_one_redirect_endpoint_added;
-}
-
 ////////////////////////////////////////////////////////////////////////////////
 // ResourcePrefetchPredictor.
 
@@ -346,19 +303,15 @@ bool ResourcePrefetchPredictor::PredictPreconnectOrigins(
 
   url::Origin url_origin = url::Origin::Create(url);
   url::Origin redirect_origin;
-  bool has_any_prediction = GetRedirectEndpointsForPreconnect(
-      url_origin, *host_redirect_data_, prediction);
   if (!GetRedirectOrigin(url_origin, *host_redirect_data_, &redirect_origin)) {
     // GetRedirectOrigin() may return false if it's not confident about the
-    // redirect target or the navigation target. Calling
-    // GetRedirectEndpointsForPreconnect() ensures we add all possible redirect
-    // targets to the preconnect prediction.
-    return has_any_prediction;
+    // redirect target or the navigation target.
+    return false;
   }
 
   OriginData data;
   if (!origin_data_->TryGetData(redirect_origin.host(), &data)) {
-    return has_any_prediction;
+    return false;
   }
 
   if (prediction) {
@@ -369,6 +322,7 @@ bool ResourcePrefetchPredictor::PredictPreconnectOrigins(
   auto network_anonymization_key =
       net::NetworkAnonymizationKey::CreateSameSite(std::move(redirect_site));
 
+  bool has_any_prediction = false;
   for (const OriginStat& origin : data.origins()) {
     float confidence = static_cast<float>(origin.number_of_hits()) /
                        (origin.number_of_hits() + origin.number_of_misses());
@@ -377,14 +331,25 @@ bool ResourcePrefetchPredictor::PredictPreconnectOrigins(
 
     has_any_prediction = true;
     if (prediction) {
-      if (confidence > kMinOriginConfidenceToTriggerPreconnect) {
-        prediction->requests.emplace_back(
-            url::Origin::Create(GURL(origin.origin())), 1,
-            network_anonymization_key);
-      } else {
-        prediction->requests.emplace_back(
-            url::Origin::Create(GURL(origin.origin())), 0,
-            network_anonymization_key);
+      const url::Origin preconnect_origin =
+          url::Origin::Create(GURL(origin.origin()));
+      const bool preconnect =
+          confidence > kMinOriginConfidenceToTriggerPreconnect;
+      const bool use_creds =
+          preconnect &&
+          base::FeatureList::IsEnabled(
+              features::kLoadingPredictorPreconnectCredentialsMode);
+      auto& request = prediction->requests.emplace_back(
+          preconnect_origin, preconnect ? 1 : 0, network_anonymization_key);
+      if (use_creds && origin.accessed_without_credentials()) {
+        if (!origin.accessed_with_credentials()) {
+          request.allow_credentials = false;
+        } else if (features::kLoadingPredictorPreconnectBothCredentialModes
+                       .Get()) {
+          prediction->requests
+              .emplace_back(preconnect_origin, 1, network_anonymization_key)
+              .allow_credentials = false;
+        }
       }
     }
   }
@@ -584,6 +549,7 @@ void ResourcePrefetchPredictor::LearnOrigins(
         const auto& new_origin = it->second;
         old_origin->set_always_access_network(new_origin.always_access_network);
         old_origin->set_accessed_network(new_origin.accessed_network);
+        UpdateOriginCredentialsMode(old_origin, new_origin);
 
         int position = new_origin.first_occurrence + 1;
         int total =

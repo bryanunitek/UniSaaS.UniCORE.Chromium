@@ -85,11 +85,6 @@ BASE_FEATURE(kV8HighEndAndroid, kFeatureDefaultStateControlledByV8);
 const base::FeatureParam<int> kV8HighEndAndroidMemoryThreshold{
     &kV8HighEndAndroid, "V8HighEndAndroidMemoryThreshold", 8};
 
-BASE_FEATURE(kV8MemoryReducer, base::FEATURE_DISABLED_BY_DEFAULT);
-
-const base::FeatureParam<int> kV8MemoryReducerGCCount{
-    &kV8MemoryReducer, "V8MemoryReducerGCCount", 3};
-
 BASE_FEATURE(kV8MemoryPoolReleaseOnMallocFailures,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -150,7 +145,6 @@ BASE_FEATURE(kV8SlowHistograms, kFeatureDefaultStateControlledByV8);
 // separate feature flags to circumvent finch limitations.
 BASE_FEATURE(kV8SlowHistogramsCodeMemoryWriteProtection,
              base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kV8SlowHistogramsSparkplug, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kV8SlowHistogramsSparkplugAndroid,
              base::FEATURE_DISABLED_BY_DEFAULT);
 

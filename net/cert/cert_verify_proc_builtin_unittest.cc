@@ -43,6 +43,7 @@
 #include "net/cert/internal/system_trust_store.h"
 #include "net/cert/internal/test_helpers.h"
 #include "net/cert/sct_status_flags.h"
+#include "net/cert/strong_key_requirements_test_util.h"
 #include "net/cert/time_conversions.h"
 #include "net/cert/x509_certificate.h"
 #include "net/cert/x509_util.h"
@@ -4094,32 +4095,15 @@ TEST_F(CertVerifyProcBuiltinTest,
   EXPECT_THAT(error, IsOk());
 }
 
-class CertVerifyProcBuiltin1QwacTest
-    : public CertVerifyProcBuiltinTest,
-      public testing::WithParamInterface<bool> {
+class CertVerifyProcBuiltin1QwacTest : public CertVerifyProcBuiltinTest {
  public:
-  CertVerifyProcBuiltin1QwacTest() {
-    if (GetParam()) {
-      feature_list_.InitAndEnableFeature(features::kVerifyQWACs);
-    } else {
-      feature_list_.InitAndDisableFeature(features::kVerifyQWACs);
-    }
-  }
-
   void ExpectHistogramSample(const base::HistogramTester& histograms,
                              Verify1QwacResult result) {
-    if (GetParam()) {
-      histograms.ExpectUniqueSample("Net.CertVerifier.Qwac.1Qwac", result, 1u);
-    } else {
-      histograms.ExpectTotalCount("Net.CertVerifier.Qwac.1Qwac", 0u);
-    }
+    histograms.ExpectUniqueSample("Net.CertVerifier.Qwac.1Qwac", result, 1u);
   }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
 };
 
-TEST_P(CertVerifyProcBuiltin1QwacTest, NotQwac) {
+TEST_F(CertVerifyProcBuiltin1QwacTest, NotQwac) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
   InitializeVerifyProc(CreateParams(
       /*additional_trust_anchors=*/{}));
@@ -4159,7 +4143,7 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, NotQwac) {
   }
 }
 
-TEST_P(CertVerifyProcBuiltin1QwacTest,
+TEST_F(CertVerifyProcBuiltin1QwacTest,
        CanUseEutlCertsAsHintsInNormalPathbuilding) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
 
@@ -4200,22 +4184,17 @@ TEST_P(CertVerifyProcBuiltin1QwacTest,
            callback.callback());
 
     int error = callback.WaitForResult();
-    if (GetParam()) {
-      // If the intermediate is on the EUTL, regular path building is able to
-      // use it as a hint, so the chain now verifies successfully.
-      EXPECT_THAT(error, IsOk());
-      EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
-      ASSERT_EQ(2u, verify_result.verified_cert->intermediate_buffers().size());
-      // The verified chain has the cert chain from the normal TLS verification,
-      // not the QWAC verification.
-      EXPECT_EQ(intermediate->GetCertBuffer(),
-                verify_result.verified_cert->intermediate_buffers()[0].get());
-      EXPECT_EQ(root->GetCertBuffer(),
-                verify_result.verified_cert->intermediate_buffers()[1].get());
-    } else {
-      EXPECT_THAT(error, IsError(ERR_CERT_AUTHORITY_INVALID));
-      EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
-    }
+    // If the intermediate is on the EUTL, regular path building is able to
+    // use it as a hint, so the chain now verifies successfully.
+    EXPECT_THAT(error, IsOk());
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
+    ASSERT_EQ(2u, verify_result.verified_cert->intermediate_buffers().size());
+    // The verified chain has the cert chain from the normal TLS verification,
+    // not the QWAC verification.
+    EXPECT_EQ(intermediate->GetCertBuffer(),
+              verify_result.verified_cert->intermediate_buffers()[0].get());
+    EXPECT_EQ(root->GetCertBuffer(),
+              verify_result.verified_cert->intermediate_buffers()[1].get());
     ExpectHistogramSample(histograms, Verify1QwacResult::kValid1Qwac);
   }
 
@@ -4238,20 +4217,16 @@ TEST_P(CertVerifyProcBuiltin1QwacTest,
     // the regular path building attempt, but are not trust anchors.
     EXPECT_THAT(error, IsError(ERR_CERT_AUTHORITY_INVALID));
     EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
-    if (GetParam()) {
-      // The path builder should have been able to build the partial path to the
-      // hint certificate, but there is no root to build a path to from there.
-      ASSERT_EQ(1u, verify_result.verified_cert->intermediate_buffers().size());
-      EXPECT_EQ(intermediate->GetCertBuffer(),
-                verify_result.verified_cert->intermediate_buffers()[0].get());
-    } else {
-      ASSERT_EQ(0u, verify_result.verified_cert->intermediate_buffers().size());
-    }
+    // The path builder should have been able to build the partial path to the
+    // hint certificate, but there is no root to build a path to from there.
+    ASSERT_EQ(1u, verify_result.verified_cert->intermediate_buffers().size());
+    EXPECT_EQ(intermediate->GetCertBuffer(),
+              verify_result.verified_cert->intermediate_buffers()[0].get());
     histograms.ExpectTotalCount("Net.CertVerifier.Qwac.1Qwac", 0u);
   }
 }
 
-TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresEutl) {
+TEST_F(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresEutl) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
   // intermediate->SetCertificatePolicies({"2.5.29.32.0"}); // anyPolicy
 
@@ -4295,12 +4270,12 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresEutl) {
     // If the intermediate is on the EUTL, the same certificate verifies
     // successfully with the QWAC status set.
     EXPECT_THAT(error, IsOk());
-    EXPECT_EQ(GetParam(), !!(verify_result.cert_status & CERT_STATUS_IS_QWAC));
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
     ExpectHistogramSample(histograms, Verify1QwacResult::kValid1Qwac);
   }
 }
 
-TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresPolicies) {
+TEST_F(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresPolicies) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
 
   // CABF OV
@@ -4346,12 +4321,12 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresPolicies) {
     // If the leaf has the qwac policies, verifies successfully with the QWAC
     // status set.
     EXPECT_THAT(error, IsOk());
-    EXPECT_EQ(GetParam(), !!(verify_result.cert_status & CERT_STATUS_IS_QWAC));
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
     ExpectHistogramSample(histograms, Verify1QwacResult::kValid1Qwac);
   }
 }
 
-TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresQcStatements) {
+TEST_F(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresQcStatements) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
 
   // CABF OV, ETSI QNCP-w
@@ -4401,12 +4376,12 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacRequiresQcStatements) {
     // If the leaf has the qwac QcStatements, verifies successfully with the
     // QWAC status set.
     EXPECT_THAT(error, IsOk());
-    EXPECT_EQ(GetParam(), !!(verify_result.cert_status & CERT_STATUS_IS_QWAC));
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
     ExpectHistogramSample(histograms, Verify1QwacResult::kValid1Qwac);
   }
 }
 
-TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacCanBuildAlternatePath) {
+TEST_F(CertVerifyProcBuiltin1QwacTest, OneQwacCanBuildAlternatePath) {
   auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
 
   // CABF OV, ETSI QNCP-w
@@ -4440,7 +4415,7 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacCanBuildAlternatePath) {
 
   int error = callback.WaitForResult();
   EXPECT_THAT(error, IsOk());
-  EXPECT_EQ(GetParam(), !!(verify_result.cert_status & CERT_STATUS_IS_QWAC));
+  EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_IS_QWAC);
 
   ASSERT_EQ(2u, verify_result.verified_cert->intermediate_buffers().size());
   // The verified chain has the cert chain from the normal TLS verification,
@@ -4489,12 +4464,6 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacCanBuildAlternatePath) {
   event = std::ranges::find(
       ++event, events.end(),
       NetLogEventType::CERT_VERIFY_PROC_PATH_BUILD_ATTEMPT, &NetLogEntry::type);
-  if (!GetParam()) {
-    // If the feature flag wasn't enabled, there should only be one
-    // CERT_VERIFY_PROC_PATH_BUILD_ATTEMPT.
-    ASSERT_EQ(event, events.end());
-    return;
-  }
   ASSERT_NE(event, events.end());
   EXPECT_EQ(net::NetLogEventPhase::BEGIN, event->phase);
   EXPECT_EQ(true, event->params.FindBool("is_qwac_attempt"));
@@ -4530,8 +4499,6 @@ TEST_P(CertVerifyProcBuiltin1QwacTest, OneQwacCanBuildAlternatePath) {
       NetLogEventType::CERT_VERIFY_PROC_PATH_BUILD_ATTEMPT, &NetLogEntry::type);
   ASSERT_EQ(event, events.end());
 }
-
-INSTANTIATE_TEST_SUITE_P(, CertVerifyProcBuiltin1QwacTest, testing::Bool());
 
 class CertVerifyProcBuiltin2QwacTest : public CertVerifyProcBuiltinTest {
  public:
@@ -6102,6 +6069,424 @@ TEST_F(CertVerifyProcBuiltinTest, RejectNonLeafP256InvalidCutoffParam) {
            &verify_result, &verify_net_log_source, callback.callback());
     EXPECT_THAT(callback.WaitForResult(), IsError(ERR_CERT_WEAK_KEY));
     EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest,
+       StrongKeyRequiredRejectsWeakLeafIntermediateOrRoot) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      /*enabled_features=*/{features::kEnforceStrongKeysPreloadList},
+      /*disabled_features=*/{features::kRejectNonLeafEcdsaP256ForKnownRoots});
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  for (int weak_pos = 0; weak_pos < 3; ++weak_pos) {
+    SCOPED_TRACE(weak_pos);
+    auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
+    leaf->SetSubjectAltName("strong-key-preloaded.example.com");
+    ASSERT_TRUE(leaf->UseKeyFromFile(GetTestCertsDirectory().AppendASCII(
+        weak_pos == 0 ? "rsa-2048-1.key" : "ec-secp384r1-1.key")));
+    ASSERT_TRUE(
+        intermediate->UseKeyFromFile(GetTestCertsDirectory().AppendASCII(
+            weak_pos == 1 ? "ec-prime256v1-2.key" : "rsa-3072-2.key")));
+    ASSERT_TRUE(root->UseKeyFromFile(GetTestCertsDirectory().AppendASCII(
+        weak_pos == 2 ? "rsa-2048-3.key" : "rsa-4096-3.key")));
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{root->GetX509Certificate()}));
+
+    scoped_refptr<X509Certificate> chain = leaf->GetX509CertificateChain();
+    ASSERT_TRUE(chain);
+
+    // Known roots enforce strong public keys; local/enterprise roots are
+    // exempted.
+    for (bool is_known_root : {false, true}) {
+      SCOPED_TRACE(is_known_root);
+      SetMockIsKnownRoot(is_known_root);
+
+      CertVerifyResult verify_result;
+      NetLogSource verify_net_log_source;
+      TestCompletionCallback callback;
+      Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+             &verify_result, &verify_net_log_source, callback.callback());
+
+      int error = callback.WaitForResult();
+      EXPECT_EQ(is_known_root, verify_result.is_issued_by_known_root);
+      if (is_known_root) {
+        EXPECT_THAT(error, IsError(ERR_CERT_WEAK_KEY));
+        EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+      } else {
+        EXPECT_THAT(error, IsOk());
+        EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+      }
+    }
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest, StrongKeyRequiredAcceptsStrongChains) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(
+      features::kEnforceStrongKeysPreloadList);
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  // Mixed strong keys (ECDSA P-384 leaf, RSA-3072 intermediate, ECDSA P-521
+  // root) on a subdomain covered by include_subdomains.
+  {
+    auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
+    leaf->SetSubjectAltName(
+        "sub.include-subdomains-strong-key-preloaded.example.com");
+    ASSERT_TRUE(leaf->UseKeyFromFile(
+        GetTestCertsDirectory().AppendASCII("ec-secp384r1-1.key")));
+    ASSERT_TRUE(intermediate->UseKeyFromFile(
+        GetTestCertsDirectory().AppendASCII("rsa-3072-2.key")));
+    ASSERT_TRUE(root->UseKeyFromFile(
+        GetTestCertsDirectory().AppendASCII("ec-secp521r1-3.key")));
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    scoped_refptr<X509Certificate> chain = leaf->GetX509CertificateChain();
+    ASSERT_TRUE(chain);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(),
+           "sub.include-subdomains-strong-key-preloaded.example.com",
+           /*flags=*/0, &verify_result, &verify_net_log_source,
+           callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsOk());
+    EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+
+  // ML-DSA-44 chain.
+  {
+    auto [leaf, root] = CertBuilder::CreateSimpleChain2();
+    leaf->SetSubjectAltName("strong-key-preloaded.example.com");
+    leaf->GenerateMldsa44Key();
+    root->GenerateMldsa44Key();
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    scoped_refptr<X509Certificate> chain = leaf->GetX509CertificateChain();
+    ASSERT_TRUE(chain);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsOk());
+    EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest, StrongKeyParticipatesInPathBuilding) {
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  auto [leaf, intermediate_via_weak, weak_root] =
+      CertBuilder::CreateSimpleChain3();
+  auto [unused_leaf, intermediate_via_strong, strong_root] =
+      CertBuilder::CreateSimpleChain3();
+
+  base::Time now = base::Time::Now();
+  weak_root->SetValidity(now - base::Days(30), now + base::Days(30));
+  strong_root->SetValidity(now - base::Days(30), now + base::Days(30));
+  leaf->SetValidity(now - base::Days(5), now + base::Days(5));
+
+  ASSERT_TRUE(weak_root->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("rsa-2048-3.key")));
+  ASSERT_TRUE(strong_root->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-3.key")));
+
+  // Give both cross-signed intermediates the same subject, P-384 key, and SKI:
+  // one issued by `weak_root` with a strictly newer validity period (so path
+  // building deterministically explores it first), and one issued by
+  // `strong_root`.
+  ASSERT_TRUE(intermediate_via_weak->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-2.key")));
+  intermediate_via_weak->SetValidity(now - base::Days(5), now + base::Days(15));
+
+  intermediate_via_strong->SetSubjectTLV(
+      base::as_byte_span(intermediate_via_weak->GetSubject()));
+  intermediate_via_strong->SetSubjectKeyIdentifier(
+      intermediate_via_weak->GetSubjectKeyIdentifier());
+  ASSERT_TRUE(intermediate_via_strong->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-2.key")));
+  intermediate_via_strong->SetValidity(now - base::Days(10),
+                                       now + base::Days(10));
+
+  leaf->SetSubjectAltName("strong-key-preloaded.example.com");
+  ASSERT_TRUE(leaf->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-1.key")));
+
+  std::vector<bssl::UniquePtr<CRYPTO_BUFFER>> intermediates;
+  intermediates.push_back(intermediate_via_weak->DupCertBuffer());
+  intermediates.push_back(intermediate_via_strong->DupCertBuffer());
+  scoped_refptr<X509Certificate> chain = X509Certificate::CreateFromBuffer(
+      leaf->DupCertBuffer(), std::move(intermediates));
+  ASSERT_TRUE(chain);
+
+  // With the feature disabled, path building selects the newer `weak_root` path
+  // first, confirming backtracking is genuinely exercised below.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndDisableFeature(
+        features::kEnforceStrongKeysPreloadList);
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{weak_root->GetX509Certificate(),
+                                      strong_root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsOk());
+    ASSERT_TRUE(verify_result.verified_cert);
+    ASSERT_FALSE(verify_result.verified_cert->intermediate_buffers().empty());
+    EXPECT_TRUE(x509_util::CryptoBufferEqual(
+        verify_result.verified_cert->intermediate_buffers().back().get(),
+        weak_root->GetCertBuffer()));
+  }
+
+  // With the feature enabled and both roots trusted, path building rejects the
+  // `weak_root` path and backtracks to `strong_root`.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kEnforceStrongKeysPreloadList);
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{weak_root->GetX509Certificate(),
+                                      strong_root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsOk());
+    ASSERT_TRUE(verify_result.verified_cert);
+    ASSERT_FALSE(verify_result.verified_cert->intermediate_buffers().empty());
+    EXPECT_TRUE(x509_util::CryptoBufferEqual(
+        verify_result.verified_cert->intermediate_buffers().back().get(),
+        strong_root->GetCertBuffer()));
+  }
+
+  // With the feature enabled and only `weak_root` trusted, verification fails
+  // with ERR_CERT_WEAK_KEY.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kEnforceStrongKeysPreloadList);
+
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{weak_root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsError(ERR_CERT_WEAK_KEY));
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest, StrongKeyStopsAtTrustedIntermediate) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      /*enabled_features=*/{features::kEnforceStrongKeysPreloadList},
+      /*disabled_features=*/{features::kRejectNonLeafEcdsaP256ForKnownRoots});
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
+  leaf->SetSubjectAltName("strong-key-preloaded.example.com");
+  ASSERT_TRUE(leaf->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-1.key")));
+  ASSERT_TRUE(intermediate->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-2.key")));
+  ASSERT_TRUE(root->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-prime256v1-3.key")));
+
+  // Send the full chain including the P-256 root on the wire.
+  scoped_refptr<X509Certificate> full_chain =
+      leaf->GetX509CertificateFullChain();
+  ASSERT_TRUE(full_chain);
+
+  // When only the P-256 root is trusted, path building traverses to the root
+  // and rejects the chain for its weak key.
+  {
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{root->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(full_chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsError(ERR_CERT_WEAK_KEY));
+    EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+
+  // When the P-384 intermediate is also a trust anchor (matching a Chrome Root
+  // Store tls_trust_anchor intermediate), path building stops at the
+  // intermediate and accepts the chain without checking the P-256 root above
+  // it.
+  {
+    InitializeVerifyProc(CreateParams(
+        /*additional_trust_anchors=*/{root->GetX509Certificate(),
+                                      intermediate->GetX509Certificate()}));
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(full_chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    int error = callback.WaitForResult();
+    EXPECT_THAT(error, IsOk());
+    EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+    ASSERT_TRUE(verify_result.verified_cert);
+    ASSERT_EQ(1u, verify_result.verified_cert->intermediate_buffers().size());
+    EXPECT_TRUE(x509_util::CryptoBufferEqual(
+        verify_result.verified_cert->intermediate_buffers()[0].get(),
+        intermediate->GetCertBuffer()));
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest, StrongKeyChecksMtcAnchor) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      /*enabled_features=*/{features::kEnforceStrongKeysPreloadList,
+                            features::kVerifyMTCs},
+      /*disabled_features=*/{features::kRejectNonLeafEcdsaP256ForKnownRoots});
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  constexpr uint8_t kMtcCaId[] = {0x09, 0x08, 0x07};
+  constexpr uint16_t kLogNumber = 1;
+  MtcLogBuilder mtc_log(kMtcCaId, kLogNumber, MtcLogBuilder::kPlants07);
+  std::unique_ptr<CertBuilder> mtc_leaf =
+      std::move(CertBuilder::CreateSimpleChain(1u)[0]);
+  mtc_leaf->SetSubjectAltName("strong-key-preloaded.example.com");
+  ASSERT_TRUE(mtc_leaf->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("ec-secp384r1-1.key")));
+  uint64_t leaf_index = mtc_log.AddEntry(*mtc_leaf);
+  mtc_log.AdvanceLandmark();
+
+  std::optional<std::vector<uint8_t>> leaf_der =
+      mtc_log.CreateSignaturelessCertificate(leaf_index);
+  ASSERT_TRUE(leaf_der);
+  scoped_refptr<X509Certificate> chain =
+      X509Certificate::CreateFromBytes(*leaf_der);
+  ASSERT_TRUE(chain);
+
+  for (bool p256_anchor : {true, false}) {
+    SCOPED_TRACE(p256_anchor);
+    InitializeVerifyProc(CreateParams(/*additional_trust_anchors=*/{}));
+    auto ca_key = p256_anchor ? crypto::keypair::PrivateKey::GenerateEcP256()
+                              : crypto::keypair::PrivateKey::GenerateEcP384();
+    bssl::TrustStoreInMemory trust_store;
+    std::shared_ptr<const bssl::ParsedCertificate> mtc_ca_cert =
+        CreateMtcCaCertificateForTesting(kMtcCaId,
+                                         bssl::SignatureAlgorithm::kEcdsaSha256,
+                                         ca_key.ToSubjectPublicKeyInfo());
+    ASSERT_TRUE(mtc_ca_cert);
+    trust_store.AddCertificate(
+        mtc_ca_cert,
+        MtcCaTrustForTesting(mtc_log.GetPerLogLandmarkSubtreeHashes()));
+    AddTrustStore(&trust_store);
+    SetMockIsKnownRoot(true);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain, "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+    int error = callback.WaitForResult();
+
+    if (p256_anchor) {
+      EXPECT_THAT(error, IsError(ERR_CERT_WEAK_KEY));
+      EXPECT_TRUE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+    } else {
+      EXPECT_THAT(error, IsOk());
+      EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+    }
+  }
+}
+
+TEST_F(CertVerifyProcBuiltinTest,
+       StrongKeyNotEnforcedForUnlistedHostOrWhenFeatureDisabled) {
+  ScopedPreloadedStrongKeysSource scoped_source;
+
+  auto [leaf, intermediate, root] = CertBuilder::CreateSimpleChain3();
+  leaf->SetSubjectAltNames({"strong-key-preloaded.example.com", "example.com"},
+                           /*ip_addresses=*/{});
+  ASSERT_TRUE(leaf->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("rsa-2048-1.key")));
+  ASSERT_TRUE(intermediate->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("rsa-2048-2.key")));
+  ASSERT_TRUE(root->UseKeyFromFile(
+      GetTestCertsDirectory().AppendASCII("rsa-2048-3.key")));
+
+  InitializeVerifyProc(CreateParams(
+      /*additional_trust_anchors=*/{root->GetX509Certificate()}));
+  SetMockIsKnownRoot(true);
+  scoped_refptr<X509Certificate> chain = leaf->GetX509CertificateChain();
+  ASSERT_TRUE(chain);
+
+  // Feature enabled, unlisted host -> OK.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndEnableFeature(
+        features::kEnforceStrongKeysPreloadList);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "example.com", /*flags=*/0, &verify_result,
+           &verify_net_log_source, callback.callback());
+
+    EXPECT_THAT(callback.WaitForResult(), IsOk());
+    EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
+  }
+
+  // Feature disabled, listed host -> OK.
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndDisableFeature(
+        features::kEnforceStrongKeysPreloadList);
+
+    CertVerifyResult verify_result;
+    NetLogSource verify_net_log_source;
+    TestCompletionCallback callback;
+    Verify(chain.get(), "strong-key-preloaded.example.com", /*flags=*/0,
+           &verify_result, &verify_net_log_source, callback.callback());
+
+    EXPECT_THAT(callback.WaitForResult(), IsOk());
+    EXPECT_FALSE(verify_result.cert_status & CERT_STATUS_WEAK_KEY);
   }
 }
 

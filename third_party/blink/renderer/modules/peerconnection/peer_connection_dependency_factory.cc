@@ -117,6 +117,8 @@
 #include "third_party/webrtc/api/rtc_event_log/rtc_event_log_factory.h"
 #include "third_party/webrtc/api/rtp_parameters.h"
 #include "third_party/webrtc/api/scoped_refptr.h"
+#include "third_party/webrtc/api/sframe/sframe_encryptor_interface.h"
+#include "third_party/webrtc/api/sframe/sframe_types.h"
 #include "third_party/webrtc/api/video_codecs/sdp_video_format.h"
 #include "third_party/webrtc/api/video_codecs/video_decoder_factory.h"
 #include "third_party/webrtc/api/video_codecs/video_encoder_factory.h"
@@ -897,7 +899,7 @@ void PeerConnectionDependencyFactory::InitializeSignalingThread(
     )");
   // TODO(crbug.com/40265716): remove batch_udp_packets parameter.
   socket_factory_ = std::make_unique<IpcPacketSocketFactory>(
-      p2p_socket_dispatcher_.Get(), traffic_annotation,
+      p2p_socket_dispatcher_, traffic_annotation,
       /*batch_udp_packets=*/false);
 
   gpu_factories_ = gpu_factories;
@@ -1164,7 +1166,7 @@ void PeerConnectionDependencyFactory::CreateIpcNetworkManagerOnNetworkThread(
   DCHECK(GetNetworkThread());
 
   network_manager_ = std::make_unique<blink::IpcNetworkManager>(
-      p2p_socket_dispatcher_.Get(), std::move(mdns_responder));
+      p2p_socket_dispatcher_, std::move(mdns_responder));
 
   event->Signal();
 }
@@ -1283,6 +1285,13 @@ PeerConnectionDependencyFactory::GetReceiverCapabilities(const String& kind) {
   return nullptr;
 }
 
+webrtc::RTCErrorOr<webrtc::scoped_refptr<webrtc::SframeEncryptorInterface>>
+PeerConnectionDependencyFactory::CreateSframeEncryptor(
+    webrtc::SframeCipherSuite cipher_suite) {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  return GetPcFactory()->CreateSframeEncryptorOrError(cipher_suite);
+}
+
 media::GpuVideoAcceleratorFactories*
 PeerConnectionDependencyFactory::GetGpuFactories() {
   return gpu_factories_;
@@ -1291,7 +1300,6 @@ PeerConnectionDependencyFactory::GetGpuFactories() {
 void PeerConnectionDependencyFactory::Trace(Visitor* visitor) const {
   Supplement<ExecutionContext>::Trace(visitor);
   ExecutionContextLifecycleObserver::Trace(visitor);
-  visitor->Trace(p2p_socket_dispatcher_);
   visitor->Trace(webrtc_video_perf_reporter_);
 }
 

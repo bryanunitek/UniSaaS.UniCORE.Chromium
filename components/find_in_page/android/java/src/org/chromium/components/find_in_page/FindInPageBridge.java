@@ -25,7 +25,7 @@ public class FindInPageBridge {
 
     public FindInPageBridge(WebContents webContents) {
         assert webContents != null;
-        mNativeFindInPageBridge = FindInPageBridgeJni.get().init(this, webContents);
+        mNativeFindInPageBridge = FindInPageBridgeJni.get().init(webContents);
     }
 
     /** Destroys this instance so no further calls can be executed. */
@@ -55,10 +55,10 @@ public class FindInPageBridge {
     /**
      * Stops the current find operation.
      *
-     * @param clearSelection Whether the selection on the page should be cleared.
+     * @param selectionAction The {@link SelectionAction} to take on the find selection.
      */
-    public void stopFinding(boolean clearSelection) {
-        FindInPageBridgeJni.get().stopFinding(mNativeFindInPageBridge, clearSelection);
+    public void stopFinding(@SelectionAction int selectionAction) {
+        FindInPageBridgeJni.get().stopFinding(mNativeFindInPageBridge, selectionAction);
     }
 
     /** Returns the most recent find text before the current one. */
@@ -81,7 +81,7 @@ public class FindInPageBridge {
 
     @NativeMethods
     public interface Natives {
-        JniUniquePtr<NativeFindInPageBridge> init(FindInPageBridge self, WebContents webContents);
+        JniUniquePtr<NativeFindInPageBridge> init(WebContents webContents);
 
         void startFinding(
                 JniPtr<NativeFindInPageBridge> self,
@@ -89,7 +89,9 @@ public class FindInPageBridge {
                 boolean forwardDirection,
                 boolean caseSensitive);
 
-        void stopFinding(JniPtr<NativeFindInPageBridge> self, boolean clearSelection);
+        void stopFinding(
+                JniPtr<NativeFindInPageBridge> self,
+                @JniType("find_in_page::SelectionAction") @SelectionAction int selectionAction);
 
         String getPreviousFindText(JniPtr<NativeFindInPageBridge> self);
 

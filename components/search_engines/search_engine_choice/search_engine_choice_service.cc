@@ -221,6 +221,9 @@ bool ShouldRepromptFromFeatureParams(
 void RecordChoiceScreenCompletionDate(
     const ChoiceCompletionMetadataStore& metadata_store,
     metrics::ProfileMetricsService& profile_metrics_service) {
+  // TODO(crbug.com/519920699): Confirm whether we should also record a
+  // `Search.ChoiceCompletedOnMonth.OnProfileLoad3` histogram scoped to the
+  // active program.
   std::optional<base::Time> timestamp = metadata_store.GetCompletionTimestamp();
   if (!timestamp.has_value()) {
     return;
@@ -524,7 +527,8 @@ SearchEngineChoiceService::~SearchEngineChoiceService() = default;
 
 void SearchEngineChoiceService::Init() {
   ProcessPendingChoiceScreenDisplayState();
-  if (auto maybe_wipe_reason = CheckPrefsForWipeReason();
+  if (std::optional<SearchEngineChoiceWipeReason> maybe_wipe_reason =
+          CheckPrefsForWipeReason();
       maybe_wipe_reason.has_value()) {
     WipeSearchEngineChoicePrefs(*profile_prefs_, maybe_wipe_reason.value());
   }
@@ -800,19 +804,48 @@ void SearchEngineChoiceService::RecordChoiceMade(
   profile_metrics_service_->UmaHistogramEnumeration(
       kSearchEngineChoiceMadeLocationHistogram, choice_location);
 
-  auto is_in_choice_screen_region =
-      regional_capabilities_service_->IsInSearchEngineChoiceScreenRegion();
+  const std::optional<regional_capabilities::ChoiceScreenEligibilityConfig>&
+      eligibility_config =
+          regional_capabilities_service_->GetChoiceScreenEligibilityConfig();
+  const bool is_in_choice_screen_region = eligibility_config.has_value();
 
   // TODO(https://crbug.com/435638443): Add regression test to check that
   // choices made after restore detection are properly recorded.
+  const bool remember_other_regions = base::FeatureList::IsEnabled(
+      switches::kRememberChoiceCompletionsInOtherRegions);
   bool should_keep_existing_choice_record = false;
-  if (ChoiceCompletionMetadataOrError completion_metadata =
-          completion_metadata_store_.GetMetadata();
-      completion_metadata.has_value()) {
+  bool is_renewing_imported_choice = false;
+  if (remember_other_regions) {
+    if (!is_in_choice_screen_region) {
+      return;
+    }
+
+    if (ChoiceCompletionMetadataOrError active_completion =
+            completion_metadata_store_.GetMetadataForActiveProgram(
+                *regional_capabilities_service_);
+        active_completion.has_value()) {
+      ChoiceRenewalReasons renewal_reasons =
+          GetChoiceRenewalReasons(*eligibility_config, *active_completion);
+      if (renewal_reasons.empty()) {
+        should_keep_existing_choice_record = true;
+      } else if (renewal_reasons.Has(ChoiceRenewalReason::kOutdated)) {
+        is_renewing_imported_choice = true;
+      }
+    }
+  } else if (ChoiceCompletionMetadataOrError completion_metadata =
+                 completion_metadata_store_.GetLatestMetadata();
+             completion_metadata.has_value()) {
     std::optional<SearchEngineChoiceWipeReason> record_wipe_reason =
         std::nullopt;
-    if (IsChoiceImported(completion_metadata.value(),
-                         CHECK_DEREF(client_.get()))) {
+    // Match `GetChoiceRenewalReasons()`: don't renew imported choices when the
+    // active program preserves them (e.g. Taiyaki).
+    const bool should_preserve_imported_choice =
+        eligibility_config.has_value() &&
+        eligibility_config->should_preserve_imported_choice;
+    // TODO(crbug.com/596904689): Review how imported choices are handled once
+    // multiple completion records can be persisted across programs.
+    if (!should_preserve_imported_choice &&
+        IsChoiceImported(*completion_metadata, CHECK_DEREF(client_.get()))) {
       // Clear sentinel data associated with the previous choice being renewed.
       record_wipe_reason =
           SearchEngineChoiceWipeReason::kChoiceRemadeAfterImport;
@@ -835,7 +868,7 @@ void SearchEngineChoiceService::RecordChoiceMade(
     // There is an existing record AND we should keep it. In this case, being
     // called from a choice screen is not expected.
     CHECK_NE(choice_location, ChoiceMadeLocation::kChoiceScreen,
-             base::NotFatalUntil::M161);
+             base::NotFatalUntil::M165);
     return;
   }
 
@@ -852,6 +885,15 @@ void SearchEngineChoiceService::RecordChoiceMade(
         regional_capabilities::ProgramSpecificExclusion::
             kNotRecordingChoiceFromSettings);
     return;
+  }
+
+  if (remember_other_regions) {
+    if (is_renewing_imported_choice) {
+      base::UmaHistogramEnumeration(
+          kSearchEngineChoiceWipeReasonHistogram,
+          SearchEngineChoiceWipeReason::kChoiceRemadeAfterImport);
+    }
+    ClearSearchEngineChoiceTransientPrefs(*profile_prefs_);
   }
 
   RecordChoiceScreenDefaultSearchProviderType(
@@ -898,7 +940,7 @@ void SearchEngineChoiceService::MaybeRecordChoiceScreenDisplayState(
         // cache. If programs are compatible, we should NOT have reached this
         // state. Re-entry for the same program is a bug. See
         // crbug.com/390272573.
-        NOTREACHED(base::NotFatalUntil::M161);
+        NOTREACHED(base::NotFatalUntil::M165);
       }
 
       // If we are recording a new display state because we changed programs,
@@ -918,7 +960,9 @@ void SearchEngineChoiceService::MaybeRecordChoiceScreenDisplayState(
     // proceed.
     base::UmaHistogramBoolean(
         "Search.ChoiceDebug.UnexpectedRecordDisplayStateReentryHasCompletion",
-        completion_metadata_store_.GetMetadata().has_value());
+        completion_metadata_store_
+            .GetMetadataForActiveProgram(*regional_capabilities_service_)
+            .has_value());
   }
 
   bool record_rejected = !MaybeRecordChoiceScreenDisplayStateInternal(
@@ -936,10 +980,10 @@ void SearchEngineChoiceService::MaybeRecordChoiceScreenDisplayState(
 
 std::optional<SearchEngineChoiceWipeReason>
 SearchEngineChoiceService::CheckPrefsForWipeReason() {
-  ChoiceCompletionMetadataOrError completion_metadata =
-      completion_metadata_store_.GetMetadata();
-  if (!completion_metadata.has_value()) {
-    switch (completion_metadata.error()) {
+  ChoiceCompletionMetadataSetOrError all_completions =
+      completion_metadata_store_.GetAllMetadata();
+  if (!all_completions.has_value()) {
+    switch (all_completions.error()) {
       case ChoiceCompletionMetadata::ParseError::kAbsent:
         // No choice has been made at all, so there is nothing to reset.
         return std::nullopt;
@@ -969,13 +1013,19 @@ SearchEngineChoiceService::CheckPrefsForWipeReason() {
   // the flows without risking to put the choice screens in some unstable state.
   // The other conditions (e.g. country, policies, etc) are rather easy to
   // change if we want to re-enable the triggering.
-  auto* command_line = base::CommandLine::ForCurrentProcess();
+  base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
   if (command_line->HasSwitch(switches::kForceSearchEngineChoiceScreen)) {
     return SearchEngineChoiceWipeReason::kCommandLineFlag;
   }
 
-  if (ShouldRepromptFromFeatureParams(
-          completion_metadata->version,
+  // TODO(crbug.com/593409565): Once one record is persisted per program,
+  // decide whether a reprompt should only clear the active program's record.
+  if (ChoiceCompletionMetadataOrError active_metadata =
+          completion_metadata_store_.GetMetadataForActiveProgram(
+              *regional_capabilities_service_);
+      active_metadata.has_value() &&
+      ShouldRepromptFromFeatureParams(
+          active_metadata->version,
           regional_capabilities_service_->GetCountryId().GetRestricted(
               regional_capabilities::CountryAccessKey(
                   regional_capabilities::CountryAccessReason::
@@ -1067,7 +1117,8 @@ SearchEngineChoiceService::EvaluateSearchProviderChoice(
 
   ChoiceRenewalReasons renewal_reasons;
   if (ChoiceCompletionMetadataOrError completion_metadata =
-          completion_metadata_store_.GetMetadata();
+          completion_metadata_store_.GetMetadataForActiveProgram(
+              *regional_capabilities_service_);
       completion_metadata.has_value()) {
     renewal_reasons =
         GetChoiceRenewalReasons(eligibility_config, *completion_metadata);
@@ -1078,6 +1129,19 @@ SearchEngineChoiceService::EvaluateSearchProviderChoice(
         return ChoiceStatus::kValidAndImported;
       }
       return ChoiceStatus::kValid;
+    }
+  } else if (completion_metadata.error() ==
+             ChoiceCompletionMetadata::ParseError::kAbsent) {
+    // No completion exists for the active program. Collect renewal reasons from
+    // any other programs' stored completions so restore detection (`kOutdated`)
+    // and the cross-program exclusion metric below still apply.
+    if (ChoiceCompletionMetadataSetOrError all_completions =
+            completion_metadata_store_.GetAllMetadata();
+        all_completions.has_value()) {
+      for (const ChoiceCompletionMetadata& metadata : *all_completions) {
+        renewal_reasons.PutAll(
+            GetChoiceRenewalReasons(eligibility_config, metadata));
+      }
     }
   }
 

@@ -4,6 +4,10 @@
 
 #include "third_party/blink/renderer/core/inspector/inspector_audits_issue.h"
 
+#include <utility>
+
+#include "base/check_deref.h"
+#include "base/notreached.h"
 #include "base/unguessable_token.h"
 #include "services/network/public/mojom/blocked_by_response_reason.mojom-blink.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-blink.h"
@@ -25,8 +29,23 @@
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_error.h"
+#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 namespace blink {
+
+namespace {
+
+String HapticsIssueReasonToProtocol(HapticsIssueReason reason) {
+  switch (reason) {
+    case HapticsIssueReason::kPermissionsPolicyBlocked:
+      return protocol::Audits::HapticsIssueReasonEnum::PermissionsPolicyBlocked;
+    case HapticsIssueReason::kUserActivationRequired:
+      return protocol::Audits::HapticsIssueReasonEnum::UserActivationRequired;
+  }
+  NOTREACHED();
+}
+
+}  // namespace
 
 AuditsIssue::AuditsIssue(
     std::unique_ptr<protocol::Audits::InspectorIssue> issue)
@@ -102,6 +121,28 @@ void AuditsIssue::ReportDocumentCookiePerformanceIssue(
   execution_context->AddInspectorIssue(AuditsIssue(std::move(issue)));
 }
 
+// static
+void AuditsIssue::ReportHapticsIssue(LocalDOMWindow& window,
+                                     HapticsIssueReason reason) {
+  auto details =
+      protocol::Audits::HapticsIssueDetails::create()
+          .setReason(HapticsIssueReasonToProtocol(reason))
+          .setFrame(
+              protocol::Audits::AffectedFrame::create()
+                  .setFrameId(IdentifiersFactory::FrameId(window.GetFrame()))
+                  .build())
+          .setSourceCodeLocation(CreateProtocolLocation(
+              CHECK_DEREF(CaptureSourceLocation(&window))))
+          .build();
+  window.AddInspectorIssue(AuditsIssue(
+      protocol::Audits::InspectorIssue::create()
+          .setCode(protocol::Audits::InspectorIssueCodeEnum::HapticsIssue)
+          .setDetails(protocol::Audits::InspectorIssueDetails::create()
+                          .setHapticsIssueDetails(std::move(details))
+                          .build())
+          .build()));
+}
+
 namespace {
 
 protocol::Network::CorsError RendererCorsIssueCodeToProtocol(
@@ -164,6 +205,10 @@ protocol::Audits::BuiltInAIIssueReason BuiltInAIIssueReasonToProtocol(
       return Reason::ServiceLimitExceeded;
     case BuiltInAIIssueReason::kInitializationFailed:
       return Reason::InitializationFailed;
+    case BuiltInAIIssueReason::kDisabledByUserSetting:
+      return Reason::DisabledByUserSetting;
+    case BuiltInAIIssueReason::kModelNotAvailable:
+      return Reason::ModelNotAvailable;
   }
 }
 }  // namespace
@@ -217,6 +262,9 @@ AuditsIssue::GenericIssueErrorTypeToProtocol(
     case mojom::blink::GenericIssueErrorType::kBackUINavigationWouldSkipAd:
       return protocol::Audits::GenericIssueErrorTypeEnum::
           BackUINavigationWouldSkipAd;
+    case mojom::blink::GenericIssueErrorType::kAdScriptMainFrameNavigation:
+      return protocol::Audits::GenericIssueErrorTypeEnum::
+          AdScriptMainFrameNavigation;
     case mojom::blink::GenericIssueErrorType::
         kAutofillAndManualTextPolicyControlledFeaturesInfo:
       return protocol::Audits::GenericIssueErrorTypeEnum::
@@ -252,6 +300,9 @@ AuditsIssue::GenericIssueErrorTypeToProtocol(
         kGeolocationPromptWithoutUserGesture:
       return protocol::Audits::GenericIssueErrorTypeEnum::
           GeolocationPromptWithoutUserGesture;
+    case mojom::blink::GenericIssueErrorType::kInterestForOnPopoverInvoker:
+      return protocol::Audits::GenericIssueErrorTypeEnum::
+          InterestForOnPopoverInvoker;
   }
 }
 
@@ -263,9 +314,7 @@ void AuditsIssue::ReportCorsIssue(
     String failedParameter,
     std::optional<base::UnguessableToken> issue_id) {
   std::unique_ptr<protocol::Audits::AffectedRequest> affected_request =
-      protocol::Audits::AffectedRequest::create()
-          .setUrl(url)
-          .build();
+      protocol::Audits::AffectedRequest::create().setUrl(url).build();
   auto protocol_cors_error_status =
       protocol::Network::CorsErrorStatus::create()
           .setCorsError(RendererCorsIssueCodeToProtocol(code))
@@ -904,65 +953,6 @@ void AuditsIssue::ReportElementAccessibilityIssue(
 
   document->GetExecutionContext()->AddInspectorIssue(
       AuditsIssue(std::move(issue)));
-}
-
-// static
-void AuditsIssue::ReportUserReidentificationResourceBlockedIssue(
-    LocalFrame* frame,
-    std::optional<std::string> devtools_request_id,
-    const KURL& affected_request_url) {
-  auto reidentification_issue_details =
-      protocol::Audits::UserReidentificationIssueDetails::create()
-          .setType(protocol::Audits::UserReidentificationIssueTypeEnum::
-                       BlockedSubresource)
-          .setRequest(
-              protocol::Audits::AffectedRequest::create()
-                  .setRequestId(devtools_request_id.has_value()
-                                    ? String(devtools_request_id.value())
-                                    : String())
-                  .setUrl(affected_request_url)
-                  .build())
-          .build();
-
-  auto protocol_issue_details =
-      protocol::Audits::InspectorIssueDetails::create()
-          .setUserReidentificationIssueDetails(
-              std::move(reidentification_issue_details))
-          .build();
-
-  auto issue = protocol::Audits::InspectorIssue::create()
-                   .setCode(protocol::Audits::InspectorIssueCodeEnum::
-                                UserReidentificationIssue)
-                   .setDetails(std::move(protocol_issue_details))
-                   .build();
-
-  frame->DomWindow()->AddInspectorIssue(AuditsIssue(std::move(issue)));
-}
-
-// static
-void AuditsIssue::ReportUserReidentificationCanvasNoisedIssue(
-    SourceLocation* source_location,
-    ExecutionContext* execution_context) {
-  auto reidentification_issue_details =
-      protocol::Audits::UserReidentificationIssueDetails::create()
-          .setType(protocol::Audits::UserReidentificationIssueTypeEnum::
-                       NoisedCanvasReadback)
-          .setSourceCodeLocation(CreateProtocolLocation(*source_location))
-          .build();
-
-  auto protocol_issue_details =
-      protocol::Audits::InspectorIssueDetails::create()
-          .setUserReidentificationIssueDetails(
-              std::move(reidentification_issue_details))
-          .build();
-
-  auto issue = protocol::Audits::InspectorIssue::create()
-                   .setCode(protocol::Audits::InspectorIssueCodeEnum::
-                                UserReidentificationIssue)
-                   .setDetails(std::move(protocol_issue_details))
-                   .build();
-
-  execution_context->AddInspectorIssue(AuditsIssue(std::move(issue)));
 }
 
 // static

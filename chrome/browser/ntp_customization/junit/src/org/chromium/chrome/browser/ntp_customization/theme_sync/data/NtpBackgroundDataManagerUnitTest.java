@@ -10,14 +10,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Matrix;
-import android.view.ContextThemeWrapper;
 
 import androidx.annotation.ColorInt;
-import androidx.test.core.app.ApplicationProvider;
 
 import org.junit.After;
 import org.junit.Before;
@@ -28,12 +25,12 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
-import org.chromium.chrome.browser.ntp_customization.R;
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo.NtpThemeColorId;
 import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.CustomBackgroundInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
@@ -52,15 +49,10 @@ public class NtpBackgroundDataManagerUnitTest {
     private static final @ColorInt int TEST_PRIMARY_COLOR = Color.RED;
 
     private NtpBackgroundDataManager mManager;
-    private Context mContext;
 
     @Before
     public void setUp() {
-        mContext =
-                new ContextThemeWrapper(
-                        ApplicationProvider.getApplicationContext(),
-                        R.style.Theme_BrowserUI_DayNight);
-        mManager = new NtpBackgroundDataManager(mContext);
+        mManager = new NtpBackgroundDataManager(ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @After
@@ -69,7 +61,8 @@ public class NtpBackgroundDataManagerUnitTest {
         ChromeSharedPreferences.getInstance()
                 .removeKey(ChromePreferenceKeys.NTP_CUSTOMIZATION_BACKGROUND_IMAGE_FILE_PATH);
         NtpCustomizationUtils.deleteThemeImageFileDir(
-                NtpCustomizationUtils.NTP_THEME_COLLECTION_IMAGES_DIR);
+                NtpCustomizationUtils.NTP_THEME_COLLECTION_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @Test
@@ -77,19 +70,16 @@ public class NtpBackgroundDataManagerUnitTest {
         @PlatformType int platformType = PlatformType.IOS;
         NtpBackgroundDataColor data1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType,
                         NtpThemeColorId.NTP_COLORS_VIRIDIAN,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor data2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType,
                         NtpThemeColorId.NTP_COLORS_CITRON,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor data3 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType,
                         NtpThemeColorId.NTP_COLORS_ORANGE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -134,19 +124,16 @@ public class NtpBackgroundDataManagerUnitTest {
         @PlatformType int platformType3 = PlatformType.ANDROID;
         NtpBackgroundDataColor data1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType1,
                         NtpThemeColorId.NTP_COLORS_VIRIDIAN,
                         /* isChromeColorDailyRefreshEnabled= */ true);
         NtpBackgroundDataColor data2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType2,
                         NtpThemeColorId.NTP_COLORS_CITRON,
                         /* isChromeColorDailyRefreshEnabled= */ true);
         NtpBackgroundDataColor data3 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         platformType3,
                         NtpThemeColorId.NTP_COLORS_ORANGE,
                         /* isChromeColorDailyRefreshEnabled= */ true);
@@ -179,25 +166,21 @@ public class NtpBackgroundDataManagerUnitTest {
         @PlatformType int localPlatform = PlatformType.ANDROID;
         NtpBackgroundDataColor localData1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor localData2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_AQUA,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor localData3 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_GREEN,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor localData4 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_VIRIDIAN,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -222,7 +205,6 @@ public class NtpBackgroundDataManagerUnitTest {
         // Save a remote background.
         NtpBackgroundDataColor iosData =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.IOS,
                         NtpThemeColorId.NTP_COLORS_CITRON,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -236,7 +218,6 @@ public class NtpBackgroundDataManagerUnitTest {
         // Save another background from the same remote platform. It should remove the previous one.
         NtpBackgroundDataColor iosData2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.IOS,
                         NtpThemeColorId.NTP_COLORS_ORANGE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -255,13 +236,11 @@ public class NtpBackgroundDataManagerUnitTest {
         @PlatformType int localPlatform = PlatformType.ANDROID;
         NtpBackgroundDataColor localData1 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ false);
         NtpBackgroundDataColor localData2 =
                 new NtpBackgroundDataColor(
-                        mContext,
                         localPlatform,
                         NtpThemeColorId.NTP_COLORS_AQUA,
                         /* isChromeColorDailyRefreshEnabled= */ false);
@@ -295,7 +274,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        fileHash);
+                        fileHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         File savedFile = new File(uploadImage.getLastUploadImageFilePath());
         NtpCustomizationUtils.saveBitmapImageToFile(bitmap, savedFile, /* useJpeg= */ false);
@@ -309,7 +289,6 @@ public class NtpBackgroundDataManagerUnitTest {
         for (int i = 0; i < 3; i++) {
             NtpBackgroundDataColor colorData =
                     new NtpBackgroundDataColor(
-                            mContext,
                             localPlatform,
                             NtpThemeColorId.NTP_COLORS_BLUE + i,
                             /* isChromeColorDailyRefreshEnabled= */ false);
@@ -331,7 +310,37 @@ public class NtpBackgroundDataManagerUnitTest {
         assertFalse(savedFile.exists());
 
         // Clean up
-        NtpCustomizationUtils.deleteThemeImageFileDir(NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR);
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
+    }
+
+    @Test
+    public void testGetBackgroundDataGroupFromSharedPreference_usesProfileBaseName() {
+        String profileBaseName = "Profile 1";
+        NtpBackgroundDataManager manager = new NtpBackgroundDataManager(profileBaseName);
+        // The saved data uses another profile base name on purpose: it isn't saved to the JSON, so
+        // the data read back must use the manager's profile base name.
+        manager.saveUserSelectedBackgroundTypeToSharedPreference(
+                new NtpBackgroundDataUploadImage(
+                        PlatformType.ANDROID,
+                        /* backgroundImageInfo= */ null,
+                        /* bitmap= */ null,
+                        Color.RED,
+                        "fileHash",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME));
+
+        NtpBackgroundDataGroup group =
+                manager.getBackgroundDataGroupFromSharedPreference(PlatformType.ANDROID);
+        assertEquals(1, group.size());
+        assertEquals(
+                profileBaseName, ((NtpBackgroundDataImageBase) group.get(0)).getProfileBaseName());
+
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR, profileBaseName);
     }
 
     @Test
@@ -342,7 +351,12 @@ public class NtpBackgroundDataManagerUnitTest {
         // Remote data 1.
         NtpBackgroundDataUploadImage remoteData1 =
                 new NtpBackgroundDataUploadImage(
-                        remotePlatform, null, bitmap, null, "hash_remote1");
+                        remotePlatform,
+                        null,
+                        bitmap,
+                        null,
+                        "hash_remote1",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         File file1 = new File(remoteData1.getLastUploadImageFilePath());
         NtpCustomizationUtils.saveBitmapImageToFile(bitmap, file1, /* useJpeg= */ false);
         RobolectricUtil.runAllBackgroundAndUi();
@@ -355,7 +369,6 @@ public class NtpBackgroundDataManagerUnitTest {
         for (int i = 0; i < 3; i++) {
             mManager.saveUserSelectedBackgroundTypeToSharedPreference(
                     new NtpBackgroundDataColor(
-                            mContext,
                             PlatformType.ANDROID,
                             NtpThemeColorId.NTP_COLORS_BLUE + i,
                             /* isChromeColorDailyRefreshEnabled= */ false));
@@ -379,7 +392,6 @@ public class NtpBackgroundDataManagerUnitTest {
         for (int i = 0; i < 3; i++) {
             mManager.saveUserSelectedBackgroundTypeToSharedPreference(
                     new NtpBackgroundDataColor(
-                            mContext,
                             PlatformType.ANDROID,
                             NtpThemeColorId.NTP_COLORS_ORANGE + i,
                             /* isChromeColorDailyRefreshEnabled= */ false));
@@ -393,7 +405,12 @@ public class NtpBackgroundDataManagerUnitTest {
         for (int i = 0; i < 3; i++) {
             mManager.saveRemoteSyncDataToSharedPreference(
                     new NtpBackgroundDataUploadImage(
-                            remotePlatform, null, bitmap, null, "hash_remote_case2_" + i));
+                            remotePlatform,
+                            null,
+                            bitmap,
+                            null,
+                            "hash_remote_case2_" + i,
+                            ProfileManager.DEFAULT_PROFILE_BASE_NAME));
         }
         RobolectricUtil.runAllBackgroundAndUi();
         // Should be deleted because it is not in Local List anymore.
@@ -414,14 +431,21 @@ public class NtpBackgroundDataManagerUnitTest {
         for (int i = 0; i < 3; i++) {
             mManager.saveRemoteSyncDataToSharedPreference(
                     new NtpBackgroundDataUploadImage(
-                            remotePlatform, null, bitmap, null, "hash_remote_case3_" + i));
+                            remotePlatform,
+                            null,
+                            bitmap,
+                            null,
+                            "hash_remote_case3_" + i,
+                            ProfileManager.DEFAULT_PROFILE_BASE_NAME));
         }
         RobolectricUtil.runAllBackgroundAndUi();
         // Should NOT be deleted because it is still in Local List.
         assertTrue(file1.exists());
 
         // Clean up
-        NtpCustomizationUtils.deleteThemeImageFileDir(NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR);
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @Test
@@ -437,14 +461,16 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        sharedHash);
+                        sharedHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         NtpBackgroundDataUploadImage remoteData2 =
                 new NtpBackgroundDataUploadImage(
                         remotePlatform2,
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        sharedHash);
+                        sharedHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         File sharedFile = new File(remoteData1.getLastUploadImageFilePath());
         assertEquals(
@@ -468,7 +494,8 @@ public class NtpBackgroundDataManagerUnitTest {
                             /* backgroundImageInfo= */ null,
                             bitmap,
                             /* primaryColor= */ null,
-                            "other_hash1_" + i));
+                            "other_hash1_" + i,
+                            ProfileManager.DEFAULT_PROFILE_BASE_NAME));
         }
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -483,7 +510,8 @@ public class NtpBackgroundDataManagerUnitTest {
                             /* backgroundImageInfo= */ null,
                             bitmap,
                             /* primaryColor= */ null,
-                            "other_hash2_" + j));
+                            "other_hash2_" + j,
+                            ProfileManager.DEFAULT_PROFILE_BASE_NAME));
         }
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -491,7 +519,9 @@ public class NtpBackgroundDataManagerUnitTest {
         assertFalse(sharedFile.exists());
 
         // Clean up
-        NtpCustomizationUtils.deleteThemeImageFileDir(NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR);
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @Test
@@ -506,7 +536,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        remoteHash);
+                        remoteHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         File remoteFile = new File(remoteData.getLastUploadImageFilePath());
         NtpCustomizationUtils.saveBitmapImageToFile(bitmap, remoteFile, /* useJpeg= */ false);
@@ -527,7 +558,8 @@ public class NtpBackgroundDataManagerUnitTest {
                             /* backgroundImageInfo= */ null,
                             bitmap,
                             /* primaryColor= */ null,
-                            "other_remote_hash_" + i));
+                            "other_remote_hash_" + i,
+                            ProfileManager.DEFAULT_PROFILE_BASE_NAME));
         }
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -542,7 +574,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        "new_remote_hash");
+                        "new_remote_hash",
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mManager.saveUserSelectedBackgroundTypeToSharedPreference(newRemoteData);
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -550,7 +583,9 @@ public class NtpBackgroundDataManagerUnitTest {
         assertFalse(remoteFile.exists());
 
         // Clean up
-        NtpCustomizationUtils.deleteThemeImageFileDir(NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR);
+        NtpCustomizationUtils.deleteThemeImageFileDir(
+                NtpCustomizationUtils.NTP_UPLOAD_IMAGES_DIR,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @Test
@@ -574,7 +609,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         TEST_PRIMARY_COLOR,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         // Case 1: List is empty. Update should do nothing.
         mManager.updateRemoteSyncDataToSharedPreference(themeCollection);
@@ -596,7 +632,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         TEST_PRIMARY_COLOR,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mManager.saveRemoteSyncDataToSharedPreference(differentCollection);
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -666,7 +703,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         /* primaryColor= */ null,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         mManager.saveRemoteSyncDataToSharedPreference(initialData);
         RobolectricUtil.runAllBackgroundAndUi();
@@ -687,7 +725,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         enrichedInfo,
                         /* bitmap= */ null,
                         /* primaryColor= */ null,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mManager.saveRemoteSyncDataToSharedPreference(enrichedData);
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -705,7 +744,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         /* bitmap= */ null,
                         /* primaryColor= */ null,
-                        /* fileIdHash= */ null);
+                        /* fileIdHash= */ null,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         mManager.saveRemoteSyncDataToSharedPreference(subsequentSyncData);
         RobolectricUtil.runAllBackgroundAndUi();
 
@@ -851,7 +891,8 @@ public class NtpBackgroundDataManagerUnitTest {
                 /* backgroundImageInfo= */ null,
                 /* bitmap= */ null,
                 primaryColor,
-                /* fileIdHash= */ null);
+                /* fileIdHash= */ null,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     @Test
@@ -1076,7 +1117,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        fileHash);
+                        fileHash,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         File savedFile = new File(themeData.getLastUploadImageFilePath());
         NtpCustomizationUtils.saveBitmapImageToFile(bitmap, savedFile, /* useJpeg= */ false);
@@ -1108,7 +1150,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        LOCAL_HISTORY_FILE_HASH);
+                        LOCAL_HISTORY_FILE_HASH,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
         NtpBackgroundDataThemeCollection desktopThemeData =
                 new NtpBackgroundDataThemeCollection(
                         PlatformType.DESKTOP,
@@ -1116,7 +1159,8 @@ public class NtpBackgroundDataManagerUnitTest {
                         /* backgroundImageInfo= */ null,
                         bitmap,
                         /* primaryColor= */ null,
-                        HISTORY_FILE_HASH);
+                        HISTORY_FILE_HASH,
+                        ProfileManager.DEFAULT_PROFILE_BASE_NAME);
 
         File localUsedFile = new File(iosThemeData.getLastUploadImageFilePath());
         File remoteUsedOnlyFile = new File(desktopThemeData.getLastUploadImageFilePath());
@@ -1230,7 +1274,6 @@ public class NtpBackgroundDataManagerUnitTest {
         // A daily refresh color selected from the history entry of another device.
         mManager.saveUserSelectedBackgroundTypeToSharedPreference(
                 new NtpBackgroundDataColor(
-                        mContext,
                         PlatformType.DESKTOP,
                         NtpThemeColorId.NTP_COLORS_BLUE,
                         /* isChromeColorDailyRefreshEnabled= */ true));
@@ -1288,7 +1331,8 @@ public class NtpBackgroundDataManagerUnitTest {
                 /* backgroundImageInfo= */ null,
                 /* bitmap= */ null,
                 primaryColor,
-                /* fileIdHash= */ null);
+                /* fileIdHash= */ null,
+                ProfileManager.DEFAULT_PROFILE_BASE_NAME);
     }
 
     /** Populates {@code entry}'s file hash and image info as if its image had been fetched. */
@@ -1314,17 +1358,13 @@ public class NtpBackgroundDataManagerUnitTest {
     /** Creates an Android Chrome color with the given color ID and daily refresh setting. */
     private NtpBackgroundDataColor createColorData(
             @NtpThemeColorId int colorId, boolean isDailyRefreshEnabled) {
-        return new NtpBackgroundDataColor(
-                mContext, PlatformType.ANDROID, colorId, isDailyRefreshEnabled);
+        return new NtpBackgroundDataColor(PlatformType.ANDROID, colorId, isDailyRefreshEnabled);
     }
 
     /** Creates a Desktop Chrome color with daily refresh disabled. */
     private NtpBackgroundDataColor createDesktopColorData(@NtpThemeColorId int colorId) {
         return new NtpBackgroundDataColor(
-                mContext,
-                PlatformType.DESKTOP,
-                colorId,
-                /* isChromeColorDailyRefreshEnabled= */ false);
+                PlatformType.DESKTOP, colorId, /* isChromeColorDailyRefreshEnabled= */ false);
     }
 
     /** Asserts that {@code entry} is a Chrome color with the given ID and daily refresh setting. */

@@ -1321,7 +1321,6 @@ interface CanvasRenderingContext2D
     method fillGlyphRuns
     method fillRect
     method fillText
-    method fillTextCluster
     method getContextAttributes
     method getImageData
     method getLineDash
@@ -1350,7 +1349,6 @@ interface CanvasRenderingContext2D
     method strokeGlyphRuns
     method strokeRect
     method strokeText
-    method strokeTextCluster
     method transform
     method translate
     setter direction
@@ -4062,6 +4060,7 @@ interface HTMLElement : Element
     getter editContext
     getter enterKeyHint
     getter focusGroup
+    getter focusGroupRow
     getter focusGroupStart
     getter hidden
     getter inert
@@ -4220,6 +4219,7 @@ interface HTMLElement : Element
     setter editContext
     setter enterKeyHint
     setter focusGroup
+    setter focusGroupRow
     setter focusGroupStart
     setter hidden
     setter inert
@@ -7478,7 +7478,6 @@ interface OffscreenCanvasRenderingContext2D
     method fillGlyphRuns
     method fillRect
     method fillText
-    method fillTextCluster
     method getContextAttributes
     method getImageData
     method getLineDash
@@ -7507,7 +7506,6 @@ interface OffscreenCanvasRenderingContext2D
     method strokeGlyphRuns
     method strokeRect
     method strokeText
-    method strokeTextCluster
     method transform
     method translate
     setter direction
@@ -7733,9 +7731,9 @@ interface Performance : EventTarget
     method getEntriesByType
     method getSpeculations
     method mark
-    method markConditional
+    method markAnnotation
     method measure
-    method measureConditional
+    method measureAnnotation
     method now
     method setResourceTimingBufferSize
     method toJSON
@@ -7810,7 +7808,7 @@ interface PerformanceMark : PerformanceEntry
     attribute @@toStringTag
     getter detail
     method constructor
-interface PerformanceMarkConditional : PerformanceEntry
+interface PerformanceMarkAnnotation : PerformanceEntry
     attribute @@toStringTag
     getter window
     method constructor
@@ -7818,7 +7816,7 @@ interface PerformanceMeasure : PerformanceEntry
     attribute @@toStringTag
     getter detail
     method constructor
-interface PerformanceMeasureConditional : PerformanceEntry
+interface PerformanceMeasureAnnotation : PerformanceEntry
     attribute @@toStringTag
     getter window
     method constructor
@@ -8466,6 +8464,10 @@ interface RTCRtpReceiver
     setter jitterBufferTarget
     setter playoutDelayHint
     setter transform
+interface RTCRtpSFrameEncryptor
+    attribute @@toStringTag
+    method constructor
+    method setEncryptionKey
 interface RTCRtpScriptTransform
     attribute @@toStringTag
     method constructor
@@ -10671,15 +10673,6 @@ interface Text : CharacterData
     method convertRectFromNode
     method getBoxQuads
     method splitText
-interface TextCluster
-    attribute @@toStringTag
-    getter align
-    getter baseline
-    getter end
-    getter start
-    getter x
-    getter y
-    method constructor
 interface TextDecoder
     attribute @@toStringTag
     getter encoding
@@ -10750,10 +10743,6 @@ interface TextMetrics
     getter ideographicBaseline
     getter width
     method constructor
-    method getActualBoundingBox
-    method getIndexFromOffset
-    method getSelectionRects
-    method getTextClusters
 interface TextTrack : EventTarget
     attribute @@toStringTag
     getter activeCues
@@ -10860,6 +10849,7 @@ interface Tool
     getter source
     getter title
     method constructor
+    method execute
 interface ToolActivatedEvent : Event
     attribute @@toStringTag
     getter toolName
@@ -10878,6 +10868,13 @@ interface ToolManager : EventTarget
     method waitForToolsUntil
     setter ontoolactivated
     setter ontoolcancel
+interface ToolSource : EventTarget
+    attribute @@toStringTag
+    getter onchange
+    getter source
+    getter tools
+    method constructor
+    setter onchange
 interface Touch
     attribute @@toStringTag
     getter clientX

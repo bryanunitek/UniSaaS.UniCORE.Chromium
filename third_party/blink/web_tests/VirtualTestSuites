@@ -203,7 +203,7 @@
     "args": [
       "--enable-features=BackfaceVisibilityInterop"
     ],
-    "expires": "Nov 15, 2026"
+    "expires": "Nov 15, 2027"
   },
   {
     "prefix": "blur-on-remove",
@@ -235,6 +235,16 @@
       "wpt_internal/webgl/draw-element-image/webgl-video-worker-reftest.html"
     ],
     "args": ["--use-gpu-in-tests", "--enable-threaded-compositing"],
+    "expires": "never"
+  },
+  {
+    "prefix": "canvas-draw-element-no-read-back-mitigation",
+    "owners": ["paint-dev@chromium.org"],
+    "platforms": ["Linux"],
+    "bases": [
+      "external/wpt/html/canvas/element/manual/draw-element-image/privacy"
+    ],
+    "args": ["--disable-blink-features=ReadBackDisallowedMitigation"],
     "expires": "never"
   },
   {
@@ -951,36 +961,6 @@
     ],
     "expires": "Jul 1, 2025"
   },
-  "Exclusive tests due to crbug.com/349939555",
-  {
-    "prefix": "disable-raster-inducing-scroll",
-    "platforms": [
-      "Linux",
-      "Mac",
-      "Win"
-    ],
-    "bases": [
-      "compositing",
-      "paint",
-      "scrollbars",
-      "external/wpt/acid/acid2/reftest.html",
-      "fast/scroll-behavior",
-      "fast/events/touch/compositor-touch-hit-rects-iframes.html",
-      "fast/events/touch/compositor-touch-hit-rects-non-composited-scroll-overflow-with-handler.html",
-      "fast/events/touch/compositor-touch-hit-rects-non-composited-scroll.html"
-    ],
-    "exclusive_tests": [
-      "scrollbars/auto-scrollbar-fades-out.html",
-      "scrollbars/hidden-scrollbars-invisible.html"
-    ],
-    "args": [
-      "--disable-features=RasterInducingScroll"
-    ],
-    "owners": [
-      "wangxianzhu@chromium.org"
-    ],
-    "expires": "Dec 31, 2024"
-  },
   {
     "prefix": "disable-single-axis-scroll-containers",
     "platforms": ["Linux", "Mac", "Win", "Android"],
@@ -1159,7 +1139,24 @@
       "--enable-features=SystemCursorSizeSupported",
       "--disable-headless-mode"
     ],
-    "expires": "Dec 1, 2026"
+    "expires": "Dec 1, 2027"
+  },
+  {
+    "prefix": "encrypted-media-webaudio-restriction",
+    "owners": [
+      "sangbaekpark@chromium.org"
+    ],
+    "platforms": [
+      "Linux"
+    ],
+    "bases": [
+      "media/encrypted-media/webaudio-restriction"
+    ],
+    "exclusive_tests": "ALL",
+    "args": [
+      "--enable-features=EncryptedMediaWebAudioRestriction"
+    ],
+    "expires": "Jun 1, 2027"
   },
   {
     "prefix": "event-timing-navigation-events",
@@ -1169,7 +1166,7 @@
       "wpt_internal/event-timing/navigation"
     ],
     "args": ["--enable-blink-features=NavigationEventTiming"],
-    "expires": "Dec 1, 2026"
+    "expires": "Jul 1, 2027"
   },
   {
     "prefix": "exotic-color-space",
@@ -2326,7 +2323,25 @@
       "Mac",
       "Win"
     ],
-    "bases": [],
+    "bases": [
+      "external/wpt/css/css-contain/contain-size-flexbox-002.html",
+      "external/wpt/css/css-contain/contain-size-grid-003.html",
+      "external/wpt/css/css-inline/baseline-source/baseline-source-first-textarea-002.tentative.html",
+      "external/wpt/css/css-inline/baseline-source/baseline-source-last-textarea-002.tentative.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-001.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-dynamic-001.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-propagation-001.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-propagation-002.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-propagation-003.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-propagation-007.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-root-both-edges.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-rtl-001.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-vertical-lr-001.html",
+      "external/wpt/css/css-overflow/scrollbar-gutter-vertical-rl-001.html",
+      "external/wpt/css/cssom/getComputedStyle-width-scroll.tentative.html",
+      "external/wpt/resize-observer/scrollbars.html"
+    ],
+    "exclusive_tests": "ALL",
     "args": [
       "--enable-features=OverlayScrollbar:mode/classic"
     ],
@@ -3540,7 +3555,6 @@
     "prefix": "subresource-link-preload-enabled",
     "platforms": ["Linux", "Mac", "Win"],
     "bases": [
-      "external/wpt/preload/preload-referrer-policy-subresource-header.tentative.html",
       "http/tests/linkHeader/link-preload-in-js.html"
     ],
     "exclusive_tests": "ALL",

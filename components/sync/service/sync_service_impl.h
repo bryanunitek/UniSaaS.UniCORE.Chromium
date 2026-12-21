@@ -120,7 +120,7 @@ class SyncServiceImpl : public SyncService,
 
   // SyncService implementation
 #if BUILDFLAG(IS_ANDROID)
-  base::android::ScopedJavaLocalRef<jobject> GetJavaObject() override;
+  jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject() override;
 #endif  // BUILDFLAG(IS_ANDROID)
   SyncUserSettings* GetUserSettings() override;
   const SyncUserSettings* GetUserSettings() const override;
@@ -377,7 +377,12 @@ class SyncServiceImpl : public SyncService,
 
   bool UseTransportOnlyMode() const;
 
-  void UpdateDataTypesForInvalidations();
+  // Computes the set of interested data types and passes it to
+  // `SyncInvalidationsService`. These data types are published in `DeviceInfo`
+  // and used both for sync invalidations and by some features (such as
+  // `CrossDeviceTabsServiceImpl` checking `SESSIONS`) as a signal for enabled
+  // data types on remote devices.
+  void UpdateInterestedDataTypes();
 
   // Shuts down and destroys the engine. `reset_reason` specifies the reason for
   // the shutdown, and dictates if sync metadata should be kept or not.
@@ -419,8 +424,7 @@ class SyncServiceImpl : public SyncService,
 
   // Records histograms about the history opt-in state.
   void RecordHistoryOptInStateOnSigninHistograms(
-      signin_metrics::AccessPoint access_point,
-      signin::ConsentLevel consent_level);
+      signin_metrics::AccessPoint access_point);
 
   // Called when a SetupInProgressHandle issued by this instance is destroyed.
   void OnSetupInProgressHandleDestroyed();

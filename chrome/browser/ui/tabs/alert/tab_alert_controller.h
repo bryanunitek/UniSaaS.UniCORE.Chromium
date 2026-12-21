@@ -18,7 +18,14 @@
 #include "chrome/browser/vr/vr_tab_helper.h"
 #include "components/tabs/public/tab_alert.h"
 #include "components/tabs/public/tab_interface.h"
+#include "extensions/buildflags/buildflags.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+namespace agents {
+enum class TabActivityState;
+}  // namespace agents
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 namespace content {
 enum class WebContentsCapabilityType;
@@ -63,6 +70,11 @@ class TabAlertController
       base::RepeatingCallback<void(std::optional<TabAlert>)>;
   base::CallbackListSubscription AddAlertToShowChangedCallback(
       AlertToShowChangedCallback callback);
+
+  // Notifies subscribers whenever the set of active alerts changes, even if
+  // the highest-priority alert returned by `GetAlertToShow()` is unchanged.
+  base::CallbackListSubscription AddActiveAlertsChangedCallback(
+      base::RepeatingClosure callback);
 
   std::optional<TabAlert> GetAlertToShow() const;
   // Gets all active tab alerts that is sorted from highest priority
@@ -111,6 +123,9 @@ class TabAlertController
 
   void OnActorTabIndicatorStateChanged(
       actor::ui::TabIndicatorStatus tab_indicator_state);
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  void OnAgentActivityStateChanged(agents::TabActivityState activity_state);
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   void OnRecentlyAudibleStateChanged(bool was_audible);
   void OnChildAlertsStateChange();
   void MaybeObserveActiveTaskContextProvider();
@@ -129,6 +144,7 @@ class TabAlertController
   using AlertToShowChangedCallbackList =
       base::RepeatingCallbackList<void(std::optional<TabAlert>)>;
   AlertToShowChangedCallbackList alert_to_show_changed_callbacks_;
+  base::RepeatingClosureList active_alerts_changed_callbacks_;
 
   // Maintains all active tab alerts for this tab.
   base::EnumSet<TabAlert> active_alerts_;

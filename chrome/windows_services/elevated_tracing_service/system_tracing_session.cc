@@ -6,12 +6,23 @@
 
 #include <windows.h>
 
+#include <stdint.h>
+
 #include <utility>
 
+#include "base/check.h"
+#include "base/dcheck_is_on.h"
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/location.h"
+#include "base/no_destructor.h"
+#include "base/sequence_checker.h"
+#include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/thread_annotations.h"
 #include "base/win/windows_handle_util.h"
+#include "chrome/windows_services/elevated_tracing_service/public/mojom/elevated_tracing_service.mojom.h"
 #include "chrome/windows_services/elevated_tracing_service/service_integration.h"
 #include "chrome/windows_services/service_program/crash_reporting.h"
 #include "chrome/windows_services/service_program/get_calling_process.h"
@@ -19,38 +30,98 @@
 #include "chrome/windows_services/service_program/user_crash_state.h"
 #include "components/tracing/common/etw_system_data_source_win.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/platform/platform_channel_endpoint.h"
 #include "mojo/public/cpp/platform/platform_handle.h"
 #include "mojo/public/cpp/system/handle.h"
 #include "mojo/public/cpp/system/invitation.h"
 #include "mojo/public/cpp/system/message_pipe.h"
 #include "services/tracing/public/cpp/traced_process.h"
+#include "services/tracing/public/mojom/traced_process.mojom.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 
 namespace elevated_tracing_service {
 
-namespace {
+// Handles ElevatedTracingService Mojo calls on the service's main task runner.
+// Owned via SequenceBound by SystemTracingSession so tearing down the COM
+// session deterministically closes the Mojo receiver and releases any
+// TracedProcess bound by this session.
+class SystemTracingSession::ElevatedTracingServiceImpl final
+    : public mojom::ElevatedTracingService {
+ public:
+  ElevatedTracingServiceImpl(
+      base::ProcessId client_pid,
+      mojo::PendingReceiver<mojom::ElevatedTracingService> receiver)
+      : client_pid_(client_pid), receiver_(this, std::move(receiver)) {}
 
-// Invoked on the main service thread.
-void OnTracedProcessReceiver(base::ProcessId client_pid,
-                             mojo::ScopedMessagePipeHandle pipe) {
-  // Register the ETW data source the first time a handle is received.
-  [[maybe_unused]] static const bool etw_data_source_registered = [client_pid] {
-    tracing::EtwSystemDataSource::Register(client_pid);
-    return true;
-  }();
-  // Drop any previous connection before accepting the new one.
-  tracing::TracedProcess::ResetTracedProcessReceiver();
-  tracing::TracedProcess::OnTracedProcessRequest(
-      mojo::PendingReceiver<tracing::mojom::TracedProcess>(std::move(pipe)));
-}
+  ElevatedTracingServiceImpl(const ElevatedTracingServiceImpl&) = delete;
+  ElevatedTracingServiceImpl& operator=(const ElevatedTracingServiceImpl&) =
+      delete;
 
-}  // namespace
+  ~ElevatedTracingServiceImpl() override {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    // Only reset the process-global `TracedProcess` receiver if no newer
+    // session has superseded this one (e.g., if `OnClientTerminated()` cleared
+    // `SessionRegistry` before a transient COM ref dropped). Leave
+    // `LatestTracedProcessOwnerId()` strictly monotonic so a delayed teardown
+    // from an older session can never match a newer session's ID.
+    if (traced_process_owner_id_ != 0 &&
+        traced_process_owner_id_ == LatestTracedProcessOwnerId()) {
+      tracing::TracedProcess::ResetTracedProcessReceiver();
+    }
+  }
+
+  // mojom::ElevatedTracingService:
+  void BindTracedProcess(
+      mojo::PendingReceiver<tracing::mojom::TracedProcess> receiver) override {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    // Register the ETW data source the first time a handle is received.
+    [[maybe_unused]] static const bool etw_data_source_registered =
+        [client_pid = client_pid_] {
+          tracing::EtwSystemDataSource::Register(client_pid);
+          return true;
+        }();
+    // Drop any previous connection before accepting the new one.
+    tracing::TracedProcess::ResetTracedProcessReceiver();
+    tracing::TracedProcess::OnTracedProcessRequest(std::move(receiver));
+    traced_process_owner_id_ = ++LatestTracedProcessOwnerId();
+  }
+
+ private:
+  // Returns the strictly monotonic identifier of the
+  // `ElevatedTracingServiceImpl` that most recently bound the process-global
+  // `TracedProcess` receiver.
+  static uint64_t& LatestTracedProcessOwnerId() {
+    struct State {
+      uint64_t owner_id GUARDED_BY_CONTEXT(sequence_checker) = 0;
+      SEQUENCE_CHECKER(sequence_checker);
+    };
+#if DCHECK_IS_ON()
+    static base::NoDestructor<State> state;
+    DCHECK_CALLED_ON_VALID_SEQUENCE(state->sequence_checker);
+    return state->owner_id;
+#else
+    static State state;
+    return state.owner_id;
+#endif
+  }
+
+  SEQUENCE_CHECKER(sequence_checker_);
+  const base::ProcessId client_pid_;
+  uint64_t traced_process_owner_id_ GUARDED_BY_CONTEXT(sequence_checker_) = 0;
+  mojo::Receiver<mojom::ElevatedTracingService> receiver_
+      GUARDED_BY_CONTEXT(sequence_checker_);
+};
 
 SystemTracingSession::SystemTracingSession() = default;
 
 HRESULT SystemTracingSession::RuntimeClassInitialize(
-    scoped_refptr<base::SequencedTaskRunner> task_runner) {
+    scoped_refptr<base::SequencedTaskRunner> task_runner,
+    scoped_refptr<SessionRegistry> session_registry) {
+  CHECK(task_runner);
+  CHECK(session_registry);
   task_runner_ = std::move(task_runner);
+  session_registry_ = std::move(session_registry);
   return S_OK;
 }
 
@@ -63,9 +134,17 @@ HRESULT SystemTracingSession::AcceptInvitation(UINT32 endpoint_handle,
   }
   *pid = base::kNullProcessId;
 
-  if (session_) {
-    return kErrorSessionAlreadyActive;
+  {
+    base::AutoLock lock(lock_);
+    if (session_ || accepting_invitation_) {
+      return kErrorSessionAlreadyActive;
+    }
+    accepting_invitation_ = true;
   }
+  absl::Cleanup clear_accepting = [this] {
+    base::AutoLock lock(lock_);
+    accepting_invitation_ = false;
+  };
 
   // Obtain a handle to the client's process. I_RpcOpenClientProcess implicitly
   // verifies the calling client's capabilities. Calling this while
@@ -114,21 +193,31 @@ HRESULT SystemTracingSession::AcceptInvitation(UINT32 endpoint_handle,
     return kErrorCouldNotDuplicateCallingProcessHandle;
   }
 
-  // This instance is ready to become the active session provided that there
-  // isn't one already.
-  auto session = SessionRegistry::RegisterActiveSession(
-      CastToUnknown(),
+  // This instance is ready to become the active session provided that no
+  // session has already been registered and shutdown has not started.
+  auto session_or_error = session_registry_->RegisterActiveSession(
       base::Process(std::exchange(raw_client_handle, nullptr)));
-  if (!session) {
-    return kErrorSessionInProgress;
+  if (!session_or_error.has_value()) {
+    return session_or_error.error() == SessionRegistry::RegisterError::kStopping
+               ? CO_E_SERVER_STOPPING
+               : kErrorSessionInProgress;
   }
 
-  // Start the crash handler with a user-specific database.
-  if (user_crash_state) {
-    windows_services::StartCrashHandler(
-        std::move(user_crash_state),
-        /*directory_name=*/elevated_tracing_service::GetStorageDirBasename(),
-        /*process_type=*/"elevated-tracing-service", task_runner_);
+  // Start the crash handler with a user-specific database on `task_runner_` so
+  // it runs strictly before `ElevatedTracingServiceImpl` is constructed without
+  // blocking this RPC thread on a `ThreadPool` worker during shutdown.
+  if (user_crash_state &&
+      !task_runner_->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](std::unique_ptr<UserCrashState> user_crash_state,
+                            base::FilePath::StringType directory_name) {
+                           windows_services::StartCrashHandler(
+                               std::move(user_crash_state), directory_name,
+                               /*process_type=*/"elevated-tracing-service");
+                         },
+                         std::move(user_crash_state),
+                         elevated_tracing_service::GetStorageDirBasename()))) {
+    return CO_E_SERVER_STOPPING;
   }
 
   mojo::IncomingInvitation invitation = mojo::IncomingInvitation::Accept(
@@ -138,15 +227,31 @@ HRESULT SystemTracingSession::AcceptInvitation(UINT32 endpoint_handle,
     return E_INVALIDARG;
   }
 
-  task_runner_->PostTask(
-      FROM_HERE, base::BindOnce(&OnTracedProcessReceiver, client_pid,
-                                invitation.ExtractMessagePipe(/*name=*/0)));
+  BindService(client_pid, invitation.ExtractMessagePipe(/*name=*/0));
 
-  session_ = std::move(session);
+  {
+    base::AutoLock lock(lock_);
+    accepting_invitation_ = false;
+    session_ = std::move(*session_or_error);
+  }
+  std::move(clear_accepting).Cancel();
   *pid = ::GetCurrentProcessId();
   return S_OK;
 }
 
+void SystemTracingSession::BindServiceForTesting(
+    base::ProcessId client_pid,
+    mojo::ScopedMessagePipeHandle pipe) {
+  BindService(client_pid, std::move(pipe));
+}
+
 SystemTracingSession::~SystemTracingSession() = default;
+
+void SystemTracingSession::BindService(base::ProcessId client_pid,
+                                       mojo::ScopedMessagePipeHandle pipe) {
+  service_.emplace(
+      task_runner_, client_pid,
+      mojo::PendingReceiver<mojom::ElevatedTracingService>(std::move(pipe)));
+}
 
 }  // namespace elevated_tracing_service

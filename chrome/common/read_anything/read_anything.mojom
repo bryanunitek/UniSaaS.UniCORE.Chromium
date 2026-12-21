@@ -16,26 +16,6 @@ import "ui/accessibility/ax_features.mojom";
 import "ui/accessibility/mojom/ax_event.mojom";
 import "ui/accessibility/mojom/ax_tree_id.mojom";
 import "ui/accessibility/mojom/ax_tree_update.mojom";
-import "mojo/public/mojom/base/values.mojom";
-
-[Extensible]
-enum InstallationState {
-  [Default] kUnknown = 0,
-  kNotInstalled = 1,
-  kInstalling = 2,
-  kInstalled = 3
-};
-
-[Extensible]
-enum ErrorCode {
-  [Default] kNone = 0,
-  kOther = 1,
-  kWrongId = 2,
-  kNeedReboot = 3,
-  kAllocation = 4,
-  kUnsupportedPlatform = 5,
-  [MinVersion=2] kNotReached = 6,
-};
 
 // Represents the content returned by the distiller. Doesn't include a state for
 // pending distillation. During distillation, the ReadAnythingController will
@@ -72,13 +52,8 @@ enum ReadabilityDistillationReason {
   kRedistill = 1,  // Triggered by a page event, e.g. load complete.
 };
 
-union VoicePackInstallationState {
-  InstallationState installation_state;
-  ErrorCode error_code;
-};
-
 struct VoicePackInfo {
-  VoicePackInstallationState pack_state;
+  VoiceInstallationState pack_state;
   string language;
 };
 
@@ -130,6 +105,11 @@ struct AiPlaybackNegativeFeedbackReasons {
   bool not_engaging;
   bool offensive_content;
   bool technical_issue;
+  // Free-text comment for the "Other" reason. Null when omitted or when
+  // `kReadAnythingAiPlaybackFeedbackOther` is disabled. When non-null, selects
+  // the "Other" reason and must be non-empty, ASCII-trimmed, NUL-free valid
+  // UTF-8 within `kMaxAiPlaybackFeedbackOtherTextBytes`.
+  string? other_text;
 };
 // LINT.ThenChange(
 //     //chrome/renderer/accessibility/read_anything/read_anything_app_controller.cc:AiPlaybackNegativeFeedbackReason,
@@ -140,6 +120,34 @@ struct AiPlaybackNegativeFeedbackReasons {
 union AiPlaybackFeedback {
   mojo_base.mojom.Empty positive;
   AiPlaybackNegativeFeedbackReasons negative;
+};
+
+// Reading mode profile preferences sent from the browser to the untrusted
+// WebUI renderer.
+struct ReadAnythingSettings {
+  read_anything.mojom.LineSpacing line_spacing;
+  read_anything.mojom.LetterSpacing letter_spacing;
+  read_anything.mojom.Colors color;
+  read_anything.mojom.HighlightGranularity granularity;
+  string font;
+  double font_size;
+  double speech_rate;
+  bool links_enabled;
+  bool images_enabled;
+
+  // Map from language code to the name of the voice to use for that language.
+  map<string, string> voices;
+
+  // List of languages that should be enabled by default.
+  array<string> languages_enabled_in_pref;
+
+  // The user's last chosen line focus mode.
+  read_anything.mojom.LineFocus line_focus;
+
+  // The user's preferred line focus mode when it is enabled. This is
+  // different from the above preference as the above pref can be the line
+  // focus off value, where this cannot be.
+  read_anything.mojom.LineFocus last_non_disabled_line_focus;
 };
 
 // Browser-side handler for requests from untrusted WebUI page.
@@ -190,8 +198,18 @@ interface UntrustedPageHandler {
   OnLinksEnabledChanged(bool enabled);
 
   // Informs the browser controller that the user requested translation
-  // via the webui toolbar.
+  // via the webui toolbar. Calling this when
+  // features::kReadAnythingTranslation is disabled is treated as a bad message
+  // (renderer kill).
   OnTranslationRequested();
+
+  // Queries whether the active tab can currently be manually translated
+  // (translate::TranslateManager::CanManuallyTranslate()). Queried on demand
+  // rather than sent on page load because language detection finishes
+  // asynchronously after page load. Calling this when
+  // features::kReadAnythingTranslation is disabled is treated as a bad message
+  // (renderer kill).
+  CanManuallyTranslate() => (bool can_translate);
 
   // Informs the browser controller that the user requested to send feedback
   // via the webui toolbar, opening the Chrome feedback dialog pre-configured to
@@ -364,24 +382,8 @@ interface UntrustedPage {
   // the language set by SetLanguageCode is invalid.
   SetDefaultLanguageCode(string code);
 
-  // Send the settings values stored in prefs to the WebUI. voices maps
-  // language to voice name
-  OnSettingsRestoredFromPrefs(read_anything.mojom.LineSpacing line_spacing,
-                           read_anything.mojom.LetterSpacing letter_spacing,
-                           string font,
-                           double font_size,
-                           bool links_enabled,
-                           bool images_enabled,
-                           read_anything.mojom.Colors color,
-                           double speech_rate,
-                           mojo_base.mojom.DictionaryValue voices,
-                           mojo_base.mojom.ListValue languages_enabled_in_pref,
-                           read_anything.mojom.HighlightGranularity granularity,
-                           // The last used line focus mode that is not kOff.
-                           read_anything.mojom.LineFocus last_non_disabled_line_focus,
-                           // Whether line focus should be currently enabled
-                           // using the above mode, or whether it should be off.
-                           bool line_focus_enabled);
+  // Send the settings values stored in prefs to the WebUI.
+  OnSettingsRestoredFromPrefs(ReadAnythingSettings settings);
 
   // Notifies the WebUI that the ScreenAI service is ready on this device.
   ScreenAIServiceReady();

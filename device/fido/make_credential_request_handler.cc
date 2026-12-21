@@ -5,17 +5,24 @@
 #include "device/fido/make_credential_request_handler.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/barrier_closure.h"
 #include "base/containers/enum_set.h"
+#include "base/containers/flat_set.h"
+#include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "build/build_config.h"
 #include "components/cbor/diagnostic_writer.h"
@@ -26,6 +33,7 @@
 #include "device/fido/fido_discovery_factory.h"
 #include "device/fido/filter.h"
 #include "device/fido/make_credential_task.h"
+#include "device/fido/public/cose_algorithm_bitfield.h"
 #include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_transport_protocol.h"
@@ -226,6 +234,42 @@ void ReportMakeCredentialResponseTransport(
   if (transport) {
     base::UmaHistogramEnumeration(
         "WebAuthentication.MakeCredentialResponseTransport", *transport);
+  }
+}
+
+void RecordAuthenticatorSupportedAlgorithms(FidoAuthenticator* authenticator) {
+  if (authenticator->IsVirtual()) {
+    return;
+  }
+  std::string_view authenticator_name;
+  switch (authenticator->GetType()) {
+    case AuthenticatorType::kOther:
+      authenticator_name = "SecurityKey";
+      break;
+    case AuthenticatorType::kPhone:
+      authenticator_name = "Phone";
+      break;
+    default:
+      return;
+  }
+
+  const std::string bitfield_histogram =
+      base::StrCat({"WebAuthentication.MakeCredential.", authenticator_name,
+                    "SupportedAlgorithmsBitfield"});
+  const std::optional<base::span<const int32_t>> algorithms =
+      authenticator->GetAlgorithms();
+  if (!algorithms) {
+    base::UmaHistogramSparse(bitfield_histogram, 0);
+    return;
+  }
+  base::UmaHistogramSparse(bitfield_histogram,
+                           CoseAlgorithmsToBitfield(*algorithms));
+  const std::string algorithms_histogram =
+      base::StrCat({"WebAuthentication.MakeCredential.", authenticator_name,
+                    "SupportedAlgorithms"});
+  for (int32_t algorithm :
+       base::flat_set<int32_t>(algorithms->begin(), algorithms->end())) {
+    base::UmaHistogramSparse(algorithms_histogram, algorithm);
   }
 }
 
@@ -447,12 +491,19 @@ void MakeCredentialRequestHandler::DispatchRequest(
     FidoAuthenticator* authenticator) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(my_sequence_checker_);
 
-  if (state_ != State::kWaitingForTouch ||
-      !IsCandidateAuthenticatorPreTouch(
+  if (state_ != State::kWaitingForTouch) {
+    FIDO_LOG(DEBUG) << "Not dispatching request to "
+                    << authenticator->GetDisplayName()
+                    << " because no longer waiting for touch";
+    return;
+  }
+  if (!IsCandidateAuthenticatorPreTouch(
           authenticator, options_.authenticator_attachment,
           allow_platform_authenticator_for_cross_platform_request_)) {
     return;
   }
+
+  RecordAuthenticatorSupportedAlgorithms(authenticator);
 
   const std::string authenticator_name = authenticator->GetDisplayName();
   switch (fido_filter::Evaluate(

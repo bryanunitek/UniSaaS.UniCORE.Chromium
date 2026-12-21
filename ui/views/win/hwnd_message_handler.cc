@@ -12,9 +12,13 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/check.h"
+#include "base/check_op.h"
 #include "base/containers/heap_array.h"
 #include "base/debug/gdi_debug_util_win.h"
 #include "base/feature_list.h"
@@ -24,6 +28,7 @@
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notimplemented.h"
 #include "base/strings/string_util.h"
@@ -55,7 +60,6 @@
 #include "ui/base/win/lock_state.h"
 #include "ui/base/win/mouse_wheel_util.h"
 #include "ui/base/win/session_change_observer.h"
-#include "ui/base/win/touch_input.h"
 #include "ui/base/win/win_cursor.h"
 #include "ui/display/screen.h"
 #include "ui/display/types/display_constants.h"
@@ -88,13 +92,12 @@
 #include "ui/views/win/scoped_fullscreen_visibility.h"
 
 namespace views {
-namespace {
 
 // MoveLoopMouseWatcher is used to determine if the user canceled or completed a
 // move. win32 doesn't appear to offer a way to determine the result of a move,
 // so we install hooks to determine if we got a mouse up and assume the move
 // completed.
-class MoveLoopMouseWatcher {
+class HWNDMessageHandler::MoveLoopMouseWatcher {
  public:
   MoveLoopMouseWatcher(base::WeakPtr<HWNDMessageHandler> host,
                        bool hide_on_escape);
@@ -136,9 +139,10 @@ class MoveLoopMouseWatcher {
 };
 
 // static
-MoveLoopMouseWatcher* MoveLoopMouseWatcher::instance_ = nullptr;
+HWNDMessageHandler::MoveLoopMouseWatcher*
+    HWNDMessageHandler::MoveLoopMouseWatcher::instance_ = nullptr;
 
-MoveLoopMouseWatcher::MoveLoopMouseWatcher(
+HWNDMessageHandler::MoveLoopMouseWatcher::MoveLoopMouseWatcher(
     base::WeakPtr<HWNDMessageHandler> host,
     bool hide_on_escape)
     : host_(std::move(host)), hide_on_escape_(hide_on_escape) {
@@ -151,6 +155,9 @@ MoveLoopMouseWatcher::MoveLoopMouseWatcher(
       SetWindowsHookEx(WH_MOUSE, &MouseHook, nullptr, GetCurrentThreadId());
   if (mouse_hook_) {
     instance_ = this;
+    if (host_) {
+      host_->move_loop_got_mouse_up_ = &got_mouse_up_;
+    }
     // We don't care if setting the key hook succeeded.
     key_hook_ =
         SetWindowsHookEx(WH_KEYBOARD, &KeyHook, nullptr, GetCurrentThreadId());
@@ -162,22 +169,26 @@ MoveLoopMouseWatcher::MoveLoopMouseWatcher(
   }
 }
 
-MoveLoopMouseWatcher::~MoveLoopMouseWatcher() {
+HWNDMessageHandler::MoveLoopMouseWatcher::~MoveLoopMouseWatcher() {
   Unhook();
 }
 
 // static
-void MoveLoopMouseWatcher::UnhookForHost(HWNDMessageHandler* host) {
+void HWNDMessageHandler::MoveLoopMouseWatcher::UnhookForHost(
+    HWNDMessageHandler* host) {
   if (instance_ && instance_->host_.get() == host) {
     instance_->Unhook();
   }
 }
 
-void MoveLoopMouseWatcher::Unhook() {
+void HWNDMessageHandler::MoveLoopMouseWatcher::Unhook() {
   if (instance_ != this) {
     return;
   }
 
+  if (host_) {
+    host_->move_loop_got_mouse_up_ = nullptr;
+  }
   CHECK(mouse_hook_, base::NotFatalUntil::M163);
   UnhookWindowsHookEx(mouse_hook_);
   if (key_hook_) {
@@ -189,9 +200,10 @@ void MoveLoopMouseWatcher::Unhook() {
 }
 
 // static
-LRESULT CALLBACK MoveLoopMouseWatcher::MouseHook(int n_code,
-                                                 WPARAM w_param,
-                                                 LPARAM l_param) {
+LRESULT CALLBACK
+HWNDMessageHandler::MoveLoopMouseWatcher::MouseHook(int n_code,
+                                                    WPARAM w_param,
+                                                    LPARAM l_param) {
   CHECK(instance_, base::NotFatalUntil::M163);
   if (n_code == HC_ACTION && w_param == WM_LBUTTONUP) {
     instance_->got_mouse_up_ = true;
@@ -200,9 +212,10 @@ LRESULT CALLBACK MoveLoopMouseWatcher::MouseHook(int n_code,
 }
 
 // static
-LRESULT CALLBACK MoveLoopMouseWatcher::KeyHook(int n_code,
-                                               WPARAM w_param,
-                                               LPARAM l_param) {
+LRESULT CALLBACK
+HWNDMessageHandler::MoveLoopMouseWatcher::KeyHook(int n_code,
+                                                  WPARAM w_param,
+                                                  LPARAM l_param) {
   if (n_code == HC_ACTION && w_param == VK_ESCAPE) {
     int value = TRUE;
     ::DwmSetWindowAttribute(instance_->host_->hwnd(),
@@ -214,6 +227,8 @@ LRESULT CALLBACK MoveLoopMouseWatcher::KeyHook(int n_code,
   }
   return CallNextHookEx(instance_->key_hook_, n_code, w_param, l_param);
 }
+
+namespace {
 
 // Called from OnNCActivate.
 BOOL CALLBACK EnumChildWindowsForRedraw(HWND hwnd, LPARAM lparam) {
@@ -371,33 +386,24 @@ bool IsAtTopOfZOrderBand(HWND hwnd) {
 
 }  // namespace
 
-class HWNDMessageHandler::ScopedMessageHandlingDepth {
- public:
-  explicit ScopedMessageHandlingDepth(base::WeakPtr<HWNDMessageHandler> handler)
-      : handler_(std::move(handler)) {
-    if (handler_) {
-      ++handler_->message_handling_depth_;
-    }
+HWNDMessageHandler::ScopedMessageHandlingDepth::ScopedMessageHandlingDepth(
+    base::WeakPtr<HWNDMessageHandler> handler)
+    : handler_(std::move(handler)) {
+  if (handler_) {
+    ++handler_->message_handling_depth_;
   }
+}
 
-  ScopedMessageHandlingDepth(const ScopedMessageHandlingDepth&) = delete;
-  ScopedMessageHandlingDepth& operator=(const ScopedMessageHandlingDepth&) =
-      delete;
-
-  ~ScopedMessageHandlingDepth() {
-    if (!handler_) {
-      return;
-    }
-    if (--handler_->message_handling_depth_ == 0 && handler_->delete_pending_) {
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE,
-          base::BindOnce(&HWNDMessageHandler::DeleteIfStackUnwound, handler_));
-    }
+HWNDMessageHandler::ScopedMessageHandlingDepth::~ScopedMessageHandlingDepth() {
+  if (!handler_) {
+    return;
   }
-
- private:
-  base::WeakPtr<HWNDMessageHandler> handler_;
-};
+  if (--handler_->message_handling_depth_ == 0 && handler_->delete_pending_) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&HWNDMessageHandler::DeleteIfStackUnwound, handler_));
+  }
+}
 
 // A scoping class that prevents a window from being able to redraw in response
 // to invalidations that may occur within it for the lifetime of the object.
@@ -529,6 +535,8 @@ HWNDMessageHandler::HWNDMessageHandler(HWNDMessageHandlerDelegate* delegate,
       background_fullscreen_hack_(false) {}
 
 HWNDMessageHandler::~HWNDMessageHandler() {
+  CHECK_EQ(menu_depth_, 0);
+
   // Unhook MoveLoopMouseWatcher, to prevent call backs to this after deletion.
   MoveLoopMouseWatcher::UnhookForHost(this);
 
@@ -625,6 +633,15 @@ void HWNDMessageHandler::CloseNow() {
 }
 
 void HWNDMessageHandler::DestroyHandler() {
+  user_resize_move_detector_.Reset();
+  // Clear global menu-loop state if the window is destroyed before
+  // `WM_EXITMENULOOP` arrives.
+  if (menu_depth_ > 0) {
+    CHECK(g_is_in_native_menu_loop);
+    g_is_in_native_menu_loop = false;
+    menu_depth_ = 0;
+  }
+
   delegate_ = nullptr;
   observation_.Reset();
   user_resize_move_detector_.set_hwnd_delegate(nullptr);
@@ -891,10 +908,16 @@ void HWNDMessageHandler::Show(ui::mojom::WindowShowState show_state,
               is_maximized_or_arranged ? SW_SHOW : SW_SHOWNORMAL;
         }
         break;
-      case ui::mojom::WindowShowState::kFullscreen:
+      case ui::mojom::WindowShowState::kFullscreen: {
         native_show_state = SW_SHOWNORMAL;
+        base::WeakPtr<HWNDMessageHandler> ref =
+            msg_handler_weak_factory_.GetWeakPtr();
         SetFullscreen(true, display::kInvalidDisplayId);
+        if (!ref || IsDestroyed()) {
+          return;
+        }
         break;
+      }
       default:
         native_show_state = delegate_->GetInitialShowState();
         break;
@@ -941,7 +964,12 @@ void HWNDMessageHandler::Hide() {
 
 void HWNDMessageHandler::Maximize() {
   if (IsFullscreen()) {
+    base::WeakPtr<HWNDMessageHandler> ref =
+        msg_handler_weak_factory_.GetWeakPtr();
     SetFullscreen(false, display::kInvalidDisplayId);
+    if (!ref || IsDestroyed()) {
+      return;
+    }
   }
   StopIgnoringPosChanges();
   ExecuteSystemMenuCommand(SC_MAXIMIZE);
@@ -965,8 +993,10 @@ void HWNDMessageHandler::Restore() {
 void HWNDMessageHandler::Activate() {
   if (IsMinimized()) {
     notify_restore_on_activate_ = true;
+    base::WeakPtr<HWNDMessageHandler> ref =
+        msg_handler_weak_factory_.GetWeakPtr();
     ::ShowWindow(hwnd(), SW_RESTORE);
-    if (IsDestroyed()) {
+    if (!ref || IsDestroyed()) {
       return;
     }
     notify_restore_on_activate_ = false;
@@ -1192,8 +1222,14 @@ void HWNDMessageHandler::SetFullscreen(bool fullscreen,
 
   background_fullscreen_hack_ = false;
   StopIgnoringPosChanges();
+  // The fullscreen transition may spin a nested message loop that deletes
+  // `this` (not just the HWND) when invoked outside `OnWndProc`
+  // (`message_handling_depth_ == 0`), so guard with a WeakPtr before checking
+  // `IsDestroyed()`.
+  base::WeakPtr<HWNDMessageHandler> ref =
+      msg_handler_weak_factory_.GetWeakPtr();
   fullscreen_handler()->SetFullscreen(fullscreen, target_display_id);
-  if (IsDestroyed()) {
+  if (!ref || IsDestroyed()) {
     return;
   }
 
@@ -1210,14 +1246,20 @@ void HWNDMessageHandler::SetFullscreen(bool fullscreen,
   }
 }
 
-void HWNDMessageHandler::SetAspectRatio(float aspect_ratio,
+void HWNDMessageHandler::SetAspectRatio(std::optional<float> aspect_ratio,
                                         const gfx::Size& excluded_margin) {
-  // If the aspect ratio is not in the valid range, do nothing.
-  // TODO(crbug.com/593751469): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK_GT(aspect_ratio, 0.0f);
+  if (!aspect_ratio.has_value()) {
+    aspect_ratio_.reset();
+    excluded_margin_dip_ = gfx::Size();
+    return;
+  }
 
-  aspect_ratio_ = aspect_ratio;
+  // If the aspect ratio is not in the valid range, do nothing.
+  if (!std::isfinite(*aspect_ratio) || *aspect_ratio <= 0.0f) {
+    return;
+  }
+
+  aspect_ratio_ = *aspect_ratio;
   excluded_margin_dip_ = excluded_margin;
 
   // When the aspect ratio is set, size the window to adhere to it. This keeps
@@ -1438,6 +1480,11 @@ LRESULT HWNDMessageHandler::HandleMouseMessage(unsigned int message,
   LRESULT ret = HandleMouseEventInternal(message, w_param, l_param, false);
   *handled = IsDestroyed() || msg_handled_;
   return ret;
+}
+
+bool HWNDMessageHandler::ShouldPreventMouseActivate(
+    unsigned int mouse_msg) const {
+  return false;
 }
 
 LRESULT HWNDMessageHandler::HandleKeyboardMessage(unsigned int message,

@@ -7,7 +7,6 @@ package org.chromium.chrome.browser.magic_stack;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,7 +17,6 @@ import static org.chromium.chrome.browser.magic_stack.HomeModulesUtils.getSettin
 
 import com.google.android.apps.common.testing.accessibility.framework.replacements.TextUtils;
 
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -26,113 +24,84 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.mockito.quality.Strictness;
 
-import org.chromium.base.ResettersForTesting;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.Features.DisableFeatures;
-import org.chromium.base.test.util.Features.EnableFeatures;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.magic_stack.HomeModulesConfigManager.HomeModulesStateListener;
 import org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType;
-import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
-import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.profiles.ProfileManager;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 
 /** Unit tests for {@link HomeModulesConfigManager}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class HomeModulesConfigManagerUnitTest {
-    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule().strictness(Strictness.STRICT_STUBS);
     @Mock private HomeModulesStateListener mListener;
     @Mock private Profile mProfile;
     @Mock private Profile mIncognitoProfile;
     @Mock private Profile mOtherProfile;
 
+    private final PrefService mPrefService = PrefService.createForTesting();
     private HomeModulesConfigManager mHomeModulesConfigManager;
 
     @Before
     public void setUp() {
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         mHomeModulesConfigManager = new HomeModulesConfigManager(mProfile);
         mHomeModulesConfigManager.addListener(mListener);
     }
 
     @Test
-    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
     public void testGetForProfileReturnsOneInstancePerRegularProfile() {
-        testGetForProfileImpl(/* multiprofileEnabled= */ true);
-    }
-
-    @Test
-    @DisableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
-    public void testGetForProfileReturnsOneInstanceWithoutMultiprofile() {
-        testGetForProfileImpl(/* multiprofileEnabled= */ false);
-    }
-
-    @Test
-    @EnableFeatures(ChromeFeatureList.ANDROID_MULTIPROFILE)
-    public void testPreNativeInstanceIsInitializedForProfileWhenMoved() {
-        String profileBaseName = "Default";
-        when(mProfile.getBaseName()).thenReturn(profileBaseName);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
-        ChromeSharedPreferences.getInstance()
-                .writeString(
-                        ChromePreferenceKeys.PROFILES_LAST_USED_PROFILE_BASE_NAME, profileBaseName);
-
-        ProfileManager.resetForTesting();
-        ResettersForTesting.register(ProfileManager::resetForTesting);
+        when(mIncognitoProfile.getOriginalProfile()).thenReturn(mProfile);
+        when(mOtherProfile.getOriginalProfile()).thenReturn(mOtherProfile);
         HomeModulesConfigManager.resetProfileMapAfterTestForTesting();
 
-        // The map creates the pre-native instance with a null profile.
-        HomeModulesConfigManager preNativeInstance =
-                HomeModulesConfigManager.getForProfile(/* profile= */ null);
-        assertNull(preNativeInstance.getProfileForTesting());
+        HomeModulesConfigManager configManager = HomeModulesConfigManager.getForProfile(mProfile);
 
-        ProfileManager.onProfileAdded(mProfile);
-
-        assertSame(mProfile, preNativeInstance.getProfileForTesting());
-        assertSame(preNativeInstance, HomeModulesConfigManager.getForProfile(mProfile));
+        assertSame(configManager, HomeModulesConfigManager.getForProfile(mProfile));
+        assertSame(configManager, HomeModulesConfigManager.getForProfile(mIncognitoProfile));
+        HomeModulesConfigManager otherConfigManager =
+                HomeModulesConfigManager.getForProfile(mOtherProfile);
+        assertNotSame(configManager, otherConfigManager);
+        assertSame(mProfile, configManager.getProfileForTesting());
+        assertSame(mOtherProfile, otherConfigManager.getProfileForTesting());
     }
 
     @Test
     public void testSetAndGetPrefModuleTypeEnabled() {
-        String priceChangePreferenceKey =
-                ChromePreferenceKeys.HOME_MODULES_MODULE_TYPE.createKey(
-                        String.valueOf(ModuleType.PRICE_CHANGE));
-
-        ChromeSharedPreferences.getInstance().writeBoolean(priceChangePreferenceKey, true);
+        mPrefService.setBoolean(Pref.PRICE_TRACKING_HOME_MODULE_ENABLED, true);
         assertTrue(mHomeModulesConfigManager.getPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE));
 
-        ChromeSharedPreferences.getInstance().writeBoolean(priceChangePreferenceKey, false);
-        Assert.assertFalse(
-                mHomeModulesConfigManager.getPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE));
+        mHomeModulesConfigManager.setPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE, false);
+        assertFalse(mPrefService.getBoolean(Pref.PRICE_TRACKING_HOME_MODULE_ENABLED));
+        assertFalse(mHomeModulesConfigManager.getPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE));
+        verify(mListener).onModuleConfigChanged(eq(ModuleType.PRICE_CHANGE), eq(false));
 
         mHomeModulesConfigManager.setPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE, true);
-        assertTrue(
-                ChromeSharedPreferences.getInstance().readBoolean(priceChangePreferenceKey, true));
+        assertTrue(mHomeModulesConfigManager.getPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE));
         verify(mListener).onModuleConfigChanged(eq(ModuleType.PRICE_CHANGE), eq(true));
-
-        mHomeModulesConfigManager.setPrefModuleTypeEnabled(ModuleType.PRICE_CHANGE, false);
-        Assert.assertFalse(
-                ChromeSharedPreferences.getInstance().readBoolean(priceChangePreferenceKey, true));
-        verify(mListener).onModuleConfigChanged(eq(ModuleType.PRICE_CHANGE), eq(false));
     }
 
     @Test
     public void testGetSettingsPreferenceKey() {
-        String singleTabPreferenceKey =
-                ChromePreferenceKeys.HOME_MODULES_MODULE_TYPE.createKey(
-                        String.valueOf(ModuleType.SINGLE_TAB));
-        String defaultBrowserPromoPreferenceKey =
-                ChromePreferenceKeys.HOME_MODULES_MODULE_TYPE.createKey(
-                        String.valueOf(ModuleType.DEFAULT_BROWSER_PROMO));
-        String priceChangePreferenceKey =
-                ChromePreferenceKeys.HOME_MODULES_MODULE_TYPE.createKey(
-                        String.valueOf(ModuleType.PRICE_CHANGE));
+        String singleTabPreferenceKey = Pref.TAB_RESUMPTION_HOME_MODULE_ENABLED;
+        String defaultBrowserPromoPreferenceKey = Pref.TIPS_HOME_MODULE_ENABLED;
+        String priceChangePreferenceKey = Pref.PRICE_TRACKING_HOME_MODULE_ENABLED;
 
         assertFalse(TextUtils.equals(singleTabPreferenceKey, priceChangePreferenceKey));
         assertFalse(TextUtils.equals(defaultBrowserPromoPreferenceKey, priceChangePreferenceKey));
 
         assertEquals(singleTabPreferenceKey, getSettingsPreferenceKey(ModuleType.SINGLE_TAB));
+        assertEquals(
+                Pref.SAFETY_CHECK_HOME_MODULE_ENABLED,
+                getSettingsPreferenceKey(ModuleType.SAFETY_HUB));
+        assertEquals(
+                Pref.AUXILIARY_SEARCH_HOME_MODULE_ENABLED,
+                getSettingsPreferenceKey(ModuleType.AUXILIARY_SEARCH));
 
         // Verifies that all the educational tip modules are shared with the same preference key.
         assertEquals(
@@ -160,42 +129,23 @@ public class HomeModulesConfigManagerUnitTest {
 
     @Test
     public void testSetPrefAllCardsEnabled() {
+        PrefService prefService = PrefService.createForTesting();
+        PrefService otherPrefService = PrefService.createForTesting();
+        UserPrefs.setPrefServiceForTesting(mProfile, prefService);
+        UserPrefs.setPrefServiceForTesting(mOtherProfile, otherPrefService);
+        prefService.setBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true);
+        otherPrefService.setBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED, true);
+
         mHomeModulesConfigManager.setPrefAllCardsEnabled(false);
-        assertFalse(
-                "Expected HOME_MODULE_CARDS_ENABLED preference to be false",
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(ChromePreferenceKeys.HOME_MODULE_CARDS_ENABLED, true));
+        assertFalse(prefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED));
+        assertFalse(mHomeModulesConfigManager.getPrefAllCardsEnabled());
+        // Other profiles have their own value.
+        assertTrue(new HomeModulesConfigManager(mOtherProfile).getPrefAllCardsEnabled());
         verify(mListener).allCardsConfigChanged(eq(false));
 
         mHomeModulesConfigManager.setPrefAllCardsEnabled(true);
-        assertTrue(
-                "Expected HOME_MODULE_CARDS_ENABLED preference to be true",
-                ChromeSharedPreferences.getInstance()
-                        .readBoolean(ChromePreferenceKeys.HOME_MODULE_CARDS_ENABLED, false));
+        assertTrue(prefService.getBoolean(Pref.MAGIC_STACK_HOME_MODULE_ENABLED));
+        assertTrue(mHomeModulesConfigManager.getPrefAllCardsEnabled());
         verify(mListener).allCardsConfigChanged(eq(true));
-    }
-
-    private void testGetForProfileImpl(boolean multiprofileEnabled) {
-        when(mProfile.getOriginalProfile()).thenReturn(mProfile);
-        when(mIncognitoProfile.getOriginalProfile()).thenReturn(mProfile);
-        when(mOtherProfile.getOriginalProfile()).thenReturn(mOtherProfile);
-        HomeModulesConfigManager.resetProfileMapAfterTestForTesting();
-
-        HomeModulesConfigManager configManager = HomeModulesConfigManager.getForProfile(mProfile);
-
-        assertSame(configManager, HomeModulesConfigManager.getForProfile(mProfile));
-        assertSame(configManager, HomeModulesConfigManager.getForProfile(mIncognitoProfile));
-        HomeModulesConfigManager otherConfigManager =
-                HomeModulesConfigManager.getForProfile(mOtherProfile);
-        if (multiprofileEnabled) {
-            assertNotSame(configManager, otherConfigManager);
-        } else {
-            assertSame(configManager, otherConfigManager);
-        }
-        // The single instance doesn't get a profile when AndroidMultiprofile is disabled.
-        assertEquals(multiprofileEnabled ? mProfile : null, configManager.getProfileForTesting());
-        assertEquals(
-                multiprofileEnabled ? mOtherProfile : null,
-                otherConfigManager.getProfileForTesting());
     }
 }

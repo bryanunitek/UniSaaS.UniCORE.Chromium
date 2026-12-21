@@ -21,12 +21,15 @@ ActorTaskUiOptions ActorFlowDelegate::GetUiOptions() const {
 void ActorFlowDelegate::OnTabAddedToTask(TaskId task_id,
                                          tabs::TabHandle tab_handle) {}
 
+void ActorFlowDelegate::OnTaskTakenOver(TaskId task_id,
+                                        tabs::TabHandle tab_handle) {}
+
 DisabledUiActorFlowDelegate::DisabledUiActorFlowDelegate() = default;
 
 DisabledUiActorFlowDelegate::~DisabledUiActorFlowDelegate() = default;
 
 ActorTaskUiOptions DisabledUiActorFlowDelegate::GetUiOptions() const {
-  return {.show_browser_ui = false};
+  return {.show_browser_ui = false, .show_in_task_activity_ui = false};
 }
 
 base::WeakPtr<ActorFlowDelegate> DisabledUiActorFlowDelegate::GetWeakPtr() {

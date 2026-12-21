@@ -8,9 +8,12 @@
 #include <utility>
 
 #include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/rand_util.h"
 #include "chrome/browser/bad_message.h"
 #include "chrome/browser/image_fetcher/image_decoder_impl.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
@@ -51,13 +54,14 @@
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/native_theme/native_theme.h"
 #else
-#include "base/functional/bind.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+#include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/side_panel/customize_chrome/customize_chrome_utils.h"
 #include "chrome/browser/ui/webui/customize_toolbar/customize_toolbar_handler.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search_handler.h"
 #include "chrome/browser/ui/webui/side_panel/customize_chrome/wallpaper_search/wallpaper_search_string_map.h"
 #include "chrome/browser/ui/webui/theme_handler.h"
+#include "components/feature_engagement/public/feature_constants.h"
 #endif
 
 namespace {
@@ -120,6 +124,7 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
       {"cardsHeader", IDS_NTP_CUSTOMIZE_MENU_MODULES_LABEL},
       {"categoriesHeader", IDS_NTP_CUSTOMIZE_THEMES_HEADER},
       {"footerHeader", IDS_NTP_CUSTOMIZE_FOOTER_HEADER},
+      {"presetsHeader", IDS_NTP_CUSTOMIZE_MENU_PRESETS_LABEL},
       {"shortcutsHeader", IDS_NTP_CUSTOMIZE_MENU_SHORTCUTS_LABEL},
       {"toolbarHeader", IDS_NTP_CUSTOMIZE_MENU_TOOLBAR_LABEL},
       {"extensionsHeader", IDS_NTP_CUSTOMIZE_MENU_EXTENSIONS_LABEL},
@@ -168,6 +173,13 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
        IDS_NTP_CUSTOMIZE_SHOW_PERSONAL_SHORTCUTS_LABEL},
       {"showPersonalShortcutsToggleDescription",
        IDS_NTP_CUSTOMIZE_SHOW_PERSONAL_SHORTCUTS_DESC},
+      // Preset strings.
+      {"presetMoreOptionsA11yLabel",
+       IDS_NTP_WIDGET_PLATFORM_PRESET_MORE_OPTIONS_A11Y_LABEL},
+      {"presetResetToDefault",
+       IDS_NTP_WIDGET_PLATFORM_PRESET_RESET_TO_DEFAULT_LABEL},
+      {"presetResetToDefaultAnnouncement",
+       IDS_NTP_WIDGET_PLATFORM_PRESET_RESET_TO_DEFAULT_ANNOUNCEMENT},
       // Card strings.
       {"showCardsToggleTitle", IDS_NTP_CUSTOMIZE_SHOW_CARDS_LABEL},
       {"showCardsToggleDescription", IDS_NTP_CUSTOMIZE_SHOW_CARDS_DESC},
@@ -279,6 +291,47 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
       {"reorderTipLabel", IDS_NTP_CUSTOMIZE_TOOLBAR_REORDER_TIP_LABEL},
       {"managedA11yLabel", IDS_MANAGED},
       {"newBadgeLabel", IDS_NEW_BADGE},
+      // Customize Agents strings.
+      {"agentsSectionHeader", IDS_NTP_CUSTOMIZE_AGENTS_HEADER},
+      {"agentsButtonA11yLabel", IDS_NTP_CUSTOMIZE_AGENTS_BUTTON_A11Y_LABEL},
+      {"agentsResetToDefaultAnnouncement",
+       IDS_NTP_CUSTOMIZE_AGENTS_RESET_TO_DEFAULT_ANNOUNCEMENT},
+      {"agentsPositionLabel", IDS_NTP_CUSTOMIZE_AGENTS_POSITION_LABEL},
+      {"agentsPositionLeftOfOmnibox",
+       IDS_NTP_CUSTOMIZE_AGENTS_POSITION_LEFT_OF_OMNIBOX},
+      {"agentsPositionRightOfOmnibox",
+       IDS_NTP_CUSTOMIZE_AGENTS_POSITION_RIGHT_OF_OMNIBOX},
+      {"agentsPositionTabStrip", IDS_NTP_CUSTOMIZE_AGENTS_POSITION_TAB_STRIP},
+      {"agentsLeftClickLabel", IDS_NTP_CUSTOMIZE_AGENTS_LEFT_CLICK_LABEL},
+      {"agentsLeftClickOpenFlyout",
+       IDS_NTP_CUSTOMIZE_AGENTS_LEFT_CLICK_OPEN_FLYOUT},
+      {"agentsLeftClickNewChat", IDS_NTP_CUSTOMIZE_AGENTS_LEFT_CLICK_NEW_CHAT},
+      {"agentsLeftClickChatAboutTab",
+       IDS_NTP_CUSTOMIZE_AGENTS_LEFT_CLICK_CHAT_ABOUT_TAB},
+      {"agentsSidePanelPositionLabel",
+       IDS_NTP_CUSTOMIZE_AGENTS_SIDE_PANEL_POSITION_LABEL},
+      {"agentsSidePanelLeft", IDS_NTP_CUSTOMIZE_AGENTS_SIDE_PANEL_LEFT},
+      {"agentsSidePanelRight", IDS_NTP_CUSTOMIZE_AGENTS_SIDE_PANEL_RIGHT},
+      {"agentsHoverLabel", IDS_NTP_CUSTOMIZE_AGENTS_HOVER_LABEL},
+      {"agentsHoverOff", IDS_NTP_CUSTOMIZE_AGENTS_HOVER_OFF},
+      {"agentsHoverNotPersistent",
+       IDS_NTP_CUSTOMIZE_AGENTS_HOVER_NOT_PERSISTENT},
+      {"agentsHoverPermanent", IDS_NTP_CUSTOMIZE_AGENTS_HOVER_PERMANENT},
+      {"agentsHoverDelayLabel", IDS_NTP_CUSTOMIZE_AGENTS_HOVER_DELAY_LABEL},
+      {"agentsTabIndicatorLabel", IDS_NTP_CUSTOMIZE_AGENTS_TAB_INDICATOR_LABEL},
+      {"agentsTabIndicatorRightOfTab",
+       IDS_NTP_CUSTOMIZE_AGENTS_TAB_INDICATOR_RIGHT},
+      {"agentsTabIndicatorLeftOfFavicon",
+       IDS_NTP_CUSTOMIZE_AGENTS_TAB_INDICATOR_LEFT_OF_FAVICON},
+      {"agentsTabIndicatorAroundFavicon",
+       IDS_NTP_CUSTOMIZE_AGENTS_TAB_INDICATOR_AROUND_FAVICON},
+      {"agentsTabIndicatorAroundTab",
+       IDS_NTP_CUSTOMIZE_AGENTS_TAB_INDICATOR_AROUND_TAB},
+      {"agentsFlyoutContentLabel",
+       IDS_NTP_CUSTOMIZE_AGENTS_FLYOUT_CONTENT_LABEL},
+      {"agentsFlyoutContentChrome", IDS_SHORT_PRODUCT_NAME},
+      {"agentsFlyoutContentAgent",
+       IDS_NTP_CUSTOMIZE_AGENTS_FLYOUT_CONTENT_AGENT},
   };
   source->AddLocalizedStrings(kLocalizedStrings);
 
@@ -338,8 +391,11 @@ CustomizeChromeUI::CustomizeChromeUI(content::WebUI* web_ui)
 #if !BUILDFLAG(IS_ANDROID)
   source->AddBoolean("organizerPanelEnabled",
                      organizer_panel::IsOrganizerPanelFeatureEnabled());
+  source->AddBoolean("agentsCustomizationEnabled",
+                     customize_chrome::IsAgentsEnabledForProfile(profile_));
 #else
   source->AddBoolean("organizerPanelEnabled", false);
+  source->AddBoolean("agentsCustomizationEnabled", false);
 #endif
 
   webui::SetupWebUIDataSource(
@@ -454,6 +510,18 @@ void CustomizeChromeUI::BindInterface(
       std::move(pending_receiver));
 }
 
+void CustomizeChromeUI::BindInterface(
+    mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandlerFactory>
+        pending_receiver) {
+  if (!ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    return;
+  }
+  if (widget_platform_page_factory_receiver_.is_bound()) {
+    widget_platform_page_factory_receiver_.reset();
+  }
+  widget_platform_page_factory_receiver_.Bind(std::move(pending_receiver));
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 void CustomizeChromeUI::BindInterface(
     mojo::PendingReceiver<
@@ -475,10 +543,6 @@ void CustomizeChromeUI::CreatePageHandler(
       std::move(pending_page_handler), std::move(pending_page),
       NtpCustomBackgroundServiceFactory::GetForProfile(profile_), web_contents_,
       module_id_details_);
-  if (section_.has_value()) {
-    customize_chrome_page_handler_->ScrollToSection(*section_);
-    section_.reset();
-  }
   if (!source_tab_url_.is_empty()) {
     customize_chrome_page_handler_->AttachedTabStateUpdated(source_tab_url_);
   }
@@ -486,6 +550,10 @@ void CustomizeChromeUI::CreatePageHandler(
     customize_chrome_page_handler_->UpdateThemeEditable(
         is_theme_editable_.value());
     is_theme_editable_.reset();
+  }
+  if (section_.has_value()) {
+    customize_chrome_page_handler_->ScrollToSection(*section_);
+    section_.reset();
   }
 }
 
@@ -519,6 +587,37 @@ void CustomizeChromeUI::CreateThemeColorPickerHandler(
       std::move(handler), std::move(client),
       NtpCustomBackgroundServiceFactory::GetForProfile(profile_),
       web_contents_);
+}
+
+void CustomizeChromeUI::CreatePageHandler(
+    mojo::PendingRemote<ntp::widget_platform::mojom::Page> pending_page,
+    mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandler>
+        pending_page_handler) {
+  base::RepeatingClosure on_active_preset_changed;
+#if !BUILDFLAG(IS_ANDROID)
+  on_active_preset_changed = base::BindRepeating(
+      [](content::WebContents* web_contents) {
+        if (auto* user_education =
+                BrowserUserEducationInterface::MaybeGetForWebUiContents(
+                    web_contents)) {
+          user_education->NotifyFeaturePromoFeatureUsed(
+              feature_engagement::kIPHDesktopNtpWidgetPresetsFeature,
+              FeaturePromoFeatureUsedAction::kClosePromoIfPresent);
+        }
+      },
+      base::Unretained(web_contents_));
+#endif
+  // Opening Customize Chrome should not end an open NTP's active preview.
+  widget_platform_page_handler_ = std::make_unique<WidgetPlatformPageHandler>(
+      std::move(pending_page_handler), std::move(pending_page),
+      profile_->GetPrefs(), module_id_details_,
+      base::BindRepeating(
+          [](Profile* profile) {
+            return ntp::MakeLegacyModuleIds(ntp::IsManagedProfile(profile),
+                                            profile);
+          },
+          base::Unretained(profile_)),
+      /*end_preview_on_update=*/false, std::move(on_active_preset_changed));
 }
 
 #if !BUILDFLAG(IS_ANDROID)

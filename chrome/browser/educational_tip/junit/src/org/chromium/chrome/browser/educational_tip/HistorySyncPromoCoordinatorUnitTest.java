@@ -24,7 +24,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.CallbackController;
-import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
@@ -70,15 +69,12 @@ public class HistorySyncPromoCoordinatorUnitTest {
 
     @Before
     public void setUp() {
-        when(mProfile.getOriginalProfile()).thenReturn(mProfile);
-        when(mActionDelegate.getProfileSupplier())
-                .thenReturn(ObservableSuppliers.createNonNull(mProfile));
         IdentityServicesProvider.setInstanceForTests(mIdentityServicesProvider);
         when(mIdentityServicesProvider.getIdentityManager(mProfile)).thenReturn(mIdentityManager);
         SyncServiceFactory.setInstanceForTesting(mSyncService);
         SetupListManager.setInstanceForTesting(mSetupListManager);
         when(mActionDelegate.createBottomSheetSigninAndHistorySyncCoordinator(
-                        any(), eq(SigninAccessPoint.HISTORY_SYNC_EDUCATIONAL_TIP)))
+                        eq(mProfile), any(), eq(SigninAccessPoint.HISTORY_SYNC_EDUCATIONAL_TIP)))
                 .thenReturn(mSignInCoordinator);
 
         mCallbackController = new CallbackController();
@@ -87,6 +83,7 @@ public class HistorySyncPromoCoordinatorUnitTest {
                         mOnModuleClickedCallback,
                         mCallbackController,
                         mActionDelegate,
+                        mProfile,
                         mRemoveModuleCallback);
     }
 
@@ -168,10 +165,10 @@ public class HistorySyncPromoCoordinatorUnitTest {
     public void testOnCardClicked_Legacy() {
         mHistorySyncPromoCoordinator.onCardClicked();
 
-        verify(mActionDelegate).showHistorySyncOptInLegacy(mRemoveModuleCallback);
+        verify(mActionDelegate).showHistorySyncOptInLegacy(mProfile, mRemoveModuleCallback);
         verify(mOnModuleClickedCallback).run();
         verify(mActionDelegate, never())
-                .createBottomSheetSigninAndHistorySyncCoordinator(any(), anyInt());
+                .createBottomSheetSigninAndHistorySyncCoordinator(any(), any(), anyInt());
     }
 
     @Test
@@ -181,13 +178,14 @@ public class HistorySyncPromoCoordinatorUnitTest {
         verify(mActionDelegate).createHistorySyncBottomSheetConfig();
         verify(mSignInCoordinator).startSigninFlow(any());
         verify(mOnModuleClickedCallback).run();
-        verify(mActionDelegate, never()).showHistorySyncOptInLegacy(any());
+        verify(mActionDelegate, never()).showHistorySyncOptInLegacy(any(), any());
     }
 
     @Test
     public void testOnFlowComplete_RemovesModule() {
         verify(mActionDelegate)
                 .createBottomSheetSigninAndHistorySyncCoordinator(
+                        eq(mProfile),
                         mSignInDelegateCaptor.capture(),
                         eq(SigninAccessPoint.HISTORY_SYNC_EDUCATIONAL_TIP));
 
@@ -201,6 +199,7 @@ public class HistorySyncPromoCoordinatorUnitTest {
     public void testDestroy_UnregistersObserversAndCancelsCallbacks() {
         verify(mActionDelegate)
                 .createBottomSheetSigninAndHistorySyncCoordinator(
+                        eq(mProfile),
                         mSignInDelegateCaptor.capture(),
                         eq(SigninAccessPoint.HISTORY_SYNC_EDUCATIONAL_TIP));
 

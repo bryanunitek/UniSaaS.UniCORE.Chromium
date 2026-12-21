@@ -117,7 +117,7 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="UserControlled"/>
   <int value="1" label="ForcedByCode"/>
   <int value="2" label="UserInitiatedFinishedByCode"/>
-  <int value="3" label="ForcedByUser"/>
+  <int value="3" label="(Obsolete) ForcedByUser"/>
   <int value="4" label="BottomReached"/>
   <int value="5" label="NoChange"/>
   <int value="6" label="Unknown"/>
@@ -735,6 +735,9 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Microphone permission"/>
   <int value="2" label="Camera and microphone permission"/>
   <int value="3" label="Geolocation permission"/>
+  <int value="4" label="JavaScript alert dialog"/>
+  <int value="5" label="JavaScript confirm dialog"/>
+  <int value="6" label="JavaScript prompt dialog"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/intelligence/actor/util/actor_dialog_utils.h:IOSDialogDuringActuation) -->
@@ -829,7 +832,7 @@ chromium-metrics-reviews@google.com.
   <int value="21" label="NativeSpeakMore"/>
   <int value="22" label="NativePause"/>
   <int value="23" label="NativeShare"/>
-  <int value="24" label="ChromeLinkToText"/>
+  <int value="24" label="(Obsolete) ChromeLinkToText"/>
   <int value="25" label="ChromePartialTranslate"/>
   <int value="26" label="CommandOther"/>
   <int value="27" label="SearchWeb"/>
@@ -1016,6 +1019,15 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//ios/chrome/browser/file_upload_panel/ui/constants.h:FileUploadPanelEntryPointVariant) -->
 
+<!-- LINT.IfChange(IOSFileUploadPanelSecurityScopedResourceAccessState) -->
+
+<enum name="IOSFileUploadPanelSecurityScopedResourceAccessState">
+  <int value="0" label="StartedAndStopped"/>
+  <int value="1" label="StartFailed"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/file_upload_panel/ui/constants.h:FileUploadPanelSecurityScopedResourceAccessState) -->
+
 <!-- LINT.IfChange(IOSFirstRunDefaultBrowserPromoSegmentationResult) -->
 
 <enum name="IOSFirstRunDefaultBrowserPromoSegmentationResult">
@@ -1044,6 +1056,14 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(/ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h:IOSGeminiAspectRatioBucket) -->
+
+<!-- LINT.IfChange(IOSGeminiAutoBrowseSettingsEntryPoint) -->
+
+<enum name="IOSGeminiAutoBrowseSettingsEntryPoint">
+  <int value="0" label="Gemini Settings"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/settings/ui_bundled/bwg/utils/gemini_settings_metrics.h:IOSGeminiAutoBrowseSettingsEntryPoint) -->
 
 <!-- LINT.IfChange(IOSGeminiCameraFlowOSCameraAuthorizationResult) -->
 
@@ -1119,7 +1139,7 @@ chromium-metrics-reviews@google.com.
   <int value="11" label="External App Store Event"/>
   <int value="12" label="Toolbar"/>
   <int value="13" label="App Switcher AI Summarization"/>
-  <int value="14" label="AtMemory Search Unsupported Query"/>
+  <int value="14" label="AtMemory Search Unsupported Query (Deprecated)"/>
   <int value="15" label="Contextual Cue Chip"/>
   <int value="16" label="Contextual Cue Infobar"/>
   <int value="17" label="Contextual Cue Edit Prompt"/>
@@ -1175,6 +1195,7 @@ chromium-metrics-reviews@google.com.
   <int value="27" label="App Switcher Summarize"/>
   <int value="28" label="Live Prompt"/>
   <int value="29" label="Contextual Cue"/>
+  <int value="30" label="Actuation Confirmation Card"/>
 </enum>
 
 <!-- LINT.ThenChange(
@@ -1455,7 +1476,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Within 15 days"/>
 </enum>
 
-<!-- LINT.ThenChange(/ios/chrome/browser/default_browser/model/install_attribution/install_attribution_helper.h:InstallAttributionType) -->
+<!-- LINT.ThenChange(//ios/chrome/browser/default_browser/install_attribution/model/install_attribution_helper.h:InstallAttributionType) -->
 
 <!-- LINT.IfChange(IOSJavascriptErrorReportProcessorResult) -->
 
@@ -1506,6 +1527,8 @@ chromium-metrics-reviews@google.com.
 
   <int value="13" label="GeminiContextualCueChip"/>
   <int value="14" label="GeminiServerContextualCueChip"/>
+  <int value="15" label="PermissionsCameraBlocked"/>
+  <int value="16" label="PermissionsMicrophoneBlocked"/>
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/location_bar/badge/model/badge_type.h:LocationBarBadgeType) -->
@@ -1563,6 +1586,8 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Popover displayed"/>
 </enum>
 
+<!-- LINT.IfChange(IOSMiniMapOutcome) -->
+
 <enum name="IOSMiniMapOutcome">
   <int value="0" label="User exited normally"/>
   <int value="1" label="User opened a URL"/>
@@ -1571,7 +1596,11 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="User opened a query"/>
   <int value="5" label="User disabled detection"/>
   <int value="6" label="User opened settings from disable confirmation"/>
+  <int value="7" label="Native Preview failed and the URL was opened"/>
+  <int value="8" label="Query requested without a default search engine"/>
 </enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/mini_map/coordinator/mini_map_mediator.mm:MiniMapOutcome) -->
 
 <!-- LINT.IfChange(IOSMostVisitedPinSiteFormUserAction) -->
 
@@ -2241,8 +2270,8 @@ chromium-metrics-reviews@google.com.
   <int value="6" label="Notifications"/>
   <int value="7" label="Obsolete in M138 - Docking"/>
   <int value="8" label="Obsolete in M138 - Address Bar"/>
-  <int value="9" label="Safari import"/>
-  <int value="10" label="Background customization"/>
+  <int value="9" label="(Obsolete) Safari import"/>
+  <int value="10" label="(Obsolete) Background customization"/>
 </enum>
 
 <enum name="IOSShareExtensionReceivedEntrySource">
@@ -2622,13 +2651,12 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(/ios/chrome/browser/home_customization/utils/home_customization_constants.h:UserUploadedImageError) -->
 
-<!-- Defined in downstream //ios_internal; LINT.ThenChange is omitted because
-     the backing enums live in an internal repository. Entries are append-only
-     and must never be renumbered or reused. -->
+<!-- LINT.IfChange(IOSVoiceSearchAutoSearchToggleAction) -->
 
 <enum name="IOSVoiceSearchAutoSearchToggleAction">
   <summary>
-    Direction and UI surface of an Auto-Search toggle change in the Voice Plate.
+    Direction and UI surface of an Auto-Search toggle change on the Voice Plate
+    or in the Voice Search Settings screen.
   </summary>
   <int value="0" label="Voice Plate: Turned off"/>
   <int value="1" label="Voice Plate: Turned on"/>
@@ -2637,6 +2665,10 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Chrome Settings: Turned off"/>
   <int value="5" label="Chrome Settings: Turned on"/>
 </enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/voice/model/voice_search_metrics_constants.h:IOSVoiceSearchAutoSearchToggleAction) -->
+
+<!-- LINT.IfChange(IOSVoiceSearchEntryPoint) -->
 
 <enum name="IOSVoiceSearchEntryPoint">
   <summary>
@@ -2653,6 +2685,13 @@ chromium-metrics-reviews@google.com.
   <int value="8" label="Other"/>
 </enum>
 
+<!-- LINT.ThenChange(/ios/chrome/browser/voice/model/voice_search_metrics_constants.h:IOSVoiceSearchEntryPoint) -->
+
+<!-- IOSVoiceSearchErrorCode, IOSVoiceSearchSessionOutcome and
+     IOSVoiceSearchSubmitMode are defined in downstream //ios_internal;
+     LINT.ThenChange is omitted because the backing enums live in an internal
+     repository. Entries are append-only and must never be renumbered or reused. -->
+
 <enum name="IOSVoiceSearchErrorCode">
   <summary>
     Error category reported when a speech recognition session terminates with a
@@ -2665,10 +2704,15 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Server"/>
 </enum>
 
+<!-- LINT.IfChange(IOSVoiceSearchManualHandoffOutcome) -->
+
 <enum name="IOSVoiceSearchManualHandoffOutcome">
   <summary>
-    Post-handoff outcome in Composebox after a Stop-to-Edit exit from the Voice
-    Plate.
+    Outcome in Composebox after a Voice Plate Stop-to-Edit or manual
+    idle-timeout handoff. When several actions apply, direct URL navigation
+    takes precedence, then added context (an attachment or a tool chip such as
+    AI Mode added after the handoff), then unmodified versus edited text, split
+    by SRP versus AIM.
   </summary>
   <int value="0" label="Submitted unmodified to SRP"/>
   <int value="1" label="Submitted unmodified to AIM"/>
@@ -2678,6 +2722,8 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="Navigated to URL"/>
   <int value="6" label="Abandoned"/>
 </enum>
+
+<!-- LINT.ThenChange(/ios/chrome/browser/voice/model/voice_search_metrics_constants.h:IOSVoiceSearchManualHandoffOutcome) -->
 
 <enum name="IOSVoiceSearchSessionOutcome">
   <summary>
@@ -2780,6 +2826,17 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="CLD3 (TFLite model run but is ignored) (deprecated)"/>
 </enum>
 
+<!-- LINT.IfChange(LevelUpPromoEntryPoint) -->
+
+<enum name="LevelUpPromoEntryPoint">
+  <int value="0" label="Promo"/>
+  <int value="1" label="OverflowMenu"/>
+  <int value="2" label="MagicStack"/>
+  <int value="3" label="Snackbar"/>
+</enum>
+
+<!-- LINT.ThenChange(//ios/chrome/browser/level_up/model/level_up_metrics.h:LevelUpPromoEntryPoint) -->
+
 <!-- LINT.IfChange(LevelUpTaskType) -->
 
 <enum name="LevelUpTaskType">
@@ -2799,19 +2856,6 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//ios/chrome/browser/level_up/model/task_types.h:LevelUpTaskType) -->
-
-<enum name="LinkToTextShouldOfferResult">
-  <int value="0" label="Success"/>
-  <int value="1" label="Rejected in JavaScript (deprecated)"/>
-  <int value="2" label="Blocklisted"/>
-  <int value="3" label="Unable to invoke JavaScript"/>
-  <int value="4" label="Web layer task timeout (deprecated)"/>
-  <int value="5" label="Dispatched timeout (deprecated)"/>
-  <int value="6" label="Selection empty"/>
-  <int value="7" label="User editing"/>
-  <int value="8" label="Text Input view not found"/>
-  <int value="9" label="Success, with lower certainty"/>
-</enum>
 
 <enum name="MediaAPIParams">
   <int value="0" label="Unknown"/>
@@ -3346,7 +3390,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Reject"/>
 </enum>
 
-<!-- LINT.ThenChange(/ios/chrome/browser/autofill/scan_save_and_fill/ui/payments_scan_save_and_fill_edit_view_controller.h:ScanCardOfferToSaveAction) -->
+<!-- LINT.ThenChange(/ios/chrome/browser/autofill/public/scan_card_metrics.h:ScanCardOfferToSaveAction) -->
 
 <!-- LINT.IfChange(ScanCardSuggestionBottomSheetExitReason) -->
 

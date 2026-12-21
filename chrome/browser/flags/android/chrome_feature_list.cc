@@ -95,7 +95,6 @@
 #include "extensions/common/extension_features.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "media/base/media_switches.h"
-#include "net/base/features.h"
 #include "services/device/public/cpp/device_features.h"
 #include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
@@ -153,7 +152,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &autofill::features::kAutofillEnablePayNowPayLaterTabs,
     &autofill::features::kAutofillEnableScanCardOptionWhenNoCardsSaved,
     &autofill::features::kAutofillEnableSecurityTouchEventFilteringAndroid,
-    &autofill::features::kAutofillEnableWalletBranding,
     &autofill::features::kAutofillEnableWalletBrandingV2,
     &autofill::features::kAutofillEnableWalletDisclosureNoticePublicPass,
     &autofill::features::kAutofillEnableWalletReminderNotice,
@@ -283,6 +281,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kAndroidDesktopHistoryLayout,
     &kAndroidDesktopWebUiDownloads,
     &kAndroidDesktopWebUiHistory,
+    &kAndroidDevToolsDocking,
     &kAndroidDeviceSignalsDisclaimer,
     &kAndroidElegantTextHeight,
     &kAndroidFirstRunLaunchBounds,
@@ -296,6 +295,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kAndroidOmniboxFocusedNewTabPage,
     &kAndroidOpenIncognitoAsWindowRestrictions,
     &kAndroidPageInfoAsAppMenuItem,
+    &kAndroidPrewarmAccessibilityState,
     &kAndroidPrewarmPluralRules,
     &kAndroidProgressBarCancelOnWindowInvisible,
     &kAndroidProgressBarVisualUpdate,
@@ -303,7 +303,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kAndroidSaveCardNonBlockingDialog,
     &kAndroidSetGoogleAccountInHelp,
     &kAndroidSettingsUrl,
-    &kAndroidStartupImprovements,
     &kAndroidTabDeclutterArchiveOnDesktop,
     &kAndroidTabDeclutterDedupeTabIdsKillSwitch,
     &kAndroidTabPersistentStoreActiveTabPrefs,
@@ -339,6 +338,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kAvoidTaskTrampolines,
     &kBackGestureReflectsDesktopBehavior,
     &kBlockIntentsWhileLocked,
+    &kBookmarkHtmlImportExport,
     &kBookmarkPaneAndroid,
     &kBookmarkWidgetV2,
     &kBookmarksBarContextMenu,
@@ -387,19 +387,17 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kChromeNativeUrlOverriding,
     &kChromeSurveyNextAndroid,
     &kClampAutomotiveScaling,
+    &kClankBubbles,
     &kClankGlicContextMenu,
     &kClankOmniboxMinimization,
     &kClankStartupLatencyInjection,
     &kClankStartupTabOptimizations,
-    &kClankWhatsNew,
     &kClearIntentWhenRecreated,
     &kCommandLineOnNonRooted,
     &kCompositorViewRemeasureFix,
-    &kCompositorViewShrinkWhenKeyboardHidden,
     &kContextualPanelCloseButton,
     &kContextualSearchDisableOnlineDetection,
     &kContextualSearchSuppressShortView,
-    &kControlsInBrowserToolbarSwipeMock,
     &kCopyLinkToHighlight,
     &kCrossDeviceTabPaneAndroid,
     &kCrossDeviceTaskHandoff,
@@ -417,13 +415,12 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kDesktopAndroidTWADisclosuresHelpLink,
     &kDesktopAndroidWebAppHeaderAppName,
     &kDestroyOrphanedReparentingTabs,
+    &kDestroyOtrProfileOnWindowClose,
     &kDisableGridTabSwitcher,
     &kDisablePartnerHomepageAndroid,
     &kDisableScrollbarOfFadingEdgeScrollView,
     &kDownloadToolbarButtonForDesktop,
     &kEdgeToEdgeAutomotive,
-    &kEdgeToEdgeBottomChin,
-    &kEdgeToEdgeEverywhere,
     &kEdgeToEdgeEverywhereFullRollout,
     &kEdgeToEdgeExtraLogs,
     &kEdgeToEdgeMonitorConfigurations,
@@ -485,6 +482,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kNtpAuroraV2,
     &kOffloadStartupSettingsObservers,
     &kOmahaMinSdkVersionAndroid,
+    &kOmniboxFuseboxUserEdTabPickerHeader,
     &kOnDemandBackgroundTabContextCaptureOptimization,
     &kOnStartupSettingsUiDesktop,
     &kOneStepAimAccess,
@@ -521,6 +519,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kSettingsInTabUrlNav,
     &kSettingsSearchCollapsibleSearchBox,
     &kShareCustomActionsInCCT,
+    &kShowBottomChinOnSmallTablets,
     &kShowTabListAnimations,
     &kSidePanelTopHairlineRefactorAndroid,
     &kSkipDetachedTabResizeOnSizeChanged,
@@ -545,6 +544,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &kTabStripLayoutTransitionDebounceFix,
     &kTabStripLinkDragDrop,
     &kTabStripStopSpinnerOnLoadStop,
+    &kTabStripSwitchTabOnMouseDown,
     &kTabSwitcherDragDropAndroid,
     &kTabSwitcherGroupSuggestionsAndroid,
     &kTabSwitcherGroupSuggestionsTestModeAndroid,
@@ -601,7 +601,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &media::kContextMenuPictureInPictureAndroid,
     &media::kContextMenuSaveVideoFrameAs,
     &media::kFullscreenVideoPictureInPicture,
-    &net::features::kVerifyQWACs,
     &network::features::kLocalNetworkAccessChecks,
     &notifications::features::kUseChimeAndroidSdk,
     &ntp_features::kNtpCustomizeWebUiAndroid,
@@ -611,6 +610,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &password_manager::features::kBiometricTouchToFill,
     &password_manager::features::kDeviceReauthRefactor,
     &password_manager::features::kPasswordSaveInContextErrorResolution,
+    &password_manager::features::kPasswordStoreAndroidBackendPagedReads,
     &password_manager::features::kTouchToFillPasswordInputProtection,
     &payments::facilitated::kEnablePixAccountLinkingNative,
     &permissions::features::kAndroidWindowManagementWebApi,
@@ -618,7 +618,6 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &permissions::features::kPermissionsPromptSurvey,
     &privacy_sandbox::kPrivacySandboxAdPrivacyUxDeprecation,
     &safe_browsing::kAutoRevokeSuspiciousNotification,
-    &safe_browsing::kExtendedReportingRemovePrefDependency,
     &safe_browsing::kHashPrefixRealTimeLookups,
     &safe_browsing::kReportNotificationContentDetectionData,
     &safe_browsing::kShowWarningsForSuspiciousNotifications,
@@ -680,8 +679,15 @@ const base::FeatureParam<bool>* const kBooleanParamsExposedToJava[] = {
     &kFREStringChangesPersonalized,
     &kFREStringChangesSafety,
     &kFREStringChangesSeamlessness,
+    &kMostVisitedTilesReselectLaxPath,
+    &kMostVisitedTilesReselectLaxQuery,
+    &kMostVisitedTilesReselectLaxRef,
+    &kMostVisitedTilesReselectLaxSchemeHost,
     &kNtpAuroraChangeButtonColor,
+    &kTouchToSearchCalloutIph,
     &kXplatSyncedSetupThemesObservationOnly,
+    &language::kCctAutoTranslateAllowAllFirstParties,
+    &segmentation_platform::features::kAndroidAppIntegrationModuleShowThirdPartyCard,
 // go/keep-sorted end
 };
 
@@ -689,9 +695,19 @@ const base::FeatureParam<bool>* const kBooleanParamsExposedToJava[] = {
 const base::FeatureParam<int>* const kIntParamsExposedToJava[] = {
 // go/keep-sorted start
     &features::kGlicNativeFreAndroidSkeletonTimeoutMs,
+    &kCCTGoogleBottomBarNoVariantHeightDp,
+    &kClampAutomotiveScalingMaxScalingPercentage,
+    &kClankStartupLatencyInjectionAmountMs,
+    &kNotificationTrampolineImmediateJobDurationMs,
+    &kNotificationTrampolineLongJobDurationMs,
+    &kNotificationTrampolineNormalJobDurationMs,
+    &kNotificationTrampolineTimeoutPriorNativeInitMs,
     &kNtpAuroraPaddingStyle,
     &kNtpAuroraV2ActionChips,
     &kNtpAuroraV2LayoutType,
+    &kStartSurfaceReturnTimeTabletSecs,
+    &kTabWindowManagerReportIndicesMismatchTimeDiffThresholdMs,
+    &kWebApkMinShellApkVersionValue,
 // go/keep-sorted end
 };
 
@@ -700,7 +716,13 @@ const std::array<const base::FeatureParam<double>*, 0> kDoubleParamsExposedToJav
 // Alphabetical:
 const base::FeatureParam<std::string>* const kStringParamsExposedToJava[] = {
 // go/keep-sorted start
+    &kCCTGoogleBottomBarButtonList,
+    &kCCTResizableForThirdPartiesAllowlistEntries,
+    &kCCTResizableForThirdPartiesDefaultPolicy,
+    &kCCTResizableForThirdPartiesDenylistEntries,
+    &kSettingsIaReorganizationArm,
     &kUsePLinkInHelpHomepageContexts,
+    &language::kCctAutoTranslatePackageNamesAllowlist,
 // go/keep-sorted end
 };
 
@@ -758,6 +780,8 @@ BASE_FEATURE(kAndroidDesktopBookmarkPopup, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidDesktopHistoryLayout, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidDesktopWebUiDownloads, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidDesktopWebUiHistory, base::FEATURE_DISABLED_BY_DEFAULT);
+// Enables docking DevTools inside normal tabbed Chrome windows on Android.
+BASE_FEATURE(kAndroidDevToolsDocking, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables additional text shown during profile creation for managed users,
 // informing them about device signal collection for security purposes.
 BASE_FEATURE(kAndroidDeviceSignalsDisclaimer, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -775,6 +799,7 @@ BASE_FEATURE(kAndroidNewTabButtonTabstripWebUI, base::FEATURE_DISABLED_BY_DEFAUL
 BASE_FEATURE(kAndroidOmniboxFocusedNewTabPage, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidOpenIncognitoAsWindowRestrictions, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidPageInfoAsAppMenuItem, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kAndroidPrewarmAccessibilityState, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidPrewarmPluralRules, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidProgressBarCancelOnWindowInvisible, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidProgressBarVisualUpdate, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -784,7 +809,6 @@ BASE_FEATURE(kAndroidRestoreOnStartupPolicy, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidSaveCardNonBlockingDialog, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidSetGoogleAccountInHelp, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidSettingsUrl, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kAndroidStartupImprovements, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidSwapPressureTabDiscard, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidTabDeclutterArchiveOnDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidTabDeclutterDedupeTabIdsKillSwitch, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -820,6 +844,9 @@ BASE_FEATURE(kAuxiliarySearchHistoryDonation, base::FEATURE_DISABLED_BY_DEFAULT)
 BASE_FEATURE(kAvoidRecreateOnTouchscreenOrColorModeChange, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBackGestureReflectsDesktopBehavior, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kBlockIntentsWhileLocked, base::FEATURE_DISABLED_BY_DEFAULT);
+// Adds bookmarks HTML file import and export to the bookmarks manager. The
+// "import" and "export" params turn each half on or off.
+BASE_FEATURE(kBookmarkHtmlImportExport, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kBookmarkPaneAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 // Splits the bookmark widget into separate implementations: API 29/30 keep the
 // RemoteViewsService-backed collection, while API 31+ uses
@@ -872,19 +899,17 @@ BASE_FEATURE(kChangeUnfocusedPriority, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kChromeNativeUrlOverriding, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kChromeSurveyNextAndroid, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kClampAutomotiveScaling, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kClankBubbles, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kClankGlicContextMenu, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kClankOmniboxMinimization, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kClankStartupLatencyInjection, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kClankStartupTabOptimizations, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kClankWhatsNew, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kClearIntentWhenRecreated, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kCommandLineOnNonRooted, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kCompositorViewRemeasureFix, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kCompositorViewShrinkWhenKeyboardHidden, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualPanelCloseButton, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualSearchDisableOnlineDetection, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kContextualSearchSuppressShortView, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kControlsInBrowserToolbarSwipeMock, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kCopyLinkToHighlight, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kCrossDeviceTabPaneAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kCrossDeviceTaskHandoff, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -905,14 +930,15 @@ BASE_FEATURE(kDesktopAndroidTWADisclosures, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDesktopAndroidTWADisclosuresHelpLink, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDesktopAndroidWebAppHeaderAppName, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDestroyOrphanedReparentingTabs, base::FEATURE_ENABLED_BY_DEFAULT);
+// Kill switch for destroying the primary OTR profile and persisted cookies
+// when closing a finishing non-regular window. See crbug.com/571500377.
+BASE_FEATURE(kDestroyOtrProfileOnWindowClose, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDisableGridTabSwitcher, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kDisablePartnerHomepageAndroid, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDisableScrollbarOfFadingEdgeScrollView, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDiscardPageWithCrashedSubframePolicy, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kDownloadToolbarButtonForDesktop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeAutomotive, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kEdgeToEdgeBottomChin, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kEdgeToEdgeEverywhere, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeEverywhereFullRollout, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeExtraLogs, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEdgeToEdgeMonitorConfigurations, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -944,6 +970,7 @@ BASE_FEATURE(kGmsCoreBindServiceOptimization, base::FEATURE_DISABLED_BY_DEFAULT)
 BASE_FEATURE(kHighPrioritySiteNotifications, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kHistoryPaneAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kHomeButtonRemoval, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kHungRendererDialogAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kInAppUpdateFlow, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kInAppWindowManagerDeprecation, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kIncognitoAsWindowFullScreen, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -977,6 +1004,7 @@ BASE_FEATURE(kNtpAuroraV2, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOctoberTestUXR, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOffloadStartupSettingsObservers, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOmahaMinSdkVersionAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kOmniboxFuseboxUserEdTabPickerHeader, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kOnDemandBackgroundTabContextCaptureOptimization, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kOnStartupSettingsUiDesktop, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kOneStepAimAccess, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1015,12 +1043,13 @@ BASE_FEATURE(kSafetyFrePromo, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kScheduleWindowCleaning, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSessionRestoreAfterCrash, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSettingsIaReorganization, base::FEATURE_DISABLED_BY_DEFAULT);
-BASE_FEATURE(kSettingsInTab, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kSettingsInTab, base::FEATURE_ENABLED_BY_DEFAULT);
 // SettingsInTab kill switch for desktop Android. https://crbug.com/556881398
 BASE_FEATURE(kSettingsInTabDesktop, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSettingsInTabUrlNav, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSettingsSearchCollapsibleSearchBox, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kShareCustomActionsInCCT, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kShowBottomChinOnSmallTablets, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kShowTabListAnimations, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSidePanelTopHairlineRefactorAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSkipDetachedTabResizeOnSizeChanged, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1045,6 +1074,7 @@ BASE_FEATURE(kTabStorageSqlitePrototype, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripLayoutTransitionDebounceFix, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripLinkDragDrop, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabStripStopSpinnerOnLoadStop, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kTabStripSwitchTabOnMouseDown, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kTabSwitcherDragDropAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabSwitcherGroupSuggestionsAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kTabSwitcherGroupSuggestionsTestModeAndroid, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1130,15 +1160,77 @@ BASE_FEATURE_PARAM(bool,
                    "seamlessness",
                    false);
 BASE_FEATURE_PARAM(bool,
+                   kMostVisitedTilesReselectLaxPath,
+                   &kMostVisitedTilesReselect,
+                   "lax_path",
+                   false);
+BASE_FEATURE_PARAM(bool,
+                   kMostVisitedTilesReselectLaxQuery,
+                   &kMostVisitedTilesReselect,
+                   "lax_query",
+                   false);
+BASE_FEATURE_PARAM(bool,
+                   kMostVisitedTilesReselectLaxRef,
+                   &kMostVisitedTilesReselect,
+                   "lax_ref",
+                   false);
+BASE_FEATURE_PARAM(bool,
+                   kMostVisitedTilesReselectLaxSchemeHost,
+                   &kMostVisitedTilesReselect,
+                   "lax_scheme_host",
+                   false);
+BASE_FEATURE_PARAM(bool,
                    kNtpAuroraChangeButtonColor,
                    &kNtpAurora,
                    "change_button_color",
+                   false);
+BASE_FEATURE_PARAM(bool,
+                   kTouchToSearchCalloutIph,
+                   &kTouchToSearchCallout,
+                   "iph",
                    false);
 BASE_FEATURE_PARAM(bool,
                    kXplatSyncedSetupThemesObservationOnly,
                    &kXplatSyncedSetupThemes,
                    "observation_only",
                    false);
+// The height of the Google Bottom Bar in DP, when its variant is NO_VARIANT.
+BASE_FEATURE_PARAM(int,
+                   kCCTGoogleBottomBarNoVariantHeightDp,
+                   &kCCTGoogleBottomBar,
+                   "google_bottom_bar_no_variant_height_dp",
+                   64);
+BASE_FEATURE_PARAM(int,
+                   kClampAutomotiveScalingMaxScalingPercentage,
+                   &kClampAutomotiveScaling,
+                   "max_automotive_scaling_percentage",
+                   150);
+// The amount of latency to inject during Clank startup, in milliseconds.
+BASE_FEATURE_PARAM(int,
+                   kClankStartupLatencyInjectionAmountMs,
+                   &kClankStartupLatencyInjection,
+                   "latency_injection_amount_millis",
+                   0);
+BASE_FEATURE_PARAM(int,
+                   kNotificationTrampolineImmediateJobDurationMs,
+                   &kNotificationTrampoline,
+                   "minimum_job_duration_millis",
+                   10);
+BASE_FEATURE_PARAM(int,
+                   kNotificationTrampolineLongJobDurationMs,
+                   &kNotificationTrampoline,
+                   "long_job_duration_millis",
+                   8000);
+BASE_FEATURE_PARAM(int,
+                   kNotificationTrampolineNormalJobDurationMs,
+                   &kNotificationTrampoline,
+                   "normal_job_duration_millis",
+                   1000);
+BASE_FEATURE_PARAM(int,
+                   kNotificationTrampolineTimeoutPriorNativeInitMs,
+                   &kNotificationTrampoline,
+                   "timeout_in_millis_prior_native_init",
+                   5000);
 BASE_FEATURE_PARAM(int,
                    kNtpAuroraPaddingStyle,
                    &kNtpAurora,
@@ -1154,6 +1246,42 @@ BASE_FEATURE_PARAM(int,
                    &kNtpAuroraV2,
                    "layout_type",
                    0);
+BASE_FEATURE_PARAM(int,
+                   kStartSurfaceReturnTimeTabletSecs,
+                   &kStartSurfaceReturnTime,
+                   "start_surface_return_time_on_tablet_seconds",
+                   14400);
+BASE_FEATURE_PARAM(int,
+                   kTabWindowManagerReportIndicesMismatchTimeDiffThresholdMs,
+                   &kTabWindowManagerReportIndicesMismatch,
+                   "activity_creation_timestamp_diff_threshold_ms",
+                   1000);
+// The order of the Google Bottom Bar buttons.
+BASE_FEATURE_PARAM(std::string,
+                   kCCTGoogleBottomBarButtonList,
+                   &kCCTGoogleBottomBar,
+                   "google_bottom_bar_button_list",
+                   "");
+BASE_FEATURE_PARAM(std::string,
+                   kCCTResizableForThirdPartiesAllowlistEntries,
+                   &kCCTResizableForThirdParties,
+                   "allowlist_entries",
+                   "");
+BASE_FEATURE_PARAM(std::string,
+                   kCCTResizableForThirdPartiesDefaultPolicy,
+                   &kCCTResizableForThirdParties,
+                   "default_policy",
+                   "use-denylist");
+BASE_FEATURE_PARAM(std::string,
+                   kCCTResizableForThirdPartiesDenylistEntries,
+                   &kCCTResizableForThirdParties,
+                   "denylist_entries",
+                   "");
+BASE_FEATURE_PARAM(std::string,
+                   kSettingsIaReorganizationArm,
+                   &kSettingsIaReorganization,
+                   "arm",
+                   "direction_1");
 BASE_FEATURE_PARAM(std::string,
                    kUsePLinkInHelpHomepageContexts,
                    &kUsePLinkInHelp,

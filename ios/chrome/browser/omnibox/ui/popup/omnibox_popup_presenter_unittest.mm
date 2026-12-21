@@ -32,9 +32,6 @@
 - (UIColor*)popupBackgroundColorForPresenter:(OmniboxPopupPresenter*)presenter {
   return [UIColor whiteColor];
 }
-- (GuideName*)omniboxGuideNameForPresenter:(OmniboxPopupPresenter*)presenter {
-  return nil;
-}
 - (void)popupDidOpenForPresenter:(OmniboxPopupPresenter*)presenter {
   self.popupDidOpenCalled = YES;
 }
@@ -73,9 +70,8 @@ TEST_F(OmniboxPopupPresenterTest, UpdateAfterTraitCollectionChangeWhenClosed) {
   OmniboxPopupPresenter* presenter = [[OmniboxPopupPresenter alloc]
       initWithPopupPresenterDelegate:testDelegate_
                  popupViewController:mockViewController_
-                   layoutGuideCenter:nil
                            incognito:NO
-                 presentationContext:OmniboxPresentationContext::kLocationBar];
+                 presentationContext:OmniboxPresentationContext::kComposebox];
 
   EXPECT_FALSE(presenter.isOpen);
 
@@ -93,15 +89,14 @@ TEST_F(OmniboxPopupPresenterTest, UpdateAfterTraitCollectionChangeWhenOpen) {
   OmniboxPopupPresenter* presenter = [[OmniboxPopupPresenter alloc]
       initWithPopupPresenterDelegate:testDelegate_
                  popupViewController:mockViewController_
-                   layoutGuideCenter:nil
                            incognito:NO
-                 presentationContext:OmniboxPresentationContext::kLocationBar];
+                 presentationContext:OmniboxPresentationContext::kComposebox];
 
   // Setup for opening
   OCMStub([mockViewController_ hasContent]).andReturn(YES);
 
-  // Call updatePopupOnFocus to open it
-  [presenter updatePopupOnFocus:YES];
+  // Call updatePopup to open it
+  [presenter updatePopup];
 
   EXPECT_TRUE(presenter.isOpen);
   EXPECT_TRUE(testDelegate_.popupDidOpenCalled);

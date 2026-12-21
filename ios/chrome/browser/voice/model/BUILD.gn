@@ -26,6 +26,10 @@ source_set("model") {
   public_deps = [ "//ios/web/public" ]
 }
 
+source_set("metrics_constants") {
+  sources = [ "voice_search_metrics_constants.h" ]
+}
+
 source_set("voice_search_language") {
   sources = [
     "voice_search_language.h",
@@ -94,10 +98,12 @@ source_set("unit_tests") {
 
   deps = [
     ":model",
+    ":prefs",
     ":tts",
     ":url_rewriter",
     "//base",
     "//base/test:test_support",
+    "//components/prefs",
     "//ios/chrome/browser/shared/model/profile/test",
     "//ios/web/common",
     "//ios/web/public/test",

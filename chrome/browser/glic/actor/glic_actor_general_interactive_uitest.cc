@@ -25,6 +25,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/optimization_guide/content/browser/page_content_proto_util.h"
 #include "components/optimization_guide/proto/features/actions_data.pb.h"
@@ -183,6 +184,18 @@ class GlicActorGeneralUiTest : public GlicActorUiTest {
               initiator_window);
           *out_acting_tab_id =
               content::EvalJs(glic_contents, script).ExtractInt();
+        })));
+  }
+
+  // Pins `tab` through the web client, sharing it with Glic.
+  MultiStep PinTab(tabs::TabHandle& tab) {
+    return Steps(ExecuteInGlic(
+        base::BindLambdaForTesting([&tab](content::WebContents* glic_contents) {
+          EXPECT_EQ(true, content::EvalJs(
+                              glic_contents,
+                              content::JsReplace(
+                                  "client.browser.pinTabs([($1).toString()])",
+                                  tab.raw_value())));
         })));
   }
 
@@ -388,8 +401,8 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, StartTaskWithDevtoolsOpen) {
   // Ensure a new tab can be created without crashing when the most recently
   // focused browser window is not a normal tabbed browser (e.g. a DevTools
   // window).
-  TrackFloatingGlicInstance();
-  RunTestSequence(OpenGlicFloatingWindow(), OpenDevToolsWindow(),
+  RunTestSequence(OpenGlicFloatingWindow(/*instrument=*/false),
+                  OpenDevToolsWindow(),
                   StartActorTaskInNewTab(task_url, kNewActorTabId));
 }
 
@@ -412,10 +425,11 @@ struct GlicActorEnabling {
 };
 
 class GlicActorWithActorDisabledUiTest
-    : public test::InteractiveGlicTest,
+    : public GlicBrowserInteractiveTest,
       public testing::WithParamInterface<GlicActorEnabling> {
  public:
   GlicActorWithActorDisabledUiTest() {
+    SetGlicPagePath("/glic/test_client/index.html");
     const GlicActorEnabling& params = GetParam();
     std::vector<base::test::FeatureRef> enabled_features;
     std::vector<base::test::FeatureRef> disabled_features;
@@ -438,7 +452,7 @@ class GlicActorWithActorDisabledUiTest
 };
 
 IN_PROC_BROWSER_TEST_P(GlicActorWithActorDisabledUiTest, ActorNotAvailable) {
-  RunTestSequence(DeprecatedOpenGlicWindow(GlicWindowMode::kAttached),
+  RunTestSequence(OpenGlicSidePanel(),
                   InAnyContext(CheckJsResult(
                       kGlicContentsElementId,
                       "() => { return !(client.browser.actInFocusedTab); }")));
@@ -562,7 +576,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, WaitObserveTabFirstAction) {
   RunTestSequence(
       // Create a task without taking any actions so as not to add a tab to the
       // task's acting set.
-      DeprecatedOpenGlicWindow(GlicWindowMode::kAttached),
+      OpenGlicSidePanel(/*instrument=*/false),
       CreateTask(task_id_, ""),
 
       // Add two tabs to ensure the correct tab is being added to the
@@ -583,6 +597,11 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, WaitObserveTabFirstAction) {
                 AsInstrumentedWebContents(el)->web_contents();
             tab2 = tabs::TabInterface::GetFromContents(contents)->GetHandle();
           })),
+
+      // Pin both tabs so they're shared with Glic. A WaitAction may only
+      // observe a tab that is part of the task or shared.
+      PinTab(tab1),
+      PinTab(tab2),
 
       // Wait observing tab1. Ensure tab1 has a TabObservation in the result.
       WaitAction(task_id_, kWaitTime, tab1),
@@ -631,13 +650,53 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, WaitObserveTabFirstAction) {
   // clang-format on
 }
 
+// A WaitAction can't observe a tab that is neither part of the task nor shared
+// with Glic, so a compromised web client can't read arbitrary tabs.
+IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest,
+                       WaitCannotObserveTabOutsideTaskAndNotShared) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kTab1Id);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kTab2Id);
+
+  const GURL url1 = embedded_https_test_server().GetURL(
+      "example.com", "/actor/simple.html?tab1");
+  const GURL url2 = embedded_https_test_server().GetURL(
+      "example.com", "/actor/simple.html?tab2");
+
+  tabs::TabHandle tab1;
+
+  // clang-format off
+  RunTestSequence(
+      OpenGlicSidePanel(/*instrument=*/false),
+      CreateTask(task_id_, ""),
+
+      // Add tab1, then tab2, so that tab1 is neither focused nor pinned.
+      AddInstrumentedTab(kTab1Id, url1),
+      InAnyContext(WithElement(
+          kTab1Id,
+          [&tab1](ui::TrackedElement* el) {
+            content::WebContents* contents =
+                AsInstrumentedWebContents(el)->web_contents();
+            tab1 = tabs::TabInterface::GetFromContents(contents)->GetHandle();
+          })),
+      AddInstrumentedTab(kTab2Id, url2),
+
+      WaitAction(task_id_, kWaitTime, tab1,
+                 actor::mojom::ActionResultCode::kArgumentsInvalid),
+      Check([&, this]() {
+        return !GetActorTask()->HasActorSurface(
+            actor::ActorSurfaceHandle::From(tab1));
+      })
+  );
+  // clang-format on
+}
+
 IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest,
                        CreateMultipleTasksInSingleInstanceFails) {
   actor::TaskId first_task_id;
   actor::TaskId second_task_id;
   // clang-format off
   RunTestSequence(
-      DeprecatedOpenGlicWindow(GlicWindowMode::kAttached),
+      OpenGlicSidePanel(/*instrument=*/false),
       CreateTask(first_task_id, ""),
 
       // Attempting to create a second task should fail and it shouldn't affect
@@ -675,7 +734,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTestWithoutPolicyExemption,
                        CreateTaskFails) {
   // clang-format off
   RunTestSequence(
-      DeprecatedOpenGlicWindow(GlicWindowMode::kAttached),
+      OpenGlicSidePanel(/*instrument=*/false),
 
       // Since policy exemption isn't enabled creating a task should fail with
       // the policy block reason.
@@ -1283,11 +1342,10 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, CloseFloatyShowsToast) {
   const GURL task_url = embedded_https_test_server().GetURL(
       "example.com", "/actor/page_with_clickable_element.html");
 
-  TrackFloatingGlicInstance();
   RunTestSequence(
-      OpenGlicFloatingWindow(),
+      OpenGlicFloatingWindow(/*instrument=*/false),
       StartActorTaskInNewTab(task_url, kNewActorTabId),
-      WaitForWebContentsReady(kNewActorTabId, task_url), CloseGlicWindow(),
+      WaitForWebContentsReady(kNewActorTabId, task_url), CloseGlicPanel(),
       PollState(
           kToastState,
           [this]() { return prefs()->GetInteger(actor::ui::kToastShown); }),
@@ -1306,7 +1364,7 @@ IN_PROC_BROWSER_TEST_F(GlicActorGeneralUiTest, CloseSidePanelShowsToast) {
       InitializeWithOpenGlicWindow(),
       StartActorTaskInNewTab(task_url, kNewActorTabId,
                              /*open_in_foreground=*/false),
-      WaitForWebContentsReady(kNewActorTabId, task_url), CloseGlicWindow(),
+      WaitForWebContentsReady(kNewActorTabId, task_url), CloseGlicPanel(),
       PollState(
           kToastState,
           [this]() { return prefs()->GetInteger(actor::ui::kToastShown); }),
@@ -1457,14 +1515,13 @@ IN_PROC_BROWSER_TEST_F(GlicActorUiTest, ScreenshotInMinimizedWindowWithFloaty) {
   // Ensure a new tab can be created without crashing when the most recently
   // focused browser window is not a normal tabbed browser (e.g. a DevTools
   // window).
-  TrackFloatingGlicInstance();
   RunTestSequence(
       // clang-format off
     SetOnIncompatibleAction(OnIncompatibleAction::kSkipTest,
                             kActivateSurfaceIncompatibilityNotice),
     InstrumentTab(kNewActorTabId),
     NavigateWebContents(kNewActorTabId, task_url),
-    OpenGlicFloatingWindow(),
+    OpenGlicFloatingWindow(/*instrument=*/false),
     WaitForWebContentsReady(kNewActorTabId),
     WithElement(kNewActorTabId, [this](ui::TrackedElement* el){
       content::WebContents* tab_contents =

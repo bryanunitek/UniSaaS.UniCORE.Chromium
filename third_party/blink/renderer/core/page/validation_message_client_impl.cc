@@ -25,10 +25,6 @@
 
 #include "third_party/blink/renderer/core/page/validation_message_client_impl.h"
 
-#include <algorithm>
-#include <memory>
-#include <utility>
-
 #include "cc/layers/picture_layer.h"
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
@@ -90,14 +86,12 @@ void ValidationMessageClientImpl::ShowValidationMessage(
     target_frame = &anchor.GetDocument().GetFrame()->LocalFrameRoot();
 
   allow_initial_empty_anchor_ = !target_frame->IsMainFrame();
-  auto delegate = std::make_unique<ValidationMessageOverlayDelegate>(
+  overlay_delegate_ = MakeGarbageCollected<ValidationMessageOverlayDelegate>(
       *page_, anchor, message_, message_dir, sub_message, sub_message_dir);
-  overlay_delegate_ = delegate.get();
   DCHECK(!overlay_);
   overlay_ =
-      MakeGarbageCollected<FrameOverlay>(target_frame, std::move(delegate));
-  ValidationMessageOverlayDelegate::CreatePage(overlay_delegate_->GetWeakPtr(),
-                                               *overlay_);
+      MakeGarbageCollected<FrameOverlay>(target_frame, overlay_delegate_);
+  overlay_delegate_->CreatePage(*overlay_);
   ValidationMessageVisibilityChanged(anchor);
 }
 
@@ -140,9 +134,9 @@ void ValidationMessageClientImpl::Reset(TimerBase*) {
   timer_ = nullptr;
   current_anchor_ = nullptr;
   message_ = String();
+  overlay_delegate_ = nullptr;
   if (overlay_)
     overlay_.Release()->Destroy();
-  overlay_delegate_ = nullptr;
   page_->GetChromeClient().UnregisterPopupOpeningObserver(this);
   ValidationMessageVisibilityChanged(anchor);
 }
@@ -181,8 +175,12 @@ void ValidationMessageClientImpl::CheckAnchorStatus(TimerBase*) {
     return;
   }
 
-  gfx::Rect new_anchor_rect_in_local_root =
-      current_anchor_->VisibleBoundsInLocalRoot();
+  Element* anchor = current_anchor_;
+  gfx::Rect new_anchor_rect_in_local_root = anchor->VisibleBoundsInLocalRoot();
+  // VisibleBoundsInLocalRoot() may re-entrantly clear or change the anchor.
+  if (current_anchor_ != anchor) {
+    return;
+  }
   if (new_anchor_rect_in_local_root.IsEmpty()) {
     // In a remote frame, VisibleBoundsInLocalRoot() may return an empty
     // rectangle while waiting for updated ancestor rects from the browser
@@ -236,6 +234,7 @@ void ValidationMessageClientImpl::Trace(Visitor* visitor) const {
   visitor->Trace(current_anchor_);
   visitor->Trace(timer_);
   visitor->Trace(overlay_);
+  visitor->Trace(overlay_delegate_);
   ValidationMessageClient::Trace(visitor);
 }
 

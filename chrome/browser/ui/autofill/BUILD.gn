@@ -233,6 +233,7 @@ source_set("impl") {
       "//chrome/browser/ui/android/autofill",
       "//components/android_autofill/browser:android",
       "//components/messages/android:feature_flags",
+      "//ui/android",
     ]
   } else {
     sources += [
@@ -308,7 +309,6 @@ source_set("unit_tests") {
     "autofill_client_provider_unittest.cc",
     "autofill_suggestion_controller_unittest.cc",
     "chrome_autofill_client_unittest.cc",
-    "chrome_otp_phish_guard_delegate_unittest.cc",
   ]
 
   deps = [
@@ -339,6 +339,7 @@ source_set("unit_tests") {
     "//chrome/browser/ui/autofill/email_verifier:unit_tests",
     "//chrome/browser/ui/autofill/payments",
     "//chrome/browser/ui/hats",
+    "//chrome/browser/ui/hats:test_support",
     "//chrome/browser/ui/tabs:tab_enums",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
@@ -353,6 +354,7 @@ source_set("unit_tests") {
     "//components/input",
     "//components/keyed_service/content",
     "//components/keyed_service/core",
+    "//components/one_time_tokens/core/browser:test_support",
     "//components/password_manager/core/browser:password_form",
     "//components/password_manager/core/browser/features:password_features",
     "//components/password_manager/core/common",
@@ -381,12 +383,18 @@ source_set("unit_tests") {
     "//ui/gfx/range",
   ]
 
+  if (safe_browsing_mode != 0) {
+    sources += [ "chrome_otp_phish_guard_delegate_unittest.cc" ]
+  }
+
   if (is_android) {
     deps += [
       "//chrome/browser/autofill/android:jni_test_headers",
       "//chrome/browser/preferences:android",
       "//chrome/browser/ui/android/autofill",
       "//chrome/browser/ui/android/autofill:test_support_unit",
+      "//ui/android",
+      "//ui/android:test_support",
     ]
   } else {
     sources += [
@@ -405,7 +413,6 @@ source_set("unit_tests") {
       "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui/actions:actions_headers",
       "//chrome/browser/ui/browser_window",
-      "//chrome/browser/ui/hats:test_support",
       "//chrome/browser/ui/page_action:test_support",
       "//chrome/browser/ui/user_education",
       "//chrome/test/user_education:impl",
@@ -417,6 +424,7 @@ source_set("unit_tests") {
 
   if (is_mac) {
     sources += [ "autofill_popup_controller_impl_mac_unittest.mm" ]
+    deps += [ "//chrome/browser/ui/cocoa" ]
   }
 }
 
@@ -530,6 +538,7 @@ if (!is_android && !is_chromeos_device) {
         "//chrome/browser/ui/views/autofill:save_address_profile_view",
         "//chrome/browser/ui/views/autofill:update_address_profile_view",
         "//chrome/browser/ui/views/autofill/one_time_tokens",
+        "//chrome/browser/ui/views/autofill/popup/email_verifier:interactive_ui_tests",
         "//chrome/browser/ui/views/frame:browser_view_header",
         "//chrome/browser/ui/views/location_bar",
         "//components/application_locale_storage",

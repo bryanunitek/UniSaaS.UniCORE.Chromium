@@ -63,18 +63,6 @@ FeatureState FeatureStateForContext(RequestContext request_context) {
         }
         return FeatureState::kEnabled;
 
-      case RequestContext::kFencedFrameNavigation:
-        if (!base::FeatureList::IsEnabled(
-                features::kLocalNetworkAccessForFencedFrameNavigations)) {
-          return FeatureState::kDisabled;
-        }
-        if (base::FeatureList::IsEnabled(
-                features::
-                    kLocalNetworkAccessForFencedFrameNavigationsWarningOnly)) {
-          return FeatureState::kWarningOnly;
-        }
-        return FeatureState::kEnabled;
-
       case RequestContext::kMainFrameNavigation:
         if (!base::FeatureList::IsEnabled(
                 features::kLocalNetworkAccessForNavigations)) {
@@ -88,6 +76,13 @@ FeatureState FeatureStateForContext(RequestContext request_context) {
 
       case RequestContext::kNoStatePrefetch:
         return FeatureState::kEnabled;
+
+      case RequestContext::kNavigationalPreloading:
+        if (!base::FeatureList::IsEnabled(
+                features::kLocalNetworkAccessForNavigationalPreloading)) {
+          return FeatureState::kDisabled;
+        }
+        return FeatureState::kEnabled;
     }
   } else {
     // TODO(crbug.com/394636065): clean this up once we remove the
@@ -98,8 +93,8 @@ FeatureState FeatureStateForContext(RequestContext request_context) {
         return FeatureState::kEnabled;
       case RequestContext::kMainFrameNavigation:
       case RequestContext::kSubframeNavigation:
-      case RequestContext::kFencedFrameNavigation:
       case RequestContext::kNoStatePrefetch:
+      case RequestContext::kNavigationalPreloading:
         return FeatureState::kDisabled;
     }
   }
@@ -206,10 +201,12 @@ Policy DeriveLocalNetworkAccessRequestPolicy(
   FeatureState feature_state =
       FeatureStateForContext(local_network_request_context);
 
-  // Requests made on behalf of a no-state prefetch load a document that is
-  // never displayed to the user, so there is no surface on which to show a
-  // warning or a permission prompt. Block such requests outright.
-  if (local_network_request_context == RequestContext::kNoStatePrefetch) {
+  // Requests made on behalf of a no-state prefetch or navigational preloading
+  // are never needed for the page to work: if they are blocked, the navigation
+  // makes its own request. Block them outright, without a prompt or a warning.
+  if (local_network_request_context == RequestContext::kNoStatePrefetch ||
+      local_network_request_context ==
+          RequestContext::kNavigationalPreloading) {
     return ApplyFeatureStateToPolicy(
         feature_state, local_network_access_checks_enabled, Policy::kBlock);
   }
@@ -253,7 +250,9 @@ DeriveClientSecurityStateForRendererInitiatedNavigation(
         local_network_request_context ==
             LocalNetworkAccessRequestContext::kSubframeNavigation ||
         local_network_request_context ==
-            LocalNetworkAccessRequestContext::kNoStatePrefetch);
+            LocalNetworkAccessRequestContext::kNoStatePrefetch ||
+        local_network_request_context ==
+            LocalNetworkAccessRequestContext::kNavigationalPreloading);
   // COEP and DocumentIsolationPolicy get default values below because COEP and
   // DocumentIsolationPolicy are not checked by Fetch during navigations.  COEP
   // will be checked in NavigationRequest::EnforceCOEP.  DocumentIsolationPolicy

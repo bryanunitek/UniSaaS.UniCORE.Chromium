@@ -194,6 +194,11 @@ IN_PROC_BROWSER_TEST_F(HistoryListTest,
 }
 
 IN_PROC_BROWSER_TEST_F(HistoryListTest,
+                       NoEmptyStateFlashWhileClearingFilter) {
+  RunTestCase("NoEmptyStateFlashWhileClearingFilter");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest,
                        MoreFromThisSiteSendsAndSetsCorrectData) {
   RunTestCase("MoreFromThisSiteSendsAndSetsCorrectData");
 }
@@ -333,6 +338,25 @@ IN_PROC_BROWSER_TEST_F(
 IN_PROC_BROWSER_TEST_F(HistoryListTest,
                        ReviewGeminiActivityHiddenWhenGlicDisabled) {
   RunTestCase("ReviewGeminiActivityHiddenWhenGlicDisabled");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest,
+                       GoToGeminiChatHiddenWhenActionLevelChatLinkoutsEnabled) {
+  RunTestCase("GoToGeminiChatHiddenWhenActionLevelChatLinkoutsEnabled");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest, OpenCriticalActionChatFromRow) {
+  RunTestCase("OpenCriticalActionChatFromRow");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest,
+                       OpenCriticalActionChatShowsErrorToastOnFailure) {
+  RunTestCase("OpenCriticalActionChatShowsErrorToastOnFailure");
+}
+
+IN_PROC_BROWSER_TEST_F(HistoryListTest,
+                       OpenCriticalActionChatShowsErrorToastOnRejection) {
+  RunTestCase("OpenCriticalActionChatShowsErrorToastOnRejection");
 }
 
 IN_PROC_BROWSER_TEST_F(HistoryTest, HistoryAppTest) {

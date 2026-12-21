@@ -61,11 +61,24 @@ BASE_DECLARE_FEATURE(kAutofillPaymentsSheetDetachInvalidatedListenersIos);
 // via the FormSuggestionController.
 BASE_DECLARE_FEATURE(kAutofillPaymentsSheetStateless);
 
+// Scans frames for forms as soon as they become available, instead of waiting
+// for the whole page, including subresources, to finish loading.
+BASE_DECLARE_FEATURE(kAutofillProcessFramesWhileLoadingIos);
+
 // Rejects form submission events if they lack user gesture.
 BASE_DECLARE_FEATURE(kAutofillRejectFormSubmissionsWithoutUserGesture);
 
 // Reports JS errors that occur upon handling form submission in the renderer.
 BASE_DECLARE_FEATURE(kAutofillReportFormSubmissionErrors);
+
+// Kill switch for reporting, from JS, the typed-in forms and fields that become
+// hidden. `kAutofillSubmissionDetectionHiddenFormsIos` gates submitting them in
+// the browser.
+BASE_DECLARE_FEATURE(kAutofillReportHiddenFormsIos);
+
+// Scopes keyboard accessory state and form activity event delivery to the
+// active focused field. Acts as a kill switch.
+BASE_DECLARE_FEATURE(kAutofillScopeFormActivityToFocusedFieldIos);
 
 // Makes the autofill and password infobars sticky on iOS. The sticky infobar
 // sticks there until navigating from an explicit user gesture (e.g. reload or
@@ -84,7 +97,9 @@ BASE_DECLARE_FEATURE(kAutofillSubmissionDetectionHiddenFormsIos);
 // edits in tel, number, email, search, url and <select> fields.
 BASE_DECLARE_FEATURE(kAutofillSubmissionDetectionIframesIos);
 
-// Records a submission when a script navigates the page.
+// Records a submission when a script navigates the page to a new document, and
+// labels the submissions inferred from form removals after same-document
+// navigations.
 BASE_DECLARE_FEATURE(kAutofillSubmissionDetectionNavigationIos);
 
 // Controls the progressive migration of Autofill and Password suggestion
@@ -139,6 +154,12 @@ extern const base::FeatureParam<int> kAutofillFilteredDocumentFormScanPeriodMs;
 // gesture verification through `web::InputEventManager` instead of trusting
 // renderer `evt.isTrusted` or tab-global `is_user_interacting()`.
 BASE_DECLARE_FEATURE(kAutofillUseInputEventManager);
+
+// Uses the main `web::WebFrame`'s `GetSecurityOrigin()` (or an opaque origin
+// when no main frame exists) for
+// `AutofillClientIOS::GetLastCommittedPrimaryMainFrameOrigin()` instead of
+// deriving the origin from the last committed URL. Acts as a kill switch.
+BASE_DECLARE_FEATURE(kAutofillUseMainFrameSecurityOriginIos);
 
 // Returns true if Autofill suggestions are routed through
 // `BrowserAutofillManager` and `AutofillSuggestionControllerIOS`.

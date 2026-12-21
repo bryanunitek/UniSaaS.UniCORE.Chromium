@@ -26,7 +26,7 @@
 #import "ios/chrome/browser/device_reauth/test/reauthentication_app_interface.h"
 #import "ios/chrome/browser/enterprise/data_protection/test/data_protection_app_interface.h"
 #import "ios/chrome/browser/history/ui_bundled/history_ui_constants.h"
-#import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_constants.h"
+#import "ios/chrome/browser/ntp/public/new_tab_page_constants.h"
 #import "ios/chrome/browser/policy/model/cloud/user_policy_constants.h"
 #import "ios/chrome/browser/policy/model/policy_app_interface.h"
 #import "ios/chrome/browser/policy/model/policy_earl_grey_utils.h"
@@ -41,7 +41,6 @@
 #import "ios/chrome/browser/settings/ui_bundled/settings_table_view_controller_constants.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/translate/model/translate_app_interface.h"
 #import "ios/chrome/common/ui/table_view/table_view_cells_constants.h"
@@ -413,6 +412,8 @@ constexpr base::TimeDelta kInitialPageLoadTimeout = base::Seconds(20);
   TapAutofillSettingsButton(chrome_test_util::SettingsMenuPasswordsButton());
 
   // Open password settings.
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      grey_accessibilityID(kSettingsToolbarSettingsButtonId)];
   [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
                                           kSettingsToolbarSettingsButtonId)]
       performAction:grey_tap()];
@@ -1108,11 +1109,9 @@ constexpr base::TimeDelta kInitialPageLoadTimeout = base::Seconds(20);
 // enterprise selected No Protection as the choice of protection.
 - (void)testEnterpriseBubbleInEnhancedSafeBrowsingPage {
   SetPolicy(0, policy::key::kSafeBrowsingProtectionLevel);
-  // Under Chrome Next, the NTP's tools menu button may be scrolled offscreen.
-  // Load a standard page to ensure a visible tools menu button.
-  if ([ChromeEarlGrey isChromeNextEnabled]) {
-    [ChromeEarlGrey loadURL:GURL(kChromeUIVersionURL)];
-  }
+  // The NTP's tools menu button may be scrolled offscreen. Load a standard page
+  // to ensure a visible tools menu button.
+  [ChromeEarlGrey loadURL:GURL(kChromeUIVersionURL)];
   [ChromeEarlGreyUI openSettingsMenu];
   [ChromeEarlGreyUI
       tapSettingsMenuButton:chrome_test_util::SettingsMenuPrivacyButton()];

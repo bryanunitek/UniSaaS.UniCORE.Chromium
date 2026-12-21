@@ -58,7 +58,6 @@
 #include "content/renderer/navigation_client.h"
 #include "media/base/routing_token_callback.h"
 #include "media/base/speech_recognition_client.h"
-#include "media/mojo/mojom/key_system_support.mojom-forward.h"
 #include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
@@ -109,7 +108,6 @@
 #include "third_party/blink/public/platform/web_thread_safe_data.h"
 #include "third_party/blink/public/platform/web_url.h"
 #include "third_party/blink/public/platform/websocket_handshake_throttle_provider.h"
-#include "third_party/blink/public/web/web_ax_object.h"
 #include "third_party/blink/public/web/web_document_loader.h"
 #include "third_party/blink/public/web/web_frame_load_type.h"
 #include "third_party/blink/public/web/web_frame_serializer.h"
@@ -192,7 +190,6 @@ class CONTENT_EXPORT RenderFrameImpl
       blink::WebView* web_view,
       blink::WebFrame* opener,
       bool is_for_nested_main_frame,
-      bool is_for_scalable_page,
       blink::mojom::FrameReplicationStatePtr replication_state,
       const base::UnguessableToken& devtools_frame_token,
       mojom::CreateLocalMainFrameParamsPtr params,
@@ -700,9 +697,6 @@ class CONTENT_EXPORT RenderFrameImpl
   }
 
   base::WeakPtr<media::DecoderFactory> GetMediaDecoderFactory();
-
-  // See MediaFactory::BindKeySystemSupport().
-  media::mojom::KeySystemSupport* BindKeySystemSupport();
 
   // Returns a blink::ChildURLLoaderFactoryBundle which can be used to request
   // subresources for this frame.

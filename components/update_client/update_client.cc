@@ -13,11 +13,15 @@
 #include <vector>
 
 #include "base/check.h"
+#include "base/containers/circular_deque.h"
+#include "base/containers/flat_map.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "base/sequence_checker.h"
@@ -34,6 +38,7 @@
 #include "components/update_client/ping_manager.h"
 #include "components/update_client/protocol_definition.h"
 #include "components/update_client/protocol_parser.h"
+#include "components/update_client/task.h"
 #include "components/update_client/task_check_for_update.h"
 #include "components/update_client/task_send_ping.h"
 #include "components/update_client/task_traits.h"
@@ -46,6 +51,22 @@
 #include "url/gurl.h"
 
 namespace update_client {
+
+namespace {
+
+bool ContainsId(const std::vector<std::string>& ids, const std::string& id) {
+  return std::ranges::any_of(ids, [&id](const std::string& candidate) {
+    return base::EqualsCaseInsensitiveASCII(candidate, id);
+  });
+}
+
+bool HasOverlappingId(const std::vector<std::string>& lhs,
+                      const std::vector<std::string>& rhs) {
+  return std::ranges::any_of(
+      lhs, [&rhs](const std::string& id) { return ContainsId(rhs, id); });
+}
+
+}  // namespace
 
 // It is important that an instance of the UpdateClient binds an unretained
 // pointer to itself. Otherwise, a life time circular dependency between this
@@ -68,6 +89,7 @@ UpdateClientImpl::~UpdateClientImpl() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   CHECK(task_queue_.empty());
+  CHECK(deferred_install_tasks_.empty());
 
   if (!tasks_.empty()) {
     VLOG(2) << __func__ << ": found tasks running";
@@ -87,6 +109,12 @@ base::RepeatingClosure UpdateClientImpl::Install(
     Callback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
+  if (is_stopped_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), Error::UPDATE_CANCELED));
+    return base::DoNothing();
+  }
+
   if (IsUpdating(id)) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -94,24 +122,35 @@ base::RepeatingClosure UpdateClientImpl::Install(
     return base::DoNothing();
   }
 
-  // Install tasks are run concurrently in the foreground and never queued up.
+  // Install tasks run concurrently in the foreground. They wait only for a
+  // running cleanup, never for other tasks.
   auto task = base::MakeRefCounted<TaskUpdate>(
       update_engine_.get(), /*is_foreground=*/true, /*is_install=*/true,
       std::vector<std::string>{id}, std::move(crx_data_callback),
       crx_state_change_callback,
       base::BindOnce(&UpdateClientImpl::OnTaskComplete, this,
                      std::move(callback)));
-  RunTask(task);
+  if (cleanup_in_progress_) {
+    deferred_install_tasks_.push_back(task);
+  } else {
+    RunTask(task);
+  }
   return base::BindRepeating(&Task::Cancel, task);
 }
 
-// Update tasks are background tasks and queued up.
+// Foreground update tasks run concurrently with non-overlapping tasks;
+// background update tasks are serialized behind active and pending tasks.
 void UpdateClientImpl::Update(const std::vector<std::string>& ids,
                               CrxDataCallback crx_data_callback,
                               CrxStateChangeCallback crx_state_change_callback,
                               bool is_foreground,
                               Callback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_stopped_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), Error::UPDATE_CANCELED));
+    return;
+  }
   RunOrEnqueueTask(base::MakeRefCounted<TaskUpdate>(
       update_engine_.get(), is_foreground, /*is_install=*/false, ids,
       std::move(crx_data_callback), crx_state_change_callback,
@@ -119,7 +158,8 @@ void UpdateClientImpl::Update(const std::vector<std::string>& ids,
                      std::move(callback))));
 }
 
-// Update check tasks are queued up.
+// Foreground update check tasks run concurrently with non-overlapping tasks;
+// background update check tasks are serialized behind active and pending tasks.
 void UpdateClientImpl::CheckForUpdate(
     const std::string& id,
     CrxDataCallback crx_data_callback,
@@ -127,6 +167,11 @@ void UpdateClientImpl::CheckForUpdate(
     bool is_foreground,
     Callback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_stopped_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), Error::UPDATE_CANCELED));
+    return;
+  }
   RunOrEnqueueTask(base::MakeRefCounted<TaskCheckForUpdate>(
       update_engine_.get(), id, std::move(crx_data_callback),
       crx_state_change_callback, is_foreground,
@@ -159,12 +204,64 @@ void UpdateClientImpl::StartTask(scoped_refptr<Task> task) {
   pending_cancellations_.erase(it);
 }
 
+bool UpdateClientImpl::HasConflictingTask(
+    const std::vector<std::string>& ids,
+    base::circular_deque<scoped_refptr<Task>>::const_iterator queued_end)
+    const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  for (const auto& task : tasks_) {
+    if (HasOverlappingId(task->ids(), ids)) {
+      return true;
+    }
+  }
+  for (auto it = task_queue_.begin(); it != queued_end; ++it) {
+    if ((*it)->IsForeground() && HasOverlappingId((*it)->ids(), ids)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void UpdateClientImpl::RunOrEnqueueTask(scoped_refptr<Task> task) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (tasks_.empty()) {
-    RunTask(task);
+  if (task->IsForeground()) {
+    const auto first_background = std::ranges::find_if_not(
+        task_queue_,
+        [](const scoped_refptr<Task>& t) { return t->IsForeground(); });
+    if (!cleanup_in_progress_ &&
+        !HasConflictingTask(task->ids(), first_background)) {
+      RunTask(std::move(task));
+    } else {
+      task_queue_.insert(first_background, std::move(task));
+    }
+    return;
+  }
+  if (tasks_.empty() && !cleanup_in_progress_) {
+    RunTask(std::move(task));
   } else {
-    task_queue_.push_back(task);
+    task_queue_.push_back(std::move(task));
+  }
+}
+
+void UpdateClientImpl::StartPendingTasks() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_stopped_ || cleanup_in_progress_) {
+    return;
+  }
+  auto it = task_queue_.begin();
+  while (it != task_queue_.end() && (*it)->IsForeground()) {
+    if (!HasConflictingTask((*it)->ids(), it)) {
+      auto task = std::move(*it);
+      it = task_queue_.erase(it);
+      RunTask(std::move(task));
+    } else {
+      ++it;
+    }
+  }
+  if (tasks_.empty() && !task_queue_.empty()) {
+    auto queued_task = std::move(task_queue_.front());
+    task_queue_.pop_front();
+    RunTask(std::move(queued_task));
   }
 }
 
@@ -183,17 +280,7 @@ void UpdateClientImpl::OnTaskComplete(Callback callback,
           << ", task_queue_.empty(): " << task_queue_.empty()
           << ", error: " << static_cast<int>(error);
 
-  if (is_stopped_) {
-    return;
-  }
-
-  // Pick up a task from the queue if the queue has pending tasks and no other
-  // task is running.
-  if (tasks_.empty() && !task_queue_.empty()) {
-    auto queued_task = task_queue_.front();
-    task_queue_.pop_front();
-    RunTask(queued_task);
-  }
+  StartPendingTasks();
 }
 
 void UpdateClientImpl::AddObserver(Observer* observer) {
@@ -222,13 +309,19 @@ bool UpdateClientImpl::IsUpdating(const std::string& id) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
   for (const auto& task : tasks_) {
-    if (std::ranges::contains(task->ids(), id)) {
+    if (ContainsId(task->ids(), id)) {
+      return true;
+    }
+  }
+
+  for (const auto& task : deferred_install_tasks_) {
+    if (ContainsId(task->ids(), id)) {
       return true;
     }
   }
 
   for (const auto& task : task_queue_) {
-    if (std::ranges::contains(task->ids(), id)) {
+    if (ContainsId(task->ids(), id)) {
       return true;
     }
   }
@@ -250,12 +343,23 @@ void UpdateClientImpl::Stop() {
     task->Cancel();
   }
 
-  // Also cancel active tasks to trigger downloader cleanup. Otherwise, upon the
-  // browser shutdown, the resources employed by the active tasks will leak, as
-  // the operating system kills the thread associated with the update engine
-  // task runner.
+  // Cancel active tasks with `kKeepPartialDownload` so partial downloads
+  // survive browser shutdown for resumption on restart, while still
+  // triggering downloader teardown before TaskScheduler/ThreadPool shutdown.
   for (auto& task : tasks_) {
+    for (const std::string& id : task->ids()) {
+      update_engine_->Cancel(id, CancelMode::kKeepPartialDownload);
+    }
     task->Cancel();
+  }
+
+  // Cancels the deferred installs and then starts them, so that they complete
+  // with `UPDATE_CANCELED` and run their callbacks.
+  while (!deferred_install_tasks_.empty()) {
+    auto task = deferred_install_tasks_.front();
+    deferred_install_tasks_.pop_front();
+    task->Cancel();
+    RunTask(std::move(task));
   }
 }
 
@@ -269,18 +373,19 @@ bool UpdateClientImpl::Cancel(const std::string& id, CancelMode mode) {
   // that has not started yet is not known to the engine, so the cancellation
   // is applied when the task starts, in `StartTask()`.
   bool found = false;
-  for (const auto& task : task_queue_) {
-    if (std::ranges::contains(task->ids(), id)) {
-      pending_cancellations_[task].try_emplace(id, mode);
-      found = true;
+  auto record_cancellations = [this, &found, &id, mode](const auto& container) {
+    for (const auto& task : container) {
+      for (const auto& task_id : task->ids()) {
+        if (base::EqualsCaseInsensitiveASCII(task_id, id)) {
+          pending_cancellations_[task].try_emplace(task_id, mode);
+          found = true;
+        }
+      }
     }
-  }
-  for (const auto& task : tasks_) {
-    if (std::ranges::contains(task->ids(), id)) {
-      pending_cancellations_[task].try_emplace(id, mode);
-      found = true;
-    }
-  }
+  };
+  record_cancellations(deferred_install_tasks_);
+  record_cancellations(task_queue_);
+  record_cancellations(tasks_);
   if (found) {
     update_engine_->Cancel(id, mode);
   }
@@ -291,32 +396,60 @@ void UpdateClientImpl::CleanupStaleDownloads(base::Time older_than,
                                              base::OnceClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
 
-  if (!task_queue_.empty() || !tasks_.empty()) {
-    VLOG(2) << __func__ << ": skipping cleanup, tasks_: " << tasks_.size()
+  if (cleanup_in_progress_ || !task_queue_.empty() || !tasks_.empty()) {
+    VLOG(2) << __func__ << ": skipping cleanup, cleanup_in_progress_: "
+            << cleanup_in_progress_ << ", tasks_: " << tasks_.size()
             << ", task_queue_: " << task_queue_.size();
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, std::move(callback));
     return;
   }
 
-  // Clean up stale downloads in the temp directory.
+  cleanup_in_progress_ = true;
+  // Clean up stale downloads in the temp directory and partial download cache.
   base::ThreadPool::PostTaskAndReply(
       FROM_HERE, kTaskTraits,
       base::BindOnce(
-          [](const base::FilePath::StringType& prod_id, base::Time older_than) {
-            std::optional<base::FilePath> temp_dir = GetTempDirectory();
-            if (!temp_dir) {
-              return;
+          [](const base::FilePath::StringType& prod_id,
+             std::optional<base::FilePath> cache_root, base::Time older_than) {
+            const base::Time now = base::Time::Now();
+            if (std::optional<base::FilePath> temp_dir = GetTempDirectory()) {
+              CleanupDirectoriesOlderThan(
+                  *temp_dir,
+                  base::StrCat(
+                      {prod_id, FILE_PATH_LITERAL("_chrome_url_fetcher_*")}),
+                  now - older_than);
             }
-
-            CleanupDirectoriesOlderThan(
-                *temp_dir,
-                base::StrCat(
-                    {prod_id, FILE_PATH_LITERAL("_chrome_url_fetcher_*")}),
-                base::Time::Now() - older_than);
+            if (cache_root && !cache_root->empty()) {
+              // Unlike the temp-dir age (`now - older_than` vs
+              // `creation_time`), partial downloads compare `last_modified`
+              // directly against the cutoff and enforce at least
+              // `kPartialDownloadTtl` retention across all callers.
+              CleanupStalePartialDownloads(
+                  *cache_root, std::min(older_than, now - kPartialDownloadTtl));
+            }
           },
-          update_client::UTF8ToStringType(config_->GetProdId()), older_than),
-      std::move(callback));
+          update_client::UTF8ToStringType(config_->GetProdId()),
+          config_->GetDownloadCacheRoot(), older_than),
+      base::BindOnce(
+          [](base::WeakPtr<UpdateClientImpl> self, base::OnceClosure callback) {
+            if (self) {
+              self->OnCleanupStaleDownloadsComplete();
+            }
+            std::move(callback).Run();
+          },
+          weak_ptr_factory_.GetWeakPtr(), std::move(callback)));
+}
+
+void UpdateClientImpl::OnCleanupStaleDownloadsComplete() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  cleanup_in_progress_ = false;
+  while (!deferred_install_tasks_.empty()) {
+    auto task = deferred_install_tasks_.front();
+    deferred_install_tasks_.pop_front();
+    RunTask(std::move(task));
+  }
+  StartPendingTasks();
 }
 
 void UpdateClientImpl::SendPing(const CrxComponent& crx_component,

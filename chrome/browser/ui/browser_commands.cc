@@ -221,6 +221,7 @@
 #include "ui/base/models/list_selection_model.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/base/scoped_time.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/views_features.h"
@@ -241,7 +242,6 @@
 
 #if BUILDFLAG(ENABLE_PDF)
 #include "chrome/browser/pdf/pdf_extension_util.h"
-#include "pdf/pdf_features.h"
 #endif
 
 #if BUILDFLAG(ENABLE_PRINTING)
@@ -583,7 +583,8 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
                                          bool user_gesture) {
   return waap::CreateBrowserWindowAndRecordCreationSource(
       BrowserWindowCreateParams(browser->GetProfile(), user_gesture),
-      waap::NewWindowCreationSource::kMoveTabsToNewWindow);
+      waap::NewWindowCreationSource::kMoveTabsToNewWindow,
+      ui::ScopedTime::GetCurrent(ui::kInputEventTime));
 }
 
 tabs::TabInterface* GetMruTab(BrowserWindowInterface* browser) {
@@ -1467,7 +1468,7 @@ content::WebContents& NewTab(BrowserWindowInterface* browser,
 
 void NewTabToRight(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::CommandNewTabToRight);
 }
 
@@ -1849,13 +1850,13 @@ void MoveGroupToExistingWindow(BrowserWindowInterface* source,
 
 void PinTab(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::ContextMenuCommand::CommandTogglePinned);
 }
 
 void GroupTab(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::ContextMenuCommand::CommandToggleGrouped);
 }
 
@@ -1899,7 +1900,7 @@ void AddNewTabToGroup(BrowserWindowInterface* browser) {
 void CreateNewTabGroup(BrowserWindowInterface* browser) {
   NewTab(browser, NewTabTypes::kNewTabCommand);
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::ContextMenuCommand::CommandAddToNewGroupFromMenuItem);
 }
 
@@ -2035,7 +2036,7 @@ void ExitFocusMode(BrowserWindowInterface* browser,
 
 void MuteSite(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::ContextMenuCommand::CommandToggleSiteMuted);
 }
 
@@ -2044,7 +2045,8 @@ void MuteSiteForKeyboardFocusedTab(BrowserWindowInterface* browser) {
     return;
   }
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      *GetKeyboardFocusedTabIndex(browser),
+      browser->GetTabStripModel()->GetTabAtIndex(
+          *GetKeyboardFocusedTabIndex(browser)),
       TabStripModel::ContextMenuCommand::CommandToggleSiteMuted);
 }
 
@@ -2053,7 +2055,8 @@ void PinKeyboardFocusedTab(BrowserWindowInterface* browser) {
     return;
   }
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      *GetKeyboardFocusedTabIndex(browser),
+      browser->GetTabStripModel()->GetTabAtIndex(
+          *GetKeyboardFocusedTabIndex(browser)),
       TabStripModel::ContextMenuCommand::CommandTogglePinned);
 }
 
@@ -2062,7 +2065,8 @@ void GroupKeyboardFocusedTab(BrowserWindowInterface* browser) {
     return;
   }
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      *GetKeyboardFocusedTabIndex(browser),
+      browser->GetTabStripModel()->GetTabAtIndex(
+          *GetKeyboardFocusedTabIndex(browser)),
       TabStripModel::ContextMenuCommand::CommandToggleGrouped);
 }
 
@@ -2105,13 +2109,13 @@ void ConvertPopupToTabbedBrowser(BrowserWindowInterface* browser) {
 
 void CloseTabsToRight(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::CommandCloseTabsToRight);
 }
 
 void CloseOtherTabs(BrowserWindowInterface* browser) {
   browser->GetTabStripModel()->ExecuteContextMenuCommand(
-      browser->GetTabStripModel()->active_index(),
+      browser->GetTabStripModel()->GetActiveTab(),
       TabStripModel::CommandCloseOtherTabs);
 }
 
@@ -2166,8 +2170,7 @@ void BookmarkCurrentTabInFolder(BrowserWindowInterface* browser,
   if (!BookmarkCurrentTabHelper(browser, model, &url, &title)) {
     return;
   }
-  const bookmarks::BookmarkNode* parent =
-      bookmarks::GetBookmarkNodeByID(model, folder_id);
+  const bookmarks::BookmarkNode* parent = model->GetNodeById(folder_id);
   if (parent) {
     bool was_bookmarked_by_user = bookmarks::IsBookmarkedByUser(model, url);
     model->AddNewURL(parent, 0, title, url);
@@ -2461,8 +2464,7 @@ void SavePage(BrowserWindowInterface* browser) {
     base::RecordAction(UserMetricsAction("PDF.SavePage"));
 #if BUILDFLAG(ENABLE_PDF)
     // The PDF viewer may handle the event by itself.
-    if (chrome_pdf::features::IsOopifPdfEnabled() &&
-        pdf_extension_util::MaybeDispatchSaveEvent(
+    if (pdf_extension_util::MaybeDispatchSaveEvent(
             current_tab->GetPrimaryMainFrame())) {
       return;
     }
@@ -2909,7 +2911,7 @@ void MaybeUpdateChrome(BrowserWindowInterface* browser) {
                               /*auto_update_enabled=*/false);
   } else {
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-    chrome::AttemptRelaunch();
+    chrome::AttemptRelaunch(chrome::RestartReason::kMenuRelaunch);
 #else
     base::RecordAction(UserMetricsAction("UpdateChrome"));
     BrowserWindow::FromBrowser(browser)->ShowUpdateChromeDialog();
@@ -3213,7 +3215,8 @@ void ExecLensRegionSearch(BrowserWindowInterface* browser) {
 void ExecAskGoogleAboutThisPage(
     BrowserWindowInterface* browser,
     lens::LensOverlayInvocationSource invocation_source,
-    omnibox::ChromeAimEntryPoint entry_point) {
+    omnibox::ChromeAimEntryPoint entry_point,
+    bool upload_active_tab_context) {
 #if !BUILDFLAG(IS_ANDROID)
   if (!browser) {
     return;
@@ -3247,8 +3250,12 @@ void ExecAskGoogleAboutThisPage(
   LensSearchController* const controller =
       LensSearchController::From(active_tab);
   if (controller) {
-    controller->StartZeroStateSessionInSidePanel(entry_point, invocation_source,
-                                                 /*open_lens_overlay=*/false);
+    controller->StartZeroStateSessionInSidePanel(
+        entry_point, invocation_source,
+        LensSearchController::ZeroStateSidePanelOptions{
+            .open_lens_overlay = false,
+            .upload_active_tab_context_immediately = upload_active_tab_context,
+        });
   }
 #endif
 }

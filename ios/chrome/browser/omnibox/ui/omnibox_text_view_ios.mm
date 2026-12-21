@@ -373,8 +373,7 @@ const CGFloat kVerticalOffset = 1;
   // point, the baseWritingDirectionForPosition doesn't yet return the correct
   // direction if the text field is empty. Instead, treat this as a special case
   // and calculate the direction from the keyboard locale if there is no text.
-  if (self.text.length == 0 ||
-      _presentationContext == OmniboxPresentationContext::kLensOverlay) {
+  if (self.text.length == 0) {
     NSLocaleLanguageDirection direction = [NSLocale
         characterDirectionForLanguage:self.textInputMode.primaryLanguage];
     return direction == NSLocaleLanguageDirectionRightToLeft
@@ -420,26 +419,6 @@ const CGFloat kVerticalOffset = 1;
     [self setTextAlignment:NSTextAlignmentLeft];
   }
   self.placeholderLabel.textAlignment = self.textAlignment;
-}
-
-#pragma mark - UI Refresh animation public helpers
-
-- (CGFloat)offsetForString:(NSString*)string {
-  // Sometimes `string` is not contained in self.text, for example for
-  // https://en.m.wikipedia.org/foo the `string` might be "en.wikipedia.org" if
-  // the scheme and the "m." trivial subdomain are stripped. In this case,
-  // default to a reasonable prefix string to give a plausible offset.
-  NSString* prefixString = @"https://";
-
-  if (string.length > 0 && [self.text containsString:string]) {
-    NSRange range = [self.text rangeOfString:string];
-    NSRange prefixRange = NSMakeRange(0, range.location);
-    prefixString = [self.text substringWithRange:prefixRange];
-  }
-
-  return [prefixString
-             sizeWithAttributes:@{NSFontAttributeName : self.currentFont}]
-      .width;
 }
 
 #pragma mark pre-edit
@@ -720,11 +699,9 @@ const CGFloat kVerticalOffset = 1;
 }
 
 - (void)cut:(id)sender {
-  if ([self isPreEditing]) {
-    [self copy:sender];
-    [self exitPreEditState];
-    NSAttributedString* emptyString = [[NSAttributedString alloc] init];
-    [self setText:emptyString userTextLength:0];
+  id<OmniboxTextInputDelegate> delegate = self.omniboxTextInputDelegate;
+  if ([delegate respondsToSelector:@selector(textInputDidCut:)]) {
+    [delegate textInputDidCut:self];
   } else {
     [super cut:sender];
   }
@@ -838,17 +815,14 @@ const CGFloat kVerticalOffset = 1;
   NSMutableArray<UIKeyCommand*>* commands = [NSMutableArray
       arrayWithObjects:commandUp, commandDown, commandLeft, commandRight, nil];
 
-  if (_presentationContext == OmniboxPresentationContext::kComposebox ||
-      _presentationContext == OmniboxPresentationContext::kCobrowse) {
-    UIKeyCommand* commandShiftReturn = [UIKeyCommand
-        keyCommandWithInput:@"\r"
-              modifierFlags:UIKeyModifierShift
-                     action:@selector(forwardKeyCommandShiftReturn:)];
+  UIKeyCommand* commandShiftReturn = [UIKeyCommand
+      keyCommandWithInput:@"\r"
+            modifierFlags:UIKeyModifierShift
+                   action:@selector(forwardKeyCommandShiftReturn:)];
 
-    commandShiftReturn.wantsPriorityOverSystemBehavior = YES;
+  commandShiftReturn.wantsPriorityOverSystemBehavior = YES;
 
-    [commands addObject:commandShiftReturn];
-  }
+  [commands addObject:commandShiftReturn];
 
   return commands;
 }
@@ -1291,10 +1265,6 @@ const CGFloat kVerticalOffset = 1;
 
 - (UIView*)viewForVerticalAlignment {
   return self.placeholderLabel ? self.placeholderLabel : self;
-}
-
-- (UIResponder<UITextInput>*)scribbleInput {
-  return self;
 }
 
 - (NSString*)placeholder {

@@ -2,18 +2,18 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import {assertFalse, assertTrue} from 'chrome/test/data/webui/chai_assert.js';
 import type {ViewerZoomToolbarElement} from 'chrome://print/pdf/pdf_print_wrapper.js';
 import {ToolbarManager} from 'chrome://print/pdf/pdf_print_wrapper.js';
-import {assert} from 'chrome://resources/js/assert.js';
-import {assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {assert} from 'ui/webui/resources/js/assert.js';
 
 class MockWindow {
   innerWidth: number;
   innerHeight: number;
   pageXOffset: number = 0;
   pageYOffset: number = 0;
-  resizeCallback: ((param?: any) => void)|null = null;
-  scrollCallback: ((param?: any) => void)|null = null;
+  resizeCallback: ((param?: Event) => void)|null = null;
+  scrollCallback: ((param?: Event) => void)|null = null;
   timerCallback: (() => void)|null = null;
 
   constructor(width: number, height: number) {
@@ -25,7 +25,7 @@ class MockWindow {
    * @param e The event name
    * @param f The callback
    */
-  addEventListener(e: string, f: (param?: any) => void) {
+  addEventListener(e: string, f: (param?: Event) => void) {
     if (e === 'scroll') {
       this.scrollCallback = f;
     }

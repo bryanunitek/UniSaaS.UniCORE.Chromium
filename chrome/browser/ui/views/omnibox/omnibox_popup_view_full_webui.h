@@ -7,9 +7,12 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/function_ref.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/omnibox/omnibox_popup_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_host.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_webui.h"
@@ -21,6 +24,12 @@ namespace content {
 class NavigationHandle;
 }
 
+#if BUILDFLAG(IS_LINUX)
+namespace views {
+class Widget;
+}
+#endif  // BUILDFLAG(IS_LINUX)
+
 class LocationBar;
 class OmniboxController;
 class OmniboxView;
@@ -29,7 +38,12 @@ class OmniboxPopupHandler;
 class OmniboxPopupViewFullWebUI : public OmniboxPopupViewWebUI,
                                   public content::WebContentsObserver {
  public:
-  // `on_ready_callback` runs when the WebUI's page handler first connects.
+  // `on_ready_callback` runs when the WebUI's page handler becomes ready (on
+  // initial connection, or when a shared page replies to `BindWindowSession()`
+  // including after moving windows). When provided, `OnTabChanged()` defers
+  // opening the popup until the handler is ready so the callback can hand focus
+  // off from a native omnibox; when absent, `OnTabChanged()` opens the popup
+  // directly while the WebUI loads if the window is active.
   OmniboxPopupViewFullWebUI(
       OmniboxView* omnibox_view,
       OmniboxController* controller,
@@ -72,7 +86,8 @@ class OmniboxPopupViewFullWebUI : public OmniboxPopupViewWebUI,
   bool RequestWebUIContextMenu(const gfx::Point& screen_point,
                                ui::mojom::MenuSourceType source_type) override;
   bool HandleCutCopyPasteCommand(int command_id) override;
-  // Called when the WebUI page handler establishes its Mojo connection.
+  // Called when the WebUI page handler is ready (its Mojo connection is
+  // established, or a shared page replied to `BindWindowSession()`).
   void OnPopupHandlerReady() override;
   bool IsPopupHandlerReady() const override;
   bool IsReverting() const override;
@@ -114,6 +129,29 @@ class OmniboxPopupViewFullWebUI : public OmniboxPopupViewWebUI,
                           bool is_window_active,
                           bool should_keep_popup_open,
                           base::FunctionRef<void()> move_focus);
+
+#if BUILDFLAG(IS_LINUX)
+  // Returns whether to keep the omnibox focused, rather than blur it, after the
+  // browser window was deactivated: the full popup is open with the omnibox
+  // focused, no Views menu runs, and `browser_widget` still paints as active
+  // although no widget in its tree, such as a bubble, is active. On Wayland,
+  // that's the case while a compositor grab, such as GNOME Shell's input source
+  // switcher on Super+Space, holds keyboard focus without clearing
+  // `xdg_toplevel::activated`. Some compositors, such as Niri, also keep that
+  // state for windows on unfocused workspaces. Returns false if
+  // `browser_widget` is null. Call only once activation has settled, as
+  // `views::Widget` updates its activation state after notifying observers.
+  static bool ShouldDeferBlurForBrowserPaintAsActive(
+      const OmniboxController& controller,
+      const views::Widget* browser_widget);
+  // Runs `callback` whenever `browser_widget`'s state that
+  // `ShouldDeferBlurForBrowserPaintAsActive()` checks changes, i.e. whether it
+  // paints as active or any widget in its tree is active, for as long as the
+  // returned subscriptions live.
+  static std::vector<base::CallbackListSubscription>
+  RegisterDeferredBlurCallbacks(views::Widget& browser_widget,
+                                const base::RepeatingClosure& callback);
+#endif  // BUILDFLAG(IS_LINUX)
 
   const OmniboxPopupHandler* popup_handler_for_testing() {
     return GetPopupHandler();

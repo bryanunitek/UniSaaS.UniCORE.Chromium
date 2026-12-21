@@ -104,6 +104,7 @@ android_library("java") {
     "//chrome/browser/tab_group_sync:features_java",
     "//chrome/browser/ui/android/native_page:java",
     "//chrome/browser/ui/android/strings:ui_strings_grd",
+    "//chrome/browser/ui/browser_window/public/android:browser_window_interface_java",
     "//chrome/browser/url_constants/android:java",
     "//components/browser_ui/util/android:java",
     "//components/browser_ui/widget/android:java",
@@ -180,7 +181,6 @@ robolectric_library("junit") {
     "//base:base_java",
     "//base:base_java_test_support",
     "//base:base_junit_test_support",
-    "//base:tristate_java",
     "//base/test:test_support_java",
     "//build/android:build_java",
     "//chrome/android:chrome_java",
@@ -191,8 +191,8 @@ robolectric_library("junit") {
     "//chrome/browser/tab_group_sync:factory_java",
     "//chrome/browser/tab_group_sync:features_java",
     "//chrome/browser/tabmodel:java",
-    "//chrome/browser/tabwindow:java",
     "//chrome/browser/ui/android/native_page:java",
+    "//chrome/browser/ui/browser_window/public/android:browser_window_interface_java",
     "//chrome/test/android:chrome_java_unit_test_support",
     "//components/browser_ui/util/android:java",
     "//components/browser_ui/util/android:test_support_java",
@@ -222,10 +222,8 @@ robolectric_library("test_support_java") {
   testonly = true
   sources = [ "android/java/src/org/chromium/chrome/browser/tabmodel/TabUiUnitTestUtils.java" ]
   deps = [
-    ":java",
     "//base:base_java",
     "//chrome/browser/tab:java",
-    "//content/public/android:content_full_java",
     "//third_party/mockito:mockito_java",
     "//url:url_java",
   ]
@@ -238,5 +236,6 @@ generate_jni("jni_headers") {
   ]
   sources = [
     "android/java/src/org/chromium/chrome/browser/tabmodel/SplitTabData.java",
+    "android/java/src/org/chromium/chrome/browser/tabmodel/TabModel.java",
   ]
 }

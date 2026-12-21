@@ -44,6 +44,7 @@
 #import "components/autofill/ios/browser/form_suggestion_provider_query.h"
 #import "components/autofill/ios/browser/suggestion_controller_java_script_feature.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
+#import "components/autofill/ios/common/features.h"
 #import "components/autofill/ios/form_util/form_activity_params.h"
 #import "components/autofill/ios/form_util/form_activity_tab_helper.h"
 #import "components/autofill/ios/form_util/form_handlers_java_script_feature.h"
@@ -58,9 +59,14 @@
 #import "components/password_manager/ios/shared_password_controller.h"
 #import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/testing_pref_service.h"
+#import "components/security_state/core/security_state.h"
 #import "components/sync/test/test_sync_service.h"
 #import "ios/web/public/js_messaging/web_frames_manager.h"
+#import "ios/web/public/navigation/navigation_item.h"
+#import "ios/web/public/security/security_style.h"
+#import "ios/web/public/security/ssl_status.h"
 #import "ios/web/public/test/fakes/fake_browser_state.h"
+#import "ios/web/public/test/fakes/fake_navigation_manager.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
 #import "ios/web/public/test/fakes/fake_web_frames_manager.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
@@ -89,6 +95,8 @@
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+#import "url/gurl.h"
+#import "url/origin.h"
 
 using autofill::FieldRendererId;
 using autofill::FormRendererId;
@@ -802,7 +810,7 @@ TEST_P(CWVAutofillControllerTest, FocusCallback) {
   params.type = ActivityType::kFocus;
   auto frame = web::FakeWebFrame::CreateMainWebFrame(GURL());
   form_activity_tab_helper_->FormActivityRegistered(frame.get(), params);
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests CWVAutofillController delegate input callback is invoked.
@@ -828,7 +836,7 @@ TEST_P(CWVAutofillControllerTest, InputCallback) {
   params.type = ActivityType::kInput;
   params.has_user_gesture = true;
   form_activity_tab_helper_->FormActivityRegistered(frame, params);
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests CWVAutofillController delegate input callback is invoked by keyup
@@ -855,7 +863,7 @@ TEST_P(CWVAutofillControllerTest, InputCallbackFromKeyup) {
   params.type = ActivityType::kKeyUp;
   params.has_user_gesture = true;
   form_activity_tab_helper_->FormActivityRegistered(frame, params);
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests CWVAutofillController delegate blur callback is invoked.
@@ -882,7 +890,7 @@ TEST_P(CWVAutofillControllerTest, BlurCallback) {
   params.has_user_gesture = true;
   form_activity_tab_helper_->FormActivityRegistered(frame, params);
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 // Tests submission handling.
 TEST_P(CWVAutofillControllerTest, SubmitCallback) {
@@ -1030,7 +1038,7 @@ TEST_P(CWVAutofillControllerTest, NotifyUserOfLeak) {
                                               std::move(password_form),
                                               /* in_account_store = */ false));
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests that CWVAutofillController suggests passwords to its delegate.
@@ -1056,7 +1064,7 @@ TEST_P(CWVAutofillControllerTest, SuggestPasswordCallback) {
                                  }];
   EXPECT_TRUE(decision_handler_called);
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests that CWVAutofillController automatically saves new profiles if the
@@ -1114,7 +1122,7 @@ TEST_P(CWVAutofillControllerTest, SaveNewAutofillProfile) {
                                          callback:std::move(callback)];
   EXPECT_TRUE(decision_handler_called);
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests that the delegate is correctly called for showing the unmask
@@ -1199,7 +1207,7 @@ TEST_P(CWVAutofillControllerTest, ShowUnmaskAuthenticatorSelectorWithOptions) {
                                   acceptCallback:acceptCallback.Get()
                                   cancelCallback:cancelCallback.Get()];
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 
   // Use GoogleTest assertions for checking block capture
   ASSERT_NE(capturedAcceptBlock, nullptr) << "Accept block was not captured";
@@ -1247,7 +1255,7 @@ TEST_P(CWVAutofillControllerTest, LoadRiskDataViaDelegate) {
 
   EXPECT_EQ(kRiskData, actualRiskData);
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
 }
 
 // Tests that only the save flow's risk data request reaches the
@@ -1311,7 +1319,10 @@ TEST_P(CWVAutofillControllerTest, LoadRiskDataViaDelegateAfterVerifierRequest) {
           }]]);
   [autofill_controller_
       showUnmaskPromptForCard:autofill::test::GetMaskedServerCard()
-      cardUnmaskPromptOptions:autofill::CardUnmaskPromptOptions()
+      cardUnmaskPromptOptions:autofill::CardUnmaskPromptOptions(
+                                  /*challenge_option=*/std::nullopt,
+                                  autofill::payments::PaymentsAutofillClient::
+                                      UnmaskCardReason::kAutofill)
                      delegate:nullptr];
   ASSERT_NE(verifier, nil);
   base::test::TestFuture<std::string> unmask_risk_data_future;
@@ -1370,7 +1381,7 @@ TEST_P(CWVAutofillControllerTest, VirtualCardEnrollmentAccepted) {
                                      acceptCallback:acceptCallback.Get()
                                     declineCallback:declineCallback.Get()];
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
   ASSERT_NE(_retainedEnrollmentManager, nil);
 
   EXPECT_CALL(acceptCallback, Run());
@@ -1412,7 +1423,7 @@ TEST_P(CWVAutofillControllerTest, VirtualCardEnrollmentDeclined) {
                                      acceptCallback:acceptCallback.Get()
                                     declineCallback:declineCallback.Get()];
 
-  [delegate verify];
+  EXPECT_OCMOCK_VERIFY(delegate);
   ASSERT_NE(_retainedEnrollmentManager, nil);
 
   EXPECT_CALL(acceptCallback, Run()).Times(0);
@@ -1454,7 +1465,7 @@ TEST_P(CWVAutofillControllerTest,
                                        acceptCallback:acceptCallback.Get()
                                       declineCallback:declineCallback.Get()];
 
-    [delegate verify];
+    EXPECT_OCMOCK_VERIFY(delegate);
 
     strongManager = nil;
   }
@@ -1488,7 +1499,7 @@ TEST_P(CWVAutofillControllerTest, ShowCardUnmaskOtpInputDialog) {
                               challengeOption:option
                                      delegate:otp_delegate_ptr];
 
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
   ASSERT_NE(capturedVerifier, nullptr) << "CWVCreditCardOTPVerifier should be "
                                           "created and passed to the delegate";
 }
@@ -1517,7 +1528,7 @@ TEST_P(CWVAutofillControllerTest, DidReceiveUnmaskOtpVerificationResult) {
                                                   kVirtualCard
                               challengeOption:option
                                      delegate:otp_delegate_ptr];
-  [mock_delegate verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate);
   ASSERT_NE(capturedVerifier, nullptr);
 
   id mockVerifierInstance = OCMPartialMock(capturedVerifier);
@@ -1529,7 +1540,7 @@ TEST_P(CWVAutofillControllerTest, DidReceiveUnmaskOtpVerificationResult) {
     [autofill_controller_ didReceiveUnmaskOtpVerificationResult:
                               autofill::OtpUnmaskResult::kSuccess];
 
-    [mockVerifierInstance verify];
+    EXPECT_OCMOCK_VERIFY(mockVerifierInstance);
 
     OCMExpect(
         [mockVerifierInstance didReceiveUnmaskOtpVerificationResult:
@@ -1538,7 +1549,7 @@ TEST_P(CWVAutofillControllerTest, DidReceiveUnmaskOtpVerificationResult) {
     [autofill_controller_ didReceiveUnmaskOtpVerificationResult:
                               autofill::OtpUnmaskResult::kOtpExpired];
 
-    [(OCMockObject*)mockVerifierInstance verify];
+    EXPECT_OCMOCK_VERIFY(mockVerifierInstance);
   } @finally {
     [mockVerifierInstance stopMocking];
   }
@@ -1585,7 +1596,7 @@ TEST_P(CWVAutofillControllerTest, WebStateDestroyedDuringFetch) {
                                             return fetch_completion_was_called;
                                           }));
 
-  [password_controller_ verify];
+  EXPECT_OCMOCK_VERIFY(password_controller_);
 }
 
 // Tests that accepting a credit card suggestion when no field has been focused
@@ -2756,6 +2767,112 @@ TEST_F(CWVAutofillControllerMandatoryReauthTest,
       CreateClientBridgedToController();
   client->GetPaymentsAutofillClient()->ShowAutofillErrorDialog(
       autofill::AutofillErrorDialogContext());
+}
+
+// Tests that `GetSecurityLevelForUmaHistograms()` uses the committed item
+// rather than the visible item.
+TEST_F(CWVAutofillControllerTestBase,
+       GetSecurityLevelForUmaHistogramsUsesCommittedItem) {
+  auto* client = autofill::WebViewAutofillClientIOS::FromWebState(&web_state_);
+  ASSERT_TRUE(client);
+
+  auto http_item = web::NavigationItem::Create();
+  http_item->SetURL(GURL("http://example.test"));
+  http_item->GetSSL().security_style = web::SECURITY_STYLE_UNAUTHENTICATED;
+  auto blank_item = web::NavigationItem::Create();
+
+  auto navigation_manager = std::make_unique<web::FakeNavigationManager>();
+  web::FakeNavigationManager* navigation_manager_ptr = navigation_manager.get();
+  web_state_.SetNavigationManager(std::move(navigation_manager));
+
+  navigation_manager_ptr->SetLastCommittedItem(http_item.get());
+  navigation_manager_ptr->SetVisibleItem(blank_item.get());
+  EXPECT_EQ(client->GetSecurityLevelForUmaHistograms(),
+            security_state::WARNING);
+
+  navigation_manager_ptr->SetLastCommittedItem(blank_item.get());
+  navigation_manager_ptr->SetVisibleItem(http_item.get());
+  EXPECT_EQ(client->GetSecurityLevelForUmaHistograms(), security_state::NONE);
+
+  web_state_.SetNavigationManager(nullptr);
+}
+
+// Holds `ScopedFeatureList` so it is initialized before and destroyed after
+// `web::WebTest`'s `web::WebTaskEnvironment`.
+struct ScopedOriginFeatureList {
+  explicit ScopedOriginFeatureList(bool enabled) {
+    feature_list.InitWithFeatureState(kAutofillUseMainFrameSecurityOriginIos,
+                                      enabled);
+  }
+  base::test::ScopedFeatureList feature_list;
+};
+
+class CWVAutofillControllerOriginTest
+    : public testing::WithParamInterface<bool>,
+      private ScopedOriginFeatureList,
+      public CWVAutofillControllerTestBase {
+ public:
+  CWVAutofillControllerOriginTest() : ScopedOriginFeatureList(GetParam()) {}
+
+  bool UseMainFrameSecurityOrigin() const { return GetParam(); }
+};
+
+INSTANTIATE_TEST_SUITE_P(, CWVAutofillControllerOriginTest, testing::Bool());
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns an opaque
+// origin when no main frame is available and the kill switch is enabled, and
+// falls back to the URL-derived origin when disabled.
+TEST_P(CWVAutofillControllerOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_NoMainFrame) {
+  autofill::AutofillClientIOS* client =
+      autofill::AutofillClientIOS::FromWebState(&web_state_);
+  ASSERT_TRUE(client);
+
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_TRUE(client->GetLastCommittedPrimaryMainFrameOrigin().opaque());
+  } else {
+    EXPECT_EQ(client->GetLastCommittedPrimaryMainFrameOrigin(),
+              url::Origin::Create(GURL(kTestURL)));
+  }
+}
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns the main
+// frame's opaque security origin when the kill switch is enabled, and falls
+// back to the URL-derived origin when disabled.
+TEST_P(CWVAutofillControllerOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_OpaqueMainFrameOrigin) {
+  autofill::AutofillClientIOS* client =
+      autofill::AutofillClientIOS::FromWebState(&web_state_);
+  ASSERT_TRUE(client);
+
+  AddWebFrame(web::FakeWebFrame::CreateMainWebFrame(
+      /*security_origin=*/url::Origin()));
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_TRUE(client->GetLastCommittedPrimaryMainFrameOrigin().opaque());
+  } else {
+    EXPECT_EQ(client->GetLastCommittedPrimaryMainFrameOrigin(),
+              url::Origin::Create(GURL(kTestURL)));
+  }
+}
+
+// Tests that `GetLastCommittedPrimaryMainFrameOrigin()` returns the main
+// frame's tuple security origin when the kill switch is enabled, and falls
+// back to the URL-derived origin when disabled.
+TEST_P(CWVAutofillControllerOriginTest,
+       GetLastCommittedPrimaryMainFrameOrigin_TupleMainFrameOrigin) {
+  autofill::AutofillClientIOS* client =
+      autofill::AutofillClientIOS::FromWebState(&web_state_);
+  ASSERT_TRUE(client);
+
+  const url::Origin frame_origin =
+      url::Origin::Create(GURL("https://frame.test"));
+  AddWebFrame(web::FakeWebFrame::CreateMainWebFrame(frame_origin));
+  if (UseMainFrameSecurityOrigin()) {
+    EXPECT_EQ(client->GetLastCommittedPrimaryMainFrameOrigin(), frame_origin);
+  } else {
+    EXPECT_EQ(client->GetLastCommittedPrimaryMainFrameOrigin(),
+              url::Origin::Create(GURL(kTestURL)));
+  }
 }
 
 }  // namespace

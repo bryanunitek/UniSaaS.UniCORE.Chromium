@@ -106,6 +106,7 @@ mojom("mojom_platform") {
     "devtools/console_message.mojom",
     "devtools/devtools_agent.mojom",
     "devtools/devtools_frontend.mojom",
+    "devtools/devtools_network_event.mojom",
     "devtools/inspector_issue.mojom",
     "dictation/dictation_agent.mojom",
     "disk_allocator.mojom",
@@ -720,6 +721,7 @@ mojom("mojom_platform") {
         {
           mojom = "blink.mojom.DisplayOverrideItem"
           cpp = "::blink::Manifest::DisplayOverride"
+          default_constructible = false
         },
 
         {
@@ -1161,6 +1163,7 @@ mojom("mojom_core") {
   generate_blink = true
   sources = [
     "array_buffer/array_buffer_contents.mojom",
+    "content_extraction/model_context.mojom",
 
     # We can't move these frame/*.mojom files to public/mojom/frame because
     # they depend in several .mojom files from the mojo_platform target.
@@ -1420,6 +1423,7 @@ mojom("mojom_core") {
         {
           mojom = "blink.mojom.TransferableMessage"
           cpp = "::blink::BlinkTransferableMessage"
+          forward_declaration = "namespace blink { struct BlinkTransferableMessage; }"
           move_only = true
         },
         {

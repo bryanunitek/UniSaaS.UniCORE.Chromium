@@ -12,13 +12,9 @@
 
 namespace actor {
 
-TaskSourceInfo::TaskSourceInfo(Client type, std::optional<SourceDefinedId> id)
-    : type(type), id(std::move(id)) {}
-
 TaskSourceInfo::TaskSourceInfo(Client type,
-                               std::optional<SourceDefinedId> id,
                                std::optional<Conversation> conversation)
-    : type(type), id(std::move(id)), conversation(std::move(conversation)) {
+    : type(type), conversation(std::move(conversation)) {
   CHECK(!this->conversation || !this->conversation->id.empty());
 }
 

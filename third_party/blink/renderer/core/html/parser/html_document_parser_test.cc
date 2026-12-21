@@ -6,20 +6,26 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "base/containers/span.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/tracing/trace_event_analyzer.h"
 #include "base/test/tracing/trace_test_utils.h"
+#include "base/time/time.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/renderer/core/dom/document_init.h"
 #include "third_party/blink/renderer/core/dom/dom_implementation.h"
 #include "third_party/blink/renderer/core/dom/id_target_observer.h"
+#include "third_party/blink/renderer/core/dom/node.h"
 #include "third_party/blink/renderer/core/dom/processing_instruction.h"
 #include "third_party/blink/renderer/core/dom/qualified_name.h"
 #include "third_party/blink/renderer/core/frame/frame_test_helpers.h"
+#include "third_party/blink/renderer/core/html/custom/custom_element_registry.h"
+#include "third_party/blink/renderer/core/html/forms/html_form_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/html_div_element.h"
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_iframe_element.h"
@@ -32,9 +38,11 @@
 #include "third_party/blink/renderer/core/testing/sim/sim_request.h"
 #include "third_party/blink/renderer/core/testing/sim/sim_test.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/url_test_helpers.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+#include "third_party/blink/renderer/platform/wtf/casting.h"
 
 namespace blink {
 
@@ -79,12 +87,13 @@ class HTMLDocumentParserTest
     GetDocument().SetURL(KURL("https://example.test"));
   }
 
-  HTMLDocumentParser* CreateParser(HTMLDocument& document) {
+  HTMLDocumentParser* CreateParser(HTMLDocument& document,
+                                   const AtomicString& encoding = g_null_atom) {
     auto* parser =
         MakeGarbageCollected<HTMLDocumentParser>(document, GetParam(), nullptr);
     std::unique_ptr<TextResourceDecoder> decoder(
         BuildTextResourceDecoder(document.GetFrame(), document.Url(),
-                                 AtomicString("text/html"), g_null_atom));
+                                 AtomicString("text/html"), encoding));
     parser->SetDecoder(std::move(decoder));
     return parser;
   }
@@ -100,9 +109,13 @@ class HTMLDocumentParserTest
         GetParam(), AtomicString("text/plain"), g_null_atom));
   }
 
+  void ParseAttrCacheTestDocumentAndVerifyDOM();
+
  private:
   bool original_force_synchronous_parsing_for_testing_;
 };
+
+class HTMLDocumentParserFastElementInsertSimTest : public SimTest {};
 
 // Calls DocumentParser::Detach() in the destructor. Used to ensure detach is
 // called, as otherwise some assertions may be triggered.
@@ -1133,6 +1146,309 @@ TEST_P(HTMLDocumentParserTest, AdoptionAgencyUpdatesParsingChildrenState) {
   EXPECT_TRUE(clone->IsFinishedParsingChildren());
 
   static_cast<DocumentParser*>(parser)->StopParsing();
+}
+
+TEST_P(HTMLDocumentParserTest,
+       MetaCharsetCheckNotEmittedWhenHttpHeaderSetsCharset) {
+  base::test::TracingEnvironment tracing_environment;
+  auto& document = To<HTMLDocument>(GetDocument());
+  auto* parser = CreateParser(document, AtomicString("utf-8"));
+  ScopedParserDetacher detacher(parser);
+
+  trace_analyzer::Start("devtools.timeline");
+
+  parser->AppendBytes(
+      base::byte_span_from_cstring("<!doctype html><html><head>"));
+  parser->AppendBytes(base::byte_span_from_cstring(
+      "<meta charset=\"utf-8\"></head><body>hello</body></html>"));
+  parser->Flush();
+  static_cast<DocumentParser*>(parser)->StopParsing();
+
+  auto analyzer = trace_analyzer::Stop();
+  trace_analyzer::TraceEventVector events;
+  analyzer->FindEvents(trace_analyzer::Query::EventNameIs("MetaCharsetCheck"),
+                       &events);
+  EXPECT_TRUE(events.empty());
+}
+
+TEST_P(HTMLDocumentParserTest,
+       MetaCharsetCheckEmittedOnceAfterDispositionKnown) {
+  base::test::TracingEnvironment tracing_environment;
+  auto& document = To<HTMLDocument>(GetDocument());
+  auto* parser = CreateParser(document);
+  ScopedParserDetacher detacher(parser);
+
+  trace_analyzer::Start("devtools.timeline");
+
+  // First chunk leaves meta charset disposition unknown; should not emit an
+  // empty MetaCharsetCheck event.
+  parser->AppendBytes(
+      base::byte_span_from_cstring("<!doctype html><html><head>"));
+  parser->AppendBytes(base::byte_span_from_cstring(
+      "<meta charset=\"utf-8\"></head><body>hello"));
+  parser->AppendBytes(base::byte_span_from_cstring("</body></html>"));
+  parser->Flush();
+  static_cast<DocumentParser*>(parser)->StopParsing();
+
+  auto analyzer = trace_analyzer::Stop();
+  trace_analyzer::TraceEventVector events;
+  analyzer->FindEvents(trace_analyzer::Query::EventNameIs("MetaCharsetCheck"),
+                       &events);
+  ASSERT_EQ(1u, events.size());
+  base::DictValue data = events[0]->GetKnownArgAsDict("data");
+  EXPECT_EQ("found-in-first-1024-bytes", data.FindStr("disposition"));
+}
+
+TEST_P(HTMLDocumentParserTest, FastElementInsertPreservesFormattingAndMathML) {
+  static constexpr char kHtml[] =
+      R"HTML(<!doctype html><html><head><meta charset="utf-8"><title>t</title></head><body><b class='fmt' data-k='v'><p id='p1'>first</b>second</p><math><annotation-xml encoding='text/html'><div id='in_math'>hi</div></annotation-xml></math></body></html>)HTML";
+
+  enum class FeatureMode { kBaseline, kEnabled };
+  auto ParseInnerHTML = [&](FeatureMode mode) -> String {
+    ScopedHTMLParserFastElementInsertForTest scoped_feature(
+        mode == FeatureMode::kEnabled);
+    auto& document = To<HTMLDocument>(GetDocument());
+    if (document.documentElement()) {
+      document.removeChild(document.documentElement());
+    }
+    HTMLDocumentParser* parser = CreateParser(document);
+    ScopedParserDetacher detacher(parser);
+    parser->AppendBytes(base::byte_span_from_cstring(kHtml));
+    static_cast<DocumentParser*>(parser)->Finish();
+    task_environment().FastForwardBy(base::TimeDelta());
+    return document.body()->GetInnerHTMLString();
+  };
+
+  const String baseline = ParseInnerHTML(FeatureMode::kBaseline);
+  const String fast_path = ParseInnerHTML(FeatureMode::kEnabled);
+
+  EXPECT_EQ(fast_path, baseline);
+  EXPECT_NE(fast_path.find("class=\"fmt\""), kNotFound);
+  EXPECT_NE(fast_path.find("id=\"in_math\""), kNotFound);
+}
+
+TEST_F(HTMLDocumentParserFastElementInsertSimTest,
+       PreservesSynchronousCustomElementReactionsOnFormAndFieldSet) {
+  const String html = R"HTML(
+    <!doctype html>
+    <script>
+      window.events = [];
+      class FormCE extends HTMLElement {
+        static formAssociated = true;
+        formAssociatedCallback(form) {
+          window.events.push('assoc:' + (form ? form.id : 'null'));
+        }
+      }
+      customElements.define('form-ce', FormCE);
+      class FieldSetCE extends HTMLElement {
+        static formAssociated = true;
+        formDisabledCallback(disabled) {
+          window.events.push('disabled:' + disabled);
+        }
+      }
+      customElements.define('fs-ce', FieldSetCE);
+      class SelectedContentCE extends HTMLElement {
+        connectedCallback() {
+          window.events.push('sel-connected');
+        }
+      }
+      customElements.define('sel-ce', SelectedContentCE);
+
+      document.write(
+          '<form-ce form="f"></form-ce><form id="f"></form>' +
+          '<script>window.events.push("after-form");<\/script>' +
+          '<fieldset disabled id="fs"><table id="t">' +
+          '<script>' +
+          'const legend = document.createElement("legend");' +
+          'legend.appendChild(document.createElement("fs-ce"));' +
+          'document.getElementById("fs").appendChild(legend);' +
+          'window.events.push("before-foster-legend");' +
+          '<\/script><legend></legend></table></fieldset>' +
+          '<script>window.events.push("after-foster-legend");<\/script>' +
+          '<rangegroup disabled id="rg"><table id="rt"><script>' +
+          'const rgLegend = document.createElement("legend");' +
+          'rgLegend.appendChild(document.createElement("fs-ce"));' +
+          'document.getElementById("rg").appendChild(rgLegend);' +
+          'window.events.push("before-rg-legend");' +
+          '<\/script><legend></legend></table></rangegroup>' +
+          '<script>window.events.push("after-rg-legend");<\/script>' +
+          '<select><option selected><sel-ce></sel-ce></option>' +
+          '<script>window.events.push("before-selectedcontent");<\/script>' +
+          '<button><selectedcontent></selectedcontent></button>' +
+          '<script>window.events.push("after-selectedcontent");<\/script>' +
+          '</select>');
+      window.events.push('after-write');
+      document.title = window.events.join(',');
+    </script>
+  )HTML";
+
+  enum class FeatureMode { kBaseline, kEnabled };
+  auto RunAndGetTitle = [&](FeatureMode mode, const char* url) -> String {
+    ScopedHTMLParserFastElementInsertForTest scoped_feature(
+        mode == FeatureMode::kEnabled);
+    SimRequest request(url, "text/html");
+    LoadURL(url);
+    request.Complete(html);
+    Compositor().BeginFrame();
+    return GetDocument().title();
+  };
+
+  const String baseline =
+      RunAndGetTitle(FeatureMode::kBaseline, "https://example.test/base.html");
+  const String fast_path =
+      RunAndGetTitle(FeatureMode::kEnabled, "https://example.test/fast.html");
+
+  EXPECT_EQ(fast_path, baseline);
+  EXPECT_NE(fast_path.find("assoc:f,after-form"), kNotFound);
+  EXPECT_NE(
+      fast_path.find("before-foster-legend,disabled:true,after-foster-legend"),
+      kNotFound);
+  EXPECT_NE(fast_path.find("before-rg-legend,disabled:true,after-rg-legend"),
+            kNotFound);
+  EXPECT_NE(fast_path.find(
+                "before-selectedcontent,sel-connected,after-selectedcontent"),
+            kNotFound);
+}
+
+void HTMLDocumentParserTest::ParseAttrCacheTestDocumentAndVerifyDOM() {
+  // Include 18-char value (`a0...z` vs `a1...z`) and unknown attribute name
+  // (`data-a...z` vs `data-c...z`) pairs that match at FingerprintHash sampled
+  // indices (0, 6, 12, 17) to exercise collision eviction.
+  static constexpr char kHtml[] = R"HTML(<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+  </head>
+  <body>
+    <div id='a'
+         class='repeated-long-class-name-0123456789'
+         data-tracking-id='payload-repeated-value-0123456789'
+         data-tracking-id='duplicate-ignored'
+         data-axxxxxbxxxxxz='a0xxxxbxxxxxcxxxxz'
+         aria-label='short'></div>
+    <div id='b'
+         is='my-div'
+         customelementregistry=''
+         class='repeated-long-class-name-0123456789'
+         data-tracking-id='distinct-long-value-0123456789'
+         data-cxxxxxbxxxxxz='a1xxxxbxxxxxcxxxxz'></div>
+    <span id='c' data-empty></span>
+    <body customelementregistry=''>
+  </body>
+</html>)HTML";
+  auto& document = To<HTMLDocument>(GetDocument());
+  if (Element* root = document.documentElement()) {
+    document.removeChild(root);
+  }
+  CustomElementRegistry* registry = document.customElementRegistry();
+  ASSERT_TRUE(registry);
+  auto* parser =
+      MakeGarbageCollected<HTMLDocumentParser>(document, GetParam(), registry);
+  std::unique_ptr<TextResourceDecoder> decoder(
+      BuildTextResourceDecoder(document.GetFrame(), document.Url(),
+                               AtomicString("text/html"), g_null_atom));
+  parser->SetDecoder(std::move(decoder));
+  ScopedParserDetacher detacher(parser);
+  parser->AppendBytes(base::byte_span_from_cstring(kHtml));
+  static_cast<DocumentParser*>(parser)->Finish();
+  task_environment().FastForwardBy(base::TimeDelta());
+
+  Element* div_a = GetElementById("a");
+  Element* div_b = GetElementById("b");
+  Element* span_c = GetElementById("c");
+  ASSERT_TRUE(div_a);
+  ASSERT_TRUE(div_b);
+  ASSERT_TRUE(span_c);
+  EXPECT_EQ(div_a->getAttribute(AtomicString("class")),
+            "repeated-long-class-name-0123456789");
+  EXPECT_EQ(div_a->getAttribute(AtomicString("data-tracking-id")),
+            "payload-repeated-value-0123456789");
+  EXPECT_EQ(div_a->getAttribute(AtomicString("data-axxxxxbxxxxxz")),
+            "a0xxxxbxxxxxcxxxxz");
+  EXPECT_EQ(div_a->getAttribute(AtomicString("aria-label")), "short");
+  EXPECT_EQ(div_a->customElementRegistry(), registry);
+  EXPECT_EQ(div_b->getAttribute(AtomicString("class")),
+            "repeated-long-class-name-0123456789");
+  EXPECT_EQ(div_b->getAttribute(AtomicString("data-tracking-id")),
+            "distinct-long-value-0123456789");
+  EXPECT_EQ(div_b->getAttribute(AtomicString("data-cxxxxxbxxxxxz")),
+            "a1xxxxbxxxxxcxxxxz");
+  EXPECT_EQ(div_b->getAttribute(AtomicString("is")), "my-div");
+  EXPECT_EQ(div_b->IsValue(), "my-div");
+  EXPECT_EQ(div_b->getAttribute(AtomicString("customelementregistry")),
+            g_empty_atom);
+  EXPECT_EQ(div_b->customElementRegistry(), nullptr);
+  EXPECT_EQ(span_c->getAttribute(AtomicString("data-empty")), g_empty_atom);
+  ASSERT_TRUE(document.body());
+  EXPECT_EQ(document.body()->customElementRegistry(), nullptr);
+}
+
+TEST_P(HTMLDocumentParserTest,
+       ParserAttrCachePreservesRepeatedAndSpecialAttrs) {
+  ASSERT_TRUE(RuntimeEnabledFeatures::HTMLParserAttrCacheEnabled());
+  ASSERT_NO_FATAL_FAILURE(ParseAttrCacheTestDocumentAndVerifyDOM());
+
+  ScopedHTMLParserAttrCacheForTest scoped_disabled(false);
+  ASSERT_NO_FATAL_FAILURE(ParseAttrCacheTestDocumentAndVerifyDOM());
+}
+
+TEST_P(HTMLDocumentParserTest, BuiltinElementFastPathMatchesBaseline) {
+  auto ParseAndVerify = [&](bool enable_fast_path, String& inner_html_out) {
+    static constexpr char kHtml[] = R"HTML(<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>t</title>
+  </head>
+  <body>
+    <form id='f'>
+      <input id='i1' name='n'>
+    </form>
+    <div id='d' is='my-div'>customized</div>
+    <div id='d2' is=''>empty is</div>
+    <my-widget id='w' data-x='1'>text</my-widget>
+  </body>
+</html>)HTML";
+    ScopedHTMLParserBuiltinElementFastPathForTest scoped_feature(
+        enable_fast_path);
+    auto& document = To<HTMLDocument>(GetDocument());
+    if (Element* root = document.documentElement()) {
+      document.removeChild(root);
+    }
+    HTMLDocumentParser* parser = CreateParser(document);
+    ScopedParserDetacher detacher(parser);
+    parser->AppendBytes(base::byte_span_from_cstring(kHtml));
+    static_cast<DocumentParser*>(parser)->Finish();
+    task_environment().FastForwardBy(base::TimeDelta());
+
+    Element* form = GetElementById("f");
+    Element* input = GetElementById("i1");
+    Element* customized_div = GetElementById("d");
+    Element* empty_is_div = GetElementById("d2");
+    Element* widget = GetElementById("w");
+    ASSERT_TRUE(form);
+    ASSERT_TRUE(input);
+    ASSERT_TRUE(customized_div);
+    ASSERT_TRUE(empty_is_div);
+    ASSERT_TRUE(widget);
+    EXPECT_EQ(To<HTMLInputElement>(input)->Form(), form);
+    EXPECT_EQ(form->GetCustomElementState(), CustomElementState::kUncustomized);
+    EXPECT_EQ(input->GetCustomElementState(),
+              CustomElementState::kUncustomized);
+    EXPECT_EQ(customized_div->GetCustomElementState(),
+              CustomElementState::kUndefined);
+    EXPECT_EQ(empty_is_div->GetCustomElementState(),
+              CustomElementState::kUndefined);
+    EXPECT_EQ(widget->GetCustomElementState(), CustomElementState::kUndefined);
+    inner_html_out = document.body()->GetInnerHTMLString();
+  };
+
+  String baseline;
+  String fast_path;
+  ASSERT_NO_FATAL_FAILURE(ParseAndVerify(false, baseline));
+  ASSERT_NO_FATAL_FAILURE(ParseAndVerify(true, fast_path));
+
+  EXPECT_EQ(fast_path, baseline);
 }
 
 }  // namespace blink

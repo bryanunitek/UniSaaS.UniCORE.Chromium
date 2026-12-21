@@ -17,18 +17,22 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial.h"
+#include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
+#include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
 #include "chrome/browser/actor/tools/fake_tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
+#include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/common/actor.mojom.h"
 #include "chrome/common/actor/action_result.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
@@ -39,6 +43,8 @@
 #include "components/actor/core/task_source_info.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager_delegate.h"
+#include "components/policy/core/common/management/management_service.h"
+#include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -138,8 +144,15 @@ class JavaScriptDialogInterceptorTest : public ChromeRenderViewHostTestHarness {
 
   void SetUp() override {
     ChromeRenderViewHostTestHarness::SetUp();
+    unmanaged_override_ =
+        std::make_unique<ScopedUnmanagedForTesting>(profile());
     NavigateAndCommit(GURL("https://example.com/"));
     JavaScriptDialogInterceptor::CreateForWebContents(web_contents());
+  }
+
+  void TearDown() override {
+    unmanaged_override_.reset();
+    ChromeRenderViewHostTestHarness::TearDown();
   }
 
   JavaScriptDialogInterceptor* interceptor() {
@@ -148,9 +161,11 @@ class JavaScriptDialogInterceptorTest : public ChromeRenderViewHostTestHarness {
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
+  std::unique_ptr<ScopedUnmanagedForTesting> unmanaged_override_;
 };
 
 TEST_F(JavaScriptDialogInterceptorTest, InterceptsAlertConfirmPromptInOrder) {
+  base::HistogramTester histogram_tester;
   struct CallbackResult {
     bool called = false;
     bool accept = false;
@@ -201,6 +216,14 @@ TEST_F(JavaScriptDialogInterceptorTest, InterceptsAlertConfirmPromptInOrder) {
   EXPECT_EQ(dialogs[2].type, JavaScriptDialogType::kPrompt);
   EXPECT_EQ(dialogs[2].dialog_message, "Enter name:");
 
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kAlert, 1);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kConfirm, 1);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kPrompt, 1);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 3);
+
   // Taking drains the buffer.
   EXPECT_TRUE(
       JavaScriptDialogInterceptor::TakeInterceptedDialogs(*web_contents())
@@ -249,6 +272,7 @@ TEST_F(JavaScriptDialogInterceptorTest,
 }
 
 TEST_F(JavaScriptDialogInterceptorTest, CapsBufferedDialogsAndStillDismisses) {
+  base::HistogramTester histogram_tester;
   constexpr size_t kTotalDialogs =
       JavaScriptDialogInterceptor::kMaxInterceptedDialogs + 5;
   size_t dismissed_count = 0;
@@ -267,6 +291,9 @@ TEST_F(JavaScriptDialogInterceptorTest, CapsBufferedDialogsAndStillDismisses) {
   }
 
   EXPECT_EQ(dismissed_count, kTotalDialogs);
+  histogram_tester.ExpectUniqueSample(kActorJavaScriptDialogInterceptedType,
+                                      JavaScriptDialogType::kAlert,
+                                      static_cast<int>(kTotalDialogs));
   std::vector<InterceptedJavaScriptDialog> dialogs =
       JavaScriptDialogInterceptor::TakeInterceptedDialogs(*web_contents());
   ASSERT_EQ(dialogs.size(),
@@ -335,6 +362,7 @@ TEST_F(JavaScriptDialogInterceptorTest,
 
 TEST_F(JavaScriptDialogInterceptorTest,
        DelegatesBeforeUnloadHandleAndCancelToFallback) {
+  base::HistogramTester histogram_tester;
   FakeJavaScriptDialogManager fallback;
   fallback.beforeunload_result_ = false;
   fallback.handle_return_value_ = true;
@@ -366,10 +394,12 @@ TEST_F(JavaScriptDialogInterceptorTest,
   interceptor()->CancelDialogs(web_contents(), /*reset_state=*/true);
   EXPECT_EQ(fallback.cancel_calls_, 1);
   EXPECT_TRUE(fallback.last_cancel_reset_state_);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 0);
 }
 
 TEST_F(JavaScriptDialogInterceptorTest,
        BeforeUnloadAutoProceedsWithoutFallback) {
+  base::HistogramTester histogram_tester;
   bool called = false;
   bool proceed = false;
   interceptor()->RunBeforeUnloadDialog(
@@ -384,6 +414,7 @@ TEST_F(JavaScriptDialogInterceptorTest,
       interceptor()->HandleJavaScriptDialog(web_contents(), true,
                                             /*prompt_override=*/nullptr));
   interceptor()->CancelDialogs(web_contents(), /*reset_state=*/true);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 0);
 }
 
 TEST_F(JavaScriptDialogInterceptorTest,
@@ -401,6 +432,8 @@ TEST_F(JavaScriptDialogInterceptorTest,
   const ActorSurfaceHandle handle = headless.actor_surface_handle();
   content::WebContents* headless_contents = handle.Get()->GetWebContents();
   ASSERT_TRUE(headless_contents);
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      headless_contents, GURL("https://example.com/headless"));
 
   // Not yet controlled by a task.
   EXPECT_EQ(
@@ -410,9 +443,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
                 headless_contents),
             nullptr);
 
-  const TaskId task_id = actor_service->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kTest, "test_session"),
-      GetNullEnterprisePolicyChecker());
+  const TaskId task_id =
+      actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                GetNullEnterprisePolicyChecker());
   ActorTask* task = actor_service->GetTask(task_id);
   ASSERT_TRUE(task);
 
@@ -421,62 +454,204 @@ TEST_F(JavaScriptDialogInterceptorTest,
                         add_future.GetCallback());
   ASSERT_TRUE(add_future.Wait());
 
-  content::JavaScriptDialogManager* manager =
-      JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents);
-  ASSERT_NE(manager, nullptr);
-  EXPECT_EQ(headless_contents->GetDelegate()->GetJavaScriptDialogManager(
-                headless_contents),
-            manager);
-
-  // Record a dialog, then pause the task: interceptor should detach and clear
-  // buffered dialogs so nothing leaks after actor control exits.
-  bool suppressed = true;
-  manager->RunJavaScriptDialog(
-      headless_contents, headless_contents->GetPrimaryMainFrame(),
-      content::JAVASCRIPT_DIALOG_TYPE_ALERT, u"paused?", u"",
-      base::BindLambdaForTesting([](bool, const std::u16string&) {}),
-      &suppressed);
-
-  task->Pause(/*from_actor=*/false);
+  // Controlled, idle surfaces (kCreated and kReflecting) do not intercept.
   EXPECT_EQ(
       JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
       nullptr);
-  EXPECT_TRUE(
-      JavaScriptDialogInterceptor::TakeInterceptedDialogs(*headless_contents)
-          .empty());
-
-  // Resuming re-enables interception.
-  task->Resume();
-  EXPECT_NE(
+  EXPECT_EQ(headless_contents->GetDelegate()->GetJavaScriptDialogManager(
+                headless_contents),
+            nullptr);
+  task->SetState(ActorTask::State::kReflecting);
+  EXPECT_EQ(
       JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
       nullptr);
+  EXPECT_EQ(headless_contents->GetDelegate()->GetJavaScriptDialogManager(
+                headless_contents),
+            nullptr);
+  EXPECT_EQ(JavaScriptDialogInterceptor::FromWebContents(headless_contents),
+            nullptr);
 
-  // Interception stays enabled when `kActorInterceptJavaScriptDialogs` is
-  // enabled even if `kActorExecuteJsTool` is disabled.
+  // A second controlled surface stays unintercepted while the first runs an
+  // intercepting request.
+  ScopedHeadlessActorSurface other_headless =
+      actor_service->CreateHeadlessActorSurface();
+  const ActorSurfaceHandle other_handle = other_headless.actor_surface_handle();
+  content::WebContents* other_contents = other_handle.Get()->GetWebContents();
+  ASSERT_TRUE(other_contents);
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      other_contents, GURL("https://example.com/other"));
+  base::test::TestFuture<mojom::ActionResultPtr> add_other_future;
+  task->AddActorSurface(other_handle, /*stop_task_on_detach=*/false,
+                        add_other_future.GetCallback());
+  ASSERT_TRUE(add_other_future.Wait());
+
+  // Non-intercepting tool requests do not enable interception.
   {
-    base::test::ScopedFeatureList execute_js_disabled;
-    execute_js_disabled.InitWithFeatures({kActorInterceptJavaScriptDialogs},
-                                         {kActorExecuteJsTool});
-    EXPECT_NE(
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    EXPECT_EQ(
         JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
         nullptr);
+    EXPECT_EQ(headless_contents->GetDelegate()->GetJavaScriptDialogManager(
+                  headless_contents),
+              nullptr);
+    EXPECT_EQ(JavaScriptDialogInterceptor::FromWebContents(headless_contents),
+              nullptr);
+
+    std::move(held_callback)
+        .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+    ExpectOkResult(act_future);
   }
 
-  // Disabling `kActorInterceptJavaScriptDialogs` disables interception even
-  // when `kActorExecuteJsTool` is enabled.
+  // An in-flight intercepting request enables interception only on its target
+  // WebContents and only while `kActorInterceptJavaScriptDialogs` is enabled.
   {
-    base::test::ScopedFeatureList intercept_disabled;
-    intercept_disabled.InitWithFeatures({kActorExecuteJsTool},
-                                        {kActorInterceptJavaScriptDialogs});
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    // Disabling `kActorInterceptJavaScriptDialogs` disables interception (and
+    // does not lazily attach UserData) even when `kActorExecuteJsTool` is on.
+    {
+      base::test::ScopedFeatureList intercept_disabled;
+      intercept_disabled.InitWithFeatures({kActorExecuteJsTool},
+                                          {kActorInterceptJavaScriptDialogs});
+      EXPECT_EQ(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                    headless_contents),
+                nullptr);
+      EXPECT_EQ(JavaScriptDialogInterceptor::FromWebContents(headless_contents),
+                nullptr);
+    }
+
+    // Interception stays enabled when `kActorInterceptJavaScriptDialogs` is
+    // enabled even if `kActorExecuteJsTool` is disabled.
+    {
+      base::test::ScopedFeatureList execute_js_disabled;
+      execute_js_disabled.InitWithFeatures({kActorInterceptJavaScriptDialogs},
+                                           {kActorExecuteJsTool});
+      content::JavaScriptDialogManager* manager =
+          JavaScriptDialogInterceptor::MaybeGetForWebContents(
+              headless_contents);
+      ASSERT_NE(manager, nullptr);
+      EXPECT_EQ(headless_contents->GetDelegate()->GetJavaScriptDialogManager(
+                    headless_contents),
+                manager);
+    }
+
+    // Sibling controlled WebContents is not intercepted.
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(other_contents),
+        nullptr);
+    EXPECT_EQ(JavaScriptDialogInterceptor::FromWebContents(other_contents),
+              nullptr);
+
+    // Completing the invocation closes the interception window synchronously.
+    std::move(held_callback)
+        .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    ExpectOkResult(act_future);
     EXPECT_EQ(
         JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
         nullptr);
   }
 
-  actor_service->StopTask(task_id, ActorTask::StoppedReason::kTaskComplete);
+  // Record a dialog during an in-flight intercepting request, then pause the
+  // task: interceptor should detach and clear buffered dialogs so nothing leaks
+  // after actor control exits.
+  {
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    content::JavaScriptDialogManager* manager =
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents);
+    ASSERT_NE(manager, nullptr);
+    bool suppressed = true;
+    manager->RunJavaScriptDialog(
+        headless_contents, headless_contents->GetPrimaryMainFrame(),
+        content::JAVASCRIPT_DIALOG_TYPE_ALERT, u"paused?", u"",
+        base::BindLambdaForTesting([](bool, const std::u16string&) {}),
+        &suppressed);
+
+    task->Pause(/*from_actor=*/false);
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    EXPECT_TRUE(
+        JavaScriptDialogInterceptor::TakeInterceptedDialogs(*headless_contents)
+            .empty());
+    ExpectErrorResult(act_future, mojom::ActionResultCode::kTaskPaused);
+    // Drain the `OnFinishedAct()` task posted by `Pause()` cancelling the
+    // ongoing act so it cannot consume the next `Act()`'s callback after
+    // `Resume()`.
+    WaitForPostedTask();
+  }
+
+  // Resuming enters kReflecting without an active invocation, so interception
+  // stays off until another intercepting tool runs.
+  task->Resume();
   EXPECT_EQ(
       JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
       nullptr);
+
+  // Stopping the task mid-invocation disables interception immediately.
+  {
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+    EXPECT_NE(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+
+    actor_service->StopTask(task_id, ActorTask::StoppedReason::kTaskComplete);
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    ExpectErrorResult(act_future, mojom::ActionResultCode::kTaskWentAway);
+  }
 }
 
 TEST_F(JavaScriptDialogInterceptorTest,
@@ -493,9 +668,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
     content::WebContents* headless_contents = handle.Get()->GetWebContents();
     ASSERT_TRUE(headless_contents);
 
-    const TaskId task_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "test_session"),
-        GetNullEnterprisePolicyChecker());
+    const TaskId task_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
     ActorTask* task = actor_service->GetTask(task_id);
     ASSERT_TRUE(task);
 
@@ -505,8 +680,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
     ASSERT_TRUE(add_future.Wait());
     task->SetState(ActorTask::State::kReflecting);
 
+    JavaScriptDialogInterceptor::CreateForWebContents(headless_contents);
     content::JavaScriptDialogManager* manager =
-        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents);
+        JavaScriptDialogInterceptor::FromWebContents(headless_contents);
     ASSERT_NE(manager, nullptr);
     bool suppressed = true;
     manager->RunJavaScriptDialog(
@@ -540,9 +716,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
     content::NavigationSimulator::NavigateAndCommitFromBrowser(
         headless_contents, GURL("https://example.com/initial"));
 
-    const TaskId task_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "test_session"),
-        GetNullEnterprisePolicyChecker());
+    const TaskId task_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
     ActorTask* task = actor_service->GetTask(task_id);
     ASSERT_TRUE(task);
 
@@ -561,8 +737,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
         headless_contents, GURL("https://example.com/next"));
     task->Uninterrupt(ActorTask::State::kReflecting);
 
+    JavaScriptDialogInterceptor::CreateForWebContents(headless_contents);
     content::JavaScriptDialogManager* manager =
-        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents);
+        JavaScriptDialogInterceptor::FromWebContents(headless_contents);
     ASSERT_NE(manager, nullptr);
     bool suppressed = true;
     manager->RunJavaScriptDialog(
@@ -594,8 +771,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
 
   auto buffer_alert = [](content::WebContents* contents,
                          const std::u16string& message) {
+    JavaScriptDialogInterceptor::CreateForWebContents(contents);
     content::JavaScriptDialogManager* manager =
-        JavaScriptDialogInterceptor::MaybeGetForWebContents(contents);
+        JavaScriptDialogInterceptor::FromWebContents(contents);
     ASSERT_NE(manager, nullptr);
     bool suppressed = true;
     manager->RunJavaScriptDialog(
@@ -614,12 +792,12 @@ TEST_F(JavaScriptDialogInterceptorTest,
     content::WebContents* contents = handle.Get()->GetWebContents();
     ASSERT_TRUE(contents);
 
-    const TaskId task_a_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "task_a"),
-        GetNullEnterprisePolicyChecker());
-    const TaskId task_b_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "task_b"),
-        GetNullEnterprisePolicyChecker());
+    const TaskId task_a_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
+    const TaskId task_b_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
     ActorTask* task_a = actor_service->GetTask(task_a_id);
     ActorTask* task_b = actor_service->GetTask(task_b_id);
     ASSERT_TRUE(task_a);
@@ -663,9 +841,9 @@ TEST_F(JavaScriptDialogInterceptorTest,
     content::NavigationSimulator::NavigateAndCommitFromBrowser(
         contents2, GURL("https://example.com/surface2"));
 
-    const TaskId task_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "same_task"),
-        GetNullEnterprisePolicyChecker());
+    const TaskId task_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
     ActorTask* task = actor_service->GetTask(task_id);
     ASSERT_TRUE(task);
 
@@ -708,12 +886,12 @@ TEST_F(JavaScriptDialogInterceptorTest,
     content::NavigationSimulator::NavigateAndCommitFromBrowser(
         contents, GURL("https://example.com/initial"));
 
-    const TaskId task_a_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "active_task"),
-        GetNullEnterprisePolicyChecker());
-    const TaskId task_b_id = actor_service->CreateTask(
-        TaskSourceInfo(TaskSourceInfo::Client::kTest, "other_task"),
-        GetNullEnterprisePolicyChecker());
+    const TaskId task_a_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
+    const TaskId task_b_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
     ActorTask* task_a = actor_service->GetTask(task_a_id);
     ActorTask* task_b = actor_service->GetTask(task_b_id);
     ASSERT_TRUE(task_a);
@@ -790,6 +968,7 @@ TEST_F(JavaScriptDialogInterceptorTest, RecordsSameOriginSubframeDialogs) {
 
 TEST_F(JavaScriptDialogInterceptorTest,
        AutoDismissesWithoutRecordingOpaqueAndCrossOriginSubframes) {
+  base::HistogramTester histogram_tester;
   // Opaque-origin subframe (models `<iframe sandbox="allow-scripts
   // allow-modals">` or `data:` iframes).
   content::RenderFrameHost* opaque_subframe =
@@ -874,6 +1053,13 @@ TEST_F(JavaScriptDialogInterceptorTest,
   EXPECT_TRUE(
       JavaScriptDialogInterceptor::TakeInterceptedDialogs(*web_contents())
           .empty());
+  // Auto-dismissed dialogs are still counted in UMA even when excluded from the
+  // action receipt buffer.
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kAlert, 3);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kConfirm, 1);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 4);
 }
 
 TEST_F(JavaScriptDialogInterceptorTest, RecordsOpaquePrimaryMainFrameDialog) {
@@ -928,6 +1114,7 @@ TEST_F(JavaScriptDialogInterceptorTest,
     EXPECT_EQ(accepted, expected_accept);
   };
 
+  base::HistogramTester histogram_tester;
   run_guest_dialog(content::JAVASCRIPT_DIALOG_TYPE_ALERT, u"guest alert",
                    /*expected_accept=*/true);
   run_guest_dialog(content::JAVASCRIPT_DIALOG_TYPE_CONFIRM, u"guest confirm",
@@ -935,12 +1122,20 @@ TEST_F(JavaScriptDialogInterceptorTest,
   run_guest_dialog(content::JAVASCRIPT_DIALOG_TYPE_PROMPT, u"guest prompt",
                    /*expected_accept=*/false);
 
-  // Guest dialogs are auto-dismissed without being recorded on the owner tab.
+  // Guest dialogs are auto-dismissed without being recorded on the owner tab,
+  // while still being counted in UMA.
   EXPECT_TRUE(
       JavaScriptDialogInterceptor::TakeInterceptedDialogs(*web_contents())
           .empty());
   EXPECT_EQ(JavaScriptDialogInterceptor::FromWebContents(guest_contents.get()),
             nullptr);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kAlert, 1);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kConfirm, 1);
+  histogram_tester.ExpectBucketCount(kActorJavaScriptDialogInterceptedType,
+                                     JavaScriptDialogType::kPrompt, 1);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 3);
 
   // Without a fallback manager, beforeunload auto-proceeds without crashing.
   {
@@ -987,6 +1182,8 @@ TEST_F(JavaScriptDialogInterceptorTest,
                      u"guest clears owner pending",
                      /*expected_accept=*/true);
     EXPECT_FALSE(owner_tab_modal->HasDialogOrPendingDialog());
+    histogram_tester.ExpectTotalCount(
+        kActorJavaScriptDialogExistingDialogDismissed, 0);
 
     ASSERT_NO_FATAL_FAILURE(queue_pending_owner_alert());
     const std::u16string empty_override;
@@ -1040,6 +1237,56 @@ TEST_F(JavaScriptDialogInterceptorTest,
 }
 
 TEST_F(JavaScriptDialogInterceptorTest,
+       DismissExistingTabModalDialogRecordsHistogram) {
+  base::HistogramTester histogram_tester;
+
+  // No TabModalDialogManager attached.
+  JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+  histogram_tester.ExpectTotalCount(
+      kActorJavaScriptDialogExistingDialogDismissed, 0);
+
+  // TabModalDialogManager attached, but no active or pending dialog.
+  javascript_dialogs::TabModalDialogManager::CreateForWebContents(
+      web_contents(), std::make_unique<FakeTabModalDialogManagerDelegate>());
+  auto* tab_modal_manager =
+      javascript_dialogs::TabModalDialogManager::FromWebContents(
+          web_contents());
+  ASSERT_NE(tab_modal_manager, nullptr);
+  JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+  histogram_tester.ExpectTotalCount(
+      kActorJavaScriptDialogExistingDialogDismissed, 0);
+
+  // Queue a pending alert (FakeTabModalDialogManagerDelegate is not foremost).
+  bool suppressed = true;
+  tab_modal_manager->RunJavaScriptDialog(
+      web_contents(), main_rfh(), content::JAVASCRIPT_DIALOG_TYPE_ALERT,
+      u"pre-existing alert", u"", base::DoNothing(), &suppressed);
+  ASSERT_TRUE(tab_modal_manager->HasDialogOrPendingDialog());
+
+  // Feature disabled: dialog stays pending and nothing is recorded.
+  {
+    base::test::ScopedFeatureList disabled;
+    disabled.InitAndDisableFeature(kActorInterceptJavaScriptDialogs);
+    JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+  }
+  EXPECT_TRUE(tab_modal_manager->HasDialogOrPendingDialog());
+  histogram_tester.ExpectTotalCount(
+      kActorJavaScriptDialogExistingDialogDismissed, 0);
+
+  // Feature enabled: dialog is dismissed and recorded once.
+  JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+  EXPECT_FALSE(tab_modal_manager->HasDialogOrPendingDialog());
+  histogram_tester.ExpectUniqueSample(
+      kActorJavaScriptDialogExistingDialogDismissed, true, 1);
+  histogram_tester.ExpectTotalCount(kActorJavaScriptDialogInterceptedType, 0);
+
+  // Subsequent call with no dialog does not record again.
+  JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+  histogram_tester.ExpectUniqueSample(
+      kActorJavaScriptDialogExistingDialogDismissed, true, 1);
+}
+
+TEST_F(JavaScriptDialogInterceptorTest,
        DoesNotActivateFieldTrialForNonActorOrHeadlessWebContents) {
   base::test::ScopedFeatureList trial_features;
   trial_features.InitAndEnableFeatureWithParameters(
@@ -1072,27 +1319,377 @@ TEST_F(JavaScriptDialogInterceptorTest,
   content::WebContents* headless_contents = handle.Get()->GetWebContents();
   ASSERT_TRUE(headless_contents);
 
-  const TaskId task_id = actor_service->CreateTask(
-      TaskSourceInfo(TaskSourceInfo::Client::kTest, "trial_test"),
-      GetNullEnterprisePolicyChecker());
+  const TaskId task_id =
+      actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                GetNullEnterprisePolicyChecker());
   ActorTask* task = actor_service->GetTask(task_id);
   ASSERT_TRUE(task);
 
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      headless_contents, GURL("https://example.com/headless"));
   base::test::TestFuture<mojom::ActionResultPtr> add_future;
   task->AddActorSurface(handle, /*stop_task_on_detach=*/false,
                         add_future.GetCallback());
   ASSERT_TRUE(add_future.Wait());
   task->SetState(ActorTask::State::kReflecting);
-  EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
-
-  // Requesting the dialog manager for an actively controlled surface queries
-  // the feature flag and activates the trial.
-  EXPECT_NE(
+  EXPECT_EQ(
       JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
       nullptr);
-  EXPECT_TRUE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+  EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+  // A non-intercepting tool request must not return an interceptor or activate
+  // the trial.
+  {
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+    std::move(held_callback)
+        .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+    ExpectOkResult(act_future);
+  }
+
+  // A dialog-free intercepting tool request must not activate the trial either.
+  {
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindOnce([](DeprecatedToolCallback callback) {
+          std::move(callback).Run(
+              MakeOkResult(/*requires_page_stabilization=*/false));
+        }),
+        base::DoNothing(), handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    ExpectOkResult(act_future);
+    EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+  }
+
+  // Requesting the dialog manager during an active intercepting invocation on
+  // an actively controlled surface queries the feature flag and activates the
+  // trial.
+  {
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+    EXPECT_NE(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    EXPECT_TRUE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+    std::move(held_callback)
+        .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+    ExpectOkResult(act_future);
+  }
 
   actor_service->StopTask(task_id, ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(JavaScriptDialogInterceptorTest,
+       BlockedForManagedProfileAndDeviceWithoutActivatingTrial) {
+  base::test::ScopedFeatureList trial_features;
+  trial_features.InitWithFeaturesAndParameters(
+      {{kActorInterceptJavaScriptDialogs, {}}}, {kActorExecuteJsForEnterprise});
+  base::FieldTrial* trial =
+      base::FeatureList::GetFieldTrial(kActorInterceptJavaScriptDialogs);
+  ASSERT_TRUE(trial);
+  ASSERT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+
+  ActorKeyedService* actor_service = ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+  ScopedHeadlessActorSurface headless =
+      actor_service->CreateHeadlessActorSurface();
+  const ActorSurfaceHandle handle = headless.actor_surface_handle();
+  content::WebContents* headless_contents = handle.Get()->GetWebContents();
+  ASSERT_TRUE(headless_contents);
+
+  const TaskId task_id =
+      actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                GetNullEnterprisePolicyChecker());
+  ActorTask* task = actor_service->GetTask(task_id);
+  ASSERT_TRUE(task);
+
+  content::NavigationSimulator::NavigateAndCommitFromBrowser(
+      headless_contents, GURL("https://example.com/headless"));
+  base::test::TestFuture<mojom::ActionResultPtr> add_future;
+  task->AddActorSurface(handle, /*stop_task_on_detach=*/false,
+                        add_future.GetCallback());
+  ASSERT_TRUE(add_future.Wait());
+  task->SetState(ActorTask::State::kReflecting);
+
+  javascript_dialogs::TabModalDialogManager::CreateForWebContents(
+      web_contents(), std::make_unique<FakeTabModalDialogManagerDelegate>());
+  auto* tab_modal = javascript_dialogs::TabModalDialogManager::FromWebContents(
+      web_contents());
+  ASSERT_NE(tab_modal, nullptr);
+  bool suppressed = true;
+  tab_modal->RunJavaScriptDialog(
+      web_contents(), main_rfh(), content::JAVASCRIPT_DIALOG_TYPE_ALERT,
+      u"pending alert", u"",
+      base::BindLambdaForTesting([](bool, const std::u16string&) {}),
+      &suppressed);
+  ASSERT_TRUE(tab_modal->HasDialogOrPendingDialog());
+
+  DeprecatedToolCallback held_callback;
+  base::RunLoop invoke_loop;
+  auto request = std::make_unique<FakeToolRequest>(
+      base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+        held_callback = std::move(callback);
+        invoke_loop.Quit();
+      }),
+      base::DoNothing(), handle);
+  request->set_intercepts_javascript_dialogs(true);
+  ActResultFuture act_future;
+  task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+            act_future.GetCallback());
+  invoke_loop.Run();
+  ASSERT_TRUE(held_callback);
+
+  {
+    policy::ScopedManagementServiceOverrideForTesting profile_override(
+        policy::ManagementServiceFactory::GetForProfile(profile()),
+        policy::EnterpriseManagementAuthority::CLOUD);
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+    EXPECT_TRUE(tab_modal->HasDialogOrPendingDialog());
+    EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+  }
+
+  {
+    policy::ScopedManagementServiceOverrideForTesting platform_override(
+        policy::ManagementServiceFactory::GetForPlatform(),
+        policy::EnterpriseManagementAuthority::DOMAIN_LOCAL);
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+    EXPECT_TRUE(tab_modal->HasDialogOrPendingDialog());
+    EXPECT_FALSE(base::FieldTrialList::IsTrialActive(trial->trial_name()));
+  }
+
+  {
+    policy::ScopedManagementServiceOverrideForTesting profile_override(
+        policy::ManagementServiceFactory::GetForProfile(profile()),
+        policy::EnterpriseManagementAuthority::CLOUD);
+    base::test::ScopedFeatureList enterprise_feature(
+        kActorExecuteJsForEnterprise);
+    EXPECT_NE(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(headless_contents),
+        nullptr);
+    JavaScriptDialogInterceptor::DismissExistingTabModalDialog(*web_contents());
+    EXPECT_FALSE(tab_modal->HasDialogOrPendingDialog());
+  }
+
+  std::move(held_callback)
+      .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+  ExpectOkResult(act_future);
+  actor_service->StopTask(task_id, ActorTask::StoppedReason::kTaskComplete);
+}
+
+TEST_F(JavaScriptDialogInterceptorTest,
+       UninterruptDismissalToleratesTaskStopDuringDismiss) {
+  ActorKeyedService* actor_service = ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+
+  auto attach_and_queue_pending_alert = [](content::WebContents* contents,
+                                           const std::u16string& message)
+      -> javascript_dialogs::TabModalDialogManager* {
+    javascript_dialogs::TabModalDialogManager::CreateForWebContents(
+        contents, std::make_unique<FakeTabModalDialogManagerDelegate>());
+    auto* manager =
+        javascript_dialogs::TabModalDialogManager::FromWebContents(contents);
+    bool suppressed = true;
+    manager->RunJavaScriptDialog(contents, contents->GetPrimaryMainFrame(),
+                                 content::JAVASCRIPT_DIALOG_TYPE_ALERT, message,
+                                 u"", base::DoNothing(), &suppressed);
+    return manager;
+  };
+
+  enum class DismissAction {
+    kNone,
+    kStop,
+    kPause,
+    kReinterruptWithUserControl,
+    kReinterruptWithoutUserControl,
+  };
+  for (DismissAction action :
+       {DismissAction::kNone, DismissAction::kStop, DismissAction::kPause,
+        DismissAction::kReinterruptWithUserControl,
+        DismissAction::kReinterruptWithoutUserControl}) {
+    ScopedHeadlessActorSurface active_surface =
+        actor_service->CreateHeadlessActorSurface();
+    ScopedHeadlessActorSurface idle_surface =
+        actor_service->CreateHeadlessActorSurface();
+    const ActorSurfaceHandle active_handle =
+        active_surface.actor_surface_handle();
+    const ActorSurfaceHandle idle_handle = idle_surface.actor_surface_handle();
+    content::WebContents* active_contents =
+        active_handle.Get()->GetWebContents();
+    content::WebContents* idle_contents = idle_handle.Get()->GetWebContents();
+    content::NavigationSimulator::NavigateAndCommitFromBrowser(
+        active_contents, GURL("https://example.com/active"));
+    content::NavigationSimulator::NavigateAndCommitFromBrowser(
+        idle_contents, GURL("https://example.com/idle"));
+
+    const TaskId task_id =
+        actor_service->CreateTask(TaskSourceInfo(TaskSourceInfo::Client::kTest),
+                                  GetNullEnterprisePolicyChecker());
+    ActorTask* task = actor_service->GetTask(task_id);
+    ASSERT_TRUE(task);
+
+    for (ActorSurfaceHandle handle : {active_handle, idle_handle}) {
+      base::test::TestFuture<mojom::ActionResultPtr> add_future;
+      task->AddActorSurface(handle, /*stop_task_on_detach=*/false,
+                            add_future.GetCallback());
+      ASSERT_TRUE(add_future.Wait());
+    }
+
+    DeprecatedToolCallback held_callback;
+    base::RunLoop invoke_loop;
+    auto request = std::make_unique<FakeToolRequest>(
+        base::BindLambdaForTesting([&](DeprecatedToolCallback callback) {
+          held_callback = std::move(callback);
+          invoke_loop.Quit();
+        }),
+        base::DoNothing(), active_handle);
+    request->set_intercepts_javascript_dialogs(true);
+    ActResultFuture act_future;
+    task->Act(ToRequestList(std::unique_ptr<ToolRequest>(std::move(request))),
+              act_future.GetCallback());
+    invoke_loop.Run();
+
+    task->Interrupt(/*retain_user_control=*/true,
+                    ActorTask::InterruptReason::kWaitingUserTakeOver);
+    EXPECT_EQ(
+        JavaScriptDialogInterceptor::MaybeGetForWebContents(active_contents),
+        nullptr);
+
+    javascript_dialogs::TabModalDialogManager* active_manager =
+        attach_and_queue_pending_alert(active_contents, u"active pending");
+    javascript_dialogs::TabModalDialogManager* idle_manager =
+        attach_and_queue_pending_alert(idle_contents, u"idle pending");
+    ASSERT_TRUE(active_manager->HasDialogOrPendingDialog());
+    ASSERT_TRUE(idle_manager->HasDialogOrPendingDialog());
+
+    bool dismissed_callback_ran = false;
+    active_manager->SetDialogDismissedCallbackForTesting(
+        base::BindLambdaForTesting(
+            [&](javascript_dialogs::TabModalDialogManager::DismissalCause
+                    cause) {
+              EXPECT_EQ(cause, javascript_dialogs::TabModalDialogManager::
+                                   DismissalCause::kCancelDialogsCalled);
+              dismissed_callback_ran = true;
+              switch (action) {
+                case DismissAction::kNone:
+                  break;
+                case DismissAction::kStop:
+                  actor_service->StopTask(
+                      task_id, ActorTask::StoppedReason::kStoppedByUser);
+                  break;
+                case DismissAction::kPause:
+                  task->Pause(/*from_actor=*/false);
+                  break;
+                case DismissAction::kReinterruptWithUserControl:
+                  task->Interrupt(
+                      /*retain_user_control=*/true,
+                      ActorTask::InterruptReason::kWaitingUserTakeOver);
+                  break;
+                case DismissAction::kReinterruptWithoutUserControl:
+                  task->Interrupt(
+                      /*retain_user_control=*/false,
+                      ActorTask::InterruptReason::kWaitingUserConfirmation);
+                  break;
+              }
+            }));
+
+    task->Uninterrupt(ActorTask::State::kActing);
+    EXPECT_TRUE(dismissed_callback_ran);
+    EXPECT_FALSE(active_manager->HasDialogOrPendingDialog());
+    // An idle sibling controlled surface's dialog must not be dismissed.
+    EXPECT_TRUE(idle_manager->HasDialogOrPendingDialog());
+
+    switch (action) {
+      case DismissAction::kNone:
+        EXPECT_NE(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                      active_contents),
+                  nullptr);
+        std::move(held_callback)
+            .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+        ExpectOkResult(act_future);
+        actor_service->StopTask(task_id,
+                                ActorTask::StoppedReason::kTaskComplete);
+        break;
+      case DismissAction::kStop:
+        EXPECT_EQ(actor_service->GetTask(task_id), nullptr);
+        EXPECT_EQ(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                      active_contents),
+                  nullptr);
+        ExpectErrorResult(act_future, mojom::ActionResultCode::kTaskWentAway);
+        break;
+      case DismissAction::kPause:
+        EXPECT_EQ(task->GetState(), ActorTask::State::kPausedByUser);
+        EXPECT_EQ(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                      active_contents),
+                  nullptr);
+        ExpectErrorResult(act_future, mojom::ActionResultCode::kTaskPaused);
+        actor_service->StopTask(task_id,
+                                ActorTask::StoppedReason::kTaskComplete);
+        break;
+      case DismissAction::kReinterruptWithUserControl:
+      case DismissAction::kReinterruptWithoutUserControl: {
+        const bool expects_actor_control =
+            action == DismissAction::kReinterruptWithoutUserControl;
+        EXPECT_EQ(task->GetState(), ActorTask::State::kWaitingOnUser);
+        EXPECT_EQ(task->IsUnderActorControl(), expects_actor_control);
+        EXPECT_EQ(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                      active_contents) != nullptr,
+                  expects_actor_control);
+        EXPECT_FALSE(act_future.IsReady());
+        task->Uninterrupt(ActorTask::State::kActing);
+        EXPECT_NE(JavaScriptDialogInterceptor::MaybeGetForWebContents(
+                      active_contents),
+                  nullptr);
+        std::move(held_callback)
+            .Run(MakeOkResult(/*requires_page_stabilization=*/false));
+        ExpectOkResult(act_future);
+        actor_service->StopTask(task_id,
+                                ActorTask::StoppedReason::kTaskComplete);
+        break;
+      }
+    }
+
+    idle_manager->CloseDialogWithReason(
+        javascript_dialogs::TabModalDialogManager::DismissalCause::
+            kCancelDialogsCalled);
+  }
 }
 
 }  // namespace

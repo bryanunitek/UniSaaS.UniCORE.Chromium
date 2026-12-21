@@ -23,6 +23,9 @@ import org.chromium.chrome.browser.toolbar.ToolbarTabController;
 import org.chromium.chrome.browser.toolbar.top.NavigationPopup;
 import org.chromium.chrome.browser.toolbar.top.ToolbarChildButton;
 import org.chromium.chrome.browser.toolbar.top.ToolbarUtils;
+import org.chromium.chrome.browser.ui.interaction.ElementIdentifiers;
+import org.chromium.ui.interaction.TrackedElementViews;
+import org.chromium.ui.util.ClickWithMetaStateCallback;
 import org.chromium.ui.util.KeyEventUtils;
 import org.chromium.ui.util.MotionEventUtils;
 import org.chromium.ui.widget.ChromeImageButton;
@@ -81,6 +84,15 @@ public class ForwardButtonCoordinator extends ToolbarChildButton {
         mImageButton = imageButton;
         mHistoryDelegate = historyDelegate;
 
+        // Set element identifier and hook up activated event.
+        TrackedElementViews.setTrackedElementIdentifier(
+                imageButton, ElementIdentifiers.TOOLBAR_FORWARD_BUTTON_ELEMENT_ID);
+        ClickWithMetaStateCallback onButtonPressed =
+                (int metaState, int buttonState) -> {
+                    TrackedElementViews.maybeSendActivatedEvent(mImageButton);
+                    forward(metaState, buttonState, "MobileToolbarForward");
+                };
+
         onTintChanged(
                 mTopUiThemeColorProvider.getTint(),
                 mTopUiThemeColorProvider.getActivityFocusTint(),
@@ -88,9 +100,7 @@ public class ForwardButtonCoordinator extends ToolbarChildButton {
                 mTopUiThemeColorProvider.getBrandedColorScheme());
         onIncognitoStateChanged(mIncognitoStateProvider.isIncognitoSelected());
 
-        mImageButton.setClickCallback(
-                (metaState, buttonState) ->
-                        forward(metaState, buttonState, "MobileToolbarForward"));
+        mImageButton.setClickCallback(onButtonPressed);
         mImageButton.setLongClickable(true);
     }
 
@@ -239,5 +249,15 @@ public class ForwardButtonCoordinator extends ToolbarChildButton {
         }
         ObjectAnimator buttonAnimator = ObjectAnimator.ofFloat(mImageButton, View.ALPHA, 0.f);
         return ToolbarUtils.asFadeOutAnimation(buttonAnimator);
+    }
+
+    /**
+     * Cleans up coordinator resources and unsubscribes from external events. An instance can't be
+     * used after this method is called.
+     */
+    @Override
+    public void destroy() {
+        super.destroy();
+        TrackedElementViews.setTrackedElementIdentifier(mImageButton, null);
     }
 }

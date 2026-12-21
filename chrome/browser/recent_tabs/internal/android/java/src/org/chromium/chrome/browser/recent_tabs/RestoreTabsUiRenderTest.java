@@ -12,6 +12,7 @@ import static org.chromium.base.test.transit.MoreViewMatchers.isDescendantOf;
 import static org.chromium.base.test.transit.ViewFinder.waitForView;
 import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.CURRENT_SCREEN;
 import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.DEVICE_MODEL_LIST;
+import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.NUM_RESTORABLE_TABS;
 import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.NUM_TABS_DESELECTED;
 import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.REVIEW_TABS_MODEL_LIST;
 import static org.chromium.chrome.browser.recent_tabs.RestoreTabsProperties.SELECTED_DEVICE;
@@ -165,6 +166,7 @@ public class RestoreTabsUiRenderTest {
                             TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
                     model.set(TabItemProperties.ON_CLICK_LISTENER, () -> {});
                     tabItems.add(new ListItem(DetailItemType.TAB, model));
+                    mModel.set(NUM_RESTORABLE_TABS, tabItems.size());
 
                     mModel.set(SELECTED_DEVICE, session);
                     mModel.set(CURRENT_SCREEN, HOME_SCREEN);
@@ -200,6 +202,7 @@ public class RestoreTabsUiRenderTest {
                     PropertyModel model =
                             ForeignSessionItemProperties.create(
                                     /* session= */ session,
+                                    /* numRestorableTabs= */ 0,
                                     /* isSelected= */ false,
                                     /* onClickListener= */ () -> {});
                     sessionItems.add(new ListItem(DetailItemType.DEVICE, model));
@@ -249,6 +252,7 @@ public class RestoreTabsUiRenderTest {
                         PropertyModel model =
                                 ForeignSessionItemProperties.create(
                                         /* session= */ session,
+                                        /* numRestorableTabs= */ 0,
                                         /* isSelected= */ true,
                                         /* onClickListener= */ () -> {});
                         sessionItems.add(new ListItem(DetailItemType.DEVICE, model));
@@ -307,6 +311,7 @@ public class RestoreTabsUiRenderTest {
                         PropertyModel model =
                                 ForeignSessionItemProperties.create(
                                         /* session= */ session,
+                                        /* numRestorableTabs= */ 0,
                                         /* isSelected= */ false,
                                         /* onClickListener= */ () -> {});
                         sessionItems.add(new ListItem(DetailItemType.DEVICE, model));
@@ -366,6 +371,7 @@ public class RestoreTabsUiRenderTest {
                                 TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
                         tabItems.add(new ListItem(DetailItemType.TAB, model));
                     }
+                    mModel.set(NUM_RESTORABLE_TABS, tabItems.size());
 
                     mModel.set(CURRENT_SCREEN, HOME_SCREEN);
                     mView.findViewById(R.id.restore_tabs_button_review_tabs).performClick();
@@ -404,6 +410,7 @@ public class RestoreTabsUiRenderTest {
                                 TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
                         tabItems.add(new ListItem(DetailItemType.TAB, model));
                     }
+                    mModel.set(NUM_RESTORABLE_TABS, tabItems.size());
 
                     mModel.set(CURRENT_SCREEN, HOME_SCREEN);
                     mView.findViewById(R.id.restore_tabs_button_review_tabs).performClick();
@@ -436,6 +443,7 @@ public class RestoreTabsUiRenderTest {
                                 TabItemProperties.create(/* tab= */ tab, /* isSelected= */ false);
                         tabItems.add(new ListItem(DetailItemType.TAB, model));
                     }
+                    mModel.set(NUM_RESTORABLE_TABS, tabItems.size());
 
                     mModel.set(CURRENT_SCREEN, HOME_SCREEN);
                     mView.findViewById(R.id.restore_tabs_button_review_tabs).performClick();
@@ -491,6 +499,7 @@ public class RestoreTabsUiRenderTest {
                                 TabItemProperties.create(/* tab= */ tab, /* isSelected= */ true);
                         tabItems.add(new ListItem(DetailItemType.TAB, model));
                     }
+                    mModel.set(NUM_RESTORABLE_TABS, tabItems.size());
 
                     mModel.set(CURRENT_SCREEN, HOME_SCREEN);
                     mView.findViewById(R.id.restore_tabs_button_review_tabs).performClick();

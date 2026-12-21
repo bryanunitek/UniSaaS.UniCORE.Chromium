@@ -34,7 +34,6 @@ import org.chromium.chrome.browser.compositor.overlays.strip.StripLayoutUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabFavicon;
 import org.chromium.chrome.browser.tab.TabObserver;
-import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_ui.MultiThumbnailCardProvider;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tab_ui.TabContentManagerThumbnailProvider;
@@ -44,6 +43,7 @@ import org.chromium.chrome.browser.tab_ui.ThumbnailProvider.MultiThumbnailMetada
 import org.chromium.chrome.browser.tabmodel.TabGroupTitleUtils;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.tasks.tab_management.TabGridCardUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper.DefaultFaviconHelper;
 import org.chromium.components.tab_groups.TabGroupColorId;
@@ -273,7 +273,7 @@ public class StripDragShadowView extends FrameLayout {
         clear();
         Context context = getContext();
         boolean isIncognito = tab.isIncognitoBranded();
-        TabModel tabModel = mTabModelSelector.getModel(isIncognito);
+        TabModel tabModel = mTabModelSelector.getModel(tab.isOffTheRecord());
         if (tabModel == null) return;
 
         // Background color.
@@ -304,7 +304,7 @@ public class StripDragShadowView extends FrameLayout {
                 mMultiThumbnailCardProvider,
                 tab,
                 MultiThumbnailMetadata.createMetadataForTabGroup(
-                        tabGroupId.getToken(),
+                        tabGroupId,
                         isIncognito,
                         colorId,
                         /* actingTabIds= */ Collections.emptyList()),
@@ -339,14 +339,14 @@ public class StripDragShadowView extends FrameLayout {
         assert metadata != null;
 
         // Request the thumbnail.
-        Size thumbnailSize = TabUtils.deriveThumbnailSize(cardSize, getContext());
+        Size thumbnailSize = TabGridCardUtils.deriveThumbnailSize(cardSize, getContext());
         thumbnailProvider.getTabThumbnailWithCallback(
                 metadata,
                 thumbnailSize,
                 /* isSelected= */ false,
                 result -> {
                     if (result != null) {
-                        TabUtils.setDrawableAndUpdateImageMatrix(
+                        TabGridCardUtils.setDrawableAndUpdateImageMatrix(
                                 mThumbnailView, result, thumbnailSize);
                     } else {
                         mThumbnailView.setImageDrawable(null);
@@ -423,17 +423,21 @@ public class StripDragShadowView extends FrameLayout {
         if (DeviceInfo.isXr()) {
             int width = (int) (density * WIDTH_ON_XR_DP);
             int height =
-                    TabUtils.deriveGridCardHeight(width, context, mBrowserControlStateProvider);
+                    TabGridCardUtils.deriveGridCardHeight(
+                            width, context, mBrowserControlStateProvider);
             return new Size(width, height);
         }
 
         // Otherwise, use the default max width and max height to determine the size.
         int width = (int) (density * WIDTH_DP);
-        int height = TabUtils.deriveGridCardHeight(width, context, mBrowserControlStateProvider);
+        int height =
+                TabGridCardUtils.deriveGridCardHeight(width, context, mBrowserControlStateProvider);
         int maxHeight = (int) (density * HEIGHT_DP);
         if (height > maxHeight) {
             height = maxHeight;
-            width = TabUtils.deriveGridCardWidth(height, context, mBrowserControlStateProvider);
+            width =
+                    TabGridCardUtils.deriveGridCardWidth(
+                            height, context, mBrowserControlStateProvider);
         }
         return new Size(width, height);
     }
@@ -452,7 +456,7 @@ public class StripDragShadowView extends FrameLayout {
         if (mDefaultFaviconHelper == null) {
             mDefaultFaviconHelper = new DefaultFaviconHelper();
         }
-        boolean isDarkTheme = tab.isIncognito();
+        boolean isDarkTheme = tab.isIncognitoBranded();
         return mDefaultFaviconHelper.getDefaultFaviconBitmap(
                 context, url, !isDarkTheme, /* useIncognitoNtpIcon= */ false);
     }

@@ -74,9 +74,6 @@ sync_pb::WebauthnCredentialSpecifics CreatePasskeySpecifics(
   passkey.set_user_name("userName");
   passkey.set_user_display_name("userDisplayName");
   passkey.set_creation_time(123456789000);
-  if (options.key_version.has_value()) {
-    passkey.set_key_version(*options.key_version);
-  }
   std::vector<uint8_t> private_key = {'p', 'r', 'i', 'v', 'a', 't',
                                       'e', '_', 'k', 'e', 'y'};
   sync_pb::WebauthnCredentialSpecifics_Encrypted encrypted;
@@ -89,8 +86,12 @@ sync_pb::WebauthnCredentialSpecifics CreatePasskeySpecifics(
     encrypted.set_large_blob_uncompressed_size(100);
   }
   webauthn::passkey_model_utils::EncryptWebauthnCredentialSpecificsData(
-      GetTrustedVaultKey(), /*device_authorization_key=*/std::nullopt,
-      encrypted, &passkey);
+      trusted_vault::TrustedVaultKeyAndVersion(GetTrustedVaultKey(),
+                                               options.key_version.value_or(0)),
+      /*device_authorization_key=*/std::nullopt, encrypted, &passkey);
+  if (!options.key_version.has_value()) {
+    passkey.clear_key_version();
+  }
   return passkey;
 }
 
@@ -140,7 +141,7 @@ TEST_F(CredentialExporterTest, PropagatesExportError) {
 
   [(id<CredentialExportManagerDelegate>)exporter_ onExportError];
 
-  [mock_delegate_ verify];
+  EXPECT_OCMOCK_VERIFY(mock_delegate_);
 }
 
 TEST_F(CredentialExporterTest, ExportsPasswords) {
@@ -169,7 +170,7 @@ TEST_F(CredentialExporterTest, ExportsPasswords) {
         trustedVaultKeys:{}
         userEmail:kUserEmail];
 
-    [mockExportManager verify];
+    EXPECT_OCMOCK_VERIFY(mockExportManager);
   }
 }
 
@@ -197,7 +198,7 @@ TEST_F(CredentialExporterTest, ExportsPasskeys) {
                       trustedVaultKeys:{GetTrustedVaultKeyAndVersion()}
                              userEmail:kUserEmail];
 
-    [mockExportManager verify];
+    EXPECT_OCMOCK_VERIFY(mockExportManager);
   }
 }
 
@@ -227,7 +228,7 @@ TEST_F(CredentialExporterTest, ExportsPasskeysWithHmacSecret) {
                       trustedVaultKeys:{GetTrustedVaultKeyAndVersion()}
                              userEmail:kUserEmail];
 
-    [mockExportManager verify];
+    EXPECT_OCMOCK_VERIFY(mockExportManager);
   }
 }
 
@@ -258,7 +259,7 @@ TEST_F(CredentialExporterTest, ExportsPasskeysWithLargeBlob) {
                       trustedVaultKeys:{GetTrustedVaultKeyAndVersion()}
                              userEmail:kUserEmail];
 
-    [mockExportManager verify];
+    EXPECT_OCMOCK_VERIFY(mockExportManager);
   }
 }
 
@@ -298,7 +299,7 @@ TEST_F(CredentialExporterFidoExtensionsDisabledTest,
                       trustedVaultKeys:{GetTrustedVaultKeyAndVersion()}
                              userEmail:kUserEmail];
 
-    [mockExportManager verify];
+    EXPECT_OCMOCK_VERIFY(mockExportManager);
   }
 }
 

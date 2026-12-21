@@ -62,20 +62,20 @@ histograms along with a detailed description for each histogram.
   <token key="ModelExecutionFeature" variants="OnDeviceModelExecutionFeature"/>
 </histogram>
 
-<histogram name="OnDeviceModel.BenchmarkDuration" units="ms"
-    expires_after="2027-01-17">
+<histogram name="OnDeviceModel.BenchmarkDuration2" units="ms"
+    expires_after="2027-05-02">
   <owner>rmcelrath@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <owner>src/services/on_device_model/OWNERS</owner>
   <summary>
-    Records the time it takes to run the benchmark in
-    OnDeviceModelService.GetEstimatedPerformanceClass(). Logged whenever
-    GetEstimatedPerformanceClass() is called.
+    Records the active (excluding system suspend) time it takes to run the
+    benchmark in ChromeML::GetEstimatedPerformance(). Logged only when the GPU
+    is not blocked and the benchmark actually executes.
   </summary>
 </histogram>
 
 <histogram name="OnDeviceModel.BenchmarkEstimatedTokensPerSecond.{Stage}"
-    units="tk/s" expires_after="2027-04-11">
+    units="tk/s" expires_after="2027-06-13">
   <owner>rmcelrath@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <owner>src/services/on_device_model/OWNERS</owner>
@@ -114,7 +114,7 @@ histograms along with a detailed description for each histogram.
 </histogram>
 
 <histogram name="OnDeviceModel.DeviceHeapSize.{GpuType}" units="MB"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>rmcelrath@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <owner>src/services/on_device_model/OWNERS</owner>
@@ -181,7 +181,8 @@ histograms along with a detailed description for each histogram.
   <owner>src/services/on_device_model/OWNERS</owner>
   <summary>
     Records the reason the GPU was blocked in OnDeviceModelService. Logged
-    whenever ChromeML::IsGpuBlocked() is called.
+    whenever ml::QueryDeviceInfo() is called with log_histogram=true or when
+    BackendImpl::CanCreate() rejects service creation due to a blocked GPU.
   </summary>
 </histogram>
 
@@ -229,6 +230,17 @@ histograms along with a detailed description for each histogram.
   </summary>
 </histogram>
 
+<histogram name="OnDeviceModel.PromptTemplate.ManifestOverrideSkipReason"
+    enum="PromptTemplateOverrideSkipReason" expires_after="2027-06-01">
+  <owner>devincabillo@google.com</owner>
+  <owner>src/services/on_device_model/OWNERS</owner>
+  <summary>
+    Records why a PromptTemplateOverride entry on a reachable BaseModelRecipe
+    was skipped during manifest parsing instead of failing manifest load. Logged
+    each time an invalid override entry is encountered in Manifest::Create().
+  </summary>
+</histogram>
+
 <histogram name="OnDeviceModel.QueueTime.{Priority}" units="ms"
     expires_after="2027-05-09">
   <owner>rmcelrath@chromium.org</owner>
@@ -246,7 +258,7 @@ histograms along with a detailed description for each histogram.
 </histogram>
 
 <histogram name="OnDeviceModel.SystemRAM.{GpuType}" units="MB"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>rmcelrath@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <owner>src/services/on_device_model/OWNERS</owner>
@@ -317,7 +329,7 @@ histograms along with a detailed description for each histogram.
 </histogram>
 
 <histogram name="OnDeviceModel.TokensPerSecond.{Stage}" units="tk/s"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>rmcelrath@chromium.org</owner>
   <owner>sophiechang@chromium.org</owner>
   <owner>src/services/on_device_model/OWNERS</owner>

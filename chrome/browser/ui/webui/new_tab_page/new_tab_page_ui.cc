@@ -85,6 +85,7 @@ content::WebUIDataSource* CreateAndAddNewTabPageUiHtmlSource(
 
   webui::SetupWebUIDataSource(source, kNewTabPageResources,
                               IDR_NEW_TAB_PAGE_NEW_TAB_PAGE_HTML);
+  source->EnableStaticResourceCaching();
 
 #if BUILDFLAG(OPTIMIZE_WEBUI)
   // By default, `SetupWebUIDataSource` maps `new_tab_page.js` to the bundle
@@ -268,6 +269,12 @@ void NewTabPageUI::BindInterface(
 
 #if !BUILDFLAG(IS_ANDROID)
 void NewTabPageUI::BindInterface(
+    mojo::PendingReceiver<ntp::chrome_shortcuts::mojom::PageHandler>
+        pending_page_handler) {
+  handlers_->Bind(std::move(pending_page_handler));
+}
+
+void NewTabPageUI::BindInterface(
     mojo::PendingReceiver<launchpad::mojom::PageHandlerFactory>
         pending_receiver) {
   handlers_->Bind(std::move(pending_receiver));
@@ -306,6 +313,12 @@ void NewTabPageUI::BindInterface(
 
 void NewTabPageUI::BindInterface(
     mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandlerFactory>
+        pending_receiver) {
+  handlers_->Bind(std::move(pending_receiver));
+}
+
+void NewTabPageUI::BindInterface(
+    mojo::PendingReceiver<ntp::open_windows::mojom::PageHandlerFactory>
         pending_receiver) {
   handlers_->Bind(std::move(pending_receiver));
 }

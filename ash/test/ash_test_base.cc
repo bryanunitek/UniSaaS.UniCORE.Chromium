@@ -176,7 +176,7 @@ void AshTestBase::SetUp() {
   std::optional<pixel_test::InitParams> pixel_test_init_params =
       CreatePixelTestInitParams();
   if (pixel_test_init_params) {
-    PrepareForPixelDiffTest();
+    PrepareForPixelDiffTest(*pixel_test_init_params);
     pixel_test_helper_ = std::make_unique<AshPixelTestHelper>(
         std::move(*pixel_test_init_params));
   }
@@ -447,6 +447,20 @@ AmbientAshTestHelper* AshTestBase::GetAmbientAshTestHelper() {
   return ash_test_helper_->ambient_ash_test_helper();
 }
 
+void AshTestBase::LogIn(const AccountId& account_id) {
+  ash_test_helper_->LogIn(account_id);
+  if (pixel_test_helper_) {
+    pixel_test_helper_->StabilizeUi();
+  }
+}
+
+void AshTestBase::AddNewUserThenLogIn(const LoginInfo& login_info) {
+  ash_test_helper_->AddNewUserThenLogIn(login_info);
+  if (pixel_test_helper_) {
+    pixel_test_helper_->StabilizeUi();
+  }
+}
+
 AccountId AshTestBase::SimulateUserLogin(const LoginInfo& info,
                                          bool activate_session) {
   auto account_id = ash_test_helper_->SimulateUserLogin(info, activate_session);
@@ -465,10 +479,14 @@ void AshTestBase::SimulateUserLogin(const AccountId& account_id) {
 
 AccountId AshTestBase::SimulateNewUserFirstLogin(
     const std::string& user_email) {
-  auto account_id = ash_test_helper_->SimulateUserLogin(
-      {.account_id = AccountId::FromUserEmail(user_email),
-       .is_new_profile = true});
+  return SimulateNewUserFirstLogin(
+      {.account_id = AccountId::FromUserEmail(user_email)});
+}
 
+AccountId AshTestBase::SimulateNewUserFirstLogin(const LoginInfo& login_info,
+                                                 bool activate_session) {
+  auto account_id =
+      ash_test_helper_->SimulateNewUserFirstLogin(login_info, activate_session);
   if (pixel_test_helper_) {
     pixel_test_helper_->StabilizeUi();
   }
@@ -507,6 +525,10 @@ void AshTestBase::SetAccessibilityPanelHeight(int panel_height) {
 }
 
 void AshTestBase::ClearLogin() {
+  CHECK(!ash_test_helper_->IsLoggedInViaLogIn())
+      << "ClearLogin() is not supported after LogIn() or "
+         "AddNewUserThenLogIn(), as logging out is not supported in "
+         "production";
   GetSessionControllerClient()->Reset();
   Shell::Get()->RecreateMultiUserWindowManagerForTesting();
 }
@@ -702,7 +724,8 @@ display::Display AshTestBase::GetSecondaryDisplay() const {
   return ash_test_helper_->GetSecondaryDisplay();
 }
 
-void AshTestBase::PrepareForPixelDiffTest() {
+void AshTestBase::PrepareForPixelDiffTest(
+    const pixel_test::InitParams& init_params) {
   // In pixel tests, we want to take screenshots then compare them with the
   // benchmark images. Therefore, enable pixel output in tests.
   base::CommandLine::ForCurrentProcess()->AppendSwitch(
@@ -713,12 +736,17 @@ void AshTestBase::PrepareForPixelDiffTest() {
   base::CommandLine::ForCurrentProcess()->AppendSwitch(
       switches::kStabilizeTimeDependentViewForTests);
 
-  // Use dark mode by default, which is what many gold images expect.
+  // Set the initial color scheme according to `init_params` (defaulting to
+  // dark mode, which existing golden images expect).
   ui::OsSettingsProvider::Get();  // Ensure Ash instance is constructed
   auto* const os_settings_provider = ui::OsSettingsProviderAsh::GetInstance();
   CHECK(os_settings_provider);
+  const bool use_dark_mode =
+      init_params.color_mode.value_or(pixel_test::ColorMode::kDark) ==
+      pixel_test::ColorMode::kDark;
   os_settings_provider->SetColorPaletteData(
-      ui::NativeTheme::PreferredColorScheme::kDark,
+      use_dark_mode ? ui::NativeTheme::PreferredColorScheme::kDark
+                    : ui::NativeTheme::PreferredColorScheme::kLight,
       os_settings_provider->AccentColor(),
       os_settings_provider->SchemeVariant());
 

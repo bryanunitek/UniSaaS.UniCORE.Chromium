@@ -60,6 +60,7 @@
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_request.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/weborigin/kurl.h"
 #include "third_party/blink/renderer/platform/weborigin/scheme_registry.h"
 #include "third_party/blink/renderer/platform/widget/frame_widget.h"
@@ -359,11 +360,12 @@ Frame* CreateNewWindow(LocalFrame& opener_frame,
 
   const KURL& url = request.GetResourceRequest().Url();
   if (url.ProtocolIsJavaScript()) {
-    if (opener_window
-            .CheckAndGetJavascriptUrl(request.JavascriptWorld(), url,
-                                      nullptr /* element */,
-                                      request.GetOriginWindow())
-            .empty()) {
+    // Only check CSP here; Trusted Types is checked in
+    // ScriptController::ExecuteJavaScriptURL(). Running a Trusted Types default
+    // policy here would execute author script mid-window-creation (potentially
+    // navigating or detaching `opener_frame`) and run the check twice.
+    if (!opener_window.AllowInlineJavascriptUrl(request.JavascriptWorld(), url,
+                                                nullptr /* element */)) {
       return nullptr;
     }
   }
@@ -382,6 +384,12 @@ Frame* CreateNewWindow(LocalFrame& opener_frame,
         mojom::blink::ConsoleMessageSource::kSecurity,
         mojom::blink::ConsoleMessageLevel::kError,
         StrCat({"Not allowed to load local resource: ", url.ElidedString()})));
+    return nullptr;
+  }
+
+  if (RuntimeEnabledFeatures::
+          BlockDanglingMarkupInRemoteAndNewWindowEnabled() &&
+      request.IsBlockedByDanglingMarkup()) {
     return nullptr;
   }
 

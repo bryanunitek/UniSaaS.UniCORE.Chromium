@@ -2,8 +2,30 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-source_set("features") {
-  public = [ "page_content_sharing_features.h" ]
-  sources = [ "page_content_sharing_features.cc" ]
-  public_deps = [ "//base" ]
+source_set("page_content_sharing") {
+  public = [ "page_content_sharing_service_factory.h" ]
+  sources = [ "page_content_sharing_service_factory.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/profiles:profile",
+  ]
+  deps = [
+    "//components/keyed_service/content",
+    "//components/page_content_sharing",
+    "//content/public/browser",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "page_content_sharing_service_factory_unittest.cc" ]
+  deps = [
+    ":page_content_sharing",
+    "//base/test:test_support",
+    "//chrome/browser/profiles:profile",
+    "//chrome/test/base:testing_profile",
+    "//components/page_content_sharing",
+    "//content/test:test_support",
+    "//testing/gtest",
+  ]
 }

@@ -15,6 +15,11 @@
 #include "partition_alloc/partition_alloc_constants.h"
 #include "partition_alloc/shim/allocator_shim_dispatch_to_noop_on_free.h"
 
+#if BUILDFLAG(IS_ANDROID) && !defined(ARCH_CPU_32_BITS)
+#include "base/byte_size.h"
+#include "base/system/sys_info.h"
+#endif
+
 namespace base::features {
 
 namespace {
@@ -207,12 +212,6 @@ BASE_FEATURE_ENUM_PARAM(BackupRefPtrMode,
 // Note: Do not use the prepared macro as of no need for a local cache.
 constinit const FeatureParam<int> kBackupRefPtrExtraExtrasSizeParam{
     &kPartitionAllocBackupRefPtr, "brp-extra-extras-size", 0};
-constinit const FeatureParam<bool> kBackupRefPtrSuppressDoubleFreeDetectedCrash{
-    &kPartitionAllocBackupRefPtr, "brp-suppress-double-free-detected-crash",
-    false};
-constinit const FeatureParam<bool> kBackupRefPtrSuppressCorruptionDetectedCrash{
-    &kPartitionAllocBackupRefPtr, "brp-suppress-corruption-detected-crash",
-    false};
 
 BASE_FEATURE(kPartitionAllocMemoryTagging,
 #if PA_BUILDFLAG(USE_FULL_MTE) || BUILDFLAG(IS_ANDROID)
@@ -298,19 +297,10 @@ constinit const FeatureParam<BucketDistributionMode>
 #endif  // BUILDFLAG(IS_ANDROID) && defined(ARCH_CPU_32_BITS)
         &kPartitionAllocBucketDistributionOption};
 
-BASE_FEATURE(kPartitionAllocMemoryReclaimer, FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE_PARAM(TimeDelta,
-                   kPartitionAllocMemoryReclaimerInterval,
-                   &kPartitionAllocMemoryReclaimer,
-                   "interval",
-                   TimeDelta()  // Defaults to zero.
-);
-
 // Whether the periodic memory reclaim interval adapts to how much memory is
 // actually reclaimable, instead of running at a fixed cadence: back off while
 // there is little to decommit, so that idle processes wake up less often, and
-// ramp back up once there is a lot. Only consulted when
-// `kPartitionAllocMemoryReclaimerInterval` does not pin the interval.
+// ramp back up once there is a lot.
 BASE_FEATURE(kPartitionAllocAdaptiveMemoryReclaimInterval,
              FEATURE_DISABLED_BY_DEFAULT);
 // Bounds of the back-off. The interval starts at `default_interval` and stays
@@ -382,7 +372,30 @@ BASE_FEATURE_PARAM(int,
                    kPartitionAllocBackgroundEmptySlotSpanRingSize,
                    &kPartitionAllocAdjustSizeWhenInForeground,
                    "background-ring-size",
+// Keep Android at kSmall (16) to match its disabled default without changing
+// the kMedium (128) default already shipped on Mac and Windows.
+#if BUILDFLAG(IS_ANDROID)
+                   partition_alloc::internal::SlotSpanRingMaxSize::kSmall);
+#else
                    partition_alloc::internal::SlotSpanRingMaxSize::kMedium);
+#endif
+
+bool ShouldAdjustPartitionAllocSizeWhenInForeground() {
+#if BUILDFLAG(IS_ANDROID) && defined(ARCH_CPU_32_BITS)
+  return false;
+#else
+#if BUILDFLAG(IS_ANDROID)
+  // Restrict the RAM gate to Android so we don't change shipped desktop
+  // defaults (Mac/Win enable the feature without a RAM check). Check RAM
+  // before the feature flag so <8GB devices are not enrolled in Finch trials;
+  // 6.5 GiB accounts for OS/driver carveouts and matches base::SysInfo.
+  if (SysInfo::AmountOfTotalPhysicalMemory() < GiB(6.5)) {
+    return false;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+  return FeatureList::IsEnabled(kPartitionAllocAdjustSizeWhenInForeground);
+#endif  // BUILDFLAG(IS_ANDROID) && defined(ARCH_CPU_32_BITS)
+}
 
 #if PA_BUILDFLAG(ENABLE_PARTITION_LOCK_PRIORITY_INHERITANCE)
 BASE_FEATURE(kPartitionAllocUsePriorityInheritanceLocks,
@@ -392,5 +405,9 @@ BASE_FEATURE(kPartitionAllocUsePriorityInheritanceLocks,
 BASE_FEATURE(kPartitionAllocMemoryPressureMonitor, FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPartitionAllocDumpOnHighBrpRefCount, FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+BASE_FEATURE(kPartitionAllocAndroidFastTls, FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 }  // namespace base::features

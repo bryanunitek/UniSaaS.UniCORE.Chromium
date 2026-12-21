@@ -8,6 +8,7 @@
 #include "base/run_loop.h"
 #include "base/strings/strcat.h"
 #include "base/test/bind.h"
+#include "build/build_config.h"
 #include "build/buildflag.h"
 #include "cc/paint/paint_op.h"
 #include "cc/test/paint_op_matchers.h"
@@ -43,6 +44,7 @@
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
 #include "third_party/blink/renderer/platform/scheduler/public/post_cross_thread_task.h"
 #include "third_party/blink/renderer/platform/testing/paint_test_configurations.h"
+#include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
 
 using ::blink_testing::ClearRectFlags;
@@ -1881,6 +1883,44 @@ TEST_P(HTMLCanvasElementTest,
   EXPECT_EQ(WebAutofillState::kNotFilled, select->GetAutofillState());
 }
 
+// Tests that moving a select into a canvas also ends a preview without a
+// suggested option, e.g. if the previewed value matches none of the options.
+// Otherwise, page scripts could learn whether the previewed value is one of the
+// options by observing whether `:autofill` stops matching.
+TEST_P(HTMLCanvasElementTest,
+       MoveIntoCanvasClearsSelectPreviewWithoutSuggestedOption) {
+  GetDocument().body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
+    <canvas id="canvas" content="drawable"></canvas>
+    <select id="select_id" drawable>
+      <option value="Bar">Bar</option>
+      <option value="Foo">Foo</option>
+    </select>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* canvas = GetElementById("canvas");
+  auto* select = To<HTMLSelectElement>(GetElementById("select_id"));
+  auto* preview = select->GetAutofillPreviewElement();
+  ASSERT_TRUE(preview);
+  // This is what Autofill does when the previewed value matches no option.
+  select->SetSuggestedValue("not-an-option");
+  select->SetAutofillState(WebAutofillState::kPreviewed);
+  ASSERT_TRUE(select->IsPreviewed());
+  ASSERT_TRUE(select->SuggestedValue().empty());
+  ASSERT_FALSE(select->HasInCanvasSubtreeStyle());
+  ASSERT_TRUE(select->matches(AtomicString(":autofill"), ASSERT_NO_EXCEPTION));
+  // No option matches, so no preview popover is shown.
+  ASSERT_FALSE(preview->popoverOpen());
+
+  canvas->appendChild(select);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_TRUE(select->HasInCanvasSubtreeStyle());
+  EXPECT_FALSE(select->IsPreviewed());
+  EXPECT_FALSE(select->matches(AtomicString(":autofill"), ASSERT_NO_EXCEPTION));
+  EXPECT_FALSE(preview->popoverOpen());
+}
+
 TEST_P(HTMLCanvasElementTest, MoveBeforeOutOfCanvasIntoShadowDom) {
   ScopedCanvasDrawElementForTest forced_canvas_draw_element_feature(true);
   GetDocument().body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
@@ -2014,7 +2054,11 @@ TEST_P(HTMLCanvasElementTest, NormalCanvasDoesNotNotifyOutOfBandFrame) {
 
 // TODO(crbug.com/41449024): enable desynchronized on Mac.
 #if !BUILDFLAG(IS_MAC)
+// The low-latency tests below need an accelerated canvas, so they enable it
+// explicitly rather than rely on the process-wide default, which other tests
+// running in the same process can change (see crbug.com/598114560).
 TEST_P(HTMLCanvasElementTest, LowLatencyCanvasNotifiesOutOfBandFrame) {
+  ScopedAccelerated2dCanvasForTest accelerated_2d_canvas(true);
   scoped_refptr<viz::TestContextProvider> raster_context_provider =
       viz::TestContextProvider::CreateRaster();
   InitializeSharedGpuContext(raster_context_provider.get());
@@ -2056,6 +2100,7 @@ TEST_P(HTMLCanvasElementTest, LowLatencyCanvasNotifiesOutOfBandFrame) {
 }
 
 TEST_P(HTMLCanvasElementTest, OpaqueLowLatencyCanvasNotifiesOutOfBandFrame) {
+  ScopedAccelerated2dCanvasForTest accelerated_2d_canvas(true);
   scoped_refptr<viz::TestContextProvider> raster_context_provider =
       viz::TestContextProvider::CreateRaster();
   InitializeSharedGpuContext(raster_context_provider.get());
@@ -2098,6 +2143,7 @@ TEST_P(HTMLCanvasElementTest, OpaqueLowLatencyCanvasNotifiesOutOfBandFrame) {
 
 TEST_P(HTMLCanvasElementTest,
        HiddenLowLatencyCanvasDoesNotNotifyOutOfBandFrame) {
+  ScopedAccelerated2dCanvasForTest accelerated_2d_canvas(true);
   scoped_refptr<viz::TestContextProvider> raster_context_provider =
       viz::TestContextProvider::CreateRaster();
   InitializeSharedGpuContext(raster_context_provider.get());
@@ -2161,6 +2207,7 @@ class TestCanvasDrawListener : public GarbageCollected<TestCanvasDrawListener>,
 }  // namespace
 
 TEST_P(HTMLCanvasElementTest, LowLatencyCanvasNotifiesListenersBeforeDispatch) {
+  ScopedAccelerated2dCanvasForTest accelerated_2d_canvas(true);
   scoped_refptr<viz::TestContextProvider> raster_context_provider =
       viz::TestContextProvider::CreateRaster();
   InitializeSharedGpuContext(raster_context_provider.get());

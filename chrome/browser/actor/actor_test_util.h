@@ -47,6 +47,9 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/protobuf/src/google/protobuf/descriptor.h"
 #include "ui/gfx/geometry/point.h"
+#include "url/gurl.h"
+
+class Profile;
 
 namespace base {
 class CommandLine;
@@ -55,6 +58,10 @@ class CommandLine;
 namespace content {
 class RenderFrameHost;
 }  // namespace content
+
+namespace policy {
+class ScopedManagementServiceOverrideForTesting;
+}  // namespace policy
 
 namespace tabs {
 class TabInterface;
@@ -240,11 +247,13 @@ std::unique_ptr<ToolRequest> MakeMouseMoveRequest(tabs::TabInterface& tab,
                                                   const gfx::Point& move_point);
 std::unique_ptr<ToolRequest> MakeNavigateRequest(tabs::TabInterface& tab,
                                                  std::string_view target_url);
-std::unique_ptr<ToolRequest> MakePerformSearchRequest(tabs::TabInterface& tab,
-                                                      std::string_view query);
 std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(tabs::TabInterface& tab,
                                                         const GURL& site_url,
                                                         std::string_view query);
+std::unique_ptr<ToolRequest> MakeTemplateUrlSearchRequest(
+    tabs::TabInterface& tab,
+    std::optional<GURL> site_url,
+    std::string_view query);
 std::unique_ptr<ToolRequest> MakeTypeRequest(content::RenderFrameHost& rfh,
                                              int content_node_id,
                                              std::string_view text,
@@ -349,6 +358,15 @@ void ExpectElementDisabledResultWithReason(ActResultFuture& future,
 // `std::nullopt` when the node ID or document identifier cannot be retrieved.
 std::optional<DomNode> GetDomNodeOnPage(content::RenderFrameHost& rfh,
                                         std::string_view query_selector);
+
+// Gets the DOM node matching `query_selector` inside `iframe_rfh` (located
+// within `main_rfh` by `iframe_selector` when same-process), or returns
+// `std::nullopt` when the node ID cannot be retrieved. Creates
+// `DocumentIdentifierUserData` on `iframe_rfh` if not yet present.
+std::optional<DomNode> GetDomNodeInIframe(content::RenderFrameHost& main_rfh,
+                                          content::RenderFrameHost& iframe_rfh,
+                                          std::string_view iframe_selector,
+                                          std::string_view query_selector);
 
 // Sets up GLIC_ACTION_PAGE_BLOCK to block the given host via component updater.
 bool SetUpOptimizationGuideComponentBlocklist(const base::FilePath& path,
@@ -491,6 +509,12 @@ class MockActorTaskDelegate : public ActorTaskDelegate {
                ToolValidationCallback callback),
               (override));
 
+  // Returns true by default.
+  MOCK_METHOD(bool,
+              CanObserveActorSurface,
+              (TaskId task_id, ActorSurfaceHandle actor_surface_handle),
+              (const, override));
+
   base::WeakPtr<MockActorTaskDelegate> GetWeakPtr() {
     return weak_factory_.GetWeakPtr();
   }
@@ -591,6 +615,25 @@ class ActorJournalRecorder : public AggregatedJournal::Observer {
   std::vector<Entry> entries_;
   base::ScopedObservation<AggregatedJournal, AggregatedJournal::Observer>
       observation_{this};
+};
+
+// Overrides both platform and `profile` enterprise management authorities to
+// `NONE` for the lifetime of the object so tests behave deterministically on
+// managed bots and developer machines. Must be destroyed before `profile`.
+class ScopedUnmanagedForTesting {
+ public:
+  explicit ScopedUnmanagedForTesting(Profile* profile);
+  ScopedUnmanagedForTesting(const ScopedUnmanagedForTesting&) = delete;
+  ScopedUnmanagedForTesting& operator=(const ScopedUnmanagedForTesting&) =
+      delete;
+  ~ScopedUnmanagedForTesting();
+
+ private:
+  // Destroy `profile_override_` before `platform_override_`.
+  std::unique_ptr<policy::ScopedManagementServiceOverrideForTesting>
+      platform_override_;
+  std::unique_ptr<policy::ScopedManagementServiceOverrideForTesting>
+      profile_override_;
 };
 
 }  // namespace actor

@@ -19,6 +19,7 @@
 #include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
+#include "components/split_tabs/split_update_type.h"
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -192,7 +193,7 @@ TEST_F(SplitViewCujControllerTest, NtpBounceVsPopulatedViaReplaceOrNavigation) {
   const auto split1 = w.CreateSplit(1, kTabContextMenu);
   w.model().UpdateTabInSplit(ntp1->GetHandle(),
                              w.model().GetTabAtIndex(0)->GetHandle(),
-                             TabStripModel::SplitUpdateType::kReplace);
+                             split_tabs::SplitUpdateType::kReplace);
   task_environment()->FastForwardBy(base::Seconds(15));
   w.model().RemoveSplit(split1);
   EXPECT_THAT(w.TakeEvents(),
@@ -244,7 +245,8 @@ TEST_F(SplitViewCujControllerTest,
 
   // Full-window closes before 15s suppress early-exit events.
   w2.CreateSplit(0);
-  w2.model().ExecuteContextMenuCommand(0, TabStripModel::CommandCloseTab);
+  w2.model().ExecuteContextMenuCommand(w2.model().GetTabAtIndex(0),
+                                       TabStripModel::CommandCloseTab);
   EXPECT_THAT(w2.TakeEvents(),
               ElementsAre(kSplitViewEnteredViaLinkContextMenuCustomEventId));
   w1.CreateSplit(0);

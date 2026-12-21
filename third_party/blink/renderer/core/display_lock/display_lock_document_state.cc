@@ -7,14 +7,17 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/trace_event/trace_event.h"
+#include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/display_lock/display_lock_context.h"
 #include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
+#include "third_party/blink/renderer/core/dom/range.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_in_progress_scope.h"
+#include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/intersection_observer/intersection_observer.h"
@@ -25,6 +28,7 @@
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/heap/member.h"
+#include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 
 namespace {
 
@@ -39,6 +43,18 @@ constexpr unsigned kMaxConsoleMessages = 500;
 
 namespace blink {
 
+namespace {
+
+bool IsOutsideInterleavingRoot(const Element& element,
+                               const Element* interleaving_root) {
+  return interleaving_root &&
+         (&element == interleaving_root ||
+          !FlatTreeTraversal::ContainsIncludingPseudoElement(*interleaving_root,
+                                                             element));
+}
+
+}  // namespace
+
 DisplayLockDocumentState::DisplayLockDocumentState(Document* document)
     : document_(document) {}
 
@@ -48,6 +64,7 @@ void DisplayLockDocumentState::Trace(Visitor* visitor) const {
   visitor->Trace(display_lock_contexts_);
   visitor->Trace(focused_display_lock_contexts_);
   visitor->Trace(view_transition_display_lock_contexts_);
+  visitor->Trace(pending_containment_validation_contexts_);
   visitor->Trace(forced_node_infos_);
   visitor->Trace(forced_range_infos_);
 }
@@ -85,13 +102,31 @@ void DisplayLockDocumentState::RemoveDisplayLockContext(
   if (focused_it != focused_display_lock_contexts_.end()) {
     focused_display_lock_contexts_.erase(focused_it);
   }
-
   auto vt_it = view_transition_display_lock_contexts_.find(context);
   CHECK_EQ(vt_it != view_transition_display_lock_contexts_.end(),
            context->DescendantIsViewTransitionElement());
   if (vt_it != view_transition_display_lock_contexts_.end()) {
     view_transition_display_lock_contexts_.erase(vt_it);
   }
+  pending_containment_validation_contexts_.erase(context);
+}
+
+void DisplayLockDocumentState::AddPendingContainmentValidation(
+    DisplayLockContext* context) {
+  pending_containment_validation_contexts_.insert(context);
+}
+
+void DisplayLockDocumentState::RemovePendingContainmentValidation(
+    DisplayLockContext* context) {
+  pending_containment_validation_contexts_.erase(context);
+}
+
+HeapVector<Member<DisplayLockContext>>
+DisplayLockDocumentState::TakePendingContainmentValidation() {
+  HeapVector<Member<DisplayLockContext>> pending_contexts(
+      pending_containment_validation_contexts_);
+  pending_containment_validation_contexts_.clear();
+  return pending_contexts;
 }
 
 void DisplayLockDocumentState::AddFocusedDisplayLockContext(
@@ -309,9 +344,44 @@ bool DisplayLockDocumentState::ActivatableDisplayLocksForced(
 }
 
 bool DisplayLockDocumentState::ShouldDeferFlatTreeTraversal() const {
+  // During DOM removal, ShadowRoot::RemovedFrom() can remove a dirty shadow
+  // root from the document's slot assignment recalc set before descendants are
+  // removed, so IsSlotAssignmentDirty() may already be false while walking the
+  // flat tree would still trigger a forbidden slot assignment recalc.
   return SlotAssignmentRecalcInProgressScope::IsActive() ||
          (SlotAssignmentRecalcForbiddenScope::IsForbidden() &&
-          document_->IsSlotAssignmentDirty());
+          (document_->IsSlotAssignmentDirty() ||
+           document_->GetStyleEngine().InDOMRemoval()));
+}
+
+bool DisplayLockDocumentState::IsInStyleOrLayout() const {
+  return document_->InStyleRecalc() ||
+         document_->GetStyleEngine().InRebuildLayoutTree() ||
+         (document_->View() && document_->View()->IsInPerformLayout());
+}
+
+bool DisplayLockDocumentState::ShouldDeferTopLayerUpdate() const {
+  return ShouldDeferFlatTreeTraversal() || IsInStyleOrLayout();
+}
+
+void DisplayLockDocumentState::ScheduleTopLayerChecks() {
+  if (display_lock_contexts_.empty()) {
+    return;
+  }
+  for (auto context : display_lock_contexts_) {
+    // If making every DisplayLockContext check whether its in the top layer
+    // is too slow, then we could actually repeat
+    // MarkAncestorContextsHaveTopLayerElement in the next frame instead.
+    context->ScheduleTopLayerCheck();
+  }
+  // DisplayLockContext::ScheduleTopLayerCheck() calls
+  // PageAnimator::ScheduleVisualUpdate(), which drops requests while a
+  // lifecycle update for painting is active. Schedule directly on the view
+  // when deferring during style or layout so WillStartLifecycleUpdate() runs
+  // on the next frame.
+  if (IsInStyleOrLayout()) {
+    ScheduleAnimation();
+  }
 }
 
 bool DisplayLockDocumentState::NeedsNodeMoveUpdate() const {
@@ -328,17 +398,12 @@ void DisplayLockDocumentState::ElementAddedToTopLayer(Element* element) {
   // element, which already owns top-layer display-lock state. Updating locks
   // when ::backdrop is created during style recalc would mutate unrelated locks
   // while `CanDirtyStyle()` is false.
-  if (element->IsBackdropPseudoElement()) {
+  if (display_lock_contexts_.empty() || element->IsBackdropPseudoElement()) {
     return;
   }
 
-  if (ShouldDeferFlatTreeTraversal()) {
-    for (auto context : display_lock_contexts_) {
-      // If making every DisplayLockContext check whether its in the top layer
-      // is too slow, then we could actually repeat
-      // MarkAncestorContextsHaveTopLayerElement in the next frame instead.
-      context->ScheduleTopLayerCheck();
-    }
+  if (ShouldDeferTopLayerUpdate()) {
+    ScheduleTopLayerChecks();
     return;
   }
 
@@ -380,13 +445,12 @@ void DisplayLockDocumentState::UpdateTopLayerElementAncestorLocks() {
   if (display_lock_contexts_.empty()) {
     return;
   }
-  if (ShouldDeferFlatTreeTraversal()) {
-    for (auto context : display_lock_contexts_) {
-      // If making every DisplayLockContext check whether its in the top layer
-      // is too slow, then we could actually repeat
-      // MarkAncestorContextsHaveTopLayerElement in the next frame instead.
-      context->ScheduleTopLayerCheck();
-    }
+  // When no top-layer elements remain, this only clears flags without walking
+  // the flat tree, so we only need to defer flat-tree traversal when elements
+  // remain.
+  if (IsInStyleOrLayout() || (!document_->TopLayerElements().empty() &&
+                              ShouldDeferFlatTreeTraversal())) {
+    ScheduleTopLayerChecks();
     return;
   }
 
@@ -643,6 +707,12 @@ void DisplayLockDocumentState::ForceLockIfNeeded(Element* element) {
 
 void DisplayLockDocumentState::ForcedNodeInfo::ForceLockIfNeeded(
     Element* new_locked_element) {
+  // Disconnected nodes cannot be inside a newly locked connected element, and
+  // walking their flat-tree ancestors during style recalc can trigger slot
+  // assignment recalc on a disconnected dirty shadow root while forbidden.
+  if (!node_->isConnected()) {
+    return;
+  }
   auto ancestor_view = self_forced_
                            ? FlatTreeTraversal::InclusiveAncestorsOf(*node_)
                            : FlatTreeTraversal::AncestorsOf(*node_);
@@ -657,6 +727,12 @@ void DisplayLockDocumentState::ForcedNodeInfo::ForceLockIfNeeded(
 
 void DisplayLockDocumentState::ForcedRangeInfo::ForceLockIfNeeded(
     Element* new_locked_element) {
+  // Same as ForcedNodeInfo::ForceLockIfNeeded(): skip disconnected ranges so
+  // InclusiveAncestorsOfRange() does not walk flat-tree ancestors of a
+  // disconnected dirty shadow root while slot assignment recalc is forbidden.
+  if (!range_->FirstNode() || !range_->FirstNode()->isConnected()) {
+    return;
+  }
   for (Element* element :
        DisplayLockUtilities::InclusiveAncestorsOfRange(*range_)) {
     if (element == new_locked_element) {
@@ -719,6 +795,105 @@ DisplayLockDocumentState::ScopedForceActivatableDisplayLocks::
     CHECK_GT(state->non_auto_display_locks_forced_, 0);
     --state->non_auto_display_locks_forced_;
   }
+}
+
+DisplayLockDocumentState::ValidationLoopScope::ValidationLoopScope(
+    Document& document)
+    : document_(document),
+      enabled_(
+          RuntimeEnabledFeatures::DisplayLockLayoutObjectEligibilityEnabled()) {
+  if (!enabled_) {
+    return;
+  }
+  // `ValidationLoopScope` instances may nest (for example, post-layout
+  // validation in `LocalFrameView::UpdateStyleAndLayoutInternal()` wraps the
+  // per-rebuild loop in `StyleEngine::RecalcStyleAndRebuildLayoutTree()`),
+  // but a new scope must never be created re-entrantly while
+  // `ValidatePendingDisplayLocks()` is actively running.
+  CHECK(!document_.GetDisplayLockDocumentState().InContainmentValidation());
+}
+
+DisplayLockDocumentState::ValidationLoopScope::~ValidationLoopScope() {
+  if (!enabled_) {
+    return;
+  }
+  CHECK(!is_retrying_)
+      << "ValidationLoopScope destroyed while a validation retry is pending";
+}
+
+bool DisplayLockDocumentState::ValidationLoopScope::ValidateAndContinue(
+    Element* interleaving_root) {
+  if (!enabled_) {
+    return false;
+  }
+  DisplayLockDocumentState& state = document_.GetDisplayLockDocumentState();
+  CHECK(!state.InContainmentValidation());
+
+  const bool needs_retry =
+      document_.IsActive() && ValidatePendingDisplayLocks(interleaving_root);
+  if (needs_retry) {
+    if (!is_retrying_) {
+      ++state.containment_validation_retry_count_;
+      is_retrying_ = true;
+    }
+    // Each retry must resolve at least one `DisplayLockContext`; bound
+    // conservatively by `2 * DisplayLockCount() + 1` to guard against an
+    // unbounded loop even if a context toggles twice (e.g. via ancestor
+    // reattachment).
+    const size_t max_iterations =
+        static_cast<size_t>(state.DisplayLockCount()) * 2 + 1;
+    CHECK_LE(++iterations_, max_iterations);
+    return true;
+  }
+
+  if (is_retrying_) {
+    CHECK_GT(state.containment_validation_retry_count_, 0);
+    --state.containment_validation_retry_count_;
+    is_retrying_ = false;
+  }
+  return false;
+}
+
+bool DisplayLockDocumentState::ValidationLoopScope::ValidatePendingDisplayLocks(
+    Element* interleaving_root) {
+  StyleEngine& style_engine = document_.GetStyleEngine();
+  CHECK(!style_engine.InRebuildLayoutTree());
+  DisplayLockDocumentState& state = document_.GetDisplayLockDocumentState();
+  if (!state.HasPendingContainmentValidation() ||
+      !RuntimeEnabledFeatures::DisplayLockLayoutObjectEligibilityEnabled()) {
+    return false;
+  }
+
+  base::AutoReset<bool> validation_scope(&state.in_containment_validation_,
+                                         true);
+
+  HeapVector<Member<DisplayLockContext>> pending_contexts =
+      state.TakePendingContainmentValidation();
+  bool did_dirty_style = false;
+  for (DisplayLockContext* context : pending_contexts) {
+    Element* element = context->GetElement();
+    if (!element) {
+      continue;
+    }
+    if (IsOutsideInterleavingRoot(*element, interleaving_root)) {
+      // Defer entries outside `interleaving_root` (for example,
+      // `interleaving_root` itself during out-of-flow @position-try recalc, or
+      // ::scroll-marker pseudo-elements attached during layout) so the owning
+      // or post-layout update validates them later.
+      state.AddPendingContainmentValidation(context);
+      continue;
+    }
+    if (context->ValidateContainment()) {
+      element->SetNeedsStyleRecalc(kLocalStyleChange,
+                                   StyleChangeReasonForTracing::Create(
+                                       style_change_reason::kDisplayLock));
+      did_dirty_style = true;
+    }
+  }
+  if (!did_dirty_style) {
+    return false;
+  }
+  return style_engine.NeedsStyleRecalc();
 }
 
 void DisplayLockDocumentState::NotifyPrintingOrPreviewChanged() {

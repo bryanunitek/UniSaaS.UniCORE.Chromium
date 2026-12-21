@@ -9,11 +9,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/cancelable_callback.h"
-#include "base/check.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
@@ -44,6 +44,7 @@
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 class Profile;
 namespace content {
@@ -115,16 +116,10 @@ class ActorTask : public base::SupportsUserData {
   const std::optional<std::string>& transport_session_id() const {
     return transport_session_id_;
   }
-
-  // Used for late registration/backfilling of the source-defined ID (e.g. Glic
-  // conversation ID or TTC session ID) when it is not yet known at task
-  // creation time.
-  void SetSourceId(std::string id) {
-    CHECK(!id.empty(), base::NotFatalUntil::M161);
-    CHECK(!source_info_.id.has_value() || source_info_.id == id,
-          base::NotFatalUntil::M161);
-    source_info_.id = std::move(id);
-  }
+  // Sets the conversation associated with the task when it becomes available
+  // after task creation. `conversation.id` must be non-empty, and overwriting
+  // an existing conversation with a different value trips a CHECK.
+  void SetConversation(TaskSourceInfo::Conversation conversation);
 
   glic::mojom::FeatureMode feature_mode() const { return feature_mode_; }
 
@@ -138,6 +133,11 @@ class ActorTask : public base::SupportsUserData {
   // Returns whether tools may interrupt the task to prompt the user to focus a
   // tab.
   bool can_interrupt_for_focus() const { return can_interrupt_for_focus_; }
+
+  // Returns whether the task operates in exclusive mode on its target tabs
+  // (retaining tabs across Act() turns and gating/confirming user UI
+  // navigations).
+  bool is_exclusive() const { return is_exclusive_; }
 
   std::optional<glic::mojom::InvocationSource> glic_initial_invocation_source()
       const {
@@ -161,10 +161,10 @@ class ActorTask : public base::SupportsUserData {
     return policy_checker_.get();
   }
 
-  // Once `state_` leaves kCreated it should never go back. Once `state_` enters
+  // Once a task leaves kCreated it should never go back. Once it enters
   // kFinished, kCancelled, or kFailed it should never change. These states are
-  // granular, prefer using the Is[Actor|User]Controlled and IsCompleted methods
-  // rather than querying `state_` directly.
+  // granular; prefer using the Is[Actor|User]Controlled and IsCompleted methods
+  // rather than querying `GetState()` directly.
   //
   // LINT.IfChange(State)
   // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.chrome.browser.actor
@@ -183,7 +183,8 @@ class ActorTask : public base::SupportsUserData {
     kFailed = 8,
     kMaxValue = kFailed,
   };
-  // LINT.ThenChange(//tools/metrics/histograms/metadata/actor/histograms.xml:ActorTaskState, //tools/metrics/histograms/metadata/actor/enums.xml:ActorTaskState)
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/actor/histograms.xml:ActorTaskState,
+  // //tools/metrics/histograms/metadata/actor/enums.xml:ActorTaskState)
 
   // LINT.IfChange(StoppedReason)
   // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.chrome.browser.actor
@@ -221,7 +222,11 @@ class ActorTask : public base::SupportsUserData {
     kWaitingIrrelevantUserInput = 6,
     kWaitingUnsafeCounterAbuseVerdict = 7,
     kWaitingForExperimentalTriggeringConsent = 8,
-    kMaxValue = kWaitingForExperimentalTriggeringConsent,
+    // Must be entered with `retain_user_control = false` (matching
+    // `kWaitingUserConfirmation`) so `ActorTaskUiModelImpl` does not expose
+    // `Resume` or `TakeOver` while a transport yield is pending.
+    kWaitingUserNavigationConfirmation = 9,
+    kMaxValue = kWaitingUserNavigationConfirmation,
   };
 
   State GetState() const;
@@ -230,9 +235,9 @@ class ActorTask : public base::SupportsUserData {
   // and remove it from the public interface.
   void SetState(State new_state);
 
-  std::optional<InterruptReason> GetInterruptReason() const {
-    return interrupt_reason_;
-  }
+  // Only populated while in `State::kWaitingOnUser`; cleared on any transition
+  // out of `State::kWaitingOnUser`.
+  std::optional<InterruptReason> GetInterruptReason() const;
 
   TaskDuration get_task_duration() const { return duration_; }
 
@@ -260,24 +265,26 @@ class ActorTask : public base::SupportsUserData {
   // in-progress action.
   void Pause(bool from_actor);
 
-  // Resume() puts the task back into an actor-controlled state. The caller is
-  // responsible for updating the actor with the latest state of the browser.
+  // Resume() exits `State::kPausedByUser` or `State::kPausedByActor` back into
+  // `State::kReflecting`. Does nothing for `State::kWaitingOnUser` (use
+  // `Uninterrupt()` for interrupts). The caller is responsible for updating the
+  // actor with the latest state of the browser.
   void Resume();
 
   // Pauses the task as the user if the actor controls it and records that the
-  // user took over. Does nothing once the task has completed or is already
-  // taken over.
-  void TakeOver();
+  // user took over on `tab_handle`, then lets the task's flow delegate show
+  // takeover UI. The pause and the record happen once per takeover, but the
+  // flow delegate is told on every call so a repeated takeover can re-show its
+  // UI. Does nothing once the task has completed.
+  void TakeOver(tabs::TabHandle tab_handle);
 
   // Whether the user took over the task. Cleared when the actor controls the
   // task again or the task completes.
   bool IsTakenOver() const;
 
   // Indicate the task is blocked waiting for user input. The task remains in an
-  // actor-controlled state. User interaction is prevented unless
-  // retain_user_control is set to `true`.
-  // TODO(crbug.com/484367299): Implement a proper actor task state for
-  // interrupt-with-user-control.
+  // actor-controlled state unless `retain_user_control` is true, in which case
+  // the user can interact with the task's tabs.
   void Interrupt(
       bool retain_user_control = false,
       InterruptReason interrupt_reason = InterruptReason::kUnknownReason);
@@ -294,9 +301,21 @@ class ActorTask : public base::SupportsUserData {
   // false otherwise.
   bool CancelOngoingActions(mojom::ActionResultCode reason);
 
+  // Called when the user initiates a browser UI navigation away from a surface
+  // controlled by a non-exclusive task (`!is_exclusive()`). Cancels any
+  // in-flight Act() with `kUserNavigatedAway` and detaches the surface from the
+  // task without stopping the task.
+  void OnUserNavigatedAwayFromSurface(ActorSurfaceHandle actor_surface_handle);
+
+  // Returns true if the task is paused (`kPausedByActor` or `kPausedByUser`).
+  // Unlike `IsUnderUserControl()`, this is false for `kWaitingOnUser` even when
+  // `retain_user_control` was passed to `Interrupt()`.
+  bool IsPaused() const;
+
   // Returns true if the task hasn't completed and is under control of the user.
   // That is, the actor cannot send actions and the user is able to interact
-  // with the task's tabs. i.e. the task is "paused".
+  // with the task's tabs (either paused via `Pause()` or interrupted with
+  // `retain_user_control = true`).
   bool IsUnderUserControl() const;
 
   // Returns true if the task hasn't completed and is under control of the
@@ -307,9 +326,8 @@ class ActorTask : public base::SupportsUserData {
   bool IsCompleted() const;
   static bool IsCompletedState(State state);
 
-  std::optional<StoppedReason> stopped_reason() const {
-    return stopped_reason_;
-  }
+  // Only populated once the task has completed via `Stop()`.
+  std::optional<StoppedReason> stopped_reason() const;
 
   ExecutionEngine& GetExecutionEngine() const;
 
@@ -331,6 +349,11 @@ class ActorTask : public base::SupportsUserData {
 
   // Returns true if the given surface is part of this task's set.
   bool HasActorSurface(ActorSurfaceHandle actor_surface_handle) const;
+
+  // Returns true if the given surface is tracked by this task, either in its
+  // controlled set or in its transient observe-only set (unfiltered by current
+  // observation eligibility). Used for lifecycle/detach tracking.
+  bool IsTrackingActorSurface(ActorSurfaceHandle actor_surface_handle) const;
 
   // Returns true if the given surface is part of this task's controlled set
   // and the task is under actor control.
@@ -356,6 +379,12 @@ class ActorTask : public base::SupportsUserData {
   // GetActorSurfaces() and GetLastActedActorSurfaces(), this handle is
   // preserved after task completion.
   ActorSurfaceHandle GetLastActuatedActorSurface() const;
+
+  // Returns the last committed primary main frame origin for `web_contents`
+  // that was not an error document while tracked by this task, or an opaque
+  // origin if none has been observed.
+  url::Origin GetLastCommittedNonErrorOrigin(
+      const content::WebContents* web_contents) const;
 
   base::WeakPtr<ActorTask> GetWeakPtr();
 
@@ -403,8 +432,9 @@ class ActorTask : public base::SupportsUserData {
   // (`ActorKeyedService::PromoteHeadlessActorSurface()`). Runs the tab-only
   // setup that `AddActorSurface()` skips for a headless surface: tells the UI
   // about the tab, even while the task is paused, recomputes tab visibility,
-  // and, while under actor control, follows the tab's contents across
-  // discards. Does nothing if the surface isn't in the set.
+  // and follows the tab's contents across discards for as long as the surface
+  // remains in the task (including while paused). Does nothing if the surface
+  // isn't in the set.
   void OnActorSurfacePromoted(ActorSurfaceHandle actor_surface_handle);
 
   const std::string& step_progress() const { return step_progress_; }
@@ -433,10 +463,41 @@ class ActorTask : public base::SupportsUserData {
     void DidFinishNavigation(
         content::NavigationHandle* navigation_handle) override;
 
+    class LastNonErrorOriginObserver final
+        : public content::WebContentsObserver {
+     public:
+      LastNonErrorOriginObserver();
+      ~LastNonErrorOriginObserver() override;
+
+      // Starts observing `contents` and initializes `last_non_error_origin_`
+      // from its current primary main frame (or resets it to an opaque origin
+      // if `contents` is null, has no main frame, or is on an error document).
+      void StartObserving(content::WebContents* contents);
+      // Switches observation to `contents` (e.g. across a tab discard, or
+      // detaching with nullptr) without resetting `last_non_error_origin_`.
+      void ObservePreservingOrigin(content::WebContents* contents);
+
+      const url::Origin& last_non_error_origin() const {
+        return last_non_error_origin_;
+      }
+
+      // content::WebContentsObserver:
+      void PrimaryPageChanged(content::Page& page) override;
+      void AboutToBeDiscarded(content::WebContents* new_contents) override;
+      void WebContentsDestroyed() override;
+
+     private:
+      url::Origin last_non_error_origin_;
+    };
+
     // Parent task
     raw_ptr<ActorTask> task;
     // The surface whose page this state observes.
     const ActorSurfaceHandle actor_surface_handle;
+    // Tracks the last committed non-error primary main frame origin even while
+    // the task is paused and `ActorControlledTabState` detaches its own
+    // WebContents observation.
+    LastNonErrorOriginObserver last_non_error_origin_observer;
     // Keeps the tab in "actuation mode". The runner is present when the tab is
     // actively being kept awake and is reset during pause.
     base::ScopedClosureRunner actuation_runner;
@@ -451,6 +512,39 @@ class ActorTask : public base::SupportsUserData {
 
     // Whether to stop the task when the tab is detached.
     bool stop_task_on_detach = true;
+  };
+
+  // Internal state machine pairing `State` with state-scoped payloads so
+  // illegal cross-field combinations (e.g. stale interrupt reasons or takeover
+  // flags outside user-controlled states) cannot be represented.
+  struct InternalState {
+    struct Created {};
+    struct Acting {};
+    struct Reflecting {};
+    struct Paused {
+      bool by_actor = false;
+      bool taken_over = false;
+    };
+    struct WaitingOnUser {
+      enum class Control {
+        // Actor retains page control while waiting (e.g. confirmation prompt).
+        kActor,
+        // User controls the page during the interrupt, without taking over.
+        kUser,
+        // User controls the page and explicitly took over via `TakeOver()`.
+        kUserTakenOver,
+      };
+
+      std::optional<InterruptReason> reason;
+      Control control = Control::kActor;
+    };
+    struct Completed {
+      // Terminal `State` is derived from `reason`; enter only via `Stop()`.
+      StoppedReason reason;
+    };
+
+    using Variant = std::
+        variant<Created, Acting, Reflecting, Paused, WaitingOnUser, Completed>;
   };
 
   // Transitions a tab/contents into a state where only the actor is responsible
@@ -531,7 +625,17 @@ class ActorTask : public base::SupportsUserData {
 
   void RecordFlowStateTransition(State old_state, State new_state);
 
-  State state_ = State::kCreated;
+  static State GetStateOf(const InternalState::Variant& state);
+  void TransitionTo(InternalState::Variant next_state);
+  void PauseInternal(bool from_actor, bool taken_over);
+  void RemoveActorSurfaceInternal(ActorSurfaceHandle actor_surface_handle,
+                                  bool notify_surfaces_changed);
+
+  InternalState::Variant task_state_ = InternalState::Created{};
+
+  // Non-null only while `Stop()` is cancelling in-flight work before entering
+  // `InternalState::Completed`, via `base::AutoReset`.
+  std::optional<StoppedReason> stopping_reason_;
 
   const raw_ref<ActorKeyedService> service_;
 
@@ -560,7 +664,6 @@ class ActorTask : public base::SupportsUserData {
   // ToolRequests. Always non-null.
   std::unique_ptr<ExecutionEngine> execution_engine_;
 
-
   base::SafeRef<AggregatedJournal> journal_;
 
   // The title does not change for the lifetime of a task.
@@ -584,10 +687,11 @@ class ActorTask : public base::SupportsUserData {
   const std::optional<glic::mojom::InvocationSource>
       glic_initial_invocation_source_;
 
-  // Whether the task keeps its surfaces between calls to Act(). When false,
+  // Whether the task operates in exclusive mode on its target tabs. When false,
   // `controlled_tabs_`, `to_observe_tabs_` and `additional_tab_observations_`
-  // are cleared each time Act() completes.
-  const bool retain_tabs_after_act_;
+  // are cleared each time Act() completes, and browser-initiated user UI
+  // navigations proceed without origin gating or stopping the task.
+  const bool is_exclusive_ = true;
 
   // Whether tools may interrupt the task to prompt the user to focus a tab.
   const bool can_interrupt_for_focus_ = true;
@@ -598,6 +702,11 @@ class ActorTask : public base::SupportsUserData {
   using DidAddTabsCallback =
       base::CancelableOnceCallback<void(std::vector<mojom::ActionResultPtr>)>;
   DidAddTabsCallback did_add_tabs_callback_;
+
+  using OnFinishedActCallback =
+      base::CancelableOnceCallback<void(std::vector<ToolResultWithLatencyInfo>,
+                                        TabObservationStrategy)>;
+  OnFinishedActCallback on_finished_act_callback_;
 
   // A timer for the current state.
   base::ElapsedTimer current_state_timer_;
@@ -649,19 +758,8 @@ class ActorTask : public base::SupportsUserData {
   // Number of interruptions
   size_t total_number_of_interruptions_ = 0;
 
-  // Whether the user should retain control of tabs while a task is interrupted.
-  bool interrupted_task_needs_user_control_ = false;
-  // Whether the user has taken over control of the task via `TakeOver()`.
-  // Cleared when the actor regains control or the task completes.
-  bool taken_over_ = false;
-
   // Progress text for the current step.
   std::string step_progress_;
-
-  // Once a task is stopped what the reason was.
-  std::optional<StoppedReason> stopped_reason_;
-
-  std::optional<InterruptReason> interrupt_reason_;
 
   // This is owned by actor keyed service which owns this class.
   const raw_ref<const EnterprisePolicyChecker> policy_checker_;

@@ -35,8 +35,16 @@ IN_PROC_BROWSER_TEST_F(SettingsFocusTest, PaymentsPageFocus) {
   RunTest("settings/payments_page_focus_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsFocusTest, SettingsMain) {
+  RunTest("settings/settings_main_focus_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsFocusTest, SettingsViewMixinLit) {
   RunTest("settings/settings_view_mixin_lit_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsFocusTest, Subpage) {
+  RunTest("settings/settings_subpage_focus_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsFocusTest, SyncPage) {
@@ -79,6 +87,11 @@ IN_PROC_BROWSER_TEST_F(SettingsFocusTest, MAYBE_SettingsUIToolbarAndDrawer) {
 #endif
 IN_PROC_BROWSER_TEST_F(SettingsFocusTest, MAYBE_SettingsUISearch) {
   RunTest("settings/settings_ui_test.js", "runMochaSuite('SettingsUISearch')");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsFocusTest, SettingsSearch2026) {
+  RunTest("settings/settings_ui_test.js",
+          "runMochaSuite('SettingsSearch2026')");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsFocusTest, Menu) {

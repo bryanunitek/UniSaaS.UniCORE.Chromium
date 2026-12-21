@@ -56,9 +56,6 @@
 /// Returns the view used for aligning the icon, thumbnail and clear button.
 - (UIView*)viewForVerticalAlignment;
 
-/// Returns the text input responder for Scribble.
-- (UIResponder<UITextInput>*)scribbleInput;
-
 /// Use to make the view or any subview that is the first responder resign
 /// (optionally force)
 - (BOOL)endEditing:(BOOL)force;
@@ -116,10 +113,6 @@
 /// Checks if direction of the omnibox text changed, and updates the
 /// text alignment if necessary.
 - (void)updateTextDirection;
-
-/// Returns an x offset for a given `string`. If no such `string` is found,
-/// returns some default offset. Used for focus/defocus animation.
-- (CGFloat)offsetForString:(NSString*)string;
 
 /// Initial touch on the Omnibox triggers a "pre-edit" state. The current
 /// URL is shown without any insertion point. First character typed replaces

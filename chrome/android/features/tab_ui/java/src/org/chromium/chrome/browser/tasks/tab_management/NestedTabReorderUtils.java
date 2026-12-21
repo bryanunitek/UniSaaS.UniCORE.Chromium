@@ -4,7 +4,6 @@
 
 package org.chromium.chrome.browser.tasks.tab_management;
 
-import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.tab.Tab;
@@ -38,8 +37,8 @@ public class NestedTabReorderUtils {
     public static boolean tryUngroupChildTab(
             TabModel tabModel,
             int currentTabId,
-            @Nullable Token currentGroupId,
-            @Nullable Token destGroupId,
+            @Nullable TabGroupId currentGroupId,
+            @Nullable TabGroupId destGroupId,
             boolean isDestGroupHeader,
             int distance) {
         if (!Objects.equals(currentGroupId, destGroupId) || isDestGroupHeader) {
@@ -69,7 +68,7 @@ public class NestedTabReorderUtils {
             TabModel tabModel,
             int currentTabId,
             int destinationTabId,
-            @Nullable Token destGroupId,
+            @Nullable TabGroupId destGroupId,
             boolean isDestGroupHeader,
             @Nullable PropertyModel destinationModel,
             int distance) {
@@ -84,8 +83,7 @@ public class NestedTabReorderUtils {
                 boolean isDraggingDown = distance > 0;
 
                 Tab currentTab = tabModel.getTabById(currentTabId);
-                List<Tab> destTabs =
-                        tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(destGroupId));
+                List<Tab> destTabs = tabModel.getTabsInGroup(destGroupId);
                 Tab destinationTab =
                         (isDestGroupHeader && !destTabs.isEmpty())
                                 ? destTabs.get(0)
@@ -137,7 +135,7 @@ public class NestedTabReorderUtils {
             int destinationTabId,
             boolean isGroup,
             boolean isStandaloneTab,
-            @Nullable Token destGroupId,
+            @Nullable TabGroupId destGroupId,
             int distance) {
         Tab destinationTab = tabModel.getTabById(destinationTabId);
         int destinationIndex =
@@ -147,8 +145,7 @@ public class NestedTabReorderUtils {
         if ((isGroup || isStandaloneTab) && destGroupId != null) {
             // Tab groups should maintain the boundaries of target tab groups
             // so they do not split other groups during drags.
-            List<Tab> destinationTabGroup =
-                    tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(destGroupId));
+            List<Tab> destinationTabGroup = tabModel.getTabsInGroup(destGroupId);
             if (!destinationTabGroup.isEmpty()) {
                 destinationIndex =
                         distance >= 0
@@ -184,13 +181,12 @@ public class NestedTabReorderUtils {
     public static void moveTabOrGroup(
             TabModel tabModel,
             int currentTabId,
-            @Nullable Token currentGroupId,
+            @Nullable TabGroupId currentGroupId,
             int destinationIndex,
             boolean isGroup) {
         if (isGroup) {
             if (currentGroupId != null) {
-                tabModel.moveGroupToIndex(
-                        TabGroupId.fromRawToken(currentGroupId), destinationIndex);
+                tabModel.moveGroupToIndex(currentGroupId, destinationIndex);
             }
         } else {
             tabModel.moveTab(currentTabId, destinationIndex);
@@ -220,12 +216,12 @@ public class NestedTabReorderUtils {
         PropertyModel toModel = toItem.model;
 
         boolean isGroupHeader = isTabGroupHeader(fromItem);
-        Token currentGroupId = getTabGroupId(fromModel);
+        TabGroupId currentGroupId = getTabGroupId(fromModel);
         boolean isStandaloneTab = !isGroupHeader && currentGroupId == null;
         boolean isSolitaryChild = !isGroupHeader && isSolitaryChild(tabModel, fromModel);
         boolean isGroup = isGroupHeader || isSolitaryChild;
 
-        Token destGroupId = getTabGroupId(toModel);
+        TabGroupId destGroupId = getTabGroupId(toModel);
         boolean isDestGroupHeader = isTabGroupHeader(toItem);
 
         if (!canReorder(fromModel, isGroupHeader, currentGroupId)
@@ -292,6 +288,7 @@ public class NestedTabReorderUtils {
      */
     public static boolean reorderItemInDirection(
             TabModel tabModel, TabListModel modelList, int pos, boolean toPrevious) {
+        if (hasAnySplitTab(tabModel)) return false;
         if (pos < 0 || pos >= modelList.size()) return false;
         if (toPrevious && pos == 0) return false;
 
@@ -299,7 +296,7 @@ public class NestedTabReorderUtils {
         if (item.model == null) return false;
 
         if (isTabGroupHeader(item) || isSolitaryChild(tabModel, item.model)) {
-            Token groupId = getTabGroupId(item.model);
+            TabGroupId groupId = getTabGroupId(item.model);
             return groupId != null && TabUiUtils.reorderTabGroup(tabModel, groupId, toPrevious);
         }
 
@@ -354,10 +351,30 @@ public class NestedTabReorderUtils {
         return false;
     }
 
-    /** Returns the {@link Token} tab group ID from the given {@link PropertyModel}, if any. */
-    public static @Nullable Token getTabGroupId(@Nullable PropertyModel model) {
+    /** Reorders an entire tab group unless a Split View tab is present in {@code tabModel}. */
+    public static boolean reorderTabGroup(
+            @Nullable TabModel tabModel, TabGroupId groupId, boolean toPrevious) {
+        if (hasAnySplitTab(tabModel)) return false;
+        return TabUiUtils.reorderTabGroup(tabModel, groupId, toPrevious);
+    }
+
+    // TODO(crbug.com/590252449): Atomic Split View reorders are not yet supported in the TabModel
+    // (crbug.com/585322223), so reordering is temporarily disabled whenever a Split View is
+    // present to prevent invalid reorders. Remove once atomic Split View reorder lands.
+    /** Returns whether {@code tabModel} currently contains any Split View tab. */
+    public static boolean hasAnySplitTab(@Nullable TabModel tabModel) {
+        if (tabModel == null) return false;
+        for (int i = 0; i < tabModel.getCount(); i++) {
+            Tab tab = tabModel.getTabAt(i);
+            if (tab != null && tab.getSplitTabId() != null) return true;
+        }
+        return false;
+    }
+
+    /** Returns the {@link TabGroupId} from the given {@link PropertyModel}, if any. */
+    public static @Nullable TabGroupId getTabGroupId(@Nullable PropertyModel model) {
         if (model == null) return null;
-        Token headerId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
+        TabGroupId headerId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
         if (headerId != null) return headerId;
         return model.get(TabProperties.TAB_GROUP_ID);
     }
@@ -368,17 +385,25 @@ public class NestedTabReorderUtils {
     }
 
     /**
+     * Returns the {@link TabGroupId} for a child tab card, or null if the model is null, a tab
+     * group header, or ungrouped.
+     */
+    public static @Nullable TabGroupId getChildTabGroupId(@Nullable PropertyModel model) {
+        if (model == null || TabProperties.isTabGroupHeader(model)) {
+            return null;
+        }
+        return model.get(TabProperties.TAB_GROUP_ID);
+    }
+
+    /**
      * Determines whether the given item model represents a child tab that is the only tab in its
      * group.
      */
     public static boolean isSolitaryChild(
             @Nullable TabModel tabModel, @Nullable PropertyModel model) {
-        if (tabModel == null || model == null || TabProperties.isTabGroupHeader(model)) {
-            return false;
-        }
-        Token groupId = getTabGroupId(model);
-        return groupId != null
-                && tabModel.getTabCountForGroup(TabGroupId.fromRawToken(groupId)) == 1;
+        if (tabModel == null) return false;
+        TabGroupId groupId = getChildTabGroupId(model);
+        return groupId != null && tabModel.getTabCountForGroup(groupId) == 1;
     }
 
     // =============================================================================================
@@ -414,7 +439,7 @@ public class NestedTabReorderUtils {
 
     /** Returns whether the row can be reordered: headers need a group ID, tabs need a tab ID. */
     private static boolean canReorder(
-            PropertyModel model, boolean isGroupHeader, @Nullable Token groupId) {
+            PropertyModel model, boolean isGroupHeader, @Nullable TabGroupId groupId) {
         return isGroupHeader ? groupId != null : getTabId(model) != Tab.INVALID_TAB_ID;
     }
 

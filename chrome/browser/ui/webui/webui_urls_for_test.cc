@@ -36,9 +36,9 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
 #endif
       "chrome://actor-internals",
       "chrome://actor-overlay",
-      "chrome://actor-task-side-panel.top-chrome",
+      "chrome://actor-task-side-panel",
       "chrome://agent-permission-prompt",
-      "chrome://agents-flyout.top-chrome",
+      "chrome://agents-flyout",
       "chrome://autofill-ml-internals",
       "chrome://autofill-internals",
 
@@ -54,7 +54,6 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://certificate-manager",
       "chrome://chrome-urls",
       "chrome://color-pipeline-internals",
-      "chrome://comments-side-panel.top-chrome",
       "chrome://commerce-internals",
       "chrome://components",
       "chrome://connection-help",
@@ -104,7 +103,6 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://gpu",
       "chrome://histograms",
       "chrome://history",
-      "chrome://history-clusters-internals",
       "chrome://history-clusters-side-panel.top-chrome",
       "chrome://indexeddb-internals",
       "chrome://infobar-internals",
@@ -164,7 +162,7 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://process-internals",
       "chrome://profile-internals",
       "chrome://quota-internals",
-      "chrome://read-later.top-chrome",
+      "chrome://read-later",
       "chrome://regional-capabilities-internals",
       "chrome://reset-password",
       "chrome://safe-browsing",
@@ -183,7 +181,7 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://system",
       "chrome://tab-search.top-chrome",
       "chrome://tab-strip-internals",
-      "chrome://tabs-from-other-devices.top-chrome",
+      "chrome://tabs-from-other-devices",
       "chrome://terms",
       "chrome://traces",
       "chrome://traces-internals",
@@ -285,7 +283,7 @@ base::span<const std::string_view> GetChromeUrlsForTest() {
       "chrome://conflicts",
 #endif
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-      "chrome://signin-dice-web-intercept.top-chrome/?debug",
+      "chrome://signin-dice-web-intercept/?debug",
 #endif
 #if BUILDFLAG(ENABLE_DICE_SUPPORT) && !BUILDFLAG(IS_CHROMEOS)
       "chrome://signout-confirmation",
@@ -340,7 +338,7 @@ base::span<const std::string_view> GetUntestedChromeUrlsForTest() {
       "chrome://internals",
       // Note: Disabled because a DCHECK fires when directly visiting the URL.
       "chrome://managed-user-profile-notice",
-      "chrome://omnibox-everywhere.top-chrome",
+      "chrome://omnibox-everywhere",
       "chrome://omnibox-popup.top-chrome",
       "chrome://profile-customization",
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -348,7 +346,11 @@ base::span<const std::string_view> GetUntestedChromeUrlsForTest() {
       // regular browser tab.
       "chrome://profile-picker",
 #endif
-      "chrome://signin-dice-web-intercept.top-chrome",
+      // TODO(crbug.com/434151253): Remove once the
+      // `features::kRemoveReadLaterTopChromeSuffix` kill switch is removed.
+      // Disabled by default while the kill switch is enabled.
+      "chrome://read-later.top-chrome",
+      "chrome://signin-dice-web-intercept",
       "chrome://signin-error",
       "chrome://skills",
       // TODO(crbug.com/40137562): Navigating to chrome://tab-strip and quickly

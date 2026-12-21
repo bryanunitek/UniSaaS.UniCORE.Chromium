@@ -25,13 +25,11 @@ class PrivacySandboxAdsPageLoadMetricsObserver
   friend class page_load_metrics::PrivacySandboxAdsPageLoadMetricsObserverTest;
 
   enum class PrivacySandboxAdsApi {
-    kFencedFrames,
     kProtectedAudienceRunAdAuction,
     kProtectedAudienceJoinAdInterestGroup,
-    kTopics,
 
-    kMinValue = kFencedFrames,
-    kMaxValue = kTopics,
+    kMinValue = kProtectedAudienceRunAdAuction,
+    kMaxValue = kProtectedAudienceJoinAdInterestGroup,
   };
 
   static std::string GetHistogramName(const char* prefix, PrivacySandboxAdsApi);

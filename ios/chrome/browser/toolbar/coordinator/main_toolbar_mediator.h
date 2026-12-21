@@ -9,14 +9,31 @@
 
 @class BrowserLayoutState;
 class PrefService;
+class ReaderModeBrowserAgent;
+class WebStateList;
 
-/// Mediator for the main toolbar, observing omnibox position.
+/// Delegate for events in `MainToolbarMediator`.
+@protocol MainToolbarMediatorDelegate <NSObject>
+
+/// Updates toolbar appearance.
+- (void)updateToolbar;
+
+@end
+
+/// Mediator for the main toolbar, observing omnibox position and active web
+/// state changes.
 @interface MainToolbarMediator : NSObject
 
-/// Initializes the mediator with the preference service and browser layout
-/// state.
+/// Delegate for events in `MainToolbarMediator`.
+@property(nonatomic, weak) id<MainToolbarMediatorDelegate> delegate;
+
+/// Initializes the mediator with the preference service, browser layout state,
+/// web state list, and optional reader mode browser agent.
 - (instancetype)initWithPrefService:(PrefService*)prefService
                  browserLayoutState:(BrowserLayoutState*)browserLayoutState
+                       webStateList:(WebStateList*)webStateList
+             readerModeBrowserAgent:
+                 (ReaderModeBrowserAgent*)readerModeBrowserAgent
     NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 

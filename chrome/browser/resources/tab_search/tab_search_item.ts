@@ -6,6 +6,7 @@ import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
 import '/strings.m.js';
 import '/tab_group_shared/tab_group_dot.js';
+import './icons.html.js';
 
 import type {CrTooltipElement} from 'chrome://resources/cr_elements/cr_tooltip/cr_tooltip.js';
 import {MouseHoverableMixinLit} from 'chrome://resources/cr_elements/mouse_hoverable_mixin_lit.js';
@@ -19,20 +20,6 @@ import type {Tab} from './tab_search.mojom-webui.js';
 import {getCss} from './tab_search_item.css.js';
 import {getHtml} from './tab_search_item.html.js';
 import {getFaviconUrlForTab, getMediaAlertImageClass, highlightText, tabHasMediaAlerts} from './tab_search_utils.js';
-
-function deepGet(obj: Record<string, any>, path: string): any {
-  let value: Record<string, any> = obj;
-
-  const parts = path.split('.');
-  for (const part of parts) {
-    if (value[part] === undefined) {
-      return undefined;
-    }
-    value = value[part];
-  }
-
-  return value;
-}
 
 export enum TabSearchItemSize {
   COMPACT = 'compact',
@@ -69,8 +56,6 @@ export class TabSearchItemElement extends TabSearchItemBase {
       hideTimestamp: {type: Boolean},
       hideUrl: {type: Boolean},
       hideCloseButton: {type: Boolean},
-      closeButtonAriaLabel: {type: String},
-      closeButtonTooltip: {type: String},
       closeButtonIcon: {type: String},
       size: {type: String, reflect: true},
     };
@@ -86,11 +71,9 @@ export class TabSearchItemElement extends TabSearchItemBase {
         isDefaultFavicon: false,
         lastActiveElapsedText: '',
         lastActiveTimeTicks: {internalValue: BigInt(0)},
-        pinned: false,
         split: false,
         splitId: null,
         splitLayout: null,
-        showIcon: false,
         tabId: 1,
         title: '',
         url: '',
@@ -106,8 +89,6 @@ export class TabSearchItemElement extends TabSearchItemBase {
       loadTimeData.getBoolean('webuiRoundedIconsEnabled') ?
       'tab-search:close' :
       'tab-search:close-old';
-  accessor closeButtonAriaLabel: string = '';
-  accessor closeButtonTooltip: string = '';
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
@@ -198,18 +179,22 @@ export class TabSearchItemElement extends TabSearchItemBase {
 
   private dataChanged_() {
     const data = this.data;
-    ([
-      ['tab.title', this.$.primaryText],
-      ['hostname', this.$.secondaryTextInner],
-      ['tabGroup.title', this.shadowRoot.querySelector('#groupTitle')],
-    ] as Array<[string, HTMLElement | null]>)
-        .forEach(([path, element]) => {
-          if (element) {
-            const highlightRanges =
-                data.highlightRanges ? data.highlightRanges[path] : undefined;
-            highlightText(element, deepGet(data, path), highlightRanges);
-          }
-        });
+    const entries: Array<[string, HTMLElement | null, string | undefined]> = [
+      ['tab.title', this.$.primaryText, data.tab.title],
+      ['hostname', this.$.secondaryTextInner, data.hostname],
+      [
+        'tabGroup.title',
+        this.shadowRoot.querySelector<HTMLElement>('#groupTitle'),
+        data.tabGroup?.title,
+      ],
+    ];
+    for (const [path, element, text] of entries) {
+      if (element && text !== undefined) {
+        const highlightRanges =
+            data.highlightRanges ? data.highlightRanges[path] : undefined;
+        highlightText(element, text, highlightRanges);
+      }
+    }
 
     // Show chrome:// if it's a chrome internal url
     if (URL.parse(data.tab.url)?.protocol === 'chrome:') {
@@ -218,16 +203,10 @@ export class TabSearchItemElement extends TabSearchItemBase {
   }
 
   protected ariaLabelForButton_(): string {
-    if (this.closeButtonAriaLabel) {
-      return this.closeButtonAriaLabel;
-    }
     return `${loadTimeData.getString('closeTab')} ${this.data.tab.title}`;
   }
 
   protected tooltipForButton_(): string {
-    if (this.closeButtonTooltip) {
-      return this.closeButtonTooltip;
-    }
     return loadTimeData.getString('closeTab');
   }
 }

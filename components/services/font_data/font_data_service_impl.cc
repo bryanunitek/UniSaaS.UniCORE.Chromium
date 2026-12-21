@@ -4,6 +4,8 @@
 
 #include "components/services/font_data/font_data_service_impl.h"
 
+#include "build/build_config.h"
+
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 #endif  // BUILDFLAG(IS_WIN)
@@ -103,8 +105,12 @@ FontDataServiceImpl::MappedAsset::~MappedAsset() = default;
 
 FontDataServiceImpl::FontDataServiceImpl()
     : font_manager_(skia::DefaultFontMgr()),
-      unmatched_families_(kUnmatchedFamilyCacheSize),
-      local_font_matcher_(LocalFontMatcher::Create()) {
+      unmatched_families_(kUnmatchedFamilyCacheSize)
+#if BUILDFLAG(IS_WIN)
+      ,
+      local_font_matcher_(LocalFontMatcher::Create())
+#endif
+{
   CHECK(font_manager_);
 }
 
@@ -531,6 +537,18 @@ FontDataServiceImpl::CreateMatchFamilyNameResult(
   }
 
   result->typeface_id = typeface->uniqueID();
+#if BUILDFLAG(IS_ANDROID)
+  // Unlike other platforms that index system fonts by their embedded font-file
+  // family names, Android indexes fonts from `fonts.xml` using logical family
+  // names (e.g. "sans-serif") and synthetic names for unnamed fallback blocks
+  // (e.g. "91##fallback"). A typeface created directly from the font file in
+  // the renderer would report the embedded font name instead, which Android's
+  // font manager may not recognize on subsequent lookups, so forward the
+  // browser-side name here.
+  SkString sk_family_name;
+  typeface->getFamilyName(&sk_family_name);
+  result->family_name.assign(sk_family_name.data(), sk_family_name.size());
+#endif
   result->synthetic_bold = typeface->isSyntheticBold();
   result->synthetic_oblique = typeface->isSyntheticOblique();
 
@@ -555,6 +573,7 @@ FontDataServiceImpl::CreateMatchFamilyNameResult(
   return result;
 }
 
+#if BUILDFLAG(IS_WIN)
 void FontDataServiceImpl::MatchLocalFont(const std::string& font_unique_name,
                                          MatchLocalFontCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -579,12 +598,10 @@ void FontDataServiceImpl::MatchLocalFont(const std::string& font_unique_name,
         match.has_value());
     if (match) {
       base::File font_file = OpenFontFile(match->file_path);
-#if BUILDFLAG(IS_WIN)
       if (!font_file.IsValid()) {
         base::UmaHistogramSparse("Chrome.FontDataService.WinLastError",
                                  ::GetLastError());
       }
-#endif  // BUILDFLAG(IS_WIN)
       if (font_file.IsValid()) {
         auto result = mojom::MatchFamilyNameResult::New();
         result->ttc_index = match->ttc_index;
@@ -598,5 +615,6 @@ void FontDataServiceImpl::MatchLocalFont(const std::string& font_unique_name,
   }
   std::move(callback).Run(nullptr);
 }
+#endif  // BUILDFLAG(IS_WIN)
 
 }  // namespace font_data_service

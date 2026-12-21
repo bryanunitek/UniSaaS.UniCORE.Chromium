@@ -32,12 +32,12 @@
 #import "ios/chrome/browser/settings/password/public/password_manager_ui_features.h"
 #import "ios/chrome/browser/settings/password/public/passwords_table_view_constants.h"
 #import "ios/chrome/browser/settings/password/reauthentication/public/local_reauthentication_constants.h"
+#import "ios/chrome/browser/settings/password/widget_promo_instructions/public/widget_promo_instructions_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_details/password_details_table_view_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_manager_egtest_utils.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_settings/password_settings_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_settings_app_interface.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/passwords_in_other_apps/passwords_in_other_apps_app_interface.h"
-#import "ios/chrome/browser/settings/ui_bundled/password/widget_promo_instructions/widget_promo_instructions_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/settings_root_table_constants.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
@@ -467,6 +467,8 @@ void SaveExampleBlockedFormsToProfileStore() {
 
 // Taps on the "Settings" option to show the submenu.
 void OpenSettingsSubmenu() {
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      ToolbarSettingsSubmenuButton()];
   [[EarlGrey selectElementWithMatcher:ToolbarSettingsSubmenuButton()]
       performAction:grey_tap()];
 }
@@ -1330,22 +1332,28 @@ TAG_SMOKE_TEST(PasswordManagerAddTestCase, testAddNewPasswordCredential);
   [[EarlGrey selectElementWithMatcher:passwordMatcher]
       performAction:grey_tap()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
-      assertWithMatcher:grey_sufficientlyVisible()];
+  [ChromeEarlGrey
+      waitForUIElementToDisappearWithMatcher:PasswordsTableViewMatcher()];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
+  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       performAction:grey_tap()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
+  [ChromeEarlGrey waitForNotSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
+  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       assertWithMatcher:grey_notVisible()];
 
   [[EarlGrey selectElementWithMatcher:NavigationBarBackButton()]
       performAction:grey_tap()];
 
-  [GetInteractionForListItem(localIconMatcher, kGREYDirectionDown)
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
+                      grey_accessibilityID(kPasswordDetailsViewControllerID)];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:passwordMatcher];
+  [ChromeEarlGrey
+      waitForNotSufficientlyVisibleElementWithMatcher:localIconMatcher];
+  [[EarlGrey selectElementWithMatcher:localIconMatcher]
       assertWithMatcher:grey_notVisible()];
 }
 
@@ -1378,22 +1386,28 @@ TAG_SMOKE_TEST(PasswordManagerAddTestCase, testAddNewPasswordCredential);
   [[EarlGrey selectElementWithMatcher:passwordMatcher]
       performAction:grey_tap()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
-      assertWithMatcher:grey_sufficientlyVisible()];
+  [ChromeEarlGrey
+      waitForUIElementToDisappearWithMatcher:PasswordsTableViewMatcher()];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
+  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       performAction:grey_tap()];
 
-  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
-                                          kMovePasswordToAccountButtonID)]
+  [ChromeEarlGrey waitForNotSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
+  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       assertWithMatcher:grey_notVisible()];
 
   [[EarlGrey selectElementWithMatcher:NavigationBarBackButton()]
       performAction:grey_tap()];
 
-  [GetInteractionForListItem(localIconMatcher, kGREYDirectionDown)
+  [ChromeEarlGrey waitForUIElementToDisappearWithMatcher:
+                      grey_accessibilityID(kPasswordDetailsViewControllerID)];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:passwordMatcher];
+  [ChromeEarlGrey
+      waitForNotSufficientlyVisibleElementWithMatcher:localIconMatcher];
+  [[EarlGrey selectElementWithMatcher:localIconMatcher]
       assertWithMatcher:grey_notVisible()];
 }
 
@@ -1697,17 +1711,20 @@ TAG_SMOKE_TEST(PasswordManagerAddTestCase, testAddNewPasswordCredential);
 
   // Verify the locally-saved password details page has a move to account
   // option.
-  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
-      assertWithMatcher:grey_sufficientlyVisible()];
+  [ChromeEarlGrey
+      waitForUIElementToDisappearWithMatcher:PasswordsTableViewMatcher()];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
 
   // Tap on the move to account button to move the local password to account
   // store.
   [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       performAction:grey_tap()];
-  [ChromeEarlGreyUI waitForAppToIdle];
 
   // Verify the password details page does not show the move to account
   // option anymore.
+  [ChromeEarlGrey waitForNotSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
   [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       assertWithMatcher:grey_notVisible()];
 }
@@ -1723,15 +1740,18 @@ TAG_SMOKE_TEST(PasswordManagerAddTestCase, testAddNewPasswordCredential);
   OpenPasswordManager();
   [[self interactionForSinglePasswordEntryWithDomain:@"example.com"]
       performAction:grey_tap()];
+  [ChromeEarlGrey
+      waitForUIElementToDisappearWithMatcher:PasswordsTableViewMatcher()];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      grey_accessibilityID(kPasswordDetailsViewControllerID)];
   [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
       assertWithMatcher:grey_not(grey_sufficientlyVisible())];
 
   // Sign in and verify the option is now visible.
   FakeSystemIdentity* fakeIdentity = [FakeSystemIdentity fakeIdentity1];
   [SigninEarlGrey signinWithFakeIdentity:fakeIdentity];
-  [ChromeEarlGreyUI waitForAppToIdle];
-  [[EarlGrey selectElementWithMatcher:PasswordDetailsMoveToAccountButton()]
-      assertWithMatcher:grey_sufficientlyVisible()];
+  [ChromeEarlGrey waitForSufficientlyVisibleElementWithMatcher:
+                      PasswordDetailsMoveToAccountButton()];
 }
 
 @end

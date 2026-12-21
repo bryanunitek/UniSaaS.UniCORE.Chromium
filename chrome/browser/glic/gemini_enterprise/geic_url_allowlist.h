@@ -35,11 +35,11 @@ bool IsAllowedGeminiEnterpriseHost(const GURL& url);
 // Enterprise host. These hosts are accepted from Finch or the command line.
 // Policy accepts only hosts allowed by `IsAllowedGeminiEnterpriseHost()`,
 // which may include a host that also matches here (e.g.
-// `ucs-widget.corp.google.com`). Hosts are matched by product-prefixed
-// patterns (e.g. `business-<label>.gemini.google` or
-// `ucs-<label>.corp.google.com`), where `<label>` is a single DNS label. Only
-// the host is checked; callers are responsible for scheme and other URL
-// requirements.
+// `ucs-widget.corp.google.com`). Hosts are matched either against an exact
+// pre-production host allowlist or by product-prefixed patterns (e.g.
+// `business-<label>.gemini.google` or `ucs-<label>.corp.google.com`), where
+// `<label>` is a single DNS label. Only the host is checked; callers are
+// responsible for scheme and other URL requirements.
 bool IsAllowedGeminiEnterprisePreProductionHost(const GURL& url);
 
 struct WorkforceAuthPortalInfo {
@@ -76,6 +76,11 @@ ParsePreProductionWorkforceAuthPortalUrl(const GURL& url);
 // Auth Portal origin paired with `guest_url`'s host.
 bool IsPairedWorkforceAuthPortalOrigin(const url::Origin& candidate_origin,
                                        const GURL& guest_url);
+
+// Returns true if `url`'s host is any known production or pre-production
+// Workforce Identity (BYOID) Auth Portal host, regardless of pairing with a
+// specific guest URL.
+bool IsWorkforceAuthPortalHost(const GURL& url);
 
 // Returns true if `path` on a Workforce Auth Portal host is an interactive
 // sign-in endpoint (`/signin*`, `/login*`, `/reauth*`) that cannot silently

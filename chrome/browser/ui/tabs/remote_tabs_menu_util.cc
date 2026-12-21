@@ -13,6 +13,7 @@
 #include "chrome/browser/favicon/history_ui_favicon_request_handler_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_restore.h"
+#include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/signin/signin_ui_util.h"
 #include "chrome/browser/signin/signin_util.h"
@@ -26,7 +27,6 @@
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_types.h"
 #include "components/signin/public/base/consent_level.h"
-#include "components/signin/public/base/signin_buildflags.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/signin/public/identity_manager/identity_utils.h"
@@ -143,15 +143,20 @@ OtherDeviceTabsMenuState GetOtherDeviceTabsMenuState(Profile* profile) {
     return OtherDeviceTabsMenuState::kHidden;
   }
 
+  // Checked before `kHistorySyncOff` using `IsPassphraseRequired()` so the
+  // opt-in prompt is not shown when SESSIONS would still need a passphrase.
+  if (sync_service->GetUserSettings()->IsPassphraseRequired()) {
+    return OtherDeviceTabsMenuState::kHidden;
+  }
+
   if (!sync_service->GetUserSettings()->GetSelectedTypes().HasAll(
           {syncer::UserSelectableType::kHistory,
            syncer::UserSelectableType::kTabs})) {
-    if (signed_in_state == signin::SignedInState::kSyncing) {
-      return OtherDeviceTabsMenuState::kHidden;
+    if (signed_in_state != signin::SignedInState::kSyncing &&
+        AccountConsistencyModeManager::IsDiceEnabledForProfile(profile)) {
+      return OtherDeviceTabsMenuState::kHistorySyncOff;
     }
-#if BUILDFLAG(ENABLE_DICE_SUPPORT)
-    return OtherDeviceTabsMenuState::kHistorySyncOff;
-#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+    return OtherDeviceTabsMenuState::kHidden;
   }
 
   return OtherDeviceTabsMenuState::kShowingTabs;
@@ -224,8 +229,9 @@ bool OpenForeignSessionTab(BrowserWindowInterface* browser,
   if (!open_tabs) {
     return false;
   }
-  const sessions::SessionTab* session_tab = nullptr;
-  if (!open_tabs->GetForeignTab(session_tag, tab_id, &session_tab)) {
+  const sessions::SessionTab* session_tab =
+      open_tabs->GetForeignTab(session_tag, tab_id);
+  if (!session_tab) {
     return false;
   }
   if (session_tab->navigations.empty()) {
@@ -236,6 +242,9 @@ bool OpenForeignSessionTab(BrowserWindowInterface* browser,
       SessionRestore::RestoreForeignSessionTab(
           browser->GetTabStripModel()->GetActiveWebContents(), *session_tab,
           disposition);
+  if (!web_contents) {
+    return false;
+  }
   PickUpCujController::NotifyRevisit(
       PickUpCujController::EntryPoint::kRecentTabs, web_contents);
   return true;

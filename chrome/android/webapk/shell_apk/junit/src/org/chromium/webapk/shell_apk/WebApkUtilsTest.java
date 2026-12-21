@@ -12,7 +12,6 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
-import static org.robolectric.Robolectric.setupActivity;
 
 import android.app.Activity;
 import android.content.ClipData;
@@ -24,6 +23,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.BadParcelableException;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
@@ -33,6 +33,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
@@ -40,6 +41,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowPackageManager;
 
 import org.chromium.components.webapk.lib.common.WebApkMetaDataKeys;
+import org.chromium.webapk.lib.common.WebApkConstants;
 import org.chromium.webapk.test.WebApkTestHelper;
 
 import java.util.ArrayList;
@@ -132,7 +134,7 @@ public class WebApkUtilsTest {
     public void testStatusBarBlackInAutomotive() {
         // Create an "automotive" Activity.
         mPackageManager.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
-        Activity testActivity = setupActivity(Activity.class);
+        Activity testActivity = Robolectric.buildActivity(Activity.class).setup().get();
         View rootView = testActivity.getWindow().getDecorView().getRootView();
 
         WebApkUtils.setStatusBarColor(testActivity, Color.RED);
@@ -320,5 +322,51 @@ public class WebApkUtilsTest {
 
         Assert.assertNull(intent.getClipData());
         assertEquals(0, intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    }
+
+    @Test
+    public void testIsBringToFrontIntent() {
+        String action = WebApkConstants.ACTION_BRING_TO_FRONT;
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(null, null));
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(null, action));
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(new Intent(), null));
+
+        Intent falseExtra = new Intent();
+        falseExtra.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, false);
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(falseExtra, null));
+
+        Intent validLegacy = new Intent();
+        validLegacy.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, true);
+        Assert.assertTrue(WebApkUtils.isBringToFrontIntent(validLegacy, null));
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(validLegacy, action));
+
+        Intent validAction = new Intent(action);
+        validAction.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, true);
+        Assert.assertTrue(WebApkUtils.isBringToFrontIntent(validAction, action));
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(validAction, null));
+
+        Intent withWrongAction = new Intent(Intent.ACTION_VIEW);
+        withWrongAction.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, true);
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(withWrongAction, null));
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(withWrongAction, action));
+
+        Intent withData = new Intent(action);
+        withData.setData(Uri.parse("https://pwa.rocks/"));
+        withData.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, true);
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(withData, action));
+
+        Intent withBrowsable = new Intent(action);
+        withBrowsable.addCategory(Intent.CATEGORY_BROWSABLE);
+        withBrowsable.putExtra(WebApkConstants.EXTRA_BRING_TO_FRONT, true);
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(withBrowsable, action));
+
+        Intent malformed =
+                new Intent(action) {
+                    @Override
+                    public boolean getBooleanExtra(String name, boolean defaultValue) {
+                        throw new BadParcelableException("malformed");
+                    }
+                };
+        Assert.assertFalse(WebApkUtils.isBringToFrontIntent(malformed, action));
     }
 }

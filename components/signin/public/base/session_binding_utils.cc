@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "base/base64url.h"
+#include "base/containers/fixed_flat_set.h"
 #include "base/containers/span.h"
+#include "base/feature_list.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -20,9 +22,8 @@
 #include "base/types/expected_macros.h"
 #include "base/values.h"
 #include "components/signin/public/base/hybrid_encryption_key.h"
-#include "crypto/ecdsa_utils.h"
+#include "components/signin/public/base/signin_switches.h"
 #include "crypto/hash.h"
-#include "crypto/keypair.h"
 #include "crypto/sign.h"
 #include "net/device_bound_sessions/session_binding_utils.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
@@ -94,15 +95,32 @@ GURL RemoveQueryAndFragment(const GURL& original) {
 
 }  // namespace
 
+std::optional<crypto::sign::SignatureKind> ParseSignatureAlgorithm(
+    std::string_view algorithm) {
+  static constexpr auto kSupportedAlgorithms =
+      base::MakeFixedFlatSet<crypto::sign::SignatureKind>({
+          crypto::sign::ECDSA_SHA256,
+          crypto::sign::RSA_PKCS1_SHA256,
+      });
+  const std::optional<crypto::sign::SignatureKind> parsed =
+      net::device_bound_sessions::FromJoseAlgorithm(algorithm);
+  if (parsed && (kSupportedAlgorithms.contains(*parsed) ||
+                 (*parsed == crypto::sign::ECDSA_SHA384 &&
+                  base::FeatureList::IsEnabled(
+                      switches::kEnableChromeRefreshTokenBindingEs384)))) {
+    return parsed;
+  }
+  return std::nullopt;
+}
+
 std::vector<crypto::sign::SignatureKind> ParseSignatureAlgorithmList(
     std::string_view algorithm_list) {
   std::vector<crypto::sign::SignatureKind> result;
   for (const auto& algorithm_str : base::SplitStringPiece(
            algorithm_list, " ", base::WhitespaceHandling::TRIM_WHITESPACE,
            base::SplitResult::SPLIT_WANT_NONEMPTY)) {
-    std::optional<crypto::sign::SignatureKind> algorithm =
-        net::device_bound_sessions::FromJoseAlgorithm(algorithm_str);
-    if (algorithm) {
+    if (const std::optional<crypto::sign::SignatureKind> algorithm =
+            ParseSignatureAlgorithm(algorithm_str)) {
       result.push_back(*algorithm);
     }
   }
@@ -185,32 +203,6 @@ std::optional<std::string> CreateKeyAssertionHeaderAndPayload(
   }
   return CreateHeaderAndPayloadWithCustomPayload(
       algorithm, "DEVICE_BOUND_SESSION_CREDENTIALS_ASSERTION", payload);
-}
-
-std::optional<std::string> AppendSignatureToHeaderAndPayload(
-    std::string_view header_and_payload,
-    crypto::sign::SignatureKind algorithm,
-    base::span<const uint8_t> pubkey_spki,
-    base::span<const uint8_t> signature) {
-  std::optional<std::vector<uint8_t>> signature_holder;
-  if (algorithm == crypto::sign::ECDSA_SHA256) {
-    std::optional<crypto::keypair::PublicKey> public_key =
-        crypto::keypair::PublicKey::FromSubjectPublicKeyInfo(pubkey_spki);
-    if (!public_key.has_value()) {
-      return std::nullopt;
-    }
-    signature_holder =
-        crypto::ConvertEcdsaDerSignatureToRaw(*public_key, signature);
-    if (!signature_holder.has_value()) {
-      return std::nullopt;
-    }
-    signature = base::span(*signature_holder);
-  }
-
-  return base::StrCat(
-      {header_and_payload, ".",
-       base::Base64UrlEncode(signature,
-                             base::Base64UrlEncodePolicy::OMIT_PADDING)});
 }
 
 std::string DecryptValueWithEphemeralKey(

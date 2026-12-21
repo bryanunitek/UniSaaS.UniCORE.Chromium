@@ -31,10 +31,12 @@
 #include "base/i18n/rtl.h"
 #include "base/i18n/string_search.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
@@ -112,6 +114,7 @@
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/gfx/geometry/vector2d.h"
 #include "ui/gfx/geometry/vector2d_conversions.h"
+#include "ui/gfx/range/range.h"
 #include "v8/include/v8.h"
 
 #if defined(PDF_ENABLE_XFA)
@@ -120,7 +123,6 @@
 
 #if BUILDFLAG(ENABLE_PDF_INK2)
 #include "base/debug/crash_logging.h"
-#include "base/rand_util.h"
 #include "pdf/pdf_ink_metrics_handler.h"
 #include "pdf/pdf_ink_transform.h"
 #include "pdf/pdfium/pdfium_ink_reader.h"
@@ -174,6 +176,50 @@ constexpr int kMaxPasswordTries = 3;
 constexpr base::TimeDelta kTouchLongPressTimeout = base::Milliseconds(300);
 
 constexpr size_t kMinCharsForMeaningfulText = 100;
+
+#if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+void RecordTextlessPageFilledPathCount(FPDF_PAGE page, bool has_images) {
+  CHECK(page);
+  // Matches the overflow bucket of `base::UmaHistogramCounts10000()` so pages
+  // with many filled paths stop scanning early.
+  static constexpr int kMaxTextlessPageFilledPathCount = 10000;
+  int filled_path_count = 0;
+  const int object_count = FPDFPage_CountObjects(page);
+  for (int i = 0; i < object_count; ++i) {
+    FPDF_PAGEOBJECT object = FPDFPage_GetObject(page, i);
+    if (FPDFPageObj_GetType(object) != FPDF_PAGEOBJ_PATH) {
+      continue;
+    }
+    int fill_mode = FPDF_FILLMODE_NONE;
+    FPDF_BOOL stroke = false;
+    if (!FPDFPath_GetDrawMode(object, &fill_mode, &stroke) ||
+        fill_mode == FPDF_FILLMODE_NONE) {
+      continue;
+    }
+    unsigned int r = 0;
+    unsigned int g = 0;
+    unsigned int b = 0;
+    unsigned int a = 0;
+    // Skip fully transparent fills. Keep paths when
+    // `FPDFPageObj_GetFillColor()` returns false, such as when no fill color
+    // state is attached, because they can still be visible.
+    if (FPDFPageObj_GetFillColor(object, &r, &g, &b, &a) && a == 0) {
+      continue;
+    }
+    ++filled_path_count;
+    if (filled_path_count == kMaxTextlessPageFilledPathCount) {
+      break;
+    }
+  }
+
+  // Split by image presence so future OCR trigger heuristics can tune fully
+  // skipped pages and mixed image-plus-path pages separately.
+  const char* histogram_name =
+      has_images ? "PDF.TextlessPageFilledPathCount.WithImages"
+                 : "PDF.TextlessPageFilledPathCount.WithoutImages";
+  base::UmaHistogramCounts10000(histogram_name, filled_path_count);
+}
+#endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
 
 #if BUILDFLAG(ENABLE_PDF_INK2)
 constexpr int kMinTextboxId = 0;
@@ -593,11 +639,62 @@ void FormatStringForOS(std::u16string* text) {
 #endif
 }
 
+// Returns whether `ch` ends a line of text.
+bool IsLineBreak(uint32_t ch) {
+  return ch == '\r' || ch == '\n';
+}
+
+// Consecutive characters of a page, without line breaks.
+struct LineChars {
+  // The index of the first character on the page.
+  int start = 0;
+  std::vector<uint32_t> chars;
+};
+
+// Returns the character at `char_index`, which must not be a line break, and
+// up to `max_context` characters on each side of it that are on its line.
+LineChars GetLineCharsAround(PDFiumPage& page,
+                             int char_index,
+                             int max_context) {
+  int start = char_index;
+  while (start > 0 && char_index - start < max_context &&
+         !IsLineBreak(page.GetCharUnicode(start - 1))) {
+    --start;
+  }
+  const int char_count = page.GetCharCount();
+  int end = char_index + 1;
+  while (end < char_count && end - char_index <= max_context &&
+         !IsLineBreak(page.GetCharUnicode(end))) {
+    ++end;
+  }
+
+  LineChars line{.start = start};
+  line.chars.reserve(end - start);
+  for (int i = start; i < end; ++i) {
+    line.chars.push_back(page.GetCharUnicode(i));
+  }
+  return line;
+}
+
+// Returns the indices on `page` of the grapheme cluster that the character at
+// `char_index` is in. A line break is a cluster of its own.
+gfx::Range GetGraphemeClusterOnPage(PDFiumPage& page, int char_index) {
+  if (IsLineBreak(page.GetCharUnicode(char_index))) {
+    return gfx::Range(char_index, char_index + 1);
+  }
+
+  // This runs for every mouse move while selecting, so do not look at the
+  // whole line. This is long enough for the clusters that occur in text.
+  constexpr int kMaxContext = 32;
+  const LineChars line = GetLineCharsAround(page, char_index, kMaxContext);
+  const gfx::Range cluster =
+      GetGraphemeClusterAt(line.chars, char_index - line.start);
+  return gfx::Range(line.start + cluster.start(), line.start + cluster.end());
+}
+
 // Returns true if `ch` is a character to break on.
-// For double clicks, look for word breaks.
+// For double clicks without `features::kPdfIcuWordBreak`, look for word breaks.
 // For triple clicks, look for line breaks.
-// The actual algorithm used in Blink is much more complicated, so do a simple
-// approximation.
 bool FindMultipleClickBoundary(bool is_double_click, uint32_t ch) {
   return is_double_click ? IsWordBoundary(ch) : ch == '\n';
 }
@@ -996,6 +1093,12 @@ std::vector<PDFiumRange> MergePageRanges(
   return merged;
 }
 
+FPDF_BOOL GenerateEntropy(uint8_t* buffer, size_t length) {
+  // SAFETY: PDFium guarantees `buffer` has `length` writable bytes.
+  base::RandBytes(UNSAFE_BUFFERS(base::span(buffer, length)));
+  return true;
+}
+
 void InitLibraryWithConfig(bool use_skia,
                            const char** user_font_paths,
                            void* isolate,
@@ -1035,6 +1138,7 @@ void InitLibraryWithConfig(bool use_skia,
   config.m_BrotliEnabled =
       base::FeatureList::IsEnabled(features::kPdfBrotliDecode);
 
+  FPDF_SetEntropySource(&GenerateEntropy);
   FPDF_InitLibraryWithConfig(&config);
 }
 
@@ -1084,6 +1188,7 @@ void InitializeSDKForTesting(bool use_skia, const char** user_font_paths) {
 
 void ShutdownSDK() {
   FPDF_DestroyLibrary();
+  FPDF_SetEntropySource(nullptr);
 #if defined(PDF_ENABLE_V8)
   if (IsV8Initialized()) {
     TearDownV8();
@@ -1223,8 +1328,8 @@ void PDFiumEngine::ScrolledToYPosition(int position) {
 }
 
 void PDFiumEngine::PrePaint() {
-  for (ProgressivePaint& paint : progressive_paints_) {
-    paint.set_painted(false);
+  for (std::unique_ptr<ProgressivePaint>& paint : progressive_paints_) {
+    paint->set_painted(false);
   }
 }
 
@@ -1276,11 +1381,9 @@ void PDFiumEngine::Paint(const gfx::Rect& rect,
     }
 
     if (pages_[index]->available()) {
-      std::optional<size_t> progressive_index = GetProgressiveIndex(index);
-      if (progressive_index.has_value()) {
-        CHECK_LT(progressive_index.value(), progressive_paints_.size());
-        if (progressive_paints_[progressive_index.value()].rect() !=
-            dirty_in_screen) {
+      base::WeakPtr<ProgressivePaint> paint = GetProgressiveForPage(index);
+      if (paint) {  // possibly null from being not started yet
+        if (paint->rect() != dirty_in_screen) {
           // The PDFium code can only handle one progressive paint at a time, so
           // queue this up. Previously we used to merge the rects when this
           // happened, but it made scrolling up on complex PDFs very slow since
@@ -1289,18 +1392,20 @@ void PDFiumEngine::Paint(const gfx::Rect& rect,
           pending.push_back(dirty_in_screen);
           continue;
         }
-      }
-
-      if (progressive_index.has_value()) {
         progressive_paint_timeout_ = kMaxProgressivePaintTime;
       } else {
-        progressive_index = StartPaint(index, dirty_in_screen);
+        paint = StartPaint(index, dirty_in_screen);
         progressive_paint_timeout_ = kMaxInitialProgressivePaintTime;
       }
 
-      progressive_paints_[progressive_index.value()].set_painted(true);
-      if (ContinuePaint(progressive_index.value(), image_data)) {
-        FinishPaint(progressive_index.value(), image_data);
+      paint->set_painted(true);
+      if (ContinuePaint(paint, image_data)) {
+        if (!paint) {
+          return;  // Painting was cancelled during ContinuePaint
+        }
+        if (!FinishPaint(paint, image_data)) {
+          return;  // Painting was cancelled during FinishPaint
+        }
         ready.push_back(dirty_in_screen);
 
         // Reaching here means a page whose data was available finished
@@ -1312,8 +1417,12 @@ void PDFiumEngine::Paint(const gfx::Rect& rect,
           client_->OnFirstContentPainted();
         }
       } else {
+        if (!paint) {
+          return;  // Painting was cancelled during ContinuePaint
+        }
         pending.push_back(dirty_in_screen);
       }
+
     } else {
       PaintUnavailablePage(index, dirty_in_screen, image_data);
       ready.push_back(dirty_in_screen);
@@ -1327,13 +1436,15 @@ void PDFiumEngine::Paint(const gfx::Rect& rect,
 void PDFiumEngine::PostPaint() {
   // Remove all entries that were never painted, as they must have been merged
   // with other entries. If they are not removed, painting will never finish.
-  for (const ProgressivePaint& entry : progressive_paints_) {
-    if (!entry.painted()) {
-      FPDF_RenderPage_Close(pages_[entry.page_index()]->GetPage());
+  for (const std::unique_ptr<ProgressivePaint>& entry : progressive_paints_) {
+    if (!entry->painted() && PageIndexInBounds(entry->page_index())) {
+      FPDF_RenderPage_Close(pages_[entry->page_index()]->page());
     }
   }
   std::erase_if(progressive_paints_,
-                [](const ProgressivePaint& entry) { return !entry.painted(); });
+                [](const std::unique_ptr<ProgressivePaint>& entry) {
+                  return !entry->painted();
+                });
 }
 
 bool PDFiumEngine::HandleDocumentLoad(std::unique_ptr<UrlLoader> loader,
@@ -2059,7 +2170,7 @@ PDFiumEngine::PointData PDFiumEngine::GetPointData(const gfx::PointF& point) {
 
   // If the page hasn't finished rendering, calling into the page sometimes
   // leads to hangs.
-  if (GetProgressiveIndex(page.value()).has_value()) {
+  if (IsPageScheduledForPaint(page.value())) {
     return point_data;
   }
 
@@ -2079,22 +2190,31 @@ PDFiumEngine::PointData PDFiumEngine::GetPointData(const gfx::PointF& point) {
 int PDFiumEngine::GetCharIndexBasedOnPointData(const PointData& point_data) {
   CHECK(PageIndexInBounds(point_data.page_index));
 
-  bool point_is_left_of_char =
-      point_data.pdf_point.x() <
-      point_data.char_bounds.AsGfxRectF().CenterPoint().x();
-  PDFiumRange current_char(pages_[point_data.page_index].get(),
-                           point_data.char_index,
-                           /*char_count=*/1);
-  // Treat unknown direction as LTR.
-  if (base::i18n::GetStringDirection(current_char.GetText()) ==
-      base::i18n::RIGHT_TO_LEFT) {
-    point_is_left_of_char = !point_is_left_of_char;
+  // A selection starts and ends between grapheme clusters, so that a letter
+  // and its combining marks are selected together. The marks are drawn in the
+  // letter's place, so use the bounds of all of them.
+  PDFiumPage* page = pages_[point_data.page_index].get();
+  const gfx::Range cluster =
+      GetGraphemeClusterOnPage(*page, point_data.char_index);
+  const int cluster_start = base::checked_cast<int>(cluster.start());
+  const int cluster_end = base::checked_cast<int>(cluster.end());
+  PdfRect cluster_bounds = point_data.char_bounds;
+  for (int i = cluster_start; i < cluster_end; ++i) {
+    if (i != point_data.char_index) {
+      cluster_bounds.Union(page->GetCharLooseBounds(i));
+    }
   }
 
-  if (point_is_left_of_char) {
-    return point_data.char_index;
+  bool point_is_left_of_cluster =
+      point_data.pdf_point.x() < cluster_bounds.AsGfxRectF().CenterPoint().x();
+  PDFiumRange cluster_range(page, cluster_start, cluster_end - cluster_start);
+  // Treat unknown direction as LTR.
+  if (base::i18n::GetStringDirection(cluster_range.GetText()) ==
+      base::i18n::RIGHT_TO_LEFT) {
+    point_is_left_of_cluster = !point_is_left_of_cluster;
   }
-  return point_data.char_index + 1;
+
+  return point_is_left_of_cluster ? cluster_start : cluster_end;
 }
 
 bool PDFiumEngine::OnMouseDown(const blink::WebMouseEvent& event) {
@@ -2115,12 +2235,36 @@ void PDFiumEngine::OnSingleClick(int page_index, int char_index) {
   selection_.push_back(PDFiumRange(pages_[page_index].get(), char_index, 0));
 }
 
-PDFiumRange PDFiumEngine::GetMultipleClickRange(int click_count,
-                                                int page_index,
-                                                int char_index) {
-  CHECK_GE(click_count, 2);
-  const bool is_double_click = click_count == 2;
+PDFiumEngine::WordSegment PDFiumEngine::GetWordSegment(int page_index,
+                                                       int char_index) {
+  PDFiumPage* page = pages_[page_index].get();
+  if (!base::FeatureList::IsEnabled(features::kPdfIcuWordBreak)) {
+    return {.range = GetRangeBetweenBoundaries(/*is_double_click=*/true,
+                                               page_index, char_index),
+            .is_word = !IsWordBoundary(page->GetCharUnicode(char_index))};
+  }
 
+  CHECK(page->IsCharIndexInBounds(char_index));
+
+  // A line break is not part of a word, and no word goes across one.
+  if (IsLineBreak(page->GetCharUnicode(char_index))) {
+    return {.range = PDFiumRange(page, char_index, 1), .is_word = false};
+  }
+
+  // Let ICU find the word in the character's line.
+  const LineChars line = GetLineCharsAround(
+      *page, char_index, /*max_context=*/std::numeric_limits<int>::max());
+  const TextSegment segment =
+      GetWordSegmentAt(line.chars, char_index - line.start);
+  return {.range = PDFiumRange(
+              page, line.start + base::checked_cast<int>(segment.range.start()),
+              base::checked_cast<int>(segment.range.length())),
+          .is_word = segment.is_word};
+}
+
+PDFiumRange PDFiumEngine::GetRangeBetweenBoundaries(bool is_double_click,
+                                                    int page_index,
+                                                    int char_index) {
   const int char_count = pages_[page_index]->GetCharCount();
   CHECK_GT(char_count, 0);
 
@@ -2152,8 +2296,13 @@ PDFiumRange PDFiumEngine::GetMultipleClickRange(int click_count,
 void PDFiumEngine::OnMultipleClick(int click_count,
                                    int page_index,
                                    int char_index) {
+  CHECK_GE(click_count, 2);
+
+  // A double click selects the word segment, and more clicks select the line.
   selection_.push_back(
-      GetMultipleClickRange(click_count, page_index, char_index));
+      click_count == 2 ? GetWordSegment(page_index, char_index).range
+                       : GetRangeBetweenBoundaries(/*is_double_click=*/false,
+                                                   page_index, char_index));
 
   if (handling_long_press_) {
     client_->NotifyTouchSelectionOccurred();
@@ -3258,11 +3407,11 @@ std::optional<PDFiumEngine::TextInfo> PDFiumEngine::GetWordAtPoint(
   // Use the word that a double click on the character selects, so that the two
   // agree. Characters between words, such as spaces and punctuation, have no
   // word.
-  if (IsWordBoundary(page->GetCharUnicode(char_index))) {
+  const WordSegment segment = GetWordSegment(point_data.page_index, char_index);
+  if (!segment.is_word) {
     return std::nullopt;
   }
-  const PDFiumRange range = GetMultipleClickRange(
-      /*click_count=*/2, point_data.page_index, char_index);
+  const PDFiumRange& range = segment.range;
   CHECK_GT(range.char_count(), 0);
   std::u16string text = range.GetText();
   if (text.empty()) {
@@ -3993,6 +4142,14 @@ std::vector<gfx::Size> PDFiumEngine::LoadPageSizes(
     for (size_t i = new_page_count; i < pages_.size(); ++i) {
       pages_[i]->InvalidateWeakPtrs();
       if (defer_page_unload_ || !pages_[i]->Unload()) {
+        // Free the render context of the page now, since this function doesn't
+        // cancel all pending paints and CancelPaints() can only call
+        // FPDF_RenderPage_Close() on items in `pages_`. For non-deferred pages
+        // Unload() does this immediately.
+        //
+        // This prevents the render context from pointing into memory that could
+        // be free'd if paints are cancelled on a deferred page deletion.
+        FPDF_RenderPage_Close(pages_[i]->page());
         deferred_page_deletions_.push_back(std::move(pages_[i]));
       }
     }
@@ -4006,6 +4163,9 @@ std::vector<gfx::Size> PDFiumEngine::LoadPageSizes(
     if (most_visible_page_ >= static_cast<int>(new_page_count)) {
       most_visible_page_ = -1;
     }
+    std::erase_if(visible_pages_, [new_page_count](uint32_t page_index) {
+      return page_index >= new_page_count;
+    });
     // Clear deferred unloads to prevent stale, out-of-bounds indices. This is
     // guaranteed to be repopulated by the subsequent CalculateVisiblePages()
     // call.
@@ -4294,50 +4454,53 @@ std::optional<size_t> PDFiumEngine::GetAdjacentPageIndexForTwoUpView(
   return adjacent_page_index;
 }
 
-size_t PDFiumEngine::StartPaint(uint32_t page_index, const gfx::Rect& dirty) {
+base::WeakPtr<PDFiumEngine::ProgressivePaint> PDFiumEngine::StartPaint(
+    uint32_t page_index,
+    const gfx::Rect& dirty) {
   // For the first time we hit paint, do nothing and just record the paint for
   // the next callback.  This keeps the UI responsive in case the user is doing
   // a lot of scrolling.
-  progressive_paints_.emplace_back(page_index, dirty);
-  return progressive_paints_.size() - 1;
+  progressive_paints_.push_back(
+      std::make_unique<ProgressivePaint>(page_index, dirty));
+  return progressive_paints_.back()->GetWeakPtr();
 }
 
-bool PDFiumEngine::ContinuePaint(size_t progressive_index,
+bool PDFiumEngine::ContinuePaint(base::WeakPtr<ProgressivePaint> paint,
                                  SkBitmap& image_data) {
-  CHECK_LT(progressive_index, progressive_paints_.size());
-  ProgressivePaint& paint = progressive_paints_[progressive_index];
-
+  CHECK(paint);
   last_progressive_start_time_ = base::Time::Now();
 
-  CHECK(PageIndexInBounds(paint.page_index()));
-  FPDF_PAGE page = pages_[paint.page_index()]->GetPage();
-  if (paint.bitmap()) {
+  CHECK(PageIndexInBounds(paint->page_index()));
+  FPDF_PAGE page = pages_[paint->page_index()]->GetPage();
+  if (!paint) {
+    return true;  // paint cancelled
+  }
+  if (paint->bitmap()) {
     if (FPDF_RenderPage_Continue(page, this) == FPDF_RENDER_TOBECONTINUED) {
       // Don't CheckBitmapProperties() because pdfium converts unpremul to
       // premul in the middle stages of rendering in skia mode.
       return false;
     }
-    CheckBitmapProperties(image_data, paint.bitmap());
+    CheckBitmapProperties(image_data, paint->bitmap());
     return true;
   }
 
-  const gfx::Rect& dirty = paint.rect();
+  const gfx::Rect& dirty = paint->rect();
   const bool has_alpha = !!FPDFPage_HasTransparency(page);
   ScopedFPDFBitmap new_bitmap = CreateBitmap(dirty, has_alpha, image_data);
-  FPDF_BITMAP new_bitmap_ptr = new_bitmap.get();
-  paint.SetBitmapAndImageData(std::move(new_bitmap), image_data);
+  paint->SetBitmapAndImageData(std::move(new_bitmap), image_data);
 
-  const gfx::Rect pdfium_rect = GetPDFiumRect(paint.page_index(), dirty);
+  const gfx::Rect pdfium_rect = GetPDFiumRect(paint->page_index(), dirty);
   // When `has_alpha` is true, use a transparent bitmap to render correctly.
   // If the bitmap was painted white, then certain blend operations would
   // blend into the white color and draw incorrectly. Instead, PaintManager
   // will draw the white page under this bitmap.
   const uint32_t fill_color = has_alpha ? 0x00000000 : 0xFFFFFFFF;
-  FPDFBitmap_FillRect(new_bitmap_ptr, pdfium_rect.x(), pdfium_rect.y(),
+  FPDFBitmap_FillRect(paint->bitmap(), pdfium_rect.x(), pdfium_rect.y(),
                       pdfium_rect.width(), pdfium_rect.height(), fill_color);
 
   if (FPDF_RenderPageBitmap_Start(
-          new_bitmap_ptr, page, pdfium_rect.x(), pdfium_rect.y(),
+          paint->bitmap(), page, pdfium_rect.x(), pdfium_rect.y(),
           pdfium_rect.width(), pdfium_rect.height(),
           GetClockwiseRotationSteps(GetCurrentOrientation()),
           GetRenderingFlags(), this) == FPDF_RENDER_TOBECONTINUED) {
@@ -4345,60 +4508,71 @@ bool PDFiumEngine::ContinuePaint(size_t progressive_index,
     // premul in the middle stages of rendering in skia mode.
     return false;
   }
-  CheckBitmapProperties(image_data, paint.bitmap());
+  CheckBitmapProperties(image_data, paint->bitmap());
   return true;
 }
 
-void PDFiumEngine::FinishPaint(size_t progressive_index, SkBitmap& image_data) {
-  CHECK_LT(progressive_index, progressive_paints_.size());
+bool PDFiumEngine::FinishPaint(base::WeakPtr<ProgressivePaint> paint,
+                               SkBitmap& image_data) {
+  if (!paint) {
+    return false;
+  }
+  int page_index = paint->page_index();
+  CHECK(PageIndexInBounds(page_index));
+  gfx::Rect dirty_in_screen = paint->rect();
 
-  int page_index = progressive_paints_[progressive_index].page_index();
-  gfx::Rect dirty_in_screen = progressive_paints_[progressive_index].rect();
-
-  FPDF_BITMAP bitmap = progressive_paints_[progressive_index].bitmap();
   const gfx::Rect pdfium_rect = GetPDFiumRect(page_index, dirty_in_screen);
 
+  FPDF_PAGE page_to_draw = pages_[page_index]->GetPage();
+  if (!paint) {
+    return false;
+  }
   // Draw the forms.
-  FPDF_FFLDraw(form(), bitmap, pages_[page_index]->GetPage(), pdfium_rect.x(),
+  FPDF_FFLDraw(form(), paint->bitmap(), page_to_draw, pdfium_rect.x(),
                pdfium_rect.y(), pdfium_rect.width(), pdfium_rect.height(),
                GetClockwiseRotationSteps(GetCurrentOrientation()),
                GetRenderingFlags());
 
-  FillPageSides(progressive_index);
+  FillPageSides(paint.get());
 
   // Paint the page shadows.
-  PaintPageShadow(progressive_index, image_data);
+  PaintPageShadow(paint.get(), image_data);
 
-  DrawCaret(progressive_index, image_data);
-  DrawSelections(progressive_index, image_data);
+  DrawCaret(paint.get(), image_data);
+  DrawSelections(paint.get(), image_data);
   form_highlights_.clear();
 
-  FPDF_RenderPage_Close(pages_[page_index]->GetPage());
-  CheckBitmapProperties(image_data, bitmap);
-  progressive_paints_.erase(progressive_paints_.begin() + progressive_index);
+  FPDF_RenderPage_Close(pages_[page_index]->page());
+  CheckBitmapProperties(image_data, paint->bitmap());
+
+  std::erase_if(progressive_paints_,
+                [&paint](const std::unique_ptr<ProgressivePaint>& rhs) {
+                  return paint == rhs.get();
+                });
 
   MaybeRequestPendingThumbnail(page_index);
+  return true;
 }
 
 std::vector<gfx::Rect> PDFiumEngine::CancelPaints() {
   std::vector<gfx::Rect> canceled_rects;
   canceled_rects.reserve(progressive_paints_.size());
-  for (const ProgressivePaint& paint : progressive_paints_) {
-    FPDF_RenderPage_Close(pages_[paint.page_index()]->GetPage());
-    canceled_rects.push_back(paint.rect());
+  for (const std::unique_ptr<ProgressivePaint>& paint : progressive_paints_) {
+    if (PageIndexInBounds(paint->page_index())) {
+      FPDF_RenderPage_Close(pages_[paint->page_index()]->page());
+    }
+    canceled_rects.push_back(paint->rect());
   }
 
   progressive_paints_.clear();
   return canceled_rects;
 }
 
-void PDFiumEngine::FillPageSides(int progressive_index) {
-  DCHECK_GE(progressive_index, 0);
-  DCHECK_LT(static_cast<size_t>(progressive_index), progressive_paints_.size());
+void PDFiumEngine::FillPageSides(ProgressivePaint* paint) {
+  CHECK(paint);
 
-  int page_index = progressive_paints_[progressive_index].page_index();
-  gfx::Rect dirty_in_screen = progressive_paints_[progressive_index].rect();
-  FPDF_BITMAP bitmap = progressive_paints_[progressive_index].bitmap();
+  int page_index = paint->page_index();
+  gfx::Rect dirty_in_screen = paint->rect();
   gfx::Insets insets = GetInsets(layout_.options(), page_index, pages_.size());
 
   gfx::Rect page_rect = pages_[page_index]->rect();
@@ -4412,10 +4586,10 @@ void PDFiumEngine::FillPageSides(int progressive_index) {
         page_rect, insets, DocumentLayout::kBottomSeparator));
     left_in_screen.Intersect(dirty_in_screen);
 
-    FPDFBitmap_FillRect(bitmap, left_in_screen.x() - dirty_in_screen.x(),
-                        left_in_screen.y() - dirty_in_screen.y(),
-                        left_in_screen.width(), left_in_screen.height(),
-                        client_->GetBackgroundColor());
+    FPDFBitmap_FillRect(
+        paint->bitmap(), left_in_screen.x() - dirty_in_screen.x(),
+        left_in_screen.y() - dirty_in_screen.y(), left_in_screen.width(),
+        left_in_screen.height(), client_->GetBackgroundColor());
   }
 
   if (page_rect.right() < layout_.size().width()) {
@@ -4424,10 +4598,10 @@ void PDFiumEngine::FillPageSides(int progressive_index) {
                                      DocumentLayout::kBottomSeparator));
     right_in_screen.Intersect(dirty_in_screen);
 
-    FPDFBitmap_FillRect(bitmap, right_in_screen.x() - dirty_in_screen.x(),
-                        right_in_screen.y() - dirty_in_screen.y(),
-                        right_in_screen.width(), right_in_screen.height(),
-                        client_->GetBackgroundColor());
+    FPDFBitmap_FillRect(
+        paint->bitmap(), right_in_screen.x() - dirty_in_screen.x(),
+        right_in_screen.y() - dirty_in_screen.y(), right_in_screen.width(),
+        right_in_screen.height(), client_->GetBackgroundColor());
   }
 
   gfx::Rect bottom_in_screen;
@@ -4448,18 +4622,18 @@ void PDFiumEngine::FillPageSides(int progressive_index) {
     bottom_in_screen.Intersect(dirty_in_screen);
   }
 
-  FPDFBitmap_FillRect(bitmap, bottom_in_screen.x() - dirty_in_screen.x(),
-                      bottom_in_screen.y() - dirty_in_screen.y(),
-                      bottom_in_screen.width(), bottom_in_screen.height(),
-                      client_->GetBackgroundColor());
+  FPDFBitmap_FillRect(
+      paint->bitmap(), bottom_in_screen.x() - dirty_in_screen.x(),
+      bottom_in_screen.y() - dirty_in_screen.y(), bottom_in_screen.width(),
+      bottom_in_screen.height(), client_->GetBackgroundColor());
 }
 
-void PDFiumEngine::PaintPageShadow(size_t progressive_index,
+void PDFiumEngine::PaintPageShadow(ProgressivePaint* paint,
                                    SkBitmap& image_data) {
-  CHECK_LT(progressive_index, progressive_paints_.size());
+  CHECK(paint);
 
-  int page_index = progressive_paints_[progressive_index].page_index();
-  gfx::Rect dirty_in_screen = progressive_paints_[progressive_index].rect();
+  int page_index = paint->page_index();
+  gfx::Rect dirty_in_screen = paint->rect();
   gfx::Rect shadow_rect(pages_[page_index]->rect());
   gfx::Insets insets = GetInsets(layout_.options(), page_index, pages_.size());
   shadow_rect.Inset(ScaleToCeiledInsets(insets, -1));
@@ -4475,16 +4649,14 @@ void PDFiumEngine::PaintPageShadow(size_t progressive_index,
   DrawPageShadow(page_rect, shadow_rect, dirty_in_screen, image_data);
 }
 
-void PDFiumEngine::DrawCaret(size_t progressive_index,
+void PDFiumEngine::DrawCaret(ProgressivePaint* paint,
                              SkBitmap& image_data) const {
   if (!caret_) {
     return;
   }
+  CHECK(paint);
 
-  CHECK_LT(progressive_index, progressive_paints_.size());
-
-  const gfx::Rect& dirty_in_screen =
-      progressive_paints_[progressive_index].rect();
+  const gfx::Rect& dirty_in_screen = paint->rect();
 
   const std::optional<RegionData> region =
       GetRegion(dirty_in_screen.origin(), image_data);
@@ -4495,12 +4667,12 @@ void PDFiumEngine::DrawCaret(size_t progressive_index,
   caret_->MaybeDrawCaret(region.value(), dirty_in_screen);
 }
 
-void PDFiumEngine::DrawSelections(size_t progressive_index,
+void PDFiumEngine::DrawSelections(ProgressivePaint* paint,
                                   SkBitmap& image_data) const {
-  CHECK_LT(progressive_index, progressive_paints_.size());
+  CHECK(paint);
 
-  uint32_t page_index = progressive_paints_[progressive_index].page_index();
-  gfx::Rect dirty_in_screen = progressive_paints_[progressive_index].rect();
+  uint32_t page_index = paint->page_index();
+  gfx::Rect dirty_in_screen = paint->rect();
 
   const std::optional<RegionData> region =
       GetRegion(dirty_in_screen.origin(), image_data);
@@ -4537,7 +4709,7 @@ void PDFiumEngine::DrawSelections(size_t progressive_index,
   // Draw block highlights like the selection. Rects already drawn for the
   // selection are skipped, so where they overlap, the highlight isn't drawn on
   // top of the selection.
-  for (const auto& range : block_highlights_) {
+  for (const PDFiumRange& range : block_highlights_) {
     if (range.page_index() != page_index) {
       continue;
     }
@@ -4581,14 +4753,14 @@ void PDFiumEngine::PaintUnavailablePage(int page_index,
                       kPendingPageColor);
 }
 
-std::optional<size_t> PDFiumEngine::GetProgressiveIndex(
-    uint32_t page_index) const {
-  for (size_t i = 0; i < progressive_paints_.size(); ++i) {
-    if (progressive_paints_[i].page_index() == page_index) {
-      return i;
+base::WeakPtr<PDFiumEngine::ProgressivePaint>
+PDFiumEngine::GetProgressiveForPage(uint32_t page_index) {
+  for (const std::unique_ptr<ProgressivePaint>& paint : progressive_paints_) {
+    if (paint->page_index() == page_index) {
+      return paint->GetWeakPtr();
     }
   }
-  return std::nullopt;
+  return nullptr;
 }
 
 ScopedFPDFBitmap PDFiumEngine::CreateBitmap(const gfx::Rect& rect,
@@ -4927,11 +5099,14 @@ gfx::Point PDFiumEngine::DeviceToScreen(const gfx::PointF& device_point) const {
 }
 
 int PDFiumEngine::GetVisiblePageIndex(FPDF_PAGE page) {
-  // Copy `visible_pages_` since it can change as a result of loading the page
-  // in GetPage(). See https://crbug.com/822091.
-  std::vector<uint32_t> visible_pages_copy(visible_pages_);
-  for (uint32_t page_index : visible_pages_copy) {
-    if (pages_[page_index]->GetPage() == page) {
+  if (!page) {
+    return -1;  // don't search the list for nullptr
+  }
+  for (uint32_t page_index : visible_pages_) {
+    // Don't call GetPage() because it can load pages and cause visible_pages_
+    // to change if XFA code changes the page count.
+    // See https://crbug.com/822091.
+    if (pages_[page_index]->page() == page) {
       return page_index;
     }
   }
@@ -5701,7 +5876,15 @@ void PDFiumEngine::ScheduleSearchifyIfNeeded(PDFiumPage* page) {
   if (not_reported) {
     base::UmaHistogramBoolean("PDF.PageHasText", page_has_text);
   }
-  if (page_has_text || !page->HasImages()) {
+  if (page_has_text) {
+    return;
+  }
+
+  bool page_has_images = page->HasImages();
+  if (not_reported) {
+    RecordTextlessPageFilledPathCount(page->page(), page_has_images);
+  }
+  if (!page_has_images) {
     return;
   }
 
@@ -5732,16 +5915,21 @@ void PDFiumEngine::OnHasSearchifyText() {
   }
 }
 
-bool PDFiumEngine::IsPageScheduledForPaint(uint32_t page_index) const {
-  return GetProgressiveIndex(page_index).has_value();
-}
-
 void PDFiumEngine::MaybeUnloadPage(int page_index) {
   if (!IsPageVisible(page_index)) {
     pages_[page_index]->Unload();
   }
 }
 #endif  // BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+
+bool PDFiumEngine::IsPageScheduledForPaint(uint32_t page_index) const {
+  for (const std::unique_ptr<ProgressivePaint>& paint : progressive_paints_) {
+    if (paint->page_index() == page_index) {
+      return true;
+    }
+  }
+  return false;
+}
 
 bool PDFiumEngine::HasMeaningfulText() {
   if (!document_loaded_) {
@@ -5811,7 +5999,7 @@ void PDFiumEngine::RequestThumbnail(int page_index,
   // page. Generate the thumbnail immediately only if the page is not currently
   // being progressively painted. Otherwise, wait for progressive painting to
   // finish.
-  if (!GetProgressiveIndex(page_index).has_value()) {
+  if (!IsPageScheduledForPaint(page_index)) {
     pages_[page_index]->RequestThumbnail(device_pixel_ratio,
                                          std::move(send_callback));
     return;
@@ -5825,7 +6013,7 @@ void PDFiumEngine::RequestThumbnail(int page_index,
 }
 
 void PDFiumEngine::MaybeRequestPendingThumbnail(int page_index) {
-  CHECK(!GetProgressiveIndex(page_index).has_value());
+  CHECK(!IsPageScheduledForPaint(page_index));
 
   auto it = pending_thumbnails_.find(page_index);
   if (it == pending_thumbnails_.end()) {
@@ -6453,12 +6641,6 @@ PDFiumEngine::InkTextData::~InkTextData() = default;
 PDFiumEngine::ProgressivePaint::ProgressivePaint(uint32_t index,
                                                  const gfx::Rect& rect)
     : page_index_(index), rect_(rect) {}
-
-PDFiumEngine::ProgressivePaint::ProgressivePaint(
-    ProgressivePaint&& that) noexcept = default;
-
-PDFiumEngine::ProgressivePaint& PDFiumEngine::ProgressivePaint::operator=(
-    ProgressivePaint&& that) noexcept = default;
 
 PDFiumEngine::ProgressivePaint::~ProgressivePaint() = default;
 

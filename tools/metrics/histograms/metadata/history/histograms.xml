@@ -59,6 +59,24 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="History.BrowsingDataLifetime.ChromeOSShutdownDeferral"
+    enum="BrowsingDataLifetimeChromeOSShutdownDeferral"
+    expires_after="2027-06-01">
+  <owner>achuith@chromium.org</owner>
+  <owner>dullweber@chromium.org</owner>
+  <component>1456716</component>
+  <summary>
+    Outcome of a ChromeOS `ClearBrowsingDataOnExitList` on-exit deletion
+    (last-window-close or sign-out, where `keep_browser_alive` is true; excludes
+    next-login startup retries) with respect to browser shutdown deferral. Emits
+    `Deferred at shutdown` when browser shutdown has already started so deletion
+    is deferred to the next profile load, `Keep-alive released at shutdown` when
+    browser shutdown starts while a deletion holding a `ScopedKeepAlive` is in
+    flight, or `Not deferred` when an undeferred on-exit deletion completes (not
+    recorded if the process is killed before completion).
+  </summary>
+</histogram>
+
 <histogram name="History.BrowsingDataLifetime.Duration.BrowserShutdownDeletion"
     units="ms" expires_after="2027-04-16">
   <owner>ydago@chromium.org</owner>
@@ -217,7 +235,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.ClearBrowsingData.Duration.ChromeTask.{Task}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>dullweber@chromium.org</owner>
   <owner>msramek@chromium.org</owner>
   <component>1456716</component>
@@ -344,7 +362,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.ClearBrowsingData.Duration.Task.{Task}" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>dullweber@chromium.org</owner>
   <owner>msramek@chromium.org</owner>
   <component>1456716</component>
@@ -979,7 +997,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.DomainCount28Day_V3" units="domains"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>mjzhang@chromium.org</owner>
   <owner>chrome-analysis-team@google.com</owner>
@@ -1020,7 +1038,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.DomainCount28Day_V4" units="domains"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>mjzhang@chromium.org</owner>
   <owner>chrome-analysis-team@google.com</owner>
@@ -1057,7 +1075,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.DomainCount7Day_V3" units="domains"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>mjzhang@chromium.org</owner>
   <owner>chrome-analysis-team@google.com</owner>
@@ -1098,7 +1116,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.DomainCount7Day_V4" units="domains"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>mjzhang@chromium.org</owner>
   <owner>chrome-analysis-team@google.com</owner>
@@ -1378,7 +1396,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.Embeddings.ScheduledJobStatus{PassagePriority}"
-    enum="ComputeEmbeddingsStatus" expires_after="2027-01-24">
+    enum="ComputeEmbeddingsStatus" expires_after="2027-06-12">
   <owner>mahmadi@chromium.org</owner>
   <owner>src/components/passage_embeddings/OWNERS</owner>
   <summary>
@@ -1534,7 +1552,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.HistoryPageView" enum="HistoryPageView"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>calamity@chromium.org</owner>
   <owner>src/chrome/browser/resources/history/OWNERS</owner>
   <component>1456716</component>
@@ -1722,7 +1740,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.QueryMostVisitedURLsTime" units="ms"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mahmadi@chromium.org</owner>
   <owner>chrome-desktop-search@google.com</owner>
   <summary>
@@ -1959,7 +1977,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.VisitTableCount" units="visits"
-    expires_after="2027-04-11">
+    expires_after="2027-06-13">
   <owner>mpearson@chromium.org</owner>
   <owner>sky@chromium.org</owner>
   <component>1456716</component>
@@ -1993,7 +2011,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="History.WebHistoryRequestOutcome.{RequestType}"
-    enum="WebHistoryRequestOutcome" expires_after="2027-04-11">
+    enum="WebHistoryRequestOutcome" expires_after="2027-06-13">
   <owner>treib@chromium.org</owner>
   <owner>src/components/history/OWNERS</owner>
   <component>1456716</component>
@@ -2061,10 +2079,29 @@ chromium-metrics-reviews@google.com.
   <owner>polonium@google.com</owner>
   <summary>
     Records the category of critical action (e.g. form fill, password manager
-    login, federated login, download, or OTP) opened from the history page.
-    Recorded when the user clicks an action linkout row under a history visit to
-    navigate to its management surface: in the chrome://history WebUI, and in
-    the native history UI on Android.
+    login, federated login, download, or OTP) opened from the history page: in
+    the chrome://history WebUI (when the user activates via click, Enter, or
+    Space the service linkout button on an expanded critical action row), and in
+    the native history UI on Android. Prior to November 2026, the
+    chrome://history WebUI recorded this on a click anywhere in the critical
+    action row. Not recorded for the chat linkout (Open chat) button; see
+    HistoryPage.CriticalAction.OpenChatClick.
+  </summary>
+</histogram>
+
+<histogram name="HistoryPage.CriticalAction.OpenChatClick"
+    enum="CriticalActionType" expires_after="2027-11-01">
+  <owner>heychirag@google.com</owner>
+  <owner>kalinino@google.com</owner>
+  <owner>polonium@google.com</owner>
+  <summary>
+    Records the category of critical action whose Open chat button was clicked
+    on an expanded critical action row on chrome://history. Only recorded when
+    action-level chat linkouts are enabled, since the button isn't shown
+    otherwise. Recorded on click, before and regardless of whether the
+    conversation is successfully opened. The outcome of the resulting open
+    attempt is recorded in
+    CriticalActions.OpenConversationResult.CriticalActionRow.
   </summary>
 </histogram>
 

@@ -156,8 +156,6 @@ public class AndroidPaymentAppFinder implements ManifestVerifyCallback {
      */
     private final Map<String, String> mUpdatePaymentDetailsServices = new HashMap<>();
 
-    private final int mPaymentDetailsUpdateServiceMaxRetryNumber;
-
     private int mPendingVerifiersCount;
     private int mPendingIsReadyToPayQueries;
     private int mPendingResourceUsersCount;
@@ -253,13 +251,6 @@ public class AndroidPaymentAppFinder implements ManifestVerifyCallback {
         mFactory = factory;
         assert mFactoryDelegate.getParams() != null;
         mIsOffTheRecord = mFactoryDelegate.getParams().isOffTheRecord();
-
-        mPaymentDetailsUpdateServiceMaxRetryNumber =
-                PaymentFeatureList.isEnabledOrExperimentalFeaturesEnabled(
-                                PaymentFeatureList
-                                        .RECONNECT_ON_LOST_CONNECTION_TO_UPDATE_PAYMENT_DETAILS_SERVICE)
-                        ? DEFAULT_PAYMENT_DETAILS_UPDATE_SERVICE_MAX_RETRY_NUMBER
-                        : 0; // No reconnect attempts.
     }
 
     private void findAppStoreBillingApp(List<ResolveInfo> allInstalledPaymentApps) {
@@ -378,12 +369,9 @@ public class AndroidPaymentAppFinder implements ManifestVerifyCallback {
                     WebPaymentIntentHelper.ACTION_IS_READY_TO_PAY, mIsReadyToPayServices);
         }
 
-        if (PaymentFeatureList.isEnabledOrExperimentalFeaturesEnabled(
-                PaymentFeatureList.UPDATE_PAYMENT_DETAILS_INTENT_FILTER_IN_PAYMENT_APP)) {
-            addIntentServiceToServiceMap(
-                    WebPaymentIntentHelper.ACTION_UPDATE_PAYMENT_DETAILS,
-                    mUpdatePaymentDetailsServices);
-        }
+        addIntentServiceToServiceMap(
+                WebPaymentIntentHelper.ACTION_UPDATE_PAYMENT_DETAILS,
+                mUpdatePaymentDetailsServices);
 
         if (!PaymentOptionsUtils.requestAnyInformation(
                         mFactoryDelegate.getParams().getPaymentOptions())
@@ -919,7 +907,7 @@ public class AndroidPaymentAppFinder implements ManifestVerifyCallback {
                                     .isEnabledOrExperimentalFeaturesEnabled(
                                             PaymentFeatureList
                                                     .ANDROID_PAYMENT_INTENTS_OMIT_DEPRECATED_PARAMETERS),
-                            mPaymentDetailsUpdateServiceMaxRetryNumber);
+                            DEFAULT_PAYMENT_DETAILS_UPDATE_SERVICE_MAX_RETRY_NUMBER);
             mValidApps.put(packageName, app);
         }
 

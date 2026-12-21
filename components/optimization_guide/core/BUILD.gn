@@ -393,6 +393,10 @@ if (build_with_model_execution) {
       "model_execution/manifest_broker/manifest_validation.h",
       "model_execution/manifest_broker/override_manifest_asset_manager_delegate.cc",
       "model_execution/manifest_broker/override_manifest_asset_manager_delegate.h",
+      "model_execution/manifest_broker/per_manifest_state.cc",
+      "model_execution/manifest_broker/per_manifest_state.h",
+      "model_execution/manifest_broker/solution_states.cc",
+      "model_execution/manifest_broker/solution_states.h",
     ]
     deps = [
       ":core_util",
@@ -400,6 +404,7 @@ if (build_with_model_execution) {
       ":model_execution",
       ":ondevice",
       "//base",
+      "//base/version_info",
       "//build:branding_buildflags",
       "//components/component_updater",
       "//components/crx_file",
@@ -661,7 +666,6 @@ if (build_with_model_execution) {
       "//services/on_device_model/public/cpp/test_support",
       "//testing/gmock",
       "//testing/gtest",
-      "//third_party/dawn/src/dawn:proc",
     ]
     if (is_android) {
       sources += [
@@ -845,6 +849,7 @@ if (build_with_model_execution && !is_chrome_for_testing) {
       "model_execution/configs/summarize_solution_config_unittest.cc",
       "model_execution/fieldwise_response_parser_unittest.cc",
       "model_execution/json_response_parser_unittest.cc",
+      "model_execution/manifest_broker/asset_ledger_unittest.cc",
       "model_execution/manifest_broker/asset_priorities_unittest.cc",
       "model_execution/manifest_broker/disk_space_status_unittest.cc",
       "model_execution/manifest_broker/manifest_asset_manager_unittest.cc",
@@ -855,6 +860,7 @@ if (build_with_model_execution && !is_chrome_for_testing) {
       "model_execution/manifest_broker/manifest_validation_unittest.cc",
       "model_execution/manifest_broker/override_manifest_asset_manager_delegate_unittest.cc",
       "model_execution/model_broker_client_unittest.cc",
+      "model_execution/model_broker_impl_unittest.cc",
       "model_execution/multimodal_message_unittest.cc",
       "model_execution/on_device_model_download_progress_manager_unittest.cc",
       "model_execution/on_device_model_execution_proto_descriptors_unittest.cc",

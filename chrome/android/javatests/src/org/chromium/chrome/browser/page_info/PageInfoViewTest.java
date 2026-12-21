@@ -86,7 +86,6 @@ import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider
 import org.chromium.chrome.browser.browsing_data.BrowsingDataBridge;
 import org.chromium.chrome.browser.browsing_data.BrowsingDataType;
 import org.chromium.chrome.browser.browsing_data.TimePeriod;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.fullscreen.BrowserControlsManager;
 import org.chromium.chrome.browser.fullscreen.BrowserControlsManagerSupplier;
@@ -567,12 +566,7 @@ public class PageInfoViewTest {
     public void testShowOnInsecureHttpWebsite() throws IOException {
         mTestServerRule.setServerUsesHttps(false);
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        if (ChromeFeatureList.isEnabled(ChromeFeatureList.VERIFY_QWACS)) {
-            waitForView(
-                    withId(R.id.security_description_details), ViewElement.allowDisabledOption());
-        } else {
-            waitForView(withId(R.id.page_info_connection_row), ViewElement.allowDisabledOption());
-        }
+        waitForView(withId(R.id.security_description_details), ViewElement.allowDisabledOption());
         onView(withText("Connection is not secure")).check(matches(isDisplayed()));
     }
 
@@ -594,11 +588,10 @@ public class PageInfoViewTest {
                 () -> {
                     PageInfoController controller = PageInfoController.getLastPageInfoController();
                     assertNotNull(controller);
-                    controller.setSecurityDescription(
+                    controller.setSuspiciousSiteUi(
                             "Be careful on this site",
                             "Chrome has detected details that are common on sites associated"
-                                    + " with phishing, malware, or scams. <link>Learn more</link>",
-                            true);
+                                    + " with phishing, malware, or scams. <link>Learn more</link>");
                 });
         waitForView(
                 withId(R.id.page_info_back_to_safety_button), ViewElement.allowDisabledOption());
@@ -622,11 +615,10 @@ public class PageInfoViewTest {
                 () -> {
                     PageInfoController controller = PageInfoController.getLastPageInfoController();
                     assertNotNull(controller);
-                    controller.setSecurityDescription(
+                    controller.setSuspiciousSiteUi(
                             "Be careful on this site",
                             "Chrome has detected details that are common on sites associated"
-                                    + " with phishing, malware, or scams. <link>Learn more</link>",
-                            true);
+                                    + " with phishing, malware, or scams. <link>Learn more</link>");
 
                     Callback<Drawable> faviconCallback = delegate.getCapturedFaviconCallback();
                     assertNotNull(faviconCallback);
@@ -639,7 +631,7 @@ public class PageInfoViewTest {
                     Drawable fakeFavicon = new ColorDrawable(Color.RED);
 
                     // Simulate the internal favicon fetch callback resolving after
-                    // setSecurityDescription has put PageInfo in the suspicious site warning state.
+                    // setSuspiciousSiteUi has put PageInfo in the suspicious site warning state.
                     faviconCallback.onResult(fakeFavicon);
 
                     // The internal callback should return early without replacing the warning icon.
@@ -667,11 +659,10 @@ public class PageInfoViewTest {
                 () -> {
                     PageInfoController controller = PageInfoController.getLastPageInfoController();
                     assertNotNull(controller);
-                    controller.setSecurityDescription(
+                    controller.setSuspiciousSiteUi(
                             "Be careful on this site",
                             "Chrome has detected details that are common on sites associated"
-                                    + " with phishing, malware, or scams.",
-                            true);
+                                    + " with phishing, malware, or scams.");
                     SafeBrowsingSuspiciousSiteDialogBridge.createControllerForTesting(
                             mActivityTestRule.getActivityTab().getWebContents());
                 });
@@ -706,11 +697,10 @@ public class PageInfoViewTest {
                 () -> {
                     PageInfoController controller = PageInfoController.getLastPageInfoController();
                     assertNotNull(controller);
-                    controller.setSecurityDescription(
+                    controller.setSuspiciousSiteUi(
                             "Be careful on this site",
                             "Chrome has detected details that are common on sites associated"
-                                    + " with phishing, malware, or scams.",
-                            true);
+                                    + " with phishing, malware, or scams.");
                     SafeBrowsingSuspiciousSiteDialogBridge.createControllerForTesting(
                             mActivityTestRule.getActivityTab().getWebContents());
                 });
@@ -748,11 +738,10 @@ public class PageInfoViewTest {
                 () -> {
                     PageInfoController controller = PageInfoController.getLastPageInfoController();
                     assertNotNull(controller);
-                    controller.setSecurityDescription(
+                    controller.setSuspiciousSiteUi(
                             "Be careful on this site",
                             "Chrome has detected details that are common on sites associated"
-                                    + " with phishing, malware, or scams.",
-                            true);
+                                    + " with phishing, malware, or scams.");
                 });
         waitForView(
                 withId(R.id.page_info_back_to_safety_button), ViewElement.allowDisabledOption());
@@ -777,12 +766,7 @@ public class PageInfoViewTest {
     public void testShowOnExpiredCertificateWebsite() throws IOException {
         mTestServerRule.setCertificateType(ServerCertificate.CERT_EXPIRED);
         loadUrlAndOpenPageInfo(mTestServerRule.getServer().getURL(sSimpleHtml));
-        if (ChromeFeatureList.isEnabled(ChromeFeatureList.VERIFY_QWACS)) {
-            waitForView(
-                    withId(R.id.security_description_details), ViewElement.allowDisabledOption());
-        } else {
-            waitForView(withId(R.id.page_info_connection_row), ViewElement.allowDisabledOption());
-        }
+        waitForView(withId(R.id.security_description_details), ViewElement.allowDisabledOption());
         onView(withText("Connection is not secure")).check(matches(isDisplayed()));
     }
 
@@ -804,18 +788,6 @@ public class PageInfoViewTest {
         onView(withId(R.id.security_description_summary))
                 .check(matches(withEffectiveVisibility(GONE)));
         onView(withText("You're viewing a developer tools page")).check(matches(isDisplayed()));
-        onView(withText("Connection is not secure")).check(doesNotExist());
-    }
-
-    /** Tests PageInfo on a devtools:// page when VerifyQWACs is disabled. */
-    @Test
-    @MediumTest
-    @Features.DisableFeatures(ChromeFeatureList.VERIFY_QWACS)
-    public void testDevToolsPage_verifyQwacsDisabled() {
-        loadUrlAndOpenPageInfo("devtools://devtools/bundled/devtools_app.html");
-        waitForView(withId(R.id.page_info_connection_row), ViewElement.allowDisabledOption());
-        onView(withText("You're viewing a developer tools page")).check(matches(isDisplayed()));
-        onView(withText(containsString("Details"))).check(doesNotExist());
         onView(withText("Connection is not secure")).check(doesNotExist());
     }
 

@@ -27,6 +27,7 @@ import android.content.ContentProvider;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.BadParcelableException;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Browser;
@@ -56,7 +57,6 @@ import org.robolectric.shadows.ShadowPowerManager;
 
 import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
-import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Feature;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -70,6 +70,7 @@ import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
 import org.chromium.chrome.browser.customtabs.CustomTabsConnection;
 import org.chromium.chrome.browser.customtabs.CustomTabsIntentTestUtils;
+import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
@@ -83,6 +84,7 @@ import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactoryJni;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
 import org.chromium.chrome.browser.tabmodel.MultiTabMetadata;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
@@ -90,6 +92,7 @@ import org.chromium.chrome.browser.webapps.WebappLauncherActivity;
 import org.chromium.chrome.test.util.browser.webapps.WebappTestHelper;
 import org.chromium.components.external_intents.ExternalNavigationHandler;
 import org.chromium.components.search_engines.TemplateUrlService;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content.browser.BrowserStartupControllerImpl;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.common.Referrer;
@@ -1201,7 +1204,7 @@ public class IntentHandlerRobolectricTest {
                 new TabGroupMetadata(
                         /* selectedTabId= */ 1,
                         /* sourceWindowId= */ 0,
-                        /* tabGroupId= */ new Token(1L, 2L),
+                        /* tabGroupId= */ TabGroupId.generateNew(),
                         tabIdsToUrls,
                         /* tabGroupColor= */ 0,
                         /* tabGroupTitle= */ "Title",
@@ -1377,5 +1380,246 @@ public class IntentHandlerRobolectricTest {
                 IntentHandler.EXTRA_HANDOFF_PAGE_CONTEXT,
                 Base64.encodeToString(oversizedBase64Bytes, Base64.NO_WRAP));
         assertNull(IntentHandler.getHandoffPageContext(intent));
+    }
+
+    private static void markTrusted(Context context, Intent intent) {
+        intent.setPackage(context.getPackageName());
+        IntentUtils.addTrustedIntentExtras(intent);
+    }
+
+    private static void assertTrustedIncognitoWindowBase(
+            Context context, Intent intent, int expectedFlags) {
+        assertNotNull(intent);
+        assertEquals(
+                new ComponentName(context, ChromeLauncherActivity.class), intent.getComponent());
+        assertEquals(expectedFlags, intent.getFlags());
+        assertTrue(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_PREFER_NEW, false));
+        assertTrue(
+                intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, false));
+        assertTrue(IntentHandler.wasIntentSenderChrome(intent));
+    }
+
+    private static Intent assertRedirectsToBlank(Context context, Intent source) {
+        Intent intent = IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, source);
+        assertTrustedIncognitoWindowBase(
+                context,
+                intent,
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        assertNull(intent.getAction());
+        assertNull(intent.getData());
+        assertFalse(intent.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+        return intent;
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_untrustedViewIntentRebuiltWithoutCloning() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+        Intent source = new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL));
+        source.setPackage("com.example.untrusted");
+        source.putExtra("org.example.EXTRA", "value");
+        source.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+
+        Intent result = IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, source);
+
+        assertTrustedIncognitoWindowBase(
+                context,
+                result,
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        assertEquals(Intent.ACTION_VIEW, result.getAction());
+        assertEquals(Uri.parse(GOOGLE_URL), result.getData());
+        assertTrue(result.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+        assertEquals(context.getPackageName(), result.getStringExtra(Browser.EXTRA_APPLICATION_ID));
+        assertTrue(
+                result.getBooleanExtra(
+                        IntentHandler.EXTRA_REDIRECTED_FROM_UNTRUSTED_INTENT, false));
+        assertEquals(
+                Integer.valueOf(TabLaunchType.FROM_EXTERNAL_APP),
+                IntentHandler.getTabLaunchType(result));
+        assertNull(result.getPackage());
+        assertFalse(result.hasExtra("org.example.EXTRA"));
+        assertFalse(ProfileTokenUtils.hasProfileToken(result));
+
+        LoadUrlParams params = IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, result, 0);
+        assertTrue(params.getInitiatorOrigin().isOpaque());
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_unwrapsGoogleChromeNavigateUrl() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+        Intent source =
+                new Intent(
+                        Intent.ACTION_VIEW, Uri.parse("googlechrome://navigate?url=" + GOOGLE_URL));
+
+        Intent result = IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, source);
+
+        assertNotNull(result);
+        assertEquals(Uri.parse(GOOGLE_URL), result.getData());
+        assertTrue(
+                result.getBooleanExtra(
+                        IntentHandler.EXTRA_REDIRECTED_FROM_UNTRUSTED_INTENT, false));
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_rejectedOrEmptyUrlReturnsNull() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+        // Representative shouldIgnoreIntent() rejection plus non-null data resolving to empty.
+        for (Uri uri :
+                new Uri[] {
+                    Uri.parse("chrome://settings"),
+                    Uri.EMPTY,
+                    Uri.parse("   "),
+                    Uri.parse("googlechrome://navigate?url="),
+                }) {
+            assertNull(
+                    "Expected null for URI: " + uri,
+                    IntentHandler.createTrustedRedirectToIncognitoWindowIntent(
+                            context, new Intent(Intent.ACTION_VIEW, uri)));
+        }
+
+        Intent trustedJs = new Intent(Intent.ACTION_VIEW, Uri.parse("javascript:alert(1)"));
+        markTrusted(context, trustedJs);
+        assertNull(IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, trustedJs));
+
+        mShadowPowerManager.turnScreenOn(false);
+        assertNull(
+                IntentHandler.createTrustedRedirectToIncognitoWindowIntent(
+                        context, new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL))));
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_blankFallbackIntents() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+        Intent fromHistory = new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL));
+        fromHistory.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY);
+        for (Intent source :
+                new Intent[] {
+                    null,
+                    new Intent(Intent.ACTION_MAIN),
+                    new Intent(Intent.ACTION_SEND, Uri.parse(GOOGLE_URL)),
+                    new Intent(Intent.ACTION_VIEW),
+                    fromHistory,
+                }) {
+            assertRedirectsToBlank(context, source);
+        }
+
+        mShadowPowerManager.turnScreenOn(false);
+        assertRedirectsToBlank(context, new Intent(Intent.ACTION_MAIN));
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_trustedSourcePreservesOriginAndProfileToken() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+        Profile profile = mock(Profile.class);
+        ProfileResolver.Natives resolverNatives = mock(ProfileResolver.Natives.class);
+        when(resolverNatives.tokenizeProfileToBytes(profile)).thenReturn(new byte[] {1, 2, 3});
+        ProfileResolverJni.setInstanceForTesting(resolverNatives);
+
+        Intent trusted = new Intent(Intent.ACTION_VIEW, Uri.parse("chrome://settings"));
+        trusted.setPackage(context.getPackageName());
+        trusted.putExtra("org.example.EXTRA", "drop-me");
+        ProfileTokenUtils.addProfileToIntent(profile, trusted);
+        String expectedToken = ProfileTokenUtils.getProfileToken(trusted);
+
+        Intent result =
+                IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, trusted);
+
+        assertNotNull(result);
+        assertEquals(Uri.parse("chrome://settings"), result.getData());
+        assertTrue(result.getBooleanExtra(BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false));
+        assertEquals(context.getPackageName(), result.getStringExtra(Browser.EXTRA_APPLICATION_ID));
+        assertEquals(expectedToken, ProfileTokenUtils.getProfileToken(result));
+        assertFalse(result.hasExtra("org.example.EXTRA"));
+        assertFalse(
+                result.getBooleanExtra(
+                        IntentHandler.EXTRA_REDIRECTED_FROM_UNTRUSTED_INTENT, false));
+        assertNull(
+                IntentHandler.createLoadUrlParamsForIntent("chrome://settings", result, 0)
+                        .getInitiatorOrigin());
+
+        Intent fromHistory = new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL));
+        fromHistory.setPackage(context.getPackageName());
+        fromHistory.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY);
+        ProfileTokenUtils.addProfileToIntent(profile, fromHistory);
+        Intent historyResult = assertRedirectsToBlank(context, fromHistory);
+        assertEquals(expectedToken, ProfileTokenUtils.getProfileToken(historyResult));
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_tabMetadataIntents() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+
+        Intent multiTab = createMultiTabIntent(/* isIncognito= */ false, /* isTrusted= */ true);
+        multiTab.setData(Uri.parse("javascript:alert(1)"));
+        assertRedirectsToBlank(context, multiTab);
+
+        Intent tabGroup = createTabGroupIntent(/* isIncognito= */ false, /* isTrusted= */ true);
+        tabGroup.setData(Uri.parse("javascript:alert(1)"));
+        assertRedirectsToBlank(context, tabGroup);
+
+        Intent allInvalidMultiTab = new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL));
+        IntentHandler.setMultiTabMetadata(
+                allInvalidMultiTab,
+                MultiTabMetadata.createForTesting(
+                        new ArrayList<>(List.of(1)),
+                        new ArrayList<>(List.of("javascript:alert(1)")),
+                        new boolean[] {false},
+                        /* isIncognito= */ false));
+        markTrusted(context, allInvalidMultiTab);
+        assertNull(
+                IntentHandler.createTrustedRedirectToIncognitoWindowIntent(
+                        context, allInvalidMultiTab));
+    }
+
+    @Test
+    @Feature({"Android-AppBase"})
+    public void testRedirectToIncognitoWindow_untrustedTagPersistsAndFailsClosed() {
+        mShadowPowerManager.turnScreenOn(true);
+        Context context = ApplicationProvider.getApplicationContext();
+
+        // Untrusted-origin redirects still enforce hop-2 screen-off checks.
+        Intent redirected =
+                IntentHandler.createTrustedRedirectToIncognitoWindowIntent(
+                        context, new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL)));
+        assertFalse(IntentHandler.shouldIgnoreIntent(redirected, context));
+        mShadowPowerManager.turnScreenOn(false);
+        assertTrue(IntentHandler.shouldIgnoreIntent(redirected, context));
+
+        // Re-redirecting an already-tagged trusted intent preserves the tag.
+        mShadowPowerManager.turnScreenOn(true);
+        Intent alreadyTagged = new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL));
+        alreadyTagged.putExtra(IntentHandler.EXTRA_REDIRECTED_FROM_UNTRUSTED_INTENT, true);
+        markTrusted(context, alreadyTagged);
+        Intent reRedirected =
+                IntentHandler.createTrustedRedirectToIncognitoWindowIntent(context, alreadyTagged);
+        assertTrue(
+                reRedirected.getBooleanExtra(
+                        IntentHandler.EXTRA_REDIRECTED_FROM_UNTRUSTED_INTENT, false));
+
+        // A throwing extra read fails closed to an opaque initiator origin.
+        IntentUtils.setForceIsTrustedIntentForTesting(true);
+        Intent throwingIntent =
+                new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLE_URL)) {
+                    @Override
+                    public boolean getBooleanExtra(String name, boolean defaultValue) {
+                        throw new BadParcelableException("boom");
+                    }
+                };
+        assertTrue(
+                IntentHandler.createLoadUrlParamsForIntent(GOOGLE_URL, throwingIntent, 0)
+                        .getInitiatorOrigin()
+                        .isOpaque());
     }
 }

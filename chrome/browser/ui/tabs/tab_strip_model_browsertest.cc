@@ -19,10 +19,12 @@
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
 #include "chrome/browser/policy/policy_test_utils.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/saved_tab_groups/tab_group_sync_service_initialized_observer.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_deletion_dialog_controller.h"
@@ -46,6 +48,7 @@
 #include "components/policy/policy_constants.h"
 #include "components/saved_tab_groups/public/features.h"
 #include "components/split_tabs/split_tab_visual_data.h"
+#include "components/split_tabs/split_update_type.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/webapps/common/web_app_id.h"
@@ -96,7 +99,10 @@ class TabStripModelPreventCloseTest : public PreventCloseTestBase,
       const TabStripModelPreventCloseTest&) = delete;
 
   // TabStripModelObserver:
-  MOCK_METHOD(void, OnTabCloseCancelled, (tabs::TabHandle tab), (override));
+  MOCK_METHOD(void,
+              OnTabCloseCancelled,
+              (tabs::TabHandle tab, TabCloseCancelReason reason),
+              (override));
 
  protected:
   void ObserveBrowser(BrowserWindowInterface* browser) {
@@ -131,7 +137,11 @@ IN_PROC_BROWSER_TEST_F(TabStripModelPreventCloseTest,
   EXPECT_EQ(!kShouldPreventClose,
             tab_strip_model->IsTabClosable(tab_strip_model->GetActiveTab()));
 
-  EXPECT_CALL(*this, OnTabCloseCancelled(_)).Times(kShouldPreventClose ? 1 : 0);
+  EXPECT_CALL(
+      *this,
+      OnTabCloseCancelled(
+          _, TabStripModelObserver::TabCloseCancelReason::kDeniedByPolicy))
+      .Times(kShouldPreventClose ? 1 : 0);
 
   tab_strip_model->CloseAllTabs();
   EXPECT_EQ(kShouldPreventClose ? 1 : 0, tab_strip_model->count());
@@ -167,7 +177,7 @@ IN_PROC_BROWSER_TEST_F(
   UnloadController::From(browser)->set_force_skip_warning_user_on_close(true);
   EXPECT_TRUE(tab_strip_model->IsTabClosable(tab_strip_model->GetActiveTab()));
 
-  EXPECT_CALL(*this, OnTabCloseCancelled(_)).Times(0);
+  EXPECT_CALL(*this, OnTabCloseCancelled(_, _)).Times(0);
 
   tab_strip_model->CloseAllTabs();
   EXPECT_EQ(0, tab_strip_model->count());
@@ -189,7 +199,7 @@ IN_PROC_BROWSER_TEST_F(TabStripModelPreventCloseTest,
   EXPECT_NE(0, tab_strip_model->count());
   EXPECT_TRUE(tab_strip_model->IsTabClosable(tab_strip_model->GetActiveTab()));
 
-  EXPECT_CALL(*this, OnTabCloseCancelled(_)).Times(0);
+  EXPECT_CALL(*this, OnTabCloseCancelled(_, _)).Times(0);
 
   tab_strip_model->CloseAllTabs();
   EXPECT_EQ(0, tab_strip_model->count());
@@ -198,6 +208,13 @@ IN_PROC_BROWSER_TEST_F(TabStripModelPreventCloseTest,
 class TabStripModelBrowserTest : public InProcessBrowserTest,
                                  public TabStripModelObserver {
  public:
+  void SetUpOnMainThread() override {
+    InProcessBrowserTest::SetUpOnMainThread();
+    ASSERT_TRUE(tab_groups::WaitForTabGroupSyncServiceInitialized(
+        tab_groups::TabGroupSyncServiceFactory::GetForProfile(
+            browser()->GetProfile())));
+  }
+
   void TearDownOnMainThread() override { observer_.Reset(); }
 
   MOCK_METHOD(void,
@@ -333,7 +350,7 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest,
 
   // Enter a zero state split. This adds a new tab.
   tab_strip_model->ActivateTabAt(0);
-  tab_strip_model->ExecuteContextMenuCommand(0,
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(0),
                                              TabStripModel::CommandAddToSplit);
 
   // Add tab at index 4 to a group.
@@ -343,7 +360,7 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest,
   tab_strip_model->UpdateTabInSplit(
       tab_strip_model->GetTabAtIndex(1)->GetHandle(),
       tab_strip_model->GetTabAtIndex(4)->GetHandle(),
-      TabStripModel::SplitUpdateType::kReplace);
+      split_tabs::SplitUpdateType::kReplace);
 
   // Make sure the dialog is shown, and fake clicking the button.
   tab_groups::DeletionDialogController* deletion_dialog_controller =
@@ -372,17 +389,17 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest, CommandAddToSplit) {
 
   tab_strip_model->ActivateTabAt(3);
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      0, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(0), TabStripModel::CommandAddToSplit));
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(1), TabStripModel::CommandAddToSplit));
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(2), TabStripModel::CommandAddToSplit));
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      3, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(3), TabStripModel::CommandAddToSplit));
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      4, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(4), TabStripModel::CommandAddToSplit));
 
-  tab_strip_model->ExecuteContextMenuCommand(0,
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(0),
                                              TabStripModel::CommandAddToSplit);
 
   // The first tab should become unpinned and adjacent to the active tab.
@@ -406,9 +423,9 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest,
 
   tab_strip_model->ActivateTabAt(3);
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      4, TabStripModel::CommandAddToSplit));
+      tab_strip_model->GetTabAtIndex(4), TabStripModel::CommandAddToSplit));
 
-  tab_strip_model->ExecuteContextMenuCommand(4,
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(4),
                                              TabStripModel::CommandAddToSplit);
 
   // Make sure the dialog is shown, and fake clicking the button.
@@ -433,8 +450,8 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest, CommandDuplicate) {
   ASSERT_EQ("0p 1 2", GetTabStripStateString(tab_strip_model));
 
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandDuplicate));
-  tab_strip_model->ExecuteContextMenuCommand(2,
+      tab_strip_model->GetTabAtIndex(2), TabStripModel::CommandDuplicate));
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(2),
                                              TabStripModel::CommandDuplicate);
   // Should have duplicated tab 2.
   EXPECT_EQ("0p 1 2 -1", GetTabStripStateString(tab_strip_model));
@@ -454,8 +471,8 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest, CommandDuplicateSplit) {
   tab_strip_model->ActivateTabAt(1);
 
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      2, TabStripModel::CommandDuplicate));
-  tab_strip_model->ExecuteContextMenuCommand(2,
+      tab_strip_model->GetTabAtIndex(2), TabStripModel::CommandDuplicate));
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(2),
                                              TabStripModel::CommandDuplicate);
   // Should have duplicated split with tabs 2 and 3.
   EXPECT_EQ("0p 1 2s 3s -1s -1s", GetTabStripStateString(tab_strip_model));
@@ -492,8 +509,8 @@ IN_PROC_BROWSER_TEST_F(TabStripModelBrowserTest, CommandDuplicateSelected) {
   tab_strip_model->SelectTabAt(11);
 
   EXPECT_TRUE(tab_strip_model->IsContextMenuCommandEnabled(
-      1, TabStripModel::CommandDuplicate));
-  tab_strip_model->ExecuteContextMenuCommand(1,
+      tab_strip_model->GetTabAtIndex(1), TabStripModel::CommandDuplicate));
+  tab_strip_model->ExecuteContextMenuCommand(tab_strip_model->GetTabAtIndex(1),
                                              TabStripModel::CommandDuplicate);
   // Should have duplicated tabs 1, 4, 5, 7, 10, and 11.
   EXPECT_EQ("0p 1p -1p 2ps 3ps 4ps 5ps -1ps -1ps 6 7 -1 8s 9s 10s 11s -1s -1s",

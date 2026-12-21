@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/base_paths.h"
+#include "base/command_line.h"
 #include "base/containers/flat_set.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
@@ -24,6 +26,7 @@
 #include "base/functional/function_ref.h"
 #include "base/json/json_file_value_serializer.h"
 #include "base/json/json_reader.h"
+#include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/numerics/checked_math.h"
@@ -96,7 +99,14 @@
 #if BUILDFLAG(IS_LINUX)
 #include <unistd.h>
 
+#include "base/containers/span.h"
 #include "base/environment.h"
+#include "base/files/scoped_file.h"
+#include "base/process/process_handle.h"
+#include "base/process/process_iterator.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/threading/thread_restrictions.h"
+#include "chrome/updater/util/linux_util.h"
 #include "chrome/updater/util/posix_util.h"
 #endif
 
@@ -108,8 +118,13 @@
 #endif
 
 #if BUILDFLAG(IS_WIN)
+#include <objbase.h>
+
+#include <windows.h>
+
 #include <shlobj.h>
 #include <wrl/client.h>
+#include <wtypes.h>
 
 #include "base/win/com_init_util.h"
 #include "base/win/registry.h"
@@ -122,6 +137,7 @@
 #include "chrome/updater/app/server/win/updater_legacy_idl.h"
 #include "chrome/updater/ipc/ipc_names.h"
 #include "chrome/updater/ipc/update_service_internal_proxy_mojo.h"
+#include "chrome/updater/update_service_internal.h"
 #include "chrome/updater/util/win_util.h"
 #include "chrome/updater/win/setup/setup_util.h"
 #include "chrome/updater/win/ui/l10n_util.h"
@@ -188,8 +204,8 @@ void ExpectNoUpdateSequence(
           app_id));
 }
 
-void ExpectPingRequest(
-    ScopedServer& test_server,
+ScopedServer::Expectation MakePingRequestExpectation(
+    const ScopedServer& test_server,
     const std::string& app_id,
     const update_client::UpdateClient::PingParams& ping_params,
     const base::Version& version = base::Version(kUpdaterVersion)) {
@@ -201,8 +217,9 @@ void ExpectPingRequest(
     event_matchers.push_back(
         json::HasKey("extracode1", ping_params.extra_code1));
   }
-  test_server.ExpectOnce(
-      {request::GetUpdaterUserAgentMatcher(version),
+  return ScopedServer::Expectation(
+      {request::GetPathMatcher(test_server.update_path()),
+       request::GetUpdaterUserAgentMatcher(version),
        request::GetJSONContentMatcher(json::HasApp(
            app_id, json::HasEvent(testing::AllOfArray(event_matchers))))},
       absl::StrFormat(")]}'\n"
@@ -216,6 +233,15 @@ void ExpectPingRequest(
                       R"(  ])"
                       R"(}})",
                       app_id.c_str()));
+}
+
+void ExpectPingRequest(
+    ScopedServer& test_server,
+    const std::string& app_id,
+    const update_client::UpdateClient::PingParams& ping_params,
+    const base::Version& version = base::Version(kUpdaterVersion)) {
+  test_server.ExpectOnce(
+      MakePingRequestExpectation(test_server, app_id, ping_params, version));
 }
 
 void ExpectInstallEvent(
@@ -457,13 +483,25 @@ class IntegrationTest : public ::testing::Test {
     PrintLog();
     CopyLog();
 
-    DMCleanup();
-
-    // Updater process must not be running for `Clean()` to succeed.
-    ASSERT_TRUE(WaitForUpdaterExit());
+    // Updater process must not be running for `Clean()` to succeed. If a
+    // process is still hung after `WaitForUpdaterExit()`, record a non-fatal
+    // failure and proceed directly to `Clean()` (which runs elevated on system
+    // scope and calls `CleanProcesses()`) so subsequent tests in the batch do
+    // not fail `ExpectClean()`. Skip a redundant wait if `WaitForUpdaterExit()`
+    // already timed out earlier in this test.
+    if (!updater_exit_timed_out_ && !WaitForUpdaterExit()) {
+      ADD_FAILURE() << "Timed out waiting for updater processes to exit in "
+                       "TearDown; proceeding to Clean().";
+    }
     Clean();
 
     VLOG(2) << __func__ << "completed.";
+  }
+
+  [[nodiscard]] bool WaitForUpdaterExit() {
+    const bool exited = updater::test::WaitForUpdaterExit();
+    updater_exit_timed_out_ = !exited;
+    return exited;
   }
 
   void ExpectNoCrashes() { test_commands_->ExpectNoCrashes(); }
@@ -512,20 +550,18 @@ class IntegrationTest : public ::testing::Test {
 
   void ExpectClean() { test_commands_->ExpectClean(); }
 
-  void EnterTestMode(
-      const GURL& update_url,
-      const GURL& crash_upload_url,
-      const GURL& app_logo_url,
-      const GURL& event_logging_url,
-      base::TimeDelta idle_timeout,
-      base::TimeDelta server_keep_alive_time = base::Seconds(2),
-      base::TimeDelta ceca_connection_timeout = base::Seconds(10),
-      std::optional<EventLoggingPermissionProvider>
-          event_logging_permission_provider = std::nullopt) {
-    test_commands_->EnterTestMode(
-        update_url, crash_upload_url, app_logo_url, event_logging_url,
-        idle_timeout, server_keep_alive_time, ceca_connection_timeout,
-        event_logging_permission_provider);
+  void EnterTestMode(const GURL& update_url,
+                     const GURL& crash_upload_url,
+                     const GURL& app_logo_url,
+                     const GURL& event_logging_url,
+                     base::TimeDelta idle_timeout,
+                     base::TimeDelta server_keep_alive_time = base::Seconds(2),
+                     std::optional<EventLoggingPermissionProvider>
+                         event_logging_permission_provider = std::nullopt) {
+    test_commands_->EnterTestMode(update_url, crash_upload_url, app_logo_url,
+                                  event_logging_url, idle_timeout,
+                                  server_keep_alive_time,
+                                  event_logging_permission_provider);
   }
 
   void ExitTestMode() { test_commands_->ExitTestMode(); }
@@ -1054,30 +1090,44 @@ class IntegrationTest : public ::testing::Test {
 
 #if BUILDFLAG(IS_WIN)
   static constexpr char kGlobalPolicyKey[] = "";
-  const TestApp kApp1 = {"test1", base::Version("1.0.0.0"),
-                         "Testapp2Setup.crx3", base::Version("2.0.0.0"),
-                         "Testapp2Setup.crx3"};
-  const TestApp kApp2 = {"test2", base::Version("100.0.0.0"),
-                         "Testapp2Setup.crx3", base::Version("101.0.0.0"),
-                         "Testapp2Setup.crx3"};
-  const TestApp kApp3 = {"test3", base::Version("1.0"), "Testapp2Setup.crx3",
-                         base::Version("1.1"), "Testapp2Setup.crx3"};
+  const TestApp kApp1 = {.appid = "test1",
+                         .v1 = base::Version("1.0.0.0"),
+                         .v1_crx = "Testapp2Setup.crx3",
+                         .v2 = base::Version("2.0.0.0"),
+                         .v2_crx = "Testapp2Setup.crx3"};
+  const TestApp kApp2 = {.appid = "test2",
+                         .v1 = base::Version("100.0.0.0"),
+                         .v1_crx = "Testapp2Setup.crx3",
+                         .v2 = base::Version("101.0.0.0"),
+                         .v2_crx = "Testapp2Setup.crx3"};
+  const TestApp kApp3 = {.appid = "test3",
+                         .v1 = base::Version("1.0"),
+                         .v1_crx = "Testapp2Setup.crx3",
+                         .v2 = base::Version("1.1"),
+                         .v2_crx = "Testapp2Setup.crx3"};
 #else
   static constexpr char kGlobalPolicyKey[] = "global";
-  const TestApp kApp1 = {
-      "test1", base::Version("1.0.0.0"), "test_installer_test1_v1.crx3",
-      base::Version("2.0.0.0"), "test_installer_test1_v2.crx3"};
-  const TestApp kApp2 = {
-      "test2", base::Version("100.0.0.0"), "test_installer_test2_v1.crx3",
-      base::Version("101.0.0.0"), "test_installer_test2_v2.crx3"};
-  const TestApp kApp3 = {"test3", base::Version("1.0"),
-                         "test_installer_test3_v1.crx3", base::Version("1.1"),
-                         "test_installer_test3_v2.crx3"};
+  const TestApp kApp1 = {.appid = "test1",
+                         .v1 = base::Version("1.0.0.0"),
+                         .v1_crx = "test_installer_test1_v1.crx3",
+                         .v2 = base::Version("2.0.0.0"),
+                         .v2_crx = "test_installer_test1_v2.crx3"};
+  const TestApp kApp2 = {.appid = "test2",
+                         .v1 = base::Version("100.0.0.0"),
+                         .v1_crx = "test_installer_test2_v1.crx3",
+                         .v2 = base::Version("101.0.0.0"),
+                         .v2_crx = "test_installer_test2_v2.crx3"};
+  const TestApp kApp3 = {.appid = "test3",
+                         .v1 = base::Version("1.0"),
+                         .v1_crx = "test_installer_test3_v1.crx3",
+                         .v2 = base::Version("1.1"),
+                         .v2_crx = "test_installer_test3_v2.crx3"};
 #endif  // BUILDFLAG(IS_WIN)
 
  private:
   base::test::TaskEnvironment environment_;
   ScopedIPCSupportWrapper ipc_support_;
+  bool updater_exit_timed_out_ = false;
 };
 
 #if defined(ADDRESS_SANITIZER)
@@ -1325,6 +1375,457 @@ TEST_F(IntegrationTest, SelfUninstallOutdatedUpdater) {
   Clean();
 }
 
+#if BUILDFLAG(IS_LINUX)
+TEST(IntegrationTestLinux, UpdaterProcessFilterIncludesChecksProcessEntry) {
+  const UpdaterProcessFilter filter;
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+
+  EXPECT_THAT(
+      GetTestProcessNames(),
+      testing::UnorderedElementsAre(
+          updater_name, base::StrCat({updater_name, kDeletedExeSuffix}),
+          kLauncherName, base::StrCat({kLauncherName, kDeletedExeSuffix})));
+
+  base::ProcessEntry entry;
+  entry.pid_ = base::GetCurrentProcId();
+  for (const base::FilePath::StringType& name : GetTestProcessNames()) {
+    entry.exe_file_ = name;
+    EXPECT_FALSE(filter.Includes(entry)) << name;
+  }
+  entry.exe_file_ = "other_binary";
+  EXPECT_FALSE(filter.Includes(entry));
+  entry.pid_ = base::kNullProcessId;
+  entry.exe_file_ = updater_name;
+  EXPECT_FALSE(filter.Includes(entry));
+}
+
+TEST(IntegrationTestLinux, UpdaterProcessFilterMatchesInstallAndLauncherPaths) {
+  const UpdaterProcessFilter filter;
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+
+  for (UpdaterScope scope : {UpdaterScope::kUser, UpdaterScope::kSystem}) {
+    const std::optional<base::FilePath> install_dir =
+        GetInstallDirectory(scope);
+    ASSERT_TRUE(install_dir);
+    const base::FilePath versioned_exe =
+        install_dir->Append("1.2.3.4").Append(updater_name);
+    EXPECT_TRUE(filter.IncludesExecutablePath(versioned_exe));
+    EXPECT_TRUE(filter.IncludesExecutablePath(base::FilePath(
+        base::StrCat({versioned_exe.value(), kDeletedExeSuffix}))));
+    EXPECT_FALSE(filter.IncludesExecutablePath(base::FilePath(base::StrCat(
+        {versioned_exe.value(), kDeletedExeSuffix, kDeletedExeSuffix}))));
+    EXPECT_FALSE(filter.IncludesExecutablePath(
+        base::FilePath(base::StrCat({versioned_exe.value(), "(deleted)"}))));
+    EXPECT_FALSE(filter.IncludesExecutablePath(base::FilePath(
+        base::StrCat({versioned_exe.value(), kDeletedExeSuffix, "x"}))));
+
+    const std::optional<base::FilePath> launcher =
+        GetUpdateServiceLauncherPath(scope);
+    ASSERT_TRUE(launcher);
+    EXPECT_TRUE(filter.IncludesExecutablePath(*launcher));
+    EXPECT_TRUE(filter.IncludesExecutablePath(
+        base::FilePath(base::StrCat({launcher->value(), kDeletedExeSuffix}))));
+
+    // Launcher is only valid at the exact install-dir root, and directory
+    // matching must respect path-component boundaries.
+    EXPECT_FALSE(filter.IncludesExecutablePath(
+        install_dir->Append("1.2.3.4").Append(kLauncherName)));
+    EXPECT_FALSE(filter.IncludesExecutablePath(
+        base::FilePath(base::StrCat({install_dir->value(), "_other"}))
+            .Append(updater_name)));
+
+    // Substring/superstring names and unrelated binaries in the install dir
+    // must not match.
+    EXPECT_FALSE(
+        filter.IncludesExecutablePath(install_dir->Append(kExecutableName)));
+    EXPECT_FALSE(filter.IncludesExecutablePath(install_dir->Append("launch")));
+    EXPECT_FALSE(
+        filter.IncludesExecutablePath(install_dir->Append("updater_tests")));
+    EXPECT_FALSE(filter.IncludesExecutablePath(
+        install_dir->Append(base::StrCat({"my_", updater_name}))));
+    EXPECT_FALSE(
+        filter.IncludesExecutablePath(install_dir->Append("other_binary")));
+  }
+
+  // Unrelated processes outside updater paths must not match.
+  EXPECT_FALSE(filter.IncludesExecutablePath(base::FilePath()));
+  EXPECT_FALSE(
+      filter.IncludesExecutablePath(base::FilePath(kDeletedExeSuffix)));
+  EXPECT_FALSE(
+      filter.IncludesExecutablePath(base::FilePath("/usr/bin/updater")));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      base::FilePath("/usr/bin").Append(updater_name)));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      base::FilePath("/usr/bin").Append(kLauncherName)));
+  EXPECT_FALSE(filter.IncludesExecutablePath(base::FilePath(
+      base::StrCat({"/usr/bin/", kLauncherName, kDeletedExeSuffix}))));
+}
+
+TEST(IntegrationTestLinux, UpdaterProcessFilterMatchesExeAndTempPaths) {
+  const UpdaterProcessFilter filter;
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+
+  base::FilePath exe_dir;
+  ASSERT_TRUE(base::PathService::Get(base::DIR_EXE, &exe_dir));
+  EXPECT_TRUE(filter.IncludesExecutablePath(exe_dir.Append(updater_name)));
+  for (const auto& arch_suffix : {"", "_sans_iid"}) {
+    for (const TestUpdaterVersion& version :
+         GetRealUpdaterLowerVersions(arch_suffix)) {
+      if (base::PathExists(version.updater_setup_path)) {
+        const base::FilePath resolved =
+            base::MakeAbsoluteFilePath(version.updater_setup_path);
+        ASSERT_FALSE(resolved.empty());
+        EXPECT_TRUE(filter.IncludesExecutablePath(resolved));
+        EXPECT_TRUE(filter.IncludesExecutablePath(base::FilePath(
+            base::StrCat({resolved.value(), kDeletedExeSuffix}))));
+      }
+    }
+  }
+  // `launcher` is only valid at the updater install path, not in `DIR_EXE`.
+  EXPECT_FALSE(filter.IncludesExecutablePath(exe_dir.Append(kLauncherName)));
+
+  base::FilePath temp_dir;
+  ASSERT_TRUE(base::GetTempDir(&temp_dir));
+  const base::FilePath unpacked_exe =
+      temp_dir.Append("updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name);
+  EXPECT_TRUE(filter.IncludesExecutablePath(unpacked_exe));
+  EXPECT_TRUE(filter.IncludesExecutablePath(
+      base::FilePath(base::StrCat({unpacked_exe.value(), kDeletedExeSuffix}))));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      temp_dir.Append("unrelated").Append(updater_name)));
+  EXPECT_TRUE(filter.IncludesExecutablePath(
+      base::FilePath("/tmp/updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name)));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      base::FilePath("/tmp/unrelated").Append(updater_name)));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      base::FilePath("/tmp").Append(updater_name)));
+  EXPECT_FALSE(filter.IncludesExecutablePath(
+      base::FilePath("/tmp_other/updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name)));
+}
+
+TEST(IntegrationTestLinux, UpdaterProcessFilterCanonicalizesSymlinkedTempDir) {
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+
+  // Verify non-existent multi-component paths through a symlinked `TMPDIR`
+  // canonicalize in component order independently from `/tmp`.
+  base::ScopedTempDir temp_root;
+  ASSERT_TRUE(temp_root.CreateUniqueTempDir());
+  const base::FilePath real_dir = temp_root.GetPath().Append("real");
+  ASSERT_TRUE(base::CreateDirectory(real_dir));
+  const base::FilePath canonical_real_dir =
+      base::MakeAbsoluteFilePath(real_dir);
+  ASSERT_FALSE(canonical_real_dir.empty());
+  const base::FilePath link_dir = temp_root.GetPath().Append("link");
+  ASSERT_TRUE(base::CreateSymbolicLink(real_dir, link_dir));
+
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  const std::optional<std::string> prev_tmpdir = env->GetVar("TMPDIR");
+  absl::Cleanup restore_tmpdir = [&] {
+    if (prev_tmpdir) {
+      EXPECT_TRUE(env->SetVar("TMPDIR", *prev_tmpdir));
+    } else {
+      EXPECT_TRUE(env->UnSetVar("TMPDIR"));
+    }
+  };
+  const base::FilePath logical_tmpdir = link_dir.Append("sub1").Append("sub2");
+  ASSERT_TRUE(
+      env->SetVar("TMPDIR", base::StrCat({logical_tmpdir.value(), "/"})));
+
+  const UpdaterProcessFilter symlink_filter;
+  EXPECT_TRUE(symlink_filter.IncludesExecutablePath(
+      canonical_real_dir.Append("sub1")
+          .Append("sub2")
+          .Append("updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name)));
+  EXPECT_FALSE(symlink_filter.IncludesExecutablePath(
+      canonical_real_dir.Append("sub2")
+          .Append("sub1")
+          .Append("updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name)));
+  EXPECT_TRUE(symlink_filter.IncludesExecutablePath(
+      base::FilePath("/tmp/updater_chrome_Unpacker_BeginUnzipping.abc")
+          .Append(updater_name)));
+}
+
+namespace {
+
+// Manages a test child process backed by `/bin/cat` that stays alive until
+// `CloseStdin()`, `WaitForExit()`, or destruction.
+class ScopedPipeBlockedProcess {
+ public:
+  ScopedPipeBlockedProcess() = default;
+  ScopedPipeBlockedProcess(const ScopedPipeBlockedProcess&) = delete;
+  ScopedPipeBlockedProcess& operator=(const ScopedPipeBlockedProcess&) = delete;
+  ~ScopedPipeBlockedProcess() { Stop(/*expect_clean_exit=*/false); }
+
+  void Start(const base::FilePath& exe_path) {
+    ASSERT_FALSE(process_.IsValid());
+    ASSERT_TRUE(base::CreateDirectory(exe_path.DirName()));
+    ASSERT_TRUE(base::CopyFile(base::FilePath("/bin/cat"), exe_path));
+    ASSERT_TRUE(base::SetPosixFilePermissions(exe_path, 0755));
+
+    base::ScopedFD stdin_read;
+    base::ScopedFD stdout_write;
+    ASSERT_TRUE(base::CreatePipe(&stdin_read, &stdin_write_fd_));
+    ASSERT_TRUE(base::CreatePipe(&stdout_read_fd_, &stdout_write));
+
+    base::LaunchOptions options;
+    options.kill_on_parent_death = true;
+    options.fds_to_remap.emplace_back(stdin_read.get(), STDIN_FILENO);
+    options.fds_to_remap.emplace_back(stdout_write.get(), STDOUT_FILENO);
+    process_ = base::LaunchProcess(base::CommandLine(exe_path), options);
+    ASSERT_TRUE(process_.IsValid());
+
+    stdin_read.reset();
+    stdout_write.reset();
+
+    // Confirm `exec` finished so `/proc/<pid>/exe` reflects `exe_path`.
+    ASSERT_TRUE(base::WriteFileDescriptor(stdin_write_fd_.get(),
+                                          std::string_view("x")));
+    char ack = 0;
+    ASSERT_TRUE(
+        base::ReadFromFD(stdout_read_fd_.get(), base::span_from_ref(ack)));
+    ASSERT_EQ(ack, 'x');
+  }
+
+  // Requires a successful `Start()` and no prior `WaitForExit()` call.
+  base::ProcessId pid() const { return process_.Pid(); }
+
+  bool IsRunning() const {
+    return process_.IsValid() &&
+           base::GetParentProcessId(process_.Handle()) ==
+               base::GetCurrentProcId() &&
+           !process_.WaitForExitWithTimeout(base::TimeDelta(), nullptr);
+  }
+
+  void CloseStdin() { stdin_write_fd_.reset(); }
+
+  void WaitForExit() { Stop(/*expect_clean_exit=*/true); }
+
+ private:
+  void Stop(bool expect_clean_exit) {
+    CloseStdin();
+    stdout_read_fd_.reset();
+    if (!process_.IsValid()) {
+      return;
+    }
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_blocking;
+    if (base::GetParentProcessId(process_.Handle()) ==
+        base::GetCurrentProcId()) {
+      const bool exited = process_.WaitForExitWithTimeout(
+          TestTimeouts::action_timeout(), nullptr);
+      if (expect_clean_exit) {
+        EXPECT_TRUE(exited);
+      }
+      if (!exited) {
+        process_.Terminate(-1, /*wait=*/true);
+      }
+    }
+    process_.Close();
+  }
+
+  base::Process process_;
+  base::ScopedFD stdin_write_fd_;
+  base::ScopedFD stdout_read_fd_;
+};
+
+}  // namespace
+
+class IntegrationTestLinuxUser : public IntegrationTest {
+ protected:
+  void SetUp() override {
+    if (IsSystemInstall(GetUpdaterScopeForTesting())) {
+      GTEST_SKIP() << "User-scope install paths and /proc/<pid>/exe "
+                      "inspection require user scope on Linux.";
+    }
+    IntegrationTest::SetUp();
+  }
+};
+
+TEST_F(IntegrationTestLinuxUser, WaitForUpdaterExitBlocksUntilUnlinkedExit) {
+  const std::optional<base::FilePath> install_dir =
+      GetInstallDirectory(UpdaterScope::kUser);
+  ASSERT_TRUE(install_dir);
+  const base::FilePath::StringType updater_name =
+      GetExecutableRelativePath().BaseName().value();
+  const base::FilePath::StringType deleted_updater_name =
+      base::StrCat({updater_name, kDeletedExeSuffix});
+  const base::FilePath fake_exe =
+      install_dir->Append("1.2.3.4").Append(updater_name);
+
+  ScopedPipeBlockedProcess child;
+  ASSERT_NO_FATAL_FAILURE(child.Start(fake_exe));
+
+  const UpdaterProcessFilter filter;
+  ASSERT_TRUE(IsProcessRunning(updater_name, &filter));
+  ASSERT_TRUE(base::DeleteFile(fake_exe));
+  EXPECT_FALSE(IsProcessRunning(updater_name, &filter));
+  ASSERT_TRUE(IsProcessRunning(deleted_updater_name, &filter));
+
+  base::test::TestFuture<bool> wait_result;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()},
+      base::BindOnce(&updater::test::WaitForUpdaterExit),
+      wait_result.GetCallback());
+
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, run_loop.QuitClosure(), 2 * TestTimeouts::tiny_timeout());
+  run_loop.Run();
+  EXPECT_FALSE(wait_result.IsReady());
+
+  child.CloseStdin();
+  ASSERT_TRUE(wait_result.Wait());
+  EXPECT_TRUE(wait_result.Get());
+  EXPECT_FALSE(IsProcessRunning(deleted_updater_name, &filter));
+  child.WaitForExit();
+  Clean();
+}
+
+TEST_F(IntegrationTestLinuxUser,
+       WaitForUpdaterExitAndCleanProcessesFilterLauncher) {
+  const base::FilePath::StringType deleted_launcher_name =
+      base::StrCat({kLauncherName, kDeletedExeSuffix});
+  const UpdaterProcessFilter filter;
+
+  // An unrelated `launcher` outside updater install paths must be ignored by
+  // `UpdaterProcessFilter` both before and after unlinking.
+  {
+    base::ScopedTempDir unrelated_dir;
+    ASSERT_TRUE(unrelated_dir.CreateUniqueTempDir());
+    const base::FilePath unrelated_launcher =
+        unrelated_dir.GetPath().Append(kLauncherName);
+    ScopedPipeBlockedProcess unrelated_child;
+    ASSERT_NO_FATAL_FAILURE(unrelated_child.Start(unrelated_launcher));
+
+    EXPECT_TRUE(IsProcessRunning(kLauncherName));
+    EXPECT_FALSE(IsProcessRunning(kLauncherName, &filter));
+    EXPECT_TRUE(WaitForUpdaterExit());
+    ASSERT_NO_FATAL_FAILURE(ExpectCleanProcesses());
+    ASSERT_NO_FATAL_FAILURE(CleanProcesses());
+    EXPECT_TRUE(unrelated_child.IsRunning());
+    EXPECT_TRUE(IsProcessRunning(kLauncherName));
+
+    ASSERT_TRUE(base::DeleteFile(unrelated_launcher));
+    EXPECT_TRUE(IsProcessRunning(deleted_launcher_name));
+    EXPECT_FALSE(IsProcessRunning(deleted_launcher_name, &filter));
+    EXPECT_TRUE(WaitForUpdaterExit());
+    ASSERT_NO_FATAL_FAILURE(ExpectCleanProcesses());
+    ASSERT_NO_FATAL_FAILURE(CleanProcesses());
+    EXPECT_TRUE(unrelated_child.IsRunning());
+    EXPECT_TRUE(IsProcessRunning(deleted_launcher_name));
+
+    unrelated_child.WaitForExit();
+  }
+
+  // A `launcher` at the exact user install path must be matched both live and
+  // unlinked, and terminated by `CleanProcesses()`.
+  {
+    const std::optional<base::FilePath> user_launcher =
+        GetUpdateServiceLauncherPath(UpdaterScope::kUser);
+    ASSERT_TRUE(user_launcher);
+    ScopedPipeBlockedProcess user_launcher_child;
+    ASSERT_NO_FATAL_FAILURE(user_launcher_child.Start(*user_launcher));
+
+    EXPECT_TRUE(IsProcessRunning(kLauncherName, &filter));
+    ASSERT_TRUE(base::DeleteFile(*user_launcher));
+    EXPECT_FALSE(IsProcessRunning(kLauncherName, &filter));
+    ASSERT_TRUE(IsProcessRunning(deleted_launcher_name, &filter));
+
+    ASSERT_NO_FATAL_FAILURE(CleanProcesses());
+    EXPECT_FALSE(user_launcher_child.IsRunning());
+    EXPECT_FALSE(IsProcessRunning(deleted_launcher_name, &filter));
+  }
+  Clean();
+}
+
+// Verifies that Linux `WaitForUpdaterExit()` confirms an empty `/proc` scan
+// with a second fresh pass so a mid-scan launcher-to-uninstaller handoff cannot
+// cause an early return while the uninstaller is still running.
+TEST_F(IntegrationTestLinuxUser, WaitForUpdaterExitTracksParentToChildHandoff) {
+  const std::optional<base::FilePath> install_dir =
+      GetInstallDirectory(UpdaterScope::kUser);
+  ASSERT_TRUE(install_dir);
+  const std::optional<base::FilePath> launcher_path =
+      GetUpdateServiceLauncherPath(UpdaterScope::kUser);
+  ASSERT_TRUE(launcher_path);
+  const base::FilePath updater_path =
+      install_dir->Append("1.2.3.4").Append(GetExecutableRelativePath());
+
+  ScopedPipeBlockedProcess launcher_child;
+  ASSERT_NO_FATAL_FAILURE(launcher_child.Start(*launcher_path));
+  const base::ProcessId launcher_pid = launcher_child.pid();
+  ScopedPipeBlockedProcess uninstall_child;
+
+  const UpdaterProcessFilter inner_filter;
+  base::ProcessId last_pid = base::kNullProcessId;
+  base::ProcessId uninstall_pid = base::kNullProcessId;
+  bool handoff_started = false;
+  bool in_post_handoff_scan = false;
+  int post_handoff_matches = 0;
+
+  // Simulate a mid-scan handoff on the calling thread: Pass 1 swaps
+  // `launcher_child` for `uninstall_child` and returns empty, Pass 2 and a
+  // subsequent poll observe `uninstall_child`, and the second match closes its
+  // stdin so `WaitForUpdaterExitWithMatcher()` finishes.
+  const bool exited =
+      WaitForUpdaterExitWithMatcher([&](const base::ProcessEntry& entry) {
+        if (handoff_started && !in_post_handoff_scan &&
+            entry.pid() <= last_pid) {
+          in_post_handoff_scan = true;
+        }
+        last_pid = entry.pid();
+
+        if (!handoff_started && entry.pid() == launcher_pid) {
+          handoff_started = true;
+          uninstall_child.Start(updater_path);
+          if (testing::Test::HasFatalFailure()) {
+            launcher_child.WaitForExit();
+            return false;
+          }
+          uninstall_pid = uninstall_child.pid();
+          launcher_child.WaitForExit();
+          // Model `launcher_pid` exiting before this pass matches it so Pass 1
+          // returns empty and only Pass 2 catches `uninstall_pid`.
+          return false;
+        }
+
+        // Suppress `uninstall_pid` for the remainder of Pass 1 to mirror a
+        // buffered `readdir()` chunk filled before the child was forked.
+        if (!in_post_handoff_scan && uninstall_pid != base::kNullProcessId &&
+            entry.pid() == uninstall_pid) {
+          return false;
+        }
+
+        const bool matched = inner_filter.Includes(entry);
+        // After Pass 2 and a subsequent poll both match `uninstall_pid`, let
+        // `uninstall_child` exit so the wait completes.
+        if (matched && in_post_handoff_scan &&
+            uninstall_pid != base::kNullProcessId &&
+            entry.pid() == uninstall_pid && ++post_handoff_matches == 2) {
+          EXPECT_TRUE(uninstall_child.IsRunning());
+          uninstall_child.CloseStdin();
+        }
+        return matched;
+      });
+
+  ASSERT_FALSE(HasFatalFailure());
+  EXPECT_TRUE(exited);
+  EXPECT_TRUE(handoff_started);
+  EXPECT_GE(post_handoff_matches, 2);
+
+  uninstall_child.WaitForExit();
+  Clean();
+}
+#endif  // BUILDFLAG(IS_LINUX)
+
 TEST_F(IntegrationTest, QualifyUpdater) {
   ScopedServer test_server(test_commands_);
   ExpectInstallEvent(test_server, kUpdaterAppId);
@@ -1522,12 +2023,14 @@ TEST_F(IntegrationTest, SelfUpdateAfterEulaAcceptedViaInstall) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       GetUpdaterScopeForTesting(), test_server,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/true), kApp1.appid,
-              base::Version({0, 0, 0, 0}), kApp1.v1,
-              /*is_install=*/true,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp1.v1_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+              .app_id = kApp1.appid,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kApp1.v1,
+              .is_install = true,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp1.v1_crx)},
       }));
 
   ASSERT_NO_FATAL_FAILURE(InstallAppViaService(kApp1.appid));
@@ -1650,12 +2153,15 @@ TEST_F(IntegrationTest, CheckForUpdateAndInstallAppViaMojo) {
         ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
             GetUpdaterScopeForTesting(), test_server,
             {
-                AppUpdateExpectation(
-                    kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
-                    kApp1.appid, base::Version({0, 0, 0, 0}), kApp1.v1,
-                    /*is_install=*/true,
-                    /*should_update=*/true, false, "", "",
-                    GetInstallerPath(kApp1.v1_crx)),
+                AppUpdateExpectation{
+                    .args =
+                        kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+                    .app_id = kApp1.appid,
+                    .from_version = base::Version({0, 0, 0, 0}),
+                    .to_version = kApp1.v1,
+                    .is_install = true,
+                    .should_update = true,
+                    .crx_relative_path = GetInstallerPath(kApp1.v1_crx)},
             }));
       }
 
@@ -1860,17 +2366,16 @@ TEST_F(IntegrationTest, UpdateErrorStatus) {
     ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
         GetUpdaterScopeForTesting(), test_server,
         {
-            AppUpdateExpectation(
-                kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
-                kApp1.appid, kApp1.v1, kApp1.v2,
-                /*is_install=*/false,
-                /*should_update=*/false, false, "", "",
-                GetInstallerPath(kApp1.v2_crx),
-                /*always_serve_crx=*/false,
-                /*error_category=*/UpdateService::ErrorCategory::kNone,
-                /*error_code=*/0,
-                /*event_type=*/0,
-                /*custom_app_response=*/{}, app_response_status),
+            AppUpdateExpectation{
+                .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+                .app_id = kApp1.appid,
+                .from_version = kApp1.v1,
+                .to_version = kApp1.v2,
+                .crx_relative_path = GetInstallerPath(kApp1.v2_crx),
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .event_type = 0,
+                .response_status = app_response_status},
         }));
     ASSERT_NO_FATAL_FAILURE(RunWake(0));
     ASSERT_TRUE(WaitForUpdaterExit());
@@ -2114,12 +2619,12 @@ class IntegrationMetainstallerTest
   }
 
   void TearDown() override {
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ExpectInstallEvent(*test_server_, kUpdaterAppId);
     ASSERT_NO_FATAL_FAILURE(Install());
     ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-
-    IntegrationTest::TearDown();
   }
 
   std::string appname() const { return GetParam(); }
@@ -2164,12 +2669,12 @@ class IntegrationMetainstallerLangTest
   }
 
   void TearDown() override {
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ExpectInstallEvent(*test_server_, kUpdaterAppId);
     ASSERT_NO_FATAL_FAILURE(Install());
     ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-
-    IntegrationTest::TearDown();
   }
 
   std::string lang() const { return GetParam(); }
@@ -2629,31 +3134,31 @@ TEST_F(IntegrationTest, UpdateAllPerAppDictPolicies) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       GetUpdaterScopeForTesting(), test_server,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp1.appid, kApp1.v1, kApp1.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, /*allow_rollback=*/true,
-              /*target_version_prefix=*/"2.0.", /*target_channel=*/"beta",
-              GetInstallerPath(kApp1.v2_crx)),
-          AppUpdateExpectation(
-              kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp2.appid, kApp2.v1, kApp2.v2,
-              /*is_install=*/false,
-              /*should_update=*/false, /*allow_rollback=*/false,
-              /*target_version_prefix=*/"", /*target_channel=*/"",
-              GetInstallerPath(kApp2.v2_crx), /*always_serve_crx=*/false,
-              UpdateService::ErrorCategory::kService,
-              std::to_underlying(update_client::ServiceError::UPDATE_DISABLED),
-              /*event_type=*/3, /*custom_app_response=*/{},
-              /*response_status=*/{}, /*update_disabled=*/true),
-          AppUpdateExpectation(
-              kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp3.appid, kApp3.v1, kApp3.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, /*allow_rollback=*/false,
-              /*target_version_prefix=*/"", /*target_channel=*/"canary",
-              GetInstallerPath(kApp3.v2_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp1.appid,
+              .from_version = kApp1.v1,
+              .to_version = kApp1.v2,
+              .should_update = true,
+              .allow_rollback = true,
+              .target_version_prefix = "2.0.",
+              .target_channel = "beta",
+              .crx_relative_path = GetInstallerPath(kApp1.v2_crx)},
+          AppUpdateExpectation{
+              .args = kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp2.appid,
+              .from_version = kApp2.v1,
+              .to_version = kApp2.v2,
+              .crx_relative_path = GetInstallerPath(kApp2.v2_crx),
+              .update_disabled = true},
+          AppUpdateExpectation{
+              .args = kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp3.appid,
+              .from_version = kApp3.v1,
+              .to_version = kApp3.v2,
+              .should_update = true,
+              .target_channel = "canary",
+              .crx_relative_path = GetInstallerPath(kApp3.v2_crx)},
       },
       /*request_matcher=*/json::HasKey("dlpref", "cacheable")));
   ASSERT_NO_FATAL_FAILURE(UpdateAll());
@@ -2912,7 +3417,9 @@ TEST_P(IntegrationLowerVersionTest, UninstallIfUnusedSelfAndOldReal) {
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
 
-  // Expect that the updater uninstalled itself as well as the lower version.
+  // Expect that the updater uninstalled itself and the lower version before
+  // `test_server` tears down (`TearDown()` skips `ExpectClean()` on failure).
+  ASSERT_NO_FATAL_FAILURE(ExpectClean());
 }
 
 // Tests that installing and uninstalling an old version of the updater from
@@ -3327,12 +3834,14 @@ TEST_F(IntegrationTestDeviceManagement,
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/true), kApp1.appid,
-              base::Version({0, 0, 0, 0}), kApp1.v1,
-              /*is_install=*/true,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp1.v1_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+              .app_id = kApp1.appid,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kApp1.v1,
+              .is_install = true,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp1.v1_crx)},
       }));
   ASSERT_NO_FATAL_FAILURE(InstallAppViaService(kApp1.appid));
   ASSERT_NO_FATAL_FAILURE(ExpectRegistered(kApp1.appid));
@@ -3357,12 +3866,13 @@ TEST_F(IntegrationTestDeviceManagement, PolicyFetchFailedButAppUpdatedAnyway) {
 
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
-      {AppUpdateExpectation(
-          kApp1.GetInstallCommandLineArgs(/*install_v1=*/false), kApp1.appid,
-          kApp1.v1, kApp1.v2,
-          /*is_install=*/false,
-          /*should_update=*/true, false, "", "",
-          GetInstallerPath(kApp1.v2_crx))}));
+      {AppUpdateExpectation{
+          .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+          .app_id = kApp1.appid,
+          .from_version = kApp1.v1,
+          .to_version = kApp1.v2,
+          .should_update = true,
+          .crx_relative_path = GetInstallerPath(kApp1.v2_crx)}}));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
 
@@ -3394,12 +3904,14 @@ TEST_F(IntegrationTestDeviceManagement, AppInstall) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/true), kApp1.appid,
-              base::Version({0, 0, 0, 0}), kApp1.v1,
-              /*is_install=*/true,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp1.v1_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+              .app_id = kApp1.appid,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kApp1.v1,
+              .is_install = true,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp1.v1_crx)},
       }));
 
   ASSERT_NO_FATAL_FAILURE(InstallAppViaService(kApp1.appid));
@@ -3449,12 +3961,14 @@ TEST_F(IntegrationTestDeviceManagement, ForceInstall) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/true), kApp1.appid,
-              base::Version({0, 0, 0, 0}), kApp1.v1,
-              /*is_install=*/true,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp1.v1_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+              .app_id = kApp1.appid,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kApp1.v1,
+              .is_install = true,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp1.v1_crx)},
       }));
 
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
@@ -3705,28 +4219,27 @@ TEST_F(IntegrationTestDeviceManagement, AppUpdateConflictPolicies) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp1.appid, kApp1.v1, kApp1.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp1.v2_crx)),
-          AppUpdateExpectation(
-              kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp2.appid, kApp2.v1, kApp2.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, false, "", "",
-              GetInstallerPath(kApp2.v2_crx)),
-          AppUpdateExpectation(
-              kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp3.appid, kApp3.v1, kApp3.v2,
-              /*is_install=*/false,
-              /*should_update=*/false, false, "", "",
-              GetInstallerPath(kApp3.v2_crx), /*always_serve_crx=*/false,
-              UpdateService::ErrorCategory::kService,
-              std::to_underlying(update_client::ServiceError::UPDATE_DISABLED),
-              /*event_type=*/3, /*custom_app_response=*/{},
-              /*response_status=*/{}, /*update_disabled=*/true),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp1.appid,
+              .from_version = kApp1.v1,
+              .to_version = kApp1.v2,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp1.v2_crx)},
+          AppUpdateExpectation{
+              .args = kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp2.appid,
+              .from_version = kApp2.v1,
+              .to_version = kApp2.v2,
+              .should_update = true,
+              .crx_relative_path = GetInstallerPath(kApp2.v2_crx)},
+          AppUpdateExpectation{
+              .args = kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp3.appid,
+              .from_version = kApp3.v1,
+              .to_version = kApp3.v2,
+              .crx_relative_path = GetInstallerPath(kApp3.v2_crx),
+              .update_disabled = true},
       }));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
@@ -3772,13 +4285,16 @@ TEST_F(IntegrationTestDeviceManagement, IPolicyStatus) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp1.appid, kApp1.v1, kApp1.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, /*allow_rollback=*/true,
-              /*target_version_prefix=*/"2.0.", /*target_channel=*/"stable",
-              GetInstallerPath(kApp1.v2_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp1.appid,
+              .from_version = kApp1.v1,
+              .to_version = kApp1.v2,
+              .should_update = true,
+              .allow_rollback = true,
+              .target_version_prefix = "2.0.",
+              .target_channel = "stable",
+              .crx_relative_path = GetInstallerPath(kApp1.v2_crx)},
       }));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
@@ -3921,28 +4437,29 @@ TEST_P(IntegrationTestCloudPolicyOverridesPlatformPolicy, UseCloudPolicy) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp1.appid, kApp1.v1, kApp1.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, false, "", "beta_canary",
-              GetInstallerPath(kApp1.v2_crx)),
-          AppUpdateExpectation(
-              kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp2.appid, kApp2.v1, kApp2.v1,
-              /*is_install=*/false,
-              /*should_update=*/false, false, "", "",
-              GetInstallerPath(kApp2.v2_crx), /*always_serve_crx=*/false,
-              UpdateService::ErrorCategory::kService,
-              std::to_underlying(update_client::ServiceError::UPDATE_DISABLED),
-              /*event_type=*/3, /*custom_app_response=*/{},
-              /*response_status=*/{}, /*update_disabled=*/true),
-          AppUpdateExpectation(
-              kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
-              kApp3.appid, kApp3.v1, kApp3.v2,
-              /*is_install=*/false,
-              /*should_update=*/true, false, "", "canary",
-              GetInstallerPath(kApp3.v2_crx)),
+          AppUpdateExpectation{
+              .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp1.appid,
+              .from_version = kApp1.v1,
+              .to_version = kApp1.v2,
+              .should_update = true,
+              .target_channel = "beta_canary",
+              .crx_relative_path = GetInstallerPath(kApp1.v2_crx)},
+          AppUpdateExpectation{
+              .args = kApp2.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp2.appid,
+              .from_version = kApp2.v1,
+              .to_version = kApp2.v1,
+              .crx_relative_path = GetInstallerPath(kApp2.v2_crx),
+              .update_disabled = true},
+          AppUpdateExpectation{
+              .args = kApp3.GetInstallCommandLineArgs(/*install_v1=*/false),
+              .app_id = kApp3.appid,
+              .from_version = kApp3.v1,
+              .to_version = kApp3.v2,
+              .should_update = true,
+              .target_channel = "canary",
+              .crx_relative_path = GetInstallerPath(kApp3.v2_crx)},
       },
       /*request_matcher=*/json::HasKey("dlpref", "cacheable")));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
@@ -3990,12 +4507,15 @@ TEST_F(IntegrationTestDeviceManagement, RollbackToTargetVersion) {
 
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
-      {AppUpdateExpectation(
-          kApp1.GetInstallCommandLineArgs(/*install_v1=*/true), kApp1.appid,
-          kApp1.v2, kApp1.v1,
-          /*is_install=*/false,
-          /*should_update=*/true, /*allow_rollback=*/true, kTargetVersionPrefix,
-          "", GetInstallerPath(kApp1.v1_crx))}));
+      {AppUpdateExpectation{
+          .args = kApp1.GetInstallCommandLineArgs(/*install_v1=*/true),
+          .app_id = kApp1.appid,
+          .from_version = kApp1.v2,
+          .to_version = kApp1.v1,
+          .should_update = true,
+          .allow_rollback = true,
+          .target_version_prefix = kTargetVersionPrefix,
+          .crx_relative_path = GetInstallerPath(kApp1.v1_crx)}}));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
   ASSERT_NO_FATAL_FAILURE(ExpectAppInstalled(kApp1.appid, kApp1.v1));
@@ -4023,7 +4543,6 @@ class IntegrationTestUserInSystem : public IntegrationTest {
           test_server_->update_url(), test_server_->crash_upload_url(),
           /*app_logo_url=*/{},
           /*event_logging_url=*/{}, base::Minutes(5), base::Seconds(2),
-          base::Seconds(10),
           /*event_logging_permission_provider=*/std::nullopt);
     }
   }
@@ -4038,10 +4557,11 @@ class IntegrationTestUserInSystem : public IntegrationTest {
   void InstallUserUpdater() { user_test_commands_->Install(base::ListValue()); }
 
   void UninstallUserUpdater() {
-    ASSERT_TRUE(WaitForUpdaterExit());
+    const bool exited = WaitForUpdaterExit();
     ExpectNoCrashes();
     PrintUserLog();
     CopyUserLog();
+    ASSERT_TRUE(exited);
     user_test_commands_->Uninstall();
     ASSERT_TRUE(WaitForUpdaterExit());
   }
@@ -4836,11 +5356,14 @@ class IntegrationTestKSAdminFourApps
       // Did not set up; no setup actions to reverse.
       return;
     }
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] {
+      IntegrationTestKSAdminUserInSystem::TearDown();
+    };
     ExpectUserUninstallPing(*test_server_);
     ASSERT_NO_FATAL_FAILURE(UninstallUserUpdater());
     ExpectUninstallPing(*test_server_);
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-    IntegrationTestKSAdminUserInSystem::TearDown();
   }
 
   static constexpr char kSystemAppID[] = "system-app";
@@ -5325,13 +5848,13 @@ class IntegrationLegacyAppCommandWebTest
     if (IsSkipped()) {
       return;
     }
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
 
     // Cleanup by overinstalling the current version and uninstalling.
     ASSERT_NO_FATAL_FAILURE(Install());
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-
-    IntegrationTest::TearDown();
   }
 
   std::unique_ptr<ScopedServer> test_server_;
@@ -5491,6 +6014,65 @@ TEST_P(IntegrationLegacyPolicyStatusTest, Test) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppVersion(kAppId, v1));
 
   ASSERT_NO_FATAL_FAILURE(ExpectLegacyPolicyStatusSucceeds(GetParam().version));
+}
+
+TEST_F(IntegrationTest, CleanRemovesDeviceManagementState) {
+  if (!::IsUserAnAdmin()) {
+    GTEST_SKIP()
+        << "Requires administrator privileges to write system DM state.";
+  }
+
+  scoped_refptr<device_management_storage::DMStorage> storage =
+      device_management_storage::GetDefaultDMStorage();
+  ASSERT_NE(storage, nullptr);
+
+  absl::Cleanup cleanup = [&] {
+    storage->DeleteEnrollmentToken();
+    storage->DeleteDMToken();
+    base::DeletePathRecursively(storage->policy_cache_folder());
+    for (const wchar_t* key :
+         {kRegKeyCompanyCloudManagement, kRegKeyCompanyEnrollment,
+          UPDATER_POLICIES_KEY}) {
+      base::win::RegKey(HKEY_LOCAL_MACHINE, L"", Wow6432(DELETE))
+          .DeleteKey(key);
+      base::win::RegKey(HKEY_LOCAL_MACHINE, L"", KEY_WOW64_64KEY | DELETE)
+          .DeleteKey(key);
+    }
+  };
+
+  ASSERT_TRUE(storage->StoreEnrollmentToken("test-enrollment-token"));
+  ASSERT_TRUE(storage->StoreDmToken("test-dm-token"));
+  ASSERT_TRUE(base::CreateDirectory(storage->policy_cache_folder()));
+  ASSERT_TRUE(base::WriteFile(storage->policy_cache_folder().Append(
+                                  FILE_PATH_LITERAL("CachedPolicyInfo")),
+                              "stale-policy"));
+  for (const wchar_t* key : {kRegKeyCompanyCloudManagement,
+                             kRegKeyCompanyEnrollment, UPDATER_POLICIES_KEY}) {
+    ASSERT_EQ(
+        base::win::RegKey(HKEY_LOCAL_MACHINE, key, KEY_WOW64_64KEY | KEY_WRITE)
+            .WriteValue(L"TestValue", 1),
+        ERROR_SUCCESS);
+  }
+  ASSERT_FALSE(storage->GetEnrollmentToken().empty());
+  ASSERT_TRUE(storage->IsValidDMToken());
+  ASSERT_TRUE(base::PathExists(storage->policy_cache_folder()));
+
+  // `Clean()` clears system DM state both in system-scope runs and in elevated
+  // user-scope runs on Windows (`IntegrationTestCommandsUser::Clean()` also
+  // invokes `Clean(UpdaterScope::kSystem)` when `::IsUserAnAdmin()` is true).
+  ASSERT_NO_FATAL_FAILURE(Clean());
+  EXPECT_EQ(storage->GetEnrollmentToken(), "");
+  EXPECT_EQ(storage->GetDmToken(), "");
+  EXPECT_FALSE(storage->IsValidDMToken());
+  EXPECT_FALSE(base::PathExists(storage->policy_cache_folder()))
+      << storage->policy_cache_folder();
+  for (const wchar_t* key : {kRegKeyCompanyCloudManagement,
+                             kRegKeyCompanyEnrollment, UPDATER_POLICIES_KEY}) {
+    EXPECT_FALSE(
+        base::win::RegKey(HKEY_LOCAL_MACHINE, key, KEY_WOW64_64KEY | KEY_READ)
+            .Valid());
+  }
+  ASSERT_NO_FATAL_FAILURE(ExpectClean());
 }
 
 TEST_F(IntegrationTest, UninstallCmdLine) {
@@ -5858,7 +6440,10 @@ TEST_F(IntegrationTest, ExpectPingAndErrorUIWhenGetSetupLockFails) {
   ScopedServer test_server(test_commands_);
   const std::string kAppId("googletest");
   const base::Version v1("1");
-  ExpectInstallEvent(test_server, kUpdaterAppId);
+  // Require `event_result = 1` so this cannot match the competing installer's
+  // setup-lock failure ping (`eventresult = 0`), which may arrive at any point
+  // while the winning installer runs.
+  ExpectInstallEvent(test_server, kUpdaterAppId, /*event_result=*/1);
   ASSERT_NO_FATAL_FAILURE(ExpectInstallSequence(
       test_server, kAppId, "", UpdateService::Priority::kForeground,
       base::Version({0, 0, 0, 0}), v1));
@@ -5868,8 +6453,8 @@ TEST_F(IntegrationTest, ExpectPingAndErrorUIWhenGetSetupLockFails) {
       .result = 0,
       .error_code = kErrorFailedToLockSetupMutex,
   };
-  ASSERT_NO_FATAL_FAILURE(
-      ExpectPingRequest(test_server, kUpdaterAppId, ping_params));
+  test_server.ExpectAnytime(
+      MakePingRequestExpectation(test_server, kUpdaterAppId, ping_params));
 
   // The test runs the installer twice. One installer succeeds, and the other
   // installer times out on the setup lock.
@@ -5923,13 +6508,13 @@ class IntegrationLegacyUpdate3WebNewInstallTest
     if (IsSkipped()) {
       return;
     }
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
 
     // Cleanup by overinstalling the current version and uninstalling.
     ASSERT_NO_FATAL_FAILURE(Install());
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-
-    IntegrationTest::TearDown();
   }
 
   std::unique_ptr<ScopedServer> test_server_;
@@ -6017,13 +6602,13 @@ class IntegrationLegacyUpdate3WebTest
     if (IsSkipped()) {
       return;
     }
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
 
     // Cleanup by overinstalling the current version and uninstalling.
     ASSERT_NO_FATAL_FAILURE(Install());
     ASSERT_NO_FATAL_FAILURE(Uninstall());
-
-    IntegrationTest::TearDown();
   }
 
   TestUpdaterVersion GetSetup() { return std::get<0>(GetParam()); }
@@ -6132,9 +6717,10 @@ class IntegrationTestMsi : public IntegrationTest {
     if (IsSkipped()) {
       return;
     }
+    // Run the base `TearDown()` (and `Clean()`) even after a fatal failure.
+    absl::Cleanup base_teardown = [this] { IntegrationTest::TearDown(); };
     ASSERT_NO_FATAL_FAILURE(RemoveMsiProductData(kMsiProductIdInitialVersion));
     ASSERT_NO_FATAL_FAILURE(RemoveMsiProductData(kMsiProductIdUpdatedVersion));
-    IntegrationTest::TearDown();
   }
 
   void GetMsiPathForVersion(const base::Version& version,
@@ -6197,10 +6783,12 @@ TEST_F(IntegrationTestMsi, Install) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation({}, kMsiAppId, base::Version({0, 0, 0, 0}),
-                               kMsiUpdatedVersion,
-                               /*is_install=*/true,
-                               /*should_update=*/true, false, "", "", crx_path),
+          AppUpdateExpectation{.app_id = kMsiAppId,
+                               .from_version = base::Version({0, 0, 0, 0}),
+                               .to_version = kMsiUpdatedVersion,
+                               .is_install = true,
+                               .should_update = true,
+                               .crx_relative_path = crx_path},
       }));
 
   ASSERT_NO_FATAL_FAILURE(InstallAppViaService(kMsiAppId));
@@ -6215,10 +6803,12 @@ TEST_F(IntegrationTestMsi, InstallViaCommandLine) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation({}, kMsiAppId, base::Version({0, 0, 0, 0}),
-                               kMsiUpdatedVersion,
-                               /*is_install=*/true,
-                               /*should_update=*/true, false, "", "", crx_path),
+          AppUpdateExpectation{.app_id = kMsiAppId,
+                               .from_version = base::Version({0, 0, 0, 0}),
+                               .to_version = kMsiUpdatedVersion,
+                               .is_install = true,
+                               .should_update = true,
+                               .crx_relative_path = crx_path},
       }));
 
   ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
@@ -6242,12 +6832,14 @@ TEST_F(IntegrationTestMsi, InstallViaCommandLineTwice) {
     ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
         UpdaterScope::kSystem, *test_server_,
         {
-            AppUpdateExpectation(
-                {}, kMsiAppId,
-                i ? kMsiUpdatedVersion : base::Version(kNullVersion),
-                kMsiUpdatedVersion,
-                /*is_install=*/true,
-                /*should_update=*/true, false, "", "", crx_path),
+            AppUpdateExpectation{
+                .app_id = kMsiAppId,
+                .from_version =
+                    i ? kMsiUpdatedVersion : base::Version(kNullVersion),
+                .to_version = kMsiUpdatedVersion,
+                .is_install = true,
+                .should_update = true,
+                .crx_relative_path = crx_path},
         }));
     ASSERT_NO_FATAL_FAILURE(InstallUpdaterAndApp(
         kMsiAppId, /*is_silent_install=*/true, "usagestats=1"));
@@ -6269,10 +6861,11 @@ TEST_F(IntegrationTestMsi, Upgrade) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation({}, kMsiAppId, kMsiInitialVersion,
-                               kMsiUpdatedVersion,
-                               /*is_install=*/false,
-                               /*should_update=*/true, false, "", "", crx_path),
+          AppUpdateExpectation{.app_id = kMsiAppId,
+                               .from_version = kMsiInitialVersion,
+                               .to_version = kMsiUpdatedVersion,
+                               .should_update = true,
+                               .crx_relative_path = crx_path},
       }));
   ASSERT_NO_FATAL_FAILURE(RunWake(0));
   ASSERT_TRUE(WaitForUpdaterExit());
@@ -6459,132 +7052,137 @@ INSTANTIATE_TEST_SUITE_P(
         ::testing::ValuesIn(std::vector<IntegrationInstallerResultsTestCase>{
             // InstallerResult::kMsiError, explicit error code.
             {
-                false,
-                "INSTALLER_RESULT=2 INSTALLER_ERROR=1603",
-                UpdateService::ErrorCategory::kInstaller,
-                1603,
-                "Installer error: Fatal error during installation. ",
-                {},
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=2 INSTALLER_ERROR=1603",
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = 1603,
+                .installer_text =
+                    "Installer error: Fatal error during installation. ",
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // `InstallerResult::kCustomError`, implicit error code
             // `kErrorApplicationInstallerFailed`.
             {
-                false,
-                "INSTALLER_RESULT=1 INSTALLER_RESULT_UI_STRING=TestUIString",
-                UpdateService::ErrorCategory::kInstaller,
-                kErrorApplicationInstallerFailed,
-                "TestUIString",
-                {},
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=1 "
+                                     "INSTALLER_RESULT_UI_STRING=TestUIString",
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = kErrorApplicationInstallerFailed,
+                .installer_text = "TestUIString",
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // InstallerResult::kSystemError, explicit error code.
             {
-                false,
-                "INSTALLER_RESULT=3 INSTALLER_ERROR=99",
-                UpdateService::ErrorCategory::kInstaller,
-                99,
-                "Installer error: 0x63",
-                {},
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=3 INSTALLER_ERROR=99",
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = 99,
+                .installer_text = "Installer error: 0x63",
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // InstallerResult::kSuccess.
             {
-                false,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                {},
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // Silent install with a launch command, InstallerResult::kSuccess,
             // will not run `more.com` since silent install.
             {
-                false,
-                "INSTALLER_RESULT=0 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                "more.com",
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=0 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
             },
 
             // Silent install with a launch command, InstallerResult::kExitCode
             // with a zero exit code, will not run `more.com` since silent
             // install.
             {
-                false,
-                "INSTALLER_RESULT=4 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                "more.com",
-                {},
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=4 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
             },
 
             // InstallerResult::kMsiError, `ERROR_SUCCESS_REBOOT_REQUIRED`.
             {
-                false,
-                base::StrCat(
+                .interactive_install = false,
+                .command_line_args = base::StrCat(
                     {"INSTALLER_RESULT=2 INSTALLER_ERROR=",
                      base::NumberToString(ERROR_SUCCESS_REBOOT_REQUIRED)}),
-                UpdateService::ErrorCategory::kInstaller,
-                ERROR_SUCCESS_REBOOT_REQUIRED,
-                "Reboot required: The requested operation is successful. "
-                "Changes "
-                "will not be effective until the system is rebooted. ",
-                {},
-                {},
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = ERROR_SUCCESS_REBOOT_REQUIRED,
+                .installer_text =
+                    "Reboot required: The requested operation is successful. "
+                    "Changes "
+                    "will not be effective until the system is rebooted. ",
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // InstallerResult::kMsiError, `ERROR_INSTALL_ALREADY_RUNNING`.
             {
-                false,
-                base::StrCat(
+                .interactive_install = false,
+                .command_line_args = base::StrCat(
                     {"INSTALLER_RESULT=2 INSTALLER_ERROR=",
                      base::NumberToString(ERROR_INSTALL_ALREADY_RUNNING)}),
-                UpdateService::ErrorCategory::kInstall,
-                GOOPDATEINSTALL_E_INSTALL_ALREADY_RUNNING,
-                "Installer error: Another installation is already in progress. "
-                "Complete that installation before proceeding with this "
-                "install. ",
-                {},
-                {},
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code = GOOPDATEINSTALL_E_INSTALL_ALREADY_RUNNING,
+                .installer_text =
+                    "Installer error: Another installation is already in "
+                    "progress. "
+                    "Complete that installation before proceeding with this "
+                    "install. ",
+                .installer_cmd_line = {},
+                .custom_app_response = {},
             },
 
             // Interactive install via the command line with a launch command,
             // InstallerResult::kSuccess, will run `more.com` since interactive
             // install.
             {
-                true,
-                "INSTALLER_RESULT=0 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                "more.com",
-                {},
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
             },
 
             // Interactive install via the command line with a launch command,
             // InstallerResult::kExitCode with a zero exit code, will run
             // `more.com` since success exit code and interactive install.
             {
-                true,
-                "INSTALLER_RESULT=4 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                "more.com",
-                {},
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=4 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
             },
 
             // Silent install with a launch command, with `always_launch_cmd`
@@ -6592,140 +7190,148 @@ INSTANTIATE_TEST_SUITE_P(
             // `true`, InstallerResult::kSuccess, will run `more.com` even for
             // silent install.
             {
-                false,
-                "INSTALLER_RESULT=0 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kNone,
-                0,
-                {},
-                "more.com",
-                {},
-                true,
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=0 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kNone,
+                .error_code = 0,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
+                .always_launch_cmd = true,
             },
 
             // Silent install with a launch command, with `always_launch_cmd`
             // set to `true`, InstallerResult::kMsiError, explicit error
             // code.
             {
-                false,
-                "INSTALLER_RESULT=2 INSTALLER_ERROR=1603 "
-                "REGISTER_LAUNCH_COMMAND=more.com",
-                UpdateService::ErrorCategory::kInstaller,
-                1603,
-                {},
-                "more.com",
-                {},
-                true,
+                .interactive_install = false,
+                .command_line_args = "INSTALLER_RESULT=2 INSTALLER_ERROR=1603 "
+                                     "REGISTER_LAUNCH_COMMAND=more.com",
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = 1603,
+                .installer_text = {},
+                .installer_cmd_line = "more.com",
+                .custom_app_response = {},
+                .always_launch_cmd = true,
             },
 
             // Interactive install, InstallerResult::kMsiError,
             // `ERROR_SUCCESS_REBOOT_REQUIRED`.
             {
-                true,
-                base::StrCat(
+                .interactive_install = true,
+                .command_line_args = base::StrCat(
                     {"INSTALLER_RESULT=2 INSTALLER_ERROR=",
                      base::NumberToString(ERROR_SUCCESS_REBOOT_REQUIRED)}),
-                UpdateService::ErrorCategory::kInstaller,
-                ERROR_SUCCESS_REBOOT_REQUIRED,
-                base::WideToUTF8(
+                .error_category = UpdateService::ErrorCategory::kInstaller,
+                .error_code = ERROR_SUCCESS_REBOOT_REQUIRED,
+                .installer_text = base::WideToUTF8(
                     GetLocalizedStringF(IDS_TEXT_RESTART_COMPUTER_BASE, L"")),
-                {},
-                {},
-                /*always_launch_cmd=*/{},
-                /*tag=*/{},
+                .installer_cmd_line = {},
+                .custom_app_response = {},
                 // `ERROR_SUCCESS_REBOOT_REQUIRED` counts as a successful
                 // install.
-                /*expected_exit_code=*/kErrorOk,
+                .expected_exit_code = kErrorOk,
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::UNKNOWN_APPLICATION` error,
             // Afrikaans language.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
-                std::to_underlying(
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code = std::to_underlying(
                     update_client::ProtocolError::UNKNOWN_APPLICATION),
-                "Kan nie installeer nie, die app is onbekend aan die bediener.",
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-unknownApplication\"}"}),
-                {},
-                "lang=af&usagestats=1",
+                .installer_text = "Kan nie installeer nie, die app is onbekend "
+                                  "aan die bediener.",
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-unknownApplication\"}"}),
+                .tag = "lang=af&usagestats=1",
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::OS_NOT_SUPPORTED` error, which
             // exits with `GOOPDATE_E_OS_NOT_SUPPORTED`.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kUpdateCheck,
-                std::to_underlying(
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kUpdateCheck,
+                .error_code = std::to_underlying(
                     update_client::ProtocolError::OS_NOT_SUPPORTED),
-                base::WideToUTF8(GetLocalizedString(IDS_OS_NOT_SUPPORTED_BASE)),
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-osnotsupported\"}"}),
-                /*always_launch_cmd=*/{},
-                /*tag=*/{},
-                /*expected_exit_code=*/GOOPDATE_E_OS_NOT_SUPPORTED,
+                .installer_text = base::WideToUTF8(
+                    GetLocalizedString(IDS_OS_NOT_SUPPORTED_BASE)),
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-osnotsupported\"}"}),
+                .expected_exit_code = GOOPDATE_E_OS_NOT_SUPPORTED,
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::HW_NOT_SUPPORTED` error.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
-                std::to_underlying(
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code = std::to_underlying(
                     update_client::ProtocolError::HW_NOT_SUPPORTED),
-                base::WideToUTF8(GetLocalizedString(IDS_HW_NOT_SUPPORTED_BASE)),
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-hwnotsupported\"}"}),
+                .installer_text = base::WideToUTF8(
+                    GetLocalizedString(IDS_HW_NOT_SUPPORTED_BASE)),
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-hwnotsupported\"}"}),
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::NO_HASH` error.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
-                std::to_underlying(update_client::ProtocolError::NO_HASH),
-                base::WideToUTF8(GetLocalizedString(IDS_NO_HASH_BASE)),
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-hash\"}"}),
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code =
+                    std::to_underlying(update_client::ProtocolError::NO_HASH),
+                .installer_text =
+                    base::WideToUTF8(GetLocalizedString(IDS_NO_HASH_BASE)),
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-hash\"}"}),
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::UNSUPPORTED_PROTOCOL` error.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
-                std::to_underlying(
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code = std::to_underlying(
                     update_client::ProtocolError::UNSUPPORTED_PROTOCOL),
-                base::WideToUTF8(
+                .installer_text = base::WideToUTF8(
                     GetLocalizedString(IDS_UNSUPPORTED_PROTOCOL_BASE)),
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-unsupportedprotocol\"}"}),
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-unsupportedprotocol\"}"}),
             },
 
             // Interactive install via the command line,
             // `update_client::ProtocolError::INTERNAL` error.
             {
-                true,
-                "INSTALLER_RESULT=0",
-                UpdateService::ErrorCategory::kInstall,
-                std::to_underlying(update_client::ProtocolError::INTERNAL),
-                base::WideToUTF8(GetLocalizedString(IDS_INTERNAL_BASE)),
-                {},
-                base::StrCat({"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
-                              "\",\"status\":\"error-internal\"}"}),
+                .interactive_install = true,
+                .command_line_args = "INSTALLER_RESULT=0",
+                .error_category = UpdateService::ErrorCategory::kInstall,
+                .error_code =
+                    std::to_underlying(update_client::ProtocolError::INTERNAL),
+                .installer_text =
+                    base::WideToUTF8(GetLocalizedString(IDS_INTERNAL_BASE)),
+                .installer_cmd_line = {},
+                .custom_app_response = base::StrCat(
+                    {"{\"appid\":\"", IntegrationTestMsi::kMsiAppId,
+                     "\",\"status\":\"error-internal\"}"}),
             },
         })));
 
@@ -6750,14 +7356,19 @@ TEST_P(IntegrationInstallerResultsTest, TestCases) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              GetTestCase().command_line_args, kMsiAppId,
-              base::Version({0, 0, 0, 0}), kMsiUpdatedVersion,
-              /*is_install=*/true, should_install_successfully, false, "", "",
-              crx_relative_path,
-              /*always_serve_crx=*/GetTestCase().custom_app_response.empty(),
-              GetTestCase().error_category, GetTestCase().error_code,
-              /*EVENT_INSTALL_COMPLETE=*/2, GetTestCase().custom_app_response),
+          AppUpdateExpectation{
+              .args = GetTestCase().command_line_args,
+              .app_id = kMsiAppId,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kMsiUpdatedVersion,
+              .is_install = true,
+              .should_update = should_install_successfully,
+              .crx_relative_path = crx_relative_path,
+              .always_serve_crx = GetTestCase().custom_app_response.empty(),
+              .error_category = GetTestCase().error_category,
+              .error_code = GetTestCase().error_code,
+              .event_type = update_client::protocol_request::kEventInstall,
+              .custom_app_response = GetTestCase().custom_app_response},
       }));
   ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
 
@@ -6849,14 +7460,17 @@ TEST_P(IntegrationInstallerResultsTest, OnDemandTestCases) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              GetTestCase().command_line_args, kMsiAppId,
-              base::Version({0, 0, 0, 0}), kMsiUpdatedVersion,
-              /*is_install=*/false, should_install_successfully, false, "", "",
-              crx_relative_path,
-              /*always_serve_crx=*/GetTestCase().custom_app_response.empty(),
-              GetTestCase().error_category, GetTestCase().error_code,
-              /*EVENT_UPDATE_COMPLETE=*/3, GetTestCase().custom_app_response),
+          AppUpdateExpectation{
+              .args = GetTestCase().command_line_args,
+              .app_id = kMsiAppId,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kMsiUpdatedVersion,
+              .should_update = should_install_successfully,
+              .crx_relative_path = crx_relative_path,
+              .always_serve_crx = GetTestCase().custom_app_response.empty(),
+              .error_category = GetTestCase().error_category,
+              .error_code = GetTestCase().error_code,
+              .custom_app_response = GetTestCase().custom_app_response},
       },
       /*request_matcher=*/std::nullopt, GetSetup().version));
   ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
@@ -6944,16 +7558,16 @@ TEST_P(IntegrationInstallerResultsNewInstallsTest, OnDemandCancel) {
   ASSERT_NO_FATAL_FAILURE(ExpectAppsUpdateSequence(
       UpdaterScope::kSystem, *test_server_,
       {
-          AppUpdateExpectation(
-              "INSTALLER_RESULT=0", kMsiAppId, base::Version({0, 0, 0, 0}),
-              kMsiUpdatedVersion,
-              /*is_install=*/false, /*should_update=*/false,
-              /*allow_rollback=*/false,
-              /*target_version_prefix=*/{}, /*target_channel=*/{},
-              crx_relative_path,
-              /*always_serve_crx=*/true, UpdateService::ErrorCategory::kService,
-              std::to_underlying(update_client::ServiceError::CANCELLED),
-              /*EVENT_INSTALL_COMPLETE=*/2, {}),
+          AppUpdateExpectation{
+              .args = "INSTALLER_RESULT=0",
+              .app_id = kMsiAppId,
+              .from_version = base::Version({0, 0, 0, 0}),
+              .to_version = kMsiUpdatedVersion,
+              .crx_relative_path = crx_relative_path,
+              .always_serve_crx = true,
+              .error_code =
+                  std::to_underlying(update_client::ServiceError::CANCELLED),
+              .event_type = update_client::protocol_request::kEventInstall},
       },
       /*request_matcher=*/std::nullopt, GetParam().version));
   ASSERT_NO_FATAL_FAILURE(ExpectUninstallPing(*test_server_));
@@ -7019,11 +7633,11 @@ TEST_F(EventLoggingIntegrationTest, SendsLogs) {
 
   ScopedServer test_update_server(test_commands_);
   ScopedServer test_event_logging_server(test_commands_);
-  EnterTestMode(
-      test_update_server.update_url(), test_update_server.crash_upload_url(),
-      /*app_logo_url=*/{}, test_event_logging_server.event_logging_url(),
-      base::Minutes(5), /*server_keep_alive_time=*/base::Seconds(2),
-      /*ceca_connection_timeout=*/base::Seconds(10), provider());
+  EnterTestMode(test_update_server.update_url(),
+                test_update_server.crash_upload_url(),
+                /*app_logo_url=*/{},
+                test_event_logging_server.event_logging_url(), base::Minutes(5),
+                /*server_keep_alive_time=*/base::Seconds(2), provider());
 
   ExpectInstallEvent(test_update_server, kUpdaterAppId);
   ASSERT_NO_FATAL_FAILURE(ExpectInstallSequence(
@@ -7064,11 +7678,11 @@ TEST_F(EventLoggingIntegrationTest, SkipsLoggingWhenDisallowed) {
 
   ScopedServer test_update_server(test_commands_);
   ScopedServer test_event_logging_server(test_commands_);
-  EnterTestMode(
-      test_update_server.update_url(), test_update_server.crash_upload_url(),
-      /*app_logo_url=*/{}, test_event_logging_server.event_logging_url(),
-      base::Minutes(5), /*server_keep_alive_time=*/base::Seconds(2),
-      /*ceca_connection_timeout=*/base::Seconds(10), provider());
+  EnterTestMode(test_update_server.update_url(),
+                test_update_server.crash_upload_url(),
+                /*app_logo_url=*/{},
+                test_event_logging_server.event_logging_url(), base::Minutes(5),
+                /*server_keep_alive_time=*/base::Seconds(2), provider());
 
   ExpectInstallEvent(test_update_server, kUpdaterAppId);
   ASSERT_NO_FATAL_FAILURE(ExpectInstallSequence(

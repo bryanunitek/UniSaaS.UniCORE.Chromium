@@ -90,7 +90,8 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
   content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
       profile, chrome::kChromeUIExtensionsHost);
   webui::SetupWebUIDataSource(source, kExtensionsResources,
-                              IDR_EXTENSIONS_EXTENSIONS_HTML);
+                              IDR_EXTENSIONS_EXTENSIONS_HTML,
+                              /*enable_replace_i18n_in_js=*/false);
 
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       // Add common strings.
@@ -544,10 +545,6 @@ content::WebUIDataSource* CreateAndAddExtensionsSource(Profile* profile,
           IDS_EXTENSIONS_KIOSK_DISABLE_BAILOUT_SHORTCUT_WARNING_BODY,
           l10n_util::GetStringUTF16(IDS_SHORT_PRODUCT_OS_NAME)));
 #endif  // BUILDFLAG(IS_CHROMEOS)
-
-  source->AddString("webuiRefresh2026", features::IsWebuiRefresh2026Enabled()
-                                            ? "webui-refresh-2026"
-                                            : "");
 
   return source;
 }

@@ -2,28 +2,26 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {assert} from 'chrome://resources/js/assert.js';
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
-import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
-
-import type {Policies} from '../native_layer.js';
-import {BackgroundGraphicsModeRestriction} from '../native_layer.js';
-import type {Range} from '../print_preview_utils.js';
-
-import type {CapabilityWithReset, Cdd, CddCapabilities, ColorOption, DpiOption, DuplexOption, MediaSizeOption} from './cdd.js';
-import {DuplexType, VendorCapabilityType} from './cdd.js';
-import type {Destination, RecentDestination} from './destination.js';
-import {DestinationOrigin, PrinterType} from './destination.js';
-import {createDocumentSettings} from './document_info.js';
-import type {DocumentSettings} from './document_info.js';
-import type {Margins, MarginsSetting} from './margins.js';
-import {CustomMarginsOrientation, MarginsType} from './margins.js';
-import {Observable, setValueAtPath} from './observable.js';
-import type {Indexable} from './observable.js';
-import {ScalingType} from './scaling.js';
-import {Size} from './size.js';
+import type {CapabilityWithReset, Cdd, CddCapabilities, DpiOption, MediaSizeOption, OptionWithDefault} from 'chrome/browser/resources/print_preview/data/cdd.js';
+import {DuplexType, VendorCapabilityType} from 'chrome/browser/resources/print_preview/data/cdd.js';
+import type {Destination, RecentDestination} from 'chrome/browser/resources/print_preview/data/destination.js';
+import {DestinationOrigin, PrinterType} from 'chrome/browser/resources/print_preview/data/destination.js';
+import type {DocumentSettings} from 'chrome/browser/resources/print_preview/data/document_info.js';
+import {createDocumentSettings} from 'chrome/browser/resources/print_preview/data/document_info.js';
+import type {Margins, MarginsSetting} from 'chrome/browser/resources/print_preview/data/margins.js';
+import {CustomMarginsOrientation, MarginsType} from 'chrome/browser/resources/print_preview/data/margins.js';
+import type {Indexable} from 'chrome/browser/resources/print_preview/data/observable.js';
+import {Observable, setValueAtPath} from 'chrome/browser/resources/print_preview/data/observable.js';
+import {ScalingType} from 'chrome/browser/resources/print_preview/data/scaling.js';
+import {Size} from 'chrome/browser/resources/print_preview/data/size.js';
+import type {Policies} from 'chrome/browser/resources/print_preview/native_layer.js';
+import {BackgroundGraphicsModeRestriction} from 'chrome/browser/resources/print_preview/native_layer.js';
+import type {Range} from 'chrome/browser/resources/print_preview/print_preview_utils.js';
+import type {PropertyValues} from 'third_party/lit/v3_0/lit.rollup.js';
+import {CrLitElement} from 'third_party/lit/v3_0/lit.rollup.js';
+import {assert} from 'ui/webui/resources/js/assert.js';
+import {loadTimeData} from 'ui/webui/resources/js/load_time_data.js';
+import {PromiseResolver} from 'ui/webui/resources/js/promise_resolver.js';
 
 /**
  * |key| is the field in the serialized settings state that corresponds to the
@@ -52,13 +50,10 @@ export interface Settings {
   collate: Setting<boolean>;
   layout: Setting<boolean>;
   color: Setting<boolean>;
-  // TODO(crbug.com/494464740) Change to Setting<MarginsSetting>.
-  customMargins: Setting<any>;
-  // TODO(crbug.com/494464740) Change to Setting<MediaSizeValue>.
-  mediaSize: Setting<any>;
+  customMargins: Setting<Partial<MarginsSetting>>;
+  mediaSize: Setting<Partial<MediaSizeOption>>;
   margins: Setting<MarginsType>;
-  // TODO(crbug.com/494464740) Change to Setting<DpiOption>.
-  dpi: Setting<any>;
+  dpi: Setting<Partial<DpiOption>>;
   scaling: Setting<string>;
   scalingType: Setting<ScalingType>;
   scalingTypePdf: Setting<ScalingType>;
@@ -142,17 +137,6 @@ export interface CloudJobTicket {
   print: CloudJobTicketPrint;
 }
 
-export interface MediaSizeValue {
-  width_microns: number;
-  height_microns: number;
-  imageable_area_left_microns?: number;
-  imageable_area_bottom_microns?: number;
-  imageable_area_right_microns?: number;
-  imageable_area_top_microns?: number;
-  is_continuous_feed?: boolean;
-  vendor_id?: string;
-}
-
 export interface Ticket {
   collate: boolean;
   color: number;
@@ -164,7 +148,7 @@ export interface Ticket {
   headerFooterEnabled: boolean;
   landscape: boolean;
   marginsType: MarginsType;
-  mediaSize: MediaSizeValue;
+  mediaSize: MediaSizeOption;
   pagesPerSheet: number;
   previewModifiable: boolean;
   printerType: PrinterType;
@@ -800,7 +784,7 @@ export class PrintPreviewModelElement extends CrLitElement {
     const microns = this.getSettingValue('layout') ?
         this.getSettingValue('mediaSize').width_microns :
         this.getSettingValue('mediaSize').height_microns;
-    if (microns < MINIMUM_HEIGHT_MICRONS) {
+    if (microns !== undefined && microns < MINIMUM_HEIGHT_MICRONS) {
       return false;
     }
 
@@ -878,23 +862,26 @@ export class PrintPreviewModelElement extends CrLitElement {
 
     if (this.settings_.mediaSize.available) {
       const defaultOption = caps.media_size!.option.find(o => !!o.is_default) ||
-          caps.media_size!.option[0];
+          caps.media_size!.option[0]!;
       this.setSetting('mediaSize', defaultOption, true);
     }
 
     if (this.settings_.dpi.available) {
       const defaultOption =
-          caps.dpi!.option.find(o => !!o.is_default) || caps.dpi!.option[0];
+          caps.dpi!.option.find(o => !!o.is_default) || caps.dpi!.option[0]!;
       let matchingOption = null;
       if (this.settings_.dpi.setFromUi) {
         const currentDpi = this.getSettingValue('dpi');
-        matchingOption = this.destination.getDpi(
-            currentDpi.horizontal_dpi, currentDpi.vertical_dpi);
+        if (currentDpi.horizontal_dpi !== undefined &&
+            currentDpi.vertical_dpi !== undefined) {
+          matchingOption = this.destination.getDpi(
+              currentDpi.horizontal_dpi, currentDpi.vertical_dpi);
+        }
       }
       this.setSetting('dpi', matchingOption || defaultOption, true);
     } else if (caps.dpi && caps.dpi.option && caps.dpi.option.length > 0) {
       const unavailableValue =
-          caps.dpi.option.find(o => !!o.is_default) || caps.dpi.option[0];
+          caps.dpi.option.find(o => !!o.is_default) || caps.dpi.option[0]!;
       this.setSettingPath_('dpi.unavailableValue', unavailableValue);
     }
 
@@ -1194,7 +1181,8 @@ export class PrintPreviewModelElement extends CrLitElement {
               return;
             }
           }
-          this.setSetting(settingName, value);
+          this.setSetting(
+              settingName, value as Settings[keyof Settings]['value']);
         } else {
           this.applyScalingStickySettings_(settingName);
         }
@@ -1262,7 +1250,9 @@ export class PrintPreviewModelElement extends CrLitElement {
         if (policyEntry.value !== undefined &&
             !policyEntry.applyOnDestinationUpdate) {
           const settingKey = settingName as keyof Settings;
-          this.setSetting(settingKey, policyEntry.value, true);
+          this.setSetting(
+              settingKey,
+              policyEntry.value as Settings[keyof Settings]['value'], true);
           if (policyEntry.managed) {
             this.settings_[settingKey].setByGlobalPolicy = true;
           }
@@ -1276,7 +1266,8 @@ export class PrintPreviewModelElement extends CrLitElement {
    * the attribute `reset_to_default` is true, this method will return the
    * default value for the setting; otherwise it will return null.
    */
-  private getResetValue_(capability: CapabilityWithReset): (object|null) {
+  private getResetValue_<T extends OptionWithDefault>(
+      capability: CapabilityWithReset<T>): T|null {
     if (!capability.reset_to_default) {
       return null;
     }
@@ -1314,7 +1305,7 @@ export class PrintPreviewModelElement extends CrLitElement {
     }
 
     if (this.settings_.color.available) {
-      const cddDefault = this.getResetValue_(caps['color']!) as ColorOption;
+      const cddDefault = this.getResetValue_(caps['color']!);
       if (cddDefault) {
         this.setSettingPath_(
             'color.value',
@@ -1324,7 +1315,7 @@ export class PrintPreviewModelElement extends CrLitElement {
     }
 
     if (this.settings_.duplex.available) {
-      const cddDefault = this.getResetValue_(caps['duplex']!) as DuplexOption;
+      const cddDefault = this.getResetValue_(caps['duplex']!);
       if (cddDefault) {
         this.setSettingPath_(
             'duplex.value',
@@ -1424,12 +1415,12 @@ export class PrintPreviewModelElement extends CrLitElement {
   createPrintTicket(
       destination: Destination, openPdfInPreview: boolean,
       showSystemDialog: boolean): string {
-    const dpi = this.getSettingValue('dpi') as DpiOption;
+    const dpi = this.getSettingValue('dpi');
     const scalingSettingKey = this.getSetting('scalingTypePdf').available ?
         'scalingTypePdf' :
         'scalingType';
     const ticket: PrintTicket = {
-      mediaSize: this.getSettingValue('mediaSize') as MediaSizeValue,
+      mediaSize: this.getSettingValue('mediaSize') as MediaSizeOption,
       pageCount: this.getSettingValue('pages').length,
       landscape: this.getSettingValue('layout'),
       color: destination.getNativeColorModel(this.getSettingValue('color')),
@@ -1449,9 +1440,9 @@ export class PrintPreviewModelElement extends CrLitElement {
           100,
       scalingType: this.getSettingValue(scalingSettingKey),
       pagesPerSheet: this.getSettingValue('pagesPerSheet'),
-      dpiHorizontal: (dpi && 'horizontal_dpi' in dpi) ? dpi.horizontal_dpi : 0,
-      dpiVertical: (dpi && 'vertical_dpi' in dpi) ? dpi.vertical_dpi : 0,
-      dpiDefault: (dpi && 'is_default' in dpi) ? dpi.is_default! : false,
+      dpiHorizontal: dpi.horizontal_dpi ?? 0,
+      dpiVertical: dpi.vertical_dpi ?? 0,
+      dpiDefault: dpi.is_default ?? false,
       deviceName: destination.id,
       pageWidth: this.pageSize.width,
       pageHeight: this.pageSize.height,
@@ -1463,7 +1454,8 @@ export class PrintPreviewModelElement extends CrLitElement {
     }
 
     if (this.getSettingValue('margins') === MarginsType.CUSTOM) {
-      ticket['marginsCustom'] = this.getSettingValue('customMargins');
+      ticket['marginsCustom'] =
+          this.getSettingValue('customMargins') as MarginsSetting;
     }
 
     if (destination.isExtension) {
@@ -1530,8 +1522,8 @@ export class PrintPreviewModelElement extends CrLitElement {
     if (this.settings_.mediaSize.available) {
       const mediaValue = this.settings_.mediaSize.value;
       cjt.print.media_size = {
-        width_microns: mediaValue.width_microns,
-        height_microns: mediaValue.height_microns,
+        width_microns: mediaValue.width_microns!,
+        height_microns: mediaValue.height_microns!,
         is_continuous_feed: mediaValue.is_continuous_feed,
         vendor_id: mediaValue.vendor_id,
       };
@@ -1555,8 +1547,8 @@ export class PrintPreviewModelElement extends CrLitElement {
     if (this.settings_.dpi.available) {
       const dpiValue = this.settings_.dpi.value;
       cjt.print.dpi = {
-        horizontal_dpi: dpiValue.horizontal_dpi,
-        vertical_dpi: dpiValue.vertical_dpi,
+        horizontal_dpi: dpiValue.horizontal_dpi!,
+        vertical_dpi: dpiValue.vertical_dpi!,
         vendor_id: dpiValue.vendor_id,
       };
     }

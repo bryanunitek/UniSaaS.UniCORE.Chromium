@@ -9,6 +9,7 @@ import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.preferences.ProfilePreferenceKeys;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 
 /**
  * Provides profile-scoped {@link SharedPreferencesManager} instances: each regular profile's main
@@ -33,10 +34,28 @@ public final class ProfileSharedPreferences {
         return forProfileDir(profile.getBaseName());
     }
 
-    // Private until a pre-native caller needs it, so callers don't depend on raw directory-name
-    // strings before choosing between a String and a typed profile token.
+    /**
+     * Returns the {@link SharedPreferencesManager} for the main preference file of the regular
+     * profile named by a profile token, without needing native or a {@link Profile}.
+     *
+     * <p>Use this before native is initialized, with the token of the Activity, intent or
+     * notification being handled (see {@link
+     * ProfileTokenUtils#getProfileToken(android.content.Intent)} and {@link
+     * ProfileTokenUtils#parseProfileToken}). Callers with a {@link Profile} must use {@link
+     * #get(Profile)}. Callers with an off-the-record profile token (non-empty {@code
+     * otr_profile_id}) must explicitly decide whether to clear {@code otr_profile_id} to read/write
+     * the parent profile or skip persistence.
+     *
+     * @param profileToken The regular (non-OTR) profile token.
+     */
+    public static SharedPreferencesManager getForProfileToken(ProfileToken profileToken) {
+        ProfileTokenUtils.checkRegularProfileToken(profileToken);
+        return forProfileDir(profileToken.getRelativePath());
+    }
+
+    // Private so that pre-native callers pass a profile token rather than a raw directory name.
     private static SharedPreferencesManager forProfileDir(String profileDirName) {
-        checkProfileDirName(profileDirName);
+        ProfileTokenUtils.checkProfileDirName(profileDirName);
         // Fast path for the 99% Default-profile case (and when multiprofile is disabled):
         // getInstanceForRegistry() returns the default-file singleton directly without string
         // concatenation.
@@ -67,10 +86,24 @@ public final class ProfileSharedPreferences {
         return getSideStoreForProfileDir(profile.getBaseName(), baseFileName);
     }
 
+    /**
+     * Returns the {@link SharedPreferencesManager} for the copy of a per-profile side store of the
+     * regular profile named by a profile token, without needing native or a {@link Profile}. See
+     * {@link #getForProfileToken} and {@link #getSideStore(Profile, String)}.
+     *
+     * @param profileToken The profile token.
+     * @param baseFileName The legacy (unsuffixed) file name of the side store.
+     */
+    public static SharedPreferencesManager getSideStoreForProfileToken(
+            ProfileToken profileToken, String baseFileName) {
+        ProfileTokenUtils.checkRegularProfileToken(profileToken);
+        return getSideStoreForProfileDir(profileToken.getRelativePath(), baseFileName);
+    }
+
     // Private for the same reason as forProfileDir().
     private static SharedPreferencesManager getSideStoreForProfileDir(
             String profileDirName, String baseFileName) {
-        checkProfileDirName(profileDirName);
+        ProfileTokenUtils.checkProfileDirName(profileDirName);
         if (baseFileName.isEmpty()) {
             throw new IllegalArgumentException("baseFileName must not be empty.");
         }
@@ -89,16 +122,6 @@ public final class ProfileSharedPreferences {
                     "ProfileSharedPreferences requires a regular profile; use"
                             + " profile.getOriginalProfile() if parent-profile persistence is"
                             + " intended.");
-        }
-    }
-
-    private static void checkProfileDirName(String profileDirName) {
-        if (profileDirName.isEmpty()
-                || profileDirName.equals(".")
-                || profileDirName.equals("..")
-                || profileDirName.indexOf('/') >= 0) {
-            throw new IllegalArgumentException(
-                    "\"" + profileDirName + "\" is not a profile directory name.");
         }
     }
 

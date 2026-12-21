@@ -174,6 +174,7 @@ source_set("model") {
     "//ui/base",
     "//url",
   ]
+  frameworks = [ "UIKit.framework" ]
 }
 
 optimize_ts("password_protection_ts") {
@@ -266,7 +267,6 @@ source_set("eg2_tests") {
     "//ios/chrome/browser/passwords/password_breach/public",
     "//ios/chrome/browser/policy/model:eg_test_support+eg2",
     "//ios/chrome/browser/settings/ui_bundled/privacy:privacy_constants",
-    "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/common/ui/elements:form_input_accessory",
     "//ios/chrome/test:eg_test_support+eg2",
     "//ios/chrome/test/earl_grey:eg_test_support+eg2",
@@ -326,6 +326,7 @@ source_set("unit_tests") {
     "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",
     "//components/safe_browsing/core/browser/db:v5_search_hashes_cache",
     "//components/safe_browsing/core/browser/hashprefix_realtime:hash_realtime_service",
+    "//components/safe_browsing/core/browser/password_protection",
     "//components/safe_browsing/core/browser/password_protection:password_protection_metrics_util",
     "//components/safe_browsing/core/browser/realtime:enterprise_url_lookup_service",
     "//components/safe_browsing/core/browser/realtime:url_lookup_service",
@@ -344,6 +345,7 @@ source_set("unit_tests") {
     "//components/safe_browsing/ios/browser/web_ui",
     "//components/security_interstitials/core",
     "//components/security_interstitials/core:unsafe_resource",
+    "//components/sessions:session_id",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager",
     "//components/signin/public/identity_manager:test_support",
@@ -384,6 +386,7 @@ source_set("unit_tests") {
     "//net",
     "//net:test_support",
     "//services/network:test_support",
+    "//services/network/public/cpp",
     "//testing/gmock",
     "//testing/gtest",
     "//ui/base",

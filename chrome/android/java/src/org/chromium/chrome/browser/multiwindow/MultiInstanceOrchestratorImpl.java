@@ -4,6 +4,7 @@
 
 package org.chromium.chrome.browser.multiwindow;
 
+import static org.chromium.build.NullUtil.assertNonNull;
 import static org.chromium.chrome.browser.multiwindow.MultiInstanceManager.INVALID_WINDOW_ID;
 
 import android.app.Activity;
@@ -15,9 +16,11 @@ import androidx.annotation.StringRes;
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApiCompatibilityUtils;
 import org.chromium.base.ApplicationStatus;
+import org.chromium.base.ContextUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
+import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -27,11 +30,14 @@ import org.chromium.chrome.browser.app.tab_activity_glue.ReparentingTabsTask;
 import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.init.ActivityProfileProvider;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
 import org.chromium.chrome.browser.multiwindow.MultiWindowMetricsUtils.MoveToWindowResult;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileProvider;
+import org.chromium.chrome.browser.profiles.ProfileTokenProvider;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
@@ -39,6 +45,7 @@ import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tabmodel.AsyncTabCreationParams;
 import org.chromium.chrome.browser.tabmodel.HeadlessTabModelSelectorImpl;
+import org.chromium.chrome.browser.tabmodel.SupportedProfileType;
 import org.chromium.chrome.browser.tabmodel.TabGroupMetadata;
 import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
@@ -50,6 +57,7 @@ import org.chromium.content_public.browser.WebContents;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -58,12 +66,15 @@ import java.util.function.Supplier;
 /** Implements {@link MultiInstanceOrchestrator} as a singleton. */
 @NullMarked
 /* package */ final class MultiInstanceOrchestratorImpl implements MultiInstanceOrchestrator {
-    private static @Nullable MultiInstanceOrchestrator sInstance;
+    private static @Nullable MultiInstanceOrchestratorImpl sInstance;
     private static @Nullable TabReparentingDelegate sTabReparentingDelegateForTesting;
 
     private final TabReparentingDelegate mTabReparentingDelegate;
     private final Map<Activity, MultiInstanceManager> mActivityMultiInstanceManagerAssignments =
             new HashMap<>();
+    // IDs of tasks whose last ChromeTabbedActivity finished in this process. Such tasks can linger
+    // in Recents after their activity is destroyed.
+    private final Set<Integer> mClosedTabbedTaskIds = new HashSet<>();
     private int mInitializedTabbedActivityCount;
 
     /** Returns the singleton instance for {@link MultiInstanceOrchestrator}. */
@@ -76,6 +87,14 @@ import java.util.function.Supplier;
             sInstance = new MultiInstanceOrchestratorImpl(tabReparentingDelegate);
             ResettersForTesting.register(() -> sInstance = null);
         }
+        return sInstance;
+    }
+
+    /**
+     * Returns the singleton instance if it has been created, without creating it. Lets callers that
+     * run without the orchestrator (e.g. in tests) skip orchestrator bookkeeping.
+     */
+    /* package */ static @Nullable MultiInstanceOrchestratorImpl getInstanceIfCreated() {
         return sInstance;
     }
 
@@ -93,13 +112,17 @@ import java.util.function.Supplier;
                 int windowId =
                         TabWindowManagerSingleton.getInstance().getWindowIdForSelector(selector);
                 if (windowId == INVALID_WINDOW_ID
-                        || !(selector instanceof HeadlessTabModelSelectorImpl)) {
+                        || !(selector instanceof HeadlessTabModelSelectorImpl headlessSelector)) {
                     return;
                 }
 
+                Profile profile =
+                        assertNonNull(headlessSelector.getProfile(/* offTheRecord= */ false));
                 MultiInstanceHeadlessTabModelObserver observer =
                         new MultiInstanceHeadlessTabModelObserver(
-                                (HeadlessTabModelSelectorImpl) selector, windowId);
+                                headlessSelector,
+                                windowId,
+                                ProfileTokenProvider.fromProfile(profile));
 
                 // Clean up the observer if the selector is destroyed.
                 selector.addObserver(
@@ -139,6 +162,18 @@ import java.util.function.Supplier;
     }
 
     @Override
+    public boolean mayHaveUnloadedIncognitoTabs() {
+        ThreadUtils.assertOnUiThread();
+        // Share one Recents snapshot to avoid a duplicate ActivityManager IPC sweep.
+        Set<Integer> recentTabbedTaskIds =
+                MultiWindowUtils.getRecentTabbedTaskIds(ContextUtils.getApplicationContext());
+        // Stop tracking closed tasks that have left Recents.
+        mClosedTabbedTaskIds.retainAll(recentTabbedTaskIds);
+        return MultiWindowUtils.mayHaveUnloadedIncognitoTabs(
+                recentTabbedTaskIds, mClosedTabbedTaskIds);
+    }
+
+    @Override
     public boolean createNewWindow(
             Activity sourceActivity,
             @Nullable Profile profile,
@@ -173,6 +208,88 @@ import java.util.function.Supplier;
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    @Override
+    public boolean focusExistingWindowOrCreateNewForProfile(
+            Activity sourceActivity, Profile profile, @NewWindowAppSource int source) {
+        ThreadUtils.assertOnUiThread();
+        assert !profile.isOffTheRecord() : "profile must be a regular profile.";
+
+        boolean targetIncognitoWindow =
+                IncognitoUtils.shouldOpenIncognitoAsWindow()
+                        && IncognitoUtils.isIncognitoModeForced(profile);
+
+        if (MultiWindowUtils.isMultiInstanceApi31Enabled()
+                && ChromeFeatureList.sAndroidMultiprofile.isEnabled()) {
+            ChromeTabbedActivity existingWindow =
+                    findMostRecentlyAccessedWindowForProfile(profile, targetIncognitoWindow);
+            if (existingWindow != null) {
+                int targetTaskId = existingWindow.getTaskId();
+                if (existingWindow != sourceActivity
+                        && targetTaskId != sourceActivity.getTaskId()) {
+                    ApiCompatibilityUtils.moveTaskToFront(sourceActivity, targetTaskId, 0);
+                }
+                return true;
+            }
+        }
+
+        Profile targetProfile =
+                targetIncognitoWindow ? profile.getOrCreatePrimaryOtrProfile() : profile;
+        return createNewWindow(
+                sourceActivity,
+                targetProfile,
+                /* additionalIntentExtras= */ null,
+                /* startActivityOptions= */ null,
+                source);
+    }
+
+    private static @Nullable ChromeTabbedActivity findMostRecentlyAccessedWindowForProfile(
+            Profile regularProfile, boolean targetIncognitoWindow) {
+        ChromeTabbedActivity bestMatch = null;
+        long bestLastAccessedTime = -1;
+        // TODO(crbug.com/581783608): Also match background tasks whose Activity was destroyed by
+        // Android once each window's profile is persisted in ChromeMultiInstancePersistentStore.
+        for (Activity activity : ApplicationStatus.getRunningActivities()) {
+            if (!(activity instanceof ChromeTabbedActivity tabbedActivity)) continue;
+            if (tabbedActivity.isActivityFinishingOrDestroyed()) continue;
+            if (tabbedActivity.getTaskId() == MultiInstanceManager.INVALID_TASK_ID) continue;
+            @SupportedProfileType
+            int supportedProfileType = tabbedActivity.getSupportedProfileType();
+            if (supportedProfileType == SupportedProfileType.UNSET) continue;
+            if (supportedProfileType != SupportedProfileType.MIXED
+                    && tabbedActivity.isIncognitoWindow() != targetIncognitoWindow) {
+                continue;
+            }
+            if (!matchesOriginalProfile(tabbedActivity, regularProfile)) continue;
+
+            int windowId = tabbedActivity.getWindowId();
+            long lastAccessedTime =
+                    windowId != INVALID_WINDOW_ID
+                            ? ChromeMultiInstancePersistentStore.readLastAccessedTime(windowId)
+                            : 0;
+            if (bestMatch == null || lastAccessedTime > bestLastAccessedTime) {
+                bestMatch = tabbedActivity;
+                bestLastAccessedTime = lastAccessedTime;
+            }
+        }
+        return bestMatch;
+    }
+
+    private static boolean matchesOriginalProfile(
+            ChromeTabbedActivity tabbedActivity, Profile regularProfile) {
+        OneshotSupplier<ProfileProvider> profileProviderSupplier =
+                tabbedActivity.getProfileProviderSupplier();
+        ProfileProvider profileProvider = profileProviderSupplier.get();
+        if (profileProvider != null) {
+            return regularProfile.equals(profileProvider.getOriginalProfile());
+        }
+        if (profileProviderSupplier instanceof ActivityProfileProvider activityProfileProvider) {
+            return regularProfile
+                    .getBaseName()
+                    .equals(activityProfileProvider.getProfileToken().getRelativePath());
+        }
+        return false;
     }
 
     @Override
@@ -732,7 +849,10 @@ import java.util.function.Supplier;
     }
 
     private void onActivityStateChange(Activity activity, @ActivityState int newState) {
-        if (newState == ActivityState.DESTROYED) {
+        if (newState == ActivityState.CREATED && activity instanceof ChromeTabbedActivity) {
+            // A relaunched task (e.g. after a plain finish() left it in Recents) keeps its ID.
+            mClosedTabbedTaskIds.remove(ApplicationStatus.getTaskId(activity));
+        } else if (newState == ActivityState.DESTROYED) {
             MultiInstanceManager removed =
                     mActivityMultiInstanceManagerAssignments.remove(activity);
             if (activity instanceof ChromeTabbedActivity tabbedActivity) {
@@ -743,6 +863,7 @@ import java.util.function.Supplier;
                 }
                 if (tabbedActivity.isFinishing()) {
                     TabbedStartupCoordinator.onWindowClosed(tabbedActivity.getWindowId());
+                    maybeRecordTabbedTaskClosed(tabbedActivity);
                 }
                 // Reset the startup policy reservation only if all initialized tabbed
                 // activities have drained and no in-flight activities are currently
@@ -753,6 +874,40 @@ import java.util.function.Supplier;
                 }
             }
         }
+    }
+
+    /**
+     * Records the task of a finishing {@link ChromeTabbedActivity} as closed if no other live
+     * {@link ChromeTabbedActivity} remains in it. This runs during super.onDestroy(), before
+     * onPostDestroy() checks other Recents tasks for incognito tabs, and covers windows whose
+     * persisted task ID was cleared or deleted before the task left Recents.
+     */
+    private void maybeRecordTabbedTaskClosed(ChromeTabbedActivity closingActivity) {
+        int taskId = ApplicationStatus.getTaskId(closingActivity);
+        // ApplicationStatus has already dropped |closingActivity| from the running activities.
+        for (Activity activity : ApplicationStatus.getRunningActivities()) {
+            if (activity instanceof ChromeTabbedActivity
+                    && ApplicationStatus.getTaskId(activity) == taskId) {
+                return;
+            }
+        }
+        onTabbedTaskClosed(taskId);
+    }
+
+    /**
+     * Records that the last {@link ChromeTabbedActivity} in a task finished in this process, so
+     * that the task is not mistaken for an unloaded window while it lingers in Recents.
+     *
+     * @param taskId The ID of the closed task.
+     */
+    /* package */ void onTabbedTaskClosed(int taskId) {
+        ThreadUtils.assertOnUiThread();
+        if (taskId == MultiWindowUtils.INVALID_TASK_ID) return;
+        mClosedTabbedTaskIds.add(taskId);
+    }
+
+    /* package */ boolean isTabbedTaskClosedForTesting(int taskId) {
+        return mClosedTabbedTaskIds.contains(taskId);
     }
 
     private @Nullable MultiInstanceManager getMultiInstanceManager(@Nullable Activity activity) {

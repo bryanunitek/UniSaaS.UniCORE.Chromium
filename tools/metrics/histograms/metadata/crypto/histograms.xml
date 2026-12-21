@@ -26,17 +26,49 @@ chromium-metrics-reviews@google.com.
 
 <variants name="KeyAlgorithm">
   <variant name="ECDSA_P256_SHA256" summary="ECDSA P-256 with SHA-256"/>
+  <variant name="ECDSA_P384_SHA384" summary="ECDSA P-384 with SHA-384"/>
+  <variant name="ECDSA_P521_SHA512"
+      summary="ECDSA P-521 with SHA-512 (Windows Software Key Storage
+               Provider only)"/>
+  <variant name="MLDSA_44"
+      summary="ML-DSA-44, pure with empty context (Windows Software Key
+               Storage Provider only)"/>
+  <variant name="MLDSA_65"
+      summary="ML-DSA-65, pure with empty context (on Windows: Software Key
+               Storage Provider only; on macOS: an ephemeral Secure Enclave
+               key, for which only NewKeyCreation and MessageSigning are
+               recorded, and which is unsupported before macOS 26)"/>
+  <variant name="MLDSA_87"
+      summary="ML-DSA-87, pure with empty context (on Windows: Software Key
+               Storage Provider only; on macOS: an ephemeral Secure Enclave
+               key, for which only NewKeyCreation and MessageSigning are
+               recorded, and which is unsupported before macOS 26)"/>
   <variant name="RSA2048_PKCS1_SHA256"
       summary="RSA-2048 with PKCS#1 v1.5 and SHA-256"/>
+  <variant name="RSA3072_PKCS1_SHA256"
+      summary="RSA-3072 with PKCS#1 v1.5 and SHA-256 (Windows Software Key
+               Storage Provider only; an ephemeral key is created directly)"/>
 </variants>
 
-<!-- LINT.ThenChange(//crypto/unexportable_key_metrics.cc:KeyAlgorithm) -->
+<!-- LINT.ThenChange(//crypto/unexportable_key_metrics.h:KeyAlgorithm) -->
+
+<!-- LINT.IfChange(KeyProvider) -->
 
 <variants name="KeyProvider">
   <variant name="Hardware"
       summary="the hardware-backed key provider (on Windows: the TPM-backed
                Microsoft Platform Crypto Provider; on macOS: Secure Enclave)"/>
+  <variant name="Software"
+      summary="the Microsoft Software Key Storage Provider without VBS key
+               isolation (Windows only, ephemeral keys, not bound to the
+               device)"/>
+  <variant name="SoftwareVBS"
+      summary="the Microsoft Software Key Storage Provider with
+               virtualization-based security (VBS) key isolation (Windows
+               only, ephemeral keys)"/>
 </variants>
+
+<!-- LINT.ThenChange(//crypto/unexportable_key_metrics.h:SoftwareKeyKind) -->
 
 <!-- LINT.IfChange(TpmCommand) -->
 
@@ -53,7 +85,7 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//crypto/tpm_parser.h:TpmCommand) -->
 
-<!-- LINT.IfChange(TpmOperation) -->
+<!-- LINT.IfChange(UnexportableKeyOperation) -->
 
 <!-- Only operations that are defined for all platforms should be added here. -->
 
@@ -61,7 +93,7 @@ chromium-metrics-reviews@google.com.
 
 <!-- Crypto.UnexportableKeyOperation{Duration,Success}.* record every operation listed here. -->
 
-<variants name="TpmOperation">
+<variants name="UnexportableKeyOperation">
   <variant name="KeyCertification" summary="key certification"/>
   <variant name="MessageSigning" summary="message signing"/>
   <variant name="NewAttestationKeyCreation"
@@ -74,7 +106,7 @@ chromium-metrics-reviews@google.com.
   <variant name="WrappedKeyCreation" summary="wrapped key creation"/>
 </variants>
 
-<!-- LINT.ThenChange(//crypto/unexportable_key_metrics.h:TPMOperation) -->
+<!-- LINT.ThenChange(//crypto/unexportable_key_metrics.h:UnexportableKeyOperation) -->
 
 <!-- LINT.IfChange(UnexportableKeysBackgroundTaskOrigin) -->
 
@@ -180,7 +212,7 @@ chromium-metrics-reviews@google.com.
     SecureEnclave-protected ECDSA key. Represents the OSStatus code returned by
     the API corresponding with that operation.
   </summary>
-  <token key="Operation" variants="TpmOperation">
+  <token key="Operation" variants="UnexportableKeyOperation">
     <variant name="KeyDeletion" summary="key deletion"/>
     <variant name="WrappedKeyExport" summary="wrapped key export"/>
   </token>
@@ -202,9 +234,55 @@ chromium-metrics-reviews@google.com.
     Note: This histogram should be removed upon expiration and replaced by
     Crypto.SecureEnclaveOperation.Apple.{Operation}.Error
   </summary>
-  <token key="Operation" variants="TpmOperation">
+  <token key="Operation" variants="UnexportableKeyOperation">
     <variant name="KeyDeletion" summary="key deletion"/>
     <variant name="WrappedKeyExport" summary="wrapped key export"/>
+  </token>
+</histogram>
+
+<histogram name="Crypto.SoftwareOperation.Win.{Operation}.Error"
+    enum="Win32TpmErrorCodes" expires_after="2027-05-18">
+  <owner>jdoerrie@chromium.org</owner>
+  <owner>src/crypto/OWNERS</owner>
+  <summary>
+    Collected on Windows 45 seconds after startup (same delay and subsampling as
+    Crypto.TPMSupport2), whenever {Operation} fails on an ephemeral key in the
+    Microsoft Software Key Storage Provider without VBS isolation. Every
+    algorithm is probed on its own and this histogram is not split by algorithm,
+    so a measured startup emits one sample per algorithm whose {Operation}
+    failed (or one NewKeyCreation sample if opening the storage provider itself
+    fails). Records the CNG SECURITY_STATUS (HRESULT), e.g. NTE_NOT_SUPPORTED on
+    Windows versions without ML-DSA support in CNG.
+  </summary>
+  <token key="Operation">
+    <variant name="MessageSigning" summary="message signing"/>
+    <variant name="NewKeyCreation" summary="new key creation"/>
+  </token>
+</histogram>
+
+<histogram name="Crypto.SoftwareVBSOperation.Win.{Operation}.Error"
+    enum="Win32TpmErrorCodes" expires_after="2027-05-18">
+  <owner>jdoerrie@chromium.org</owner>
+  <owner>src/crypto/OWNERS</owner>
+  <summary>
+    Collected on Windows 45 seconds after startup (same delay and subsampling as
+    Crypto.TPMSupport2), whenever {Operation} fails on an ephemeral VBS-isolated
+    key in the Microsoft Software Key Storage Provider. Every algorithm is
+    probed on its own and this histogram is not split by algorithm, so a
+    measured startup emits one sample per algorithm whose {Operation} failed (or
+    one NewKeyCreation sample if opening the storage provider itself fails).
+    Without VBS or on Windows versions without VBS-isolated keys, key creation
+    fails for every algorithm (e.g. NTE_VBS_UNAVAILABLE or NTE_NOT_SUPPORTED),
+    emitting one NewKeyCreation sample per algorithm. Records the CNG
+    SECURITY_STATUS (HRESULT). KeyCertification fails with NTE_INTERNAL_ERROR
+    for ML-DSA keys on Windows 11 25H2.
+  </summary>
+  <token key="Operation">
+    <variant name="KeyCertification" summary="key certification"/>
+    <variant name="MessageSigning" summary="message signing"/>
+    <variant name="NewAttestationKeyCreation"
+        summary="new attestation key creation"/>
+    <variant name="NewKeyCreation" summary="new key creation"/>
   </token>
 </histogram>
 
@@ -236,7 +314,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Crypto.TPMOperation.Win.TbsSubmitCommand.Error"
-    enum="Win32TpmErrorCodes" expires_after="2027-04-11">
+    enum="Win32TpmErrorCodes" expires_after="2027-06-13">
   <owner>jdoerrie@chromium.org</owner>
   <owner>src/crypto/OWNERS</owner>
   <summary>
@@ -290,7 +368,7 @@ chromium-metrics-reviews@google.com.
     {SignatureAlgorithm}. Represents the Win32 status returned by the API
     corresponding with that operation.
   </summary>
-  <token key="Operation" variants="TpmOperation">
+  <token key="Operation" variants="UnexportableKeyOperation">
     <variant name="MessageHashing" summary="message hashing"/>
     <variant name="SelectAlgorithm" summary="select algorithm"/>
     <variant name="WrappedAttestationKeyExport"
@@ -330,15 +408,22 @@ chromium-metrics-reviews@google.com.
     Collected on Windows and macOS 45 seconds after startup. On Stable, only a
     random sample of startups is measured (1 in 512 on Windows, 1 in 64 on
     macOS); on other channels every startup is. Records the wall-clock duration
-    of {Operation} for a {Algorithm} key backed by {Provider} on the
-    UnexportableKeyProvider measurement path, emitted only when the operation
-    succeeds. MessageSigning signs a 4-byte message and RestrictedMessageSigning
-    a 2048-byte one; for both, the duration covers signing only, although
-    success also requires the in-process signature verification to pass.
+    of {Operation} for a {Algorithm} key backed by {Provider} on the startup
+    measurement path, emitted only when the operation succeeds. MessageSigning
+    signs a 4-byte message and RestrictedMessageSigning a 2048-byte one; for
+    both, the duration covers signing only, although success also requires the
+    in-process signature verification to pass. For SoftwareVBS (Windows only),
+    keys are ephemeral, so only NewKeyCreation (including public key export and
+    parsing), MessageSigning, NewAttestationKeyCreation, and KeyCertification
+    (NCRYPT_CLAIM_VBS_IDENTITY) are recorded; ML-DSA KeyCertification fails on
+    Windows 11 25H2. For Software (Windows only), keys are ephemeral and not
+    bound to the device, so only NewKeyCreation (including public key export and
+    parsing) and MessageSigning are recorded as a baseline for Hardware and
+    SoftwareVBS.
   </summary>
   <token key="Algorithm" variants="KeyAlgorithm"/>
   <token key="Provider" variants="KeyProvider"/>
-  <token key="Operation" variants="TpmOperation"/>
+  <token key="Operation" variants="UnexportableKeyOperation"/>
 </histogram>
 
 <histogram
@@ -350,22 +435,32 @@ chromium-metrics-reviews@google.com.
     Collected on Windows and macOS 45 seconds after startup. On Stable, only a
     random sample of startups is measured (1 in 512 on Windows, 1 in 64 on
     macOS); on other channels every startup is. Records whether {Operation}
-    succeeded for a {Algorithm} key backed by {Provider} on the
-    UnexportableKeyProvider measurement path. MessageSigning signs a 4-byte
-    message and RestrictedMessageSigning a 2048-byte one; for both, success
-    requires both signing and in-process signature verification to succeed.
-    Subsequent operations are skipped if NewKeyCreation fails.
+    succeeded for a {Algorithm} key backed by {Provider} on the startup
+    measurement path. MessageSigning signs a 4-byte message and
+    RestrictedMessageSigning a 2048-byte one; for both, success requires both
+    signing and in-process signature verification to succeed. Subsequent
+    operations are skipped if NewKeyCreation fails.
     WrappedAttestationKeyCreation, KeyCertification (certifying the signing key
     with the attestation key) and RestrictedMessageSigning (signing with the
-    attestation key) are skipped if NewAttestationKeyCreation fails.
+    attestation key) are skipped if NewAttestationKeyCreation fails. For
+    SoftwareVBS (Windows only), every algorithm is probed on its own on
+    ephemeral keys, so WrappedKeyCreation, WrappedAttestationKeyCreation and
+    RestrictedMessageSigning are not recorded; without VBS or on Windows
+    versions without VBS-isolated keys, NewKeyCreation fails for every
+    algorithm; KeyCertification creates an NCRYPT_CLAIM_VBS_IDENTITY claim and
+    fails on Windows 11 25H2 for ML-DSA keys. For Software (Windows only), every
+    algorithm is probed on its own on ephemeral keys not bound to the device, so
+    only NewKeyCreation and MessageSigning are recorded. For both SoftwareVBS
+    and Software, nothing is recorded if the storage provider itself cannot be
+    opened.
   </summary>
   <token key="Algorithm" variants="KeyAlgorithm"/>
   <token key="Provider" variants="KeyProvider"/>
-  <token key="Operation" variants="TpmOperation"/>
+  <token key="Operation" variants="UnexportableKeyOperation"/>
 </histogram>
 
 <histogram name="Crypto.UnexportableKeys.BackgroundTaskDuration{Priority}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>alexilin@chromium.org</owner>
   <owner>drubery@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
@@ -396,7 +491,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Crypto.UnexportableKeys.BackgroundTaskQueueWaitDuration{Priority}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>alexilin@chromium.org</owner>
   <owner>drubery@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
@@ -463,7 +558,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Crypto.UnexportableKeys.BackgroundTaskRunDuration{TaskType}"
-    units="ms" expires_after="2027-04-11">
+    units="ms" expires_after="2027-06-13">
   <owner>alexilin@chromium.org</owner>
   <owner>drubery@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
@@ -599,11 +694,14 @@ chromium-metrics-reviews@google.com.
     random sample of startups is measured (1 in 512 on Windows, 1 in 64 on
     macOS); on other channels every startup is. Records whether {Provider} can
     generate a {Algorithm} key, sign with it, and verify the signature
-    in-process, based on the UnexportableKeyProvider measurement. Only the
-    algorithm that the provider prefers is measured (ECDSA P-256 over RSA-2048),
-    so a machine records at most one algorithm. Nothing is recorded when no
-    provider or algorithm is available; see Crypto.KeyHardwareSupport.* for
-    those machines.
+    in-process. Every algorithm is measured on its own, and is recorded as
+    unsupported when the provider does not offer it. For Hardware, nothing is
+    recorded when no provider is available; see Crypto.KeyHardwareSupport.* for
+    those machines. For SoftwareVBS and Software (Windows only, ephemeral keys;
+    Software keys are not bound to the device), each probe runs even when there
+    is no TPM; without VBS or on Windows versions lacking VBS-isolated keys, key
+    creation fails and every SoftwareVBS algorithm is recorded as unsupported;
+    nothing is recorded if the storage provider itself cannot be opened.
   </summary>
   <token key="Algorithm" variants="KeyAlgorithm"/>
   <token key="Provider" variants="KeyProvider"/>

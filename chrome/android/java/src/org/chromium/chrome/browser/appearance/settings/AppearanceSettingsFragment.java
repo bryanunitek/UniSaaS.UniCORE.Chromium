@@ -15,6 +15,7 @@ import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.metrics.RecordUserAction;
+import org.chromium.base.shared_preferences.SharedPreferenceObserver;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
@@ -77,7 +78,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
     private @Nullable PrefObserver mPrefObserver;
     private @Nullable OnSharedPreferenceChangeListener mAddressBarPreferenceListener;
-    private @Nullable OnSharedPreferenceChangeListener mTabPositionListener;
+    private @Nullable SharedPreferenceObserver mTabPositionObserver;
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
@@ -110,10 +111,9 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                     .unregisterOnSharedPreferenceChangeListener(mAddressBarPreferenceListener);
             mAddressBarPreferenceListener = null;
         }
-        if (mTabPositionListener != null) {
-            ContextUtils.getAppSharedPreferences()
-                    .unregisterOnSharedPreferenceChangeListener(mTabPositionListener);
-            mTabPositionListener = null;
+        if (mTabPositionObserver != null) {
+            mTabPositionObserver.destroy();
+            mTabPositionObserver = null;
         }
     }
 
@@ -322,7 +322,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         bottomBarSwitch.setOnPreferenceChangeListener(
                 (pref, newValue) -> {
                     boolean enabled = (boolean) newValue;
-                    BottomBarConfigUtils.setBottomBarUserEnabled(enabled);
+                    BottomBarConfigUtils.setBottomBarUserEnabled(getProfile(), enabled);
                     RecordUserAction.record(
                             enabled
                                     ? USER_ACTION_BOTTOM_BAR_ENABLED
@@ -366,7 +366,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     private void updateGlicBottomBarButtonPref() {
         ChromeSwitchPreference glicSwitch = findPreference(PREF_GLIC_BOTTOM_BAR_BUTTON_SWITCH);
         if (glicSwitch == null) return;
-        glicSwitch.setVisible(BottomBarConfigUtils.isBottomBarUserEnabled());
+        glicSwitch.setVisible(BottomBarConfigUtils.isBottomBarUserEnabled(getProfile()));
         // Rows cache their card corners by position, so refresh them after a visibility change.
         notifyPreferencesUpdated();
         glicSwitch.setChecked(
@@ -382,7 +382,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     private void updateBottomBarPref() {
         ChromeSwitchPreference bottomBarSwitch = findPreference(PREF_BOTTOM_BAR_SWITCH);
         if (bottomBarSwitch == null) return;
-        bottomBarSwitch.setChecked(BottomBarConfigUtils.isBottomBarUserEnabled());
+        bottomBarSwitch.setChecked(BottomBarConfigUtils.isBottomBarUserEnabled(getProfile()));
     }
 
     private void removePreference(String prefKey) {
@@ -421,20 +421,14 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     }
 
     /** Initializes the tab position preference row and listens for state changes. */
-    @SuppressWarnings("UseSharedPreferencesManagerFromChromeCheck")
     private void initTabPositionPref() {
         if (!VerticalTabUtils.isVerticalTabsEligible(getContext())) {
             removePreference(PREF_TAB_POSITION);
             return;
         }
-        mTabPositionListener =
-                (sharedPreferences, key) -> {
-                    if (ChromePreferenceKeys.VERTICAL_TABS_ENABLED.equals(key)) {
-                        updateTabPositionPref();
-                    }
-                };
-        ContextUtils.getAppSharedPreferences()
-                .registerOnSharedPreferenceChangeListener(mTabPositionListener);
+        mTabPositionObserver =
+                VerticalTabUtils.observeVerticalTabsEnabled(
+                        getProfile(), this::updateTabPositionPref);
     }
 
     /** Updates the summary text on the tab position preference row based on current state. */
@@ -492,11 +486,6 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                 || !BottomBarConfigUtils.isBottomBarEligible(context)) {
             return false;
         }
-        // The bottom bar resolves the candidate action when it starts, which has not happened if
-        // Chrome started with the bottom bar off.
-        if (BottomBarActionEligibility.getCachedCandidateExtraAction() == null) {
-            BottomBarActionEligibility.getCandidateExtraAction(profile);
-        }
         return BottomBarActionEligibility.shouldShowBottomBarGlicSetting(profile);
     }
 
@@ -511,6 +500,10 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
 
     static boolean shouldShowSubpage() {
         return ChromeFeatureList.sBookmarksBarNTP.isEnabled();
+    }
+
+    public static boolean shouldShowBookmarkBarSubpage(Context context) {
+        return shouldShowBookmarkPref(context) && shouldShowSubpage();
     }
 
     public static void shouldShowToolbarShortcutPrefAsync(
@@ -564,7 +557,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                     }
 
                     if (!shouldOfferGlicBottomBarButtonPref(context, profile)
-                            || !BottomBarConfigUtils.isBottomBarUserEnabled()) {
+                            || !BottomBarConfigUtils.isBottomBarUserEnabled(profile)) {
                         indexData.removeEntryForKey(
                                 prefFragment, PREF_GLIC_BOTTOM_BAR_BUTTON_SWITCH);
                     }

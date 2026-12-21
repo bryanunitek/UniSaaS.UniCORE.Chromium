@@ -172,6 +172,8 @@ ArcSplashScreenDialogView::ArcSplashScreenDialogView(
                      weak_ptr_factory_.GetWeakPtr()));
   set_adjust_if_offscreen(false);
   set_close_on_deactivate(false);
+  constexpr int kCornerRadius = 20;
+  set_corner_radius(kCornerRadius);
 
   // Setup views.
   SetLayoutManager(std::make_unique<views::FlexLayout>())
@@ -278,14 +280,6 @@ gfx::Rect ArcSplashScreenDialogView::GetBubbleBounds() {
   constexpr int kMarginTopDp = 8;
   bubble_bounds.Offset(0, kMarginTopDp);
   return bubble_bounds;
-}
-
-void ArcSplashScreenDialogView::AddedToWidget() {
-  const int kCornerRadius = 20;
-  auto* const frame = GetBubbleFrameView();
-  if (frame) {
-    frame->SetRoundedCorners(gfx::RoundedCornersF(kCornerRadius));
-  }
 }
 
 void ArcSplashScreenDialogView::OnViewIsDeleting(View* observed_view) {

@@ -107,7 +107,7 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
 #if BUILDFLAG(IS_ANDROID)
   // Returns a Java object of the type GlicKeyedService for the given
   // GlicKeyedService.
-  static base::android::ScopedJavaLocalRef<jobject> GetJavaObject(
+  static jni_zero::ScopedJavaLocalRef<jobject> GetJavaObject(
       GlicKeyedService* glic_keyed_service);
   bool IsGlicShortcutActive();
   bool IsBottomBarEnabled();
@@ -292,6 +292,9 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
     return *tab_favicon_observer_;
   }
   GlicClientDataStorage& client_data_storage() { return *client_data_storage_; }
+  GlicNetworkWarmupController* network_warmup_controller() {
+    return network_warmup_controller_.get();
+  }
 
   using ActOnWebCapabilityChangedCallback = base::RepeatingCallback<void(bool)>;
   base::CallbackListSubscription AddActOnWebCapabilityChangedCallback(

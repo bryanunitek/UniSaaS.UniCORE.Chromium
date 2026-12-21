@@ -15,8 +15,9 @@
 #include "url/gurl.h"
 
 namespace content {
+class NavigationHandle;
 class NavigationThrottleRegistry;
-}
+}  // namespace content
 
 namespace tabs {
 class TabInterface;
@@ -66,6 +67,13 @@ class ActorNavigationThrottle : public content::NavigationThrottle {
                           const ActorTask& task);
   static void MaybeCreateAndAdd(content::NavigationThrottleRegistry& registry);
 
+  // Returns true if `navigation_handle` represents a browser-initiated user UI
+  // navigation (Omnibox, bookmarks, Home, or untagged Back/Forward), excluding
+  // renderer-initiated navigations, actor AUTO_TOPLEVEL navigations, and
+  // HistoryTool-tagged navigations.
+  static bool IsBrowserInitiatedUserUiNavigation(
+      content::NavigationHandle& navigation_handle);
+
   ActorNavigationThrottle(const ActorNavigationThrottle&) = delete;
   ActorNavigationThrottle& operator=(const ActorNavigationThrottle&) = delete;
 
@@ -82,7 +90,6 @@ class ActorNavigationThrottle : public content::NavigationThrottle {
   const char* GetNameForLogging() override;
 
  private:
-
   content::NavigationThrottle::ThrottleCheckResult WillStartOrRedirectRequest(
       bool is_redirection);
 
@@ -103,10 +110,11 @@ class ActorNavigationThrottle : public content::NavigationThrottle {
   TaskId task_id_;
   base::WeakPtr<ExecutionEngine> execution_engine_;
 
-  // This flag is set to true when the user confirms navigation away from the
-  // current page. It's used to prevent the throttle from deferring the
-  // navigation again.
-  bool was_user_confirmed_leave_ = false;
+  // Set to true when a browser-initiated user UI navigation is allowed to
+  // proceed without origin gating (either after the user confirms leaving the
+  // task or when `!ActorTask::is_exclusive()`). Prevents subsequent redirects
+  // and `WillProcessResponse()` from gating or deferring the navigation.
+  bool bypass_origin_gating_ = false;
 
   base::WeakPtrFactory<ActorNavigationThrottle> weak_factory_{this};
 };

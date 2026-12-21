@@ -59,6 +59,8 @@
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/heap/prefinalizer.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
+#include "third_party/blink/renderer/platform/wtf/hash_set.h"
+#include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 
 namespace blink {
 
@@ -427,8 +429,13 @@ class CORE_EXPORT Animation : public EventTarget,
   bool EffectSuppressed() const override { return effect_suppressed_; }
   void SetEffectSuppressed(bool);
 
-  void InvalidateKeyframeEffect(const TreeScope&,
-                                const StyleChangeReasonForTracing&);
+  // If `changed_keyframes_names` is non-null, only CSS animations whose
+  // animation-name is in the set are invalidated. Otherwise, all animations
+  // which may be affected by @keyframes rules from the TreeScope are.
+  void InvalidateKeyframeEffect(
+      const TreeScope&,
+      const StyleChangeReasonForTracing&,
+      const HashSet<AtomicString>* changed_keyframes_names);
   void InvalidateEffectTargetStyle();
   void InvalidateNormalizedTiming();
   void InvalidateEffect() { effect()->Invalidate(); }
@@ -537,6 +544,7 @@ class CORE_EXPORT Animation : public EventTarget,
   void AddTrigger(AnimationTrigger* trigger);
   void RemoveTrigger(AnimationTrigger* trigger);
   const HeapHashSet<WeakMember<AnimationTrigger>>& GetTriggers();
+  virtual bool HasTrigger() const;
 
   // Playback rate that will take effect once any pending tasks are resolved.
   // If there are no pending tasks, then the effective playback rate equals the
@@ -607,9 +615,11 @@ class CORE_EXPORT Animation : public EventTarget,
                               int group) override {}
 
   using AnimationPromise = ScriptPromiseProperty<Animation, DOMException>;
+  bool IsFinishedPromiseResolved() const;
+  void ResetFinishedPromise();
   void ResolvePromiseMaybeAsync(AnimationPromise*);
-  void RejectAndResetPromise(AnimationPromise*);
-  void RejectAndResetPromiseMaybeAsync(AnimationPromise*);
+  static void RejectPromise(AnimationPromise*);
+  void RejectPromiseMaybeAsync(AnimationPromise*);
 
   // Updates the finished state of the animation. If the update is the result of
   // a discontinuous time change then the value for current time is not bound by
@@ -637,6 +647,11 @@ class CORE_EXPORT Animation : public EventTarget,
   // properties animated via native paint worklets, a fresh decision is required
   // in PrePaint or Paint to determine eligibility to run on the compositor.
   void UpdateCompositedPaintStatus(CompositorPendingReason reason);
+
+  // Returns true if this animation is currently recorded in any
+  // DeferredCompositingData on its target element (i.e. status is kComposited
+  // or kNeedsRepaint for this animation).
+  bool IsTrackedByDeferredCompositingData() const;
 
   // Updates the start time for a running animation that is linked to a scroll
   // timeline. As the animation is linked to a timeline range, we don't
@@ -733,6 +748,10 @@ class CORE_EXPORT Animation : public EventTarget,
 
   // Indicates finish notification has been handled.
   bool committed_finish_notification_;
+  // Indicates `finished_promise_` has a queued task to resolve it, so its
+  // ScriptPromiseProperty state is still kPending even though resolution was
+  // committed.
+  bool is_finished_promise_resolve_pending_ = false;
   // Holds a 'finished' event queued for asynchronous dispatch via the
   // ScriptedAnimationController. This object remains active until the
   // event is actually dispatched.

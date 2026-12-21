@@ -12,7 +12,6 @@
 #include "base/containers/circular_deque.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/timer/timer.h"
 #include "media/base/android/media_codec_loop.h"
 #include "media/base/android/media_crypto_context.h"
 #include "media/base/audio_buffer.h"
@@ -34,20 +33,20 @@
 //
 // Because both dequeuing and enqueuing of an input buffer can fail, the
 // implementation puts the input |DecoderBuffer|s and the corresponding decode
-// callbacks into an input queue. The decoder has a timer that periodically
-// fires the decoding cycle that has two steps. The first step tries to send the
-// front buffer from the input queue to MediaCodecLoop. In the case of success
-// the element is removed from the queue, the decode callback is fired and the
-// decoding process advances. The second step tries to dequeue an output buffer,
-// and uses it in the case of success.
+// callbacks into an input queue. Async MediaCodec callbacks invoke
+// PumpMediaCodecLoop() to run the decoding cycle, which has two steps. The
+// first step tries to send the front buffer from the input queue to
+// MediaCodecLoop. In the case of success the element is removed from the queue,
+// the decode callback is fired and the decoding process advances. The second
+// step tries to dequeue an output buffer, and uses it in the case of success.
 //
 // An EOS buffer is handled differently.  Success is not signalled to the decode
 // callback until the EOS is received at the output.  So, for EOS, the decode
 // callback indicates that all previous decodes have completed.
 //
 // The failures in both steps are normal and they happen periodically since
-// both input and output buffers become available at unpredictable moments. The
-// timer is here to repeat the dequeueing attempts.
+// both input and output buffers become available at unpredictable moments.
+// Async MediaCodec callbacks re-trigger MediaCodecLoop when buffers are ready.
 //
 // State diagram.
 //
@@ -133,10 +132,9 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
   void SetCdm(CdmContext* cdm_context, InitCB init_cb);
 
   // This callback is called after CDM obtained a MediaCrypto object.
-  void OnMediaCryptoReady(
-      InitCB init_cb,
-      base::android::ScopedJavaGlobalRef<jobject> media_crypto,
-      bool requires_secure_video_codec);
+  void OnMediaCryptoReady(InitCB init_cb,
+                          jni_zero::ScopedJavaGlobalRef<jobject> media_crypto,
+                          bool requires_secure_video_codec);
 
   // Callback for the CDM to notify |this|.
   void OnCdmContextEvent(CdmContext::Event event);
@@ -211,7 +209,7 @@ class MEDIA_EXPORT MediaCodecAudioDecoder : public AudioDecoder,
 
   // The MediaCrypto object is used in the MediaCodec.configure() in case of
   // an encrypted stream.
-  base::android::ScopedJavaGlobalRef<jobject> media_crypto_;
+  jni_zero::ScopedJavaGlobalRef<jobject> media_crypto_;
 
   base::WeakPtrFactory<MediaCodecAudioDecoder> weak_factory_{this};
 };

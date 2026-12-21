@@ -5,7 +5,8 @@
 #ifndef COMPONENTS_ZUCCHINI_DISASSEMBLER_NO_OP_H_
 #define COMPONENTS_ZUCCHINI_DISASSEMBLER_NO_OP_H_
 
-#include <memory>
+#include <stdint.h>
+
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ class DisassemblerNoOp : public Disassembler {
  private:
   friend Disassembler;
 
+  // Disassembler:
   bool Parse(ConstBufferView image) override;
 };
 

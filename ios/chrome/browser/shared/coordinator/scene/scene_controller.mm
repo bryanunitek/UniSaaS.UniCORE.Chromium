@@ -45,6 +45,7 @@
 #import "ios/chrome/app/change_profile_continuation.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_observer.h"
+#import "ios/chrome/app/task_request.h"
 #import "ios/chrome/app/tests_hook.h"
 #import "ios/chrome/browser/app_store_rating/model/app_store_rating_scene_agent.h"
 #import "ios/chrome/browser/app_store_rating/model/features.h"
@@ -169,6 +170,7 @@
 #import "ios/chrome/browser/url_loading/model/scene_url_loading_service.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
+#import "ios/chrome/browser/voice/model/voice_search_metrics_constants.h"
 #import "ios/chrome/browser/web_extension/ui_bundled/web_extension_error_scene_agent.h"
 #import "ios/chrome/browser/web_state_list/model/web_usage_enabler/web_usage_enabler_browser_agent.h"
 #import "ios/chrome/browser/whats_new/coordinator/promo/whats_new_scene_agent.h"
@@ -708,12 +710,15 @@ UrlLoadParams UpdateParamsForDinoGame(UrlLoadParams params) {
     (TabOpeningPostOpeningAction)action {
   __weak __typeof(self) weakSelf = self;
   switch (action) {
-    case START_VOICE_SEARCH:
+    case START_VOICE_SEARCH_FROM_EXTERNAL:
       return ^{
-        id<VoiceSearchCommands> handler = HandlerForProtocol(
-            weakSelf.currentInterface.browser->GetCommandDispatcher(),
-            VoiceSearchCommands);
-        [handler startVoiceSearch];
+        [weakSelf
+            startVoiceSearchFromEntryPoint:VoiceSearchEntryPoint::kExternal];
+      };
+    case START_VOICE_SEARCH_FROM_WIDGET:
+      return ^{
+        [weakSelf
+            startVoiceSearchFromEntryPoint:VoiceSearchEntryPoint::kWidget];
       };
     case START_QR_CODE_SCANNER:
       return ^{
@@ -1878,12 +1883,20 @@ UrlLoadParams UpdateParamsForDinoGame(UrlLoadParams params) {
   // correct mode for that activity. Because all activities must be in the same
   // mode, as soon as any activity reports being in incognito, switch to that
   // mode.
-  for (NSUserActivity* activity in self.sceneState.connectionOptions
-           .userActivities) {
-    if (ActivityIsTabMove(activity)) {
-      return GetIncognitoFromTabMoveActivity(activity)
-                 ? ApplicationMode::INCOGNITO
-                 : ApplicationMode::NORMAL;
+  if (IsEnableNewStartupFlowEnabled()) {
+    for (TaskRequest* task in self.sceneState.pendingTasks) {
+      if (std::optional<ApplicationMode> mode = task.initialUIMode) {
+        return *mode;
+      }
+    }
+  } else {
+    for (NSUserActivity* activity in self.sceneState.connectionOptions
+             .userActivities) {
+      if (ActivityIsTabMove(activity)) {
+        return GetIncognitoFromTabMoveActivity(activity)
+                   ? ApplicationMode::INCOGNITO
+                   : ApplicationMode::NORMAL;
+      }
     }
   }
 
@@ -2425,6 +2438,17 @@ UrlLoadParams UpdateParamsForDinoGame(UrlLoadParams params) {
   id<QRScannerCommands> QRHandler = HandlerForProtocol(
       self.currentInterface.browser->GetCommandDispatcher(), QRScannerCommands);
   [QRHandler showQRScanner];
+}
+
+// Starts Voice Search on the active browser, attributed to `entryPoint`.
+- (void)startVoiceSearchFromEntryPoint:(VoiceSearchEntryPoint)entryPoint {
+  Browser* browser = self.currentInterface.browser;
+  if (!browser) {
+    return;
+  }
+  id<VoiceSearchCommands> handler =
+      HandlerForProtocol(browser->GetCommandDispatcher(), VoiceSearchCommands);
+  [handler startVoiceSearchFromEntryPoint:entryPoint];
 }
 
 - (void)startLensWithEntryPoint:(LensEntrypoint)entryPoint {

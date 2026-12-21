@@ -371,10 +371,6 @@ BASE_FEATURE(kAvoidCorsURLLoaderRestartOnRedirect,
 BASE_FEATURE(kAllowSameOriginCredentialsWithDisableWebSecurity,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// https://github.com/patcg-individual-drafts/topics
-// Kill switch for the Topics API.
-BASE_FEATURE(kBrowsingTopics, base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kIncreaseCookieAccessCacheSize, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE_PARAM(int,
@@ -513,6 +509,9 @@ BASE_FEATURE(kBrowserInitiatedFileUploadValidation,
 BASE_FEATURE(kBindURLLoaderFactoryToHighPriorityTaskRunner,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kBindRestrictedCookieManagerToHighPriorityTaskRunner,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kEnforceIsolatedWorldOriginLock, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kForwardProxyAuthWithoutPrompt, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -574,6 +573,9 @@ BASE_FEATURE_PARAM(int,
                    /*default_value=*/2);
 
 BASE_FEATURE(kDevToolsNetworkEventsInBrowser,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kFastPathUniformLegacyCookieSettings,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace network::features

@@ -22,7 +22,6 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.SelectionActionMenuClientWrapper.MenuType;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.content_public.browser.selection.PendingSelectionMenu;
 import org.chromium.content_public.browser.selection.SelectionActionMenuDelegate;
 import org.chromium.content_public.browser.selection.SelectionClient;
 import org.chromium.content_public.browser.selection.SelectionClient.Result;
@@ -45,11 +44,17 @@ public class SelectionMenuCachedResultTest {
 
     @Before
     public void setUp() {
-        mMenuItems = new PendingSelectionMenu(mContext);
-
-        mClassificationResult1.setTextClassificationForTesting(mTextClassification1);
         // Caching is enabled by default in the test delegate.
         mSelectionActionMenuDelegate = new TestSelectionActionMenuDelegate();
+        mMenuItems =
+                new PendingSelectionMenu(
+                        mContext,
+                        MenuType.FLOATING,
+                        false,
+                        true,
+                        "test",
+                        mSelectionActionMenuDelegate);
+        mClassificationResult1.setTextClassificationForTesting(mTextClassification1);
         Mockito.when(mTextClassification1.getText()).thenReturn("phone");
     }
 
@@ -60,18 +65,14 @@ public class SelectionMenuCachedResultTest {
                         .setOrderAndCategory(0, SelectionMenuItem.ItemGroupOffset.DEFAULT_ITEMS)
                         .build());
 
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertEquals(menuParams.getResult(), mMenuItems);
     }
 
     @Test
     public void testCanBeReusedForDifferentIsSelectionPassword() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -80,9 +81,7 @@ public class SelectionMenuCachedResultTest {
 
     @Test
     public void testCanBeReusedForDifferentIsSelectionReadOnly() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -96,9 +95,7 @@ public class SelectionMenuCachedResultTest {
 
     @Test
     public void testCanBeReusedForDifferentSelectedText() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -112,29 +109,33 @@ public class SelectionMenuCachedResultTest {
 
     @Test
     public void testCanNotBeReusedForDifferentMenuTypes() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
                         null,
                         false,
                         true,
-                        "test2",
+                        "test",
                         MenuType.DROPDOWN,
                         mSelectionActionMenuDelegate));
 
-        SelectionMenuCachedResult menuParams2 =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.DROPDOWN, mMenuItems);
+        mMenuItems =
+                new PendingSelectionMenu(
+                        mContext,
+                        MenuType.DROPDOWN,
+                        false,
+                        true,
+                        "test",
+                        mSelectionActionMenuDelegate);
+        SelectionMenuCachedResult menuParams2 = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams2.canReuseResult(
                         null,
                         false,
                         true,
-                        "test2",
+                        "test",
                         MenuType.FLOATING,
                         mSelectionActionMenuDelegate));
     }
@@ -142,14 +143,7 @@ public class SelectionMenuCachedResultTest {
     @Test
     public void testCanBeReusedForNullAndNonNullClassificationResult() {
         SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -167,14 +161,7 @@ public class SelectionMenuCachedResultTest {
         mClassificationResult2.setTextClassificationForTesting(mTextClassification2);
 
         SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -188,9 +175,7 @@ public class SelectionMenuCachedResultTest {
 
     @Test
     public void testCanBeReusedForBothNullClassificationResultAndSimilarOtherParams() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         Assert.assertTrue(
                 menuParams.canReuseResult(
@@ -204,9 +189,7 @@ public class SelectionMenuCachedResultTest {
 
     @Test
     public void testCanBeReusedForBothNullClassificationResultAndDifferentOtherParams() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 0, MenuType.FLOATING, mMenuItems);
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 0, mMenuItems);
 
         assertFalse(
                 menuParams.canReuseResult(
@@ -221,14 +204,7 @@ public class SelectionMenuCachedResultTest {
     @Test
     public void testCanBeReusedForSimilarClassificationResultAndSimilarOtherParams() {
         SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
 
         Assert.assertTrue(
                 menuParams.canReuseResult(
@@ -243,15 +219,6 @@ public class SelectionMenuCachedResultTest {
     @Test
     public void
             testCanBeReusedForSimilarClassificationResultAndParamsIfCachingNotAllowedByDelegate() {
-        SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
         mSelectionActionMenuDelegate =
                 new TestSelectionActionMenuDelegate() {
                     @Override
@@ -259,6 +226,16 @@ public class SelectionMenuCachedResultTest {
                         return false;
                     }
                 };
+        mMenuItems =
+                new PendingSelectionMenu(
+                        mContext,
+                        MenuType.FLOATING,
+                        false,
+                        true,
+                        "test",
+                        mSelectionActionMenuDelegate);
+        SelectionMenuCachedResult menuParams =
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
 
         Assert.assertFalse(
                 menuParams.canReuseResult(
@@ -271,10 +248,24 @@ public class SelectionMenuCachedResultTest {
     }
 
     @Test
-    public void testIsSameSelection() {
+    public void testCanNotBeReusedForDifferentDelegate() {
         SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        null, false, true, "test", 10, MenuType.FLOATING, mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
+        SelectionActionMenuDelegate otherDelegate = new TestSelectionActionMenuDelegate();
+
+        assertFalse(
+                menuParams.canReuseResult(
+                        mClassificationResult1,
+                        false,
+                        true,
+                        "test",
+                        MenuType.FLOATING,
+                        otherDelegate));
+    }
+
+    @Test
+    public void testIsSameSelection() {
+        SelectionMenuCachedResult menuParams = new SelectionMenuCachedResult(null, 10, mMenuItems);
 
         // Same params
         Assert.assertTrue(menuParams.isSameSelection("test", 10, false, true, MenuType.FLOATING));
@@ -315,14 +306,7 @@ public class SelectionMenuCachedResultTest {
         Clipboard.setInstanceForTesting(testClipboard);
         // Create params with empty clipboard.
         SelectionMenuCachedResult menuParams =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
         testClipboard.setText("Some text");
         // Check params with non-empty clipboard.
         Assert.assertFalse(
@@ -336,14 +320,7 @@ public class SelectionMenuCachedResultTest {
 
         // Create params with non-empty clipboard.
         SelectionMenuCachedResult menuParams2 =
-                new SelectionMenuCachedResult(
-                        mClassificationResult1,
-                        false,
-                        true,
-                        "test",
-                        0,
-                        MenuType.FLOATING,
-                        mMenuItems);
+                new SelectionMenuCachedResult(mClassificationResult1, 0, mMenuItems);
         testClipboard.setText("");
         // Check params with empty clipboard.
         Assert.assertFalse(

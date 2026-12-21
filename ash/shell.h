@@ -135,7 +135,6 @@ class DisplayConfigurationController;
 class DisplayConfigurationObserver;
 class DisplayErrorObserver;
 class DisplayHighlightController;
-class DisplayPerformanceModeController;
 class DisplayPrefs;
 class DisplayShutdownObserver;
 class DisplaySpeakerController;
@@ -535,10 +534,6 @@ class ASH_EXPORT Shell : public SessionObserver,
     return display_highlight_controller_.get();
   }
 
-  DisplayPerformanceModeController* display_performance_mode_controller() {
-    return display_performance_mode_controller_.get();
-  }
-
   DockedMagnifierController* docked_magnifier_controller() {
     return docked_magnifier_controller_.get();
   }
@@ -906,7 +901,8 @@ class ASH_EXPORT Shell : public SessionObserver,
   void NotifyFullscreenStateChanged(bool is_fullscreen,
                                     aura::Window* container);
 
-  // Notifies observers that |pinned_window| changed its pinned window state.
+  // Notifies observers that `pinned_window` changed its pinned window state,
+  // and closes any open root-window context menus when entering pinned mode.
   void NotifyPinnedStateChanged(aura::Window* pinned_window);
 
   // Notifies observers that |root_window|'s user work area insets have changed.
@@ -1065,8 +1061,6 @@ class ASH_EXPORT Shell : public SessionObserver,
   std::unique_ptr<diagnostics::DiagnosticsLogController>
       diagnostics_log_controller_;
   std::unique_ptr<DisplayHighlightController> display_highlight_controller_;
-  std::unique_ptr<DisplayPerformanceModeController>
-      display_performance_mode_controller_;
   std::unique_ptr<DisplaySpeakerController> display_speaker_controller_;
   std::unique_ptr<DragDropController> drag_drop_controller_;
   std::unique_ptr<FirmwareUpdateManager> firmware_update_manager_;

@@ -25,7 +25,6 @@
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time_override.h"
 #include "base/win/scoped_handle.h"
-#include "base/win/windows_version.h"
 #include "build/build_config.h"
 #include "partition_alloc/buildflags.h"
 
@@ -212,16 +211,10 @@ namespace internal {
 
 void AssertMemoryPriority(HANDLE thread, int memory_priority) {
 #if DCHECK_IS_ON()
-  static const auto get_thread_information_fn =
-      reinterpret_cast<decltype(&::GetThreadInformation)>(::GetProcAddress(
-          ::GetModuleHandle(L"Kernel32.dll"), "GetThreadInformation"));
-
-  DCHECK(get_thread_information_fn);
-
   MEMORY_PRIORITY_INFORMATION memory_priority_information = {};
-  DCHECK(get_thread_information_fn(thread, ::ThreadMemoryPriority,
-                                   &memory_priority_information,
-                                   sizeof(memory_priority_information)));
+  DCHECK(::GetThreadInformation(thread, ::ThreadMemoryPriority,
+                                &memory_priority_information,
+                                sizeof(memory_priority_information)));
 
   DCHECK_EQ(memory_priority,
             static_cast<int>(memory_priority_information.MemoryPriority));
@@ -449,8 +442,7 @@ void SetThreadQualityOfService(PlatformThreadHandle thread_handle,
   [[maybe_unused]] const BOOL success = ::SetThreadInformation(
       thread_handle.platform_handle(), ::ThreadPowerThrottling,
       &thread_power_throttling_state, sizeof(thread_power_throttling_state));
-  // Failure is expected on versions of Windows prior to RS3.
-  DPLOG_IF(ERROR, !success && win::GetVersion() >= win::Version::WIN10_RS3)
+  DPLOG_IF(ERROR, !success)
       << "Failed to set EcoQoS to " << std::boolalpha << desire_ecoqos;
 }
 

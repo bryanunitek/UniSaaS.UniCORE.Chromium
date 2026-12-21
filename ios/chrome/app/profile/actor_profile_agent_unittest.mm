@@ -7,7 +7,6 @@
 #import <memory>
 #import <optional>
 #import <string>
-#import <vector>
 
 #import "base/functional/callback_helpers.h"
 #import "base/strings/string_number_conversions.h"
@@ -15,6 +14,7 @@
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/run_until.h"
 #import "base/test/scoped_feature_list.h"
+#import "base/test/test_future.h"
 #import "base/time/time.h"
 #import "components/actor/core/task_source_info.h"
 #import "ios/chrome/app/application_delegate/app_state.h"
@@ -34,7 +34,11 @@
 #import "ios/chrome/browser/intelligence/actor/test/fake_actor_task_intervention_delegate.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
+#import "ios/chrome/browser/shared/model/browser/browser_list.h"
+#import "ios/chrome/browser/shared/model/browser/browser_list_factory.h"
+#import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/web/public/js_messaging/content_world.h"
 #import "ios/web/public/test/fakes/fake_web_client.h"
 #import "ios/web/public/test/fakes/fake_web_frame.h"
@@ -94,6 +98,9 @@ class ActorProfileAgentTest : public PlatformTest {
     builder.AddTestingFactory(actor::ActorServiceFactory::GetInstance(),
                               actor::ActorServiceFactory::GetDefaultFactory());
     profile_ = std::move(builder).Build();
+    browser_ = std::make_unique<TestBrowser>(profile_.get());
+    BrowserListFactory::GetForProfile(profile_.get())
+        ->AddBrowser(browser_.get());
 
     mock_app_state_ = OCMClassMock([AppState class]);
     mock_app_agent_ =
@@ -107,6 +114,9 @@ class ActorProfileAgentTest : public PlatformTest {
   }
 
   ~ActorProfileAgentTest() override {
+    BrowserListFactory::GetForProfile(profile_.get())
+        ->RemoveBrowser(browser_.get());
+    browser_.reset();
     [mock_app_agent_ stopMocking];
     [mock_app_state_ stopMocking];
   }
@@ -116,22 +126,29 @@ class ActorProfileAgentTest : public PlatformTest {
     return actor::ActorServiceFactory::GetForProfile(profile_.get());
   }
 
-  // Creates a task titled `title` in the profile's actor service.
-  actor::ActorTaskId CreateTask(const std::string& title) {
-    return service()->CreateTask(actor::ActorTaskOptions(
-        title,
-        actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
-                              /*id=*/std::nullopt),
-        policy_checker_.GetWeakPtr()));
+  // Creates a task titled `title` in the profile's actor service (optionally
+  // controlling `initial_web_state` from activation) and waits until it is
+  // active.
+  actor::ActorTaskId CreateTask(const std::string& title,
+                                web::WebState* initial_web_state = nullptr) {
+    actor::ActorTaskOptions options(
+        title, actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest),
+        policy_checker_.GetWeakPtr());
+    options.initial_web_state = initial_web_state;
+    base::test::TestFuture<actor::ActorTaskId, bool> future;
+    actor::ActorTaskId task_id =
+        service()->CreateTask(std::move(options), future.GetCallback());
+    auto [created_id, success] = future.Take();
+    EXPECT_EQ(task_id, created_id);
+    EXPECT_TRUE(success);
+    return task_id;
   }
 
   // Interrupts the task identified by `task_id` so that it waits on the user,
   // and waits until the interrupt requested the user's confirmation.
   void InterruptTask(actor::ActorTaskId task_id) {
     service()->SetTaskInterventionDelegate(task_id, intervention_delegate_);
-    actor::ConfirmationInterrupt confirmation;
-    confirmation.title = "Please confirm";
-    confirmation.button_text = "Continue";
+    actor::ConfirmationInterrupt confirmation{.message = "Please confirm"};
     service()->InterruptTask(task_id, std::move(confirmation),
                              base::DoNothing());
     ASSERT_TRUE(base::test::RunUntil(
@@ -150,10 +167,10 @@ class ActorProfileAgentTest : public PlatformTest {
     return nullptr;
   }
 
-  // Creates a visible fake WebState with a main frame, makes it controlled by
-  // the task identified by `task_id`, and returns its main frame to observe
+  // Creates a visible fake WebState with a main frame and a task titled `title`
+  // controlling it from activation, returning its main frame to observe
   // heartbeat pings. The fixture owns the WebState.
-  web::FakeWebFrame* AddShownControlledWebState(actor::ActorTaskId task_id) {
+  web::FakeWebFrame* CreateTaskWithShownWebState(const std::string& title) {
     auto web_state = std::make_unique<web::FakeWebState>();
     auto frames_manager = std::make_unique<web::FakeWebFramesManager>();
     auto main_frame = web::FakeWebFrame::CreateMainWebFrame();
@@ -161,9 +178,10 @@ class ActorProfileAgentTest : public PlatformTest {
     frames_manager->AddWebFrame(std::move(main_frame));
     web_state->SetWebFramesManager(web::ContentWorld::kIsolatedWorld,
                                    std::move(frames_manager));
-    web_state->WasShown();
-    service()->AddControlledWebState(task_id, web_state.get());
-    owned_web_states_.push_back(std::move(web_state));
+    web::FakeWebState* web_state_ptr = web_state.get();
+    browser_->GetWebStateList()->InsertWebState(std::move(web_state));
+    web_state_ptr->WasShown();
+    CreateTask(title, web_state_ptr);
     return main_frame_ptr;
   }
 
@@ -181,6 +199,7 @@ class ActorProfileAgentTest : public PlatformTest {
   actor::NullEnterprisePolicyChecker policy_checker_;
   web::ScopedTestingWebClient web_client_;
   std::unique_ptr<TestProfileIOS> profile_;
+  std::unique_ptr<TestBrowser> browser_;
   id mock_app_state_;
   id mock_app_agent_;
   ProfileState* profile_state_;
@@ -189,7 +208,6 @@ class ActorProfileAgentTest : public PlatformTest {
   // the user.
   FakeActorTaskInterventionDelegate* intervention_delegate_ =
       [[FakeActorTaskInterventionDelegate alloc] init];
-  std::vector<std::unique_ptr<web::FakeWebState>> owned_web_states_;
 };
 
 // Fixture for tests that need Gemini Actor backgrounding to be available;
@@ -513,8 +531,7 @@ TEST_F(ActorProfileAgentTest, DoesNotObserveForeground) {
 TEST_F(ActorProfileAgentTest, HeartbeatFollowsSceneActivationLevel) {
   [profile_state_ addAgent:agent_];
   SceneState* scene_state = ConnectScene(SceneActivationLevelForegroundActive);
-  actor::ActorTaskId task_id = CreateTask("Task");
-  web::FakeWebFrame* main_frame = AddShownControlledWebState(task_id);
+  web::FakeWebFrame* main_frame = CreateTaskWithShownWebState("Task");
 
   // Everything is shown, so no heartbeat runs.
   task_environment_.FastForwardBy(base::Milliseconds(800));
@@ -547,8 +564,7 @@ TEST_F(ActorProfileAgentBackgroundingTest,
   ConnectScene(SceneActivationLevelForegroundActive);
   SceneState* other_scene_state =
       ConnectScene(SceneActivationLevelForegroundActive);
-  actor::ActorTaskId task_id = CreateTask("Task");
-  web::FakeWebFrame* main_frame = AddShownControlledWebState(task_id);
+  web::FakeWebFrame* main_frame = CreateTaskWithShownWebState("Task");
 
   task_environment_.FastForwardBy(base::Milliseconds(800));
   EXPECT_EQ(0u, main_frame->GetJavaScriptCallHistory().size());

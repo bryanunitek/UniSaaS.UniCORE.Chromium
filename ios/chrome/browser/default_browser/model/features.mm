@@ -6,12 +6,6 @@
 
 #import "base/metrics/field_trial_params.h"
 
-BASE_FEATURE(kShareDefaultBrowserStatus, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsShareDefaultBrowserStatusEnabled() {
-  return base::FeatureList::IsEnabled(kShareDefaultBrowserStatus);
-}
-
 BASE_FEATURE(kIOSSettingsDefaultBrowserPromoV2,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -56,26 +50,27 @@ BASE_FEATURE_PARAM(
     kDefaultBrowserPromoOverflowMenuTypeFeatureParam,
     &kDefaultBrowserPromoOverflowMenu,
     kDefaultBrowserPromoOverflowMenuTypeParam,
-    static_cast<int>(DefaultBrowserPromoOverflowMenuType::kDestination));
+    static_cast<int>(DefaultBrowserPromoOverflowMenuState::kDestination));
 
 bool IsDefaultBrowserPromoOverflowMenuEnabled() {
   return base::FeatureList::IsEnabled(kDefaultBrowserPromoOverflowMenu);
 }
 
-DefaultBrowserPromoOverflowMenuType
-CurrentDefaultBrowserPromoOverflowMenuType() {
+DefaultBrowserPromoOverflowMenuState
+CurrentDefaultBrowserPromoOverflowMenuState() {
   CHECK(IsDefaultBrowserPromoOverflowMenuEnabled());
-  DefaultBrowserPromoOverflowMenuType value =
-      static_cast<DefaultBrowserPromoOverflowMenuType>(
+  DefaultBrowserPromoOverflowMenuState value =
+      static_cast<DefaultBrowserPromoOverflowMenuState>(
           kDefaultBrowserPromoOverflowMenuTypeFeatureParam.Get());
   switch (value) {
-    case DefaultBrowserPromoOverflowMenuType::kDestination:
-    case DefaultBrowserPromoOverflowMenuType::kShortcuts:
+    case DefaultBrowserPromoOverflowMenuState::kDestination:
+    case DefaultBrowserPromoOverflowMenuState::kShortcuts:
+    case DefaultBrowserPromoOverflowMenuState::kBoth:
       return value;
   }
 
   // Handle situation where a different int is sent.
-  return DefaultBrowserPromoOverflowMenuType::kDestination;
+  return DefaultBrowserPromoOverflowMenuState::kDestination;
 }
 
 BASE_FEATURE(kIOSDefaultBrowserContextualPromo,

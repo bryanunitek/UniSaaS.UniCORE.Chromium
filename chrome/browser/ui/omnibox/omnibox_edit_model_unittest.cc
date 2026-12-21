@@ -18,6 +18,7 @@
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
 #include "chrome/browser/ui/omnibox/chrome_omnibox_client.h"
@@ -43,6 +44,7 @@
 #include "components/omnibox/browser/autocomplete_enums.h"
 #include "components/omnibox/browser/autocomplete_match.h"
 #include "components/omnibox/browser/fake_autocomplete_controller.h"
+#include "components/omnibox/browser/fake_autocomplete_provider_client.h"
 #include "components/omnibox/browser/omnibox_event_global_tracker.h"
 #include "components/omnibox/browser/omnibox_log.h"
 #include "components/omnibox/browser/omnibox_prefs.h"
@@ -57,6 +59,7 @@
 #include "components/omnibox/common/omnibox_feature_configs.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/omnibox/common/omnibox_focus_state.h"
+#include "components/search_engines/template_url_service.h"
 #include "components/sessions/core/session_id.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "components/url_formatter/url_fixer.h"
@@ -729,15 +732,16 @@ TEST_F(OmniboxEditModelTest, RestoreInvisibleFocusOnlyForVisibleState) {
   // The Omnibox starts out focused. Save that state.
   model()->OnSetFocus(false);
   ASSERT_TRUE(model()->has_focus());
-  OmniboxEditModel::State state = model()->GetStateForTabSwitch();
-  ASSERT_EQ(OMNIBOX_FOCUS_VISIBLE, state.focus_state);
+  scoped_refptr<OmniboxEditModel::State> state =
+      model()->GetStateForTabSwitch();
+  ASSERT_EQ(OMNIBOX_FOCUS_VISIBLE, state->focus_state);
 
   // Remove focus from the Omnibox and confirm it no longer has focus.
   model()->OnKillFocus();
   ASSERT_FALSE(model()->has_focus());
 
   // Restoring the old saved state should not clobber the model's focus state.
-  model()->RestoreState(&state);
+  model()->RestoreState(state);
   EXPECT_FALSE(model()->has_focus());
 }
 
@@ -746,16 +750,99 @@ TEST_F(OmniboxEditModelTest, RestoreInvisibleFocusOnlyForInvisibleState) {
   model()->OnSetFocus(false);
   model()->SetCaretVisibility(false);
   ASSERT_TRUE(model()->has_focus());
-  OmniboxEditModel::State state = model()->GetStateForTabSwitch();
-  ASSERT_EQ(OMNIBOX_FOCUS_INVISIBLE, state.focus_state);
+  scoped_refptr<OmniboxEditModel::State> state =
+      model()->GetStateForTabSwitch();
+  ASSERT_EQ(OMNIBOX_FOCUS_INVISIBLE, state->focus_state);
 
   // Remove focus from the Omnibox and confirm it no longer has focus.
   model()->OnKillFocus();
   ASSERT_FALSE(model()->has_focus());
 
   // Restoring the old saved state should clobber the model's focus state.
-  model()->RestoreState(&state);
+  model()->RestoreState(state);
   EXPECT_TRUE(model()->has_focus());
+}
+
+// Regression test for crbug.com/592737697: observer notifications during
+// `RestoreState()` (e.g. `OnInputInProgress(true)` from `SetUserText()`) may
+// re-entrantly replace or destroy the caller's saved `State`.
+TEST_F(OmniboxEditModelTest, RestoreStateDoesNotUafWhenObserverFreesState) {
+  // Use strings long enough to avoid small-string optimization so freeing
+  // `state` actually frees the backing heap buffers.
+  const std::u16string kUserText =
+      u"https://example.test/long_user_text_exceeding_sso_buffer";
+  const std::u16string kKeyword = u"long_keyword_exceeding_sso_buffer";
+  const std::u16string kPlaceholder = u"long_placeholder_exceeding_sso_buffer";
+
+  auto state = base::MakeRefCounted<OmniboxEditModel::State>(
+      /*user_input_in_progress=*/true, kUserText, kKeyword, kPlaceholder,
+      KeywordState::kKeyword, OmniboxEventProto::TAB, OMNIBOX_FOCUS_VISIBLE,
+      AutocompleteInput());
+
+  bool observer_freed_state = false;
+  EXPECT_CALL(*client(), OnInputInProgress(true)).WillOnce([&]() {
+    state.reset();
+    observer_freed_state = true;
+  });
+
+  model()->RestoreState(state);
+
+  EXPECT_TRUE(observer_freed_state);
+  EXPECT_TRUE(model()->user_input_in_progress());
+  EXPECT_EQ(kUserText, model()->user_text());
+  EXPECT_EQ(kUserText, view()->GetText());
+  EXPECT_EQ(kKeyword, model()->keyword());
+  EXPECT_EQ(kPlaceholder, model()->keyword_placeholder());
+  EXPECT_EQ(KeywordState::kKeyword, model()->keyword_state());
+}
+
+// Verifies that `OmniboxView::SetUserText()` and
+// `OmniboxEditModel::SetUserText()` remain safe if an observer notified by
+// `SetInputInProgress(true)` frees the caller's `text` string.
+TEST_F(OmniboxEditModelTest, SetUserTextDoesNotUafWhenObserverFreesText) {
+  const std::u16string kExpectedText =
+      u"https://example.test/long_user_text_exceeding_sso_buffer";
+  auto text = std::make_unique<std::u16string>(kExpectedText);
+
+  bool observer_freed_text = false;
+  EXPECT_CALL(*client(), OnInputInProgress(true)).WillOnce([&]() {
+    text.reset();
+    observer_freed_text = true;
+  });
+
+  view()->SetUserText(*text, /*update_popup=*/false);
+
+  EXPECT_TRUE(observer_freed_text);
+  EXPECT_TRUE(model()->user_input_in_progress());
+  EXPECT_EQ(kExpectedText, model()->user_text());
+  EXPECT_EQ(kExpectedText, view()->GetText());
+}
+
+// Verifies that `OmniboxView::SetUserText()` does not overwrite the reverted
+// permanent display text with an empty string if an observer notified during
+// `SetUserText()` calls `RevertAll()`.
+TEST_F(OmniboxEditModelTest,
+       SetUserTextPreservesRevertedTextWhenObserverReverts) {
+  const std::u16string kPermanentUrl = u"https://example.test/permanent";
+  location_bar_model()->set_url(GURL(kPermanentUrl));
+  location_bar_model()->set_url_for_display(kPermanentUrl);
+  model()->ResetDisplayTexts();
+  view()->RevertAll();
+  ASSERT_EQ(kPermanentUrl, view()->GetText());
+
+  bool observer_reverted = false;
+  EXPECT_CALL(*client(), OnInputInProgress(false));
+  EXPECT_CALL(*client(), OnInputInProgress(true)).WillOnce([&]() {
+    view()->RevertAll();
+    observer_reverted = true;
+  });
+
+  view()->SetUserText(u"user input", /*update_popup=*/false);
+
+  EXPECT_TRUE(observer_reverted);
+  EXPECT_FALSE(model()->user_input_in_progress());
+  EXPECT_TRUE(model()->user_text().empty());
+  EXPECT_EQ(kPermanentUrl, view()->GetText());
 }
 
 // Tests ConsumeCtrlKey() consumes ctrl key when down, but does not affect ctrl
@@ -847,9 +934,10 @@ TEST_F(OmniboxEditModelTest, CtrlEnterNavigatesToDesiredTLD) {
 
   model()->OnControlKeyChanged(true);
   model()->OpenCurrentSelection();
-  OmniboxEditModel::State state = model()->GetStateForTabSwitch();
+  scoped_refptr<OmniboxEditModel::State> state =
+      model()->GetStateForTabSwitch();
   EXPECT_EQ(GURL("http://www.foo.com/"),
-            state.autocomplete_input.canonicalized_url());
+            state->autocomplete_input.canonicalized_url());
 }
 
 TEST_F(OmniboxEditModelTest, CtrlEnterNavigatesToDesiredTLDTemporaryText) {
@@ -863,9 +951,10 @@ TEST_F(OmniboxEditModelTest, CtrlEnterNavigatesToDesiredTLDTemporaryText) {
 
   model()->OnControlKeyChanged(true);
   model()->OpenCurrentSelection();
-  OmniboxEditModel::State state = model()->GetStateForTabSwitch();
+  scoped_refptr<OmniboxEditModel::State> state =
+      model()->GetStateForTabSwitch();
   EXPECT_EQ(GURL("http://www.foobar.com/"),
-            state.autocomplete_input.canonicalized_url());
+            state->autocomplete_input.canonicalized_url());
 }
 
 TEST_F(OmniboxEditModelTest,
@@ -878,9 +967,10 @@ TEST_F(OmniboxEditModelTest,
 
   model()->OnControlKeyChanged(true);
   model()->OpenCurrentSelection();
-  OmniboxEditModel::State state = model()->GetStateForTabSwitch();
+  scoped_refptr<OmniboxEditModel::State> state =
+      model()->GetStateForTabSwitch();
   EXPECT_EQ(GURL("https://www.example.com/"),
-            state.autocomplete_input.canonicalized_url());
+            state->autocomplete_input.canonicalized_url());
 }
 
 TEST_F(OmniboxEditModelTest, CtrlEnterSelectionNavigatesToDesiredTLDNoMatch) {
@@ -1871,6 +1961,86 @@ TEST_F(OmniboxEditModelPopupTest, AcceptAdditionalText) {
   model()->OpenCurrentSelection();
 }
 
+// Verifies that after `SetUserTextKeepingMatches()`, arrowing to another match
+// and reverting (e.g. via Escape) does not reapply the cached default match's
+// stale `inline_autocompletion` or `additional_text` to the new user text,
+// without mutating the cached `AutocompleteResult`.
+TEST_F(OmniboxEditModelPopupTest,
+       SetUserTextKeepingMatchesSuppressesDefaultMatchAutocompletion) {
+  model()->OnSetFocus(false);
+  view_->SetUserText(u"123");
+  model()->StartAutocomplete(false);
+  controller()->autocomplete_controller()->Stop(
+      AutocompleteStopReason::kInteraction);
+
+  AutocompleteMatch match(
+      controller()->autocomplete_controller()->search_provider(), 1000, false,
+      omnibox::AutocompleteMatchType::kHistoryUrl);
+  match.destination_url = GURL("https://abc.com/123");
+  match.fill_into_edit = u"abc.com/123";
+  match.inline_autocompletion = u" title";
+  match.additional_text = u"abc.com/123";
+  match.allowed_to_be_default_match = true;
+  AutocompleteMatch other_match(
+      controller()->autocomplete_controller()->search_provider(), 900, false,
+      omnibox::AutocompleteMatchType::kHistoryUrl);
+  other_match.destination_url = GURL("https://123.com/");
+  other_match.fill_into_edit = u"123.com";
+  AutocompleteResult* result = &AutocompleteControllerPublishedResult();
+  result->Reset();
+  result->AppendMatches({match, other_match});
+  model()->OnPopupResultChanged();
+  model()->OnPopupDataChanged(std::u16string(), /*is_temporary_text=*/false,
+                              match.inline_autocompletion, std::u16string(),
+                              std::u16string(), KeywordState::kNone,
+                              match.additional_text, match);
+
+  model()->SetUserTextKeepingMatches(u"abc.com/123");
+  view_->SetWindowTextAndCaretPos(u"abc.com/123", 11, /*update_popup=*/false,
+                                  /*notify_text_changed=*/false);
+  EXPECT_EQ(u" title", result->match_at(0)->inline_autocompletion);
+  EXPECT_EQ(u"abc.com/123", result->match_at(0)->additional_text);
+  EXPECT_FALSE(model()->AcceptAdditionalText());
+
+  // Arrow down to match 1, then Escape back to match 0.
+  model()->SetPopupSelection(Selection(1));
+  ASSERT_TRUE(model()->has_temporary_text());
+  model()->RevertTemporaryTextAndPopup();
+  EXPECT_FALSE(model()->has_temporary_text());
+  EXPECT_EQ(Selection(0), model()->GetPopupSelection());
+  EXPECT_EQ(u"abc.com/123", view_->GetText());
+  EXPECT_TRUE(view_->inline_autocompletion().empty());
+  EXPECT_EQ(u"abc.com/123", model()->GetStateForTabSwitch()->user_text);
+
+  // Blurring (which accepts any active inline autocompletion) keeps just the
+  // accepted text.
+  model()->AcceptInlineAutocompletionAsUserText();
+  EXPECT_EQ(u"abc.com/123", model()->user_text());
+
+  // Result updates without a new query (e.g. deleting a suggestion, even the
+  // default match) keep autocompletion suppressed.
+  model()->OnPopupResultChanged();
+  model()->SetPopupSelection(Selection(1));
+  model()->RevertTemporaryTextAndPopup();
+  EXPECT_EQ(u"abc.com/123", view_->GetText());
+  EXPECT_TRUE(view_->inline_autocompletion().empty());
+  model()->OnCurrentMatchChanged();
+  EXPECT_EQ(u"abc.com/123", view_->GetText());
+  EXPECT_TRUE(view_->inline_autocompletion().empty());
+
+  // Starting a new query resets suppression so reverting to match 0 reapplies
+  // the new query's inline autocompletion.
+  model()->StartAutocomplete(false);
+  controller()->autocomplete_controller()->Stop(
+      AutocompleteStopReason::kInteraction);
+  result->Reset();
+  result->AppendMatches({match, other_match});
+  model()->OnPopupResultChanged();
+  model()->SetPopupSelection(Selection(1));
+  model()->RevertTemporaryTextAndPopup();
+  EXPECT_EQ(u" title", view_->inline_autocompletion());
+}
+
 // Makes sure focus resets to the default match when results changes.
 TEST_F(OmniboxEditModelPopupTest, ResetFocusOnResultChange) {
   ACMatches matches;
@@ -2298,7 +2468,8 @@ TEST_F(OmniboxEditModelPopupTest, GetIconForExtensionWithNoImageURL) {
   data.SetURL("https://extension.com");
   TemplateURL* turl = controller()->client()->GetTemplateURLService()->Add(
       std::make_unique<TemplateURL>(data, TemplateURL::OMNIBOX_API_EXTENSION,
-                                    "extension_id", base::Time::Now(), false));
+                                    "extension_id", base::Time::Now(), false,
+                                    /*is_agent_extension=*/false));
   ASSERT_TRUE(turl);
 
   EXPECT_CALL(*client(), GetExtensionIcon(_)).WillOnce(Return(expected_image));
@@ -2329,7 +2500,8 @@ TEST_F(OmniboxEditModelPopupTest, GetIconForExtensionWithImageURL) {
   data.SetURL("https://extension.com");
   TemplateURL* turl = controller()->client()->GetTemplateURLService()->Add(
       std::make_unique<TemplateURL>(data, TemplateURL::OMNIBOX_API_EXTENSION,
-                                    "extension_id", base::Time::Now(), false));
+                                    "extension_id", base::Time::Now(), false,
+                                    /*is_agent_extension=*/false));
   ASSERT_TRUE(turl);
 
   EXPECT_CALL(*client(), GetExtensionIcon(_)).Times(0);
@@ -3266,4 +3438,108 @@ TEST_F(OmniboxEditModelTest, OpenMatchWithActionPreservesPopupState) {
 
   EXPECT_EQ(controller()->popup_state_manager()->popup_state(),
             OmniboxPopupState::kAim);
+}
+
+TEST_F(OmniboxEditModelPopupTest, OnSpacePressed_FeaturedAgentExtension) {
+  base::test::ScopedFeatureList features(
+      omnibox::kFeaturedAgentExtensionSearch);
+  auto* provider_client = static_cast<FakeAutocompleteProviderClient*>(
+      controller()->autocomplete_controller()->autocomplete_provider_client());
+  provider_client->set_enabled_agent_extensions({"ext_plain", "ext_at"});
+  auto register_extensions = [](TemplateURLService* turl_service) {
+    turl_service->Load();
+    const base::Time install_time = base::Time::FromSecondsSinceUnixEpoch(100);
+    turl_service->RegisterExtensionControlledTURL(
+        "ext_plain", "My Agent", "myagent",
+        "chrome-extension://ext_plain/?q={searchTerms}", install_time,
+        /*unscoped_mode_allowed=*/false);
+    turl_service->RegisterExtensionControlledTURL(
+        "ext_at", "At Agent", "@atagent",
+        "chrome-extension://ext_at/?q={searchTerms}", install_time,
+        /*unscoped_mode_allowed=*/false);
+  };
+  // `TestOmniboxClient` and `FakeAutocompleteProviderClient` hold distinct
+  // `TemplateURLService` instances in this fixture.
+  register_extensions(client()->GetTemplateURLService());
+  register_extensions(provider_client->GetTemplateURLService());
+
+  auto type_and_start = [&](const std::u16string& text) {
+    view_->SetWindowTextAndCaretPos(text, text.length(), /*update_popup=*/false,
+                                    /*notify_text_changed=*/false);
+    model()->SetUserText(text);
+    model()->StartAutocomplete(/*prevent_inline_autocomplete=*/false);
+  };
+
+  // Partial prefix should not trigger keyword mode on Space.
+  type_and_start(u"@my");
+  EXPECT_FALSE(model()->OnSpacePressed());
+  EXPECT_FALSE(model()->is_keyword_selected());
+
+  // Exact '@'-scoped plain keyword (case-insensitive) enters keyword mode for
+  // the underlying extension keyword on Space, and ClearKeyword() restores
+  // the '@' prefix (both State 3 Space and State 4 Tab).
+  type_and_start(u"@MYAGENT");
+  EXPECT_TRUE(model()->OnSpacePressed());
+  EXPECT_TRUE(model()->is_keyword_selected());
+  EXPECT_EQ(model()->keyword(), u"myagent");
+  model()->ClearKeyword();
+  EXPECT_FALSE(model()->is_keyword_selected());
+  EXPECT_EQ(view_->GetText(), u"@myagent ");
+
+  auto find_featured_line = [&](const std::u16string& fill) {
+    const AutocompleteResult& result =
+        controller()->autocomplete_controller()->result();
+    for (size_t i = 0; i < result.size(); ++i) {
+      if (AutocompleteMatch::IsFeaturedSearchType(result.match_at(i).type) &&
+          result.match_at(i).fill_into_edit == fill) {
+        return i;
+      }
+    }
+    return OmniboxPopupSelection::kNoMatch;
+  };
+
+  type_and_start(u"@myagent");
+  const size_t myagent_line = find_featured_line(u"@myagent");
+  ASSERT_NE(myagent_line, OmniboxPopupSelection::kNoMatch);
+  model()->OpenSelection(OmniboxPopupSelection(myagent_line));
+  EXPECT_TRUE(model()->is_keyword_selected());
+  EXPECT_EQ(model()->keyword(), u"myagent");
+  model()->ClearKeyword();
+  EXPECT_FALSE(model()->is_keyword_selected());
+  EXPECT_EQ(view_->GetText(), u"@myagent");
+
+  // Exact '@'-prefixed keyword enters keyword mode when enabled, and rejects
+  // activation if agent eligibility is revoked or extension is unloaded before
+  // Space or OpenSelection.
+  type_and_start(u"@atagent");
+  EXPECT_TRUE(model()->OnSpacePressed());
+  EXPECT_TRUE(model()->is_keyword_selected());
+  EXPECT_EQ(model()->keyword(), u"@atagent");
+  model()->ClearKeyword();
+  EXPECT_EQ(view_->GetText(), u"@atagent ");
+
+  type_and_start(u"@atagent");
+  provider_client->set_enabled_agent_extensions({});
+  EXPECT_FALSE(model()->OnSpacePressed());
+  EXPECT_FALSE(model()->is_keyword_selected());
+
+  // OpenSelection() on a stale featured agent extension row must not enter
+  // keyword mode or leave popup_selection_ in kKeywordMode after revocation.
+  const size_t atagent_line = find_featured_line(u"@atagent");
+  ASSERT_NE(atagent_line, OmniboxPopupSelection::kNoMatch);
+  model()->OpenSelection(OmniboxPopupSelection(atagent_line));
+  EXPECT_FALSE(model()->is_keyword_selected());
+  EXPECT_NE(model()->GetPopupSelection().state,
+            OmniboxPopupSelection::LineState::kKeywordMode);
+
+  // Unloading the extension completely before OpenSelection() must also bail
+  // cleanly without crashing on DCHECK(!keyword_.empty()).
+  client()->GetTemplateURLService()->RemoveExtensionControlledTURL(
+      "ext_at", TemplateURL::OMNIBOX_API_EXTENSION);
+  provider_client->GetTemplateURLService()->RemoveExtensionControlledTURL(
+      "ext_at", TemplateURL::OMNIBOX_API_EXTENSION);
+  model()->OpenSelection(OmniboxPopupSelection(atagent_line));
+  EXPECT_FALSE(model()->is_keyword_selected());
+  EXPECT_NE(model()->GetPopupSelection().state,
+            OmniboxPopupSelection::LineState::kKeywordMode);
 }

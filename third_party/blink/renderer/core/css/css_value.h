@@ -60,8 +60,8 @@ class CORE_EXPORT CSSValue : public GarbageCollected<CSSValue> {
     return class_type_ == kScopedKeywordClass;
   }
   bool IsValuePair() const {
-    return class_type_ >= kValuePairClass &&
-           class_type_ <= kParamValuePairClass;
+    return class_type_ == kValuePairClass ||
+           class_type_ == kLightDarkValuePairClass;
   }
   bool IsBaseValuePair() const { return class_type_ == kValuePairClass; }
   bool IsValueList() const { return class_type_ >= kValueListClass; }
@@ -101,6 +101,13 @@ class CORE_EXPORT CSSValue : public GarbageCollected<CSSValue> {
   bool IsColorMixValue() const { return class_type_ == kColorMixClass; }
   bool IsContrastColorValue() const {
     return class_type_ == kContrastColorClass;
+  }
+  // Color functions retained as expressions rather than concrete CSSColor
+  // values.
+  bool IsColorFunctionValue() const {
+    return IsLightDarkValuePair() || IsAlphaColorValue() || IsColorMixValue() ||
+           IsRelativeColorValue() || IsContrastColorValue() ||
+           IsUnresolvedColorValue();
   }
   bool IsCounterValue() const { return class_type_ == kCounterClass; }
   bool IsCounterContentValue() const {
@@ -152,7 +159,7 @@ class CORE_EXPORT CSSValue : public GarbageCollected<CSSValue> {
   bool IsLayoutFunctionValue() const {
     return class_type_ == kLayoutFunctionClass;
   }
-  bool IsParamValuePair() const { return class_type_ == kParamValuePairClass; }
+  bool IsParamValue() const { return class_type_ == kParamClass; }
   bool IsLinearGradientValue() const {
     return class_type_ == kLinearGradientClass;
   }
@@ -314,12 +321,9 @@ class CORE_EXPORT CSSValue : public GarbageCollected<CSSValue> {
     kURIClass,
     kURLPatternClass,
 
-    // Value pair classes. These must remain contiguous (and
-    // kParamValuePairClass must stay at the end of the run), as
-    // IsValuePair() tests them with a range check.
+    // Value pair classes.
     kValuePairClass,
     kLightDarkValuePairClass,
-    kParamValuePairClass,
 
     kScrollClass,
     kViewClass,
@@ -381,6 +385,7 @@ class CORE_EXPORT CSSValue : public GarbageCollected<CSSValue> {
     kUnicodeRangeClass,
     kGridTemplateAreasClass,
     kPaletteMixClass,
+    kParamClass,
     kRayClass,
     kUnparsedDeclarationClass,
     kPendingSubstitutionValueClass,

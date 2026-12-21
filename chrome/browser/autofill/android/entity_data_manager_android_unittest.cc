@@ -9,7 +9,6 @@
 #include <optional>
 #include <utility>
 
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
@@ -52,6 +51,7 @@
 #include "components/wallet/core/common/wallet_features.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 namespace autofill {
 
@@ -83,8 +83,6 @@ class EntityDataManagerAndroidTest : public testing::Test {
     prefs::RegisterProfilePrefs(prefs_.registry());
     personal_context::prefs::RegisterProfilePrefs(prefs_.registry());
     prefs_.registry()->RegisterIntegerPref(
-        optimization_guide::prefs::kFindAndFillWithGeminiSettings, 0);
-    prefs_.registry()->RegisterIntegerPref(
         optimization_guide::prefs::
             kAutofillPredictionImprovementsEnterprisePolicyAllowed,
         std::to_underlying(optimization_guide::EnterprisePolicyValue::kAllow),
@@ -97,13 +95,12 @@ class EntityDataManagerAndroidTest : public testing::Test {
         /*strike_database=*/nullptr, GeoIpCountryCode("US"));
 
     entity_data_manager_android_ = new EntityDataManagerAndroid(
-        base::android::AttachCurrentThread(),
+        jni_zero::AttachCurrentThread(),
         /*obj=*/nullptr,
         /*google_groups_manager=*/nullptr, &prefs_,
         identity_test_env_.identity_manager(), &sync_service_,
         &account_setting_service_, &consent_auditor_,
         /*personal_context_eligibility_service=*/nullptr,
-        /*subscription_eligibility_service=*/nullptr,
         /*is_off_the_record=*/false, &mock_wallet_pass_access_manager_,
         entity_data_manager_.get());
   }
@@ -141,7 +138,7 @@ class EntityDataManagerAndroidTest : public testing::Test {
   std::unique_ptr<EntityDataManager> entity_data_manager_;
   NiceMock<MockWalletPassAccessManager> mock_wallet_pass_access_manager_;
   raw_ptr<EntityDataManagerAndroid> entity_data_manager_android_;
-  raw_ptr<JNIEnv> env_ = base::android::AttachCurrentThread();
+  raw_ptr<JNIEnv> env_ = jni_zero::AttachCurrentThread();
 };
 
 // Test that when saving a public pass, Google Wallet servers are not called.
@@ -189,7 +186,7 @@ TEST_F(EntityDataManagerAndroidTest,
                                        /*is_eligible_for_wallet_storage=*/true,
                                        /*requires_reauth_to_see=*/false);
   entity_data_manager_android_->AddOrUpdateEntityInstance(
-      env(), jni_zero::ToJniType(env(), entity_android),
+      env(), jni_zero::ToJniType<JEntityInstance>(entity_android),
       /*description_string_ids=*/{}, /*accept_button_string_id=*/0,
       base::android::ToJavaByteArray(env(), raw_token), base::DoNothing());
   webdata_helper_.WaitUntilIdle();
@@ -406,7 +403,7 @@ TEST_F(EntityDataManagerAndroidTest,
 
   // Set policy to kDisable (2).
   prefs_.SetInteger(
-      optimization_guide::prefs::kFindAndFillWithGeminiSettings,
+      personal_context::prefs::kFindAndFillWithGeminiSettings,
       std::to_underlying(optimization_guide::EnterprisePolicyValue::kDisable));
 
   // Verify that setting is reported as disabled by policy and
@@ -534,7 +531,7 @@ TEST_F(EntityDataManagerAndroidTest,
               env(), static_cast<int>(EntityTypeName::kVehicle));
   ASSERT_EQ(response, expected_response);
   // Verify that `ToJniType` converts raw binary bytes to a Java byte array.
-  EXPECT_TRUE(jni_zero::ToJniType(env(), *response));
+  EXPECT_TRUE(jni_zero::ToJniType<JDetailsForUpsertPass>(*response));
 
   // Invalid entity type returns `std::nullopt` without calling the manager.
   EXPECT_CALL(mock_wallet_pass_access_manager(),

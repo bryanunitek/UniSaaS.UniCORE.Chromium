@@ -61,6 +61,7 @@ source_set("infobars") {
   }
 
   if (!is_android) {
+    public_deps += [ "//chrome/browser/profiles:profile" ]
     deps += [
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/webui:webui_util",
@@ -188,6 +189,11 @@ if (!is_android) {
         "//chrome/browser/ui/startup/default_browser_prompt",
         "//chrome/browser/ui/views/session_restore_infobar",
       ]
+    }
+
+    if (is_mac) {
+      # infobars_browsertest.cc includes keystone_infobar_delegate.h.
+      deps += [ "//chrome/browser/ui/cocoa" ]
     }
 
     if (toolkit_views) {

@@ -5,8 +5,8 @@
 #include "chrome/browser/android/tab_state_storage_service_factory.h"
 
 #include <memory>
+#include <optional>
 
-#include "base/android/scoped_java_ref.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "chrome/browser/profiles/profile.h"
@@ -17,6 +17,7 @@
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/android/restore_entity_tracker_android.h"
@@ -26,6 +27,15 @@
 namespace tabs {
 
 namespace {
+
+#if BUILDFLAG(IS_ANDROID)
+// Current persistent store migration manager version. Must be kept in sync
+// with PersistentStoreMigrationManagerImpl#MANAGER_VERSION; a mismatch razes
+// TabDB during schema initialization.
+// LINT.IfChange(PersistentStoreManagerVersion)
+constexpr int kPersistentStoreManagerVersion = 5;
+// LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/app/tabmodel/PersistentStoreMigrationManagerImpl.java:PersistentStoreManagerVersion)
+#endif  // BUILDFLAG(IS_ANDROID)
 
 RestoreEntityTrackerFactory GetRestoreEntityTrackerFactory() {
 #if BUILDFLAG(IS_ANDROID)
@@ -47,7 +57,7 @@ RestoreEntityTrackerFactory GetRestoreEntityTrackerFactory() {
 
 }  // namespace
 
-static base::android::ScopedJavaLocalRef<jobject>
+static jni_zero::ScopedJavaLocalRef<jobject>
 JNI_TabStateStorageServiceFactory_GetForProfile(JNIEnv* env, Profile* profile) {
   CHECK(profile);
   TabStateStorageService* service =
@@ -91,12 +101,14 @@ TabStateStorageServiceFactory::BuildServiceInstanceForBrowserContext(
   Profile* profile = static_cast<Profile*>(context);
   std::unique_ptr<TabStoragePackager> packager;
   bool support_off_the_record_data = true;
+  std::optional<int> expected_client_version;
 #if BUILDFLAG(IS_ANDROID)
   packager = std::make_unique<TabStoragePackagerAndroid>(profile);
+  expected_client_version = kPersistentStoreManagerVersion;
 #endif
   return std::make_unique<TabStateStorageService>(
       profile->GetPath(), support_off_the_record_data, std::move(packager),
-      GetRestoreEntityTrackerFactory());
+      GetRestoreEntityTrackerFactory(), expected_client_version);
 }
 
 }  // namespace tabs

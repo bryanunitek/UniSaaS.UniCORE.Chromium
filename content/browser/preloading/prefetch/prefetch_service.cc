@@ -125,6 +125,7 @@ bool ShouldConsiderDecoyRequestForStatus(PreloadingEligibility eligibility) {
     case PreloadingEligibility::kSameSiteCrossOriginPrefetchRequiredProxy:
     case PreloadingEligibility::kSchemeIsNotHttps:
     case PreloadingEligibility::kCrossOrigin:
+    case PreloadingEligibility::kBlockedByConnectionAllowlist:
       // These statuses don't relate to any user state, so don't send a decoy
       // request.
       return false;
@@ -249,7 +250,6 @@ bool IsReferrerPolicySufficientlyStrict(
 }
 
 bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
-                                    const GURL& url,
                                     bool is_redirect) {
   // The connection allowlist base feature is the kill switch for the feature.
   // It is checked first. Then connection allowlist also requires origin trial
@@ -287,12 +287,17 @@ bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
   std::optional<base::UnguessableToken> reporting_source =
       rfh->GetReportingSource();
 
+  // Always use the initial URL, even for redirects: a redirect is decided only
+  // by the `redirects` directive, and a violation report must not expose the
+  // redirect target URL (which can contain cross-origin path and query).
+  const GURL& initial_url = request.key().url();
+
   // Perform functional checks only after confirming the feature is active for
   // this initiator.
-  if (is_redirect && !IsRedirectAllowedByConnectionAllowlist(
-                         policies, url, network_context,
-                         network_anonymization_key, reporting_source)) {
-    return false;
+  if (is_redirect) {
+    return IsRedirectAllowedByConnectionAllowlist(
+        policies, initial_url, network_context, network_anonymization_key,
+        reporting_source);
   }
 
   // The feature currently does not impact fenced frames.
@@ -303,7 +308,7 @@ bool IsAllowedByConnectionAllowlist(const PrefetchRequest& request,
   }
 
   return ConnectionAllowlistAllowsUrlAndReportIfNeeded(
-      policies, url, network_context, network_anonymization_key,
+      policies, initial_url, network_context, network_anonymization_key,
       reporting_source);
 }
 
@@ -748,6 +753,15 @@ struct PrefetchService::CheckEligibilityParams final {
   // request.
   bool is_redirect;
 
+  // Whether this is eligibility check for the first redirect. The
+  // Connection-Allowlist redirect check is done only for the first redirect,
+  // as in `NavigationRequest` and `network::cors::CorsURLLoader`: once the
+  // first redirect is allowed, subsequent redirects are allowed as well, and
+  // checking again would only duplicate reports.
+  // TODO(crbug.com/568991236): Migrate this first-redirect check to Connection
+  // Allowlist side.
+  bool is_first_redirect = false;
+
   // TODO(crbug.com/432783906): Add a `CHECK()` to ensure `callback` is always
   // called. However, there are some cases where `callback` is not called (e.g.
   // when `PrefetchService` is destroyed during eligibility check, which a valid
@@ -895,8 +909,8 @@ PrefetchService::CheckEligibilityOfPrefetch(CheckEligibilityParams params) {
   // checks provide a PrefetchStatus related to the check.
 
   // Prefetch to an URL not allowed by connection allowlist is not eligible.
-  if (!IsAllowedByConnectionAllowlist(params.request(), params.url,
-                                      params.is_redirect)) {
+  if ((!params.is_redirect || params.is_first_redirect) &&
+      !IsAllowedByConnectionAllowlist(params.request(), params.is_redirect)) {
     return std::move(params).Finish(
         PreloadingEligibility::kBlockedByConnectionAllowlist);
   }
@@ -1343,13 +1357,22 @@ void PrefetchService::OnGotEligibilityForRedirect(
                            ? PrefetchRedirectResult::kSuccessRedirectFollowed
                            : PrefetchRedirectResult::kFailedIneligible);
 
-  // If the redirect is ineligible, the prefetch may change into a decoy.
-  const bool is_decoy =
-      params.IsProxyRequired() &&
-      ShouldConsiderDecoyRequestForStatus(eligibility) &&
-      PrefetchServiceSendDecoyRequestForIneligblePrefetch(
-          delegate_ ? delegate_->DisableDecoysBasedOnUserSettings() : false);
-  prefetch_container->SetIsDecoy(prefetch_container->IsDecoy() || is_decoy);
+  // If the redirect is ineligible because of user state, the prefetch may
+  // change into a decoy, or continue as a decoy if an earlier hop already made
+  // it a decoy. A decoy exists only to hide user state, so an ineligibility
+  // that does not relate to user state (e.g. `kBlockedByConnectionAllowlist`)
+  // stops the prefetch even if it is already a decoy.
+  const bool can_continue_as_decoy =
+      (prefetch_container->IsDecoy() &&
+       (!base::FeatureList::IsEnabled(
+            features::kPrefetchStopDecoyOnNonUserStateIneligibleRedirect) ||
+        ShouldConsiderDecoyRequestForStatus(eligibility))) ||
+      (ShouldConsiderDecoyRequestForStatus(eligibility) &&
+       params.IsProxyRequired() &&
+       PrefetchServiceSendDecoyRequestForIneligblePrefetch(
+           delegate_ ? delegate_->DisableDecoysBasedOnUserSettings() : false));
+  prefetch_container->SetIsDecoy(prefetch_container->IsDecoy() ||
+                                 can_continue_as_decoy);
 
   // Inform the prefetch container of the result of the eligibility check
   prefetch_container->OnEligibilityCheckComplete(eligibility);
@@ -1357,9 +1380,9 @@ void PrefetchService::OnGotEligibilityForRedirect(
   auto streaming_url_loader = prefetch_container->GetStreamingURLLoader();
   CHECK(streaming_url_loader);
 
-  // If the redirect is not eligible and the prefetch is not a decoy, then stop
-  // the prefetch.
-  if (!eligible && !prefetch_container->IsDecoy()) {
+  // If the redirect is not eligible and the prefetch cannot continue as a
+  // decoy, then stop the prefetch.
+  if (!eligible && !can_continue_as_decoy) {
     CHECK(scheduler_->IsInActiveSet(*prefetch_container));
 
     // Remove first as it requires that `PrefetchContainer` is available.
@@ -1884,6 +1907,10 @@ void PrefetchService::OnPrefetchRedirect(
       {.prefetch_container_internal = prefetch_container,
        .url = redirect_info.new_url,
        .is_redirect = true,
+       // Because `AddRedirectHop()` is already called,
+       // `GetRedirectChainSize()` is 2 for the initial redirect (the initial
+       // URL and a redirected URL).
+       .is_first_redirect = prefetch_container->GetRedirectChainSize() == 2u,
        .callback = base::BindOnce(&PrefetchService::OnGotEligibilityForRedirect,
                                   weak_method_factory_.GetWeakPtr(),
                                   redirect_info, std::move(redirect_head))});

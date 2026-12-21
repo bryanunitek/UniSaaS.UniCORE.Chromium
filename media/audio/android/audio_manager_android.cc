@@ -11,10 +11,8 @@
 
 #include "base/android/android_info.h"
 #include "base/android/device_info.h"
-#include "base/android/jni_android.h"
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
-#include "base/android/scoped_java_ref.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/containers/flat_map.h"
@@ -49,6 +47,7 @@
 #include "media/base/localized_strings.h"
 #include "media/base/media_switches.h"
 #include "media/media_buildflags.h"
+#include "third_party/jni_zero/jni_zero.h"
 
 #if BUILDFLAG(ENABLE_PASSTHROUGH_AUDIO_CODECS)
 #include "media/audio/android/audio_track_output_stream.h"
@@ -62,11 +61,10 @@
 // Must come after all headers that specialize FromJniType() / ToJniType().
 #include "media/base/android/media_jni_headers/AudioManagerAndroid_jni.h"
 
-using base::android::AttachCurrentThread;
 using base::android::ConvertJavaStringToUTF8;
 using base::android::ConvertUTF8ToJavaString;
-using base::android::JavaRef;
-using base::android::ScopedJavaLocalRef;
+using jni_zero::AttachCurrentThread;
+using jni_zero::ScopedJavaLocalRef;
 using media::android::AudioDevice;
 using media::android::AudioDeviceId;
 using media::android::AudioDeviceType;
@@ -262,7 +260,7 @@ class JniDelegateImpl : public AudioManagerAndroid::JniDelegate {
 
  private:
   const raw_ref<AudioManagerAndroid> audio_manager_;
-  base::android::ScopedJavaGlobalRef<jobject> j_audio_manager_;
+  jni_zero::ScopedJavaGlobalRef<jobject> j_audio_manager_;
 };
 
 void AddDefaultDevice(AudioDeviceNames* device_names) {
@@ -371,6 +369,16 @@ bool UseAAudioInput() {
   }
 
   return true;
+}
+
+void RecordUsesOpenSLESInput(bool uses_opensles) {
+  base::UmaHistogramBoolean("Media.Audio.Android.UsesOpenSLES.Input",
+                            uses_opensles);
+}
+
+void RecordUsesOpenSLESOutput(bool uses_opensles) {
+  base::UmaHistogramBoolean("Media.Audio.Android.UsesOpenSLES.Output",
+                            uses_opensles);
 }
 
 // `kAAudioPerStreamDeviceSelection` is only enabled on Desktop devices for now.
@@ -831,6 +839,7 @@ AudioOutputStream* AudioManagerAndroid::MakeLinearOutputStream(
   DCHECK(GetTaskRunner()->BelongsToCurrentThread());
 
   if (UseAAudioOutput()) {
+    RecordUsesOpenSLESOutput(false);
     return new AAudioOutputStream(
         this, params, AudioDevice::Default(), AAUDIO_USAGE_MEDIA,
         base::BindRepeating(&AudioManager::TraceAmplitudePeak,
@@ -839,6 +848,7 @@ AudioOutputStream* AudioManagerAndroid::MakeLinearOutputStream(
   }
 
 #if BUILDFLAG(USE_OPENSLES)
+  RecordUsesOpenSLESOutput(true);
   return new OpenSLESOutputStream(this, params, SL_ANDROID_STREAM_MEDIA);
 #else
   return nullptr;
@@ -873,6 +883,7 @@ AudioOutputStream* AudioManagerAndroid::MakeLowLatencyOutputStream(
     auto peak_detected_cb = base::BindRepeating(
         &AudioManager::TraceAmplitudePeak, base::Unretained(this),
         /*trace_start=*/false);
+    RecordUsesOpenSLESOutput(false);
     if (device->GetAssociatedScoDevice().has_value()) {
       // Use a specialized stream implementation to handle "combined" A2DP/SCO
       // devices.
@@ -895,6 +906,7 @@ AudioOutputStream* AudioManagerAndroid::MakeLowLatencyOutputStream(
                                   ? SL_ANDROID_STREAM_VOICE
                                   : SL_ANDROID_STREAM_MEDIA;
 
+  RecordUsesOpenSLESOutput(true);
   return new OpenSLESOutputStream(this, params, stream_type);
 #else
   return nullptr;
@@ -923,11 +935,13 @@ std::unique_ptr<AudioInputStream> AudioManagerAndroid::MakeLinearInputStream(
     if (!device.has_value()) {
       return nullptr;
     }
+    RecordUsesOpenSLESInput(false);
     return std::make_unique<AAudioInputStream>(this, params,
                                                std::move(device).value());
   }
 
 #if BUILDFLAG(USE_OPENSLES)
+  RecordUsesOpenSLESInput(true);
   return std::make_unique<OpenSLESInputStream>(this, params);
 #else
   return nullptr;
@@ -963,6 +977,7 @@ AudioManagerAndroid::MakeLowLatencyInputStream(
     if (!device.has_value()) {
       return nullptr;
     }
+    RecordUsesOpenSLESInput(false);
     return std::make_unique<AAudioInputStream>(this, params,
                                                std::move(device).value());
   }
@@ -970,6 +985,7 @@ AudioManagerAndroid::MakeLowLatencyInputStream(
   // Create a new audio input stream and enable or disable all audio effects
   // given |params.effects()|.
 #if BUILDFLAG(USE_OPENSLES)
+  RecordUsesOpenSLESInput(true);
   return std::make_unique<OpenSLESInputStream>(this, params);
 #else
   return nullptr;

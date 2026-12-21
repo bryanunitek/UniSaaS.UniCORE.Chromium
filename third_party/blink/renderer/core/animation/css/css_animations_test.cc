@@ -8,13 +8,19 @@
 #include <string>
 #include <vector>
 
+#include "base/check.h"
+#include "base/check_deref.h"
+#include "base/check_op.h"
 #include "base/test/gtest_util.h"
 #include "cc/animation/animation.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/web/web_css_origin.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_timeline_range_offset.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_cssnumericvalue_double.h"
 #include "third_party/blink/renderer/core/animation/animation.h"
 #include "third_party/blink/renderer/core/animation/animation_test_helpers.h"
+#include "third_party/blink/renderer/core/animation/css/compositor_keyframe_filter_operations.h"
+#include "third_party/blink/renderer/core/animation/css/compositor_keyframe_transform.h"
 #include "third_party/blink/renderer/core/animation/css/css_animation.h"
 #include "third_party/blink/renderer/core/animation/css/css_animation_update.h"
 #include "third_party/blink/renderer/core/animation/deferred_timeline.h"
@@ -25,14 +31,19 @@
 #include "third_party/blink/renderer/core/animation/pending_animations.h"
 #include "third_party/blink/renderer/core/animation/property_handle.h"
 #include "third_party/blink/renderer/core/animation/timeline_trigger.h"
+#include "third_party/blink/renderer/core/css/css_keyframes_rule.h"
 #include "third_party/blink/renderer/core/css/css_numeric_literal_value.h"
 #include "third_party/blink/renderer/core/css/css_property_equality.h"
+#include "third_party/blink/renderer/core/css/css_style_sheet.h"
 #include "third_party/blink/renderer/core/css/cssom/css_numeric_value.h"
+#include "third_party/blink/renderer/core/css/parser/css_parser_context.h"
 #include "third_party/blink/renderer/core/css/post_style_update_scope.h"
 #include "third_party/blink/renderer/core/css/properties/computed_style_utils.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
+#include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/css/style_recalc_context.h"
+#include "third_party/blink/renderer/core/css/style_sheet_contents.h"
 #include "third_party/blink/renderer/core/dom/dom_token_list.h"
 #include "third_party/blink/renderer/core/dom/node_traversal.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
@@ -40,13 +51,18 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/html/html_div_element.h"
 #include "third_party/blink/renderer/core/html/html_slot_element.h"
+#include "third_party/blink/renderer/core/html/html_style_element.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/layout_object_inlines.h"
 #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
 #include "third_party/blink/renderer/core/page/page_animator.h"
+#include "third_party/blink/renderer/core/style/shape_clip_path_operation.h"
+#include "third_party/blink/renderer/core/style/shape_offset_path_operation.h"
 #include "third_party/blink/renderer/core/style/style_animated_sources.h"
 #include "third_party/blink/renderer/core/style/style_highlight_data.h"
+#include "third_party/blink/renderer/core/style/style_ray.h"
+#include "third_party/blink/renderer/core/style/style_trigger_attachment.h"
 #include "third_party/blink/renderer/core/testing/color_scheme_helper.h"
 #include "third_party/blink/renderer/core/testing/core_unit_test_helper.h"
 #include "third_party/blink/renderer/platform/animation/compositor_animation.h"
@@ -2100,6 +2116,65 @@ TEST_P(CSSAnimationsTest, AnimationTriggerNames) {
   EXPECT_EQ(trigger_attachments->at(0)->TriggerName()->GetName(),
             AtomicString("--trigger"));
   EXPECT_EQ(trigger_attachments2, nullptr);
+}
+
+TEST_P(CSSAnimationsTest, TriggerAttachmentsComparedByValue) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes move {
+        from { transform: translateX(0px); }
+        to { transform: translateX(100px); }
+      }
+      #target {
+        width: 100px;
+        height: 100px;
+        animation: move 1s;
+        animation-trigger: --trigger play;
+      }
+    </style>
+    <div id="target"></div>
+  )HTML");
+
+  Element* target = GetElementById("target");
+  ASSERT_TRUE(target);
+  ElementAnimations* element_animations = target->GetElementAnimations();
+  ASSERT_TRUE(element_animations);
+  ASSERT_FALSE(element_animations->Animations().empty());
+  auto* animation = DynamicTo<CSSAnimation>(
+      element_animations->Animations().begin()->key.Get());
+  ASSERT_TRUE(animation);
+  const StyleTriggerAttachmentVector* initial_attachments =
+      animation->GetTriggerAttachments();
+  ASSERT_TRUE(initial_attachments);
+  ASSERT_EQ(initial_attachments->size(), 1u);
+  ASSERT_EQ(initial_attachments->at(0)->EnterBehavior(),
+            EAnimationTriggerBehavior::kPlay);
+
+  // Applying an unrelated !important override must not spuriously treat
+  // unchanged trigger attachments as modified.
+  target->SetInlineStyleProperty(CSSPropertyID::kTransform, CSSValueID::kNone,
+                                 /*important=*/true);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(animation->GetTriggerAttachments(), initial_attachments);
+
+  // Trigger an animation style change while the !important override disables
+  // base computed style reuse. This must not hit
+  // DCHECK(!is_animation_style_change) or replace trigger attachments.
+  animation->setCurrentTime(MakeGarbageCollected<V8CSSNumberish>(500),
+                            ASSERT_NO_EXCEPTION);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(animation->GetTriggerAttachments(), initial_attachments);
+
+  // Changing the trigger behavior must still update trigger attachments.
+  target->SetInlineStyleProperty(CSSPropertyID::kAnimationTrigger,
+                                 "--trigger pause");
+  UpdateAllLifecyclePhasesForTest();
+  const StyleTriggerAttachmentVector* updated_attachments =
+      animation->GetTriggerAttachments();
+  ASSERT_NE(updated_attachments, nullptr);
+  ASSERT_EQ(updated_attachments->size(), 1u);
+  EXPECT_EQ(updated_attachments->at(0)->EnterBehavior(),
+            EAnimationTriggerBehavior::kPause);
 }
 
 void VerifyTriggerRangeBoundary(
@@ -5613,6 +5688,580 @@ TEST_P(CSSAnimationsTest, TreeCountingCheckerPreservesSiblingFunctionsFlag) {
   scale = target->GetComputedStyle()->Scale();
   ASSERT_TRUE(scale);
   EXPECT_NEAR(scale->X(), 2.0, kTolerance);
+}
+
+TEST_P(CSSAnimationsTest, TransitionKeyframeReSnapshotUpdatesZoomedTranslate) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #target {
+        width: 100px;
+        height: 100px;
+        translate: 10px 0px;
+        transition: translate 10s linear;
+      }
+      #target.moved {
+        translate: 100px 0px;
+      }
+      #target.zoomed {
+        zoom: 2;
+      }
+    </style>
+    <div id="target"></div>
+  )HTML");
+
+  UpdateAllLifecyclePhasesForTest();
+
+  Element* target = GetElementById("target");
+  target->setAttribute(html_names::kClassAttr, AtomicString("moved"));
+  UpdateAllLifecyclePhasesForTest();
+
+  ASSERT_TRUE(target->GetElementAnimations());
+  ASSERT_EQ(1u, target->GetElementAnimations()->Animations().size());
+  Animation* animation =
+      target->GetElementAnimations()->Animations().begin()->key;
+  auto* model = To<KeyframeEffect>(animation->effect())->Model();
+  PropertyHandle translate_property(GetCSSPropertyTranslate());
+
+  auto get_snapshot_x = [&](wtf_size_t index) {
+    const auto* keyframes =
+        model->GetPropertySpecificKeyframes(translate_property);
+    EXPECT_TRUE(keyframes);
+    const auto* value = To<CompositorKeyframeTransform>(
+        (*keyframes)[index]->GetCompositorKeyframeValue());
+    EXPECT_TRUE(value);
+    gfx::Transform m;
+    value->GetTransformOperations().Apply(gfx::SizeF(), m);
+    return m.To2dTranslation().x();
+  };
+
+  EXPECT_NEAR(10.0f, get_snapshot_x(0), kTolerance);
+  EXPECT_NEAR(100.0f, get_snapshot_x(1), kTolerance);
+
+  target->setAttribute(html_names::kClassAttr, AtomicString("moved zoomed"));
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_NEAR(20.0f, get_snapshot_x(0), kTolerance);
+  EXPECT_NEAR(200.0f, get_snapshot_x(1), kTolerance);
+}
+
+// Adding an unrelated @keyframes rule only invalidates animations when
+// SelectiveKeyframesRuleInvalidation is disabled.
+TEST_P(CSSAnimationsTest, SelectiveKeyframesInvalidationUnrelatedKeyframes) {
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(enabled);
+    ScopedSelectiveKeyframesRuleInvalidationForTest scoped_feature(enabled);
+    SetBodyInnerHTML(R"HTML(
+      <style>
+        @keyframes foo { to { margin-left: 100px; } }
+        #css { animation: foo 100s linear; }
+      </style>
+      <div id="css"></div>
+      <div id="js"></div>
+    )HTML");
+    Element* css_target = GetElementById("css");
+    Element* js_target = GetElementById("js");
+    GetDocument().Timeline().Play(
+        animation_test_helpers::CreateSimpleKeyframeEffectForTest(
+            js_target, CSSPropertyID::kMarginTop, "0px", "100px"));
+    UpdateAllLifecyclePhasesForTest();
+    ASSERT_TRUE(css_target->GetElementAnimations());
+    EXPECT_FALSE(css_target->GetElementAnimations()->CssAnimations().IsEmpty());
+    EXPECT_TRUE(js_target->GetElementAnimations());
+    EXPECT_FALSE(css_target->NeedsStyleRecalc());
+    EXPECT_FALSE(js_target->NeedsStyleRecalc());
+
+    auto* style = GetDocument().CreateRawElement(html_names::kStyleTag);
+    style->setTextContent("@keyframes bar { to { margin-left: 50px; } }");
+    GetDocument().body()->AppendChild(style);
+    GetStyleEngine().UpdateActiveStyle();
+    EXPECT_EQ(!enabled, css_target->NeedsStyleRecalc());
+    EXPECT_EQ(!enabled, js_target->NeedsStyleRecalc());
+  }
+}
+
+// Adding, removing, or renaming @keyframes rules used by a CSS animation
+// invalidates it with SelectiveKeyframesRuleInvalidation enabled.
+TEST_P(CSSAnimationsTest, SelectiveKeyframesInvalidationChangedKeyframes) {
+  ScopedSelectiveKeyframesRuleInvalidationForTest scoped_feature(true);
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #target { animation: foo 100s linear; }
+    </style>
+    <style id="foo">
+      @keyframes foo { to { margin-left: 100px; } }
+    </style>
+    <div id="target"></div>
+  )HTML");
+  Element* target = GetElementById("target");
+  auto affects = [target](const CSSProperty& property) {
+    Animation* animation =
+        (*target->GetElementAnimations()->Animations().begin()).key;
+    return To<KeyframeEffect>(animation->effect())
+        ->Affects(PropertyHandle(property));
+  };
+  ASSERT_TRUE(target->GetElementAnimations());
+  ASSERT_EQ(1u, target->GetElementAnimations()->Animations().size());
+  EXPECT_TRUE(affects(GetCSSPropertyMarginLeft()));
+  EXPECT_FALSE(target->NeedsStyleRecalc());
+
+  // Override @keyframes foo.
+  auto* override_style = GetDocument().CreateRawElement(html_names::kStyleTag);
+  override_style->setTextContent(
+      "@keyframes foo { to { margin-top: 100px; } }");
+  GetDocument().body()->AppendChild(override_style);
+  GetStyleEngine().UpdateActiveStyle();
+  EXPECT_TRUE(target->NeedsStyleRecalc());
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_EQ(1u, target->GetElementAnimations()->Animations().size());
+  EXPECT_TRUE(affects(GetCSSPropertyMarginTop()));
+  EXPECT_FALSE(affects(GetCSSPropertyMarginLeft()));
+  EXPECT_FALSE(target->NeedsStyleRecalc());
+
+  // Remove the override.
+  override_style->remove();
+  GetStyleEngine().UpdateActiveStyle();
+  EXPECT_TRUE(target->NeedsStyleRecalc());
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_EQ(1u, target->GetElementAnimations()->Animations().size());
+  EXPECT_TRUE(affects(GetCSSPropertyMarginLeft()));
+  EXPECT_FALSE(affects(GetCSSPropertyMarginTop()));
+  EXPECT_FALSE(target->NeedsStyleRecalc());
+
+  // Rename @keyframes foo through CSSOM.
+  auto* foo_style = To<HTMLStyleElement>(GetElementById("foo"));
+  To<CSSKeyframesRule>(foo_style->sheet()->ItemInternal(0))->setName("bar");
+  GetStyleEngine().UpdateActiveStyle();
+  EXPECT_TRUE(target->NeedsStyleRecalc());
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(target->GetElementAnimations()->CssAnimations().IsEmpty());
+}
+
+// An animation referencing a missing @keyframes rule starts once the rule is
+// added with SelectiveKeyframesRuleInvalidation enabled.
+TEST_P(CSSAnimationsTest, SelectiveKeyframesInvalidationUnresolvedKeyframes) {
+  ScopedSelectiveKeyframesRuleInvalidationForTest scoped_feature(true);
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #target { animation: baz 100s linear; }
+    </style>
+    <div id="target"></div>
+  )HTML");
+  Element* target = GetElementById("target");
+  EXPECT_TRUE(!target->GetElementAnimations() ||
+              target->GetElementAnimations()->CssAnimations().IsEmpty());
+
+  auto* style = GetDocument().CreateRawElement(html_names::kStyleTag);
+  style->setTextContent("@keyframes baz { to { margin-left: 100px; } }");
+  GetDocument().body()->AppendChild(style);
+  UpdateAllLifecyclePhasesForTest();
+  ASSERT_TRUE(target->GetElementAnimations());
+  EXPECT_FALSE(target->GetElementAnimations()->CssAnimations().IsEmpty());
+}
+
+// Adding a user stylesheet with an unrelated @keyframes rule only invalidates
+// animations when SelectiveKeyframesRuleInvalidation is disabled, while a
+// matching @keyframes rule still invalidates the targeted animation.
+TEST_P(CSSAnimationsTest, SelectiveKeyframesInvalidationUserStyleSheet) {
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(enabled);
+    ScopedSelectiveKeyframesRuleInvalidationForTest scoped_feature(enabled);
+    SetBodyInnerHTML(R"HTML(
+      <style>
+        @keyframes foo { to { margin-left: 100px; } }
+        #css { animation: foo 100s linear; }
+      </style>
+      <div id="css"></div>
+    )HTML");
+    Element* css_target = GetElementById("css");
+    UpdateAllLifecyclePhasesForTest();
+    EXPECT_TRUE(css_target->GetElementAnimations());
+    EXPECT_FALSE(css_target->NeedsStyleRecalc());
+
+    auto* unrelated_sheet = MakeGarbageCollected<StyleSheetContents>(
+        MakeGarbageCollected<CSSParserContext>(GetDocument()));
+    unrelated_sheet->ParseString(
+        "@keyframes bar { to { margin-left: 50px; } }");
+    StyleSheetKey unrelated_key("user_unrelated");
+    GetStyleEngine().InjectSheet(unrelated_key, unrelated_sheet,
+                                 WebCssOrigin::kUser);
+    GetStyleEngine().UpdateActiveStyle();
+    EXPECT_EQ(!enabled, css_target->NeedsStyleRecalc());
+
+    UpdateAllLifecyclePhasesForTest();
+    EXPECT_FALSE(css_target->NeedsStyleRecalc());
+
+    auto* matching_sheet = MakeGarbageCollected<StyleSheetContents>(
+        MakeGarbageCollected<CSSParserContext>(GetDocument()));
+    matching_sheet->ParseString("@keyframes foo { to { margin-top: 50px; } }");
+    StyleSheetKey matching_key("user_matching");
+    GetStyleEngine().InjectSheet(matching_key, matching_sheet,
+                                 WebCssOrigin::kUser);
+    GetStyleEngine().UpdateActiveStyle();
+    EXPECT_TRUE(css_target->NeedsStyleRecalc());
+
+    GetStyleEngine().RemoveInjectedSheet(unrelated_key, WebCssOrigin::kUser);
+    GetStyleEngine().RemoveInjectedSheet(matching_key, WebCssOrigin::kUser);
+  }
+}
+
+// Replaying an orphaned CSSAnimation (whose owning element was cleared) is not
+// invalidated by changes to @keyframes rules with the same name when
+// SelectiveKeyframesRuleInvalidation is enabled.
+TEST_P(CSSAnimationsTest, SelectiveKeyframesInvalidationOrphanedCSSAnimation) {
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(enabled);
+    ScopedSelectiveKeyframesRuleInvalidationForTest scoped_feature(enabled);
+    SetBodyInnerHTML(R"HTML(
+      <style>
+        @keyframes foo { to { margin-left: 100px; } }
+        .fade { animation: foo 100s linear; }
+      </style>
+      <div id="target" class="fade"></div>
+    )HTML");
+    Element* target = GetElementById("target");
+    UpdateAllLifecyclePhasesForTest();
+    ASSERT_TRUE(target->GetElementAnimations());
+    ASSERT_EQ(1u, target->GetElementAnimations()->Animations().size());
+    Animation* animation =
+        (*target->GetElementAnimations()->Animations().begin()).key;
+    EXPECT_TRUE(animation->IsCSSAnimation());
+    EXPECT_EQ(target, animation->OwningElement());
+
+    // Cancel the CSS animation by removing the class, then replay it via JS.
+    target->removeAttribute(html_names::kClassAttr);
+    UpdateAllLifecyclePhasesForTest();
+    EXPECT_EQ(nullptr, animation->OwningElement());
+    animation->play();
+    UpdateAllLifecyclePhasesForTest();
+    EXPECT_FALSE(target->NeedsStyleRecalc());
+
+    auto* override_style =
+        GetDocument().CreateRawElement(html_names::kStyleTag);
+    override_style->setTextContent(
+        "@keyframes foo { to { margin-top: 100px; } }");
+    GetDocument().body()->AppendChild(override_style);
+    GetStyleEngine().UpdateActiveStyle();
+    EXPECT_EQ(!enabled, target->NeedsStyleRecalc());
+  }
+}
+
+// TODO(crbug.com/593977420): Add WPT coverage for the conversion-checker
+// invalidation tests below once the fixes have been merged.
+TEST_P(CSSAnimationsTest, InheritedScaleCheckerInvalidatesOnParentChange) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes anim {
+        from, to {
+          scale: inherit;
+        }
+      }
+      #child {
+        animation: anim 10s -5s linear paused;
+      }
+    </style>
+    <div id="parent"><div id="child"></div></div>
+  )HTML");
+
+  Element* parent = GetElementById("parent");
+  Element* child = GetElementById("child");
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child);
+  EXPECT_FALSE(child->GetComputedStyle()->Scale());
+
+  // Changing parent from none to an explicit scale must invalidate the cache.
+  parent->setAttribute(html_names::kStyleAttr, AtomicString("scale: 2 3 4"));
+  UpdateAllLifecyclePhasesForTest();
+  const ScaleTransformOperation* scale = child->GetComputedStyle()->Scale();
+  ASSERT_TRUE(scale);
+  EXPECT_NEAR(scale->X(), 2.0, kTolerance);
+  EXPECT_NEAR(scale->Y(), 3.0, kTolerance);
+  EXPECT_NEAR(scale->Z(), 4.0, kTolerance);
+
+  // Changing all three axes must invalidate the cache.
+  parent->setAttribute(html_names::kStyleAttr, AtomicString("scale: 5 6 7"));
+  UpdateAllLifecyclePhasesForTest();
+  scale = child->GetComputedStyle()->Scale();
+  ASSERT_TRUE(scale);
+  EXPECT_NEAR(scale->X(), 5.0, kTolerance);
+  EXPECT_NEAR(scale->Y(), 6.0, kTolerance);
+  EXPECT_NEAR(scale->Z(), 7.0, kTolerance);
+
+  // Changing a single axis must also invalidate the cache.
+  parent->setAttribute(html_names::kStyleAttr, AtomicString("scale: 5 8 7"));
+  UpdateAllLifecyclePhasesForTest();
+  scale = child->GetComputedStyle()->Scale();
+  ASSERT_TRUE(scale);
+  EXPECT_NEAR(scale->X(), 5.0, kTolerance);
+  EXPECT_NEAR(scale->Y(), 8.0, kTolerance);
+  EXPECT_NEAR(scale->Z(), 7.0, kTolerance);
+
+  // Reverting parent back to none must invalidate the cache.
+  parent->setAttribute(html_names::kStyleAttr, AtomicString("scale: none"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(child->GetComputedStyle()->Scale());
+}
+
+TEST_P(CSSAnimationsTest,
+       InheritedShapeCheckerInvalidatesWhenParentGainsShape) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes anim {
+        from {
+          clip-path: inherit;
+        }
+        to {
+          clip-path: shape(from 0px 0px, line to 100px 100px);
+        }
+      }
+      #child {
+        animation: anim 10s -2s linear paused;
+      }
+    </style>
+    <div id="parent"><div id="child"></div></div>
+  )HTML");
+
+  Element* parent = GetElementById("parent");
+  Element* child = GetElementById("child");
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child);
+  EXPECT_FALSE(child->GetComputedStyle()->ClipPath());
+
+  // When the parent gains a compatible shape(), the cached conversion for
+  // clip-path: inherit must invalidate and interpolate with the end keyframe.
+  parent->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("clip-path: shape(from 0px 0px, line to 0px 0px)"));
+  UpdateAllLifecyclePhasesForTest();
+  const auto* clip_path =
+      DynamicTo<ShapeClipPathOperation>(child->GetComputedStyle()->ClipPath());
+  ASSERT_TRUE(clip_path);
+  EXPECT_EQ(BasicShape::kStyleShapeType, clip_path->GetBasicShape().GetType());
+}
+
+TEST_P(CSSAnimationsTest,
+       InheritedBasicShapeCheckerInvalidatesOnReferenceBoxChange) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes anim {
+        from, to {
+          clip-path: inherit;
+        }
+      }
+      #parent {
+        clip-path: inset(10px) margin-box;
+      }
+      #child {
+        animation: anim 10s -5s linear paused;
+      }
+    </style>
+    <div id="parent"><div id="child"></div></div>
+  )HTML");
+
+  Element* parent = GetElementById("parent");
+  Element* child = GetElementById("child");
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child);
+  const auto* clip_path =
+      DynamicTo<ShapeClipPathOperation>(child->GetComputedStyle()->ClipPath());
+  ASSERT_TRUE(clip_path);
+  EXPECT_EQ(GeometryBox::kMarginBox, clip_path->GetGeometryBox());
+
+  // Switching only the parent's reference box must invalidate the cache.
+  parent->setAttribute(html_names::kStyleAttr,
+                       AtomicString("clip-path: inset(10px) border-box"));
+  UpdateAllLifecyclePhasesForTest();
+  clip_path =
+      DynamicTo<ShapeClipPathOperation>(child->GetComputedStyle()->ClipPath());
+  ASSERT_TRUE(clip_path);
+  EXPECT_EQ(GeometryBox::kBorderBox, clip_path->GetGeometryBox());
+}
+
+TEST_P(CSSAnimationsTest, InheritedRayCheckerInvalidatesWhenParentGainsRay) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes anim {
+        from {
+          offset-path: inherit;
+        }
+        to {
+          offset-path: ray(100deg);
+        }
+      }
+      #child {
+        animation: anim 10s -2s linear paused;
+      }
+    </style>
+    <div id="parent"><div id="child"></div></div>
+  )HTML");
+
+  Element* parent = GetElementById("parent");
+  Element* child = GetElementById("child");
+  ASSERT_TRUE(parent);
+  ASSERT_TRUE(child);
+  EXPECT_FALSE(child->GetComputedStyle()->OffsetPath());
+
+  parent->setAttribute(html_names::kStyleAttr,
+                       AtomicString("offset-path: ray(0deg)"));
+  UpdateAllLifecyclePhasesForTest();
+  const auto* offset_path = DynamicTo<ShapeOffsetPathOperation>(
+      child->GetComputedStyle()->OffsetPath());
+  ASSERT_TRUE(offset_path);
+  const auto* ray = DynamicTo<StyleRay>(offset_path->GetBasicShape());
+  ASSERT_TRUE(ray);
+  EXPECT_NEAR(ray->Angle(), 20.0, kTolerance);
+}
+
+namespace {
+
+float GetTranslateSnapshotX(Element* element, wtf_size_t index) {
+  ElementAnimations* element_animations = element->GetElementAnimations();
+  CHECK(element_animations);
+  CHECK_EQ(1u, element_animations->Animations().size());
+  Animation* animation = element_animations->Animations().begin()->key;
+  const auto* model = To<KeyframeEffect>(animation->effect())->Model();
+  const auto* keyframes = model->GetPropertySpecificKeyframes(
+      PropertyHandle(GetCSSPropertyTranslate()));
+  CHECK(keyframes);
+  CHECK_LT(index, keyframes->size());
+  const auto& value = To<CompositorKeyframeTransform>(
+      CHECK_DEREF((*keyframes)[index]->GetCompositorKeyframeValue()));
+  gfx::Transform transform;
+  value.GetTransformOperations().Apply(gfx::SizeF(), transform);
+  return transform.To2dTranslation().x();
+}
+
+const FilterOperations& GetFilterSnapshot(const KeyframeEffectModelBase& model,
+                                          wtf_size_t index) {
+  const auto* keyframes = model.GetPropertySpecificKeyframes(
+      PropertyHandle(GetCSSPropertyFilter()));
+  CHECK(keyframes);
+  CHECK_LT(index, keyframes->size());
+  const auto& value = To<CompositorKeyframeFilterOperations>(
+      CHECK_DEREF((*keyframes)[index]->GetCompositorKeyframeValue()));
+  return value.Operations();
+}
+
+}  // namespace
+
+TEST_P(CSSAnimationsTest,
+       TranslateConversionCheckersUpdateCompositorSnapshots) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes em-anim {
+        from { translate: 1em 0px; }
+        to { translate: 2em 0px; }
+      }
+      @keyframes sibling-anim {
+        from { translate: calc(sibling-index() * 10px) 0px; }
+        to { translate: calc(sibling-index() * 20px) 0px; }
+      }
+      .box {
+        width: 100px;
+        height: 100px;
+        font-size: 10px;
+      }
+      #em-target {
+        animation: em-anim 10s linear;
+      }
+      #sibling-target {
+        animation: sibling-anim 10s linear;
+      }
+    </style>
+    <div id="em-target" class="box"></div>
+    <div id="sibling-container">
+      <div id="sibling-target" class="box"></div>
+    </div>
+  )HTML");
+
+  UpdateAllLifecyclePhasesForTest();
+
+  Element* em_target = GetElementById("em-target");
+  ASSERT_TRUE(em_target);
+  EXPECT_NEAR(10.0f, GetTranslateSnapshotX(em_target, 0), kTolerance);
+  EXPECT_NEAR(20.0f, GetTranslateSnapshotX(em_target, 1), kTolerance);
+
+  em_target->setAttribute(html_names::kStyleAttr,
+                          AtomicString("font-size: 30px"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_NEAR(30.0f, GetTranslateSnapshotX(em_target, 0), kTolerance);
+  EXPECT_NEAR(60.0f, GetTranslateSnapshotX(em_target, 1), kTolerance);
+
+  Element* sibling_container = GetElementById("sibling-container");
+  Element* sibling_target = GetElementById("sibling-target");
+  ASSERT_TRUE(sibling_container);
+  ASSERT_TRUE(sibling_target);
+  EXPECT_NEAR(10.0f, GetTranslateSnapshotX(sibling_target, 0), kTolerance);
+  EXPECT_NEAR(20.0f, GetTranslateSnapshotX(sibling_target, 1), kTolerance);
+
+  sibling_container->insertBefore(
+      GetDocument().CreateRawElement(html_names::kDivTag), sibling_target);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_NEAR(20.0f, GetTranslateSnapshotX(sibling_target, 0), kTolerance);
+  EXPECT_NEAR(40.0f, GetTranslateSnapshotX(sibling_target, 1), kTolerance);
+}
+
+TEST_P(CSSAnimationsTest, FilterConversionCheckersUpdateCompositorSnapshots) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes filter-anim {
+        from {
+          filter: blur(1em) opacity(calc(0.5 + 0.5 * sign(1em - 20px)))
+                  drop-shadow(1em 0px 0px black);
+        }
+        to {
+          filter: blur(2em) opacity(calc(0.5 + 0.5 * sign(1em - 20px)))
+                  drop-shadow(2em 0px 0px black);
+        }
+      }
+      #target {
+        width: 100px;
+        height: 100px;
+        font-size: 10px;
+        animation: filter-anim 10s linear;
+      }
+    </style>
+    <div id="target"></div>
+  )HTML");
+
+  UpdateAllLifecyclePhasesForTest();
+
+  Element* target = GetElementById("target");
+  ASSERT_TRUE(target);
+  ElementAnimations* element_animations = target->GetElementAnimations();
+  ASSERT_TRUE(element_animations);
+  ASSERT_EQ(1u, element_animations->Animations().size());
+  Animation* animation = element_animations->Animations().begin()->key;
+  const auto* model = To<KeyframeEffect>(animation->effect())->Model();
+  ASSERT_TRUE(model);
+
+  {
+    const FilterOperations& ops = GetFilterSnapshot(*model, 0);
+    ASSERT_EQ(3u, ops.size());
+    EXPECT_NEAR(10.0f,
+                To<BlurFilterOperation>(ops.at(0))->StdDeviation().Pixels(),
+                kTolerance);
+    EXPECT_NEAR(0.0,
+                To<BasicComponentTransferFilterOperation>(ops.at(1))->Amount(),
+                kTolerance);
+    EXPECT_NEAR(10.0f, To<DropShadowFilterOperation>(ops.at(2))->Shadow().X(),
+                kTolerance);
+  }
+
+  target->setAttribute(html_names::kStyleAttr, AtomicString("font-size: 30px"));
+  UpdateAllLifecyclePhasesForTest();
+
+  {
+    const FilterOperations& ops = GetFilterSnapshot(*model, 0);
+    ASSERT_EQ(3u, ops.size());
+    EXPECT_NEAR(30.0f,
+                To<BlurFilterOperation>(ops.at(0))->StdDeviation().Pixels(),
+                kTolerance);
+    EXPECT_NEAR(1.0,
+                To<BasicComponentTransferFilterOperation>(ops.at(1))->Amount(),
+                kTolerance);
+    EXPECT_NEAR(30.0f, To<DropShadowFilterOperation>(ops.at(2))->Shadow().X(),
+                kTolerance);
+  }
 }
 
 }  // namespace blink

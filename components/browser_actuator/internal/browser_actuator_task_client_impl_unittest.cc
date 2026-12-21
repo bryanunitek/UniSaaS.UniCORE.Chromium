@@ -216,7 +216,12 @@ class FakeTransportService : public stream_transport::TransportService {
       stream_transport::InitIngressSource ingress_source) override {
     return nullptr;
   }
+  void ReconnectSession(std::string_view session_id) override {}
   stream_transport::SessionStreamRecorderFactory* GetStreamRecorderFactory()
+      override {
+    return nullptr;
+  }
+  stream_transport::ClientSessionStartRecorder* GetClientSessionStartRecorder()
       override {
     return nullptr;
   }
@@ -341,7 +346,7 @@ class BrowserActuatorTaskClientImplTest : public ::testing::Test {
 TEST_F(BrowserActuatorTaskClientImplTest, StartTaskSendsRequestAndAccepts) {
   AutoPasswordChangeTaskPayload payload = MakeSamplePayload();
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     payload, &observer_);
+                     payload, &observer_, {});
   const std::string session_id = client_->session_id();
 
   TaskIngressUpstreamPayload upstream_proto;
@@ -351,6 +356,8 @@ TEST_F(BrowserActuatorTaskClientImplTest, StartTaskSendsRequestAndAccepts) {
   EXPECT_EQ(
       upstream_proto.start_task().feature_payload().type_url(),
       "type.googleapis.com/browser_actuator.AutoPasswordChangeTaskPayload");
+  EXPECT_EQ(upstream_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_UNSPECIFIED);
 
   transport_service_.RespondSuccess(session_id);
   EXPECT_EQ(client_->state(), BrowserActuatorTaskClientImpl::State::kAccepted);
@@ -358,10 +365,59 @@ TEST_F(BrowserActuatorTaskClientImplTest, StartTaskSendsRequestAndAccepts) {
 }
 
 TEST_F(BrowserActuatorTaskClientImplTest,
+       StartTaskSetsExecutionModeFromOptions) {
+  AutoPasswordChangeTaskPayload payload = MakeSamplePayload();
+  client_->StartTask(
+      BrowserActuatorTaskClient::UseCase::kAutoPasswordChange, payload,
+      &observer_,
+      {.execution_mode = BrowserActuatorTaskClient::ExecutionMode::kHeaded});
+
+  TaskIngressUpstreamPayload headed_proto;
+  ASSERT_TRUE(headed_proto.ParseFromString(
+      transport_service_.last_serialized_message()));
+  EXPECT_EQ(headed_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_HEADED);
+  client_.reset();
+
+  auto headless_client = std::make_unique<BrowserActuatorTaskClientImpl>(
+      &transport_service_, handler_factory_->GetWeakPtr(),
+      base::BindRepeating([]() { return std::string("test-client-guid"); }));
+  headless_client->StartTask(
+      BrowserActuatorTaskClient::UseCase::kAutoPasswordChange, payload,
+      &observer_,
+      {.execution_mode = BrowserActuatorTaskClient::ExecutionMode::kHeadless});
+
+  TaskIngressUpstreamPayload headless_proto;
+  ASSERT_TRUE(headless_proto.ParseFromString(
+      transport_service_.last_serialized_message()));
+  EXPECT_EQ(headless_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_HEADLESS);
+}
+
+TEST_F(BrowserActuatorTaskClientImplTest,
+       StartTaskExplicitUnspecifiedSetsProtoUnspecified) {
+  client_->StartTask(
+      BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
+      MakeSamplePayload(), &observer_,
+      {.execution_mode =
+           BrowserActuatorTaskClient::ExecutionMode::kUnspecified});
+
+  EXPECT_EQ(transport_service_.start_call_count(), 1);
+  TaskIngressUpstreamPayload upstream_proto;
+  ASSERT_TRUE(upstream_proto.ParseFromString(
+      transport_service_.last_serialized_message()));
+  ASSERT_TRUE(upstream_proto.has_start_task());
+  EXPECT_EQ(upstream_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_UNSPECIFIED);
+}
+
+TEST_F(BrowserActuatorTaskClientImplTest,
        RetryTransientErrorUsesExponentialBackoffAndPreservesPayload) {
   AutoPasswordChangeTaskPayload payload = MakeSamplePayload();
-  client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     payload, &observer_);
+  client_->StartTask(
+      BrowserActuatorTaskClient::UseCase::kAutoPasswordChange, payload,
+      &observer_,
+      {.execution_mode = BrowserActuatorTaskClient::ExecutionMode::kHeaded});
   const std::string initial_session_id = client_->session_id();
   EXPECT_EQ(transport_service_.start_call_count(), 1);
 
@@ -378,7 +434,8 @@ TEST_F(BrowserActuatorTaskClientImplTest,
   EXPECT_EQ(transport_service_.start_call_count(), 2);
   EXPECT_EQ(client_->session_id(), initial_session_id);
 
-  // Verify the retried request preserved the full payload and `client_id`.
+  // Verify the retried request preserved the full payload, `client_id`, and
+  // `execution_mode`.
   TaskIngressUpstreamPayload retry_proto;
   ASSERT_TRUE(retry_proto.ParseFromString(
       transport_service_.last_serialized_message()));
@@ -387,6 +444,8 @@ TEST_F(BrowserActuatorTaskClientImplTest,
       retry_proto.start_task().feature_payload().value()));
   EXPECT_EQ(unpacked.domain(), "example.com");
   EXPECT_EQ(retry_proto.start_task().client_id(), "test-client-guid");
+  EXPECT_EQ(retry_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_HEADED);
 
   // Second transient failure doubles backoff to 2s.
   transport_service_.RespondFailure(
@@ -403,7 +462,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        ConflictAfterTransientErrorFailsWithoutRotatingSessionId) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string initial_session_id = client_->session_id();
 
   // Attempt 1 fails with `kTransientError` (e.g., lost 200 OK).
@@ -432,8 +491,10 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 
 TEST_F(BrowserActuatorTaskClientImplTest,
        FirstAttemptSessionIdConflictUnregistersOldAndRetriesNewSessionId) {
-  client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+  client_->StartTask(
+      BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
+      MakeSamplePayload(), &observer_,
+      {.execution_mode = BrowserActuatorTaskClient::ExecutionMode::kHeadless});
   const std::string old_session_id = client_->session_id();
 
   transport_service_.RespondFailure(
@@ -441,6 +502,12 @@ TEST_F(BrowserActuatorTaskClientImplTest,
   EXPECT_EQ(client_->state(), BrowserActuatorTaskClientImpl::State::kStarting);
   EXPECT_NE(client_->session_id(), old_session_id);
   EXPECT_EQ(transport_service_.start_call_count(), 2);
+
+  TaskIngressUpstreamPayload retry_proto;
+  ASSERT_TRUE(retry_proto.ParseFromString(
+      transport_service_.last_serialized_message()));
+  EXPECT_EQ(retry_proto.start_task().execution_mode(),
+            TASK_EXECUTION_MODE_HEADLESS);
 
   // Old `session_id` must be unregistered from `handler_factory_`.
   FakeTransportSession old_probe(old_session_id, base::OnceClosure());
@@ -453,7 +520,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        CancelDuringRetryBackoffStopsTimerAndCompletesCancelled) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   transport_service_.RespondFailure(
       stream_transport::StartClientSessionError::kTransientError);
   EXPECT_EQ(transport_service_.start_call_count(), 1);
@@ -470,7 +537,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        PostCompletionGraceDelayAndServerCloseDuringGraceWindowAreSafe) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string session_id = client_->session_id();
   transport_service_.RespondSuccess(session_id);
 
@@ -500,7 +567,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        AccountChangeSilentSessionClearDuringGraceWindowDoesNotUAF) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string session_id = client_->session_id();
   transport_service_.RespondSuccess(session_id);
 
@@ -525,13 +592,13 @@ TEST_F(BrowserActuatorTaskClientImplTest,
   StrictMock<MockTaskClientObserver> sibling_observer;
 
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string session_a = client_->session_id();
   transport_service_.RespondSuccess(session_a);
 
   sibling_client->StartTask(
       BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-      MakeSamplePayload(), &sibling_observer);
+      MakeSamplePayload(), &sibling_observer, {});
   const std::string session_b = sibling_client->session_id();
   transport_service_.RespondSuccess(session_b);
 
@@ -560,7 +627,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        IdleTimeoutClosesSessionUnregistersAndResetsOnEvents) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string session_id = client_->session_id();
   transport_service_.RespondSuccess(session_id);
 
@@ -604,7 +671,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 
   untracked_client->StartTask(
       BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-      MakeSamplePayload(), &observer_);
+      MakeSamplePayload(), &observer_, {});
   EXPECT_EQ(untracked_client->state(),
             BrowserActuatorTaskClientImpl::State::kDone);
   EXPECT_CALL(observer_,
@@ -622,7 +689,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
   holder.mutable_feature_payload()->set_value("serialized-custom-bytes");
 
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     holder.feature_payload(), &observer_);
+                     holder.feature_payload(), &observer_, {});
 
   TaskIngressUpstreamPayload upstream_proto;
   ASSERT_TRUE(upstream_proto.ParseFromString(
@@ -641,7 +708,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 
   client_without_guid->StartTask(
       BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-      MakeSamplePayload(), &observer_);
+      MakeSamplePayload(), &observer_, {});
   EXPECT_EQ(client_without_guid->state(),
             BrowserActuatorTaskClientImpl::State::kDone);
   EXPECT_EQ(transport_service_.start_call_count(), 0);
@@ -658,7 +725,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 TEST_F(BrowserActuatorTaskClientImplTest,
        ReentrancyThroughHandlerOnMessageDestroyingClientAndHandlerIsSafe) {
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   const std::string session_id = client_->session_id();
   transport_service_.RespondSuccess(session_id);
 
@@ -698,7 +765,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 
   local_client->StartTask(
       BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-      MakeSamplePayload(), &observer_);
+      MakeSamplePayload(), &observer_, {});
   EXPECT_CALL(observer_, OnTaskCompleted).Times(0);
 
   local_client->Cancel();
@@ -723,7 +790,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
       });
 
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   task_environment_.FastForwardBy(base::TimeDelta());
 
   EXPECT_TRUE(completed);
@@ -741,7 +808,7 @@ TEST_F(BrowserActuatorTaskClientImplTest,
 
   // Ignored in `State::kStarting`.
   client_->StartTask(BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-                     MakeSamplePayload(), &observer_);
+                     MakeSamplePayload(), &observer_, {});
   ASSERT_EQ(client_->state(), BrowserActuatorTaskClientImpl::State::kStarting);
   client_->OnTaskCompletedEvent(TASK_COMPLETION_STATUS_FAILED, "starting");
   EXPECT_EQ(client_->state(), BrowserActuatorTaskClientImpl::State::kStarting);
@@ -778,7 +845,7 @@ TEST_F(
 
   local_client->StartTask(
       BrowserActuatorTaskClient::UseCase::kAutoPasswordChange,
-      MakeSamplePayload(), &observer_);
+      MakeSamplePayload(), &observer_, {});
   const std::string session_id = local_client->session_id();
   heap_transport->RespondSuccess(session_id);
   ASSERT_EQ(local_client->state(),

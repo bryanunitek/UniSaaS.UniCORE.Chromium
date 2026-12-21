@@ -16,6 +16,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
+import org.chromium.chrome.browser.profiles.proto.ProfileTokenProtos.ProfileToken;
 
 /**
  * Handles initializing an Activity appropriate ProfileProvider.
@@ -31,7 +32,8 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
         implements ProfileManager.Observer, DestroyObserver {
     private static final String TAG = "ActivityProfile";
 
-    private final @Nullable String mProfileToken;
+    private final @Nullable String mEncodedProfileToken;
+    private final ProfileToken mProfileToken;
     private @Nullable OtrProfileId mOtrProfileId;
     private boolean mHasCreatedOtrProfileId;
     private boolean mDestroyed;
@@ -41,13 +43,36 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
      *
      * @param lifecycleDispatcher Provides lifecycle events for the host activity.
      * @param profileToken The encoded token of the profile the Activity was launched for, see
-     *     {@link ProfileTokenUtils#getProfileToken(android.content.Intent)}. If null, the last used
-     *     regular profile is used. If it does not resolve to a profile, e.g. because the profile no
-     *     longer exists, an {@link IllegalStateException} is thrown.
+     *     {@link ProfileTokenUtils#getProfileToken(android.content.Intent)}. Ignored when {@link
+     *     ChromeFeatureList#sAndroidMultiprofile} is disabled. If null (or ignored), the last used
+     *     regular profile is used. If non-null and unparseable when {@link
+     *     ChromeFeatureList#sAndroidMultiprofile} is enabled, or if it does not resolve to a
+     *     profile (e.g. because the profile no longer exists), an {@link IllegalStateException} is
+     *     thrown.
      */
     public ActivityProfileProvider(
             ActivityLifecycleDispatcher lifecycleDispatcher, @Nullable String profileToken) {
-        mProfileToken = profileToken;
+        String relativePath = ProfileManager.DEFAULT_PROFILE_BASE_NAME;
+        if (ChromeFeatureList.sAndroidMultiprofile.isEnabled()) {
+            mEncodedProfileToken = profileToken;
+            if (mEncodedProfileToken != null) {
+                ProfileToken parsed = ProfileTokenUtils.parseProfileToken(mEncodedProfileToken);
+                if (parsed == null) {
+                    throw new IllegalStateException("The profile token could not be parsed.");
+                }
+                relativePath = parsed.getRelativePath();
+            } else {
+                // TODO(crbug.com/40254448): Remove with the getLastUsedRegularProfile() fallback
+                // once all Activity launch paths pass an explicit profile token.
+                String lastUsedBaseName = ProfileManager.getLastUsedProfileBaseName();
+                if (lastUsedBaseName != null) {
+                    relativePath = lastUsedBaseName;
+                }
+            }
+        } else {
+            mEncodedProfileToken = null;
+        }
+        mProfileToken = ProfileToken.newBuilder().setRelativePath(relativePath).build();
         lifecycleDispatcher.register(this);
 
         if (ProfileManager.isInitialized()) {
@@ -55,6 +80,19 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
         } else {
             ProfileManager.addObserver(this);
         }
+    }
+
+    /**
+     * Returns the parsed regular-profile token for this Activity, available before native. It is
+     * parsed from the launch profile token (with {@code otr_profile_id} cleared, matching {@link
+     * ProfileProvider#getOriginalProfile()}) or, without one, built for the profile Chrome is
+     * expected to start with, which is the profile this provider falls back to. Use it to open
+     * per-profile state before native, e.g. with {@code
+     * ProfileSharedPreferences#getForProfileToken}, instead of guessing the profile. This value
+     * never changes after construction.
+     */
+    public ProfileToken getProfileToken() {
+        return mProfileToken;
     }
 
     @Override
@@ -68,7 +106,7 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
     public void onProfileDestroyed(Profile profile) {}
 
     private void onProfileManagerReady() {
-        if (mProfileToken == null) {
+        if (mEncodedProfileToken == null) {
             // TODO(crbug.com/40254448): Remove the getLastUsedRegularProfile() fallback once all
             // Activity launch paths pass an explicit profile token.
             if (ChromeFeatureList.sAndroidMultiprofile.isEnabled()) {
@@ -77,8 +115,9 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
             setProfileProvider(ProfileManager.getLastUsedRegularProfile());
             return;
         }
+        assert ChromeFeatureList.sAndroidMultiprofile.isEnabled();
         ProfileTokenUtils.resolveProfileToken(
-                mProfileToken,
+                mEncodedProfileToken,
                 (profile) -> {
                     if (mDestroyed) return;
                     // Browser initialization waits for the provider, so it can't stay unset.
@@ -93,6 +132,19 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
     }
 
     private void setProfileProvider(Profile originalProfile) {
+        assert !originalProfile.isOffTheRecord();
+        if (ChromeFeatureList.sAndroidMultiprofile.isEnabled()
+                && ChromeFeatureList.isEnabled(ChromeFeatureList.ANDROID_MULTIPROFILE)) {
+            String resolvedBaseName = originalProfile.getBaseName();
+            if (!mProfileToken.getRelativePath().equals(resolvedBaseName)) {
+                throw new IllegalStateException(
+                        "Pre-native profile base name "
+                                + mProfileToken.getRelativePath()
+                                + " does not match resolved profile "
+                                + resolvedBaseName
+                                + ".");
+            }
+        }
         set(
                 new ProfileProvider() {
                     @Override

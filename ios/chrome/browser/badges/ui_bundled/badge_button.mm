@@ -8,8 +8,8 @@
 
 #import "base/notreached.h"
 #import "ios/chrome/browser/badges/ui_bundled/badge_constants.h"
+#import "ios/chrome/browser/badges/ui_bundled/badge_type_util.h"
 #import "ios/chrome/browser/location_bar/ui_bundled/highlight_utils.h"
-#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/pointer_interaction_util.h"
@@ -53,17 +53,7 @@ const CGFloat kButtonCircularCornerRadiusDivisor = 2.0;
 - (void)setAccepted:(BOOL)accepted animated:(BOOL)animated {
   self.accepted = accepted;
   void (^changeTintColor)() = ^{
-    if (IsChromeNextIaEnabled()) {
-      if (accepted) {
-        ConfigureIPHImageStyleForButton(self);
-      } else {
-        RemoveIPHImageStyleFromButton(self);
-        self.tintColor = [UIColor colorNamed:kToolbarButtonColor];
-      }
-    } else {
-      self.tintColor =
-          accepted ? nil : [UIColor colorNamed:kToolbarButtonColor];
-    }
+    [self updateForegroundStyle];
     self.accessibilityIdentifier =
         [self accessibilityIdentifierForAcceptedState:accepted];
   };
@@ -73,6 +63,14 @@ const CGFloat kButtonCircularCornerRadiusDivisor = 2.0;
   } else {
     changeTintColor();
   }
+}
+
+- (void)setOnHighlightedBackground:(BOOL)onHighlightedBackground {
+  if (_onHighlightedBackground == onHighlightedBackground) {
+    return;
+  }
+  _onHighlightedBackground = onHighlightedBackground;
+  [self updateForegroundStyle];
 }
 
 - (void)setFullScreenOn:(BOOL)fullScreenOn {
@@ -93,6 +91,22 @@ const CGFloat kButtonCircularCornerRadiusDivisor = 2.0;
 }
 
 #pragma mark - Private
+
+// Updates the button's foreground style from `accepted`,
+// `onHighlightedBackground`, and `badgeType` (blocked permission badges use
+// `kGrey700Color` instead of `kToolbarButtonColor` when unhighlighted for
+// contrast on the neutral pill).
+- (void)updateForegroundStyle {
+  if (self.accepted || self.onHighlightedBackground) {
+    ConfigureIPHImageStyleForButton(self);
+  } else {
+    RemoveIPHImageStyleFromButton(self);
+    NSString* tintColorName = IsBlockedPermissionsBadgeType(self.badgeType)
+                                  ? kGrey700Color
+                                  : kToolbarButtonColor;
+    self.tintColor = [UIColor colorNamed:tintColorName];
+  }
+}
 
 - (NSString*)accessibilityIdentifierForAcceptedState:(BOOL)accepted {
   switch (self.badgeType) {
@@ -127,6 +141,10 @@ const CGFloat kButtonCircularCornerRadiusDivisor = 2.0;
       return accepted
                  ? kBadgeButtonPermissionsMicrophoneAcceptedAccessibilityIdentifier
                  : kBadgeButtonPermissionsMicrophoneAccessibilityIdentifier;
+    case kBadgeTypePermissionsCameraBlocked:
+      return kBadgeButtonPermissionsCameraBlockedAccessibilityIdentifier;
+    case kBadgeTypePermissionsMicrophoneBlocked:
+      return kBadgeButtonPermissionsMicrophoneBlockedAccessibilityIdentifier;
     case kBadgeTypeReaderMode:
       return kBadgeButtonReaderModeAccessibilityIdentifier;
   }

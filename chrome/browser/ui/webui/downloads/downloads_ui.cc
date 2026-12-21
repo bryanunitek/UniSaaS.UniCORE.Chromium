@@ -7,12 +7,14 @@
 #include <memory>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/singleton.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/threading/thread.h"
 #include "base/values.h"
 #include "build/branding_buildflags.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/defaults.h"
 #include "chrome/browser/download/download_core_service.h"
@@ -54,6 +56,11 @@
 #include "ui/base/webui/web_ui_util.h"
 #include "ui/webui/webui_util.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/device_info.h"
+#include "chrome/browser/flags/android/chrome_feature_list.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 using content::BrowserContext;
 using content::DownloadManager;
@@ -211,9 +218,13 @@ content::WebUIDataSource* CreateAndAddDownloadsUIHTMLSource(Profile* profile) {
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
   // Download Row ESB Promo:
+#if BUILDFLAG(IS_ANDROID)
+  source->AddBoolean("esbDownloadRowPromo", false);
+#else
   source->AddBoolean("esbDownloadRowPromo",
                      base::FeatureList::IsEnabled(
                          feature_engagement::kEsbDownloadRowPromoFeature));
+#endif
 #endif
 
   // Build an Accelerator to describe undo shortcut
@@ -258,6 +269,19 @@ DownloadsUIConfig::DownloadsUIConfig()
                          chrome::kChromeUIDownloadsHost) {}
 
 DownloadsUIConfig::~DownloadsUIConfig() = default;
+
+#if BUILDFLAG(IS_ANDROID)
+bool DownloadsUIConfig::IsWebUIEnabled(
+    content::BrowserContext* browser_context) {
+  // Off-the-record profiles are allowed, matching desktop behavior.
+  // LINT.IfChange(AndroidDesktopWebUiDownloads)
+  return base::android::device_info::is_desktop() &&
+         base::FeatureList::IsEnabled(
+             chrome::android::kAndroidDesktopWebUiDownloads);
+  // LINT.ThenChange(//chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/DownloadFeatures.java:AndroidDesktopWebUiDownloads,
+  // //chrome/browser/android/ntp/new_tab_page_url_handler.cc:AndroidDesktopWebUiDownloads)
+}
+#endif  // BUILDFLAG(IS_ANDROID)
 
 ///////////////////////////////////////////////////////////////////////////////
 //

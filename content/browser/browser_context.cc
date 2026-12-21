@@ -440,6 +440,12 @@ const base::UnguessableToken& BrowserContext::UniqueToken() const {
   return impl()->UniqueToken();
 }
 
+// static
+BrowserContext* BrowserContext::FromUniqueToken(
+    const base::UnguessableToken& unique_token) {
+  return BrowserContextImpl::FromUniqueToken(unique_token);
+}
+
 media::VideoDecodePerfHistory* BrowserContext::GetVideoDecodePerfHistory() {
   return impl()->GetVideoDecodePerfHistory();
 }
@@ -469,6 +475,14 @@ void BrowserContext::SetSitesForEmbedderShard(
 
 bool BrowserContext::CanSetSitesForEmbedderShard() const {
   return impl()->CanSetSitesForEmbedderShard();
+}
+
+void BrowserContext::EnablePartialSiteIsolation() {
+  impl()->EnablePartialSiteIsolation();
+}
+
+bool BrowserContext::CanEnablePartialSiteIsolation() const {
+  return impl()->CanEnablePartialSiteIsolation();
 }
 
 //////////////////////////////////////////////////////////////////////////////

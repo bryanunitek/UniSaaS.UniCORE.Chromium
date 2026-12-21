@@ -18,12 +18,15 @@
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/browser/glic/host/glic_theme_util.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/widget/glic_loading_placeholder_view.h"
 #include "chrome/browser/glic/widget/glic_widget.h"
 #include "chrome/browser/glic/widget/inactive_view_controller.h"
 #include "chrome/browser/pwc/privileged_web_contents.h"
 #include "chrome/browser/pwc/pwc_component_policy.h"
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/testing_profile.h"
@@ -49,6 +52,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/color/color_provider.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/compositor_switches.h"
 #include "ui/compositor/layer.h"
@@ -65,6 +69,8 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
+#include "ui/native_theme/mock_os_settings_provider.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
 #include "ui/views/border.h"
@@ -332,6 +338,78 @@ TEST_F(GlicViewPwcTest, SetWebContents_DoesNotClearIfOverwritten) {
   pwc()->SetEmbedderDelegate(nullptr);
 }
 
+TEST_F(GlicViewPwcTest, RestoresProfileColorProviderSourceOnDetachAndDestroy) {
+  ui::MockOsSettingsProvider os_settings;
+  os_settings.SetPreferredColorScheme(
+      ui::NativeTheme::PreferredColorScheme::kDark);
+  ThemeService* theme_service = ThemeServiceFactory::GetForProfile(profile());
+  ASSERT_TRUE(theme_service);
+  theme_service->SetBrowserColorScheme(
+      ThemeService::BrowserColorScheme::kLight);
+
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* guest = fresh_pwc->web_contents();
+  SetProfileColorProviderSource(profile(), guest);
+  ASSERT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kLight);
+
+  auto make_widget = [&](ui::ColorProviderKey::ColorMode color_mode) {
+    auto widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    widget->SetColorModeOverride(color_mode);
+    GlicView* view = widget->SetContentsView(
+        std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr));
+    return std::make_pair(std::move(widget), view);
+  };
+
+  // 1. Detaching via SetWebContents(nullptr) restores the profile source so
+  // destroying the widget does not fall back to OS Dark.
+  {
+    auto [widget, view] = make_widget(ui::ColorProviderKey::ColorMode::kDark);
+    view->SetWebContents(guest);
+    ASSERT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kDark);
+    view->SetWebContents(nullptr);
+    EXPECT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kLight);
+    widget.reset();
+    EXPECT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kLight);
+  }
+
+  // 2. Destroying GlicView directly while it still hosts the guest restores
+  // the profile source before the widget is torn down.
+  {
+    auto [widget, view] = make_widget(ui::ColorProviderKey::ColorMode::kDark);
+    view->SetWebContents(guest);
+    ASSERT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kDark);
+    widget.reset();
+    EXPECT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kLight);
+  }
+
+  // 3. When another delegate has already taken over, detaching or destroying
+  // the old GlicView does not overwrite the current ColorProviderSource.
+  {
+    auto [widget_a, view_a] =
+        make_widget(ui::ColorProviderKey::ColorMode::kLight);
+    auto other_widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    other_widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
+
+    view_a->SetWebContents(guest);
+    // Simulate another view taking over delegate and ColorProviderSource
+    // ownership without attaching a second NativeViewHost to the same
+    // WebContents simultaneously (which hits WebContentsViewMac's single-host
+    // DCHECK on detach).
+    TestEmbedderDelegate other_delegate;
+    fresh_pwc->SetEmbedderDelegate(&other_delegate);
+    guest->SetColorProviderSource(other_widget.get());
+    ASSERT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kDark);
+
+    view_a->SetWebContents(nullptr);
+    widget_a.reset();
+    EXPECT_EQ(guest->GetColorMode(), ui::ColorProviderKey::ColorMode::kDark);
+
+    fresh_pwc->SetEmbedderDelegate(nullptr);
+  }
+}
+
 TEST_F(GlicViewTest, CheckMediaAccessPermission_RoutesToDispatcher) {
   content::RenderViewHostTestEnabler rvh_test_enabler;
   auto glic_view =
@@ -394,8 +472,12 @@ TEST_F(GlicViewTest, RequestMediaAccessPermission_RoutesToDispatcher) {
   base::test::TestFuture<blink::mojom::MediaStreamRequestResult> future;
   web_contents->GetDelegate()->RequestMediaAccessPermission(
       web_contents.get(), request, BindResultToFuture(future));
-  EXPECT_EQ(future.Get(),
-            blink::mojom::MediaStreamRequestResult::INVALID_SECURITY_ORIGIN);
+  // On ChromeOS, the test profile does not belong to the active user.
+  EXPECT_EQ(
+      future.Get(),
+      BUILDFLAG(IS_CHROMEOS)
+          ? blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM
+          : blink::mojom::MediaStreamRequestResult::INVALID_SECURITY_ORIGIN);
 }
 
 TEST_F(GlicViewPwcTest, RequestMediaAccessPermission_ForwardsFromPwc) {
@@ -422,8 +504,12 @@ TEST_F(GlicViewPwcTest, RequestMediaAccessPermission_ForwardsFromPwc) {
   base::test::TestFuture<blink::mojom::MediaStreamRequestResult> future;
   pwc()->web_contents()->GetDelegate()->RequestMediaAccessPermission(
       pwc()->web_contents(), request, BindResultToFuture(future));
-  EXPECT_EQ(future.Get(),
-            blink::mojom::MediaStreamRequestResult::INVALID_SECURITY_ORIGIN);
+  // On ChromeOS, the test profile does not belong to the active user.
+  EXPECT_EQ(
+      future.Get(),
+      BUILDFLAG(IS_CHROMEOS)
+          ? blink::mojom::MediaStreamRequestResult::PERMISSION_DENIED_BY_SYSTEM
+          : blink::mojom::MediaStreamRequestResult::INVALID_SECURITY_ORIGIN);
 }
 
 class TestFileSelectListener : public content::FileSelectListener {
@@ -702,6 +788,405 @@ TEST_F(GlicViewPwcTest, EmptyInitialSize_InformsSizeAfterLayout) {
             view_ptr->GetContentsBounds().size());
   EXPECT_EQ(view_ptr->GetContentsBounds().size(), gfx::Size(200, 300));
 }
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_ClampsForwardsDeduplicatesAndSuppressesSetSize) {
+  std::vector<gfx::Size> resized_sizes;
+  auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget->SetBounds(gfx::Rect(0, 0, 400, 300));
+  auto* view = widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr));
+  widget->LayoutRootViewIfNecessary();
+
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* wc = fresh_pwc->web_contents();
+  ASSERT_TRUE(wc);
+  ASSERT_TRUE(wc->GetRenderWidgetHostView());
+
+  view->SetWebContents(wc);
+  ASSERT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 300));
+
+  view->SetAutoResizeCallback(base::BindRepeating(
+      [](std::vector<gfx::Size>* sizes, const gfx::Size& new_size) {
+        sizes->push_back(new_size);
+      },
+      &resized_sizes));
+
+  view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+  EXPECT_TRUE(view->auto_resize_enabled());
+
+  // On Aura, resizing the hosting Widget updates the NativeViewHost container
+  // bounds (`GetVisibleViewportSize()`), whereas on macOS NativeViewHostMac
+  // does not synchronously update `TestRenderWidgetHostView` bounds in unit
+  // tests (leaving `GetVisibleViewportSize()` at `400x300`, directly
+  // reflecting that `GlicView::UpdateWebContentsSize` suppressed
+  // `rwhv->SetSize()`). Explicit `rwhv->SetSize()` overrides are also
+  // suppressed on frame lifecycle hooks and on unattached `GlicView` bounds
+  // changes while auto-resize is active.
+  widget->SetBounds(gfx::Rect(0, 0, 400, 360));
+  widget->LayoutRootViewIfNecessary();
+#if defined(USE_AURA)
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 360));
+#else
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 300));
+#endif
+  wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  view->RenderFrameHostChanged(nullptr, wc->GetPrimaryMainFrame());
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(120, 120));
+  content::RenderFrameHostTester::For(wc->GetPrimaryMainFrame())
+      ->InitializeRenderFrameIfNeeded();
+  view->RenderFrameCreated(wc->GetPrimaryMainFrame());
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(120, 120));
+
+  auto unattached_pwc = CreatePwc();
+  content::WebContents* unattached_wc = unattached_pwc->web_contents();
+  auto unattached_view =
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr);
+  unattached_view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+  unattached_view->SetWebContents(unattached_wc);
+  unattached_wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  unattached_view->SetSize(gfx::Size(400, 340));
+  EXPECT_EQ(unattached_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(120, 120));
+
+  // Normal resize within bounds forwards and deduplicates repeated sizes.
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(400, 260));
+  ASSERT_EQ(resized_sizes.size(), 1u);
+  EXPECT_EQ(resized_sizes.back(), gfx::Size(400, 260));
+
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(400, 260));
+  EXPECT_EQ(resized_sizes.size(), 1u);
+
+  // Re-applying identical auto-resize bounds preserves last_auto_resize_size_
+  // so duplicate notifications stay suppressed.
+  view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(400, 260));
+  EXPECT_EQ(resized_sizes.size(), 1u);
+
+  // Clamps sizes below min_size and above max_size.
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(200, 50));
+  ASSERT_EQ(resized_sizes.size(), 2u);
+  EXPECT_EQ(resized_sizes.back(), gfx::Size(400, 100));
+
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(600, 900));
+  ASSERT_EQ(resized_sizes.size(), 3u);
+  EXPECT_EQ(resized_sizes.back(), gfx::Size(400, 480));
+}
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_DisableRestoresExplicitSizingAndIgnoresCallbacks) {
+  int callback_count = 0;
+  auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget->SetBounds(gfx::Rect(0, 0, 400, 350));
+  auto* view = widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 350), nullptr));
+  widget->LayoutRootViewIfNecessary();
+
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* wc = fresh_pwc->web_contents();
+  view->SetWebContents(wc);
+
+  view->SetAutoResizeCallback(base::BindRepeating(
+      [](int* count, const gfx::Size&) { ++(*count); }, &callback_count));
+
+  view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+  wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+
+  view->DisableAutoResize();
+  EXPECT_FALSE(view->auto_resize_enabled());
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 350));
+
+  wc->GetDelegate()->ResizeDueToAutoResize(wc, gfx::Size(400, 280));
+  EXPECT_EQ(callback_count, 0);
+
+  widget->SetBounds(gfx::Rect(0, 0, 400, 420));
+  widget->LayoutRootViewIfNecessary();
+  wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  view->RenderFrameHostChanged(nullptr, wc->GetPrimaryMainFrame());
+  EXPECT_EQ(wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 420));
+}
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_NonPwcOverlayWebContentsStillReceivesSetSize) {
+  int resize_count = 0;
+  auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget->SetBounds(gfx::Rect(0, 0, 400, 300));
+  auto* view = widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr));
+  widget->LayoutRootViewIfNecessary();
+
+  view->SetAutoResizeCallback(base::BindRepeating(
+      [](int* count, const gfx::Size&) { ++(*count); }, &resize_count));
+  view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+
+  // Attach a non-PWC WebContents (simulating chrome://glic/overlay during
+  // DisplayState::kShowingOverlay). It must receive normal SetSize() updates.
+  auto overlay_wc = content::WebContents::Create(
+      content::WebContents::CreateParams(profile()));
+  ASSERT_EQ(pwc::PrivilegedWebContents::FromWebContents(overlay_wc.get()),
+            nullptr);
+  view->SetWebContents(overlay_wc.get());
+  EXPECT_TRUE(view->auto_resize_enabled());
+  EXPECT_EQ(overlay_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 300));
+
+  widget->SetBounds(gfx::Rect(0, 0, 400, 420));
+  widget->LayoutRootViewIfNecessary();
+  overlay_wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  view->RenderFrameHostChanged(nullptr, overlay_wc->GetPrimaryMainFrame());
+  EXPECT_EQ(overlay_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(400, 420));
+
+  view->ResizeDueToAutoResize(overlay_wc.get(), gfx::Size(400, 250));
+  EXPECT_EQ(resize_count, 0);
+
+  // Swapping in the PWC guest activates auto-resize on the guest.
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* guest_wc = fresh_pwc->web_contents();
+  view->SetWebContents(guest_wc);
+  guest_wc->GetDelegate()->ResizeDueToAutoResize(guest_wc, gfx::Size(400, 250));
+  EXPECT_EQ(resize_count, 1);
+}
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_SetWebContentsNullptrAndDestructorDisableOnPwcRwhv) {
+  // 1. Detaching via SetWebContents(nullptr) disables auto-resize on the PWC's
+  // RWHV (syncing its viewport size) while keeping view->auto_resize_enabled().
+  {
+    auto widget =
+        CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+    widget->SetBounds(gfx::Rect(0, 0, 400, 350));
+    auto* view = widget->SetContentsView(
+        std::make_unique<GlicView>(profile(), gfx::Size(400, 350), nullptr));
+    widget->LayoutRootViewIfNecessary();
+
+    auto pwc1 = CreatePwc();
+    content::WebContents* wc1 = pwc1->web_contents();
+    view->SetWebContents(wc1);
+    view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+
+    widget->SetBounds(gfx::Rect(0, 0, 400, 380));
+    widget->LayoutRootViewIfNecessary();
+    wc1->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+    ASSERT_EQ(wc1->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+              gfx::Size(120, 120));
+
+    view->SetWebContents(nullptr);
+    EXPECT_TRUE(view->auto_resize_enabled());
+    EXPECT_EQ(pwc1->embedder_delegate(), nullptr);
+    EXPECT_EQ(wc1->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+              gfx::Size(400, 380));
+  }
+
+  // 2. Destroying GlicView while a PWC is still attached (e.g.
+  // GlicFloatingUi::Close resetting glic_widget_) disables auto-resize on the
+  // PWC's RWHV before clearing the embedder delegate.
+  {
+    auto pwc2 = CreatePwc();
+    content::WebContents* wc2 = pwc2->web_contents();
+    {
+      auto widget =
+          CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+      widget->SetBounds(gfx::Rect(0, 0, 400, 360));
+      auto* view = widget->SetContentsView(
+          std::make_unique<GlicView>(profile(), gfx::Size(400, 360), nullptr));
+      widget->LayoutRootViewIfNecessary();
+
+      view->SetWebContents(wc2);
+      view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+      wc2->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+    }
+    EXPECT_EQ(pwc2->embedder_delegate(), nullptr);
+    EXPECT_EQ(wc2->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+              gfx::Size(400, 360));
+  }
+}
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_ClampsInvalidBoundsGuardsInputAndResetsDedup) {
+  std::vector<gfx::Size> resized_sizes;
+  auto widget = CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  widget->SetBounds(gfx::Rect(0, 0, 400, 300));
+  auto* view = widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr));
+  widget->LayoutRootViewIfNecessary();
+
+  auto pwc1 = CreatePwc();
+  content::WebContents* wc1 = pwc1->web_contents();
+  auto pwc2 = CreatePwc();
+  content::WebContents* wc2 = pwc2->web_contents();
+  view->SetWebContents(wc1);
+
+  // Zero min dimensions clamp to 1 and inverted max_size clamps up to min_size.
+  view->EnableAutoResize(gfx::Size(0, 0), gfx::Size(0, 0));
+
+  // Notification before a callback is installed must not latch dedup state.
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(50, 50));
+
+  view->SetAutoResizeCallback(base::BindRepeating(
+      [](std::vector<gfx::Size>* sizes, const gfx::Size& new_size) {
+        sizes->push_back(new_size);
+      },
+      &resized_sizes));
+
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(50, 50));
+  ASSERT_EQ(resized_sizes.size(), 1u);
+  EXPECT_EQ(resized_sizes.back(), gfx::Size(1, 1));
+
+  // Empty sizes and mismatched WebContents sources are ignored.
+  view->EnableAutoResize(gfx::Size(200, 100), gfx::Size(150, 80));
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(0, 200));
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(400, 0));
+  view->ResizeDueToAutoResize(wc2, gfx::Size(200, 100));
+  EXPECT_EQ(resized_sizes.size(), 1u);
+
+  // Inverted max_size (150x80 < 200x100) clamps to min_size (200x100).
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(300, 300));
+  ASSERT_EQ(resized_sizes.size(), 2u);
+  EXPECT_EQ(resized_sizes.back(), gfx::Size(200, 100));
+
+  // Re-setting the same WebContents preserves dedup.
+  view->SetWebContents(wc1);
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(300, 300));
+  EXPECT_EQ(resized_sizes.size(), 2u);
+
+  // Changing bounds, re-enabling after disable, and swapping PWCs each reset
+  // dedup so a repeated size is re-emitted.
+  view->EnableAutoResize(gfx::Size(200, 100), gfx::Size(400, 480));
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(200, 100));
+  ASSERT_EQ(resized_sizes.size(), 3u);
+
+  view->DisableAutoResize();
+  view->EnableAutoResize(gfx::Size(200, 100), gfx::Size(400, 480));
+  wc1->GetDelegate()->ResizeDueToAutoResize(wc1, gfx::Size(200, 100));
+  ASSERT_EQ(resized_sizes.size(), 4u);
+
+  view->SetWebContents(wc2);
+  wc2->GetDelegate()->ResizeDueToAutoResize(wc2, gfx::Size(200, 100));
+  ASSERT_EQ(resized_sizes.size(), 5u);
+}
+
+// WebContentsViewMac maintains a single `views_host_` and requires detaching
+// the old WebView before attaching a new one.
+#if !BUILDFLAG(IS_MAC)
+TEST_F(
+    GlicViewPwcTest,
+    AutoResize_NonAutoResizingTakeoverBeforeOldDetachDisablesRwhvAutoResize) {
+  int floating_resize_count = 0;
+  auto floating_widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  floating_widget->SetBounds(gfx::Rect(0, 0, 400, 300));
+  auto* floating_view = floating_widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr));
+  floating_widget->LayoutRootViewIfNecessary();
+
+  floating_view->SetAutoResizeCallback(
+      base::BindRepeating([](int* count, const gfx::Size&) { ++(*count); },
+                          &floating_resize_count));
+
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* pwc_wc = fresh_pwc->web_contents();
+  floating_view->SetWebContents(pwc_wc);
+  floating_view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+  pwc_wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  ASSERT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(120, 120));
+
+  // A non-auto-resizing GlicView (e.g. side panel) takes over the PWC before
+  // the old floating GlicView detaches. It must disable auto-resize on the
+  // RWHV and adopt the new view's bounds.
+  auto side_panel_widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  side_panel_widget->SetBounds(gfx::Rect(0, 0, 360, 500));
+  auto* side_panel_view = side_panel_widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(360, 500), nullptr));
+  side_panel_widget->LayoutRootViewIfNecessary();
+
+  side_panel_view->SetWebContents(pwc_wc);
+  EXPECT_FALSE(side_panel_view->auto_resize_enabled());
+  EXPECT_EQ(fresh_pwc->embedder_delegate(), side_panel_view);
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(360, 500));
+
+  // Detaching the old floating view afterwards must neither clear the new
+  // view's embedder delegate nor overwrite its viewport size.
+  floating_view->SetWebContents(nullptr);
+  EXPECT_EQ(fresh_pwc->embedder_delegate(), side_panel_view);
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(360, 500));
+
+  pwc_wc->GetDelegate()->ResizeDueToAutoResize(pwc_wc, gfx::Size(400, 260));
+  EXPECT_EQ(floating_resize_count, 0);
+
+  // Subsequent widget resizes on the new view continue updating the RWHV.
+  side_panel_widget->SetBounds(gfx::Rect(0, 0, 380, 520));
+  side_panel_widget->LayoutRootViewIfNecessary();
+  pwc_wc->GetRenderWidgetHostView()->SetSize(gfx::Size(120, 120));
+  side_panel_view->RenderFrameHostChanged(nullptr,
+                                          pwc_wc->GetPrimaryMainFrame());
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(380, 520));
+}
+
+TEST_F(GlicViewPwcTest,
+       AutoResize_StaleViewDoesNotReenableOrOverwriteAfterTakeoverAndDetach) {
+  auto floating_view =
+      std::make_unique<GlicView>(profile(), gfx::Size(400, 300), nullptr);
+
+  auto fresh_pwc = CreatePwc();
+  content::WebContents* pwc_wc = fresh_pwc->web_contents();
+  floating_view->SetWebContents(pwc_wc);
+  floating_view->EnableAutoResize(gfx::Size(400, 100), gfx::Size(400, 480));
+
+  auto side_panel_widget =
+      CreateTestWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  side_panel_widget->SetBounds(gfx::Rect(0, 0, 360, 500));
+  auto* side_panel_view = side_panel_widget->SetContentsView(
+      std::make_unique<GlicView>(profile(), gfx::Size(360, 500), nullptr));
+  side_panel_widget->LayoutRootViewIfNecessary();
+
+  // Side panel takes over the PWC while floating_view still observes it.
+  side_panel_view->SetWebContents(pwc_wc);
+  ASSERT_EQ(fresh_pwc->embedder_delegate(), side_panel_view);
+  ASSERT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(360, 500));
+
+  // Stale floating_view lifecycle/bounds updates must not take over or alter
+  // the new view's RWHV size.
+  floating_view->EnableAutoResize(gfx::Size(400, 120), gfx::Size(400, 520));
+  floating_view->RenderFrameHostChanged(nullptr, pwc_wc->GetPrimaryMainFrame());
+  content::RenderFrameHostTester::For(pwc_wc->GetPrimaryMainFrame())
+      ->InitializeRenderFrameIfNeeded();
+  floating_view->RenderFrameCreated(pwc_wc->GetPrimaryMainFrame());
+  EXPECT_EQ(fresh_pwc->embedder_delegate(), side_panel_view);
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(360, 500));
+
+  // Even after the side panel detaches (leaving embedder_delegate() null),
+  // disabling auto-resize or detaching on the stale floating_view must not
+  // overwrite the RWHV size with floating_view's old bounds.
+  side_panel_view->SetWebContents(nullptr);
+  ASSERT_EQ(fresh_pwc->embedder_delegate(), nullptr);
+  pwc_wc->GetRenderWidgetHostView()->SetSize(gfx::Size(380, 520));
+  ASSERT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(380, 520));
+
+  floating_view->DisableAutoResize();
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(380, 520));
+
+  floating_view->SetWebContents(nullptr);
+  EXPECT_EQ(pwc_wc->GetRenderWidgetHostView()->GetVisibleViewportSize(),
+            gfx::Size(380, 520));
+}
+#endif  // !BUILDFLAG(IS_MAC)
 
 TEST_F(GlicViewTest, NativeLoadingPlaceholderFeaturePrecedence) {
   EXPECT_FALSE(features::IsGlicNativeLoadingPlaceholderEnabled());
@@ -1234,7 +1719,7 @@ TEST_F(GlicViewTest,
   widget->Show();
   widget->Activate();
 
-  // Even when a WebContents is attached (<webview> mode), GlicView itself is
+  // Even when a WebContents is attached, GlicView itself is
   // unfocusable while covered by the native loading placeholder so keyboard Tab
   // traversal does not visit the hidden WebContents.
   EXPECT_EQ(view->GetFocusBehavior(), views::View::FocusBehavior::NEVER);
@@ -1732,6 +2217,26 @@ TEST_F(GlicViewTest,
 
   send_key(ui::VKEY_PASTE, ui::EF_NONE);
   EXPECT_EQ(interaction_count, ++expected_count);
+}
+
+TEST_F(GlicViewTest, SizeChangedCallbackRunsWithoutWebContents) {
+  auto glic_view =
+      std::make_unique<GlicView>(profile(), gfx::Size(384, 675), nullptr);
+  ASSERT_EQ(glic_view->web_contents(), nullptr);
+
+  int callback_count = 0;
+  glic_view->SetSizeChangedCallback(base::BindRepeating(
+      [](int* count) { ++(*count); }, base::Unretained(&callback_count)));
+
+  glic_view->SetSize(gfx::Size(420, 880));
+  EXPECT_EQ(callback_count, 1);
+
+  // Move-only bounds changes without a size change should not fire.
+  glic_view->SetBoundsRect(gfx::Rect(gfx::Point(25, 40), gfx::Size(420, 880)));
+  EXPECT_EQ(callback_count, 1);
+
+  glic_view->SetSize(gfx::Size(450, 920));
+  EXPECT_EQ(callback_count, 2);
 }
 
 }  // namespace glic

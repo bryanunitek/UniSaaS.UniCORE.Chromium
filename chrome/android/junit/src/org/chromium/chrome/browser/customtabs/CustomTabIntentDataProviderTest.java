@@ -70,6 +70,7 @@ import org.mockito.Mockito;
 import org.robolectric.Robolectric;
 import org.robolectric.annotation.Config;
 
+import org.chromium.base.FeatureOverrides;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.SupplierUtils;
@@ -93,6 +94,7 @@ import org.chromium.chrome.browser.customtabs.features.toolbar.CustomTabToolbarC
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.firstrun.FirstRunStatus;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.flags.ChromeFeatures;
 import org.chromium.chrome.browser.flags.CustomTabProfileType;
 import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
@@ -916,7 +918,7 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_RESIZABLE_FOR_THIRD_PARTIES)
     public void isAllowedThirdParty_noDefaultPolicy() {
-        ChromeFeatureList.sCctResizableForThirdPartiesDenylistEntries.setForTesting(
+        ChromeFeatures.CCTResizableForThirdPartiesDenylistEntries.setValueForTesting(
                 "com.dc.joker|com.marvel.thanos");
         // If no default-policy is present, it defaults to use-denylist.
         assertFalse(
@@ -936,8 +938,8 @@ public class CustomTabIntentDataProviderTest {
                     + ":default_policy/use-denylist"
                     + "/denylist_entries/com.dc.joker|com.marvel.thanos")
     public void isAllowedThirdParty_denylist() {
-        ChromeFeatureList.sCctResizableForThirdPartiesDefaultPolicy.setForTesting("use-denylist");
-        ChromeFeatureList.sCctResizableForThirdPartiesDenylistEntries.setForTesting(
+        ChromeFeatures.CCTResizableForThirdPartiesDefaultPolicy.setValueForTesting("use-denylist");
+        ChromeFeatures.CCTResizableForThirdPartiesDenylistEntries.setValueForTesting(
                 "com.dc.joker|com.marvel.thanos");
         assertFalse(
                 "Entry in denylist should be rejected",
@@ -956,8 +958,8 @@ public class CustomTabIntentDataProviderTest {
                     + ":default_policy/use-allowlist"
                     + "/allowlist_entries/com.pixar.woody|com.disney.ariel")
     public void isAllowedThirdParty_allowlist() {
-        ChromeFeatureList.sCctResizableForThirdPartiesDefaultPolicy.setForTesting("use-allowlist");
-        ChromeFeatureList.sCctResizableForThirdPartiesAllowlistEntries.setForTesting(
+        ChromeFeatures.CCTResizableForThirdPartiesDefaultPolicy.setValueForTesting("use-allowlist");
+        ChromeFeatures.CCTResizableForThirdPartiesAllowlistEntries.setValueForTesting(
                 "com.pixar.woody|com.disney.ariel");
         assertTrue(
                 "Entry in allowlist should be accepted",
@@ -1022,7 +1024,7 @@ public class CustomTabIntentDataProviderTest {
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.dc.joker");
         CustomTabsConnection.setInstanceForTesting(connection);
         var dataProvider = new CustomTabIntentDataProvider(intent, mContext, COLOR_SCHEME_LIGHT);
-        ChromeFeatureList.sCctResizableForThirdPartiesDenylistEntries.setForTesting(
+        ChromeFeatures.CCTResizableForThirdPartiesDenylistEntries.setValueForTesting(
                 "com.dc.joker|com.marvel.thanos");
         assertEquals("Width should be 0", 0, dataProvider.getInitialActivityWidth());
     }
@@ -1280,6 +1282,20 @@ public class CustomTabIntentDataProviderTest {
         Mockito.clearInvocations(intent);
     }
 
+    private static void setAutoTranslateParams(
+            boolean allowAllFirstParties, String packageNamesAllowlist) {
+        FeatureOverrides.newBuilder()
+                .param(
+                        ChromeFeatures.CctAutoTranslate.NAME,
+                        ChromeFeatures.CctAutoTranslateAllowAllFirstParties.NAME,
+                        allowAllFirstParties)
+                .param(
+                        ChromeFeatures.CctAutoTranslate.NAME,
+                        ChromeFeatures.CctAutoTranslatePackageNamesAllowlist.NAME,
+                        packageNamesAllowlist)
+                .apply();
+    }
+
     @Test
     @DisableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateFeatureDisabled() {
@@ -1300,9 +1316,8 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateExtraMissing() {
-        ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.setForTesting(false);
-        ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.setForTesting(
-                "com.example.foo|com.example.bar");
+        setAutoTranslateParams(
+                /* allowAllFirstParties= */ false, "com.example.foo|com.example.bar");
 
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.example.foo");
@@ -1320,9 +1335,8 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateWithAllowedPackageName() {
-        ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.setForTesting(false);
-        ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.setForTesting(
-                "com.example.foo|com.example.bar");
+        setAutoTranslateParams(
+                /* allowAllFirstParties= */ false, "com.example.foo|com.example.bar");
 
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.example.foo");
@@ -1341,9 +1355,8 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateWithoutAllowedPackageName() {
-        ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.setForTesting(false);
-        ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.setForTesting(
-                "com.example.foo|com.example.bar");
+        setAutoTranslateParams(
+                /* allowAllFirstParties= */ false, "com.example.foo|com.example.bar");
 
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.not.in.allowlist");
@@ -1362,9 +1375,7 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateWithFirstPartyAllowed() {
-        ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.setForTesting(true);
-        ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.setForTesting(
-                "com.example.foo|com.example.bar");
+        setAutoTranslateParams(/* allowAllFirstParties= */ true, "com.example.foo|com.example.bar");
 
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.not.in.allowlist");
@@ -1384,9 +1395,7 @@ public class CustomTabIntentDataProviderTest {
     @Test
     @EnableFeatures(ChromeFeatureList.CCT_AUTO_TRANSLATE)
     public void getTranslateLanguage_autoTranslateWithThirdPartyPackageName() {
-        ChromeFeatureList.sCctAutoTranslateAllowAllFirstParties.setForTesting(true);
-        ChromeFeatureList.sCctAutoTranslatePackageNamesAllowlist.setForTesting(
-                "com.example.foo|com.example.bar");
+        setAutoTranslateParams(/* allowAllFirstParties= */ true, "com.example.foo|com.example.bar");
 
         CustomTabsConnection connection = Mockito.mock(CustomTabsConnection.class);
         when(connection.getClientPackageNameForSession(any())).thenReturn("com.not.in.allowlist");

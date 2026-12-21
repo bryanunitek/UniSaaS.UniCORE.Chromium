@@ -48,10 +48,6 @@ GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kUseAutomaticSyncTokenManagement);
 
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kEnableMSAAOnNewIntelGPUs);
 
-#if BUILDFLAG(IS_WIN)
-GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kNoUndamagedOverlayPromotion);
-#endif
-
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_IOS)
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kAdjustGpuProcessPriority);
 #endif
@@ -238,6 +234,7 @@ GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGPUUseHLSL2021);
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGPUQualcommWindows);
 #endif
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGPUUseDedicatedTransferBuffer);
+GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGPUSingleDawnInstance);
 GPU_CONFIG_EXPORT extern const base::FeatureParam<std::string>
     kWebGPUDisabledToggles;
 GPU_CONFIG_EXPORT extern const base::FeatureParam<std::string>
@@ -296,6 +293,8 @@ GPU_CONFIG_EXPORT extern const base::FeatureParam<int>
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGPUCompatibilityMode);
 
 GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kWebGLDeleteBuffersInBackground);
+
+GPU_CONFIG_EXPORT BASE_DECLARE_FEATURE(kAsyncWebGLCommandBufferTeardown);
 
 GPU_CONFIG_EXPORT bool IsGraphiteContextThreadSafe();
 

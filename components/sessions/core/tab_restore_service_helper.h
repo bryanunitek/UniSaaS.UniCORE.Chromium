@@ -15,6 +15,7 @@
 #include "base/observer_list.h"
 #include "base/time/time.h"
 #include "base/trace_event/memory_dump_provider.h"
+#include "base/types/expected.h"
 #include "build/build_config.h"
 #include "components/sessions/core/session_id.h"
 #include "components/sessions/core/session_types.h"
@@ -58,10 +59,10 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
     // the persisted entries need to be rewritten.
     virtual void OnEntriesModified();
 
-    // Invoked before the entry is restored. |entry_iterator| points to the
-    // entry corresponding to the session identified by |id|.
+    // Invoked on successful restore of |id|. |removed_entry| points to the
+    // top-level entry about to be erased, or end() if none will be erased.
     virtual void OnRestoreEntryById(SessionID id,
-                                    Entries::const_iterator entry_iterator);
+                                    Entries::const_iterator removed_entry);
 
     // Invoked after an entry was added.
     virtual void OnAddEntry();
@@ -124,10 +125,10 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
   void DeleteNavigationEntries(const DeletionPredicate& predicate);
 
   const Entries& entries() const;
-  std::vector<LiveTab*> RestoreMostRecentEntry(LiveTabContext* context);
+  void RestoreMostRecentEntry(LiveTabContext* context);
   void RemoveEntryById(SessionID id);
   void RemoveLeastRecentlyUsedEntries(int num_to_remove);
-  std::optional<std::vector<LiveTab*>> RestoreEntryById(
+  TabRestoreService::RestoreResult RestoreEntryById(
       LiveTabContext* context,
       SessionID id,
       ui::mojom::WindowOpenDisposition disposition);
@@ -179,6 +180,8 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
                    LiveTabContext* context,
                    LiveTab* live_tab);
 
+  LiveTabContext* CreateNormalContext(LiveTabContext* context);
+
   // Helper for `RestoreEntryById()` that restores a single tab and returns the
   // `LiveTabContext` into which it was restored (creating a new window if
   // `context` is null). Respects `disposition`, or the tab's original
@@ -187,6 +190,7 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
   // `session_restore_type` indicates the type of session entry the tab belongs
   // to. `is_restoring_group_or_window` indicates whether the tab is restored
   // alongside other tabs in the same group or window.
+  // Returns nullptr if a required context cannot be created.
   LiveTabContext* RestoreTab(const Tab& tab,
                              LiveTabContext* context,
                              ui::mojom::WindowOpenDisposition disposition,
@@ -210,7 +214,8 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
                            bool is_restoring_group_or_window);
 
   // Helper for `RestoreEntryById()`. Restores a single entry from `window`,
-  // identified by `id`, which may be a tab, group, or split.
+  // identified by `id`, which may be a tab, group, or split. Returns nullptr
+  // if the required context cannot be created, leaving the entry available.
   LiveTabContext* RestoreTabOrGroupFromWindow(
       Window& window,
       SessionID id,
@@ -228,13 +233,13 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
       sessions::tab_restore::Type session_restore_type,
       std::vector<base::WeakPtr<LiveTab>>& live_tabs);
 
-  // Helper function for RestoreEntryById(). Restores a single split view from
-  // the `group`. Returns true if a split was found and restored.
-  bool RestoreSplitFromGroup(Group& group,
-                             SessionID id,
-                             LiveTabContext** context,
-                             ui::mojom::WindowOpenDisposition disposition,
-                             std::vector<base::WeakPtr<LiveTab>>& live_tabs);
+  // Restores a single split view from `group` and returns its destination.
+  base::expected<LiveTabContext*, TabRestoreService::RestoreResult::Status>
+  RestoreSplitFromGroup(Group& group,
+                        SessionID id,
+                        LiveTabContext* context,
+                        ui::mojom::WindowOpenDisposition disposition,
+                        std::vector<base::WeakPtr<LiveTab>>& live_tabs);
 
   // Helper function for CreateHistoricalGroup. Returns a Group populated with
   // metadata for the tab group `id`.

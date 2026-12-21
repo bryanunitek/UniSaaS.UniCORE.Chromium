@@ -6,6 +6,8 @@
 
 #include <utility>
 
+#include "media/base/encryption_scheme.h"
+
 namespace media {
 
 VideoCodecInfo::VideoCodecInfo() = default;
@@ -24,22 +26,18 @@ VideoCodecInfo::VideoCodecInfo(const VideoCodecInfo& other) = default;
 
 VideoCodecInfo::~VideoCodecInfo() = default;
 
-bool operator==(const VideoCodecInfo& lhs, const VideoCodecInfo& rhs) {
-  return lhs.supported_profiles == rhs.supported_profiles &&
-         lhs.supports_clear_lead == rhs.supports_clear_lead;
-}
+bool operator==(const VideoCodecInfo& lhs, const VideoCodecInfo& rhs) = default;
 
 CdmCapability::CdmCapability() = default;
 
-CdmCapability::CdmCapability(
-    base::flat_set<AudioCodec> audio_codecs,
-    VideoCodecMap video_codecs,
-    base::flat_set<EncryptionScheme> encryption_schemes,
-    base::flat_set<CdmSessionType> session_types,
-    base::Version version)
+CdmCapability::CdmCapability(base::flat_set<AudioCodec> audio_codecs,
+                             VideoCodecMap video_codecs,
+                             EncryptionSchemeSet encryption_schemes,
+                             base::flat_set<CdmSessionType> session_types,
+                             base::Version version)
     : audio_codecs(std::move(audio_codecs)),
       video_codecs(std::move(video_codecs)),
-      encryption_schemes(std::move(encryption_schemes)),
+      encryption_schemes(encryption_schemes),
       session_types(std::move(session_types)),
       version(std::move(version)) {}
 

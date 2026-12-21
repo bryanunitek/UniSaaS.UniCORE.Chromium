@@ -35,6 +35,7 @@
 #include "chrome/browser/actor/actor_surface_registry.h"
 #include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/tools/file_picker_interceptor.h"
 #include "components/actor/core/actor_surface.h"
 #include "components/sessions/core/session_id.h"
 #include "ui/base/page_transition_types.h"
@@ -220,13 +221,16 @@ ActorSurfaceHandle ScopedHeadlessActorSurface::ReleaseOwnership(
 
 ActorKeyedService::ActorKeyedService(Profile* profile) : profile_(profile) {
   actor_ui_state_manager_ = std::make_unique<ui::ActorUiStateManager>(*this);
-  actor_task_ui_model_ = std::make_unique<ActorTaskUiModelImpl>(*this);
   headless_web_contents_manager_ =
       std::make_unique<HeadlessWebContentsManager>(profile_);
   surface_registry_ = std::make_unique<ActorSurfaceRegistry>(
       headless_web_contents_manager_.get());
+  actor_task_ui_model_ = std::make_unique<ActorTaskUiModelImpl>(*this);
   profile_observation_.Observe(profile_);
   actor::InitActionBlocklist(profile_);
+  if (profile_) {
+    FilePickerInterceptor::CleanupOrphanedScanDirs(profile_->GetPath());
+  }
 
   base::FilePath trace_path =
       base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(
@@ -378,19 +382,31 @@ tabs::TabInterface* ActorKeyedService::PromoteHeadlessActorSurface(
       /*index=*/-1, std::move(contents), /*should_pin=*/false,
       /*group=*/std::nullopt);
   CHECK(tab);
+  const tabs::TabHandle tab_handle = tab->GetHandle();
   // Creating the tab ran ActorSurfaceTabHelper -> OnTabCreated(), which
   // switched this surface, with its handle, to the tab.
-  CHECK_EQ(surface_registry_->GetForTab(tab->GetHandle()), actor_surface);
+  CHECK_EQ(surface_registry_->GetForTab(tab_handle), actor_surface);
+
+  base::WeakPtr<ActorKeyedService> weak_this = weak_ptr_factory_.GetWeakPtr();
+  // Selects the tab in `window`, but doesn't bring `window` to the front.
+  // Activate before notifying tasks so visibility and surface observers see the
+  // promoted tab as active while `tab_list` and `tab_handle` are still valid.
+  tab_list->ActivateTab(tab_handle);
+  if (!weak_this || !tab_handle.Get()) {
+    return nullptr;
+  }
+
   // Tasks using the surface skipped their tab-only setup while it was
   // headless; run it now.
   for (TaskId id : FindActiveTaskIdsForActorSurface(handle)) {
     if (ActorTask* task = GetTask(id)) {
       task->OnActorSurfacePromoted(handle);
+      if (!weak_this || !tab_handle.Get()) {
+        return nullptr;
+      }
     }
   }
-  // Selects the tab in `window`, but doesn't bring `window` to the front.
-  tab_list->ActivateTab(tab->GetHandle());
-  return tab;
+  return tab_handle.Get();
 }
 
 std::optional<ScopedHeadlessActorSurface>
@@ -749,6 +765,7 @@ void ActorKeyedService::ResetForTesting() {
     }
   }
   active_tasks_.clear();
+  pending_delete_tasks_.clear();
   external_trigger_expiry_.Stop();
   pending_tasks_.clear();
 }
@@ -810,7 +827,8 @@ TaskId ActorKeyedService::CreateTaskImpl(
         options.webui_task_options->actuation_tab_id.value());
   }
   if (initial_actor_surface.is_null() &&
-      options.execution_mode == proto::TargetSurface::HEADLESS) {
+      options.execution_mode == proto::TargetSurface::HEADLESS &&
+      SupportsHeadlessSurfaceCreation()) {
     ScopedHeadlessActorSurface headless_surface = CreateHeadlessActorSurface();
     initial_actor_surface = headless_surface.actor_surface_handle();
     task_headless_surfaces_.emplace(task_id, std::move(headless_surface));
@@ -1383,8 +1401,7 @@ std::vector<TaskId> ActorKeyedService::FindTaskIdsInActive(
 std::vector<TaskId> ActorKeyedService::FindActiveTaskIdsForActorSurface(
     ActorSurfaceHandle actor_surface_handle) const {
   return FindTaskIdsInActive([actor_surface_handle](const ActorTask& task) {
-    return task.HasActorSurface(actor_surface_handle) ||
-           task.GetLastActedActorSurfaces().contains(actor_surface_handle);
+    return task.IsTrackingActorSurface(actor_surface_handle);
   });
 }
 

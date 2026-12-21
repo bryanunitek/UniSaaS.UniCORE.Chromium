@@ -1,0 +1,134 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//build/config/android/rules.gni")
+import("//third_party/jni_zero/jni_zero.gni")
+
+generate_jni("jni_headers") {
+  sources = [ "java/src/org/chromium/chrome/browser/ui/hung_renderer/HungRendererDialogBridge.java" ]
+}
+
+source_set("bridge") {
+  sources = [
+    "hung_renderer_dialog_bridge.cc",
+    "hung_renderer_dialog_bridge.h",
+  ]
+  deps = [
+    ":jni_headers",
+    "//base",
+    "//skia",
+    "//third_party/jni_zero",
+    "//ui/android",
+    "//ui/gfx",
+  ]
+}
+
+source_set("tab_tracker") {
+  sources = [
+    "hung_renderer_tab_tracker.cc",
+    "hung_renderer_tab_tracker.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    "//chrome/browser/ui/hung_renderer",
+    "//components/favicon/content",
+    "//content/public/browser",
+    "//skia",
+    "//ui/gfx",
+  ]
+}
+
+source_set("hung_renderer") {
+  sources = [
+    "hung_renderer_dialog_android.cc",
+    "hung_renderer_dialog_android.h",
+  ]
+  public_deps = [
+    ":bridge",
+    ":tab_tracker",
+    "//base",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/browser/flags:flags_android",
+    "//content/public/common",
+    "//ui/base",
+  ]
+}
+
+android_library("java") {
+  srcjar_deps = [ ":jni_headers" ]
+  sources = [
+    "java/src/org/chromium/chrome/browser/ui/hung_renderer/HungRendererDialog.java",
+    "java/src/org/chromium/chrome/browser/ui/hung_renderer/HungRendererDialogBridge.java",
+  ]
+  deps = [
+    ":java_resources",
+    "//build/android:build_java",
+    "//third_party/jni_zero:jni_zero_java",
+    "//ui/android:ui_no_recycler_view_java",
+    "//ui/android:ui_utils_java",
+  ]
+  resources_package = "org.chromium.chrome.browser.ui.hung_renderer"
+}
+
+android_resources("java_resources") {
+  sources = [
+    "java/res/layout/hung_renderer_dialog_row.xml",
+    "java/res/layout/hung_renderer_dialog_view.xml",
+    "java/res/values/dimens.xml",
+  ]
+  deps = [
+    "//components/browser_ui/styles/android:java_resources",
+    "//ui/android:ui_java_resources",
+  ]
+}
+
+robolectric_library("junit") {
+  testonly = true
+  resources_package = "org.chromium.chrome.browser.ui.hung_renderer"
+  sources = [
+    "junit/src/org/chromium/chrome/browser/ui/hung_renderer/HungRendererDialogBridgeUnitTest.java",
+    "junit/src/org/chromium/chrome/browser/ui/hung_renderer/HungRendererDialogUnitTest.java",
+  ]
+  deps = [
+    ":java",
+    ":java_resources",
+    "//base:base_junit_test_support",
+    "//build/android:build_java",
+    "//components/browser_ui/theme/android:java_resources",
+    "//testing/android/junit:junit_test_support",
+    "//third_party/jni_zero:jni_zero_java",
+    "//third_party/junit",
+    "//third_party/mockito:mockito_java",
+    "//ui/android:ui_no_recycler_view_java",
+    "//ui/android:ui_utils_java",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "hung_renderer_tab_tracker_unittest.cc" ]
+  deps = [
+    ":tab_tracker",
+    "//base",
+    "//chrome/browser/tab_list",
+    "//chrome/browser/tab_list:test_support",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//components/favicon/content",
+    "//components/tabs:public",
+    "//components/tabs:test_support",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//skia",
+    "//testing/gmock",
+    "//testing/gtest",
+    "//ui/base/unowned_user_data",
+    "//ui/gfx",
+    "//url",
+  ]
+}

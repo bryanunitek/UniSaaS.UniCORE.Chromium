@@ -15,6 +15,7 @@
 
 #import "base/base64.h"
 #import "base/test/bind.h"
+#import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
 #import "base/types/expected.h"
 #import "components/actor/core/aggregated_journal.h"
@@ -132,6 +133,25 @@ class TabObservationControllerTest : public PlatformTest {
   }
 
  protected:
+  // Starts a tab observation and returns the `include_same_site_only()` value
+  // of the captured wrapper config, or `std::nullopt` if no wrapper is
+  // captured.
+  std::optional<bool> ObservedIncludeSameSiteOnly() {
+    FakePageContextWrapperFactory fake_factory;
+    web::FakeWebState web_state;
+    web_state.SetCurrentURL(GURL("https://example.com/"));
+    base::test::TestFuture<std::unique_ptr<TabObservationResponse>> future;
+    std::unique_ptr<TabObservationController> controller =
+        TabObservationController::ObserveTab(kTaskId, &journal_, &web_state,
+                                             future.GetCallback(),
+                                             &fake_factory);
+    FakePageContextWrapper* wrapper = fake_factory.last_wrapper();
+    if (!wrapper) {
+      return std::nullopt;
+    }
+    return wrapper.config.include_same_site_only();
+  }
+
   web::WebTaskEnvironment task_environment_;
   web::ScopedTestingWebClient web_client_;
   std::unique_ptr<TestProfileIOS> profile_;
@@ -392,10 +412,13 @@ TEST_F(TabObservationControllerTest,
   EXPECT_TRUE(wrapper.config.graft_cross_origin_frame_content());
   EXPECT_TRUE(wrapper.config.extract_paid_content());
   EXPECT_TRUE(wrapper.config.use_rich_extraction_with_actionable());
-  EXPECT_TRUE(wrapper.config.include_same_site_only());
+  EXPECT_FALSE(wrapper.config.include_same_site_only());
   EXPECT_TRUE(wrapper.config.extract_autofill());
   EXPECT_EQ(PageContextWrapperConfig::SnapshotCachePolicy::kBypassCache,
             wrapper.config.snapshot_cache_policy());
+  EXPECT_EQ(PageContextWrapperConfig::ScreenshotFormat::kJpeg,
+            wrapper.config.screenshot_format());
+  EXPECT_EQ(0.4f, wrapper.config.screenshot_quality());
 
   const std::vector<uint8_t> kScreenshotBytes = {0x89, 0x50, 0x4E, 0x47};
   auto page_context =
@@ -412,6 +435,7 @@ TEST_F(TabObservationControllerTest,
   ASSERT_NE(nullptr, response);
   EXPECT_EQ(web_state.GetUniqueIdentifier(), response->tab_id);
   EXPECT_TRUE(response->web_state_exists);
+  EXPECT_EQ("image/jpeg", response->screenshot_mime_type);
   ASSERT_TRUE(response->page_context_response.has_value());
   ASSERT_NE(nullptr, response->page_context_response.value());
   EXPECT_EQ(42, response->page_context_response.value()
@@ -458,6 +482,80 @@ TEST_F(TabObservationControllerTest,
   ASSERT_NE(nullptr, request_end_entry);
   EXPECT_TRUE(request_end_entry->data->details.empty());
   EXPECT_TRUE(IsStrictlyNestedPerTrack(journal_observer.entries()));
+}
+
+// Tests that the observation requests a PNG screenshot and reports its MIME
+// type when `kActorTabObservationScreenshotJpeg` is disabled.
+TEST_F(TabObservationControllerTest, JpegScreenshotDisabledRequestsPng) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(kActorTabObservationScreenshotJpeg);
+  FakePageContextWrapperFactory fake_factory;
+  web::FakeWebState web_state;
+  web_state.SetCurrentURL(GURL("https://example.com/"));
+
+  base::test::TestFuture<std::unique_ptr<TabObservationResponse>> future;
+  std::unique_ptr<TabObservationController> controller =
+      TabObservationController::ObserveTab(kTaskId, &journal_, &web_state,
+                                           future.GetCallback(), &fake_factory);
+
+  FakePageContextWrapper* wrapper = fake_factory.last_wrapper();
+  ASSERT_NE(nil, wrapper);
+  EXPECT_EQ(PageContextWrapperConfig::ScreenshotFormat::kPng,
+            wrapper.config.screenshot_format());
+
+  auto page_context =
+      std::make_unique<optimization_guide::proto::PageContext>();
+  page_context->set_tab_screenshot(
+      base::Base64Encode(std::vector<uint8_t>{0x89, 0x50, 0x4E, 0x47}));
+  [wrapper completeWithPageContext:std::move(page_context)];
+
+  const std::unique_ptr<TabObservationResponse>& response = future.Get();
+  ASSERT_NE(nullptr, response);
+  EXPECT_EQ("image/png", response->screenshot_mime_type);
+}
+
+// Tests that tab observations include cross-site frames when both
+// `kActorTabObservationIncludeCrossSiteFrames` and
+// `kPageContextScreenshotIframeInfoForAllFrames` are enabled.
+TEST_F(TabObservationControllerTest,
+       IncludeSameSiteOnlyFalseWhenBothSwitchesEnabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kActorTabObservationIncludeCrossSiteFrames,
+                            kPageContextScreenshotIframeInfoForAllFrames},
+      /*disabled_features=*/{});
+
+  std::optional<bool> include_same_site_only = ObservedIncludeSameSiteOnly();
+  ASSERT_TRUE(include_same_site_only.has_value());
+  EXPECT_FALSE(*include_same_site_only);
+}
+
+// Tests that tab observations use the same-site-only config when
+// `kActorTabObservationIncludeCrossSiteFrames` is disabled.
+TEST_F(TabObservationControllerTest,
+       IncludeSameSiteOnlyTrueWhenIncludeCrossSiteFramesDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kPageContextScreenshotIframeInfoForAllFrames},
+      /*disabled_features=*/{kActorTabObservationIncludeCrossSiteFrames});
+
+  std::optional<bool> include_same_site_only = ObservedIncludeSameSiteOnly();
+  ASSERT_TRUE(include_same_site_only.has_value());
+  EXPECT_TRUE(*include_same_site_only);
+}
+
+// Tests that tab observations use the same-site-only config when
+// `kPageContextScreenshotIframeInfoForAllFrames` is disabled.
+TEST_F(TabObservationControllerTest,
+       IncludeSameSiteOnlyTrueWhenIframeInfoForAllFramesDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kActorTabObservationIncludeCrossSiteFrames},
+      /*disabled_features=*/{kPageContextScreenshotIframeInfoForAllFrames});
+
+  std::optional<bool> include_same_site_only = ObservedIncludeSameSiteOnly();
+  ASSERT_TRUE(include_same_site_only.has_value());
+  EXPECT_TRUE(*include_same_site_only);
 }
 
 // Tests that destroying the controller from inside an `ObserveTab()` or

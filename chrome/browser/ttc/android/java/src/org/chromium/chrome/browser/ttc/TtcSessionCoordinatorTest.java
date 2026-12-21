@@ -20,6 +20,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ListAdapter;
+import android.widget.ListView;
 
 import androidx.core.view.ViewCompat;
 
@@ -46,10 +48,21 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher.ActivityState;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarPrefs;
 import org.chromium.chrome.browser.ui.floating_pill.FloatingPillLayer;
 import org.chromium.chrome.browser.ui.floating_pill.FloatingPillLayer.PillType;
+import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoordinator;
+import org.chromium.components.browser_ui.settings.SettingsNavigation;
+import org.chromium.components.browser_ui.settings.SettingsNavigation.SettingsFragment;
 import org.chromium.components.browser_ui.util.CustomTabLauncher;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.listmenu.ListMenuHost;
+import org.chromium.ui.listmenu.ListMenuItemProperties;
+import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
+import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.widget.AnchoredPopupWindow;
 
 import java.lang.ref.WeakReference;
 
@@ -68,6 +81,8 @@ public class TtcSessionCoordinatorTest {
     @Mock private FloatingPillLayer mFloatingPillLayer;
     @Mock private TtcShortcutHandler.Natives mShortcutHandlerJni;
     @Mock private CustomTabLauncher mCustomTabLauncher;
+    @Mock private BottomSheetSigninAndHistorySyncCoordinator mSigninCoordinator;
+    @Mock private SettingsNavigation mSettingsNavigation;
     @Captor private ArgumentCaptor<View> mPillCaptor;
     @Captor private ArgumentCaptor<TtcKeyedService.Observer> mServiceObserverCaptor;
 
@@ -92,6 +107,8 @@ public class TtcSessionCoordinatorTest {
         TtcShortcutHandlerJni.setInstanceForTesting(mShortcutHandlerJni);
         when(mShortcutHandlerJni.init(any(), any(), any())).thenReturn(1L);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
+        UserPrefs.setPrefServiceForTesting(
+                mProfile, AdaptiveToolbarPrefs.createPrefServiceForTesting());
         when(mWindowAndroid.getUnownedUserDataHost()).thenReturn(new UnownedUserDataHost());
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         when(mLifecycleDispatcher.getCurrentActivityState())
@@ -113,7 +130,8 @@ public class TtcSessionCoordinatorTest {
                         mWindowAndroid,
                         mProfileSupplier,
                         mLifecycleDispatcher,
-                        mCustomTabLauncher);
+                        mCustomTabLauncher,
+                        delegate -> mSigninCoordinator);
     }
 
     @Test
@@ -193,19 +211,6 @@ public class TtcSessionCoordinatorTest {
 
     @Test
     @Config(qualifiers = "sw600dp")
-    public void testVoicePlateCloseButtonEndsSession() {
-        when(mService.isSessionActive()).thenReturn(true);
-        createCoordinator();
-        verify(mFloatingPillLayer).addPill(mPillCaptor.capture(), eq(PillType.TTC_VOICE_PLATE));
-        ViewGroup plate = (ViewGroup) mPillCaptor.getValue();
-
-        // The close button is the plate's last child.
-        plate.getChildAt(plate.getChildCount() - 1).performClick();
-        verify(mService).endSession();
-    }
-
-    @Test
-    @Config(qualifiers = "sw600dp")
     public void testVoicePlateSaveTraceButtonSavesTrace() {
         when(mService.isSessionActive()).thenReturn(true);
         when(mService.canSaveDebugTrace()).thenReturn(true);
@@ -213,9 +218,52 @@ public class TtcSessionCoordinatorTest {
         verify(mFloatingPillLayer).addPill(mPillCaptor.capture(), eq(PillType.TTC_VOICE_PLATE));
         ViewGroup plate = (ViewGroup) mPillCaptor.getValue();
 
-        // The save trace button is just before the close button, at the end.
+        // The save trace button is just before the menu button, at the end.
         plate.getChildAt(plate.getChildCount() - 2).performClick();
         verify(mService).saveDebugTrace();
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testVoicePlateMenuItemsReachTheSession() {
+        SettingsNavigationFactory.setInstanceForTesting(mSettingsNavigation);
+        when(mService.isSessionActive()).thenReturn(true);
+        createCoordinator();
+        verify(mFloatingPillLayer).addPill(mPillCaptor.capture(), eq(PillType.TTC_VOICE_PLATE));
+        ViewGroup plate = (ViewGroup) mPillCaptor.getValue();
+        // The menu only opens for a plate in a window.
+        mRoot.addView(plate);
+
+        clickVoicePlateMenuItem(plate, R.string.ttc_overflow_menu_pin);
+        verify(mSettingsNavigation).startSettings(any(), eq(SettingsFragment.ADAPTIVE_TOOLBAR));
+
+        clickVoicePlateMenuItem(plate, R.string.ttc_overflow_menu_settings);
+        verify(mSettingsNavigation).startSettings(any(), eq(SettingsFragment.TTC));
+
+        clickVoicePlateMenuItem(plate, R.string.ttc_overflow_menu_close);
+        verify(mService).endSession();
+    }
+
+    /** Opens the voice plate's menu from its last button, and clicks the item titled titleId. */
+    private static void clickVoicePlateMenuItem(ViewGroup plate, int titleId) {
+        AnchoredPopupWindow[] popup = new AnchoredPopupWindow[1];
+        ListMenuHost.setMenuChangedListenerForTesting(
+                menu -> {
+                    if (menu != null) popup[0] = menu;
+                    return menu;
+                });
+        plate.getChildAt(plate.getChildCount() - 1).performClick();
+        ListView list = popup[0].getContentView().findViewById(org.chromium.ui.R.id.menu_list);
+        ListAdapter adapter = list.getAdapter();
+        for (int i = 0; i < adapter.getCount(); i++) {
+            PropertyModel item = ((ListItem) adapter.getItem(i)).model;
+            if (item.containsKey(ListMenuItemProperties.TITLE_ID)
+                    && item.get(ListMenuItemProperties.TITLE_ID) == titleId) {
+                adapter.getView(i, null, list).performClick();
+                return;
+            }
+        }
+        throw new AssertionError("No menu item " + titleId);
     }
 
     @Test

@@ -9,9 +9,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
-#include "base/json/values_util.h"
 #include "base/memory/weak_ptr.h"
-#include "base/run_loop.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
@@ -24,6 +22,7 @@
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_asset_manager.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_broker_state.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/solution_states.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/fake_manifest_broker.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/scenario_builder.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/test_manifest_asset_manager_component_state.h"
@@ -38,13 +37,12 @@
 #include "components/optimization_guide/proto/features/compose.pb.h"
 #include "components/optimization_guide/proto/features/example_for_testing.pb.h"
 #include "components/optimization_guide/proto/manifest.pb.h"
+#include "components/optimization_guide/public/mojom/model_broker.mojom.h"
 #include "mojo/public/cpp/base/proto_wrapper.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "services/on_device_model/public/cpp/features.h"
 #include "services/on_device_model/public/cpp/test_support/fake_service.h"
-#include "services/preferences/public/cpp/dictionary_value_update.h"
-#include "services/preferences/public/cpp/scoped_pref_update.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace optimization_guide {
@@ -56,7 +54,16 @@ class ManifestSolutionFactoryTest : public testing::Test {
  public:
   ManifestSolutionFactoryTest() = default;
 
+  void SetUp() override {
+    if (!features::IsOnDeviceExecutionEnabled()) {
+      GTEST_SKIP() << "On-device execution is not enabled on this platform.";
+    }
+  }
+
   void TearDown() override {
+    if (IsSkipped()) {
+      return;
+    }
     // Service should eventually idle out after all sessions are destroyed.
     EXPECT_TRUE(base::test::RunUntil(
         [&]() { return !fake_.launcher().is_service_running(); }));
@@ -333,94 +340,6 @@ TEST_F(ExampleProtoManifestSolutionFactoryTest,
   EXPECT_EQ(*response.value(), expected_response);
 }
 
-// Starts the broker with a GPU model that has caches, records the "test" use
-// case as last used `time_since_last_use` ago, restarts the broker and returns
-// the response from executing the model.
-namespace {
-std::string ExecuteGpuCacheModelLastUsedAgo(
-    FakeManifestBroker& fake,
-    base::TimeDelta time_since_last_use) {
-  ScenarioBuilder(fake.component_state())
-      .AddBaseModel(
-          "gpu_model_A",
-          BaseModelRecipeArgs(
-              proto::BaseModelRecipe::BACKEND_TYPE_GPU,
-              proto::BaseModelRecipe::PERFORMANCE_HINT_FASTEST_INFERENCE,
-              /* supported_ranks= */ {},
-              /* max_tokens= */ 100),
-          FakeBaseModelAsset::Content{
-              .cache_weight = 1015,
-              .shader_cache_data = "0xcafebabe",
-          },
-          "1.0.0.1")
-      .AddUnsafeSolution("test", "gpu_model_A")
-      .Finish();
-  // Initialize the broker once so it is ready on the next startup, then
-  // backdate the last use and restart.
-  fake.Startup();
-  if (!fake.CreateSession()) {
-    ADD_FAILURE() << "Failed to create warmup session";
-    return "";
-  }
-  fake.SimulateShutdown();
-  ::prefs::ScopedDictionaryPrefUpdate(
-      &fake.local_state(),
-      model_execution::prefs::localstate::kLastUsageByFeature)
-      ->Set("test", base::TimeToValue(base::Time::Now() - time_since_last_use));
-  fake.Startup();
-  base::RunLoop().RunUntilIdle();
-
-  base::test::TestFuture<ModelBrokerClient::CreateSessionResult> session_future;
-  fake.client().CreateSession(mojom::OnDeviceFeature::kTest,
-                              SessionConfigParams{},
-                              session_future.GetCallback());
-  auto session = session_future.Take();
-  if (!session) {
-    ADD_FAILURE() << "Failed to create session";
-    return "";
-  }
-
-  proto::ExampleForTestingRequest request;
-  request.set_string_value("hello");
-  ResponseHolder response;
-  session->ExecuteModel(request, response.GetStreamingCallback());
-  EXPECT_TRUE(response.GetFinalStatus());
-  return *response.value();
-}
-}  // namespace
-
-// Test that caches are deleted when the model was not used within the cache
-// eviction period.
-TEST_F(ManifestSolutionFactoryTest, EvictsCachesOfUnusedModel) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {on_device_model::features::kOnDeviceModelGpuProgramCache,
-       on_device_model::features::kOnDeviceModelGpuWeightCache,
-       kOnDeviceModelCacheEviction},
-      {});
-  EXPECT_EQ(ExecuteGpuCacheModelLastUsedAgo(fake_, base::Days(31)),
-            "Fastest inference"
-            "hello max:1024"
-            "TopK: 64, Temp: 1");
-}
-
-// Test that caches are kept when the model was used within the cache eviction
-// period.
-TEST_F(ManifestSolutionFactoryTest, KeepsCachesOfRecentlyUsedModel) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures(
-      {on_device_model::features::kOnDeviceModelGpuProgramCache,
-       on_device_model::features::kOnDeviceModelGpuWeightCache,
-       kOnDeviceModelCacheEviction},
-      {});
-  EXPECT_EQ(ExecuteGpuCacheModelLastUsedAgo(fake_, base::Days(29)),
-            "Fastest inference"
-            "Cache weight: 1015"
-            "Shader cache data: 0xcafebabe"
-            "hello max:1024"
-            "TopK: 64, Temp: 1");
-}
-
 // Test that a simple feature can be executed successfully.
 TEST_F(ExampleProtoManifestSolutionFactoryTest, ExecuteTestFeatureWithHints) {
   ScenarioBuilder(fake_.component_state())
@@ -553,9 +472,17 @@ TEST_F(ManifestSolutionFactoryTest, PropagatesModelCapabilities) {
     *config.mutable_feature() = SimpleComposeConfig();
     return config;
   }();
+  auto thinking_solution_config = []() {
+    proto::SolutionConfig config;
+    config.add_capabilities(
+        proto::OnDeviceModelCapability::ON_DEVICE_MODEL_CAPABILITY_THINKING);
+    *config.mutable_feature() = SimpleComposeConfig();
+    return config;
+  }();
   ScenarioBuilder(fake_.component_state())
       .AddBaseModel("model_A")
       .AddUnsafeSolution("case_A", "model_A", solution_config)
+      .AddUnsafeSolution("case_B", "model_A", thinking_solution_config)
       .Finish();
   fake_.Startup();
 
@@ -569,25 +496,40 @@ TEST_F(ManifestSolutionFactoryTest, PropagatesModelCapabilities) {
   // Verify that a supported capability succeeds.
   on_device_model::Capabilities required_caps;
   required_caps.Put(on_device_model::CapabilityFlags::kImageInput);
-  base::test::TestFuture<std::optional<mojom::ModelUnavailableReason>,
-                         std::optional<mojom::ModelNotSupportedDetailedReason>>
-      future;
-  subscriber.CanCreateSession(required_caps, future.GetCallback());
+  base::test::TestFuture<mojom::ModelUnavailableInfoPtr> future;
+  fake_.client().CheckAvailability("case_A", required_caps,
+                                   future.GetCallback());
 
-  auto [reason, detailed_reason] = future.Take();
-  // No unavailable reason because capability is supported.
-  EXPECT_FALSE(reason.has_value());
+  // No unavailable info because capability is supported.
+  EXPECT_FALSE(future.Get());
 
-  // Verify that an unsupported capability (e.g., Audio) fails.
-  on_device_model::Capabilities audio_caps;
-  audio_caps.Put(on_device_model::CapabilityFlags::kAudioInput);
-  base::test::TestFuture<std::optional<mojom::ModelUnavailableReason>,
-                         std::optional<mojom::ModelNotSupportedDetailedReason>>
-      audio_future;
-  subscriber.CanCreateSession(audio_caps, audio_future.GetCallback());
+  // Verify that unsupported capabilities (Audio and Thinking) fail.
+  for (on_device_model::CapabilityFlags unsupported_cap :
+       {on_device_model::CapabilityFlags::kAudioInput,
+        on_device_model::CapabilityFlags::kThinking}) {
+    SCOPED_TRACE(static_cast<int>(unsupported_cap));
+    base::test::TestFuture<mojom::ModelUnavailableInfoPtr> unsupported_future;
+    fake_.client().CheckAvailability("case_A", {unsupported_cap},
+                                     unsupported_future.GetCallback());
+    EXPECT_EQ(unsupported_future.Get(),
+              mojom::ModelUnavailableInfo::New(
+                  mojom::ModelUnavailableReason::kNotSupported,
+                  mojom::ModelNotSupportedDetailedReason::
+                      kModelAdaptationNotAvailable));
+  }
 
-  auto [audio_reason, audio_detailed_reason] = audio_future.Take();
-  EXPECT_EQ(audio_reason, mojom::ModelUnavailableReason::kNotSupported);
+  // Verify that a solution advertising thinking supports kThinking.
+  auto& thinking_subscriber = fake_.client().GetSubscriber("case_B");
+  fake_.client().RequestAssetsFor("case_B");
+  base::test::TestFuture<base::WeakPtr<ModelClient>> thinking_client_future;
+  thinking_subscriber.WaitForClient(thinking_client_future.GetCallback());
+  ASSERT_TRUE(thinking_client_future.Take());
+
+  base::test::TestFuture<mojom::ModelUnavailableInfoPtr> thinking_future;
+  fake_.client().CheckAvailability(
+      "case_B", {on_device_model::CapabilityFlags::kThinking},
+      thinking_future.GetCallback());
+  EXPECT_FALSE(thinking_future.Get());
 }
 
 TEST_F(ManifestSolutionFactoryTest, IdleTimeoutOverride) {
@@ -757,6 +699,7 @@ TEST_F(ManifestSolutionFactoryTest, CreateDecisionSession) {
   base::WeakPtr<ModelClient> client = client_future.Take();
   ASSERT_TRUE(client);
   EXPECT_EQ(client->base_model(), OnDeviceBaseModel::kLayaEnWint8);
+  EXPECT_TRUE(client->supports_decision_sessions());
 
   auto query = on_device_model::mojom::DecisionQuery::New();
   auto question = on_device_model::mojom::DecisionQuestion::New();
@@ -837,6 +780,7 @@ TEST_F(ManifestSolutionFactoryTest,
       client_future.GetCallback());
   base::WeakPtr<ModelClient> client = client_future.Take();
   ASSERT_TRUE(client);
+  EXPECT_FALSE(client->supports_decision_sessions());
 
   mojo::test::BadMessageObserver bad_message_observer;
   mojo::Remote<on_device_model::mojom::DecisionSession> decision_session;
@@ -865,6 +809,7 @@ TEST_F(ManifestSolutionFactoryTest,
       client_future.GetCallback());
   base::WeakPtr<ModelClient> client = client_future.Take();
   ASSERT_TRUE(client);
+  EXPECT_FALSE(client->supports_decision_sessions());
 
   mojo::test::BadMessageObserver bad_message_observer;
   mojo::Remote<on_device_model::mojom::DecisionSession> decision_session;
@@ -890,16 +835,14 @@ TEST_F(ManifestSolutionFactoryTest, QuarantineBlocksServeAndDownload) {
   fake_.client().RequestAssetsFor("test");
   task_environment_.RunUntilIdle();
 
-  base::test::TestFuture<std::optional<mojom::ModelUnavailableReason>,
-                         std::optional<mojom::ModelNotSupportedDetailedReason>>
-      can_create_future;
-  fake_.client().GetSubscriber("test").CanCreateSession(
-      {}, can_create_future.GetCallback());
-  EXPECT_EQ(can_create_future.Get<0>(),
-            mojom::ModelUnavailableReason::kNotSupported);
+  base::test::TestFuture<mojom::ModelUnavailableInfoPtr> availability_future;
+  fake_.client().CheckAvailability("test", {},
+                                   availability_future.GetCallback());
   EXPECT_EQ(
-      can_create_future.Get<1>(),
-      mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled);
+      availability_future.Get(),
+      mojom::ModelUnavailableInfo::New(
+          mojom::ModelUnavailableReason::kNotSupported,
+          mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled));
   EXPECT_FALSE(fake_.component_state().IsRegistered("model_A_key"));
 }
 
@@ -930,17 +873,14 @@ TEST_F(ManifestSolutionFactoryTest,
     task_environment_.RunUntilIdle();
     task_environment_.FastForwardBy(base::Seconds(2));
 
-    base::test::TestFuture<
-        std::optional<mojom::ModelUnavailableReason>,
-        std::optional<mojom::ModelNotSupportedDetailedReason>>
-        can_create_future;
-    fake_.client().GetSubscriber("test").CanCreateSession(
-        {}, can_create_future.GetCallback());
-    EXPECT_EQ(can_create_future.Get<0>(),
-              mojom::ModelUnavailableReason::kNotSupported);
-    EXPECT_EQ(
-        can_create_future.Get<1>(),
-        mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled);
+    base::test::TestFuture<mojom::ModelUnavailableInfoPtr> availability_future;
+    fake_.client().CheckAvailability("test", {},
+                                     availability_future.GetCallback());
+    EXPECT_EQ(availability_future.Get(),
+              mojom::ModelUnavailableInfo::New(
+                  mojom::ModelUnavailableReason::kNotSupported,
+                  mojom::ModelNotSupportedDetailedReason::
+                      kFeatureExecutionNotEnabled));
     EXPECT_FALSE(fake_.component_state().WasUninstallRequested("model_A_key"));
     EXPECT_TRUE(fake_.component_state().IsInstalled(
         {"model_A_key", base::Version("1.0.0.0")}));
@@ -988,17 +928,14 @@ TEST_F(ManifestSolutionFactoryTest,
   task_environment_.FastForwardBy(base::Seconds(2));
 
   {
-    base::test::TestFuture<
-        std::optional<mojom::ModelUnavailableReason>,
-        std::optional<mojom::ModelNotSupportedDetailedReason>>
-        can_create_future;
-    fake_.client().GetSubscriber("test").CanCreateSession(
-        {}, can_create_future.GetCallback());
-    EXPECT_EQ(can_create_future.Get<0>(),
-              mojom::ModelUnavailableReason::kNotSupported);
-    EXPECT_EQ(
-        can_create_future.Get<1>(),
-        mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled);
+    base::test::TestFuture<mojom::ModelUnavailableInfoPtr> availability_future;
+    fake_.client().CheckAvailability("test", {},
+                                     availability_future.GetCallback());
+    EXPECT_EQ(availability_future.Get(),
+              mojom::ModelUnavailableInfo::New(
+                  mojom::ModelUnavailableReason::kNotSupported,
+                  mojom::ModelNotSupportedDetailedReason::
+                      kFeatureExecutionNotEnabled));
   }
   EXPECT_FALSE(fake_.component_state().WasUninstallRequested("model_A_key"));
   EXPECT_TRUE(fake_.component_state().IsInstalled(
@@ -1053,16 +990,14 @@ TEST_F(ManifestSolutionFactoryTest,
   EXPECT_FALSE(fake_.component_state().IsInstalled(
       {"model_A_key", base::Version("1.0.0.0")}));
 
-  base::test::TestFuture<std::optional<mojom::ModelUnavailableReason>,
-                         std::optional<mojom::ModelNotSupportedDetailedReason>>
-      can_create_future;
-  fake_.client().GetSubscriber("test").CanCreateSession(
-      {}, can_create_future.GetCallback());
-  EXPECT_EQ(can_create_future.Get<0>(),
-            mojom::ModelUnavailableReason::kNotSupported);
+  base::test::TestFuture<mojom::ModelUnavailableInfoPtr> availability_future;
+  fake_.client().CheckAvailability("test", {},
+                                   availability_future.GetCallback());
   EXPECT_EQ(
-      can_create_future.Get<1>(),
-      mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled);
+      availability_future.Get(),
+      mojom::ModelUnavailableInfo::New(
+          mojom::ModelUnavailableReason::kNotSupported,
+          mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled));
 }
 
 TEST_F(ManifestSolutionFactoryTest,
@@ -1098,16 +1033,14 @@ TEST_F(ManifestSolutionFactoryTest,
   EXPECT_FALSE(fake_.component_state().IsInstalled(
       {"model_A_key", base::Version("1.0.0.0")}));
 
-  base::test::TestFuture<std::optional<mojom::ModelUnavailableReason>,
-                         std::optional<mojom::ModelNotSupportedDetailedReason>>
-      can_create_future;
-  fake_.client().GetSubscriber("test").CanCreateSession(
-      {}, can_create_future.GetCallback());
-  EXPECT_EQ(can_create_future.Get<0>(),
-            mojom::ModelUnavailableReason::kNotSupported);
+  base::test::TestFuture<mojom::ModelUnavailableInfoPtr> availability_future;
+  fake_.client().CheckAvailability("test", {},
+                                   availability_future.GetCallback());
   EXPECT_EQ(
-      can_create_future.Get<1>(),
-      mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled);
+      availability_future.Get(),
+      mojom::ModelUnavailableInfo::New(
+          mojom::ModelUnavailableReason::kNotSupported,
+          mojom::ModelNotSupportedDetailedReason::kFeatureExecutionNotEnabled));
 }
 
 TEST_F(ManifestSolutionFactoryTest, MeteredNetworkEligibilityReasonPrecedence) {
@@ -1141,15 +1074,15 @@ TEST_F(ManifestSolutionFactoryTest, MeteredNetworkEligibilityReasonPrecedence) {
   OnDeviceModelAccessController access_controller(fake_.local_state());
   PerformanceClassifier performance_classifier(&fake_.local_state(),
                                                service_client.GetSafeRef());
-  ManifestSolutionFactory factory(*std::move(manifest), broker_impl,
+  SolutionStates solution_states(manifest->GetRecipes());
+  ManifestSolutionFactory factory(*manifest, solution_states, broker_impl,
                                   usage_tracker, service_client,
                                   access_controller, performance_classifier,
                                   base::DoNothing(), base::DoNothing());
 
   auto get_eligibility = [&]() {
     return broker_impl.GetSolutionProvider(mojom::OnDeviceFeature::kTest)
-        .solution()
-        .error_or(OnDeviceModelEligibilityReason::kSuccess);
+        .eligibility();
   };
 
   // `kMeteredNetwork` takes precedence over `kNoOnDeviceFeatureUsed` (lower

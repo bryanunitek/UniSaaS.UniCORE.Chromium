@@ -30,7 +30,6 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.suggestions.SiteSuggestion;
 import org.chromium.chrome.browser.suggestions.SuggestionsConfig;
 import org.chromium.chrome.browser.suggestions.SuggestionsUiDelegate;
-import org.chromium.chrome.browser.suggestions.mostvisited.MostVisitedSitesMetadataUtils;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.browser_ui.widget.displaystyle.UiConfig;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -47,7 +46,6 @@ public class MostVisitedTilesMediator implements TileGroup.Observer {
      */
     private static final double MVT_CUSTOMIZATION_IPH_TILE_SCORE_THRESHOULD = 1.3;
 
-    private final Context mContext;
     private final Resources mResources;
     private final UiConfig mUiConfig;
     private final View mMvTilesContainerLayout;
@@ -79,7 +77,6 @@ public class MostVisitedTilesMediator implements TileGroup.Observer {
             boolean isLff,
             @Nullable Runnable snapshotTileGridChangedRunnable,
             @Nullable Runnable tileCountChangedRunnable) {
-        mContext = context;
         mResources = context.getResources();
         mUiConfig = uiConfig;
         mRenderer = renderer;
@@ -123,7 +120,7 @@ public class MostVisitedTilesMediator implements TileGroup.Observer {
                     }
                 };
         NtpCustomizationConfigManager.getInstance()
-                .addListener(mMvtVisibilityListener, mContext, /* skipNotify= */ false);
+                .addListener(mMvtVisibilityListener, /* skipNotify= */ false);
     }
 
     /** Called to initialize this mediator when native is ready. */
@@ -163,7 +160,6 @@ public class MostVisitedTilesMediator implements TileGroup.Observer {
         updateTilesView();
 
         if (mSnapshotTileGridChangedRunnable != null) mSnapshotTileGridChangedRunnable.run();
-        MostVisitedSitesMetadataUtils.getInstance().saveSuggestionListsToFile(tiles);
 
         maybeTriggerCustomizationIph(tiles);
     }

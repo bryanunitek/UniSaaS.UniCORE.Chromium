@@ -55,12 +55,8 @@ framed_test(async (t, sendTo) => {
 }, 'File handles can be removed from other same-site contexts.');
 
 framed_test(async (t, sendTo) => {
-  // Cross-site iframes reject at the cross-origin picker check with
-  // SecurityError; same-site credentialless iframes reject with AbortError
-  // because their nonce-based StorageKey is treated as third-party.
-  await sendTo(crossSiteContexts, assertNoAccess('SecurityError'));
-  // TODO(crbug.com/595807058): Expect SecurityError once third-party contexts
-  // are rejected before showing the picker.
-  await sendTo(
-      [FRAME_CONTEXT.anonymousFrameSameSite], assertNoAccess('AbortError'));
-}, 'Cross-site and credentialless sub-frames cannot access getFileHandle.');
+  // Cross-site iframes, cross-site-ancestor (A->B->A) iframes, and
+  // credentialless iframes all have third-party StorageKeys and reject upfront
+  // with SecurityError.
+  await sendTo(thirdPartyStorageKeyContexts, assertNoAccess('SecurityError'));
+}, 'Third-party sub-frames cannot access getFileHandle.');

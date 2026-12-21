@@ -28,6 +28,7 @@
 #include <memory>
 #include <utility>
 
+#include "base/check.h"
 #include "base/feature_list.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/metrics/histogram_functions.h"
@@ -59,6 +60,7 @@
 #include "third_party/blink/renderer/core/html/parser/atomic_html_token.h"
 #include "third_party/blink/renderer/core/html/parser/background_html_scanner.h"
 #include "third_party/blink/renderer/core/html/parser/html_element_stack.h"
+#include "third_party/blink/renderer/core/html/parser/html_parser_attr_cache.h"
 #include "third_party/blink/renderer/core/html/parser/html_parser_metrics.h"
 #include "third_party/blink/renderer/core/html/parser/html_preload_scanner.h"
 #include "third_party/blink/renderer/core/html/parser/html_resource_preloader.h"
@@ -367,6 +369,11 @@ HTMLDocumentParser::HTMLDocumentParser(HTMLDocument& document,
   tree_builder_ = MakeGarbageCollected<HTMLTreeBuilder>(
       this, document, kAllowScriptingContent, options_, include_shadow_roots,
       registry, sanitizer);
+  // TextDocument only parses a synthetic <pre> wrapper without attribute load.
+  if (RuntimeEnabledFeatures::HTMLParserAttrCacheEnabled() &&
+      !document.IsTextDocument()) {
+    attr_cache_ = std::make_unique<HTMLParserAttrCache>();
+  }
 }
 
 ParserRootInsertionPoint::ParserRootInsertionPoint(ContainerNode& target,
@@ -524,6 +531,7 @@ void HTMLDocumentParser::Detach() {
   insertion_preload_scanner_.reset();
   background_script_scanner_.Reset();
   background_scanner_.reset();
+  attr_cache_.reset();
   tokenizer_.Reset();
   close_callback_.Reset();
 }
@@ -561,6 +569,7 @@ void HTMLDocumentParser::StopParsing() {
       script_runner_->Detach();
     }
   }
+  attr_cache_.reset();
   task_runner_state_->SetState(
       HTMLDocumentParserState::DeferredParserState::kNotScheduled);
 }
@@ -863,7 +872,7 @@ bool HTMLDocumentParser::PumpTokenizer() {
       budget--;
       tokens_parsed++;
     }
-    AtomicHTMLToken atomic_html_token(*token);
+    AtomicHTMLToken atomic_html_token(*token, attr_cache_.get());
     // Clear the HTMLToken in case ConstructTree() synchronously re-enters the
     // parser. This has to happen after creating AtomicHTMLToken as it needs
     // state in the HTMLToken.
@@ -885,25 +894,30 @@ bool HTMLDocumentParser::PumpTokenizer() {
     if (!should_run_until_completion && !IsPaused()) {
       DCHECK_EQ(task_runner_state_->GetMode(), kAllowDeferredParsing);
       const bool rendering_has_begun = document->RenderingHasBegun();
-      if (should_optimize_render_blocking_parsing && !rendering_has_begun &&
-          document->IsRenderBlockedOnlyOnParsing()) {
-        // When render-blocked only on document parsing (e.g. <link
-        // rel="expect" blocking="render">), skip the short FCP-oriented budget
-        // so parsing unblocks rendering quickly, while capping each pump to
-        // avoid starving timers, IPCs, or bail-out scripts.
-        elapsed_time = chunk_parsing_timer.Elapsed();
-        should_yield =
-            elapsed_time >=
-            features::kHTMLParserOptimizeRenderBlockingParsingBudget.Get();
-      } else if (RuntimeEnabledFeatures::
-                     HTMLParserYieldAndDelayOftenForTestingEnabled()) {
-        should_yield = budget <= 0;
-      } else {
-        elapsed_time = chunk_parsing_timer.Elapsed();
-        should_yield = elapsed_time >= timed_budget;
+      const bool has_exited_header = task_runner_state_->HaveExitedHeader();
+      // Before exiting <head>, `should_yield` is always false entering this
+      // check, so skip the timer and scheduler checks until after `<head>`.
+      DCHECK(!should_yield);
+      if (has_exited_header) {
+        if (should_optimize_render_blocking_parsing && !rendering_has_begun &&
+            document->IsRenderBlockedOnlyOnParsing()) {
+          // When render-blocked only on document parsing (e.g. <link
+          // rel="expect" blocking="render">), skip the short FCP-oriented
+          // budget so parsing unblocks rendering quickly, while capping each
+          // pump to avoid starving timers, IPCs, or bail-out scripts.
+          elapsed_time = chunk_parsing_timer.Elapsed();
+          should_yield =
+              elapsed_time >=
+              features::kHTMLParserOptimizeRenderBlockingParsingBudget.Get();
+        } else if (RuntimeEnabledFeatures::
+                       HTMLParserYieldAndDelayOftenForTestingEnabled()) {
+          should_yield = budget <= 0;
+        } else {
+          elapsed_time = chunk_parsing_timer.Elapsed();
+          should_yield = elapsed_time >= timed_budget;
+        }
+        should_yield |= scheduler_->ShouldYieldForHighPriorityWork();
       }
-      should_yield |= scheduler_->ShouldYieldForHighPriorityWork();
-      should_yield &= task_runner_state_->HaveExitedHeader();
       if (was_render_blocked_only_on_parsing && rendering_has_begun) {
         // The last render-blocking element was just parsed and rendering is
         // now unblocked. Yield so that rendering can occur immediately, even
@@ -1274,6 +1288,7 @@ void HTMLDocumentParser::end() {
 
   // All preloads should be done.
   preloader_ = nullptr;
+  attr_cache_.reset();
 
   DocumentParser::StopParsing();
 }

@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,7 @@
 #include "chrome/browser/glic/actor/glic_actor_task_manager.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
 #include "chrome/browser/glic/host/context/glic_empty_focused_browser_manager.h"
+#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
@@ -55,48 +57,41 @@
 namespace glic {
 namespace {
 
-TEST(GlicActuationLocalityTrackerUnitTest, GetGeminiConversationId) {
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kGlic, "c_Conv123")),
+actor::TaskSourceInfo MakeGeminiTaskSourceInfo(
+    std::string_view conversation_id,
+    actor::TaskSourceInfo::Client client =
+        actor::TaskSourceInfo::Client::kGlic) {
+  return actor::TaskSourceInfo(
+      client, actor::TaskSourceInfo::Conversation{
+                  actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                  std::string(conversation_id)});
+}
+
+TEST(GlicActuationLocalityTrackerUnitTest,
+     GetGeminiConversationIdReadsGlicConversation) {
+  EXPECT_EQ(GetGeminiConversationId(MakeGeminiTaskSourceInfo("c_Conv123")),
             "c_Conv123");
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kGlic, "Conv123")),
-            "Conv123");
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kGlic, std::nullopt)),
-            std::nullopt);
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kGlic, "")),
-            std::nullopt);
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kBrowserActuator, "c_Conv123")),
-            std::nullopt);
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
-                std::nullopt)),
-            std::nullopt);
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
-                actor::TaskSourceInfo::Conversation{
-                    actor::TaskSourceInfo::Conversation::Provider::kGemini,
-                    "c_Conv123"})),
+}
+
+TEST(GlicActuationLocalityTrackerUnitTest,
+     GetGeminiConversationIdReadsBrowserActuatorConversation) {
+  EXPECT_EQ(GetGeminiConversationId(MakeGeminiTaskSourceInfo(
+                "c_Conv123", actor::TaskSourceInfo::Client::kBrowserActuator)),
             "c_Conv123");
+}
+
+TEST(GlicActuationLocalityTrackerUnitTest,
+     GetGeminiConversationIdReturnsNulloptWithoutConversation) {
+  EXPECT_EQ(GetGeminiConversationId(
+                actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic)),
+            std::nullopt);
+}
+
+TEST(GlicActuationLocalityTrackerUnitTest,
+     GetGeminiConversationIdReturnsNulloptForOtherClientWithoutConversation) {
   EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
-                actor::TaskSourceInfo::Conversation{
-                    actor::TaskSourceInfo::Conversation::Provider::kGemini,
-                    "Conv123"})),
-            "Conv123");
-  EXPECT_EQ(GetGeminiConversationId(actor::TaskSourceInfo(
-                actor::TaskSourceInfo::Client::kGlic, "c_Legacy",
-                actor::TaskSourceInfo::Conversation{
-                    actor::TaskSourceInfo::Conversation::Provider::kGemini,
-                    "c_FromConversation"})),
-            "c_FromConversation");
-  EXPECT_EQ(
-      GetGeminiConversationId(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kExperimentalActor, "c_Conv123")),
-      std::nullopt);
+                actor::TaskSourceInfo::Client::kExperimentalActor)),
+            std::nullopt);
 }
 
 class FindActiveGeminiActuationTabTest
@@ -163,14 +158,12 @@ TEST_F(FindActiveGeminiActuationTabTest, HandlesNullEmptyAndNonGlicTasks) {
   actor::TestTabState* tab_a = CreateTab();
   actor::TestTabState* tab_b = CreateTab();
 
-  actor::TaskId browser_actuator_task_id =
-      actor_service().CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kBrowserActuator, "c_conv-1"));
+  actor::TaskId browser_actuator_task_id = actor_service().CreateTaskForTesting(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kBrowserActuator));
   AddTabToTask(*tab_a, *actor_service().GetTask(browser_actuator_task_id));
 
-  actor::TaskId experimental_task_id =
-      actor_service().CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kExperimentalActor, "c_conv-1"));
+  actor::TaskId experimental_task_id = actor_service().CreateTaskForTesting(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kExperimentalActor));
   AddTabToTask(*tab_b, *actor_service().GetTask(experimental_task_id));
 
   EXPECT_EQ(FindActiveGeminiActuationTab(profile(), "c_conv-1"), nullptr);
@@ -183,7 +176,7 @@ TEST_F(FindActiveGeminiActuationTabTest,
   actor::TestTabState* tab_c = CreateTab();
 
   actor::TaskId task_id = actor_service().CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, "c_conv-1"));
+      MakeGeminiTaskSourceInfo("c_conv-1"));
   actor::ActorTask* task = actor_service().GetTask(task_id);
   ASSERT_TRUE(task);
 
@@ -227,17 +220,15 @@ TEST_F(FindActiveGeminiActuationTabTest,
   actor::TestTabState* tab_a = CreateTab();
   actor::TestTabState* tab_b = CreateTab();
 
-  actor::TaskId task1_id =
-      actor_service().CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "c_conv-seq"));
+  actor::TaskId task1_id = actor_service().CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("c_conv-seq"));
   actor::ActorTask* task1 = actor_service().GetTask(task1_id);
   ASSERT_TRUE(task1);
   AddTabToTask(*tab_a, *task1);
 
   // A newer task with no tab attached yet must not shadow `task1`'s live tab.
-  actor::TaskId task2_id =
-      actor_service().CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "c_conv-seq"));
+  actor::TaskId task2_id = actor_service().CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("c_conv-seq"));
   actor::ActorTask* task2 = actor_service().GetTask(task2_id);
   ASSERT_TRUE(task2);
   EXPECT_EQ(FindActiveGeminiActuationTab(profile(), "c_conv-seq"), &tab_a->tab);
@@ -259,14 +250,13 @@ TEST_F(FindActiveGeminiActuationTabTest,
 
   // Transport tasks without a Gemini conversation must not match.
   actor::TaskId no_conv_task_id = actor_service().CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kBrowserActuator,
-                            std::nullopt, std::nullopt));
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kBrowserActuator));
   AddTabToTask(*tab_a, *actor_service().GetTask(no_conv_task_id));
   EXPECT_EQ(FindActiveGeminiActuationTab(profile(), "c_conv-abaas"), nullptr);
 
   actor::TaskId abaas_task_id =
       actor_service().CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
+          actor::TaskSourceInfo::Client::kBrowserActuator,
           actor::TaskSourceInfo::Conversation{
               actor::TaskSourceInfo::Conversation::Provider::kGemini,
               "c_conv-abaas"}));
@@ -385,6 +375,11 @@ class GlicActuationLocalityTrackerTest : public testing::Test {
   }
 
   void TearDown() override {
+    if (actor_handler_.is_bound()) {
+      instance_->GetActorTaskManager()->UnbindSession();
+      actor_handler_.reset();
+      actor_client_receiver_.reset();
+    }
     instance_.reset();
     actor_service_ = nullptr;
     tabs_.clear();
@@ -420,6 +415,24 @@ class GlicActuationLocalityTrackerTest : public testing::Test {
         actor::ActorSurfaceHandle::From(tab.tab_state.tab.GetHandle()),
         /*stop_task_on_detach=*/false, future.GetCallback());
     actor::ExpectOkResult(future);
+  }
+
+  actor::ActorTask* CreateTaskThroughActorTaskManager() {
+    if (!actor_handler_.is_bound()) {
+      CHECK(instance_->GetActorTaskManager());
+      instance_->GetActorTaskManager()->Bind(
+          actor_handler_.BindNewPipeAndPassReceiver(),
+          actor_client_receiver_.InitWithNewPipeAndPassRemote());
+    }
+    base::test::TestFuture<
+        base::expected<int32_t, mojom::CreateTaskErrorReason>>
+        create_future;
+    actor_handler_->CreateTask(/*task_options=*/nullptr,
+                               create_future.GetCallback());
+    if (!create_future.Get().has_value()) {
+      return nullptr;
+    }
+    return actor_service_->GetTask(actor::TaskId(create_future.Get().value()));
   }
 
   void RegisterConversation(const std::string& conversation_id) {
@@ -470,6 +483,8 @@ class GlicActuationLocalityTrackerTest : public testing::Test {
   std::unique_ptr<content::TestWebContentsFactory> web_contents_factory_;
   std::vector<std::unique_ptr<TrackerTestTab>> tabs_;
   std::unique_ptr<GlicInstanceImpl> instance_;
+  mojo::Remote<mojom::ActorHandler> actor_handler_;
+  mojo::PendingReceiver<mojom::ActorClient> actor_client_receiver_;
 };
 
 TEST_F(GlicActuationLocalityTrackerTest,
@@ -491,9 +506,8 @@ TEST_F(GlicActuationLocalityTrackerTest,
   EXPECT_TRUE(instance_->actuation_locality_tracker()
                   .GetCurrentState()
                   ->is_not_local());
-  actor::TaskId task_id =
-      actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "c_conv-shared"));
+  actor::TaskId task_id = actor_service_->CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("c_conv-shared"));
   actor::ActorTask* task = actor_service_->GetTask(task_id);
   ASSERT_TRUE(task);
   AddTabToTask(*tab_a, *task);
@@ -546,7 +560,7 @@ TEST_F(GlicActuationLocalityTrackerTest,
   TrackerTestTab* tab_a = CreateTab();
   RegisterConversation("conv-life");
   actor::TaskId task_id = actor_service_->CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, "conv-life"));
+      MakeGeminiTaskSourceInfo("conv-life"));
   AddTabToTask(*tab_a, *actor_service_->GetTask(task_id));
 
   GlicActuationLocalityTracker tracker(profile_, instance_.get(),
@@ -605,17 +619,15 @@ TEST_F(GlicActuationLocalityTrackerTest,
                   .GetCurrentState()
                   ->is_not_local());
 
-  actor::TaskId non_gemini_id =
-      actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kBrowserActuator, "c_conv-1"));
+  actor::TaskId non_gemini_id = actor_service_->CreateTaskForTesting(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kBrowserActuator));
   AddTabToTask(*tab_a, *actor_service_->GetTask(non_gemini_id));
   actor_service_->PauseTaskForTesting(non_gemini_id, /*from_actor=*/true);
   actor_service_->StopTaskForTesting(
       non_gemini_id, actor::ActorTask::StoppedReason::kTaskComplete);
 
-  actor::TaskId other_conv_id =
-      actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "conv-other"));
+  actor::TaskId other_conv_id = actor_service_->CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("conv-other"));
   AddTabToTask(*tab_a, *actor_service_->GetTask(other_conv_id));
   actor_service_->PauseTaskForTesting(other_conv_id, /*from_actor=*/true);
   actor_service_->StopTaskForTesting(
@@ -632,7 +644,7 @@ TEST_F(GlicActuationLocalityTrackerTest,
   TrackerTestTab* tab_a = CreateTab();
   RegisterConversation("conv-tab");
   actor::TaskId task_id = actor_service_->CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, "conv-tab"));
+      MakeGeminiTaskSourceInfo("conv-tab"));
   AddTabToTask(*tab_a, *actor_service_->GetTask(task_id));
 
   std::vector<mojom::ActuationLocalityStatePtr> updates;
@@ -684,7 +696,7 @@ TEST_F(GlicActuationLocalityTrackerTest,
   TrackerTestTab* tab_b = CreateTab();
   RegisterConversation("conv-adj");
   actor::TaskId task_id = actor_service_->CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, "conv-adj"));
+      MakeGeminiTaskSourceInfo("conv-adj"));
   AddTabToTask(*tab_a, *actor_service_->GetTask(task_id));
 
   instance_->SetActiveEmbedderForTesting(
@@ -770,7 +782,7 @@ TEST_F(GlicActuationLocalityTrackerTest,
   // transitions to `local_tab` via `AddTaskSurfacesChangedCallback()` without
   // pausing or toggling visibility.
   actor::TaskId task_id = actor_service_->CreateTaskForTesting(
-      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic, "conv-hook"));
+      MakeGeminiTaskSourceInfo("conv-hook"));
   actor::ActorTask* task = actor_service_->GetTask(task_id);
   ASSERT_TRUE(task);
   EXPECT_TRUE(updates.empty());
@@ -813,7 +825,19 @@ TEST_F(GlicActuationLocalityTrackerTest,
 }
 
 TEST_F(GlicActuationLocalityTrackerTest,
-       RefreshesWhenRegisterConversationBackfillsPendingTaskSourceId) {
+       CreateTaskWithRegisteredConversationSetsSourceConversation) {
+  RegisterConversation("conv-registered");
+
+  actor::ActorTask* task = CreateTaskThroughActorTaskManager();
+  ASSERT_TRUE(task);
+  EXPECT_EQ(task->source_info().conversation,
+            (actor::TaskSourceInfo::Conversation{
+                actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                "conv-registered"}));
+}
+
+TEST_F(GlicActuationLocalityTrackerTest,
+       RefreshesWhenRegisterConversationBackfillsPendingTaskConversation) {
   TrackerTestTab* tab_a = CreateTab();
   std::vector<mojom::ActuationLocalityStatePtr> updates;
   auto sub = instance_->actuation_locality_tracker().AddLocalityChangedCallback(
@@ -827,28 +851,9 @@ TEST_F(GlicActuationLocalityTrackerTest,
                   .GetCurrentState()
                   ->is_not_local());
 
-  // Create a task through `GlicActorTaskManager` before registering a
-  // conversation so the task starts without a `source_info().id` and is queued
-  // for backfill.
-  ASSERT_TRUE(instance_->GetActorTaskManager());
-  mojo::Remote<mojom::ActorHandler> actor_handler;
-  mojo::PendingReceiver<mojom::ActorClient> actor_client_receiver;
-  instance_->GetActorTaskManager()->Bind(
-      actor_handler.BindNewPipeAndPassReceiver(),
-      actor_client_receiver.InitWithNewPipeAndPassRemote());
-  base::ScopedClosureRunner unbind_session(
-      base::BindOnce(&GlicActorTaskManager::UnbindSession,
-                     base::Unretained(instance_->GetActorTaskManager())));
-
-  base::test::TestFuture<base::expected<int32_t, mojom::CreateTaskErrorReason>>
-      create_future;
-  actor_handler->CreateTask(/*task_options=*/nullptr,
-                            create_future.GetCallback());
-  ASSERT_TRUE(create_future.Get().has_value());
-  actor::ActorTask* task =
-      actor_service_->GetTask(actor::TaskId(create_future.Get().value()));
+  actor::ActorTask* task = CreateTaskThroughActorTaskManager();
   ASSERT_TRUE(task);
-  EXPECT_FALSE(task->source_info().id.has_value());
+  EXPECT_FALSE(task->source_info().conversation.has_value());
 
   // Do not pump the run loop after `AddTab()`: the real
   // `GlicActorClientSession` delegate posts
@@ -861,11 +866,11 @@ TEST_F(GlicActuationLocalityTrackerTest,
       actor::ActorSurfaceHandle::From(tab_a->tab_state.tab.GetHandle())));
   EXPECT_TRUE(updates.empty());
 
-  // `GlicInstanceImpl::RegisterConversation()` backfills `task->SetSourceId()`
-  // before notifying `OnInstanceConversationRegistered()`, so the tracker
-  // immediately picks up `tab_a` without a separate `SetSourceId` hook.
   RegisterConversation("conv-backfill");
-  EXPECT_EQ(task->source_info().id, "conv-backfill");
+  EXPECT_EQ(task->source_info().conversation,
+            (actor::TaskSourceInfo::Conversation{
+                actor::TaskSourceInfo::Conversation::Provider::kGemini,
+                "conv-backfill"}));
   ASSERT_EQ(updates.size(), 1u);
   ASSERT_TRUE(updates[0]->is_local_tab());
   EXPECT_FALSE(updates[0]->get_local_tab()->is_adjacent);
@@ -885,9 +890,8 @@ TEST_F(GlicActuationLocalityTrackerTest,
   SetTabActivated(*tab_a, true);
 
   RegisterConversation("conv-floaty");
-  actor::TaskId task_id =
-      actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "conv-floaty"));
+  actor::TaskId task_id = actor_service_->CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("conv-floaty"));
   actor::ActorTask* task = actor_service_->GetTask(task_id);
   ASSERT_TRUE(task);
   AddTabToTask(*tab_a, *task);
@@ -1036,9 +1040,8 @@ TEST_F(GlicActuationLocalityTrackerTest,
   SetTabActivated(*tab_a, true);
 
   RegisterConversation("conv-destroy");
-  actor::TaskId task_id =
-      actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kGlic, "conv-destroy"));
+  actor::TaskId task_id = actor_service_->CreateTaskForTesting(
+      MakeGeminiTaskSourceInfo("conv-destroy"));
   actor::ActorTask* task = actor_service_->GetTask(task_id);
   ASSERT_TRUE(task);
   AddTabToTask(*tab_a, *task);
@@ -1094,7 +1097,7 @@ TEST_F(GlicActuationLocalityTrackerTest,
 
   actor::TaskId task_id =
       actor_service_->CreateTaskForTesting(actor::TaskSourceInfo(
-          actor::TaskSourceInfo::Client::kBrowserActuator, std::nullopt,
+          actor::TaskSourceInfo::Client::kBrowserActuator,
           actor::TaskSourceInfo::Conversation{
               actor::TaskSourceInfo::Conversation::Provider::kGemini,
               "c_conv-abaas"}));

@@ -1234,7 +1234,10 @@ void NetworkContext::SetClient(
 
 void NetworkContext::CreateSocketFactory(
     mojo::PendingReceiver<mojom::SocketFactory> receiver) {
-  socket_factory_receivers_.Add(socket_factory_.get(), std::move(receiver));
+  socket_factories_.Add(
+      std::make_unique<SocketFactory>(url_request_context_->net_log(),
+                                      url_request_context_),
+      std::move(receiver));
 }
 
 void NetworkContext::CreateURLLoaderFactory(
@@ -2129,10 +2132,14 @@ void NetworkContext::OnReportingObserverDisconnect(
 }
 
 void NetworkContext::AddVariationsHeadersToReportingRequest(
+    const GURL& target_url,
     net::URLRequest* request) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Always remove any existing X-Client-Data header first so redirects to
+  // non-Google or ineligible URLs do not retain it.
+  request->RemoveRequestHeaderByName(variations::kClientDataHeader);
   variations::AppendVariationsHeaderWithCustomValue(
-      request->url(),
+      target_url,
       IsIncognitoFromParams(*params_) ? variations::InIncognito::kYes
                                       : variations::InIncognito::kNo,
       variations_headers_.get(), request);
@@ -4566,14 +4573,7 @@ void NetworkContext::Prefetch(
           ? request.trusted_params->isolation_info.network_anonymization_key()
           : net::NetworkAnonymizationKey::CreateTransient();
 
-  // TODO(crbug.com/536913419): Handle the Connection Allowlist redirects
-  // directive correctly, rather than cancelling the whole prefetch.
-  if (!IsNetworkForNetworkRestrictionsIdAndUrlAllowed(
-          network_restrictions_id, request.url, nak, /*is_redirect=*/true)) {
-    return;
-  }
-
-  // The UrlLoaderFactory used below is different from the one used for
+  // The URLLoaderFactory used below is different from the one used for
   // subresources, which is normally where enforcement for Connection Allowlist
   // happens. Enforce here instead before delegating the request to the
   // prefetch-specific factory. This request is also an initial prefetch and
@@ -4581,6 +4581,19 @@ void NetworkContext::Prefetch(
   if (!IsNetworkForNetworkRestrictionsIdAndUrlAllowed(
           network_restrictions_id, request.url, nak, /*is_redirect=*/false)) {
     return;
+  }
+
+  // TODO(crbug.com/536913419): Enforce the consuming document's policy when
+  // following a redirect. Until then, skip prefetches whose initiator blocks
+  // redirects. Do not queue a redirect report here: no redirect has occurred.
+  if (base::FeatureList::IsEnabled(features::kConnectionAllowlists)) {
+    auto it = network_restrictions_ids_.find(network_restrictions_id);
+    if (it != network_restrictions_ids_.end() &&
+        it->second.enforced_allowlisted_patterns.has_value() &&
+        it->second.enforced_redirect_behavior ==
+            ConnectionAllowlist::RedirectBehavior::kBlock) {
+      return;
+    }
   }
 
   PrefetchURLLoaderClient* client = prefetch_cache_->Emplace(request);

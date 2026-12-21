@@ -4,12 +4,19 @@
 
 #include "components/zucchini/abs32_utils.h"
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <algorithm>
-#include <type_traits>
+#include <concepts>
+#include <deque>
+#include <optional>
 #include <utility>
 
 #include "base/check_op.h"
-#include "components/zucchini/io_utils.h"
+#include "components/zucchini/address_translator.h"
+#include "components/zucchini/buffer_view.h"
+#include "components/zucchini/image_utils.h"
 
 namespace zucchini {
 
@@ -18,7 +25,7 @@ namespace {
 // Templated helper for AbsoluteAddress::Read().
 template <typename T>
 bool ReadAbs(ConstBufferView image, offset_t offset, uint64_t* value) {
-  static_assert(std::is_unsigned<T>::value, "Value type must be unsigned.");
+  static_assert(std::unsigned_integral<T>, "Value type must be unsigned.");
   if (!image.can_access<T>(offset)) {
     return false;
   }
@@ -29,7 +36,7 @@ bool ReadAbs(ConstBufferView image, offset_t offset, uint64_t* value) {
 // Templated helper for AbsoluteAddress::Write().
 template <typename T>
 bool WriteAbs(offset_t offset, T value, MutableBufferView* image) {
-  static_assert(std::is_unsigned<T>::value, "Value type must be unsigned.");
+  static_assert(std::unsigned_integral<T>, "Value type must be unsigned.");
   if (!image->can_access<T>(offset)) {
     return false;
   }
@@ -43,10 +50,10 @@ bool WriteAbs(offset_t offset, T value, MutableBufferView* image) {
 
 AbsoluteAddress::AbsoluteAddress(Bitness bitness, uint64_t image_base)
     : bitness_(bitness), image_base_(image_base), value_(image_base) {
-  CHECK(bitness_ == kBit64 || image_base_ < 0x100000000ULL);
+  CHECK(bitness_ == kBit64 || image_base_ < 0x100000000U);
 }
 
-AbsoluteAddress::AbsoluteAddress(AbsoluteAddress&&) = default;
+AbsoluteAddress::AbsoluteAddress(AbsoluteAddress&&) noexcept = default;
 
 AbsoluteAddress::~AbsoluteAddress() = default;
 
@@ -104,7 +111,7 @@ Abs32RvaExtractorWin32::Abs32RvaExtractorWin32(
   CHECK_LE(lo, hi);
   auto find_and_check = [this](const std::deque<offset_t>& locations,
                                offset_t offset) {
-    auto it = std::lower_bound(locations.begin(), locations.end(), offset);
+    auto it = std::ranges::lower_bound(locations, offset);
     // Ensure that |offset| does not straddle a reference body.
     CHECK(it == locations.begin() || offset - *(it - 1) >= addr_.width());
     return it;
@@ -113,8 +120,8 @@ Abs32RvaExtractorWin32::Abs32RvaExtractorWin32(
   end_abs32_ = find_and_check(abs32_locations, hi);
 }
 
-Abs32RvaExtractorWin32::Abs32RvaExtractorWin32(Abs32RvaExtractorWin32&&) =
-    default;
+Abs32RvaExtractorWin32::Abs32RvaExtractorWin32(
+    Abs32RvaExtractorWin32&&) noexcept = default;
 
 Abs32RvaExtractorWin32::~Abs32RvaExtractorWin32() = default;
 
@@ -179,7 +186,6 @@ size_t RemoveUntranslatableAbs32(ConstBufferView image,
                                  AbsoluteAddress addr,
                                  const AddressTranslator& translator,
                                  std::deque<offset_t>* locations) {
-  AddressTranslator::RvaToOffsetCache target_rva_checker(translator);
   Abs32RvaExtractorWin32 extractor(image, std::move(addr), *locations, 0,
                                    image.size());
   Abs32ReaderWin32 reader(std::move(extractor), translator);

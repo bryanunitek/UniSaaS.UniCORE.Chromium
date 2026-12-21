@@ -28,7 +28,9 @@
 #import "components/sync/protocol/webauthn_credential_specifics.pb.h"
 #import "components/webauthn/core/browser/passkey_model.h"
 #import "ios/chrome/app/application_delegate/app_state.h"
+#import "ios/chrome/app/application_delegate/startup_information.h"
 #import "ios/chrome/app/profile/profile_state.h"
+#import "ios/chrome/app/profile/profile_state_observer.h"
 #import "ios/chrome/browser/credential_provider/model/credential_provider_migrator.h"
 #import "ios/chrome/browser/credential_provider/model/ios_credential_provider_infobar_delegate.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_account_password_store_factory.h"
@@ -84,6 +86,9 @@ bool TryShowPasskeyCreationInfobarInScene(
 
 }  // namespace
 
+@interface CredentialProviderMigratorAppAgent () <ProfileStateObserver>
+@end
+
 @implementation CredentialProviderMigratorAppAgent {
   CredentialProviderMigrationNotifier* _credentialProviderMigrationNotifier;
 
@@ -95,6 +100,23 @@ bool TryShowPasskeyCreationInfobarInScene(
   // temporal-store save and must start a fresh migration once that save
   // completes.
   base::flat_set<std::string> _profilesPendingRestart;
+}
+
+#pragma mark - AppStateAgent
+
+- (void)setAppState:(AppState*)appState {
+  for (ProfileState* profileState in [self.appState profileStates]) {
+    [profileState removeObserver:self];
+  }
+  [super setAppState:appState];
+
+  for (ProfileState* profileState in [appState profileStates]) {
+    // Observing an already-connected `ProfileState` synchronously replays
+    // `-profileState:sceneConnected:` for its connected scenes, updating
+    // `MultiProfileSetting` without overwriting it while `profileStates` is
+    // empty during startup.
+    [profileState addObserver:self];
+  }
 }
 
 #pragma mark - SceneObservingAppAgent
@@ -126,6 +148,12 @@ bool TryShowPasskeyCreationInfobarInScene(
 
   // Check if the app is now fully initialized.
   if (appState.initStage == AppInitStage::kFinal) {
+    // Only refresh `MultiProfileSetting` once at least one scene is connected;
+    // background launches that reach `kFinal` with zero scenes must preserve
+    // the persisted value instead of overwriting it with `NO`.
+    if ([self connectedProfileCount] > 0) {
+      [self updateMultiProfileSetting];
+    }
     [self migrateCredentialsForAllProfiles];
     [self createCredentialProviderMigrationNotifierIfNeeded];
   }
@@ -136,12 +164,29 @@ bool TryShowPasskeyCreationInfobarInScene(
 // Called when a new ProfileState is connected.
 - (void)appState:(AppState*)appState
     profileStateConnected:(ProfileState*)profileState {
-  [self updateMultiProfileSetting];
+  // Observing `profileState` synchronously replays
+  // `-profileState:sceneConnected:` for any already-connected scenes without
+  // clobbering `MultiProfileSetting` when a 0-scene profile connects after
+  // `kFinal`.
+  [profileState addObserver:self];
 }
 
 // Called when a ProfileState is disconnected.
 - (void)appState:(AppState*)appState
     profileStateDisconnected:(ProfileState*)profileState {
+  [profileState removeObserver:self];
+  [self updateMultiProfileSetting];
+}
+
+#pragma mark - ProfileStateObserver
+
+- (void)profileState:(ProfileState*)profileState
+      sceneConnected:(SceneState*)sceneState {
+  [self updateMultiProfileSetting];
+}
+
+- (void)profileState:(ProfileState*)profileState
+    sceneDisconnected:(SceneState*)sceneState {
   [self updateMultiProfileSetting];
 }
 
@@ -164,21 +209,35 @@ bool TryShowPasskeyCreationInfobarInScene(
   }
 }
 
-// Returns whether multiple profiles have at least one scene connected.
-- (BOOL)isMultiProfile {
-  // Check if we have more than 1 connected profile.
+// Returns the number of profiles with at least one connected scene.
+- (NSUInteger)connectedProfileCount {
   NSUInteger profileWithScenes = 0;
-  for (ProfileState* profileState in self.appState.profileStates) {
-    if ([profileState.connectedScenes count] != 0) {
-      profileWithScenes++;
+  for (ProfileState* profileState in [self.appState profileStates]) {
+    for (SceneState* scene in profileState.connectedScenes) {
+      if (scene.activationLevel > SceneActivationLevelDisconnected) {
+        profileWithScenes++;
+        break;
+      }
     }
   }
+  return profileWithScenes;
+}
 
-  return profileWithScenes > 1;
+// Returns whether multiple profiles have at least one scene connected.
+- (BOOL)isMultiProfile {
+  return [self connectedProfileCount] > 1;
 }
 
 // Updates the CPE's multi profile setting.
 - (void)updateMultiProfileSetting {
+  // Avoid clobbering the persisted App Group value before profiles attach to
+  // scenes at `kFinal` or while scenes/profiles disconnect sequentially during
+  // app termination.
+  AppState* appState = self.appState;
+  if (appState.initStage < AppInitStage::kFinal ||
+      appState.startupInformation.isTerminating) {
+    return;
+  }
   [app_group::GetGroupUserDefaults()
       setObject:[NSNumber numberWithBool:[self isMultiProfile]]
          forKey:AppGroupUserDefaultsCredentialProviderMultiProfileSetting()];
@@ -314,9 +373,23 @@ bool TryShowPasskeyCreationInfobarInScene(
                        base::WeakPtr<ProfileIOS> weakProfile,
                        const std::string& profileName,
                        CredentialMigrationResult result) {
-                      CHECK(result.has_value(), base::NotFatalUntil::M164)
-                          << base::SysNSStringToUTF8(
-                                 result.error().localizedDescription);
+                      // A temporal store write can fail (e.g., when the disk is
+                      // full). If an I/O or file system error occurs, allow
+                      // the entries to remain in the temporal store so they are
+                      // retried on a later trigger.
+                      //
+                      // However, programmatic setup errors (such as trying to
+                      // start a second concurrent migrator on the same profile)
+                      // are developer errors and must trigger a crash.
+                      if (!result.has_value()) {
+                        NSError* error = result.error();
+                        CHECK(![error.domain
+                                  isEqualToString:
+                                      kCredentialProviderMigratorErrorDomain],
+                              base::NotFatalUntil::M164)
+                            << base::SysNSStringToUTF8(
+                                   error.localizedDescription);
+                      }
                       [appAgent migrationCompleteForProfile:weakProfile.get()
                                                 profileName:profileName
                                                      result:std::move(result)];

@@ -199,9 +199,9 @@ class NavigationCapturingProcess
       content::WebContents& web_contents,
       content::NavigationHandle* navigation_handle);
 
-  // Returns true if based on the NavigateParams this instance was created with
-  // the navigation capturing reimpl experiment is enabled.
-  bool IsNavigationCapturingReimplExperimentEnabled();
+  // Returns true if navigation capturing is supported for the display mode of
+  // the app for the first navigation.
+  bool IsNavigationCapturingEnabledForDisplayMode();
 
   // Called when this process is attached to a NavigationHandle.
   void OnAttachedToNavigationHandle();
@@ -300,6 +300,9 @@ class NavigationCapturingProcess
   // (NavigateParams::original_user_gesture). Only user-initiated launches may
   // grant transient user activation to an existing document.
   const bool is_user_initiated_;
+  // Whether this navigation should mark newly created windows as created by a
+  // user gesture (`NavigateParams::IsFromUserGesture()`).
+  const bool from_user_gesture_;
   std::optional<webapps::AppId> first_navigation_app_id_;
   std::optional<blink::mojom::DisplayMode> first_navigation_app_display_mode_;
 
